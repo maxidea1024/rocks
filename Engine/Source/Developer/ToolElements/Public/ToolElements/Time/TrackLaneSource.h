@@ -44,16 +44,18 @@ public:
     // 항목 하나를 out에 쓰고 그 행을 돌려준다. 오류: 없거나 접힌 행의 항목이면 NotFound.
     virtual Result<usize> FindItem(TrackItemId id, TrackItem& out) noexcept = 0;
 
-    // 항목을 새 자리로 옮긴다. 같은 자리의 다른 항목을 지우지 않는다. 오류: 비유한·거꾸로 된 값이나
-    // 없는 줄 InvalidArgument, NotFound, Unsupported, 할당 실패.
+    // 항목을 새 자리로 옮긴다. 같은 자리의 다른 항목을 지우지 않는다. 받을 수 없는 시간은 갈 수
+    // 있는 데까지 잘라도 된다(화면이 FindItem으로 다시 읽는다). 오류: 비유한·거꾸로 된 값이나 없는
+    // 줄 InvalidArgument, NotFound, Unsupported, 할당 실패.
     virtual Result<void> MoveItems(Span<const TrackItemPlace> places,
                                    EditChange change) noexcept = 0;
     // 오류: NotFound, Unsupported, 할당 실패.
     virtual Result<void> RemoveItems(Span<const TrackItemId> items) noexcept = 0;
 
     // pressed의 part를 끌 때 고른 항목 item도 함께 옮길지다. 끌기를 시작할 때 고른 것마다 한 번
-    // 묻고, pressed 자신도 묻는다. 자신이 거짓이면 끌 수 없는 항목이다. 키보드로 옮길 때는
-    // pressed가 None이다. 읽기 전용은 묻지 않는다.
+    // 묻고, pressed 자신도 묻는다. 자신이 거짓이면 끌 수 없는 항목이다. 포인터가 막대의 끝에 있을
+    // 때도 그 막대를 묻는다(거짓이면 손잡이가 없다). 자주 부르므로 값만 보고 답한다. 키보드로 옮길
+    // 때는 pressed가 None이다. 읽기 전용은 묻지 않는다.
     //
     // 예(같은 종류만 함께 옮긴다):
     //   return pressed == TrackItemId::None || KindOf(pressed) == KindOf(item);
@@ -64,8 +66,9 @@ public:
         return true;
     }
 
-    // item을 lane으로 끌어 옮길 수 있는지다. 있는 줄이고 읽기 전용이 아니며 지금 줄이 아닐 때만
-    // 묻는다.
+    // item을 lane으로 끌어 옮길 수 있는지다. 있는 줄이고 읽기 전용이 아니며 끌기를 시작한 줄이 아닐
+    // 때만 묻는다. 끄는 동안 여러 번 묻고, 그때 항목은 이미 lane에 있을 수 있다. item과 lane의
+    // 종류만 보고 답한다.
     virtual bool CanMoveToLane(TrackItemId item, usize lane) noexcept {
         (void)item;
         (void)lane;

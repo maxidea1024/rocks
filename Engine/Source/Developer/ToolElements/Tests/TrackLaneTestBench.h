@@ -2,6 +2,7 @@
 
 #include "CurveViewTestBench.h"
 
+#include <Core/Math/MathUtility.h>
 #include <ToolElements/Time/TimeScale.h>
 #include <ToolElements/Time/TrackLaneSource.h>
 #include <ToolElements/Time/TrackLaneView.h>
@@ -116,8 +117,8 @@ public:
             for (FakeItem& item : items) {
                 if (item.id == place.id) {
                     item.lane = place.lane;
-                    item.start = place.start;
-                    item.end = place.end;
+                    item.start = math::Clamp(place.start, earliest, latest);
+                    item.end = math::Clamp(place.end, earliest, latest);
                 }
             }
         }
@@ -148,8 +149,9 @@ public:
                (!movesSameKind || first == nullptr || (item && item->kind == first->kind));
     }
 
-    bool CanMoveToLane(TrackItemId, usize lane) noexcept override {
-        return lane < movableLanes;
+    bool CanMoveToLane(TrackItemId id, usize lane) noexcept override {
+        ++laneAsks;
+        return Find(static_cast<uint64>(id)) != nullptr && lane < movableLanes;
     }
 
     Result<void> ReadSnapTimes(Array<TrackSnapTime>& out) noexcept override {
@@ -214,6 +216,10 @@ public:
     TrackItemId pinned = TrackItemId::None;
     // 앞의 이만큼의 행끼리 옮길 수 있다.
     usize movableLanes = 0;
+    int32 laneAsks = 0;
+    // 옮긴 시간을 이 안으로 자른다.
+    double earliest = -1000;
+    double latest = 1000;
     // 모든 항목의 처음과 끝에 붙는다.
     bool snaps = false;
     // 지울 수 없는 항목이다.

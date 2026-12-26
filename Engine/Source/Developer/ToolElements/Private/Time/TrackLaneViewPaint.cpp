@@ -121,43 +121,49 @@ Result<void> TrackLaneView::PaintKeys(PaintList& list, const ShownLane& lane,
                                 Brush::Vector(image, extent), color, layer);
     };
     const Vec2 border{KeyBorder, KeyBorder};
-    bool drew = false;
-    bool drewSelected = false;
-    float previous = 0;
-    for (const ShownItem& shown : lane.items) {
+    const auto paint = [&](const ShownItem& shown) noexcept {
         const TrackItem& item = shown.item;
-        if (item.kind != TrackItemKind::Key) {
-            continue;
-        }
-
         const Box2<float> box = BoxOf(lane, shown);
-        const bool selected = selection_.Contains(item.id);
-        // 같은 픽셀에 몰린 키는 하나만 그린다. 고른 키와 가리킨 키는 가려지지 않게 한다.
-        if (drew && math::Abs(box.min.x - previous) < 1 && (drewSelected || !selected) &&
-            hovered_.id != item.id) {
-            continue;
-        }
-
-        drew = true;
-        drewSelected = selected;
-        previous = box.min.x;
         const Vec2 center = (box.min + box.max) * 0.5f;
         const Vec2 extent =
             hovered_.id == item.id ? icons::CurveKeySize + border * 2 : icons::CurveKeySize;
         const VectorImageKey image = KeyIcon(item.interp);
         const float alpha = item.readOnly || lane.style.readOnly ? ReadOnlyAlpha : 1.0f;
-        auto painted = icon(center, extent + border * 2, image, backing);
-        if (painted) {
-            painted =
-                icon(center, extent, image, selected ? selectedInk : WithAlpha(item.color, alpha));
-        }
-
-        if (!painted) {
+        if (auto painted = icon(center, extent + border * 2, image, backing); !painted) {
             return painted;
         }
+
+        return icon(center, extent, image,
+                    selection_.Contains(item.id) ? selectedInk : WithAlpha(item.color, alpha));
+    };
+    // 같은 픽셀에 몰린 키는 하나만 그린다. 가리킨 것, 고른 것, 맨 위(뒤)의 것 순서로 고른다.
+    const auto rank = [&](TrackItemId id) noexcept {
+        return hovered_.id == id ? 2 : selection_.Contains(id) ? 1 : 0;
+    };
+    const ShownItem* top = nullptr;
+    float first = 0;
+    for (const ShownItem& shown : lane.items) {
+        if (shown.item.kind != TrackItemKind::Key) {
+            continue;
+        }
+
+        const float left = BoxOf(lane, shown).min.x;
+        if (top != nullptr && math::Abs(left - first) < 1) {
+            top = rank(shown.item.id) >= rank(top->item.id) ? &shown : top;
+            continue;
+        }
+
+        if (top != nullptr) {
+            if (auto painted = paint(*top); !painted) {
+                return painted;
+            }
+        }
+
+        top = &shown;
+        first = left;
     }
 
-    return Result<void>::Success();
+    return top != nullptr ? paint(*top) : Result<void>::Success();
 }
 
 Result<void> TrackLaneView::PaintKeyNames(PaintList& list, const ShownLane& lane,

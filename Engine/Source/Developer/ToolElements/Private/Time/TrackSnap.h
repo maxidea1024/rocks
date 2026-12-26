@@ -15,6 +15,8 @@ struct TrackSnap {
     double seconds = 0;
     // 붙은 시간이다.
     double time = 0;
+    // 항목의 뒤 끝이 붙었는지다. 아니면 처음이다.
+    bool isEnd = false;
 };
 
 // 누른 항목을 start에서 seconds만큼 옮길 때 붙을 시간을 찾는다(Docs/Design/UiToolkit 53.12.8절).

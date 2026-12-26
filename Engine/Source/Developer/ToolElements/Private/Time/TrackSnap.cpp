@@ -23,7 +23,7 @@ Optional<TrackSnap> FindTrackSnap(Span<const TrackSnapTime> times, const TrackIt
     const double dragged = (part == TrackItemPart::End ? start.end : start.start) + seconds;
     const double toFrame = math::Abs(scale.Snap(dragged) - dragged);
     const bool usesFrames = scale.WholeFrames() && scale.Format().rate.HasValue();
-    const auto visit = [&](double edge) noexcept {
+    const auto visit = [&](double edge, bool isEnd) noexcept {
         for (const TrackSnapTime& candidate : times) {
             const double distance = math::Abs(candidate.time - (edge + seconds));
             // 비유한 시간은 여기서 빠진다.
@@ -36,16 +36,16 @@ Optional<TrackSnap> FindTrackSnap(Span<const TrackSnapTime> times, const TrackIt
                                                         : candidate.time < start.start + shortest);
             if (!isTooShort) {
                 nearest = distance;
-                found = TrackSnap{candidate.time - edge, candidate.time};
+                found = TrackSnap{candidate.time - edge, candidate.time, isEnd};
             }
         }
     };
     if (part != TrackItemPart::End) {
-        visit(start.start);
+        visit(start.start, false);
     }
 
     if (part == TrackItemPart::End || (!isTrim && start.end != start.start)) {
-        visit(start.end);
+        visit(start.end, true);
     }
 
     return found;

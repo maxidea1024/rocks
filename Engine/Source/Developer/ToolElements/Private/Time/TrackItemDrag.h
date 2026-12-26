@@ -1,7 +1,10 @@
 #pragma once
 
+#include "TrackSnap.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Optional.h>
 #include <ToolElements/Time/TrackHit.h>
 #include <ToolElements/Time/TrackLaneSource.h>
 
@@ -14,8 +17,10 @@ struct TrackDragStep {
     double seconds = 0;
     // 줄의 수다(아래가 양수). 막대를 자를 때는 쓰지 않는다. 항목이 갈 수 있는 만큼으로 줄인다.
     int64 lanes = 0;
-    // seconds가 이미 맞춘 값이다(스냅). 프레임에 다시 맞추지 않는다.
-    bool isExact = false;
+    // 붙은 자리다. 있으면 seconds 대신 쓰고 프레임에 다시 맞추지 않는다.
+    Optional<TrackSnap> snap{};
+    // 붙은 항목이다. 붙은 끝을 snap의 시간과 똑같이 둔다(빼고 더하는 셈의 오차가 남지 않는다).
+    TrackItemId snapped = TrackItemId::None;
 };
 
 // 고른 트랙 항목을 함께 옮기거나 자르는 동안의 처음 자리다(Docs/Design/UiToolkit 53.12.4절 규칙
@@ -45,9 +50,10 @@ public:
     bool Contains(TrackItemId id) const noexcept;
     // 옮기는 항목의 처음 자리다. 없으면 null이다.
     const TrackItemPlace* StartOf(TrackItemId id) const noexcept;
-    // 마지막 자리가 처음과 다른 항목이 있는지다.
-    bool HasMoved() const noexcept;
-    // 마지막 자리를 Final로 쓴다.
+    // 소스에 있는 지금 자리를 다시 읽어 처음과 다른 항목이 있는지 본다. 소스는 준 시간을 자를 수
+    // 있다.
+    bool HasMoved() noexcept;
+    // 마지막 자리를 Final로 쓰고, 소스가 자른 자리를 다시 읽는다.
     Result<void> Finish() noexcept;
     // 자리가 바뀐 키와 겹친 같은 행의 다른 키를 지운다. TrackLane::keepOverlappedKeys인 행은 그대로
     // 둔다. Finish 뒤에 부른다.
@@ -56,8 +62,14 @@ public:
     void Clear() noexcept;
 
 private:
-    // 모든 항목이 갈 수 있는 줄 수다. lanes에서 0쪽으로 줄인다.
+    // 모든 항목이 갈 수 있는 줄 수다. lanes에서 0쪽으로 줄인다. 같은 lanes면 다시 묻지 않는다.
     int64 FitLanes(int64 lanes) noexcept;
+    // last_를 처음 자리에서 step만큼 옮긴 자리로 채운다.
+    void Place(const TimeScale& scale, const TrackDragStep& step) noexcept;
+    // 소스에 없는 항목을 뺀다. 뺀 것이 있는지를 돌려준다.
+    bool DropMissing() noexcept;
+    // last_를 소스에 있는 자리로 바꾼다.
+    void ReadBack() noexcept;
     Result<void> RemoveOverlappedIn(usize lane) noexcept;
     // 처음 자리나 마지막 자리를 소스에 쓴다. 끄는 동안 밖에서 지운 항목은 빼고 다시 쓴다(소스는
     // 하나라도 없으면 모두 거절한다).
@@ -71,6 +83,9 @@ private:
     Array<TrackItemPlace> start_;
     Array<TrackItemPlace> last_;
     HashSet<TrackItemId> moving_;
+    // 마지막으로 물은 줄 수와 그 답이다.
+    Optional<int64> askedLanes_;
+    int64 fittedLanes_ = 0;
 };
 
 } // namespace rocks::ui

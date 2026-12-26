@@ -139,8 +139,8 @@ public:
     const Optional<double>& SnapLine() const noexcept;
     // 진단: 지금 읽어 둔 행 수다.
     usize VisibleLaneCount() const noexcept;
-    // 진단: 항목의 이름을 그리는 상자다(요소 로컬 — 표시와 막대는 항목의 상자). 이름이 보이지
-    // 않으면 비어 있다.
+    // 진단: 항목의 이름을 그리는 상자다(요소 로컬 — 표시는 항목의 상자, 키와 막대는 아이콘과 이름의
+    // 상자). 이름이 보이지 않으면 비어 있다.
     Optional<Box2<float>> NameBox(TrackItemId id) const noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
@@ -160,6 +160,8 @@ private:
         None,
         // 왼쪽을 누르고 아직 끌지 않았다.
         PressItem,
+        // 끌 수 없는 항목이다. 단추를 놓을 때까지 다시 해 보지 않는다.
+        PressRefused,
         PressEmpty,
         Move,
         Marquee,
@@ -226,6 +228,8 @@ private:
     Box2<float> BoxOf(const ShownLane& lane, const ShownItem& shown) const noexcept;
     // 키 옆의 이름 상자다(아이콘을 포함한다). 이름이 보이지 않으면 폭이 0이다.
     Box2<float> KeyNameBoxOf(const ShownLane& lane, const ShownItem& shown) const noexcept;
+    // 아이콘과 이름을 합친 폭이다.
+    static float ContentWidth(const ShownItem& shown) noexcept;
     // 아이콘과 이름이 시작하는 자리다.
     float ContentLeft(const ShownLane& lane, const ShownItem& shown) const noexcept;
     // 아이콘의 상자다. showsIcon일 때만 뜻이 있다.

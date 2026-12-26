@@ -26,6 +26,8 @@ constexpr LogCategory LogTrackInput{"ToolElements.Time"};
 // 키 그림 밖으로 이만큼까지 잡힌다.
 constexpr float KeyHitMargin = 2;
 // 막대 끝 손잡이는 막대 폭의 이 비율을 넘지 않는다.
+// 붙었다고 보는 거리(픽셀)다.
+constexpr double SnappedTolerance = 0.5;
 constexpr float GripFraction = 0.25f;
 // 프레임이 없을 때 한 칸 옮기기가 보이는 폭에서 차지하는 비율이다.
 constexpr double NudgeFraction = 0.01;
@@ -283,10 +285,17 @@ usize TrackLaneView::NearestLane(float y) const noexcept {
 Optional<Box2<float>> TrackLaneView::NameBox(TrackItemId id) const noexcept {
     for (const ShownLane& lane : lanes_) {
         for (const ShownItem& shown : lane.items) {
-            if (shown.item.id == id && shown.label >= 0) {
-                return shown.item.kind == TrackItemKind::Key ? KeyNameBoxOf(lane, shown)
-                                                             : BoxOf(lane, shown);
+            if (shown.item.id != id || shown.label < 0) {
+                continue;
             }
+
+            Box2<float> box = BoxOf(lane, shown);
+            if (shown.item.kind != TrackItemKind::Marker) {
+                box.min.x = ContentLeft(lane, shown);
+                box.max.x = box.min.x + ContentWidth(shown);
+            }
+
+            return box;
         }
     }
 
@@ -547,8 +556,8 @@ PointerReply TrackLaneView::OnMove(const PointerEvent& event, Vec2 local) noexce
     if (total.x * total.x + total.y * total.y >= PointerDragThreshold * PointerDragThreshold) {
         if (gesture_ == Gesture::PressEmpty) {
             gesture_ = Gesture::Marquee;
-        } else if (gesture_ == Gesture::PressItem && BeginDrag(pressPart_)) {
-            gesture_ = Gesture::Move;
+        } else if (gesture_ == Gesture::PressItem) {
+            gesture_ = BeginDrag(pressPart_) ? Gesture::Move : Gesture::PressRefused;
         }
     }
 
@@ -614,14 +623,19 @@ void TrackLaneView::UpdateDrag(const PointerEvent& event) noexcept {
             FindTrackSnap(snapTimes_.View(), *start, pressPart_, step.seconds,
                           static_cast<double>(TrackSnapDistance) / pixels.PerSecond(), *scale_);
         if (snap) {
-            step.seconds = snap->seconds;
-            step.isExact = true;
+            step.snap = *snap;
+            step.snapped = pressItem_;
             snapLine_ = snap->time;
         }
     }
 
     step.lanes = static_cast<int64>(NearestLane(dragAt_.y)) - static_cast<int64>(pressLane_);
     auto moved = drag_->Move(*scale_, step, EditChange::Interactive);
+    if (!moved) {
+        // 항목은 앞의 자리에 있다.
+        snapLine_.Reset();
+    }
+
     Sync();
     InvalidatePaint();
     if (!moved) {
@@ -630,9 +644,27 @@ void TrackLaneView::UpdateDrag(const PointerEvent& event) noexcept {
         return;
     }
 
-    // 소스가 자른 뒤의 시간을 알린다.
+    // 사라진 항목이 선택에서 빠지면 듣는 쪽이 소스를 바꿔 끌기를 끝냈을 수 있다.
+    if (gesture_ != Gesture::Move || source_ == nullptr) {
+        return;
+    }
+
+    // 소스가 자른 뒤의 시간을 본다.
     TrackItem item;
-    if (onDragged_.IsBound() && source_->FindItem(pressItem_, item)) {
+    if (!source_->FindItem(pressItem_, item)) {
+        return;
+    }
+
+    if (step.snap) {
+        const double edge = step.snap->isEnd ? item.end : item.start;
+        const double apart = math::Abs(edge - step.snap->time) * pixels.PerSecond();
+        // 후보까지 가지 못했다.
+        if (apart > SnappedTolerance) {
+            snapLine_.Reset();
+        }
+    }
+
+    if (onDragged_.IsBound()) {
         (void)onDragged_.ExecuteIfBound(event,
                                         pressPart_ == TrackItemPart::End ? item.end : item.start,
                                         TrackHit{pressItem_, pressPart_});

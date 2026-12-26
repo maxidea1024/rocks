@@ -211,7 +211,7 @@ Result<void> TrackLaneView::ReadLaneTops() noexcept {
         const TrackLane lane = source_->LaneAt(i);
         top +=
             math::IsFinite(lane.height) && lane.height > 0 ? static_cast<double>(lane.height) : 0;
-        if (!lane.hasMarkers) {
+        if (!lane.hasMarkers || lane.sourcePainted) {
             continue;
         }
 
@@ -292,6 +292,11 @@ Result<void> TrackLaneView::ReadShownLanes() noexcept {
             i, {pixels.range.min - reach - (hasNames ? nameReach : 0), pixels.range.max + reach},
             items);
         for (TrackItem& item : items) {
+            // 이름 때문에 더 읽은 범위의 막대는 보이지 않는다.
+            if (item.kind == TrackItemKind::Bar && item.end < pixels.range.min - reach) {
+                continue;
+            }
+
             if (read) {
                 read = lane.items.TryPushBack({Move(item)});
             }
@@ -362,9 +367,7 @@ Box2<float> TrackLaneView::BoxOf(const ShownLane& lane, const ShownItem& shown) 
     const float low = top + BarInset;
     const float high = top + math::Max(tierHeight - BarInset, BarInset);
     if (item.kind == TrackItemKind::Marker) {
-        const float content = shown.nameWidth + (shown.showsIcon ? TrackItemIconSize.x : 0) +
-                              (shown.showsIcon && shown.nameWidth > 0 ? TrackIconGap : 0);
-        const float width = MarkerLabelGap * 2 + content;
+        const float width = MarkerLabelGap * 2 + ContentWidth(shown);
         const float x = pixels.X(item.start);
         // 오른쪽 끝에서 잘리면 왼쪽에 놓는다. 왼쪽에서도 잘리면 이름의 앞이 보이게 그대로 둔다.
         const bool goesLeft = x <= size.x && x + width > size.x && x - width >= 0;
@@ -381,9 +384,12 @@ Box2<float> TrackLaneView::KeyNameBoxOf(const ShownLane& lane,
                                         const ShownItem& shown) const noexcept {
     const Box2<float> key = BoxOf(lane, shown);
     const float left = key.max.x + KeyNameGap;
-    const float content = shown.nameWidth + (shown.showsIcon ? TrackItemIconSize.x : 0) +
-                          (shown.showsIcon && shown.nameWidth > 0 ? TrackIconGap : 0);
-    return {{left, key.min.y}, {left + content, key.max.y}};
+    return {{left, key.min.y}, {left + ContentWidth(shown), key.max.y}};
+}
+
+float TrackLaneView::ContentWidth(const ShownItem& shown) noexcept {
+    return shown.nameWidth + (shown.showsIcon ? TrackItemIconSize.x : 0) +
+           (shown.showsIcon && shown.nameWidth > 0 ? TrackIconGap : 0);
 }
 
 float TrackLaneView::ContentLeft(const ShownLane& lane, const ShownItem& shown) const noexcept {
@@ -420,7 +426,11 @@ Result<void> TrackLaneView::AddName(ShownItem& shown, Vec2 at, Vec2 extent,
         width -= TrackItemIconSize.x + TrackIconGap;
     }
 
-    width = math::Min(width, TrackNameMaximumWidth);
+    // 막대의 이름은 막대의 끝에서만 잘린다.
+    if (shown.item.kind != TrackItemKind::Bar) {
+        width = math::Min(width, TrackNameMaximumWidth);
+    }
+
     // 글자 한 자도 못 넣을 자리다.
     if (width < fontSize_) {
         return Result<void>::Success();
@@ -449,7 +459,8 @@ Result<void> TrackLaneView::AddName(ShownItem& shown, Vec2 at, Vec2 extent,
 }
 
 Result<void> TrackLaneView::AddKeyNames(ShownLane& lane) noexcept {
-    // 다음 항목은 화면에서의 왼쪽 끝으로 정한다. 같은 자리면 뒤에 그리는 것이 다음이다.
+    // 다음 항목은 왼쪽 끝으로 정한다. 같은 자리면 뒤에 그리는 것이 다음이다. 막대의 상자는 화면
+    // 밖에서 잘리므로 처음 시간으로 본다.
     struct Edge {
         float x;
         usize item;
@@ -459,8 +470,12 @@ Result<void> TrackLaneView::AddKeyNames(ShownLane& lane) noexcept {
         return reserved;
     }
 
+    const TimePixels pixels(*scale_, GetGeometry().size.x);
     for (usize i = 0; i < lane.items.Size(); ++i) {
-        (void)edges.TryPushBack({BoxOf(lane, lane.items[i]).min.x, i});
+        const ShownItem& shown = lane.items[i];
+        const float left = shown.item.kind == TrackItemKind::Bar ? pixels.X(shown.item.start)
+                                                                 : BoxOf(lane, shown).min.x;
+        (void)edges.TryPushBack({left, i});
     }
 
     edges.Sort([](const Edge& left, const Edge& right) noexcept {

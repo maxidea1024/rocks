@@ -62,13 +62,14 @@ struct TrackLane {
     uint8 tiers = 1;
     // 키의 오른쪽에 이름을 그린다. 같은 줄의 다음 항목 앞에서 자른다.
     bool keyNames = false;
-    // 표시(TrackItemKind::Marker)가 있는 줄이다. 표시마다 마지막 줄까지 세로선을 긋는다. 이 줄이
-    // 위로 넘어가 보이지 않을 때도 읽는다.
+    // 표시(TrackItemKind::Marker)가 있는 줄이다. 표시를 두는 줄은 켜야 한다. 표시마다 마지막 줄까지
+    // 세로선을 긋고, 화면 왼쪽 밖의 표시도 상자가 걸치게 읽는다. 이 줄이 위로 넘어가 보이지 않을
+    // 때도 읽는다.
     bool hasMarkers = false;
     // 끌기로 같은 시간에 겹친 키를 지우지 않는다.
     bool keepOverlappedKeys = false;
     // 소스가 TrackLaneSource::PaintLane으로 그린다. 화면은 줄 바탕과 눈금만 그린다. 항목이 있으면
-    // 고르기와 툴팁은 그대로다.
+    // 고르기와 툴팁은 그대로다. 표시의 세로선도 긋지 않고, 이름 상자는 이름이 없는 폭으로 잡힌다.
     bool sourcePainted = false;
 };
 

@@ -76,6 +76,10 @@ const TrackItemPlace* TrackItemDrag::StartOf(TrackItemId id) const noexcept {
 }
 
 int64 TrackItemDrag::FitLanes(int64 lanes) noexcept {
+    if (askedLanes_ && *askedLanes_ == lanes) {
+        return fittedLanes_;
+    }
+
     const auto fits = [&](const TrackItemPlace& place, int64 moved) noexcept {
         const int64 target = static_cast<int64>(place.lane) + moved;
         if (target < 0 || target >= static_cast<int64>(source_->LaneCount())) {
@@ -85,6 +89,7 @@ int64 TrackItemDrag::FitLanes(int64 lanes) noexcept {
         const usize lane = static_cast<usize>(target);
         return !source_->LaneAt(lane).readOnly && source_->CanMoveToLane(place.id, lane);
     };
+    askedLanes_ = lanes;
     const int64 step = lanes > 0 ? 1 : -1;
     for (; lanes != 0; lanes -= step) {
         bool all = true;
@@ -97,13 +102,13 @@ int64 TrackItemDrag::FitLanes(int64 lanes) noexcept {
         }
     }
 
+    fittedLanes_ = lanes;
     return lanes;
 }
 
-Result<void> TrackItemDrag::Move(const TimeScale& scale, const TrackDragStep& step,
-                                 EditChange change) noexcept {
-    const auto fit = [&](double time) noexcept { return step.isExact ? time : scale.Snap(time); };
-    const double seconds = step.seconds;
+void TrackItemDrag::Place(const TimeScale& scale, const TrackDragStep& step) noexcept {
+    const auto fit = [&](double time) noexcept { return step.snap ? time : scale.Snap(time); };
+    const double seconds = step.snap ? step.snap->seconds : step.seconds;
     const int64 lanes = part_ == TrackItemPart::Body ? FitLanes(step.lanes) : 0;
     const double shortest = scale.Format().ShortestStep();
     for (usize i = 0; i < start_.Size(); ++i) {
@@ -116,26 +121,55 @@ Result<void> TrackItemDrag::Move(const TimeScale& scale, const TrackDragStep& st
             continue;
         }
 
+        const bool isSnapped = step.snap && step.snapped == start.id;
+        const double length = kinds_[i] == TrackItemKind::Bar ? start.end - start.start : 0;
         switch (part_) {
         case TrackItemPart::Body:
         case TrackItemPart::Icon:
-            last.start = fit(start.start + seconds);
-            last.end = kinds_[i] == TrackItemKind::Bar ? last.start + (start.end - start.start)
-                                                       : last.start;
+            if (isSnapped && step.snap->isEnd) {
+                last.end = step.snap->time;
+                last.start = last.end - length;
+                break;
+            }
+
+            last.start = isSnapped ? step.snap->time : fit(start.start + seconds);
+            last.end = last.start + length;
             break;
         case TrackItemPart::Start:
-            last.start = math::Min(fit(start.start + seconds), start.end - shortest);
+            last.start = isSnapped ? step.snap->time
+                                   : math::Min(fit(start.start + seconds), start.end - shortest);
             break;
         case TrackItemPart::End:
-            last.end = math::Max(fit(start.end + seconds), start.start + shortest);
+            last.end = isSnapped ? step.snap->time
+                                 : math::Max(fit(start.end + seconds), start.start + shortest);
             break;
         }
     }
-
-    return Write(false, change);
 }
 
-bool TrackItemDrag::HasMoved() const noexcept {
+Result<void> TrackItemDrag::Move(const TimeScale& scale, const TrackDragStep& step,
+                                 EditChange change) noexcept {
+    if (IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Place(scale, step);
+    auto written = source_->MoveItems(last_.View(), change);
+    if (written || written.Error() != ErrorCode::NotFound || !DropMissing()) {
+        return written;
+    }
+
+    if (IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 사라진 항목이 남은 항목의 줄을 막았을 수 있어 자리부터 다시 정한다.
+    Place(scale, step);
+    return source_->MoveItems(last_.View(), change);
+}
+
+bool TrackItemDrag::HasMoved() noexcept {
+    ReadBack();
     for (usize i = 0; i < start_.Size(); ++i) {
         if (last_[i].start != start_[i].start || last_[i].end != start_[i].end ||
             last_[i].lane != start_[i].lane) {
@@ -146,18 +180,17 @@ bool TrackItemDrag::HasMoved() const noexcept {
     return false;
 }
 
-Result<void> TrackItemDrag::Write(bool restore, EditChange change) noexcept {
-    const Array<TrackItemPlace>& places = restore ? start_ : last_;
-    if (places.IsEmpty()) {
-        return Result<void>::Success();
+void TrackItemDrag::ReadBack() noexcept {
+    TrackItem item;
+    for (TrackItemPlace& place : last_) {
+        // 없는 항목은 다음 쓰기에서 빠진다.
+        if (const auto lane = source_->FindItem(place.id, item); lane) {
+            place = {place.id, item.start, item.end, lane.Value()};
+        }
     }
+}
 
-    auto written = source_->MoveItems(places.View(), change);
-    if (written || written.Error() != ErrorCode::NotFound) {
-        return written;
-    }
-
-    // 끄는 동안 밖에서 지운 항목이 있다. 그것만 빼고 나머지를 옮긴다.
+bool TrackItemDrag::DropMissing() noexcept {
     const usize before = start_.Size();
     TrackItem item;
     for (usize i = before; i > 0; --i) {
@@ -170,16 +203,31 @@ Result<void> TrackItemDrag::Write(bool restore, EditChange change) noexcept {
         (void)last_.TryRemoveAt(i - 1);
     }
 
-    if (start_.IsEmpty()) {
+    askedLanes_.Reset();
+    return start_.Size() != before;
+}
+
+Result<void> TrackItemDrag::Write(bool restore, EditChange change) noexcept {
+    const Array<TrackItemPlace>& places = restore ? start_ : last_;
+    if (places.IsEmpty()) {
         return Result<void>::Success();
     }
 
-    return start_.Size() == before ? rocks::Move(written)
-                                   : source_->MoveItems(places.View(), change);
+    auto written = source_->MoveItems(places.View(), change);
+    if (written || written.Error() != ErrorCode::NotFound || !DropMissing()) {
+        return written;
+    }
+
+    return places.IsEmpty() ? Result<void>::Success() : source_->MoveItems(places.View(), change);
 }
 
 Result<void> TrackItemDrag::Finish() noexcept {
-    return Write(false, EditChange::Final);
+    auto written = Write(false, EditChange::Final);
+    if (written) {
+        ReadBack();
+    }
+
+    return written;
 }
 
 Result<void> TrackItemDrag::Cancel() noexcept {
@@ -191,6 +239,8 @@ void TrackItemDrag::Clear() noexcept {
     start_.Clear();
     last_.Clear();
     moving_.Clear();
+    askedLanes_.Reset();
+    fittedLanes_ = 0;
     source_ = nullptr;
 }
 
