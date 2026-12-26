@@ -1571,6 +1571,8 @@ private:
                                                      StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind MakeLocLiteral(void* context, uint64 value,
                                               sparks::VmHostCall& call) noexcept;
+    // 내장 Text 함수의 이름인지다(`Text.Find`·`Text.ToUpper`·`Text.ToLower`).
+    static bool IsTextFunction(StringView name) noexcept;
     static Result<uint64> BindTextFunction(void* context, StringView name, StringView descriptor,
                                            TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallTextFunction(void* context, uint64 value,
