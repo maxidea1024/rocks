@@ -11,6 +11,7 @@
 #include <Core/TypeKey.h>
 #include <Engine/ClassAssetHolder.h>
 #include <Engine/Engine.h>
+#include <Engine/PendingClassSource.h>
 #include <Meta/TypeSchema.h>
 #include <ScriptGame/CookedScriptProgram.h>
 #include <ScriptGame/ScriptProgram.h>
@@ -72,7 +73,8 @@ RegisterScriptGameSettings(config::ConfigContext& context) noexcept;
 //
 // 스레드: Engine과 같은 게임 스레드 전용이다.
 class ROCKS_SCRIPTGAME_API ScriptGameSubsystem final : public EngineSubsystem,
-                                                       public ClassAssetHolder {
+                                                       public ClassAssetHolder,
+                                                       public PendingClassSource {
 public:
     // 생성 정보다(이름 "ScriptGame", 선택 의존 EngineAssetsSubsystem·AudioEngineSubsystem —
     // 순서만).
@@ -108,7 +110,8 @@ public:
     // S1).
     void Deinitialize(Engine& engine) noexcept override;
 
-    // 계약 키 `SubsystemKeyOf<ScriptSession>()`(e-D2)과 ScriptProgramHost·ClassAssetHolder다.
+    // 계약 키 `SubsystemKeyOf<ScriptSession>()`(e-D2)과 ScriptProgramHost·ClassAssetHolder·
+    // PendingClassSource다.
     Span<const SubsystemKey> OuterObjectKeys() const noexcept override;
     void* FindOuterObject(SubsystemKey key) noexcept override;
 
@@ -135,6 +138,11 @@ public:
     // 프로그램으로 다시 구한다. 에셋
     // Subsystem이 없으면 에셋 리터럴 자체를 쓸 수 없으므로 아무것도 하지 않는다.
     Result<void> HoldDirectorAssets(TypeId director) noexcept override;
+
+    // 지금 프로그램의 클래스를 등록 전에 이름으로 찾는다(PendingClassSource — 설정이 고른 기본
+    // GameDirector). Initialize 뒤에 부른다.
+    Result<TypeId> FindPendingClass(StringView text, TypeId base,
+                                    ClassReferenceTextFailure& why) const noexcept override;
 
     // 엔진 수명 session이다.
     ScriptSession& Session() noexcept {

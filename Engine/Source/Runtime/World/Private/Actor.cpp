@@ -173,6 +173,18 @@ Result<void> Actor::SetReplicated(bool replicated) noexcept {
     return AssignReplication(next);
 }
 
+Result<void> Actor::SetReplicateTransform(bool replicated) noexcept {
+    if (world_ != nullptr) {
+        if (auto allowed = world_->CheckActorReplicationChange(Handle()); !allowed) {
+            return allowed;
+        }
+    }
+
+    ActorReplication next = replication_;
+    next.replicateTransform = replicated;
+    return AssignReplication(next);
+}
+
 Result<void> Actor::StopReplication(bool keepOnClients) noexcept {
     if (world_ == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -316,9 +328,14 @@ void Actor::DisableComponentsSimulatePhysics() noexcept {
 }
 
 bool Actor::CheckStillInWorld() noexcept {
-    // UE AActor::CheckStillInWorld(Actor.cpp:2300–2350 — 권한 판정은 네트워크 단계).
+    // UE AActor::CheckStillInWorld(Actor.cpp:2300–2350).
     if (world_ == nullptr || world_->IsPendingDestroy(Handle())) {
         return false;
+    }
+
+    // 예측이 틀려 벗어났을 수 있다. 서버가 살려 둔 Actor는 서버가 없앤다(UE :2312 권한 검사).
+    if (world_->IsActorHeldByServer(Handle())) {
+        return true;
     }
 
     World& world = *world_;
@@ -571,14 +588,25 @@ bool Actor::ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const
 }
 
 Vec3d Actor::Velocity() const noexcept {
-    // UE AActor::GetVelocity: 뿌리의 ComponentVelocity.
+    // UE AActor::GetVelocity: 뿌리의 GetComponentVelocity. 시뮬레이션하면 body의 선속도다.
     const ObjectHandle root = RootComponent();
     if (world_ == nullptr || root.IsNull()) {
         return Vec3d();
     }
 
+    // 합친 body의 속도는 weld 루트가 안다. 그 루트를 서버나 게임이 옮기면 시뮬레이션하지 않는다.
+    ObjectHandle source = root;
+    auto simulated = world_->With<PrimitiveComponent>(root, [&](PrimitiveComponent& body) noexcept {
+        source = body.IsWelded() ? body.WeldRoot() : root;
+        return body.IsSimulatingPhysics() ? Optional<Vec3d>(body.GetPhysicsLinearVelocity())
+                                          : Optional<Vec3d>();
+    });
+    if (simulated && simulated.Value()) {
+        return *simulated.Value();
+    }
+
     auto velocity = world_->With<SceneComponent>(
-        root, [](SceneComponent& scene) noexcept { return scene.ComponentVelocity(); });
+        source, [](SceneComponent& scene) noexcept { return scene.ComponentVelocity(); });
     return velocity ? velocity.Value() : Vec3d();
 }
 
@@ -629,12 +657,14 @@ Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {
     // 강한 참조 필드는 Registry로만 쓴다: 대상 생존·타입(SceneComponent) 검사와 Marking 중 삽입
     // 장벽을 거친다. root는 늘 components_ 안의 객체라 새 생존 경로를 만들지 않는다.
     World& world = *world_;
-    [[maybe_unused]] const ObjectHandle previous = rootComponent_.Handle();
+    const ObjectHandle previous = rootComponent_.Handle();
     auto set = world.Objects().SetReference(world.Access(), Handle(), rootComponent_, component);
     if (!set) {
         return Result<void>::Failure(
             set.Error() == ErrorCode::TypeMismatch ? ErrorCode::InvalidArgument : set.Error());
     }
+
+    world.OnActorRootChanged(Handle(), previous, component);
 
 #if ROCKS_WITH_EDITOR_DATA
     // Actor가 준 아이콘은 루트를 따라간다(45.3절). 실패는 RecreateSystemStateNow가 Warning으로

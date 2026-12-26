@@ -35,6 +35,7 @@ bool IsBlockedUserInput(input::InputEventType type) noexcept {
     case input::InputEventType::MouseUp:
     case input::InputEventType::MouseWheel:
     case input::InputEventType::GamepadState:
+    case input::InputEventType::VirtualGamepadState:
     case input::InputEventType::TouchBegan:
     case input::InputEventType::TouchMoved:
     case input::InputEventType::TouchEnded:

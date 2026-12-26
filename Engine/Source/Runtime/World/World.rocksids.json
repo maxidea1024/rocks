@@ -31,6 +31,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::actorPointerEntered",
+      "id": "71bff24bf1774d3d9e47e7eb7eac0de6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::actorPointerLeft",
+      "id": "f6be82d0794d4069bccf2226713c24dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::actorPointerPressed",
+      "id": "cdcba86f66fe407fa6d4a8872f220a8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::actorPointerReleased",
+      "id": "28e0badff4c74b738e524142b0a1628f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::components_",
       "id": "ca55b362bf6e41618d6f9a0999bfdee4",
       "aliases": [],
@@ -600,6 +628,13 @@
       "kind": "field",
       "name": "rocks::Component::label_",
       "id": "afbcd1c8428d40c4bc9c435ddc8951c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Component::replicated_",
+      "id": "b1e6321ac44041b6ab232fb9fcfd104c",
       "aliases": [],
       "retired": false
     },
@@ -2721,6 +2756,41 @@
       "kind": "field",
       "name": "rocks::PointLightComponent::useInverseSquaredFalloff_",
       "id": "d729c83d8b27443591b9cff4cec7f9b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PointerHit::cancelled",
+      "id": "8c7eb3f36b7a42f3ab0458b4d8284b79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PointerHit::finger",
+      "id": "1da9e474c95443d0890e157ae6c122b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PointerHit::hit",
+      "id": "2a643b76d62e4ea3aaa8986ada55a908",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PointerHit::key",
+      "id": "f9b7141f70474fa0980e351419136f67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PointerHit::source",
+      "id": "6838b1ccbdcb4e33bc3108d41a0e13d3",
       "aliases": [],
       "retired": false
     },
@@ -5666,6 +5736,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::componentPointerEntered",
+      "id": "95f020f56e1c4d129f2455bf41b44906",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::componentPointerLeft",
+      "id": "93a4a0e3117b45d3bcd916a98615cdd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::componentPointerPressed",
+      "id": "d8cfbda651924aceb33ef18679384577",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::componentPointerReleased",
+      "id": "bcd5b0720cce4a5097b9b7b059ded175",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::componentSleep",
       "id": "164391ddb66e446788dcd6921ecad667",
       "aliases": [],
@@ -6319,6 +6417,13 @@
       "kind": "field",
       "name": "rocks::SceneComponent::relative_",
       "id": "1713d9606fad4c06b1796784725b290c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SceneComponent::replicateTransform_",
+      "id": "51266ee9391a4a7f97afe4fcfa031edd",
       "aliases": [],
       "retired": false
     },
@@ -8587,6 +8692,20 @@
       "kind": "type",
       "name": "rocks::PointLightComponent",
       "id": "794e6bacc14240bf9bad36e3ce4ad140",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PointerHit",
+      "id": "4f2a1b2771844beba884b9e3c14ff932",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PointerHitSource",
+      "id": "682768ed3e754421bf541be6a442cb7f",
       "aliases": [],
       "retired": false
     },

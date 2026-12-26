@@ -2807,8 +2807,9 @@ TEST(MeshCooked_HullAndTrianglesInEveryBuild) {
         const uint32 before = logs.Warnings();
         REQUIRE(rig.Settle());
         REQUIRE(rig.View(mesh).loaded && rig.HasBody(mesh));
-        // 렌더 LOD가 없는 Default 메시라 삼각형 미룸 Warning 하나뿐이다.
-        CHECK(logs.Warnings() == before + NoRenderLodWarnings);
+        // 쿠킹됐고 렌더 LOD가 없는 빈 메시다. 삼각형이 원래 없으니 미룸 Warning도 없다
+        // (MeshAnimationAssets 5.5.2절 5).
+        CHECK(logs.Warnings() == before);
         BodyShapeElement first;
         REQUIRE(rig.Elements(mesh, first) == 1);
         CHECK(first.kind == BodyGeometryKind::Convex && first.cooked);

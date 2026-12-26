@@ -360,6 +360,52 @@ TEST(WorldIntegration_RenderSceneReplaceFailedBuffer) {
     rig.connection->Commit(true);
 }
 
+// 새 메시가 빈 메시면 옛 인스턴스를 바로 빼고 기다리지 않는다. 다시 채워지면 새 인스턴스를 보낸다.
+TEST(WorldIntegration_RenderSceneReplaceEmptyMeshDropsOld) {
+    ReplaceRig rig;
+    REQUIRE(rig.Show());
+    rig.resources.meshEmpty = true;
+    REQUIRE(rig.Reload(MaterialAsset));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Changes(frame).removes.Size() == 1);
+    CHECK(Changes(frame).removes[0] == rig.instance && Changes(frame).adds.IsEmpty());
+    CHECK(Changes(frame).pendingLoads == 0 && rig.scene->PendingPrimitives() == 0);
+    rig.connection->Commit(true);
+
+    rig.resources.meshEmpty = false;
+    REQUIRE(rig.Frame(frame));
+    CHECK(Changes(frame).adds.Size() == 1 && Changes(frame).removes.IsEmpty());
+    rig.connection->Commit(true);
+}
+
+// 새 인스턴스를 기다리는 동안 바꾼 섹션 보기는 화면에 있는 옛 인스턴스에 가고, 새 인스턴스는 지금
+// 값으로 추가된다.
+TEST(WorldIntegration_RenderSceneReplaceSendsSectionsToOld) {
+    ReplaceRig rig;
+    REQUIRE(rig.Show());
+    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Loading;
+    REQUIRE(rig.Reload(ReplacementMaterial));
+    EditorSectionView view;
+    view.isolatedSection = 1;
+    rig.scene->SetEditorSections(rig.component, view);
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(KeepsInstances(frame) && Changes(frame).sectionStateUpdates.Size() == 1);
+    CHECK(Changes(frame).sectionStateUpdates[0].id == rig.instance);
+    REQUIRE(Changes(frame).sectionStateUpdates[0].states.Size() == 1);
+    CHECK(Changes(frame).sectionStateUpdates[0].states[0] == render::RenderSectionHidden);
+    rig.connection->Commit(true);
+
+    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Changes(frame).adds.Size() == 1 && Changes(frame).removes.Size() == 1);
+    CHECK(Changes(frame).sectionStateUpdates.IsEmpty());
+    REQUIRE(Changes(frame).adds[0].desc.sectionStates.Size() == 1);
+    CHECK(Changes(frame).adds[0].desc.sectionStates[0] == render::RenderSectionHidden);
+    rig.connection->Commit(true);
+}
+
 // 메시 사본이 끝내 오지 않으면(로드 실패) 옛 인스턴스를 빼고, 적재 중으로 세지 않는다. 사본이 오면
 // 다시 그린다.
 TEST(WorldIntegration_RenderSceneReplaceLoadFailureDropsOld) {

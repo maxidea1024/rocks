@@ -63,7 +63,7 @@ Sparks `Log.Info`·`Log.Warning`·`Log.Error`·`Log.Debug`와 `Assert`의 실패
   - session이 새 위치(모듈·링크 세대·함수·주소·종류)를 기록할 때 한 번 부른다. 같은 위치의 다음 fault는 횟수만 는다.
   - `ScriptHost`는 범주 `Sparks`에 `Error`로 남긴다: `"Script fault {Fault} ({Module}:{Line}:{Column} in {Function}, object #{Object}). Later faults here are counted, not logged"`.
   - host 함수가 낸 fault는 지금처럼 host가 원인을 먼저 남기고, 이 기록이 스크립트의 위치를 더한다.
-  - `object`는 그 instance의 객체 slot이다(instance가 없으면 0). fault는 실행 조각이 끝난 뒤에 기록되므로 조각의 상관 id(g3-D4)에 기대지 않는다.
+  - `object`는 그 instance의 객체 slot이다. instance가 없으면(최상위 함수) `object #{Object}` 자리에 `no object`를 쓴다(개정 427 — slot 0도 쓰는 번호라 0으로 적으면 구별되지 않는다). `try` 실패(lg-D7)도 같다. fault는 실행 조각이 끝난 뒤에 기록되므로 조각의 상관 id(g3-D4)에 기대지 않는다.
 - **lg-D7 `try` 실패.** `Result`를 돌려주지 않는 함수·handler의 `try` 실패(`ENDEXEC`)를 session이 위치별로 기록한다(`VmSession::FailedTrySites` — `VmFailedTrySite`, 모듈·링크 세대·함수·주소마다 첫 오류 코드와 횟수). 처음이면 `VmHost::OnTryFailed`를 부른다.
   - `ScriptHost`는 범주 `Sparks`에 `Warning`으로 남긴다: `"'try' failed with Error.{Error} and ended the execution (…). Later failures here are counted, not logged"`.
   - 하위 실행만 끝나는 경우도 같은 기록이다.

@@ -493,6 +493,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ClothSimMesh::colors",
+      "id": "5f2cab2d90df4cb2be74ac54717f6a7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ClothSimMesh::euclideanTethers",
       "id": "92b2ca4fbe6b4996bb943af214708de2",
       "aliases": [],
@@ -1356,6 +1363,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::boneDrawSize",
+      "id": "c0c311725be34895afa29054667f01f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::bones",
       "id": "75d96a8a573b4e4bbe5fa137d4b94b21",
       "aliases": [],
@@ -1372,6 +1386,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMesh::contentSources",
       "id": "9e167b2d11e845d7861d5fa1bf6011d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::curves",
+      "id": "19a59aa6cac444018e9cfd912a11229c",
       "aliases": [],
       "retired": false
     },
@@ -1519,6 +1540,20 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshContentSources::skinWeights",
       "id": "683149b531b84272a7d02f6ce6d9969f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshMorphFile::file",
+      "id": "26336587003647a9934d28aaa7244b5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshMorphFile::morph",
+      "id": "6796df7806f747cabe9d3397dd37ea2a",
       "aliases": [],
       "retired": false
     },
@@ -1799,6 +1834,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::lodMaterialMap",
       "id": "d8bab286a194407ab52ff107d7c936b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::morphFiles",
+      "id": "6085420b864d4c6992db65772f1f0498",
       "aliases": [],
       "retired": false
     },
@@ -3087,6 +3129,13 @@
       "kind": "type",
       "name": "rocks::SkeletalMeshContentSources",
       "id": "20f723790e2842eb8c5f08052ad7d4f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshMorphFile",
+      "id": "fc12ac16e3584bcd8a1dd41f7358452a",
       "aliases": [],
       "retired": false
     },

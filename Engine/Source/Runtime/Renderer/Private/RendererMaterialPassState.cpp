@@ -26,6 +26,17 @@ graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept {
                                              : RendererHitProxyFormat;
 }
 
+void SetEditorMeshPassTargets(graphics::PipelineDesc& state, MeshPass pass) noexcept {
+    const bool hitProxy = pass != MeshPass::EditorSelection;
+    state.colorTargetCount = hitProxy ? 2 : 1;
+    state.colorFormats[0] = EditorMeshPassColorFormat(pass);
+    if (hitProxy) {
+        state.colorFormats[1] = EditorMeshPassColorFormat(pass);
+    }
+
+    state.depthStencil = DepthReadWrite();
+}
+
 void SetMaterialPassState(graphics::PipelineDesc& state,
                           const MaterialPassStateDesc& desc) noexcept {
     const RenderMaterial* material = desc.material;
@@ -125,11 +136,8 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         state.colorFormats[0] = RendererSceneColorFormat;
         state.depthStencil = DepthReadWrite();
     } else if (IsEditorMeshPass(desc.pass)) {
-        // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2): 색 하나, 따로 지운 깊이에
-        // 시험·쓰기(1표본)다.
-        state.colorTargetCount = 1;
-        state.colorFormats[0] = EditorMeshPassColorFormat(desc.pass);
-        state.depthStencil = DepthReadWrite();
+        // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2)다.
+        SetEditorMeshPassTargets(state, desc.pass);
     } else if (desc.pass == MeshPass::MaterialVelocity) {
         // 머티리얼 velocity(53.5절 FU5): 위치 전용 velocity와 같은 대상·깊이 읽기다.
         state.colorTargetCount = 1;

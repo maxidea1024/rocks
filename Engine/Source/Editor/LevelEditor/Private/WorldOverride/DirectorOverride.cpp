@@ -9,6 +9,7 @@
 #include <Gameplay/GameDirector.h>
 #include <LevelAssets/MapsSettings.generated.h>
 #include <LevelAssets/MapsSettings.h>
+#include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/PropertyPath.h>
@@ -26,17 +27,15 @@ namespace {
 // 쓰는 필드 도구 이름이다(WorldSettings Director 범주 — WorldSettings 3장).
 constexpr StringView DirectorOverrideFieldName = "directorOverride";
 
-// 후보 순서다(원문 표시 이름 byte 순, 같으면 TypeId 순 — 결정적, 번역 글자로 정렬하지 않는다).
-bool DirectorChoiceBefore(const DirectorClassChoice& left,
-                          const DirectorClassChoice& right) noexcept {
-    const int order = StringView::CompareBytes(left.displayName.SourcePattern(),
-                                               right.displayName.SourcePattern());
-    if (order != 0) {
-        return order < 0;
+// 후보 순서다: 보이는 이름(화면 언어 순) → TypeId.
+Result<void> AppendDirectorChoiceKey(const DirectorClassChoice& choice,
+                                     ShownTextKey& key) noexcept {
+    auto added = key.Append(choice.displayName);
+    if (added) {
+        added = key.AppendNumber(choice.type.high);
     }
 
-    return left.type.high != right.type.high ? left.type.high < right.type.high
-                                             : left.type.low < right.type.low;
+    return added ? key.AppendNumber(choice.type.low) : Move(added);
 }
 
 // 고르기 목록에 보일 클래스인지다(UE Class Viewer — Abstract·Deprecated·HiddenInPicker 제외).
@@ -97,8 +96,7 @@ Result<void> CollectDirectorClasses(TypeRegistry& types, Array<DirectorClassChoi
         }
     }
 
-    out.Sort(&DirectorChoiceBefore);
-    return Result<void>::Success();
+    return SortByShownText(out.View(), CurrentTextContext(), &AppendDirectorChoiceKey);
 }
 
 Result<TypeId> ReadDirectorOverride(World& world) noexcept {

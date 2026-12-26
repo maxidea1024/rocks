@@ -45,7 +45,7 @@ UE의 Blend Space 네 클래스를 Rocks `AnimationBlend`로 옮긴다([Animatio
 
 - **`previewBaseClip`:** 편집기가 가산 블렌드를 더해 보일 바탕 클립(`PreviewBasePose`)이다. UE는 표본을 고칠 때마다 이 값을 첫 `RefPoseSeq`로 다시 정한다(`UpdatePreviewBasePose`). 그 값과 같으면 null이고, 사용자가 따로 고른 것만 쓴다. Rocks는 비어 있을 때 표본의 기준 클립에서 구한다([블렌드 10.3.4절](../AnimationBlend/10-EditorDetail.ko.md) — 기준 pose로 쓰지 않는 `RefPoseSeq`는 세지 않는다). UE에서 일부러 비운 것은 구별하지 않는다.
 - **`analysis`:** 축마다의 분석 설정(`UBlendSpace::AnalysisProperties`)이고 원소 수는 `axisCount`다. 설정이 없거나 함수가 `None`이면 null이다. `ULinearAnalysisProperties`는 `axis`를, `UEulerAnalysisProperties`는 `angle`, `boneForward`, `boneRight`, `characterForward`, `characterUp`, `yawFrom`을 더 쓴다. 자리는 고른 쪽만 `bone`이나 `socket`으로 쓴다(`spaceBone`과 `spaceSocket`도 같다). 열거 값은 UE 이름이다. 그 밖의 클래스(플러그인이 더한 설정)는 `function`만 쓴다.
-- 이 셋(`includeInAnalyzeAll`, `previewBaseClip`, `analysis`)은 뒤에 더한 값이다(개정 83). 없는 묶음도 읽는다.
+- 이 셋(`includeInAnalyzeAll`, `previewBaseClip`, `analysis`)은 뒤에 더한 값이다(개정 85). 없는 묶음도 읽는다.
 
 ### 23.4 본별 프로필
 

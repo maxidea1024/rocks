@@ -80,4 +80,32 @@ FileStatus RegisterPreferredUiLanguages(const char*) noexcept {
     return {FileCode::Unsupported, 0};
 }
 
+FileStatus GetPreferredFormatLanguage(PreferredUiLanguages& out) noexcept {
+    out = {};
+    wchar_t name[LOCALE_NAME_MAX_LENGTH] = {};
+    // 돌려주는 글자 수는 끝 NUL을 포함한다.
+    const int chars = GetUserDefaultLocaleName(name, LOCALE_NAME_MAX_LENGTH);
+    if (chars <= 0) {
+        return {FileCode::SystemError, static_cast<uint32>(GetLastError())};
+    }
+
+    char tag[LOCALE_NAME_MAX_LENGTH] = {};
+    usize length = 0;
+    for (; name[length] != 0; ++length) {
+        if (name[length] > UiLanguageAsciiLast) {
+            ++out.skipped;
+            return {};
+        }
+
+        tag[length] = static_cast<char>(name[length]);
+    }
+
+    detail::AppendUiLanguageTag(out, tag, detail::TrimWindowsSortSuffix(tag, length));
+    return {};
+}
+
+FileStatus RegisterPreferredFormatLanguage(const char*) noexcept {
+    return {FileCode::Unsupported, 0};
+}
+
 } // namespace rocks::platform

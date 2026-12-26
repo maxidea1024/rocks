@@ -33,6 +33,8 @@ struct ClothSnapshot {
 
         Array<Mask> masks;
         Deformer deformer;
+        // 시뮬레이션 정점 색이 있는지다(마스크로 옮길 수 있음).
+        bool hasColors = false;
     };
 
     struct Cloth {

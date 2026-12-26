@@ -1,5 +1,6 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <Core/Diagnostics/Log.h>
+#include <ToolElements/Docking/DockTabGroup.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -69,9 +70,73 @@ void DockManager::CloseWindowTabs() noexcept {
     RebuildChildren();
 }
 
+void DockManager::CloseTabsInPlace() noexcept {
+    for (usize i = 0; i < tabs_.Size(); ++i) {
+        if (!tabs_[i].stack.IsNull()) {
+            CloseAt(i);
+        }
+    }
+}
+
+bool DockManager::KeepsPlace(StringView id) const noexcept {
+    const usize index = FindTab(id);
+    return index != MaxSize && !LocationOf(tabs_[index]).IsNull();
+}
+
 void DockManager::SetWindowHitTest(DockWindowHitTest&& callback) noexcept {
     EndDrag();
     windowHitTest_ = Move(callback);
+}
+
+void DockManager::SetTabGroup(DockTabGroup* group) noexcept {
+    group_ = group;
+}
+
+Result<void> DockManager::InvokeTab(StringView id) noexcept {
+    return group_ != nullptr ? group_->InvokeTab(id) : OpenTab(id);
+}
+
+Result<bool> DockManager::ShowInGroup(StringView id) noexcept {
+    return group_ != nullptr ? group_->ShowTab(id) : ShowInPlace(id);
+}
+
+Result<bool> DockManager::ShowInPlace(StringView id) noexcept {
+    if (FindTab(id) == MaxSize) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    const bool open = IsOpen(id);
+    if (SidebarSide(id) != DockSidebarSide::None || (!open && !CanRestoreTab(id))) {
+        return Result<bool>::Success(false);
+    }
+
+    const Result<void> shown = open ? ActivateTab(id) : OpenTab(id);
+    return shown ? Result<bool>::Success(true) : Result<bool>::Failure(shown.Error());
+}
+
+bool DockManager::IsOpenInGroup(StringView id) const noexcept {
+    return group_ != nullptr ? group_->IsTabOpen(id) : IsOpen(id);
+}
+
+bool DockManager::IsActiveInGroup(StringView id) const noexcept {
+    return group_ != nullptr ? group_->IsTabActive(id) : IsActive(id);
+}
+
+Result<void> DockManager::CloseInGroup(StringView id) noexcept {
+    if (group_ == nullptr) {
+        return IsOpen(id) ? CloseTab(id) : Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto closed = group_->CloseTab(id);
+    if (!closed) {
+        return Result<void>::Failure(closed.Error());
+    }
+
+    return closed.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+bool DockManager::FlashInGroup(StringView id) noexcept {
+    return group_ != nullptr ? group_->FlashTab(id) : FlashTab(id);
 }
 
 bool DockManager::RemoveChild(Element&) noexcept {
@@ -309,6 +374,16 @@ Result<DockTabInfo> DockManager::TabInfo(usize index) const noexcept {
     return Result<DockTabInfo>::Success(
         {tab.id.View(), tab.displayName.IsValid() ? &tab.displayName : nullptr, tab.group.View(),
          tab.role, tab.listed, !tab.stack.IsNull()});
+}
+
+Optional<DockTabInfo> DockManager::FindTabInfo(StringView id) const noexcept {
+    const usize index = FindTab(id);
+    if (index == MaxSize) {
+        return {};
+    }
+
+    auto info = TabInfo(index);
+    return info ? Optional<DockTabInfo>(info.Value()) : Optional<DockTabInfo>();
 }
 
 const Text* DockManager::DisplayName(StringView id) const noexcept {
@@ -782,6 +857,11 @@ Result<void> DockManager::CloseTab(StringView id) noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    CloseAt(i);
+    return Result<void>::Success();
+}
+
+void DockManager::CloseAt(usize i) noexcept {
     EndDrag();
     const auto stack = tabs_[i].stack;
     // 빈 묶음도 트리에 남아 자리를 지킨다(UE ETabState::ClosedTab — 자리를 차지하지는 않는다). 탭의
@@ -792,7 +872,6 @@ Result<void> DockManager::CloseTab(StringView id) noexcept {
     tabs_[i].hiddenPlace = place;
     RebuildChildren();
     DropViews(i);
-    return Result<void>::Success();
 }
 
 Result<void> DockManager::Dock(StringView id, StringView relativeTo, DockSide side,

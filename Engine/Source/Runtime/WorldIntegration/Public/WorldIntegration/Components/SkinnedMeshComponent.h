@@ -617,7 +617,6 @@ protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
-    void OnTransformUpdated() noexcept override;
 
     // 로드 사본의 공유 값이다(없으면 null). 사본을 오래 들고 있어야 하는 쪽(천 인스턴스 — Docs/
     // Design/ClothSimulation 13.3.5절)이 쓴다.

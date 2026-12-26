@@ -205,7 +205,7 @@ bool DrewSameArea(Span<const AudioPlaybackSnapshot> playbacks, usize index,
     return false;
 }
 
-void DrawListener(World& world, const AudioListenerSnapshot& listener) noexcept {
+void DrawListener(World& world, const AudioListenerPlace& listener) noexcept {
     const auto arrow = [&](const Vec3d& axis, Color color) noexcept {
         const Vec3d tip =
             listener.position + listener.rotation.RotateVector(axis) * ListenerArrowLength;
@@ -217,6 +217,11 @@ void DrawListener(World& world, const AudioListenerSnapshot& listener) noexcept 
     arrow(Vec3d(0.0, 1.0, 0.0), Color::Green());
     DrawDebugSphere(world, listener.position, ListenerRadius, ListenerSegments, Color::Magenta(),
                     false, -1.0f, DebugDepthGroup::Foreground);
+    // 거리를 재는 자리가 따로 있으면 노란 구다(3.64.5절).
+    if (listener.attenuationPosition) {
+        DrawDebugSphere(world, *listener.attenuationPosition, ListenerRadius, ListenerSegments,
+                        Color::Yellow(), false, -1.0f, DebugDepthGroup::Foreground);
+    }
 }
 
 // 듣는 자리가 든 영역은 노랑, 그 밖의 리버브 영역은 청록, 리버브를 쓰지 않는 영역은 회색이다.
@@ -412,7 +417,7 @@ void AudioWorldSubsystem::Visualize(World& world) noexcept {
 
         heardZone = listener.reverbZone;
         if (settings.listeners) {
-            DrawListener(world, listener);
+            DrawListener(world, listener.place);
         }
     }
 

@@ -96,7 +96,7 @@ Result<void> SkeletalMeshComponent::AdvanceInEditor(double deltaSeconds) noexcep
     context.unscaledDeltaSeconds = deltaSeconds;
     context.frameIndex = world.LastStep().frameIndex;
     TickSkeletalPose(context);
-    RefreshMorphTargets();
+    ApplyMorphTargets(context.frameIndex);
     isAdvancingInEditor_ = false;
     return Result<void>::Success();
 }

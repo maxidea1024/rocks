@@ -153,7 +153,7 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(MeshComponent 78 — 간접광 플래그 둘·SceneComponent
+    // 필드 수는 상속분을 포함한다(MeshComponent 80 — 복제 표지 둘·간접광 플래그 둘·SceneComponent
     // transformUpdated 사건 CM16a2a·NV2a canEverAffectNavigation·PhysicsModule 9.9.10절
     // alwaysCreatePhysicsState·5.4.1절 접촉 쌍 시작·끝 포함). SkinnedMeshComponent가
     // 32(physicsAssetOverride 포함 — PhysicsModule 9.5절, 에디터 데이터 빌드는 displayBones 하나
@@ -162,15 +162,15 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // 2·rootMotionMode — AnimationComposition 6.9절·7.2절, initialBlendInput —
     // AnimationBlend 6.6절, animationGraph·initialParameters·animationRandomSeed·그래프 이벤트 —
     // AnimationGraph 15장, postProcessGraph·postProcessEnabled·postProcessMaxLod — 같은 문서
-    // 19.9절, scriptAnimationStateChanged — 20.2절)을 더한다. Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a)는
-    // lightmapType 하나와 에디터 데이터 빌드의 EditorOnly
+    // 19.9절, scriptAnimationStateChanged — 20.2절)을 더한다. Primitive 굽기
+    // 필드(Docs/Design/Ignis 14.8.1절 IG3a)는 lightmapType 하나와 에디터 데이터 빌드의 EditorOnly
     // lightBakeSettings다(StaticMeshComponentTests와 같다).
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields =
-        78 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
+        84 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
     constexpr usize SkeletalFields = SkinnedFields + 56;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
@@ -356,6 +356,34 @@ TEST(SkinnedMesh_SharedLoadCopy) {
     CHECK(shared.morphCurves[0] == assets.Intern("Smile"));
     CHECK(!shared.HasRenderData() && shared.inverseBindMatrices.IsEmpty());
     CHECK(shared.generation != 0 && second->generation > shared.generation);
+}
+
+// 38.5절: 메시의 커브 정보도 morph 표시를 더하고, 두 에셋이 같은 이름을 써도 하나다.
+TEST(SkinnedMesh_MeshCurvesJoinMorphCurves) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        const auto add = [&](rocks::StringView name, bool morph) noexcept {
+            rocks::SkeletonCurveInfo curve(fixture.allocator);
+            curve.name = assets.Intern(name);
+            curve.isMorphTarget = morph;
+            curve.isMaterial = !morph;
+            return mesh->curves.TryPushBack(rocks::Move(curve)).IsOk();
+        };
+        REQUIRE(add("smile", true) && add("Frown", true) && add("Glow", false));
+    }
+
+    auto read = assets.Read(fixture.allocator);
+    REQUIRE(read);
+    const rocks::SkinnedMeshShared& shared = *read;
+    REQUIRE(shared.morphCurves.Size() == 2);
+    CHECK(shared.morphCurves[0] == assets.Intern("Smile"));
+    CHECK(shared.morphCurves[1] == assets.Intern("Frown"));
 }
 
 // 38.5절: 쿠킹 LOD가 있는데 bulk를 읽을 패키지가 없으면 렌더 몫만 비우고(Warning) pose 몫은

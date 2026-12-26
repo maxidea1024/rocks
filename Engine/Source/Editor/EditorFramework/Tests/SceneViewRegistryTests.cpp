@@ -42,6 +42,7 @@ namespace {
 
 // World 하나당 view 칸이다(렌더 장면 연결 RenderSceneMaxViewsPerWorld와 같은 수).
 constexpr usize ViewSlots = 8;
+constexpr double TickSeconds = 1.0 / 60.0;
 
 // 채울 때 자기 표시(nearPlane)를 남기고 부름·그려짐을 세는 공급자다.
 class CountingProvider final : public SceneViewProvider {
@@ -470,7 +471,9 @@ TEST(EditorFramework_SceneViewRegistryPostProcessChanged) {
     }));
     CHECK(edit([](PostProcessComponent& post) noexcept { return post.SetBlendWeight(0.5f); }));
     CHECK(edit([](PostProcessComponent& post) noexcept { post.SetPostProcessEnabled(false); }));
+    // 지운 Actor의 볼륨은 다음 Tick에 목록에서 빠진다.
     REQUIRE(world.DestroyActor(actor.Value()));
+    REQUIRE(world.Tick(TickSeconds));
     CHECK(notifies());
 
     // 다른 World의 공급자는 듣지 않는다.
@@ -534,6 +537,7 @@ TEST(EditorFramework_SceneViewRegistryFollowsSettings) {
         {
             config::ConfigContext settings(allocator, objects, config::ConfigContextOptions{});
             REQUIRE(settings.Initialize());
+            REQUIRE(settings.RegisterConsoleRegion("test"));
             config::DynamicVarDefinition definition;
             definition.name = "test.scene_view.amount";
             definition.help = "Scene view registry test value";

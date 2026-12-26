@@ -1,6 +1,7 @@
 #include "ClothingPanel.h"
 
 #include "../EditorMeshLog.h"
+#include "ClothAddMenu.h"
 #include "ClothDataList.h"
 #include "ClothDeformerSettings.h"
 #include "ClothMaskList.h"
@@ -12,6 +13,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/Button.h>
@@ -82,6 +84,10 @@ void ClothingPanel::Disconnect() noexcept {
         paintPanel_->Release();
     }
 
+    if (addMenu_) {
+        addMenu_->Release();
+    }
+
     makePaint_ = {};
     onSynced_ = {};
 }
@@ -102,6 +108,15 @@ Result<void> ClothingPanel::Initialize(Args&& args) noexcept {
     onSynced_ = Move(args.onSynced);
     paint_ = args.paint;
     makePaint_ = Move(args.makePaint);
+    auto addMenu = UniquePtr<ClothAddMenu>::TryMake(
+        allocator_, allocator_,
+        ClothAddMenu::Args{
+            .state = state_, .shaper = shaper_, .assets = args.assets, .browsing = args.browsing});
+    if (!addMenu) {
+        return Result<void>::Failure(addMenu.Error());
+    }
+
+    addMenu_ = Move(addMenu.Value());
     auto areas =
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Vertical);
     auto scroll = SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_);
@@ -173,10 +188,6 @@ Result<void> ClothingPanel::BuildAreas(ui::StackPanel& areas) noexcept {
     }
 
     if (ready) {
-        ready = BuildLodCombo();
-    }
-
-    if (ready) {
         ready = BuildAddMaskButton();
     }
 
@@ -184,7 +195,12 @@ Result<void> ClothingPanel::BuildAreas(ui::StackPanel& areas) noexcept {
         return ready;
     }
 
-    auto dataArea = MakeArea(Text(ClothingDataText), lodCombo_, dataList_);
+    auto dataControls = BuildDataControls();
+    if (!dataControls) {
+        return Result<void>::Failure(dataControls.Error());
+    }
+
+    auto dataArea = MakeArea(Text(ClothingDataText), dataControls.Value(), dataList_);
     auto maskArea = MakeArea(Text(ClothingMasksText), addMask_, maskList_);
     auto deformerArea = MakeArea(Text(ClothingDeformerText), {}, deformer_);
     if (!dataArea || !maskArea || !deformerArea) {
@@ -242,6 +258,28 @@ ClothingPanel::MakeArea(const Text& title, const SharedPtr<ui::Element>& control
     }
 
     return ready ? AreaResult::Success(area.Value()) : AreaResult::Failure(ready.Error());
+}
+
+Result<SharedPtr<ui::Element>> ClothingPanel::BuildDataControls() noexcept {
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+    auto line =
+        SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
+    auto add = addMenu_->MakeButton(*this);
+    if (!line || !add) {
+        return ElementResult::Failure(!line ? line.Error() : add.Error());
+    }
+
+    auto ready = BuildLodCombo();
+    if (ready) {
+        ready = line.Value()->TryAddSlot(
+            add.Value(), {.after = ClothingPanelInset, .alignment = ui::StackAlignment::Center});
+    }
+
+    if (ready) {
+        ready = line.Value()->TryAddSlot(lodCombo_, {.alignment = ui::StackAlignment::Center});
+    }
+
+    return ready ? ElementResult::Success(line.Value()) : ElementResult::Failure(ready.Error());
 }
 
 Result<void> ClothingPanel::BuildLodCombo() noexcept {
@@ -364,6 +402,7 @@ Result<void> ClothingPanel::BuildDetails(const SharedPtr<ui::Element>& details) 
 void ClothingPanel::Sync() noexcept {
     const bool selected = state_->SelectedCloth() != nullptr;
     const ui::Visibility shown = selected ? ui::Visibility::Visible : ui::Visibility::Collapsed;
+    addMenu_->Sync();
     dataList_->Sync();
     maskList_->Sync();
     deformer_->Sync();
@@ -428,6 +467,10 @@ Result<void> ClothingPanel::Arrange(const ui::Geometry& geometry) noexcept {
                     math::Max(0.0f, geometry.size.y - ClothingPanelInset * 2)};
     return splitter_->ArrangeIfNeeded(
         geometry.MakeChild(size, {1, 0, 0, 1, ClothingPanelInset, ClothingPanelInset}, {}, {}));
+}
+
+ClothAddMenu* ClothingPanel::AddMenu() const noexcept {
+    return addMenu_.Get();
 }
 
 ClothDataList* ClothingPanel::DataList() const noexcept {

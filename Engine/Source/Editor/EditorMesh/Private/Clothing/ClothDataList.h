@@ -5,7 +5,8 @@
 namespace rocks::editor {
 
 // Clothing 탭의 천 목록이다(Docs/Design/MeshEditor 12.5절 2 — UE SClothAssetSelector의 AssetList).
-// 문맥 메뉴는 Rename, Delete, "Delete LOD{n}"(LOD가 둘 이상)이다.
+// 문맥 메뉴는 Rename, Delete, "Delete LOD{n}"(LOD가 둘 이상),
+// Rebuild Asset Parameter Masks(LOD가 둘 이상일 때 켜짐)다.
 //
 // 사용 예:
 //   auto list = SharedPtr<ClothDataList>::TryMake(allocator, allocator, ClothList::Args{…});
@@ -28,6 +29,9 @@ protected:
     void Delete(uint32 item) noexcept override;
     TextLiteral EmptyText() const noexcept override;
     void FillMenu(ui::MenuBuilder& menu) noexcept override;
+
+private:
+    bool CanRebuildMasks() const noexcept;
 };
 
 } // namespace rocks::editor

@@ -390,9 +390,20 @@ TEST(EngineAudio_ReverbSendPaths) {
     REQUIRE(placed);
     REQUIRE(fixture.Frames(StartFrames));
     CHECK(fixture.audio->ControlStats().reverbSends == 0);
+    const auto sends = [](const AudioControlStats& stats) noexcept {
+        return stats.reverbSends == 1;
+    };
+    const auto silent = [](const AudioControlStats& stats) noexcept {
+        return stats.reverbSends == 0;
+    };
     fixture.audio->SetSceneListener(scene, Vec3d(-FarDistance, 0.0, 0.0), Quatd::Identity());
-    REQUIRE(RunUntil(
-        fixture, [](const AudioControlStats& stats) noexcept { return stats.reverbSends == 1; }));
+    REQUIRE(RunUntil(fixture, sends));
+    // 거리를 재는 자리를 따로 정하면 그 자리의 거리로 정한다(3.64.5절).
+    fixture.audio->SetSceneListenerAttenuation(scene, Vec3d());
+    REQUIRE(RunUntil(fixture, silent));
+    fixture.audio->SetSceneListener(scene, Vec3d(), Quatd::Identity());
+    fixture.audio->SetSceneListenerAttenuation(scene, Vec3d(-FarDistance, 0.0, 0.0));
+    REQUIRE(RunUntil(fixture, sends));
 }
 
 // CVar 상한: audio.mixer.maxbuses·maxeffects를 최대로 두어도 장치가 열린다(ReverbReturn 칸은 따로).

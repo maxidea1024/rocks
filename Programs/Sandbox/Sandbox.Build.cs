@@ -1,5 +1,6 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
+using static Rocks.Build.PackageText;
 
 // Executable for checking the engine vertical path. Wires windows, input, the graphics devices (D3D12/D3D11/OpenGL/Vulkan), Engine and World.
 // --self-test checks offscreen render results without a window. The sample renderer used for test drawing (SampleRenderer) lives in this
@@ -75,6 +76,8 @@ public sealed class SandboxProgram : ModuleRules
         // 39-EditorAssetSourceHost.ko.md section 39.3 item 3 — ES3).
         bool editorSource = sourceTarget && shaderProvider &&
             (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
+        // Name under the app icon (Docs/Design/Localization section 6.6).
+        PackageText appName = Loc("Sandbox.AppName", "Rocks Sandbox", note: "Application name under the home screen icon.");
         return new()
         {
             Name = sourceTarget ? "SandboxSource" : "Sandbox",
@@ -84,13 +87,16 @@ public sealed class SandboxProgram : ModuleRules
             Kind = NativeModuleKind.Executable,
             // Android builds Sandbox as an APK program (lib Sandbox .so loaded by NativeActivity — Docs/Design/AndroidPlatform.ko.md).
             AndroidPackage = !sourceTarget && context.Platform == NativePlatform.Android
-                ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"), Microphone: true)
+                ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"), Microphone: true, DisplayName: appName)
                 : null,
             // iOS builds Sandbox as an app bundle (Sandbox.app — Docs/Design/IosPlatform.ko.md section 9).
             // --microphone asks for the microphone, so both packages opt in (Docs/Design/AudioSystem section 3.57.45.7).
             IosPackage = !sourceTarget && context.Platform == NativePlatform.IOS
                 ? new IosPackage("com.rocks.sandbox", EngineContent: true,
-                    MicrophoneUsageDescription: "Sandbox plays the microphone back through the output device to check audio capture.")
+                    MicrophoneUsageDescription: Loc("Sandbox.MicrophoneUsage",
+                        "Sandbox plays the microphone back through the output device to check audio capture.",
+                        note: "Reason shown in the iOS microphone permission dialog."),
+                    DisplayName: appName)
                 : null,
             // EditorSource holds the source mode implementation (SandboxEditorSource), which includes the EditorAssetSourceHost headers; only the
             // module that depends on it compiles the folder.
@@ -106,7 +112,7 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_TOOL_FONTS={(toolFonts ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
             PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "UiInventorySample", "UiConversationSample", "InputActions", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
-                "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
+                "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "GameplayAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
