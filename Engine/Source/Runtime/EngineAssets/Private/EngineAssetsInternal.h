@@ -3,10 +3,14 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/ContentSignature.h>
 #include <Config/CVar.h>
+#include <Core/Diagnostics/LogCategory.h>
 #include <Object/ObjectRegistryOptions.h>
 
-// EngineAssets 모듈 안에서 함께 쓰는 CVar와 예산 읽기다(Docs/Design/AssetSystem 11.8절 3).
+// EngineAssets 모듈 안에서 함께 쓰는 로그 범주, CVar와 예산 읽기다(Docs/Design/AssetSystem 11.8절
+// 3).
 namespace rocks::engine_assets_detail {
+
+inline constexpr LogCategory LogEngineAssets{"EngineAssets"};
 
 extern BootCVar<String> CookedRootVar;
 extern BootCVar<String> RuntimeProfileVar;

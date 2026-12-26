@@ -865,11 +865,6 @@ void StaticMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
     DestroyRenderPrimitive();
 }
 
-void StaticMeshComponent::OnTransformUpdated() noexcept {
-    MeshComponent::OnTransformUpdated();
-    MarkRenderPrimitiveTransformDirty();
-}
-
 Result<void> StaticMeshComponent::OnRegister() noexcept {
     if (auto registered = MeshComponent::OnRegister(); !registered) {
         return registered;

@@ -10,7 +10,7 @@ namespace rocks::net {
 //
 // 이렇게 만든 값은 상태가 아니다. handle의 slot이 객체 번호의 자리에 들어 있어
 // NetObjectReference::IsNull이나 HasObject로 물으면 안 된다. 같은지만 본다.
-class NetCompareReferences final : public NetPartialReferences {
+class ROCKS_NETREPLICATION_API NetCompareReferences final : public NetPartialReferences {
 public:
     explicit NetCompareReferences(NamePool* names) noexcept : NetPartialReferences(names) {
     }

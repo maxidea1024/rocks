@@ -387,7 +387,7 @@ ObjectHandle CharacterMovementComponent::AttachmentRootOf(ObjectHandle component
 
 void CharacterMovementComponent::MoveCapsuleDirect(const Vec3d& delta, bool sweep) noexcept {
     // UE UpdatedComponent->MoveComponent(..., TeleportPhysics): 평면 제약을 거치지 않는다.
-    if (UpdatedComponent().IsNull() || !HasWorld()) {
+    if (UpdatedComponent().IsNull() || !HasWorld() || IsUpdatedMovedByServer()) {
         return;
     }
 

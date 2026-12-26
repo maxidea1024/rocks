@@ -115,18 +115,35 @@ TEST(NameComponent_RejectsWithReasonAndOffset) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// NFC 빠른 검사로 판정되는 이름(ASCII·한글)은 할당하지 않고, 애매한 결합 문자는 scratch를 쓴다.
-// 그 할당 실패는 OutOfMemory이고 reason은 None이다.
+// 분해하면 정규화기의 스택 자리(32글자)를 넘는 63 byte 이름이다. 앞의 것은 NFC(소문자 ᾂ + 점
+// 30개)이고, 뒤의 것은 같은 이름을 덜 합친 표기(ἂ + 점 29개 + 아래 이오타)라 NFC가 아니다.
+constexpr char LongMarksName[] = "\xE1\xBE\x82"
+                                 "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                 "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                 "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                 "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                 "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87";
+constexpr char LongMarksNotNfc[] = "\xE1\xBC\x82"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCD\x85";
+
+// 짧은 이름은 애매한 결합 문자가 있어도 할당하지 않고, 결합 문자가 길게 이어진 이름만 scratch를
+// 쓴다. 그 할당 실패는 OutOfMemory이고 reason은 None이다.
 TEST(NameComponent_NfcScratchAllocationFailureIsOutOfMemory) {
     SystemAllocator system;
     rocks::test::NFailAllocator allocator(system);
     allocator.FailOnAttempt(1);
     CHECK(ValidateNameComponent(View("Body_01"), allocator));
     CHECK(ValidateNameComponent(View("\xED\x95\x9C\xEA\xB8\x80"), allocator));
+    CHECK(ValidateNameComponent(View("q\xCC\x87"), allocator));
     CHECK(allocator.Attempts() == 0);
 
     NameComponentError reason = NameComponentError::Empty;
-    auto failed = ValidateNameComponent(View("q\xCC\x87"), allocator, &reason);
+    auto failed = ValidateNameComponent(View(LongMarksName), allocator, &reason);
     CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
     CHECK(reason == NameComponentError::None);
 
@@ -136,7 +153,7 @@ TEST(NameComponent_NfcScratchAllocationFailureIsOutOfMemory) {
     for (uint64 attempt = 1; attempt < 64 && !reachedVerdict; ++attempt) {
         allocator.FailOnAttempt(attempt);
         usize offset = 99;
-        auto result = ValidateNameComponent(View("A\xCC\x8A"), allocator, &reason, &offset);
+        auto result = ValidateNameComponent(View(LongMarksNotNfc), allocator, &reason, &offset);
         REQUIRE(!result);
         if (result.Error() == ErrorCode::InvalidArgument) {
             CHECK(reason == NameComponentError::NotNfc);
@@ -150,18 +167,18 @@ TEST(NameComponent_NfcScratchAllocationFailureIsOutOfMemory) {
     CHECK(reachedVerdict);
     // 위치를 묻지 않으면 위치 계산용 정규화를 하지 않는다(판정 할당만 있다).
     allocator.DisableFailure();
-    CHECK(ValidateNameComponent(View("A\xCC\x8A"), allocator, &reason).Error() ==
+    CHECK(ValidateNameComponent(View(LongMarksNotNfc), allocator, &reason).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(reason == NameComponentError::NotNfc);
     const uint64 verdictOnly = allocator.Attempts();
     allocator.DisableFailure();
     usize position = 99;
-    CHECK(ValidateNameComponent(View("A\xCC\x8A"), allocator, &reason, &position).Error() ==
+    CHECK(ValidateNameComponent(View(LongMarksNotNfc), allocator, &reason, &position).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(position == 0);
     CHECK(verdictOnly > 0 && verdictOnly < allocator.Attempts());
     allocator.DisableFailure();
-    CHECK(ValidateNameComponent(View("q\xCC\x87"), allocator));
+    CHECK(ValidateNameComponent(View(LongMarksName), allocator));
     CHECK(system.Stats().liveAllocations == 0);
 }
 
@@ -216,7 +233,7 @@ TEST(NameComponentKey_NonAsciiUsesCaselessKeyAndKeepsOutputOnFailure) {
     REQUIRE(TryMakeNameComponentKey(View("Ab"), out));
     CHECK(out.View() == View("x:ab"));
     failing.FailOnAttempt(1);
-    auto failed = TryMakeNameComponentKey(View("\xC3\x85"), out);
+    auto failed = TryMakeNameComponentKey(View(LongMarksName), out);
     CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
     CHECK(out.View() == View("x:ab"));
     failing.DisableFailure();

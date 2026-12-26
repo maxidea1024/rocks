@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
 #include <Gameplay/PlayerController.h>
+#include <Gameplay/PlayerSceneView.h>
 #include <Graphics/Device.h>
 #include <Graphics/VulkanExtensionRequests.h>
 #include <Input/InputState.h>
@@ -25,6 +26,12 @@ namespace rocks {
 
 class GameInstanceClient;
 class GameViewportUi;
+
+namespace ui {
+
+class WorldWidgetSubsystem;
+
+} // namespace ui
 
 } // namespace rocks
 
@@ -308,10 +315,16 @@ public:
 
     // 게임 viewport UI의 글꼴 서비스를 붙인다(null이면 뗀다 — Docs/Design/UiToolkit/
     // 53-Ut6Completion/53.07-Uh3Design.ko.md UH3e4). 게임 viewport를 기록하는 프레임마다 기록
-    // 앞뒤로 BeginFrame·Upload를 부른다. fonts는 붙어 있는 동안 산다. 게임 lane 전용이다.
+    // 앞뒤로 BeginFrame·Upload를 부르고, 바뀐 것을 화면과 월드 위젯에 알린다. fonts는 붙어 있는
+    // 동안 산다. 게임 lane 전용이다.
     void AttachFonts(SandboxFonts* fonts) noexcept {
         fonts_ = fonts;
     }
+
+    // 지금 게임 World의 월드 위젯을 화면과 렌더러에서 떼고 Element를 놓는다. 마지막 프레임 뒤, 글꼴
+    // 서비스와 게임 viewport를 부수기 전에 부른다(Element가 셰이퍼를 쓴다). 그 뒤로는 SubmitFrame을
+    // 부르지 않는다.
+    void ReleaseWorldWidgets(GameInstanceClient& client) noexcept;
 
     // 게임 lane UI 렌더러다(UI 에셋 해석기 UiAssetBrushes가 텍스처를 잇는다 — Docs/Design/
     // UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4c). 이 객체가 사는 동안 유효하다.
@@ -456,11 +469,32 @@ private:
     // 창 크기로 창 표면을 만들어 surface_와 크기를 정한다.
     Result<void> CreateWindowSurface(platform::Window& window) noexcept;
     // 게임 viewport UI와 상태 패널(overlay가 참일 때)의 UI 프레임을 그 프레임 arena에 만든다.
+    // surfaces에는 장면이 읽을 월드 위젯 표면을 넣는다(없으면 빈다). 화면 UI가 실패해도 유효하다.
     Result<ui::UiFramePacket> RecordUi(FrameArena& arena, bool overlay, GameInstanceClient* client,
-                                       const ScreenView& view) noexcept;
-    // 게임 viewport UI를 지금 창 크기로 맞추고 창 대상으로 buffer에 더한다.
-    Result<void> RecordGameViewport(ui::UiDrawBuffer& buffer, GameInstanceClient* client,
-                                    const ScreenView& view) noexcept;
+                                       const ScreenView& view,
+                                       ui::UiFramePacket& surfaces) noexcept;
+    // 게임 viewport UI를 지금 창 크기로 맞추고, 글꼴을 진행하고, 시점과 화면에 놓을 것을 정한다.
+    Result<void> PrepareGameViewport(GameInstanceClient* client, const ScreenView& view) noexcept;
+    // 준비한 게임 viewport UI를 창 대상으로 buffer에 더한다.
+    Result<void> RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept;
+    // 기록하며 새로 래스터한 글리프를 올리고 이번 프레임의 글꼴 실패를 알린다(이어지는 동안 한 번).
+    // widgets는 이번 프레임에 그린 월드 위젯 목록이다(없으면 null).
+    void UploadFonts(ui::WorldWidgetSubsystem* widgets) noexcept;
+    // 지금 게임 World의 월드 위젯 목록이다(World나 Subsystem이 없으면 null). 이번 프레임 안에서만
+    // 쓴다.
+    static ui::WorldWidgetSubsystem* FindWorldWidgets(GameInstanceClient* client) noexcept;
+    // 월드 위젯을 이 렌더러와 게임 화면에 잇고(이미 이었으면 그대로) 화면 공간 위젯을 놓는다
+    // (Docs/Design/UiToolkit 53.11.7절 UH6e4). 오류: 잇기·놓기의 오류.
+    Result<void> PlaceWorldWidgets(ui::WorldWidgetSubsystem& widgets) noexcept;
+    // 다시 그릴 월드 위젯을 표면만 있는 packet으로 만든다. 그릴 것이 없으면 빈 packet이다. 화면
+    // UI의 buffer를 빌리기 전에 부른다.
+    Result<ui::UiFramePacket> RecordWorldWidgets(FrameArena& arena,
+                                                 ui::WorldWidgetSubsystem& widgets) noexcept;
+    // view로 그린 화면을 보는 첫 플레이어의 시점이다.
+    PlayerSceneView PlayerViewOf(const ScreenView& view) const noexcept;
+    // 첫 플레이어의 PlayerController에 시점을 준다(Docs/Design/TouchInput.ko.md 5.5절). 게임 장면을
+    // 그리지 않으면 null이다.
+    void ShareSceneView(GameInstanceClient* client, const ScreenView* view) noexcept;
     // 첫 플레이어의 시점을 view로 정하고 게임 World의 디버그 글자를 게임 viewport에 보인다(없으면
     // 지운다 — Docs/Design/EngineRuntime 45.3절).
     void ShowGameDebugTexts(GameInstanceClient* client, const ScreenView& view) noexcept;
@@ -475,13 +509,13 @@ private:
     // (Docs/Design/Renderer 51.4.1절). 참인 프레임은 노출과 시간 이력을 새로 시작한다.
     // SceneViewOf가 프레임마다 한 번 부른다.
     bool SceneContentStarting(World& world) noexcept;
-    // 프로젝트 기본값·카메라 위치의 볼륨·카메라 층을 섞어 view 후처리에 싣는다(SceneViewOf가
-    // 부른다).
     // 카메라 경로와 view의 프레임 번호다(StartSceneClockWhenReady).
     uint64 SceneFrame() const noexcept {
         return sceneClockWhenReady_ ? contentFrames_ : submitted_;
     }
 
+    // 프로젝트 기본값·카메라 위치의 볼륨·카메라 층을 섞어 view 후처리에 싣는다(SceneViewOf가
+    // 부른다).
     void ApplyPostProcess(World& world, render::ViewDesc& out) noexcept;
 
     Allocator& allocator_;
@@ -554,6 +588,10 @@ private:
     bool gameViewportWarned_ = false;
     // 디버그 글자의 실패가 이어지는 동안 한 번만 알린다.
     bool debugTextsWarned_ = false;
+    // 월드 위젯의 실패가 이어지는 동안 한 번만 알린다.
+    bool worldWidgetsWarned_ = false;
+    // 이번 프레임의 글꼴 갱신 결과다.
+    ErrorCode fontError_ = ErrorCode::None;
     bool hdrOutputWarned_ = false;
     // 게임 UI 글꼴 갱신 실패의 Warning을 이미 남겼다(성공한 프레임이 오면 되돌린다).
     bool fontsWarned_ = false;

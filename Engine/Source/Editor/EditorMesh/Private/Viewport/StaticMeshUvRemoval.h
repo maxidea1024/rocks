@@ -89,6 +89,8 @@ public:
     void Release() noexcept;
 
     UvRemovalState State() const noexcept;
+    // 화면이 보이는 메시가 문서와 같은가다. 물을 곳이 없으면 화면은 저장된 메시다(SavedOnly).
+    AssetShownState ShownState() const noexcept;
     // 지울지 묻고, 그러라면 지우고 UV 보기를 끈다. 라이트맵 UV 만들기가 쓰는 채널이면 까닭만
     // 알린다. State가 Ready가 아니거나 이미 묻고 있으면 아무것도 하지 않는다.
     void Ask() noexcept;

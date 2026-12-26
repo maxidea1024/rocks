@@ -633,6 +633,184 @@ TEST(SparksLsp_SchemaFolders) {
 
 namespace {
 
+constexpr usize WatchedSteps = 5;
+
+// 각본을 차례로 주는 채널이다. 앞 각본의 메시지를 서버가 모두 처리하고 다음 입력을 물을 때 디스크를
+// 바꾼 뒤 다음 각본을 준다(시각이 아니라 읽기 차례로 정해진다).
+class WatchedChannel final : public MessageChannel {
+public:
+    WatchedChannel(Allocator& allocator, const LspFolder& folder,
+                   Span<const LspScript* const> scripts) noexcept
+        : output(allocator), log(allocator), allocator_(&allocator), folder_(&folder),
+          scripts_(scripts) {
+    }
+
+    Result<usize> Read(Span<char> buffer) noexcept override {
+        while (step_ < scripts_.Size() && at_ == scripts_[step_]->text.ByteCount()) {
+            ++step_;
+            at_ = 0;
+            CHECK(ChangeDisk());
+        }
+
+        if (step_ == scripts_.Size()) {
+            return Result<usize>::Success(0);
+        }
+
+        const StringView text = scripts_[step_]->text.View();
+        const usize rest = text.ByteCount() - at_;
+        const usize count = rest < buffer.Size() ? rest : buffer.Size();
+        for (usize index = 0; index < count; ++index) {
+            buffer[index] = text.Data()[at_ + index];
+        }
+
+        at_ += count;
+        return Result<usize>::Success(count);
+    }
+
+    Result<void> Write(StringView bytes) noexcept override {
+        return output.TryAppend(bytes);
+    }
+
+    void Log(StringView line) noexcept override {
+        static_cast<void>(log.TryAppend(line));
+    }
+
+    String output;
+    String log;
+
+private:
+    // step_번째 각본 앞의 디스크 변경이다.
+    bool ChangeDisk() noexcept {
+        switch (step_) {
+        case 1:
+            return folder_->Remove("Schemas/Engine.sparkbind.json");
+        case 2:
+            return LspCopySchema(*allocator_, *folder_, "Schemas") &&
+                   folder_->Write("Game/Other.spark", "import Nope;\n");
+        case 3:
+            return folder_->Write("Game/Main.spark", "import Nope;\n") &&
+                   folder_->Remove("Game/Other.spark");
+        default:
+            return true;
+        }
+    }
+
+    Allocator* allocator_;
+    const LspFolder* folder_;
+    Span<const LspScript* const> scripts_;
+    usize step_ = 0;
+    usize at_ = 0;
+};
+
+// `workspace/didChangeWatchedFiles`의 항목 하나를 params 뒤에 붙인다.
+void AppendWatched(Allocator& allocator, String& params, StringView uri, uint32 type) noexcept {
+    CHECK(params.TryAppend(params.IsEmpty() ? "{\"changes\":[" : ","));
+    CHECK(params.TryAppend("{\"uri\":"));
+    LspQuote(params, uri);
+    StringBuilder<32> tail(allocator);
+    tail.AppendFormat(",\"type\":{}}}", type);
+    CHECK(params.TryAppend(tail.View()));
+}
+
+} // namespace
+
+// 디스크에서 바뀐 파일의 알림(10.4절 — 개정 35)이 분석을 다시 돌린다: 지운·되살린 schema, 새 원문,
+// 지운 원문. 열린 문서의 저장만이면 돌리지 않는다.
+TEST(SparksLsp_WatchedFileChangesReanalyze) {
+    constexpr StringView Method = "workspace/didChangeWatchedFiles";
+    constexpr uint32 Created = 1;
+    constexpr uint32 Saved = 2;
+    constexpr uint32 Deleted = 3;
+    constexpr StringView MainText = "class C : ScriptableComponent {\n}\n";
+    SystemAllocator allocator;
+    {
+        LspFolder folder(allocator);
+        REQUIRE(folder.Write("Game/SparksPackage.json5", LspTestFullManifest));
+        REQUIRE(folder.Write("Game/Main.spark", MainText));
+        REQUIRE(LspCopySchema(allocator, folder, "Schemas"));
+        const String root = folder.UriOf("");
+        const String main = folder.UriOf("Game/Main.spark");
+        const String other = folder.UriOf("Game/Other.spark");
+        const String schema = folder.UriOf("Schemas/Engine.sparkbind.json");
+
+        String options(allocator);
+        CHECK(options.TryAppend("{\"capabilities\":{},\"rootUri\":"));
+        LspQuote(options, root.View());
+        CHECK(options.TryAppend(",\"initializationOptions\":{\"schemas\":[\"Schemas\"]}}"));
+        LspScript start(allocator);
+        start.Call(1, "initialize", options.View())
+            .Notify("initialized")
+            .Open(main.View(), 1, MainText);
+
+        // schema를 지웠다 — 기반 타입을 모른다.
+        String removed(allocator);
+        AppendWatched(allocator, removed, schema.View(), Deleted);
+        CHECK(removed.TryAppend("]}"));
+        LspScript second(allocator);
+        second.Notify(Method, removed.View());
+
+        // schema가 돌아오고 새 원문이 생겼다.
+        String restored(allocator);
+        AppendWatched(allocator, restored, schema.View(), Created);
+        AppendWatched(allocator, restored, other.View(), Created);
+        CHECK(restored.TryAppend("]}"));
+        LspScript third(allocator);
+        third.Notify(Method, restored.View());
+
+        // Other는 이미 지워졌지만 열린 Main의 저장만 알린다 — 분석하지 않아 Other의 진단이 남는다.
+        // 모양이 틀린 알림도 분석하지 않는다.
+        String saved(allocator);
+        AppendWatched(allocator, saved, main.View(), Saved);
+        CHECK(saved.TryAppend("]}"));
+        LspScript fourth(allocator);
+        fourth.Notify(Method, saved.View())
+            .Notify(Method, "{\"changes\":[]}")
+            .Notify(Method, "{}")
+            .Tokens(2, main.View());
+
+        // Other의 지움까지 알리면 그 진단을 지운다. 열린 Main은 편집기 내용이라 진단이 없다.
+        String both(allocator);
+        AppendWatched(allocator, both, main.View(), Saved);
+        AppendWatched(allocator, both, other.View(), Deleted);
+        CHECK(both.TryAppend("]}"));
+        LspScript fifth(allocator);
+        fifth.Notify(Method, both.View()).End(3);
+
+        const LspScript* const scripts[WatchedSteps] = {&start, &second, &third, &fourth, &fifth};
+        WatchedChannel channel(allocator, folder, scripts);
+        CHECK(RunLanguageServer(allocator, platform::PhysicalFileSystem(), {}, channel) ==
+              LspTestClean);
+        LspExpectText(channel.log.View(),
+                      "sparks-lsp: 'workspace/didChangeWatchedFiles' has no changes; it is "
+                      "ignored\n",
+                      "watched files log");
+        const StringView output = channel.output.View();
+        LspExpectText(LspPublishText(allocator, output, root.View()).View(),
+                      "Game/Main.spark v1 [S0318 0:10-0:29]\n"
+                      "Game/Main.spark v1 []\n"
+                      "Game/Other.spark [S0301 0:7-0:11]\n"
+                      "Game/Other.spark []\n",
+                      "watched files");
+        // 마지막 지움은 넷째 각본의 응답(id 2) 뒤다 — 저장 알림이 분석하지 않았다.
+        Array<String> bodies(allocator);
+        REQUIRE(LspBodies(output, bodies, allocator));
+        usize tokens = bodies.Size();
+        usize lastPublish = bodies.Size();
+        for (usize at = 0; at < bodies.Size(); ++at) {
+            const StringView body = bodies[at].View();
+            tokens = body.Contains("\"id\":2,") ? at : tokens;
+            lastPublish = body.Contains("textDocument/publishDiagnostics") ? at : lastPublish;
+        }
+
+        CHECK(tokens < lastPublish);
+        CHECK(lastPublish < bodies.Size());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+namespace {
+
 // 폴더 항목 이름을 모은다(이름 byte 순 — 파일 체계 순서 그대로가 아니라 정렬한다).
 struct LspListed {
     explicit LspListed(Allocator& allocator) noexcept : names(allocator), folders(allocator) {

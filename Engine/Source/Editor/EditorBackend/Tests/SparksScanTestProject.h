@@ -2,6 +2,7 @@
 
 #include <cstdio>
 
+#include <Core/Text/StringView.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
 #include <TestSupport/Test.h>

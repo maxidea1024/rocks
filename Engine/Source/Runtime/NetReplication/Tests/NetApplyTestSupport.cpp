@@ -37,9 +37,11 @@ StringView NameOf(HostCall call) noexcept {
 } // namespace
 
 ApplyRig::ApplyRig(ReplicationTypes& types_, Allocator* objects,
-                   const NetServerReplicationDesc& desc) noexcept
-    : types(types_), server(types_, desc), client(types_, {}, objects), trace(types_.allocator),
-      known_(types_.allocator), served_(types_.allocator), parts_(types_.allocator) {
+                   const NetServerReplicationDesc& desc,
+                   const NetClientReplicationDesc& clientDesc) noexcept
+    : types(types_), server(types_, desc), client(types_, clientDesc, objects),
+      trace(types_.allocator), known_(types_.allocator), served_(types_.allocator),
+      parts_(types_.allocator) {
     auto added = server.replication.AddConnection(0);
     REQUIRE(added);
     connection = added.Value();

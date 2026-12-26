@@ -265,7 +265,7 @@ FileStatus EnumerateLocalChannels(const char* prefix, usize prefixBytes, uint32*
 | DB4 | `VmValueView`, `SparksDebugLink`, `ScriptDebug`, Strata 셸 채널 | 통신 왕복과 버전 불일치, 실제 World에서 정지·재개, 끊기면 이어 감, 정지 시간이 delta에 없음, 정지 중 reload, 객체 필드 읽기와 쓰기, 프로그램의 서비스에 묶임 |
 | DB5a | `SparksLsp dap` | 실제 게임 쪽 제어기와 메모리 채널로 이은 DAP 대화(정지·step·값 읽기와 쓰기·원문 불일치·pause·다시 붙기), 틀린 요청의 까닭, 틀린 메시지로 죽지 않음 |
 | DB5b | `InsertProbe`·`SetProbe`, 조건·횟수·메시지, watch 식 | 식의 진단, 조건·횟수·메시지, 식이 게임의 상태와 난수를 바꾸지 않음, 예산 초과와 fault의 표시 |
-| DB6a | 프로세스 목록, VS Code 확장 | 묻기 직후 붙기를 되풀이해도 거절되지 않음, 말없는 연결, 붙은 게임의 종류, `--list` 출력, 확장 컴파일과 실제 VS Code에서 붙기 |
+| DB6a | 프로세스 목록, VS Code 확장 | 묻기 직후 붙기를 되풀이해도 거절되지 않음, 말없는 연결, 붙은 게임의 종류, `--list` 출력, 확장 컴파일과 실제 VS Code에서 붙기(2026-12-26 확인: VS Code 1.151.1, Strata Tryout — breakpoint·조건·로그 메시지·step 셋·조사식·값 쓰기·pause·떼기) |
 | DB6b | `allProcesses` | 세션 더하기 요청의 모양, 나중에 뜬 process, 다른 디버거가 붙은 process, 요청을 모르는 편집기 |
 | DB6c | Strata 정지 화면 | 화면 스냅샷, 정지 중 편집 막힘(허락한 단추만 눌림, 키와 끌기 버림), hook을 부르지 않음, 첫 `Awake`의 정지에서 Stop, `continued` 알림, 들어갈 수 없는 자리의 정지 |
 

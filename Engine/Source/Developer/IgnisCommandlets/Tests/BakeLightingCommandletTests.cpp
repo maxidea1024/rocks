@@ -155,13 +155,13 @@ bool WithSavedLevel(BakeScene& scene, StringView directory, AssetId id, Fn&& fn)
         return false;
     }
 
-    BakeLightingWorld world(scene.allocator);
+    EditorLevelWorld world(scene.allocator);
     AssetDiagnostic diagnostic;
-    if (!world.Open(session, nullptr, {})) {
+    if (!OpenSessionWorld(session, world)) {
         return false;
     }
 
-    auto level = world.OpenLevel(id, true, diagnostic);
+    auto level = world.OpenLevel(id, true, &diagnostic);
     if (!level || level.Value().readOnly) {
         return false;
     }
@@ -197,13 +197,13 @@ bool IsBaking(void* context) noexcept {
 Result<void> PlaceBlockPrefab(BakeScene& scene, EditSession& session) noexcept {
     EditorPackageSet& packages = session.service->Packages();
     auto path = ParseLogicalPath(scene.allocator, "/Game/CornellBox/P_Block");
-    BakeLightingWorld world(scene.allocator);
+    EditorLevelWorld world(scene.allocator);
     AssetDiagnostic diagnostic;
-    if (!path || !world.Open(session, nullptr, {})) {
+    if (!path || !OpenSessionWorld(session, world)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto level = world.OpenLevel(CornellLevelId, true, diagnostic);
+    auto level = world.OpenLevel(CornellLevelId, true, &diagnostic);
     if (!level) {
         return Result<void>::Failure(level.Error());
     }

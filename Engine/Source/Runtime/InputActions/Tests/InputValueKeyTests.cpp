@@ -178,6 +178,9 @@ constexpr ExpectedKeyName ExpectedKeyNames[] = {
     {InputKey::FromTouch(7), "Touch8"},
     {InputKey::FromTouch(8), "Touch9"},
     {InputKey::FromTouch(9), "Touch10"},
+    {InputKey::FromGesture(TouchGesture::Pinch), "Gesture_Pinch"},
+    {InputKey::FromGesture(TouchGesture::Rotate), "Gesture_Rotate"},
+    {InputKey::FromGesture(TouchGesture::Flick), "Gesture_Flick"},
 };
 
 } // namespace
@@ -302,6 +305,68 @@ TEST(InputActionKey_ReadsInputState) {
     CHECK(!InputKey::FromTouch(65536).IsValid() && !InputKey::FromTouch(MaxTouches).IsValid());
 }
 
+// TouchInput 5.2절: 제스처 키 — 진행 중에만 값이 있고 끝나면 0이다. Flick은 한 프레임이고, 정확히
+// 오른쪽이면 360도다. InputState에는 제스처가 없어 ReadKey는 빈 표본이다.
+TEST(InputActionKey_ReadsGestures) {
+    constexpr float FrameSeconds = 0.05f;
+    InputState state;
+    TouchGestureRecognizer recognizer;
+    const auto read = [&](TouchGesture gesture) noexcept {
+        return ReadGestureKey(recognizer, gesture);
+    };
+    KeySample sample = read(TouchGesture::Pinch);
+    CHECK(!sample.down && !sample.pressed && !sample.released && sample.raw.value.x == 0.0);
+    CHECK(sample.raw.type == InputValueType::Axis1D);
+
+    Frame(state, {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)});
+    recognizer.Update(state, FrameSeconds);
+    sample = read(TouchGesture::Pinch);
+    CHECK(sample.down && sample.pressed && NearValue(sample.raw.value.x, 1.0));
+    sample = read(TouchGesture::Rotate);
+    CHECK(sample.down && sample.pressed && sample.raw.value.x == 0.0);
+    CHECK(!ReadKey(state, 0, InputKey::FromGesture(TouchGesture::Pinch)).down);
+
+    Frame(state, {InputEvent::TouchMoved(1, 200.0f, 0.0f)});
+    recognizer.Update(state, FrameSeconds);
+    sample = read(TouchGesture::Pinch);
+    CHECK(sample.down && !sample.pressed && NearValue(sample.raw.value.x, 4.0));
+
+    // 끝난 프레임: 값은 0이다(UE는 마지막 값이 남는다 — TD17).
+    Frame(state, {InputEvent::TouchEnded(1, 200.0f, 0.0f)});
+    recognizer.Update(state, FrameSeconds);
+    sample = read(TouchGesture::Pinch);
+    CHECK(!sample.down && sample.released && sample.raw.value.x == 0.0);
+
+    struct FlickCase {
+        float x;
+        float y;
+        double degrees;
+    };
+
+    const FlickCase cases[] = {{150.0f, 0.0f, 360.0}, {0.0f, -150.0f, 90.0}};
+    for (const FlickCase& flick : cases) {
+        InputState finger;
+        TouchGestureRecognizer single;
+        Frame(finger, {InputEvent::TouchBegan(0, 0.0f, 0.0f)});
+        single.Update(finger, FrameSeconds);
+        Frame(finger, {InputEvent::TouchMoved(0, flick.x, flick.y)});
+        single.Update(finger, FrameSeconds);
+        CHECK(!ReadGestureKey(single, TouchGesture::Flick).pressed);
+        Frame(finger, {InputEvent::TouchEnded(0, flick.x, flick.y)});
+        single.Update(finger, FrameSeconds);
+        sample = ReadGestureKey(single, TouchGesture::Flick);
+        CHECK(!sample.down && sample.pressed && sample.released);
+        CHECK(fabs(sample.raw.value.x - flick.degrees) < 1.0e-3);
+        Frame(finger);
+        single.Update(finger, FrameSeconds);
+        sample = ReadGestureKey(single, TouchGesture::Flick);
+        CHECK(!sample.pressed && sample.raw.value.x == 0.0);
+    }
+
+    // 범위 밖 제스처는 빈 표본이다.
+    CHECK(!ReadGestureKey(recognizer, TouchGesture::Count).down);
+}
+
 // 2.2절: 키 이름은 UE EKeys 이름이고 왕복한다(대소문자 무시). 모르는 이름은 NotFound다.
 TEST(InputActionKey_NamesRoundTrip) {
     CHECK(InputKeyName(InputKey::FromKey(Key::Space)) == StringView("SpaceBar"));
@@ -328,12 +393,17 @@ TEST(InputActionKey_NamesRoundTrip) {
 
     CHECK(sizeof(ExpectedKeyNames) / sizeof(ExpectedKeyNames[0]) ==
           (KeyCount - 1) + MouseButtonCount + MouseAxisKeyCount + GamepadButtonCount +
-              GamepadAxisKeyCount + MaxTouches);
+              GamepadAxisKeyCount + MaxTouches + TouchGestureCount);
 
     uint32 checked = 0;
+    bool slots[InputKeySlotCount] = {};
     const auto roundTrip = [&](InputKey key) noexcept {
         auto parsed = ParseInputKey(InputKeyName(key));
         CHECK(parsed && parsed.Value() == key);
+        // 고정 번호는 범위 안이고 겹치지 않는다.
+        const uint32 slot = InputKeySlot(key);
+        CHECK(slot < InputKeySlotCount && !slots[slot]);
+        slots[slot < InputKeySlotCount ? slot : 0] = true;
         ++checked;
     };
     for (uint32 code = 1; code < KeyCount; ++code) {
@@ -360,12 +430,19 @@ TEST(InputActionKey_NamesRoundTrip) {
         roundTrip(InputKey{InputKeyKind::Touch, static_cast<uint16>(code)});
     }
 
+    for (uint32 code = 0; code < TouchGestureCount; ++code) {
+        roundTrip(InputKey{InputKeyKind::Gesture, static_cast<uint16>(code)});
+    }
+
     CHECK(checked == (KeyCount - 1) + MouseButtonCount + MouseAxisKeyCount + GamepadButtonCount +
-                         GamepadAxisKeyCount + MaxTouches);
+                         GamepadAxisKeyCount + MaxTouches + TouchGestureCount);
+    CHECK(InputKeySlot(InputKey{}) == InputKeySlotCount);
     auto lower = ParseInputKey("gamepad_faceButton_bottom");
     CHECK(lower && lower.Value() == InputKey::FromGamepadButton(GamepadButton::South));
     auto missing = ParseInputKey("Gamepad_LeftTrigger");
     CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    // UE 인식기도 만들지 않는 제스처의 키는 없다(TouchInput 5.2절).
+    CHECK(ParseInputKey("Gesture_Pan").Error() == ErrorCode::NotFound);
     CHECK(!ParseInputKey("None"));
     CHECK(!ParseInputKey(""));
 
@@ -373,8 +450,39 @@ TEST(InputActionKey_NamesRoundTrip) {
     CHECK(InputKey::FromGamepadAxis(GamepadAxisKey::LeftX).IsAxis());
     CHECK(InputKey::FromGamepadButton(GamepadButton::Start).IsGamepad());
     CHECK(InputKey::FromTouch(3).IsTouch() && !InputKey::FromTouch(3).IsAxis());
+    const InputKey pinch = InputKey::FromGesture(TouchGesture::Pinch);
+    CHECK(pinch.IsGesture() && pinch.IsAxis() && !pinch.IsTouch() && !pinch.IsGamepad());
+    CHECK(pinch.RawType() == InputValueType::Axis1D && !InputKey::FromTouch(0).IsGesture());
+    CHECK(!InputKey::FromGesture(TouchGesture::Count).IsValid());
     CHECK(InputKey::FromKey(Key::W).RawType() == InputValueType::Boolean);
     CHECK(InputKey::FromGamepadAxis(GamepadAxisKey::LeftStick).RawType() == InputValueType::Axis2D);
+}
+
+// 끊긴 놓임을 표본이 알린다: 키보드(두 Enter 포함), 마우스 단추, 터치.
+TEST(InputActions_KeySampleTellsCancelledReleases) {
+    InputState state;
+    const InputKey keys[] = {InputKey::FromKey(Key::E), InputKey::FromKey(Key::Enter),
+                             InputKey::FromMouseButton(MouseButton::Left), InputKey::FromTouch(2)};
+    const InputEvent down[] = {InputEvent::KeyDown(Key::E), InputEvent::KeyDown(Key::NumpadEnter),
+                               InputEvent::MouseDown(MouseButton::Left),
+                               InputEvent::TouchBegan(2, 1.0f, 1.0f)};
+    const InputEvent up[] = {InputEvent::KeyUp(Key::E), InputEvent::KeyUp(Key::NumpadEnter),
+                             InputEvent::MouseUp(MouseButton::Left),
+                             InputEvent::TouchEnded(2, 1.0f, 1.0f)};
+    const InputEvent lost = InputEvent::FocusLost();
+    for (bool cancelled : {false, true}) {
+        state.BeginFrame(Span<const InputEvent>(down, 4));
+        for (InputKey key : keys) {
+            CHECK(ReadKey(state, 0, key).pressed && !ReadKey(state, 0, key).cancelled);
+        }
+
+        state.BeginFrame(cancelled ? Span<const InputEvent>(&lost, 1)
+                                   : Span<const InputEvent>(up, 4));
+        for (InputKey key : keys) {
+            const KeySample sample = ReadKey(state, 0, key);
+            CHECK(sample.released && sample.cancelled == cancelled);
+        }
+    }
 }
 
 } // namespace input_value_key_tests_file

@@ -107,6 +107,12 @@ ROCKS_CORE_API StringView GetScript(char32_t codePoint) noexcept;
 // IsScriptCode("latn")·IsScriptCode("Kore")·IsScriptCode("") 거짓.
 ROCKS_CORE_API bool IsScriptCode(StringView code) noexcept;
 
+// code가 오른쪽에서 왼쪽으로 쓰는 문자 체계인지다: 그 Script의 글자가 Bidi_Class R이나 AL이다(ICU
+// uscript_isRightToLeft와 같은 뜻). Script 값이 아니면(IsScriptCode가 거짓) 거짓이다. 언어의 방향은
+// Localization의 IsRightToLeftCulture가 준다. 예: IsRightToLeftScript("Arab")·("Hebr") 참,
+// ("Latn")·("Zyyy")·("Kore") 거짓.
+ROCKS_CORE_API bool IsRightToLeftScript(StringView code) noexcept;
+
 // 단순 case folding 한 글자(없으면 그대로)다.
 ROCKS_CORE_API char32_t SimpleCaseFold(char32_t codePoint) noexcept;
 

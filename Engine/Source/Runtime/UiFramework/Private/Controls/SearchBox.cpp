@@ -211,9 +211,10 @@ Result<void> SearchBox::SetText(StringView text) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    const bool changed = text != GetText();
     auto set = box_->Editor().SetText(text);
-    if (set) {
-        // 앱이 넣은 글이 이긴다. 앞서 친 글의 늦춘 알림이 뒤늦게 가지 않게 버린다.
+    // 바꾼 글 뒤에 앞서 친 글을 알리면 상자와 받는 쪽이 어긋난다.
+    if (set && changed) {
         hasPending_ = false;
         timer_.Reset();
     }

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -30,7 +31,7 @@ public static class FloatingPointArguments
 
     // 배포 대상 인자(-mmacosx-version-min= 등)는 target triple에 들어가므로 모델 인자가 아니다.
     private static readonly Regex DeploymentTarget = new("^-m[a-z][a-z0-9-]*-version-min=",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// argument가 FP 모델 인자인지다. 판정은 대소문자를 구분한다.

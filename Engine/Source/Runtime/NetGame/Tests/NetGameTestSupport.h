@@ -174,6 +174,11 @@ struct PeerClient final : public NetSessionClientHandler {
         ++accepted;
         worldNumber = message.worldNumber;
         serverTick = message.serverTick;
+        stateChecks = message.stateChecks;
+        if (state != nullptr) {
+            state->OnJoinAccepted(message);
+        }
+
         CHECK(worldName.TryAssign(message.worldName));
         CHECK(session.TryReportWorldReady());
     }
@@ -188,20 +193,23 @@ struct PeerClient final : public NetSessionClientHandler {
         CHECK(text.TryAssign(end.text));
     }
 
-    // 엔진이 없으므로 받은 상태를 읽지 않고 받았다고만 한다.
-    NetFrameOutcome OnFrame(NetConnection&, NetFrameKind kind, NetBitReader&) noexcept override {
+    // 엔진이 없으므로 state가 없으면 받은 상태를 읽지 않고 받았다고만 한다.
+    NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
+                            NetBitReader& reader) noexcept override {
         if (refusesFrames) {
             ++refused;
             return NetFrameOutcome::Retry;
         }
 
         frames += kind == NetFrameKind::State;
-        return NetFrameOutcome::Accepted;
+        return state != nullptr ? state->OnFrame(connection, kind, reader)
+                                : NetFrameOutcome::Accepted;
     }
 
-    NetFrameOutcome OnMessage(NetConnection&, Span<const uint8>) noexcept override {
+    NetFrameOutcome OnMessage(NetConnection& connection,
+                              Span<const uint8> message) noexcept override {
         ++messages;
-        return NetFrameOutcome::Accepted;
+        return state != nullptr ? state->OnMessage(connection, message) : NetFrameOutcome::Accepted;
     }
 
     String worldName{NetAllocator()};
@@ -215,10 +223,13 @@ struct PeerClient final : public NetSessionClientHandler {
     uint32 frames = 0;
     uint32 messages = 0;
     uint32 refused = 0;
+    uint8 stateChecks = 0;
     // 받지 못한 것으로 한다. 서버는 그 패킷을 잃은 것으로 안다.
     bool refusesFrames = false;
     bool connected = false;
     bool stalled = false;
+    // 있으면 받은 상태를 이것이 읽는다. 세션보다 오래 산다.
+    NetSessionClientHandler* state = nullptr;
     NetSessionClient session;
 };
 
@@ -238,24 +249,50 @@ struct PeerServer final : public NetSessionServerHandler {
 
     void OnPlayerReady(NetSessionPlayer& player) noexcept override {
         ++ready;
+        if (state != nullptr) {
+            state->OnPlayerReady(player);
+        }
+
         if (startPlayers) {
             CHECK(session.TryStartPlayer(player));
         }
     }
 
-    // 내용 없는 State frame이다.
-    bool WriteFrames(NetSessionPlayer&, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override {
         if (stateFrames > 0) {
+            // 머리도 다 들지 않은 State frame이다.
             --stateFrames;
             packet.BeginFrame(NetFrameKind::State).WriteBits(1, 8);
             CHECK(packet.EndFrame());
+            return false;
         }
 
-        return false;
+        return state != nullptr && state->WriteFrames(player, packet);
+    }
+
+    NetFrameOutcome OnMessage(NetSessionPlayer& player,
+                              Span<const uint8> message) noexcept override {
+        return state != nullptr ? state->OnMessage(player, message) : NetFrameOutcome::Rejected;
+    }
+
+    void OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept override {
+        if (state != nullptr) {
+            state->OnMessageDelivered(player, sequence);
+        }
+    }
+
+    void OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept override {
+        if (state != nullptr) {
+            state->OnPacketFate(player, fate);
+        }
     }
 
     void OnPlayerLeft(NetSessionPlayer& player) noexcept override {
         ++left;
+        if (state != nullptr) {
+            state->OnPlayerLeft(player);
+        }
+
         leftReason = player.Connection().CloseReason();
     }
 
@@ -269,6 +306,8 @@ struct PeerServer final : public NetSessionServerHandler {
     bool startPlayers = true;
     bool running = false;
     NetAuthNone openAuth;
+    // 있으면 접속자의 상태를 이것이 보낸다. 세션보다 오래 산다.
+    NetSessionServerHandler* state = nullptr;
     NetSessionServer session;
 };
 
@@ -483,8 +522,8 @@ struct Table {
         peer.connected = true;
     }
 
-    // 상대 서버를 띄운다.
-    void Serve(StringView world, uint16 tickRate = 30) noexcept {
+    // 상대 서버를 띄운다. stateChecks는 접속하는 쪽에 알리기만 한다.
+    void Serve(StringView world, uint16 tickRate = 30, uint8 stateChecks = 0) noexcept {
         NetSessionServerDesc desc;
         desc.endpoint.serverKey = MakeServerKey();
         desc.endpoint.socket.memoryNetwork = &network;
@@ -493,6 +532,7 @@ struct Table {
         desc.worldName = world;
         desc.worldOptions = "?mode=ctf";
         desc.tickRate = tickRate;
+        desc.stateChecks = stateChecks;
         desc.auth = &server.openAuth;
         REQUIRE(server.session.TryInitialize(Move(desc), server));
         server.running = true;
@@ -533,6 +573,26 @@ struct Table {
     NetConnectDesc connect;
     NetTick tick{1};
 };
+
+// 지금 World에 복제하는 ReplicatedActor를 만든다. 상태는 다음 송신부터 간다.
+template <class T>
+ObjectHandle SpawnReplicated(Table& table, ObjectHandle owner = {}) noexcept {
+    SpawnParams params;
+    params.owner = owner;
+    auto made = table.Current()->SpawnActor<T>(params);
+    CHECK(made);
+    CHECK(made && table.Current()->With<Actor>(made.Value(), [](Actor& value) noexcept {
+        return value.SetReplicated(true);
+    }));
+    return made ? made.Value() : ObjectHandle{};
+}
+
+ObjectHandle SpawnReplicated(Table& table, ObjectHandle owner = {}) noexcept;
+// index번째 접속자의 복제 연결과 PlayerController다.
+uint32 LinkAt(Table& table, uint32 index) noexcept;
+ObjectHandle ControllerAt(Table& table, uint32 index) noexcept;
+// 지금까지 바뀐 것을 담은 뒤 그것이 모두 도착할 때까지 돈다.
+bool RunUntilSettled(Table& table, uint32 link) noexcept;
 
 // 누구든 같은 계정으로 확인한다.
 struct AccountAuth final : public NetAuthProvider {

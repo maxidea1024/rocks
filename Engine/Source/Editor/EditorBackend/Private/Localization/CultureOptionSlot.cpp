@@ -5,6 +5,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Localization/CultureRules.h>
+#include <Localization/CultureTag.h>
 #include <Localization/TextContext.h>
 
 namespace rocks::editor {
@@ -57,6 +59,24 @@ Array<String> ListCultureOptions(const CultureOptionsSource& slot, StringView li
         }
 
         if (!AppendOption(options, tag.View(), listName)) {
+            break;
+        }
+    }
+
+    return options;
+}
+
+Array<String> ListFormatCultureOptions(StringView listName) noexcept {
+    Array<String> options(OptionsAllocator());
+    Array<CultureTag> cultures(OptionsAllocator());
+    if (auto listed = CultureRules::ListCultures(cultures); !listed) {
+        Log::Error(LogEditorBackend, "The {List} options could not be listed ({Error})", listName,
+                   ErrorCodeName(listed.Error()));
+        return options;
+    }
+
+    for (const CultureTag& culture : cultures) {
+        if (!AppendOption(options, culture.View(), listName)) {
             break;
         }
     }

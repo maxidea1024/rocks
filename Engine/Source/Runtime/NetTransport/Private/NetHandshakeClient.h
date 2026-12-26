@@ -9,7 +9,7 @@ namespace rocks::net {
 
 // 클라이언트 쪽 handshake 하나다(Docs/Design/GameNetworking 3.3절). datagram을 만들고 읽을 뿐
 // 소켓을 모른다.
-class NetHandshakeClient {
+class ROCKS_NETTRANSPORT_API NetHandshakeClient {
 public:
     // Hello를 만든다. 재시도는 같은 Hello를 다시 보낸다(쿠키만 바뀐다). 오류: 키가 잘못됐으면
     // AuthenticationFailed, 그 밖은 crypto::NoiseHandshake와 같다.

@@ -22,7 +22,7 @@ public static class ThirdPartyDirectiveProbe
     private static readonly Regex DiagnosticDirective = new(
         "^\\s*#\\s*(?:/\\*.*?\\*/\\s*)*pragma\\s+(?:warning\\b|clang\\s+diagnostic\\b|GCC\\s+diagnostic\\b)" +
         "|^\\s*#\\s*define\\s+_(?:CRT|SCL)_\\w*NO_\\w*(?:WARNINGS|DEPRECATE)\\w*\\b",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.Compiled, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 확인한 번역 단위 수를 돌려준다. 진단이 나오면 <see cref="InvalidOperationException"/>이다.

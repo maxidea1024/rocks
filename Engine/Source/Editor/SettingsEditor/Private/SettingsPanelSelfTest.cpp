@@ -49,6 +49,8 @@ constexpr StringView SelfTestPreviewLanguageField = "previewGameLanguage";
 constexpr StringView SelfTestPreviewLanguageRow =
     "SettingsSectionObject/Internationalization/value/previewGameLanguage";
 constexpr StringView SelfTestEditorLanguageField = "editorLanguage";
+constexpr StringView SelfTestEditorFormatRow =
+    "SettingsSectionObject/Internationalization/value/editorFormatCulture";
 // en UI에서 원문 언어 후보의 글자다(LZ5e5b4).
 constexpr StringView SelfTestSourceLanguageName = "English";
 // en UI에서 빈 값 항목의 글자다(LZ5e5c — Inspector.Combo.None).
@@ -148,6 +150,8 @@ struct SelfCheckLog {
 // Region & Language 절의 언어 후보 행 하나와 그 검사 이름이다(LZ5e4·LZ5e5a4).
 struct LanguageRowCheck {
     StringView row;
+    // 후보가 원문 언어로 시작해야 하면 그 검사 이름이다(빈 값이면 보지 않는다 — 서식 언어 후보는
+    // 태그 순이다).
     StringView optionsCheck;
     StringView comboCheck;
     StringView labelCheck;
@@ -163,6 +167,12 @@ constexpr LanguageRowCheck SelfTestLanguageRows[] = {
      .labelCheck = "the source language has a name for the editor language row",
      .offersEmpty = false,
      .emptyCheck = "the editor language row has no None option"},
+    {.row = SelfTestEditorFormatRow,
+     .optionsCheck = "",
+     .comboCheck = "the editor region format row is an options combo box with language names",
+     .labelCheck = "the source language has a name for the editor region format row",
+     .offersEmpty = false,
+     .emptyCheck = "the editor region format row has no None option"},
     {.row = SelfTestPreviewLanguageRow,
      .optionsCheck = "the preview game language options start with the source language",
      .comboCheck = "the preview game language row is an options combo box with language names",
@@ -334,7 +344,9 @@ bool SettingsPanel::CheckRegionAndLanguage(const PanelSelfCheckContext& context)
     // 후보는 완전한 이름의 static 함수(EditorCultureOptions·PreviewCultureOptions)이고 첫 항목이
     // 원문 언어다.
     for (const LanguageRowCheck& check : SelfTestLanguageRows) {
-        ExpectSourceFirst(*inspector, check, allocator_, log);
+        if (!check.optionsCheck.IsEmpty()) {
+            ExpectSourceFirst(*inspector, check, allocator_, log);
+        }
     }
 
     // 캡처는 프레임을 그린다 — 행과 값 칸이 생긴다.

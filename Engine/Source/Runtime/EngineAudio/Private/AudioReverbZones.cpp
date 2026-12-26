@@ -694,7 +694,7 @@ void AudioDeviceContext::UpdateReverbZones(uint64 now) noexcept {
             continue;
         }
 
-        state.reverbZone = QueryReverbZone(scene, state.listenerPosition, state.reverbZone);
+        state.reverbZone = QueryReverbZone(scene, state.listener.position, state.reverbZone);
         const ControlReverbZone* zone = FindReverbZone(state.reverbZone);
         ApplyListenerInterior(
             state, zone != nullptr ? zone->value->interior : DefaultInteriorOf(scene), now);

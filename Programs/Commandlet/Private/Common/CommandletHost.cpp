@@ -20,6 +20,7 @@
 #include <HostConfig/HostSettings.h>
 #include <IgnisCommandlets/BakeLightingCommandlet.h>
 #include <Launch/Application.h>
+#include <LevelMeshBatchingCommandlets/LevelMeshBatchCommandlet.h>
 #include <LocalizationTools/TextAcceptCommandlet.h>
 #include <LocalizationTools/TextCheckCommandlet.h>
 #include <LocalizationTools/TextCookCommandlet.h>
@@ -548,6 +549,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     };
     registered = registry.Register({BakeLightingName, "Bake the static lighting of levels.",
                                     &RunBakeLightingCommand, &bakeContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered =
+        registry.Register({LevelMeshBatchName, "Batch the static meshes of a level into a prefab.",
+                           &RunLevelMeshBatchCommand, &assetContext});
     if (!registered) {
         return 1;
     }

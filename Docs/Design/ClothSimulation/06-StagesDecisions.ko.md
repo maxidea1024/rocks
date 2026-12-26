@@ -167,6 +167,7 @@
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
 - 개정 63(2026-12-16): CX7b1을 CX7b1a(기반)·CX7b1b(컴포넌트)로 나눔, 로드 사본의 천 몫(13.3.14절 — Mesh `CopyClothingData`, `SkinnedMeshShared::cloth`·LOD `clothDataIndices`, 충돌은 로드 때 꺼냄), CXD35. CVar 이름을 소문자·밑줄로 고침(CVar 이름 문법 — 소문자 점 경로).
+- 개정 91(2026-12-27): 렌더 값(13.5.4절) 정정 — 천 인스턴스가 없으면 결과를 내지 않는다(UE `GetCurrentClothingData_AnyThread`). 천을 지운 뒤 옛 결과가 남던 결함 수정.
 - 개정 90(2026-12-24): 시뮬레이션 정점 색 `ClothSimMesh::colors`(EditorOnly)를 구현 — 2.3절 표·7.2절. 쓰는 곳은 [메시 편집기](../MeshEditor/README.ko.md) 15.3절.
 - 개정 89(2026-12-18): 로드 사본 천을 `ClothingSimulationData`로(13.3.14절 — CXD52), solver 입력 `ClothingSimulationView`(9.2절). shadow 메타가 드러낸 RMC2205(`SkinnedMeshComponent::loaded_` → `ClothingData::physicsAsset`) 수정.
 - 개정 88(2026-12-18): CX7c2b3 세부(13.4.9절 ISM 갈래) — 엔진 런타임 CM6a3 인스턴스 body. 뿌리 부분 갈래에 인스턴스 부분(장면 `BodyIndex`로 번호, `GetInstanceBodyHandle` 대조, 메시 로드 사본 천 몫, 장면 자세 + 인스턴스 월드 scale), UE proxy 갈래와의 B₀ 차이·scale 한계, 시험.

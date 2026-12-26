@@ -63,7 +63,7 @@ internal static partial class NetSpecifiers
     private static readonly string[] NumberKeys = ["NetPrecision", "NetBits", "NetMaxCount", "NetMaxElementBytes"];
     private static readonly string[] Conditions = ["OwnerOnly", "SkipOwner", "InitialOnly"];
     private static readonly string[] DeltaContainers = ["NetArray", "NetList", "NetMap", "NetSet"];
-    private static readonly string[] QuantizeModes = ["Full", "Direction"];
+    private static readonly string[] QuantizeModes = ["Full", "Direction", "Scale"];
     private static readonly string[] IntegerKinds = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64"];
 
     // 복제할 수 없는 값 종류다(6.16절). 새 종류는 복제 직렬화기를 만들 때 뺀다.
@@ -280,13 +280,13 @@ internal static partial class NetSpecifiers
         bool quantizable = net.Quantize switch
         {
             "Full" => shape != MathShape.None || real,
-            "Direction" => shape == MathShape.Vector,
+            "Direction" or "Scale" => shape == MathShape.Vector,
             _ => true
         };
         if (!quantizable)
         {
             throw Rejected(field, $"NetQuantize = \"{net.Quantize}\" does not apply to this type", "RMC3502",
-                "Full applies to real numbers, vectors, rotations and transforms; Direction applies to vectors.");
+                "Full applies to real numbers, vectors, rotations and transforms; Direction and Scale apply to vectors.");
         }
 
         bool reduced = net.Quantize == "Direction" || (shape is MathShape.Rotation or MathShape.Transform && net.Quantize != "Full");

@@ -36,6 +36,11 @@ NetGroupSet::Group* NetGroupSet::At(NetGroupId group) noexcept {
     return const_cast<Group*>(static_cast<const NetGroupSet*>(this)->At(group));
 }
 
+StringView NetGroupSet::Name(NetGroupId group) const noexcept {
+    const Group* found = At(group);
+    return found != nullptr ? found->name.View() : StringView();
+}
+
 Result<NetGroupId> NetGroupSet::TryAdd(StringView name, uint32 limit) noexcept {
     using Added = Result<NetGroupId>;
     if (name.IsEmpty()) {

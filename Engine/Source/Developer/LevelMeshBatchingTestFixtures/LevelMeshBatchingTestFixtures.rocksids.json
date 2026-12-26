@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "function",
+      "name": "rocks::mesh_batch_fixture::DerivedMeshComponent::OnNeighborWake",
+      "id": "884670b7e7a447ddac7683f3e4f88eea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::mesh_batch_fixture::DerivedMeshComponent",
+      "id": "6744ab54ff6944ce967cba50222f7301",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

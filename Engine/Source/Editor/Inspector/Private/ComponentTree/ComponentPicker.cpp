@@ -177,9 +177,7 @@ void ComponentPicker::Refresh() noexcept {
 
 Result<void> ComponentPicker::CollectLines() noexcept {
     lines_.Clear();
-    const TextContextProvider* provider = DefaultTextContextProvider();
-    const TextContextSnapshot context =
-        provider != nullptr ? provider->Acquire() : TextContextSnapshot::Source();
+    const TextContextSnapshot context = CurrentTextContext();
     const ComponentCatalogEntry* group = nullptr;
     for (uint32 index = 0; index < static_cast<uint32>(entries_.Size()); ++index) {
         const ComponentCatalogEntry& entry = entries_[index];

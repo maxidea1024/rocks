@@ -38,6 +38,15 @@ public:
                                              RenderVisualizerKind kind) noexcept = 0;
     // 목록에서 뺀다. 모르는 handle은 무동작이다.
     virtual void RemoveVisualizer(SlotHandle visualizer) noexcept = 0;
+    // 이미 넣은 항목의 그림이 편집 없이 달라졌다고 알린다(예: 감쇠 에셋을 다 읽어 선이 생겼다).
+    // 값은 프레임마다 읽으므로, 계속 그리는 화면에는 필요 없다. Realtime을 끈 에디터 viewport가 한
+    // 번 다시 그린다. 넣고 뺄 때는 부르지 않아도 된다.
+    //
+    // 사용 예(에셋 준비 통지에서):
+    //   if (RenderVisualizerScene* scene = GetWorld().GetRenderVisualizerScene()) {
+    //       scene->NotifyVisualizersChanged();
+    //   }
+    virtual void NotifyVisualizersChanged() noexcept = 0;
 };
 
 } // namespace rocks

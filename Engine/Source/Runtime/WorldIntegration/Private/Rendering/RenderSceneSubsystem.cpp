@@ -28,6 +28,7 @@
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Meshes/SceneMesh.h>
 #include <WorldIntegration/Rendering/RenderClothUpdateBuild.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
@@ -456,6 +457,10 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
     }
 }
 
+bool RenderSceneSubsystem::UsesRuntimeMaterial(RuntimeMaterialId material) const noexcept {
+    return connection_ != nullptr && !connection_->MaterialIdOf(material).IsNull();
+}
+
 void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
                                               EditorSelectionMark mark) noexcept {
     if (component.IsNull()) {
@@ -793,6 +798,11 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
 
         primitive.meshUsed = false;
     }
+
+    if (primitive.sceneMesh) {
+        connection_->UnuseSceneMesh(*primitive.sceneMesh);
+        primitive.sceneMesh.Reset();
+    }
 }
 
 void RenderSceneSubsystem::FlushReleasedUses() noexcept {
@@ -923,7 +933,8 @@ bool RenderSceneSubsystem::IsSendable(const Primitive& primitive) const noexcept
         return true;
     }
 
-    bool sendable = connection_->IsMeshSendable(primitive.mesh);
+    bool sendable = primitive.sceneMesh ? connection_->IsSceneMeshSendable(*primitive.sceneMesh)
+                                        : connection_->IsMeshSendable(primitive.mesh);
     for (usize section = 0; sendable && section < primitive.materials.Size(); ++section) {
         sendable = primitive.materialIds[section].IsNull() ||
                    connection_->IsMaterialSendable(primitive.materials[section]);
@@ -1149,6 +1160,112 @@ void RenderSceneSubsystem::PostProcessCurveReady(const ComponentAssetReady& read
     postProcessAssets_.CurveReady(ready);
 }
 
+void RenderSceneSubsystem::DropPredecessor(Primitive& primitive) noexcept {
+    if (primitive.predecessor != NoPrimitive) {
+        DropInstance(primitive.predecessor);
+        primitive.predecessor = NoPrimitive;
+    }
+}
+
+bool RenderSceneSubsystem::PrepareRuntimeMesh(MeshComponent& component,
+                                              const SharedPtr<SceneMesh>& mesh,
+                                              Primitive& primitive) noexcept {
+    if (!primitive.sceneMesh) {
+        auto used = connection_->UseSceneMesh(mesh);
+        if (!used) {
+            if (!primitive.sceneMeshFailureReported) {
+                primitive.sceneMeshFailureReported = true;
+                Log::Warning(LogRenderScene,
+                             "The runtime mesh of component #{Slot} ({Bytes} bytes) could not be "
+                             "uploaded ({Error}); it is retried every frame",
+                             primitive.component.slot,
+                             static_cast<uint64>(mesh->BufferBytes().Size()),
+                             ErrorCodeName(used.Error()));
+            }
+
+            return false;
+        }
+
+        primitive.sceneMesh = mesh;
+        primitive.meshId = used.Value();
+    }
+
+    // section 번호가 머티리얼 슬롯이다.
+    return PrepareSectionMaterials(component, primitive.sceneMesh->SectionCount(), {}, primitive);
+}
+
+bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usize sections,
+                                                   Span<const uint32> slots,
+                                                   Primitive& primitive) noexcept {
+    // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
+    if (!primitive.materialsUsed) {
+        if (!primitive.materials.TryResize(sections) ||
+            !primitive.materialIds.TryResize(sections)) {
+            return false;
+        }
+
+        for (usize section = 0; section < sections; ++section) {
+            const SceneMaterialRef material = component.RenderMaterial(
+                slots.IsEmpty() ? static_cast<uint32>(section) : slots[section]);
+            auto used = connection_->UseMaterial(material);
+            if (!used) {
+                Log::Warning(LogRenderScene,
+                             "Material {Asset} could not be requested for rendering "
+                             "({Error}); the section is drawn with the engine default "
+                             "material",
+                             LoggedMaterialAsset(material), ErrorCodeName(used.Error()));
+            }
+
+            primitive.materials[section] = used ? material : SceneMaterialRef{};
+            primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
+        }
+
+        primitive.materialsUsed = true;
+    }
+
+    for (usize section = 0; section < primitive.materials.Size(); ++section) {
+        const SceneMaterialRef material = primitive.materials[section];
+        if (material.IsNull()) {
+            continue;
+        }
+
+        MaterialRenderInfo materialInfo;
+        if (!connection_->FindMaterial(material, materialInfo)) {
+            return false;
+        }
+
+        if (materialInfo.state == MaterialRenderState::Failed) {
+            // 실패한 머티리얼은 id를 비운다(렌더러가 기본 머티리얼로 그린다). 사용자는 쥐고 있어
+            // 고쳐 저장하면 NoteResourcesRefreshed가 다시 그린다.
+            if (!primitive.materialIds[section].IsNull()) {
+                Log::Warning(LogRenderScene,
+                             "Material {Asset} could not be used for rendering; the section "
+                             "is drawn with the engine default material",
+                             LoggedMaterialAsset(material));
+                primitive.materialIds[section] = render::RenderMaterialId{};
+            }
+
+            continue;
+        }
+
+        if (materialInfo.state != MaterialRenderState::Ready) {
+            return false;
+        }
+
+        // 옛 그림이 있으면 새 머티리얼의 셰이더까지 기다린다. 먼저 바꾸면 컴파일하는 동안 기본
+        // 머티리얼이 보인다(Docs/Design/RocksStrata 49.5절 3항). 만들지 못한 셰이더는 기다리지
+        // 않는다.
+        if (primitive.predecessor != NoPrimitive &&
+            connection_->ShaderReadinessOf(material) == RenderSceneShaderReadiness::Waiting) {
+            return false;
+        }
+
+        primitive.materialIds[section] = connection_->MaterialIdOf(material);
+    }
+
+    return true;
+}
+
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     ++primitive.waitFrames;
     primitive.stalled = false;
@@ -1164,9 +1281,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         // 없음) 컴포넌트에 메시가 없는 것이므로 옛 그림도 남기지 않는다.
         if (mesh.IsNull() || !loaded) {
             primitive.stalled = mesh.IsNull() || !AwaitsMeshLoad(primitive.component);
-            if (primitive.stalled && primitive.predecessor != NoPrimitive) {
-                DropInstance(primitive.predecessor);
-                primitive.predecessor = NoPrimitive;
+            if (primitive.stalled) {
+                DropPredecessor(primitive);
             }
 
             return;
@@ -1215,8 +1331,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             const RenderMeshKey& drawn = primitives_[primitive.predecessor].mesh;
             if (drawn.asset == mesh.asset && drawn.version == mesh.version &&
                 drawn.lod != mesh.lod) {
-                DropInstance(primitive.predecessor);
-                primitive.predecessor = NoPrimitive;
+                DropPredecessor(primitive);
             }
         }
 
@@ -1234,74 +1349,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             return;
         }
 
-        // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
-        if (!primitive.materialsUsed) {
-            const usize sections = info.sectionMaterialIndices.Size();
-            if (!primitive.materials.TryResize(sections) ||
-                !primitive.materialIds.TryResize(sections)) {
-                return;
-            }
-
-            for (usize section = 0; section < sections; ++section) {
-                const SceneMaterialRef material =
-                    component.RenderMaterial(info.sectionMaterialIndices[section]);
-                auto used = connection_->UseMaterial(material);
-                if (!used) {
-                    Log::Warning(LogRenderScene,
-                                 "Material {Asset} could not be requested for rendering "
-                                 "({Error}); the section is drawn with the engine default "
-                                 "material",
-                                 LoggedMaterialAsset(material), ErrorCodeName(used.Error()));
-                }
-
-                primitive.materials[section] = used ? material : SceneMaterialRef{};
-                primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
-            }
-
-            primitive.materialsUsed = true;
-        }
-
-        for (usize section = 0; section < primitive.materials.Size(); ++section) {
-            const SceneMaterialRef material = primitive.materials[section];
-            if (material.IsNull()) {
-                continue;
-            }
-
-            MaterialRenderInfo materialInfo;
-            if (!connection_->FindMaterial(material, materialInfo)) {
-                return;
-            }
-
-            if (materialInfo.state == MaterialRenderState::Failed) {
-                // 실패한 머티리얼은 id를 비운다(렌더러가 기본 머티리얼로 그린다). 사용자는 쥐고
-                // 있어 고쳐 저장하면 NoteResourcesRefreshed가 다시 그린다.
-                if (!primitive.materialIds[section].IsNull()) {
-                    Log::Warning(LogRenderScene,
-                                 "Material {Asset} could not be used for rendering; the section "
-                                 "is drawn with the engine default material",
-                                 LoggedMaterialAsset(material));
-                    primitive.materialIds[section] = render::RenderMaterialId{};
-                }
-
-                continue;
-            }
-
-            if (materialInfo.state != MaterialRenderState::Ready) {
-                return;
-            }
-
-            // 옛 그림이 있으면 새 머티리얼의 셰이더까지 기다린다. 먼저 바꾸면 컴파일하는 동안 기본
-            // 머티리얼이 보인다(Docs/Design/RocksStrata 49.5절 3항). 만들지 못한 셰이더는 기다리지
-            // 않는다.
-            if (primitive.predecessor != NoPrimitive &&
-                connection_->ShaderReadinessOf(material) == RenderSceneShaderReadiness::Waiting) {
-                return;
-            }
-
-            primitive.materialIds[section] = connection_->MaterialIdOf(material);
-        }
-
-        ready = true;
+        ready = PrepareSectionMaterials(component, info.sectionMaterialIndices.Size(),
+                                        info.sectionMaterialIndices, primitive);
     };
     if (primitive.kind == RenderMeshKind::Skinned) {
         (void)world_->With<SkinnedMeshComponent>(
@@ -1313,14 +1362,28 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                         component.LoadedSkinnedMesh() != nullptr);
             });
     } else {
-        (void)world_->With<StaticMeshComponent>(
-            primitive.component, [&](StaticMeshComponent& component) noexcept {
-                prepare(component,
-                        RenderMeshKey{component.GetStaticMesh().asset,
-                                      static_cast<uint32>(component.RenderLod()),
-                                      RenderMeshKind::Static, version},
-                        component.HasLoadedMeshInfo());
+        // 실행 중 만든 메시가 먼저다(기다릴 자원이 없다).
+        bool runtime = false;
+        (void)world_->With<MeshComponent>(
+            primitive.component, [&](MeshComponent& component) noexcept {
+                const SharedPtr<SceneMesh> mesh = component.RuntimeMesh();
+                runtime = static_cast<bool>(mesh);
+                ready = runtime && PrepareRuntimeMesh(component, mesh, primitive);
             });
+        const bool hasAsset =
+            !runtime && world_->With<StaticMeshComponent>(
+                            primitive.component, [&](StaticMeshComponent& component) noexcept {
+                                prepare(component,
+                                        RenderMeshKey{component.GetStaticMesh().asset,
+                                                      static_cast<uint32>(component.RenderLod()),
+                                                      RenderMeshKind::Static, version},
+                                        component.HasLoadedMeshInfo());
+                            });
+        if (!runtime && !hasAsset) {
+            // 그릴 메시가 없어진 컴포넌트다 — 옛 그림도 남기지 않는다.
+            primitive.stalled = true;
+            DropPredecessor(primitive);
+        }
     }
 
     if (restore) {
@@ -1332,10 +1395,10 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported && !empty) {
             primitive.waitReported = true;
             Log::Info(LogRenderScene,
-                      "A mesh primitive has waited {Frames} frames for its mesh or "
-                      "materials (mesh {Asset} LOD {Lod})",
-                      static_cast<uint64>(primitive.waitFrames), primitive.mesh.asset,
-                      primitive.mesh.lod);
+                      "The mesh primitive of component #{Slot} has waited {Frames} frames for its "
+                      "mesh or materials (mesh {Asset} LOD {Lod}; a runtime mesh has no asset)",
+                      primitive.component.slot, static_cast<uint64>(primitive.waitFrames),
+                      primitive.mesh.asset, primitive.mesh.lod);
         }
 
         return;

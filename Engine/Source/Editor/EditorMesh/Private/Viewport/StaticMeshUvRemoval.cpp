@@ -127,6 +127,10 @@ UvRemovalState StaticMeshUvRemoval::FindTarget(Target& out) const noexcept {
     return visited ? state : UvRemovalState::Unavailable;
 }
 
+AssetShownState StaticMeshUvRemoval::ShownState() const noexcept {
+    return args_.shownState.IsBound() ? args_.shownState.Execute() : AssetShownState::SavedOnly;
+}
+
 UvRemovalState StaticMeshUvRemoval::FindTargetIn(const StaticMesh& mesh,
                                                  Target& out) const noexcept {
     const Optional<MeshDrawInfo> drawn = args_.view->DrawInfo();
@@ -136,8 +140,7 @@ UvRemovalState StaticMeshUvRemoval::FindTargetIn(const StaticMesh& mesh,
     }
 
     // 화면의 메시가 문서와 다르면 LOD와 채널의 번호가 어긋날 수 있다.
-    const AssetShownState shown =
-        args_.shownState.IsBound() ? args_.shownState.Execute() : AssetShownState::SavedOnly;
+    const AssetShownState shown = ShownState();
     if (shown == AssetShownState::Outdated) {
         return UvRemovalState::Outdated;
     }

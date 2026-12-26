@@ -124,6 +124,10 @@
       "source": "Editor Culture Options",
       "context": "rocks::editor::EditorCultureOptions DisplayName"
     },
+    "83a4eb2d-2c76-ff28-33d4-3c3c4b99db73": {
+      "source": "Editor Region Format",
+      "context": "rocks::editor::RegionAndLanguageSettings::editorFormatCulture DisplayName"
+    },
     "88a4ddce-103d-f9bf-537c-aa39a17387dd": {
       "source": "Whether to automatically save after a time interval.",
       "context": "rocks::editor::LoadingSavingSettings::enabled Help"
@@ -204,6 +208,10 @@
       "source": "Stream Cells",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming DisplayName"
     },
+    "cc35eb2d-3c04-8d01-dd26-1e721b827024": {
+      "source": "Node Type",
+      "context": "rocks::editor::GraphNodeObject::nodeType DisplayName"
+    },
     "cc9d3330-e2df-cd75-6dfe-551975661732": {
       "source": "Loading & Saving",
       "context": "rocks::editor::LoadingSavingSettings DisplayName"
@@ -211,6 +219,10 @@
     "d22d91a3-7623-9dd5-2611-0051d5a47518": {
       "source": "Show Unbuilt Lighting Message",
       "context": "rocks::editor::LightingBuildUserSettings::showUnbuiltMessage DisplayName"
+    },
+    "d29229de-1188-1199-7bd3-fbf62b605ea4": {
+      "source": "Culture tag that formats numbers, dates, and times in the editor UI, such as de or en-GB. Empty uses the OS region. --format-culture= on the command line wins.",
+      "context": "rocks::editor::RegionAndLanguageSettings::editorFormatCulture Help"
     },
     "dc6d7511-6eb0-b24d-510f-d9ca1c56eb1d": {
       "source": "Tryout",
