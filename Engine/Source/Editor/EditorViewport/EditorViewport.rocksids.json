@@ -45,6 +45,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::postProcessing",
+      "id": "e0bbe006e4c44a00b02648282f8b17cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::rotateLighting",
+      "id": "f86d96e7dea94d938f57d3612468bc2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::rotationSpeed",
+      "id": "e002155b0f584092a0cd0baf3beff07b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AssetPreviewProfile::showEnvironment",
       "id": "bbb4e0aa8d144126bce6deeec14e1243",
       "aliases": [],

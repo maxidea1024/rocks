@@ -1,7 +1,5 @@
 #pragma once
 
-#include <Base/Guid.h>
-#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -31,8 +29,6 @@ struct EditorViewportToolbarTarget {
     const ui::CommandList* commands = nullptr;
     // 숫자 칸 글자 셰이퍼다.
     SharedPtr<ui::TextShaper> shaper{};
-    // Show 메뉴에서 Grid 뒤에 더 보일 토글 명령이다(예: 미리보기의 바닥·배경). 정적 배열이다.
-    Span<const Guid> showCommands{};
     // 선택 — Show 메뉴의 공용 묶음 앞을 채우는 함수의 자리다. 메뉴를 열 때 비어 있으면 부르지
     // 않는다.
     const ui::MenuFill* showMenu = nullptr;
@@ -59,10 +55,14 @@ ROCKS_EDITORVIEWPORT_API Result<void>
 AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
                                const EditorViewportToolbarTarget& target) noexcept;
 
-// 뒤쪽(Performance and Scalability · Settings)만 더한다.
+// 뒤쪽의 Performance and Scalability만, Settings만 더한다. 둘 사이에 자기 콤보를 넣는 툴바가
+// 쓴다(에셋 미리보기의 프로필 메뉴 — RocksStrata 48.10절).
 ROCKS_EDITORVIEWPORT_API Result<void>
-AppendEditorViewportSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
-                                   const EditorViewportToolbarTarget& target) noexcept;
+AppendEditorViewportPerformanceCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                     const EditorViewportToolbarTarget& target) noexcept;
+ROCKS_EDITORVIEWPORT_API Result<void>
+AppendEditorViewportSettingsCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                  const EditorViewportToolbarTarget& target) noexcept;
 
 // gizmo 모드 단추 넷(Select · Translate · Rotate · Scale)을 더한다(UE 새 viewport 툴바의 Transform
 // 묶음). commands는 EditorViewportGizmoModeCommands를 이은 목록이고 툴바보다 오래 산다.

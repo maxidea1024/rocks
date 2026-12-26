@@ -53,6 +53,28 @@ SettingsCatalog::SettingsCatalog(Allocator& allocator) noexcept
     : allocator_(allocator), sections_(allocator) {
 }
 
+SettingsContainer SettingsCatalog::ContainerOf(StringView branch) noexcept {
+    return branch == SettingsEditorBranch ? SettingsContainer::EditorPreferences
+                                          : SettingsContainer::ProjectSettings;
+}
+
+Result<SettingsContainer> SettingsCatalog::FindContainer(Allocator& allocator,
+                                                         const config::ConfigContext& config,
+                                                         TypeId type) noexcept {
+    Array<config::SettingsTypeInfo> infos(allocator);
+    if (auto listed = config.GetSettingsTypes(infos); !listed) {
+        return Result<SettingsContainer>::Failure(listed.Error());
+    }
+
+    for (const config::SettingsTypeInfo& info : infos) {
+        if (info.type == type) {
+            return Result<SettingsContainer>::Success(ContainerOf(info.branch));
+        }
+    }
+
+    return Result<SettingsContainer>::Failure(ErrorCode::NotFound);
+}
+
 StringView SettingsCatalog::DefaultCategory(StringView branch) noexcept {
     if (branch == SettingsEditorBranch) {
         return GeneralCategory;
@@ -106,9 +128,7 @@ Result<void> SettingsCatalog::AddSection(const config::SettingsTypeInfo& info, T
                                    .branch = info.branch,
                                    .section = info.section,
                                    .schema = info.schema,
-                                   .container = info.branch == SettingsEditorBranch
-                                                    ? SettingsContainer::EditorPreferences
-                                                    : SettingsContainer::ProjectSettings,
+                                   .container = ContainerOf(info.branch),
                                    .category = String(allocator_)};
     const SettingsSections::Entry* custom = overrides.Find(info.type);
     const bool customCategory = custom != nullptr && !custom->category.IsEmpty();

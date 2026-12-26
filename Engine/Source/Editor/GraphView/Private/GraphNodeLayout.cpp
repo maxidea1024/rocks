@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <GraphView/GraphNodeBodySide.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 
@@ -217,8 +218,12 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     out.hasBanner = false;
     out.hasError = false;
     out.hasAdvancedArrow = false;
+    out.hasBodyArrow = false;
+    out.hasPreviewButton = false;
+    out.hasBody = false;
     if (!ValidSize(input.titleSize) || !ValidSize(input.bannerSize) ||
-        !ValidSize(input.errorSize) || !ValidRows(input.inputs) || !ValidRows(input.outputs)) {
+        !ValidSize(input.errorSize) || !ValidSize(input.bodySize) || !ValidRows(input.inputs) ||
+        !ValidRows(input.outputs)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -234,6 +239,12 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     const GraphMargin& title = style.titlePadding;
     const float titleHeight = title.top + input.titleSize.y + title.bottom;
     float width = title.left + input.titleSize.x + title.right;
+    if (input.bodyArrow) {
+        const float buttons =
+            input.previewButton ? style.titleButtonSize * 2.0f : style.titleButtonSize;
+        width = title.left + input.titleSize.x + style.titleButtonGap + buttons +
+                style.titleButtonMargin;
+    }
 
     // 열 폭과 높이다.
     float inputWidth = 0.0f;
@@ -248,6 +259,21 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     for (const GraphPinRowInput& row : input.outputs) {
         outputWidth = math::Max(outputWidth, SlotWidth(style, style.outputPinPadding, row));
         outputHeight += SlotHeight(style, style.outputPinPadding, row);
+    }
+
+    const float inputPinsHeight = inputHeight;
+    const float outputPinsHeight = outputHeight;
+    const bool body = HasSize(input.bodySize);
+    const GraphNodeBodySide side =
+        ChooseGraphNodeBodySide(input.inputs.Size(), input.outputs.Size());
+    if (body && side == GraphNodeBodySide::Left) {
+        inputWidth = math::Max(inputWidth, input.bodySize.x);
+        inputHeight += input.bodySize.y;
+    } else if (body && side == GraphNodeBodySide::Right) {
+        outputWidth = math::Max(outputWidth, input.bodySize.x);
+        outputHeight += input.bodySize.y;
+    } else if (body) {
+        width = math::Max(width, input.bodySize.x);
     }
 
     width = math::Max(width, math::Max(style.minNodeWidth, inputWidth + outputWidth));
@@ -268,6 +294,17 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
 
     out.title = BoxAt({0.0f, 0.0f}, {width, titleHeight});
     out.titleText = BoxAt({title.left, title.top}, input.titleSize);
+    if (input.bodyArrow) {
+        out.hasBodyArrow = true;
+        out.bodyArrow = BoxAt({width - style.titleButtonMargin - style.titleButtonSize,
+                               (titleHeight - style.titleButtonSize) * 0.5f},
+                              {style.titleButtonSize, style.titleButtonSize});
+        if (input.previewButton) {
+            out.hasPreviewButton = true;
+            out.previewButton = BoxAt(out.bodyArrow.min - Vec2{style.titleButtonSize, 0.0f},
+                                      {style.titleButtonSize, style.titleButtonSize});
+        }
+    }
 
     const float pinTop = titleHeight + style.pinAreaVerticalPadding;
     if (auto placed = PlaceColumn(style, input.inputs, true, pinTop, width, out.inputs); !placed) {
@@ -281,12 +318,25 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
 
     float y = pinTop + math::Max(inputHeight, outputHeight) + style.pinAreaVerticalPadding;
     out.pinArea = Box2<float>({0.0f, titleHeight}, {width, y});
+    const bool leftBody = body && side == GraphNodeBodySide::Left;
     if (input.outputs.IsEmpty()) {
         out.columnSplit = width;
-    } else if (input.inputs.IsEmpty()) {
+    } else if (input.inputs.IsEmpty() && !leftBody) {
         out.columnSplit = 0.0f;
     } else {
         out.columnSplit = width - outputWidth;
+    }
+
+    if (body) {
+        out.hasBody = true;
+        if (side == GraphNodeBodySide::Left) {
+            out.body = BoxAt({0.0f, pinTop + inputPinsHeight}, input.bodySize);
+        } else if (side == GraphNodeBodySide::Right) {
+            out.body = BoxAt({width - input.bodySize.x, pinTop + outputPinsHeight}, input.bodySize);
+        } else {
+            out.body = BoxAt({(width - input.bodySize.x) * 0.5f, y}, input.bodySize);
+            y += input.bodySize.y;
+        }
     }
 
     if (banner) {

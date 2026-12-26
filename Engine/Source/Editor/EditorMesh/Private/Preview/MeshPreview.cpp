@@ -25,14 +25,9 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/ObjectRegistry.h>
-#include <Object/SoftObjectRef.h>
 #include <Platform/Clock.h>
 #include <RenderData/EditorPicking.h>
 #include <World/World.h>
-#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
-#include <WorldIntegration/Actors/SkeletalMeshActor.h>
-#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
-#include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
@@ -86,7 +81,7 @@ bool IsSameSectionView(const EditorSectionView& left, const EditorSectionView& r
 } // namespace
 
 MeshPreview::MeshPreview(Allocator& allocator) noexcept
-    : allocator_(allocator), nextHidden_(allocator) {
+    : allocator_(allocator), mesh_(allocator), nextHidden_(allocator) {
 }
 
 MeshPreview::~MeshPreview() noexcept {
@@ -94,7 +89,8 @@ MeshPreview::~MeshPreview() noexcept {
 }
 
 Result<void> MeshPreview::Build(const AssetEditorArgs& editor, MeshEditorKind kind,
-                                MeshPreviewState& state) noexcept {
+                                MeshPreviewState& state,
+                                EditorViewportModuleApi* viewports) noexcept {
     const AssetDocument* document =
         editor.details.document != nullptr ? editor.details.document->AsAssetDocument() : nullptr;
     if (document == nullptr) {
@@ -107,7 +103,8 @@ Result<void> MeshPreview::Build(const AssetEditorArgs& editor, MeshEditorKind ki
         allocator_, allocator_, editor.details.shaper,
         EditorPreviewViewportArgs{.scenes = editor.preview.scenes,
                                   .commands = editor.preview.commands,
-                                  .menus = editor.preview.menus});
+                                  .menus = editor.preview.menus,
+                                  .profiles = viewports});
     if (!viewport) {
         return Result<void>::Failure(viewport.Error());
     }
@@ -173,10 +170,23 @@ Result<void> MeshPreview::BuildScene(const AssetEditorArgs& editor, AssetId mesh
     }
 
     World& world = scene_->GetWorld();
-    if (auto spawned = kind_ == MeshEditorKind::Skeletal ? SpawnSkeletal(world, mesh)
-                                                         : SpawnStatic(world, mesh);
-        !spawned) {
-        return spawned;
+    const EditorPreviewMeshKind kind = kind_ == MeshEditorKind::Skeletal
+                                           ? EditorPreviewMeshKind::Skeletal
+                                           : EditorPreviewMeshKind::Static;
+    if (auto shown = mesh_.Show(world, kind, mesh); !shown) {
+        return shown;
+    }
+
+    if (kind_ == MeshEditorKind::Skeletal) {
+        // 렌더러가 메시를 보았는지와 상관없이 자세와 천을 진행한다(UE Persona와 같다).
+        const Result<void> ticks = world.With<SkeletalMeshComponent>(
+            mesh_.Component(), [](SkeletalMeshComponent& value) noexcept {
+                value.SetVisibilityBasedPoseTick(
+                    VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones);
+            });
+        if (!ticks) {
+            return Result<void>::Failure(ticks.Error());
+        }
     }
 
     if (auto added = editor.preview.worlds->AddFrameClient(*this); !added) {
@@ -185,61 +195,6 @@ Result<void> MeshPreview::BuildScene(const AssetEditorArgs& editor, AssetId mesh
 
     worlds_ = editor.preview.worlds;
     return Result<void>::Success();
-}
-
-Result<void> MeshPreview::SpawnStatic(World& world, AssetId mesh) noexcept {
-    auto actor = world.SpawnActor<StaticMeshActor>();
-    if (!actor) {
-        return Result<void>::Failure(actor.Error());
-    }
-
-    auto component =
-        world.With<StaticMeshActor>(actor.Value(), [](StaticMeshActor& value) noexcept {
-            return value.StaticMeshComponentHandle();
-        });
-    if (!component) {
-        return Result<void>::Failure(component.Error());
-    }
-
-    component_ = component.Value();
-    SoftObjectRef<StaticMesh> reference(allocator_);
-    if (auto assigned = reference.TryAssign(mesh, {}); !assigned) {
-        return assigned;
-    }
-
-    return world.With<StaticMeshComponent>(component_,
-                                           [&reference](StaticMeshComponent& value) noexcept {
-                                               return value.SetStaticMesh(reference);
-                                           });
-}
-
-Result<void> MeshPreview::SpawnSkeletal(World& world, AssetId mesh) noexcept {
-    auto actor = world.SpawnActor<SkeletalMeshActor>();
-    if (!actor) {
-        return Result<void>::Failure(actor.Error());
-    }
-
-    auto component =
-        world.With<SkeletalMeshActor>(actor.Value(), [](SkeletalMeshActor& value) noexcept {
-            return value.SkeletalMeshComponentHandle();
-        });
-    if (!component) {
-        return Result<void>::Failure(component.Error());
-    }
-
-    component_ = component.Value();
-    SoftObjectRef<SkinnedAsset> reference(allocator_);
-    if (auto assigned = reference.TryAssign(mesh, {}); !assigned) {
-        return assigned;
-    }
-
-    return world.With<SkeletalMeshComponent>(
-        component_, [&reference](SkeletalMeshComponent& value) noexcept {
-            // 렌더러가 메시를 보았는지와 상관없이 자세와 천을 진행한다(UE Persona와 같다).
-            value.SetVisibilityBasedPoseTick(
-                VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones);
-            return value.SetSkinnedAsset(reference);
-        });
 }
 
 void MeshPreview::Release() noexcept {
@@ -265,7 +220,7 @@ void MeshPreview::ReleaseScene() noexcept {
         viewport_->SetOnFocus({});
     }
 
-    component_ = {};
+    mesh_.Forget();
     scene_.Reset();
 }
 
@@ -288,8 +243,8 @@ void MeshPreview::UpdateFrame(double) noexcept {
     static_assert(MeshPreviewState::AutoLod == -1, "AutoLod must map to forced LOD model 0");
     const int32 model = state_->Lod() + 1;
     World& world = scene_->GetWorld();
-    Result<void> updated = kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model)
-                                                             : UpdateStatic(world, model);
+    Result<void> updated =
+        kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model) : mesh_.Update(model);
     if (kind_ == MeshEditorKind::Static) {
         NotifyStaticMesh();
     }
@@ -309,7 +264,6 @@ void MeshPreview::UpdateFrame(double) noexcept {
     if (updated) {
         updated = UpdateSections(world);
     }
-
     if (!updated && !updateFailureReported_) {
         Log::Error(LogEditorMesh, "The {Kind} mesh preview could not update its mesh ({Error})",
                    MeshPreviewKindName(kind_), ErrorCodeName(updated.Error()));
@@ -317,8 +271,8 @@ void MeshPreview::UpdateFrame(double) noexcept {
 
     updateFailureReported_ = !updated;
     if (framedEmpty_) {
-        const Result<Target> read = ReadTarget();
-        if (read && read.Value().loaded && read.Value().bounds.sphereRadius > 0.0) {
+        const EditorPreviewMeshState mesh = mesh_.Read();
+        if (mesh.isLoaded && mesh.bounds.sphereRadius > 0.0) {
             framedEmpty_ = false;
             viewport_->RequestFrame();
         }
@@ -472,11 +426,11 @@ Result<void> MeshPreview::UpdateSections(World& world) noexcept {
         view = {};
     }
 
-    if (IsSameSectionView(view, scene->GetEditorSections(component_))) {
+    if (IsSameSectionView(view, scene->GetEditorSections(mesh_.Component()))) {
         return Result<void>::Success();
     }
 
-    scene->SetEditorSections(component_, view);
+    scene->SetEditorSections(mesh_.Component(), view);
     viewport_->View().RequestRedraw();
     return Result<void>::Success();
 }
@@ -509,7 +463,7 @@ void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
             return Optional<uint32>();
         }
 
-        if (component.Value() != component_ || cell >= result.sections.Size() ||
+        if (component.Value() != mesh_.Component() || cell >= result.sections.Size() ||
             result.sections[cell] == render::EditorPickNoSection) {
             return Optional<uint32>();
         }
@@ -580,30 +534,15 @@ bool MeshPreview::FocusSection() noexcept {
     return true;
 }
 
-Result<void> MeshPreview::UpdateStatic(World& world, int32 forcedLodModel) noexcept {
-    return world.With<StaticMeshComponent>(component_,
-                                           [forcedLodModel](StaticMeshComponent& value) noexcept {
-                                               return value.SetForcedLodModel(forcedLodModel);
-                                           });
-}
-
 Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noexcept {
-    // World가 멈춘 동안에도 LOD와 메시를 따르게, Tick이 하던 LOD 고르기와 skinning을 여기서도
-    // 한다(기준 자세라 LOD나 메시, 본 자세가 바뀔 때만 다시 구한다).
+    Result<void> updated = mesh_.Update(forcedLodModel);
+    const bool isUpdated = updated.IsOk();
     const uint64 frame = world.LastStep().frameIndex;
     Optional<uint32> minimumLod;
     bool poseChanged = false;
-    Result<void> updated = world.With<SkeletalMeshComponent>(
-        component_, [this, forcedLodModel, frame, &minimumLod,
-                     &poseChanged](SkeletalMeshComponent& value) noexcept {
-            if (auto forced = value.SetForcedLodModel(forcedLodModel); !forced) {
-                return forced;
-            }
-
-            // 자동은 정적 메시처럼 LOD 0(Minimum LOD 아래면 그 LOD)이다. 렌더가 고른 값이 없으면
-            // 컴포넌트는 앞 LOD에 머문다.
-            value.SetDesiredLodFromRender(0);
-            (void)value.UpdateLodStatus();
+    Result<void> followed = world.With<SkeletalMeshComponent>(
+        mesh_.Component(),
+        [this, isUpdated, frame, &minimumLod, &poseChanged](SkeletalMeshComponent& value) noexcept {
             if (value.LoadedSkinnedMesh() == nullptr) {
                 // 그리던 메시가 없어졌으면 그 자세를 읽던 쪽도 비운다.
                 poseChanged = TakePoseMesh(value);
@@ -612,11 +551,16 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
 
             minimumLod = static_cast<uint32>(value.ComputeMinLod());
             NotifySkinnedLod(value);
+            if (!isUpdated) {
+                return Result<void>::Success();
+            }
+
+            // 메시와 LOD는 mesh_가 맞췄다. 본 자세가 바뀌었거나 앞의 skinning이 실패했을 때만 다시
+            // 구한다.
             const bool posed = WriteBonePose(value);
             poseChanged = TakePoseMesh(value) || posed;
             poseNotSkinned_ = poseNotSkinned_ || posed;
-            if (poseNotSkinned_ || !value.HasSkinningFrame() ||
-                value.SkinningLod() != value.RenderLod()) {
+            if (poseNotSkinned_) {
                 if (auto refreshed = value.RefreshSkinning(frame); !refreshed) {
                     return refreshed;
                 }
@@ -650,7 +594,7 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
         skeletalPoseShown_.Execute();
     }
 
-    return updated;
+    return updated ? Move(followed) : Move(updated);
 }
 
 Result<void> MeshPreview::UpdateCloth(World& world) noexcept {
@@ -664,7 +608,7 @@ Result<void> MeshPreview::UpdateCloth(World& world) noexcept {
 
     const bool stopped = clothStopped_.IsBound() && clothStopped_.Execute();
     return world.With<SkeletalMeshComponent>(
-        component_, [stopped](SkeletalMeshComponent& value) noexcept -> Result<void> {
+        mesh_.Component(), [stopped](SkeletalMeshComponent& value) noexcept -> Result<void> {
             if (value.DisablesClothSimulation() == stopped) {
                 return Result<void>::Success();
             }
@@ -676,41 +620,8 @@ Result<void> MeshPreview::UpdateCloth(World& world) noexcept {
         });
 }
 
-Result<MeshPreview::Target> MeshPreview::ReadTarget() const noexcept {
-    World& world = scene_->GetWorld();
-    if (kind_ == MeshEditorKind::Skeletal) {
-        return world.With<SkeletalMeshComponent>(
-            component_, [](SkeletalMeshComponent& value) noexcept {
-                const bool loaded = value.LoadedSkinnedMesh() != nullptr;
-                return Target{.pending = value.IsMeshLoadPending(),
-                              .loaded = loaded,
-                              .bounds = loaded ? value.Bounds() : ComponentBounds{}};
-            });
-    }
-
-    return world.With<StaticMeshComponent>(component_, [](StaticMeshComponent& value) noexcept {
-        const bool loaded = value.HasLoadedMeshInfo();
-        return Target{.pending = value.IsMeshLoadPending(),
-                      .loaded = loaded,
-                      .bounds = loaded ? value.Bounds() : ComponentBounds{}};
-    });
-}
-
 Optional<int32> MeshPreview::ShownLod() const noexcept {
-    if (!scene_) {
-        return Optional<int32>();
-    }
-
-    World& world = scene_->GetWorld();
-    const Result<int32> lod =
-        kind_ == MeshEditorKind::Skeletal
-            ? world.With<SkeletalMeshComponent>(
-                  component_,
-                  [](SkeletalMeshComponent& value) noexcept { return value.RenderLod(); })
-            : world.With<StaticMeshComponent>(component_, [](StaticMeshComponent& value) noexcept {
-                  return value.RenderLod();
-              });
-    return lod ? Optional<int32>(lod.Value()) : Optional<int32>();
+    return scene_ ? Optional<int32>(mesh_.Read().lod) : Optional<int32>();
 }
 
 Result<void> MeshPreview::VisitStaticMesh(const StaticMeshVisitor& visit) const noexcept {
@@ -721,8 +632,9 @@ Result<void> MeshPreview::VisitStaticMesh(const StaticMeshVisitor& visit) const 
     const auto* const loader = scene_->GetWorld().GetSubsystem<ComponentAssetLoader>();
     AssetManager* const manager = loader != nullptr ? loader->Manager() : nullptr;
     const AssetLease* const lease =
-        manager != nullptr ? loader->FindLease(component_, StaticMeshComponent::StaticMeshAssetSlot)
-                           : nullptr;
+        manager != nullptr
+            ? loader->FindLease(mesh_.Component(), StaticMeshComponent::StaticMeshAssetSlot)
+            : nullptr;
     if (lease == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -771,7 +683,7 @@ Result<void> MeshPreview::VisitSkeletalMesh(const SkeletalMeshVisitor& visit) co
     }
 
     return scene_->GetWorld().With<SkeletalMeshComponent>(
-        component_, [&visit](SkeletalMeshComponent& value) noexcept {
+        mesh_.Component(), [&visit](SkeletalMeshComponent& value) noexcept {
             return value.LoadedSkinnedMesh() != nullptr
                        ? visit.Execute(value)
                        : Result<void>::Failure(ErrorCode::NotReady);
@@ -779,19 +691,18 @@ Result<void> MeshPreview::VisitSkeletalMesh(const SkeletalMeshVisitor& visit) co
 }
 
 Optional<Box<double>> MeshPreview::TargetBounds() noexcept {
-    const Result<Target> read = ReadTarget();
-    const bool loaded = read && read.Value().loaded;
-    const bool failed = !read || (!loaded && !read.Value().pending);
+    const EditorPreviewMeshState mesh = mesh_.Read();
+    const bool failed = !mesh.isLoaded && !mesh.isPending;
     if (failed != failureShown_) {
         failureShown_ = failed;
         viewport_->SetProblem(failed ? Text(MeshPreviewFailedText) : Text());
     }
 
-    if (!loaded) {
+    if (!mesh.isLoaded) {
         return Optional<Box<double>>();
     }
 
-    const ComponentBounds& bounds = read.Value().bounds;
+    const ComponentBounds& bounds = mesh.bounds;
     framedEmpty_ = !(bounds.sphereRadius > 0.0);
     return Optional<Box<double>>(
         Box<double>{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent});
@@ -801,7 +712,7 @@ Optional<Box<double>> MeshPreview::RestBounds() const noexcept {
     // 메시 컴포넌트는 원점에 배율 없이 놓으므로 메시 공간이 곧 World다.
     Optional<Box<double>> rest;
     const Result<void> read = scene_->GetWorld().With<SkeletalMeshComponent>(
-        component_, [&rest](SkeletalMeshComponent& value) noexcept {
+        mesh_.Component(), [&rest](SkeletalMeshComponent& value) noexcept {
             if (const auto* const mesh = value.LoadedSkinnedMesh()) {
                 const ComponentBounds& bounds = mesh->bounds;
                 rest =

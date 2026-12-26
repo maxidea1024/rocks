@@ -116,6 +116,9 @@ public:
     // 소멸할 때까지 쥔다. 표지가 없으면 빈 WeakPtr다(기본).
     virtual WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept;
 
+    // RequestMaterialValues가 받는 가장 큰 한 변이다.
+    static constexpr uint32 MaxMaterialValueSize = 256;
+
     // 장치를 잃었는지다(어느 스레드에서나 부른다). 잃은 뒤에는 캐시에 남은 텍스처도 표시를 멈춘다.
     // 헤드리스 렌더러는 거짓이다.
     virtual bool IsDeviceLost() const noexcept;
@@ -140,6 +143,29 @@ public:
     virtual Result<uint64> RequestCapture(UiTextureId target) noexcept = 0;
     virtual Result<void> WaitCapture(uint64 capture) noexcept = 0;
     virtual Result<void> TakeCapture(uint64 capture, Array<uint8>& rgba) noexcept = 0;
+
+    // 머티리얼 하나를 화면과 따로 그려 선형 색을 읽는다(Docs/Design/UiToolkit 41.11절 12항 — 노드
+    // 미리보기의 값 툴팁). 기다리지 않는다: 요청 번호로 TakeMaterialValues를 NotReady가 아닐 때까지
+    // 부른다. uv 0–1인 사각형을 width x height로 검은 바탕 위에 그리고, 시간은 마지막으로 그린
+    // 프레임의 것이다. 보류한 UpdateMaterial 값은 다음 프레임부터 보인다. 오류: 모르는 id NotFound,
+    // 크기가 0이거나 MaxMaterialValueSize를 넘으면 InvalidArgument, 렌더 lane 게시 실패, 기본
+    // Unsupported.
+    //
+    // 사용 예:
+    //   auto request = renderer.RequestMaterialValues(brush->Id(), 16, 16);
+    //   ... 프레임마다 ...
+    //   Array<LinearColor> values(allocator);
+    //   auto taken = renderer.TakeMaterialValues(request.Value(), values);
+    //   if (taken) { Show(values[y * 16 + x]); }
+    //   else if (taken.Error() != ErrorCode::NotReady) { ... 다시 묻지 않는다 ... }
+    virtual Result<uint64> RequestMaterialValues(UiMaterialId material, uint32 width,
+                                                 uint32 height) noexcept;
+    // 읽은 값을 가져간다: 위에서 아래 순서, 한 칸에 색 하나. 성공과 NotReady 아닌 오류는 요청을
+    // 끝낸다. 오류: 아직이면 NotReady, 모르는(끝난) 번호 NotFound, 머티리얼을 그리지 못했거나
+    // 읽지 못했으면 DependencyFailed, 할당 실패, 렌더 lane 실패는 그 오류.
+    virtual Result<void> TakeMaterialValues(uint64 request, Array<LinearColor>& values) noexcept;
+    // 요청을 거둔다. 모르는 번호는 무시한다.
+    virtual void CancelMaterialValues(uint64 request) noexcept;
 
     // 지금까지 넘긴 그리기·자원 작업이 렌더러에서 처리될 때까지 기다린다(UE
     // FlushRenderingCommands). 창 그리기는 이때 present까지 끝나 있다 — 크기 조절 중 그리기가 OS

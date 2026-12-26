@@ -56,6 +56,8 @@ public:
     bool IsPointerInside() const noexcept;
     void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
+    // 모든 항목을 다시 그린다. 메뉴가 열린 채 항목의 체크가 바뀐 뒤에 부른다.
+    void RepaintRows() noexcept;
     // 지금 열린 하위 메뉴 항목이다(없으면 null).
     MenuRow* OpenSubMenu() const noexcept;
     // 열린 하위 메뉴를 next로 바꾼다(null이면 닫기만). 대기 중인 바꾸기는 취소한다.
