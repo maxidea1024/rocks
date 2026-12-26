@@ -277,6 +277,30 @@ TEST(SkeletalMeshBlendLoad_PreviewBase) {
     CHECK(IsBase(rig, nullptr, State::None) && BlendOf(rig, rig.hero) != nullptr);
 }
 
+// 등록하기 전에 준 바탕은 등록할 때 로드한다. 등록을 푼 컴포넌트의 요청은 남지 않는다.
+TEST(SkeletalMeshBlendLoad_PreviewBaseBeforeRegister) {
+    using State = PreviewBaseClipState;
+    LoadRig rig;
+    REQUIRE(rig.ready);
+    auto actor = rig.world->SpawnActorDeferred<EmptyActor>();
+    REQUIRE(actor);
+    auto added = rig.world->AddComponent<SkeletalMeshComponent>(actor.Value());
+    REQUIRE(added);
+    rig.hero = added.Value();
+    REQUIRE(rig.SetMesh(rig.hero, HeroMesh) && SetBase(rig, HeroClip) == ErrorCode::None);
+    CHECK(IsBase(rig, nullptr, State::Loading));
+    // 요청하지 않았으므로 기다려도 오지 않는다.
+    REQUIRE(rig.Settle());
+    CHECK(IsBase(rig, nullptr, State::Loading));
+
+    REQUIRE(rig.world->FinishSpawning(actor.Value()) && rig.Settle());
+    CHECK(BaseOf(rig).state == State::Ready && BaseOf(rig).clip != nullptr);
+
+    REQUIRE(SetBase(rig, MovingClip) == ErrorCode::None && rig.world->DestroyComponent(rig.hero) &&
+            rig.world->Tick(FrameSeconds));
+    CHECK(rig.Settle());
+}
+
 // 자리를 잡다가 실패하면 앞의 바탕이 남거나, 요청하지 못한 것으로 끝난다.
 TEST(SkeletalMeshBlendLoad_PreviewBaseOutOfMemory) {
     using State = PreviewBaseClipState;
