@@ -2470,8 +2470,9 @@ TEST(UiWorld_GameViewportTellsWhetherTheCursorIsOverTheWorld) {
     CHECK(viewport.IsCursorOverWorld());
 
     // PlayerController가 커서를 숨기면 가리키는 것이 없다.
+    // UI focus가 남아 있으면 커서가 보이므로(CursorShown) 비운다.
     REQUIRE(viewport.SetPlayerCursor(player, true, false));
-    viewport.FocusViewport();
+    REQUIRE(viewport.ClearUserFocus(player));
     CHECK(!viewport.IsCursorOverWorld());
     CHECK(viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
 }

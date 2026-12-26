@@ -169,7 +169,8 @@ TEST(MeshBatchSkip_LossesAreReported) {
 
     REQUIRE(scene.Batch());
     CHECK(scene.report.sourceComponents == 6);
-    CHECK(scene.report.batches == 1 && scene.report.instances == 4);
+    // AddComponent로 붙인 메시는 StaticMeshActor의 것과 기본값(충돌 등)이 달라 따로 묶인다.
+    CHECK(scene.report.batches == 2 && scene.report.instances == 4);
     CHECK(scene.report.skipped.Size() == 1);
     REQUIRE(scene.report.reduced.Size() == 3);
     usize behaviors = 0;

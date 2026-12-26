@@ -98,7 +98,7 @@ bool ChangeValue(Sweep& sweep, FieldValue& value) noexcept {
         value.guid = FixedId(TableMesh).value;
         return true;
     case ValueKind::Enum: {
-        auto lease = sweep.author.side.scene.env.types.Acquire(value.type);
+        auto lease = sweep.author.side.scene.env.types.AcquireValueType(value.type, TypeKind::Enum);
         if (!lease) {
             return false;
         }
@@ -252,7 +252,8 @@ void VisitField(Sweep& sweep, StringView prefix, const FieldSchema& field,
         return;
     }
 
-    auto lease = sweep.author.side.scene.env.types.Acquire(field.value.type);
+    auto lease =
+        sweep.author.side.scene.env.types.AcquireValueType(field.value.type, TypeKind::Struct);
     if (!lease) {
         sweep.Fail(path.View(), "the struct type is not registered");
         return;

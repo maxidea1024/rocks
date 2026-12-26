@@ -367,18 +367,21 @@ TEST(LevelMeshBatch_OrderDoesNotMatter) {
     CHECK((key != Guid{} && second.key == key));
 }
 
-// 같은 원본을 다른 prefab 없이 처음부터 두 번 묶으면 본문이 같다. 한 묶음 안의 여러 Actor도 놓인
-// 순서와 상관없이 늘 같은 차례로 들어간다.
+// 같은 원본을 다른 prefab 없이 처음부터 두 번 묶으면 본문이 같다. 한 묶음 안의 여러 Actor는 놓인
+// 순서와 상관없이 Entity ID 차례로 들어간다.
 TEST(LevelMeshBatch_BodiesAreDeterministic) {
-    const auto batch = [](MeshBatchScene& scene, ContentHash& revision, Guid& key) noexcept {
+    constexpr int32 ChairCount = 4;
+    const auto batch = [](MeshBatchScene& scene, bool isReversed, ContentHash& revision,
+                          Guid& key) noexcept {
         {
             LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
             if (!author.ready) {
                 return false;
             }
 
-            for (int32 index = 0; index < 4; ++index) {
-                author.Mesh(ChairMesh, Row(index));
+            for (int32 step = 0; step < ChairCount; ++step) {
+                const int32 index = isReversed ? ChairCount - 1 - step : step;
+                author.MeshAs(Guid{AuthorSalt, uint64(index) + 1}, ChairMesh, Row(index));
             }
 
             if (!author.Save()) {
@@ -393,7 +396,7 @@ TEST(LevelMeshBatch_BodiesAreDeterministic) {
         revision = scene.Revision();
         OpenedBatch opened(scene.scene, BatchPrefabId);
         key = opened.key;
-        return opened.ready && opened.CountOf(0) == 4;
+        return opened.ready && opened.CountOf(0) == ChairCount;
     };
     ContentHash firstBody{};
     ContentHash secondBody{};
@@ -401,11 +404,11 @@ TEST(LevelMeshBatch_BodiesAreDeterministic) {
     Guid secondKey{};
     {
         MeshBatchScene scene("mesh-batch-same-a");
-        REQUIRE(scene.ready && batch(scene, firstBody, firstKey));
+        REQUIRE(scene.ready && batch(scene, false, firstBody, firstKey));
     }
 
     MeshBatchScene scene("mesh-batch-same-b");
-    REQUIRE(scene.ready && batch(scene, secondBody, secondKey));
+    REQUIRE(scene.ready && batch(scene, true, secondBody, secondKey));
     CHECK((firstKey != Guid{} && firstKey == secondKey));
     CHECK(firstBody == secondBody);
 }

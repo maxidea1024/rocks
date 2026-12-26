@@ -230,12 +230,10 @@ TEST(MeshBatchCook_InstancesCollideInGame) {
         params.transform = At(0.0, PlacedY, 0.0);
         auto spawned = SpawnPrefabArchetype(*prefabs.Value(), cooked.archetype, params);
         REQUIRE(spawned);
-        const PrefabInstanceRecord* record =
-            prefabs.Value()->FindInstance(spawned.Value().instance);
-        REQUIRE(record != nullptr && record->actors.Size() == 1);
+        REQUIRE(spawned.Value().actors.Size() == 1);
         const ObjectHandle batch =
-            prefab_level_cook_test::FindComponent<InstancedStaticMeshComponent>(world,
-                                                                                record->actors[0]);
+            prefab_level_cook_test::FindComponent<InstancedStaticMeshComponent>(
+                world, spawned.Value().actors[0]);
         REQUIRE(!batch.IsNull());
         REQUIRE(ApplyCubeMesh(scene.scene, world, batch));
         for (int32 index = 0; index < 3; ++index) {

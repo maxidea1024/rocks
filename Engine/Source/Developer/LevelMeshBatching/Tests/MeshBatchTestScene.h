@@ -91,8 +91,20 @@ struct LevelAuthor {
 
     // 메시 Actor 하나를 놓고 그 컴포넌트를 돌려준다.
     ObjectHandle Mesh(uint64 mesh, const Transform& at) noexcept {
-        const ObjectHandle actor = Spawn<StaticMeshActor>(at);
-        const ObjectHandle component = RootOf(GetWorld(), actor);
+        return MeshAs(Guid{}, mesh, at);
+    }
+
+    // Entity ID를 정해 놓는다(빈 값이면 World가 무작위로 정한다). 묶음 안의 순서는 이 ID를 따른다.
+    ObjectHandle MeshAs(Guid entity, uint64 mesh, const Transform& at) noexcept {
+        SpawnParams params = SpawnParams::At(at, side.level);
+        params.entityGuid = entity;
+        auto actor = GetWorld().SpawnActor<StaticMeshActor>(params);
+        CHECK(actor);
+        if (!actor) {
+            return ObjectHandle{};
+        }
+
+        const ObjectHandle component = RootOf(GetWorld(), actor.Value());
         CHECK(Edit<StaticMeshComponent>(component, [&](StaticMeshComponent& value) noexcept {
             return value.SetStaticMesh(MeshRef(side.scene.env.allocator, mesh));
         }));

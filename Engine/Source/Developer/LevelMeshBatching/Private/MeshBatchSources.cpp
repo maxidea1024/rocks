@@ -17,6 +17,7 @@
 #include <World/Level.generated.h>
 #include <World/Level.h>
 #include <World/LevelTransform.h>
+#include <World/ObjectName.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
@@ -154,12 +155,18 @@ Result<void> SourceCollector::OpenLevel(const LevelTask& task, AssetDiagnostic* 
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
-    // 순회 중에 다른 레벨을 열지 않도록 먼저 모은다.
+    // 순회 중에 다른 레벨을 열지 않도록 먼저 모은다. 놓은 prefab의 Actor는 SpawnedActors에 있다.
     World& world = world_.Get();
     Array<ObjectHandle> actors(allocator_);
-    if (auto listed = world.With<Level>(
-            opened.Value().level,
-            [&](Level& level) noexcept { return actors.TryAppend(level.Actors()); });
+    if (auto listed = world.With<Level>(opened.Value().level,
+                                        [&](Level& level) noexcept -> Result<void> {
+                                            if (auto placed = actors.TryAppend(level.Actors());
+                                                !placed) {
+                                                return placed;
+                                            }
+
+                                            return actors.TryAppend(level.SpawnedActors());
+                                        });
         !listed) {
         return listed;
     }
@@ -187,7 +194,7 @@ Result<void> SourceCollector::ReadActorName(ObjectHandle actor, String& out) noe
     }
 
     const Span<const char> name = type.Value().Schema().name;
-    return out.TryAssign(StringView(name.Data(), name.Size()));
+    return out.TryAssign(ShortTypeName(StringView(name.Data(), name.Size())));
 }
 
 void SourceCollector::LogCycle(const LevelTask& inner, AssetId level) noexcept {
