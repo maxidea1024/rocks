@@ -133,7 +133,7 @@ protected:
 private:
     friend class SmartObjectSubsystem;
 
-    // 게임 World의 subsystem이다. 없으면 nullptr이다(편집 World).
+    // World의 subsystem이다. 없으면 nullptr이다(미리보기 World).
     SmartObjectSubsystem* Subsystem() const noexcept;
     // 정의를 바꿀 수 있는지다. 등록한 동안이면 Warning을 남긴다.
     bool CanChangeDefinition() const noexcept;
@@ -151,6 +151,8 @@ private:
                                   SharedPtr<const SmartObjectTemplate> definition) noexcept;
     // 등록하기 직전에 부른다. 등록한 동안 다시 저장된 정의가 있으면 그것으로 바꾼다.
     void UseNextDefinition() noexcept;
+    // 편집 World를 멈춘 뒤에 부른다. 등록한 동안 undo로 바뀌었거나 다시 저장된 정의를 쓴다.
+    void UseEditedDefinition() noexcept;
     // 정의가 있으면 subsystem에 등록한다. 실패는 Warning이다.
     void RegisterSmartObject() noexcept;
     // subsystem이 부른다. 듣는 쪽이 이 컴포넌트를 없애도 된다(파괴는 미뤄진다).

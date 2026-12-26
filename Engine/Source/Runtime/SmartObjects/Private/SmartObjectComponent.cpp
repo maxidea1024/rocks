@@ -189,7 +189,7 @@ bool SmartObjectComponent::IsLoadPending() const noexcept {
 }
 
 void SmartObjectComponent::RequestDefinition() noexcept {
-    // 편집 World에서는 정의를 쓰지 않는다.
+    // 정의를 쓸 subsystem이 없는 World다(미리보기).
     if (definitionAsset_.IsNull() || Subsystem() == nullptr) {
         return;
     }
@@ -329,6 +329,15 @@ void SmartObjectComponent::UseNextDefinition() noexcept {
         definition_ = Move(nextDefinition_);
         nextDefinition_ = SharedPtr<const SmartObjectTemplate>();
     }
+}
+
+void SmartObjectComponent::UseEditedDefinition() noexcept {
+    if (definitionEdited_) {
+        ReloadDefinition();
+        return;
+    }
+
+    UseNextDefinition();
 }
 
 // --- 등록 ---

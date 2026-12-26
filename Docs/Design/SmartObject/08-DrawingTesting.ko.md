@@ -27,7 +27,7 @@ UE 5.8 원본: `SOM/Private/SmartObjectRenderingComponent.cpp`·`SmartObjectCont
 | `debugShape`(`SmartObjectSlotShape`: `Circle`, `Rectangle`) | `Circle` | `DEBUG_DrawShape` |
 | `debugSize`(cm, 0보다 크다) | 40 | `DEBUG_DrawSize` |
 
-실행 사본의 자리는 편집기 빌드에서만 이 값을 `mark`로 가진다. 유한하지 않거나 0 이하인 크기는 검사(3.6절)가 `InvalidMarkSize`로 알린다. 표시만의 잘못이므로 실행 사본은 만들고, 크기는 기본값을 쓴다.
+실행 사본의 자리는 편집기 빌드에서만 이 값을 `mark`로 가진다. 크기가 유한하지 않거나 0 이하면 Warning을 남기고 기본값으로 그린다. 그림만의 잘못이라 정의의 검사(3.6절)에는 넣지 않는다.
 
 ### 8.3 `SmartObjectDrawComponent`
 
@@ -53,7 +53,7 @@ UE 5.8 원본: `SOM/Private/SmartObjectRenderingComponent.cpp`·`SmartObjectCont
 
 | 함수 | 동작 |
 |---|---|
-| `StartInEditor()` | 편집 World에서 시작한다. 모은 모음과 컴포넌트를 등록 순서로 등록한다. 이미 돌면 할 일이 없다. 편집 World가 아니면 `InvalidState`, CVar `smart_object.enabled`가 꺼졌으면 `NotReady`다 |
+| `StartInEditor()` | 편집 World에서 시작한다. 모은 모음과 컴포넌트를 등록 순서로 등록한다. 이미 돌면 할 일이 없다. 편집 World가 아니면 `WrongContext`, CVar `smart_object.enabled`가 꺼졌으면 `NotReady`다 |
 | `StopInEditor()` | 등록의 거꾸로 순서로 객체를 모두 없애고, 있는 컴포넌트를 다시 모은다. 돌지 않으면 할 일이 없다 |
 | `IsRunning()` | 돌고 있는지다. 게임 World에서도 쓴다 |
 
@@ -61,6 +61,7 @@ UE 5.8 원본: `SOM/Private/SmartObjectRenderingComponent.cpp`·`SmartObjectCont
 - 돌리는 동안 등록한 컴포넌트의 정의는 상세 창에서 바꿀 수 없다(4.9절). 멈추면 다시 바꿀 수 있다.
 - World를 닫을 때 돌고 있으면 먼저 멈춘다. 객체의 조건이 World의 다른 subsystem보다 먼저 끝난다.
 - 레벨의 저장 값은 바뀌지 않는다. 실행 상태는 모두 저장하지 않는 값이다.
+- 레벨을 저장하면 모음의 목록이 새로 바뀐다. 모음은 그때 등록을 풀고 새 목록으로 다시 등록한다.
 
 ### 8.6 콘솔 명령
 
@@ -113,6 +114,6 @@ UE의 `ai.smartobject.DisableRuntime`은 이미 `smart_object.enabled`다.
 - `SmartObjectDrawComponent`: 원과 상자의 선, 기운 자리, 꺼진 자리의 색, 고르기, 숨김, 정의가 없을 때, 다시 저장한 정의, component가 둘인 Actor, 등록 해제.
 - 등록한 객체의 상자: CVar를 켜고 끄기, 꺼진 객체, 옮긴 객체, 돌지 않는 편집 World.
 - 모음의 화살표: 항목 수, 고르기, `drawEntries`, 빈 목록.
-- 편집 World: 시작과 멈춤, 두 번 부르기, 게임 World에서의 거부, CVar가 꺼진 때, 도는 중에 더하고 뺀 컴포넌트, 멈춘 뒤의 편집, 도는 채 World를 닫기, 모음이 있는 레벨.
+- 편집 World: 시작과 멈춤, 두 번 부르기, 게임 World에서의 거부, CVar가 꺼진 때, 도는 중에 더하고 뺀 컴포넌트, 멈춘 뒤의 편집, 도는 채 World를 닫기, 모음이 있는 레벨, 도는 중에 레벨을 저장하기.
 - 콘솔 명령: 출력, 풀고 다시 등록하기, 그사이 없어진 컴포넌트, 도는 World가 없을 때.
 - 시험용 Actor: 옮기기, 필드 고치기, 객체의 등록과 해제에 따른 다시 돌기, `runEveryFrame`, `runInGame`, 두 Actor가 편집 World를 돌릴 때, 시험이 없는 Actor, 시험 도중에 없어지는 Actor.

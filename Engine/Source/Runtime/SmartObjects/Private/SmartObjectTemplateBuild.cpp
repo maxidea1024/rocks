@@ -646,6 +646,18 @@ Result<void> SmartObjectTemplateBuilder::AddSlot(const SmartObjectDefinition& de
             slot.id = source.id;
             slot.local = Transform(source.rotation.ToQuaternion(), source.offset, Vec3d::One());
             slot.enabled = source.enabled;
+#if ROCKS_WITH_EDITOR_DATA
+            slot.mark =
+                SmartObjectTemplate::Mark{source.debugColor, source.debugShape, source.debugSize};
+            // 그림만의 잘못이다. 정의는 쓸 수 있다.
+            if (!math::IsFinite(source.debugSize) || source.debugSize <= 0.0f) {
+                Log::Warning(LogSmartObjects,
+                             "Smart object definition {Definition} slot {Slot} has debug size "
+                             "{Size}; the default size is drawn",
+                             output_->Name(), index, source.debugSize);
+                slot.mark.size = SmartObjectSlotDefinition::DefaultDebugSize;
+            }
+#endif
             if (auto read = ReadTags(source.activityTags, slot.ownActivityTags); !read) {
                 return read;
             }
