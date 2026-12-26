@@ -45,7 +45,9 @@ bool HasMaterial(MeshBench& bench, int32 slot, AssetId asset) noexcept {
     });
 }
 
+// 파괴한 컴포넌트는 정리한 뒤에 센다.
 usize ComponentCount(MeshBench& bench) noexcept {
+    CHECK(bench.world->Settle());
     usize count = 0;
     CHECK(bench.world->With<Actor>(
         bench.actor, [&](Actor& actor) noexcept { count = actor.Components().Size(); }));
@@ -87,7 +89,7 @@ TEST(ProceduralMeshSlicing_SplitsIntoTwoComponents) {
     CHECK(math::Abs(hit.impactPoint.z - 250.0) <= HeightTolerance);
 
     // 빠진 조각을 치우면 자른 면에 맞는다.
-    REQUIRE(bench.world->DestroyComponent(sliced.Value()));
+    REQUIRE(bench.world->DestroyComponent(sliced.Value()) && bench.world->Settle());
     CHECK(bench.HitsAt(1010.0, 20.0, 240.0));
     CHECK(bench.HitsAt(1010.0, 20.0, 240.0, ComplexQuery()));
     CHECK(bench.component == kept);
@@ -212,7 +214,7 @@ TEST(ProceduralMeshSlicing_KeepsEditsMadeByOverlapHandlers) {
             if (auto sized = box.SetBoxExtent(Vec3d(500, 500, 500)); !sized) {
                 return sized;
             }
-            if (auto set = box.SetCollisionProfileName(ShapeComponent::ShapeCollisionProfileName);
+            if (auto set = box.SetCollisionResponseToAllChannels(CollisionResponse::Overlap);
                 !set) {
                 return set;
             }
@@ -226,6 +228,13 @@ TEST(ProceduralMeshSlicing_KeepsEditsMadeByOverlapHandlers) {
                 });
             return bound ? Result<void>::Success() : Result<void>::Failure(bound.Error());
         }));
+    // 새 조각의 겹침은 단순 형상으로 찾는다.
+    REQUIRE(bench.Edit([](ProceduralMeshComponent& mesh) noexcept {
+        mesh.SetUseComplexAsSimpleCollision(false);
+        return Result<void>::Success();
+    }));
+    // 겹침은 Actor가 시작한 뒤에 센다.
+    REQUIRE(bench.Step(1) && edits == 0);
 
     ProceduralMeshSliceOptions options;
     options.createOtherHalf = true;
@@ -235,7 +244,7 @@ TEST(ProceduralMeshSlicing_KeepsEditsMadeByOverlapHandlers) {
     CHECK(edits == 1);
     CHECK(ComponentCount(bench) == 1);
     CHECK(bench.Of([](ProceduralMeshComponent& mesh) noexcept { return mesh.NumSections(); }) == 5);
-    CHECK(bench.HitsAt(350.0, 40.0, 10.0));
+    CHECK(bench.HitsAt(350.0, 40.0, 10.0, ComplexQuery()));
     CHECK(bench.HitsAt(10.0, 20.0, 50.0));
 
     // 다시 자르면 바꾼 것까지 함께 잘린다.

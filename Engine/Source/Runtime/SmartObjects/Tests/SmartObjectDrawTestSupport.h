@@ -335,6 +335,15 @@ struct SmartObjectConsole {
         return output->text.View();
     }
 
+    // "이름 값"으로 CVar를 바꾼다. 콘솔이 값을 받지 않으면 Fatal이다.
+    void Set(StringView line) noexcept {
+        output->text.Clear();
+        const auto done = context.ExecuteConsoleLine(line, output);
+        if (!done || done.Value() != config::ConsoleLineResult::Queued || !context.Sync()) {
+            platform::Fatal("Test console variable could not be set");
+        }
+    }
+
     SystemAllocator allocator;
     test::config::ConfigFixture settings{test::config::DevelopmentRules()};
     config::ConfigContext& context;

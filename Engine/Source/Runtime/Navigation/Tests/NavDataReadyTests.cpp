@@ -154,6 +154,13 @@ TEST(NavDataReady_ActiveTiles) {
     CHECK(!ReadyAt(fixture, SouthWest));
     auto invoker = fixture.world->SpawnActor<Actor>();
     REQUIRE(invoker);
+    // 자리가 있어야 둘레의 tile을 짓는다.
+    auto root = fixture.world->AddComponent<SceneComponent>(invoker.Value());
+    REQUIRE(root);
+    auto rooted = fixture.world->With<Actor>(invoker.Value(), [&](Actor& actor) noexcept {
+        return actor.SetRootComponent(root.Value());
+    });
+    REQUIRE(rooted);
     REQUIRE(navigation.RegisterNavigationInvoker(
         invoker.Value(), NavInvokerSettings{.generationRadius = 600.0, .removalRadius = 600.0}));
     REQUIRE(fixture.Tick());

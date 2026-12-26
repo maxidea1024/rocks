@@ -403,8 +403,9 @@ TEST(ProceduralMeshAsyncCollision_DestroyRevokesAWaitingCook) {
     REQUIRE(async.bench.CreateQuad(0, Quad(200.0f, 10.0f)));
     REQUIRE(async.bench.Step(1));
     CHECK(async.worker.scheduler.Stats().inFlight == 2);
-    REQUIRE(async.bench.world->DestroyComponent(async.bench.component));
-    CHECK(async.worker.scheduler.Stats().inFlight == 1);
+    REQUIRE(async.bench.world->DestroyComponent(async.bench.component) &&
+            async.bench.world->Settle());
+    REQUIRE(async.worker.scheduler.Stats().inFlight == 1);
 
     async.bench.component = first;
     REQUIRE(async.FinishCook());

@@ -228,11 +228,11 @@ TEST(SmartObjectTestActor_WaitsForTheCVar) {
     SmartObjectConsole console;
     ActorScene scene(WorldKind::Editor, &console.context);
     REQUIRE(scene.Ready());
-    (void)console.Run("smart_object.enabled 0");
+    console.Set("smart_object.enabled false");
     const ObjectHandle test = scene.AddTest(scene.PutActor());
     REQUIRE(!test.IsNull() && scene.EditFrame() && scene.EditFrame());
     CHECK(!scene.Objects().IsRunning() && scene.RunsOf(test) == 0);
-    (void)console.Run("smart_object.enabled 1");
+    console.Set("smart_object.enabled true");
     REQUIRE(scene.EditFrame());
     CHECK(scene.Objects().IsRunning() && scene.RunsOf(test) == 1);
 }

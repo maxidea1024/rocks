@@ -126,25 +126,35 @@ TEST(SmartObjectDraw_FollowsTheEditorSelection) {
     CHECK(scene.Count() == LinesPerCircleSlot);
 }
 
-// 게임에는 고르기가 없어 늘 그린다. 숨기면 그리지 않는다.
-TEST(SmartObjectDraw_GameDrawsWhatIsVisible) {
+// 편집기 전용이라 게임 World에는 붙일 수 없다.
+TEST(SmartObjectDraw_GameWorldRefuses) {
     DrawScene scene(1, WorldKind::Game);
     REQUIRE(scene.Open());
     ObjectHandle seat;
     const ObjectHandle actor = scene.Seat(Vec3d{}, seat);
     REQUIRE(!actor.IsNull());
+    CHECK(scene.world->AddComponent<SmartObjectDrawComponent>(actor).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(scene.Count() == 0);
+}
+
+// 늘 그리게 해도 숨긴 동안은 그리지 않는다.
+TEST(SmartObjectDraw_HiddenDrawsNothing) {
+    DrawScene scene;
+    REQUIRE(scene.Ready());
+    ObjectHandle seat;
+    const ObjectHandle actor = scene.Seat(Vec3d{}, seat);
+    REQUIRE(!actor.IsNull());
     const ObjectHandle drawer = AddDrawer(*scene.world, actor);
     REQUIRE(!drawer.IsNull());
-    CHECK(scene.Count() == LinesPerCircleSlot);
-    REQUIRE(OnDrawer(*scene.world, drawer,
-                     [](SmartObjectDrawComponent& value) noexcept { value.SetVisibility(false); }));
+    REQUIRE(OnDrawer(*scene.world, drawer, [](SmartObjectDrawComponent& value) noexcept {
+        value.drawOnlyWhenSelected = false;
+        value.SetVisibility(false);
+    }));
     CHECK(scene.Count() == 0);
     REQUIRE(OnDrawer(*scene.world, drawer,
                      [](SmartObjectDrawComponent& value) noexcept { value.SetVisibility(true); }));
     CHECK(scene.Count() == LinesPerCircleSlot);
-    REQUIRE(scene.world->With<Actor>(
-        actor, [](Actor& value) noexcept { (void)value.SetActorHiddenInGame(true); }));
-    CHECK(scene.Count() == 0);
 }
 
 TEST(SmartObjectDraw_EveryComponentOfTheActor) {
@@ -197,7 +207,7 @@ TEST(SmartObjectDraw_BoundsOfRegisteredObjects) {
     ObjectHandle seat;
     REQUIRE(!scene.Seat(BenchPlace, seat).IsNull());
     CHECK(scene.Count() == 0);
-    (void)console.Run("smart_object.draw 1");
+    console.Set("smart_object.draw true");
     // 자리 하나의 상자는 40·40·90이다.
     DrawnLines box = scene.Lines(Color::Blue());
     CHECK(box.count == LinesPerBox && Near(box.min, BenchPlace - Vec3d(40.0, 40.0, 90.0)) &&
@@ -212,7 +222,7 @@ TEST(SmartObjectDraw_BoundsOfRegisteredObjects) {
     CHECK(scene.Count() == 2 * LinesPerBox);
     REQUIRE(scene.Objects().Destroy(loose));
     CHECK(scene.Count() == LinesPerBox);
-    (void)console.Run("smart_object.draw 0");
+    console.Set("smart_object.draw false");
     CHECK(scene.Count() == 0);
 }
 
@@ -222,7 +232,7 @@ TEST(SmartObjectDraw_BoundsNeedARunningEditorWorld) {
     REQUIRE(scene.Ready());
     ObjectHandle seat;
     REQUIRE(!scene.Seat(BenchPlace, seat).IsNull());
-    (void)console.Run("smart_object.draw 1");
+    console.Set("smart_object.draw true");
     CHECK(scene.Count() == 0);
     REQUIRE(scene.Objects().StartInEditor());
     CHECK(scene.Lines(Color::Blue()).count == LinesPerBox);
