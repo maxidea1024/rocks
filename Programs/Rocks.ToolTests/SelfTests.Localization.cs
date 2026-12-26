@@ -12,6 +12,7 @@ internal static partial class SelfTests
 
     private static void RegisterLocalizationPolicy(TestSuite suite, Options options)
     {
+        RegisterCollationTables(suite, options);
         suite.Add("Policy.RepositoryLocalization", () => NoFailures(PolicyChecks.LocalizationPolicy(options.Root).Failures));
 
         // 언어 태그 표(LZ3b, Docs/Design/Localization 5.5절): 저장소 파일이 CLDR 원본으로 만든 결과와 같고 생성기가 결정적이다.

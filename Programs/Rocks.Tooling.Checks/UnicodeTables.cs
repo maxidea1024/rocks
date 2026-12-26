@@ -74,6 +74,36 @@ public static class UnicodeTables
     /// <summary>원본에서 생성한 헤더 텍스트다. 원본이 계약과 다르면(<see cref="FormatException"/>) 표를 만들지 않는다.</summary>
     public static string Generate(string root)
     {
+        (string version, SortedDictionary<string, string> hashes, Dictionary<string, string[]> texts) = ReadInputs(root);
+        var data = new Data();
+        ParseUnicodeData(texts["UnicodeData.txt"], data);
+        ParseNormalizationProps(texts["DerivedNormalizationProps.txt"], data);
+        ParseCaseFolding(texts["CaseFolding.txt"], data);
+        ParseBinaryProperty(texts["DerivedCoreProperties.txt"], "Default_Ignorable_Code_Point", data.DefaultIgnorable);
+        ParseBinaryProperty(texts["DerivedCoreProperties.txt"], "Cased", data.Cased);
+        ParseBinaryProperty(texts["DerivedCoreProperties.txt"], "Case_Ignorable", data.CaseIgnorable);
+        ParseBinaryProperty(texts["PropList.txt"], "Soft_Dotted", data.SoftDotted);
+        ParseSpecialCasing(texts["SpecialCasing.txt"], data);
+        CheckCompositionExclusions(texts["CompositionExclusions.txt"], data);
+        ParseScripts(texts["Scripts.txt"], texts["PropertyValueAliases.txt"], data);
+        return Emit(version, hashes, data);
+    }
+
+    /// <summary>다른 생성기가 쓰는 속성이다(<see cref="UnicodeProperties"/>).</summary>
+    internal static UnicodeProperties LoadProperties(string root)
+    {
+        (_, _, Dictionary<string, string[]> texts) = ReadInputs(root);
+        var data = new Data();
+        ParseUnicodeData(texts["UnicodeData.txt"], data);
+        ParseScripts(texts["Scripts.txt"], texts["PropertyValueAliases.txt"], data);
+        var unified = new bool[CodePointCount];
+        ParseBinaryProperty(texts["PropList.txt"], "Unified_Ideograph", unified);
+        return new(data.CombiningClass, data.Decomposition, data.Script, data.ScriptCodes, unified);
+    }
+
+    // 원본을 manifest의 해시와 견주고 줄로 나눈다.
+    private static (string Version, SortedDictionary<string, string> Hashes, Dictionary<string, string[]> Texts) ReadInputs(string root)
+    {
         string library = Path.Combine(Path.GetFullPath(root), ThirdPartyManifest.CoreThirdPartyRoot, LibraryName);
         ThirdPartyManifest manifest = ThirdPartyManifest.Read(library);
         if (manifest.Kind != ThirdPartyKind.Data)
@@ -97,18 +127,7 @@ public static class UnicodeTables
             texts[name] = new UTF8Encoding(false, true).GetString(bytes).Split('\n');
         }
 
-        var data = new Data();
-        ParseUnicodeData(texts["UnicodeData.txt"], data);
-        ParseNormalizationProps(texts["DerivedNormalizationProps.txt"], data);
-        ParseCaseFolding(texts["CaseFolding.txt"], data);
-        ParseBinaryProperty(texts["DerivedCoreProperties.txt"], "Default_Ignorable_Code_Point", data.DefaultIgnorable);
-        ParseBinaryProperty(texts["DerivedCoreProperties.txt"], "Cased", data.Cased);
-        ParseBinaryProperty(texts["DerivedCoreProperties.txt"], "Case_Ignorable", data.CaseIgnorable);
-        ParseBinaryProperty(texts["PropList.txt"], "Soft_Dotted", data.SoftDotted);
-        ParseSpecialCasing(texts["SpecialCasing.txt"], data);
-        CheckCompositionExclusions(texts["CompositionExclusions.txt"], data);
-        ParseScripts(texts["Scripts.txt"], texts["PropertyValueAliases.txt"], data);
-        return Emit(manifest.Version, hashes, data);
+        return (manifest.Version, hashes, texts);
     }
 
     /// <summary>저장소의 생성 파일이 원본으로 만든 결과와 같은지 본다(rule id <c>unicode-tables</c>).</summary>

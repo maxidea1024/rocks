@@ -75,6 +75,58 @@ char32_t Compose(char32_t first, char32_t second) noexcept {
     return 0;
 }
 
+// 정규화 조각 하나의 문자들이다. 조각은 거의 늘 몇 글자라서 객체 안에 두고, 결합 부호가 길게 이어질
+// 때만 할당한다.
+class SegmentPoints {
+public:
+    explicit SegmentPoints(Allocator& allocator) noexcept : long_(allocator) {
+    }
+
+    bool IsEmpty() const noexcept {
+        return size_ == 0;
+    }
+
+    usize Size() const noexcept {
+        return size_;
+    }
+
+    char32_t* Data() noexcept {
+        return size_ > InlineCount ? long_.Data() : short_;
+    }
+
+    void Clear() noexcept {
+        size_ = 0;
+        long_.Clear();
+    }
+
+    Result<void> TryPushBack(char32_t point) noexcept {
+        if (size_ < InlineCount) {
+            short_[size_++] = point;
+            return Result<void>::Success();
+        }
+        if (size_ == InlineCount) {
+            if (auto copied = long_.TryResize(InlineCount); !copied) {
+                return copied;
+            }
+            for (usize index = 0; index < InlineCount; ++index) {
+                long_[index] = short_[index];
+            }
+        }
+        if (auto pushed = long_.TryPushBack(point); !pushed) {
+            return pushed;
+        }
+        ++size_;
+        return Result<void>::Success();
+    }
+
+private:
+    static constexpr usize InlineCount = 32;
+
+    char32_t short_[InlineCount];
+    Array<char32_t> long_;
+    usize size_ = 0;
+};
+
 // 정규화 한 번의 상태다. 조각(segment)은 다음 경계 문자 앞에서 끝나며 정준 순서·합성을 거쳐
 // 내보낸다.
 class Normalizer {
@@ -137,8 +189,9 @@ private:
         if (form_ == NormalizationForm::NFC) {
             count = ComposeSegment();
         }
+        const char32_t* points = segment_.Data();
         for (usize index = 0; index < count; ++index) {
-            if (auto appended = out_.TryAppendCodePoint(segment_[index]); !appended) {
+            if (auto appended = out_.TryAppendCodePoint(points[index]); !appended) {
                 return appended;
             }
         }
@@ -176,7 +229,6 @@ private:
                 if (auto sorted = CountingSort(points + start, end - start); !sorted) {
                     return sorted;
                 }
-                points = segment_.Data();
             }
             start = end;
         }
@@ -235,7 +287,7 @@ private:
     }
 
     NormalizationForm form_;
-    Array<char32_t> segment_;
+    SegmentPoints segment_;
     Array<char32_t> scratch_;
     StringBuilderBase& out_;
 };

@@ -1,7 +1,10 @@
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/Unicode.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <stdio.h>
 #include "UcdTestSupport.h"
@@ -400,6 +403,49 @@ TEST(Unicode_CaselessKeyIsIdempotentAndCaseless) {
                 "e",
                 "STRASSE"));
     CHECK(same("Hello", "hELLO"));
+}
+
+// 조각은 32글자까지 객체 안에 있고, 넘으면 할당한다. 두 자리의 경계에서 같은 결과가 나온다.
+TEST(Unicode_NormalizationOfLongSegments) {
+    SystemAllocator allocator;
+    for (const usize marks :
+         {usize(30), usize(31), usize(32), usize(33), usize(64), usize(65), usize(1000)}) {
+        // U+0301(230)과 U+0323(220)을 번갈아 적으면 220이 모두 앞으로 온다.
+        String mixed(allocator);
+        String ordered(allocator);
+        REQUIRE(mixed.TryAppend("a"));
+        REQUIRE(ordered.TryAppend("a"));
+        for (usize index = 0; index < marks; ++index) {
+            REQUIRE(mixed.TryAppend(index % 2 == 0 ? "\u0301" : "\u0323"));
+        }
+
+        for (usize index = 0; index < marks; ++index) {
+            REQUIRE(ordered.TryAppend(index < marks / 2 ? "\u0323" : "\u0301"));
+        }
+
+        REQUIRE(mixed.TryAppend("b\u0301"));
+        REQUIRE(ordered.TryAppend("b\u0301"));
+        StringBuilder<64> out(allocator);
+        REQUIRE(TryNormalize(NormalizationForm::NFD, mixed.View(), out));
+        CHECK(out.View() == ordered.View());
+    }
+
+    // 짧은 글자는 할당하지 않고, 긴 조각의 할당이 실패하면 out은 그대로다.
+    test::NFailAllocator none(allocator);
+    StringBuilder<64> out(none);
+    REQUIRE(TryNormalize(NormalizationForm::NFC, "e\u0301 \u1112\u1161\u11AB", out));
+    CHECK(out.View() == StringView("\u00E9 \uD55C"));
+    CHECK(none.Attempts() == 0);
+    String longText(allocator);
+    REQUIRE(longText.TryAppend("a"));
+    for (int index = 0; index < 40; ++index) {
+        REQUIRE(longText.TryAppend("\u0301"));
+    }
+
+    none.FailOnAttempt(1);
+    CHECK(TryNormalize(NormalizationForm::NFD, longText.View(), out).Error() ==
+          ErrorCode::OutOfMemory);
+    CHECK(out.View() == StringView("\u00E9 \uD55C"));
 }
 
 TEST(Unicode_InvalidInputLeavesOutputUnchanged) {

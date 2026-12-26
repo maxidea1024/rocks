@@ -96,7 +96,7 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 - 그래서 서버·도구·Sandbox 모두 같은 규칙으로 돈다(LR12).
 - LZ1–LZ3 동안(생성 표 전)은 영어 규칙만 손으로 쓴 임시 구현이다: 기수 one = 정수 1, 서수 one(n%10=1, n%100≠11)·two(n%10=2, n%100≠12)·few(n%10=3, n%100≠13)·other, 숫자는 `,` 묶음 3자리와 `.` 소수점. 다른 언어로 `SetCulture`하면 `Unsupported`다. LZ4가 이것을 생성 표로 바꾼다.
 - 넣는 언어 범위는 CLDR "modern" 범위 전부다(규칙 표는 작다 — 크기는 LZ4에서 재서 기록).
-- 대소문자 변환·정렬 비교는 이 표로 하지 않는다(후속 — 11.3절). 날짜·시각은 5.7절의 따로 생성한 표다.
+- 대소문자 변환(5.10절)·정렬 비교(5.11절)는 이 표로 하지 않는다. 날짜·시각은 5.7절의 따로 생성한 표다.
 
 ```cpp
 // Localization 모듈
@@ -328,3 +328,25 @@ UE `FText::ToUpper`·`ToLower`와 `ETextTransformPolicy`의 자리다. UE처럼 
 - **TextLabel**: `TextTransformPolicy`가 ASCII 대신 풀 때 쓴 문맥의 규칙으로 바꾼다(9.2b절 LZ2b3의 남은 일). 메뉴 묶음 제목과 컴포넌트 고르기 제목이 이것을 쓴다.
 - **쓰지 않는 곳**: 화면에 보일 글자가 아닌 것(파일 이름·식별자 비교)은 지금처럼 `ToUpperAscii`·caseless 키를 쓴다. 언어에 따라 결과가 달라지면 안 된다.
 - **Sparks**: `Text` 메서드 노출은 Sparks 세션이 `Text.Find`와 함께 정한다(지금 스크립트의 `Text`에는 메서드가 없다).
+
+### 5.11 언어별 정렬 비교
+
+UE `FText::CompareTo`·`CompareToCaseIgnored`·`FSortPredicate`의 자리다. UE는 화면 언어의 ICU collator로 비교한다(`ICUText.cpp` 176행). 우리는 CLDR 정렬 데이터에서 생성한 표로 같은 순서를 낸다(ICU i18n 라이브러리와 데이터를 게임에 넣지 않는다).
+
+**LZ13 구현 규칙**(2026-12-26):
+
+- **공개 표면은 `TextCollator` 하나다**(`Localization/TextCollator.h`). `Find(CultureTag)`가 그 언어의 순서를, `Root()`가 언어를 가리지 않는 순서를 준다. 값 복사가 싼 정적 표의 뷰다(할당·수명 없음).
+  - `Compare(left, right)`·`Compare(left, right, level)`은 음수·0·양수를 돌려준다. `TryMakeSortKey(text, level, out)`은 byte 순으로 비교하면 같은 순서가 되는 키를 붙인다. 목록이 크면 문구마다 키를 한 번 만들어 정렬한다.
+  - 비교할 글자는 부르는 쪽이 그 창의 문맥으로 푼 결과다(`ResolveText`). 비교자가 문구를 풀지 않는다. 비교 한 번마다 두 문구를 다시 푸는 비용과 해석 실패를 정렬 안에 숨기지 않기 위해서다. 그래서 UE처럼 `Text`에 비교 메서드를 두지 않는다.
+  - 언어는 화면 언어다(`context.Culture()`). 서식 언어(8.8절)는 순서에 쓰지 않는다. pseudo와 빈 문맥은 `Root()`다. `Find`는 실패하지 않는다 — 규칙이 없는 언어의 순서는 루트 순서가 맞는 답이다.
+- **수준**: `Primary`(글자만), `Secondary`(+부호 — UE `CompareToCaseIgnored`), `Tertiary`(+대소문자, 기본 — UE `Default`), `Identical`(+NFD 코드 포인트 순). 화면 목록은 `Identical`로 정렬하면 보이는 글자가 다를 때 순서가 늘 정해진다. `Primary`·`Secondary`에서는 `caseLevel`을 켠 언어(`cu`)도 대소문자를 보지 않는다(ICU는 본다 — 수준의 뜻을 언어마다 다르게 하지 않는다). UE의 네째 수준은 문장 부호를 셋째 수준에서 무시하는 언어(`th`)와 일본어 가나 구분에만 뜻이 있어 두지 않는다(규칙의 `<<<<`는 `=`로 읽는다).
+- **순서의 내용**: CLDR 루트 순서(문장 부호 → 기호 → 통화 → 숫자 → 문자 체계)에 언어의 `standard` 규칙(중국어 `zh`는 `pinyin`, `zh-Hant`는 `stroke`)을 얹는다. 규칙이 없는 언어는 루트다. `-u-co-` 확장으로 다른 순서(전화번호부 등)를 고르는 것은 두지 않는다(UE 화면에도 고르는 곳이 없다).
+  - 언어 찾기는 자기 태그 → 부모 사슬(정렬 전용 `parentLocales` 포함) → 루트다. `alt="proposed"`인 규칙은 쓰지 않는다(ICU 데이터도 그렇다). 한자는 `alt="short"`(기본 한자 약 2.1만 자)를 쓰고 거기 없는 한자는 코드 순으로 뒤에 온다.
+  - 한자의 루트 순서는 UCA의 암시 순서(기본 한자 구역, 그다음 확장 — 코드 순)다. ICU의 기본 데이터는 부수·획 순(unihan)이라 한자 규칙이 없는 언어의 한자 순서가 ICU와 다르다. 그 표(약 10만 자)를 넣을 이유가 없다. 표에 없는 글자는 서하 문자·부품, 여서, 거란 소자, 여진 문자, 전서, 한자, 나머지(배정되지 않은 코드 포인트) 순이다(Unicode 18의 암시 무게).
+  - 숫자를 값으로 비교하는 것(`2` < `10`)은 하지 않는다(ICU 기본값·UE와 같다).
+- **알고리즘**은 UCA(UTS #10)와 LDML 정렬 규칙(UTS #35 5부)이다. 입력을 NFD로 바꾸고, 가장 긴 축약(떨어진 결합 부호 포함)과 앞 문맥 규칙을 찾아 정렬 요소로 바꾼 뒤 수준별로 비교한다. 지원하는 설정은 CLDR 규칙에 나오는 것 전부다: `reorder`, `caseFirst`, `caseLevel`, `backwards 2`, `alternate shifted`, `suppressContractions`, `[before 1–3]`, 확장(`/`), 앞 문맥(`|`), 특수 자리, `import`. `normalization`·`optimize`·`strength`는 결과를 바꾸지 않으므로 읽고 버린다(정규화는 늘 한다). 모르는 설정이 있으면 생성기가 멈춘다. 규칙의 공백은 `Pattern_White_Space`다. 아랍어 규칙은 관계 사이에 U+200E를 넣는데, 이것을 글자로 읽으면 규칙이 조용히 듣지 않는다. 여러 정렬 키를 잇는 U+FFFE의 특별한 자리는 두지 않는다(보통 글자다).
+- **데이터**: `core.zip`(CLDR 49)의 `allkeys_CLDR.txt`와 `collation/*.xml`을 `Core/Source/ThirdParty/CldrCollation`에 두고 `Rocks.ToolTests cldr-collation --root . --write`가 `CollationTables.generated.h`를 만든다. 생성기가 언어 규칙을 모두 풀어 무게까지 매긴다 — 실행 중에는 규칙을 해석하지 않고 표만 찾는다.
+  - 무게: 첫째 수준은 32비트다. 루트 글자의 순위를 위 16비트에 두고, 언어 규칙이 끼워 넣는 글자는 아래 16비트의 빈 자리를 받는다. 둘째·셋째 수준도 루트 순위 사이에 빈 자리를 둔다. 자리가 모자라면 생성기가 멈춘다.
+  - 표 크기 상한은 448 KiB다(생성기가 넘으면 멈춘다. 처음 크기는 약 405 KiB이고 대부분이 중국어 두 순서와 한국어 한자다). `TextCollator`를 부르지 않는 실행 파일에서는 링커가 표를 뺀다. 그래서 `TextContextSnapshot`은 collator를 쥐지 않는다.
+- **오류**: 비교할 글자는 유효한 UTF-8이어야 한다. `Compare`는 정렬 조건자라 실패를 돌려줄 수 없으므로 잘못된 UTF-8은 Fatal이다(`Text::FromValue`와 같은 계약). `TryMakeSortKey`는 InvalidArgument·OutOfMemory를 돌려주고 out을 되돌린다. 짧은 글자(수백 byte)는 할당하지 않는다. 그래서 Core의 정규화기도 32글자까지의 조각을 객체 안에 둔다. 더 길면 문구 allocator를 쓰고, 비교 중 할당 실패는 Fatal이다(4.8절).
+- **쓰는 곳**(LZ13c): 화면에 이름순으로 보이는 목록이다. 식별자·경로·파일의 정본 순서, 저장 순서, 해시 입력에는 쓰지 않는다. 언어와 데이터 판에 따라 결과가 바뀌기 때문이다.
