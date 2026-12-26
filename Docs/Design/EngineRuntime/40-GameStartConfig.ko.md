@@ -74,6 +74,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   - TypeId 텍스트(36자 또는 32자 소문자 16진수)는 그 TypeId다.
   - 그 밖은 타입 도구 이름이다.
   - 등록 여부·클래스인지·Base 파생인지를 본다.
+  - 등록되지 않은 `defaultDirectorClass`는 엔진 계약 `PendingClassSource`에 한 번 더 묻는다. Sparks 클래스는 첫 World에서 등록되기 때문이다(ScriptRuntime 54.8절 11c-D4).
 - 설정 문맥에서 해석하지 않는 이유: 설정 문맥(HostSettings)의 TypeRegistry는 엔진 TypeRegistry가 아니다. 거기에는 `RegisterSettings`를 가진 모듈의 타입 closure만 있다(`HostSettings.cpp:211–262`). 그 밖의 게임 모듈 클래스와 호스트가 `EngineConfig::registerTypes`로 올리는 native 클래스는 없다. 그래서 `ClassRef<Base>` 칸은 설정 파일을 읽을 때 해석할 수 없다.
 - ReflectionText의 ClassRef 텍스트 해석(`TextScalar.cpp` `ParseClass`)을 공용 함수로 옮겨 규칙을 하나로 둔다.
 

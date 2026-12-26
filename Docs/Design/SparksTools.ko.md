@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 35(2026-12-27): 10.4·12.3절 — 디스크에서 바뀐 파일 알림(`workspace/didChangeWatchedFiles`)이 분석을 다시 돌린다. 확장이 작업 공간의 Sparks 파일과 schema 폴더를 감시해 보낸다(schema를 다시 만들어도 편집 전까지 옛 진단이 남던 것).
 - 개정 34(2026-12-22): 7.5절 — `build`·`dump`의 `--strip server|client`와 프로그램 목록의 `strip`(SL 14.7절 EI7c).
 - 개정 33(2026-12-22): 11.3·11.6절 — attribute 인자의 완성과 hover, `Validate:` 함수의 완성·hover·정의 이동(SL 14.9절 EI7a).
 - 개정 32(2026-12-18): 11.6절 — `base.|` 완성: `override fn F` 본문 안에서만 기반 사슬의 같은 이름 F 하나(추상 엔진 함수는 빼고), 그 밖 자리는 후보 없음(ScriptRuntime 41장 33.8.3 — S0327과 같은 범위).
@@ -283,6 +284,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 
 - `didOpen`(uri·version·text)은 문서를 열린 문서 표에 넣고, `didChange`(전체 내용 — 마지막 change의 text)는 내용과 version을 바꾸고, `didClose`는 표에서 뺀다(디스크 내용으로 돌아간다). 문서 수 상한 `MaxLspDocuments`(4,096) — 넘는 didOpen은 표준 오류에 알리고 무시.
 - **분석:** `initialized` 알림(디스크 작업 공간의 첫 진단)과 문서 알림마다 곧바로(받은 순서 — 결정적) 작업 공간 전체를 다시 읽어(T3 — 디스크에서 바뀐 파일도 반영) 열린 문서 내용으로 덮고 컴파일한다(모든 단계 — CLI `check`와 같은 `Compilation`). 덮기: 경로가 같은 작업 공간 파일의 내용을 바꾸고, 작업 공간에 없는 `.spark`가 어떤 패키지 뿌리 아래면 그 패키지 모듈로 더한다(저장 전 새 파일). 뿌리가 겹치면(중첩 패키지) 가장 안쪽 패키지이고, `.`로 시작하는 폴더·파일 아래는 모듈이 아니다(작업 공간 읽기와 같다). 그 밖의 열린 문서(패키지 밖)는 분석하지 않는다(진단 없음). 경로 비교는 `/` 구분으로 맞추고 Windows 드라이브 글자만 소문자로 본다(그 밖의 대소문자는 구분한다). 작업 공간 읽기가 실패하면(패키지 밖 원문 등) 진단을 모두 지우고 그 이유를 표준 오류에 쓴다 — 이유가 바뀔 때만.
+- **디스크 변경(개정 35):** `workspace/didChangeWatchedFiles`(`changes: [{ uri, type }]`)도 분석한다. 엔진을 다시 빌드해 schema·사전이 바뀌거나, 다른 도구가 `.spark`를 고치거나 지워도 문서를 고치지 않고 진단이 따라온다. 모든 항목이 열린 문서의 내용 변경(`type` 2)이면 분석하지 않는다(열린 문서는 편집기 내용이 이기므로 저장은 결과를 바꾸지 않는다). `changes`가 배열이 아니면 표준 오류에 알리고 무시한다. 감시는 클라이언트가 한다(12.3절) — 서버는 감시를 등록하는 요청을 보내지 않는다(10.2절). 한계: 의미 강조는 편집기가 다시 물을 때(다음 편집) 바뀐다.
 - 매 분석이 전체를 새로 컴파일한다 — 증분 분석·디스크 결과 보관은 SL 13절 목표(파일 1,000개 p95 300 ms)를 잰 뒤(T11).
 
 ### 10.5 진단 발행
@@ -306,6 +308,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 - 틀: 조각 크기 1·2·7·전체로 같은 각본을 나눠도 같은 출력, 머리 오류 5가지(없음·숫자 아님·상한 초과·머리 줄 상한·입력 중간 끝 — 1), 여러 머리·`Content-Type`.
 - 프로토콜 golden: 각본 세션(initialize → initialized → didOpen → semanticTokens → didChange → didClose → shutdown → exit)의 출력 전체 byte. 수명 오류(초기화 전 요청 -32002, 두 번째 initialize, shutdown 뒤 요청, 모르는 요청 -32601, JSON 아님 -32700, 모양 틀림 -32600, 인자 틀림 -32602, exit만 — 1).
 - 진단 동등성: conformance 폴더·파일 사례(LC8a 동등성 시험과 같은 집합)를 작업 공간으로 열어 발행 진단(경로·코드·위치 — UTF-16을 code point로 되돌려)이 `sparks check`와 같다. 열린 문서 덮기(디스크와 다른 내용·저장 전 새 파일·닫으면 디스크로)와 진단 지우기.
+- 디스크 변경(개정 35 — `SparksLsp_WatchedFileChangesReanalyze`): 세션 도중 schema를 지우고 되살리고 원문을 만들고 지운 뒤의 알림마다 진단이 따라온다. 열린 문서의 저장만 알리면 분석하지 않는다(그사이 지운 파일의 진단이 남는 것으로 본다). 모양이 틀린 알림은 기록하고 무시한다.
 - 위치·URI: 한글·이모지(서로게이트 쌍)·CRLF·BOM·잘못된 UTF-8, Windows 드라이브·`%3A`·공백·한글 경로 왕복, 잘못된 percent.
 - 의미 강조 golden(종류·modifier 전부 나오는 사례), 할당 실패 전수(짧은 세션 — ExitError(3)이거나 같은 출력).
 
@@ -463,6 +466,8 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 - `sparks.server.path`가 있으면 그 파일(상대 경로면 첫 작업 공간 폴더 기준). 없으면 작업 공간 폴더마다 위로 올라가며 `Rocks.proj`가 있는 폴더(Rocks 저장소 뿌리)를 찾아 `out/dotnet-<플랫폼>-sparkslsp-<구성>/bin/SparksLsp[.exe]`(Rocks.Build `EnginePlanning.DefaultOutput` 규칙 — 플랫폼 `windows`·`macos`·`linux`, 구성 `debug`·`development`·`release`) 중 있는 것을 고른다. 여럿이면 수정 시각이 가장 늦은 것(방금 빌드한 것 — 같으면 앞의 구성 순서).
 - 못 찾으면 오류 알림(영어 — 빌드 명령 `dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=SparksLsp`과 설정 이름, `Open Settings` 단추)을 한 번 내고 서버 없이 둔다(문법 강조만). 설정을 고치면 다시 찾는다.
 - 실행: `TransportKind.stdio`(languageclient가 `--stdio`를 붙인다 — 서버는 받고 무시, 10.1절), 작업 디렉터리는 첫 작업 공간 폴더. 실행하는 것은 찾은 파일이 아니라 아래 교체 구조의 복사본이다.
+
+- **파일 감시(개정 35):** 클라이언트를 시작할 때마다 `synchronize.fileEvents`에 감시를 넘긴다: 작업 공간의 `**/*.spark`·`**/SparksPackage.json5`·`**/*.rocksids.json`, 그리고 `sparks.server.schemas` 폴더마다 바로 아래 `*.sparkbind.json`·`*.sparkbind.json5`·`*.sparkdict.json`(작업 공간 밖도 `RelativePattern`으로, 상대 경로는 서버와 같이 첫 작업 공간 폴더 기준). languageclient가 짧은 동안의 변경을 묶어 10.4절의 알림 하나로 보낸다. 감시는 클라이언트를 멈출 때 함께 지운다.
 
 ### 12.3.1 서버 교체(swap) 구조
 
