@@ -149,6 +149,17 @@ Result<void> ChangeProfiles(config::ConfigContext& context, platform::FileSystem
     }
 
     if (auto applied = ApplyProfiles(context, after); !applied) {
+        // 바꾼 글은 큐에 남아 다음 Sync가 넣는다(Sync 안에서 부르면 Busy). 저장하지 않은 값이
+        // 나중에 나타나지 않게 앞의 글로 다시 바꾼다.
+        if (auto undone = context.ReplaceLayerText(config::ConfigLayer::User, ProfileLayerTag,
+                                                   ProfileBranch, ProfileSourceName, before.View());
+            !undone) {
+            Log::Error(LogControlMixProfiles,
+                       "The control mix profiles could not be restored after a failed change "
+                       "({Error})",
+                       ErrorCodeName(undone.Error()));
+        }
+
         return applied;
     }
 

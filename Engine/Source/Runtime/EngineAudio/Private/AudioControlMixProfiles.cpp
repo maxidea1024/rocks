@@ -126,7 +126,15 @@ AudioEngineSubsystem::SaveControlMixProfile(const ControlMixRef& mix, uint32 ind
     save.mix = mix;
     save.index = index;
     save.callback = Move(callback);
-    return saves.TryPushBack(Move(save));
+    if (auto kept = saves.TryPushBack(Move(save)); !kept) {
+        return kept;
+    }
+
+    if (suspended_) {
+        FinishControlMixProfileSavesInBackground();
+    }
+
+    return Result<void>::Success();
 }
 
 void AudioEngineSubsystem::CollectMixCaptures(const ControlBatch& batch) noexcept {

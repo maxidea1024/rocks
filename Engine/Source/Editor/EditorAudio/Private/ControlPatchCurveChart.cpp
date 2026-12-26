@@ -83,14 +83,18 @@ Result<void> AppendKey(String& out, ControlReferenceState state, StringView name
     return added ? out.TryAppend("\n") : Move(added);
 }
 
+// 손으로 고친 NaN도 바뀌지 않았으면 같은 값이다(프레임마다 다시 그리지 않는다).
+bool SameValue(double left, double right) noexcept {
+    return left == right || (math::IsNaN(left) && math::IsNaN(right));
+}
+
 bool Same(Span<const ui::ChartPoint> left, Span<const ui::ChartPoint> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
     }
 
     for (usize at = 0; at < left.Size(); ++at) {
-        const bool gap = math::IsNaN(left[at].y) && math::IsNaN(right[at].y);
-        if (left[at].x != right[at].x || (!gap && left[at].y != right[at].y)) {
+        if (left[at].x != right[at].x || !SameValue(left[at].y, right[at].y)) {
             return false;
         }
     }
@@ -254,7 +258,7 @@ Result<void> ControlPatchCurveChart::Update(const ControlPatchInputState& state)
     const float defaultValue = state.output.values.defaultNormalized;
     const bool clamps = state.output.values.clampToNormalizedRange;
     if (shown_ && problem_ == problem.Value() && bypass_ == state.bypass && clamps_ == clamps &&
-        default_[0].y == defaultValue && Same(points_.View(), next_.View())) {
+        SameValue(default_[0].y, defaultValue) && Same(points_.View(), next_.View())) {
         return Result<void>::Success();
     }
 

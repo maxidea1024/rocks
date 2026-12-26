@@ -11,6 +11,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAudio/ControlMixProfiles.h>
+#include <Platform/AppLifecycle.h>
 #include <Platform/File.h>
 #include <TestSupport/Test.h>
 
@@ -220,6 +221,35 @@ TEST(EngineAudio_ControlMixProfileFailedSave) {
     CHECK(rig.OnlyValue(mix, 0) == 0.25f);
 }
 
+// 설정을 적용하는 중(Sync 안)에는 Busy이고, 그 값이 나중에 나타나지도 않는다.
+TEST(EngineAudio_ControlMixProfileBusyInSync) {
+    ProfileConfig rig;
+    const AssetId mix = ProfileAsset(1);
+    const ControlMixProfileStage before[] = {StageOf(ProfileAsset(10), 0.5f)};
+    REQUIRE(rig.Store(mix, 0, Span<const ControlMixProfileStage>(before, 1)));
+
+    struct Attempt {
+        ProfileConfig& rig;
+        ErrorCode error = ErrorCode::None;
+    } attempt{rig};
+    const config::ConfigSyncHook store = [](void* raw, config::ConfigContext&) noexcept {
+        Attempt& tried = *static_cast<Attempt*>(raw);
+        const ControlMixProfileStage after[] = {StageOf(ProfileAsset(10), 0.25f)};
+        tried.error =
+            tried.rig.Store(ProfileAsset(1), 0, Span<const ControlMixProfileStage>(after, 1))
+                .Error();
+    };
+    REQUIRE(rig.context->AddSyncHook(store, &attempt));
+    REQUIRE(rig.context->Sync());
+    REQUIRE(rig.context->RemoveSyncHook(store, &attempt));
+    CHECK(attempt.error == ErrorCode::Busy);
+    CHECK(rig.OnlyValue(mix, 0) == 0.5f);
+    REQUIRE(rig.context->Sync());
+    CHECK(rig.OnlyValue(mix, 0) == 0.5f);
+    rig.Reopen();
+    CHECK(rig.OnlyValue(mix, 0) == 0.5f);
+}
+
 // 사용자 폴더가 없거나 봉인된 실행은 저장할 수 없다. 값도 바뀌지 않는다.
 TEST(EngineAudio_ControlMixProfileUnsupported) {
     ProfileConfig rig;
@@ -382,6 +412,78 @@ TEST(EngineAudio_ControlMixProfileSaveAtShutdown) {
     CHECK(log.count == 1 && log.errors[0] == ErrorCode::None);
     rig.Reopen();
     CHECK(Near(rig.OnlyValue(ProfileAsset(1), 0), 0.125f));
+}
+
+// 앱이 뒤로 가면 기다리던 저장을 그때 마친다. 뒤로 간 동안 청한 저장은 프레임 없이 바로 끝나고,
+// callback에서 이어서 청한 저장도 같다. 보내지 못한 변경도 값에 든다.
+TEST(EngineAudio_ControlMixProfileSaveInBackground) {
+    ProfileConfig rig;
+    const ControlModulatorRef buses[] = {MakeBus(rig.allocator, MasterKey, ProfileAsset(10))};
+    const ControlMixRef mix = MakeMix(rig.allocator, MixKey, ProfileAsset(1), buses, 0.5f);
+    REQUIRE(mix);
+    AudioEngine fixture(DeterministicOptions(true), rig.context.Get());
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.audio->ActivateControlMix(mix));
+    REQUIRE(fixture.Frames(2));
+    const ControlMixFilter all{};
+    SaveLog log;
+    REQUIRE(fixture.audio->SetControlMixByFilter(MixKey, all, 0.125f, 0.0f));
+    REQUIRE(fixture.audio->SaveControlMixProfile(mix, 0, log.Callback(rig.allocator, 1)));
+    // 묶음은 갔지만 답은 아직 거두지 않은 저장이다.
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(log.count == 0);
+    REQUIRE(fixture.audio->SetControlMixByFilter(MixKey, all, 0.25f, 0.0f));
+    REQUIRE(fixture.audio->SaveControlMixProfile(mix, 1, log.Callback(rig.allocator, 2)));
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
+    REQUIRE(log.count == 2);
+    CHECK(Near(rig.OnlyValue(ProfileAsset(1), 0), 0.125f));
+    CHECK(Near(rig.OnlyValue(ProfileAsset(1), 1), 0.25f));
+
+    REQUIRE(fixture.audio->SetControlMixByFilter(MixKey, all, 0.75f, 0.0f));
+    auto chained = ControlMixProfileCallback::TryCreate(
+        rig.allocator, [&fixture, &mix, &log, &rig](ErrorCode error) noexcept {
+            CHECK(error == ErrorCode::None);
+            CHECK(fixture.audio->SaveControlMixProfile(mix, 3, log.Callback(rig.allocator, 4)));
+        });
+    REQUIRE(chained);
+    REQUIRE(fixture.audio->SaveControlMixProfile(mix, 2, Move(chained.Value())));
+    REQUIRE(log.count == 3);
+    for (uint32 index = 0; index < log.count; ++index) {
+        CHECK(log.errors[index] == ErrorCode::None);
+    }
+
+    CHECK(log.numbers[0] == 1 && log.numbers[1] == 2 && log.numbers[2] == 4);
+    CHECK(Near(rig.OnlyValue(ProfileAsset(1), 2), 0.75f));
+    CHECK(Near(rig.OnlyValue(ProfileAsset(1), 3), 0.75f));
+
+    // 돌아온 뒤에도 바꾼 값이 이어지고 모두 적용된 것으로 센다.
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredForeground);
+    REQUIRE(fixture.Frames(SaveFrames));
+    CHECK(Near(ValueOr(fixture, MasterKey), 0.75f));
+    CHECK(fixture.audio->AreControlMixesSettled());
+    CHECK(log.count == 3);
+}
+
+// 기다리는 저장은 16개까지다. 끝난 뒤에는 다시 받는다.
+TEST(EngineAudio_ControlMixProfileWaitingLimit) {
+    constexpr uint32 Limit = 16;
+    ProfileConfig rig;
+    const ControlModulatorRef buses[] = {MakeBus(rig.allocator, MasterKey, ProfileAsset(10))};
+    const ControlMixRef mix = MakeMix(rig.allocator, MixKey, ProfileAsset(1), buses, 0.5f);
+    REQUIRE(mix);
+    AudioEngine fixture(DeterministicOptions(true), rig.context.Get());
+    REQUIRE(fixture.initialized);
+    for (uint32 index = 0; index < Limit; ++index) {
+        REQUIRE(fixture.audio->SaveControlMixProfile(mix, index));
+    }
+
+    CHECK(fixture.audio->SaveControlMixProfile(mix, Limit).Error() == ErrorCode::CapacityExceeded);
+    REQUIRE(fixture.Frames(SaveFrames));
+    CHECK(rig.Find(ProfileAsset(1), Limit - 1) != nullptr);
+    CHECK(rig.Find(ProfileAsset(1), Limit) == nullptr);
+    REQUIRE(fixture.audio->SaveControlMixProfile(mix, Limit));
+    REQUIRE(fixture.Frames(SaveFrames));
+    CHECK(rig.Find(ProfileAsset(1), Limit) != nullptr);
 }
 
 // 잘못된 인자, 저장할 수 없는 실행, 소리 없는 실행의 오류다. 파일을 쓰지 못한 저장은 callback이

@@ -4,6 +4,7 @@
 
 #include "ControlParameterUnit.h"
 
+#include <Core/Move.h>
 #include <ToolElements/Charts/ChartTicks.h>
 
 namespace rocks::editor {

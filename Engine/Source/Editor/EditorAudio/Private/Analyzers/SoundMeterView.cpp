@@ -122,7 +122,6 @@ Result<void> SoundMeterView::Initialize() noexcept {
 
 void SoundMeterView::Remember(Span<const SoundMeterLevel> levels) const noexcept {
     const float floor = audio::DecibelsToLinear(MeterScale.bottomDb);
-    const auto bottom = static_cast<int32>(MeterScale.bottomDb);
     shownCount_ =
         static_cast<uint32>(math::Min(levels.Size(), static_cast<usize>(audio::MaxOutputChannels)));
     for (uint32 channel = 0; channel < shownCount_; ++channel) {
@@ -130,7 +129,7 @@ void SoundMeterView::Remember(Span<const SoundMeterLevel> levels) const noexcept
         const auto decibels =
             static_cast<int32>(math::Round(audio::LinearToDecibels(level.rms, floor)));
         shown_[channel] = {.decibels = decibels,
-                           .silent = decibels <= bottom,
+                           .silent = level.rms < floor,
                            .clipped =
                                level.hasClipped && MeterScale.FromLinear(level.heldPeak) > 0.0f};
     }

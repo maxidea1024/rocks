@@ -130,6 +130,11 @@ TEST(EditorAudio_SoundMeterReadsWhatIsDrawn) {
     REQUIRE(scene.Paint());
     CHECK(scene.Reads("L -12 dB, R -12 dB"));
 
+    // 무음은 반올림하기 전의 값으로 정한다. 바닥(-60 dB)은 0.001이다.
+    scene.Feed({0.00104f, 0.0009f}, SettleBlocks * 5);
+    REQUIRE(scene.Paint());
+    CHECK(scene.Reads("L -60 dB, R Silent"));
+
     // 넘친 줄이 보이는 동안만 넘쳤다고 읽는다.
     scene.Feed({1.5f, 0.25f}, 4);
     scene.Feed({0.25f, 0.25f});

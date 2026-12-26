@@ -2741,6 +2741,44 @@ void AudioEngineSubsystem::ProcessBatch(ControlBatch* batch) noexcept {
     (void)pushed;
 }
 
+void AudioEngineSubsystem::FinishControlMixProfileSavesInBackground() noexcept {
+    if (modulation_ == nullptr || modulation_->profileSaves.IsEmpty() || control_ == nullptr ||
+        !control_->laneStarted || context_ == nullptr || drained_) {
+        return;
+    }
+
+    // 보낸 묶음이 모두 끝나면 제어 쪽은 다음 프레임까지 쉰다. 그동안은 게임 스레드가 context를
+    // 쓴다.
+    if (auto flushed = control_->lane.Flush(); !flushed) {
+        Log::Warning(LogEngineAudio,
+                     "Control mix profiles are saved when the app returns to the foreground "
+                     "({Error})",
+                     ErrorCodeName(flushed.Error()));
+        return;
+    }
+
+    // 돌아온 묶음은 답만 읽고 순서대로 다시 넣는다. 나머지는 다음 프레임이 거둔다.
+    for (uint64 left = stats_.submittedBatches - stats_.returnedBatches; left > 0; --left) {
+        ControlBatch* batch = nullptr;
+        if (!returned_.TryPop(batch)) {
+            break;
+        }
+
+        CollectMixCaptures(*batch);
+        const bool pushed = returned_.TryPush(batch);
+        ROCKS_ASSERT(pushed);
+        (void)pushed;
+    }
+
+    // 아직 보내지 않은 묶음에서 모듈레이션 명령만 먼저 적용한다.
+    context_->ApplyModulationCommands(*current_);
+    CollectMixCaptures(*current_);
+    modulation_->appliedCommands += current_->modulationCommands.Size();
+    current_->modulationCommands.Clear();
+    current_->modulationMixCaptures.Clear();
+    FinishControlMixProfileSaves(false);
+}
+
 void AudioEngineSubsystem::Drain() noexcept {
     if (drained_) {
         return;

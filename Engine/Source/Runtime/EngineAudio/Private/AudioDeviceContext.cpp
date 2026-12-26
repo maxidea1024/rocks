@@ -185,6 +185,14 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
     return Result<void>::Success();
 }
 
+void AudioDeviceContext::ApplyModulationCommands(ControlBatch& batch) noexcept {
+    for (const engine_audio_detail::ModulationCommand& command : batch.modulationCommands) {
+        modulation_.Apply(command);
+    }
+
+    modulation_.TakeMixCaptures(batch.modulationMixCaptures);
+}
+
 void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     const uint64 now = mixer_.CompletedMixFrame();
     minDistanceDelta_ = batch.concurrencyMinDistanceDelta;

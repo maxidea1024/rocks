@@ -63,6 +63,8 @@ private:
 struct ChunkGate {
     bool closed = false;
     uint32 failing = SidecarMaxChunks;
+    // 문이 열려도 끝내 오지 않는 청크다.
+    uint32 stuck = SidecarMaxChunks;
     int32 pins = 0;
     uint32 acquires = 0;
     // 청크마다 청한 적이 있는지다.
@@ -90,7 +92,7 @@ public:
             ++gate_.pins;
         }
 
-        if (gate_.closed) {
+        if (gate_.closed || index == gate_.stuck) {
             got.status = audio::AudioChunkStatus::Pending;
             return got;
         }
@@ -150,8 +152,8 @@ public:
     }
 
     // OnPlay → Clip Player(시작 시각 startSeconds, loop 구간 loopStart·loopSeconds) → mono
-    // 출력이다. 입력 "Loop"·"Stop"을 둔다. sync·pitch·cueFrame·finishedPin은 부르기 전에
-    // 정한다.
+    // 출력이다. 입력 "Loop"·"Stop"·"Play"를 둔다. sync·pitch·cueFrame·finishedPin·playsOnInput은
+    // 부르기 전에 정한다.
     bool Start(bool loop, double startSeconds = 0.0, double loopStart = 0.0,
                double loopSeconds = -1.0) noexcept {
         SoundGraphBuilder builder(allocator);
@@ -163,14 +165,17 @@ public:
         auto loopInput = builder.AddInput("Loop", SoundPinType::Bool, SoundValue::Bool(loop));
         auto stopInput =
             builder.AddInput("Stop", SoundPinType::Trigger, SoundValue::Of(SoundPinType::Trigger));
-        if (!ready_ || !player || !slot || !loopInput || !stopInput) {
+        auto playInput =
+            builder.AddInput("Play", SoundPinType::Trigger, SoundValue::Of(SoundPinType::Trigger));
+        if (!ready_ || !player || !slot || !loopInput || !stopInput || !playInput) {
             return false;
         }
 
         SoundValue clip = SoundValue::Of(SoundPinType::Clip);
         clip.intValue = static_cast<int32>(slot.Value());
         const uint32 node = player.Value();
-        const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, node, 0).IsOk() &&
+        const uint32 playFrom = playsOnInput ? playInput.Value() : SoundGraphOnPlayInput;
+        const bool ok = builder.ConnectInput(playFrom, node, 0).IsOk() &&
                         builder.ConnectInput(stopInput.Value(), node, 1).IsOk() &&
                         builder.SetDefault(node, 2, clip).IsOk() &&
                         builder.SetDefault(node, 3, SoundValue::Time(startSeconds)).IsOk() &&
@@ -296,6 +301,8 @@ public:
     float pitch = 0.0f;
     uint32 cueFrame = 0;
     uint32 finishedPin = 1;
+    // OnPlay 대신 입력 "Play"가 재생을 시작한다.
+    bool playsOnInput = false;
 
 private:
     void Advance(bool moves) noexcept {
@@ -558,7 +565,7 @@ TEST(SoundGraph_SidecarClipSyncLoops) {
     CHECK(scene.heard > before + Length);
 }
 
-// 링보다 많이 늦으면 지나간 청크를 읽지 않고 지금 자리의 청크로 건너뛴다.
+// 오래 늦으면 지나간 청크를 기다리지 않고 지금 자리의 청크를 청한다. 문이 열리면 바로 이어진다.
 TEST(SoundGraph_SidecarClipSyncSkipsPassedChunks) {
     constexpr uint32 LateBlocks = 19000 / SoundGraphBlockFrames;
     constexpr uint32 LateChunk = LateBlocks * SoundGraphBlockFrames / SidecarChunkFrames;
@@ -574,8 +581,52 @@ TEST(SoundGraph_SidecarClipSyncSkipsPassedChunks) {
     CHECK(scene.finished && scene.wrong == 0);
     CHECK(scene.heard > before);
     CHECK(scene.heard + scene.silent == SidecarFrames);
-    CHECK(scene.gate.asked[LateChunk] && !scene.gate.asked[LateChunk - 1]);
+    CHECK(scene.gate.asked[LateChunk]);
+    // 다음 블록과 전달에 한 블록씩이다. 지나간 청크를 푸느라 늦지 않는다.
+    CHECK(scene.silent <= (LateBlocks + 2) * SoundGraphBlockFrames - before);
     CHECK(scene.gate.pins == 0);
+}
+
+// 청크 하나가 끝내 오지 않아도 그 자리만 무음이고 다음 청크부터 제자리에서 이어진다.
+TEST(SoundGraph_SidecarClipSyncPassesStuckChunk) {
+    constexpr uint32 Stuck = 3;
+    SidecarScene scene;
+    scene.sync = true;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.stuck = Stuck;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard + scene.silent == SidecarFrames);
+    CHECK(scene.silent >= SidecarChunkFrames);
+    CHECK(scene.silent <= SidecarChunkFrames + 3 * SoundGraphBlockFrames);
+    CHECK(scene.counters.failures == 0);
+    CHECK(scene.gate.pins == 0);
+}
+
+// 기다리는 중에 다시 Play하면 앞 재생이 버리려던 수가 남지 않는다.
+TEST(SoundGraph_SidecarClipSyncReplays) {
+    constexpr uint32 WaitBlocks = 20;
+    SidecarScene scene;
+    scene.sync = true;
+    scene.playsOnInput = true;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    const uint32 play = scene.instance->Program().FindInput("Play");
+    REQUIRE(scene.instance->Trigger(play));
+    scene.gate.closed = true;
+    scene.Blocks(WaitBlocks);
+    CHECK(!scene.finished && scene.heard > 0 && scene.silent > 0);
+
+    REQUIRE(scene.instance->Trigger(play));
+    scene.gate.closed = false;
+    scene.position = 0;
+    scene.heard = 0;
+    scene.silent = 0;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    // 청크 1은 이미 청해 두었으므로 처음부터 끊기지 않는다.
+    CHECK(scene.heard == SidecarFrames && scene.silent == 0);
 }
 
 // 기다리는 중에 loop 설정이 바뀌면 지금 자리에서 다시 디코드하므로 버릴 수가 남지 않는다.

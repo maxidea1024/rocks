@@ -308,8 +308,9 @@ struct PlayerStreamSupply {
 };
 
 // 링에서 이미 지나간 자리의 표본을 버리고 빈 자리를 다시 채운다. 링은 디코더가 loop를 감은 순서라
-// 수만 세면 된다. 버리고도 링 하나보다 많이 남으면 지금 자리에서 다시 디코드한다 — 지나간 청크를
-// 읽고 푸는 동안 더 늦어지지 않게 한다(3.65.2절). 다시 시작하지 못하면 false다.
+// 수만 세면 된다. 기다리는 청크를 위치가 이미 지났거나 버리고도 링 하나보다 많이 남으면 지금
+// 자리에서 다시 디코드한다 — 쓰지 않을 청크를 기다리거나 푸는 동안 더 늦어지지 않게 한다(3.65.2절).
+// 다시 시작하지 못하면 false다.
 bool DropLateFrames(ClipPlayerState& player) noexcept {
     if (player.syncDebt == 0) {
         return true;
@@ -319,14 +320,26 @@ bool DropLateFrames(ClipPlayerState& player) noexcept {
     const uint32 readable = ring.ReadableFrames();
     const uint32 dropped =
         player.syncDebt < readable ? static_cast<uint32>(player.syncDebt) : readable;
-    if (dropped == 0) {
+    if (dropped != 0) {
+        ring.Consume(dropped);
+        player.syncDebt -= dropped;
+    }
+
+    // clip 끝에 닿았으면 더 낼 소리가 없다. 디코더가 실패했으면 다시 시작해 숨기지 않는다.
+    const bool ended = !player.loop && player.cursor >= player.shape.frames;
+    if (ended || ring.Snapshot().state != audio::AudioStreamState::Running) {
         return true;
     }
 
-    ring.Consume(dropped);
-    player.syncDebt -= dropped;
-    if (player.syncDebt >= ring.CapacityFrames() && !RestartPlayerStream(player)) {
-        return false;
+    const audio::AudioStreamDecoder& decoder = *player.stream->decoder;
+    const bool passed =
+        player.syncDebt != 0 && decoder.AwaitsOtherChunk(static_cast<uint32>(player.cursor));
+    if (passed || player.syncDebt >= ring.CapacityFrames()) {
+        if (!RestartPlayerStream(player)) {
+            return false;
+        }
+    } else if (dropped == 0) {
+        return true;
     }
 
     player.stream->decoder->Pump(ring);

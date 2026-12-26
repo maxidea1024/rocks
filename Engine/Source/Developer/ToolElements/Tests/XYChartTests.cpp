@@ -250,6 +250,9 @@ TEST(ToolElements_XYChartTitleAndReadoutFormat) {
     shows("x = 10\nLinear: 10");
     REQUIRE(bench.chart->SetTitle(ChartTestTitle));
     shows("Latency: Linear");
+    // 빈 제목은 이름 없는 차트와 같다.
+    REQUIRE(bench.chart->SetTitle({}));
+    shows("Chart: Linear");
 
     const auto percent = [](double value, String& out) noexcept {
         auto added = FormatChartValue(value, 0, false, out);

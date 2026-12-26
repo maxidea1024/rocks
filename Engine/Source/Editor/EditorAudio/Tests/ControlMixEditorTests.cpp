@@ -115,26 +115,29 @@ TEST(EditorAudio_ControlMixEditorProfiles) {
     const SharedPtr<ui::CommandList> commands = content.Value().commands;
     const auto run = [&](Guid command) noexcept { return commands->Execute(command); };
 
-    // 설정 문맥이 없으면 저장할 수 없다.
+    // 설정 문맥이 없으면 저장도 불러오기도 할 수 없다.
     REQUIRE(run(editor::ControlMixEditorSaveProfileCommand));
     CHECK(scene.NoticeIs(0, "Mix could not be saved to profile 0",
                          "There is no user settings folder"));
-    scene.preview.extensions.AttachEngineContext({.settings = settings.context.Get()});
     REQUIRE(run(editor::ControlMixEditorLoadProfileCommand));
     CHECK(scene.NoticeIs(1, "Mix could not be loaded from profile 0",
+                         "There is no user settings folder"));
+    scene.preview.extensions.AttachEngineContext({.settings = settings.context.Get()});
+    REQUIRE(run(editor::ControlMixEditorLoadProfileCommand));
+    CHECK(scene.NoticeIs(2, "Mix could not be loaded from profile 0",
                          "This profile has not been saved"));
     CHECK(!scene.mixes.IsActive(mix));
 
     // 저장하지 않은 편집도 프로필에 든다.
     REQUIRE(scene.SetStageValue(0.25f));
     REQUIRE(run(editor::ControlMixEditorSaveProfileCommand));
-    CHECK(scene.NoticeIs(2, "Mix was saved to profile 0", ""));
+    CHECK(scene.NoticeIs(3, "Mix was saved to profile 0", ""));
     CHECK(settings.OnlyValue(mix, 0) == 0.25f);
     CHECK(settings.Find(mix, 0)->stages[0].bus == FixedId(BusId));
 
     REQUIRE(scene.SetStageValue(0.75f));
     REQUIRE(run(editor::ControlMixEditorLoadProfileCommand));
-    CHECK(scene.NoticeIs(3, "Mix was loaded from profile 0", ""));
+    CHECK(scene.NoticeIs(4, "Mix was loaded from profile 0", ""));
     CHECK(StageValueOf(scene) == 0.25f && scene.mixes.IsActive(mix));
     scene.Frames(FadeFrames);
     CHECK(MixScene::BusIs(scene.Preview(), 0.25f));
@@ -157,14 +160,14 @@ TEST(EditorAudio_ControlMixEditorProfiles) {
     REQUIRE(settings.Store(mix, 1, both));
     REQUIRE(run(editor::ControlMixEditorLoadProfileCommand));
     CHECK(StageValueOf(scene) == 0.5f);
-    CHECK(scene.NoticeIs(5, "Mix was loaded from profile 1",
+    CHECK(scene.NoticeIs(6, "Mix was loaded from profile 1",
                          "1 stage was skipped because the control bus does not exist"));
     stages[1] = stages[0];
     stages[0].value = 0.125f;
     REQUIRE(settings.Store(mix, 1, both));
     REQUIRE(run(editor::ControlMixEditorLoadProfileCommand));
     CHECK(StageValueOf(scene) == 0.5f);
-    CHECK(scene.NoticeIs(6, "Mix could not be loaded from profile 1", "InvalidArgument"));
+    CHECK(scene.NoticeIs(7, "Mix could not be loaded from profile 1", "InvalidArgument"));
 
     content.Value().release.Execute();
     registration.Release();

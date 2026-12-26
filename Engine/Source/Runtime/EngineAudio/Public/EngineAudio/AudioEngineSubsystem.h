@@ -841,7 +841,9 @@ public:
     // 꺼지는 중이면 mix의 값을 저장한다. 지금 값은 제어 쪽에 있어 저장은 몇 프레임 뒤에 끝나고,
     // 청한 순서대로 끝난다. 끝나면 OnFrameBegin에서 callback을 부른다. 엔진이 먼저 꺼지면 끄는
     // 동안 저장을 마치고 부르므로 callback은 엔진보다 먼저 사라지는 것(World·Actor)을 직접 쥐지
-    // 않는다. 실패는 로그에도 남는다.
+    // 않는다. 실패는 로그에도 남는다. 앱이 뒤로 가면(EnteredBackground) 다음 프레임이 언제 올지
+    // 모르므로 기다리던 저장을 그때 마친다. 뒤로 간 동안 부르면 이 함수가 돌아오기 전에 저장하고
+    // callback을 부른다.
     //
     // 사용 예(설정 화면의 확인 단추):
     //   (void)audio.SetControlMixByFilter(mix->key, filter, volume, 0.1f);
@@ -1302,6 +1304,8 @@ private:
     void CollectMixCaptures(const ControlBatch& batch) noexcept;
     // 답을 받은 프로필 저장을 청한 순서대로 끝낸다. stopping이면 답이 없는 것도 Cancelled로 끝낸다.
     void FinishControlMixProfileSaves(bool stopping) noexcept;
+    // 앱이 뒤로 간 동안 기다리는 저장을 다음 프레임 없이 끝낸다(3.65.3절).
+    void FinishControlMixProfileSavesInBackground() noexcept;
     Result<void> PushModulationRouting(PlaybackHandle handle, audio::ControlDestination destination,
                                        Span<const ControlModulatorRef> modulators,
                                        ModulationRouting routing, uint8 edit) noexcept;

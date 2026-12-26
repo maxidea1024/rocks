@@ -482,13 +482,14 @@ void ControlMixEditorRegistration::LoadProfile(const Window& window) noexcept {
     const Result<uint32> skipped =
         settings != nullptr
             ? LoadMixFromProfile(*settings, window.target, window.profile, allocator_)
-            : Result<uint32>::Failure(ErrorCode::NotFound);
+            : Result<uint32>::Failure(ErrorCode::Unsupported);
     if (!skipped) {
         Log::Warning(LogEditorAudio, "{Mix} could not be loaded from profile {Index} ({Error})",
                      window.mix, window.profile, ErrorCodeName(skipped.Error()));
         NotifyProfile(window, ProfileLoadFailedText,
-                      skipped.Error() == ErrorCode::NotFound
-                          ? Text(ProfileMissingText)
+                      skipped.Error() == ErrorCode::NotFound ? Text(ProfileMissingText)
+                      : skipped.Error() == ErrorCode::Unsupported
+                          ? Text(ProfileNoFolderText)
                           : Text::FromValue(ErrorCodeName(skipped.Error())),
                       false);
         return;

@@ -345,18 +345,20 @@ Result<void> XYChart::SetTitle(const Text& title) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 실패하면 라벨과 요약이 모두 앞의 제목이다.
+    String shown(allocator_);
+    bool changed = false;
+    if (auto named = ResolveName(title, shown, changed); !named) {
+        return named;
+    }
+
     if (auto bound = BindPlainLabel(*title_, shaper_, BlankIfEmpty(title), fontSize_); !bound) {
         return bound;
     }
 
     titleText_ = title.Clone();
-    bool changed = false;
-    if (auto named = ResolveName(titleText_, titleShown_, changed); !named) {
-        return named;
-    }
-
+    titleShown_ = Move(shown);
     ViewChanged(false);
-    UpdateSummary();
     return Result<void>::Success();
 }
 
