@@ -7,6 +7,7 @@
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Plume/ParticleBuffer.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSystemData.h>
@@ -15,14 +16,20 @@
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeExecutionState.h>
 #include <Plume/PlumeInstanceDataRow.h>
+#include <Plume/PlumeInterpolatedSpawnMode.h>
+#include <Plume/PlumeLwcTileUpdateMode.h>
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeResetMode.h>
+#include <Plume/PlumeScriptExecutionMode.h>
 #include <Plume/PlumeSimulationHost.h>
+#include <Plume/PlumeSimulationHostSettings.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
+#include <Plume/PlumeSystemSimSettings.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
+#include <PlumeCompiler/PlumeSystemCompileEventHandler.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
 #include <TestSupport/Test.h>
 
@@ -65,6 +72,14 @@ inline constexpr usize RuntimeLateInstances = 2;
 inline constexpr usize RuntimeAllInstances = RuntimeManyInstances + RuntimeLateInstances;
 // warmup 시험의 걸음 수다.
 inline constexpr int32 RuntimeWarmupTicks = 3;
+// 이미터 slot 수 상한이다(A와 처리기 시험의 수신 이미터 B — PU8d2b).
+inline constexpr usize RuntimeMaxEmitters = 2;
+// 이벤트 처리기 시험의 이벤트 이름·payload·처리기 id(출력 stageId — 0이 아니어야 한다)·생성 수다.
+inline constexpr StringView RuntimeEventName = "Hit";
+inline constexpr float RuntimeEventPayload = 1.5f;
+inline constexpr uint64 RuntimeHandlerHigh = 0x9E11;
+inline constexpr uint64 RuntimeHandlerLow = 1;
+inline constexpr int32 RuntimeHandlerSpawn = 1;
 
 inline constexpr StringView InitTemplate =
     "Plume port {Index} of system {System} could not initialize ({Error}); the instance completes";
@@ -83,8 +98,11 @@ struct RuntimeLog {
     uint32 binds = 0;
     uint32 nullBinds = 0;
     uint32 initFailures = 0;
-    // 정렬·0 채움·문맥·초기화 표지 어김 수다.
+    // 정렬·0 채움·문맥·초기화 표지·tick dt 어김 수다.
     uint32 badData = 0;
+    // 마지막 해제 때 본 인스턴스의 이미터 수와 첫 이미터 입자 수다(결합 재설정 차례 — PU8d2b).
+    usize destroyEmitters = 0;
+    int32 destroyParticles = -1;
 };
 
 // 기록 실행 객체 설정이다.
@@ -94,8 +112,12 @@ struct LogSettings {
     // 0보다 크면 이만큼 초기화한 뒤의 초기화(재초기화)가 실패한다.
     uint32 failInitAfter = 0;
     bool failBind = false;
+    // 0보다 크면 앞 tick(reinitEvery)·뒤 tick(postReinitEvery)이 그 수마다 재초기화를 요청한다.
     uint32 reinitEvery = 0;
+    uint32 postReinitEvery = 0;
     PlumePortTickGroups groups;
+    // 앞·뒤 tick이 받아야 할 dt다(고정 tick이면 걸음 dt).
+    float tickDelta = RuntimeDelta;
 };
 
 // Tick 포트 인스턴스 데이터 앞부분이다(나머지는 0으로 남는다).
@@ -185,16 +207,19 @@ public:
 
     void DestroyInstance(void* data,
                          const PlumePortInstanceContext& context) const noexcept override {
-        (void)context;
         log_.badData += DataOf(data).magic == RuntimeMagic ? 0 : 1;
         ++log_.destroys;
+        log_.destroyEmitters = context.instance->EmitterCount();
+        log_.destroyParticles =
+            log_.destroyEmitters > 0 ? context.instance->Emitter(0).NumParticles() : -1;
         DataOf(data).magic = 0;
     }
 
     bool TickInstance(void* data, const PlumePortInstanceContext& context,
                       float deltaSeconds) const noexcept override {
         (void)context;
-        log_.badData += DataOf(data).magic == RuntimeMagic && deltaSeconds == RuntimeDelta ? 0 : 1;
+        log_.badData +=
+            DataOf(data).magic == RuntimeMagic && deltaSeconds == settings_.tickDelta ? 0 : 1;
         ++log_.preTicks;
         const uint32 ticks = ++DataOf(data).preTicks;
         return settings_.reinitEvery > 0 && ticks % settings_.reinitEvery == 0;
@@ -203,11 +228,11 @@ public:
     bool TickInstancePostSimulate(void* data, const PlumePortInstanceContext& context,
                                   float deltaSeconds) const noexcept override {
         (void)context;
-        (void)deltaSeconds;
-        log_.badData += DataOf(data).magic == RuntimeMagic ? 0 : 1;
+        log_.badData +=
+            DataOf(data).magic == RuntimeMagic && deltaSeconds == settings_.tickDelta ? 0 : 1;
         ++log_.postTicks;
-        ++DataOf(data).postTicks;
-        return false;
+        const uint32 ticks = ++DataOf(data).postTicks;
+        return settings_.postReinitEvery > 0 && ticks % settings_.postReinitEvery == 0;
     }
 
     Result<PlumeVmBoundExternal> Bind(const PlumePortBindInfo& info,
@@ -251,11 +276,18 @@ public:
     ScaleRuntime(RuntimeLog& log, bool failBind) noexcept : log_(log), failBind_(failBind) {
     }
 
+    // failSwitch가 참인 동안 결합이 실패한다(시험이 묶음을 만든 뒤 켠다 — 스위치는 이 객체보다
+    // 오래 산다).
+    ScaleRuntime(RuntimeLog& log, const bool* failSwitch) noexcept
+        : log_(log), failBind_(false), failSwitch_(failSwitch) {
+    }
+
     Result<PlumeVmBoundExternal> Bind(const PlumePortBindInfo& info,
                                       void* data) const noexcept override {
         ++log_.binds;
         log_.nullBinds += data == nullptr ? 1 : 0;
-        if (failBind_ || info.function != "Scale" || info.inputCount != 1 ||
+        const bool switched = failSwitch_ != nullptr && *failSwitch_;
+        if (failBind_ || switched || info.function != "Scale" || info.inputCount != 1 ||
             info.outputCount != 1) {
             return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
         }
@@ -267,6 +299,7 @@ public:
 private:
     RuntimeLog& log_;
     bool failBind_;
+    const bool* failSwitch_ = nullptr;
     float scale_ = RuntimeScale;
 };
 
@@ -291,7 +324,7 @@ struct RuntimeFront {
 // 생성·갱신 사슬에 포트 호출을 더하고 Compile이 사슬을 닫는다.
 struct RuntimeScene {
     explicit RuntimeScene(PortScriptEnv& environment) noexcept
-        : env(environment), emitter(environment), doc(environment) {
+        : env(environment), emitter(environment), receiver(environment), doc(environment) {
         emitter.Pass(emitter.emitterSpawn);
         Guid node;
         StringView pin;
@@ -358,21 +391,83 @@ struct RuntimeScene {
                  target);
     }
 
+    // 이미터 A의 Tick 포트 Input input 노드다(한 노드를 입자 생성·갱신 둘에 잇는 시험 — PUD263).
+    Guid ParticleTickInput(StringView input) noexcept {
+        return PortInput(emitter.doc, input, RuntimeTickType);
+    }
+
+    // 입자 생성(inSpawn)·갱신에 Tick 포트 노드 port → function → set{target}을 더한다.
+    void ParticleTickFrom(bool inSpawn, Guid port, StringView function,
+                          StringView target) noexcept {
+        CallInto(emitter.doc, inSpawn ? particleSpawn : particleUpdate, port, "Output",
+                 env.ports.tick, "Tick", function, target);
+    }
+
+    // 이미터 A의 입자 갱신 사슬에 WriteEvent RuntimeEventName{Value = RuntimeEventPayload}를
+    // 더한다(조건 핀은 기본값 없음 = 참).
+    void WriteHit() noexcept {
+        const Guid write =
+            emitter.doc.Event(PlumeNodeKind::WriteEvent, RuntimeEventName, {{"Value", "float"}});
+        emitter.doc.SetValue(write, "Value", FloatBytes({RuntimeEventPayload}));
+        emitter.doc.Connect(particleUpdate.node, particleUpdate.pin, write, "Source");
+        particleUpdate = RuntimeFront{write, "Dest"};
+    }
+
+    // 수신 이미터 B(slot 1)를 둔다: 생성·갱신은 통과(자기 생성 없음)이고, 처리기(A의
+    // RuntimeEventName, SpawnedParticles RuntimeHandlerSpawn개)가 Tick 포트 Input input →
+    // PreTicks → set{target}을 돈다.
+    void ReceiverTick(StringView input, StringView target) noexcept {
+        hasReceiver = true;
+        const Guid output = receiver.doc.Output(PlumeScriptRole::ParticleEvent,
+                                                Guid{RuntimeHandlerHigh, RuntimeHandlerLow});
+        const Guid port = PortInput(receiver.doc, input, RuntimeTickType);
+        RuntimeFront front{receiver.map, "Output"};
+        CallInto(receiver.doc, front, port, "Output", env.ports.tick, "Tick", "PreTicks", target);
+        receiver.doc.Connect(front.node, front.pin, output, "Source");
+        handler.id = Guid{RuntimeHandlerHigh, RuntimeHandlerLow};
+        handler.output = output;
+        handler.mode = PlumeScriptExecutionMode::SpawnedParticles;
+        handler.sourceEmitterId = StageEmitterId(0);
+        handler.sourceEventName = env.Intern(RuntimeEventName);
+        handler.spawnNumber = RuntimeHandlerSpawn;
+    }
+
     PlumeCompiledSystem Compile(Span<const PlumeUserParameterDecl> users) noexcept {
         emitter.doc.Connect(particleSpawn.node, particleSpawn.pin, emitter.particleSpawn, "Source");
         emitter.doc.Connect(particleUpdate.node, particleUpdate.pin, emitter.particleUpdate,
                             "Source");
-        StageChain(doc, spawnFront.node, spawnFront.pin,
-                   {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn)}, spawn);
-        StageChain(doc, updateFront.node, updateFront.pin,
-                   {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate)},
-                   update);
+        if (hasReceiver) {
+            receiver.Pass(receiver.emitterSpawn);
+            receiver.Pass(receiver.emitterUpdate);
+            receiver.Pass(receiver.particleSpawn);
+            receiver.Pass(receiver.particleUpdate);
+            StageChain(doc, spawnFront.node, spawnFront.pin,
+                       {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn),
+                        StageEmitterRef(doc, StageEmitterId(1), PlumeScriptRole::EmitterSpawn)},
+                       spawn);
+            StageChain(doc, updateFront.node, updateFront.pin,
+                       {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate),
+                        StageEmitterRef(doc, StageEmitterId(1), PlumeScriptRole::EmitterUpdate)},
+                       update);
+        } else {
+            StageChain(doc, spawnFront.node, spawnFront.pin,
+                       {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn)},
+                       spawn);
+            StageChain(doc, updateFront.node, updateFront.pin,
+                       {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate)},
+                       update);
+        }
+
         doc.Canonicalize();
-        PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
+        PlumeSystemCompileEmitter emitters[RuntimeMaxEmitters] = {
+            emitter.Entry(0, SystemEmitterA), receiver.Entry(1, SystemEmitterB)};
+        emitters[0].interpolatedSpawn = interpolation;
+        emitters[1].eventHandlers = Span<const PlumeSystemCompileEventHandler>(&handler, 1);
         PlumeSystemCompileRequest request{doc.document, env.registry};
         request.spawnOutput = spawn;
         request.updateOutput = update;
-        request.emitters = emitters;
+        request.emitters =
+            Span<const PlumeSystemCompileEmitter>(emitters, hasReceiver ? RuntimeMaxEmitters : 1);
         request.userParameters = users;
         auto compiled = CompilePlumeSystem(request);
         Need(static_cast<bool>(compiled) && compiled.Value().succeeded,
@@ -382,6 +477,12 @@ struct RuntimeScene {
 
     PortScriptEnv& env;
     SystemEmitterDoc emitter;
+    // 수신 이미터 B다(ReceiverTick을 부르면 컴파일에 든다).
+    SystemEmitterDoc receiver;
+    bool hasReceiver = false;
+    PlumeSystemCompileEventHandler handler;
+    // 이미터 A의 보간 생성 모드다(컴파일 요청과 이미터 실행 설정에 같이 둔다).
+    PlumeInterpolatedSpawnMode interpolation = PlumeInterpolatedSpawnMode::NoInterpolation;
     ScriptDoc doc;
     Guid spawn;
     Guid updateMap;
@@ -402,28 +503,56 @@ struct RuntimeTable {
     usize count = 0;
 };
 
+// 호스트 설정이다: chunkRows·parallelThreshold가 0이 아니면 VM chunk 행 수·병렬 문턱, scheduler가
+// 있으면 행 병렬(PU8d2b 병렬 시험 — scheduler는 호스트보다 오래 산다).
+struct RuntimeHostOptions {
+    uint32 chunkRows = 0;
+    uint32 parallelThreshold = 0;
+    WorkerScheduler* scheduler = nullptr;
+};
+
+// 묶음 설정이다(PU8d2b): 고정 tick 간격과 LWC tile 갱신 모드.
+struct RuntimeBatchOptions {
+    Optional<float> fixedTick;
+    PlumeLwcTileUpdateMode tileMode = PlumeLwcTileUpdateMode::Rebase;
+};
+
 // 컴파일 → 쓰기 → 읽기 결과와 호스트다(실행 객체는 이 값보다 먼저 만든다 — 묶음보다 오래 산다).
 struct RuntimeRun {
     RuntimeRun(PortScriptEnv& env, RuntimeScene& scene,
                Span<const PlumeUserParameterDecl> users = Span<const PlumeUserParameterDecl>(),
                uint32 chunkRows = 0) noexcept
-        : bytes(env.allocator), host(HostSettings(chunkRows)) {
+        : RuntimeRun(env, scene, users,
+                     RuntimeHostOptions{
+                         .chunkRows = chunkRows, .parallelThreshold = 0, .scheduler = nullptr}) {
+    }
+
+    RuntimeRun(PortScriptEnv& env, RuntimeScene& scene, Span<const PlumeUserParameterDecl> users,
+               const RuntimeHostOptions& options) noexcept
+        : bytes(env.allocator), host(HostSettings(options)) {
         const PlumeCompiledSystem compiled = scene.Compile(users);
         Need(static_cast<bool>(WritePlumeCompiledSystemData(compiled, bytes)),
              "port runtime write failed");
         Need(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)),
              "port runtime read failed");
         Need(data.portSources.Size() <= RuntimeMaxSources, "port runtime has too many sources");
+        Need(data.emitters.Size() <= RuntimeMaxEmitters, "port runtime has too many emitters");
+        emitterSettings[0].interpolatedSpawn = scene.interpolation;
     }
 
-    // chunkRows가 0이 아니면 VM chunk 행 수다.
-    static PlumeSimulationHostSettings HostSettings(uint32 chunkRows) noexcept {
+    static PlumeSimulationHostSettings HostSettings(const RuntimeHostOptions& options) noexcept {
         PlumeSimulationHostSettings settings;
         settings.seed = RuntimeHostSeed;
         settings.limitDeltaTime = false;
-        if (chunkRows != 0) {
-            settings.vmOptions.chunkRows = chunkRows;
+        settings.scheduler = options.scheduler;
+        if (options.chunkRows != 0) {
+            settings.vmOptions.chunkRows = options.chunkRows;
         }
+
+        if (options.parallelThreshold != 0) {
+            settings.vmOptions.parallelThreshold = options.parallelThreshold;
+        }
+
         return settings;
     }
 
@@ -444,8 +573,8 @@ struct RuntimeRun {
             } else if (source.script == RuntimeSystemUpdate) {
                 table.entries[index] = system;
             } else {
-                Need(source.script == RuntimeParticleSpawn ||
-                         source.script == RuntimeParticleUpdate,
+                // 입자 생성·갱신과 처리기 스크립트(형식 번호는 시스템 스크립트 둘 뒤)다.
+                Need(source.script >= RuntimeParticleSpawn,
                      "port runtime source script is unexpected");
                 table.entries[index] = particle;
             }
@@ -454,13 +583,23 @@ struct RuntimeRun {
         return table;
     }
 
-    Result<PlumeSystemBatch*> Add(const RuntimeTable& table) noexcept {
+    // 묶음 설정이다(table은 묶음을 만드는 동안 유효해야 한다 — 실행 객체는 묶음보다 오래 산다).
+    PlumeSystemSimSettings Settings(const RuntimeTable& table,
+                                    const RuntimeBatchOptions& options = {}) const noexcept {
         PlumeSystemSimSettings settings;
         settings.compiled = &data;
         settings.randomSeed = RuntimeSystemSeed;
-        settings.emitters = Span<const PlumeEmitterSimSettings>(&emitterSettings, 1);
+        settings.emitters =
+            Span<const PlumeEmitterSimSettings>(emitterSettings, data.emitters.Size());
         settings.ports = table.View();
-        return host.AddSystem(settings);
+        settings.fixedTick = options.fixedTick;
+        settings.lwcTileUpdateMode = options.tileMode;
+        return settings;
+    }
+
+    Result<PlumeSystemBatch*> Add(const RuntimeTable& table,
+                                  const RuntimeBatchOptions& options = {}) noexcept {
+        return host.AddSystem(Settings(table, options));
     }
 
     static PlumeSystemInstance* Instance(PlumeSystemBatch& batch,
@@ -508,9 +647,34 @@ struct RuntimeRun {
         return true;
     }
 
+    // 이미터 emitter의 입자 name(float) 값이 모두 [low, high] 안인가와 가장 큰 값(top — 입자가
+    // 없으면 거짓).
+    bool ParticlesWithin(const PlumeSystemInstance& instance, usize emitter, StringView name,
+                         float low, float high, float& top) const noexcept {
+        const PlumeEmitterInstance& at = instance.Emitter(emitter);
+        const PlumeDataSetLayout& layout = data.emitters[emitter].particleLayout;
+        auto found = layout.FindVariable(name);
+        const ParticleBuffer* buffer = at.Particles().CurrentData();
+        if (!found || buffer == nullptr || at.NumParticles() == 0) {
+            return false;
+        }
+
+        const float* column = buffer->FloatComponent(layout.Variable(found.Value()).floatStart);
+        top = column[0];
+        for (int32 row = 0; row < at.NumParticles(); ++row) {
+            if (column[row] < low || column[row] > high) {
+                return false;
+            }
+
+            top = column[row] > top ? column[row] : top;
+        }
+
+        return true;
+    }
+
     Array<uint8> bytes;
     PlumeCompiledSystemData data;
-    PlumeEmitterSimSettings emitterSettings;
+    PlumeEmitterSimSettings emitterSettings[RuntimeMaxEmitters];
     PlumeSimulationHost host;
 };
 

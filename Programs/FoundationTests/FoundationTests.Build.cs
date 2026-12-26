@@ -520,8 +520,10 @@ public abstract class TestsModule : ModuleRules
         ["PlumeSchema"] = ["AssetTestFixtures", "ContentHashing", "ObjectSerialization", "PlumeTestFixtures"],
         // The Plume compiler tests build the system compile request from a system asset made with the asset test rig
         // (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2d) and assemble their graphs with the shared Plume test
-        // environment (PlumeTestFixtures — Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c).
-        ["PlumeCompiler"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
+        // environment (PlumeTestFixtures — Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c). The PU8d2b port
+        // runtime tests run the simulation host on a worker scheduler (Task — Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md
+        // section 9.10.9).
+        ["PlumeCompiler"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures", "Task"],
         // The Plume script source importer tests assemble their graphs with the shared Plume test environment (PlumeTestFixtures, PU4f1c); the system cook
         // processor tests (PU5h3b2) write and load cooked packages (ObjectSerialization, AssetTestFixtures, AssetRuntime, ContentHashing), use the nugget cache
         // (AssetNugget) and drive effect components in a World (EnginePlume, EngineAssets, World).
