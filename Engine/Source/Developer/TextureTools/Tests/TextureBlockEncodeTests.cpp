@@ -2,11 +2,8 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
-#include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Core/Text/StringBuilder.h>
-#include <Platform/File.h>
-#include <Platform/Process.h>
+#include <TestSupport/RepositoryFile.h>
 #include <TestSupport/Test.h>
 #include <TextureTools/TextureBlockEncode.h>
 
@@ -22,7 +19,6 @@ namespace {
 
 namespace golden = test::block_golden;
 
-constexpr usize PathCapacity = 4096;
 // golden 파일 byte 상한이다(지금 약 190 KiB).
 constexpr uint64 MaxGoldenBytes = uint64{4} << 20;
 constexpr StringView GoldenPath =
@@ -34,45 +30,6 @@ constexpr usize TableBytes = 256 * 2;
 constexpr TextureBlockFormat Formats[FormatCount] = {
     TextureBlockFormat::Bc1, TextureBlockFormat::Bc3, TextureBlockFormat::Bc4,
     TextureBlockFormat::Bc5};
-
-bool IsSeparator(char c) noexcept {
-    return c == '/' || c == '\\';
-}
-
-// 실행 파일 위치에서 위로 올라가며 저장소의 golden 파일을 찾는다.
-bool FindGolden(FixedStringBuilder& out) noexcept {
-    char executable[PathCapacity];
-    usize length = 0;
-    if (!platform::GetExecutablePath(executable, sizeof(executable), length)) {
-        return false;
-    }
-
-    platform::FileSystem& files = platform::PhysicalFileSystem();
-    while (length != 0) {
-        usize cut = length;
-        while (cut != 0 && !IsSeparator(executable[cut - 1])) {
-            --cut;
-        }
-
-        if (cut == 0) {
-            return false;
-        }
-
-        length = cut - 1;
-        out.Clear();
-        if (!out.TryAppendFormat("{}{}", StringView(executable, length), GoldenPath)) {
-            return false;
-        }
-
-        platform::FileInfo info;
-        if (files.Stat(out.View().Data(), out.View().ByteCount(), info) &&
-            info.type == platform::FileType::File) {
-            return true;
-        }
-    }
-
-    return false;
-}
 
 // golden 파일 읽기 커서다(리틀 엔디언).
 struct Reader {
@@ -139,16 +96,7 @@ struct Golden {
 };
 
 bool LoadGolden(Golden& golden) noexcept {
-    char pathText[PathCapacity];
-    FixedStringBuilder path{Span<char>(pathText)};
-    if (!FindGolden(path)) {
-        return false;
-    }
-
-    bool existed = false;
-    if (!ReadWholeFile(platform::PhysicalFileSystem(), path.View(), MaxGoldenBytes, golden.file,
-                       existed) ||
-        !existed) {
+    if (!test::LoadRepositoryFile(GoldenPath, MaxGoldenBytes, golden.file)) {
         return false;
     }
 

@@ -25,10 +25,8 @@ namespace rocks {
 
 namespace {
 
-#if ROCKS_WITH_EDITOR_DATA
-// 편집기 데이터 경로(asset-set 키 검사)만 쓴다.
+// 서비스 열기(남은 bulk 정리)와 asset-set 키 검사가 쓴다.
 inline constexpr LogCategory LogAssetEdit{"Asset.Edit"};
-#endif
 
 using asset_database_detail::AfterComponents;
 using asset_database_detail::IsSameOrUnder;
@@ -214,7 +212,7 @@ AssetService::AssetService(Allocator& allocator, const ProjectLayout& layout,
       useCache_(config.useCache), aliases_(allocator, layout),
       engineAliases_(allocator, layout, MaxAssetAliases, AssetMount::Engine), aliasLookup_(*this),
       clock_(config.clock), aliasDays_(config.aliasDays), aliasSearch_(config.aliasSearch),
-      importers_(config.importers) {
+      importers_(config.importers), importBulkBytes_(config.importBulkBytes) {
     read_.expectedKind = PackageKind::Editor;
 }
 
@@ -240,6 +238,23 @@ Result<void> AssetService::Initialize() noexcept {
 
     if (auto opened = set_.Initialize(); !opened) {
         return opened;
+    }
+
+    // 죽은 프로그램이 남긴 저장하지 않은 bulk를 지운다(7.1절 28). 지우지 못해도 서비스는 연다.
+    String unsavedBulk(*allocator_);
+    if (auto named = asset_database_detail::UnsavedBulkDirectory(*layout_, unsavedBulk); !named) {
+        return named;
+    }
+
+    if (auto removed = UnsavedBulkSpill::RemoveLeftovers(*allocator_, *files_, unsavedBulk.View());
+        !removed) {
+        if (removed.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(removed.Error());
+        }
+
+        Log::Warning(LogAssetEdit,
+                     "Could not check '{Path}' for leftover unsaved bulk files: {Error}",
+                     unsavedBulk.View(), StringView(ErrorCodeName(removed.Error())));
     }
 
     initialized_ = true;

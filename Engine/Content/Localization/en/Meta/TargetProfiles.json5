@@ -20,6 +20,10 @@
       "source": "None",
       "context": "rocks::CookBulkCodec::None DisplayName"
     },
+    "0c10e6ad-8bfd-00ef-3552-7583998daca4": {
+      "source": "Generate",
+      "context": "rocks::MeshDistanceFieldSettings::generate DisplayName"
+    },
     "0d0a18fb-0809-6c2d-6099-69727dc58458": {
       "source": "Max Lod Size Smaller",
       "context": "rocks::TextureLodGroup::maxLodSizeSmaller DisplayName"
@@ -31,6 +35,10 @@
     "176193e5-7517-0e49-b75e-ba6c66aa891c": {
       "source": "Max Lod Size",
       "context": "rocks::TextureLodGroup::maxLodSize DisplayName"
+    },
+    "18829cb8-5f18-4141-3543-5020a66d66da": {
+      "source": "Mesh Distance Field Settings",
+      "context": "rocks::MeshDistanceFieldSettings DisplayName"
     },
     "18bd9da7-272f-614c-03ee-5aebd7a27a6d": {
       "source": "Max Aniso",
@@ -67,6 +75,10 @@
     "3117cb18-67f7-2db7-eaf3-11f302480fd4": {
       "source": "Medium Sample Rate",
       "context": "rocks::AudioCookOverrides::mediumSampleRate DisplayName"
+    },
+    "317449a8-18b3-4ccf-7b57-be837b4ac5eb": {
+      "source": "Voxel Density",
+      "context": "rocks::MeshDistanceFieldSettings::voxelDensity DisplayName"
     },
     "32896470-d6b5-24d4-ba0c-61c813c20a67": {
       "source": "Shader Settings",
@@ -116,6 +128,10 @@
       "source": "Mip Load Options",
       "context": "rocks::TextureLodGroup::mipLoadOptions DisplayName"
     },
+    "72706bb9-91f2-8758-f916-2423b262cbc6": {
+      "source": "Max Mesh Resolution",
+      "context": "rocks::MeshDistanceFieldSettings::maxMeshResolution DisplayName"
+    },
     "7276290f-2803-387f-542f-42f68c06bf49": {
       "source": "Lod Bias Smaller",
       "context": "rocks::TextureLodGroup::lodBiasSmaller DisplayName"
@@ -128,6 +144,10 @@
       "source": "Texture Group Optional Quality Level",
       "context": "rocks::TargetProfile::textureGroupOptionalQualityLevel DisplayName"
     },
+    "773ad0e9-c96b-f789-f867-b909963c3da5": {
+      "source": "Polyte",
+      "context": "rocks::TargetProfile::polyte DisplayName"
+    },
     "7f035610-b23c-dc8a-3b14-6ca9e6134c24": {
       "source": "Texture Lod Group",
       "context": "rocks::TextureLodGroup DisplayName"
@@ -139,6 +159,10 @@
     "83601083-3619-09b3-3ed3-b6fc6f6fe873": {
       "source": "Optional Lod Bias",
       "context": "rocks::TextureLodGroup::optionalLodBias DisplayName"
+    },
+    "86b62a52-13ca-e454-4089-1afcf86597f6": {
+      "source": "Mesh Distance Fields",
+      "context": "rocks::TargetProfile::meshDistanceFields DisplayName"
     },
     "8940a507-391b-7dd5-1dd6-87d9715bebc5": {
       "source": "High Priority Load",

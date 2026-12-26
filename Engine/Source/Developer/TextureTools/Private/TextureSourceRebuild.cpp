@@ -1,4 +1,4 @@
-#include <AssetDatabase/ImportRecord.h>
+#include <AssetDatabase/AssetImporter.h>
 #include <Base/NumericLimits.h>
 #include <ImageCodec/ImageDecode.h>
 #include <Meta/GeneratedType.h>
@@ -28,8 +28,8 @@ constexpr StringView BundleLodGroupField = "lodGroup";
 constexpr StringView NeverStreamField = "neverStream";
 
 // 원소 수 상한(임포트와 같다 — 12.12절)과 결과 byte 한도(디코더 한도 — 12.9절)다.
-constexpr uint32 BundleMaxArraySlices = static_cast<uint32>(MaxImportSources);
-constexpr uint32 BundleMaxCubes = static_cast<uint32>(MaxImportSources) / TextureCubeFaces;
+constexpr uint32 BundleMaxArraySlices = static_cast<uint32>(DefaultImporterSources);
+constexpr uint32 BundleMaxCubes = static_cast<uint32>(DefaultImporterSources) / TextureCubeFaces;
 constexpr uint64 BundleMaxSourceBytes = image::ImageDecodeLimits::DefaultMaxPixelBytes;
 // UE MAX_VOLUME_TEXTURE_DEPTH(VolumeTexture.cpp 46)다.
 constexpr uint32 MaxVolumeTextureDepth = 512;

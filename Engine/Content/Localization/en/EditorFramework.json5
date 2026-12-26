@@ -642,7 +642,10 @@
       "source": "The lighting build stopped ({Error}). See the Output Log."
     },
     "Shell.Lighting.Time": {
-      "source": "Build time: {Time}"
+      "source": "Build time: {Time, duration}",
+      "args": {
+        "Time": "duration"
+      }
     },
     "Shell.Menu.Build": {
       "source": "Build"
