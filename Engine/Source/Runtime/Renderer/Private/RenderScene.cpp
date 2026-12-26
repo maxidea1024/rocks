@@ -469,6 +469,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
                 SectionState{RenderMaterialVerdict::Draw, RenderMaterialReason::None});
         }
 
+        for (const uint32 section : desc.hiddenSections) {
+            sections.states[section].hidden = true;
+        }
+
         for (const RenderMaterialId material : desc.sectionMaterials) {
             if (!material.IsNull()) {
                 materials.AddUser(material);
@@ -527,17 +531,18 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         MarkShapeDirty(row, frame);
     }
 
-    // Particles 행의 bounds(53.13절 — 추가·변환 뒤)다.
+    // Particles 행(53.13절)과 정점이 바뀌는 메시 행의 bounds(추가·변환 뒤)다.
     for (const RenderInstanceBoundsUpdate& update : changes.boundsUpdates) {
         if (!CheckLive(update.id, "bounds")) {
             continue;
         }
 
         const uint32 row = update.id.slot.index;
-        if (kind_[row] != RenderInstanceKind::Particles ||
-            !IsValidLocalBounds(update.localBounds)) {
+        const bool changesBounds = kind_[row] == RenderInstanceKind::Particles ||
+                                   meshes.Find(mesh_[row])->hasDynamicVertices;
+        if (!changesBounds || !IsValidLocalBounds(update.localBounds)) {
             Violation("bounds", update.id,
-                      "the instance has no caller bounds or the bounds are not finite");
+                      "the bounds of the instance are fixed or the new bounds are not finite");
             continue;
         }
 
@@ -685,6 +690,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         // 그리는 모양은 늘 바뀐다(masked·WPO 머티리얼 — 그림자 캐시 무효화).
         shapeFrame_[row] = frame;
     }
+
+    ApplySectionVisibility(changes.sectionVisibility, materials, frame);
 
     // 직전 프레임에 움직였고 이번에 갱신이 없는 행은 이전 = 현재로 바꾸고 다시 올린다(22.3절).
     for (const uint32 row : movedLastFrame_) {
@@ -1207,7 +1214,44 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
         }
     }
 
+    for (const uint32 section : desc.hiddenSections) {
+        if (section >= desc.sectionMaterials.Size()) {
+            return "a hidden section index is out of range";
+        }
+    }
+
     return nullptr;
+}
+
+void RenderScene::ApplySectionVisibility(Span<const RenderSectionVisibilityUpdate> updates,
+                                         const RenderMaterialTable& materials,
+                                         uint64 frame) noexcept {
+    bool changed = false;
+    for (usize index = 0; index < updates.Size(); ++index) {
+        const RenderSectionVisibilityUpdate& update = updates[index];
+        if (!CheckLive(update.instance, "section visibility")) {
+            changed = false;
+            continue;
+        }
+
+        const uint32 row = update.instance.slot.index;
+        Array<SectionState>& states = rows_[row].states;
+        if (update.section >= states.Size()) {
+            Violation("section visibility", update.instance, "section index is out of range");
+        } else if (states[update.section].hidden == update.visible) {
+            states[update.section].hidden = !update.visible;
+            changed = true;
+        }
+
+        // 한 인스턴스의 갱신이 이어지면 마지막에 한 번만 다시 만든다.
+        const bool isLast =
+            index + 1 == updates.Size() || updates[index + 1].instance != update.instance;
+        if (changed && isLast) {
+            (void)RebuildDrawItems(row, materials);
+            MarkShapeDirty(row, frame);
+            changed = false;
+        }
+    }
 }
 
 bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
@@ -1237,6 +1281,12 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     const graphics::CullMode objectCull =
         negativeDeterminant_[row] ? graphics::CullMode::Front : graphics::CullMode::Back;
     for (uint32 section = 0; section < sections.materials.Size(); ++section) {
+        if (sections.states[section].hidden) {
+            // Polyte는 메시를 통째로 그리므로 대체 메시로 바꿔 이 section만 뺀다.
+            polyteSupported = false;
+            continue;
+        }
+
         const RenderMaterialId own = sections.materials[section];
         const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
         SectionState state;

@@ -401,6 +401,13 @@ private:
         SharedPtr<SceneMesh> sceneMesh;
         // 실행 중 메시를 올리지 못한 까닭을 알렸다(매 프레임 다시 하므로 한 번만).
         bool sceneMeshFailureReported = false;
+        // 렌더러가 받아들인 sceneMesh의 정점·보이기 판 번호와 이번 packet에 실은 것이다
+        // (DynamicMesh 4.4절).
+        uint64 vertexRevisionSent = 0;
+        uint64 visibilityRevisionSent = 0;
+        uint64 vertexRevisionInFlight = 0;
+        uint64 visibilityRevisionInFlight = 0;
+        bool sceneMeshInFlight = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
         // 쥔 채 id만 null이다(엔진 기본 머티리얼로 그린다) — 고쳐 저장하면 다시 그린다.
@@ -676,6 +683,21 @@ private:
     void FillLightBaked(const Light& light, render::RenderLightDesc& desc) const noexcept;
     // sky light의 확산을 어떻게 더하는가다(30.6.9절).
     render::RenderSkyLightDiffuse FindSkyDiffuse(ObjectHandle component) const noexcept;
+    // 이번 packet에 싣는 실행 중 메시의 bounds와 section 보이기다(DynamicMesh 4.4절).
+    struct SceneMeshChanges {
+        Span<render::RenderInstanceBoundsUpdate> bounds;
+        usize boundsCount = 0;
+        Span<render::RenderSectionVisibilityUpdate> visibility;
+        usize visibilityCount = 0;
+    };
+
+    // 실을 수 있는 최대 수만큼 자리를 잡는다. 오류: arena 할당 실패.
+    Result<void> AllocateSceneMeshChanges(FrameArena& arena, SceneMeshChanges& out) const noexcept;
+    // 렌더러가 모르는 변경을 싣는다. primitive는 추가가 갔거나 이번에 실린다.
+    static void AppendSceneMeshChanges(Primitive& primitive, SceneMeshChanges& out) noexcept;
+    // mesh에서 꺼져 있는 section의 번호다. 오류: arena 할당 실패.
+    static Result<Span<const uint32>> HiddenSections(FrameArena& arena,
+                                                     const SceneMesh& mesh) noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,

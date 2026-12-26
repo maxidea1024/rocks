@@ -1368,6 +1368,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return Result<void>::Failure(!poses ? poses.Error() : cloths.Error());
     }
 
+    SceneMeshChanges meshChanges;
+    if (auto counted = AllocateSceneMeshChanges(arena, meshChanges); !counted) {
+        return counted;
+    }
+
     usize pose = 0;
     usize cloth = 0;
     for (Primitive& primitive : primitives_) {
@@ -1398,6 +1403,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             } else if (built.Value()) {
                 ++cloth;
             }
+        }
+
+        if (primitive.sceneMesh && (primitive.addSent || needsAdd)) {
+            AppendSceneMeshChanges(primitive, meshChanges);
         }
 
         if (!needsAdd && !needsMove && !needsFlags) {
@@ -1567,6 +1576,15 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.sectionMaterials = materials.Value();
+            if (primitive.sceneMesh) {
+                auto hidden = HiddenSections(arena, *primitive.sceneMesh);
+                if (!hidden) {
+                    return Result<void>::Failure(hidden.Error());
+                }
+
+                entry.desc.hiddenSections = hidden.Value();
+            }
+
             entry.desc.staticLighting = primitive.lighting.desc;
             primitive.addInFlight = true;
             primitive.transformDirty = false;
@@ -1617,6 +1635,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.flagUpdates =
         Span<const render::RenderInstanceFlagsUpdate>(flagUpdates.Value().Data(), flagCount);
     out.removes = Span<const render::RenderInstanceId>(removes.Value().Data(), remove);
+    out.boundsUpdates = meshChanges.bounds.Left(meshChanges.boundsCount);
+    out.sectionVisibility = meshChanges.visibility.Left(meshChanges.visibilityCount);
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
     // SVT 요청(48.9절 2)은 추가가 렌더러에 갔거나 이번 packet에 실린 것만 싣는다.
@@ -1795,6 +1815,12 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.selectionSent = primitive.selectionInFlight;
         }
 
+        if (accepted && primitive.sceneMeshInFlight) {
+            primitive.vertexRevisionSent = primitive.vertexRevisionInFlight;
+            primitive.visibilityRevisionSent = primitive.visibilityRevisionInFlight;
+        }
+
+        primitive.sceneMeshInFlight = false;
         primitive.selectionUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;

@@ -56,7 +56,7 @@
   | 5 | 인스턴스 추가 |
   | 6 | 변환 |
   | 7 | 플래그 |
-  | 8 | `materialAssignments` |
+  | 8 | `materialAssignments`, 이어서 `sectionVisibility`([동적 메시 4.4절](../DynamicMesh/04-ProceduralMeshComponent.ko.md)) |
   | 9 | 메시 제거 |
   | 10 | `materialRemoves` |
 

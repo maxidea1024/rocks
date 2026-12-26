@@ -173,6 +173,8 @@ struct RenderInstanceDesc {
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
     Span<const RenderMaterialId> sectionMaterials;
+    // 그리지 않는 section의 번호다(RenderSectionVisibilityUpdate로 끈 것과 같다). 장면이 복사한다.
+    Span<const uint32> hiddenSections;
 };
 
 struct RenderMeshAdd {
@@ -205,11 +207,20 @@ struct RenderInstanceTransform {
     bool teleport = false;
 };
 
-// Particles 행의 local bounds 갱신이다(53.13절 — 효과 bounds는 프레임마다 바뀐다). 메시 행은 메시
-// bounds를 쓰므로 거부한다.
+// local bounds 갱신이다. Particles 행(Renderer 53.13절 — 효과 bounds는 프레임마다 바뀐다)과 정점이
+// 바뀌는 메시(RenderMeshDesc::hasDynamicVertices)의 행만 받는다. 메시 행은 정점이 바뀌었다는 뜻이라
+// bounds가 같아도 그림자 캐시를 다시 그린다.
 struct RenderInstanceBoundsUpdate {
     RenderInstanceId id;
     RenderLocalBounds localBounds;
+};
+
+// 인스턴스 section 하나의 그리기를 끄고 켠다(Docs/Design/DynamicMesh 4.4절). 끈 section은 모든
+// pass에서 빠진다(그림자·선택 포함). 처음 상태는 RenderInstanceDesc::hiddenSections가 정한다.
+struct RenderSectionVisibilityUpdate {
+    RenderInstanceId instance;
+    uint32 section = 0;
+    bool visible = true;
 };
 
 struct RenderInstanceFlagsUpdate {
@@ -254,6 +265,8 @@ struct SceneChangeList {
     // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
     Span<const RenderClothUpdate> clothUpdates;
     Span<const RenderMaterialAssignment> materialAssignments;
+    // 머티리얼 배정 다음에 적용한다.
+    Span<const RenderSectionVisibilityUpdate> sectionVisibility;
     Span<const RenderMeshId> meshRemoves;
     // 라이트맵 atlas 제거다(인스턴스 제거 뒤).
     Span<const RenderLightmapAtlasId> lightmapAtlasRemoves;
@@ -351,12 +364,12 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
         !changes.transforms.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
         !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
-        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
-        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
-        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
-        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
-        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.materialAssignments.IsEmpty() || !changes.sectionVisibility.IsEmpty() ||
+        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||

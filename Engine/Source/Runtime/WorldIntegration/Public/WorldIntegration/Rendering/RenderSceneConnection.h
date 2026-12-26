@@ -617,8 +617,11 @@ private:
     void RetireSceneMeshBuffer(render::RenderHandle buffer) noexcept;
     // 사용자가 없는 기록을 지우고 제거를 줄 세운다(월드의 Prepare 뒤, 추가를 세기 전).
     void RetireUnusedSceneMeshes() noexcept;
-    // 이번 packet에 실을 추가를 정하고 그 수를 준다.
+    // 이번 packet에 실을 추가를 정하고 그 수를 준다. 바뀐 정점을 lane에 올린다.
     usize PrepareSceneMeshes() noexcept;
+    // 버퍼에 아직 없는 정점을 올린다. 실패는 Warning이고 다음 프레임에 다시 한다.
+    void UpdateSceneMeshVertices(SceneMeshRecord& record) noexcept;
+    Result<void> SendSceneMeshVertices(const SceneMeshRecord& record) noexcept;
     void FillSceneMeshes(Span<render::RenderMeshAdd> adds) const noexcept;
     void CommitSceneMeshes(bool accepted) noexcept;
     // 남은 메시의 버퍼를 모두 회수한다(ReleaseAll).

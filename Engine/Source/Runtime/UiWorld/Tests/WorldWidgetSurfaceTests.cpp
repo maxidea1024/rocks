@@ -94,7 +94,7 @@ struct MeshReader {
     }
 
     const SceneMesh& mesh;
-    render::RenderVertexStreamDesc streams[SceneMesh::StreamCount];
+    render::RenderVertexStreamDesc streams[SceneMesh::MaxStreams];
     render::RenderMeshDesc desc;
 };
 
