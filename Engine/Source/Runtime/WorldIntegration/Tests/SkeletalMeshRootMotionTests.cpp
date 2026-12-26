@@ -775,5 +775,24 @@ TEST(SkeletalMeshRootMotion_Allocations) {
     CHECK(rig.fixture.worldAllocator.Attempts() == before);
 }
 
+// 서버가 위치를 정하는 Actor는 이쪽 root motion이 옮기지 않는다(게임 네트워킹 6.33절). 애니메이션은
+// 그대로 돌고, 뽑은 양은 남지 않아 놓은 뒤에 한꺼번에 움직이지 않는다.
+TEST(SkeletalMeshRootMotion_ServerMovedActorStaysPut) {
+    MotionRig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Moving()));
+    ObjectHandle owner;
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        owner = c.GetOwner();
+        return true;
+    }));
+    World& world = *rig.fixture.world;
+    REQUIRE(world.MarkActorReceived(owner) && world.SetActorMovedByServer(owner, true));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(0.5));
+    CHECK(rig.IsPlayingRootMotion() && rig.IsActorAt(0.0f) && rig.IsPose(0.0f, PlayedArm));
+    REQUIRE(world.SetActorMovedByServer(owner, false));
+    REQUIRE(rig.Tick(0.25));
+    CHECK(rig.IsActorAt(Speed * 0.25f));
+}
+
 } // namespace skeletal_mesh_root_motion_tests_file
 } // namespace rocks::test

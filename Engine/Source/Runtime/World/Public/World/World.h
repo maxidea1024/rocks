@@ -27,6 +27,7 @@
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
+#include <World/ActorPlacement.h>
 #include <World/ActorRegeneration.h>
 #include <World/ComponentAnchorFrame.h>
 #include <World/ActorObserver.h>
@@ -793,6 +794,119 @@ public:
     // handle이면 StaleHandle.
     Result<void> MarkActorReceived(ObjectHandle actor) noexcept;
 
+    // actor를 서버에서 복제로 받았는지다. 서버가 놓은 뒤에도 참이다. 이 World에 없는 handle이면
+    // 거짓이다.
+    bool IsActorReceived(ObjectHandle actor) const noexcept;
+
+    // 서버에서 받았고 서버가 아직 놓지 않은 Actor인지다. 언제 없앨지는 서버가 정하므로 엔진이
+    // 스스로 없애는 일(수명, killZ, 월드 경계 등)은 먼저 이것을 본다. 이 World에 없는 handle이면
+    // 거짓이다.
+    bool IsActorHeldByServer(ObjectHandle actor) const noexcept;
+
+    // component를 서버에서 받는지(받은 Actor의 부분이거나 배치를 받는다) 적는다. 클라이언트의 복제
+    // 계층이 부분을 만들거나 정할 때 켜고, 이제 이쪽 것이 되면 끈다. 오류: 이 World에 없는
+    // handle이면 StaleHandle, 받지 않은 Actor의 것을 켜면 InvalidArgument.
+    Result<void> SetComponentReceived(ObjectHandle component, bool received) noexcept;
+    bool IsComponentReceived(ObjectHandle component) const noexcept;
+
+    // 할 일을 마친 component를 엔진이 스스로 없앤다(다 흐려진 데칼, 끝난 효과와 소리). 서버가 놓지
+    // 않은 Actor의, 서버에서 받은 component면 서버가 없앨 것이므로 아무것도 하지 않고 성공이다.
+    // 오류는 DestroyComponent와 같다.
+    Result<void> DestroyFinishedComponent(ObjectHandle component) noexcept;
+
+    // 서버가 받은 Actor의 복제를 끝내고 이쪽에 남겼다고 적는다. 이제 이쪽이 없앨 수 있으므로
+    // 수명(Actor::SetLifeSpan)을 지금부터 센다. 받은 Actor의 수명은 그 전에는 세지 않는다. 권한은
+    // 생기지 않는다. NewNetObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다. 위치도
+    // 이제 이쪽이 정한다(SetActorMovedByServer와, 모든 component의 SetComponentMovedByServer를 끈
+    // 것과 같다).
+    // 오류: 이 World에 없는 handle이면 StaleHandle, 수명을 걸 메모리가 없으면 OutOfMemory(적은 것은
+    // 남는다. 다시 부르면 된다).
+    Result<void> ReleaseReceivedActor(ObjectHandle actor) noexcept;
+
+    // actor와 함께 복제되는, Component가 아닌 객체를 actor 아래에 만들고 actor가 없어질 때까지
+    // 살려 둔다. 받은 객체와, 복제 계층이 Actor마다 두는 객체에 쓴다. 이름은 AddComponent처럼
+    // 자동으로 붙인다. World가 쥐므로 World를 닫는 데 방해가 되지 않는다. World가 시작하기 전이어도
+    // Runtime 출처다. 오류: 이 World에 없는 actor면 StaleHandle, 파괴 대기면 Destroyed, type이
+    // Actor나 Component를 물려받았으면 InvalidArgument, 등록하지 않은 타입이면 NotFound, World가
+    // 끝나는 중이면 ShuttingDown, 객체 생성의 오류, OutOfMemory. 실패하면 아무것도 남지 않는다.
+    Result<ObjectHandle> NewNetObject(ObjectHandle actor, TypeId type) noexcept;
+    // 그렇게 잡은 객체를 놓는다. 잡지 않은 객체면 거짓이다.
+    bool DropNetObject(ObjectHandle actor, ObjectHandle object) noexcept;
+    bool HoldsNetObject(ObjectHandle actor, ObjectHandle object) const noexcept;
+
+    // --- 위치의 복제(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6d장) ---
+
+    // actor의 배치가 바뀌면 적게 한다. 루트를 바꿔도 따라간다. 켜기 전의 이동은 적지 않으므로,
+    // 켠 쪽이 처음 한 번 읽는다. 오류: 이 World에 없는 handle이면 StaleHandle.
+    //
+    // 사용 예(복제 계층):
+    //   (void)world.TrackActorTransform(actor, ActorTransformTracking::Own);
+    //   ...
+    //   if (world.TakeMovedActors(moved)) {
+    //       for (const MovedActor& entry : moved) { ... }
+    //   }
+    Result<void> TrackActorTransform(ObjectHandle actor, ActorTransformTracking tracking) noexcept;
+
+    // 추적하는 actor를 움직인 것으로 적는다. 꺼냈지만 다루지 못했거나 다음에도 봐야 할 때 부른다.
+    // 추적하지 않는 것이면 무시한다. 메모리가 없어도 잃지 않는다.
+    void MarkActorMoved(ObjectHandle actor, bool teleported = false) noexcept;
+
+    // 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 파괴 대기인 것도 준다. 오류: OutOfMemory(적은 것은
+    // 그대로 남는다).
+    Result<void> TakeMovedActors(Array<MovedActor>& out) noexcept;
+    // 아직 꺼내지 않은 순간이동이 있었는지 돌려주고 그것만 지운다. actor 하나를 먼저 읽을 때
+    // 쓴다(복제를 끝낼 때).
+    bool TakeActorTeleport(ObjectHandle actor) noexcept;
+
+    // component 하나의 배치와 상태를 같은 규칙으로 적게 한다(6.35절). Actor의 추적과는 따로다. 한
+    // component가 둘 다일 수 있다. 소유 Actor의 루트가 바뀌면 추적하는 component를 모두 적는다(누가
+    // 루트인지에 따라 보낼 것이 달라진다). 오류: 이 World에 없는 handle이면 StaleHandle.
+    //
+    // 사용 예(복제 계층):
+    //   (void)world.TrackComponentTransform(turret, ComponentTransformTracking::Own);
+    //   ...
+    //   if (world.TakeMovedComponents(moved)) {
+    //       for (const MovedComponent& entry : moved) { ... }
+    //   }
+    Result<void> TrackComponentTransform(ObjectHandle component,
+                                         ComponentTransformTracking tracking) noexcept;
+    // MarkActorMoved, TakeMovedActors, TakeActorTeleport와 같다.
+    void MarkComponentMoved(ObjectHandle component, bool teleported = false) noexcept;
+    Result<void> TakeMovedComponents(Array<MovedComponent>& out) noexcept;
+    bool TakeComponentTeleport(ObjectHandle component) noexcept;
+
+    // component 아래에 붙은 것 가운데 추적하는 다른 Actor와 추적하는 component(어느 Actor의
+    // 것이든)를 움직인 것으로 적는다. 사이에 다른 component를 두고 붙은 것도 든다. 자리는
+    // 그대로인데 붙은 곳을 가리키는 법이 바뀌었을 때(루트를 바꿈, 부분으로 더하거나 뺌) 부른다.
+    // component 자신은 적지 않는다. 메모리가 없어도 잃지 않는다.
+    void MarkAttachedMoved(ObjectHandle component) noexcept;
+
+    // 아직 끝내지 않은 actor(SpawnActorDeferred)의 Spawn 위치를 월드 값으로 정한다.
+    // FinishSpawning이 루트에 쓴다. 루트를 나중에 만드는 Actor도 같다. 오류: 이 World에 없는
+    // handle이면 StaleHandle, 이미 끝냈거나 끝내는 중이거나 유효하지 않은 변환이면 InvalidArgument.
+    Result<void> SetSpawnTransform(ObjectHandle actor, const Transform& transform) noexcept;
+
+    // 받은 actor의 위치를 서버가 정하는지다. 켜면 루트의 물리 body가 Kinematic이 되고 엔진의 이동
+    // 코드가 루트를 옮기지 않는다. 끄면 다시 이쪽이 옮긴다. 시뮬레이션하는 루트가 용접되지 않은 채
+    // 붙어 있었으면 뗀다. 오류: 이 World에 없는 handle이면 StaleHandle, 받지 않았거나 서버가 놓은
+    // Actor를 켜면 InvalidArgument.
+    Result<void> SetActorMovedByServer(ObjectHandle actor, bool moved) noexcept;
+    bool IsActorMovedByServer(ObjectHandle actor) const noexcept;
+
+    // component의 배치를 서버에서 받는지다. 루트라서 서버가 옮기는 것과 따로 켜고 끈다. 둘 가운데
+    // 하나라도 켜져 있으면 이쪽이 옮기지 않는다(SceneComponent::IsMovedByServer). 오류: 이 World에
+    // 없는 handle이면 StaleHandle, SceneComponent가 아니면 TypeMismatch, 받지 않았거나 서버가 놓은
+    // Actor의 것을 켜면 InvalidArgument.
+    Result<void> SetComponentMovedByServer(ObjectHandle component, bool moved) noexcept;
+
+    // 받은 속도를 루트와, 그 루트를 옮기는 이동 component와, 시뮬레이션하는 body에 준다.
+    void SetReceivedVelocity(ObjectHandle actor, const Vec3d& velocity) noexcept;
+
+    // 지난번 뒤로 루트가 바뀌었거나, 재생성하며 새로 만들었거나 다시 붙인 받은 Actor를 꺼내고
+    // 비운다. 배치를 받는 component가 그렇게 된 것도 그 소유 Actor로 든다. 받은 배치를 다시 써야
+    // 한다. 오류: OutOfMemory(적은 것은 남는다).
+    Result<void> TakeRerootedActors(Array<ObjectHandle>& out) noexcept;
+
     // --- Actor의 복제(Docs/Design/GameNetworking 6.23절) ---
 
     // actor를 클라이언트에 만들어야 하는지다: 복제가 켜져 있고(ActorReplication::enabled), 게임이
@@ -1217,6 +1331,8 @@ public:
     // 이름이고 Warning). 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다. position은 지금 목록
     // 안 번호다 — 같은 Actor의 component 여럿을 끝낸 뒤 다시 만들면 기록한 자리 오름차순으로
     // 만들어야 원래 순서다 (다른 순서면 호출자가 아직 만들지 않은 앞 component 수만큼 줄여 넘긴다).
+    // actor가 기록한 그 Actor면 받은 표시, 서버가 옮기는 까닭, 추적 범위도 잇는다. 새로 만든
+    // Actor면 잇지 않는다.
     Result<ObjectHandle>
     AddComponentForRegeneration(ObjectHandle actor, TypeId type,
                                 const ComponentRegenerationRecord& record) noexcept;
@@ -2754,6 +2870,12 @@ public:
     // Component가 파괴 대기면 InvalidArgument.
     Result<void> FinishAddingComponent(ObjectHandle component) noexcept;
 
+    // 아직 진행하지 않은 component를, 소유 Actor의 FinishSpawning이 함께 끝내지 않게 한다.
+    // FinishAddingComponent를 부르면 풀린다. 복제 계층이 붙을 곳을 기다리는 component에 쓴다. 푸는
+    // 것을 잊으면 등록하지 않은 채 남는다. 오류: 이 World에 없는 handle이면 StaleHandle, 이미
+    // 등록했으면 InvalidArgument, 파괴 대기면 Destroyed.
+    Result<void> HoldComponentStart(ObjectHandle component) noexcept;
+
     // Component 파괴를 요청한다. 이미 요청됐으면 성공이다. 이 World의 Component가 아니면
     // StaleHandle, 이 World registry에 있지만 World 장부 밖(AddComponent 밖에서 만든) 객체면
     // InvalidArgument다.
@@ -2785,6 +2907,14 @@ public:
                                           WorldRestoreLoaded onLoaded = {}) noexcept;
 
     Result<ComponentState> GetComponentState(ObjectHandle component) noexcept;
+
+    // 생성을 마치지 못해(FinishSpawning의 실패) 정리를 기다리는 Actor인지다. 게임이 없앤 것은
+    // 거짓이다. 정리가 끝났거나 이 World에 없는 handle도 거짓이다.
+    bool DidActorFail(ObjectHandle actor) const noexcept;
+
+    // 등록이나 OnAwake에 실패해 정리를 기다리는 Component인지다. 게임이 없앤 것은 거짓이다. 정리가
+    // 끝났거나 이 World에 없는 handle도 거짓이다.
+    bool DidComponentFail(ObjectHandle component) const noexcept;
 
     // actor가 가진 Component 중 T(또는 파생)인 첫 번째다. 없으면 null handle이다. null 원소는
     // 건너뛴다.
@@ -3008,6 +3138,7 @@ private:
     friend class WorldCreationPermit;
     friend class Component;
     friend class SceneComponent;
+    friend class PrimitiveComponent;
 
     // Actor 하나에서 한 타입의 AddComponent 이름 다음 번호다(componentNameCounters_).
     struct ComponentNameCounter {
@@ -3068,6 +3199,8 @@ private:
         // FinishSpawning 진행 중(재진입 방지)과 활성 전환 중(재진입 hook의 중간 상태 노출
         // 방지)이다.
         bool finishing = false;
+        // 생성을 마치지 못했다(FailActor).
+        bool failed = false;
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
@@ -3099,6 +3232,18 @@ private:
         bool netBundle = false;
         // 서버에서 복제로 받았다(MarkActorReceived).
         bool netReceived = false;
+        // 받은 뒤 서버가 놓았다(ReleaseReceivedActor).
+        bool netReleased = false;
+        // 배치를 적는 범위와, 적혀서 꺼내기를 기다리는지다(TakeMovedActors).
+        ActorTransformTracking transformTracking = ActorTransformTracking::None;
+        bool moved = false;
+        bool teleported = false;
+        // 서버가 위치를 정한다(SetActorMovedByServer).
+        bool movedByServer = false;
+        // 루트가 바뀌어 꺼내기를 기다린다(TakeRerootedActors).
+        bool rerooted = false;
+        // 부분인 동안 살려 두는 객체다(NewNetObject). 처음 쓸 때 만든다.
+        UniquePtr<Array<RootRef<Object>>> netHeld;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
         // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
@@ -3159,6 +3304,16 @@ private:
         // 자기 파괴 요청이 적용됐다(MarkComponentDestroy — IsPendingDestroy가 객체를 빌리지 않고
         // 본다. 소유 Actor의 파괴는 Actor 레코드로 본다).
         bool pendingDestroy = false;
+        // 등록이나 OnAwake에 실패했다(FailComponent).
+        bool failed = false;
+        // 소유 Actor와 함께 끝내지 않는다(HoldComponentStart).
+        bool startHeld = false;
+        // 서버에서 받는다(SetComponentReceived).
+        bool netReceived = false;
+        // 적는 범위와, 적혀서 꺼내기를 기다리는지다(TakeMovedComponents).
+        ComponentTransformTracking transformTracking = ComponentTransformTracking::None;
+        bool moved = false;
+        bool teleported = false;
     };
 
     // Level 루트다. World가 보유하는 유일한 객체 루트다.
@@ -3477,8 +3632,12 @@ private:
     // 밖 요청이 쓴다).
     Result<void> ApplyActorEnabled(ObjectHandle actor) noexcept;
     Result<void> ApplyComponentEnabled(ObjectHandle component) noexcept;
+    // 생성을 마치지 못한 Actor를 없앤다(DidActorFail이 참이 된다). 이미 파괴 대기면 그대로다.
+    void FailActor(ObjectHandle actor) noexcept;
     // Component를 지금 파괴 대기로 바꾼다(지연 없는 DestroyComponent — 생성 실패 경로·적용 루프).
     Result<void> MarkComponentDestroy(ObjectHandle component) noexcept;
+    // 시작시키지 못한 Component를 없앤다(DidComponentFail이 참이 된다). 이미 파괴 대기면 그대로다.
+    void FailComponent(ObjectHandle component) noexcept;
     // DestroyComponent의 검사다: 큐에 넣을 대상이면 참, 이미 파괴 대기면 거짓, 아니면 그 오류.
     Result<bool> CheckComponentDestroy(ObjectHandle component) noexcept;
 
@@ -3574,11 +3733,27 @@ private:
     Result<ActorRecord*> FindReplicationRecord(ObjectHandle actor) noexcept;
     // 함께 복제할 객체의 목록에서 이미 없어진 것을 빼고 SubobjectRemoved를 알린다.
     void DropLostSubobjects(ObjectHandle actor) noexcept;
+    // 이쪽에서 actor의 복제 설정을 바꿔도 되는지다. 오류는 FindReplicationRecord와 같다.
+    Result<void> CheckActorReplicationChange(ObjectHandle actor) noexcept;
     // Actor의 같은 이름 함수가 부른다.
     Result<void> SetActorReplicated(ObjectHandle actor, bool replicated) noexcept;
     Result<void> StopActorReplication(ObjectHandle actor, bool keepOnClients) noexcept;
     Result<void> AddReplicatedSubobject(ObjectHandle actor, ObjectHandle object) noexcept;
     Result<void> RemoveReplicatedSubobject(ObjectHandle actor, ObjectHandle object) noexcept;
+    // actor의 루트다. 없으면 null이다.
+    ObjectHandle RootOf(ObjectHandle actor) noexcept;
+    // 루트가 previous에서 root로 바뀌었다. 추적과 서버가 옮기는 상태를 새 루트로 옮긴다.
+    void OnActorRootChanged(ObjectHandle actor, ObjectHandle previous, ObjectHandle root) noexcept;
+    // HoldComponentStart로 미뤄 둔 component인지다.
+    bool IsComponentStartHeld(ObjectHandle component) const noexcept;
+    // 이 World의 component의 레코드다. 없으면 null이다.
+    ComponentRecord* FindComponentRecord(ObjectHandle component) noexcept;
+    const ComponentRecord* FindComponentRecord(ObjectHandle component) const noexcept;
+    // 받은 Actor의 루트나 배치를 받는 component가 받은 배치를 잃었다. TakeRerootedActors가 꺼낸다.
+    void NoteRerooted(ObjectHandle actor) noexcept;
+    // 서버가 위치를 정하는 Actor를 이쪽 코드가 옮겼다. component가 null이 아니면 루트가 아니라
+    // 배치를 받는 그 component다. Actor나 component의 타입마다 한 번 경고한다.
+    void ReportLocalMove(ObjectHandle actor, ObjectHandle component) noexcept;
     // object의 Outer 사슬에 actor가 있는지다(자기 자신은 아니다).
     bool IsWithinActor(ObjectHandle object, ObjectHandle actor) const noexcept;
     // 함께 복제할 객체의 handle을 재생성한 것으로 옮기고 바뀐 것을 알린다.
@@ -3600,6 +3775,14 @@ private:
     void DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
+    // 없어질 component에 붙어 살아남을 자식을 월드 자리를 지키며 옮긴다(ERD210). 없어지지 않을 가장
+    // 가까운 바깥 조상에 붙이고, 없으면 루트로 만든다. actor가 null이 아니면 그 Actor의 자식은
+    // 함께 없어지므로 두고, 다른 Actor의 자식만 옮긴다. 이 뒤로 component는 자식을 받지 않는다.
+    void RehomeChildren(ObjectHandle component, ObjectHandle actor) noexcept;
+    // component의 조상 가운데 없어지지 않을 가장 가까운 것이다. 없으면 null이다.
+    ObjectHandle SurvivingAncestor(ObjectHandle component) noexcept;
+    // 더 자식을 받지 않게 한다. Actor의 component를 하나씩 옮기는 동안 앞의 것에 새로 붙지 않는다.
+    void CloseToChildren(ObjectHandle component) noexcept;
     // 미룬 편집 효과가 있는 객체를 대기열에 넣는다(Actor·Component::DeferEditEffect — WorldEditing
     // 3.1절 3항). 메모리가 없어 넣지 못하면 다음 flush가 World의 객체를 모두 훑게 한다.
     void QueueEditEffect(ObjectHandle object) noexcept;
@@ -3975,6 +4158,9 @@ private:
         bool spawnedList = false;
         bool fromLevel = false;
         bool netReceived = false;
+        bool netReleased = false;
+        bool movedByServer = false;
+        ActorTransformTracking transformTracking = ActorTransformTracking::None;
         bool netStopped = false;
         bool netRefused = false;
 #if ROCKS_WITH_EDITOR_DATA
@@ -4034,6 +4220,18 @@ private:
     Span<const WorldSubsystemType> subsystemTypes_;
     TimeStepPolicy timeStep_;
     SlotArray<ActorRecord> actors_;
+    // 움직인 것과 루트가 바뀐 것이다. 표시는 레코드에 있고, 넣지 못한 것이 있으면 Lost가 참이라
+    // 꺼낼 때 레코드를 훑는다.
+    Array<ObjectHandle> movedActors_;
+    Array<ObjectHandle> movedComponents_;
+    Array<ObjectHandle> rerootedActors_;
+    bool movedActorsLost_ = false;
+    bool movedComponentsLost_ = false;
+    bool rerootedActorsLost_ = false;
+    // 서버에서 용접된 것으로 받은 primitive의 수다. 0이면 기다리는 자손을 찾지 않는다.
+    uint32 receivedWelds_ = 0;
+    // ReportLocalMove가 이미 알린 타입이다.
+    Array<TypeId> reportedLocalMoves_;
     HashMap<uint32, SlotHandle> actorIndex_;
     // 영속 Entity ID → Actor 색인이다(WorldEditing 2.3절 — Spawn·편입이 넣고 파괴 요청이 뺀다).
     HashMap<Guid, ObjectHandle> entityIndex_;

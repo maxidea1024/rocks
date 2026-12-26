@@ -43,6 +43,11 @@ inline constexpr usize NetMaxSessionMessageBytes = 4096;
 // 참가 전 연결이 순서를 기다리며 붙잡아 두는 메시지 수다.
 inline constexpr uint32 NetMaxPendingMessages = 8;
 
+// 서버가 복제 레코드에 더 싣는 검증이다(6.38절). 서버가 정하고 세션 동안 바뀌지 않는다.
+inline constexpr uint8 NetCheckRecordGuards = 1 << 0; // 레코드의 길이와 표식
+inline constexpr uint8 NetCheckStateSums = 1 << 1;    // 상태의 합
+inline constexpr uint8 NetStateCheckMask = NetCheckRecordGuards | NetCheckStateSums;
+
 // schema 묶음과 콘텐츠 manifest의 BLAKE3 값이다. 같아야 붙는다.
 struct NetSessionHash {
     uint8 bytes[NetSessionHashBytes] = {};
@@ -125,6 +130,8 @@ struct NetJoinAccepted {
     uint32 serverTick = 0;
     // 서버가 상태를 보내는 간격(tick 수)이다.
     uint8 sendInterval = 1;
+    // NetCheck…의 합이다. 읽는 쪽은 이대로 읽어야 한다.
+    uint8 stateChecks = 0;
     // 서버가 이 연결에 쓸 최대 속도(byte/s)다.
     uint32 rate = 0;
     uint32 worldNumber = 0;

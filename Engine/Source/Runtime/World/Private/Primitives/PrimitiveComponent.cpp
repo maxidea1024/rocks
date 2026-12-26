@@ -812,7 +812,11 @@ BodyMotion PrimitiveComponent::PhysicsBodyMotion() const noexcept {
         return BodyMotion::Static;
     }
 
-    return bodySettings_.simulatePhysics ? BodyMotion::Dynamic : BodyMotion::Kinematic;
+    return WantsSimulation() ? BodyMotion::Dynamic : BodyMotion::Kinematic;
+}
+
+bool PrimitiveComponent::WeldsLikeDynamic() const noexcept {
+    return Mobility() == ComponentMobility::Movable && bodySettings_.simulatePhysics;
 }
 
 bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
@@ -862,7 +866,13 @@ Result<void> PrimitiveComponent::CreateSystemState(SystemStateKind kind) noexcep
 
     // 자동 weld(UE InitBody — BodyInstance.cpp:1525-1541, 7.1.23절): 게임 World에서 Movable이고
     // 질의 전용이 아니면 부모 쪽 루트 body에 합쳐 본다. 합쳤으면 자기 body를 만들지 않는다.
-    if (bodySettings_.autoWeld && PhysicsBodyMotion() != BodyMotion::Static && !Parent().IsNull()) {
+    if (weldAuthority_ == WeldAuthority::Welded && !Parent().IsNull() &&
+        WeldToImplementation(Parent(), true, true)) {
+        return Result<void>::Success(); // 서버에서 합쳐져 있다
+    }
+
+    if (bodySettings_.autoWeld && weldAuthority_ != WeldAuthority::Separate &&
+        PhysicsBodyMotion() != BodyMotion::Static && !Parent().IsNull()) {
         const WorldKind worldKind = GetWorld().Kind();
         auto resolved = ResolveOwnCollision();
         const bool gameWorld = worldKind == WorldKind::Game || worldKind == WorldKind::Tryout;
@@ -956,6 +966,10 @@ void PrimitiveComponent::OnSystemStateChanged(SystemStateKind kind, bool created
         return;
     }
 
+    if (created) {
+        WeldReceivedDescendants();
+    }
+
     // UE OnCreatePhysicsState·OnDestroyPhysicsState 끝(PrimitiveComponent.cpp:971·1169 — bit 확정
     // 뒤, 7.1.19절).
     componentPhysicsStateChanged.Broadcast(
@@ -1014,9 +1028,9 @@ TeleportMode PrimitiveComponent::CurrentMoveTeleport() noexcept {
 
 void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
     // 켤 때 부모에서 뗀다(UE FBodyInstance::SetInstanceSimulatePhysics —
-    // BodyInstance.cpp:2671-2686). 떼기가 실패하면(KeepWorld를 표현할 수 없는 부모 scale) 붙은 채
-    // 시뮬레이션한다.
-    if (simulate && IsRegistered() && !Parent().IsNull()) {
+    // BodyInstance.cpp:2671-2686). 서버가 위치를 정하는 루트의 붙임도 서버가 정한다. 떼기가
+    // 실패하면(KeepWorld를 표현할 수 없는 부모 scale) 붙은 채 시뮬레이션한다.
+    if (simulate && !IsMovedByServer() && IsRegistered() && !Parent().IsNull()) {
         (void)Detach(AttachmentRule::KeepWorld);
     }
 
@@ -1454,8 +1468,35 @@ void PrimitiveComponent::OnStart() noexcept {
     // 시뮬레이션하는 컴포넌트는 부착될 수 없다(UE UPrimitiveComponent::BeginPlay —
     // PrimitiveComponent.cpp:4378-4392). UE는 이 떼기의 overlap 갱신을 끈다 — 여기서는 소유 Actor가
     // 아직 Playing이 아니라 갱신하지 않고, Playing이 된 뒤 초기 겹침을 계산한다(7.1.11절).
-    if (bodySettings_.simulatePhysics && !Parent().IsNull()) {
+    if (WantsSimulation() && !Parent().IsNull()) {
         (void)Detach(AttachmentRule::KeepWorld);
+    }
+}
+
+void PrimitiveComponent::OnMovedByServerChanged() noexcept {
+    SceneComponent::OnMovedByServerChanged();
+    if (!IsMovedByServer()) {
+        ReleaseReceivedWeld();
+    }
+
+    // 용접된 것의 운동 종류는 weld 루트의 것이다.
+    if (IsWelded() || !bodySettings_.simulatePhysics) {
+        return;
+    }
+
+    // 서버에서 용접됐지만 이쪽 body가 아직 없으면 떼지 않는다. body가 생기면 합친다.
+    if (WantsSimulation() && IsRegistered() && !Parent().IsNull()) {
+        DetachInPlace();
+    }
+
+    RefreshBodyMotion();
+}
+
+void PrimitiveComponent::RefreshBodyMotion() noexcept {
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    const BodyMotion motion = PhysicsBodyMotion();
+    if (scene != nullptr && !bodyHandle_.IsNull() && motion != BodyMotion::Static) {
+        scene->SetBodyMotion(bodyHandle_, motion, bodySettings_.startAwake);
     }
 }
 

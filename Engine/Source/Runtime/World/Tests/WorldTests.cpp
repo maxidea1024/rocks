@@ -754,14 +754,14 @@ TEST(World_TransformHierarchyComposesAndRejectsCycles) {
     auto plain = world.AddComponent<Component>(actor.Value());
     REQUIRE(plain);
     CHECK(attach(child.Value(), plain.Value()).Error() == ErrorCode::TypeMismatch);
-    // 중간 노드를 파괴하면 자식은 루트가 되고 상대 위치를 유지한다.
+    // 중간 노드를 파괴하면 자식은 월드 자리를 지키며 그 위의 노드에 붙는다(ERD210).
     REQUIRE(world.FinishSpawning(actor.Value()));
     REQUIRE(world.DestroyComponent(child.Value()));
     REQUIRE(world.Tick(0.016));
-    CHECK(location(grandchild.Value()) == Vec3d(0.0, 0.0, 1.0));
+    CHECK(location(grandchild.Value()) == Vec3d(20.0, 5.0, 1.0));
     auto parent = world.With<SceneComponent>(
         grandchild.Value(), [](SceneComponent& scene) noexcept { return scene.Parent(); });
-    CHECK(parent && parent.Value().IsNull());
+    CHECK(parent && parent.Value() == root.Value());
     REQUIRE(world.Shutdown());
 }
 
@@ -1097,7 +1097,7 @@ TEST(World_UnregisteredSceneParentDestructionOrphansChildren) {
     REQUIRE(world.DestroyComponent(parent.Value()));
     REQUIRE(world.Tick(0.016));
     auto after = world.With<SceneComponent>(child.Value(), [](SceneComponent& scene) noexcept {
-        return scene.Parent().IsNull() && scene.WorldLocation() == Vec3d(0.0, 0.0, 0.0);
+        return scene.Parent().IsNull() && scene.WorldLocation() == Vec3d(5.0, 0.0, 0.0);
     });
     CHECK(after && after.Value());
     REQUIRE(world.Shutdown());
@@ -1640,18 +1640,18 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
     // CT3).
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        // 상속 필드 수다(Actor 15·Component 3·SceneComponent 15 — 태그 31.4절·Actor 이벤트 셋
+        // 상속 필드 수다(Actor 16·Component 4·SceneComponent 17 — 태그 31.4절·Actor 이벤트 셋
         // PhysicsModule 7.1.14절·영속 Entity ID WorldEditing 2.1절·Actor 표지 셋
         // WorldSettings 3.4.1절 포함).
         {NativeTypeIdOf<LoggingComponent>(), ObjectTypeIdOf<Component>(),
-         3 + ComponentEditorFields},
+         4 + ComponentEditorFields},
         {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
         {NativeTypeIdOf<PhaseActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
         {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
         {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
         {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
         {NativeTypeIdOf<TickingScene>(), ObjectTypeIdOf<SceneComponent>(),
-         15 + ComponentEditorFields},
+         17 + ComponentEditorFields},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);
