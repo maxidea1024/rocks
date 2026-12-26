@@ -405,11 +405,12 @@ private:
     bool IsReached(Guid id, const ReachedNodes& reached) const noexcept;
     // index 노드(FunctionCall·MaterialSample) 하나를 펼친다(사본은 expanded_ 끝에 붙는다).
     Result<void> ExpandCall(usize index, bool sample) noexcept;
-    // callId 호출(노드 또는 합성 호출)로 asset 그래프를 펼친다. inputIds·outputIds는 호출 사본의
-    // 입출력 id(검사용 — 합성 호출은 비어 있다), signature가 있으면 함수 입출력을 채운다.
+    // callId 호출(노드 또는 합성 호출)로 asset 그래프를 펼친다. signature가 있으면 함수 입출력을
+    // 채운다.
     Result<void> ExpandAsset(Guid callId, Guid asset, bool sample, bool parentSampled,
-                             Span<const Guid> inputIds, Span<const Guid> outputIds,
                              FunctionSignature* signature) noexcept;
+    // node 호출이 부르는 snapshot 함수에서 없어진 입력에 남은 연결을 경고한다(호출마다 한 번).
+    Result<void> ReportStaleInputs(const nodegraph::GraphNode& node, uint32 snapshot) noexcept;
     // asset의 snapshot과 주 그래프다(없으면 nullptr). 처음이면 snapshots_·의존 목록에 넣는다.
     Result<const MaterialGraphSnapshot*>
     LoadSnapshot(Guid asset, bool sample, const nodegraph::Graph*& graph, uint32& index) noexcept;
@@ -607,16 +608,12 @@ private:
         Recursive = 3,
         // 펼친 그래프·호출 깊이 상한을 넘는다(V9).
         TooLarge = 4,
-        // 호출 사본의 입력 id가 함수에 없다.
-        UnsetInput = 5,
-        // 호출 사본의 출력 id가 함수에 없다.
-        UnsetOutput = 6,
         // 호출 노드 속성을 읽지 못한다.
-        Unreadable = 7,
+        Unreadable = 5,
         // 함수 용도(Layer·LayerBlend)의 입출력 규칙을 어긴다(6.12절 MS2e3 함수 용도 검사).
-        InvalidUsage = 8,
+        InvalidUsage = 6,
         // MaterialSample 참조 머티리얼에 출력 노드가 없다.
-        MissingSurface = 9
+        MissingSurface = 7
     };
 
     struct CallInfo {
@@ -624,11 +621,18 @@ private:
         bool sample = false;
         // 펼친(또는 Recursive가 가리키는) snapshot 번호다.
         uint32 snapshot = 0;
-        // UnsetInput·UnsetOutput의 목록 색인이다.
-        uint32 index = 0;
         // InvalidUsage의 MaterialAttributes 입력·출력 수다.
         uint32 attributeInputs = 0;
         uint32 attributeOutputs = 0;
+    };
+
+    // 함수에서 없어진 입력에 남은 연결이다(MaterialEditor 15.3절 MED110). 값은 버리고, 그 호출을
+    // 쓸 때 한 번 경고한다.
+    struct StaleCallInput {
+        Guid call;
+        // 호출 사본에 적힌 입력 이름이다.
+        Name name;
+        bool reported = false;
     };
 
     // 레이어 노드 하나의 펼치기 결과다(6.12절 MS2e3).
@@ -673,6 +677,7 @@ private:
     nodegraph::Graph expanded_;
     HashMap<Guid, ExpandedOrigin> origins_;
     HashMap<Guid, CallInfo> calls_;
+    Array<StaleCallInput> staleInputs_;
     // (호출 노드, 출력 핀) → (출력 사본, 그 입력 핀 — FunctionOutput A·출력 노드 Surface)이다.
     HashMap<PinKey, PinKey, PinKeyHash> callOutputs_;
     // FunctionInput 사본 → (호출 노드, P_<입력 id>)이다.
