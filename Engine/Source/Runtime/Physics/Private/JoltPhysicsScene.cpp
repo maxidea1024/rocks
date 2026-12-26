@@ -1285,6 +1285,8 @@ Result<void> JoltPhysicsScene::ReplaceDeformableVertices(PhysicsBodyHandle body,
     }
 
     values[target].triangles = Move(mesh.Value());
+    // 앞 정점으로 만든 형상이다.
+    values[target].prepared.Reset();
     return ApplyShape(slot, Move(values), Move(parts), slot.scale, ShapeChange::Deform);
 }
 

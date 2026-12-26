@@ -19,7 +19,7 @@
 
 | 모듈 | 내용 | 의존 |
 |---|---|---|
-| `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `ScriptWorld`(DM5c — `ProceduralMeshSystem`의 기반), `WorldIntegration`(로드한 정적 메시를 읽는 `Mesh`·`AssetRuntime`·`EngineAssets`·`PhysicsAssets`가 따라온다 — DM5b). 비공개: `Physics`(DM6 — 충돌 쿠킹 함수) |
+| `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `ScriptWorld`(DM5c — `ProceduralMeshSystem`의 기반), `WorldIntegration`(로드한 정적 메시를 읽는 `Mesh`·`AssetRuntime`·`EngineAssets`·`PhysicsAssets`가 따라온다 — DM5b). 비공개: `Physics`(DM6 — `PrepareBodyShape`), `Task`(DM6b — 작업 스케줄러) |
 | `Mesh`(있음) | 정적 메시 LOD의 정점 읽기 `StaticMeshLodVertices`(DM5b) | |
 | `Physics`(있음) | 실행 중 만든 볼록 원소(DM1) | |
 | `WorldIntegration`·`Renderer`(있음) | 장면 메시의 정점 갱신(DM4) | |
@@ -47,7 +47,7 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | DM3 | `ProceduralMeshComponent`의 데이터·경계·충돌·재질·저장 | DM1, DM2 | 구현(빌드 전) |
 | DM4 | 렌더: DM4a `SceneMesh`의 UV 넷·빈 구간·정점 갱신, DM4b 장면 연결과 경계 갱신, DM4c 컴포넌트 연결과 화면 시험 | DM3, UH6e(UI 세션의 push) | 설계 |
 | DM5 | 라이브러리: DM5a 컴포넌트 자르기, DM5b 정적 메시에서 구간 꺼내기·컴포넌트 복사, DM5c 스크립트 함수 | DM3 | 구현(빌드 전) |
-| DM6 | 비동기 충돌 쿠킹(`useAsyncCooking`) | DM3 | 설계 |
+| DM6 | 비동기 충돌(`useAsyncCooking`): DM6a 물리 형상 미리 만들기, DM6b 컴포넌트와 World 하위 시스템 | DM3 | DM6a 구현(빌드 전), DM6b 설계 |
 | DM7 | 편집기: 정적 메시 에셋으로 바꾸기 | DM5 | 설계 |
 | DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`) | — | 설계 전 |
 | DM9 | `DynamicMeshComponent` | DM4, DM8 | 설계 전 |
@@ -76,3 +76,5 @@ DM5·DM6은 DM4를 기다리지 않는다. DM4가 막혀 있는 동안 DM3의 �
 | DMD15 | 정적 메시에 "CPU 접근 허용" 설정을 더하지 않는다. 스트리밍하지 않는 LOD는 패키지가 메모리에 들고 있으므로 그대로 읽고, 스트리밍하는 LOD는 `Unsupported`로 거부한다 | 이미 있는 `numStreamedLods`를 0으로 두면 모든 LOD가 메모리에 남는다. 뜻이 같은 설정이 둘이면 서로 어긋난다 |
 | DMD16 | 정적 메시에서 복사한 구간의 머티리얼은 그 구간의 `materialIndex`가 가리키는 슬롯에서 가져온다 | UE는 구간 번호를 슬롯 번호로 그대로 써서, 두 구간이 한 슬롯을 나눠 쓰는 메시의 머티리얼이 밀린다 |
 | DMD18 | 스크립트의 구간 함수는 위치·번호·법선·UV0만 받고, 나머지 채널과 색·접선은 함수를 따로 둔다 | UE의 `CreateMeshSection_LinearColor`는 배열 여덟을 받는다. Sparks의 배열 인자는 기본값을 가질 수 없어 부를 때마다 빈 배열을 넷씩 적게 된다 |
+| DMD19 | 비동기 충돌은 쿠킹 바이트가 아니라 미리 만든 형상(`PreparedShape`)을 넘긴다 | 쿠킹 바이트는 저장하려고 있는 것이다. 만든 뒤 바이트로 쓰고, 해시를 재고, 게임 스레드에서 다시 읽으면 줄이려던 시간이 도로 든다. 원소마다 쿠킹 형상 슬롯을 하나씩 쓰므로 볼록체 수도 32개로 묶인다 |
+| DMD20 | 컴포넌트마다 도는 작업을 하나로 하고, 끝나면 그때의 값으로 다시 보낸다 | UE는 요청마다 작업을 하나씩 만들고 나중 것이 먼저 끝나면 앞의 것을 버린다. 매 프레임 바꾸는 메시는 버릴 작업이 쌓인다. 결과가 적용되는 차례는 같고 버리는 일이 없다 |

@@ -182,6 +182,9 @@ struct HullInput {
 Result<HullInput> PrepareHull(Span<const Vec3d> points, const Vec3d& center, const Quatd& rotation,
                               const Vec3d& net, const BodyShapeOptions& options) noexcept;
 
+// hull과 삼각형 메시에 씌우는 scale이다. 부호는 두고 0인 축은 KindaSmallNumber로 바꾼다.
+Vec3d HullScale(const Vec3d& scale) noexcept;
+
 // hull 안쪽 형상이다(밀도는 호출자가 정한다). count는 로그의 점 수다. 오류: Jolt 생성
 // 실패(InvalidArgument, Warning).
 Result<JPH::Ref<JPH::Shape>> CreateHull(const HullInput& input, usize count) noexcept;

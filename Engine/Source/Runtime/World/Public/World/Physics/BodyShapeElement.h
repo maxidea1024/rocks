@@ -8,6 +8,7 @@
 #include <World/Physics/ConvexHullPoints.h>
 #include <World/Physics/CookedShape.h>
 #include <World/Physics/HeightfieldData.h>
+#include <World/Physics/PreparedShape.h>
 #include <World/Physics/TriangleMeshData.h>
 #include <World/Physics/BodyGeometryKind.h>
 
@@ -99,6 +100,10 @@ struct BodyShapeElement {
     // 없었으므로 Release에서도 hull을 만든다. 쿠킹 형상이 없는 Convex만 받는다(아니면 body
     // 거부·Warning). 에셋에서 읽은 점에는 켜지 않는다: Release에서 쿠킹이 빠진 것이 드러나야 한다.
     bool runtimeSource = false;
+    // PrepareBodyShape가 미리 만든 형상이다. runtimeSource나 deformable 원소만 받는다(아니면 body
+    // 거부·Warning). 원소의 소스·변환과 body의 scale이 만들 때와 같으면 그대로 쓰고, 다르면 소스로
+    // 다시 만든다. 결과 형상은 어느 쪽이든 같다.
+    SharedPtr<PreparedShape> prepared;
 
     static BodyShapeElement Box(const Vec3d& halfExtent) noexcept {
         BodyShapeElement element;

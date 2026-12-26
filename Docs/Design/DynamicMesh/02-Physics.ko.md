@@ -38,7 +38,7 @@ static BodyShapeElement RuntimeConvex(SharedPtr<ConvexHullPoints> points) noexce
 - 다른 원소의 안쪽 형상은 다시 만들지 않는다: 볼록 원소는 공유 캐시에서 찾는다. 감싸는 compound만 새로 만든다.
 - 동적 body의 질량은 바꾸지 않는다(`ShapeChange::Deform` — 삼각형 메시는 질량에 들지 않는다).
 
-## 2.4 시험
+## 2.4 시험(DM1)
 
 `Physics/Tests/PhysicsDeformableMeshSceneTests.cpp`와 `PhysicsConvexTests.cpp`에 더한다.
 
@@ -48,3 +48,25 @@ static BodyShapeElement RuntimeConvex(SharedPtr<ConvexHullPoints> points) noexce
 - 같은 점의 볼록 원소는 정점을 바꿔도 공유 캐시의 껍질 하나를 계속 쓴다.
 - `RuntimeConvex` 원소로 만든 body가 `Convex` 원소와 같은 자리에 맞는다. Release 구성의 시험은 `Convex`가 거부되고 `RuntimeConvex`가 되는 것을 본다.
 - 상자 원소나 쿠킹 형상이 있는 볼록 원소에 `runtimeSource`를 켜면 body가 거부된다.
+
+## 2.5 미리 만든 형상(DM6a)
+
+볼록 껍질 계산과 삼각형 메시의 탐색 트리 구축은 큰 메시에서 몇 ms씩 걸린다. 이 일을 작업 스레드에서 끝내고, 게임 스레드는 결과를 body에 넣기만 한다(UE `CreatePhysicsMeshesAsync`).
+
+```cpp
+// Physics/PhysicsShapePrepare.h — 어느 스레드에서나 부른다.
+Result<void> PrepareBodyShape(BodyShapeElement& element, const Vec3d& scale,
+                              const PhysicsSettings& settings) noexcept;
+```
+
+- 결과는 `BodyShapeElement::prepared`(`SharedPtr<PreparedShape>`)에 든다. `PreparedShape`는 World 모듈의 빈 기반 클래스이고, 안쪽은 물리 모듈만 안다. 저장하지 않는다.
+- 받는 원소는 `runtimeSource`인 볼록 원소와 `deformable`인 삼각형 메시뿐이다. 에셋에서 온 원소는 쿠킹 형상이 있다. 다른 원소에 `prepared`가 있으면 body를 거부한다(`InvalidArgument`, Warning).
+- 만들 때의 조건(소스 객체, 원소의 `center`와 `rotation`, 볼록의 둥근 모서리 크기)을 함께 적어 둔다. body를 만들 때 조건이 같으면 그대로 쓰고, 다르면 소스로 다시 만든다. 어느 쪽이든 형상은 같고 걸리는 시간만 다르다. 예: scale 1로 만든 볼록을 scale 100인 body에 넣으면 둥근 모서리가 상한에 걸려 크기가 달라지므로 다시 만든다.
+- 밀도는 만들 때 모른다(body 재질이 정한다). body를 처음 만들 때 정하고, 다른 밀도의 body가 같은 것을 쓰려 하면 소스로 만든다.
+- 미리 만든 볼록은 장면의 공유 캐시에 넣지 않는다. 캐시는 형상을 자기만 쥐고 있을 때 항목을 지우는데, `PreparedShape`도 형상을 쥐고 있기 때문이다.
+- `ReplaceDeformableVertices`는 새 정점으로 형상을 만들고 그 원소의 `prepared`를 놓는다.
+- 거부하는 점과 삼각형, 남기는 Warning은 body를 만들 때와 같다. 실패하면 원소는 그대로다.
+
+쿠킹 바이트(`CookTriangleMeshShape`)를 쓰지 않는 까닭은 DMD19다.
+
+시험(`PhysicsDeformableMeshSceneTests.cpp`): 다른 스레드에서 만든 형상을 body가 쓰고 맞는 자리와 질량이 소스로 만든 body와 같다. 정점을 바꾸면 놓는다. 변환·소스·둥근 모서리가 다르면 다시 만든다. 받지 않는 원소와 잘못된 소스, 할당 실패 뒤에 원소가 그대로다. Jolt 할당이 남지 않는다.
