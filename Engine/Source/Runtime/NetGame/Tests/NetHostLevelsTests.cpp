@@ -226,7 +226,7 @@ TEST(NetHostLevels_ClientsSayHowFarTheyAre) {
     // 이쪽에 권한이 없다.
     const ObjectHandle dormant = client.FindActorByEntityId(saved.entities[LevelDormant]);
     const ObjectHandle idle = client.FindActorByEntityId(saved.entities[LevelIdle]);
-    CHECK((!client.IsActorReceived(dormant) && client.HasActorAuthority(dormant)));
+    CHECK((!client.IsActorReceived(dormant) && !client.HasActorAuthority(dormant)));
     CHECK((!client.IsActorReceived(idle) && !client.HasActorAuthority(idle)));
 
     // 서버가 먼저 내렸다.
