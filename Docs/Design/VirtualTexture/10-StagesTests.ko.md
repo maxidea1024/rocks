@@ -12,7 +12,7 @@
 | VT1 | 페이지 관리(3장). CPU만 | |
 | VT2 | 페이지 테이블, 풀, 피드백의 GPU 자원(4장). 무늬를 채우는 시험용 생산자 | VT0a, VT1 |
 | VT3 | `VirtualTextureTypes`, 에셋, 볼륨 component, 장면 연결(5장) | |
-| VT4 | 페이지 그리기: 정적 메시, 인스턴스, 스플라인(6장), 다시 그리기와 주 pass에서 빼기(8장) | VT0c, VT2, VT3, TextureStreaming의 pin(6.6절) |
+| VT4 | 페이지 그리기: 정적 메시, 인스턴스, 스플라인(6장), 다시 그리기와 주 pass에서 빼기(8장) | VT0c, VT2, VT3 |
 | VT5 | 머티리얼에서 읽기와 피드백(7장) | VT0b, VT2, VT3 |
 | VT6 | 지형(6.4절, 8.1절)과 산맥 장면의 비교. TN15의 가상 텍스처 항목이 끝난다 | VT4, VT5 |
 | VT7 | 에디터(9.1절), `BoundsCopyComponent` | VT4, VT5 |
@@ -59,7 +59,7 @@ VT6 뒤에 산맥 장면에서 잰다: base pass의 GPU 시간(직접 계산과 
 - Graphics, RenderGraph, ShaderSystem, EngineShaders: VT0의 세 항목. 각 문서에 절을 더하고 여기서 가리킨다.
 - Renderer: 개정 번호는 900–919를 쓴다(렌더 세션과 합의).
 - MaterialSystem: `MPQ-VirtualTexture` 가운데 RVT의 몫을 7장이 푼다. `MeshPaintTextureObject`와 `MaterialCacheOutput`은 남는다.
-- TextureStreaming: 4.6절의 pin을 VT4 전에 구현한다(6.6절).
+- TextureStreaming: TS3에서 가상 텍스처의 타일이 pin을 건다(6.6절). 그 문서의 4.6절에 쓰는 곳으로 적었다.
 - ComponentCatalog CM10, Terrain TN15, EngineRuntime 24.3절과 46장: 이 문서를 가리킨다.
 
 ## 10.5 개정
