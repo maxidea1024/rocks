@@ -2600,15 +2600,15 @@
     },
     {
       "kind": "field",
-      "name": "rocks::TargetPlacementActor::previewMaterial",
-      "id": "084c3752e2a640bdb775e45200fe8573",
+      "name": "rocks::TargetPlacementActor::placedRotation",
+      "id": "78d222c7be7f415697adab6b200d9f53",
       "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::TargetPlacementActor::rotation",
-      "id": "78d222c7be7f415697adab6b200d9f53",
+      "name": "rocks::TargetPlacementActor::previewMaterial",
+      "id": "084c3752e2a640bdb775e45200fe8573",
       "aliases": [],
       "retired": false
     },
