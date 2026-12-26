@@ -13,6 +13,7 @@
 #include <Renderer/VolumetricCloudGpu.h>
 #include <RendererShaders/RadiaLightingShaderParameters.h>
 #include <RendererShaders/RadiaLightingShaderParameters.shaderparams.h>
+#include <RenderBase/ComputeDispatch.h>
 #include <RendererShaders/RaySceneShaderTypes.h>
 #include <Shared/RaySceneLayout.h>
 
@@ -111,6 +112,11 @@ graphics::PipelineBindingNames RecordNames(const graphics::PipelineBindingNames&
     return names;
 }
 
+bool FitsHitStreams(const SceneGpuFrame& frame, uint64 rays) noexcept {
+    return rays <= NumericLimits<uint32>::Max() &&
+           rays * RayHitRecordBytes <= frame.device.Caps().limits.storageBufferBytes;
+}
+
 bool ShadesHits(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
                 const RadiaRayTracePasses& passes, bool wanted, uint64 rays) noexcept {
     const RadiaHitLighting* const lighting = inputs.hitLighting;
@@ -120,8 +126,7 @@ bool ShadesHits(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
         return false;
     }
 
-    if (rays > NumericLimits<uint32>::Max() ||
-        rays * RayHitRecordBytes > frame.device.Caps().limits.storageBufferBytes) {
+    if (!FitsHitStreams(frame, rays)) {
         lighting->surfaces->ReportTooManyRays(rays);
         return false;
     }
@@ -307,7 +312,91 @@ Result<void> AddHitPaths(const SceneGpuFrame& frame, const RadiaProbeInputs& inp
     return Result<void>::Success();
 }
 
+// 확산 경로를 쏘는 CS의 자원이다. 히트를 target에 적고, 빗나간 광선의 하늘을 target.lights에
+// 더한다.
+Result<RadiaRayHitLightingParameters*>
+MakeDiffuseTraceParameters(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
+                           GraphBuffer paths, const HitStreams& target) noexcept {
+    using Out = Result<RadiaRayHitLightingParameters*>;
+    auto* const parameters = frame.graph.AllocateParameters<RadiaRayHitLightingParameters>();
+    if (parameters == nullptr) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    radia_lighting::GraphViews views(frame.graph);
+    FillRaySceneBinding(inputs.rayScene, *parameters);
+    parameters->radiaSkyCube.texture = inputs.skyCube;
+    parameters->radiaSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
+    parameters->rayPaths.view = views.Read(paths);
+    parameters->rayHitsOutput.view = views.Write(target.hits);
+    parameters->rayHitPlacesOutput.view = views.Write(target.places);
+    parameters->rayHitLightsOutput.view = views.Write(target.lights);
+    auto made = views.Status();
+    return made ? Out::Success(parameters) : Out::Failure(made.Error());
+}
+
 } // namespace
+
+Result<void> AddDiffusePaths(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
+                             const HitStreams& streams,
+                             const DiffusePathRequest& request) noexcept {
+    // 첫 히트는 표본이 되므로 남기고, 나머지는 되풀이해 덮어쓴다.
+    PathStreams next;
+    next.paths = request.paths;
+    if (request.bounces > 0) {
+        const uint64 hitWords = request.rays * (RayHitRecordBytes / sizeof(uint32));
+        const uint64 placeWords = request.rays * (RayHitPlaceBytes / sizeof(uint32));
+        auto hits = radia_lighting::CreateRawBuffer(frame.graph, hitWords, "RadiaRayBounceHits");
+        auto places =
+            radia_lighting::CreateRawBuffer(frame.graph, placeWords, "RadiaRayBouncePlaces");
+        if (!hits || !places) {
+            return Result<void>::Failure(!hits ? hits.Error() : places.Error());
+        }
+
+        next.hits = hits.Value();
+        next.places = places.Value();
+    }
+
+    const RadiaHitLightingShaders& shaders = *inputs.hitLighting->shaders;
+    const graphics::PipelineBindingNames names = RayHitLightingNames();
+    const ComputeGroupCount groups =
+        WrapGroupCount(GroupsFor(static_cast<uint32>(request.rays), RayHitGroupSize));
+    RadiaRayHitLightingConstants constants = MakeHitLightingConstants(inputs, HitPathSettings{});
+    constants.hitLightingBounce.w = request.begin;
+    HitStreams current = streams;
+    for (uint32 bounce = 0; bounce <= request.bounces; ++bounce) {
+        const bool last = bounce == request.bounces;
+        auto traced = MakeDiffuseTraceParameters(frame, inputs, request.paths, current);
+        if (!traced) {
+            return Result<void>::Failure(traced.Error());
+        }
+
+        constants.hitLightingControl.w =
+            RayPathDiffuse | (bounce == 0 ? RayPathPrimary : 0u) | (last ? RayPathSkyOnly : 0u);
+        HitLightingRecorder recorder(frame, traced.Value(), constants, *inputs.bindings);
+        recorder.Add(shaders.bounce, names, RadiaRayBounceTracePassName, groups);
+        if (!last) {
+            auto lit = MakeHitLightingParameters(frame, inputs, current, &next, request.rays,
+                                                 RayHitGroups{});
+            if (!lit) {
+                return Result<void>::Failure(lit.Error());
+            }
+
+            constants.hitLightingControl.w = RayPathDiffuse;
+            recorder.SetParameters(lit.Value());
+            recorder.Add(shaders.paths, names, RadiaRayHitLightingPassName, groups);
+        }
+
+        if (auto added = recorder.Status(); !added) {
+            return added;
+        }
+
+        current.hits = next.hits;
+        current.places = next.places;
+    }
+
+    return Result<void>::Success();
+}
 
 Result<void> AddHitLighting(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
                             const HitStreams& streams, uint64 rays, const RayHitGroups& groups,

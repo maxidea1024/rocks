@@ -123,6 +123,13 @@ ROCKS_SHADER_TYPE_NAME(RadiaReflectionTemporalComputeType, "RadiaReflectionTempo
 ROCKS_SHADER_TYPE_NAME(RadiaReflectionSpatialComputeType, "RadiaReflectionSpatialCompute");
 // 화면 probe가 없는 view의 반사가 다음 프레임에 넘기는 선형 깊이다(RayScene 9.2.4절).
 ROCKS_SHADER_TYPE_NAME(RadiaSceneDepthComputeType, "RadiaSceneDepthCompute");
+// 광선 추적 GI의 CS들이다(RayScene 9.3절): 광선 고르기, 지난 표본과 겨루기, 이웃의 표본과 겨루기,
+// 픽셀의 조도, 마지막 섞기. 광선은 RadiaRayBounceTraceCompute가 쏜다.
+ROCKS_SHADER_TYPE_NAME(RayTracedGiRaysComputeType, "RayTracedGiRaysCompute");
+ROCKS_SHADER_TYPE_NAME(RayTracedGiTemporalComputeType, "RayTracedGiTemporalCompute");
+ROCKS_SHADER_TYPE_NAME(RayTracedGiSpatialComputeType, "RayTracedGiSpatialCompute");
+ROCKS_SHADER_TYPE_NAME(RayTracedGiIntegrateComputeType, "RayTracedGiIntegrateCompute");
+ROCKS_SHADER_TYPE_NAME(RayTracedGiFilterComputeType, "RayTracedGiFilterCompute");
 // world probe 캐시의 CS들이다(37.5n절 5·6).
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeMarkComputeType, "RadiaWorldProbeMarkCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeReuseComputeType, "RadiaWorldProbeReuseCompute");

@@ -216,4 +216,14 @@ AddRadiaSurfaceGatherPasses(const SceneGpuFrame& frame, const RadiaProbeShaders&
                             const RadiaProbeInputs& inputs,
                             const RadiaProbeTargets& probes) noexcept;
 
+// 화면 probe 없이 구한 확산 간접광을 마무리한다(Docs/Design/RayScene 9.3.4절): 짧은 거리 AO를
+// 구하고 지난 프레임과 섞는다. integrated는 RadiaProbeIntegrateCompute의 결과와 같은 배치다(짧은
+// 거리 AO의 칸은 없고, 거친 반사의 칸은 inputs.gbufferA가 있을 때만 있다). inputs에는 화면의
+// 텍스처와 settings, quality, layout, previous의 gather와 sceneDepth만 있으면 된다. 결과는 gather와
+// sceneDepth, occlusion, roughReflection만 채운다. 오류: 입력이 비었거나 열지 않은 셰이더면
+// InvalidArgument, 그 밖에는 할당·파이프라인·그래프 오류다.
+ROCKS_RENDERER_API Result<RadiaProbeTargets>
+AddRadiaGatherTemporalPasses(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
+                             const RadiaProbeInputs& inputs, GraphTexture integrated) noexcept;
+
 } // namespace rocks::render

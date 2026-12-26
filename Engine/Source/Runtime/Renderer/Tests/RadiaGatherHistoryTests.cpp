@@ -162,6 +162,29 @@ TEST(RadiaGatherHistory_CarriesReflectionsWithoutProbes) {
     CHECK(bench.retired.Size() == 2 * 3);
 }
 
+// 광선 추적 GI의 view는 화면 probe 대신 표본의 둘을 넘긴다(RayScene 9.3.5절).
+TEST(RadiaGatherHistory_CarriesRayTracedSamples) {
+    HistoryBench bench;
+    for (uint32 view = 0; view < 2; ++view) {
+        RadiaGatherHistory history;
+        history.view = ViewOf(view);
+        history.gather = bench.Texture();
+        history.sceneDepth = bench.Texture();
+        history.rayTracedGiSamples = bench.Texture();
+        // 둘째 view의 표본은 아직 준비되지 않았다.
+        history.rayTracedGiRadiance = bench.Texture(view == 0);
+        REQUIRE(bench.list.Record(history).IsOk() && bench.AddView(view, false));
+    }
+
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* carried = bench.list.Previous(ViewOf(0));
+    REQUIRE(carried != nullptr);
+    CHECK(!carried->rayTracedGiSamples.IsNull() && !carried->rayTracedGiRadiance.IsNull());
+    CHECK(carried->probePosition.IsNull() && !carried->gather.IsNull());
+    CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
+    CHECK(bench.retired.Size() == 2 * 4);
+}
+
 // 앞층의 셋(37.5r절)도 함께 넘기고 함께 놓는다.
 TEST(RadiaGatherHistory_CarriesTheFrontLayer) {
     HistoryBench bench;

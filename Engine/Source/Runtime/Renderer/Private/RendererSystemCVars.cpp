@@ -13,6 +13,7 @@
 #include "RadiaCVars.h"
 #include "RaySceneCVars.h"
 #include "RayShadowCVars.h"
+#include "RayTracedGiCVars.h"
 
 // 렌더러 시스템 설정이다(Docs/Design/Renderer 53.1절 FU1). 기본값은 UE와 같다(ShadowRendering.cpp·
 // ShadowSetup.cpp·ConsoleManager.cpp·SceneVisibility.cpp·ScreenSpaceRayTracing.cpp·MobileSSR.cpp·
@@ -621,6 +622,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         return registered;
     }
 
+    if (auto registered = RegisterRayTracedGiCVars(context); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterIndirectQualityCVars(context); !registered) {
         return registered;
     }
@@ -737,6 +742,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.radia = RadiaSettingsFromCVars();
     settings.rayScene = RaySceneSettingsFromCVars();
     settings.rayShadows = RayShadowSettingsFromCVars();
+    settings.rayTracedGi = RayTracedGiSettingsFromCVars();
     settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
     return settings;
 }

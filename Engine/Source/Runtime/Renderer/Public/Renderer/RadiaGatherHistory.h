@@ -33,8 +33,9 @@ struct RadiaClosureHistory {
 // 첫 closure의 것은 view의 것(RadiaGatherHistory::gather, reflection, reflectionFrames)이다.
 inline constexpr uint32 RadiaClosureHistoryCount = LayeredMaxClosures - 1;
 
-// view 하나가 다음 프레임에 넘기는 텍스처들이다. 앞의 셋은 확산 간접광을 Radia가 구한 view만 있다.
-// 광선 추적 반사만 그린 view(RayScene 9.2.4절)는 null이다.
+// view 하나가 다음 프레임에 넘기는 텍스처들이다. probe의 둘은 확산 간접광을 Radia가 구한 view만,
+// gather는 광선 추적 GI의 view에도 있다. 광선 추적 반사만 그린 view(RayScene 9.2.4절)는 셋 다
+// null이다.
 struct RadiaGatherHistory {
     ViewId view;
     RenderHandle probePosition;
@@ -53,8 +54,12 @@ struct RadiaGatherHistory {
     // 누적한 간접광 볼륨(RadiaTranslucencyTargets::accumulated)과 그 배치다. 누적하지 않은 view는
     // null이다. 배치가 다르면 쓰지 못한다.
     RenderHandle translucency;
+    // 광선 추적 GI가 광선마다 남긴 표본 둘이다(RayTracedGiTargets::samples·radiance — RayScene
+    // 9.3.5절). 다른 방식의 view는 null이다.
+    RenderHandle rayTracedGiSamples;
+    RenderHandle rayTracedGiRadiance;
     RadiaTranslucencyLayout translucencyLayout;
-    // 반사에 곱해 둔 노출이다.
+    // 반사와 광선 추적 GI의 표본에 곱해 둔 노출이다.
     float preExposure = 1.0f;
     // probe의 배치다. 이번 배치와 다르면 probe의 것은 쓰지 못한다(간접광과 깊이는 화면 UV로
     // 읽으므로 크기가 달라도 쓴다).

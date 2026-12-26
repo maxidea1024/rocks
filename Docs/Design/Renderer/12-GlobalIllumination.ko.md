@@ -33,7 +33,7 @@
 ### 12.3 RayTraced와 PathTracing
 
 - **`RayScene`.** BLAS·TLAS 갱신은 F2(GPU Scene) 뒤, base pass와 겹칠 수 있는 위치에 둔다. UE도 base pass와 async로 겹친다(`DSR:2983`, `R/RayTracing/RayTracing.cpp:1993`, `R/RayTracing/RayTracingScene.cpp:223, 506`). `RayScene` 자체는 계획 14.4절 별도 스펙이다. RT를 쓰는 효과가 하나도 없는 view에서는 만들지 않는다(UE `DSR:4405–4432`).
-- **`DynamicGiMethod::RayTraced`**는 `RayScene`을 받아 screen-space 결과 제품을 낸다. **`ReflectionMethod::RayTraced`**는 GI의 방식과 상관없이 Deferred view의 반사를 추적한다. 둘 다 RayScene 9장이다.
+- **`DynamicGiMethod::RayTraced`**는 `RayScene`에 픽셀마다 광선을 쏘아 화면의 확산 간접광을 구한다. 결과는 Radia와 같은 텍스처다. **`ReflectionMethod::RayTraced`**는 GI의 방식과 상관없이 Deferred view의 반사를 추적한다. 둘 다 RayScene 9장이다.
 - **`RenderMode::PathTracing`.** view 단위 렌더 모드다.
 
 | 항목 | Rocks | UE 5.8 근거 |

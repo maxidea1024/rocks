@@ -440,6 +440,9 @@ struct PostSettings {
     float indirectLightingIntensity = 1.0f;
     // GI 방식이 Radia일 때의 설정이다(37.5m절 7).
     PostRadiaSettings radia;
+    // GI 방식이 RayTraced일 때 간접광이 튕기는 횟수(1–8)다(Docs/Design/RayScene 9.3.2절). 크면 방이
+    // 밝아지고 그만큼 비싸다. render.ray_traced_gi.max_bounces가 0 이상이면 그것이 먼저다.
+    uint32 rayTracedGiMaxBounces = 1;
 
     // PathTracing 설정 기본값(UE FPostProcessSettings
     // PathTracingSamplesPerPixel·PathTracingMaxBounces — Scene.cpp:677–678)이다.

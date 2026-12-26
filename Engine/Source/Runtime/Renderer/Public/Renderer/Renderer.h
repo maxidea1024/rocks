@@ -49,6 +49,7 @@
 #include <Renderer/RendererRadia.h>
 #include <Renderer/RayShadowLights.h>
 #include <Renderer/RayShadowSettings.h>
+#include <Renderer/RayTracedGiSettings.h>
 #include <Renderer/RendererRayScenes.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
@@ -872,6 +873,11 @@ public:
         return rayShadows_;
     }
 
+    // 광선 추적 GI의 설정이다(Docs/Design/RayScene 9.3.6절).
+    const RayTracedGiSettings& RayTracedGi() const noexcept {
+        return rayTracedGi_;
+    }
+
     // 이번 프레임에 surface cache를 비추는 view와 광원이다(37.5h절 4.3).
     const RadiaLightingFrame& RadiaLighting() const noexcept {
         return radiaLighting_;
@@ -1416,6 +1422,7 @@ private:
     RayShadowSettings rayShadows_;
     Array<ViewId> rayShadowViews_;
     bool rayShadowLimitReported_ = false;
+    RayTracedGiSettings rayTracedGi_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
     // voxel 단계 LOD 블록이다(TerrainVoxelLods).

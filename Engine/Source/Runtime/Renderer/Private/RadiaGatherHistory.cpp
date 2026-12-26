@@ -9,7 +9,7 @@ namespace rocks::render {
 
 namespace {
 
-constexpr usize RadiaViewHistoryTextures = 10;
+constexpr usize RadiaViewHistoryTextures = 12;
 constexpr usize RadiaClosureHistoryTextures = 3;
 constexpr usize RadiaGatherHistoryTextures =
     RadiaViewHistoryTextures + RadiaClosureHistoryTextures * RadiaClosureHistoryCount;
@@ -27,9 +27,10 @@ bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& 
     }
 
     const RenderHandle optional[] = {
-        history.probePosition,    history.probeRadiance,    history.gather,
-        history.reflection,       history.reflectionFrames, history.frontLayerReflection,
-        history.frontLayerFrames, history.frontLayerDepth,  history.translucency};
+        history.probePosition,      history.probeRadiance,      history.gather,
+        history.reflection,         history.reflectionFrames,   history.frontLayerReflection,
+        history.frontLayerFrames,   history.frontLayerDepth,    history.translucency,
+        history.rayTracedGiSamples, history.rayTracedGiRadiance};
     for (const RenderHandle texture : optional) {
         if (!IsReadyOrNull(handles, texture)) {
             return false;
@@ -49,10 +50,10 @@ bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& 
 
 void HandBackHistory(RadiaGatherHistory& history, Array<RenderHandle>& retired) noexcept {
     RenderHandle* textures[RadiaViewHistoryTextures] = {
-        &history.probePosition,        &history.probeRadiance,    &history.gather,
-        &history.sceneDepth,           &history.reflection,       &history.reflectionFrames,
-        &history.frontLayerReflection, &history.frontLayerFrames, &history.frontLayerDepth,
-        &history.translucency};
+        &history.probePosition,        &history.probeRadiance,      &history.gather,
+        &history.sceneDepth,           &history.reflection,         &history.reflectionFrames,
+        &history.frontLayerReflection, &history.frontLayerFrames,   &history.frontLayerDepth,
+        &history.translucency,         &history.rayTracedGiSamples, &history.rayTracedGiRadiance};
     for (RenderHandle* texture : textures) {
         HandBackResource(*texture, retired, RadiaGatherHistoryLabel);
     }

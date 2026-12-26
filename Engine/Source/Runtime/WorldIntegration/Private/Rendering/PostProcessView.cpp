@@ -417,6 +417,8 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
                  post.radia.reflectionScreenTraces);
     counter.Copy(s.overrideRadiaReflectionMaxRoughness, s.radiaReflectionMaxRoughness,
                  post.radia.reflectionMaxRoughness);
+    counter.Copy(s.overrideRayTracedGiMaxBounces, static_cast<uint32>(s.rayTracedGiMaxBounces),
+                 post.rayTracedGiMaxBounces);
     counter.Copy(s.overrideRadiaReflectionMaxBounces,
                  static_cast<uint32>(s.radiaReflectionMaxBounces), post.radia.reflectionMaxBounces);
     counter.Copy(s.overrideRadiaReflectionFrontLayer, s.radiaReflectionFrontLayer,

@@ -44,7 +44,21 @@ struct GatherPhase {
     RadiaGatherSceneStep step;
 };
 
+// 광선 추적 GI로 그리는 프레임이다. Radia의 광선 추적은 꺼서 스위치를 보지 않는 것도 확인한다.
+constexpr RadiaGatherSceneStep RayTracedStep(RadiaGatherCheck check, uint32 bounces) noexcept {
+    RadiaGatherSceneStep step;
+    step.check = check;
+    step.screenTraces = false;
+    step.worldProbes = false;
+    step.rayTracing = false;
+    step.rayTracedBounces = bounces;
+    return step;
+}
+
 constexpr GatherPhase GatherPhases[] = {
+    // Radia의 장면이 없을 때 그려야 하므로 맨 앞이다.
+    {GatherWarmupFrames, RayTracedStep(RadiaGatherCheck::RayTracedGi, 8)},
+    {GatherSettleFrames, RayTracedStep(RadiaGatherCheck::RayTracedGiSingle, 1)},
     {GatherRelightFrames, {RadiaGatherCheck::Bounce, true, false, false, true}},
     {GatherSettleFrames, {RadiaGatherCheck::NoScreenTraces, false, false, false, true}},
     {GatherSettleFrames,
@@ -121,6 +135,9 @@ constexpr uint32 GatherWrongShare = 10;
 constexpr uint32 GatherWorldProbeWrongShare = 4;
 // 화면 추적과 world probe는 결과를 조금만 바꾼다.
 constexpr double GatherSameTolerance = 0.2;
+// 한 번 튕긴 빛은 여러 번 튕긴 빛보다 어둡지만 대부분을 차지한다.
+constexpr double GatherSingleMaximum = 0.95;
+constexpr double GatherSingleMinimum = 0.3;
 // 장면 색은 half 세 번과 곱셈의 오차 안에서 같다.
 constexpr double GatherComposeTolerance = 0.02;
 constexpr double GatherComposeFloor = 0.02;
@@ -137,6 +154,10 @@ usize PixelCount() noexcept {
 
 const char* CheckName(RadiaGatherCheck check) noexcept {
     switch (check) {
+    case RadiaGatherCheck::RayTracedGi:
+        return "ray traced global illumination";
+    case RadiaGatherCheck::RayTracedGiSingle:
+        return "ray traced global illumination, one bounce";
     case RadiaGatherCheck::Bounce:
         return "bounced light";
     case RadiaGatherCheck::NoScreenTraces:
@@ -301,7 +322,7 @@ struct GatherFrameCounts {
 
 // 이 장치가 그리는 단계인가다.
 bool DrawsPhase(const GatherPhase& phase, const RadiaGatherSceneRays& rays) noexcept {
-    if (phase.step.check == RadiaGatherCheck::HitLighting) {
+    if (phase.step.check == RadiaGatherCheck::HitLighting || phase.step.rayTracedBounces > 0) {
         return rays.traces && rays.shadesHits;
     }
 
@@ -351,6 +372,22 @@ void CheckSameBrightness(const Array<uint8>& traced, const Array<uint8>& plain, 
     check(changed > 0, "scene RG the setting reaches the probes");
     check(error <= GatherSameTolerance,
           "scene RG the setting keeps the brightness of the indirect light");
+}
+
+// 한 번 튕긴 간접광의 평균을 여덟 번 튕긴 것과 견준다.
+void CheckSingleBounce(const Array<uint8>& many, const Array<uint8>& single,
+                       RadiaGatherSceneCheckFn check) noexcept {
+    double manySum = 0.0;
+    double singleSum = 0.0;
+    for (usize index = 0; index < PixelCount(); ++index) {
+        manySum += PixelColor(many, index).MaxComponent();
+        singleSum += PixelColor(single, index).MaxComponent();
+    }
+
+    const double share = singleSum / math::Max(manySum, 1.0e-6);
+    printf("        one bounce has %.3f of the light of eight\n", share);
+    check(manySum > 0.0 && share < GatherSingleMaximum && share > GatherSingleMinimum,
+          "scene RG fewer bounces make the indirect light darker");
 }
 
 // 불이 꺼진 방에는 자체발광의 빛만 남는다.
@@ -431,7 +468,13 @@ render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& step,
                                           render::RenderPath path) noexcept {
     render::ViewDesc view = radia_test::MakeRadiaSceneView(RadiaGatherSceneSize);
     view.renderPath = path;
-    view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::Radia;
+    view.post.dynamicGlobalIlluminationMethod = step.rayTracedBounces > 0
+                                                    ? render::DynamicGiMethod::RayTraced
+                                                    : render::DynamicGiMethod::Radia;
+    if (step.rayTracedBounces > 0) {
+        view.post.rayTracedGiMaxBounces = step.rayTracedBounces;
+    }
+
     view.post.radia.finalGatherScreenTraces = step.screenTraces;
     if (step.reflection > 0) {
         view.post.reflectionMethod = render::ReflectionMethod::Radia;
@@ -479,6 +522,8 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.rayTracing.shortRangeOcclusion = step.rayOcclusion;
     settings.radia.rayTracing.lighting = step.hitLighting ? render::RadiaRayLighting::HitLighting
                                                           : render::RadiaRayLighting::SurfaceCache;
+    // 마지막 섞기는 이력에 담기지 않는다. 합성을 보는 그림에서는 끈다.
+    settings.rayTracedGi.filter = step.check != RadiaGatherCheck::RayTracedGiSingle;
     SetRadiaTranslucencySettings(step.translucency, settings.radia.translucency);
     settings.heterogeneousVolume = RadiaSmokeSettings(step.translucency);
     return settings;
@@ -585,6 +630,12 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     }
 
     check(counts.full * 100 >= counts.surface * 95, "scene RG a still view fills its history");
+    if (step.check == RadiaGatherCheck::RayTracedGiSingle) {
+        CheckSingleBounce(state.rayTraced, gather, check);
+        CheckComposition(view, images, false, check);
+        return;
+    }
+
     CheckAgainstPaths(step, view, gather, check);
     if (path == render::RenderPath::Deferred &&
         (step.check == RadiaGatherCheck::NoWorldProbes || step.check == RadiaGatherCheck::Sky)) {
@@ -594,6 +645,8 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     if (step.check == RadiaGatherCheck::Bounce) {
         CheckComposition(view, images, false, check);
         check(CopyImage(gather, state.bounce), "scene RG keeps the first image");
+    } else if (step.check == RadiaGatherCheck::RayTracedGi) {
+        check(CopyImage(gather, state.rayTraced), "scene RG keeps the ray traced image");
     } else if (step.check == RadiaGatherCheck::NoScreenTraces) {
         CheckSameBrightness(state.bounce, gather, "screen traces", check);
         check(CopyImage(gather, state.bounce), "scene RG keeps the image without screen traces");

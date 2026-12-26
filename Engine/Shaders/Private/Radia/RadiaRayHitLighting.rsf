@@ -7,13 +7,14 @@
 // 간접광은 surface cache에서 읽는다. surface cache가 없는 view(RayHitSkyLit)는 가리지 않은 하늘빛이다(9.2.3절).
 //
 // 퍼뮤테이션 RADIA_RAY_PATHS는 여러 번 튕기는 반사의 히트를 비춘다(8.4.7절): 경로의 무게를 곱해 빛에 더하고, 매끈한 표면이면 다음
-// 광선을 골라 적는다. 다음 광선은 RadiaRayBounceTrace.rsf가 쏜다.
+// 광선을 골라 적는다. 다음 광선은 RadiaRayBounceTrace.rsf가 쏜다. RayPathDiffuse면 확산 간접광의 경로다(9.3.2절): 다음 광선이
+// 간접광을 모두 가져오므로 여기서는 더하지 않는다.
 //
 // radiaSurfaceValues는 간접 조명 atlas(조도 × 고정 노출)다. root 상수 RadiaRayHitLightingRoot(C++
 // RadiaRayHitLightingConstants): hitLightingControl = (광원 수, 그림자 방식 RayHitShadows*, surface cache 한 변의 texel 수,
-// RayPathFirst | RayPathContinues | RayHitSkyLit), hitLightingScale = (1 ÷ 고정 노출, 1 ÷ 확산색을 밝게 하는
+// RayPathFirst | RayPathContinues | RayHitSkyLit | RayPathDiffuse), hitLightingScale = (1 ÷ 고정 노출, 1 ÷ 확산색을 밝게 하는
 // 값(BoostRadiaAlbedo), 광선의 길이(cm), 장면을 담은 구의 반지름(cm)), hitLightingBounce = (추적하는 거칠기의 상한, 1 ÷ 옅어지는 폭, 1 − GGX 꼬리를 자르는
-// 비율, 0). 뒤의 것과 앞의 두 flag는 RADIA_RAY_PATHS만 읽는다.
+// 비율, 여기서는 쓰지 않음). 뒤의 것과 RayPath* flag는 RADIA_RAY_PATHS만 읽는다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -42,6 +43,7 @@
 #define PREINTEGRATED_GF_TABLE forwardLight_preintegratedGf
 #define RADIA_SURFACE_SECOND_VALUES radiaSurfaceFinal
 #include "/Engine/Private/Radia/RadiaReflectionSampling.rsh"
+#include "/Engine/Private/Math/SampleWarping.rsh"
 #include "/Engine/Private/RayTracing/RayPath.rsh"
 #include "/Engine/Private/Shading/PreintegratedGf.rsh"
 #endif
@@ -268,6 +270,38 @@ RayPath BounceRadiaPath(RayPath path, RayHitRecord record, RayHitPlace place, Ra
     return next;
 }
 
+// 맞은 표면에서 확산 방향으로 이어 가는 경로다. 코사인 분포로 고르므로 무게는 반사율이다. 양면 잎은 비쳐 나오는 쪽으로도 간다.
+RayPath BounceRadiaDiffusePath(RayPath path, RayHitRecord record, RayHitPlace place, float3 normal,
+                               ShadingParameters shading) {
+    const bool backlit = shading.shadingModel == ShadingModelTwoSidedFoliage;
+    const float3 front = shading.diffuseColor + shading.f0 * RadiaHitRoughSpecular +
+                         (backlit ? 0.0 : 1.0) * shading.subsurfaceColor;
+    const float3 back = (backlit ? 1.0 : 0.0) * shading.subsurfaceColor;
+    const float frontShare = Luminance(front);
+    const float backShare = Luminance(back);
+    const uint seed = RadiaHitSeed(place.position, 0x2F6E2B1Du);
+    const bool through = SobolOwen2D(stateFrameIndex, HashMix32(seed)).x * (frontShare + backShare) >= frontShare &&
+                         backShare > 0.0;
+    const float side = through ? -1.0 : 1.0;
+    const float3 facing = normal * side;
+    const float3 outside = place.normal * side;
+    float3 tangent;
+    float3 bitangent;
+    BuildOrthonormalBasis(facing, tangent, bitangent);
+    const float3 local = CosineHemisphere(SobolOwen2D(stateFrameIndex, seed));
+    float3 direction = local.x * tangent + local.y * bitangent + local.z * facing;
+    // 면 아래로 간 방향은 되비친다.
+    direction -= outside * (2.0 * min(dot(direction, outside), 0.0));
+    const float chosen = through ? backShare : frontShare;
+    RayPath next = path;
+    next.alive = chosen > 0.0;
+    next.start = place.position + outside * RadiaHitBias(place.position);
+    next.direction = normalize(direction);
+    next.weight = path.weight * (through ? back : front) * ((frontShare + backShare) / max(chosen, 1.0e-6));
+    next.width = record.coneWidth;
+    return next;
+}
+
 // 히트를 비춰 경로의 빛에 더하고 다음 광선을 적는다.
 void ShadeRadiaPathHit(uint slot, RayHitRecord record) {
     const RayHitPlace place = LoadRayHitPlace(rayHitPlaces, slot);
@@ -279,10 +313,16 @@ void ShadeRadiaPathHit(uint slot, RayHitRecord record) {
     [branch]
     if (surface.found && place.lit) {
         const ShadingParameters shading = RadiaHitShading(surface);
-        const float share = RadiaPathReflectedShare(path.roughness);
+        const bool diffuse = RadiaHitHas(RayPathDiffuse);
+        const float share = diffuse ? 0.0 : RadiaPathReflectedShare(path.roughness);
         const float3 direct = RadiaHitDirectLighting(shading, place, surface.normal, -record.direction);
-        radiance = surface.emissive + direct * preExposure +
-                   RadiaHitIndirectLighting(shading, record.sceneRow, place, surface.normal, 1.0 - share);
+        radiance = surface.emissive + direct * preExposure;
+        if (diffuse) {
+            next = BounceRadiaDiffusePath(path, record, place, surface.normal, shading);
+        } else {
+            radiance += RadiaHitIndirectLighting(shading, record.sceneRow, place, surface.normal, 1.0 - share);
+        }
+
         if (share > 0.0) {
             next = BounceRadiaPath(path, record, place, surface, share);
         }

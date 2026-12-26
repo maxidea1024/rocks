@@ -201,6 +201,8 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
     visitor.Lerp(&Settings::overrideIndirectLightingColor, &Settings::indirectLightingColor);
     visitor.Lerp(&Settings::overrideIndirectLightingIntensity, &Settings::indirectLightingIntensity,
                  PostProcessRange{0.0f});
+    visitor.Integer(&Settings::overrideRayTracedGiMaxBounces, &Settings::rayTracedGiMaxBounces, 1,
+                    8);
     visitor.Enum(&Settings::overrideRadiaRayLightingMode, &Settings::radiaRayLightingMode,
                  RadiaRayLightingMode::HitLighting);
     visitor.SetNumber(&Settings::overrideRadiaSceneLightingQuality,

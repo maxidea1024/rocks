@@ -43,16 +43,15 @@ Result<void> ExportRadiaHistory(RenderGraph& graph,
     return Result<void>::Success();
 }
 
-// 이력으로 넘길 텍스처를 export해 담는다. 추적하지 않은 view의 reflections와 앞층이 없는 view의
+// 이력으로 넘길 텍스처를 export해 담는다. rays는 광선 추적 GI의 표본이고 다른 방식의 view에서는
+// 비어 있다. 추적하지 않은 view의 reflections와 앞층이 없는 view의
 // frontLayer, 볼륨을 누적하지 않은 view의 translucency, 구하지 않은 closure의 closures는 비어 있다.
 // 실패하면 이미 export한 것을 놓는다.
-Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderView& view,
-                                      const RadiaProbeTargets& targets,
-                                      const RadiaReflectionTargets& reflections,
-                                      const RadiaReflectionTargets& frontLayer,
-                                      const RadiaTranslucencyTargets& translucency,
-                                      const RadiaClosureTargets& closures,
-                                      RadiaGatherHistoryList& list) noexcept {
+Result<void> RecordRadiaGatherHistory(
+    const SceneGpuFrame& frame, const RenderView& view, const RadiaProbeTargets& targets,
+    const RayTracedGiTargets& rays, const RadiaReflectionTargets& reflections,
+    const RadiaReflectionTargets& frontLayer, const RadiaTranslucencyTargets& translucency,
+    const RadiaClosureTargets& closures, RadiaGatherHistoryList& list) noexcept {
     RadiaGatherHistory history;
     history.view = view.id;
     history.preExposure = view.preExposure;
@@ -69,7 +68,9 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderVi
                                            {frontLayer.accumulated, &history.frontLayerReflection},
                                            {frontLayer.frames, &history.frontLayerFrames},
                                            {translucency.frontLayerDepth, &history.frontLayerDepth},
-                                           {translucency.accumulated, &history.translucency}};
+                                           {translucency.accumulated, &history.translucency},
+                                           {rays.samples, &history.rayTracedGiSamples},
+                                           {rays.radiance, &history.rayTracedGiRadiance}};
     constexpr usize ClosureTextures = 3;
     RadiaHistoryExport closureRequests[RadiaClosureHistoryCount * ClosureTextures];
     for (uint32 index = 0; index < RadiaClosureHistoryCount; ++index) {
@@ -436,8 +437,9 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
         }
     }
 
-    return RecordRadiaGatherHistory(frame, view.view, gathered.Value(), traced.Value(), front,
-                                    volume.Value(), closureTargets, buffers.radiaGather);
+    return RecordRadiaGatherHistory(frame, view.view, gathered.Value(), RayTracedGiTargets{},
+                                    traced.Value(), front, volume.Value(), closureTargets,
+                                    buffers.radiaGather);
 }
 
 Result<void> RendererGpu::AddRadiaClosures(const SceneGpuFrame& frame, const SceneBuffers& buffers,
@@ -481,11 +483,74 @@ Result<void> RendererGpu::AddRadiaClosures(const SceneGpuFrame& frame, const Sce
     return Result<void>::Success();
 }
 
-Result<void> RendererGpu::AddRayTracedReflections(
+bool RendererGpu::CanTraceRayTracedGi(const SceneGpuFrame& frame, const RenderView& view,
+                                      const RadiaProbeInputs& inputs) noexcept {
+    const char* reason = nullptr;
+    if (!rayTracedGi_.IsOpen() || !radiaProbes_.IsOpen() || !radiaHitLighting_.IsOpen()) {
+        reason = "the engine shader set has no ray traced global illumination shaders (recook the "
+                 "engine shaders)";
+    } else if (inputs.furthestHzb.IsNull()) {
+        reason = "the view has no hierarchical depth";
+    } else if (!RayTracedGiFits(frame, renderer_->RayTracedGi(), view.renderSize)) {
+        reason = "the rays of the view do not fit in one buffer of the device (raise "
+                 "render.ray_traced_gi.downsample or lower the resolution)";
+    }
+
+    if (reason != nullptr && !rayTracedGiReported_) {
+        rayTracedGiReported_ = true;
+        Log::Error(LogRenderer,
+                   "Renderer cannot trace global illumination with rays: {Reason}; views that "
+                   "request it are drawn without indirect diffuse light (reported once)",
+                   reason);
+    }
+
+    return reason == nullptr;
+}
+
+Result<RayTracedGiInputs>
+RendererGpu::MakeRayTracedGiInputs(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                   const RenderView& view) const noexcept {
+    using Out = Result<RayTracedGiInputs>;
+    RayTracedGiInputs inputs;
+    inputs.settings = renderer_->RayTracedGi();
+    inputs.bounces = RayTracedGiBouncesOf(inputs.settings, view.post.rayTracedGiMaxBounces);
+    const RadiaGatherHistory* const history = buffers.radiaGather.Previous(view.id);
+    if (history == nullptr || history->rayTracedGiSamples.IsNull()) {
+        return Out::Success(inputs);
+    }
+
+    auto samples =
+        frame.graph.ImportTexture(history->rayTracedGiSamples, "RayTracedGiPreviousSamples");
+    auto radiance =
+        frame.graph.ImportTexture(history->rayTracedGiRadiance, "RayTracedGiPreviousRadiance");
+    if (!samples || !radiance) {
+        return Out::Failure(!samples ? samples.Error() : radiance.Error());
+    }
+
+    inputs.previousSamples = samples.Value();
+    inputs.previousRadiance = radiance.Value();
+    inputs.previousScale =
+        history->preExposure > 0.0f ? view.preExposure / history->preExposure : 1.0f;
+    return Out::Success(inputs);
+}
+
+Result<void> RendererGpu::AddRayTracedIndirect(
     const SceneGpuFrame& frame, SceneBuffers& buffers, const RenderViewResult& view,
     RadiaProbeInputs& inputs, const LayeredRadiaSurfaces& surfaces, GraphTexture& importedHistory,
-    GraphTexture& reflection, LayeredRadiaLighting& closures) noexcept {
-    if (!radiaReflections_.IsOpen() || !radiaLighting_.IsOpen() || inputs.closestHzb.IsNull()) {
+    GraphTexture& irradiance, GraphTexture& reflection, LayeredRadiaLighting& closures) noexcept {
+    const IndirectLightingResolution& methods = view.view.indirectLighting;
+    const RenderSceneId scene = buffers.scene;
+    FillRadiaRays(scene, view.view.id, inputs.rayScene);
+    if (inputs.rayScene.binding.scene.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    const bool gathers =
+        methods.gi == DynamicGiMethod::RayTraced && CanTraceRayTracedGi(frame, view.view, inputs);
+    bool reflects = methods.reflection == ReflectionMethod::RayTraced;
+    if (reflects &&
+        (!radiaReflections_.IsOpen() || !radiaLighting_.IsOpen() || inputs.closestHzb.IsNull())) {
+        reflects = false;
         if (!radiaReflectionsReported_) {
             radiaReflectionsReported_ = true;
             Log::Error(LogRenderer,
@@ -496,13 +561,10 @@ Result<void> RendererGpu::AddRayTracedReflections(
                            : "the engine shader set has no Radia reflection shaders (recook the "
                              "engine shaders)");
         }
-
-        return Result<void>::Success();
     }
 
-    const RenderSceneId scene = buffers.scene;
-    FillRadiaRays(scene, view.view.id, inputs.rayScene);
-    if (inputs.rayScene.binding.scene.IsNull()) {
+    // 히트를 비추지 못하는 프레임에는 구할 것이 없다.
+    if ((!gathers && !reflects) || inputs.hitLighting == nullptr) {
         return Result<void>::Success();
     }
 
@@ -513,56 +575,139 @@ Result<void> RendererGpu::AddRayTracedReflections(
     inputs.settings = renderer_->Radia().Settings();
     inputs.quality = view.view.post.radia;
     inputs.renderSize = view.view.renderSize;
+    // 짧은 거리 AO가 닿는 거리는 화면 probe의 간격에서 온다(9.3.4절).
+    inputs.layout = MakeRadiaProbeLayout(inputs.settings.probe, inputs.quality.finalGatherQuality,
+                                         inputs.renderSize);
     inputs.frameNumber = frame.number;
     inputs.sceneId = scene;
     inputs.view = view.view.id;
     inputs.cameraLocation = view.view.cameraLocation;
+    if (surfaces.count != 0) {
+        inputs.gbufferA = surfaces.closures[0].gbufferA;
+        inputs.gbufferB = surfaces.closures[0].gbufferB;
+        inputs.gbufferD = surfaces.closures[0].gbufferD;
+    }
+
     if (auto imported = ImportRadiaGatherHistory(frame, buffers, view, inputs, importedHistory);
         !imported) {
         return imported;
     }
 
-    RadiaClosureTargets closureTargets;
-    RadiaReflectionTargets first;
-    const uint32 count = surfaces.count > 1 ? surfaces.count : 1u;
-    for (uint32 index = 0; index < count; ++index) {
-        if (surfaces.count != 0) {
-            inputs.gbufferA = surfaces.closures[index].gbufferA;
-            inputs.gbufferB = surfaces.closures[index].gbufferB;
-            inputs.gbufferD = surfaces.closures[index].gbufferD;
+    RayTracedGiTargets lit;
+    if (gathers) {
+        auto gi = MakeRayTracedGiInputs(frame, buffers, view.view);
+        if (!gi) {
+            return Result<void>::Failure(gi.Error());
         }
 
-        auto traced =
-            AddRadiaReflections(frame, buffers, view.view, inputs, RadiaReflectionSurface{}, index);
+        gi.Value().trace = &inputs;
+        auto traced = AddRayTracedGiPasses(frame, rayTracedGi_, radiaProbes_, gi.Value());
         if (!traced) {
             return Result<void>::Failure(traced.Error());
         }
 
-        if (traced.Value().layer.IsNull()) {
-            return Result<void>::Success();
-        }
-
-        if (index == 0) {
-            first = traced.Value();
-        } else {
-            closureTargets.reflections[index - 1] = traced.Value();
-        }
-
-        closures.reflection[index] = traced.Value().layer;
+        lit = traced.Value();
+        irradiance = lit.surface.irradiance;
     }
 
-    reflection = first.layer;
-    closures.count = surfaces.count > 1 ? count : 0u;
-    RadiaProbeTargets targets;
-    auto depth = AddRadiaSceneDepthPass(frame, radiaReflections_, inputs);
-    if (!depth) {
-        return Result<void>::Failure(depth.Error());
+    RadiaReflectionTargets first;
+    if (reflects) {
+        auto traced =
+            AddRadiaReflections(frame, buffers, view.view, inputs, RadiaReflectionSurface{}, 0);
+        if (!traced) {
+            return Result<void>::Failure(traced.Error());
+        }
+
+        first = traced.Value();
+        reflects = !first.layer.IsNull();
+        reflection = first.layer;
     }
 
-    targets.sceneDepth = depth.Value();
-    return RecordRadiaGatherHistory(frame, view.view, targets, first, RadiaReflectionTargets{},
+    if (!gathers && !reflects) {
+        return Result<void>::Success();
+    }
+
+    RadiaClosureTargets closureTargets;
+    if (surfaces.count > 1) {
+        if (auto added =
+                AddRayTracedClosures(frame, buffers, view.view, inputs, surfaces,
+                                     gathers ? &lit : nullptr, reflects, closureTargets, closures);
+            !added) {
+            return added;
+        }
+
+        closures.count = surfaces.count;
+        closures.irradiance[0] = irradiance;
+        closures.reflection[0] = first.layer;
+    }
+
+    // 간접광을 구한 view는 시간 누적이 깊이를 적었다.
+    RadiaProbeTargets targets = lit.surface.targets;
+    if (!gathers) {
+        auto depth = AddRadiaSceneDepthPass(frame, radiaReflections_, inputs);
+        if (!depth) {
+            return Result<void>::Failure(depth.Error());
+        }
+
+        targets.sceneDepth = depth.Value();
+    }
+
+    return RecordRadiaGatherHistory(frame, view.view, targets, lit, first, RadiaReflectionTargets{},
                                     RadiaTranslucencyTargets{}, closureTargets,
                                     buffers.radiaGather);
+}
+
+Result<void> RendererGpu::AddRayTracedClosures(const SceneGpuFrame& frame,
+                                               const SceneBuffers& buffers, const RenderView& view,
+                                               const RadiaProbeInputs& first,
+                                               const LayeredRadiaSurfaces& surfaces,
+                                               const RayTracedGiTargets* gi, bool reflects,
+                                               RadiaClosureTargets& out,
+                                               LayeredRadiaLighting& lighting) noexcept {
+    const RadiaGatherHistory* const history = buffers.radiaGather.Previous(view.id);
+    for (uint32 index = 1; index < surfaces.count; ++index) {
+        const uint32 slot = index - 1;
+        RadiaProbeInputs inputs = first;
+        inputs.gbufferA = surfaces.closures[index].gbufferA;
+        inputs.gbufferB = surfaces.closures[index].gbufferB;
+        inputs.gbufferD = surfaces.closures[index].gbufferD;
+        inputs.previous.gather = GraphTexture{};
+        if (gi != nullptr) {
+            if (history != nullptr && !history->closures[slot].gather.IsNull()) {
+                auto imported = frame.graph.ImportTexture(history->closures[slot].gather,
+                                                          "RadiaPreviousClosureGather");
+                if (!imported) {
+                    return Result<void>::Failure(imported.Error());
+                }
+
+                inputs.previous.gather = imported.Value();
+            }
+
+            RayTracedGiInputs closure;
+            closure.trace = &inputs;
+            closure.settings = renderer_->RayTracedGi();
+            auto lit = AddRayTracedGiSurfacePasses(frame, rayTracedGi_, radiaProbes_, closure, *gi);
+            if (!lit) {
+                return Result<void>::Failure(lit.Error());
+            }
+
+            out.gather[slot] = lit.Value().targets.gather;
+            lighting.irradiance[index] = lit.Value().irradiance;
+        }
+
+        if (reflects) {
+            auto traced =
+                AddRadiaReflections(frame, buffers, view, inputs, RadiaReflectionSurface{}, index);
+            if (!traced) {
+                return Result<void>::Failure(traced.Error());
+            }
+
+            out.reflections[slot] = traced.Value();
+            lighting.reflection[index] = traced.Value().layer;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<RadiaTranslucencyTargets>

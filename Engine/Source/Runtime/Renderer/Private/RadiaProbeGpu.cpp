@@ -109,7 +109,7 @@ struct RadiaProbeWork {
     RadiaProbeTargets targets;
     // 필터가 번갈아 쓴다.
     GraphTexture filtered[2];
-    // 시간 누적 전의 확산 간접광이다.
+    // 시간 누적 전의 확산 간접광이다. 이미 있으면 다시 구하지 않는다.
     GraphTexture integrated;
     // 시간 누적 전의 짧은 거리 AO다. 구하지 않으면 null이다.
     GraphTexture occlusion;
@@ -210,7 +210,7 @@ Result<void> CreateRadiaGatherTextures(RenderGraph& graph, const RadiaProbeInput
         {&out.gather, RadiaGatherSizeOf(inputs.renderSize, out.roughReflection, out.occlusion),
          graphics::PixelFormat::RGBA16Float, "RadiaGather"},
         {&work.integrated, RadiaGatherSizeOf(inputs.renderSize, out.roughReflection, false),
-         graphics::PixelFormat::RGBA16Float, "RadiaGatherIntegrated"},
+         graphics::PixelFormat::RGBA16Float, "RadiaGatherIntegrated", work.integrated.IsNull()},
         {&work.occlusion, RadiaOcclusionSizeOf(inputs), graphics::PixelFormat::RGBA16Float,
          "RadiaShortRangeOcclusion", out.occlusion}};
     return CreateRequestedTextures(graph, requests);
@@ -490,15 +490,20 @@ Result<const RadiaProbeParameters*> MakeRadiaGatherParameters(RenderGraph& graph
     parameters->sceneVelocity.view = views.Read(orFallback(inputs.velocity));
     parameters->radiaFurthestHzb.view = views.Read(inputs.furthestHzb);
     parameters->radiaProbeNoise.view = views.Read(inputs.blueNoise);
-    parameters->radiaProbePosition.view = views.Read(targets.position);
-    parameters->radiaProbePixels.view = views.Read(targets.pixels);
-    parameters->radiaProbeMoving.view = views.Read(targets.moving);
-    parameters->radiaProbeHeaders.view = views.Read(targets.headers);
-    parameters->radiaProbeIrradiance.texture = targets.irradiance;
-    parameters->radiaProbeIrradiance.sampler =
-        post_pass::BilinearSampler(graphics::AddressMode::Clamp);
-    parameters->radiaProbeRough.texture = orFallback(targets.rough);
-    parameters->radiaProbeRough.sampler = post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    // probe는 픽셀마다 읽는 CS만 쓴다. 광선 추적 GI에는 없다.
+    if (!targets.position.IsNull()) {
+        parameters->radiaProbePosition.view = views.Read(targets.position);
+        parameters->radiaProbePixels.view = views.Read(targets.pixels);
+        parameters->radiaProbeMoving.view = views.Read(targets.moving);
+        parameters->radiaProbeHeaders.view = views.Read(targets.headers);
+        parameters->radiaProbeIrradiance.texture = targets.irradiance;
+        parameters->radiaProbeIrradiance.sampler =
+            post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+        parameters->radiaProbeRough.texture = orFallback(targets.rough);
+        parameters->radiaProbeRough.sampler =
+            post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    }
+
     parameters->gbufferD.view = views.Read(orFallback(inputs.gbufferD));
     parameters->radiaGather.view = views.Read(work.integrated);
     parameters->radiaOcclusion.view = views.Read(orFallback(work.occlusion));
@@ -543,7 +548,7 @@ Result<void> AddRadiaGatherPasses(const SceneGpuFrame& frame, const RadiaProbeSh
         {shaders.integrate, RadiaProbeIntegratePassName, work.integrated,
          shader::ShaderFloat4{RadiaGatherJitterWidth(inputs.quality.finalGatherQuality), 0.0f, 0.0f,
                               0.0f},
-         inputs.renderSize},
+         inputs.renderSize, !work.targets.position.IsNull()},
         {shaders.occlusion, RadiaShortRangeOcclusionPassName, work.occlusion,
          shader::ShaderFloat4{static_cast<float>(occlusion.slices),
                               static_cast<float>(occlusion.steps), reach,
@@ -813,6 +818,38 @@ Result<GraphTexture> AddRadiaSurfaceGatherPasses(const SceneGpuFrame& frame,
 
     auto added = AddRadiaGatherPasses(frame, shaders, inputs, work);
     return added ? Out::Success(work.targets.gather) : Out::Failure(added.Error());
+}
+
+Result<RadiaProbeTargets> AddRadiaGatherTemporalPasses(const SceneGpuFrame& frame,
+                                                       const RadiaProbeShaders& shaders,
+                                                       const RadiaProbeInputs& inputs,
+                                                       GraphTexture integrated) noexcept {
+    using Out = Result<RadiaProbeTargets>;
+    if (!shaders.IsOpen() || integrated.IsNull() || inputs.layout.IsEmpty() ||
+        inputs.renderSize.x <= 0 || inputs.renderSize.y <= 0 || inputs.bindings == nullptr ||
+        inputs.sceneDepth.IsNull() || inputs.furthestHzb.IsNull() || inputs.blueNoise.IsNull() ||
+        inputs.gbufferA.IsNull() != inputs.gbufferB.IsNull()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    RadiaProbeWork work;
+    work.integrated = integrated;
+    work.targets.occlusion = UsesRadiaOcclusion(inputs);
+    work.targets.roughReflection = !inputs.gbufferA.IsNull();
+    auto depth =
+        post_pass::CreateTexture(frame.graph, inputs.renderSize, 1, graphics::PixelFormat::R32Float,
+                                 "RadiaSceneDepth", false);
+    if (!depth) {
+        return Out::Failure(depth.Error());
+    }
+
+    work.targets.sceneDepth = depth.Value();
+    if (auto made = CreateRadiaGatherTextures(frame.graph, inputs, work); !made) {
+        return Out::Failure(made.Error());
+    }
+
+    auto added = AddRadiaGatherPasses(frame, shaders, inputs, work);
+    return added ? Out::Success(work.targets) : Out::Failure(added.Error());
 }
 
 } // namespace rocks::render

@@ -372,6 +372,16 @@ TEST(RendererRayScenes_RadiaViewsTraceRays) {
     settings.enabled = false;
     CHECK(!ViewTracesIndirectRays(radia, caps, settings));
 
+    // 광선 추적 GI는 Radia의 스위치를 보지 않는다. 낮춰진 view는 쓰지 않는다.
+    ViewDesc traced = forward;
+    traced.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::RayTraced;
+    traced.post.reflectionMethod = ReflectionMethod::ScreenSpace;
+    IndirectLightingCaps rayCaps;
+    rayCaps.rayTracedGiImplemented = rayCaps.rayScene = rayCaps.hitMaterials = true;
+    CHECK(ViewTracesIndirectRays(traced, rayCaps, settings));
+    rayCaps.rayTracedGiEnabled = false;
+    CHECK(!ViewTracesIndirectRays(traced, rayCaps, RadiaRayTracingSettings{}));
+
     // 장치와 장면 설정이 모두 되어야 한다.
     SystemAllocator allocator;
     RendererRayScenes scenes(allocator);
@@ -404,6 +414,12 @@ TEST(RendererRayScenes_LightingModeChoosesWhatShadesHits) {
     CHECK(ShadesIndirectHits(both, settings, view) &&
           ShadesIndirectHits(probesOnly, settings, view));
     CHECK(!ShadesIndirectHits(plain, settings, view));
+    IndirectLightingResolution traced = plain;
+    traced.gi = DynamicGiMethod::RayTraced;
+    traced.reflection = ReflectionMethod::None;
+    RadiaRayTracingSettings off;
+    off.enabled = false;
+    CHECK(ShadesIndirectHits(traced, off, view));
     settings.probes = false;
     CHECK(ShadesIndirectHits(probesOnly, settings, view));
     settings.worldProbes = false;

@@ -14709,8 +14709,14 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                      .IsOk();
             Check(ok, "scene RG applies, uploads and adds the scene passes");
             Check(!ok || (gpu.RayScenes().FindBinding(RadiaGatherSceneId, view.id) != nullptr) ==
-                             (rayCaps.supported && step.rayTracing),
+                             (rayCaps.supported && (step.rayTracing || step.rayTracedBounces > 0)),
                   "scene RG makes the ray scene only when it traces rays");
+            if (ok && step.rayTracedBounces > 0) {
+                render::RadiaSceneBinding binding;
+                Check(!gpu.RadiaScenes().FindBinding(RadiaGatherSceneId, frame, binding),
+                      "scene RG ray traced global illumination needs no Radia scene");
+            }
+
             if (ok && reads) {
                 auto handle = outputs.IsEmpty()
                                   ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
@@ -24488,6 +24494,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     // 동적 GI 방식 능력은 이 장치의 것이다(36.4a절 — lane 없는 시험이 넣는다).
     if (opened) {
         renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+        // 장면 U의 광선 추적 GI가 쓴다.
+        renderer.SetRaySceneCaps(gpu.RaySceneCapsFor(device));
         renderer.SetWireframeFill(device.Caps().features.wireframeFill);
     }
 

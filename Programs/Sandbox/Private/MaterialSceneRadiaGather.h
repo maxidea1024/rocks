@@ -24,6 +24,11 @@ inline constexpr rocks::IntVec2 RadiaGatherSceneSize{240, 180};
 
 // 견주는 프레임의 종류다. 순서대로 그린다.
 enum class RadiaGatherCheck : rocks::uint8 {
+    // 광선 추적 GI(RayScene 9.3절)로 그린 같은 그림이다. 여덟 번 튕긴다. 이 둘은 히트의 머티리얼을
+    // 평가하는 장치에만 있다.
+    RayTracedGi,
+    // 한 번 튕긴 빛만 있어 더 어둡다. 장면 색의 합성도 본다.
+    RayTracedGiSingle,
     // 화면 추적을 켠 여러 번 튕긴 빛이다. 장면 색의 합성도 본다.
     Bounce,
     // 화면 추적을 끈 같은 그림이다.
@@ -77,13 +82,15 @@ struct RadiaGatherSceneStep {
     bool rayOcclusion = false;
     // 히트의 머티리얼을 평가해 그 자리에서 비춘다(HitLighting 단계의 모든 프레임).
     bool hitLighting = false;
+    // 0보다 크면 Radia 대신 광선 추적 GI로 그리고 이만큼 튕긴다.
+    rocks::uint32 rayTracedBounces = 0;
     // 장면 색을 평균에 더하는 몇 번째 프레임인가다(1부터 센다). 0이면 더하지 않는다.
     rocks::uint32 averaged = 0;
 };
 
 // 장치가 광선을 추적하는가와, 히트의 머티리얼을 평가하는가다. 광선을 못 쏘는 장치는 거리장과
-// 견주는 단계와 짧은 거리 AO를 광선으로 찾는 단계를, 평가하지 못하는 장치는 HitLighting을
-// 건너뛴다.
+// 견주는 단계와 짧은 거리 AO를 광선으로 찾는 단계를, 평가하지 못하는 장치는 HitLighting과 광선
+// 추적 GI를 건너뛴다.
 struct RadiaGatherSceneRays {
     bool traces = false;
     bool shadesHits = false;
@@ -107,10 +114,12 @@ rocks::uint32 RadiaGatherSceneRows(const RadiaGatherSceneStep& step,
 // 앞 프레임의 결과와 견주는 값이다.
 struct RadiaGatherSceneState {
     explicit RadiaGatherSceneState(rocks::Allocator& allocator) noexcept
-        : bounce(allocator), translucent(allocator), boxAverage(allocator), probeAverage(allocator),
-          frontLayerAverage(allocator) {
+        : rayTraced(allocator), bounce(allocator), translucent(allocator), boxAverage(allocator),
+          probeAverage(allocator), frontLayerAverage(allocator) {
     }
 
+    // 여덟 번 튕긴 광선 추적 GI의 간접광이다.
+    rocks::Array<rocks::uint8> rayTraced;
     rocks::Array<rocks::uint8> bounce;
     // 바로 앞의 Translucency 프레임의 장면 색이다. 이종 볼륨을 비춘 프레임과 상자의 반사는 담지
     // 않는다.

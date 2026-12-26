@@ -668,6 +668,15 @@ struct PostProcessSettings {
                    EnableIf = "overrideIndirectLightingIntensity", Advanced, Min = 0, SliderMax = 4,
                    DisplayName = "Indirect Lighting Intensity")
     float indirectLightingIntensity = 1.0f;
+    // 간접광 방식이 Ray Traced일 때의 값이다(Docs/Design/RayScene 9.3.2절).
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRayTracedGiMaxBounces = false;
+    ROCKS_PROPERTY(
+        Edit, Category = "Global Illumination|Ray Traced",
+        EnableIf = "overrideRayTracedGiMaxBounces", Min = 1, Max = 8, DisplayName = "Max Bounces",
+        Help = "How many times light bounces before it reaches a visible surface. Higher "
+               "values brighten enclosed rooms and cost more.")
+    int32 rayTracedGiMaxBounces = 1;
     // 간접광 방식이 Radia일 때의 값이다(Docs/Design/Renderer 37.5m절 7).
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideRadiaRayLightingMode = false;

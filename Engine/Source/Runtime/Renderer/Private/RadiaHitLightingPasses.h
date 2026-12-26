@@ -91,4 +91,24 @@ Result<void> AddHitLighting(const SceneGpuFrame& frame, const RadiaProbeInputs& 
                             const HitStreams& streams, uint64 rays, const RayHitGroups& groups,
                             const HitPathSettings& paths) noexcept;
 
+// 화면의 표면에서 떠나는 확산 광선의 목록이다(9.3.2절).
+struct DiffusePathRequest {
+    // 광선마다의 첫 경로(RayTracing/RayPath.rsh)다. 튕길 때마다 덮어쓴다.
+    GraphBuffer paths;
+    uint64 rays = 0;
+    // 비추는 히트의 수다. 0이면 하늘만 본다.
+    uint32 bounces = 0;
+    // 첫 광선이 맞기 시작하는 거리(cm)다.
+    float begin = 0.0f;
+};
+
+// 그만한 광선의 히트 기록이 장치의 버퍼에 담기는가다.
+bool FitsHitStreams(const SceneGpuFrame& frame, uint64 rays) noexcept;
+
+// 광선을 쏘아 첫 히트를 streams의 hits와 places에 적고, 튕기며 모은 빛을 lights에 더한다. lights와
+// paths는 이미 채워져 있어야 한다. inputs.hitLighting이 있고 열려 있어야 한다. 오류:
+// 할당·파이프라인·그래프 실패.
+Result<void> AddDiffusePaths(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
+                             const HitStreams& streams, const DiffusePathRequest& request) noexcept;
+
 } // namespace rocks::render::radia_trace

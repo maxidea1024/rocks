@@ -39,7 +39,8 @@ enum class IndirectLightingLowering : uint8 {
     NeedsRadiaGlobalIllumination = 5,
     // GBuffer가 없는 렌더 경로다(Forward+의 추적하는 반사 — 37.5o절 RDD120).
     NeedsDeferredPath = 6,
-    // 설정이 꺼져 있다(render.radia.enabled, render.radia.reflection.enabled).
+    // 설정이 꺼져 있다(render.radia.enabled, render.radia.reflection.enabled,
+    // render.ray_traced_gi.enabled).
     TurnedOff = 7,
     // 광선이 맞은 자리를 비출 머티리얼 셰이더를 쿠킹하지 않았다(RayTraced — RayScene 9.2.1절).
     NoHitMaterials = 8
@@ -51,7 +52,8 @@ enum class IndirectLightingLowering : uint8 {
 // voxelConeTracingDevice는 장치가 compute·3D storage 텍스처(RGBA8 typed store)를 갖췄는가다(36.2절
 // — voxel화는 compute). radiaImplemented와 radiaReflectionsImplemented는 Radia가 확산
 // 간접광(37장 RD6)과 반사(RD8)를 내는 단계부터 참이고, radiaDevice는 장치가 요구 능력을 갖췄는가,
-// meshDistanceFields는 쿠킹한 메시 거리장이 있고 켜져 있는가다.
+// meshDistanceFields는 쿠킹한 메시 거리장이 있고 켜져 있는가다. rayTracedGiImplemented는 광선 추적
+// GI(RayScene 9.3절 RT9b)를 내는 단계부터 참이다.
 struct IndirectLightingCaps {
     bool rayScene = false;
     bool hitMaterials = false;
@@ -61,9 +63,12 @@ struct IndirectLightingCaps {
     bool radiaDevice = false;
     bool meshDistanceFields = false;
     bool radiaReflectionsImplemented = false;
+    bool rayTracedGiImplemented = false;
     // render.radia.enabled와 render.radia.reflection.enabled다.
     bool radiaEnabled = true;
     bool radiaReflectionsEnabled = true;
+    // render.ray_traced_gi.enabled다.
+    bool rayTracedGiEnabled = true;
 };
 
 // view 하나의 결정이다(요청·결정·낮춘 사유 — GI와 반사 축마다).
@@ -89,7 +94,13 @@ constexpr bool TracesReflections(ReflectionMethod method) noexcept {
     return method == ReflectionMethod::Radia || method == ReflectionMethod::RayTraced;
 }
 
-// 결정한 방식만으로 동적 GI가 구운 확산(라이트맵)을 대신하는가다(Radia). VoxelConeTracing은 그
+// 화면의 확산 간접광을 픽셀마다 구해 조명 pass에 넘기는 방식인가다(Radia와 RayTraced —
+// RayScene 9.3.1절). 하늘의 확산과 화면 AO도 그 안에 있다.
+constexpr bool GathersIndirectDiffuse(DynamicGiMethod method) noexcept {
+    return method == DynamicGiMethod::Radia || method == DynamicGiMethod::RayTraced;
+}
+
+// 결정한 방식만으로 동적 GI가 구운 확산(라이트맵)을 대신하는가다(위의 둘). VoxelConeTracing은 그
 // view에서 실제로 그리는지를 GPU 준비가 끝나야 알므로 TurnOffBakedDiffuse로 따로 끈다.
 ROCKS_RENDERER_API bool
 DynamicGiReplacesBakedDiffuse(const IndirectLightingResolution& resolution) noexcept;
@@ -104,7 +115,7 @@ ROCKS_RENDERER_API void TurnOffBakedDiffuse(ViewConstants& constants) noexcept;
 ROCKS_RENDERER_API RenderSkyLightDiffuse
 SkyLightDiffuseWithDynamicGi(RenderSkyLightDiffuse baked, bool lightmapKeepsBaked) noexcept;
 
-// View 간접광 배율 셋이다(선형 RGB): 후처리 색 × 세기, 결정 GI가 Radia면 정적 diffuse 0이다. 정적
+// View 간접광 배율 셋이다(선형 RGB): 후처리 색 × 세기, 동적 GI가 대신하면 정적 diffuse 0이다. 정적
 // 반사(반사 capture)는 방식과 상관없이 간접광과 같다(37.5o절 RDD134 — Deferred의 불투명 표면은 읽지
 // 않고, 반투명과 Forward+는 여전히 capture로 그린다).
 struct IndirectLightingScales {

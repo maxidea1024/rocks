@@ -303,6 +303,17 @@ TEST(PostProcessView_CopiesTheRayTracedReflectionSettings) {
     CHECK(post.radia.reflectionMaxBounces == 3u);
 }
 
+TEST(PostProcessView_CopiesTheRayTracedGiBounces) {
+    rocks::PostProcessSettings settings;
+    settings.rayTracedGiMaxBounces = 4;
+    rocks::render::PostSettings post;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 0u);
+    CHECK(post.rayTracedGiMaxBounces == 1u);
+    settings.overrideRayTracedGiMaxBounces = true;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 1u);
+    CHECK(post.rayTracedGiMaxBounces == 4u);
+}
+
 // 렌더러가 거부하는 값은 받는 가장 가까운 값이 된다(Docs/Design/Renderer 51.9.2절).
 TEST(PostProcessView_ValuesOutsideTheRendererRangeAreClamped) {
     rocks::PostProcessSettings settings;

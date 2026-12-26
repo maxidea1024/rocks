@@ -149,6 +149,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     radia_.SetSettings(settings.radia);
     rayScenes_.SetSettings(settings.rayScene);
     rayShadows_ = settings.rayShadows;
+    rayTracedGi_ = settings.rayTracedGi;
     rayScenes_.SetRadia(settings.radia.rayTracing);
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
@@ -2804,6 +2805,7 @@ IndirectLightingCaps Renderer::EffectiveIndirectLightingCaps() const noexcept {
     IndirectLightingCaps caps = indirectLightingCaps_;
     caps.radiaEnabled = radia_.Settings().enabled;
     caps.radiaReflectionsEnabled = radia_.Settings().reflection.enabled;
+    caps.rayTracedGiEnabled = rayTracedGi_.enabled;
     caps.rayScene = rayScenes_.CanTrace();
     caps.hitMaterials = rayScenes_.HasHitMaterials();
     return caps;

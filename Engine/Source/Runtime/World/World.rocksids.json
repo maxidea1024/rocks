@@ -5078,6 +5078,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRayTracedGiMaxBounces",
+      "id": "f9994bd2d90e408ba013f7f7b3d23a08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideReflectionMethod",
       "id": "1bf23257a17141f4bcd4206a08fe1b4d",
       "aliases": [],
@@ -5360,6 +5367,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::radiaSurfaceCacheResolution",
       "id": "bd7e79606d7f4be6b46773400912fa78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::rayTracedGiMaxBounces",
+      "id": "439a782eb48c46a9a7f543761c07719a",
       "aliases": [],
       "retired": false
     },

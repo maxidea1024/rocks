@@ -170,9 +170,19 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 4.7절 RT5a), 광선 추적 그림자 CS(RayScene 7장 RT6a)와 그 잡음을 없애는 CS 다섯(7.5절
     // RT6b), 마스크의 불투명도 CS(8.2절 RT7a), 히트를 모으고 표면을 구하고 그리는 CS 여섯(8.3절
     // RT7b), 히트를 비추는 CS(8.4절 RT7c), 튕긴 광선을 쏘는 CS(8.4.7절 RT7e), 선형
-    // 깊이를 적는 CS(9.2.4절 RT9a)가 더해졌다.
-    REQUIRE(types.Size() == 480);
+    // 깊이를 적는 CS(9.2.4절 RT9a), 광선 추적 GI의 CS 다섯(9.3절 RT9b)이 더해졌다.
+    REQUIRE(types.Size() == 485);
     CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
+    // 광선을 추적하지 못하는 형식은 광선 추적 GI의 CS를 굽지 않는다.
+    const StringView rayTracedGi[] = {"RayTracedGiRaysCompute", "RayTracedGiTemporalCompute",
+                                      "RayTracedGiSpatialCompute", "RayTracedGiIntegrateCompute",
+                                      "RayTracedGiFilterCompute"};
+    for (const StringView name : rayTracedGi) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK((type->requiredFeatures & shader::ShaderFeatureRayQuery) != 0);
+    }
+
     // 히트를 비추는 CS는 한 번 튕기는 것과 여러 번 튕기는 것 둘이다.
     const shader::ShaderTypeDesc* hitLighting = FindType("RadiaRayHitLightingCompute");
     REQUIRE(hitLighting != nullptr && FindType("RadiaRayBounceTraceCompute") != nullptr);

@@ -10311,19 +10311,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             msaaDeferredReported_ = true;
         }
 
-        // Radia는 base pass 앞에서 깊이로 확산 간접광을 구하므로 Forward+ view에도 depth prepass가
-        // 있어야 한다(37.5m절 6).
+        // Radia와 광선 추적 GI는 base pass 앞에서 깊이로 확산 간접광을 구하므로 Forward+ view에도
+        // depth prepass가 있어야 한다(37.5m절 6).
         const bool radiaView = view.view.indirectLighting.gi == DynamicGiMethod::Radia;
-        const bool radiaForcesPrepass = drawMaterials && !deferred && radiaView;
-        // 간접광은 다른 방식이고 반사만 광선으로 추적하는 view다(RayScene 9.2절).
+        const bool gathersIndirect = GathersIndirectDiffuse(view.view.indirectLighting.gi);
+        const bool gatherForcesPrepass = drawMaterials && !deferred && gathersIndirect;
+        // 간접광이 Radia가 아니고 반사를 광선으로 추적하는 view다(RayScene 9.2절).
         const bool rayTracedReflections =
             !radiaView && deferred &&
             view.view.indirectLighting.reflection == ReflectionMethod::RayTraced;
+        // Radia의 자원 없이 광선만 쏘는 view다(RayScene 9장).
+        const bool rayTracedIndirect =
+            rayTracedReflections || view.view.indirectLighting.gi == DynamicGiMethod::RayTraced;
         prepass = !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
-                                     radiaForcesPrepass || viewSamples > 1 || layeredView);
+                                     gatherForcesPrepass || viewSamples > 1 || layeredView);
 
-        // Radia나 voxel 확산 GI를 그리는 view는 라이트맵을 끄고 하늘빛을 동적으로 더한다(30.6.5절).
-        // 앞에서 이 view의 상수를 올렸어도 pass는 그래프 실행 때 블록의 지금 값을 묶는다.
+        // 확산 간접광을 모으거나 voxel 확산 GI를 그리는 view는 라이트맵을 끄고 하늘빛을 동적으로
+        // 더한다(30.6.5절). 앞에서 이 view의 상수를 올렸어도 pass는 그래프 실행 때 블록의 지금 값을
+        // 묶는다.
         if (drawMaterials && (DynamicGiReplacesBakedDiffuse(view.view.indirectLighting) ||
                               DrawsVoxelDiffuse(buffers, view, deferred, prepass))) {
             ViewConstants constants = view.constants;
@@ -11153,8 +11158,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const auto addScreenAo = [&](GraphTexture gbufferA,
                                      GraphTexture& screen) noexcept -> Result<void> {
             AmbientOcclusionPlan aoPlan;
-            // Radia view에는 화면 AO가 없다(37.5m절 RDD82 — 간접광이 가림을 이미 담는다).
-            if (captureFaceView || radiaView ||
+            // 확산 간접광을 모으는 view에는 화면 AO가 없다(37.5m절 RDD82 — 간접광이 가림을 이미
+            // 담는다).
+            if (captureFaceView || gathersIndirect ||
                 !PlanAmbientOcclusion(view.view.post, view.view.bufferSize, view.view.viewRectMin,
                                       view.view.renderSize, view.view.renderPath, aoPlan)) {
                 return Result<void>::Success();
@@ -12922,7 +12928,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             [&](GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture gbufferD,
                 const RadiaReflectionSurface& frontLayer,
                 const LayeredRadiaSurfaces& surfaces) noexcept -> Result<void> {
-            if (captureFaceView || (!radiaView && !rayTracedReflections)) {
+            if (captureFaceView || (!radiaView && !rayTracedIndirect)) {
                 return Result<void>::Success();
             }
 
@@ -12962,7 +12968,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 hitLighting.shaders = &radiaHitLighting_;
                 hitLighting.preintegratedGf = sky.preintegratedGf;
                 hitLighting.skyIrradiance = sky.irradiance;
-                hitLighting.skyLit = rayTracedReflections;
+                // 광선 추적 GI의 경로는 이 값을 보지 않는다(9.3.2절). 반사의 히트만 읽는다.
+                hitLighting.skyLit = rayTracedIndirect;
                 hitLighting.lightProfileAtlas = sky.lightProfileAtlas;
                 hitLighting.rectLightAtlas = rectLightAtlas;
                 if (auto sampled = sampledCloudShadowMaps(hitLighting.cloudShadowMaps); !sampled) {
@@ -12977,10 +12984,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 gatherInputs.hitLighting = &hitLighting;
             }
 
-            if (rayTracedReflections) {
-                return AddRayTracedReflections(sceneFrame, buffers, view, gatherInputs, surfaces,
-                                               importedTemporalHistory, viewRadiaReflection,
-                                               layeredRadia);
+            if (rayTracedIndirect) {
+                return AddRayTracedIndirect(sceneFrame, buffers, view, gatherInputs, surfaces,
+                                            importedTemporalHistory, viewIrradiance,
+                                            viewRadiaReflection, layeredRadia);
             }
 
             return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, frontLayer, surfaces,
@@ -13241,7 +13248,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // closure가 둘 이상 보이는 다층 저장 view는 closure마다 구한다(LayeredSurface 14.1절).
             LayeredRadiaSurfaces layeredSurfaces;
             const uint32 layeredRadiaClosures =
-                (radiaView || rayTracedReflections) && !captureFaceView && output.layeredClosures
+                (radiaView || rayTracedIndirect) && !captureFaceView && output.layeredClosures
                     ? LayeredRadiaClosureCount(output.layeredClosureCount,
                                                renderer_->Radia().Settings().layeredClosures)
                     : 1u;
@@ -15021,8 +15028,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.gbufferB = output.gbufferB;
                 lighting.gbufferC = output.gbufferC;
                 lighting.screenAmbientOcclusion = screenAo;
-                // Radia의 간접광은 물 밑 표면의 것이라 수면에 쓰지 않는다(37.5m절 6).
-                lighting.screenIndirectIrradiance = radiaView ? irradianceBlack : viewIrradiance;
+                // 모은 간접광은 물 밑 표면의 것이라 수면에 쓰지 않는다(37.5m절 6).
+                lighting.screenIndirectIrradiance =
+                    gathersIndirect ? irradianceBlack : viewIrradiance;
                 lighting.screenVoxelSpecular = viewSpecular;
                 lighting.lightData = lightGridOutput.lightDataView;
                 lighting.lightGrid = lightGridOutput.gridView;

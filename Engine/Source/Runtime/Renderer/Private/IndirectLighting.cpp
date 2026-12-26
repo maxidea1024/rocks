@@ -28,17 +28,33 @@ IndirectLightingLowering RadiaLowering(const IndirectLightingCaps& caps) noexcep
     return caps.radiaEnabled ? IndirectLightingLowering::None : IndirectLightingLowering::TurnedOff;
 }
 
-// 방식을 쓸 수 없는 사유다(쓸 수 있으면 None). VoxelConeTracing은
-// 추적 단계(VC3) 전이거나 장치가 못 하면, RayTraced는 RayScene이 없거나(있어도 아직 구현 전) 쓸 수
-// 없다.
+// 광선 추적 GI를 쓸 수 없는 사유다(RayScene 9.3.1절).
+IndirectLightingLowering RayTracedGiLowering(const IndirectLightingCaps& caps) noexcept {
+    if (!caps.rayTracedGiImplemented) {
+        return IndirectLightingLowering::NotImplemented;
+    }
+
+    if (!caps.rayScene) {
+        return IndirectLightingLowering::NoRayScene;
+    }
+
+    if (!caps.hitMaterials) {
+        return IndirectLightingLowering::NoHitMaterials;
+    }
+
+    return caps.rayTracedGiEnabled ? IndirectLightingLowering::None
+                                   : IndirectLightingLowering::TurnedOff;
+}
+
+// 방식을 쓸 수 없는 사유다(쓸 수 있으면 None). VoxelConeTracing은 추적 단계(VC3) 전이거나 장치가
+// 못 하면 쓸 수 없다.
 IndirectLightingLowering IndirectGiLowering(DynamicGiMethod method,
                                             const IndirectLightingCaps& caps) noexcept {
     switch (method) {
     case DynamicGiMethod::None:
         return IndirectLightingLowering::None;
     case DynamicGiMethod::RayTraced:
-        return caps.rayScene ? IndirectLightingLowering::NotImplemented
-                             : IndirectLightingLowering::NoRayScene;
+        return RayTracedGiLowering(caps);
     case DynamicGiMethod::VoxelConeTracing:
         if (!caps.voxelConeTracingImplemented) {
             return IndirectLightingLowering::NotImplemented;
@@ -170,7 +186,7 @@ ResolveIndirectLightingMethods(const PostSettings& post, RenderPath path,
 }
 
 bool DynamicGiReplacesBakedDiffuse(const IndirectLightingResolution& resolution) noexcept {
-    return resolution.gi == DynamicGiMethod::Radia;
+    return GathersIndirectDiffuse(resolution.gi);
 }
 
 void TurnOffBakedDiffuse(ViewConstants& constants) noexcept {
@@ -189,7 +205,7 @@ ComputeIndirectLightingScales(const PostSettings& post,
                               const IndirectLightingResolution& resolution) noexcept {
     IndirectLightingScales out;
     out.indirect = IndirectScaleOf(post);
-    // Radia가 GI를 맡으면 라이트맵 GI를 끈다(UE R/SceneRendering.cpp:2052–2067). 반사 capture는
+    // 동적 GI가 확산을 맡으면 라이트맵 GI를 끈다(UE R/SceneRendering.cpp:2052–2067). 반사 capture는
     // 끄지 않는다(37.5o절 RDD134).
     out.precomputedDiffuse =
         DynamicGiReplacesBakedDiffuse(resolution) ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
@@ -214,8 +230,9 @@ const char* IndirectLightingLoweringText(IndirectLightingLowering reason) noexce
     case IndirectLightingLowering::NeedsDeferredPath:
         return "the view uses the Forward+ render path";
     case IndirectLightingLowering::TurnedOff:
-        return "render.radia.enabled or render.radia.reflection.enabled is off, see "
-               "quality.global_illumination and quality.reflections";
+        return "render.radia.enabled, render.radia.reflection.enabled or "
+               "render.ray_traced_gi.enabled is off, see quality.global_illumination and "
+               "quality.reflections";
     case IndirectLightingLowering::NoHitMaterials:
         return "the project shaders were cooked without shaderSettings.rayHitMaterials";
     }

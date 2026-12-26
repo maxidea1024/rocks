@@ -11,8 +11,9 @@ bool ViewTracesIndirectRays(const ViewDesc& view, const IndirectLightingCaps& ca
                             const RadiaRayTracingSettings& settings) noexcept {
     const IndirectLightingResolution methods =
         ResolveIndirectLightingMethods(view.post, view.renderPath, caps);
-    // 광선 추적을 고른 반사는 Radia의 스위치를 보지 않는다.
-    if (methods.reflection == ReflectionMethod::RayTraced) {
+    // 광선 추적을 고른 간접광과 반사는 Radia의 스위치를 보지 않는다.
+    if (methods.gi == DynamicGiMethod::RayTraced ||
+        methods.reflection == ReflectionMethod::RayTraced) {
         return true;
     }
 
@@ -56,7 +57,8 @@ void UseRayTracedReflections(RadiaRayTracingSettings& settings, PostRadiaSetting
 bool ShadesIndirectHits(const IndirectLightingResolution& methods,
                         const RadiaRayTracingSettings& settings,
                         const PostRadiaSettings& quality) noexcept {
-    if (methods.reflection == ReflectionMethod::RayTraced) {
+    if (methods.gi == DynamicGiMethod::RayTraced ||
+        methods.reflection == ReflectionMethod::RayTraced) {
         return true;
     }
 

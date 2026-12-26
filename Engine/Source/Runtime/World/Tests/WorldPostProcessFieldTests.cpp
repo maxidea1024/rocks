@@ -149,6 +149,10 @@ TEST(PostProcessSettings_NewFieldRanges) {
     CHECK(!valid(&PostProcessSettings::radiaReflectionMaxBounces, 0) &&
           valid(&PostProcessSettings::radiaReflectionMaxBounces, 8) &&
           !valid(&PostProcessSettings::radiaReflectionMaxBounces, 9));
+    CHECK(!valid(&PostProcessSettings::rayTracedGiMaxBounces, 0) &&
+          valid(&PostProcessSettings::rayTracedGiMaxBounces, 1) &&
+          valid(&PostProcessSettings::rayTracedGiMaxBounces, 8) &&
+          !valid(&PostProcessSettings::rayTracedGiMaxBounces, 9));
     CHECK(!valid(&PostProcessSettings::radiaRayLightingMode, static_cast<RadiaRayLightingMode>(4)));
     CHECK(!valid(&PostProcessSettings::vignetteType, static_cast<VignetteType>(3)));
     CHECK(!valid(&PostProcessSettings::reflectionMethod, static_cast<ReflectionMethod>(4)));

@@ -731,6 +731,7 @@ TEST(RendererSystemSettings_IndirectQualityGroups) {
         const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
         CHECK(system.radia == expected);
         CHECK(system.screenSpaceReflectionQuality == screenSpaceQuality[reflections]);
+        CHECK(system.rayTracedGi.enabled == (level > 0));
     }
 
     render::RadiaSettings epic;

@@ -118,4 +118,20 @@ inline constexpr shader::ShaderTypeDesc SceneDepthComputeDesc =
     MakeType(RadiaSceneDepthComputeType, "/Engine/Private/Radia/RadiaSceneDepth.rsf",
              shader::ShaderStageCompute, ProbeLayouts);
 
+// 광선 추적 GI다(Docs/Design/RayScene 9.3절). 광선을 쏘는 것은 하나뿐이지만 광선을 추적하지 못하는
+// 형식에서는 모두 쓸 곳이 없다.
+inline constexpr shader::ShaderTypeDesc RayTracedGiRaysComputeDesc = MakeRayType(
+    RayTracedGiRaysComputeType, "/Engine/Private/RayTracing/RayTracedGiRays.rsf", ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc RayTracedGiTemporalComputeDesc =
+    MakeRayType(RayTracedGiTemporalComputeType,
+                "/Engine/Private/RayTracing/RayTracedGiTemporal.rsf", ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc RayTracedGiSpatialComputeDesc =
+    MakeRayType(RayTracedGiSpatialComputeType, "/Engine/Private/RayTracing/RayTracedGiSpatial.rsf",
+                ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc RayTracedGiIntegrateComputeDesc =
+    MakeRayType(RayTracedGiIntegrateComputeType,
+                "/Engine/Private/RayTracing/RayTracedGiIntegrate.rsf", ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc RayTracedGiFilterComputeDesc = MakeRayType(
+    RayTracedGiFilterComputeType, "/Engine/Private/RayTracing/RayTracedGiFilter.rsf", ProbeLayouts);
+
 } // namespace rocks::render::radia

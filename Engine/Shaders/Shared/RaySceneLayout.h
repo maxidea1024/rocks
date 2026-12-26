@@ -85,6 +85,11 @@ ROCKS_RAY_SCENE_CONSTANT RayPathFirst = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayPathContinues = 2u;
 // 히트가 surface cache의 간접광 대신 가리지 않은 하늘빛을 받는다(9.2.3절). 위의 둘과 함께 쓴다.
 ROCKS_RAY_SCENE_CONSTANT RayHitSkyLit = 4u;
+// 확산 간접광의 경로다(9.3.2절): 다음 광선을 코사인 분포로 고르고 다른 간접광을 더하지 않는다, 화면의 표면에서 떠나는 광선이다,
+// 하늘이 보이는지만 보는 마지막 광선이다.
+ROCKS_RAY_SCENE_CONSTANT RayPathDiffuse = 8u;
+ROCKS_RAY_SCENE_CONSTANT RayPathPrimary = 16u;
+ROCKS_RAY_SCENE_CONSTANT RayPathSkyOnly = 32u;
 // 히트의 그림자 방식이다(RadiaRayTracingSettings::hitShadows와 같은 값).
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsNone = 0u;
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsCenter = 1u;
@@ -171,6 +176,15 @@ ROCKS_RAY_SCENE_CONSTANT RayShadowPreviousLayerShift = 8u;
 // RayShadowResolve.rsf의 flag다: 신호를 옮김, 투과도 신호에서.
 ROCKS_RAY_SCENE_CONSTANT RayShadowResolveSignal = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayShadowResolveTransmission = 2u;
+
+// ---- 광선 추적 GI의 표본(9.3.3절, RayTracing/RayTracedGiReservoir.rsh) ----
+// 빗나간 광선의 거리(cm)다. half에 정확히 담긴다. 맞은 거리는 RayTracedGiMaxDistance에서 자른다.
+ROCKS_RAY_SCENE_FLOAT RayTracedGiMissDistance = 65504.0f;
+ROCKS_RAY_SCENE_FLOAT RayTracedGiMaxDistance = 65472.0f;
+// RadiaProbeRoot.probeTrace.x의 flag다: 지난 프레임의 표본이 있음, 고른 표본의 가림을 광선으로 확인함, 짧은 거리 AO의 칸을 옮김.
+ROCKS_RAY_SCENE_CONSTANT RayTracedGiHistory = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayTracedGiVisibility = 2u;
+ROCKS_RAY_SCENE_CONSTANT RayTracedGiOcclusionRow = 4u;
 
 // ---- 한 그룹의 스레드 수 ----
 ROCKS_RAY_SCENE_CONSTANT RayTriangleGroupSize = 64u;

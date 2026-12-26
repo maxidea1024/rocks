@@ -74,6 +74,7 @@
 #include <Renderer/RaySceneVisualizeGpu.h>
 #include <Renderer/RayShadowGpu.h>
 #include <Renderer/RayShadowHistory.h>
+#include <Renderer/RayTracedGiGpu.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -3523,15 +3524,33 @@ private:
                                 GraphTexture& irradiance, GraphTexture& reflection,
                                 LayeredRadiaLighting& closures,
                                 RadiaTranslucencyBinding& translucency) noexcept;
-    // 간접광이 Radia가 아닌 Deferred view의 광선 추적 반사다(RayScene 9.2절). inputs와
-    // importedHistory, surfaces는 위와 같다. 결과 층을 reflection에, closure마다의 층을 closures에
-    // 둔다(closures의 irradiance는 null이다). 셰이더가 없으면 한 번 알리고, 이 view의 광선 추적
-    // 장면이 아직 없는 프레임은 그냥 넘긴다.
-    Result<void> AddRayTracedReflections(const SceneGpuFrame& frame, SceneBuffers& buffers,
-                                         const RenderViewResult& view, RadiaProbeInputs& inputs,
-                                         const LayeredRadiaSurfaces& surfaces,
-                                         GraphTexture& importedHistory, GraphTexture& reflection,
-                                         LayeredRadiaLighting& closures) noexcept;
+    // 간접광이 Radia가 아닌 view에서 광선으로 추적하는 간접광(RayScene 9.3절)과 반사(9.2절,
+    // Deferred만)다. 방식이 RayTraced인 것만 구한다. inputs와 importedHistory, surfaces는 위와
+    // 같다. 결과를 irradiance와 reflection에, closure마다의 것을 closures에 둔다. 구하지 않은 것은
+    // 그대로이거나 null이다. 셰이더가 없으면 한 번 알리고, 이 view의 광선 추적 장면이 아직 없는
+    // 프레임은 그냥 넘긴다.
+    Result<void> AddRayTracedIndirect(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                      const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                      const LayeredRadiaSurfaces& surfaces,
+                                      GraphTexture& importedHistory, GraphTexture& irradiance,
+                                      GraphTexture& reflection,
+                                      LayeredRadiaLighting& closures) noexcept;
+    // 광선 추적 GI의 셰이더와 view가 준비되었는가다. 아니면 한 번 알린다.
+    bool CanTraceRayTracedGi(const SceneGpuFrame& frame, const RenderView& view,
+                             const RadiaProbeInputs& inputs) noexcept;
+    // 설정과 지난 프레임의 표본을 채운다. trace는 부르는 쪽이 넣는다.
+    Result<RayTracedGiInputs> MakeRayTracedGiInputs(const SceneGpuFrame& frame,
+                                                    const SceneBuffers& buffers,
+                                                    const RenderView& view) const noexcept;
+    // 둘째부터의 closure의 것이다(LayeredSurface 14.2절). first는 첫 closure의 입력이고, gi는
+    // 간접광을 구하지 않는 view에서 null이다. 결과를 이력에 넘길 out과 조명이 읽을 lighting에
+    // 둔다(lighting의 0번과 count는 부르는 쪽이 채운다).
+    Result<void> AddRayTracedClosures(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                      const RenderView& view, const RadiaProbeInputs& first,
+                                      const LayeredRadiaSurfaces& surfaces,
+                                      const RayTracedGiTargets* gi, bool reflects,
+                                      RadiaClosureTargets& out,
+                                      LayeredRadiaLighting& lighting) noexcept;
     // 추적하는 반사 방식인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
     // 입력이다. surface가 null이 아니면 불투명한 장면 대신 그 표면(앞층)의 반사다. closure는 이력을
     // 고르는 closure 번호다(여러 겹이 아니면 0). 아닌 view와, 셰이더가 없는 view(한 번 알린다)는 빈
@@ -3910,6 +3929,9 @@ private:
     // 알렸는가(한 번)다.
     RadiaHitLightingShaders radiaHitLighting_;
     bool radiaHitRaysOverLimitReported_ = false;
+    // 광선 추적 GI의 셰이더(9.3절)와, 구하지 못함을 알렸는가(한 번)다.
+    RayTracedGiShaders rayTracedGi_;
+    bool rayTracedGiReported_ = false;
     // 광선 추적 그림자의 셰이더다(Docs/Design/RayScene 7장).
     RayShadowShaders rayShadow_;
     // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.
