@@ -39,6 +39,8 @@ struct GBufferData {
     float perObjectData;
     // D 칸 값(UE CustomData — 인코딩한 값 그대로, GBuffer D 모델이 아니면 0)이다.
     float4 customData;
+    // 라이트맵으로 그린 화소인가(B a의 GBufferStaticLightingBit — 30.6.7절 RS7e1, Unlit은 늘 거짓)다.
+    bool staticLighting;
 };
 
 // 렌더 타깃 넷의 값이다(d는 D를 쓰는 머티리얼만 내보낸다).
@@ -152,6 +154,10 @@ GBufferTargets EncodeGBuffer(GBufferData data) {
     } else {
         targets.a = float4(data.normal * 0.5 + 0.5, data.perObjectData);
         targets.b = float4(data.metallic, data.specular, data.roughness, EncodeGBufferShadingModel(data.shadingModel));
+        if (data.staticLighting) {
+            targets.b.w = MarkGBufferStaticLightingPixel(targets.b.w);
+        }
+
         targets.c = float4(data.baseColor, data.ambientOcclusion);
         targets.d = data.customData;
     }
@@ -171,6 +177,7 @@ GBufferData DecodeGBuffer(float4 a, float4 b, float4 c, float4 d) {
     data.baseColor = c.xyz;
     data.ambientOcclusion = c.w;
     data.customData = ShadingModelUsesCustomData(data.shadingModel) ? d : float4(0.0, 0.0, 0.0, 0.0);
+    data.staticLighting = IsGBufferStaticLightingPixel(b.w);
     return data;
 }
 

@@ -271,7 +271,7 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
         float3 sky = float3(0.0, 0.0, 0.0);
         if (volumetricFogLighting.y > 0.0) {
             sky = VolumetricFogShAmbient * HeightFogInscatteringColor();
-        } else if (SkyLightingPresent()) {
+        } else if (SkyLightingDiffusePresent(false)) {
             sky = skyLightColor.rgb * SkyLightingShDiffuse(V * -g);
         }
 

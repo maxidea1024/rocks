@@ -207,8 +207,7 @@ Result<void> RunMeshTasks(ExtractState& state) noexcept {
                 }
             }
 
-            // 공유 LOD는 LOD 0 원본에서 만든 축소 LOD다(14.8.4절 5항 — 지금은 축소 빌드가 없어
-            // LOD가 하나뿐이다).
+            // 공유 LOD는 LOD 0 원본에서 만든 축소 LOD다(14.8.4절 5항).
             if (mesh.shareLods && lod > 0) {
                 if (auto pushed = tasks.TryPushBack(MeshTask{meshNumber, lod, true}); !pushed) {
                     return pushed;

@@ -265,4 +265,50 @@ TEST(StaticMeshBakeLods_SharedLodUvComparison) {
           ErrorCode::InvalidArgument);
 }
 
+// UV 이음매의 정점은 여러 면에 똑같이 가깝다. 자기 면의 UV와 맞으면 불일치가 아니고, 어느 면과도
+// 맞지 않으면 불일치다. 앞면과 뒷면이 겹친 판이라 모든 정점이 이음매와 같다.
+TEST(StaticMeshBakeLods_SharedLodUvComparisonAtSeams) {
+    SystemAllocator allocator;
+    constexpr uint32 Side = 21;
+    constexpr int32 Resolution = 64;
+    const auto twoSided = [&]() noexcept {
+        StaticMeshBuildResult lod = GridLod(allocator, Side);
+        const uint32 vertices = lod.VertexCount();
+        const usize corners = lod.indices.Size();
+        for (Vec2& uv : lod.texCoords) {
+            uv.x *= 0.5f;
+        }
+
+        for (uint32 vertex = 0; vertex < vertices; ++vertex) {
+            const Vec3 position = lod.positions[vertex];
+            const Vec2 uv = lod.texCoords[vertex];
+            CHECK(lod.positions.TryPushBack(position).IsOk());
+            CHECK(lod.texCoords.TryPushBack(Vec2(uv.x + 0.5f, uv.y)).IsOk());
+        }
+
+        for (usize corner = 0; corner < corners; ++corner) {
+            const uint32 vertex = lod.indices[corner] + vertices;
+            CHECK(lod.indices.TryPushBack(vertex).IsOk());
+        }
+
+        return lod;
+    };
+
+    const StaticMeshBuildResult lod0 = twoSided();
+    StaticMeshBuildResult lodK = twoSided();
+    auto equal = CompareSharedLodLightmapUvs(lod0, lodK, 0, Resolution);
+    REQUIRE(equal);
+    CHECK(!equal.Value());
+
+    // 882 정점의 1%를 넘는 18개를 어느 면의 것도 아닌 UV로 옮긴다.
+    constexpr uint32 Moved = 18;
+    for (uint32 index = 0; index < Moved; ++index) {
+        lodK.texCoords[index * 37].y += 3.0f / static_cast<float>(Resolution);
+    }
+
+    auto moved = CompareSharedLodLightmapUvs(lod0, lodK, 0, Resolution);
+    REQUIRE(moved);
+    CHECK(moved.Value());
+}
+
 } // namespace static_mesh_bake_lods_tests_file

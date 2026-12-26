@@ -40,6 +40,18 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 넷째 단어부터와 산란 데이터는 저장 이미지 LayeredStorage에 쓴다(그런 머티리얼만 선언한다).
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferVertexType, "LayeredGBufferVertex");
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferPixelType, "LayeredGBufferPixel");
+// base pass 정적 조명 정책(Renderer 30.6.4절 RS7e1 — UE ELightMapPolicyType의 몫)이다.
+// ForwardOpaque*· GBuffer* 타입의 퍼뮤테이션 번호(차원 STATIC_LIGHTING_POLICY 하나)이고, 셰이더
+// 값은 Shared/StaticLightingPolicy.h다. Lightmap은 StaticMesh 정점 입력과
+// StaticLightingPassNeeded인 머티리얼만 컴파일한다.
+enum class StaticLightingPolicy : uint8 {
+    // 구운 조명이 없다.
+    None = 0,
+    // 인스턴스의 라이트맵 atlas를 읽는다.
+    Lightmap = 1
+};
+
+inline constexpr uint32 StaticLightingPolicyCount = 2;
 // Deferred 조명 pass PS다(25.4절 RS2b, 원문 /Engine/Private/Deferred/DeferredLighting.rsf — 엔진
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
@@ -1350,6 +1362,10 @@ TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 // TranslucencyVolume; 번역이 lit 반투명 밖은 SurfacePerPixelLighting으로 둔다).
 ROCKS_RENDERERSHADERS_API bool
 TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 구운 정적 조명을 받는 불투명 base pass가 있는가다(30.6.4절 RS7e1 — Surface 영역의 불투명·Masked,
+// 하늘과 물이 아니고 Unlit 하나뿐이 아닌 shading model). 참인 머티리얼만 라이트맵 정책으로 그린다.
+ROCKS_RENDERERSHADERS_API bool
+StaticLightingPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
@@ -1458,7 +1474,8 @@ enum class MaterialBundleState : uint8 {
 // 때(DepthPassVertexNeeded·DepthPassPixelNeeded)만 있어야 한다. 쿠킹이 거른 조합(traits가 요구하지
 // 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 집합의
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
-// 퍼뮤테이션 0만 본다(머티리얼 퍼뮤테이션 차원은 RS1 — 14.3절, 그때 넓힌다).
+// base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 StaticMesh 정점
+// 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만 본다.
 //
 // 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=

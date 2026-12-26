@@ -13,6 +13,8 @@
 #include <World/Component.h>
 #include <World/Lights/LightComponentBase.generated.h>
 #include <World/Lights/LightComponentBase.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/DirectionalLightComponent.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <AnimationRuntime/SkinningMatrix.h>
@@ -70,15 +72,16 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 } // namespace
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), postProcessAssets_(allocator), primitives_(allocator),
-      clothScratch_(allocator), freePrimitives_(allocator), heldInstances_(allocator),
-      releasedMeshes_(allocator), releasedMaterials_(allocator), instanceGenerations_(allocator),
-      instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
-      sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lights_(allocator),
-      freeLights_(allocator), lightIdGenerations_(allocator), freeLightIds_(allocator),
-      lightRemoves_(allocator), captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
-      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
-      visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
+    : allocator_(allocator), postProcessAssets_(allocator), staticLighting_(allocator),
+      primitives_(allocator), clothScratch_(allocator), freePrimitives_(allocator),
+      heldInstances_(allocator), releasedMeshes_(allocator), releasedMaterials_(allocator),
+      instanceGenerations_(allocator), instancePrimitives_(allocator), freeInstances_(allocator),
+      removes_(allocator), sparseVolumeTextureRequests_(allocator), streamingViews_(allocator),
+      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
+      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
+      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
+      visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
       terrainTextures_(allocator), terrainTextureRetires_(allocator), terrains_(allocator),
@@ -173,6 +176,8 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         if (world_ != nullptr) {
             postProcessAssets_.Clear(*world_, *connection_);
         }
+
+        staticLighting_.Clear(*connection_);
 
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
@@ -290,7 +295,8 @@ void RenderSceneSubsystem::FreeInstance(Primitive& primitive) noexcept {
 }
 
 void RenderSceneSubsystem::DropInstance(uint32 index) noexcept {
-    if (!removes_.TryPushBack(primitives_[index].instance)) {
+    // 구운 조명이 바뀌어 새 id를 받고 아직 보내지 않았으면 렌더러에 없다.
+    if (primitives_[index].addSent && !removes_.TryPushBack(primitives_[index].instance)) {
         // 제거를 잃으면 렌더러에 인스턴스가 남는다 — 계약을 지킬 수 없다.
         Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
     }
@@ -357,7 +363,7 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
         Log::Fatal(LogRenderScene, "A render primitive was removed between BuildFrame and Commit");
     }
 
-    if (primitive->state == PrimitiveState::Live && primitive->addSent) {
+    if (primitive->state == PrimitiveState::Live && primitive->IsDrawn()) {
         primitive->superseded = true;
         HoldInstance(id.slot.index);
         return;
@@ -518,13 +524,13 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     uint32 predecessor = primitives_[index].predecessor;
     // 아직 보내지 않은 것을 다시 시작하면 옛 인스턴스가 앞 모습이라는 사실은 앞 판정을 따른다.
     const bool lodOnly = reason == RestartReason::LodChanged &&
-                         (primitives_[index].addSent || primitives_[index].canRestorePredecessor);
+                         (primitives_[index].IsDrawn() || primitives_[index].canRestorePredecessor);
     const bool clothReported = primitives_[index].clothInvalidReported;
     const uint32 generation = primitives_[index].generation;
     const ObjectHandle component = primitives_[index].component;
     const RenderMeshKind kind = primitives_[index].kind;
-    if (primitives_[index].addSent) {
-        // 렌더러에 있는 인스턴스를 다른 칸으로 옮긴다(컴포넌트가 쥔 id는 이 칸이다).
+    if (primitives_[index].IsDrawn()) {
+        // 화면에 있는 인스턴스를 다른 칸으로 옮긴다(컴포넌트가 쥔 id는 이 칸이다).
         if (auto moved = AllocatePrimitive(component, kind)) {
             predecessor = moved.Value();
             Primitive& drawn = primitives_[predecessor];
@@ -535,7 +541,7 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
             instancePrimitives_[drawn.instance.slot.index] = predecessor;
         } else {
             // 칸이 없으면 먼저 뺀다(잠깐 비어 보일 뿐이다).
-            if (!removes_.TryPushBack(primitives_[index].instance)) {
+            if (primitives_[index].addSent && !removes_.TryPushBack(primitives_[index].instance)) {
                 // 제거를 잃으면 렌더러에 인스턴스가 남는다 — 계약을 지킬 수 없다.
                 Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
             }
@@ -692,6 +698,16 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
             });
     }
 
+    // 구운 조명(Renderer 30.6.11절 RS7e1)이다. 프리미티브와 광원이 그 답을 쓰므로 먼저 본다.
+    const RenderSceneLightingChange lighting = staticLighting_.Prepare(*world_, *connection_);
+    if (lighting.usedLevels) {
+        // sky light도 답이 바뀌고, 장면을 찍는 것은 다시 찍는다.
+        RefreshReflectionCaptures();
+        ++skyCaptureRevision_;
+    }
+
+    skyDirty_ = skyDirty_ || lighting.usedLevels || lighting.sky;
+
     // 놓은 뒤 다시 들어오지 않은 인스턴스를 뺀다.
     heldInstances_.ForEach(
         [this](const ObjectHandle&, const uint32& index) noexcept { DropInstance(index); });
@@ -716,6 +732,17 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         }
     }
 
+    // 구운 조명의 답이 달라졌거나 컴포넌트가 움직였으면(에디터에서 옮긴 물체는 라이트맵을 잃는다)
+    // 다시 묻는다. LOD를 먼저 봐야 옛 LOD로 남은 인스턴스도 이번에 함께 바뀐다.
+    for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {
+        const Primitive& primitive = primitives_[index];
+        if (primitive.state == PrimitiveState::Live &&
+            (lighting.answers || primitive.transformDirty ||
+             (lighting.cells && IsInReadyCell(primitive)))) {
+            UpdateLighting(index);
+        }
+    }
+
     FlushReleasedUses();
 
     // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
@@ -728,6 +755,15 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절
     // RS7b5a).
     ResolveLights();
+    for (Light& light : lights_) {
+        const bool isAsked =
+            !light.bakedKnown || ((lighting.answers || light.transformDirty || light.valuesDirty) &&
+                                  !IsInLeavingLevel(light.component));
+        if (light.live && light.role == static_cast<uint8>(RenderLightRole::Light) && isAsked) {
+            UpdateLightBaked(light);
+        }
+    }
+
     PrepareLightTextures();
     PrepareSparseVolumes();
     postProcessAssets_.Prepare(*world_, *connection_);
@@ -974,18 +1010,106 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         return;
     }
 
+    (void)AssignInstance(primitive);
+}
+
+bool RenderSceneSubsystem::AssignInstance(Primitive& primitive) noexcept {
     auto instance = AllocateInstance();
     if (!instance) {
-        return;
+        return false;
     }
 
     primitive.instance = instance.Value();
     instancePrimitives_[instance.Value().slot.index] =
         static_cast<uint32>(&primitive - primitives_.Data());
+    primitive.lighting = FindLighting(primitive);
     primitive.state = PrimitiveState::Live;
     primitive.addSent = false;
     primitive.transformDirty = false;
     primitive.velocityReset = false;
+    return true;
+}
+
+bool RenderSceneSubsystem::IsInLeavingLevel(ObjectHandle component) const noexcept {
+    const auto level = world_->GetActorLevel(world_->GetOwningActor(component));
+    const auto leaving =
+        level ? world_->IsLevelPendingDestroy(level.Value()) : Result<bool>::Failure(level.Error());
+    return leaving && leaving.Value();
+}
+
+bool RenderSceneSubsystem::IsInReadyCell(const Primitive& primitive) const noexcept {
+    if (primitive.kind != RenderMeshKind::Static) {
+        return false;
+    }
+
+    const auto level = world_->GetActorLevel(world_->GetOwningActor(primitive.component));
+    return level && staticLighting_.IsReadyCell(level.Value());
+}
+
+RenderSceneInstanceLighting
+RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
+    if (primitive.kind != RenderMeshKind::Static) {
+        return RenderSceneInstanceLighting{};
+    }
+
+    bool movable = true;
+    (void)world_->With<MeshComponent>(
+        primitive.component, [&movable](MeshComponent& component) noexcept {
+            movable = component.Mobility() == ComponentMobility::Movable;
+        });
+    MeshRenderInfo info;
+    // 라이트맵 UV 채널이 없는 메시는 렌더러가 인스턴스를 거부하므로 굽지 않은 것으로 그린다.
+    if (movable || !connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr ||
+        info.lightmapTexCoordIndex >= info.desc->texCoordCount) {
+        return RenderSceneInstanceLighting{};
+    }
+
+    return staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
+                                        info.lightmapTexCoordIndex);
+}
+
+void RenderSceneSubsystem::UpdateLighting(uint32 index) noexcept {
+    Primitive& primitive = primitives_[index];
+    // 파괴 대기 Level의 물체는 사라질 때까지 지금 라이트맵을 지킨다(RenderSceneStaticLighting이
+    // atlas를 쥐고 있다). 다시 물으면 그 한 프레임 동안 굽지 않은 모습이 된다.
+    if (IsInLeavingLevel(primitive.component) ||
+        FindLighting(primitive).IsSame(primitive.lighting)) {
+        return;
+    }
+
+    const render::RenderInstanceId old = primitive.instance;
+    const bool sent = primitive.addSent;
+    // 새 id를 먼저 얻어 옛 index와 겹치지 않는다.
+    const bool assigned = AssignInstance(primitive);
+    if (sent && !removes_.TryPushBack(old)) {
+        // 제거를 잃으면 렌더러에 인스턴스가 남는다 — 계약을 지킬 수 없다.
+        Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
+    }
+
+    (void)freeInstances_.TryPushBack(old.slot.index);
+    if (assigned) {
+        primitive.relit = primitive.relit || sent;
+        return;
+    }
+
+    // 새 id가 없으면 옛 인스턴스를 거둔다(놓인 atlas를 가리킬 수 없다). 컴포넌트의 것이면 다음
+    // Prepare가 다시 보내고, 대신할 것을 기다리던 옛것이면 끝낸다.
+    primitive.instance = render::RenderInstanceId{};
+    primitive.addSent = false;
+    primitive.relit = false;
+    if (!primitive.superseded) {
+        primitive.state = PrimitiveState::Pending;
+        return;
+    }
+
+    for (Primitive& owner : primitives_) {
+        if (owner.predecessor == index) {
+            owner.predecessor = NoPrimitive;
+            owner.canRestorePredecessor = false;
+        }
+    }
+
+    FreePrimitive(index);
 }
 
 Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
@@ -1266,6 +1390,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.sectionMaterials = materials.Value();
+            entry.desc.staticLighting = primitive.lighting.desc;
             primitive.addInFlight = true;
             primitive.transformDirty = false;
             // 새 인스턴스는 이전 변환이 없다.
@@ -1303,7 +1428,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     for (const Primitive& primitive : primitives_) {
-        if (primitive.removeInFlight) {
+        // 구운 조명이 바뀌어 새 id를 받은 옛 인스턴스는 렌더러에 없다.
+        if (primitive.removeInFlight && primitive.addSent) {
             removes.Value()[remove++] = primitive.instance;
         }
     }
@@ -1338,7 +1464,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Span<const render::RenderSparseVolumeTextureRequest>(requests.Value().Data(), request);
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
-    out.pendingLoads = PendingPrimitives();
+    // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1).
+    out.pendingLoads = PendingPrimitives() + staticLighting_.PendingLoads();
     // 지형 component(Renderer 45.2.1절 TNR1 — 머티리얼을 기다리는 것은 pendingLoads에 더한다)다.
     if (auto built = BuildTerrainChanges(arena, out); !built) {
         return built;
@@ -1459,6 +1586,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     for (Primitive& primitive : primitives_) {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;
+            primitive.relit = false;
             primitive.predecessor = NoPrimitive;
         }
 
@@ -1769,6 +1897,93 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
                      "World has {Count} volumetric clouds; the most recently added one is used",
                      static_cast<uint64>(clouds));
     }
+}
+
+void RenderSceneSubsystem::UpdateLightBaked(Light& light) noexcept {
+    ComponentMobility mobility = ComponentMobility::Movable;
+    (void)world_->With<SceneComponent>(
+        light.component,
+        [&mobility](SceneComponent& value) noexcept { mobility = value.Mobility(); });
+    RenderSceneLightLighting lighting;
+    if (mobility != ComponentMobility::Movable) {
+        lighting = staticLighting_.FindLight(*world_, light.component);
+    }
+
+    const bool isBaked =
+        mobility == ComponentMobility::Static && lighting.isValid && lighting.hasStaticLighting;
+    const bool isDirectional = world_
+                                   ->With<DirectionalLightComponent>(
+                                       light.component, [](DirectionalLightComponent&) noexcept {})
+                                   .IsOk();
+    // directional은 하늘이 읽으므로 거두지 않고 값만 다시 보낸다.
+    if (lighting != light.lighting) {
+        light.lighting = lighting;
+        light.valuesDirty = true;
+    }
+
+    const bool baked = isBaked && !isDirectional;
+    if (baked && light.addSent) {
+        // 새 id를 먼저 얻는다. 얻지 못하면 이번에는 그대로 그리고 다음 프레임에 다시 본다.
+        auto id = AllocateLightId();
+        if (!id) {
+            light.bakedKnown = false;
+            return;
+        }
+
+        if (!lightRemoves_.TryPushBack(light.id)) {
+            // 제거를 잃으면 렌더러에 광원이 남는다 — 계약을 지킬 수 없다.
+            Log::Fatal(LogRenderScene, "Render scene could not queue a light removal");
+        }
+
+        ReleaseLightTextures(light);
+        (void)freeLightIds_.TryPushBack(light.id.slot.index);
+        light.id = id.Value();
+        light.addSent = false;
+    }
+
+    light.baked = baked;
+    light.bakedKnown = true;
+    if (baked) {
+        // 다시 보낼 때 전체 값을 싣는다.
+        light.valuesDirty = false;
+        light.transformDirty = false;
+    }
+}
+
+void RenderSceneSubsystem::FillLightBaked(const Light& light,
+                                          render::RenderLightDesc& desc) const noexcept {
+    // 정적 조명을 쓰지 않는 프로젝트의 Stationary 광원은 Movable과 같다(UE
+    // LightSceneProxy.cpp:112).
+    if (desc.mobility == render::RenderLightMobility::Stationary && connection_ != nullptr &&
+        !connection_->UsesStaticLighting()) {
+        desc.mobility = render::RenderLightMobility::Movable;
+    }
+
+    desc.precomputedValid = light.lighting.isValid;
+    desc.shadowMapChannel = light.lighting.shadowMapChannel;
+    desc.directLightingBaked = desc.mobility == render::RenderLightMobility::Static &&
+                               light.lighting.isValid && light.lighting.hasStaticLighting;
+    desc.inGameScene = world_->Kind() == WorldKind::Game || world_->Kind() == WorldKind::Tryout;
+}
+
+render::RenderSkyLightDiffuse
+RenderSceneSubsystem::FindSkyDiffuse(ObjectHandle component) const noexcept {
+    ComponentMobility mobility = ComponentMobility::Movable;
+    (void)world_->With<SceneComponent>(
+        component, [&mobility](SceneComponent& value) noexcept { mobility = value.Mobility(); });
+    if (mobility == ComponentMobility::Movable || connection_ == nullptr ||
+        !staticLighting_.HasUsedLevels()) {
+        return render::RenderSkyLightDiffuse::Dynamic;
+    }
+
+    if (mobility == ComponentMobility::Static) {
+        return render::RenderSkyLightDiffuse::Baked;
+    }
+
+    // 저품질 라이트맵만 Stationary sky light를 담는다.
+    return staticLighting_.UsesLowQualityLightmaps()
+               ? render::RenderSkyLightDiffuse::BakedInLightmap
+               : render::RenderSkyLightDiffuse::Dynamic;
 }
 
 void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexcept {
@@ -2399,7 +2614,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
     usize updateCount = 0;
     usize transformCount = 0;
     for (const Light& light : lights_) {
-        if (!light.live || light.role != LightRole) {
+        if (!light.live || light.role != LightRole || light.baked) {
             continue;
         }
 
@@ -2421,7 +2636,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
     usize update = 0;
     usize transform = 0;
     for (Light& light : lights_) {
-        if (!light.live || light.role != LightRole) {
+        if (!light.live || light.role != LightRole || light.baked) {
             continue;
         }
 
@@ -2449,6 +2664,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         // 그대로 둔다). IES profile(32.14.6절 RS9e3)도 같다. 변환만 보낼 때는 texture를 다시 풀지
         // 않는다.
         render::RenderLightDesc desc = read.light;
+        FillLightBaked(light, desc);
         if (needsAdd || needsUpdate) {
             TextureRenderInfo info;
             const LightTextureState texture =
@@ -2555,6 +2771,8 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
             const RenderLightRead read = ReadRenderLight(*world_, active->component);
             if (read.role == RenderLightRole::Sky) {
                 sky = read.sky;
+                sky.diffuse = FindSkyDiffuse(active->component);
+                sky.captureRevision = skyCaptureRevision_;
                 cubemap = ResolveLightTexture(*active, LightTextureSlot::Primary, read, sky.cubemap,
                                               sky.cubemapMips);
             }

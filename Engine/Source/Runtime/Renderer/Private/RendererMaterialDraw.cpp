@@ -58,7 +58,13 @@ bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) n
 }
 
 bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
-    return IsMaterialResource(resource) || IsTerrainHeightmapResource(resource);
+    return IsMaterialResource(resource) || IsTerrainHeightmapResource(resource) ||
+           IsStaticLightingResource(resource);
+}
+
+bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noexcept {
+    const StringView name = resource.name;
+    return name == StaticLightingCoefficientsName || name == StaticLightingCoefficientsSamplerName;
 }
 
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
@@ -119,6 +125,14 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
         }
     }
 
+    if (material.lightmapSamplerSlot != NoMaterialBindingSlot) {
+        const graphics::SamplerDesc lightmap = LightmapSamplerDesc();
+        if (!commands.SetSampler(graphics::ShaderStage::Pixel, material.lightmapSamplerSlot,
+                                 &lightmap)) {
+            return false;
+        }
+    }
+
     for (uint32 index = 0; index < material.textureCount; ++index) {
         const MaterialTextureBinding& binding = material.textures[index];
         commands.SetTexture(binding.stage, binding.slot, pass.Texture(binding.texture));
@@ -166,6 +180,15 @@ void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, ui
 graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept {
     graphics::SamplerDesc desc;
     desc.filter = graphics::Filter::Bilinear;
+    desc.addressU = graphics::AddressMode::Clamp;
+    desc.addressV = graphics::AddressMode::Clamp;
+    desc.addressW = graphics::AddressMode::Clamp;
+    return desc;
+}
+
+graphics::SamplerDesc LightmapSamplerDesc() noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = graphics::Filter::Trilinear;
     desc.addressU = graphics::AddressMode::Clamp;
     desc.addressV = graphics::AddressMode::Clamp;
     desc.addressW = graphics::AddressMode::Clamp;

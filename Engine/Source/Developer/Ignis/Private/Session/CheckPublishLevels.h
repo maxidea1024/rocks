@@ -20,6 +20,9 @@ enum class BakeRefusal : uint8 {
     NotWritable = 2,
     // 다른 프로세스나 세션이 그 Level을 굽고 있다.
     AlreadyBaking = 3,
+    // 프로젝트가 정적 조명을 껐다(대상 프로필 shaderSettings.allowStaticLighting). 구워도 읽는
+    // 셰이더가 없다. 특정 Level의 일이 아니라 level은 null이다.
+    StaticLightingNotAllowed = 4,
 };
 
 // IGN039 하나를 더한다. 실패: OutOfMemory.

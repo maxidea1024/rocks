@@ -86,6 +86,10 @@ struct InstanceBatch {
     // pass는 기본값이다.
     uint8 customStencilValue = 0;
     RenderStencilMask customStencilMask = RenderStencilMask::Default;
+    // base pass 묶음의 라이트맵 atlas와 UV 쌍 번호(30.6.3절 RS7e1 — 묶음 키에 들어간다)다. 다른
+    // pass와 라이트맵이 없는 묶음은 null·0이다.
+    RenderLightmapAtlasId lightmapAtlas = {};
+    uint32 lightmapTexCoordPair = 0;
 };
 
 // 화면에서 너무 작은 인스턴스를 묶음에서 빼는 한도다(51.6.7절 PP3c — velocity pass, UE

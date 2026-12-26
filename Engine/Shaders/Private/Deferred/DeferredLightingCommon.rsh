@@ -142,6 +142,7 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
     lit.shading = MakeShadingParameters(surface);
     lit.shading.objectShadowReceiver =
         GBufferSelfShadowOnly(gbuffer.perObjectData) ? ObjectShadowReceiverSelf : ObjectShadowReceiverInset;
+    lit.shading.staticLighting = gbuffer.staticLighting;
     // 산란 켬 view의 profile 픽셀은 base color 1이다(UE DeferredShadingCommon.ush:1151–1156 — F0는 위에서 실제 base
     // color로 만들었다, sky 확산 색·AO multi-bounce도 이 값).
     const bool scattering = ShadingModelUsesSubsurfaceProfile(gbuffer.shadingModel) &&

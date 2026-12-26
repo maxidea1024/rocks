@@ -24,6 +24,10 @@ struct BatchEntry {
     uint32 passKey = 0;
     // skinned 행(38.5a절 RS12a — 정적은 NoSkinRow, 키에 들어가 skinned는 행마다 나뉜다)이다.
     uint32 skinRow = NoSkinRow;
+    // 라이트맵 atlas와 UV 쌍(30.6.3절 RS7e1 — 라이트맵이 없으면 모두 0)이다.
+    uint32 lightmapIndex = 0;
+    uint32 lightmapGeneration = 0;
+    uint32 lightmapTexCoordPair = 0;
     uint32 sceneRow = 0;
     uint32 gpuRow = 0;
     // 그 행 그리기 항목 목록 안 번호다(묶음 키를 다시 읽는다).
@@ -45,7 +49,10 @@ bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
     return left.meshIndex == right.meshIndex && left.meshGeneration == right.meshGeneration &&
            left.cull == right.cull && left.materialIndex == right.materialIndex &&
            left.materialGeneration == right.materialGeneration && left.section == right.section &&
-           left.passKey == right.passKey && left.skinRow == right.skinRow;
+           left.passKey == right.passKey && left.skinRow == right.skinRow &&
+           left.lightmapIndex == right.lightmapIndex &&
+           left.lightmapGeneration == right.lightmapGeneration &&
+           left.lightmapTexCoordPair == right.lightmapTexCoordPair;
 }
 
 bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
@@ -57,6 +64,9 @@ bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
                               left.section,
                               left.passKey,
                               left.skinRow,
+                              left.lightmapIndex,
+                              left.lightmapGeneration,
+                              left.lightmapTexCoordPair,
                               left.sceneRow};
     const uint32 rightKey[] = {right.meshIndex,
                                right.meshGeneration,
@@ -66,6 +76,9 @@ bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
                                right.section,
                                right.passKey,
                                right.skinRow,
+                               right.lightmapIndex,
+                               right.lightmapGeneration,
+                               right.lightmapTexCoordPair,
                                right.sceneRow};
     for (usize index = 0; index < sizeof(leftKey) / sizeof(leftKey[0]); ++index) {
         if (leftKey[index] != rightKey[index]) {
@@ -344,11 +357,12 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
 
             const uint32 skinRow =
                 scene.Kind(row) == RenderInstanceKind::SkinnedMesh ? row : NoSkinRow;
-            if (auto pushed = entries.TryPushBack(
-                    BatchEntry{key.mesh.slot.index, key.mesh.slot.generation,
-                               static_cast<uint32>(cull), key.material.slot.index,
-                               key.material.slot.generation, key.section, passKey, skinRow, row,
-                               gpuRow, static_cast<uint32>(item), static_cast<uint32>(candidate)});
+            if (auto pushed = entries.TryPushBack(BatchEntry{
+                    key.mesh.slot.index, key.mesh.slot.generation, static_cast<uint32>(cull),
+                    key.material.slot.index, key.material.slot.generation, key.section, passKey,
+                    skinRow, key.lightmapAtlas.slot.index, key.lightmapAtlas.slot.generation,
+                    key.lightmapTexCoordPair, row, gpuRow, static_cast<uint32>(item),
+                    static_cast<uint32>(candidate)});
                 !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
             }
@@ -394,6 +408,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                             static_cast<uint32>(indices.Size()),
                             static_cast<uint32>(count)};
         batch.skinRow = entries[begin].skinRow;
+        batch.lightmapAtlas = key.lightmapAtlas;
+        batch.lightmapTexCoordPair = key.lightmapTexCoordPair;
         ApplyPassKey(pass, entries[begin].passKey, batch);
 
         if (auto pushed = batches.TryPushBack(batch); !pushed) {

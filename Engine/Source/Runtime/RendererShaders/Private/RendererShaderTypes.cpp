@@ -10,6 +10,7 @@
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderParameterLayout.h>
+#include <Shared/StaticLightingPolicy.h>
 
 #include "DepthOfFieldShaderTypeDescs.h"
 #include "DistanceFieldTraceShaderTypeDescs.h"
@@ -402,6 +403,45 @@ bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
     return ReadTraits(traitsBytes, traits) && GBufferPassFitsFormat(traits, format);
 }
 
+// base pass의 라이트맵 정책 퍼뮤테이션을 이 조합에서 컴파일하는가다(30.6.4절 RS7e1).
+bool StaticLightingPermutationNeeded(const material::MaterialShaderTraitsFixed& traits,
+                                     shader::VertexInputTypeId vertexInputType,
+                                     const shader::ShaderFormatFacts& format) noexcept {
+    return format.staticLighting && vertexInputType == StaticMeshVertexInputName.hash &&
+           StaticLightingPassNeeded(traits);
+}
+
+// 정적 조명 정책 차원이 있는 base pass 타입의 거르기다: 정책 없음은 BaseFilter 그대로, 라이트맵은
+// 받을 수 있는 조합만이다(엔진 기본 머티리얼도 같다).
+template <shader::ShaderMaterialShouldCompileFunction BaseFilter>
+bool StaticLightingPassShouldCompile(Span<const uint8> traitsBytes,
+                                     shader::VertexInputTypeId vertexInputType,
+                                     uint32 permutationId,
+                                     const shader::ShaderFormatFacts& format) noexcept {
+    if (!BaseFilter(traitsBytes, vertexInputType, permutationId, format)) {
+        return false;
+    }
+
+    if (permutationId == static_cast<uint32>(StaticLightingPolicy::None)) {
+        return true;
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    return ReadTraits(traitsBytes, traits) &&
+           StaticLightingPermutationNeeded(traits, vertexInputType, format);
+}
+
+constexpr StringView StaticLightingPolicyNames[] = {"None", "Lightmap"};
+static_assert(sizeof(StaticLightingPolicyNames) / sizeof(StaticLightingPolicyNames[0]) ==
+                  StaticLightingPolicyCount,
+              "StaticLightingPolicyNames must list every StaticLightingPolicy");
+static_assert(static_cast<uint32>(StaticLightingPolicy::None) == STATIC_LIGHTING_POLICY_NONE &&
+                  static_cast<uint32>(StaticLightingPolicy::Lightmap) ==
+                      STATIC_LIGHTING_POLICY_LIGHTMAP,
+              "StaticLightingPolicy matches Shared/StaticLightingPolicy.h");
+constexpr shader::ShaderPermutationDimension StaticLightingPolicyDimensions[] = {
+    shader::ShaderPermutationDimension::Enum("STATIC_LIGHTING_POLICY", StaticLightingPolicyNames)};
+
 // 엔진 메시 타입의 거르기: 메시 정점
 // 입력(StaticMesh·SkinnedMesh·SkinnedMeshMorph·SkinnedMeshCloth)만(velocity).
 bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
@@ -437,6 +477,16 @@ MakeMaterialPass(shader::ShaderTypeName name, StringView source, StringView entr
     return desc;
 }
 
+// 정적 조명 정책 차원이 있는 불투명 base pass다(30.6.4절 RS7e1).
+constexpr shader::ShaderTypeDesc
+MakeStaticLightingPass(shader::ShaderTypeName name, StringView source, StringView entry,
+                       uint32 stage, shader::ShaderMaterialShouldCompileFunction filter,
+                       uint32 renderPaths) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(name, source, entry, stage, filter, renderPaths);
+    desc.permutation.dimensions = StaticLightingPolicyDimensions;
+    return desc;
+}
+
 constexpr shader::ShaderTypeDesc MakeEngineMeshPass(shader::ShaderTypeName name, StringView source,
                                                     StringView entry, uint32 stage) noexcept {
     shader::ShaderTypeDesc desc =
@@ -453,12 +503,14 @@ constexpr shader::ShaderTypeDesc DepthPassVertexDesc = MakeMaterialPass(
 constexpr shader::ShaderTypeDesc DepthPassPixelDesc = MakeMaterialPass(
     DepthPassPixelType, DepthPassSource, "DepthPassPixel", shader::ShaderStagePixel,
     &MaterialPassShouldCompile<&CustomDepthPixelNeeded>, 0);
-constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeMaterialPass(
+constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeStaticLightingPass(
     ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex", shader::ShaderStageVertex,
-    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
-constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeMaterialPass(
+    &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>>,
+    shader::ShaderRenderPathForwardPlus);
+constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeStaticLightingPass(
     ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel", shader::ShaderStagePixel,
-    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
+    &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>>,
+    shader::ShaderRenderPathForwardPlus);
 // GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한 것이다(지원 머티리얼 — 모든 shading model이 두
 // 경로를 가진다, 14.2절. 다만 GBuffer D 모델은 MRT 5가 되는 형식만 — 32.3절 RS9a1).
 // 메시 pass 자원에 Polyte 정점 입력이 보이는 표면을 되찾는 자원을 더한 것이다(Docs/Design/Polyte
@@ -476,8 +528,9 @@ constexpr shader::ShaderParameterLayout PolyteSurfacePassLayouts[] = {
 constexpr shader::ShaderTypeDesc MakeGBufferPass(shader::ShaderTypeName name, StringView entry,
                                                  uint32 stage) noexcept {
     shader::ShaderTypeDesc desc =
-        MakeMaterialPass(name, GBufferSource, entry, stage, &GBufferPassShouldCompile,
-                         shader::ShaderRenderPathDeferred);
+        MakeStaticLightingPass(name, GBufferSource, entry, stage,
+                               &StaticLightingPassShouldCompile<&GBufferPassShouldCompile>,
+                               shader::ShaderRenderPathDeferred);
     desc.parameterLayouts = PolyteSurfacePassLayouts;
     return desc;
 }
@@ -4062,6 +4115,12 @@ bool SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
            (traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked);
 }
 
+bool StaticLightingPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && !TranslucentPassNeeded(traits) &&
+           !SingleLayerWaterPassNeeded(traits) && !SkyPassNeeded(traits) &&
+           (traits.shadingModels & ~ShadingModelBit(ShadingModel::Unlit)) != 0;
+}
+
 bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
                            const shader::ShaderFormatFacts& format) noexcept {
     return (traits.shadingModels & GBufferCustomDataShadingModels) == 0 ||
@@ -4160,6 +4219,15 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
                set.FindMaterialEntry(bundleId, type.nameHash, vertexInputType).IsOk();
     };
 
+    // 라이트맵 정책 퍼뮤테이션(30.6.4절 RS7e1)이다. 거르기와 같은 조건이다.
+    const auto presentLightmap = [&](const shader::ShaderTypeDesc& type, bool needed) noexcept {
+        return !needed || !StaticLightingPermutationNeeded(traits, vertexInputType, facts) ||
+               !shader::ShaderTypeAvailableInFormat(type, facts) ||
+               set.FindMaterialEntry(bundleId, type.nameHash, vertexInputType,
+                                     static_cast<uint32>(StaticLightingPolicy::Lightmap))
+                   .IsOk();
+    };
+
     // decal 영역은 경로마다 desc stage의 PS(정점 입력 축 없음)가 있어야 한다(30.5절 개정 136). 다른
     // 영역은 메시 pass 타입이 없어 그릴 수 없다.
     if (traits.domain == MaterialDomain::DeferredDecal) {
@@ -4226,6 +4294,9 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(SingleLayerWaterForwardPixelDesc, water) &&
         present(SingleLayerWaterGBufferPixelDesc, water) && present(GBufferVertexDesc, gbuffer) &&
         present(GBufferPixelDesc, gbuffer) &&
+        presentLightmap(ForwardOpaqueVertexDesc, !translucent && !water) &&
+        presentLightmap(ForwardOpaquePixelDesc, !translucent && !water) &&
+        presentLightmap(GBufferVertexDesc, gbuffer) && presentLightmap(GBufferPixelDesc, gbuffer) &&
         present(LayeredGBufferVertexDesc, !translucent && !water) &&
         present(LayeredGBufferPixelDesc, !translucent && !water) &&
         present(TranslucentVertexDesc, translucent) && present(TranslucentPixelDesc, translucent) &&

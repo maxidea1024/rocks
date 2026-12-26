@@ -1,4 +1,5 @@
 #include <Renderer/IndirectLighting.h>
+#include <RendererShaders/RendererShaderParameters.h>
 
 // 동적 GI·반사 방식 결정과 간접광 배율이다(Docs/Design/Renderer 35.2절 RS11a).
 namespace rocks::render {
@@ -140,6 +141,21 @@ ResolveIndirectLightingMethods(const PostSettings& post, RenderPath path,
     return out;
 }
 
+bool DynamicGiReplacesBakedDiffuse(const IndirectLightingResolution& resolution) noexcept {
+    return resolution.gi == DynamicGiMethod::Radia;
+}
+
+void TurnOffBakedDiffuse(ViewConstants& constants) noexcept {
+    shader::ShaderFloat4& scale = constants.precomputedIndirectLightingColorScale;
+    scale = {0.0f, 0.0f, 0.0f, scale.w};
+}
+
+RenderSkyLightDiffuse SkyLightDiffuseWithDynamicGi(RenderSkyLightDiffuse baked,
+                                                   bool lightmapKeepsBaked) noexcept {
+    const bool keeps = lightmapKeepsBaked && baked != RenderSkyLightDiffuse::Dynamic;
+    return keeps ? RenderSkyLightDiffuse::BakedInLightmap : RenderSkyLightDiffuse::Dynamic;
+}
+
 IndirectLightingScales
 ComputeIndirectLightingScales(const PostSettings& post,
                               const IndirectLightingResolution& resolution) noexcept {
@@ -148,7 +164,7 @@ ComputeIndirectLightingScales(const PostSettings& post,
     // Radia가 GI를 맡으면 라이트맵 GI를 끈다(UE R/SceneRendering.cpp:2052–2067). 반사 capture는
     // 끄지 않는다(37.5o절 RDD134).
     out.precomputedDiffuse =
-        resolution.gi == DynamicGiMethod::Radia ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
+        DynamicGiReplacesBakedDiffuse(resolution) ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
     out.precomputedSpecular = out.indirect;
     return out;
 }

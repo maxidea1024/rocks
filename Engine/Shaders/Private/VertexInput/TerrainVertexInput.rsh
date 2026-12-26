@@ -257,7 +257,7 @@ float3 VertexInputGetVertexLightingPosition(VertexInputVaryings varyings) {
 // bilinear로 다시 읽어 만들고 정점 법선·tangent 값도 그 기저다(UE VertexFactoryGetPerPixelTangentBasis —
 // :392–403, VertexNormal = TangentToWorld[2]). 양면 부호·UnMirrored는 1이다(UE :515–524).
 MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool isFrontFace) {
-    MaterialPassInstance = LoadGpuSceneInstance(varyings.instanceIndex);
+    MaterialPassInstance = LoadGpuSceneInstance(VertexInputGetInstanceIndex(varyings));
     [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
         MaterialPassTexCoords[channel] = float2(0.0, 0.0);
     }

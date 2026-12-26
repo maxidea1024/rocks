@@ -904,6 +904,34 @@ TEST(BakeSceneExtract_LodInstances) {
     CHECK(result.scene.meshes.Size() == 1);
     CHECK(result.scene.instances.Size() == CornellInstances);
     CHECK(InstanceCount(result, fixture.PartKey(CornellPart::Floor)) == 1);
+    CHECK(CountCode(result, IgnisDiagnosticCode::LodLightmapUvMismatch) == 0);
+}
+
+// 14.8.4절 5항: 크게 줄인 LOD의 라이트맵 UV가 LOD 0과 2 texel 넘게 어긋나면 메시·LOD마다 한 번
+// 알린다. 굽기는 그대로 LOD 0만 한다.
+TEST(BakeSceneExtract_ReducedLodUvMismatch) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    BakeTestMeshSpec spec;
+    spec.uvs = BakeTestUvs::Sphere;
+    spec.reducedLods = 1;
+    spec.reducedPercent = 0.05f;
+    spec.lightMapResolution = StaticMeshComponent::MaxOverriddenLightMapRes;
+    auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(made));
+    fixture.mesh = made.Value();
+    REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    CHECK(result.scene.meshes.Size() == 1);
+    CHECK(result.scene.instances.Size() == CornellInstances);
+    REQUIRE(CountCode(result, IgnisDiagnosticCode::LodLightmapUvMismatch) == 1);
+    for (const auto& diagnostic : result.diagnostics) {
+        if (diagnostic.code == IgnisDiagnosticCode::LodLightmapUvMismatch) {
+            CHECK(diagnostic.severity == IgnisDiagnosticSeverity::Warning);
+            CHECK(diagnostic.detail == 1);
+        }
+    }
 }
 
 // 14.8.7절 부분 굽기: buildLevels = 주 Level이면 다른 Level 메시는 OccluderOnly·할당 없음이고 그

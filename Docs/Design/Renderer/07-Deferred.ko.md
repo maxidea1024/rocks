@@ -85,7 +85,7 @@ DeferredLightingPass (전체 화면 PS, 렌더 타깃은 SceneColor 하나·가�
 | 반사 capture cube array | 1 | 1 |
 | BRDF LUT · sky light cube(30.2절 — Deferred는 둘 다, Forward+·투명은 UE `EnvBRDFApprox`라 cube만) | 2 | 1 |
 | sky irradiance SH 8×1 텍스처(30.2절 RS7a2) | 1 | 1 |
-| 정적 조명(라이트맵 또는 프로브) | 0(base pass에서 처리) | 0–2 |
+| 정적 조명(라이트맵 또는 볼륨 — 30.6.12절) | 0(base pass에서 처리) | 0–3 |
 | 동적 GI cache | 0–1 | 0–1 |
 | 광원 함수·IES atlas(RS9) | 0–1 | 0–1 |
 | DBuffer(Forward+ decal, 퍼뮤테이션) | 0 | 0–3 |
@@ -96,7 +96,7 @@ DeferredLightingPass (전체 화면 PS, 렌더 타깃은 SceneColor 하나·가�
 
 Scene 머티리얼(DepthFade·SceneColor·SceneDepth·SceneTexture 노드)의 투명 pass는 장면 깊이와 색 복사본 2장, GBuffer id를 쓰면 GBuffer A–D 4장, AmbientOcclusion id를 쓰면 화면 AO 1장, 최대 7장을 더 묶는다(28.7절·28.7.1절). 경로가 실행 중에 갈려 Forward+만 쓰는 형식에서도 GBuffer 넷을 지우지 못한다. 16장 형식(GLES·D3D11)에서 그 머티리얼의 텍스처 몫이 그만큼 줄고, 넘으면 위 제약대로 그 형식 쿠킹 오류다. GBuffer·AO는 정수 Load라 샘플러 slot은 늘지 않는다.
 
-- `GBuffer` pass의 렌더러 합계는 정적 조명(라이트맵 또는 프로브) 0–2뿐이고, depth 계열 pass(`Depth`·`DepthVelocity`·`DepthAux`·`ShadowDepth`·`Velocity`)는 0이다.
+- `GBuffer` pass의 렌더러 합계는 정적 조명 0–3과 sky 조도 0–1(RS7e2)뿐이고, depth 계열 pass(`Depth`·`DepthVelocity`·`DepthAux`·`ShadowDepth`·`Velocity`)는 0이다.
 - 머티리얼 텍스처가 형식 상한을 넘으면 셰이더 워커의 형식별 상한 검사가 그 (머티리얼, pass, 퍼뮤테이션, 형식)의 쿠킹 오류를 낸다. 머티리얼 컴파일러는 번역 때 프로필 형식마다 이 값을 계산해 편집기·쿠커 진단에 보여 준다(머티리얼 시스템 5.4절 V9, RQ18).
 - GLES·D3D11 형식에서는 선택 자원을 모두 켠 조합(합계 15)에 머티리얼 텍스처가 1개만 남고, 정적 조명 2·GI·atlas·DBuffer만 켜도(합계 13) 3개다. 이런 조합의 실제 영향은 머티리얼 시스템 측정 MM5로 본다. 데스크톱 형식은 형식 상한이 넓어 같은 조합에서도 남는다(공유 샘플러 전에는 위 샘플러 문단의 상한).
 - 표 밖 자원(개정 514): Forward+ SSR 2장(34.2절 RS10d), rect light atlas 1장, 지형 정점 입력의 heightmap 1장·instance buffer 1장이 더 묶일 수 있다. D3D11 형식은 typed buffer도 SRV로 센다. 그래서 D3D11 지형 PS는 SSR을 컴파일하지 않는다(34.2절).
