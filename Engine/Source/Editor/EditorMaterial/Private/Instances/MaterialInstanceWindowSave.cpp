@@ -226,6 +226,12 @@ Result<AssetId> MaterialInstanceWindow::SaveLayerChildTo(StringView path, Guid l
         return SaveResult::Failure(ErrorCode::NotFound);
     }
 
+    // 노드의 목록에 없는 함수를 넣으면 번역이 거절한다.
+    const bool isPlaced = !editing_->Layers().choices.isLimited;
+    if (isPlaced && editing_->AreLayersReadOnly()) {
+        return SaveResult::Failure(ErrorCode::PermissionDenied);
+    }
+
     const MaterialLayerScope scope{slot == MaterialLayerSlot::Layer
                                        ? material::ParameterScopeKind::Layer
                                        : material::ParameterScopeKind::LayerBlend,
@@ -249,6 +255,10 @@ Result<AssetId> MaterialInstanceWindow::SaveLayerChildTo(StringView path, Guid l
         return made;
     }
 
+    if (!isPlaced) {
+        return made;
+    }
+
     // 자리의 override는 함수가 바뀌면서 지워진다.
     using Change = Delegate<Result<bool>(MaterialLayerStackView&)>;
     const Guid child = made.Value().value;
@@ -258,7 +268,13 @@ Result<AssetId> MaterialInstanceWindow::SaveLayerChildTo(StringView path, Guid l
             return Result<bool>::Success(
                 SetMaterialLayerFunction(at, FindMaterialLayer(at, layerId), slot, child));
         }));
-    return placed ? Move(made) : SaveResult::Failure(placed.Error());
+    if (!placed) {
+        Log::Error(LogEditorMaterial,
+                   "The new function instance '{Path}' could not be put in its layer ({Error})",
+                   path, ErrorCodeName(placed.Error()));
+    }
+
+    return made;
 }
 
 void MaterialInstanceWindow::NotifySaved(AssetId asset) noexcept {

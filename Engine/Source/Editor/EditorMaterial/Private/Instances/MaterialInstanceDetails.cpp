@@ -371,6 +371,7 @@ void MaterialInstanceDetails::Update() noexcept {
     const uint64 revision = args_.editing->Document().Revision();
     const bool checksTextures = ChecksMaterialInstanceTextures();
     if (revision == seenRevision_ && checksTextures == checkedTextures_ &&
+        IsReadOnly() == shown_.isReadOnly && AreLayersReadOnly() == shown_.areLayersReadOnly &&
         !textures_.HasChanges(*args_.packages)) {
         return;
     }
@@ -385,7 +386,8 @@ void MaterialInstanceDetails::Update() noexcept {
     checkedTextures_ = checksTextures;
     bool isSame = now.rows.Size() == shown_.rows.Size() &&
                   now.unknownOverrides == shown_.unknownOverrides && now.error == shown_.error &&
-                  now.hasParent == shown_.hasParent;
+                  now.hasParent == shown_.hasParent && now.isReadOnly == shown_.isReadOnly &&
+                  now.areLayersReadOnly == shown_.areLayersReadOnly;
     for (usize index = 0; isSame && index < now.rows.Size(); ++index) {
         isSame =
             now.rows[index] == shown_.rows[index] && now.findings[index] == shown_.findings[index];
@@ -1051,6 +1053,8 @@ Result<void> MaterialInstanceDetails::ReadShownState(ShownState& out) noexcept {
     out.unknownOverrides = editing.UnknownOverrideCount();
     out.error = editing.ListError();
     out.hasParent = HasParent();
+    out.isReadOnly = IsReadOnly();
+    out.areLayersReadOnly = AreLayersReadOnly();
     return CheckTextures(out);
 }
 

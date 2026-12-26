@@ -39,7 +39,8 @@ struct MaterialLayerHeaderArgs {
     AssetId blend{};
     // 눈 단추다. isIsolating은 Alt를 누른 채인가다(그 레이어와 배경만 보인다).
     Delegate<void(bool isIsolating)> toggleVisible{};
-    Delegate<void(StringView name)> rename{};
+    // 바꾸지 못했으면 거짓이다. 그러면 칸이 앞 이름을 다시 보인다.
+    Delegate<bool(StringView name)> rename{};
     Delegate<void()> unlink{};
     Delegate<void()> remove{};
     // moved 레이어를 이 레이어의 바로 위나 바로 아래에 끼운다.

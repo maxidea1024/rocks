@@ -2,6 +2,7 @@
 #include "MaterialLayerTestBench.h"
 
 #include <Base/Compiler.h>
+#include <MaterialCook/MaterialLayerNodePlace.h>
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.h>
@@ -35,7 +36,7 @@ TEST(MaterialLayerNode_WritesWhatItReads) {
     REQUIRE(bench.ok);
     MaterialLayerStackView stack(bench.env.allocator);
     REQUIRE(ReadBaseStack(bench, stack) && stack.layers.Size() == 2);
-    const Name type = bench.Intern(editor::AttributeLayersNodeTypeName);
+    const Name type = bench.Intern(AttributeLayersNodeTypeName);
     bool isSame = false;
     REQUIRE(WithBorrow<Material>(
         bench.set->Registry(), RepresentativeOf(*bench.set, BaseMaterialId),

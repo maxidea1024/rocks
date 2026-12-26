@@ -161,6 +161,8 @@ private:
         usize unknownOverrides = 0;
         ErrorCode error = ErrorCode::None;
         bool hasParent = false;
+        bool isReadOnly = false;
+        bool areLayersReadOnly = false;
     };
 
     // 한 번에 더할 줄들이다. Inspector가 받을 때까지 줄이 빌리는 것을 갖는다.
@@ -268,8 +270,9 @@ private:
     void ResetLayers() noexcept;
     void DropLayer(Guid moved, Guid target, bool isAbove) noexcept;
     // layerId 레이어의 번호로 change를 부른다(undo 하나). 실패는 로그에 남긴다.
-    void EditLayer(Guid layerId, StringView title, const LayerChange& change) noexcept;
-    void EditLayers(StringView title,
+    // 바꿨으면 참이다. 실패는 로그에 남긴다.
+    bool EditLayer(Guid layerId, StringView title, const LayerChange& change) noexcept;
+    bool EditLayers(StringView title,
                     const Delegate<Result<bool>(MaterialLayerStackView&)>& change) noexcept;
 
     Allocator& allocator_;

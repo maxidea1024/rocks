@@ -7,7 +7,6 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
-#include <Core/Text/StringView.h>
 
 namespace rocks {
 
@@ -23,10 +22,6 @@ class NodePropertyWriter;
 } // namespace rocks::nodegraph
 
 namespace rocks::editor {
-
-// 레이어 노드의 종류다. 머티리얼은 둘 가운데 하나만, 하나만 가질 수 있다.
-inline constexpr StringView AttributeLayersNodeTypeName = "Material.AttributeLayers";
-inline constexpr StringView LayerStackNodeTypeName = "Material.LayerStack";
 
 // 레이어 노드의 속성에 stack을 defaultLayers로 쓴다. 링크 상태와 지운 부모 레이어는 노드에 자리가
 // 없어 버린다. 읽기는 ReadMaterialLayerStack이다. 오류: 할당 실패, NodePropertyWriter의 오류.

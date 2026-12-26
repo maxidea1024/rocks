@@ -428,26 +428,48 @@ TEST(MaterialInstanceWindow_SavesSiblingAndChild) {
     CHECK(bench.window->SaveChildTo("/Game/Rocks/MI_Late").Error() == ErrorCode::NotReady);
 }
 
-// 레이어의 Save Child는 그 자리 함수의 인스턴스를 만들어 자리에 넣는다. undo는 자리만 되돌린다.
-TEST(MaterialInstanceWindow_SavesALayerChild) {
-    WindowBench bench;
-    REQUIRE(bench.ok && bench.FillRock(false));
+namespace {
+
+constexpr StringView ChildPath = "/Game/Rocks/ML_Moss_Inst";
+constexpr Guid MossLayerId{0x4d4b, 1};
+
+// 바탕 머티리얼에 같은 함수를 쓰는 레이어 둘을 두고 그 함수를 준다(실패하면 null이다). isLimited면
+// 그 함수만 쓸 수 있는 Layer Stack이다.
+AssetId AddMossLayers(WindowBench& bench, bool isLimited) noexcept {
     InstanceAssetBench& assets = bench.assets;
-    constexpr StringView ChildPath = "/Game/Rocks/ML_Moss_Inst";
-    constexpr Guid MossLayerId{0x4d4b, 1};
+    if (!bench.ok || !bench.FillRock(false)) {
+        return {};
+    }
+
     const AssetId moss = assets.MakeAsset<MaterialFunction>("/Game/Rocks/ML_Moss");
-    REQUIRE(assets.With<MaterialFunction>(moss, [&](MaterialFunction& value) noexcept {
-        value.usage = material::MaterialFunctionUsage::Layer;
-        return editor::FillNewMaterialFunctionGraph(bench.catalog, value.usage, value.graph,
-                                                    value.layout)
-            .IsOk();
-    }));
+    const bool isFilled =
+        assets.With<MaterialFunction>(moss, [&](MaterialFunction& value) noexcept {
+            value.usage = material::MaterialFunctionUsage::Layer;
+            return editor::FillNewMaterialFunctionGraph(bench.catalog, value.usage, value.graph,
+                                                        value.layout)
+                .IsOk();
+        });
     const material_layer_test::NodeLayer layers[] = {
         {editor::MaterialBackgroundLayerId, "Background", moss, {}},
         {MossLayerId, "Moss", moss, {}}};
-    REQUIRE(material_layer_test::AddLayerNode(assets.env, assets.Packages(),
-                                              assets.Open(assets.rock), layers));
-    REQUIRE(assets.Packages().MarkDirty(assets.rock) && bench.Open(bench.instance));
+    const ObjectHandle rock = assets.Open(assets.rock);
+    const bool isAdded =
+        isFilled &&
+        (isLimited
+             ? material_layer_test::AddLayerStackNode(assets.env, assets.Packages(), rock, layers,
+                                                      moss)
+             : material_layer_test::AddLayerNode(assets.env, assets.Packages(), rock, layers));
+    return isAdded && assets.Packages().MarkDirty(assets.rock) ? moss : AssetId{};
+}
+
+} // namespace
+
+// 레이어의 Save Child는 그 자리 함수의 인스턴스를 만들어 자리에 넣는다. undo는 자리만 되돌린다.
+TEST(MaterialInstanceWindow_SavesALayerChild) {
+    WindowBench bench;
+    InstanceAssetBench& assets = bench.assets;
+    const AssetId moss = AddMossLayers(bench, false);
+    REQUIRE(!moss.IsNull() && bench.Open(bench.instance));
     editor::MaterialInstanceEditing& editing = *bench.window->Editing();
     REQUIRE(editing.Layers().own.layers.Size() == 2);
 
@@ -480,6 +502,21 @@ TEST(MaterialInstanceWindow_SavesALayerChild) {
     CHECK(
         bench.window->SaveLayerChildTo(ChildPath, MossLayerId, MaterialLayerSlot::Layer).Error() ==
         ErrorCode::NotReady);
+}
+
+// 쓸 레이어를 정한 Layer Stack이면 새 함수는 목록에 없다. 만들기만 하고 자리는 그대로 둔다.
+TEST(MaterialInstanceWindow_KeepsAListedLayer) {
+    WindowBench bench;
+    const AssetId moss = AddMossLayers(bench, true);
+    REQUIRE(!moss.IsNull() && bench.Open(bench.instance));
+    editor::MaterialInstanceEditing& editing = *bench.window->Editing();
+    REQUIRE(editing.Layers().own.layers.Size() == 2 && editing.Layers().choices.isLimited);
+    const Result<AssetId> child =
+        bench.window->SaveLayerChildTo(ChildPath, MossLayerId, MaterialLayerSlot::Layer);
+    REQUIRE(child);
+    CHECK(bench.assets.FunctionParentOf(child.Value()) == moss);
+    CHECK(editing.Layers().own.layers[1].value.layer == moss.value);
+    CHECK(editing.Document().History().UndoCount() == 0);
 }
 
 } // namespace material_instance_window_tests_file

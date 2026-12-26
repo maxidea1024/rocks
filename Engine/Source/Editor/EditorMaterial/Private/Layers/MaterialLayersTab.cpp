@@ -9,7 +9,6 @@
 #include "MaterialLayerNode.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -21,6 +20,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialLayerNodePlace.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphReadView.h>
@@ -34,31 +34,6 @@ namespace {
 
 // 임시 인스턴스의 id를 머티리얼의 id에서 만드는 값이다.
 constexpr StringView LayersInstanceDomain = "rocks.material-editor-layers";
-
-struct LayerNodePlace {
-    const nodegraph::Graph* graph = nullptr;
-    const nodegraph::GraphNode* node = nullptr;
-};
-
-// 머티리얼에 하나뿐인 레이어 노드다. 없으면 비었다.
-LayerNodePlace FindLayerNode(const nodegraph::GraphDocument& document, NamePool& names) noexcept {
-    for (const StringView type : {AttributeLayersNodeTypeName, LayerStackNodeTypeName}) {
-        const auto name = names.TryFind(type);
-        if (!name) {
-            continue;
-        }
-
-        for (const nodegraph::Graph& graph : document.graphs) {
-            for (const nodegraph::GraphNode& node : graph.nodes) {
-                if (node.type == name.Value()) {
-                    return {.graph = &graph, .node = &node};
-                }
-            }
-        }
-    }
-
-    return {};
-}
 
 } // namespace
 
@@ -228,7 +203,7 @@ Result<void> MaterialLayersTab::WriteLayers(StringView title,
 
         const nodegraph::GraphReadView view = read.Value().View();
         NamePool& names = *args_.packages->Registry().Names();
-        const LayerNodePlace place = FindLayerNode(view.Document(), names);
+        const MaterialLayerNodePlace place = FindMaterialLayerNode(view.Document(), names);
         const material::MaterialNodeDefinition* definition =
             place.node != nullptr ? args_.catalog->Catalog().Find(place.node->type) : nullptr;
         if (definition == nullptr) {

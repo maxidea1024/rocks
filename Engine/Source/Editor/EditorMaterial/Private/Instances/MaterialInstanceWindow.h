@@ -33,6 +33,7 @@ namespace rocks::ui {
 class CommandList;
 class CommandSet;
 class DockManager;
+class PropertyGrid;
 
 } // namespace rocks::ui
 
@@ -187,9 +188,10 @@ public:
 
     // 경로를 묻고, 레이어의 한 자리에서 덮은 값을 담은 함수 인스턴스를 만들어 그 자리에
     // 넣는다(15.8절 7). 그 자리의 override는 지운다. 만들기는 되돌릴 수 없고 넣기는 되돌릴 수 있다.
+    // 노드가 고를 함수를 정한 Layer Stack이면 만들기만 한다.
     void SaveLayerChild(Guid layerId, MaterialLayerSlot slot) noexcept;
-    // 물은 다음의 만들기다. 오류: 위와 같고, 자리가 비었거나 없으면 NotFound. 자리에 넣지 못하면 그
-    // 오류이고 만든 에셋은 남는다.
+    // 물은 다음의 만들기다. 오류: 위와 같고, 자리가 비었거나 없으면 NotFound, 레이어를 고칠 수
+    // 없으면 PermissionDenied. 만든 뒤에 자리에 넣지 못하면 로그만 남긴다.
     Result<AssetId> SaveLayerChildTo(StringView path, Guid layerId,
                                      MaterialLayerSlot slot) noexcept;
 
@@ -259,6 +261,7 @@ private:
     // (MaterialInstanceWindowLayersCheck.cpp). 부모는 되돌린다.
     Result<AssetId> MakeCheckLayersParent() noexcept;
     bool CheckLayers(const PanelSelfCheckContext& context) noexcept;
+    bool CheckLayerRows(ui::PropertyGrid& grid, const PanelSelfCheckContext& context) noexcept;
     // 함수 인스턴스의 편집을 적용한다.
     bool CheckApply(const PanelSelfCheckContext& context) noexcept;
 

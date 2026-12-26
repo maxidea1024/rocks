@@ -25,6 +25,7 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <MaterialCook/MaterialLayerNodePlace.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <Object/NativeClass.h>
@@ -105,18 +106,26 @@ bool MaterialInstanceWindow::CheckLayers(const PanelSelfCheckContext& context) n
 
     const Result<AssetId> before = ReadMaterialInstanceParent(assets_->Packages(), instance_);
     ui::PropertyGrid* grid = FindCheckGrid(*layerDetails_->Element());
-    if (!before || grid == nullptr || !SetCheckParent(parent.Value()) ||
-        editing_->Layers().own.layers.Size() != 2 ||
-        !docks_->ActivateTab(MaterialInstanceEditorLayersTab)) {
+    if (!before || grid == nullptr) {
         return false;
     }
 
+    const bool passed =
+        SetCheckParent(parent.Value()) && editing_->Layers().own.layers.Size() == 2 &&
+        docks_->ActivateTab(MaterialInstanceEditorLayersTab) && CheckLayerRows(*grid, context);
+    // 다음 검사는 앞의 부모와 세부 탭에서 한다. 실패해도 되돌린다.
+    const bool isActive = docks_->ActivateTab(MaterialInstanceEditorDetailsTab).IsOk();
+    return SetCheckParent(before.Value()) && context.drawFrames.Execute() && isActive && passed;
+}
+
+bool MaterialInstanceWindow::CheckLayerRows(ui::PropertyGrid& grid,
+                                            const PanelSelfCheckContext& context) noexcept {
     // 이끼의 레이어를 펼쳐 값 하나를 켠다. 메뉴는 그 레이어의 에셋 칸이다.
     bool passed = context.drawFrames.Execute();
     for (const StringView name : {MaterialCheckMossName, StringView("Layer Parameters"),
                                   StringView("Blend Parameters"), MaterialCheckLayerGroup}) {
-        const uint64 key = FindCheckRow(grid->Source(), 0, name);
-        passed = key != 0 && grid->SetExpanded(key, true) && passed;
+        const uint64 key = FindCheckRow(grid.Source(), 0, name);
+        passed = key != 0 && grid.SetExpanded(key, true) && passed;
     }
 
     const Span<const MaterialInstanceRow> rows = editing_->Rows();
@@ -129,15 +138,18 @@ bool MaterialInstanceWindow::CheckLayers(const PanelSelfCheckContext& context) n
     FieldValue isOverridden(allocator_);
     isOverridden.kind = ValueKind::Bool;
     isOverridden.boolean = true;
-    passed = coverage < rows.Size() &&
+    const bool isFound = coverage < rows.Size();
+    passed = isFound &&
              SetCheckValue(editing_->RowObject(coverage), "isOverridden", isOverridden) && passed;
     passed = preview_->SelfCheckPicture(context, LayersCheckCapture, false) &&
              preview_->Notice() == MaterialPreviewNotice::None && passed;
     passed = CaptureTextMenu(FindCheckCombo(*layerDetails_->Element()), LayersCheckMenuCapture,
                              context) &&
              passed;
-    return docks_->ActivateTab(MaterialInstanceEditorDetailsTab).IsOk() &&
-           SetCheckParent(before.Value()) && context.drawFrames.Execute() && passed;
+    // 남기면 부모를 되돌린 뒤 쓰이지 않는 override로 보인다.
+    isOverridden.boolean = false;
+    return isFound && SetCheckValue(editing_->RowObject(coverage), "isOverridden", isOverridden) &&
+           passed;
 }
 
 } // namespace rocks::editor

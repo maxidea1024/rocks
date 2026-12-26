@@ -10,9 +10,11 @@
 #include <Material/Material.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
 #include <ObjectSerialization/StructRecord.h>
 
-// 시험 머티리얼에 놓는 레이어 노드(Material Attribute Layers)다.
+// 시험 머티리얼에 놓는 레이어 노드다.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace material_layer_test {
@@ -27,11 +29,13 @@ struct NodeLayer {
     AssetId blend{};
 };
 
-// material의 그래프에 레이어 노드 하나를 이어지지 않은 채 더한다. 기록은 없다.
-inline bool AddLayerNode(asset_test::AssetEnv& env, EditorPackageSet& set, ObjectHandle material,
-                         Span<const NodeLayer> layers) noexcept {
+// material의 그래프에 레이어 노드 하나를 이어지지 않은 채 더한다. 기록은 없다. properties는 종류의
+// 속성이고 레이어는 이 함수가 채운다.
+template <class Properties>
+bool AddLayerNodeOf(asset_test::AssetEnv& env, EditorPackageSet& set, ObjectHandle material,
+                    StringView typeName, Properties& properties,
+                    Span<const NodeLayer> layers) noexcept {
     ObjectRegistry& registry = set.Registry();
-    material::AttributeLayersProperties properties(registry.ObjectAllocator());
     for (const NodeLayer& from : layers) {
         material::LayerStackLayer layer(registry.ObjectAllocator());
         layer.layerId = from.id;
@@ -43,9 +47,8 @@ inline bool AddLayerNode(asset_test::AssetEnv& env, EditorPackageSet& set, Objec
         }
     }
 
-    auto lease = env.types.AcquireValueType(
-        GeneratedType<material::AttributeLayersProperties>::Id(), TypeKind::Struct);
-    auto type = env.names.TryIntern("Material.AttributeLayers");
+    auto lease = env.types.AcquireValueType(GeneratedType<Properties>::Id(), TypeKind::Struct);
+    auto type = env.names.TryIntern(typeName);
     if (!lease || !type) {
         return false;
     }
@@ -62,6 +65,24 @@ inline bool AddLayerNode(asset_test::AssetEnv& env, EditorPackageSet& set, Objec
                       !value.graph.graphs.IsEmpty() &&
                       value.graph.graphs[0].nodes.TryPushBack(Move(node));
            });
+}
+
+// Material Attribute Layers 노드다.
+inline bool AddLayerNode(asset_test::AssetEnv& env, EditorPackageSet& set, ObjectHandle material,
+                         Span<const NodeLayer> layers) noexcept {
+    material::AttributeLayersProperties properties(set.Registry().ObjectAllocator());
+    return AddLayerNodeOf(env, set, material, "Material.AttributeLayers", properties, layers);
+}
+
+// 레이어에 available만 쓸 수 있는 Material Layer Stack 노드다.
+inline bool AddLayerStackNode(asset_test::AssetEnv& env, EditorPackageSet& set,
+                              ObjectHandle material, Span<const NodeLayer> layers,
+                              AssetId available) noexcept {
+    material::LayerStackProperties properties(set.Registry().ObjectAllocator());
+    material::MaterialAssetReference reference;
+    reference.assetId = available;
+    return properties.availableLayers.TryPushBack(reference) &&
+           AddLayerNodeOf(env, set, material, "Material.LayerStack", properties, layers);
 }
 
 } // namespace material_layer_test

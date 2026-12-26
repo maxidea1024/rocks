@@ -13,6 +13,7 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialLayerNodePlace.h>
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
@@ -47,50 +48,17 @@ Result<Guid> ReadReference(nodegraph::NodePropertyReader& reader, StringView fie
     return reference.Value().ReadGuid("assetId", Guid{});
 }
 
-// 머티리얼의 레이어 노드다. 머티리얼마다 하나만 있을 수 있다.
-struct RootLayerNode {
-    // 없으면 null이다.
-    const nodegraph::GraphNode* node = nullptr;
-    // Layer Stack 노드다.
-    bool isStack = false;
-};
-
-Result<RootLayerNode> FindRootLayerNode(ObjectRegistry& registry, const Material& root) noexcept {
-    NamePool& names = *registry.Names();
-    auto attributeLayers = names.TryIntern("Material.AttributeLayers");
-    auto layerStack = names.TryIntern("Material.LayerStack");
-    if (!attributeLayers || !layerStack) {
-        return Result<RootLayerNode>::Failure(!attributeLayers ? attributeLayers.Error()
-                                                               : layerStack.Error());
-    }
-
-    for (const nodegraph::Graph& graph : root.graph.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            const bool isStack = node.type == layerStack.Value();
-            if (isStack || node.type == attributeLayers.Value()) {
-                return Result<RootLayerNode>::Success({.node = &node, .isStack = isStack});
-            }
-        }
-    }
-
-    return Result<RootLayerNode>::Success({});
-}
-
 // 루트 주 그래프 레이어 노드의 defaultLayers다(노드가 없으면 false).
 Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
                             Array<MaterialLayerView>& out) noexcept {
-    const auto found = FindRootLayerNode(registry, root);
-    if (!found) {
-        return Result<bool>::Failure(found.Error());
-    }
-
-    if (found.Value().node == nullptr) {
+    const MaterialLayerNodePlace found = FindMaterialLayerNode(root.graph, *registry.Names());
+    if (found.node == nullptr) {
         return Result<bool>::Success(false);
     }
 
-    const nodegraph::GraphNode& node = *found.Value().node;
+    const nodegraph::GraphNode& node = *found.node;
     SystemAllocator scratch;
-    const TypeSchema& schema = found.Value().isStack
+    const TypeSchema& schema = found.isStack
                                    ? GeneratedType<material::LayerStackProperties>::Schema()
                                    : GeneratedType<material::AttributeLayersProperties>::Schema();
     auto reader =
@@ -644,14 +612,15 @@ Result<void> ReadMaterialLayerChoices(ObjectRegistry& registry, const ObjectAcce
         return Result<void>::Failure(root.Error());
     }
 
-    const auto found = FindRootLayerNode(registry, *root.Value());
-    if (!found || found.Value().node == nullptr || !found.Value().isStack) {
-        return found ? Result<void>::Success() : Result<void>::Failure(found.Error());
+    const MaterialLayerNodePlace found =
+        FindMaterialLayerNode(root.Value()->graph, *registry.Names());
+    if (!found.isStack) {
+        return Result<void>::Success();
     }
 
     SystemAllocator scratch;
     auto reader = nodegraph::NodePropertyReader::Open(
-        scratch, found.Value().node->properties.bytes.View(),
+        scratch, found.node->properties.bytes.View(),
         GeneratedType<material::LayerStackProperties>::Schema());
     if (!reader) {
         return Result<void>::Failure(reader.Error());

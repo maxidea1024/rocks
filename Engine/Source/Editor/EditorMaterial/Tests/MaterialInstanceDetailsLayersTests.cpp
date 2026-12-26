@@ -233,6 +233,28 @@ TEST(MaterialInstanceDetailsLayers_AssetRow) {
     CHECK(panel.childSlot == MaterialLayerSlot::Blend);
 }
 
+// 탭이 열린 채 읽기 전용이 되면 단추가 꺼지고, 풀리면 다시 켜진다.
+TEST(MaterialInstanceDetailsLayers_FollowsReadOnly) {
+    LayerInstanceBench bench;
+    REQUIRE(bench.ok && bench.Start());
+    LayersPanel layers(bench);
+    DetailsPanel& panel = layers.panel;
+    REQUIRE(panel.ready);
+    MaterialLayerHeader* header = layers.Header(Moss);
+    REQUIRE(header != nullptr && header->EyeButton()->IsEnabled());
+    for (const bool isReadOnly : {true, false}) {
+        bench.instances->Document().SetReadOnly(isReadOnly);
+        panel.details->Update();
+        header = layers.Header(Moss);
+        REQUIRE(header != nullptr);
+        CHECK(header->EyeButton()->IsEnabled() == !isReadOnly);
+        CHECK(header->RemoveButton()->IsEnabled() == !isReadOnly);
+        auto* add = panel.FindInRow<ui::Button>({LayersRoot, LayersRoot});
+        REQUIRE(add != nullptr);
+        CHECK(add->IsEnabled() == !isReadOnly);
+    }
+}
+
 // 스택이 없으면 까닭만 보인다.
 TEST(MaterialInstanceDetailsLayers_WithoutAStack) {
     MaterialInstanceBench bench;

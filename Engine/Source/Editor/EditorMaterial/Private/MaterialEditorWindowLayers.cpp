@@ -152,14 +152,14 @@ bool MaterialEditorWindow::SelfCheckLayers(const PanelSelfCheckContext& context)
     };
     const bool wasOpen = docks_->IsOpen(MaterialEditorLayersTab);
     const auto functions = MakeMaterialCheckLayers(allocator_, *assets_, *cookCatalog_);
-    if (!expect(functions && docks_->OpenTab(MaterialEditorLayersTab).IsOk() && draw() &&
-                    IsShowingLayers() && layers_->Editing() != nullptr && layerCount() == 0,
-                "the tab is empty without a layer node")) {
-        return false;
-    }
+    const bool isOpen =
+        expect(functions && docks_->OpenTab(MaterialEditorLayersTab).IsOk() && draw() &&
+                   IsShowingLayers() && layers_->Editing() != nullptr && layerCount() == 0,
+               "the tab is empty without a layer node");
 
     canvas_->ClearSelection();
-    const bool isAdded = expect(AddNodeFromMenu({}, LayerNodeMenuName), "the layer node is added");
+    const bool isAdded =
+        isOpen && expect(AddNodeFromMenu({}, LayerNodeMenuName), "the layer node is added");
     if (isAdded && expect(draw() && layerCount() == 1, "the new node has a background layer")) {
         const MaterialCheckLayers& made = functions.Value();
         const auto filled = layers_->Editing()->EditLayers(

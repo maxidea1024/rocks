@@ -385,14 +385,14 @@ Result<SharedPtr<ui::Element>> MaterialInstanceDetails::MakeLayerHeader(Allocato
         }
     });
     args.rename =
-        Delegate<void(StringView)>::CreateLambda([weak, layerId](StringView name) noexcept {
-            if (const auto self = weak.Lock()) {
-                self->EditLayer(layerId, RenameLayerTitle,
-                                LayerChange::CreateLambda(
-                                    [name](MaterialLayerStackView& at, usize found) noexcept {
-                                        return RenameMaterialLayer(at, found, name);
-                                    }));
-            }
+        Delegate<bool(StringView)>::CreateLambda([weak, layerId](StringView name) noexcept {
+            const auto self = weak.Lock();
+            return self &&
+                   self->EditLayer(layerId, RenameLayerTitle,
+                                   LayerChange::CreateLambda(
+                                       [name](MaterialLayerStackView& at, usize found) noexcept {
+                                           return RenameMaterialLayer(at, found, name);
+                                       }));
         });
     args.unlink = Delegate<void()>::CreateLambda([weak, layerId]() noexcept {
         if (const auto self = weak.Lock()) {
@@ -682,9 +682,9 @@ void MaterialInstanceDetails::DropLayer(Guid moved, Guid target, bool isAbove) n
               }));
 }
 
-void MaterialInstanceDetails::EditLayer(Guid layerId, StringView title,
+bool MaterialInstanceDetails::EditLayer(Guid layerId, StringView title,
                                         const LayerChange& change) noexcept {
-    EditLayers(
+    return EditLayers(
         title,
         StackChange::CreateLambda([layerId, &change](MaterialLayerStackView& stack) noexcept {
             const usize index = FindMaterialLayer(stack, layerId);
@@ -692,17 +692,20 @@ void MaterialInstanceDetails::EditLayer(Guid layerId, StringView title,
         }));
 }
 
-void MaterialInstanceDetails::EditLayers(StringView title, const StackChange& change) noexcept {
+bool MaterialInstanceDetails::EditLayers(StringView title, const StackChange& change) noexcept {
     if (args_.editing == nullptr) {
-        return;
+        return false;
     }
 
     // 미룬 편집을 먼저 쓴다. 고친 스택은 그 뒤의 것이어야 한다.
     args_.editing->Flush();
-    if (auto edited = args_.editing->EditLayers(title, change); !edited) {
+    const auto edited = args_.editing->EditLayers(title, change);
+    if (!edited) {
         Log::Warning(LogEditorMaterial, "The layers could not be changed: '{Title}' ({Error})",
                      title, ErrorCodeName(edited.Error()));
     }
+
+    return edited && edited.Value();
 }
 
 } // namespace rocks::editor

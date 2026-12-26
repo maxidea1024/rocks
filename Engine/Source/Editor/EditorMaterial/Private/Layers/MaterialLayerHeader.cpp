@@ -241,22 +241,20 @@ Result<void> MaterialLayerHeader::AddName(const InspectorRowUi& ui) noexcept {
     nameBox_->Editor().SetOnTextCommitted(
         Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
             [this](StringView text, ui::TextCommitReason reason) noexcept {
-                // Esc는 쓰지 않는다. 비우거나 그대로 두면 앞 이름을 다시 보인다.
+                // Esc는 쓰지 않는다. 비우거나 그대로 두거나 쓰지 못하면 앞 이름을 다시 보인다.
                 if (reason == ui::TextCommitReason::Cleared || text == name_.View()) {
                     return;
                 }
 
-                if (text.TrimAscii().IsEmpty()) {
+                const StringView name = text.TrimAscii();
+                if (name.IsEmpty() || name == name_.View() || !args_.rename.IsBound() ||
+                    !args_.rename.Execute(name)) {
                     if (auto shown = nameBox_->Editor().SetText(name_.View()); !shown) {
                         Log::Warning(LogEditorMaterial,
                                      "The name of a layer could not be shown again ({Error})",
                                      ErrorCodeName(shown.Error()));
                     }
-
-                    return;
                 }
-
-                args_.rename.ExecuteIfBound(text.TrimAscii());
             }));
     if (auto named =
             nameBox_->SetAccessibility(Text(LayerNameToolTip), {}, ui::AccessibleBehavior::Custom,

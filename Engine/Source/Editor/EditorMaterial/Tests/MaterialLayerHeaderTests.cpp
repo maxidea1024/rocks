@@ -47,9 +47,10 @@ struct HeaderBench {
             ++toggles;
             isolated = isAlone;
         });
-        args.rename = Delegate<void(StringView)>::CreateLambda([this](StringView name) noexcept {
+        args.rename = Delegate<bool(StringView)>::CreateLambda([this](StringView name) noexcept {
             ++renames;
             CHECK(renamed.TryAssign(name));
+            return !refusesNames;
         });
         args.drop =
             Delegate<void(Guid, bool)>::CreateLambda([this](Guid layer, bool above) noexcept {
@@ -107,6 +108,7 @@ struct HeaderBench {
     uint32 renames = 0;
     uint32 drops = 0;
     bool isolated = false;
+    bool refusesNames = false;
     bool isAbove = false;
     Guid moved{};
 };
@@ -148,6 +150,13 @@ TEST(MaterialLayerHeader_Renames) {
     CHECK(bench.renames == 1 && bench.renamed.View() == "Rust");
     REQUIRE(type("  ") && bench.Press(input::Key::Enter));
     CHECK(bench.renames == 1 && name.GetText() == "Moss");
+    // 앞뒤의 빈칸만 다르면 그대로다.
+    REQUIRE(type(" Moss ") && bench.Press(input::Key::Enter));
+    CHECK(bench.renames == 1 && name.GetText() == "Moss");
+    // 쓰지 못한 이름은 남지 않는다.
+    bench.refusesNames = true;
+    REQUIRE(type("Snow") && bench.Press(input::Key::Enter));
+    CHECK(bench.renames == 2 && name.GetText() == "Moss");
 }
 
 // 줄의 위 절반은 위, 아래 절반은 아래다. 자기 자신과 다른 스택의 레이어는 받지 않는다.
