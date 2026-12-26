@@ -10,7 +10,7 @@
 
 ## 18.1 결정
 
-1. **정적 메시만 켠다.** 스킨 메시 축소기는 아직 없다. `IsMeshReductionAvailable()`을 `IsStaticMeshReductionAvailable()`(참)과 `IsSkeletalMeshReductionAvailable()`(거짓)로 나눈다. 스킨 메시의 축소 묶음, LOD 수, "Regenerate"(9.9절 4)는 그 축소기를 만드는 단계가 켠다.
+1. **정적 메시만 다룬다.** `IsMeshReductionAvailable()`을 `IsStaticMeshReductionAvailable()`과 `IsSkeletalMeshReductionAvailable()`로 나눈다. 스킨 메시는 [19장](19-MX10SkeletalReduction.ko.md)이다.
 2. **적용 단추는 둘이다.** UE처럼 LOD Settings·빌드 묶음·축소 묶음의 단추는 LOD 설정을, Polyte 범주의 단추는 Polyte 설정을 쓴다. 닫기 물음의 Yes는 둘을 실행 취소 하나로 쓴다.
 3. **새 LOD의 설정은 적용할 때 정한다.** 모으는 동안에는 늘어난 LOD의 범주가 없다(UE도 적용하고 다시 지은 뒤 생긴다).
 
