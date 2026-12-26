@@ -46,8 +46,8 @@ AnimationCompositionInstance::AnimationCompositionInstance(
     AnimationCompositionInertialRequests& inertialRequests) noexcept
     : handle_(handle), source_(source), notices_(notices), inertialRequests_(inertialRequests),
       timeline_(allocator), stretch_(allocator), fires_(allocator), immediateStates_(allocator),
-      ranges_(allocator), found_(allocator), hits_(allocator), queue_(allocator),
-      tracker_(allocator), dispatch_(allocator), endDispatch_(allocator) {
+      ranges_(allocator), syncRanges_(allocator), found_(allocator), hits_(allocator),
+      queue_(allocator), tracker_(allocator), dispatch_(allocator), endDispatch_(allocator) {
     hasImmediateEvents_ = HasImmediateEvent(Data().events);
     for (const SharedAnimationClip& clip : Data().clips) {
         hasImmediateEvents_ = hasImmediateEvents_ || HasImmediateEvent(clip.data->events);

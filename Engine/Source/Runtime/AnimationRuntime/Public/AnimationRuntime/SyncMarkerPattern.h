@@ -31,6 +31,22 @@ AppendSyncMarkers(Span<const ClipSyncMarker> markers, double playLength, Span<co
 // 되풀이되는 가장 짧은 순서의 길이다. [L, R, L, R]이면 2다. names가 비었으면 0이다.
 ROCKS_ANIMATIONRUNTIME_API uint32 FindSyncMarkerPeriod(Span<const Name> names) noexcept;
 
+// names에서 edge와 edge + 1을 포함하고, common을 되풀이한 줄의 한 토막과 같은 가장 긴 부분이다.
+// 반복하지 않는 재생이 쓴다. 앞뒤로 다른 동작이 이어져 있어도 가운데의 걸음만으로 맞출 수 있다.
+struct SyncMarkerRun {
+    uint32 first = 0;
+    // 0이면 그런 부분이 없다. 있으면 2 이상이다.
+    uint32 count = 0;
+    // names[first]가 있는 common의 자리다.
+    uint32 phase = 0;
+};
+
+// 길이가 같은 것이 여럿이면 phase가 가장 작은 것이다.
+// 계약(ROCKS_ASSERT): common은 비어 있지 않고 edge + 1은 names의 번호다.
+ROCKS_ANIMATIONRUNTIME_API SyncMarkerRun FindSyncMarkerRun(Span<const Name> common,
+                                                           Span<const Name> names,
+                                                           uint32 edge) noexcept;
+
 // names가 common의 되풀이면 names[0]이 있는 common의 자리다. [L, R]과 [R, L, R, L]이면 1이다.
 // 되풀이가 아니거나 names가 비었으면 비어 있다.
 // 계약(ROCKS_ASSERT): common은 비어 있지 않고, 그 안에 되풀이가 없다(FindSyncMarkerPeriod가 구한

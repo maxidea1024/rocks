@@ -26,6 +26,9 @@ constexpr uint64 BlendOutCurvePosition = 2;
 constexpr uint64 ClipPosition = 3;
 // 이름이 잘못된 timeStretchCurve의 InvalidSetting detail이다.
 constexpr uint64 TimeStretchCurvePosition = 3;
+// 이름이 잘못된 syncGroup과 syncSlot의 InvalidSetting detail이다.
+constexpr uint64 SyncGroupPosition = 4;
+constexpr uint64 SyncSlotPosition = 5;
 
 // 명세에서 만든 값이다(출력에 쓰기 전).
 struct CompositionValues {
@@ -48,6 +51,8 @@ struct CompositionValues {
     Name blendInProfile{};
     Name blendOutProfile{};
     Name timeStretchCurve{};
+    Name syncGroup{};
+    Name syncSlot{};
     uint64 droppedProperties = 0;
 };
 
@@ -181,6 +186,18 @@ Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
         return Result<void>::Failure(stretch.Error());
     }
 
+    auto syncGroup = InternOptional(context, names, spec.syncGroup, SyncGroupPosition);
+    if (!syncGroup) {
+        return Result<void>::Failure(syncGroup.Error());
+    }
+
+    auto syncSlot = InternOptional(context, names, spec.syncSlot, SyncSlotPosition);
+    if (!syncSlot) {
+        return Result<void>::Failure(syncSlot.Error());
+    }
+
+    out.syncGroup = syncGroup.Value();
+    out.syncSlot = syncSlot.Value();
     out.timeStretchCurve = stretch.Value();
     out.blendInProfile = profileIn.Value();
     out.blendOutProfile = profileOut.Value();
@@ -238,6 +255,8 @@ Result<void> WriteComposition(ObjectRegistry& registry, const ObjectAccessContex
     composition.autoBlendOut = spec.autoBlendOut;
     composition.rateScale = spec.rateScale;
     composition.timeStretchCurve = values.timeStretchCurve;
+    composition.syncGroup = values.syncGroup;
+    composition.syncSlot = values.syncSlot;
     if (auto written = WriteBlend(registry, access, output, spec.blendIn, values.blendInCurve,
                                   values.blendInProfile, composition.blendIn);
         !written) {

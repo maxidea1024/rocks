@@ -430,6 +430,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationComposition::syncGroup",
+      "id": "74db4b919ad24b3c913827f9b011a31a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::syncSlot",
+      "id": "7e804b7588ff4208ad4be082c5e3f6f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationComposition::timeStretchCurve",
       "id": "cfe0fa8dd2064b56aa2f55c4af0573e0",
       "aliases": [],

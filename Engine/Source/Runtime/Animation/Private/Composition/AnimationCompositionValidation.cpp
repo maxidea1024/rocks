@@ -406,7 +406,16 @@ Result<void> ValidateAnimationComposition(ObjectRegistry& registry,
         hasStretchCurve = hasStretchCurve || curve.name == composition.timeStretchCurve;
     }
 
-    return hasStretchCurve ? Result<void>::Success() : Invalid(failure, Issue::TimeStretchCurve);
+    if (!hasStretchCurve) {
+        return Invalid(failure, Issue::TimeStretchCurve);
+    }
+
+    bool hasSyncTrack = composition.syncGroup.IsNone() || composition.syncSlot.IsNone();
+    for (const AnimationCompositionSlotTrack& track : composition.slotTracks) {
+        hasSyncTrack = hasSyncTrack || track.slot == composition.syncSlot;
+    }
+
+    return hasSyncTrack ? Result<void>::Success() : Invalid(failure, Issue::SyncSlot);
 }
 
 const char* AnimationCompositionIssueName(AnimationCompositionIssue issue) noexcept {
@@ -475,6 +484,8 @@ const char* AnimationCompositionIssueName(AnimationCompositionIssue issue) noexc
         return "RateScale";
     case AnimationCompositionIssue::TimeStretchCurve:
         return "TimeStretchCurve";
+    case AnimationCompositionIssue::SyncSlot:
+        return "SyncSlot";
     }
 
     return "Unknown";

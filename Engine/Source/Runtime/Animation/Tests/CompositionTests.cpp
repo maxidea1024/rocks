@@ -340,6 +340,12 @@ constexpr BrokenRule BrokenRules[] = {
          return true;
      },
      Issue::TimeStretchCurve},
+    {[](CompositionScene& s) noexcept {
+         s.Value()->syncGroup = s.N("Feet");
+         s.Value()->syncSlot = s.N("Face"); // 스켈레톤에는 있어도 트랙이 없는 슬롯
+         return true;
+     },
+     Issue::SyncSlot},
 };
 
 } // namespace
@@ -514,6 +520,15 @@ TEST(AnimationComposition_ValidateAccepts) {
     value.blendOut.mode = CompositionBlendMode::Inertial;
     value.timeStretchCurve = scene.N("heat");
     CHECK(scene.Validate());
+    // 동기 그룹이 없으면 슬롯을 보지 않는다. 슬롯이 비었으면 첫 트랙이다.
+    value.syncSlot = scene.N("Face");
+    CHECK(scene.Validate());
+    value.syncGroup = scene.N("Feet");
+    CHECK(!scene.Validate());
+    value.syncSlot = scene.N("UpperBody");
+    CHECK(scene.Validate());
+    value.syncSlot = Name();
+    CHECK(scene.Validate());
     // 가산 종류가 모두 같은 클립은 한 트랙에 함께 놓을 수 있다.
     scene.Clip(scene.swing)->additive.type = AdditiveType::LocalSpace;
     scene.Clip(scene.recover)->additive.type = AdditiveType::LocalSpace;
@@ -629,6 +644,8 @@ TEST(AnimationComposition_PackageRoundTrip) {
     CompositionScene scene(env, *env.source);
     REQUIRE(scene.ready);
     scene.Value()->timeStretchCurve = scene.N("Heat");
+    scene.Value()->syncGroup = scene.N("Feet");
+    scene.Value()->syncSlot = scene.N("UpperBody");
     const SceneAsset assets[] = {scene.skeleton, scene.swing, scene.recover, scene.curve,
                                  scene.composition};
     constexpr usize Count = 5;
@@ -698,7 +715,8 @@ TEST(AnimationComposition_PackageRoundTrip) {
     REQUIRE(curve != nullptr);
     CHECK(curve->Evaluate(1.0f) == 1.0f);
     CHECK(loaded->blendOutTriggerTime == 0.75f && !loaded->autoBlendOut &&
-          loaded->rateScale == 1.5f && loaded->timeStretchCurve == scene.N("Heat"));
+          loaded->rateScale == 1.5f && loaded->timeStretchCurve == scene.N("Heat") &&
+          loaded->syncGroup == scene.N("Feet") && loaded->syncSlot == scene.N("UpperBody"));
 
     // 만들다 만 에셋도 저장된다.
     scene.Value()->sections.Clear();

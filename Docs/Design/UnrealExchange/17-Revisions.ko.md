@@ -77,3 +77,4 @@
 - 개정 76(2026-12-25): 애니메이션 블렌드(23장 — AnimationBlend AB7)의 설계를 적었다. UE Blend Space 네 클래스를 `AnimationBlend`로 옮긴다. 스켈레톤 임포트가 `BlendMask` 프로필도 옮기게 고쳤다(21.8절). UE Blend Space의 본별 속도가 이 방식만 고르기 때문이다.
 - 개정 77(2026-12-25): 애니메이션 블렌드(23장)를 구현했다(AB7a–AB7d). UE 플러그인의 추출, 임포트 서비스 `ImportAnimationBlend`, 임포터 `unreal_blend_space`, golden 묶음 `GoldenBlend`(12.3절)다. 덤프에 나오지 않는 폐기 프로퍼티를 설정 표에서 뺐다(23.6절).
 - 개정 80(2026-12-24): 물리 에셋(22장 — UX12a·b·c). `PhysicsAsset`이 범위 안이 된다. 덤프에 없는 충돌 끔 쌍과 constraint 기본 프로필을 `data`에 싣고, 형상 읽기를 정적 메시와 함께 쓰며, 스킨 메시·천의 참조를 잇는다. 묶음에 없는 물리 에셋은 비워 두고 경고만 낸다. golden은 `GoldenCloth`를 다시 만들고 `Golden`에서는 물리 에셋 파일 하나만 바꾼다.
+- 개정 81(2026-12-26): AnimMontage의 `SyncGroup`과 `SyncSlotIndex`를 컴포지션의 `syncGroup`과 `syncSlot`으로 옮긴다(21장). 경고하고 버리던 것을 바꾼다.

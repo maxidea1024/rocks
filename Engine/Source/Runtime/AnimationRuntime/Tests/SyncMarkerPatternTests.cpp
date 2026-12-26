@@ -40,6 +40,24 @@ TEST(SyncMarkerPlace_Place) {
     CHECK(PlaceIs(PlaceSyncMarker(StepTimes(false), -3.0), 0.0, 0.0, -3.0));
 }
 
+// 몇 바퀴를 돌아도 마커의 시간과 정확히 같다.
+TEST(SyncMarkerPlace_IsExactOnAMarker) {
+    constexpr double Seconds[] = {0.1, 0.7};
+    constexpr double PlayLength = 1.1;
+    SyncMarkerTimes times;
+    times.seconds = Seconds;
+    times.playLength = PlayLength;
+    times.loop = true;
+    for (int32 lap = -8; lap <= 8; ++lap) {
+        for (int32 marker = 0; marker < 2; ++marker) {
+            const SyncMarkerPlace place =
+                PlaceSyncMarker(times, static_cast<double>(lap * 2 + marker));
+            CHECK(place.seconds == Seconds[marker] && place.laps == static_cast<double>(lap) &&
+                  place.coordinate == static_cast<double>(marker));
+        }
+    }
+}
+
 TEST(SyncMarkerPlace_Nearest) {
     const SyncMarkerTimes loop = StepTimes(true);
     CHECK(PlaceIs(FindNearestSyncMarker(loop, 2, 0.0, 1.0), 1.25, 0.0, 2.0));
@@ -165,6 +183,40 @@ TEST(SyncMarkerPattern_Phase) {
     CHECK(!FindSyncMarkerPhase(common, odd) && !FindSyncMarkerPhase(common, same) &&
           !FindSyncMarkerPhase(common, other));
     CHECK(!FindSyncMarkerPhase(common, Span<const Name>()));
+}
+
+// 반복하지 않는 줄에서 순서가 맞는 부분만 찾는다.
+TEST(SyncMarkerPattern_Run) {
+    PatternScene scene;
+    REQUIRE(scene.isReady);
+    const Name l = scene.N("L");
+    const Name r = scene.N("R");
+    const Name x = scene.N("X");
+    const auto runIs = [](const SyncMarkerRun& run, uint32 first, uint32 count,
+                          uint32 phase) noexcept {
+        return run.first == first && run.count == count && run.phase == phase;
+    };
+    const Name common[] = {l, r};
+    const Name odd[] = {r, l, r, l, r};
+    for (uint32 edge = 0; edge < 4; ++edge) {
+        CHECK(runIs(FindSyncMarkerRun(common, odd, edge), 0, 5, 1));
+    }
+
+    // L 둘이 이어진 자리에서 끊긴다.
+    const Name broken[] = {l, r, l, l, r};
+    CHECK(runIs(FindSyncMarkerRun(common, broken, 0), 0, 3, 0));
+    CHECK(runIs(FindSyncMarkerRun(common, broken, 1), 0, 3, 0));
+    CHECK(FindSyncMarkerRun(common, broken, 2).count == 0);
+    CHECK(runIs(FindSyncMarkerRun(common, broken, 3), 3, 2, 0));
+
+    // 같은 이름이 두 번 나오는 순서에서는 더 길게 맞는 자리를 고른다.
+    const Name twice[] = {l, r, l, x};
+    const Name tail[] = {r, l, x, l, r};
+    CHECK(runIs(FindSyncMarkerRun(twice, tail, 0), 0, 5, 1));
+    CHECK(runIs(FindSyncMarkerRun(twice, tail, 3), 0, 5, 1));
+    const Name single[] = {l};
+    const Name same[] = {l, l, l};
+    CHECK(runIs(FindSyncMarkerRun(single, same, 1), 0, 3, 0));
 }
 
 } // namespace sync_marker_pattern_tests_file

@@ -15,7 +15,8 @@ struct SyncMarkerPlace {
     double coordinate = 0.0;
 };
 
-// 좌표에 놓인 자리다. 계약(ROCKS_ASSERT): SyncMarkerSeconds와 같다.
+// 좌표에 놓인 자리다. 좌표가 마커의 번호면 시간도 그 마커의 시간과 정확히 같다. 계약(ROCKS_ASSERT):
+// SyncMarkerSeconds와 같다.
 ROCKS_ANIMATIONRUNTIME_API SyncMarkerPlace PlaceSyncMarker(const SyncMarkerTimes& times,
                                                            double coordinate) noexcept;
 

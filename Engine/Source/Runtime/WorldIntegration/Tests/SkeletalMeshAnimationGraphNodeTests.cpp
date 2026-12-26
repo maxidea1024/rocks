@@ -209,7 +209,8 @@ TEST(SkeletalMeshGraphNode_SyncMarkerWarning) {
         GraphLogCapture capture;
         NodeRig rig;
         REQUIRE(capture.ready && rig.ready && rig.UseGraph(rig.NewSyncGraph(isMismatched)));
-        CHECK(capture.Pumped().syncMismatch == 0);
+        // 시작하는 갱신이 이미 알린다. 그 뒤로는 다시 알리지 않는다.
+        CHECK(capture.Pumped().syncMismatch == (isMismatched ? 1u : 0u));
         for (uint32 frame = 0; frame < 4; ++frame) {
             REQUIRE(rig.Tick(0.125));
         }

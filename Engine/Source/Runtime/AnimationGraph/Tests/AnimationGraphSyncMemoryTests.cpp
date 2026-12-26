@@ -187,6 +187,41 @@ TEST(AnimationGraphSyncMemory_AFailedUpdateIsMadeUpLater) {
     CHECK(updated && failures > 0);
 }
 
+// 그룹에 맞추지 못한 갱신 뒤에는 앞 갱신이 지난 마커를 다시 보지 않는다.
+TEST(AnimationGraphSyncMemory_AFailedUpdateForgetsThePassedMarkers) {
+    SyncFailureScene scene;
+    REQUIRE(scene.started);
+    scene.Stop(2);
+    scene.Stop(3);
+    AnimationGraphInstance instance(scene.failing);
+    REQUIRE(instance.Initialize(scene.binding));
+    AnimationGraphStep step;
+    // 한 바퀴를 넘으므로 갱신마다 두 마커를 모두 지난다.
+    step.deltaSeconds = 1.0;
+    REQUIRE(instance.Update(step));
+    const Name feet = scene.N("Feet");
+    auto point = instance.SyncGroup(feet);
+    CHECK(point && point->HasPassed(scene.N("L")));
+    // 새 그룹의 자리를 만들지 못할 때까지 그룹을 늘린다.
+    scene.board.plays[2].isActive = true;
+    bool failed = false;
+    for (const StringView name : {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"}) {
+        scene.board.plays[2].sync.group = scene.N(name);
+        scene.failing.FailFromAttempt(1);
+        failed = !instance.Update(step).IsOk();
+        scene.failing.DisableFailure();
+        point = instance.SyncGroup(feet);
+        REQUIRE(point);
+        if (failed) {
+            break;
+        }
+
+        CHECK(point->HasPassed(scene.N("L")));
+    }
+
+    CHECK(failed && point->passed.IsEmpty());
+}
+
 TEST(AnimationGraphSyncMemory_StopsAllocatingAtTheMost) {
     SyncFailureScene scene;
     REQUIRE(scene.started);

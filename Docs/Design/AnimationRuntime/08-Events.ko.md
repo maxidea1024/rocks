@@ -156,7 +156,7 @@ double SyncMarkerSeconds(const SyncMarkerTimes& times, double coordinate) noexce
 
 **좌표로 자리 찾기**(`SyncMarkerPlace.h`). 결과는 클립 시간, 돈 바퀴, 바퀴를 뺀 좌표다.
 
-- `PlaceSyncMarker(times, coordinate)`: 좌표에 놓인 자리다.
+- `PlaceSyncMarker(times, coordinate)`: 좌표에 놓인 자리다. 좌표가 마커의 번호면 시간도 그 마커의 시간과 정확히 같다. 바퀴를 더하고 빼는 반올림을 거치지 않는다.
 - `FindNearestSyncMarker(times, period, phase, near)`: `phase`에서 `period`씩 떨어진 좌표 가운데 `near`초에 가장 가까운 자리다. 반복이면 클립의 끝과 처음을 이어 잰다.
 
 **순서 비교**(`SyncMarkerPattern.h`). 두 클립의 마커가 같은 순서의 되풀이인지 본다.
@@ -164,6 +164,7 @@ double SyncMarkerSeconds(const SyncMarkerTimes& times, double coordinate) noexce
 - `AppendSyncMarkers(markers, playLength, common, names, seconds)`: `common`에 있는 마커의 이름과 시간을 덧붙인다. `common`이 비었으면 모두다. 이름이 같고 시간 차이가 0.0001초 이하인 이웃은 하나로 본다. 클립의 처음과 끝에 놓인 같은 이름의 둘도 하나다.
 - `FindSyncMarkerPeriod(names)`: 되풀이되는 가장 짧은 순서의 길이다. `[L, R, L, R]`이면 2다.
 - `FindSyncMarkerPhase(common, names)`: `names`가 `common`의 되풀이면 첫 이름의 자리다. 아니면 비어 있다.
+- `FindSyncMarkerRun(common, names, edge)`: `names`에서 `edge`와 `edge + 1`을 포함하고 `common`을 되풀이한 줄과 순서가 맞는 가장 긴 부분이다. 반복하지 않는 재생이 쓴다. 앞뒤에 다른 동작이 이어져 있어도 가운데의 걸음으로 맞출 수 있다.
 
 한 블렌드의 표본([애니메이션 블렌드](../AnimationBlend/06-Playback.ko.md) 6.2절)과 동기 그룹의 재생([애니메이션 그래프](../AnimationGraph/18-SyncDetail.ko.md) 18.4절)이 함께 쓴다.
 
@@ -172,5 +173,5 @@ double SyncMarkerSeconds(const SyncMarkerTimes& times, double coordinate) noexce
 - AR5a: 앞·역재생 손 계산, 이동 0(구간 이벤트만), 끝 넘김(반복 끔 — 끝에서 멈춤, 반복 켬 — 두 구간), 여러 바퀴(앞 최대 반복, 1000 상한, 역재생 부분 바퀴까지), 시간 0·끝 이벤트의 오프셋(0에 놓인 이벤트는 0에서 시작하는 재생에서 이동 0이면 안 걸림, 끝 이벤트는 끝까지 가면 걸림), 0에서 시작하는 구간·끝에서 끝나는 구간(앞·역 reachedEnd 경계), 시작 위치 = 이벤트 시간 경계(앞 `≤ 현재`, 역 `< 이전`), 덧붙이기, 빈 이벤트, 길이 0.
 - AR5b: 조건마다(follower·전용 서버·가중 문턱·LOD·확률 0·1), 구간 이벤트 확률 무시·중복 제거, 앞 조건이 거짓이면 난수 안 뽑음(수열 비교), 필드 검증.
 - AR5d: 8.4절 시험 목록.
-- 마커 좌표: 반복과 비반복의 손 계산, 바퀴를 푼 시간, 처음과 끝에 놓인 마커, 같은 시간의 두 마커, 시간과 좌표의 왕복과 순서. 가까운 자리(이음매, 비반복의 두 끝), 이름 거르기와 겹친 마커, 되풀이와 자리.
+- 마커 좌표: 반복과 비반복의 손 계산, 바퀴를 푼 시간, 처음과 끝에 놓인 마커, 같은 시간의 두 마커, 시간과 좌표의 왕복과 순서. 가까운 자리(이음매, 비반복의 두 끝), 이름 거르기와 겹친 마커, 되풀이와 자리, 순서가 맞는 부분.
 - AR5c: 시작·진행·끝 순서, 계속 걸리는 구간(진행만, 같은 instanceId), 끝난 뒤 다시 시작(새 instanceId), swap 제거 순서(UE와 같은 끝 순서), 일반 이벤트, `EndAll`·`Reset`, 할당 실패(상태 그대로).

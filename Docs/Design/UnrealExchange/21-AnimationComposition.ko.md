@@ -80,7 +80,7 @@ struct AnimationCompositionImportSpec {
 
 - 같은 클립은 `clips`에 한 번만 넣고 세그먼트는 번호로 가리킨다. 순서는 처음 나온 순서다.
 - 이벤트는 (시간, 트랙), 섹션은 시작 시간 순으로 정렬한다.
-- **재임포트:** 트랙, 세그먼트, 섹션, 커브는 명세 값으로 바꾼다. 이벤트와 블렌드 설정, 배율, 시간 늘이기 커브의 이름은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 클립 임포트와 같은 규칙이다.
+- **재임포트:** 트랙, 세그먼트, 섹션, 커브는 명세 값으로 바꾼다. 이벤트와 블렌드 설정, 배율, 시간 늘이기 커브의 이름, 동기 그룹과 슬롯은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 클립 임포트와 같은 규칙이다.
 - 쓴 뒤 `ValidateAnimationComposition`을 부른다. 위반은 실패가 아니라 경고 `AnimationCompositionNotPlayable`(detail = 진단 번호)이고, 어긴 규칙의 이름은 로그와 `issue`에 남는다. 만들다 만 에셋도 저장할 수 있어야 하고(ACD8), UE에도 클립이 짧아져 어긋난 AnimMontage가 있다. 쿠킹과 로드는 그대로 거부한다. 트랙이나 섹션이 하나도 없는 명세처럼 에셋을 만들 수 없는 것만 `InvalidSetting`으로 실패한다. 스켈레톤이나 클립 id가 빈 명세도 여기에 든다.
 - 슬롯이 스켈레톤에 없으면 그 검증이 알린다. 임포트가 스켈레톤을 고치지 않는다. 스켈레톤을 함께 옮기면 21.2절 때문에 생기지 않는다.
 
@@ -102,12 +102,13 @@ struct AnimationCompositionImportSpec {
 | `Skeleton` | `skeleton` | 필수 |
 | `BlendModeIn`, `BlendModeOut` | `blendIn.mode`, `blendOut.mode` | `Inertialization` → `Inertial`(EnumMap) |
 | `BlendProfileIn`, `BlendProfileOut` | `blendIn.boneProfile`, `blendOut.boneProfile` | 코드가 본다(21.8절) |
-| `SyncGroup` | 없음 | 비어 있지 않으면 경고. ACM11 |
+| `SyncGroup` | `syncGroup` | `None`이면 `syncSlot`도 비운다 |
+| `SyncSlotIndex` | `syncSlot` | 번호의 트랙이 쓰는 슬롯 이름. `SyncGroup`이 있는데 범위 밖이면 경고하고 비운다(첫 트랙). UE는 그런 AnimMontage를 그룹에 넣지 않는다. 다시 가져올 때 보존한 값의 슬롯이 새 트랙에 없으면 이벤트나 `timeStretchCurve`가 맞지 않을 때와 같이 값을 두고 알린다(`AnimationCompositionNotPlayable`) |
 | `TimeStretchCurveName` | `timeStretchCurve` | 그 이름의 커브가 `data.curves`에 있을 때만 옮긴다(이름은 대소문자를 가리지 않고, 커브의 이름을 쓴다). 커브가 없으면 UE도 쓰지 않으므로 비운다 |
 | `TimeStretchCurve` | 없음 | 구운 표식은 버린다. 커브를 옮기는데 `SamplingRate`가 60이 아니거나 `CurveValueMinPrecision`이 0.01이 아니면 경고한다(Rocks는 기본값으로만 굽는다) |
 | `MetaData`, `ParentAsset`, `AssetMappingTable` | 없음 | 비어 있지 않으면 경고 |
 | `bEnableRootMotionTranslation`, `bEnableRootMotionRotation`, `RootMotionRootLock` | 없음 | UE 4.5에서 없어진 설정. 앞의 둘 가운데 하나라도 켜졌으면 경고. UE가 로드할 때 클립에 옮겨 적는다 |
-| `bLoop`, `SyncSlotIndex`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `CommonTargetFrameRate`, `SequenceLength`, `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 파생 값이거나 편집기 값, AnimMontage가 쓰지 않는 값 |
+| `bLoop`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `CommonTargetFrameRate`, `SequenceLength`, `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 파생 값이거나 편집기 값, AnimMontage가 쓰지 않는 값 |
 
 - `BlendOption`이 `Custom`인데 `CustomCurve`가 null이면 UE는 말없이 Linear로 재생한다. Rocks는 그런 에셋을 거부하므로 `Linear`로 옮기고 경고를 낸다. 보이는 결과는 같다. 곡선을 가리키지만 묶음에서 옮겨지지 않았으면 `Custom`으로 두고 21.5절의 검증이 알린다.
 - 버린 이벤트 속성은 클립과 같이 `EventPropertiesDropped`로 센다.

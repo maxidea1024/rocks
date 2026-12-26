@@ -37,4 +37,18 @@ Result<void> PlaceAnimationCompositionSegments(Span<const AnimationCompositionSe
                                                Span<const SharedAnimationClip> clips,
                                                AnimationCompositionTrack& out) noexcept;
 
+// 컴포지션 하나가 가질 수 있는 동기 마커의 수다. 짧은 클립을 아주 많이 반복한 세그먼트가 메모리를
+// 다 쓰지 않게 한다.
+inline constexpr usize MaxAnimationCompositionSyncMarkers = 4096;
+
+// track의 세그먼트가 쓰는 범위 안의 동기 마커를 반복마다 하나씩 타임라인 시간으로 out에 담는다.
+// 시간 순서이고 length를 넘지 않는다.
+//
+// 오류: 할당 실패, 마커가 MaxAnimationCompositionSyncMarkers개를 넘으면 CapacityExceeded다. 계약:
+// out은 비어 있다. 세그먼트의 clip은 clips의 번호다.
+Result<void> CollectAnimationCompositionSyncMarkers(const AnimationCompositionTrack& track,
+                                                    Span<const SharedAnimationClip> clips,
+                                                    float length,
+                                                    Array<ClipSyncMarker>& out) noexcept;
+
 } // namespace rocks::animation_composition_detail

@@ -341,7 +341,6 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
             {{"settings.BlendProfileOut", R"({"objectPath": "/Game/A/Sk.Sk:"})"},
              "BlendProfileOut"},
             {{"settings.BlendProfileOut", R"({"objectPath": "/Game/A/Sk.Sk"})"}, "BlendProfileOut"},
-            {{"settings.SyncGroup", R"("Locomotion")"}, "SyncGroup"},
             {{"settings.bEnableRootMotionTranslation", "true"}, "bEnableRootMotionTranslation"},
             {{"settings.bEnableRootMotionRotation", "true"}, "bEnableRootMotionRotation"},
             {{"settings.MetaData", "[{}]"}, "MetaData"},
@@ -403,6 +402,40 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 동기 그룹은 그대로, 슬롯의 번호는 그 트랙의 슬롯 이름으로 옮긴다.
+TEST(UnrealExchangeAnimMontage_SyncGroup) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        const struct {
+            StringView group;
+            StringView index;
+            StringView expectedGroup;
+            StringView expectedSlot;
+            bool warns = false;
+        } cases[] = {
+            {R"("Locomotion")", "0", "Locomotion", "DefaultSlot"},
+            {R"("Locomotion")", "1", "Locomotion", "UpperBody"},
+            {R"("Locomotion")", "2", "Locomotion", "", true},
+            {R"("Locomotion")", "-1", "Locomotion", "", true},
+            // 그룹이 없으면 슬롯에 뜻이 없다.
+            {R"("None")", "1", "", ""},
+            {R"("None")", "7", "", ""},
+        };
+        for (const auto& item : cases) {
+            const JsonEdit edits[] = {{"settings.SyncGroup", item.group},
+                                      {"settings.SyncSlotIndex", item.index}};
+            Attempt attempt(allocator, env, edits);
+            REQUIRE(attempt.Built());
+            const AnimationCompositionImportSpec& spec = attempt.composition.Spec();
+            CHECK(spec.syncGroup == item.expectedGroup && spec.syncSlot == item.expectedSlot);
+            CHECK(attempt.OnlyWarns(RowOf("SyncSlotIndex"), item.warns ? 1 : 0));
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 거부: 옮길 수 없는 세그먼트와 형식 위반(코드, 오류, detail).
 TEST(UnrealExchangeAnimMontage_Rejects) {
     SystemAllocator allocator;
@@ -450,6 +483,8 @@ TEST(UnrealExchangeAnimMontage_Rejects) {
              RowOf("BlendOutTriggerTime")},
             {{"settings.bEnableAutoBlendOut", "1"}, Bundle, Corrupt, RowOf("bEnableAutoBlendOut")},
             {{"settings.BlendIn.BlendTime", R"("x")"}, Bundle, Corrupt, RowOf("BlendIn")},
+            {{"settings.SyncGroup", "1"}, Bundle, Corrupt, RowOf("SyncGroup")},
+            {{"settings.SyncSlotIndex", R"("x")"}, Bundle, Corrupt, RowOf("SyncSlotIndex")},
             {{"settings.TimeStretchCurveName", "1"},
              Bundle,
              Corrupt,

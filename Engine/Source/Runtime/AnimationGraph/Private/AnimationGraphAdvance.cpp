@@ -21,6 +21,7 @@ Result<void> AnimationGraphInstance::Advance() noexcept {
     update.update = update_;
     update.succeeded = succeeded_;
     update.deltaSeconds = step_.deltaSeconds;
+    update.compositions = step_.compositions;
     update.warnings = &syncWarnings_;
     if (auto advanced = syncGroups_->Advance(update); !advanced) {
         return advanced;

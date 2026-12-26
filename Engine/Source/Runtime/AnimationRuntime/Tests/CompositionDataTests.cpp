@@ -5,10 +5,14 @@
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <TestSupport/MathTestSupport.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+
+#include <Base/InitializerList.h>
 
 // ACM2b 시험이다(Docs/Design/AnimationComposition 4.5, 11.2절): 쿠킹 패키지에서 재생 자료 만들기,
 // 가산 기준 클립, 메시 연결.
@@ -80,6 +84,127 @@ TEST(CompositionData_Read) {
     AnimationCompositionTimeline timeline(fixture.env.allocator);
     REQUIRE(BuildAnimationCompositionTimeline(data.sections.View(), data.length, {}, timeline));
     CHECK(timeline.SectionCount() == 3 && timeline.Length() == CompositionLength);
+}
+
+// 동기 마커는 고른 트랙의 클립에서 나온다. 반복마다 하나씩이고, 거꾸로 재생하면 뒤의 마커가 먼저다.
+TEST(CompositionData_SyncMarkers) {
+    struct Expected {
+        StringView name;
+        float time = 0.0f;
+    };
+
+    const auto addMarkers = [](DataFixture& fixture, const SceneAsset& clip, float left,
+                               float right) noexcept {
+        ClipSyncMarker marker;
+        marker.name = fixture.scene.N("L");
+        marker.time = left;
+        Array<ClipSyncMarker>& markers = fixture.scene.Clip(clip)->syncMarkers;
+        const bool added = markers.TryPushBack(marker).IsOk();
+        marker.name = fixture.scene.N("R");
+        marker.time = right;
+        return added && markers.TryPushBack(marker).IsOk();
+    };
+    const auto check = [&](StringView group, StringView slot,
+                           Span<const Expected> expected) noexcept {
+        DataFixture fixture;
+        REQUIRE(fixture.ready && addMarkers(fixture, fixture.scene.swing, 0.25f, 0.75f) &&
+                addMarkers(fixture, fixture.scene.recover, 0.125f, 0.375f));
+        AnimationComposition& value = *fixture.scene.Value();
+        value.syncGroup = group.IsEmpty() ? Name() : fixture.scene.N(group);
+        value.syncSlot = slot.IsEmpty() ? Name() : fixture.scene.N(slot);
+        REQUIRE(fixture.Load());
+        AnimationCompositionData data(fixture.env.allocator);
+        REQUIRE(fixture.Read(data));
+        CHECK(data.syncGroup == value.syncGroup);
+        REQUIRE(data.syncMarkers.Size() == expected.Size());
+        for (usize index = 0; index < expected.Size(); ++index) {
+            CHECK(data.syncMarkers[index].name == fixture.scene.N(expected[index].name) &&
+                  Near(data.syncMarkers[index].time, expected[index].time, 1.0e-6f));
+        }
+    };
+    // Swing 다음에 Recover를 배율 −2로 두 번 재생한다.
+    const Expected first[] = {{"L", 0.25f},   {"R", 0.75f},   {"R", 1.0625f},
+                              {"L", 1.1875f}, {"R", 1.3125f}, {"L", 1.4375f}};
+    // Swing의 0.25초부터 0.75초까지를 절반의 빠르기로 재생한다. 범위의 양 끝도 든다.
+    const Expected second[] = {{"L", 0.0f}, {"R", 1.0f}};
+    check("Feet", "", first);
+    check("Feet", "DefaultSlot", first);
+    check("Feet", "UpperBody", second);
+    check("", "UpperBody", {});
+}
+
+// 이끌 수 없는 까닭의 기록을 센다.
+class SyncWarnings final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        const StringView message(event.message);
+        constexpr StringComparison Exact = StringComparison::CaseSensitive;
+        withoutMarkers += message.Contains("have no sync markers", Exact) ? 1 : 0;
+        tooMany += message.Contains("sync markers in its sync slot", Exact) ? 1 : 0;
+        blendsOutLate += message.Contains("after its last sync marker", Exact) ? 1 : 0;
+        return Result<void>::Success();
+    }
+
+    uint32 withoutMarkers = 0;
+    uint32 tooMany = 0;
+    uint32 blendsOutLate = 0;
+};
+
+TEST(CompositionData_SyncGroupWarnings) {
+    struct Case {
+        bool hasMarkers = true;
+        uint32 loops = 1;
+        bool autoBlendOut = true;
+        float triggerTime = -1.0f;
+        uint32 withoutMarkers = 0;
+        uint32 tooMany = 0;
+        uint32 blendsOutLate = 0;
+    };
+
+    // Swing의 마커는 0.25초와 0.75초이고, 마지막 섹션은 1.25초부터 1.5초까지다. 반복하면 섹션이
+    // 길어진다.
+    constexpr uint32 TooManyLoops = 2049;
+    const Case cases[] = {
+        {false, 1, true, -1.0f, 1, 0, 0}, {true, TooManyLoops, true, -1.0f, 0, 1, 0},
+        {true, 1, true, 0.125f, 0, 0, 1}, {true, 1, false, 0.125f, 0, 0, 0},
+        {true, 2, true, 1.0f, 0, 0, 0},
+    };
+    for (const Case& each : cases) {
+        DataFixture fixture;
+        REQUIRE(fixture.ready);
+        if (each.hasMarkers) {
+            for (const float time : {0.25f, 0.75f}) {
+                ClipSyncMarker marker;
+                marker.name = fixture.scene.N(time < 0.5f ? "L" : "R");
+                marker.time = time;
+                REQUIRE(fixture.scene.Clip(fixture.scene.swing)->syncMarkers.TryPushBack(marker));
+            }
+        }
+
+        AnimationComposition& value = *fixture.scene.Value();
+        value.syncGroup = fixture.scene.N("Feet");
+        value.autoBlendOut = each.autoBlendOut;
+        value.blendOutTriggerTime = each.triggerTime;
+        value.slotTracks[0].segments[0].loopCount = each.loops;
+        REQUIRE(fixture.Load());
+
+        SyncWarnings warnings;
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        LogSystem system(fixture.env.allocator, config);
+        REQUIRE(system.Start() && system.AddSink(warnings));
+        AnimationCompositionData data(fixture.env.allocator);
+        {
+            LogInstallScope scope(system);
+            REQUIRE(fixture.Read(data));
+        }
+
+        (void)system.Pump();
+        CHECK(warnings.withoutMarkers == each.withoutMarkers && warnings.tooMany == each.tooMany &&
+              warnings.blendsOutLate == each.blendsOutLate);
+        CHECK(data.syncGroup == value.syncGroup);
+        CHECK(data.syncMarkers.IsEmpty() == (each.withoutMarkers + each.tooMany > 0));
+    }
 }
 
 // 길이를 조금 넘는 이벤트는 길이에 맞춘다.

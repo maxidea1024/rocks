@@ -5,13 +5,14 @@
 #include <AnimationRuntime/AnimationClipData.h>
 #include <AnimationRuntime/ClipTravel.h>
 #include <AnimationRuntime/SyncMarkerPattern.h>
+#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 
 namespace rocks {
 namespace animation_sync_marker_table {
 
-bool HasMarker(const AnimationClipData& clip, Name name) noexcept {
-    for (const ClipSyncMarker& marker : clip.syncMarkers) {
+bool HasMarker(Span<const ClipSyncMarker> markers, Name name) noexcept {
+    for (const ClipSyncMarker& marker : markers) {
         if (marker.name == name) {
             return true;
         }
@@ -66,10 +67,10 @@ Result<void> AnimationSyncMarkerTable::Begin(const AnimationClipData& clip) noex
     return Result<void>::Success();
 }
 
-void AnimationSyncMarkerTable::KeepCommon(const AnimationClipData& clip) noexcept {
+void AnimationSyncMarkerTable::KeepCommon(Span<const ClipSyncMarker> markers) noexcept {
     usize kept = 0;
     for (usize at = 0; at < common_.Size(); ++at) {
-        if (animation_sync_marker_table::HasMarker(clip, common_[at])) {
+        if (animation_sync_marker_table::HasMarker(markers, common_[at])) {
             common_[kept] = common_[at];
             ++kept;
         }
@@ -159,6 +160,46 @@ AnimationSyncMarkerTable::Add(const AnimationClipData& clip) noexcept {
     // 기준은 처음 더한 클립의 앞부분이다.
     if (const Optional<uint32> phase = FindSyncMarkerPhase(names_.View().Left(period_), names)) {
         track.phase = static_cast<double>(*phase);
+        track.matches = true;
+    }
+
+    return Result<Track>::Success(track);
+}
+
+Result<AnimationSyncMarkerTable::Track>
+AnimationSyncMarkerTable::AddRun(Span<const ClipSyncMarker> markers, double time) noexcept {
+    ROCKS_ASSERT(period_ > 0);
+    Track track;
+    track.first = static_cast<uint32>(names_.Size());
+    // 반복하지 않으므로 처음과 끝에 놓인 같은 이름을 하나로 보지 않게 길이를 두지 않는다.
+    if (auto added = AppendSyncMarkers(markers, NumericLimits<double>::Max(), common_.View(),
+                                       names_, seconds_);
+        !added) {
+        return Result<Track>::Failure(added.Error());
+    }
+
+    const uint32 count = static_cast<uint32>(names_.Size()) - track.first;
+    const Span<const Name> names = names_.View().Slice(track.first, count);
+    const Span<const double> seconds = seconds_.View().Slice(track.first, count);
+    SyncMarkerRun best;
+    for (uint32 edge = 0; edge + 1 < count; ++edge) {
+        // 마커에 딱 놓였으면 앞의 구간과 뒤의 구간을 모두 본다.
+        if (seconds[edge] > time || seconds[edge + 1] < time) {
+            continue;
+        }
+
+        const SyncMarkerRun run = FindSyncMarkerRun(names_.View().Left(period_), names, edge);
+        if (run.count > best.count) {
+            best = run;
+        }
+    }
+
+    // 모든 마커가 0초에 겹쳐 있으면 간 거리를 잴 수 없다.
+    if (best.count > 0 && seconds[best.first + best.count - 1] > 0.0) {
+        track.first += best.first;
+        track.count = best.count;
+        track.phase = static_cast<double>(best.phase);
+        track.playLength = seconds[best.first + best.count - 1];
         track.matches = true;
     }
 

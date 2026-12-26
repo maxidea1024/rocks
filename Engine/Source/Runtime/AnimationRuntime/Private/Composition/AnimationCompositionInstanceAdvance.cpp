@@ -1,5 +1,6 @@
 #include "AnimationCompositionInstance.h"
 
+#include <AnimationRuntime/Blend/AnimationBlendWeight.h>
 #include <AnimationRuntime/ClipEventQueue.h>
 #include <AnimationRuntime/Composition/AnimationCompositionExtraction.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLocation.h>
@@ -552,7 +553,8 @@ Result<void> AnimationCompositionInstance::Travel(double elapsed, const Moment* 
     }
 
     lastEnteredAt_ = last.enteredAt;
-    Result<void> result = Result<void>::Success();
+    Result<void> result = Data().syncMarkers.IsEmpty() ? Result<void>::Success()
+                                                       : syncRanges_.TryAppend(ranges_.View());
     for (const AnimationCompositionRange& range : ranges_) {
         if (auto committed = Commit(range); !committed && result) {
             result = Result<void>::Failure(committed.Error());
@@ -560,6 +562,37 @@ Result<void> AnimationCompositionInstance::Travel(double elapsed, const Moment* 
     }
 
     return result;
+}
+
+Optional<AnimationCompositionSyncSource>
+AnimationCompositionInstance::SyncSource(double now) const noexcept {
+    // 온전히 덮고 있는 동안에는 바탕의 재생이 보이지 않는다.
+    if (ended_ || IsActive() || Data().syncMarkers.IsEmpty()) {
+        return NullOpt;
+    }
+
+    bool hasMoved = false;
+    for (const AnimationCompositionRange& range : syncRanges_) {
+        hasMoved = hasMoved || range.begin != range.end;
+    }
+
+    if (!hasMoved) {
+        return NullOpt;
+    }
+
+    // 다 빠졌지만 아직 끝나지 않은 재생은 보이지 않는다.
+    const float weight = WeightAt(now);
+    if (!(weight > ZeroAnimationBlendWeight)) {
+        return NullOpt;
+    }
+
+    AnimationCompositionSyncSource source;
+    source.group = Data().syncGroup;
+    source.weight = weight;
+    source.data = &Data();
+    source.position = Position().position;
+    source.ranges = syncRanges_.View();
+    return source;
 }
 
 Result<void> AnimationCompositionInstance::Commit(const AnimationCompositionRange& range) noexcept {

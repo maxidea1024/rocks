@@ -81,6 +81,46 @@ TEST(AnimationGraphSyncPoint_FollowsBackwards) {
     CHECK(scene.IsAt("L", -0.375f, "R", 0.125f) && scene.Passed("R"));
 }
 
+// 한자리에 겹친 마커는 모두 지난다.
+TEST(AnimationGraphSyncPoint_OverlappingMarkers) {
+    constexpr MarkerAt Together[] = {{"L", 0.5f}, {"R", 0.5f}};
+    PointScene scene;
+    scene.Join(0, scene.AddMarked(1, 1, Together), 1.0f);
+    REQUIRE(scene.StartProbe());
+    scene.Step(0.25);
+    CHECK(scene.Passed(""));
+    scene.Step(0.375);
+    CHECK(scene.Passed("LR"));
+}
+
+// 이끌던 재생이 마커에 멈춘 뒤 따르던 재생이 이끌어도 그 마커를 한 번만 센다.
+TEST(AnimationGraphSyncPoint_HandoverOnAMarkerCountsItOnce) {
+    constexpr MarkerAt EndsOnLeft[] = {{"R", 0.5f}, {"L", 1.0f}};
+    constexpr MarkerAt LeftFirstLater[] = {{"L", 0.3f}, {"R", 0.7f}};
+    constexpr double Frame = 1.0 / 60.0;
+    constexpr uint32 FramesToTheEnd = 64;
+    constexpr uint32 FramesAfter = 8;
+    for (const auto& follower :
+         {Span<const MarkerAt>(LeftFirst), Span<const MarkerAt>(LeftFirstLater)}) {
+        PointScene scene;
+        scene.Join(0, scene.AddMarked(1, 1, EndsOnLeft), 0.75f).loop = false;
+        scene.Join(1, scene.AddMarked(1, 1, follower), 0.25f);
+        REQUIRE(scene.StartProbe());
+        uint32 lefts = 0;
+        const auto step = [&](uint32 frames) noexcept {
+            for (uint32 frame = 0; frame < frames; ++frame) {
+                scene.Step(Frame);
+                lefts += scene.Passed("L") ? 1 : 0;
+            }
+        };
+        step(FramesToTheEnd);
+        CHECK(lefts == 1 && scene.IsAt("L", 0.0f, "", 0.0f));
+        scene.Stop(0);
+        step(FramesAfter);
+        CHECK(lefts == 1);
+    }
+}
+
 // 클립의 처음과 끝에 놓인 같은 발은 한 번만 지난다.
 TEST(AnimationGraphSyncPoint_MarkersAtBothEnds) {
     constexpr MarkerAt Ends[] = {{"L", 0.0f}, {"R", 0.5f}, {"L", 1.0f}};

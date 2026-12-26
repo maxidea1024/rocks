@@ -1,6 +1,8 @@
 #include "AnimationSyncGroups.h"
 
 #include <AnimationGraph/AnimationGraphData.h>
+#include <AnimationRuntime/Composition/AnimationCompositionData.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <AnimationRuntime/SyncMarkerCoordinate.h>
 #include <AnimationRuntime/SyncMarkerPlace.h>
 #include <Core/Math/MathUtility.h>
@@ -66,6 +68,7 @@ Result<void> AnimationSyncGroups::Advance(const AnimationSyncUpdate& update) noe
     members_.Clear();
     order_.Clear();
     if (auto reserved = Reserve(update.playbacks.Size()); !reserved) {
+        ForgetPassed(update.update);
         return reserved;
     }
 
@@ -77,6 +80,10 @@ Result<void> AnimationSyncGroups::Advance(const AnimationSyncUpdate& update) noe
     }
 
     auto advanced = JoinAndAdvance(update);
+    if (!advanced) {
+        ForgetPassed(update.update);
+    }
+
     // 시작한 진행은 실패해도 끝낸다.
     for (AnimationSyncPlayer& player : players_) {
         if (!player.HasEnded()) {
@@ -85,6 +92,14 @@ Result<void> AnimationSyncGroups::Advance(const AnimationSyncUpdate& update) noe
     }
 
     return advanced;
+}
+
+void AnimationSyncGroups::ForgetPassed(uint64 update) noexcept {
+    for (AnimationSyncGroup& group : groups_) {
+        if (group.update != update) {
+            group.passed.Clear();
+        }
+    }
 }
 
 Result<void> AnimationSyncGroups::JoinAndAdvance(const AnimationSyncUpdate& update) noexcept {
@@ -96,6 +111,13 @@ Result<void> AnimationSyncGroups::JoinAndAdvance(const AnimationSyncUpdate& upda
 
     if (members_.IsEmpty()) {
         return Result<void>::Success();
+    }
+
+    sources_.Clear();
+    if (update.compositions != nullptr) {
+        if (auto collected = update.compositions->CollectSyncSources(sources_); !collected) {
+            return collected;
+        }
     }
 
     // SortMembers가 실패하지 않게 한다.
@@ -168,7 +190,7 @@ Result<uint32> AnimationSyncGroups::FindOrAddGroup(Name name) noexcept {
     return Result<uint32>::Success(static_cast<uint32>(groups_.Size() - 1));
 }
 
-void AnimationSyncGroups::SortMembers(uint32 group) noexcept {
+void AnimationSyncGroups::SortMembers(uint32 group, bool follows) noexcept {
     using namespace animation_sync_groups;
     // members_는 갱신한 순서다. 점수가 같으면 먼저 갱신한 것이 앞이고, 늘 이끄는 것끼리는 나중에
     // 갱신한 것이 앞이다.
@@ -189,7 +211,7 @@ void AnimationSyncGroups::SortMembers(uint32 group) noexcept {
         }
     }
 
-    usize kept = math::Min<usize>(order_.Size(), 1);
+    usize kept = follows ? 0 : math::Min<usize>(order_.Size(), 1);
     for (usize at = kept; at < order_.Size(); ++at) {
         const Member& member = At(at);
         if (member.role != AnimationSyncRole::ExclusiveLead &&
@@ -204,24 +226,115 @@ void AnimationSyncGroups::SortMembers(uint32 group) noexcept {
     }
 }
 
+const AnimationCompositionSyncSource* AnimationSyncGroups::FindSource(Name group) const noexcept {
+    const AnimationCompositionSyncSource* found = nullptr;
+    for (const AnimationCompositionSyncSource& source : sources_) {
+        if (source.group == group && (found == nullptr || source.weight > found->weight)) {
+            found = &source;
+        }
+    }
+
+    return found;
+}
+
+bool AnimationSyncGroups::PutMarkersFirst() noexcept {
+    usize at = 0;
+    while (at < order_.Size() && players_[At(at).player].MarkerClip() == nullptr) {
+        ++at;
+    }
+
+    if (at == order_.Size()) {
+        return false;
+    }
+
+    for (; at > 0; --at) {
+        const uint32 moved = order_[at];
+        order_[at] = order_[at - 1];
+        order_[at - 1] = moved;
+    }
+
+    return true;
+}
+
+Result<void> AnimationSyncGroups::PlanComposition(const AnimationSyncUpdate& update, uint32 group,
+                                                  const AnimationCompositionSyncSource& source,
+                                                  Optional<CompositionLead>& lead) noexcept {
+    SortMembers(group, true);
+    if (!PutMarkersFirst()) {
+        return Result<void>::Success();
+    }
+
+    AnimationSyncMarkerTable::Track unused;
+    bool usesMarkers = false;
+    const Span<const ClipSyncMarker> markers = source.data->syncMarkers.View();
+    if (auto built = BuildTracks(nullptr, markers, unused, usesMarkers); !built || !usesMarkers) {
+        return built;
+    }
+
+    auto run = markers_.AddRun(markers, source.position);
+    if (!run) {
+        return Result<void>::Failure(run.Error());
+    }
+
+    // 앞뒤가 다른 동작이거나 첫 마커의 앞, 마지막 마커의 뒤다.
+    if (!run.Value().matches) {
+        return Result<void>::Success();
+    }
+
+    const SyncMarkerTimes times = markers_.Times(run.Value(), false);
+    const auto coordinateOf = [&](float seconds) noexcept {
+        return SyncMarkerCoordinate(
+            times, math::Clamp(static_cast<double>(seconds), times.seconds[0], times.playLength));
+    };
+    CompositionLead planned;
+    planned.endPhase = coordinateOf(source.position) + run.Value().phase;
+    // 시간이 흐르지 않은 갱신은 지점만 맞춘다. 지나간 범위는 앞의 갱신이 이미 갔다.
+    if (update.deltaSeconds > 0.0) {
+        // 다른 섹션에서 지나온 만큼은 부분의 밖이라 0이 된다.
+        for (const AnimationCompositionRange& range : source.ranges) {
+            planned.distance += coordinateOf(range.end) - coordinateOf(range.begin);
+        }
+    }
+
+    lead = planned;
+    return Result<void>::Success();
+}
+
 Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update,
                                                uint32 group) noexcept {
     using namespace animation_sync_groups;
-    SortMembers(group);
+    AnimationSyncGroup& memory = groups_[group];
+    Optional<CompositionLead> composition;
+    // 컴포지션이 없었으면 이끌었을 재생이다.
+    const Member* usual = nullptr;
+    if (const AnimationCompositionSyncSource* const source = FindSource(memory.name)) {
+        SortMembers(group, false);
+        usual = order_.IsEmpty() ? nullptr : &At(0);
+        if (auto planned = PlanComposition(update, group, *source, composition); !planned) {
+            return planned;
+        }
+    }
+
+    if (!composition) {
+        SortMembers(group, false);
+    }
+
     if (order_.IsEmpty()) {
         return Result<void>::Success();
     }
 
-    AnimationSyncGroup& memory = groups_[group];
     const Member& leader = At(0);
     AnimationSyncPlayer& lead = players_[leader.player];
-    const bool usesMemory = !leader.continues && !lead.IsSample() &&
+    const bool usesMemory = !composition && !leader.continues && !lead.IsSample() &&
                             !lead.Record().settings.startAtOwnPosition &&
                             WasRecent(memory.update, update.succeeded);
     AnimationSyncMarkerTable::Track memoryTrack;
-    bool usesMarkers = false;
-    if (auto built = BuildTracks(memory, usesMemory, memoryTrack, usesMarkers); !built) {
-        return built;
+    bool usesMarkers = composition.HasValue();
+    if (!composition) {
+        const AnimationClipData* const remembered = usesMemory ? memory.clip : nullptr;
+        if (auto built = BuildTracks(remembered, {}, memoryTrack, usesMarkers); !built) {
+            return built;
+        }
     }
 
     if (usesMarkers) {
@@ -235,11 +348,17 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
         }
     }
 
-    Lead(memory, usesMemory, memoryTrack, usesMarkers);
+    if (composition) {
+        // 컴포지션과 같은 지점으로 옮겨 같은 거리를 간다. 나머지는 이 재생을 따른다.
+        FollowMarkers(leader, composition->endPhase, composition->distance);
+    } else {
+        Lead(memory, usesMemory, memoryTrack, usesMarkers);
+    }
+
     const AnimationBlendPositionMove move = lead.Move();
-    double endPhase = 0.0;
-    double distance = 0.0;
-    if (usesMarkers) {
+    double endPhase = composition ? composition->endPhase : 0.0;
+    double distance = composition ? composition->distance : 0.0;
+    if (usesMarkers && !composition) {
         const SyncMarkerTimes times = markers_.Times(leader.track, lead.Loops());
         const ClipTravel travel = lead.Travel();
         const double end = SyncMarkerCoordinate(times, travel.endSeconds);
@@ -266,7 +385,16 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
         sync.usesMarkers = usesMarkers && At(at).track.matches;
     }
 
-    lead.Record().beyond = 0.0;
+    if (!composition) {
+        lead.Record().beyond = 0.0;
+    } else if (usual != nullptr && usual->role == AnimationSyncRole::ExclusiveLead) {
+        // 컴포지션이 사라지면 새로 들어온 것이 아니라 있던 자리에서 다시 이끈다.
+        AnimationSyncRecord& sync = players_[usual->player].Record();
+        sync.group = memory.name;
+        sync.update = update.update;
+        sync.usesMarkers = false;
+    }
+
     memory.update = update.update;
     memory.clip = lead.MarkerClip();
     memory.seconds = memory.clip != nullptr ? lead.Travel().endSeconds : 0.0;
@@ -282,7 +410,8 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
     return Result<void>::Success();
 }
 
-Result<void> AnimationSyncGroups::BuildTracks(const AnimationSyncGroup& group, bool usesMemory,
+Result<void> AnimationSyncGroups::BuildTracks(const AnimationClipData* remembered,
+                                              Span<const ClipSyncMarker> composition,
                                               AnimationSyncMarkerTable::Track& memory,
                                               bool& usesMarkers) noexcept {
     const AnimationClipData* const leader = players_[At(0).player].MarkerClip();
@@ -296,8 +425,12 @@ Result<void> AnimationSyncGroups::BuildTracks(const AnimationSyncGroup& group, b
 
     for (usize at = 1; at < order_.Size(); ++at) {
         if (const AnimationClipData* const clip = players_[At(at).player].MarkerClip()) {
-            markers_.KeepCommon(*clip);
+            markers_.KeepCommon(clip->syncMarkers.View());
         }
+    }
+
+    if (!composition.IsEmpty()) {
+        markers_.KeepCommon(composition);
     }
 
     if (!markers_.HasCommon()) {
@@ -318,8 +451,8 @@ Result<void> AnimationSyncGroups::BuildTracks(const AnimationSyncGroup& group, b
         At(at).track = track.Value();
     }
 
-    if (usesMemory && group.clip != nullptr) {
-        auto track = markers_.Add(*group.clip);
+    if (remembered != nullptr) {
+        auto track = markers_.Add(*remembered);
         if (!track) {
             return Result<void>::Failure(track.Error());
         }
@@ -424,7 +557,11 @@ void AnimationSyncGroups::FollowMarkers(const Member& member, double endPhase,
 
     ClipTravel travel{start, start, 0};
     if (distance != 0.0) {
-        const SyncMarkerPlace place = PlaceSyncMarker(times, coordinate + distance);
+        // 이끄는 재생이 마커에 닿았으면 이 재생도 정확히 닿는다. 반올림으로 바로 앞에 놓이면,
+        // 다음에 이 재생이 이끌 때 그 마커를 다시 센다.
+        const double end = coordinate + distance;
+        const bool isOnMarker = endPhase == math::Round(endPhase);
+        const SyncMarkerPlace place = PlaceSyncMarker(times, isOnMarker ? math::Round(end) : end);
         coordinate = place.coordinate;
         travel.endSeconds = place.seconds;
         travel.loops = CountClipTravelLoops(place.laps);

@@ -292,6 +292,39 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
                          : WarnRow(SettingRow::TimeStretchCurve, "TimeStretchCurve");
     }
 
+    // 동기 그룹과, 마커를 뽑을 트랙의 슬롯이다. 그룹이 없으면 둘 다 비운다.
+    Result<void> ReadSync(JsonValue root) noexcept {
+        using namespace exchange_animation_composition;
+        constexpr auto SlotRow = static_cast<uint64>(SettingRow::SyncSlotIndex);
+        StringView group;
+        if (!OptString(Member(root, "SyncGroup"), group)) {
+            return Corrupt(static_cast<uint64>(SettingRow::SyncGroup));
+        }
+
+        int32 slot = 0;
+        if (!OptInt32(Member(root, "SyncSlotIndex"), slot)) {
+            return Corrupt(SlotRow);
+        }
+
+        group = WithoutNone(group);
+        if (group.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        out.spec_.syncGroup = group;
+        if (slot >= 0 && static_cast<usize>(slot) < out.tracks_.Size()) {
+            out.spec_.syncSlot = out.tracks_[static_cast<usize>(slot)].slot;
+            return Result<void>::Success();
+        }
+
+        // UE는 이런 AnimMontage를 동기 그룹에 넣지 않는다. 슬롯을 비우면 첫 트랙을 쓴다.
+        Log::Warning(LogUnrealExchangeComposition,
+                     "Unreal AnimMontage {Path} syncs with slot {Slot}, which does not exist; the "
+                     "composition now syncs with its first slot",
+                     input.asset->objectPath, slot);
+        return WarnRow(SettingRow::SyncSlotIndex, "SyncSlotIndex");
+    }
+
     Result<void> ReadSettings() noexcept {
         using namespace exchange_animation_composition;
         const JsonValue root = out.translated_.Root();
@@ -354,6 +387,10 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
             if (auto checked = CheckStretchBake(); !checked) {
                 return checked;
             }
+        }
+
+        if (auto read = ReadSync(root); !read) {
+            return read;
         }
 
         return TranslatedReference(Member(root, "Skeleton"), spec.skeleton,

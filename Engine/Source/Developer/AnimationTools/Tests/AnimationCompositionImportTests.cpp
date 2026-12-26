@@ -79,6 +79,8 @@ struct SpecData {
         spec.autoBlendOut = false;
         spec.rateScale = 1.5f;
         spec.timeStretchCurve = "Glow";
+        spec.syncGroup = "Feet";
+        spec.syncSlot = "UpperBody";
     }
 
     CompositionImportSegment first[2];
@@ -156,7 +158,8 @@ TEST(AnimationCompositionImport_FillsFields) {
           made->blendOut.easing == BlendEasing::Custom &&
           made->blendOut.customCurve.Handle() == scene.curve.object &&
           made->blendOutTriggerTime == 0.75f && !made->autoBlendOut && made->rateScale == 1.5f &&
-          made->timeStretchCurve == scene.N("Glow"));
+          made->timeStretchCurve == scene.N("Glow") && made->syncGroup == scene.N("Feet") &&
+          made->syncSlot == scene.N("UpperBody"));
     CHECK(made->blendIn.mode == CompositionBlendMode::Standard &&
           made->blendIn.boneProfile == scene.N("FastHead") &&
           made->blendOut.mode == CompositionBlendMode::Inertial &&
@@ -268,6 +271,10 @@ TEST(AnimationCompositionImport_Rejects) {
 
     {
         SpecData data(allocator);
+        data.spec.syncSlot = StringView("\xFF\xFE", 2);
+        CHECK(rejects(data.spec, Setting, 5));
+        data.spec.syncGroup = StringView("\xFF\xFE", 2);
+        CHECK(rejects(data.spec, Setting, 4));
         data.spec.timeStretchCurve = StringView("\xFF\xFE", 2);
         CHECK(rejects(data.spec, Setting, 3));
     }
@@ -308,7 +315,8 @@ TEST(AnimationCompositionImport_Reimport) {
           made->rateScale == 1.5f && made->blendOut.customCurve.Handle() == scene.curve.object &&
           made->blendOut.mode == CompositionBlendMode::Inertial &&
           made->blendOut.boneProfile == scene.N("SoftSpine") &&
-          made->timeStretchCurve == scene.N("Glow"));
+          made->timeStretchCurve == scene.N("Glow") && made->syncGroup == scene.N("Feet") &&
+          made->syncSlot == scene.N("UpperBody"));
 
     spec.blendIn.customCurve = AssetId{};
     spec.replaceSettingsOnReimport = true;
@@ -321,7 +329,8 @@ TEST(AnimationCompositionImport_Reimport) {
           made->blendOut.easing == BlendEasing::Hermite &&
           made->blendOut.customCurve.Handle().IsNull() &&
           made->blendOut.mode == CompositionBlendMode::Standard &&
-          made->blendOut.boneProfile.IsNone() && made->timeStretchCurve.IsNone());
+          made->blendOut.boneProfile.IsNone() && made->timeStretchCurve.IsNone() &&
+          made->syncGroup.IsNone() && made->syncSlot.IsNone());
 }
 
 } // namespace animation_composition_import_tests_file

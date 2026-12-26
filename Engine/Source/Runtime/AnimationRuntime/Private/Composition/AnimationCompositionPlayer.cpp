@@ -263,6 +263,11 @@ AnimationCompositionPlayer::BeginFrame(double delta,
                                        AnimationCompositionRootMotionScope scope) noexcept {
     ROCKS_ASSERT(stage_ == Stage::Idle);
     ROCKS_ASSERT(math::IsFinite(delta) && delta >= 0.0);
+    // 아래가 실패하면 이 프레임에는 아무것도 지나가지 않는다.
+    for (const UniquePtr<Instance>& instance : instances_) {
+        instance->ForgetSyncRanges();
+    }
+
     // 끝난 재생의 이벤트는 앞 프레임에 모두 꺼내 갔다.
     usize kept = 0;
     for (usize index = 0; index < instances_.Size(); ++index) {
@@ -474,6 +479,23 @@ Result<void> AnimationCompositionPlayer::CollectSources(
         }
 
         if (auto added = out.TryPushBack(instance->Source()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayer::CollectSyncSources(
+    Array<AnimationCompositionSyncSource>& out) const noexcept {
+    out.Clear();
+    for (const UniquePtr<Instance>& instance : instances_) {
+        const Optional<AnimationCompositionSyncSource> source = instance->SyncSource(now_);
+        if (!source) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(*source); !added) {
             return added;
         }
     }

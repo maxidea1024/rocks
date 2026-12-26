@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/AnimationClip.h>
 #include <AnimationRuntime/SyncMarkerCoordinate.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -43,8 +44,8 @@ public:
     // 비우고 clip의 이름을 공통 이름으로 삼는다. 오류: 할당 실패.
     Result<void> Begin(const AnimationClipData& clip) noexcept;
 
-    // 공통 이름에서 clip에 없는 것을 뺀다.
-    void KeepCommon(const AnimationClipData& clip) noexcept;
+    // 공통 이름에서 markers에 없는 것을 뺀다. 클립의 것이거나 컴포지션의 것이다.
+    void KeepCommon(Span<const ClipSyncMarker> markers) noexcept;
 
     bool HasCommon() const noexcept {
         return !common_.IsEmpty();
@@ -65,7 +66,12 @@ public:
     // 클립에는 공통 이름의 마커가 있다.
     Result<Track> Add(const AnimationClipData& clip) noexcept;
 
-    // 다음 Add까지 유효하다.
+    // 반복하지 않는 markers에서 time초의 앞뒤를 포함하고 기준과 순서가 맞는 부분을 더한다. 그런
+    // 부분이 없으면 matches가 거짓이다. 부분의 playLength는 마지막 마커의 시간이다. 오류: 할당
+    // 실패. 계약(ROCKS_ASSERT): Add로 기준을 정한 뒤다.
+    Result<Track> AddRun(Span<const ClipSyncMarker> markers, double time) noexcept;
+
+    // 다음 Add나 AddRun까지 유효하다.
     SyncMarkerTimes Times(const Track& track, bool loop) const noexcept;
 
     // 기준 순서의 길이다.

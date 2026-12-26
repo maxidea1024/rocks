@@ -76,6 +76,42 @@ uint32 FindSyncMarkerPeriod(Span<const Name> names) noexcept {
     return static_cast<uint32>(count);
 }
 
+SyncMarkerRun FindSyncMarkerRun(Span<const Name> common, Span<const Name> names,
+                                uint32 edge) noexcept {
+    ROCKS_ASSERT(!common.IsEmpty() && static_cast<usize>(edge) + 1 < names.Size());
+    const uint32 period = static_cast<uint32>(common.Size());
+    const uint32 total = static_cast<uint32>(names.Size());
+    SyncMarkerRun best;
+    for (uint32 at = 0; at < period; ++at) {
+        // names[edge]가 common[at]일 때다. 거기서 앞뒤로 넓힌다.
+        if (names[edge] != common[at] || names[edge + 1] != common[(at + 1) % period]) {
+            continue;
+        }
+
+        SyncMarkerRun run;
+        run.first = edge;
+        run.phase = at;
+        while (run.first > 0 && names[run.first - 1] == common[(run.phase + period - 1) % period]) {
+            --run.first;
+            run.phase = (run.phase + period - 1) % period;
+        }
+
+        uint32 end = edge + 2;
+        uint32 next = (at + 2) % period;
+        while (end < total && names[end] == common[next]) {
+            ++end;
+            next = (next + 1) % period;
+        }
+
+        run.count = end - run.first;
+        if (run.count > best.count || (run.count == best.count && run.phase < best.phase)) {
+            best = run;
+        }
+    }
+
+    return best;
+}
+
 Optional<uint32> FindSyncMarkerPhase(Span<const Name> common, Span<const Name> names) noexcept {
     ROCKS_ASSERT(!common.IsEmpty());
     if (names.IsEmpty() || names.Size() % common.Size() != 0) {

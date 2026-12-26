@@ -17,6 +17,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
 #include <AnimationRuntime/Composition/AnimationCompositionStart.h>
 #include <AnimationRuntime/Composition/AnimationCompositionStretch.h>
+#include <AnimationRuntime/Composition/AnimationCompositionSyncSource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
 #include <AnimationRuntime/Composition/AnimationCompositionWeightSpan.h>
 #include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
@@ -158,6 +159,15 @@ public:
 
     // 처리 목록에서 이벤트 하나를 꺼낸다. 없으면 거짓이다.
     bool PopEvent(AnimationCompositionEvent& out) noexcept;
+
+    // 앞 프레임에 지나간 범위를 버린다. 프레임을 시작하지 못해도 다시 쓰이지 않게 한다.
+    void ForgetSyncRanges() noexcept {
+        syncRanges_.Clear();
+    }
+
+    // 이 재생이 이번 프레임에 동기 그룹을 이끌 수 있으면 그 자료다. now는 이 재생이 와 있는
+    // 시각이다.
+    Optional<AnimationCompositionSyncSource> SyncSource(double now) const noexcept;
 
     // 이번 프레임에 낸 움직임이다. 위치가 움직이지 않았으면 비어 있다.
     Optional<Transform3f> RootMotion() const noexcept;
@@ -378,6 +388,8 @@ private:
     uint64 nextImmediateInstance_ = 1;
 
     Array<AnimationCompositionRange> ranges_;
+    // 이번 프레임에 지나간 범위 모두다. 동기 마커가 있을 때만 모은다.
+    Array<AnimationCompositionRange> syncRanges_;
     Array<AnimationCompositionEventHit> found_;
     // 이번 프레임에 지나간 일반 이벤트다.
     Array<AnimationCompositionEventHit> hits_;

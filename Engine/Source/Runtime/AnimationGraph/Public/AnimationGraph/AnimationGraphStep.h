@@ -18,8 +18,9 @@ struct AnimationGraphStep {
     double worldDeltaSeconds = 0.0;
     // 지금의 LOD 번호다. maxLod를 넘은 노드는 입력을 그대로 넘긴다(17.8절).
     int32 lod = 0;
-    // 슬롯 노드가 읽을 컴포지션이다. 갱신이 끝나면 가리키지 않는다. nullptr이면 도는 재생이 없는
-    // 것으로 본다. 슬롯 노드가 관성 요청도 읽으므로, 갱신이 성공하면 부르는 쪽이 요청을 비운다.
+    // 슬롯 노드가 읽을 컴포지션이다. 블렌드 아웃하는 컴포지션은 동기 그룹도 이끈다(18.9절). 갱신이
+    // 끝나면 가리키지 않는다. nullptr이면 도는 재생이 없는 것으로 본다. 슬롯 노드가 관성 요청도
+    // 읽으므로, 갱신이 성공하면 부르는 쪽이 요청을 비운다.
     const AnimationCompositionPlayer* compositions = nullptr;
     // 그래프의 재생에서 root motion을 뽑는다. 참이면 lockRoot도 참이어야 한다(ROCKS_ASSERT).
     bool extractRootMotion = false;

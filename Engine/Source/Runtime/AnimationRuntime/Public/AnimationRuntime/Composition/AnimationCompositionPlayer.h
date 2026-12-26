@@ -12,6 +12,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionPlaySource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayStatus.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
+#include <AnimationRuntime/Composition/AnimationCompositionSyncSource.h>
 #include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Transform.h>
@@ -129,6 +130,11 @@ public:
     // 끝나지 않은 재생의 자료를 시작한 순서로 out에 담는다. out은 시작할 때 비운다. 오류: 할당
     // 실패.
     Result<void> CollectSources(Array<AnimationCompositionPlaySource>& out) const noexcept;
+
+    // 동기 그룹을 이끌 재생을 시작한 순서로 out에 담는다(AnimationGraph 18.9절). 블렌드 아웃 중이고
+    // 이번 프레임에 위치가 움직인 재생만이다. out은 시작할 때 비운다. EndFrame 뒤에 부르고,
+    // 가리키는 자료는 다음 조작이나 BeginFrame까지 유효하다. 오류: 할당 실패.
+    Result<void> CollectSyncSources(Array<AnimationCompositionSyncSource>& out) const noexcept;
 
     // 관성 블렌드로 동작을 바꾼 그룹마다의 요청이다(7.4절). pose를 평가한 뒤 PoseInertializer에
     // 넘기고 ClearInertialRequests로 비운다. 비우지 않으면 쌓이며, 그룹마다 마지막 요청만 남는다.

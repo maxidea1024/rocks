@@ -59,13 +59,14 @@ constexpr ExchangeSettingRow AnimMontageRows[] = {
     // 9–10: 코드가 덤프 원문의 경로에서 프로필 이름을 읽는다(21.8절).
     Row("BlendProfileIn", Kind::Ignore),
     Row("BlendProfileOut", Kind::Ignore),
-    // 11–25: 설정이 아님(data가 정본·파생·편집기·AnimMontage가 쓰지 않는 값).
+    // 11–25: SyncSlotIndex 말고는 설정이 아님(data가 정본·파생·편집기·AnimMontage가 쓰지 않는 값).
     Row("CompositeSections", Kind::Ignore),
     // 구운 표식이다. 함께 든 굽기 설정은 코드가 덤프 원문에서 보고 경고만 낸다.
     Row("TimeStretchCurve", Kind::Ignore),
     Row("RootMotionRootLock", Kind::Ignore),
     Row("bLoop", Kind::Ignore),
-    Row("SyncSlotIndex", Kind::Ignore),
+    // 명세로 옮김. SyncGroup이 있을 때만 쓴다.
+    Row("SyncSlotIndex"),
     Row("MarkerData", Kind::Ignore),
     Row("BranchingPointMarkers", Kind::Ignore),
     Row("BranchingPointStateNotifyIndices", Kind::Ignore),
@@ -76,8 +77,9 @@ constexpr ExchangeSettingRow AnimMontageRows[] = {
     Row("PreviewSkeletalMesh", Kind::Ignore),
     Row("AssetUserData", Kind::Ignore),
     Row("ThumbnailInfo", Kind::Ignore),
-    // 26–31: Rocks 필드가 없다(UE 기본값 — UAnimMontage 생성자).
-    UnsupportedRow("SyncGroup", R"("None")"),
+    // 26: 명세로 옮김.
+    Row("SyncGroup"),
+    // 27–31: Rocks 필드가 없다(UE 기본값 — UAnimMontage 생성자).
     UnsupportedRow("bEnableRootMotionTranslation", "false"),
     UnsupportedRow("bEnableRootMotionRotation", "false"),
     UnsupportedRow("MetaData", "[]"),
