@@ -152,3 +152,4 @@
 - 개정 95(2026-12-24): timestamp 링(4장 GX9). 제출마다 256칸을 통째로 잡던 slot 4개를 제출 128개·query 4096칸으로 바꾸고, 제출은 쓴 만큼만 이어진 칸을 갖는다. 렌더 그래프가 raster pass마다 제출해 GPU trace 프레임의 26%를 잃던 결함이다(공중 항모 데모 세션 측정 — slot 64개에서 0). Vulkan은 기록 앞에서 그 기록이 쓸 구간만 초기화한다. D3D11은 제출마다 disjoint query 하나다.
 - 개정 96(2026-12-24): `render.graph.transient_aliasing` CVar(RG5). 장면 그래프의 transient aliasing을 실행 중에 켜고 끈다(기본 켬). Vulkan에서 드물게 나는 장치 손실의 원인을 가르는 데 쓴다.
 - 개정 97(2026-12-25): 렌더 lane 시작 대기는 hang이 아니다(5.2절). 셰이더 캐시가 빈 첫 실행에서 첫 `BeginFrame`·마커 대기가 120초를 넘기면 화면 그리기가 멈추던 결함이다. `RenderLaneStats::startupWaitReports`.
+- 개정 98(2026-12-26): 하드웨어 광선 추적(4장). 가속 구조 버퍼 용도·view·빌드 명령·접근 비트를 [RayScene 2장](../RayScene/02-GraphicsApi.ko.md)에 정했다. 4.6절의 `rayQuery`는 "공개 여부"에서 "켰는지"로 바뀐다.
