@@ -304,7 +304,8 @@ TEST(LevelBody_EncodeIgnoresEditorPreviewActor) {
     REQUIRE(shown);
     LevelBodyEncodeResult during(fixture.allocator);
     REQUIRE(encode(during));
-    CHECK(during.actorCount == 1);
+    // 편집 레벨의 WorldSettings와 kept다.
+    CHECK(before.actorCount == 2 && during.actorCount == 2);
     CHECK(during.bytes.Size() == before.bytes.Size() &&
           platform::MemoryEquals(during.bytes.Data(), before.bytes.Data(), before.bytes.Size()));
 

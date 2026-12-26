@@ -782,18 +782,34 @@ TEST(SceneFoundation_EditorPreviewActor) {
     };
     CHECK(marked(shown.Value()) && !marked(placed.Value()));
 
-    usize skipped = 0;
+    // persistent Level에는 WorldSettings Actor도 있다.
+    usize kept = 0;
+    usize previews = 0;
     usize all = 0;
     world.ForEachActor([&](ObjectHandle actor) noexcept {
-        ++skipped;
-        CHECK(actor == placed.Value());
+        ++kept;
+        previews += actor == shown.Value() ? 1 : 0;
     });
-    world.ForEachActorWithPreviews([&](ObjectHandle) noexcept { ++all; });
-    CHECK(skipped == 1 && all == 2);
+    CHECK(kept == 2 && previews == 0);
+    world.ForEachActorWithPreviews([&](ObjectHandle actor) noexcept {
+        ++all;
+        previews += actor == shown.Value() ? 1 : 0;
+    });
+    CHECK(all == 3 && previews == 1);
 
     auto listed = world.With<Level>(world.PersistentLevel(), [&](Level& level) noexcept {
-        return level.Actors().Size() == 1 && level.Actors()[0] == placed.Value() &&
-               level.SpawnedActors().Size() == 1 && level.SpawnedActors()[0] == shown.Value();
+        const auto count = [](const auto& actors, ObjectHandle actor) noexcept {
+            usize found = 0;
+            for (const ObjectHandle each : actors) {
+                found += each == actor ? 1 : 0;
+            }
+
+            return found;
+        };
+        return count(level.Actors(), placed.Value()) == 1 &&
+               count(level.Actors(), shown.Value()) == 0 &&
+               count(level.SpawnedActors(), placed.Value()) == 0 &&
+               count(level.SpawnedActors(), shown.Value()) == 1;
     });
     REQUIRE(listed);
     CHECK(listed.Value());

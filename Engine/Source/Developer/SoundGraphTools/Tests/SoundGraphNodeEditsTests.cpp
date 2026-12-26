@@ -71,13 +71,22 @@ bool RunEdit(MemberScene& scene, Guid node, const Array<uint8>& properties,
     return RunEdit(scene, edits, reject, patch);
 }
 
-// 접은 하위 그래프를 더한다(노드는 부른 쪽이 넣는다).
+// 접은 하위 그래프를 경계 노드 둘과 함께 더한다. 다른 노드는 부른 쪽이 넣는다.
 bool AddSubGraph(SoundDocument& document) noexcept {
     nodegraph::Graph sub(document.env.allocator);
     sub.id = NodeEditSubGraph;
     sub.role = nodegraph::GraphRole::Collapsed;
     sub.ownerNode = document.Add(nodegraph::CollapsedNodeTypeName);
-    return document.document.graphs.TryPushBack(Move(sub)).IsOk();
+    if (!document.document.graphs.TryPushBack(Move(sub))) {
+        return false;
+    }
+
+    const Array<uint8> none(document.env.allocator);
+    (void)document.AddTo(NodeEditSubGraph, nodegraph::GraphInputNodeTypeName, none,
+                         nodegraph::BoundarySchemaVersion);
+    (void)document.AddTo(NodeEditSubGraph, nodegraph::GraphOutputNodeTypeName, none,
+                         nodegraph::BoundarySchemaVersion);
+    return document.ready;
 }
 
 } // namespace
