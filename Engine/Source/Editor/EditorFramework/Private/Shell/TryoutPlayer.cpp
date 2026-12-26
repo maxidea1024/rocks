@@ -1,7 +1,6 @@
 #include "TryoutPlayer.h"
 
 #include "ShellAssetSource.h"
-#include "ShellLevels.h"
 #include "ShellPreviewText.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -41,8 +40,7 @@ Result<void> FailStart(StringView what, ErrorCode error) noexcept {
 } // namespace
 
 TryoutPlayer::TryoutPlayer(Allocator& allocator, const TryoutPlayerServices& services) noexcept
-    : allocator_(allocator), services_(services),
-      world_(allocator, *this, &services.levels.Session()),
+    : allocator_(allocator), services_(services), world_(allocator, *this, &services.level),
       settings_(allocator, services.settings, services.settingsBoot), subsystems_(allocator),
       extensions_(allocator, services.extensions), window_(allocator) {
 }
@@ -70,12 +68,13 @@ Result<void> TryoutPlayer::Start(TryoutPlayerStart&& start, TryoutLevelBody&& bo
     }
 
     const ShellSceneRendering* const scenes = start.screen.scenes;
+    const bool debugsScripts = start.debugsScripts;
     if (made) {
         made = MakeScreen(start);
     }
 
     if (made) {
-        made = CollectSubsystems(sparks, scenes);
+        made = CollectSubsystems(sparks, scenes, debugsScripts);
         if (!made) {
             made = FailStart("The Tryout engine subsystems could not be listed", made.Error());
         }
@@ -155,9 +154,12 @@ Result<void> TryoutPlayer::MakeScreen(TryoutPlayerStart& start) noexcept {
     args.worlds = &world_;
     args.input = {.session = this, .commands = start.commands, .pollGamepads = true};
     if (start.newWindow != nullptr) {
-        const Result<void> opened = window_.Open(
-            *start.newWindow,
-            {.settings = start.play, .title = Move(start.windowTitle), .commands = start.commands});
+        const Result<void> opened =
+            window_.Open(*start.newWindow, {.settings = start.play,
+                                            .besidePrevious = start.besidePrevious,
+                                            .previous = start.previousWindow,
+                                            .title = Move(start.windowTitle),
+                                            .commands = start.commands});
         if (!opened) {
             return FailStart("The Tryout window could not be opened", opened.Error());
         }
@@ -180,7 +182,8 @@ Result<void> TryoutPlayer::MakeScreen(TryoutPlayerStart& start) noexcept {
 }
 
 Result<void> TryoutPlayer::CollectSubsystems(const ShellTryoutSparks& sparks,
-                                             const ShellSceneRendering* scenes) noexcept {
+                                             const ShellSceneRendering* scenes,
+                                             bool debugsScripts) noexcept {
     subsystems_.Clear();
     Result<void> added = Result<void>::Success();
     // 설정 문맥이 있고 에디터 에셋 소스가 돌면 EngineAssets가 그 소스로 에셋을 읽는다(39.3절 4 —
@@ -218,7 +221,7 @@ Result<void> TryoutPlayer::CollectSubsystems(const ShellTryoutSparks& sparks,
     // Sparks 프로그램을 돌리는 Engine Subsystem이다(e-D1). World 서비스는 ScriptWorld 모듈이 World
     // catalog로 준다(게임 시작 설명의 모듈 Subsystem — f-D1).
     if (added) {
-        added = sparks.AddEngineSubsystems(subsystems_);
+        added = sparks.AddEngineSubsystems(subsystems_, debugsScripts);
     }
 
     if (added) {
@@ -252,8 +255,8 @@ Result<void> TryoutPlayer::StartSession(const TryoutPlayerStart& start,
     args.sessionId = start.sessionId;
     args.mapName = start.mapName;
     // 이름 pool과 태그 사전은 편집 World와 같은 셸의 것이다(40.12절 SN1a·SN1b).
-    args.names = &services_.levels.Names();
-    args.tags = services_.levels.Tags();
+    args.names = &services_.names;
+    args.tags = services_.tags;
     Result<void> started = Result<void>::Success();
     settings_.Run([this, &args, &body, &started]() noexcept {
         started = session_->Start(Move(args), Move(body));
@@ -355,7 +358,7 @@ void TryoutPlayer::Release() noexcept {
     fontContentSeen_ = 0;
 }
 
-void TryoutPlayer::SetPaused(bool paused) noexcept {
+void TryoutPlayer::SetPaused(bool paused, bool takesFocus) noexcept {
     if (auto changed = session_->SetPaused(paused); !changed) {
         Log::Warning(LogEditorFramework, "Tryout session {Id} could not {Action} ({Error})",
                      session_->Id(), paused ? StringView("pause") : StringView("resume"),
@@ -371,7 +374,7 @@ void TryoutPlayer::SetPaused(bool paused) noexcept {
 
     if (paused) {
         screen_->Input().ReleaseToEditor();
-    } else {
+    } else if (takesFocus) {
         screen_->Input().FocusGame();
     }
 }

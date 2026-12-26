@@ -104,6 +104,10 @@ constexpr StringView TryoutEditedLabel = "Edited In Tryout";
 // Outliner가 새 Actor를 모아서 반영할 때까지 도는 프레임 수다.
 constexpr uint32 TryoutPanelFrames = 30;
 constexpr StringView TryoutNewWindowFileName = "TryoutNewWindow.ppm";
+// 함께 띄우는 플레이어 수와 그 창의 갈무리다.
+constexpr int32 TryoutSeveralPlayers = 3;
+constexpr StringView TryoutPlayerFileNames[] = {"TryoutPlayer0.ppm", "TryoutPlayer1.ppm",
+                                                "TryoutPlayer2.ppm"};
 // 안내 글이 다 나타났다고 보는 진하기와 기다릴 시간이다. 나타났다 사라지는 6.5초를 넘는다.
 constexpr float TryoutMouseHintShownAlpha = 0.9f;
 constexpr uint64 TryoutMouseHintNanoseconds = 10'000'000'000;
@@ -520,9 +524,9 @@ World* TryoutGameWorld(ShellTryout& tryout) noexcept {
     return engine != nullptr && engine->WorldCount() > 0 ? engine->WorldAt(0) : nullptr;
 }
 
-// 게임 화면이 장면의 메시를 모두 그리고 로드가 남지 않을 때까지 셸 프레임을 돈다. 세션이 끝나거나
-// 상한을 넘으면 거짓이다.
-bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
+// player의 게임 화면이 장면의 메시를 모두 그리고 로드가 남지 않을 때까지 셸 프레임을 돈다. 세션이
+// 끝나거나 상한을 넘으면 거짓이다.
+bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, TryoutPlayer& player,
                               const ShellSceneRendering& scenes) noexcept {
     const uint64 frequency = platform::MonotonicTickFrequency();
     const uint64 start = platform::MonotonicTicks();
@@ -532,8 +536,11 @@ bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
             return false;
         }
 
-        const TryoutGameScreen* screen = tryout.Screen();
-        const World* world = TryoutGameWorld(tryout);
+        const TryoutGameScreen* screen = player.Screen();
+        const Engine* engine =
+            player.Session() != nullptr ? player.Session()->GetEngine() : nullptr;
+        const World* world =
+            engine != nullptr && engine->WorldCount() > 0 ? engine->WorldAt(0) : nullptr;
         const auto* loader =
             world != nullptr ? world->GetSubsystem<ComponentAssetLoader>() : nullptr;
         if (screen == nullptr || screen->View() == nullptr || loader == nullptr) {
@@ -550,6 +557,12 @@ bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
     }
 
     return false;
+}
+
+// 주 플레이어의 화면을 기다린다.
+bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
+                              const ShellSceneRendering& scenes) noexcept {
+    return StepUntilTryoutViewReady(windows, tryout.Players().Primary(), scenes);
 }
 
 // 픽셀 절반 이상이 검지 않은지다(rgba는 픽셀마다 4 byte).
@@ -1019,6 +1032,82 @@ void CheckTryoutNewWindow(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     tryout.SetPlayMode(before);
 }
 
+// 플레이어 여럿이다(55.4절): 저마다 자기 창에 게임을 그리고, 창이 겹치지 않으며, 함께 멈추고, 한
+// 창을 닫으면 모두 끝난다.
+void CheckTryoutPlayers(Allocator& allocator, ui::UiWindowSet& windows, ShellTryout& tryout,
+                        ShellSceneRendering& scenes, const auto& expect) noexcept {
+    const TryoutPlayMode before = tryout.PlayMode();
+    const int32 playersBefore = tryout.NumberOfPlayers();
+    TryoutPlayers& players = tryout.Players();
+    tryout.SetNumberOfPlayers(TryoutSeveralPlayers);
+    tryout.PlayIn(TryoutPlayMode::NewWindow);
+    bool opened = StepTryoutFrames(windows) && players.Count() == TryoutSeveralPlayers;
+    for (int32 index = 0; opened && index < players.Count(); ++index) {
+        opened = players.At(index).IsRunning() && players.At(index).Window().IsOpen();
+    }
+
+    if (expect(opened, "each Tryout player runs in its own window")) {
+        for (int32 index = 0; index < players.Count(); ++index) {
+            TryoutPlayer& player = players.At(index);
+            for (int32 other = 0; other < index; ++other) {
+                expect(player.Session()->GetEngine() != players.At(other).Session()->GetEngine() &&
+                           (player.Settings() == nullptr ||
+                            player.Settings() != players.At(other).Settings()),
+                       "the Tryout players share neither the engine nor the settings");
+            }
+
+            const bool ready = StepUntilTryoutViewReady(windows, player, scenes);
+            ShellImage image(allocator);
+            expect(ready && player.Window().IsShown() &&
+                       CaptureShellWindow(windows, *player.Window().Window(), image) &&
+                       WriteShellCapture(allocator, image, TryoutPlayerFileNames[index]),
+                   "the window of each Tryout player is captured");
+        }
+
+        const Optional<TryoutWindowPlacement> second = players.At(1).Window().RequestedPlacement();
+        const Optional<TryoutWindowPlacement> third = players.At(2).Window().RequestedPlacement();
+        expect(second && third &&
+                   (third->position.x >= second->position.x + second->size.x ||
+                    third->position.y >= second->position.y + second->size.y ||
+                    third->position.y < second->position.y),
+               "the windows of the Tryout players do not overlap");
+
+        tryout.Pause();
+        bool paused = tryout.IsPaused();
+        for (int32 index = 0; index < players.Count(); ++index) {
+            paused = paused && players.At(index).IsPaused();
+        }
+
+        tryout.Resume();
+        expect(paused && !tryout.IsPaused(), "Pause and Resume reach every Tryout player");
+        if (players.At(1).Window().IsOpen()) {
+            players.At(1).Window().Window()->NativeWindow().RequestClose();
+        }
+    }
+
+    bool stepped = true;
+    const uint64 deadline = platform::MonotonicNanoseconds() + TryoutCloseNanoseconds;
+    while (stepped && tryout.HasSession() && platform::MonotonicNanoseconds() < deadline) {
+        stepped = StepTryoutFrame(windows);
+    }
+
+    stepped = stepped && StepTryoutFrames(windows);
+    bool removed = true;
+    for (int32 index = 0; index < players.Count(); ++index) {
+        removed = removed && players.At(index).Window().Window() == nullptr;
+    }
+
+    expect(stepped && !tryout.HasSession() && removed,
+           "closing one Tryout window ends every player and removes the windows");
+    if (tryout.HasSession()) {
+        tryout.RequestStop();
+        (void)StepTryoutFrames(windows);
+    }
+
+    tryout.SetNumberOfPlayers(playersBefore);
+    tryout.SetPlayMode(before);
+}
+
 } // namespace
 
 bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -1217,6 +1306,7 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
            "the editor panels return to the edited level after Stop");
     CheckTryoutSimulate(allocator, windows, primary, tryout, scenes, checkEjected, expect);
     CheckTryoutNewWindow(allocator, windows, primary, tryout, scenes, expect);
+    CheckTryoutPlayers(allocator, windows, tryout, scenes, expect);
     tryout.SetFixedFrameDelta(0.0);
     return passed;
 }

@@ -25,6 +25,9 @@ enum class TryoutMouseHintPosition : uint8 {
     BottomRight ROCKS_ENUMERATOR(DisplayName = "Bottom Right") = 8
 };
 
+// 한 번에 띄우는 플레이어 수의 상한이다(UE MAX_PIE_INSTANCES - 1).
+inline constexpr int32 TryoutMaxPlayers = 10;
+
 // 게임을 어디에 띄우는지다(UE EPlayModeType).
 ROCKS_ENUM()
 enum class TryoutPlayMode : uint8 {
@@ -119,6 +122,28 @@ struct TryoutPlaySettings {
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Play in New Window", DisplayName = "Always On Top",
                    Help = "Keep the new window above the editor window.")
     bool newWindowAlwaysOnTop = false;
+
+    // 함께 띄우는 플레이어 수다(UE PlayNumberOfClients). 첫 플레이어는 Play 방식을 따르고 나머지는
+    // 새 창에서 돈다. 플레이어마다 따로 도는 게임이다(Docs/Design/RocksStrata 55장).
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Multiplayer Options",
+                   DisplayName = "Number of Players", Min = 1, Max = 10,
+                   Help = "How many games to run at once. The first one follows the play mode, the "
+                          "others open in their own windows.")
+    int32 numberOfPlayers = 1;
+
+    // 두 번째 플레이어부터의 새 창 크기(물리 픽셀)다(UE ClientWindowWidth·ClientWindowHeight).
+    // 0이면 작업 영역의 4분의 3이다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Multiplayer Options",
+                   DisplayName = "Player Viewport Width", Min = 0,
+                   Help = "Width of the game view of the additional players, in pixels. 0 uses "
+                          "three quarters of the work area.")
+    int32 playerWindowWidth = 640;
+
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Multiplayer Options",
+                   DisplayName = "Player Viewport Height", Min = 0,
+                   Help = "Height of the game view of the additional players, in pixels. 0 uses "
+                          "three quarters of the work area.")
+    int32 playerWindowHeight = 480;
 };
 
 } // namespace rocks::editor

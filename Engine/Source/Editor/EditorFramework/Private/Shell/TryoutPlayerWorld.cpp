@@ -1,6 +1,5 @@
 #include "TryoutPlayer.h"
 
-#include "ShellLevels.h"
 #include "ShellPreviewText.h"
 
 #include <Config/CVarAccess.h>
@@ -170,7 +169,7 @@ void TryoutPlayer::SelectForPossession() noexcept {
 }
 
 Result<void> TryoutPlayer::CollectCounterparts(World& game, Array<ObjectHandle>& out) noexcept {
-    EditorLevelSession& level = services_.levels.Session();
+    EditorLevelSession& level = services_.level;
     World* const edit = level.GetWorld();
     const WorldDocument* const document = level.Document();
     if (edit == nullptr || document == nullptr) {

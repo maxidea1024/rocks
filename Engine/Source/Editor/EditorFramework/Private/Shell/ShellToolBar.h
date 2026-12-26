@@ -115,6 +115,8 @@ private:
     Result<void> RegisterPlayOptionsEntries() noexcept;
     // Play Options 메뉴의 흐린 안내 글이다(폭 250에서 줄바꿈, 여백 (16, 3)).
     Result<SharedPtr<ui::Element>> MakePlayTip() noexcept;
+    // Play Options 메뉴의 플레이어 수 칸이다. 지금 설정에서 시작하고 바꾸면 바로 저장한다.
+    Result<SharedPtr<ui::Element>> MakePlayerCountBox() noexcept;
     // 고른 폴더로 임포트를 연다(실패면 Error와 오류 대화상자).
     void ImportInto(StringView folder) noexcept;
     void ShowImportError(StringView folder, ErrorCode error) noexcept;

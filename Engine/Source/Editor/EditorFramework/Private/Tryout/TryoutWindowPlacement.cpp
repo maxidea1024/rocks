@@ -29,4 +29,35 @@ TryoutWindowPlacement PlaceTryoutWindow(const TryoutPlaySettings& settings, cons
     return place;
 }
 
+TryoutWindowPlacement PlaceNextTryoutWindow(IntVec2 size,
+                                            const Optional<TryoutWindowPlacement>& previous,
+                                            const IntRect& work,
+                                            const TryoutWindowFrame& frame) noexcept {
+    const IntVec2 area{work.max.x - work.min.x, work.max.y - work.min.y};
+    const IntVec2 border{frame.leading.x + frame.trailing.x, frame.leading.y + frame.trailing.y};
+    TryoutWindowPlacement place;
+    place.size.x = math::Max(math::Min(size.x > 0 ? size.x : area.x * 3 / 4, area.x - border.x), 1);
+    place.size.y = math::Max(math::Min(size.y > 0 ? size.y : area.y * 3 / 4, area.y - border.y), 1);
+    // 창 둘레까지 센 왼쪽 위다.
+    IntVec2 corner = work.min;
+    if (previous) {
+        corner.x = previous->position.x + previous->size.x + frame.trailing.x;
+        corner.y = previous->position.y - frame.leading.y;
+        if (corner.x + place.size.x + border.x > work.max.x) {
+            corner.x = work.min.x;
+            corner.y += previous->size.y + border.y;
+        }
+
+        if (corner.y + place.size.y + border.y > work.max.y) {
+            corner.y = work.min.y;
+        }
+
+        corner.x = math::Max(corner.x, work.min.x);
+        corner.y = math::Max(corner.y, work.min.y);
+    }
+
+    place.position = {corner.x + frame.leading.x, corner.y + frame.leading.y};
+    return place;
+}
+
 } // namespace rocks::editor

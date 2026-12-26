@@ -22,12 +22,19 @@
 namespace rocks {
 
 class ModuleLoader;
+class NamePool;
 class ProjectLayout;
 class ProjectPluginSet;
 class TextContextProviderScope;
 class TextService;
 
 } // namespace rocks
+
+namespace rocks::tags {
+
+class TagDictionary;
+
+} // namespace rocks::tags
 
 namespace rocks::cvar {
 
@@ -37,9 +44,9 @@ class ContextLaneBinding;
 
 namespace rocks::editor {
 
+class EditorLevelSession;
 class ShellAssetSource;
 class ShellExtensions;
-class ShellLevels;
 
 // 셸이 지금 게임 안에 있는지다. 모든 플레이어가 함께 쓴다. 한 게임의 코드가 도는 동안 다른 게임에
 // 들어가지 않는다.
@@ -57,12 +64,17 @@ struct TryoutActivity {
 // 플레이어가 게임을 시작할 때 쓰는 셸의 것이다. 모두 플레이어보다 오래 산다.
 struct TryoutPlayerServices {
     ModuleLoader& modules;
-    ShellLevels& levels;
+    // 편집 레벨이다(게임에서 고칠 때의 짝을 찾는다).
+    EditorLevelSession& level;
+    // 편집 World와 같은 이름 pool과 태그 사전이다(40.12절 SN1a·SN1b — 사전은 없으면 null).
+    NamePool& names;
+    const tags::TagDictionary* tags;
     const ProjectLayout& layout;
     const ProjectPluginSet& plugins;
     ShellExtensions& extensions;
     TryoutActivity& activity;
-    // 게임 시작 설명을 읽는 셸 설정 문맥이다(Tryout 설정 문맥이 없을 때 — null이면 기본값).
+    // 셸 설정 문맥이다. Tryout 설정 문맥을 세우는 바탕이고, 그것이 없을 때 게임 시작 설명을
+    // 읽는다(null이면 기본값). settingsBoot가 있으면 꼭 준다.
     const config::ConfigContext* settings = nullptr;
     // 셸 에디터 에셋 소스다(null이면 게임이 에셋 없이 돈다).
     const ShellAssetSource* assetSource = nullptr;
@@ -85,8 +97,12 @@ struct TryoutPlayerStart {
     bool simulate = false;
     // 0보다 크면 이 값을 프레임 delta로 쓴다(self-test).
     double fixedFrameDeltaSeconds = 0.0;
-    // 새 창에서 시작하면 창을 더할 집합이다. null이면 screen.viewports의 자리에 선다.
+    // 새 창에서 시작하면 창을 더할 집합이다. null이면 screen.viewports의 자리에 선다. 게임이 끝난
+    // 뒤에도 창이 빠지거나 Window().Detach()를 부를 때까지 산다.
     ui::UiWindowSet* newWindow = nullptr;
+    // 새 창의 자리를 모르면 가운데가 아니라 previousWindow의 오른쪽에 놓는다(둘째 플레이어부터).
+    bool besidePrevious = false;
+    Optional<TryoutWindowPlacement> previousWindow{};
     Text windowTitle{};
     // 게임 화면과 새 창이 받는 창 단위 명령이다.
     SharedPtr<ui::CommandList> commands{};
@@ -97,6 +113,8 @@ struct TryoutPlayerStart {
     // Sparks 경고를 알리는 함수다.
     ShellTryoutSparks::NotifyFunction notifySparks = nullptr;
     void* notifyState = nullptr;
+    // 스크립트를 디버거에 묶는다. 디버거는 게임 하나만 본다(STD386).
+    bool debugsScripts = true;
 };
 
 // Tryout의 플레이어 하나다(Docs/Design/RocksStrata 55.3절 STD383 — 게임 하나가 Engine 하나다).
@@ -104,7 +122,9 @@ struct TryoutPlayerStart {
 // World를 에디터 패널에 보이는 소스. 셸(ShellTryout)이 하나를 계속 쥐고 Play마다 다시 시작한다.
 //
 // 사용 예(ShellTryout):
-//   if (auto started = player.Start(Move(start), Move(body)); !started) { ... }
+//   activity.ticking = true;
+//   auto started = player.Start(Move(start), Move(body));  // 게임 코드(BeginPlay)가 돈다
+//   activity.ticking = false;
 //   ... 셸 프레임마다:
 //   player.LeaveEndingGame();
 //   activity.ticking = true;  player.Step();  activity.ticking = false;
@@ -117,7 +137,8 @@ struct TryoutPlayerStart {
 // 수명: 부수기 전에 Finish로 게임을 끝낸다. UI 스레드 전용이다.
 class TryoutPlayer final : public TryoutGameRunner, private EditDocumentGate {
 public:
-    // 새 창을 닫을 때 마지막 크기와 자리를 받는 함수다.
+    // 새 창을 닫을 때 마지막 크기와 자리를 받는 함수다. 알 수 있을 때만 부른다(최소화하거나
+    // 최대화한 창, 한 번도 배치하지 않은 창은 부르지 않는다).
     using WindowClosed = Delegate<void(const TryoutWindowPlacement&)>;
 
     TryoutPlayer(Allocator& allocator, const TryoutPlayerServices& services) noexcept;
@@ -130,10 +151,10 @@ public:
         windowClosed_ = Move(closed);
     }
 
-    // 게임을 시작하고 화면을 연다. 셸 프레임 경계에서 부른다. 실패하면 만든 것을 놓는다. 다만
-    // Engine을 바로 끝내지 못했으면 세션이 남고 Step이 마저 끝낸다(HasSession으로 본다). 원인은
-    // 로그에 남긴다. 오류: 앞 게임이 아직 있음 Busy, 설정 문맥을 세우지 못함 DependencyFailed, 그
-    // 밖은 실패한 단계의 오류다.
+    // 게임을 시작하고 화면을 연다. 셸 프레임 경계에서, activity.ticking을 켠 동안 부른다. 실패하면
+    // 만든 것을 놓는다. 다만 Engine을 바로 끝내지 못했으면 세션이 남고 Step이 마저
+    // 끝낸다(HasSession으로 본다). 원인은 로그에 남긴다. 오류: 앞 게임이 아직 있음 Busy, 설정
+    // 문맥을 세우지 못함 DependencyFailed, 그 밖은 실패한 단계의 오류다.
     Result<void> Start(TryoutPlayerStart&& start, TryoutLevelBody&& body) noexcept;
 
     // 끝내기를 표시한다(다음 Step이 끝낸다).
@@ -164,9 +185,14 @@ public:
         return IsRunning() && session_->IsPaused();
     }
 
-    // 게임을 멈추거나 이어 간다. 멈추면 입력을 에디터에 돌려주고 이어 가면 키보드를 게임에 준다(UE
-    // TogglePlayPause_Clicked). 실패는 Warning이다. IsRunning일 때 부른다.
-    void SetPaused(bool paused) noexcept;
+    // 다음 Step이 게임을 끝내는지다(끝내기를 요청했거나 게임이 스스로 끝낸다).
+    bool IsEnding() const noexcept {
+        return session_ && session_->WillStop();
+    }
+
+    // 게임을 멈추거나 이어 간다. 멈추면 입력을 에디터에 돌려주고, 이어 갈 때 takesFocus면 키보드를
+    // 이 게임에 준다(UE TogglePlayPause_Clicked). 실패는 Warning이다. IsRunning일 때 부른다.
+    void SetPaused(bool paused, bool takesFocus) noexcept;
     // 멈춘 게임이 다음 프레임에 정확히 한 tick을 돌게 한다. 실패는 Warning이다. IsPaused일 때
     // 부른다.
     void AdvanceFrame() noexcept;
@@ -246,7 +272,7 @@ private:
     Result<void> StartSession(const TryoutPlayerStart& start, TryoutLevelBody&& body) noexcept;
     // 게임 Engine의 Subsystem 목록을 채운다(셸의 것 뒤에 Tryout 확장).
     Result<void> CollectSubsystems(const ShellTryoutSparks& sparks,
-                                   const ShellSceneRendering* scenes) noexcept;
+                                   const ShellSceneRendering* scenes, bool debugsScripts) noexcept;
     // Engine을 끝내기 전에 확장에 알리고 화면을 닫는다. 설정 문맥 안에서 부른다.
     void PrepareEnding() noexcept;
     void CloseScreen() noexcept;

@@ -48,6 +48,9 @@ constexpr TextLiteral TryoutWindowTitleText = Loc(
 constexpr TextLiteral TryoutUnnamedWindowTitleText =
     Loc("Shell.Tryout.UnnamedWindowTitle", "Preview [NetMode: {NetMode}] ({Bits}-bit/{Backend})");
 constexpr TextLiteral TryoutStandaloneText = Loc("Shell.Tryout.NetModeStandalone", "Standalone");
+// 플레이어가 여럿일 때다(UE "{NetMode} {PIEInstance}").
+constexpr TextLiteral TryoutNumberedNetModeText =
+    Loc("Shell.Tryout.NumberedNetMode", "{NetMode} {Number}");
 
 // 툴바 Play의 아이콘이다. 마지막 방식이 새 창이면 창 그림이다(UE RepeatLastPlay의 아이콘).
 constexpr ui::VectorImageKey PlayNewWindowIcon =
@@ -78,22 +81,24 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
       preview_(preview), settings_(settings),
       sparksReload_(allocator, &ShellTryout::NotifySparksReload, this), preferences_(settings),
       projectName_(allocator), backendName_(allocator),
-      player_(allocator, {.modules = modules,
-                          .levels = levels,
-                          .layout = layout,
-                          .plugins = plugins,
-                          .extensions = extensions,
-                          .activity = activity_,
-                          .settings = settings,
-                          .assetSource = assetSource,
-                          .settingsBoot = settingsBoot,
-                          .scripts = scripts,
-                          .preview = preview}),
-      panelWorld_(allocator, levels.Session(), player_.WorldSource()) {
+      players_(allocator, {.modules = modules,
+                           .level = levels.Session(),
+                           .names = levels.Names(),
+                           .tags = levels.Tags(),
+                           .layout = layout,
+                           .plugins = plugins,
+                           .extensions = extensions,
+                           .activity = activity_,
+                           .settings = settings,
+                           .assetSource = assetSource,
+                           .settingsBoot = settingsBoot,
+                           .scripts = scripts,
+                           .preview = preview}),
+      panelWorld_(allocator, levels.Session(), players_.Primary().WorldSource()) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
     ShellTryoutPreferences* const preferences = &preferences_;
-    player_.SetWindowClosed(Delegate<void(const TryoutWindowPlacement&)>::CreateLambda(
+    players_.Primary().SetWindowClosed(Delegate<void(const TryoutWindowPlacement&)>::CreateLambda(
         [preferences](const TryoutWindowPlacement& last) noexcept {
             preferences->StoreWindow(last);
         }));
@@ -113,7 +118,7 @@ ShellTryout::~ShellTryout() noexcept {
 
     // 셸 종료는 세션을 그 자리에서 끝낸다(35.13절 4 — 셸 프레임 밖, RunFrame 밖이다).
     if (HasSession()) {
-        player_.Finish();
+        players_.Finish();
         ForgetSession();
     }
 
@@ -123,17 +128,17 @@ ShellTryout::~ShellTryout() noexcept {
 }
 
 bool ShellTryout::EndSessionOf(uint64 extension) noexcept {
-    if (!HasSession() || !player_.UsesExtension(extension)) {
+    if (!HasSession() || !players_.UsesExtension(extension)) {
         return true;
     }
 
-    player_.RequestStop();
+    players_.RequestStop();
     // Tick(RunFrame, 시작, 끝)이나 세션 호출 안에서는 Engine을 부술 수 없다. 다음 Tick이 끝낸다.
     if (activity_.IsBusy()) {
         return false;
     }
 
-    player_.Finish();
+    players_.Finish();
     ForgetSession();
     if (playRequests_.TakeRestart()) {
         RequestPlay(simulate_);
@@ -251,12 +256,8 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
 
     if (mapped) {
         mapped = list.Value()->Map(PlayWorldMouseControlCommand,
-                                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                        if (TryoutGameScreen* screen = self->Screen();
-                                            screen != nullptr) {
-                                            screen->Input().ReleaseToEditor();
-                                        }
-                                    }),
+                                   {.execute = Delegate<void()>::CreateLambda(
+                                        [self]() noexcept { self->players_.ReleaseInput(); }),
                                     .canExecute = Delegate<bool()>::CreateLambda(running)});
     }
 
@@ -363,10 +364,9 @@ void ShellTryout::SetSparksDebug(ShellSparksDebug* debug) noexcept {
             Delegate<void()>::CreateLambda([self]() noexcept { self->RequestStop(); }));
         sparksDebug_->SetStopChanged(
             Delegate<void(bool)>::CreateLambda([self](bool stopped) noexcept {
-                // 멈춘 게임이 마우스를 쥐고 있으면 Resume 단추를 누를 수 없다.
-                if (TryoutGameScreen* screen = self->Screen(); screen != nullptr) {
-                    screen->Input().SetSuspended(stopped);
-                }
+                // 멈춘 게임이 마우스를 쥐고 있으면 Resume 단추를 누를 수 없다. 셸 프레임이 멈추므로
+                // 다른 게임도 함께 멈춘다.
+                self->players_.SetSuspended(stopped);
             }));
     }
 }
@@ -384,7 +384,7 @@ void ShellTryout::SetPaused(bool paused) noexcept {
         return;
     }
 
-    player_.SetPaused(paused);
+    players_.SetPaused(paused);
 }
 
 void ShellTryout::Skip() noexcept {
@@ -393,7 +393,7 @@ void ShellTryout::Skip() noexcept {
         return;
     }
 
-    player_.AdvanceFrame();
+    players_.AdvanceFrame();
 }
 
 void ShellTryout::RequestPlay(bool simulate) noexcept {
@@ -403,7 +403,7 @@ void ShellTryout::RequestPlay(bool simulate) noexcept {
             reason = "no level is open";
         } else if (playRequests_.IsRequested()) {
             reason = "Play is already requested";
-        } else if (HasSession() && Session()->State() == TryoutState::Stopping) {
+        } else if (HasSession() && !CanStop()) {
             reason = "the previous Tryout session is still stopping";
         }
 
@@ -455,8 +455,11 @@ Result<void> ShellTryout::SetWindowNames(StringView project, StringView backend)
     return backendName_.TryAssign(backend);
 }
 
-Text ShellTryout::MakeWindowTitle() const noexcept {
-    const Text netMode(TryoutStandaloneText);
+Text ShellTryout::MakeWindowTitle(const Optional<int32>& number) const noexcept {
+    const Text netMode = number ? TryoutNumberedNetModeText.Format(
+                                      {{"NetMode", Text(TryoutStandaloneText)},
+                                       {"Number", Text::Integer(static_cast<int64>(*number))}})
+                                : Text(TryoutStandaloneText);
     const Text bits = Text::Integer(static_cast<int64>(sizeof(void*) * 8));
     const Text backend = Text::FromValue(backendName_.View());
     if (projectName_.IsEmpty()) {
@@ -489,7 +492,7 @@ void ShellTryout::SetGameUi(const TryoutGameUiArgs& args,
 
 Result<void> ShellTryout::SetWindows(ui::UiWindowSet* windows) noexcept {
     if (windows_ != nullptr) {
-        player_.Window().Detach();
+        players_.DetachWindows();
         windows_->RemoveListener(*this);
     }
 
@@ -507,37 +510,40 @@ Result<void> ShellTryout::SetWindows(ui::UiWindowSet* windows) noexcept {
 }
 
 void ShellTryout::OnWindowArranged(ui::UiWindow& window, ui::UiDrawBuffer& buffer) noexcept {
-    player_.DrawUi(window, buffer, windows_->FontContentRevision());
+    players_.DrawUi(window, buffer, windows_->FontContentRevision());
 }
 
 void ShellTryout::OnTexturesUploaded(uint64 beforeUpload) noexcept {
-    if (TryoutGameScreen* const screen = Screen(); screen != nullptr) {
-        screen->NoteTexturesUploaded(beforeUpload);
-    }
+    players_.NoteTexturesUploaded(beforeUpload);
 }
 
 bool ShellTryout::ShouldCloseWindow(ui::UiWindow& window) noexcept {
-    return player_.Window().ShouldClose(window);
+    TryoutPlayer* const player = players_.FindByWindow(window);
+    return player != nullptr && player->Window().ShouldClose(window);
 }
 
 Result<void> ShellTryout::OnWindowClosing(ui::UiWindow& window, bool closeRequested) noexcept {
-    if (!player_.Window().IsOpen() || player_.Window().Window() != &window) {
+    TryoutPlayer* const player = players_.FindByWindow(window);
+    if (player == nullptr || !player->Window().IsOpen()) {
         return Result<void>::Success();
     }
 
     // 셸이 끝나며 남은 창을 닫는다. 세션은 이 객체의 소멸이 끝낸다.
     if (!closeRequested) {
-        player_.CloseWindow();
+        player->CloseWindow();
         return Result<void>::Success();
     }
 
-    // 사용자가 창을 닫으면 세션을 끝낸다. 창은 세션이 끝날 때 닫는다(UE OnPIEWindowClosed).
+    // 사용자가 어느 플레이어의 창이든 닫으면 모두 끝낸다. 창은 세션이 끝날 때 닫는다(UE
+    // OnPIEWindowClosed).
     RequestStop();
     return Result<void>::Failure(ErrorCode::Busy);
 }
 
 void ShellTryout::OnWindowRemoved(ui::UiWindow& window) noexcept {
-    player_.Window().OnRemoved(window);
+    if (TryoutPlayer* const player = players_.FindByWindow(window); player != nullptr) {
+        player->Window().OnRemoved(window);
+    }
 }
 
 void ShellTryout::RequestRestart() noexcept {
@@ -558,7 +564,7 @@ void ShellTryout::RequestStop() noexcept {
     }
 
     CloseWaitNotice();
-    player_.RequestStop();
+    players_.RequestStop();
     // 멈춘 실행을 가운데서 버리지 않는다. 이어 간 뒤 다음 Tick이 세션을 끝낸다.
     if (IsScriptStopped()) {
         sparksDebug_->Abandon();
@@ -590,21 +596,21 @@ void ShellTryout::Tick() noexcept {
         return;
     }
 
-    player_.LeaveEndingGame();
+    players_.LeaveEndingGames();
     activity_.ticking = true;
     TickSession();
     activity_.ticking = false;
-    player_.FollowWorld();
+    players_.FollowWorlds();
     if (ejectOnStart_) {
         ejectOnStart_ = false;
-        player_.StartEjected();
+        players_.Primary().StartEjected();
     }
 
     if (possessEjectRequested_) {
         possessEjectRequested_ = false;
         // 이 프레임에 스크립트가 멈췄을 수 있다.
         if (CanPossessEject()) {
-            player_.TogglePossession();
+            players_.Primary().TogglePossession();
         }
     }
 
@@ -622,7 +628,7 @@ void ShellTryout::TickSession() noexcept {
         return;
     }
 
-    player_.Step();
+    players_.Step();
     if (!HasSession()) {
         ForgetSession();
         // 재시작은 세션을 놓은 다음 Tick에 Play다(c-D4).
@@ -742,14 +748,13 @@ void ShellTryout::StartSession() noexcept {
 
     const TryoutPlaySettings play = preferences_.Read();
     const bool newWindow = !simulate_ && play.lastPlayMode == TryoutPlayMode::NewWindow;
-    TryoutPlayerStart start{
-        .sessionId = nextSessionId_++,
+    TryoutPlayersStart start;
+    start.first = TryoutPlayerStart{
         .mapName = mapName.View(),
         .play = play,
         .simulate = simulate_,
         .fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_,
         .newWindow = newWindow ? windows_ : nullptr,
-        .windowTitle = MakeWindowTitle(),
         .commands = commands_,
         .screen = screenArgs_,
         // 저장 감시가 지금 소스 상태를 알면 훑지 않는다(ScriptRuntime 32.97절 b-D8).
@@ -758,8 +763,16 @@ void ShellTryout::StartSession() noexcept {
                             : nullptr,
         .notifySparks = &ShellTryout::NotifySparks,
         .notifyState = this};
-    start.screen.ui.assets = sceneConnection_ != nullptr ? sceneConnection_->UiAssets() : nullptr;
-    if (auto started = player_.Start(Move(start), Move(body)); !started) {
+    start.first.screen.ui.assets =
+        sceneConnection_ != nullptr ? sceneConnection_->UiAssets() : nullptr;
+    start.windows = windows_;
+    // 구경하며 시작하면 주 플레이어 하나만 돈다(STD386).
+    start.count = simulate_ ? 1 : play.numberOfPlayers;
+    const bool several = start.count > 1;
+    start.title = Delegate<Text(int32)>::CreateLambda([this, several](int32 index) noexcept {
+        return MakeWindowTitle(several ? Optional<int32>(index) : Optional<int32>());
+    });
+    if (auto started = players_.Start(Move(start), Move(body)); !started) {
         NotifyStartFailed(started.Error());
         if (!HasSession()) {
             ForgetSession();
@@ -771,8 +784,10 @@ void ShellTryout::StartSession() noexcept {
     // 새 세션은 새 목록을 읽었다. 앞 세션의 재시작 알림을 닫고(32.101절 S2) 적용 결과 관찰자를
     // 건다(32.98절 c-D3).
     CloseRestartNotice();
-    player_.RunWithSettings([this]() noexcept {
-        sparksReload_.OnSessionStarted(*player_.Session(), player_.RunsScripts());
+    // 저장한 스크립트는 주 플레이어에 반영한다.
+    TryoutPlayer& primary = players_.Primary();
+    primary.RunWithSettings([this, &primary]() noexcept {
+        sparksReload_.OnSessionStarted(*primary.Session(), primary.RunsScripts());
     });
     ejectOnStart_ = simulate_;
 }
@@ -786,7 +801,7 @@ void ShellTryout::ApplySparksCompile() noexcept {
     const ProjectRebuildState result = sparksSave_->LastResult();
     TryoutSession* session = Session();
     // ReloadProgram은 Tryout Engine 호출이다(lane 안 — STD218, RunFrame 밖 — STD180).
-    player_.RunWithSettings(
+    players_.Primary().RunWithSettings(
         [this, result, session]() noexcept { sparksReload_.OnCompileFinished(result, session); });
 }
 
@@ -853,7 +868,7 @@ void ShellTryout::ForgetSession() noexcept {
 }
 
 bool ShellTryout::CanPossessEject() const noexcept {
-    return !IsScriptStopped() && player_.CanPossessEject();
+    return !IsScriptStopped() && players_.Primary().CanPossessEject();
 }
 
 void ShellTryout::RequestPossessEject() noexcept {

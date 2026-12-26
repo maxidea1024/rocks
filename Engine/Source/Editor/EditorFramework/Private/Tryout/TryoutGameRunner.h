@@ -17,7 +17,7 @@ class TryoutGameRunner {
 public:
     // 도는 게임의 설정 문맥과 언어 안에서 run을 바로 한 번 부른다. 오류면 부르지 않는다. 오류:
     // 도는 게임 없음(끝내기를 요청한 게임 포함) NotReady, 게임 프레임, 시작·끝 처리, 다른
-    // RunInSession 안 Busy.
+    // RunInSession이나 게임 World를 고치는 명령(TryoutPlayer::Enter) 안 Busy.
     virtual Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept = 0;
 
 protected:

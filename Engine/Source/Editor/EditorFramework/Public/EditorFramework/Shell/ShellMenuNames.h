@@ -83,6 +83,7 @@ inline constexpr StringView ShellToolBarAddContentEntry = "AddContent";
 inline constexpr StringView ShellToolBarPlayOptionsEntry = "PlayOptions";
 inline constexpr StringView ShellPlayOptionsMenuName = "Shell.MainToolBar.PlayOptions";
 inline constexpr StringView ShellPlayOptionsModesSection = "Modes";
+inline constexpr StringView ShellPlayOptionsPlayersSection = "Multiplayer";
 inline constexpr StringView ShellPlayOptionsTipSection = "Tip";
 inline constexpr StringView ShellPlayOptionsSelectedViewportEntry = "SelectedViewport";
 inline constexpr StringView ShellPlayOptionsNewWindowEntry = "NewWindow";

@@ -3,7 +3,7 @@
 #include "ShellSparksReload.h"
 #include "ShellTryoutPlayRequests.h"
 #include "ShellTryoutPreferences.h"
-#include "TryoutPlayer.h"
+#include "TryoutPlayers.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
@@ -51,8 +51,8 @@ class ShellSparksSave;
 class TryoutViewports;
 
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
-// RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). 플레이어(TryoutPlayer —
-// 55.3절, 지금은 하나)와 엔진 묶음 참조(STD175 — 첫 Play 때 쥐고 소멸 때 놓는다), 주 창 명령
+// RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). 플레이어들(TryoutPlayers —
+// 55.4절)과 엔진 묶음 참조(STD175 — 첫 Play 때 쥐고 소멸 때 놓는다), 주 창 명령
 // 목록(`Strata.PlayWorld`의 Play·Stop·Toggle·Pause·Resume·Skip 매핑 — 35.14절)을 소유하고 레벨
 // 세션을 관찰한다. Play·Stop은 표시만 하고 셸 프레임 갱신의 Tick이 시작·RunFrame·끝을
 // 한다(STD179·STD180 — 셸 프레임 경계). Pause·Resume·Skip은 그 자리에서 한다(35.14절 3).
@@ -125,14 +125,19 @@ public:
     // 새 게임 창의 제목에 넣을 프로젝트 이름과 그래픽 backend 이름이다. 오류: 할당 실패.
     Result<void> SetWindowNames(StringView project, StringView backend) noexcept;
 
-    // 새 게임 창이다(self-test·시험).
+    // 주 플레이어의 새 게임 창이다(self-test·시험).
     TryoutGameWindow& GameWindow() noexcept {
-        return player_.Window();
+        return players_.Primary().Window();
     }
 
-    // 지금 세션의 게임 화면이다(없으면 null — self-test).
+    // 주 플레이어의 게임 화면이다(없으면 null — self-test).
     TryoutGameScreen* Screen() const noexcept {
-        return player_.Screen();
+        return players_.Primary().Screen();
+    }
+
+    // 함께 도는 플레이어들이다(self-test·시험).
+    TryoutPlayers& Players() noexcept {
+        return players_;
     }
 
     // Sparks 디버거 채널을 단다(없으면 null). 스크립트가 멈춰 있는 동안 Resume·Stop이 멈춘 실행에
@@ -183,14 +188,24 @@ public:
         return preferences_.Read().lastPlayMode;
     }
 
+    // 다음 Play가 함께 띄우는 플레이어 수다(UE PlayNumberOfClients).
+    int32 NumberOfPlayers() const noexcept {
+        return preferences_.Read().numberOfPlayers;
+    }
+
+    // 1–TryoutMaxPlayers로 맞춰 저장한다. 도는 게임은 바뀌지 않는다.
+    void SetNumberOfPlayers(int32 count) noexcept {
+        preferences_.SetNumberOfPlayers(count);
+    }
+
     // Stop이다: 세션에 끝내기를 표시한다(다음 Tick이 끝낸다 — UE RequestEndPlayMap).
     void RequestStop() noexcept;
 
     // 열린 레벨이 있고 세션·시작 요청이 없을 때 참이다(35.5절 1).
     bool CanPlay() const noexcept;
-    // 세션이 Running일 때 참이다.
+    // Running인 세션이 하나라도 있을 때 참이다.
     bool CanStop() const noexcept {
-        return player_.IsRunning();
+        return players_.IsRunning();
     }
 
     // Stop 명령이 켜지는지다: 세션이 Running이거나 Play가 저장 compile을 기다린다(32.101절 S1 —
@@ -198,15 +213,15 @@ public:
     bool CanStopOrCancelWait() const noexcept {
         return CanStop() || playRequests_.IsWaiting() || IsScriptStopped();
     }
-    // 세션이 Running이고 pause인지다.
+    // 도는 세션이 모두 pause인지다.
     bool IsPaused() const noexcept {
-        return player_.IsPaused();
+        return players_.IsPaused();
     }
 
     // 세션이 있는지다(Play 보임 — UE CanShowNonPlayWorldOnlyActions의 반대, GEditor->PlayWorld가
     // 있음). 편집 World 서비스 tick은 세션이 없을 때만 돈다(40-PeerRequests 40.19절 3).
     bool HasSession() const noexcept {
-        return player_.HasSession();
+        return players_.HasSession();
     }
 
     // Pause·Resume·Toggle·Skip이다(35.14절 3 — 그 자리에서 한다, UE bDebugPauseExecution·
@@ -229,7 +244,7 @@ public:
 
     // 조종을 놓은 상태인지다.
     bool IsEjected() const noexcept {
-        return player_.IsEjected();
+        return players_.Primary().IsEjected();
     }
 
     // 셸 프레임 한 번이다(프레임 갱신 맨 앞): 시작 요청 처리 → 세션 Step → 끝난 세션 놓기.
@@ -247,17 +262,17 @@ public:
         return NeedsFrames();
     }
 
-    // ShellTryoutHost다.
+    // ShellTryoutHost다. 주 플레이어의 게임에서 돈다.
     Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override {
-        return player_.RunInSession(run);
+        return players_.Primary().RunInSession(run);
     }
     // 창 집합의 입력 단계나 프레임 갱신에서 부른다. 창의 그리기 목록을 만드는 동안 부르면 이미 쌓은
     // 게임 UI의 텍스처가 제출 전에 사라진다.
     bool EndSessionOf(uint64 extension) noexcept override;
 
-    // 지금 세션이다(없으면 null — self-test).
+    // 주 플레이어의 세션이다(없으면 null — self-test).
     TryoutSession* Session() const noexcept {
-        return player_.Session();
+        return players_.Primary().Session();
     }
 
     // Outliner와 Inspector가 보는 World다(54장 STD371 — 도는 동안 게임 World, 아니면 편집 World).
@@ -268,7 +283,7 @@ public:
     // 지금 세션의 Tryout 설정 문맥이다(세션이 없거나 boot 함수가 없으면 null — self-test가 Tryout
     // Engine 문맥과 비교한다).
     config::ConfigContext* TryoutSettings() const noexcept {
-        return player_.Settings();
+        return players_.Primary().Settings();
     }
 
     // 다음 세션의 고정 프레임 delta다(self-test — 0이면 실제 시간, STD180).
@@ -320,8 +335,9 @@ private:
     void CloseRestartNotice() noexcept;
     // 놓은 세션의 알림과 요청을 정리한다.
     void ForgetSession() noexcept;
-    // 새 게임 창의 제목이다(UE GeneratePIEViewportWindowTitle).
-    Text MakeWindowTitle() const noexcept;
+    // 새 게임 창의 제목이다(UE GeneratePIEViewportWindowTitle). 플레이어가 여럿이면 0부터 센 번호를
+    // 넣는다. 하나면 number가 비었다.
+    Text MakeWindowTitle(const Optional<int32>& number) const noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
     void SetPaused(bool paused) noexcept;
 
@@ -356,11 +372,10 @@ private:
     const ShellSceneConnection* sceneConnection_ = nullptr;
     ui::UiWindowSet* windows_ = nullptr;
     TryoutActivity activity_;
-    TryoutPlayer player_;
+    TryoutPlayers players_;
     // 도는 게임의 World와 편집 World 가운데 패널에 보일 것을 고른다.
     EditorWorldView panelWorld_;
     double fixedFrameDeltaSeconds_ = 0.0;
-    uint32 nextSessionId_ = 1;
     // Play 요청·저장 compile 대기·재시작이다(c-D4·c-D5).
     ShellTryoutPlayRequests playRequests_;
     bool engineGroupHeld_ = false;
