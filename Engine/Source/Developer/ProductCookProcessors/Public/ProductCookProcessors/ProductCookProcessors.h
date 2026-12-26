@@ -136,7 +136,8 @@ struct ProductCookProcessors {
     // 함수를 거쳐 텍스처까지 대상에 넣는 판정이다(MaterialSystem 12.8절 개정 184).
     MaterialFunctionCookProcessor materialFunction{material};
     // 에셋이 고른 Sparks 클래스의 쿠킹 공급이다. 등록이 테이블에 걸고
-    // SetProductScriptClassCookSource가 공급을 바꾼다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절).
+    // SetProductScriptClassCookSource가 공급을
+    // 바꾼다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절).
     ScriptClassCookSourceLink scriptClasses;
     // 지형 조합 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.1절).
     TerrainMaterialCombination terrainCombination;

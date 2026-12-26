@@ -46,9 +46,9 @@ ROCKS_MATERIALCOOK_API Result<void> AddVertexInputOnce(Array<shader::VertexInput
 // 스킨이나 입자 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126·167 — UE
 // LocalVertexFactory skin cache passthrough, 렌더러가 그 pass를 열기 전에 기본 pass 완전성을 본다).
 // polyte(대상 프로필이 Polyte를 켰는가)면 정적 메시에 쓰는 머티리얼마다 Polyte 입력도
-// 더한다(Docs/Design/Polyte 6.2.3절). 어느 메시가 Polyte인지는 메시 설정이라, 머티리얼은 메시를 묻지
-// 않고 늘 준비한다.
-ROCKS_MATERIALCOOK_API Result<void>
-AddImpliedVertexInputs(Array<shader::VertexInputTypeId>& inputs, bool polyte) noexcept;
+// 더한다(Docs/Design/Polyte 6.2.3절). 어느 메시가 Polyte인지는 메시 설정이라, 머티리얼은 메시를
+// 묻지 않고 늘 준비한다.
+ROCKS_MATERIALCOOK_API Result<void> AddImpliedVertexInputs(Array<shader::VertexInputTypeId>& inputs,
+                                                           bool polyte) noexcept;
 
 } // namespace rocks

@@ -670,8 +670,8 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // 관여 canEverAffectNavigation — Navigation 4.6절 NV2a 포함), 69(alwaysCreatePhysicsState —
     // PhysicsModule 9.9.10절), 71(접촉 쌍 시작·끝 — PhysicsModule 5.4.1절 PH10), 간접광 플래그
     // 둘(affectIndirectLightingWhileHidden·emissiveLightSource), 복제 마커
-    // 둘(replicated·replicateTransform), customPrimitiveData(24.3.11절), Shape가 4(동적 장애물 area —
-    // Navigation NV3c 포함), Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언 root
+    // 둘(replicated·replicateTransform), customPrimitiveData(24.3.11절), Shape가 4(동적 장애물 area
+    // — Navigation NV3c 포함), Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언 root
     // 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
     // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;

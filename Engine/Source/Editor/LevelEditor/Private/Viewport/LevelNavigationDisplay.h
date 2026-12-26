@@ -17,7 +17,7 @@ namespace rocks::editor {
 // navmesh 표시를 켜고 끄는 CVar다(Docs/Design/Navigation 9장 ND73).
 inline constexpr StringView LevelNavigationDrawVariable = "navigation.draw";
 
-// Show 메뉴의 Navigation이다(Docs/Design/RocksStrata 37.19절 STD350 — UE show flag Navigation).
+// Show 메뉴의 Navigation이다(Docs/Design/RocksStrata 37.19절 STD378 — UE show flag Navigation).
 // 셸 설정 문맥의 navigation.draw를 읽고 바꾼다. 문맥이 하나라 모든 레벨 viewport가 같은 값을 본다.
 // 바꾼 값은 다음 설정 Sync에 들고 저장하지 않는다.
 //

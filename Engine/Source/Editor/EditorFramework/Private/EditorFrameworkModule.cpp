@@ -381,7 +381,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             : ShellTryoutScripts{.projectDirectory = projectDirectory,
                                  .projectName = args.projectName,
                                  .configuration = args.buildConfiguration};
-    // 게임 화면을 끼울 자리다(53.2절 STD352 — 패널과 Tryout이 함께 쓰므로 둘보다 먼저 만든다).
+    // 게임 화면을 끼울 자리다(53.2절 STD380 — 패널과 Tryout이 함께 쓰므로 둘보다 먼저 만든다).
     TryoutViewports tryoutViewports(allocator);
 
     // Sparks 디버거 채널이다(SparksDebugger 5.3절 — Tryout 세션이 묶이므로 먼저 만들어 나중에

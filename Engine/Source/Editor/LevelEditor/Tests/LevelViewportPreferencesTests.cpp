@@ -317,7 +317,7 @@ TEST(LevelViewportPreferences_ControlSettingsFollowUserLayer) {
     CHECK(fixture.config->OnSynced().Remove(handle.Value()));
 }
 
-// Show > Navigation은 navigation.draw를 뒤집는다(37.19절 STD350): 변수가 없으면 쓸 수 없고, 바꾼
+// Show > Navigation은 navigation.draw를 뒤집는다(37.19절 STD378): 변수가 없으면 쓸 수 없고, 바꾼
 // 값은 다음 Sync에 들며, 다른 쪽이 바꾼 값도 바뀐 것으로 안다.
 TEST(LevelNavigationDisplay_TogglesTheVariable) {
     ViewportPrefsFixture fixture("navigation-display", false);

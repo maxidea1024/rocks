@@ -34,6 +34,7 @@ using editor::TryoutSession;
 using editor::TryoutStartArgs;
 using editor::TryoutState;
 using input::InputEvent;
+using input::InputEventType;
 using input::InputState;
 using input::Key;
 using input::MouseButton;
@@ -213,6 +214,16 @@ struct InputRig {
 
     TryoutGameInput& Input() noexcept {
         return screen.Input();
+    }
+
+    // 다음 프레임을 기다리는 type 이벤트의 수다.
+    uint32 Waiting(InputEventType type) noexcept {
+        uint32 count = 0;
+        for (const InputEvent& event : screen.Input().EventsForGame()) {
+            count += event.type == type ? 1 : 0;
+        }
+
+        return count;
     }
 
     const InputState& State() noexcept {
@@ -539,11 +550,41 @@ TEST(TryoutGameInput_AStoppedScriptLendsTheMouseToTheEditor) {
     REQUIRE(rig.Pointer(PointerEventType::Move, DragPoint));
     REQUIRE(rig.Pointer(PointerEventType::Move, ViewSize * 2.0f));
     CHECK(rig.cursor->visible && !rig.cursor->area && !rig.HoldsMouse());
+    // 이동은 게임에 쌓이지 않는다.
+    CHECK(rig.Waiting(InputEventType::MouseMove) == 0);
 
     rig.Input().SetSuspended(false);
+    CHECK(rig.Waiting(InputEventType::MouseUp) == 1);
+    // 셸이 미뤄 둔 놓음이 뒤따라도 게임은 한 번만 놓는다.
+    REQUIRE(rig.Pointer(PointerEventType::Up, PressPoint));
+    CHECK(rig.Waiting(InputEventType::MouseUp) == 1);
     REQUIRE(rig.Frame());
     CHECK(rig.State().WasReleased(MouseButton::Left));
     CHECK(rig.HoldsMouse() && rig.cursor->locked && !rig.cursor->visible);
+
+    // 다음 누름의 놓음은 게임에 간다.
+    REQUIRE(rig.Pointer(PointerEventType::Down, PressPoint));
+    REQUIRE(rig.Pointer(PointerEventType::Up, PressPoint));
+    CHECK(rig.Waiting(InputEventType::MouseUp) == 1);
+}
+
+// 미뤄 둔 놓음이 게임 화면에 오지 않으면 다음 누름이 새로 시작한다.
+TEST(TryoutGameInput_APressAfterAStopIsReleasedOnce) {
+    InputRig rig;
+    REQUIRE(rig.Start(false));
+    REQUIRE(rig.Pointer(PointerEventType::Down, PressPoint));
+    REQUIRE(rig.Frame());
+    rig.Input().SetSuspended(true);
+    rig.Input().SetSuspended(false);
+    REQUIRE(rig.Frame());
+    CHECK(!rig.State().IsDown(MouseButton::Left));
+
+    REQUIRE(rig.Pointer(PointerEventType::Down, PressPoint));
+    REQUIRE(rig.Frame());
+    CHECK(rig.State().IsDown(MouseButton::Left));
+    REQUIRE(rig.Pointer(PointerEventType::Up, PressPoint));
+    REQUIRE(rig.Frame());
+    CHECK(rig.State().WasReleased(MouseButton::Left));
 }
 
 TEST(TryoutGameInput_ClosingReturnsTheCursor) {

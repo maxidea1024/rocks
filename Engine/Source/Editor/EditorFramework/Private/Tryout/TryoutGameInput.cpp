@@ -400,7 +400,8 @@ ui::PointerReply TryoutGameInput::OnViewPointer(const ui::PointerEvent& event, V
                                                 Vec2 delta) noexcept {
     ui::PointerReply reply;
     reply.handled = true;
-    if (ui_) {
+    // 멈춘 스크립트가 게임 UI를 처리하는 중일 수 있다. 크기는 이어 간 뒤에 맞춘다.
+    if (ui_ && !suspended_) {
         FitViewport();
     }
 
@@ -437,11 +438,17 @@ ui::PointerReply TryoutGameInput::OnViewPointer(const ui::PointerEvent& event, V
         }
 
         pressedButtons_ |= button;
+        releasedEarly_ &= ~button;
         Route(input::InputEvent::MouseDown(event.button, pixel.x, pixel.y, event.clickCount));
         break;
     case ui::PointerEventType::Up:
         if (touch) {
             Route(input::InputEvent::TouchEnded(finger, pixel.x, pixel.y));
+            break;
+        }
+
+        if ((releasedEarly_ & button) != 0) {
+            releasedEarly_ &= ~button;
             break;
         }
 
@@ -518,6 +525,7 @@ void TryoutGameInput::OnViewFocusChanged(bool focused) noexcept {
 
     if (!focused) {
         pressedButtons_ = 0;
+        releasedEarly_ = 0;
         // FocusLost가 닿은 손가락도 모두 끝낸다.
         for (Optional<Vec2>& finger : fingers_) {
             finger = {};
@@ -593,8 +601,10 @@ void TryoutGameInput::SetSuspended(bool suspended) noexcept {
 
     suspended_ = suspended;
     if (!suspended) {
-        // 잡기를 놓은 뒤의 놓음은 그 자리의 에디터 요소가 받는다. 멈추기 앞에 누른 키의 놓음은 셸
-        // 창이 이어 간 뒤에 준다(UiWindowSet::HoldFrames).
+        // 멈추기 앞에 누른 단추의 놓음은 셸 창이 이어 간 뒤에 그 자리의 요소에 준다
+        // (UiWindowSet::HoldFrames). 게임 화면 밖이면 게임이 받지 못하므로 여기서 놓고, 안이면 두
+        // 번 놓지 않게 뒤따르는 것을 삼킨다.
+        releasedEarly_ |= pressedButtons_;
         ReleasePressedButtons();
         return;
     }

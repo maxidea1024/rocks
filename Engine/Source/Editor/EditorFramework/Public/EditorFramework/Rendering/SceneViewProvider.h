@@ -40,7 +40,7 @@ public:
     virtual void OnSceneViewDrawn() noexcept = 0;
 
     // 모든 창의 배치와 그리기 기록이 끝나고 World 프레임을 갱신하기 직전에 프레임마다
-    // 부른다(37.19절 STD349 — 이번에 보인 것을 World의 다음 시각 전에 적는다). 기본은 아무 일도
+    // 부른다(37.19절 STD377 — 이번에 보인 것을 World의 다음 시각 전에 적는다). 기본은 아무 일도
     // 없다. 안에서 등록 토큰을 놓지 않는다.
     virtual void OnWorldFrameStarting() noexcept {
     }

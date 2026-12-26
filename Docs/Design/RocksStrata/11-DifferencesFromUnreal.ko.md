@@ -14,8 +14,8 @@
 | 갤러리 | `SStarshipGallery`가 `AppFramework`(런타임) 안에 있고 에디터 Debug 메뉴에서 연다 | 별도 프로그램 UiDemo + Strata 안 부품 갤러리 패널 | 게임 조합과 에디터 조합을 각각 확인한다 |
 | 배치 저장 | 프로젝트 `Saved/Config/<플랫폼>Editor/EditorLayout.ini`(또는 JSON), 판은 배치 이름에(`LevelEditor_Layout_v1.8`), 바뀔 때마다 저장 요청 | 사용자 폴더 `<UserData>/RocksStrata/Config/Layouts/<이름>.json`(프로젝트 무관), 판은 파일 안, 종료·메뉴 저장, 거부한 원본은 `.rejected.json`으로 남김 | 배치가 사람을 따라가고 옛 판 파일이 쌓이지 않는다(20장 STD32–STD35) |
 | Outliner 초점의 viewport 키 | Q·W·E·R·Space는 viewport 목록에만 있어 Outliner에 초점이 있으면 듣지 않는다(F만 레벨 에디터 범위) | F·Q·W·E·R·Space·Ctrl+`를 지금 viewport가 받는다(37.17절 STD276) | 사용자 요청: 더블클릭 포커스 뒤 viewport를 다시 누르지 않고 바로 변환 |
-| 편집 viewport의 디버그 글자 | `DrawDebugString`은 HUD가 그려 게임 화면에만 보인다. 편집 viewport에는 `UDebugDrawService`의 글자만 나온다 | 레벨 viewport가 편집 World의 디버그 글자를 모두 보인다(37.19절 STD349) |
-| Show 메뉴의 Navigation | viewport마다 따로 켜는 show flag다 | 셸 설정의 CVar `navigation.draw` 하나라 모든 레벨 viewport가 함께 바뀐다(37.19절 STD350) |
+| 편집 viewport의 디버그 글자 | `DrawDebugString`은 HUD가 그려 게임 화면에만 보인다. 편집 viewport에는 `UDebugDrawService`의 글자만 나온다 | 레벨 viewport가 편집 World의 디버그 글자를 모두 보인다(37.19절 STD377) |
+| Show 메뉴의 Navigation | viewport마다 따로 켜는 show flag다 | 셸 설정의 CVar `navigation.draw` 하나라 모든 레벨 viewport가 함께 바뀐다(37.19절 STD378) |
 | 홈 화면 웹 구획 | News·Getting Started·Sample Projects·Resources & Community·소셜 링크와 구획 체크 행 | 없다. 오른쪽 아래는 빈 바탕, 오른쪽은 늘 Recent Projects(43장 STD260) | Epic 웹 콘텐츠이고 Rocks에는 웹 보기·사이트가 없다 |
 | 홈 타일 그림자·기본 그림 | `ProjectTile.DropShadow` 그림, 기본 그림 `UnrealDefaultThumbnailRounded` 래스터 | 그림자 자리만 비운다. 기본 그림은 `#474747` 칸 가운데 Rocks 로고 SVG 64×64(43.4.1절 6) | 그림자 그림이 없다. 벡터 로고라 크기를 정한다 |
 | 홈 타일 없는 경로 | 없는 프로젝트는 나열하지 않는다 | 흐리게 나열하고 열지 않는다(Remove from List로 정리 — STD261) | 최근 목록 규칙(STD125) |

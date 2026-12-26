@@ -104,6 +104,8 @@ private:
     enum class Stage : uint8 {
         // 배치를 보고 자리와 크기를 맞춘다. 맞은 배치를 그린 다음 바퀴에 보인다.
         Fitting,
+        // 보인 다음 바퀴다. 숨어 있던 창은 배율이 바뀐 것을 보일 때에야 알 수 있다.
+        Settling,
         Shown
     };
 
@@ -133,6 +135,8 @@ private:
     Optional<IntVec2> wantedPosition_;
     Stage stage_ = Stage::Fitting;
     uint32 fits_ = 0;
+    // 맞춘 배치의 창 배율이다.
+    float fittedScale_ = 1.0f;
     bool closing_ = false;
 };
 

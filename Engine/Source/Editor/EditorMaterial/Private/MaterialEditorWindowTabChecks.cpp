@@ -178,7 +178,8 @@ bool MaterialEditorWindow::SelfCheckParameterTabs(const PanelSelfCheckContext& c
         Update();
         return context.drawFrames.Execute();
     };
-    if (!expect(parameters_ && overview_ && nodeDetails_ && docks_->IsOpen(MaterialEditorParametersTab) &&
+    if (!expect(parameters_ && overview_ && nodeDetails_ &&
+                    docks_->IsOpen(MaterialEditorParametersTab) &&
                     docks_->IsOpen(MaterialEditorOverviewTab),
                 "the Parameters and Nodes Overview tabs are open")) {
         return false;

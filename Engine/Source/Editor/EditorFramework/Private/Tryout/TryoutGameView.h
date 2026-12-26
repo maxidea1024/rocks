@@ -25,7 +25,7 @@ protected:
     ~TryoutGameViewInput() = default;
 };
 
-// Tryout 게임 화면 요소다(Docs/Design/RocksStrata 53.2절 STD351 — UE의 FSceneViewport 자리).
+// Tryout 게임 화면 요소다(Docs/Design/RocksStrata 53.2절 STD379 — UE의 FSceneViewport 자리).
 // TryoutGameScreen이 세션마다 만들고, 레벨 viewport가 편집 화면 자리에 끼운다. 배치 크기의 렌더
 // 타깃을 쥐고 받은 자리를 다 채운다. 게임 장면이 아직 없으면 검은 화면이다.
 //

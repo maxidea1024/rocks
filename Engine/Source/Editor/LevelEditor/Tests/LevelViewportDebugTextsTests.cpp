@@ -14,7 +14,7 @@
 #include <World/Debug/DebugTextSubsystem.h>
 #include <World/World.h>
 
-// 레벨 viewport 디버그 글자 시험이다(Docs/Design/RocksStrata 37.19절 STD349): 카메라로 놓은 자리,
+// 레벨 viewport 디버그 글자 시험이다(Docs/Design/RocksStrata 37.19절 STD377): 카메라로 놓은 자리,
 // 모니터 배율, 카메라 뒤, 보인 것으로 세는 때, World가 없을 때 지우기.
 #if ROCKS_WITH_EDITOR_DATA
 

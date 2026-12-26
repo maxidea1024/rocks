@@ -161,7 +161,7 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
                "the Grid command toggles the grid back");
     }
 
-    // Show > Navigation: 셸 설정 문맥에 navmesh 표시 변수가 있다(37.19절 STD350 — 이름이 바뀌거나
+    // Show > Navigation: 셸 설정 문맥에 navmesh 표시 변수가 있다(37.19절 STD378 — 이름이 바뀌거나
     // Navigation 모듈이 빠지면 항목이 꺼진 채 남는다). 값은 다음 Sync에 바뀌므로 뒤집지 않는다.
     expect(levelCommands_ && levelCommands_->IsEnabled(LevelEditorToggleNavigationCommand) &&
                toolbarTarget_.showCommands == levelCommands_.Get(),

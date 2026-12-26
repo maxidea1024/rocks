@@ -150,7 +150,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 | SP-AS5 | 에디터 에셋 소스 `EditorAssetSource`(35장 STD177 — AssetSystem 22장 개정 4: 셸은 소스 하나를 공유하고 `AssetManager`는 Engine마다 따로다. 셸 viewport의 `AssetManager`는 `CreateEngineAssetManager`로 만든다). 소스는 프로세스 안 cook-on-the-fly라 텍스처 mip·메시 버퍼가 온다 | 런타임 세션(AS5a–AS5f) | ST9b4 |
 | SP-AS6 | 개발 머티리얼 셰이더 공급(SP-AS5 소스가 주지 않음 — 그 전에는 렌더러가 머티리얼마다 엔진 기본 머티리얼로 그린다, Renderer RS0b) | 머티리얼 세션 | ST9b4 머티리얼 |
 | SP-RN6 | 편집 보기 모드(Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — UE `EViewModeIndex`)를 `ViewDesc`에 — 끝(`ViewDesc::viewMode`·`RenderViewMode`) | 렌더 세션 | ST9b3 View Modes |
-| SP-RN7 | 끝(`EngineLoopHooks::OnSubsystemsReady` — [53장](53-TryoutViewport.ko.md) STD353). Tryout Engine의 `RenderSceneEngineSubsystem`에 셸 공유 연결을 붙이는 hook(기본 맵 열기 전 — `Engine::Initialize` 안 `OnEngineReady` 전) | 런타임 세션 | ST10e |
+| SP-RN7 | 끝(`EngineLoopHooks::OnSubsystemsReady` — [53장](53-TryoutViewport.ko.md) STD381). Tryout Engine의 `RenderSceneEngineSubsystem`에 셸 공유 연결을 붙이는 hook(기본 맵 열기 전 — `Engine::Initialize` 안 `OnEngineReady` 전) | 런타임 세션 | ST10e |
 
 ### 37.9 개정 이력
 
@@ -166,7 +166,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 | 20 | 2026-12-19 | 37.17절: Outliner가 처리하지 않은 키 중 선택에 쓰는 viewport 명령(Frame Selected — UE 레벨 에디터 범위, 선택·변환 모드(Q·W·E·R)·순환·좌표계 — 사용자 요청으로 UE보다 넓힘)을 지금 viewport가 받는다(STD276 — 사용자 보고 "더블클릭으로 포커스한 뒤 W·E·R이 viewport를 눌러야만 된다"). `EditableText`가 글자를 만드는 누름을 삼킨다(UE `HandleKeyDown` — 입력 상자에서 치는 글자가 명령을 부르지 않게) |
 | 21 | 2026-12-19 | 37.18절: 편집 World 시계를 프레임마다 실제 프레임 시간만큼 진행한다(STD278 — 사용자 보고 "뷰를 조작하지 않아도 어두워지는데 매우 느리게 어두워진다"). 원인: 편집 World가 Tick하지 않아 `LastStep` delta가 0이고, view delta가 최소 프레임 시간(0.0005초)으로 올라가 노출 적응이 실제의 약 1/33로 흘렀다. `World::UpdateEditorFrame(realDeltaSeconds)`, `EditorLevelSession::UpdateWorldFrame(realDeltaSeconds)`, 셸 장면 hook이 단조 시계로 잰다. 37.7절 2 갱신 |
 | 31 | 2026-12-27 | 37.20절: 보기 모드와 표시 항목을 화면마다 쥐는 공용 부품 `EditorViewportDisplay`, Show 메뉴의 Use Defaults와 Post Processing. Tryout 게임 화면의 툴바도 같은 부품을 쓴다(53.5절) |
-| 30 | 2026-12-26 | 37.19절: 편집 World의 디버그 글자(STD349), Show 메뉴의 Navigation(STD350). 공급자에 `OnWorldFrameStarting`, viewport에 `SetOnCameraChanged`, 투영에 `ViewProjection()`, 툴바 대상에 추가 표시 명령 |
+| 30 | 2026-12-26 | 37.19절: 편집 World의 디버그 글자(STD377), Show 메뉴의 Navigation(STD378). 공급자에 `OnWorldFrameStarting`, viewport에 `SetOnCameraChanged`, 투영에 `ViewProjection()`, 툴바 대상에 추가 표시 명령 |
 | 29 | 2026-12-26 | 37.13절 4 STD358: 후처리 볼륨이나 설정이 바뀌면 Realtime이 꺼진 viewport도 다시 그림(원격 접속에서 머티리얼 미리보기의 후처리 끄기가 보이지 않아 찾음) |
 | 28 | 2026-12-24 | 37.10절 1: 셰이더 묶음 교체를 장면 프레임도 받음 — UI 프레임만 받아, 창이 바뀌지 않는 동안 숨은 타깃만 그리는 썸네일이 새로 컴파일한 머티리얼 묶음을 끝내 받지 못했다 |
 | 28 | 2026-12-26 | 37.10절 1: lane이 시작 대기를 실패로 보지 않으므로 셸의 되풀이 대기를 지움 |
@@ -467,7 +467,7 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
    - 조작: `EditorViewportNavigation::SetInvertMiddleMousePan(bool)`·`InvertMiddleMousePan()`. 원근 가운데 끌기(orbit 아님)의 이동이 × −1이다. 직교·orbit 평행 이동·왼쪽+오른쪽 평행 이동은 그대로다(UE와 같다).
    - 레벨 viewport 패널은 config 문맥이 있으면 시작할 때와 Sync 알림(`OnSynced`)마다 값(`FindSettings`)을 읽어 조작에 넣는다(설정 값은 Sync에서만 바뀐다 — 프레임마다 읽지 않는다). 패널이 부서질 때 알림을 뗀다. config 문맥이 없으면(셸 밖 시험) 읽지 않고 기본 끔이다. 문맥에 struct가 등록되지 않았으면 Warning 한 번 뒤 끔이다(조용히 기본으로 가지 않는다).
 3. **Outliner 더블클릭 포커스(STD234).**
-   - `EditorLevelSession::RequestFrameSelection()`(개정 25 — 앞의 `LevelViewportTracker::FrameSelectionInAll()`을 대신한다): 레벨 viewport 패널마다 지금 선택의 상자(37.12절 8)에 맞춘다. 패널이 없으면 아무 일도 없다.
+   - `EditorWorldSource::RequestFrameSelection()`(개정 25 — 앞의 `LevelViewportTracker::FrameSelectionInAll()`을 대신한다): 레벨 viewport 패널마다 지금 선택의 상자(37.12절 8)에 맞춘다. 패널이 없으면 아무 일도 없다.
    - `OutlinerView::SetViewports(LevelViewportTracker*)`(LevelEditor 모듈이 패널을 만들 때 넣는다 — 모듈 수명). Actor 줄(World 줄이 아니고 모델 항목인 키) 더블클릭은 `RequestFrameSelection()`이다(첫 누름이 이미 그 줄을 골랐다 — UE도 고른 Actor들로 맞춘다). tracker가 없으면 Warning 없이 아무 일도 없다(셸 밖 시험 — 패널 없음과 같다).
 4. **원근 Frame Selected 여백(STD235 — UE와 다름).**
    - UE `FocusViewportOnBox`는 bounds 구(반경 = |extent|)가 viewport 높이에 꼭 맞는 거리(반경 × 가로세로비(>1일 때) / tan(가로 화각/2))로 간다. 여백이 없어 넓은 viewport에서 100 cm Cube 앞면이 높이의 약 74%를 채운다(Rocks도 같았다 — 2026-12-19 캡처, 가로세로비 2.64). 사용자 보고("너무 가까이 포커싱됨. 답답함")로 Rocks는 그 거리에 `EditorViewportFocusPadding` = 1.5를 곱한다(구 지름이 짧은 축의 약 2/3 — 같은 Cube 앞면이 약 45%).
@@ -568,7 +568,7 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
 1. **UE 확인(5.8).**
    - 디버그 글자: `DrawDebugString`은 `AHUD`가 그리므로 게임 화면에만 보인다. 편집 viewport의 글자(navmesh 번호 등)는 `UDebugDrawService`가 viewport의 Canvas에 그린다.
    - Navigation: show flag `Navigation`이고 메뉴의 글은 "Navigation"이다. "Show Navigation"은 단축키 목록에 나오는 명령 이름이다. 메뉴 항목에는 툴팁이 없다. 기본 단축키는 P다(`EditorShowFlags.cpp:67`). Show 메뉴의 Common Show Flags에 있다.
-2. **STD349 — 레벨 viewport가 편집 World의 디버그 글자를 모두 보인다.** Rocks는 두 가지 글자를 `DebugTextSubsystem` 하나로 모으므로 나누지 않는다. `DrawDebugString`이 편집 화면에도 보이는 것은 UE와 다르다(11장 차이표). 편집 중 스크립트와 컴포넌트가 낸 글자를 볼 수 있다.
+2. **STD377 — 레벨 viewport가 편집 World의 디버그 글자를 모두 보인다.** Rocks는 두 가지 글자를 `DebugTextSubsystem` 하나로 모으므로 나누지 않는다. `DrawDebugString`이 편집 화면에도 보이는 것은 UE와 다르다(11장 차이표). 편집 중 스크립트와 컴포넌트가 낸 글자를 볼 수 있다.
    - `LevelViewportDebugTexts`가 UiWorld의 `DebugTextLayer`를 들고 있다. 패널은 이 Element를 viewport와 같은 자리에 놓는다. 장면 위, gizmo 가이드와 안내 글 아래다. 포인터는 받지 않는다.
    - 한 차례 안에서 창의 배치와 그리기 기록이 먼저 끝나고, 그다음 World를 갱신하고 장면을 그린다. 그래서 장면을 그린 뒤에 글자를 옮기면 다음 프레임에 보인다. 글자는 창을 배치할 때 그때의 카메라와 물리 픽셀 크기로 놓는다. 입력과 프레임 타이머가 배치보다 앞이므로 장면과 같은 카메라다.
    - 다시 놓는 때는 둘이다. 카메라가 바뀌었을 때(`EditorViewportView::SetOnCameraChanged`)와 장면을 그렸을 때(`OnSceneViewDrawn`)다. 뒤의 것은 다음 배치에서 놓는다. 그 World 프레임에서 새로 나온 글자는 한 프레임 뒤에 보인다.
@@ -576,7 +576,7 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
    - 글자 크기는 모니터 배율을 따른다(`textScale` = 논리 픽셀당 물리 픽셀).
    - 보인 것으로 세는 일(`DebugTextSubsystem::NoteShown`)은 모든 창의 배치가 끝나고 World 프레임을 갱신하기 직전이다. 공급자에 `OnWorldFrameStarting`을 더하고 셸이 부른다. 갱신 뒤에 세면 그 갱신에서 새로 나온 글자까지 보인 것이 되어 한 번도 보이지 않고 사라진다. 한 프레임에 여러 번 세어도 결과가 같다.
    - Realtime이 꺼진 viewport의 글자는 장면을 다시 그릴 때만 바뀐다(UE와 같다). 레벨이 바뀌면 글자를 지운다. 같은 오류가 이어지면 처음 한 번만 Warning이다.
-3. **STD350 — Show 메뉴의 Navigation은 CVar `navigation.draw`를 뒤집는다.** navmesh 표시는 World가 아니라 설정 문맥의 값이다(ND73). 그래서 모든 레벨 viewport가 함께 바뀐다. UE는 viewport마다 따로다(11장 차이표).
+3. **STD378 — Show 메뉴의 Navigation은 CVar `navigation.draw`를 뒤집는다.** navmesh 표시는 World가 아니라 설정 문맥의 값이다(ND73). 그래서 모든 레벨 viewport가 함께 바뀐다. UE는 viewport마다 따로다(11장 차이표).
    - 명령은 셋 "LevelEditor"의 `LevelEditorToggleNavigationCommand`다. 글과 단축키 P는 UE와 같다. 툴팁 "Show Navigation"은 Grid의 "Show Grid"처럼 Rocks가 더한 것이다. "EditorViewport" 셋의 P는 에셋 미리보기의 후처리 전환이고 레벨 viewport는 그 명령을 묶지 않으므로 겹치지 않는다. Outliner에는 묶지 않는다.
    - `LevelNavigationDisplay`가 셸 설정 문맥에 콘솔 입력으로 넣는다. 값은 다음 Sync에 들고 저장하지 않는다. 변수가 없는 빌드에서는 항목이 꺼진다.
    - 값이 바뀌면 Sync 알림에서 다시 그린다. 콘솔에서 바꿔도 같다.

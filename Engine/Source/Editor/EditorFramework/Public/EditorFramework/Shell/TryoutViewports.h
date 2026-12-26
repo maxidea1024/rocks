@@ -18,7 +18,7 @@ class Element;
 
 namespace rocks::editor {
 
-// Tryout 게임 화면을 보일 수 있는 자리다(Docs/Design/RocksStrata 53.2절 STD352 — UE
+// Tryout 게임 화면을 보일 수 있는 자리다(Docs/Design/RocksStrata 53.2절 STD380 — UE
 // IAssetViewport::StartPlayInEditorSession·EndPlayInEditorSession). 레벨 viewport 패널이 구현하고
 // TryoutViewports에 등록한다. 편집 화면은 숨기기만 하고 버리지 않는다. 셸 UI 스레드에서 부른다.
 class TryoutViewportSlot {

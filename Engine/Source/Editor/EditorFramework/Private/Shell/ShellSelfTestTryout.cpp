@@ -226,7 +226,12 @@ void CheckTryoutScriptStop(const ui::CommandList& commands, ShellTryout& tryout,
                !commands.IsEnabled(PlayWorldTogglePauseCommand) &&
                !commands.IsEnabled(PlayWorldSkipCommand),
            "a stopped script leaves only Resume and Stop");
+    TryoutGameScreen* const screen = tryout.Screen();
+    expect(screen == nullptr || screen->Input().IsSuspended(),
+           "a stopped script gives the mouse back to the editor");
     debugger->Pump().Resumed(0);
+    expect(screen == nullptr || !screen->Input().IsSuspended(),
+           "the Tryout takes input again when the script continues");
     expect(!tryout.IsScriptStopped() && commands.IsVisible(PlayWorldPauseCommand) &&
                !commands.IsVisible(PlayWorldResumeCommand),
            "the commands return when the script continues");

@@ -32,9 +32,9 @@ Rocks에서 확인한 사실:
 
 | 번호 | 결정 | 까닭 |
 |---|---|---|
-| STD351 | 게임 화면은 요소 하나(`TryoutGameView`)다. 셸 Tryout이 세션과 함께 만들고, 지금 레벨 viewport가 편집 화면 자리에 끼운다. 편집 화면 요소는 숨긴 채 그대로 둔다 | UE처럼 끝나면 카메라·보기 모드·Realtime이 그대로 돌아온다. 편집 화면에 게임 상태를 섞지 않는다 |
-| STD352 | 셸은 레벨 viewport를 모른다. viewport 패널이 `TryoutViewports`에 자기를 자리(`TryoutViewportSlot`)로 등록하고, 셸은 지금 자리에 요소를 준다. 자리가 없으면 화면 없이 돈다(지금과 같다) | EditorFramework가 LevelEditor 모듈에 기대지 않는다. 자리가 없는 실행(명령줄·시험)도 그대로 돈다 |
-| STD353 | 렌더 연결은 `EngineLoopHooks::OnSubsystemsReady`에서 붙인다. 엔진이 Subsystem을 모두 초기화한 뒤, client를 시작하기 전에 한 번 부른다 | 기본 맵을 열기 전에 붙일 수 있는 자리가 없었다(SP-RN7). 엔진 루프의 확장 지점 하나를 더하면 게임 호스트도 같은 자리를 쓸 수 있다 |
+| STD379 | 게임 화면은 요소 하나(`TryoutGameView`)다. 셸 Tryout이 세션과 함께 만들고, 지금 레벨 viewport가 편집 화면 자리에 끼운다. 편집 화면 요소는 숨긴 채 그대로 둔다 | UE처럼 끝나면 카메라·보기 모드·Realtime이 그대로 돌아온다. 편집 화면에 게임 상태를 섞지 않는다 |
+| STD380 | 셸은 레벨 viewport를 모른다. viewport 패널이 `TryoutViewports`에 자기를 자리(`TryoutViewportSlot`)로 등록하고, 셸은 지금 자리에 요소를 준다. 자리가 없으면 화면 없이 돈다(지금과 같다) | EditorFramework가 LevelEditor 모듈에 기대지 않는다. 자리가 없는 실행(명령줄·시험)도 그대로 돈다 |
+| STD381 | 렌더 연결은 `EngineLoopHooks::OnSubsystemsReady`에서 붙인다. 엔진이 Subsystem을 모두 초기화한 뒤, client를 시작하기 전에 한 번 부른다 | 기본 맵을 열기 전에 붙일 수 있는 자리가 없었다(SP-RN7). 엔진 루프의 확장 지점 하나를 더하면 게임 호스트도 같은 자리를 쓸 수 있다 |
 | STD354 | 게임 카메라 읽기(`FindPlayerCamera`)를 Sandbox에서 Gameplay 모듈로 옮겨 둘이 함께 쓴다 | 같은 규칙(화면용 시점, 카메라 fade, 카메라 후처리 층, 거리 배율)을 두 번 쓰지 않는다 |
 | STD355 | 요소가 받은 입력은 그 자리에서 `GameInputFilter`로 판정하고, 게임 몫은 모아 두었다가 다음 `RunFrame` 앞에서 `InputState::BeginFrame`에 준다 | 마우스를 잡을지는 누른 그 응답에서 정해야 한다. 게임은 프레임마다 한 번 읽는다 |
 | STD356 | 게임 입력은 게임 화면이 키보드 초점을 가졌을 때만 간다. 시작할 때 초점을 주지 않는다. 다만 게임이 `SetInputMode(GameOnly)`로 청하면 준다(53.5절 1). 설정 `Game Gets Mouse Control`(기본 꺼짐)이 켜져 있으면 준다 | UE 기본값과 같다 |
@@ -189,7 +189,7 @@ UE 5.8의 `SLevelViewport::BuildPIEViewportToolbar`(`SLevelViewport.cpp`)와 `Cr
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 1 | 2026-12-26 | 설계(STD351–STD357, 단계 ST10e1–ST10e4) |
+| 1 | 2026-12-26 | 설계(STD379–STD381, STD354–STD357, 단계 ST10e1–ST10e4) |
 | 2 | 2026-12-26 | ST10e1 구현 반영: 가까운 평면, cut을 남기는 규칙, 검은 화면의 조건, 투영 한계 |
 | 3 | 2026-12-26 | ST10e2 구현 반영: `TryoutGameInput`, 누른 단추가 남은 동안 쥐기, 커서 숨기기와 가두기, 바쁜 세션의 미루기, 안내 글을 ST10e4로 옮김, 다시 저장한 메시의 한계 |
 | 4 | 2026-12-26 | ST10e2 리뷰 반영: 누름 앞의 수정키와 마우스 자리, 미룬 초점 청, 멈춤과 이어하기, 프레임마다 한 번 맞추기, 터치 취소 자리, 활성이 아닌 창 |

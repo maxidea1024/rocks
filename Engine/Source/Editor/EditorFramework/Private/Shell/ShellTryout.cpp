@@ -958,7 +958,7 @@ Result<void> ShellTryout::CollectSubsystems(const ShellTryoutSparks& sparks) noe
         }
     }
 
-    // 게임 World의 장면은 셸 연결로 그린다(53.2절 STD353 — 연결은 게임 화면의 hook이 붙인다).
+    // 게임 World의 장면은 셸 연결로 그린다(53.2절 STD381 — 연결은 게임 화면의 hook이 붙인다).
     if (added && screenArgs_.scenes != nullptr && screenArgs_.scenes->IsSceneConnected()) {
         added = engineSubsystems_.TryPushBack(RenderSceneEngineSubsystemType());
     }

@@ -169,4 +169,30 @@ TEST(ShellTryoutPreferences_SavesTheModeAndTheWindow) {
     CHECK(preferences.Read().newWindowPosition == IntVec2(-30, 45));
 }
 
+// 파일에 적지 못해도 문맥의 값은 바뀐다. 따로 쥐지 않아야 뒤의 설정 창 편집이 보인다.
+TEST(ShellTryoutPreferences_FollowsTheSettingsWhenTheFileCannotBeSaved) {
+    TryoutPreferencesFixture fixture("blocked");
+    StringBuilder<> blocked(fixture.allocator);
+    REQUIRE(blocked.TryAppendFormat("{}/{}/Config/Editor.json", fixture.user.View(),
+                                    TryoutProjectName));
+    // 파일 자리를 폴더가 막는다.
+    REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), blocked.View().Data(),
+                                        blocked.View().ByteCount()));
+    ShellTryoutPreferences preferences(fixture.config.Get());
+    preferences.Attach(*fixture.config, platform::PhysicalFileSystem());
+    preferences.SetPlayMode(TryoutPlayMode::NewWindow);
+    preferences.StoreWindow(MovedWindow);
+    CHECK(preferences.Read().lastPlayMode == TryoutPlayMode::NewWindow);
+    CHECK(preferences.Read().newWindowWidth == 800);
+    CHECK(!fixture.SavedContains("NewWindow"));
+
+    REQUIRE(fixture.config->AddAssignment(config::ConfigLayer::User, "test",
+                                          "Editor.Tryout.lastPlayMode", "SelectedViewport"));
+    REQUIRE(fixture.config->AddAssignment(config::ConfigLayer::User, "test",
+                                          "Editor.Tryout.newWindowWidth", "1000"));
+    REQUIRE(fixture.config->Sync());
+    CHECK(preferences.Read().lastPlayMode == TryoutPlayMode::SelectedViewport);
+    CHECK(preferences.Read().newWindowWidth == 1000);
+}
+
 } // namespace shell_tryout_preferences_tests_file

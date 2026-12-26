@@ -100,6 +100,15 @@ public:
     // 키보드 초점은 그대로다. 같은 값이면 아무 일도 없다.
     void SetSuspended(bool suspended) noexcept;
 
+    bool IsSuspended() const noexcept {
+        return suspended_;
+    }
+
+    // 다음 게임 프레임에 줄 이벤트다(시험).
+    Span<const input::InputEvent> EventsForGame() const noexcept {
+        return toGame_.View();
+    }
+
     // 게임 화면이 키보드 초점을 가졌는지다.
     bool IsFocused() const noexcept {
         return focused_;
@@ -190,6 +199,8 @@ private:
     bool focused_ = false;
     bool hovered_ = false;
     uint32 pressedButtons_ = 0;
+    // 이어 갈 때 게임에서 먼저 놓은 단추다. 셸이 미뤄 둔 진짜 놓음은 삼킨다.
+    uint32 releasedEarly_ = 0;
     // 닿아 있는 손가락의 마지막 자리다. 셸이 capture를 잃으면 그 자리에서 취소한다.
     Optional<Vec2> fingers_[input::MaxTouches]{};
     // 게임이 초점을 청했으나 아직 주지 못했다. BeginPlay의 SetInputMode는 화면을 열기 전이다.

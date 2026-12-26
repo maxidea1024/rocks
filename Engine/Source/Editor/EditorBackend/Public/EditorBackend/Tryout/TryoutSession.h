@@ -68,7 +68,7 @@ struct TryoutStartArgs {
     // 40.12절 SN1b, 셸 사전이라 편집 World와 같은 번호). 빌림이고 세션보다 오래 살며 C++ 선언
     // 결합을 마쳤다. 없으면 Engine이 C++ 선언만으로 자기 사전을 빌드한다.
     const tags::TagDictionary* tags = nullptr;
-    // 선택 — 세션 Engine의 loop hook이다(EngineConfig::hooks — 53.2절 STD353, 셸의 게임 화면).
+    // 선택 — 세션 Engine의 loop hook이다(EngineConfig::hooks — 53.2절 STD381, 셸의 게임 화면).
     // 빌림이고 세션보다 오래 산다.
     EngineLoopHooks* hooks = nullptr;
 };

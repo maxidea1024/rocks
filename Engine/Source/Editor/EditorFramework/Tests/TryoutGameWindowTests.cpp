@@ -38,6 +38,8 @@ struct WindowRecord {
     uint32 shows = 0;
     uint32 resizes = 0;
     float dpiScale = 1.0f;
+    // 보일 때 바뀌는 배율이다(0이면 그대로다).
+    float scaleWhenShown = 0.0f;
     bool closeRequested = false;
     bool maximized = false;
     bool destroyed = false;
@@ -119,6 +121,14 @@ public:
 
     void ShowAndActivate() noexcept override {
         ++record_.shows;
+        if (record_.scaleWhenShown > 0.0f) {
+            // OS가 제안하는 크기는 창 전체를 배율만큼 늘린 것이다.
+            const float factor = record_.scaleWhenShown / record_.dpiScale;
+            record_.width = static_cast<uint32>(static_cast<float>(record_.width) * factor);
+            record_.height = static_cast<uint32>(static_cast<float>(record_.height) * factor);
+            record_.dpiScale = record_.scaleWhenShown;
+            resized_ = true;
+        }
     }
 
     Result<IntVec2> ClientToDesktop(IntVec2 point) const noexcept override {
@@ -178,6 +188,7 @@ struct GameWindowBench final : ui::UiWindowSetListener {
                 window.desc = desc;
                 window.position = desc.desktopPosition;
                 window.dpiScale = dpiScale;
+                window.scaleWhenShown = scaleWhenShown;
                 window.width =
                     static_cast<uint32>(static_cast<float>(desc.width) * dpiScale) + extraWidth;
                 window.height = static_cast<uint32>(static_cast<float>(desc.height) * dpiScale);
@@ -214,6 +225,8 @@ struct GameWindowBench final : ui::UiWindowSetListener {
     uint32 extraWidth = 0;
     // 게임 창이 놓이는 모니터의 배율이다. 주 창은 늘 1이다.
     float dpiScale = 1.0f;
+    // 창을 보일 때 바뀌는 배율이다(0이면 그대로다).
+    float scaleWhenShown = 0.0f;
     ui::UiWindowSet windows;
     TryoutGameWindow game;
 };
@@ -321,6 +334,35 @@ TEST(TryoutGameWindow_KeepsItsPlaceOnAMonitorOfAnotherScale) {
             REQUIRE(bench.windows.Step());
         }
     }
+}
+
+// 두 모니터에 걸친 창은 보인 뒤에야 다른 배율을 받는다. 그 배율로 한 번 더 맞춘다.
+TEST(TryoutGameWindow_FitsAgainWhenShowingChangesTheScale) {
+    GameWindowBench bench;
+    bench.scaleWhenShown = 1.5f;
+    TryoutPlaySettings settings;
+    settings.newWindowWidth = 400;
+    settings.newWindowHeight = 300;
+    settings.newWindowPosition = {200, 150};
+    REQUIRE(bench.Open(settings));
+    for (uint32 frame = 0; frame < 6; ++frame) {
+        REQUIRE(bench.windows.Step());
+    }
+
+    CHECK(bench.window.shows == 1 && bench.window.dpiScale == 1.5f);
+    const Optional<TryoutWindowPlacement> last = bench.game.Close();
+    REQUIRE(last);
+    CHECK(last->size == IntVec2(400, 300) && last->position == IntVec2(200, 150));
+}
+
+// 첫 프레임에 끝난 세션은 맞추지 않은 크기를 남기지 않는다.
+TEST(TryoutGameWindow_ForgetsThePlaceUntilTheWindowIsFitted) {
+    GameWindowBench bench;
+    bench.dpiScale = 1.5f;
+    REQUIRE(bench.Open(TryoutPlaySettings{}));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.window.shows == 0);
+    CHECK(!bench.game.Close());
 }
 
 // 화면 맨 위에 두면 제목 막대가 보이도록 내린다.

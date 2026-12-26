@@ -22,7 +22,7 @@ namespace rocks::editor {
 
 struct EditorViewportCamera;
 
-// 레벨 viewport에 편집 World의 디버그 글자를 보인다(Docs/Design/RocksStrata 37.19절 STD349 —
+// 레벨 viewport에 편집 World의 디버그 글자를 보인다(Docs/Design/RocksStrata 37.19절 STD377 —
 // EngineRuntime 45.3절의 화면 몫). 글자 Element는 패널이 viewport와 같은 자리에 놓는다.
 //
 // 창의 그리기 기록은 장면 프레임보다 먼저 끝난다. 그래서 글자는 창을 배치할 때 그때의 카메라로

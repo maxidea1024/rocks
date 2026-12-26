@@ -195,7 +195,9 @@ Optional<TryoutWindowPlacement> TryoutGameWindow::Close() noexcept {
     Optional<TryoutWindowPlacement> last;
     const platform::Window& native = window_->NativeWindow();
     const IntVec2 size = ContentPixels();
-    if (size.x > 0 && size.y > 0 && !native.IsMinimized() && !native.IsMaximized()) {
+    // 맞추기 앞에 끝난 창의 크기는 청한 것도, 사용자가 정한 것도 아니다.
+    if (stage_ == Stage::Shown && size.x > 0 && size.y > 0 && !native.IsMinimized() &&
+        !native.IsMaximized()) {
         if (const auto desktop = native.ClientToDesktop(ContentOffset()); desktop) {
             last = TryoutWindowPlacement{.size = size, .position = desktop.Value()};
         }
@@ -254,9 +256,17 @@ void TryoutGameWindow::Tick() noexcept {
             return;
         }
 
-        stage_ = Stage::Shown;
+        stage_ = Stage::Settling;
+        fittedScale_ = window_->NativeWindow().DpiScale();
         if (!windows_->AreWindowsHidden()) {
             window_->NativeWindow().ShowAndActivate();
+        }
+
+        return;
+    case Stage::Settling:
+        stage_ = Stage::Shown;
+        if (window_->NativeWindow().DpiScale() != fittedScale_) {
+            (void)FitContent();
         }
 
         return;

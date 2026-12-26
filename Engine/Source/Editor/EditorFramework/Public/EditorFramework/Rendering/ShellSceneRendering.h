@@ -132,7 +132,7 @@ public:
     // 실패는 원인 Error 뒤 그 프레임을 버린다(대기한 시험 프레임도 버린다). 같은 오류가 이어지면
     // 처음 한 번만 남긴다.
     void Frame() noexcept;
-    // World 프레임을 갱신하기 직전에 프레임마다 부른다(37.19절 STD349 — view 공급자에게 알린다).
+    // World 프레임을 갱신하기 직전에 프레임마다 부른다(37.19절 STD377 — view 공급자에게 알린다).
     void BeginWorldFrame() noexcept;
 
     // 붙은 연결을 멈추고(RenderSceneConnection::Stop) 남은 일(사라진 World의 장면 제거·기본
