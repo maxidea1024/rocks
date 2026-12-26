@@ -54,6 +54,9 @@
 //                                  --hud-only는 시험용으로 월드를 그리지 않고 HUD만 검정
 //                                  바탕에 그린다(--hud가 없으면 검정만 — UiToolkit 51.10절
 //                                  UG6b)
+//                                  --world-panel은 HUD에 더해 기본 맵에 누를 수 있는 월드 패널을
+//                                  놓고 커서를 보인다(--press-world-panel은 시험용으로 준비 뒤 그
+//                                  단추를 마우스로 누른다 — UiToolkit 53.11절 UH6e4)
 //                                  --hud-ui-only-until-frame N은 시험용으로 HUD 첫 플레이어를
 //                                  UiOnly로 두고 N번째 프레임에 GameOnly로 돌린다(--hud 필요)
 //                                  --debug-text는 시험용으로 기본 맵의 정육면체 꼭짓점에 디버그
@@ -61,8 +64,8 @@
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
 //                                  --fixed-frame-delta는 시험용으로 창 모드도 고정 프레임
-//                                  시간(1/60초)으로 돈다(자동 노출·Time 머티리얼이 프레임 수로만
-//                                  정해진다)
+//                                  시간(1/60초)으로 돈다(자동 노출·Time 머티리얼·게임 HUD의
+//                                  UI 시계가 프레임 수로만 정해진다)
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
@@ -189,6 +192,7 @@ int Usage() noexcept {
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
             "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--fixed-frame-delta] "
             "[--hud] [--inventory] [--conversation=dialogue|chat|subtitles] [--hud-only] "
+            "[--world-panel] [--press-world-panel] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... [--debug-text] "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
@@ -431,6 +435,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.debugText = true;
         } else if (Is(argument, "--hud")) {
             options.hud = true;
+        } else if (Is(argument, "--world-panel")) {
+            options.hud = true;
+            options.worldPanel = true;
+        } else if (Is(argument, "--press-world-panel")) {
+            options.pressWorldPanel = true;
         } else if (Is(argument, "--inventory")) {
             options.hud = true;
             options.inventory = true;
@@ -716,6 +725,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     if (options.captureAfterHudReady != 0 &&
         (!options.hud || options.capturePath == nullptr || options.captureFrame != 0 ||
          options.captureAfterSupply != 0 || !framesGiven)) {
+        return Usage();
+    }
+
+    // 월드 패널은 기본 맵의 장면에 놓인다. 누름은 준비 프레임 기준이고 R+3에 끝난다(UiToolkit
+    // 53.11.7절 UH6e4).
+    constexpr rocks::uint64 WorldPanelPressFrames = 3;
+    if ((options.worldPanel &&
+         (options.hudOnly || options.showcase != sandbox::SandboxShowcase::None)) ||
+        (options.pressWorldPanel &&
+         (!options.worldPanel || options.captureAfterHudReady <= WorldPanelPressFrames))) {
         return Usage();
     }
 

@@ -651,7 +651,8 @@ public abstract class TestsModule : ModuleRules
         // UiToolkit section 41.16, AB3). The input icon tests build InputIconSettings from a Config test fixture context (Docs/Design/UiToolkit
         // section 51.7 UG3a).
         // The world widget interaction tests trace rays against a real physics world (section 53.11).
-        ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics"],
+        // The world widget surface tests read the required engine content list from the engine directory (section 53.11.7).
+        ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "Projects"],
         // The terrain material tests register the TerrainMaterial nodes and compare the hole layer name with Terrain
         // (Docs/Design/UnrealExchange section 8.7 item 15).
         ["UnrealExchange"] = ["Animation", "AnimationRuntime", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools", "Terrain", "TerrainMaterial"],

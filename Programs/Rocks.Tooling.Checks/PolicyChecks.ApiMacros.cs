@@ -180,6 +180,8 @@ public static partial class PolicyChecks
         // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
         "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",
         "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
+        // 시험이 월드 위젯 면의 정점을 직접 본다(UiToolkit 53.11.7절 UH6e3).
+        "Engine/Source/Runtime/UiWorld/Private/WidgetSurfaceShape.h",
         // 시험이 부채꼴 소스의 선과 상태별 셀 계수를 직접 본다(WorldStreaming 4.13절).
         "Engine/Source/Runtime/WorldStreaming/Private/StreamingDebugDraw.h",
         "Engine/Source/Runtime/WorldStreaming/Private/WorldStreamingTrace.h"

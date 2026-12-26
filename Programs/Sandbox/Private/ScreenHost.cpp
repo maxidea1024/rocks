@@ -685,8 +685,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         }
 
         auto gameView = MakeScreenView(gameCamera, width_, height_);
-        auto recorded =
-            RecordUi(arena, overlay, client, gameView ? gameView.Value() : view.Value());
+        auto recorded = RecordUi(arena, overlay, client, gameView ? gameView.Value() : view.Value(),
+                                 packet.surfaces);
         if (recorded) {
             packet.ui = Move(recorded.Value());
         } else if (!overlayWarned_) {
@@ -1465,8 +1465,68 @@ void ScreenHost::ShowGameDebugTexts(GameInstanceClient* client, const ScreenView
     debugTextsWarned_ = !shown;
 }
 
-Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer, GameInstanceClient* client,
-                                            const ScreenView& view) noexcept {
+ui::WorldWidgetSubsystem* ScreenHost::FindWorldWidgets(GameInstanceClient* client) noexcept {
+    ui::WorldWidgetSubsystem* found = nullptr;
+    if (client != nullptr) {
+        (void)client->WithInstance([&found](GameInstance& instance) noexcept {
+            World* const world = instance.CurrentWorld();
+            found = world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
+            return true;
+        });
+    }
+
+    return found;
+}
+
+Result<void> ScreenHost::PlaceWorldWidgets(ui::WorldWidgetSubsystem& widgets) noexcept {
+    // World가 바뀌면 새 World의 것은 아직 붙지 않았다. 앞 World의 것은 World가 끝날 때 떨어진다.
+    if (widgets.Renderer() == nullptr) {
+        if (auto attached = widgets.AttachRenderer(ui_); !attached) {
+            return attached;
+        }
+    }
+
+    if (widgets.Viewport() == nullptr) {
+        if (auto attached = widgets.AttachViewport(*gameViewport_); !attached) {
+            return attached;
+        }
+    }
+
+    auto placed = widgets.PlaceScreenWidgets();
+    return placed ? Result<void>::Success() : Result<void>::Failure(placed.Error());
+}
+
+Result<ui::UiFramePacket>
+ScreenHost::RecordWorldWidgets(FrameArena& arena, ui::WorldWidgetSubsystem& widgets) noexcept {
+    auto buffer = ui_.AcquireDrawBuffer();
+    if (!buffer) {
+        return Result<ui::UiFramePacket>::Failure(buffer.Error());
+    }
+
+    // 위젯 하나의 실패는 Draw가 그 위젯만 빼고 알린다.
+    auto drawn = widgets.Draw(submitted_, *buffer.Value());
+    auto closed = drawn ? buffer.Value()->AddSurfaces() : Result<void>::Failure(drawn.Error());
+    auto packet = closed ? ui_.RecordWindows(arena, *buffer.Value())
+                         : Result<ui::UiFramePacket>::Failure(closed.Error());
+    ui_.ReleaseDrawBuffer(*buffer.Value());
+    // 그렸다고 적힌 타깃이 렌더 lane에 가지 못했다. 다음 프레임에 다시 그린다.
+    if (!packet) {
+        widgets.InvalidateSurfaces();
+    }
+
+    return packet;
+}
+
+void ScreenHost::ReleaseWorldWidgets(GameInstanceClient& client) noexcept {
+    if (ui::WorldWidgetSubsystem* const widgets = FindWorldWidgets(&client)) {
+        widgets->DetachViewport();
+        widgets->DetachRenderer();
+        widgets->ReleaseElements();
+    }
+}
+
+Result<void> ScreenHost::PrepareGameViewport(GameInstanceClient* client,
+                                             const ScreenView& view) noexcept {
     if (width_ != gameViewportWidth_ || height_ != gameViewportHeight_) {
         if (auto resized =
                 gameViewport_->Resize(width_, height_, GameViewportDpiScale(width_, height_));
@@ -1482,46 +1542,67 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer, GameInstan
     // 그 앞으로 옮긴다.
     // 글꼴 갱신 실패는 그 프레임의 새 글리프만 빠지고 다음 프레임이 다시 시도하므로 UI는 그대로
     // 그린다.
-    Result<void> fonts = Result<void>::Success();
     if (fonts_ != nullptr) {
-        auto begun = fonts_->BeginFrame(gameViewport_->App());
-        if (!begun) {
-            fonts = Result<void>::Failure(begun.Error());
-        } else if (begun.Value()) {
+        ui::WorldWidgetSubsystem* const widgets = FindWorldWidgets(client);
+        auto begun = fonts_->BeginFrame();
+        fontError_ = begun ? ErrorCode::None : begun.Error();
+        if (begun && begun.Value().shaping) {
+            gameViewport_->App().InvalidateTextShaping();
+            if (widgets != nullptr) {
+                widgets->InvalidateTextShaping();
+            }
+        }
+
+        if (begun && begun.Value().glyphs) {
             gameViewport_->InvalidateSurfaces();
+            if (widgets != nullptr) {
+                widgets->InvalidateSurfaces();
+            }
         }
     }
 
     gameViewport_->BeginFrame();
     ShowGameDebugTexts(client, view);
-    if (auto recorded = gameViewport_->Record(surface_, buffer); !recorded) {
-        return recorded;
-    }
-
-    // 기록하며 새로 래스터한 글리프를 이 프레임 그리기 전에 올린다.
-    if (fonts_ != nullptr) {
-        const uint64 beforeUpload = ui_.TextureContentRevision();
-        if (auto uploaded = fonts_->Upload(); !uploaded) {
-            fonts = Move(uploaded);
-            // 올리지 못한 글리프가 빠진 채 캡처한 표면을 다음 프레임에 다시 그린다.
-            gameViewport_->InvalidateSurfaces();
-        }
-
-        gameViewport_->AdvanceTextureContentSeen(beforeUpload);
-    }
-
-    if (!fonts && !fontsWarned_) {
-        Log::Warning(LogSandboxScreen, "The game UI fonts were not updated in a frame: {Error}",
-                     ErrorCodeName(fonts.Error()));
-    }
-
-    fontsWarned_ = !fonts;
     return Result<void>::Success();
 }
 
+Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
+    return gameViewport_->Record(surface_, buffer);
+}
+
+void ScreenHost::UploadFonts(ui::WorldWidgetSubsystem* widgets) noexcept {
+    if (fonts_ == nullptr) {
+        return;
+    }
+
+    const uint64 beforeUpload = ui_.TextureContentRevision();
+    auto uploaded = fonts_->Upload();
+    // 올리지 못한 글리프가 빠진 채 캡처한 표면을 다음 프레임에 다시 그린다.
+    if (!uploaded) {
+        fontError_ = uploaded.Error();
+        gameViewport_->InvalidateSurfaces();
+        if (widgets != nullptr) {
+            widgets->InvalidateSurfaces();
+        }
+    }
+
+    gameViewport_->AdvanceTextureContentSeen(beforeUpload);
+    if (widgets != nullptr) {
+        widgets->AdvanceTextureContentSeen(beforeUpload);
+    }
+
+    const bool failed = fontError_ != ErrorCode::None;
+    if (failed && !fontsWarned_) {
+        Log::Warning(LogSandboxScreen, "The game UI fonts were not updated in a frame: {Error}",
+                     ErrorCodeName(fontError_));
+    }
+
+    fontsWarned_ = failed;
+}
+
 Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay,
-                                               GameInstanceClient* client,
-                                               const ScreenView& view) noexcept {
+                                               GameInstanceClient* client, const ScreenView& view,
+                                               ui::UiFramePacket& surfaces) noexcept {
     OverlayState state;
     const uint32 count = InspectorEntryCount();
     if (selected_ < count) {
@@ -1534,6 +1615,31 @@ Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay,
             static_cast<float>(inspectorLayer_ + 1) / static_cast<float>(layers != 0 ? layers : 1);
     }
 
+    // 월드 위젯이 먼저다: 화면 UI와 buffer를 나누어 쓰고, 새 글리프는 둘을 기록한 뒤 함께 올린다.
+    ui::WorldWidgetSubsystem* widgets = nullptr;
+    Result<void> viewport = Result<void>::Success();
+    if (gameViewport_ != nullptr) {
+        viewport = PrepareGameViewport(client, view);
+        // 장면을 그리지 않는 실행에는 월드 위젯을 보일 곳이 없다.
+        widgets = viewport && scenes_ != nullptr ? FindWorldWidgets(client) : nullptr;
+    }
+
+    if (widgets != nullptr) {
+        auto placed = PlaceWorldWidgets(*widgets);
+        auto recorded = RecordWorldWidgets(arena, *widgets);
+        const ErrorCode error = placed ? recorded.Error() : placed.Error();
+        if (recorded) {
+            surfaces = Move(recorded.Value());
+        }
+
+        if (error != ErrorCode::None && !worldWidgetsWarned_) {
+            Log::Warning(LogSandboxScreen, "The world widgets were left out of a frame: {Error}",
+                         ErrorCodeName(error));
+        }
+
+        worldWidgetsWarned_ = error != ErrorCode::None;
+    }
+
     auto buffer = ui_.AcquireDrawBuffer();
     if (!buffer) {
         return Result<ui::UiFramePacket>::Failure(buffer.Error());
@@ -1541,17 +1647,19 @@ Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay,
 
     // HUD가 먼저, 상태 패널이 그 위다(같은 창 대상 둘 — 렌더러가 순서대로 겹쳐 그린다).
     if (gameViewport_ != nullptr) {
-        // 실패가 이어지는 동안 한 번만 알린다. 그린 프레임이 오면 다음 실패를 다시 알린다.
-        if (auto drawn = RecordGameViewport(*buffer.Value(), client, view); !drawn) {
-            if (!gameViewportWarned_) {
-                gameViewportWarned_ = true;
-                Log::Warning(LogSandboxScreen,
-                             "The game viewport UI was left out of a frame: {Error}",
-                             ErrorCodeName(drawn.Error()));
-            }
-        } else {
-            gameViewportWarned_ = false;
+        if (viewport) {
+            viewport = RecordGameViewport(*buffer.Value());
         }
+
+        // 기록하며 새로 래스터한 글리프를 이 프레임을 그리기 전에 올린다.
+        UploadFonts(widgets);
+        // 실패가 이어지는 동안 한 번만 알린다. 그린 프레임이 오면 다음 실패를 다시 알린다.
+        if (!viewport && !gameViewportWarned_) {
+            Log::Warning(LogSandboxScreen, "The game viewport UI was left out of a frame: {Error}",
+                         ErrorCodeName(viewport.Error()));
+        }
+
+        gameViewportWarned_ = !viewport;
     }
 
     auto added = overlay ? overlay_->Record(state, surface_, width_, height_, *buffer.Value())

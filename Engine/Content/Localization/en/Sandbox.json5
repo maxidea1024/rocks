@@ -19,6 +19,15 @@
     },
     "Sandbox.Menu.Settings": {
       "source": "Settings"
+    },
+    "Sandbox.WorldPanel.Press": {
+      "source": "Switch the lamp"
+    },
+    "Sandbox.WorldPanel.Presses": {
+      "source": "Pressed: {Count}"
+    },
+    "Sandbox.WorldPanel.Title": {
+      "source": "World panel"
     }
   }
 }
