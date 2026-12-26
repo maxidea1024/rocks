@@ -564,9 +564,9 @@ public abstract class TestsModule : ModuleRules
         ["ScriptPrefab"] = ["ScriptRuntime", "ScriptWorld", "ScriptAssets", "SparksCompiler", "SparksTestHost", "ObjectSerialization",
             "AssetTestFixtures", "ContentHashing", "WorldBody", "WorldTestFixtures"],
         // The script streaming tests compile Sparks sources (test only, SR-D1) and run them in the streaming world of the world streaming test
-        // support (Docs/Design/ScriptRuntime/52-EI4e.ko.md section 52.3).
+        // support, which runs with the physics world subsystem (Docs/Design/ScriptRuntime/52-EI4e.ko.md section 52.3).
         ["ScriptStreaming"] = ["ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ScriptAssets", "WorldStreaming", "LevelAssets",
-            "ObjectSerialization", "WorldTestFixtures"],
+            "ObjectSerialization", "Physics", "WorldTestFixtures"],
         // The script program tests hash fixture module files for the program list (Docs/Design/ScriptRuntime/34-EI6e.ko.md section 32.92
         // EI6e2); the script game subsystem tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test
         // support and set script.program_file through the config test support (EI6e3b). The edit bridge tests cook fixture asset packages
