@@ -1306,6 +1306,31 @@ TEST(RenderMaterial_ReplaceKeepsIdAndUsers) {
     CHECK(row->artifacts.IsEmpty() && row->parameters.IsEmpty() && row->textures.IsEmpty());
     CHECK(bench.materials.UserCount(Material(0)) == users);
     bench.materials.DropContent(Material(5));
+
+    renderer_test::TestMaterialOptions parametric;
+    parametric.usesTexture = true;
+    parametric.usesParameter = true;
+    renderer_test::TestMaterial third(bench.allocator, parametric);
+    REQUIRE(third.ready);
+    // 버린 뒤에 온 값 갱신은 오류 없이 지나가고 데이터를 빌리지 않는다.
+    render::RenderMaterialUpdate late;
+    late.id = Material(0);
+    late.parameters = third.parameters.View();
+    late.textures = third.textures.View();
+    late.textureExtents = third.textureExtents.View();
+    REQUIRE(bench.materials.Update(late));
+    CHECK(row->reason == RenderMaterialReason::Failed && row->parameters.IsEmpty());
+
+    // 파라미터 표만 버리면 다음 갱신이 되살린다.
+    REQUIRE(bench.materials.Replace(Material(0), third.Desc()));
+    REQUIRE(row->verdict == RenderMaterialVerdict::Draw);
+    bench.materials.DropParameters(Material(0));
+    CHECK(row->reason == RenderMaterialReason::Failed && row->textures.Size() == 1);
+    CHECK(row->parameters.IsEmpty());
+    bench.materials.DropParameters(Material(5));
+    REQUIRE(bench.materials.Update(late));
+    CHECK(row->verdict == RenderMaterialVerdict::Draw && !row->parameters.IsEmpty());
+
     REQUIRE(bench.materials.Replace(Material(0), first.Desc()));
     CHECK(row->verdict == RenderMaterialVerdict::Draw && row->textures.IsEmpty());
     REQUIRE(bench.Apply(SceneChangeList{}));

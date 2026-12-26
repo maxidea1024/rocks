@@ -21,8 +21,9 @@ constexpr float FirstSpeed = 120.0f;
 constexpr float SecondSpeed = 240.0f;
 constexpr double ParentSpeed = 5.0;
 constexpr float MaxOffset = 12.5f;
-constexpr Guid SpeedId{0x5253445953504400ull, 1};
-constexpr Guid ExtraId{0x5253445953504400ull, 2};
+constexpr Guid SpeedId{0x5253445953504400ull, 2};
+// 파라미터 테이블은 key 순서다. Speed보다 앞에 온다.
+constexpr Guid ExtraId{0x5253445953504400ull, 1};
 constexpr double ExtraValue = 3.0;
 // 표 수가 더 늘지 않는지 보는 프레임 수다.
 constexpr uint32 AnimatedFrames = 12;

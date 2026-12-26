@@ -140,6 +140,8 @@ struct RenderMaterial {
     Span<const material::MaterialParameterInfo> parameters;
     Span<const material::MaterialArtifact> artifacts;
     Span<const material::MaterialFormatArtifact> formatArtifacts;
+    // DropContent가 내용을 놓았고 아직 Replace가 없다.
+    bool contentDropped = false;
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
     // Material::referencedTextures 순(복사본)이다.
@@ -244,8 +246,14 @@ public:
 
     // 빌린 쿠킹 데이터(artifact·파라미터)와 텍스처를 놓고 Failed로 판정한다(section은 엔진 기본
     // 머티리얼로 그린다). id와 사용자 수는 그대로다. Replace가 실패했는데 보낸 쪽이 옛 데이터를
-    // 놓을 때 부른다. 없는 id는 무동작이다.
+    // 놓을 때 부른다. 다음 Replace까지 Update는 하는 일 없이 성공한다(보낸 쪽은 새 내용을 기준으로
+    // 값을 계속 보낸다). 없는 id는 무동작이다.
     void DropContent(RenderMaterialId id) noexcept;
+
+    // 빌린 파라미터 표만 놓고 다시 판정한다(파라미터를 읽는 머티리얼은 Failed). Update가 실패했는데
+    // 보낸 쪽이 옛 표를 놓을 때 부른다. 나머지 내용은 남아서 다음 Update가 성공하면 다시 그린다.
+    // 없는 id는 무동작이다.
+    void DropParameters(RenderMaterialId id) noexcept;
 
     // 파라미터·텍스처·profile·SVT를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
     // InvalidArgument(textures 수가 referencedTextureCount와,

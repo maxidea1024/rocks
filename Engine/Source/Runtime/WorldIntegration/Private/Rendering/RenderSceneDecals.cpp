@@ -73,6 +73,7 @@ Result<void> RenderSceneSubsystem::BuildDecalChanges(FrameArena& arena,
                              "A decal component could not be read; the decal is not sent");
             }
 
+            unreadLights_ += light.addSent ? 1u : 0u;
             continue;
         }
 

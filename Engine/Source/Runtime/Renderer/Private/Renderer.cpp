@@ -685,27 +685,27 @@ Result<void> Renderer::AddAndUpdateMaterials(const SceneChangeList& changes) noe
         }
     }
 
-    if (!replaces) {
-        return replaces;
-    }
-
+    Result<void> updates = Move(replaces);
     for (const RenderMaterialUpdate& update : changes.materialUpdates) {
         auto updated = materials_.Update(update);
         if (updated) {
             continue;
         }
 
-        if (updated.Error() == ErrorCode::OutOfMemory) {
-            return updated;
-        }
-
-        ++materialContractViolations_;
+        // 바꾸기처럼 보낸 쪽이 옛 파라미터 표를 곧 다시 쓰므로 빌린 표를 남기지 않는다.
+        materials_.DropParameters(update.id);
         Log::Error(LogRenderer,
-                   "Render material update ignored for material {Index}:{Generation}: {Error}",
+                   "Render material update failed for material {Index}:{Generation}: {Error}; the "
+                   "engine default material is drawn until the next update",
                    update.id.slot.index, update.id.slot.generation, ErrorCodeName(updated.Error()));
+        if (updated.Error() != ErrorCode::OutOfMemory) {
+            ++materialContractViolations_;
+        } else if (updates) {
+            updates = Move(updated);
+        }
     }
 
-    return Result<void>::Success();
+    return updates;
 }
 
 void Renderer::RemoveMaterials(const SceneChangeList& changes) noexcept {

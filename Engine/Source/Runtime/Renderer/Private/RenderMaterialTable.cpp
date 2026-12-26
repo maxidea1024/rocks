@@ -365,7 +365,17 @@ void RenderMaterialTable::DropContent(RenderMaterialId id) noexcept {
     material.textures.Clear();
     material.textureExtents.Clear();
     material.referencedTextureCount = 0;
+    material.contentDropped = true;
     Evaluate(id.slot.index, true);
+}
+
+void RenderMaterialTable::DropParameters(RenderMaterialId id) noexcept {
+    if (!IsLive(id)) {
+        return;
+    }
+
+    materials_[id.slot.index].parameters = {};
+    Evaluate(id.slot.index);
 }
 
 Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noexcept {
@@ -374,6 +384,10 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     }
 
     RenderMaterial& material = materials_[update.id.slot.index];
+    if (material.contentDropped) {
+        return Result<void>::Success();
+    }
+
     if (update.textures.Size() != material.referencedTextureCount ||
         update.textureExtents.Size() != update.textures.Size() ||
         update.subsurfaceProfiles.Size() != material.subsurfaceProfileCount ||
@@ -619,6 +633,7 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
                     material.toonProfiles, material.toonProfileOverride);
     material.subsurfaceProfileCount = desc.subsurfaceProfileCount;
     material.toonProfileCount = desc.toonProfileCount;
+    material.contentDropped = false;
     material.parameters = desc.parameters;
     material.artifacts = desc.artifacts;
     material.formatArtifacts = desc.formatArtifacts;
