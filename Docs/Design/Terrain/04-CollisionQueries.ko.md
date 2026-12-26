@@ -28,7 +28,7 @@
 ### 4.3 물리 머티리얼
 
 - 첫 판은 UE 4의 우세 layer 방식이다. `TerrainLayerInfo::physicalMaterial`, 없으면 `defaultPhysicalMaterial`.
-- `Terrain.PhysicalMaterialOutput` 노드(GPU 물리 머티리얼 렌더 — UE `LandscapePhysicalMaterial.cpp`)는 TN15다. 그때 칸 물리 머티리얼 번호의 소스가 "머티리얼 출력"으로 바뀐다(UE `PhysicalMaterialRenderData`).
+- `Terrain.PhysicalMaterialOutput` 노드가 있는 머티리얼이면 칸 물리 머티리얼은 그 출력에서 온다([4.7절](04-MaterialCollision.ko.md), TN15e — UE `PhysicalMaterialRenderData`).
 - 표면 종류 응답(발소리·효과)은 물리 질의 결과의 물리 머티리얼로 다른 시스템과 같은 길을 쓴다.
 
 ### 4.4 높이·표면 질의 API
@@ -204,7 +204,7 @@ TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfi
     - 저장·다시 열기(`TerrainEditorWorldServiceTests.cpp` — TN2e 시험 장치): painted 지형과 region을 병합하고 저장 → 닫기 → 다시 열기. 칸마다 충돌 데이터 byte(`TerrainCollisionDataFormat`)가 같고 병합 예약 없음·레벨 깨끗. proxy mip을 hook 없이 바꾸고 저장한 레벨은 다시 열면 열기 검사가 새 크기로 만들고 레벨이 dirty이며, 다시 저장 → 다시 열기는 깨끗하다.
     - Tryout(`TerrainTryoutCopyTests.cpp`): 칸마다 충돌 짝(데이터 있음)을 단 지형을 Tryout World(물리 subsystem 포함)에 복제하면 짝이 색인에 들고 데이터 byte가 같으며, 아래로 쏜 trace가 편집 World와 같은 높이에 맞는다.
 - **TND12(개정 78 정정).** Rocks에는 편집 중 형상이 따로 없다. 병합이 충돌을 다시 만들 때 쓰는 형상을 `ReplaceHeightfield`로 바꾼다(미룬 component는 미룬 처리 때). 붓 trace는 편집 높이와 직접 교차하므로(TND14) 형상 갱신을 기다리지 않는다. 획 중 갱신이 느린지는 TN7 도구에서 재고, 느리면 UE `Update_*_Editing_NoCollision`처럼 획 중 미루기 마커를 그때 더한다.
-- **들이지 않는 것.** `bBakeMaterialPositionOffsetIntoCollision`(머티리얼 WPO를 충돌에 굽기)과 렌더 물리 머티리얼(`PhysicalMaterialRenderData` — TN15)은 이 단계 밖이다.
+- **들이지 않는 것.** `bBakeMaterialPositionOffsetIntoCollision`(머티리얼 WPO를 충돌에 굽기)과 렌더 물리 머티리얼(`PhysicalMaterialRenderData`)은 이 단계 밖이다. TN15e가 더한다([4.7절](04-MaterialCollision.ko.md)).
 
 **6. 질의**(TN3d — 4.4절 테이블의 둘, UE `ALandscapeProxy::GetHeightAtLocation`·`GetPhysicalMaterialAtLocation` `:2714–2760`, `ULandscapeHeightfieldCollisionComponent::GetHeight`·`GetPhysicalMaterial` `:2528–2600`).
 

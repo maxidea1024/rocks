@@ -61,7 +61,7 @@ TerrainComponent ─ TerrainRenderDesc(값) ─▶ RenderTerrainScene ───�
 | `UMaterialExpressionLandscapeLayerCoords` | `Terrain.LayerCoords` | 지형 UV(매핑 종류·크기·회전·이동) |
 | `UMaterialExpressionLandscapeVisibilityMask` | `Terrain.VisibilityMask` | 구멍 mask(opacity mask에 연결) |
 | `UMaterialExpressionLandscapeGrassOutput` | `Terrain.GrassOutput` | grass type마다 밀도 출력(6장) |
-| `UMaterialExpressionLandscapePhysicalMaterialOutput` | `Terrain.PhysicalMaterialOutput` | GPU 물리 머티리얼(후속 TN15 — 그 전에는 노드를 받되 쿠킹 Warning) |
+| `UMaterialExpressionLandscapePhysicalMaterialOutput` | `Terrain.PhysicalMaterialOutput` | GPU 물리 머티리얼(TN15e — [4.7절](04-MaterialCollision.ko.md)) |
 
 - **정적 파라미터.** 조합 instance가 칠 layer마다 (이름, weightmap 번호)를 정적 파라미터로 갖는다. Rocks 머티리얼 정적 파라미터 테이블(머티리얼 [9장](../MaterialSystem/09-Parameters.ko.md) 9.3절)에는 "지형 layer weight" 종류가 없다(UE 테이블 9.1절에만 있다 — `FStaticTerrainLayerWeightParameter`). 요청 TNR4.
 - **조합 instance 수명.** 에디터: `TerrainComponent` 병합 결과의 weightmap 배치가 바뀌면 키(3.1절 6)로 찾아 없으면 만든다. 같은 Terrain 안에서 공유한다. 쿠킹: 쓰인 조합만 쿠킹한다. 조합 instance는 파생 에셋이다(14장 TND-M1 — UE는 레벨 패키지의 하위 객체).

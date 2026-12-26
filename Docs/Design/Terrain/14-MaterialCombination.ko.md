@@ -467,7 +467,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - **구멍.** `terrainHoleMaterial`·`overrideHoleMaterial`을 더한다. 특수 엔진 머티리얼이라 Masked로 덮지 못하면 UE처럼 사용자에게 알린다.
 - **값 API.** `SetTerrainMaterialScalarParameterValue`·`…Vector…`·`…Texture…`가 그 proxy의 모든 component instance에 넣는다. 나중에 만들어지는 component에도 같은 값을 넣는다.
 - **태그.** 지형은 `TerrainMaterial` 태그 대신 쓰는 조합의 레시피를 낸다(TND-M6).
-- 물리 머티리얼 출력의 소비는 TN15, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록하고, 소비자가 없는 동안 쿠킹 Warning을 낸다.
+- 물리 머티리얼 출력의 소비는 TN15e, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록하고, 소비자가 없는 동안 쿠킹 Warning을 낸다.
 
 ### 14.7.1 TN5e1 세부(2026-12-23, 개정 129, 리뷰 반영 130)
 
