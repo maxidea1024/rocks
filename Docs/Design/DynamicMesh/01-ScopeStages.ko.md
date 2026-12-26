@@ -46,7 +46,8 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | `FMeshNormals`, `FMeshTangents` | 이름공간 함수(5.6절) |
 | `FDynamicMeshChange`, `FDynamicMeshChangeTracker` | `MeshChange`(5.7절) |
 | `UDynamicMeshComponent` | `DynamicMeshComponent`(DM9) |
-| `UDynamicMesh` | DM9에서 정한다 |
+| `UDynamicMesh`, `UDynamicMeshPool` | 두지 않는다(DMD37) |
+| `ADynamicMeshActor` | `DynamicMeshActor` |
 
 ## 1.4 단계
 
@@ -60,7 +61,7 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | DM6 | 비동기 충돌(`useAsyncCooking`): DM6a 물리 형상 미리 만들기, DM6b 컴포넌트와 World 하위 시스템 | DM3 | 구현(빌드 전) |
 | DM7 | 편집기 모듈 `EditorProceduralMesh`: DM7a 정적 메시로 값 옮기기, DM7b Details 단추와 경로 대화 상자(4.7절) | DM5 | 구현(빌드 전) |
 | DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`): DM8a 저장과 기본 연산, DM8b 모서리 연산, DM8c 속성, DM8d1 법선·접선, DM8d2 변환, DM8e 변경 기록(5.1절) | — | DM8a–DM8e 구현(빌드 전) |
-| DM9 | `DynamicMeshComponent` | DM4, DM8 | 설계 전 |
+| DM9 | `DynamicMeshComponent`: DM9a 저장 byte, DM9b 그릴 정점, DM9c 공통 충돌 기반, DM9d 컴포넌트, DM9e 충돌, DM9f Actor·스크립트·편집기([6장](06-DynamicMeshComponent.ko.md)) | DM4, DM8 | 설계 |
 
 DM5·DM6은 DM4를 기다리지 않는다. 컴포넌트 도입 목록의 CM20은 DM4가 끝난 뒤에 구현으로 적는다.
 
@@ -102,3 +103,7 @@ DM5·DM6은 DM4를 기다리지 않는다. 컴포넌트 도입 목록의 CM20은
 | DMD32 | 기록을 적용하기 전에 지금 값이 기록과 같은지 본다 | 어긋난 메시에 적용하면 이웃 관계가 깨진다. 비용은 기록의 크기와 새로 이을 모서리의 이웃 수에 비례한다. 층을 켜고 끄는 기록은 메시의 크기에도 비례한다 |
 | DMD33 | 정점과 구간 보이기의 변경은 장면이 메시의 판 번호를 견줘 안다 | 컴포넌트가 장면에 알리는 길을 두면 여러 장면이 한 메시를 나눠 쓸 때와 packet이 거부될 때를 저마다 챙겨야 한다. 한 프레임에 여러 번 바꿔도 한 번만 보낸다 |
 | DMD34 | 절차 메시의 UV는 늘 네 채널을 올린다 | 쓰는 채널만 올리면 갱신이 새 채널을 쓸 때 메시를 다시 만들어야 하고, 그 프레임만 느려진다. UE도 늘 넷이다 |
+| DMD35 | 메시의 저장 형식은 하나이고 번호와 이웃의 차례를 그대로 담는다 | 저장, 복사, 되돌리기가 같은 byte를 쓴다. UE처럼 저장할 때만 번호를 당기면, 다시 연 레벨에서 앞서 적은 삼각형 번호와 변경 기록이 맞지 않는다. 대신 빈 번호와 이웃까지 담아 크다 |
+| DMD36 | `EditMesh`를 부르는 쪽은 무엇을 고쳤는지 알리지 않는다 | 메시가 버전을 세므로 견주면 안다. UE의 플래그는 잘못 주면 그림이 틀리거나 멈춘다 |
+| DMD37 | 메시는 컴포넌트가 바로 갖는다 | UE의 `UDynamicMesh`는 Geometry Script가 메시를 값처럼 주고받으려고 둔 객체다. 그 연산 묶음을 만들 때 스크립트에 맞는 형태를 정한다 |
+| DMD38 | 그릴 때 삼각형마다 정점 셋을 따로 둔다 | 배치가 이음매에 매이지 않아 속성을 고쳐도 정점 값만 보내면 된다. 정점을 합치면 메모리가 줄지만 편집마다 다시 합쳐야 한다. UE도 이렇게 한다 |
