@@ -15205,8 +15205,20 @@ void RunRadiaHitLightingScene(graphics::Device& device, Allocator& allocator,
         }
     }
 
+    auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
+    const bool hasSky = skyCube && BindSpecifiedCaptureCube(device, allocator, handles,
+                                                            skyCube.Value(), RadiaHitLightingSky());
+    Check(hasSky, "scene RI makes its sky cube");
+    render::RenderSkyLightDesc skyLight;
+    skyLight.present = true;
+    skyLight.color = Vec3d::Splat(1.0);
+    skyLight.lowerHemisphereIsBlack = false;
+    skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    skyLight.cubemap = render::RenderTextureRef{skyCube ? skyCube.Value().slot : SlotHandle{}};
+    skyLight.cubemapMips = SpecifiedCaptureCubeMips;
     RadiaHitLightingReadback run(allocator);
-    bool ok = rayCaps.hitMaterials;
+    bool ok = hasSky && rayCaps.hitMaterials;
+    bool skyAdded = false;
     bool shadowsAdded = false;
     for (uint32 index = 0; ok && index < RadiaHitLightingSceneFrames(); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
@@ -15248,6 +15260,12 @@ void RunRadiaHitLightingScene(graphics::Device& device, Allocator& allocator,
             shadowsAdded = true;
         }
 
+        if (step.HasSky() && !skyAdded) {
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = skyLight;
+            skyAdded = true;
+        }
+
         render::RenderGraphDesc graphDesc;
         graphDesc.device = &device;
         graphDesc.handles = &handles;
@@ -15274,6 +15292,12 @@ void RunRadiaHitLightingScene(graphics::Device& device, Allocator& allocator,
                 ok = handle.IsOk();
                 exported = handle ? handle.Value() : render::RenderHandle{};
                 Check(ok, "scene RI exports the image to compare");
+            }
+
+            if (step.reads && step.IsStandalone()) {
+                render::RadiaSceneBinding binding;
+                Check(!gpu.RadiaScenes().FindBinding(RadiaHitLightingSceneId, frame, binding),
+                      "scene RI ray traced reflections need no Radia scene");
             }
 
             auto executed =
@@ -15304,6 +15328,10 @@ void RunRadiaHitLightingScene(graphics::Device& device, Allocator& allocator,
 
     if (ok) {
         CheckRadiaHitLightingScene(run, &Check);
+    }
+
+    if (skyCube) {
+        RetireHandle(device, handles, skyCube.Value(), removals);
     }
 
     close();

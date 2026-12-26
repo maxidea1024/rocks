@@ -46,9 +46,9 @@ RadiaSceneQuality RadiaSceneQualityOf(const RadiaSettings& settings,
 }
 
 bool WantsRadiaFrontLayer(const RadiaSettings& settings, const PostRadiaSettings& view,
-                          ReflectionMethod reflection) noexcept {
-    return reflection == ReflectionMethod::Radia && settings.translucency.enabled &&
-           settings.reflection.frontLayerAllowed &&
+                          const IndirectLightingResolution& methods) noexcept {
+    return methods.gi == DynamicGiMethod::Radia && TracesReflections(methods.reflection) &&
+           settings.translucency.enabled && settings.reflection.frontLayerAllowed &&
            (settings.reflection.frontLayer || view.reflectionFrontLayer);
 }
 

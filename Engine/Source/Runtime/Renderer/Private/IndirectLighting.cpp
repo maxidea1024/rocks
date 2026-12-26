@@ -77,6 +77,29 @@ IndirectLightingLowering RadiaReflectionLowering(DynamicGiMethod gi, RenderPath 
                                         : IndirectLightingLowering::NeedsDeferredPath;
 }
 
+// 광선 추적 반사를 쓸 수 없는 사유다(RayScene 9.2.1절). 간접광의 방식은 보지 않는다.
+IndirectLightingLowering RayTracedReflectionLowering(RenderPath path,
+                                                     const IndirectLightingCaps& caps) noexcept {
+    if (!caps.radiaReflectionsImplemented) {
+        return IndirectLightingLowering::NotImplemented;
+    }
+
+    if (!caps.rayScene) {
+        return IndirectLightingLowering::NoRayScene;
+    }
+
+    if (!caps.hitMaterials) {
+        return IndirectLightingLowering::NoHitMaterials;
+    }
+
+    if (!caps.radiaReflectionsEnabled) {
+        return IndirectLightingLowering::TurnedOff;
+    }
+
+    return path == RenderPath::Deferred ? IndirectLightingLowering::None
+                                        : IndirectLightingLowering::NeedsDeferredPath;
+}
+
 // gi는 결정된 간접광 방식이다.
 IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method, DynamicGiMethod gi,
                                                     RenderPath path,
@@ -86,8 +109,7 @@ IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method, Dyn
     case ReflectionMethod::ScreenSpace:
         return IndirectLightingLowering::None;
     case ReflectionMethod::RayTraced:
-        return caps.rayScene ? IndirectLightingLowering::NotImplemented
-                             : IndirectLightingLowering::NoRayScene;
+        return RayTracedReflectionLowering(path, caps);
     case ReflectionMethod::Radia:
         return RadiaReflectionLowering(gi, path, caps);
     }
@@ -135,9 +157,15 @@ ResolveIndirectLightingMethods(const PostSettings& post, RenderPath path,
     out.requestedReflection = post.reflectionMethod;
     out.reflectionLowering =
         IndirectReflectionLowering(out.requestedReflection, out.gi, path, caps);
-    out.reflection = out.reflectionLowering == IndirectLightingLowering::None
-                         ? out.requestedReflection
-                         : ReflectionMethod::ScreenSpace;
+    out.reflection = out.requestedReflection;
+    if (out.reflectionLowering != IndirectLightingLowering::None) {
+        // 광선을 쏘지 못하는 view는 거리장을 추적하는 Radia 반사를 먼저 본다.
+        const bool radia =
+            out.requestedReflection == ReflectionMethod::RayTraced &&
+            RadiaReflectionLowering(out.gi, path, caps) == IndirectLightingLowering::None;
+        out.reflection = radia ? ReflectionMethod::Radia : ReflectionMethod::ScreenSpace;
+    }
+
     return out;
 }
 
@@ -188,6 +216,8 @@ const char* IndirectLightingLoweringText(IndirectLightingLowering reason) noexce
     case IndirectLightingLowering::TurnedOff:
         return "render.radia.enabled or render.radia.reflection.enabled is off, see "
                "quality.global_illumination and quality.reflections";
+    case IndirectLightingLowering::NoHitMaterials:
+        return "the project shaders were cooked without shaderSettings.rayHitMaterials";
     }
 
     return "unknown";

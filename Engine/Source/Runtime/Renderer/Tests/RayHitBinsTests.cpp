@@ -242,7 +242,7 @@ TEST(RendererRayScenes_HitLitRadiaViewsRequestMaterials) {
     scenes.SetRadia(settings);
     REQUIRE(update());
     CHECK(scenes.ViewTracesRays(view));
-    CHECK(!scenes.ViewShadesRayHits(view) && !scenes.ShadesRadiaHits(methods, view.post.radia));
+    CHECK(!scenes.ViewShadesRayHits(view) && !scenes.ShadesIndirectHits(methods, view.post.radia));
     CHECK(scenes.HitBins().Count() == 0);
 
     caps.hitMaterials = true;
@@ -253,7 +253,7 @@ TEST(RendererRayScenes_HitLitRadiaViewsRequestMaterials) {
 
     scenes.SetRadia(settings);
     REQUIRE(update());
-    CHECK(scenes.ViewShadesRayHits(view) && scenes.ShadesRadiaHits(methods, view.post.radia));
+    CHECK(scenes.ViewShadesRayHits(view) && scenes.ShadesIndirectHits(methods, view.post.radia));
     REQUIRE(scenes.HitBins().Count() == 1);
     CHECK(scenes.HitBins().IsRequested(0));
 }

@@ -18,10 +18,11 @@
 
 namespace rocks::render {
 
-// view의 Radia가 광선 추적 장면을 쓰는가다(Docs/Design/RayScene 5.1절). caps는 쓸 수 있는 간접광
-// 방식이다.
-ROCKS_RENDERER_API bool ViewTracesRadiaRays(const ViewDesc& view, const IndirectLightingCaps& caps,
-                                            const RadiaRayTracingSettings& settings) noexcept;
+// view의 간접광이나 반사가 광선 추적 장면을 쓰는가다(Docs/Design/RayScene 5.1절, 9.2.2절). caps는
+// 쓸 수 있는 간접광 방식이다.
+ROCKS_RENDERER_API bool ViewTracesIndirectRays(const ViewDesc& view,
+                                               const IndirectLightingCaps& caps,
+                                               const RadiaRayTracingSettings& settings) noexcept;
 
 // 쓰는 view가 없어진 뒤 광선 추적 장면을 이만큼의 렌더러 프레임 동안 더 둔다.
 inline constexpr uint64 RaySceneKeepFrames = 300;
@@ -70,14 +71,14 @@ public:
         return caps_.hitMaterials;
     }
 
-    // view의 Radia나 시각화가 하드웨어 광선을 쏘는가다. 거짓이면 Radia는 거리장을 추적한다.
+    // view의 간접광과 반사, 시각화가 하드웨어 광선을 쏘는가다. 거짓이면 Radia는 거리장을 추적한다.
     bool ViewTracesRays(const ViewDesc& view) const noexcept;
 
-    // 이 방식으로 그리는 view의 Radia가 히트를 그 자리에서 비추는가다(8.4절).
-    bool ShadesRadiaHits(const IndirectLightingResolution& methods,
-                         const PostRadiaSettings& quality) const noexcept {
+    // 이 방식으로 그리는 view의 간접광이나 반사가 히트를 그 자리에서 비추는가다(8.4절).
+    bool ShadesIndirectHits(const IndirectLightingResolution& methods,
+                            const PostRadiaSettings& quality) const noexcept {
         return CanTrace() && caps_.hitMaterials &&
-               render::ShadesRadiaHits(methods, radia_, quality);
+               render::ShadesIndirectHits(methods, radia_, quality);
     }
 
     // view가 광선이 맞은 자리에서 머티리얼을 평가하는가다(8.3절).

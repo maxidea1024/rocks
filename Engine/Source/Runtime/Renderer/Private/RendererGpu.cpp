@@ -10315,6 +10315,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 있어야 한다(37.5m절 6).
         const bool radiaView = view.view.indirectLighting.gi == DynamicGiMethod::Radia;
         const bool radiaForcesPrepass = drawMaterials && !deferred && radiaView;
+        // 간접광은 다른 방식이고 반사만 광선으로 추적하는 view다(RayScene 9.2절).
+        const bool rayTracedReflections =
+            !radiaView && deferred &&
+            view.view.indirectLighting.reflection == ReflectionMethod::RayTraced;
         prepass = !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
                                      radiaForcesPrepass || viewSamples > 1 || layeredView);
 
@@ -12918,7 +12922,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             [&](GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture gbufferD,
                 const RadiaReflectionSurface& frontLayer,
                 const LayeredRadiaSurfaces& surfaces) noexcept -> Result<void> {
-            if (captureFaceView || !radiaView) {
+            if (captureFaceView || (!radiaView && !rayTracedReflections)) {
                 return Result<void>::Success();
             }
 
@@ -12957,6 +12961,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 hitLighting.surfaces = &hitSurfaces;
                 hitLighting.shaders = &radiaHitLighting_;
                 hitLighting.preintegratedGf = sky.preintegratedGf;
+                hitLighting.skyIrradiance = sky.irradiance;
+                hitLighting.skyLit = rayTracedReflections;
                 hitLighting.lightProfileAtlas = sky.lightProfileAtlas;
                 hitLighting.rectLightAtlas = rectLightAtlas;
                 if (auto sampled = sampledCloudShadowMaps(hitLighting.cloudShadowMaps); !sampled) {
@@ -12969,6 +12975,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 gatherInputs.hitLighting = &hitLighting;
+            }
+
+            if (rayTracedReflections) {
+                return AddRayTracedReflections(sceneFrame, buffers, view, gatherInputs, surfaces,
+                                               importedTemporalHistory, viewRadiaReflection,
+                                               layeredRadia);
             }
 
             return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, frontLayer, surfaces,
@@ -13229,7 +13241,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // closure가 둘 이상 보이는 다층 저장 view는 closure마다 구한다(LayeredSurface 14.1절).
             LayeredRadiaSurfaces layeredSurfaces;
             const uint32 layeredRadiaClosures =
-                radiaView && !captureFaceView && output.layeredClosures
+                (radiaView || rayTracedReflections) && !captureFaceView && output.layeredClosures
                     ? LayeredRadiaClosureCount(output.layeredClosureCount,
                                                renderer_->Radia().Settings().layeredClosures)
                     : 1u;
@@ -13953,8 +13965,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // HZB는 이번 프레임 furthest다.
             // 추적한 Radia 반사가 있으면 그 자리에 넣고 SSR을 그리지 않는다(37.5o절 6.4). 아직
             // 구하지 못한 프레임은 거친 반사만 쓴다.
-            const bool radiaReflection =
-                view.view.indirectLighting.reflection == ReflectionMethod::Radia;
+            const bool radiaReflection = TracesReflections(view.view.indirectLighting.reflection);
             lighting.screenSpaceReflections = viewRadiaReflection;
             output.radiaReflections = viewRadiaReflection;
             // 시간 AA가 아닌 view는 SSR 시간 필터를 거친다(34.2절 RS10c — 셰이더가 없으면 열 때
@@ -14174,8 +14185,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     DeferredLightingInputs closure = lighting;
                     closure.layeredClosureFirst = index;
                     closure.layeredClosureEnd = index + 1;
-                    closure.screenIndirectIrradiance = layeredRadia.irradiance[index];
-                    closure.layeredIndirect = LayeredIndirectOwnGather;
+                    if (!layeredRadia.irradiance[index].IsNull()) {
+                        closure.screenIndirectIrradiance = layeredRadia.irradiance[index];
+                        closure.layeredIndirect = LayeredIndirectOwnGather;
+                    }
+
                     if (!layeredRadia.reflection[index].IsNull()) {
                         closure.screenSpaceReflections = layeredRadia.reflection[index];
                         closure.layeredIndirect |= LayeredIndirectOwnReflection;
@@ -18307,8 +18321,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     ScreenSpaceReflectionQuality::Off;
             // Radia의 화면 추적도 지난 프레임의 장면 색을 읽는다(37.5m절 4).
             const bool sceneColorHistory =
-                forwardSsrSceneColorHistory ||
-                (radiaView && !view.view.temporalAA && !view.reflectionCapture);
+                forwardSsrSceneColorHistory || ((radiaView || rayTracedReflections) &&
+                                                !view.view.temporalAA && !view.reflectionCapture);
 
             auto exposureHandle = graph.ExportTexture(chain.Value().exposure);
             if (!exposureHandle) {

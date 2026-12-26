@@ -279,8 +279,8 @@ struct alignas(16) RadiaRayHitLightingParameters {
 };
 
 // 그 상수다(48 byte): hitLightingControl = (광원 수, 그림자 방식(RayHitShadows*), surface cache 한
-// 변의 texel 수, RayPathFirst | RayPathContinues), hitLightingScale = (1 ÷ 고정 노출 배율, 1 ÷
-// 확산색을 밝게 하는 값(BoostRadiaAlbedo), 광선의 길이(cm), 장면을 담은 구의 반지름(cm)),
+// 변의 texel 수, RayPathFirst | RayPathContinues | RayHitSkyLit), hitLightingScale = (1 ÷ 고정 노출
+// 배율, 1 ÷ 확산색을 밝게 하는 값(BoostRadiaAlbedo), 광선의 길이(cm), 장면을 담은 구의 반지름(cm)),
 // hitLightingBounce = (추적하는 거칠기의 상한, 1 ÷ 옅어지는 폭, 1 − GGX 꼬리를 자르는 비율, 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaRayHitLightingRoot", RootConstants)
 struct alignas(16) RadiaRayHitLightingConstants {

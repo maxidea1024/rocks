@@ -14,8 +14,8 @@
 // 비춘다. 거울 건너편에 대칭으로 놓은 카메라로 같은 표면을 래스터로 그리면 반사와 같은 그림이
 // 나온다(좌우만 뒤집힌다). 추적한 반사의 층을 그 그림과 픽셀마다 견준다. 벽의 표면들은 카드가
 // 없어 surface cache로는 검정이다. 위쪽의 둘째 거울은 첫 거울과 마주 본다. 그것을 보면 벽이 두 번
-// 비치므로, 두 번 튕기는 반사(8.4.7절)를 두 거울에 대칭으로 옮긴 카메라의 래스터와 견준다. 장치가
-// 광선을 쏘지 못하면 그리지 않는다.
+// 비치므로, 두 번 튕기는 반사(8.4.7절)를 두 거울에 대칭으로 옮긴 카메라의 래스터와 견준다. 끝의 두
+// 그림은 간접광 없이 광선 추적 반사(9.2절)만 켠다. 장치가 광선을 쏘지 못하면 그리지 않는다.
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId RadiaHitLightingSceneId{83, 1, 0};
@@ -55,10 +55,14 @@ enum class RadiaHitLightingImage : rocks::uint8 {
     // 것은 CVar가, 뒤의 것은 view의 설정이 히트에서 조명을 켠다(8.4.8절).
     BouncedRaster,
     OneBounce,
-    TwoBounces
+    TwoBounces,
+    // 간접광 없이 ReflectionMethod::RayTraced로 추적한 반사다. Radia의 광선 추적은 꺼 둔다. 뒤의
+    // 것은 색이 균일한 하늘을 더한다.
+    Standalone,
+    StandaloneSky
 };
 
-inline constexpr rocks::uint32 RadiaHitLightingImages = 9;
+inline constexpr rocks::uint32 RadiaHitLightingImages = 11;
 
 struct RadiaHitLightingStep {
     RadiaHitLightingImage image = RadiaHitLightingImage::OpenRaster;
@@ -71,7 +75,16 @@ struct RadiaHitLightingStep {
     }
 
     constexpr bool LooksAtSecondMirror() const noexcept {
-        return image >= RadiaHitLightingImage::BouncedRaster;
+        return image >= RadiaHitLightingImage::BouncedRaster &&
+               image <= RadiaHitLightingImage::TwoBounces;
+    }
+
+    constexpr bool IsStandalone() const noexcept {
+        return image >= RadiaHitLightingImage::Standalone;
+    }
+
+    constexpr bool HasSky() const noexcept {
+        return image == RadiaHitLightingImage::StandaloneSky;
     }
 
     constexpr bool CastsShadows() const noexcept {
@@ -87,6 +100,8 @@ rocks::Mat4d RadiaHitLightingTransform(RadiaHitLightingObject object) noexcept;
 // 방향광, 점, 스폿, 잎 뒤의 점(그림자 없음)이다.
 rocks::render::RenderLightDesc RadiaHitLightingLight(rocks::uint32 light,
                                                      bool castsShadows) noexcept;
+// 균일한 하늘의 색이다.
+rocks::Vec3 RadiaHitLightingSky() noexcept;
 rocks::render::ViewDesc MakeRadiaHitLightingView(const RadiaHitLightingStep& step) noexcept;
 rocks::render::RendererSystemSettings
 RadiaHitLightingSettings(const RadiaHitLightingStep& step) noexcept;

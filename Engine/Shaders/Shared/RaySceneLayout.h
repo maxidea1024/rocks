@@ -83,6 +83,8 @@ ROCKS_RAY_SCENE_CONSTANT RayPathAlive = 1u;
 // 히트를 비추는 CS가 경로를 다루는 flag다: 첫 히트이다, 더 튕길 수 있다.
 ROCKS_RAY_SCENE_CONSTANT RayPathFirst = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayPathContinues = 2u;
+// 히트가 surface cache의 간접광 대신 가리지 않은 하늘빛을 받는다(9.2.3절). 위의 둘과 함께 쓴다.
+ROCKS_RAY_SCENE_CONSTANT RayHitSkyLit = 4u;
 // 히트의 그림자 방식이다(RadiaRayTracingSettings::hitShadows와 같은 값).
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsNone = 0u;
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsCenter = 1u;

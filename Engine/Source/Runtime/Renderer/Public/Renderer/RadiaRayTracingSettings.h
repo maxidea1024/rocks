@@ -80,10 +80,15 @@ constexpr bool ReflectionsShadeHits(RadiaRayLighting lighting) noexcept {
     return lighting != RadiaRayLighting::SurfaceCache;
 }
 
-// 이 방식으로 그리는 view의 Radia가 히트를 그 자리에서 비추는가다(8.4.5절). quality는 view의
-// 설정(PostSettings::radia)이다. 장치와 쿠킹은 보지 않는다.
-ROCKS_RENDERER_API bool ShadesRadiaHits(const IndirectLightingResolution& methods,
-                                        const RadiaRayTracingSettings& settings,
-                                        const PostRadiaSettings& quality) noexcept;
+// ReflectionMethod::RayTraced인 view의 반사가 쓰는 설정으로 바꾼다(9.2.2절): Radia의 스위치와
+// 상관없이 광선을 쏘고, 적어도 반사의 히트를 그 자리에서 비춘다.
+ROCKS_RENDERER_API void UseRayTracedReflections(RadiaRayTracingSettings& settings,
+                                                PostRadiaSettings& view) noexcept;
+
+// 이 방식으로 그리는 view의 간접광이나 반사가 히트를 그 자리에서 비추는가다(8.4.5절, 9.2.2절).
+// quality는 view의 설정(PostSettings::radia)이다. 장치와 쿠킹은 보지 않는다.
+ROCKS_RENDERER_API bool ShadesIndirectHits(const IndirectLightingResolution& methods,
+                                           const RadiaRayTracingSettings& settings,
+                                           const PostRadiaSettings& quality) noexcept;
 
 } // namespace rocks::render

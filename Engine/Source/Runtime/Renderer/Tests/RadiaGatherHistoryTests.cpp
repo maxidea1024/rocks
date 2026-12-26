@@ -137,6 +137,31 @@ TEST(RadiaGatherHistory_CarriesReflections) {
     CHECK(bench.retired.Size() == 3 * HistoryTextures + 2 * 2);
 }
 
+// 간접광이 Radia가 아닌 view는 반사와 깊이만 넘긴다(RayScene 9.2.4절).
+TEST(RadiaGatherHistory_CarriesReflectionsWithoutProbes) {
+    HistoryBench bench;
+    for (uint32 view = 0; view < 2; ++view) {
+        RadiaGatherHistory history;
+        history.view = ViewOf(view);
+        history.sceneDepth = bench.Texture();
+        history.reflection = bench.Texture();
+        // 둘째 view의 반사는 아직 준비되지 않았다.
+        history.reflectionFrames = bench.Texture(view == 0);
+        REQUIRE(bench.list.Record(history).IsOk() && bench.AddView(view, false));
+    }
+
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* carried = bench.list.Previous(ViewOf(0));
+    REQUIRE(carried != nullptr);
+    CHECK(!carried->sceneDepth.IsNull() && !carried->reflection.IsNull() &&
+          !carried->reflectionFrames.IsNull());
+    CHECK(carried->probePosition.IsNull() && carried->probeRadiance.IsNull() &&
+          carried->gather.IsNull());
+    CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
+    // 없는 텍스처는 놓을 목록에 넣지 않는다.
+    CHECK(bench.retired.Size() == 2 * 3);
+}
+
 // 앞층의 셋(37.5r절)도 함께 넘기고 함께 놓는다.
 TEST(RadiaGatherHistory_CarriesTheFrontLayer) {
     HistoryBench bench;

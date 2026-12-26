@@ -21,18 +21,15 @@ bool IsReadyOrNull(const RenderHandleTable& handles, RenderHandle texture) noexc
 }
 
 bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& history) noexcept {
-    // 앞의 넷은 늘 있고, 반사와 반투명 볼륨, 둘째부터의 closure는 만든 view만 있다.
-    const RenderHandle required[] = {history.probePosition, history.probeRadiance, history.gather,
-                                     history.sceneDepth};
-    for (const RenderHandle texture : required) {
-        if (!IsReadyTexture(handles, texture)) {
-            return false;
-        }
+    // 깊이는 늘 있고, 나머지는 만든 view만 있다.
+    if (!IsReadyTexture(handles, history.sceneDepth)) {
+        return false;
     }
 
-    const RenderHandle optional[] = {history.reflection,           history.reflectionFrames,
-                                     history.frontLayerReflection, history.frontLayerFrames,
-                                     history.frontLayerDepth,      history.translucency};
+    const RenderHandle optional[] = {
+        history.probePosition,    history.probeRadiance,    history.gather,
+        history.reflection,       history.reflectionFrames, history.frontLayerReflection,
+        history.frontLayerFrames, history.frontLayerDepth,  history.translucency};
     for (const RenderHandle texture : optional) {
         if (!IsReadyOrNull(handles, texture)) {
             return false;

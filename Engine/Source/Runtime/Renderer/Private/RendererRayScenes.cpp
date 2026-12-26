@@ -7,8 +7,15 @@
 
 namespace rocks::render {
 
-bool ViewTracesRadiaRays(const ViewDesc& view, const IndirectLightingCaps& caps,
-                         const RadiaRayTracingSettings& settings) noexcept {
+bool ViewTracesIndirectRays(const ViewDesc& view, const IndirectLightingCaps& caps,
+                            const RadiaRayTracingSettings& settings) noexcept {
+    const IndirectLightingResolution methods =
+        ResolveIndirectLightingMethods(view.post, view.renderPath, caps);
+    // 광선 추적을 고른 반사는 Radia의 스위치를 보지 않는다.
+    if (methods.reflection == ReflectionMethod::RayTraced) {
+        return true;
+    }
+
     if (!settings.enabled) {
         return false;
     }
@@ -18,8 +25,6 @@ bool ViewTracesRadiaRays(const ViewDesc& view, const IndirectLightingCaps& caps,
     const bool everyView = settings.probes || settings.directShadows || settings.radiosity ||
                            settings.worldProbes || settings.translucencyVolume ||
                            settings.shortRangeOcclusion;
-    const IndirectLightingResolution methods =
-        ResolveIndirectLightingMethods(view.post, view.renderPath, caps);
     return methods.gi == DynamicGiMethod::Radia &&
            (everyView || (settings.reflections && methods.reflection == ReflectionMethod::Radia));
 }
@@ -40,9 +45,21 @@ RadiaRayLighting RadiaRayLightingOf(const RadiaRayTracingSettings& settings,
     return settings.lighting;
 }
 
-bool ShadesRadiaHits(const IndirectLightingResolution& methods,
-                     const RadiaRayTracingSettings& settings,
-                     const PostRadiaSettings& quality) noexcept {
+void UseRayTracedReflections(RadiaRayTracingSettings& settings, PostRadiaSettings& view) noexcept {
+    settings.enabled = true;
+    settings.reflections = true;
+    if (!ReflectionsShadeHits(RadiaRayLightingOf(settings, view))) {
+        view.rayLighting = RadiaRayLightingMode::HitLightingForReflections;
+    }
+}
+
+bool ShadesIndirectHits(const IndirectLightingResolution& methods,
+                        const RadiaRayTracingSettings& settings,
+                        const PostRadiaSettings& quality) noexcept {
+    if (methods.reflection == ReflectionMethod::RayTraced) {
+        return true;
+    }
+
     const RadiaRayLighting lighting = RadiaRayLightingOf(settings, quality);
     const bool probes = ProbesShadeHits(lighting) && (settings.probes || settings.worldProbes);
     const bool reflections = ReflectionsShadeHits(lighting) && settings.reflections &&
@@ -81,13 +98,13 @@ void RendererRayScenes::SetSettings(const RaySceneSettings& settings) noexcept {
 
 bool RendererRayScenes::ViewTracesRays(const ViewDesc& view) const noexcept {
     return CanTrace() && (view.raySceneVisualization != RaySceneVisualization::None ||
-                          ViewTracesRadiaRays(view, indirectLightingCaps_, radia_));
+                          ViewTracesIndirectRays(view, indirectLightingCaps_, radia_));
 }
 
 bool RendererRayScenes::ViewShadesRayHits(const ViewDesc& view) const noexcept {
     return CanTrace() && caps_.hitMaterials &&
            (ShowsRaySurface(view.raySceneVisualization) ||
-            ShadesRadiaHits(
+            ShadesIndirectHits(
                 ResolveIndirectLightingMethods(view.post, view.renderPath, indirectLightingCaps_),
                 view.post.radia));
 }
@@ -106,7 +123,7 @@ void RendererRayScenes::ReportMissingHitMaterials(const ViewDesc& view) noexcept
     }
 
     if (!hitLightingReported_ &&
-        render::ShadesRadiaHits(
+        render::ShadesIndirectHits(
             ResolveIndirectLightingMethods(view.post, view.renderPath, indirectLightingCaps_),
             radia_, view.post.radia)) {
         hitLightingReported_ = true;

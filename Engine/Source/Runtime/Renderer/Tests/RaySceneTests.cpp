@@ -335,11 +335,11 @@ TEST(RendererRayScenes_RadiaViewsTraceRays) {
     plain.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::None;
 
     RadiaRayTracingSettings settings;
-    CHECK(ViewTracesRadiaRays(radia, caps, settings) &&
-          ViewTracesRadiaRays(forward, caps, settings) &&
-          ViewTracesRadiaRays(probesOnly, caps, settings));
-    CHECK(!ViewTracesRadiaRays(plain, caps, settings) &&
-          !ViewTracesRadiaRays(radia, IndirectLightingCaps{}, settings));
+    CHECK(ViewTracesIndirectRays(radia, caps, settings) &&
+          ViewTracesIndirectRays(forward, caps, settings) &&
+          ViewTracesIndirectRays(probesOnly, caps, settings));
+    CHECK(!ViewTracesIndirectRays(plain, caps, settings) &&
+          !ViewTracesIndirectRays(radia, IndirectLightingCaps{}, settings));
 
     // 반사만 켜면 추적하는 반사가 있는 view만 쓴다.
     RadiaRayTracingSettings none;
@@ -347,11 +347,11 @@ TEST(RendererRayScenes_RadiaViewsTraceRays) {
     none.worldProbes = none.translucencyVolume = none.shortRangeOcclusion = false;
     settings = none;
     settings.reflections = true;
-    CHECK(ViewTracesRadiaRays(radia, caps, settings));
-    CHECK(!ViewTracesRadiaRays(forward, caps, settings) &&
-          !ViewTracesRadiaRays(probesOnly, caps, settings));
+    CHECK(ViewTracesIndirectRays(radia, caps, settings));
+    CHECK(!ViewTracesIndirectRays(forward, caps, settings) &&
+          !ViewTracesIndirectRays(probesOnly, caps, settings));
 
-    CHECK(!ViewTracesRadiaRays(radia, caps, none));
+    CHECK(!ViewTracesIndirectRays(radia, caps, none));
 
     // 나머지는 하나만 켜도 모든 Radia view가 쓴다.
     bool RadiaRayTracingSettings::* const features[] = {
@@ -364,13 +364,13 @@ TEST(RendererRayScenes_RadiaViewsTraceRays) {
     for (bool RadiaRayTracingSettings::* const feature : features) {
         settings = none;
         settings.*feature = true;
-        CHECK(ViewTracesRadiaRays(forward, caps, settings) &&
-              !ViewTracesRadiaRays(plain, caps, settings));
+        CHECK(ViewTracesIndirectRays(forward, caps, settings) &&
+              !ViewTracesIndirectRays(plain, caps, settings));
     }
 
     settings = RadiaRayTracingSettings{};
     settings.enabled = false;
-    CHECK(!ViewTracesRadiaRays(radia, caps, settings));
+    CHECK(!ViewTracesIndirectRays(radia, caps, settings));
 
     // 장치와 장면 설정이 모두 되어야 한다.
     SystemAllocator allocator;
@@ -397,27 +397,68 @@ TEST(RendererRayScenes_LightingModeChoosesWhatShadesHits) {
     RadiaRayTracingSettings settings;
     CHECK(settings.lighting == RadiaRayLighting::SurfaceCache);
     CHECK(!ProbesShadeHits(settings.lighting) && !ReflectionsShadeHits(settings.lighting));
-    CHECK(!ShadesRadiaHits(both, settings, view));
+    CHECK(!ShadesIndirectHits(both, settings, view));
 
     settings.lighting = RadiaRayLighting::HitLighting;
     CHECK(ProbesShadeHits(settings.lighting) && ReflectionsShadeHits(settings.lighting));
-    CHECK(ShadesRadiaHits(both, settings, view) && ShadesRadiaHits(probesOnly, settings, view));
-    CHECK(!ShadesRadiaHits(plain, settings, view));
+    CHECK(ShadesIndirectHits(both, settings, view) &&
+          ShadesIndirectHits(probesOnly, settings, view));
+    CHECK(!ShadesIndirectHits(plain, settings, view));
     settings.probes = false;
-    CHECK(ShadesRadiaHits(probesOnly, settings, view));
+    CHECK(ShadesIndirectHits(probesOnly, settings, view));
     settings.worldProbes = false;
     // radiosity와 그림자의 광선은 비추지 않는다.
     CHECK(settings.radiosity && settings.directShadows);
-    CHECK(ShadesRadiaHits(both, settings, view) && !ShadesRadiaHits(probesOnly, settings, view));
+    CHECK(ShadesIndirectHits(both, settings, view) &&
+          !ShadesIndirectHits(probesOnly, settings, view));
     settings.reflections = false;
-    CHECK(!ShadesRadiaHits(both, settings, view));
+    CHECK(!ShadesIndirectHits(both, settings, view));
 
     settings = RadiaRayTracingSettings{};
     settings.lighting = RadiaRayLighting::HitLightingForReflections;
     CHECK(!ProbesShadeHits(settings.lighting) && ReflectionsShadeHits(settings.lighting));
-    CHECK(ShadesRadiaHits(both, settings, view) && !ShadesRadiaHits(probesOnly, settings, view));
+    CHECK(ShadesIndirectHits(both, settings, view) &&
+          !ShadesIndirectHits(probesOnly, settings, view));
     settings.enabled = false;
-    CHECK(!ShadesRadiaHits(both, settings, view));
+    CHECK(!ShadesIndirectHits(both, settings, view));
+}
+
+// 광선 추적을 고른 반사는 Radia의 스위치와 간접광의 방식을 보지 않는다(9.2.2절).
+TEST(RendererRayScenes_RayTracedReflectionsIgnoreRadiaSwitches) {
+    IndirectLightingCaps caps;
+    caps.rayScene = caps.hitMaterials = caps.radiaReflectionsImplemented = true;
+    RadiaRayTracingSettings settings;
+    settings.enabled = false;
+    settings.reflections = false;
+    ViewDesc view;
+    view.renderPath = RenderPath::Deferred;
+    view.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::None;
+    view.post.reflectionMethod = ReflectionMethod::RayTraced;
+    CHECK(ViewTracesIndirectRays(view, caps, settings));
+    IndirectLightingResolution methods =
+        ResolveIndirectLightingMethods(view.post, view.renderPath, caps);
+    CHECK(ShadesIndirectHits(methods, settings, view.post.radia));
+
+    // 낮춘 view는 쏘지 않는다.
+    view.renderPath = RenderPath::ForwardPlus;
+    CHECK(!ViewTracesIndirectRays(view, caps, settings));
+    view.renderPath = RenderPath::Deferred;
+    caps.hitMaterials = false;
+    CHECK(!ViewTracesIndirectRays(view, caps, settings));
+    methods = ResolveIndirectLightingMethods(view.post, view.renderPath, caps);
+    CHECK(!ShadesIndirectHits(methods, settings, view.post.radia));
+
+    // 스위치를 켜고 반사의 히트를 비춘다. 더 넓은 방식을 골랐으면 그대로 둔다.
+    PostRadiaSettings quality;
+    quality.rayLighting = RadiaRayLightingMode::SurfaceCache;
+    UseRayTracedReflections(settings, quality);
+    CHECK(settings.enabled && settings.reflections);
+    CHECK(RadiaRayLightingOf(settings, quality) == RadiaRayLighting::HitLightingForReflections);
+    settings.lighting = RadiaRayLighting::HitLighting;
+    quality.rayLighting = RadiaRayLightingMode::Default;
+    UseRayTracedReflections(settings, quality);
+    CHECK(quality.rayLighting == RadiaRayLightingMode::Default);
+    CHECK(RadiaRayLightingOf(settings, quality) == RadiaRayLighting::HitLighting);
 }
 
 // view가 방식을 고르면 프로젝트의 설정보다 먼저다(8.4.8절).
@@ -430,7 +471,7 @@ TEST(RendererRayScenes_ViewChoosesTheLightingMode) {
     CHECK(RadiaRayLightingOf(settings, view) == RadiaRayLighting::SurfaceCache);
     view.rayLighting = RadiaRayLightingMode::HitLightingForReflections;
     CHECK(RadiaRayLightingOf(settings, view) == RadiaRayLighting::HitLightingForReflections);
-    CHECK(ShadesRadiaHits(methods, settings, view));
+    CHECK(ShadesIndirectHits(methods, settings, view));
     view.rayLighting = RadiaRayLightingMode::HitLighting;
     CHECK(RadiaRayLightingOf(settings, view) == RadiaRayLighting::HitLighting);
 
@@ -439,7 +480,7 @@ TEST(RendererRayScenes_ViewChoosesTheLightingMode) {
     CHECK(RadiaRayLightingOf(settings, view) == RadiaRayLighting::HitLighting);
     view.rayLighting = RadiaRayLightingMode::SurfaceCache;
     CHECK(RadiaRayLightingOf(settings, view) == RadiaRayLighting::SurfaceCache);
-    CHECK(!ShadesRadiaHits(methods, settings, view));
+    CHECK(!ShadesIndirectHits(methods, settings, view));
 }
 
 } // namespace ray_scene_tests_file

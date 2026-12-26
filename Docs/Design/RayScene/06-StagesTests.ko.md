@@ -18,8 +18,9 @@
 | RT7c | 히트에서 조명(8.4절). 구현함(장치 시험은 아직 돌리지 않음) | RT7b |
 | RT7d | 지형의 구멍(8.2.5절). 구현함(장치 시험은 아직 돌리지 않음) | RT7a, RT5b |
 | RT7e | 여러 번 튕기는 반사(8.4.7절)와 view의 조명 방식(8.4.8절). 구현함(장치 시험은 아직 돌리지 않음) | RT7c |
-| RT8 | BLAS 압축, 전역 거리장 갱신 멈추기, 광선을 쓰는 광원의 그림자 맵 끄기, 측정 뒤 비용 줄이기 | RT6b |
-| RT9 | `DynamicGiMethod::RayTraced`와 `ReflectionMethod::RayTraced` | RT7c |
+| RT8 | 비용 줄이기. 기능 단계(RT9) 뒤로 미룬다: BLAS 압축, 전역 거리장 갱신 멈추기, 광선을 쓰는 광원의 그림자 맵 끄기, 측정 뒤 비용 줄이기 | RT6b |
+| RT9a | `ReflectionMethod::RayTraced`(9.2절). 구현함(장치 시험은 아직 돌리지 않음) | RT7e |
+| RT9b | `DynamicGiMethod::RayTraced`(9.3절) | RT9a |
 
 `RenderMode::PathTracing`은 RT7 뒤 Renderer 35장의 단계로 한다. RD11은 RT4, RT4b, RT7c가 끝나면 끝이다.
 

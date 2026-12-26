@@ -33,6 +33,7 @@ inline constexpr shader::ShaderParameterLayout LightingLayouts[] = {
     shader::ShaderParameterLayoutOf<RadiaLightingConstants>()};
 inline constexpr shader::ShaderParameterLayout RayHitLightingLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
     shader::ShaderParameterLayoutOf<RadiaRayHitLightingParameters>(),
     shader::ShaderParameterLayoutOf<RadiaRayHitLightingConstants>()};

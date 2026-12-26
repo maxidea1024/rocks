@@ -33,7 +33,8 @@ struct RadiaClosureHistory {
 // 첫 closure의 것은 view의 것(RadiaGatherHistory::gather, reflection, reflectionFrames)이다.
 inline constexpr uint32 RadiaClosureHistoryCount = LayeredMaxClosures - 1;
 
-// view 하나가 다음 프레임에 넘기는 텍스처들이다.
+// view 하나가 다음 프레임에 넘기는 텍스처들이다. 앞의 셋은 확산 간접광을 Radia가 구한 view만 있다.
+// 광선 추적 반사만 그린 view(RayScene 9.2.4절)는 null이다.
 struct RadiaGatherHistory {
     ViewId view;
     RenderHandle probePosition;

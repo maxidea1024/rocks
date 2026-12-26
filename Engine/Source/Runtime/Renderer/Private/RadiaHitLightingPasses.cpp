@@ -212,6 +212,7 @@ MakeHitLightingParameters(const SceneGpuFrame& frame, const RadiaProbeInputs& in
         SamplerOverride::Of(LightProfileAtlasSampler());
     parameters->forwardLight.rectLightAtlas.texture = lighting.rectLightAtlas;
     parameters->forwardLight.rectLightAtlas.sampler = SamplerOverride::Of(RectLightAtlasSampler());
+    parameters->forwardLight.skyIrradiance.texture = lighting.skyIrradiance;
     parameters->cloudShadowMaps.map0.texture = lighting.cloudShadowMaps[0];
     parameters->cloudShadowMaps.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
     parameters->cloudShadowMaps.map1.texture = lighting.cloudShadowMaps[1];
@@ -250,7 +251,7 @@ RadiaRayHitLightingConstants MakeHitLightingConstants(const RadiaProbeInputs& in
     RadiaRayHitLightingConstants constants{};
     constants.hitLightingControl = shader::ShaderUint4{
         inputs.hitLighting->lightCount, static_cast<uint32>(inputs.settings.rayTracing.hitShadows),
-        inputs.surface.size, 0u};
+        inputs.surface.size, inputs.hitLighting->skyLit ? RayHitSkyLit : 0u};
     constants.hitLightingScale = shader::ShaderFloat4{
         1.0f / RadiaCachedPreExposureOf(inputs.settings), 1.0f / RadiaColorBoostOf(inputs.quality),
         RadiaMaxTraceDistanceOf(inputs.settings, inputs.quality), inputs.rayScene.radius};
@@ -275,6 +276,7 @@ Result<void> AddHitPaths(const SceneGpuFrame& frame, const RadiaProbeInputs& inp
     const graphics::PipelineBindingNames names = RayHitLightingNames();
     const engine_compute::IndirectGroups indirect{groups.buffer, groups.offset};
     RadiaRayHitLightingConstants constants = MakeHitLightingConstants(inputs, paths);
+    const uint32 skyLit = constants.hitLightingControl.w;
     HitStreams current = streams;
     for (uint32 bounce = 0; bounce < paths.bounces; ++bounce) {
         const bool continues = bounce + 1 < paths.bounces;
@@ -285,7 +287,7 @@ Result<void> AddHitPaths(const SceneGpuFrame& frame, const RadiaProbeInputs& inp
         }
 
         constants.hitLightingControl.w =
-            (bounce == 0 ? RayPathFirst : 0u) | (continues ? RayPathContinues : 0u);
+            skyLit | (bounce == 0 ? RayPathFirst : 0u) | (continues ? RayPathContinues : 0u);
         HitLightingRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
         recorder.Add(shaders.paths, names, RadiaRayHitLightingPassName, ComputeGroupCount{},
                      indirect);

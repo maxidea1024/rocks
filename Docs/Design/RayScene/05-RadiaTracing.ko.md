@@ -8,7 +8,7 @@ UE `r.Lumen.HardwareRayTracing`과 같이, 켜면 Radia의 거리장 추적이 �
 - 기능마다 끌 수 있다: `render.radia.hardware_ray_tracing.probes`, `.reflections`(RT4), `.direct_shadows`, `.radiosity`, `.world_probes`, `.translucency_volume`, `.short_range_occlusion`(RT4b). 짧은 거리 가림만 기본 false다(UE `ShortRangeAO.HardwareRayTracing` 0 — 화면의 깊이로 찾는 것이 기본이다). 나머지는 true다.
 - 거리는 `.bias`(광선이 맞기 시작하는 거리 0.1 cm), `.normal_bias`(시작을 법선 쪽으로 띄우는 거리 0.1 cm), `.pullback`(화면 추적이 멈춘 자리에서 물러나는 거리 8 cm)으로 정한다. 카드의 그림자는 `.shadow_bias`(시작을 광원 쪽으로 띄우는 거리 1 cm)와 `.shadow_end_bias`(지역 광원에 닿기 전에 멈추는 거리 1 cm)를 쓴다. UE의 같은 이름 CVar와 기본값이 같다.
 - 셰이더는 거리장 추적과 다른 타입이다(RYD22). `requiredFeatures`에 `ShaderFeatureRayQuery`가 있어 받지 못하는 형식에는 쿠킹하지 않는다. 파라미터 구조체는 거리장 추적과 같고, 거기에 TLAS, 구획 테이블, 삼각형 테이블이 있다. 화면 probe와 반사의 것에는 GPU Scene도 있다.
-- 광선 추적 장면을 만드는 view는 Radia GI를 실제로 그리는 view뿐이다(`ViewTracesRadiaRays`). 이번 프레임에 장면이 없는 view는 거리장을 추적한다.
+- 광선 추적 장면을 만드는 view는 Radia GI를 실제로 그리는 view뿐이다(`ViewTracesIndirectRays`). 이번 프레임에 장면이 없는 view는 거리장을 추적한다.
 - 모든 기능이 광선 추적이어도 전역 거리장은 계속 갱신한다. 멈추는 것은 비용 줄이기이므로 RT8에서 한다. 다른 소비자(거리장 AO, 입자 충돌, 거리장 그림자)가 있으면 멈추지 않는다.
 
 ## 5.2 추적 함수

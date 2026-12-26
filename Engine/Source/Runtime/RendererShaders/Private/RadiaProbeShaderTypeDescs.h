@@ -114,5 +114,8 @@ inline constexpr shader::ShaderTypeDesc ReflectionTemporalComputeDesc = MakeType
 inline constexpr shader::ShaderTypeDesc ReflectionSpatialComputeDesc =
     MakeType(RadiaReflectionSpatialComputeType, "/Engine/Private/Radia/RadiaReflectionSpatial.rsf",
              shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc SceneDepthComputeDesc =
+    MakeType(RadiaSceneDepthComputeType, "/Engine/Private/Radia/RadiaSceneDepth.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
 
 } // namespace rocks::render::radia

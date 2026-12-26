@@ -3523,7 +3523,16 @@ private:
                                 GraphTexture& irradiance, GraphTexture& reflection,
                                 LayeredRadiaLighting& closures,
                                 RadiaTranslucencyBinding& translucency) noexcept;
-    // 반사 방식이 Radia인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
+    // 간접광이 Radia가 아닌 Deferred view의 광선 추적 반사다(RayScene 9.2절). inputs와
+    // importedHistory, surfaces는 위와 같다. 결과 층을 reflection에, closure마다의 층을 closures에
+    // 둔다(closures의 irradiance는 null이다). 셰이더가 없으면 한 번 알리고, 이 view의 광선 추적
+    // 장면이 아직 없는 프레임은 그냥 넘긴다.
+    Result<void> AddRayTracedReflections(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                         const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                         const LayeredRadiaSurfaces& surfaces,
+                                         GraphTexture& importedHistory, GraphTexture& reflection,
+                                         LayeredRadiaLighting& closures) noexcept;
+    // 추적하는 반사 방식인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
     // 입력이다. surface가 null이 아니면 불투명한 장면 대신 그 표면(앞층)의 반사다. closure는 이력을
     // 고르는 closure 번호다(여러 겹이 아니면 0). 아닌 view와, 셰이더가 없는 view(한 번 알린다)는 빈
     // 결과다.

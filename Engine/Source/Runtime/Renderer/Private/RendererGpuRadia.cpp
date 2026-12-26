@@ -8,6 +8,8 @@
 #include <Shared/RadiaLightingLayout.h>
 
 #include "OwnedBuffer.h"
+#include "RadiaEmptyScene.h"
+#include "RadiaTraceBindings.h"
 
 // 렌더러가 surface cache 조명에 장면 표와 view를 잇는(Docs/Design/Renderer 37.5h절) 자리다.
 namespace rocks::render {
@@ -259,7 +261,7 @@ Result<void> RendererGpu::ImportRadiaGatherHistory(const SceneGpuFrame& frame,
         {history->gather, &previous.gather, "RadiaPreviousGather", sameRows},
         {history->sceneDepth, &previous.sceneDepth, "RadiaPreviousSceneDepth", true}};
     for (const Request& request : requests) {
-        if (!request.wanted) {
+        if (!request.wanted || request.source.IsNull()) {
             continue;
         }
 
@@ -479,6 +481,90 @@ Result<void> RendererGpu::AddRadiaClosures(const SceneGpuFrame& frame, const Sce
     return Result<void>::Success();
 }
 
+Result<void> RendererGpu::AddRayTracedReflections(
+    const SceneGpuFrame& frame, SceneBuffers& buffers, const RenderViewResult& view,
+    RadiaProbeInputs& inputs, const LayeredRadiaSurfaces& surfaces, GraphTexture& importedHistory,
+    GraphTexture& reflection, LayeredRadiaLighting& closures) noexcept {
+    if (!radiaReflections_.IsOpen() || !radiaLighting_.IsOpen() || inputs.closestHzb.IsNull()) {
+        if (!radiaReflectionsReported_) {
+            radiaReflectionsReported_ = true;
+            Log::Error(LogRenderer,
+                       "Renderer cannot trace reflections: {Reason}; views that request them use "
+                       "the other sources of reflected light (reported once)",
+                       inputs.closestHzb.IsNull()
+                           ? "the view has no hierarchical depth"
+                           : "the engine shader set has no Radia reflection shaders (recook the "
+                             "engine shaders)");
+        }
+
+        return Result<void>::Success();
+    }
+
+    const RenderSceneId scene = buffers.scene;
+    FillRadiaRays(scene, view.view.id, inputs.rayScene);
+    if (inputs.rayScene.binding.scene.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (auto filled = FillEmptyRadiaScene(frame.graph, inputs); !filled) {
+        return filled;
+    }
+
+    inputs.settings = renderer_->Radia().Settings();
+    inputs.quality = view.view.post.radia;
+    inputs.renderSize = view.view.renderSize;
+    inputs.frameNumber = frame.number;
+    inputs.sceneId = scene;
+    inputs.view = view.view.id;
+    inputs.cameraLocation = view.view.cameraLocation;
+    if (auto imported = ImportRadiaGatherHistory(frame, buffers, view, inputs, importedHistory);
+        !imported) {
+        return imported;
+    }
+
+    RadiaClosureTargets closureTargets;
+    RadiaReflectionTargets first;
+    const uint32 count = surfaces.count > 1 ? surfaces.count : 1u;
+    for (uint32 index = 0; index < count; ++index) {
+        if (surfaces.count != 0) {
+            inputs.gbufferA = surfaces.closures[index].gbufferA;
+            inputs.gbufferB = surfaces.closures[index].gbufferB;
+            inputs.gbufferD = surfaces.closures[index].gbufferD;
+        }
+
+        auto traced =
+            AddRadiaReflections(frame, buffers, view.view, inputs, RadiaReflectionSurface{}, index);
+        if (!traced) {
+            return Result<void>::Failure(traced.Error());
+        }
+
+        if (traced.Value().layer.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        if (index == 0) {
+            first = traced.Value();
+        } else {
+            closureTargets.reflections[index - 1] = traced.Value();
+        }
+
+        closures.reflection[index] = traced.Value().layer;
+    }
+
+    reflection = first.layer;
+    closures.count = surfaces.count > 1 ? count : 0u;
+    RadiaProbeTargets targets;
+    auto depth = AddRadiaSceneDepthPass(frame, radiaReflections_, inputs);
+    if (!depth) {
+        return Result<void>::Failure(depth.Error());
+    }
+
+    targets.sceneDepth = depth.Value();
+    return RecordRadiaGatherHistory(frame, view.view, targets, first, RadiaReflectionTargets{},
+                                    RadiaTranslucencyTargets{}, closureTargets,
+                                    buffers.radiaGather);
+}
+
 Result<RadiaTranslucencyTargets>
 RendererGpu::AddRadiaTranslucency(const SceneGpuFrame& frame, const SceneBuffers& buffers,
                                   const RenderView& view, const RadiaProbeInputs& trace,
@@ -542,7 +628,7 @@ RendererGpu::AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers&
                                  const RenderView& view, const RadiaProbeInputs& trace,
                                  const RadiaReflectionSurface& surface, uint32 closure) noexcept {
     using Out = Result<RadiaReflectionTargets>;
-    if (view.indirectLighting.reflection != ReflectionMethod::Radia || trace.gbufferA.IsNull()) {
+    if (!TracesReflections(view.indirectLighting.reflection) || trace.gbufferA.IsNull()) {
         return Out::Success(RadiaReflectionTargets{});
     }
 
@@ -550,9 +636,9 @@ RendererGpu::AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers&
         if (!radiaReflectionsReported_) {
             radiaReflectionsReported_ = true;
             Log::Error(LogRenderer,
-                       "Renderer cannot trace Radia reflections: the engine shader set has no "
-                       "Radia reflection shaders (recook the engine shaders); views that request "
-                       "them reflect only the global illumination probes (reported once)");
+                       "Renderer cannot trace reflections: the engine shader set has no Radia "
+                       "reflection shaders (recook the engine shaders); views that request them "
+                       "use the other sources of reflected light (reported once)");
         }
 
         return Out::Success(RadiaReflectionTargets{});
@@ -560,6 +646,18 @@ RendererGpu::AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers&
 
     RadiaReflectionInputs inputs;
     inputs.trace = &trace;
+    RadiaProbeInputs rays;
+    if (view.indirectLighting.reflection == ReflectionMethod::RayTraced) {
+        rays = trace;
+        UseRayTracedReflections(rays.settings.rayTracing, rays.quality);
+        // 장면이 아직 없는 프레임이다. 거리장을 대신 추적하지 않는다(RayScene 9.2.2절).
+        if (!radia_trace::ProbesTraceRays(rays, radiaReflections_.rayTrace, true)) {
+            return Out::Success(RadiaReflectionTargets{});
+        }
+
+        inputs.trace = &rays;
+    }
+
     inputs.bufferSize = view.bufferSize;
     inputs.surface = surface;
     const bool front = !surface.IsNull();

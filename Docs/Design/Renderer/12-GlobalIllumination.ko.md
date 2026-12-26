@@ -23,7 +23,7 @@
 | 제품 | 뜻 | 생성 시점 | 소비(Forward+) | 소비(Deferred) |
 |---|---|---|---|---|
 | world-space 표본 함수 `SampleDynamicGiCache(surface)` | voxel·probe·radiance cache 등 world 공간 표현의 표본 | F8(base pass 전) | base pass 안(8.3절) | 조명 pass 안(7.3절과 같은 자리) |
-| screen-space 결과 `IndirectDiffuse`·`IndirectSpecular` | 픽셀별 간접 diffuse·specular(denoise 뒤) | F12(현재 조명 뒤) | 보조 출력 색(8.4절)으로 합성 | GBuffer로 합성 |
+| screen-space 결과 `IndirectDiffuse`·`IndirectSpecular` | 픽셀별 간접 diffuse·specular(방식이 잡음을 지운 것. 외부 잡음 제거 기능을 켠 view는 원신호와 맞은 거리를 그 기능에 넘긴다 — RayScene 7.6절) | F12(현재 조명 뒤) | 보조 출력 색(8.4절)으로 합성 | GBuffer로 합성 |
 
 - **방식이 받는 입력**(`IndirectLightingInputs`): 깊이·HZB(furthest·closest 선택), 법선·roughness(Deferred GBuffer A·B, Forward+ 보조 출력), velocity, 현재 SceneColor(screen trace), `RayScene`(RayTraced·하드웨어 trace), 장면 표현(SDF·voxel은 방식 소유).
 - **방식 선택과 낮춤.** view마다 하나, 능력이 없으면 profile 순서로 낮추고 결과를 resolved profile에 남긴다(계획 14.3절). 렌더러는 선택 결과로 F5 HZB 종류·F4 보조 출력·F12 합성 pass 유무를 정한다(UE `DSR:1411–1433`과 같은 방식).
@@ -33,7 +33,7 @@
 ### 12.3 RayTraced와 PathTracing
 
 - **`RayScene`.** BLAS·TLAS 갱신은 F2(GPU Scene) 뒤, base pass와 겹칠 수 있는 위치에 둔다. UE도 base pass와 async로 겹친다(`DSR:2983`, `R/RayTracing/RayTracing.cpp:1993`, `R/RayTracing/RayTracingScene.cpp:223, 506`). `RayScene` 자체는 계획 14.4절 별도 스펙이다. RT를 쓰는 효과가 하나도 없는 view에서는 만들지 않는다(UE `DSR:4405–4432`).
-- **`DynamicGiMethod::RayTraced`**는 `RayScene`을 받아 screen-space 결과 제품을 낸다.
+- **`DynamicGiMethod::RayTraced`**는 `RayScene`을 받아 screen-space 결과 제품을 낸다. **`ReflectionMethod::RayTraced`**는 GI의 방식과 상관없이 Deferred view의 반사를 추적한다. 둘 다 RayScene 9장이다.
 - **`RenderMode::PathTracing`.** view 단위 렌더 모드다.
 
 | 항목 | Rocks | UE 5.8 근거 |

@@ -1,12 +1,12 @@
 # RayScene — 하드웨어 광선 추적 장면
 
-상태: 설계(개정 13, 2026-12-26). 구현은 6장의 단계 순서대로 한다.
+상태: 설계(개정 14, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
 
 `RayScene`은 하드웨어 광선 추적(ray tracing)이 쓰는 장면 표현이다. 메시마다의 하위 가속 구조(BLAS)와 프레임마다의 상위 가속 구조(TLAS)를 소유하고, 이를 쓰는 기능(Radia의 추적, 반사, 그림자, 뒤의 `DynamicGiMethod::RayTraced`와 `RenderMode::PathTracing`)에 같은 장면을 준다. 계획 14.4절과 Renderer 12.3절이 가리키는 "별도 스펙"이 이 문서다.
 
 | 장 | 내용 |
 | --- | --- |
-| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD53, UE와 다른 점 |
+| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD55, UE와 다른 점 |
 | [2. Graphics API](02-GraphicsApi.ko.md) | 가속 구조 버퍼, 크기 질의, 빌드 명령, 접근 상태, D3D12·Vulkan 낮추기 |
 | [3. 셰이더 바인딩](03-ShaderBinding.ko.md) | `RaytracingAccelerationStructure` 자원, 서술자, 리플렉션, 렌더 그래프 |
 | [4. 장면](04-Scene.ko.md) | BLAS 수명, 삼각형 테이블, 인스턴스 선별·마스크, TLAS, 프레임 순서, 움직이는 표면, 지형 |
@@ -14,9 +14,11 @@
 | [6. 단계와 시험](06-StagesTests.ko.md) | RT1–RT9, 시험 장치(WARP, lavapipe), 완료 조건 |
 | [7. 광선 추적 그림자](07-Shadows.ko.md) | RT6: 광원 고르기, 화면 마스크, 광선, 투과, 잡음 없애기 |
 | [8. 히트에서 머티리얼](08-HitMaterials.ko.md) | RT7: 마스크의 불투명도 테이블, 히트의 표면, 히트에서 조명 |
+| [9. 광선 추적 GI와 반사](09-GiReflections.ko.md) | RT9: `ReflectionMethod::RayTraced`, `DynamicGiMethod::RayTraced` |
 
 ## 개정
 
+- 개정 14(2026-12-27): RT9를 RT9a(반사)와 RT9b(GI)로 나누고 RT9a의 세부를 9장에 적는다(RYD54, RYD55). 비용을 줄이는 RT8은 기능 단계가 끝난 뒤로 미룬다.
 - 개정 13(2026-12-26): RT7e 세부. 매끈한 히트에서 반사 광선을 여러 번 더 쏜다(8.4.7절, RYD53). view의 설정이 히트의 조명 방식을 바꾼다(8.4.8절).
 - 개정 12(2026-12-26): RT7d. 지형의 구멍도 불투명도 테이블로 뚫는다(8.2.5절, RYD52).
 - 개정 11(2026-12-26): RT7c 세부(8.4절). 광선 CS를 기록과 마무리로 나누고 그 사이에서 표면을 구해 비춘다(RYD50). 광원은 view마다 장면 전체를 모은다(RYD51). 여러 번 튕기는 반사와 view의 조명 방식은 RT7e로 나눈다.

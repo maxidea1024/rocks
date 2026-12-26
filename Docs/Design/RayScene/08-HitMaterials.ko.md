@@ -167,7 +167,7 @@ UE `CalculateLightingAtHit`(`LumenHardwareRayTracingCommon.ush`)와 같은 식�
 | --- | --- | --- |
 | 셰이딩 모델 | Subsurface와 TwoSidedFoliage는 제 식으로, 나머지(ClearCoat, Cloth, Hair, Eye, SubsurfaceProfile, Toon)는 DefaultLit으로 비춘다 | 표면 기록이 32 byte다. 반사와 GI에서 차이가 작다 |
 | `HitLighting.DirectLighting` 0 | 없다. 직접광 없이 쓰려면 `lighting_mode` 0을 고른다 | UE의 성능 시험용 손잡이 |
-| `HitLighting.Skylight`, `ReflectionCaptures` | 없다. 하늘빛은 surface cache의 간접광에 이미 있다. UE의 기본도 GI와 함께 쓸 때는 끔이다 | GI 없이 반사만 쓰는 방식(UE standalone)이 생기면 더한다 |
+| `HitLighting.Skylight`, `ReflectionCaptures` | 없다. 하늘빛은 surface cache의 간접광에 이미 있다. UE의 기본도 GI와 함께 쓸 때는 끔이다 | GI가 Radia가 아닌 `ReflectionMethod::RayTraced`는 하늘빛을 더한다(9.2.3절) |
 | `HitLighting.ForceOpaque`, `ShadowTranslucencyMode` | 없다. 마스크는 불투명도 테이블이 늘 본다 | 8.2절 |
 
 ### 8.4.7 여러 번 튕기는 반사(RT7e, RYD53)
@@ -196,7 +196,7 @@ pass의 차례다. 광선 번호와 간접 인자는 첫 추적의 것을 그대
 
 ### 8.4.8 view마다의 조명 방식(RT7e)
 
-`PostRadiaSettings::rayLighting`(`RadiaRayLightingMode`: `Default`, `SurfaceCache`, `HitLightingForReflections`, `HitLighting`, UE `LumenRayLightingMode`)이 `Default`가 아니면 그 view는 `lighting_mode` 대신 이 값을 쓴다. 히트를 평가하는 view를 고르는 것(`ViewShadesRayHits`, `ShadesRadiaHits`)과 기능마다의 판단이 같은 함수(`RadiaRayLightingOf`)를 부른다. World의 후처리 필드는 `radiaRayLightingMode`와 `radiaReflectionMaxBounces`다.
+`PostRadiaSettings::rayLighting`(`RadiaRayLightingMode`: `Default`, `SurfaceCache`, `HitLightingForReflections`, `HitLighting`, UE `LumenRayLightingMode`)이 `Default`가 아니면 그 view는 `lighting_mode` 대신 이 값을 쓴다. 히트를 평가하는 view를 고르는 것(`ViewShadesRayHits`, `ShadesIndirectHits`)과 기능마다의 판단이 같은 함수(`RadiaRayLightingOf`)를 부른다. World의 후처리 필드는 `radiaRayLightingMode`와 `radiaReflectionMaxBounces`다.
 
 ### 8.4.9 RT7e에서 UE와 다른 점
 

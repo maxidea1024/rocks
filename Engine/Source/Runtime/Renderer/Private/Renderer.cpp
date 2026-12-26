@@ -1548,9 +1548,10 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                 Log::Warning(
                     LogRenderer,
                     "Dynamic global illumination method {Method} is not available ({Reason}); "
-                    "views render without dynamic global illumination",
+                    "views use method {Used} instead",
                     static_cast<uint32>(resolved.requestedGi),
-                    IndirectLightingLoweringText(resolved.giLowering));
+                    IndirectLightingLoweringText(resolved.giLowering),
+                    static_cast<uint32>(resolved.gi));
             }
 
             // Forward+ view는 요청한 설정을 두 경로가 함께 쓰는 것이 보통이라 Info로 알린다(37.5o절
@@ -1560,7 +1561,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             if (forward && (indirectLoweringReported_ & IndirectLoweringForwardBit) == 0) {
                 indirectLoweringReported_ |= IndirectLoweringForwardBit;
                 Log::Info(LogRenderer,
-                          "Radia reflections need the Deferred render path; Forward+ views that "
+                          "Traced reflections need the Deferred render path; Forward+ views that "
                           "request them use screen space reflections");
             }
 
@@ -1571,10 +1572,11 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                 indirectLoweringReported_ |= reflectionBit;
                 Log::Warning(
                     LogRenderer,
-                    "Reflection method {Method} is not available ({Reason}); views use screen "
-                    "space reflections",
+                    "Reflection method {Method} is not available ({Reason}); views use method "
+                    "{Used} instead",
                     static_cast<uint32>(resolved.requestedReflection),
-                    IndirectLightingLoweringText(resolved.reflectionLowering));
+                    IndirectLightingLoweringText(resolved.reflectionLowering),
+                    static_cast<uint32>(resolved.reflection));
             }
 
             // Automatic 노출 전 배율은 View 상수를 채우기 전에 정한다(51.4.1절 PP1a — UE
@@ -2342,7 +2344,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     skipped += translucentVelocity.Value();
     // 앞층 반사의 표면(37.5r절 RD9c)이다.
     if (WantsRadiaFrontLayer(radia_.Settings(), result.view.post.radia,
-                             result.view.indirectLighting.reflection)) {
+                             result.view.indirectLighting)) {
         auto frontLayer = AppendTranslucentBatches(
             scene, gpuScene, result.visibleRows.View(), MeshPass::RadiaFrontLayer,
             result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
@@ -2802,6 +2804,8 @@ IndirectLightingCaps Renderer::EffectiveIndirectLightingCaps() const noexcept {
     IndirectLightingCaps caps = indirectLightingCaps_;
     caps.radiaEnabled = radia_.Settings().enabled;
     caps.radiaReflectionsEnabled = radia_.Settings().reflection.enabled;
+    caps.rayScene = rayScenes_.CanTrace();
+    caps.hitMaterials = rayScenes_.HasHitMaterials();
     return caps;
 }
 
@@ -2888,7 +2892,7 @@ Result<void> Renderer::BuildRayHitLighting(const RenderScene& scene) noexcept {
         result.rayHitLights.Clear();
         result.shadesRayHits =
             !result.reflectionCapture && !result.skyLightCapture &&
-            rayScenes_.ShadesRadiaHits(result.view.indirectLighting, result.view.post.radia);
+            rayScenes_.ShadesIndirectHits(result.view.indirectLighting, result.view.post.radia);
         if (!result.shadesRayHits) {
             continue;
         }

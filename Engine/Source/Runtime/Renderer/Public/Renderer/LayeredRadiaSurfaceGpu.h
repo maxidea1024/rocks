@@ -33,7 +33,8 @@ struct LayeredRadiaSurfaces {
 // 그 표면으로 구한 빛이다. count가 0이면 구하지 않았다. 번호 0은 화면 전체의 것과 같다.
 struct LayeredRadiaLighting {
     uint32 count = 0;
-    // 간접광(RadiaProbeTargets::gather)이다.
+    // 간접광(RadiaProbeTargets::gather)이다. 광선 추적 반사만 그린 view(RayScene 9.2.4절)는 모두
+    // null이고 화면의 간접광을 함께 쓴다.
     GraphTexture irradiance[LayeredMaxClosures];
     // 추적한 반사 층(RadiaReflectionTargets::layer)이다. 추적하지 않은 view는 모두 null이다.
     GraphTexture reflection[LayeredMaxClosures];

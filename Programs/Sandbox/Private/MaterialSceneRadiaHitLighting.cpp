@@ -55,6 +55,8 @@ constexpr uint32 HitLightingWaits[RadiaHitLightingImages] = {1,
                                                              HitLightingSettleFrames,
                                                              1,
                                                              HitLightingSettleFrames,
+                                                             HitLightingSettleFrames,
+                                                             HitLightingSettleFrames,
                                                              HitLightingSettleFrames};
 
 // 그림자의 경계와 빛이 급히 바뀌는 자리는 반사의 흐림과 그림자 맵의 거름이 달라 견주지 않는다.
@@ -81,11 +83,21 @@ constexpr uint32 HitLightingBothShadowPixels = 200;
 // 카드가 없는 표면은 surface cache에서 검정이고, 카드가 있는 cube는 거친 반사를 어림한 밝기다.
 constexpr double HitLightingUncachedShare = 0.01;
 constexpr double HitLightingCachedShare = 0.4;
+// 벽을 비껴간 광선이 하늘을 보는 픽셀의 수와 허용하는 차이다. 하늘은 한 색이라 잡음이 없다.
+constexpr uint32 HitLightingSkyPixels = 1000;
+constexpr double HitLightingSkyTolerance = 0.01;
 
-constexpr const char* HitLightingImageNames[RadiaHitLightingImages] = {
-    "raster without shadows", "raster",         "surface cache",
-    "area shadows",           "center shadows", "no shadows",
-    "raster of two mirrors",  "one bounce",     "two bounces"};
+constexpr const char* HitLightingImageNames[RadiaHitLightingImages] = {"raster without shadows",
+                                                                       "raster",
+                                                                       "surface cache",
+                                                                       "area shadows",
+                                                                       "center shadows",
+                                                                       "no shadows",
+                                                                       "raster of two mirrors",
+                                                                       "one bounce",
+                                                                       "two bounces",
+                                                                       "standalone",
+                                                                       "standalone sky"};
 constexpr const char* HitLightingObjectNames[RadiaHitLightingObjects] = {
     "mirror", "cube",           "spot lit wall", "shadowed wall", "subsurface",
     "unlit",  "two sided back", "foliage",       "second mirror"};
@@ -350,6 +362,84 @@ void CheckBounces(const Array<uint8>& one, const Array<uint8>& two, const Array<
     }
 }
 
+// 거울에 비친 픽셀이 벽을 비껴 하늘을 보는가다.
+bool ReflectsSky(const radia_test::RadiaCameraRays& rays, int32 column, int32 row) noexcept {
+    const Vec3d direction = rays.DirectionOf(column, row);
+    const Vec3d mirrored(-direction.x, direction.y, direction.z);
+    const Vec3d place = HitLightingMirroredCamera +
+                        mirrored * ((HitLightingWallX - HitLightingMirroredCamera.x) / mirrored.x);
+    const double reach = HitLightingPlaneHalf + HitLightingEdge;
+    return math::Abs(place.y) >= HitLightingColumn + reach ||
+           math::Abs(place.z) >= HitLightingRow + reach;
+}
+
+// 균일한 하늘빛을 받은 표면이 되돌리는 비율이다(RayScene 9.2.3절의 식). 색은 머티리얼 소스의
+// 값이다.
+Vec3d SkyAlbedo(RadiaHitLightingObject object) noexcept {
+    // specular 0.5인 유전체의 반사(F0 0.04)를 어림한 몫이다.
+    const Vec3d dielectric = Vec3d::Splat(0.45 * 0.04);
+    switch (object) {
+    case RadiaHitLightingObject::Subsurface:
+        return Vec3d(0.7, 0.6, 0.5) + Vec3d(0.9, 0.3, 0.2) + dielectric;
+    case RadiaHitLightingObject::Foliage:
+        return Vec3d(0.2, 0.6, 0.1) + Vec3d(0.5, 0.8, 0.2) + dielectric;
+    case RadiaHitLightingObject::Unlit:
+        return Vec3d::Zero();
+    default:
+        return radia_test::LitConstantColor();
+    }
+}
+
+// 하늘이 있는 그림에서 없는 그림을 빼면 하늘빛만 남는다. 광선이 빠져나간 자리는 하늘의 색이다.
+void CheckStandaloneSky(const Array<uint8>& lit, const Array<uint8>& sky,
+                        RadiaHitLightingCheckFn check) noexcept {
+    RadiaHitLightingStep step;
+    step.image = RadiaHitLightingImage::StandaloneSky;
+    const radia_test::RadiaCameraRays rays(MakeRadiaHitLightingView(step),
+                                           RadiaHitLightingSceneSize);
+    const Vec3d color(RadiaHitLightingSky());
+    RadiaFaceSum objects[RadiaHitLightingObjects];
+    RadiaFaceSum missed;
+    uint32 missedWrong = 0;
+    uint32 darkWrong = 0;
+    for (int32 row = 0; row < RadiaHitLightingSceneSize.y; ++row) {
+        for (int32 column = 0; column < RadiaHitLightingSceneSize.x; ++column) {
+            const usize index = PixelIndex(column, row);
+            const Vec3d value = PixelColor(sky, index);
+            const RadiaHitLightingObject object = ReflectedObject(rays, column, row);
+            if (object != RadiaHitLightingObject::Mirror) {
+                objects[static_cast<uint32>(object)].Add(value - PixelColor(lit, index),
+                                                         color * SkyAlbedo(object));
+            } else if (ReflectsSky(rays, column, row)) {
+                missed.Add(value, color);
+                const bool close = radia_test::LargestRelativeError(
+                                       value, color, HitLightingFloor) <= HitLightingSkyTolerance;
+                missedWrong += close ? 0u : 1u;
+                darkWrong += PixelColor(lit, index).MaxComponent() == 0.0 ? 0u : 1u;
+            }
+        }
+    }
+
+    printf("    scene RI sky: %u pixels see the sky, %u wrong, %u lit without it\n", missed.count,
+           missedWrong, darkWrong);
+    check(missed.count >= HitLightingSkyPixels &&
+              (missedWrong + darkWrong) * HitLightingWrongShare <= missed.count,
+          "scene RI rays that leave the scene see the sky");
+    for (uint32 index = static_cast<uint32>(RadiaHitLightingObject::Caster);
+         index <= static_cast<uint32>(RadiaHitLightingObject::Foliage); ++index) {
+        const RadiaFaceSum& sum = objects[index];
+        const Vec3d value = sum.AverageValue();
+        const Vec3d expected = sum.AverageExpected();
+        printf("        %s: sky light (%.3f, %.3f, %.3f), expected (%.3f, %.3f, %.3f)\n",
+               HitLightingObjectNames[index], value.x, value.y, value.z, expected.x, expected.y,
+               expected.z);
+        check(sum.count >= HitLightingObjectPixels &&
+                  radia_test::LargestRelativeError(value, expected, HitLightingFloor) <=
+                      HitLightingAverageTolerance,
+              "scene RI the sky lights the surfaces that rays hit");
+    }
+}
+
 // 견주는 그림에 그림자가 있어야 그림자 방식의 시험에 뜻이 있다.
 void CheckRasterShadows(const Array<uint8>& open, const Array<uint8>& shadowed,
                         RadiaHitLightingCheckFn check) noexcept {
@@ -452,6 +542,10 @@ render::RenderLightDesc RadiaHitLightingLight(uint32 light, bool castsShadows) n
     return desc;
 }
 
+Vec3 RadiaHitLightingSky() noexcept {
+    return Vec3(0.4f, 0.6f, 1.0f);
+}
+
 render::ViewDesc MakeRadiaHitLightingView(const RadiaHitLightingStep& step) noexcept {
     render::ViewDesc view = radia_test::MakeRadiaSceneView(RadiaHitLightingSceneSize);
     view.renderPath = render::RenderPath::Deferred;
@@ -488,6 +582,13 @@ render::ViewDesc MakeRadiaHitLightingView(const RadiaHitLightingStep& step) noex
         view.post.radia.reflectionMaxBounces = 2;
     }
 
+    if (step.IsStandalone()) {
+        // 앞의 그림의 이력을 받지 않는다.
+        view.id = render::ViewId{SlotHandle{3, 1}};
+        view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::None;
+        view.post.reflectionMethod = render::ReflectionMethod::RayTraced;
+    }
+
     return view;
 }
 
@@ -499,9 +600,11 @@ render::RendererSystemSettings RadiaHitLightingSettings(const RadiaHitLightingSt
     // 래스터에는 간접광이 없다. 하늘도 없으므로 히트의 간접광은 0이다.
     settings.radia.radiosity.enabled = false;
     render::RadiaRayTracingSettings& rays = settings.radia.rayTracing;
-    // 두 번 튕기는 그림은 view의 설정이 이것을 대신한다.
+    // 광선 추적 반사는 이 스위치를 보지 않는다.
+    rays.enabled = !step.IsStandalone();
+    // 두 번 튕기는 그림은 view의 설정이, 간접광이 없는 그림은 반사의 방식이 이것을 대신한다.
     rays.lighting = step.image > RadiaHitLightingImage::SurfaceCache &&
-                            step.image != RadiaHitLightingImage::TwoBounces
+                            step.image < RadiaHitLightingImage::TwoBounces
                         ? render::RadiaRayLighting::HitLightingForReflections
                         : render::RadiaRayLighting::SurfaceCache;
     rays.hitShadows = step.image == RadiaHitLightingImage::NoShadows ? render::RadiaHitShadows::None
@@ -539,6 +642,9 @@ void CheckRadiaHitLightingScene(const RadiaHitLightingReadback& run,
     CheckBounces(imageOf(RadiaHitLightingImage::OneBounce),
                  imageOf(RadiaHitLightingImage::TwoBounces),
                  imageOf(RadiaHitLightingImage::BouncedRaster), check);
+    const Array<uint8>& standalone = imageOf(RadiaHitLightingImage::Standalone);
+    CheckHitLighting(RadiaHitLightingImage::Standalone, standalone, shadowed, check);
+    CheckStandaloneSky(standalone, imageOf(RadiaHitLightingImage::StandaloneSky), check);
 }
 
 } // namespace sandbox
