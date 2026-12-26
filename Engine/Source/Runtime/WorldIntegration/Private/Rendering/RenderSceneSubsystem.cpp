@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Math/MathUtility.h>
@@ -14,6 +15,8 @@
 #include <World/Lights/LightComponentBase.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <AnimationRuntime/SkinningMatrix.h>
@@ -259,8 +262,9 @@ Result<void> RenderSceneSubsystem::CollectWorldComponents(Array<ObjectHandle>& o
         return Result<void>::Success();
     }
 
+    // 끌어 놓기의 미리보기도 그리는 대상이다(RocksStrata 42.10절 6).
     Result<void> collected = Result<void>::Success();
-    world_->ForEachActor([&](ObjectHandle actor) noexcept {
+    world_->ForEachActorWithPreviews([&](ObjectHandle actor) noexcept {
         if (!collected) {
             return;
         }
@@ -458,10 +462,15 @@ void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
     }
 
     // 외곽선 묶음은 소유 Actor이고, 직접 고른 컴포넌트만 자기 자신이다(UE GetStencilValue).
+    // 프리미티브가 아니면(소리·광원 등) 외곽선이 없으므로 몇 개뿐인 번호를 쓰지 않는다: 묶음을 비워
+    // 둔다.
+    const bool outlined =
+        world_ == nullptr ||
+        world_->With<PrimitiveComponent>(component, [](PrimitiveComponent&) noexcept {}).IsOk();
     EditorSelection next;
     next.mark = mark;
-    next.group = component;
-    if (mark != EditorSelectionMark::SelectedComponent && world_ != nullptr) {
+    next.group = outlined ? component : ObjectHandle{};
+    if (outlined && mark != EditorSelectionMark::SelectedComponent && world_ != nullptr) {
         if (const ObjectHandle actor = world_->GetOwningActor(component); !actor.IsNull()) {
             next.group = actor;
         }
@@ -469,7 +478,7 @@ void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
 
     // 번호는 여기서 정하지 않는다. 선택이 한꺼번에 바뀌는 도중에는 곧 빌 번호를
     // 모른다(BuildChanges).
-    Result<void> stored = editorOutlines_.AddUser(next.group);
+    Result<void> stored = outlined ? editorOutlines_.AddUser(next.group) : Result<void>::Success();
     if (stored) {
         if (auto inserted = editorSelections_.InsertOrAssign(component, next); !inserted) {
             editorOutlines_.RemoveUser(next.group);
@@ -1458,6 +1467,15 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 }
             });
         flags |= selection;
+
+#if ROCKS_WITH_EDITOR_DATA
+        // 끌어 놓기의 미리보기는 picking에 걸리지 않는다(RocksStrata 42.10절 6 — 걸리면 자기 위로
+        // 거듭 올라온다).
+        if (world_->IsEditorPreviewActor(world_->GetOwningActor(primitive.component))) {
+            flags |= render::RenderInstanceEditorUnpickable;
+        }
+#endif
+
         primitive.selectionInFlight = selection;
         if (needsAdd) {
             auto materials =

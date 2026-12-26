@@ -186,6 +186,7 @@ PF8a만 있을 때의 한계(PF8b가 푼다):
 
 **C8 cookKey.**
 
+- 유도 키는 끝에 닫힘 prefab 본문 타입 가운데 Sparks 클래스의 코드 digest 목록을 쓴다(없으면 빈 목록). 그 클래스가 함수에서 쓰는 하드 에셋은 쿠킹 패키지의 Hard 의존이다. 저장이 값·override가 고른 클래스를 `PrefabAsset::classTypes`에 남겨 `Prefab.BodyType` 태그로 낸다(ScriptRuntime [54.4절](../ScriptRuntime/54-EI11.ko.md)).
 - 기준·중첩은 편집기 Hard 의존이다(PrefabEditing 저장의 구성 쓰임). 쿠커의 Hard SCC 전파로 그들의 cookKey가 대상 cookKey에 들어간다. 그래서 기준·중첩의 원천 내용이 바뀌면 대상이 다시 쿠킹된다.
 - 그러나 처리기 유도 키(`WriteDerivedKey`)는 Hard 전파가 끝난 뒤 대상 자신의 cookKey에만 섞인다(CookKeys — 참조자는 바뀌지 않는다). 중첩 prefab 본문 타입의 Cooked 기본값만 바뀌면 바깥 prefab은 전파로 다시 쿠킹되지 않는다.
 - 그래서 prefab 처리기의 `WriteDerivedKey`는 대상에서 색인을 걸어 구성 닫힘을 모은다.

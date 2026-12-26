@@ -117,8 +117,10 @@ struct CookKeySet {
 ROCKS_ASSETCOOKER_API Result<void>
 ComputeCookKeys(Allocator& allocator, const CookKeyRequest& request, CookKeySet& out) noexcept;
 
-// 등록 타입 전체 목록의 지문이다(ListTypeVersions — 개수, 칸마다 TypeId·종류·버전). 오류:
-// ListTypeVersions의 오류, 할당 실패.
+// 등록 타입 전체 목록의 지문이다(ListTypeVersions — 개수, 칸마다 TypeId·종류·버전). 스크립트
+// 프로그램이 등록한 타입은 뺀다(TypeVersionEntry::script — 레벨과 프리팹은 클래스 코드를 따로
+// 키에 넣는다, Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절). 오류: ListTypeVersions의 오류,
+// 할당 실패.
 ROCKS_ASSETCOOKER_API Result<ContentHash> HashTypeTable(Allocator& allocator,
                                                         const TypeRegistry& types) noexcept;
 

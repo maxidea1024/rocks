@@ -2,6 +2,7 @@
 #include "EditorPackageSetInternal.h"
 
 #include <AssetDatabase/AssetBundleTags.h>
+#include <AssetDatabase/ScriptClassTags.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
@@ -2560,6 +2561,12 @@ Result<void> EditorPackageSet::PlanHookOutputs(const EditorPackageInfo& info, As
         // 설정이 정하므로 저장 때 알 수 없다, AS 10.2절 A4e2b). 하위 객체의 필드도 본다.
         if (step) {
             step = CollectPackageBundleTags(*registry_, access, info.package, allocator, tags);
+        }
+
+        // 값이 고른 Sparks 클래스다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절 — 쿠커가 그
+        // 클래스가 쓰는 에셋을 함께 올린다).
+        if (step) {
+            step = CollectScriptClassTags(*registry_, access, info.package, allocator, tags);
         }
 
         // 임포터 태그(A2f3a UXR8): 이번에 쓸 기록이 소유 기록이면 그 태그를 그대로 낸다(소스가

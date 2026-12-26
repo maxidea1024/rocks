@@ -37,6 +37,9 @@ struct PackageDependencyEntry {
     PackageDependencyKind kind = PackageDependencyKind::Hard;
     TypeId expectedType{};
     bool required = false;
+    // 저장한 값에 나타나지 않는 Hard 의존이다(PackageWriteOptions::residentDependencies — 쿠킹
+    // 패키지의 Hard만). 로더가 다른 Hard와 같게 올리고, 값과의 대조에서는 뺀다.
+    bool resident = false;
 };
 
 // BulkIndex 항목이다(AS 5.2절). offset은 Bulk 섹션 시작 기준이다.

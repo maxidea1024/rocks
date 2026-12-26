@@ -566,6 +566,7 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
         changed += entry.listener(entry.owner, remap, user);
     }
 
+    changed += RemapEntityLinks(remap, user);
     // 끝낸 객체 테이블은 이 참조 교체가 유일한 소비자다(32.79절 c6b-D1).
     regenerationEnded_.Clear();
     remappingHandles_ = false;
@@ -797,6 +798,9 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.spawnedList = entry->spawnedList;
         slot.fromLevel = entry->fromLevel;
         slot.netReceived = entry->netReceived;
+#if ROCKS_WITH_EDITOR_DATA
+        slot.editorPreview = entry->editorPreview;
+#endif
         slot.origin = origin.Value();
         slot.ledgerEntry = entry->ledgerEntry;
         slot.ledgerInstance = entry->ledgerInstance;
@@ -1151,6 +1155,9 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     SpawnParams params;
     params.level = record.level;
     params.entityGuid = record.entityGuid;
+#if ROCKS_WITH_EDITOR_DATA
+    params.editorPreview = slot.editorPreview;
+#endif
     auto spawned = SpawnActorPlaced(type, params, &placement);
     if (!spawned) {
         return spawned;

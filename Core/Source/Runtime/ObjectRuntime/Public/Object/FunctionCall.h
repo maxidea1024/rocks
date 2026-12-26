@@ -216,6 +216,22 @@ public:
     Result<void> InvokeBase(ObjectRegistry& registry, const ObjectAccessContext& access,
                             ObjectHandle self) noexcept;
 
+    // 공개 전 객체 self에 함수를 부른다(Registry로 대상을 찾지 않는다). 선언 subobject의 기본값
+    // hook이 쓴다: C++ InitSubobjectDefaults가 subobject의 setter를 바로 부르는 것과 같은 자리이고,
+    // instancing 모드의 staged 객체와 기록 모드의 Registry 밖 객체에 모두 된다(Docs/Design/
+    // FunctionReflection.ko.md FD7). type은 self의 타입이거나 그 기반이다.
+    //
+    // 오류: static 함수·준비 전 InvalidArgument, type이 함수를 선언한 클래스의 파생이 아님
+    // TypeMismatch, 이 호출이 없는 함수(ScriptSetter가 아님) Unsupported. 함수 자신의 실패는
+    // Invoke와 같이 성공으로 돌아오고 FunctionError()에 남는다.
+    //
+    // 사용 예:
+    //   auto applied = setter.InvokeUnpublished(*context.Subobject(index), componentType);
+    //   if (applied && setter.FunctionError() != ErrorCode::None) {
+    //       // setter가 값을 거부했다
+    //   }
+    Result<void> InvokeUnpublished(Object& self, const TypeLease& type) noexcept;
+
     // 단일 값 반환을 value에 읽는다(반환이 없거나 struct·컨테이너면 InvalidArgument — ResultValue).
     Result<void> ReadResult(FieldValue& value) const noexcept;
 
@@ -264,6 +280,7 @@ public:
     ErrorCode FunctionError() const noexcept;
 
 private:
+    void ClearFunctionError() noexcept;
     Result<void> SetArgumentDescribed(usize index, const void* source,
                                       const FrameSlotLayout& expected) noexcept;
     const void* ResultDescribed(const FrameSlotLayout& expected) const noexcept;

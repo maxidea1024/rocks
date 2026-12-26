@@ -6,6 +6,8 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/PointLightComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -358,6 +360,51 @@ TEST(WorldIntegration_RenderSceneEditorSelectionGroupsByActor) {
     CHECK(rig.scene->GetEditorSelection(mesh) == EditorSelectionMark::SelectedComponent);
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.flagUpdates.IsEmpty());
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+}
+
+// 외곽선이 없는 컴포넌트(광원)는 번호를 쓰지 않는다: 메시 사이에 광원을 번호 수만큼 골라도 두
+// 메시의 번호가 겹치지 않는다. 표시는 그대로 남는다(고른 동안 자기 선을 그린다).
+TEST(WorldIntegration_RenderSceneEditorSelectionIconsTakeNoOutline) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    ObjectHandle actors[2];
+    const ObjectHandle first = rig.AddMesh(actors[0]);
+    const ObjectHandle second = rig.AddMesh(actors[1]);
+    REQUIRE((!first.IsNull() && !second.IsNull()));
+    rig.scene->SetEditorSelection(first, EditorSelectionMark::Selected);
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 2);
+    uint32 firstOutline = 0;
+    for (const render::RenderInstanceAdd& add : frame.packets[0].changes.adds) {
+        if ((add.desc.flags & render::RenderInstanceEditorSelected) != 0) {
+            firstOutline = add.desc.flags & render::RenderInstanceEditorOutlineMask;
+        }
+    }
+
+    rig.connection->Commit(true);
+
+    // 첫 메시가 번호 하나를 가졌으므로 나머지 번호 수만큼 광원을 고른다.
+    ObjectHandle light;
+    for (uint32 index = 1; index < render::RenderInstanceEditorOutlineCount; ++index) {
+        light = rig.AddLight<PointLightComponent>();
+        REQUIRE(!light.IsNull());
+        rig.scene->SetEditorSelection(light, EditorSelectionMark::Selected);
+    }
+
+    CHECK(rig.scene->GetEditorSelection(light) == EditorSelectionMark::Selected);
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+
+    rig.scene->SetEditorSelection(second, EditorSelectionMark::Selected);
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.flagUpdates.Size() == 1);
+    CHECK((frame.packets[0].changes.flagUpdates[0].flags &
+           render::RenderInstanceEditorOutlineMask) != firstOutline);
     rig.connection->Commit(true);
     REQUIRE(rig.Settle());
 }

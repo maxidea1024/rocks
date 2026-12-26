@@ -57,6 +57,15 @@ StringView ProgramHashText(const uint8 (&bytes)[BytecodeHashBytes],
     return ProgramHashText(hash, text);
 }
 
+// name(`--out` 기준)을 목록 폴더 기준 경로로 바꿔 `file` 칸으로 적는다. file은 재사용 버퍼다.
+bool WriteProgramFile(JsonWriter& writer, String& file, StringView moduleFolder,
+                      StringView name) noexcept {
+    file.Clear();
+    return (moduleFolder.IsEmpty() ||
+            (file.TryAppend(moduleFolder).IsOk() && file.TryAppend("/").IsOk())) &&
+           file.TryAppend(name).IsOk() && writer.Key("file") && writer.String(file.View());
+}
+
 uint32 ProgramLess(uint32 left, uint32 right) noexcept {
     return left < right ? left : right;
 }
@@ -279,7 +288,8 @@ Result<void> OrderProgram(Allocator& allocator, const Compilation& compilation,
 
 Result<void> AppendProgramList(StringBuilderBase& out, const Compilation& compilation,
                                Span<const ProgramModule> modules, Span<const uint32> order,
-                               Span<const uint32> cycles, StringView moduleFolder) noexcept {
+                               Span<const uint32> cycles, StringView moduleFolder,
+                               const ProgramDeclarations& declarations) noexcept {
     char hex[ContentHash::HexBytes + 1];
     String file(out.GetAllocator());
     JsonWriter writer(out);
@@ -289,6 +299,13 @@ Result<void> AppendProgramList(StringBuilderBase& out, const Compilation& compil
         ok = writer.Key("strip") && writer.String(strip);
     }
 
+    if (ok && !declarations.file.IsEmpty()) {
+        ok = writer.Key("declarations") && writer.BeginObject() &&
+             WriteProgramFile(writer, file, moduleFolder, declarations.file.View()) &&
+             writer.Key("fileHash") && writer.String(ProgramHashText(declarations.fileHash, hex)) &&
+             writer.EndObject();
+    }
+
     ok = ok && writer.Key("modules") && writer.BeginArray();
     for (usize at = 0; ok && at < order.Size(); ++at) {
         const ProgramModule& entry = modules[order[at]];
@@ -296,11 +313,7 @@ Result<void> AppendProgramList(StringBuilderBase& out, const Compilation& compil
         ok = writer.BeginObject() && writer.Key("package") &&
              writer.String(compilation.Manifest(compilation.ModulePackage(module)).Name()) &&
              writer.Key("path") && writer.String(compilation.ModuleImportPath(module));
-        file.Clear();
-        ok = ok && (moduleFolder.IsEmpty() ||
-                    (file.TryAppend(moduleFolder).IsOk() && file.TryAppend("/").IsOk()));
-        ok = ok && file.TryAppend(entry.file.View()).IsOk() && writer.Key("file") &&
-             writer.String(file.View());
+        ok = ok && WriteProgramFile(writer, file, moduleFolder, entry.file.View());
         ok = ok && writer.Key("fileHash") && writer.String(ProgramHashText(entry.fileHash, hex)) &&
              writer.Key("contentHash") &&
              writer.String(ProgramHashText(entry.bytecode->contentHash, hex)) &&

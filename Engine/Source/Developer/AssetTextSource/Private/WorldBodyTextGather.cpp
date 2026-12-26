@@ -7,7 +7,6 @@
 #include <Core/Guid.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelBody.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Localization/TextMemory.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectAccessContext.h>
@@ -18,6 +17,7 @@
 #include <World/Actor.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 // 레벨·Prefab 본문에 저장된 에셋 문구 모으기(Docs/Design/Localization 7.3절 "LZ5c3d2b 구현 규칙").
 namespace rocks {
@@ -45,7 +45,7 @@ bool ValidInput(const WorldBodyTextInput& input) noexcept {
         return input.prefabNodes.IsEmpty();
     }
 
-    return input.binder == nullptr && input.levelPlacements == nullptr;
+    return input.levelPlacements == nullptr;
 }
 
 // 레벨 노드 0(Level)의 배치 기록을 out에 차례대로 깊은 복사한다(out을 먼저 비운다 — out의
@@ -170,7 +170,7 @@ Result<UniquePtr<WorldBodyStage>> BeginBody(const WorldBodyTextInput& input,
                           load);
 }
 
-// 임시 Registry에 본문을 풀고 모은다(Registry 닫기·binder 풀기는 부르는 쪽).
+// 임시 Registry에 본문을 풀고 모은다(Registry 묶기·닫기는 부르는 쪽).
 Result<void> DecodeAndGather(const WorldBodyTextInput& input, ObjectRegistry& registry,
                              const ObjectAccessContext& access, Span<const uint32> roots,
                              AssetTextGatherResult& out) noexcept {
@@ -255,16 +255,12 @@ Result<void> GatherWorldBodyTexts(const WorldBodyTextInput& input,
     const ObjectAccessContext access = temporary.OwnerAccess();
     // 부르는 쪽이 다른 Registry의 접근 scope 안이어도 임시 Registry는 그 문맥으로 연다.
     ObjectAccessScope scope(access);
-    bool bound = false;
     ErrorCode error = ErrorCode::None;
-    if (input.binder != nullptr) {
-        if (auto binding = input.binder->Bind(temporary); !binding) {
-            Log::Error(LogWorldBodyText,
-                       "{Kind} body of {Asset} could not bind the script runtime: {Error}",
-                       KindName(input.kind), input.asset, ErrorCodeName(binding.Error()));
-            error = binding.Error();
-        } else {
-            bound = true;
+    WorldBodyRegistryBinding binding(KindName(input.kind), input.asset, "text gathering");
+    if (input.kind == WorldBodyTextKind::Level ||
+        WorldBodyNeedsBinding(*input.types, input.tables.types)) {
+        if (auto bound = binding.Bind(temporary); !bound) {
+            error = bound.Error();
         }
     }
 
@@ -280,16 +276,7 @@ Result<void> GatherWorldBodyTexts(const WorldBodyTextInput& input,
         error = closed.Error();
     }
 
-    if (bound) {
-        if (closed) {
-            input.binder->Release(temporary);
-        } else {
-            Log::Error(LogWorldBodyText,
-                       "{Kind} body of {Asset} left objects after shutdown; the script runtime "
-                       "stays bound",
-                       KindName(input.kind), input.asset);
-        }
-    }
+    binding.Release(closed.IsOk());
 
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }

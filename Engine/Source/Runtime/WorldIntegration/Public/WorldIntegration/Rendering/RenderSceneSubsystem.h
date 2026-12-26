@@ -424,8 +424,8 @@ private:
         }
     };
 
-    // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트)이다. 번호는
-    // editorOutlines_가 준다.
+    // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트)이고 외곽선이 없는
+    // 컴포넌트(프리미티브가 아님)면 null이다. 번호는 editorOutlines_가 준다.
     struct EditorSelection {
         EditorSelectionMark mark = EditorSelectionMark::None;
         ObjectHandle group;

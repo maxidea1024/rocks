@@ -41,8 +41,9 @@ inline constexpr Guid EngineVersionMajorField{0x8a3ce74fb0014d8aull, 0x9c1e133e5
 inline constexpr Guid EngineVersionMinorField{0x9f114cc5f1fe4880ull, 0xb1d13d2ae9226863ull};
 inline constexpr Guid EngineVersionPatchField{0x79aa83f6601e438cull, 0x9271d6d664029065ull};
 
-// Dependencies 항목 flags 비트다(required).
+// Dependencies 항목 flags 비트다(required, 값에 없는 상주 의존).
 inline constexpr uint32 DependencyRequiredFlag = 1;
+inline constexpr uint32 DependencyResidentFlag = 2;
 
 constexpr uint64 AlignUp(uint64 value, uint64 alignment) noexcept {
     return (value + alignment - 1) & ~(alignment - 1);

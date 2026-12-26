@@ -66,6 +66,7 @@ internal static class FrontEndModelDump
         ["transient"] = type.Transient,
         ["deprecated"] = type.Deprecated,
         ["editorOnly"] = type.EditorOnly,
+        ["noDefaultRoot"] = type.NoDefaultRoot,
         ["atomic"] = type.Atomic,
         ["within"] = type.WithinSpelling,
         ["withinResolved"] = type.WithinResolved,

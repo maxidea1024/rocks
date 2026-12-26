@@ -179,11 +179,22 @@ struct CookRunScene {
 
     // 대상과 키를 계산한다(키 오류 없음을 요구하지 않는다 — 시험이 본다).
     bool Prepare() noexcept {
+        return Compute(nullptr);
+    }
+
+    // Prepare와 같되 대상 계산이 처리기의 판정과 더한 의존을 본다.
+    bool PrepareWithProcessors() noexcept {
+        return Compute(&table);
+    }
+
+    bool Compute(const CookProcessorTable* processors) noexcept {
         CookTargetRequest targetRequest;
         targetRequest.index = &project.index;
         targetRequest.types = &env.types;
         targetRequest.settings = &settings;
         targetRequest.engineContent = &engineContent;
+        targetRequest.processors = processors;
+        targetRequest.profile = processors != nullptr ? &profile : nullptr;
         if (!ComputeCookTargets(env.allocator, targetRequest, targets)) {
             return false;
         }

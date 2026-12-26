@@ -17,6 +17,12 @@ internal static partial class CppEmitter
 
     private static string InvokeName(FunctionModel function) => "RocksInvoke_" + function.Name;
 
+    // 공개 전 객체의 주소로 부르는 thunk다(RuntimeFunctionOps::invokeUnpublished — 선언 subobject의 생성 인자가 setter를 지난다).
+    // Sparks 계산 속성의 setter에만 낸다.
+    private static bool HasUnpublishedInvoke(FunctionModel function) => function.Spec.ScriptSetter.Length != 0;
+
+    private static string UnpublishedInvokeName(FunctionModel function) => "RocksInvokeUnpublished_" + function.Name;
+
     // 칸의 frame 멤버 C++ 형식이다(문자열 view는 String으로 잡는다). 정규 철자는 전역에서 찾도록 한정 이름이면 ::를 붙인다.
     private static string SlotType(FieldModel slot) =>
         slot.NativeSpelling == FunctionRules.StringViewSpelling ? "::" + FunctionRules.StringSpelling
@@ -43,8 +49,14 @@ internal static partial class CppEmitter
     {
         foreach (FunctionModel function in type.Functions)
         {
-            FunctionGuarded(function, Line, () => Line(
-                $"static Result<void> {InvokeName(function)}(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle self, void* frame) noexcept;"));
+            FunctionGuarded(function, Line, () =>
+            {
+                Line($"static Result<void> {InvokeName(function)}(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle self, void* frame) noexcept;");
+                if (HasUnpublishedInvoke(function))
+                {
+                    Line($"static Result<void> {UnpublishedInvokeName(function)}(::rocks::Object& self, void* frame) noexcept;");
+                }
+            });
         }
     }
 
@@ -186,6 +198,14 @@ internal static partial class CppEmitter
 
                 EmitFrameCall(function, call, Body);
                 Body("}");
+                if (HasUnpublishedInvoke(function))
+                {
+                    // 호출자(FunctionCall::InvokeUnpublished)가 self의 타입을 이미 확인했다.
+                    Body($"Result<void> {self}::{UnpublishedInvokeName(function)}(::rocks::Object& self, void* frame) noexcept {{");
+                    Body($"auto& f = *static_cast<detail::generated_frames::{frame}*>(frame);");
+                    EmitFrameCall(function, $"static_cast<{native}&>(self).{function.Name}({arguments})", Body);
+                    Body("}");
+                }
             });
         }
     }
@@ -341,9 +361,10 @@ internal static partial class CppEmitter
             string parameters = function.Parameters.Count == 0 ? "{}" : $"Span<const RuntimeParameterOps>(rocksParameterOps_{function.Name}, {function.Parameters.Count})";
             string result = function.Result is FieldModel slot ? $"detail::ParameterOpsOf<{SlotType(slot)}>()" : "{}";
             string error = function.ReturnsResult ? $"static_cast<uint32>(offsetof({frame}, error))" : "0u";
+            string unpublished = HasUnpublishedInvoke(function) ? $"&{self}::{UnpublishedInvokeName(function)}" : "nullptr";
             FunctionGuarded(function, Body, () => Body(
                 $"RuntimeFunctionOps{{{GuidValue(function.Id)}, &detail::ConstructFunctionFrame<{frame}>, &detail::DestroyFunctionFrame<{frame}>, " +
-                $"&{self}::{InvokeName(function)}, {parameters}, {result}, {error}}},"));
+                $"&{self}::{InvokeName(function)}, {parameters}, {result}, {error}, {unpublished}}},"));
         }
 
         Body("RuntimeFunctionOps{},");

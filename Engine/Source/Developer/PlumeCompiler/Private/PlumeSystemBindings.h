@@ -13,8 +13,8 @@ namespace rocks::plume_compiler_detail {
 // (TypeMismatch·ParameterNotProvided·LiveConstantTypeMismatch·InvalidPinValue·
 // SystemStateNotWritten·EmitterStateNotWritten)를 result.messages 끝에 더한다. 모든 단계가 성공한
 // 뒤에만 부른다. 오류는 할당 실패뿐이다.
-Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
-                             PlumeCompiledSystem& result) noexcept;
+ROCKS_PLUMECOMPILER_API Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
+                                                     PlumeCompiledSystem& result) noexcept;
 
 // 보간 생성 link 입력(Update 문맥 갱신 — 08.18.3절 4)의 uniform 근원을 정한다. emitter는 slot
 // 번호다. link 자리는 Unbound이고, 결합 메시지는 버린다(같은 그래프의 None 갱신이 이미 냈다 —

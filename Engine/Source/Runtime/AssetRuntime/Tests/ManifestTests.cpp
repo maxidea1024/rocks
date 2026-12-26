@@ -450,8 +450,33 @@ const Violation Violations[] = {
      [](CookedManifest& m) { m.artifacts[1].kind = static_cast<CookArtifactKind>(0); },
      F::ArtifactKind, 1, NoId, NoId},
     {"unknown artifact kind",
-     [](CookedManifest& m) { m.artifacts[1].kind = static_cast<CookArtifactKind>(2); },
+     [](CookedManifest& m) { m.artifacts[1].kind = static_cast<CookArtifactKind>(3); },
      F::ArtifactKind, 1, NoId, NoId},
+    // 스크립트는 프로젝트에만 있고, 형식 칸은 뺀 코드의 구분이다(SparksRelease 4절).
+    {"engine script program",
+     [](CookedManifest& m) {
+         (void)AddScriptProgram(m, CookedScriptProgramAll, 1, 0);
+         SetArtifactName(m, 4, "Engine");
+     },
+     F::ArtifactName, 4, NoId, NoId},
+    {"script program with a shader format",
+     [](CookedManifest& m) { (void)AddScriptProgram(m, "D3D12_SM6", 1, 0); }, F::ArtifactFormat, 4,
+     NoId, NoId},
+    {"lowercase script program kind",
+     [](CookedManifest& m) { (void)AddScriptProgram(m, "all", 1, 0); }, F::ArtifactFormat, 4, NoId,
+     NoId},
+    {"shader library with a script kind",
+     [](CookedManifest& m) { SetArtifactFormat(m, 3, CookedScriptProgramAll); }, F::ArtifactFormat,
+     3, NoId, NoId},
+    {"empty script program",
+     [](CookedManifest& m) { (void)AddScriptProgram(m, CookedScriptProgramAll, 0, 0); },
+     F::ArtifactBytes, 4, NoId, NoId},
+    {"duplicate script program",
+     [](CookedManifest& m) {
+         (void)AddScriptProgram(m, CookedScriptProgramAll, 1, 0);
+         (void)AddScriptProgram(m, CookedScriptProgramAll, 2, 9);
+     },
+     F::ArtifactOrder, 5, NoId, NoId},
     {"lowercase artifact name", [](CookedManifest& m) { SetArtifactName(m, 0, "engine"); },
      F::ArtifactName, 0, NoId, NoId},
     {"unknown artifact name", [](CookedManifest& m) { SetArtifactName(m, 3, "Game"); },
@@ -687,6 +712,32 @@ TEST(CookedManifest_FieldRules) {
     auto read = ReadCookedManifest(allocator, bytes.View(), &failure);
     REQUIRE(read);
     CHECK(SameManifest(read.Value(), edge));
+}
+
+// Sparks 프로그램 행: 셰이더 없는 매니페스트(전용 서버)에도 있고, 구분 셋이 셰이더 라이브러리 뒤에
+// 이름 순으로 온다. 파일은 `Scripts/`에 있다.
+TEST(CookedManifest_ScriptPrograms) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookedManifest manifest(env.allocator);
+    FillManifestHeader(manifest);
+    REQUIRE(AddScriptProgram(manifest, CookedScriptProgramAll, 10, 0xAB) &&
+            AddScriptProgram(manifest, CookedScriptProgramNoClient, 20, 0xCD) &&
+            AddScriptProgram(manifest, CookedScriptProgramNoServer, 30, 0xEF));
+    Array<uint8> bytes(env.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(WriteCookedManifest(env.allocator, manifest, bytes, &failure));
+    auto read = ReadCookedManifest(env.allocator, bytes.View(), &failure);
+    REQUIRE(read);
+    CHECK(SameManifest(read.Value(), manifest));
+    const CookedManifestArtifact* server = read.Value().FindArtifact(
+        CookArtifactKind::ScriptProgram, CookedArtifactProjectName, CookedScriptProgramNoClient);
+    REQUIRE(server == &read.Value().artifacts[1]);
+    StringBuilder<128> path(env.allocator);
+    REQUIRE(AppendCookedArtifactPath(path, *server));
+    CHECK(path.View() == "Scripts/Project-NO_CLIENT-cdcdcdcdcdcdcdcd.sparkpack");
+    CHECK(read.Value().FindArtifact(CookArtifactKind::ShaderLibrary, CookedArtifactProjectName,
+                                    CookedScriptProgramNoClient) == nullptr);
 }
 
 // 구조 변조(CRC를 다시 맞춘다 — AS 10.1절 2·3): magic 네 byte, formatVersion(0·2·최댓값 —
