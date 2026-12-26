@@ -22,7 +22,7 @@ namespace rocks::commandlet_host {
 //   invalid
 //   volume lightmap: 884 bricks, 120 samples invalid, 3 buried and 40 redundant bricks removed
 //   bake-lighting: succeeded in 12.3 s (scene 1.0 s, bake 10.2 s, save 1.1 s)
-struct BakeLightingReport {
+struct ROCKS_IGNISCOMMANDLETS_API BakeLightingReport {
     Allocator& allocator;
     CommandletOutput& output;
     CommandletStream results = CommandletStream::Output;

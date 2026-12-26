@@ -55,7 +55,7 @@ struct BakeCloudProgram {
 // hasConservativeDensity, groundContribution, lightTransmittance)을 번역이 낸 정의
 // (IrModule::Defines — 추적 셰이더의 매크로)대로 채운다. 부르기 전에 program.module을 둔다.
 // 오류(InvalidArgument): 뿌리의 형·번호가 틀림, 고급 출력을 켰는데 출력 0–6 가운데 없는 것이 있음.
-Result<void> LinkBakeCloudProgram(BakeCloudProgram& program,
-                                  render::VolumetricCloudTraceInput& input) noexcept;
+ROCKS_IGNIS_API Result<void>
+LinkBakeCloudProgram(BakeCloudProgram& program, render::VolumetricCloudTraceInput& input) noexcept;
 
 } // namespace rocks::bake_material

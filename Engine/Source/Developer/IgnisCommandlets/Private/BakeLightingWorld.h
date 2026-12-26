@@ -21,7 +21,7 @@ struct EditSession;
 //   BakeLightingWorld world(allocator);
 //   if (auto opened = world.Open(session, settings, worldSettingsType); !opened) { ... }
 //   auto level = world.OpenLevel(levelId, true, diagnostic);
-class BakeLightingWorld {
+class ROCKS_IGNISCOMMANDLETS_API BakeLightingWorld {
 public:
     explicit BakeLightingWorld(Allocator& allocator) noexcept;
     ~BakeLightingWorld();

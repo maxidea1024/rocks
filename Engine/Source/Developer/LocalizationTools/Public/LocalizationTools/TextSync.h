@@ -68,7 +68,7 @@ inline constexpr StringView TextSyncRetiredMember = "retired";
 // 둘 다 원문 언어 파일에 적는다)이고 note·maxChars·context는 쓰지 않는다. 코드·메타데이터 문구의
 // asset·field는 비어 있다. file·line·column은 진단 위치다(에셋 문구는 에셋 파일, 행 0).
 struct TextSyncText {
-    TextSyncText() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API TextSyncText() noexcept;
 
     String key;
     String source;
@@ -95,7 +95,7 @@ enum class TextDomainUse : uint8 {
 // domain(모듈) 하나의 문구다. 이름은 원문 언어 파일 이름(`<name>.json5`)이 된다 — ASCII 글자·
 // 숫자·`_`·`-`·`.`만, `.`로 시작하지 않는다.
 struct TextSyncDomain {
-    TextSyncDomain() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API TextSyncDomain() noexcept;
 
     String name;
     // 코드 문구 domain의 쓰임이다. 메타데이터·에셋 domain은 Game이어야 한다(쓰임이 없다).
@@ -110,7 +110,7 @@ struct TextSyncDomain {
 // 때만), assetDomains는 에셋 문구(Content 아래 첫 폴더마다 — 이름은 그 폴더 이름이나
 // TextSyncAssetsRootDomain, `Assets` 하위 폴더, TextSyncAssets::Sync일 때만)다.
 struct TextSyncRoot {
-    TextSyncRoot() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API TextSyncRoot() noexcept;
 
     String localizationFolder;
     Array<TextSyncDomain> domains;
@@ -152,7 +152,7 @@ enum class TextSyncSeverity : uint8 {
 // 진단 하나다. 위치는 소스 파일의 쓰인 자리이거나 번역 파일의 줄·열(파일 전체는 0·0)이다.
 // 메시지는 영어다.
 struct TextSyncDiagnostic {
-    TextSyncDiagnostic() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API TextSyncDiagnostic() noexcept;
 
     TextSyncSeverity severity = TextSyncSeverity::Error;
     String file;
@@ -168,7 +168,7 @@ enum class TextSyncChangeKind : uint8 {
 
 // 바꾼 파일 하나다(쓴 순서 — 쓰기를 모두 마친 뒤 지우기).
 struct TextSyncChange {
-    TextSyncChange() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API TextSyncChange() noexcept;
 
     TextSyncChangeKind kind = TextSyncChangeKind::Written;
     String path;
@@ -176,7 +176,7 @@ struct TextSyncChange {
 
 // 언어 폴더 하나에서 바뀐 항목 수다.
 struct TextSyncCultureSummary {
-    TextSyncCultureSummary() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API TextSyncCultureSummary() noexcept;
 
     String localizationFolder;
     String culture;
@@ -197,7 +197,7 @@ struct TextSyncCultureSummary {
 
 // 결과다. errorCount가 0이 아니면 파일을 쓰지 않았다(changes는 비어 있다).
 struct TextSyncResult {
-    TextSyncResult() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API TextSyncResult() noexcept;
 
     Array<TextSyncDiagnostic> diagnostics;
     usize errorCount = 0;

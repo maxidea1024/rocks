@@ -55,7 +55,7 @@ class IrModule;
 // 스레드: 한 객체는 한 스레드에서 쓴다(평가 작업마다 하나).
 namespace rocks::bake_material {
 
-class BakeMaterialEvaluator {
+class ROCKS_IGNIS_API BakeMaterialEvaluator {
 public:
     explicit BakeMaterialEvaluator(Allocator& allocator) noexcept;
 

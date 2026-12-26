@@ -24,8 +24,9 @@ namespace rocks::bake_texture {
 // source와 input(같은 options로 읽은 것)으로 out을 만든다(앞 값은 지운다). 빌드할 수 없으면
 // failure에 남기고 성공을 돌려준다(out은 쓰지 않는다). Stored 채널에서 ASTC 노멀 배치(X = R, Y =
 // A)만 Y를 G로 옮긴다. 오류: 할당 실패. 스레드: 아무 스레드(source를 읽기만 한다).
-Result<void> BuildBakeTexture(Allocator& allocator, const BakeTextureSource& source,
-                              const BakeTextureInput& input, const BakeTextureOptions& options,
-                              BakeTexture& out, BakeTextureFailure& failure) noexcept;
+ROCKS_IGNIS_API Result<void> BuildBakeTexture(Allocator& allocator, const BakeTextureSource& source,
+                                              const BakeTextureInput& input,
+                                              const BakeTextureOptions& options, BakeTexture& out,
+                                              BakeTextureFailure& failure) noexcept;
 
 } // namespace rocks::bake_texture

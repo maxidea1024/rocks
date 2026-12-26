@@ -35,11 +35,11 @@ struct InstanceFingerprintInput {
     ContentHash shapeKey{};
 };
 
-Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexcept;
+ROCKS_IGNIS_API Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexcept;
 
 // 광원 지문이다. UE가 라이트맵을 떼는 값만 본다: Stationary의 세기·색과 광원 크기는 빼고,
 // Directional은 위치를 뺀다. 굽기 대상이 아니면(Movable, World에 닿지 않음, 세기 0인 Static) 0이다.
-Result<uint64> LightFingerprint(const LightValues& values) noexcept;
+ROCKS_IGNIS_API Result<uint64> LightFingerprint(const LightValues& values) noexcept;
 
 // 지문 종류다(값은 저장된 지문에 든다 — 바꾸지 않는다).
 enum class FingerprintKind : uint32 {
