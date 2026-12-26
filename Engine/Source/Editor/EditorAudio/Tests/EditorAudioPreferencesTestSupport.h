@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
+#include <Config/ConfigLoader.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -56,6 +57,7 @@ struct PreferencesConfig {
         REQUIRE(config->Initialize());
         REQUIRE(config->RegisterSettings<editor::SoundGraphEditorUserSettings>());
         REQUIRE(config->RegisterSettings<editor::AudioInspectorUserSettings>());
+        REQUIRE(config::LoadConfigFiles(*config, platform::PhysicalFileSystem()));
         REQUIRE(config->Sync());
     }
 

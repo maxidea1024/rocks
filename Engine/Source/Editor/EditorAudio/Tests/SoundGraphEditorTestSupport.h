@@ -263,9 +263,17 @@ struct WindowScene : EditorScene {
     using EditorScene::EditorScene;
 
     ~WindowScene() noexcept {
+        CloseContent();
+    }
+
+    // 창 내용을 놓는다. 두 번째 호출은 무동작이다.
+    void CloseContent() noexcept {
         if (content.release.IsBound()) {
             content.release.Execute();
         }
+
+        content = {};
+        window.Reset();
     }
 
     bool OpenWindow(AssetId id, TypeId type) noexcept {

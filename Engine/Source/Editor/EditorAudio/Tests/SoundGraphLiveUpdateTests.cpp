@@ -238,9 +238,10 @@ TEST(EditorAudio_SoundGraphLivePinKinds) {
     clip.clipAsset = FixedId(RampId);
     soundgraph::SoundConstantProperties half(sounds.ObjectAllocator());
     half.floatValue = 0.5f;
-    // 직선 테이블 하나다.
+    // 직선 테이블 하나다. 단극이라 넣은 값이 그대로 나온다(양극은 0.5가 0이다).
     REQUIRE(sounds.Make<WaveTableBank>(
         BankPath, BankId, [](ObjectRegistry& objects, ObjectHandle asset, WaveTableBank& bank) {
+            bank.bipolar = false;
             return objects.AddElement(objects.OwnerAccess(), asset, bank.entries).IsOk();
         }));
     soundgraph::SoundConstantProperties bank(sounds.ObjectAllocator());

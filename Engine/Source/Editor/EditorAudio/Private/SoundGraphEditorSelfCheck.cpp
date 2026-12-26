@@ -125,8 +125,9 @@ Result<void> FillSelfCheckAttenuation(const AssetCreateInitArgs& args) noexcept 
     return Result<void>::Success();
 }
 
-// attenuation을 쓰는 소리 없는 짧은 모노 clip을 채운다.
-Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, ObjectHandle attenuation,
+// 감쇠 에셋 attenuation을 쓰는 소리 없는 짧은 모노 clip을 채운다. 만든 에셋은 닫히므로 감쇠를
+// 여기서 다시 열고, 부르는 쪽이 clip을 저장한 뒤 닫는다.
+Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, AssetId attenuation,
                                Allocator& allocator) noexcept {
     Array<uint8> bytes(allocator);
     if (auto sized = bytes.TryResize(usize{SelfCheckClipFrames} * sizeof(int16)); !sized) {
@@ -140,6 +141,17 @@ Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, ObjectHandle att
     auto bulk = args.packages.StageBulk(args.asset, Move(bytes));
     if (!bulk) {
         return Result<void>::Failure(bulk.Error());
+    }
+
+    auto opened = args.packages.Open(attenuation);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    auto settings =
+        args.packages.Registry().FindChild(args.packages.Access(), opened.Value(), StringView());
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
     }
 
     auto borrowed =
@@ -159,7 +171,7 @@ Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, ObjectHandle att
     clip.Value()->sampleRate = audio::DefaultMixSampleRate;
     clip.Value()->frameCount = SelfCheckClipFrames;
     return args.packages.Registry().SetReference(args.packages.Access(), args.object,
-                                                 clip.Value()->attenuation, attenuation);
+                                                 clip.Value()->attenuation, settings.Value());
 }
 
 bool SamePositions(const Array<Vec2>& left, const Array<Vec2>& right) noexcept {
@@ -272,28 +284,32 @@ bool SoundGraphEditorWindow::SelfCheckDrop(const PanelSelfCheckContext& context)
         return true;
     }
 
-    ObjectHandle attenuation;
+    EditorPackageSet* packages = nullptr;
     AssetOperationReport settings(allocator_);
     AssetOperationReport report(allocator_);
-    const bool made =
+    bool made =
         assetContext_.assets != nullptr &&
         assetContext_.assets
-            ->CreateAsset(SelfCheckAttenuationPath, ObjectTypeIdOf<AttenuationSettings>(),
-                          AssetCreateInitializer::CreateLambda(
-                              [&attenuation](const AssetCreateInitArgs& args) noexcept {
-                                  attenuation = args.object;
-                                  return FillSelfCheckAttenuation(args);
-                              }),
-                          settings)
+            ->CreateAsset(
+                SelfCheckAttenuationPath, ObjectTypeIdOf<AttenuationSettings>(),
+                AssetCreateInitializer::CreateLambda([](const AssetCreateInitArgs& args) noexcept {
+                    return FillSelfCheckAttenuation(args);
+                }),
+                settings)
             .IsOk() &&
         assetContext_.assets
             ->CreateAsset(
                 SelfCheckClipPath, ObjectTypeIdOf<SoundClip>(),
                 AssetCreateInitializer::CreateLambda([&](const AssetCreateInitArgs& args) noexcept {
-                    return FillSelfCheckClip(args, attenuation, allocator_);
+                    packages = &args.packages;
+                    return FillSelfCheckClip(args, settings.id, allocator_);
                 }),
                 report)
             .IsOk();
+    if (packages != nullptr && packages->Find(settings.id) != nullptr) {
+        made = packages->Close(settings.id).IsOk() && made;
+    }
+
     usize before = 0;
     usize nodes = 0;
     if (!ExpectSoundGraphCheck(made && CountNodes(before),

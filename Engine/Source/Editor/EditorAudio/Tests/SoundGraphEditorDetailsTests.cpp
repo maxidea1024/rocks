@@ -1,7 +1,7 @@
-#include "../Private/SoundArrayElementCell.h"
 #include "../Private/SoundGraphDetails.h"
 #include "../Private/SoundGraphPinText.h"
 #include "../Private/SoundValueField.h"
+#include "SoundGraphInspectorTestSupport.h"
 #include "SoundGraphMembersTestSupport.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -10,18 +10,13 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <EditorAudio/SoundGraphEditorIds.h>
-#include <EditorBackend/EditorBackend.module.generated.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
-#include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphDetails.h>
 #include <GraphView/GraphSessionModel.h>
 #include <Inspector/FieldHandle.h>
-#include <Inspector/InspectorTargets.h>
-#include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
-#include <Object/ModuleRegistration.h>
 #include <SoundGraphTools/SoundGraphCatalog.h>
 #include <SoundGraphTools/SoundGraphNodeEdits.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
@@ -60,18 +55,6 @@ constexpr StringView RejectedNotice = "The node could not be changed";
 constexpr float NewValue = 2.5f;
 // 교체와 그 페이드가 지나는 프레임 수다.
 constexpr uint32 LiveFrames = 12;
-
-// 편집기 모듈 타입의 등록이다. 끝날 때 뺀다.
-struct EditorTypes {
-    explicit EditorTypes(AssetEnv& env) noexcept : registration(env.types, env.allocator) {
-    }
-
-    ~EditorTypes() noexcept {
-        CHECK(registration.Unregister().IsOk());
-    }
-
-    ModuleRegistration registration;
-};
 
 // 알림을 적어 두는 창이다.
 class RecordingWindow final : public editor::AssetEditorWindow {
@@ -142,29 +125,17 @@ bool IsEnabledInTree(const ui::Element* element) noexcept {
 }
 
 // 세부 내용이 진짜 Inspector인 창이다.
-struct DetailsScene : MembersScene {
+struct DetailsScene : MembersScene, InspectorDetails {
     DetailsScene(const char* projectTag, const char* engineTag) noexcept
-        : MembersScene(projectTag, engineTag), types(preview.sounds.env), editors(allocator),
+        : MembersScene(projectTag, engineTag), InspectorDetails(static_cast<EditorScene&>(*this)),
           recorder(allocator) {
-        ready = ready && generated::EditorBackend::RegisterModuleTypes(types.registration) &&
-                RegisterDefaultValueEditors(editors) && RegisterSoundArrayElementCell(editors);
+        ready = ready && inspectorReady;
         hostWindow = &recorder;
-        detailsFactory = editor::AssetDetailsFactory::CreateLambda(
-            [this](const editor::AssetDetailsArgs& args) noexcept { return MakeInspector(args); });
     }
 
     // 대리 객체의 타입 등록이 빠지기 전에 창 내용을 놓는다.
     ~DetailsScene() noexcept {
         CloseContent();
-    }
-
-    void CloseContent() noexcept {
-        if (content.release.IsBound()) {
-            content.release.Execute();
-        }
-
-        content = {};
-        window.Reset();
     }
 
     editor::SoundGraphDetails& Details() noexcept {
@@ -216,8 +187,9 @@ struct DetailsScene : MembersScene {
         return Guid{};
     }
 
+    // 필드가 없는 행(Type)도 있으므로 키로 찾는다.
     bool Has(StringView row) noexcept {
-        return view->FindField(row).IsValid();
+        return view->FindField(row).Key() != 0;
     }
 
     bool SetText(StringView row, StringView text) noexcept {
@@ -300,56 +272,7 @@ struct DetailsScene : MembersScene {
         return Follow();
     }
 
-    EditorTypes types;
-    editor::InspectorValueEditors editors;
     RecordingWindow recorder;
-    SharedPtr<editor::InspectorView> view;
-
-private:
-    // Inspector 모듈의 세부 공장과 같다(설정 기억은 없다).
-    Result<editor::AssetDetailsContent>
-    MakeInspector(const editor::AssetDetailsArgs& args) noexcept {
-        using Made = Result<editor::AssetDetailsContent>;
-        auto made = SharedPtr<editor::InspectorView>::TryMake(allocator, allocator, args.shaper,
-                                                              ui::Platform{});
-        if (!made) {
-            return Made::Failure(made.Error());
-        }
-
-        view = made.Value();
-        if (auto built =
-                view->Initialize({.editors = &editors, .instanceLayouts = args.instanceLayouts});
-            !built) {
-            return Made::Failure(built.Error());
-        }
-
-        view->SetAssetContext({.assets = args.assets, .browsing = args.browsing});
-        const auto show = [shown = view, document = args.document, commands = args.commands,
-                           object = args.object](
-                              const editor::AssetDetailsTargets& targets) noexcept -> Result<void> {
-            const ObjectHandle asset[] = {object};
-            if (targets.document == nullptr) {
-                return shown->SetTargets(
-                    {.document = document, .commands = commands, .objects = asset});
-            }
-
-            return shown->SetTargets({.document = targets.document,
-                                      .commands = targets.commands,
-                                      .objects = targets.objects,
-                                      .defaults = targets.defaults});
-        };
-        if (auto shown = show({}); !shown) {
-            return Made::Failure(shown.Error());
-        }
-
-        editor::AssetDetailsContent built;
-        built.element = view;
-        built.release = Delegate<void()>::CreateLambda(
-            [shown = view]() noexcept { CHECK(shown->SetTargets({}).IsOk()); });
-        built.retarget =
-            Delegate<Result<void>(const editor::AssetDetailsTargets&)>::CreateLambda(show);
-        return Made::Success(Move(built));
-    }
 };
 
 } // namespace
@@ -758,21 +681,27 @@ TEST(EditorAudio_SoundGraphDetailsLiveValue) {
         for (uint32 frame = 0; frame < count; ++frame) {
             scene.preview.Frame();
             scene.registration.Tick();
+            scene.Following().Flush();
+            scene.view->FlushPending();
+            CHECK(scene.Paint());
         }
     };
+    // 재생 중에는 창이 프레임을 계속 바라므로 Follow로 끝을 기다리지 않고 frames로 따라간다.
+    const auto field = [&]() noexcept { return scene.view->FindField(ValueRow); };
     frames(LiveFrames);
     CHECK(player.Audio()->ControlStats().graphReplacements == 0);
-    REQUIRE(scene.SetFloat(ValueRow, NewValue));
+    REQUIRE(field().Set(scene.FloatValue(NewValue)));
     frames(LiveFrames);
     CHECK(player.Audio()->ControlStats().graphReplacements == 1);
     CHECK(player.Handle() == handle && player.IsPlaying(FixedId(GraphId)));
 
     // 끄는 동안에도 반영된다.
-    REQUIRE(scene.view->FindField(ValueRow).BeginDrag());
-    REQUIRE(scene.view->FindField(ValueRow).UpdateDrag(scene.FloatValue(0.5f)) && scene.Follow());
+    REQUIRE(field().BeginDrag());
+    REQUIRE(field().UpdateDrag(scene.FloatValue(0.5f)));
     frames(LiveFrames);
     CHECK(player.Audio()->ControlStats().graphReplacements == 2);
-    REQUIRE(scene.view->FindField(ValueRow).CommitDrag(scene.FloatValue(0.5f)) && scene.Follow());
+    REQUIRE(field().CommitDrag(scene.FloatValue(0.5f)));
+    frames(LiveFrames);
     CHECK(player.Handle() == handle && player.IsPlaying(FixedId(GraphId)));
 }
 

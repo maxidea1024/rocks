@@ -192,6 +192,8 @@ TEST(EditorAudio_TryoutSessionShowsSubtitles) {
         extensions.FindTryoutExtension(extensions.TryoutExtensionHandleAt(0))->subsystem};
     editor::TryoutStartArgs args = tryout_session_test::SessionArgs(1);
     args.subsystems = Span<const EngineSubsystemType>(subsystems);
+    // 셸의 게임 시작 설정처럼 모듈이 올린 World Subsystem을 만든다.
+    args.game.moduleSubsystems = true;
     TryoutLevelBody body(env.allocator);
     REQUIRE(scene.Copy(body));
     editor::TryoutSession session(env.allocator);

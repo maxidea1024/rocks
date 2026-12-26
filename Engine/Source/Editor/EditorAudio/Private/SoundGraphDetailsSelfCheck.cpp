@@ -73,11 +73,13 @@ bool SoundGraphEditorWindow::SelfCheckDetails(const PanelSelfCheckContext& conte
         inspector->FlushPending();
     };
     follow();
-    passed = expect(members_->Model().Find(key)->name.View() == SelfCheckMemberName &&
-                        following->ShowsNodes() && inspector->FindField(DetailsTypeRow).IsValid() &&
-                        inspector->FindField(DetailsValueRow).IsValid(),
-                    "the Details tab shows the type and default value of the selected member") &&
-             passed;
+    // Type은 필드가 없는 행이라 IsValid 대신 키로 찾는다.
+    passed =
+        expect(members_->Model().Find(key)->name.View() == SelfCheckMemberName &&
+                   following->ShowsNodes() && inspector->FindField(DetailsTypeRow).Key() != 0 &&
+                   inspector->FindField(DetailsValueRow).IsValid(),
+               "the Details tab shows the type and default value of the selected member") &&
+        passed;
     if (context.capture.IsBound()) {
         passed = expect(canvas_->FitAll() && context.capture.Execute(SelfCheckDetailsCapture),
                         "the details of a member are captured") &&
