@@ -40,7 +40,7 @@ constexpr TextLiteral NodeViewingStopToolTip =
 
 // self-check가 보는 노드다. 메시 위에 좌표가 색으로 보여 머티리얼과 뚜렷이 다르다.
 constexpr StringView NodeViewingCheckNode = "Texture Coordinate";
-constexpr Vec2 NodeViewingCheckPlace{-160, -160};
+constexpr Vec2 NodeViewingCheckPlace{-160, 120};
 constexpr StringView NodeViewingCapture = "MaterialPreviewingNode.ppm";
 // 되돌린 그림에 남아도 되는 차이다(노드를 볼 때 바뀐 넓이에 대한 몫 — 화면 떨림 정도).
 constexpr float NodeViewingCheckRest = 0.25f;
@@ -192,6 +192,9 @@ bool MaterialEditorWindow::SelfCheckNodeViewing(const PanelSelfCheckContext& con
                "the node is marked");
         expect(preview_->SelfCheckPicture(context, NodeViewingCapture, true),
                "the preview shows the node");
+        // 노드의 셰이더를 만들지 못하면 앞의 모습과 알림이 남는다.
+        expect(preview_->Notice() == MaterialPreviewNotice::None,
+               "the preview shows the latest version of the node");
         const float away = compares ? context.keptImage.Execute(false) : 0.0f;
         // 숨은 데스크톱에는 마우스 아래의 노드가 없으므로 이 명령은 멈춘다.
         expect(commands_->Execute(MaterialEditorPreviewHoveredNodeCommand),

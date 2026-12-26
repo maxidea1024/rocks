@@ -21,6 +21,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Object/NativeClass.h>
 #include <Platform/Clock.h>
+#include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Menus/MenuRow.h>
@@ -100,11 +101,76 @@ bool CaptureSlotMenu(ui::Element& viewport, MaterialPreviewShape shape,
     return shown;
 }
 
-// 아이콘이 icon인 툴바 메뉴를 펼쳐 캡처한다.
+// combo가 폭이 모자라 넘침 메뉴로 들어간 툴바다(보이면 null).
+ui::ToolBar* FindOverflowingToolBar(ui::ToolBarComboButton& combo) noexcept {
+    ui::ToolBar* bar = nullptr;
+    for (ui::Element* parent = combo.Parent(); bar == nullptr && parent != nullptr;
+         parent = parent->Parent()) {
+        bar = ui::ElementCast<ui::ToolBar>(parent);
+    }
+
+    if (bar == nullptr) {
+        return nullptr;
+    }
+
+    for (usize index = 0; index < bar->BlockCount(); ++index) {
+        if (bar->BlockElement(index) == &combo && bar->IsBlockClipped(index)) {
+            return bar;
+        }
+    }
+
+    return nullptr;
+}
+
+// root 아래에서 아이콘이 icon인 하위 메뉴 줄을 찾는다.
+ui::MenuRow* FindIconRow(ui::Element& root, const ui::VectorImageKey& icon) noexcept {
+    if (auto* row = ui::ElementCast<ui::MenuRow>(&root);
+        row != nullptr && row->HasSubMenu() && row->Icon() == icon) {
+        return row;
+    }
+
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        ui::Element* child = root.ChildAt(index);
+        ui::MenuRow* found = child != nullptr ? FindIconRow(*child, icon) : nullptr;
+        if (found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// 넘침 메뉴에서 아이콘이 icon인 하위 메뉴까지 펼쳐 캡처한다.
+bool CaptureOverflowMenu(ui::ToolBar& bar, const ui::VectorImageKey& icon, StringView capture,
+                         const PanelSelfCheckContext& context) noexcept {
+    ui::ToolBarComboButton* overflow = bar.OverflowButton();
+    if (overflow == nullptr || !overflow->Open()) {
+        return false;
+    }
+
+    ui::MenuRow* row = context.drawFrames.Execute() && overflow->MenuContent() != nullptr
+                           ? FindIconRow(*overflow->MenuContent(), icon)
+                           : nullptr;
+    const bool shown = row != nullptr && !row->LabelText().IsEmpty() && row->Open() &&
+                       context.drawFrames.Execute() && row->IsOpen() &&
+                       context.capture.Execute(capture);
+    overflow->Close();
+    return shown;
+}
+
+// 아이콘이 icon인 툴바 메뉴를 펼쳐 캡처한다. 폭이 모자라면 넘침 메뉴에서 펼친다.
 bool CaptureToolBarMenu(ui::Element& root, const ui::VectorImageKey& icon, StringView capture,
                         const PanelSelfCheckContext& context) noexcept {
     ui::ToolBarComboButton* combo = FindIconCombo(root, icon);
-    if (combo == nullptr || !combo->Open()) {
+    if (combo == nullptr) {
+        return false;
+    }
+
+    if (ui::ToolBar* bar = FindOverflowingToolBar(*combo); bar != nullptr) {
+        return CaptureOverflowMenu(*bar, icon, capture, context);
+    }
+
+    if (!combo->Open()) {
         return false;
     }
 

@@ -204,9 +204,13 @@ private:
     struct EditedValues {
         AssetId mesh{};
         MaterialDomain domain = MaterialDomain::Surface;
+        // 정적 메시용 셰이더를 만든다고 선언했다.
+        bool hasStaticMeshInput = false;
     };
 
     Result<EditedValues> ReadEdited() const noexcept;
+    // 지금 메시(mesh)를 그리는 데 모자란 정점 입력을 미리보기 에셋에만 더한다(12.5절 MED38).
+    void ShareMesh(AssetId mesh) noexcept;
     Result<void> BuildScene(const AssetEditorArgs& editor) noexcept;
     // choice를 장면에 놓는다. 실패는 로그와 Mesh 문제로 남는다.
     void Show(const MaterialPreviewChoice& choice) noexcept;
@@ -301,7 +305,7 @@ private:
     bool meshUpdateFailed_ = false;
     // 놓으려고 한 메시의 종류다(놓지 못해도 적는다 — 프레임마다 다시 하지 않는다).
     EditorPreviewMeshKind shownKind_ = EditorPreviewMeshKind::Static;
-    // 미리보기 에셋에 넘긴 스킨 메시다(정적 메시면 null).
+    // 미리보기 에셋에 넘긴 메시다(머티리얼이 선언한 정적 메시 입력으로 그려지면 null).
     AssetId shownOn_{};
     // 그 메시의 셰이더를 더한 미리보기 에셋이 아직 화면에 오지 않았다.
     bool isAdapting_ = false;

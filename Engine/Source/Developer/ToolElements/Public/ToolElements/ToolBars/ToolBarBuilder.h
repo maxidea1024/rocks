@@ -59,10 +59,18 @@ public:
     // 토글이다. isChecked가 상태를 정하고 누르면 onChanged(새 값)를 부른다.
     void AddToggle(const Text& label, VectorImageKey icon, Delegate<bool()> isChecked,
                    Delegate<void(bool)> onChanged, const Text& toolTip = {}) noexcept;
-    // 콤보 버튼이다(누르면 fill로 메뉴를 짓는다). canExecute가 묶였으면 그 값이 켜짐이다(UE 콤보
+    // 콤보 버튼이다(누르면 fill로 메뉴를 짓는다). 아이콘만 두려면 AddIconComboButton을 쓴다(label이
+    // 비면 넘침 메뉴에 이름 없는 줄이 생긴다). canExecute가 묶였으면 그 값이 켜짐이다(UE 콤보
     // 블록의 FUIAction CanExecute — 넘침 메뉴의 하위 메뉴 항목도 같다).
     void AddComboButton(const Text& label, VectorImageKey icon, MenuFill fill,
                         const Text& toolTip = {}, Delegate<bool()> canExecute = {}) noexcept;
+    // 툴바에는 아이콘만 두는 콤보다. menuLabel은 넘침 메뉴의 하위 메뉴 이름이다. menuLabel이 비면
+    // 원인 로그와 함께 뺀다. 나머지는 AddComboButton과 같다.
+    //
+    // 사용 예:
+    //   bar.AddIconComboButton(Loc("View.Show", "Show"), icons::Eye, fillShow, showToolTip);
+    void AddIconComboButton(const Text& menuLabel, VectorImageKey icon, MenuFill fill,
+                            const Text& toolTip = {}, Delegate<bool()> canExecute = {}) noexcept;
     // 바로 앞 단추의 선택지를 여는 좁은 콤보다(UE split button의 오른쪽 — settingsComboButton).
     // 툴바에서는 앞 단추에 맞닿은 세로 말줄임만 보이고, label은 접근 이름과 넘침 메뉴의 하위 메뉴
     // 이름이다. Slim 툴바 전용이다. label이 비었거나 다른 툴바면 원인 로그와 함께 뺀다.
@@ -111,7 +119,8 @@ private:
                         const Text& toolTip) noexcept;
     // 콤보 블록을 만들어 넣는다(settings면 선택지 콤보).
     void AddComboBlock(const Text& label, VectorImageKey icon, MenuFill fill, const Text& toolTip,
-                       Delegate<bool()> canExecute, bool settings) noexcept;
+                       Delegate<bool()> canExecute, bool settings,
+                       const Text& menuLabel = {}) noexcept;
     // 새 블록을 만든다(실패하면 상태에 남기고 null).
     SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, const Text& label, VectorImageKey icon,
                                      const Text& toolTip) noexcept;

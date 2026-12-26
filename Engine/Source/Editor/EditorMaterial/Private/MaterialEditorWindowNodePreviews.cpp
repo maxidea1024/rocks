@@ -46,10 +46,11 @@ constexpr StringView NodePreviewCheckColor = "Constant3";
 constexpr StringView NodePreviewCheckBroken = "Normalize";
 constexpr StringView NodePreviewCheckTime = "Time";
 constexpr StringView NodePreviewCheckCoordinate = "Texture Coordinate";
-constexpr Vec2 NodePreviewCheckColorPlace{-260, -160};
-constexpr Vec2 NodePreviewCheckBrokenPlace{-60, -160};
-constexpr Vec2 NodePreviewCheckTimePlace{140, -160};
-constexpr Vec2 NodePreviewCheckCoordinatePlace{-460, -160};
+// 있던 노드와 겹치지 않게 그 아래에 둔다.
+constexpr Vec2 NodePreviewCheckColorPlace{-260, 120};
+constexpr Vec2 NodePreviewCheckBrokenPlace{-60, 120};
+constexpr Vec2 NodePreviewCheckTimePlace{140, 120};
+constexpr Vec2 NodePreviewCheckCoordinatePlace{-460, 120};
 constexpr usize NodePreviewCheckEdits = 4;
 constexpr StringView NodePreviewCapture = "MaterialNodePreviews.ppm";
 // 셰이더 컴파일을 기다리는 한도다(초). 캐시가 빈 첫 실행은 오래 걸린다.
@@ -243,8 +244,10 @@ bool MaterialEditorWindow::SelfCheckNodePreviews(const PanelSelfCheckContext& co
     const Guid time = add(NodePreviewCheckTime, NodePreviewCheckTimePlace);
     const Guid coordinate = add(NodePreviewCheckCoordinate, NodePreviewCheckCoordinatePlace);
     canvas_->ClearSelection();
+    // 더한 노드의 요소는 다음 프레임이 만든다.
+    const bool drawn = context.drawFrames.Execute();
     usize edits = 0;
-    if (expect(!(color == Guid{}) && !(broken == Guid{}) && !(time == Guid{}) &&
+    if (expect(drawn && !(color == Guid{}) && !(broken == Guid{}) && !(time == Guid{}) &&
                    !(coordinate == Guid{}),
                "four nodes can be added")) {
         edits = NodePreviewCheckEdits;

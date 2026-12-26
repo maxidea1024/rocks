@@ -142,6 +142,37 @@ TEST(MaterialPreview_TellsLiveUpdateIsOff) {
     flow.Value()->Stop();
 }
 
+// StaticMesh 입력을 선언하지 않은 머티리얼은 보이는 정적 메시를 미리보기 에셋에 알려 셰이더를
+// 만들게 한다. 선언하면 알리지 않는다(12.5절 MED38).
+TEST(MaterialPreview_AddsTheInputOfTheShownMesh) {
+    MaterialBench bench;
+    REQUIRE(bench.ok && bench.WriteMesh(PreviewMeshA));
+    Allocator& allocator = bench.env.allocator;
+    auto flow = SharedPtr<MaterialApplyFlow>::TryMake(allocator, allocator);
+    REQUIRE(flow);
+    REQUIRE(flow.Value()->Start(
+        {.material = FixedId(PreviewMaterialId), .preferences = &bench.preferences}));
+    REQUIRE(bench.preview->Build(bench.Args(), bench.preferences, flow.Value().Get()));
+    CHECK(flow.Value()->ShownOn() == PreviewMeshA);
+
+    // 다른 메시로 바꾸면 그 메시다.
+    bench.preview->Choose({.shape = MaterialPreviewShape::Mesh, .mesh = PreviewMeshB});
+    CHECK(flow.Value()->ShownOn() == PreviewMeshB);
+
+    ObjectRegistry& objects = bench.set->Registry();
+    auto name = objects.Names()->TryIntern(material::StaticMeshVertexInputName);
+    REQUIRE(name);
+    REQUIRE(asset_test::WithBorrow<Material>(
+        objects, bench.Edited(), [&name](Material& value) noexcept {
+            return material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    REQUIRE(bench.WriteDomain(MaterialDomain::PostProcess));
+    bench.SceneFrame();
+    CHECK(flow.Value()->ShownOn().IsNull());
+    bench.preview->Release();
+    flow.Value()->Stop();
+}
+
 // UI 도메인은 평면 화면이고 그동안 메시는 숨는다. Live Update를 끄면 편집한 도메인이 아니라 화면에
 // 있는 판의 도메인을 따른다(12.5c절 MED54).
 TEST(MaterialPreview_SwitchesToTheFlatScreen) {

@@ -24,6 +24,7 @@
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <MaterialSchema/VertexInputUsage.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -307,8 +308,13 @@ Result<MaterialPreview::EditedValues> MaterialPreview::ReadEdited() const noexce
         return Result<EditedValues>::Failure(pointer.Error());
     }
 
+    const auto staticMesh =
+        history.Registry().Names()->TryFind(material::StaticMeshVertexInputName);
     return Result<EditedValues>::Success(
-        {.mesh = pointer.Value()->preview.mesh.assetId, .domain = pointer.Value()->traits.domain});
+        {.mesh = pointer.Value()->preview.mesh.assetId,
+         .domain = pointer.Value()->traits.domain,
+         .hasStaticMeshInput = staticMesh && material::ContainsVertexInput(pointer.Value()->usage,
+                                                                           staticMesh.Value())});
 }
 
 bool MaterialPreview::IsDomainShown() const noexcept {
@@ -508,15 +514,7 @@ void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
     meshMissing_ = mesh.IsNull();
     meshUpdateFailed_ = false;
     filledSlots_ = 1;
-    if (applying_ != nullptr) {
-        // 머티리얼에 없는 스킨 메시 용도는 미리보기 에셋에만 더한다(12.5절 MED38).
-        const AssetId shownOn = kind == EditorPreviewMeshKind::Skeletal ? mesh : AssetId{};
-        // 정적 메시로 돌아갈 때는 지금 셰이더로도 그려진다.
-        isAdapting_ = !shownOn.IsNull() && (isAdapting_ || !(shownOn == shownOn_));
-        shownOn_ = shownOn;
-        applying_->SetShownOn(shownOn);
-    }
-
+    ShareMesh(mesh);
     Result<void> shown = mesh_.Show(scene_->GetWorld(), kind, mesh);
     if (shown) {
         // 종류가 바뀌면 새 컴포넌트다.
@@ -536,6 +534,20 @@ void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
 
     viewport_->RequestFrame();
     UpdateProblem();
+}
+
+void MaterialPreview::ShareMesh(AssetId mesh) noexcept {
+    if (applying_ == nullptr) {
+        return;
+    }
+
+    // 선언한 입력으로 그려지면 넘기지 않는다. 그래야 사본과 원본의 쿠킹 키가 같다.
+    const bool isDeclared =
+        shownKind_ == EditorPreviewMeshKind::Static && edited_.hasStaticMeshInput;
+    const AssetId shownOn = isDeclared ? AssetId{} : mesh;
+    isAdapting_ = !shownOn.IsNull() && (isAdapting_ || !(shownOn == shownOn_));
+    shownOn_ = shownOn;
+    applying_->SetShownOn(shownOn);
 }
 
 Result<void> MaterialPreview::PlaceMesh() noexcept {
@@ -613,9 +625,12 @@ void MaterialPreview::ReadDocument() noexcept {
     }
 
     const bool isMeshChanged = !(edited.Value().mesh == edited_.mesh);
+    const bool isInputChanged = edited.Value().hasStaticMeshInput != edited_.hasStaticMeshInput;
     edited_ = edited.Value();
     if (isMeshChanged) {
         Show(InitialMaterialPreviewChoice(edited_.mesh, preferences_->Values()));
+    } else if (isInputChanged) {
+        ShareMesh(MeshOf(choice_));
     }
 }
 

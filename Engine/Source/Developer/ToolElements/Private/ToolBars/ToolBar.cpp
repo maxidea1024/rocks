@@ -645,7 +645,7 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
         case ToolBarBlockKind::ComboButton:
             // 이름 없는 콤보도 빈 글자 행으로 넣는다(무효 Text는 메뉴 레이블을 묶지 못한다).
             menu.AddSubMenu(
-                BlankIfEmpty(block->label),
+                BlankIfEmpty(block->OverflowLabel()),
                 MenuFill::CreateLambda([fill = block->fill](MenuBuilder& sub) noexcept {
                     return fill && fill->IsBound() ? fill->Execute(sub) : Result<void>::Success();
                 }),

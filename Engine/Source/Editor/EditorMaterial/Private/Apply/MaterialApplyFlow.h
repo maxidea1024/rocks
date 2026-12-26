@@ -101,9 +101,14 @@ public:
     }
 
     void SetLive(bool live) noexcept;
-    // 미리보기가 보이는 스킨 메시다(정적 메시면 null). 미리보기 에셋에만 그 메시의 셰이더를 더한다.
-    // 머티리얼의 용도 칸은 그대로다(12.5절 MED38).
+    // 미리보기가 보이는 메시다(머티리얼이 선언한 입력으로 그려지면 null). 미리보기 에셋에만 그
+    // 메시의 셰이더를 더한다. 머티리얼의 용도 칸은 그대로다(12.5절 MED38).
     void SetShownOn(AssetId mesh) noexcept;
+
+    AssetId ShownOn() const noexcept {
+        return use_.shownOn;
+    }
+
     // 미리보기가 머티리얼 전체 대신 보일 노드다(없으면 0 — 12.5b절 MED48). Live Update를 꺼
     // 두었어도 새로 고른 노드는 지금 그래프로 보인다. 거짓이면 노드로 바꾸지 못했고 앞에 보이던
     // 대로다(까닭을 물음 창으로 알린다). 멈추기는 늘 참이다.

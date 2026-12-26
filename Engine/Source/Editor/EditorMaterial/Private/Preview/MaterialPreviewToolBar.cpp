@@ -32,6 +32,8 @@ namespace {
 
 constexpr TextLiteral MaterialPreviewMeshHeading =
     Loc("MaterialEditor.Preview.MeshOptions", "Preview Mesh Options");
+constexpr TextLiteral MaterialPreviewMeshMenuLabel =
+    Loc("MaterialEditor.Preview.MeshMenu", "Preview Mesh");
 constexpr TextLiteral MaterialPreviewMeshToolTip =
     Loc("MaterialEditor.Preview.MeshToolTip", "Choose the mesh that shows the material");
 constexpr TextLiteral MaterialPreviewChooseMeshLabel =
@@ -182,13 +184,15 @@ Result<void> AppendMaterialPreviewToolBar(ui::ToolBarBuilder& bar, Allocator& al
     const PreviewRef weak(preview);
     Allocator* memory = &allocator;
     bar.BeginSection(MaterialPreviewMeshSection);
-    bar.AddComboButton(Text(), MaterialPreviewShapeInfoOf(preview->Choice().shape).icon,
-                       ui::MenuFill::CreateLambda([memory, weak](ui::MenuBuilder& menu) noexcept {
-                           const SharedPtr<MaterialPreview> shown = weak.Lock();
-                           return shown ? FillMaterialPreviewMenu(menu, *memory, shown)
-                                        : Result<void>::Failure(ErrorCode::NotReady);
-                       }),
-                       Text(MaterialPreviewMeshToolTip));
+    bar.AddIconComboButton(
+        Text(MaterialPreviewMeshMenuLabel),
+        MaterialPreviewShapeInfoOf(preview->Choice().shape).icon,
+        ui::MenuFill::CreateLambda([memory, weak](ui::MenuBuilder& menu) noexcept {
+            const SharedPtr<MaterialPreview> shown = weak.Lock();
+            return shown ? FillMaterialPreviewMenu(menu, *memory, shown)
+                         : Result<void>::Failure(ErrorCode::NotReady);
+        }),
+        Text(MaterialPreviewMeshToolTip));
     return Result<void>::Success();
 }
 

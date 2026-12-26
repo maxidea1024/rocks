@@ -57,6 +57,18 @@ constexpr TextLiteral NodePreviewStoppedText =
 constexpr TextLiteral NodePreviewNotAdoptedText = Loc(
     "MaterialEditor.NodePreview.NotAdopted", "The renderer did not take the shaders of this node");
 
+bool HasGraphNode(const nodegraph::GraphDocument& document, Guid id) noexcept {
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.id == id) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 struct MaterialNodePreviews::Drawing {
@@ -610,6 +622,11 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
 
         NodeState& state = *nodes[index];
         state.isStale = false;
+        // 지운 노드의 요소는 다음 프레임에 없어진다.
+        if (!HasGraphNode(prepared.Root()->graph, state.node)) {
+            continue;
+        }
+
         if (auto translated = TranslateNode(prepared, references, state); !translated) {
             Log::Warning(LogEditorMaterial,
                          "The preview of the material node {Node} could not be made ({Error})",
