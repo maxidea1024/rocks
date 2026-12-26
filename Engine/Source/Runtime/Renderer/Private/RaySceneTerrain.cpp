@@ -144,8 +144,8 @@ Result<void> RaySceneTerrain::RequestOpacity(const Input& input, const RayOpacit
 
 Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc& view,
                                       const RayCullingView& culling,
-                                      Array<RayInstanceCandidate>& candidates,
-                                      uint32& culled) noexcept {
+                                      Array<RayInstanceCandidate>& candidates, uint32& culled,
+                                      uint32& sectionFlags) noexcept {
     const RenderTerrainTable& table = input.table;
     if (!input.settings.terrain || view.terrainLods.IsEmpty()) {
         return Result<void>::Success();
@@ -182,10 +182,10 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
             continue;
         }
 
-        const uint32 sectionFlags = RayGeometryFlagsOf(pick.material);
+        const uint32 flags = RayGeometryFlagsOf(pick.material, view.pathTraced);
         RayInstanceTraits traits;
         uint32 firstFlags = 0;
-        AddRaySection(sectionFlags, rowFlags, true, firstFlags, traits);
+        AddRaySection(flags, rowFlags, true, firstFlags, traits);
         if (traits.mask == 0) {
             continue;
         }
@@ -224,7 +224,7 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
         }
 
         const shader::ShaderUint4 value{input.geometries.Slot(slot.Value()).firstTriangle,
-                                        RayGeometryValueOf(sectionFlags, hitBin), 0u, 0u};
+                                        RayGeometryValueOf(flags, hitBin), 0u, 0u};
         const bool fresh = entry.record.count == 0;
         auto held = input.records.Resize(entry.record, 1);
         if (!held) {
@@ -240,7 +240,7 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
             entry.value = value;
         }
 
-        if ((sectionFlags & RayGeometryMasked) != 0) {
+        if ((flags & RayGeometryMasked) != 0) {
             RayOpacityKey key;
             key.material = pick.id;
             key.scene = input.scene;
@@ -251,6 +251,7 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
             }
         }
 
+        sectionFlags |= flags;
         graphics::RayInstance instance;
         instance.SetId(table.GpuRow(row), static_cast<uint8>(traits.mask));
         instance.SetHitGroup(entry.record.first, RayInstanceFlagsOf(traits));

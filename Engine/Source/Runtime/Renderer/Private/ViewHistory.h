@@ -5,12 +5,12 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/Renderer.h>
 
-// view마다 다음 프레임에 넘기는 텍스처들이 함께 쓰는 판정이다(RadiaGatherHistory,
-// RayShadowHistory).
+// view마다 다음 프레임에 넘기는 자원들이 함께 쓰는 판정이다(RadiaGatherHistory,
+// RayShadowHistory, PathTracingHistory).
 namespace rocks::render {
 
-inline bool IsReadyTexture(const RenderHandleTable& handles, RenderHandle texture) noexcept {
-    const auto state = handles.State(texture);
+inline bool IsReadyResource(const RenderHandleTable& handles, RenderHandle resource) noexcept {
+    const auto state = handles.State(resource);
     return state && state.Value() == RenderResourceState::Ready;
 }
 

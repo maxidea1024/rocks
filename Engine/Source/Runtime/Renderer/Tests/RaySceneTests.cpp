@@ -112,6 +112,8 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
         {AdditiveMaterial, PlainInstanceFlags, RayMaskTranslucent | PathRays, Forced,
          RayGeometryTranslucent},
         {SkyMaterial, PlainInstanceFlags, 0, 0, 0},
+        // 물은 경로 추적 view에만 있다.
+        {WaterMaterial, PlainInstanceFlags, 0, 0, 0},
     };
     for (const Case& test : cases) {
         Bench bench;
@@ -131,6 +133,45 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
         CHECK(bench.FlagsOf(0) == test.flags);
         CHECK(bench.instances.Records()[bench.FirstRecordOf(0)].y == test.section);
     }
+}
+
+// 물의 구획은 경로 추적 view의 광선에만 보이고 그림자를 드리우지 않는다(10.14.6절). 경로 추적을
+// 켜고 끄면 기록도 바뀐다.
+TEST(RaySceneInstances_WaterIsSeenByPathRaysOnly) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.shadesHits = true;
+    const RenderMaterialId materials[] = {MaterialId(OpaqueMaterial), MaterialId(OpaqueMaterial),
+                                          MaterialId(WaterMaterial)};
+    RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0), PlainInstanceFlags, BoxMeshId(1));
+    add.desc.sectionMaterials = materials;
+    REQUIRE(bench.Add(add));
+    const RenderMaterialId water = MaterialId(WaterMaterial);
+    add = InstanceAddOf(1, TranslationOf(200.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&water, 1);
+    REQUIRE(bench.Add(add));
+    REQUIRE(bench.instances.Candidates().Size() == 1 && bench.instances.Views().Size() == 1);
+    CHECK(!bench.instances.Views()[0].waters);
+    CHECK(bench.instances.Records()[bench.FirstRecordOf(0) + 1].y == RayGeometryHidden);
+
+    bench.pathTraced = true;
+    REQUIRE(bench.Apply());
+    REQUIRE(bench.instances.Candidates().Size() == 2);
+    CHECK(bench.instances.Views()[0].waters && !bench.instances.Views()[0].translucents);
+    constexpr uint32 Forced =
+        static_cast<uint32>(graphics::RayInstanceFlags::FrontCounterClockwise |
+                            graphics::RayInstanceFlags::ForceNonOpaque);
+    CHECK(bench.MaskOf(1) == (RayMaskCamera | RayMaskPathIndirect) && bench.FlagsOf(1) == Forced);
+    CHECK((bench.MaskOf(0) & RayMaskOpaqueShadow) != 0 && bench.FlagsOf(0) == Forced);
+    const Span<const shader::ShaderUint4> records = bench.instances.Records();
+    CHECK((records[bench.FirstRecordOf(0) + 1].y & RayGeometryFlagMask) == RayGeometryWater);
+    // 물도 히트에서 평가할 묶음이 있다.
+    CHECK((records[bench.FirstRecordOf(1)].y >> RayGeometryBinShift) != 0);
+
+    bench.pathTraced = false;
+    REQUIRE(bench.Apply());
+    CHECK(bench.instances.Candidates().Size() == 1 && !bench.instances.Views()[0].waters);
+    CHECK(bench.instances.Records()[bench.FirstRecordOf(0) + 1].y == RayGeometryHidden);
 }
 
 // 거울상 변환도 앞면을 뒤집지 않는다(RYD18).

@@ -18,12 +18,20 @@ ROCKS_SHADER_TYPE_NAME(PathTracingCameraRaysComputeType, "PathTracingCameraRaysC
 ROCKS_SHADER_TYPE_NAME(PathTracingTraceComputeType, "PathTracingTraceCompute");
 ROCKS_SHADER_TYPE_NAME(PathTracingShadeComputeType, "PathTracingShadeCompute");
 ROCKS_SHADER_TYPE_NAME(PathTracingAccumulateComputeType, "PathTracingAccumulateCompute");
+// 카메라가 있는 자리의 매질을 구하는 CS들이다(1 스레드 — 10.14.4절): 다음 면 찾기, 그 면의 매질을
+// 더하거나 빼기.
+ROCKS_SHADER_TYPE_NAME(PathTracingStartMediumTraceComputeType,
+                       "PathTracingStartMediumTraceCompute");
+ROCKS_SHADER_TYPE_NAME(PathTracingStartMediumGatherComputeType,
+                       "PathTracingStartMediumGatherCompute");
 // 쌓은 그림을 장면 색과 깊이에 합치는 PS다(FullscreenTriangleVertex와 짝).
 ROCKS_SHADER_TYPE_NAME(PathTracingCompositePixelType, "PathTracingCompositePixel");
 
 // 자원의 이름이다(PipelineBindingNames에 적는다).
 inline constexpr char PathTracingLightsName[] = "pathTracingLights";
 inline constexpr char PathTracingLightsOutputName[] = "pathTracingLightsOutput";
+inline constexpr char PathTracingStartMediumName[] = "pathTracingStartMedium";
+inline constexpr char PathTracingStartMediumOutputName[] = "pathTracingStartMediumOutput";
 inline constexpr char PathTracingColorOutputName[] = "pathTracingColorOutput";
 inline constexpr char PathTracingBackgroundOutputName[] = "pathTracingBackgroundOutput";
 

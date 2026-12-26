@@ -35,8 +35,10 @@ ROCKS_RAY_SCENE_CONSTANT RayGeometryMasked = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryTwoSided = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryCastShadow = 4u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryTranslucent = 8u;
-// 장면에 없는 구획이다(기다리는 머티리얼, 하늘, 물). 셰이더가 후보를 받지 않는다.
+// 장면에 없는 구획이다(기다리는 머티리얼, 하늘, 경로 추적하지 않는 장면의 물). 셰이더가 후보를 받지 않는다.
 ROCKS_RAY_SCENE_CONSTANT RayGeometryHidden = 16u;
+// 물이다. 경로 추적의 카메라 광선과 튕긴 광선만 본다(10.14.6절).
+ROCKS_RAY_SCENE_CONSTANT RayGeometryWater = 32u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryFlagMask = 255u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryBinShift = 8u;
 
@@ -56,6 +58,10 @@ ROCKS_RAY_SCENE_CONSTANT RayOpacityWordStep = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayTransmissionMinLevel = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayTransmissionMaxLevel = 9u;
 ROCKS_RAY_SCENE_CONSTANT RayTransmissionWords = 2u;
+// 둘째 word의 자리다(10.14.5절): 거칠기, √F0, 굴절률(0 = 없음, 1–63 = 1–3), 곧게 지나는 몫, 유리를 지나는 몫이 6 bit씩, 그 위
+// 2 bit가 표면의 종류(RaySurfaceKind*)다.
+ROCKS_RAY_SCENE_CONSTANT RayTransmissionFieldBits = 6u;
+ROCKS_RAY_SCENE_CONSTANT RayTransmissionKindShift = 30u;
 // 평가 레코드(CPU → RayOpacity.rsf): dispatch마다 uint4 여덟이다.
 // 0 = (GPU Scene 행, 첫 index의 byte, index 하나의 byte, 쓰는 첫 byte), 1 = (삼각형 수, 한 변을 나눈 지수, 0, 0), 그 뒤 여섯은
 // 움직이는 표면의 레코드와 같은 stream 칸이다.
@@ -68,6 +74,8 @@ ROCKS_RAY_SCENE_CONSTANT RayOpacityGroupSize = 64u;
 // 무게 둘, 방향, 거리, 광선의 폭이다.
 ROCKS_RAY_SCENE_CONSTANT RayHitRecordBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RayHitNone = 4294967295u;
+// 표면이 아니라 매질에서 산란했다(10.14.4절). 이 값부터는 맞은 삼각형이 없다.
+ROCKS_RAY_SCENE_CONSTANT RayHitMedium = 4294967294u;
 ROCKS_RAY_SCENE_CONSTANT RayHitFrontFace = 2147483648u;
 // 표면(RayTracing/RaySurface.rsh)의 첫 word는 거칠기(16 bit) | 셰이딩 모델 | 있음이다.
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceBytes = 32u;
@@ -76,6 +84,12 @@ ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelShift = 16u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelMask = 15u;
 // 경로 추적이 표면의 뒤에 붙여 받는 것이다(RayTracing/RaySurfaceTransparency.rsh, 10.13.2절).
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceTransparencyBytes = 16u;
+// 표면이 빛을 지나게 하는 방식이다(10.14.1절): 곧은 투과, 속이 찬 유리, 얇은 유리, 물.
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceKindStraight = 0u;
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceKindSolid = 1u;
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceKindThin = 2u;
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceKindWater = 3u;
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceKindShift = 30u;
 // 맞은 자리(RayTracing/RayHitPlace.rsh, 8.4.2절): 카메라에 상대적인 위치와, 면 법선(14 + 14 bit) | 아래 flag다. 빛은 노출을 곱한
 // rgb와 "비췄음"의 half 넷이다.
 ROCKS_RAY_SCENE_CONSTANT RayHitPlaceBytes = 16u;
@@ -90,9 +104,11 @@ ROCKS_RAY_SCENE_CONSTANT RayHitPlaceMoving = 1073741824u;
 // 튕긴 광선의 경로(RayTracing/RayPath.rsh, 8.4.7절): 시작, 방향, 무게와 거칠기, 광선의 폭, 아래 flag다.
 ROCKS_RAY_SCENE_CONSTANT RayPathBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RayPathAlive = 1u;
-// 경로 추적만 쓴다(10.13.2절): 카메라에서 튕기지 않고 온 광선이다, 그렇게 배경에 닿아 끝났다(무게가 배경의 투과), 튕긴 횟수의 자리.
+// 경로 추적만 쓴다(10.13.2·10.14.2절): 카메라에서 꺾이지 않고 온 광선이다, 그렇게 배경에 닿아 끝났다(무게가 배경의 투과), 굴절이
+// 아닌 튕김을 했다, 튕긴 횟수의 자리.
 ROCKS_RAY_SCENE_CONSTANT RayPathStraight = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayPathBackground = 4u;
+ROCKS_RAY_SCENE_CONSTANT RayPathScattered = 8u;
 ROCKS_RAY_SCENE_CONSTANT RayPathBounceShift = 8u;
 ROCKS_RAY_SCENE_CONSTANT RayPathBounceMask = 4095u;
 // 히트를 비추는 CS가 경로를 다루는 flag다: 첫 히트이다, 더 튕길 수 있다.
@@ -205,6 +221,11 @@ ROCKS_RAY_SCENE_CONSTANT RayTracedGiOcclusionRow = 4u;
 // ---- 경로 추적(10장, PathTracing/PathTracingCommon.rsh) ----
 // 광선마다의 빛이다: 노출을 곱하지 않은 radiance와 곧게 온 광선이 처음 맞은 불투명한 면의 장치 깊이(0 = 없음)의 float 넷.
 ROCKS_RAY_SCENE_CONSTANT PathTracingLightBytes = 16u;
+// 광선이 지나는 매질(PathTracing/PathTracingMedium.rsh, 10.14.4절)이다: 소멸 계수 rgb와 위상 g, 산란 계수 rgb의 half다. 광선의
+// 것은 모든 RayPath의 뒤에 온다.
+ROCKS_RAY_SCENE_CONSTANT PathTracingMediumBytes = 16u;
+// 카메라의 매질을 구하는 광선의 기록이다: 매질, 다음 광선의 시작 거리(음수 = 끝남)다.
+ROCKS_RAY_SCENE_CONSTANT PathTracingStartMediumBytes = 32u;
 // PathTracingRoot.pathTracingState.z의 flag다: 표본의 첫 추적, 마지막 추적(자체발광만 더함), 경로의 거칠기로 표면을 거칠게 함,
 // 읽을 이력이 있음.
 ROCKS_RAY_SCENE_CONSTANT PathTracingPrimary = 1u;

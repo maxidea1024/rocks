@@ -60,6 +60,7 @@ constexpr char LayeredProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredSurfa
 constexpr char OperatorProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredOperatorProbes.rsf";
 constexpr char ConversionProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredConversionProbes.rsf";
 constexpr char ClosureProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredClosureProbes.rsf";
+constexpr char GlassProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingGlassProbes.rsf";
 constexpr char SpriteProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleSpriteProbes.rsf";
 constexpr char RibbonProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleRibbonProbes.rsf";
 constexpr char MeshProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleMeshProbes.rsf";
@@ -99,6 +100,7 @@ constexpr TestEntry TestEntries[] = {
     {OperatorProbes, "LayeredOperatorProbe", ShaderStageCompute, {}},
     {ConversionProbes, "LayeredConversionProbe", ShaderStageCompute, {}},
     {ClosureProbes, "LayeredClosureProbe", ShaderStageCompute, {}},
+    {GlassProbes, "PathTracingGlassProbe", ShaderStageCompute, {}},
     {SpriteProbes, "ParticleSpriteProbe", ShaderStageCompute, {}},
     {RibbonProbes, "ParticleRibbonProbe", ShaderStageCompute, {}},
     {MeshProbes, "ParticleMeshProbe", ShaderStageCompute, {}},

@@ -278,11 +278,27 @@ struct HistoryBench {
         return handle.Value();
     }
 
-    bool Record(uint32 view, bool colorReady = true, bool backgroundReady = true) noexcept {
+    render::RenderHandle Medium(bool ready) noexcept {
+        auto handle = handles.Reserve(render::RenderResourceKind::Buffer);
+        if (!handle) {
+            return render::RenderHandle{};
+        }
+
+        if (ready) {
+            const graphics::BufferHandle buffer{SlotHandle{handle.Value().slot.index, 1}};
+            (void)handles.BindBuffer(handle.Value(), buffer);
+        }
+
+        return handle.Value();
+    }
+
+    bool Record(uint32 view, bool colorReady = true, bool backgroundReady = true,
+                render::RenderHandle medium = {}) noexcept {
         render::PathTracingHistory history;
         history.view = ViewOf(view);
         history.color = Texture(colorReady);
         history.background = Texture(backgroundReady);
+        history.medium = medium;
         history.accumulation.sampleIndex = view;
         return list.Record(history, retired).IsOk();
     }
@@ -323,6 +339,22 @@ TEST(PathTracingHistory_StaysUntilReplaced) {
     const render::PathTracingHistory* const after = bench.list.Find(ViewOf(3));
     REQUIRE(after != nullptr);
     CHECK(after->color != before.color && after->background != before.background);
+}
+
+// 카메라의 매질은 표본을 더하는 동안 같은 handle을 이어 쓴다. 바뀌면 전의 것만 놓고, 준비되지
+// 않았으면 이력을 버린다(10.14.4절).
+TEST(PathTracingHistory_KeepsTheStartMedium) {
+    HistoryBench bench;
+    const render::RenderHandle medium = bench.Medium(true);
+    REQUIRE(bench.Record(3, true, true, medium) && bench.Record(3, true, true, medium));
+    CHECK(bench.retired.Size() == 2);
+    REQUIRE(bench.AddView(3, false) && bench.Begin());
+    REQUIRE(bench.list.Find(ViewOf(3)) != nullptr);
+    CHECK(bench.list.Find(ViewOf(3))->medium == medium);
+    REQUIRE(bench.Record(3) && bench.retired.Size() == 5);
+    CHECK(bench.retired[4] == medium);
+    REQUIRE(bench.Record(3, true, true, bench.Medium(false)) && bench.Begin());
+    CHECK(bench.list.Find(ViewOf(3)) == nullptr && bench.retired.Size() == 10);
 }
 
 // 끊긴 view, 사라진 view, 준비되지 않은 텍스처는 버린다. 버린 handle은 모두 놓는다.

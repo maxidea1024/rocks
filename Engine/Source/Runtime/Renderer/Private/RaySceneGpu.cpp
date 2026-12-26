@@ -353,6 +353,7 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
         entry.binding.origin = view.origin;
         entry.binding.contents = table->serial;
         entry.binding.translucents = view.translucents;
+        entry.binding.waters = view.waters;
         if (auto added = AddView(frame, cache, *instances, view, gpuSceneInstances, entry.binding);
             !added) {
             return added;

@@ -7,13 +7,21 @@ namespace rocks::render {
 
 namespace {
 
-constexpr usize PathTracingHistoryTextures = 2;
+constexpr usize PathTracingHistoryResources = 3;
 constexpr char PathTracingHistoryLabel[] = "Path tracing history";
 
 void HandBackPathTracingHistory(PathTracingHistory& history,
                                 Array<RenderHandle>& retired) noexcept {
     HandBackResource(history.color, retired, PathTracingHistoryLabel);
     HandBackResource(history.background, retired, PathTracingHistoryLabel);
+    HandBackResource(history.medium, retired, PathTracingHistoryLabel);
+}
+
+bool IsReadyPathTracingHistory(const RenderHandleTable& handles,
+                               const PathTracingHistory& history) noexcept {
+    return IsReadyResource(handles, history.color) &&
+           IsReadyResource(handles, history.background) &&
+           (history.medium.IsNull() || IsReadyResource(handles, history.medium));
 }
 
 } // namespace
@@ -23,15 +31,14 @@ Result<void> PathTracingHistoryList::BeginFrame(const RenderHandleTable& handles
                                                 Array<RenderHandle>& retired) noexcept {
     // 자리를 먼저 확보한다. 넘기다 실패하면 이미 놓은 handle을 다시 놓게 된다.
     if (auto reserved =
-            retired.TryReserve(retired.Size() + entries_.Size() * PathTracingHistoryTextures);
+            retired.TryReserve(retired.Size() + entries_.Size() * PathTracingHistoryResources);
         !reserved) {
         return reserved;
     }
 
     for (usize index = entries_.Size(); index > 0; --index) {
         PathTracingHistory& history = entries_[index - 1];
-        if (!ContinuesView(views, history.view) || !IsReadyTexture(handles, history.color) ||
-            !IsReadyTexture(handles, history.background)) {
+        if (!ContinuesView(views, history.view) || !IsReadyPathTracingHistory(handles, history)) {
             HandBackPathTracingHistory(history, retired);
             (void)entries_.TryRemoveAt(index - 1);
         }
@@ -57,9 +64,13 @@ Result<void> PathTracingHistoryList::Record(const PathTracingHistory& history,
         return entries_.TryPushBack(history);
     }
 
-    if (auto reserved = retired.TryReserve(retired.Size() + PathTracingHistoryTextures);
+    if (auto reserved = retired.TryReserve(retired.Size() + PathTracingHistoryResources);
         !reserved) {
         return reserved;
+    }
+
+    if (previous->medium == history.medium) {
+        previous->medium = RenderHandle{};
     }
 
     HandBackPathTracingHistory(*previous, retired);

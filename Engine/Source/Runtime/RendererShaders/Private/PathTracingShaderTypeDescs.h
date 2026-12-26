@@ -56,6 +56,14 @@ inline constexpr shader::ShaderTypeDesc ShadeComputeDesc =
 inline constexpr shader::ShaderTypeDesc AccumulateComputeDesc = MakeType(
     PathTracingAccumulateComputeType, "/Engine/Private/PathTracing/PathTracingAccumulate.rsf",
     shader::ShaderStageCompute, SampleLayouts);
+inline constexpr char StartMediumSource[] =
+    "/Engine/Private/PathTracing/PathTracingStartMedium.rsf";
+inline constexpr shader::ShaderTypeDesc StartMediumTraceComputeDesc =
+    MakeType(PathTracingStartMediumTraceComputeType, StartMediumSource, shader::ShaderStageCompute,
+             SampleLayouts);
+inline constexpr shader::ShaderTypeDesc StartMediumGatherComputeDesc =
+    MakeType(PathTracingStartMediumGatherComputeType, StartMediumSource, shader::ShaderStageCompute,
+             SampleLayouts);
 inline constexpr shader::ShaderTypeDesc CompositePixelDesc =
     MakeType(PathTracingCompositePixelType, "/Engine/Private/PathTracing/PathTracingComposite.rsf",
              shader::ShaderStagePixel, CompositeLayouts);

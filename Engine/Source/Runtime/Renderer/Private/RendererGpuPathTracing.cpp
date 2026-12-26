@@ -15,10 +15,10 @@ namespace {
 
 constexpr char PathTracingImageLabel[] = "Path tracing image";
 
-// 이번 그림을 다음 프레임에 넘긴다.
+// 이번 그림을 다음 프레임에 넘긴다. keptMedium은 첫 표본 뒤에 이어 쓰는 카메라의 매질이다.
 Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
                                const PathTracingAccumulation& accumulation,
-                               const PathTracingTargets& traced,
+                               const PathTracingTargets& traced, RenderHandle keptMedium,
                                PathTracingHistoryList& list) noexcept {
     auto color = frame.graph.ExportTexture(traced.color);
     if (!color) {
@@ -29,13 +29,24 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
     history.view = view;
     history.color = color.Value();
     history.accumulation = accumulation;
+    history.medium = keptMedium;
     auto background = frame.graph.ExportTexture(traced.background);
     history.background = background ? background.Value() : RenderHandle{};
-    auto recorded = background ? list.Record(history, frame.retired)
-                               : Result<void>::Failure(background.Error());
+    RenderHandle madeMedium;
+    ErrorCode error = background ? ErrorCode::None : background.Error();
+    if (background && keptMedium.IsNull() && !traced.medium.IsNull()) {
+        auto medium = frame.graph.ExportBuffer(traced.medium, graphics::ResourceAccess::SrvCompute);
+        madeMedium = medium ? medium.Value() : RenderHandle{};
+        history.medium = madeMedium;
+        error = medium ? ErrorCode::None : medium.Error();
+    }
+
+    auto recorded = error == ErrorCode::None ? list.Record(history, frame.retired)
+                                             : Result<void>::Failure(error);
     if (!recorded) {
         HandBackResource(history.color, frame.retired, PathTracingImageLabel);
         HandBackResource(history.background, frame.retired, PathTracingImageLabel);
+        HandBackResource(madeMedium, frame.retired, PathTracingImageLabel);
     }
 
     return recorded;
@@ -95,6 +106,7 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     inputs.renderSize = view.view.renderSize;
     inputs.sample = AdvancePathTracingAccumulation(accumulation, state.Value());
     PathTracingTargets image;
+    RenderHandle keptMedium;
     if (inputs.sample != 0) {
         // 표본이 있었다면 이력도 있다.
         auto color = frame.graph.ImportTexture(history->color, "PathTracingPreviousColor");
@@ -104,19 +116,29 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
             return Result<void>::Failure(!color ? color.Error() : background.Error());
         }
 
-        image = PathTracingTargets{color.Value(), background.Value()};
+        image = PathTracingTargets{color.Value(), background.Value(), {}};
+        keptMedium = history->medium;
+        if (!keptMedium.IsNull()) {
+            auto medium = frame.graph.ImportBuffer(keptMedium, "PathTracingPreviousMedium");
+            if (!medium) {
+                return Result<void>::Failure(medium.Error());
+            }
+
+            image.medium = medium.Value();
+        }
     }
 
     if (inputs.sample < inputs.settings.samplesPerPixel) {
         inputs.historyColor = image.color;
         inputs.historyBackground = image.background;
+        inputs.historyMedium = image.medium;
         auto traced = AddPathTracingPasses(frame, pathTracing_, inputs);
         if (!traced) {
             return Result<void>::Failure(traced.Error());
         }
 
         image = traced.Value();
-        if (auto recorded = RecordPathTracing(frame, view.view.id, accumulation, image,
+        if (auto recorded = RecordPathTracing(frame, view.view.id, accumulation, image, keptMedium,
                                               buffers.pathTracingHistory);
             !recorded) {
             return recorded;

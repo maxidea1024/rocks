@@ -1,32 +1,36 @@
-// 반투명 머티리얼이 광선에 하는 일이다(Docs/Design/RayScene 10.13.2절의 표, UE PathTracingMaterialHitShader.usf). 래스터의
-// 반투명 pass(BasePass/TranslucentPass.rsf)와 같은 합성을 따른다.
+// 빛을 지나게 하는 머티리얼이 광선에 하는 일이다(Docs/Design/RayScene 10.13.2절의 표와 10.14.1절, UE
+// PathTracingMaterialHitShader.usf). 굴절하지 않는 반투명은 래스터의 반투명 pass(BasePass/TranslucentPass.rsf)와 같은 합성을
+// 따른다.
 //
 // include하기 전에 RayTracing/RayMaterialCommon.rsh와 Shading/SurfaceShading.rsh를 include해야 한다. 여러 겹 머티리얼은
 // Layered/LayeredClosurePlacement.rsh도 include하고 LayeredRayMaterialTransparency를 쓴다.
 //
 // 사용 예:
-//   const RayMaterialTransparency look = EvaluateRayMaterialTransparency(inputs, attributes, shading.f0);
-//   surface.emissive *= look.emission;      // 뒤의 빛에는 look.transparency를 곱한다
+//   const RayMaterialTransparency look = EvaluateRayMaterialTransparency(inputs, attributes);
+//   surface.emissive *= look.emission;
+//   StoreRaySurfaceTransparency(output, firstByte, slot, look.behind);
 #pragma once
 
-#include "/Engine/Private/Shading/MicrofacetTerms.rsh"
-#include "/Engine/Private/Shading/ThinTranslucentTransmittance.rsh"
+#include "/Engine/Private/Distortion/DistortionCommon.rsh"
+#include "/Engine/Private/RayTracing/RaySurfaceTransparency.rsh"
 
 #define RAY_MATERIAL_TRANSLUCENT (!MATERIAL_BLEND_OPAQUE && !MATERIAL_BLEND_MASKED)
 
+// 위상 g의 한계다. 1이면 산란한 방향이 하나뿐이다.
+static const float RayWaterPhaseLimit = 0.99;
+// AbsorptionMedium의 투과색을 재는 두께(cm)다.
+static const float RayAbsorptionDepth = 100.0;
+
 struct RayMaterialTransparency {
-    // BRDF와 자체발광에 곱하는 비율이다.
-    float coverage;
+    RaySurfaceTransparency behind;
+    // 자체발광에 곱하는 비율이다.
     float emission;
-    // 뒤의 빛에 곱하는 색이다.
-    float3 transparency;
 };
 
 RayMaterialTransparency OpaqueRayMaterial() {
     RayMaterialTransparency result;
-    result.coverage = 1.0;
+    result.behind = OpaqueRaySurface();
     result.emission = 1.0;
-    result.transparency = float3(0.0, 0.0, 0.0);
     return result;
 }
 
@@ -36,13 +40,13 @@ RayMaterialTransparency OpaqueRayMaterial() {
 RayMaterialTransparency LayeredRayMaterialTransparency(MaterialInputs inputs, LayeredNode root) {
     RayMaterialTransparency result = OpaqueRayMaterial();
 #if MATERIAL_BLEND_ADDITIVE
-    result.transparency = float3(1.0, 1.0, 1.0);
+    result.behind.color = float3(1.0, 1.0, 1.0);
 #elif MATERIAL_BLEND_ALPHA_COMPOSITE
-    result.transparency = (1.0 - saturate(EvaluateMaterialOpacity(inputs))).xxx;
+    result.behind.color = (1.0 - saturate(EvaluateMaterialOpacity(inputs))).xxx;
 #else
-    result.transparency = lerp(float3(1.0, 1.0, 1.0), saturate(root.throughput), saturate(root.coverage));
+    result.behind.color = lerp(float3(1.0, 1.0, 1.0), saturate(root.throughput), saturate(root.coverage));
 #if MATERIAL_BLEND_MODULATE
-    result.coverage = 0.0;
+    result.behind.coverage = 0.0;
     result.emission = 0.0;
 #endif
 #endif
@@ -50,43 +54,95 @@ RayMaterialTransparency LayeredRayMaterialTransparency(MaterialInputs inputs, La
 }
 #endif
 
-// 표면 하나인 머티리얼이다. f0은 얇은 유리만 읽는다.
-RayMaterialTransparency EvaluateRayMaterialTransparency(MaterialInputs inputs, SurfaceAttributes attributes,
-                                                        float3 f0) {
+// 굴절률이다. 굴절률로 꺾이는 방식이 아니면 0이다.
+float RayMaterialIor(MaterialInputs inputs, SurfaceAttributes attributes) {
+    float ior = 0.0;
+#if defined(MATERIAL_REFRACTION_DEPTH_BIAS)
+#if MATERIAL_REFRACTION_INDEX_OF_REFRACTION
+    ior = max(EvaluateMaterialRefractionInput(inputs).x, 0.0);
+#elif MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0
+    ior = DistortionIorFromF0(attributes);
+#endif
+#endif
+    return ior;
+}
+
+// AbsorptionMedium 출력의 소멸 계수(1/cm)다. 출력이 없으면 맑은 유리다.
+float3 RayMaterialExtinction(MaterialInputs inputs) {
+    float3 extinction = float3(0.0, 0.0, 0.0);
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_ABSORPTIONMEDIUMMATERIALOUTPUT0)
+    const float3 color = EvaluateMaterialCustomOutput_AbsorptionMediumMaterialOutput0(inputs).xyz;
+    extinction = -log(clamp(color, 1.0e-8, 1.0)) / RayAbsorptionDepth;
+#endif
+    return extinction;
+}
+
+// 표면 하나인 머티리얼이다.
+RayMaterialTransparency EvaluateRayMaterialTransparency(MaterialInputs inputs, SurfaceAttributes attributes) {
     const float opacity = saturate(EvaluateMaterialOpacity(inputs));
-    RayMaterialTransparency result;
-    result.coverage = opacity;
+    RayMaterialTransparency result = OpaqueRayMaterial();
+    result.behind.coverage = opacity;
+    result.behind.color = (1.0 - opacity).xxx;
     result.emission = opacity;
-    result.transparency = (1.0 - opacity).xxx;
 #if defined(MATERIAL_HAS_TRANSMITTANCE)
-    result.transparency = lerp(float3(1.0, 1.0, 1.0), saturate(EvaluateMaterialTransmittance(inputs)), opacity);
+    result.behind.color = lerp(float3(1.0, 1.0, 1.0), saturate(EvaluateMaterialTransmittance(inputs)), opacity);
 #endif
 #if MATERIAL_BLEND_ADDITIVE
-    result.transparency = float3(1.0, 1.0, 1.0);
+    result.behind.color = float3(1.0, 1.0, 1.0);
 #elif MATERIAL_BLEND_ALPHA_COMPOSITE
-    result.coverage = 1.0;
+    result.behind.coverage = 1.0;
+    result.behind.color = (1.0 - opacity).xxx;
     result.emission = 1.0;
-    result.transparency = (1.0 - opacity).xxx;
 #elif MATERIAL_BLEND_MODULATE
 #if !defined(MATERIAL_HAS_TRANSMITTANCE)
-    result.transparency = max(attributes.emissive, 0.0);
+    result.behind.color = max(attributes.emissive, 0.0);
 #endif
-    result.coverage = 0.0;
+    result.behind.coverage = 0.0;
     result.emission = 0.0;
 #else
+    const float ior = RayMaterialIor(inputs, attributes);
     if (attributes.shadingModel == ShadingModelThinTranslucent) {
         float3 color;
         float surfaceCoverage;
         EvaluateMaterialThinTranslucent(inputs, color, surfaceCoverage);
-        surfaceCoverage = saturate(surfaceCoverage);
-        const float NoV = saturate(abs(dot(inputs.pixelNormal, inputs.cameraVector)) + 1.0e-5);
-        const float3 behind =
-            ThinTranslucentTransmittance(saturate(color), NoV, FresnelSchlick(f0, 1.0, NoV), opacity);
-        result.coverage = opacity * surfaceCoverage;
-        result.emission = result.coverage;
-        result.transparency = lerp(float3(1.0, 1.0, 1.0), behind, surfaceCoverage);
+        result.behind.kind = RaySurfaceKindThin;
+        result.behind.color = saturate(color);
+        result.behind.ior = ior;
+        result.behind.detail = saturate(surfaceCoverage);
+        result.emission = opacity * result.behind.detail;
+    }
+#if MATERIAL_BLEND_TRANSLUCENT
+    if (attributes.shadingModel == ShadingModelDefaultLit && ior > 0.0) {
+        result.behind.kind = RaySurfaceKindSolid;
+        result.behind.color = RayMaterialExtinction(inputs);
+        result.behind.ior = ior;
     }
 #endif
+#endif
+    return result;
+}
+#else
+// 불투명한 블렌드에서 빛을 지나게 하는 것은 물뿐이다.
+RayMaterialTransparency EvaluateRayMaterialTransparency(MaterialInputs inputs, SurfaceAttributes attributes) {
+    RayMaterialTransparency result = OpaqueRayMaterial();
+    if (attributes.shadingModel == ShadingModelSingleLayerWater) {
+        float3 scattering;
+        float3 absorption;
+        float phaseG;
+        float3 colorScale;
+        EvaluateMaterialSingleLayerWater(inputs, scattering, absorption, phaseG, colorScale);
+        scattering = max(scattering, 0.0);
+        const float3 extinction = scattering + max(absorption, 0.0);
+        result.behind.kind = RaySurfaceKindWater;
+        result.behind.color = extinction;
+        result.behind.coverage = 0.0;
+        result.behind.albedo = scattering / max(extinction, 1.0e-20);
+        // 물의 표면은 금속이 아니다.
+        const float root = sqrt(clamp(0.08 * attributes.specular, 0.0, 0.99));
+        result.behind.ior = 2.0 / (1.0 - root) - 1.0;
+        result.behind.detail = clamp(phaseG, -RayWaterPhaseLimit, RayWaterPhaseLimit);
+    }
+
     return result;
 }
 #endif

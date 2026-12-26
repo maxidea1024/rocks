@@ -172,14 +172,21 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // RT7b), 히트를 비추는 CS(8.4절 RT7c), 튕긴 광선을 쏘는 CS(8.4.7절 RT7e), 선형
     // 깊이를 적는 CS(9.2.4절 RT9a), 광선 추적 GI의 CS 다섯(9.3절 RT9b), 경로 추적의 CS 넷과 PS
     // 하나(10장 PT1)가 더해졌다.
-    REQUIRE(types.Size() == 490);
+    REQUIRE(types.Size() == 492);
     CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
     // 광선을 추적하지 못하는 형식은 광선 추적 GI와 경로 추적의 셰이더를 굽지 않는다.
-    const StringView rayTraced[] = {"RayTracedGiRaysCompute",       "RayTracedGiTemporalCompute",
-                                    "RayTracedGiSpatialCompute",    "RayTracedGiIntegrateCompute",
-                                    "RayTracedGiFilterCompute",     "PathTracingCameraRaysCompute",
-                                    "PathTracingTraceCompute",      "PathTracingShadeCompute",
-                                    "PathTracingAccumulateCompute", "PathTracingCompositePixel"};
+    const StringView rayTraced[] = {"RayTracedGiRaysCompute",
+                                    "RayTracedGiTemporalCompute",
+                                    "RayTracedGiSpatialCompute",
+                                    "RayTracedGiIntegrateCompute",
+                                    "RayTracedGiFilterCompute",
+                                    "PathTracingCameraRaysCompute",
+                                    "PathTracingTraceCompute",
+                                    "PathTracingShadeCompute",
+                                    "PathTracingAccumulateCompute",
+                                    "PathTracingCompositePixel",
+                                    "PathTracingStartMediumTraceCompute",
+                                    "PathTracingStartMediumGatherCompute"};
     for (const StringView name : rayTraced) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -1222,7 +1229,7 @@ TEST(RendererShaders_RayOpacityCompilesForSeeThroughMaterials) {
     }
 }
 
-// 히트의 표면 CS는 프로젝트가 켠 쿠킹의 Surface 머티리얼(물과 하늘은 빼고)을 메시와 지형 정점
+// 히트의 표면 CS는 프로젝트가 켠 쿠킹의 Surface 머티리얼(하늘은 빼고)을 메시와 지형 정점
 // 입력마다, 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 8.3.4절).
 TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
     const shader::ShaderTypeDesc* type = FindType(render::RayHitSurfaceComputeType.name);
@@ -1243,6 +1250,8 @@ TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
     MaterialShaderTraits fallback(manager_test::TestAllocator());
     fallback.shadingModels = Bit(ShadingModel::DefaultLit);
     fallback.engineDefaultMaterial = true;
+    MaterialShaderTraits water(manager_test::TestAllocator());
+    water.shadingModels = Bit(ShadingModel::SingleLayerWater);
     for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
                                     StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
         const shader::ShaderFormatFacts facts = FormatFacts(format);
@@ -1271,6 +1280,7 @@ TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
             CHECK(compiles(masked) == (asked && mesh));
             CHECK(compiles(fallback) == (asked && mesh));
             CHECK(compiles(translucent) == (asked && mesh));
+            CHECK(compiles(water) == (asked && mesh));
             CHECK(!compiles(sky));
         }
 

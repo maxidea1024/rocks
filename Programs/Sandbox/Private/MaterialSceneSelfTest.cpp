@@ -414,6 +414,9 @@ enum class TestMaterial : uint8 {
     PolyteMasked,
     PolyteOffset,
     PolyteMotion,
+    // 장면 PA(경로 추적 — RayScene 10.14.8절)의 색 있는 유리와 물이다.
+    PathGlass,
+    PathWater,
     Count
 };
 
@@ -572,7 +575,9 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PolyteAttributes",
     "/Game/Materials/M_PolyteMasked",
     "/Game/Materials/M_PolyteOffset",
-    "/Game/Materials/M_PolyteMotion"};
+    "/Game/Materials/M_PolyteMotion",
+    "/Game/Materials/M_PathGlass",
+    "/Game/Materials/M_PathWater"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -612,7 +617,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
     {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1762,10 +1767,12 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
           specularProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 138, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 140, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -15362,6 +15369,10 @@ render::RenderMaterialId PathTranslucencyMaterialId(PathTranslucencyMaterial mat
         return MaterialIdOf(TestMaterial::ThinTranslucent);
     case PathTranslucencyMaterial::SkyDome:
         return MaterialIdOf(TestMaterial::SkyDome);
+    case PathTranslucencyMaterial::Glass:
+        return MaterialIdOf(TestMaterial::PathGlass);
+    case PathTranslucencyMaterial::Water:
+        return MaterialIdOf(TestMaterial::PathWater);
     }
 
     return MaterialIdOf(TestMaterial::LitConstant);

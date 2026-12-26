@@ -36,7 +36,7 @@ ROCKS_RENDERER_API uint64 RayTerrainShapeStamp(const RenderTerrainTable& table, 
 // 사용 예(RaySceneInstances::Update):
 //   terrain.BeginUpdate(table, views, records);
 //   for (const RaySceneViewDesc& view : views) {
-//       terrain.AddView(input, view, culling, candidates, culled);
+//       terrain.AddView(input, view, culling, candidates, culled, sectionFlags);
 //   }
 //
 // 스레드: 렌더 lane 전용이다.
@@ -66,10 +66,11 @@ public:
                      RaySceneRecords& records) noexcept;
 
     // view에 넣을 component를 고르고 BLAS를 요청하고 후보를 더한다. culled는 거리와 크기로 뺀
-    // 수를 더한다. 오류: 할당 실패(다음 적용이 다시 맞춘다).
+    // 수를 더하고, sectionFlags는 넣은 것의 구획 flag(RayGeometry*)를 합친다. 오류: 할당 실패(다음
+    // 적용이 다시 맞춘다).
     Result<void> AddView(const Input& input, const RaySceneViewDesc& view,
                          const RayCullingView& culling, Array<RayInstanceCandidate>& candidates,
-                         uint32& culled) noexcept;
+                         uint32& culled, uint32& sectionFlags) noexcept;
 
 private:
     struct Row {

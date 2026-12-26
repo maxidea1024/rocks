@@ -56,7 +56,7 @@ MaterialInputs MicroTriangleInputs(uint4 source, uint number, uint cell, uint le
 }
 
 #if RAY_MATERIAL_TRANSLUCENT
-float3 EvaluateMicroTransmission(MaterialInputs inputs) {
+RayTransmissionCell EvaluateMicroTransmission(MaterialInputs inputs) {
 #if defined(MATERIAL_LAYERED_CLOSURES)
     LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
     closures.ambientOcclusion = 1.0;
@@ -65,10 +65,13 @@ float3 EvaluateMicroTransmission(MaterialInputs inputs) {
     frame.cameraVector = inputs.cameraVector;
     frame.normalSign = 1.0;
     frame.mirror = false;
-    return LayeredRayMaterialTransparency(inputs, PlaceLayeredClosures(closures, frame).root).transparency;
+    const RayMaterialTransparency look =
+        LayeredRayMaterialTransparency(inputs, PlaceLayeredClosures(closures, frame).root);
+    return MakeRayTransmissionCell(look.behind, 1.0, float3(0.0, 0.0, 0.0));
 #else
     const SurfaceAttributes attributes = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
-    return EvaluateRayMaterialTransparency(inputs, attributes, MakeShadingParameters(attributes).f0).transparency;
+    return MakeRayTransmissionCell(EvaluateRayMaterialTransparency(inputs, attributes).behind,
+                                   saturate(attributes.roughness), MakeShadingParameters(attributes).f0);
 #endif
 }
 
@@ -84,7 +87,8 @@ void RayOpacityCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
         RayTerrainLodBias = LoadRayMeshTerrainLodBias();
 #endif
         const uint cell = thread & ((1u << (2u * level)) - 1u);
-        const float3 transmission = EvaluateMicroTransmission(MicroTriangleInputs(source, number, cell, level));
+        const RayTransmissionCell transmission =
+            EvaluateMicroTransmission(MicroTriangleInputs(source, number, cell, level));
         const uint word = RayTransmissionWordOf(number, cell, level);
         rayOpacityOutput.Store2(source.w + word * 4u, PackRayTransmission(transmission));
     }

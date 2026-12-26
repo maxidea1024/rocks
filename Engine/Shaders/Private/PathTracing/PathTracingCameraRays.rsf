@@ -40,5 +40,7 @@ void PathTracingCameraRaysCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
         path.width = perspective ? 0.0 : pixelWidth;
         path.spread = perspective ? pixelWidth : 0.0;
         StoreRayPath(rayPathsOutput, slot, path);
+        // 유리나 물 속의 카메라는 그 매질에서 시작한다.
+        StorePathMedium(rayPathsOutput, PathMediumAddress(slot), LoadPathMedium(pathTracingStartMedium, 0u));
     }
 }

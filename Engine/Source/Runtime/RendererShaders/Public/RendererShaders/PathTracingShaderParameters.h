@@ -16,10 +16,10 @@
 // Shared/RaySceneLayout.h이고 채우는 쪽은 Renderer/PathTracingGpu다.
 namespace rocks::render {
 
-// 표본 하나를 구하는 CS 넷과 이력에 섞는 CS의 자원이다(엔진 타입 PathTracingCameraRaysCompute,
-// PathTracingTraceCompute, PathTracingShadeCompute, PathTracingAccumulateCompute). CS마다 제가 쓰는
-// 칸만 묶는다. 광원 자원의 이름은 화면의 직접광과 같고, 광원 데이터는 이 view의 카메라에
-// 상대적이다.
+// 표본 하나를 구하는 CS 셋과 이력에 섞는 CS, 카메라의 매질을 구하는 CS 둘의 자원이다(엔진 타입
+// PathTracingCameraRaysCompute, PathTracingTraceCompute, PathTracingShadeCompute,
+// PathTracingAccumulateCompute, PathTracingStartMedium*Compute). CS마다 제가 쓰는 칸만 묶는다. 광원
+// 자원의 이름은 화면의 직접광과 같고, 광원 데이터는 이 view의 카메라에 상대적이다.
 ROCKS_SHADER_PARAMETERS(Name = "PathTracing")
 struct alignas(16) PathTracingParameters {
     ForwardLightResources forwardLight;
@@ -34,10 +34,13 @@ struct alignas(16) PathTracingParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> raySurfaces;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayPaths;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingLights;
+    // 카메라의 매질이다(PathTracingStartMediumBytes).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingStartMedium;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> pathTracingLightsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> pathTracingStartMediumOutput;
     // 지난 표본까지의 평균 둘(색, 배경의 투과와 깊이)과, 새 표본을 섞은 것이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryBackground;

@@ -47,8 +47,9 @@ struct RaySceneViewInstances {
     ElementRange candidates;
     // 거리와 크기로 뺀 인스턴스 수다.
     uint32 culled = 0;
-    // 광선에 보이는 반투명한 구획이 있다.
+    // 광선에 보이는 반투명한 구획과 물의 구획이 있다.
     bool translucents = false;
+    bool waters = false;
 };
 
 // 장면 하나의 광선 추적 인스턴스와 구획 테이블이다(Docs/Design/RayScene 4.2·4.3절, UE
@@ -116,10 +117,10 @@ private:
         // 움직이는 표면의 자기 BLAS와, 그것을 요청한 때의 generation이다.
         RayDeformedGeometryRef deformed;
         uint32 deformedGeneration = 0;
-        // 마스크 구획이 있다.
-        bool masked = false;
-        // 반투명 구획이 있다.
-        bool translucent = false;
+        // 구획의 flag(RayGeometry*)를 모두 합친 것이다.
+        uint32 sectionFlags = 0;
+        // 물의 구획을 넣었는가를 정한 값이다(pathTraced_).
+        bool pathTraced = false;
         // 불투명도 테이블을 마지막으로 요청한 Update의 번호다.
         uint64 opacityUpdate = 0;
         // 묶음을 마지막으로 요청한 Update의 번호다.
@@ -152,7 +153,8 @@ private:
     // 이번 Update가 고른, 테이블을 쓰는 구획이다(지형의 것도 든다).
     Array<RayMaskedRecord> maskedRecords_;
     uint64 update_ = 0;
-    // 이번 Update에 경로 추적 view가 있다. 반투명 구획의 머티리얼은 그때만 평가한다.
+    // 이번 Update에 경로 추적 view가 있다. 반투명 구획의 머티리얼은 그때만 평가하고, 물의 구획은
+    // 그때만 넣는다.
     bool pathTraced_ = false;
     RaySceneTerrain terrain_;
 };

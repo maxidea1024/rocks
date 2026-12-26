@@ -143,11 +143,7 @@ RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RayS
     surface.emissive = max(attributes.emissive, float3(0.0, 0.0, 0.0));
     surface.opacity = transmits ? saturate(attributes.opacity) : 1.0;
     surface.normal = inputs.pixelNormal;
-#if RAY_MATERIAL_TRANSLUCENT
-    return EvaluateRayMaterialTransparency(inputs, attributes, shading.f0);
-#else
-    return OpaqueRayMaterial();
-#endif
+    return EvaluateRayMaterialTransparency(inputs, attributes);
 }
 #endif
 
@@ -181,8 +177,7 @@ RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot, out RaySurf
     surface.found = true;
     surface.opacity = 1.0;
     const RayMaterialTransparency look = EvaluateRayHitMaterial(inputs, surface);
-    behind.transparency = look.transparency;
-    behind.coverage = look.coverage;
+    behind = look.behind;
     surface.normal = all(MaterialIsFinite(surface.normal)) ? surface.normal : geometryNormal;
     surface.geometryNormal = geometryNormal;
     surface.emissive *= preExposure * look.emission;

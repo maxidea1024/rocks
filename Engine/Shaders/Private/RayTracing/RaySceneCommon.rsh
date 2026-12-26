@@ -43,10 +43,14 @@ struct RaySceneHit {
 
 // 비불투명 후보를 받을지 정한다. 인스턴스의 마스크는 구획들을 모은 것이라 구획마다 다시 본다.
 bool AcceptsRaySection(uint flags, uint mask) {
-    const uint wanted = (flags & RayGeometryTranslucent) != 0u
-                            ? RayMaskTranslucent | RayMaskTranslucentShadow | RayMaskCamera | RayMaskPathIndirect
-                            : RayMaskOpaque | RayMaskOpaqueShadow | RayMaskOpaqueReflection | RayMaskCamera |
-                                  RayMaskPathIndirect;
+    const uint paths = RayMaskCamera | RayMaskPathIndirect;
+    uint wanted = RayMaskOpaque | RayMaskOpaqueShadow | RayMaskOpaqueReflection | paths;
+    if ((flags & RayGeometryWater) != 0u) {
+        wanted = paths;
+    } else if ((flags & RayGeometryTranslucent) != 0u) {
+        wanted = RayMaskTranslucent | RayMaskTranslucentShadow | paths;
+    }
+
     const bool shadowOnly = (mask & ~RayMaskAnyShadow) == 0u;
     return (flags & RayGeometryHidden) == 0u && (mask & wanted) != 0u &&
            (!shadowOnly || (flags & RayGeometryCastShadow) != 0u);
@@ -74,23 +78,8 @@ bool RaySectionCulled(uint sectionFlags, uint rayFlags, bool frontFace) {
            (sectionFlags & RayGeometryTwoSided) == 0u;
 }
 
-// mask는 RayMask*의 조합이다.
-RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
-    SceneRayQuery query;
-    query.TraceRayInline(rayScene, rayFlags, mask, ray);
-    while (query.Proceed()) {
-        if (IsTriangleCandidate(query)) {
-            const RayHit candidate = CandidateHit(query);
-            const uint4 section = rayGeometries[candidate.geometry];
-            if (AcceptsRaySection(section.y, mask) &&
-                !RaySectionCulled(section.y, rayFlags, candidate.frontFace)) {
-                if (RayOpacityBlocks(section, candidate.primitive, candidate.barycentrics)) {
-                    query.CommitNonOpaqueTriangleHit();
-                }
-            }
-        }
-    }
-
+// 추적이 끝난 query가 맞은 자리다.
+RaySceneHit CommittedRaySceneHit(SceneRayQuery query, RayDesc ray) {
     const RayHit committed = CommittedHit(query, ray);
     RaySceneHit hit;
     hit.found = committed.hit;
@@ -119,4 +108,24 @@ RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
     }
 
     return hit;
+}
+
+// mask는 RayMask*의 조합이다.
+RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
+    SceneRayQuery query;
+    query.TraceRayInline(rayScene, rayFlags, mask, ray);
+    while (query.Proceed()) {
+        if (IsTriangleCandidate(query)) {
+            const RayHit candidate = CandidateHit(query);
+            const uint4 section = rayGeometries[candidate.geometry];
+            if (AcceptsRaySection(section.y, mask) &&
+                !RaySectionCulled(section.y, rayFlags, candidate.frontFace)) {
+                if (RayOpacityBlocks(section, candidate.primitive, candidate.barycentrics)) {
+                    query.CommitNonOpaqueTriangleHit();
+                }
+            }
+        }
+    }
+
+    return CommittedRaySceneHit(query, ray);
 }

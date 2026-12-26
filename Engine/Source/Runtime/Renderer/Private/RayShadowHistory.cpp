@@ -54,8 +54,8 @@ Result<void> RayShadowHistoryList::BeginFrame(const RenderHandleTable& handles,
 
     previous_.Clear();
     for (RayShadowHistory& history : latest_) {
-        if (ContinuesView(views, history.view) && IsReadyTexture(handles, history.surface) &&
-            IsReadyTexture(handles, history.signal)) {
+        if (ContinuesView(views, history.view) && IsReadyResource(handles, history.surface) &&
+            IsReadyResource(handles, history.signal)) {
             (void)previous_.TryPushBack(history);
         }
 

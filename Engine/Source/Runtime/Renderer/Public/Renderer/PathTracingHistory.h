@@ -25,6 +25,9 @@ struct PathTracingHistory {
     // 크기는 view 사각형과 같다.
     RenderHandle color;
     RenderHandle background;
+    // 카메라의 매질이다(PathTracingStartMediumBytes — 10.14.4절). 유리도 물도 없는 장면이면
+    // null이다.
+    RenderHandle medium;
     PathTracingAccumulation accumulation;
 };
 
@@ -36,7 +39,7 @@ public:
     PathTracingHistoryList(const PathTracingHistoryList&) = delete;
     PathTracingHistoryList& operator=(const PathTracingHistoryList&) = delete;
 
-    // 이번에 없거나 이어지지 않는(historyReset) view와, 텍스처가 Ready가 아닌 것을 버린다. 버린
+    // 이번에 없거나 이어지지 않는(historyReset) view와, 담은 자원이 Ready가 아닌 것을 버린다. 버린
     // handle은 retired에 넣는다. 오류: 할당 실패(아무것도 바꾸지 않는다).
     Result<void> BeginFrame(const RenderHandleTable& handles, Span<const RenderViewResult> views,
                             Array<RenderHandle>& retired) noexcept;
@@ -44,8 +47,8 @@ public:
     // 없으면 null이다. Record와 BeginFrame, Release를 부르면 무효다.
     PathTracingHistory* Find(ViewId view) noexcept;
 
-    // view의 그림을 바꾼다. 전의 handle은 retired에 넣는다(이번 그래프가 다 읽은 뒤 놓는다). 오류:
-    // 할당 실패(handle은 부른 쪽의 것으로 남는다).
+    // view의 그림을 바꾼다. 전의 handle은 retired에 넣는다(이번 그래프가 다 읽은 뒤 놓는다).
+    // medium은 전과 같은 handle이어도 된다. 오류: 할당 실패(새 handle은 부른 쪽의 것으로 남는다).
     Result<void> Record(const PathTracingHistory& history, Array<RenderHandle>& retired) noexcept;
 
     // 장면을 뺄 때 담은 handle을 모두 retired로 넘긴다.

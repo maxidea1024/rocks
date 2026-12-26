@@ -32,6 +32,10 @@ bool SeesRayTestSection(uint32 flags, bool instanceCastsShadow, uint32 mask) noe
         return false;
     }
 
+    if ((flags & render::RayGeometryWater) != 0) {
+        return (mask & (render::RayMaskCamera | render::RayMaskPathIndirect)) != 0;
+    }
+
     const bool shadow = instanceCastsShadow && (flags & render::RayGeometryCastShadow) != 0;
     if ((flags & render::RayGeometryTranslucent) != 0) {
         return (mask & render::RayMaskTranslucent) != 0 ||

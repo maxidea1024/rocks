@@ -12,14 +12,14 @@ struct RenderMaterial;
 // 규칙이다(Docs/Design/RayScene 1.4절). 메시와 지형이 함께 쓴다.
 //
 // 사용 예(구획마다):
-//   const uint32 flags = RayGeometryFlagsOf(material);
+//   const uint32 flags = RayGeometryFlagsOf(material, view.pathTraced);
 //   AddRaySection(flags, rowFlags, first, firstFlags, traits);
 //   ...
 //   instance.SetHitGroup(record, RayInstanceFlagsOf(traits));
 
 // 머티리얼의 구획 flag(RayGeometry*)다. null이거나 광선 추적 장면에 없는 머티리얼이면
-// RayGeometryHidden이다.
-uint32 RayGeometryFlagsOf(const RenderMaterial* material) noexcept;
+// RayGeometryHidden이다. 물(SingleLayerWater)은 pathTraced일 때만 있다(10.14.6절).
+uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexcept;
 
 // 구획의 둘째 값이다: flags와 히트를 평가할 묶음의 번호(NoRayHitBin이면 없음 — 8.3.1절).
 uint32 RayGeometryValueOf(uint32 flags, uint32 hitBin) noexcept;

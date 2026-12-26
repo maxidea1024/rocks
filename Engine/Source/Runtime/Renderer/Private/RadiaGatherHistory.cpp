@@ -17,12 +17,12 @@ constexpr char RadiaGatherHistoryLabel[] = "Radia gather history";
 
 // 만들지 않은 것은 null이다.
 bool IsReadyOrNull(const RenderHandleTable& handles, RenderHandle texture) noexcept {
-    return texture.IsNull() || IsReadyTexture(handles, texture);
+    return texture.IsNull() || IsReadyResource(handles, texture);
 }
 
 bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& history) noexcept {
     // 깊이는 늘 있고, 나머지는 만든 view만 있다.
-    if (!IsReadyTexture(handles, history.sceneDepth)) {
+    if (!IsReadyResource(handles, history.sceneDepth)) {
         return false;
     }
 

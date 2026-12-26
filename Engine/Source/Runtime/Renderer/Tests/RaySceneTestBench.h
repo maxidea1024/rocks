@@ -41,7 +41,8 @@ enum : uint32 {
     TranslucentMaterial = 3,
     AdditiveMaterial = 4,
     SkyMaterial = 5,
-    WavingMaterial = 6
+    WavingMaterial = 6,
+    WaterMaterial = 7
 };
 
 // 지형이 없는 MainView다.
@@ -73,6 +74,9 @@ inline TestMaterialOptions OptionsOf(uint32 material) noexcept {
         break;
     case WavingMaterial:
         options.usesWpo = true;
+        break;
+    case WaterMaterial:
+        options.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
         break;
     default:
         break;
@@ -114,8 +118,8 @@ struct Bench {
           twoSided(allocator, OptionsOf(TwoSidedMaterial)),
           translucent(allocator, OptionsOf(TranslucentMaterial)),
           additive(allocator, OptionsOf(AdditiveMaterial)), sky(allocator, OptionsOf(SkyMaterial)),
-          waving(allocator, OptionsOf(WavingMaterial)), scene(allocator, Scene),
-          gpu(allocator, GpuSceneDesc{64, 2}), geometries(allocator),
+          waving(allocator, OptionsOf(WavingMaterial)), water(allocator, OptionsOf(WaterMaterial)),
+          scene(allocator, Scene), gpu(allocator, GpuSceneDesc{64, 2}), geometries(allocator),
           opacity(allocator, geometries), hits(allocator), instances(allocator) {
         split.desc.sections = splitSections;
         geometries.SetTriangleBudget(settings.buildTrianglesPerFrame);
@@ -128,6 +132,7 @@ struct Bench {
                 materials.table.Add(MaterialId(AdditiveMaterial), additive.Desc()).IsOk() &&
                 materials.table.Add(MaterialId(SkyMaterial), sky.Desc()).IsOk() &&
                 materials.table.Add(MaterialId(WavingMaterial), waving.Desc()).IsOk() &&
+                materials.table.Add(MaterialId(WaterMaterial), water.Desc()).IsOk() &&
                 meshes.Add(BoxMeshId(0), single.desc).IsOk() &&
                 meshes.Add(BoxMeshId(1), split.desc).IsOk() &&
                 meshes.Add(BoxMeshId(2), skinned.box.desc).IsOk();
@@ -197,6 +202,7 @@ struct Bench {
     TestMaterial additive;
     TestMaterial sky;
     TestMaterial waving;
+    TestMaterial water;
     RenderScene scene;
     GpuScene gpu;
     RayGeometryCache geometries;

@@ -259,6 +259,9 @@ inline constexpr ShaderTypeDesc LayeredDecalProbe =
 inline constexpr ShaderTypeDesc LayeredScatterProbe =
     EngineShaderComputeProbeType("EngineShaderLayeredScatterProbe", "LayeredScatterProbe",
                                  "/Plugin/EngineShaderTests/Layered/LayeredScatterProbes.rsf");
+inline constexpr ShaderTypeDesc PathTracingGlassProbe = EngineShaderComputeProbeType(
+    "EngineShaderPathTracingGlassProbe", "PathTracingGlassProbe",
+    "/Plugin/EngineShaderTests/PathTracing/PathTracingGlassProbes.rsf");
 inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
     "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
     "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");

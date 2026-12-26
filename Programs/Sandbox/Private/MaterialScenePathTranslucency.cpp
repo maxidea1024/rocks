@@ -1,8 +1,10 @@
 #include "MaterialScenePathTranslucency.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 #include <stdio.h>
 
+#include "MaterialScenePathMedium.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialSceneRadiaCommon.h"
 
@@ -34,15 +36,27 @@ const PathTranslucencyBox LayerBoxes[] = {
     {Vec3d(-20.0, 150.0, 310.0), Vec3d(PlateHalf, 130.0, 60.0),
      PathTranslucencyMaterial::Translucent}};
 
+// 하늘 안의 상자 하나다.
+const PathTranslucencyBox GlassBoxes[] = {
+    {Vec3d(-60.0, 50.0, 100.0), Vec3d::Splat(100.0), PathTranslucencyMaterial::Glass}};
+const PathTranslucencyBox WaterBoxes[] = {
+    {Vec3d(-60.0, 50.0, 100.0), Vec3d::Splat(100.0), PathTranslucencyMaterial::Water}};
+// 카메라와 바닥이 모두 유리 안에 있다.
+const PathTranslucencyBox InsideGlassBoxes[] = {
+    {Vec3d(0.0, 0.0, 0.0), Vec3d::Splat(2000.0), PathTranslucencyMaterial::Glass},
+    {Vec3d(0.0, 0.0, -20.0), Vec3d(400.0, 400.0, 20.0), PathTranslucencyMaterial::UnlitConstant}};
+
 // 판은 스스로 빛나지 않아 바닥을 비추지 않는다.
 const PathTranslucencyBox ShadowBoxes[] = {
     {Vec3d(0.0, 0.0, -20.0), Vec3d(400.0, 400.0, 20.0), PathTranslucencyMaterial::LitConstant},
     {Vec3d(130.0, 150.0, 60.0), Vec3d(150.0, 130.0, PlateHalf), PathTranslucencyMaterial::Modulate},
     {Vec3d(-30.0, -130.0, 60.0), Vec3d(150.0, 110.0, PlateHalf),
-     PathTranslucencyMaterial::ThinTranslucent}};
+     PathTranslucencyMaterial::ThinTranslucent},
+    {Vec3d(-150.0, 130.0, 100.0), Vec3d(80.0, 70.0, PlateHalf), PathTranslucencyMaterial::Glass}};
 constexpr usize ShadowFloor = 0;
 constexpr usize ShadowModulate = 1;
 constexpr usize ShadowThin = 2;
+constexpr usize ShadowGlass = 3;
 
 // TestContent의 머티리얼이 갖는 값이다.
 const Vec3d UnlitEmissive(0.25, 0.5, 0.75);
@@ -73,23 +87,9 @@ constexpr uint32 ShadowWrongShare = 20;
 // 해의 반그림자와 픽셀 필터보다 넓다(cm).
 constexpr double ShadowMargin = 15.0;
 
-// 광선이 상자의 앞면으로 들어가는 거리다. 만나지 않으면 음수, 상자 안에서 시작하면 0이다.
 double EnterBox(const PathTranslucencyBox& box, const Vec3d& start, const Vec3d& direction,
                 double margin) noexcept {
-    double enter = 0.0;
-    double leave = 1.0e9;
-    for (uint32 axis = 0; axis < 3; ++axis) {
-        // 0으로 나누지 않게 한다. 이만큼 기울어도 닿는 자리는 그대로다.
-        const double slope = math::Abs(direction[axis]) < 1.0e-9 ? 1.0e-9 : direction[axis];
-        const double half = box.half[axis] + margin;
-        const double relative = start[axis] - box.center[axis];
-        const double first = (-half - relative) / slope;
-        const double second = (half - relative) / slope;
-        enter = math::Max(enter, math::Min(first, second));
-        leave = math::Min(leave, math::Max(first, second));
-    }
-
-    return enter < leave ? enter : -1.0;
+    return EnterPathBox(box, start, direction, margin).distance;
 }
 
 struct LayerLook {
@@ -117,6 +117,8 @@ LayerLook LookOf(PathTranslucencyMaterial material) noexcept {
     case PathTranslucencyMaterial::LitConstant:
     case PathTranslucencyMaterial::ThinTranslucent:
     case PathTranslucencyMaterial::SkyDome:
+    case PathTranslucencyMaterial::Glass:
+    case PathTranslucencyMaterial::Water:
         break;
     }
 
@@ -181,15 +183,52 @@ bool IsEven(Span<const PathTranslucencyBox> boxes, const RadiaCameraRays& rays, 
     return even;
 }
 
-// 그림자 광선은 판의 윗면과 아랫면을 모두 지난다.
-Vec3d ShadowOf(usize plate) noexcept {
+// 색을 thickness번 곱한 것이다.
+Vec3d ColorPower(const Vec3d& color, double thickness) noexcept {
+    using platform::PlatformMath;
+    return Vec3d(PlatformMath::Pow(color.x, thickness), PlatformMath::Pow(color.y, thickness),
+                 PlatformMath::Pow(color.z, thickness));
+}
+
+// 두께가 없는 판의 투과 하나다(10.14.3절). 안에서 되풀이해 반사하는 빛도 더한다.
+double ThinShare(double reflected, double absorbed) noexcept {
+    const double inner = reflected * absorbed;
+    return absorbed * math::Square(1.0 - reflected) / (1.0 - inner * inner);
+}
+
+// M_LitConstant의 바닥에 비친 빛이 이 유리를 지나는 비율이다(10.14.5절): 표면의 거칠기는 F0로 섞은
+// 확산의 1과 자기 거칠기다.
+double CausticShare(double glassRoughness) noexcept {
+    const double metal =
+        math::Clamp((radia_test::LitConstantSpecular().MaxComponent() - 0.08) / 0.32, 0.0, 1.0);
+    const double floor =
+        math::Lerp(1.0, static_cast<double>(radia_test::RadiaSceneRoughness), metal);
+    return (1.0 - glassRoughness * glassRoughness) * math::Clamp(floor - glassRoughness, 0.0, 1.0);
+}
+
+// 그림자 광선은 판의 윗면과 아랫면을 모두 지난다. cosine은 판의 법선과 광선이 이루는 각의 것이다.
+Vec3d ShadowOf(usize plate, double cosine) noexcept {
     Vec3d face = ModulateColor;
+    Vec3d inside = Vec3d::Splat(1.0);
     if (plate == ShadowThin) {
-        const double passed = (1.0 - ThinF0) * (1.0 - ThinF0) * (1.0 - ThinOpacity);
-        face = Vec3d::Splat(1.0 - ThinCoverage) + ThinColor * (passed * ThinCoverage);
+        const double grazing = platform::PlatformMath::Pow(1.0 - cosine, 5.0);
+        const double reflected = math::Lerp(ThinF0, 1.0, grazing);
+        const Vec3d absorbed = ColorPower(ThinColor, 1.0 / cosine);
+        const Vec3d passed(ThinShare(reflected, absorbed.x), ThinShare(reflected, absorbed.y),
+                           ThinShare(reflected, absorbed.z));
+        face = Vec3d::Splat(1.0 - ThinCoverage) + passed * ((1.0 - ThinOpacity) * ThinCoverage);
+    } else if (plate == ShadowGlass) {
+        const PathMediumLook look = PathGlassLook();
+        face = Vec3d::Splat(math::Square(1.0 - PathMediumFresnel(look, cosine)) *
+                            CausticShare(look.roughness));
+        // 굴절하지 않은 광선의 길이로 흡수를 구한다.
+        inside = ColorPower(Vec3d(platform::PlatformMath::Exp(-look.absorption.x),
+                                  platform::PlatformMath::Exp(-look.absorption.y),
+                                  platform::PlatformMath::Exp(-look.absorption.z)),
+                            2.0 * PlateHalf / cosine);
     }
 
-    return face * face;
+    return face * face * inside;
 }
 
 // 광선이 판을 지나는가다. 가장자리에서 가까우면 Unknown이다.
@@ -220,14 +259,15 @@ enum class ShadowGroup : uint8 {
     Open,
     Colored,
     Thin,
+    Glass,
     Through,
     ThroughColored,
     Count
 };
 
-const char* const ShadowGroupNames[] = {"open floor", "modulate shadow", "thin glass shadow",
-                                        "behind the modulate plate",
-                                        "modulate shadow behind its plate"};
+const char* const ShadowGroupNames[] = {
+    "open floor",   "modulate shadow",           "thin glass shadow",
+    "glass shadow", "behind the modulate plate", "modulate shadow behind its plate"};
 
 } // namespace
 
@@ -240,9 +280,37 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = LayerBoxes;
     } else if (content == PathTracingSceneContent::ColoredShadows) {
         boxes = ShadowBoxes;
+    } else if (content == PathTracingSceneContent::Glass) {
+        boxes = GlassBoxes;
+    } else if (content == PathTracingSceneContent::Water) {
+        boxes = WaterBoxes;
+    } else if (content == PathTracingSceneContent::InsideGlass) {
+        boxes = InsideGlassBoxes;
     }
 
     return boxes;
+}
+
+PathBoxFace EnterPathBox(const PathTranslucencyBox& box, const Vec3d& start, const Vec3d& direction,
+                         double margin) noexcept {
+    PathBoxFace face;
+    double enter = 0.0;
+    double leave = 1.0e9;
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        // 0으로 나누지 않게 한다. 이만큼 기울어도 닿는 자리는 그대로다.
+        const double slope = math::Abs(direction[axis]) < 1.0e-9 ? 1.0e-9 : direction[axis];
+        const double half = box.half[axis] + margin;
+        const double relative = start[axis] - box.center[axis];
+        const double first = (-half - relative) / slope;
+        const double second = (half - relative) / slope;
+        const double nearer = math::Min(first, second);
+        face.axis = nearer > enter ? axis : face.axis;
+        enter = math::Max(enter, nearer);
+        leave = math::Min(leave, math::Max(first, second));
+    }
+
+    face.distance = enter < leave ? enter : -1.0;
+    return face;
 }
 
 Mat4d PathTranslucencyTransform(const PathTranslucencyBox& box) noexcept {
@@ -326,31 +394,37 @@ void CheckPathColoredShadows(const PathTracingSceneReadback& run,
 
             const PlateCrossing shadeColored = CrossingOf(ShadowModulate, position, sun.direction);
             const PlateCrossing shadeThin = CrossingOf(ShadowThin, position, sun.direction);
+            const PlateCrossing shadeGlass = CrossingOf(ShadowGlass, position, sun.direction);
             const PlateCrossing seenColored = CrossingOf(ShadowModulate, start, direction);
-            // 얇은 유리는 스스로도 빛을 되비추므로 그 너머는 견주지 않는다.
+            // 유리는 스스로도 빛을 되비추므로 그 너머는 견주지 않는다.
             if (shadeColored == PlateCrossing::Unknown || shadeThin == PlateCrossing::Unknown ||
-                seenColored == PlateCrossing::Unknown ||
-                CrossingOf(ShadowThin, start, direction) != PlateCrossing::Misses) {
+                shadeGlass == PlateCrossing::Unknown || seenColored == PlateCrossing::Unknown ||
+                CrossingOf(ShadowThin, start, direction) != PlateCrossing::Misses ||
+                CrossingOf(ShadowGlass, start, direction) != PlateCrossing::Misses) {
                 continue;
             }
 
             const bool colored = shadeColored == PlateCrossing::Crosses;
             const bool thin = shadeThin == PlateCrossing::Crosses;
+            const bool glass = shadeGlass == PlateCrossing::Crosses;
             const bool through = seenColored == PlateCrossing::Crosses;
             // 두 판을 함께 지난 자리는 견주지 않는다.
-            if (thin && (colored || through)) {
+            if ((thin && glass) || ((thin || glass) && (colored || through))) {
                 continue;
             }
 
             Vec3d light =
                 PathReferenceLight({position, Vec3d(0.0, 0.0, 1.0), direction * -1.0}, sun);
-            light = colored ? light * ShadowOf(ShadowModulate) : light;
-            light = thin ? light * ShadowOf(ShadowThin) : light;
+            light = colored ? light * ShadowOf(ShadowModulate, sun.direction.z) : light;
+            light = thin ? light * ShadowOf(ShadowThin, sun.direction.z) : light;
+            light = glass ? light * ShadowOf(ShadowGlass, sun.direction.z) : light;
             Vec3d expected = light + Vec3d::Splat(radia_test::RadiaSceneEmissive);
             expected = through ? expected * ModulateColor : expected;
             ShadowGroup group = ShadowGroup::Open;
             if (thin) {
                 group = ShadowGroup::Thin;
+            } else if (glass) {
+                group = ShadowGroup::Glass;
             } else if (colored) {
                 group = through ? ShadowGroup::ThroughColored : ShadowGroup::Colored;
             } else if (through) {

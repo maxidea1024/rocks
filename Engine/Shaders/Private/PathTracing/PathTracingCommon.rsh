@@ -7,14 +7,18 @@
 
 #include "/Engine/Private/Math/IntegerHash.rsh"
 #include "/Engine/Private/Math/LowDiscrepancy.rsh"
+#include "/Engine/Private/PathTracing/PathTracingMedium.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
 #include "/Engine/Shared/RaySceneLayout.h"
 
-// 추적 한 번에 쓰는 난수의 쓰임새다. 둘째 값까지 쓰는 것은 PathRandomChoice(광원, 끝내기)와 PathRandomLobe(lobe, 지나치기)다.
+// 추적 한 번에 쓰는 난수의 쓰임새다. 둘째 값까지 쓰는 것은 PathRandomChoice(광원, 끝내기), PathRandomLobe(lobe, 지나치기),
+// PathRandomMedium(매질에서 산란할 거리, 유리인지 보통 표면인지)이다.
 static const uint PathRandomLight = 0u;
 static const uint PathRandomChoice = 1u;
 static const uint PathRandomDirection = 2u;
 static const uint PathRandomLobe = 3u;
-static const uint PathRandomCount = 4u;
+static const uint PathRandomMedium = 4u;
+static const uint PathRandomCount = 5u;
 // 카메라 광선의 자리다. 추적의 번호와 겹치지 않는다.
 static const uint PathRandomCamera = 0x9E3779B9u;
 
@@ -43,4 +47,16 @@ float3 LimitPathLight(float3 light) {
     const float limit = PathTracingRoot.pathTracingScale.y;
     const float brightest = max(light.x, max(light.y, light.z)) * preExposure;
     return limit > 0.0 && brightest > limit ? light * (limit / brightest) : light;
+}
+
+// 광선의 매질이 있는 byte다. 경로의 버퍼에서 모든 RayPath 뒤다.
+uint PathMediumAddress(uint slot) {
+    return PathTracingRoot.pathTracingState.y * RayPathBytes + slot * PathTracingMediumBytes;
+}
+
+// 이 광선이 매질에서 산란할 거리를 고르는 확률이다(PathMediumChoice). 더 튕길 수 없거나 마지막 추적이면 산란하지 않는다.
+float3 PathMediumChoiceOf(RayPath path, PathMedium medium) {
+    const bool scatters =
+        path.bounces < PathTracingRoot.pathTracingState.w && !PathTracingHas(PathTracingLast);
+    return scatters ? PathMediumChoice(medium, path.weight) : float3(0.0, 0.0, 0.0);
 }

@@ -20,7 +20,9 @@ enum class PathTranslucencyMaterial : rocks::uint8 {
     AlphaComposite,
     Modulate,
     ThinTranslucent,
-    SkyDome
+    SkyDome,
+    Glass,
+    Water
 };
 
 struct PathTranslucencyBox {
@@ -30,6 +32,17 @@ struct PathTranslucencyBox {
 };
 
 inline constexpr rocks::uint32 PathTranslucencyMaxBoxes = 6;
+
+// 광선이 상자의 앞면으로 들어가는 거리와 그 면의 축이다. 만나지 않으면 거리가 음수, 상자 안에서
+// 시작하면 0이다.
+struct PathBoxFace {
+    double distance = -1.0;
+    rocks::uint32 axis = 0;
+};
+
+// margin(cm)만큼 키운 상자를 본다.
+PathBoxFace EnterPathBox(const PathTranslucencyBox& box, const rocks::Vec3d& start,
+                         const rocks::Vec3d& direction, double margin) noexcept;
 
 // 반투명 내용이 아니면 비어 있다.
 rocks::Span<const PathTranslucencyBox>

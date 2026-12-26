@@ -38,12 +38,16 @@ struct PathTracingShaders {
     RadiaProbeShaderPass trace;
     RadiaProbeShaderPass shade;
     RadiaProbeShaderPass accumulate;
+    // 카메라의 매질을 구한다(10.14.4절).
+    RadiaProbeShaderPass startMediumTrace;
+    RadiaProbeShaderPass startMediumGather;
     FullscreenPixelShader composite;
     uint32 vertexEntry = NoShaderSetEntry;
 
     bool IsOpen() const noexcept {
         return cameraRays.shader.map != nullptr && trace.shader.map != nullptr &&
                shade.shader.map != nullptr && accumulate.shader.map != nullptr &&
+               startMediumTrace.shader.map != nullptr && startMediumGather.shader.map != nullptr &&
                composite.IsOpen();
     }
 };
@@ -62,12 +66,16 @@ struct PathTracingInputs {
     uint32 sample = 0;
     GraphTexture historyColor;
     GraphTexture historyBackground;
+    // 첫 표본이 구한 카메라의 매질이다. 그때 null이었으면 null이다.
+    GraphBuffer historyMedium;
 };
 
 // 이번 표본까지의 그림이다. 배치는 PathTracingHistory와 같다.
 struct PathTracingTargets {
     GraphTexture color;
     GraphTexture background;
+    // 카메라의 매질이다. 유리도 물도 없는 장면이면 null이다.
+    GraphBuffer medium;
 };
 
 struct PathTracingCompositeInputs {

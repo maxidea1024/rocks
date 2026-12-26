@@ -32,8 +32,9 @@ RenderMaterialId SectionMaterialOf(const RenderScene& scene, const RenderMateria
 
 // 구획의 flag다. 그리지 않는 구획은 RayGeometryHidden이다.
 uint32 SectionFlagsOf(const RenderScene& scene, const RenderMaterialTable& materials, uint32 row,
-                      uint32 section) noexcept {
-    return RayGeometryFlagsOf(materials.Find(SectionMaterialOf(scene, materials, row, section)));
+                      uint32 section, bool pathTraced) noexcept {
+    return RayGeometryFlagsOf(materials.Find(SectionMaterialOf(scene, materials, row, section)),
+                              pathTraced);
 }
 
 } // namespace
@@ -116,7 +117,9 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
             view.pathTraced ? MakeRayKeepingView(view.origin, scene.ViewDistanceScale())
                             : MakeRayCullingView(settings, view.origin, scene.ViewDistanceScale());
         // 빌드 상한이 모자랄 때 땅이 먼저 생기게 지형을 앞에 둔다.
-        if (auto added = terrain_.AddView(terrain, view, culling, candidates_, out.culled);
+        uint32 sectionFlags = 0;
+        if (auto added =
+                terrain_.AddView(terrain, view, culling, candidates_, out.culled, sectionFlags);
             !added) {
             return added;
         }
@@ -170,9 +173,10 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 continue;
             }
 
-            out.translucents = out.translucents || entry.translucent;
-            if ((entry.masked || (entry.translucent && pathTraced_)) &&
-                entry.opacityUpdate != update_) {
+            sectionFlags |= entry.sectionFlags;
+            const uint32 evaluated =
+                RayGeometryMasked | (pathTraced_ ? RayGeometryTranslucent : 0u);
+            if ((entry.sectionFlags & evaluated) != 0 && entry.opacityUpdate != update_) {
                 if (auto requested =
                         RequestOpacity(scene, meshes, materials, settings, opacity, row, gpuRow);
                     !requested) {
@@ -196,6 +200,8 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
             }
         }
 
+        out.translucents = (sectionFlags & RayGeometryTranslucent) != 0;
+        out.waters = (sectionFlags & RayGeometryWater) != 0;
         out.candidates.count = static_cast<uint32>(candidates_.Size()) - out.candidates.first;
         if (auto pushed = views_.TryPushBack(out); !pushed) {
             return pushed;
@@ -237,7 +243,7 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
     const uint64 stamp = scene.MaterialStamp(row);
     if (entry.records.count == geometry.sectionCount && entry.generation == generation &&
         entry.flags == flags && entry.materialStamp == stamp &&
-        entry.geometrySerial == geometry.serial) {
+        entry.geometrySerial == geometry.serial && entry.pathTraced == pathTraced_) {
         return Result<void>::Success();
     }
 
@@ -254,8 +260,7 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
     }
 
     const RenderMesh& mesh = *meshes.Find(geometry.mesh);
-    bool masked = false;
-    bool translucent = false;
+    uint32 combined = 0;
     RayInstanceTraits traits;
     uint32 triangle = geometry.firstTriangle;
     uint32 record = entry.records.first;
@@ -266,20 +271,19 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
             continue;
         }
 
-        const uint32 sectionFlags = SectionFlagsOf(scene, materials, row, section);
+        const uint32 sectionFlags = SectionFlagsOf(scene, materials, row, section, pathTraced_);
         AddRaySection(sectionFlags, flags, record == entry.records.first, firstFlags, traits);
         records_.Set(record, shader::ShaderUint4{triangle, sectionFlags, section, 0});
         opacityRefs_[record] = RayOpacityRef{};
         hitRefs_[record] = RayHitBinRef{};
-        masked = masked || (sectionFlags & RayGeometryMasked) != 0;
-        translucent = translucent || (sectionFlags & RayGeometryTranslucent) != 0;
+        combined |= sectionFlags;
         triangle += triangles;
         ++record;
     }
 
     entry.traits = traits;
-    entry.masked = masked;
-    entry.translucent = translucent;
+    entry.sectionFlags = combined;
+    entry.pathTraced = pathTraced_;
     entry.generation = generation;
     entry.flags = flags;
     entry.materialStamp = stamp;
@@ -359,7 +363,8 @@ Result<void> RaySceneInstances::RequestHits(const RenderScene& scene,
         const RenderMaterial* const material = materials.Find(key.material);
         uint32 bin = NoRayHitBin;
         // 반투명 구획은 경로 추적의 광선만 맞는다.
-        const bool hit = pathTraced_ || (value.y & RayGeometryTranslucent) == 0;
+        const uint32 unseen = RayGeometryHidden | (pathTraced_ ? 0u : RayGeometryTranslucent);
+        const bool hit = (value.y & unseen) == 0;
         if (hit && material != nullptr && RayHitSurfaceNeeded(material->traits)) {
             if (auto requested = hitBins.Request(hitRefs_[record], key); !requested) {
                 return requested;

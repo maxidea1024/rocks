@@ -1,6 +1,6 @@
 // 살아 있는 경로의 광선을 쏘아 맞은 자리를 적는다(엔진 셰이더 타입 PathTracingTraceCompute — Docs/Design/RayScene 10.3절).
 // 첫 추적은 빛의 자리를 비운다. 카메라에서 곧게 온 광선은 처음 맞은 불투명한 면의 깊이를 적는다(반투명한 면은 지나간다).
-// 튕긴 광선이 빗나가면 하늘빛을 더한다.
+// 튕긴 광선이 빗나가면 하늘빛을 더한다. 산란하는 매질 안에서는 표면보다 먼저 산란할 수 있다(10.14.4절).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -27,11 +27,13 @@ float PathDeviceDepth(float3 position) {
     return saturate(clip.z / clip.w);
 }
 
-// 카메라에서 곧게 온 광선만 한 면짜리 구획의 뒷면을 지나친다(10.2절).
-RaySceneHit TracePath(RayPath path) {
+// 카메라에서 곧게 온 광선만 한 면짜리 구획의 뒷면을 지나친다(10.2절). 매질 안의 카메라는 그 매질의 뒷면으로 나가야 하므로
+// 지나치지 않는다.
+RaySceneHit TracePath(RayPath path, PathMedium medium) {
+    const bool passesBackFaces = path.straight && !any(medium.extinction > 0.0);
     const RayDesc ray = MakeRay(path.start, 0.0, path.direction, PathTracingRoot.pathTracingScale.z);
-    return TraceRayScene(ray, path.straight ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE,
-                         path.straight ? RayMaskCamera : RayMaskPathIndirect);
+    return TraceRayScene(ray, passesBackFaces ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE,
+                         path.scattered ? RayMaskPathIndirect : RayMaskCamera);
 }
 
 [numthreads(64, 1, 1)]
@@ -40,23 +42,40 @@ void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gr
     if (slot < PathTracingRoot.pathTracingState.y) {
         const RayPath path = LoadRayPath(rayPaths, slot);
         if (path.alive) {
-            const RaySceneHit hit = TracePath(path);
-            const RayHitPlace place = PathHitPlace(path, hit);
-            StoreRayHitRecord(rayHitsOutput, slot,
-                              MakeRayHitRecord(hit, path.direction, path.width + path.spread * hit.distanceAlong));
+            const PathMedium medium = LoadPathMedium(rayPaths, PathMediumAddress(slot));
+            const RaySceneHit hit = TracePath(path, medium);
+            const float3 choice = PathMediumChoiceOf(path, medium);
+            RayHitRecord record =
+                MakeRayHitRecord(hit, path.direction, path.width + path.spread * hit.distanceAlong);
+            RayHitPlace place = PathHitPlace(path, hit);
+            if (any(choice > 0.0)) {
+                const float along =
+                    ChoosePathMediumDistance(medium, choice, PathTracingRandom(slot, PathRandomMedium).x);
+                if (along < hit.distanceAlong) {
+                    record.found = false;
+                    record.medium = true;
+                    record.distanceAlong = along;
+                    record.coneWidth = path.width + path.spread * along;
+                    place = NoRayHitPlace();
+                    place.position = path.start + path.direction * along;
+                }
+            }
+
+            StoreRayHitRecord(rayHitsOutput, slot, record);
             StoreRayHitPlace(rayHitPlacesOutput, slot, place);
             if (PathTracingHas(PathTracingPrimary)) {
                 pathTracingLightsOutput.Store4(slot * PathTracingLightBytes, uint4(0u, 0u, 0u, 0u));
             }
 
             if (path.straight) {
-                if (hit.found && (hit.flags & RayGeometryTranslucent) == 0u) {
+                if (record.found && (hit.flags & RayGeometryTranslucent) == 0u) {
                     pathTracingLightsOutput.Store(slot * PathTracingLightBytes + 12u,
                                                   asuint(PathDeviceDepth(place.position)));
                 }
-            } else if (!hit.found) {
+            } else if (!record.found && !record.medium) {
                 const float3 light = asfloat(pathTracingLightsOutput.Load3(slot * PathTracingLightBytes));
-                const float3 sky = LimitPathLight(path.weight * RadiaSkyRadiance(path.direction, 0.0));
+                const float3 weight = path.weight * PathMediumTravel(medium, choice, hit.distanceAlong, false);
+                const float3 sky = LimitPathLight(weight * RadiaSkyRadiance(path.direction, 0.0));
                 pathTracingLightsOutput.Store3(slot * PathTracingLightBytes, asuint(light + sky));
             }
         } else {

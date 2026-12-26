@@ -8,13 +8,18 @@
 
 namespace rocks::render {
 
-uint32 RayGeometryFlagsOf(const RenderMaterial* material) noexcept {
+uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexcept {
     if (material == nullptr || material->traits.domain != MaterialDomain::Surface ||
-        SkyPassNeeded(material->traits) || SingleLayerWaterPassNeeded(material->traits)) {
+        SkyPassNeeded(material->traits)) {
         return RayGeometryHidden;
     }
 
-    uint32 flags = 0;
+    const bool water = SingleLayerWaterPassNeeded(material->traits);
+    if (water && !pathTraced) {
+        return RayGeometryHidden;
+    }
+
+    uint32 flags = water ? RayGeometryWater : 0u;
     if (material->traits.blendMode == BlendMode::Masked) {
         flags |= RayGeometryMasked;
     } else if (TranslucentPassNeeded(material->traits)) {
@@ -25,7 +30,9 @@ uint32 RayGeometryFlagsOf(const RenderMaterial* material) noexcept {
         flags |= RayGeometryTwoSided;
     }
 
-    if (material->state.castsShadow && material->traits.blendMode != BlendMode::Additive) {
+    // 물은 그림자를 드리우지 않는다(10.14.5절).
+    if (material->state.castsShadow && !water &&
+        material->traits.blendMode != BlendMode::Additive) {
         flags |= RayGeometryCastShadow;
     }
 
@@ -60,7 +67,8 @@ uint32 PathMaskOf(uint32 rowFlags) noexcept {
 
 void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& firstFlags,
                    RayInstanceTraits& traits) noexcept {
-    constexpr uint32 NonOpaque = RayGeometryMasked | RayGeometryTranslucent | RayGeometryHidden;
+    constexpr uint32 NonOpaque =
+        RayGeometryMasked | RayGeometryTranslucent | RayGeometryHidden | RayGeometryWater;
     if (first) {
         firstFlags = sectionFlags;
     }
@@ -75,7 +83,8 @@ void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& fir
 
     const bool translucent = (sectionFlags & RayGeometryTranslucent) != 0;
     const bool seen = (rowFlags & (RenderInstanceVisible | RenderInstanceIndirectWhileHidden)) != 0;
-    if (seen) {
+    // 물은 경로 추적의 광선에만 보인다.
+    if (seen && (sectionFlags & RayGeometryWater) == 0) {
         traits.mask |= translucent ? RayMaskTranslucent : RayMaskOpaque | RayMaskOpaqueReflection;
     }
 

@@ -5,7 +5,8 @@
 
 // 미리 푼 표와 대조하는 다층 표면 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.5–8.7절 LS2b·
 // LS2c1·LS2f, 8.9절 LS2g1). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과
-// 아래층이 덮거나 덮지 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다.
+// 아래층이 덮거나 덮지 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다. 경로
+// 추적의 유리와 매질의 식(Docs/Design/RayScene 10.14.8절)도 같은 방식의 표라 여기서 돌린다.
 namespace sandbox::engine_shaders {
 
 namespace {
@@ -412,6 +413,36 @@ constexpr TableGroup SpecularProfileLookupGroups[] = {
 
 constexpr float SpecularProfileLookupTolerance = 1.0e-4f;
 
+// 경로 추적의 유리다. 방향은 Snell의 법칙, 유리판은 판 안에서 되풀이하는 빛을 하나씩 더한 값,
+// 매질은 지수 감쇠의 적분이다. 거친 유리의 두 줄은 고른 방향의 평균과 확률의 적분의 차라 0이다.
+constexpr float ExpectedPathTracingGlass[][TableRecordWords] = {
+    {-0.5333333f, 0.0000000f, -0.8459052f, 1.0000000f},
+    {-0.6538348f, 0.0000000f, -0.7566373f, 1.0000000f},
+    {-0.8000000f, 0.0000000f, 0.6000000f, 0.0000000f},
+    {0.0498304f, 0.0408195f, 1.0000000f, 0.0253125f},
+    {0.0000000f, 0.0000000f, 0.0000000f, 0.0000000f},
+    {0.0000000f, 0.0000000f, 0.0000000f, 0.0000000f},
+    {0.0698986f, 0.0492197f, 0.0414747f, 0.0000000f},
+    {0.8305163f, 0.4609844f, 0.1843318f, 0.0000000f},
+    {0.1169492f, 0.0810939f, 0.0711749f, 0.0000000f},
+    {0.7630829f, 0.3703998f, 0.1204890f, 0.3464102f},
+    {0.3541224f, 0.3160603f, 0.2294788f, 0.0000000f},
+    {0.6065307f, 0.3678794f, 0.0820850f, 0.0000000f},
+    {0.6000000f, -0.3000000f, 0.7957747f, 0.0124340f},
+};
+
+constexpr uint32 PathTracingGlassRecords =
+    static_cast<uint32>(sizeof(ExpectedPathTracingGlass) / sizeof(ExpectedPathTracingGlass[0]));
+
+constexpr TableGroup PathTracingGlassGroups[] = {
+    {"smooth directions", 3, 1.0e-3f},
+    {"Fresnel", 4},
+    {"rough sampling matches its density", 6, 5.0e-3f},
+    {"thin slab", 10},
+    {"medium distances", 12, 1.0e-3f},
+    {"phase function", PathTracingGlassRecords, 1.0e-3f},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -518,7 +549,10 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          Span<const TableGroup>(SpecularProfilePackingGroups), GlintPackingTolerance},
         {"LayeredSurface.SpecularProfileLookup", &shaders::LayeredSpecularProfileLookupProbe,
          ExpectedSpecularProfileLookups, SpecularProfileLookupRecords,
-         Span<const TableGroup>(SpecularProfileLookupGroups), SpecularProfileLookupTolerance}};
+         Span<const TableGroup>(SpecularProfileLookupGroups), SpecularProfileLookupTolerance},
+        {"PathTracing.Glass", &shaders::PathTracingGlassProbe, ExpectedPathTracingGlass,
+         PathTracingGlassRecords, Span<const TableGroup>(PathTracingGlassGroups),
+         OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

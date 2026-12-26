@@ -40,12 +40,17 @@ TraceScopeName PathTracingCameraRaysPassName("Renderer.PathTracingCameraRays");
 TraceScopeName PathTracingTracePassName("Renderer.PathTracingTrace");
 TraceScopeName PathTracingShadePassName("Renderer.PathTracingShade");
 TraceScopeName PathTracingAccumulatePassName("Renderer.PathTracingAccumulate");
+TraceScopeName PathTracingStartTracePassName("Renderer.PathTracingStartMediumTrace");
+TraceScopeName PathTracingStartGatherPassName("Renderer.PathTracingStartMediumGather");
 TraceScopeName PathTracingCompositePassName("Renderer.PathTracingComposite");
 
 // 광선마다 가장 큰 칸이 표면이다. 띠의 줄 수를 그것으로 정한다.
 constexpr uint32 PathTracingRayBytes = RaySurfaceBytes + RaySurfaceTransparencyBytes;
+// 경로와 그 매질이다.
+constexpr uint32 PathTracingPathBytes = RayPathBytes + PathTracingMediumBytes;
 static_assert(RayHitRecordBytes <= PathTracingRayBytes && RayHitPlaceBytes <= PathTracingRayBytes &&
-              RayPathBytes <= PathTracingRayBytes && PathTracingLightBytes <= PathTracingRayBytes);
+              PathTracingPathBytes <= PathTracingRayBytes &&
+              PathTracingLightBytes <= PathTracingRayBytes);
 
 using PathTracingRecorder = radia_probe::Recorder<PathTracingParameters, PathTracingConstants>;
 
@@ -60,12 +65,14 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     names.bufferViews[6] = RaySurfacesName;
     names.bufferViews[7] = RayPathsName;
     names.bufferViews[8] = PathTracingLightsName;
+    names.bufferViews[9] = PathTracingStartMediumName;
     names.writableBuffers[0] = RayHitsOutputName;
     names.writableBuffers[1] = RayHitPlacesOutputName;
     names.writableBuffers[2] = RayPathsOutputName;
     names.writableBuffers[3] = PathTracingLightsOutputName;
     names.writableTextures[4] = PathTracingColorOutputName;
     names.writableTextures[5] = PathTracingBackgroundOutputName;
+    names.writableBuffers[6] = PathTracingStartMediumOutputName;
     return names;
 }
 
@@ -87,7 +94,7 @@ Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 r
     PathTracingStreams streams;
     const Request requests[] = {{&streams.hits, RayHitRecordBytes, "PathTracingHits"},
                                 {&streams.places, RayHitPlaceBytes, "PathTracingHitPlaces"},
-                                {&streams.paths, RayPathBytes, "PathTracingPaths"},
+                                {&streams.paths, PathTracingPathBytes, "PathTracingPaths"},
                                 {&streams.lights, PathTracingLightBytes, "PathTracingLights"}};
     for (const Request& request : requests) {
         auto made = radia_lighting::CreateRawBuffer(graph, rays * (request.bytes / sizeof(uint32)),
@@ -152,8 +159,95 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     parameters->pathTracingLightsOutput.view = views.Write(streams.lights);
     parameters->pathTracingColorOutput.view = views.Write(targets.color);
     parameters->pathTracingBackgroundOutput.view = views.Write(targets.background);
+    if (targets.medium.IsNull()) {
+        // 매질이 없는 자리에서 시작한다.
+        constexpr uint8 NoMedium[PathTracingStartMediumBytes] = {};
+        auto none = engine_compute::UploadRawBuffer(graph, NoMedium, "PathTracingNoStartMedium");
+        if (!none) {
+            return Out::Failure(none.Error());
+        }
+
+        parameters->pathTracingStartMedium.view = none.Value();
+    } else {
+        parameters->pathTracingStartMedium.view = views.Read(targets.medium);
+    }
+
     auto made = views.Status();
     return made ? Out::Success(parameters) : Out::Failure(made.Error());
+}
+
+// 광선 rays개의 히트(base.rayHits)에서 표면을 구해 묶은 자원이다. 나머지는 base와 같다.
+Result<const PathTracingParameters*> WithPathTracingSurfaces(const SceneGpuFrame& frame,
+                                                             const PathTracingInputs& inputs,
+                                                             const PathTracingParameters& base,
+                                                             uint32 rays) noexcept {
+    using Out = Result<const PathTracingParameters*>;
+    auto surfaces = inputs.lighting->surfaces->AddSurfaces(
+        frame, base.rayHits.view, rays, RayHitGroups{}, RaySurfaceContent::Transparency);
+    auto* const parameters = frame.graph.AllocateParameters<PathTracingParameters>();
+    if (!surfaces || parameters == nullptr) {
+        return Out::Failure(!surfaces ? surfaces.Error() : ErrorCode::OutOfMemory);
+    }
+
+    *parameters = base;
+    parameters->raySurfaces.view = surfaces.Value();
+    return Out::Success(parameters);
+}
+
+// 카메라에서 위로 쏜 광선 하나가 만나는 유리와 물의 면을 차례로 지나며 카메라의 매질을
+// 구한다(10.14.4절).
+Result<GraphBuffer> AddPathTracingStartMedium(const SceneGpuFrame& frame,
+                                              const PathTracingShaders& shaders,
+                                              const PathTracingInputs& inputs) noexcept {
+    using Out = Result<GraphBuffer>;
+    RenderGraph& graph = frame.graph;
+    auto medium = radia_lighting::CreateRawBuffer(
+        graph, PathTracingStartMediumBytes / sizeof(uint32), "PathTracingStartMedium");
+    auto hit = radia_lighting::CreateRawBuffer(graph, RayHitRecordBytes / sizeof(uint32),
+                                               "PathTracingStartMediumHit");
+    auto* const shared = graph.AllocateParameters<PathTracingParameters>();
+    if (!medium || !hit || shared == nullptr) {
+        return Out::Failure(!medium ? medium.Error() : !hit ? hit.Error() : ErrorCode::OutOfMemory);
+    }
+
+    shared->rayScene.view = inputs.scene.scene;
+    shared->rayGeometries.view = inputs.scene.geometries;
+    shared->rayTriangles.view = inputs.scene.triangles;
+    radia_lighting::GraphViews views(graph);
+    shared->rayHits.view = views.Read(hit.Value());
+    shared->rayHitsOutput.view = views.Write(hit.Value());
+    shared->pathTracingStartMediumOutput.view = views.Write(medium.Value());
+    if (auto made = views.Status(); !made) {
+        return Out::Failure(made.Error());
+    }
+
+    PathTracingConstants constants{};
+    constants.pathTracingState.y = 1;
+    constants.pathTracingScale.z = PathTracingRayLength;
+    const graphics::PipelineBindingNames names = PathTracingNames();
+    const ComputeGroupCount groups{1, 1, 1};
+    PathTracingRecorder recorder(frame, shared, constants, *inputs.bindings);
+    const uint32 layers = inputs.settings.maxTransparentLayers;
+    for (uint32 layer = 0; layer < layers; ++layer) {
+        constants.pathTracingState.z =
+            (layer == 0 ? PathTracingPrimary : 0u) | (layer + 1 == layers ? PathTracingLast : 0u);
+        recorder.SetParameters(shared);
+        recorder.Add(shaders.startMediumTrace, names, PathTracingStartTracePassName, groups);
+        if (auto added = recorder.Status(); !added) {
+            return Out::Failure(added.Error());
+        }
+
+        auto surfaces = WithPathTracingSurfaces(frame, inputs, *shared, 1);
+        if (!surfaces) {
+            return Out::Failure(surfaces.Error());
+        }
+
+        recorder.SetParameters(surfaces.Value());
+        recorder.Add(shaders.startMediumGather, names, PathTracingStartGatherPassName, groups);
+    }
+
+    auto recorded = recorder.Status();
+    return recorded ? Out::Success(medium.Value()) : Out::Failure(recorded.Error());
 }
 
 // 첫 표본은 이력을 읽지 않는다. 그 자리에 묶을 텍스처 하나를 둔다.
@@ -213,16 +307,12 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
             return added;
         }
 
-        auto surfaces = inputs.lighting->surfaces->AddSurfaces(
-            frame, shared.rayHits.view, rays, RayHitGroups{}, RaySurfaceContent::Transparency);
-        auto* const parameters = frame.graph.AllocateParameters<PathTracingParameters>();
-        if (!surfaces || parameters == nullptr) {
-            return Result<void>::Failure(!surfaces ? surfaces.Error() : ErrorCode::OutOfMemory);
+        auto surfaces = WithPathTracingSurfaces(frame, inputs, shared, rays);
+        if (!surfaces) {
+            return Result<void>::Failure(surfaces.Error());
         }
 
-        *parameters = shared;
-        parameters->raySurfaces.view = surfaces.Value();
-        recorder.SetParameters(parameters);
+        recorder.SetParameters(surfaces.Value());
         recorder.Add(shaders.shade, names, PathTracingShadePassName, groups);
     }
 
@@ -307,10 +397,13 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
     };
 
     PathTracingShaders opened;
-    const Request requests[] = {{PathTracingCameraRaysComputeType, opened.cameraRays},
-                                {PathTracingTraceComputeType, opened.trace},
-                                {PathTracingShadeComputeType, opened.shade},
-                                {PathTracingAccumulateComputeType, opened.accumulate}};
+    const Request requests[] = {
+        {PathTracingCameraRaysComputeType, opened.cameraRays},
+        {PathTracingTraceComputeType, opened.trace},
+        {PathTracingShadeComputeType, opened.shade},
+        {PathTracingAccumulateComputeType, opened.accumulate},
+        {PathTracingStartMediumTraceComputeType, opened.startMediumTrace},
+        {PathTracingStartMediumGatherComputeType, opened.startMediumGather}};
     for (const Request& request : requests) {
         auto made = radia_trace::OpenRayPass<PathTracingParameters>(
             allocator, shaders, slots, request.type, 0, PathTracingNames(), request.target);
@@ -377,7 +470,20 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
         return Out::Failure(!color ? color.Error() : background.Error());
     }
 
-    const PathTracingTargets targets{color.Value(), background.Value()};
+    PathTracingTargets targets{color.Value(), background.Value(), inputs.historyMedium};
+    if (inputs.sample == 0) {
+        targets.medium = GraphBuffer{};
+        if ((inputs.scene.translucents || inputs.scene.waters) &&
+            inputs.settings.maxTransparentLayers != 0) {
+            auto medium = AddPathTracingStartMedium(frame, shaders, inputs);
+            if (!medium) {
+                return Out::Failure(medium.Error());
+            }
+
+            targets.medium = medium.Value();
+        }
+    }
+
     const uint32 rows = static_cast<uint32>(inputs.renderSize.y);
     auto streams = CreatePathTracingStreams(graph, static_cast<uint64>(inputs.renderSize.x) *
                                                        static_cast<uint64>(bandRows));

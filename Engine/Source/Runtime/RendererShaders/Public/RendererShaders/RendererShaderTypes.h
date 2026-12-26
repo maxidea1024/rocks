@@ -1418,8 +1418,8 @@ RayOpacityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 머티리얼을 쿠킹하는 형식(rayHitMaterials)에만 있다.
 ROCKS_RENDERERSHADERS_API bool
 RayTransmissionNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
-// RayHitSurfaceCompute: Surface 영역이고 물이나 하늘이 아니다(Docs/Design/RayScene 8.3.3절과
-// 10.13.1절).
+// RayHitSurfaceCompute: Surface 영역이고 하늘이 아니다(Docs/Design/RayScene 8.3.3절과 10.13.1절).
+// 물은 경로 추적의 광선만 맞는다(10.14.6절).
 ROCKS_RENDERERSHADERS_API bool
 RayHitSurfaceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // HitProxyMaterial*·EditorSelectionMaterialPixel: Surface 영역이고 마스크·양면·WPO·PDO 가운데

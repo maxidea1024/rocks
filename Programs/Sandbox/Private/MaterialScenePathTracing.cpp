@@ -4,6 +4,7 @@
 #include <Platform/Memory.h>
 #include <stdio.h>
 
+#include "MaterialScenePathMedium.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialScenePathTranslucency.h"
 #include "MaterialSceneRadiaCommon.h"
@@ -29,6 +30,8 @@ constexpr uint32 PathSceneSamples = 64;
 // 목표 수에 이른 뒤에 더 그리는 수다.
 constexpr uint32 PathSceneIdleFrames = 3;
 constexpr uint32 PathSceneRoomBounces = 4;
+// 유리와 물 상자의 안에서 되풀이해 튕기는 빛이 거의 다 나온다.
+constexpr uint32 PathSceneMediumBounces = 16;
 // 카메라에서 가까운 큰 상자다(radia_test의 물체 번호).
 constexpr uint32 PathSceneBox = 2;
 constexpr uint32 PathSceneDirectional = 0;
@@ -259,6 +262,18 @@ void CheckCoverage(const PathTracingSceneReadback& run, PathTracingSceneCheckFn 
           "scene PA the outline blends with the background by its coverage");
 }
 
+uint32 BouncesOf(PathTracingSceneContent content) noexcept {
+    uint32 bounces = 1;
+    if (content == PathTracingSceneContent::Room) {
+        bounces = PathSceneRoomBounces;
+    } else if (content == PathTracingSceneContent::Glass ||
+               content == PathTracingSceneContent::Water) {
+        bounces = PathSceneMediumBounces;
+    }
+
+    return bounces;
+}
+
 bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
     return !left.IsEmpty() && left.Size() == right.Size() &&
            platform::MemoryEquals(left.Data(), right.Data(), left.Size());
@@ -302,6 +317,12 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "stacked plates with no room for more layers";
     case PathTracingSceneContent::ColoredShadows:
         return "colored shadows";
+    case PathTracingSceneContent::Glass:
+        return "a glass box in an even sky";
+    case PathTracingSceneContent::Water:
+        return "a water box in an even sky";
+    case PathTracingSceneContent::InsideGlass:
+        return "a camera inside glass";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -320,6 +341,9 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::Layers:
     case PathTracingSceneContent::FewLayers:
     case PathTracingSceneContent::ColoredShadows:
+    case PathTracingSceneContent::Glass:
+    case PathTracingSceneContent::Water:
+    case PathTracingSceneContent::InsideGlass:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -328,7 +352,9 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
 }
 
 bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept {
-    return content == PathTracingSceneContent::Furnace || content == PathTracingSceneContent::Room;
+    return content == PathTracingSceneContent::Furnace ||
+           content == PathTracingSceneContent::Room || content == PathTracingSceneContent::Glass ||
+           content == PathTracingSceneContent::Water;
 }
 
 Vec3 PathTracingSceneSky() noexcept {
@@ -345,6 +371,9 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::Furnace:
     case PathTracingSceneContent::Layers:
     case PathTracingSceneContent::FewLayers:
+    case PathTracingSceneContent::Glass:
+    case PathTracingSceneContent::Water:
+    case PathTracingSceneContent::InsideGlass:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -406,8 +435,7 @@ render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
     view.renderPath = content == PathTracingSceneContent::Room ? render::RenderPath::Deferred
                                                                : render::RenderPath::ForwardPlus;
     view.post.pathTracingSamplesPerPixel = PathSceneSamples;
-    view.post.pathTracingMaxBounces =
-        content == PathTracingSceneContent::Room ? PathSceneRoomBounces : 1;
+    view.post.pathTracingMaxBounces = BouncesOf(content);
     view.cut = step.cut;
     return view;
 }
@@ -417,6 +445,11 @@ render::RendererSystemSettings PathTracingSceneSettings(PathTracingSceneContent 
     // CPU 답에는 상한도, 튕긴 뒤에 표면을 거칠게 보는 어림도 없다.
     settings.pathTracing.maxPathIntensity = 0.0f;
     settings.pathTracing.approximateCaustics = false;
+    if (content == PathTracingSceneContent::ColoredShadows) {
+        // 유리의 그림자는 이 어림으로만 빛이 지난다. 여기서는 튕긴 뒤의 표면이 빛을 내지 않는다.
+        settings.pathTracing.approximateCaustics = true;
+    }
+
     if (content == PathTracingSceneContent::FewLayers) {
         settings.pathTracing.maxTransparentLayers = 0;
     }
@@ -445,6 +478,13 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
         break;
     case PathTracingSceneContent::ColoredShadows:
         CheckPathColoredShadows(run, check);
+        break;
+    case PathTracingSceneContent::Glass:
+    case PathTracingSceneContent::Water:
+        CheckPathMediumBox(content, run, check);
+        break;
+    case PathTracingSceneContent::InsideGlass:
+        CheckPathInsideGlass(run, check);
         break;
     default:
         CheckAgainstReference(content, run, check);
