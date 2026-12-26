@@ -1,6 +1,7 @@
 #include "TextServiceTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Module/ModuleEntry.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -27,6 +28,16 @@ constexpr const char* CommandLineTemplate =
     "The culture '{Culture}' given with {Prefix} could not be used ({Error})";
 constexpr const char* ChosenTemplate = "Culture '{Culture}' was chosen from the {Source}";
 constexpr const char* EmptyArgumentTemplate = "{Prefix} has no culture tag";
+constexpr const char* FormatSettingTemplate =
+    "The format culture '{Culture}' from the setting cannot be used ({Error}); trying the next "
+    "choice";
+constexpr const char* FormatOsTemplate =
+    "The OS format culture '{Culture}' cannot be used ({Error}); numbers and dates follow the text "
+    "culture";
+constexpr const char* FormatUntranslatedTemplate =
+    "The OS format culture '{Culture}' has no translation; numbers and dates follow the text "
+    "culture";
+constexpr const char* FormatChosenTemplate = "Numbers and dates use the culture '{Culture}'";
 constexpr const char* TwiceTemplate = "{Prefix} is given more than once";
 
 // Engine 루트에 원문과 ko 번역이 있는 시험 폴더와 서비스다.
@@ -255,6 +266,160 @@ TEST(StartupCulture_CatalogProblemFails) {
     CHECK(logs.Count(LogLevel::Error, NotLoadedTemplate) == 2);
 }
 
+// 서식 언어 고르기의 한 경우다(8.8절 순서). 빈 뷰는 없음이다.
+struct FormatChoiceCase {
+    StringView cultureArgument;
+    StringView formatArgument;
+    StringView setting;
+    StringView formatSetting;
+    StringView osLanguage;
+    StringView osFormat;
+    OsFormatCultureUse use;
+    StringView culture;
+    StringView formatCulture;
+};
+
+// 순서 여섯 단계를 하나씩, 그리고 앞 단계가 뒤를 이기는 짝으로 본다. 어느 경우든 게시는 한 번이다.
+TEST(StartupCulture_ChoosesTheFormatCulture) {
+    constexpr OsFormatCultureUse Game = OsFormatCultureUse::Translated;
+    constexpr OsFormatCultureUse Editor = OsFormatCultureUse::Any;
+    const FormatChoiceCase cases[] = {
+        // 1. 명령줄 서식 언어가 모두를 이긴다.
+        {"--culture=ko", "--format-culture=de", "", "fr", "", "en-GB", Editor, "ko", "de"},
+        {"", "--format-culture=de", "ko", "fr", "", "en-GB", Editor, "ko", "de"},
+        // 2. 명령줄 화면 언어는 설정과 OS의 서식 언어를 덮는다.
+        {"--culture=ko", "", "", "fr", "", "en-GB", Game, "ko", "ko"},
+        {"--culture=ko", "", "", "fr", "", "en-GB", Editor, "ko", "ko"},
+        // 3. 서식 언어 설정이다.
+        {"", "", "ko", "fr", "", "en-GB", Game, "ko", "fr"},
+        {"", "", "", "fr", "ko", "en-GB", Editor, "ko", "fr"},
+        // 4. 화면 언어를 설정이 정했으면 게임은 그것을 따르고 에디터는 OS 지역 서식이다.
+        {"", "", "ko", "", "", "en-GB", Game, "ko", "ko"},
+        {"", "", "ko", "", "", "en-GB", Editor, "ko", "en-GB"},
+        // 설정 언어를 쓸 수 없어 다음으로 갔으면 설정이 정한 것이 아니다.
+        {"", "", "ja", "", "ko", "en-GB", Game, "ko", "en-GB"},
+        // 5. OS 지역 서식은 게임이 번역을 가졌거나 원문 언어일 때, 에디터는 언제나다.
+        {"", "", "", "", "ko", "en-GB", Game, "ko", "en-GB"},
+        {"", "", "", "", "", "ko-KR", Game, "en", "ko-KR"},
+        {"", "", "", "", "", "de-DE", Game, "en", "en"},
+        {"", "", "", "", "", "de-DE", Editor, "en", "de-DE"},
+        // 6. 아무것도 없으면 화면 언어다.
+        {"", "", "", "", "ko", "", Editor, "ko", "ko"},
+        // 쓸 수 없는 설정·OS 값은 다음 순서로 간다.
+        {"", "", "", "xx", "", "en-GB", Game, "en", "en-GB"},
+        {"", "", "", "en-XA", "", "en-GB", Game, "en", "en-GB"},
+        {"", "", "", "", "ko", "xx", Editor, "ko", "ko"},
+    };
+    for (const FormatChoiceCase& row : cases) {
+        StartupFixture fixture;
+        REQUIRE(fixture.ready);
+        uint32 published = 0;
+        REQUIRE(fixture.service->OnTextRevisionChanged().TryAddLambda(
+            [&published](uint64) noexcept { ++published; }));
+        StringView arguments[2];
+        usize argumentCount = 0;
+        for (const StringView argument : {row.cultureArgument, row.formatArgument}) {
+            if (!argument.IsEmpty()) {
+                arguments[argumentCount++] = argument;
+            }
+        }
+
+        const StringView languages[] = {row.osLanguage};
+        StartupCultureRequest request;
+        request.arguments = Span<const StringView>(arguments, argumentCount);
+        request.setting = row.setting;
+        request.formatSetting = row.formatSetting;
+        request.osLanguages = Span<const StringView>(languages, row.osLanguage.IsEmpty() ? 0 : 1);
+        request.osFormatLanguage = row.osFormat;
+        request.osFormats = row.use;
+        REQUIRE(ApplyStartupCulture(*fixture.service, request));
+        CHECK(fixture.service->Culture() == row.culture);
+        CHECK(fixture.service->FormatCulture() == row.formatCulture);
+        CHECK(published == 1);
+    }
+}
+
+// 서식 언어 고르기의 로그다: 못 쓰는 설정·OS 값은 Warning, 번역 없는 OS 지역은 정상이라 Info,
+// 화면 언어와 다르게 고르면 Info 한 줄이다.
+TEST(StartupCulture_LogsTheFormatCulture) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    StartupFixture fixture;
+    REQUIRE(fixture.ready);
+    StartupCultureRequest request;
+    request.formatSetting = "xx";
+    request.osFormatLanguage = "de-DE";
+    REQUIRE(ApplyStartupCulture(*fixture.service, request));
+    CHECK(logs.Count(LogLevel::Warning, FormatSettingTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Info, FormatUntranslatedTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Info, FormatChosenTemplate) == 0);
+
+    request.formatSetting = StringView();
+    request.osFormatLanguage = "xx";
+    REQUIRE(ApplyStartupCulture(*fixture.service, request));
+    CHECK(logs.Count(LogLevel::Warning, FormatOsTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Info, FormatChosenTemplate) == 0);
+
+    request.osFormatLanguage = "en-GB";
+    REQUIRE(ApplyStartupCulture(*fixture.service, request));
+    CHECK(logs.Count(LogLevel::Info, FormatChosenTemplate) == 1);
+
+    // 설정이 화면 언어를 정한 게임은 OS 지역 서식을 쓰지 않으므로 찾지도 알리지도 않는다.
+    request.setting = "ko";
+    request.osFormatLanguage = "de-DE";
+    REQUIRE(ApplyStartupCulture(*fixture.service, request));
+    request.osFormatLanguage = "xx";
+    REQUIRE(ApplyStartupCulture(*fixture.service, request));
+    CHECK(logs.Count(LogLevel::Info, FormatUntranslatedTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Warning, FormatOsTemplate) == 1);
+
+    // 화면 언어 후보를 여럿 거쳐도 한 번만 알린다.
+    const StringView languages[] = {"ja", "fr"};
+    request.setting = StringView();
+    request.osLanguages = Span<const StringView>(languages);
+    request.osFormatLanguage = "de-DE";
+    REQUIRE(ApplyStartupCulture(*fixture.service, request));
+    CHECK(logs.Count(LogLevel::Info, FormatUntranslatedTemplate) == 2);
+}
+
+// 명령줄 서식 언어는 명시 요청이라 쓸 수 없으면 Error와 그 오류이고 게시하지 않는다.
+TEST(StartupCulture_FormatArgumentFailsLoudly) {
+    StringView value = "stale";
+    const StringView given[] = {"--format-culture", "--format-culture=de"};
+    auto found = FindFormatCultureArgument(Span<const StringView>(given), value);
+    REQUIRE(found);
+    CHECK(found.Value());
+    CHECK(value == "de");
+
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    StartupFixture fixture;
+    REQUIRE(fixture.ready);
+    const uint64 before = fixture.service->Acquire().Revision();
+    struct BadArgument {
+        StringView argument;
+        ErrorCode expected;
+    };
+
+    const BadArgument bad[] = {{"--format-culture=", ErrorCode::InvalidArgument},
+                               {"--format-culture=de-", ErrorCode::InvalidArgument},
+                               {"--format-culture=en-XA", ErrorCode::InvalidArgument},
+                               {"--format-culture=xx", ErrorCode::Unsupported}};
+    for (const BadArgument& row : bad) {
+        const StringView arguments[] = {row.argument, "--culture=ko"};
+        CHECK(fixture.Apply(Span<const StringView>(arguments), "", {}).Error() == row.expected);
+    }
+
+    const StringView twice[] = {"--format-culture=de", "--format-culture=de"};
+    CHECK(fixture.Apply(Span<const StringView>(twice), "", {}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error, EmptyArgumentTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Error, CommandLineTemplate) == 3);
+    CHECK(logs.Count(LogLevel::Error, TwiceTemplate) == 1);
+    CHECK(fixture.service->Acquire().Revision() == before);
+    CHECK(fixture.service->Culture() == "en");
+}
+
 // 모듈 진입점: 실행 파일 모듈 표의 TextCatalog 행에 RegisterSettings가 있고(HostSettings가 부르는
 // 경로), 그것이 internationalization 영역과 internationalization.culture를 등록한다. 등록 뒤 대입을
 // 받는다. 두 번 불러도 성공이다(영역 AlreadyExists를 통과).
@@ -275,6 +440,8 @@ TEST(StartupCulture_ModuleEntryRegistersSetting) {
     CHECK(found->registerSettings(context));
     CHECK(context.RegisterConsoleRegion(CultureSettingRegion).Error() == ErrorCode::AlreadyExists);
     CHECK(context.AddAssignment(config::ConfigLayer::Console, "test", CultureSettingName, "ko"));
+    CHECK(context.AddAssignment(config::ConfigLayer::Console, "format", FormatCultureSettingName,
+                                "de"));
 }
 
 // 이 플랫폼의 OS 목록이 CultureTag로 읽힌다(Android 시험 실행기는 등록 전이라 비어 있다).
@@ -287,6 +454,13 @@ TEST(StartupCulture_ReadsOsLanguages) {
 
     for (const StringView language : os.View()) {
         CHECK(CultureTag::Parse(language));
+    }
+
+    OsUiLanguages format;
+    ReadOsFormatLanguage(format);
+    CHECK(format.count <= 1);
+    if (!IsAndroid) {
+        CHECK(CultureTag::Parse(format.First()));
     }
 }
 

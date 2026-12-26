@@ -95,6 +95,10 @@ struct MenuBench {
     bool checked = true;
     // 참이면 File 메뉴 끝에 위젯 칸(Find — 초점 받는 단추)을 더한다.
     bool withWidget = false;
+    // 참이면 File 메뉴 끝에 위젯 칸 하나뿐인 하위 메뉴(Pick)를 더한다.
+    bool withWidgetSubMenu = false;
+    // Save가 메뉴를 닫지 않는다.
+    bool saveKeepsOpen = false;
     SharedPtr<Button> menuWidget;
 
     bool Build() noexcept {
@@ -137,7 +141,8 @@ struct MenuBench {
                     Text::FromValue("Save"),
                     {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ++saved; }),
                      .icon = SaveIcon,
-                     .toolTip = Text::FromValue("Saves the level")},
+                     .toolTip = Text::FromValue("Saves the level"),
+                     .keepsMenuOpen = saveKeepsOpen},
                     {.key = input::Key::S, .control = true});
                 menu.AddEntry(Text::FromValue("Disabled"),
                               {.canExecute = Delegate<bool()>::CreateLambda(
@@ -176,6 +181,14 @@ struct MenuBench {
                     menuWidget = Move(made.Value());
                     menuWidget->SetDesiredSize({60, 16});
                     menu.AddWidget(Text::FromValue("Find"), menuWidget);
+                }
+
+                if (withWidgetSubMenu) {
+                    menu.AddSubMenu(Text::FromValue("Pick"),
+                                    MenuFill::CreateLambda([this](MenuBuilder& sub) noexcept {
+                                        sub.AddWidget(Text(), menuWidget);
+                                        return Result<void>::Success();
+                                    }));
                 }
 
                 return Result<void>::Success();
@@ -502,6 +515,22 @@ TEST(ToolElements_MenuBarOpensSwitchesAndClosesOnExecute) {
     CHECK(bench.bar->OpenIndex() == IndexNone);
 }
 
+// keepsMenuOpen 항목은 고를 때마다 실행하고 메뉴는 그대로다. 다른 항목은 전처럼 닫는다.
+TEST(ToolElements_MenuEntryKeepsMenuOpen) {
+    MenuBench bench;
+    bench.saveKeepsOpen = true;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Click(*bench.bar->Button(0)) && bench.Frame());
+    REQUIRE(bench.FilePanel() != nullptr);
+    REQUIRE(bench.Click(*RowAt(*bench.FilePanel(), 0)) && bench.Frame());
+    CHECK(bench.saved == 1 && bench.FilePanel() != nullptr);
+    REQUIRE(bench.Click(*RowAt(*bench.FilePanel(), 0)) && bench.Frame());
+    CHECK(bench.saved == 2 && bench.FilePanel() != nullptr);
+
+    REQUIRE(bench.Click(*RowAt(*bench.FilePanel(), 7)) && bench.Frame());
+    CHECK(bench.FilePanel() == nullptr);
+}
+
 TEST(ToolElements_MenuWindowChromeHostsMenuBarPopups) {
     // 회귀: 주 메뉴는 창 루트인 WindowChrome의 제목 막대 안에 있다. 위에 Overlay가 없어도 창
     // 테두리가 팝업 층을 받아야 한다.
@@ -642,6 +671,34 @@ TEST(ToolElements_MenuWidgetEntryClosesOpenSubMenu) {
     CHECK(bench.menuWidget->IsPressed());
     REQUIRE(bench.Release(*bench.menuWidget));
     CHECK(bench.bar->Button(0)->IsOpen());
+}
+
+// 항목 없이 위젯 칸만 있는 하위 메뉴를 키보드로 열면 그 위젯이 초점을 받는다. 받을 것이 없으면
+// 열기만 하고 NotFound다.
+TEST(ToolElements_MenuSubMenuFocusesItsWidget) {
+    MenuBench bench;
+    bench.withWidgetSubMenu = true;
+    auto widget = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(widget);
+    bench.menuWidget = Move(widget.Value());
+    bench.menuWidget->SetDesiredSize({60, 16});
+    REQUIRE(bench.Build());
+    REQUIRE(bench.bar->OpenMenu(0, true));
+    REQUIRE(bench.Frame());
+    MenuPanel* panel = bench.FilePanel();
+    REQUIRE(panel);
+    MenuRow& pick = *RowAt(*panel, panel->ChildCount() - 1);
+    REQUIRE(pick.HasSubMenu());
+    REQUIRE(pick.OpenSubMenuFocused(0));
+    REQUIRE(bench.Frame());
+    CHECK(pick.IsOpen() && bench.app.GetFocus(0).Get() == bench.menuWidget.Get());
+
+    REQUIRE(bench.app.SetFocus(0, *panel));
+    panel->SwitchSubMenu(nullptr);
+    REQUIRE(bench.Frame());
+    bench.menuWidget->SetEnabled(false);
+    CHECK(pick.OpenSubMenuFocused(0).Error() == ErrorCode::NotFound);
+    CHECK(pick.IsOpen() && bench.app.GetFocus(0).Get() == panel);
 }
 
 TEST(ToolElements_MenuKeyboardNavigation) {

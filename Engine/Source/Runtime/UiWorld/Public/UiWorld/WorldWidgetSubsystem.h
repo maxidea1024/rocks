@@ -18,6 +18,7 @@ class GameViewportUi;
 
 namespace rocks::ui {
 
+class LaneUiRenderer;
 class WidgetEventCatalog;
 class WidgetTemplate;
 class WorldWidgetComponent;
@@ -33,7 +34,8 @@ class WorldWidgetComponent;
 //   (void)widgets->SetPlayerView(0, view);        // 이 프레임 장면의 시점
 //   (void)widgets->PlaceScreenWidgets();          // 화면 공간 위젯 — viewport.Record 전
 //   (void)widgets->Draw(frame, buffer);           // 월드 공간 위젯 — 장면 pass 전
-//   ... buffer를 렌더 lane에 넘긴다 ...
+//   (void)buffer.AddSurfaces();                   // 창 대상 없이 pass를 닫는다
+//   ... buffer를 장면보다 먼저 그리도록 렌더 lane에 넘긴다 ...
 //
 // 월드 공간 위젯을 다시 그리는 조건(UE UWidgetComponent::ShouldDrawWidget): 보이고, 최근 500 ms
 // 안에 어느 시점의 화면에 들어왔거나(TickWhenOffscreen이거나 첫 그리기면 묻지 않는다), 앞
@@ -58,8 +60,14 @@ public:
 
     // 월드 공간 위젯의 보관 타깃을 만들 렌더러다. 붙이지 않으면(서버·headless) Draw는 아무것도 하지
     // 않는다. 오류: 이미 붙었으면 Busy.
+    //
+    // 장면에 보이려면 World의 렌더 장면과 같은 RenderLane을 쓰는 LaneUiRenderer를 붙인다. 그러면
+    // 그린 위젯을 입힌 면이 장면 메시로 들어간다(WorldWidgetComponent::ShowSurface). 다른
+    // UiRenderer면 타깃에 그리기만 한다(시험용).
+    Result<void> AttachRenderer(LaneUiRenderer& renderer) noexcept;
     Result<void> AttachRenderer(UiRenderer& renderer) noexcept;
-    // 타깃을 모두 돌려주고 렌더러를 뗀다. 마지막 Draw의 buffer를 넘긴 뒤에 부른다.
+    // 면을 장면에서 빼고 타깃을 모두 돌려준 뒤 렌더러를 뗀다. 마지막 Draw의 buffer를 넘긴 뒤에
+    // 부른다.
     void DetachRenderer() noexcept;
 
     // 플레이어(그 GameViewportUi의 layer 번호)의 시점을 정한다. 다시 부를 때까지 남는다. 오류:
@@ -89,16 +97,35 @@ public:
     // 실패.
     Result<uint32> Draw(uint64 frame, UiDrawBuffer& buffer) noexcept;
 
+    // 다음 Draw에서 월드 공간 위젯을 모두 다시 그린다(간격·수동·화면 밖을 묻지 않는다). Draw가 쌓은
+    // pass를 렌더 lane에 넘기지 못했거나, 글리프를 올리지 못했거나, 거리장 글리프가 자리표시에서
+    // 바뀌었을 때 부른다. 렌더 lane이 버린 대상은 Draw가 스스로 다시 그린다.
+    void InvalidateSurfaces() noexcept;
+    // 글자 설정이나 글꼴 언어가 바뀌었다. 위젯마다 다시 셰이핑하고 모두 다시 그린다(위젯마다
+    // Application이 따로라 화면 UI의 InvalidateTextShaping과 별개다).
+    void InvalidateTextShaping() noexcept;
+    // 글리프·아이콘을 올려 오른 텍스처 내용 revision을 지난 것으로 친다(위젯 안의 보관 표면을 괜히
+    // 다시 그리지 않게). beforeUpload는 올리기 전 UiRenderer::TextureContentRevision()이다.
+    void AdvanceTextureContentSeen(uint64 beforeUpload) noexcept;
+
+    // 붙은 렌더러와 게임 화면이다. 붙지 않았으면 null이다. World가 바뀌는 호스트가 프레임마다 보고
+    // 새 World에만 붙인다.
+    UiRenderer* Renderer() const noexcept {
+        return renderer_;
+    }
+
+    GameViewportUi* Viewport() const noexcept {
+        return viewport_;
+    }
+
     // 모든 위젯의 Element를 놓는다(위젯은 남는다). 호스트가 글꼴 서비스를 부수기 전에 부른다 —
     // Element가 셰이퍼를 쓴다. 그 뒤에 그리면 위젯이 앞 셰이퍼로 다시 만들어지므로, 글꼴을 부쉈으면
     // 이 World를 더 그리지 않는다.
     void ReleaseElements() noexcept;
 
-    // component의 보관 타깃과 그 평면의 clip 좌표다(장면 pass가 합성한다). 아직 그리지 않았거나
-    // 위젯이 바뀐 뒤 다시 그리지 않았거나 화면 공간이면 빈 id·NotReady다.
+    // component의 보관 타깃이다. 아직 그리지 않았거나 위젯이 바뀐 뒤 다시 그리지 않았거나 화면
+    // 공간이면 빈 id다.
     UiTextureId Resource(ObjectHandle component) const noexcept;
-    Result<WorldWidgetClipPlane> Project(ObjectHandle component,
-                                         const Mat4d& viewProjection) const noexcept;
     // component의 마지막 프레임 통계다. 그린 적이 없으면 null이다.
     const UiFrameStatistics* Statistics(ObjectHandle component) const noexcept;
 
@@ -196,6 +223,8 @@ private:
     // 위젯 하나를 그린다. 참이면 다시 그렸다.
     Result<bool> DrawEntry(Entry& entry, WorldWidgetComponent& component, uint64 frame,
                            UiDrawBuffer& buffer) noexcept;
+    // 그린 타깃을 component의 면에 입혀 장면에 보인다. 오류: ShowSurface의 오류.
+    Result<void> ShowEntry(const Entry& entry, WorldWidgetComponent& component) noexcept;
     bool IsOnAnyScreen(const WorldWidgetComponent& component) const noexcept;
     // 실패를 이어진 동안 한 번만 남긴다.
     void NoteOutcome(ObjectHandle component, ErrorCode error, const char* action) noexcept;
@@ -205,6 +234,8 @@ private:
     Allocator& allocator_;
     World* world_ = nullptr;
     UiRenderer* renderer_ = nullptr;
+    // renderer_가 LaneUiRenderer면 그것이다(장면이 쓸 렌더 handle을 준다).
+    LaneUiRenderer* laneRenderer_ = nullptr;
     const WidgetEventCatalog* events_ = nullptr;
     // entries_의 준비가 이 캐시를 쓰므로 뒤에 사라져야 한다.
     UniquePtr<Designs> designs_;

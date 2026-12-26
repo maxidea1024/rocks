@@ -49,21 +49,26 @@ float NonSpatializedAmount(float distance, float radiusStart, float radiusEnd) n
 SpatialParams ComputeSpatialParams(const SoundAttenuation& attenuation, uint32 channelCount,
                                    const Vec3d& listenerPosition, const Quatd& listenerRotation,
                                    const Vec3d& sourcePosition, const Quatd& sourceRotation,
-                                   float focusDistanceScale) noexcept {
+                                   float focusDistanceScale,
+                                   const Optional<Vec3d>& attenuationPosition) noexcept {
     SpatialParams params;
     const Vec3d relative = listenerRotation.UnrotateVector(sourcePosition - listenerPosition);
     const Vec3 local(static_cast<float>(relative.x), static_cast<float>(relative.y),
                      static_cast<float>(relative.z));
     const float distance = local.Length();
     if (attenuation.attenuate) {
-        params.attenuationGain =
-            EvaluateShapeAttenuation(attenuation, listenerPosition, sourcePosition, sourceRotation,
-                                     attenuation.distance.distanceScale * focusDistanceScale);
+        params.attenuationGain = EvaluateShapeAttenuation(
+            attenuation, attenuationPosition.ValueOr(listenerPosition), sourcePosition,
+            sourceRotation, attenuation.distance.distanceScale * focusDistanceScale);
     }
 
     // 공기 흡수는 모양과 상관없이 구 반경을 뺀 거리로 본다(UE AD 313–316).
     if (attenuation.attenuateWithLowPass) {
-        const float absorptionDistance = math::Max(distance - attenuation.shapeExtents.x, 0.0f);
+        const float measured =
+            attenuationPosition
+                ? static_cast<float>((sourcePosition - *attenuationPosition).Length())
+                : distance;
+        const float absorptionDistance = math::Max(measured - attenuation.shapeExtents.x, 0.0f);
         params.lowPassHz = AbsorptionFrequency(attenuation, absorptionDistance, false);
         params.highPassHz = AbsorptionFrequency(attenuation, absorptionDistance, true);
     }

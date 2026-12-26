@@ -1,6 +1,10 @@
 #include "GraphToolsTestSupport.h"
 
+#include <ReflectionTestFixtures/AssetTextGatherFixture.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Encoding/Base64.h>
+#include <Localization/Loc.h>
+#include <Localization/TextHistory.h>
 
 #include <stdio.h>
 
@@ -11,6 +15,7 @@ using namespace rocks;
 namespace graph_text_tests_file {
 
 using namespace rocks::nodegraph_tools_test;
+using reflection_fixture::GatherCaption;
 
 // 표본 문서에 리플렉션 속성(Defaults의 입력 기본값 B·Add의 고아 핀 값을 InstancedPoint로)을 더한다.
 bool AddReflectedRecords(ToolsEnv& tools, Sample& sample) noexcept {
@@ -351,7 +356,8 @@ TEST(GraphText_RoundTripsEveryLayoutField) {
     REQUIRE(sample.layout.graphs[0].title.TryAssign("Main graph"));
     NodeLayout& node = sample.layout.graphs[0].nodes[0];
     node.size = Vec2(-0.0f, NumericLimits<float>::Max());
-    node.collapsed = true;
+    node.collapsed = false;
+    node.bodyLive = true;
     node.showAdvanced = true;
     REQUIRE(node.bubble.TryAssign("hint"));
     node.bubbleVisible = true;
@@ -380,6 +386,41 @@ TEST(GraphText_RoundTripsEveryLayoutField) {
     CHECK(SameBytes(DocumentBytes(tools.env, document, layout),
                     DocumentBytes(tools.env, sample.document, sample.layout)));
     CHECK(SameBytes(tools.WriteDocument(document, &layout), text));
+}
+
+// 조합 문구(Localization 4.9절 LZ17)를 담은 속성은 텍스트로 왕복하고, 바깥 문서의 깊이 한도에
+// 가까운 문구는 문서 전체를 실패시키지 않고 바이트 형식으로 쓰인다.
+TEST(GraphText_RoundTripsComposedTexts) {
+    for (const uint32 depth : {1u, MaxTextHistoryDepth - 1}) {
+        ToolsEnv tools;
+        REQUIRE(tools.ready && GeneratedType<GatherCaption>::Register(tools.types));
+        Sample sample(tools.env);
+        REQUIRE(sample.ok);
+        GatherCaption caption;
+        caption.caption = Text::FromValue("deep");
+        for (uint32 level = 0; level < depth; ++level) {
+            caption.caption = Text::Format(Text(Loc("Fixture.Nested", "<{Inner}>")),
+                                           {{"Inner", caption.caption}});
+        }
+
+        auto bytes = tools.Record(caption);
+        PinValueEntry entry(tools.env.allocator);
+        entry.pin = tools.env.pinB;
+        REQUIRE(entry.value.bytes.TryAppend(bytes.View()));
+        REQUIRE(sample.Node(SampleDefaults).inputDefaults.TryPushBack(Move(entry)));
+        REQUIRE(CanonicalizeGraphDocument(sample.document, &sample.layout, tools.env.names,
+                                          tools.env.allocator));
+
+        auto text = tools.WriteDocument(sample.document, &sample.layout);
+        REQUIRE(!text.IsEmpty());
+        CHECK(Contains(TextOf(text), "\"Fixture.Nested\"") == (depth == 1));
+        GraphDocument document(tools.env.allocator);
+        GraphDocumentLayout layout(tools.env.allocator);
+        GraphTextDiagnostics diagnostics(tools.env.allocator);
+        REQUIRE(ReadGraphDocumentJson(tools.context, TextOf(text), document, layout, diagnostics));
+        CHECK(SameBytes(DocumentBytes(tools.env, document, layout),
+                        DocumentBytes(tools.env, sample.document, sample.layout)));
+    }
 }
 
 // 크기 경계·대소문자만 다른 핀·빈 type·조각 키 누락·JSON 중복 키.

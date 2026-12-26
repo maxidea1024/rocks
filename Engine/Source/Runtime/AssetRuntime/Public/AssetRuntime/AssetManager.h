@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetLoader.h>
 #include <AssetRuntime/AssetPackagePreparer.h>
 #include <AssetRuntime/BulkData.h>
+#include <AssetRuntime/LocalizedAssetRedirects.h>
 #include <AssetRuntime/StreamedBulk.h>
 #include <Base/NumericLimits.h>
 #include <Meta/LaneTransfer.h>
@@ -35,7 +36,6 @@ namespace rocks {
 
 class AssetManager;
 class AssetScope;
-class CultureTag;
 
 // 요청이 기다리는 준비 수준이다(비트). Cpu는 객체 공개와 PostLoad까지다. Render는 계약이다
 // (UnsupportedCapability — GPU 자원 준비는 렌더 단계가 정한다).
@@ -730,6 +730,19 @@ public:
     // 맞는 판 폴더가 너무 많음 CapacityExceeded, 할당 실패(LocalizedAssetRedirects::Build —
     // 실패하면 앞 언어 그대로).
     Result<void> SetAssetCulture(const CultureTag& culture) noexcept;
+
+    // SetAssetCulture(culture)와 같되 typeCultures의 타입은 그 언어의 판을 쓴다(Localization 6.5절
+    // LZ11 — UE SetCurrentAssetGroupCulture). 그 언어의 판이 없으면 원본이다. 부를 때마다 테이블
+    // 전체를 다시 정하므로 이어 가려는 타입도 다시 넘긴다. 뷰는 호출 동안만 빌린다.
+    //
+    // 예(글은 한국어, 음성은 영어):
+    //   const AssetTypeCulture voices[] = {{TypeIdOf<SoundWave>(), english}};
+    //   auto set = manager.SetAssetCulture(korean, Span<const AssetTypeCulture>(voices));
+    //
+    // 오류(실패하면 앞 테이블 그대로): SetAssetCulture(culture)의 오류(typeCultures의 언어도 같은
+    // 검사를 받는다), 같은 타입이 두 번 InvalidArgument.
+    Result<void> SetAssetCulture(const CultureTag& culture,
+                                 Span<const AssetTypeCulture> typeCultures) noexcept;
 
     // asset을 지금 에셋 언어로 요청하면 로드할 AssetId다(SetAssetCulture의 해석 테이블 — 판이
     // 있으면 판, 없으면 asset 그대로, 로드하지 않는다). 원본 id와 로드된 객체에서 얻은 판 id를 같은

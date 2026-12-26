@@ -51,6 +51,13 @@ internal static class AndroidPackageTests
             Rejects(WithPackage(cross, new AndroidPackage(name)), "invalid Android package name", $"package name '{name}' accepted");
         }
 
+        // 묶음 문구(Docs/Design/Localization 6.6절)는 키가 있고 서식 인자·제어 문자가 없는 글자다.
+        foreach (PackageText text in new PackageText[] { new("", "Game"), new("Game.AppName", " "), new("Game.AppName", "{Name}"), new("Game.AppName", "a\nb") })
+        {
+            Rejects(WithPackage(cross, package with { DisplayName = text }), "needs a key and a source text", $"package text '{text}' accepted");
+        }
+
+        InputValidation.Validate(WithPackage(cross, package with { DisplayName = PackageText.Loc("Game.AppName", "My Game", note: "Name.") }));
         foreach (string directory in new[] { "Private/Android/Java", Path.Combine(Path.GetTempPath(), "rocks-missing-java-directory") })
         {
             Rejects(WithJava(cross, directory), "AndroidJavaDirectory must be", $"Java directory '{directory}' accepted");

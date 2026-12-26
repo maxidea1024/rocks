@@ -19,6 +19,7 @@
 #include <World/ActorReplication.h>
 #include <World/Component.h>
 #include <World/Physics/HitResult.h>
+#include <World/Pointer/PointerHit.h>
 #include <World/WorldTypes.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -134,7 +135,9 @@ public:
     // allocator는 Registry allocator다(Object 생성 시 주입). 파생 클래스 생성자도 받아서 넘긴다.
     explicit Actor(Allocator& allocator) noexcept
         : actorHit(allocator), actorOverlapBegan(allocator), actorOverlapEnded(allocator),
-          components_(allocator), tags_(allocator)
+          actorPointerPressed(allocator), actorPointerReleased(allocator),
+          actorPointerEntered(allocator), actorPointerLeft(allocator), components_(allocator),
+          tags_(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           label_(allocator), worldLayers_(allocator)
@@ -796,6 +799,41 @@ public:
     Event<WeakObjectRef<Actor>, WeakObjectRef<Actor>> actorOverlapBegan;
     ROCKS_PROPERTY(Category = "Collision", Params = "overlappedActor,otherActor")
     Event<WeakObjectRef<Actor>, WeakObjectRef<Actor>> actorOverlapEnded;
+
+    // 마우스나 손가락이 화면에서 이 Actor를 누르고, 놓고, 가리키기 시작하고, 그만 가리킬 때의
+    // hook이다(UE NotifyActorOnClicked·OnReleased·BeginCursorOver·EndCursorOver와
+    // OnInputTouchBegin·End·Enter·Leave — Docs/Design/TouchInput.ko.md 5.5절). PlayerController의
+    // enableClickEvents·enableMouseOverEvents·enableTouchEvents·enableTouchOverEvents가 켠다. 같은
+    // Actor의 다른 컴포넌트로 옮긴 것은 들어옴·나감이 아니다. 파괴 대기 Actor에는 부르지 않는다.
+    virtual void OnPointerPressed(const PointerHit& pointer) noexcept {
+        (void)pointer;
+    }
+
+    virtual void OnPointerReleased(const PointerHit& pointer) noexcept {
+        (void)pointer;
+    }
+
+    virtual void OnPointerEntered(const PointerHit& pointer) noexcept {
+        (void)pointer;
+    }
+
+    virtual void OnPointerLeft(const PointerHit& pointer) noexcept {
+        (void)pointer;
+    }
+
+    // 같은 자리의 이벤트다(hook 바로 뒤). 리플렉션 바인딩은 저장한다.
+    //
+    // 사용 예:
+    //   (void)lever.actorPointerPressed.TryAddLambda(
+    //       [](WeakObjectRef<Actor> self, const PointerHit& pointer) noexcept { ... });
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedActor,pointer")
+    Event<WeakObjectRef<Actor>, const PointerHit&> actorPointerPressed;
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedActor,pointer")
+    Event<WeakObjectRef<Actor>, const PointerHit&> actorPointerReleased;
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedActor,pointer")
+    Event<WeakObjectRef<Actor>, const PointerHit&> actorPointerEntered;
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedActor,pointer")
+    Event<WeakObjectRef<Actor>, const PointerHit&> actorPointerLeft;
 
     // view target hook이다(UE BecomeViewTarget·EndViewTarget — Docs/Design/EngineRuntime 37.3절).
     // playerController(CameraDirector의 소유자)의 카메라가 이 Actor를 지금 대상이나 전환 도착

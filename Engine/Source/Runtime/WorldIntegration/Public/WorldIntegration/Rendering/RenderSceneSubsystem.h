@@ -6,6 +6,7 @@
 #include <Core/Containers/HashSet.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
@@ -39,6 +40,8 @@ struct RenderLightRead;
 struct TextureRenderInfo;
 
 class RenderSceneConnection;
+class MeshComponent;
+class SceneMesh;
 
 // 렌더 프리미티브 id다(월드 안 — 컴포넌트가 Render 상태로 갖는다).
 struct RenderPrimitiveId {
@@ -63,6 +66,32 @@ enum class EditorSelectionMark : uint8 {
     Subdued,
     // 컴포넌트를 직접 골랐다(UE IsIndividuallySelected). 선택색이고 컴포넌트마다 한 묶음이다.
     SelectedComponent
+};
+
+// 편집 화면이 메시 컴포넌트 하나의 섹션을 보여 주는 방식이다(Docs/Design/Renderer 49.10절 SP-RN2d —
+// UE SectionIndexPreview·MaterialIndexPreview·SelectedEditorSection·SelectedEditorMaterial). 섹션
+// 번호는 lod의 것이고, 음수는 그 값을 쓰지 않는다는 뜻이다.
+struct EditorSectionView {
+    // 섹션 번호(isolatedSection·selectedSection·hiddenSections)가 속한 메시 LOD다. 다른 LOD를
+    // 그리는 동안에는 그 번호를 쓰지 않는다(격리·숨김 없음, 강조 외곽선 없음). 음수면 그리는 LOD를
+    // 가리지 않는다. 머티리얼 슬롯 값은 LOD와 상관없다.
+    int32 lod = -1;
+    // 이 섹션만 그린다.
+    int32 isolatedSection = -1;
+    // 이 머티리얼 슬롯을 쓰는 섹션만 그린다(isolatedSection과 함께 주면 둘 다 맞아야 한다).
+    int32 isolatedMaterial = -1;
+    // 이 섹션만 선택 외곽선을 그린다.
+    int32 selectedSection = -1;
+    // 이 머티리얼 슬롯을 쓰는 섹션만 선택 외곽선을 그린다. 주면 selectedSection은 보지 않는다.
+    int32 selectedMaterial = -1;
+    // 위 값과 따로 더 숨길 섹션이다(메시에 없는 번호는 무시한다). SetEditorSections가 복사한다.
+    Span<const uint32> hiddenSections;
+
+    // 정한 것이 없는가다(모든 섹션을 보통대로 그린다).
+    bool IsDefault() const noexcept {
+        return isolatedSection < 0 && isolatedMaterial < 0 && selectedSection < 0 &&
+               selectedMaterial < 0 && hiddenSections.IsEmpty();
+    }
 };
 
 // 월드의 렌더 장면이다(Docs/Design/Renderer 23.7절 RS0b4b — UE FScene의 게임 쪽 짝). Render 상태를
@@ -143,6 +172,10 @@ public:
     // 그대로 그리고, 새 인스턴스의 추가와 같은 packet에서 뺀다(Docs/Design/RocksStrata 49.5절).
     // 모르는 id는 무동작이다.
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
+    // 런타임 머티리얼을 쓰는 프리미티브·지형이 있는가다. RemovePrimitive 뒤 새것을 기다리며 옛
+    // 모습을 그리는 동안에도 참이다. 머티리얼에 자기 lane 텍스처를 넣은 쪽은 거짓이 될 때까지 살아
+    // 있는 텍스처를 넣어 둔다. 연결이 없으면 거짓이다.
+    bool UsesRuntimeMaterial(RuntimeMaterialId material) const noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
     // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).
@@ -167,6 +200,22 @@ public:
     void SetEditorSelection(ObjectHandle component, EditorSelectionMark mark) noexcept;
     // component의 선택 표시다(테이블에 없으면 None).
     EditorSelectionMark GetEditorSelection(ObjectHandle component) const noexcept;
+    // component의 섹션 격리·숨김·강조를 정한다(49.10절 SP-RN2d). 숨은 섹션은 그림자와 picking을
+    // 포함해 어떤 pass에도 없다. selectedSection·selectedMaterial이 있으면 SetEditorSelection
+    // 표시가 없어도 그 섹션에 외곽선을 그리고, 메시에 없는 번호면 외곽선이 없다. 값은 컴포넌트
+    // handle 표에 남아 LOD·메시가 바뀌어 인스턴스를 다시 만들어도 새 섹션 목록으로 다시 푼다.
+    // 기본값(IsDefault)은 표에서 뺀다. 사라진 컴포넌트의 항목은 Prepare가 지운다. 표 할당 실패는
+    // Error 한 번과 함께 앞 값을 그대로 둔다.
+    //
+    // 사용 예(머티리얼 슬롯 2만 보기, 다시 모두 보기):
+    //   EditorSectionView view;
+    //   view.isolatedMaterial = 2;
+    //   scene->SetEditorSections(component, view);
+    //   scene->SetEditorSections(component, {});
+    void SetEditorSections(ObjectHandle component, const EditorSectionView& view) noexcept;
+    // component의 섹션 값이다(표에 없으면 기본값). hiddenSections는 다음 SetEditorSections·Prepare
+    // 전까지만 유효하다.
+    EditorSectionView GetEditorSections(ObjectHandle component) const noexcept;
     // 선택 표시가 바뀔 때마다 오르는 번호다. 선택에 맞춰 다시 셈하는 시스템이 앞의 값과 견준다.
     uint64 EditorSelectionSerial() const noexcept {
         return selectionSerial_;
@@ -180,6 +229,13 @@ public:
     //       if (auto component = scene->FindComponent(instance)) { ... }
     //   }
     Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const noexcept;
+    // 그 인스턴스가 그리는 메시 LOD다(FindComponent와 같은 조건 — 아니면 비어 있다). 새 LOD를
+    // 기다리는 동안에는 컴포넌트의 RenderLod와 다르다. picking 결과의 섹션 번호가 어느 LOD의 것인지
+    // 가린다.
+    //
+    // 사용 예(섹션 클릭 — 앞 LOD의 답은 버린다):
+    //   if (scene->FindInstanceLod(instance) == shownLod) { select(section); }
+    Optional<uint32> FindInstanceLod(render::RenderInstanceId instance) const noexcept;
     // 지형 id(EditorPickResult::terrains — 45.2.13절 TNR1e)의 지형 component다. 규칙은
     // FindComponent와 같다. AddComponent가 null handle로 넣은 지형은 비어 있다.
     Optional<ObjectHandle> FindTerrainComponent(render::RenderTerrainId terrain) const noexcept;
@@ -308,7 +364,19 @@ public:
                                      RenderVisualizerKind kind) noexcept override;
     // 목록에서 뺀다(모르는 handle은 무동작).
     void RemoveVisualizer(SlotHandle visualizer) noexcept override;
+    void NotifyVisualizersChanged() noexcept override {
+        visualizersChanged_ = true;
+    }
+
     uint32 LiveVisualizers() const noexcept;
+    // 지난번에 부른 뒤로 항목이 들고 나거나 그림이 달라졌는지다. 부르면 지운다. 시각화 항목은
+    // packet의 바뀜에 들지 않으므로, 필요할 때만 그리는 화면(에디터 셸)이 프레임마다 묻는다.
+    bool TakeVisualizersChanged() noexcept {
+        const bool changed = visualizersChanged_;
+        visualizersChanged_ = false;
+        return changed;
+    }
+
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
     void Commit(bool accepted) noexcept;
 
@@ -374,6 +442,11 @@ private:
         RenderMeshKind kind = RenderMeshKind::Static;
         RenderMeshKey mesh{};
         bool meshUsed = false;
+        // 실행 중 만든 메시다(있으면 mesh 대신 이것의 사용자를 잡는다 —
+        // MeshComponent::RuntimeMesh).
+        SharedPtr<SceneMesh> sceneMesh;
+        // 실행 중 메시를 올리지 못한 까닭을 알렸다(매 프레임 다시 하므로 한 번만).
+        bool sceneMeshFailureReported = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
         // 쥔 채 id만 null이다(엔진 기본 머티리얼로 그린다) — 고쳐 저장하면 다시 그린다.
@@ -417,6 +490,11 @@ private:
         uint32 selectionSent = 0;
         uint32 selectionInFlight = 0;
         bool selectionUpdateInFlight = false;
+        // 섹션 값(49.10절 SP-RN2d) 번호다(0 = 값 없음): 렌더러가 받아들인 것, 이번 packet에 실은
+        // 것, 이번 packet에 섹션 상태 갱신을 실었는가다.
+        uint64 sectionRevisionSent = 0;
+        uint64 sectionRevisionInFlight = 0;
+        bool sectionUpdateInFlight = false;
 
         // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
         bool IsDrawn() const noexcept {
@@ -429,6 +507,28 @@ private:
     struct EditorSelection {
         EditorSelectionMark mark = EditorSelectionMark::None;
         ObjectHandle group;
+    };
+
+    // 컴포넌트 하나의 섹션 값이다(EditorSectionView의 소유본). revision은 정할 때의
+    // selectionSerial_이라 테이블 전체에서 겹치지 않는다.
+    struct EditorSections {
+        explicit EditorSections(Allocator& allocator) noexcept : hiddenSections(allocator) {
+        }
+
+        EditorSectionView View() const noexcept;
+
+        // 강조할 섹션이 있는가다(외곽선을 켠다).
+        bool HasHighlight() const noexcept {
+            return selectedSection >= 0 || selectedMaterial >= 0;
+        }
+
+        int32 lod = -1;
+        int32 isolatedSection = -1;
+        int32 isolatedMaterial = -1;
+        int32 selectedSection = -1;
+        int32 selectedMaterial = -1;
+        Array<uint32> hiddenSections;
+        uint64 revision = 0;
     };
 
     // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source
@@ -575,6 +675,15 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
+    // 실행 중 만든 메시(MeshComponent::RuntimeMesh)를 잡고 준비됐는지 본다.
+    bool PrepareRuntimeMesh(MeshComponent& component, const SharedPtr<SceneMesh>& mesh,
+                            Primitive& primitive) noexcept;
+    // component의 section 머티리얼을 잡고 모두 준비됐는지 본다. slots는 section마다의 머티리얼
+    // 슬롯이고 비어 있으면 section 번호가 슬롯이다.
+    bool PrepareSectionMaterials(MeshComponent& component, usize sections, Span<const uint32> slots,
+                                 Primitive& primitive) noexcept;
+    // 대신하려던 옛 인스턴스를 뺀다(그릴 메시가 없다).
+    void DropPredecessor(Primitive& primitive) noexcept;
     // World에 꽂은 접점을 모두 뗀다.
     void ClearWorldScenes(World& world) noexcept;
     // 로그에 적을 머티리얼 에셋이다(런타임 머티리얼이면 부모).
@@ -651,8 +760,18 @@ private:
     Result<render::RenderInstanceId> AllocateInstance() noexcept;
     // component의 지금 선택 표시다(테이블이 비면 찾지 않는다).
     EditorSelectionMark EditorSelectionOf(ObjectHandle component) const noexcept;
-    // 지금 표시의 렌더 플래그다(RenderInstanceEditorSelectionMask 비트, 없으면 0).
-    uint32 EditorSelectionFlagsOf(ObjectHandle component) const noexcept;
+    // component의 섹션 값이다(없으면 null).
+    const EditorSections* EditorSectionsOf(ObjectHandle component) const noexcept;
+    // 지금 표시의 렌더 플래그다(RenderInstanceEditorSelectionMask 비트, 없으면 0). sections는 그
+    // 컴포넌트의 섹션 값이다(지형처럼 섹션이 없으면 null).
+    uint32 EditorSelectionFlagsOf(ObjectHandle component,
+                                  const EditorSections* sections = nullptr) const noexcept;
+    // 렌더러가 받아들인 살아 있는 인스턴스의 프리미티브다(아니면 null).
+    const Primitive* FindInstance(render::RenderInstanceId instance) const noexcept;
+    // sections를 프리미티브의 지금 메시 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. 켜진
+    // bit가 없으면 비어 있다. 오류: arena 할당 실패.
+    Result<Span<const uint8>> BuildSectionStates(FrameArena& arena, const Primitive& primitive,
+                                                 const EditorSections* sections) const noexcept;
 
     // 지형 삽입 텍스처 하나다(키는 handle slot — RenderTextureRef 값과 같다).
     struct TerrainTexture {
@@ -798,6 +917,7 @@ private:
 
     Array<Visualizer> visualizers_;
     Array<uint32> freeVisualizers_;
+    bool visualizersChanged_ = false;
     Array<render::RenderSimpleLine> visualizerLines_;
     Array<render::RenderSimpleTriangle> visualizerTriangles_;
     Array<render::RenderSimpleSprite> visualizerSprites_;
@@ -832,10 +952,12 @@ private:
     usize captureRemovesInFlight_ = 0;
     usize localFogVolumeRemovesInFlight_ = 0;
     usize heterogeneousVolumeRemovesInFlight_ = 0;
-    // 편집 선택 표시 테이블(49.5절 SP-RN2b — None이 아닌 것만)과 바뀐 번호다. 받아들여진 packet이
-    // 본 번호와 다르면 BuildChanges가 보낸 인스턴스의 표시를 다시 본다.
+    // 편집 선택 표시 테이블(49.5절 SP-RN2b — None이 아닌 것만)·섹션 값 테이블(49.10절 SP-RN2d —
+    // 기본값이 아닌 것만)과 두 테이블이 바뀐 번호다. 받아들여진 packet이 본 번호와 다르면
+    // BuildChanges가 보낸 인스턴스의 표시와 섹션 값을 다시 본다.
     HashMap<ObjectHandle, EditorSelection> editorSelections_;
     EditorSelectionOutlineIds editorOutlines_;
+    HashMap<ObjectHandle, EditorSections> editorSections_;
     uint64 selectionSerial_ = 0;
     uint64 selectionSerialInFlight_ = 0;
     uint64 selectionSerialSent_ = 0;

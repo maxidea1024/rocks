@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "function",
+      "name": "rocks::PlayerListenerSystem::ClearAttenuationOverride",
+      "id": "815e96b9f186451ebd55d67fadf49012",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlayerListenerSystem::ClearListenerOverride",
+      "id": "11a191c3c5ff4337b5d984f566523cd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlayerListenerSystem::SetAttenuationOverride",
+      "id": "4afa682808e542f7aac2bb296f2aafee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlayerListenerSystem::SetListenerOverride",
+      "id": "66ae212781b44ea6a49b1aa30daf6ebb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlayerListenerSystem",
+      "id": "53afb0fcabb84d90865a9f8910b87b5e",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

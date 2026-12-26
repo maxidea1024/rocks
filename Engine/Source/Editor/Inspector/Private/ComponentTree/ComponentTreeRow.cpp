@@ -171,9 +171,7 @@ Result<void> ComponentTreeRow::ShowEditorName() noexcept {
         return Result<void>::Success();
     }
 
-    const TextContextProvider* provider = DefaultTextContextProvider();
-    const TextContextSnapshot context =
-        provider != nullptr ? provider->Acquire() : TextContextSnapshot::Source();
+    const TextContextSnapshot context = CurrentTextContext();
     auto shown = ResolveText(name_, context);
     if (!shown) {
         return Result<void>::Failure(shown.Error());

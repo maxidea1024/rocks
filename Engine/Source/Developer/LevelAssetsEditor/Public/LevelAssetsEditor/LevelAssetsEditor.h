@@ -76,10 +76,14 @@ RegisterLevelPlacementRemap(AssetTypeHookTable& table, TypeId elementType,
 // Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N3). 원소의 스키마 안 Soft 필드는 본문
 // 인코딩이 이미 세므로 payload byte 안처럼 인코딩이 보지 못하는 값만 낸다.
 struct LevelPlacementSoftValuesHook {
-    // element(등록한 타입의 원소)의 Soft 값을 out(빈 배열로 들어온다)에 담는다. 순서·중복은
-    // 자유다. 오류: payload 손상 CorruptData, 할당 실패 등(그대로 저장·쿠킹의 오류가 된다).
-    Result<void> (*collect)(Allocator& allocator, const InstancedStruct<>& element,
-                            Array<SoftObjectRef<>>& out) noexcept = nullptr;
+    // element(등록한 타입의 원소)의 Soft 쓰임을 uses에 합친다. uses는 앞 원소의 쓰임을 담고 있고,
+    // 들어올 때와 나갈 때 모두 (asset, 경로) byte 순 정렬·같은 값 하나다(WorldBody
+    // MergeWorldBodySoftUses를 쓰면 지켜진다). 게임에서 읽는 값은 plain, EditorOnly 필드에만 있는
+    // 값은 editorOnly다. types는 payload의 타입을 찾는 표다. 오류: payload 손상 CorruptData, 할당
+    // 실패 등(그대로 저장·쿠킹의 오류가 된다).
+    Result<void> (*collect)(Allocator& allocator, TypeRegistry& types,
+                            const InstancedStruct<>& element,
+                            Array<WorldBodySoftUse>& uses) noexcept = nullptr;
 };
 
 // 레벨 저장·쿠킹이 배치 원소 타입의 Soft 값 수집 hook을 찾는 타입별 확장 종류다(AssetTypeHooks::
@@ -101,21 +105,19 @@ RegisterLevelPlacementSoftValues(AssetTypeHookTable& table, TypeId elementType,
                                  const LevelPlacementSoftValuesHook& hook) noexcept;
 
 // placements(Level 배치 기록)의 원소마다 그 타입의 Soft 값 수집 hook(table의
-// LevelPlacementSoftValuesExtension)을 불러 값을 out 끝에 더한다(순서·중복 자유 — 저장은
-// AddWorldBodyPlainSoftUses로 합친다). 원소가 있는데 hook이 없는 타입(table null 포함)은 타입마다
-// Warning(원소 수)을 남기고 건너뛴다. 빈 원소는 건너뛴다(배치 sync가 버린다). 레벨 저장(N4)과
-// 쿠킹(N6)이 부른다.
+// LevelPlacementSoftValuesExtension)을 불러 쓰임을 uses에 합친다(uses는 빈 배열이거나
+// WorldBodyEncodeResult::softUses처럼 정렬·같은 값 하나여야 하고 결과도 그렇다). 원소가 있는데
+// hook이 없는 타입(table null 포함)은 타입마다 Warning(원소 수)을 남기고 건너뛴다. 빈 원소는
+// 건너뛴다(배치 sync가 버린다). 레벨 저장(N4)과 쿠킹(N6)이 부른다.
 //
 // 사용 예:
-//   Array<SoftObjectRef<>> values(allocator);
-//   auto done = CollectLevelPlacementSoftValues(allocator, set.Hooks(), level.Placements(),
-//   values);
+//   auto done = CollectLevelPlacementSoftValues(allocator, types, set.Hooks(), level.Placements(),
+//                                               encoded.softUses);
 //
-// 오류: hook의 오류(Error 로그), 할당 실패. 실패하면 out에 일부가 더해졌을 수 있다.
-ROCKS_LEVELASSETSEDITOR_API Result<void>
-CollectLevelPlacementSoftValues(Allocator& allocator, const AssetTypeHookTable* table,
-                                Span<const InstancedStruct<>> placements,
-                                Array<SoftObjectRef<>>& out) noexcept;
+// 오류: hook의 오류(Error 로그), 할당 실패. 실패하면 uses에 일부가 더해졌을 수 있다.
+ROCKS_LEVELASSETSEDITOR_API Result<void> CollectLevelPlacementSoftValues(
+    Allocator& allocator, TypeRegistry& types, const AssetTypeHookTable* table,
+    Span<const InstancedStruct<>> placements, Array<WorldBodySoftUse>& uses) noexcept;
 
 // 배치 원소가 더하는 노드 타입 수집 hook이다(LevelPlacementTypesExtension의 확장 값 — Docs/Design/
 // Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 레벨 저장이 LevelAsset::placementTypes에 모으고 색인 태그

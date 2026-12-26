@@ -34,18 +34,27 @@ uint32 FindInput(Span<const LodInput> inputs, uint32 lod) noexcept {
     return MeshNoIndex;
 }
 
+// 생성 LOD lod가 줄일 원본 LOD 번호다(자기 자신일 수 있다). 원본 없는 LOD 0이면 MeshNoIndex다.
+uint32 ReductionBaseOf(const StaticMeshSourceLod& source, uint32 lod) noexcept {
+    if (!source.hasSource && lod == 0) {
+        return MeshNoIndex;
+    }
+
+    // UE FStaticMeshBuilder::Build — 원본이 없으면 제 LOD를 기준으로 할 수 없다.
+    const uint32 last = source.hasSource ? lod : lod - 1;
+    return static_cast<uint32>(
+        math::Clamp(source.reduction.baseLod, int32{0}, static_cast<int32>(last)));
+}
+
 // 생성 LOD input이 무엇을 줄일지 정한다. 줄일 기준이 없으면 거짓이다.
 bool ChooseReductionBase(const StaticMesh& mesh, Span<const LodInput> inputs,
                          LodInput& input) noexcept {
     const StaticMeshSourceLod& lod = mesh.sourceLods[input.sourceLod];
-    if (!lod.hasSource && input.sourceLod == 0) {
+    const uint32 wanted = ReductionBaseOf(lod, input.sourceLod);
+    if (wanted == MeshNoIndex) {
         return false;
     }
 
-    // UE FStaticMeshBuilder::Build — 원본이 없으면 제 LOD를 기준으로 할 수 없다.
-    const uint32 last = lod.hasSource ? input.sourceLod : input.sourceLod - 1;
-    const uint32 wanted =
-        static_cast<uint32>(math::Clamp(lod.reduction.baseLod, int32{0}, static_cast<int32>(last)));
     input.reduces = true;
     if (wanted == input.sourceLod) {
         return true;
@@ -84,6 +93,25 @@ bool IsReductionBase(Span<const LodInput> inputs, usize index) noexcept {
     }
 
     return false;
+}
+
+LodData FindLodData(const StaticMesh& mesh, uint32 lod) noexcept {
+    const StaticMeshSourceLod& source = mesh.sourceLods[lod];
+    if (!IsStaticMeshLodGenerated(source)) {
+        return LodData{lod, false};
+    }
+
+    if (source.hasBakedSource) {
+        return LodData{lod, true};
+    }
+
+    // 기준은 자기 자신이거나 앞 LOD라 끝난다.
+    const uint32 base = static_mesh_lod_inputs::ReductionBaseOf(source, lod);
+    if (base == MeshNoIndex) {
+        return LodData{};
+    }
+
+    return base == lod ? LodData{lod, false} : FindLodData(mesh, base);
 }
 
 Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<LodInput>& inputs,

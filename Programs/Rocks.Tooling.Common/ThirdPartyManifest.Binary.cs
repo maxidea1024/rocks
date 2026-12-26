@@ -150,8 +150,8 @@ public sealed partial record ThirdPartyManifest
         return $"{platform}-{architecture}";
     }
 
-    private static readonly Regex CommitText = new("^[0-9a-f]{40}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-    private static readonly Regex VersionText = new("^[0-9A-Za-z][0-9A-Za-z.+-]*$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex CommitText = new("^[0-9a-f]{40}$", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
+    private static readonly Regex VersionText = new("^[0-9A-Za-z][0-9A-Za-z.+-]*$", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // binary의 커밋한 공개 헤더 묶음이다. build 출처에서는 모두 있어야 하고 sdk·system에서는 없어야 한다.
     private static readonly string[] BinaryHeaderFields =

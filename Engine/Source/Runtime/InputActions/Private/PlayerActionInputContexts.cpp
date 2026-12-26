@@ -39,7 +39,7 @@ Result<void> PlayerActionInput::RequestRebuild(const ContextOptions& options) no
     // 즉시 다시 만들기가 실패해도 등록·제거는 반영되었으므로 성공이다. 예약이 남아 다음
     // ApplyPendingChanges가 다시 시도하고 그 결과로 실패를 알린다(4.1절).
     if (options.forceImmediately) {
-        (void)Rebuild(nullptr, 0);
+        (void)Rebuild(nullptr, 0, nullptr);
     }
 
     return Result<void>::Success();
@@ -157,8 +157,9 @@ void PlayerActionInput::SetUserSettings(InputUserSettings* settings) noexcept {
     rebuildPending_ = true;
 }
 
-Result<void> PlayerActionInput::ApplyPendingChanges(const InputState& state,
-                                                    uint32 gamepad) noexcept {
+Result<void>
+PlayerActionInput::ApplyPendingChanges(const InputState& state, uint32 gamepad,
+                                       const TouchGestureRecognizer* gestures) noexcept {
     // 사용자 설정이 바뀌었으면 다시 만든다(UE OnSettingsChanged → RequestRebuildControlMappings).
     if (settings_ != nullptr && settings_->Revision() != settingsRevision_) {
         rebuildPending_ = true;
@@ -168,7 +169,7 @@ Result<void> PlayerActionInput::ApplyPendingChanges(const InputState& state,
         return Result<void>::Success();
     }
 
-    return Rebuild(&state, gamepad);
+    return Rebuild(&state, gamepad, gestures);
 }
 
 InputBindingView PlayerActionInput::Binding(usize index) const noexcept {

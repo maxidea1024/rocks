@@ -34,11 +34,22 @@ constexpr ui::VectorImageKey EditorViewportPerformanceIcon =
     ui::VectorImageKey::FromPath("Viewport/Performance");
 constexpr ui::VectorImageKey EditorViewportSettingsIcon =
     ui::VectorImageKey::FromPath("Viewport/Settings");
+// gizmo 모드 단추의 아이콘이다(42.8절 5 — UE select·TransformMove·TransformRotate·TransformScale
+// 자리). 순서는 EditorViewportGizmoMode 값 순서다.
+constexpr ui::VectorImageKey EditorViewportGizmoModeIcons[] = {
+    ui::VectorImageKey::FromPath("Viewport/Select"),
+    ui::VectorImageKey::FromPath("Viewport/TransformMove"),
+    ui::VectorImageKey::FromPath("Viewport/TransformRotate"),
+    ui::VectorImageKey::FromPath("Viewport/TransformScale"),
+};
+static_assert(sizeof(EditorViewportGizmoModeIcons) / sizeof(EditorViewportGizmoModeIcons[0]) ==
+              static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1);
 // 콤보 툴팁이다(UE UnrealEdViewportToolbar — Camera·View Modes는 글이 지금 값이다).
 constexpr TextLiteral EditorViewportCameraToolTip =
     Loc("EditorViewport.Toolbar.CameraToolTip", "Camera type and movement options");
 constexpr TextLiteral EditorViewportViewModesToolTip =
     Loc("EditorViewport.Toolbar.ViewModesToolTip", "View mode options");
+constexpr TextLiteral EditorViewportShowMenuLabel = Loc("EditorViewport.Toolbar.Show", "Show");
 constexpr TextLiteral EditorViewportShowToolTip =
     Loc("EditorViewport.Toolbar.ShowToolTip", "Show flags related to the current viewport");
 constexpr TextLiteral EditorViewportPerformanceToolTip =
@@ -294,13 +305,15 @@ Text ViewModeLabelOf(const EditorViewportView& view) noexcept {
 
 Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
                       const EditorViewportToolbarTarget& target) noexcept {
-    // Grid 뒤에 쓰는 쪽의 토글이 선다(37.14절 5 — 다른 show flag는 렌더러에 생길 때 더한다).
-    menu.BeginSection(Text(EditorViewportCommonShowFlagsHeading));
-    AddViewportCommand(menu, target, EditorViewportToggleGridCommand, ui::MenuCheckKind::Check);
-    for (const Guid id : target.showCommands) {
-        AddViewportCommand(menu, target, id, ui::MenuCheckKind::Check);
+    if (target.showMenu != nullptr && target.showMenu->IsBound()) {
+        if (auto filled = target.showMenu->Execute(menu); !filled) {
+            return filled;
+        }
     }
 
+    // 다른 show flag는 렌더러에 생길 때 더한다(37.14절 5).
+    menu.BeginSection(Text(EditorViewportCommonShowFlagsHeading));
+    AddViewportCommand(menu, target, EditorViewportToggleGridCommand, ui::MenuCheckKind::Check);
     return Result<void>::Success();
 }
 
@@ -357,7 +370,11 @@ Result<void> AppendEditorViewportToolbar(ui::ToolBarBuilder& bar, Allocator& all
         return added;
     }
 
-    return AppendEditorViewportSettingsCombos(bar, allocator, target);
+    if (auto added = AppendEditorViewportPerformanceCombo(bar, allocator, target); !added) {
+        return added;
+    }
+
+    return AppendEditorViewportSettingsCombo(bar, allocator, target);
 }
 
 Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
@@ -368,7 +385,7 @@ Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& 
 
     // 콤보 글은 지금 값이다(UE GetCameraSubmenuLabelFromViewportType·GetViewModesSubmenuLabel —
     // 바뀌면 쓰는 쪽이 툴바를 다시 짓는다). Show·Performance and Scalability·Settings는
-    // 아이콘만이다 (UE CreateShowSubmenu LabelOverride 빈 글).
+    // 아이콘만이고 넘침 메뉴에서 이름이 보인다(UE CreateShowSubmenu LabelOverride 빈 글).
     const EditorViewportView& viewport = *target.view;
     bar.AddComboButton(Text(EditorViewportTypeCommandOf(viewport.ViewportType()).label),
                        EditorViewportCameraIcon, MakeViewportMenu(allocator, target, &FillCamera),
@@ -377,26 +394,43 @@ Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& 
                        MakeViewportMenu(allocator, target, &FillViewModes),
                        Text(EditorViewportViewModesToolTip));
     bar.AddSeparator();
-    bar.AddComboButton(Text(), EditorViewportShowIcon,
-                       MakeViewportMenu(allocator, target, &FillShow),
-                       Text(EditorViewportShowToolTip));
+    bar.AddIconComboButton(Text(EditorViewportShowMenuLabel), EditorViewportShowIcon,
+                           MakeViewportMenu(allocator, target, &FillShow),
+                           Text(EditorViewportShowToolTip));
     return Result<void>::Success();
 }
 
 Result<void>
-AppendEditorViewportSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
-                                   const EditorViewportToolbarTarget& target) noexcept {
+AppendEditorViewportPerformanceCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                     const EditorViewportToolbarTarget& target) noexcept {
     if (target.view == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    bar.AddComboButton(Text(), EditorViewportPerformanceIcon,
-                       MakeViewportMenu(allocator, target, &FillPerformance),
-                       Text(EditorViewportPerformanceToolTip));
-    bar.AddComboButton(Text(), EditorViewportSettingsIcon,
-                       MakeViewportMenu(allocator, target, &FillSettings),
-                       Text(EditorViewportSettingsToolTip));
+    bar.AddIconComboButton(Text(EditorViewportPerformanceToolTip), EditorViewportPerformanceIcon,
+                           MakeViewportMenu(allocator, target, &FillPerformance),
+                           Text(EditorViewportPerformanceToolTip));
     return Result<void>::Success();
+}
+
+Result<void> AppendEditorViewportSettingsCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                               const EditorViewportToolbarTarget& target) noexcept {
+    if (target.view == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bar.AddIconComboButton(Text(EditorViewportSettingsToolTip), EditorViewportSettingsIcon,
+                           MakeViewportMenu(allocator, target, &FillSettings),
+                           Text(EditorViewportSettingsToolTip));
+    return Result<void>::Success();
+}
+
+void AppendEditorViewportGizmoModes(ui::ToolBarBuilder& bar,
+                                    const ui::CommandList& commands) noexcept {
+    for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
+        bar.AddIconCommand(command.id, commands, ui::MenuCheckKind::Radio,
+                           EditorViewportGizmoModeIcons[static_cast<usize>(command.mode)]);
+    }
 }
 
 } // namespace rocks::editor

@@ -34,8 +34,8 @@ constexpr StringView ToolBuildRulesSuffix = ".Build.cs";
 // 모듈 폴더의 안정 ID 등록 파일 이름 끝이다(`<폴더>.rocksids.json` — 7.3절 "LZ5a2d2a 구현 규칙").
 constexpr StringView ToolStableIdsSuffix = ".rocksids.json";
 
-// 읽는 소스 확장자다(대소문자 구분).
-constexpr StringView ToolSourceExtensions[] = {".h", ".cpp", ".inl", ".mm"};
+// 읽는 소스 확장자다(대소문자 구분). 빌드 규칙은 묶음 문구(앱 이름 — 6.6절)를 적는다.
+constexpr StringView ToolSourceExtensions[] = {".h", ".cpp", ".inl", ".mm", ToolBuildRulesSuffix};
 
 // 들어가지 않는 폴더 이름이다(시험 문구, 다른 엔진용 코드, 외부 코드).
 constexpr StringView ToolSkippedFolders[] = {"Tests", "Extras", "ThirdParty"};

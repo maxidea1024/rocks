@@ -1,5 +1,6 @@
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Platform/Clock.h>
 #include <ShaderCore/ShaderLibrary.h>
@@ -12,6 +13,35 @@ namespace {
 
 // 나노초 → 밀리초다.
 constexpr uint64 BundleTableNanosecondsPerMillisecond = 1'000'000;
+
+using BundleSnapshot = SharedPtr<const DevelopmentMaterialBundleSnapshot>;
+
+// 두 칸을 이은 snapshot이다. 한쪽이 비었으면 다른 쪽 그대로라 할당하지 않는다. 새 목록은
+// allocator에 만든다.
+Result<BundleSnapshot> JoinBundleSnapshots(const BundleSnapshot& materials,
+                                           const BundleSnapshot& previews,
+                                           Allocator& allocator) noexcept {
+    if (!previews || previews->Bundles().IsEmpty()) {
+        return Result<BundleSnapshot>::Success(materials ? materials : previews);
+    }
+
+    if (!materials || materials->Bundles().IsEmpty()) {
+        return Result<BundleSnapshot>::Success(previews);
+    }
+
+    auto joined = SharedPtr<DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
+    if (!joined) {
+        return Result<BundleSnapshot>::Failure(joined.Error());
+    }
+
+    for (const BundleSnapshot* part : {&materials, &previews}) {
+        if (auto added = joined.Value()->AddAll(**part); !added) {
+            return Result<BundleSnapshot>::Failure(added.Error());
+        }
+    }
+
+    return Result<BundleSnapshot>::Success(BundleSnapshot(Move(joined.Value())));
+}
 
 } // namespace
 
@@ -69,6 +99,11 @@ Result<void> DevelopmentMaterialBundleSnapshot::AddShared(
 }
 
 Result<void>
+DevelopmentMaterialBundleSnapshot::AddAll(const DevelopmentMaterialBundleSnapshot& other) noexcept {
+    return bundles_.TryAppend(other.Bundles());
+}
+
+Result<void>
 DevelopmentMaterialBundleSnapshot::Views(StringView formatId,
                                          Array<MaterialShaderBundle>& out) const noexcept {
     out.Clear();
@@ -97,17 +132,47 @@ bool DevelopmentMaterialBundleSnapshot::Contains(StringView formatId,
     return false;
 }
 
-Result<uint64> DevelopmentMaterialBundleTable::Publish(
-    SharedPtr<const DevelopmentMaterialBundleSnapshot> snapshot) noexcept {
+bool DevelopmentMaterialBundleCurrent::IsJudged(StringView formatId, uint64 bundleId,
+                                                uint64 builtGeneration) const noexcept {
+    for (usize index = 0; index < DevelopmentMaterialChannelCount; ++index) {
+        if (channelGenerations[index] <= builtGeneration && channels[index] &&
+            channels[index]->Contains(formatId, bundleId)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<uint64>
+DevelopmentMaterialBundleTable::Publish(SharedPtr<const DevelopmentMaterialBundleSnapshot> snapshot,
+                                        DevelopmentMaterialChannel channel) noexcept {
     if (!snapshot) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
 
+    constexpr usize Materials = static_cast<usize>(DevelopmentMaterialChannel::Materials);
+    constexpr usize NodePreviews = static_cast<usize>(DevelopmentMaterialChannel::NodePreviews);
+    const usize index = static_cast<usize>(channel);
+    // 앞 값은 잠금 밖에서 놓는다.
+    BundleSnapshot released;
+    BundleSnapshot releasedChannel;
     uint64 generation = 0;
     {
         platform::LockGuard lock(gate_);
-        snapshot_ = Move(snapshot);
+        auto joined = JoinBundleSnapshots(
+            index == Materials ? snapshot : channels_[Materials],
+            index == NodePreviews ? snapshot : channels_[NodePreviews], snapshot->GetAllocator());
+        if (!joined) {
+            return Result<uint64>::Failure(joined.Error());
+        }
+
+        released = Move(snapshot_);
+        snapshot_ = Move(joined.Value());
+        releasedChannel = Move(channels_[index]);
+        channels_[index] = Move(snapshot);
         generation = ++generation_;
+        channelGenerations_[index] = generation;
     }
 
     changed_.NotifyAll();
@@ -119,6 +184,11 @@ DevelopmentMaterialBundleCurrent DevelopmentMaterialBundleTable::Current() const
     DevelopmentMaterialBundleCurrent current;
     current.snapshot = snapshot_;
     current.generation = generation_;
+    for (usize index = 0; index < DevelopmentMaterialChannelCount; ++index) {
+        current.channelGenerations[index] = channelGenerations_[index];
+        current.channels[index] = channels_[index];
+    }
+
     return current;
 }
 
@@ -147,47 +217,64 @@ bool DevelopmentMaterialBundleTable::WaitForChange(uint64 afterGeneration,
     return true;
 }
 
-Result<uint64> DevelopmentMaterialBundleTable::PublishFailures(
-    SharedPtr<const DevelopmentMaterialFailures> failures, uint64 generation) noexcept {
-    if (!failures) {
+Result<uint64>
+DevelopmentMaterialBundleTable::PublishResults(SharedPtr<const DevelopmentMaterialResults> results,
+                                               uint64 generation) noexcept {
+    if (!results) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 앞 목록은 잠금 밖에서 놓는다.
-    SharedPtr<const DevelopmentMaterialFailures> released;
+    // 앞 결과는 잠금 밖에서 놓는다.
+    SharedPtr<const DevelopmentMaterialResults> released;
     platform::LockGuard lock(gate_);
-    released = Move(failures_);
-    failures_ = Move(failures);
-    failuresGeneration_ = generation;
-    return Result<uint64>::Success(++failuresRevision_);
+    released = Move(results_);
+    results_ = Move(results);
+    resultsGeneration_ = generation;
+    finishedGeneration_ = generation > finishedGeneration_ ? generation : finishedGeneration_;
+    return Result<uint64>::Success(++resultsRevision_);
 }
 
-DevelopmentMaterialFailuresCurrent DevelopmentMaterialBundleTable::Failures() const noexcept {
+void DevelopmentMaterialBundleTable::NoteStopped(uint64 generation) noexcept {
     platform::LockGuard lock(gate_);
-    return {
-        .failures = failures_, .revision = failuresRevision_, .generation = failuresGeneration_};
+    finishedGeneration_ = generation > finishedGeneration_ ? generation : finishedGeneration_;
 }
 
-uint64 DevelopmentMaterialBundleTable::FailuresRevision() const noexcept {
+DevelopmentMaterialResultsCurrent DevelopmentMaterialBundleTable::Results() const noexcept {
     platform::LockGuard lock(gate_);
-    return failuresRevision_;
+    return {.results = results_,
+            .revision = resultsRevision_,
+            .generation = resultsGeneration_,
+            .finishedGeneration = finishedGeneration_};
 }
 
-void DevelopmentMaterialBundleTable::ResetFailures() noexcept {
-    SharedPtr<const DevelopmentMaterialFailures> released;
+uint64 DevelopmentMaterialBundleTable::ResultsRevision() const noexcept {
     platform::LockGuard lock(gate_);
-    released = Move(failures_);
-    failures_ = nullptr;
-    failuresGeneration_ = 0;
-    ++failuresRevision_;
+    return resultsRevision_;
 }
 
-void DevelopmentMaterialBundleTable::Reset() noexcept {
-    SharedPtr<const DevelopmentMaterialBundleSnapshot> released;
+void DevelopmentMaterialBundleTable::ResetResults() noexcept {
+    SharedPtr<const DevelopmentMaterialResults> released;
+    platform::LockGuard lock(gate_);
+    released = Move(results_);
+    results_ = nullptr;
+    resultsGeneration_ = 0;
+    finishedGeneration_ = 0;
+    ++resultsRevision_;
+}
+
+void DevelopmentMaterialBundleTable::Reset(DevelopmentMaterialChannel channel) noexcept {
+    constexpr usize Materials = static_cast<usize>(DevelopmentMaterialChannel::Materials);
+    constexpr usize NodePreviews = static_cast<usize>(DevelopmentMaterialChannel::NodePreviews);
+    BundleSnapshot released;
+    BundleSnapshot releasedChannel;
     {
         platform::LockGuard lock(gate_);
+        const usize index = static_cast<usize>(channel);
         released = Move(snapshot_);
-        snapshot_ = nullptr;
+        releasedChannel = Move(channels_[index]);
+        channels_[index] = nullptr;
+        // 이은 목록은 이 칸의 allocator에 있을 수 있어 남은 칸의 snapshot을 그대로 쓴다.
+        snapshot_ = channels_[index == Materials ? NodePreviews : Materials];
     }
 }
 

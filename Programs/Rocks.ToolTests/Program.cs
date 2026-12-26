@@ -63,7 +63,7 @@ internal static class Program
                     var failures = PolicyChecks.Runtime(root).Concat(PolicyChecks.ReflectionAnnotations(root)).Concat(PolicyChecks.ModuleGeneratedHeaderIncludes(root)).Concat(PolicyChecks.PlatformBoundary(root)).Concat(PolicyChecks.PlacementNewHeaders(root)).Concat(PolicyChecks.PublicHeaderStaticStorage(root)).Concat(PolicyChecks.PublicHeaderTypeTags(root)).Concat(PolicyChecks.ModuleApiMacros(root)).Concat(PolicyChecks.TargetMacros(root))
                         .Concat(PolicyChecks.TargetIntrinsics(root)).Concat(PolicyChecks.TestAccess(root))
                         .Concat(PolicyChecks.SourceWarnings(root)).Concat(PolicyChecks.OptimizationOverrides(root))
-                        .Concat(PolicyChecks.CompilerBuiltins(root)).Concat(PolicyChecks.RawLimitLiterals(root)).Concat(PolicyChecks.InitializerListDeductions(root)).Concat(PolicyChecks.CVarRegistrations(root)).Concat(PolicyChecks.CompileTimeMessages(root)).Concat(PolicyChecks.EnglishSourceLiterals(root)).Concat(PolicyChecks.EnglishBuildFiles(root)).Concat(PolicyChecks.DeterministicMathSources(root)).Concat(PolicyChecks.CrtNumberConversions(root)).Concat(UnicodeTables.Check(root)).Concat(CldrTables.Check(root)).Concat(Json5UnicodeTablesGenerator.Check(root)).Concat(MathTables.Check(root)).Concat(NumberTables.Check(root)).Concat(UeUiParityTables.Check(root)).Concat(UeUiParityDifferenceTable.Check(root))
+                        .Concat(PolicyChecks.CompilerBuiltins(root)).Concat(PolicyChecks.RawLimitLiterals(root)).Concat(PolicyChecks.InitializerListDeductions(root)).Concat(PolicyChecks.CVarRegistrations(root)).Concat(PolicyChecks.CompileTimeMessages(root)).Concat(PolicyChecks.EnglishSourceLiterals(root)).Concat(PolicyChecks.EnglishBuildFiles(root)).Concat(PolicyChecks.DeterministicMathSources(root)).Concat(PolicyChecks.CrtNumberConversions(root)).Concat(UnicodeTables.Check(root)).Concat(CldrTables.Check(root)).Concat(CollationTables.Check(root)).Concat(Json5UnicodeTablesGenerator.Check(root)).Concat(MathTables.Check(root)).Concat(NumberTables.Check(root)).Concat(UeUiParityTables.Check(root)).Concat(UeUiParityDifferenceTable.Check(root))
                         .Concat(PolicyChecks.PythonFreeMainPath(root)).Concat(PolicyChecks.ThirdParty(root)).Concat(PolicyChecks.EmbreeApproximations(root)).Concat(PolicyChecks.DerivedSources(root)).Concat(PolicyChecks.ForeignEngineBoundary(root)).Concat(PolicyChecks.UiRenderBoundary(root)).Concat(PolicyChecks.EditorBackendHeadless(root)).Concat(PolicyChecks.UiElementCasts(root)).Concat(PolicyChecks.UiDestructorUserCode(root)).Concat(PolicyChecks.PluginModuleRules(root)).Concat(PolicyChecks.ModuleTypeForwarding(root))
                         .Concat(PolicyChecks.ShaderToolReferences(root)).Concat(PolicyChecks.ProcessEntryPoints(root)).Concat(PolicyChecks.NodeGraphBoundary(root)).Concat(PolicyChecks.MaterialNodeCatalog(root)).Concat(PolicyChecks.Sha256Usage(root)).Concat(PolicyChecks.StructConstructCalls(root)).ToList();
                     // Release 배제(셰이더 시스템 9절)는 규칙 어셈블리를 평가한다. 알려진 예외는 실패가 아니지만 조용히 넘기지 않고 출력한다.
@@ -149,6 +149,16 @@ internal static class Program
                     }
 
                     return writeCldr || !cldrChanged ? 0 : 1;
+                case "cldr-collation":
+                    // CLDR 정렬 데이터에서 Localization의 언어별 정렬 표(CollationTables.OutputPath)와 시험 자료를 다시 만든다(기본은 차이만 보고,
+                    // --write면 고친다).
+                    bool collationChanged = CollationTables.Run(root, options.Write);
+                    if (collationChanged)
+                    {
+                        Console.WriteLine((options.Write ? "updated " : "stale ") + CollationTables.OutputPath + " / " + CollationTables.ExamplesOutputPath);
+                    }
+
+                    return options.Write || !collationChanged ? 0 : 1;
                 case "json5-unicode-tables":
                     // UCD 원본에서 C# JSON5 reader의 General_Category 구간 표(Json5UnicodeTablesGenerator.OutputPath)를 다시 만든다(기본은
                     // 차이만 보고, --write면 고친다).

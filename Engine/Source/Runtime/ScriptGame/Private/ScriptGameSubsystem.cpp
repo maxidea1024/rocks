@@ -18,6 +18,7 @@
 #include "ScriptGameSettings.h"
 #include "ScriptDirectorAssets.h"
 #include "ScriptHeldAssets.h"
+#include "ScriptProgramClasses.h"
 
 // 게임 계층 스크립트 session 소유자다(Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 e-D1·
 // e-D5–e-D9).
@@ -243,6 +244,13 @@ Result<void> ScriptGameSubsystem::HoldDirectorAssets(TypeId director) noexcept {
     return director_->Choose(*host_.Bridges().assets, program, director);
 }
 
+Result<TypeId>
+ScriptGameSubsystem::FindPendingClass(StringView text, TypeId base,
+                                      ClassReferenceTextFailure& why) const noexcept {
+    return FindScriptProgramClass(allocator_, *host_.CurrentProgram(), engine_->Types(), text, base,
+                                  why);
+}
+
 Result<void> ScriptGameSubsystem::HoldClassAssets(Span<const TypeId> classes) noexcept {
     if (!held_) {
         return Result<void>::Failure(ErrorCode::WrongContext);
@@ -315,9 +323,9 @@ void ScriptGameSubsystem::Deinitialize(Engine&) noexcept {
 }
 
 Span<const SubsystemKey> ScriptGameSubsystem::OuterObjectKeys() const noexcept {
-    static const SubsystemKey keys[] = {SubsystemKeyOf<ScriptSession>(),
-                                        SubsystemKeyOf<ScriptProgramHost>(),
-                                        SubsystemKeyOf<ClassAssetHolder>()};
+    static const SubsystemKey keys[] = {
+        SubsystemKeyOf<ScriptSession>(), SubsystemKeyOf<ScriptProgramHost>(),
+        SubsystemKeyOf<ClassAssetHolder>(), SubsystemKeyOf<PendingClassSource>()};
     return keys;
 }
 
@@ -328,6 +336,10 @@ void* ScriptGameSubsystem::FindOuterObject(SubsystemKey key) noexcept {
 
     if (key == SubsystemKeyOf<ClassAssetHolder>()) {
         return static_cast<ClassAssetHolder*>(this);
+    }
+
+    if (key == SubsystemKeyOf<PendingClassSource>()) {
+        return static_cast<PendingClassSource*>(this);
     }
 
     return key == SubsystemKeyOf<ScriptSession>() ? &host_.Session() : nullptr;

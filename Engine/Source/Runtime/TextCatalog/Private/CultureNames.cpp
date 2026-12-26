@@ -1,6 +1,7 @@
 #include <TextCatalog/CultureNames.h>
 #include "CldrNames.generated.h"
 #include <Core/Containers/Span.h>
+#include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
 
 namespace rocks {
@@ -23,6 +24,9 @@ static_assert(names::RootLocale == names::LocaleCount);
 constexpr StringView CultureNamesFirstPlaceholder = "{0}";
 constexpr StringView CultureNamesSecondPlaceholder = "{1}";
 constexpr StringView CultureNamesSubtagSeparator = "-";
+// 목록 글자에서 자기 이름을 감싸는 글자다(UE SCulturePicker "{0} [{1}]").
+constexpr StringView CultureNamesNativeOpen = " [";
+constexpr StringView CultureNamesNativeClose = "]";
 // ICU uloc_getDisplayName은 패턴에 전각 여는 괄호가 있으면 이름 속 전각 괄호를, 없으면 ASCII 괄호를
 // 대괄호로 바꾼다(문자 체계·지역·변형 이름만 — 언어 이름은 그대로).
 constexpr StringView CultureNamesFullwidthOpen = "\xEF\xBC\x88";             // U+FF08
@@ -296,6 +300,40 @@ Result<String> CultureDisplayName(const CultureTag& culture,
 
 Result<String> CultureNativeName(const CultureTag& culture) noexcept {
     return CultureDisplayName(culture, culture);
+}
+
+Result<String> CultureOptionName(const CultureTag& culture,
+                                 const CultureTag& displayCulture) noexcept {
+    CultureTag display = displayCulture;
+    if (IsPseudoCulture(display)) {
+        // pseudo 언어는 CLDR 언어가 아니라 이름이 없다(8.5절).
+        auto source = CultureTag::Parse(SourceTextCulture);
+        if (!source) {
+            return Result<String>::Failure(source.Error());
+        }
+
+        display = source.Value();
+    }
+
+    auto name = CultureDisplayName(culture, display);
+    if (!name) {
+        return name;
+    }
+
+    auto native = CultureNativeName(culture);
+    if (!native || native.Value().View() == name.Value().View()) {
+        return native ? Move(name) : Move(native);
+    }
+
+    const StringView pieces[] = {CultureNamesNativeOpen, native.Value().View(),
+                                 CultureNamesNativeClose};
+    for (const StringView piece : pieces) {
+        if (auto appended = name.Value().TryAppend(piece); !appended) {
+            return Result<String>::Failure(appended.Error());
+        }
+    }
+
+    return name;
 }
 
 } // namespace rocks

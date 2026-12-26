@@ -31,6 +31,7 @@
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/MaterialScalarParameterNames.h>
 #include <Material/MaterialSurfaceSidesResolution.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/MaterialUnknownNodes.h>
@@ -38,6 +39,7 @@
 #include <Material/ToonProfile.generated.h>
 #include <Material/ToonProfile.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
+#include <MaterialSchema/MaterialTraitsDesc.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -56,6 +58,8 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/VectorParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
 #include <MaterialSchema/ToonProfileDefaults.h>
@@ -263,6 +267,20 @@ TEST(Material_RegistersAllAssetClasses) {
     // 추상 기반은 만들 수 없다.
     RootRef<Package> package;
     CHECK(MakeAsset<MaterialFunctionBase>(env, 0x620, package).IsNull());
+}
+
+// 엔진 기본 머티리얼의 사본은 보통 머티리얼이다(UE duplicatetransient). 표시가 남으면 사본을 UI
+// 같은 다른 도메인으로 바꾸어도 쿠킹되지 않는다.
+TEST(Material_CopiesAreNotTheEngineDefault) {
+    const TypeSchema& traits = GeneratedType<material::MaterialTraitsDesc>::Schema();
+    bool found = false;
+    for (const FieldSchema& field : traits.fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "engineDefaultMaterial") {
+            found = HasFlag(field.flags, FieldFlags::DuplicateTransient);
+        }
+    }
+
+    CHECK(found);
 }
 
 // traits 기본값이 UE UMaterial 생성자(RE/Private/Materials/Material.cpp:1137–)·헤더 초기값과 같다.
@@ -1063,6 +1081,60 @@ TEST(Material_FunctionLibraryTags) {
         value.usage = material::MaterialFunctionUsage::Layer;
     }));
     collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+    registrations.Clear();
+}
+
+// 머티리얼은 스칼라 파라미터의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1 3). 빈 이름과 다른
+// 종류의 파라미터는 남기지 않고, 대소문자만 다른 이름은 하나다. 나머지 종류의 이름은 따로 모은다.
+TEST(Material_TagsScalarParameterNames) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    RootRef<Package> package;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x6c0, package);
+    REQUIRE(!material.IsNull());
+    AssetTypeHookTable table(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> registrations(env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+
+    AssetTagSink none(env.allocator);
+    REQUIRE(table.CollectTags(source, source.OwnerAccess(), material, TypeOf<Material>(),
+                              asset_test::FixedId(0x6c0), none));
+    CHECK(none.Tags().IsEmpty());
+
+    const auto name = [&source](StringView text) noexcept {
+        return source.Names()->TryIntern(text).Value();
+    };
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        material::ScalarParameterProperties smile;
+        smile.parameterName = name("Smile");
+        material::ScalarParameterProperties unnamed;
+        material::CurveAtlasRowParameterProperties blink;
+        blink.parameterName = name("Blink");
+        material::VectorParameterProperties color(source.ObjectAllocator());
+        color.parameterName = name("Color");
+        material::ScalarParameterProperties lower;
+        lower.parameterName = name("smile");
+        value.graph.domain = name("Material");
+        return AddGraphNode(env, value.graph, Guid{0x20, 1}, "Material.ScalarParameter", smile) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 2}, "Material.ScalarParameter", unnamed) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 3}, "Material.CurveAtlasRowParameter",
+                            blink) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 4}, "Material.VectorParameter", color) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 5}, "Material.ScalarParameter", lower);
+    }));
+    Array<Name> others(env.allocator);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return CollectMaterialOtherParameterNames(*source.Names(), value.graph, others).IsOk();
+    }));
+    CHECK(others.Size() == 1 && others[0] == name("Color"));
+    AssetTagSink sink(env.allocator);
+    REQUIRE(table.CollectTags(source, source.OwnerAccess(), material, TypeOf<Material>(),
+                              asset_test::FixedId(0x6c0), sink));
+    REQUIRE(sink.Tags().Size() == 2);
+    CHECK(sink.Tags()[0].key.View() == MaterialScalarParameterTagKey &&
+          sink.Tags()[0].value.View() == "Blink" && sink.Tags()[1].value.View() == "Smile");
     registrations.Clear();
 }
 

@@ -1,11 +1,17 @@
 #include "ClothMaskList.h"
 
+#include "../EditorMeshLog.h"
+#include "../NoneName.h"
+#include "ClothVertexColorPanel.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.generated.h>
 #include <Object/EditorDisplayText.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::editor {
@@ -18,8 +24,6 @@ constexpr TextLiteral MaskNameColumnText = Loc("MeshEditor.Clothing.Masks.Name",
 constexpr TextLiteral MaskTargetColumnText = Loc("MeshEditor.Clothing.Masks.Target", "Target");
 constexpr TextLiteral MaskNameEmptyText =
     Loc("MeshEditor.Clothing.Masks.NameEmpty", "A mask must have a name.");
-constexpr TextLiteral MaskNameNoneText =
-    Loc("MeshEditor.Clothing.Masks.NameNone", "\"None\" cannot be used as a name.");
 constexpr TextLiteral MaskSetTargetText = Loc("MeshEditor.Clothing.Masks.SetTarget", "Set Target");
 constexpr TextLiteral MaskSetTargetToolTipText =
     Loc("MeshEditor.Clothing.Masks.SetTargetToolTip", "Choose the target for this mask");
@@ -29,6 +33,14 @@ constexpr TextLiteral MaskCopyFromText =
 constexpr TextLiteral MaskCopyFromToolTipText =
     Loc("MeshEditor.Clothing.Masks.CopyFromToolTip",
         "Replace this mask with values from another mask on this cloth");
+constexpr TextLiteral MaskVertexColorText =
+    Loc("MeshEditor.Clothing.Masks.CopyFromVertexColor", "Copy From Vertex Color");
+constexpr TextLiteral MaskVertexColorToolTipText =
+    Loc("MeshEditor.Clothing.Masks.CopyFromVertexColorToolTip",
+        "Replace this mask with values from vertex color channel on sim mesh");
+constexpr TextLiteral MaskNoVertexColorToolTipText =
+    Loc("MeshEditor.Clothing.Masks.NoVertexColorToolTip",
+        "This clothing LOD has no vertex colors. Create it from its section again to read them.");
 constexpr TextLiteral MaskSourcesText = Loc("MeshEditor.Clothing.Masks.Sources", "Masks");
 
 // 열 너비다(UE SMaskListRow — 켜기 고정 40, 이름 0.5, 대상 0.3).
@@ -95,7 +107,7 @@ bool ClothMaskList::ValidateName(StringView text, Text& error) const noexcept {
     }
 
     if (IsNoneName(text)) {
-        error = Text(MaskNameNoneText);
+        error = NoneNameText(text);
         return false;
     }
 
@@ -196,6 +208,13 @@ void ClothMaskList::FillMenu(ui::MenuBuilder& menu) noexcept {
                     {.canExecute = Delegate<bool()>::CreateLambda(
                          [this]() noexcept { return CanRename() && ItemCount() > 1; }),
                      .toolTip = Text(MaskCopyFromToolTipText)});
+    menu.AddSubMenu(
+        Text(MaskVertexColorText),
+        ui::MenuFill::CreateLambda(
+            [this](ui::MenuBuilder& colors) noexcept { return FillVertexColors(colors); }),
+        {.canExecute = Delegate<bool()>::CreateLambda(
+             [this]() noexcept { return CanRename() && HasColors(); }),
+         .toolTip = Text(HasColors() ? MaskVertexColorToolTipText : MaskNoVertexColorToolTipText)});
 }
 
 Result<void> ClothMaskList::FillTargets(ui::MenuBuilder& menu) noexcept {
@@ -244,6 +263,29 @@ Result<void> ClothMaskList::FillSources(ui::MenuBuilder& menu) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> ClothMaskList::FillVertexColors(ui::MenuBuilder& menu) noexcept {
+    auto panel = ClothVertexColorPanel::Make(
+        allocator_, {.shaper = Shaper(),
+                     .platform = PlatformServices(),
+                     .onCopy = Delegate<void(ClothColorChannel, float)>::CreateLambda(
+                         [this](ClothColorChannel channel, float scale) noexcept {
+                             CopyFromVertexColor(channel, scale);
+                         })});
+    if (!panel) {
+        Log::Warning(LogEditorMesh, "The vertex color settings could not be shown: {Error}",
+                     ErrorCodeName(panel.Error()));
+        return Result<void>::Failure(panel.Error());
+    }
+
+    menu.AddWidget(Text(), panel.Value());
+    return Result<void>::Success();
+}
+
+bool ClothMaskList::HasColors() const noexcept {
+    const ClothSnapshot::Lod* lod = State().SelectedLod();
+    return lod != nullptr && lod->hasColors;
+}
+
 void ClothMaskList::SetTarget(ClothWeightTarget target) noexcept {
     if (IsMenuCurrent() && CanRename()) {
         (void)State().Editing().SetMaskTarget(State().ClothIndex(), State().LodIndex(),
@@ -255,6 +297,14 @@ void ClothMaskList::CopyFrom(uint32 mask) noexcept {
     if (IsMenuCurrent() && CanRename()) {
         (void)State().Editing().CopyMask(State().ClothIndex(), State().LodIndex(), mask,
                                          State().MaskIndex());
+    }
+}
+
+void ClothMaskList::CopyFromVertexColor(ClothColorChannel channel, float scale) noexcept {
+    ContextMenu()->Close();
+    if (IsMenuCurrent() && CanRename()) {
+        (void)State().Editing().CopyMaskFromVertexColor(State().ClothIndex(), State().LodIndex(),
+                                                        State().MaskIndex(), channel, scale);
     }
 }
 

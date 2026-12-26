@@ -263,7 +263,7 @@ TEST(WorldOverrideMenu_CollectsDirectorClasses) {
     // 먼저 든 값은 비운다.
     REQUIRE(choices.TryPushBack(DirectorClassChoice{}));
     REQUIRE(CollectDirectorClasses(fixture.types, choices));
-    // GameDirector 자신(UE bShowObjectRootClass)과 구체 파생만, 원문 표시 이름 byte 순이다. 추상
+    // GameDirector 자신(UE bShowObjectRootClass)과 구체 파생만, 표시 이름 순이다. 추상
     // 파생과 GameDirector 아닌 Actor는 빠진다.
     REQUIRE(choices.Size() == 3);
     CHECK(choices[0].type == ObjectTypeIdOf<AlphaOverrideDirector>());
@@ -274,9 +274,6 @@ TEST(WorldOverrideMenu_CollectsDirectorClasses) {
         CHECK(choice.type != ObjectTypeIdOf<AbstractOverrideDirector>());
         CHECK(choice.type != ObjectTypeIdOf<NotOverrideDirector>());
     }
-
-    CHECK(StringView::CompareBytes(choices[0].displayName.SourcePattern(),
-                                   choices[1].displayName.SourcePattern()) < 0);
 }
 
 TEST(WorldOverrideMenu_SetsOverride) {

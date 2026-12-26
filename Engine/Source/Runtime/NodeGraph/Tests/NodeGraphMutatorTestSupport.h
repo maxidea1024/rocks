@@ -87,8 +87,8 @@ inline Array<uint8> DocumentBytes(TestEnv& env, const GraphDocument& document,
             ok = ok && writer.WriteGuid(node.node) && writer.WriteF32(node.position.x) &&
                  writer.WriteF32(node.position.y) && writer.WriteF32(node.size.x) &&
                  writer.WriteF32(node.size.y) && writer.WriteBool(node.collapsed) &&
-                 writer.WriteBool(node.showAdvanced) && writer.WriteString(node.bubble.View()) &&
-                 writer.WriteBool(node.bubbleVisible);
+                 writer.WriteBool(node.bodyLive) && writer.WriteBool(node.showAdvanced) &&
+                 writer.WriteString(node.bubble.View()) && writer.WriteBool(node.bubbleVisible);
         }
 
         ok = ok && writer.WriteU32(static_cast<uint32>(graph.comments.Size()));

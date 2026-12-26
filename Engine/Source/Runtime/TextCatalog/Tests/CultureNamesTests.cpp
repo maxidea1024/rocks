@@ -96,6 +96,21 @@ TEST(CultureNames_NativeNames) {
     CHECK(bokmal.Value().View() == "norsk bokmål");
 }
 
+// 언어를 고르는 목록의 글자는 화면 언어 이름과 자기 이름이고, 둘이 같으면 하나다.
+TEST(CultureNames_OptionNames) {
+    auto korean = CultureOptionName(Tag("ko"), Tag("en"));
+    REQUIRE(korean);
+    CHECK(korean.Value().View() == "Korean [한국어]");
+    auto english = CultureOptionName(Tag("en"), Tag("en"));
+    REQUIRE(english);
+    CHECK(english.Value().View() == "English");
+    auto pseudo = CultureOptionName(Tag("ko"), Tag("en-XA"));
+    REQUIRE(pseudo);
+    CHECK(pseudo.Value().View() == "Korean [한국어]");
+    CHECK(CultureOptionName(Tag("en-XA"), Tag("en")).Error() == ErrorCode::InvalidArgument);
+    CHECK(CultureOptionName(CultureTag(), Tag("en")).Error() == ErrorCode::InvalidArgument);
+}
+
 // 빈 태그와 pseudo 언어는 InvalidArgument다.
 TEST(CultureNames_RejectsNonLanguages) {
     CHECK(CultureDisplayName(CultureTag(), Tag("en")).Error() == ErrorCode::InvalidArgument);

@@ -411,6 +411,30 @@ TEST(ToolElements_ToolBarToggleReportsNewValue) {
     CHECK(tip.View() == "Start or stop");
 }
 
+// 보이기 묶음이 거짓인 토글은 칸이 없고, 참이 되면 다시 나온다.
+TEST(ToolElements_ToolBarToggleFollowsVisibility) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    bool shown = false;
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.AddToggle(Invariant("Play"), icons::Plus,
+                      Delegate<bool()>::CreateLambda([]() noexcept { return false; }),
+                      Delegate<void(bool)>::CreateLambda([](bool) noexcept {}),
+                      Invariant("Start or stop"),
+                      Delegate<bool()>::CreateLambda([&shown]() noexcept { return shown; }));
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* play = fixture.Button(0);
+    REQUIRE(play);
+    CHECK(play->GetVisibility() == Visibility::Collapsed);
+    shown = true;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(play->GetVisibility() == Visibility::Visible && play->GetGeometry().size.x > 0.0f);
+}
+
 TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());
@@ -448,6 +472,40 @@ TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     REQUIRE(panel);
     // 잘린 블록마다 항목 하나(앞에 오는 구분선은 메뉴가 버린다).
     CHECK(panel->ChildCount() >= 1 && panel->ChildCount() <= clipped);
+}
+
+// 아이콘만 두는 콤보는 툴바에 글이 없고 넘침 메뉴에 이름이 보인다. 이름이 없으면 넣지 않는다.
+TEST(ToolElements_ToolBarIconComboShowsNameInOverflow) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Normal);
+    const auto fill = []() noexcept {
+        return MenuFill::CreateLambda(
+            [](MenuBuilder&) noexcept { return Result<void>::Success(); });
+    };
+    builder.AddIconComboButton(Text(), icons::Plus, fill(), Invariant("Nameless"));
+    for (uint32 index = 0; index < 4; ++index) {
+        builder.AddIconComboButton(Invariant("Show"), icons::Ellipsis, fill(), Invariant("Tip"));
+    }
+
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.toolbar->BlockCount() == 4);
+    CHECK(fixture.toolbar->BlockAt(0)->label.IsEmpty());
+    CHECK(fixture.toolbar->BlockAt(0)->OverflowLabel().SourcePattern() == "Show");
+    REQUIRE(fixture.toolbar->IsOverflowing());
+    ToolBarComboButton* overflow = fixture.toolbar->OverflowButton();
+    REQUIRE(overflow && fixture.Click(*overflow));
+    REQUIRE(fixture.bench.Frame());
+    auto* panel = StaticElementCast<MenuPanel>(overflow->MenuContent());
+    REQUIRE(panel && panel->ChildCount() > 0);
+    const TextLabel* label = FindToolBarLabel(*panel->ChildAt(0));
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText() == "Show");
 }
 
 // 넘침 메뉴의 항목도 열 때의 상태 글이다. 빌더에 명령 목록이 없는 툴바(메뉴 등록부가 짓는 창

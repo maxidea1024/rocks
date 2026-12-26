@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-25, 개정 49. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-25, 개정 60. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -23,7 +23,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [09-Palette](09-Palette.ko.md) | ME3: Palette 탭, 키로 노드 만들기, 새 노드의 첫 값, Paste Here(MEN1–MEN9) |
 | [10-Find](10-Find.ko.md) | ME4: Find Results 탭, 머티리얼 검색 글, 함수 안 찾기(MEF1–MEF7) |
 | [11-Stats](11-Stats.ko.md) | ME5: 편집 중 번역, Stats 탭, 진단과 노드 표지, 통계 줄, 셰이더 컴파일 오류(MES1–MES17) |
-| [12-ApplyAndLiveUpdate](12-ApplyAndLiveUpdate.ko.md) | ME6: Apply·Live Update·닫기 물음, 미리보기 에셋, 노드 미리보기(MED27–MED32) |
+| [12-ApplyAndLiveUpdate](12-ApplyAndLiveUpdate.ko.md) | ME6: Apply·Live Update·닫기 물음, 미리보기 에셋, Preview Scene Settings 탭, 노드 미리보기(MED27–MED52) |
 
 ## 요약
 
@@ -97,3 +97,14 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 47 | 2026-12-25 | ME6 설계(12장 MED27–MED32): 편집은 미리보기 에셋에만 보이고 Apply·Save가 레벨에 보임(Strata STD318을 뒤집음), 닫기 물음, Live Update, 단계 ME6a–ME6e. 미리보기 관리자를 따로 두지 않음 |
 | 48 | 2026-12-25 | ME6a 구현(12장 개정 2): Apply 단추, 닫기·저장 물음, Live Update의 Preview Material. No의 되돌리기는 답한 자리에서 하고 실행 취소로 되살림(MED30), Save All은 묻지 않음 |
 | 49 | 2026-12-25 | ME6a 리뷰 반영(12장 개정 3): undo로 저장된 상태에 돌아온 미리보기의 참조 목록, 끊긴 import의 Apply는 실패로 알림, 되돌리기 실패 안내 |
+| 50 | 2026-12-25 | ME6b 세부 설계(12장 개정 4): 셰이더 수, 슬롯 고르기, ShaderBall, 스킨 메시, 미리보기 에셋의 용도. 번역·원문 쓰기 시간(11.5절) |
+| 51 | 2026-12-25 | ME6b2 세부(12장 개정 5): 스킨 메시 미리보기, 메시 끌어 놓기, 미리보기 사본에만 더하는 용도 |
+| 52 | 2026-12-25 | ME6c 세부(12장 개정 6): Preview Scene Settings 탭과 프로필 메뉴(공용 부분은 Strata 48.10절) |
+| 53 | 2026-12-25 | ME6d 세부(12장 개정 7): 노드 미리보기는 메모리에서 번역해 노드 안에 UI 머티리얼로 그림(MED32를 바꿈). 뷰포트로 노드 보기, 값 툴팁 |
+| 54 | 2026-12-25 | ME6d2 구현(12장 개정 9): 노드 안 그림, Realtime Nodes·All Node Previews·Force Refresh Previews, 노드 메뉴의 실시간 표시 |
+| 55 | 2026-12-25 | ME6d3 세부(12장 개정 10): 뷰포트로 노드 보기의 단추·메뉴·띠와 쿠킹, ME6d2 리뷰 반영 |
+| 56 | 2026-12-25 | ME6d3 구현(12장 개정 11): 눈 버튼·노드 메뉴·Shift+Space로 고른 노드를 뷰포트로 봄 |
+| 57 | 2026-12-25 | ME6d3 리뷰 반영(12장 개정 12): 보는 노드의 오류 표지, 볼 수 없는 노드의 알림 |
+| 58 | 2026-12-25 | ME6d4 세부와 구현(12장 개정 13): 노드 그림 위의 값 툴팁 |
+| 59 | 2026-12-25 | ME6d4 리뷰 반영(12장 개정 14): 셰이더가 바뀐 뒤의 값, 그리지 못한 값 |
+| 60 | 2026-12-25 | ME6e 세부(12장 개정 15): UI 도메인 머티리얼의 2D 미리보기 |

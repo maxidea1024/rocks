@@ -28,7 +28,8 @@ inline constexpr StringView MaterialPreviewMeshSection = "PreviewMesh";
 Result<void> AppendMaterialPreviewToolBar(ui::ToolBarBuilder& bar, Allocator& allocator,
                                           const SharedPtr<MaterialPreview>& preview) noexcept;
 
-// 콤보 메뉴를 채운다(시험): 도형 넷(라디오), 구분선, Static Mesh 하위 메뉴(에셋 선택기)다.
+// 콤보 메뉴를 채운다(시험): 도형 다섯(라디오), 구분선, 메시 하위 메뉴(에셋 선택기), 슬롯 하위
+// 메뉴다.
 Result<void> FillMaterialPreviewMenu(ui::MenuBuilder& menu, Allocator& allocator,
                                      const SharedPtr<MaterialPreview>& preview) noexcept;
 

@@ -23,6 +23,7 @@ constexpr uint64 ClothSettingsDetail =
     static_cast<uint64>(ExchangeSkeletalMeshSettingRow::MeshClothingAssets);
 constexpr uint64 ClothUInt32Max = NumericLimits<uint32>::Max();
 constexpr uint64 ClothUInt16Max = NumericLimits<uint16>::Max();
+constexpr uint64 ClothUInt8Max = NumericLimits<uint8>::Max();
 bool ReadClothUInt32(JsonValue value, uint32& out) noexcept {
     uint64 number = 0;
     const bool valid = ReadUInt(value, number) && number <= ClothUInt32Max;
@@ -161,26 +162,47 @@ struct ClothReading {
         return Result<void>::Success();
     }
 
+    // UE FColor `{R, G, B, A}`(0–255)다.
+    static bool ReadColor(JsonValue value, Color& out) noexcept {
+        const JsonValue channels[] = {Member(value, "R"), Member(value, "G"), Member(value, "B"),
+                                      Member(value, "A")};
+        uint8* const targets[] = {&out.r, &out.g, &out.b, &out.a};
+        for (usize index = 0; index < 4; ++index) {
+            uint64 number = 0;
+            if (!ReadUInt(channels[index], number) || number > ClothUInt8Max) {
+                return false;
+            }
+
+            *targets[index] = static_cast<uint8>(number);
+        }
+
+        return true;
+    }
+
     // UE FClothPhysicalMeshData. 쿠킹이 다시 만드는 칸(WeightMaps — 칠한 map에서,
-    // InverseMasses·VertexColors·SelfCollision*·*Tethers)은 버린다(20.2절 2번).
+    // InverseMasses·SelfCollision*·*Tethers)은 버린다(20.2절 2번).
     Result<void> ReadSimMesh(JsonValue value, ClothSimMesh& mesh, uint64 detail) noexcept {
         const JsonValue vertices = Member(value, "Vertices");
         const JsonValue normals = Member(value, "Normals");
         const JsonValue indices = Member(value, "Indices");
         const JsonValue bones = Member(value, "BoneData");
+        const JsonValue colors = Member(value, "VertexColors");
         if (!value.IsObject() || !vertices.IsArray() || !normals.IsArray() || !indices.IsArray() ||
-            !bones.IsArray() || !ReadInt32(Member(value, "MaxBoneWeights"), mesh.maxBoneWeights) ||
+            !bones.IsArray() || !OptArray(colors) ||
+            !ReadInt32(Member(value, "MaxBoneWeights"), mesh.maxBoneWeights) ||
             !OptInt32(Member(value, "NumFixedVerts"), mesh.fixedVertexCount)) {
             return context.Corrupt(detail);
         }
 
-        if (vertices.Size() > ClothMaxSimVertices) {
+        const usize colorCount = colors.IsArray() ? colors.Size() : 0;
+        if (vertices.Size() > ClothMaxSimVertices ||
+            (colorCount != 0 && colorCount != vertices.Size())) {
             return context.Corrupt(detail);
         }
 
         if (!mesh.positions.TryReserve(vertices.Size()) ||
             !mesh.normals.TryReserve(normals.Size()) || !mesh.indices.TryReserve(indices.Size()) ||
-            !mesh.boneData.TryReserve(bones.Size())) {
+            !mesh.boneData.TryReserve(bones.Size()) || !mesh.colors.TryReserve(colorCount)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -209,6 +231,15 @@ struct ClothReading {
             }
 
             (void)mesh.indices.TryPushBack(index);
+        }
+
+        for (usize at = 0; at < colorCount; ++at) {
+            Color color;
+            if (!ReadColor(colors.At(at), color)) {
+                return context.Corrupt(detail);
+            }
+
+            (void)mesh.colors.TryPushBack(color);
         }
 
         for (usize at = 0; at < bones.Size(); ++at) {

@@ -41,6 +41,8 @@ struct MaterialTranslationKeyDesc {
     Span<const material::MaterialStaticLayerWeight> layerWeights{};
     bool preview = false;
     material::MaterialTranslationTarget target{};
+    // 머티리얼 전체 대신 보일 노드다(MaterialEditor 12.5b절 MED49 — 없으면 0이고 키에 쓰지 않는다).
+    Guid previewNode{};
     const MaterialCookSources* sources = nullptr;
     // 번역에 넘기는 custom 속성 테이블이다(null이면 내장 테이블만 — 번역 입력 attributes와 같은
     // 값).

@@ -613,6 +613,16 @@ void MeshComponent::MarkRenderPrimitiveTransformDirty() noexcept {
     }
 }
 
+void MeshComponent::OnTransformUpdated() noexcept {
+    PrimitiveComponent::OnTransformUpdated();
+    MarkRenderPrimitiveTransformDirty();
+}
+
+usize MeshComponent::NumMaterials() const noexcept {
+    const SharedPtr<SceneMesh> mesh = RuntimeMesh();
+    return mesh ? mesh->SectionCount() : 0;
+}
+
 void MeshComponent::ResetSceneVelocity() noexcept {
     if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
         if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {

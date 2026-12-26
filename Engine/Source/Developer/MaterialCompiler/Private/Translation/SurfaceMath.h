@@ -19,6 +19,9 @@ namespace rocks::material::detail {
 
 class LoweringContext;
 
+// 유전체 F0의 최댓값이다(specular 1 — UE F0ToMetallic·F0ToDielectricSpecular, ShadingCommon.ush).
+inline constexpr float SurfaceDielectricF0 = 0.08f;
+
 class SurfaceMath {
 public:
     explicit SurfaceMath(LoweringContext& context) noexcept : context_(context) {
@@ -79,6 +82,8 @@ public:
     IrValueId Min3(IrValueId value) noexcept;
     // 세 성분 평균이다(UE dot(v, 0.33) — 무게는 UE 값 그대로).
     IrValueId Average3(IrValueId value) noexcept;
+    // 반사색 F0의 metallic이다(UE F0ToMetallic). f0Max는 F0 세 성분의 최댓값이다.
+    IrValueId MetallicOfF0(IrValueId f0Max) noexcept;
     // x⁵다(UE Pow5).
     IrValueId Pow5(IrValueId value) noexcept;
     // 스칼라를 float3로 복제한다(이미 float3면 그대로).

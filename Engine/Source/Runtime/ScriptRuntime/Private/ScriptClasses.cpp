@@ -30,6 +30,7 @@
 #include <ScriptRuntime/ScriptClock.generated.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptRuntime/ScriptToolName.h>
 #include <SparksVm/Vm.h>
 #include <Tags/Tag.generated.h>
 
@@ -318,45 +319,6 @@ ValueKind ScalarKindOf(StringView type) noexcept {
     }
 
     return ValueKind::Opaque;
-}
-
-// 클래스 도구 이름이다(10절 — `<모듈 경로>.<클래스>`, 경로의 `/`는 `.`, 확장자 `.spark`는 뗀다,
-// 식별자가 아닌 글자는 `_`). IsTypeToolName 규칙(점으로 나눈 식별자)을 만족한다.
-void AppendToolName(StringBuilderBase& out, StringView path, StringView className) noexcept {
-    constexpr StringView Extension = ".spark";
-    if (path.EndsWith(Extension)) {
-        path = StringView(path.Data(), path.ByteCount() - Extension.ByteCount());
-    }
-
-    bool start = true;
-    const auto put = [&](char c) noexcept {
-        const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
-        const bool digit = c >= '0' && c <= '9';
-        if (c == '.') {
-            if (!start) {
-                out.Append(".");
-                start = true;
-            }
-
-            return;
-        }
-
-        if (start && digit) {
-            out.Append("_");
-        }
-
-        out.Append(StringView(letter || digit ? &c : "_", 1));
-        start = false;
-    };
-    for (usize at = 0; at < path.ByteCount(); ++at) {
-        const char c = path.Data()[at];
-        put(c == '/' || c == '\\' ? '.' : c);
-    }
-
-    put('.');
-    for (usize at = 0; at < className.ByteCount(); ++at) {
-        put(className.Data()[at]);
-    }
 }
 
 // reload 준비 중이면 아직 적용하지 않은 VM 쌍이다(다른 모듈 기반을 새 revision에서 찾게 한다).
@@ -5142,11 +5104,11 @@ struct ScriptClassOps {
             ScriptEnumRecord& record = *made.Value();
             record.id = GuidOf(type.id);
             StringBuilder<ToolNameBytes> toolName(*runtime.allocator_);
-            AppendToolName(toolName,
-                           bytecode.path == sparks::NoBytecodeIndex
-                               ? StringView()
-                               : bytecode.String(bytecode.path),
-                           name);
+            AppendScriptToolName(toolName,
+                                 bytecode.path == sparks::NoBytecodeIndex
+                                     ? StringView()
+                                     : bytecode.String(bytecode.path),
+                                 name);
             Array<EnumeratorSchema> values(*runtime.allocator_);
             if (toolName.HasFailed() || !record.toolName.TryAssign(toolName.View()) ||
                 !values.TryReserve(type.fieldCount) ||
@@ -5686,10 +5648,11 @@ struct ScriptClassOps {
         ScriptStructRecord& record = *made.Value();
         record.id = GuidOf(type.id);
         StringBuilder<ToolNameBytes> toolName(allocator);
-        AppendToolName(toolName,
-                       bytecode.path == sparks::NoBytecodeIndex ? StringView()
-                                                                : bytecode.String(bytecode.path),
-                       name);
+        AppendScriptToolName(toolName,
+                             bytecode.path == sparks::NoBytecodeIndex
+                                 ? StringView()
+                                 : bytecode.String(bytecode.path),
+                             name);
         Array<ErasedStructMember> members(allocator);
         Array<ScriptHost::StructMember> placed(allocator);
         Array<RuntimeStructFieldOps> fieldOps(allocator);
@@ -6310,10 +6273,11 @@ struct ScriptClassOps {
         record.chainFields = baseFields + entry.fieldCount;
         record.base = sparksBase;
         StringBuilder<ToolNameBytes> toolName(*runtime.allocator_);
-        AppendToolName(toolName,
-                       bytecode.path == sparks::NoBytecodeIndex ? StringView()
-                                                                : bytecode.String(bytecode.path),
-                       className);
+        AppendScriptToolName(toolName,
+                             bytecode.path == sparks::NoBytecodeIndex
+                                 ? StringView()
+                                 : bytecode.String(bytecode.path),
+                             className);
         if (toolName.HasFailed() || !record.name.TryAssign(className) ||
             !record.toolName.TryAssign(toolName.View()) ||
             !record.fields.TryReserve(baseSchema.fields.Size() + entry.fieldCount + 1) ||

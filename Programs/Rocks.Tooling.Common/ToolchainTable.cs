@@ -47,7 +47,7 @@ public static class ToolchainTable
     /// 서식 검사(FormatCheck)와 MetaCompiler(RMC3100)가 함께 쓴다.
     /// </summary>
     public static bool IsClangFormatVersion(string versionOutput) =>
-        Regex.IsMatch(versionOutput, $@"version\s+{Regex.Escape(ClangFormatVersion)}(?:\s|$)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Regex.IsMatch(versionOutput, $@"version\s+{Regex.Escape(ClangFormatVersion)}(?:\s|$)", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 최소 Clang major다. Apple clang(<c>Apple clang version</c>)은 <c>clang.minimum.appleClang</c>, 그 밖(업스트림 LLVM 계열 — 공식 배포·
@@ -75,7 +75,7 @@ public static class ToolchainTable
             : [];
 
     private static readonly Regex VersionPattern = new(@"clang version (?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 정규화한 컴파일러 버전 줄(<c>clang version 22.1.8 (…)</c>, <c>Apple clang version 17.0.0 (…)</c>, NDK의
@@ -93,7 +93,7 @@ public static class ToolchainTable
     // STL1000 조건이다: `#if __clang_major__ < N` 바로 다음 줄이 STL1000 오류여야 한다(다른 `__clang_major__` 비교를 잡지 않게). 오류 줄은
     // 14.29의 `#error STL1000: ...`와 14.44·14.52의 `_EMIT_STL_ERROR(STL1000, "...");` 두 형식이다(Docs/Design/ClangVersionSupport.ko.md 6.2절).
     private static readonly Regex StlClangMinimum = new(@"#if __clang_major__ < (?<major>\d+)[ \t]*\r?\n[ \t]*(?:#error[ \t]+|_EMIT_STL_ERROR\([ \t]*)STL1000\b",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// MSVC STL <c>yvals_core.h</c> 본문에서 그 STL이 요구하는 최소 Clang major를 읽는다(<c>#if __clang_major__ &lt; N</c> 바로 다음이

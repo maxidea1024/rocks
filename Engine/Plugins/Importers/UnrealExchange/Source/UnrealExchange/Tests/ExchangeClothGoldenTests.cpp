@@ -159,6 +159,12 @@ TEST(UnrealExchange_GoldenClothMesh) {
             CHECK(cloth.sharedConfig.iterationCount == 3 &&
                   cloth.sharedConfig.subdivisionCount == 2);
             REQUIRE(cloth.lods.Size() == 1 && cloth.lodMap.Size() == ClothMeshLods);
+            // 원본 메시에 색이 없어 UE가 모두 흰색으로 채웠다.
+            const ClothSimMesh& sim = cloth.lods[0].simMesh;
+            CHECK(sim.colors.Size() == sim.positions.Size());
+            for (const Color& color : sim.colors) {
+                CHECK(color == Color::White());
+            }
         }
 
         const ClothingData& cape = *spec.clothing[0].data;

@@ -210,8 +210,15 @@ public:
     }
 
     Result<void> Layout(JsonValue value, NodeLayout& layout) noexcept {
-        static constexpr StringView Keys[] = {
-            "x", "y", "width", "height", "collapsed", "showAdvanced", "bubble", "bubbleVisible"};
+        static constexpr StringView Keys[] = {"x",
+                                              "y",
+                                              "width",
+                                              "height",
+                                              "collapsed",
+                                              "bodyLive",
+                                              "showAdvanced",
+                                              "bubble",
+                                              "bubbleVisible"};
         if (auto checked = Object(value, Keys); !checked) {
             return checked;
         }
@@ -247,6 +254,13 @@ public:
         if (auto read =
                 Optional(value, "collapsed",
                          [&](JsonValue v) noexcept { return ReadBool(v, layout.collapsed); });
+            !read) {
+            return read;
+        }
+
+        if (auto read =
+                Optional(value, "bodyLive",
+                         [&](JsonValue v) noexcept { return ReadBool(v, layout.bodyLive); });
             !read) {
             return read;
         }

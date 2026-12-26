@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Math/Rect.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
@@ -11,6 +13,7 @@
 namespace rocks::ui {
 
 class Application;
+class TextLabel;
 class TextShaper;
 
 // 키 보기 툴팁의 줄을 out에 짓는다(Docs/Design/Localization 7.8절 "키 보기 구현 규칙" — 개발
@@ -46,6 +49,9 @@ DescribeTextKeyLines(const Text& text, const TextContextSnapshot& context, Strin
 // bound text under the pointer`). 줄이나 툴팁을 만들지 못하면 Error 로그를 남기고 소비한다. 다른
 // 키는 지나간다.
 //
+// SetOnTextPicked로 받을 쪽을 걸면 Shift를 더한 Ctrl+Alt+Shift+K도 받는다: 같은 규칙으로 찾은
+// 문구를 받을 쪽에 넘긴다(Strata는 번역 패널에서 그 항목을 연다 — 7.10절 "LZ18c 구현 규칙").
+//
 // 수명: Attach가 돌려준 viewer를 버리면 전처리기를 뗀다. app·allocator는 viewer보다 오래 살아야
 // 하고 shaper는 공유로 붙잡는다. 같은 app에 둘을 걸면 앞 것이 단축키를 소비한다.
 //
@@ -62,6 +68,10 @@ class ROCKS_UIFRAMEWORK_API TextKeyViewer {
     };
 
 public:
+    // 고른 문구, 그 문구를 보인 문맥, 레이블의 자리(창 좌표)다(부르는 동안만 유효하다).
+    using TextPickHandler =
+        Delegate<void(const Text&, const TextContextSnapshot&, const Box2<float>&)>;
+
     // app의 Engine 구간에 전처리기를 붙인다. 오류: 빈 shaper InvalidArgument, 할당 실패.
     //   auto viewer = TextKeyViewer::Attach(app, allocator, shaper);  // 버리면 뗀다
     static Result<UniquePtr<TextKeyViewer>> Attach(Application& app, Allocator& allocator,
@@ -73,6 +83,13 @@ public:
     TextKeyViewer(const TextKeyViewer&) = delete;
     TextKeyViewer& operator=(const TextKeyViewer&) = delete;
 
+    // Ctrl+Alt+Shift+K로 고른 문구를 받을 쪽이다. 빈 delegate면 떼고, 그 단축키는 지나간다. 번역
+    // 대상 부분이 있는 문구만 넘긴다. 값 문구는 넘기지 않고 키 보기 툴팁을 연다. handler는 입력
+    // 처리 안에서 불리므로 이 viewer와 app을 없애거나 handler를 바꾸지 않는다(화면을 더하거나
+    // 바꾸는 것은 된다).
+    //   viewer->SetOnTextPicked(TextKeyViewer::TextPickHandler::CreateRaw(this, &Shell::PickText));
+    void SetOnTextPicked(TextPickHandler&& handler) noexcept;
+
 private:
     // 사용자 하나의 마지막 포인터 위치다.
     struct PointerPlace {
@@ -82,12 +99,16 @@ private:
 
     bool Preview(const InputPreview& input) noexcept;
     void Remember(uint32 user, Vec2 position) noexcept;
+    // 그 사용자의 포인터 아래 묶인 레이블이다. 없으면 Info 로그를 남기고 null이다.
+    TextLabel* FindLabel(uint32 user, Vec2& position) const noexcept;
     void Show(uint32 user) noexcept;
+    void Pick(uint32 user) noexcept;
 
     Application& app_;
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     Array<PointerPlace> pointers_;
+    TextPickHandler onTextPicked_;
     uint64 preprocessor_ = 0;
 };
 

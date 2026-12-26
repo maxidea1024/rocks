@@ -260,4 +260,86 @@ TEST(TextFieldText_JsonCodeLiteralRoundTripsByKey) {
               view.source == StringView("Stored source"));
     });
 }
+
+// 조합 문구(Docs/Design/Localization 4.9절 LZ17)는 필드·Array·Map·struct 멤버에서 이력 객체로
+// 왕복한다. 명령행 출력은 쓸 수 없다.
+TEST(TextFieldText_JsonRoundTripsComposedTexts) {
+    TextObjects fixture;
+    auto root = fixture.Make();
+    const Text joined = Text::Format(Loc("JsonTest.Joined", "{Player} joined ({Count})"),
+                                     {{"Player", Text::FromValue("Mina")}, {"Count", 3}});
+    const Text number = Text::Integer(12);
+    const Text upper = joined.ToUpper();
+    fixture.With(root.Handle(), [&](TextFieldHolder& value) noexcept {
+        value.title = joined.Clone();
+        REQUIRE(value.lines.TryPushBack(number.Clone()));
+        REQUIRE(value.byKey.Insert(uint32{3}, upper.Clone()));
+        value.caption.label = joined.Clone();
+    });
+
+    StringBuilder<2048> text(fixture.system);
+    REQUIRE(Export(AssignmentTarget::Live(fixture.objects, fixture.access, root.Handle()),
+                   fixture.options, text));
+    CHECK(text.View().Contains("\"format\"", StringComparison::CaseSensitive));
+
+    auto copy = fixture.Make();
+    JsonDocument document(fixture.system);
+    REQUIRE(document.Parse(text.View()).Succeeded());
+    fixture.diagnostics.Clear();
+    auto imported = ImportJson(
+        document.Root(), AssignmentTarget::Live(fixture.objects, fixture.access, copy.Handle()),
+        fixture.options, fixture.diagnostics);
+    REQUIRE(imported);
+    REQUIRE(imported.Value().Publish());
+    fixture.With(copy.Handle(), [&](TextFieldHolder& value) noexcept {
+        CHECK(value.title.IsIdentical(joined));
+        REQUIRE(value.lines.Size() == 1);
+        CHECK(value.lines[0].IsIdentical(number));
+        REQUIRE(value.byKey.Find(3u));
+        CHECK(value.byKey.Find(3u)->IsIdentical(upper));
+        CHECK(value.caption.label.IsIdentical(joined));
+    });
+
+    FieldValue composed(fixture.system);
+    composed.kind = ValueKind::Text;
+    composed.text = joined.Clone();
+    TextCodecContext context(fixture.types, fixture.options, fixture.diagnostics, fixture.system);
+    StringBuilder<64> out(fixture.system);
+    auto formatted = FormatTextScalar(
+        context, TextScalarType{ValueType{ValueKind::Text, {}}, nullptr}, composed, out);
+    CHECK(!formatted && formatted.Error() == ErrorCode::Unsupported);
+}
+
+// 조합 문구 안의 틀린 값은 그 값의 위치를 가리키는 InvalidValue 진단이고 필드는 그대로다. 입력
+// byte 한도는 이력 크기로도 센다.
+TEST(TextFieldText_ComposedJsonReportsTheWrongValue) {
+    TextObjects fixture;
+    auto root = fixture.Make();
+    const auto import = [&](StringView json) noexcept {
+        JsonDocument document(fixture.system);
+        if (!document.Parse(json).Succeeded()) {
+            platform::Fatal("test JSON is not valid");
+        }
+
+        fixture.diagnostics.Clear();
+        auto imported = ImportJson(
+            document.Root(), AssignmentTarget::Live(fixture.objects, fixture.access, root.Handle()),
+            fixture.options, fixture.diagnostics);
+        return imported ? ErrorCode::None : imported.Error();
+    };
+    CHECK(import("{\"title\":{\n\"format\":\"{A}\",\n\"args\":{\"A\":{\"int64\":1.5}}}}") ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(fixture.diagnostics.Count() == 1);
+    CHECK(fixture.diagnostics.Get(0).code == TextDiagnosticCode::InvalidValue);
+    CHECK(fixture.diagnostics.Get(0).source.position.line == 3);
+    CHECK(import("{\"title\":{\"int64\":1}}") == ErrorCode::InvalidArgument);
+    fixture.With(root.Handle(),
+                 [](TextFieldHolder& value) noexcept { CHECK(!value.title.IsValid()); });
+
+    // 이력 byte(대문자 표지 1 + 원문 표지 1 + 길이 4 + 글자 8 = 14)까지 센다.
+    CHECK(import("{\"title\":{\"upper\":\"abcdefgh\"}}") == ErrorCode::None);
+    fixture.options.maxInputBytes = 16;
+    CHECK(import("{\"title\":{\"upper\":\"abcdefgh\"}}") == ErrorCode::CapacityExceeded);
+}
+
 } // namespace text_field_text_tests_file

@@ -2,6 +2,7 @@
 
 #include <Core/Containers/SlotArray.h>
 #include <Core/Delegate.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <ToolElements/Drawers/DrawerFocus.h>
@@ -70,6 +71,7 @@ struct DockTabViews {
 
 using DockTabSpawner = Delegate<Result<DockTabViews>(Allocator&)>;
 class DockManager;
+class DockTabGroup;
 // 포인터 아래 최상위 도킹 영역과 그 창의 클라이언트 좌표를 구한다.
 using DockWindowHitTest = Delegate<SharedPtr<DockManager>(Vec2, Vec2&)>;
 
@@ -106,6 +108,11 @@ public:
                          DockTabMode tabMode = DockTabMode::Dockable) noexcept;
     ~DockManager() noexcept override;
 
+    // 이 영역을 만든 할당자다. 탭을 주고받을 영역은 같은 할당자로 만든다(TransferTabTo).
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
     // 탭 머리 글자(닫기 버튼 툴팁 "Close Tab")에 쓸 셰이퍼다(Docs/Design/UiToolkit 6.1절). 탭을
     // 열기 전에 준다 — 없으면 툴팁이 없다. 떼어 낸 창의 영역은 원래 영역의 셰이퍼를 물려받는다.
     void SetTextShaper(SharedPtr<TextShaper> shaper) noexcept;
@@ -131,6 +138,8 @@ public:
     Result<void> SetTabIcon(StringView id, VectorImageKey icon) noexcept;
     usize RegisteredCount() const noexcept;
     Result<DockTabInfo> TabInfo(usize index) const noexcept;
+    // 등록한 탭 id의 정보다(모르는 id면 빈 값). 수명은 TabInfo와 같다.
+    Optional<DockTabInfo> FindTabInfo(StringView id) const noexcept;
     // 등록한 탭의 표시 이름이다. 모르는 id이거나 이름 없이 등록했으면 null이다(수명은
     // DockTabInfo::displayName과 같다).
     const Text* DisplayName(StringView id) const noexcept;
@@ -169,6 +178,12 @@ public:
     bool CanRestoreTab(StringView id) const noexcept;
     // 창 자체를 닫을 때는 개별 탭의 닫기 버튼 유무와 관계없이 모두 닫는다.
     void CloseWindowTabs() noexcept;
+    // 닫기 버튼 유무와 관계없이 열린 탭을 모두 닫되, CloseTab처럼 묶음과 순번을 남긴다. 닫는 창의
+    // 배치를 적기 전에 부른다(33.25절 2).
+    void CloseTabsInPlace() noexcept;
+    // 탭 id가 이 영역의 묶음에 자리가 있는지다: 열려 있거나, 사이드바에 접었거나, 닫힌 채 자리를
+    // 지킨다. SetClosedPlace로 선언만 한 자리와 모르는 id는 거짓이다.
+    bool KeepsPlace(StringView id) const noexcept;
     // 분할 도킹 시 새 탭이 차지할 초기 비율이다. 기존 배치를 복원하면 저장된 비율을 쓴다.
     Result<void> Dock(StringView id, StringView relativeTo, DockSide side,
                       float share = 0.5f) noexcept;
@@ -200,6 +215,33 @@ public:
     // 데려갈 때). 탭 줄이 숨은 묶음이면 보이지 않는다. 사이드바에 접은 탭이면 깜빡이는 대신 서랍을
     // 연다. 열린 탭이 아니면 거짓이다.
     bool FlashTab(StringView id) noexcept;
+
+    // 이 영역에서 떠난 창까지 묶은 탭이다(Docs/Design/UiToolkit 33.24절 — UE FTabManager). 창
+    // 밖으로 띄운 탭은 등록도 그 창으로 옮겨 가 OpenTab·IsOpen이 모른다. 탭을 보이거나 보이는지
+    // 묻는 편집기 코드는 아래 함수를 쓴다. 묶음이 없으면(창 제어에 붙이지 않은 영역) 이 영역만
+    // 본다.
+    //
+    // 사용 예(명령이 Clothing 탭을 보인다):
+    //   if (auto shown = docks->InvokeTab("ClothPainting"); !shown) { ... }
+    //   const bool draws = docks->IsActiveInGroup("ClothPainting");
+    //
+    // group은 뗄 때(null)까지 산다. 창 제어가 부른다.
+    void SetTabGroup(DockTabGroup* group) noexcept;
+    // 탭을 보인다(열린 탭은 앞으로). 순서는 DockTabGroup::InvokeTab이고, 묶음이 없으면 OpenTab과
+    // 같다. 오류: 모르는 id NotFound, 그 밖은 탭 열기·창 만들기의 오류다.
+    Result<void> InvokeTab(StringView id) noexcept;
+    // 사용자가 다른 일을 하는 동안 코드가 탭을 보인다(새 오류의 통계 탭, 고른 노드의 세부 탭). 탭이
+    // 있는 창 안에서만 앞으로 내거나 닫힌 자리에 연다. 창 순서와 창 초점을 바꾸지 않고, 새 창을
+    // 만들지 않고, 사이드바의 서랍을 열지 않는다. 그래서 보이지 못하면 거짓이다. 사용자가 시킨
+    // 일에는 InvokeTab을 쓴다. 오류: 모르는 id NotFound, 탭 열기의 오류.
+    Result<bool> ShowInGroup(StringView id) noexcept;
+    // ShowInGroup을 이 영역에서만 한다.
+    Result<bool> ShowInPlace(StringView id) noexcept;
+    bool IsOpenInGroup(StringView id) const noexcept;
+    bool IsActiveInGroup(StringView id) const noexcept;
+    // 열린 탭을 닫는다. 오류: 열린 곳이 없으면 NotFound, 그 밖은 CloseTab의 오류다.
+    Result<void> CloseInGroup(StringView id) noexcept;
+    bool FlashInGroup(StringView id) noexcept;
 
     // 탭 줄 숨김이다(Docs/Design/UiToolkit 33.20절 — UE SDockingTabStack::CanHideTabWell,
     // FTabManager::FStack::SetHideTabWell). 숨김은 탭 id가 든 묶음의 상태다. 숨긴 묶음은 탭 줄
@@ -273,14 +315,18 @@ public:
     const DrawerOverlay* SidebarDrawer(StringView id) const noexcept;
 
     // 이 창의 도킹 트리를 들여쓰기한 UTF-8 JSON으로 쓴다. 탭은 등록 ID로 식별하며
-    // 묶음 안의 순서와 활성 탭, 분할 방향과 첫 영역의 비율을 보존한다. 빈 창은 root가 null이다.
-    // version은 에디터가 정한 배치 버전이다. 저장에 성공한 경우에만 output을 교체한다.
+    // 묶음 안의 순서와 활성 탭, 분할 방향과 첫 영역의 비율, 닫힌 탭의 자리(33.19절)를 보존한다. 연
+    // 적이 없는 창은 root가 null이다.
+    // version은 에디터가 정한 배치 버전이다. 저장에 성공한 경우에만 output을 교체한다. 창 제어에
+    // 붙인 집 영역이면 거기서 떠난 창들의 자리·크기·배치도 쓴다(33.25절).
     Result<void> SaveLayout(uint32 version, Array<uint8>& output) const noexcept;
     // 탭 또는 생성기를 먼저 등록한 뒤 호출한다. 실패하면 기존 배치를 유지한다: 문서가 손상됐으면
     // CorruptData, 형식·배치 버전이 다르면 Unsupported다. 등록하지 않은 탭 ID는 빼고 나머지를
     // 복원하며 Warning을 하나 남긴다(빈 묶음·분할은 정리한다 — UiToolkit 6.2절). 문서에 탭이 있는데
     // 등록한 탭이 하나도 없으면 NotFound다(빈 창으로 바꾸지 않는다). 문서에 없는 등록 탭은 성공 시
-    // 닫힌다.
+    // 닫히고 닫힌 자리를 잊는다. 문서에 닫힌 채 적힌 탭은 닫힌 채로 자리를 되찾는다. 집 영역이면
+    // 떠 있는 창도 문서대로 바꾼다: 지금 떠 있는 창은 거두고, 문서에서 열려 있던 창은 집 창이 보인
+    // 뒤 첫 프레임에 연다(33.25절 4).
     Result<void> RestoreLayout(uint32 version, Span<const uint8> bytes) noexcept;
 
     // 이전 바이너리 .layout 파일을 한 번 가져올 때 쓴다. 다음 SaveLayout은 JSON을 생성한다. 오류는
@@ -376,6 +422,19 @@ private:
         bool pinned = false;
     };
 
+    // 저장된 닫힌 탭 한 칸이다. id는 읽는 문서를 가리킨다.
+    struct SavedClosedTab {
+        StringView id;
+        usize place = 0;
+    };
+
+    // 되살릴 닫힌 탭이다: tab은 stack에서 자리를 지키고, place는 묶음 안 순번이다.
+    struct RestoredClosedTab {
+        usize tab = MaxSize;
+        SlotHandle stack{};
+        usize place = 0;
+    };
+
     // 배치 복원 중 만든 트리와 탭 위치, 등록하지 않아 뺀 탭 ID다(6.2절). ID는 읽는 문서를
     // 가리키므로 복원 호출 안에서만 쓴다.
     struct RestoreState {
@@ -385,19 +444,26 @@ private:
         Array<StringView> unknown;
         // 등록한 탭만 든다.
         Array<SavedSidebarTab> sidebar;
+        Array<RestoredClosedTab> closed;
+        // 열렸거나 접힌 탭 가운데 되살린 것과, 등록되지 않아 뺀 것이 있는가다.
+        bool hasShown = false;
+        bool lostShown = false;
     };
 
     // 문서의 탭 ID를 묶음 handle의 탭으로 정하고 탭 위치를 돌려준다. 모르는 ID는 state.unknown에
     // 모으고 MaxSize다. 같은 ID가 다시 나오면 CorruptData다.
     Result<usize> ClaimTab(RestoreState& state, StringView id, SlotHandle handle) noexcept;
-    // 저장된 탭 묶음 하나를 만든다. 모르는 ID는 빼고, 남은 탭(접은 탭 포함)이 없으면 null을
+    // 저장된 탭 묶음 하나를 만든다. 모르는 ID는 빼고, 남은 탭(접거나 닫힌 탭 포함)이 없으면 null을
     // 돌려준다. selected는 ids 안 활성 탭 위치다(빠졌으면 마지막 남은 탭이 활성이다).
     // 같은 ID가 다시 나오면 CorruptData다.
     Result<SlotHandle> RestoreStack(RestoreState& state, Span<const StringView> ids, usize selected,
-                                    Span<const SavedSidebarTab> sidebar) noexcept;
+                                    Span<const SavedSidebarTab> sidebar,
+                                    Span<const SavedClosedTab> closed) noexcept;
     // 두 자식으로 분할을 만든다. 한쪽이 null이면 다른 쪽을, 둘 다 null이면 null을 돌려준다.
     Result<SlotHandle> RestoreSplit(RestoreState& state, Kind kind, float fraction,
                                     SlotHandle first, SlotHandle second) noexcept;
+    // 보이는 탭이 모두 등록되지 않은 것이라 빈 창이 될 배치인가다(6.2절).
+    static bool WouldBeEmpty(const RestoreState& state, SlotHandle root) noexcept;
     Result<void> ApplyLayout(RestoreState&& state, SlotHandle root) noexcept;
     // 복원한 묶음의 접은 탭을 사이드바에 되살린다. 되살릴 수 없는 탭은 묶음에 두고 알린다.
     void RestoreSidebar(Span<const SavedSidebarTab> saved) noexcept;
@@ -406,6 +472,8 @@ private:
     Result<void> EnsureViews(usize index) noexcept;
     void DropViews(usize index) noexcept;
     void RebuildChildren() noexcept;
+    // 열린 탭을 닫고 묶음과 순번을 남긴다.
+    void CloseAt(usize index) noexcept;
     // 묶음에서 뺀다. 접거나 닫힌 탭까지 센 순번을 돌려준다(닫힌 탭이면 0).
     usize DetachTab(usize index) noexcept;
     // 탭 줄 목록에서 탭을 빼고 앞 탭 순번을 맞춘다(Tab::stack은 그대로다).
@@ -465,8 +533,6 @@ private:
     // 사이드바 도우미다(44.4.4절, DockSidebarTabs.cpp).
     // 가지 안에 탭 줄에 보이는 탭이 있는지다(없는 가지는 자리를 차지하지 않는다).
     bool HasDocked(SlotHandle handle) const noexcept;
-    // 가지 안에 열린 탭(접은 탭 포함)이 있는지다. 닫힌 탭만 자리를 지키는 가지는 거짓이다.
-    bool HasOpenTabs(SlotHandle handle) const noexcept;
     // 가지의 첫 묶음이다. 탭이 보이는 묶음이 먼저고, 없으면 첫 묶음이다.
     SlotHandle FirstStackIn(SlotHandle handle) const noexcept;
     // 묶음이 독 내용 폭에서 차지하는 구간이다(0..1, 시작·끝). 배치 전에도 안다.
@@ -543,6 +609,7 @@ private:
     bool spawning_ = false;
     Delegate<void(StringView, Vec2)> externalDrop_;
     DockWindowHitTest windowHitTest_;
+    DockTabGroup* group_ = nullptr;
     SharedPtr<DockManager> previewWindow_;
     DockManager* previewOwner_ = nullptr;
     // 다음 프레임에 닫을 탭과 그 타이머다.

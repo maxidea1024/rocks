@@ -105,7 +105,13 @@ void SkeletalMeshComponent::UnbindClothFromLeaderPoseComponent(
 
 Result<void>
 SkeletalMeshComponent::GetUpdateClothSimulationData(ClothSimulationUpdate& out) noexcept {
-    // UE SMCP:3849–3875 차례다(13.5.4절).
+    // UE SMCP:3849–3875 차례다(13.5.4절). 결과는 천 인스턴스가 있을 때만 준다(UE
+    // GetCurrentClothingData_AnyThread). 천을 지웠거나 천 없는 메시로 바꾼 뒤의 옛 결과를 새 메시에
+    // 그리지 않는다.
+    const auto resultsOf = [](const SkeletalMeshComponent& component) noexcept {
+        return component.clothInstance_ ? Span<const ClothSimResult>(component.clothData_.View())
+                                        : Span<const ClothSimResult>{};
+    };
     out.results.Clear();
     out.blendWeight = 0.0f;
     out.revision = 0;
@@ -121,13 +127,12 @@ SkeletalMeshComponent::GetUpdateClothSimulationData(ClothSimulationUpdate& out) 
     ObjectHandle source = Handle();
     if (bindClothToLeader_ && HasWorld()) {
         auto leaderCopy = GetWorld().With<SkeletalMeshComponent>(
-            LeaderPoseComponent(),
-            [&out, &revision, &teleported, &source](SkeletalMeshComponent& leader) noexcept {
+            LeaderPoseComponent(), [&out, &revision, &teleported, &source,
+                                    &resultsOf](SkeletalMeshComponent& leader) noexcept {
                 revision = leader.clothResultRevision_;
                 teleported = leader.clothResultTeleported_;
                 source = leader.Handle();
-                return static_cast<bool>(
-                    CopyClothLeaderResults(leader.clothData_.View(), out.results));
+                return static_cast<bool>(CopyClothLeaderResults(resultsOf(leader), out.results));
             });
         if (leaderCopy) {
             copiedFromLeader = true;
@@ -140,7 +145,7 @@ SkeletalMeshComponent::GetUpdateClothSimulationData(ClothSimulationUpdate& out) 
             return Result<void>::Success();
         }
 
-        copied = static_cast<bool>(CopyClothLeaderResults(clothData_.View(), out.results));
+        copied = static_cast<bool>(CopyClothLeaderResults(resultsOf(*this), out.results));
     }
 
     if (!copied) {

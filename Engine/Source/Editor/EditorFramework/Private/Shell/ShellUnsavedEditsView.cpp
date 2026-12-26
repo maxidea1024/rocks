@@ -1,6 +1,7 @@
 #include "ShellUnsavedEditsView.h"
 
 #include "../Rendering/ShellSceneConnection.h"
+#include "ShellAssetRefresh.h"
 #include "ShellAssetSource.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -26,6 +27,11 @@ bool ShellUnsavedEditsView::IsUpdating() const noexcept {
            scene_.HasPendingWork();
 }
 
+bool ShellUnsavedEditsView::HasShownSaved(AssetId asset,
+                                          const PackageFingerprint& fingerprint) const noexcept {
+    return refresh_ != nullptr && refresh_->HasSent(asset, fingerprint);
+}
+
 Result<void> ShellUnsavedEditsView::PrepareCopy(AssetId asset) noexcept {
     return editing_.PrepareWrite(asset);
 }
@@ -37,9 +43,10 @@ Result<void> ShellUnsavedEditsView::UseCopy(AssetId asset, StringView absolutePa
 }
 
 Result<void> ShellUnsavedEditsView::UsePreviewCopy(AssetId preview, AssetId original,
-                                                   StringView absolutePath) noexcept {
+                                                   StringView absolutePath,
+                                                   const AssetCopyUse& use) noexcept {
     EditorAssetSource* source = source_.Source();
-    return source != nullptr ? source->SetPreviewCopy(preview, original, absolutePath)
+    return source != nullptr ? source->SetPreviewCopy(preview, original, absolutePath, use)
                              : Result<void>::Failure(ErrorCode::NotReady);
 }
 
