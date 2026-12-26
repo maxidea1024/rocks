@@ -37,6 +37,7 @@
 #include <Platform/Clock.h>
 #include <UiCore/Geometry.h>
 #include <UiCore/Rendering/UiRenderer.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Image.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
@@ -85,6 +86,7 @@ constexpr StringView TryoutUiFileName = "TryoutGameUi.ppm";
 // 시작 테두리와 마우스 안내 글이 보이는 창이다(눈으로 본다).
 constexpr StringView TryoutStartFileName = "TryoutStart.ppm";
 constexpr StringView TryoutMouseHintFileName = "TryoutMouseHint.ppm";
+constexpr StringView TryoutNewWindowFileName = "TryoutNewWindow.ppm";
 // 안내 글이 다 나타났다고 보는 진하기와 기다릴 프레임 수다. 나타났다 사라지는 6.5초를 넘는다.
 constexpr float TryoutMouseHintShownAlpha = 0.9f;
 constexpr uint32 TryoutMouseHintFrames = 2000;
@@ -619,6 +621,53 @@ void CheckTryoutStart(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     }
 }
 
+// 새 창에서 Play다(53.5c절): 게임 화면이 새 창에 서고, 크기가 설정과 같고, 창 닫기가 세션을 끝낸다.
+void CheckTryoutNewWindow(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                          ShellTryout& tryout, ShellSceneRendering& scenes,
+                          const auto& expect) noexcept {
+    const TryoutPlayMode before = tryout.PlayMode();
+    const SharedPtr<const ui::CommandList> commands = tryout.CommandList();
+    expect(commands->Execute(PlayWorldPlayInNewWindowCommand) &&
+               commands->IsChecked(PlayWorldPlayInNewWindowCommand) &&
+               !commands->IsChecked(PlayWorldPlayInViewportCommand) &&
+               !(commands->IconOf(PlayWorldPlayCommand) == ui::icons::Play),
+           "choosing New Editor Window becomes the play mode of the tool bar");
+    const bool played = StepTryoutFrames(windows);
+    ui::UiWindow* window = tryout.GameWindow().Window();
+    const TryoutGameScreen* screen = tryout.Screen();
+    if (expect(played && window != nullptr && window != &primary && screen != nullptr &&
+                   screen->View() != nullptr &&
+                   ui::Application::Find(*screen->View()) == &window->App(),
+               "the game view is in its own window")) {
+        expect(screen->View()->PixelSize() == tryout.GameWindow().RequestedSize(),
+               "the game view of the new window has the size from the settings");
+        expect(screen->MouseHint() == nullptr, "the new window has no mouse hint");
+        const bool ready = StepUntilTryoutViewReady(windows, tryout, scenes);
+        ShellImage image(allocator);
+        expect(ready && CaptureShellWindow(windows, *window, image) &&
+                   WriteShellCapture(allocator, image, TryoutNewWindowFileName),
+               "the Tryout window is captured");
+        window->NativeWindow().RequestClose();
+    }
+
+    // 닫기 요청은 OS 메시지로 온다.
+    bool stepped = true;
+    for (uint32 frame = 0; stepped && tryout.HasSession() && frame < TryoutMouseHintFrames;
+         ++frame) {
+        stepped = StepTryoutFrame(windows);
+    }
+
+    stepped = stepped && StepTryoutFrames(windows);
+    expect(stepped && !tryout.HasSession() && tryout.GameWindow().Window() == nullptr,
+           "closing the Tryout window ends the session and removes the window");
+    if (tryout.HasSession()) {
+        tryout.RequestStop();
+        (void)StepTryoutFrames(windows);
+    }
+
+    tryout.SetPlayMode(before);
+}
+
 } // namespace
 
 bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -638,6 +687,9 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     if (!expect(commands.Get() != nullptr, "the Tryout commands exist")) {
         return false;
     }
+
+    // 사용자 설정에 새 창이 남아 있어도 레벨 viewport에서 검사한다(이 실행의 메모리 값만 바뀐다).
+    tryout.SetPlayMode(TryoutPlayMode::SelectedViewport);
 
     // 레벨이 없으면 둘 다 꺼져 있고 Esc·Pause 키는 처리되지 않는다(초점 경로·다른 명령이 받는다).
     expect(!tryout.CanPlay() && !tryout.CanStop() && tryout.Session() == nullptr,
@@ -805,6 +857,7 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
 
     expect(stopped && tryout.Session() == nullptr && tryout.Screen() == nullptr && released,
            "Stop removes the game view and its render target");
+    CheckTryoutNewWindow(allocator, windows, primary, tryout, scenes, expect);
     tryout.SetFixedFrameDelta(0.0);
     return passed;
 }

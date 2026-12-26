@@ -85,6 +85,7 @@ inline constexpr StringView ShellPlayOptionsMenuName = "Shell.MainToolBar.PlayOp
 inline constexpr StringView ShellPlayOptionsModesSection = "Modes";
 inline constexpr StringView ShellPlayOptionsTipSection = "Tip";
 inline constexpr StringView ShellPlayOptionsSelectedViewportEntry = "SelectedViewport";
+inline constexpr StringView ShellPlayOptionsNewWindowEntry = "NewWindow";
 inline constexpr StringView ShellToolBarSparksEntry = "OpenSparks";
 
 // 주 툴바 Add 콤보가 여는 메뉴와 셸 묶음·항목 이름이다(Docs/Design/RocksStrata 36장 36.3절 16 — UE

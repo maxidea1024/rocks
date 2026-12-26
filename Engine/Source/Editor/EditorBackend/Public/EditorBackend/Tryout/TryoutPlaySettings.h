@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 
@@ -22,6 +23,15 @@ enum class TryoutMouseHintPosition : uint8 {
     BottomLeft ROCKS_ENUMERATOR(DisplayName = "Bottom Left") = 6,
     BottomCenter ROCKS_ENUMERATOR(DisplayName = "Bottom Center") = 7,
     BottomRight ROCKS_ENUMERATOR(DisplayName = "Bottom Right") = 8
+};
+
+// 게임을 어디에 띄우는지다(UE EPlayModeType).
+ROCKS_ENUM()
+enum class TryoutPlayMode : uint8 {
+    // 지금 레벨 viewport 안이다.
+    SelectedViewport ROCKS_ENUMERATOR(DisplayName = "Selected Viewport") = 0,
+    // 게임만 보이는 새 창이다.
+    NewWindow ROCKS_ENUMERATOR(DisplayName = "New Editor Window") = 1
 };
 
 // Tryout을 시작하는 방식의 설정이다(UE ULevelEditorPlaySettings). Editor branch의 설정 struct라
@@ -71,6 +81,44 @@ struct TryoutPlaySettings {
                    DisplayName = "Mouse Control Label Position",
                    Help = "Where the mouse control label sits in the game view.")
     TryoutMouseHintPosition mouseControlLabelPosition = TryoutMouseHintPosition::TopLeft;
+
+    // 마지막으로 고른 Play 방식이다(UE LastExecutedPlayModeType). 툴바의 Play와 Alt+P가 이 방식으로
+    // 시작한다. Play Options 메뉴가 바꾸므로 설정 화면에는 보이지 않는다.
+    ROCKS_PROPERTY(UserConfig)
+    TryoutPlayMode lastPlayMode = TryoutPlayMode::SelectedViewport;
+
+    // 새 창의 게임 화면 크기(물리 픽셀)다(UE NewWindowWidth·NewWindowHeight). 0이면 작업 영역의
+    // 4분의 3이다. 창을 닫을 때 마지막 크기를 적는다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Game Viewport Settings",
+                   DisplayName = "New Viewport Width", Min = 0,
+                   Help =
+                       "Width of the game view in a new window, in pixels. 0 uses three quarters "
+                       "of the work area.")
+    int32 newWindowWidth = 1280;
+
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Game Viewport Settings",
+                   DisplayName = "New Viewport Height", Min = 0,
+                   Help = "Height of the game view in a new window, in pixels. 0 uses three "
+                          "quarters of the work area.")
+    int32 newWindowHeight = 720;
+
+    // 새 창의 게임 화면 왼쪽 위의 바탕 화면 좌표다(UE NewWindowPosition). (-1, -1)이면 가운데다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Game Viewport Settings",
+                   DisplayName = "New Window Position",
+                   Help = "Where the game view of a new window goes on the desktop, in pixels. "
+                          "(-1, -1) centers the window.")
+    IntVec2 newWindowPosition{-1, -1};
+
+    // 새 창을 늘 화면 가운데에 연다(UE CenterNewWindow). 켜면 닫을 때 자리를 적지 않는다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Game Viewport Settings",
+                   DisplayName = "Always Center Window to Screen",
+                   Help = "Always open the new window at the center of the screen.")
+    bool centerNewWindow = false;
+
+    // 새 창을 에디터 주 창 위에 둔다(UE PIEAlwaysOnTop).
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Play in New Window", DisplayName = "Always On Top",
+                   Help = "Keep the new window above the editor window.")
+    bool newWindowAlwaysOnTop = false;
 };
 
 } // namespace rocks::editor

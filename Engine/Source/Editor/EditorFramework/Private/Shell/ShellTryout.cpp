@@ -15,7 +15,6 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
-#include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Engine/PendingWorkRegistry.h>
@@ -31,6 +30,7 @@
 #include <PlatformWindow/Window.h>
 #include <Projects/ProjectPluginSet.h>
 #include <SaveGame/SaveGameSubsystem.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiWindowHost/Window/UiWindow.h>
@@ -55,13 +55,17 @@ constexpr TextLiteral TryoutRestartButtonText = Loc("Shell.Tryout.RestartButton"
 constexpr TextLiteral TryoutWaitingForSparksText =
     Loc("Shell.Tryout.WaitingForSparks", "Waiting for the Sparks compile before Play...");
 
-// 지금 Tryout 설정이다. 설정이 없는 호스트는 기본값을 쓴다.
-TryoutPlaySettings ReadPlaySettings(const config::ConfigContext* settings) noexcept {
-    const void* found = settings != nullptr
-                            ? settings->FindSettings(GeneratedType<TryoutPlaySettings>::Id())
-                            : nullptr;
-    return found != nullptr ? *static_cast<const TryoutPlaySettings*>(found) : TryoutPlaySettings{};
-}
+// 새 게임 창의 제목이다(UE "{GameName} Preview [NetMode: {NetMode}] {FixedFPS}
+// ({PlatformBits}-bit/{RHIName})"). 프로젝트 없이 연 에디터는 이름을 뺀다.
+constexpr TextLiteral TryoutWindowTitleText = Loc(
+    "Shell.Tryout.WindowTitle", "{Project} Preview [NetMode: {NetMode}] ({Bits}-bit/{Backend})");
+constexpr TextLiteral TryoutUnnamedWindowTitleText =
+    Loc("Shell.Tryout.UnnamedWindowTitle", "Preview [NetMode: {NetMode}] ({Bits}-bit/{Backend})");
+constexpr TextLiteral TryoutStandaloneText = Loc("Shell.Tryout.NetModeStandalone", "Standalone");
+
+// 툴바 Play의 아이콘이다. 마지막 방식이 새 창이면 창 그림이다(UE RepeatLastPlay의 아이콘).
+constexpr ui::VectorImageKey PlayNewWindowIcon =
+    ui::VectorImageKey::FromPath("Toolbar/PlayNewWindow");
 
 } // namespace
 
@@ -75,7 +79,9 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
       preview_(preview), settings_(settings), layout_(layout), plugins_(plugins),
       assetSource_(assetSource), tryoutSettings_(allocator, settings, settingsBoot),
       scripts_(scripts), sparksReload_(allocator, &ShellTryout::NotifySparksReload, this),
-      engineSubsystems_(allocator), sessionExtensions_(allocator, extensions) {
+      engineSubsystems_(allocator), sessionExtensions_(allocator, extensions),
+      preferences_(settings), gameWindow_(allocator), projectName_(allocator),
+      backendName_(allocator) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -180,7 +186,36 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
          .canExecute =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanPlay(); }),
          .isVisible =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return !self->HasSession(); })});
+             Delegate<bool()>::CreateLambda([self]() noexcept { return !self->HasSession(); }),
+         .describe = Delegate<Text()>::CreateLambda([self]() noexcept {
+             // 마지막 방식의 명령 설명이다(UE GetRepeatLastPlayToolTip).
+             const ui::CommandInfo* last = self->commands_->Definitions().Find(
+                 self->PlayMode() == TryoutPlayMode::NewWindow ? PlayWorldPlayInNewWindowCommand
+                                                               : PlayWorldPlayInViewportCommand);
+             return last != nullptr ? last->description.Clone() : Text();
+         }),
+         .icon = Delegate<ui::VectorImageKey()>::CreateLambda([self]() noexcept {
+             return self->PlayMode() == TryoutPlayMode::NewWindow ? PlayNewWindowIcon
+                                                                  : ui::icons::Play;
+         })});
+    // 돌고 있을 때도 켜진다. 누르면 방식을 바꾸고 세션을 끝낸다(UE PlayInViewport_CanExecute).
+    const auto mapMode = [self, &list](Guid command, TryoutPlayMode mode) noexcept {
+        return list.Value()->Map(
+            command, {.execute = Delegate<void()>::CreateLambda(
+                          [self, mode]() noexcept { self->PlayIn(mode); }),
+                      .canExecute = Delegate<bool()>::CreateLambda(
+                          [self]() noexcept { return self->CanPlay() || self->NeedsFrames(); }),
+                      .isChecked = Delegate<bool()>::CreateLambda(
+                          [self, mode]() noexcept { return self->PlayMode() == mode; })});
+    };
+    if (mapped) {
+        mapped = mapMode(PlayWorldPlayInViewportCommand, TryoutPlayMode::SelectedViewport);
+    }
+
+    if (mapped) {
+        mapped = mapMode(PlayWorldPlayInNewWindowCommand, TryoutPlayMode::NewWindow);
+    }
+
     if (mapped) {
         mapped = list.Value()->Map(
             PlayWorldStopCommand,
@@ -352,6 +387,38 @@ void ShellTryout::RequestPlay() noexcept {
     platform::WakeMessageWait();
 }
 
+void ShellTryout::PlayIn(TryoutPlayMode mode) noexcept {
+    preferences_.SetPlayMode(mode);
+    if (NeedsFrames()) {
+        RequestStop();
+    } else {
+        RequestPlay();
+    }
+}
+
+Result<void> ShellTryout::SetWindowNames(StringView project, StringView backend) noexcept {
+    if (auto named = projectName_.TryAssign(project); !named) {
+        return named;
+    }
+
+    return backendName_.TryAssign(backend);
+}
+
+Text ShellTryout::MakeWindowTitle() const noexcept {
+    const Text netMode(TryoutStandaloneText);
+    const Text bits = Text::Integer(static_cast<int64>(sizeof(void*) * 8));
+    const Text backend = Text::FromValue(backendName_.View());
+    if (projectName_.IsEmpty()) {
+        return TryoutUnnamedWindowTitleText.Format(
+            {{"NetMode", netMode}, {"Bits", bits}, {"Backend", backend}});
+    }
+
+    return TryoutWindowTitleText.Format({{"Project", Text::FromValue(projectName_.View())},
+                                         {"NetMode", netMode},
+                                         {"Bits", bits},
+                                         {"Backend", backend}});
+}
+
 void ShellTryout::SetSparksSave(ShellSparksSave* save) noexcept {
     sparksSave_ = save;
     // 단 뒤에 끝난 compile만 반영한다.
@@ -371,6 +438,7 @@ void ShellTryout::SetGameUi(const TryoutGameUiArgs& args,
 
 Result<void> ShellTryout::SetWindows(ui::UiWindowSet* windows) noexcept {
     if (windows_ != nullptr) {
+        gameWindow_.Detach();
         windows_->RemoveListener(*this);
     }
 
@@ -412,9 +480,41 @@ void ShellTryout::OnTexturesUploaded(uint64 beforeUpload) noexcept {
     }
 }
 
+bool ShellTryout::ShouldCloseWindow(ui::UiWindow& window) noexcept {
+    return gameWindow_.ShouldClose(window);
+}
+
+Result<void> ShellTryout::OnWindowClosing(ui::UiWindow& window, bool closeRequested) noexcept {
+    if (!gameWindow_.IsOpen() || gameWindow_.Window() != &window) {
+        return Result<void>::Success();
+    }
+
+    // 셸이 끝나며 남은 창을 닫는다. 세션은 이 객체의 소멸이 끝낸다.
+    if (!closeRequested) {
+        CloseGameWindow();
+        return Result<void>::Success();
+    }
+
+    // 사용자가 창을 닫으면 세션을 끝낸다. 창은 세션이 끝날 때 닫는다(UE OnPIEWindowClosed).
+    RequestStop();
+    return Result<void>::Failure(ErrorCode::Busy);
+}
+
+void ShellTryout::OnWindowRemoved(ui::UiWindow& window) noexcept {
+    gameWindow_.OnRemoved(window);
+}
+
 void ShellTryout::CloseScreen() noexcept {
     if (screen_) {
         screen_->Close();
+    }
+
+    CloseGameWindow();
+}
+
+void ShellTryout::CloseGameWindow() noexcept {
+    if (const Optional<TryoutWindowPlacement> last = gameWindow_.Close(); last) {
+        preferences_.StoreWindow(*last);
     }
 }
 
@@ -494,6 +594,7 @@ void ShellTryout::TickSession() noexcept {
                 }
 
                 (void)session_->Step();
+                gameWindow_.Tick();
                 if (screen_ && CanStop()) {
                     screen_->Update(*session_->Client());
                 }
@@ -581,7 +682,7 @@ void ShellTryout::StartSession() noexcept {
         return;
     }
 
-    if (ReadPlaySettings(settings_).worldStreaming) {
+    if (preferences_.Read().worldStreaming) {
         if (auto encoded = EncodeLevelStreamingForTryout(allocator_, *edit, level.Level(),
                                                          levels_.Hooks(), levels_.Packages(), body);
             !encoded) {
@@ -702,8 +803,24 @@ void ShellTryout::StartSession() noexcept {
     TryoutGameScreenArgs screenArgs = screenArgs_;
     screenArgs.input = {.session = this, .commands = commands_, .pollGamepads = true};
     screenArgs.ui.assets = sceneConnection_ != nullptr ? sceneConnection_->UiAssets() : nullptr;
-    const TryoutPlaySettings play = ReadPlaySettings(settings_);
-    if (play.showMouseControlLabel) {
+    const TryoutPlaySettings play = preferences_.Read();
+    const bool newWindow = play.lastPlayMode == TryoutPlayMode::NewWindow && windows_ != nullptr;
+    if (newWindow) {
+        const Result<void> opened = gameWindow_.Open(
+            *windows_, {.settings = play, .title = MakeWindowTitle(), .commands = commands_});
+        if (!opened) {
+            Log::Error(LogEditorFramework, "The Tryout window could not be opened ({Error})",
+                       ErrorCodeName(opened.Error()));
+            ReleaseSession();
+            NotifyStartFailed(opened.Error());
+            return;
+        }
+
+        screenArgs.viewports = &gameWindow_.Viewports();
+    }
+
+    // 새 창에는 게임만 있으므로 안내 글을 두지 않는다(UE는 SLevelViewport만 그 글을 보인다).
+    if (play.showMouseControlLabel && !newWindow) {
         screenArgs.mouseHint = {.shaper = screenArgs.ui.shaper,
                                 .commands = commands_,
                                 .position = play.mouseControlLabelPosition};

@@ -3,13 +3,16 @@
 #include "ShellSparksReload.h"
 #include "ShellTryoutExtensions.h"
 #include "ShellTryoutPlayRequests.h"
+#include "ShellTryoutPreferences.h"
 #include "ShellTryoutSettings.h"
 #include "ShellTryoutSparks.h"
 #include "../Tryout/TryoutGameScreen.h"
+#include "../Tryout/TryoutGameWindow.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
@@ -124,6 +127,20 @@ public:
     // null로 떼고 나서 창 집합을 부순다. 오류: UiWindowSet::AddListener의 오류.
     Result<void> SetWindows(ui::UiWindowSet* windows) noexcept;
 
+    // Play 방식과 새 창의 크기·자리를 저장할 곳을 단다. 달지 않으면(시험, 사람 없는 실행) 셸이
+    // 끝날 때까지만 기억한다. 둘 다 이 객체보다 오래 산다.
+    void AttachPreferences(config::ConfigContext& settings, platform::FileSystem& files) noexcept {
+        preferences_.Attach(settings, files);
+    }
+
+    // 새 게임 창의 제목에 넣을 프로젝트 이름과 그래픽 backend 이름이다. 오류: 할당 실패.
+    Result<void> SetWindowNames(StringView project, StringView backend) noexcept;
+
+    // 새 게임 창이다(self-test·시험).
+    TryoutGameWindow& GameWindow() noexcept {
+        return gameWindow_;
+    }
+
     // 지금 세션의 게임 화면이다(없으면 null — self-test).
     TryoutGameScreen* Screen() const noexcept {
         return screen_.Get();
@@ -143,9 +160,22 @@ public:
     // Initialize 전이면 NotReady, 그 밖은 Application 오류다.
     Result<void> AttachCommands(ui::Application& app) noexcept;
 
-    // Play다: 다음 Tick에 열린 레벨로 세션을 시작한다(UE RequestPlaySession). CanPlay가 거짓이면
-    // Info를 남기고 무시한다.
+    // Play다: 다음 Tick에 열린 레벨로, 마지막으로 고른 방식대로 세션을 시작한다(UE RepeatLastPlay).
+    // CanPlay가 거짓이면 Info를 남기고 무시한다.
     void RequestPlay() noexcept;
+    // 방식을 골라 Play한다(UE PlayInViewport_Clicked·PlayInEditorFloating_Clicked). mode를 마지막
+    // 방식으로 기억하고 시작한다. 이미 돌고 있으면 기억만 하고 세션을 끝낸다.
+    void PlayIn(TryoutPlayMode mode) noexcept;
+    // 시작하지 않고 방식만 바꾼다.
+    void SetPlayMode(TryoutPlayMode mode) noexcept {
+        preferences_.SetPlayMode(mode);
+    }
+
+    // 마지막으로 고른 방식이다.
+    TryoutPlayMode PlayMode() const noexcept {
+        return preferences_.Read().lastPlayMode;
+    }
+
     // Stop이다: 세션에 끝내기를 표시한다(다음 Tick이 끝낸다 — UE RequestEndPlayMap).
     void RequestStop() noexcept;
 
@@ -221,6 +251,9 @@ private:
     // ui::UiWindowSetListener
     void OnWindowArranged(ui::UiWindow& window, ui::UiDrawBuffer& buffer) noexcept override;
     void OnTexturesUploaded(uint64 beforeUpload) noexcept override;
+    bool ShouldCloseWindow(ui::UiWindow& window) noexcept override;
+    Result<void> OnWindowClosing(ui::UiWindow& window, bool closeRequested) noexcept override;
+    void OnWindowRemoved(ui::UiWindow& window) noexcept override;
 
     // Tick 본문이다(재진입 마커 안).
     void TickSession() noexcept;
@@ -248,8 +281,12 @@ private:
     void FinishSession() noexcept;
     // 세션 Engine의 EngineSubsystem 목록을 채운다(셸의 것 뒤에 Tryout 확장).
     Result<void> CollectSubsystems(const ShellTryoutSparks& sparks) noexcept;
+    // 새 게임 창의 제목이다(UE GeneratePIEViewportWindowTitle).
+    Text MakeWindowTitle() const noexcept;
     // 게임 화면을 닫는다(Engine을 끝내기 전 — 없으면 무동작).
     void CloseScreen() noexcept;
+    // 새 게임 창을 닫고 마지막 크기와 자리를 기억한다(열리지 않았으면 무동작).
+    void CloseGameWindow() noexcept;
     // 세션·게임 시작 설명·Tryout 설정 문맥을 이 순서로 놓는다(Engine이 문맥을 빌린다).
     void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
@@ -291,6 +328,12 @@ private:
     // 세션의 게임 시작 설명이다(35.15절 — GameInstanceClient가 그 문자열을 가리키므로 session_보다
     // 먼저 선언해 나중에 부순다. 시작마다 세션이 없을 때 새로 만든다).
     UniquePtr<GameStartConfig> start_;
+    ShellTryoutPreferences preferences_;
+    // 새 창에서 Play할 때의 창이다(게임 화면이 이 자리를 가리키므로 screen_보다 먼저 선언해 나중에
+    // 부순다).
+    TryoutGameWindow gameWindow_;
+    String projectName_;
+    String backendName_;
     // 세션의 게임 화면이다(Engine이 hook을 가리키므로 session_보다 먼저 선언해 나중에 부순다).
     UniquePtr<TryoutGameScreen> screen_;
     TryoutGameScreenArgs screenArgs_{};

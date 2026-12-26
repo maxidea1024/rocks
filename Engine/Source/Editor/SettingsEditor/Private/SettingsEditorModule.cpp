@@ -10,6 +10,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
+#include <EditorFramework/Menus/LevelEditorMenuContext.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Panels/PanelContext.h>
@@ -24,6 +27,7 @@
 #include <PlatformWindow/Clipboard.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::editor {
 
@@ -55,12 +59,20 @@ inline constexpr SettingsPanelInfo SettingsPanelInfos[] = {
      .menuToolTip = Loc("SettingsEditor.Menu.ProjectSettingsToolTip",
                         "Change the settings of the currently loaded project")},
 };
+// 툴바 Play Options 메뉴의 끝 묶음이다(UE PlayInSettings "Advanced Settings...").
+constexpr StringView PlaySettingsSection = "PlaySettings";
+constexpr TextLiteral PlaySettingsText =
+    Loc("SettingsEditor.Menu.PlaySettings", "Advanced Settings...");
+constexpr TextLiteral PlaySettingsToolTip = Loc("SettingsEditor.Menu.PlaySettingsToolTip",
+                                                "Open the settings that control how Tryout plays");
+
 inline constexpr usize SettingsPanelCount =
     sizeof(SettingsPanelInfos) / sizeof(SettingsPanelInfos[0]);
 
 // SettingsEditor 모듈 객체다(Docs/Design/RocksStrata 31장): 절 덮어쓰기 등록부와 설정 세션
 // 수명(세부 11)을 갖고 등록부를 SettingsEditorModuleApi로 내놓는다. 패널 둘과 Edit › Configuration
-// 항목 둘을 등록한다(세부 13). 내릴 때 메뉴·패널을 먼저 놓고 남은 세션을 내린다.
+// 항목 둘, Play Options의 설정 열기 항목을 등록한다(세부 13). 내릴 때 메뉴·패널을 먼저 놓고 남은
+// 세션을 내린다.
 class SettingsEditorModule final : public SettingsEditorModuleApi {
 public:
     SettingsEditorModule() noexcept
@@ -241,7 +253,29 @@ private:
             }
         }
 
-        return Result<void>::Success();
+        // Play Options에서 Tryout 설정 절을 바로 연다(53.5c절). 설정 문맥이 없는 셸에는 없다.
+        SettingsEditorModule* self = this;
+        return shell_->Menus().AddDynamicSection(
+            menus_, ShellPlayOptionsMenuName, {.name = PlaySettingsSection},
+            {.menu = MenuDynamicFill::CreateLambda(
+                 [self](ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept {
+                     const auto* level = fill.Find<LevelEditorMenuContext>();
+                     config::ConfigContext* settings = level != nullptr ? level->settings : nullptr;
+                     if (settings == nullptr) {
+                         return Result<void>::Success();
+                     }
+
+                     menu.AddSeparator();
+                     menu.AddEntry(
+                         PlaySettingsText,
+                         {.execute = Delegate<void()>::CreateLambda([self, settings]() noexcept {
+                              (void)self->ShowSection(*settings,
+                                                      GeneratedType<TryoutPlaySettings>::Id());
+                          }),
+                          .icon = ui::icons::Settings,
+                          .toolTip = PlaySettingsToolTip});
+                     return Result<void>::Success();
+                 })});
     }
 
     Result<SharedPtr<ui::Element>> MakePanel(const PanelContext& context, usize index) noexcept {

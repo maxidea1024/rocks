@@ -1,6 +1,6 @@
 # Rocks Strata — 53. Tryout 게임 화면(ST10e 상세 설계)
 
-개정 7(2026-12-26 — ST10e4a 구현 반영, 53.5b절). 개정 6(2026-12-26 — ST10e3 리뷰 반영, 53.5a절). 개정 5(2026-12-26 — ST10e3 게임 UI 구현 반영, 53.5a절). 개정 4(2026-12-26 — ST10e2 리뷰 반영). 개정 3(2026-12-26 — ST10e2 입력 구현 반영, 53.5절). 개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
+개정 8(2026-12-27 — ST10e4b 구현 반영, 53.5c절). 개정 7(2026-12-26 — ST10e4a 구현 반영, 53.5b절). 개정 6(2026-12-26 — ST10e3 리뷰 반영, 53.5a절). 개정 5(2026-12-26 — ST10e3 게임 UI 구현 반영, 53.5a절). 개정 4(2026-12-26 — ST10e2 리뷰 반영). 개정 3(2026-12-26 — ST10e2 입력 구현 반영, 53.5절). 개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
 
 ## 53. Tryout 게임 화면
 
@@ -42,6 +42,9 @@ Rocks에서 확인한 사실:
 | STD359 | 시작·끝 테두리는 한 가지 색의 선 4단위다 | UE는 `Old/Window/ViewportDebugBorder` 그림을 늘려 쓰는데 5.8 콘텐츠에 그 그림이 없고, Strata는 그라데이션을 쓰지 않는다 |
 | STD360 | 마우스 안내 글은 셸의 게임 화면(`TryoutGameScreen`)이 만들어 `TryoutGameView` 위에 겹친다. 테두리는 레벨 viewport가 만든다 | 안내 글은 게임이 마우스를 쥐었는지와 커서를 숨겼는지를 따르므로 입력 쪽에 있어야 한다. 테두리는 viewport가 바뀐 것만 알면 된다 |
 | STD361 | 안내 글과 시작 초점의 설정은 `TryoutPlaySettings`에 둔다 | UE `ULevelEditorPlaySettings`와 같은 자리다 |
+| STD362 | 새 게임 창은 셸 Tryout이 쥔다(`TryoutGameWindow`). 그 창도 `TryoutViewports`의 자리이고, 레벨 viewport와 등록부를 나눈다 | 게임 화면은 자기가 어디에 서는지 모른 채 그대로 쓴다. 새 창에서 도는 동안 레벨 viewport는 편집 화면을 그대로 보인다 |
+| STD363 | 새 게임 창을 닫으면 닫기를 취소하고 세션에 끝내기를 표시한다. 창은 세션이 끝날 때 닫는다 | 게임 화면이 창보다 먼저 닫혀야 렌더 타깃과 입력이 살아 있는 창에서 정리된다. UE도 창 닫기를 세션 끝내기로 바꾼다 |
+| STD364 | 저장할 곳이 없는 실행(시험, 사람 없는 실행)은 마지막 Play 방식과 창 자리를 메모리에만 쥔다 | 자동 검사가 사용자의 설정 파일을 고치지 않는다(STD36) |
 
 ### 53.3 구조
 
@@ -119,6 +122,24 @@ UE 5.8의 `SLevelViewport`(`OnGetViewportBorderBrush`, `ShowMouseCaptureLabel`, 
    - `Show Mouse Control Label`(기본 켜짐)과 `Mouse Control Label Position`(아홉 자리, 기본 왼쪽 위).
 4. 애니메이션 시간은 `ElementAnimation`(UiToolkit 20.3절)이 센다.
 
+### 53.5c 새 창에서 Play
+
+UE 5.8의 `PlayLevel.cpp`(`GeneratePIEViewportWindow`, `TeardownPlaySession`)와 `DebuggerCommands.cpp`(`PlayInViewport`, `PlayInEditorFloating`, `RepeatLastPlay`)를 따른다.
+
+1. Play 방식은 둘이다: `Selected Viewport`(지금 레벨 viewport 안)와 `New Editor Window`(새 창). 툴바 Play Options 메뉴와 단축키 설정에 명령으로 있다(기본 키 없음).
+   - 고르면 그 방식을 `TryoutPlaySettings::lastPlayMode`에 기억하고 바로 시작한다. 이미 돌고 있으면 기억하고 세션을 끝낸다.
+   - 툴바의 Play와 Alt+P는 마지막 방식으로 시작한다. 아이콘과 툴팁도 그 방식의 것이다(`CommandAction::icon`, UiToolkit 32장 개정 7).
+   - 메뉴 끝의 `Advanced Settings...`는 Editor Preferences의 Tryout 절을 연다(SettingsEditor 모듈이 더한다).
+2. 창 크기와 자리(`PlaceTryoutWindow`). 단위는 물리 픽셀이고 크기는 게임 화면의 크기다.
+   - 크기 0은 작업 영역의 4분의 3이다. 기본은 1280×720이다.
+   - 자리 (-1, -1)이거나 `Always Center Window to Screen`이 켜져 있으면 작업 영역 가운데다. 적힌 자리가 어느 모니터에도 없으면(모니터를 뗀 뒤) 가운데로 돌린다. 가운데에 열 때 작업 영역보다 큰 창은 줄인다.
+   - 닫을 때의 크기와 자리를 설정에 적는다. 최소화하거나 최대화한 창과 `Always Center Window to Screen`일 때는 적지 않는다.
+   - 차이: UE는 주 모니터의 작업 영역을 쓰고, Rocks는 에디터 주 창이 있는 모니터를 쓴다.
+3. `Always On Top`을 켜면 창이 주 창 위에 있고 작업 표시줄 단추가 없다. 기본은 독립된 창이다.
+4. 창은 숨긴 채 만든다. 제목 막대와 테두리의 크기를 어림해 만들고, 한 번 배치한 뒤 게임 화면이 청한 크기가 되도록 맞추고, 그린 다음에 보인다.
+5. 제목은 `{프로젝트} Preview [NetMode: Standalone] (64-bit/D3D12)`이다. 네트워크 방식과 여러 창의 번호는 ST10d가 채운다.
+6. 새 창에는 마우스 안내 글이 없다(UE와 같다). PlayWorld 단축키(Esc, Pause, Shift+F1)는 이 창에서도 듣는다.
+
 ### 53.6 단계
 
 | 단계 | 내용 | 통과 기준 |
@@ -127,7 +148,7 @@ UE 5.8의 `SLevelViewport`(`OnGetViewportBorderBrush`, `ShowMouseCaptureLabel`, 
 | ST10e2 | 입력: `InputState`, 거르기, 초점, 마우스 잡기, 커서, `Mouse Control` 명령, 게임패드 | EditorTests: 누름·이동·놓음·키가 게임 입력이 됨, 초점 없으면 가지 않음, 마지막 단추까지 쥠, Shift+F1과 닫기가 커서를 돌려줌, 게임 코드의 잡기가 셸에 옮겨짐, 바쁜 세션에서 차례를 지킴 |
 | ST10e3 | 게임 UI: `GameViewportUiSubsystem`·`PlayerScreenUi`, 텍스처 합성, 배율, 글꼴, 디버그 글자, 게임용 번역 서비스 | UiWindowHost 시험: 배치 뒤 자리와 pass 차례. EditorTests: 화면 크기의 텍스처, 크기 바꿈, 접힌 화면, 렌더러 없음, 끝난 뒤 남는 텍스처 없음. self-test: 게임이 놓은 상자와 디버그 글자가 장면 위에 보임(`TryoutGameUi.png`) |
 | ST10e4a | 시작·끝 테두리, 마우스 안내 글, Play 설정(`Game Gets Mouse Control`, 안내 글) | EditorTests: 테두리의 색과 사라짐, 안내 글의 글과 자리와 진하기, 초점만 주고 잡지 않음. self-test: 시작 화면과 안내 글을 갈무리(`TryoutStart.png`, `TryoutMouseHint.png`) |
-| ST10e4b | 새 에디터 창에서 Play, 마지막 Play 방식 기억, 창 크기와 자리 설정 | 창을 닫으면 세션이 끝남, 세션이 끝나면 창이 닫힘 |
+| ST10e4b | 새 에디터 창에서 Play, 마지막 Play 방식 기억, 창 크기와 자리 설정 | EditorTests: 자리 셈, 숨긴 채 맞추고 보임, 닫기와 마지막 자리, 설정 저장, 툴바 아이콘. self-test: 새 창을 갈무리(`TryoutNewWindow.png`), 창을 닫으면 세션이 끝나고 창이 빠짐 |
 | ST10e4c | Tryout 동안의 viewport 툴바 | 보기 모드와 표시 항목이 게임 view에 닿음 |
 
 ### 53.7 한계
@@ -151,3 +172,4 @@ UE 5.8의 `SLevelViewport`(`OnGetViewportBorderBrush`, `ShowMouseCaptureLabel`, 
 | 5 | 2026-12-26 | ST10e3 구현 반영: 53.5a절(게임 UI 그림), 월드 공간 위젯의 한계 |
 | 6 | 2026-12-26 | ST10e3 리뷰 반영: 다시 저장한 에셋 따라가기, 붙는 위젯의 글꼴, 글리프를 올린 프레임, 월드 위젯 다시 달기, 한계 둘 |
 | 7 | 2026-12-26 | ST10e4a 구현 반영: 53.5b절, STD359–STD361, ST10e4를 셋으로 나눔 |
+| 8 | 2026-12-27 | ST10e4b 구현 반영: 53.5c절, STD362–STD364 |

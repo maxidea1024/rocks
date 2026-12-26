@@ -390,6 +390,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     tryout.SetGameUi(
         {.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper, .font = &font},
         &sceneConnection);
+    if (auto named =
+            tryout.SetWindowNames(args.projectName, graphics::BackendName(args.graphicsBackend));
+        !named) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 사람 없는 실행은 사용자 설정 파일을 쓰지 않는다(STD36).
+    if (!headless && args.settings != nullptr) {
+        tryout.AttachPreferences(*args.settings, platform::PhysicalFileSystem());
+    }
+
     // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
     extensions.AttachTryout(&tryout);
     ROCKS_ON_SCOPE_EXIT {
