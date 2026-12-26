@@ -27,6 +27,7 @@ constexpr Guid PreviewSwitchId{0x67, 0x21};
 constexpr Guid PreviewTextureId{0x67, 0x22};
 constexpr Guid PreviewOtherTextureId{0x67, 0x23};
 constexpr Guid PreviewCallId{0x67, 0x24};
+constexpr Guid PreviewNestedCallId{0x67, 0x25};
 
 // 함수(UseInner ? Inner : 3) ← parent ← leaf와, 함수의 임시 머티리얼 root, 그 인스턴스 made다.
 struct InstancePreviewScene {
@@ -340,6 +341,53 @@ TEST(MaterialFunctionInstancePreview_MergesChain) {
                    value.scalarOverrides[0].key.ownerAssetId ==
                        asset_test::FixedId(FunctionIdValue);
         }));
+}
+
+// 저장한 소유 에셋이 낡았으면 지금 부르는 함수의 것이 된다. 안쪽 호출은 부른 함수 인스턴스의
+// 바탕 함수에서 찾는다.
+TEST(MaterialFunctionInstancePreview_FollowsTheCalls) {
+    using material::MaterialParameterType;
+    InstancePreviewScene rig;
+    REQUIRE(rig.ready);
+    ObjectRegistry& registry = *rig.scene.env.source;
+    const AssetId stale = asset_test::FixedId(MaterialIdValue);
+    const AssetId innermost = asset_test::FixedId(BrickIdValue);
+    const auto addCall = [&](nodegraph::GraphDocument& graph, Guid node, AssetId callee) noexcept {
+        material::FunctionCallProperties call(registry.ObjectAllocator());
+        call.materialFunction.assetId = callee;
+        return rig.scene.AddNode(graph, node, "Material.FunctionCall", &call);
+    };
+    REQUIRE(asset_test::WithBorrow<Material>(registry, rig.root, [&](Material& value) noexcept {
+        return addCall(value.graph, PreviewCallId, asset_test::FixedId(LeafIdValue));
+    }));
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+        registry, rig.function, [&](MaterialFunction& value) noexcept {
+            return addCall(value.graph, PreviewNestedCallId, innermost);
+        }));
+
+    const auto nested = [&](AssetId owner, bool isGone) noexcept {
+        MaterialInstanceParameter parameter =
+            rig.Parameter(MaterialParameterType::Scalar, InnerId, owner, PreviewCallId);
+        CHECK(parameter.key.scope.callPath.TryPushBack(isGone ? PreviewSwitchId
+                                                              : PreviewNestedCallId));
+        return parameter;
+    };
+    const MaterialInstanceParameter outer =
+        rig.Parameter(MaterialParameterType::Scalar, InnerId, stale, PreviewCallId);
+    REQUIRE(rig.SetNumber(rig.parent, outer, 0.25));
+    REQUIRE(rig.SetNumber(rig.parent, nested(stale, false), 0.5));
+    REQUIRE(rig.SetNumber(rig.parent, nested(stale, true), 0.75));
+    REQUIRE(rig.Build(Span<const ObjectHandle>(&rig.parent, 1)));
+
+    auto own = rig.Own(rig.Parameter(MaterialParameterType::Scalar, InnerId,
+                                     asset_test::FixedId(LeafIdValue), PreviewCallId));
+    CHECK(own.HasValue() && own->numbers[0] == 0.25);
+    CHECK(!rig.Own(outer).HasValue());
+    own = rig.Own(nested(innermost, false));
+    CHECK(own.HasValue() && own->numbers[0] == 0.5);
+    // 따라갈 수 없는 호출은 저장한 키 그대로다.
+    own = rig.Own(nested(stale, true));
+    CHECK(own.HasValue() && own->numbers[0] == 0.75);
 }
 
 TEST(MaterialFunctionInstancePreview_Rejects) {

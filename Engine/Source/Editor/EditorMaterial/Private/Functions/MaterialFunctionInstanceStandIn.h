@@ -7,6 +7,7 @@
 #include "MaterialStandIn.h"
 #include "MaterialTemporaryAsset.h"
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
@@ -75,7 +76,7 @@ public:
     }
 
     AssetId FunctionAsset() const noexcept override {
-        return functionAsset_;
+        return function_.IsNull() ? AssetId{} : functionAsset_;
     }
 
     // 편집하는 인스턴스의 자리다(Refresh 전이면 null).
@@ -86,6 +87,12 @@ public:
     // 사슬 끝 함수의 쓰임이다(함수를 읽지 못했으면 비었다).
     const Optional<material::MaterialFunctionUsage>& Usage() const noexcept {
         return usage_;
+    }
+
+    // 마지막 Refresh가 읽은 함수의 출력 노드다(ListMaterialFunctionOutputs의 순서). 함수가 그 뒤에
+    // 바뀌었어도 임시 머티리얼의 그래프와 맞는다. 함수를 읽지 못했으면 비었다.
+    const Array<Guid>& Outputs() const noexcept {
+        return outputs_;
     }
 
     // 마지막 Refresh가 읽은 사슬의 에셋이다. 가까운 부모가 먼저고 함수가 끝이다. 편집하는
@@ -136,10 +143,12 @@ private:
     // own_의 부모다(없으면 null).
     ObjectHandle ownParent_{};
     ObjectHandle function_{};
+    // 임시 머티리얼을 만든 함수의 에셋이다. 함수를 읽지 못해도 DiscardAll까지 남는다.
     AssetId functionAsset_{};
     Optional<material::MaterialFunctionUsage> usage_;
     // 부모 사슬에서 처음 만난 미리보기 메시다.
     AssetId inheritedMesh_{};
+    Array<Guid> outputs_;
     Array<AssetId> assets_;
 };
 

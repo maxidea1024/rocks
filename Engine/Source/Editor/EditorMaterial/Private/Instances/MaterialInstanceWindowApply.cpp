@@ -8,8 +8,6 @@
 #include "../EditorMaterialLog.h"
 #include "../Functions/MaterialFunctionInstancePreviewWriter.h"
 #include "../Functions/MaterialFunctionInstanceStandIn.h"
-#include "../Functions/MaterialFunctionOutputs.h"
-#include "../Functions/MaterialSubject.h"
 #include "../MaterialDependencies.h"
 #include "../NodeTitles/MaterialAssetTitles.h"
 #include "../Preview/MaterialPreview.h"
@@ -148,29 +146,14 @@ void MaterialInstanceWindow::UpdateApply() noexcept {
 }
 
 void MaterialInstanceWindow::ShowFunctionOutput() noexcept {
-    const ObjectHandle function = editing_->StandIn()->Function();
-    ObjectRegistry& registry = assets_->Packages().Registry();
-    if (function.IsNull()) {
+    const MaterialFunctionInstanceStandIn& standIn = *editing_->StandIn();
+    if (standIn.Function().IsNull()) {
         // 미리보기가 까닭을 보이고 있다.
         return;
     }
 
-    Array<Guid> outputs(allocator_);
-    {
-        const auto subject =
-            MaterialSubject::Read(registry, assets_->Packages().Access(), function);
-        const Result<void> listed =
-            subject ? ListMaterialFunctionOutputs(subject.Value().Graph(), subject.Value().Layout(),
-                                                  *registry.Names(), outputs)
-                    : Result<void>::Failure(subject.Error());
-        if (!listed) {
-            Log::Warning(LogEditorMaterial,
-                         "The outputs of the material function could not be read ({Error})",
-                         ErrorCodeName(listed.Error()));
-            return;
-        }
-    }
-
+    // 열린 함수에는 적용하지 않은 편집이 있을 수 있으므로 읽어 둔 목록을 쓴다.
+    const Array<Guid>& outputs = standIn.Outputs();
     // 노드를 옮긴다고 보이는 출력이 바뀌지 않게, 있는 동안은 그대로 둔다.
     if (outputs.Contains(shownOutput_)) {
         return;

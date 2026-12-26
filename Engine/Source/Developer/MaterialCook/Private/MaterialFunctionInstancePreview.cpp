@@ -1,5 +1,6 @@
 #include <MaterialCook/MaterialFunctionInstancePreview.h>
 
+#include "MaterialFunctionCallOwner.h"
 #include "MaterialOverrideLists.h"
 
 #include <Base/Compiler.h>
@@ -8,6 +9,7 @@
 #include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
+#include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialInstanceParameter.h>
 #include <MaterialCook/MaterialInstanceParameterList.h>
 #include <MaterialCook/MaterialInstanceParameterWrite.h>
@@ -30,11 +32,22 @@ ObjectHandle OverrideObject(const Item& item) noexcept {
     }
 }
 
+// 호출 경로와 그 호출이 부르는 함수 에셋이다.
+struct CallOwner {
+    explicit CallOwner(Allocator& allocator) noexcept : path(allocator) {
+    }
+
+    Array<Guid> path;
+    // 호출을 따라갈 수 없으면 null이다.
+    AssetId owner{};
+};
+
 class PreviewFill {
 public:
-    PreviewFill(ObjectRegistry& registry, const ObjectAccessContext& access,
-                const FunctionInstancePreviewDesc& desc, ObjectHandle material) noexcept
-        : registry_(registry), access_(access), desc_(desc), material_(material) {
+    PreviewFill(const MaterialCookGatherContext& context, const FunctionInstancePreviewDesc& desc,
+                ObjectHandle material) noexcept
+        : context_(context), registry_(*context.registry), access_(context.access), desc_(desc),
+          material_(material), callOwners_(context.registry->ObjectAllocator()) {
     }
 
     Result<void> Run() noexcept {
@@ -46,6 +59,11 @@ public:
         if (auto cleared = RemoveUnknownParameterOverrides(registry_, access_, material_, {});
             !cleared) {
             return Result<void>::Failure(cleared.Error());
+        }
+
+        // 함수 패키지를 열 수 있으므로 인스턴스를 빌리기 전에 읽는다.
+        if (auto read = ReadCallOwners(); !read) {
+            return read;
         }
 
         for (const ObjectHandle instance : desc_.instances) {
@@ -63,6 +81,85 @@ private:
         auto made = lease ? lease.Value().Get() : Result<MaterialInstance*>::Failure(lease.Error());
         return made ? registry_.SetReference(access_, material_, made.Value()->parent, desc_.parent)
                     : Result<void>::Failure(made.Error());
+    }
+
+    // 저장한 키의 소유 에셋은 호출이 다른 함수를 부르게 되면 낡는다. override가 쓰는 호출마다 지금
+    // 부르는 함수를 읽는다.
+    Result<void> ReadCallOwners() noexcept {
+        for (const ObjectHandle instance : desc_.instances) {
+            if (auto collected = CollectCalls(instance); !collected) {
+                return collected;
+            }
+        }
+
+        for (CallOwner& call : callOwners_) {
+            auto owner =
+                detail::FindMaterialFunctionCallOwner(context_, desc_.parent, call.path.View());
+            if (!owner) {
+                return Result<void>::Failure(owner.Error());
+            }
+
+            call.owner = owner.Value();
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> CollectCalls(ObjectHandle instance) noexcept {
+        auto lease = registry_.Resolve<MaterialFunctionInstance>(access_, instance);
+        auto source =
+            lease ? lease.Value().Get() : Result<MaterialFunctionInstance*>::Failure(lease.Error());
+        if (!source) {
+            return Result<void>::Failure(source.Error());
+        }
+
+        for (const material::MaterialParameterType type : MaterialParameterOverrideTypes()) {
+            auto collected = detail::VisitMaterialOverrides(
+                *source.Value(), type, [&](const auto& overrides) noexcept -> Result<bool> {
+                    for (usize index = 0; index < overrides.Size(); ++index) {
+                        if (auto added = AddCall(overrides[index].key); !added) {
+                            return Result<bool>::Failure(added.Error());
+                        }
+                    }
+
+                    return Result<bool>::Success(true);
+                });
+            if (!collected && collected.Error() != ErrorCode::Unsupported) {
+                return Result<void>::Failure(collected.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> AddCall(const material::ParameterKey& key) noexcept {
+        const Span<const Guid> path = key.scope.callPath.View();
+        if (key.scope.kind != material::ParameterScopeKind::Global || path.IsEmpty() ||
+            FindCall(path) != nullptr) {
+            return Result<void>::Success();
+        }
+
+        CallOwner call(callOwners_.GetAllocator());
+        if (auto copied = call.path.TryAppend(path); !copied) {
+            return copied;
+        }
+
+        return callOwners_.TryPushBack(Move(call));
+    }
+
+    const CallOwner* FindCall(Span<const Guid> path) const noexcept {
+        for (const CallOwner& call : callOwners_) {
+            bool isSame = call.path.Size() == path.Size();
+            for (usize index = 0; isSame && index < path.Size(); ++index) {
+                isSame = call.path[index] == path[index];
+            }
+
+            if (isSame) {
+                return &call;
+            }
+        }
+
+        return nullptr;
     }
 
     // instance의 override 가운데 아직 없는 것을 더한다.
@@ -119,10 +216,15 @@ private:
         }
 
         // 부른 노드가 없는 키는 함수에 바로 든 파라미터다. 임시 머티리얼에서는 그 머티리얼의
-        // 것이다.
-        if (parameter.key.scope.kind == material::ParameterScopeKind::Global &&
-            parameter.key.scope.callPath.IsEmpty()) {
-            parameter.key.ownerAssetId = desc_.root;
+        // 것이다. 호출 안의 것은 그 호출이 지금 부르는 함수의 것이다.
+        if (parameter.key.scope.kind == material::ParameterScopeKind::Global) {
+            const Span<const Guid> path = parameter.key.scope.callPath.View();
+            const CallOwner* call = FindCall(path);
+            if (path.IsEmpty()) {
+                parameter.key.ownerAssetId = desc_.root;
+            } else if (call != nullptr && !call->owner.IsNull()) {
+                parameter.key.ownerAssetId = call->owner;
+            }
         }
 
         auto needed = Needs(parameter, isObject && !object.IsNull());
@@ -150,10 +252,12 @@ private:
                      : Result<bool>::Failure(found.Error());
     }
 
+    const MaterialCookGatherContext& context_;
     ObjectRegistry& registry_;
     const ObjectAccessContext& access_;
     const FunctionInstancePreviewDesc& desc_;
     ObjectHandle material_;
+    Array<CallOwner> callOwners_;
 };
 
 } // namespace
@@ -169,9 +273,7 @@ Result<void> BuildFunctionInstancePreview(const MaterialCookGatherContext& conte
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return material_function_instance_preview_file::PreviewFill(*context.registry, context.access,
-                                                                desc, material)
-        .Run();
+    return material_function_instance_preview_file::PreviewFill(context, desc, material).Run();
 #else
     (void)context;
     (void)desc;

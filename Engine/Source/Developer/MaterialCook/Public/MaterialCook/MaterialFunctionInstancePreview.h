@@ -23,6 +23,8 @@ struct FunctionInstancePreviewDesc {
 // material(MaterialInstance)을 desc.instances의 override를 합친 인스턴스로 채운다. 전에 있던
 // override는 지운다. 같은 파라미터는 가까운 인스턴스의 값이 이긴다. None으로 덮은 텍스처는 실행이
 // 건너뛰므로 그 뒤에 텍스처로 덮은 인스턴스가 있으면 그 값이다. 함수 인스턴스는 바꾸지 않는다.
+// 호출 안 파라미터의 키는 그 호출이 지금 부르는 함수를 소유 에셋으로 갖는다(번역이 만드는 목록의
+// 키와 같다). 여러 겹의 호출이면 안쪽 함수의 패키지를 opener로 연다.
 //
 // 사용 예(부모 함수 인스턴스를 합친 층과 편집하는 인스턴스의 층):
 //   const Span<const ObjectHandle> all = chain.Instances();

@@ -254,7 +254,8 @@ TEST(MaterialInstanceWindow_OpensWithoutAParent) {
     const AssetId orphan = bench.assets.MakeInstance("/Game/Rocks/MI_Orphan", {});
     REQUIRE(!orphan.IsNull() && bench.Open(orphan));
     bench.window->Update();
-    CHECK(bench.window->Editing()->ListError() != ErrorCode::None);
+    CHECK(bench.window->Editing()->ListError() == ErrorCode::None);
+    CHECK(bench.window->Editing()->Rows().IsEmpty());
 }
 
 // 함수 인스턴스의 창에는 적용이 있고 Platform Stats가 없다. Save Child는 이 인스턴스가 부모인 함수

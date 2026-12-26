@@ -115,6 +115,7 @@ TEST(MaterialFunctionInstanceStandIn_FollowsTheParent) {
     CHECK(rig.ParentOf(orphan.Value()).IsNull());
     CHECK(rig.standIn.Function().IsNull() && rig.standIn.FunctionAsset().IsNull());
     CHECK(!rig.standIn.Usage().HasValue() && rig.standIn.Assets().IsEmpty());
+    CHECK(rig.standIn.Outputs().IsEmpty());
 
     REQUIRE(rig.bench.SetFunctionParent(ChildFunctionInstanceId, ParentFunctionInstanceId) &&
             rig.bench.SetFunctionParent(ParentFunctionInstanceId, ChildFunctionInstanceId));
@@ -139,8 +140,13 @@ TEST(MaterialFunctionInstanceStandIn_ReadsTheAppliedFunction) {
     REQUIRE(rig.standIn.Refresh());
     CHECK(rig.standIn.Function() == applied);
     CHECK(rig.standIn.FunctionAsset() == FixedId(BaseFunctionId));
+    REQUIRE(rig.standIn.Outputs().Size() == 1);
+    const Guid output = rig.standIn.Outputs()[0];
 
+    // 출력은 임시 머티리얼을 채운 판의 것이다. 값만 옮길 때는 열린 판을 읽지 않는다.
     rig.bench.applied.Release();
+    REQUIRE(rig.standIn.RefreshValues());
+    CHECK(rig.standIn.Outputs().Size() == 1 && rig.standIn.Outputs()[0] == output);
     REQUIRE(rig.standIn.Refresh());
     CHECK(rig.standIn.Function() == RepresentativeOf(set, BaseFunctionId));
 }
@@ -191,7 +197,7 @@ TEST(MaterialFunctionInstanceEditing_ChangesTheParent) {
     CHECK(bench.HasFunctionParent(ChildFunctionInstanceId, ParentFunctionInstanceId));
     CHECK(bench.StoredInFunction(GlossParameter) == Optional<float>(EditedGloss));
 
-    REQUIRE(bench.SetSetting("preview.mesh.assetId", bench.Asset(NewTextureId)));
+    REQUIRE(bench.SetSetting("previewMesh.assetId", bench.Asset(NewTextureId)));
     CHECK(bench.WithFunction(ChildFunctionInstanceId, [](MaterialFunctionInstance& value) noexcept {
         return value.preview.mesh.assetId == FixedId(NewTextureId);
     }));
@@ -220,9 +226,8 @@ TEST(MaterialFunctionInstanceEditing_RefusesACycle) {
 TEST(MaterialFunctionInstanceEditing_StartsWithoutAParent) {
     FunctionInstanceBench bench;
     REQUIRE(bench.ok && bench.SetFunctionParent(ChildFunctionInstanceId, 0));
-    // 줄을 만들지 못한 까닭이 있어 Start는 거짓이지만 편집은 시작했다.
-    CHECK(!bench.Start(ChildFunctionInstanceId));
-    REQUIRE(bench.instances && bench.instances->ListError() != ErrorCode::None);
+    REQUIRE(bench.Start(ChildFunctionInstanceId));
+    CHECK(bench.instances->ListError() == ErrorCode::None);
     CHECK(bench.RowOf("Gloss") == IndexNone);
     REQUIRE(bench.SetSetting("functionParent.assetId", bench.Asset(BaseFunctionId)));
     CHECK(bench.instances->ListError() == ErrorCode::None);

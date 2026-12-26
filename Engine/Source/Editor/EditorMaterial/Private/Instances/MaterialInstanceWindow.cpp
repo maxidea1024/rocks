@@ -411,6 +411,8 @@ void MaterialInstanceWindow::Release() noexcept {
     }
 
     editing_.Reset();
+    // 가리키던 미리보기와 세부를 놓았다.
+    apply_.Reset();
     previewSources_.Reset();
     if (appliedEdits_ != nullptr) {
         (void)appliedEdits_->SetShownWhileEditing(asset_, false);

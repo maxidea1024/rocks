@@ -4,6 +4,8 @@
 
 #include "MaterialFunctionInstanceStandIn.h"
 
+#include "MaterialFunctionOutputs.h"
+
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
@@ -72,7 +74,7 @@ MaterialFunctionInstanceStandIn::ChainReader::StampApplied(AssetId asset) const 
 MaterialFunctionInstanceStandIn::MaterialFunctionInstanceStandIn(Allocator& allocator,
                                                                  const Sources& sources) noexcept
     : sources_(sources), reader_(*this), material_(sources.packages), parents_(sources.packages),
-      own_(sources.packages), assets_(allocator) {
+      own_(sources.packages), outputs_(allocator), assets_(allocator) {
 }
 
 MaterialFunctionInstanceStandIn::~MaterialFunctionInstanceStandIn() noexcept = default;
@@ -129,6 +131,7 @@ MaterialFunctionInstanceStandIn::NoteChain(const MaterialFunctionChain& chain) n
     assets_.Clear();
     inheritedMesh_ = {};
     function_ = {};
+    outputs_.Clear();
     usage_.Reset();
     for (usize index = 1; index < chain.count; ++index) {
         auto id = PackageIdOf(registry, access, chain.instances[index]);
@@ -172,6 +175,12 @@ MaterialFunctionInstanceStandIn::NoteChain(const MaterialFunctionChain& chain) n
         }
 
         functionAsset_ = id.Value();
+    }
+
+    if (auto listed = ListMaterialFunctionOutputs(function.Value()->graph, function.Value()->layout,
+                                                  *registry.Names(), outputs_);
+        !listed) {
+        return listed;
     }
 
     function_ = chain.function;
