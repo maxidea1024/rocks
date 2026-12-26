@@ -20,9 +20,17 @@
       "source": "Terrain Procedural Layer",
       "context": "rocks::TerrainProceduralLayer DisplayName"
     },
+    "03d72b05-e788-90ac-8b2a-6adcfaf6ab08": {
+      "source": "Material used by this component instead of the terrain material.",
+      "context": "rocks::TerrainComponent::overrideMaterial Help"
+    },
     "05d04c6b-91b4-4a8d-ccee-84a53d9e77cd": {
       "source": "Name of the paint layer this asset defines.",
       "context": "rocks::TerrainLayerInfo::layerName Help"
+    },
+    "05fcc4b1-77b2-aa16-a146-64b3d202e792": {
+      "source": "Use Scalable LOD Settings",
+      "context": "rocks::TerrainProxy::useScalableLodSettings DisplayName"
     },
     "087694bb-ccd9-979b-2617-035454f34cf8": {
       "source": "Custom Depth Stencil Write Mask",
@@ -39,6 +47,10 @@
     "0b65d7ff-2693-6f7d-ad34-c2feda3a1c3a": {
       "source": "Num Subsections",
       "context": "rocks::TerrainComponent::numSubsections DisplayName"
+    },
+    "0ba1ce4b-3028-850f-96f8-dc9001eb30b1": {
+      "source": "Terrain Per Lod Material",
+      "context": "rocks::TerrainPerLodMaterial DisplayName"
     },
     "0d74c312-fd0f-13e6-d43d-432ec2fc872c": {
       "source": "Layer Usage Debug Color",
@@ -92,6 +104,10 @@
       "source": "When true, each target layer will have a representative thumbnail in Terrain mode.",
       "context": "rocks::TerrainSettings::displayTargetLayerThumbnails Help"
     },
+    "18af8609-e437-ab1b-022a-d407ab379413": {
+      "source": "Values of individual quality levels.",
+      "context": "rocks::TerrainPerQualityFloat::levels Help"
+    },
     "195049ca-10ff-e5b7-ea5e-578229b625e5": {
       "source": "Stencil value written in the custom depth pass.",
       "context": "rocks::TerrainProxy::customDepthStencilValue Help"
@@ -104,6 +120,14 @@
       "source": "Terrain Spline Modulation Color Mask",
       "context": "rocks::TerrainSplineModulationColorMask DisplayName"
     },
+    "1dc84f07-1238-5eb6-c865-f903da21cc79": {
+      "source": "Quality",
+      "context": "Category Quality"
+    },
+    "1ee749e2-176e-e10d-a3dd-56939415226e": {
+      "source": "Per LOD Override Materials",
+      "context": "rocks::TerrainComponent::perLodOverrideMaterials DisplayName"
+    },
     "1fbb99b4-fd62-0b92-dbee-226af9cb58a2": {
       "source": "Whether the terrain casts shadows into baked lighting.",
       "context": "rocks::TerrainProxy::castStaticShadow Help"
@@ -111,6 +135,14 @@
     "2086ca5e-630f-0e83-7ad1-031ba344360b": {
       "source": "Red",
       "context": "rocks::TerrainSplineModulationColorMask::Red DisplayName"
+    },
+    "208fbcd2-d39f-659b-3c4f-32f7aa2d5bb5": {
+      "source": "Terrain quality level (quality.terrain) this value applies to.",
+      "context": "rocks::TerrainQualityValue::quality Help"
+    },
+    "21e3a04b-d541-2fed-8322-60ed0912b22f": {
+      "source": "Per quality level version of the LOD 0 distribution.",
+      "context": "rocks::TerrainProxy::scalableLod0DistributionSetting Help"
     },
     "22a65a35-8c44-d152-a759-d912a1636c46": {
       "source": "Terrain Standard Layer",
@@ -144,9 +176,17 @@
       "source": "Edit Layers",
       "context": "Category Edit Layers"
     },
+    "2d88596e-8d47-894c-bffb-6a7d0f63f996": {
+      "source": "Materials that replace the terrain material at specific LOD levels.",
+      "context": "rocks::TerrainProxy::perLodOverrideMaterials Help"
+    },
     "2d8dd7c7-dc31-b573-36c9-fde4027c6ee0": {
       "source": "Max Painted Layers Per Component",
       "context": "rocks::TerrainProxy::maxPaintedLayersPerComponent DisplayName"
+    },
+    "313bebfa-ccd9-e2d8-9bdf-659adf95d867": {
+      "source": "Material",
+      "context": "rocks::TerrainPerLodMaterial::material DisplayName"
     },
     "335b800f-b282-f582-e019-ed8114e446a4": {
       "source": "Layer Name",
@@ -180,6 +220,10 @@
       "source": "Physical material to use when this layer is the predominant one at a given location.",
       "context": "rocks::TerrainLayerInfo::physicalMaterial Help"
     },
+    "3e17246e-57e7-01ba-b1cc-2d45795c4a1f": {
+      "source": "Per quality level version of the LOD 0 screen size.",
+      "context": "rocks::TerrainProxy::scalableLod0ScreenSize Help"
+    },
     "3e8d6dfe-480e-52f5-afbf-25a190136652": {
       "source": "Channel",
       "context": "rocks::TerrainWeightmapAllocation::channel DisplayName"
@@ -200,6 +244,10 @@
       "source": "Hidden Shadow",
       "context": "rocks::TerrainProxy::castHiddenShadow DisplayName"
     },
+    "417f5a5a-6f2c-0870-5cee-029b433bcede": {
+      "source": "Whether the LOD distribution is specified per quality level. The LOD distribution scale console variables are ignored then.",
+      "context": "rocks::TerrainProxy::useScalableLodSettings Help"
+    },
     "41c621dc-99a5-0c25-0c2e-67652cc67feb": {
       "source": "Collision Mip Level",
       "context": "rocks::TerrainProxy::collisionMipLevel DisplayName"
@@ -207,6 +255,10 @@
     "425353fc-9cfc-6e53-0a97-4dac8fd8fbca": {
       "source": "None",
       "context": "rocks::TerrainLayerBlendMethod::None DisplayName"
+    },
+    "42900c1b-781c-c451-9a9c-5e793f7edee7": {
+      "source": "Value used at this quality level.",
+      "context": "rocks::TerrainQualityValue::value Help"
     },
     "4480cb49-0791-3ff0-d46a-89b520f879b0": {
       "source": "Locked edit layers cannot be modified by tools or operations.",
@@ -219,6 +271,10 @@
     "456f22f8-8f7e-a48a-e1b1-5e9d5701632b": {
       "source": "Terrain Spline Layer",
       "context": "rocks::TerrainSplineLayer DisplayName"
+    },
+    "45e4eebc-561f-8c40-e873-0e05cb36632d": {
+      "source": "Terrain Quality Value",
+      "context": "rocks::TerrainQualityValue DisplayName"
     },
     "487a9087-fe46-ef94-34d4-470857e3add1": {
       "source": "Tiling",
@@ -251,6 +307,10 @@
     "509e8a1a-cb67-4c7b-33d0-21db97c44584": {
       "source": "Disable Painting Startup Slowdown",
       "context": "rocks::TerrainSettings::disablePaintingStartupSlowdown DisplayName"
+    },
+    "5136f5dc-a20b-18ac-99f7-b3b5e0e275ee": {
+      "source": "Name of the paint layer when it was merged into this channel.",
+      "context": "rocks::TerrainWeightmapAllocation::layerName Help"
     },
     "532f43bd-a5ea-9377-62f6-1c032b42f26f": {
       "source": "Target Layers",
@@ -304,6 +364,10 @@
       "source": "Negative ZBounds Extension",
       "context": "rocks::TerrainProxy::negativeZBoundsExtension DisplayName"
     },
+    "5ea0bc32-d4d9-ba42-2152-6ad48894deab": {
+      "source": "Default",
+      "context": "rocks::TerrainPerQualityFloat::defaultValue DisplayName"
+    },
     "5f175c21-04ba-f0dd-adf7-4625542d8148": {
       "source": "Guid",
       "context": "rocks::TerrainEditLayer::guid DisplayName"
@@ -315,6 +379,10 @@
     "606b1e63-621a-7c5e-7584-5d296cf6c35b": {
       "source": "Terrain Proxy",
       "context": "rocks::TerrainProxy DisplayName"
+    },
+    "60f44073-579a-4e2b-6c82-0da28a3aa735": {
+      "source": "Override Hole Material",
+      "context": "rocks::TerrainComponent::overrideHoleMaterial DisplayName"
     },
     "63abde85-d6ba-ae66-9b53-2b800fca37d9": {
       "source": "Maximum size of the import image cache in MB.",
@@ -332,13 +400,37 @@
       "source": "Layer Info",
       "context": "rocks::TerrainTargetLayerSettings::layerInfo DisplayName"
     },
+    "6978e039-2a40-d7be-ee70-a6557f53eb51": {
+      "source": "Per Quality",
+      "context": "rocks::TerrainPerQualityFloat::levels DisplayName"
+    },
     "6b23f658-fa42-afc8-28ae-5596b139a8aa": {
       "source": "Spline",
       "context": "Category Spline"
     },
+    "6b4c68f9-7b27-28b4-0900-4c669145fc73": {
+      "source": "Scalable LOD 0",
+      "context": "rocks::TerrainProxy::scalableLod0DistributionSetting DisplayName"
+    },
+    "6be31ac2-9a70-4c96-93dd-172f260e23ed": {
+      "source": "Value",
+      "context": "rocks::TerrainQualityValue::value DisplayName"
+    },
     "6bef12ee-7522-3db5-bbba-4287a503fa2b": {
       "source": "Num Subsections",
       "context": "rocks::TerrainProxy::numSubsections DisplayName"
+    },
+    "6c932940-14bd-8868-0a7d-62d7c0cb3149": {
+      "source": "Value used by quality levels without their own value.",
+      "context": "rocks::TerrainPerQualityFloat::defaultValue Help"
+    },
+    "6df5136c-503e-b3b0-212a-0e0f2e82d4fb": {
+      "source": "Material used to render terrain components with holes. If not set, the terrain material is used and an opaque one is rendered as masked.",
+      "context": "rocks::TerrainProxy::terrainHoleMaterial Help"
+    },
+    "6f34fdc1-55cd-72e7-3924-299eb5ccfc87": {
+      "source": "Override Material",
+      "context": "rocks::TerrainComponent::overrideMaterial DisplayName"
     },
     "6fb68534-ca39-5960-3514-79f70a30e997": {
       "source": "Visible",
@@ -420,6 +512,10 @@
       "source": "Spline Icon World ZOffset",
       "context": "rocks::TerrainSettings::splineIconWorldZOffset DisplayName"
     },
+    "85ac5760-edc2-c8df-fbd6-b5b6d781ddaf": {
+      "source": "Terrain Per Quality Float",
+      "context": "rocks::TerrainPerQualityFloat DisplayName"
+    },
     "85dfc5ba-0aff-721b-5fce-2ce6bc7a55b0": {
       "source": "Other LODs",
       "context": "rocks::TerrainProxy::lodDistributionSetting DisplayName"
@@ -448,6 +544,10 @@
       "source": "Bias",
       "context": "rocks::TerrainLayerInfo::splineFalloffModulationBias DisplayName"
     },
+    "8dfbb983-b2a8-b649-b692-ae0cdae09b52": {
+      "source": "Material used by this component instead of the terrain hole material when it has holes.",
+      "context": "rocks::TerrainComponent::overrideHoleMaterial Help"
+    },
     "90966b65-6378-10af-93cb-bfbd477996bd": {
       "source": "The screen size for the first LOD to use.",
       "context": "rocks::TerrainProxy::lod0ScreenSize Help"
@@ -475,6 +575,10 @@
     "9990c23e-bf42-28dc-1a39-f2dbfa57b7ea": {
       "source": "Name",
       "context": "rocks::TerrainEditLayer::name DisplayName"
+    },
+    "9a56982e-0e6d-5d7b-7506-0cb4507cb9a7": {
+      "source": "Material used by this LOD level.",
+      "context": "rocks::TerrainPerLodMaterial::material Help"
     },
     "9b2f0ee1-8ce4-4702-a0c9-277cdedcd765": {
       "source": "Terrain Edit Layer",
@@ -507,6 +611,10 @@
     "a95b1043-6658-9ff6-7599-519900082f80": {
       "source": "Target Layer",
       "context": "Category Target Layer"
+    },
+    "aa0ca7b0-24f2-700b-2270-705162ce019d": {
+      "source": "Whether the terrain material parameters can be changed at run time.",
+      "context": "rocks::TerrainProxy::useDynamicMaterialInstance Help"
     },
     "acd485c8-c824-be1e-946a-708298f58216": {
       "source": "Generate Overlap Events",
@@ -580,6 +688,10 @@
       "source": "Layer Info",
       "context": "rocks::TerrainWeightmapAllocation::layerInfo DisplayName"
     },
+    "bed1926e-c53c-894c-4459-54267ad30295": {
+      "source": "LOD level drawn with this material.",
+      "context": "rocks::TerrainPerLodMaterial::lodIndex Help"
+    },
     "bf297a62-4f76-1113-fca1-45629bac4c79": {
       "source": "Whether the terrain contributes to distance field lighting and shadows.",
       "context": "rocks::TerrainProxy::affectDistanceFieldLighting Help"
@@ -587,6 +699,14 @@
     "c06a6c4b-d1bd-7339-2345-8797f1c29c42": {
       "source": "Shadow Two Sided",
       "context": "rocks::TerrainProxy::castShadowAsTwoSided DisplayName"
+    },
+    "c3ffafe1-f892-3c4c-12c2-ca140e2378d9": {
+      "source": "Scalable LOD 0 Screen Size",
+      "context": "rocks::TerrainProxy::scalableLod0ScreenSize DisplayName"
+    },
+    "c400e963-ae25-fd34-ce5b-a2f608d9af73": {
+      "source": "Per LOD Override Materials",
+      "context": "rocks::TerrainProxy::perLodOverrideMaterials DisplayName"
     },
     "c5eeb319-bf60-7872-ed2e-7d4bd711a74f": {
       "source": "Extends the terrain bounds downward.",
@@ -600,6 +720,10 @@
       "source": "Paint layer definition asset of this target layer.",
       "context": "rocks::TerrainTargetLayerSettings::layerInfo Help"
     },
+    "cc28186d-f392-d377-b2b4-74aa12d05b35": {
+      "source": "Terrain Material",
+      "context": "rocks::TerrainProxy::terrainMaterial DisplayName"
+    },
     "cc45bec0-933f-bfc9-3b68-7e4cab7a000b": {
       "source": "Terrain Region",
       "context": "rocks::TerrainRegion DisplayName"
@@ -611,6 +735,10 @@
     "cc9c00b1-3bd5-14e8-18ad-867d2d3b8a2d": {
       "source": "Static Shadow",
       "context": "rocks::TerrainProxy::castStaticShadow DisplayName"
+    },
+    "ccccd61b-60da-fe51-535c-e2ed56e6806b": {
+      "source": "Material used to render the terrain.",
+      "context": "rocks::TerrainProxy::terrainMaterial Help"
     },
     "ccd0bb9f-a64b-d983-8489-e7657d8cbd61": {
       "source": "Default layer info object. Package path, empty for none.",
@@ -632,6 +760,10 @@
       "source": "Subsection Size Quads",
       "context": "rocks::TerrainComponent::subsectionSizeQuads DisplayName"
     },
+    "d1c07677-8d0b-57f7-f946-974379a05ebf": {
+      "source": "Layer Name",
+      "context": "rocks::TerrainWeightmapAllocation::layerName DisplayName"
+    },
     "d2ca3a33-f718-7c23-8527-650f2f9028e2": {
       "source": "LOD 0 Screen Size",
       "context": "rocks::TerrainProxy::lod0ScreenSize DisplayName"
@@ -651,6 +783,14 @@
     "d82573bd-a1a7-9715-ae77-d6ab64aaa967": {
       "source": "Subsection Size Quads",
       "context": "rocks::TerrainProxy::subsectionSizeQuads DisplayName"
+    },
+    "d83de34d-3771-ea73-b687-5b4c0278fdea": {
+      "source": "Materials that replace this component's material at specific LOD levels.",
+      "context": "rocks::TerrainComponent::perLodOverrideMaterials Help"
+    },
+    "d8518cae-a94c-85b0-02b4-02f370ab7fec": {
+      "source": "Quality",
+      "context": "rocks::TerrainQualityValue::quality DisplayName"
     },
     "d8af076e-4cbd-9f4d-db18-07e0511c425f": {
       "source": "Whether the terrain contributes to dynamic indirect lighting.",
@@ -691,6 +831,10 @@
     "dcf16492-4e1a-54a8-f1f6-4c1370ef614c": {
       "source": "Paint layer definition stored in this channel.",
       "context": "rocks::TerrainWeightmapAllocation::layerInfo Help"
+    },
+    "de0dbf24-75d0-4d8a-515a-94fd785fb220": {
+      "source": "Per quality level version of the distribution for the other LODs.",
+      "context": "rocks::TerrainProxy::scalableLodDistributionSetting Help"
     },
     "de4707fe-878a-208b-5fbc-ad0ecbdd5b20": {
       "source": "Color Mask",
@@ -744,6 +888,10 @@
       "source": "Maximum size that can be set via the slider for the Terrain sculpt and paint brushes.",
       "context": "rocks::TerrainSettings::brushSizeUiMax Help"
     },
+    "efdcb6d1-c51e-3760-8564-3d97c45c257b": {
+      "source": "Terrain Hole Material",
+      "context": "rocks::TerrainProxy::terrainHoleMaterial DisplayName"
+    },
     "f071dd13-2a48-ba3f-a64a-11d5c2149e94": {
       "source": "This option controls the maximum editing layers that can be added to a Terrain.",
       "context": "rocks::TerrainSettings::maxNumberOfLayers Help"
@@ -767,6 +915,10 @@
     "f57edc0c-5251-b9db-6cce-3e5eeadbd841": {
       "source": "Positive ZBounds Extension",
       "context": "rocks::TerrainComponent::positiveZBoundsExtension DisplayName"
+    },
+    "f634f0ca-a120-f9aa-4c91-34f0f3c1a170": {
+      "source": "Use Dynamic Material Instance",
+      "context": "rocks::TerrainProxy::useDynamicMaterialInstance DisplayName"
     },
     "f69ba41d-fd75-ae7d-2365-8a8d92f759b8": {
       "source": "Heightmap mip level used to generate the complex collision (0 is the full resolution).",
@@ -792,9 +944,17 @@
       "source": "Alpha",
       "context": "rocks::TerrainSplineModulationColorMask::Alpha DisplayName"
     },
+    "fe2d454d-1413-80a1-9bc4-95426c29b70c": {
+      "source": "LOD Index",
+      "context": "rocks::TerrainPerLodMaterial::lodIndex DisplayName"
+    },
     "fe9fef90-8cdf-d85b-4e81-12b04ec1968f": {
       "source": "Default Layer Info Object",
       "context": "rocks::TerrainSettings::defaultLayerInfoObject DisplayName"
+    },
+    "ffdfa42e-710c-4c2b-a0e5-1cf9c78d482f": {
+      "source": "Scalable Other LODs",
+      "context": "rocks::TerrainProxy::scalableLodDistributionSetting DisplayName"
     }
   }
 }

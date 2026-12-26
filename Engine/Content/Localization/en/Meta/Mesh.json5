@@ -2140,6 +2140,10 @@
       "source": "Enable Per Poly Collision",
       "context": "rocks::SkeletalMesh::enablePerPolyCollision DisplayName"
     },
+    "f908f88d-21dd-04d0-3c5d-3989a92028cb": {
+      "source": "Lightmap Lod",
+      "context": "rocks::StaticMeshRenderLod::lightmapLod DisplayName"
+    },
     "f9538ccc-e738-016b-344b-f6948f0d70cb": {
       "source": "Indices",
       "context": "rocks::StaticMeshRenderLod::indices DisplayName"

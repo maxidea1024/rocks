@@ -5264,10 +5264,6 @@
       "source": "Affect components that only touch the volume. Otherwise the component origin must be inside.",
       "context": "rocks::PhysicsVolume::physicsOnContact_ Help"
     },
-    "a5d1a00c-f40f-9947-7233-299cee7f071b": {
-      "source": "Layer",
-      "context": "Category Layer"
-    },
     "a5d4d003-5e24-5f0e-160f-2b3316798cab": {
       "source": "Line Thickness",
       "context": "rocks::ShapeComponent::lineThickness_ DisplayName"
