@@ -298,7 +298,8 @@ TEST(BehaviorTreeRecorder_ParentBreakpoints) {
         REQUIRE(recorder.Hit() != nullptr);
         CHECK(recorder.Hit()->step == expected.step);
         CHECK(recorder.Hit()->tree == 0);
-        CHECK(recorder.Hit()->breakpoint == BehaviorTreeBreakpoint{trees.main, expected.node});
+        const BehaviorTreeBreakpoint breakpoint{trees.main, expected.node};
+        CHECK(recorder.Hit()->breakpoint == breakpoint);
         recorder.ClearHit();
     }
 
