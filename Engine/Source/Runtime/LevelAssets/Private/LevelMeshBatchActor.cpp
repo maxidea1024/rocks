@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <LevelAssets/LevelMeshBatchActor.generated.h>
 #include <LevelAssets/LevelMeshBatchActor.h>
 #include <World/SceneComponent.generated.h>
