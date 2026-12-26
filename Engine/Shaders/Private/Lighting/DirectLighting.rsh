@@ -840,6 +840,9 @@ struct ForwardProfileTransmission {
     float normalScale;
     // UE CalculateEncodedOpticalDepth의 법선 축소 위치(카메라 상대 world)다.
     float3 shrunkPosition;
+    // 광학 깊이에서 두께를 되돌려 쓰는 화소다(Docs/Design/LayeredSurface 11.1절 LSD33). UE의 과블러 보정 제곱과
+    // 점광원의 소광 배율은 두께를 바꾸므로 쓰지 않는다.
+    bool measuresThickness;
 };
 
 // UE CalculateEncodedOpticalDepth의 축소 위치다: 화면 위치 S = (clip.x, clip.y, clip.w)에서 normalScale × view 법선을
@@ -867,6 +870,7 @@ ForwardProfileTransmission ForwardSubsurfaceProfileTransmission(ShadingParameter
     transmission.params.oneOverIor = 1.0;
     transmission.normalScale = 0.0;
     transmission.shrunkPosition = P;
+    transmission.measuresThickness = false;
 #if DIRECT_LIGHTING_TRANSMISSION
     if (shading.shadingModel == ShadingModelSubsurfaceProfile) {
         transmission.enabled = true;
@@ -879,6 +883,7 @@ ForwardProfileTransmission ForwardSubsurfaceProfileTransmission(ShadingParameter
 #if LAYERED_SLAB_SHADING
     if (LayeredScatterKind(shading.slab.state) == LayeredScatterDiffusion) {
         transmission.enabled = true;
+        transmission.measuresThickness = true;
         transmission.params = LayeredScatterTransmissionParams(shading.slab);
         transmission.normalScale = transmission.params.normalScale * SubsurfaceTransmissionNormalScaleFactor;
         transmission.shrunkPosition = SubsurfaceShrunkPosition(P, N, transmission.normalScale);
@@ -1218,7 +1223,7 @@ float ShadowViewOpticalDepth(uint base, ForwardLight light, ForwardProfileTransm
     }
 
     const float encoded = 1.0 - (sum / float(SubsurfaceTransmissionSampleCount)) / SubsurfaceMaxTransmissionProfileDistance;
-    return lerp(1.0, encoded * encoded, light.shadowFade);
+    return lerp(1.0, transmission.measuresThickness ? encoded : encoded * encoded, light.shadowFade);
 }
 
 // point 광원의 부호화 광학 깊이다(UE CalculateEncodedOpticalDepth 점광원판 — TransmissionThickness.ush:171–223,
@@ -1246,8 +1251,8 @@ float PointLightOpticalDepth(ForwardLight light, float3 P, float3 N, ForwardProf
         const float3 side = normalize(cross(d, crossAxis));
         const float3 up = cross(side, d);
         const float invResolution = DIRECT_LIGHTING_LIGHT_DATA[centerBase + 7u].x;
-        const float extinction =
-            transmission.params.extinctionScale * SubsurfacePointExtinctionScale / light.invRadius;
+        const float pointScale = transmission.measuresThickness ? 1.0 : SubsurfacePointExtinctionScale;
+        const float extinction = transmission.params.extinctionScale * pointScale / light.invRadius;
         const float NoL = saturate(dot(-d, N));
         float sum = 0.0;
         // 펼치지 않는다(FXC 컴파일 시간 — 32.7.9절).

@@ -79,9 +79,10 @@ enum class TranslucentBlendPass : uint8 {
 // 셰이더 형식 사실 dualSourceBlending으로 투과 블렌드 방식을 정한다(UE IsDualBlendingEnabled —
 // 머티리얼 규칙이 ThinTranslucent를 단일 모델로 막는다).
 //
-//   ThinTranslucent 모델                         형식이 지원하면 DualSource, 아니면
-//   GreyTransmittance 합성 ∧ TranslucentColoredTransmittance       위와 같다 합성 ∧ Translucent
-//   GreyTransmittance 그 밖                                        None
+// - ThinTranslucent 모델: 형식이 지원하면 DualSource, 아니면 GreyTransmittance다.
+// - 투과를 합성하는 TranslucentColoredTransmittance: 위와 같다.
+// - 투과를 합성하는 Translucent: GreyTransmittance다.
+// - 그 밖: None이다.
 ROCKS_RENDERER_API TransmittanceBlend TransmittanceBlendOf(BlendMode mode, uint32 shadingModels,
                                                            bool composesTransmittance,
                                                            bool formatDualSourceBlending) noexcept;

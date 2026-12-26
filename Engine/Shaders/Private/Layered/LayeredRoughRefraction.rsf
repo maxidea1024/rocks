@@ -13,14 +13,15 @@
 // 표본은 -3 표준 편차에서 3까지 0.5 간격이다.
 static const int LayeredRoughHalfSamples = 6;
 static const float LayeredRoughSampleStep = 0.5;
-// 깊이가 이만큼(m) 다르면 다른 표면으로 본다.
-static const float LayeredRoughDepthLimit = 0.05;
+// 깊이가 이만큼(cm) 다르면 다른 표면으로 본다.
+static const float LayeredRoughDepthLimit = 5.0;
 
 bool HasLayeredRoughLayer(int2 pixel) {
     const uint header = layeredSurface.Load(int4(pixel, 0, 0));
     return (header & LayeredKindMask) == LayeredKindComplex && (header & LayeredHeaderRoughRefraction) != 0u;
 }
 
+// 카메라 앞 거리(cm)다.
 float LayeredRoughDepth(int2 pixel) {
     return ConvertFromDeviceZ(sceneDepth.Load(int3(pixel, 0)));
 }
@@ -30,8 +31,9 @@ float3 BlurLayeredRoughPixel(float2 position, int2 pixel, float3 center) {
         UnpackLayeredRoughLayer(layeredSurface.Load(int4(pixel, int(LayeredScatterSlice), 0)));
     const float depth = LayeredRoughDepth(pixel);
     const float2 halfExtent = float2(1.0 / viewToClip[0][0], 1.0 / viewToClip[1][1]) * invRenderSize;
-    // 픽셀의 폭은 반경의 두 배다.
-    const float pixelSize = 2.0 * RoughRefractionPixelRadiusAt(depth, halfExtent, viewToClip[3][3] >= 1.0);
+    // 픽셀의 폭(cm)은 반경의 두 배다. 함수는 거리를 m로 받는다.
+    const float pixelSize = 2.0 * RoughRefractionPixelRadiusAt(depth * RoughRefractionCentimeterToMeter, halfExtent,
+                                                               viewToClip[3][3] >= 1.0);
     const float4 blur = LayeredRoughRefraction.blur;
     const float2 deviation = blur.xy * (layer.deviation * blur.z / max(pixelSize, 1.0e-6));
     const int4 rect = LayeredRoughRefraction.viewRect;

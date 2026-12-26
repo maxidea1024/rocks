@@ -6,7 +6,7 @@
 //   LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
 //   closures.ambientOcclusion = 1.0;
 //   EvaluateMaterialLayeredClosures(inputs, closures);
-//   const LayeredClosurePixel layered = LayeredPixelFromClosures(closures, frame, flags, noise);
+//   const LayeredClosurePixel layered = LayeredPixelFromClosures(closures, frame, flags, noise, roughRefraction);
 #pragma once
 
 #include "/Engine/Private/Layered/LayeredClosurePlacement.rsh"
