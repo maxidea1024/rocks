@@ -855,6 +855,21 @@ public:
     virtual Result<void> ClearRenderTexture(TextureHandle texture,
                                             const ClearColor& color) noexcept = 0;
 
+    // 텍스처의 기본 샘플러(TextureDesc::sampler)를 바꾼다. 텍스처를 다시 만들지 않으므로 handle과
+    // 내용이 그대로다(Docs/Design/RenderTargetTexture.ko.md 5.1절 — 저장한 에셋의 필터나 주소
+    // 모드만 바뀐 render target). 이 텍스처로 만든 view의 샘플러도 함께 바뀐다. 이미 기록한 명령은
+    // 옛 샘플러로 그대로 유효하고, 다음 기록부터 새 값을 쓴다. 만들 때처럼 선형 필터를 받지 않는
+    // 형식은 GLES에서 최근접으로 읽는다.
+    // 소유 스레드 전용이다. 실패하면 샘플러가 그대로다: 기록 중 Busy, 모르는 handle StaleHandle,
+    // view·IsValidSamplerDesc 위반·만들 때와 다른 comparison InvalidArgument, 샘플러 캐시가 가득 참
+    // CapacityExceeded, 장치 오류.
+    // 사용 예:
+    //   SamplerDesc sampler;
+    //   sampler.filter = Filter::Point;
+    //   device.SetTextureSampler(texture, sampler);
+    virtual Result<void> SetTextureSampler(TextureHandle texture,
+                                           const SamplerDesc& sampler) noexcept = 0;
+
     // 쌓인 업로드 기록을 지금 제출하고 그 완료 지점을 돌려준다(소유 스레드). 쌓인 것이 없으면 null
     // 지점이다. 기록 중이면 Busy다.
     virtual Result<GpuFencePoint> SubmitUploads() noexcept = 0;

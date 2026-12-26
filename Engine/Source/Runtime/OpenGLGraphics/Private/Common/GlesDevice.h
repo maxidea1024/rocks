@@ -426,6 +426,8 @@ public:
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    Result<void> SetTextureSampler(TextureHandle texture,
+                                   const SamplerDesc& sampler) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
 
@@ -558,6 +560,8 @@ private:
     // 텍스처 하나의 샘플러 객체를 만든다. filterable이 false면(정수·깊이 형식) 최근접 필터다.
     // filterable은 형식이 선형 필터를 받는지다(비교 샘플러의 깊이 형식은 선형 필터를 받는다).
     GLuint CreateSampler(const SamplerDesc& desc, bool filterable) noexcept;
+    // 이미 있는 샘플러 객체의 값을 모두 desc로 바꾼다(filterable은 CreateSampler와 같다).
+    void WriteSampler(GLuint sampler, const SamplerDesc& desc, bool filterable) noexcept;
     // 이방성 샘플러 객체의 배율을 준다(장치 한도로 자름, 확장이 없으면 아무것도 하지 않는다).
     void ApplySamplerAnisotropy(GLuint sampler, uint32 maxAnisotropy) noexcept;
 

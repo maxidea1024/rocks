@@ -601,6 +601,8 @@ public:
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    Result<void> SetTextureSampler(TextureHandle texture,
+                                   const SamplerDesc& sampler) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;

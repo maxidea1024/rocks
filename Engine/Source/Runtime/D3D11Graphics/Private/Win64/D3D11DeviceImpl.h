@@ -84,6 +84,9 @@ struct TextureRecord {
     // 다른 텍스처의 자원을 공유하는 view다(SRV와 texture 참조가 자원을 붙든다). 업로드·readback·
     // 그리기 대상이 될 수 없다.
     bool view = false;
+    // view면 원 텍스처의 기록이다(원 텍스처의 샘플러를 바꿀 때 따라간다, SetTextureSampler). 자원은
+    // view가 스스로 붙들므로 원 텍스처를 먼저 Retire해 stale이어도 된다.
+    SlotHandle source;
     // 샘플러 캐시의 객체다(장치 수명 동안 산다).
     ID3D11SamplerState* sampler = nullptr;
     // 요청 샘플러다(maxAnisotropy 0 그대로 — 장치 기본 이방성이 바뀌면 sampler를 다시 푼다,
@@ -360,6 +363,8 @@ public:
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    Result<void> SetTextureSampler(TextureHandle texture,
+                                   const SamplerDesc& sampler) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
@@ -586,7 +591,8 @@ private:
     // 단계·slot에 묶인 텍스처 기록이다(없거나 SRV가 없으면 흰 텍스처).
     const TextureRecord* BoundTexture(uint32 stage, uint32 slot) const noexcept;
     // --- 버퍼 view(D3D11Buffers.cpp) ---
-    Result<TextureHandle> CreateWritableTextureView(const TextureRecord& source, PixelFormat format,
+    Result<TextureHandle> CreateWritableTextureView(TextureHandle texture,
+                                                    const TextureRecord& source, PixelFormat format,
                                                     const ResolvedSubresourceRange& range,
                                                     TextureDimension dimension) noexcept;
     // 지금 파이프라인이 읽는 버퍼 view slot이 모두 맞는 view로 채워졌는지다(잠금 안).

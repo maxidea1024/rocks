@@ -59,6 +59,8 @@ public:
         UpdateTextureRegion,
         // 색은 LastRenderTextureClear()다.
         ClearRenderTexture,
+        // 값은 LastTextureSampler()다.
+        SetTextureSampler,
         UploadFromStaging,
         RequestReadback,
         WriteTimestamp,
@@ -436,6 +438,8 @@ public:
                                      Span<const uint8> pixels) noexcept override;
     Result<void> ClearRenderTexture(graphics::TextureHandle texture,
                                     const graphics::ClearColor& color) noexcept override;
+    Result<void> SetTextureSampler(graphics::TextureHandle texture,
+                                   const graphics::SamplerDesc& sampler) noexcept override;
     Result<graphics::GpuFencePoint> SubmitUploads() noexcept override;
     graphics::UploadStats UploadStatistics() const noexcept override;
     Result<graphics::StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -467,6 +471,11 @@ public:
     // 마지막 ClearRenderTexture의 색이다.
     graphics::ClearColor LastRenderTextureClear() const noexcept {
         return lastClear_;
+    }
+
+    // 마지막 SetTextureSampler의 값이다.
+    const graphics::SamplerDesc& LastTextureSampler() const noexcept {
+        return lastSampler_;
     }
 
     // readback이 돌려줄 byte 값이다(시험이 결과를 알아본다).
@@ -922,6 +931,7 @@ private:
     graphics::StagingPool staging_;
     uint8 readbackFill_ = 0;
     graphics::ClearColor lastClear_{};
+    graphics::SamplerDesc lastSampler_{};
     graphics::TextureRegion2D lastRegion_{};
     uint64 lastRegionPitch_ = 0;
     graphics::TimestampRing timestamps_;

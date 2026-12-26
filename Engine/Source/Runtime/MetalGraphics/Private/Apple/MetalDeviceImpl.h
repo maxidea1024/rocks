@@ -83,6 +83,9 @@ struct TextureRecord {
     uint32 sampleCount = 1;
     // 다른 텍스처의 자원을 공유하는 view다. 업로드·readback·그리기 대상이 될 수 없다.
     bool view = false;
+    // view면 원 텍스처의 기록이다(원 텍스처의 샘플러를 바꿀 때 따라간다, SetTextureSampler). 자원은
+    // view가 스스로 붙들므로 원 텍스처를 먼저 Retire해 stale이어도 된다.
+    SlotHandle source;
     // 셰이더가 읽을 수 있다(형식이 Sampled). 아니면 SetTexture는 흰 텍스처로 대신한다.
     bool sampled = false;
     // 쓰기 view(ViewAccess::ReadWrite)다.
@@ -355,6 +358,8 @@ public:
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    Result<void> SetTextureSampler(TextureHandle texture,
+                                   const SamplerDesc& sampler) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
@@ -556,7 +561,8 @@ private:
     // --- 자원(MetalResources.mm) ---
 
     Result<id<MTLSamplerState>> SamplerFor(const SamplerDesc& desc) noexcept;
-    Result<TextureHandle> CreateWritableTextureView(const TextureRecord& source, PixelFormat format,
+    Result<TextureHandle> CreateWritableTextureView(TextureHandle texture,
+                                                    const TextureRecord& source, PixelFormat format,
                                                     const ResolvedSubresourceRange& range,
                                                     TextureDimension dimension) noexcept;
     // layer의 drawable 크기를 맞춘다(메인 스레드).

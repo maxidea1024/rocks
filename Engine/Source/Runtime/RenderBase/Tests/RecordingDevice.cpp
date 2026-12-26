@@ -149,6 +149,32 @@ Result<void> RecordingDevice::ClearRenderTexture(TextureHandle texture,
     return Result<void>::Success();
 }
 
+Result<void> RecordingDevice::SetTextureSampler(TextureHandle texture,
+                                                const graphics::SamplerDesc& sampler) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const TextureState* state = textures_.Find(texture.slot);
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (state->view || !graphics::IsValidSamplerDesc(sampler) ||
+        sampler.comparison != state->comparison) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    lastSampler_ = sampler;
+    Record(Op::SetTextureSampler, 0);
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> RecordingDevice::SubmitUploads() noexcept {
     if (!pendingUpload_) {
         return Result<GpuFencePoint>::Success(GpuFencePoint{});

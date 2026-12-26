@@ -667,7 +667,7 @@ Result<TextureHandle> D3D11Device::CreateTextureView(TextureHandle texture,
     }
 
     if (desc.access == ViewAccess::ReadWrite) {
-        return CreateWritableTextureView(*source, resolved.Value(), range.Value(),
+        return CreateWritableTextureView(texture, *source, resolved.Value(), range.Value(),
                                          TextureViewDimensionOf(source->dimension, desc));
     }
 
@@ -700,6 +700,7 @@ Result<TextureHandle> D3D11Device::CreateTextureView(TextureHandle texture,
     record.usage = source->usage;
     record.sampleCount = source->sampleCount;
     record.view = true;
+    record.source = texture.slot;
     record.sampler = source->sampler;
     record.requestedSampler = source->requestedSampler;
     record.comparison = source->comparison;
@@ -720,7 +721,8 @@ Result<TextureHandle> D3D11Device::CreateTextureView(TextureHandle texture,
 
 // Storage 텍스처 mip 하나(slice 범위)의 UAV view다(잠금 안, SetWritableTexture로 묶는다). 형식이
 // StorageWrite가 아니면 Unsupported다.
-Result<TextureHandle> D3D11Device::CreateWritableTextureView(const TextureRecord& source,
+Result<TextureHandle> D3D11Device::CreateWritableTextureView(TextureHandle texture,
+                                                             const TextureRecord& source,
                                                              PixelFormat format,
                                                              const ResolvedSubresourceRange& range,
                                                              TextureDimension dimension) noexcept {
@@ -776,6 +778,7 @@ Result<TextureHandle> D3D11Device::CreateWritableTextureView(const TextureRecord
     record.format = format;
     record.usage = source.usage;
     record.view = true;
+    record.source = texture.slot;
     record.sampler = source.sampler;
     record.requestedSampler = source.requestedSampler;
     auto added = textures_.TryAdd(Move(record));
