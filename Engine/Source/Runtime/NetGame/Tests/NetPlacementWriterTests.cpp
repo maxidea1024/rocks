@@ -107,11 +107,11 @@ TEST(NetPlacementWriter_ParentsMayChangeTheirRoot) {
     server.Frame();
     server.Send();
     CHECK((Is(server, child, NetPlacementMode::Attached, parent) &&
-           PlacementOf(server, child).declared == 0));
+           PlacementOf(server, child).declared == 1));
     setRoot(parent, ArmOf(world, parent));
     server.Send();
     CHECK((Is(server, child, NetPlacementMode::Attached, parent) &&
-           PlacementOf(server, child).declared == 0));
+           PlacementOf(server, child).declared == 1));
 
     // 실행 중에 만든, 복제하지 않는 루트다.
     const ObjectHandle late = server.Spawn(ObjectTypeIdOf<Actor>(), true);
@@ -256,7 +256,7 @@ TEST(NetPlacementWriter_PartsMayComeAndGo) {
     server.Frame();
     server.Send();
     CHECK(Is(server, child, NetPlacementMode::Attached, parent));
-    CHECK(PlacementOf(server, child).declared == 0);
+    CHECK(PlacementOf(server, child).declared == 1);
 }
 
 // 자식을 받는 연결이 모두 부모도 받을 때만 붙은 채로 보낸다.

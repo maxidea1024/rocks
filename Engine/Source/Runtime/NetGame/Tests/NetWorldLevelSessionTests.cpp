@@ -94,7 +94,8 @@ TEST(NetWorldSession_ServersCloseConnectionsWithOtherLevels) {
               view.client.world->FindActorByEntityId(saved.entities[LevelPlain]));
     }
 
-    CHECK((table.peers[0].closed == 0 && table.Host().PlayerCount() == 1));
+    REQUIRE(table.RunUntil([&]() noexcept { return table.Host().PlayerCount() == 1; }));
+    CHECK(table.peers[0].closed == 0);
 }
 
 // 읽을 수 없는 보고를 보낸 연결은 닫는다.

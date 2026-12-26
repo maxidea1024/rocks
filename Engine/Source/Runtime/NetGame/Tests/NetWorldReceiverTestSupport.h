@@ -94,7 +94,8 @@ struct HeldPacket {
 struct WorldLink {
     // subsystems는 두 World가 모두 쓴다. save는 서버의 것이다.
     explicit WorldLink(bool playing = true, Span<const WorldSubsystemType> subsystems = {},
-                       WorldSaveSource* save = nullptr) noexcept;
+                       WorldSaveSource* save = nullptr,
+                       const NetServerReplicationDesc& desc = {}) noexcept;
 
     // 서버의 지금 상태를 모두 옮기고 클라이언트의 수신 단계를 돈다. 메모리가 없어 읽지 못한 패킷은
     // 잃은 것으로 하고 거짓이다.

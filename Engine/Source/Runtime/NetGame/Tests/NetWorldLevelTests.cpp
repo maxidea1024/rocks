@@ -16,45 +16,9 @@ namespace rocks::net::test::net_world_level_tests_file {
 
 using world_fixture::PlacedActor;
 using world_fixture::ReplicatedActor;
-using world_placed_net_actor_test::RosterRemap;
 using world_placed_net_actor_test::RosterSave;
 
 namespace {
-
-// 레벨의 Actor가 깨어나거나 값을 받을 때 정한 일을 한다. PlacedActor에만 온다.
-struct PlacedHook {
-    using Act = void (*)(PlacedHook& self, World& world, PlacedActor& actor) noexcept;
-
-    PlacedHook(PlacedActor::Moment when, const Guid& whose, Act what) noexcept
-        : moment(when), entity(whose), act(what) {
-        PlacedActor::SetHook(&OnMoment, this);
-    }
-
-    ~PlacedHook() {
-        PlacedActor::SetHook(nullptr, nullptr);
-    }
-
-    static Result<void> OnMoment(PlacedActor& actor, PlacedActor::Moment moment,
-                                 void* user) noexcept {
-        auto& self = *static_cast<PlacedHook*>(user);
-        World& world = actor.GetWorld();
-        if (moment == self.moment && world.HasAuthority() == self.onServer &&
-            world.GetEntityId(actor.Handle()) == self.entity) {
-            ++self.calls;
-            self.act(self, world, actor);
-        }
-
-        return Result<void>::Success();
-    }
-
-    PlacedActor::Moment moment;
-    Guid entity;
-    Act act;
-    bool onServer = true;
-    uint32 calls = 0;
-    // act가 쓴다.
-    ObjectHandle target;
-};
 
 // 서버가 부탁한 레벨을 적는다. 다시 올리는 것은 시험이 한다.
 struct Reloader {
@@ -74,43 +38,6 @@ struct Reloader {
     World& world;
     ObjectHandle asked;
 };
-
-// actor를 다시 만든다. 실패하면 null이다.
-ObjectHandle Regenerate(World& world, Allocator& allocator, ObjectHandle old) noexcept {
-    ActorRegenerationRecord record(allocator);
-    const ObjectHandle parts[] = {BaseOf(world, old), ArmOf(world, old), MountOf(world, old)};
-    if (!world.CaptureActorRegeneration(old, record) ||
-        !world.EndActorsForRegeneration(Span<const ObjectHandle>(&old, 1))) {
-        return {};
-    }
-
-    auto fresh = world.SpawnActorForRegeneration(record.type, record);
-    if (!fresh) {
-        return {};
-    }
-
-    RosterRemap remap;
-    remap.Add(old, fresh.Value());
-    remap.Add(parts[0], BaseOf(world, fresh.Value()));
-    remap.Add(parts[1], ArmOf(world, fresh.Value()));
-    remap.Add(parts[2], MountOf(world, fresh.Value()));
-    return world.RestoreActorRegeneration(fresh.Value(), record, &RosterRemap::Map, &remap) &&
-                   world.RemapRegeneratedHandles(&RosterRemap::Map, &remap) &&
-                   world.FinishSpawning(fresh.Value())
-               ? fresh.Value()
-               : ObjectHandle{};
-}
-
-bool IsQuiet(const GameLogCounter& logs) noexcept {
-    const bool quiet = logs.warnings == 0 && logs.errors == 0 && logs.replicationErrors == 0 &&
-                       logs.replicationWarnings == 0;
-    if (!quiet) {
-        printf("  %u warnings and %u errors, %u and %u below\n", logs.warnings, logs.errors,
-               logs.replicationWarnings, logs.replicationErrors);
-    }
-
-    return quiet;
-}
 
 } // namespace
 
@@ -605,7 +532,8 @@ TEST(NetWorldLevel_CrowdedActorsAreRefusedAlone) {
     CHECK(!link.server.Has(link.There(LevelPlain)));
     CHECK(link.client.receiver->IsReleased(link.Here(LevelPlain)));
     CHECK(link.Follows(LevelFlagged) && link.Follows(LevelScored));
-    CHECK(logs.errors == 1 && logs.replicationErrors == 0);
+    // 까닭(component의 수)과 복제하지 않는다는 것을 한 번씩 알린다.
+    CHECK(logs.errors == 2 && logs.replicationErrors == 0);
 }
 
 // 번호가 모자라면 한 번 알리고, 자리가 나면 등록한다.
@@ -631,6 +559,7 @@ TEST(NetWorldLevel_WaitsForObjectNumbers) {
     CHECK(why.View() == StringView("its level is still being registered"));
     REQUIRE(server.world->DestroyActor(first));
     server.Send();
+    server.Send(); // 파괴를 거둔 패스의 다음에 자리가 난다
     CHECK(server.Has(plain) && server.Server().Levels().PublishedCount() == 1);
     CHECK(logs.errors == 1 && logs.warnings == 0);
 }

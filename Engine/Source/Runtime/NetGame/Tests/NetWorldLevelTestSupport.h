@@ -7,6 +7,7 @@
 #include <NetReplication/NetServerLevels.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
+#include <WorldTestFixtures/PlacedActorFixture.h>
 
 // 레벨에 놓인 Actor를 두 World에서 잇는 시험 도구다(Docs/Design/GameNetworking 6f장).
 namespace rocks::net::test {
@@ -42,7 +43,9 @@ struct SavedLevel {
     using Edit = void (*)(World& author, SavedLevel& level, ObjectHandle root) noexcept;
 
     // clientEdit은 서버의 것을 저장한 뒤에 더 고친다. 클라이언트의 콘텐츠만 달라진다.
-    SavedLevel(Allocator& allocator, TypeRegistry& types, Edit edit, Edit clientEdit) noexcept;
+    // 레벨 하나에 context도 하나다. 같은 World에 올릴 레벨이면 다르게 주어 ID가 겹치지 않게 한다.
+    SavedLevel(Allocator& allocator, TypeRegistry& types, Edit edit, Edit clientEdit,
+               uint64 context = 1) noexcept;
 
     // 편입까지만 한다. 실패하면 null이다. 권한이 없는 World에는 클라이언트의 콘텐츠를 올린다.
     ObjectHandle Adopt(World& world, TypeRegistry& types,
@@ -54,12 +57,15 @@ struct SavedLevel {
     Array<uint8> bytes;
     Array<uint8> clientBytes;
     Guid entities[LevelMemberCount];
+    // edit이 더한 Actor의 ID를 적어 두는 자리다.
+    Guid extra{};
 };
 
 // 같은 레벨을 두 World에 올리고 견준다.
 struct LevelLink : PlacementLink {
     explicit LevelLink(SavedLevel::Edit edit = nullptr, SavedLevel::Edit clientEdit = nullptr,
-                       WorldSaveSource* save = nullptr) noexcept;
+                       WorldSaveSource* save = nullptr,
+                       const NetServerReplicationDesc& desc = {}) noexcept;
 
     ObjectHandle OpenServer(const LevelOpening& opening = {}) noexcept {
         serverLevel = saved.Open(Server(), server.types, opening);
@@ -107,5 +113,47 @@ struct LevelLink : PlacementLink {
 private:
     int32 score_ = 100;
 };
+
+// 레벨의 Actor가 깨어나거나 값을 받을 때 정한 일을 한다. world_fixture::PlacedActor에만 온다.
+struct PlacedHook {
+    using Act = void (*)(PlacedHook& self, World& world,
+                         world_fixture::PlacedActor& actor) noexcept;
+
+    PlacedHook(world_fixture::PlacedActor::Moment when, const Guid& whose, Act what) noexcept
+        : moment(when), entity(whose), act(what) {
+        world_fixture::PlacedActor::SetHook(&OnMoment, this);
+    }
+
+    ~PlacedHook() {
+        world_fixture::PlacedActor::SetHook(nullptr, nullptr);
+    }
+
+    static Result<void> OnMoment(world_fixture::PlacedActor& actor,
+                                 world_fixture::PlacedActor::Moment moment, void* user) noexcept {
+        auto& self = *static_cast<PlacedHook*>(user);
+        World& world = actor.GetWorld();
+        if (moment == self.moment && world.HasAuthority() == self.onServer &&
+            world.GetEntityId(actor.Handle()) == self.entity) {
+            ++self.calls;
+            self.act(self, world, actor);
+        }
+
+        return Result<void>::Success();
+    }
+
+    world_fixture::PlacedActor::Moment moment;
+    Guid entity;
+    Act act;
+    bool onServer = true;
+    uint32 calls = 0;
+    // act가 쓴다.
+    ObjectHandle target;
+};
+
+// Actor를 다시 만들고 옛 자리를 놓는다. 실패하면 null이다. PlacedActor와 그 파생만 된다.
+ObjectHandle Regenerate(World& world, Allocator& allocator, ObjectHandle old) noexcept;
+
+// 센 로그에 경고도 오류도 없는지다.
+bool IsQuiet(const GameLogCounter& logs) noexcept;
 
 } // namespace rocks::net::test

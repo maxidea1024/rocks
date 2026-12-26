@@ -201,9 +201,9 @@ void OtherClient::Receive() noexcept {
     client.receiver->Settle(nullptr, client.nowNs);
 }
 
-WorldLink::WorldLink(bool playing, Span<const WorldSubsystemType> subsystems,
-                     WorldSaveSource* save) noexcept
-    : server({}, true, subsystems, WorldTypes::Fixtures, save), client(playing, subsystems) {
+WorldLink::WorldLink(bool playing, Span<const WorldSubsystemType> subsystems, WorldSaveSource* save,
+                     const NetServerReplicationDesc& desc) noexcept
+    : server(desc, true, subsystems, WorldTypes::Fixtures, save), client(playing, subsystems) {
     connection = server.Connect();
 }
 

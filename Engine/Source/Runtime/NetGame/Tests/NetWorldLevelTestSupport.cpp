@@ -6,6 +6,7 @@
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Tests/WorldPlacedNetActorTestSupport.h>
 #include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/PlacedActorFixture.generated.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
@@ -16,6 +17,7 @@ namespace rocks::net::test {
 using world_fixture::FlaggedArmActor;
 using world_fixture::PlacedActor;
 using world_fixture::ReplicatedActor;
+using world_placed_net_actor_test::RosterRemap;
 
 namespace {
 
@@ -23,11 +25,12 @@ constexpr AssetId SavedMap{Guid{0x4e574c564c000000ull, 1}};
 
 } // namespace
 
-SavedLevel::SavedLevel(Allocator& memory, TypeRegistry& types, Edit edit, Edit clientEdit) noexcept
+SavedLevel::SavedLevel(Allocator& memory, TypeRegistry& types, Edit edit, Edit clientEdit,
+                       uint64 context) noexcept
     : allocator(memory), bytes(memory), clientBytes(memory) {
     WorldDesc desc;
     desc.name = "Author";
-    desc.context = {0x4e574c5600000000ull, 1};
+    desc.context = {0x4e574c5600000000ull, context};
     desc.timeStep = {1.0 / 60.0, 0.25, 8};
     World author(allocator, types, desc);
     REQUIRE(author.Initialize());
@@ -112,9 +115,9 @@ ObjectHandle SavedLevel::Open(World& world, TypeRegistry& types,
     return level;
 }
 
-LevelLink::LevelLink(SavedLevel::Edit edit, SavedLevel::Edit clientEdit,
-                     WorldSaveSource* save) noexcept
-    : PlacementLink(true, {}, save), saved(server.allocator, server.types, edit, clientEdit) {
+LevelLink::LevelLink(SavedLevel::Edit edit, SavedLevel::Edit clientEdit, WorldSaveSource* save,
+                     const NetServerReplicationDesc& desc) noexcept
+    : PlacementLink(true, {}, save, desc), saved(server.allocator, server.types, edit, clientEdit) {
 }
 
 bool LevelLink::IsJoined(uint32 member) noexcept {
@@ -162,6 +165,43 @@ usize LevelLink::ActorCount(World& world) noexcept {
     world.ForEachActor(
         [&](ObjectHandle actor) noexcept { count += world.IsPendingDestroy(actor) ? 0u : 1u; });
     return count;
+}
+
+ObjectHandle Regenerate(World& world, Allocator& allocator, ObjectHandle old) noexcept {
+    ActorRegenerationRecord record(allocator);
+    const ObjectHandle parts[] = {BaseOf(world, old), ArmOf(world, old), MountOf(world, old)};
+    if (!world.CaptureActorRegeneration(old, record) ||
+        !world.EndActorsForRegeneration(Span<const ObjectHandle>(&old, 1))) {
+        return {};
+    }
+
+    auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    if (!fresh) {
+        return {};
+    }
+
+    RosterRemap remap;
+    remap.Add(old, fresh.Value());
+    remap.Add(parts[0], BaseOf(world, fresh.Value()));
+    remap.Add(parts[1], ArmOf(world, fresh.Value()));
+    remap.Add(parts[2], MountOf(world, fresh.Value()));
+    const bool made =
+        world.RestoreActorRegeneration(fresh.Value(), record, &RosterRemap::Map, &remap) &&
+        world.RemapRegeneratedHandles(&RosterRemap::Map, &remap) &&
+        world.FinishSpawning(fresh.Value());
+    world.ReleaseRegenerationSlot(old);
+    return made ? fresh.Value() : ObjectHandle{};
+}
+
+bool IsQuiet(const GameLogCounter& logs) noexcept {
+    const bool quiet = logs.warnings == 0 && logs.errors == 0 && logs.replicationErrors == 0 &&
+                       logs.replicationWarnings == 0;
+    if (!quiet) {
+        printf("  %u warnings and %u errors, %u and %u below\n", logs.warnings, logs.errors,
+               logs.replicationWarnings, logs.replicationErrors);
+    }
+
+    return quiet;
 }
 
 } // namespace rocks::net::test

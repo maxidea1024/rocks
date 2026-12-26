@@ -3,7 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Move.h>
-#include <Reflection/InstancedStruct.h>
+#include <Object/InstancedStruct.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -413,8 +413,7 @@ TEST(NetWorldLevel_RegeneratedActorsKeepTheirPartsOnClients) {
         const ObjectHandle mount = MountOf(link.Client(), here);
         const ObjectHandle arm = ArmOf(link.Client(), here);
         for (uint32 round = 0; round < 2; ++round) {
-            REQUIRE(
-                !Regenerate(link.Server(), link.server.allocator, link.There(member)).IsNull());
+            REQUIRE(!Regenerate(link.Server(), link.server.allocator, link.There(member)).IsNull());
             CHECK(link.Follows(member) && link.Here(member) == here);
             CHECK((MountOf(link.Client(), here) == mount && link.client.IsLiveComponent(mount)));
             CHECK((ArmOf(link.Client(), here) == arm && link.client.IsLiveComponent(arm)));
