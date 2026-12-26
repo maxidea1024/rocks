@@ -202,7 +202,7 @@ lowering(펼치기·layout 결합·커브 구간식)은 이 interface 위에서 
 
 ### 19.5 이름 규칙
 
-- 노드 종류 id는 `Material.<이름>`이다(NodeGraph 권장 형식). 플러그인 노드는 그 모듈 이름을 접두로 쓴다(`Landscape.LayerBlend`). 19.6.29절 접두는 가칭이다. 모듈 스펙이 Rocks 모듈 이름을 정하면 그 이름을 쓴다.
+- 노드 종류 id는 `Material.<이름>`이다(NodeGraph 권장 형식). 플러그인 노드는 그 모듈 이름을 접두로 쓴다. 노드 모듈이 런타임 기능 모듈과 나뉘어 있으면 기능 모듈의 이름을 쓸 수 있다(`Terrain.LayerBlend` — 등록하는 모듈은 `TerrainMaterial`). 19.6.29절 접두는 가칭이다. 모듈 스펙이 Rocks 모듈 이름을 정하면 그 이름을 쓴다.
 - id는 PascalCase이고 약어도 단어로 쓴다(`HsvToRgb`·`Ddx`·`ParticleSubUv`·`DecalBufferTexture`).
 - UE 접두 `MaterialExpression`은 뗀다. UE 좌표 접미 `WS`도 뗀다. Rocks 노드의 world 공간은 기본이고, 공간을 고를 수 있는 노드는 속성으로 고른다(`CameraPositionWS` → `CameraPosition`).
 - UE 제품·기능 상표는 기능 이름으로 바꾼다.
@@ -230,7 +230,7 @@ lowering(펼치기·layout 결합·커브 구간식)은 이 interface 위에서 
   - Lightmass → 기능 이름 Light Bake(EditorMetadata 5.19절과 같다): 핀 표시 이름 "Light Bake", "Missing input Light Bake".
   - 필드 표시 이름도 같다: `virtualizedGeometryOverride`는 "Polyte Override Material"(UE "Nanite Override Material")이다.
   - 화면에 나오지 않는 대응은 그대로 둔다: 핀 키(UE 입력 이름 `Nanite`·`Lightmass` — UE 에셋 변환이 잇는 이름), 메뉴 검색 keywords의 UE 클래스 이름(`NaniteReplace` — UE 사용자가 옛 이름으로 노드를 찾는 길), 근거 주석.
-  - 지형 노드 `Landscape.*`의 id·범주는 지형 스펙이 `Terrain.*`로 등록할 때(지형 01장·TN5) 바뀐다. 그 전에는 등록되지 않는 Plugin 행이라 화면에 나오지 않는다.
+  - 지형 노드는 `TerrainMaterial` 모듈이 `Terrain.*`로 등록한다(지형 14.6.3절). 범주는 "Terrain"이다.
 - UE 클래스 이름은 19.6절 표, 19.9–19.12절 대응표, 근거에만 쓴다.
 
 ### 19.6 노드 표

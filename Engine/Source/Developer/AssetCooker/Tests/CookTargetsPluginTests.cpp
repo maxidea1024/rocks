@@ -1,7 +1,9 @@
+#include "../../AssetDatabase/Tests/DerivedTestGenerator.h"
 #include "../../AssetDatabase/Tests/PluginMountTestSupport.h"
 #include "CookTestSupport.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <AssetDatabase/DerivedAssetResolve.h>
 
 // 플러그인 마운트의 쿠킹 대상 시험이다(Docs/Design/AssetSystem 4.8절 5·8): 플러그인 디렉터리·에셋
 // 뿌리와 PrimaryAsset 규칙, 마운트를 넘는 의존, 마운트마다 있는 언어별 폴더, 참조 방향을 어긴
@@ -178,6 +180,73 @@ TEST(CookTargets_PluginReferenceDirection) {
     CHECK(SameTargets(out, wave));
     const ExpectedDiagnostic engine[] = {{C::CrossMountReference, false, WaveId, PropId, 0}};
     CHECK(SameDiagnostics(out.diagnostics, engine));
+}
+
+// 파생 에셋은 원본의 마운트에 속한다: 게임 기능 안의 선언은 쿠킹되고, 볼 수 없거나 꺼진 마운트의
+// 원본으로 선언하면 오류다(Docs/Design/AssetSystem 24.4절).
+TEST(CookTargets_PluginDerivedAssets) {
+    using namespace rocks::editor_set_test;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PluginCookScene scene(env);
+    REQUIRE(scene.mounted);
+    const String rod = DerivedTestTagValue(env.allocator, RodId, "1");
+    const String car = DerivedTestTagValue(env.allocator, CarId, "2");
+    const PackageTagInput lureTags[] = {{DerivedTestTagKey, rod.View()}};
+    const PackageTagInput levelTags[] = {{DerivedTestTagKey, rod.View()},
+                                         {DerivedTestTagKey, car.View()}};
+    const Node nodes[] = {{LevelFile, LevelId, NodeType::Test, {}, levelTags},
+                          {RodFile, RodId},
+                          {LureFile, LureId, NodeType::Test, {}, lureTags},
+                          {FeatureFile, FeatureId},
+                          {CarFile, CarId}};
+    REQUIRE(scene.Build(nodes));
+    DerivedAssetGeneratorTable generators(env.allocator);
+    DerivedTestGenerator generator;
+    REQUIRE(generators.Add(generator) && ResolveDerivedAssets(scene.index, generators, {}));
+    const AssetId rodDerived = DerivedTestId(RodId, "1");
+    const AssetId carDerived = DerivedTestId(CarId, "2");
+    auto rodEntry = scene.index.FindById(rodDerived);
+    auto carEntry = scene.index.FindById(carDerived);
+    REQUIRE(rodEntry && carEntry);
+    CHECK(rodEntry.Value()->mount == FishingMount && carEntry.Value()->mount == RacingMount);
+
+    const auto isTarget = [](const CookTargetSet& set, AssetId id) noexcept {
+        for (const CookTarget& target : set.targets) {
+            if (target.id == id) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    const auto crosses = [](const CookTargetSet& set, uint64 from, AssetId to) noexcept {
+        for (const CookDiagnostic& diagnostic : set.diagnostics) {
+            if (diagnostic.code == C::CrossMountReference && !diagnostic.warning &&
+                diagnostic.asset == FixedId(from) && diagnostic.related == to) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    CookTargetSet out(env.allocator);
+    REQUIRE(Push(scene.settings.alwaysCook, "/Fishing/Lures/"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    CHECK(out.diagnostics.IsEmpty() && isTarget(out, rodDerived));
+
+    // `/Game`은 게임 기능을 못 보지만 Racing은 본다.
+    scene.ResetSettings();
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    CHECK(out.diagnostics.Size() == 1 && crosses(out, LevelId, rodDerived));
+    CHECK(!isTarget(out, rodDerived) && isTarget(out, carDerived));
+
+    const AssetMount disabled[] = {RacingMount};
+    CookTargetRequest request = scene.Request();
+    request.disabledMounts = disabled;
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    CHECK(crosses(out, LevelId, carDerived) && !isTarget(out, carDerived));
 }
 
 // 처리기가 뺀 의존은 방향을 보지 않지만, 같은 에셋이 bundle 구성원이면 그 참조로 본다.

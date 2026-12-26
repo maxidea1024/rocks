@@ -22,7 +22,7 @@ internal static partial class MetaTests
 
         public string Shader(string name) => File.ReadAllText(Path.Combine(OutputRoot, "Shaders", name + ".rsh"));
 
-        public async Task<int> RunAsync(string body, string? preamble = null)
+        public async Task<int> RunAsync(string body, string? preamble = null, string? virtualModule = null)
         {
             temporary.Write("Probe.h", (preamble ?? ShaderParameterPreamble) + body + "}\n");
             List<string> arguments = [];
@@ -35,6 +35,11 @@ internal static partial class MetaTests
 
             arguments.AddRange(["shader-parameters", "--module", "Probe", "--input", temporary.FilePath("Probe.h"), "--include", "Probe.h",
                 "--output-root", OutputRoot, "--compiler", compiler]);
+            if (virtualModule is not null)
+            {
+                arguments.AddRange(["--virtual-module", virtualModule]);
+            }
+
             foreach (string directory in Directory.GetDirectories(Path.Combine(options.Root, "Core", "Source", "Runtime"))
                 .Select(module => Path.Combine(module, "Public")).Where(Directory.Exists).Order(StringComparer.Ordinal)
                 .Append(Path.Combine(options.Root, "Engine", "Source", "Runtime", "ShaderCore", "Public")).Append(temporary.Root))
@@ -94,6 +99,12 @@ internal static partial class MetaTests
             // cbuffer 멤버는 전역 이름이므로 두 구조체의 padding 이름이 서로 달라야 한 셰이더가 둘 다 포함할 수 있다.
             Verify.Contains("float rocksPadding0_Inner;", pass, "padding names carry the struct name");
             Verify.That(!pass.Contains("rocksPadding0;", StringComparison.Ordinal), "padding names without the struct name collide");
+            // 소스를 나눠 쓰는 모듈은 다른 모듈 이름의 경로를 쓴다. 이름은 식별자여야 한다.
+            const string Shared = "ROCKS_SHADER_PARAMETERS()\nstruct alignas(16) Shared {\nShaderFloat4 value;\n};\n";
+            Verify.Equal(0, await probe.RunAsync(Shared, virtualModule: "Origin"), probe.LastStdErr);
+            Verify.Contains("\"/Engine/Generated/Origin/Shared.rsh\"", probe.Header, "virtual module name");
+            Verify.That(await probe.RunAsync(Shared, virtualModule: "../Origin") != 0, "a virtual module name must be an identifier");
+            Verify.Contains("RMC1000", probe.LastStdErr, "virtual module diagnostic");
             // 지운 구조체의 생성물은 다음 실행이 지운다.
             Verify.Equal(0, await probe.RunAsync("ROCKS_SHADER_PARAMETERS()\nstruct alignas(16) Only {\nShaderFloat4 value;\n};\n"), probe.LastStdErr);
             Verify.That(!File.Exists(Path.Combine(probe.OutputRoot, "Shaders", "PassParameters.rsh")), "stale generated shader source is removed");

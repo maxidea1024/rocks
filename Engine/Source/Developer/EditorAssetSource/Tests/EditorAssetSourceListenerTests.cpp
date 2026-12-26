@@ -7,7 +7,7 @@
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 
-// 에디터 원천 listener 시험이다(Docs/Design/AssetSystem 22.4.1 AS5e1): AddListener 오류 순서·첫
+// 에디터 소스 listener 시험이다(Docs/Design/AssetSystem 22.4.1 AS5e1): AddListener 오류 순서·첫
 // client 뒤 거부·RemoveListener 뒤 다시 더하기·세대, OnPrepared(기록마다 한 번·request 칸·재사용만·
 // 실패 기록 없음·순서·CookAndDeliver·할당 실패·닫기 실패 뒤 Cooked), 재진입(상태 변경 WrongContext·
 // 읽기는 됨), OnEntriesChanged(added·덮기·경로 remove·같은 항목·Held·미룸·새 판 보호·실패 없음·
@@ -63,7 +63,7 @@ bool StrictlyAscending(Span<const AssetId> ids) noexcept {
     return true;
 }
 
-// listener 안에서 원천·client를 다시 불러 결과를 적는다(재진입 시험).
+// listener 안에서 소스·client를 다시 불러 결과를 적는다(재진입 시험).
 struct ReentryProbe {
     EditorAssetSource* source = nullptr;
     EditorAssetSourceClient* client = nullptr;
@@ -114,7 +114,7 @@ struct ReentryProbe {
     }
 };
 
-// 부른 것을 적는 listener다. 호출 순서 표(order)에 tag를 더하고, hook이 있으면 부른다.
+// 부른 것을 적는 listener다. 호출 순서 테이블(order)에 tag를 더하고, hook이 있으면 부른다.
 class RecordingListener final : public EditorAssetSourceListener {
 public:
     RecordingListener(Allocator& allocator, uint32 listenerTag) noexcept
@@ -201,8 +201,8 @@ private:
     }
 };
 
-// 원천·listener·client 한 벌이다. listener는 rig보다 먼저 만들고(오래 산다) Open 때 client보다 먼저
-// 붙인다. Reset은 client 파괴 → listener 제거 → 원천 파괴 순서다.
+// 소스·listener·client 한 벌이다. listener는 rig보다 먼저 만들고(오래 산다) Open 때 client보다 먼저
+// 붙인다. Reset은 client 파괴 → listener 제거 → 소스 파괴 순서다.
 struct ListenerRig {
     explicit ListenerRig(SourceScene& owner) noexcept : scene(owner), tokens(owner.env.allocator) {
     }
@@ -300,7 +300,7 @@ struct ReuseScene {
     LinkedAsset fresh;
 };
 
-// listener 안에서 Base를 연 채(listener가 닫지 않음) 이후 할당을 모두 실패시킨다 — 원천 집합
+// listener 안에서 Base를 연 채(listener가 닫지 않음) 이후 할당을 모두 실패시킨다 — 소스 집합
 // 닫기가 실패해 고장 상태가 된다.
 // listener 안에서만 흐르는 가짜 시계다(쿠킹 시간은 0).
 struct ListenerClock {
@@ -328,8 +328,8 @@ void FailAfterPrepared(const CookArtifactRequest& request, void* context) noexce
 
 // AddListener 오류 순서: Initialize 전 InvalidArgument, 다른 스레드 WrongThread, 같은 listener
 // AlreadyExists, 성공한 CreateClient 뒤(모든 client를 파괴한 뒤도) InvalidArgument와 Error 로그.
-// 실패한 CreateClient는 세지 않는다. 할당 실패는 그 오류이고 표는 그대로다. Describe listeners는
-// 지금 수다.
+// 실패한 CreateClient는 세지 않는다. 할당 실패는 그 오류이고 테이블은 그대로다. Describe
+// listeners는 지금 수다.
 TEST(EditorAssetSource_ListenerAddRejects) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -363,7 +363,7 @@ TEST(EditorAssetSource_ListenerAddRejects) {
     (void)thread.Join();
     CHECK(call.error == ErrorCode::WrongThread);
 
-    // 할당 실패: 순서 표·칸 표 각각.
+    // 할당 실패: 순서 테이블·칸 테이블 각각.
     for (const uint64 attempt : {uint64{1}, uint64{2}}) {
         failing.FailOnAttempt(attempt);
         const auto added = source.AddListener(first);
@@ -442,8 +442,8 @@ TEST(EditorAssetSource_ListenerRemoveReadds) {
     CHECK(detail::NextEditorSlotGeneration(0xFFFFFFFFu) == 1);
 }
 
-// OnPrepared: 기록마다 한 번(넘기기 전), packages는 폐포(엄격 오름차순), 칸은 원천 값(allocator는
-// scratch, 없으면 원천 allocator)이다. 재사용만인 준비도 부르고, 둘이면 더한 순서다. CookAndDeliver
+// OnPrepared: 기록마다 한 번(넘기기 전), packages는 폐포(엄격 오름차순), 칸은 소스 값(allocator는
+// scratch, 없으면 소스 allocator)이다. 재사용만인 준비도 부르고, 둘이면 더한 순서다. CookAndDeliver
 // 쿠킹도 부른다.
 TEST(EditorAssetSource_ListenerPrepared) {
     AssetEnv env;
@@ -544,7 +544,7 @@ TEST(EditorAssetSource_ListenerPreparedFailures) {
     CHECK(failures > 0);
 }
 
-// 닫기 실패(고장): OnPrepared를 부른 뒤 원천 집합 닫기가 실패하면 Tick은 그 오류지만 그 기록은
+// 닫기 실패(고장): OnPrepared를 부른 뒤 소스 집합 닫기가 실패하면 Tick은 그 오류지만 그 기록은
 // Cooked로 남아 넘길 수 있다.
 TEST(EditorAssetSource_ListenerPreparedThenBroken) {
     AssetEnv env;
@@ -651,7 +651,7 @@ TEST(EditorAssetSource_ListenerReentry) {
     rig.client->Release(leaf.Value());
     listener.probe = nullptr;
 
-    // 표지는 호출 뒤 내려간다.
+    // 마커는 호출 뒤 내려간다.
     CHECK(rig.Deliver(sink, LeafId));
     EditorAssetSourceStats stats;
     REQUIRE(rig.source->Describe(stats));
@@ -874,6 +874,84 @@ TEST(EditorAssetSource_ListenerEntriesFailures) {
 
         CHECK(failures > 0);
     }
+}
+
+// 쿠킹 pass 안인지 세는 처리기다.
+class PassCountingProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return DefaultCookProcessorId;
+    }
+
+    Result<void> BeginPass() const noexcept override {
+        if (failBegin) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        ++begun;
+        return Result<void>::Success();
+    }
+
+    void EndPass() const noexcept override {
+        ++ended;
+    }
+
+    Result<void> Cook(CookContext& context) const noexcept override {
+        cookedInside = cookedInside && begun == ended + 1;
+        ++cooks;
+        return CookProcessor::Cook(context);
+    }
+
+    mutable uint32 begun = 0;
+    mutable uint32 ended = 0;
+    mutable uint32 cooks = 0;
+    mutable bool cookedInside = true;
+    bool failBegin = false;
+};
+
+// OnPrepared 안에서 본 pass 상태다.
+struct PassProbe {
+    const PassCountingProcessor* processor = nullptr;
+    uint32 inside = 0;
+
+    static void OnPrepared(const CookArtifactRequest&, void* context) noexcept {
+        auto& self = *static_cast<PassProbe*>(context);
+        self.inside += self.processor->begun == self.processor->ended + 1 ? 1u : 0u;
+    }
+};
+
+// 쿠킹 pass는 OnPrepared가 끝날 때까지다(지형 14.6.1절): listener가 셰이더 묶음을 그 키로 다시 만들
+// 수 있다. pass를 시작하지 못하면 그 준비는 실패하고 OnPrepared를 부르지 않는다.
+TEST(EditorAssetSource_ListenerRunsInsideCookPass) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceScene scene(env, "source-listener-pass");
+    REQUIRE(scene.ready);
+    PassCountingProcessor processor;
+    REQUIRE(scene.project.processors.Register(IdOf<TestAsset>(), processor));
+    RecordingListener listener(env.allocator, 1);
+    PassProbe probe{&processor};
+    listener.onPrepared = &PassProbe::OnPrepared;
+    listener.hookContext = &probe;
+    ListenerRig rig(scene);
+    REQUIRE(rig.Open(scene.Config(), {&listener}));
+
+    processor.failBegin = true;
+    const AssetPrepareHandle failed = rig.Cook(LeafId);
+    REQUIRE(failed.generation != 0);
+    CHECK(rig.client->Status(failed).state == AssetPrepareState::Failed);
+    CHECK(rig.client->Status(failed).error == ErrorCode::OutOfMemory);
+    CHECK(listener.prepared == 0);
+    CHECK(processor.begun == 0 && processor.ended == 0 && processor.cooks == 0);
+    rig.client->Release(failed);
+
+    processor.failBegin = false;
+    TestSink sink(env.allocator);
+    CHECK(rig.Deliver(sink, LeafId));
+    CHECK(listener.prepared == 1);
+    CHECK(probe.inside == 1);
+    CHECK(processor.cooks > 0 && processor.cookedInside);
+    CHECK(processor.begun == processor.ended && processor.begun > 0);
 }
 
 } // namespace rocks::test::editor_asset_source_listener_tests_file

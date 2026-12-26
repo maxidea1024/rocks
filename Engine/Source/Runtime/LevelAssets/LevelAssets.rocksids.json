@@ -143,6 +143,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::nodeTags",
+      "id": "3ebe3acc056c48f2a99fe879ab5e9810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::objectCount",
       "id": "44452225bf62438189f7742d2c8007cf",
       "aliases": [],
@@ -292,6 +299,27 @@
       "kind": "field",
       "name": "rocks::LevelInstanceRow::transform",
       "id": "065d0327f6884776b27e75442143230d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::asset",
+      "id": "3bec646aa0c54cebb3d04f334c2746f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::key",
+      "id": "ebb70ead46154e738102311ff9f81ae0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::value",
+      "id": "86f591473ebe4fadba286b008e041c4c",
       "aliases": [],
       "retired": false
     },
@@ -698,6 +726,13 @@
       "kind": "type",
       "name": "rocks::LevelInstanceRuntimeBehavior",
       "id": "aa7b97a620a24a0d8eff82c2e1108a34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelNodeTag",
+      "id": "552f571f86734b3c87f4f7f093fed6d0",
       "aliases": [],
       "retired": false
     },

@@ -15,7 +15,7 @@ namespace sandbox {
 
 namespace {
 
-// 원천 모드 로그 카테고리다.
+// 소스 모드 로그 카테고리다.
 inline constexpr rocks::LogCategory LogSandboxEditorSource{"Sandbox.EditorSource"};
 
 } // namespace
@@ -86,6 +86,10 @@ void SandboxEditorSource::Tick() noexcept {
 
 bool SandboxEditorSource::HasPendingWork() const noexcept {
     return impl_ && impl_->host.HasPendingWork();
+}
+
+rocks::EditorPackageSet* SandboxEditorSource::Packages() noexcept {
+    return impl_ ? &impl_->project.Packages() : nullptr;
 }
 
 } // namespace sandbox

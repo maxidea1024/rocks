@@ -4,10 +4,12 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 
-// 패키지 준비자다(Docs/Design/AssetSystem 22.4절 2 — SP-AS5 EPS5). 에디터 원천(EditorAssetSource)이
+// 패키지 준비자다(Docs/Design/AssetSystem 22.4절 2 — SP-AS5 EPS5). 에디터 소스(EditorAssetSource)이
 // 구현하고 AssetManager가 요청 앞에서 부른다: 아직 쿠킹하지 않은 에디터 패키지를 쿠킹해 그 항목을
-// AssetManager 표로 넘긴 뒤 로더가 지금처럼 읽는다.
+// AssetManager 테이블로 넘긴 뒤 로더가 지금처럼 읽는다.
 namespace rocks {
+
+class DerivedAssetRecipes;
 
 // 준비 handle이다(Begin이 주고 Release로 돌려준다).
 struct AssetPrepareHandle {
@@ -56,7 +58,7 @@ struct AssetPrimaryInfo {
 
 // Pump의 일이다.
 enum class AssetPrepareWork : uint8 {
-    // 끝난 준비를 넘기기만 한다(AssetManager Pump — 쿠킹은 원천이 프레임 밖 Tick에서 한다).
+    // 끝난 준비를 넘기기만 한다(AssetManager Pump — 쿠킹은 소스가 프레임 밖 Tick에서 한다).
     Deliver,
     // 이 client의 Pending 준비를 모두 쿠킹하고 넘긴다(LoadBlocking 호출 자리 — 게임 코드면 프레임
     // 안일 수 있다). 넘기기가 Draining으로 미뤄진 것 말고는 모두 Ready·Failed가 된다.
@@ -93,8 +95,8 @@ public:
     // Pump에서 대상이 Ready·Failed가 됐으면 그 결과를 따르고, 아니면 그 오류로 끝난다.
     virtual Result<void> Pump(AssetEntrySink& sink, AssetPrepareWork work) noexcept = 0;
 
-    // 로드 없이 읽는 조회다(원천 모드에서는 로더 표보다 먼저 본다 — 색인이 권위다). 없으면
-    // NotFound.
+    // 로드 없이 읽는 조회다(소스 모드에서는 로더 테이블보다 먼저 본다 — 색인이 권위다). 없으면
+    // NotFound. AssetType은 저장하지 않은 파생 에셋도 답하며 그때 할당 실패가 날 수 있다.
     virtual Result<AssetId> FindByPath(StringView path) const noexcept = 0;
     virtual Result<TypeId> AssetType(AssetId asset) const noexcept = 0;
 
@@ -106,6 +108,11 @@ public:
     // 있는 것을 모두 보므로 쿠킹에서 빼는 에셋(neverCook 폴더, 대상에서 꺼진 플러그인)도 들 수
     // 있다. 실패하면 out은 그대로다. 오류: type이 0이면 InvalidArgument, 할당 실패, 타입 조회의 오류.
     virtual Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept = 0;
+
+    // 저장하지 않은 파생 에셋 레시피의 창구다(24.7절). 파생 에셋을 만들지 못하는 준비자는 null이다.
+    virtual DerivedAssetRecipes* DerivedRecipes() noexcept {
+        return nullptr;
+    }
 
     // 상주한 entries가 곧 지난 판이 된다(22.9절 — RefreshAssets 적용 직전, 포인터는 호출 동안만
     // 유효하다). 지난 판은 새 항목을 넘긴 뒤에도 lease가 남아 있는 동안 쓰이므로, 항목에 딸린 것

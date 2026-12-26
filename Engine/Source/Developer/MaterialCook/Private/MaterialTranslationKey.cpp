@@ -10,9 +10,10 @@
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <MaterialSchema/MaterialTraitsDesc.generated.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <NodeGraph/GraphSemantic.h>
 
-// 머티리얼 번역 너겟 키다(Docs/Design/MaterialSystem 12.2절 표·12.8절 MS3c).
+// 머티리얼 번역 너겟 키다(Docs/Design/MaterialSystem 12.2절 테이블·12.8절 MS3c).
 namespace rocks {
 
 namespace {
@@ -24,7 +25,7 @@ bool TextLess(StringView left, StringView right) noexcept {
     return StringView::CompareBytes(left, right) < 0;
 }
 
-// 의존 역할 문자열이다(키에 든다 — 12.2절 표).
+// 의존 역할 문자열이다(키에 든다 — 12.2절 테이블).
 StringView RoleName(MaterialAssetReferenceRole role) noexcept {
     switch (role) {
     case MaterialAssetReferenceRole::Texture:
@@ -47,6 +48,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "SparseVolumeTexture";
     case MaterialAssetReferenceRole::ToonProfile:
         return "ToonProfile";
+    case MaterialAssetReferenceRole::PhysicalMaterial:
+        return "PhysicalMaterial";
     }
 
     return "Unknown";
@@ -176,8 +179,8 @@ Result<void> CollectUsedTypes(const nodegraph::GraphDocument& document, Array<Na
     return Result<void>::Success();
 }
 
-// 노드 종류 목록이다(이름 순 — 엔진 노드 정의, 루트와 모은 그래프 전부에 쓰인 것). 쓰인 Name 집합을
-// 한 번 모으고 정의를 한 번 훑어 고른 뒤 이름 순으로 정렬한다.
+// 노드 종류 목록이다(이름 순 — catalog 스냅숏의 노드 정의, 루트와 모은 그래프 전부에 쓰인 것). 쓰인
+// Name 집합을 한 번 모으고 정의를 한 번 훑어 고른 뒤 이름 순으로 정렬한다.
 Result<void> WriteNodeTypes(NuggetKeyWriter& writer,
                             const MaterialTranslationKeyDesc& desc) noexcept {
     NamePool& names = desc.catalog->Names();
@@ -197,22 +200,23 @@ Result<void> WriteNodeTypes(NuggetKeyWriter& writer,
     }
 
     Array<const material::MaterialNodeDefinition*> picked(scratch);
-    for (const Span<const material::MaterialNodeDefinition> group :
-         material::BuiltinMaterialNodeGroups()) {
-        for (const material::MaterialNodeDefinition& definition : group) {
-            auto type = names.TryFind(definition.type);
-            if (!type) {
-                continue;
-            }
+    for (const material::MaterialNodeGroup& group : desc.catalog->Nodes().Groups()) {
+        for (const Span<const material::MaterialNodeDefinition> list : group.definitions) {
+            for (const material::MaterialNodeDefinition& definition : list) {
+                auto type = names.TryFind(definition.type);
+                if (!type) {
+                    continue;
+                }
 
-            bool inUse = false;
-            for (Name name : used) {
-                inUse = inUse || name == type.Value();
-            }
+                bool inUse = false;
+                for (Name name : used) {
+                    inUse = inUse || name == type.Value();
+                }
 
-            if (inUse) {
-                if (auto pushed = picked.TryPushBack(&definition); !pushed) {
-                    return pushed;
+                if (inUse) {
+                    if (auto pushed = picked.TryPushBack(&definition); !pushed) {
+                        return pushed;
+                    }
                 }
             }
         }
@@ -228,18 +232,16 @@ Result<void> WriteNodeTypes(NuggetKeyWriter& writer,
 
     writer.WriteList(picked.Size());
     for (const material::MaterialNodeDefinition* definition : picked) {
-        writer.WriteString(definition->type);
-        writer.WriteU32(definition->schemaVersion);
-        writer.WriteU32(definition->loweringVersion);
+        WriteMaterialNodeSignature(writer, desc.catalog->Nodes(), *definition);
     }
 
     return Result<void>::Success();
 }
 
-// 함수 인스턴스 override 표다(12.9절 MS6c 5항 — 표는 이미 정렬·유일이다). static 종류는 값까지,
-// 숫자 종류는 자리만(기본값은 키 밖 — 처리기가 다시 읽는다), 텍스처는 사실(MS3d1 파라미터 기본
-// 텍스처 규칙)이다. 빈 callPath 항목은 숫자 값과 텍스처 AssetId도 쓴다: 공유 파라미터에 걸릴 수
-// 있어, 바깥 override가 다른 두 호출의 충돌(번역 ParameterConflicts)이 적중으로 숨지 않게 한다.
+// 함수 인스턴스 override 테이블이다(12.9절 MS6c 5항 — 테이블은 이미 정렬·유일이다). static 종류는
+// 값까지, 숫자 종류는 자리만(기본값은 키 밖 — 처리기가 다시 읽는다), 텍스처는 사실(MS3d1 파라미터
+// 기본 텍스처 규칙)이다. 빈 callPath 항목은 숫자 값과 텍스처 AssetId도 쓴다: 공유 파라미터에 걸릴
+// 수 있어, 바깥 override가 다른 두 호출의 충돌(번역 ParameterConflicts)이 적중으로 숨지 않게 한다.
 void WriteFunctionOverrides(
     NuggetKeyWriter& writer, const MaterialTranslationKeyDesc& desc,
     Span<const material::MaterialFunctionParameterOverride> overrides) noexcept {
@@ -320,8 +322,8 @@ Result<void> CollectTextureSites(const MaterialTranslationKeyDesc& desc, Guid gr
                                  Array<TextureSite>& out) noexcept {
     SystemAllocator scratch;
     Array<MaterialGraphReference> references(scratch);
-    if (auto collected =
-            CollectMaterialGraphReferences(desc.catalog->Names(), document, references);
+    if (auto collected = CollectMaterialGraphReferences(
+            desc.catalog->Nodes(), desc.catalog->Names(), document, references);
         !collected) {
         return collected;
     }
@@ -347,7 +349,7 @@ Result<void> CollectTextureSites(const MaterialTranslationKeyDesc& desc, Guid gr
 
 // 텍스처 참조 위치 목록이다(루트 그래프는 asset null). 파라미터 기본값 필드(이름 있는 파라미터
 // 노드의 비의미 필드)는 AssetId 없이 사실만, 그 밖은 AssetId와 사실이다 — 이름이 빈 파라미터 샘플은
-// 보통 샘플이라 모듈 텍스처 표가 그 AssetId로 slot을 합치고 정렬하는데 그 필드는 semantic hash
+// 보통 샘플이라 모듈 텍스처 테이블이 그 AssetId로 slot을 합치고 정렬하는데 그 필드는 semantic hash
 // 밖이다(12.8절 MS3d1, UE TextureReferencesHash).
 Result<void> WriteTextureSites(NuggetKeyWriter& writer,
                                const MaterialTranslationKeyDesc& desc) noexcept {
@@ -447,6 +449,86 @@ WriteMaterialAttributeSignature(NuggetKeyWriter& writer,
     return Result<void>::Success();
 }
 
+void WriteMaterialNodeSignature(NuggetKeyWriter& writer,
+                                const material::MaterialNodeSnapshot& nodes,
+                                const material::MaterialNodeDefinition& definition) noexcept {
+    writer.WriteString(definition.type);
+    writer.WriteU32(definition.schemaVersion);
+    writer.WriteU32(definition.loweringVersion);
+    const material::MaterialCustomOutputKind* output =
+        nodes.FindRegisteredCustomOutput(definition.type);
+    if (output == nullptr) {
+        return;
+    }
+
+    writer.WriteString(output->name);
+    writer.WriteString(output->defineName);
+    writer.WriteU32(static_cast<uint32>(output->frequency));
+    writer.WriteBool(output->dynamicInputs);
+    writer.WriteU32(output->dynamicWidth);
+    writer.WriteU32(static_cast<uint32>(output->dynamicMissing));
+    writer.WriteList(output->inputs.Size());
+    for (const material::MaterialCustomOutputInput& input : output->inputs) {
+        writer.WriteString(input.key);
+        writer.WriteU32(input.width);
+        writer.WriteBool(input.hasDefault);
+        writer.WriteBool(input.required);
+        for (float component : input.fallback) {
+            writer.WriteF32(component);
+        }
+    }
+}
+
+namespace {
+
+// static 값 하나를 종류의 정규형으로 쓴다: Bool은 값만, ComponentMask는 mask만이다. 오류: 모르는
+// 종류 InvalidArgument(다른 종류의 정규형으로 쓰면 값이 바뀌어도 키가 같을 수 있다).
+Result<void> WriteStaticValue(NuggetKeyWriter& writer,
+                              const material::MaterialStaticParameterValue& value) noexcept {
+    switch (value.kind) {
+    case material::MaterialStaticParameterKind::Bool:
+        writer.WriteBool(value.value);
+        return Result<void>::Success();
+    case material::MaterialStaticParameterKind::ComponentMask:
+        for (bool channel : value.mask) {
+            writer.WriteBool(channel);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogMaterialCook,
+               "Material translation key: static parameter {Parameter} has the unknown kind {Kind}",
+               value.parameterId, static_cast<uint32>(value.kind));
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 칠 layer weight와 미리보기 여부다(지형 14.6.2절). 빈 weightmap 텍스처는 가리키는 노드가 없어
+// 텍스처 위치 목록에 나오지 않으므로 사실을 여기서 쓴다.
+void WriteLayerWeights(NuggetKeyWriter& writer, const MaterialTranslationKeyDesc& desc) noexcept {
+    writer.WriteBool(desc.preview);
+    writer.WriteList(desc.layerWeights.Size());
+    for (const material::MaterialStaticLayerWeight& weight : desc.layerWeights) {
+        writer.WriteString(weight.layerName.View());
+        writer.WriteU32(weight.weightmapIndex);
+    }
+
+    if (desc.layerWeights.IsEmpty()) {
+        return;
+    }
+
+    const material::MaterialTextureFacts* facts =
+        desc.sources->FindTexture(material::EmptyWeightmapTextureId.value);
+    if (facts == nullptr) {
+        writer.WriteNone();
+        return;
+    }
+
+    WriteFacts(writer, *facts);
+}
+
+} // namespace
+
 Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
     // 키·모으기·hook은 같은 NamePool을 쓴다(다르면 노드 종류·참조 위치가 조용히 빈다).
     if (desc.catalog == nullptr || desc.registry == nullptr || desc.root == nullptr ||
@@ -538,12 +620,8 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
             const bool layered = material::IsLayerStaticScope(value->scope);
             writer.WriteU32(layered ? static_cast<uint32>(value->scope) : 0u);
             writer.WriteGuid(layered ? value->layer : Guid{});
-            if (value->kind == material::MaterialStaticParameterKind::Bool) {
-                writer.WriteBool(value->value);
-            } else {
-                for (bool channel : value->mask) {
-                    writer.WriteBool(channel);
-                }
+            if (auto written = WriteStaticValue(writer, *value); !written) {
+                return Result<ContentHash>::Failure(written.Error());
             }
         }
     }
@@ -560,6 +638,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         }
     }
 
+    WriteLayerWeights(writer, desc);
     WriteMaterialTranslationTarget(writer, desc.target);
     if (auto attributes = WriteMaterialAttributeSignature(writer, desc.attributes); !attributes) {
         return Result<ContentHash>::Failure(attributes.Error());
@@ -687,6 +766,8 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         // profile은 역할·AssetId만이다(번역은 asset id만 쓴다 — Renderer 32.6.5절).
         case MaterialAssetReferenceRole::SubsurfaceProfile:
         case MaterialAssetReferenceRole::ToonProfile:
+        // 물리 재질의 내용은 번역에 들지 않는다.
+        case MaterialAssetReferenceRole::PhysicalMaterial:
             break;
         }
     }
