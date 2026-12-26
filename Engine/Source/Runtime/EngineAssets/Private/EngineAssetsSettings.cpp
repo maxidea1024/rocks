@@ -1,6 +1,8 @@
 #include "EngineAssetsInternal.h"
 
 #include <Config/CVar.h>
+#include <Config/ConfigContext.h>
+#include <EngineAssets/AssetCultureGroupSettings.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Platform/Simulator.h>
 
@@ -148,6 +150,11 @@ Result<void> RegisterEngineAssetsSettings(config::ConfigContext& context) noexce
     if (auto region = context.RegisterConsoleRegion("asset");
         !region && region.Error() != ErrorCode::AlreadyExists) {
         return region;
+    }
+
+    if (auto registered = context.RegisterSettings<AssetCultureGroupSettings>();
+        !registered && registered.Error() != ErrorCode::AlreadyExists) {
+        return registered;
     }
 
     return context.Register(

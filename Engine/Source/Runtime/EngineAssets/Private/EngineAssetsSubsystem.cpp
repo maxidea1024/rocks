@@ -1,3 +1,4 @@
+#include "AssetCultureGroups.h"
 #include "EngineAssetsInternal.h"
 
 #include <Core/App/ProcessCommandLine.h>
@@ -6,21 +7,26 @@
 #include <Core/Text/StringBuilder.h>
 #include <AssetRuntime/AssetPrepareService.h>
 #include <AssetRuntime/CookedManifestFile.h>
+#include <Config/ConfigContext.h>
+#include <EngineAssets/AssetCultureGroupSettings.h>
 #include <EngineAssets/EngineAssetManager.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Localization/CultureTag.h>
 #include <Localization/TextContext.h>
 #include <ModuleLoader/HostServices.h>
 #include <Platform/Atomics.h>
+#include <Platform/Clock.h>
+#include <Platform/Fatal.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
+#include <TextCatalog/StartupCulture.h>
 
 // EngineAssetsSubsystem 구현이다(Docs/Design/AssetSystem 11.8절).
 namespace rocks {
 
 namespace {
 
-constexpr LogCategory LogEngineAssets{"EngineAssets"};
+using engine_assets_detail::LogEngineAssets;
 
 // 등록된 콘텐츠 서명 신뢰 정보다(SetContentTrust). 여러 스레드가 각자 엔진을 초기화해도 경쟁이 없게
 // 원자적으로 쓰고 읽는다(release·acquire — 가리키는 값은 등록 전에 다 만들어져 있다).
@@ -59,7 +65,7 @@ const ContentTrust* RegisteredContentTrust() noexcept {
 } // namespace engine_assets_detail
 
 EngineAssetsSubsystem::EngineAssetsSubsystem(Allocator& allocator) noexcept
-    : allocator_(&allocator), cookedRoot_(allocator), profile_(allocator), assetCulture_(allocator),
+    : allocator_(&allocator), cookedRoot_(allocator), profile_(allocator),
       failedCulture_(allocator) {
 }
 
@@ -96,6 +102,10 @@ Result<void> EngineAssetsSubsystem::Initialize(Engine& engine) noexcept {
         Teardown();
         return Result<void>::Failure(error);
     };
+
+    if (auto grouped = InitializeCultureGroups(); !grouped) {
+        return fail("asset culture groups", grouped.Error());
+    }
 
     // 원천 모드 판정(22.4.1 AS5e2): 호스트가 준비자 서비스를 올렸고 asset.editor_source가 참이다.
     AssetPrepareService* service = engine.Modules()->Services().Find<AssetPrepareService>();
@@ -197,8 +207,54 @@ Result<void> EngineAssetsSubsystem::Initialize(Engine& engine) noexcept {
                   cookedRoot_.View(), profile_.View(), manifest_->entries.Size());
     }
 
-    // 시작 로드(첫 프레임 전 LoadBlocking·레벨)도 텍스트 언어의 판을 쓴다.
+    // 시작 로드(첫 프레임 전 LoadBlocking·레벨)도 텍스트 언어와 그룹 언어의 판을 쓴다.
     SyncAssetCulture();
+    return Result<void>::Success();
+}
+
+// 에셋 그룹을 읽고 설정 변경을 구독한다(Localization 6.5절 LZ11). 판을 쓰지 않는 에디터 Engine도
+// 그룹 설정의 잘못은 시작 때 알린다.
+Result<void> EngineAssetsSubsystem::InitializeCultureGroups() noexcept {
+    config::ConfigContext& settings = *engine_->Settings();
+    auto groups =
+        UniquePtr<engine_assets_detail::AssetCultureGroups>::TryMake(*allocator_, *allocator_);
+    if (!groups) {
+        return Result<void>::Failure(groups.Error());
+    }
+
+    // 명령줄 언어는 시작 때의 그룹 언어보다 강하다(`--culture=ja`로 확인할 때 음성도 ja). 두 번 준
+    // 것은 텍스트 서비스가 시작 실패로 알리므로 여기서는 있는 것으로 본다.
+    bool ignoresCultures = false;
+    if (ProcessCommandLine::IsCaptured()) {
+        StringView value;
+        auto found = FindCultureArgument(ProcessCommandLine::Get().Arguments(), value);
+        ignoresCultures = !found || found.Value();
+    }
+
+    if (auto read = groups.Value()->Initialize(settings.Get<AssetCultureGroupSettings>(),
+                                               engine_->Types(), ignoresCultures);
+        !read) {
+        return read;
+    }
+
+    // 다시 읽기는 프레임 시작 sync 안에서 오므로 표시만 하고 다음 SyncAssetCulture가 읽는다.
+    auto subscribed =
+        settings.OnSynced().TryAddLambda([this](const config::SyncChanges& changes) noexcept {
+            for (const TypeId& type : changes.settings) {
+                if (type == GeneratedType<AssetCultureGroupSettings>::Id()) {
+                    groupSettingsChanged_ = true;
+                }
+            }
+        });
+    if (!subscribed) {
+        return Result<void>::Failure(subscribed.Error());
+    }
+
+    cultureSettings_ = &settings;
+    settingsSynced_ = subscribed.Value();
+    groupSettingsChanged_ = false;
+    cultureGroups_ = Move(groups.Value());
+    ownerThread_ = platform::CurrentThreadId();
     return Result<void>::Success();
 }
 
@@ -330,40 +386,50 @@ void EngineAssetsSubsystem::OnFrameEnd(Engine& engine) noexcept {
     StepGarbageCollection();
 }
 
-void EngineAssetsSubsystem::SyncAssetCulture() noexcept {
+bool EngineAssetsSubsystem::UsesAssetCulture() const noexcept {
     // 에디터 Engine은 판으로 바꾸지 않는다(UE Linker.cpp "The editor must not redirect packages for
     // localization" — 미리보기 언어는 문구만, 판은 Standalone 실행의 언어 인자가 고른다). 원천
     // 모드는 판 짝 테이블이 없다(LZ5d5 — Sandbox 원천 모드의 짝은 후속).
-    if (engine_->IsEditor() || preparer_ != nullptr) {
-        return;
+    return !engine_->IsEditor() && preparer_ == nullptr;
+}
+
+Result<void> EngineAssetsSubsystem::SelectAssetVersions(const CultureTag& culture) noexcept {
+    Array<AssetTypeCulture> typeCultures(*allocator_);
+    if (auto listed = cultureGroups_->AppendTypeCultures(typeCultures); !listed) {
+        return listed;
     }
 
+    if (auto set = manager_->SetAssetCulture(culture, typeCultures.View()); !set) {
+        return set;
+    }
+
+    ++stats_.assetCultureChanges;
+    cultureGroups_->Commit();
+    return Result<void>::Success();
+}
+
+bool EngineAssetsSubsystem::FollowTextCulture() noexcept {
     // 공급자는 설치한 범위가 닫힐 때까지만 유효하다 — 쥐지 않고 부를 때마다 묻는다.
     const TextContextProvider* provider = DefaultTextContextProvider();
     if (provider == nullptr) {
-        return;
+        return false;
     }
 
     const TextContextSnapshot context = provider->Acquire();
     if (context.Revision() == textRevision_) {
-        return;
+        return false;
     }
 
     // 같은 언어의 catalog 재게시도 revision이 바뀐다 — 언어가 같으면 표를 다시 짓지 않는다.
     textRevision_ = context.Revision();
     const StringView culture = context.Culture();
     if (culture == assetCulture_.View() || culture == failedCulture_.View()) {
-        return;
+        return false;
     }
 
-    // 이름을 먼저 복사해 두고(실패하면 표를 바꾸지 않는다) 표를 바꾼 뒤에 옮긴다.
-    String next(*allocator_);
-    Result<void> set = next.TryAppend(culture);
-    if (set) {
-        auto tag = CultureTag::Parse(culture);
-        set = tag ? manager_->SetAssetCulture(tag.Value()) : Result<void>::Failure(tag.Error());
-    }
-
+    auto tag = CultureTag::Parse(culture);
+    const Result<void> set =
+        tag ? SelectAssetVersions(tag.Value()) : Result<void>::Failure(tag.Error());
     if (!set) {
         // 앞 언어의 판을 그대로 쓴다. 같은 언어는 다른 언어가 올 때까지 다시 하지 않는다(이름
         // 복사가 실패하면 다음 revision에 다시 해 본다).
@@ -374,13 +440,102 @@ void EngineAssetsSubsystem::SyncAssetCulture() noexcept {
                      "Localized asset versions for culture '{Culture}' could not be selected: "
                      "{Error}; keeping '{Previous}'",
                      culture, ErrorCodeName(set.Error()), assetCulture_.View());
+        return false;
+    }
+
+    assetCulture_ = tag.Value();
+    failedCulture_.Clear();
+    Log::Info(LogEngineAssets, "Localized asset versions follow culture '{Culture}'", culture);
+    return true;
+}
+
+void EngineAssetsSubsystem::SyncAssetCulture() noexcept {
+    if (!UsesAssetCulture()) {
         return;
     }
 
-    assetCulture_ = Move(next);
-    failedCulture_.Clear();
-    ++stats_.assetCultureChanges;
-    Log::Info(LogEngineAssets, "Localized asset versions follow culture '{Culture}'", culture);
+    if (groupSettingsChanged_) {
+        groupSettingsChanged_ = false;
+        cultureGroups_->ApplySettings(cultureSettings_->Get<AssetCultureGroupSettings>());
+    }
+
+    // 텍스트 언어가 바뀌었으면 그때 지은 표에 그룹 언어도 들어 있다(한 프레임에 한 번만 짓는다).
+    if (FollowTextCulture() || !cultureGroups_->HasChanges()) {
+        return;
+    }
+
+    if (auto set = SelectAssetVersions(TextAssetCulture()); !set) {
+        cultureGroups_->Revert();
+        ++stats_.assetCultureFailures;
+        Log::Warning(LogEngineAssets,
+                     "The cultures of the asset culture groups could not be applied: {Error}; "
+                     "keeping the previous cultures",
+                     ErrorCodeName(set.Error()));
+    }
+}
+
+CultureTag EngineAssetsSubsystem::TextAssetCulture() const noexcept {
+    if (!assetCulture_.IsEmpty()) {
+        return assetCulture_;
+    }
+
+    auto source = CultureTag::Parse(SourceTextCulture);
+    if (!source) {
+        platform::Fatal("The source text culture is not a culture tag");
+    }
+
+    return source.Value();
+}
+
+Result<void> EngineAssetsSubsystem::SetAssetGroupCulture(StringView group,
+                                                         StringView culture) noexcept {
+    if (manager_.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (platform::CurrentThreadId() != ownerThread_) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (!UsesAssetCulture()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const usize index = cultureGroups_->Find(group);
+    if (index == engine_assets_detail::AssetCultureGroups::NotFoundIndex) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto tag = engine_assets_detail::AssetCultureGroups::ParseCulture(culture);
+    if (!tag) {
+        return Result<void>::Failure(tag.Error());
+    }
+
+    cultureGroups_->SetCulture(index, tag.Value());
+    if (!cultureGroups_->HasChanges()) {
+        return Result<void>::Success();
+    }
+
+    auto set = SelectAssetVersions(TextAssetCulture());
+    if (!set) {
+        cultureGroups_->Revert();
+    }
+
+    return set;
+}
+
+Result<CultureTag> EngineAssetsSubsystem::AssetGroupCulture(StringView group) const noexcept {
+    if (manager_.Get() == nullptr) {
+        return Result<CultureTag>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize index = cultureGroups_->Find(group);
+    if (index == engine_assets_detail::AssetCultureGroups::NotFoundIndex) {
+        return Result<CultureTag>::Failure(ErrorCode::NotFound);
+    }
+
+    const CultureTag& culture = cultureGroups_->Culture(index);
+    return Result<CultureTag>::Success(culture.IsEmpty() ? TextAssetCulture() : culture);
 }
 
 void EngineAssetsSubsystem::StepGarbageCollection() noexcept {
@@ -449,6 +604,17 @@ void EngineAssetsSubsystem::Teardown() noexcept {
     // 11.8절 4의 역순이다. AssetManager 파괴는 살아 있는 handle 객체가 있으면 Fatal이다(계약).
     // 준비자는 그것을 쓴 AssetManager 뒤에 한 번만 놓는다(22.4.1 AS5e2).
     manager_.Reset();
+    if (cultureSettings_ != nullptr) {
+        // Remove는 Sync 리스너 안에서도 성공하고 다른 스레드면 OnSynced()가 먼저 Fatal이다. 실패는
+        // 구독이 이미 없다는 뜻이라 불변식 위반이다.
+        if (!cultureSettings_->OnSynced().Remove(settingsSynced_)) {
+            platform::Fatal("EngineAssets could not stop following the asset culture groups");
+        }
+
+        cultureSettings_ = nullptr;
+    }
+
+    cultureGroups_.Reset();
     if (preparer_ != nullptr) {
         service_->DestroyPreparer(*preparer_);
         preparer_ = nullptr;

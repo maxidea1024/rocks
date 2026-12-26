@@ -21,7 +21,6 @@ namespace rocks::test::engine_assets_editor_source_tests_file {
 
 using namespace rocks::asset_test;
 using namespace rocks::engine_assets_test;
-using rocks::test::config::ConfigFixture;
 using rocks::test::config::DevelopmentRules;
 
 // 구현의 로그 템플릿이다(문구가 같아야 한다).
@@ -147,7 +146,7 @@ TEST(EngineAssets_EditorSourceStarts) {
     FakePrepareService service(disk);
     RegisteredPrepareService registration(service);
     REQUIRE(registration.Registered());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     REQUIRE(PrepareSourceSettings(fixture.Context(), IgnoredRoot, IgnoredProfile, "true"));
     logs.Pump();
     CapturedLogs.Reset();
@@ -228,7 +227,7 @@ TEST(EngineAssets_EditorSourceDisabledOrAbsent) {
             registration = Move(made.Value());
         }
 
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSourceSettings(fixture.Context(), disk.Root(), "Windows",
                                       withService ? "false" : "true"));
         logs.Pump();
@@ -275,7 +274,7 @@ TEST(EngineAssets_EditorSourceInitializeFailures) {
 
         RegisteredPrepareService registration(service);
         REQUIRE(registration.Registered());
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSourceSettings(fixture.Context(), IgnoredRoot, IgnoredProfile, "true"));
         logs.Pump();
         CapturedLogs.Reset();
@@ -318,7 +317,7 @@ TEST(EngineAssets_EditorSourceAllocationFailures) {
     uint32 rootFailures = 0;
     uint32 profileFailures = 0;
     for (uint64 attempt = 1;; ++attempt) {
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSourceSettings(fixture.Context(), IgnoredRoot, IgnoredProfile, "true"));
         logs.Pump();
         CapturedLogs.Reset();

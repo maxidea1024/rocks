@@ -54,6 +54,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AssetRuntime/Private/PackageInternal.h",
         "Engine/Source/Runtime/AudioMiniaudio/Private/MiniaudioSupport.h",
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
+        // 시험이 명령줄 언어의 그룹 규칙을 직접 본다(Localization LZ11).
+        "Engine/Source/Runtime/EngineAssets/Private/AssetCultureGroups.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabArchetypeFinish.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",

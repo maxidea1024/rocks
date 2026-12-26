@@ -23,6 +23,7 @@
 | `FSlateApplicationBase::InvalidateAllWidgets`(SAB 38–45행) | 창 단위 Layout 무효화 | |
 | `-CULTURE=`·`[Internationalization] Culture`(TLMC 225–300행) | `--culture=`·`internationalization.culture` | |
 | `SetCurrentLocale`·`-LOCALE=`·`[Internationalization] Locale` | `TextService::SetFormatCulture`·`--format-culture=`·`internationalization.format_culture` | OS 지역은 번역이 있을 때만(에디터는 언제나) — 8.8절 |
+| `[Internationalization.AssetGroupClasses]`·`AssetGroupCultures`·`SetCurrentAssetGroupCulture` | `AssetCultureGroupSettings`·`EngineAssetsSubsystem::SetAssetGroupCulture` | 두 그룹에 든 타입은 경고가 아니라 시작 실패 — 6.5절 LZ11 |
 | `EnableGameLocalizationPreview`·편집 잠금(TLM 292–298행) | 게임용 TextService·`previewCulture`·원문 편집 잠금 | |
 | LEET·KEYS 언어(TLMC 1040–1050행) | `pseudo` 언어·키 보기 단축키 | |
 | `ELocalizationLoadFlags`(LTS 46–74행) | 게임 catalog와 에디터 catalog | |

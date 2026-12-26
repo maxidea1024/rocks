@@ -825,6 +825,11 @@ Result<AssetId> AssetManager::ResolveLocalizedAsset(AssetId asset) const noexcep
 }
 
 Result<void> AssetManager::SetAssetCulture(const CultureTag& culture) noexcept {
+    return SetAssetCulture(culture, {});
+}
+
+Result<void> AssetManager::SetAssetCulture(const CultureTag& culture,
+                                           Span<const AssetTypeCulture> typeCultures) noexcept {
     if (impl_ == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -847,7 +852,9 @@ Result<void> AssetManager::SetAssetCulture(const CultureTag& culture) noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    return impl.redirects.Build(config_.loader.manifest->localizedVariants.View(), culture);
+    const CookedManifest& manifest = *config_.loader.manifest;
+    return impl.redirects.Build(manifest.localizedVariants.View(), culture, typeCultures,
+                                manifest.entries.View());
 }
 
 Result<void> AssetManager::Shutdown() noexcept {

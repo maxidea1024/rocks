@@ -5,9 +5,11 @@
 #include <AssetRuntime/ContentSignature.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <AssetRuntime/CookedPackageIo.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <Engine/Engine.h>
+#include <Localization/CultureTag.h>
 #include <Platform/AsyncFile.h>
 #include <Task/WorkerScheduler.h>
 
@@ -43,8 +45,14 @@ class ConfigContext;
 class AssetPrepareService;
 class StringBuilderBase;
 
-// `asset.*` CVar를 등록한다(모듈 RegisterSettings가 부르고, 호스트 없이 설정 문맥을 만드는 시험도
-// 부른다). 오류는 ConfigContext::Register와 같다.
+namespace engine_assets_detail {
+class AssetCultureGroups;
+} // namespace engine_assets_detail
+
+// `asset.*` CVar와 에셋 그룹 언어 설정(AssetCultureGroupSettings)을 등록한다(모듈
+// RegisterSettings가 부르고, 호스트 없이 설정 문맥을 만드는 시험도 부른다). 두 번 불러도 된다.
+// 문맥의 TypeRegistry에 EngineAssets 모듈의 타입이 있어야 한다(호스트는 HostSettings가 먼저
+// 등록한다). 오류는 ConfigContext::Register·RegisterSettings와 같다(타입이 없으면 NotFound).
 ROCKS_ENGINEASSETS_API Result<void>
 RegisterEngineAssetsSettings(config::ConfigContext& context) noexcept;
 
@@ -86,9 +94,10 @@ struct EngineAssetsStats {
     uint64 contentVersion = 0;
     // 에디터 원천 모드로 시작했는지다(22.4.1 AS5e2 — 초기화 뒤).
     bool editorSource = false;
-    // 에셋 언어(AssetManager::SetAssetCulture)를 텍스트 언어로 바꾼 횟수와 바꾸지 못한 횟수다
-    // (Docs/Design/Localization 6.5절 LZ5d4 — 실패는 Warning 한 번씩, 앞 언어 그대로). 처음 건
-    // 언어도 바꾼 횟수에 든다(원문 공급자의 en 포함 — 표는 원본 그대로여도). 에디터 Engine과 원천
+    // 언어별 판을 다시 고른 횟수(AssetManager::SetAssetCulture — 텍스트 언어나 그룹 언어가 바뀜, 한
+    // 프레임에 여럿이 바뀌어도 한 번)와 고르지 못한 횟수다(Docs/Design/Localization 6.5절
+    // LZ5d4·LZ11 — 프레임 시작의 실패는 Warning 한 번씩, 앞 언어 그대로). 처음 건 언어도 바꾼
+    // 횟수에 든다(원문 공급자의 en 포함 — 표는 원본 그대로여도). 에디터 Engine과 원천
     // 모드는 걸지 않아 둘 다 0이다(LZ5d5).
     uint64 assetCultureChanges = 0;
     uint64 assetCultureFailures = 0;
@@ -137,7 +146,8 @@ public:
     // 없으면 Release 구성은 NotFound로 실패하고, 그 밖의 구성은 Warning 한 번 뒤
     // CookedManifest.rman을 읽는다(ContentSigning.ko.md 7절 4). 원천 모드는 매니페스트를 읽지 않고
     // 서비스의 것을 빌리며 `asset.cooked_root`·`asset.runtime_profile`은 무시한다(설정돼 있으면
-    // Info 로그). 오류: 엔진 설정 문맥 없음 InvalidArgument, 봉투가 있는데 신뢰 정보 없음
+    // Info 로그). 오류: 엔진 설정 문맥 없음 InvalidArgument, 에셋 그룹 설정의 잘못(빈 이름·같은
+    // 이름·두 번 적은 타입 InvalidArgument, 모르는 타입 NotFound), 봉투가 있는데 신뢰 정보 없음
     // InvalidArgument, 봉투 검증(ContentNotTrusted / AuthenticationFailed 등), 쿠킹 루트 결정·
     // 매니페스트 읽기(없으면 NotFound)·검증(CorruptPackage 진단)·IO context 시작·scheduler 시작·
     // 준비자 만들기(서비스 CreatePreparer)·AssetManager 초기화(프로파일 다름 IncompatibleCook 등)의
@@ -157,6 +167,28 @@ public:
     AssetManager& Manager() noexcept {
         return *manager_;
     }
+
+    // 에셋 그룹(AssetCultureGroupSettings::groups)의 언어를 바꾼다(Docs/Design/Localization 6.5절
+    // LZ11 — UE SetCurrentAssetGroupCulture). 다음 로드부터 그 그룹의 타입은 culture의 판을 쓰고,
+    // 그 판이 없으면 원본이다. 빈 값이면 다시 화면 언어를 따른다. 이미 로드한 에셋은 그대로다. 화면
+    // 언어가 바뀌어도 남고, 그 그룹의 설정이 바뀌면 설정 값이 된다. 설정에는 저장하지 않는다 —
+    // 플레이어의 선택을 저장하려면 설정 `Engine.AssetCultureGroups.cultures`를 바꾼다. 그룹 이름은
+    // ASCII 대소문자를 가리지 않는다. 게임 스레드에서 부른다.
+    //
+    // 사용 예(음성 언어 옵션):
+    //   if (auto changed = assets.SetAssetGroupCulture("Voice", "en"); !changed) { ... }
+    //
+    // 오류(실패하면 그대로다): 초기화 전 InvalidArgument, 다른 스레드 WrongThread, 언어별 판을 쓰지
+    // 않는 에디터 Engine·원천 모드 Unsupported, 모르는 그룹 NotFound, 태그 문법 InvalidArgument,
+    // 표에 없는 언어 Unsupported, 너무 긴 태그 CapacityExceeded, AssetManager::SetAssetCulture의
+    // 오류(할당 실패 등).
+    Result<void> SetAssetGroupCulture(StringView group, StringView culture) noexcept;
+
+    // 에셋 그룹이 쓰는 언어다. 따로 고르지 않았으면 화면 언어, 텍스트 언어를 아직 보지 못했으면
+    // 원문 언어다. 게임 스레드에서 부른다. 오류: 초기화 전 InvalidArgument, 모르는 그룹 NotFound.
+    //
+    // 사용 예: auto voice = assets.AssetGroupCulture("Voice");   // "en"
+    Result<CultureTag> AssetGroupCulture(StringView group) const noexcept;
 
     // 이 Subsystem을 쥔 Engine이다(EngineBlockingSection을 여는 쪽이 쓴다). Initialize 뒤에 부른다.
     Engine& OwnerEngine() const noexcept {
@@ -194,12 +226,23 @@ private:
     // 만든 것을 역순으로 끝낸다(Deinitialize·초기화 실패·소멸).
     void Teardown() noexcept;
     void StepGarbageCollection() noexcept;
-    // 기본 텍스트 공급자(DefaultTextContextProvider)의 문맥 언어를 에셋 언어로 건다(Localization
-    // 6.5절 LZ5d4 — Initialize 끝과 프레임 시작, 게임 스레드). 공급자가 없거나 문맥 revision이
-    // 그대로면 아무것도 하지 않는다. 공급자가 중간에 없어지면 마지막 언어를 그대로 둔다. 걸지 못한
-    // 언어는 다른 언어가 올 때까지 다시 하지 않는다. 에디터 Engine(EngineConfig::editor)과 원천
-    // 모드(준비자 — 판 짝이 없다)는 걸지 않는다(LZ5d5).
+    // 에셋 그룹 설정을 읽고 설정 변경을 구독한다(Localization 6.5절 LZ11). 오류: 그룹 설정의
+    // 잘못(Error 로그 뒤 그 오류), 할당 실패.
+    Result<void> InitializeCultureGroups() noexcept;
+    // 언어별 판을 쓰는 Engine인지다: 에디터 Engine(EngineConfig::editor)과 원천 모드(준비자 — 판
+    // 짝이 없다)는 아니다(LZ5d5).
+    bool UsesAssetCulture() const noexcept;
+    // 텍스트 언어와 그룹 언어를 에셋 언어로 건다(Initialize 끝과 프레임 시작, 게임 스레드). 바뀐
+    // 것이 없으면 아무것도 하지 않고, 여럿이 바뀌어도 표를 한 번만 짓는다.
     void SyncAssetCulture() noexcept;
+    // 기본 텍스트 공급자(DefaultTextContextProvider)의 문맥 언어가 바뀌었으면 건다(LZ5d4 — 걸었으면
+    // 참). 공급자가 없거나 문맥 revision이 그대로면 거짓이다. 공급자가 중간에 없어지면 마지막
+    // 언어를 그대로 둔다. 걸지 못한 언어는 다른 언어가 올 때까지 다시 하지 않는다.
+    bool FollowTextCulture() noexcept;
+    // culture와 지금 그룹 언어로 해석 표를 짓고, 지었으면 그룹 언어를 확정한다.
+    Result<void> SelectAssetVersions(const CultureTag& culture) noexcept;
+    // 그룹에 들지 않은 에셋의 언어다(아직 건 텍스트 언어가 없으면 원문 언어).
+    CultureTag TextAssetCulture() const noexcept;
 
     Engine* engine_ = nullptr;
     Allocator* allocator_ = nullptr;
@@ -229,9 +272,16 @@ private:
     double lingerSeconds_ = 0.0;
     // 마지막으로 본 텍스트 문맥 revision(0은 아직 없음)과 건 에셋 언어(처음은 빈 값 — 원본)다.
     uint64 textRevision_ = 0;
-    String assetCulture_;
+    CultureTag assetCulture_;
     // 마지막으로 걸지 못한 언어다(같은 언어의 재게시에 다시 하지 않는다 — 다른 언어가 오면 지운다).
     String failedCulture_;
+    // 에셋 그룹의 언어와, 그 설정을 구독한 문맥·구독이다(설정이 바뀌었는지는 Sync가 표시한다).
+    UniquePtr<engine_assets_detail::AssetCultureGroups> cultureGroups_;
+    config::ConfigContext* cultureSettings_ = nullptr;
+    DelegateHandle settingsSynced_{};
+    bool groupSettingsChanged_ = false;
+    // Initialize를 부른 스레드다.
+    uint64 ownerThread_ = 0;
 };
 
 // 엔진 Subsystem 목록에 넣는 생성 정보다.
