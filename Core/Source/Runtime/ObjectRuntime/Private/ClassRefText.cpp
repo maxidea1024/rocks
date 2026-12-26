@@ -2,6 +2,7 @@
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
 #include <Object/ClassRef.h>
+#include <Object/ClassRefText.h>
 #include <Object/ValueText.h>
 
 namespace rocks {

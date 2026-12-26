@@ -1,6 +1,7 @@
 #include "ScriptProgramClasses.h"
 
 #include <Core/Text/StringBuilder.h>
+#include <Object/ClassRefText.h>
 #include <Object/TypeRegistry.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptRuntime/ScriptToolName.h>
