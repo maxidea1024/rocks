@@ -394,7 +394,7 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - 렌더러: flag 행이 hit proxy 묶음에서 빠지고 base 묶음과 선택 묶음에는 남음. WorldIntegration: 미리보기 메시의 flag와 아이콘의 hit proxy 0.
 - 미리보기: 첫 결과 전에는 Actor 없음, 따라 옮기기, 물음이 하나씩, 답을 기다리는 동안의 마지막 자리, 잃음·거부, 나감·취소·거부로 바뀜·레벨 바뀜, 놓기가 끝날 때까지 남음, 문서 개정·선택·Outliner가 그대로.
 - EditorAudio·EditorMesh: 등록한 종류마다 Actor를 만들고 루트 필드에 에셋을 써 본다.
-- 셸 self-test: 실제 렌더로 Cube 위에 에셋을 놓기 → 결과 도착 → Actor가 Cube 앞면의 그 픽셀에 있음. 미리보기가 보인 뒤 커서를 옮겼다 되돌려 다시 물어도 미리보기가 Cube 앞면의 그 픽셀에 있음(자기에게 걸리지 않음). 놓기 전에 끌고만 있는 동안의 미리보기를 `LevelViewportDropPreview.ppm`으로 남긴다. 되돌리기까지 본다. SoundGraph 편집기의 검사가 만든 소리가 있으면 그것도 놓고, 감쇠 선이 생길 때까지 기다린다. 선 자료가 생긴 것과 그 선이 화면에 그려진 것은 다르므로, 놓은 소리가 선택 표시를 받았는지 본 뒤 장면 프레임이 두 번 더 그려지기를 기다려(`EditorViewportView::DrawnSceneFrames`) 캡처한다.
+- 셸 self-test: 실제 렌더로 Cube 위에 에셋을 놓기 → 결과 도착 → Actor가 Cube 앞면의 그 픽셀에 있음. 미리보기가 보인 뒤 커서를 옮겼다 되돌려 다시 물어도 미리보기가 Cube 앞면의 그 픽셀에 있음(자기에게 걸리지 않음). 놓기 전에 끌고만 있는 동안의 미리보기를 `LevelViewportDropPreview.ppm`으로 남긴다. 되돌리기까지 본다. SoundGraph 편집기의 검사가 만든 소리가 있으면 그것도 놓고, 감쇠 선이 생길 때까지 기다린다. 선 자료가 생긴 것과 그 선이 화면에 그려진 것은 다르므로, 놓은 소리가 선택 표시를 받았는지 본 뒤 장면 프레임이 하나 더 그려지기를 기다려(`EditorViewportView::DrawnSceneFrames` — 프레임을 채워 보낸 자리에서 센다) 캡처한다.
 - 화면: 놓은 메시(`LevelViewportAssetDrop.ppm`), 놓은 소리의 아이콘과 감쇠 선(`LevelViewportSoundDrop.ppm`)을 캡처로 본다.
 
 | ID | 결정 | 버린 안 | 상태 |

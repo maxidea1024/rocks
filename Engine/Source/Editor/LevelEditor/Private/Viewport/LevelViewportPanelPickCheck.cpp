@@ -450,10 +450,11 @@ bool LevelViewportPanel::CheckAssetDrop(const PanelSelfCheckContext& context) no
 
         expect(!lines.Lines().IsEmpty(), "the dropped sound shows the range of its attenuation");
         expect(!outline_.Marked().IsEmpty(), "the dropped sound is marked as selected");
-        // 선이 생긴 뒤의 장면이 그려져야 캡처에 선이 있다. 앞서 채운 프레임이 하나 있을 수 있어
-        // 둘을 기다린다.
-        const uint64 drawnTarget = viewport_->DrawnSceneFrames() + 2;
-        while (drawing && viewport_->DrawnSceneFrames() < drawnTarget) {
+        // 선이 생긴 뒤에 그린 장면이 있어야 캡처에 선이 있다. 프레임은 채운 자리에서 바로 세므로
+        // 지금부터 센 프레임 하나면 된다. Realtime이 꺼져 있으면 늦게 온 선은 스스로 다시 그리기를
+        // 부르지 않으므로 요청한다(Docs/Design/AudioSystem 3.63.13절).
+        const uint64 drawnBefore = viewport_->DrawnSceneFrames();
+        while (drawing && viewport_->DrawnSceneFrames() == drawnBefore) {
             viewport_->RequestRedraw();
             drawing = !deadline.Passed() && context.drawFrames.Execute();
         }
