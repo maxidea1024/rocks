@@ -4,9 +4,157 @@
   "culture": "en",
   "domain": "NetGame",
   "texts": {
+    "02facb75-8d0c-69a7-2fec-119fbc33309b": {
+      "source": "Visible",
+      "context": "rocks::net::NetComponentState::visible DisplayName"
+    },
+    "098a6587-b67c-7446-ed86-65914630b244": {
+      "source": "Declared",
+      "context": "rocks::net::NetPlacement::declared DisplayName"
+    },
+    "0ddcfc6e-ea70-8c73-1f4b-93badc97dbe5": {
+      "source": "Net Placement",
+      "context": "rocks::net::NetPlacement DisplayName"
+    },
+    "142cce0d-f7c4-a704-2590-d7cfa574e141": {
+      "source": "Enabled",
+      "context": "rocks::net::NetComponentState::enabled DisplayName"
+    },
+    "19686ea2-7d0e-8bcd-7f16-2872b143c0e0": {
+      "source": "Final Place",
+      "context": "rocks::net::NetTransform::finalPlace DisplayName"
+    },
+    "24b9d95c-b5b7-3a4a-a722-722d1846913a": {
+      "source": "Root",
+      "context": "rocks::net::NetPlacementTarget::Root DisplayName"
+    },
+    "252a9fb4-b1de-b912-3bee-bcc8e7b735ee": {
+      "source": "Placement",
+      "context": "rocks::net::NetComponentState::placement DisplayName"
+    },
+    "366e98e0-f5da-1d74-7e9f-4c1ed4771919": {
+      "source": "Part",
+      "context": "rocks::net::NetComponentState::part DisplayName"
+    },
+    "36900c89-5e0c-d1f6-37ba-8bba2432a6ea": {
+      "source": "None",
+      "context": "rocks::net::NetPlacementMode::None DisplayName"
+    },
+    "410d18f4-ac30-ce8c-d39c-b5198d257650": {
+      "source": "Hidden in Game",
+      "context": "rocks::net::NetComponentState::hiddenInGame DisplayName"
+    },
+    "4353c067-9960-37c9-5515-270b9704d0d7": {
+      "source": "Parent",
+      "context": "rocks::net::NetPlacement::parent DisplayName"
+    },
+    "5f123e83-6d10-63d5-774e-9cf1b3342539": {
+      "source": "Rotation",
+      "context": "rocks::net::NetPlacement::rotation DisplayName"
+    },
+    "62abf954-a8af-ee0d-6d88-328ed9b9b67b": {
+      "source": "Part",
+      "context": "rocks::net::NetPlacementTarget::Part DisplayName"
+    },
+    "662f6cf1-70b1-129a-870e-e206d273fb24": {
+      "source": "Absolute",
+      "context": "rocks::net::NetPlacement::absolute DisplayName"
+    },
+    "66b915ba-3de3-c430-659a-c561b469002a": {
+      "source": "Net Transform",
+      "context": "rocks::net::NetTransform DisplayName"
+    },
+    "6b59de51-f380-cefd-b91b-4835ee836fab": {
+      "source": "World",
+      "context": "rocks::net::NetPlacementMode::World DisplayName"
+    },
+    "6e545799-2d89-f36f-18a4-ae778fa8f223": {
+      "source": "Part",
+      "context": "rocks::net::NetPlacement::part DisplayName"
+    },
+    "9595d241-e982-87bd-8a25-d0f9373247c5": {
+      "source": "Location",
+      "context": "rocks::net::NetFinalPlace::location DisplayName"
+    },
+    "a3eb3a7d-9cff-f798-c15f-25aec2e587b1": {
+      "source": "Welded",
+      "context": "rocks::net::NetPlacement::welded DisplayName"
+    },
+    "b8148cd4-7ba9-259b-a4b0-d180aa0fc355": {
+      "source": "Scale",
+      "context": "rocks::net::NetFinalPlace::scale DisplayName"
+    },
+    "ba5e498c-46cd-8f5c-8b69-6cdd99db1039": {
+      "source": "Net Placement Mode",
+      "context": "rocks::net::NetPlacementMode DisplayName"
+    },
+    "bbd4db20-6894-023b-348b-99062ef79b64": {
+      "source": "Follows",
+      "context": "rocks::net::NetPlacement::follows DisplayName"
+    },
+    "c7184622-17ad-2e30-28fb-33c26726a63e": {
+      "source": "Rotation",
+      "context": "rocks::net::NetFinalPlace::rotation DisplayName"
+    },
+    "ca166771-3075-3490-3847-f102f13fa0fc": {
+      "source": "Velocity",
+      "context": "rocks::net::NetTransform::velocity DisplayName"
+    },
     "ca634161-5476-24ee-e94f-7dfe6cbd2f53": {
       "source": "Net Player",
       "context": "rocks::net::NetPlayer DisplayName"
+    },
+    "cb546a0d-244c-5720-45bf-a3eb002c1236": {
+      "source": "Attached",
+      "context": "rocks::net::NetPlacementMode::Attached DisplayName"
+    },
+    "d1466e15-e58b-dd6f-14b6-10645b852acf": {
+      "source": "Mode",
+      "context": "rocks::net::NetPlacement::mode DisplayName"
+    },
+    "d5649838-f4ab-8b8e-ae00-5410eed3ed04": {
+      "source": "Placement",
+      "context": "rocks::net::NetTransform::placement DisplayName"
+    },
+    "d7b04bff-35da-900c-697d-72e9a36c9d81": {
+      "source": "Socket",
+      "context": "rocks::net::NetPlacement::socket DisplayName"
+    },
+    "e1237f9b-78f1-8015-136a-ea4118a647e5": {
+      "source": "Location",
+      "context": "rocks::net::NetPlacement::location DisplayName"
+    },
+    "e2a1d3fe-f91b-b771-778a-f361b8c0e418": {
+      "source": "Teleports",
+      "context": "rocks::net::NetPlacement::teleports DisplayName"
+    },
+    "e3066139-1063-6f7b-cd07-5ef6cce114af": {
+      "source": "Target",
+      "context": "rocks::net::NetPlacement::target DisplayName"
+    },
+    "f030e91c-066f-9ec6-11b8-f6512d712681": {
+      "source": "Scale",
+      "context": "rocks::net::NetPlacement::scale DisplayName"
+    },
+    "f0889e68-4b8a-c55e-9f28-b52470124a42": {
+      "source": "Net Component State",
+      "context": "rocks::net::NetComponentState DisplayName"
+    },
+    "f14321be-a948-8131-37cb-56afbf8de8eb": {
+      "source": "Declared",
+      "context": "rocks::net::NetComponentState::declared DisplayName"
+    },
+    "f1ddae82-9b62-263b-e8f1-350176177135": {
+      "source": "Net Placement Target",
+      "context": "rocks::net::NetPlacementTarget DisplayName"
+    },
+    "f5aad801-e4e3-db53-99af-38c0101168ac": {
+      "source": "Declared",
+      "context": "rocks::net::NetPlacementTarget::Declared DisplayName"
+    },
+    "ffe49f2b-a96e-6cb8-3e96-be0eed8d1e89": {
+      "source": "Net Final Place",
+      "context": "rocks::net::NetFinalPlace DisplayName"
     }
   }
 }
