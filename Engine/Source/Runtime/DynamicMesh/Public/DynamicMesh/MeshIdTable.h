@@ -35,6 +35,15 @@ public:
         values_[id] = value;
     }
 
+    usize Capacity() const noexcept {
+        return values_.Capacity();
+    }
+
+    // 이 번호부터는 적은 값이 없다.
+    uint32 Size() const noexcept {
+        return static_cast<uint32>(values_.Size());
+    }
+
     Result<void> Reserve(usize capacity) noexcept {
         return values_.TryReserve(capacity);
     }

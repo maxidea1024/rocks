@@ -94,6 +94,12 @@ private:
                 return (vertex * 7 + (first + second) * 3 + salt) % 5 != 0;
             }));
         REQUIRE(attributes.Normals()->CreatePerVertex());
+        // 원소마다 다른 값을 주어 이음매의 두 쪽을 구분한다.
+        for (const uint32 element : attributes.UvLayer(0)->Elements()) {
+            const Vec2 value(static_cast<float>(element), static_cast<float>(salt + element * 3));
+            REQUIRE(attributes.UvLayer(0)->SetValue(element, value) == MeshEditStatus::Ok);
+        }
+
         materials_.Clear();
         REQUIRE(materials_.TryResize(mesh_.TriangleIdLimit()));
         for (const uint32 triangle : mesh_.Triangles()) {
@@ -101,6 +107,10 @@ private:
             REQUIRE(attributes.MaterialIds()->Set(triangle, triangle + 1) == MeshEditStatus::Ok);
             if (triangle % 4 == 0) {
                 REQUIRE(attributes.Normals()->UnsetTriangle(triangle) == MeshEditStatus::Ok);
+            }
+
+            if (triangle % 5 == 2) {
+                REQUIRE(attributes.UvLayer(0)->UnsetTriangle(triangle) == MeshEditStatus::Ok);
             }
         }
 
@@ -552,11 +562,53 @@ private:
         CHECK(mesh_.CanCollapseEdge(keep, remove, options) == expected);
         const double t = random_.NextDouble01();
         const Vec3d position = Lerp(mesh_.Position(keep), mesh_.Position(remove), t);
+        Array<Vec2> values(mesh_.GetAllocator());
+        ExpectCollapsedValues(keep, remove, sides, t, values);
         MeshEdgeCollapse collapse;
         if (Count(Collapse, mesh_.CollapseEdge(keep, remove, t, options, collapse), expected)) {
             CHECK(mesh_.Position(keep) == position && collapse.t == t);
             CheckCollapse(collapse, sides, keep, remove);
             AdoptCollapse(renaming, sides, keep, remove);
+            for (const uint32 triangle : mesh_.VertexTriangles(keep)) {
+                CHECK(IsClose(CornerValue(triangle, keep), values[triangle]));
+            }
+        }
+    }
+
+    static bool IsClose(const Vec2& left, const Vec2& right) noexcept {
+        return math::Abs(left.x - right.x) < 1.0e-2f && math::Abs(left.y - right.y) < 1.0e-2f;
+    }
+
+    // 값이 없는 코너는 (-1, -1)이다. 채운 값은 모두 0 이상이다.
+    Vec2 CornerValue(uint32 triangle, uint32 vertex) const noexcept {
+        const MeshUvOverlay& uv = *mesh_.Attributes().UvLayer(0);
+        const uint32 element = uv.ElementAt(triangle, vertex);
+        return element == InvalidMeshId ? Vec2(-1, -1) : uv.GetValue(element);
+    }
+
+    // 접은 뒤 삼각형마다 keep에서 가질 UV다. 없어질 두 삼각형과 원소를 나눠 쓰던 코너만 섞인다.
+    void ExpectCollapsedValues(uint32 keep, uint32 remove, const MeshIndexPair& sides, double t,
+                               Array<Vec2>& values) const noexcept {
+        const MeshUvOverlay& uv = *mesh_.Attributes().UvLayer(0);
+        REQUIRE(values.TryResize(mesh_.TriangleIdLimit()));
+        for (const uint32 triangle : mesh_.Triangles()) {
+            const MeshIndexTriple corners = mesh_.TriangleVertices(triangle);
+            if (!corners.Contains(keep) && !corners.Contains(remove)) {
+                continue;
+            }
+
+            const uint32 vertex = corners.Contains(keep) ? keep : remove;
+            values[triangle] = CornerValue(triangle, vertex);
+            for (const uint32 side : sides.ids) {
+                if (side != InvalidMeshId && uv.IsTriangleSet(side) && uv.IsTriangleSet(triangle) &&
+                    uv.ElementAt(side, vertex) == uv.ElementAt(triangle, vertex)) {
+                    const Vec2 kept = CornerValue(side, keep);
+                    const Vec2 lost = CornerValue(side, remove);
+                    const float ratio = static_cast<float>(t);
+                    values[triangle] = Vec2(kept.x + (lost.x - kept.x) * ratio,
+                                            kept.y + (lost.y - kept.y) * ratio);
+                }
+            }
         }
     }
 

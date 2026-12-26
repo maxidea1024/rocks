@@ -15,8 +15,8 @@ struct MeshAppendOffsets;
 // 층이 모두 함께 바뀐다.
 //
 // 오류: 층을 켜는 함수는 할당에 실패하면 아무것도 바꾸지 않는다. 이미 켠 층을 다시 켜면 그대로
-// 둔다. 수명: 층을 끄거나 메시를 대입·파괴할 때까지 층의 포인터가 유효하다. 다른 층을 켜고 꺼도
-// 된다.
+// 둔다. 수명: 층을 끄거나 메시를 대입·CopyFrom·파괴할 때까지 층의 포인터가 유효하다. 다른 층을 켜고
+// 꺼도 된다.
 class ROCKS_DYNAMICMESH_API MeshAttributes {
 public:
     static constexpr uint32 MaxUvLayers = 8;
@@ -120,6 +120,12 @@ private:
     MeshAttributes(MeshAttributes&&) noexcept = default;
     MeshAttributes& operator=(MeshAttributes&&) noexcept = default;
 
+    // 층을 내준 뒤 남은 값을 비운다. 그대로 두면 빈 메시가 새 층에 옛 메시만큼 자리를 잡는다.
+    void OnMovedFrom() noexcept {
+        vertexCapacity_ = 0;
+        triangleCapacity_ = 0;
+    }
+
     // 층과 값이 바뀔 때마다 는다.
     uint64 Version() const noexcept;
     void SetMesh(const DynamicMesh* mesh) noexcept;
@@ -132,7 +138,8 @@ private:
     bool CanFlip(uint32 edge) const noexcept;
     bool CanCollapse(uint32 edge) const noexcept;
 
-    // 아래는 메시를 고친 바로 뒤에 부른다. 자리를 잡아 두었으므로 실패하지 않는다.
+    // 아래는 메시를 고친 바로 뒤에 부른다. OnCollapseEdge와 OnMergeVertex만 없어질 정점의 둘레를
+    // 보므로 고치기 직전에 부른다. 자리를 잡아 두었으므로 실패하지 않는다.
     void OnAddVertex(uint32 vertex) noexcept;
     void OnAddTriangle(uint32 triangle) noexcept;
     void OnRemoveTriangle(uint32 triangle) noexcept;

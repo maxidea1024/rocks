@@ -207,7 +207,9 @@ Result<bool> CheckOverlay(const DynamicMesh& mesh, const MeshOverlayBase& overla
         return Result<bool>::Failure(resized.Error());
     }
 
-    for (uint32 triangle = 0; triangle < mesh.TriangleIdLimit(); ++triangle) {
+    // 끝 번호 밖에 남은 값은 다음에 더하는 삼각형의 값이 되므로 함께 본다.
+    const uint32 limit = detail::DynamicMeshAccess::Corners(overlay).Size();
+    for (uint32 triangle = 0; triangle < limit; ++triangle) {
         const MeshIndexTriple elements = overlay.TriangleElements(triangle);
         if (elements == MeshIndexTriple{}) {
             continue;

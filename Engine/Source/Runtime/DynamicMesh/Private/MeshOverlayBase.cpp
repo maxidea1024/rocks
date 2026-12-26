@@ -1,5 +1,6 @@
 #include "DynamicMeshStorage.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <DynamicMesh/DynamicMesh.h>
@@ -151,7 +152,7 @@ Result<void> MeshOverlayBase::VertexElements(uint32 vertex,
     elements.Clear();
     for (const uint32 triangle : mesh_->VertexTriangles(vertex)) {
         const uint32 element = ElementAt(triangle, vertex);
-        if (element == InvalidMeshId || elements.Contains(element)) {
+        if (element == InvalidMeshId) {
             continue;
         }
 
@@ -160,7 +161,15 @@ Result<void> MeshOverlayBase::VertexElements(uint32 vertex,
         }
     }
 
-    return Result<void>::Success();
+    algo::Sort(elements.View());
+    usize kept = 0;
+    for (const uint32 element : elements) {
+        if (kept == 0 || elements[kept - 1] != element) {
+            elements[kept++] = element;
+        }
+    }
+
+    return elements.TryResize(kept);
 }
 
 MeshEditStatus MeshOverlayBase::SplitElement(uint32 element, Span<const uint32> triangles,

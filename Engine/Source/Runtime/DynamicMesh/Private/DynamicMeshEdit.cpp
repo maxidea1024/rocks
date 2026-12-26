@@ -38,6 +38,7 @@ DynamicMesh::DynamicMesh(DynamicMesh&& other) noexcept
       topologyVersion_(other.topologyVersion_), attributes_(Move(other.attributes_)),
       attributeVersionBase_(other.attributeVersionBase_) {
     attributes_.SetMesh(this);
+    other.attributes_.OnMovedFrom();
     other.MarkTopologyChanged();
     // 층이 넘어가 합에서 빠진 만큼을 채우고 하나 더 센다.
     other.attributeVersionBase_ = AttributeVersion() + 1 - other.attributes_.Version();
@@ -52,6 +53,7 @@ DynamicMesh& DynamicMesh::operator=(DynamicMesh&& other) noexcept {
         const uint64 otherVersion = other.AttributeVersion();
         attributes_ = Move(other.attributes_);
         attributes_.SetMesh(this);
+        other.attributes_.OnMovedFrom();
         attributeVersionBase_ = version + 1 - attributes_.Version();
         other.attributeVersionBase_ = otherVersion + 1 - other.attributes_.Version();
         MarkTopologyChanged();

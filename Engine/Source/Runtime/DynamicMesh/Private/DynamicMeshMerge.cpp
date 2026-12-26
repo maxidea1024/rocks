@@ -94,6 +94,12 @@ MeshEditStatus DynamicMesh::MergeEdges(uint32 keep, uint32 discard, double t,
     result.removedEdge = discard;
     result.keptVertices = kept;
     result.t = t;
+    for (uint32 end = 0; end < 2; ++end) {
+        if (moves[end]) {
+            attributes_.OnMergeVertex(kept[end], removed[end], t);
+        }
+    }
+
     // 삼각형의 정점은 아래에서 두 끝을 옮길 때 고친다.
     WeldEdges(keep, discard);
     for (uint32 end = 0; end < 2; ++end) {
@@ -102,7 +108,6 @@ MeshEditStatus DynamicMesh::MergeEdges(uint32 keep, uint32 discard, double t,
             const Vec3d position =
                 Lerp(vertices_[kept[end]].position, vertices_[removed[end]].position, t);
             MoveVertexInto(removed[end], kept[end]);
-            attributes_.OnMergeVertex(kept[end], removed[end], t);
             vertices_[kept[end]].position = position;
         }
     }
@@ -161,8 +166,8 @@ MeshEditStatus DynamicMesh::MergeVertices(uint32 keep, uint32 remove, double t,
 
     const Vec3d position = Lerp(vertices_[keep].position, vertices_[remove].position, t);
     // 함께 아는 정점으로 가는 두 모서리는 옮기면서 붙는다.
-    MoveVertexInto(remove, keep);
     attributes_.OnMergeVertex(keep, remove, t);
+    MoveVertexInto(remove, keep);
     vertices_[keep].position = position;
     result.kind =
         shared.any ? MeshVertexMergeKind::EdgesMerged : MeshVertexMergeKind::VerticesJoined;
@@ -191,11 +196,14 @@ MeshEditStatus DynamicMesh::SplitVertex(uint32 vertex, Span<const uint32> triang
         }
     }
 
-    // 옮길 원소는 옮길 삼각형보다 많지 않다. 두 번 준 삼각형은 셀 필요가 없다.
+    // 두 번 준 삼각형은 셀 필요가 없다.
     const uint32 cornerCount = triangles.Size() < vertices_[vertex].triangleCount
                                    ? static_cast<uint32>(triangles.Size())
                                    : vertices_[vertex].triangleCount;
-    if (const MeshEditStatus reserved = attributes_.ReserveElements(cornerCount);
+    // 새로 만드는 원소는 옮긴 쪽과 남은 쪽이 함께 쓰던 것이라 적은 쪽의 삼각형보다 많지 않다.
+    const uint32 half = vertices_[vertex].triangleCount / 2;
+    if (const MeshEditStatus reserved =
+            attributes_.ReserveElements(cornerCount < half ? cornerCount : half);
         reserved != MeshEditStatus::Ok) {
         return reserved;
     }

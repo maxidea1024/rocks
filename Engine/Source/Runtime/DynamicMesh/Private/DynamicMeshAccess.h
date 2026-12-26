@@ -37,6 +37,10 @@ struct DynamicMeshAccess {
     static auto& Corners(MeshOverlayBase& overlay) noexcept {
         return overlay.corners_;
     }
+
+    static const auto& Corners(const MeshOverlayBase& overlay) noexcept {
+        return overlay.corners_;
+    }
 };
 
 } // namespace rocks::detail

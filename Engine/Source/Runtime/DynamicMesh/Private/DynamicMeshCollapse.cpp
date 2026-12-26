@@ -57,9 +57,13 @@ MeshEditStatus DynamicMesh::CanCollapseEdge(uint32 keep, uint32 remove,
         return MeshEditStatus::CollapsesComponent;
     }
 
-    if (!boundary && !options.allowBoundaryBridge && IsBoundaryVertex(keep) &&
-        IsBoundaryVertex(remove)) {
-        return MeshEditStatus::InvalidNeighborhood;
+    if (!boundary && !options.allowBoundaryBridge) {
+        // 모서리가 적은 쪽을 먼저 보면 아주 큰 부채꼴의 둘레를 거의 돌지 않는다.
+        const bool keepIsSmaller = vertices_[keep].edgeCount < vertices_[remove].edgeCount;
+        if (IsBoundaryVertex(keepIsSmaller ? keep : remove) &&
+            IsBoundaryVertex(keepIsSmaller ? remove : keep)) {
+            return MeshEditStatus::InvalidNeighborhood;
+        }
     }
 
     // 없어질 삼각형의 나머지 모서리가 모두 경계면 떨어진 삼각형이나 사각형이다.
@@ -99,6 +103,7 @@ MeshEditStatus DynamicMesh::CollapseEdge(uint32 keep, uint32 remove, double t,
             OpposingVertex(result.removedEdge, result.removedTriangles[side]);
     }
 
+    attributes_.OnCollapseEdge(result);
     // 두 삼각형을 떼면 접을 모서리와, 다른 삼각형이 없던 모서리가 함께 없어진다. 남은 모서리는
     // remove와 keep에 하나씩이거나 한쪽에만 있다. 앞의 것은 옮기면서 붙인다.
     const Vec3d position = Lerp(vertices_[keep].position, vertices_[remove].position, t);
@@ -115,7 +120,6 @@ MeshEditStatus DynamicMesh::CollapseEdge(uint32 keep, uint32 remove, double t,
         RemoveIfIsolated(opposing);
     }
 
-    attributes_.OnCollapseEdge(result);
     MarkTopologyChanged();
     collapse = result;
     return MeshEditStatus::Ok;

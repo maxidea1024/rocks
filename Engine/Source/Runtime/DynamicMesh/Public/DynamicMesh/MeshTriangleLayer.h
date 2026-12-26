@@ -16,7 +16,7 @@ public:
     MeshTriangleLayer(MeshLayerKey, Allocator& allocator) noexcept : values_(allocator) {
     }
 
-    // 없는 삼각형이면 0이다.
+    // 정하지 않은 값은 0이다. 지운 삼각형의 값은 정해지지 않는다.
     uint32 Get(uint32 triangle) const noexcept {
         return values_.Get(triangle);
     }

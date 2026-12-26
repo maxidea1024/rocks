@@ -8,8 +8,17 @@ namespace rocks {
 
 namespace {
 
-// 섞은 방향의 길이가 이보다 짧으면 방향이 없는 것으로 본다.
-constexpr double MinDirectionLength = 1.0e-8;
+// 섞은 방향의 길이가 섞기 전 길이의 이 비율보다 짧으면 방향이 없는 것으로 본다. 반대 방향의 두 값을
+// float로 따로 구하면 6e-8쯤 어긋나므로 그보다 넉넉히 크다.
+constexpr double MinDirectionRatio = 1.0e-6;
+
+template <typename Component>
+double DirectionLength(const Component* components) noexcept {
+    const double x = components[0];
+    const double y = components[1];
+    const double z = components[2];
+    return math::Sqrt(x * x + y * y + z * z);
+}
 
 } // namespace
 
@@ -161,12 +170,14 @@ void MeshOverlayBase::OnCollapseEdge(const MeshEdgeCollapse& collapse) noexcept 
 
 void MeshOverlayBase::OnMergeVertex(uint32 keep, uint32 remove, const MeshIndexPair& from,
                                     const MeshIndexPair& to) noexcept {
-    for (const uint32 triangle : mesh_->VertexTriangles(keep)) {
+    // 없어질 정점의 둘레만 돈다. keep에 삼각형이 아주 많아도 비용이 늘지 않는다.
+    for (const uint32 triangle : mesh_->VertexTriangles(remove)) {
         const uint32 element = ElementAt(triangle, remove);
         if (element == InvalidMeshId) {
             continue;
         }
 
+        // 접기에서 없어질 삼각형은 잠시 한 원소를 두 코너에 쓴다. 곧 OnRemoveTriangle이 뗀다.
         if (from.Contains(element)) {
             const uint32 slot = corners_.Get(triangle).IndexOf(element);
             ReplaceCorner(triangle, slot, to[from[0] == element ? 0 : 1]);
@@ -177,28 +188,51 @@ void MeshOverlayBase::OnMergeVertex(uint32 keep, uint32 remove, const MeshIndexP
 }
 
 void MeshOverlayBase::OnSplitVertex(uint32 vertex, uint32 newVertex) noexcept {
+    // 옮긴 삼각형을 세 번 돈다. 원소마다 둘레를 다시 훑지 않으므로 비용이 삼각형 수에 비례한다.
+    // 먼저 옮긴 만큼 쓰임을 뺀다. 0이 된 원소는 남은 쪽이 쓰지 않는다.
+    const auto slotOf = [&](uint32 triangle) noexcept {
+        return mesh_->TriangleVertices(triangle).IndexOf(newVertex);
+    };
     for (const uint32 triangle : mesh_->VertexTriangles(newVertex)) {
-        const uint32 element = ElementAt(triangle, vertex);
-        if (element == InvalidMeshId) {
+        if (IsTriangleSet(triangle)) {
+            --elements_[corners_.Get(triangle)[slotOf(triangle)]].useCount;
+        }
+    }
+
+    // 쓰는 삼각형이 모두 옮겨졌으면 원소도 옮기고, 아니면 옮겨진 쪽에 하나를 새로 만든다.
+    for (const uint32 triangle : mesh_->VertexTriangles(newVertex)) {
+        if (!IsTriangleSet(triangle)) {
             continue;
         }
 
-        uint32 moved = 0;
-        for (const uint32 other : mesh_->VertexTriangles(newVertex)) {
-            moved += corners_.Get(other).Contains(element) ? 1 : 0;
+        MeshIndexTriple corners = corners_.Get(triangle);
+        uint32& corner = corners[slotOf(triangle)];
+        Element& element = elements_[corner];
+        if (element.useCount == 0) {
+            element.vertex = newVertex;
         }
 
-        // 쓰는 삼각형이 모두 옮겨졌으면 원소도 옮기고, 아니면 옮겨진 쪽에 하나를 새로 만든다.
-        if (moved == elements_[element].useCount) {
-            elements_[element].vertex = newVertex;
-            continue;
+        if (element.vertex == vertex) {
+            if (element.link == InvalidMeshId) {
+                const uint32 copy = AddReservedElement(newVertex);
+                CopyComponents(copy, corner);
+                elements_[corner].link = copy;
+                elements_[copy].link = corner;
+            }
+
+            corner = elements_[corner].link;
+            corners_.Set(triangle, corners);
         }
 
-        const uint32 copy = AddReservedElement(newVertex);
-        CopyComponents(copy, element);
-        for (const uint32 other : mesh_->VertexTriangles(newVertex)) {
-            if (const uint32 slot = corners_.Get(other).IndexOf(element); slot != 3) {
-                ReplaceCorner(other, slot, copy);
+        ++elements_[corner].useCount;
+    }
+
+    for (const uint32 triangle : mesh_->VertexTriangles(newVertex)) {
+        if (IsTriangleSet(triangle)) {
+            uint32& link = elements_[corners_.Get(triangle)[slotOf(triangle)]].link;
+            if (link != InvalidMeshId) {
+                elements_[link].link = InvalidMeshId;
+                link = InvalidMeshId;
             }
         }
     }
@@ -228,6 +262,8 @@ void MeshOverlayBase::OnAppend(const MeshOverlayBase& other, uint32 vertexStart,
     // other가 이 층일 수 있으므로 끝을 먼저 읽는다.
     const uint32 start = ElementIdLimit();
     const uint32 limit = other.ElementIdLimit();
+    // 정점이 없는 메시에도 쓰지 않는 원소가 있을 수 있다.
+    version_ += limit != 0 ? 1 : 0;
     for (uint32 id = 0; id < limit; ++id) {
         if (!other.IsElement(id)) {
             continue;
@@ -277,11 +313,16 @@ void MeshOverlayBase::Mix(uint32 target, Span<const uint32> sources,
 
     if (blend_ != MeshOverlayBlend::Linear) {
         const float* fallback = MutableComponents(sources[nearest]);
-        const double length =
-            math::Sqrt(mixed[0] * mixed[0] + mixed[1] * mixed[1] + mixed[2] * mixed[2]);
+        double unmixed = 0.0;
+        for (usize index = 0; index < sources.Size(); ++index) {
+            unmixed += DirectionLength(MutableComponents(sources[index])) * weights[index];
+        }
+
+        const double length = DirectionLength(mixed);
+        const bool hasDirection = length > unmixed * MinDirectionRatio;
         for (uint32 component = 0; component < 3; ++component) {
-            mixed[component] = length > MinDirectionLength ? mixed[component] / length
-                                                           : double{fallback[component]};
+            mixed[component] =
+                hasDirection ? mixed[component] / length : double{fallback[component]};
         }
 
         mixed[3] = blend_ == MeshOverlayBlend::Tangent ? double{fallback[3]} : 0.0;

@@ -390,6 +390,83 @@ TEST(DynamicMeshAttributes_NewElementsStartEmpty) {
     CHECK(mesh.Attributes().WeightLayer(0)->Set(0, NotANumber()) == MeshEditStatus::InvalidValue);
 }
 
+TEST(DynamicMeshAttributes_InsertedIdsLeaveRoom) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 1, 1);
+    FillLayers(mesh);
+    REQUIRE(mesh.InsertVertex(5000, Vec3d(3, 0, 0)) == MeshEditStatus::Ok);
+    REQUIRE(mesh.InsertVertex(5002, Vec3d(3, 3, 0)) == MeshEditStatus::Ok);
+    REQUIRE(mesh.InsertTriangle(7000, {{1, 5000, 5002}}) == MeshEditStatus::Ok);
+    MeshAttributes& attributes = mesh.Attributes();
+    CHECK(attributes.WeightLayer(0)->Get(5002) == 0.0f && attributes.MaterialIds()->Get(7000) == 0);
+    REQUIRE(attributes.WeightLayer(0)->Set(5002, 2.0f) == MeshEditStatus::Ok);
+    REQUIRE(attributes.MaterialIds()->Set(7000, 9) == MeshEditStatus::Ok);
+    MeshUvOverlay& uv = *attributes.UvLayer(1);
+    uint32 elements[2];
+    for (uint32& element : elements) {
+        const auto added = uv.AddElement(Vec2(4, 5));
+        REQUIRE(added);
+        element = added.Value();
+    }
+
+    REQUIRE(uv.SetTriangle(7000, {{uv.ElementAt(0, 1), elements[0], elements[1]}}) ==
+            MeshEditStatus::Ok);
+    CHECK(IsSound(mesh) && attributes.WeightLayer(0)->Get(5002) == 2.0f);
+    CHECK(attributes.MaterialIds()->Get(7000) == 9 && !uv.IsTriangleSet(6999));
+}
+
+TEST(DynamicMeshAttributes_ReverseKeepsCornerValues) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 2, 1);
+    FillLayers(mesh);
+    DynamicMesh before(allocator);
+    REQUIRE(before.CopyFrom(mesh));
+    mesh.ReverseOrientation();
+    CHECK(IsSound(mesh));
+    const MeshUvOverlay& uv = *mesh.Attributes().UvLayer(1);
+    const MeshUvOverlay& old = *before.Attributes().UvLayer(1);
+    for (const uint32 triangle : mesh.Triangles()) {
+        CHECK(mesh.TriangleVertices(triangle) != before.TriangleVertices(triangle));
+        for (const uint32 vertex : mesh.TriangleVertices(triangle).ids) {
+            CHECK(uv.ElementAt(triangle, vertex) == old.ElementAt(triangle, vertex));
+        }
+    }
+}
+
+TEST(DynamicMeshAttributes_AppendCountsUnusedElements) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    DynamicMesh other(allocator);
+    REQUIRE(mesh.Attributes().SetUvLayerCount(1) && other.Attributes().SetUvLayerCount(1));
+    REQUIRE(other.Attributes().UvLayer(0)->AddElement(Vec2(1, 2)));
+    const uint64 version = mesh.AttributeVersion();
+    MeshAppendOffsets offsets;
+    REQUIRE(mesh.Append(other, offsets));
+    CHECK(mesh.Attributes().UvLayer(0)->ElementCount() == 1);
+    CHECK(mesh.AttributeVersion() > version);
+}
+
+TEST(DynamicMeshAttributes_MovedFromMeshStartsSmall) {
+    using MeshAccess = rocks::detail::DynamicMeshAccess;
+    SystemAllocator allocator;
+    DynamicMesh first(allocator);
+    REQUIRE(first.Reserve(1000, 1000));
+    DynamicMesh second(Move(first));
+    REQUIRE(first.Attributes().SetUvLayerCount(1) && second.Attributes().SetUvLayerCount(1));
+    CHECK(MeshAccess::Corners(*first.Attributes().UvLayer(0)).Capacity() == 0);
+    CHECK(MeshAccess::Corners(*second.Attributes().UvLayer(0)).Capacity() >= 1000);
+    DynamicMesh third(allocator);
+    third = Move(second);
+    REQUIRE(second.Attributes().SetUvLayerCount(1));
+    CHECK(MeshAccess::Corners(*second.Attributes().UvLayer(0)).Capacity() == 0);
+    // 다시 쓰면 필요한 만큼 자란다.
+    BuildGrid(second, 1, 1);
+    REQUIRE(second.Attributes().UvLayer(0)->CreatePerVertex());
+    CHECK(IsSound(second));
+}
+
 TEST(DynamicMeshAttributes_OutOfMemoryChangesNothing) {
     const auto build = [](DynamicMesh& mesh) noexcept {
         BuildGrid(mesh, 1, 1);
@@ -406,6 +483,7 @@ TEST(DynamicMeshAttributes_OutOfMemoryChangesNothing) {
         MeshTrianglePoke poke;
         return ToErrorCode(mesh.PokeTriangle(0, Vec3d(0.5, 0.25, 0.25), poke));
     });
+    // 층 0의 원소는 옮겨 가기만 한다. 나머지 층은 원소를 새로 만든다.
     CheckFailures(2, build, [](DynamicMesh& mesh) noexcept {
         const uint32 triangles[1] = {0};
         MeshVertexSplit split;

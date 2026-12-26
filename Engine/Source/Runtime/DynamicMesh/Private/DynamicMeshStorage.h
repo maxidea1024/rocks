@@ -52,6 +52,7 @@ MeshEditStatus ReserveItems(SparseArray<Item>& items, usize count) noexcept {
 // 자리를 잡아 둔 저장소에 더한다.
 template <typename Item>
 uint32 AddReserved(SparseArray<Item>& items, const Item& item) noexcept {
+    ROCKS_ASSERT(items.Size() < items.Capacity());
     auto added = items.TryAdd(item);
     ROCKS_ASSERT(added.IsOk());
     return static_cast<uint32>(added.Value());

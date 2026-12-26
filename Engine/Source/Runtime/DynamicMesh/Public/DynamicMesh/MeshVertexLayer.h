@@ -15,7 +15,7 @@ public:
     MeshVertexLayer(MeshLayerKey, Allocator& allocator) noexcept : values_(allocator) {
     }
 
-    // 없는 정점이면 0이다.
+    // 정하지 않은 값은 0이다. 지운 정점의 값은 정해지지 않는다.
     float Get(uint32 vertex) const noexcept {
         return values_.Get(vertex);
     }

@@ -470,8 +470,8 @@ public:
     // ---- 통째로 옮기기(DynamicMeshCopy.cpp) ----
 
     // other를 번호까지 그대로 베낀다. 빈 번호를 다시 쓰는 차례는 원본과 다를 수 있다.
-    // 저장소를 새로 만들므로 앞서 Reserve로 잡은 자리는 남지 않는다. 오류: allocator 오류(메시는
-    // 그대로다).
+    // 저장소와 속성 층을 새로 만들므로 앞서 Reserve로 잡은 자리와 층의 포인터는 남지 않는다. 오류:
+    // allocator 오류(메시는 그대로다).
     Result<void> CopyFrom(const DynamicMesh& other) noexcept;
 
     // other를 뒤에 붙인다. 정점을 합치지 않는다. 한쪽에만 있는 속성 층은 켜고, 없던 쪽의 요소는

@@ -149,7 +149,12 @@ Result<void> MeshOverlayBase::SplitBowties() noexcept {
     Allocator& allocator = elements_.GetAllocator();
     Array<uint32> triangles(allocator);
     Array<MeshFan> fans(allocator);
-    Array<uint32> seen(allocator);
+    // 원소는 정점 하나에만 속하므로 정점마다 비우지 않아도 된다.
+    Array<bool> seen(allocator);
+    if (auto resized = seen.TryResize(ElementIdLimit()); !resized) {
+        return resized;
+    }
+
     Array<BowtieCorner> moved(allocator);
     uint32 groups = 0;
     for (const uint32 vertex : mesh_->Vertices()) {
@@ -157,7 +162,6 @@ Result<void> MeshOverlayBase::SplitBowties() noexcept {
             return walked;
         }
 
-        seen.Clear();
         for (const MeshFan& fan : fans) {
             const auto elementOf = [&](uint32 step) noexcept {
                 return ElementAt(triangles[fan.first + step], vertex);
@@ -170,10 +174,9 @@ Result<void> MeshOverlayBase::SplitBowties() noexcept {
                     }
 
                     // 처음 나온 구간은 원소를 그대로 쓴다.
-                    if (!seen.Contains(element)) {
-                        auto added = seen.TryPushBack(element);
-                        return added ? Result<void>::Success()
-                                     : Result<void>::Failure(added.Error());
+                    if (!seen[element]) {
+                        seen[element] = true;
+                        return Result<void>::Success();
                     }
 
                     for (uint32 step = 0; step < count; ++step) {

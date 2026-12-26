@@ -319,16 +319,140 @@ TEST(DynamicMeshSeam_DirectionsKeepTheirLength) {
     const uint32 triangle = other.EdgeTriangles(other.FindEdge(1, 2))[0];
     CHECK(layer.SetValue(layer.ElementAt(triangle, 1), Vec4(1, 0, 0, 1)) == MeshEditStatus::Ok);
     CHECK(layer.SetValue(layer.ElementAt(triangle, 2), Vec4(-1, 0, 0, -1)) == MeshEditStatus::Ok);
-    MeshTrianglePoke poke;
     REQUIRE(other.SplitEdge(other.FindEdge(1, 2), 0.5, split) == MeshEditStatus::Ok);
     CHECK(layer.GetValue(layer.ElementAt(split.triangles[0], split.newVertex)) == Vec4(1, 0, 0, 1));
     REQUIRE(other.SplitEdge(split.newEdge, 0.75, split) == MeshEditStatus::Ok);
     const Vec4 near2 = layer.GetValue(layer.ElementAt(split.triangles[0], split.newVertex));
     CHECK(near2.w == (split.vertices[1] == 2 ? -1.0f : 1.0f));
-    // 끝에 찍으면 값이 그대로다.
-    REQUIRE(other.PokeTriangle(0, Vec3d(1, 0, 0), poke) == MeshEditStatus::Ok);
-    CHECK(layer.GetValue(layer.ElementAt(0, poke.newVertex)) ==
-          layer.GetValue(layer.ElementAt(0, poke.vertices[0])));
+}
+
+TEST(DynamicMeshSeam_OppositeDirectionsTakeTheNearestValue) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 1, 1);
+    REQUIRE(mesh.Attributes().EnableNormals() && mesh.Attributes().Normals()->CreatePerVertex());
+    MeshNormalOverlay& normals = *mesh.Attributes().Normals();
+    // 따로 구한 반대 방향이라 마지막 자리가 다르다. 섞으면 0이 아니라 아주 짧은 벡터가 남는다.
+    const Vec3 first(-0.41220790f, 0.67669076f, 0.61006093f);
+    const Vec3 second(0.41220790f, -0.67669076f, -0.61006087f);
+    REQUIRE(normals.SetValue(normals.ElementAt(0, 1), first) == MeshEditStatus::Ok);
+    REQUIRE(normals.SetValue(normals.ElementAt(0, 2), second) == MeshEditStatus::Ok);
+    MeshEdgeSplit split;
+    REQUIRE(mesh.SplitEdge(mesh.FindEdge(1, 2), 0.5, split) == MeshEditStatus::Ok);
+    CHECK(normals.GetValue(normals.ElementAt(split.triangles[0], split.newVertex)) == first);
+
+    // 아주 짧은 값도 방향은 있다.
+    DynamicMesh small(allocator);
+    BuildGrid(small, 1, 1);
+    REQUIRE(small.Attributes().EnableNormals() && small.Attributes().Normals()->CreatePerVertex());
+    MeshNormalOverlay& tiny = *small.Attributes().Normals();
+    REQUIRE(tiny.SetValue(tiny.ElementAt(0, 1), Vec3(1.0e-12f, 0, 0)) == MeshEditStatus::Ok);
+    REQUIRE(tiny.SetValue(tiny.ElementAt(0, 2), Vec3(0, 1.0e-12f, 0)) == MeshEditStatus::Ok);
+    REQUIRE(small.SplitEdge(small.FindEdge(1, 2), 0.5, split) == MeshEditStatus::Ok);
+    const Vec3 mixed = tiny.GetValue(tiny.ElementAt(split.triangles[0], split.newVertex));
+    CHECK(mixed.Equals(Vec3(math::Sqrt(0.5f), math::Sqrt(0.5f), 0), 1.0e-5f));
+}
+
+// 끝(t가 0이나 1)에서는 길이가 1이 아닌 값도 그대로 옮긴다.
+TEST(DynamicMeshSeam_EndsKeepTheExactValue) {
+    SystemAllocator allocator;
+    const Vec4 low(3, 0, 0, -1);
+    const Vec4 high(0, 0, 5, 1);
+    const auto build = [&](DynamicMesh& mesh) noexcept -> MeshTangentOverlay& {
+        BuildGrid(mesh, 2, 2);
+        CHECK(mesh.Attributes().EnableTangents());
+        MeshTangentOverlay& layer = *mesh.Attributes().Tangents();
+        CHECK(layer.CreatePerVertex());
+        const uint32 triangle = mesh.EdgeTriangles(mesh.FindEdge(1, 4))[0];
+        CHECK(layer.SetValue(layer.ElementAt(triangle, 1), low) == MeshEditStatus::Ok);
+        CHECK(layer.SetValue(layer.ElementAt(triangle, 4), high) == MeshEditStatus::Ok);
+        return layer;
+    };
+    for (const double t : {0.0, 1.0}) {
+        DynamicMesh cut(allocator);
+        const MeshTangentOverlay& cutLayer = build(cut);
+        MeshEdgeSplit split;
+        REQUIRE(cut.SplitEdge(cut.FindEdge(1, 4), t, split) == MeshEditStatus::Ok);
+        CHECK(cutLayer.GetValue(cutLayer.ElementAt(split.triangles[0], split.newVertex)) ==
+              (t == 0.0 ? low : high));
+
+        DynamicMesh closed(allocator);
+        const MeshTangentOverlay& closedLayer = build(closed);
+        MeshEdgeCollapse collapse;
+        REQUIRE(closed.CollapseEdge(4, 1, t, {}, collapse) == MeshEditStatus::Ok);
+        for (const uint32 triangle : closed.VertexTriangles(4)) {
+            CHECK(closedLayer.GetValue(closedLayer.ElementAt(triangle, 4)) ==
+                  (t == 0.0 ? high : low));
+        }
+    }
+
+    DynamicMesh poked(allocator);
+    const MeshTangentOverlay& layer = build(poked);
+    const uint32 triangle = poked.EdgeTriangles(poked.FindEdge(1, 4))[0];
+    const uint32 slot = poked.TriangleVertices(triangle).IndexOf(1);
+    MeshTrianglePoke poke;
+    REQUIRE(poked.PokeTriangle(triangle, Vec3d(slot == 0, slot == 1, slot == 2), poke) ==
+            MeshEditStatus::Ok);
+    CHECK(layer.GetValue(layer.ElementAt(triangle, poke.newVertex)) == low);
+}
+
+// 접을 모서리의 한쪽에만 값이 있어도 그쪽 값을 섞는다.
+TEST(DynamicMeshSeam_CollapseWithValuesOnOneSide) {
+    for (uint32 side = 0; side < 2; ++side) {
+        SystemAllocator allocator;
+        DynamicMesh mesh(allocator);
+        BuildGrid(mesh, 2, 2);
+        REQUIRE(mesh.Attributes().SetUvLayerCount(1));
+        MeshUvOverlay& uv = *mesh.Attributes().UvLayer(0);
+        REQUIRE(uv.CreatePerVertex());
+        FillFromPositions(mesh, uv);
+        const MeshIndexPair sides = mesh.EdgeTriangles(mesh.FindEdge(1, 4));
+        REQUIRE(uv.UnsetTriangle(sides[side]) == MeshEditStatus::Ok);
+        MeshEdgeCollapse collapse;
+        REQUIRE(mesh.CollapseEdge(4, 1, 0.25, {}, collapse) == MeshEditStatus::Ok);
+        CHECK(IsSound(mesh) && FollowsPositions(mesh, uv));
+        for (const uint32 triangle : mesh.VertexTriangles(4)) {
+            CHECK(uv.IsTriangleSet(triangle));
+        }
+    }
+}
+
+// 한 정점에 삼각형이 아주 많고 값이 저마다 달라도 정점을 나누는 비용은 삼각형 수에 비례한다.
+TEST(DynamicMeshSeam_SplitsAFacetedHub) {
+    constexpr uint32 Count = 20'000;
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildFan(mesh, Count, true);
+    REQUIRE(mesh.Attributes().SetUvLayerCount(1) && mesh.Attributes().EnableNormals());
+    MeshUvOverlay& uv = *mesh.Attributes().UvLayer(0);
+    MeshNormalOverlay& normals = *mesh.Attributes().Normals();
+    REQUIRE(uv.CreateFromPredicate([](uint32, uint32, uint32) noexcept { return false; }));
+    // 이웃한 둘씩 원소를 나눠 쓴다. 절반은 나누는 경계에 걸친다.
+    REQUIRE(normals.CreateFromPredicate(
+        [](uint32, uint32 first, uint32 second) noexcept { return first / 2 == second / 2; }));
+    const uint32 facets = uv.ElementCount();
+    const uint32 pairs = normals.ElementCount();
+    Array<uint32> odd(allocator);
+    for (const uint32 triangle : mesh.Triangles()) {
+        if (triangle % 2 == 1) {
+            REQUIRE(odd.TryPushBack(triangle));
+        }
+    }
+
+    MeshVertexSplit split;
+    REQUIRE(mesh.SplitVertex(0, odd.View(), split) == MeshEditStatus::Ok);
+    CHECK(IsSound(mesh));
+    // 삼각형마다 하나이던 것은 옮겨 가고, 둘이 나눠 쓰던 것은 갈라진다.
+    CHECK(uv.ElementCount() == facets && normals.ElementCount() == pairs + Count / 2);
+    Array<uint32> elements(allocator);
+    REQUIRE(normals.VertexElements(split.newVertex, elements));
+    REQUIRE(elements.Size() == Count / 2);
+    for (usize index = 1; index < elements.Size(); ++index) {
+        CHECK(elements[index - 1] < elements[index]);
+    }
+
+    REQUIRE(uv.SplitBowties());
+    CHECK(uv.ElementCount() == facets);
 }
 
 // 이음매 없는 UV와 가중치는 연산마다 같은 비율로 섞이므로, 언제나 위치에서 정한 값과 같다.

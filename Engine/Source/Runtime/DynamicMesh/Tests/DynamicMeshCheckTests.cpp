@@ -127,6 +127,11 @@ TEST(DynamicMeshCheck_FindsBrokenLayers) {
         REQUIRE(mesh.RemoveTriangle(3) == MeshEditStatus::Ok);
         MeshAccess::Corners(colors).Set(3, corners);
     });
+    // 삼각형의 끝 번호 밖에 남은 값이다.
+    check(MeshCheckRule::LayerCorners, 8, [](DynamicMesh& mesh, MeshColorOverlay& colors) noexcept {
+        REQUIRE(mesh.TriangleIdLimit() == 8 && mesh.Reserve(20, 20));
+        MeshAccess::Corners(colors).Set(8, colors.TriangleElements(3));
+    });
 }
 
 // 두 모서리가 같은 두 정점을 잇는다. 고리와 개수는 모두 맞는다.

@@ -33,12 +33,15 @@ struct MeshTrianglePoke;
 // 않은 원소는 남는다. 삼각형은 원소 셋을 모두 갖거나 하나도 갖지 않는다.
 //
 // 메시를 고치면 층도 함께 바뀐다(Docs/Design/DynamicMesh 5.5.1절).
-// 수명: 층은 MeshAttributes가 갖는다. 그 층을 없애거나 메시를 대입·파괴할 때까지 포인터가 유효하다.
+// 수명: 층은 MeshAttributes가 갖는다. 그 층을 없애거나 메시를 대입·CopyFrom·파괴할 때까지 포인터가
+// 유효하다.
 class ROCKS_DYNAMICMESH_API MeshOverlayBase {
     struct Element {
         // 쓰는 삼각형이 없으면 InvalidMeshId다.
         uint32 vertex = InvalidMeshId;
         uint32 useCount = 0;
+        // 정점을 나누는 동안만 쓴다. 원래 원소와 그 사본이 서로를 가리킨다.
+        uint32 link = InvalidMeshId;
     };
 
     // 두 삼각형이 vertex의 원소를 함께 쓸지 묻는 함수다. context는 부르는 쪽의 함수 객체다.
@@ -117,7 +120,8 @@ public:
     // 이음매 모서리에 닿거나, 원소를 둘 이상 갖는지다.
     bool IsSeamVertex(uint32 vertex) const noexcept;
 
-    // vertex에 속한 원소를 겹치지 않게 준다. elements를 비우고 채운다. 오류: allocator 오류.
+    // vertex에 속한 원소를 겹치지 않게 번호 차례로 준다. elements를 비우고 채운다. 오류: allocator
+    // 오류.
     Result<void> VertexElements(uint32 vertex, Array<uint32>& elements) const noexcept;
 
     // ---- 만들기. 실패하면 층은 그대로다 ----
@@ -185,7 +189,8 @@ private:
     void OnPokeTriangle(const MeshTrianglePoke& poke) noexcept;
     void OnCollapseEdge(const MeshEdgeCollapse& collapse) noexcept;
     void OnSplitVertex(uint32 vertex, uint32 newVertex) noexcept;
-    // keep의 둘레에서 remove에 속한 원소를 keep에 넘긴다. from에 든 원소는 to의 것으로 바꾼다.
+    // remove에 속한 원소를 keep에 넘긴다. from에 든 원소는 to의 것으로 바꾼다. 메시가 두 정점을
+    // 합치기 전에 부른다.
     void OnMergeVertex(uint32 keep, uint32 remove, const MeshIndexPair& from = {},
                        const MeshIndexPair& to = {}) noexcept;
     void OnCompact(const MeshCompactMap& map) noexcept;
