@@ -48,7 +48,7 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | DM4 | 렌더: DM4a `SceneMesh`의 UV 넷·빈 구간·정점 갱신, DM4b 장면 연결과 경계 갱신, DM4c 컴포넌트 연결과 화면 시험 | DM3, UH6e(UI 세션의 push) | 설계 |
 | DM5 | 라이브러리: DM5a 컴포넌트 자르기, DM5b 정적 메시에서 구간 꺼내기·컴포넌트 복사, DM5c 스크립트 함수 | DM3 | 구현(빌드 전) |
 | DM6 | 비동기 충돌(`useAsyncCooking`): DM6a 물리 형상 미리 만들기, DM6b 컴포넌트와 World 하위 시스템 | DM3 | 구현(빌드 전) |
-| DM7 | 편집기 모듈 `EditorProceduralMesh`: DM7a 정적 메시로 값 옮기기, DM7b Details 단추와 경로 대화 상자(4.7절) | DM5 | DM7a 구현(빌드 전), DM7b 설계 |
+| DM7 | 편집기 모듈 `EditorProceduralMesh`: DM7a 정적 메시로 값 옮기기, DM7b Details 단추와 경로 대화 상자(4.7절) | DM5 | 구현(빌드 전) |
 | DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`) | — | 설계 전 |
 | DM9 | `DynamicMeshComponent` | DM4, DM8 | 설계 전 |
 
