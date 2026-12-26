@@ -287,6 +287,8 @@ LightBakeRequest BakeLightingRun::MakeRequest() noexcept {
     request.supportLowQualityLightmaps = isLowQualitySupported_;
     request.overrides = arguments_.overrides;
     request.threads = arguments_.threads;
+    // 이 World는 메시를 읽지 않아 bounds를 모른다. 레벨은 저장된 그대로다.
+    request.streamingRows = LevelStreamingRowSource::SavedLevel;
     request.skipIfCurrent = arguments_.isOnlyIfStale;
     request.keepIntermediate = arguments_.isKeepingIntermediate;
     request.outputDirectory = outputDirectory_.View();
