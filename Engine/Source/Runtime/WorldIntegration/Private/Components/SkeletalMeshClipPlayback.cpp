@@ -53,6 +53,37 @@ float AdvanceClipTime(bool looping, float move, float time, float length) noexce
     return next;
 }
 
+// 메시 본 하나를 bones에 더한다. leaderBones가 있으면 leader의 본 번호로 바꾸고, 짝이 없으면
+// 건너뛴다. 오류: 할당 실패.
+Result<void> AppendRequiredBone(int32 bone, const Span<const int32>* leaderBones,
+                                Array<uint16>& bones) noexcept {
+    if (bone >= 0 && leaderBones != nullptr) {
+        const usize index = static_cast<usize>(bone);
+        bone = index < leaderBones->Size() ? (*leaderBones)[index] : -1;
+    }
+
+    return bone < 0 ? Result<void>::Success() : bones.TryPushBack(static_cast<uint16>(bone));
+}
+
+// 이 LOD의 섹션이 쓰는 천의 충돌체 본을 더한다. 오류: 할당 실패.
+Result<void> AppendClothCollisionBones(const SkinnedMeshShared& mesh, int32 lod,
+                                       const Span<const int32>* leaderBones,
+                                       Array<uint16>& bones) noexcept {
+    for (const auto& data : mesh.lods[static_cast<usize>(lod)].clothDataIndices) {
+        if (static_cast<usize>(data) >= mesh.cloth.Size()) {
+            continue;
+        }
+
+        for (const int32 bone : mesh.cloth[static_cast<usize>(data)].collision.usedBones) {
+            if (auto appended = AppendRequiredBone(bone, leaderBones, bones); !appended) {
+                return appended;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 bool SkeletalMeshComponent::CanUseSingleNodeApi(const char* api) const noexcept {
@@ -279,7 +310,8 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     int32 lod = PredictedLod();
     lod = lodCount == 0 ? 0 : (lod < 0 ? 0 : (lod >= lodCount ? lodCount - 1 : lod));
     if (lod == clipRequiredLod_ && BoneVisibilityVersion() == clipRequiredVisibility_ &&
-        VisibilityBasedPoseTick() == clipRequiredPoseTick_) {
+        VisibilityBasedPoseTick() == clipRequiredPoseTick_ &&
+        FollowerRevision() == clipRequiredFollowers_) {
         return Result<void>::Success();
     }
 
@@ -313,7 +345,12 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
         }
     }
 
+    if (auto collected = CollectClipExtraBones(lod); !collected) {
+        return collected;
+    }
+
     RequiredBonesInput input;
+    input.extraBones = clipExtraBones_.View();
     input.lodRequiredBones = lodCount == 0
                                  ? clipAllBones_.View()
                                  : mesh->lods[static_cast<usize>(lod)].requiredBones.View();
@@ -332,7 +369,53 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     clipRequiredLod_ = lod;
     clipRequiredVisibility_ = BoneVisibilityVersion();
     clipRequiredPoseTick_ = VisibilityBasedPoseTick();
+    clipRequiredFollowers_ = FollowerRevision();
     return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshComponent::CollectClipExtraBones(int32 lod) noexcept {
+    clipExtraBones_.Clear();
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    if (mesh->lods.IsEmpty()) {
+        // 렌더 몫이 없는 메시는 모든 본을 계산한다.
+        return Result<void>::Success();
+    }
+
+    // UE GetPhysicsRequiredBones: 메시에 있는 body 본이다. 물리 상태가 있는지는 보지 않는다.
+    if (const PhysicsAssetShared* asset = GetPhysicsAsset(); asset != nullptr) {
+        for (const PhysicsAssetBodyShared& body : asset->bodies) {
+            if (auto appended = AppendRequiredBone(mesh->bones.FindBone(body.boneName), nullptr,
+                                                   clipExtraBones_);
+                !appended) {
+                return appended;
+            }
+        }
+    }
+
+    if (auto cloth = AppendClothCollisionBones(*mesh, lod, nullptr, clipExtraBones_); !cloth) {
+        return cloth;
+    }
+
+    return AppendFollowerRequiredBones(clipExtraBones_);
+}
+
+Result<void>
+SkeletalMeshComponent::AppendRequiredBonesForLeader(Array<uint16>& bones) const noexcept {
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    const int32 lod = PredictedLod();
+    if (mesh == nullptr || lod < 0 || static_cast<usize>(lod) >= mesh->lods.Size() ||
+        mesh->lods[static_cast<usize>(lod)].clothDataIndices.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const Span<const int32> leaderBones = LeaderBoneMap();
+    for (const uint16 bone : mesh->lods[static_cast<usize>(lod)].requiredBones) {
+        if (auto appended = AppendRequiredBone(bone, &leaderBones, bones); !appended) {
+            return appended;
+        }
+    }
+
+    return AppendClothCollisionBones(*mesh, lod, &leaderBones, bones);
 }
 
 void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {

@@ -724,6 +724,25 @@ protected:
     virtual void OnPhysicsAssetChanged() noexcept {
     }
 
+    // 이 컴포넌트가 leader의 pose에서 더 필요로 하는 본을 leader의 본 번호로 bones에 더한다(UE
+    // GetAdditionalRequiredBonesForLeader). leader의 LOD에서 뺀 본도 이 목록에 있으면 leader가
+    // 계산한다(Docs/Design/MeshAnimationAssets 6.8.6절). leader에 붙어 LOD와 본 표를 맞춘 뒤
+    // 부른다. 겹치거나 순서가 없어도 된다. 기본은 더하지 않는다. 오류: 할당 실패(더하다 만
+    // bones는 버린다).
+    virtual Result<void> AppendRequiredBonesForLeader(Array<uint16>& bones) const noexcept {
+        (void)bones;
+        return Result<void>::Success();
+    }
+
+    // 이 컴포넌트를 따르는 모든 컴포넌트가 필요로 하는 본을 더한다. 오류: 할당 실패.
+    Result<void> AppendFollowerRequiredBones(Array<uint16>& bones) const noexcept;
+
+    // AppendFollowerRequiredBones의 결과가 달라질 수 있을 때마다 늘어나는 번호다(follower가
+    // 붙거나 떨어지거나 메시나 LOD를 바꿀 때).
+    uint32 FollowerRevision() const noexcept {
+        return followerRevision_;
+    }
+
     // GetPhysicsAsset과 같은 사본의 공유 포인터다(바뀜 대조와 수명 — 9.9.12절 PH9e13b).
     SharedPtr<const PhysicsAssetShared> PhysicsAssetSource() const noexcept;
 
@@ -803,7 +822,8 @@ private:
     void ApplyLeaderChange() noexcept;
     // leader로 본 표를 다시 만들고 pose·LOD를 따른다.
     void SyncWithLeader(const SkinnedMeshComponent& leader) noexcept;
-    // leader_를 빌려 SyncWithLeader를 부른다. leader가 사라졌으면 끊고(Warning) 거짓이다.
+    // leader_를 빌려 SyncWithLeader를 부르고 leader의 followerRevision_을 올린다. leader가
+    // 사라졌으면 끊고(Warning) 거짓이다.
     bool SyncWithLeaderHandle() noexcept;
     // leader 바뀜 뒤 물리 상태를 다시 만든다(실패는 Warning — UE RecreatePhysicsState).
     void RecreateLeaderPhysics() noexcept;
@@ -1009,6 +1029,7 @@ private:
     // 숨김을 옮긴 보이기 상태(메시 본 수), follower pose Tick 여부, follower 숨김 Warning 표지다.
     ROCKS_NATIVE() ObjectHandle leader_;
     ROCKS_NATIVE() Array<ObjectHandle> followers_;
+    ROCKS_NATIVE() uint32 followerRevision_ = 0;
     ROCKS_NATIVE() Array<int32> leaderBoneMap_;
     ROCKS_NATIVE() Array<BoneVisibility> followerVisibility_;
     ROCKS_NATIVE() bool followerShouldTickPose_ = false;

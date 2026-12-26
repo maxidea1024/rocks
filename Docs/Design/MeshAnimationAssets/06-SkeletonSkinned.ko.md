@@ -214,7 +214,7 @@ UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 �
 | MA9a | `ReduceSkinnedMeshLod`: 빌드 결과를 줄인다(6.8.1절). 정적 축소기와 함께 쓰는 부분을 MeshTools 안쪽 파일로 옮긴다 |
 | MA9b | `RemoveSkinnedMeshBones`: LOD에서 본을 뺀다(6.8.2절) |
 | MA9c | 쿠킹·천 편집·섹션 정보·LOD 임포트가 줄인 LOD를 쓴다(6.8.3절) |
-| MA9d | 런타임이 물리 body와 따라가는 천의 본을 필요 본에 더한다(6.8.6절) |
+| MA9d | 런타임이 물리 body, 천 충돌체, 따라가는 천의 본을 필요 본에 더한다(6.8.6절) |
 
 편집 화면은 [메시 편집기](../MeshEditor/README.ko.md) 19장이다.
 
@@ -296,12 +296,13 @@ UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 �
 - `SkeletalMeshCookReduction_*`: 기준 고르기와 경고, 차례로 줄이기, 자기 원본 줄이기, 빼는 섹션, 섹션 정보 이어받기, 머티리얼 맵, 천 바인딩, 본 제거, 너겟 키와 적중, 서버 프로파일.
 - 정적 축소의 결과는 바뀌지 않는다(`StaticMeshReduction_*` 그대로).
 - `MeshLodImport_ReducedLodsFollowBase`·`MeshLodImport_StaticReducedLodsFollowBase`·`SkeletalMeshImport_InterchangeDoesNotReduce`: 6.8.3절 8.
-- `SkeletalMeshRequiredBones_*`: 6.8.6절. LOD에서 뺀 본에 physics body가 있을 때와 없을 때, physics asset 바꾸기, 천이 있는 follower와 없는 follower, follower 떼기, 숨긴 본.
+- `SkeletalMeshRequiredBones_*`: 6.8.6절. LOD에서 뺀 본에 physics body가 있을 때와 없을 때, physics asset 바꾸기, 천 충돌체, 천이 있는 follower와 없는 follower, follower가 메시·LOD를 바꾸거나 떨어질 때, 숨긴 본.
 
 #### 6.8.6 런타임 필요 본
 
-LOD에서 뺀 본은 pose를 계산하지 않으므로 참조 pose의 local로 남는다. 그 본을 읽는 다른 기능이 있으면 `RequiredBonesInput::extraBones`로 더한다(UE `USkeletalMeshComponent::ComputeRequiredBones`).
+LOD에서 뺀 본은 pose를 계산하지 않아, 그 LOD로 바뀔 때의 자리에 멈춘다. 그 본을 읽는 다른 기능이 있으면 `RequiredBonesInput::extraBones`로 더한다(UE `USkeletalMeshComponent::ComputeRequiredBones`).
 
 1. **물리.** 컴포넌트가 쓰는 physics asset의 body가 붙은 본을 모두 더한다(UE `GetPhysicsRequiredBones`). 물리 상태가 아직 없어도 더한다. physics asset이 바뀌면 필요 본을 다시 만든다.
-2. **따라가는 천.** 이 컴포넌트를 leader로 삼은 컴포넌트에 천이 있으면, 그 컴포넌트의 LOD 필요 본을 leader의 본 번호로 옮겨 더한다. 그 LOD는 leader의 LOD를 follower의 LOD 범위로 자른 것이다(UE `UChaosClothComponent::GetAdditionalRequiredBonesForLeader`). 천이 없는 follower는 더하지 않는다(UE와 같다). follower가 붙거나 떨어지거나 메시를 바꾸면 다시 만든다.
-3. 숨긴 본은 더한 뒤에 뺀다(AnimationRuntime 3.4절의 순서).
+2. **천 충돌체.** 지금 LOD의 섹션이 쓰는 천의 충돌체 본을 더한다. 천이 쓰는 나머지 본은 쿠킹이 LOD에 남긴다(6.8.2절).
+3. **따라가는 천.** 이 컴포넌트를 leader로 삼은 컴포넌트의 지금 LOD에 천이 있으면, 그 LOD의 필요 본과 천 충돌체 본을 leader의 본 번호로 옮겨 더한다(UE `UChaosClothComponent::GetAdditionalRequiredBonesForLeader`). 천이 없는 follower는 더하지 않는다(UE와 같다). follower가 붙거나 떨어지거나 메시나 LOD를 바꾸면 다시 만든다.
+4. 숨긴 본은 더한 뒤에 뺀다(AnimationRuntime 3.4절의 순서).

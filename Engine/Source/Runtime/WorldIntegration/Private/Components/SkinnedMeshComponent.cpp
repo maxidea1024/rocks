@@ -823,13 +823,22 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
         MarkSkinningDirty();
     }
 
+    // 스스로 LOD를 바꾼 follower는 leader에게 알린다(leader가 부르면 아래에서 leader가 센다).
+    if (changed && !requestedByLeader && !leader_.IsNull() && HasWorld()) {
+        (void)GetWorld().With<SkinnedMeshComponent>(
+            leader_, [](SkinnedMeshComponent& leader) noexcept { ++leader.followerRevision_; });
+    }
+
     // follower도 이 값으로 다시 고른다(UE :4846–4852).
     for (const ObjectHandle follower : followers_) {
         auto followed = GetWorld().With<SkinnedMeshComponent>(
             follower, [next](SkinnedMeshComponent& component) noexcept {
                 return component.UpdateLodStatusInternal(next, true);
             });
-        changed = (followed && followed.Value()) || changed;
+        if (followed && followed.Value()) {
+            ++followerRevision_;
+            changed = true;
+        }
     }
 
     return changed;
