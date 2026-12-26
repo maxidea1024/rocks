@@ -222,17 +222,22 @@ TEST(NetClientWrites_ContainersAndReferencesAreReported) {
 TEST(NetClientWrites_SavedReferencesAreNotReported) {
     Guarded net;
     auto root = net.server.Make<ReplicatedWriter>();
+    auto bag = net.server.Make<ReplicatedInventory>();
     const NetObjectId id = net.Add({.root = root.Handle()});
+    const NetObjectId bagId = net.Add({.root = bag.Handle()});
     net.Send();
     ReplicatedWriter* copy = net.client.Get<ReplicatedWriter>(id);
     REQUIRE(copy != nullptr);
-    for (const FieldSchema& field : TypeOf<ReplicatedWriter>().fields) {
-        if (StringView(field.name.Data(), field.name.Size()) == StringView("speed")) {
-            net.client.host.savedField = field.id;
+    const auto fill = [&](ObjectHandle object, const TypeSchema& type, StringView name) noexcept {
+        for (const FieldSchema& field : type.fields) {
+            if (StringView(field.name.Data(), field.name.Size()) == name) {
+                net.client.host.savedField = field.id;
+            }
         }
-    }
 
-    net.client.host.savedObject = copy->Handle();
+        net.client.host.savedObject = object;
+    };
+    fill(copy->Handle(), TypeOf<ReplicatedWriter>(), "speed");
     REQUIRE(copy->SetGold(9)); // 채우는 사이에 게임이 다른 필드를 썼다
     CHECK((net.Counted() && net.logs.warnings == 1));
     REQUIRE(copy->SetSpeed(9));
@@ -240,12 +245,15 @@ TEST(NetClientWrites_SavedReferencesAreNotReported) {
     REQUIRE(copy->SetSpeed(10)); // 그 통지를 받은 게임이 다시 썼다
     CHECK((net.Counted() && net.logs.warnings == 2));
 
-    // 받은 값을 쓰는 동안에 온 것도 물어 간다. 남으면 게임의 다음 쓰기를 가린다.
-    net.client.host.savedObject = copy->Handle();
-    REQUIRE(net.server.Get(root).SetSpeed(20));
+    // 받은 값을 쓰는 동안에 온 표시도 물어 간다. 남으면 게임의 다음 쓰기를 가린다.
+    ReplicatedInventory* held = net.client.Get<ReplicatedInventory>(bagId);
+    REQUIRE(held != nullptr);
+    fill(held->Handle(), TypeOf<ReplicatedInventory>(), "order");
+    REQUIRE(net.server.Get(bag).order.TryPushBack(20));
     net.Send();
-    CHECK((!net.Counted() && copy->speed == 20 && net.client.host.savedObject.IsNull()));
-    REQUIRE(copy->SetSpeed(21));
+    CHECK((!net.Counted() && held->order.Size() == 1));
+    CHECK(net.client.host.savedObject.IsNull());
+    REQUIRE(held->order.TryPushBack(21));
     CHECK(net.Counted());
 }
 

@@ -853,7 +853,7 @@ TEST(NetPlacedReference_FullTablesAreReported) {
         CHECK((error == ErrorCode::None || passes * 8 >= NetPlacedNames::MaxNames));
     }
 
-    CHECK((full() && error == ErrorCode::InvalidArgument));
+    CHECK((full() && error == ErrorCode::CorruptData));
     CHECK((logs.warnings == 1 &&
            text.Contains("different level objects", StringComparison::CaseSensitive)));
 
