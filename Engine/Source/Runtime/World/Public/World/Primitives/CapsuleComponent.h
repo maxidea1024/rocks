@@ -29,10 +29,13 @@ public:
         return RenderVisualizerKind::Capsule;
     }
 
+    // 반지름·반 높이(cm, scale 전)다. Sparks 계산 속성 CapsuleRadius·CapsuleHalfHeight다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "CapsuleRadius")
     float UnscaledCapsuleRadius() const noexcept {
         return capsuleRadius_;
     }
 
+    ROCKS_FUNCTION(Pure, ScriptGetter = "CapsuleHalfHeight")
     float UnscaledCapsuleHalfHeight() const noexcept {
         return capsuleHalfHeight_;
     }
@@ -54,10 +57,12 @@ public:
     // 오류: 음수·비유한(값 유지).
     Result<void> SetCapsuleSize(float radius, float halfHeight) noexcept;
 
+    ROCKS_FUNCTION(ScriptSetter = "CapsuleRadius")
     Result<void> SetCapsuleRadius(float radius) noexcept {
         return SetCapsuleSize(radius, capsuleHalfHeight_);
     }
 
+    ROCKS_FUNCTION(ScriptSetter = "CapsuleHalfHeight")
     Result<void> SetCapsuleHalfHeight(float halfHeight) noexcept {
         return SetCapsuleSize(capsuleRadius_, halfHeight);
     }

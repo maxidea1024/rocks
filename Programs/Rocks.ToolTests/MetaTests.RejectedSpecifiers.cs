@@ -160,12 +160,14 @@ internal static partial class MetaTests
     {
         // 칸마다 기대 진단 하나로 거부하고 이전 출력을 바꾸지 않는다(코드 집합이 기대 코드 하나와 같아야 한다). Clang 단계 칸은 사유가
         // bitfield 형식 오류여야 한다.
-        context.Suite.Add("Meta.EveryRejectedSpecifierCellIsRejected", async () =>
+        IReadOnlyList<(string Name, string Code, string Source)> rejectedCells = RejectedSpecifierCells();
+        context.Suite.Add("Meta.EveryRejectedSpecifierCellIsRejected", () =>
         {
-            IReadOnlyList<(string Name, string Code, string Source)> cells = RejectedSpecifierCells();
-            Verify.That(cells.Count > 80, "rejected specifier cells enumerated: " + cells.Count);
-            Verify.That(cells.Any(cell => cell.Name.EndsWith("struct member", StringComparison.Ordinal)), "struct member cells are enumerated");
-            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+            Verify.That(rejectedCells.Count > 80, "rejected specifier cells enumerated: " + rejectedCells.Count);
+            Verify.That(rejectedCells.Any(cell => cell.Name.EndsWith("struct member", StringComparison.Ordinal)), "struct member cells are enumerated");
+        });
+        AddCellParts(context, "Meta.EveryRejectedSpecifierCellIsRejected", rejectedCells, async (probe, cells) =>
+        {
             List<string> mismatches = [];
             foreach ((string name, string code, string source) in cells)
             {
@@ -194,13 +196,15 @@ internal static partial class MetaTests
         });
 
         // 대조: 같은 생성기로 표가 ○인 지정자 칸을 만들면 생성에 성공한다.
-        context.Suite.Add("Meta.EverySpecifierIsAcceptedWhereAllowed", async () =>
+        IReadOnlyList<(string Name, string Source)> allowedCells = AllowedSpecifierCells();
+        context.Suite.Add("Meta.EverySpecifierIsAcceptedWhereAllowed", () =>
         {
-            IReadOnlyList<(string Name, string Source)> cells = AllowedSpecifierCells();
-            Verify.That(cells.Any(cell => cell.Name.Contains("Required", StringComparison.Ordinal)) &&
-                cells.Any(cell => cell.Name.Contains("MaxElements", StringComparison.Ordinal)) &&
-                cells.Any(cell => cell.Name.Contains("bitfield", StringComparison.Ordinal)), "every specifier has allowed cells: " + cells.Count);
-            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+            Verify.That(allowedCells.Any(cell => cell.Name.Contains("Required", StringComparison.Ordinal)) &&
+                allowedCells.Any(cell => cell.Name.Contains("MaxElements", StringComparison.Ordinal)) &&
+                allowedCells.Any(cell => cell.Name.Contains("bitfield", StringComparison.Ordinal)), "every specifier has allowed cells: " + allowedCells.Count);
+        });
+        AddCellParts(context, "Meta.EverySpecifierIsAcceptedWhereAllowed", allowedCells, async (probe, cells) =>
+        {
             List<string> rejected = [];
             foreach ((string name, string source) in cells)
             {

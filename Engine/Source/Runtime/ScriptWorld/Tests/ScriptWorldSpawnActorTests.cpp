@@ -41,7 +41,7 @@ constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
   { "name": "SpawnActor", "id": "00000000535753410000005350415701", "parameters": [ { "name": "type", "type": "Class<Actor>" }, { "name": "at", "type": "Transform" } ], "returns": "Result<Actor>", "effects": [ "spawn" ] } ] }
 ] })";
 
@@ -50,7 +50,7 @@ constexpr StringView WrongSchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
   { "name": "SpawnActor", "id": "00000000535753410000005350415701", "returns": "Actor?", "effects": [ "spawn" ] } ] }
 ] })";
 

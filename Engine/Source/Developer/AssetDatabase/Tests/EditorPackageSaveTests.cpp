@@ -7,13 +7,17 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/ScriptClassTags.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <AssetRuntime/PackageTags.h>
 #include <AssetTestFixtures/BundleAssets.generated.h>
 #include <AssetTestFixtures/BundleAssets.h>
+#include <AssetTestFixtures/CombinationAssets.generated.h>
+#include <AssetTestFixtures/CombinationAssets.h>
 #include <Core/FileError.h>
+#include <Core/ScopeExit.h>
 #include <TestSupport/NFailAllocator.h>
 #include <stdio.h>
 #include <string.h>
@@ -692,6 +696,74 @@ TEST(EditorPackageSave_AssetBundleTags) {
     }
 
     CHECK(ui == 1 && game == 1 && audio == 1 && entry.Value()->tags.Size() == 3);
+}
+
+namespace {
+
+// Sparks 클래스로 등록하는 에셋 타입이다(TypeFlags::Script).
+class PickedScriptAsset final : public Asset {};
+
+constexpr TypeId PickedScriptType{0x5069636b65645363ull, 1};
+
+} // namespace
+
+// 저장은 값이 고른 Sparks 클래스를 색인 태그로 남긴다(Docs/Design/ScriptRuntime/54-EI11.ko.md
+// 54.8절). 네이티브 클래스만 고른 에셋에는 태그가 없고, 바꿔 저장하면 태그도 바뀐다.
+TEST(EditorPackageSave_ScriptClassTag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TypeSchema schema{PickedScriptType, 1, {}, {"PickedScriptAsset", 17}};
+    schema.baseType = GeneratedType<Asset>::Id();
+    schema.flags = static_cast<uint32>(TypeFlags::Script);
+    RuntimeTypeOps ops = MakeRuntimeTypeOps<PickedScriptAsset>();
+    ops.nativeBaseType = NativeTypeKey<Asset>();
+    // 파생 등록은 기반의 필드·이벤트를 앞부분으로 되풀이한다.
+    schema.fields = GeneratedType<Asset>::Schema().fields;
+    ops.fields = GeneratedType<Asset>::Ops().fields;
+    ops.events = GeneratedType<Asset>::Ops().events;
+    auto registered = env.types.Register(schema, Move(ops));
+    REQUIRE(registered);
+    // 장면이 닫힌 뒤, 기반 타입을 내리는 env보다 먼저 내린다.
+    ROCKS_ON_SCOPE_EXIT {
+        CHECK(env.types.Unregister(registered.Value()));
+    };
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.set;
+    constexpr uint64 PickId = 2863;
+    auto path = ParseLogicalPath(env.allocator, "/Game/Picks/Tree");
+    REQUIRE(path);
+    auto made =
+        set.Create(path.Value(), GeneratedType<asset_fixture::ComboAsset>::Id(), FixedId(PickId));
+    REQUIRE(made);
+    auto representative = set.Registry().FindChild(set.Access(), made.Value(), "");
+    REQUIRE(representative);
+    auto* value = Pointer<asset_fixture::ComboAsset>(set.Registry(), representative.Value());
+    REQUIRE(value != nullptr);
+    char text[64] = {};
+    FixedStringBuilder picked{Span<char>(text)};
+    REQUIRE(picked.TryAppendFormat("{}", PickedScriptType));
+    auto tags = [&]() noexcept {
+        usize count = 0;
+        auto entry = scene.project.index.FindById(FixedId(PickId));
+        if (entry) {
+            for (const PackageTag& tag : entry.Value()->tags) {
+                count += tag.key.View() == ScriptClassTagKey && tag.value.View() == picked.View();
+            }
+        }
+
+        return count;
+    };
+
+    value->fClassRef = ClassRef<Asset>(GeneratedType<asset_fixture::ComboAsset>::Id());
+    REQUIRE(set.Save(FixedId(PickId), scene.lock, EditorSaveOptions{}));
+    CHECK(tags() == 0);
+    value->fClassRef = ClassRef<Asset>(PickedScriptType);
+    REQUIRE(set.MarkDirty(FixedId(PickId)));
+    REQUIRE(set.Save(FixedId(PickId), scene.lock, EditorSaveOptions{}));
+    CHECK(tags() == 1);
 }
 
 TEST(EditorPackageSave_CreateInitializer) {

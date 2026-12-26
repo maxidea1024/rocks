@@ -7,6 +7,7 @@
 #include <AssetCommandlets/ClassDefaultsCommandlet.h>
 #include <AssetCommandlets/LevelDataCommandlet.h>
 #include "ContentSignCommandlet.h"
+#include "ScriptModuleCommandlet.h"
 #include "LogCommandlet.h"
 #include "CommandletCookProcessors.h"
 #include "CommandletCookScripts.h"
@@ -358,7 +359,7 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     // 쿠킹 처리기다(텍스처 12.14절, 정적·스킨 메시·애니메이션 클립 — MeshAnimationAssets 13.1절 1).
     CommandletCookProcessors cookProcessors(allocator);
     assetContext.cookProcessors = {&RegisterCommandletCookProcessors, &cookProcessors,
-                                   &PrepareCommandletCookProcessors};
+                                   &PrepareCommandletCookProcessors, &ReleaseCommandletCookTypes};
     // Sparks 레벨 쿠킹 준비다(`--sparks-program` — ScriptRuntime 38-EI6f3b.ko.md 32.129절
     // b2-D10: 레벨 binder·클래스 키 공급).
     CommandletCookScripts cookScripts(allocator, cookProcessors);
@@ -414,8 +415,15 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     }
     registered = registry.Register(
         {"content-sign",
-         "Cooked content signing: keygen, sign, verify. Never commit or cook the key file.",
+         "Content and Sparks module signing: keygen, sign, verify, sign-module, verify-module. "
+         "Never commit or cook the key file.",
          &RunContentSignCommand, &allocator});
+    if (!registered) {
+        return 1;
+    }
+    registered = registry.Register(
+        {"script-module", "Pack a Sparks package as an external module, or list one: pack, info.",
+         &RunScriptModuleCommand, &allocator});
     if (!registered) {
         return 1;
     }

@@ -25,8 +25,8 @@ constexpr StringView RulesSchema =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "ScriptWorldSystem", "id": @{ScriptWorldSystem}, "kind": "object" },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
-  { "name": "System", "id": @{ScriptWorldContext:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
+  { "name": "System", "id": @{World:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
 { "name": "GameFeatureSystem", "id": @{GameFeatureSystem}, "kind": "object", "base": "ScriptWorldSystem", "functions": [
   { "name": "IsActive", "id": @{GameFeatureSystem:IsActive}, "parameters": [ { "name": "feature", "type": "string" } ], "returns": "bool", "pure": true } ] },
 { "name": "GameFeatureScript", "id": @{GameFeatureScript}, "kind": "object", "scriptExtensible": true, "worldAccess": true, "functions": [

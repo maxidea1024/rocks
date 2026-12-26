@@ -126,3 +126,33 @@ class Hinged : ScriptableComponent {
         Hinge.PivotOffset.Z = 1.0;
     }
 }
+
+class Chain : ScriptableComponent {
+    var Health = 10;
+    var Items: Array<int> = [];
+    var Spot = vec3(0.0, 0.0, 0.0);
+
+    fn Next(): Chain {
+        return this;
+    }
+
+    fn Holder(): Actor {
+        return Owner;
+    }
+
+    fn Valid(peer: Chain) {
+        Holder().Location = vec3(0.0, 0.0, 0.0);
+        peer.Holder().Location.Z = 1.0;
+        peer.Next().Holder().Location = vec3(0.0, 0.0, 0.0);
+    }
+
+    fn Errors(peer: Chain) {
+        Next().Health = 1;
+        peer.Next().Health += 1;
+        peer.Next().Next().Items.Add(1);
+        Next().Items[0] = 1;
+        Next().Spot.X = 1.0;
+        Holder().HasAuthority = true;
+        peer.Holder().HasAuthority = true;
+    }
+}

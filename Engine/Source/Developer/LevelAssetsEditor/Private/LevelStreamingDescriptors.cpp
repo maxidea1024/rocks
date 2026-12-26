@@ -643,7 +643,14 @@ private:
 
     Result<void> AddReferences(const RowActor& entry) noexcept {
         targets_.Clear();
-        if (auto collected = CollectActorReferences(registry_, access_, entry.actor, targets_);
+        // 펼친 Actor의 느슨한 참조는 배치의 재정의가 담는다. 재정의는 배치를 펼칠 때 풀리므로
+        // 대상과 함께 있어야 한다.
+        const LooseReferences loose =
+            out_.descriptors[entry.row].kind == StreamingDescriptorKind::Placement
+                ? LooseReferences::Include
+                : LooseReferences::Skip;
+        if (auto collected =
+                CollectActorReferences(registry_, access_, entry.actor, targets_, loose);
             !collected) {
             return collected;
         }

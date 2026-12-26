@@ -100,28 +100,6 @@ Result<void> WorldBodyCookKeyRows::Write(NuggetKeyWriter& writer,
     return Result<void>::Success();
 }
 
-Result<uint32> AppendWorldBodyTagTypes(const AssetIndexEntry& entry, StringView tagKey,
-                                       Array<TypeId>& out) noexcept {
-    uint32 invalid = 0;
-    for (const PackageTag& tag : entry.tags) {
-        if (tag.key.View() != tagKey) {
-            continue;
-        }
-
-        auto parsed = TryParseGuid(tag.value.View());
-        if (!parsed) {
-            ++invalid;
-            continue;
-        }
-
-        if (auto pushed = out.TryPushBack(parsed.Value()); !pushed) {
-            return Result<uint32>::Failure(pushed.Error());
-        }
-    }
-
-    return Result<uint32>::Success(invalid);
-}
-
 Result<void> CollectIndexHardClosure(const AssetIndex& index, Span<const AssetId> starts,
                                      TypeId representative, usize limit,
                                      Array<AssetId>& out) noexcept {

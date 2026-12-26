@@ -1,0 +1,64 @@
+{
+    // C++ 함수 없이 ScriptSession이 정의하는 Sparks 선언이다(Docs/Design/ScriptRuntime/53-EI12.ko.md
+    // 53.3절). ID와 서술자는 ScriptSession.h·ActorPhysicsEvents.h와 같아야 한다.
+    format: 1,
+    package: "Rocks",
+    module: "ScriptWorld",
+    hostDefined: true,
+    types: [
+        {
+            extends: "World",
+            functions: [
+                {
+                    name: "SpawnActor", id: "00000000535753410000005350415701", effects: ["spawn"],
+                    parameters: [
+                        { name: "type", type: "Class<Actor>" },
+                        { name: "at", type: "Transform" },
+                    ],
+                    returns: "Result<Actor>",
+                },
+            ],
+        },
+        {
+            extends: "Actor",
+            functions: [
+                {
+                    name: "AddComponent", id: "00000000535741430000004144444301", effects: ["spawn"],
+                    parameters: [ { name: "type", type: "Class<Component>" } ],
+                    returns: "Result<Component>",
+                },
+            ],
+            // 물리 hook과 같은 때 다른 객체에 알리는 이벤트다.
+            events: [
+                {
+                    name: "TriggerEntered", id: "1b5504b0db1c4004ad1e49f760d00b7d",
+                    parameters: [
+                        { name: "other", type: "Actor" },
+                        { name: "trigger", type: "PrimitiveComponent" },
+                    ],
+                },
+                {
+                    name: "TriggerExited", id: "27fe4e7040a5476da96b4b045802fc82",
+                    parameters: [
+                        { name: "other", type: "Actor" },
+                        { name: "trigger", type: "PrimitiveComponent" },
+                    ],
+                },
+                {
+                    name: "CollisionEntered", id: "e200926fbafa47b3b8a3e5527f876dbb",
+                    parameters: [
+                        { name: "other", type: "Actor" },
+                        { name: "hit", type: "HitResult" },
+                    ],
+                },
+                {
+                    name: "CollisionExited", id: "2543987c9ba0486da013c25b98512232",
+                    parameters: [
+                        { name: "other", type: "Actor" },
+                        { name: "hit", type: "HitResult" },
+                    ],
+                },
+            ],
+        },
+    ],
+}

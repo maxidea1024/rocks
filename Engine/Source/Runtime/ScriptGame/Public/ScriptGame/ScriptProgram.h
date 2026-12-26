@@ -54,6 +54,24 @@ public:
     static Result<UniquePtr<ScriptProgram>>
     Load(platform::FileSystem& files, StringView programFile, StringBuilderBase& reason) noexcept;
 
+    // 쿠킹한 묶음 파일(`.sparkpack` — Docs/Design/SparksRelease.ko.md 3절)의 byte를 읽는다. 결과는
+    // 같은 프로그램을 Load로 읽은 것과 같고, ModuleFile은 `<name>:<모듈 경로>`다. name은 진단에
+    // 적는 이름이고, bytes는 부른 뒤 놓아도 된다. 모듈마다 verifier를 돌린다(출시 빌드도 같다).
+    // 실패(reason에 영어 한 줄):
+    //   - 형식 버전이나 bytecode 버전이 이 실행 파일과 다르면 Unsupported(다시 쿠킹한다).
+    //   - 그 밖의 형식 위반, 모듈 hash 불일치, bytecode 거부는 CorruptData.
+    //   - 할당 실패 OutOfMemory.
+    //
+    // 사용 예(매니페스트가 해시로 확인한 byte):
+    //   auto program = ScriptProgram::LoadPack(bytes.View(), "Project-ALL", reason);
+    static Result<UniquePtr<ScriptProgram>> LoadPack(Span<const uint8> bytes, StringView name,
+                                                     StringBuilderBase& reason) noexcept;
+
+    // 이 프로그램을 묶음 파일 byte로 out에 쓴다(앞 내용은 지운다). 같은 프로그램이면 같은 byte다.
+    // 실패하면 out의 내용은 정해지지 않는다: 경로 없는 모듈 InvalidArgument, 모듈 65,536개·모듈
+    // 하나 64 MiB·파일(선언 묶음 포함) 1 GiB 초과 CapacityExceeded, 할당 실패 OutOfMemory.
+    Result<void> WritePack(Array<uint8>& out) const noexcept;
+
     // 빈 프로그램이다(모듈 없음 — Load가 채운다).
     ScriptProgram() noexcept;
 
@@ -75,10 +93,44 @@ public:
         return *modules_[index];
     }
 
+    // 실행 중에 새 문장을 컴파일할 때 쓰는 선언 묶음(`.sparkdecl` — SparksRelease 8.1절)의 byte다.
+    // 이 모듈은 내용을 보지 않는다(ScriptEval이 읽는다). 그 게임이 source eval을 쓰지 않으면
+    // 비었다. SelectPackage와 Merge의 결과에는 없다: 묶음은 빌드한 게임 프로그램 하나의 것이다.
+    Span<const uint8> Declarations() const noexcept {
+        return declarations_.View();
+    }
+
     // index번 모듈을 읽은 파일 경로다(진단).
     StringView ModuleFile(usize index) const noexcept {
         return files_[index].View();
     }
+
+    // index번 모듈이 든 Sparks 패키지의 이름이다(목록의 `package`). 쿠킹한 묶음에는 없어 빈
+    // 이름이다.
+    StringView ModulePackage(usize index) const noexcept {
+        return packages_[index].View();
+    }
+
+    // package 패키지의 모듈만 든 프로그램이다(적재 순서와 묶음은 그대로, 모듈 객체는 함께 쥔다).
+    // 그런 모듈이 없으면 빈 프로그램이다. 외부 모듈 꾸러미를 만들 때 쓴다(ScriptModulePackage).
+    // 실패: 할당 실패 OutOfMemory, 순환 묶음에 다른 패키지의 모듈이 섞였으면 InvalidArgument.
+    //
+    // 사용 예:
+    //   auto racing = program.SelectPackage("Racing");
+    Result<UniquePtr<ScriptProgram>> SelectPackage(StringView package) const noexcept;
+
+    // programs를 받은 순서대로 이어 붙인 프로그램이다. 모듈 객체는 함께 쥐므로 바뀌지 않은 모듈은
+    // reload가 그대로 둔다. 하나만 주면 그 프로그램의 사본이고(선언 묶음도 옮긴다), 모듈이 없는
+    // 프로그램은 아무것도 더하지 않는다. 게임 프로그램에 외부 모듈을 붙일 때
+    // 쓴다(Docs/Design/SparksRelease.ko.md 7.4절). programs에 null은 없어야 한다. 실패(할당 실패가
+    // 아니면 reason에 영어 한 줄): 같은 모듈 경로가 두 프로그램에 있으면 AlreadyExists, 뺀 코드가
+    // 서로 다르면 Unsupported, 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   const ScriptProgram* const parts[] = {&game, &racing};
+    //   auto merged = ScriptProgram::Merge(parts, reason);
+    static Result<UniquePtr<ScriptProgram>> Merge(Span<const ScriptProgram* const> programs,
+                                                  StringBuilderBase& reason) noexcept;
 
     // 묶음 수와 index번 묶음(적재 순 — ScriptSession::AddModules에 그대로 넘긴다)이다. 순환 묶음은
     // 구성원이 여럿이다. index는 GroupCount() 미만이다.
@@ -108,6 +160,8 @@ private:
     Array<SharedPtr<sparks::BytecodeModule>> modules_;
     Array<const sparks::BytecodeModule*> pointers_; // modules_와 같은 순서(묶음 span)
     Array<String> files_;
+    Array<String> packages_;
+    Array<uint8> declarations_;
     sparks::CodeStrip strip_ = sparks::CodeStrip::None;
     Array<usize> groupEnds_; // 묶음마다 끝 모듈 번호(다음 묶음의 시작)
 };

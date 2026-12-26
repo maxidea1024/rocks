@@ -458,7 +458,8 @@ public sealed record NativeModuleInput
 
     // 이 실행 파일에 링크할 켠 플러그인 모듈이다(Docs/Design/BuildTargets 3.9절 BD36, UE AddModuleToBinary). 빌드가 타깃의 주 실행
     // 파일(TargetRules.Modules[0])에 채우고 규칙은 채우지 않는다(RuleLoader가 거부). 의존이 아니므로 include·정의를 받지 않고, 링크 폐포 뒤에
-    // 그 모듈과 링크 폐포를 링크하며 모듈 표에 보통 행(기술자 단계로 시작)으로 싣는다. 실행 파일만 가질 수 있다.
+    // 그 모듈과 링크 폐포를 링크하며 모듈 표에 보통 행(기술자 단계로 시작)으로 싣는다. 실행 파일만 가질 수 있다. Sparks 정책이 넣은 엔진
+    // 모듈도 같은 칸으로 링크한다(ScriptPolicies.LinkFeatures — Docs/Design/SparksRelease.ko.md 6절).
     public IReadOnlyList<string> PluginModules { get; init; } = [];
 
     // 소스 묶음이다(SourceGroup — Docs/Design/BuildTargets 3.5절 BS1b). 비면 모든 소스가 이 모듈의 보임을 쓴다. 묶음 대상 모듈의 두 의존 목록은
@@ -747,6 +748,10 @@ public sealed record NativeBuildRequest
     // 로그 컴파일 하한의 타깃 재정의다(TargetRules.LogCompiledMinimum). null이면 구성 기본값이다. 모든 compile action이 같은 값을
     // 받는다(LogCompiledMinimums).
     public LogLevel? LogCompiledMinimum { get; init; }
+
+    // Sparks 정책(TargetRules.ScriptEval·ExternalModules — Docs/Design/SparksRelease.ko.md 6절)이다. 빌드 정보 TU가
+    // build::CurrentScriptPolicy()를 이것과 구성으로 만들고, 입력 검사가 정책이 뺀 모듈에 닿는지 본다.
+    public ScriptPolicies ScriptPolicies { get; init; } = ScriptPolicies.Default;
 
     // 타깃 종류와 Program 속성(Docs/Design/BuildTargets 3.2절 BS2a)이다. 모든 compile action이 그 타깃 매크로 넷을 같은 값으로 받고, 빌드
     // 정보 TU가 build::CurrentTargetType()을 이것으로 만든다. 기본은 Program 기본(Game과 같은 매크로 조합)이다.

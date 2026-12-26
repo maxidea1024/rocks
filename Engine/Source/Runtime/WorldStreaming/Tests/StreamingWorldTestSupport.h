@@ -31,6 +31,7 @@ inline constexpr double CellExtent = 100.0;
 inline constexpr double TallCellHeight = 1.0e6;
 inline constexpr double FrameSeconds = 1.0 / 60.0;
 inline constexpr uint32 MaxCells = 8;
+inline constexpr uint32 MaxSubsystems = 4;
 
 // 시험 Actor(PrefabHookActor 등)의 타입을 등록한다.
 [[nodiscard]] bool RegisterFixtureTypes(ModuleRegistration& modules) noexcept;
@@ -147,6 +148,8 @@ private:
     StreamingScene& scene_;
 };
 
+struct StreamingScene;
+
 struct SceneOptions {
     // 셀 수다. cell번째 셀은 x가 cell × CellSpacing인 상자다.
     uint32 cells = 1;
@@ -178,6 +181,14 @@ struct SceneOptions {
     bool debugLines = false;
     // 있으면 World가 쓰는 설정 문맥이다.
     config::ConfigContext* settings = nullptr;
+    // 있으면 World에 더하는 subsystem이다.
+    const WorldSubsystemType* extraSubsystem = nullptr;
+    // 참이면 extraSubsystem이 스트리밍보다 먼저 시작한다.
+    bool extraFirst = false;
+    // 있으면 게임 World를 만들기 바로 앞에 부른다(타입 등록은 끝났다 — desc를 고칠 수 있다).
+    // 거짓이면 장면이 준비되지 않는다.
+    bool (*prepareWorld)(StreamingScene& scene, WorldDesc& desc, void* user) noexcept = nullptr;
+    void* prepareUser = nullptr;
 };
 
 struct StreamingScene {
@@ -276,9 +287,27 @@ struct StreamingScene {
         }
 
         WorldDesc desc = Desc(names, WorldKind::Game);
-        subsystems[2] = LineBatchSubsystem::Type();
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, options.debugLines ? 3 : 2);
+        usize count = 2;
+        if (options.debugLines) {
+            subsystems[count++] = LineBatchSubsystem::Type();
+        }
+
+        if (options.extraSubsystem != nullptr) {
+            usize at = count++;
+            for (; options.extraFirst && at > 0; --at) {
+                subsystems[at] = subsystems[at - 1];
+            }
+
+            subsystems[at] = *options.extraSubsystem;
+        }
+
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, count);
         desc.settings = options.settings;
+        if (options.prepareWorld != nullptr &&
+            !options.prepareWorld(*this, desc, options.prepareUser)) {
+            return false;
+        }
+
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!made || !made.Value()->Initialize()) {
             return false;
@@ -379,7 +408,7 @@ struct StreamingScene {
     Array<LevelBodyEncodeResult> cellBodies;
     TestSources provider;
     CellControl control;
-    WorldSubsystemType subsystems[3];
+    WorldSubsystemType subsystems[MaxSubsystems];
     UniquePtr<World> world;
     WorldStreamingSubsystem* streaming = nullptr;
     bool ready = false;

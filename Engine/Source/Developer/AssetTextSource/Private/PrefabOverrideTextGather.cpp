@@ -14,6 +14,7 @@
 #include <Prefab/PrefabGraphStage.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabResolve.h>
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 // prefab override 집합에 저장된 에셋 문구 모으기(Docs/Design/Localization 7.3절 "LZ5c3d2c 구현
 // 규칙").
@@ -214,8 +215,21 @@ Result<void> GatherArchetype(const PrefabOverrideTextInput& input, const PrefabA
     const ObjectAccessContext access = temporary.OwnerAccess();
     // 부르는 쪽이 다른 Registry의 접근 scope 안이어도 임시 Registry는 그 문맥으로 연다.
     ObjectAccessScope scope(access);
-    auto gathered = StageAndGather(input, archetype, named, temporary, access, out);
+    WorldBodyRegistryBinding binding("Prefab", archetype.Asset().value, "text gathering");
+    Result<void> gathered = Result<void>::Success();
+    for (const PrefabArchetypeGraph& graph : archetype.Graphs()) {
+        if (WorldBodyNeedsBinding(*input.types, graph.types.View())) {
+            gathered = binding.Bind(temporary);
+            break;
+        }
+    }
+
+    if (gathered) {
+        gathered = StageAndGather(input, archetype, named, temporary, access, out);
+    }
+
     auto closed = temporary.Shutdown(access);
+    binding.Release(closed.IsOk());
     if (!gathered) {
         return gathered;
     }

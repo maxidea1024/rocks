@@ -1,7 +1,6 @@
 #include "TryoutCellSource.h"
 
 #include <LevelAssets/StreamingCellRecord.h>
-#include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
 
 namespace rocks::editor {
 
@@ -160,8 +159,7 @@ Result<void> TryoutCellSource::FinishPrepare(uint32 cell) noexcept {
 Result<PreparedLevel> TryoutCellSource::Prepare(uint32 cell) noexcept {
     if (stale_) {
         stale_ = false;
-        ScriptWorldRegistryBinder binder(allocator_, world_);
-        auto refreshed = RefreshTryoutCells(allocator_, world_, body_, binder.Get(), cells_);
+        auto refreshed = RefreshTryoutCells(allocator_, world_, body_, cells_);
         refreshError_ = refreshed ? ErrorCode::None : refreshed.Error();
     }
 

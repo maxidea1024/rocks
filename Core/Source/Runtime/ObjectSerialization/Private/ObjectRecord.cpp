@@ -1222,6 +1222,8 @@ struct WireScan {
     WireTextRemap text = nullptr;
     // 있으면 에셋 문구·코드 문구 Text 값을 넘긴다(ScanWireTexts — 읽기만 한다).
     WireTextVisit textVisit = nullptr;
+    // 있으면 0이 아닌 Guid 값을 넘긴다(ScanWireGuids).
+    WireGuidVisit guid = nullptr;
     const uint8* readBase = nullptr;
     uint8* writeBase = nullptr;
     usize rewritten = 0;
@@ -1230,7 +1232,8 @@ struct WireScan {
 // Set 원소·Map 키까지 내려가는 걷기인지다. Soft 값은 키가 될 수 있다. Text는 리플렉션 키 종류가
 // 아니지만 wire는 막지 않으므로 방어로 걷는다(숫자 걷기는 보지 않는다).
 bool WalksKeys(const WireScan& state) noexcept {
-    return state.soft != nullptr || state.text != nullptr || state.textVisit != nullptr;
+    return state.soft != nullptr || state.text != nullptr || state.textVisit != nullptr ||
+           state.guid != nullptr;
 }
 
 Result<void> ScanWireRecord(WireScan& state, Span<const uint8> record, uint32 depth) noexcept;
@@ -1252,6 +1255,26 @@ Result<void> ScanWireNumberSlot(WireScan& state, Span<const uint8> slot) noexcep
 
     ++state.visited;
     return state.number(value, state.user);
+}
+
+// Guid 값 하나다(0은 넘기지 않는다).
+Result<void> ScanWireGuidSlot(WireScan& state, Span<const uint8> slot) noexcept {
+    if (state.guid == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (slot.Size() != 2 * sizeof(uint64)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const Guid value{LoadLittleEndian<uint64>(slot.Data()),
+                     LoadLittleEndian<uint64>(slot.Data() + sizeof(uint64))};
+    if (value == Guid{}) {
+        return Result<void>::Success();
+    }
+
+    ++state.visited;
+    return state.guid(value, state.user);
 }
 
 // SoftObjectReference 값 하나다(Guid asset + String 경로 — 남는 byte는 손상, null은 넘기지 않는다).
@@ -1405,12 +1428,13 @@ Result<void> ScanWireValue(WireScan& state, uint32 wire, Span<const uint8> paylo
         return ScanWireNumberSlot(state, payload);
     case WireType::SoftObjectReference:
         return ScanWireSoftSlot(state, payload);
+    case WireType::Guid:
+        return ScanWireGuidSlot(state, payload);
     case WireType::Bool:
     case WireType::U64:
     case WireType::I64:
     case WireType::F32:
     case WireType::F64:
-    case WireType::Guid:
     case WireType::String:
         return Result<void>::Success();
     case WireType::Text:
@@ -2004,6 +2028,25 @@ Result<WireSoftScan> ScanWireSoftReferences(Allocator& scratch, uint32 wireType,
     result.values = state.visited;
     result.opaque = state.opaque;
     return Result<WireSoftScan>::Success(result);
+}
+
+Result<WireGuidScan> ScanWireGuids(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
+                                   WireGuidVisit visit, void* user) noexcept {
+    if (visit == nullptr) {
+        return Result<WireGuidScan>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    WireScan state{scratch};
+    state.guid = visit;
+    state.user = user;
+    if (auto scanned = ScanWireValue(state, wireType, payload, 0); !scanned) {
+        return Result<WireGuidScan>::Failure(scanned.Error());
+    }
+
+    WireGuidScan result;
+    result.values = state.visited;
+    result.opaque = state.opaque;
+    return Result<WireGuidScan>::Success(result);
 }
 
 namespace {

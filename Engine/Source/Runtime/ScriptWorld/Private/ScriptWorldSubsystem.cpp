@@ -39,6 +39,15 @@ ScriptRuntime* RuntimeOf(void* user) noexcept {
     return session != nullptr ? session->Runtime() : nullptr;
 }
 
+// service로 받지 못하는 까닭이다(f2b-D2 — 받으면 null).
+const char* ServiceRefusal(const ScriptServiceClass& entry) noexcept {
+    if ((entry.lifecycleHooks & ExternalLifecycleHookBit(ExternalLifecycleHook::LateTick)) != 0) {
+        return "LateTick is not supported on a WorldService yet";
+    }
+
+    return entry.tickDefaults ? "@tick arguments are not supported on a WorldService yet" : nullptr;
+}
+
 } // namespace
 
 namespace detail {
@@ -156,6 +165,7 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     world_ = &world;
     systemsClosed_ = false;
     pendingReported_ = false;
+    servicesStale_ = false;
     // 편집 모드는 session이 묶을 때 World 종류로 이미 정했다(32.106절).
     // revision 관찰자는 편집 World에도 둔다(R2 제자리 교체 — f3-D10).
     session->Runtime()->SetRevisionObserver(&OnRevision, this);
@@ -325,15 +335,7 @@ Result<void> ScriptWorldSubsystem::CreateServices(World& world) noexcept {
 
     // 만들기 전에 모두 본다(f2b-D2): 하나라도 받지 못하면 아무것도 만들지 않는다.
     for (const ScriptServiceClass& entry : classes) {
-        const char* refused = nullptr;
-        if ((entry.lifecycleHooks & ExternalLifecycleHookBit(ExternalLifecycleHook::LateTick)) !=
-            0) {
-            refused = "LateTick is not supported on a WorldService yet";
-        } else if (entry.tickDefaults) {
-            refused = "@tick arguments are not supported on a WorldService yet";
-        }
-
-        if (refused != nullptr) {
+        if (const char* refused = ServiceRefusal(entry); refused != nullptr) {
             Log::Error(LogScriptWorld,
                        "World {World} cannot host Sparks world service {Service}: {Reason}",
                        world.Name(), entry.name, refused);
@@ -348,84 +350,164 @@ Result<void> ScriptWorldSubsystem::CreateServices(World& world) noexcept {
         return reserved;
     }
 
-    const ObjectAccessContext access = world.Access();
     for (const ScriptServiceClass& entry : classes) {
-        auto made = world.Objects().NewObject<WorldService>(access, entry.type);
-        if (!made) {
-            Log::Error(LogScriptWorld,
-                       "World {World} could not create Sparks world service {Service} ({Error})",
-                       world.Name(), entry.name, ErrorCodeName(made.Error()));
-            return Result<void>::Failure(made.Error());
+        // 앞 World가 내리지 못한 모듈이다. 새 World에 만들지 않아야 이번에는 내려간다.
+        if (IsClosing(entry.type)) {
+            continue;
         }
 
-        ServiceState state;
-        state.object = made.Value().Handle();
-        state.name = entry.name;
-        state.hooks = entry.lifecycleHooks;
-        {
-            auto borrowed = world.Objects().Resolve<WorldService>(access, state.object);
-            auto pointer = borrowed ? borrowed.Value().Get()
-                                    : Result<WorldService*>::Failure(borrowed.Error());
-            if (pointer) {
-                // 함수표는 타입 레코드에 있고 그 타입의 객체가 사는 동안 해제되지 않는다.
-                const TypeLease type = pointer.Value()->GetType();
-                state.ops = &type.Ops().externalInstance;
-            }
+        if (auto created = CreateService(world, entry); !created) {
+            return created;
         }
-
-        if (state.ops == nullptr || state.ops->lifecycle == nullptr) {
-            Log::Error(LogScriptWorld,
-                       "World {World} created Sparks world service {Service} but could not reach "
-                       "its script lifecycle",
-                       world.Name(), entry.name);
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        if (auto held = HoldService(world, state.object, entry.type); !held) {
-            Log::Error(LogScriptWorld,
-                       "World {World} could not keep Sparks world service {Service} in its context "
-                       "({Error})",
-                       world.Name(), entry.name, ErrorCodeName(held.Error()));
-            return held;
-        }
-
-        // `@cvar` 필드는 Awake 전에 World 범위 값을 받는다(21-EI5d 25.9절 d4-D4).
-        if (auto mirrored = session_->MirrorCVarFields(state.object, entry.type); !mirrored) {
-            Log::Error(LogScriptWorld,
-                       "World {World} could not mirror the CVar fields of Sparks world service "
-                       "{Service} ({Error})",
-                       world.Name(), entry.name, ErrorCodeName(mirrored.Error()));
-            return mirrored;
-        }
-
-        // 문맥 배열이 쥔다. 목록에 먼저 넣는다(생성 hook이 실패해도 되돌림이 끝낸다).
-        made.Value().Reset();
-        if (auto pushed = services_.TryPushBack(state); !pushed) {
-            return pushed;
-        }
-
-        ExternalLifecycleCall awake = detail::ServiceCall(world, ExternalLifecycleHook::Awake);
-        awake.fresh = true;
-        awake.spawning = true;
-        ExternalLifecycleCall enable = detail::ServiceCall(world, ExternalLifecycleHook::Enable);
-        enable.spawning = true;
-        for (const ExternalLifecycleCall& call : {awake, enable}) {
-            // 생성 hook의 fault·오류는 그 생성의 실패다(SL 5.1절 SD43 — instance는 이미 떼어졌다).
-            auto ran = RunServiceHook(world, services_[services_.Size() - 1], call);
-            if (!ran || ran.Value() == ExternalLifecycleOutcome::Faulted) {
-                Log::Error(LogScriptWorld,
-                           "World {World} could not create Sparks world service {Service}: its "
-                           "{Hook} hook {Outcome}",
-                           world.Name(), entry.name, detail::ServiceHookName(call.hook),
-                           ran ? "faulted" : ErrorCodeName(ran.Error()));
-                return Result<void>::Failure(ran ? ErrorCode::DependencyFailed : ran.Error());
-            }
-        }
-
-        services_[services_.Size() - 1].enabled = true;
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ScriptWorldSubsystem::CreateService(World& world,
+                                                 const ScriptServiceClass& entry) noexcept {
+    const ObjectAccessContext access = world.Access();
+    auto made = world.Objects().NewObject<WorldService>(access, entry.type);
+    if (!made) {
+        Log::Error(LogScriptWorld,
+                   "World {World} could not create Sparks world service {Service} ({Error})",
+                   world.Name(), entry.name, ErrorCodeName(made.Error()));
+        return Result<void>::Failure(made.Error());
+    }
+
+    ServiceState state;
+    state.object = made.Value().Handle();
+    state.name = entry.name;
+    state.hooks = entry.lifecycleHooks;
+    // 목록에 넣기 전의 실패다: 붙은 instance가 GC까지 남지 않게 객체를 바로 끝낸다.
+    const auto discard = [&](ErrorCode error) noexcept {
+        static_cast<void>(world.Objects().RequestDestroy(access, state.object));
+        return Result<void>::Failure(error);
+    };
+    {
+        auto borrowed = world.Objects().Resolve<WorldService>(access, state.object);
+        auto pointer =
+            borrowed ? borrowed.Value().Get() : Result<WorldService*>::Failure(borrowed.Error());
+        if (pointer) {
+            // 함수표는 타입 레코드에 있고 그 타입의 객체가 사는 동안 해제되지 않는다.
+            const TypeLease type = pointer.Value()->GetType();
+            state.ops = &type.Ops().externalInstance;
+        }
+    }
+
+    if (state.ops == nullptr || state.ops->lifecycle == nullptr) {
+        Log::Error(LogScriptWorld,
+                   "World {World} created Sparks world service {Service} but could not reach its "
+                   "script lifecycle",
+                   world.Name(), entry.name);
+        return discard(ErrorCode::InvalidArgument);
+    }
+
+    // `@cvar` 필드는 Awake 전에 World 범위 값을 받는다(21-EI5d 25.9절 d4-D4).
+    if (auto mirrored = session_->MirrorCVarFields(state.object, entry.type); !mirrored) {
+        Log::Error(LogScriptWorld,
+                   "World {World} could not mirror the CVar fields of Sparks world service "
+                   "{Service} ({Error})",
+                   world.Name(), entry.name, ErrorCodeName(mirrored.Error()));
+        return discard(mirrored.Error());
+    }
+
+    if (auto held = HoldService(world, state.object, entry.type); !held) {
+        Log::Error(LogScriptWorld,
+                   "World {World} could not keep Sparks world service {Service} in its context "
+                   "({Error})",
+                   world.Name(), entry.name, ErrorCodeName(held.Error()));
+        return discard(held.Error());
+    }
+
+    // 문맥 배열이 쥔다. 목록에 먼저 넣는다(생성 hook이 실패해도 되돌림이 끝낸다).
+    made.Value().Reset();
+    if (auto pushed = services_.TryPushBack(state); !pushed) {
+        platform::Fatal("ScriptWorldSubsystem lost the reserved world service slot");
+    }
+
+    ExternalLifecycleCall awake = detail::ServiceCall(world, ExternalLifecycleHook::Awake);
+    awake.fresh = true;
+    awake.spawning = true;
+    ExternalLifecycleCall enable = detail::ServiceCall(world, ExternalLifecycleHook::Enable);
+    enable.spawning = true;
+    for (const ExternalLifecycleCall& call : {awake, enable}) {
+        // 생성 hook의 fault·오류는 그 생성의 실패다(SL 5.1절 SD43 — instance는 이미 떼어졌다).
+        auto ran = RunServiceHook(world, services_[services_.Size() - 1], call);
+        if (!ran || ran.Value() == ExternalLifecycleOutcome::Faulted) {
+            Log::Error(LogScriptWorld,
+                       "World {World} could not create Sparks world service {Service}: its {Hook} "
+                       "hook {Outcome}",
+                       world.Name(), entry.name, detail::ServiceHookName(call.hook),
+                       ran ? "faulted" : ErrorCodeName(ran.Error()));
+            return Result<void>::Failure(ran ? ErrorCode::DependencyFailed : ran.Error());
+        }
+    }
+
+    services_[services_.Size() - 1].enabled = true;
+    return Result<void>::Success();
+}
+
+void ScriptWorldSubsystem::AddMissingServices(World& world) noexcept {
+    servicesStale_ = false;
+    Array<ScriptServiceClass> classes(allocator_);
+    if (auto listed = session_->Runtime()->ServiceClasses(classes); !listed) {
+        Log::Error(LogScriptWorld,
+                   "World {World} could not list its Sparks world services after a reload "
+                   "({Error}); services that the reload added do not run",
+                   world.Name(), ErrorCodeName(listed.Error()));
+        return;
+    }
+
+    for (const ScriptServiceClass& entry : classes) {
+        // 모듈을 내리는 중이면 만들지 못한다.
+        if (HasService(world, entry.type) || IsClosing(entry.type)) {
+            continue;
+        }
+
+        if (const char* refused = ServiceRefusal(entry); refused != nullptr) {
+            Log::Error(LogScriptWorld,
+                       "World {World} cannot host Sparks world service {Service}: {Reason}",
+                       world.Name(), entry.name, refused);
+            continue;
+        }
+
+        if (auto reserved = services_.TryReserve(services_.Size() + 1); !reserved) {
+            Log::Error(LogScriptWorld,
+                       "World {World} could not reserve Sparks world service {Service} ({Error})",
+                       world.Name(), entry.name, ErrorCodeName(reserved.Error()));
+            continue;
+        }
+
+        const usize before = services_.Size();
+        if (!CreateService(world, entry) && services_.Size() > before) {
+            const ObjectHandle failed = services_[before].object;
+            EndServices(world, Span<const ObjectHandle>(&failed, 1));
+        }
+    }
+}
+
+bool ScriptWorldSubsystem::IsClosing(TypeId type) const noexcept {
+    const ScriptRuntime& runtime = *session_->Runtime();
+    return runtime.ModuleStanding(runtime.ClassModule(type)) == ScriptModuleStanding::Closing;
+}
+
+bool ScriptWorldSubsystem::HasService(World& world, TypeId type) noexcept {
+    const ObjectAccessContext access = world.Access();
+    auto owner = world.Objects().Resolve<ScriptWorldContext>(access, context_.Handle());
+    auto pointer =
+        owner ? owner.Value().Get() : Result<ScriptWorldContext*>::Failure(owner.Error());
+    if (!pointer) {
+        return false;
+    }
+
+    for (const TypeId held : pointer.Value()->serviceTypes) {
+        if (held == type) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> ScriptWorldSubsystem::PlaceAudio(World& world) noexcept {
@@ -535,10 +617,11 @@ ScriptWorldSubsystem::RunServiceHook(World& world, const ServiceState& state,
 
 void ScriptWorldSubsystem::StartServices(World& world) noexcept {
     for (ServiceState& state : services_) {
-        if (!state.enabled || state.started) {
+        if (!state.enabled || state.startAsked) {
             continue;
         }
 
+        state.startAsked = true;
         if ((state.hooks & ExternalLifecycleHookBit(ExternalLifecycleHook::Start)) == 0) {
             state.started = true;
             continue;
@@ -565,6 +648,55 @@ void ScriptWorldSubsystem::TickServices(World& world, ExternalLifecycleHook hook
             // 오류는 RunServiceHook이 알렸다. fault는 VM이 그 instance의 Tick 계열을 멈췄다.
             static_cast<void>(RunServiceHook(world, state, call));
         }
+    }
+}
+
+void ScriptWorldSubsystem::EndServices(World& world, Span<const ObjectHandle> only) noexcept {
+    const auto chosen = [&](const ServiceState& state) noexcept {
+        for (const ObjectHandle object : only) {
+            if (object == state.object) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (usize at = services_.Size(); at > 0; --at) {
+        ServiceState& state = services_[at - 1];
+        if (state.enabled && chosen(state)) {
+            state.enabled = false;
+            static_cast<void>(RunServiceHook(
+                world, state, detail::ServiceCall(world, ExternalLifecycleHook::Disable)));
+        }
+    }
+
+    const ObjectAccessContext access = world.Access();
+    ExternalLifecycleCall destroy = detail::ServiceCall(world, ExternalLifecycleHook::Destroy);
+    destroy.endReason = ExternalEndReason::Destroyed;
+    for (usize at = services_.Size(); at > 0; --at) {
+        if (!chosen(services_[at - 1])) {
+            continue;
+        }
+
+        static_cast<void>(RunServiceHook(world, services_[at - 1], destroy));
+        // 문맥 배열은 이 목록과 같은 순서다. 뒤 원소를 당겨 순서를 지킨다.
+        auto owner = world.Objects().ResolveForWrite<ScriptWorldContext>(access, context_.Handle());
+        auto pointer =
+            owner ? owner.Value().Get() : Result<ScriptWorldContext*>::Failure(owner.Error());
+        auto removed = pointer ? world.Objects().RemoveReferenceAt(
+                                     access, context_.Handle(), pointer.Value()->services, at - 1)
+                               : Result<void>::Failure(pointer.Error());
+        if (!removed) {
+            // 목록에서도 빼지 않는다: 두 목록의 순서가 어긋나지 않고, 끝낸 service는 꺼져 있다.
+            Log::Error(LogScriptWorld,
+                       "World {World} could not take ended Sparks world service {Service} out of "
+                       "its context ({Error})",
+                       world.Name(), services_[at - 1].name, ErrorCodeName(removed.Error()));
+            continue;
+        }
+
+        static_cast<void>(pointer.Value()->serviceTypes.TryRemoveAt(at - 1));
+        static_cast<void>(services_.TryRemoveAt(at - 1));
     }
 }
 
@@ -759,7 +891,7 @@ void ScriptWorldSubsystem::OnTick(World& world, const TickContext& context) noex
     TickServices(world, ExternalLifecycleHook::Tick, context);
 }
 
-Result<void> ScriptWorldSubsystem::RunInput(World&, const TickContext& context,
+Result<void> ScriptWorldSubsystem::RunInput(World& world, const TickContext& context,
                                             void* user) noexcept {
     ScriptRuntime* runtime = RuntimeOf(user);
     if (runtime == nullptr) {
@@ -776,7 +908,16 @@ Result<void> ScriptWorldSubsystem::RunInput(World&, const TickContext& context,
         return opened;
     }
 
-    return runtime->RunWantedStarts(context.paused);
+    auto started = runtime->RunWantedStarts(context.paused);
+    // 앞 프레임 끝의 reload가 더한 service다. 시작 처리 앞이라 이번 프레임에 시작하는 Actor가 본다.
+    if (auto* self = static_cast<ScriptWorldSubsystem*>(user); self->servicesStale_) {
+        self->AddMissingServices(world);
+        if (world.State() == WorldState::Playing) {
+            self->StartServices(world);
+        }
+    }
+
+    return started;
 }
 
 Result<void> ScriptWorldSubsystem::RunFixedResume(World& world, const TickContext& context,
@@ -804,6 +945,8 @@ Result<void> ScriptWorldSubsystem::RunResume(World& world, const TickContext& co
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // bridge가 기다리던 엔진 일을 끝낸다. 여기서 옮긴 Actor의 겹침도 아래 batch에 든다.
+    runtime->NotifyResuming();
     // 물리 이벤트 batch → 재개(SL 5.4절 PostPhysics). pause 중에도 쌓인 통지를 전달한다.
     static_cast<ScriptWorldSubsystem*>(user)->DeliverPhysics(world, *runtime);
     // 여기서 발행한 event를 아래의 재개가 전달한다(15-EI3f 19.16절).
@@ -947,7 +1090,7 @@ Result<void> ScriptWorldSubsystem::RunFrameEnd(World& world, const TickContext&,
     // 기다리는 reload를 적용한다(28장 32.4절 a-D6 — 실패는 session의 LastReload·로그, 프레임은
     // 이어진다).
     if (self->session_ != nullptr && self->session_->ReloadPending()) {
-        static_cast<void>(self->session_->ApplyPendingReload());
+        self->servicesStale_ = self->session_->ApplyPendingReload().IsOk() || self->servicesStale_;
     }
 
     return Result<void>::Success();

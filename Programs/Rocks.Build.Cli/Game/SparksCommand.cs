@@ -122,8 +122,9 @@ internal static class SparksCommand
         await using FileStream held = OutputInvocationLock.TryAcquire(output) ??
             throw new IOException($"{output}: another build or clean is using the game output; save again after it finishes.");
         return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
-            SparksCompileRunner.SdkSchemaFolder(sdk, configuration, variant), EditorSave: true, SparksCompileRunner.IssuesIds(configuration), json,
-            retireIds), cancellationToken);
+            SparksCompileRunner.SdkSchemaFolder(sdk, configuration, variant), EditorSave: true, SparksCompileRunner.IssuesIds(configuration),
+            SparksCompileRunner.KeepsLocals(configuration), json,
+            retireIds, Declarations: SparksCompileRunner.KeepsDeclarations(output, configuration)), cancellationToken);
     }
 
     private static ProjectDescriptor ReadDescriptor(string project)

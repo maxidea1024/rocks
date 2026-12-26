@@ -222,8 +222,8 @@ public:
         return tags_;
     }
 
-    // 셸 제품 hook 표다(ShellAssets — 에셋 세션 패키지 집합이 쓰는 표). Tryout 복사가 레벨 Sparks
-    // binder를 찾는다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b).
+    // 셸 제품 hook 표다(ShellAssets — 에셋 세션 패키지 집합이 쓰는 표). Tryout 복사가 배치
+    // 기록의 타입을 찾는다(EncodeLevelForTryout).
     const AssetTypeHookTable& Hooks() const noexcept {
         return assets_.Hooks();
     }

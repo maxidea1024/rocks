@@ -6,7 +6,7 @@
 
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <AssetRuntime/AssetManager.h>
-#include <World/ObjectName.h>
+#include <Object/TypeRegistry.h>
 #include <World/World.h>
 
 namespace rocks::detail {
