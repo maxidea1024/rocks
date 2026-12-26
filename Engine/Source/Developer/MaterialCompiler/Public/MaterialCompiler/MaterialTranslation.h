@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <MaterialCompiler/MaterialDiagnosticInnerSite.h>
 #include <MaterialCompiler/MaterialExpandedSite.h>
 #include <MaterialCompiler/MaterialReachedNode.h>
 #include <MaterialCompiler/MaterialIrModule.h>
@@ -24,7 +25,7 @@ struct MaterialTranslation {
     explicit MaterialTranslation(Allocator& allocator) noexcept
         : module(allocator), diagnostics(allocator), userSceneTextures(allocator),
           customOutputs(allocator), dependencies(allocator), reachedUnknownNodes(allocator),
-          expandedSites(allocator) {
+          expandedSites(allocator), innerSites(allocator) {
     }
 
     MaterialTranslation(const MaterialTranslation&) = delete;
@@ -81,6 +82,8 @@ struct MaterialTranslation {
     Array<MaterialReachedNode> reachedUnknownNodes;
     // module 값의 원인 위치 가운데 펼친 사본인 것이다(처음 나온 순, 중복 없음).
     Array<MaterialExpandedSite> expandedSites;
+    // 부른 함수 안에서 난 진단의 안쪽 자리다(진단 순서). 그 밖의 진단은 없다.
+    Array<MaterialDiagnosticInnerSite> innerSites;
     // 번역한 텍스처 표본이 쓰는 샘플러 수다(V9 예산과 같은 셈 — 공유 샘플러는 세지 않는다).
     uint32 samplers = 0;
     // 정점에서 픽셀로 보내는 scalar 수다. 텍스처 좌표(채널마다 둘)와 사용자 보간을 합친다.

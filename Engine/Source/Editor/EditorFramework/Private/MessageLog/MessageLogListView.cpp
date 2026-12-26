@@ -153,7 +153,7 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
         Delegate<void(uint64)>::CreateLambda([this](uint64 key) noexcept {
             const usize row = RowOf(key);
             if (EnsureCurrent() && row < VisibleCount()) {
-                OpenMessage(VisibleMessage(row));
+                OpenMessage(VisibleMessage(row), true);
             }
         }));
     initialized_ = true;
@@ -422,14 +422,19 @@ void MessageLogListView::OpenSelected() noexcept {
     }
 }
 
-void MessageLogListView::OpenMessage(usize message) noexcept {
+void MessageLogListView::OpenMessage(usize message, bool isDoubleClick) noexcept {
     MessageLogListing* listing = Listing();
     if (listing == nullptr || !IsCurrent() || message >= listing->Count()) {
         return;
     }
 
     if (listing->CanOpen(message)) {
-        listing->Open(message);
+        if (isDoubleClick) {
+            listing->OpenDoubleClicked(message);
+        } else {
+            listing->Open(message);
+        }
+
         return;
     }
 

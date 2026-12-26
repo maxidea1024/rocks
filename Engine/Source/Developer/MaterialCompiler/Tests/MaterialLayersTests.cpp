@@ -309,6 +309,8 @@ TEST(MaterialLayers_InsideFunction) {
     CHECK(HasMessageAt(out, call,
                        "(Function F) (Node AttributeLayers) LayerValidation:Layer expressions "
                        "cannot be used within a material function."));
+    REQUIRE(out.innerSites.Size() == 1);
+    CHECK((out.innerSites[0].site == MaterialInnerSite{FunctionWithLayers, inner}));
 }
 
 // 같은 레이어 함수를 두 레이어에 쓰면 공유가 아닌 파라미터는 레이어마다 따로다(scope Layer,
@@ -488,6 +490,9 @@ TEST(MaterialLayers_FunctionUsage) {
         HasMessageAt(out, call,
                      "(Function TwoInputs) LayerValidation:Layer TwoInputs: can only have up to 1 "
                      "Material Attributes type output node. It has 2"));
+    // 함수 전체의 잘못이라 노드가 없다.
+    REQUIRE(out.innerSites.Size() == 1);
+    CHECK((out.innerSites[0].site == MaterialInnerSite{LayerLow, Guid{}}));
 }
 
 // LayerStack: 혼합이 없으면 위 레이어의 MaterialAttributes 입력에 아래 레이어 결과를 잇는다.

@@ -977,7 +977,7 @@ Result<void> Translator::ReportUsageError(const nodegraph::GraphNode& node) noex
         // 함수 용도 검사는 UE가 PushFunction 뒤에 낸다(ME:14258 — 경로에 그 함수 이름까지).
         return ReportInFunction(nodegraph::GraphDiagnosticSeverity::Error,
                                 MaterialDiagnosticCode::LayerStackRule, node.id, Name(),
-                                text.View(), call->snapshot);
+                                text.View(), call->snapshot, Guid{});
     };
 
     if (call->attributeOutputs != AcceptableLayerBlendAttributeOutputs) {

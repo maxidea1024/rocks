@@ -268,8 +268,9 @@ Result<void> MaterialDiagnosis::Combine(const Findings& translated, Findings& ou
             return copied;
         }
 
-        if (auto added = AddFinding(translated.diagnostics.items[index], Move(title),
-                                    translated.marks[index].View(), out);
+        if (auto added =
+                AddFinding(translated.diagnostics.items[index], Move(title),
+                           translated.marks[index].View(), translated.innerSites[index], out);
             !added) {
             return added;
         }
@@ -352,7 +353,8 @@ Result<void> MaterialDiagnosis::AddShaderErrors(const Findings& translated,
             }
         }
 
-        if (auto added = AddFinding(diagnostic, Move(title.name), error.marks.View(), out);
+        if (auto added =
+                AddFinding(diagnostic, Move(title.name), error.marks.View(), site.inner, out);
             !added) {
             return added;
         }
@@ -453,7 +455,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
             return written;
         }
 
-        return AddFinding(missing, String(allocator_), {}, out);
+        return AddFinding(missing, String(allocator_), {}, {}, out);
     }
 
     auto key = prepared.TranslationKey(registry, access, sources_.catalog, nullptr, sources_.target,
@@ -573,8 +575,8 @@ Result<void> MaterialDiagnosis::MergeOutputs(Span<Findings> found, Findings& out
                 continue;
             }
 
-            if (auto added =
-                    AddFinding(diagnostic, Move(from.titles[index]), from.marks[index].View(), out);
+            if (auto added = AddFinding(diagnostic, Move(from.titles[index]),
+                                        from.marks[index].View(), from.innerSites[index], out);
                 !added) {
                 return added;
             }
@@ -642,14 +644,19 @@ Result<void> MaterialDiagnosis::Translate(const MaterialTranslationPrepared& pre
         }
     }
 
-    const nodegraph::GraphDiagnosticList* const lists[] = {&translation.diagnostics,
-                                                           &source.diagnostics};
+    // 원문 쓰기의 진단은 사본을 가리키므로 안쪽 자리를 expandedSites에서 찾는다.
+    struct DiagnosticLists {
+        const nodegraph::GraphDiagnosticList& items;
+        Span<const material::MaterialDiagnosticInnerSite> inner;
+    };
+    const DiagnosticLists lists[] = {{translation.diagnostics, translation.innerSites.View()},
+                                     {source.diagnostics, {}}};
     constexpr GraphDiagnosticSeverity Order[] = {GraphDiagnosticSeverity::Error,
                                                  GraphDiagnosticSeverity::Warning};
     for (const GraphDiagnosticSeverity severity : Order) {
-        for (const nodegraph::GraphDiagnosticList* list : lists) {
-            if (auto collected =
-                    Collect(document, *list, translation.expandedSites.View(), severity, out);
+        for (const DiagnosticLists& list : lists) {
+            if (auto collected = Collect(document, list.items, list.inner,
+                                         translation.expandedSites.View(), severity, out);
                 !collected) {
                 return collected;
             }
@@ -695,16 +702,25 @@ Result<void> MaterialDiagnosis::ReadTitle(const nodegraph::GraphReadView& view,
 
 Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document,
                                         const nodegraph::GraphDiagnosticList& from,
+                                        Span<const material::MaterialDiagnosticInnerSite> inner,
                                         Span<const material::MaterialExpandedSite> sites,
                                         nodegraph::GraphDiagnosticSeverity severity,
                                         Findings& out) const noexcept {
     const nodegraph::GraphReadView view(document, sources_.catalog.Registry());
-    for (const nodegraph::GraphDiagnostic& diagnostic : from.items) {
+    for (usize index = 0; index < from.items.Size(); ++index) {
+        const nodegraph::GraphDiagnostic& diagnostic = from.items[index];
         if (diagnostic.severity != severity) {
             continue;
         }
 
-        const MaterialDiagnosticSite site = FindMaterialSite(sites, diagnostic.node);
+        MaterialDiagnosticSite site = FindMaterialSite(sites, diagnostic.node);
+        for (const material::MaterialDiagnosticInnerSite& each : inner) {
+            if (each.diagnostic == index) {
+                site.inner = each.site;
+                break;
+            }
+        }
+
         nodegraph::GraphNodeTitle title(allocator_);
         if (const nodegraph::GraphNode* node = FindMaterialNode(document, site.node).node) {
             if (auto read = ReadTitle(view, *node, title); !read) {
@@ -713,7 +729,8 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
         }
 
         if (site.node == diagnostic.node) {
-            if (auto added = AddFinding(diagnostic, Move(title.name), {}, out); !added) {
+            if (auto added = AddFinding(diagnostic, Move(title.name), {}, site.inner, out);
+                !added) {
                 return added;
             }
 
@@ -735,7 +752,7 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
             return copied;
         }
 
-        if (auto added = AddFinding(outer, Move(title.name), {}, out); !added) {
+        if (auto added = AddFinding(outer, Move(title.name), {}, site.inner, out); !added) {
             return added;
         }
     }
@@ -745,6 +762,7 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
 
 Result<void> MaterialDiagnosis::AddFinding(const nodegraph::GraphDiagnostic& diagnostic,
                                            String&& title, Span<const MaterialCodeMark> marks,
+                                           const material::MaterialInnerSite& inner,
                                            Findings& out) noexcept {
     if (auto named = out.titles.TryPushBack(Move(title)); !named) {
         return named;
@@ -756,6 +774,10 @@ Result<void> MaterialDiagnosis::AddFinding(const nodegraph::GraphDiagnostic& dia
     }
 
     if (auto placed = out.marks.TryPushBack(Move(places)); !placed) {
+        return placed;
+    }
+
+    if (auto placed = out.innerSites.TryPushBack(inner); !placed) {
         return placed;
     }
 

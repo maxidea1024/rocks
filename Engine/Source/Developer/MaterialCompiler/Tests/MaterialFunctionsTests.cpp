@@ -178,7 +178,7 @@ TEST(MaterialFunctions_CallErrors) {
     {
         FunctionFixture function(env, FunctionAssetF, "F");
         AddFunctionInput(function.graph, FunctionInputIdIn, FunctionInputType::Scalar);
-        AddFunctionOutput(function.graph, FunctionOutputIdOut);
+        const Guid output = AddFunctionOutput(function.graph, FunctionOutputIdOut);
         MemorySources sources(env.allocator);
         REQUIRE(sources.AddFunction(function.snapshot));
         GraphFixture main(env);
@@ -189,6 +189,8 @@ TEST(MaterialFunctions_CallErrors) {
         CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::MissingInput, call));
         // UE는 함수 스택 안에서 낸다(경로에 그 함수 이름 — ME:14267).
         CHECK(HasMessageAt(out, call, "(Function F) Missing function output connection 'Result'"));
+        REQUIRE(out.innerSites.Size() == 1);
+        CHECK((out.innerSites[0].site == MaterialInnerSite{FunctionAssetF, output}));
     }
 
     {
@@ -315,6 +317,10 @@ TEST(MaterialFunctions_NestedDiagnostics) {
     CHECK(!out.succeeded);
     CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::MissingInput, call));
     CHECK(HasMessageAt(out, call, "(Function F|G) (Node Abs) Missing input Input"));
+    // 안쪽 자리는 가장 안쪽 함수의 원본 노드다.
+    REQUIRE(out.innerSites.Size() == 1 && out.diagnostics.items.Size() == 1);
+    CHECK(out.innerSites[0].diagnostic == 0);
+    CHECK((out.innerSites[0].site == MaterialInnerSite{FunctionAssetG, broken}));
     REQUIRE(out.dependencies.Size() == 2);
     CHECK(out.dependencies[0].asset == FunctionAssetF);
     CHECK(out.dependencies[1].asset == FunctionAssetG);
@@ -338,6 +344,8 @@ TEST(MaterialFunctions_Recursion) {
     REQUIRE(TranslateWithSources(main, &sources, out));
     CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::FunctionCycle, call));
     CHECK(HasMessageAt(out, call, "(Function F) Material function call is recursive: F"));
+    REQUIRE(out.innerSites.Size() == 1);
+    CHECK((out.innerSites[0].site == MaterialInnerSite{FunctionAssetF, self}));
 }
 
 // 호출 깊이가 MaxFunctionCallDepth(64)를 넘으면 V9다.

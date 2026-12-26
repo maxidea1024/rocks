@@ -506,7 +506,8 @@ bool MaterialNodeOpener::OpenFunctionNode(AssetId function, Guid node) noexcept 
     }
 
     const MaterialNodeReveal* reveal = args_.reveal;
-    if (reveal != nullptr && reveal->IsBound() && !reveal->Execute(function, node)) {
+    if (!(node == Guid{}) && reveal != nullptr && reveal->IsBound() &&
+        !reveal->Execute(function, node)) {
         Log::Warning(LogEditorMaterial,
                      "The node {Node} of the material function {Function} could not be shown", node,
                      function.value);

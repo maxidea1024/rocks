@@ -3,6 +3,9 @@
 #include "../Private/GraphTools/MaterialNodeOpener.h"
 #include "../Private/GraphTools/MaterialNodeValue.h"
 #include "../Private/Parameters/MaterialSameParameters.h"
+#include "../Private/MaterialSelfCheckMenus.h"
+#include "../Private/MaterialStatsListing.h"
+#include "MaterialDiagnosisTestBench.h"
 #include "MaterialGraphToolsTestBench.h"
 
 #include <Base/Compiler.h>
@@ -20,6 +23,11 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 // 노드를 두 번 눌렀을 때의 시험이다(Docs/Design/MaterialEditor 13.4절 MED70): 색 선택기, 에셋
 // 보이기와 열기, 이름 있는 재경유, 접힌 그래프.
@@ -57,7 +65,7 @@ struct OpenerBench {
             return;
         }
 
-        const SharedPtr<ui::TextShaper> text(shaper.Value());
+        text = SharedPtr<ui::TextShaper>(shaper.Value());
         auto shown = SharedPtr<GraphCanvas>::TryMake(allocator, allocator, text);
         auto made = SharedPtr<MaterialNodeActions>::TryMake(allocator, allocator);
         auto maker = SharedPtr<MaterialNodeOpener>::TryMake(allocator, allocator);
@@ -136,6 +144,26 @@ struct OpenerBench {
         return true;
     }
 
+    // listing이 첫 줄에 더하는 메뉴다.
+    SharedPtr<ui::MenuPanel> RowMenu(editor::MaterialStatsListing& listing) noexcept {
+        Allocator* labels = &bench.nodes.env.allocator;
+        auto context = SharedPtr<ui::MenuContext>::TryMake(
+            *labels, *labels, app,
+            ui::MenuLabelFactory::CreateLambda(
+                [labels, shaper = text](const Text& label, const ui::FontStyle& style) noexcept {
+                    return ui::MakeStyledLabel(*labels, shaper, label, style);
+                }));
+        if (!context) {
+            return {};
+        }
+
+        ui::MenuBuilder menu(context.Value(), nullptr);
+        const usize rows[] = {0};
+        listing.AddRowMenuEntries(menu, rows);
+        auto panel = menu.MakePanel();
+        return panel ? panel.Value() : SharedPtr<ui::MenuPanel>{};
+    }
+
     // 주 그래프 node의 색이다.
     MaterialNodeValue Value(Guid node, StringView type,
                             const MaterialNodeValueFields& fields) noexcept {
@@ -162,6 +190,7 @@ struct OpenerBench {
             return canReveal;
         });
     Result<editor::AssetKindToken> token;
+    SharedPtr<ui::TextShaper> text;
     SharedPtr<GraphCanvas> canvas;
     SharedPtr<MaterialNodeActions> actions;
     SharedPtr<MaterialNodeOpener> opener;
@@ -345,6 +374,65 @@ TEST(MaterialNodeOpener_OpensAFunctionNode) {
     opening.revealed = {};
     CHECK(!opening.opener->OpenFunctionNode(FixedId(AbsentAssetId), inner));
     CHECK(opening.revealed == Guid{});
+}
+
+// Stats에서 함수 안의 오류를 두 번 누르거나 메뉴를 고르면 그 함수의 노드로 간다. 함수를 열 것이
+// 없으면 부른 노드로만 간다. 함수를 부르지 않은 오류에는 메뉴 항목이 없다.
+TEST(MaterialStatsListing_OpensTheFunctionNode) {
+    using material_diagnosis_test::DiagnosedCall;
+    using material_diagnosis_test::DiagnosedOutput;
+    GraphToolsBench bench;
+    REQUIRE(bench.ok && bench.Open());
+    OpenerBench opening(bench);
+    material_diagnosis_test::DiagnosisBench diagnosed;
+    REQUIRE(opening.ok && diagnosed.ok);
+    // 첫 함수의 출력은 잇지 않았다.
+    REQUIRE(diagnosed.AddCall(FirstFunctionId, {{FirstA, "A"}, {FirstB, "B"}}, FirstResult) &&
+            diagnosed.diagnosis->Update());
+    REQUIRE(diagnosed.diagnosis->ErrorCount() == 1);
+    const material::MaterialInnerSite inner = diagnosed.diagnosis->InnerSite(0);
+    REQUIRE(inner.asset == FixedId(FirstFunctionId).value && !(inner.node == Guid{}));
+
+    editor::MaterialStatsListing listing(opening.canvas);
+    listing.Show(*diagnosed.diagnosis);
+    const auto menuRow = [&](SharedPtr<ui::MenuPanel>& panel) noexcept -> ui::MenuRow* {
+        panel = opening.RowMenu(listing);
+        return panel ? editor::FindMenuRow(panel.Get(), "Go to Node in Function") : nullptr;
+    };
+    SharedPtr<ui::MenuPanel> panel;
+    CHECK(menuRow(panel) == nullptr);
+    listing.OpenDoubleClicked(0);
+    CHECK(opening.opened.IsNull());
+
+    listing.SetOpener(opening.opener);
+    REQUIRE(listing.CanOpen(0));
+    listing.Open(0);
+    CHECK(opening.opened.IsNull());
+    listing.OpenDoubleClicked(0);
+    CHECK(opening.opened == FixedId(FirstFunctionId) &&
+          opening.revealedIn == FixedId(FirstFunctionId) && opening.revealed == inner.node);
+
+    opening.opened = {};
+    opening.revealed = {};
+    ui::MenuRow* row = menuRow(panel);
+    REQUIRE(row != nullptr);
+    row->Invoke();
+    CHECK(opening.opened == FixedId(FirstFunctionId) && opening.revealed == inner.node);
+
+    // 부른 함수를 지우면 이 그래프의 오류다.
+    material_diagnosis_test::DiagnosisBench local;
+    REQUIRE(local.ok &&
+            local.Add(material_diagnosis_test::DiagnosedConstant, "Material.Normalize") &&
+            local.Wire(material_diagnosis_test::DiagnosedConstant, local.nodes.Intern("Result"),
+                       DiagnosedOutput, local.nodes.Intern(material_diagnosis_test::EmissivePin)) &&
+            local.diagnosis->Update());
+    REQUIRE(local.diagnosis->ErrorCount() == 1);
+    CHECK(local.diagnosis->InnerSite(0).IsEmpty());
+    listing.Show(*local.diagnosis);
+    CHECK(menuRow(panel) == nullptr);
+    opening.opened = {};
+    listing.OpenDoubleClicked(0);
+    CHECK(opening.opened.IsNull());
 }
 
 // 이름 있는 재경유의 사용은 선언으로 간다. 접힌 노드는 안을 보이고, 안의 경계 노드는 밖으로

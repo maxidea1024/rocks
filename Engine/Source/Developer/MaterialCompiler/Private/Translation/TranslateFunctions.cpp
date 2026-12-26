@@ -416,7 +416,8 @@ Result<void> Translator::ExpandFunctions() noexcept {
                 if (auto reported =
                         ReportAt(nodegraph::GraphDiagnosticSeverity::Error,
                                  MaterialDiagnosticCode::LayerStackRule, node.id, Name(),
-                                 "Materials can contain only one Material Attribute Layers node.");
+                                 "Materials can contain only one Material Attribute Layers node.",
+                                 MaterialInnerSite{});
                     !reported) {
                     return reported;
                 }
@@ -1183,7 +1184,8 @@ Result<IrValueId> Translator::LowerCallOutput(const nodegraph::GraphNode& node, 
         // 함수 출력 연결 없음은 UE가 PushFunction 뒤에 낸다(ME:14267 — 경로에 그 함수 이름까지).
         if (auto reported = ReportInFunction(
                 nodegraph::GraphDiagnosticSeverity::Error, MaterialDiagnosticCode::MissingInput,
-                node.id, Name(), message.View(), call->sample ? NoInnerFunction : call->snapshot);
+                node.id, Name(), message.View(), call->sample ? NoInnerFunction : call->snapshot,
+                output->id);
             !reported) {
             return Result<IrValueId>::Failure(reported.Error());
         }

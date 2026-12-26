@@ -5,6 +5,7 @@
 #include "MaterialStatsListing.h"
 
 #include "Code/MaterialCodeTab.h"
+#include "GraphTools/MaterialNodeOpener.h"
 #include "MaterialDiagnosis.h"
 
 #include <Core/Move.h>
@@ -40,6 +41,10 @@ constexpr TextLiteral MaterialProblemCountText =
         "{Errors, plural, one {# error} other {# errors}}, {Warnings, plural, one {# warning} "
         "other {# warnings}}");
 constexpr TextLiteral MaterialGoToNodeText = Loc("MaterialEditor.Stats.GoToNode", "Go to Node");
+constexpr TextLiteral MaterialGoToInnerNodeText =
+    Loc("MaterialEditor.Stats.GoToInnerNode", "Go to Node in Function");
+constexpr TextLiteral MaterialOpenFunctionText =
+    Loc("MaterialEditor.Stats.OpenFunction", "Open Function");
 constexpr TextLiteral MaterialShowInCodeText =
     Loc("MaterialEditor.Stats.ShowInCode", "Show in HLSL Code");
 
@@ -51,6 +56,10 @@ MaterialStatsListing::MaterialStatsListing(const SharedPtr<GraphCanvas>& canvas)
 
 void MaterialStatsListing::SetCodeTab(const SharedPtr<MaterialCodeTab>& code) noexcept {
     code_ = WeakPtr<MaterialCodeTab>(code);
+}
+
+void MaterialStatsListing::SetOpener(const SharedPtr<MaterialNodeOpener>& opener) noexcept {
+    opener_ = WeakPtr<MaterialNodeOpener>(opener);
 }
 
 void MaterialStatsListing::Show(const MaterialDiagnosis& diagnosis) noexcept {
@@ -135,6 +144,10 @@ bool MaterialStatsListing::HasNode(usize index) const noexcept {
     return !(diagnosis_->Diagnostics().items[index].node == Guid{});
 }
 
+bool MaterialStatsListing::CanOpenInner(usize index) const noexcept {
+    return !diagnosis_->InnerSite(index).IsEmpty() && opener_.Lock();
+}
+
 bool MaterialStatsListing::CanOpen(usize index) const noexcept {
     return HasNode(index) ? static_cast<bool>(canvas_.Lock())
                           : diagnosis_->SourceLine(index) != 0 && code_.Lock();
@@ -157,6 +170,20 @@ void MaterialStatsListing::Open(usize index) noexcept {
     }
 }
 
+void MaterialStatsListing::OpenDoubleClicked(usize index) noexcept {
+    const SharedPtr<MaterialNodeOpener> opener = opener_.Lock();
+    const material::MaterialInnerSite inner = diagnosis_->InnerSite(index);
+    if (inner.IsEmpty() || !opener) {
+        Open(index);
+        return;
+    }
+
+    // 함수를 열지 못한 까닭은 opener가 알린다. 그때도 부른 노드는 보인다.
+    if (!opener->OpenFunctionNode(AssetId{inner.asset}, inner.node)) {
+        Open(index);
+    }
+}
+
 Text MaterialStatsListing::OpenLabel(usize index) const noexcept {
     return Text(!HasNode(index) && diagnosis_->SourceLine(index) != 0 ? MaterialShowInCodeText
                                                                       : MaterialGoToNodeText);
@@ -164,7 +191,28 @@ Text MaterialStatsListing::OpenLabel(usize index) const noexcept {
 
 void MaterialStatsListing::AddRowMenuEntries(ui::MenuBuilder& menu,
                                              Span<const usize> selected) noexcept {
-    if (diagnosis_ == nullptr || !code_.Lock()) {
+    if (diagnosis_ == nullptr) {
+        return;
+    }
+
+    // 여는 항목은 부른 노드로 간다. 함수 안의 자리는 따로 준다.
+    for (const usize index : selected) {
+        if (!CanOpenInner(index)) {
+            continue;
+        }
+
+        const material::MaterialInnerSite inner = diagnosis_->InnerSite(index);
+        menu.AddEntry(
+            Text(inner.node == Guid{} ? MaterialOpenFunctionText : MaterialGoToInnerNodeText),
+            {.execute = Delegate<void()>::CreateLambda([opener = opener_, inner]() noexcept {
+                 if (const SharedPtr<MaterialNodeOpener> kept = opener.Lock()) {
+                     (void)kept->OpenFunctionNode(AssetId{inner.asset}, inner.node);
+                 }
+             })});
+        break;
+    }
+
+    if (!code_.Lock()) {
         return;
     }
 

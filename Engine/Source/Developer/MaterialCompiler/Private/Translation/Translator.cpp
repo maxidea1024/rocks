@@ -232,6 +232,15 @@ Translator::Translator(Allocator& allocator, const MaterialTranslationInput& inp
       aggregateValues_(allocator), defines_(allocator) {
 }
 
+namespace {
+
+// snapshot의 그래프를 가진 에셋이다. 함수 인스턴스의 그래프는 기반 함수의 것이다.
+Guid GraphOwner(const MaterialGraphSnapshot& snapshot) noexcept {
+    return snapshot.baseAsset == Guid{} ? snapshot.asset : snapshot.baseAsset;
+}
+
+} // namespace
+
 const nodegraph::GraphNode* Translator::FindNode(Guid id) const noexcept {
     const usize* index = nodes_.Find(id);
     return index == nullptr ? nullptr : &graph_->nodes[*index];
@@ -415,12 +424,13 @@ LoweringFn Translator::FindLowering(Name type) const noexcept {
 Result<void> Translator::Report(nodegraph::GraphDiagnosticSeverity severity,
                                 MaterialDiagnosticCode code, Guid node, Name pin,
                                 StringView message) noexcept {
-    return ReportInFunction(severity, code, node, pin, message, NoInnerFunction);
+    return ReportInFunction(severity, code, node, pin, message, NoInnerFunction, Guid{});
 }
 
 Result<void> Translator::ReportInFunction(nodegraph::GraphDiagnosticSeverity severity,
                                           MaterialDiagnosticCode code, Guid node, Name pin,
-                                          StringView message, uint32 innerSnapshot) noexcept {
+                                          StringView message, uint32 innerSnapshot,
+                                          Guid innerNode) noexcept {
     SystemAllocator scratch;
     String text(scratch);
     Guid outer = node;
@@ -429,15 +439,37 @@ Result<void> Translator::ReportInFunction(nodegraph::GraphDiagnosticSeverity sev
         return Result<void>::Failure(moved.Error());
     }
 
+    MaterialInnerSite inner = InnerSiteOf(innerSnapshot == NoInnerFunction ? node : innerNode);
+    if (innerSnapshot != NoInnerFunction && innerNode == Guid{}) {
+        inner.asset = GraphOwner(*snapshots_[innerSnapshot]);
+    }
+
     if (text.IsEmpty()) {
-        return ReportAt(severity, code, outer, moved.Value() ? Name() : pin, message);
+        return ReportAt(severity, code, outer, moved.Value() ? Name() : pin, message, inner);
     }
 
     if (auto built = text.TryAppend(message); !built) {
         return built;
     }
 
-    return ReportAt(severity, code, outer, Name(), text.View());
+    return ReportAt(severity, code, outer, Name(), text.View(), inner);
+}
+
+MaterialInnerSite Translator::InnerSiteOf(Guid node) const noexcept {
+    Guid at = node;
+    for (usize step = 0; step <= syntheticOwners_.Count(); ++step) {
+        const Guid* owner = syntheticOwners_.Find(at);
+        if (owner == nullptr) {
+            break;
+        }
+
+        at = *owner;
+    }
+
+    const ExpandedOrigin* origin = origins_.Find(at);
+    return origin != nullptr
+               ? MaterialInnerSite{GraphOwner(*snapshots_[origin->snapshot]), origin->original}
+               : MaterialInnerSite{};
 }
 
 Result<bool> Translator::DescribeOrigin(Guid node, uint32 innerSnapshot, Guid& outer,
@@ -540,6 +572,7 @@ Result<void> Translator::CollectExpandedSites() noexcept {
 
         MaterialExpandedSite expanded(out_.expandedSites.GetAllocator());
         expanded.site = site;
+        expanded.inner = InnerSiteOf(site);
         if (auto described = DescribeOrigin(site, NoInnerFunction, expanded.node, expanded.path);
             !described) {
             return Result<void>::Failure(described.Error());
@@ -555,7 +588,7 @@ Result<void> Translator::CollectExpandedSites() noexcept {
 
 Result<void> Translator::ReportAt(nodegraph::GraphDiagnosticSeverity severity,
                                   MaterialDiagnosticCode code, Guid node, Name pin,
-                                  StringView message) noexcept {
+                                  StringView message, const MaterialInnerSite& inner) noexcept {
     if (severity == nodegraph::GraphDiagnosticSeverity::Error) {
         failed_ = true;
         ++errorCount_;
@@ -568,6 +601,14 @@ Result<void> Translator::ReportAt(nodegraph::GraphDiagnosticSeverity severity,
         if (item.code == diagnosticCode && item.node == node && item.pin == pin &&
             item.severity == severity && item.message.View() == message) {
             return Result<void>::Success();
+        }
+    }
+
+    if (!inner.IsEmpty()) {
+        const auto index = static_cast<uint32>(out_.diagnostics.items.Size());
+        if (auto added = out_.innerSites.TryPushBack(MaterialDiagnosticInnerSite{index, inner});
+            !added) {
+            return added;
         }
     }
 
@@ -2273,6 +2314,7 @@ Result<void> Translator::Run() noexcept {
     out_.translucencyLightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
     out_.dependencies.Clear();
     out_.expandedSites.Clear();
+    out_.innerSites.Clear();
     out_.samplers = 0;
     out_.interpolants = 0;
     out_.previewComponents = 0;

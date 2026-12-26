@@ -441,7 +441,10 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 - **핀을 채운 Convert.** 노드 메뉴와 Palette에 "Make Vector2"–"Make Vector4"와 "Break Float2"–"Break Float4"가 있다(UE `UMaterialExpressionConvert::RegisterAdditionalMenuActions`). Scalar들을 벡터로 모으거나 벡터를 나누는 핀과 연결을 채운 Convert이고, 노드의 이름은 항목의 이름이다. 핀에서 연 메뉴에는 그 핀과 이을 수 있는 것만 나온다. 구현했다(`MaterialConvertEntries`).
 - **Shading Model.** 8장의 핀 활성 판정이 부르는 함수 안의 노드도 센다(MEP8). 구현했다(`MaterialCalledShadingModels`). 그래프가 바로 부르는 함수와 읽은 함수가 그대로면 다시 걷지 않는다.
 - **Layer Stack의 입력.** `layerInputs`를 채운다. UE `UMaterialExpressionLayerStack::ResolveLayerInputs`다. 고를 수 있는 함수 모두의 입력에서 혼합 전용이 아닌 것을 이름과 타입으로 모은다. 있던 것은 남기고, 없어진 것은 빼고, 타입과 이름 순으로 둔다. 두 목록이 바뀔 때와 머티리얼을 열 때 채운다.
-- **Stats의 오류.** 함수 안의 오류를 두 번 누르면 함수 창을 열고 그 노드로 간다. 지금은 부르는 노드로 간다. 한 번 누르면 지금처럼 부르는 노드를 고른다.
+- **Stats의 오류.** 부르는 함수 안에서 난 오류의 줄을 두 번 누르면 함수 창을 열고 그 노드로 간다. 줄의 메뉴에도 "Go to Node in Function"이 있다. 위치 글을 누르거나 Enter를 치면 전과 같이 부르는 노드를 고른다. UE는 늘 부르는 노드로 간다. 함수 안의 노드를 가리킬 수 없기 때문이다(`HLSLMaterialTranslator.cpp:4394`). 구현했다.
+  - 번역기가 진단과 펼친 노드마다 안쪽 자리(`MaterialInnerSite` — 에셋과 노드)를 함께 낸다. 여러 겹으로 부르면 가장 안쪽 함수다. 함수 인스턴스로 불렀으면 그래프를 가진 부모 함수다.
+  - 함수의 용도가 틀린 오류처럼 노드가 없으면 함수만 열고, 메뉴 항목은 "Open Function"이다.
+  - 함수를 열지 못하면 알리고 부르는 노드로 간다.
 
 ### 15.10 시험과 화면 확인
 
@@ -497,3 +500,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 29 | 2026-12-26 | ME9g: Operator와 Convert의 노드 단추, 연산에 맞춘 입력 수(15.9절). Convert의 성분 잇기를 ME9g에 더함 |
 | 30 | 2026-12-26 | ME9g: Convert의 성분 잇기와 핀을 채운 Convert의 메뉴 항목 구현(15.9절) |
 | 31 | 2026-12-26 | ME9g: 부르는 함수 안의 Shading Model 노드도 셈(8.2절 MEP8, 15.9절) |
+| 32 | 2026-12-26 | ME9g: Stats의 함수 안 오류에서 그 함수의 노드로 감(15.9절) |

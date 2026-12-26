@@ -14,6 +14,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialDiagnosticInnerSite.h>
 #include <MaterialCompiler/MaterialExpandedSite.h>
 #include <MaterialCompiler/MaterialSourceLocation.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
@@ -190,6 +191,11 @@ public:
         return found_.marks[index].View();
     }
 
+    // 진단 index가 난, 부른 함수 안의 자리다. 이 그래프의 노드에서 난 것이면 비었다.
+    const material::MaterialInnerSite& InnerSite(usize index) const noexcept {
+        return found_.innerSites[index];
+    }
+
     // CodeMarks의 첫 줄(1부터)이다(없으면 0).
     uint32 SourceLine(usize index) const noexcept {
         const Span<const MaterialCodeMark> marks = CodeMarks(index);
@@ -238,14 +244,16 @@ private:
     // 한 번 진단한 결과다.
     struct Findings {
         explicit Findings(Allocator& allocator) noexcept
-            : diagnostics(allocator), titles(allocator), marks(allocator), source(allocator),
-              locations(allocator), expandedSites(allocator) {
+            : diagnostics(allocator), titles(allocator), marks(allocator), innerSites(allocator),
+              source(allocator), locations(allocator), expandedSites(allocator) {
         }
 
         nodegraph::GraphDiagnosticList diagnostics;
         Array<String> titles;
         // 진단마다 셰이더 원문의 줄들이다.
         Array<Array<MaterialCodeMark>> marks;
+        // 진단마다 부른 함수 안의 자리다(없으면 비었다).
+        Array<material::MaterialInnerSite> innerSites;
         usize errors = 0;
         Optional<MaterialStatistics> statistics;
         uint32 shaderCount = 0;
@@ -274,9 +282,10 @@ private:
     Result<void> ListOutputs(const NamePool& names, Array<Guid>& out) const noexcept;
     Result<void> ReadStatistics(const material::MaterialTranslation& translation,
                                 Findings& out) const noexcept;
-    // from의 severity 진단을 노드 제목과 함께 out에 더한다.
+    // from의 severity 진단을 노드 제목과 함께 out에 더한다. inner는 함수 안에서 난 from의 진단이다.
     Result<void> Collect(const nodegraph::GraphDocument& document,
                          const nodegraph::GraphDiagnosticList& from,
+                         Span<const material::MaterialDiagnosticInnerSite> inner,
                          Span<const material::MaterialExpandedSite> sites,
                          nodegraph::GraphDiagnosticSeverity severity, Findings& out) const noexcept;
     // 번역한 머티리얼(사슬 끝)이나 함수의 지금 판이다.
@@ -299,7 +308,9 @@ private:
     Result<void> ReadTitle(const nodegraph::GraphReadView& view, const nodegraph::GraphNode& node,
                            nodegraph::GraphNodeTitle& out) const noexcept;
     static Result<void> AddFinding(const nodegraph::GraphDiagnostic& diagnostic, String&& title,
-                                   Span<const MaterialCodeMark> marks, Findings& out) noexcept;
+                                   Span<const MaterialCodeMark> marks,
+                                   const material::MaterialInnerSite& inner,
+                                   Findings& out) noexcept;
     MaterialDiagnosisChange Compare(const Findings& next) const noexcept;
 
     Allocator& allocator_;

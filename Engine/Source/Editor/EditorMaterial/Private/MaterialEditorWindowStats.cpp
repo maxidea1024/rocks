@@ -100,6 +100,7 @@ Result<void> MaterialEditorWindow::BuildStats(const MaterialEditorWindowArgs& ar
     }
 
     stats_ = Move(listing.Value());
+    stats_->SetOpener(opener_);
     statsView_ = Move(view.Value());
     if (args.catalog != nullptr && args.target) {
         auto diagnosis = UniquePtr<MaterialDiagnosis>::TryMake(

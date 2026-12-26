@@ -259,6 +259,8 @@ TEST(MaterialDiagnosis_ShaderErrorsInFunctions) {
     CHECK(error.node == DiagnosedCall && error.graph == NodeAssetsGraph);
     CHECK(error.message.View().StartsWith("(Function "));
     CHECK(error.message.View().EndsWith(") (Node CustomHlsl) line 1: broken"));
+    CHECK((bench.diagnosis->InnerSite(0) ==
+           material::MaterialInnerSite{FixedId(FirstFunctionId).value, DiagnosedCustom}));
     CHECK(!bench.diagnosis->NodeTitle(0).IsEmpty());
 }
 
@@ -284,9 +286,13 @@ TEST(MaterialDiagnosis_SeveralErrorsOnOneNode) {
                        bench.nodes.Intern(OffsetPin)));
     REQUIRE(bench.diagnosis->Update());
     REQUIRE(bench.diagnosis->ErrorCount() == 2);
-    for (const GraphDiagnostic& diagnostic : bench.diagnosis->Diagnostics().items) {
-        CHECK(diagnostic.node == DiagnosedCall);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(bench.diagnosis->Diagnostics().items[index].node == DiagnosedCall);
+        // 잇지 않은 출력은 함수의 것이다.
+        CHECK(bench.diagnosis->InnerSite(index).asset == FixedId(SecondFunctionId).value);
     }
+
+    CHECK(!(bench.diagnosis->InnerSite(0) == bench.diagnosis->InnerSite(1)));
 }
 
 // 함수 인스턴스를 부르면 부모 함수의 변경도 본다.
@@ -296,6 +302,8 @@ TEST(MaterialDiagnosis_FunctionInstanceFollowsItsParent) {
     REQUIRE(bench.AddCall(FunctionInstanceId, {{SecondA, "A"}, {SecondC, "C"}}, SecondExtra));
     REQUIRE(bench.diagnosis->Update());
     REQUIRE(bench.diagnosis->ErrorCount() != 0);
+    // 그래프는 부모 함수의 것이다.
+    CHECK(bench.diagnosis->InnerSite(0).asset == FixedId(SecondFunctionId).value);
     CHECK(!bench.diagnosis->HasDependencyChanges());
 
     REQUIRE(bench.WireFunction(SecondFunctionId, SecondA, SecondExtra));

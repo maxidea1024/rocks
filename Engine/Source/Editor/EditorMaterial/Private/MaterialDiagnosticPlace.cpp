@@ -28,11 +28,11 @@ MaterialDiagnosticSite FindMaterialSite(Span<const material::MaterialExpandedSit
                                         Guid node) noexcept {
     for (const material::MaterialExpandedSite& expanded : sites) {
         if (expanded.site == node) {
-            return {expanded.node, expanded.path.View()};
+            return {expanded.node, expanded.path.View(), expanded.inner};
         }
     }
 
-    return {node, StringView()};
+    return {node, StringView(), {}};
 }
 
 Result<void> ReadMaterialNodeTitle(Allocator& allocator, const MaterialAssetTitles* titles,

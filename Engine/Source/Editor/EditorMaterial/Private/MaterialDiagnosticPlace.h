@@ -49,6 +49,8 @@ MaterialNodePlaceInGraph FindMaterialNode(const nodegraph::GraphDocument& docume
 struct MaterialDiagnosticSite {
     Guid node{};
     StringView path;
+    // 부른 함수 안의 자리다(없으면 비었다).
+    material::MaterialInnerSite inner{};
 };
 
 MaterialDiagnosticSite FindMaterialSite(Span<const material::MaterialExpandedSite> sites,

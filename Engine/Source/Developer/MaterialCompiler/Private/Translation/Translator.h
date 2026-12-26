@@ -444,20 +444,26 @@ private:
     // 함수 용도(Layer·LayerBlend) 규칙 오류를 진단한다(6.12절 MS2e3 — UE ValidateFunctionUsage
     // 문구).
     Result<void> ReportUsageError(const nodegraph::GraphNode& node) noexcept;
-    // 함수 안에서 나는 호출 오류다(UE PushFunction 뒤 — 경로에 innerSnapshot 함수 이름까지 붙인다,
-    // 6.12절 MS2e2 진단 위치). innerSnapshot이 NoInnerFunction이면 Report와 같다.
     // 펼친 사본 node의 가장 바깥 호출 노드(outer)와 호출 경로 접두(path — 호출 경로가 없으면
     // 비었다)를 정한다. 사본이 아니면 outer는 node 자신이고 false다.
     Result<bool> DescribeOrigin(Guid node, uint32 innerSnapshot, Guid& outer,
                                 String& path) const noexcept;
     // 만든 module의 원인 위치 가운데 펼친 사본을 out_.expandedSites에 적는다.
     Result<void> CollectExpandedSites() noexcept;
+    // node가 부른 함수 안의 사본이면 원본의 자리다. 레이어 합성 호출이면 그것을 만든 레이어 노드로
+    // 본다. 머티리얼 그래프의 노드면 비었다.
+    MaterialInnerSite InnerSiteOf(Guid node) const noexcept;
+    // 함수 안에서 나는 호출 오류다(UE PushFunction 뒤 — 경로에 innerSnapshot 함수 이름까지 붙인다,
+    // 6.12절 MS2e2 진단 위치). innerNode는 그 함수의 사본 노드다(0이면 함수 전체). innerSnapshot이
+    // NoInnerFunction이면 Report와 같다.
     Result<void> ReportInFunction(nodegraph::GraphDiagnosticSeverity severity,
                                   MaterialDiagnosticCode code, Guid node, Name pin,
-                                  StringView message, uint32 innerSnapshot) noexcept;
-    // 진단을 그대로 남긴다(Report가 사본 위치를 바꾼 뒤).
+                                  StringView message, uint32 innerSnapshot,
+                                  Guid innerNode) noexcept;
+    // 진단을 그대로 남긴다(Report가 사본 위치를 바꾼 뒤). inner는 함수 안의 자리다.
     Result<void> ReportAt(nodegraph::GraphDiagnosticSeverity severity, MaterialDiagnosticCode code,
-                          Guid node, Name pin, StringView message) noexcept;
+                          Guid node, Name pin, StringView message,
+                          const MaterialInnerSite& inner) noexcept;
     Result<void> BuildIndex() noexcept;
     Result<void> CheckParameterNames() noexcept;
     // 지금 문맥의 진입점 결과를 출력 노드 핀에서 만든다(대기 핀·비활성 핀 진단은 문맥마다 같고
