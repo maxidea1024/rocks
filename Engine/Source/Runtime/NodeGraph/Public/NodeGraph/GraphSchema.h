@@ -192,6 +192,21 @@ public:
                                                 Allocator& allocator,
                                                 Array<uint8>& out) const noexcept;
 
+    // 핀에서 끌어 만드는 새 노드의 속성을 그 핀 from에 맞춘다(Docs/Design/NodeGraph 11.4.7절
+    // GD-V151). properties는 WriteNewNodeProperties가 쓴 Record이고, 고쳐도 같은 schema의
+    // Record여야 한다. 받는 형을 속성으로 정하는 노드(머티리얼의 함수 입력)가 재정의한다. 메뉴를
+    // 거르는 시험 노드에도 부르므로, 맞춘 뒤에 이을 수 있는 종류가 메뉴에 나온다. 기본은 그대로
+    // 둔다.
+    //
+    // 사용 예(도메인 재정의):
+    //   if (type.type != inputType_) { return Result<void>::Success(); }
+    //   ... from.type에 맞는 값을 properties에 쓴다 ...
+    //
+    // 오류: Record 읽기·쓰기, 할당 실패. 실패하면 properties 내용은 정해지지 않는다.
+    virtual Result<void> FitNewNodeToPin(const NodeTypeDescriptor& type, const PinDescriptor& from,
+                                         Allocator& allocator,
+                                         Array<uint8>& properties) const noexcept;
+
     // type 노드의 속성 가운데 노드마다 따로 정하는 최상위 필드 이름이다(저장 식별자, 겹치지 않는
     // 이름). 새 노드의 값이라는 기준이 없으므로 속성 편집 화면이 되돌리기에서 뺀다(Docs/Design/
     // MaterialEditor MED23). 돌려준 배열과 글은 schema 등록 동안 산다. 기본은 없음이다.

@@ -137,11 +137,13 @@ struct GraphActionProbeFailures {
 };
 
 // 새 노드 속성을 out에 채운다(Docs/Design/NodeGraph 7장 개정 40 — schema WriteNewNodeProperties).
-// 속성 struct가 없는 종류는 빈 바이트다. ids가 null이면 시험 노드다. 오류: schema 없음 NotFound,
-// schema 오류, 쓴 Record의 schema가 서술과 다르면 InvalidArgument.
+// 속성 struct가 없는 종류는 빈 바이트다. ids가 null이면 시험 노드다. from이 있으면 그 핀에 맞춘다
+// (GD-V151). 오류: schema 없음 NotFound, schema 오류, 쓴 Record의 schema가 서술과 다르면
+// InvalidArgument.
 Result<void> WriteGraphNewNodeProperties(const GraphReadView& view,
                                          const NodeTypeDescriptor& descriptor, GraphIdSource* ids,
-                                         Allocator& scratch, PropertyRecord& out) noexcept {
+                                         const Optional<PinDescriptor>& from, Allocator& scratch,
+                                         PropertyRecord& out) noexcept {
     out.bytes.Clear();
     if (descriptor.propertiesStruct.high == 0 && descriptor.propertiesStruct.low == 0) {
         return Result<void>::Success();
@@ -152,8 +154,12 @@ Result<void> WriteGraphNewNodeProperties(const GraphReadView& view,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (auto written = schema->WriteNewNodeProperties(view, descriptor, ids, scratch, out.bytes);
-        !written) {
+    auto written = schema->WriteNewNodeProperties(view, descriptor, ids, scratch, out.bytes);
+    if (written && from) {
+        written = schema->FitNewNodeToPin(descriptor, *from, scratch, out.bytes);
+    }
+
+    if (!written) {
         out.bytes.Clear();
         return written;
     }
@@ -165,6 +171,37 @@ Result<void> WriteGraphNewNodeProperties(const GraphReadView& view,
     }
 
     return Result<void>::Success();
+}
+
+// query의 첫 핀의 서술이다. 끈 핀이 없거나, 노드나 핀이 정의에서 사라졌으면 비었다. 오류: 할당
+// 실패.
+Result<Optional<PinDescriptor>> FindDraggedPin(const GraphMenuQuery& query, const Graph& graph,
+                                               Allocator& scratch) noexcept {
+    using Out = Result<Optional<PinDescriptor>>;
+    if (query.fromPins.IsEmpty()) {
+        return Out::Success({});
+    }
+
+    const GraphMenuPin& from = query.fromPins[0];
+    const GraphNode* node = query.view->FindNode(graph, from.pin.node);
+    if (node == nullptr) {
+        return Out::Success({});
+    }
+
+    PinList pins(scratch);
+    if (auto collected = query.view->CollectPins(graph, *node, pins); !collected) {
+        // 읽지 못하는 노드의 핀은 연결 판정이 다룬다.
+        return GraphActionIsResourceError(collected.Error()) ? Out::Failure(collected.Error())
+                                                             : Out::Success({});
+    }
+
+    for (const PinDescriptor& pin : pins.View()) {
+        if (pin.key == from.pin.pin && pin.direction == from.direction) {
+            return Out::Success(pin);
+        }
+    }
+
+    return Out::Success({});
 }
 
 // 호스트가 새 노드의 속성을 고친다(GD-V109). 속성이 없는 종류에는 부르지 않는다. 오류: 처리기의
@@ -185,10 +222,12 @@ Result<void> PrepareNewNode(const GraphNodePrepare* prepare, const GraphNodePrep
                : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
-// 시험 노드의 속성을 채우는 호스트 처리기다(없으면 schema의 첫 값 그대로다).
+// 시험 노드의 속성을 채우는 것이다. 호스트 처리기가 없으면 schema의 첫 값 그대로다.
 struct GraphActionProbeHost {
     const GraphNodePrepare* prepare = nullptr;
     Guid hostItem;
+    // 끈 핀의 서술이다.
+    Optional<PinDescriptor> dragged;
 };
 
 // 시험 노드(문서에 없음)의 핀 가운데 끈 핀과 자동 잇기로 이을 수 있는 것이 있는지다. 할당 밖 판정
@@ -202,8 +241,8 @@ Result<bool> ProbeNodeConnects(const GraphReadView& view, const Graph& graph,
     probe.type = type.descriptor.type;
     probe.typeSchemaVersion = type.descriptor.schemaVersion;
     // 동적 핀이 속성을 읽는 종류도 새 노드와 같은 핀을 내게 속성을 채운다(GD-V45a).
-    auto filled =
-        WriteGraphNewNodeProperties(view, type.descriptor, nullptr, scratch, probe.properties);
+    auto filled = WriteGraphNewNodeProperties(view, type.descriptor, nullptr, host.dragged, scratch,
+                                              probe.properties);
     if (filled) {
         filled = PrepareNewNode(
             host.prepare, {.type = type.descriptor, .hostItem = host.hostItem, .checking = true},
@@ -694,6 +733,11 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
         return Result<void>::Failure(error);
     };
 
+    const auto dragged = FindDraggedPin(query, *graph, scratch);
+    if (!dragged) {
+        return Result<void>::Failure(dragged.Error());
+    }
+
     GraphActionProbeFailures failures;
     for (const RegisteredNodeType* type : types) {
         if (!IsMenuNodeType(registry, *type)) {
@@ -708,7 +752,9 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
 
         if (!query.fromPins.IsEmpty()) {
             auto connects =
-                ProbeNodeConnects(view, *graph, query.fromPins[0], *type, {}, scratch, failures);
+                ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
+                                  {.prepare = nullptr, .hostItem = {}, .dragged = dragged.Value()},
+                                  scratch, failures);
             if (!connects) {
                 return fail(connects.Error());
             }
@@ -764,6 +810,17 @@ Result<void> CollectNodeTypeActions(const NodeTypeRegistry& registry, Name domai
     return Result<void>::Success();
 }
 
+namespace {
+
+// 노드를 채우지 못한 까닭이다. 도는 참조는 호스트가 DependencyFailed로 알린다.
+Result<GraphActionBlock> BlockedByHost(ErrorCode error) noexcept {
+    return error == ErrorCode::DependencyFailed
+               ? Result<GraphActionBlock>::Success(GraphActionBlock::CircularDependency)
+               : Result<GraphActionBlock>::Failure(error);
+}
+
+} // namespace
+
 Result<GraphActionBlock> CheckGraphAction(const GraphMenuQuery& query,
                                           const GraphActionEntry& entry,
                                           Allocator& scratch) noexcept {
@@ -796,7 +853,7 @@ Result<GraphActionBlock> CheckGraphAction(const GraphMenuQuery& query,
 
         PropertyRecord properties(scratch);
         auto filled =
-            WriteGraphNewNodeProperties(view, type->descriptor, nullptr, scratch, properties);
+            WriteGraphNewNodeProperties(view, type->descriptor, nullptr, {}, scratch, properties);
         if (filled) {
             filled = PrepareNewNode(
                 query.prepareNode,
@@ -805,19 +862,25 @@ Result<GraphActionBlock> CheckGraphAction(const GraphMenuQuery& query,
         }
 
         return filled ? Result<GraphActionBlock>::Success(GraphActionBlock::None)
-                      : Result<GraphActionBlock>::Failure(filled.Error());
+                      : BlockedByHost(filled.Error());
+    }
+
+    const auto dragged = FindDraggedPin(query, *graph, scratch);
+    if (!dragged) {
+        return Result<GraphActionBlock>::Failure(dragged.Error());
     }
 
     GraphActionProbeFailures failures;
-    auto connects = ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
-                                      {.prepare = query.prepareNode, .hostItem = entry.hostItem},
-                                      scratch, failures);
+    auto connects = ProbeNodeConnects(
+        view, *graph, query.fromPins[0], *type,
+        {.prepare = query.prepareNode, .hostItem = entry.hostItem, .dragged = dragged.Value()},
+        scratch, failures);
     if (!connects) {
         return Result<GraphActionBlock>::Failure(connects.Error());
     }
 
     if (!connects.Value() && failures.count != 0) {
-        return Result<GraphActionBlock>::Failure(failures.firstError);
+        return BlockedByHost(failures.firstError);
     }
 
     return Result<GraphActionBlock>::Success(connects.Value() ? GraphActionBlock::None
@@ -862,8 +925,13 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
     node.id = id.Value();
     node.type = type->descriptor.type;
     node.typeSchemaVersion = type->descriptor.schemaVersion;
-    if (auto filled =
-            WriteGraphNewNodeProperties(view, type->descriptor, &ids, scratch, node.properties);
+    const auto dragged = FindDraggedPin(query, *graph, scratch);
+    if (!dragged) {
+        return Result<void>::Failure(dragged.Error());
+    }
+
+    if (auto filled = WriteGraphNewNodeProperties(view, type->descriptor, &ids, dragged.Value(),
+                                                  scratch, node.properties);
         !filled) {
         return filled;
     }

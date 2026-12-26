@@ -42,6 +42,12 @@ bool MaterialCallPins::HasChanges(const WatchedFunction& watched) const noexcept
 
 bool MaterialCallPins::HasWork(uint64 revision) const noexcept {
     if (revision == failedRevision_) {
+        for (const EditorPackageStamp& seen : failedStamps_) {
+            if (!SameEditorPackageContent(seen, Stamp(seen.id))) {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -56,6 +62,22 @@ bool MaterialCallPins::HasWork(uint64 revision) const noexcept {
     }
 
     return false;
+}
+
+void MaterialCallPins::RememberFailure(uint64 revision) noexcept {
+    failedRevision_ = revision;
+    failedStamps_.Clear();
+    for (const WatchedFunction& watched : watched_) {
+        bool isKept = failedStamps_.TryPushBack(Stamp(watched.function)).IsOk();
+        for (const EditorPackageStamp& seen : watched.chain) {
+            isKept = isKept && failedStamps_.TryPushBack(Stamp(seen.id)).IsOk();
+        }
+
+        // 적지 못한 함수는 문서가 바뀔 때 다시 본다.
+        if (!isKept) {
+            return;
+        }
+    }
 }
 
 Result<void> MaterialCallPins::ReadChain(WatchedFunction& watched) noexcept {
@@ -149,7 +171,7 @@ Result<void> MaterialCallPins::Collect(GraphViewModel& model) noexcept {
 Result<usize> MaterialCallPins::Update(GraphViewModel& model, uint64 revision) noexcept {
     if (revision != seenRevision_) {
         if (auto collected = Collect(model); !collected) {
-            failedRevision_ = revision;
+            RememberFailure(revision);
             return Result<usize>::Failure(collected.Error());
         }
 
@@ -157,7 +179,12 @@ Result<usize> MaterialCallPins::Update(GraphViewModel& model, uint64 revision) n
     }
 
     auto updated = UpdateDue(model);
-    failedRevision_ = updated ? 0 : revision;
+    if (updated) {
+        failedRevision_ = 0;
+    } else {
+        RememberFailure(revision);
+    }
+
     return updated;
 }
 

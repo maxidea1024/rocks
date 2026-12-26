@@ -123,6 +123,16 @@ Result<void> GraphSchema::WriteNewNodeProperties(const GraphReadView& view,
     return hasProperties ? Result<void>::Failure(ErrorCode::Unsupported) : Result<void>::Success();
 }
 
+Result<void> GraphSchema::FitNewNodeToPin(const NodeTypeDescriptor& type, const PinDescriptor& from,
+                                          Allocator& allocator,
+                                          Array<uint8>& properties) const noexcept {
+    static_cast<void>(type);
+    static_cast<void>(from);
+    static_cast<void>(allocator);
+    static_cast<void>(properties);
+    return Result<void>::Success();
+}
+
 Result<void> GraphSchema::DescribeNodeTitle(const GraphReadView& view, const GraphNode& node,
                                             Allocator& allocator,
                                             GraphNodeTitle& out) const noexcept {

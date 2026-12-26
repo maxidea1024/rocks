@@ -18,6 +18,7 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphCommentAction.h>
 #include <GraphView/GraphPalette.h>
+#include <GraphView/GraphViewModel.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
@@ -51,13 +52,24 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
 
     const NamePool& names = sources.registry.Names();
     auto call = names.TryFind(material::MaterialFunctionCallNodeTypeName);
-    auto domain = names.TryFind(material::MaterialDomainName);
-    if (!call || !domain) {
+    if (!call) {
         Log::Error(LogEditorMaterial,
                    "The material node registry has no {Type} node type; the material editor does "
                    "not open",
                    material::MaterialFunctionCallNodeTypeName);
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 머티리얼과 함수는 쓸 수 있는 노드가 다르다.
+    Name domain;
+    {
+        auto read = canvas.Model() ? canvas.Model()->Read()
+                                   : Result<GraphViewRead>::Failure(ErrorCode::InvalidArgument);
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        domain = read.Value().Document().domain;
     }
 
     auto palette = SharedPtr<MaterialPalette>::TryMake(allocator_, allocator_, shaper);
@@ -82,7 +94,7 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
     palette_ = Move(palette.Value());
     registry_ = &sources.registry;
     favorites_ = sources.favorites;
-    auto started = CollectExpressions(sources, domain.Value());
+    auto started = CollectExpressions(sources, domain);
     if (started) {
         started = ShowExpressions();
     }

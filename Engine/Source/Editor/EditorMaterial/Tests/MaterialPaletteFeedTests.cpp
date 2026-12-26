@@ -54,23 +54,23 @@ constexpr Vec2 FeedMenuPoint{300, 300};
 constexpr usize FeedKeyCount = 21;
 
 struct FeedBench {
-    FeedBench() noexcept
+    explicit FeedBench(StringView domain = "Material") noexcept
         : events(library.env.allocator), document(library.env.allocator),
           layout(library.env.allocator), ids(FeedSeed.high, FeedSeed), app(library.env.allocator),
           bindings(library.env.allocator), favorites(library.env.allocator),
           feed(library.env.allocator), paletteApp(library.env.allocator) {
         auto commands =
             SharedPtr<ui::CommandSet>::TryMake(library.env.allocator, library.env.allocator);
-        ok = library.ok && commands && MakeCanvas();
+        ok = library.ok && commands && MakeCanvas(domain);
         if (ok) {
             nodeCommands = commands.Value();
         }
     }
 
-    // Constant 노드 하나인 머티리얼 그래프를 캔버스로 연다.
-    bool MakeCanvas() noexcept {
+    // Constant 노드 하나인 그래프를 캔버스로 연다.
+    bool MakeCanvas(StringView domain) noexcept {
         Allocator& allocator = library.env.allocator;
-        document.domain = library.Intern("Material");
+        document.domain = library.Intern(domain);
         document.mainGraph = FeedGraph;
         Graph main(allocator);
         main.id = FeedGraph;
@@ -261,6 +261,79 @@ TEST(MaterialPaletteFeed_FollowsTheIndex) {
     CHECK(bench.PaletteLists("MF_Later"));
     REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, {}));
     CHECK(bench.MenuLists("MF_Later"));
+}
+
+// 함수의 입출력 노드는 함수 그래프의 Palette에만 나온다. 즐겨 찾는 것도 그렇다.
+TEST(MaterialPaletteFeed_ListsNodesOfTheGraph) {
+    struct Case {
+        StringView domain;
+        bool isFunction;
+    };
+
+    for (const Case& each : {Case{"Material", false}, Case{"MaterialFunction", true}}) {
+        FeedBench bench(each.domain);
+        REQUIRE(bench.ok);
+        REQUIRE(bench.favorites.Set("Material.FunctionInput", true));
+        REQUIRE(bench.Start());
+        CHECK(bench.PaletteLists("Function Input") == each.isFunction);
+        CHECK(bench.PaletteLists("Function Output") == each.isFunction);
+        CHECK(bench.PaletteLists("Multiply"));
+        const GraphPalette& actions = *bench.feed.Palette()->Actions();
+        usize favorites = 0;
+        for (usize index = 0; index < actions.EntryCount(); ++index) {
+            favorites += actions.EntryAt(index).category == "Favorites" ? 1 : 0;
+        }
+
+        CHECK(favorites == (each.isFunction ? 1u : 0u));
+    }
+}
+
+// 함수 그래프에서는 어느 핀에서 끌어도 Function Input을 만들 수 있고, 그 핀의 종류가 된다.
+TEST(MaterialPaletteFeed_FunctionInputTakesThePin) {
+    constexpr Guid Break{0x4d50, 10};
+    FeedBench bench("MaterialFunction");
+    REQUIRE(bench.ok);
+    REQUIRE(bench.Start());
+    Allocator& allocator = bench.library.env.allocator;
+    const Name type = bench.library.Intern("Material.BreakAttributes");
+    const material::MaterialNodeDefinition* definition = bench.library.catalog.Catalog().Find(type);
+    REQUIRE(definition != nullptr);
+    GraphNode node(allocator);
+    node.id = Break;
+    node.type = type;
+    node.typeSchemaVersion = 1;
+    if (definition->propertiesSchema != nullptr) {
+        auto bytes = NodePropertyWriter(allocator, definition->propertiesSchema()).Finish();
+        REQUIRE(bytes);
+        node.properties.bytes = Move(bytes.Value());
+    }
+
+    NodeLayout place(allocator);
+    place.node = Break;
+    GraphCommandList list(allocator);
+    REQUIRE(list.InsertNode(FeedGraph, node, place));
+    REQUIRE(bench.canvas->Model()->Execute(list, Text(Invariant("Add"))).IsSuccess());
+
+    Name attributes;
+    {
+        auto read = bench.canvas->Model()->Read();
+        REQUIRE(read);
+        const GraphReadView view = read.Value().View();
+        const Graph* graph = view.FindGraph(FeedGraph);
+        PinList pins(allocator);
+        REQUIRE(view.CollectPins(*graph, *view.FindNode(*graph, Break), pins));
+        for (const PinDescriptor& pin : pins.View()) {
+            if (pin.direction == PinDirection::Input) {
+                attributes = pin.key;
+            }
+        }
+    }
+
+    REQUIRE(!attributes.IsNone());
+    const GraphPinRef from[] = {{Break, attributes, PinDirection::Input}};
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, from));
+    CHECK(bench.MenuLists("Function Input"));
+    CHECK(!bench.MenuLists("Multiply"));
 }
 
 // 핀에서 연 메뉴에는 그 핀과 이을 수 있는 함수만 나온다.

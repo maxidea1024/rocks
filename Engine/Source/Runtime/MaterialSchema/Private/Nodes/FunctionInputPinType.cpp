@@ -41,4 +41,52 @@ MaterialPinType FunctionInputPinType(FunctionInputType type) noexcept {
     return MaterialPinType::Any;
 }
 
+Optional<FunctionInputType> FunctionInputTypeForPin(MaterialPinType type) noexcept {
+    switch (type) {
+    case MaterialPinType::Numeric:
+    case MaterialPinType::Float1:
+    case MaterialPinType::Int1:
+    case MaterialPinType::UInt1:
+    case MaterialPinType::Double1:
+    case MaterialPinType::StaticInt:
+        return FunctionInputType::Scalar;
+    case MaterialPinType::Float2:
+    case MaterialPinType::Int2:
+    case MaterialPinType::UInt2:
+    case MaterialPinType::Double2:
+        return FunctionInputType::Vector2;
+    case MaterialPinType::Float3:
+    case MaterialPinType::Int3:
+    case MaterialPinType::UInt3:
+    case MaterialPinType::Double3:
+        return FunctionInputType::Vector3;
+    case MaterialPinType::Float4:
+    case MaterialPinType::Int4:
+    case MaterialPinType::UInt4:
+    case MaterialPinType::Double4:
+        return FunctionInputType::Vector4;
+    case MaterialPinType::Texture2D:
+    case MaterialPinType::TextureAny:
+        return FunctionInputType::Texture2D;
+    case MaterialPinType::Texture2DArray:
+        return FunctionInputType::Texture2DArray;
+    case MaterialPinType::TextureCube:
+        return FunctionInputType::TextureCube;
+    case MaterialPinType::Texture3D:
+        return FunctionInputType::Texture3D;
+    case MaterialPinType::TextureExternal:
+        return FunctionInputType::TextureExternal;
+    case MaterialPinType::Bool:
+        return FunctionInputType::Bool;
+    case MaterialPinType::StaticBool:
+        return FunctionInputType::StaticBool;
+    case MaterialPinType::Surface:
+        return FunctionInputType::Surface;
+    case MaterialPinType::MaterialAttributes:
+        return FunctionInputType::MaterialAttributes;
+    default:
+        return {};
+    }
+}
+
 } // namespace rocks::material

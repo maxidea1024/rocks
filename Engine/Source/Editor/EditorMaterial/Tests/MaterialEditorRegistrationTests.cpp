@@ -418,7 +418,8 @@ TEST(MaterialEditor_RegistersFunctions) {
     CHECK(kind->displayName.SourcePattern() == "Material Function");
     CHECK(!kind->createSection.IsEmpty() && kinds.CanCreate(function));
     CHECK(extensions.AssetEditorName(function) == editor::MaterialEditorName);
-    CHECK(extensions.AssetPreSave().Find(function) != nullptr);
+    // 함수에는 저장할 때 맞출 참조 표가 없다.
+    CHECK(extensions.AssetPreSave().Find(function) == nullptr);
     const Span<const AssetKindRegistry::Creation> creations = kinds.Creations();
     REQUIRE(creations.Size() == 2);
     CHECK(creations[0].desc.displayName.SourcePattern() == "Material Layer");

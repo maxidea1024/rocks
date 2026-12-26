@@ -17,11 +17,36 @@ namespace {
 constexpr StringView CallType = "Material.FunctionCall";
 constexpr Guid NewInput{0x4e46, 1};
 
+// 할당을 한 번 실패시킨다.
+class FailingOnceAllocator final : public Allocator {
+public:
+    explicit FailingOnceAllocator(Allocator& inner) noexcept : inner_(inner) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag) noexcept override {
+        if (failsNext) {
+            failsNext = false;
+            return Result<void*>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return inner_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner_.Deallocate(address);
+    }
+
+    bool failsNext = false;
+
+private:
+    Allocator& inner_;
+};
+
 struct CallPinsBench {
     CallPinsBench() noexcept
-        : pins(tools.nodes.env.allocator, {.packages = *tools.nodes.set,
-                                           .assets = *tools.nodes.assets,
-                                           .applied = &tools.nodes.applied}) {
+        : failing(tools.nodes.env.allocator), pins(failing, {.packages = *tools.nodes.set,
+                                                             .assets = *tools.nodes.assets,
+                                                             .applied = &tools.nodes.applied}) {
     }
 
     // Constant가 두 입력에 이어진, function을 부르는 노드를 더하고 연다.
@@ -92,6 +117,7 @@ struct CallPinsBench {
     }
 
     GraphToolsBench tools;
+    FailingOnceAllocator failing;
     MaterialCallPins pins;
     uint64 revision = 1;
 };
@@ -194,6 +220,20 @@ TEST(MaterialCallPins_KeepsUndoneCallsWhenSaved) {
     CHECK(!bench.pins.HasWork(bench.revision));
 
     REQUIRE(bench.ChangeFunction(FirstFunctionId, FirstA, "Again", FirstResult));
+    CHECK(bench.Update() == 1 && bench.IsCurrent(FirstFunctionId));
+}
+
+// 맞추다가 실패하면 문서와 함수가 그대로인 동안 되풀이하지 않는다. 함수가 바뀌면 다시 한다.
+TEST(MaterialCallPins_RetriesWhenTheFunctionChanges) {
+    CallPinsBench bench;
+    REQUIRE(bench.OpenCall(FirstFunctionId, FirstA, FirstB));
+    REQUIRE(bench.Update() == 0);
+    ++bench.revision;
+    bench.failing.failsNext = true;
+    CHECK(bench.pins.Update(*bench.tools.model, bench.revision).Error() == ErrorCode::OutOfMemory);
+    CHECK(!bench.failing.failsNext && !bench.pins.HasWork(bench.revision));
+    REQUIRE(bench.ChangeFunction(FirstFunctionId, FirstA, "Renamed", FirstResult));
+    CHECK(bench.pins.HasWork(bench.revision));
     CHECK(bench.Update() == 1 && bench.IsCurrent(FirstFunctionId));
 }
 

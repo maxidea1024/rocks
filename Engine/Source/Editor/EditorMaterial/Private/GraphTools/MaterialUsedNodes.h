@@ -50,7 +50,7 @@ struct MaterialNodeIndex {
 
 enum class MaterialNodeUse : uint8 {
     Unused,
-    // 쓰이지 않지만 남기는 노드다: 안의 노드가 쓰이는 접은 노드와 Keep을 부른 노드.
+    // 쓰이지 않지만 남기는 노드다(안의 노드가 쓰이는 접은 노드).
     Kept,
     Used
 };
@@ -75,11 +75,9 @@ public:
     MaterialUsedNodes(const MaterialUsedNodes&) = delete;
     MaterialUsedNodes& operator=(const MaterialUsedNodes&) = delete;
 
-    // 한 번만 부른다. 오류: 할당 실패, 속성 Record 오류.
-    Result<void> Walk(const MaterialGraphChoice& choice = {}) noexcept;
-
-    // 쓰이지 않는 노드 place를 남긴다고 적는다(그 노드를 품은 접은 노드도 남는다). Walk 뒤에 쓴다.
-    void Keep(const MaterialNodeIndex& place) noexcept;
+    // 한 번만 부른다. alsoFrom의 종류인 노드에서도 시작한다. 오류: 할당 실패, 속성 Record 오류.
+    Result<void> Walk(const MaterialGraphChoice& choice = {},
+                      Span<const StringView> alsoFrom = {}) noexcept;
 
     // Walk 뒤에 쓴다.
     MaterialNodeUse UseOf(const MaterialNodeIndex& place) const noexcept {

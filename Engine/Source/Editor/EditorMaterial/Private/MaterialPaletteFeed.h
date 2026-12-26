@@ -87,9 +87,10 @@ public:
     MaterialPaletteFeed(const MaterialPaletteFeed&) = delete;
     MaterialPaletteFeed& operator=(const MaterialPaletteFeed&) = delete;
 
-    // Palette를 만들고 canvas의 노드 메뉴에 잇는다. 오류: 두 번 부르면 AlreadyExists, 등록부에
-    // 머티리얼 도메인이나 함수 호출 종류가 없으면 NotReady(Error 로그), 할당 실패와 목록 모으기
-    // 오류(아무것도 잇지 않은 채다).
+    // Palette를 만들고 canvas의 노드 메뉴에 잇는다. 캔버스에는 모델이 이미 있어야 하고, 그 문서의
+    // 도메인(머티리얼이나 함수)에서 쓸 수 있는 노드만 나온다. 오류: 두 번 부르면 AlreadyExists,
+    // 모델이 없으면 InvalidArgument, 등록부에 함수 호출 종류가 없으면 NotReady(Error 로그), 모델
+    // 읽기, 할당 실패와 목록 모으기 오류(아무것도 잇지 않은 채다).
     Result<void> Start(const Sources& sources, GraphCanvas& canvas,
                        const SharedPtr<ui::TextShaper>& shaper) noexcept;
 

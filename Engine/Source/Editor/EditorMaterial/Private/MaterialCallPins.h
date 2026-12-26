@@ -49,7 +49,8 @@ public:
     };
 
     MaterialCallPins(Allocator& allocator, const Sources& sources) noexcept
-        : allocator_(allocator), sources_(sources), watched_(allocator), handled_(allocator) {
+        : allocator_(allocator), sources_(sources), watched_(allocator), handled_(allocator),
+          failedStamps_(allocator) {
     }
 
     MaterialCallPins(const MaterialCallPins&) = delete;
@@ -62,7 +63,7 @@ public:
     // revision은 model이 보이는 문서의 지금 revision이다. 함수를 읽지 못하면 Warning을, 고칠 수
     // 없는 노드가 있으면 Error를 남기고 그 노드만 그대로 둔다(함수가 바뀌면 다시 본다). 다른
     // 편집이 열려 있으면 아무것도 하지 않고 다음에 다시 한다(HasWork가 참으로 남는다). 오류:
-    // 모델을 읽지 못함, 할당 실패 — 같은 revision에서 되풀이하지 않는다.
+    // 모델을 읽지 못함, 할당 실패 — 문서와 부르는 함수가 그대로면 되풀이하지 않는다.
     Result<usize> Update(GraphViewModel& model, uint64 revision) noexcept;
 
 private:
@@ -91,6 +92,8 @@ private:
     HandledCall* FindHandled(const MaterialNodeAssets::FunctionCall& call) noexcept;
     Result<void> Remember(const MaterialNodeAssets::CallPins& pins) noexcept;
     Result<usize> UpdateDue(GraphViewModel& model) noexcept;
+    // 부르는 함수의 지금 판과 함께 실패를 적는다.
+    void RememberFailure(uint64 revision) noexcept;
 
     // Rewrite가 한 일이다.
     enum class RewriteOutcome : uint8 {
@@ -111,6 +114,8 @@ private:
     uint64 seenRevision_ = 0;
     // 오류로 멈춘 문서 revision이다(0은 없다).
     uint64 failedRevision_ = 0;
+    // 그때 부르던 함수의 판이다.
+    Array<EditorPackageStamp> failedStamps_;
 };
 
 } // namespace rocks::editor

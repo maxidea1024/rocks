@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Optional.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.h>
 
@@ -15,5 +16,14 @@ ROCKS_MATERIALSCHEMA_API bool IsKnownFunctionInputType(int64 value) noexcept;
 // 사용 예:
 //   FunctionInputPinType(FunctionInputType::Vector3); // MaterialPinType::Float3
 ROCKS_MATERIALSCHEMA_API MaterialPinType FunctionInputPinType(FunctionInputType type) noexcept;
+
+// type인 핀과 이을 함수 입력의 종류다(UE FMaterialGraphSchemaAction_NewNode::SetFunctionInputType).
+// 폭이 정해지지 않은 수는 Scalar이고, 어느 텍스처나 받는 핀은 Texture2D다. 함수 입력이 될 수 없는
+// 종류(가상 텍스처, 행렬 등)면 비었다.
+//
+// 사용 예:
+//   FunctionInputTypeForPin(MaterialPinType::Float2); // FunctionInputType::Vector2
+ROCKS_MATERIALSCHEMA_API Optional<FunctionInputType>
+FunctionInputTypeForPin(MaterialPinType type) noexcept;
 
 } // namespace rocks::material

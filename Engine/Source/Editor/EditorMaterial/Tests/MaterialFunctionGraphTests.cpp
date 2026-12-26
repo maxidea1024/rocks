@@ -123,10 +123,14 @@ struct FunctionGraphBench {
     }
 
     bool Remove(Guid node) noexcept {
+        return RemoveIn(NodeAssetsGraph, node);
+    }
+
+    bool RemoveIn(Guid graph, Guid node) noexcept {
         ++revision;
-        return tools.Edit([node](const editor::MaterialGraphEditContext& context,
-                                 GraphCommandList& list) noexcept {
-            return list.RemoveNodes(context.graph, Span<const Guid>(&node, 1));
+        return tools.Edit([graph, node](const editor::MaterialGraphEditContext&,
+                                        GraphCommandList& list) noexcept {
+            return list.RemoveNodes(graph, Span<const Guid>(&node, 1));
         });
     }
 
@@ -177,7 +181,18 @@ TEST(MaterialNodeViewing_StartsWithTheFirstOutput) {
     REQUIRE(bench.Remove(HighOutput));
     viewing.Update();
     CHECK(bench.shown == InnerOutput && viewing.DefaultNode() == InnerOutput);
-    const int32 shows = bench.shows;
+    int32 shows = bench.shows;
+    viewing.Update();
+    CHECK(bench.shows == shows);
+
+    // 다른 출력을 보다가 그것이 첫 출력이 되면 띠가 사라진다.
+    viewing.Toggle(LowOutput);
+    REQUIRE(bench.shown == LowOutput && bench.hasBanner);
+    REQUIRE(bench.RemoveIn(InnerGraph, InnerOutput));
+    viewing.Update();
+    CHECK(viewing.DefaultNode() == LowOutput && viewing.IsViewingDefault());
+    CHECK(bench.shown == LowOutput && !bench.hasBanner);
+    shows = bench.shows;
     viewing.Update();
     CHECK(bench.shows == shows);
 }
@@ -197,7 +212,8 @@ TEST(MaterialEditor_FunctionHomeGoesToTheOutput) {
     CHECK(bench.GoesHome(InnerGraph, InnerOutput));
 }
 
-// 정리는 이어지지 않은 입력을 남긴다. 접은 노드 안에 있으면 접은 노드도 남는다.
+// 정리는 이어지지 않은 입력과 그 Preview에 이은 것을 남긴다. 접은 노드 안에 있으면 접은 노드도
+// 남는다.
 TEST(MaterialUnusedNodes_KeepsFunctionInputs) {
     GraphToolsBench bench;
     REQUIRE(bench.ok);
@@ -206,9 +222,12 @@ TEST(MaterialUnusedNodes_KeepsFunctionInputs) {
             bench.AddCollapsed(InnerGraph, Folded, FoldedIn, FoldedOut) &&
             bench.Add(1, ToolNode(22), InputType) && bench.Add(1, ToolNode(23), ColorType) &&
             bench.AddCollapsed(SecondInnerGraph, ToolNode(24), ToolNode(25), ToolNode(26)) &&
-            bench.Open());
+            bench.Add(0, ToolNode(27), ColorType) &&
+            bench.Wire(0, ToolNode(27), "Result", ToolNode(20), "Preview") && bench.Open());
     CHECK(bench.CleanUp() == 3);
     CHECK(bench.Has(ToolNode(20)) && bench.Has(ToolNode(22)) && bench.Has(Folded));
+    CHECK(bench.Has(ToolNode(27)) &&
+          bench.HasWire(ToolNode(27), "Result", ToolNode(20), "Preview"));
     CHECK(!bench.Has(ToolNode(21)) && !bench.Has(ToolNode(23)) && !bench.Has(ToolNode(24)));
 }
 

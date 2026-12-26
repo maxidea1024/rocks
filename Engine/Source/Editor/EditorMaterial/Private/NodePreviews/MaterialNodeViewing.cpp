@@ -237,12 +237,17 @@ void MaterialNodeViewing::Update() noexcept {
         return;
     }
 
-    // FollowDefault가 노드가 남아 있는지 이미 보았고, 띠도 없다.
+    const uint64 revision = args_.readRevision.Execute();
     if (viewed_ == default_) {
+        // FollowDefault가 노드가 남아 있는지 이미 보았다. 보던 출력이 첫 출력이 됐으면 띠를 지운다.
+        if (!title_.IsEmpty() && revision != seenRevision_) {
+            seenRevision_ = revision;
+            Stop();
+        }
+
         return;
     }
 
-    const uint64 revision = args_.readRevision.Execute();
     const uint64 names = NamesRevision();
     if (revision == seenRevision_ && names == seenNames_) {
         return;

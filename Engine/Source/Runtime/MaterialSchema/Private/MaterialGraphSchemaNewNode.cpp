@@ -12,6 +12,10 @@
 #include <MaterialSchema/MaterialParameterName.h>
 #include <MaterialSchema/MaterialReroute.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputPinType.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
 #include <MaterialSchema/Nodes/Switches/SwitchInput.generated.h>
 #include <MaterialSchema/Nodes/Vectors/VectorsNodeEnums.generated.h>
@@ -34,6 +38,7 @@ constexpr StringView ParameterIdField = "parameterId";
 constexpr StringView ParameterDefaultName = "Param";
 // 함수 입출력 노드의 식별 필드다(UE FunctionInput·FunctionOutput Id — ConditionallyGenerateId).
 constexpr StringView FunctionIdField = "id";
+constexpr StringView FunctionInputTypeField = "inputType";
 
 // 재경유 선언의 이름과 색 필드다(UE Name·NodeColor).
 constexpr StringView RerouteNameField = "name";
@@ -457,6 +462,47 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
     }
 
     out = Move(bytes.Value());
+    return Result<void>::Success();
+}
+
+Result<void> MaterialGraphSchema::FitNewNodeToPin(const nodegraph::NodeTypeDescriptor& type,
+                                                  const nodegraph::PinDescriptor& from,
+                                                  Allocator& allocator,
+                                                  Array<uint8>& properties) const noexcept {
+    const MaterialNodeDefinition* definition = catalog_.Find(type.type);
+    if (definition == nullptr || definition->type != MaterialFunctionInputNodeTypeName ||
+        from.type >= MaterialPinTypeCount) {
+        return Result<void>::Success();
+    }
+
+    const Optional<FunctionInputType> fitting =
+        FunctionInputTypeForPin(static_cast<MaterialPinType>(from.type));
+    if (!fitting) {
+        return Result<void>::Success();
+    }
+
+    const TypeSchema& schema = GeneratedType<FunctionInputProperties>::Schema();
+    auto reader = nodegraph::NodePropertyReader::Open(allocator, properties.View(), schema);
+    if (!reader) {
+        return Result<void>::Failure(reader.Error());
+    }
+
+    nodegraph::NodePropertyWriter writer(allocator, schema);
+    const StringView changed[] = {FunctionInputTypeField};
+    if (auto copied = writer.CopyFieldsExcept(reader.Value(), changed); !copied) {
+        return copied;
+    }
+
+    if (auto written = writer.WriteEnum(FunctionInputTypeField, *fitting); !written) {
+        return written;
+    }
+
+    auto bytes = writer.Finish();
+    if (!bytes) {
+        return Result<void>::Failure(bytes.Error());
+    }
+
+    properties = Move(bytes.Value());
     return Result<void>::Success();
 }
 

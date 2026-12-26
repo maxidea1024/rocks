@@ -4,7 +4,8 @@
 
 #include "MaterialCallGuard.h"
 
-#include <Base/InitializerList.h>
+#include "../GraphTools/MaterialPasteFragment.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <NodeGraph/GraphDocument.h>
@@ -157,21 +158,7 @@ Result<usize> MaterialCallGuard::RemoveCycles(nodegraph::GraphFragment& fragment
             continue;
         }
 
-        const Guid gone = fragment.nodes[index].node.id;
-        for (Array<nodegraph::GraphEdge>* edges : {&fragment.edges, &fragment.externalEdges}) {
-            for (usize edge = edges->Size(); edge-- > 0;) {
-                const nodegraph::GraphEdge& link = (*edges)[edge];
-                if (!(link.fromNode == gone) && !(link.toNode == gone)) {
-                    continue;
-                }
-
-                if (auto dropped = edges->TryRemoveAt(edge); !dropped) {
-                    return Out::Failure(dropped.Error());
-                }
-            }
-        }
-
-        if (auto dropped = fragment.nodes.TryRemoveAt(index); !dropped) {
+        if (auto dropped = RemoveFragmentNode(fragment, index); !dropped) {
             return Out::Failure(dropped.Error());
         }
 

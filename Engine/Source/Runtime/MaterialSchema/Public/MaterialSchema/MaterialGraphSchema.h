@@ -75,6 +75,11 @@ public:
                                         nodegraph::GraphIdSource* ids, Allocator& allocator,
                                         Array<uint8>& out) const noexcept override;
 
+    // 함수 입력의 종류를 끈 핀에 맞춘다(UE SetFunctionInputType). 다른 노드는 그대로다.
+    Result<void> FitNewNodeToPin(const nodegraph::NodeTypeDescriptor& type,
+                                 const nodegraph::PinDescriptor& from, Allocator& allocator,
+                                 Array<uint8>& properties) const noexcept override;
+
     // 파라미터 노드는 parameterName·parameterId, 함수 입출력 노드는 id, 재경유 선언은
     // name·nodeColor다(WriteNewNodeProperties가 ids로 정하는 필드).
     Span<const StringView>

@@ -6,6 +6,7 @@
 
 #include "EditorMaterialLog.h"
 #include "Functions/MaterialCallGuard.h"
+#include "GraphTools/MaterialPasteFragment.h"
 #include "MaterialNodeAssets.h"
 #include "NodeTitles/MaterialAssetTitles.h"
 
@@ -21,7 +22,8 @@
 #include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiFramework/Text/PlainLabel.h>
 
-// 함수 창이 자기를 다시 부르는 호출을 막는 부분이다(Docs/Design/MaterialEditor 15.2절 MED111).
+// 붙일 조각을 고치고, 함수 창이 자기를 다시 부르는 호출을 막는 부분이다(Docs/Design/MaterialEditor
+// 15.2절 MED111, 15.6절).
 namespace rocks::editor {
 
 namespace {
@@ -39,6 +41,8 @@ constexpr TextLiteral CircularApplyText =
 
 Result<void> MaterialEditorWindow::BuildCallGuard(const MaterialEditorWindowArgs& args) noexcept {
     hostWindow_ = args.editor->window;
+    canvas_->SetOnPreparePaste(GraphCanvas::PreparePasteHandler::CreateLambda(
+        [this](nodegraph::GraphFragment& fragment) noexcept { PreparePaste(fragment); }));
     // 머티리얼은 아무도 부르지 않는다.
     if (!IsFunctionWindow()) {
         return Result<void>::Success();
@@ -57,20 +61,44 @@ Result<void> MaterialEditorWindow::BuildCallGuard(const MaterialEditorWindowArgs
 
     callGuard_ = Move(guard.Value());
     nodeAssets_->SetCallGuard(callGuard_.Get());
-    canvas_->SetOnPreparePaste(GraphCanvas::PreparePasteHandler::CreateLambda(
-        [this](nodegraph::GraphFragment& fragment) noexcept {
-            const auto removed = callGuard_->RemoveCycles(fragment);
-            if (!removed) {
-                Log::Error(LogEditorMaterial,
-                           "The pasted function calls could not be checked for a circular "
-                           "dependency ({Error})",
-                           ErrorCodeName(removed.Error()));
-                return;
-            }
-
-            (void)NotifyRefusedCall();
-        }));
     return Result<void>::Success();
+}
+
+void MaterialEditorWindow::PreparePaste(nodegraph::GraphFragment& fragment) noexcept {
+    Result<usize> left = Result<usize>::Success(0);
+    {
+        auto read = model_->Read();
+        left = read ? MoveFragmentToDomain(read.Value().Registry(), read.Value().Document().domain,
+                                           fragment)
+                    : Result<usize>::Failure(read.Error());
+    }
+
+    if (!left) {
+        Log::Error(LogEditorMaterial,
+                   "The copied nodes could not be prepared for pasting ({Error})",
+                   ErrorCodeName(left.Error()));
+        return;
+    }
+
+    if (left.Value() != 0) {
+        Log::Warning(LogEditorMaterial,
+                     "{Count} copied node(s) were not pasted because this graph cannot use them",
+                     left.Value());
+    }
+
+    if (!callGuard_) {
+        return;
+    }
+
+    if (const auto removed = callGuard_->RemoveCycles(fragment); !removed) {
+        Log::Error(LogEditorMaterial,
+                   "The pasted function calls could not be checked for a circular "
+                   "dependency ({Error})",
+                   ErrorCodeName(removed.Error()));
+        return;
+    }
+
+    (void)NotifyRefusedCall();
 }
 
 bool MaterialEditorWindow::NotifyRefusedCall() noexcept {

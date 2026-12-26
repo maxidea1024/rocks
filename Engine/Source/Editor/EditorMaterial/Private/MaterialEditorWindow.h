@@ -31,6 +31,7 @@ struct FieldValue;
 
 namespace rocks::nodegraph {
 
+struct GraphFragment;
 class NodeTypeRegistry;
 struct GraphTextContext;
 
@@ -418,9 +419,11 @@ private:
     Result<void> RegisterPreviewScene(const MaterialEditorWindowArgs& args,
                                       ui::DockManager& area) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
-    // 함수 창이면 자기를 다시 부르는 호출을 막는다(MaterialEditorWindowCallGuard.cpp —
-    // nodeAssets_와 캔버스를 만든 뒤).
+    // 붙일 조각을 고치게 하고, 함수 창이면 자기를 다시 부르는 호출을 막는다
+    // (MaterialEditorWindowCallGuard.cpp — nodeAssets_와 캔버스를 만든 뒤).
     Result<void> BuildCallGuard(const MaterialEditorWindowArgs& args) noexcept;
+    // 다른 종류의 그래프에서 복사한 조각을 이 그래프의 것으로 바꾸고, 붙일 수 없는 노드를 뺀다.
+    void PreparePaste(nodegraph::GraphFragment& fragment) noexcept;
     // 호출을 거절했으면 한 번 알린다. 알렸으면 참이다.
     bool NotifyRefusedCall() noexcept;
     // 그래프가 자기를 다시 부르면 적용하지 않을 까닭이다. 오류: 그래프를 읽지 못함, 할당 실패.

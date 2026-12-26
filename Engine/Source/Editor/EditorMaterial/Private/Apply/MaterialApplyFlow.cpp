@@ -137,6 +137,7 @@ void MaterialApplyFlow::Stop() noexcept {
     hold_.Reset();
     readErrors_ = {};
     readName_ = {};
+    readRefusal_ = {};
     preferences_ = nullptr;
 }
 

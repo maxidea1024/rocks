@@ -106,7 +106,8 @@ MaterialUsedNodes::MaterialUsedNodes(const nodegraph::GraphReadView& view,
     }
 }
 
-Result<void> MaterialUsedNodes::Walk(const MaterialGraphChoice& choice) noexcept {
+Result<void> MaterialUsedNodes::Walk(const MaterialGraphChoice& choice,
+                                     Span<const StringView> alsoFrom) noexcept {
     choice_ = choice;
     followsPins_ = !(choice == MaterialGraphChoice{});
     usize count = 0;
@@ -122,9 +123,17 @@ Result<void> MaterialUsedNodes::Walk(const MaterialGraphChoice& choice) noexcept
         return sized;
     }
 
+    Array<Name> starts(allocator_);
+    for (const StringView& type : alsoFrom) {
+        if (auto added = starts.TryPushBack(FindUsedName(names_, type)); !added) {
+            return added;
+        }
+    }
+
     for (usize graph = 0; graph < graphs_.Size(); ++graph) {
         for (usize node = 0; node < graphs_[graph].nodes.Size(); ++node) {
-            if (!IsRoot(graphs_[graph].nodes[node].type)) {
+            const Name type = graphs_[graph].nodes[node].type;
+            if (!IsRoot(type) && (type.IsNone() || !starts.Contains(type))) {
                 continue;
             }
 
@@ -254,13 +263,6 @@ Result<void> MaterialUsedNodes::Reach(const MaterialNodeIndex& place, Name pin) 
 }
 
 // graph를 가진 접은 노드를 바깥까지 남긴다.
-void MaterialUsedNodes::Keep(const MaterialNodeIndex& place) noexcept {
-    if (UseOf(place) == MaterialNodeUse::Unused) {
-        uses_[starts_[place.graph] + place.node] = MaterialNodeUse::Kept;
-        KeepOwners(place.graph);
-    }
-}
-
 void MaterialUsedNodes::KeepOwners(usize graph) noexcept {
     while (IsInner(graph)) {
         const Optional<MaterialNodeIndex> owner = OwnerOf(graph);

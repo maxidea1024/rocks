@@ -1,9 +1,9 @@
 #include "MaterialUnusedNodes.h"
 
-#include "../Functions/MaterialFunctionOutputs.h"
 #include "MaterialUsedNodes.h"
 
 #include <Core/Text/NamePool.h>
+#include <MaterialSchema/MaterialGraphTypes.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphReadView.h>
@@ -58,21 +58,15 @@ Result<usize> BuildMaterialCleanUp(const nodegraph::GraphReadView& view,
         return Out::Success(0);
     }
 
+    // 함수의 입력은 부르는 쪽의 핀이다. 쓰이지 않아도 남긴다. Preview에 이은 것은 부르는 쪽의
+    // 기본값이 될 수 있어 함께 남긴다.
+    const StringView kept[] = {material::MaterialFunctionInputNodeTypeName};
     MaterialUsedNodes used(view, catalog, allocator);
-    if (auto walked = used.Walk(); !walked) {
+    if (auto walked = used.Walk({}, kept); !walked) {
         return Out::Failure(walked.Error());
     }
 
     const Array<nodegraph::Graph>& graphs = view.Document().graphs;
-    // 함수의 입력은 부르는 쪽의 핀이다. 쓰이지 않아도 남긴다.
-    for (usize graph = 0; graph < graphs.Size(); ++graph) {
-        for (usize node = 0; node < graphs[graph].nodes.Size(); ++node) {
-            if (IsMaterialFunctionInput(view.Registry().Names(), graphs[graph].nodes[node].type)) {
-                used.Keep({graph, node});
-            }
-        }
-    }
-
     usize removed = 0;
     Array<Guid> doomed(allocator);
     for (usize graph = 0; graph < graphs.Size(); ++graph) {

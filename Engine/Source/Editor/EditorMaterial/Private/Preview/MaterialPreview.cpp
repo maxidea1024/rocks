@@ -59,6 +59,9 @@ constexpr TextLiteral MaterialPreviewFunctionNoFileText =
 constexpr TextLiteral MaterialPreviewFunctionReferenceText =
     Loc("MaterialEditor.Preview.FunctionMissingReference",
         "This material function cannot be previewed because it uses a missing asset.");
+constexpr TextLiteral MaterialPreviewFunctionReadOnlyText =
+    Loc("MaterialEditor.Preview.FunctionReadOnly",
+        "This material function cannot be previewed because it is read-only.");
 constexpr TextLiteral MaterialPreviewFunctionText =
     Loc("MaterialEditor.Preview.FunctionFailed",
         "This material function cannot be previewed. See the Output Log for details.");
@@ -115,6 +118,8 @@ Text ProblemText(MaterialPreviewProblem problem) noexcept {
         return Text(MaterialPreviewFunctionNoFileText);
     case MaterialPreviewProblem::FunctionMissingReference:
         return Text(MaterialPreviewFunctionReferenceText);
+    case MaterialPreviewProblem::FunctionReadOnly:
+        return Text(MaterialPreviewFunctionReadOnlyText);
     case MaterialPreviewProblem::FunctionFailed:
         return Text(MaterialPreviewFunctionText);
     case MaterialPreviewProblem::Mesh:
@@ -362,6 +367,7 @@ MaterialPreviewProblem MaterialPreview::FunctionProblem() const noexcept {
     case UnshownEditsReason::MissingReference:
         return MaterialPreviewProblem::FunctionMissingReference;
     case UnshownEditsReason::ReadOnly:
+        return MaterialPreviewProblem::FunctionReadOnly;
     case UnshownEditsReason::None:
         break;
     }

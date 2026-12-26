@@ -1,4 +1,5 @@
 #include "../Private/Functions/MaterialCallGuard.h"
+#include "../Private/GraphTools/MaterialPasteFragment.h"
 #include "MaterialNodeAssetsTestBench.h"
 
 #include <Base/Compiler.h>
@@ -122,6 +123,16 @@ TEST(MaterialCallGuard_RefusesInNodes) {
     Array<uint8> properties = nodes.Record(CallType);
     CHECK(!nodes.FillNew(CallType, FixedId(SecondFunctionId), properties));
     CHECK(bench.guard.TakeRefusal() && !bench.guard.TakeRefusal());
+    // 놓을 수 있는지 볼 때도 막히지만, 거절로 적지 않는다(나중 편집이 까닭을 잘못 알린다).
+    properties = nodes.Record(CallType);
+    NodeTypeDescriptor call;
+    call.type = nodes.Intern(CallType);
+    CHECK(
+        nodes.assets
+            ->FillNew({.type = call, .hostItem = FixedId(SecondFunctionId).value, .checking = true},
+                      properties)
+            .Error() == ErrorCode::DependencyFailed);
+    CHECK(!bench.guard.TakeRefusal());
     properties = nodes.Record(CallType);
     CHECK(nodes.FillNew(CallType, FixedId(FirstFunctionId), properties));
     CHECK(nodes.PinCount(properties.View(), true) == 2 && !bench.guard.TakeRefusal());
@@ -135,12 +146,12 @@ TEST(MaterialCallGuard_RefusesInNodes) {
     CHECK(!bench.guard.TakeRefusal());
 
     // Details에서 바꾸면 노드가 그대로다.
-    const Guid call[] = {CallNode};
+    const Guid changed[] = {CallNode};
     const usize edges = nodes.EdgeCount();
-    CHECK(nodes.Change(call, "function", FixedId(FunctionInstanceId)).Error() ==
+    CHECK(nodes.Change(changed, "function", FixedId(FunctionInstanceId)).Error() ==
           ErrorCode::DependencyFailed);
     CHECK(bench.guard.TakeRefusal() && nodes.EdgeCount() == edges);
-    CHECK(nodes.Change(call, "function", FixedId(TwinFunctionId)));
+    CHECK(nodes.Change(changed, "function", FixedId(TwinFunctionId)));
     CHECK(!bench.guard.TakeRefusal());
 
     // 떼면 막지 않는다.
@@ -177,6 +188,50 @@ TEST(MaterialCallGuard_RemovesFromPaste) {
 
     const auto again = bench.guard.RemoveCycles(fragment);
     CHECK(again && again.Value() == 0 && !bench.guard.TakeRefusal());
+}
+
+// 머티리얼에서 복사한 것을 함수에 붙이고 그 반대도 된다. 그 그래프에 없는 종류만 연결과 함께
+// 빠진다.
+TEST(MaterialPasteFragment_MovesBetweenMaterialAndFunction) {
+    GuardBench bench;
+    REQUIRE(bench.nodes.ok);
+    NodeAssetsBench& nodes = bench.nodes;
+    const NodeTypeRegistry& registry = nodes.catalog.Registry();
+    const Name materialDomain = nodes.Intern("Material");
+    const Name functionDomain = nodes.Intern("MaterialFunction");
+    GraphFragment fragment(nodes.env.allocator);
+    fragment.domain = functionDomain;
+    REQUIRE(bench.AddTo(fragment, InnerCall, "Material.FunctionInput",
+                        nodes.Record("Material.FunctionInput")));
+    REQUIRE(bench.AddTo(fragment, SecondInnerCall, "Material.Add", nodes.Record("Material.Add")));
+    REQUIRE(
+        bench.AddTo(fragment, FreeNode, "Material.Constant", nodes.Record("Material.Constant")));
+    const Name result = nodes.Intern("Result");
+    REQUIRE(fragment.edges.TryPushBack(
+        NodeAssetsBench::Edge(InnerCall, result, SecondInnerCall, nodes.Intern("A"))));
+    REQUIRE(fragment.edges.TryPushBack(
+        NodeAssetsBench::Edge(FreeNode, result, SecondInnerCall, nodes.Intern("B"))));
+
+    auto left = editor::MoveFragmentToDomain(registry, functionDomain, fragment);
+    CHECK(left && left.Value() == 0 && fragment.nodes.Size() == 3);
+    left = editor::MoveFragmentToDomain(registry, materialDomain, fragment);
+    REQUIRE(left && left.Value() == 1);
+    CHECK(fragment.domain == materialDomain && fragment.nodes.Size() == 2);
+    REQUIRE(fragment.edges.Size() == 1);
+    CHECK(fragment.edges[0].fromNode == FreeNode);
+    left = editor::MoveFragmentToDomain(registry, functionDomain, fragment);
+    CHECK(left && left.Value() == 0 && fragment.domain == functionDomain);
+
+    // 머티리얼 그래프가 아닌 조각과 모르는 종류는 붙이기가 다룬다.
+    const Name other = nodes.Intern("SoundGraph");
+    fragment.domain = other;
+    left = editor::MoveFragmentToDomain(registry, materialDomain, fragment);
+    CHECK(left && left.Value() == 0 && fragment.domain == other);
+    fragment.domain = functionDomain;
+    fragment.nodes[0].node.type = nodes.Intern("Material.NoSuchNode");
+    left = editor::MoveFragmentToDomain(registry, materialDomain, fragment);
+    CHECK(left && left.Value() == 0 && fragment.nodes.Size() == 2);
+    CHECK(editor::RemoveFragmentNode(fragment, 2).Error() == ErrorCode::InvalidArgument);
 }
 
 // 적용하기 전에 그래프에서 도는 호출을 찾는다. 부르는 쪽이 나중에 바뀌어도 찾는다.

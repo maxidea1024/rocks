@@ -50,10 +50,11 @@ enum class MaterialPreviewProblem : uint8 {
     // 보일 방법이 없는 도메인이다(Post Process 등). 도형을 숨긴다(기본 머티리얼을 자기 머티리얼로
     // 오해하지 않게).
     Domain,
-    // 함수의 미리보기를 쓸 수 없다: 저장한 적이 없다, 가리키는 에셋이 없다, 그 밖. 함수는 그대로
-    // 그릴 수 없어 도형은 기본 머티리얼로 보인다.
+    // 함수의 미리보기를 쓸 수 없다: 저장한 적이 없다, 가리키는 에셋이 없다, 읽기 전용이다, 그 밖.
+    // 함수는 그대로 그릴 수 없어 도형은 기본 머티리얼로 보인다.
     FunctionNoFile,
     FunctionMissingReference,
+    FunctionReadOnly,
     FunctionFailed,
     // 메시를 찾거나 로드하지 못했다.
     Mesh,

@@ -14,6 +14,7 @@
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.h>
 #include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.h>
@@ -1504,6 +1505,67 @@ TEST(MaterialNewNodeProperties_FunctionPinNames) {
     CHECK(MakeMaterialFunctionPinName(node.view, node.env.catalog, "Material.Constant", "A", {}, {},
                                       node.env.allocator, made)
               .Error() == ErrorCode::InvalidArgument);
+}
+
+// 핀에서 끌어 만든 함수 입력은 그 핀의 종류다. 다른 값과 다른 노드는 그대로다.
+TEST(MaterialNewNodeProperties_FunctionInputFollowsPin) {
+    struct Expected {
+        MaterialPinType pin;
+        FunctionInputType input;
+    };
+
+    constexpr Expected Pins[] = {
+        {MaterialPinType::Numeric, FunctionInputType::Scalar},
+        {MaterialPinType::Float2, FunctionInputType::Vector2},
+        {MaterialPinType::Double3, FunctionInputType::Vector3},
+        {MaterialPinType::Float4, FunctionInputType::Vector4},
+        {MaterialPinType::TextureAny, FunctionInputType::Texture2D},
+        {MaterialPinType::TextureCube, FunctionInputType::TextureCube},
+        {MaterialPinType::StaticBool, FunctionInputType::StaticBool},
+        {MaterialPinType::MaterialAttributes, FunctionInputType::MaterialAttributes},
+        {MaterialPinType::Surface, FunctionInputType::Surface},
+        // 함수 입력이 될 수 없는 종류면 첫 값 그대로다.
+        {MaterialPinType::TextureVirtual, FunctionInputType::Vector3},
+        {MaterialPinType::Any, FunctionInputType::Vector3},
+    };
+    constexpr StringView Type = "Material.FunctionInput";
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    const Name domain = node.env.function.Domain();
+    const nodegraph::RegisteredNodeType* registered =
+        node.env.registry.FindNodeType(domain, node.env.Intern(Type));
+    REQUIRE(registered != nullptr);
+    bool written = false;
+    for (const Expected& expected : Pins) {
+        nodegraph::SeededGraphIdSource ids(0x4e4e5040ull, Guid{0x4e4e50, 10});
+        Array<uint8> bytes = node.Write(node.env.function, Type, &ids, written);
+        REQUIRE(written);
+        nodegraph::PinDescriptor from;
+        from.type = static_cast<nodegraph::PinTypeId>(expected.pin);
+        REQUIRE(node.env.function.FitNewNodeToPin(registered->descriptor, from, node.env.allocator,
+                                                  bytes));
+        auto reader = nodegraph::NodePropertyReader::Open(node.env.allocator, bytes.View(),
+                                                          node.PropertiesOf(Type));
+        REQUIRE(reader);
+        const auto kind =
+            reader.Value().ReadInteger("inputType", static_cast<int64>(FunctionInputType::Vector3));
+        const auto name = reader.Value().ReadText("inputName");
+        const auto id = reader.Value().ReadGuid("id", Guid{});
+        REQUIRE(kind && name && id);
+        CHECK(kind.Value() == static_cast<int64>(expected.input));
+        CHECK(name.Value() == "In" && !(id.Value() == Guid{}));
+    }
+
+    const nodegraph::RegisteredNodeType* other =
+        node.env.registry.FindNodeType(domain, node.env.Intern("Material.FunctionOutput"));
+    REQUIRE(other != nullptr);
+    Array<uint8> bytes = node.Write(node.env.function, "Material.FunctionOutput", nullptr, written);
+    REQUIRE(written);
+    const usize size = bytes.Size();
+    nodegraph::PinDescriptor from;
+    from.type = static_cast<nodegraph::PinTypeId>(MaterialPinType::Float1);
+    CHECK(node.env.function.FitNewNodeToPin(other->descriptor, from, node.env.allocator, bytes));
+    CHECK(bytes.Size() == size);
 }
 
 // 새 재경유 선언은 겹치지 않는 이름과 id가 정하는 색을 받는다(MaterialEditor 13.6절 MED79). 시험

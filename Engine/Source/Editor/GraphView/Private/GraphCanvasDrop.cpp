@@ -23,6 +23,8 @@ constexpr TextLiteral DropAlreadyPlacedHint =
     Loc("GraphView.Drop.AlreadyPlaced", "Only one {Name} node is allowed");
 constexpr TextLiteral DropNoConnectionHint =
     Loc("GraphView.Drop.NoConnection", "{Name} cannot be connected to this pin");
+constexpr TextLiteral DropCircularHint =
+    Loc("GraphView.Drop.Circular", "{Name} would cause a circular dependency");
 constexpr TextLiteral DropUnreadableHint =
     Loc("GraphView.Drop.Unreadable", "{Name} could not be read");
 
@@ -95,6 +97,8 @@ ui::DragOverReply GraphCanvas::OnActionDragOver(GraphActionDragOperation& drag,
         drag.SetVerdict(verdict, named(DropAlreadyPlacedHint));
     } else if (block.Value() == nodegraph::GraphActionBlock::NoConnection) {
         drag.SetVerdict(verdict, named(DropNoConnectionHint));
+    } else if (block.Value() == nodegraph::GraphActionBlock::CircularDependency) {
+        drag.SetVerdict(verdict, named(DropCircularHint));
     } else {
         verdict = ui::DragOverReply::Accept;
         drag.SetVerdict(verdict);

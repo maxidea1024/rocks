@@ -128,6 +128,16 @@ Result<void> CopyOtherFields(Allocator& allocator, const MaterialNodeDefinition&
     return writer.CopyFieldsExcept(reader.Value(), except);
 }
 
+// 도는 호출이면 DependencyFailed다. 판정만 하고 거절을 적지 않는다.
+Result<void> RefuseCycle(const Result<bool>& callsBack) noexcept {
+    if (!callsBack) {
+        return Result<void>::Failure(callsBack.Error());
+    }
+
+    return callsBack.Value() ? Result<void>::Failure(ErrorCode::DependencyFailed)
+                             : Result<void>::Success();
+}
+
 Result<void> FinishProperties(const NodePropertyWriter& writer, Array<uint8>& properties) noexcept {
     auto record = writer.Finish();
     if (!record) {
@@ -601,7 +611,7 @@ Result<void> MaterialNodeAssets::FillNew(const nodegraph::GraphNodePrepareArgs& 
     Result<void> filled =
         fits.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
     if (filled && callGuard_ != nullptr) {
-        filled = callGuard_->Check(item);
+        filled = args.checking ? RefuseCycle(callGuard_->CallsBack(item)) : callGuard_->Check(item);
     }
 
     if (filled) {
