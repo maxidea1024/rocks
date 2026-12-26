@@ -43,10 +43,11 @@
 3. 메시: 쿠킹 데이터에 Polyte가 있고 루트 page가 상주한다.
 4. 컴포넌트: `disallowNanite`·`forceDisableNanite`가 거짓이다.
 5. 머티리얼(모든 섹션): 도메인 Surface, 블렌드 Opaque 또는 Masked, 셰이딩 모델에 Single Layer Water가 없고, 하늘(Is Sky) 머티리얼이 아니다. 하늘은 Rocks에서 자기 pass로 그리기 때문이다(UE 조건에는 없는 이름 붙인 차이). 머티리얼이 아직 준비되지 않은 섹션이 있으면 준비될 때까지 거짓이다. Masked는 `render.polyte.allow_masked`(기본 켬)이거나 컴포넌트의 `forceNaniteForMasked`가 참이다.
+6. 정적 조명: 라이트맵이 없다. 라이트맵은 아직 보통 메시의 base pass만 읽는다(Renderer 30.6.1절 RS7e6이 이 조건을 없앤다. UE Nanite는 라이트맵을 읽는다).
 
 `virtualizedGeometryOverride` 머티리얼이 있으면 Polyte로 그릴 때 그 머티리얼을 쓴다(UE `NaniteOverrideMaterial`). 5번 판정도 그 머티리얼로 한다.
 
-한 view에서 어떤 인스턴스가 Polyte인지는 view와 무관한 조건(1·3·4·5)과 view 조건(2)으로 나눈다. 같은 프레임에 Deferred view는 Polyte로, Forward+ view는 대체 메시로 같은 인스턴스를 그릴 수 있다. 그래서 GPU Scene 항목에는 두 표현이 함께 있고, CPU 가시성 V1과 보통 메시 그리기 목록은 view마다 Polyte 인스턴스를 뺀다.
+한 view에서 어떤 인스턴스가 Polyte인지는 view와 무관한 조건(1·3·4·5·6)과 view 조건(2)으로 나눈다. 같은 프레임에 Deferred view는 Polyte로, Forward+ view는 대체 메시로 같은 인스턴스를 그릴 수 있다. 그래서 GPU Scene 항목에는 두 표현이 함께 있고, CPU 가시성 V1과 보통 메시 그리기 목록은 view마다 Polyte 인스턴스를 뺀다.
 
 조건이 바뀌어도(머티리얼 교체, 컴포넌트 필드 변경) 화면에서 사라지는 프레임이 없어야 한다. 루트 page가 아직 올라오지 않았으면 대체 메시로 그린다.
 

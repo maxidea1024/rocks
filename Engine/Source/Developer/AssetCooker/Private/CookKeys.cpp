@@ -1,4 +1,5 @@
 #include <AssetCooker/CookKeys.h>
+#include <AssetCooker/CookHardEdges.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
@@ -11,7 +12,7 @@ namespace {
 
 using NodeMap = HashMap<AssetId, uint32, SeededHash<AssetId>>;
 
-// SCC 묶음 판정에 쓰는 "아직 어느 묶음도 아님" 표지다.
+// SCC 묶음 판정에 쓰는 "아직 어느 묶음도 아님" 마커다.
 constexpr uint32 NoComponent = NumericLimits<uint32>::Max();
 
 // 계산 상태다. 진단 push의 할당 실패는 error_에 두고 계속한다(CookTargets와 같은 방식).
@@ -95,7 +96,8 @@ private:
         Keep(out_.diagnostics.TryPushBack(CookDiagnostic{code, false, asset, related, 0, error}));
     }
 
-    // 영역 표는 색인 항목 수만큼 미리 잡았다(영역 ⊆ 색인의 고유 항목) — 넣기는 할당하지 않는다.
+    // 영역 테이블은 색인 항목 수(가상 항목 포함)만큼 미리 잡았다(영역 ⊆ 색인의 고유 항목) — 넣기는
+    // 할당하지 않는다.
     void AddNode(const AssetIndexEntry& entry) noexcept {
         auto inserted = map_.Insert(entry.id, static_cast<uint32>(nodes_.Size()));
         if (inserted.Value() == InsertOutcome::Inserted) {
@@ -106,7 +108,7 @@ private:
 
     // Build 영역 = 대상(먼저 — 노드 번호 = 대상 번호) ∪ Build 간선으로 닿는 에셋.
     Result<void> CollectDomain() noexcept {
-        const usize capacity = request_.index->Count();
+        const usize capacity = request_.index->Count() + request_.index->DerivedCount();
         if (auto reserved = nodes_.TryReserve(capacity); !reserved) {
             return reserved;
         }
@@ -213,7 +215,8 @@ private:
         return Result<void>::Success();
     }
 
-    // kind 간선(대상이 노드 limit 미만인 것만)으로 CSR을 만든다.
+    // kind 간선(대상이 노드 limit 미만인 것만)으로 CSR을 만든다. Hard는 선언한 파생 에셋을
+    // 포함한다.
     Result<void> BuildGraph(PackageDependencyKind kind, usize limit, Array<uint32>& first,
                             Array<uint32>& targets) const noexcept {
         if (auto sized = first.TryResize(limit + 1); !sized) {
@@ -222,15 +225,26 @@ private:
 
         for (usize at = 0; at < limit; ++at) {
             first[at] = static_cast<uint32>(targets.Size());
+            auto add = [&](AssetId dependency) noexcept -> Result<void> {
+                const uint32* node = map_.Find(dependency);
+                return node == nullptr || *node >= limit ? Result<void>::Success()
+                                                         : targets.TryPushBack(*node);
+            };
+            if (kind == PackageDependencyKind::Hard) {
+                if (auto added = ForEachHardCookEdge(*request_.index, *nodes_[at], add); !added) {
+                    return added;
+                }
+
+                continue;
+            }
+
             for (const PackageDependencyEntry& dependency : nodes_[at]->dependencies) {
-                const uint32* node =
-                    dependency.kind == kind ? map_.Find(dependency.asset) : nullptr;
-                if (node == nullptr || *node >= limit) {
+                if (dependency.kind != kind) {
                     continue;
                 }
 
-                if (auto pushed = targets.TryPushBack(*node); !pushed) {
-                    return pushed;
+                if (auto added = add(dependency.asset); !added) {
+                    return added;
                 }
             }
         }
@@ -303,7 +317,7 @@ private:
             return built;
         }
 
-        // 묶음 표지는 노드마다 하나이고 번호는 Build·Hard 두 단계에서 이어 쓴다(다시 비우지
+        // 묶음 마커는 노드마다 하나이고 번호는 Build·Hard 두 단계에서 이어 쓴다(다시 비우지
         // 않는다).
         if (auto sized = component_.TryResize(count); !sized) {
             return sized;
@@ -366,7 +380,8 @@ private:
         writer.WriteDigest(out_.typeTable);
         writer.WriteDigest(request_.profileSettings);
         // export 클래스 기본값(A5c): 타입마다 TypeId·유무 상태(0 = 레코드 있음, 1 = 레코드 없는
-        // 타입)·cooked 지문(있을 때만). 표에 없거나 실패한 타입은 CheckClassDefaults가 먼저 걸렀다.
+        // 타입)·cooked 지문(있을 때만). 테이블에 없거나 실패한 타입은 CheckClassDefaults가 먼저
+        // 걸렀다.
         writer.WriteList(entry.exportTypes.Size());
         for (TypeId type : entry.exportTypes) {
             const CookClassDefaults* row = defaults_->Find(type);
@@ -384,7 +399,7 @@ private:
         return key.Value();
     }
 
-    // 대상의 export 클래스가 모두 기본값 표에 있고 실패가 아닌지 본다(아니면 진단 — 미등록
+    // 대상의 export 클래스가 모두 기본값 테이블에 있고 실패가 아닌지 본다(아니면 진단 — 미등록
     // UnsupportedVersion·레코드 실패 InvalidClassDefaults, 그 대상은 cookKey가 없다).
     bool CheckClassDefaults(const AssetIndexEntry& entry) noexcept {
         bool usable = true;
@@ -513,11 +528,11 @@ private:
     Array<uint8> cookFailed_;
     Array<ContentHash> cookLocal_;
     Array<ContentHash> cookKeys_;
-    // SCC 구성원 표지(묶음 번호)와 다음 번호다.
+    // SCC 구성원 마커(묶음 번호)와 다음 번호다.
     Array<uint32> component_;
     uint32 stamp_ = 0;
     ErrorCode error_ = ErrorCode::None;
-    // 클래스 기본값 표다(요청의 것, 없으면 ownDefaults_).
+    // 클래스 기본값 테이블이다(요청의 것, 없으면 ownDefaults_).
     const CookClassDefaultsTable* defaults_ = nullptr;
     CookClassDefaultsTable ownDefaults_;
 };
@@ -563,7 +578,7 @@ Result<void> BuildCookClassDefaults(Allocator& allocator, TypeRegistry& types,
         return visited;
     }
 
-    // 표 찾기는 GuidLess 이진 탐색이다(ForEachClassDefaults 순서에 기대지 않는다).
+    // 테이블 찾기는 GuidLess 이진 탐색이다(ForEachClassDefaults 순서에 기대지 않는다).
     algo::Sort(out.rows.View(),
                [](const CookClassDefaults& left, const CookClassDefaults& right) noexcept {
                    return GuidLess(left.type, right.type);

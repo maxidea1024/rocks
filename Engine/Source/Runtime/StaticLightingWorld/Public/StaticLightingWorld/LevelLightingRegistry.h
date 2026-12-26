@@ -33,8 +33,9 @@
 //   다르거나 로드·Validate가 실패하면 Warning 뒤 올리지 않는다(그 Level은 미구움으로 그린다).
 // - 내리기: Removing에서 Unregistering을 알린 뒤 사본·lease·요청을 놓는다. Deinitialize는 알리지
 //   않고 모두 놓는다.
-// - 다시 굽기: LightingDataChanged에서 Unregistering을 알리고 옛 자료를 놓은 뒤, 옛 판이 상주에서
-//   내려가면 새 판을 읽어 Registered를 알린다. 그동안 그 Level은 미구움으로 그린다. AssetManager는
+// - 다시 굽기: LightingDataChanged에서 Unregistering을 알리고 옛 자료를 놓은 뒤, 옛 자료와 그 atlas
+//   텍스처가 모두 상주에서 내려가면 새 판을 읽어 Registered를 알린다. 텍스처 하나라도 남으면 새
+//   자료가 옛 텍스처와 함께 읽히기 때문이다. 그동안 그 Level은 미구움으로 그린다. AssetManager는
 //   쥔 곳이 있는 에셋을 바꾸지 않으므로 다른 곳이 모두 놓을 때까지 기다린다(14.16.3절).
 // - 쿠킹한 스트리밍 레벨: 로더가 읽어 둔 조명 몫을 Level이 가지고 온다(LightingPartPayload —
 //   14.17절). 에셋을 요청하지 않고 Adopted에서 바로 올리며, 표는 복사하지 않고 몫을 그대로 쓴다.
@@ -163,6 +164,36 @@ public:
 
     LevelLightingRegistryStats Stats() const noexcept;
 
+    // 이미 있는 객체의 찾기 결과가 달라졌을 수 있을 때마다 커지는 번호다: 자료를 올리거나 내렸을
+    // 때와 유효성 판정이 바뀌었을 때다. listener를 걸지 않고 프레임마다 비교하는 쪽이 쓴다.
+    // 스트리밍 셀의 몫은 CellRevision이 센다. 자기 자료가 없는 인스턴스 Level이나 셀이 편입되거나
+    // 빠질 때는 오르지 않는다(새 객체는 만들 때 묻는다).
+    //
+    // 사용 예(렌더 장면 — 게임 lane, 프레임마다):
+    //   if (registry->ChangeRevision() != seen) { seen = registry->ChangeRevision(); Refresh(); }
+    uint64 ChangeRevision() const noexcept {
+        return changeRevision_;
+    }
+
+    // 스트리밍 셀의 몫을 올리거나 내릴 때마다 커지는 번호다. 셀의 몫은 그 셀의 객체만 쓰므로 다른
+    // 객체의 찾기 결과는 그대로다.
+    uint64 CellRevision() const noexcept {
+        return cellRevision_;
+    }
+
+    // 자료가 올라 있는 Level마다 visitor(ObjectHandle level, uint64 serial,
+    // Span<const LightingAtlasTextures> atlases, bool isCell)을 올린 순서대로 부른다. isCell은
+    // 스트리밍 셀의 몫인지다. visitor 안에서 등록부를 바꾸지 않는다.
+    template <class Visitor>
+    void ForEachRegistered(Visitor&& visitor) const noexcept {
+        for (usize index = 0; index < data_.Size(); ++index) {
+            const LevelData& data = *data_[index];
+            if (data.state == DataState::Registered) {
+                visitor(data.level, data.registration, data.Atlases(), data.isCell);
+            }
+        }
+    }
+
     // 준비 callback이 잡는 공유 통지 창이다(구현 세부 — 등록부가 사라진 뒤 온 callback이 확인한다).
     struct Inbox {
         LevelLightingRegistry* owner = nullptr;
@@ -194,7 +225,8 @@ private:
     // Level 하나의 자료다. 주소가 고정되어(UniquePtr) 찾기 결과가 가리킨다.
     struct LevelData {
         explicit LevelData(Allocator& allocator) noexcept
-            : instances(allocator), lights(allocator), volumes(allocator), atlases(allocator)
+            : instances(allocator), lights(allocator), volumes(allocator), atlases(allocator),
+              staleTextures(allocator)
 #if ROCKS_WITH_EDITOR_DATA
               ,
               lightAnswers(allocator)
@@ -244,6 +276,10 @@ private:
         Array<LightBakeLightEntry> lights;
         Array<VolumeLightmapEntry> volumes;
         Array<LightingAtlasTextures> atlases;
+        // 올릴 때마다 새로 매기는 번호다(찾기 결과의 serial).
+        uint64 registration = 0;
+        // 새 판을 읽기 전에 상주에서 내려가야 하는 옛 atlas 텍스처다.
+        Array<AssetId> staleTextures;
 #if ROCKS_WITH_EDITOR_DATA
         // Lights()와 같은 순서다.
         Array<LightAnswer> lightAnswers;
@@ -285,11 +321,17 @@ private:
     Result<LevelData*> PushData(ObjectHandle level) noexcept;
     // data를 찾기 대상으로 만든다.
     void MarkRegistered(LevelData& data) noexcept;
+    // data가 올라오거나 내려갔다. 그 몫을 세는 번호를 올린다.
+    void RaiseRevision(const LevelData& data) noexcept;
     // 자료를 얻기 시작한다(상주면 바로 올리고, 아니면 요청). 새 판을 기다리는 곳이 있으면
     // StartFresh와 같다.
     void Start(LevelData& data) noexcept;
     // 상주한 판은 옛것이므로, 내려가기를 기다려 요청한다.
     void StartFresh(LevelData& data) noexcept;
+    // data와 옛 텍스처 가운데 아직 상주한 첫 에셋이다(없으면 null id). 오류: IsReplaceable 오류.
+    Result<AssetId> FindHeldAsset(const LevelData& data) const noexcept;
+    // data가 쓰던 atlas 텍스처를 out에 더한다. 거짓이면 할당 실패다.
+    static bool CollectStaleTextures(const LevelData& data, Array<AssetId>& out) noexcept;
     void Request(LevelData& data) noexcept;
     void OnReplaceable(ObjectHandle level, uint64 serial) noexcept;
     // data가 기다리는 상태를 벗어난다. 기다리는 수를 고친다.
@@ -363,6 +405,9 @@ private:
     Array<InstanceLevel> instanceLevels_;
     Array<ChangeListenerEntry> listeners_;
     uint64 nextSerial_ = 1;
+    uint64 changeRevision_ = 0;
+    uint64 cellRevision_ = 0;
+    uint64 nextRegistration_ = 1;
     LevelLightingRegistryStats stats_;
 #if ROCKS_WITH_EDITOR_DATA
     // 굽기 키(Guid 꼴) → 광원 컴포넌트다. lightComponentsBuilt_일 때 lightRevision_의 것이다.

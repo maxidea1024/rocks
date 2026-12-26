@@ -768,6 +768,55 @@ TEST(RenderLightTable_FirstDirectionalLight) {
     CHECK(table.FirstDirectionalLight() == &table.Desc(2));
 }
 
+// 직접광을 구운 directional은 조명 목록과 대표 directional에서 빠지고 대기 광원으로는
+// 남는다(30.6.6절 RS7e1).
+TEST(RenderLightTable_BakedSunLightsOnlyTheSky) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    RenderLightDesc baked = DirectionalLight(5);
+    baked.atmosphereSunLightIndex = 0;
+    baked.directLightingBaked = true;
+    const RenderLightAdd adds[] = {{Light(0), baked}, {Light(1), DirectionalLight(1)}};
+    SceneChangeList changes;
+    changes.lightAdds = adds;
+    Apply(table, changes);
+    ViewLights visible(allocator);
+    REQUIRE(table.GatherViewLights(MakeOrthographicView(), visible));
+    REQUIRE(visible.directional.Size() == 1u);
+    CHECK(visible.directional[0] == 1u);
+    CHECK(table.FirstDirectionalLight() == &table.Desc(1));
+    CHECK(table.AtmosphereLight(0) == &table.Desc(0));
+
+    // 자료가 내려가면 다시 비춘다.
+    baked.directLightingBaked = false;
+    const render::RenderLightUpdate updates[] = {{Light(0), baked}};
+    SceneChangeList unbaked;
+    unbaked.lightUpdates = updates;
+    Apply(table, unbaked);
+    REQUIRE(table.GatherViewLights(MakeOrthographicView(), visible));
+    REQUIRE(visible.directional.Size() == 2u);
+    CHECK(visible.directional[0] == 0u);
+    CHECK(table.FirstDirectionalLight() == &table.Desc(0));
+}
+
+// 구운 조명이 바뀌면(captureRevision) 장면을 찍는 sky light만 다시 찍는다.
+TEST(RenderLightTable_SkyRecaptureFollowsLighting) {
+    render::RenderSkyLightDesc before;
+    before.present = true;
+    render::RenderSkyLightDesc after = before;
+    CHECK(render::SameSkyLightCapture(before, after));
+    after.captureRevision = 1;
+    CHECK(!render::SameSkyLightCapture(before, after));
+    before.realTimeCapture = true;
+    after.realTimeCapture = true;
+    CHECK(render::SameSkyLightCapture(before, after));
+    before.realTimeCapture = false;
+    after.realTimeCapture = false;
+    before.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    after.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    CHECK(render::SameSkyLightCapture(before, after));
+}
+
 // 시험 12: 지정 cube sky light는 cube가 있을 때만 있고 실시간 갱신·capture 노출·capture 위치의
 // 대기·안개 상수가 없다(같은 장면의 CapturedScene sky는 둘 다 있다 — 대조). cube가 null이면 sky
 // light 없음이다(게임 lane이 원인을 Warning으로 남겼다 — 30.3절 RS7b5b).

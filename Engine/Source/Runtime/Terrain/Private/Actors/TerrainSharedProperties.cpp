@@ -1,4 +1,4 @@
-// 지형 공유 속성 표·복사·덮어쓰기 표지 토글·region transform 맞춤(Docs/Design/Terrain 2.2절
+// 지형 공유 속성 테이블·복사·덮어쓰기 마커 토글·region transform 맞춤(Docs/Design/Terrain 2.2절
 // TN2b2a·TN2b2b1).
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Collision/BodyCollisionDefaults.generated.h>
@@ -7,6 +7,9 @@
 #include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.generated.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/Render/TerrainPerLodMaterial.generated.h>
+#include <Terrain/Render/TerrainPerQualityFloat.generated.h>
+#include <Terrain/Render/TerrainQualityValue.generated.h>
 
 #include "../TerrainLog.h"
 
@@ -21,6 +24,7 @@
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
 #include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Object/ValueCopy.h>
 #include <Object/ValueSame.h>
 #include <World/Lights/LightingChannels.generated.h>
@@ -31,8 +35,8 @@ namespace rocks {
 
 namespace {
 
-// 공유 속성 목록이다(TerrainProxy 선언 순서 — 2.5절 표의 TN2b 몫). 공개 표와 비교·쓰기 표를 이 한
-// 목록에서 만들어 이름과 멤버가 어긋날 수 없게 한다. X(필드, 종류).
+// 공유 속성 목록이다(TerrainProxy 선언 순서 — 2.5절 테이블의 TN2b 몫). 공개 테이블과 비교·쓰기
+// 테이블을 이 한 목록에서 만들어 이름과 멤버가 어긋날 수 없게 한다. X(필드, 종류).
 #define ROCKS_TERRAIN_SHARED_PROPERTIES_ALL(X)                                                     \
     X(terrainGuid, Inherited)                                                                      \
     X(componentSizeQuads, Inherited)                                                               \
@@ -44,6 +48,10 @@ namespace {
     X(lodDistributionSetting, Inherited)                                                           \
     X(lodGroupKey, Inherited)                                                                      \
     X(lodBlendRange, Inherited)                                                                    \
+    X(useScalableLodSettings, Inherited)                                                           \
+    X(scalableLod0ScreenSize, Inherited)                                                           \
+    X(scalableLod0DistributionSetting, Inherited)                                                  \
+    X(scalableLodDistributionSetting, Inherited)                                                   \
     X(targetLayers, Inherited)                                                                     \
     X(castShadow, Overridable)                                                                     \
     X(castDynamicShadow, Overridable)                                                              \
@@ -62,6 +70,10 @@ namespace {
     X(maxDrawDistance, Overridable)                                                                \
     X(negativeZBoundsExtension, Overridable)                                                       \
     X(positiveZBoundsExtension, Overridable)                                                       \
+    X(terrainMaterial, Overridable)                                                                \
+    X(terrainHoleMaterial, Overridable)                                                            \
+    X(perLodOverrideMaterials, Overridable)                                                        \
+    X(useDynamicMaterialInstance, Overridable)                                                     \
     X(defaultPhysicalMaterial, Overridable)                                                        \
     X(collisionMipLevel, Overridable)                                                              \
     X(simpleCollisionMipLevel, Overridable)                                                        \
@@ -71,8 +83,8 @@ namespace {
 // 에디터 데이터 빌드에만 있는 공유 속성이다(UE WITH_EDITORONLY_DATA).
 #define ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(X) X(maxPaintedLayersPerComponent, Overridable)
 
-// 표 항목 하나의 비교·쓰기다. 비교는 편집 시스템의 같은 값 규칙(ValueSame — 실수는 비트 같음)이고
-// 쓰기는 깊은 복사(TryCopyValue — 실패하면 대상이 그대로)다.
+// 테이블 항목 하나의 비교·쓰기다. 비교는 편집 시스템의 같은 값 규칙(ValueSame — 실수는 비트
+// 같음)이고 쓰기는 깊은 복사(TryCopyValue — 실패하면 대상이 그대로)다.
 struct TerrainSharedPropertyOps {
     bool (*same)(const TerrainProxy& left, const TerrainProxy& right) noexcept;
     Result<void> (*assign)(TerrainProxy& target, const TerrainProxy& source,
@@ -94,7 +106,7 @@ Result<void> TerrainSharedAssign(TerrainProxy& target, const TerrainProxy& sourc
 #define ROCKS_TERRAIN_SHARED_OPS(field, kind)                                                      \
     {&TerrainSharedSame<&TerrainProxy::field>, &TerrainSharedAssign<&TerrainProxy::field>},
 
-// 공개 표다.
+// 공개 테이블이다.
 constexpr TerrainSharedProperty TerrainSharedPropertyTable[] = {
     ROCKS_TERRAIN_SHARED_PROPERTIES_ALL(ROCKS_TERRAIN_SHARED_ENTRY)
 #if ROCKS_WITH_EDITOR_DATA
@@ -102,7 +114,7 @@ constexpr TerrainSharedProperty TerrainSharedPropertyTable[] = {
 #endif
 };
 
-// 공개 표와 같은 순서의 비교·쓰기 표다.
+// 공개 테이블과 같은 순서의 비교·쓰기 테이블이다.
 constexpr TerrainSharedPropertyOps TerrainSharedPropertyOpsTable[] = {
     ROCKS_TERRAIN_SHARED_PROPERTIES_ALL(ROCKS_TERRAIN_SHARED_OPS)
 #if ROCKS_WITH_EDITOR_DATA
@@ -129,14 +141,14 @@ struct TerrainSharedCopy {
     ObjectHandle terrain{};
     // 쓰기 사본의 allocator다(region 객체 allocator — 객체 값과 같은 수명).
     Allocator* allocator = nullptr;
-    // 표 순서의 이름 토큰이다(registry pool에 없으면 None — 어느 region도 그 이름을 표시하지
+    // 테이블 순서의 이름 토큰이다(registry pool에 없으면 None — 어느 region도 그 이름을 표시하지
     // 않았다).
     Name names[TerrainSharedPropertyCount]{};
 };
 
-// 표 순서의 덮어쓰기 표지 이름 토큰을 registry 이름 pool에서 찾는다. pool에 없는 이름(NotFound)은
-// 어느 region도 표시하지 않은 것이라 None으로 둔다. 그 밖의 실패는 표지를 읽을 수 없다는 뜻이라
-// Error 로그와 함께 돌려준다(표지를 무시하면 덮어쓴 값을 덮는다).
+// 테이블 순서의 덮어쓰기 마커 이름 토큰을 registry 이름 pool에서 찾는다. pool에 없는
+// 이름(NotFound)은 어느 region도 표시하지 않은 것이라 None으로 둔다. 그 밖의 실패는 마커를 읽을 수
+// 없다는 뜻이라 Error 로그와 함께 돌려준다(마커를 무시하면 덮어쓴 값을 덮는다).
 Result<void> TerrainSharedLookupNames(ObjectRegistry& registry,
                                       Name (&names)[TerrainSharedPropertyCount]) noexcept {
     const NamePool* pool = registry.Names();
@@ -202,6 +214,30 @@ bool TerrainSharedDiffers(void* user, ObjectHandle object, uint32 objectIndex) n
     return !differs || differs.Value();
 }
 
+// regions 가운데 하나라도 쓸 필드를 fields(테이블 순서)에 표시한다. 편집 항목은 이 필드만이다 —
+// undo 기록이 region마다 항목 수만큼 값을 담는다.
+Result<void> TerrainSharedFindDiffering(const TerrainSharedCopy& copy,
+                                        Span<const ObjectHandle> regions,
+                                        bool (&fields)[TerrainSharedPropertyCount]) noexcept {
+    World& world = *copy.world;
+    return world.With<Terrain>(copy.terrain, [&](Terrain& owner) noexcept -> Result<void> {
+        for (const ObjectHandle handle : regions) {
+            auto compared = world.With<TerrainRegion>(handle, [&](TerrainRegion& region) noexcept {
+                for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
+                    fields[index] = fields[index] ||
+                                    (TerrainSharedCopies(copy, region, index) &&
+                                     !TerrainSharedPropertyOpsTable[index].same(region, owner));
+                }
+            });
+            if (!compared) {
+                return compared;
+            }
+        }
+
+        return Result<void>::Success();
+    });
+}
+
 EditWrite TerrainSharedWrite(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
     (void)objectIndex;
     const auto& copy = *static_cast<const TerrainSharedCopy*>(user);
@@ -248,34 +284,34 @@ EditWrite TerrainSharedWrite(void* user, ObjectHandle object, uint32 objectIndex
     return written.Value();
 }
 
-// 표에 없는 이름의 색인이다.
+// 테이블에 없는 이름의 색인이다.
 constexpr usize TerrainSharedNoIndex = TerrainSharedPropertyCount;
 
-// 덮어쓰기 표지 필드 이름이다.
+// 덮어쓰기 마커 필드 이름이다.
 constexpr StringView TerrainSharedOverrideField = "overriddenSharedProperties";
 
-// 표지 토글 한 번의 상태다(EditObjects 콜백이 받는다).
+// 마커 토글 한 번의 상태다(EditObjects 콜백이 받는다).
 struct TerrainSharedOverride {
     World* world = nullptr;
     ObjectHandle terrain{};
     // 쓰기 사본의 allocator다(region 객체 allocator).
     Allocator* allocator = nullptr;
-    // 표지 필드의 표 색인과 이름 토큰이다.
+    // 마커 필드의 테이블 색인과 이름 토큰이다.
     usize index = 0;
     Name name{};
     bool overridden = false;
-    // 표 순서의 이름 토큰이다(넣을 자리 찾기 — pool에 없으면 None).
+    // 테이블 순서의 이름 토큰이다(넣을 자리 찾기 — pool에 없으면 None).
     Name names[TerrainSharedPropertyCount]{};
 };
 
-// 이름의 표 색인이다(FindTerrainSharedProperty 규칙 — 없으면 TerrainSharedNoIndex).
+// 이름의 테이블 색인이다(FindTerrainSharedProperty 규칙 — 없으면 TerrainSharedNoIndex).
 usize TerrainSharedIndexOf(StringView name) noexcept {
     const TerrainSharedProperty* found = FindTerrainSharedProperty(name);
     return found == nullptr ? TerrainSharedNoIndex
                             : static_cast<usize>(found - TerrainSharedPropertyTable);
 }
 
-// 표지 하나의 표 색인이다(표에 없는 이름은 TerrainSharedNoIndex — 맨 뒤로 본다).
+// 마커 하나의 테이블 색인이다(테이블에 없는 이름은 TerrainSharedNoIndex — 맨 뒤로 본다).
 usize TerrainSharedMarkIndex(const TerrainSharedOverride& state, Name marked) noexcept {
     for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
         if (state.names[index] != Name{} && state.names[index] == marked) {
@@ -286,8 +322,8 @@ usize TerrainSharedMarkIndex(const TerrainSharedOverride& state, Name marked) no
     return TerrainSharedNoIndex;
 }
 
-// 붙이기는 표지가 없는 region, 떼기는 표지가 있거나 값이 주인과 다른 region이 바뀐다(UE 떼기는
-// 표지와 관계없이 주인 값을 복사한다 — 바뀔 것이 없는 region만 뺀다).
+// 붙이기는 마커가 없는 region, 떼기는 마커가 있거나 값이 주인과 다른 region이 바뀐다(UE 떼기는
+// 마커와 관계없이 주인 값을 복사한다 — 바뀔 것이 없는 region만 뺀다).
 bool TerrainSharedOverrideDiffers(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
     (void)objectIndex;
     const auto& state = *static_cast<const TerrainSharedOverride*>(user);
@@ -306,7 +342,7 @@ bool TerrainSharedOverrideDiffers(void* user, ObjectHandle object, uint32 object
     return !differs || differs.Value();
 }
 
-// 표지를 표 순서 자리에 넣는다(표 순서상 뒤에 오는 첫 이름 앞).
+// 마커를 테이블 순서 자리에 넣는다(테이블 순서상 뒤에 오는 첫 이름 앞).
 EditWrite TerrainSharedAddMark(const TerrainSharedOverride& state, TerrainRegion& region) noexcept {
     EditWrite result;
     Array<Name>& marks = region.overriddenSharedProperties;
@@ -328,7 +364,7 @@ EditWrite TerrainSharedAddMark(const TerrainSharedOverride& state, TerrainRegion
     return result;
 }
 
-// 주인 값을 쓴 뒤 표지를 모두 뺀다(값 쓰기가 실패하면 아무것도 쓰지 않는다).
+// 주인 값을 쓴 뒤 마커를 모두 뺀다(값 쓰기가 실패하면 아무것도 쓰지 않는다).
 EditWrite TerrainSharedRemoveMark(const TerrainSharedOverride& state, const Terrain& owner,
                                   TerrainRegion& region) noexcept {
     EditWrite result;
@@ -381,8 +417,8 @@ EditWrite TerrainSharedOverrideWrite(void* user, ObjectHandle object, uint32 obj
     return written.Value();
 }
 
-// 표지 없는 region의 떼기 쓰기다: 값 필드만 주인 값으로 쓴다(표지 필드는 이 편집의 항목이 아니라
-// 건드리지 않는다). 나눈 뒤 표지가 생겼으면 쓰지 않고 Busy와 Error 로그다(기록 밖 변경을 막는다).
+// 마커 없는 region의 떼기 쓰기다: 값 필드만 주인 값으로 쓴다(마커 필드는 이 편집의 항목이 아니라
+// 건드리지 않는다). 나눈 뒤 마커가 생겼으면 쓰지 않고 Busy와 Error 로그다(기록 밖 변경을 막는다).
 EditWrite TerrainSharedCopyWrite(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
     (void)objectIndex;
     const auto& state = *static_cast<const TerrainSharedOverride*>(user);
@@ -476,7 +512,8 @@ Span<const TerrainSharedProperty> TerrainSharedProperties() noexcept {
 
 namespace {
 
-// 표 항목마다의 TerrainProxy 필드 id다(표 순서 — 필드가 없으면 0 id, 시험이 왕복으로 막는다).
+// 테이블 항목마다의 TerrainProxy 필드 id다(테이블 순서 — 필드가 없으면 0 id, 시험이 왕복으로
+// 막는다).
 struct TerrainSharedFieldIds {
     Guid ids[TerrainSharedPropertyCount]{};
 };
@@ -564,7 +601,16 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
         return Result<EditOutcome>::Failure(looked.Error());
     }
 
+    bool differing[TerrainSharedPropertyCount] = {};
+    if (auto found = TerrainSharedFindDiffering(copy, regions, differing); !found) {
+        return Result<EditOutcome>::Failure(found.Error());
+    }
+
     for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
+        if (!differing[index]) {
+            continue;
+        }
+
         const StringView name = TerrainSharedPropertyTable[index].name;
         if (auto parsed = ParsePropertyPath(lease.Value(), name, paths[index]); !parsed) {
             Log::Error(terrain::LogTerrain,
@@ -578,6 +624,12 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
             !added) {
             return Result<EditOutcome>::Failure(added.Error());
         }
+    }
+
+    if (items.IsEmpty()) {
+        EditOutcome same;
+        same.unchanged = static_cast<uint32>(regions.Size());
+        return Result<EditOutcome>::Success(same);
     }
 
     const EditRequest request{
@@ -692,7 +744,7 @@ Result<EditOutcome> SetTerrainSharedPropertyOverride(World& world, ObjectHandle 
         }
     }
 
-    // 붙이기는 표지만, 떼기는 표지와 그 값 필드를 쓴다(undo가 둘을 함께 되돌린다).
+    // 붙이기는 마커만, 떼기는 마커와 그 값 필드를 쓴다(undo가 둘을 함께 되돌린다).
     const EditItem items[TerrainSharedOverrideItems] = {
         {paths[0].View(), EditChangeKind::Committed}, {paths[1].View(), EditChangeKind::Committed}};
     if (overridden) {
@@ -702,8 +754,8 @@ Result<EditOutcome> SetTerrainSharedPropertyOverride(World& world, ObjectHandle 
                            &TerrainSharedOverrideDiffers);
     }
 
-    // 떼기는 region을 표지로 나눈다. 표지 없는 region의 값 쓰기는 주인 값 복사라 Propagation이다
-    // (TerrainRegion::CanEdit는 표지 없는 필드의 User·Tool 편집을 잠근다 — UE CopyProperty도
+    // 떼기는 region을 마커로 나눈다. 마커 없는 region의 값 쓰기는 주인 값 복사라 Propagation이다
+    // (TerrainRegion::CanEdit는 마커 없는 필드의 User·Tool 편집을 잠근다 — UE CopyProperty도
     // CanEditChange를 거치지 않는다).
     Array<ObjectHandle> markedRegions(TerrainAllocator());
     Array<ObjectHandle> unmarkedRegions(TerrainAllocator());
@@ -743,7 +795,7 @@ Result<EditOutcome> SetTerrainSharedPropertyOverride(World& world, ObjectHandle 
         auto edited = EditObjects(registry, world.Access(), request, &TerrainSharedCopyWrite,
                                   &state, &TerrainSharedOverrideDiffers);
         // 앞 편집이 이미 쓰였으면 Failure로 돌려줄 수 없다(Failure는 아무것도 쓰지 않음이다) —
-        // 표지 없는 region 모두를 실패로 센다.
+        // 마커 없는 region 모두를 실패로 센다.
         if (!edited && markedRegions.IsEmpty()) {
             return edited;
         }
@@ -770,10 +822,17 @@ Result<EditOutcome> SetTerrainSharedPropertyOverride(World& world, ObjectHandle 
 #if ROCKS_WITH_EDITOR_DATA
 namespace {
 
-// region transform 맞춤의 본체다(주인·region 값을 읽은 뒤 — 두 공개 함수가 같이 쓴다).
-Result<bool> TerrainSharedAlignPlacements(World& world, ObjectHandle terrain,
-                                          const TerrainSharedPlacement& owner, ObjectHandle region,
-                                          const TerrainSharedPlacement& proxy) noexcept {
+// 지금 값(current)과 주인에 맞는 값(expected)이다.
+struct TerrainSharedAlignment {
+    Transform current = Transform::Identity();
+    Transform expected = Transform::Identity();
+};
+
+// region root의 지금 transform과 맞는 transform을 읽는다. 어느 root가 다른 component에 붙어 있으면
+// InvalidArgument(Error 로그)다.
+Result<TerrainSharedAlignment>
+TerrainSharedReadAlignment(World& world, ObjectHandle terrain, const TerrainSharedPlacement& owner,
+                           ObjectHandle region, const TerrainSharedPlacement& proxy) noexcept {
     auto ownerTransform = TerrainSharedRootTransform(world, owner.root);
     auto regionTransform = TerrainSharedRootTransform(world, proxy.root);
     if (!ownerTransform || !regionTransform) {
@@ -787,16 +846,31 @@ Result<bool> TerrainSharedAlignPlacements(World& world, ObjectHandle terrain,
                        TerrainSharedObjectName(world, terrain).View(), terrain.slot);
         }
 
-        return Result<bool>::Failure(error);
+        return Result<TerrainSharedAlignment>::Failure(error);
     }
 
     const Transform& actorToWorld = ownerTransform.Value();
     const IntVec2 offset{proxy.sectionBase.x - owner.sectionBase.x,
                          proxy.sectionBase.y - owner.sectionBase.y};
     const Vec3d local(static_cast<double>(offset.x), static_cast<double>(offset.y), 0.0);
-    const Transform expected(actorToWorld.rotation, actorToWorld.TransformPoint(local),
-                             actorToWorld.scale);
-    const Transform current = regionTransform.Value();
+    TerrainSharedAlignment alignment;
+    alignment.current = regionTransform.Value();
+    alignment.expected =
+        Transform(actorToWorld.rotation, actorToWorld.TransformPoint(local), actorToWorld.scale);
+    return Result<TerrainSharedAlignment>::Success(alignment);
+}
+
+// region transform 맞춤의 본체다(주인·region 값을 읽은 뒤 — 직접 쓰는 두 공개 함수가 같이 쓴다).
+Result<bool> TerrainSharedAlignPlacements(World& world, ObjectHandle terrain,
+                                          const TerrainSharedPlacement& owner, ObjectHandle region,
+                                          const TerrainSharedPlacement& proxy) noexcept {
+    auto alignment = TerrainSharedReadAlignment(world, terrain, owner, region, proxy);
+    if (!alignment) {
+        return Result<bool>::Failure(alignment.Error());
+    }
+
+    const Transform& current = alignment.Value().current;
+    const Transform& expected = alignment.Value().expected;
     if (TerrainSharedSameTransform(current, expected)) {
         return Result<bool>::Success(false);
     }
@@ -819,20 +893,181 @@ Result<bool> TerrainSharedAlignPlacements(World& world, ObjectHandle terrain,
     return Result<bool>::Success(true);
 }
 
+// 주인·region의 배치 값을 읽는다(형이 다르면 그 조회 오류).
+template <typename Proxy>
+Result<TerrainSharedPlacement> TerrainSharedReadPlacement(World& world,
+                                                          ObjectHandle proxy) noexcept {
+    return world.With<Proxy>(proxy, [](Proxy& value) noexcept {
+        return TerrainSharedPlacement{value.sectionBase, value.SceneRootHandle()};
+    });
+}
+
+// transform 멤버 하나의 경로 이름과 값이다.
+struct TerrainSharedTransformMember {
+    StringView path;
+    double (*read)(const Transform& transform) noexcept;
+};
+
+constexpr TerrainSharedTransformMember TerrainSharedTransformMembers[] = {
+    {"relativeTransform.translation.x",
+     [](const Transform& value) noexcept { return value.translation.x; }},
+    {"relativeTransform.translation.y",
+     [](const Transform& value) noexcept { return value.translation.y; }},
+    {"relativeTransform.translation.z",
+     [](const Transform& value) noexcept { return value.translation.z; }},
+    {"relativeTransform.rotation.x",
+     [](const Transform& value) noexcept { return value.rotation.x; }},
+    {"relativeTransform.rotation.y",
+     [](const Transform& value) noexcept { return value.rotation.y; }},
+    {"relativeTransform.rotation.z",
+     [](const Transform& value) noexcept { return value.rotation.z; }},
+    {"relativeTransform.rotation.w",
+     [](const Transform& value) noexcept { return value.rotation.w; }},
+    {"relativeTransform.scale.x", [](const Transform& value) noexcept { return value.scale.x; }},
+    {"relativeTransform.scale.y", [](const Transform& value) noexcept { return value.scale.y; }},
+    {"relativeTransform.scale.z", [](const Transform& value) noexcept { return value.scale.z; }},
+};
+
+constexpr usize TerrainSharedTransformMemberCount =
+    sizeof(TerrainSharedTransformMembers) / sizeof(TerrainSharedTransformMembers[0]);
+
+// region transform 편집 한 번의 상태다(EditObjects 콜백이 받는다). expected는 대상 순서, paths는
+// TerrainSharedTransformMembers 순서다.
+struct TerrainSharedTransformEdit {
+    World* world = nullptr;
+    Span<const Transform> expected;
+    PropertyPathBuffer paths[TerrainSharedTransformMemberCount];
+};
+
+bool TerrainSharedTransformDiffers(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    const auto& edit = *static_cast<const TerrainSharedTransformEdit*>(user);
+    auto differs = edit.world->With<SceneComponent>(object, [&](SceneComponent& scene) noexcept {
+        return !TerrainSharedSameTransform(scene.RelativeTransform(), edit.expected[objectIndex]);
+    });
+    // 판정할 수 없으면 참이다(쓰기가 그 오류를 낸다 — EditDiffersFunction 규칙).
+    return !differs || differs.Value();
+}
+
+EditWrite TerrainSharedTransformWrite(void* user, ObjectHandle object,
+                                      uint32 objectIndex) noexcept {
+    // 경로 쓰기는 생성 setter를 지나 변환 전파를 미룬다. 실행 중 API(SetRelativeTransform)는 통지
+    // 묶음 안에서 바로 전파해 구독자가 나머지 region이 옛 자리인 상태를 본다(Docs/Design/
+    // WorldEditing.ko.md 3.1절 3항).
+    const auto& edit = *static_cast<const TerrainSharedTransformEdit*>(user);
+    World& world = *edit.world;
+    const Transform& expected = edit.expected[objectIndex];
+    EditWrite result;
+    for (usize index = 0; index < TerrainSharedTransformMemberCount; ++index) {
+        FieldValue value(TerrainAllocator());
+        value.kind = ValueKind::Float64;
+        value.float64 = TerrainSharedTransformMembers[index].read(expected);
+        if (auto written =
+                PathWrite(world.Objects(), world.Access(), object, edit.paths[index].View(), value);
+            !written) {
+            result.error = written.Error();
+            result.state = result.changed ? EditWriteState::Partial : EditWriteState::NotWritten;
+            return result;
+        }
+
+        // 대상은 differs가 고른 객체라 끝까지 쓰면 값이 다르다.
+        result.changed = true;
+    }
+
+    result.state = EditWriteState::Written;
+    return result;
+}
+
 } // namespace
+
+Result<EditOutcome> EditTerrainRegionTransforms(World& world, ObjectHandle terrain,
+                                                Span<const ObjectHandle> regions) noexcept {
+    auto owner = TerrainSharedReadPlacement<Terrain>(world, terrain);
+    if (!owner) {
+        return Result<EditOutcome>::Failure(owner.Error());
+    }
+
+    EditOutcome rejected;
+    Array<ObjectHandle> roots(TerrainAllocator());
+    Array<Transform> expected(TerrainAllocator());
+    for (const ObjectHandle region : regions) {
+        auto proxy = TerrainSharedReadPlacement<TerrainRegion>(world, region);
+        if (!proxy) {
+            return Result<EditOutcome>::Failure(proxy.Error());
+        }
+
+        auto alignment =
+            TerrainSharedReadAlignment(world, terrain, owner.Value(), region, proxy.Value());
+        if (!alignment) {
+            // 이 region만 빼고 나머지를 맞춘다.
+            EditOutcome failed;
+            failed.failed = 1;
+            failed.firstError = alignment.Error();
+            TerrainSharedAddOutcome(rejected, failed);
+            continue;
+        }
+
+        if (auto added = roots.TryPushBack(proxy.Value().root); !added) {
+            return Result<EditOutcome>::Failure(added.Error());
+        }
+
+        if (auto added = expected.TryPushBack(alignment.Value().expected); !added) {
+            return Result<EditOutcome>::Failure(added.Error());
+        }
+    }
+
+    if (roots.IsEmpty()) {
+        return Result<EditOutcome>::Success(rejected);
+    }
+
+    ObjectRegistry& registry = world.Objects();
+    auto lease = registry.Types().Acquire(ObjectTypeIdOf<SceneComponent>());
+    if (!lease) {
+        return Result<EditOutcome>::Failure(lease.Error());
+    }
+
+    PropertyPathBuffer path;
+    if (auto parsed = ParsePropertyPath(lease.Value(), "relativeTransform", path); !parsed) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain region transforms could not be edited: the scene component type has no "
+                   "relativeTransform field");
+        return Result<EditOutcome>::Failure(parsed.Error());
+    }
+
+    TerrainSharedTransformEdit edit;
+    edit.world = &world;
+    edit.expected = expected.View();
+    for (usize index = 0; index < TerrainSharedTransformMemberCount; ++index) {
+        const StringView member = TerrainSharedTransformMembers[index].path;
+        if (auto parsed = ParsePropertyPath(lease.Value(), member, edit.paths[index]); !parsed) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain region transforms could not be edited: the scene component type "
+                       "has no {Member} member",
+                       member);
+            return Result<EditOutcome>::Failure(parsed.Error());
+        }
+    }
+
+    const EditItem items[] = {EditItem{path.View(), EditChangeKind::Committed}};
+    const EditRequest request{
+        .objects = roots.View(), .items = items, .origin = EditOrigin::Propagation};
+    auto edited = EditObjects(registry, world.Access(), request, &TerrainSharedTransformWrite,
+                              &edit, &TerrainSharedTransformDiffers);
+    if (!edited) {
+        return edited;
+    }
+
+    TerrainSharedAddOutcome(rejected, edited.Value());
+    return Result<EditOutcome>::Success(rejected);
+}
 
 Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
                                          ObjectHandle region) noexcept {
-    auto owner = world.With<Terrain>(terrain, [](Terrain& value) noexcept {
-        return TerrainSharedPlacement{value.sectionBase, value.SceneRootHandle()};
-    });
+    auto owner = TerrainSharedReadPlacement<Terrain>(world, terrain);
     if (!owner) {
         return Result<bool>::Failure(owner.Error());
     }
 
-    auto proxy = world.With<TerrainRegion>(region, [](TerrainRegion& value) noexcept {
-        return TerrainSharedPlacement{value.sectionBase, value.SceneRootHandle()};
-    });
+    auto proxy = TerrainSharedReadPlacement<TerrainRegion>(world, region);
     if (!proxy) {
         return Result<bool>::Failure(proxy.Error());
     }
@@ -874,6 +1109,15 @@ Result<TerrainRegionSync> SyncTerrainRegionWithOwner(World& world, const Terrain
                        "{Error}",
                        TerrainSharedObjectName(world, region.Handle()).View(), region.Handle().slot,
                        ErrorCodeName(pushed.Error()));
+        }
+
+        if (auto resent = region.ResendRenderValues(); !resent) {
+            Log::Error(
+                terrain::LogTerrain,
+                "Terrain render values of region '{Region}' (slot {RegionSlot}) could not be "
+                "sent again after it was synchronized with its terrain: {Error}",
+                TerrainSharedObjectName(world, region.Handle()).View(), region.Handle().slot,
+                ErrorCodeName(resent.Error()));
         }
     }
 

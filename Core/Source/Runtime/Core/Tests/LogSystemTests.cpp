@@ -14,6 +14,7 @@ using namespace rocks;
 
 namespace rocks::test {
 uint64 OperatorNewCalls() noexcept;
+bool WaitForLogWriter(LogSystem& logs) noexcept;
 } // namespace rocks::test
 
 namespace {
@@ -832,6 +833,8 @@ TEST(LogSystemDoesNotAllocateAfterStart) {
         REQUIRE(logs.AddSink(failing).IsOk());
         REQUIRE(logs.Start().IsOk());
         const uint64 afterStart = allocator.Allocations();
+        REQUIRE(test::WaitForLogWriter(logs));
+        sink.Clear();
         const uint64 news = test::OperatorNewCalls();
         {
             LogInstallScope installed(logs);

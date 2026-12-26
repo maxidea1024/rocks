@@ -87,7 +87,7 @@ WaterShadedSurface ShadeWater(MaterialInputs inputs, float cloudShadow) {
     // DirectionalLightCloudShadow).
     water.sunShadow *= cloudShadow;
     // UE WaterDiffuseIndirectIlluminance = sky SH 확산 휘도 × π다.
-    water.ambientIlluminance = SkyLightingPresent() ? SkyLightingShDiffuse(N) * skyLightColor.rgb * Pi
+    water.ambientIlluminance = SkyLightingDiffusePresent(false) ? SkyLightingShDiffuse(N) * skyLightColor.rgb * Pi
                                                     : float3(0.0, 0.0, 0.0);
     water.envBrdf = SkyLightingEnvBrdf(shading.f0, shading.roughness, max(0.0, dot(N, V)));
     water.waterVisibility = 1.0 - coverage;
@@ -124,6 +124,7 @@ void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace
     sceneColor = float4(shaded.color * preExposure, 0.0);
     const SurfaceAttributes surface = shaded.surface;
     GBufferData data;
+    data.staticLighting = false;
     data.normal = inputs.pixelNormal;
     data.baseColor = surface.baseColor;
     data.metallic = GBufferStoredMetallic(surface);

@@ -25,10 +25,10 @@ public:
     void SetOnClick(ClickHandler&& handler) noexcept;
     void SetOnMarquee(MarqueeHandler&& handler) noexcept;
 
-    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftLost() noexcept override;
+    bool OnPress(const EditorViewportPointer& pointer) noexcept override;
+    void OnDrag(const EditorViewportPointer& pointer) noexcept override;
+    void OnRelease(const EditorViewportPointer& pointer) noexcept override;
+    void OnPressLost() noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
     void OnClick(const EditorViewportClick& click) noexcept override;
     void OnMarquee(const EditorViewportMarquee& marquee) noexcept override;

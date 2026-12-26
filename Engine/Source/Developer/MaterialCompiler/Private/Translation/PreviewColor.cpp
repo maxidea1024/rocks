@@ -4,10 +4,10 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <MaterialCompiler/MaterialAttributeEntry.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 
-#include "AttributeEntry.h"
 #include "LoweringContext.h"
 #include "SurfaceMath.h"
 #include "SurfaceRecord.h"
@@ -157,7 +157,7 @@ Result<IrValueId> PreviewSurface(LoweringContext& context, IrValueId surface) no
 // 속성 집합의 Base Color다. 설정하지 않았으면 그 속성의 기본값이다.
 Result<IrValueId> PreviewAttributes(LoweringContext& context, IrValueId value) noexcept {
     SystemAllocator scratch;
-    Array<AttributeEntry> entries(scratch);
+    Array<MaterialAttributeEntry> entries(scratch);
     auto copied = context.CopyAttributes(value, entries);
     if (!copied) {
         return Result<IrValueId>::Failure(copied.Error());

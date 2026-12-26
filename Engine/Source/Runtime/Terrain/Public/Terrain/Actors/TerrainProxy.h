@@ -4,12 +4,15 @@
 #include <Collision/BodyCollisionDefaults.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
+#include <Core/Containers/Span.h>
 #include <Core/Guid.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Material/MaterialBase.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/EditChange.h>
@@ -21,6 +24,13 @@
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
+#include <Terrain/Render/TerrainLodInput.h>
+#include <Terrain/Render/TerrainMaterialParameterValue.h>
+#include <Terrain/Render/TerrainPendingRenderData.h>
+#include <Terrain/Render/TerrainPerLodMaterial.h>
+#include <Terrain/Render/TerrainPerQualityFloat.h>
+#include <Terrain/Render/TerrainRenderDataAssignment.h>
+#include <Terrain/Render/TerrainWeightmapsAssignment.h>
 #include <Terrain/TerrainSizing.h>
 #include <World/Actor.h>
 #include <World/Lights/LightingChannels.h>
@@ -29,6 +39,8 @@
 
 namespace rocks {
 
+class NativeEditDataReader;
+class NativeEditDataWriter;
 class Terrain;
 class TerrainRegion;
 
@@ -37,11 +49,11 @@ class TerrainRegion;
 // SceneComponent 아래 TerrainComponent들이 sectionBase 차이만큼 놓인다.
 //
 // 공유 속성(2.5절)은 상속(주인 값을 region이 그대로 받는다)과 덮어쓰기 가능(region이 바꿀 수
-// 있다)으로 나뉜다. 그 표와 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 아직 들이지 않은
-// 2.5절 값(머티리얼·내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은 TN3(4.6절)이다:
-// bodyCollision·generateOverlapEvents는 충돌 component에 그대로 들어가고(렌더 값과 같은 때),
-// defaultPhysicalMaterial·collisionMipLevel·simpleCollisionMipLevel은 병합이 충돌 데이터를 만들 때
-// 읽는다.
+// 있다)으로 나뉜다. 그 테이블과 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 아직 들이지
+// 않은 2.5절 값(내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
+// TN3(4.6절)이다: bodyCollision·generateOverlapEvents는 충돌 component에 그대로 들어가고(렌더 값과
+// 같은 때), defaultPhysicalMaterial·collisionMipLevel·simpleCollisionMipLevel은 병합이 충돌
+// 데이터를 만들 때 읽는다.
 //
 // component 목록은 따로 두지 않는다 — Actor의 소유 component 목록에서 TerrainComponent만 고른다
 // (TerrainComponents). 그림자·조명·holdout·custom depth·조명 채널·최대 그리기 거리 값은
@@ -89,17 +101,20 @@ public:
 
     // LOD 0을 쓰는 화면 크기다(UE LOD0ScreenSize, 0.1–10 — 상속).
     ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "LOD 0 Screen Size",
-                   Min = 0.1, Max = 10, Help = "The screen size for the first LOD to use.")
+                   EnableIf = "!useScalableLodSettings", Min = 0.1, Max = 10,
+                   Help = "The screen size for the first LOD to use.")
     float lod0ScreenSize = 0.5f;
 
     // LOD 0의 거리 배율이다(UE LOD0DistributionSetting, 1–10 — 상속).
-    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "LOD 0", Min = 1, Max = 10,
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "LOD 0",
+                   EnableIf = "!useScalableLodSettings", Min = 1, Max = 10,
                    Help = "Specifies the LOD 0 distribution.")
     float lod0DistributionSetting = 1.25f;
 
     // 나머지 LOD의 거리 배율이다(UE LODDistributionSetting, 1–10 — 상속).
-    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "Other LODs", Min = 1,
-                   Max = 10, Help = "Specifies the distribution for the other LODs.")
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "Other LODs",
+                   EnableIf = "!useScalableLodSettings", Min = 1, Max = 10,
+                   Help = "Specifies the distribution for the other LODs.")
     float lodDistributionSetting = 3.0f;
 
     // LOD를 함께 계산하는 지형 묶음 키다(UE LODGroupKey — 0은 묶음 없음, 상속, TND16).
@@ -111,6 +126,29 @@ public:
     ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "Blend Range", Min = 0.01,
                    Max = 1, Help = "Blend range between LODs.")
     float lodBlendRange = 0.1f;
+
+    // 품질 수준마다 다른 LOD 값을 쓰는지다(UE bUseScalableLODSettings — 상속). 켜면 위 세 값
+    // (lod0ScreenSize·lod0DistributionSetting·lodDistributionSetting) 대신 아래 세 값을 품질 수준
+    // (quality.terrain)으로 읽고 배율 콘솔 변수를 곱하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "Use Scalable LOD Settings",
+                   Help = "Whether the LOD distribution is specified per quality level. The LOD "
+                          "distribution scale console variables are ignored then.")
+    bool useScalableLodSettings = false;
+
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", EnableIf = "useScalableLodSettings",
+                   DisplayName = "Scalable LOD 0 Screen Size",
+                   Help = "Per quality level version of the LOD 0 screen size.")
+    TerrainPerQualityFloat scalableLod0ScreenSize;
+
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", EnableIf = "useScalableLodSettings",
+                   DisplayName = "Scalable LOD 0",
+                   Help = "Per quality level version of the LOD 0 distribution.")
+    TerrainPerQualityFloat scalableLod0DistributionSetting;
+
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", EnableIf = "useScalableLodSettings",
+                   DisplayName = "Scalable Other LODs",
+                   Help = "Per quality level version of the distribution for the other LODs.")
+    TerrainPerQualityFloat scalableLodDistributionSetting;
 
     // 칠 layer 이름 → 설정이다(UE TargetLayers — 상속, 칠 도구가 고치므로 세부 창에서는 보기만).
     ROCKS_PROPERTY(DisplayOnly, Category = "Target Layers",
@@ -204,6 +242,32 @@ public:
                    Help = "Extends the terrain bounds upward.")
     float positiveZBoundsExtension = 0.0f;
 
+    // 지형 머티리얼이다(UE LandscapeMaterial — 덮어쓰기 가능). 비면 엔진 기본 머티리얼이다.
+    // region이 덮어쓰고 비워 두어도 주인 값으로 넘어가지 않는다(UE와 같다).
+    ROCKS_PROPERTY(Edit, Category = "Terrain", DisplayName = "Terrain Material",
+                   Help = "Material used to render the terrain.")
+    SoftObjectRef<MaterialBase> terrainMaterial;
+
+    // 구멍을 칠한 component의 머티리얼이다(UE LandscapeHoleMaterial — 덮어쓰기 가능). 비면
+    // terrainMaterial을 쓰고, 그것이 Opaque면 Masked로 바꿔 쓴다(14.7.1절). region이 비워 두어도
+    // 주인 값으로 넘어가지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Terrain", Advanced, DisplayName = "Terrain Hole Material",
+                   Help = "Material used to render terrain components with holes. If not set, the "
+                          "terrain material is used and an opaque one is rendered as masked.")
+    SoftObjectRef<MaterialBase> terrainHoleMaterial;
+
+    // LOD마다 바꿔 쓰는 머티리얼이다(UE PerLODOverrideMaterials — 덮어쓰기 가능). LOD 0 항목은
+    // 자기 항목이 없는 뒤 LOD에도 쓰인다(3.10.1절).
+    ROCKS_PROPERTY(Edit, Category = "Terrain", Advanced, DisplayName = "Per LOD Override Materials",
+                   Help = "Materials that replace the terrain material at specific LOD levels.")
+    Array<TerrainPerLodMaterial> perLodOverrideMaterials;
+
+    // 실행 중에 머티리얼 값을 바꿀 수 있게 한다(UE bUseDynamicMaterialInstance — 덮어쓰기 가능).
+    // 끄면 SetTerrainMaterial…ParameterValue가 값을 받지 않는다. 그리는 방식은 같다(14장 TND-M3).
+    ROCKS_PROPERTY(Edit, Category = "Terrain", Advanced,
+                   Help = "Whether the terrain material parameters can be changed at run time.")
+    bool useDynamicMaterialInstance = false;
+
     // 칠 layer에 물리 재질이 없을 때 칸 재질이다(UE DefaultPhysMaterial — 덮어쓰기 가능, 비면 엔진
     // 기본 재질). 바뀌면 충돌 데이터를 다시 만든다(4.6절 5).
     ROCKS_PROPERTY(Edit, Category = "Terrain",
@@ -250,6 +314,10 @@ public:
         return sceneRoot.Handle();
     }
 
+    // 이 proxy의 LOD 설정 입력이다(Docs/Design/Terrain 3.10.1절). quality는 품질 수준이고
+    // useScalableLodSettings일 때만 쓴다. forcedLod는 component 값이라 부르는 쪽이 채운다.
+    TerrainLodInput LodInput(int32 quality) const noexcept;
+
     // component에 넣을 렌더 값이다(위 그림자·조명·조명 채널·custom depth·holdout·최대 그리기 거리).
     TerrainSharedRenderSettings SharedRenderSettings() const noexcept;
 
@@ -291,6 +359,83 @@ public:
     // (TerrainSharedRenderSettings::ApplyTo — 나머지 component에도 넣어 본다).
     Result<void> PushSharedRenderSettings() noexcept;
 
+    // 소유 component들의 heightmap 자리와 weightmap 묶음을 한 번에 바꾼다(Docs/Design/Terrain
+    // 3.10.2절·14.7.2절 — 지형 도구와 쿠킹 적재가 부른다). 모두 검사한 뒤 바꾸므로 오류면 아무것도
+    // 바뀌지 않고 slots도 그대로다. 성공하면 slots의 값은 옮겨져 빈다. 넘기지 않은 component는
+    // 그대로다. 이 Actor의 Borrow 범위에서 부른다. 오류: World에 붙지 않음·이 proxy의
+    // TerrainComponent가 아님 InvalidArgument, TerrainComponent::ValidateHeightmapSlot과
+    // ValidateWeightmaps의 오류, component를 빌리지 못한 오류.
+    //
+    // 사용 예:
+    //   Array<TerrainRenderDataAssignment> slots(allocator);   // component마다 하나
+    //   if (auto set = proxy.SetRenderData(slots.View()); !set) { return set; }
+    Result<void> SetRenderData(Span<TerrainRenderDataAssignment> slots) noexcept;
+
+    // weightmap 묶음만 바꾼다(칠한 layer가 늘거나 준 뒤). heightmap 자리는 그대로다. 나머지 규칙은
+    // SetRenderData와 같다.
+    Result<void> SetWeightmaps(Span<TerrainWeightmapsAssignment> assignments) noexcept;
+
+    // 이 proxy의 모든 component가 그리는 머티리얼의 파라미터 값을 바꾼다(Docs/Design/Terrain
+    // 14.7.4절 — UE SetLandscapeMaterialScalarParameterValue 등). 다른 proxy(region)에는 따로
+    // 부른다. 그 이름이 없거나 종류가 다른 머티리얼은 건너뛴다. 값은 proxy가 갖고 있어 나중에
+    // 등록한 component와 새 조합에도 들어간다. 저장하지 않고 undo와 Tryout 복제에도 없다. 같은
+    // 이름을 다시 주면 종류가 달라도 새 값으로 바뀐다. 셰이더를 컴파일하지 않고 component를 다시
+    // 보내지 않는다. 이 Actor의 Borrow 범위에서 부른다.
+    //
+    // 오류(값 그대로): useDynamicMaterialInstance가 꺼짐 Unsupported, 빈 이름이나 World에 붙지 않음
+    // InvalidArgument, TerrainComponents의 오류, 할당 실패. 값을 받아 둔 뒤 어느 component에 넣지
+    // 못하면 그 component를 다시 보낸다(그것도 실패하면 Error 로그).
+    //
+    // 사용 예:
+    //   proxy.useDynamicMaterialInstance = true;   // 보통 에디터에서 켠다
+    //   (void)proxy.SetTerrainMaterialScalarParameterValue(wetness, 0.6f);
+    //   (void)proxy.ClearTerrainMaterialParameterValues();   // 머티리얼 에셋의 값으로
+    Result<void> SetTerrainMaterialScalarParameterValue(Name parameter, float value) noexcept;
+    Result<void> SetTerrainMaterialVectorParameterValue(Name parameter,
+                                                        const LinearColor& value) noexcept;
+    // texture가 null이면 텍스처 없음이다(RenderMaterialScene::SetTexture).
+    Result<void> SetTerrainMaterialTextureParameterValue(Name parameter, AssetId texture) noexcept;
+
+    // 위 함수로 준 값을 모두 지운다. 준 값이 없으면 아무것도 하지 않는다. 오류(값 그대로):
+    // TerrainComponents의 오류.
+    Result<void> ClearTerrainMaterialParameterValues() noexcept;
+
+    // component의 머티리얼에 넣을 값과 그 번호다. 값이 바뀔 때마다 번호가 오른다.
+    // useDynamicMaterialInstance가 꺼졌으면 값이 없고 번호가 0이다. 다음 값 바꾸기까지 유효하다.
+    Span<const TerrainMaterialParameterValue> MaterialParameterValues() const noexcept {
+        return useDynamicMaterialInstance ? materialParameters_.View()
+                                          : Span<const TerrainMaterialParameterValue>();
+    }
+
+    uint64 MaterialParameterRevision() const noexcept {
+        return useDynamicMaterialInstance ? materialParameterRevision_ : 0;
+    }
+
+    // 모든 TerrainComponent의 렌더 값을 다시 보낸다(TerrainComponent::ResendRenderValues). LOD·
+    // 머티리얼·bounds 필드를 코드로 직접 바꾼 뒤 부른다(편집·undo·region 맞춤은 스스로 부른다).
+    // 이 Actor의 Borrow 범위에서 부른다. 오류: TerrainComponents의 오류.
+    Result<void> ResendRenderValues() noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // Tryout World 복제가 렌더 자료(공유 텍스처와 component마다의 자리)를 싣는 hook 짝이다
+    // (Docs/Design/Terrain 3.10.3절 "Tryout", <Object/NativeEditData.h>). 직접 부르지 않는다 —
+    // AppendNativeEditData·ApplyNativeEditData가 부른다.
+    //
+    // 쓰기: 용도가 Tryout일 때만 쓰고 다른 용도에서는 아무것도 붙이지 않는다(편집 World는 병합
+    // 결과에서 다시 만든다). 오류: component를 빌리지 못한 오류, 할당 실패.
+    Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
+
+    // 읽기: 자료를 들고 있다가 component가 등록될 때 TakePendingRenderData로 준다. Actor의
+    // component 등록이 끝나면 남은 자료를 버린다(나중에 더한 component가 옛 자료를 받지 않게). 0
+    // byte면 들고 있던 것만 비운다. 오류(들고 있는 자료가 없다): 손상 CorruptData, 할당
+    // OutOfMemory.
+    Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
+#endif
+
+    // sectionBase component에 주려고 들고 있는 렌더 자료를 out으로 옮긴다. 있었으면 참이다(한 번만
+    // 준다). TerrainComponent가 등록될 때 부른다.
+    bool TakePendingRenderData(IntVec2 componentBase, TerrainPendingRenderData& out) noexcept;
+
     // 충돌 component에 넣을 값이다(bodyCollision 깊은 사본·generateOverlapEvents — 4.6절 1). 오류:
     // 할당 실패 OutOfMemory.
     Result<TerrainSharedCollisionSettings> SharedCollisionSettings() const noexcept;
@@ -327,6 +472,9 @@ protected:
     void OnFrameworkComponentsUnregistering() noexcept final;
 
 private:
+    // 값 하나를 받아 두고 component들에 넣는다.
+    Result<void> SetMaterialParameter(const TerrainMaterialParameterValue& value) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
     // 편집(취소 포함)·undo 뒤 렌더 값을 component에 다시 넣는다(component 값은 Transaction이
     // 기록하지 않는다). 충돌 값이 바뀌었으면 Collision을 예약한다(진행 중 미리보기 제외).
@@ -352,6 +500,13 @@ private:
     ROCKS_NATIVE() int32 reservedSimpleCollisionMipLevel_ = 0;
     ROCKS_NATIVE() AssetId reservedPhysicalMaterial_ {};
     ROCKS_NATIVE() bool collisionReserveFailed_ = false;
+
+    // 아직 등록되지 않은 component에 줄 heightmap 자리다(Tryout 복제 — ReadNativeEditData).
+    ROCKS_NATIVE() Array<TerrainPendingRenderData> pendingRenderData_;
+
+    // 실행 중에 준 머티리얼 값과 그 번호다(14.7.4절 — 저장하지 않는다).
+    ROCKS_NATIVE() Array<TerrainMaterialParameterValue> materialParameters_;
+    ROCKS_NATIVE() uint64 materialParameterRevision_ = 0;
 };
 
 } // namespace rocks

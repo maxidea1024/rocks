@@ -40,6 +40,10 @@ struct ShaderFormatFacts {
     // bSupportsDualSourceBlending, Renderer 32.12절 RS9d1). 참이면 장치 요구가 장치 기능을
     // 보장한다.
     bool dualSourceBlending = false;
+    // 구운 정적 조명(라이트맵)을 읽는 base pass 퍼뮤테이션을 컴파일하는가다(프로젝트 설정
+    // allowStaticLighting — Renderer 30.6.4절 RS7e1, UE r.AllowStaticLighting). 쿠킹이 설정에서
+    // 채운다.
+    bool staticLighting = false;
 
     StringView FormatId() const noexcept {
         return StringView(formatId);

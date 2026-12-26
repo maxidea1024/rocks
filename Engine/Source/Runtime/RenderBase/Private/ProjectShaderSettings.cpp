@@ -11,6 +11,8 @@ ProjectShaderSettings ProjectShaderSettingsFrom(uint32 manifestShaderSettings) n
     settings.irisNormal = (manifestShaderSettings & CookedManifestShaderSettingIrisNormal) != 0;
     settings.forwardScreenSpaceReflections =
         (manifestShaderSettings & CookedManifestShaderSettingForwardScreenSpaceReflections) != 0;
+    settings.allowStaticLighting =
+        (manifestShaderSettings & CookedManifestShaderSettingNoStaticLighting) == 0;
     return settings;
 }
 

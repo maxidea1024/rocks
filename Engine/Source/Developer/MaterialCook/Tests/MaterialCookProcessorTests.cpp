@@ -1,5 +1,14 @@
+#include "../../MaterialCompiler/Tests/MaterialNodeTestSupport.h"
+#include "MaterialBundleCompileTestSupport.h"
 #include "MaterialCookProcessorTestSupport.h"
+#include "MaterialVariantSceneTestSupport.h"
 
+#include <MaterialCook/MaterialCookTarget.h>
+#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
+#include <MaterialCompiler/MaterialTranslationRuleVersion.h>
+#include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
+#include <MaterialCook/MaterialTranslationKey.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 
@@ -7,17 +16,18 @@
 #include <MaterialCook/MaterialNodePreview.h>
 
 // Material 쿠킹 처리기 시험이다(Docs/Design/MaterialSystem 12.8절 MS3d3): 파라미터 하나·텍스처
-// 샘플 하나인 머티리얼을 사실이 같은 형식 둘로 쿠킹해 쿠킹 로드로 파라미터 표·artifact(두 형식이 한
-// artifact를 공유)·(형식, 품질) 표·구조 검증을 보고, 에디터 객체가 그대로인지, 너겟 적중·미적중이
-// 같은 패키지 byte인지(MS-T1), 셰이더 묶음 Record가 (AssetId, cookKey)로 적중하는지, 참조 동기화
-// 누락·적중 때 파라미터 충돌·형 불일치가 실패하는지, static 변형 인스턴스가 자기 집합을 쿠킹하는지,
-// 설정 키가 형식 사실을 담는지 본다. MS3d5: 진단 재생(대상 사이 한 번), 함수 안 파라미터의
-// 적중·미적중, 에디터 패키지 집합 위 다시 만들기 통합, 묶음 원천 경계(Record 손상·형식 누락·hook
-// 없는 verify).
+// 샘플 하나인 머티리얼을 사실이 같은 형식 둘로 쿠킹해 쿠킹 로드로 파라미터 테이블·artifact(두
+// 형식이 한 artifact를 공유)·(형식, 품질) 테이블·구조 검증을 보고, 에디터 객체가 그대로인지, 너겟
+// 적중·미적중이 같은 패키지 byte인지(MS-T1), 셰이더 묶음 Record가 (AssetId, cookKey)로 적중하는지,
+// 참조 동기화 누락·적중 때 파라미터 충돌·형 불일치가 실패하는지, static 변형 인스턴스가 자기 집합을
+// 쿠킹하는지, 설정 키가 형식 사실을 담는지 본다. MS3d5: 진단 재생(대상 사이 한 번), 함수 안
+// 파라미터의 적중·미적중, 에디터 패키지 집합 위 다시 만들기 통합, 묶음 소스 경계(Record 손상·형식
+// 누락·hook 없는 verify).
 namespace rocks::material_cook_test {
 
 #if ROCKS_WITH_EDITOR_DATA
-// 쿠킹 → 쿠킹 로드: 파라미터 표·artifact 공유·(형식, 품질) 표·구조 검증, 에디터 객체는 그대로다.
+// 쿠킹 → 쿠킹 로드: 파라미터 테이블·artifact 공유·(형식, 품질) 테이블·구조 검증, 에디터 객체는
+// 그대로다.
 TEST(MaterialCook_ProcessorCooksMaterial) {
     ProcessorScene scene;
     REQUIRE(scene.ready);
@@ -79,7 +89,7 @@ TEST(MaterialCook_ProcessorCooksMaterial) {
         cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
         cooked->referencedTextures.Size(), cooked->parameterCollections.Size(),
         cooked->subsurfaceProfiles.Size()));
-    // (형식, 품질) 표 번호가 artifact 밖이면 CorruptData다.
+    // (형식, 품질) 테이블 번호가 artifact 밖이면 CorruptData다.
     Array<material::MaterialFormatArtifact> broken(scene.env.allocator);
     for (const material::MaterialFormatArtifact& entry : cooked->formatArtifacts) {
         material::MaterialFormatArtifact copy(scene.env.allocator);
@@ -292,115 +302,6 @@ TEST(MaterialCook_ProcessorFailures) {
     }
 }
 
-// 인스턴스 쿠킹 장면이다(12.9절 MS6b2): 머티리얼의 첫 간선(Gloss → PixelDepthOffset)을 static
-// 스위치(기본 false — 참이면 상수 2, 거짓이면 Gloss)로 바꾸고, 인스턴스 패키지를 따로 만든다.
-struct VariantScene {
-    static constexpr usize Count = 8;
-
-    VariantScene() noexcept
-        : table(scene.env.allocator),
-          materials(scene.env.allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
-                    nullptr),
-          instances(materials) {
-        materials.SetBundleTable(&table);
-        ready = scene.ready && SwitchGraph() && MakeInstances();
-    }
-
-    bool SwitchGraph() noexcept {
-        ObjectRegistry& registry = *scene.env.source;
-        return asset_test::WithBorrow<Material>(
-            registry, scene.material, [&](Material& value) noexcept {
-                material::StaticSwitchParameterProperties flag;
-                flag.parameterName = registry.Names()->TryIntern("UseConstant").Value();
-                flag.parameterId = StaticFlagId;
-                material::ConstantProperties two;
-                two.r = 2.0f;
-                auto result = registry.Names()->TryIntern("Result");
-                if (!result ||
-                    !scene.AddNode(value.graph, SwitchNodeId, "Material.StaticSwitchParameter",
-                                   &flag) ||
-                    !scene.AddNode(value.graph, TwoNodeId, "Material.Constant", &two) ||
-                    !scene.Connect(value.graph, TwoNodeId, "Result", SwitchNodeId, "A") ||
-                    !scene.Connect(value.graph, ParameterNodeId, "Result", SwitchNodeId, "B")) {
-                    return false;
-                }
-
-                nodegraph::GraphEdge& edge = value.graph.graphs[0].edges[0];
-                edge.fromNode = SwitchNodeId;
-                edge.fromPin = result.Value();
-                return true;
-            });
-    }
-
-    bool MakeInstances() noexcept {
-        ObjectRegistry& registry = *scene.env.source;
-        for (usize index = 0; index < Count; ++index) {
-            const AssetId id = asset_test::FixedId(FirstIdValue + index);
-            auto made = NewPackage(registry, registry.OwnerAccess(), id, PackageKind::Editor);
-            if (!made) {
-                return false;
-            }
-
-            packages[index] = Move(made.Value());
-            handles[index] = asset_test::Make<MaterialInstance>(
-                registry, GeneratedType<MaterialInstance>::Id(), packages[index].Handle(), "");
-            if (handles[index].IsNull() || !scene.opener.Add(id, packages[index].Handle())) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    // index 인스턴스의 부모를 걸고 flag(0·1, 음수면 없음) static 값과 edit을 적용한다.
-    template <typename Edit>
-    bool Setup(usize index, ObjectHandle parent, int32 flag, Edit&& edit) noexcept {
-        ObjectRegistry& registry = *scene.env.source;
-        return asset_test::WithBorrow<MaterialInstance>(
-            registry, handles[index], [&](MaterialInstance& value) noexcept {
-                if (flag >= 0) {
-                    material::StaticSwitchOverride item(registry.ObjectAllocator());
-                    item.key.ownerAssetId = asset_test::FixedId(MaterialIdValue);
-                    item.key.parameterId = StaticFlagId;
-                    item.value = flag != 0;
-                    if (!value.staticSwitchOverrides.TryPushBack(Move(item))) {
-                        return false;
-                    }
-                }
-
-                if (!edit(registry, value)) {
-                    return false;
-                }
-
-                return parent.IsNull() || registry
-                                              .SetReference(registry.OwnerAccess(), handles[index],
-                                                            value.parent, parent)
-                                              .IsOk();
-            });
-    }
-
-    Result<void> Cook(usize index, CookOut& out) noexcept {
-        CookContext context = scene.Context(packages[index].Handle(), FirstIdValue + index, out);
-        return instances.Cook(context);
-    }
-
-    const MaterialShaderBundleRecord* Record(uint64 id) const noexcept {
-        return table.Find(asset_test::FixedId(id), ContentHasher::Hash(Span<const uint8>()));
-    }
-
-    static constexpr uint64 FirstIdValue = 0x9d0;
-    static constexpr Guid StaticFlagId{0x67, 9};
-    ProcessorScene scene;
-    MaterialShaderBundleTable table;
-    MaterialCookProcessor materials;
-    MaterialInstanceCookProcessor instances;
-    RootRef<Package> packages[Count];
-    ObjectHandle handles[Count];
-    bool ready = false;
-};
-
-constexpr auto NoEdit = [](ObjectRegistry&, MaterialInstance&) noexcept { return true; };
-
 // 스킨 입력이 있으면 Record에 기본 StaticMesh 입력이 들어간다(8.4절 개정 126): 스킨만 선언한 루트,
 // StaticMesh를 뺀 변형 둘 다. 스킨 입력이 없으면 더하지 않는다.
 TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
@@ -419,7 +320,7 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
         return found;
     };
 
-    // 스킨 입력이 없는 루트에는 더하지 않는다(따로 표 — 같은 키로 두 번 넣지 않는다).
+    // 스킨 입력이 없는 루트에는 더하지 않는다(따로 테이블 — 같은 키로 두 번 넣지 않는다).
     MaterialShaderBundleTable plainTable(scene.env.allocator);
     CookOut plain(scene.env.allocator);
     REQUIRE(scene.Cook(plain, nullptr, false, &plainTable));
@@ -898,7 +799,7 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
     CHECK(linked->sets[0].shaderSetId == rootRecord->sets[0].shaderSetId);
 
     // MS7a2: 루트에 없는 텍스처를 쓰는 레이어 함수로 끊으면, 인스턴스 참조를 동기화하기 전에는
-    // 참조 누락이고 동기화 뒤에는 layerTextures에 들어 번호 공간이 루트 표 뒤에 잇는다. 레이어
+    // 참조 누락이고 동기화 뒤에는 layerTextures에 들어 번호 공간이 루트 테이블 뒤에 잇는다. 레이어
     // 함수의 SVT(연결 없는 노드)도 같은 규칙으로 layerSparseVolumeTextures에 든다(6.14절 1항).
     constexpr uint64 TexturedLayerIdValue = 0xa34;
     constexpr uint64 TwinIdValue = 0xa35;
@@ -967,7 +868,9 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
         CHECK(out.failure.related == asset_test::FixedId(TwinIdValue));
     }
 
-    const MaterialCookGatherContext gather{&registry, access, &scene.opener};
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext gather{&registry, access, &scene.opener, nodes.Value().Get()};
     bool changed = false;
     REQUIRE(SyncMaterialInstanceReferences(gather, handles[2], changed));
     CHECK(changed);
@@ -991,7 +894,7 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
             return value.layerSparseVolumeTextures.Size() == 1 &&
                    value.layerSparseVolumeTextures[0] == layerVolume;
         }));
-    // 부모 레이어에 연결한 형제 인스턴스는 레이어 참조가 없다(루트 표 밖 참조가 없다).
+    // 부모 레이어에 연결한 형제 인스턴스는 레이어 참조가 없다(루트 테이블 밖 참조가 없다).
     REQUIRE(SyncMaterialInstanceReferences(gather, handles[3], changed));
     CHECK(!changed);
     {
@@ -1000,8 +903,8 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
         REQUIRE(instances.Cook(context));
     }
 
-    // 3단 사슬: 레이어를 덮은 인스턴스 아래 trait만 다른 변형은 조상 레이어 표를 번호 공간으로 이어
-    // 받고(자기 표는 빈다) 쿠킹된다.
+    // 3단 사슬: 레이어를 덮은 인스턴스 아래 trait만 다른 변형은 조상 레이어 테이블을 번호 공간으로
+    // 이어 받고(자기 테이블은 빈다) 쿠킹된다.
     constexpr uint64 ChildIdValue = 0xa36;
     RootRef<Package> childPackage;
     auto childMade =
@@ -1205,7 +1108,7 @@ TEST(MaterialCook_StaticVariantInputs) {
     CHECK(judged(5) == 1);
     CHECK(judged(6) == 1);
 
-    // 엔진 기본 머티리얼 루트도 trait·사용 대상 override를 적용하고 표지만 끈다(12.11절 MS7c
+    // 엔진 기본 머티리얼 루트도 trait·사용 대상 override를 적용하고 마커만 끈다(12.11절 MS7c
     // 편차 — 변형 집합은 대체 머티리얼이 아니다).
     REQUIRE(
         asset_test::WithBorrow<Material>(registry, scene.material, [](Material& value) noexcept {
@@ -1231,7 +1134,7 @@ TEST(MaterialCook_StaticVariantInputs) {
 
 // 같은 키 노드의 이름이 대소문자만 다르면 byte 순으로 작은 이름이다(노드 저장 순서와 무관 — 뒤에
 // 둔 노드의 이름 "GLOSS"가 앞 노드의 "Gloss"보다 byte로 작다). backend는 있고 형식 목록이 빈
-// 프로필은 번역 대상이 없어 빈 표다.
+// 프로필은 번역 대상이 없어 빈 테이블이다.
 TEST(MaterialCook_ProcessorParameterNameAndEmptyFormats) {
     {
         ProcessorScene scene;
@@ -1281,8 +1184,8 @@ TEST(MaterialCook_ProcessorParameterNameAndEmptyFormats) {
     }
 }
 
-// 다시 만들기(12.8절 MS3d4b): BuildBundles는 Cook이 실행 안 표에 넣는 Record와 같은 묶음을 패키지
-// 쓰기 없이 만든다. hook 구현은 단계 요청에 에디터 패키지 집합이 없으면 false다.
+// 다시 만들기(12.8절 MS3d4b): BuildBundles는 Cook이 실행 안 테이블에 넣는 Record와 같은 묶음을
+// 패키지 쓰기 없이 만든다. hook 구현은 단계 요청에 에디터 패키지 집합이 없으면 false다.
 TEST(MaterialCook_ProcessorBuildBundlesMatchesCook) {
     ProcessorScene scene;
     REQUIRE(scene.ready);
@@ -1361,6 +1264,144 @@ TEST(MaterialCook_ProcessorSettingsKey) {
     CHECK(!(leftKey.Value() == rightKey.Value()));
 }
 
+namespace {
+
+constexpr material::MaterialPinDefinition PassNodePins[] = {
+    material::MaterialOutput("Result", material::MaterialPinType::Numeric, "Result"),
+};
+
+constexpr material::MaterialNodeDefinition PassNode(StringView type, uint32 lowering) noexcept {
+    return material::MaterialNode(type)
+        .Pins(PassNodePins)
+        .Menu("Pass", "Test", "", "A test node.")
+        .LoweringVersion(lowering);
+}
+
+constexpr material::MaterialNodeDefinition PassNodesA[] = {PassNode("Test.PassA", 1)};
+constexpr material::MaterialNodeDefinition PassNodesANewer[] = {PassNode("Test.PassA", 2)};
+constexpr material::MaterialNodeDefinition PassNodesB[] = {PassNode("Test.PassB", 1)};
+constexpr Span<const material::MaterialNodeDefinition> PassListsA[] = {PassNodesA};
+constexpr Span<const material::MaterialNodeDefinition> PassListsANewer[] = {PassNodesANewer};
+constexpr Span<const material::MaterialNodeDefinition> PassListsB[] = {PassNodesB};
+
+// 사본 수를 세는 lease다.
+struct PassLease {
+    ModuleLease Acquire() noexcept {
+        auto lease = ModuleLease::Acquire(
+            this, [](void* context) noexcept { ++static_cast<PassLease*>(context)->count; },
+            [](void* context) noexcept { --static_cast<PassLease*>(context)->count; });
+        return lease ? Move(lease.Value()) : ModuleLease();
+    }
+
+    int32 count = 0;
+};
+
+Result<material::MaterialNodeRegistration>
+RegisterPassNodes(StringView name, Span<const Span<const material::MaterialNodeDefinition>> lists,
+                  ModuleLease lease = {}) noexcept {
+    return material::MaterialNodeLibrary::Get().Register(
+        material::MaterialNodeGroup{name, lists, {}, nullptr, Move(lease)});
+}
+
+ContentHash SettingsKeyOf(const CookProcessor& processor, Allocator& allocator) noexcept {
+    AssetIndexEntry entry(allocator);
+    NuggetKeyWriter writer;
+    processor.WriteSettingsKey(writer, entry);
+    auto key = writer.Finish();
+    CHECK(key.IsOk());
+    return key ? key.Value() : ContentHash{};
+}
+
+} // namespace
+
+// 설정 키는 등록한 노드의 종류와 lowering 버전을 담고(지형 14.6.1절), 등록 순서와 무관하다. 등록이
+// 없으면 엔진 노드만 정의 순으로 쓴 예전 키와 같다.
+TEST(MaterialCook_ProcessorSettingsKeyFollowsNodes) {
+    SystemAllocator allocator;
+    const shader::ShaderFormatFacts facts[] = {Facts("TEST_PC", shader::ShaderPlatformClassPc)};
+    const MaterialCookProcessor processor(allocator, facts, nullptr);
+    const ContentHash plain = SettingsKeyOf(processor, allocator);
+
+    NuggetKeyWriter expected;
+    expected.WriteU32(MaterialTranslationKeyLayoutVersion);
+    expected.WriteGuid(MaterialTranslationNuggetId.version);
+    expected.WriteU32(material::MaterialTranslationRuleVersion);
+    expected.WriteU32(MaterialCommonContractVersion);
+    expected.WriteU32(material::MaterialConstantProgramVersion);
+    expected.WriteU32(material::MaterialShaderTraitsVersion);
+    expected.WriteU32(MaterialTranslationValueVersion);
+    expected.WriteU32(MaterialShaderSetFormatVersion);
+    expected.WriteU32(MaterialShaderBundleRecordVersion);
+    uint64 count = 0;
+    for (const Span<const material::MaterialNodeDefinition> list :
+         material::BuiltinMaterialNodeGroups()) {
+        count += list.Size();
+    }
+
+    expected.WriteList(count);
+    for (const Span<const material::MaterialNodeDefinition> list :
+         material::BuiltinMaterialNodeGroups()) {
+        for (const material::MaterialNodeDefinition& definition : list) {
+            expected.WriteString(definition.type);
+            expected.WriteU32(definition.schemaVersion);
+            expected.WriteU32(definition.loweringVersion);
+        }
+    }
+
+    REQUIRE(WriteMaterialAttributeSignature(expected, nullptr));
+    expected.WriteList(1);
+    expected.WriteString(facts[0].FormatId());
+    WriteMaterialTranslationTarget(
+        expected, MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts[0]));
+    // 다층 저장을 쿠킹하지 않는 렌더 경로다.
+    expected.WriteBool(false);
+    auto expectedKey = expected.Finish();
+    REQUIRE(expectedKey);
+    CHECK(plain == expectedKey.Value());
+
+    ContentHash forward;
+    {
+        auto a = RegisterPassNodes("A", PassListsA);
+        REQUIRE(a);
+        CHECK(!(SettingsKeyOf(processor, allocator) == plain));
+        auto b = RegisterPassNodes("B", PassListsB);
+        REQUIRE(b);
+        forward = SettingsKeyOf(processor, allocator);
+    }
+
+    CHECK(SettingsKeyOf(processor, allocator) == plain);
+    {
+        auto b = RegisterPassNodes("B", PassListsB);
+        auto a = RegisterPassNodes("A", PassListsA);
+        REQUIRE(a && b);
+        CHECK(SettingsKeyOf(processor, allocator) == forward);
+        a.Value().Reset();
+        auto newer = RegisterPassNodes("A", PassListsANewer);
+        REQUIRE(newer);
+        CHECK(!(SettingsKeyOf(processor, allocator) == forward));
+    }
+}
+
+// 설정 키는 등록한 사용자 출력의 정의도 담는다: 연결 없는 핀의 규칙만 바뀌어도 다시 쿠킹한다.
+TEST(MaterialCook_ProcessorSettingsKeyFollowsOutputDefinition) {
+    SystemAllocator allocator;
+    const shader::ShaderFormatFacts facts[] = {Facts("TEST_PC", shader::ShaderPlatformClassPc)};
+    const MaterialCookProcessor processor(allocator, facts, nullptr);
+    const auto keyWith = [&](material::MaterialCustomOutputMissing missing) noexcept {
+        const material::MaterialCustomOutputKind outputs[] = {
+            material_node_test_support::TestWeightsKind(missing),
+            material_node_test_support::TestGlowKind()};
+        material::MaterialNodeModuleDesc desc = material_node_test_support::TestNodeModule();
+        desc.customOutputs = outputs;
+        auto registered = material::RegisterMaterialNodes(Move(desc));
+        CHECK(registered.IsOk());
+        return SettingsKeyOf(processor, allocator);
+    };
+    const ContentHash zero = keyWith(material::MaterialCustomOutputMissing::Zero);
+    CHECK(keyWith(material::MaterialCustomOutputMissing::Zero) == zero);
+    CHECK(!(keyWith(material::MaterialCustomOutputMissing::Skip) == zero));
+}
+
 // 표면 저장 방식(LayeredSurface 8.4절 LS2g2): 렌더 경로에 DeferredLayered가 있고 형식이
 // adaptiveSurface를 가질 때만 Adaptive이고 예산은 프로필 값이다. 설정 키도 그때만 바뀐다.
 TEST(MaterialCook_LayeredSurfaceTarget) {
@@ -1407,7 +1448,7 @@ TEST(MaterialCook_LayeredSurfaceTarget) {
     CHECK(plainDeferred.Value() == plainLayered.Value());
 }
 
-// 등록이 표의 쿠킹 규칙에서 렌더 경로를 읽는다. 규칙이 없으면 기본(ForwardPlus)이고, 모르는
+// 등록이 테이블의 쿠킹 규칙에서 렌더 경로를 읽는다. 규칙이 없으면 기본(ForwardPlus)이고, 모르는
 // 이름이면 등록이 실패한다.
 TEST(MaterialCook_RegistrationReadsRenderPaths) {
     asset_test::AssetEnv env;
@@ -1449,9 +1490,169 @@ TEST(MaterialCook_RegistrationReadsRenderPaths) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 셰이더 묶음 원천(12.8절 MS3d4): 실행 안 표에서 찾아 프로필 형식마다 묶음을 넘기고, 표가 없으면
-// 너겟 Record에서, 둘 다 없으면 MaterialShaderSetMissing을 Report한다. verify면 다시 만든 Record와
-// 집합 id를 대조한다(다르면 NuggetMismatch).
+// 쿠킹 pass 동안 처리기는 시작할 때의 노드를 쓴다: 도중에 등록을 바꿔도 키가 같고 쿠킹이 된다. 다음
+// pass는 새 노드다. 두 처리기가 함께 시작해도 마지막이 끝날 때 놓는다.
+TEST(MaterialCook_ProcessorPassPinsNodes) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    MaterialCookProcessor processor(scene.env.allocator, scene.formats, nullptr);
+    const MaterialInstanceCookProcessor instances(processor);
+    PassLease lease;
+    auto registered = RegisterPassNodes("A", PassListsA, lease.Acquire());
+    REQUIRE(registered);
+    const ContentHash withNodes = SettingsKeyOf(processor, scene.env.allocator);
+    const uint64 revision = processor.NodeRevision();
+
+    REQUIRE(processor.BeginPass());
+    REQUIRE(instances.BeginPass());
+    CHECK(processor.HoldsNodesForTest());
+    CHECK(processor.NodeRevision() == revision);
+    registered.Value().Reset();
+    // 처리기가 쥔 스냅숏이 모듈을 붙들고 있다.
+    CHECK(lease.count > 0);
+    CHECK(processor.NodeRevision() == revision);
+    CHECK(SettingsKeyOf(processor, scene.env.allocator) == withNodes);
+    CHECK(SettingsKeyOf(instances, scene.env.allocator) == withNodes);
+    {
+        CookOut out(scene.env.allocator);
+        CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
+        CHECK(processor.Cook(context).IsOk());
+        CHECK(!out.sink.Bytes().IsEmpty());
+    }
+
+    processor.EndPass();
+    CHECK(processor.HoldsNodesForTest());
+    instances.EndPass();
+    CHECK(!processor.HoldsNodesForTest());
+    CHECK(lease.count == 0);
+    CHECK(processor.NodeRevision() > revision);
+    CHECK(!(SettingsKeyOf(processor, scene.env.allocator) == withNodes));
+
+    // 등록이 바뀌지 않은 pass는 만든 catalog를 다음 pass에 남긴다.
+    REQUIRE(processor.BeginPass());
+    {
+        CookOut out(scene.env.allocator);
+        CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
+        CHECK(processor.Cook(context).IsOk());
+    }
+
+    processor.EndPass();
+    CHECK(processor.HoldsNodesForTest());
+
+    // 쉬는 처리기는 알림에서 바로 놓는다.
+    auto again = RegisterPassNodes("A", PassListsA, lease.Acquire());
+    REQUIRE(again);
+    CHECK(!processor.HoldsNodesForTest());
+    CHECK(lease.count == 1);
+}
+
+// 등록한 노드를 쓰는 머티리얼의 쿠킹이다(지형 14.6.1절). pass 도중 등록을 빼도 시작할 때의 노드로
+// 쿠킹하고, 다음 pass는 그 노드를 모르므로 번역 오류다. 다시 등록하면 처음과 같은 byte다.
+TEST(MaterialCook_ProcessorCooksRegisteredNode) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    // Gloss 대신 Test.Checker를 PixelDepthOffset에 잇는다(첫 간선).
+    constexpr Guid CheckerNodeId{0x434845434bull, 1};
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            auto result = scene.env.source->Names()->TryIntern("Result");
+            const material::ConstantProperties channel;
+            if (!result || !scene.AddNode(value.graph, CheckerNodeId,
+                                          material_node_test_support::CheckerType, &channel)) {
+                return false;
+            }
+
+            nodegraph::GraphEdge& edge = value.graph.graphs[0].edges[0];
+            edge.fromNode = CheckerNodeId;
+            edge.fromPin = result.Value();
+            return true;
+        }));
+
+    MaterialCookProcessor processor(scene.env.allocator, scene.formats, nullptr);
+    const auto cook = [&](CookOut& out) noexcept {
+        CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
+        return processor.Cook(context).IsOk();
+    };
+    CookOut first(scene.env.allocator);
+    {
+        auto registered =
+            material::RegisterMaterialNodes(material_node_test_support::TestNodeModule());
+        REQUIRE(registered);
+        REQUIRE(processor.BeginPass());
+        registered.Value().Reset();
+        CHECK(cook(first));
+        // 준비 알림이 묶음을 다시 만들 때도 같은 pass라 시작할 때의 노드다.
+        CookOut again(scene.env.allocator);
+        CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, again);
+        MaterialShaderBundleRecord rebuilt(scene.env.allocator);
+        CHECK(processor.BuildBundles(context, rebuilt).IsOk());
+        processor.EndPass();
+    }
+
+    CookOut unknown(scene.env.allocator);
+    REQUIRE(processor.BeginPass());
+    CHECK(!cook(unknown));
+    processor.EndPass();
+    CHECK(unknown.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
+
+    auto again = material::RegisterMaterialNodes(material_node_test_support::TestNodeModule());
+    REQUIRE(again);
+    CookOut second(scene.env.allocator);
+    REQUIRE(processor.BeginPass());
+    CHECK(cook(second));
+    processor.EndPass();
+    CHECK(!first.sink.Bytes().IsEmpty());
+    CHECK(SameBytes(first.sink.Bytes(), second.sink.Bytes()));
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+// 등록한 사용자 출력이 있는 머티리얼의 쿠킹이다(지형 14.6.1절): 출력이 쿠킹 데이터에 들어가고, 출력
+// 정의만 바뀌어도 결과가 달라진다. 같은 정의면 같은 byte다.
+TEST(MaterialCook_ProcessorCooksRegisteredOutput) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    CookOut plain(scene.env.allocator);
+    REQUIRE(scene.Cook(plain));
+    constexpr Guid GlowNodeId{0x474c4f57ull, 1};
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return scene.AddNode<material::ConstantProperties>(
+                       value.graph, GlowNodeId, material_node_test_support::GlowOutputType,
+                       nullptr) &&
+                   scene.Connect(value.graph, ParameterNodeId, "Result", GlowNodeId, "Color");
+        }));
+    const auto cookWith = [&](const material::MaterialCustomOutputKind& glow,
+                              CookOut& out) noexcept {
+        const material::MaterialCustomOutputKind outputs[] = {
+            material_node_test_support::TestWeightsKind(
+                material::MaterialCustomOutputMissing::Zero),
+            glow};
+        material::MaterialNodeModuleDesc desc = material_node_test_support::TestNodeModule();
+        desc.customOutputs = outputs;
+        auto registered = material::RegisterMaterialNodes(Move(desc));
+        return registered && scene.Cook(out).IsOk() && !out.sink.Bytes().IsEmpty();
+    };
+    const material::MaterialCustomOutputKind glow = material_node_test_support::TestGlowKind();
+    material::MaterialCustomOutputKind renamed = glow;
+    renamed.name = "TestGlare";
+    renamed.defineName = "TESTGLARE";
+    CookOut first(scene.env.allocator);
+    CookOut again(scene.env.allocator);
+    CookOut other(scene.env.allocator);
+    REQUIRE(cookWith(glow, first));
+    REQUIRE(cookWith(glow, again));
+    REQUIRE(cookWith(renamed, other));
+    CHECK(SameBytes(first.sink.Bytes(), again.sink.Bytes()));
+    CHECK(!SameBytes(first.sink.Bytes(), plain.sink.Bytes()));
+    CHECK(!SameBytes(first.sink.Bytes(), other.sink.Bytes()));
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+// 셰이더 묶음 소스(12.8절 MS3d4): 실행 안 테이블에서 찾아 프로필 형식마다 묶음을 넘기고, 테이블이
+// 없으면 너겟 Record에서, 둘 다 없으면 MaterialShaderSetMissing을 Report한다. verify면 다시 만든
+// Record와 집합 id를 대조한다(다르면 NuggetMismatch).
 TEST(MaterialCook_ShaderBundlesCollect) {
     ProcessorScene scene;
     REQUIRE(scene.ready);
@@ -1480,7 +1681,7 @@ TEST(MaterialCook_ShaderBundlesCollect) {
     request.profile = &scene.profile;
     request.packages = Span<const CookedManifestEntry* const>(packages);
 
-    // 실행 안 표다(너겟 없이).
+    // 실행 안 테이블이다(너겟 없이).
     MaterialShaderBundles source;
     REQUIRE(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats)));
     {
@@ -1497,7 +1698,7 @@ TEST(MaterialCook_ShaderBundlesCollect) {
               .Error() == ErrorCode::Busy);
     source.Unbind();
 
-    // 너겟 Record다(표 없이 — 형식 사실은 job 세기에 늘 필요하다).
+    // 너겟 Record다(테이블 없이 — 형식 사실은 job 세기에 늘 필요하다).
     REQUIRE(source.Bind(nullptr, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats)));
     request.nuggets = nuggets.cache.Get();
     {
@@ -1507,7 +1708,7 @@ TEST(MaterialCook_ShaderBundlesCollect) {
         CHECK(sink.reports.IsEmpty());
     }
 
-    // 표도 너겟도 없으면 Report다(조용히 빼지 않는다).
+    // 테이블도 너겟도 없으면 Report다(조용히 빼지 않는다).
     request.nuggets = nullptr;
     {
         TestBundleSink sink(scene.env.allocator);
@@ -1550,7 +1751,7 @@ TEST(MaterialCook_ShaderBundlesCollect) {
     source.Unbind();
 }
 
-// 셰이더 묶음 원천의 인스턴스 패키지(12.9절 MS6b 4항): 변형 Record는 묶음을 넘기고(루트와 따로
+// 셰이더 묶음 소스의 인스턴스 패키지(12.9절 MS6b 4항): 변형 Record는 묶음을 넘기고(루트와 따로
 // 센다), 변형이 아닌 인스턴스의 빈 Record는 넘기지도 세지도 않으며, Record가 없는 인스턴스는
 // MaterialShaderSetMissing이다.
 TEST(MaterialCook_ShaderBundlesCollectInstances) {
@@ -1688,7 +1889,7 @@ TEST(MaterialCook_ProcessorSeparateTargets) {
 }
 
 // 함수 안 파라미터(12.8절 MS3d5): 함수의 ScalarParameter를 호출 출력으로 PDO에 이은 머티리얼의
-// 미적중·적중 패키지 byte가 같고, 쿠킹 로드 파라미터 표에 함수 파라미터가 기본값과 함께 있다.
+// 미적중·적중 패키지 byte가 같고, 쿠킹 로드 파라미터 테이블에 함수 파라미터가 기본값과 함께 있다.
 TEST(MaterialCook_ProcessorFunctionParameterHitMatchesMiss) {
     ProcessorScene scene;
     REQUIRE(scene.ready);
@@ -1741,8 +1942,8 @@ TEST(MaterialCook_ProcessorFunctionParameterHitMatchesMiss) {
 
 // 함수 인스턴스 override(12.9절 MS6c 2·3항): 함수 Inner(기본 0.5)를 static 스위치(기본 참 —
 // 참이면 Inner, 거짓이면 상수 3)로 고르는 함수를 함수 인스턴스로 부른다. 숫자 override는 쿠킹
-// 파라미터 표의 기본값이 되고(소유는 함수 인스턴스, 적중·미적중 같은 byte), static override 거짓은
-// 상수 가지를 골라 Inner가 표에 없다.
+// 파라미터 테이블의 기본값이 되고(소유는 함수 인스턴스, 적중·미적중 같은 byte), static override
+// 거짓은 상수 가지를 골라 Inner가 테이블에 없다.
 TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
     ProcessorScene scene;
     REQUIRE(scene.ready);
@@ -1847,7 +2048,7 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
                    }) &&
                scene.Sync();
     };
-    // 쿠킹 로드한 파라미터 표에서 Inner 항목이다(없으면 null — copy에 복사한다).
+    // 쿠킹 로드한 파라미터 테이블에서 Inner 항목이다(없으면 null — copy에 복사한다).
     const auto cookInner = [&](CookOut& out, material::MaterialParameterInfo& copy) noexcept {
         DefaultCookProcessor others;
         CookOut brick(scene.env.allocator);
@@ -1899,7 +2100,7 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
     CHECK(inner.key.ownerAssetId == asset_test::FixedId(NumericIdValue));
     CHECK(inner.defaults[0] == static_cast<double>(OverrideValue));
 
-    // static override 거짓: 상수 가지라 Inner가 표에 없다.
+    // static override 거짓: 상수 가지라 Inner가 테이블에 없다.
     REQUIRE(callInstance(StaticIdValue));
     CookOut flagged(scene.env.allocator);
     REQUIRE(scene.Cook(flagged));
@@ -1982,7 +2183,7 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
 
 // 함수 인스턴스 override 중첩(12.9절 MS6c 1·2항): 머티리얼 → FI1(기반 F) → F 안 호출 CG →
 // FIG(기반 G) → G의 P. FIG는 P를 빈 callPath로, FI1은 [CG]로 덮는다. 가장 바깥(FI1)이 이기고 쿠킹
-// 표의 기본값·적중 byte가 맞으며, FI1 override를 지우면 안쪽(FIG)이 된다. 소유는 P 그래프의
+// 테이블의 기본값·적중 byte가 맞으며, FI1 override를 지우면 안쪽(FIG)이 된다. 소유는 P 그래프의
 // snapshot(FIG)이다.
 TEST(MaterialCook_ProcessorNestedFunctionInstanceOverrides) {
     ProcessorScene scene;
@@ -2122,7 +2323,7 @@ TEST(MaterialCook_ProcessorNestedFunctionInstanceOverrides) {
         }));
     REQUIRE(scene.Sync());
 
-    // 쿠킹 로드한 표에서 P 항목(소유·기본값)이다.
+    // 쿠킹 로드한 테이블에서 P 항목(소유·기본값)이다.
     const auto cookNested = [&](CookOut& out, AssetId& owner, double& value) noexcept {
         DefaultCookProcessor others;
         CookOut brick(scene.env.allocator);
@@ -2184,7 +2385,7 @@ TEST(MaterialCook_ProcessorNestedFunctionInstanceOverrides) {
 
 // 함수 인스턴스 텍스처·primitive data override(12.9절 MS6c 2·3·6항): 함수가 Inner(custom primitive
 // data 3번)와 텍스처 파라미터 T(벽돌)의 곱을 낸다. 함수 인스턴스가 Inner 기본값과 T를 쌍둥이
-// 텍스처로 덮으면 쿠킹 표의 primitive data 기본값·T의 기본 텍스처가 override이고, 쌍둥이는 참조
+// 텍스처로 덮으면 쿠킹 테이블의 primitive data 기본값·T의 기본 텍스처가 override이고, 쌍둥이는 참조
 // 동기화로 머티리얼 referencedTextures에 든다. T를 큐브로 덮으면 종류가 달라 번역 오류다.
 TEST(MaterialCook_ProcessorFunctionInstanceTextureOverride) {
     ProcessorScene scene;
@@ -2369,9 +2570,10 @@ TEST(MaterialCook_ProcessorFunctionInstanceTextureOverride) {
     CHECK(failed.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
 }
 
-// sparse volume texture slot의 쿠킹 연결(6.14절 8항): 이름 있는 SVT 파라미터 표본과 에셋 SVT 표본을
-// 더해 Emissive로 낸다. artifact slot은 종류 SparseVolumeTexture이고 번호는 SVT 표(AssetId 순)의
-// 번호다 — 텍스처 표(벽돌 하나)의 번호와 섞이지 않는다. 파라미터 표의 값도 SVT 번호다.
+// sparse volume texture slot의 쿠킹 연결(6.14절 8항): 이름 있는 SVT 파라미터 샘플과 에셋 SVT 샘플을
+// 더해 Emissive로 낸다. artifact slot은 종류 SparseVolumeTexture이고 번호는 SVT 테이블(AssetId
+// 순)의 번호다 — 텍스처 테이블(벽돌 하나)의 번호와 섞이지 않는다. 파라미터 테이블의 값도 SVT
+// 번호다.
 TEST(MaterialCook_ProcessorSparseVolumeTextures) {
     ProcessorScene scene;
     REQUIRE(scene.ready);
@@ -2493,9 +2695,9 @@ TEST(MaterialCook_ProcessorSparseVolumeTextures) {
 }
 
 // 다시 만들기 통합(12.8절 MS3d5): 디스크 임시 프로젝트의 에디터 패키지 집합에 머티리얼을 만들어
-// 저장하고 닫은 뒤, 표·너겟 없이 hook 구현을 묶은 원천이 묶음을 넘긴다(축출 → 다시 만들기). 끝나면
-// 패키지는 닫혀 있고, 다시 만든 Record는 같은 집합에서 쿠킹한 실행 안 표 Record와 byte로 같다.
-// 부분 쿠킹이 옮긴 패키지(mergedPackages)는 다시 만들지 않고 Report다.
+// 저장하고 닫은 뒤, 테이블·너겟 없이 hook 구현을 묶은 소스가 묶음을 넘긴다(축출 → 다시 만들기).
+// 끝나면 패키지는 닫혀 있고, 다시 만든 Record는 같은 집합에서 쿠킹한 실행 안 테이블 Record와 byte로
+// 같다. 부분 쿠킹이 옮긴 패키지(mergedPackages)는 다시 만들지 않고 Report다.
 TEST(MaterialCook_ShaderBundlesRebuildFromEditorPackages) {
     ProcessorScene scene;
     REQUIRE(scene.ready);
@@ -2505,7 +2707,7 @@ TEST(MaterialCook_ShaderBundlesRebuildFromEditorPackages) {
     AssetDatabaseLock lock;
     REQUIRE(root.made && project.ready && project.files.Ready() && project.Rebuild());
     REQUIRE(lock.Acquire(project.layout, 0));
-    // 저장은 hook 표를 요구한다(Material은 hook이 없어 빈 표다).
+    // 저장은 hook 테이블을 요구한다(Material은 hook이 없어 빈 테이블이다).
     AssetTypeHookTable hooks(allocator, scene.env.types);
     EditorPackageSetConfig config = editor_set_test::Config(scene.env, project);
     config.hooks = &hooks;
@@ -2522,7 +2724,7 @@ TEST(MaterialCook_ShaderBundlesRebuildFromEditorPackages) {
     REQUIRE(scene.BuildGraph(asset, false));
     REQUIRE(set.Save(id, lock, EditorSaveOptions{}));
 
-    // 같은 집합에서 쿠킹한 실행 안 표 Record다(기준값).
+    // 같은 집합에서 쿠킹한 실행 안 테이블 Record다(기준값).
     const ContentHash cookKey = ContentHasher::Hash(Span<const uint8>());
     MaterialCookProcessor processor(allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
                                     nullptr);
@@ -2604,7 +2806,7 @@ TEST(MaterialCook_ShaderBundlesRebuildFromEditorPackages) {
     source.Unbind();
 }
 
-// 묶음 원천 경계(12.8절 MS3d5): 너겟 Record가 손상(집합 id 불일치)이면 치우고(Reject), hook이
+// 묶음 소스 경계(12.8절 MS3d5): 너겟 Record가 손상(집합 id 불일치)이면 치우고(Reject), hook이
 // 있으면 다시 만들고 없으면 Report다. 프로필 형식이 Record에 없으면 그 형식만 Report, verify인데
 // hook이 없으면 있는 Record로 통과하지 않고 Report다.
 TEST(MaterialCook_ShaderBundlesEdges) {
@@ -2756,7 +2958,7 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     shader::ShaderFormatSnapshot snapshot(allocator);
     REQUIRE(shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, FormatId, snapshot));
 
-    // 1. 쿠킹: 사용 대상 StaticMesh, 실행 안 표에 Record.
+    // 1. 쿠킹: 사용 대상 StaticMesh, 실행 안 테이블에 Record.
     ProcessorScene scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.UseFormat(shader::MakeShaderFormatFacts(snapshot.definition), "D3D12"));
@@ -2769,7 +2971,7 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     CookOut out(scene.env.allocator);
     REQUIRE(scene.Cook(out, nullptr, false, &table));
 
-    // 2. 묶음 원천이 프로필 형식의 묶음을 넘긴다.
+    // 2. 묶음 소스가 프로필 형식의 묶음을 넘긴다.
     CookedManifestEntry entry(scene.env.allocator);
     entry.asset = asset_test::FixedId(MaterialIdValue);
     entry.type = GeneratedType<Material>::Id();
@@ -2842,8 +3044,8 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     REQUIRE(report.formats.Size() == 1);
     CHECK(report.formats[0].materialBundles == 1);
 
-    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 열다섯이다(Renderer 21.4절 거르기 표 — depth
-    // pass 둘·Forward+ 둘, 53.5절 머티리얼 velocity 둘(depth pass와 같은 조건), 26.5절 그림자
+    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 열다섯이다(Renderer 21.4절 거르기 테이블 —
+    // depth pass 둘·Forward+ 둘, 53.5절 머티리얼 velocity 둘(depth pass와 같은 조건), 26.5절 그림자
     // 머티리얼 둘: depth pass 타입이 필요한 머티리얼은 그림자 pass도 머티리얼로 그린다 —
     // ShadowDepthMaterialNeeded, 36.4b절 VC4a voxel 재질 둘과 37.5g절 Radia 카드 둘 — 불투명, 49장
     // SP-RN2 hit proxy 머티리얼 셋 — 마스크·PDO면 HitProxyMaterialNeeded. 형식에 Deferred가 없어
@@ -2852,7 +3054,7 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     REQUIRE(view.Open(library.View()));
     CHECK(view.Kind() == shader::ShaderLibraryKind::Project);
     CHECK(view.EntryCount() == 15);
-    // MS3e: 묶음 원천이 센 job 수가 라이브러리 단계가 컴파일한 항목 수와 같다.
+    // MS3e: 묶음 소스이 센 job 수가 라이브러리 단계가 컴파일한 항목 수와 같다.
     CHECK(jobs[0].jobs == view.EntryCount());
     const uint64 bundleId = shader::MaterialShaderBundleId(sink.bundles[0].shaderSetId);
     const StringView passTypes[] = {
@@ -3006,7 +3208,7 @@ TEST(MaterialCook_SourceImporterImportsGraph) {
     }
 }
 
-// MS3e(12.8절): 묶음 원천이 (형식, 셰이더 집합)마다 라이브러리 단계와 같은 열거로 job을 센다.
+// MS3e(12.8절): 묶음 소스가 (형식, 셰이더 집합)마다 라이브러리 단계와 같은 열거로 job을 센다.
 // 사실이 같은 형식 둘·번역 공유 → 형식 2·집합 1·job = 형식마다 열거 수의 합, 사용 대상 StaticMesh →
 // 정점 입력 1. 상한: 경고 상한만 넘으면 MaterialShaderJobsOverLimit 경고, 오류 상한을 넘으면 오류,
 // 0이면 끔. 형식 사실이 없는 형식은 MaterialShaderSetMissing이고 세지 않는다.
@@ -3507,179 +3709,6 @@ TEST(MaterialCook_UsageDerivationPlume) {
     CHECK(derived[2].View() == material::PlumeSpriteVertexInputName);
 }
 
-// 지형 태그 시험의 고정 id와 그 36자 텍스트다(hook은 할당자가 없어 텍스트를 상수로 둔다 — 시험이
-// FixedId 서식과 같은지 먼저 확인한다).
-constexpr uint64 TerrainMaterialIdValue = 0xa60;
-constexpr uint64 TerrainInstanceIdValue = 0xa61;
-constexpr StringView TerrainMaterialIdText = "5e570000-a55e-7000-0000-000000000a60";
-constexpr StringView TerrainInstanceIdText = "5e570000-a55e-7000-0000-000000000a61";
-constexpr StringView TerrainBadTagValue = "not-an-asset-id";
-
-// 레벨 대신 쓰는 시험 에셋의 태그다: 지형이 쓰는 머티리얼 M·instance I의 id, 그리고 참조자 전체에
-// 붙는 VertexInputType 하나.
-Result<void> TestTerrainLevelTags(const AssetTypeHookContext&, AssetTagSink& sink) noexcept {
-    if (auto added = sink.Add(material::TerrainMaterialTagKey, TerrainMaterialIdText); !added) {
-        return added;
-    }
-
-    if (auto added = sink.Add(material::TerrainMaterialTagKey, TerrainInstanceIdText); !added) {
-        return added;
-    }
-
-    return sink.Add(material::VertexInputTypeTagKey, TestVertexInputName);
-}
-
-// AssetId로 읽지 못하는 지형 태그 값을 내는 시험 에셋이다.
-Result<void> TestBadTerrainTags(const AssetTypeHookContext&, AssetTagSink& sink) noexcept {
-    return sink.Add(material::TerrainMaterialTagKey, TerrainBadTagValue);
-}
-
-// TNR4a(12.8절, MS-T11b): TerrainMaterial 태그는 값이 가리키는 머티리얼·instance에만 Terrain을
-// 붙이고, 같은 참조자의 VertexInputType은 참조자 전체에 붙는다. 읽지 못하는 값은 InvalidArgument다.
-TEST(MaterialCook_UsageDerivationTerrain) {
-    ProcessorScene scene;
-    REQUIRE(scene.ready);
-    Allocator& allocator = scene.env.allocator;
-    asset_database_test::TempProject root("material-cook-usage-terrain");
-    editor_set_test::Project project(allocator, root.Root());
-    AssetDatabaseLock lock;
-    REQUIRE(root.made && project.ready && project.files.Ready() && project.Rebuild());
-    REQUIRE(lock.Acquire(project.layout, 0));
-    AssetTypeHookTable hooks(allocator, scene.env.types);
-    auto levelToken =
-        hooks.Register(GeneratedType<asset_fixture::TestAsset>::Id(),
-                       AssetTypeHooks{&TestTerrainLevelTags, nullptr, nullptr, nullptr});
-    REQUIRE(levelToken);
-    auto badToken = hooks.Register(GeneratedType<asset_fixture::TestRequiredAsset>::Id(),
-                                   AssetTypeHooks{&TestBadTerrainTags, nullptr, nullptr, nullptr});
-    REQUIRE(badToken);
-    EditorPackageSetConfig config = editor_set_test::Config(scene.env, project);
-    config.hooks = &hooks;
-    EditorPackageSet set(allocator, config);
-    REQUIRE(set.Initialize());
-    scene.editing = &set.Registry();
-
-    // hook 텍스트 상수는 FixedId 서식과 같다.
-    StringBuilder<> materialText(allocator);
-    StringBuilder<> instanceText(allocator);
-    REQUIRE(materialText.TryAppendFormat("{}", asset_test::FixedId(TerrainMaterialIdValue)));
-    REQUIRE(instanceText.TryAppendFormat("{}", asset_test::FixedId(TerrainInstanceIdValue)));
-    REQUIRE(materialText.View() == TerrainMaterialIdText);
-    REQUIRE(instanceText.View() == TerrainInstanceIdText);
-
-    constexpr uint64 TerrainOtherIdValue = 0xa62;
-    constexpr uint64 TerrainParentIdValue = 0xa63;
-    constexpr uint64 TerrainLevelIdValue = 0xa64;
-    constexpr uint64 TerrainBadLevelIdValue = 0xa65;
-    const AssetId materialId = asset_test::FixedId(TerrainMaterialIdValue);
-    const auto create = [&](StringView path, TypeId type, uint64 id) noexcept {
-        auto logical = ParseLogicalPath(allocator, path);
-        return logical && set.Create(logical.Value(), type, asset_test::FixedId(id)).IsOk()
-                   ? editor_set_test::RepresentativeOf(set, id)
-                   : ObjectHandle{};
-    };
-
-    // M(지형 머티리얼)·N(지형 밖 머티리얼)·P(지형 instance I의 부모)다.
-    const ObjectHandle material =
-        create("/Game/TerrainMaterial", GeneratedType<Material>::Id(), TerrainMaterialIdValue);
-    REQUIRE(!material.IsNull());
-    REQUIRE(scene.BuildGraph(material, false));
-    REQUIRE(set.Save(materialId, lock, EditorSaveOptions{}));
-    const ObjectHandle other =
-        create("/Game/TerrainOther", GeneratedType<Material>::Id(), TerrainOtherIdValue);
-    REQUIRE(!other.IsNull());
-    REQUIRE(set.Save(asset_test::FixedId(TerrainOtherIdValue), lock, EditorSaveOptions{}));
-    const ObjectHandle parent =
-        create("/Game/TerrainParent", GeneratedType<Material>::Id(), TerrainParentIdValue);
-    REQUIRE(!parent.IsNull());
-    REQUIRE(set.Save(asset_test::FixedId(TerrainParentIdValue), lock, EditorSaveOptions{}));
-    const ObjectHandle instance = create(
-        "/Game/TerrainInstance", GeneratedType<MaterialInstance>::Id(), TerrainInstanceIdValue);
-    REQUIRE(!instance.IsNull());
-    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
-        set.Registry(), instance, [&](MaterialInstance& value) noexcept {
-            return set.Registry().SetReference(set.Access(), instance, value.parent, parent).IsOk();
-        }));
-    REQUIRE(set.Save(asset_test::FixedId(TerrainInstanceIdValue), lock, EditorSaveOptions{}));
-
-    // 레벨 대신 시험 에셋이 M·N·I를 Hard로 참조한다.
-    const ObjectHandle level = create(
-        "/Game/TerrainLevel", GeneratedType<asset_fixture::TestAsset>::Id(), TerrainLevelIdValue);
-    REQUIRE(!level.IsNull());
-    REQUIRE(asset_test::WithBorrow<asset_fixture::TestAsset>(
-        set.Registry(), level, [&](asset_fixture::TestAsset& value) noexcept {
-            return set.Registry()
-                       .AddReference(set.Access(), level, value.hardList, material)
-                       .IsOk() &&
-                   set.Registry().AddReference(set.Access(), level, value.hardList, other).IsOk() &&
-                   set.Registry()
-                       .AddReference(set.Access(), level, value.hardList, instance)
-                       .IsOk();
-        }));
-    REQUIRE(set.Save(asset_test::FixedId(TerrainLevelIdValue), lock, EditorSaveOptions{}));
-
-    // M은 Terrain + 참조자 전체 태그, N은 참조자 전체 태그만, P는 instance I를 거쳐 M과 같다(byte
-    // 순 — "Terrain" < "TestSkinnedMesh").
-    Array<String> derived(allocator);
-    REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
-    REQUIRE(derived.Size() == 2);
-    CHECK(derived[0].View() == material::TerrainVertexInputName);
-    CHECK(derived[1].View() == TestVertexInputName);
-    REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(TerrainOtherIdValue),
-                                       derived));
-    REQUIRE(derived.Size() == 1);
-    CHECK(derived[0].View() == TestVertexInputName);
-    REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(TerrainParentIdValue),
-                                       derived));
-    REQUIRE(derived.Size() == 2);
-    CHECK(derived[0].View() == material::TerrainVertexInputName);
-    CHECK(derived[1].View() == TestVertexInputName);
-
-    // M의 Record 정점 입력에 Terrain이 한 번 든다.
-    MaterialCookProcessor processor(allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
-                                    nullptr);
-    const EditorPackageInfo* info = set.Find(materialId);
-    REQUIRE(info != nullptr);
-    uint64 opens = 0;
-    EditorDependencyOpener dependencies(set, opens);
-    CookOut out(allocator);
-    CookContext context = scene.Context(info->package, TerrainMaterialIdValue, out);
-    context.registry = &set.Registry();
-    context.access = set.Access();
-    context.bulkSource = info->store;
-    context.dependencies = &dependencies;
-    context.index = &project.index;
-    MaterialShaderBundleRecord record(allocator);
-    REQUIRE(processor.BuildBundles(context, record));
-    usize terrainInputs = 0;
-    for (const shader::VertexInputTypeId id : record.vertexInputTypes) {
-        terrainInputs +=
-            id == shader::ShaderTypeNameHash(material::TerrainVertexInputName) ? 1u : 0u;
-    }
-
-    CHECK(terrainInputs == 1);
-
-    // 읽지 못하는 지형 태그 값을 낸 참조자는 그것이 쓰는 머티리얼의 유도를 InvalidArgument로 멈추고
-    // 목록을 비운다 — 정상 참조자(레벨)도 함께 쓰는 N이라도 멈춘다. 그 참조자를 거치지 않는 M은
-    // 그대로다.
-    const ObjectHandle badLevel =
-        create("/Game/TerrainBadLevel", GeneratedType<asset_fixture::TestRequiredAsset>::Id(),
-               TerrainBadLevelIdValue);
-    REQUIRE(!badLevel.IsNull());
-    REQUIRE(asset_test::WithBorrow<asset_fixture::TestRequiredAsset>(
-        set.Registry(), badLevel, [&](asset_fixture::TestRequiredAsset& value) noexcept {
-            return set.Registry().SetReference(set.Access(), badLevel, value.target, other).IsOk();
-        }));
-    REQUIRE(set.Save(asset_test::FixedId(TerrainBadLevelIdValue), lock, EditorSaveOptions{}));
-    CHECK(
-        DeriveMaterialVertexInputs(project.index, asset_test::FixedId(TerrainOtherIdValue), derived)
-            .Error() == ErrorCode::InvalidArgument);
-    CHECK(derived.IsEmpty());
-    REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
-    REQUIRE(derived.Size() == 2);
-    CHECK(derived[0].View() == material::TerrainVertexInputName);
-}
-
 // MS3g 끝까지(12.8절, 메시 MA8 hook): 실제 StaticMesh(머티리얼 직접)·SkeletalMesh(Morph- 속성 원본
 // LOD, 인스턴스 경유)의 VertexInputType 태그가 색인을 거쳐 머티리얼 유도 목록과 Record 정점 입력에
 // 든다 — 목록은 byte 순 SkinnedMesh·SkinnedMeshMorph·StaticMesh다.
@@ -3901,13 +3930,59 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
     tokens.Clear();
 }
 
+// 예산 그래프의 Unlit 표면을 조명 받는 표면(FromShadingModel DefaultLit)으로 바꾼다.
+bool UseLitBudgetSurface(ProcessorScene& scene) noexcept {
+    constexpr Guid LitSurfaceNodeId{0x11, 0x41};
+    return asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::SurfaceFromShadingModelProperties properties;
+            properties.shadingModelOverride = material::ShadingModelPreset::DefaultLit;
+            if (!scene.AddNode(value.graph, LitSurfaceNodeId, "Material.SurfaceFromShadingModel",
+                               &properties)) {
+                return false;
+            }
+
+            uint32 moved = 0;
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.fromNode == UnlitNodeId) {
+                    edge.fromNode = LitSurfaceNodeId;
+                    ++moved;
+                }
+
+                if (edge.toNode == UnlitNodeId) {
+                    edge.toNode = LitSurfaceNodeId;
+                    ++moved;
+                }
+            }
+
+            // 표면 → 출력과 텍스처 합 → EmissiveColor다.
+            return moved == 2;
+        });
+}
+
+// Forward+ 불투명 PS의 라이트맵 정책을 이 머티리얼(traits 바이트)이 컴파일하는가다.
+bool CompilesForwardLightmap(Span<const uint8> traits,
+                             const shader::ShaderFormatFacts& facts) noexcept {
+    for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
+        if (type->name == StringView("ForwardOpaquePixel")) {
+            return type->materialShouldCompile(
+                traits, render::StaticMeshVertexInputName.hash,
+                static_cast<uint32>(render::StaticLightingPolicy::Lightmap), facts);
+        }
+    }
+
+    return false;
+}
+
 // MS3f2(12.8절, MS-T10 — Renderer 7.4절): 공유 샘플러 텍스처 파라미터 17개를 쓰는 머티리얼은
 // 형식마다 번역을 지나고(자기 샘플러 상한 밖), SRV 상한이 넓은 형식(D3D12_SM6·D3D11_SM5)에서는
 // 컴파일되며 상한 16 형식(GLES31_PC)에서만 그 머티리얼의 텍스처를 쓰는 pixel pass job이 실패한다.
 // 실패 줄에 형식·pass·정점 입력·머티리얼이 있고 진단에 상한·사용 수 문구가 있다(셰이더 워커 형식별
-// 상한 검사).
+// 상한 검사). 상한 16 형식도 조명과 decal을 받는 머티리얼의 텍스처 셋은 라이트맵 정책까지 담는다
+// (Renderer 30.6.12절).
 TEST(MaterialCook_TextureBudgetPerFormat) {
     constexpr uint32 BudgetTextures = 17;
+    constexpr uint32 BakedLitTextures = 3;
     char worker[manager_test::ManagerPathBytes];
     if (!manager_test::WorkerExecutable(worker)) {
         printf("[SKIP] MaterialCook_TextureBudgetPerFormat: no ShaderCompileWorker\n");
@@ -3926,18 +4001,26 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
         StringView format;
         StringView backend;
         bool fits;
+        // 조명을 받는 머티리얼을 정적 조명을 켠 프로젝트로 쿠킹한다.
+        bool bakedLit;
     };
-    const Case cases[] = {
-        {"D3D12_SM6", "D3D12", true}, {"D3D11_SM5", "D3D11", true}, {"GLES31_PC", "OpenGL", false}};
+    const Case cases[] = {{"D3D12_SM6", "D3D12", true, false},
+                          {"D3D11_SM5", "D3D11", true, false},
+                          {"GLES31_PC", "OpenGL", false, false},
+                          {"GLES31_PC", "OpenGL", true, true}};
     Allocator& allocator = manager_test::TestAllocator();
     for (const Case& one : cases) {
         shader::ShaderFormatSnapshot snapshot(allocator);
         REQUIRE(
             shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, one.format, snapshot));
+        snapshot.definition.staticLighting = one.bakedLit;
         ProcessorScene scene;
         REQUIRE(scene.ready);
+        scene.profile.shaderSettings.allowStaticLighting = one.bakedLit;
         REQUIRE(scene.UseFormat(shader::MakeShaderFormatFacts(snapshot.definition), one.backend));
-        REQUIRE(scene.BuildBudgetGraph(scene.material, BudgetTextures));
+        REQUIRE(scene.BuildBudgetGraph(scene.material,
+                                       one.bakedLit ? BakedLitTextures : BudgetTextures));
+        REQUIRE((!one.bakedLit || UseLitBudgetSurface(scene)));
         REQUIRE(asset_test::WithBorrow<Material>(
             *scene.env.source, scene.material, [&](Material& value) noexcept {
                 auto name =
@@ -3948,61 +4031,19 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
         CookOut out(scene.env.allocator);
         REQUIRE(scene.Cook(out, nullptr, false, &table));
 
-        CookedManifestEntry entry(scene.env.allocator);
-        entry.asset = asset_test::FixedId(MaterialIdValue);
-        entry.type = GeneratedType<Material>::Id();
-        entry.cookKey = ContentHasher::Hash(Span<const uint8>());
-        const CookedManifestEntry* packages[] = {&entry};
-        CookArtifactRequest request;
-        request.allocator = &scene.env.allocator;
-        request.profile = &scene.profile;
-        request.packages = Span<const CookedManifestEntry* const>(packages);
-        shader::ShaderTypeRegistry registry(allocator);
-        REQUIRE(registry.Register(render::RendererShaderTypes()));
-        REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
-        REQUIRE(registry.Freeze());
-        MaterialShaderBundles source;
-        REQUIRE(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats)));
-        KeepBundleSink sink(scene.env.allocator);
-        REQUIRE(source.Collect(request, registry, sink));
-        source.Unbind();
-        REQUIRE(sink.bundles.Size() == 1);
-
-        char engine[manager_test::ManagerPathBytes];
-        REQUIRE(shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)));
-        shader::ShaderSourceTree tree(allocator);
-        REQUIRE(tree.Mount("/Engine", StringView(engine)));
-        manager_test::KeyEnv keys;
-        REQUIRE(keys.registered);
         char workRoot[manager_test::ManagerPathBytes];
-        REQUIRE(snprintf(workRoot, sizeof(workRoot), "%s/Work%.*s", work.Path(),
-                         static_cast<int>(one.backend.ByteCount()), one.backend.Data()) > 0);
-        shader::ShaderCompileManagerConfig config;
-        config.allocator = &allocator;
-        config.tree = &tree;
-        config.reflection = keys.Reflection();
-        config.workerExecutable = StringView(worker);
-        config.workRoot = StringView(workRoot);
-        shader::ShaderCompileManager manager(config);
-        REQUIRE(manager.Start());
-        const shader::ShaderFormatSnapshot* const formats[] = {&snapshot};
-        shader::ShaderLibraryCookDesc desc;
-        desc.allocator = &allocator;
-        desc.registry = &registry;
-        desc.formats = Span<const shader::ShaderFormatSnapshot* const>(formats);
-        desc.library = shader::ShaderLibraryKind::Project;
-        desc.manager = &manager;
-        desc.materialBundles = sink.bundles.View();
+        REQUIRE(snprintf(workRoot, sizeof(workRoot), "%s/Work%.*s%s", work.Path(),
+                         static_cast<int>(one.backend.ByteCount()), one.backend.Data(),
+                         one.bakedLit ? "Baked" : "") > 0);
+        Array<uint8> traits(allocator);
         shader::ShaderLibraryCookReport report(allocator);
-        Array<uint8> library(allocator);
-        const Result<void> compiled = shader::CompileShaderLibrary(desc, report, library);
-        bool unsupported = false;
-        for (const shader::ShaderLibraryCookJobFailure& failure : report.failures) {
-            unsupported =
-                unsupported || failure.status == shader::ShaderCompileStatus::UnsupportedCapability;
-        }
-
-        if (unsupported) {
+        const Result<void> compiled = CompileMaterialBundles(
+            scene, table, asset_test::FixedId(MaterialIdValue), GeneratedType<Material>::Id(),
+            snapshot, StringView(worker), StringView(workRoot), report, &traits);
+        CHECK(!traits.IsEmpty());
+        CHECK(CompilesForwardLightmap(traits.View(), shader::MakeShaderFormatFacts(
+                                                         snapshot.definition)) == one.bakedLit);
+        if (HasUnsupportedFormat(report)) {
             printf("[SKIP] MaterialCook_TextureBudgetPerFormat: this host cannot build %.*s\n",
                    static_cast<int>(one.format.ByteCount()), one.format.Data());
             continue;
@@ -4043,7 +4084,13 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
             CHECK(type == "ForwardOpaquePixel" || type == "DepthPassPixel" ||
                   type == "VoxelMaterialPixel" || type == "VelocityMaterialPixel" ||
                   type == "RadiaCardCapturePixel");
-            CHECK(mentions(failure.diagnostics.View(), "sampled texture count"));
+            const bool overLimit = mentions(failure.diagnostics.View(), "sampled texture count");
+            CHECK(overLimit);
+            if (!overLimit) {
+                fprintf(stderr, "%s %s: %.*s\n", failure.formatId, failure.typeName,
+                        static_cast<int>(failure.diagnostics.ByteCount()),
+                        failure.diagnostics.Data());
+            }
         }
 
         CHECK(forwardPixel);
@@ -4161,7 +4208,7 @@ constexpr shader::ShaderTypeDesc NeverMaterial = MakeNeverMaterial();
 
 // EC3(11.3절): engineDefaultMaterial 묶음은 정점 입력 전부로 넘기고, 형식마다 머티리얼 타입 전부 ×
 // 정점 입력 전부가 있어야 한다. 빠지면 그 형식 묶음 대신 MaterialDefaultIncomplete, 형식 사실이
-// 없으면 MaterialShaderSetMissing이다. 표지가 없는 머티리얼은 검사하지 않는다.
+// 없으면 MaterialShaderSetMissing이다. 마커가 없는 머티리얼은 검사하지 않는다.
 TEST(MaterialCook_EngineDefaultMaterialComplete) {
     Allocator& allocator = manager_test::TestAllocator();
     shader::ShaderFormatSnapshot snapshot(allocator);
@@ -4361,7 +4408,7 @@ bool ProfileReferences(const material::MaterialArtifact& artifact, Array<uint64>
 
 // subsurface profile(Renderer 32.6.5절): 노드 profile은 동기화가 Material::subsurfaceProfiles에
 // 넣고 artifact 명령은 그 번호다. 동기화 전이면 MaterialReferencesOutOfSync, 빈 profile은 기본
-// 표지다.
+// 마커다.
 TEST(MaterialCook_ProcessorSubsurfaceProfiles) {
     constexpr uint64 SkinIdValue = 0x9d0;
     ProcessorScene scene;
@@ -4411,14 +4458,14 @@ TEST(MaterialCook_ProcessorSubsurfaceProfiles) {
     CHECK(material::ValidateCookedMaterial(
         cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
         cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 1));
-    // profile 표가 작으면 손상이다.
+    // profile 테이블이 작으면 손상이다.
     CHECK(material::ValidateCookedMaterial(
               cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
               cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0)
               .Error() == ErrorCode::CorruptData);
 }
 
-// 빈 profile(머티리얼 기본)은 profile이 없는 머티리얼에서 기본 표지다(평가가 기본 행을 쓴다).
+// 빈 profile(머티리얼 기본)은 profile이 없는 머티리얼에서 기본 마커다(평가가 기본 행을 쓴다).
 TEST(MaterialCook_ProcessorDefaultSubsurfaceProfile) {
     ProcessorScene scene;
     REQUIRE(scene.ready);
@@ -4699,8 +4746,8 @@ bool CookProfileReferences(ProcessorScene& scene, Span<const uint64> profileIds,
                .IsOk();
 }
 
-// 동기화한 profile 표는 그래프 순서가 아니라 AssetId 순이고(텍스처 표 선례), 같은 profile은 한
-// 번이다. 두 profile 단계는 각자 자기 번호다.
+// 동기화한 profile 테이블은 그래프 순서가 아니라 AssetId 순이고(텍스처 테이블 선례), 같은 profile은
+// 한 번이다. 두 profile 단계는 각자 자기 번호다.
 TEST(MaterialCook_ProcessorSubsurfaceProfileOrder) {
     constexpr uint64 FirstIdValue = 0x9f1;
     constexpr uint64 SecondIdValue = 0x9f2;
@@ -4753,7 +4800,7 @@ TEST(MaterialCook_ProcessorSubsurfaceProfileOrder) {
 }
 
 // 머티리얼 기본(null) profile 단계는 번역 순서의 첫 profile 번호다(UE SubsurfaceProfiles[0] —
-// Material.cpp:479–485). 기본 표지가 아니다.
+// Material.cpp:479–485). 기본 마커가 아니다.
 TEST(MaterialCook_ProcessorDefaultIsFirstProfile) {
     constexpr uint64 SkinIdValue = 0x9f3;
     ProcessorScene scene;
@@ -4773,8 +4820,8 @@ TEST(MaterialCook_ProcessorDefaultIsFirstProfile) {
     CHECK(references[1] == 0);
 }
 
-// SubsurfaceProfile이 아닌 에셋(텍스처)을 profile로 가리키면 동기화는 표에 넣지 않고, 쿠킹은 "not
-// in the material's subsurface profiles" 오류다(조용히 기본 행으로 바꾸지 않는다).
+// SubsurfaceProfile이 아닌 에셋(텍스처)을 profile로 가리키면 동기화는 테이블에 넣지 않고, 쿠킹은
+// "not in the material's subsurface profiles" 오류다(조용히 기본 행으로 바꾸지 않는다).
 TEST(MaterialCook_ProcessorRejectsWrongProfileClass) {
     ProcessorScene scene;
     REQUIRE(scene.ready);

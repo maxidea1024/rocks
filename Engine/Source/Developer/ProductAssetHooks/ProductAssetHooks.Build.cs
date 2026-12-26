@@ -20,12 +20,13 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // the terrain asset types and the Plume graph record and asset types (Docs/Design/Plume/06-ScriptGraphAndCompile/
     // 06.12.13-BasicModules.ko.md PU4f1a). InputActions, UiScreens and UiWorld are asset type modules too (input action and context
     // assets, input icon sets, screen and game screen widgets — Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4a): linked
-    // here for the same reason. SubtitleUi: the subtitle widget class that subtitle WidgetAssets name as their controller
+    // here for the same reason. TerrainMaterial is one too (the terrain material nodes and their property types — Docs/Design/Terrain 14.6.3).
+    // SubtitleUi: the subtitle widget class that subtitle WidgetAssets name as their controller
     // (Docs/Design/AudioSystem section 3.59.4). Abilities, GameFeatures and GameplayInteractions: the ability effect, game feature data, state tree,
     // behavior tree, blackboard, environment query and smart object definition assets (Docs/Design/Abilities section 3.6), linked for the same reason.
     // AbilityCues: the ability cue asset (section 8.4); AbilitiesCook defines its hook. AbilityFeatures: the ability actions that game feature data
     // holds (section 11.2.2).
     protected override string[] PrivateDependencies =>
-        ["AbilitiesCook", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "PlumeSchema", "TextureTools",
+        ["AbilitiesCook", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
             "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions"];
 }

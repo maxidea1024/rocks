@@ -5,6 +5,7 @@
 
 #include "../Edit/TerrainRegistrySubobject.h"
 #include "../TerrainToolsLog.h"
+#include "TerrainComponentSetup.h"
 #include "TerrainEditLayerOpsShared.h"
 
 #include <Base/Guid.h>
@@ -32,6 +33,7 @@
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/EditLayers/TerrainStandardLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainSizing.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -44,10 +46,6 @@ namespace rocks {
 
 namespace {
 
-// 한 변 정점 수 상한 아래 값이다(UE ClampLandscapeSize — "8192 정점 아래의 온전한 component":
-// component 수 ≤ ⌊8191 / component quad 수⌋).
-constexpr int32 TerrainCreateMaxQuadsPerSide = 8191;
-
 // 가운데 맞춤 나눗수다(UE Offset — 한 변 quad 수 / 2.0).
 constexpr double TerrainCreateCenterDivisor = 2.0;
 
@@ -55,12 +53,6 @@ constexpr double TerrainCreateCenterDivisor = 2.0;
 Result<void> TerrainCreateRefuse(StringView reason) noexcept {
     Log::Warning(LogTerrainTools, "Cannot create a terrain: {Reason}", reason);
     return Result<void>::Failure(ErrorCode::InvalidArgument);
-}
-
-// 한 변 component 수 상한이다(UE ClampLandscapeSize — min(256, ⌊8191 / CSQ⌋)).
-int32 TerrainCreateMaxComponents(int32 componentSizeQuads) noexcept {
-    const int32 fit = TerrainCreateMaxQuadsPerSide / componentSizeQuads;
-    return fit < TerrainSizing::MaxComponentsPerSide ? fit : TerrainSizing::MaxComponentsPerSide;
 }
 
 // 입력을 본다(8.5절 TN2d3 "입력 검사" 순서). 거부면 Warning과 InvalidArgument다.
@@ -72,7 +64,7 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
                                    "or 255, 1 or 2 subsections, 1 to 256 components per side)");
     }
 
-    const int32 maxComponents = TerrainCreateMaxComponents(sizing.ComponentSizeQuads());
+    const int32 maxComponents = TerrainSizing::MaxComponentCount(sizing.ComponentSizeQuads());
     if (sizing.componentCountX > maxComponents || sizing.componentCountY > maxComponents) {
         Log::Warning(LogTerrainTools,
                      "Cannot create a terrain: {X} x {Y} components of {Quads} quads exceed the "
@@ -183,6 +175,11 @@ private:
             owner.componentSizeQuads = sizing.ComponentSizeQuads();
             owner.subsectionSizeQuads = sizing.subsectionSizeQuads;
             owner.numSubsections = sizing.numSubsections;
+            if (auto assigned = owner.terrainMaterial.TryAssign(params->material, StringView());
+                !assigned) {
+                return assigned;
+            }
+
             for (const TerrainCreateTargetLayer& layer : params->targetLayers) {
                 TerrainTargetLayerSettings settings(TerrainAllocator());
                 if (auto assigned = settings.layerInfo.TryAssign(layer.layerInfo, StringView());
@@ -214,22 +211,11 @@ private:
                     static_cast<usize>(cy) * static_cast<usize>(sizing.componentCountX) +
                     static_cast<usize>(cx);
                 const IntVec2 base{cx * quads, cy * quads};
-                auto set = world.With<TerrainComponent>(
-                    added.Value(), [&](TerrainComponent& component) noexcept -> Result<void> {
-                        // 크기는 주인과 같아야 등록된다(2.7절 TN2b1 크기 거부).
-                        component.sectionBase = base;
-                        component.componentSizeQuads = quads;
-                        component.subsectionSizeQuads = sizing.subsectionSizeQuads;
-                        component.numSubsections = sizing.numSubsections;
-                        if (auto placed = component.SetRelativeLocation(
-                                TerrainComponent::ExpectedRelativeLocation(base, IntVec2{0, 0}));
-                            !placed) {
-                            return placed;
-                        }
-
-                        return component.SetEditData(Move((*editData)[index]));
-                    });
-                if (!set) {
+                const TerrainComponentPlacement placement{base, quads, sizing.subsectionSizeQuads,
+                                                          sizing.numSubsections};
+                if (auto set = TerrainSetupComponent(world, added.Value(), placement,
+                                                     Move((*editData)[index]));
+                    !set) {
                     return set;
                 }
 
@@ -239,13 +225,7 @@ private:
                     return Result<void>::Failure(collision.Error());
                 }
 
-                auto placed = world.With<TerrainCollisionComponent>(
-                    collision.Value(), [&](TerrainCollisionComponent& component) noexcept {
-                        component.sectionBase = base;
-                        return component.SetRelativeLocation(
-                            TerrainComponent::ExpectedRelativeLocation(base, IntVec2{0, 0}));
-                    });
-                if (!placed) {
+                if (auto placed = TerrainSetupCollision(world, collision.Value(), base); !placed) {
                     return placed;
                 }
             }

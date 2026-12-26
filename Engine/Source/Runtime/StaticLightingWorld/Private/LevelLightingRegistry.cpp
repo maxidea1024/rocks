@@ -226,6 +226,7 @@ bool LevelLightingRegistry::FindInstanceIn(const LevelData* data, const LightBak
     found.level = data->level;
     found.entry = entry;
     found.lease = &data->Lease();
+    found.serial = data->registration;
     const Span<const LightingAtlasTextures> atlases = data->Atlases();
     if (entry->atlas >= 0 && static_cast<usize>(entry->atlas) < atlases.Size()) {
         found.atlas = &atlases[static_cast<usize>(entry->atlas)];
@@ -280,6 +281,7 @@ LightBakeLightFound LevelLightingRegistry::FindLight(const LightBakeKey& key) co
             found.level = data.level;
             found.entry = entry;
             found.lease = &data.Lease();
+            found.serial = data.registration;
             return found;
         }
     }
@@ -712,11 +714,26 @@ void LevelLightingRegistry::Reload(ObjectHandle level) noexcept {
         return;
     }
 
+    // 같은 에셋을 다시 구웠으면 atlas 텍스처도 같은 id의 새 판이다. 다른 에셋은 자기 텍스처를 쓴다.
+    Array<AssetId> stale(allocator_);
+    AssetId staleOwner;
+    bool collected = true;
     if (const usize index = FindDataIndex(level); index != LevelLightingNoIndex) {
+        staleOwner = data_[index]->asset;
+        collected = CollectStaleTextures(*data_[index], stale);
         Release(index);
     }
 
     if (LevelData* data = AddData(level); data != nullptr) {
+        if (!collected) {
+            Drop(*data, ErrorCode::OutOfMemory);
+            return;
+        }
+
+        if (data->asset == staleOwner) {
+            data->staleTextures = Move(stale);
+        }
+
         StartFresh(*data);
     }
 }
@@ -776,13 +793,14 @@ void LevelLightingRegistry::StartFresh(LevelData& data) noexcept {
         return;
     }
 
-    const auto replaceable = manager_->IsReplaceable(data.asset);
-    if (!replaceable) {
-        Drop(data, replaceable.Error());
+    const auto held = FindHeldAsset(data);
+    if (!held) {
+        Drop(data, held.Error());
         return;
     }
 
-    if (replaceable.Value()) {
+    if (held.Value().IsNull()) {
+        data.staleTextures.Clear();
         Request(data);
         return;
     }
@@ -799,7 +817,7 @@ void LevelLightingRegistry::StartFresh(LevelData& data) noexcept {
         return;
     }
 
-    if (auto waiting = manager_->NotifyWhenReplaceable(data.asset, Move(callback.Value()));
+    if (auto waiting = manager_->NotifyWhenReplaceable(held.Value(), Move(callback.Value()));
         !waiting) {
         Drop(data, waiting.Error());
         return;
@@ -819,7 +837,52 @@ void LevelLightingRegistry::OnReplaceable(ObjectHandle level, uint64 serial) noe
 
     --stats_.draining;
     data->state = DataState::Unbound;
-    Request(*data);
+    // 남은 옛 텍스처가 있으면 이어서 기다린다.
+    StartFresh(*data);
+}
+
+Result<AssetId> LevelLightingRegistry::FindHeldAsset(const LevelData& data) const noexcept {
+    const auto replaceable = manager_->IsReplaceable(data.asset);
+    if (!replaceable) {
+        return Result<AssetId>::Failure(replaceable.Error());
+    }
+
+    if (!replaceable.Value()) {
+        return Result<AssetId>::Success(data.asset);
+    }
+
+    for (const AssetId& texture : data.staleTextures) {
+        const auto free = manager_->IsReplaceable(texture);
+        if (!free) {
+            return Result<AssetId>::Failure(free.Error());
+        }
+
+        if (!free.Value()) {
+            return Result<AssetId>::Success(texture);
+        }
+    }
+
+    return Result<AssetId>::Success(AssetId{});
+}
+
+bool LevelLightingRegistry::CollectStaleTextures(const LevelData& data,
+                                                 Array<AssetId>& out) noexcept {
+    // 앞선 다시 굽기를 아직 기다리는 중이면 그 목록도 이어받는다.
+    if (!out.TryAppend(data.staleTextures.View())) {
+        return false;
+    }
+
+    for (const LightingAtlasTextures& atlas : data.atlases) {
+        const AssetId textures[] = {atlas.hqCoefficients, atlas.lqCoefficients, atlas.skyOcclusion,
+                                    atlas.staticShadow};
+        for (const AssetId& texture : textures) {
+            if (!texture.IsNull() && !out.TryPushBack(texture)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 void LevelLightingRegistry::Request(LevelData& data) noexcept {
@@ -963,8 +1026,14 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
     NotifyInstanceLevels(LevelLightingChange::Registered);
 }
 
+void LevelLightingRegistry::RaiseRevision(const LevelData& data) noexcept {
+    ++(data.isCell ? cellRevision_ : changeRevision_);
+}
+
 void LevelLightingRegistry::MarkRegistered(LevelData& data) noexcept {
     WarnDuplicateKeys(data);
+    data.registration = nextRegistration_++;
+    RaiseRevision(data);
     data.state = DataState::Registered;
 #if ROCKS_WITH_EDITOR_DATA
     levelsChanged_ = true;
@@ -995,6 +1064,10 @@ void LevelLightingRegistry::Release(usize index) noexcept {
     LevelData& data = *data_[index];
     // 이 자료를 다른 Level도 쓸 수 있다. 셀의 몫은 그 셀만 쓰고 셀에는 이미 알렸다.
     const bool isShared = data.state == DataState::Registered && !data.isCell;
+    if (data.state == DataState::Registered) {
+        RaiseRevision(data);
+    }
+
     if (isShared) {
         Notify(data.level, LevelLightingChange::Unregistering);
         NotifyInstanceLevels(LevelLightingChange::Unregistering);
@@ -1338,6 +1411,7 @@ void LevelLightingRegistry::NotifyValidity() noexcept {
 
         data.validityChanged = false;
         notified = true;
+        ++changeRevision_;
         if (!data.isCell) {
             Notify(data.level, LevelLightingChange::ValidityChanged);
         }

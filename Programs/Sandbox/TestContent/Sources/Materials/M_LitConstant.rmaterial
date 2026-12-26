@@ -1,9 +1,9 @@
-// Renderer RS1d self-test material (Docs/Design/Renderer 24.5): DefaultLit, opaque, one-sided, base color (0.8, 0.5, 0.3), metallic 0.25, roughness 0.45, specular default 0.5, emissive (0.01, 0.01, 0.01).
+// Renderer RS1d self-test material (Docs/Design/Renderer 24.5): DefaultLit, opaque, one-sided, base color (0.8, 0.5, 0.3), metallic 0.25, roughness 0.45, specular default 0.5, emissive (0.01, 0.01, 0.01). Terrain usage for the terrain voxel scene (Docs/Design/Renderer 45.2.12).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
-    "usage.vertexInputs": "StaticMesh"
+    "usage.vertexInputs": "StaticMesh,Terrain"
   },
   "graph": {
     "format": "rocks.graph-document",

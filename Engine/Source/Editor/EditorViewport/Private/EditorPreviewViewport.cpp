@@ -897,7 +897,7 @@ void EditorPreviewViewport::OnViewFocusLost() noexcept {
     lightKeyDown_ = false;
 }
 
-bool EditorPreviewViewport::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
+bool EditorPreviewViewport::OnPress(const EditorViewportPointer& pointer) noexcept {
     if (scene_ == nullptr || (!skyKeyDown_ && !lightKeyDown_)) {
         return false;
     }
@@ -910,11 +910,7 @@ bool EditorPreviewViewport::OnLeftDown(const EditorViewportPointer& pointer) noe
     return true;
 }
 
-bool EditorPreviewViewport::OnOtherDown(const EditorViewportPointer& pointer) noexcept {
-    return OnLeftDown(pointer);
-}
-
-void EditorPreviewViewport::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+void EditorPreviewViewport::OnDrag(const EditorViewportPointer& pointer) noexcept {
     if (scene_ == nullptr || drag_ == RigDrag::None) {
         return;
     }
@@ -936,11 +932,11 @@ void EditorPreviewViewport::OnLeftDrag(const EditorViewportPointer& pointer) noe
     view_->RequestRedraw();
 }
 
-void EditorPreviewViewport::OnLeftUp(const EditorViewportPointer&) noexcept {
+void EditorPreviewViewport::OnRelease(const EditorViewportPointer&) noexcept {
     EndRigDrag();
 }
 
-void EditorPreviewViewport::OnLeftLost() noexcept {
+void EditorPreviewViewport::OnPressLost() noexcept {
     EndRigDrag();
 }
 

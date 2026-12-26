@@ -8,11 +8,13 @@
 #include <MaterialCompiler/MaterialLayerOverride.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
+#include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialNodeSnapshot.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <NodeGraph/GraphDocument.h>
 
@@ -43,7 +45,8 @@ struct MaterialTranslationInput {
     Span<const MaterialCollectionLayout> collections{};
     // 머티리얼이 참조하는 텍스처 에셋 사실이다(6.10절 MS2c3 — 없는 asset 참조는 해석 오류).
     Span<const MaterialTextureFacts> textures{};
-    // 등록된 custom 속성 표다(6.12절 MS2e1 — 없으면 내장 표만). 번역 동안 살아 있어야 한다.
+    // 등록된 custom 속성 테이블이다(6.12절 MS2e1 — 없으면 내장 테이블만). 번역 동안 살아 있어야
+    // 한다.
     const MaterialAttributeTable* attributes = nullptr;
     // 원본 공급이다(6.12절 MS2e2 — 함수 호출·MaterialSample). 없으면 그 노드는 에셋 없음 진단이다.
     const MaterialSourceProvider* sources = nullptr;
@@ -67,6 +70,15 @@ struct MaterialTranslationInput {
     // 머티리얼이 참조하는 sparse volume texture 에셋 사실이다(6.14절 6항 — 없는 asset 참조는
     // "Requires valid SparseVolumeTexture" 오류다).
     Span<const MaterialSparseVolumeTextureFacts> sparseVolumeTextures{};
+    // catalog를 만든 노드 스냅숏이다(지형 14.6.1절 — 등록한 모듈 노드의 lowering). null이면 엔진
+    // 노드만 번역한다.
+    const MaterialNodeSnapshot* nodes = nullptr;
+    // 칠 layer weight다(지형 14.6.2절 — NormalizeStaticLayerWeights를 거친 것). 비지 않으면
+    // textures에 EmptyWeightmapTextureId의 사실이 있어야 한다.
+    Span<const MaterialStaticLayerWeight> layerWeights{};
+    // 지형 없이 보는 미리보기인가다. 참이면 layerWeights에 없는 layer가 노드의 미리보기 weight를
+    // 쓴다(UE 머티리얼 에디터의 preview 머티리얼).
+    bool preview = false;
 };
 
 } // namespace rocks::material

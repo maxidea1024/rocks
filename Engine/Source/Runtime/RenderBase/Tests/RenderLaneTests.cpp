@@ -438,15 +438,25 @@ public:
     Result<uint64> DrainShutdownCleanup(Engine& engine) noexcept override {
         (void)engine;
         steps[stepCount++] = 3;
-        // 첫 drain은 "최종 GC가 파괴한 에셋"이 낸 Retire를 흉내 낸다.
-        if (drains_++ == 0) {
-            for (RenderHandle handle : gcHandles) {
-                auto retired = lane_.Retire(handle);
-                (void)retired;
-            }
+        if (drains_++ != 0) {
+            return lane_.DrainRetires();
         }
 
-        return lane_.DrainRetires();
+        // 첫 drain은 "최종 GC가 파괴한 에셋"이 낸 Retire를 흉내 낸다. lane thread가
+        // DrainRetires보다 먼저 끝낸 것은 DrainRetires의 결과에 없으므로, 내기 전부터 센 수를
+        // 돌려준다.
+        const uint64 completedBefore = lane_.Stats().retiresCompleted;
+        for (RenderHandle handle : gcHandles) {
+            auto retired = lane_.Retire(handle);
+            (void)retired;
+        }
+
+        auto drained = lane_.DrainRetires();
+        if (!drained) {
+            return drained;
+        }
+
+        return Result<uint64>::Success(lane_.Stats().retiresCompleted - completedBefore);
     }
 
     Result<void> VerifyShutdownClosure(Engine& engine) noexcept override {

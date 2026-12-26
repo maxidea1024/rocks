@@ -2,6 +2,7 @@
 // UpdateCachedBounds·ComputeMipToMipMaxDeltas, LandscapeEdit.cpp:172–464).
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <RenderData/TerrainHeightBlocks.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <TerrainTools/RenderData/TerrainRenderData.h>
 
@@ -50,7 +51,7 @@ BoundsQuadInfo ReadBoundsQuad(const uint8* mip, int32 side, int32 quadX, int32 q
     return info;
 }
 
-// UE ComputeMaxDelta: max(|원천 최소 − 대상 평균|, |원천 최대 − 대상 평균|).
+// UE ComputeMaxDelta: max(|소스 최소 − 대상 평균|, |소스 최대 − 대상 평균|).
 double QuadMaxDelta(const BoundsQuadInfo& source, const BoundsQuadInfo& target) noexcept {
     return math::Max(math::Abs(source.min - target.average),
                      math::Abs(source.max - target.average));
@@ -85,7 +86,7 @@ TerrainRenderData::ComputeHeightBounds(const TerrainComponentTexels& texels,
         maxHeight += FlatBoundsExpand;
     }
 
-    // 규칙 8: 원천 mip s의 묶음 q마다, k = s + 1은 q 자신, k ≥ s + 2는 mip k의 묶음 q >> (k − s).
+    // 규칙 8: 소스 mip s의 묶음 q마다, k = s + 1은 q 자신, k ≥ s + 2는 mip k의 묶음 q >> (k − s).
     for (double& delta : mipToMipMaxDeltas) {
         delta = 0.0;
     }
@@ -125,6 +126,44 @@ TerrainRenderData::ComputeHeightBounds(const TerrainComponentTexels& texels,
     const double quads = static_cast<double>(texels.VerticesPerSide() - 1);
     return Result<Box<double>>::Success(Box<double>(Vector3<double>(0.0, 0.0, minHeight),
                                                     Vector3<double>(quads, quads, maxHeight)));
+}
+
+Result<void> TerrainRenderData::ComputeHeightBlocks(const TerrainComponentTexels& texels,
+                                                    Span<const uint8> heightmapMipChain,
+                                                    Span<Vec2> heightBlocks) noexcept {
+    if (texels.MipCount() < 1 || heightmapMipChain.Size() != texels.MipChainByteSize() ||
+        heightBlocks.Size() != texels.HeightBlockCount()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    constexpr int32 blockQuads = static_cast<int32>(render::TerrainHeightBlockQuads);
+    const int32 texelSide = texels.ComponentTexels();
+    const int32 quads = texels.VerticesPerSide() - 1;
+    const uint8* mip0 = heightmapMipChain.Data();
+    usize block = 0;
+    for (int32 firstY = 0; firstY < quads; firstY += blockQuads) {
+        const int32 lastY = math::Min(firstY + blockQuads, quads);
+        for (int32 firstX = 0; firstX < quads; firstX += blockQuads) {
+            const int32 lastX = math::Min(firstX + blockQuads, quads);
+            double low = BoundsTexelHeight(mip0, texels.VertexTexel(firstX),
+                                           texels.VertexTexel(firstY), texelSide);
+            double high = low;
+            for (int32 y = firstY; y <= lastY; ++y) {
+                const int32 texelY = texels.VertexTexel(y);
+                for (int32 x = firstX; x <= lastX; ++x) {
+                    const double height =
+                        BoundsTexelHeight(mip0, texels.VertexTexel(x), texelY, texelSide);
+                    low = math::Min(low, height);
+                    high = math::Max(high, height);
+                }
+            }
+
+            // local 높이는 float로 정확하다((h − 32768) / 128).
+            heightBlocks[block++] = Vec2(static_cast<float>(low), static_cast<float>(high));
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

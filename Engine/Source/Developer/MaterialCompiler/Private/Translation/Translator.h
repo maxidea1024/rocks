@@ -8,6 +8,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialAttributeEntry.h>
 #include <MaterialCompiler/MaterialReachedNode.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
@@ -19,12 +20,11 @@
 #include <MaterialSchema/MaterialOutputPins.h>
 
 #include "AggregateLayout.h"
-#include "AttributeEntry.h"
-#include "CustomOutputKind.h"
+#include "CustomOutputState.h"
 #include <NodeGraph/GraphFlatten.h>
 #include "FunctionOverrideHit.h"
 #include "FunctionSignature.h"
-#include "LoweringTable.h"
+#include "NodeLowering.h"
 #include "SurfaceRecord.h"
 
 // 그래프 → IR 번역기 본체다(Docs/Design/MaterialSystem 6.3·6.8절). 먼저 출력 노드의 활성 핀에서
@@ -76,7 +76,7 @@ inline constexpr usize MaxExpandedMaterialNodes = 65536;
 // 함수 호출 깊이 상한이다(주 그래프 호출이 1 — 넘으면 V9).
 inline constexpr uint32 MaxFunctionCallDepth = 64;
 
-// ReportInFunction의 "안쪽 함수 없음" 표지다.
+// ReportInFunction의 "안쪽 함수 없음" 마커다.
 inline constexpr uint32 NoInnerFunction = NumericLimits<uint32>::Max();
 
 // 레이어 노드 하나의 레이어 수 상한이다(6.12절 MS2e3 — UE에는 상한이 없다, 넘으면 V14).
@@ -171,11 +171,6 @@ public:
                                      const nodegraph::GraphNode& consumer, Name pin,
                                      bool& connected) noexcept;
 
-    // 픽셀 문맥이 TexCoord(index)를 읽었다(CustomizedUv 수 — 6.9절 MS2b4a).
-    void NotePixelTexCoord(uint32 index) noexcept {
-        pixelTexCoords_ = index + 1 > pixelTexCoords_ ? index + 1 : pixelTexCoords_;
-    }
-
     // 번역 대상이다. field를 읽은 항목으로 기록한다(6.9절 MS2b3).
     const MaterialTranslationTarget& Target(MaterialTargetField field) noexcept {
         out_.consultedTarget |= ToMask(field);
@@ -194,13 +189,13 @@ public:
     Result<IrValueId> AddSurface(const SurfaceRecord& record) noexcept;
     // 속성 기록 하나를 더하고 그 속성 집합 값(IR AttributesRef)을 돌려준다(6.12절 MS2e1). 같은
     // Guid가 둘이면 뒤의 것이 이긴다.
-    Result<IrValueId> AddAttributes(Span<const AttributeEntry> entries) noexcept;
+    Result<IrValueId> AddAttributes(Span<const MaterialAttributeEntry> entries) noexcept;
     // 속성 집합 값의 칸을 out에 복사한다(아니면 false).
-    Result<bool> CopyAttributes(IrValueId value, Array<AttributeEntry>& out) const noexcept;
+    Result<bool> CopyAttributes(IrValueId value, Array<MaterialAttributeEntry>& out) const noexcept;
     // 사용자 aggregate 배치다(6.12절 개정 88). 해석한 asset의 배치 번호(없으면
     // NoAggregateLayout)다.
     uint32 FindAggregateLayout(Guid asset) const noexcept;
-    // 배치 하나를 더하고 그 번호를 돌려준다(slots는 번역기 칸 표 밖의 배열이어야 한다).
+    // 배치 하나를 더하고 그 번호를 돌려준다(slots는 번역기 칸 테이블 밖의 배열이어야 한다).
     Result<uint32> AddAggregateLayout(Guid asset, StringView name,
                                       Span<const AggregateSlot> slots) noexcept;
     const AggregateLayout& AggregateLayoutAt(uint32 layout) const noexcept {
@@ -229,7 +224,7 @@ public:
     Result<bool> CopyAggregate(IrValueId value, uint32& layout,
                                Array<IrValueId>& out) const noexcept;
 
-    // 속성 정의다(내장 → 등록 표 순, 없으면 nullptr).
+    // 속성 정의다(내장 → 등록 테이블 순, 없으면 nullptr).
     const MaterialAttributeDefinition* FindAttribute(Guid id) const noexcept;
     const MaterialAttributeDefinition* FindAttributeByName(StringView name) const noexcept;
     // 표면 값의 기록이다. 표면 값이 아니면 nullptr이다.
@@ -251,7 +246,12 @@ public:
     Result<bool> ReferenceCollection(Guid asset) noexcept;
 
     // 종류 이름의 lowering 함수다. 없으면 nullptr이다.
-    LoweringFn FindLowering(Name type) const noexcept;
+    const NodeLowering* FindLowering(Name type) const noexcept;
+
+    // consumer 입력 pin에 이어진 출력이 속성 집합인가다(UE IsResultMaterialAttributes — 지형
+    // 14.6.1절). 노드를 lowering하지 않고 출력 핀 타입만 본다. 타입이 Any인 출력은 그 노드의 Any
+    // 입력 가운데 하나라도 속성 집합이면 속성 집합이다. 연결이 없으면 거짓이다. 오류: 할당 실패.
+    Result<bool> InputIsAttributes(const nodegraph::GraphNode& consumer, Name pin) const noexcept;
 
     // 펼친 FunctionInput 사본이 읽는 호출 노드 입력(call, pin = P_<입력 id>)이다(6.12절 MS2e2).
     // 사본이 아니면 false다.
@@ -323,6 +323,13 @@ private:
         // 늦은 진단 노드다(TODO·모르는 노드 — 출력 핀마다 Pending 자리 값, 6.10절 MS2c1).
         Pending = 3
     };
+
+    // 이름 있는 재경유 쓰임 노드가 가리키는 선언 노드의 색인이다. 그런 노드가 아니거나 속성을
+    // 읽지 못하면 nullptr이다(진단은 lowering이 한다).
+    const usize* NamedRerouteDeclaration(const nodegraph::GraphNode& consumer) const noexcept;
+    // lowering 함수 하나를 테이블에 넣는다. type이 문서에 없는 이름이면 아무 일도 하지 않는다.
+    Result<void> AddLowering(StringView type, const NodeLowering& lowering, bool lazyInputs,
+                             Span<const StringView> eagerInputs) noexcept;
 
     // 의존 하나다: consumer 노드의 input 핀이 source 노드에 기댄다.
     struct Dependency {
@@ -437,7 +444,10 @@ private:
     Result<void> CheckContextValues() noexcept;
     // 출력 노드 Attributes 핀의 칸이다(연결이 없으면 비어 있다 — 6.12절 MS2e1).
     Result<void> AttributesFromOutput(LoweringContext& context,
-                                      Array<AttributeEntry>& entries) noexcept;
+                                      Array<MaterialAttributeEntry>& entries) noexcept;
+    // 픽셀 진입점의 결과에서 닿는 TexCoord의 최대 상수 색인 + 1이다(CustomizedUv 수 — 6.9절
+    // MS2b4a). 번역만 하고 결과에 쓰지 않은 값(BreakAttributes의 안 쓰는 출력 등)은 세지 않는다.
+    Result<uint32> CountPixelTexCoords() noexcept;
     // CustomizedUv 출력 핀의 정점 결과다(픽셀 문맥 뒤 — 6.9절 MS2b4a).
     Result<void> TranslateCustomizedUvs(const nodegraph::GraphNode& output) noexcept;
     // 보간 성분 수 V9 검사다(모듈을 만든 뒤).
@@ -457,14 +467,35 @@ private:
     Result<void> TranslateCustomOutputs() noexcept;
     // 노드 하나의 custom 출력 결과다(빈도의 문맥마다 그 입력을 번역한다).
     Result<void> TranslateCustomOutput(const nodegraph::GraphNode& node,
-                                       const CustomOutputKind& kind) noexcept;
+                                       CustomOutputState& state) noexcept;
+    // 문맥 하나에서 정적 입력마다, 동적 입력 핀마다 결과를 낸다.
+    Result<void> TranslateStaticOutputs(LoweringContext& context,
+                                        const CustomOutputState& state) noexcept;
+    Result<void> TranslateDynamicOutputs(LoweringContext& context,
+                                         CustomOutputState& state) noexcept;
+    // 종류마다의 상태를 만든다(엔진 노드, 그다음 등록한 노드).
+    Result<void> PrepareCustomOutputs() noexcept;
+    // 지금 문맥의 결과 하나를 넣는다(float4로 맞춘다). node는 맞추는 값의 원인 위치다.
+    Result<void> AddCustomOutput(const CustomOutputState& state, usize index, IrValueId value,
+                                 Guid node) noexcept;
+    // 번호 index의 결과 slot "<이름><번호>"이다. 번역기가 갖는다.
+    Result<StringView> CustomOutputSlot(const CustomOutputState& state, usize index) noexcept;
+    // 모듈에 결과가 있는 출력의 목록을 모듈에 적는다(BuildIrModule·AddDefines 뒤).
+    Result<void> RecordCustomOutputs() noexcept;
+    // 선행이 없어 번역하지 않는 출력 노드의 진단이다. 뿌리 노드라 자리 값이 결과에 닿지 않는다.
+    Result<void> ReportMissingOutput(Guid node, MaterialPrerequisite prerequisite) noexcept;
+    // 등록한 출력의 이름인가다.
+    bool NamesRegisteredOutput(StringView name) const noexcept;
+    // 종류를 모르고 아무도 읽지 않는 노드면 Warning을 남긴다. 모듈이 없는 출력 노드가 그렇게
+    // 보인다(값 노드인지 출력 노드인지는 종류를 모르면 알 수 없다).
+    Result<void> WarnUnknownEndNode(const nodegraph::GraphNode& node) noexcept;
     // 출력 노드 속성 집합의 custom 속성 칸이 주는 출력이다(6.12절 MS2e1).
-    Result<void> AttributeCustomOutputs(Span<const bool> present) noexcept;
+    Result<void> AttributeCustomOutputs() noexcept;
     // 노드가 없는 종류에 뿌리 표면이 주는 출력이다.
-    Result<void> SurfaceCustomOutputs(Span<const bool> present) noexcept;
+    Result<void> SurfaceCustomOutputs() noexcept;
     // 노드 속성이 정하는 정의를 모은다(VolumetricAdvanced·EmptySpaceSkipping).
     Result<void> CustomOutputDefines(const nodegraph::GraphNode& node,
-                                     const CustomOutputKind& kind) noexcept;
+                                     const MaterialCustomOutputKind& kind) noexcept;
     // 대표 노멀 경로에 PixelNormal이 닿으면 순환 오류다(6.11절 — UE HT:11784–11787보다 넓다).
     Result<void> CheckNormalCycle() noexcept;
     // 결과에서 닿는 값에 묶인 지연 진단을 낸다(6.10절 MS2c4).
@@ -500,7 +531,7 @@ private:
     // node가 기대는 노드들이다(들어오는 간선의 출발 노드, 이름 있는 재경유의 선언).
     Result<void> CollectDependencies(usize node, Array<Dependency>& out) noexcept;
     // 이름 있는 재경유 usage가 가리키는 선언 노드의 id다(펼치기 전의 id). 읽지 못하면 0이다.
-    Guid NamedRerouteDeclaration(const nodegraph::GraphNode& usage) const noexcept;
+    Guid ReadRerouteDeclaration(const nodegraph::GraphNode& usage) const noexcept;
     // 노드 미리보기의 그래프를 만들어 graph_로 삼는다(MaterialEditor 12.5b절). problem은 하위
     // 그래프를 펼치지 못한 까닭이다. 고른 노드가 펼치지 못한 그래프에 있거나 그 상류가 접힌
     // 노드에 닿을 때, 그리고 출력이 없는 노드를 골랐을 때는 진단하고 false다. 오류: 문서에 없는
@@ -656,9 +687,8 @@ private:
     HashMap<PinKey, IrValueId, PinKeyHash> outputsVirtualTexture_;
     HashMap<Guid, NodeState> statesVirtualTexture_;
     bool virtualTextureScope_ = false;
-    // 픽셀 문맥이 쓴 TexCoord의 최대 상수 색인 + 1이다(CustomizedUv 수 — 6.9절 MS2b4a).
-    uint32 pixelTexCoords_ = 0;
-    HashMap<Name, LoweringFn> lowerings_;
+    // 엔진 노드와 등록한 모듈 노드(MaterialTranslationInput::nodes)의 lowering 함수다.
+    HashMap<Name, NodeLowering> lowerings_;
     // 늦은 입력 노드 종류 → 계획에 넣는 입력 키 원문이다.
     HashMap<Name, Span<const StringView>> lazyNodes_;
     // 노드 색인마다 들어오는 간선 색인이다(CSR — incomingStart_[i]…incomingStart_[i + 1]).
@@ -668,7 +698,7 @@ private:
     HashMap<PinKey, bool, PinKeyHash> cutInputs_;
     Name namedRerouteUsage_;
     Array<IrResult> results_;
-    // 참조한 파라미터 컬렉션이다(처음 참조 순 — 상한 검사용, 모듈 표는 asset id 순으로 따로
+    // 참조한 파라미터 컬렉션이다(처음 참조 순 — 상한 검사용, 모듈 테이블은 asset id 순으로 따로
     // 만든다).
     Array<Guid> collections_;
     // 자기 샘플러를 쓰는 텍스처 slot이다(상한 검사용 — 출처 | id).
@@ -699,11 +729,11 @@ private:
         uint32 count = 0;
     };
 
-    Array<AttributeEntry> attributeEntries_;
+    Array<MaterialAttributeEntry> attributeEntries_;
     Array<AttributeRange> attributeRanges_;
     // 출력 노드 속성 집합의 픽셀 칸이다(useMaterialAttributes — 표면·custom 출력이 읽는다).
-    Array<AttributeEntry> attributeOutputs_;
-    // 사용자 aggregate 배치와 칸 표다(6.12절 개정 88).
+    Array<MaterialAttributeEntry> attributeOutputs_;
+    // 사용자 aggregate 배치와 칸 테이블이다(6.12절 개정 88).
     Array<AggregateLayout> aggregateLayouts_;
     Array<AggregateSlot> aggregateSlots_;
     // aggregate 기록이다(AggregateRef 즉시값 [0]이 번호 — 칸 값은 aggregateValues_[first, first +
@@ -730,6 +760,9 @@ private:
     bool modelsKnown_ = false;
     // 노드 속성이 정하는 생성 원문 정의다.
     Array<IrDefine> defines_;
+    // 사용자 출력 종류마다의 상태와 결과 slot의 글이다.
+    Array<CustomOutputState> customOutputs_;
+    IrTextPool slotTexts_;
     // 출력 노드다(Run 동안).
     const nodegraph::GraphNode* outputNode_ = nullptr;
     // 출력 노드 Surface 핀이 연결됐는가다(UE FrontMaterial 연결 — 5.6.1절).

@@ -12,6 +12,11 @@
 #define RENDER_PATH_FORWARD_PLUS 0
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+#include "/Engine/Shared/StaticLightingPolicy.h"
+// 정적 조명 정책(퍼뮤테이션 — 30.6.4절 RS7e1)이다.
+#ifndef STATIC_LIGHTING_POLICY
+#define STATIC_LIGHTING_POLICY STATIC_LIGHTING_POLICY_NONE
+#endif
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
@@ -19,6 +24,9 @@
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Shared/DecalDefinitions.h"
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#include "/Engine/Private/BasePass/GBufferStaticLighting.rsh"
+#endif
 
 #if (MATERIAL_SHADING_MODELS & SHADINGMODEL_CUSTOM_DATA_MASK) != 0
 #define GBUFFER_PASS_WRITES_D 1
@@ -55,10 +63,17 @@ void GBufferPixel(MeshPassPixelInput varyings, bool isFrontFace : SV_IsFrontFace
 #if MESH_PASS_WRITES_DEPTH
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
-    // alpha는 0이다(Forward+와 같다 — SSS 분리용 확산 세기는 SSS 모델이 생길 때).
+    // alpha는 0이다. 라이트맵 정책의 산란 확산만 아래에서 더한다.
     // Unlit 보기 모드(42.5a절 RN6a)는 조명 pass가 없어 장면 색에 확산 + 0.45·F0를 더한다.
     const float3 unlitColor = ViewModeUnlit() ? ViewModeUnlitColor(MakeShadingParameters(surface)) : float3(0.0, 0.0, 0.0);
     sceneColor = float4((surface.emissive + unlitColor) * preExposure, 0.0);
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+    // Unlit 보기 모드는 구운 조명도 보이지 않는다.
+    if (!ViewModeUnlit()) {
+        sceneColor += GBufferStaticLighting(inputs, surface, VertexInputGetInstanceIndex(varyings),
+                                            VertexInputGetLightmapUv(varyings));
+    }
+#endif
     // 법선은 양면 부호를 적용한 픽셀 노멀이다(UE GBuffer.WorldNormal = MaterialParameters.WorldNormal —
     // Forward+ 조명과 같은 법선).
     GBufferData data;
@@ -75,6 +90,7 @@ void GBufferPixel(MeshPassPixelInput varyings, bool isFrontFace : SV_IsFrontFace
     data.perObjectData = EncodeGBufferPerObjectData((MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u,
                                                     (MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u);
     data.customData = EncodeGBufferCustomData(surface, inputs.pixelNormal);
+    data.staticLighting = STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP;
     // holdout(46.5절 HO2 — UE BasePassPixelShader.usf:2598–2630 MRT0 (0, 0, 0, 1)·MRT1–3 0)이다. GBuffer는
     // Unlit 부호화(A·C·D 0, B = (0, 0, 0, Unlit))라 Deferred 조명·SSS·반사가 더하지 않는다.
     if (MeshPassPrimitiveAlphaHoldout()) {

@@ -24,9 +24,9 @@ public sealed class RocksStrataProgram : ModuleRules
             // Feature modules register their panels as shell extensions (section 22, StrataFeatureModules in Main.cpp).
             // The engine runtime reflection modules after VulkanGraphics are carried like UE's editor carries the engine runtime modules: the host
             // starts them after the shell and before the feature modules (StrataRuntimeModules in Main.cpp), and the command mode registers their
-            // types (section 40.14 item 7).
+            // types (section 40.14 item 7). TerrainMaterial (Developer) registers the terrain material nodes the same way (Docs/Design/Terrain 14.6.3).
             DynamicModules = ["EditorFramework", "EditorViewport", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorThumbnails", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics",
-                "Abilities", "AbilityCues", "AbilityFeatures", "Ai", "EngineAudio", "EnginePlume", "GameFeatures", "GameplayDebugger", "GameplayInteractions", "GameplayStateTree", "ModularGameplay", "NetGame", "Plume", "PlumeSchema", "SaveGame", "ScriptRuntime", "ScriptWorld", "SmartObjects", "StateTree", "StaticLighting", "StaticLightingWorld", "SubtitleUi", "Terrain", "UiBudgetModels", "UiScreens", "UiWidget", "UiWorld", "WorldConditions", "WorldIntegration", "WorldStreaming"]
+                "Abilities", "AbilityCues", "AbilityFeatures", "Ai", "EngineAudio", "EnginePlume", "GameFeatures", "GameplayDebugger", "GameplayInteractions", "GameplayStateTree", "ModularGameplay", "NetGame", "Plume", "PlumeSchema", "SaveGame", "ScriptRuntime", "ScriptWorld", "SmartObjects", "StateTree", "StaticLighting", "StaticLightingWorld", "SubtitleUi", "Terrain", "TerrainMaterial", "UiBudgetModels", "UiScreens", "UiWidget", "UiWorld", "WorldConditions", "WorldIntegration", "WorldStreaming"]
         };
     }
 }

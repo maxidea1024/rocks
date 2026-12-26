@@ -16,6 +16,7 @@
 #include <NodeGraph/NodeTypeDescriptor.h>
 
 namespace rocks {
+class Allocator;
 struct TypeSchema;
 } // namespace rocks
 
@@ -39,7 +40,9 @@ struct TypeSchema;
 //           .Menu("Multiply", "Math", "*", "Multiplies two values component-wise.");
 namespace rocks::nodegraph {
 
+class GraphIdSource;
 class NodePropertyReader;
+class NodePropertyWriter;
 
 } // namespace rocks::nodegraph
 
@@ -102,6 +105,14 @@ using MaterialParameterValueFn = Result<bool> (*)(nodegraph::NodePropertyReader&
 // 속성 struct의 생성 스키마를 돌려준다(GeneratedType<T>::Schema). 속성이 없는 노드는 nullptr이다.
 using MaterialPropertiesSchemaFn = const TypeSchema& (*)() noexcept;
 
+// 새 노드의 속성을 정의가 직접 쓴다(UE 생성자가 배열에 원소를 넣는 노드 — 기본 이름의 원소 하나를
+// 갖는 출력 등). textDefaults 뒤에 부르며, 여기서 쓰지 않은 필드는 struct 기본값이다. 원소의 id는
+// ids에서 받는다. 메뉴 거르기의 시험 노드처럼 문서에 넣지 않는 노드에는 부르지 않는다. 오류: 쓰기,
+// id, 할당 오류를 그대로 돌려준다.
+using MaterialNewPropertiesFn = Result<void> (*)(nodegraph::NodePropertyWriter& writer,
+                                                 nodegraph::GraphIdSource& ids,
+                                                 Allocator& allocator) noexcept;
+
 // 노드 종류 하나의 정의다.
 struct MaterialNodeDefinition {
     // "Material.<이름>" 또는 플러그인 "<모듈>.<이름>"(19.5절).
@@ -137,6 +148,8 @@ struct MaterialNodeDefinition {
     MaterialParameterValueFn parameterValue = nullptr;
     // 노드 안 그림이다.
     MaterialNodePreviewMode preview = MaterialNodePreviewMode::Collapsed;
+    // 새 노드의 속성 hook이다(선택 — 속성이 있는 노드만).
+    MaterialNewPropertiesFn newProperties = nullptr;
 
     // 아래 설정 함수는 값을 바꾼 사본을 돌려준다(constexpr 사슬 — 정적 정의 표를 쓰기 위함).
     constexpr MaterialNodeDefinition Version(uint32 value, nodegraph::MigrateFn fn) const noexcept {
@@ -228,7 +241,6 @@ struct MaterialNodeDefinition {
         return copy;
     }
 
-    // 상태를 PrerequisiteMissing("TODO" 상태)으로 하고 선행을 정한다(19.2절).
     constexpr MaterialNodeDefinition
     AssetReferences(Span<const MaterialAssetReferenceField> value) const noexcept {
         MaterialNodeDefinition copy = *this;
@@ -248,6 +260,13 @@ struct MaterialNodeDefinition {
         return copy;
     }
 
+    constexpr MaterialNodeDefinition NewProperties(MaterialNewPropertiesFn value) const noexcept {
+        MaterialNodeDefinition copy = *this;
+        copy.newProperties = value;
+        return copy;
+    }
+
+    // 상태를 PrerequisiteMissing("TODO" 상태)으로 하고 선행을 정한다(19.2절).
     constexpr MaterialNodeDefinition Missing(MaterialPrerequisite value) const noexcept {
         MaterialNodeDefinition copy = *this;
         copy.status = MaterialNodeStatus::PrerequisiteMissing;

@@ -8,6 +8,7 @@
 #include <Base/InitializerList.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <IgnisCommandlets/BakeLightingCommandlet.h>
 #include <Platform/File.h>
@@ -44,6 +45,31 @@ constexpr StringView ExitEarly[] = {"--test-hooks", "--test-exit-after=1"};
 constexpr StringView WaitForCancel[] = {"--test-hooks", "--test-wait-cancel-after=1"};
 // 이 변수가 있으면 그 프로젝트에 Cornell box 레벨을 저장한다.
 constexpr const char* ContentProjectVariable = "ROCKS_CORNELL_BOX_PROJECT";
+// 화면에 보일 레벨의 해상도다(한 면이 벽 약 170, 블록 약 85 texel). 굽는 시험이 쓰는
+// 기본값(128·64)은 한 면이 41·20 texel뿐이라, 4×4 블록 압축의 오차가 벽과 블록에 줄무늬와 얼룩으로
+// 보인다.
+constexpr int32 ShownWallResolution = 512;
+constexpr int32 ShownBlockResolution = 256;
+// 품질을 비교할 때 저장할 레벨의 값을 바꾼다.
+constexpr const char* WallResolutionVariable = "ROCKS_CORNELL_BOX_WALL_RESOLUTION";
+constexpr const char* BlockResolutionVariable = "ROCKS_CORNELL_BOX_BLOCK_RESOLUTION";
+constexpr const char* CompressVariable = "ROCKS_CORNELL_BOX_COMPRESS";
+
+// 환경 변수가 있으면 value에 읽는다. 값이 수가 아니면 false다.
+bool ReadContentOption(Allocator& allocator, const char* name, int32& value) noexcept {
+    StringBuilder<32> text(allocator);
+    if (!test::ReadEnvironmentVariable(name, text) || text.View().IsEmpty()) {
+        return true;
+    }
+
+    auto parsed = TryParseInt32(text.View());
+    if (!parsed) {
+        return false;
+    }
+
+    value = parsed.Value();
+    return true;
+}
 
 // 디스크 프로젝트와 명령의 문맥이다.
 struct BakeScene {
@@ -419,7 +445,15 @@ TEST(CornellBoxContent_SavesLevels) {
     StringBuilder<512> given(scene.allocator);
     (void)test::ReadEnvironmentVariable(ContentProjectVariable, given);
     const StringView directory = given.View().IsEmpty() ? scene.project.root.Root() : given.View();
-    REQUIRE((scene.ready && scene.SaveContent(directory, {})));
+    CornellContentOptions options;
+    options.wallResolution = ShownWallResolution;
+    options.blockResolution = ShownBlockResolution;
+    int32 compress = options.compressLightmaps ? 1 : 0;
+    REQUIRE(ReadContentOption(scene.allocator, WallResolutionVariable, options.wallResolution));
+    REQUIRE(ReadContentOption(scene.allocator, BlockResolutionVariable, options.blockResolution));
+    REQUIRE(ReadContentOption(scene.allocator, CompressVariable, compress));
+    options.compressLightmaps = compress != 0;
+    REQUIRE((scene.ready && scene.SaveContent(directory, options)));
     for (const AssetId id : {CornellLevelId, CornellStationaryLevelId}) {
         CHECK(WithSavedLevel(
             scene, directory, id,

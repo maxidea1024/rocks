@@ -271,10 +271,12 @@ void PackTranslucentShadowData(const TranslucentShadowSetup& setup, const Render
     out[7] = shader::ShaderFloat4{static_cast<float>(light.color.x * colorScale),
                                   static_cast<float>(light.color.y * colorScale),
                                   static_cast<float>(light.color.z * colorScale), setup.fadeAlpha};
-    // GPU Scene 행은 2^24 미만이라(RenderIdIndexLimit) float로 정확하다.
+    // GPU Scene 행은 2^24 미만이라(RenderIdIndexLimit) float로 정확하다. 지형도 GPU Scene 행이
+    // 있어 self-shadow가 인스턴스와 같은 비교로 찾는다.
+    const bool terrain = setup.terrainRow != NoTerrainRow;
     out[8] = shader::ShaderFloat4{
         static_cast<float>(setup.atlas), static_cast<float>(setup.lightRow),
-        static_cast<float>(setup.instanceRow),
+        static_cast<float>(terrain ? setup.terrainRow : setup.instanceRow),
         setup.gpuRow == NoGpuSceneRow ? -1.0f : static_cast<float>(setup.gpuRow)};
 }
 

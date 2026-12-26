@@ -1,5 +1,7 @@
 #include "MaterialSceneVolumeMaterial.h"
 
+#include "MaterialSceneTerrainContent.h"
+
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
@@ -317,6 +319,28 @@ rocks::render::RenderHeightFogDesc VolumeMaterialSceneFog() noexcept {
     return fog;
 }
 
+rocks::render::TerrainRenderDesc
+VolumeMaterialSceneTerrain(rocks::render::RenderHandle heightmap,
+                           rocks::Span<const rocks::render::RenderMaterialId> materials,
+                           rocks::Span<const rocks::uint8> lodToMaterial) noexcept {
+    rocks::render::TerrainRenderDesc desc =
+        TerrainSceneDesc(0, 0, heightmap, materials, lodToMaterial);
+    const double half = static_cast<double>(TerrainSceneComponentQuads) * 0.5;
+    const double scale = VolumeMaterialSceneBoxHalf / half;
+    const rocks::Vec3d origin =
+        VolumeMaterialSceneBoxCenter - rocks::Vec3d(half, half, 0.0) * scale;
+    desc.localToWorld =
+        rocks::Mat4d::Scale(rocks::Vec3d(scale, scale, scale)) * rocks::Mat4d::Translation(origin);
+    desc.actorWorldPosition = origin;
+    desc.localBounds.center = rocks::Vec3d(half, half, 0.0);
+    desc.localBounds.extent = rocks::Vec3d(half, half, half);
+    desc.localBounds.sphereRadius = desc.localBounds.extent.Length();
+    desc.bounds.origin = VolumeMaterialSceneBoxCenter;
+    desc.bounds.boxExtent = desc.localBounds.extent * scale;
+    desc.bounds.sphereRadius = desc.localBounds.sphereRadius * scale;
+    return desc;
+}
+
 namespace {
 
 // (4) sprite run이다. 빨강·초록은 발광이 없어 화면 전체가 CPU 격자와 같고, 파랑은 UV0.x 0과 1
@@ -378,6 +402,7 @@ void CheckVolumeMaterialScene(
     const VolumeMaterialSceneReadback& hidden = runs[2];
     const VolumeMaterialSceneReadback& sprites = runs[3];
     const VolumeMaterialSceneReadback& meshParticle = runs[4];
+    const VolumeMaterialSceneReadback& terrain = runs[5];
     bool present = box.volumetricFog.enabled;
     for (const VolumeMaterialSceneReadback& run : runs) {
         present = present && run.present;
@@ -402,15 +427,19 @@ void CheckVolumeMaterialScene(
 
     check(matches && actual.x > without.x + SceneVvAbsoluteTolerance,
           "scene VV volume material adds its medium to the volumetric fog like the CPU column");
-    // (2) 상자에서 먼 픽셀과 (3) 숨긴 상자 run.
+    // (2) 상자에서 먼 픽셀과 (3) 숨긴 상자 run, (6) 지형 run.
     rocks::uint32 farPixels = 0;
     bool farSame = true;
     bool hiddenSame = true;
+    bool terrainSame = true;
     for (rocks::int32 y = 0; y < box.size.y; ++y) {
         for (rocks::int32 x = 0; x < box.size.x; ++x) {
             const rocks::Vec3d reference = SceneVvPixel(noBox, x, y);
             hiddenSame = hiddenSame && SceneVvNear(SceneVvPixel(hidden, x, y), reference, 0.0,
                                                    SceneVvSameTolerance);
+            terrainSame =
+                terrainSame && SceneVvNear(SceneVvPixel(terrain, x, y), SceneVvPixel(box, x, y),
+                                           0.0, SceneVvSameTolerance);
             if (rocks::math::Abs(x - SceneVvCenterPixel) < SceneVvFarDistance &&
                 rocks::math::Abs(y - SceneVvCenterPixel) < SceneVvFarDistance) {
                 continue;
@@ -424,6 +453,7 @@ void CheckVolumeMaterialScene(
 
     check(farPixels > 0 && farSame, "scene VV volumetric fog away from the volume is unchanged");
     check(hiddenSame, "scene VV hidden volume adds nothing");
+    check(terrainSame, "scene VV volume terrain adds the same medium as the mesh box");
     printf("    scene VV: center %.4f (CPU %.4f, no box %.4f), far pixels %u\n", actual.x,
            expected.x, without.x, farPixels);
     CheckSceneVvSprites(sprites, check);

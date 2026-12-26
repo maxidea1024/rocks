@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialCompiler/MaterialLayerOverride.h>
+#include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialTranslationInput.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
@@ -89,6 +90,9 @@ public:
     bool OverridesLayers() const noexcept {
         return instance_ && variant_.overridesLayers;
     }
+
+    // 유효 칠 layer weight다(인스턴스만 — Docs/Design/Terrain 14.6.2절).
+    Span<const material::MaterialStaticLayerWeight> LayerWeights() const noexcept;
 
     const MaterialCookSources& Sources() const noexcept {
         return sources_;

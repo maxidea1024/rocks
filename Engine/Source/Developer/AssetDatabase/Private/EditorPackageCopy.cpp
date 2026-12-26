@@ -102,6 +102,11 @@ Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView
     }
 
     EditorPackageInfo& info = open_[at];
+    // 파생 에셋은 레시피가 만드는 것이라 파일로 쓰지 않는다(24.6절).
+    if (info.derived) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+    }
+
     if (info.readOnly) {
         return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
     }
@@ -148,7 +153,7 @@ Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView
     if (auto planned = PlanHookOutputs(
             info, isAlias ? alias : id,
             isAlias ? Span<const PackageDependencyEntry>() : info.importOwner.View(),
-            isAlias ? Span<const uint8>() : info.importRecord.View(), plan, diagnostic);
+            isAlias ? Span<const uint8>() : info.importRecord.View(), {}, plan, diagnostic);
         !planned) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
@@ -244,6 +249,10 @@ Result<ObjectHandle> EditorPackageSet::OpenFromCopy(AssetId id, StringView copyP
     auto found = config_.index->FindById(id);
     if (found) {
         const AssetIndexEntry& entry = *found.Value();
+        if (entry.derived) {
+            return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+        }
+
         String target(*allocator_);
         const StringView content = config_.layout->ContentDirectory(entry.mount);
         Result<void> step = target.TryAssign(content);

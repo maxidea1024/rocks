@@ -174,7 +174,7 @@ Result<bool> Translator::ShowsShadingModel(const nodegraph::GraphNode& node, Nam
     // 재경유를 거슬러 값을 만드는 핀을 찾는다. 순환이면 노드 수에서 멈춘다(번역이 진단한다).
     for (usize step = 0; step <= graph_->nodes.Size() && at != nullptr; ++step) {
         if (usageType && at->type == usageType.Value()) {
-            at = nodeOf(NamedRerouteDeclaration(*at));
+            at = nodeOf(ReadRerouteDeclaration(*at));
             continue;
         }
 
@@ -329,7 +329,7 @@ Result<bool> Translator::SelectPreviewNode(const nodegraph::FlattenProblem& prob
         }
 
         if (usageType && node.type == usageType.Value()) {
-            if (auto added = reach(NamedRerouteDeclaration(node)); !added) {
+            if (auto added = reach(ReadRerouteDeclaration(node)); !added) {
                 return Result<bool>::Failure(added.Error());
             }
         }

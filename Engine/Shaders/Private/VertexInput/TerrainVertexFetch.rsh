@@ -19,11 +19,8 @@
 #pragma once
 
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
+#include "/Engine/Private/VertexInput/TerrainHeight.rsh"
 #include "/Engine/Shared/TerrainRecordLayout.h"
-
-// 높이 복원 값이다(UE DecodePackedHeight — Common.ush:2312–2328, TERRAIN_ZSCALE 1/128, 지형 2.2절).
-static const float TerrainHeightZero = 32768.0;
-static const float TerrainHeightScale = 1.0 / 128.0;
 
 struct VertexInputAttributes {
     // LOD 0 격자 정점(x, y, subsection x, subsection y)이다(UE FVertexFactoryInput.Position).
@@ -107,11 +104,6 @@ float TerrainCalcLod(TerrainRecord record, float2 xyLocalToSubsection, float2 su
     const int2 neighbor = min(gridMin + gridSize - int2(1, 1), max(gridMin, cell + neighborOffset));
     const float edgeLod = max(centerLod, TerrainSectionLod(record, neighbor));
     return (1.0 - blend) * centerLod + blend * edgeLod;
-}
-
-// heightmap texel의 R·G 16 bit를 local 높이로 바꾼다(UE DecodePackedHeight).
-float TerrainDecodeHeight(float2 packed) {
-    return (packed.x * 255.0 * 256.0 + packed.y * 255.0 - TerrainHeightZero) * TerrainHeightScale;
 }
 
 // heightmap texel의 B·A로 local 법선을 만든다(UE :684–685·:397–398).

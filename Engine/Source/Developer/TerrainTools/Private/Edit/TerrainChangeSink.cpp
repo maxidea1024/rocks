@@ -1,4 +1,4 @@
-// 변경 sink의 기록하지 않는 구조 함수(Docs/Design/Terrain 5.5절 TN2d2a3·8.5절 TN2d3).
+// 변경 sink의 기록하지 않는 구조 함수(Docs/Design/Terrain 5.5절 TN2d2a3·8.5절 TN2d3·7.9.3절).
 #include "../TerrainToolsLog.h"
 #include "TerrainRegistrySubobject.h"
 
@@ -87,6 +87,50 @@ Result<ObjectHandle> TerrainChangeSink::SpawnActor(World& world, TypeId type,
 
 Result<void> TerrainChangeSink::DestroyActor(World& world, ObjectHandle actor) noexcept {
     return world.DestroyActor(actor);
+}
+
+Result<ObjectHandle> TerrainChangeSink::AddComponent(World& world, ObjectHandle actor, TypeId type,
+                                                     TerrainComponentPrepare& prepare) noexcept {
+    auto added = world.AddComponentDeferred(actor, type);
+    if (!added) {
+        return added;
+    }
+
+    const ObjectHandle component = added.Value();
+    auto prepared = prepare.Prepare(world, component);
+    if (prepared) {
+        prepared = world.FinishAddingComponent(component);
+    }
+
+    if (!prepared) {
+        // 등록 실패는 이미 정리 대기일 수 있다(중복 요청은 성공).
+        if (auto destroyed = world.DestroyComponent(component); !destroyed) {
+            Log::Error(LogTerrainTools,
+                       "Terrain change sink could not destroy the component that could not be "
+                       "added: {Error}",
+                       ErrorCodeName(destroyed.Error()));
+        }
+
+        return Result<ObjectHandle>::Failure(prepared.Error());
+    }
+
+    return added;
+}
+
+Result<void> TerrainChangeSink::DestroyComponents(World& world,
+                                                  Span<const ObjectHandle> components) noexcept {
+    if (auto settles = world.CheckSettle(); !settles) {
+        return settles;
+    }
+
+    for (const ObjectHandle component : components) {
+        if (auto destroyed = world.DestroyComponent(component); !destroyed) {
+            return destroyed;
+        }
+    }
+
+    // 파괴는 요청일 뿐이라 정리까지 해야 색인에서 빠진다.
+    return world.Settle();
 }
 
 } // namespace rocks

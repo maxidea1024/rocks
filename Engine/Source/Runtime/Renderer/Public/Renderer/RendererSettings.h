@@ -490,7 +490,7 @@ ROCKS_RENDERER_API VolumetricCloudSettings VolumetricCloudSettingsFromCVars() no
 ROCKS_RENDERER_API HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept;
 
 // whole-scene 그림자 캐시 설정(render.shadow.cache_whole_scene·whole_scene_cache_mb·csm_caching —
-// Renderer 43.5c절 BW3a·43.5d절 BW3b)이다. RendererDesc::shadows.cache에 준다.
+// Renderer 43.5c절 BW3a·43.5d절 BW3b)이다. RendererSystemSettings::shadows.cache에 준다.
 ROCKS_RENDERER_API ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept;
 
 // 실시간 sky light capture 시간 분할

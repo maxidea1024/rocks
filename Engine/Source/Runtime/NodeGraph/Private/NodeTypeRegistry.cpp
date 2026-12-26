@@ -164,6 +164,28 @@ Result<void> PinList::Add(const PinDescriptor& pin) noexcept {
     return pins_.TryPushBack(pin);
 }
 
+Result<void> PinList::AddWithName(PinDescriptor pin, Span<const StringView> nameParts) noexcept {
+    Array<char> text(*allocator_);
+    for (const StringView part : nameParts) {
+        if (auto appended = text.TryAppend(Span<const char>(part.Data(), part.ByteCount()));
+            !appended) {
+            return appended;
+        }
+    }
+
+    pin.displayName = StringView(text.Data(), text.Size());
+    if (auto owned = ownedNames_.TryPushBack(Move(text)); !owned) {
+        return owned;
+    }
+
+    auto added = Add(pin);
+    if (!added) {
+        (void)ownedNames_.TryPopBack();
+    }
+
+    return added;
+}
+
 const PinDescriptor* PinList::Find(Name key) const noexcept {
     for (const PinDescriptor& pin : pins_) {
         if (pin.key == key) {

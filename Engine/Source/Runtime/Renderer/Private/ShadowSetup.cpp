@@ -735,7 +735,7 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
 
     // local view의 칸 7은 (1 / 안쪽 해상도 — point 투과 표본 반경, UE
     // InvShadowmapResolution, 32.7절, point 면이면 수신 쪽 depth bias·slope bias(장치 깊이 단위
-    // — 32.7.6절)와 point 표지 1)이다. cascade는 단 분할 칸이다.
+    // — 32.7.6절)와 point 마커 1)이다. cascade는 단 분할 칸이다.
     const bool object = setup.kind == ShadowViewKind::Object;
     if (object) {
         const ObjectShadowFade fade = ComputeObjectShadowFade(setup.halfWidth, settings);
@@ -939,8 +939,8 @@ ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept {
         return ShadowCacheMode::Uncached;
     }
 
-    if (query.entryExists && query.projectionSame && query.castersSame &&
-        query.materialRevisionSame && query.textureReady) {
+    if (query.entryExists && query.projectionSame && query.castersSame && query.textureReady &&
+        query.entryComplete) {
         return ShadowCacheMode::Reuse;
     }
 

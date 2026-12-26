@@ -4,7 +4,9 @@
 #include <Core/Containers/SlotArray.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
-#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+#include <World/Materials/SceneMaterialRef.h>
+#include <World/Terrain/SceneTerrainOverlay.h>
 
 namespace rocks::render {
 
@@ -26,7 +28,7 @@ namespace rocks {
 //   RenderTerrainScene* scene = GetWorld().GetRenderTerrainScene();
 //   auto heightmap = scene->AddTexture(textureDesc, pixels);          // 삽입 텍스처
 //   desc.heightmap = render::RenderTextureRef{heightmap.Value()};     // 같은 slot 값
-//   auto added = scene->AddComponent(desc, materials, holeMaterial);  // CreateSystemState(Render)
+//   auto added = scene->AddComponent(Handle(), desc, materials);  // CreateSystemState(Render)
 //   scene->UpdateTextureRegion(heightmap.Value(), 0, x, y, w, h, rect);  // 편집 붓
 //   // DestroySystemState(Render):
 //   scene->RemoveComponent(added.Value());
@@ -37,6 +39,14 @@ namespace rocks {
 class RenderTerrainScene {
 public:
     virtual ~RenderTerrainScene() = default;
+
+    // 지금 렌더 연결의 번호다. 연결이 없으면 0이고, 연결이 붙을 때마다 이 장면이 전에 쓰지 않은
+    // 값이다. 연결이 떨어지면 삽입 텍스처와 component가 모두 사라지므로, 부르는 쪽은 handle과 함께
+    // 이 번호를 기억하고 다르면 옛 handle을 쓰지 않고 새로 만든다.
+    //
+    // 사용 예:
+    //   if (heightmapSerial != scene->ConnectionSerial()) { /* AddTexture를 다시 부른다 */ }
+    virtual uint64 ConnectionSerial() const noexcept = 0;
 
     // heightmap·weightmap 삽입 텍스처를 만든다(텍스처 에셋이 아니다 — Terrain 9.4절). pixels는 mip
     // 0부터 꽉 찬 행으로 이은 mip 사슬 전체(BGRA8 — 4 byte texel)이고 구현이 복사한다(호출 뒤
@@ -51,29 +61,53 @@ public:
     virtual void RemoveTexture(SlotHandle texture) noexcept = 0;
 
     // 편집 붓이 바꾼 사각형만 올린다(RenderBase 6.2절 TNR2). pixels는 꽉 찬 행(width × 4 byte
-    // 간격)이다. 오류: 모르는 handle StaleHandle, mip·사각형이 텍스처 밖이거나 byte 수 불일치
-    // InvalidArgument, 할당·lane 오류.
+    // 간격)이다. 그 texel을 heightmap으로 읽는 component와 이 텍스처를 보이는 런타임 머티리얼은
+    // 캐시된 그림자와 간접광을 다시 만든다. 오류: 모르는 handle StaleHandle, mip·사각형이 텍스처
+    // 밖이거나 byte 수 불일치 InvalidArgument, 할당·lane 오류.
     virtual Result<void> UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x,
                                              uint32 y, uint32 width, uint32 height,
                                              Span<const uint8> pixels) noexcept = 0;
 
-    // component 렌더 값을 장면에 넣는다. materials는 LOD 머티리얼 목록 순 머티리얼 에셋(null은
-    // 엔진 기본 머티리얼), holeMaterial은 구멍 머티리얼(없으면 null)이다. desc.materials·
-    // holeMaterial은 무시한다(구현이 렌더 id로 채운다). desc의 Span은 호출 동안만 빌린다.
+    // component 렌더 값을 장면에 넣는다. owner는 그 지형 component다. 편집기의 선택 표시와 viewport
+    // picking이 이 handle로 짝을 짓는다(null이면 고를 수 없는 지형이다). materials는 LOD 머티리얼
+    // 목록 순 머티리얼 에셋이나 런타임 머티리얼(RenderMaterialScene — null은 엔진 기본
+    // 머티리얼)이다. 런타임 머티리얼의 사용자는 부르는 쪽이 다른 머티리얼로 바꾼 UpdateComponent나
+    // RemoveComponent까지 잡는다(그 뒤에는 바로 놓아도 된다 — 아직 그려지는 옛 값은 구현이 잡는다).
+    // desc.materials는 무시한다(구현이 렌더 id로 채운다). desc의 Span은 호출 동안만 빌린다.
     // 머티리얼이 모두 준비된 프레임에 보낸다. 오류: materials 또는 desc.lodToMaterial이 비었거나
-    // lodToMaterial이 목록 밖을 가리킴 InvalidArgument, 할당 실패, id 상한 CapacityExceeded.
-    virtual Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
-                                            Span<const AssetId> materials,
-                                            AssetId holeMaterial) noexcept = 0;
+    // lodToMaterial이 목록 밖을 가리킴 InvalidArgument, 이 World가 모르는 런타임 머티리얼 NotFound,
+    // 할당 실패, id 상한 CapacityExceeded.
+    virtual Result<SlotHandle> AddComponent(ObjectHandle owner,
+                                            const render::TerrainRenderDesc& desc,
+                                            Span<const SceneMaterialRef> materials) noexcept = 0;
 
     // 값 전체를 다시 보낸다(인자 규칙은 AddComponent와 같다 — 머티리얼이 바뀌면 새 머티리얼이
     // 준비된 프레임에 보낸다). 오류: 모르는 handle StaleHandle, 나머지는 AddComponent와 같다.
     virtual Result<void> UpdateComponent(SlotHandle component,
                                          const render::TerrainRenderDesc& desc,
-                                         Span<const AssetId> materials,
-                                         AssetId holeMaterial) noexcept = 0;
+                                         Span<const SceneMaterialRef> materials) noexcept = 0;
 
-    // component를 뺀다. 모르는 handle은 무동작이다.
+    // component의 편집 표시를 바꾼다(Renderer 45.2.14절 TNR5). 에디터 viewport에만 보이고 그림자와
+    // picking은 그대로다. baseMaterials는 원래 머티리얼 대신 그릴 불투명·마스크 머티리얼이고 LOD
+    // n은 min(n, 수 - 1)번을 쓴다. overlays는 그 위에 차례로 덧그릴 투명 머티리얼이다. 둘 다 비면
+    // 표시를 없앤다.
+    //
+    // 새 표시는 머티리얼이 모두 준비된 프레임에 보이고 그때까지 앞 표시가 남는다. 준비하지 못한
+    // 덧그리기는 표시에서 빠지고, 바탕은 하나라도 준비하지 못하면 모두 원래 머티리얼로 그린다(둘 다
+    // Warning). UpdateComponent는 표시를 바꾸지 않는다. 런타임
+    // 머티리얼은 표시를 바꾸거나 component를 뺄 때까지 부르는 쪽이 잡는다. 오류: 모르는 handle
+    // StaleHandle, null 머티리얼 InvalidArgument, 이 World가 모르는 런타임 머티리얼 NotFound, 할당
+    // 실패(모두 앞 표시 그대로).
+    //
+    // 사용 예(붓이 닿은 component):
+    //   const SceneTerrainOverlay brush[] = {{SceneMaterialRef(brushMaterial)}};
+    //   scene->SetEditorDisplay(component, {}, brush);
+    //   scene->SetEditorDisplay(component, {}, {});   // 붓이 떠났다
+    virtual Result<void> SetEditorDisplay(SlotHandle component,
+                                          Span<const SceneMaterialRef> baseMaterials,
+                                          Span<const SceneTerrainOverlay> overlays) noexcept = 0;
+
+    // component를 뺀다(편집 표시도 사라진다). 모르는 handle은 무동작이다.
     virtual void RemoveComponent(SlotHandle component) noexcept = 0;
 };
 

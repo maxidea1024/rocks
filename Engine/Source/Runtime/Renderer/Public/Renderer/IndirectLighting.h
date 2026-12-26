@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/PostSettings.h>
+#include <RenderData/RenderLightDesc.h>
 #include <RenderData/ViewDesc.h>
 
 // 동적 GI·반사 방식 선택과 간접광 배율이다(Docs/Design/Renderer 35.2절 RS11a — UE
@@ -17,6 +18,8 @@
 //   const render::IndirectLightingScales scales =
 //       render::ComputeIndirectLightingScales(view.post, resolved);
 namespace rocks::render {
+
+struct ViewConstants;
 
 // 낮춘 사유다.
 enum class IndirectLightingLowering : uint8 {
@@ -76,6 +79,21 @@ struct IndirectLightingResolution {
 // 쓴다.
 ROCKS_RENDERER_API IndirectLightingResolution ResolveIndirectLightingMethods(
     const PostSettings& post, RenderPath path, const IndirectLightingCaps& caps) noexcept;
+
+// 결정한 방식만으로 동적 GI가 구운 확산(라이트맵)을 대신하는가다(Radia). VoxelConeTracing은 그
+// view에서 실제로 그리는지를 GPU 준비가 끝나야 알므로 TurnOffBakedDiffuse로 따로 끈다.
+ROCKS_RENDERER_API bool
+DynamicGiReplacesBakedDiffuse(const IndirectLightingResolution& resolution) noexcept;
+
+// 동적 확산 GI를 그리는 view의 상수에서 라이트맵 배율을 0으로 바꾼다(30.6.5절). w(피사계 심도의
+// 흐림 원 반지름)는 그대로다.
+ROCKS_RENDERER_API void TurnOffBakedDiffuse(ViewConstants& constants) noexcept;
+
+// 동적 확산 GI를 그리는 view가 sky light 확산을 더하는 방식이다. 라이트맵을 끄면 거기 구운
+// 하늘빛도 사라지므로 모든 화소에 더한다. lightmapKeepsBaked(라이트맵 화소가 구운 간접광을
+// 유지하는 GLES Forward+)면 라이트맵 화소에는 더하지 않는다.
+ROCKS_RENDERER_API RenderSkyLightDiffuse
+SkyLightDiffuseWithDynamicGi(RenderSkyLightDiffuse baked, bool lightmapKeepsBaked) noexcept;
 
 // View 간접광 배율 셋이다(선형 RGB): 후처리 색 × 세기, 결정 GI가 Radia면 정적 diffuse 0이다. 정적
 // 반사(반사 capture)는 방식과 상관없이 간접광과 같다(37.5o절 RDD134 — Deferred의 불투명 표면은 읽지

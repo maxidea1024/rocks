@@ -3,10 +3,13 @@
 #include <MaterialSchema/MaterialParameterMetadata.h>
 
 #include <Core/Containers/HashSet.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <MaterialCompiler/MaterialLoweringContext.h>
+#include <MaterialCompiler/MaterialLoweringTable.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialPrerequisite.h>
@@ -14,8 +17,8 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Platform/Memory.h>
 
-#include "CustomOutputTable.h"
 #include "LoweringContext.h"
+#include "LoweringTable.h"
 #include "SurfaceShadingModels.h"
 
 // 그래프 → IR 번역기 본체다(Docs/Design/MaterialSystem 6.8절).
@@ -228,7 +231,7 @@ Translator::Translator(Allocator& allocator, const MaterialTranslationInput& inp
       deferred_(allocator), surfaces_(allocator), attributeEntries_(allocator),
       attributeRanges_(allocator), attributeOutputs_(allocator), aggregateLayouts_(allocator),
       aggregateSlots_(allocator), aggregateRecords_(allocator), aggregateValues_(allocator),
-      defines_(allocator) {
+      defines_(allocator), customOutputs_(allocator), slotTexts_(allocator) {
 }
 
 const nodegraph::GraphNode* Translator::FindNode(Guid id) const noexcept {
@@ -406,9 +409,30 @@ Result<bool> Translator::ReferenceCollection(Guid asset) noexcept {
     return Result<bool>::Success(true);
 }
 
-LoweringFn Translator::FindLowering(Name type) const noexcept {
-    const LoweringFn* found = lowerings_.Find(type);
-    return found == nullptr ? nullptr : *found;
+const NodeLowering* Translator::FindLowering(Name type) const noexcept {
+    return lowerings_.Find(type);
+}
+
+Result<void> Translator::AddLowering(StringView type, const NodeLowering& lowering, bool lazyInputs,
+                                     Span<const StringView> eagerInputs) noexcept {
+    auto name = input_.names.TryFind(type);
+    if (!name) {
+        // 문서에 없는 종류 이름은 pool에도 없다.
+        return name.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                   : Result<void>::Failure(name.Error());
+    }
+
+    if (auto added = lowerings_.Insert(name.Value(), lowering); !added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    if (lazyInputs) {
+        if (auto added = lazyNodes_.Insert(name.Value(), eagerInputs); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Translator::Report(nodegraph::GraphDiagnosticSeverity severity,
@@ -640,7 +664,6 @@ Result<void> Translator::BuildIndex() noexcept {
         }
     }
 
-    // 문서에 없는 종류 이름은 pool에 없으므로(TryFind NotFound) 표에 넣지 않는다.
     const Span<const LoweringEntry> groups[] = {
         ConstantLowerings(),      MathLowerings(),         FlowLowerings(),
         ContextValueLowerings(),  CoordinateLowerings(),   TransformLowerings(),
@@ -652,22 +675,26 @@ Result<void> Translator::BuildIndex() noexcept {
         CustomLowerings()};
     for (Span<const LoweringEntry> group : groups) {
         for (const LoweringEntry& entry : group) {
-            auto name = input_.names.TryFind(entry.type);
-            if (!name) {
-                if (name.Error() == ErrorCode::NotFound) {
-                    continue;
-                }
+            if (auto added = AddLowering(entry.type, NodeLowering{entry.fn, nullptr},
+                                         entry.lazyInputs, entry.eagerInputs);
+                !added) {
+                return added;
+            }
+        }
+    }
 
-                return Result<void>::Failure(name.Error());
+    // 등록한 모듈의 노드다. 종류 이름은 엔진 노드와 겹치지 않는다(등록 검사).
+    if (input_.nodes != nullptr) {
+        for (const MaterialNodeGroup& group : input_.nodes->RegisteredGroups()) {
+            if (group.lowerings == nullptr) {
+                continue;
             }
 
-            if (auto added = lowerings_.Insert(name.Value(), entry.fn); !added) {
-                return Result<void>::Failure(added.Error());
-            }
-
-            if (entry.lazyInputs) {
-                if (auto added = lazyNodes_.Insert(name.Value(), entry.eagerInputs); !added) {
-                    return Result<void>::Failure(added.Error());
+            for (const MaterialLoweringEntry& entry : group.lowerings->entries) {
+                if (auto added = AddLowering(entry.type, NodeLowering{nullptr, entry.fn},
+                                             entry.lazyInputs, entry.eagerInputs);
+                    !added) {
+                    return added;
                 }
             }
         }
@@ -874,7 +901,7 @@ Result<void> Translator::LowerNodeOnce(const nodegraph::GraphNode& node) noexcep
         }
 
         return Result<void>::Success();
-    } else if (LoweringFn fn = FindLowering(node.type); fn == nullptr) {
+    } else if (const NodeLowering* lowering = FindLowering(node.type); lowering == nullptr) {
         SystemAllocator scratch;
         String message(scratch);
         const StringView prerequisite = MaterialPrerequisiteId(definition->prerequisite);
@@ -896,7 +923,13 @@ Result<void> Translator::LowerNodeOnce(const nodegraph::GraphNode& node) noexcep
                   : Move(built);
     } else {
         LoweringContext context(*this, node, *definition);
-        lowered = fn(context);
+        if (lowering->registered != nullptr) {
+            MaterialLoweringContext registered(context);
+            lowered = lowering->registered(registered);
+        } else {
+            lowered = lowering->builtin(context);
+        }
+
         poisoned = context.Poisoned();
     }
 
@@ -978,20 +1011,17 @@ Result<void> Translator::CollectDependencies(usize node, Array<Dependency>& out)
     }
 
     // 이름 있는 재경유 쓰임은 선언 노드의 출력을 읽는다(간선이 없는 의존).
-    if (!(namedRerouteUsage_ == Name()) && consumer.type == namedRerouteUsage_) {
-        const Guid declaration = CopiedNodeId(consumer.id, NamedRerouteDeclaration(consumer));
-        if (const usize* source = nodes_.Find(declaration)) {
-            if (auto added = out.TryPushBack(Dependency{*source, PinKey{consumer.id, Name()}});
-                !added) {
-                return added;
-            }
+    if (const usize* source = NamedRerouteDeclaration(consumer)) {
+        if (auto added = out.TryPushBack(Dependency{*source, PinKey{consumer.id, Name()}});
+            !added) {
+            return added;
         }
     }
 
     return Result<void>::Success();
 }
 
-Guid Translator::NamedRerouteDeclaration(const nodegraph::GraphNode& usage) const noexcept {
+Guid Translator::ReadRerouteDeclaration(const nodegraph::GraphNode& usage) const noexcept {
     const MaterialNodeDefinition* definition = input_.catalog.Find(usage.type);
     if (definition == nullptr || definition->propertiesSchema == nullptr) {
         return Guid{};
@@ -1006,6 +1036,15 @@ Guid Translator::NamedRerouteDeclaration(const nodegraph::GraphNode& usage) cons
 
     auto declaration = reader.Value().ReadGuid("declaration", Guid{});
     return declaration ? declaration.Value() : Guid{};
+}
+
+const usize*
+Translator::NamedRerouteDeclaration(const nodegraph::GraphNode& consumer) const noexcept {
+    if (namedRerouteUsage_ == Name() || !(consumer.type == namedRerouteUsage_)) {
+        return nullptr;
+    }
+
+    return nodes_.Find(CopiedNodeId(consumer.id, ReadRerouteDeclaration(consumer)));
 }
 
 bool Translator::IsEagerInput(const nodegraph::GraphNode& consumer, Name pin) const noexcept {
@@ -1167,11 +1206,11 @@ Result<void> Translator::PlanOrder(Span<const usize> starts, Array<usize>& order
 }
 
 Result<void> Translator::CheckParameterNames() noexcept {
-    // V8(6.8절): 파라미터 표지 노드의 parameterName이 대소문자 무시로 같고 종류가 다르면 오류다.
+    // V8(6.8절): 파라미터 마커 노드의 parameterName이 대소문자 무시로 같고 종류가 다르면 오류다.
     // scope별이다(6.12절 MS2e2): 주 그래프와 "공유" 파라미터는 전역 scope(Guid{}) 하나, 공유가 아닌
     // 사본 파라미터는 그 호출 노드 scope다.
     // 종류는 파라미터 값 hook의 MaterialParameterType이다(UE EMaterialParameterType — 개정 58
-    // UXR16). 파라미터 표지 노드는 모두 hook을 가진다(카탈로그 등록 검사).
+    // UXR16). 파라미터 마커 노드는 모두 hook을 가진다(카탈로그 등록 검사).
     struct Seen {
         StringView name;
         MaterialParameterType kind = MaterialParameterType::Scalar;
@@ -1195,7 +1234,7 @@ Result<void> Translator::CheckParameterNames() noexcept {
         }
 
         if (definition->parameterValue == nullptr) {
-            // 카탈로그가 막는다(파라미터 표지 노드는 hook이 있어야 등록된다) — 정의 결함이다.
+            // 카탈로그가 막는다(파라미터 마커 노드는 hook이 있어야 등록된다) — 정의 결함이다.
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
@@ -1289,7 +1328,7 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
     // Attributes 핀 연결이 V5다.
     const bool attributes = input_.traits.useMaterialAttributes;
     SystemAllocator scratch;
-    Array<AttributeEntry> entries(scratch);
+    Array<MaterialAttributeEntry> entries(scratch);
     if (attributes) {
         auto record = AttributesFromOutput(context, entries);
         if (!record) {
@@ -1299,7 +1338,7 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
         // Displacement 칸은 개별 핀처럼 아직 번역하지 않는다(6.12절 MS2e1 —
         // MPQ-VirtualizedGeometry).
         const MaterialAttributeDefinition* displacement = FindAttributeByName("Displacement");
-        for (const AttributeEntry& entry : entries) {
+        for (const MaterialAttributeEntry& entry : entries) {
             if (context_ == EvaluationContext::Pixel && displacement != nullptr &&
                 entry.id == displacement->id) {
                 if (auto reported =
@@ -1363,7 +1402,7 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
     if (context_ == EvaluationContext::Pixel) {
         if (attributes) {
             attributeOutputs_.Clear();
-            for (const AttributeEntry& entry : entries) {
+            for (const MaterialAttributeEntry& entry : entries) {
                 if (auto copied = attributeOutputs_.TryPushBack(entry); !copied) {
                     return copied;
                 }
@@ -1769,7 +1808,7 @@ Result<IrValueId> Translator::LowerInContext(EvaluationContext context,
 }
 
 Result<void> Translator::AttributesFromOutput(LoweringContext& context,
-                                              Array<AttributeEntry>& entries) noexcept {
+                                              Array<MaterialAttributeEntry>& entries) noexcept {
     entries.Clear();
     auto connected = context.IsConnected("Attributes");
     if (!connected || !connected.Value()) {
@@ -1796,6 +1835,55 @@ Result<void> Translator::AttributesFromOutput(LoweringContext& context,
     return Result<void>::Success();
 }
 
+Result<uint32> Translator::CountPixelTexCoords() noexcept {
+    const Span<const IrValue> values = builder_.Values();
+    Array<bool> reached(allocator_);
+    if (auto sized = reached.TryResize(values.Size()); !sized) {
+        return Result<uint32>::Failure(sized.Error());
+    }
+
+    for (bool& item : reached) {
+        item = false;
+    }
+
+    for (const IrResult& result : results_) {
+        const bool vertexStage = result.entry == IrEntry::Vertex ||
+                                 result.entry == IrEntry::VertexPrevious ||
+                                 result.entry == IrEntry::CustomOutputVertex ||
+                                 result.entry == IrEntry::CustomOutputVertexPrevious;
+        if (!vertexStage) {
+            reached[result.value] = true;
+        }
+    }
+
+    // 피연산자 번호는 늘 그 값보다 작으므로 큰 번호부터 내려가면 한 번에 퍼진다. 보간 값 아래는
+    // 정점에서 읽으므로 세지 않는다.
+    uint32 count = 0;
+    const Span<const MaterialContextValue> table = MaterialContextValues();
+    for (usize index = values.Size(); index > 0; --index) {
+        const IrValue& value = values[index - 1];
+        if (!reached[index - 1] || value.op == IrOp::Interpolate) {
+            continue;
+        }
+
+        for (uint8 operand = 0; operand < value.operandCount; ++operand) {
+            reached[value.operands[operand]] = true;
+        }
+
+        if (value.op != IrOp::Extern || value.operandCount != 1 ||
+            table[static_cast<usize>(value.immediate[0])].name != StringView("TexCoord")) {
+            continue;
+        }
+
+        const IrValue& slot = values[value.operands[0]];
+        if (slot.op == IrOp::Constant) {
+            count = math::Max(count, static_cast<uint32>(slot.immediate[0]) + 1);
+        }
+    }
+
+    return Result<uint32>::Success(count);
+}
+
 Result<void> Translator::TranslateCustomizedUvs(const nodegraph::GraphNode& output) noexcept {
     // UE: 픽셀이 쓰는 UV 채널 수만큼 정점 단계로 컴파일하고, i < NumCustomizedUVs이고 연결이 있으면
     // 그 값, 아니면 정점 TexCoord(i) 그대로(HLSLMaterialTranslator.cpp:1684–1697,
@@ -1803,6 +1891,11 @@ Result<void> Translator::TranslateCustomizedUvs(const nodegraph::GraphNode& outp
     const MaterialNodeDefinition* definition = input_.catalog.Find(output.type);
     if (definition == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pixelTexCoords = CountPixelTexCoords();
+    if (!pixelTexCoords) {
+        return Result<void>::Failure(pixelTexCoords.Error());
     }
 
     context_ = EvaluationContext::Vertex;
@@ -1826,14 +1919,14 @@ Result<void> Translator::TranslateCustomizedUvs(const nodegraph::GraphNode& outp
             }
         }
 
-        if (index >= pixelTexCoords_) {
+        if (index >= pixelTexCoords.Value()) {
             continue;
         }
 
         IrValueId value = NoIrValue;
         if (input_.traits.useMaterialAttributes && index < limit) {
             // 속성 집합의 CustomizedUV 칸(없으면 TexCoord — UE CompileDefaultValue)이다.
-            Array<AttributeEntry> entries(allocator_);
+            Array<MaterialAttributeEntry> entries(allocator_);
             if (auto read = AttributesFromOutput(context, entries); !read) {
                 return read;
             }
@@ -2166,7 +2259,6 @@ Result<void> Translator::Run() noexcept {
     out_.module.Clear();
     out_.diagnostics.items.Clear();
     out_.userSceneTextures.Clear();
-    out_.customOutputs.Clear();
     out_.virtualTextureOutputMask = 0;
     out_.decalWrites = 0;
     out_.clearCoatBottomNormal = false;
@@ -2489,26 +2581,8 @@ Result<void> Translator::Run() noexcept {
         return defined;
     }
 
-    // 결과가 있는 custom 출력 이름이다(표 순서 — 6.11절 MS2d3).
-    out_.customOutputs.Clear();
-    for (const CustomOutputKind& kind : CustomOutputKinds()) {
-        for (const IrResult& result : out_.module.Results()) {
-            const bool custom = result.entry == IrEntry::CustomOutput ||
-                                result.entry == IrEntry::CustomOutputVertex ||
-                                result.entry == IrEntry::CustomOutputVertexPrevious;
-            bool owned = false;
-            for (const CustomOutputInput& input : kind.inputs) {
-                owned = owned || result.slot == input.slot;
-            }
-
-            if (custom && owned) {
-                if (auto added = out_.customOutputs.TryPushBack(kind.name); !added) {
-                    return added;
-                }
-
-                break;
-            }
-        }
+    if (auto recorded = RecordCustomOutputs(); !recorded) {
+        return recorded;
     }
 
     // 규칙은 Surface 영역 고전 모델의 것이다(decal 등 다른 영역은 shading model과 무관하다 — UE도

@@ -5,6 +5,8 @@
 
 #include <Core/FileRead.h>
 #include <Ignis/LightBakeSession.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <Platform/Thread.h>
 
 namespace rocks::light_bake_session_test {
@@ -94,23 +96,49 @@ struct SessionScene {
 
     // level의 메시 하나의 라이트맵 해상도를 바꾼다.
     bool EditFirstMesh(ObjectHandle level, int32 resolution) noexcept {
+        return static_cast<bool>(GetWorld().With<StaticMeshComponent>(
+            FindFirstMesh(level), [&](StaticMeshComponent& component) noexcept {
+                return component.SetOverriddenLightMapRes(resolution);
+            }));
+    }
+
+    // level의 메시 하나를 편집 경로(Inspector와 같다)로 옮긴다. 변환 전파는 World에 미뤄진다.
+    bool MoveFirstMesh(ObjectHandle level, double x) noexcept {
         World& world = GetWorld();
-        bool isEdited = false;
+        auto type = env.types.Acquire(ObjectTypeIdOf<SceneComponent>());
+        PropertyPathBuffer path;
+        if (!type ||
+            !ParsePropertyPath(type.Value(), StringView("relativeTransform.translation.x"), path)) {
+            return false;
+        }
+
+        FieldValue value(env.allocator);
+        value.kind = ValueKind::Float64;
+        value.float64 = x;
+        const ObjectHandle targets[] = {FindFirstMesh(level)};
+        auto edited = EditField(world.Objects(), world.Access(), targets, path.View(), value,
+                                EditChangeKind::Committed, EditOrigin::User);
+        return edited && edited.Value().written == 1;
+    }
+
+    // level에서 처음 찾은 정적 메시 컴포넌트다(없으면 null).
+    ObjectHandle FindFirstMesh(ObjectHandle level) noexcept {
+        World& world = GetWorld();
+        ObjectHandle found{};
         world.ForEachActor([&](ObjectHandle actor) noexcept {
             auto owner = world.GetActorLevel(actor);
-            if (isEdited || !owner || !(owner.Value() == level)) {
+            if (!found.IsNull() || !owner || !(owner.Value() == level)) {
                 return;
             }
 
             ObjectHandle root{};
             (void)world.With<Actor>(actor,
                                     [&](Actor& value) noexcept { root = value.RootComponent(); });
-            isEdited = static_cast<bool>(
-                world.With<StaticMeshComponent>(root, [&](StaticMeshComponent& component) noexcept {
-                    return component.SetOverriddenLightMapRes(resolution);
-                }));
+            if (world.With<StaticMeshComponent>(root, [](StaticMeshComponent&) noexcept {})) {
+                found = root;
+            }
         });
-        return isEdited;
+        return found;
     }
 
     // Main만 굽는 요청이다. 이 객체를 가리킨다.

@@ -1,5 +1,8 @@
 #include "MaterialReferenceCell.h"
 
+#include "EditorMaterialLog.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <CurveAssets/ColorCurveAsset.generated.h>
@@ -28,7 +31,8 @@
 #include <Material/ToonProfile.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
-#include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/MaterialAssetReferencePath.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
@@ -80,6 +84,18 @@ bool IsField(const TypeSchema& schema, StringView name, const Guid& id) noexcept
     return false;
 }
 
+// 선언 declared가 가리키는 필드가 id인지다. 배열 원소의 참조는 원소 struct의 필드다.
+bool IsDeclaredField(const TypeSchema& properties, const MaterialAssetReferenceField& declared,
+                     const Guid& id) noexcept {
+    const Optional<material::MaterialAssetReferencePath> path =
+        material::ResolveMaterialAssetReference(properties, declared);
+    if (!path) {
+        return false;
+    }
+
+    return IsField(path->list.IsEmpty() ? properties : declared.elementSchema(), path->field, id);
+}
+
 Result<InspectorValueCell> MakeReferenceCell(const InspectorValueArgs& args) noexcept {
     const FieldSchema* field = args.handle.Field();
     const Optional<TypeId> type =
@@ -116,21 +132,34 @@ TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
         return GeneratedType<SparseVolumeTexture>::Id();
     case MaterialAssetReferenceRole::ToonProfile:
         return GeneratedType<ToonProfile>::Id();
+    case MaterialAssetReferenceRole::PhysicalMaterial:
+        return GeneratedType<PhysicalMaterial>::Id();
     }
 
     return TypeId{};
 }
 
 Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
-    for (const Span<const MaterialNodeDefinition> group : material::BuiltinMaterialNodeGroups()) {
-        for (const MaterialNodeDefinition& definition : group) {
-            if (definition.propertiesSchema == nullptr) {
-                continue;
-            }
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        Log::Error(LogEditorMaterial,
+                   "The registered material nodes could not be read ({Error}); the asset reference "
+                   "is shown read-only",
+                   ErrorCodeName(nodes.Error()));
+        return {};
+    }
 
-            for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
-                if (IsField(definition.propertiesSchema(), reference.field, field)) {
-                    return Optional<TypeId>(MaterialReferenceRoleType(reference.role));
+    for (const material::MaterialNodeGroup& group : nodes.Value()->Groups()) {
+        for (const Span<const MaterialNodeDefinition> list : group.definitions) {
+            for (const MaterialNodeDefinition& definition : list) {
+                if (definition.propertiesSchema == nullptr) {
+                    continue;
+                }
+
+                for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
+                    if (IsDeclaredField(definition.propertiesSchema(), reference, field)) {
+                        return Optional<TypeId>(MaterialReferenceRoleType(reference.role));
+                    }
                 }
             }
         }

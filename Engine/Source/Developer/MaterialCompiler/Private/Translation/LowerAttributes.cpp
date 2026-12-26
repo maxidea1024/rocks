@@ -4,6 +4,7 @@
 #include "DiagnosticText.h"
 #include "LoweringContext.h"
 #include "LoweringTable.h"
+#include "ShadingModelBlend.h"
 
 // 속성 집합 노드 lowering이다(Docs/Design/MaterialSystem 6.12절 MS2e1). 속성 집합 값은 번역기 속성
 // 기록(설정된 칸만)을 가리키는 IR AttributesRef이고, 설정되지 않은 칸은 쓰는 곳이 기본값을 넣는다
@@ -86,7 +87,7 @@ constexpr AttributePinName BreakPinNames[] = {
 
 // 속성 집합 입력을 읽는다. 연결이 없으면 빈 기록(entries 비움), 속성 집합이 아니면 V1이고 false다.
 Result<bool> AttributesInput(LoweringContext& context, StringView key, bool required,
-                             Array<AttributeEntry>& entries) noexcept {
+                             Array<MaterialAttributeEntry>& entries) noexcept {
     entries.Clear();
     auto connected = context.IsConnected(key);
     if (!connected) {
@@ -135,21 +136,22 @@ Result<bool> AttributesInput(LoweringContext& context, StringView key, bool requ
 }
 
 // 칸 하나를 넣는다(같은 Guid는 덮는다).
-Result<void> AttributeSet(Array<AttributeEntry>& entries, Guid id, IrValueId value) noexcept {
-    for (AttributeEntry& entry : entries) {
+Result<void> AttributeSet(Array<MaterialAttributeEntry>& entries, Guid id,
+                          IrValueId value) noexcept {
+    for (MaterialAttributeEntry& entry : entries) {
         if (entry.id == id) {
             entry.value = value;
             return Result<void>::Success();
         }
     }
 
-    return entries.TryPushBack(AttributeEntry{id, value});
+    return entries.TryPushBack(MaterialAttributeEntry{id, value});
 }
 
 // UE MakeMaterialAttributes(ME:6123–6171): 연결된 핀만 칸이다.
 Result<void> LowerMakeAttributes(LoweringContext& context) noexcept {
     SystemAllocator scratch;
-    Array<AttributeEntry> entries(scratch);
+    Array<MaterialAttributeEntry> entries(scratch);
     for (const AttributePinName& item : MakePinNames) {
         const MaterialAttributeDefinition* definition = context.FindAttributeByName(item.attribute);
         if (definition == nullptr) {
@@ -195,7 +197,7 @@ Result<void> LowerMakeAttributes(LoweringContext& context) noexcept {
 
 // 칸 값을 출력 핀 타입으로 맞춰 낸다.
 Result<void> AttributeOutput(LoweringContext& context, Name pinName, StringView pin,
-                             MaterialPinType pinType, Span<const AttributeEntry> entries,
+                             MaterialPinType pinType, Span<const MaterialAttributeEntry> entries,
                              const MaterialAttributeDefinition& definition) noexcept {
     auto value = context.AttributeValue(entries, definition);
     if (!value) {
@@ -223,7 +225,7 @@ Result<void> AttributeOutput(LoweringContext& context, Name pinName, StringView 
 // UE BreakMaterialAttributes(ME:6206–6382).
 Result<void> LowerBreakAttributes(LoweringContext& context) noexcept {
     SystemAllocator scratch;
-    Array<AttributeEntry> entries(scratch);
+    Array<MaterialAttributeEntry> entries(scratch);
     auto read = AttributesInput(context, "MaterialAttributes", true, entries);
     if (!read || !read.Value()) {
         return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
@@ -336,7 +338,7 @@ Result<void> LowerGetAttributes(LoweringContext& context) noexcept {
         return ids ? Result<void>::Success() : Result<void>::Failure(ids.Error());
     }
 
-    Array<AttributeEntry> entries(scratch);
+    Array<MaterialAttributeEntry> entries(scratch);
     auto read = AttributesInput(context, "MaterialAttributes", true, entries);
     if (!read || !read.Value()) {
         return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
@@ -379,7 +381,7 @@ Result<void> LowerSetAttributes(LoweringContext& context) noexcept {
         return ids ? Result<void>::Success() : Result<void>::Failure(ids.Error());
     }
 
-    Array<AttributeEntry> entries(scratch);
+    Array<MaterialAttributeEntry> entries(scratch);
     auto read = AttributesInput(context, "MaterialAttributes", false, entries);
     if (!read || !read.Value()) {
         return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
@@ -426,11 +428,11 @@ Result<void> LowerSetAttributes(LoweringContext& context) noexcept {
 // 칸 하나의 혼합이다(UE BlendMaterialAttributes::Compile — ME:7091–7125). mode는 그 칸의 빈도에
 // 맞는 방식이다. ShadingModel은 Alpha ≥ 0.5면 B, 표면은 섞지 않는다(칸 없음).
 Result<IrValueId> AttributeBlend(LoweringContext& context, MaterialAttributeBlend mode,
-                                 Span<const AttributeEntry> a, Span<const AttributeEntry> b,
-                                 IrValueId alpha,
+                                 Span<const MaterialAttributeEntry> a,
+                                 Span<const MaterialAttributeEntry> b, IrValueId alpha,
                                  const MaterialAttributeDefinition& definition) noexcept {
-    const auto find = [&definition](Span<const AttributeEntry> entries) noexcept {
-        for (const AttributeEntry& entry : entries) {
+    const auto find = [&definition](Span<const MaterialAttributeEntry> entries) noexcept {
+        for (const MaterialAttributeEntry& entry : entries) {
             if (entry.id == definition.id) {
                 return entry.value;
             }
@@ -467,18 +469,7 @@ Result<IrValueId> AttributeBlend(LoweringContext& context, MaterialAttributeBlen
     }
 
     if (definition.type == MaterialPinType::ShadingModel) {
-        auto threshold = context.FloatScalar(AttributeShadingModelThreshold);
-        if (!threshold) {
-            return threshold;
-        }
-
-        auto condition = context.Binary(IrOp::GreaterThanOrEquals, alpha, threshold.Value(),
-                                        NumberRule::FloatOnly);
-        if (!condition) {
-            return condition;
-        }
-
-        return context.Select(condition.Value(), y.Value(), x.Value());
+        return BlendShadingModelValue(context, x.Value(), y.Value(), alpha);
     }
 
     return context.Ternary(IrOp::Lerp, x.Value(), y.Value(), alpha, NumberRule::FloatOnly);
@@ -487,16 +478,17 @@ Result<IrValueId> AttributeBlend(LoweringContext& context, MaterialAttributeBlen
 // a·b 어느 쪽에든 있는 칸마다 혼합한다. vertexWpoOnly면 정점 방식은 WPO만이다(UE MIR
 // BlendAggregate — 고전 BlendAttributes는 정의 빈도).
 Result<IrValueId> BlendRecords(LoweringContext& context, MaterialAttributeBlend pixelMode,
-                               MaterialAttributeBlend vertexMode, Span<const AttributeEntry> a,
-                               Span<const AttributeEntry> b, IrValueId alpha,
+                               MaterialAttributeBlend vertexMode,
+                               Span<const MaterialAttributeEntry> a,
+                               Span<const MaterialAttributeEntry> b, IrValueId alpha,
                                bool vertexWpoOnly) noexcept {
     SystemAllocator scratch;
-    Array<AttributeEntry> merged(scratch);
-    const Span<const AttributeEntry> sides[] = {a, b};
-    for (Span<const AttributeEntry> side : sides) {
-        for (const AttributeEntry& entry : side) {
+    Array<MaterialAttributeEntry> merged(scratch);
+    const Span<const MaterialAttributeEntry> sides[] = {a, b};
+    for (Span<const MaterialAttributeEntry> side : sides) {
+        for (const MaterialAttributeEntry& entry : side) {
             bool seen = false;
-            for (const AttributeEntry& item : merged) {
+            for (const MaterialAttributeEntry& item : merged) {
                 seen = seen || item.id == entry.id;
             }
 
@@ -518,7 +510,7 @@ Result<IrValueId> BlendRecords(LoweringContext& context, MaterialAttributeBlend 
                 return blended;
             }
 
-            if (auto added = merged.TryPushBack(AttributeEntry{entry.id, blended.Value()});
+            if (auto added = merged.TryPushBack(MaterialAttributeEntry{entry.id, blended.Value()});
                 !added) {
                 return Result<IrValueId>::Failure(added.Error());
             }
@@ -548,8 +540,8 @@ Result<void> LowerBlendAttributes(LoweringContext& context) noexcept {
     }
 
     SystemAllocator scratch;
-    Array<AttributeEntry> a(scratch);
-    Array<AttributeEntry> b(scratch);
+    Array<MaterialAttributeEntry> a(scratch);
+    Array<MaterialAttributeEntry> b(scratch);
     auto readA = AttributesInput(context, "A", false, a);
     auto readB = AttributesInput(context, "B", false, b);
     if (!readA || !readB) {
@@ -614,8 +606,8 @@ Result<IrValueId> BlendValues(LoweringContext& context, LayerBlendMode pixel, La
     const IrType b = second != NoIrValue ? context.TypeOf(second) : IrFloat(1);
     SystemAllocator scratch;
     if (a.IsAttributes() && b.IsAttributes()) {
-        Array<AttributeEntry> left(scratch);
-        Array<AttributeEntry> right(scratch);
+        Array<MaterialAttributeEntry> left(scratch);
+        Array<MaterialAttributeEntry> right(scratch);
         auto copiedA = context.CopyAttributes(first, left);
         auto copiedB = context.CopyAttributes(second, right);
         if (!copiedA || !copiedB) {
@@ -1020,7 +1012,7 @@ Result<void> LowerAggregate(LoweringContext& context) noexcept {
     }
 
     SystemAllocator scratch;
-    Array<AttributeEntry> entries(scratch);
+    Array<MaterialAttributeEntry> entries(scratch);
     auto read = AttributesInput(context, "PrototypeInput", false, entries);
     if (!read || !read.Value()) {
         return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
@@ -1121,6 +1113,23 @@ constexpr LoweringEntry AttributeEntries[] = {
 };
 
 } // namespace
+
+// ShadingModelBlend.h다.
+Result<IrValueId> BlendShadingModelValue(LoweringContext& context, IrValueId base, IrValueId layer,
+                                         IrValueId weight) noexcept {
+    auto threshold = context.FloatScalar(AttributeShadingModelThreshold);
+    if (!threshold) {
+        return threshold;
+    }
+
+    auto condition =
+        context.Binary(IrOp::GreaterThanOrEquals, weight, threshold.Value(), NumberRule::FloatOnly);
+    if (!condition) {
+        return condition;
+    }
+
+    return context.Select(condition.Value(), layer, base);
+}
 
 Span<const LoweringEntry> AttributeLowerings() noexcept {
     return AttributeEntries;

@@ -154,14 +154,14 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
             }
         }
 
-        if (!expect(gizmo_->Hovered() == drag.part && gizmo_->OnLeftDown(pointer),
+        if (!expect(gizmo_->Hovered() == drag.part && gizmo_->OnPress(pointer),
                     "the gizmo handle is grabbed")) {
             continue;
         }
 
         const usize undoStart = document->History().UndoCount();
         pointer.pixel += drag.moved * dpi;
-        gizmo_->OnLeftDrag(pointer);
+        gizmo_->OnDrag(pointer);
         expect(context.drawFrames.Execute(), "the shell draws while the gizmo is dragged");
         expect(guide_->Guide().HasValue(), "a gizmo drag shows its guide");
         expect(guide_->LabelText().IsEmpty() != drag.hasText,
@@ -170,7 +170,7 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
             expect(context.capture.Execute(drag.capture), "the gizmo guide is captured");
         }
 
-        gizmo_->OnLeftUp(pointer);
+        gizmo_->OnRelease(pointer);
         gizmo_->OnHover(Optional<EditorViewportPointer>());
         expect(!guide_->Guide().HasValue(), "releasing the gizmo hides its guide");
         if (!expect(document->History().UndoCount() == undoStart + 1,

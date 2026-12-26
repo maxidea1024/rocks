@@ -30,7 +30,8 @@ struct NodePreviewScene {
     // 지금 그래프를 모은다. 참조 표는 필드가 아니라 모은 결과에서 만든다.
     bool Prepare() noexcept {
         const MaterialCookGatherContext gather{scene.env.source.Get(),
-                                               scene.env.source->OwnerAccess(), &scene.opener};
+                                               scene.env.source->OwnerAccess(), &scene.opener,
+                                               &catalog.Nodes()};
         return prepared.Prepare(gather, catalog, scene.material).IsOk() &&
                CollectMaterialReferenceTables(prepared.Sources(), references).IsOk();
     }
