@@ -277,6 +277,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
 
     // --- 5. Actor 정리·부착 재구성(29.2절 3·5) ---
     RebuildActorBatchGraph(batch);
+    AnnouncePlacedNetActors(batch);
     ReceiveSavedActorState(batch);
 
     // 그래프를 고친 뒤 WorldSettings를 다른 Actor보다 먼저 FinishSpawning하고 알린 뒤 나머지를
@@ -654,6 +655,8 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
             entry.component = component.handle;
             entry.actor = actor.handle;
             entry.netClass = HasOwnNetFields(component.handle, false);
+            entry.placedIndex =
+                index < NumericLimits<uint16>::Max() ? static_cast<uint16>(index + 1) : uint16{0};
             auto inserted = componentRecords_.Insert(component.handle.slot, entry);
             if (!inserted || inserted.Value() != InsertOutcome::Inserted) {
                 return rollback(inserted ? ErrorCode::InvalidArgument : inserted.Error());
@@ -679,6 +682,10 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         }
     }
 
+    if (auto listed = RecordPlacedNetActors(batch); !listed) {
+        return rollback(listed.Error());
+    }
+
     // 광원이 몇 개든 묶음마다 한 번이다.
     if (batch.hasLight) {
         ++lightRevision_;
@@ -688,6 +695,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
 }
 
 void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
+    ForgetPlacedNetActors(batch);
     for (const detail::BatchComponent& component : batch.components) {
         const ComponentRecord* entry = componentRecords_.Find(component.handle.slot);
         if (entry != nullptr && entry->component == component.handle) {
@@ -734,6 +742,7 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
 
 uint32 World::FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFailed) noexcept {
     RebuildActorBatchGraph(batch);
+    AnnouncePlacedNetActors(batch);
     ReceiveSavedActorState(batch);
     return FinishActorBatchLifetimes(batch, groupFailed);
 }

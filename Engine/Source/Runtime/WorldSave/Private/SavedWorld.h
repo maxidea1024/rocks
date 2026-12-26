@@ -104,8 +104,9 @@ struct SavedWorld {
 
     // 레벨이 준 Actor의 상태다. World 안 Entity ID가 열쇠다.
     HashMap<Guid, SavedActor> actors;
-    // 게임이 파괴한 레벨의 Actor다.
-    HashSet<Guid> removed;
+    // 게임이 파괴한 레벨의 Actor다. 값은 클라이언트에도 알릴 것이었는지다
+    // (World::TellsClientsOfDestroy).
+    HashMap<Guid, bool> removed;
     // 지금 World에 없는, 게임이 만들었던 것이다. 레벨이 올라오면 다시 만들고 여기서 뺀다.
     Array<SavedSpawn> spawned;
 };

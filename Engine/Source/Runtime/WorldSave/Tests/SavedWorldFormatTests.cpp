@@ -55,8 +55,8 @@ SavedWorld MakeWorldState(Allocator& allocator, bool reversed = false) noexcept 
     CHECK(AddObject(allocator, actor, reversed ? "Wheel" : "", 1));
     CHECK(AddObject(allocator, actor, reversed ? "" : "Wheel", 1));
     CHECK(saved.actors.Insert(ActorId, Move(actor)));
-    CHECK(saved.removed.Add(Guid{0x50ull, reversed ? 2u : 1u}));
-    CHECK(saved.removed.Add(Guid{0x50ull, reversed ? 1u : 2u}));
+    CHECK(saved.removed.Insert(Guid{0x50ull, reversed ? 2u : 1u}, reversed));
+    CHECK(saved.removed.Insert(Guid{0x50ull, reversed ? 1u : 2u}, !reversed));
 
     SavedSpawn prefab(allocator);
     prefab.level.instance = Guid{0x60ull, 1};
@@ -90,20 +90,20 @@ bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
 TEST(WorldSave_FormatLayoutIsFixed) {
     SystemAllocator allocator;
     SavedWorld saved(allocator);
-    REQUIRE(saved.removed.Add(Guid{0x0102030405060708ull, 0x090a0b0c0d0e0f10ull}));
+    REQUIRE(saved.removed.Insert(Guid{0x0102030405060708ull, 0x090a0b0c0d0e0f10ull}, true));
     Array<uint8> bytes(allocator);
     REQUIRE(WriteSavedWorld(allocator, saved, {}, bytes));
-    const uint8 expected[] = {'R', 'W', 'S', 'T', 1,  0,  0,  0,  1,  0,  0, 0, 1, 2, 3, 4, 5, 6,
-                              7,   8,   9,   10,  11, 12, 13, 14, 15, 16, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 expected[] = {'R', 'W', 'S', 'T', 2,  0,  0,  0,  1,  0,  0, 0, 1, 2, 3, 4, 5, 6, 7,
+                              8,   9,   10,  11,  12, 13, 14, 15, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0};
     REQUIRE(bytes.Size() == sizeof(expected));
     CHECK(memcmp(bytes.Data(), expected, sizeof(expected)) == 0);
 
-    // 모든 칸을 쓰는 상태의 크기다. Guid 16, 수 4, Transform 80 byte다.
+    // 모든 칸을 쓰는 상태의 크기다. Guid 16, 수 4, Transform 80 byte, 지운 Actor 17 byte다.
     REQUIRE(WriteSavedWorld(allocator, MakeWorldState(allocator), {}, bytes));
     constexpr usize objectBytes = 4 + 16 + 4 + 1;
     constexpr usize actorHeader = 16 + 1 + 4;
     constexpr usize spawnHeader = 4 * 16 + 1 + 4 + 2 * 4;
-    CHECK(bytes.Size() == EmptyBytes + 2 * 16 + (spawnHeader + 80 + 2 * 16 + actorHeader) +
+    CHECK(bytes.Size() == EmptyBytes + 2 * 17 + (spawnHeader + 80 + 2 * 16 + actorHeader) +
                               (spawnHeader + actorHeader + 80 + objectBytes) +
                               (actorHeader + 80 + 2 * objectBytes + 5));
 }
@@ -120,6 +120,10 @@ TEST(WorldSave_FormatRoundTripsInFixedOrder) {
     REQUIRE(read);
     const SavedWorld& saved = read.Value();
     CHECK(saved.removed.Count() == 2 && saved.removed.Contains(Guid{0x50ull, 2}));
+    const bool* told = saved.removed.Find(Guid{0x50ull, 2});
+    const bool* silent = saved.removed.Find(Guid{0x50ull, 1});
+    CHECK(told != nullptr && *told);
+    CHECK(silent != nullptr && !*silent);
     const SavedActor* actor = saved.actors.Find(ActorId);
     REQUIRE(actor != nullptr && actor->hasRoot);
     CHECK(actor->rootWorld.translation == Vec3d(1.0, 2.0, 3.0));
@@ -186,7 +190,7 @@ TEST(WorldSave_FormatSurvivesEveryDamagedByte) {
 TEST(WorldSave_FormatRejectsBadValues) {
     SystemAllocator allocator;
     SavedWorld saved(allocator);
-    REQUIRE(saved.removed.Add(Guid{0, 1}) && saved.removed.Add(Guid{0, 2}));
+    REQUIRE(saved.removed.Insert(Guid{0, 1}, false) && saved.removed.Insert(Guid{0, 2}, true));
     Array<uint8> bytes(allocator);
     const auto readAfter = [&](usize offset, uint32 value) noexcept {
         CHECK(WriteSavedWorld(allocator, saved, {}, bytes));
@@ -194,11 +198,15 @@ TEST(WorldSave_FormatRejectsBadValues) {
         return ReadSavedWorld(allocator, bytes.View()).Error();
     };
     CHECK(readAfter(VersionOffset, SavedWorldFormatVersion + 1) == ErrorCode::Unsupported);
+    // 앞 버전도 읽지 않는다.
+    CHECK(readAfter(VersionOffset, SavedWorldFormatVersion - 1) == ErrorCode::Unsupported);
     CHECK(readAfter(VersionOffset, 0) == ErrorCode::CorruptData);
     // 남은 byte로 될 수 없는 수는 자리를 잡기 전에 거부한다.
     CHECK(readAfter(RemovedCountOffset, 0xffffffffu) == ErrorCode::CorruptData);
     // 둘째 Guid의 끝 byte를 1로 바꾸면 앞의 것과 같다.
-    CHECK(readAfter(RemovedCountOffset + 4 + 16 + 12, 0x01000000u) == ErrorCode::CorruptData);
+    CHECK(readAfter(RemovedCountOffset + 4 + 17 + 12, 0x01000000u) == ErrorCode::CorruptData);
+    // 알릴 것인지는 0과 1뿐이다. 첫 항목의 그 byte부터 네 byte를 덮는다.
+    CHECK(readAfter(RemovedCountOffset + 4 + 16, 0x00000002u) == ErrorCode::CorruptData);
 
     // 회전이 단위가 아닌 위치다.
     SavedWorld bent = MakeWorldState(allocator);

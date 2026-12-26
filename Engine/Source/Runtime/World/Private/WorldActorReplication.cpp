@@ -45,6 +45,15 @@ Result<void> World::SetActorReplicated(ObjectHandle actor, bool replicated) noex
         return Result<void>::Failure(found.Error());
     }
 
+    if (replicated && found.Value()->goneOnClients) {
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Replication of placed actor #{Slot} cannot be turned on again: clients "
+                     "already destroyed their copy (Actor::StopReplication)",
+                     actor.slot);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 표시를 먼저 지운다. setter의 알림을 받은 관찰자가 새 상태를 읽는다.
     const bool stopped = found.Value()->netStopped;
     const bool refused = found.Value()->netRefused;
@@ -92,8 +101,12 @@ Result<void> World::StopActorReplication(ObjectHandle actor, bool keepOnClients)
         return Result<void>::Success();
     }
 
-    found.Value()->netStopped = true;
-    if (found.Value()->startAnnounced) {
+    ActorRecord& record = *found.Value();
+    record.netStopped = true;
+    // 레벨에서 온 것은 클라이언트도 레벨을 올려 만든다. 없앤 것을 되살릴 길이 없다.
+    record.goneOnClients =
+        !keepOnClients && record.fromLevel && GetLevelNetKey(record.level) != Guid{};
+    if (IsActorAnnounced(actor)) {
         ActorNotice notice;
         notice.kind = ActorNoticeKind::ReplicationStopped;
         notice.actor = actor;

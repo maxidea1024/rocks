@@ -1,6 +1,6 @@
 # 세이브 게임
 
-상태: 개정 7(2026-12-25) — SV1–SV5 구현.
+상태: 개정 8(2026-12-26) — SV1–SV5 구현.
 
 게임 진행을 슬롯 파일에 저장하고 읽는 엔진 계층이다. Sparks의 `@save`([SL 15장](SparksLanguage/15-SaveAndData.ko.md), 연동 단계 EI7)와 C++ 게임이 함께 쓴다. [전체 계획](EngineImplementationPlan.ko.md) 10.3절의 SaveGame 항목을 구체화하며, 다르면 이 문서가 이긴다.
 
@@ -162,9 +162,9 @@ Sparks에서는 `Saves.CaptureWorld(hero)`와 `await Saves.RestoreWorld(hero)`�
   - 새 `Restore`는 앞선 것을 대신한다. 끝나지 않은 앞의 것은 `Cancelled`를 받는다. `CancelRestore`는 맡긴 것을 거둔다. 엔진이 끝나면 남은 것이 `Cancelled`를 받는다.
   - 올리지 못한 prefab이 있어도 성공이다. Warning을 남기고, 만들 때 Error와 함께 기록을 지킨다(SV-D35).
 - **SV-D33 스트리밍.** 셀이나 레벨 인스턴스가 내려갈 때(`LevelChange::Removing`, Actor 파괴를 큐에 넣기 전) 그 레벨의 상태를 World 안에 담아 두고, 다시 올라올 때 적용한다. 저장 파일과 관계없이 늘 한다. 아직 올라오지 않은 셀의 상태는 읽은 byte 그대로 쥐고 있다가 `Capture` 때 그대로 다시 낸다. 게임 중에 만든 Actor는 자기 레벨과 함께 내려가고 올라온다. 값은 준비를 요청할 때가 아니라 적용하는 자리에서 찾는다. 셀을 낮출 때는 새 준비를 먼저 걸고 옛 레벨을 내리므로(WorldStreaming), 미리 복사하면 옛 값을 쓰게 된다. 준비만 끝난 셀을 버릴 때는 `Removing`이 오지 않고 담을 것도 없다. World가 끝날 때도 오지 않으므로, 끝나기 전에 담는 일은 게임이 부르는 `Capture`가 한다. EndPlay가 시작된 뒤의 `Capture`는 `ShuttingDown`이다. 게임이 만든 Actor가 이미 정리 대기라 담으면 저장에서 사라지기 때문이다. 앞서 담은 상태는 저장 객체에 남는다.
-- **SV-D34 클라이언트.** NetMode가 Client인 World에는 만들지 않는다(UE와 같다). 상태는 서버가 복제한다. NetMode는 Gameplay가 알고 World는 모르므로, 이 거르기는 Client로 도는 길이 생기는 NW 단계에서 넣는다.
+- **SV-D34 클라이언트.** 권한이 없는 World(`World::HasAuthority`가 거짓 — 클라이언트)에는 만들지 않는다(UE와 같다). 상태는 서버가 복제한다. 클라이언트 World를 열면 맡겨 둔 `Restore`를 버리고 경고한다(`WorldSaveClientGuard`). 남겨 두면 접속을 끊은 뒤 처음 여는 World가 가져간다.
 - **SV-D35 호환성.** 필드 하나하나는 5절의 정책을 따른다(모르는 필드 건너뛰기, 형 변환, `@formerly`). 클래스가 없거나 레벨에서 사라진 Actor의 기록은 버리지 않고 다음 `Capture`에 그대로 다시 담는다. 콘텐츠를 잠시 뺀 빌드로 저장해도 잃지 않는다. 기록이 계속 쌓이는 것을 막는 정리는 게임의 몫이고 `SaveData::RemoveWorldState(레벨 에셋 ID)`를 준다. 게임 중에 새 Guid로 올린 레벨 인스턴스는 다시 찾을 수 없는 기록을 남긴다. 상태를 이어 갈 인스턴스에는 늘 같은 Guid를 준다. 형이 바뀌어 쓰지 못한 필드는 되돌린 값으로 치지 않는다. 그래서 다음에 담을 때 레벨 값과 견준다.
-- **SV-D36 실패의 범위.** 객체 하나의 값이 틀리면 그 객체만 레벨이 준 값으로 남고 Error 로그 한 줄을 남긴다. 쓸 수 없는 그 값은 담아 둔 상태에서도 버린다. 레벨은 열린다. 상태 전체의 형식이 깨졌으면 `Restore`가 `CorruptData`, 더 새로운 형식이면 `Unsupported`다. 저장 표시 필드에 강한 객체 참조가 있으면 `Capture`가 그 객체를 건너뛰고 Error 로그를 남긴다(SV2의 거부와 같은 규칙). World 안의 객체는 `SoftEntityId`로 담는다.
+- **SV-D36 실패의 범위.** 객체 하나의 값이 틀리면 그 객체만 레벨이 준 값으로 남고 Error 로그 한 줄을 남긴다. 쓸 수 없는 그 값은 담아 둔 상태에서도 버린다. 레벨은 열린다. 상태 전체의 형식이 깨졌으면 `Restore`가 `CorruptData`, 다른 버전의 형식이면 `Unsupported`다. 저장 표시 필드에 강한 객체 참조가 있으면 `Capture`가 그 객체를 건너뛰고 Error 로그를 남긴다(SV2의 거부와 같은 규칙). World 안의 객체는 `SoftEntityId`로 담는다.
 - **SV-D37 범위 보정.** SV-D20의 보정을 이 값에도 한다. Sparks 필드의 범위 밖 값은 `on Awake` 전에 가까운 경계로 고친다. World에 들어온 뒤 깨우기 전에(`OnActorArriving`) 되돌린 객체마다 `World::NotifySavedValuesRestored`로 알리고(클래스로 다시 만드는 Actor도 같다), ScriptWorld가 스크립트 host 접점(`ScriptObjectHost::OnSavedValuesRestored`)으로 받아 고친다. WorldSave는 스크립트를 모른다.
 - **SV-D39 Component가 정하는 저장.** 값의 주인이 필드가 아니라 실행 중의 상태인 Component가 있다(능력 체계의 효과). 이런 Component는 세 함수를 재정의한다. 기본 구현은 표시가 있는 필드를 늘 담고 아무 일도 하지 않는다.
 
@@ -185,13 +185,13 @@ Sparks에서는 `Saves.CaptureWorld(hero)`와 `await Saves.RestoreWorld(hero)`�
 
 | 목록 | 항목 |
 |---|---|
-| 지운 Actor | Entity ID |
+| 지운 Actor | Entity ID, 클라이언트에도 알릴 것이었는지 u8(0·1) |
 | 만든 것 | 인스턴스 Guid 또는 Entity ID, 종류 u8(1 클래스, 2 prefab), 타입 ID 또는 원형 에셋 ID, 레벨(인스턴스 Guid, 에셋 ID, 셀 번호 i32), 원점(prefab만), 지운 Actor 목록, 값 목록 |
 | 값 | Entity ID, 루트 유무 u8, 루트 위치(있으면), 객체마다 이름 경로·타입 ID·부분 Record |
 
 수와 길이는 u32 LE, Guid는 글자로 쓴 순서의 16 byte, 위치는 회전·이동·크기의 f64 LE 열 개다. 객체는 이름 경로와 타입 순이다. 클래스로 만든 것의 값 목록에는 자기 자신 하나만 있다.
 
-부분 Record는 `EncodeObjectRecord`(저장 표시가 없는 최상위 필드를 `skipFields`로 뺀다)의 결과에서 달라진 필드만 남긴 것이고, 적용은 `ApplyPartialRecord`다. 읽기는 모든 길이와 수를 확인하며 어긋나면 `CorruptData`다.
+부분 Record는 `EncodeObjectRecord`(저장 표시가 없는 최상위 필드를 `skipFields`로 뺀다)의 결과에서 달라진 필드만 남긴 것이고, 적용은 `ApplyPartialRecord`다. 읽기는 모든 길이와 수를 확인하며 어긋나면 `CorruptData`다. 형식 버전은 2이고, 다른 버전은 읽지 않는다(`Unsupported`).
 
 ### 7.3 하위 단계
 
@@ -303,6 +303,7 @@ SV1–SV4가 EI7의 `@save`를 끝낸다. SV5는 그 다음이다.
 
 ## 10. 개정
 
+- 개정 8(2026-12-26): 게임 네트워킹 NW6e1 — 클라이언트 World에는 만들지 않음, 지운 Actor에 클라이언트에도 알릴 것인지를 적음(형식 2), 되살린 Actor를 World에 알림(`SavedActorArrival::restored`).
 - 개정 7(2026-12-25): SV-D39 — Component가 저장할 필드를 그때그때 정하고, 읽기 바로 앞에 값을 채운다. SV-D29의 위치는 지금 저장할 필드가 있는 Actor만 담는다.
 - 개정 6(2026-12-23): SV5 구현 — 큰 상태를 조각으로 나눔, `RemoveWorldState`, prefab은 인스턴스째 담음, 받는 때는 주 레벨을 준비할 때, 끝나는 World는 담지 않음, 형식 세부, Sparks `CaptureWorld`·`RestoreWorld`(SV-D38), 범위 보정의 접점. 리뷰 반영 — 만들기 되돌림은 파괴로 적지 않음, 미룬 파괴도 지운 것으로 담음, hook 안에서 담기, 형이 바뀐 필드, 되돌리지 못한 자리.
 - 개정 5(2026-12-23): SV5 확정 — 새 모듈 WorldSave, 달라진 값만 담기, 공개 전 적용, 파괴 기록, 게임 중 만든 Actor, 스트리밍(SV-D24–D37).

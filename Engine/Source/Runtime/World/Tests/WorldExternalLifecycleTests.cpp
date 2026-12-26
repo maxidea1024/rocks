@@ -438,7 +438,7 @@ public:
     void OnPrefabSpawned(World&, const SpawnedPrefabInstance&) noexcept override {
     }
 
-    void OnActorDestroyed(World&, ObjectHandle, const Guid& entity) noexcept override {
+    void OnActorDestroyed(World&, ObjectHandle, const Guid& entity, bool) noexcept override {
         ++count;
         last = entity;
     }

@@ -28,6 +28,7 @@
 #include <World/Level.h>
 #include <World/ActorNoise.h>
 #include <World/ActorPlacement.h>
+#include <World/PlacedNetActors.h>
 #include <World/ActorRegeneration.h>
 #include <World/ComponentAnchorFrame.h>
 #include <World/ActorObserver.h>
@@ -822,6 +823,67 @@ public:
     // 오류: 이 World에 없는 handle이면 StaleHandle, 수명을 걸 메모리가 없으면 OutOfMemory(적은 것은
     // 남는다. 다시 부르면 된다).
     Result<void> ReleaseReceivedActor(ObjectHandle actor) noexcept;
+
+    // 서버가 놓은 받은 Actor를 다시 받는 상태로 돌린다(ReleaseReceivedActor의 반대). 레벨에 놓인
+    // Actor를 서버가 다시 복제할 때 클라이언트의 복제 계층이 부른다. 수명을 멈춘다. 놓을 때 풀린
+    // 객체(NewNetObject)는 다시 쥐지 않으며, 서버가 옮기는지도 바꾸지 않는다. 할당하지 않는다.
+    // 오류: 이 World에 없는 handle이면 StaleHandle, 받은 적이 없으면 InvalidArgument.
+    Result<void> ReclaimReceivedActor(ObjectHandle actor) noexcept;
+
+    // --- 레벨에 놓인 Actor의 명단(Docs/Design/EngineRuntime 44.16절, 게임 네트워킹 6f장) ---
+
+    // 이 뒤에 편입하는 Level마다, 복제가 켜진 채 놓인 Actor의 명단을 적게 한다. 서버의 복제가
+    // World에 붙을 때 맵을 편입하기 전에 켠다. 권한이 없는 World(클라이언트)는 켜지 않아도 적고,
+    // 명단의 Actor를 서버에서 받은 것으로 표시한다. 편집 World와 레벨 key가 없는 Level에는 적지
+    // 않는다.
+    void SetKeepsPlacedNetActors(bool keeps) noexcept;
+
+    // 같은 레벨인지를 다른 컴퓨터와 견주는 값이다. 레벨 인스턴스 Guid, 레벨 에셋, 스트리밍 셀
+    // 번호에서 유도한다. 에셋도 인스턴스 Guid도 없거나(코드로 만든 Level) 이 World의 Level이
+    // 아니면 빈 Guid다.
+    Guid GetLevelNetKey(ObjectHandle level) const noexcept;
+
+    // level의 명단과 그 부분이다. LevelChange::AdoptionFinished부터 Entity ID 순이고 그 뒤로 항목이
+    // 늘거나 줄지 않는다. 그 전에는 넣은 차례다. 명단이 없으면 비어 있다. 레벨을 편입하거나 내리면
+    // span은 무효다.
+    //   for (const PlacedNetActor& placed : world.PlacedNetActors(level)) {
+    //       auto parts = world.PlacedNetParts(level).Slice(placed.firstPart, placed.partCount);
+    //   }
+    Span<const PlacedNetActor> PlacedNetActors(ObjectHandle level) const noexcept;
+    Span<const PlacedNetPart> PlacedNetParts(ObjectHandle level) const noexcept;
+    // entity의 항목이다. 없으면 null이다.
+    const PlacedNetActor* FindPlacedNetActor(ObjectHandle level, const Guid& entity) const noexcept;
+    // actor가 명단에 있는지다.
+    bool IsPlacedNetActor(ObjectHandle actor) const noexcept;
+    // 명단에는 없지만 저장 기록에 따라 없앤, 전에 복제하던 Actor의 Entity ID다.
+    Span<const Guid> RemovedNetActors(ObjectHandle level) const noexcept;
+    // 명단이 온전한지다. 온전하지 않으면 상대의 명단과 견줄 수 없다.
+    LevelRosterState GetLevelRosterState(ObjectHandle level) const noexcept;
+
+    // component가 소유 Actor의 저장된 component 가운데 몇 번째인지다. 1부터 세고, 실행 중에
+    // 더했거나 65,535번째를 넘거나 이 World에 없으면 0이다. 레벨이나 prefab에서 온 Actor만 번호를
+    // 갖는다. 앞의 component를 빼도 바뀌지 않는다.
+    uint16 GetPlacedIndex(ObjectHandle component) const noexcept;
+    // 그 번호의 component다. 없으면 null이다.
+    ObjectHandle FindPlacedComponent(ObjectHandle actor, uint16 placedIndex) const noexcept;
+
+    // 레벨에서 온 actor를 클라이언트에서 없앴는지다(Actor::StopReplication(false)). 참이면 다시
+    // 복제할 수 없다.
+    bool IsActorGoneOnClients(ObjectHandle actor) const noexcept;
+    // actor를 없앤 것을 클라이언트가 알아야 하는지다. 지금 복제하거나 이미 클라이언트에서 없앴으면
+    // 참이다. 파괴를 저장하는 쪽이 함께 적는다(SavedActorArrival::replicated).
+    bool TellsClientsOfDestroy(ObjectHandle actor) noexcept;
+
+    // level을 올린 곳에 내렸다 다시 올리라고 부탁한다. 맡은 곳이 부탁만 적고 다음 갱신에 하므로
+    // 알림 안에서도 부를 수 있다. 오류: 이 World의 Level이 아니면 StaleHandle, 이미 내리는 중이면
+    // Destroyed, 맡은 곳이 없으면 NotFound, reloader 안이면 Busy.
+    Result<void> RequestLevelReload(ObjectHandle level) noexcept;
+    // 그 부탁을 받을 곳을 더하고 뺀다. owner는 뺄 때까지 살아 있어야 한다. 오류: null이면
+    // InvalidArgument(빼기는 NotFound), 이미 있으면 AlreadyExists, 없으면 NotFound, reloader 안이면
+    // Busy, OutOfMemory.
+    //   (void)world.AddLevelReloader(&OnReload, this);
+    Result<void> AddLevelReloader(LevelReloader reloader, void* owner) noexcept;
+    Result<void> RemoveLevelReloader(LevelReloader reloader, void* owner) noexcept;
 
     // actor와 함께 복제되는, Component가 아닌 객체를 actor 아래에 만들고 actor가 없어질 때까지
     // 살려 둔다. 받은 객체와, 복제 계층이 Actor마다 두는 객체에 쓴다. 이름은 AddComponent처럼
@@ -1885,6 +1947,10 @@ public:
     // actor의 Starting 알림을 보냈는지다. 정리가 시작되면(Ending) 거짓이고, 이 World에 없는
     // handle도 거짓이다.
     bool IsActorStartAnnounced(ObjectHandle actor) const noexcept;
+
+    // actor의 변화를 관찰자에게 알리는 중인지다. Starting을 보낸 Actor와, 아직 시작하지 않았지만
+    // Placed를 보낸 레벨의 Actor다. 정리가 시작되면(Ending) 거짓이다.
+    bool IsActorAnnounced(ObjectHandle actor) const noexcept;
 
     // 걸린 소음 처리기다(없으면 null).
     NoiseHandler CurrentNoiseHandler() const noexcept {
@@ -3217,6 +3283,12 @@ private:
         bool spawnedList = false;
         // 레벨이 준 Actor다(레벨 본문이나 배치 prefab). 게임이 지우면 저장 상태 접점에 알린다.
         bool fromLevel = false;
+        // 그 Level의 명단에 있다(PlacedNetActors).
+        bool netPlaced = false;
+        // Starting 전부터 관찰자에게 알린다(Placed를 보낼 때 세우고 Ending이 내린다).
+        bool placementAnnounced = false;
+        // 클라이언트에서 없앴다(StopReplication(false)를 부른 레벨의 Actor).
+        bool goneOnClients = false;
         // 게임이 복제를 끝냈다(Actor::StopReplication).
         bool netStopped = false;
         // 복제 계층이 복제를 포기했다(MarkActorReplicationRefused).
@@ -3308,12 +3380,29 @@ private:
         bool failed = false;
         // 소유 Actor와 함께 끝내지 않는다(HoldComponentStart).
         bool startHeld = false;
+        // 저장된 component 가운데 몇 번째인지다(GetPlacedIndex). 0이면 없다.
+        uint16 placedIndex = 0;
         // 서버에서 받는다(SetComponentReceived).
         bool netReceived = false;
         // 적는 범위와, 적혀서 꺼내기를 기다리는지다(TakeMovedComponents).
         ComponentTransformTracking transformTracking = ComponentTransformTracking::None;
         bool moved = false;
         bool teleported = false;
+    };
+
+    // 레벨에 놓인 Actor의 명단이다(PlacedNetActors).
+    struct LevelNetRoster {
+        explicit LevelNetRoster(Allocator& allocator) noexcept
+            : actors(allocator), parts(allocator), removed(allocator) {
+        }
+
+        Array<PlacedNetActor> actors;
+        Array<PlacedNetPart> parts;
+        // 명단에 없지만 저장 기록이 없앤 복제 Actor다(RemovedNetActors).
+        Array<Guid> removed;
+        // 명단에 넣은 묶음의 수다. 복제하는 것이 없는 묶음도 센다.
+        uint32 batches = 0;
+        LevelRosterState state;
     };
 
     // Level 루트다. World가 보유하는 유일한 객체 루트다.
@@ -3343,6 +3432,8 @@ private:
         bool announced = false;
         // 레벨 listener에 AdoptionFinished를 알렸다(한 번만 알린다).
         bool adoptionFinished = false;
+        // 놓인 Actor의 명단이다. 적지 않는 Level이면 null이다.
+        UniquePtr<LevelNetRoster> roster;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
         UniquePtr<LevelKeepAlive> keepAlive;
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
@@ -3723,7 +3814,7 @@ private:
     void ProcessStarts() noexcept;
     // Actor 관찰자에 Starting을 한 번 알린다(이미 알렸으면 아무것도 하지 않는다).
     void AnnounceActorStart(ObjectHandle actor) noexcept;
-    // Starting을 알린 Actor의 알림이면 관찰자에게 보낸다(아니면 버린다).
+    // 알리는 Actor(IsActorAnnounced)의 알림이면 관찰자에게 보낸다. 아니면 버린다.
     void NoticeAnnouncedActor(ActorNoticeKind kind, ObjectHandle actor,
                               ObjectHandle component) noexcept;
     // 관찰자를 더한 순서로 hook 범위 안에서 부른다.
@@ -3733,6 +3824,35 @@ private:
     Result<ActorRecord*> FindReplicationRecord(ObjectHandle actor) noexcept;
     // 함께 복제할 객체의 목록에서 이미 없어진 것을 빼고 SubobjectRemoved를 알린다.
     void DropLostSubobjects(ObjectHandle actor) noexcept;
+    // --- 레벨에 놓인 Actor의 명단(WorldPlacedNetActors.cpp) ---
+    // 이 묶음을 명단에 적는지다.
+    bool KeepsNetRoster(const detail::ActorBatch& batch) const noexcept;
+    // RecordActorBatch의 마지막 단계다. 실패하면 ForgetPlacedNetActors가 되돌린다.
+    Result<void> RecordPlacedNetActors(detail::ActorBatch& batch) noexcept;
+    Result<void> RecordPlacedNetPart(LevelNetRoster& roster, PlacedNetActor& owner,
+                                     ObjectHandle component, bool root) noexcept;
+    void ForgetPlacedNetActors(detail::ActorBatch& batch) noexcept;
+    // 그 묶음의 명단에 든 Actor를 알리는 Actor로 바꾸고 Placed를 보낸다.
+    void AnnouncePlacedNetActors(const detail::ActorBatch& batch) noexcept;
+    // 클라이언트에서, 위치를 복제하는 것을 서버가 옮기는 것으로 표시한다.
+    void HoldPlacedNetActors(const detail::ActorBatch& batch) noexcept;
+    void SortPlacedNetActors(LevelRecord& level) noexcept;
+    PlacedNetActor* FindPlacedEntry(ObjectHandle level, const Guid& entity) noexcept;
+    // 정리한 Actor를 명단에서 빈 자리로 만든다.
+    void DropPlacedNetActor(const ActorRecord& record) noexcept;
+    // 저장 기록이 값을 되살렸거나(removed 거짓) 없앤 Actor를 적는다.
+    void NoteSavedNetActor(const ActorRecord& record, bool removed) noexcept;
+    uint32 RosterBatchCount(ObjectHandle level) const noexcept;
+    // 배치 placements개를 펼쳤다. batchesBefore 뒤로 명단에 든 묶음이 모자라면 온전하지 않다.
+    void NoteRosterPlacements(ObjectHandle level, uint32 batchesBefore, usize placements,
+                              ErrorCode error) noexcept;
+    usize CountPlacedForRegeneration(Span<const ObjectHandle> actors,
+                                     Span<const ObjectHandle> components) const noexcept;
+    void KeepPlacedForRegeneration(ObjectHandle component) noexcept;
+    // 끝낸 component의 배치 번호와 명단의 자리를 대신하는 것으로 옮긴다.
+    void RemapPlacedComponents(ActorRegenerationRemap remap, void* user) noexcept;
+    // level의 배치 기록 원소 수다.
+    usize PlacementCount(ObjectHandle level) noexcept;
     // 이쪽에서 actor의 복제 설정을 바꿔도 되는지다. 오류는 FindReplicationRecord와 같다.
     Result<void> CheckActorReplicationChange(ObjectHandle actor) noexcept;
     // Actor의 같은 이름 함수가 부른다.
@@ -4157,6 +4277,8 @@ private:
         uint32 position = 0;
         bool spawnedList = false;
         bool fromLevel = false;
+        bool netPlaced = false;
+        bool goneOnClients = false;
         bool netReceived = false;
         bool netReleased = false;
         bool movedByServer = false;
@@ -4267,6 +4389,12 @@ private:
     Array<RegenerationSlot> regenerationSlots_;
     // 지금 재생성 묶음이 끝낸 Actor·component다(IsEndedForRegeneration — 32.79절 c6b-D1).
     HashSet<ObjectHandle> regenerationEnded_;
+    // 그 가운데 배치 번호가 있던 component다. 비우는 때도 같다.
+    struct RegeneratedPlacement {
+        ObjectHandle component;
+        uint16 placedIndex = 0;
+    };
+    Array<RegeneratedPlacement> regenerationPlaced_;
     // 재생성 handle 옮기기의 장부 밖 listener다(등록 순서 — 31장 32.65절 c5d2-D3).
     struct RegenerationListenerEntry {
         RegenerationHandleListener listener = nullptr;
@@ -4301,6 +4429,15 @@ private:
         void* owner = nullptr;
     };
     Array<LevelListenerEntry> levelListeners_;
+    struct LevelReloaderEntry {
+        LevelReloader reloader = nullptr;
+        void* owner = nullptr;
+    };
+    Array<LevelReloaderEntry> levelReloaders_;
+    // reloader를 부르는 중이다(더하기·빼기 Busy).
+    bool askingReloaders_ = false;
+    // SetKeepsPlacedNetActors
+    bool keepsPlacedNetActors_ = false;
     bool notifyingLevels_ = false;
     Array<StreamingProviderEntry> streamingProviders_;
     bool collectingStreamingSources_ = false;

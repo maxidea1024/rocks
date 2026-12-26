@@ -1553,9 +1553,10 @@ Result<void> World::DestroyActorByGame(ObjectHandle actor) noexcept {
     const bool reports = saveSource_ != nullptr && record != nullptr && record->fromLevel &&
                          record->state != ActorState::PendingDestroy;
     const Guid entity = reports ? record->entityId : Guid{};
+    const bool onClients = reports && TellsClientsOfDestroy(actor);
     auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
     if (destroyed && reports) {
-        saveSource_->OnActorDestroyed(*this, actor, entity);
+        saveSource_->OnActorDestroyed(*this, actor, entity, onClients);
     }
 
     return destroyed;

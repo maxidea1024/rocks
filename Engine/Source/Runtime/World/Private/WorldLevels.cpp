@@ -398,6 +398,7 @@ Result<void> World::NotifyLevelAdoptionFinished(ObjectHandle level) noexcept {
     }
 
     record->adoptionFinished = true;
+    SortPlacedNetActors(*record);
     NotifyLevelListeners(level, LevelChange::AdoptionFinished);
     return Result<void>::Success();
 }

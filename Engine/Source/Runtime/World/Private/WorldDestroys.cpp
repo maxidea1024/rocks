@@ -212,8 +212,9 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     const EndPlayReason reason = record->endReason;
     // Actor 관찰자에 끝을 알린다(44.13절). 표지를 먼저 내려 그 뒤의 정리(Component 하나하나)는 따로
     // 알리지 않는다.
-    if (record->startAnnounced) {
+    if (record->startAnnounced || record->placementAnnounced) {
         record->startAnnounced = false;
+        record->placementAnnounced = false;
         NotifyActorObservers(ActorNotice{ActorNoticeKind::Ending, actor, ObjectHandle{}});
         record = FindActorRecord(actor);
         if (record == nullptr) {
@@ -368,6 +369,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     if (ActorRecord* forgotten = FindActorRecord(actor)) {
         ForgetEntityId(*forgotten);
         KeepReplicationForRegeneration(*forgotten);
+        DropPlacedNetActor(*forgotten);
         // 열린 재생성 자리를 채운 새 Actor가 지워지면(버림·생성 끝 실패) 그 Actor는 목록에서 다시
         // 빠진다 — 자리를 채우지 않음으로 되돌려 끼울 번호·기준 번호가 빠진 자리로
         // 센다(ScriptRuntime 32장 32.77절 c6a3-D1).

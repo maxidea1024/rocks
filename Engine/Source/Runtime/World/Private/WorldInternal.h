@@ -128,6 +128,10 @@ struct ActorBatch {
     // slot → actors·components 색인이다(중복·부착 부모 조회).
     HashMap<uint32, uint32> actorSlots;
     HashMap<uint32, uint32> componentIndex;
+    // 명단에 넣었는지와, 이 묶음의 것이 시작하는 자리다(World::RecordPlacedNetActors).
+    bool inRoster = false;
+    usize firstRosterActor = 0;
+    usize firstRosterPart = 0;
     // RecordActorBatch가 만든 Actor 레코드 자리다(되돌리기).
     Array<SlotHandle> createdSlots;
 };

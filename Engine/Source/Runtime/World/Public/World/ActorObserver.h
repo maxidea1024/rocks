@@ -9,37 +9,45 @@ class World;
 
 // World가 Actor 관찰자에게 알리는 일이다(World::AddActorObserver — Docs/Design/EngineRuntime
 // 44.13절). 편집 World처럼 Actor가 시작하지 않는 World에서는 아무 알림도 오지 않는다.
+//
+// "알리는 Actor"는 Starting을 보냈거나 Placed를 보낸 Actor다(World::IsActorAnnounced).
 enum class ActorNoticeKind : uint8 {
+    // 레벨에 복제를 켠 채 놓인 Actor를 World에 넣고 묶음의 간선을 고친 뒤다. 저장한 자리와 파괴를
+    // 반영하거나 hook을 부르기 전이라, 디스크에서 읽은 그대로의 값을 볼 마지막 때다(저장한 필드
+    // 값은 이미 쓰였다). 명단을 적는 World(World::SetKeepsPlacedNetActors)에서 Actor마다 한 번
+    // 오고, 다시 만든 Actor(재생성)에는 오지 않는다. Starting은 그 뒤에 따로 온다. 이때부터 아래의
+    // 변화도 알린다.
+    Placed,
     // Actor가 시작하기 직전이다. Actor와 그 Component의 OnStart보다 앞이라, 여기서 등록한 관찰자는
     // OnStart가 쓴 값을 모두 본다. Actor마다 한 번이다. 꺼진 Actor는 켜질 때까지 시작하지 않지만
     // 이 알림은 받고, 켜져서 정말 시작할 때 다시 받지 않는다.
     Starting,
     // Actor가 Playing이 된 직후다(OnStart와 초기 겹침 뒤 — UE APawn::OnPawnBeginPlay의 자리).
     Started,
-    // Starting을 보낸 Actor를 정리하기 직전이다(정리 hook 앞 — UE AActor::OnEndPlay의 자리). 정말
+    // 알리는 Actor를 정리하기 직전이다(정리 hook 앞 — UE AActor::OnEndPlay의 자리). 정말
     // 시작했는지는 따지지 않는다. 객체가 World API 밖에서 이미 파괴됐을 수 있으므로 actor는
     // handle로만 쓴다. Actor의 Component도 모두 함께 없어지며, 그 하나하나의
     // ComponentRemoving은 따로 오지 않는다.
     Ending,
-    // Starting을 보낸 Actor의 소유자(Actor::Owner)가 바뀌었다. 새 값은 Actor에서 읽는다.
+    // 알리는 Actor의 소유자(Actor::Owner)가 바뀌었다. 새 값은 Actor에서 읽는다.
     OwnerChanged,
-    // Starting을 보낸 Actor에 더한 Component의 등록과 OnAwake가 끝났다. 그 OnAwake가 더한
+    // 알리는 Actor에 더한 Component의 등록과 OnAwake가 끝났다. 그 OnAwake가 더한
     // Component의 알림이 먼저 온다.
     ComponentAdded,
-    // Starting을 보낸 Actor에서 Component 하나를 정리하기 직전이다(정리 hook 앞). 객체가 World API
+    // 알리는 Actor에서 Component 하나를 정리하기 직전이다(정리 hook 앞). 객체가 World API
     // 밖에서 이미 파괴됐을 수 있으므로 component는 handle로만 쓴다. ComponentAdded가 오지 않은
     // Component(등록에 실패했거나 끝내지 않은 것)에도 온다.
     ComponentRemoving,
-    // Starting을 보낸 Actor의 복제 설정(Actor::Replication)이 바뀌었거나, Actor::SetReplicated가
+    // 알리는 Actor의 복제 설정(Actor::Replication)이 바뀌었거나, Actor::SetReplicated가
     // 끝낸 복제를 다시 켰다. 지금 복제해야 하는지는 World::WantsActorReplication으로 묻는다.
     ReplicationChanged,
-    // Starting을 보낸 Actor의 복제를 게임이 끝냈다(Actor::StopReplication).
+    // 알리는 Actor의 복제를 게임이 끝냈다(Actor::StopReplication).
     ReplicationStopped,
-    // Starting을 보낸 Actor와 함께 복제할 객체를 목록에 넣었다(Actor::AddReplicatedSubobject).
+    // 알리는 Actor와 함께 복제할 객체를 목록에 넣었다(Actor::AddReplicatedSubobject).
     SubobjectAdded,
     // 그 객체를 목록에서 뺐다. 객체가 이미 없을 수 있으므로 object는 handle로만 쓴다.
     SubobjectRemoved,
-    // Starting을 보낸 Actor의 Component가 복제 설정(Component::SetReplicated,
+    // 알리는 Actor의 Component가 복제 설정(Component::SetReplicated,
     // SceneComponent::SetReplicateTransform)을 바꿨다. OnAwake가 끝난 Component만이다. 그 전에
     // 바꾼 것은 ComponentAdded에서 읽는다. OnEnable이나 스크립트의 Awake·Enable에서 바꾸면
     // ComponentAdded보다 먼저 온다.

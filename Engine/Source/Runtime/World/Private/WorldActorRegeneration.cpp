@@ -567,6 +567,7 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
     }
 
     changed += RemapEntityLinks(remap, user);
+    RemapPlacedComponents(remap, user);
     // 끝낸 객체 테이블은 이 참조 교체가 유일한 소비자다(32.79절 c6b-D1).
     regenerationEnded_.Clear();
     remappingHandles_ = false;
@@ -626,6 +627,12 @@ Result<void> World::ReserveRegenerationEnded(Span<const ObjectHandle> actors,
         return Result<void>::Success();
     }
 
+    if (auto reserved = regenerationPlaced_.TryReserve(
+            regenerationPlaced_.Size() + CountPlacedForRegeneration(actors, components));
+        !reserved) {
+        return reserved;
+    }
+
     return regenerationEnded_.Reserve(regenerationEnded_.Count() + count);
 }
 
@@ -635,12 +642,16 @@ void World::RecordRegenerationEnded(Span<const ObjectHandle> actors,
     for (const ObjectHandle actor : actors) {
         if (RecordsRegenerationEnd(actor, true)) {
             static_cast<void>(regenerationEnded_.Add(actor));
+            for (const ObjectHandle component : FindActorRecord(actor)->components) {
+                KeepPlacedForRegeneration(component);
+            }
         }
     }
 
     for (const ObjectHandle component : components) {
         if (RecordsRegenerationEnd(component, false)) {
             static_cast<void>(regenerationEnded_.Add(component));
+            KeepPlacedForRegeneration(component);
         }
     }
 }
@@ -797,6 +808,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.position = OriginalRegenerationPosition(entry->level, entry->levelPosition, first);
         slot.spawnedList = entry->spawnedList;
         slot.fromLevel = entry->fromLevel;
+        slot.netPlaced = entry->netPlaced;
         slot.netReceived = entry->netReceived;
 #if ROCKS_WITH_EDITOR_DATA
         slot.editorPreview = entry->editorPreview;
@@ -864,6 +876,7 @@ void World::KeepReplicationForRegeneration(ActorRecord& record) noexcept {
         if (!slot.released && holder == record.handle) {
             slot.netStopped = record.netStopped;
             slot.netRefused = record.netRefused;
+            slot.goneOnClients = record.goneOnClients;
             slot.netSubobjects = Move(record.netSubobjects);
         }
     }
@@ -1134,6 +1147,13 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     fresh->netReleased = filled.netReleased;
     fresh->netStopped = filled.netStopped;
     fresh->netRefused = filled.netRefused;
+    fresh->goneOnClients = filled.goneOnClients;
+    fresh->netPlaced = filled.netPlaced;
+    if (PlacedNetActor* placed =
+            filled.netPlaced ? FindPlacedEntry(filled.level, filled.entity) : nullptr) {
+        placed->actor = spawned.Value();
+    }
+
     fresh->netSubobjects = Move(filled.netSubobjects);
     filled.ledgerEntry = 0;
     filled.ledgerInstance = 0;
