@@ -1,8 +1,13 @@
+#include "DynamicMeshStorage.h"
+
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <DynamicMesh/DynamicMesh.h>
 
 namespace rocks {
+
+using detail::AddReserved;
+using detail::RemoveExisting;
 
 namespace {
 
@@ -43,20 +48,6 @@ Result<void> ReserveExactly(SparseArray<Item>& items, usize capacity) noexcept {
     auto reserved = items.TryReserve(capacity);
     return reserved ? Result<void>::Success()
                     : Result<void>::Failure(ToErrorCode(StatusOf(reserved.Error())));
-}
-
-// 잡아 둔 자리에 더한다.
-template <typename Item>
-uint32 AddReserved(SparseArray<Item>& items, const Item& item) noexcept {
-    auto added = items.TryAdd(item);
-    ROCKS_ASSERT(added.IsOk());
-    return static_cast<uint32>(added.Value());
-}
-
-template <typename Item>
-void RemoveExisting(SparseArray<Item>& items, uint32 id) noexcept {
-    const bool removed = items.TryRemoveAt(id).IsOk();
-    ROCKS_ASSERT(removed);
 }
 
 void SwapIds(uint32& left, uint32& right) noexcept {

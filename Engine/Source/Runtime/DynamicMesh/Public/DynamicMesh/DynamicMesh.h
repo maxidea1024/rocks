@@ -6,11 +6,21 @@
 #include <Core/Math/Vector3.h>
 #include <DynamicMesh/IsolatedVertices.h>
 #include <DynamicMesh/MeshAppendOffsets.h>
+#include <DynamicMesh/MeshCollapseOptions.h>
 #include <DynamicMesh/MeshCompactMap.h>
+#include <DynamicMesh/MeshEdgeCollapse.h>
+#include <DynamicMesh/MeshEdgeFlip.h>
+#include <DynamicMesh/MeshEdgeMerge.h>
+#include <DynamicMesh/MeshEdgeMergeOptions.h>
+#include <DynamicMesh/MeshEdgeSplit.h>
 #include <DynamicMesh/MeshEditStatus.h>
 #include <DynamicMesh/MeshFan.h>
 #include <DynamicMesh/MeshIndexPair.h>
 #include <DynamicMesh/MeshIndexTriple.h>
+#include <DynamicMesh/MeshTrianglePoke.h>
+#include <DynamicMesh/MeshVertexMerge.h>
+#include <DynamicMesh/MeshVertexMergeOptions.h>
+#include <DynamicMesh/MeshVertexSplit.h>
 
 namespace rocks {
 
@@ -410,6 +420,63 @@ public:
     // 요소를 모두 지운다. 잡아 둔 자리는 남긴다.
     void Clear() noexcept;
 
+    // ---- 모서리 연산(DynamicMeshEdgeEdit.cpp, DynamicMeshCollapse.cpp, DynamicMeshMerge.cpp) ----
+    //
+    // 결과 구조체는 성공할 때만 채운다. t는 0–1이다. 벗어나거나 유한하지 않으면 InvalidValue다.
+    //
+    // 사용 예(긴 모서리를 나눈다. 새로 생긴 모서리는 다시 보지 않는다):
+    //   const uint32 limit = mesh.EdgeIdLimit();
+    //   for (uint32 edge = 0; edge < limit; ++edge) {
+    //       MeshEdgeSplit split;
+    //       if (mesh.IsEdge(edge) && LengthOf(mesh, edge) > longest &&
+    //           mesh.SplitEdge(edge, 0.5, split) == MeshEditStatus::OutOfMemory) {
+    //           return Result<void>::Failure(ErrorCode::OutOfMemory);
+    //       }
+    //   }
+
+    // 모서리 위에 정점을 하나 넣고 양쪽 삼각형을 둘로 나눈다. t는 EdgeVertices의 첫 정점에서 잰다.
+    // 각 삼각형은 원래 돌던 방향을 지킨다. 거부: NotAnEdge, InvalidValue,
+    // InvalidNeighborhood(앞뒤로 포갠 두 삼각형의 모서리다. 나누면 새 모서리에 삼각형이 넷 붙는다).
+    MeshEditStatus SplitEdge(uint32 edge, double t, MeshEdgeSplit& split) noexcept;
+
+    // 안쪽 모서리를 두 건너편 정점을 잇는 모서리로 바꾼다. 거부: NotAnEdge, IsBoundaryEdge,
+    // OrientationMismatch, EdgeExists, InvalidNeighborhood(앞뒤로 포갠 두 삼각형).
+    MeshEditStatus FlipEdge(uint32 edge, MeshEdgeFlip& flip) noexcept;
+
+    // 삼각형 안에 정점을 넣어 셋으로 나눈다. weights는 세 정점의 무게다. 성분마다 0–1이고 합이
+    // 1이어야 한다(오차 1e-6). 거부: NotATriangle, InvalidValue.
+    MeshEditStatus PokeTriangle(uint32 triangle, const Vec3d& weights,
+                                MeshTrianglePoke& poke) noexcept;
+
+    // remove를 keep으로 옮기고 그 사이의 모서리와 양쪽 삼각형을 없앤다. 거부: NotAVertex, NotAnEdge
+    // (두 정점이 이어져 있지 않다), InvalidValue, InvalidNeighborhood, CollapsesComponent.
+    MeshEditStatus CollapseEdge(uint32 keep, uint32 remove, double t,
+                                const MeshCollapseOptions& options,
+                                MeshEdgeCollapse& collapse) noexcept;
+
+    // CollapseEdge가 받아들일지만 본다.
+    MeshEditStatus CanCollapseEdge(uint32 keep, uint32 remove,
+                                   const MeshCollapseOptions& options) const noexcept;
+
+    // 경계 모서리 discard를 keep에 붙인다. 두 모서리가 정점 하나를 나눠 써도 된다. 거부: NotAnEdge,
+    // NotABoundaryEdge, InvalidValue, OrientationMismatch, InvalidNeighborhood.
+    MeshEditStatus MergeEdges(uint32 keep, uint32 discard, double t,
+                              const MeshEdgeMergeOptions& options, MeshEdgeMerge& merge) noexcept;
+
+    // remove를 keep에 합친다. 모서리로 이어졌으면 접고(접기 옵션을 모두 켠다), 한 정점 건너면 두
+    // 경계 모서리를 붙이고, 더 멀면 한 정점에서만 만나게 한다. 거부: NotAVertex, InvalidValue(두
+    // 정점이 같다), CreatesBowtie와 CollapseEdge·MergeEdges의 것.
+    MeshEditStatus MergeVertices(uint32 keep, uint32 remove, double t,
+                                 const MeshVertexMergeOptions& options,
+                                 MeshVertexMerge& merge) noexcept;
+
+    // vertex를 쓰는 삼각형 가운데 준 것만 새 정점으로 옮긴다. 옮긴 쪽과 남은 쪽 사이의 모서리는
+    // 둘로 갈라진다. 모두 옮기면 vertex는 삼각형 없이 남는다. 같은 삼각형을 두 번 주어도 된다.
+    // triangles가 이 메시의 저장소를 가리킬 일은 없다. 거부: NotAVertex, NotATriangle,
+    // InvalidValue(비어 있거나 vertex를 쓰지 않는 삼각형이 있다).
+    MeshEditStatus SplitVertex(uint32 vertex, Span<const uint32> triangles,
+                               MeshVertexSplit& split) noexcept;
+
     // ---- 통째로 옮기기(DynamicMeshCopy.cpp) ----
 
     // other를 번호까지 그대로 베낀다. 빈 번호를 다시 쓰는 차례는 원본과 다를 수 있다.
@@ -557,6 +624,15 @@ private:
     // 두 정점이 모두 kept에 든 모서리는 떼지 않는다. 곧 AttachTriangle이 같은 모서리를 다시 쓴다.
     void DetachTriangle(uint32 triangle, const MeshIndexTriple& kept = {}) noexcept;
     void RemoveIfIsolated(uint32 vertex) noexcept;
+    // 모서리의 한 끝을 옮긴다. 두 정점의 고리를 고친다.
+    void ReplaceEdgeVertex(uint32 edge, uint32 from, uint32 to) noexcept;
+    void ReplaceEdgeTriangle(uint32 edge, uint32 from, uint32 to) noexcept;
+    void AddEdgeTriangle(uint32 edge, uint32 triangle) noexcept;
+    // 같은 두 정점을 잇는 두 경계 모서리를 하나로 만든다.
+    void WeldEdges(uint32 keep, uint32 remove) noexcept;
+    // from의 모서리와 삼각형을 모두 to로 옮기고 from을 지운다. to에 이미 같은 이웃이 있으면 두
+    // 모서리를 붙인다(둘 다 경계인지는 부르는 쪽이 보았다).
+    void MoveVertexInto(uint32 from, uint32 to) noexcept;
 
     void MarkShapeChanged() noexcept {
         ++shapeVersion_;

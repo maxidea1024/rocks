@@ -18,7 +18,7 @@ UE도 `GeometryCore`와 `GeometryFramework`로 나눈다. 작업 스레드나 �
 | 단계 | 내용 |
 |---|---|
 | DM8a(구현, 빌드 전) | 저장, 번호, 더하기·지우기·뒤집기, 이웃 조회, 검사, 번호 당기기 |
-| DM8b | 모서리 연산: 나누기, 돌리기, 접기, 삼각형 찌르기, 모서리·정점 합치기, 정점 나누기 |
+| DM8b(구현, 빌드 전) | 모서리 연산: 나누기, 돌리기, 접기, 삼각형 찌르기, 모서리·정점 합치기, 정점 나누기 |
 | DM8c | 속성: 코너 값(UV, 법선, 접선, 색)과 이음매, 삼각형 값(머티리얼, 묶음), 정점 가중치 |
 | DM8d | 법선과 접선 계산, 두 메시 형식과의 변환 |
 | DM8e | 변경 기록(되돌리기). 세부는 DM8d 뒤에 이 장에 더한다 |
@@ -129,7 +129,12 @@ for (uint32 edge : mesh.VertexEdges(vertex)) { ... }
 
 - 나누기와 찌르기는 각 삼각형이 원래 돌던 방향을 지킨다. UE의 `SplitEdge`는 `t1`이 `t0`와 맞물려 돈다고 보고 다시 써서, 방향이 어긋난 이웃을 조용히 뒤집는다.
 - 접기의 조건은 이웃 조건이다: 두 정점이 함께 아는 정점은 `c`와 `d`뿐이어야 한다. 아니면 두 삼각형이 포개진다(`InvalidNeighborhood`).
-- 접기의 옵션은 UE와 같고 모두 기본 끔이다: 경계의 두 정점을 잇는 안쪽 모서리 접기(`allowBoundaryBridge`), 삼각형 구멍 메우기(`allowHoleCollapse`), 사면체를 앞뒤 두 장으로 접기(`allowTetrahedronCollapse`).
+- 접기의 옵션은 UE와 같고 모두 기본 끔이다: 경계의 두 정점을 잇는 안쪽 모서리 접기(`allowBoundaryBridge`), 삼각형 구멍 메우기(`allowHoleCollapse`), 사면체를 앞뒤 두 장으로 접기(`allowTetrahedronCollapse`). 사면체인지는 두 정점의 건너편 면이 모두 있는지로 보므로 어느 쪽을 남기든 답이 같다.
+- 옵션을 모두 켜도 조각이 통째로 없어지는 접기는 `CollapsesComponent`다: 떨어진 삼각형 하나, 사각형, 앞뒤로 포갠 두 장.
+- 앞뒤로 포갠 두 삼각형의 모서리는 나누거나 돌릴 수 없다(`InvalidNeighborhood`).
+- `MergeEdges`는 삼각형이 도는 방향으로 짝을 정한다. 그 짝이 엇갈린 짝보다 멀면 `OrientationMismatch`다. `checkPositions`를 끄면 멀어도 붙인다.
+- 정점 합치기는 한쪽에 삼각형이 없으면 옵션 없이 한다. 나비 넥타이가 생기지 않는다.
+- 접기, 돌리기, 합치기는 할당하지 않는다.
 - `CanCollapseEdge(keep, remove, options)`는 고치지 않고 판정만 한다. 실제 접기와 같은 함수를 쓴다.
 
 ## 5.5 속성(DM8c)
