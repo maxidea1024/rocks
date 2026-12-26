@@ -30,7 +30,7 @@ constexpr TextLiteral LayerTipGroupText =
     Loc("TerrainEditor.Layers.Thumbnail.GroupToolTip",
         "{Name}\nBlend Method: {Method}\nBlend Group: {Group}");
 
-// 섞기 묶음의 열쇠를 짓는 자리다.
+// 섞기 묶음의 키를 짓는 자리다.
 constexpr usize LayerGroupKeyCapacity = 128;
 
 constexpr TextLiteral LayerVisibilityText = Loc("TerrainEditor.Layers.Visibility", "Visibility");

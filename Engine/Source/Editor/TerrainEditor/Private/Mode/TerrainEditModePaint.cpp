@@ -11,6 +11,7 @@
 #include "../Tools/TerrainAllowListEffect.h"
 #include "../Tools/TerrainPaintEffect.h"
 
+#include <AssetRuntime/AssetManager.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -18,8 +19,11 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/EditorViewportKey.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Render/TerrainViewMode.h>
 #include <Terrain/TerrainEngineAssetIds.h>
+#include <Terrain/TerrainSettings.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainInfoLayer.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
@@ -139,6 +143,22 @@ TerrainEditMode::LayerAction(Name layer,
 
 TerrainWorldDisplay* TerrainEditMode::Display() const noexcept {
     return target_->Display();
+}
+
+DerivedAssetRecipes* TerrainEditMode::DerivedRecipes() const noexcept {
+    const auto* loader = target_->GetWorld().GetSubsystem<ComponentAssetLoader>();
+    AssetManager* manager = loader != nullptr ? loader->Manager() : nullptr;
+    return manager != nullptr ? manager->DerivedRecipes() : nullptr;
+}
+
+bool TerrainEditMode::ShowsLayerPreviews() const noexcept {
+    const TerrainSettings* project = preferences_->ProjectSettings();
+    if (project != nullptr && !project->displayTargetLayerThumbnails) {
+        return false;
+    }
+
+    const TerrainWorldDisplay* display = Display();
+    return display == nullptr || display->ViewMode() != TerrainViewMode::LayerUsage;
 }
 
 void TerrainEditMode::SetLayerDebugChannel(Name layer, uint8 channel) noexcept {

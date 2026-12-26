@@ -16,6 +16,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorFramework/Panels/PanelContext.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <Inspector/InspectorView.h>
 #include <Localization/Loc.h>
@@ -450,6 +451,14 @@ void TerrainEditorPanel::Release() noexcept {
 }
 
 // --- 맞추기
+
+editor::InspectorAssetContext
+TerrainEditorPanel::AssetsOf(const editor::PanelContext& context) noexcept {
+    return {.assets = context.assets,
+            .browsing = context.assetBrowsing,
+            .kinds = context.kinds,
+            .thumbnails = context.thumbnails};
+}
 
 void TerrainEditorPanel::OnUpdateRequested(editor::EditorModeManager& modes) noexcept {
     (void)modes;

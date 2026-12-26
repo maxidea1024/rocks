@@ -4,9 +4,12 @@
 
 #include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetDatabase/DerivedAssetResolve.h>
+#include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/DerivedAsset.h>
+#include <AssetRuntime/PackageReader.h>
 #include <Base/Compiler.h>
 #include <Core/Optional.h>
+#include <Material/MaterialAssetHooks.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
 #include <TerrainMaterial/TerrainMaterialNodes.h>
@@ -99,6 +102,61 @@ struct CombinationScene {
     EditorPackageSet set;
     bool ready = false;
 };
+
+inline bool HasEntryDependency(const AssetIndexEntry& entry, const AssetId& id,
+                               PackageDependencyKind kind) noexcept {
+    for (const PackageDependencyEntry& dependency : entry.dependencies) {
+        if (dependency.asset == id && dependency.kind == kind) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 색인 항목 entry가 연 패키지 package의 instance에서 저장 hook이 모으는 태그와 의존, 저장한 byte의
+// 의존을 모두 담는가다. 틀린 것은 시험 실패로 적는다.
+inline bool CheckEntryMatchesPackage(CombinationScene& scene, const AssetId& id,
+                                     ObjectHandle package, ObjectHandle instance) noexcept {
+    Allocator& allocator = scene.Memory();
+    ObjectRegistry& registry = scene.set.Registry();
+    AssetTypeHookTable hooks(allocator, scene.Env().types);
+    Array<AssetTypeHookRegistration> registrations(allocator);
+    auto entry = scene.project.index.FindById(id);
+    AssetTagSink tags(allocator);
+    AssetDependencySink builds(allocator);
+    const TypeId type = GeneratedType<MaterialInstance>::Id();
+    if (!entry || !RegisterMaterialAssetHooks(hooks, registrations) ||
+        !hooks.CollectTags(registry, scene.set.Access(), instance, type, id, tags) ||
+        !hooks.CollectBuildDependencies(registry, scene.set.Access(), instance, type, id, builds) ||
+        tags.Tags().Size() != entry.Value()->tags.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < tags.Tags().Size(); ++index) {
+        CHECK(tags.Tags()[index].key.View() == entry.Value()->tags[index].key.View());
+        CHECK(tags.Tags()[index].value.View() == entry.Value()->tags[index].value.View());
+    }
+
+    for (const PackageDependencyEntry& dependency : builds.Dependencies()) {
+        CHECK(HasEntryDependency(*entry.Value(), dependency.asset, dependency.kind));
+    }
+
+    const Array<uint8> bytes =
+        asset_test::Write(allocator, registry, package, asset_test::EditorOptions());
+    PackageReadOptions reading;
+    reading.expectedKind = PackageKind::Editor;
+    auto contents = ReadPackage(allocator, bytes.View(), reading);
+    if (!contents || contents.Value().dependencies.IsEmpty()) {
+        return false;
+    }
+
+    for (const PackageDependencyEntry& dependency : contents.Value().dependencies) {
+        CHECK(HasEntryDependency(*entry.Value(), dependency.asset, dependency.kind));
+    }
+
+    return true;
+}
 #endif
 
 } // namespace rocks::material_cook_test

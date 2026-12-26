@@ -82,6 +82,7 @@ namespace rocks {
 
 class TerrainEditLayerEditing;
 class TerrainEditLayerList;
+class DerivedAssetRecipes;
 class TerrainEditorWorldService;
 class TerrainLayerList;
 class TerrainNewLayerEditing;
@@ -302,6 +303,12 @@ public:
                                    const editor::EditorViewportModifiers& held) const noexcept;
     // 열린 레벨의 지형 편집 표시다. 없으면 null이다.
     TerrainWorldDisplay* Display() const noexcept;
+    // 화면이 쓰는 에셋 관리자에 저장하지 않은 파생 에셋을 알리는 창구다. 관리자가 없으면 null이다.
+    DerivedAssetRecipes* DerivedRecipes() const noexcept;
+    // 칠 layer 썸네일을 그리는지다: 프로젝트 설정이 켜져 있고(TerrainSettings::
+    // displayTargetLayerThumbnails) 표시 색이 그림을 대신하는 Layer Usage 보기가 아니다. 바뀌면
+    // 다음 Tick이 패널을 맞춘다.
+    bool ShowsLayerPreviews() const noexcept;
     // Layer Debug 보기에서 layer를 보일 색을 정한다(8.10.5절). channel은 TerrainWorldDisplay의
     // bit이고 0이면 보이지 않는다. 같은 색을 쓰던 layer는 그 색을 잃는다. 실패는 로그로 남긴다.
     void SetLayerDebugChannel(Name layer, uint8 channel) noexcept;
@@ -780,8 +787,10 @@ private:
     // rows를 지형에 넣을 칠 layer로 바꾼다. 오류: 할당 실패.
     Result<void> MakeNewLayers(Span<const TerrainNewLayer> rows, bool importsFiles,
                                Array<TerrainNewCreateLayer>& out) const noexcept;
-    // layer 파일을 연 뒤에 에셋이 바뀌었는지다. 머티리얼의 칠 layer가 달라졌을 수 있다.
+    // 마지막으로 맞춘 뒤에 에셋이 바뀌었는지다. 머티리얼의 칠 layer가 달라졌을 수 있다.
     bool HasChangedPackages() const noexcept;
+    // ShowsLayerPreviews가 패널에 알린 것과 다른지다.
+    bool HasChangedPreviews() const noexcept;
 
     // 고른 Actor 가운데 마지막 지형이다. 없으면 null handle이다.
     ObjectHandle SelectedTerrainActor() const noexcept;
@@ -1199,6 +1208,8 @@ private:
     TerrainWeightReader weights_;
     // 마지막으로 연 때의 TerrainEditorWorldService::PackagesRevision이다.
     uint64 layerFilesRevision_ = 0;
+    // 패널에 알린 ShowsLayerPreviews다.
+    bool shownPreviews_ = true;
     // 읽는 중이면 끝나고 할 일이다. rereadSize_는 고른 때의 크기이고, pending_과
     // pendingPlacement_는 넣으려던 것과 그 자리다. pendingPlan_은 만들려던 지형이다.
     TerrainAfterReading afterReading_ = TerrainAfterReading::None;

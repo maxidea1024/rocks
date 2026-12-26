@@ -44,6 +44,9 @@ public:
     // 지형 대신 materials의 칠 layer다(아직 없는 지형의 머티리얼). 나머지는 Names와 같다. 한
     // 객체에서 둘을 섞어 부르면 그때마다 다시 읽는다.
     Result<Span<const Name>> NamesOf(Span<const AssetId> materials) noexcept;
+    // 마지막 Names나 NamesOf에서 layer를 쓰는 첫 머티리얼이다. 지형 Actor, 구역, component 순이다.
+    // 없으면 null이다.
+    AssetId MaterialOf(Name layer) const noexcept;
 
 private:
     // 앞에 읽은 것과 다르면 다시 읽는다.
@@ -58,6 +61,8 @@ private:
     // names_를 읽은 머티리얼과 패키지의 번호다.
     Array<AssetId> materials_{TerrainAllocator()};
     Array<Name> names_{TerrainAllocator()};
+    // names_와 같은 차례로, 그 이름을 처음 본 머티리얼이다.
+    Array<AssetId> sources_{TerrainAllocator()};
     // 마지막 읽기에서 읽지 못한 머티리얼이다.
     Array<AssetId> failed_{TerrainAllocator()};
     uint64 packagesRevision_ = 0;

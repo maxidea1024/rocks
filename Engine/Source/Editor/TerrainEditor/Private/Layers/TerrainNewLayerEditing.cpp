@@ -170,6 +170,12 @@ Result<void> TerrainNewLayerEditing::ReadEntry(const TerrainNewLayer& layer,
     out.layer = layer.name;
     out.layerInfo = layer.layerInfo;
     out.isInMaterial = true;
+    auto material = ReadMaterial();
+    if (!material) {
+        return Result<void>::Failure(material.Error());
+    }
+
+    out.material = material.Value();
     if (auto named = out.name.TryAssign(layer.text.View()); !named) {
         return named;
     }

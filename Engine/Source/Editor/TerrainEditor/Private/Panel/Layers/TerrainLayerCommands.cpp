@@ -54,6 +54,39 @@ TerrainWorldDisplay* TerrainLayerCommands::Display() const noexcept {
     return mode_ != nullptr ? mode_->Display() : nullptr;
 }
 
+bool TerrainLayerCommands::ShowsPreviews() const noexcept {
+    return mode_ != nullptr && ui_.assets.thumbnails != nullptr && mode_->ShowsLayerPreviews();
+}
+
+bool TerrainLayerCommands::NotePreviewResult(Name layer, ErrorCode error) noexcept {
+    for (usize index = 0; index < previewErrors_.Size(); ++index) {
+        PreviewError& known = previewErrors_[index];
+        if (known.layer != layer) {
+            continue;
+        }
+
+        const bool isNew = error != ErrorCode::None && error != known.error;
+        known.error = error;
+        return isNew;
+    }
+
+    if (error == ErrorCode::None) {
+        return false;
+    }
+
+    // 적지 못하면 다음에 다시 알린다.
+    (void)previewErrors_.TryPushBack({.layer = layer, .error = error});
+    return true;
+}
+
+Result<SharedPtr<DerivedAssetUse>>
+TerrainLayerCommands::AcquirePreview(const TerrainLayerEntry& entry) noexcept {
+    DerivedAssetRecipes* recipes =
+        ShowsPreviews() && !entry.material.IsNull() ? mode_->DerivedRecipes() : nullptr;
+    return recipes != nullptr ? previews_.Acquire(*recipes, entry.material, entry.name.View())
+                              : Result<SharedPtr<DerivedAssetUse>>::Success({});
+}
+
 // --- 고르기와 지금 상태
 
 bool TerrainLayerCommands::IsSelected(Name layer) const noexcept {

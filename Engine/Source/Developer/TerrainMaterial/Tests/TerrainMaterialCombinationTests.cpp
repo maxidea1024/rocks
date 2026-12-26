@@ -1,15 +1,11 @@
 #include "TerrainCombinationSceneTestSupport.h"
 
-#include <AssetDatabase/DerivedAssetResolve.h>
-#include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/DerivedAsset.h>
-#include <AssetRuntime/PackageReader.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Optional.h>
-#include <Material/MaterialAssetHooks.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
@@ -35,17 +31,6 @@ public:
 
     uint32 count = 0;
 };
-
-bool HasEntryDependency(const AssetIndexEntry& entry, AssetId id,
-                        PackageDependencyKind kind) noexcept {
-    for (const PackageDependencyEntry& dependency : entry.dependencies) {
-        if (dependency.asset == id && dependency.kind == kind) {
-            return true;
-        }
-    }
-
-    return false;
-}
 
 } // namespace
 
@@ -106,9 +91,6 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
     const TerrainCombinationLayer layers[] = {{"Rock", 1}, {"Grass", 0}};
     String painted(allocator);
     REQUIRE(EncodeTerrainMaterialCombination(allocator, layers, false, painted));
-    AssetTypeHookTable hooks(allocator, scene.Env().types);
-    Array<AssetTypeHookRegistration> registrations(allocator);
-    REQUIRE(RegisterMaterialAssetHooks(hooks, registrations));
     ObjectRegistry& registry = scene.set.Registry();
     for (const StringView value : {painted.View(), StringView()}) {
         const AssetId id = scene.Resolve(MaterialIdValue, value);
@@ -145,35 +127,7 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
             });
         CHECK(matched);
 
-        auto entry = scene.project.index.FindById(id);
-        REQUIRE(entry);
-        AssetTagSink tags(allocator);
-        AssetDependencySink builds(allocator);
-        const TypeId type = GeneratedType<MaterialInstance>::Id();
-        REQUIRE(hooks.CollectTags(registry, scene.set.Access(), instance.Value(), type, id, tags));
-        REQUIRE(hooks.CollectBuildDependencies(registry, scene.set.Access(), instance.Value(), type,
-                                               id, builds));
-        REQUIRE(tags.Tags().Size() == entry.Value()->tags.Size());
-        for (usize index = 0; index < tags.Tags().Size(); ++index) {
-            CHECK(tags.Tags()[index].key.View() == entry.Value()->tags[index].key.View());
-            CHECK(tags.Tags()[index].value.View() == entry.Value()->tags[index].value.View());
-        }
-
-        for (const PackageDependencyEntry& dependency : builds.Dependencies()) {
-            CHECK(HasEntryDependency(*entry.Value(), dependency.asset, dependency.kind));
-        }
-
-        const Array<uint8> bytes =
-            asset_test::Write(allocator, registry, package.Value(), asset_test::EditorOptions());
-        PackageReadOptions reading;
-        reading.expectedKind = PackageKind::Editor;
-        auto contents = ReadPackage(allocator, bytes.View(), reading);
-        REQUIRE(contents);
-        CHECK(!contents.Value().dependencies.IsEmpty());
-        for (const PackageDependencyEntry& dependency : contents.Value().dependencies) {
-            CHECK(HasEntryDependency(*entry.Value(), dependency.asset, dependency.kind));
-        }
-
+        REQUIRE(CheckEntryMatchesPackage(scene, id, package.Value(), instance.Value()));
         REQUIRE(scene.set.CloseOpened({}));
     }
 }

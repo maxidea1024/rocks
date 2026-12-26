@@ -9,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <MaterialSchema/MaterialParameterType.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
+#include <MaterialSchema/StaticLayerWeightOverride.h>
 #include <MaterialSchema/StaticLayerWeightParameters.h>
 
 // 칠 layer weight의 번역이다(Docs/Design/Terrain 14.6.2절, UE
@@ -114,9 +115,21 @@ Result<IrValueId> LayerMask(LoweringContext& context, StringView layerName) noex
     return context.Builder().Parameter(parameter);
 }
 
+// 도달 판정 모드에서 이 조합에 없는 layer의 weight다. 상수면 안 된다: 0이나 1이면 섞는 식이 접혀
+// 한쪽 입력이 사라진다. 이 IR은 셰이더가 되지 않으므로 값의 뜻은 없다.
+Result<IrValueId> ReachableLayerWeight(LoweringContext& context) noexcept {
+    auto uv = TexCoord(context, WeightmapTexCoordChannel);
+    return uv ? context.Swizzle(uv.Value(), ReachableWeightComponents) : Move(uv);
+}
+
 // 정적 값 항목 하나의 weight다.
 Result<IrValueId> LayerWeightTerm(LoweringContext& context, StringView layerName,
                                   uint32 weightmapIndex) noexcept {
+    if (weightmapIndex == FullLayerWeight) {
+        return context.AllStaticBranches() ? ReachableLayerWeight(context)
+                                           : context.FloatScalar(1.0f);
+    }
+
     auto texture = WeightmapTexture(context, weightmapIndex);
     if (!texture || texture.Value() == NoIrValue) {
         return texture;
@@ -134,13 +147,6 @@ Result<IrValueId> LayerWeightTerm(LoweringContext& context, StringView layerName
 
     auto mask = LayerMask(context, layerName);
     return mask ? DotValue(context, sample.Value(), mask.Value()) : Move(mask);
-}
-
-// 도달 판정 모드에서 이 조합에 없는 layer의 weight다. 상수면 안 된다: 0이나 1이면 섞는 식이 접혀
-// 한쪽 입력이 사라진다. 이 IR은 셰이더가 되지 않으므로 값의 뜻은 없다.
-Result<IrValueId> ReachableLayerWeight(LoweringContext& context) noexcept {
-    auto uv = TexCoord(context, WeightmapTexCoordChannel);
-    return uv ? context.Swizzle(uv.Value(), ReachableWeightComponents) : Move(uv);
 }
 
 } // namespace

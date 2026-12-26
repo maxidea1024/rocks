@@ -1159,7 +1159,7 @@ TEST(AssetEditorHost_RegisterValidates) {
           height == GraphEditorHeight);
     CHECK(HostErrorOf(extensions.RegisterAssetEditor(ProbeType, make("Other"))) ==
           ErrorCode::AlreadyExists);
-    // 이름은 타입 사이에서도 하나다(메뉴·배치 파일 열쇠).
+    // 이름은 타입 사이에서도 하나다(메뉴·배치 파일 키).
     constexpr TypeId OtherType{0x48, 0x3};
     CHECK(HostErrorOf(extensions.RegisterAssetEditor(OtherType, make("Probe64"))) ==
           ErrorCode::AlreadyExists);

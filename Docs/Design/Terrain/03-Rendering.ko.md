@@ -17,7 +17,7 @@
    - 정점 처리(`:640–688`): LodValue = floor(LOD), MorphAlpha = frac(LOD). 정점 좌표를 그 LOD 격자로 내리고(floor(x · 2^−(LodValue − 기본 LOD))) 다음 LOD 격자 좌표(그 값의 floor(× 0.5))를 구해, heightmap mip LodValue − LodBias와 LodValue + 1 − LodBias에서 높이·법선을 읽어 MorphAlpha로 위치·높이·법선을 lerp한다.
    - 이웃 LOD 값은 view마다 component 격자 LOD 버퍼(`View.LandscapePerComponentData`, `LandscapeContinuousLODParameters` Min·Size)에서 읽는다(`:30–40`). 이 격자는 LOD 그룹 단위다(2.1절 13).
 5. **index buffer.** (subsection 정점 수, subsection 수)마다 공유 버퍼(`FLandscapeSharedBuffers` — `L/Public/LandscapeRender.h:343`)에 LOD별 index 범위를 둔다. LOD 선택은 component마다 한 번이고 경계의 거친 정점은 셰이더의 격자 내림으로 겹친다.
-6. **머티리얼.** 칠 layer 조합마다 조합 머티리얼 instance(`ULandscapeMaterialInstanceConstant`)를 만든다. 열쇠는 머티리얼 경로 + 정렬한 `_<layer 이름><weightmap 번호>`다(`L/Private/LandscapeEdit.cpp:549–581`). 조합 instance는 지형 layer weight 정적 파라미터(셰이더 맵 키)를 갖고, component instance가 그 아래에서 `Weightmap<i>` 텍스처와 `LayerMask_<이름>` 벡터(channel mask)를 준다(`LandscapeEdit.cpp:720–745`). 구멍이 있는 component는 `LandscapeHoleMaterial`을 쓴다. `PerLODOverrideMaterials`로 LOD마다 머티리얼을 바꾼다(`LODIndexToMaterialIndex` — `LandscapeComponent.h:481`). `bUseDynamicMaterialInstance`면 component마다 런타임 머티리얼 instance를 만들고 `SetLandscapeMaterialScalar/Vector/TextureParameterValue`가 모두에 값을 준다(`LandscapeProxy.h:945·1044–1052`).
+6. **머티리얼.** 칠 layer 조합마다 조합 머티리얼 instance(`ULandscapeMaterialInstanceConstant`)를 만든다. 키는 머티리얼 경로 + 정렬한 `_<layer 이름><weightmap 번호>`다(`L/Private/LandscapeEdit.cpp:549–581`). 조합 instance는 지형 layer weight 정적 파라미터(셰이더 맵 키)를 갖고, component instance가 그 아래에서 `Weightmap<i>` 텍스처와 `LayerMask_<이름>` 벡터(channel mask)를 준다(`LandscapeEdit.cpp:720–745`). 구멍이 있는 component는 `LandscapeHoleMaterial`을 쓴다. `PerLODOverrideMaterials`로 LOD마다 머티리얼을 바꾼다(`LODIndexToMaterialIndex` — `LandscapeComponent.h:481`). `bUseDynamicMaterialInstance`면 component마다 런타임 머티리얼 instance를 만들고 `SetLandscapeMaterialScalar/Vector/TextureParameterValue`가 모두에 값을 준다(`LandscapeProxy.h:945·1044–1052`).
 7. **머티리얼 사용 조건.** 지형 정점 팩토리는 `bIsUsedWithLandscape`(조합 instance의 머티리얼 resource가 세운다)이거나 special engine material일 때만 컴파일된다(`LandscapeRender.cpp:3724–3729`).
 8. **변형.** `FIXED_GRID`(고정 LOD — grass map·RVT·물리 머티리얼 렌더), `LANDSCAPE_TILE`(GPU 타일 culling — `landscape.SupportGPUCulling`·`EnableGPUCulling` — `L/Private/LandscapeCulling.cpp:14–26`).
 9. **heightmap 스트리밍.** 텍스처 그룹 `TEXTUREGROUP_Terrain_Heightmap`·`_Weightmap`이다. 상주 mip이 모자라면 그 LOD 아래로 그리지 않는다(`MinStreamedLOD` — `LandscapeRender.cpp:1576`). 강제 LOD는 해당 해상도를 요청한다(`:4371`).
@@ -64,7 +64,7 @@ TerrainComponent ─ TerrainRenderDesc(값) ─▶ RenderTerrainScene ───�
 | `UMaterialExpressionLandscapePhysicalMaterialOutput` | `Terrain.PhysicalMaterialOutput` | GPU 물리 머티리얼(후속 TN15 — 그 전에는 노드를 받되 쿠킹 Warning) |
 
 - **정적 파라미터.** 조합 instance가 칠 layer마다 (이름, weightmap 번호)를 정적 파라미터로 갖는다. Rocks 머티리얼 정적 파라미터 테이블(머티리얼 [9장](../MaterialSystem/09-Parameters.ko.md) 9.3절)에는 "지형 layer weight" 종류가 없다(UE 테이블 9.1절에만 있다 — `FStaticTerrainLayerWeightParameter`). 요청 TNR4.
-- **조합 instance 수명.** 에디터: `TerrainComponent` 병합 결과의 weightmap 배치가 바뀌면 열쇠(3.1절 6)로 찾아 없으면 만든다. 같은 Terrain 안에서 공유한다. 쿠킹: 쓰인 조합만 쿠킹한다. 조합 instance는 파생 에셋이다(14장 TND-M1 — UE는 레벨 패키지의 하위 객체).
+- **조합 instance 수명.** 에디터: `TerrainComponent` 병합 결과의 weightmap 배치가 바뀌면 키(3.1절 6)로 찾아 없으면 만든다. 같은 Terrain 안에서 공유한다. 쿠킹: 쓰인 조합만 쿠킹한다. 조합 instance는 파생 에셋이다(14장 TND-M1 — UE는 레벨 패키지의 하위 객체).
 - **런타임 머티리얼 instance.** component마다 조합 instance를 부모로 런타임 instance를 만든다(14장 TND-M2). `useDynamicMaterialInstance`면 `TerrainProxy::SetTerrainMaterialScalarParameterValue`·`…VectorParameterValue`·`…TextureParameterValue`가 그 proxy의 모든 component instance에 값을 준다(UE와 같다). 머티리얼 시스템의 런타임 instance 기능을 쓴다.
 - **머티리얼 사용 마커 "지형".** UE `bIsUsedWithLandscape`와 같은 뜻이다(3.1절 7): `TerrainVertexInput` 셰이더는 이 마커가 선 머티리얼만 컴파일한다. 조합 instance를 만들 때 마커를 세운다. 이 마커가 없으면 TN4가 한 장도 그리지 못하므로 TNR4의 "사용 마커" 부분은 TN4 선행이다(10.3절).
 
@@ -80,7 +80,7 @@ TerrainComponent ─ TerrainRenderDesc(값) ─▶ RenderTerrainScene ───�
 
 ### 3.7 GL ES·모바일
 
-UE는 모바일에서 weightmap을 텍스처 배열 하나로 묶는다(`MobileWeightmapTextureArray` — `LandscapeEdit.cpp:7784`)·조합 열쇠에 `M`을 붙인다. Rocks GL ES 경로의 픽셀 셰이더 텍스처 slot 수(셰이더 시스템 7.2절)를 TN5에서 재고, 칠 layer 8개 지형이 넘으면 같은 방식을 넣는다. 정점 셰이더 텍스처 읽기는 GL ES 3.0 필수 기능이라 막힘이 아니다.
+UE는 모바일에서 weightmap을 텍스처 배열 하나로 묶는다(`MobileWeightmapTextureArray` — `LandscapeEdit.cpp:7784`)·조합 키에 `M`을 붙인다. Rocks GL ES 경로의 픽셀 셰이더 텍스처 slot 수(셰이더 시스템 7.2절)를 TN5에서 재고, 칠 layer 8개 지형이 넘으면 같은 방식을 넣는다. 정점 셰이더 텍스처 읽기는 GL ES 3.0 필수 기능이라 막힘이 아니다.
 
 ### 3.8 콘솔 변수
 

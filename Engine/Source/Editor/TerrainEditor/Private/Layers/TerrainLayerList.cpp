@@ -59,9 +59,8 @@ Result<void> TerrainLayerList::Refresh(bool showsUnused) noexcept {
 
     usize listed = 0;
     for (TerrainLayerEntry& entry : entries) {
-        for (const Name name : materialNames.Value()) {
-            entry.isInMaterial = entry.isInMaterial || name == entry.layer;
-        }
+        entry.material = materialLayers_.MaterialOf(entry.layer);
+        entry.isInMaterial = !entry.material.IsNull();
 
         listed += entry.isInMaterial ? 1 : 0;
         const bool isUsed =

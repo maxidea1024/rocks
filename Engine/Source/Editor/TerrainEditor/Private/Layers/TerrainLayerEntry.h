@@ -34,6 +34,9 @@ struct TerrainLayerEntry {
     bool isSubtractive = false;
     // 지형의 머티리얼이 이 이름을 쓴다.
     bool isInMaterial = false;
+    // 이 이름을 쓰는 첫 머티리얼이다(TerrainMaterialLayers의 차례). isInMaterial이 거짓이면
+    // null이다.
+    AssetId material{};
     // 목록에 보인다. 거르기에 걸리면 거짓이다.
     bool isShown = true;
 

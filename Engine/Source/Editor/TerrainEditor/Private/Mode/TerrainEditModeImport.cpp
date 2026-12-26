@@ -60,8 +60,12 @@ struct TerrainEditMode::ImportQuestion {
 // --- 칠 layer의 파일
 
 bool TerrainEditMode::HasChangedPackages() const noexcept {
-    return document_ && ReadsImport() && layerFilesRevision_ != service_.PackagesRevision() &&
+    return document_ && layerFilesRevision_ != service_.PackagesRevision() &&
            !document_->History().IsOpen();
+}
+
+bool TerrainEditMode::HasChangedPreviews() const noexcept {
+    return preferences_ && shownPreviews_ != ShowsLayerPreviews();
 }
 
 void TerrainEditMode::RefreshLayerFiles() noexcept {

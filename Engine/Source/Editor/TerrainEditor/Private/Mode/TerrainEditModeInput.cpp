@@ -397,7 +397,7 @@ bool TerrainEditMode::NeedsTick() const noexcept {
         return true;
     }
 
-    if (HasChangedPackages() || stopsSplineDrag_) {
+    if (HasChangedPackages() || HasChangedPreviews() || stopsSplineDrag_) {
         return true;
     }
 
@@ -434,6 +434,11 @@ void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noe
         UpdateBrushValues();
         brush_->Tick(seconds, appliesWithoutMoving_,
                      TerrainModeModifiers(view.HeldModifiers(), brushPressure_));
+    }
+
+    if (HasChangedPreviews()) {
+        shownPreviews_ = !shownPreviews_;
+        modes_.RequestUpdate();
     }
 
     UpdateImport();

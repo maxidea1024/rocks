@@ -64,7 +64,8 @@ public:
     // 지금 머티리얼의 줄을 out에 담는다(앞 내용은 지운다). 머티리얼이 없거나 읽지 못하면(Warning)
     // 비어 있다. 오류: 할당 실패, 도구 설정이나 이름을 읽지 못한 오류. 오류면 out은 비어 있다.
     Result<void> Collect(Array<TerrainNewLayer>& out) noexcept;
-    // 줄의 layer info에서 그림이 보일 값을 out에 채운다. 오류: 할당 실패.
+    // 줄의 layer info에서 그림이 보일 값을 out에 채운다. 오류: 할당 실패, 도구 설정을 읽지 못한
+    // 오류.
     Result<void> ReadEntry(const TerrainNewLayer& layer, TerrainLayerEntry& out) const noexcept;
 
     // layer info를 바꾼다. null이면 비운다. 에셋 안의 이름이 layer와 다르거나 다른 줄이 쓰는

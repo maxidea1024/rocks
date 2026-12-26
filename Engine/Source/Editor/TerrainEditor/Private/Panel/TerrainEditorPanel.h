@@ -31,6 +31,7 @@ namespace editor {
 class EditorModeManager;
 class InspectorValueEditors;
 class InspectorView;
+struct PanelContext;
 
 } // namespace editor
 
@@ -77,6 +78,9 @@ public:
 
     TerrainEditorPanel(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
     ~TerrainEditorPanel() noexcept override;
+
+    // 셸이 패널에 준 것에서 에셋 줄이 쓰는 것을 고른다(Args::assets).
+    static editor::InspectorAssetContext AssetsOf(const editor::PanelContext& context) noexcept;
 
     // 화면을 만들고 켜진 모드에 붙는다. 한 번만 부른다. 오류: 요소를 만들지 못함, 할당 실패(붙지
     // 않은 채다 — 버린다).

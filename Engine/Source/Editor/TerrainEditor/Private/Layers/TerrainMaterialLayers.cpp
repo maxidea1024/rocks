@@ -100,6 +100,7 @@ Result<Span<const Name>> TerrainMaterialLayers::Update(Array<AssetId>&& material
 
 Result<void> TerrainMaterialLayers::Read() noexcept {
     names_.Clear();
+    sources_.Clear();
     const Array<AssetId> failedBefore = Move(failed_);
     failed_ = Array<AssetId>(TerrainAllocator());
     NamePool* names = target_.GetWorld().Objects().Names();
@@ -132,13 +133,29 @@ Result<void> TerrainMaterialLayers::Read() noexcept {
                 continue;
             }
 
+            if (auto reserved = sources_.TryEnsureCapacity(names_.Size() + 1); !reserved) {
+                return reserved;
+            }
+
             if (auto added = names_.TryPushBack(name); !added) {
                 return added;
             }
+
+            (void)sources_.TryPushBack(material); // 자리를 확보했다
         }
     }
 
     return Result<void>::Success();
+}
+
+AssetId TerrainMaterialLayers::MaterialOf(Name layer) const noexcept {
+    for (usize index = 0; index < names_.Size(); ++index) {
+        if (names_[index] == layer) {
+            return sources_[index];
+        }
+    }
+
+    return AssetId{};
 }
 
 Result<void> TerrainMaterialLayers::CollectMaterials(Array<AssetId>& out) const noexcept {

@@ -274,6 +274,13 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 **나누기.** TN5a1 라이브러리·스냅숏·읽는 쪽·쿠킹 pass → TN5a2 공개 문맥·lowering 테이블 → TN5a3 사용자 출력 → TN5a4 에디터 catalog와 저장 Warning. 리뷰는 TN5a 전체에 한 번이다.
 
+### 14.5.2 layer 미리보기 생성기(TN8d3)
+
+`TerrainLayerPreview`(모듈 TerrainMaterial)가 생성기 `TerrainLayerPreview`다. 칠 layer 하나의 썸네일이 쓴다(8.10.5절). 게임과 쿠킹은 쓰지 않는다: 어느 패키지도 이 레시피를 선언하지 않는다.
+
+- **값.** layer 이름 하나다. 소문자로 접은 글이고 escape하지 않는다. 빈 글이나 접지 않은 글은 InvalidArgument다. 쓰는 쪽은 `EncodeTerrainLayerPreview`로 만든다.
+- **항목과 만들기.** 14.5.1절과 같고 셋이 다르다. `staticLayerWeights`는 `{이름, FullLayerWeight}` 하나다. 정점 입력은 `StaticMesh`를 더하고 나머지 메시 정점 입력과 `Terrain`을 뺀다. 구멍은 뚫지 않는다.
+
 ### 14.6.2 TN5b 세부(2026-12-22, 개정 119)
 
 **정적 값.** `StaticLayerWeightOverride{ Name layerName; uint32 weightmapIndex }`(ROCKS_STRUCT, 모듈 MaterialSchema)를 두고 `MaterialInstance`에 `Array<StaticLayerWeightOverride> staticLayerWeights`를 더한다. 다른 정적 override처럼 `ParameterKey`를 갖지 않는다. 노드의 id가 아니라 layer 이름이 키이기 때문이다. 머티리얼 함수 instance에는 두지 않는다(UE도 머티리얼 instance에만 있다).
@@ -296,6 +303,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 맞는 항목이 없고 `MaterialTranslationInput::preview`가 참이며 `previewWeight`가 있으면 그 상수다. 그 밖은 "없음"이다. UE의 순서(목록 먼저, 미리보기 다음)와 같다.
 - 샘플은 텍스처 좌표 3(지형 정점 입력의 weightmap UV), sampler 종류 Masks, 공유 Clamp sampler, view mip bias 있음, 정점 문맥의 mip 0이다. sampler 종류와 텍스처 압축 설정의 대조(V10)는 하지 않는다. UE도 이 샘플은 검사하지 않고, 실제로 꽂히는 것은 런타임 weightmap이다.
 - 도달 판정 모드(`allStaticBranches`)에서 맞는 항목이 없으면 상수가 아닌 값(텍스처 좌표 3의 한 성분)이다. 다른 조합에서는 그 layer가 있을 수 있으므로 섞는 노드의 입력을 모두 닿는 것으로 본다. 상수를 주면 접기가 `lerp(Base, Layer, 1)`에서 Base를 지워 그쪽 입력을 놓친다. 이 판정은 IR을 셰이더로 쓰지 않으므로 값 자체에는 뜻이 없다. 미리보기 weight가 있어도 같다.
+- 번호가 `FullLayerWeight`(uint32의 가장 큰 값)인 항목은 텍스처를 읽지 않고 상수 1이다(TN8d3). 도달 판정 모드에서는 없는 layer와 같이 상수가 아닌 값이다.
 - 이름이 빈 노드는 오류다(InvalidProperty).
 - `preview`를 켜는 쪽은 머티리얼 에디터 미리보기(ME2)다. 쿠킹은 늘 거짓이다.
 

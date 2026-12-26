@@ -4,11 +4,14 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerEntry.h"
+#include "../../TerrainEditorLog.h"
 #include "TerrainLayerCommands.h"
 #include "TerrainLayerText.h"
 
 #include <Core/Delegate.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorFramework/Thumbnails/AssetThumbnail.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/StyleBrush.h>
@@ -45,7 +48,7 @@ constexpr float ThumbnailActionOpacity = 0.85f;
 TerrainLayerThumbnail::TerrainLayerThumbnail(Allocator& allocator,
                                              SharedPtr<TerrainLayerCommands> commands,
                                              TerrainLayerTarget target, Name layer) noexcept
-    : ui::Element(allocator), allocator_(allocator), commands_(Move(commands)), target_(target),
+    : ui::Overlay(allocator), allocator_(allocator), commands_(Move(commands)), target_(target),
       layer_(layer), action_(*this, TerrainLayerAction::None), showsUsage_(*this, false) {
     action_.Assign(ui::Bindable<TerrainLayerAction>(Delegate<TerrainLayerAction()>::CreateLambda(
         [this]() noexcept { return commands_->Action(layer_, *this); })));
@@ -63,10 +66,75 @@ Result<void> TerrainLayerThumbnail::Sync(const TerrainLayerEntry& entry) noexcep
     usageColor_ = entry.usageColor;
     groupColor_ = TerrainLayerGroupColor(entry);
     InvalidatePaint();
+    if (auto made = MakePicture(); !made) {
+        return made;
+    }
+
+    ShowPreview(entry);
     const Text toolTip = TerrainLayerToolTip(entry);
     return toolTip.IsEmpty()
                ? SetToolTipFactory({})
                : ui::SetTextToolTip(*this, allocator_, commands_->RowUi().shaper, toolTip);
+}
+
+Result<void> TerrainLayerThumbnail::MakePicture() noexcept {
+    if (picture_ || target_ != TerrainLayerTarget::Weight) {
+        return Result<void>::Success();
+    }
+
+    auto picture = SharedPtr<editor::AssetThumbnail>::TryMake(allocator_, allocator_,
+                                                              commands_->RowUi().assets.thumbnails);
+    if (!picture) {
+        return Result<void>::Failure(picture.Error());
+    }
+
+    // Layer Usage 보기에서는 표시 색이 그림을 대신한다.
+    auto made =
+        picture.Value()->BindVisibility(Delegate<ui::Visibility()>::CreateLambda([this]() noexcept {
+            return showsUsage_.Get() ? ui::Visibility::Hidden : ui::Visibility::HitTestInvisible;
+        }));
+    if (made) {
+        made = TryAddChild(picture.Value());
+    }
+
+    if (made) {
+        picture_ = Move(picture.Value());
+    }
+
+    return made;
+}
+
+void TerrainLayerThumbnail::ShowPreview(const TerrainLayerEntry& entry) noexcept {
+    if (!picture_) {
+        return;
+    }
+
+    const bool isKept = commands_->ShowsPreviews() && preview_ && preview_->IsValid() &&
+                        previewSource_ == entry.material;
+    ErrorCode error = ErrorCode::None;
+    if (!isKept) {
+        auto acquired = commands_->AcquirePreview(entry);
+        error = acquired ? ErrorCode::None : acquired.Error();
+        preview_ = acquired ? Move(acquired.Value()) : SharedPtr<DerivedAssetUse>{};
+        previewSource_ = entry.material;
+    }
+
+    const Vec2 size{ThumbnailIconSize, ThumbnailIconSize};
+    auto shown = picture_->Show(
+        {.asset = Preview(), .icon = ui::StyleBrush::Svg(Icon(), size, ui::ThemeSlot::Foreground)});
+    if (error == ErrorCode::None && !shown) {
+        error = shown.Error();
+    }
+
+    if (commands_->NotePreviewResult(layer_, error)) {
+        Log::Warning(LogTerrainEditor,
+                     "The thumbnail of terrain paint layer {Layer} cannot be drawn: {Error}",
+                     entry.name.View(), ErrorCodeName(error));
+    }
+}
+
+AssetId TerrainLayerThumbnail::Preview() const noexcept {
+    return preview_ ? preview_->Id() : AssetId{};
 }
 
 ui::VectorImageKey TerrainLayerThumbnail::Icon() const noexcept {
@@ -86,28 +154,38 @@ Vec2 TerrainLayerThumbnail::ComputeDesiredSize(float) const noexcept {
     return {Size, Size};
 }
 
-Result<void> TerrainLayerThumbnail::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    const auto paint = [&](const ui::StyleBrush& brush, const Vec2& at, const Vec2& size) noexcept {
-        return list.TryAddBrush(GetGeometry().MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}),
-                                brush.Resolve(list.Theme(), list.ColorContext()),
-                                LinearColor{1, 1, 1, 1}, layer);
-    };
+Result<void> TerrainLayerThumbnail::PaintAt(ui::PaintList& list, int32 layer,
+                                            const ui::StyleBrush& brush, const Vec2& at,
+                                            const Vec2& size) const noexcept {
+    return list.TryAddBrush(GetGeometry().MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}),
+                            brush.Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor{1, 1, 1, 1}, layer);
+}
 
+Result<void> TerrainLayerThumbnail::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
     const Vec2 whole{Size, Size};
     const bool showsColor = showsUsage_.Get();
-    auto painted =
-        paint(showsColor ? ui::StyleBrush::RoundedBox(usageColor_, ThumbnailCorner, usageColor_, 0)
-                         : ui::StyleBrush::RoundedBox(ui::ThemeSlot::Recessed, ThumbnailCorner),
-              {}, whole);
-    if (painted && !showsColor) {
-        const Vec2 size{ThumbnailIconSize, ThumbnailIconSize};
-        painted = paint(ui::StyleBrush::Svg(Icon(), size, ui::ThemeSlot::Foreground),
-                        (whole - size) * 0.5f, size);
+    auto painted = PaintAt(
+        list, layer,
+        showsColor ? ui::StyleBrush::RoundedBox(usageColor_, ThumbnailCorner, usageColor_, 0)
+                   : ui::StyleBrush::RoundedBox(ui::ThemeSlot::Recessed, ThumbnailCorner),
+        {}, whole);
+    // 칠 layer의 종류 그림은 썸네일 칸이 그린다.
+    if (!painted || showsColor || picture_) {
+        return painted;
     }
 
+    const Vec2 size{ThumbnailIconSize, ThumbnailIconSize};
+    return PaintAt(list, layer, ui::StyleBrush::Svg(Icon(), size, ui::ThemeSlot::Foreground),
+                   (whole - size) * 0.5f, size);
+}
+
+Result<void> TerrainLayerThumbnail::OnPaintOverlay(ui::PaintList& list,
+                                                   int32 layer) const noexcept {
+    Result<void> painted = Overlay::OnPaintOverlay(list, layer);
     if (painted && groupColor_) {
-        painted = paint(ui::StyleBrush::Color(*groupColor_), {0, Size - ThumbnailStripHeight},
-                        {Size, ThumbnailStripHeight});
+        painted = PaintAt(list, layer, ui::StyleBrush::Color(*groupColor_),
+                          {0, Size - ThumbnailStripHeight}, {Size, ThumbnailStripHeight});
     }
 
     const TerrainLayerAction action = action_.Get();
@@ -121,16 +199,17 @@ Result<void> TerrainLayerThumbnail::OnPaint(ui::PaintList& list, int32 layer) co
     ui::StyleBrush back =
         ui::StyleBrush::RoundedBox(ui::ThemeSlot::Background, ThumbnailActionCorner);
     back.opacity = ThumbnailActionOpacity;
-    painted = paint(back, corner, box);
+    painted = PaintAt(list, layer, back, corner, box);
     if (!painted) {
         return painted;
     }
 
     const Vec2 size{ThumbnailActionSize, ThumbnailActionSize};
-    return paint(ui::StyleBrush::Svg(action == TerrainLayerAction::Inverse ? ThumbnailInverse
-                                                                           : ThumbnailRegular,
-                                     size, ui::ThemeSlot::White),
-                 corner + (box - size) * 0.5f, size);
+    return PaintAt(list, layer,
+                   ui::StyleBrush::Svg(action == TerrainLayerAction::Inverse ? ThumbnailInverse
+                                                                             : ThumbnailRegular,
+                                       size, ui::ThemeSlot::White),
+                   corner + (box - size) * 0.5f, size);
 }
 
 ui::PointerReply TerrainLayerThumbnail::OnPointerEvent(const ui::PointerEvent& event) noexcept {
@@ -138,7 +217,7 @@ ui::PointerReply TerrainLayerThumbnail::OnPointerEvent(const ui::PointerEvent& e
         event.type == ui::PointerEventType::Down && event.clickCount == 2 &&
         (event.source == ui::PointerSource::Touch || event.button == input::MouseButton::Left);
     if (!isOpening || layerInfo_.IsNull()) {
-        return Element::OnPointerEvent(event);
+        return Overlay::OnPointerEvent(event);
     }
 
     commands_->OpenInfo(layerInfo_);

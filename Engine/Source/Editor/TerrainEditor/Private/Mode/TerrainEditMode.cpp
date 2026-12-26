@@ -1062,9 +1062,7 @@ TerrainEditMode::MakePanel(const editor::PanelContext& context) noexcept {
                                             .modes = &modes_,
                                             .formats = &service_.FileFormats(),
                                             .editors = &inspector->ValueEditors(),
-                                            .assets = {.assets = context.assets,
-                                                       .browsing = context.assetBrowsing,
-                                                       .kinds = context.kinds}});
+                                            .assets = TerrainEditorPanel::AssetsOf(context)});
     return built ? Made::Success(panel.Value()) : Made::Failure(built.Error());
 }
 

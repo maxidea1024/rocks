@@ -22,7 +22,7 @@ using editor::WriteAssetThumbnail;
 
 constexpr int64 TicksPerDay = 24 * 60 * 60 * platform::FileTicksPerSecond;
 
-// 첫 byte로 구별하는 열쇠다(파일은 그 두 글자 폴더에 든다).
+// 첫 byte로 구별하는 키다(파일은 그 두 글자 폴더에 든다).
 ContentHash KeyOf(uint8 value) noexcept {
     ContentHash key;
     key.bytes[0] = value;
@@ -116,7 +116,7 @@ TEST(AssetThumbnailFile_RoundTrip) {
     }
 
     CHECK(isSame);
-    // 다른 열쇠는 다른 그림이다.
+    // 다른 키는 다른 그림이다.
     CHECK(!folder.Read(KeyOf(2), read));
 }
 

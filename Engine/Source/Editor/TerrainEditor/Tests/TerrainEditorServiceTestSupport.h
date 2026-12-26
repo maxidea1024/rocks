@@ -8,11 +8,13 @@
 #include <Core/Containers/Array.h>
 #include <Core/FileRead.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <Material/MaterialModule.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -62,6 +64,7 @@ inline constexpr uint32 ServiceLevelsBelowEngine = 5;
 inline constexpr uint64 ServiceMaxEngineFileBytes = 1024u * 1024u;
 // 지형 subsystem을 catalog에 올리는 소유자 이름이다.
 inline constexpr StringView ServiceSubsystemOwner = "TerrainEditorTests";
+inline constexpr StringView ServiceLoaderOwner = "TerrainEditorTests.Assets";
 // FinalWeightBlending 칠 layer가 하나뿐일 때 정규화한 weight다.
 inline constexpr int32 ServiceNormalizedWeight = 255;
 // 저장 전 처리를 확인할 때 높이를 읽는 정점이다.
@@ -123,7 +126,22 @@ struct ServiceCatalog {
         }
     }
 
+    // World의 에셋 읽기(ComponentAssetLoader)도 올린다. World를 열기 전에 부른다.
+    bool AddAssetLoader() noexcept {
+        const WorldSubsystemType loader = ComponentAssetLoader::Type();
+        auto added = catalog.Add(ServiceLoaderOwner, Span<const WorldSubsystemType>(&loader, 1));
+        if (added) {
+            loaderToken = added.Value();
+        }
+
+        return added.IsOk();
+    }
+
     ~ServiceCatalog() {
+        if (loaderToken) {
+            catalog.Remove(*loaderToken);
+        }
+
         if (ready) {
             catalog.Remove(token);
         }
@@ -132,6 +150,7 @@ struct ServiceCatalog {
     WorldSubsystemType types[1];
     WorldSubsystemCatalog catalog;
     SubsystemCatalogToken token{};
+    Optional<SubsystemCatalogToken> loaderToken;
     bool ready = false;
 };
 

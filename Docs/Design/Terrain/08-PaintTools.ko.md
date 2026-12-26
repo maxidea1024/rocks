@@ -220,7 +220,7 @@ UE의 자리와 흐름을 그대로 따른다(TL). 세 단계다.
 | --- | --- |
 | TN8d1 | 목록의 값: 차례, 거르기, 줄마다의 값, 더할 명령 |
 | TN8d2 | 화면: 헤더, 줄, 메뉴, 끌기, 대화상자, 안내 |
-| TN8d3 | 썸네일. Strata의 썸네일 World(RocksStrata 52장 ST8b2)가 있어야 한다. 그때까지는 종류 그림이다 |
+| TN8d3 | 썸네일. layer 하나만 칠한 지형 머티리얼을 구에 그린다(RocksStrata 52장의 썸네일 서비스) |
 
 **어디에 보이나.** Sculpt 탭과 Paint 탭의 Mask를 뺀 모든 도구다. 도구가 고치는 대상의 줄만 보인다.
 
@@ -252,7 +252,7 @@ UE의 자리와 흐름을 그대로 따른다(TL). 세 단계다.
 
 | 칸 | 내용 |
 | --- | --- |
-| 그림 | TN8d3 전에는 종류 그림이다. 지형의 머티리얼이 그 layer를 쓰지 않으면 물음표 그림이다. 두 번 누르면 layer info 편집기를 연다. Layer Usage 보기에서는 layer info의 표시 색이다 |
+| 그림 | 그 layer만 칠한 머티리얼의 썸네일이다(TN8d3). 준비되기 전과 만들지 못했을 때는 종류 그림이다. 지형의 머티리얼이 그 layer를 쓰지 않으면 물음표 그림이다. 두 번 누르면 layer info 편집기를 연다. Layer Usage 보기에서는 layer info의 표시 색이다 |
 | 그림 아래쪽 띠 | 섞기 묶음의 색이다. 방식과 묶음 이름의 해시로 정하므로 늘 같다. 방식이 None이면 없다 |
 | 그림 오른쪽 아래 | 지금 도구가 그 layer에 하는 일(올림, 내림)이다. 누른 Shift와 Ctrl을 따른다 |
 | 이름 | 굵은 글이고 그 자리에서 고친다 |
@@ -326,7 +326,17 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 - 그림은 누른 수식키를 프레임마다 창에서 읽는다. 초점이 viewport에 없어도 된다(UE와 같다). 보기 모드도 프레임마다 읽는다.
 - 새 layer의 이름 고치기는 줄이 배치된 다음 프레임에 시작한다. 그 줄이 걸러져 있으면 시작하지 않는다.
 
-**썸네일(TN8d3).** 그 layer의 weight만 1인 조합 머티리얼이다(14.2절). Strata 썸네일 World에 그린다. layer info에 직접 정한 썸네일이 있으면 그것이다.
+**썸네일(TN8d3).** 그 layer의 weight만 1인 머티리얼을 구에 그린다(UE `CreateLandscapeLayerThumbnailMIC` — `L/Private/LandscapeUtils.cpp:524–561`). 그리기, 저장, 줄 세우기는 Strata 썸네일 서비스([52장](../RocksStrata/52-AssetThumbnails.ko.md))가 하고, 지형은 그릴 에셋만 준다.
+
+- **그릴 에셋(TND41).** 파생 에셋([에셋 시스템 24장](../AssetSystem/24-DerivedAssets.ko.md)) 생성기 `TerrainLayerPreview`(모듈 TerrainMaterial)다. 원본은 지형 머티리얼, 값은 접은 layer 이름 하나다. 결과는 원본을 부모로 하는 `MaterialInstance`이고, `staticLayerWeights`가 그 layer 하나, 정점 입력은 `StaticMesh`만이다. 타입이 머티리얼 instance이므로 머티리얼 편집기가 등록한 구 썸네일이 그대로 그린다. 지형 모듈은 따로 등록하지 않는다.
+- **weight 1.** UE는 흰 weightmap 텍스처를 꽂는다. Rocks는 `StaticLayerWeightOverride::weightmapIndex`에 `material::FullLayerWeight`를 넣는다. 번역기가 텍스처를 읽지 않고 상수 1을 쓴다. 쓰지 않는 layer의 텍스처 읽기까지 셰이더에서 사라진다. 도달 판정 모드에서는 상수로 접지 않는다(14.6.2절). 지형 조합은 이 값을 만들지 않는다.
+- **머티리얼.** 줄의 layer를 쓰는 첫 머티리얼이다. 지형 Actor, 구역, component 순으로 본다. UE는 Actor의 머티리얼만 봐서, component에만 있는 layer는 칠하지 않은 모습이 나온다. New 도구의 줄은 고른 머티리얼이다.
+- **쥐는 동안.** 줄의 그림이 `DerivedAssetUse`와 썸네일 토큰을 쥔다. layer나 머티리얼이 바뀌면 새로 얻는다. 화면을 보이는 viewport의 `AssetManager`가 아직 없으면 종류 그림으로 두고 다음 맞춤에 다시 얻는다. Layer Usage 보기에서는 표시 색이 그림을 대신하므로 쥐지 않는다.
+- **따라가기.** 에셋이나 프로젝트 설정(`displayTargetLayerThumbnails`)이나 보기 모드가 바뀌면 다음 Tick이 패널을 맞춘다. 어느 도구에서나 같다. 썸네일을 준비하지 못한 까닭은 layer마다 한 번만 Warning으로 남긴다.
+- **새로 그리기.** 키가 원본 머티리얼과 그 텍스처의 내용이므로(52장 STD341) 머티리얼을 저장하거나 고치면 저절로 바뀐다.
+- **끄기.** 프로젝트 설정 `TerrainSettings::displayTargetLayerThumbnails`가 거짓이면 종류 그림이다. layer마다 셰이더를 컴파일하므로 큰 머티리얼에서 끌 수 있어야 한다(UE와 같다).
+- Layer Usage 보기에서는 표시 색이 그림을 대신한다. 섞기 묶음 띠와 하는 일 표시는 그림 위에 그린다.
+- layer info에 직접 정한 썸네일은 없다. Rocks의 썸네일은 에셋 파일에 들지 않는다(STD340).
 
 #### 8.10.6 TN8e — weight 파일
 

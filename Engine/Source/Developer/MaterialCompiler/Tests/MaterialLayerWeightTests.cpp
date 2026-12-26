@@ -4,6 +4,7 @@
 #include <MaterialCompiler/MaterialReachQuery.h>
 #include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialTranslator.h>
+#include <MaterialSchema/StaticLayerWeightOverride.h>
 #include <MaterialSchema/StaticLayerWeightParameters.h>
 
 #include "MaterialFunctionFixture.h"
@@ -188,6 +189,8 @@ TEST(MaterialLayerWeight_AbsentAndPreview) {
     RegisteredEnv scene(TestLayerWeightModule());
     REQUIRE(scene.ready);
     const TestWeight grass[] = {{"Grass", FirstWeightmap}};
+    // weight가 1로 정해진 layer는 텍스처를 읽지 않는다(지형의 layer 썸네일).
+    const TestWeight full[] = {{"Grass", FullLayerWeight}};
     struct Case {
         Span<const TestWeight> weights;
         float layer;
@@ -203,6 +206,9 @@ TEST(MaterialLayerWeight_AbsentAndPreview) {
         {grass, RockLayer, LayerPreviewWeight, true, LayerPreviewWeight},
         {grass, RockLayer, NoPreviewWeight, true, AbsentLayerWeight},
         {grass, GrassLayer, LayerPreviewWeight, true, -1.0f},
+        {full, GrassLayer, NoPreviewWeight, false, 1.0f},
+        {full, GrassLayer, LayerPreviewWeight, true, 1.0f},
+        {full, RockLayer, NoPreviewWeight, false, AbsentLayerWeight},
     };
     for (const Case& item : cases) {
         GraphFixture fixture(scene.env);
@@ -309,6 +315,17 @@ TEST(MaterialLayerWeight_ReachSeesAbsentLayer) {
     reached.Clear();
     REQUIRE(FindReachingUnknownNodes(scene.env.allocator, scene.InputOf(under, traits), targets,
                                      reached));
+    REQUIRE(reached.Size() == 1);
+    CHECK(reached[0].node == below);
+
+    // weight가 1로 정해진 변형에서 물어도 같다.
+    const TestWeight full[] = {{"Grass", FullLayerWeight}};
+    Array<MaterialStaticLayerWeight> list(scene.env.allocator);
+    REQUIRE(FillWeights(full, list));
+    MaterialTranslationInput whole = scene.InputOf(under, traits);
+    whole.layerWeights = list.View();
+    reached.Clear();
+    REQUIRE(FindReachingUnknownNodes(scene.env.allocator, whole, targets, reached));
     REQUIRE(reached.Size() == 1);
     CHECK(reached[0].node == below);
 }

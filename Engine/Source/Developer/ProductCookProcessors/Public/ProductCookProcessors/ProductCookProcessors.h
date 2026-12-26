@@ -22,6 +22,7 @@
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
+#include <TerrainMaterial/TerrainLayerPreview.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
 #include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
@@ -101,6 +102,8 @@ struct ProductCookProcessors {
     MaterialInstanceCookProcessor materialInstance{material};
     // 지형 조합 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.1절).
     TerrainMaterialCombination terrainCombination;
+    // 칠 layer 썸네일의 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.2절).
+    TerrainLayerPreview terrainLayerPreview;
     // 레벨 처리기가 지형 component와 지형 충돌 행을 쿠킹할 때 부른다(Docs/Design/Terrain 9.7.5절).
     // 충돌 형상은 정적 메시와 같은 프로젝트 물리 설정으로 만든다.
     TerrainComponentDataCooker terrainComponents;

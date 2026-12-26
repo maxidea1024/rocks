@@ -171,6 +171,8 @@ TEST(TerrainLayerPanel_RowsShowLayers) {
     REQUIRE(scene.Show());
     CHECK(grass->Thumbnail()->Icon() == ui::VectorImageKey::FromPath("Terrain/TargetWeight"));
     CHECK(rock->Thumbnail()->Icon() == ui::VectorImageKey::FromPath("Terrain/TargetUnknown"));
+    // 화면의 에셋 관리자가 없으면 종류 그림이다.
+    CHECK(grass->Thumbnail()->Preview().IsNull());
     CHECK(!grass->BlendLabel()->GetText().IsEmpty());
     CHECK(!(grass->BlendLabel()->GetText() == rock->BlendLabel()->GetText()));
 

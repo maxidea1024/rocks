@@ -177,7 +177,9 @@ TEST(TerrainLayerList_ReadsEntries) {
     REQUIRE(SetGroundMaterial(setup, scene.Info().Owner(), HoleMaskedId));
     REQUIRE(list.Refresh(true));
     CHECK(list.Find(scene.Layer("Rock"))->isInMaterial);
+    CHECK(list.Find(scene.Layer("Rock"))->material == HoleMaskedId);
     CHECK(!list.Find(scene.Layer("Grass"))->isInMaterial && !list.HasUnlisted());
+    CHECK(list.Find(scene.Layer("Grass"))->material.IsNull());
     REQUIRE(scene.AddLayerNode(HoleMaskedId, 2, "Snow"));
     REQUIRE(list.Refresh(true));
     CHECK(!list.HasUnlisted()); // 바뀌었다는 알림이 아직 없다

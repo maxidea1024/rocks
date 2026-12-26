@@ -5,8 +5,11 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerAction.h"
+#include "../../Layers/TerrainLayerPreviews.h"
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Error.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
@@ -16,6 +19,7 @@
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
+#include <Terrain/TerrainAllocator.h>
 
 namespace rocks {
 
@@ -57,6 +61,8 @@ public:
     void Detach() noexcept {
         mode_ = nullptr;
         renaming_ = {};
+        previews_.Clear();
+        previewErrors_.Clear();
     }
     // 없으면 null이다.
     TerrainEditMode* Mode() const noexcept {
@@ -73,6 +79,17 @@ public:
 
     // 목록의 layer다. 없으면 null이다. 목록이 다시 읽힐 때까지 유효하다.
     const TerrainLayerEntry* Find(Name layer) const noexcept;
+
+    // entry의 썸네일이 그릴 머티리얼이다(8.10.5절 TND41). 없으면 null이다: 머티리얼이 쓰지 않는
+    // layer, 프로젝트 설정으로 껐을 때, 화면의 에셋 관리자가 아직 없을 때. 쥔 것은 Detach 뒤에
+    // IsValid가 거짓이 된다. 오류: TerrainLayerPreviews::Acquire의 오류.
+    Result<SharedPtr<DerivedAssetUse>> AcquirePreview(const TerrainLayerEntry& entry) noexcept;
+    // 지금 썸네일을 그리는지다(TerrainEditMode::ShowsLayerPreviews). 셸이 썸네일 서비스를 주지
+    // 않으면 거짓이다.
+    bool ShowsPreviews() const noexcept;
+    // layer의 썸네일을 준비한 결과를 적는다. 그 layer의 새 오류면 참이다: 줄을 다시 짓거나 같은
+    // layer가 두 곳에 보여도 같은 까닭은 한 번만 알린다.
+    bool NotePreviewResult(Name layer, ErrorCode error) noexcept;
 
     // --- 고르기와 지금 상태
 
@@ -142,11 +159,19 @@ public:
     void OpenTransfer() noexcept;
 
 private:
+    // 마지막으로 적은 썸네일의 결과다.
+    struct PreviewError {
+        Name layer{};
+        ErrorCode error = ErrorCode::None;
+    };
+
     TerrainWorldDisplay* Display() const noexcept;
     void AutoFill(const TerrainAutoFillOptions& options) noexcept;
 
     TerrainEditMode* mode_ = nullptr;
     editor::InspectorRowUi ui_;
+    TerrainLayerPreviews previews_;
+    Array<PreviewError> previewErrors_{TerrainAllocator()};
     Name renaming_{};
 };
 
