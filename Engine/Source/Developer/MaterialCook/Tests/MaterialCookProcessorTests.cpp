@@ -3751,13 +3751,59 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
     tokens.Clear();
 }
 
+// 예산 그래프의 Unlit 표면을 조명 받는 표면(FromShadingModel DefaultLit)으로 바꾼다.
+bool UseLitBudgetSurface(ProcessorScene& scene) noexcept {
+    constexpr Guid LitSurfaceNodeId{0x11, 0x41};
+    return asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::SurfaceFromShadingModelProperties properties;
+            properties.shadingModelOverride = material::ShadingModelPreset::DefaultLit;
+            if (!scene.AddNode(value.graph, LitSurfaceNodeId, "Material.SurfaceFromShadingModel",
+                               &properties)) {
+                return false;
+            }
+
+            uint32 moved = 0;
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.fromNode == UnlitNodeId) {
+                    edge.fromNode = LitSurfaceNodeId;
+                    ++moved;
+                }
+
+                if (edge.toNode == UnlitNodeId) {
+                    edge.toNode = LitSurfaceNodeId;
+                    ++moved;
+                }
+            }
+
+            // 표면 → 출력과 텍스처 합 → EmissiveColor다.
+            return moved == 2;
+        });
+}
+
+// Forward+ 불투명 PS의 라이트맵 정책을 이 머티리얼(traits 바이트)이 컴파일하는가다.
+bool CompilesForwardLightmap(Span<const uint8> traits,
+                             const shader::ShaderFormatFacts& facts) noexcept {
+    for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
+        if (type->name == StringView("ForwardOpaquePixel")) {
+            return type->materialShouldCompile(
+                traits, render::StaticMeshVertexInputName.hash,
+                static_cast<uint32>(render::StaticLightingPolicy::Lightmap), facts);
+        }
+    }
+
+    return false;
+}
+
 // MS3f2(12.8절, MS-T10 — Renderer 7.4절): 공유 샘플러 텍스처 파라미터 17개를 쓰는 머티리얼은
 // 형식마다 번역을 지나고(자기 샘플러 상한 밖), SRV 상한이 넓은 형식(D3D12_SM6·D3D11_SM5)에서는
 // 컴파일되며 상한 16 형식(GLES31_PC)에서만 그 머티리얼의 텍스처를 쓰는 pixel pass job이 실패한다.
 // 실패 줄에 형식·pass·정점 입력·머티리얼이 있고 진단에 상한·사용 수 문구가 있다(셰이더 워커 형식별
-// 상한 검사).
+// 상한 검사). 상한 16 형식도 조명과 decal을 받는 머티리얼의 텍스처 셋은 라이트맵 정책까지 담는다
+// (Renderer 30.6.12절).
 TEST(MaterialCook_TextureBudgetPerFormat) {
     constexpr uint32 BudgetTextures = 17;
+    constexpr uint32 BakedLitTextures = 3;
     char worker[manager_test::ManagerPathBytes];
     if (!manager_test::WorkerExecutable(worker)) {
         printf("[SKIP] MaterialCook_TextureBudgetPerFormat: no ShaderCompileWorker\n");
@@ -3776,18 +3822,26 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
         StringView format;
         StringView backend;
         bool fits;
+        // 조명을 받는 머티리얼을 정적 조명을 켠 프로젝트로 쿠킹한다.
+        bool bakedLit;
     };
-    const Case cases[] = {
-        {"D3D12_SM6", "D3D12", true}, {"D3D11_SM5", "D3D11", true}, {"GLES31_PC", "OpenGL", false}};
+    const Case cases[] = {{"D3D12_SM6", "D3D12", true, false},
+                          {"D3D11_SM5", "D3D11", true, false},
+                          {"GLES31_PC", "OpenGL", false, false},
+                          {"GLES31_PC", "OpenGL", true, true}};
     Allocator& allocator = manager_test::TestAllocator();
     for (const Case& one : cases) {
         shader::ShaderFormatSnapshot snapshot(allocator);
         REQUIRE(
             shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, one.format, snapshot));
+        snapshot.definition.staticLighting = one.bakedLit;
         ProcessorScene scene;
         REQUIRE(scene.ready);
+        scene.profile.shaderSettings.allowStaticLighting = one.bakedLit;
         REQUIRE(scene.UseFormat(shader::MakeShaderFormatFacts(snapshot.definition), one.backend));
-        REQUIRE(scene.BuildBudgetGraph(scene.material, BudgetTextures));
+        REQUIRE(scene.BuildBudgetGraph(scene.material,
+                                       one.bakedLit ? BakedLitTextures : BudgetTextures));
+        REQUIRE((!one.bakedLit || UseLitBudgetSurface(scene)));
         REQUIRE(asset_test::WithBorrow<Material>(
             *scene.env.source, scene.material, [&](Material& value) noexcept {
                 auto name =
@@ -3817,6 +3871,9 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
         REQUIRE(source.Collect(request, registry, sink));
         source.Unbind();
         REQUIRE(sink.bundles.Size() == 1);
+        CHECK(CompilesForwardLightmap(sink.bundles[0].traits,
+                                      shader::MakeShaderFormatFacts(snapshot.definition)) ==
+              one.bakedLit);
 
         char engine[manager_test::ManagerPathBytes];
         REQUIRE(shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)));
@@ -3825,8 +3882,9 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
         manager_test::KeyEnv keys;
         REQUIRE(keys.registered);
         char workRoot[manager_test::ManagerPathBytes];
-        REQUIRE(snprintf(workRoot, sizeof(workRoot), "%s/Work%.*s", work.Path(),
-                         static_cast<int>(one.backend.ByteCount()), one.backend.Data()) > 0);
+        REQUIRE(snprintf(workRoot, sizeof(workRoot), "%s/Work%.*s%s", work.Path(),
+                         static_cast<int>(one.backend.ByteCount()), one.backend.Data(),
+                         one.bakedLit ? "Baked" : "") > 0);
         shader::ShaderCompileManagerConfig config;
         config.allocator = &allocator;
         config.tree = &tree;
@@ -3893,7 +3951,13 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
             CHECK(type == "ForwardOpaquePixel" || type == "DepthPassPixel" ||
                   type == "VoxelMaterialPixel" || type == "VelocityMaterialPixel" ||
                   type == "RadiaCardCapturePixel");
-            CHECK(mentions(failure.diagnostics.View(), "sampled texture count"));
+            const bool overLimit = mentions(failure.diagnostics.View(), "sampled texture count");
+            CHECK(overLimit);
+            if (!overLimit) {
+                fprintf(stderr, "%s %s: %.*s\n", failure.formatId, failure.typeName,
+                        static_cast<int>(failure.diagnostics.ByteCount()),
+                        failure.diagnostics.Data());
+            }
         }
 
         CHECK(forwardPixel);

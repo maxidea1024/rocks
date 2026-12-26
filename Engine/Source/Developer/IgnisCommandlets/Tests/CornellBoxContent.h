@@ -42,6 +42,7 @@ struct CornellContentOptions {
     int32 blockResolution = CornellBlockResolution;
     // 0이면 설정의 기본값이다.
     int32 giSamples = 0;
+    bool compressLightmaps = true;
 };
 
 // Cornell box 레벨 둘과 그 에셋을 열린 프로젝트에 저장한다(Docs/Design/Ignis 14.16.6절). 광원은
@@ -187,12 +188,9 @@ private:
             return Result<void>::Failure(spawned.Error());
         }
 
-        if (options_.giSamples == 0) {
-            return Result<void>::Success();
-        }
-
         return world.WithWorldSettings<WorldSettings>([this](WorldSettings& settings) noexcept {
             settings.lightBakeSettings.giSamples = options_.giSamples;
+            settings.lightBakeSettings.compressLightmaps = options_.compressLightmaps;
         });
     }
 

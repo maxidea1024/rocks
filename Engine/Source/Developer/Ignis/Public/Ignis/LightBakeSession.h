@@ -43,12 +43,14 @@ public:
     LightBakeSession(const LightBakeSession&) = delete;
     LightBakeSession& operator=(const LightBakeSession&) = delete;
 
-    // 굽기를 시작한다. 검사와 추출이 끝난 뒤 돌아온다. 굽지 못하는 까닭이 진단에 있으면(저장하지
+    // 굽기를 시작한다. World에 미룬 편집이 있으면 먼저 끝내고(World::Settle), 검사와 추출이 끝난 뒤
+    // 돌아온다. 굽지 못하는 까닭이 진단에 있으면(저장하지
     // 않은 Level, 잘못된 머티리얼 등) 성공을 돌려주고 바로 Finished가 된다.
     //
-    // 실패: Busy(이미 돌고 있음), InvalidArgument(요청에 빈 칸이 있거나, 잠금이 이 프로젝트의 것이
-    // 아니거나, 구울 Level이 없거나, buildLevels가 잘못됨), OutOfMemory, 폴더와 장면 파일을 쓰지
-    // 못한 IO 오류. 실패해도 상태는 Finished이고(Busy는 빼고) Outcome().error가 같은 오류다.
+    // 실패: Busy(이미 돌고 있거나 World가 Tick·hook 안임), InvalidArgument(요청에 빈 칸이 있거나,
+    // 잠금이 이 프로젝트의 것이 아니거나, 구울 Level이 없거나, buildLevels가 잘못됨), OutOfMemory,
+    // 폴더와 장면 파일을 쓰지 못한 IO 오류. 실패해도 상태는 Finished이고(Busy는 빼고)
+    // Outcome().error가 같은 오류다.
     Result<void> Start(World& world, const LightBakeRequest& request) noexcept;
 
     // 할 일을 조금 한다: atlas 하나나 Level 하나를 저장한다. 프레임마다 부른다. 할 일이 없으면 바로

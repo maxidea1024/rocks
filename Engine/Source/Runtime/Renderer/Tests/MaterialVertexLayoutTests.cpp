@@ -86,6 +86,41 @@ TEST(MaterialVertexLayout_RepeatsTheLastTexCoordStream) {
     CHECK(layout.streamCount == 4);
 }
 
+// 라이트맵 UV location은 그 채널이 든 UV 쌍의 stream을 한 번 더 읽는다(장치 stream은 늘지 않는다).
+TEST(MaterialVertexLayout_LightmapTexCoordReadsItsPair) {
+    SystemAllocator allocator;
+    Mesh mesh(allocator, {0, 1, 2, 3, 4, MaterialColorLocation});
+    REQUIRE(mesh.ready);
+    const uint32 mask = Bits({0, 1, 2, 3, 4, MaterialLightmapTexCoordLocation});
+    for (uint32 pair = 0; pair < 2; ++pair) {
+        MaterialVertexLayout layout;
+        REQUIRE(BuildMaterialVertexLayout(mesh.mesh, mask, layout, pair) ==
+                MaterialLayoutResult::Ready);
+        const graphics::VertexAttribute* source =
+            AttributeAt(layout, MaterialFirstTexCoordLocation + pair);
+        const graphics::VertexAttribute* lightmap =
+            AttributeAt(layout, MaterialLightmapTexCoordLocation);
+        REQUIRE(source != nullptr && lightmap != nullptr);
+        CHECK(lightmap->stream == source->stream);
+        CHECK(lightmap->offset == source->offset && lightmap->format == source->format);
+        CHECK(layout.streamCount == 5);
+    }
+}
+
+// 머티리얼이 UV를 읽지 않아도 라이트맵 UV stream은 묶인다.
+TEST(MaterialVertexLayout_LightmapTexCoordAlone) {
+    SystemAllocator allocator;
+    Mesh mesh(allocator, {0, 1, 2, 3, 4});
+    REQUIRE(mesh.ready);
+    MaterialVertexLayout layout;
+    REQUIRE(BuildMaterialVertexLayout(mesh.mesh, Bits({0, 1, 2, MaterialLightmapTexCoordLocation}),
+                                      layout, 1) == MaterialLayoutResult::Ready);
+    const graphics::VertexAttribute* lightmap =
+        AttributeAt(layout, MaterialLightmapTexCoordLocation);
+    REQUIRE(lightmap != nullptr);
+    CHECK(mesh.mesh.streams[layout.sources[lightmap->stream]].location == 4);
+}
+
 // 색·UV가 없으면 공용 기본 stream이다(흰색 UByte4Unorm offset 0, Float4 offset 4, stride 20).
 TEST(MaterialVertexLayout_DefaultStreamFillsColorAndTexCoord) {
     SystemAllocator allocator;

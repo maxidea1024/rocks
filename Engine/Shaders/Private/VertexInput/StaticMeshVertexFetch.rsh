@@ -13,6 +13,7 @@
 //                              38.5a절 RS12a, 위치 전용 갈래 포함).
 //   STATIC_MESH_MORPH          1이면(SKINNED와 함께) 정점 번호를 더하고 skin 전에 morph 변화량을 더한다
 //                              (SkinnedMeshMorph — 38.5c절 RS12c).
+//   STATIC_MESH_LIGHTMAP_TEXCOORD  1이면 라이트맵 UV 채널이 든 UV 쌍(location 12)을 더 읽는다(30.6.3절 RS7e1).
 //   STATIC_MESH_CLOTH          1이면(SKINNED와 함께, MORPH 없이) 정점 번호를 더하고 skin 결과를 천 결과와 섞는다
 //                              (SkinnedMeshCloth — 38.5e절 RS12e).
 //   STATIC_MESH_POLYTE         1이면 픽셀 셰이더가 page에서 푼 정점을 넣는다(Polyte — Docs/Design/Polyte 6.2.3절).
@@ -29,6 +30,14 @@
 
 #ifndef STATIC_MESH_CLOTH
 #define STATIC_MESH_CLOTH 0
+#endif
+
+#ifndef STATIC_MESH_LIGHTMAP_TEXCOORD
+#define STATIC_MESH_LIGHTMAP_TEXCOORD 0
+#endif
+
+#if STATIC_MESH_LIGHTMAP_TEXCOORD && (STATIC_MESH_POSITION_ONLY || STATIC_MESH_SKINNED)
+#error "STATIC_MESH_LIGHTMAP_TEXCOORD needs the full StaticMesh vertex input"
 #endif
 
 #ifndef STATIC_MESH_POLYTE
@@ -88,6 +97,10 @@ struct VertexInputAttributes {
     float4 boneWeights : ATTRIBUTE9;
     uint4 boneIndicesExtra : ATTRIBUTE10;
     float4 boneWeightsExtra : ATTRIBUTE11;
+#endif
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+    // 라이트맵 UV 채널이 든 UV 쌍이다. 정점 배치가 그 쌍의 stream을 가리킨다(C++ MaterialLightmapTexCoordLocation).
+    float4 lightmapTexCoordPair : ATTRIBUTE12;
 #endif
 #if STATIC_MESH_MORPH || STATIC_MESH_CLOTH
     // 정점 번호다(그리기는 base vertex 0 — index 값이 곧 morph 변화량·천 결과의 정점 번호다).
@@ -164,6 +177,16 @@ float2 GetVertexInputTexCoord(VertexInputAttributes input, uint channel) {
     return (clamped & 1u) != 0u ? pair.zw : pair.xy;
 #endif
 }
+
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+// 인스턴스의 atlas 좌표로 바꾼 라이트맵 UV다. 쌍 안의 채널은 인스턴스 자료의 채널 번호 홀짝으로 고른다.
+float2 GetVertexInputLightmapUv(VertexInputAttributes input, uint instanceIndex) {
+    const bool second = (GpuSceneLightmapTexCoordIndex(instanceIndex) & 1u) != 0u;
+    const float2 uv = second ? input.lightmapTexCoordPair.zw : input.lightmapTexCoordPair.xy;
+    const float4 scaleBias = LoadGpuSceneLightmap(instanceIndex).coordinateScaleBias;
+    return uv * scaleBias.xy + scaleBias.zw;
+}
+#endif
 
 // 정점 색(선형)이다.
 float4 GetVertexInputColor(VertexInputAttributes input) {

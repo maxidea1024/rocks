@@ -174,7 +174,7 @@ int Usage() noexcept {
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
-            "[--sky hdri|atmosphere] [--editor-source=<project>] "
+            "[--sky hdri|atmosphere] [--map <level package path>] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
     return 2;
@@ -373,6 +373,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.hud = true;
         } else if (Is(argument, "--fixed-frame-delta")) {
             options.fixedFrameDelta = true;
+        } else if (Is(argument, "--map") && hasValue) {
+            // 명령줄 인자는 NUL로 끝나므로 C 문자열로 빌린다.
+            options.mapPath = arguments[++index].Data();
         } else if (Is(argument, "--showcase-tour")) {
             options.showcaseTour = true;
         } else if (Is(argument, "--showcase-focus") && hasValue) {
@@ -639,10 +642,21 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         options.sky = sandbox::SandboxSky::Hdri;
     }
 
+    // `--map`은 레벨이 장면 전부를 정한다. 기본 맵의 내용을 고르는 인자와 같이 줄 수 없다
+    // (EngineRuntime 21.5절). 소스 모드는 쿠킹한 레벨을 읽지 않는다.
+    const bool levelMap = options.mapPath != nullptr;
+    if (levelMap &&
+        (!engine || showcaseMap || skyGiven || previewGiven ||
+         options.editorSourceProject != nullptr || StringView(options.mapPath).IsEmpty())) {
+        return Usage();
+    }
+
     // HDRI 하늘도 TestContent 쿠킹 에셋을 쓴다(Renderer 28.10.2절 — 쇼케이스와 같은 규칙).
     const bool hdriSky = options.sky == sandbox::SandboxSky::Hdri;
-    const char* const contentUser = showcaseMap ? "--showcase materials" : "--sky hdri";
-    if (showcaseMap || hdriSky) {
+    const char* const contentUser = showcaseMap ? "--showcase materials"
+                                    : levelMap  ? "--map"
+                                                : "--sky hdri";
+    if (showcaseMap || hdriSky || levelMap) {
         // 쇼케이스 맵은 미리보기 메시를 두지 않는다(기본 맵 전용 인자).
         if (!engine || (showcaseMap && previewGiven)) {
             return Usage();

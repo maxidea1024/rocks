@@ -29,6 +29,11 @@ bool RequestsVoxelConeTracing(const RenderViewResult& view,
            DynamicGiMethod::VoxelConeTracing;
 }
 
+// 이번 프레임에 radiance를 추적해 화면 확산 irradiance를 쓰는가다(모드 ≥ 1 — 36.4b절 VC4c).
+bool TracesVoxelRadiance(const VoxelConeTracingViewState& state) noexcept {
+    return state.settings.integrationMode >= 1 && !state.frameRadiance.IsNull();
+}
+
 // 동적 층 행(RenderInstanceMovable — 36.6c절 BW5c)인가다.
 bool VoxelRowMovable(const RenderScene& scene, uint32 row) noexcept {
     return (scene.Flags(row) & RenderInstanceMovable) != 0;
@@ -661,24 +666,41 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     return Result<void>::Success();
 }
 
+VoxelConeTracingViewState* RendererGpu::FindVoxelView(SceneBuffers& buffers,
+                                                      const RenderViewResult& view) const noexcept {
+    if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
+        return nullptr;
+    }
+
+    for (UniquePtr<VoxelConeTracingViewState>& entry : buffers.voxelViews) {
+        if (entry->view == view.view.id && !entry->framePageTable.IsNull()) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+bool RendererGpu::DrawsVoxelDiffuse(SceneBuffers& buffers, const RenderViewResult& view,
+                                    bool deferred, bool prepass) const noexcept {
+    if (view.reflectionCapture || view.skyLightCapture || !voxelAmbientOcclusionOpen_ ||
+        (!deferred && !prepass)) {
+        return false;
+    }
+
+    const VoxelConeTracingViewState* state = FindVoxelView(buffers, view);
+    return state != nullptr && TracesVoxelRadiance(*state);
+}
+
 Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers, const RenderViewResult& view,
     bool deferred, bool prepass, const SharedConstantBindings& bindings, GraphTexture depth,
     GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture white, GraphTexture& screen,
     GraphTexture& irradiance, GraphTexture& specular, GraphTexture& translucencyVolume,
     Array<RenderHandle>& retired) noexcept {
-    if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
-        return Result<void>::Success();
-    }
-
-    VoxelConeTracingViewState* state = nullptr;
-    for (UniquePtr<VoxelConeTracingViewState>& entry : buffers.voxelViews) {
-        if (entry->view == view.view.id && !entry->framePageTable.IsNull()) {
-            state = entry.Get();
-        }
-    }
-
-    // voxel 자원이 없으면(장치 능력·셰이더·설정 — 그쪽이 이미 알렸다) 화면 AO를 그대로 둔다.
+    // voxel 자원이 없으면(요청하지 않음, 또는 장치 능력·셰이더·설정 — 그쪽이 이미 알렸다) 화면 AO를
+    // 그대로 둔다.
+    VoxelConeTracingViewState* state = FindVoxelView(buffers, view);
     if (state == nullptr) {
         return Result<void>::Success();
     }
@@ -714,7 +736,7 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     inputs.pageTable = state->framePageTable;
     // 모드 ≥ 1이면 radiance를 추적해 화면 irradiance를 쓴다(36.4b절 VC4c).
     inputs.radiance = state->frameRadiance;
-    inputs.traceRadiance = state->settings.integrationMode >= 1 && !state->frameRadiance.IsNull();
+    inputs.traceRadiance = TracesVoxelRadiance(*state);
     // 반사 cone(36.4d절 VC6)은 모드 2 Deferred만이다(Forward+는 VC7 — base pass 안 추적).
     constexpr uint32 SpecularIntegrationMode = 2;
     inputs.traceSpecular = deferred && state->settings.integrationMode >= SpecularIntegrationMode;
@@ -761,6 +783,16 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
         voxelForwardSpecularReported_ = true;
         Log::Info(LogRenderer, "Voxel cone tracing reflections (integration mode 2) are drawn in "
                                "Deferred views only for now; Forward+ views use mode 1");
+    }
+
+    // 텍스처가 16장인 형식의 라이트맵 셰이더는 동적 확산 GI를 읽지 않는다(30.6.5절).
+    if (!deferred && inputs.traceRadiance && !voxelBakedLightingReported_ &&
+        renderer_->LightmapAtlases().LiveCount() > 0 && project_ != nullptr &&
+        project_->Library().Facts().backend == shader::ShaderBackend::OpenGL) {
+        voxelBakedLightingReported_ = true;
+        Log::Info(LogRenderer, "Lightmapped objects keep their baked indirect lighting in "
+                               "Forward+ views on OpenGL ES; voxel cone tracing lights the "
+                               "other objects");
     }
 
     inputs.clipmap = &state->clipmap;
@@ -860,7 +892,9 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     Array<VoxelInjectLight> lights(*allocator_);
     const RenderLightTable& table = scene.Lights();
     for (uint32 row = 0; row < table.RowCount(); ++row) {
-        if (!table.IsRowAlive(row)) {
+        // 직접광을 구운 광원은 voxel에도 넣지 않는다(30.6.6절 RS7e1 — UE Lumen도 Static 광원을 받지
+        // 않는다). 그래서 라이트맵을 끄는 view에서는 그 광원의 반사광도 없다(30.6.5절).
+        if (!table.IsRowAlive(row) || table.Desc(row).directLightingBaked) {
             continue;
         }
 
