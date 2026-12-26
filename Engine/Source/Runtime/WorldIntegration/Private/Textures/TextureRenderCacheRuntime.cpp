@@ -1,4 +1,5 @@
 #include <Core/Move.h>
+#include <RenderBase/RenderTargetResource.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 // TextureRenderCache의 실행 중 render target이다(Docs/Design/RenderTargetTexture.ko.md 6장). 값은

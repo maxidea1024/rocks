@@ -152,8 +152,11 @@ Result<void> RenderTargetScene::Reshape(const RenderTargetRef& target,
         return store_.Reshape(target.runtime, shape);
     }
 
-    auto usable = CheckUsable(target);
-    return usable ? textures_->ReshapeRenderTarget(target, shape) : usable;
+    if (auto usable = CheckUsable(target); !usable) {
+        return usable;
+    }
+
+    return textures_->ReshapeRenderTarget(target, shape);
 }
 
 Result<RenderTargetShape>
@@ -179,21 +182,29 @@ RenderTargetScene::WriteTarget(const RenderTargetRef& target) noexcept {
 Result<void> RenderTargetScene::Upload(const RenderTargetRef& target, uint32 mipLevel,
                                        const graphics::TextureRegion2D& region,
                                        uint64 sourceRowPitch, Span<const uint8> pixels) noexcept {
-    auto usable = CheckUsable(target);
-    return usable ? textures_->UploadRenderTarget(target, mipLevel, region, sourceRowPitch, pixels)
-                  : usable;
+    if (auto usable = CheckUsable(target); !usable) {
+        return usable;
+    }
+
+    return textures_->UploadRenderTarget(target, mipLevel, region, sourceRowPitch, pixels);
 }
 
 Result<void> RenderTargetScene::Clear(const RenderTargetRef& target,
                                       const LinearColor& color) noexcept {
-    auto usable = CheckUsable(target);
-    return usable ? textures_->ClearRenderTarget(target, color) : usable;
+    if (auto usable = CheckUsable(target); !usable) {
+        return usable;
+    }
+
+    return textures_->ClearRenderTarget(target, color);
 }
 
 Result<void> RenderTargetScene::FinishWrite(const RenderTargetRef& target,
                                             RenderTargetMips mips) noexcept {
-    auto usable = CheckUsable(target);
-    return usable ? textures_->FinishRenderTargetWrite(target, mips) : usable;
+    if (auto usable = CheckUsable(target); !usable) {
+        return usable;
+    }
+
+    return textures_->FinishRenderTargetWrite(target, mips);
 }
 
 Result<uint64> RenderTargetScene::Read(const RenderTargetRef& target, uint32 layer,
