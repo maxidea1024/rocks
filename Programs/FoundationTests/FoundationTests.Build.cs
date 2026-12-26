@@ -497,6 +497,9 @@ public abstract class TestsModule : ModuleRules
         // The cooked shape tests (PhysicsModule 7.1.30 PH6e3a) recompute cooked byte hashes to reach the restore checks behind the hash check.
         ["Physics"] = ["ConfigTestFixtures", "ContentHashing"],
         ["PlatformBase"] = ["Core"],
+        // The component tests trace against a real physics world, build a navmesh over the sections and save the component (Docs/Design/DynamicMesh
+        // section 4.8).
+        ["ProceduralMesh"] = ["ConfigTestFixtures", "Navigation", "ObjectSerialization", "Physics"],
         ["ReflectionText"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
         // The RenderBase tests also cover its integration with the engine (render settings through Config, GPU trace through TraceAnalysis, the
         // World render lane) and build resource maps from the generated shader parameter fixture structs (Docs/Design/ShaderSystem section 16.2 SSD64).

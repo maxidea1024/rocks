@@ -1380,22 +1380,40 @@ void PrimitiveComponent::PushBodyCollision() noexcept {
     }
 }
 
-void PrimitiveComponent::UpdateBodyGeometry() noexcept {
+bool PrimitiveComponent::RefreshBodyGeometry() noexcept {
+    if (!IsRegistered()) {
+        return true;
+    }
+    if (WantsSystemState(SystemStateKind::Physics) == HasSystemState(SystemStateKind::Physics)) {
+        return UpdateBodyGeometry();
+    }
+
+    // 실패는 RecreateSystemStateNow가 Warning으로 남긴다.
+    const bool changed = RecreateSystemStateNow(SystemStateKind::Physics).IsOk();
+    WeldChildrenAfterRecreate();
+    UpdateOverlaps();
+    NotifyNavigationDataChanged();
+    return changed;
+}
+
+bool PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // weld면 새 형상으로 다시 합친다(7.1.23절).
     if (IsWelded()) {
         ReweldToRoot();
         UpdateOverlaps();
         NotifyNavigationDataChanged();
-        return;
+        return true;
     }
 
     PhysicsScene* scene = bodyHandle_.IsNull() ? nullptr : GetWorld().GetPhysicsScene();
     BodyGeometry geometry(overlappingComponents_.GetAllocator());
+    bool current = true;
     if (scene != nullptr) {
         auto built = BuildBodyGeometry(geometry);
         Result<void> updated = built ? scene->SetBodyGeometry(bodyHandle_, geometry.View())
                                      : Result<void>::Failure(built.Error());
         if (!updated) {
+            current = false;
             LogContextScope context("World", GetWorld().Name());
             Log::Warning(
                 LogWorld,
@@ -1409,6 +1427,7 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // bUpdateOverlaps 기본 참 — 7.1.11절).
     UpdateOverlaps();
     NotifyNavigationDataChanged();
+    return current;
 }
 
 bool PrimitiveComponent::IsNavigationRelevant() const noexcept {

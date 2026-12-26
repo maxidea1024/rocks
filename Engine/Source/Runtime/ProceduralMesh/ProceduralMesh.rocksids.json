@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ProceduralCollisionConvex::points",
+      "id": "2c08d47e5b9e4cfbb34ee17d5c153614",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshComponent::collisionConvexes_",
+      "id": "cee601763b084c1b928de16a5ef4ea98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshComponent::sections_",
+      "id": "cb5b174c072840f3a2b4830de55a8e76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshComponent::useComplexAsSimpleCollision_",
+      "id": "c20003e805ff4da0ba0b392af355a30d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ProceduralMeshSection::collisionEnabled",
       "id": "8c86855620b0419d8efcf32059fb6230",
       "aliases": [],
@@ -96,6 +124,20 @@
       "kind": "field",
       "name": "rocks::ProceduralMeshVertex::uv3",
       "id": "ca7346b3824641f096df818ed832c8a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralCollisionConvex",
+      "id": "766e5d02749c4bafa49dd23900685982",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshComponent",
+      "id": "ecd4da79c4f34227b8d26f06e6a0a006",
       "aliases": [],
       "retired": false
     },

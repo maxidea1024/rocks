@@ -1,0 +1,184 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Meta/Annotations.h>
+#include <ProceduralMesh/ProceduralCollisionConvex.h>
+#include <ProceduralMesh/ProceduralMeshSection.h>
+#include <ProceduralMesh/ProceduralMeshStreams.h>
+#include <World/Physics/TriangleMeshData.h>
+#include <WorldIntegration/Components/MeshComponent.h>
+
+namespace rocks {
+
+// 게임 코드가 넣은 정점과 삼각형으로 충돌하는 메시 컴포넌트다(UE UProceduralMeshComponent —
+// Docs/Design/DynamicMesh 4장). 메시는 번호가 붙은 구간으로 나뉘고, 구간 번호가 머티리얼 슬롯
+// 번호다. 그리기는 DM4에서 더한다. 그때까지는 충돌만 한다.
+//
+// 충돌: collisionEnabled인 구간의 삼각형이 메시 충돌 하나가 되고, AddCollisionConvexMesh로 넣은
+// 볼록체가 단순 충돌이 된다. 물리로 움직이는 body는 삼각형으로 부딪칠 수 없으므로, 움직이려면
+// 볼록체를 넣는다.
+//
+// 갱신: UpdateMeshSection은 삼각형을 그대로 두고 정점만 바꾼다. 충돌이 켜진 구간의 위치를 바꾸면
+// 충돌 메시와 navmesh도 따라간다. 프레임마다 바꾸는 메시는 SetCanEverAffectNavigation(false)로
+// navmesh 다시 만들기를 끈다. 정점 수나 삼각형이 바뀌면 CreateMeshSection을 쓴다.
+//
+// 값은 World와 함께 저장된다. 네트워크로는 보내지 않는다(UE와 같다).
+//
+// 사용 예(갱도의 벽을 새로 판 모양으로 바꾼다):
+//   auto tunnel = world.AddComponent<ProceduralMeshComponent>(actor);
+//   world.With<ProceduralMeshComponent>(tunnel.Value(), [&](ProceduralMeshComponent& mesh) noexcept
+//   {
+//       ProceduralMeshStreams streams;
+//       streams.positions = wall.positions.View();
+//       streams.normals = wall.normals.View();
+//       return mesh.CreateMeshSection(0, streams, wall.indices.View(), true);
+//   });
+//
+// 오류: 번호가 음수이거나 MaxMaterialSlots 이상이면 InvalidArgument, 없는 구간을 바꾸면 NotFound,
+// 할당 실패 OutOfMemory. 필드 통지를 낼 수 없는 문맥이면 그 오류다. 실패하면 값은 그대로다. 충돌
+// 형상을 만들지 못한 것은 오류가 아니다: 값은 바뀌고 앞 형상이 남으며 Warning으로 알린다.
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS(DisplayName = "Procedural Mesh", Category = "Rendering")
+class ROCKS_PROCEDURALMESH_API ProceduralMeshComponent : public MeshComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ProceduralMeshComponent(Allocator& allocator) noexcept;
+
+    // --- 구간 ---
+
+    // 구간을 만들거나 통째로 바꾼다(UE CreateMeshSection). 번호가 구간 수를 넘으면 사이를 빈
+    // 구간으로 채운다. 만든 구간은 보인다. 배열의 규칙과 오류는 BuildProceduralSection이고, 버린
+    // 삼각형이 있으면 Warning이다.
+    Result<void> CreateMeshSection(int32 index, const ProceduralMeshStreams& streams,
+                                   Span<const uint32> indices,
+                                   bool collisionEnabled = false) noexcept;
+    // 있는 배열만 정점에 덮어쓴다(UE UpdateMeshSection). 배열의 규칙은 UpdateProceduralSection이다.
+    Result<void> UpdateMeshSection(int32 index, const ProceduralMeshStreams& streams) noexcept;
+    // 구간을 빈 기본값으로 되돌린다. 뒤 구간의 번호는 그대로다(UE ClearMeshSection).
+    Result<void> ClearMeshSection(int32 index) noexcept;
+    Result<void> ClearAllMeshSections() noexcept;
+    // 그리기만 끄고 켠다. 충돌은 그대로다(UE와 같다).
+    Result<void> SetMeshSectionVisible(int32 index, bool visible) noexcept;
+    // 없는 번호면 거짓이다.
+    bool IsMeshSectionVisible(int32 index) const noexcept;
+
+    usize NumSections() const noexcept {
+        return sections_.Size();
+    }
+
+    // 없는 번호면 null이다. 다음에 구간을 바꿀 때까지만 쓸 수 있다.
+    const ProceduralMeshSection* MeshSection(int32 index) const noexcept;
+    // 구간을 section의 사본으로 바꾼다(UE SetProcMeshSection). 유한하지 않은 위치와 범위 밖 정점
+    // 번호는 InvalidArgument다. section은 이 컴포넌트의 구간이어도 된다.
+    Result<void> SetMeshSection(int32 index, const ProceduralMeshSection& section) noexcept;
+
+    // --- 볼록 충돌 ---
+
+    // 볼록체를 더한다(UE AddCollisionConvexMesh). 점이 넷보다 적거나 유한하지 않으면
+    // InvalidArgument다.
+    Result<void> AddCollisionConvexMesh(Span<const Vec3> points) noexcept;
+    Result<void> ClearCollisionConvexMeshes() noexcept;
+    // 모두 바꾼다. convexes는 이 컴포넌트의 배열이어도 된다.
+    Result<void> SetCollisionConvexMeshes(Span<const ProceduralCollisionConvex> convexes) noexcept;
+
+    Span<const ProceduralCollisionConvex> CollisionConvexMeshes() const noexcept {
+        return collisionConvexes_.View();
+    }
+
+    // 삼각형을 단순 질의에도 쓴다(기본 참 — UE bUseComplexAsSimpleCollision). 끄면 단순 질의는
+    // 볼록체만 본다.
+    void SetUseComplexAsSimpleCollision(bool enabled) noexcept;
+
+    bool UsesComplexAsSimpleCollision() const noexcept {
+        return useComplexAsSimpleCollision_;
+    }
+
+    // --- 재질 ---
+
+    usize NumMaterials() const noexcept override {
+        return sections_.Size();
+    }
+
+    // 충돌 삼각형이 속한 구간의 번호다(UE GetMaterialFromCollisionFaceIndex). face는
+    // QueryParams::returnFaceIndex를 켠 질의의 HitResult::faceIndex다. 삼각형이 아니면 -1이다.
+    //
+    // 사용 예:
+    //   const int32 section = mesh.SectionFromCollisionFace(hit.faceIndex);
+    //   const SoftObjectRef<MaterialBase>* material = mesh.OverrideMaterial(section);
+    int32 SectionFromCollisionFace(int32 face) const noexcept;
+
+    Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
+
+protected:
+    Result<void> OnRegister() noexcept override;
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    BodyMaterial FallbackBodyMaterial() const noexcept override;
+    Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
+
+private:
+    // 저장하지 않는 구간의 요약이다. 구간 값에서 다시 셀 수 있다.
+    struct SectionState {
+        Vec3 low;
+        Vec3 high;
+        // 정점이 있고 번호와 위치가 온전하다. 아니면 경계·충돌에서 뺀다.
+        bool usable = false;
+    };
+
+    static SectionState MeasureSection(const ProceduralMeshSection& section) noexcept;
+    Result<void> CheckSectionEdit(int32 index) const noexcept;
+    bool HasSection(int32 index) const noexcept;
+    bool IsSectionUsable(usize index) const noexcept;
+    // 충돌 메시에 삼각형을 넣는 구간이면 true다.
+    bool IsCollisionSection(usize index) const noexcept;
+    // 모든 구간의 요약을 다시 센다. 쓸 수 없는 구간과 볼록체는 Error로 남긴다(읽어 온 값).
+    Result<void> MeasureSections() noexcept;
+    // 구간을 넣고 알린다. 실패하면 값은 그대로다.
+    Result<void> PlaceSection(int32 index, ProceduralMeshSection&& section) noexcept;
+    // 구간을 바꾼 뒤 경계·렌더·충돌을 맞추고 알린다.
+    void CommitSections(bool collisionChanged) noexcept;
+    // 볼록체를 바꾼 뒤 충돌을 맞추고 알린다.
+    void CommitConvexes() noexcept;
+    // 충돌 형상을 지금 값으로 다시 만든다.
+    void RefreshCollision() noexcept;
+    // 삼각형은 그대로이고 위치만 바뀐 충돌 메시에 새 정점을 보낸다.
+    void MoveCollisionVertices() noexcept;
+    bool HasWeldedParts() noexcept;
+    Result<void> AppendCollisionVertices(Array<Vec3d>& vertices) const noexcept;
+    // 충돌 구간을 이은 삼각형 메시다. 삼각형이 없으면 null이다. 구간이 바뀔 때까지 같은 것을 준다.
+    Result<SharedPtr<TriangleMeshData>> CollisionTriangles() const noexcept;
+    // sections의 Apply다.
+    void OnSectionsAssigned() noexcept;
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSectionsAssigned", Name = "sections")
+    Array<ProceduralMeshSection> sections_;
+    ROCKS_SETTER(AssignSections, sections_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned", Name = "collisionConvexes")
+    Array<ProceduralCollisionConvex> collisionConvexes_;
+    ROCKS_SETTER(AssignCollisionConvexes, collisionConvexes_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned",
+                   Name = "useComplexAsSimpleCollision", Edit, Category = "Collision",
+                   Help =
+                       "Uses the section triangles for simple collision queries too. Turn it off "
+                       "to answer simple queries with the collision convexes only.")
+    bool useComplexAsSimpleCollision_ = true;
+    ROCKS_SETTER(AssignUseComplexAsSimpleCollision, useComplexAsSimpleCollision_)
+
+    // sections_와 길이가 같다. 리플렉션이 sections_를 바꾸면 비우고, 편집 효과가 다시 센다.
+    ROCKS_NATIVE() Array<SectionState> sectionStates_;
+    // CollisionTriangles의 결과다. 한 번 바꾸는 동안 형상을 여러 번 묻는다.
+    ROCKS_NATIVE() mutable SharedPtr<TriangleMeshData> collisionTriangles_;
+    // body가 지금 삼각형과 다른 앞 형상을 가지고 있다. 정점만 보낼 수 없다.
+    ROCKS_NATIVE() bool bodyShapeStale_ = false;
+    // 정점 보내기가 실패한 채다. 성공할 때까지 다시 알리지 않는다.
+    ROCKS_NATIVE() bool vertexMoveFailed_ = false;
+};
+
+} // namespace rocks

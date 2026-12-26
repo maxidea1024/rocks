@@ -15,6 +15,9 @@ namespace rocks {
 //   ProceduralMeshSection section(allocator);
 //   usize dropped = 0;
 //   if (auto built = BuildProceduralSection(streams, indices, section, dropped); !built) { ... }
+//
+// 저장하는 구간의 상한은 정점과 번호가 각각 1,048,576개(삼각형 349,525개)다. 더 크면 저장할 때
+// 오류다. 실행 중에만 쓰는 구간에는 상한이 없다.
 ROCKS_STRUCT()
 struct ProceduralMeshSection {
     ROCKS_GENERATED_BODY()
@@ -23,10 +26,10 @@ struct ProceduralMeshSection {
         : vertices(allocator), indices(allocator) {
     }
 
-    ROCKS_PROPERTY(Edit, Category = "Section")
+    ROCKS_PROPERTY(Edit, Category = "Section", MaxElements = 1048576)
     Array<ProceduralMeshVertex> vertices;
     // 삼각형마다 정점 번호 셋이다.
-    ROCKS_PROPERTY(Edit, Category = "Section")
+    ROCKS_PROPERTY(Edit, Category = "Section", MaxElements = 1048576)
     Array<uint32> indices;
     // 이 구간의 삼각형을 컴포넌트의 충돌 메시에 넣는다.
     ROCKS_PROPERTY(Edit, Category = "Section",

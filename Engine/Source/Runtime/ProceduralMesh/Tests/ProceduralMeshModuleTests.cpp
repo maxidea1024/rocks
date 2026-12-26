@@ -1,6 +1,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
+#include <ProceduralMesh/ProceduralCollisionConvex.generated.h>
+#include <ProceduralMesh/ProceduralMeshComponent.generated.h>
 #include <ProceduralMesh/ProceduralMeshModule.h>
 #include <ProceduralMesh/ProceduralMeshSection.generated.h>
 #include <ProceduralMesh/ProceduralMeshTangent.generated.h>
@@ -11,7 +13,7 @@
 using namespace rocks;
 namespace procedural_mesh_module_tests_file {
 
-TEST(ProceduralMeshModule_RegistersTheSectionTypes) {
+TEST(ProceduralMeshModule_RegistersItsTypes) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
     ModuleRegistration registration(types, allocator);
@@ -19,6 +21,8 @@ TEST(ProceduralMeshModule_RegistersTheSectionTypes) {
     CHECK(types.Acquire(TypeIdOf<ProceduralMeshTangent>()));
     CHECK(types.Acquire(TypeIdOf<ProceduralMeshVertex>()));
     CHECK(types.Acquire(TypeIdOf<ProceduralMeshSection>()));
+    CHECK(types.Acquire(TypeIdOf<ProceduralCollisionConvex>()));
+    CHECK(types.Acquire(ObjectTypeIdOf<ProceduralMeshComponent>()));
 }
 
 } // namespace procedural_mesh_module_tests_file
