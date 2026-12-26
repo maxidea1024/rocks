@@ -993,7 +993,8 @@ public:
     Result<void> ResetAnimationLayer(Name layer) noexcept;
 
     // 고른 레이어가 로드를 기다리는지다. 함께 바꾸는 것과 바깥 레이어의 로드도 센다. 바깥 레이어를
-    // 로드하는 동안에는 그 안의 것도 바뀌지 않는다.
+    // 로드하는 동안에는 그 안의 것도 바뀌지 않는다. 후처리 그래프를 정할 메시를 기다리는 동안에도
+    // 참이다.
     bool IsAnimationLayerLoadPending(Name layer) const noexcept;
 
     // 마지막으로 고른 그래프다. 로드를 기다리는 것도 준다. 기본 그래프면 null이다.
@@ -1987,8 +1988,9 @@ protected:
                                          usize index) const noexcept;
     // body override 요청(SkeletalMeshBodyOverrides.cpp — 9.9.12절 PH9e13b)이다. Sync는 등록 중
     // 지금 physics asset 사본이 요청한 사본과 다르면 옛 요청을 놓고 새로 요청한다(등록 밖이면
-    // 놓기만). BodyOverrideMaterial은 body index의 받은 값이다(없거나 대기·실패면 nullptr).
-    void SyncBodyOverrides() noexcept;
+    // 놓기만). OnRegister는 isRegistering으로 부른다. BodyOverrideMaterial은 body index의 받은
+    // 값이다(없거나 대기·실패면 nullptr).
+    void SyncBodyOverrides(bool isRegistering = false) noexcept;
     void ReleaseBodyOverrides() noexcept;
     const BodyMaterial* BodyOverrideMaterial(usize body) const noexcept;
     static void OnBodyOverrideReady(const ComponentAssetReady& ready) noexcept;

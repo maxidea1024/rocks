@@ -139,10 +139,14 @@ bool SkeletalMeshComponent::IsAnimationLayerLoadPending(Name layer) const noexce
         return false;
     }
 
-    // 고른 것만 기억하고 자리를 놓았으면 기다리는 로드가 없다.
-    const bool holdsLoads = playback->Role() == SkeletalMeshGraphRole::PostProcess
-                                ? !postProcess_->held.IsNull()
-                                : holdsGraph_;
+    // 고른 것만 기억하고 자리를 놓았으면 기다리는 로드가 없다. 후처리 그래프를 정할 메시가 아직
+    // 오지 않았으면 레이어는 그 뒤에 로드하므로 기다리는 것으로 본다.
+    const auto holdsPostProcess = [&]() noexcept {
+        return !postProcess_->held.IsNull() ||
+               (IsMeshLoadPending() && AllowsPostProcess() && !ChosenPostProcessGraph());
+    };
+    const bool holdsLoads =
+        playback->Role() == SkeletalMeshGraphRole::PostProcess ? holdsPostProcess() : holdsGraph_;
     return holdsLoads && playback->IsLayerPending(layer);
 }
 

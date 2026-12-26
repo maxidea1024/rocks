@@ -203,6 +203,31 @@ TEST(SkeletalMeshPostLoad_WaitsForTheLayer) {
     CHECK(rig.Plays(LayeredPost));
 }
 
+// 후처리 그래프를 정할 메시가 오기 전에 고른 레이어도 기다리는 것으로 본다. 끄면 아니다.
+TEST(SkeletalMeshPostLoad_LayerBeforeTheMesh) {
+    for (const uint64 mesh : {PostMesh, HeroMesh}) {
+        PostLoadRig rig;
+        REQUIRE(rig.ready && rig.Spawn(mesh, rig.hero, rig.recorder));
+        const Name upper = rig.N("PostProcess/Upper");
+        const auto layer = rig.Soft<AnimationGraph>(PoseGraph);
+        const auto isPending = [&]() noexcept {
+            return rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+                return c.IsAnimationLayerLoadPending(upper);
+            });
+        };
+        REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+            return c.IsMeshLoadPending() && c.SetAnimationLayer(upper, layer).IsOk();
+        }));
+        CHECK(isPending());
+        REQUIRE(rig.Enable(false));
+        CHECK(!isPending());
+        REQUIRE(rig.Enable(true));
+        CHECK(isPending());
+        REQUIRE(rig.Settle());
+        CHECK(!isPending());
+    }
+}
+
 // 할당에 실패해도 주 재생은 계속되고, 다음에 다시 넣으면 돈다.
 TEST(SkeletalMeshPostLoad_AllocationFailures) {
     PostLoadRig rig;
