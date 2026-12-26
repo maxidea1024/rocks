@@ -215,6 +215,14 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
 
     // usage가 parameterMap 판정보다 먼저다(6.12.7절 — 번역기 상수·즉시 상수 Input).
     const auto inputUsage = static_cast<PlumeInputUsage>(usage.Value());
+    // 포트 타입 Input은 Parameter usage만 받는다(UE도 DI는 Parameter Input만 등록한다 — 9.8.3절
+    // 원소 자리 1). 다른 usage의 먼저 오는 메시지보다 앞선다.
+    if (IsPortType(type.type) && inputUsage != PlumeInputUsage::Parameter) {
+        ReportType(PlumeCompileMessageCode::UnsupportedType, graphNode.id, output->key, type.type);
+        AddOutput(node, output->key, ErrorValue());
+        return true;
+    }
+
     if (inputUsage == PlumeInputUsage::TranslatorConstant) {
         AddOutput(node, output->key,
                   TranslatorConstantValue(node, nameText.Value(), type, graphNode.id, output->key));
@@ -264,7 +272,20 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
         return true;
     }
 
-    // 맨 위(호출 틀 밖) dataPort Input은 PU8 전 막힌 포트 마커다(06.12.19절 PUD112). 컴파일
+    // 포트 타입 Input(9.8.3절 원소 자리 1·2): 피호출 노출 매개변수는 호출 핀 값, 그 밖(단계·이미터
+    // 틀의 모든 Input, 호출 틀의 노출 안 된·아는 이름 Input)은 Node 원소다. 컴파일 상수·모은 이름
+    // 기록보다 먼저다.
+    if (IsPortType(type.type)) {
+        if (parameter) {
+            return LowerFunctionInput(node, caller, name.Value(), type, required.Value(),
+                                      defaultBytes.Value());
+        }
+
+        AddOutput(node, output->key, NodePortValue(node, name.Value(), type.type));
+        return true;
+    }
+
+    // 맨 위(호출 틀 밖) 일반 dataPort Input은 막힌 포트 마커다(06.12.19절 PUD112). 컴파일
     // 상수·모은 이름 기록보다 먼저다. 피호출 매개변수(모듈의 숨은 노출 LatheCurve 등)는 호출 핀
     // 값이라(LowerFunctionInput) 메시지는 피호출이 그 매개변수를 읽을 때 호출 자리 하나다.
     if (!parameter && IsDataPort(type.type)) {
@@ -416,8 +437,13 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
                                                 bool entry) noexcept {
     const Guid id = GraphNodeOf(node).id;
     const bool mapFailed = values_[map].IsError();
-    // 데이터 포트 맵 읽기는 PU8 전에는 메시지 없는 막힌 포트 마커다(subject 별칭 전 변수 이름 —
-    // 06.12.19절 PUD112). 기본값·사슬 읽기보다 먼저다: 포트 class가 없어 값을 만들 수 없고(조용히
+    // 구체 포트 타입 맵 읽기는 숫자 읽기 길보다 먼저다(9.8.4절 읽기 — UE HandleParameterRead 차례).
+    if (IsPortType(type.type)) {
+        return PortMapRead(node, key, type.type, defaultPin, use, map);
+    }
+
+    // 일반 데이터 포트 맵 읽기는 PU8 전에는 메시지 없는 막힌 포트 마커다(subject 별칭 전 변수 이름
+    // — 06.12.19절 PUD112). 기본값·사슬 읽기보다 먼저다: 포트 class가 없어 값을 만들 수 없고(조용히
     // 0을 쓰지 않는다), 소비 자리가 막는다. 기본값 연결 결함(Failed)은 이미 보고했다. 별칭·기본값
     // 모드 진단은 포트 값이 생기는 PU8 몫이다(지금 마커는 소비 자리에서 늘 메시지가 난다).
     if (IsDataPort(type.type)) {
@@ -623,7 +649,9 @@ bool PlumeScriptTranslator::LowerMapSet(uint32 node) noexcept {
         // static 타입 쓰기는 static 값이어야 하고(InputValue가 StaticNotResolved를 낸다) 사슬에
         // static으로 남는다(static 값 전파 — 6.12.7절). 이름은 별칭을 푼 이름이다.
         const PlumePinTypeRef type = PlumePinTypeOf(pin.type);
-        const uint32 value = InputValue(node, pin.key, type);
+        // 포트 타입 값 핀은 포트 값 통로로 받는다(연결 없음은 PortValueMissing — 9.8.2절).
+        const uint32 value = IsPortType(type.type) ? InputPortValue(node, pin.key, type.type, false)
+                                                   : InputValue(node, pin.key, type);
         const Name name = AliasName(node, pin.key, id, pin.key);
         if (name.IsNone()) {
             continue;
@@ -651,9 +679,15 @@ bool PlumeScriptTranslator::LowerOutput(uint32 node) noexcept {
         }
 
         for (const nodegraph::PinDescriptor& pin : Pins(node)) {
-            if (pin.direction == nodegraph::PinDirection::Input) {
-                AddOutput(node, pin.key, InputValue(node, pin.key, PlumePinTypeOf(pin.type)));
+            if (pin.direction != nodegraph::PinDirection::Input) {
+                continue;
             }
+
+            // 포트 타입 출력은 포트 값을 그대로 돌려준다(9.8.2절 받는 통로).
+            const PlumePinTypeRef type = PlumePinTypeOf(pin.type);
+            AddOutput(node, pin.key,
+                      IsPortType(type.type) ? InputPortValue(node, pin.key, type.type, false)
+                                            : InputValue(node, pin.key, type));
         }
 
         return true;

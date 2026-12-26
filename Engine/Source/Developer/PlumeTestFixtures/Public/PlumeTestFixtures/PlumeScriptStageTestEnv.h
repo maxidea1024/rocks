@@ -61,9 +61,9 @@ inline Guid StageEmitterRef(ScriptDoc& doc, Guid emitter, PlumeScriptRole role) 
     return doc.Add(PlumeNodeKind::EmitterRef, properties);
 }
 
-// front의 맵 출력(frontPin) → refs 차례 → output 사슬을 잇는다.
-inline void StageChain(ScriptDoc& doc, Guid front, StringView frontPin,
-                       std::initializer_list<Guid> refs, Guid output) noexcept {
+// front의 맵 출력(frontPin) → refs 차례 → output 사슬을 잇는다(refs 수가 실행 때 정해지는 판).
+inline void StageChainSpan(ScriptDoc& doc, Guid front, StringView frontPin, Span<const Guid> refs,
+                           Guid output) noexcept {
     Guid from = front;
     StringView fromPin = frontPin;
     for (const Guid ref : refs) {
@@ -73,6 +73,12 @@ inline void StageChain(ScriptDoc& doc, Guid front, StringView frontPin,
     }
 
     doc.Connect(from, fromPin, output, "Source");
+}
+
+// front의 맵 출력(frontPin) → refs 차례 → output 사슬을 잇는다.
+inline void StageChain(ScriptDoc& doc, Guid front, StringView frontPin,
+                       std::initializer_list<Guid> refs, Guid output) noexcept {
+    StageChainSpan(doc, front, frontPin, Span<const Guid>(refs.begin(), refs.size()), output);
 }
 
 // map → refs → 시스템 단계 출력이다. 출력 노드 id다.

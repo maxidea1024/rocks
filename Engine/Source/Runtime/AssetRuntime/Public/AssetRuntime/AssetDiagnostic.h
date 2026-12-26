@@ -465,6 +465,15 @@ enum class AssetDiagnosticCode : uint16 {
     // 가장 거친 단계의 cluster가 지나치게 많이 남았다. 떨어진 조각이 많아 멀리서도 삼각형이 줄지
     // 않는 메시다(setting = cluster 수).
     PolyteUnreducible,
+    // Plume 포트 객체 쿠킹(Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.6절 PU8c2):
+    // 실행이 쓰는 노드의 기본값 표 원소가 규칙을 어겼다(PlumePortDefaultInvalid — 오류, detail =
+    // PlumePortDefaultIssueKind 값, related = 주인 에셋 id — 이미터 사본이면 slot id), User 포트
+    // 매개변수 객체가 없거나 class가 다르다(PlumeUserPortParameterInvalid — 오류, detail 1 = null,
+    // 2 = class 다름), 실행이 쓰지 않는 시스템·이미터 표 원소가 규칙을 어겼다
+    // (PlumePortDefaultUnused — 경고, setting = PlumePortDefaultIssueKind 값).
+    PlumePortDefaultInvalid,
+    PlumeUserPortParameterInvalid,
+    PlumePortDefaultUnused,
     // 쿠킹 게시(Docs/Design/SparksRelease.ko.md 4.2절 — 오류): PrimaryAsset이나 prefab이 Hard
     // 의존으로 함께 상주시키는 패키지 크기의 합이 프로파일 hardDependencyBudgetKb를 넘었다(asset =
     // 그 에셋, related = 폐포에서 가장 큰 에셋 — 크기와 목록은 로그).

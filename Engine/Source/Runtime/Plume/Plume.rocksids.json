@@ -10,6 +10,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ColorCurvePort::alphaCurve",
+      "id": "07fb5c4ffca94ce5a45cb350b63c7c3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::blueCurve",
+      "id": "e68dd93647694824b415ae2f2df5b3b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::greenCurve",
+      "id": "d44f4ea4b80d4784bfa7e7678bd91aff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::redCurve",
+      "id": "7dbe940aede2472baf840cf286301a4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePort::curve",
+      "id": "905ae91f0fcd43d5949b18a86387e36a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::exposeCurve",
+      "id": "8ed05d24bd984545936a2389c10f761b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::exposedName",
+      "id": "621336178b6146c0a3e3d26d75b4fe66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::lut",
+      "id": "5e5b0b71596b4bbda60afeaf31e13d8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::optimizeLut",
+      "id": "11ca9c7dc0874930a05ce20aa17324f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::optimizeThreshold",
+      "id": "9cfdfa722e9d49869f7a43a6e6fd4cf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::overrideOptimizeThreshold",
+      "id": "c6dda3ddf1fc41038ff78992e0757e08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::useLut",
+      "id": "e03d3763104443d3a648b06992c6db23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeAssetVersion::id",
       "id": "5a802ccfd76946e1970876f5e1847bcc",
       "aliases": [],
@@ -159,6 +243,48 @@
       "kind": "field",
       "name": "rocks::PlumeCookOptions::trimAttributesOnCook",
       "id": "d6f3583426bb44e8acbc46e74d2ce22a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::invTimeRange",
+      "id": "ec46a67f3e614402b29591835d91b0a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::maxTime",
+      "id": "c46b3887ae5b40ccbe91074d7cc10315",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::minTime",
+      "id": "45a3440ad99a404a93f918ceef0f5e46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::samplesMinusOne",
+      "id": "c18f7add4e1945c9b061f7854394919f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::sourceHash",
+      "id": "054f6887698840d0ae387cfb1bf14b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::values",
+      "id": "3b031ada6fe24517aeba79419b7afcf9",
       "aliases": [],
       "retired": false
     },
@@ -430,6 +556,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::portDefaults",
+      "id": "effefcf53bf048d8b787d8437a53d4a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeEmitterVersion::preAllocationCount",
       "id": "c95073189fe14f2bb20ad22bbb167a96",
       "aliases": [],
@@ -537,6 +670,20 @@
       "kind": "field",
       "name": "rocks::PlumeEventHandler::updateInitialValues",
       "id": "9328907a41f84a5eafbdd7e4455b6fac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeGraphPortDefault::node",
+      "id": "9645c3bf08c84a81857c9c26d2beb8f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeGraphPortDefault::port",
+      "id": "4270acf33b3b4ee783b16acbd300d9ac",
       "aliases": [],
       "retired": false
     },
@@ -1417,6 +1564,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumePortSpecifierValue::key",
+      "id": "37b7032065bf4f2baf02531a14ec8310",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumePortSpecifierValue::value",
+      "id": "938e3516550744129e71b2b16e6fa725",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeRecording::attributeCaptureMode",
       "id": "cf72ef298710453e8949783ea878cc57",
       "aliases": [],
@@ -2180,6 +2341,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeScriptVersion::portDefaults",
+      "id": "03fd3cfa1dc7461b8f63837ce902d3a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeScriptVersion::providedDependencies",
       "id": "113b09d7e1ce478aa7d6cc32dd59e79c",
       "aliases": [],
@@ -2691,6 +2859,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSystem::portDefaults",
+      "id": "9635f9dad7204d1eac8a2e428d9723f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::portObjects",
+      "id": "06812b0bfc3e420bb6beedd3818e3acc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSystem::randomSeed",
       "id": "818ef393deed42a490bd10f1c1cf824d",
       "aliases": [],
@@ -2802,9 +2984,93 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::Vector2CurvePort::xCurve",
+      "id": "18934eec7f7a44d388619d2616ff8c54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector2CurvePort::yCurve",
+      "id": "3ffd8f46f0b04f4d88a341005acdce16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::wCurve",
+      "id": "87cb030d20b9453db95a4ba57e6fb10e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::xCurve",
+      "id": "719eb187c3ae4b4d8fadbc0a903253f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::yCurve",
+      "id": "78bee06ea04848889f183babaccd2266",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::zCurve",
+      "id": "e7a877f85b7c4cc190c17760bfd3b061",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorCurvePort::xCurve",
+      "id": "ac335f354f2d475698e2e0ce4dca8bdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorCurvePort::yCurve",
+      "id": "7ac586d9686c4ad28c95e3c5c668913d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorCurvePort::zCurve",
+      "id": "d4e9b7ba738c4e0b80d51d299cfced90",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AnalyticEmitterTemplate",
       "id": "b06b2c5749a048f9a2d4a5b3e2890c72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ColorCurvePort",
+      "id": "051b7b81a87042e5b3f832e70f5c75d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CurvePort",
+      "id": "aec236765168491b9372f9c5b0a45cf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CurvePortBase",
+      "id": "d7a676a000cb4e4292c12487f0088772",
       "aliases": [],
       "retired": false
     },
@@ -2880,6 +3146,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeCurveLut",
+      "id": "f140748ca0e1416e9871422d12726acd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeCutoutOpacitySource",
       "id": "c66bdf86323e45caaf70b4241f23d767",
       "aliases": [],
@@ -2889,6 +3162,13 @@
       "kind": "type",
       "name": "rocks::PlumeCutoutVertexCount",
       "id": "f76ad8b2bda24819997f615c8b703ff0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeDataPort",
+      "id": "5ea94e08522a42f683d0c7ddd6555a49",
       "aliases": [],
       "retired": false
     },
@@ -2938,6 +3218,13 @@
       "kind": "type",
       "name": "rocks::PlumeGpuTranslucentLatency",
       "id": "eec115055b67472188be9096fa5e6180",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeGraphPortDefault",
+      "id": "1765dfb55e3c4938bb2da8b83d483bf5",
       "aliases": [],
       "retired": false
     },
@@ -3141,6 +3428,20 @@
       "kind": "type",
       "name": "rocks::PlumePixelCoverageMode",
       "id": "21c1aaea0c1840f59494a488cd49fc65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumePortDefaultObjects",
+      "id": "eef23234ea9c4b61b682e38a718b9a50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumePortSpecifierValue",
+      "id": "f416bc8aa8ff4c298b39421f33d898ea",
       "aliases": [],
       "retired": false
     },
@@ -3400,6 +3701,27 @@
       "kind": "type",
       "name": "rocks::PlumeWarmup",
       "id": "1cd98edaaec246eb9aadc7b15174b986",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Vector2CurvePort",
+      "id": "12c452246aa64e719b182f598a267c9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Vector4CurvePort",
+      "id": "87230be9eb8b4c07ad52f784af5ccc00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VectorCurvePort",
+      "id": "f065f1f95c9d48118126ae6809d71b4a",
       "aliases": [],
       "retired": false
     }

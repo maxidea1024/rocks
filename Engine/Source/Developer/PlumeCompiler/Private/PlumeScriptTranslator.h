@@ -44,12 +44,18 @@
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 #include <Plume/PlumeDataSetLayout.h>
+#include <Plume/PlumePortArgument.h>
+#include <Plume/PlumePortClassDesc.h>
+#include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortSpecifierValue.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeTypeId.h>
 #include <PlumeCompiler/PlumeLinkSlotEntry.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompileTag.h>
+#include <PlumeCompiler/PlumeCompiledExternal.h>
 #include <PlumeCompiler/PlumeCompiledParameter.h>
+#include <PlumeCompiler/PlumeCompiledPort.h>
 #include <PlumeCompiler/PlumeCompiledScriptEvent.h>
 #include <PlumeCompiler/PlumeCompiledUniform.h>
 #include <PlumeCompiler/PlumeIrBuilder.h>
@@ -191,6 +197,16 @@ public:
     // 이름 글이다(빌린 view — lease가 살아 있는 동안). 찾지 못하면 빈 문자열이다.
     StringView NameText(Name name, NameLease& lease) const noexcept;
 
+    // 데이터 포트 원소 테이블(값이 처음 생긴 차례)과 외부 함수 선언 테이블(IR 선언 차례)이다
+    // (Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md 9.8.3·9.8.6절).
+    Array<PlumeCompiledPort>& Ports() noexcept {
+        return ports_;
+    }
+
+    Array<PlumeCompiledExternal>& Externals() noexcept {
+        return externals_;
+    }
+
 private:
     void ReportName(PlumeCompileMessageCode code, Guid node, Name pin, Name subject) noexcept;
     void ReportType(PlumeCompileMessageCode code, Guid node, Name pin, PlumeTypeId type) noexcept;
@@ -307,7 +323,64 @@ private:
     uint32 MakeMap(uint32 head) noexcept;
     // PU8 전 dataPort 값이다(막힌 포트 마커 — subject는 변수·입력 이름, 06.12.19절 PUD112).
     uint32 MakeBlockedPort(PlumeTypeId type, Name subject) noexcept;
-    // 데이터 포트 타입인가(포트 읽기·포트 함수는 PU7·PU8이다).
+
+    // 데이터 포트(PlumeScriptTranslatorPorts.cpp — 09.8.2–9.8.6절).
+    // type이 구체 포트 타입(포트 등록표에 class가 있음)인가. 내장 dataPort는 아니다.
+    static bool IsPortType(PlumeTypeId type) noexcept;
+    // 포트 값(원소 번호 port)과 Missing 마커(subject 변수 이름)다.
+    uint32 MakePortValue(PlumeTypeId type, uint32 port) noexcept;
+    uint32 MakeMissingPort(PlumeTypeId type, Name subject) noexcept;
+    // 마커를 소비한 자리의 메시지 하나다(Blocked → UnsupportedFeature, Missing → PortValueMissing).
+    void ReportPortMarker(Guid node, Name pin, const FrontValue& value) noexcept;
+    // 포트 값을 받는 통로다(9.8.2절): 연결 값이 같은 타입 포트 값이면 그 값, 마커면 메시지와 오류
+    // 값, 연결이 없으면 member(포트 함수 호출 멤버 핀)는 PortCallUnbound, 아니면 PortValueMissing.
+    uint32 InputPortValue(uint32 node, Name pin, PlumeTypeId type, bool member) noexcept;
+    // 원소를 붙인다(상한이면 ScriptTooLarge 한 번 — FrontNone). baseName이 겹치면 "#n"을 붙인다.
+    uint32 AddPort(PlumeCompiledPort&& port, StringView baseName, Guid node, Name pin) noexcept;
+    bool PortNameTaken(StringView text) const noexcept;
+    // node 틀의 이미터 이름(sourceEmitter)이다(없으면 None).
+    Name FrameEmitterName(uint32 node) noexcept;
+    // Plume.Input 노드 node(이름 name)의 Node 원소 값이다(같은 근원이면 그 원소 — 9.8.3절).
+    uint32 NodePortValue(uint32 node, Name name, PlumeTypeId type) noexcept;
+    // text가 Parameter 원소의 mapRead인가(숫자 외부 읽기와의 TypeMismatch 검사).
+    bool PortParameterNamed(StringView text) const noexcept;
+    // 외부 이름 읽기 mapRead의 Parameter 원소 값이다.
+    uint32 ParameterPortValue(uint32 node, Name mapRead, PlumeTypeId type, Guid id,
+                              Name pin) noexcept;
+    // 외부 이름 포트 읽기(9.8.4절 읽기 2)면 참이고 out이 값이다.
+    bool PortExternalRead(uint32 node, Name name, PlumeTypeId type, Guid id, Name pin,
+                          uint32& out) noexcept;
+    // 사슬 쓰기 값을 포트 읽기 값으로 받는다(타입 검사 — 9.8.4절 읽기 3).
+    uint32 PortChainValue(uint32 value, PlumeTypeId type, Guid id, Name pin, Name name) noexcept;
+    // 포트 타입 MapGet 출력 값이다(9.8.4절 읽기 1–5).
+    uint32 PortMapRead(uint32 node, Name key, PlumeTypeId type, Name defaultPin,
+                       FrontDefaultUse use, uint32 map) noexcept;
+    uint32 PortBindingRead(uint32 node, uint32 frame, const PlumeCompileVariable& variable,
+                           PlumeTypeId type, uint32 head, Guid id, Name pin) noexcept;
+    // 포트 타입 MapGet 출력의 기본값 분류다(9.8.4절 기본값 분류 2–5).
+    FrontDefaultUse ClassifyPortDefault(uint32 node, Name key, Name name, StringView text,
+                                        uint32 head, bool mapFailed) noexcept;
+    // 포트 함수 호출 노드 핀 대조(9.8.5절 검사 9)다. 어긋나면 메시지를 남기고 거짓이다.
+    bool PortPinsMatch(uint32 node, const PlumePortClassDesc& desc,
+                       const PlumePortFunction& function, PlumeTypeId portType) noexcept;
+    // 선언 열쇠(원소·함수·specifier)의 선언 번호다(상한이면 ScriptTooLarge 한 번 — FrontNone).
+    uint32 FindOrAddExternal(uint32 port, const PlumePortFunction& function,
+                             Span<const PlumePortSpecifierValue> specifiers,
+                             Span<const PlumeIrType> inputs, Span<const PlumeIrType> outputs,
+                             Guid node) noexcept;
+    bool ReadPortSpecifiers(uint32 node, const PlumePortFunction& function,
+                            nodegraph::NodePropertyList& list,
+                            Array<PlumePortSpecifierValue>& out) noexcept;
+    // 연결 없는 서명 입력 값이다(저장 값 → 서술 기본값 → 0 — 9.8.5절 검사 11).
+    uint32 PortArgumentValue(uint32 node, const PlumePortArgument& argument, PlumeTypeId type,
+                             Name key) noexcept;
+    // 포트 함수 호출 노드를 낮춘다(9.8.5절 검사 1–14).
+    bool LowerPortCall(uint32 node) noexcept;
+    // 커밋한 사슬의 주 이름공간 포트 쓰기를 원소 mapWrites에 담는다(9.8.4절 쓰기). 할당 실패면
+    // 거짓.
+    bool NotePortWrites(uint32 head) noexcept;
+    // 데이터 포트 타입 class인가(내장 dataPort와 구체 포트 모두). 구체 포트(IsPortType)는 먼저 포트
+    // 값 길로 가므로 이 판정에 남는 것은 내장 dataPort의 막힌 포트 마커 길이다(PUD112·9.8.2절).
     static bool IsDataPort(PlumeTypeId type) noexcept;
     uint32 ZeroValue(PlumePinTypeRef type, Guid node, Name pin) noexcept;
     uint32 BytesValue(PlumePinTypeRef type, Span<const uint8> bytes, Guid node, Name pin) noexcept;
@@ -975,6 +1048,11 @@ private:
     // link 자리 uniform(uniforms_ 번호)이다.
     Array<PlumeLinkSlotEntry> linkSlots_;
     Array<PlumeCompiledParameter> parameters_;
+    // 데이터 포트 원소·외부 함수 선언 테이블과 상한을 알렸는가(9.8.3·9.8.6절).
+    Array<PlumeCompiledPort> ports_;
+    Array<PlumeCompiledExternal> externals_;
+    bool portsTooLarge_ = false;
+    bool externalsTooLarge_ = false;
     // parameters_와 같은 자리의 값 번호다.
     Array<uint32> parameterValues_;
     // 데이터셋 1에 늘린 float·int32 입력 수다(다음 매개변수 열의 시작).

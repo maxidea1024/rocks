@@ -69,18 +69,18 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
       instance_(TranslatorStageContext(request.role) != PlumeScriptContext::Particle),
       event_(request.role == PlumeScriptRole::ParticleEvent), calledNames_(allocator),
       loweredEmitters_(allocator), messages_(allocator), uniforms_(allocator),
-      uniformValues_(allocator), linkSlots_(allocator), parameters_(allocator),
-      parameterValues_(allocator), written_(allocator), read_(allocator), missing_(allocator),
-      storedBytes_(allocator), chainWritten_(allocator), staticWritten_(allocator),
-      compileTags_(allocator), compileTagsEditorOnly_(allocator), eventsWritten_(allocator),
-      eventWriteNames_(allocator), eventsRead_(allocator), eventWrites_(allocator),
-      eventValues_(allocator), spawnTouched_(allocator), spawnDeferred_(allocator),
-      attributes_(allocator), frames_(allocator), nodes_(allocator), outputs_(allocator),
-      values_(allocator), components_(allocator), entries_(allocator), implicit_(allocator),
-      moduleAliased_(allocator), defaultSites_(allocator), ignoredDefaults_(allocator),
-      stack_(allocator), codeVariables_(allocator), codeMapWrites_(allocator), codeWork_(allocator),
-      codeValues_(allocator), codePinNames_(allocator), history_(allocator), walked_(allocator),
-      walkTouches_(allocator) {
+      uniformValues_(allocator), linkSlots_(allocator), parameters_(allocator), ports_(allocator),
+      externals_(allocator), parameterValues_(allocator), written_(allocator), read_(allocator),
+      missing_(allocator), storedBytes_(allocator), chainWritten_(allocator),
+      staticWritten_(allocator), compileTags_(allocator), compileTagsEditorOnly_(allocator),
+      eventsWritten_(allocator), eventWriteNames_(allocator), eventsRead_(allocator),
+      eventWrites_(allocator), eventValues_(allocator), spawnTouched_(allocator),
+      spawnDeferred_(allocator), attributes_(allocator), frames_(allocator), nodes_(allocator),
+      outputs_(allocator), values_(allocator), components_(allocator), entries_(allocator),
+      implicit_(allocator), moduleAliased_(allocator), defaultSites_(allocator),
+      ignoredDefaults_(allocator), stack_(allocator), codeVariables_(allocator),
+      codeMapWrites_(allocator), codeWork_(allocator), codeValues_(allocator),
+      codePinNames_(allocator), history_(allocator), walked_(allocator), walkTouches_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);
@@ -633,22 +633,32 @@ bool PlumeScriptTranslator::PeekStatic(uint32 node, Name pin, int32& out) noexce
 
 uint32 PlumeScriptTranslator::InputValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept {
     const uint32 value = ForwardValue(node, pin, type);
-    if (value == FrontNone || !values_[value].IsBlockedPort()) {
+    if (value == FrontNone) {
         return value;
     }
 
-    // 막힌 포트 마커를 소비하는 자리다(포트 호출은 입력을 따라가기 전에 막는다 — PUD112).
-    ReportName(PlumeCompileMessageCode::UnsupportedFeature, GraphNodeOf(node).id, pin,
-               values_[value].blockedPort);
-    return ErrorValue();
+    // 포트 마커를 소비하는 자리다(포트 호출은 InputPortValue로 받는다 — 9.8.2절, PUD112).
+    if (values_[value].IsBlockedPort()) {
+        ReportPortMarker(GraphNodeOf(node).id, pin, values_[value]);
+        return ErrorValue();
+    }
+
+    // 포트는 선택·계산 대상이 아니다(Select·If·Op·Convert·코드 노드 — 9.8.2절 그 밖의 소비).
+    if (values_[value].IsPort()) {
+        ReportType(PlumeCompileMessageCode::UnsupportedType, GraphNodeOf(node).id, pin,
+                   values_[value].type);
+        return ErrorValue();
+    }
+
+    return value;
 }
 
 uint32 PlumeScriptTranslator::ForwardValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept {
     const FrontSource source = ResolveSource(node, pin);
     const uint32 value = SourceValue(source, type);
     if (value == FrontNone || values_[value].IsError() || values_[value].IsBlockedPort() ||
-        !type.type.IsValid() || type.type == PlumeTypes::GenericNumeric ||
-        type.type == PlumeTypes::Wildcard) {
+        values_[value].IsPort() || !type.type.IsValid() ||
+        type.type == PlumeTypes::GenericNumeric || type.type == PlumeTypes::Wildcard) {
         return value;
     }
 

@@ -1297,6 +1297,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeCutoutDegenerateHull";
     case AssetDiagnosticCode::PlumeMeshLodBindingUnresolved:
         return "PlumeMeshLodBindingUnresolved";
+    case AssetDiagnosticCode::PlumePortDefaultInvalid:
+        return "PlumePortDefaultInvalid";
+    case AssetDiagnosticCode::PlumeUserPortParameterInvalid:
+        return "PlumeUserPortParameterInvalid";
+    case AssetDiagnosticCode::PlumePortDefaultUnused:
+        return "PlumePortDefaultUnused";
     case AssetDiagnosticCode::InvalidAnimationComposition:
         return "InvalidAnimationComposition";
     case AssetDiagnosticCode::AnimationCompositionNotPlayable:
@@ -1483,6 +1489,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::PolyteTooManyMaterials:
     case AssetDiagnosticCode::PolyteTooLarge:
     case AssetDiagnosticCode::PolyteUnreducible:
+    case AssetDiagnosticCode::PlumePortDefaultUnused:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

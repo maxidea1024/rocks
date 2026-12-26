@@ -16,6 +16,7 @@ public sealed class Plume : EngineModuleRules
     // editor-only graph document fields of the scripts and emitters (the same as SoundGraph), Localization for the display Text fields
     // (category, description, keywords and change notes), Material for the renderer material references (MaterialBase) and
     // Texture for the cutout and material texture parameters (10-Renderers/10.12-Pu6SpriteRenderer.ko.md, decision PUD199) and Mesh for the
-    // mesh renderer static mesh references (10-Renderers/10.14-Pu7RibbonMeshLight.ko.md, decision PUD216).
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "PlumeVm", "AssetRuntime", "NodeGraph", "Localization", "Material", "Texture", "Mesh"];
+    // mesh renderer static mesh references (10-Renderers/10.14-Pu7RibbonMeshLight.ko.md, decision PUD216) and Curves for the curve
+    // port keys (09-DataPorts/09.11-Pu8eCurvePorts.ko.md, TangentCurve).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "PlumeVm", "AssetRuntime", "NodeGraph", "Localization", "Material", "Texture", "Mesh", "Curves"];
 }

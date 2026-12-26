@@ -503,6 +503,9 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooManyMaterials));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooLarge));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteUnreducible));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultInvalid));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeUserPortParameterInvalid));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultUnused));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::HardDependencyBudgetExceeded));
 }
 } // namespace package_load_tests_file

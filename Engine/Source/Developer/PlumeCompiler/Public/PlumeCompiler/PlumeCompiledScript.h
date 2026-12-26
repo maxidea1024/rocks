@@ -3,9 +3,13 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
 #include <Plume/PlumeDataSetLayout.h>
+#include <Plume/PlumeScriptRole.h>
+#include <Plume/PlumeUniformSource.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompileTag.h>
+#include <PlumeCompiler/PlumeCompiledExternal.h>
 #include <PlumeCompiler/PlumeCompiledParameter.h>
+#include <PlumeCompiler/PlumeCompiledPort.h>
 #include <PlumeCompiler/PlumeCompiledScriptEvent.h>
 #include <PlumeCompiler/PlumeCompiledUniform.h>
 #include <PlumeCompiler/PlumeCompiledVmScript.h>
@@ -14,8 +18,6 @@
 #include <PlumeCompiler/PlumeLinkSlotEntry.h>
 #include <PlumeCompiler/PlumeMissingAttribute.h>
 #include <PlumeCompiler/PlumeStaticVariableWrite.h>
-#include <Plume/PlumeScriptRole.h>
-#include <Plume/PlumeUniformSource.h>
 
 // 단계 스크립트 컴파일 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
 // - role: 요청 역할이다. 보간 생성 link 결과는 ParticleSpawnInterpolated다(08.18.3절).
@@ -48,6 +50,10 @@
 // - staticVariablesWritten: 커밋한 맵 사슬이 주 데이터셋 이름(시스템·이미터 단계는 System.·
 //   풀린 이미터 이름, 입자 단계는 Particles.)에 static 타입 쓰기로 쓴 값이다(이름 byte 차례,
 //   이름마다 하나 — 10.17.2절). 한 이름에 값이 둘 이상이면 StaticVariableInconsistent Error다.
+// - ports·externals: 데이터 포트 원소 테이블과 IR 외부 함수 선언 테이블이다
+//   (Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md 9.8.3·9.8.6절). externals는 ir 외부
+//   함수 선언과 같은 차례·같은 수이고 externals[i].port == ir.External(i).portSlot이다. 실패하면
+//   둘 다 빈다. 보간 생성 link 결과는 합친 테이블이다(9.8.7절).
 //
 // 사용 예:
 //   auto compiled = CompilePlumeScript(request);
@@ -86,6 +92,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     Array<PlumeCompiledScriptEvent> eventsWritten;
     Array<PlumeCompiledScriptEvent> eventsRead;
     Array<PlumeStaticVariableWrite> staticVariablesWritten;
+    Array<PlumeCompiledPort> ports;
+    Array<PlumeCompiledExternal> externals;
 };
 
 } // namespace rocks

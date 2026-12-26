@@ -2,6 +2,7 @@
 
 #include <Ai/Eqs/EqsTestPawn.h>
 #include <Ai/Eqs/EqsTestSubsystem.h>
+#include <Base/Compiler.h>
 #include <Gameplay/Character.generated.h>
 #include <Gameplay/Components/CharacterMovementComponent.h>
 #include <Platform/Atomics.h>
