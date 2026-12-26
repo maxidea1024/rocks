@@ -43,9 +43,13 @@ bool IsTriangle(Span<const uint32> corners) noexcept {
     return corners[0] != corners[1] && corners[1] != corners[2] && corners[2] != corners[0];
 }
 
+// 남는 삼각형이 하나라도 있는지다. 두 꼭짓점의 자리가 같은 삼각형은 정적 메시 빌드가 지운다.
 bool HasTriangles(const ProceduralMeshSection& section) noexcept {
     for (usize first = 0; first < section.indices.Size(); first += 3) {
-        if (IsTriangle(section.indices.View().Slice(first, 3))) {
+        const Vec3& a = section.vertices[section.indices[first]].position;
+        const Vec3& b = section.vertices[section.indices[first + 1]].position;
+        const Vec3& c = section.vertices[section.indices[first + 2]].position;
+        if (a != b && b != c && c != a) {
             return true;
         }
     }
@@ -342,6 +346,18 @@ Result<void> ReadStaticMeshDraft(const ProceduralMeshComponent& component,
     Array<MeshDiagnostic> warnings(draft.mesh.GetAllocator());
     if (auto sanitized = SanitizeMeshSource(draft.mesh, {}, warnings); !sanitized) {
         return sanitized;
+    }
+
+    if (!warnings.IsEmpty()) {
+        uint64 values = 0;
+        for (const MeshDiagnostic& warning : warnings) {
+            values += warning.count;
+        }
+
+        Log::Warning(LogEditorProceduralMesh,
+                     "{Count} vertex values of the procedural mesh are not finite or are out of "
+                     "range. Values that are not finite were replaced in the static mesh",
+                     values);
     }
 
     draft.complexAsSimple = component.UsesComplexAsSimpleCollision();

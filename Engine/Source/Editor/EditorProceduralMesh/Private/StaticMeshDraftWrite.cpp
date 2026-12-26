@@ -134,6 +134,8 @@ StaticMeshSourceLod MakeLod(Allocator& allocator, uint32 uvChannels) noexcept {
     // 컴포넌트의 법선과 접선을 그대로 쓴다.
     lod.build.recomputeNormals = false;
     lod.build.recomputeTangents = false;
+    // 가까운 꼭짓점을 같은 자리로 보지 않는다. 자리가 똑같은 삼각형만 빌드가 지운다.
+    lod.build.removeDegenerates = false;
     lod.build.generateLightmapUVs = true;
     lod.build.srcLightmapIndex = 0;
     lod.build.dstLightmapIndex = static_cast<int32>(uvChannels);
@@ -223,6 +225,8 @@ Result<void> WriteStaticMeshDraft(const StaticMeshDraft& draft,
     mesh.lightMapCoordinateIndex = lod.build.dstLightmapIndex;
     mesh.complexity =
         draft.complexAsSimple ? CollisionComplexity::ComplexAsSimple : CollisionComplexity::Default;
+    // 컴포넌트의 삼각형 충돌은 늘 양면이다.
+    mesh.doubleSidedGeometry = true;
     mesh.simpleCollision.convexes = Move(convexes);
     if (auto added = mesh.sourceLods.TryPushBack(Move(lod)); !added) {
         return added;

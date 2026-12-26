@@ -193,6 +193,42 @@ TEST(StaticMeshDraft_NeedsATriangle) {
     StaticMeshDraft empty(bench.allocator);
     const auto read = Read(bench, empty);
     CHECK(!read && read.Error() == ErrorCode::NotFound);
+
+    // 한 점에 모인 삼각형은 저장해도 빌드가 지운다.
+    const Vec3 same[] = {Vec3(1, 2, 3), Vec3(1, 2, 3), Vec3(1, 2, 3)};
+    const uint32 corners[] = {0, 1, 2};
+    ProceduralMeshStreams streams;
+    streams.positions = Span<const Vec3>(same);
+    REQUIRE(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
+        return mesh.CreateMeshSection(0, streams, Span<const uint32>(corners), false);
+    }));
+    StaticMeshDraft point(bench.allocator);
+    const auto readPoint = Read(bench, point);
+    CHECK(!readPoint && readPoint.Error() == ErrorCode::NotFound);
+}
+
+// 빌드가 받지 않는 값은 고치고 한 번 알린다.
+TEST(StaticMeshDraft_ReportsReplacedValues) {
+    LogCounts logs;
+    MeshBench bench;
+    REQUIRE(logs.ready && bench.ready);
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    const Quad quad(0.0f, 0.0f);
+    const Vec2 uvs[] = {Vec2(nan, 0), Vec2(1, 0), Vec2(1, 1), Vec2(0, 1)};
+    ProceduralMeshStreams streams = quad.Streams();
+    streams.uvs[0] = Span<const Vec2>(uvs);
+    REQUIRE(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
+        return mesh.CreateMeshSection(0, streams, Span<const uint32>(QuadIndices), false);
+    }));
+
+    const uint32 before = logs.Warnings();
+    StaticMeshDraft draft(bench.allocator);
+    REQUIRE(Read(bench, draft));
+    CHECK(logs.Warnings() == before + 1);
+    const uint32 uv = draft.mesh.FindAttribute(MeshElement::Corner, MeshAttributeName::TexCoord);
+    REQUIRE(uv != MeshNoAttribute);
+    CHECK(draft.mesh.GetVec2(uv, 0, 0) == Vec2(0, 0));
+    CHECK(draft.mesh.GetVec2(uv, 0, 2) == Vec2(1, 1));
 }
 
 // 깨진 값은 빼고 한 번씩 알린다. 남은 구간은 옮긴다.
@@ -292,6 +328,8 @@ TEST(StaticMeshDraft_SavedAssetBuildsTheSameMesh) {
     CHECK(!mesh->sectionInfo[1].info.enableCollision);
     CHECK(mesh->sectionInfo[1].section == 1 && mesh->sectionInfo[1].info.materialIndex == 1);
     CHECK(mesh->complexity == CollisionComplexity::ComplexAsSimple);
+    CHECK(mesh->doubleSidedGeometry);
+    CHECK(!mesh->sourceLods.IsEmpty() && !mesh->sourceLods[0].build.removeDegenerates);
     CHECK(mesh->lightMapCoordinateIndex == 3);
     REQUIRE(mesh->simpleCollision.convexes.Size() == 1);
     ConvexGeometry convex(env.allocator);

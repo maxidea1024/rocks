@@ -134,8 +134,8 @@ Result<void> LayoutProceduralMesh(InspectorLayoutBuilder& layout) noexcept {
         return Result<void>::Success();
     }
 
-    // 보기의 allocator다. 칸 요소처럼 보기보다 오래 산다.
-    Allocator& allocator = layout.GetAllocator();
+    // 보기를 닫아도 경로 대화 상자는 남을 수 있다. 저장할 에셋 세션의 allocator를 쓴다.
+    Allocator& allocator = ui.assets.assets->Packages().Registry().ObjectAllocator();
     auto dialogs = SharedPtr<ShellStaticMeshDialogs>::TryMake(
         allocator, allocator, *ui.assets.browsing, ui.shaper, ui.platform);
     if (!dialogs) {
