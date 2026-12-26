@@ -8,6 +8,9 @@ namespace rocks {
 
 // 동기 그룹의 재생 하나가 마커를 맞추는 클립이다.
 struct AnimationSyncClip {
+    // 클립을 재생하는 그래프의 경로다(19.6절). 주 그래프면 비어 있다. 아래의 번호는 그 그래프의
+    // 것이다.
+    Name path;
     // 블렌드의 표본이면 그래프의 blends 번호이고 clip은 그 블렌드의 클립 번호다. 그래프가 바로
     // 재생하면 NoAnimationSyncBlend이고 clip은 그래프의 clips 번호다.
     uint32 blend = NoAnimationSyncBlend;

@@ -44,6 +44,10 @@ inline Guid ClipGuid(uint32 clip) noexcept {
     return Guid{0x504c4159434c4950ull, clip + 1ull};
 }
 
+inline Guid GraphGuid(uint32 graph) noexcept {
+    return Guid{0x504c415947525048ull, graph + 1ull};
+}
+
 inline constexpr Guid BlendGuid{0x504c4159424c4e44ull, 1};
 inline constexpr Guid CurveGuid{0x504c415943555256ull, 1};
 
@@ -62,13 +66,25 @@ struct PlayOptions {
     StringView syncGroup;
 };
 
+// 불린 그래프 하나의 표다.
+struct CalledGraphTables {
+    explicit CalledGraphTables(Allocator& allocator) noexcept
+        : tables(allocator), graphs(allocator) {
+    }
+
+    AnimationProgramTables tables;
+    // 이 그래프가 부르는 그래프의 번호다.
+    Array<uint32> graphs;
+};
+
 // 스켈레톤은 root → child → tip(기준 이동 (0, 10, 0))이다. 클립을 더하고, 표를 출력에서 아래로
 // 차례로 채우고, Start를 부른 뒤 갱신과 평가를 되풀이한다.
 struct PlayScene {
     PlayScene() noexcept
         : clips(PlayBoneCount), nodes(clips.allocator), t(clips.allocator), values(clips.allocator),
           curves(clips.allocator), boneCurves(clips.allocator), masks(clips.allocator),
-          slotGroups(clips.allocator), pose(clips.allocator), poseCurves(clips.allocator) {
+          slotGroups(clips.allocator), called(clips.allocator), graphs(clips.allocator),
+          calledData(clips.allocator), pose(clips.allocator), poseCurves(clips.allocator) {
         ready = clips.ready && RegisterBuiltInAnimationNodes(nodes).IsOk();
     }
 
@@ -199,6 +215,11 @@ struct PlayScene {
         return node;
     }
 
+    // 다음에 더할 pose 노드의 번호다.
+    uint32 Next() const noexcept {
+        return static_cast<uint32>(t.tables.poses.Size());
+    }
+
     // --- 재생 ---
 
     // 표와 클립으로 연결을 만든다. 할당은 allocator에서 한다.
@@ -210,6 +231,12 @@ struct PlayScene {
             }
         }
 
+        return BindData(data, allocator);
+    }
+
+    // 같은 메시로 graphData를 연결한다. Bind 뒤에 부른다.
+    Result<SharedPtr<const AnimationGraphBinding>>
+    BindData(SharedPtr<const AnimationGraphData> graphData, Allocator& allocator) noexcept {
         AnimationGraphMesh mesh;
         mesh.bones = SharedPtr<const PoseSkeleton>(data, &clips.bones);
         mesh.skeletonBones = skeletonBones;
@@ -217,7 +244,7 @@ struct PlayScene {
         mesh.boneCurves = boneCurves.View();
         mesh.masks = masks.View();
         mesh.slotGroups = slotGroups.View();
-        return BindAnimationGraph(data, mesh, allocator);
+        return BindAnimationGraph(Move(graphData), mesh, allocator);
     }
 
     bool Start() noexcept {
@@ -324,6 +351,12 @@ struct PlayScene {
     Array<AnimationBoneMask> masks;
     // 스켈레톤의 슬롯이다.
     Array<AnimationSlotGroupMember> slotGroups;
+    // 불린 그래프다. 뒤의 것이 앞의 것을 부를 수 있다. 주 그래프는 t에 있다.
+    Array<CalledGraphTables> called;
+    // t의 그래프가 부르는 그래프의 번호다.
+    Array<uint32> graphs;
+    // called와 순서가 같은 재생 자료다. Bind가 만든다.
+    Array<SharedPtr<const AnimationGraphData>> calledData;
     // 자료의 스켈레톤과 같아야 한다. 둘 다 비어 있다.
     AssetId meshSkeleton;
     SharedPtr<const SkeletonBoneTable> skeletonBones;
@@ -348,37 +381,77 @@ private:
         }
 
         auto table = SharedPtr<SkeletonBoneTable>::TryMake(Memory(), Memory());
-        auto made = SharedPtr<AnimationGraphData>::TryMake(Memory(), Memory());
-        if (!table || !made || !BuildSkeletonBoneTable(clips.skeleton, *table.Value())) {
+        if (!table || !BuildSkeletonBoneTable(clips.skeleton, *table.Value())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        AnimationGraphData& value = *made.Value();
-        for (uint32 clip = 0; clip < clips.data.clips.Size(); ++clip) {
+        skeletonBones = SharedPtr<const SkeletonBoneTable>(Move(table.Value()));
+        calledData.Clear();
+        for (uint32 graph = 0; graph < called.Size(); ++graph) {
+            auto built =
+                MakeGraphData(called[graph].tables, called[graph].graphs, graph, calledData);
+            if (!built) {
+                return Result<void>::Failure(built.Error());
+            }
+
+            CHECK(calledData.TryPushBack(Move(built.Value())));
+        }
+
+        for (usize curve = 0; curve < curves.Size(); ++curve) {
             CHECK(t.tables.references.TryPushBack(
+                AnimationReference{AnimationReferenceKind::Curve, CurveGuid}));
+        }
+
+        auto built = MakeGraphData(t.tables, graphs, static_cast<uint32>(called.Size()), calledData,
+                                   &curves);
+        if (!built) {
+            return Result<void>::Failure(built.Error());
+        }
+
+        data = Move(built.Value());
+        return Result<void>::Success();
+    }
+
+    // made는 앞에서 만든 불린 그래프다.
+    Result<SharedPtr<const AnimationGraphData>>
+    MakeGraphData(AnimationProgramTables& tables, const Array<uint32>& calls, uint32 graph,
+                  const Array<SharedPtr<const AnimationGraphData>>& made,
+                  Array<TangentCurve>* ownCurves = nullptr) noexcept {
+        using Made = Result<SharedPtr<const AnimationGraphData>>;
+        auto shared = SharedPtr<AnimationGraphData>::TryMake(Memory(), Memory());
+        if (!shared) {
+            return Made::Failure(shared.Error());
+        }
+
+        AnimationGraphData& value = *shared.Value();
+        value.asset = AssetId{GraphGuid(graph)};
+        for (uint32 clip = 0; clip < clips.data.clips.Size(); ++clip) {
+            CHECK(tables.references.TryPushBack(
                 AnimationReference{AnimationReferenceKind::Clip, ClipGuid(clip)}));
             CHECK(value.clips.TryPushBack(clips.data.clips[clip]));
         }
 
-        CHECK(t.tables.references.TryPushBack(
+        CHECK(tables.references.TryPushBack(
             AnimationReference{AnimationReferenceKind::Blend, BlendGuid}));
         CHECK(value.blends.TryPushBack(
-            SharedPtr<const AnimationBlendData>(table.Value(), &clips.data)));
-        for (TangentCurve& curve : curves) {
-            CHECK(t.tables.references.TryPushBack(
-                AnimationReference{AnimationReferenceKind::Curve, CurveGuid}));
-            CHECK(value.curves.TryPushBack(Move(curve)));
+            SharedPtr<const AnimationBlendData>(skeletonBones, &clips.data)));
+        if (ownCurves != nullptr) {
+            value.curves = Move(*ownCurves);
         }
 
-        auto program = LinkAnimationProgram(t.tables, nodes, clips.names, Memory());
+        for (const uint32 call : calls) {
+            CHECK(tables.references.TryPushBack(
+                AnimationReference{AnimationReferenceKind::Graph, GraphGuid(call)}));
+            CHECK(value.graphs.TryPushBack(made[call]));
+        }
+
+        auto program = LinkAnimationProgram(tables, nodes, clips.names, Memory());
         if (!program) {
-            return Result<void>::Failure(program.Error());
+            return Made::Failure(program.Error());
         }
 
         value.program = Move(program.Value());
-        skeletonBones = SharedPtr<const SkeletonBoneTable>(Move(table.Value()));
-        data = SharedPtr<const AnimationGraphData>(Move(made.Value()));
-        return Result<void>::Success();
+        return Made::Success(SharedPtr<const AnimationGraphData>(Move(shared.Value())));
     }
 };
 

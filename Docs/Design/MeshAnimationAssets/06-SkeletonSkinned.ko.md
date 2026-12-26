@@ -70,6 +70,8 @@ SkeletalMesh : SkinnedAsset
   skeleton            : ObjectRef<Skeleton>        // Hard
   bones               : BoneHierarchy              // 메시 자체 계층(스켈레톤의 부분집합, 순서가 달라도 됨)
   physicsAsset        : ObjectRef<PhysicsAsset>    // Hard(UE PhysicsAsset — 물리 모듈 9.3절, PH9b1)
+  postProcessGraph    : ObjectRef<AnimationGraphBase>  // Hard(UE PostProcessAnimBlueprint)
+  postProcessMaxLod   : int32                      // 기본 -1(UE PostProcessAnimGraphLODThreshold)
   EditorOnly:
     sourceLods        : Array<SkeletalMeshSourceLod {
                           hasSource bool, source MeshSourceData, bakedSource MeshSourceData,
@@ -88,6 +90,7 @@ SkeletalMesh : SkinnedAsset
 - `skinWeightProfiles`의 두 기본값 필드는 UE에서 플랫폼별 값이다(E/Public/Rendering/SkinWeightProfile.h:46, 50).
 - 메시 본 ↔ 스켈레톤 본 대응 표(UE `FSkeletonToMeshLinkup`, Skeleton.h:47-65)는 로드 때 이름으로 만든다. 저장하지 않는다. 대응이 없으면 `NoParentBone`과 같은 표지(-1)다.
 - physics asset(UE `PhysicsAsset`)은 별도 에셋 타입이다(물리 모듈 9.3절). 메시는 `physicsAsset`으로 가리킨다.
+- 후처리 그래프는 이 메시를 쓰는 모든 컴포넌트의 pose를 마지막에 고치는 애니메이션 그래프다([AnimationGraph 19.9절](../AnimationGraph/19-GraphCallDetail.ko.md)). `Mesh`는 `AnimationGraph` 모듈을 모르므로 `Animation`의 추상 에셋 `AnimationGraphBase`로 가리킨다. `postProcessMaxLod`는 그래프가 도는 마지막 LOD이고 −1이면 모든 LOD에서 돈다.
 - 축소 LOD·bone 제거·bake pose는 **보존**이다.
 
 **쿠킹 렌더 데이터.** 정적 메시의 `MeshRenderLod`에 다음을 더한 `SkinnedRenderLod`다.

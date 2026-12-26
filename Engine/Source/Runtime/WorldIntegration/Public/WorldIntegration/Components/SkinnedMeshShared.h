@@ -100,6 +100,10 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 메시를 읽은 Registry의 이름 pool이다(없으면 null). 본·소켓 이름 원문 질의가 TryFind로 쓴다
     // (38.6절 — 그 pool이 사본보다 오래 산다).
     NamePool* names = nullptr;
+    // 메시의 후처리 애니메이션 그래프와 그것이 도는 마지막 LOD다(Docs/Design/AnimationGraph
+    // 19.9절). 메시에 없으면 null이다. 자료는 컴포넌트가 로드한다.
+    AssetId postProcessGraph;
+    int32 postProcessMaxLod = -1;
     // 메시 physics asset의 로드 사본이다(PhysicsModule 9.3·9.5절 — 메시 로드 통지가 같은 에셋
     // 범위에서 읽는다). 메시에 없거나 읽지 못하면 null이다(읽기 실패는 Warning — 메시는 그대로
     // 쓴다).

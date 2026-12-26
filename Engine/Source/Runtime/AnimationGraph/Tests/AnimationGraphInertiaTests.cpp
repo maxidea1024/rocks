@@ -1,12 +1,7 @@
+#include "AnimationGraphInertiaTestNodes.h"
 #include "AnimationGraphSlotTestScene.h"
 
 #include <Animation/Composition/CompositionBlendMode.h>
-#include <AnimationGraph/Nodes/AnimationInertializeNodeProperties.generated.h>
-#include <AnimationGraph/Nodes/AnimationInertializeNodeProperties.h>
-#include <AnimationGraph/Nodes/AnimationSelectBlend.generated.h>
-#include <AnimationGraph/Nodes/AnimationSelectBlend.h>
-#include <AnimationGraph/Nodes/AnimationSelectByBoolProperties.generated.h>
-#include <AnimationGraph/Nodes/AnimationSelectByBoolProperties.h>
 #include <AnimationRuntime/InertialOffset.h>
 #include <AnimationRuntime/PoseInertializer.h>
 #include <Core/Math/MathUtility.h>
@@ -32,29 +27,14 @@ struct InertiaScene : SlotScene {
     }
 
     uint32 AddInertialize(uint32 source, StringView profile = {}) noexcept {
-        const uint32 node = t.Pose(AnimationInertializeNodeKey, {source});
-        Properties<AnimationInertializeNodeProperties>([&](NodePropertyWriter& writer) noexcept {
-            return writer.WriteText("boneProfile", profile).IsOk();
-        });
-        return node;
+        return AddInertializeNode(*this, source, profile);
     }
 
     // condition이 참이면 a, 거짓이면 b로 바로 바꾸는 고르기다.
     uint32
     AddSwitch(uint32 a, uint32 b, float secondsToA = 1.0f, float secondsToB = 1.0f,
               AnimationSelectTransition transition = AnimationSelectTransition::Inertial) noexcept {
-        const uint32 node = t.Pose(AnimationSelectByBoolNodeKey, {a, b},
-                                   {condition, t.Constant(secondsToA), t.Constant(secondsToB)});
-        const Array<uint8> blend =
-            Record<AnimationSelectBlend>([&](NodePropertyWriter& writer) noexcept {
-                return writer.WriteEnum("transition", transition).IsOk();
-            });
-        Properties<AnimationSelectByBoolProperties>([&](NodePropertyWriter& writer) noexcept {
-            return writer
-                .WriteRecord("blend", GeneratedType<AnimationSelectBlend>::Schema(), blend.View())
-                .IsOk();
-        });
-        return node;
+        return AddBoolSwitchNode(*this, a, b, condition, secondsToA, secondsToB, transition);
     }
 
     // 다음 번호에 클립 0과 1을 고르는 노드와 두 재생을 더한다.

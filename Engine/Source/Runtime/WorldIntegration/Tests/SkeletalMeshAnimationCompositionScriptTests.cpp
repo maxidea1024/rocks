@@ -1,10 +1,8 @@
+#include "MeshScriptTestSupport.h"
 #include "SlotClipRig.h"
 #include "SlotLayerLogTestSupport.h"
 
-#include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
-#include <Object/FunctionCall.h>
-#include <Object/TypeRegistry.h>
 #include <WorldIntegration/Components/AnimationCompositionScriptStatus.generated.h>
 #include <math.h>
 
@@ -121,7 +119,7 @@ public:
 struct ScriptRig : ClipRig {
     // 기본 Rig의 World에는 이름 pool이 없다. withNames면 에셋과 같은 pool을 쓰는 World로 바꾼다.
     explicit ScriptRig(bool withNames = true) noexcept : scripts(fixture.allocator, recorder) {
-        ready = ready && (!withNames || UseNames()) &&
+        ready = ready && (!withNames || mesh_script_fixture::UseWorldWithNames(*this)) &&
                 With([&](SkeletalMeshComponent& c) noexcept { return scripts.Attach(c); });
     }
 
@@ -130,47 +128,11 @@ struct ScriptRig : ClipRig {
         fixture.world.Reset();
     }
 
-    bool UseNames() noexcept {
-        fixture.world.Reset();
-        WorldDesc desc;
-        desc.name = "CompositionScript";
-        desc.context = {0x534352495054ull, 1};
-        desc.objects.names = &assets.names;
-        auto made = UniquePtr<World>::TryMake(fixture.allocator, fixture.worldAllocator,
-                                              fixture.types, desc);
-        if (!made || !made.Value()->Initialize()) {
-            return false;
-        }
-
-        fixture.world = Move(made.Value());
-        component = fixture.AddMesh();
-        return !component.IsNull() && SetMesh(HeroAsset) && ApplyMesh(HeroAsset) &&
-               With([&](SkeletalMeshComponent& c) noexcept { return recorder.Attach(c); });
-    }
-
     // function(C++ 이름)을 리플렉션으로 부르고 read에 넘긴다. 돌려주는 값은 함수의 오류다. 부르지
     // 못하면 시험이 실패한다.
     template <typename Read, typename... Args>
     ErrorCode Invoke(StringView function, Read&& read, const Args&... args) noexcept {
-        auto found = fixture.types.FindFunctionByName(TypeIdOf<SkeletalMeshComponent>(), function);
-        if (!found) {
-            CHECK(found);
-            return found.Error();
-        }
-
-        World& world = *fixture.world;
-        FunctionCall call(fixture.allocator, Move(found.Value()));
-        usize index = 0;
-        const bool prepared =
-            call.Prepare().IsOk() && (SetArgument(call, index++, args).IsOk() && ...);
-        const bool called =
-            prepared && call.Invoke(world.Objects(), world.Access(), component).IsOk();
-        CHECK(prepared && called);
-        if (called && call.FunctionError() == ErrorCode::None) {
-            read(call);
-        }
-
-        return called ? call.FunctionError() : ErrorCode::InvalidArgument;
+        return mesh_script_fixture::InvokeScript(fixture, component, function, read, args...);
     }
 
     template <typename... Args>
@@ -260,23 +222,6 @@ struct ScriptRig : ClipRig {
     }
 
     ScriptRecorder scripts;
-
-private:
-    Result<void> SetArgument(FunctionCall& call, usize index, StringView text) noexcept {
-        World& world = *fixture.world;
-        FieldValue value(fixture.allocator);
-        value.kind = ValueKind::Utf8String;
-        if (auto assigned = value.string.TryAssign(text); !assigned) {
-            return assigned;
-        }
-
-        return call.SetArgument(world.Objects(), world.Access(), index, value);
-    }
-
-    template <typename T>
-    Result<void> SetArgument(FunctionCall& call, usize index, const T& value) noexcept {
-        return call.SetArgumentValue(index, value);
-    }
 };
 
 const Optional<float> NoTime{};

@@ -1,3 +1,5 @@
+#include <Animation/AnimationGraphBase.generated.h>
+#include <Animation/AnimationGraphBase.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <AnimationRuntime/MorphTargetWeights.h>
@@ -64,6 +66,27 @@ Result<void> ReadSkinnedSlotMaterials(ObjectRegistry* registry, const SkeletalMe
     }
 
     return Result<void>::Success();
+}
+
+// 메시가 가리키는 후처리 그래프의 에셋 id다. 메시에 없거나 풀 수 없으면 null이다. 풀 수 없으면
+// Warning을 낸다.
+AssetId ReadPostProcessGraph(ObjectRegistry* registry, const SkeletalMesh& mesh) noexcept {
+    const ObjectHandle handle = mesh.postProcessGraph.Handle();
+    if (registry == nullptr || handle.IsNull()) {
+        return AssetId{};
+    }
+
+    auto resolved = registry->Resolve<AnimationGraphBase>(registry->OwnerAccess(), handle);
+    auto graph =
+        resolved ? resolved.Value().Get() : Result<AnimationGraphBase*>::Failure(resolved.Error());
+    if (!graph) {
+        Log::Warning(LogSkinnedMeshLoad,
+                     "Skinned mesh {Mesh} post process animation graph is not used: {Error}",
+                     mesh.Id(), ErrorCodeName(graph.Error()));
+        return AssetId{};
+    }
+
+    return graph.Value()->Id();
 }
 
 // 슬롯 머티리얼마다 물리 재질 값을 읽는다(PhysicsModule 9.9.12절 PH9e13a — 정적 메시 슬롯 재질과
@@ -318,6 +341,8 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
     out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;
     out.names = registry != nullptr ? registry->Names() : nullptr;
     out.skeleton = skeleton.Id();
+    out.postProcessGraph = ReadPostProcessGraph(registry, mesh);
+    out.postProcessMaxLod = mesh.postProcessMaxLod;
     return Result<void>::Success();
 }
 

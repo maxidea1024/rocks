@@ -23,7 +23,13 @@ Result<void> AddDependencies(const AssetTypeHookContext& context, Span<const Obj
             return Result<void>::Failure(value.Error());
         }
 
-        if (auto added = sink.Add(value.Value()->Id()); !added) {
+        // 자기를 부르는 그래프다. 저장은 할 수 있고 컴파일이 진단한다.
+        const AssetId id = value.Value()->Id();
+        if (id == context.asset) {
+            continue;
+        }
+
+        if (auto added = sink.Add(id); !added) {
             return added;
         }
     }
@@ -48,7 +54,13 @@ Result<void> CollectBuildDependencies(const AssetTypeHookContext& context,
         return added;
     }
 
-    return AddDependencies(context, value.Value()->blends.View(), sink);
+    if (auto added = AddDependencies(context, value.Value()->blends.View(), sink); !added) {
+        return added;
+    }
+
+    // 불린 그래프의 서명이 바뀌면 다시 컴파일해야 한다. 쿠킹의 키가 의존을 끝까지 이어 계산하므로
+    // 바로 부르는 것만 넣는다.
+    return AddDependencies(context, value.Value()->graphs.View(), sink);
 }
 
 } // namespace animation_graph_type_hooks

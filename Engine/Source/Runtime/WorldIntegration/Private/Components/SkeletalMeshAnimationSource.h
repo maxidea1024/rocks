@@ -6,6 +6,8 @@
 #include <WorldIntegration/Components/AnimationClipShared.h>
 #include <WorldIntegration/Components/AnimationGraphShared.h>
 
+#include "SkeletalMeshLayerClips.h"
+
 namespace rocks {
 
 // 단일 재생이나 애니메이션 그래프가 쓰는 재생 자료 하나다. 셋 가운데 하나만 있고, 로드 전이면 모두
@@ -17,6 +19,8 @@ struct SkeletalMeshAnimationSource {
     SharedPtr<const AnimationClipShared> clip;
     SharedPtr<const AnimationBlendShared> blend;
     SharedPtr<const AnimationGraphShared> graph;
+    // 그래프의 레이어에 넣은 것이다. 없을 수 있다.
+    SharedPtr<const SkeletalMeshLayerClips> layers;
 
     bool IsEmpty() const noexcept {
         return !clip && !blend && !graph;

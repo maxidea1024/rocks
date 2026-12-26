@@ -131,6 +131,10 @@ public:
     // 실패.
     Result<void> CollectSources(Array<AnimationCompositionPlaySource>& out) const noexcept;
 
+    // 끝나지 않은 재생의 핸들을 시작한 순서로 out에 담는다. out은 시작할 때 비운다. 오류: 할당
+    // 실패.
+    Result<void> CollectHandles(Array<AnimationCompositionHandle>& out) const noexcept;
+
     // 동기 그룹을 이끌 재생을 시작한 순서로 out에 담는다(AnimationGraph 18.9절). 블렌드 아웃 중이고
     // 이번 프레임에 위치가 움직인 재생만이다. out은 시작할 때 비운다. EndFrame 뒤에 부르고,
     // 가리키는 자료는 다음 조작이나 BeginFrame까지 유효하다. 오류: 할당 실패.

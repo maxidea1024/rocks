@@ -1,5 +1,7 @@
 #include "AnimationSyncGroups.h"
 
+#include "AnimationGraphUnit.h"
+
 #include <AnimationGraph/AnimationGraphData.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
@@ -45,6 +47,14 @@ bool WasRecent(uint64 past, uint64 succeeded) noexcept {
 
 } // namespace animation_sync_groups
 
+void AnimationSyncGroups::ReleaseOldClips(uint64 succeeded) noexcept {
+    for (AnimationSyncGroup& group : groups_) {
+        if (!animation_sync_groups::WasRecent(group.update, succeeded)) {
+            group.clip = nullptr;
+        }
+    }
+}
+
 void AnimationSyncGroups::Reset() noexcept {
     for (AnimationSyncGroup& group : groups_) {
         group.update = 0;
@@ -74,8 +84,7 @@ Result<void> AnimationSyncGroups::Advance(const AnimationSyncUpdate& update) noe
 
     // 위에서 자리를 잡아 아래의 더하기는 실패하지 않는다.
     for (const AnimationPlaybackRecord& playback : update.playbacks) {
-        (void)players_.TryPushBack(
-            AnimationSyncPlayer(*update.data, playback, update.deltaSeconds));
+        (void)players_.TryPushBack(AnimationSyncPlayer(playback, update.deltaSeconds));
         players_.Last().Begin();
     }
 
@@ -137,7 +146,8 @@ Result<void> AnimationSyncGroups::JoinAndAdvance(const AnimationSyncUpdate& upda
 Result<void> AnimationSyncGroups::Join(const AnimationSyncUpdate& update, uint32 player) noexcept {
     using namespace animation_sync_groups;
     const AnimationSyncPlayer& playback = players_[player];
-    const AnimationPoseRecord& record = update.records[update.playbacks[player].node];
+    const AnimationPlaybackRecord& source = update.playbacks[player];
+    const AnimationPoseRecord& record = source.unit->Record(source.node);
     AnimationSyncRecord& sync = playback.Record();
     Name name;
     AnimationSyncRole role = sync.settings.role;
@@ -331,7 +341,7 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
     AnimationSyncMarkerTable::Track memoryTrack;
     bool usesMarkers = composition.HasValue();
     if (!composition) {
-        const AnimationClipData* const remembered = usesMemory ? memory.clip : nullptr;
+        const AnimationClipData* const remembered = usesMemory ? memory.clip.Get() : nullptr;
         if (auto built = BuildTracks(remembered, {}, memoryTrack, usesMarkers); !built) {
             return built;
         }
@@ -383,6 +393,7 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
         sync.group = memory.name;
         sync.update = update.update;
         sync.usesMarkers = usesMarkers && At(at).track.matches;
+        sync.leads = at == 0 && !composition;
     }
 
     if (!composition) {
@@ -393,11 +404,19 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
         sync.group = memory.name;
         sync.update = update.update;
         sync.usesMarkers = false;
+        sync.leads = false;
     }
 
     memory.update = update.update;
-    memory.clip = lead.MarkerClip();
-    memory.seconds = memory.clip != nullptr ? lead.Travel().endSeconds : 0.0;
+    // 이끄는 클립이 그대로인 동안에는 참조 수를 건드리지 않는다.
+    const SharedPtr<const AnimationClipData>* const clip = lead.SharedMarkerClip();
+    if (clip == nullptr) {
+        memory.clip = nullptr;
+    } else if (!(memory.clip == *clip)) {
+        memory.clip = *clip;
+    }
+
+    memory.seconds = memory.clip ? lead.Travel().endSeconds : 0.0;
     memory.loop = lead.Loops();
     memory.ratio = move.to;
     if (usesMarkers) {

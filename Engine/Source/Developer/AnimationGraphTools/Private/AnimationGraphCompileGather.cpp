@@ -13,8 +13,13 @@ namespace rocks {
 
 namespace {
 
-StringView PlacementMessage(AnimationNodePlacement placement) noexcept {
-    switch (placement) {
+StringView PlacementMessage(const AnimationNodeType& type) noexcept {
+    if (type.kind == AnimationNodeKind::InputPose) {
+        return "An input pose can only be used in the main graph. Save the pose to use it in a "
+               "state";
+    }
+
+    switch (type.placement) {
     case AnimationNodePlacement::Conditions:
         return "The node can only be used in a transition condition";
     case AnimationNodePlacement::Transitions:
@@ -111,7 +116,7 @@ Result<void> AnimationGraphCompilation::Open(uint32 index) noexcept {
     }
 
     if (!CanPlaceAnimationNode(role, *type)) {
-        return Report(Code::NodeNotAllowed, index, Name(), PlacementMessage(type->placement));
+        return Report(Code::NodeNotAllowed, index, Name(), PlacementMessage(*type));
     }
 
     if (type->properties != nullptr) {

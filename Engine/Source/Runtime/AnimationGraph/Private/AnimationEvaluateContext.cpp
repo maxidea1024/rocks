@@ -1,3 +1,5 @@
+#include "AnimationGraphUnit.h"
+
 #include <AnimationGraph/AnimationBlendPlayback.h>
 #include <AnimationGraph/AnimationClipPlayback.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
@@ -13,7 +15,7 @@
 namespace rocks {
 
 const PoseSkeleton& AnimationEvaluateContext::Bones() const noexcept {
-    return instance_.binding_->Bones();
+    return unit_.Binding().Bones();
 }
 
 const RequiredBones& AnimationEvaluateContext::Required() const noexcept {
@@ -21,23 +23,23 @@ const RequiredBones& AnimationEvaluateContext::Required() const noexcept {
 }
 
 const AnimationGraphBinding& AnimationEvaluateContext::Binding() const noexcept {
-    return *instance_.binding_;
+    return unit_.Binding();
 }
 
 AnimationPoseSpace AnimationEvaluateContext::Space() const noexcept {
-    return instance_.Program().Poses()[node_].space;
+    return unit_.Program().Poses()[node_].space;
 }
 
 AnimationPoseSpace AnimationEvaluateContext::InputSpace(uint32 index) const noexcept {
-    return instance_.Program().Poses()[InputNode(index)].space;
+    return unit_.Program().Poses()[InputNode(index)].space;
 }
 
 bool AnimationEvaluateContext::LocksRoot() const noexcept {
-    return instance_.step_.lockRoot;
+    return unit_.Instance().step_.lockRoot;
 }
 
 bool AnimationEvaluateContext::LocksSlotRoot() const noexcept {
-    return instance_.step_.lockSlotRoot;
+    return unit_.Instance().step_.lockSlotRoot;
 }
 
 const AnimationGraphEvaluation& AnimationEvaluateContext::Options() const noexcept {
@@ -45,24 +47,24 @@ const AnimationGraphEvaluation& AnimationEvaluateContext::Options() const noexce
 }
 
 void AnimationEvaluateContext::ReportInvalid() noexcept {
-    instance_.values_.ReportInvalid();
+    unit_.Values().ReportInvalid();
 }
 
 bool AnimationEvaluateContext::IsInputEvaluated(uint32 index) const noexcept {
-    return instance_.IsEvaluated(InputNode(index));
+    return unit_.IsEvaluated(InputNode(index));
 }
 
 const AnimationPoseBuffer& AnimationEvaluateContext::Input(uint32 index) const noexcept {
     const uint32 input = InputNode(index);
-    ROCKS_ASSERT(instance_.IsEvaluated(input) && !instance_.records_[input].taken);
-    return instance_.buffers_.Buffer(instance_.records_[input].output);
+    ROCKS_ASSERT(unit_.IsEvaluated(input) && !unit_.Record(input).taken);
+    return unit_.Instance().buffers_.Buffer(unit_.Record(input).output);
 }
 
 Result<AnimationPoseBuffer*> AnimationEvaluateContext::TakeInput(uint32 index) noexcept {
     using Output = Result<AnimationPoseBuffer*>;
     const AnimationPoseBuffer& input = Input(index);
-    AnimationPoseRecord& record = instance_.records_[InputNode(index)];
-    AnimationPoseBufferPool& buffers = instance_.buffers_;
+    AnimationPoseRecord& record = unit_.Record(InputNode(index));
+    AnimationPoseBufferPool& buffers = unit_.Instance().buffers_;
     if (buffers.Readers(record.output) == 1) {
         record.taken = true;
         return Output::Success(SetOutput(record.output));
@@ -89,7 +91,7 @@ Result<AnimationPoseBuffer*> AnimationEvaluateContext::TakeInput(uint32 index) n
 }
 
 Result<AnimationPoseBuffer*> AnimationEvaluateContext::NewOutput() noexcept {
-    auto buffer = instance_.buffers_.Acquire(Bones().BoneCount());
+    auto buffer = unit_.Instance().buffers_.Acquire(Bones().BoneCount());
     return buffer ? Result<AnimationPoseBuffer*>::Success(SetOutput(buffer.Value()))
                   : Result<AnimationPoseBuffer*>::Failure(buffer.Error());
 }
@@ -113,7 +115,7 @@ Result<void> AnimationEvaluateContext::Evaluate(const AnimationClipPlayback& fir
     }
 
     // 실패하면 인스턴스가 모든 버퍼를 놓는다.
-    AnimationPoseBufferPool& buffers = instance_.buffers_;
+    AnimationPoseBufferPool& buffers = unit_.Instance().buffers_;
     auto acquired = buffers.Acquire(Bones().BoneCount());
     if (!acquired) {
         return Result<void>::Failure(acquired.Error());
@@ -135,25 +137,26 @@ Result<void> AnimationEvaluateContext::Evaluate(const AnimationClipPlayback& fir
 Result<void> AnimationEvaluateContext::EvaluateTo(const AnimationClipPlayback& playback,
                                                   AnimationPoseBuffer& out) noexcept {
     ROCKS_ASSERT(playback.HasStarted());
-    if (auto sized = instance_.SizeWorkPose(instance_.component_); !sized) {
+    if (auto sized = unit_.Instance().SizeWorkPose(unit_.Instance().component_); !sized) {
         return sized;
     }
 
-    if (auto sized = instance_.SizeWorkPose(instance_.baseLocal_); !sized) {
+    if (auto sized = unit_.Instance().SizeWorkPose(unit_.Instance().baseLocal_); !sized) {
         return sized;
     }
 
     const Span<const SharedAnimationClip> clips = Binding().Data().clips.View();
     EvaluateSharedAnimationClip(Bones(), required_, clips, Binding().Clips(), playback.Clip(),
                                 playback.Seconds(), LocksRoot(), out.Local(),
-                                instance_.component_.View(), instance_.baseLocal_.View());
+                                unit_.Instance().component_.View(),
+                                unit_.Instance().baseLocal_.View());
     if (!options_.evaluatesCurves) {
         return Result<void>::Success();
     }
 
     return EvaluateSharedAnimationClipCurves(clips, Binding().Clips(), playback.Clip(),
                                              playback.Seconds(), out.Curves(),
-                                             instance_.baseCurves_);
+                                             unit_.Instance().baseCurves_);
 }
 
 Result<void> AnimationEvaluateContext::Evaluate(AnimationBlendPlayback& playback) noexcept {
@@ -176,22 +179,22 @@ Result<void> AnimationEvaluateContext::Evaluate(AnimationBlendPlayback& playback
 }
 
 Result<Span<Transform3f>> AnimationEvaluateContext::WorkPose() noexcept {
-    if (auto sized = instance_.SizeWorkPose(instance_.workPose_); !sized) {
+    if (auto sized = unit_.Instance().SizeWorkPose(unit_.Instance().workPose_); !sized) {
         return Result<Span<Transform3f>>::Failure(sized.Error());
     }
 
-    return Result<Span<Transform3f>>::Success(instance_.workPose_.View());
+    return Result<Span<Transform3f>>::Success(unit_.Instance().workPose_.View());
 }
 
 uint32 AnimationEvaluateContext::InputNode(uint32 index) const noexcept {
-    return instance_.Program().Poses()[node_].poses[index];
+    return unit_.Program().Poses()[node_].poses[index];
 }
 
 AnimationPoseBuffer* AnimationEvaluateContext::SetOutput(uint32 buffer) noexcept {
     ROCKS_ASSERT(!hasOutput_);
     hasOutput_ = true;
-    instance_.records_[node_].output = buffer;
-    return &instance_.buffers_.Buffer(buffer);
+    unit_.Record(node_).output = buffer;
+    return &unit_.Instance().buffers_.Buffer(buffer);
 }
 
 } // namespace rocks

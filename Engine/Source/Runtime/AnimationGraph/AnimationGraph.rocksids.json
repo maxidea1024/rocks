@@ -115,6 +115,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationCallGraphProperties::graph",
+      "id": "baa3052de7ea4f0395f7b8e6225efc37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCallGraphProperties::inputs",
+      "id": "b4a4fac2943f45239eb8d5f3ce9d7658",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCallGraphProperties::name",
+      "id": "77b4b1899d7043568b3bac00451da644",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCallGraphProperties::parameters",
+      "id": "ed5ea8e0b5694710bcd0160ef666683e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCallParameter::name",
+      "id": "86112fb2349f48bf9e59b5a3aae4cbd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCallParameter::type",
+      "id": "7097e42e613b45a39927272170ee071c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationClipNodeProperties::clip",
       "id": "132d754377894209990787cd5116b1c7",
       "aliases": [],
@@ -255,6 +297,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationGraph::graphs",
+      "id": "7d1df18c3ad841cbb333e6f8ab1070d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationGraph::layout",
       "id": "1b12cdab82804093b46e03f76c98e475",
       "aliases": [],
@@ -355,6 +404,55 @@
       "kind": "field",
       "name": "rocks::AnimationInertializeNodeProperties::boneProfile",
       "id": "1b560a0cf31749698ed169e0439aa8cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationInputPoseProperties::name",
+      "id": "53c2acc15ecb443a8ad7cbe0955faa58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationLayerProperties::blendDuration",
+      "id": "0329e8e5e0b14762b621fb2c63c317a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationLayerProperties::blendProfile",
+      "id": "8c3f48e256f84bac8b9fc8f13dea28bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationLayerProperties::graph",
+      "id": "bb8287aefa534f328ad1f0a41a0932b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationLayerProperties::inputs",
+      "id": "6cec2a74245146ada77f734b5fdb3859",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationLayerProperties::name",
+      "id": "3bfb572de54c4dfa903f3d34861ee9a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationLayerProperties::parameters",
+      "id": "1e136792fab94727836186e04e35ebac",
       "aliases": [],
       "retired": false
     },
@@ -1207,6 +1305,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationCallGraphProperties",
+      "id": "acb84fb2cf4c45daadeaaa300b96124d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCallParameter",
+      "id": "9d12c2324ba84d3cb8f2626823f0f232",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationClipNodeProperties",
       "id": "006efaafa7934431bd13b2d5c5e38687",
       "aliases": [],
@@ -1270,6 +1382,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationInputPoseProperties",
+      "id": "d2df008ee9e9441a9aaafa8440e4ca79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationLayerCurveBlend",
       "id": "9dd886146a5e42cb81e8f8652fd9f876",
       "aliases": [],
@@ -1279,6 +1398,13 @@
       "kind": "type",
       "name": "rocks::AnimationLayerMode",
       "id": "6ba4b84dbb474f049a2312da1bcb1f1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationLayerProperties",
+      "id": "80139b54bc984152bf243ffe8ff6ccca",
       "aliases": [],
       "retired": false
     },

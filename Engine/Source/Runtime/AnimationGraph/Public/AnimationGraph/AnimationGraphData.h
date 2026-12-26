@@ -17,8 +17,11 @@ namespace rocks {
 // BindAnimationGraph를 쓴다.
 struct AnimationGraphData {
     explicit AnimationGraphData(Allocator& allocator) noexcept
-        : clips(allocator), blends(allocator), curves(allocator) {
+        : clips(allocator), blends(allocator), curves(allocator), graphs(allocator) {
     }
+
+    // 자료를 읽은 그래프 에셋이다. 로그에 쓴다.
+    AssetId asset;
 
     // 스켈레톤의 대표 에셋 id다. 메시의 스켈레톤과 같아야 재생할 수 있다.
     AssetId skeleton;
@@ -30,6 +33,8 @@ struct AnimationGraphData {
     Array<SharedPtr<const AnimationBlendData>> blends;
     // 에셋의 curves와 순서가 같은 사본이다.
     Array<TangentCurve> curves;
+    // 에셋의 graphs와 순서가 같은, 불린 그래프의 자료다. 같은 그래프는 자료 하나를 함께 쓴다.
+    Array<SharedPtr<const AnimationGraphData>> graphs;
 };
 
 } // namespace rocks

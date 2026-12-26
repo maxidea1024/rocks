@@ -125,7 +125,7 @@ instance.Evaluate(requiredBones, pose, curves);
 
 스레드는 한 번에 하나만 인스턴스를 쓴다. 연결과 자료는 여러 스레드가 함께 읽는다. 인스턴스를 만들고 지우는 것은 게임 스레드에서 한다.
 
-**안쪽 구조.** `Update`는 그래프 갱신(`UpdateGraph`)과 진행(`Advance`)을 차례로 부르는 함수다. 부르는 그래프와 레이어(AG7)는 갱신을 모두 마친 뒤 그룹을 함께 진행해야 하므로 둘을 따로 부른다. 갱신 번호, 마지막으로 성공한 번호, 처음 가중과 root motion 비율, 비활성, 평가할지를 밖에서 받는다.
+**안쪽 구조.** 그래프 하나의 실행 상태(노드의 상태, 값, 노드마다의 기록)는 `AnimationGraphUnit`이 갖고, 캐릭터 하나에 하나인 것(재생 목록, 동기 그룹, 이벤트, 버퍼, 갱신 번호)은 인스턴스가 갖는다(19.5절). 인스턴스의 `Update`는 단위의 갱신과 진행(`Advance`)을 차례로 부른다. 불린 그래프와 레이어(AG7)까지 갱신을 모두 마친 뒤에 그룹을 함께 진행해야 하기 때문이다.
 
 ## 14.5 갱신
 
@@ -303,7 +303,7 @@ pose 노드의 표를 앞에서 뒤로 한 번 훑는다. 표에서 받는 쪽�
 | 모듈 | 더하는 것 |
 |---|---|
 | `AnimationRuntime` | `EvaluateSharedAnimationClip`, `AnimationBoneCurve`, `AnimationBoneMask`, `TravelClipTo`, `AnimationBlendPlayer::AdvanceTo`, `QueuedClipEvent::fromInactive`, `NormalizePoseRotations`, `ResetToAdditiveIdentity` |
-| `AnimationGraph` | `AnimationGraphBinding`, `AnimationGraphInstance`, `AnimationPoseFunctions`, 문맥, `AnimationClipPlayback`, `AnimationBlendPlayback`, `AnimationWeightInput`, 노드 |
+| `AnimationGraph` | `AnimationGraphBinding`, `AnimationGraphInstance`, `AnimationGraphUnit`, `AnimationPoseFunctions`, 문맥, `AnimationClipPlayback`, `AnimationBlendPlayback`, `AnimationWeightInput`, 노드 |
 | `AnimationGraphTools` | 새 핀 규칙의 진단, 스켈레톤이 다른 에셋의 진단 |
 | `WorldIntegration` | 이름을 바꾼 커브, 공유 자료의 블렌드 마스크 |
 

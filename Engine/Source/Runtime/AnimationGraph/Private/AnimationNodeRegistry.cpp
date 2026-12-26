@@ -106,8 +106,11 @@ bool IsPinSetValid(AnimationNodeKind kind, const PinCounts& pins, bool fixedOnly
         return pins.valueInputs == 0 && pins.valueOutputs == 0 && pins.poseInputs == 1 &&
                pins.poseOutputs == 0 && !isStructural;
     case AnimationNodeKind::UsePose:
+    case AnimationNodeKind::InputPose:
         return pins.valueInputs == 0 && pins.valueOutputs == 0 && pins.poseInputs == 0 &&
                pins.poseOutputs == 1 && !isStructural;
+    case AnimationNodeKind::CallGraph:
+        return pins.valueOutputs == 0 && pins.poseOutputs == 1 && !isStructural;
     case AnimationNodeKind::StateMachine:
     case AnimationNodeKind::TransitionSource:
     case AnimationNodeKind::TransitionTarget:
@@ -297,7 +300,7 @@ Result<void> RegisterBuiltInAnimationNodes(AnimationNodeRegistry& registry) noex
         animation_nodes::LogicNodes(),      animation_nodes::ConversionNodes(),
         animation_nodes::VectorNodes(),     animation_nodes::StateMachineNodes(),
         animation_nodes::StateValueNodes(), animation_nodes::TransitionNodes(),
-        animation_nodes::SyncValueNodes(),
+        animation_nodes::SyncValueNodes(),  animation_nodes::CallNodes(),
     };
 
     if (registry.Find(groups[0][0].key) != nullptr) {

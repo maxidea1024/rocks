@@ -7,6 +7,7 @@
 #include <AnimationRuntime/Blend/AnimationBlendPositionMove.h>
 #include <AnimationRuntime/ClipTravel.h>
 #include <Base/Types.h>
+#include <Core/Memory/SharedPtr.h>
 
 namespace rocks {
 
@@ -21,8 +22,7 @@ struct AnimationGraphData;
 // 블렌드는 대표 표본의 클립으로 마커를 맞추고, 재생 위치로 비율을 맞춘다. 진행하는 동안만 쓴다.
 class AnimationSyncPlayer {
 public:
-    AnimationSyncPlayer(const AnimationGraphData& data, const AnimationPlaybackRecord& playback,
-                        double deltaSeconds) noexcept;
+    AnimationSyncPlayer(const AnimationPlaybackRecord& playback, double deltaSeconds) noexcept;
 
     void Begin() noexcept;
 
@@ -41,7 +41,13 @@ public:
     bool CanMove() const noexcept;
 
     // 마커를 대표하는 클립이다. 마커가 없으면 nullptr이다.
-    const AnimationClipData* MarkerClip() const noexcept;
+    const AnimationClipData* MarkerClip() const noexcept {
+        const SharedPtr<const AnimationClipData>* const clip = SharedMarkerClip();
+        return clip != nullptr ? clip->Get() : nullptr;
+    }
+
+    // 같은 클립을 쥐고 있는 자료의 포인터다.
+    const SharedPtr<const AnimationClipData>* SharedMarkerClip() const noexcept;
 
     // 그 클립의 번호다. MarkerClip이 있을 때만 부른다.
     AnimationSyncClip MarkerClipIndex() const noexcept;
@@ -76,6 +82,7 @@ private:
 
     AnimationClipPlayback* clip_ = nullptr;
     AnimationBlendPlayback* blend_ = nullptr;
+    const AnimationGraphUnit* unit_ = nullptr;
     const AnimationGraphData* data_ = nullptr;
     // blend_가 있을 때만 있다.
     const AnimationBlendData* blendData_ = nullptr;

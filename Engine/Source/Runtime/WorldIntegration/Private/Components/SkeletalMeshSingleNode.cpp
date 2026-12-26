@@ -18,6 +18,7 @@
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshAnimationSource.h"
 #include "SkeletalMeshGraphPlayback.h"
+#include "SkeletalMeshPostProcess.h"
 
 namespace rocks {
 
@@ -69,6 +70,9 @@ void SkeletalMeshComponent::RefreshMainPlayback() noexcept {
     if (playsGraph()) {
         OpenAnimationGraph();
     }
+
+    // 주 그래프가 후처리 그래프와 같아졌거나 달라졌을 수 있다.
+    RefreshPostProcess();
 }
 
 Result<void> SkeletalMeshComponent::OnRegister() noexcept {
@@ -83,6 +87,9 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
     if (animationMode_ == rocks::AnimationMode::AnimationGraph) {
         OpenAnimationGraph();
     }
+
+    constexpr bool IsRegistering = true;
+    RefreshPostProcess(IsRegistering);
 
     // physics asset body override를 요청한다(9.9.12절 PH9e13b — 물리 상태 만들기 전).
     SyncBodyOverrides();
@@ -106,6 +113,12 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
 
     if (holdsGraph_) {
         CloseAnimationGraph(!tearingDown);
+        clipCurves_.Clear();
+        RestoreReferencePose();
+    }
+
+    if (postProcess_ && !postProcess_->held.IsNull()) {
+        ClosePostProcess(!tearingDown);
         clipCurves_.Clear();
         RestoreReferencePose();
     }
@@ -137,6 +150,8 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     if (graphPlayback_) {
         graphPlayback_->Stop();
     }
+
+    StopPostProcess();
 
     // 앞 메시의 pose와 커브는 새 메시에 맞지 않는다.
     ForgetInertialPose();
@@ -189,6 +204,12 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
     // 애니메이션이 꺼져 있으면 instance를 유지한다(UE는 bEnableAnimation일 때만 InitAnim(true) —
     // :3574–3583). 바뀐 메시 사본이 오면 binding만 다시 만든다.
     ClearMorphTargets();
+    // 메시의 후처리 그래프에 준 값은 그 메시의 것이다. 새 메시의 그래프가 같아도 버린다. 아래의
+    // 처리기가 새 메시에 주는 값은 남긴다.
+    if (postProcessGraph_.IsNull()) {
+        ForgetPostProcessValues();
+    }
+
     if (singleNodeActive_ && enableAnimation_) {
         StopSingleNode(true);
         // Ended 처리기가 모드를 바꿨거나 등록을 해제했을 수 있다.
@@ -203,6 +224,9 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
     if (animationCompositions_) {
         animationCompositions_->Reset(*this, false);
     }
+
+    EndStoppedPostProcessEvents();
+    RefreshPostProcess();
 }
 
 void SkeletalMeshComponent::StartSingleNode() noexcept {

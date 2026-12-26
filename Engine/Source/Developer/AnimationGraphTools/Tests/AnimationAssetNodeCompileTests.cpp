@@ -116,6 +116,20 @@ TEST(AnimationAssetNode_RandomDiagnostics) {
         const Guid node = AddRandomOutput(scene, RandomClips(env, missing));
         CHECK(scene.FailsOnlyWith(Code::UnresolvedAsset, node));
     }
+
+    {
+        // 고르지 않은 원소가 있어도 고른 클립의 문제는 그 노드에서 알린다.
+        GraphScene scene(env);
+        scene.AddAsset(AnimationReferenceKind::Clip, FirstClip, AnimationPoseSpace::Pose, 0, false);
+        const Guid missing[] = {FirstClip, Guid{}};
+        const Guid node = AddRandomOutput(scene, RandomClips(env, missing));
+        CHECK(!scene.Compile());
+        REQUIRE(scene.diagnostics.items.Size() == 2);
+        CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::UnresolvedAsset) &&
+              scene.diagnostics.items[0].node == node);
+        CHECK(scene.diagnostics.items[1].code == static_cast<uint32>(Code::SkeletonMismatch) &&
+              scene.diagnostics.items[1].node == node);
+    }
 }
 
 Array<uint8> ModifiedCurves(ToolsEnv& env, StringView first, StringView second) noexcept {

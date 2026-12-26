@@ -381,6 +381,21 @@ TEST(CompositionPlayer_Stop) {
     CHECK(fixture.NoticesAre({{handle.id, Kind::Ended, {}, true}}));
 }
 
+// 블렌드 아웃 중인 것도 시작한 순서로 나오고, 끝난 것은 나오지 않는다.
+TEST(CompositionPlayer_CollectHandles) {
+    PlayerFixture fixture;
+    Array<AnimationCompositionHandle> handles(fixture.allocator);
+    REQUIRE(fixture.player.CollectHandles(handles) && handles.IsEmpty());
+    const AnimationCompositionHandle first = fixture.Play(fixture.Make("Body"));
+    const AnimationCompositionHandle second = fixture.Play(fixture.Make("Face"));
+    REQUIRE(!first.IsNull() && !second.IsNull() && fixture.Frame(0.5) &&
+            fixture.player.Stop(first, LinearBlend(0.25f)) && fixture.Frame(0.125));
+    REQUIRE(fixture.player.CollectHandles(handles) && handles.Size() == 2);
+    CHECK(handles[0] == first && handles[1] == second);
+    REQUIRE(fixture.Frame(0.25) && fixture.player.CollectHandles(handles));
+    CHECK(handles.Size() == 1 && handles.Last() == second);
+}
+
 // 스스로 블렌드 아웃 중에 섹션을 옮기면 그 순간의 가중에서 다시 올라간다.
 TEST(CompositionPlayer_JumpWhileBlendingOut) {
     PlayerFixture fixture;

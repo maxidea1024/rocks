@@ -13,7 +13,7 @@ namespace rocks {
 class AnimationBlendPlayback;
 class AnimationClipPlayback;
 class AnimationGraphBinding;
-class AnimationGraphInstance;
+class AnimationGraphUnit;
 class AnimationTransitionStack;
 class PoseSkeleton;
 class RequiredBones;
@@ -69,12 +69,12 @@ public:
     Result<Span<Transform3f>> WorkPose() noexcept;
 
 private:
-    friend class AnimationGraphInstance;
+    friend class AnimationGraphUnit;
     friend class AnimationTransitionStack;
 
-    AnimationEvaluateContext(AnimationGraphInstance& instance, const RequiredBones& required,
+    AnimationEvaluateContext(AnimationGraphUnit& unit, const RequiredBones& required,
                              const AnimationGraphEvaluation& options, uint32 node) noexcept
-        : instance_(instance), required_(required), options_(options), node_(node) {
+        : unit_(unit), required_(required), options_(options), node_(node) {
     }
 
     Result<void> EvaluateTo(const AnimationClipPlayback& playback,
@@ -82,7 +82,7 @@ private:
     uint32 InputNode(uint32 index) const noexcept;
     AnimationPoseBuffer* SetOutput(uint32 buffer) noexcept;
 
-    AnimationGraphInstance& instance_;
+    AnimationGraphUnit& unit_;
     const RequiredBones& required_;
     const AnimationGraphEvaluation& options_;
     uint32 node_;

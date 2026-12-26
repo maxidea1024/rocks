@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationCallSettings.h>
 #include <AnimationGraph/AnimationNodeMemoryLayout.h>
 #include <AnimationGraph/AnimationProgramIndex.h>
 #include <AnimationGraph/AnimationProgramTables.h>
@@ -53,6 +54,25 @@ struct AnimationPoseNode {
     // 전이 그래프의 노드면 상태 기계(Machines의 번호)와 전이(그 상태 기계 안에서 0부터 센 번호)다.
     uint32 machine = NoAnimationMachine;
     uint32 transition = NoAnimationTransition;
+    // 부르는 노드면 Calls의, 입력 pose면 InputPoses의 번호다.
+    uint32 boundary = NoAnimationBoundary;
+};
+
+// 다른 그래프를 부르는 노드 하나다(Docs/Design/AnimationGraph 19.3절).
+struct AnimationCallNode {
+    // Poses의 번호다. 그 노드의 pose 입력과 값 입력이 settings의 두 목록과 순서가 같다.
+    uint32 pose = 0;
+    const AnimationCallSettings* settings = nullptr;
+    // 불린 그래프에서 나온 관성 요청이 그래프의 관성 노드를 만나지 않고 출력까지 갈 수 있는지다.
+    bool reachesOutput = false;
+};
+
+// 이 그래프를 부른 그래프가 주는 자세다. 출력에 이어진 것만 있다.
+struct AnimationInputPoseNode {
+    // 그래프에서 하나뿐이고 비어 있지 않다.
+    Name name;
+    // Poses의 번호다.
+    uint32 pose = 0;
 };
 
 // 상태 기계 하나다(Docs/Design/AnimationGraph 16.6절).
@@ -112,13 +132,34 @@ public:
         return machines_;
     }
 
+    // 다른 그래프를 부르는 노드다. pose 번호가 커지는 순서다.
+    Span<const AnimationCallNode> Calls() const noexcept {
+        return calls_;
+    }
+
+    // 부른 그래프가 주는 자세다. pose 번호가 커지는 순서다.
+    Span<const AnimationInputPoseNode> InputPoses() const noexcept {
+        return inputPoses_;
+    }
+
+    // 남은 시간을 셀 노드다(19.6절). 전이 그래프의 노드는 없다. pose 번호가 커지는 순서다.
+    Span<const uint32> Players() const noexcept {
+        return players_;
+    }
+
+    // 이 프로그램의 이름이 든 pool이다. 프로그램보다 오래 산다.
+    NamePool& Names() const noexcept {
+        return *names_;
+    }
+
     // pose의 노드가 하는 일이다. HasAnimationPoseFunctions가 아닌 종류면 비어 있다.
     const AnimationPoseFunctions& PoseFunctions(const AnimationPoseNode& pose) const noexcept {
         return nodeTypes_[pose.nodeType].type.pose;
     }
 
     // 그래프의 관성 노드가 받지 못하고 컴포넌트까지 가는 관성 요청이 나올 수 있는지다. 컴포넌트는
-    // 이것이 참이면 그래프를 시작할 때부터 지난 pose를 기억한다. 컴포지션의 요청은 세지 않는다.
+    // 이것이 참이면 그래프를 시작할 때부터 지난 pose를 기억한다. 컴포지션의 요청과 불린 그래프의
+    // 요청은 세지 않는다(AnimationGraphInstance::UsesComponentInertia).
     bool UsesComponentInertia() const noexcept {
         return usesComponentInertia_;
     }
@@ -162,6 +203,10 @@ private:
     Span<const AnimationValueCommand> commands_;
     Span<const AnimationPoseNode> poses_;
     Span<const AnimationMachineNode> machines_;
+    Span<const AnimationCallNode> calls_;
+    Span<const AnimationInputPoseNode> inputPoses_;
+    Span<const uint32> players_;
+    NamePool* names_ = nullptr;
     AnimationNodeMemoryLayout stateLayout_;
     AnimationNodeMemoryLayout sharedLayout_;
     AnimationNodeMemoryLayout valueStateLayout_;
@@ -171,7 +216,7 @@ private:
 };
 
 // 표를 등록된 노드와 맞춰 보고 실행하는 프로그램을 만든다. 실행기가 확인 없이 읽어도 안전하도록
-// 표를 모두 확인한다.
+// 표를 모두 확인한다. names는 프로그램보다 오래 살아야 한다.
 //
 // 오류: 표가 규칙을 어김 CorruptData, 등록되지 않은 노드이거나 노드나 속성의 버전이 다름
 // Unsupported (로그로 노드의 키를 알린다), 할당 실패.

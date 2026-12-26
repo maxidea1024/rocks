@@ -1,5 +1,6 @@
 #include "AnimationGraphSyncTestScene.h"
 
+#include <AnimationGraph/Trace/AnimationGraphTrace.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
@@ -131,6 +132,23 @@ TEST(AnimationGraphSyncComposition_LeadsWhileBlendingOut) {
     const double before = scene.Travel(0).endSeconds;
     scene.Both(0.125);
     CHECK(scene.Goes(0, before, before + 0.125) && scene.InPhase(0, 1, PositionTolerance));
+}
+
+// 컴포지션이 이끌면 어느 재생도 이끈 것으로 보이지 않는다.
+TEST(AnimationGraphSyncComposition_TraceShowsNoLeadingPlayback) {
+    CompositionScene scene;
+    scene.Join(0, scene.Short(), 1.0f);
+    REQUIRE(scene.StartProbe());
+    AnimationGraphTrace trace(scene.Memory());
+    scene.Both(0.125);
+    REQUIRE(scene.graph->CollectTrace(trace) && trace.playbacks.Size() == 1);
+    CHECK(trace.playbacks[0].leadsSync);
+
+    (void)scene.Leave(scene.Make({{"L", 1.0f}, {"R", 2.0f}, {"L", 3.0f}}), 1.5f);
+    scene.Both(0.25);
+    REQUIRE(scene.graph->CollectTrace(trace) && trace.playbacks.Size() == 1);
+    CHECK(!trace.playbacks[0].leadsSync && trace.playbacks[0].syncGroup == scene.N("Feet"));
+    CHECK(trace.playbacks[0].usesMarkers);
 }
 
 // 사라진 뒤에는 그 지점에서 이어 간다.

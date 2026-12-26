@@ -95,8 +95,11 @@ constexpr AnimationPoseRule AnimationNodePoseRule(const AnimationNodeType& type)
         return type.poseRule;
     }
 
-    return type.kind == AnimationNodeKind::Output ? AnimationPoseRule::Pose
-                                                  : AnimationPoseRule::SameAsInputs;
+    // 그래프 사이에는 보통 자세만 오간다.
+    const bool takesPosesOnly = type.kind == AnimationNodeKind::Output ||
+                                type.kind == AnimationNodeKind::InputPose ||
+                                type.kind == AnimationNodeKind::CallGraph;
+    return takesPosesOnly ? AnimationPoseRule::Pose : AnimationPoseRule::SameAsInputs;
 }
 
 // 속성 Record를 연다. 지금 버전만 받는다. 버전이 다르면 Unsupported다. bytes가 비어 있으면 모두

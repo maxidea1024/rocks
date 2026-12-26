@@ -1,3 +1,4 @@
+#include "AnimationGraphUnit.h"
 #include "AnimationSyncGroups.h"
 
 #include <AnimationGraph/AnimationBlendPlayback.h>
@@ -15,9 +16,7 @@ namespace rocks {
 Result<void> AnimationGraphInstance::Advance() noexcept {
     rootMotion_.Reset();
     AnimationSyncUpdate update;
-    update.data = &binding_->Data();
     update.playbacks = playbacks_.View();
-    update.records = records_.View();
     update.update = update_;
     update.succeeded = succeeded_;
     update.deltaSeconds = step_.deltaSeconds;
@@ -29,27 +28,34 @@ Result<void> AnimationGraphInstance::Advance() noexcept {
 
     // 시간을 모두 옮긴 뒤에 적은 순서대로 뽑는다. 그룹이 있어도 이벤트의 순서가 같다.
     for (const AnimationPlaybackRecord& playback : playbacks_) {
-        AnimationPoseRecord& record = records_[playback.node];
-        auto collected = playback.clip != nullptr ? CollectClip(*playback.clip, record)
-                                                  : CollectBlend(*playback.blend, record);
+        const AnimationGraphBinding& binding = playback.unit->Binding();
+        AnimationPoseRecord& record = playback.unit->Record(playback.node);
+        auto collected = playback.clip != nullptr ? CollectClip(binding, *playback.clip, record)
+                                                  : CollectBlend(binding, *playback.blend, record);
         if (!collected) {
             return collected;
         }
     }
 
+    // 바깥 단위가 앞에 있다. 안쪽부터 적어야 두 겹 안의 재생도 올라온다.
+    for (usize index = units_.Size(); index > 0; --index) {
+        units_[index - 1]->PassRemainingTime();
+    }
+
     return Result<void>::Success();
 }
 
-Result<void> AnimationGraphInstance::CollectClip(const AnimationClipPlayback& playback,
+Result<void> AnimationGraphInstance::CollectClip(const AnimationGraphBinding& binding,
+                                                 const AnimationClipPlayback& playback,
                                                  AnimationPoseRecord& record) noexcept {
-    const AnimationGraphData& data = binding_->Data();
+    const AnimationGraphData& data = binding.Data();
     const AnimationClipData& clip = *data.clips[playback.Clip()].data;
     record.remaining = playback.RemainingTime(clip);
     const PlaybackShare share{record.weight * playback.weight_,
                               record.rootMotion * playback.rootMotion_, record.inactive};
     if (ExtractsRootMotion(share) && clip.rootMotion.enable && playback.Travel().Moved()) {
         rootMotion_.AccumulateWithBlend(
-            ExtractSharedAnimationClipRootMotion(data.clips.View(), binding_->Clips(),
+            ExtractSharedAnimationClipRootMotion(data.clips.View(), binding.Clips(),
                                                  playback.Clip(), playback.Travel()),
             share.rootMotion);
     }
@@ -69,15 +75,16 @@ Result<void> AnimationGraphInstance::CollectClip(const AnimationClipPlayback& pl
                            step_.events->random, events_);
 }
 
-Result<void> AnimationGraphInstance::CollectBlend(const AnimationBlendPlayback& playback,
+Result<void> AnimationGraphInstance::CollectBlend(const AnimationGraphBinding& binding,
+                                                  const AnimationBlendPlayback& playback,
                                                   AnimationPoseRecord& record) noexcept {
-    const AnimationBlendData& data = *binding_->Data().blends[playback.Blend()];
+    const AnimationBlendData& data = *binding.Data().blends[playback.Blend()];
     record.remaining = playback.RemainingTime();
     const Span<const AnimationBlendSamplePlayback> samples = playback.Player().Samples();
     const PlaybackShare share{record.weight, record.rootMotion, record.inactive};
     if (ExtractsRootMotion(share)) {
         const Optional<Transform3f> moved =
-            ExtractAnimationBlendRootMotion(data, binding_->BlendClips(playback.Blend()), samples);
+            ExtractAnimationBlendRootMotion(data, binding.BlendClips(playback.Blend()), samples);
         if (moved) {
             rootMotion_.AccumulateWithBlend(*moved, share.rootMotion);
         }

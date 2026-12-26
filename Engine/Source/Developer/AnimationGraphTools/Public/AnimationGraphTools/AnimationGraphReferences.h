@@ -12,8 +12,9 @@
 #include <Object/ObjectHandle.h>
 
 // 에셋의 참조 배열을 문서에 맞춘다(Docs/Design/AnimationGraph 13.10절). 문서는 에셋을 Guid로 적고,
-// 프로그램은 AnimationGraph의 배열(clips, blends, curves)을 번호로 가리킨다. 배열은 문서에서 나오는
-// 값이므로 여기 함수는 패키지를 바뀐 것으로 표시하지 않고 편집 기록에도 남기지 않는다.
+// 프로그램은 AnimationGraph의 배열(clips, blends, curves, graphs)을 번호로 가리킨다. 배열은
+// 문서에서 나오는 값이므로 여기 함수는 패키지를 바뀐 것으로 표시하지 않고 편집 기록에도 남기지
+// 않는다.
 namespace rocks {
 
 class AnimationGraph;

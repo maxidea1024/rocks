@@ -382,6 +382,26 @@ TEST(AnimationGraphSchema_NewSlotsUseTheDefaultSlot) {
     CHECK(TitleIs(scene, scene.Add(AnimationSlotNodeKey, env.SlotName("Face")), "Slot 'Face'"));
 }
 
+TEST(AnimationGraphSchema_NewCallsGetTheirOwnName) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    GraphScene scene(env);
+    struct Case {
+        StringView key;
+        StringView title;
+    };
+
+    for (const Case& each : {Case{AnimationInputPoseNodeKey, "Input Pose 'Input'"},
+                             Case{AnimationCallGraphNodeKey, "Call Graph 'Graph'"},
+                             Case{AnimationLayerNodeKey, "Layer 'Layer'"}}) {
+        const Guid first = scene.Add(each.key, NewProperties(scene, each.key, true));
+        const Guid second = scene.Add(each.key, NewProperties(scene, each.key, true));
+        CHECK(TitleIs(scene, first, each.title));
+        CHECK(!TitleIs(scene, second, each.title) && !TitleIs(scene, second, ""));
+        CHECK(TitleIs(scene, scene.Add(each.key, NewProperties(scene, each.key, false)), ""));
+    }
+}
+
 TEST(AnimationGraphSchema_Titles) {
     ToolsEnv env;
     REQUIRE(env.ready);

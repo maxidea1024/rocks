@@ -80,13 +80,11 @@ Optional<float> SkeletalMeshComponent::AnimationLength() const noexcept {
 }
 
 SkeletalMeshAnimationSource SkeletalMeshComponent::AnimationSource() const noexcept {
-    SkeletalMeshAnimationSource source;
     if (graphPlayback_ && graphPlayback_->Data()) {
-        source.asset = graphPlayback_->Asset();
-        source.graph = graphPlayback_->Data();
-        return source;
+        return graphPlayback_->Source();
     }
 
+    SkeletalMeshAnimationSource source;
     source.asset = currentClip_.asset;
     source.clip = loadedClip_;
     if (blendPlayback_) {

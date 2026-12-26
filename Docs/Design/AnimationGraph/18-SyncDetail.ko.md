@@ -32,7 +32,7 @@ AG6의 구현 방법이다. 규칙은 [7장](07-SyncGroups.ko.md)이 정하고, 
 
 **컴파일 오류.** `syncMethod`가 `Group`인데 이름이 비었을 때, `Sync` 노드의 이름이 비었을 때(`EmptyName`). 표본의 역할이 `AlwaysFollow`, `LeadWhenBlended`, `FollowWhenBlended`일 때(`InvalidProperties`). `Graph`인 표본이 위에서 이런 역할을 받으면 실행할 때 `CanLead`로 본다.
 
-**컴파일 경고.** `requiredSyncGroup`이나 값 노드의 그룹을 이 그래프의 어느 노드도 쓰지 않을 때(`UnknownSyncGroup`). 게임 노드의 그룹은 컴파일러가 모르므로 오류로 하지 않는다.
+**컴파일 경고.** `requiredSyncGroup`이나 값 노드의 그룹을 이 그래프의 어느 노드도 쓰지 않을 때(`UnknownSyncGroup`). 게임 노드의 그룹은 컴파일러가 모르므로 오류로 하지 않는다. 입력 pose나 부르는 노드가 있는 그래프에서는 내지 않는다(19.3절).
 
 ## 18.3 한 번의 진행
 

@@ -304,10 +304,7 @@ Result<void> AnimationProgramLinker::FindPlayers() noexcept {
                     }
                 }
 
-                const AnimationPoseFunctions& functions = program_.PoseFunctions(pose);
-                if (pose.transition == NoAnimationTransition &&
-                    functions.countsForRemainingTime != nullptr &&
-                    functions.countsForRemainingTime(pose.settings)) {
+                if (CountsForRemainingTime(pose)) {
                     if (auto added = players.TryPushBack(node); !added) {
                         return added;
                     }

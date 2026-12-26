@@ -46,6 +46,13 @@ private:
     bool AreGraphInputsValid(const AnimationStateMachine& machine, uint32 stateInputs,
                              usize poseInputs) const noexcept;
     Result<void> FindPlayers() noexcept;
+    // 부르는 노드와 입력 pose를 모으고 이름을 확인한다(AnimationProgramCallLinker.cpp).
+    Result<void> LinkCalls(Span<AnimationPoseNode> poses) noexcept;
+    // 비었거나 '/'가 든 이름이면 CorruptData다.
+    Result<void> CheckPathName(Name name) noexcept;
+    Result<void> CheckPathNames() noexcept;
+    Result<void> ListPlayers() noexcept;
+    bool CountsForRemainingTime(const AnimationPoseNode& pose) const noexcept;
     // 전이 그래프의 노드를 전이에 잇고 확인한다(AnimationProgramTransitionLinker.cpp).
     Result<void> LinkTransitionGraphs(Span<AnimationPoseNode> poses) noexcept;
     Result<void> AssignTransitionNodes(Span<AnimationPoseNode> poses, Span<uint32> counts) noexcept;
@@ -104,6 +111,8 @@ private:
 
     // pose 번호가 커지는 순서다.
     Array<LinkedMachine> machines_;
+    // program_.calls_와 같은 배열이다.
+    Span<AnimationCallNode> calls_;
     // 표의 전이마다 하나다. 어느 상태 기계에도 없는 전이면 transition이 nullptr이다.
     Array<TransitionOwner> transitionOwners_;
 };

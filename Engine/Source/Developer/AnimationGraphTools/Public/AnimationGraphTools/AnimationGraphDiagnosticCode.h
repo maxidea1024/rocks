@@ -87,7 +87,25 @@ enum class AnimationGraphDiagnosticCode : uint32 {
     // 입구가 분기점인데 조건 없이 닿는 상태가 없다.
     EntryMayBlock,
     // 전이나 값 노드가 읽는 동기 그룹에 들어가는 재생이 없다.
-    UnknownSyncGroup
+    UnknownSyncGroup,
+    // 아래는 다시 오류다. 불린 그래프에 있는 입력 pose가 부르는 노드에 없다.
+    CallMissingInput,
+    // 부르는 노드의 입력 pose나 파라미터가 불린 그래프에 없다.
+    CallUnknownPin,
+    CallTypeMismatch,
+    CallSkeletonMismatch,
+    // 그래프가 자기를 다시 부른다. 다른 그래프를 거치는 것도 같다.
+    RecursiveGraph,
+    // 그래프 안에서 그래프를 부르는 깊이가 상한을 넘는다.
+    CallTooDeep,
+    // 부르는 그래프를 모두 편 수가 상한을 넘는다.
+    TooManyCalls,
+    // 입력 pose의 이름이 다른 입력 pose나 파라미터와 겹친다.
+    DuplicateInputPose,
+    // 부르는 노드의 이름이 겹친다.
+    DuplicateCall,
+    // 경로에 쓸 수 없는 이름이다.
+    InvalidPathName
 };
 
 } // namespace rocks

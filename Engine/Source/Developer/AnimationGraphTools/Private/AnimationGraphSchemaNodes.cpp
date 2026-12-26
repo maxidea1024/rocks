@@ -34,8 +34,8 @@ constexpr bool SharesAnimationName(AnimationNodeKind left, AnimationNodeKind rig
 }
 
 // 새 노드의 이름이다. 겹치면 뒤에 번호가 붙는다. 비어 있으면 이름을 주지 않는다.
-StringView NewAnimationNodeName(AnimationNodeKind kind) noexcept {
-    switch (kind) {
+StringView NewAnimationNodeName(const AnimationNodeType& type) noexcept {
+    switch (type.kind) {
     case AnimationNodeKind::SavePose:
         return "Pose";
     case AnimationNodeKind::StateMachine:
@@ -44,6 +44,10 @@ StringView NewAnimationNodeName(AnimationNodeKind kind) noexcept {
         return "State";
     case AnimationNodeKind::StateJunction:
         return "Junction";
+    case AnimationNodeKind::InputPose:
+        return "Input";
+    case AnimationNodeKind::CallGraph:
+        return type.key == AnimationLayerNodeKey ? StringView("Layer") : StringView("Graph");
     default:
         return StringView();
     }
@@ -121,7 +125,7 @@ Result<void> AnimationGraphSchema::WriteNewNodeProperties(const nodegraph::Graph
     }
 
     nodegraph::NodePropertyWriter writer(allocator, created->properties());
-    const StringView baseName = NewAnimationNodeName(created->kind);
+    const StringView baseName = NewAnimationNodeName(*created);
     const bool uses = created->kind == AnimationNodeKind::UsePose;
     // 시험 노드(ids 없음)는 문서에 들어가지 않으므로 이름을 정하지 않는다.
     if (ids != nullptr && (!baseName.IsEmpty() || uses)) {
@@ -254,7 +258,9 @@ Result<void> AnimationGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode&
 
     const bool nameOnly = ShowsOnlyAnimationName(type->kind);
     const bool named = nameOnly || type->kind == AnimationNodeKind::SavePose ||
-                       type->kind == AnimationNodeKind::UsePose;
+                       type->kind == AnimationNodeKind::UsePose ||
+                       type->kind == AnimationNodeKind::InputPose ||
+                       type->kind == AnimationNodeKind::CallGraph;
     const bool isSlot = type->key == AnimationSlotNodeKey;
     if (!named && !isSlot) {
         return Result<void>::Success();
@@ -275,9 +281,8 @@ Result<void> AnimationGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode&
         return out.TryAppend(name.Value());
     }
 
-    const StringView verb = isSlot                                      ? "Slot"
-                            : type->kind == AnimationNodeKind::SavePose ? "Save Pose"
-                                                                        : "Use Pose";
+    const StringView verb =
+        type->kind == AnimationNodeKind::UsePose ? StringView("Use Pose") : type->displayName;
     StringBuilder<> title(allocator);
     if (auto formatted = title.TryAppendFormat("{} '{}'", verb, name.Value()); !formatted) {
         return formatted;

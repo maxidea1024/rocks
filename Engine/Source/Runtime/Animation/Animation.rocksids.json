@@ -1295,6 +1295,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationGraphBase",
+      "id": "ed2d10f1950345ac9208a26fa33cd4e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationSlotGroup",
       "id": "755480bc2caf45afb454b6439c2edb0a",
       "aliases": [

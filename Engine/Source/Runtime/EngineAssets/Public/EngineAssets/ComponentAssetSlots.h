@@ -28,6 +28,8 @@ inline constexpr uint32 ComponentSoundAttenuationAssetSlot = 8;
 inline constexpr uint32 ComponentSoundCategoryAssetSlot = 9;
 // 애니메이션 그래프 slot이다(SkeletalMeshComponent — AnimationGraph 15.2절).
 inline constexpr uint32 ComponentAnimationGraphAssetSlot = 10;
+// 후처리 애니메이션 그래프 slot이다(SkeletalMeshComponent — AnimationGraph 19.9절).
+inline constexpr uint32 ComponentPostProcessGraphAssetSlot = 11;
 
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
@@ -82,7 +84,18 @@ inline constexpr uint32 ComponentPlumeUserObjectSlotFirst =
     ComponentSoundModulatorAssetSlotFirst + ComponentSoundModulatorAssetSlotCount;
 inline constexpr uint32 ComponentPlumeUserObjectSlotCount = 32;
 
-static_assert(ComponentMaterialSlotFirst > ComponentAnimationGraphAssetSlot,
+// SkeletalMeshComponent의 애니메이션 그래프에 고른 레이어의 slot 범위다(고른 레이어마다 하나 —
+// Docs/Design/AnimationGraph 19.8절). 새 그래프를 로드하는 동안 옛것도 자리를 갖는다. 모자라면
+// SetAnimationLayer가 CapacityExceeded다.
+inline constexpr uint32 ComponentAnimationLayerAssetSlotFirst =
+    ComponentPlumeUserObjectSlotFirst + ComponentPlumeUserObjectSlotCount;
+inline constexpr uint32 ComponentAnimationLayerAssetSlotCount = 64;
+
+// 후처리 애니메이션 그래프에 고른 레이어의 slot 범위다. 주 그래프의 레이어와 같은 방법으로 쓴다.
+inline constexpr uint32 ComponentPostProcessLayerAssetSlotFirst =
+    ComponentAnimationLayerAssetSlotFirst + ComponentAnimationLayerAssetSlotCount;
+
+static_assert(ComponentMaterialSlotFirst > ComponentPostProcessGraphAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
 } // namespace rocks

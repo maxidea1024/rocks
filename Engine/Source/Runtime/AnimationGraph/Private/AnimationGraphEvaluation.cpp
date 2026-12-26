@@ -1,3 +1,5 @@
+#include "AnimationGraphUnit.h"
+
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationRuntime/CurveBlend.h>
@@ -6,14 +8,14 @@
 #include <Core/Assert.h>
 #include <Core/Move.h>
 
-// 인스턴스의 평가다(Docs/Design/AnimationGraph 14.7절).
+// 인스턴스와 실행 단위의 평가다(Docs/Design/AnimationGraph 14.7절).
 namespace rocks {
 
 Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pose& pose,
                                               CurveSet& curves,
                                               const AnimationGraphEvaluation& options) noexcept {
-    ROCKS_ASSERT(binding_);
-    const PoseSkeleton& bones = binding_->Bones();
+    ROCKS_ASSERT(unit_);
+    const PoseSkeleton& bones = unit_->Binding().Bones();
     ROCKS_ASSERT(pose.Local().Size() == bones.BoneCount());
     if (status_ == Status::UpdateFailed) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -25,13 +27,14 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
         return Result<void>::Success();
     }
 
-    if (auto evaluated = EvaluateNodes(required, options); !evaluated) {
+    if (auto evaluated = unit_->EvaluateNodes(required, options); !evaluated) {
         buffers_.ReleaseAll();
         return evaluated;
     }
 
     // 부르는 쪽에 쓰다가 실패하지 않도록 할당하는 일을 먼저 한다.
-    AnimationPoseBuffer& result = buffers_.Buffer(records_[0].output);
+    const uint32 output = unit_->Record(0).output;
+    AnimationPoseBuffer& result = buffers_.Buffer(output);
     auto written = OverrideCurves(curves, result.Curves());
     if (written) {
         const Span<Transform3f> out = pose.Local();
@@ -48,15 +51,19 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
         }
     }
 
-    buffers_.Release(records_[0].output);
+    buffers_.Release(output);
     return written;
 }
 
-bool AnimationGraphInstance::IsEvaluated(uint32 node) const noexcept {
-    return records_[node].requested == update_ && records_[node].evaluate;
+Result<void> AnimationGraphInstance::SizeWorkPose(Array<Transform3f>& pose) noexcept {
+    return pose.TryResize(unit_->Binding().Bones().BoneCount());
 }
 
-void AnimationGraphInstance::CountReaders() noexcept {
+bool AnimationGraphUnit::IsEvaluated(uint32 node) const noexcept {
+    return records_[node].requested == instance_.update_ && records_[node].evaluate;
+}
+
+void AnimationGraphUnit::CountReaders() noexcept {
     const Span<const AnimationPoseNode> poses = Program().Poses();
     for (AnimationPoseRecord& record : records_) {
         record.readers = 0;
@@ -69,9 +76,8 @@ void AnimationGraphInstance::CountReaders() noexcept {
     }
 }
 
-Result<void>
-AnimationGraphInstance::EvaluateNodes(const RequiredBones& required,
-                                      const AnimationGraphEvaluation& options) noexcept {
+Result<void> AnimationGraphUnit::EvaluateNodes(const RequiredBones& required,
+                                               const AnimationGraphEvaluation& options) noexcept {
     CountReaders();
     const Span<const AnimationPoseNode> poses = Program().Poses();
     // 주는 노드가 뒤에 있으므로 차례가 오면 입력의 결과가 모두 있다. 전이 그래프의 노드는 떠나는
@@ -89,18 +95,32 @@ AnimationGraphInstance::EvaluateNodes(const RequiredBones& required,
     return Result<void>::Success();
 }
 
-Result<void>
-AnimationGraphInstance::EvaluateNode(uint32 node, const RequiredBones& required,
-                                     const AnimationGraphEvaluation& options) noexcept {
+Result<void> AnimationGraphUnit::EvaluateNode(uint32 node, const RequiredBones& required,
+                                              const AnimationGraphEvaluation& options) noexcept {
     const AnimationPoseNode& pose = Program().Poses()[node];
     AnimationPoseRecord& record = records_[node];
     record.taken = false;
+    if (pose.kind == AnimationNodeKind::InputPose) {
+        return EvaluateInputPose(pose, record, required, options);
+    }
+
+    if (pose.kind == AnimationNodeKind::CallGraph) {
+        AnimationGraphUnit& called = Called(pose);
+        if (auto evaluated = called.EvaluateNodes(required, options); !evaluated) {
+            return evaluated;
+        }
+
+        record.output = called.records_[0].output;
+        ReleaseInputs(pose);
+        return Result<void>::Success();
+    }
+
     if (!HasAnimationPoseFunctions(pose.kind)) {
         // 입력의 버퍼를 그대로 결과로 넘긴다.
         record.output = records_[pose.poses[0]].output;
         if (pose.kind == AnimationNodeKind::SavePose) {
             // 하나는 저장 노드가 받은 것을 넘긴다.
-            buffers_.AddReaders(record.output, record.readers - 1);
+            instance_.buffers_.AddReaders(record.output, record.readers - 1);
         }
 
         return Result<void>::Success();
@@ -114,18 +134,16 @@ AnimationGraphInstance::EvaluateNode(uint32 node, const RequiredBones& required,
     }
 
     ROCKS_ASSERT(context.hasOutput_);
-    // 읽지 않은 입력도 놓는다.
-    for (const uint32 input : pose.poses) {
-        if (IsEvaluated(input) && !records_[input].taken) {
-            buffers_.Release(records_[input].output);
-        }
-    }
-
+    ReleaseInputs(pose);
     return Result<void>::Success();
 }
 
-Result<void> AnimationGraphInstance::SizeWorkPose(Array<Transform3f>& pose) noexcept {
-    return pose.TryResize(binding_->Bones().BoneCount());
+void AnimationGraphUnit::ReleaseInputs(const AnimationPoseNode& pose) noexcept {
+    for (const uint32 input : pose.poses) {
+        if (IsEvaluated(input) && !records_[input].taken) {
+            instance_.buffers_.Release(records_[input].output);
+        }
+    }
 }
 
 } // namespace rocks

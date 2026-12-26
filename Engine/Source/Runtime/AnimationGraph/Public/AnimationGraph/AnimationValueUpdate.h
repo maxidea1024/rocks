@@ -4,7 +4,7 @@
 
 namespace rocks {
 
-class AnimationGraphInstance;
+class AnimationGraphUnit;
 class CurveSet;
 
 // 값 계산 한 차례의 인자다(AnimationValueEvaluator::BeginUpdate).
@@ -18,8 +18,8 @@ struct AnimationValueUpdate {
     double deltaSeconds = 0.0;
     // 마지막으로 평가한 결과의 커브다. 다음 BeginUpdate까지 있어야 한다. 없으면 nullptr이다.
     const CurveSet* poseCurves = nullptr;
-    // 상태 값 노드가 읽는 인스턴스다. 없으면 nullptr이고, 상태 기계가 없는 것으로 본다.
-    const AnimationGraphInstance* instance = nullptr;
+    // 상태 값 노드가 읽는 실행 단위다. 없으면 nullptr이고, 상태 기계가 없는 것으로 본다.
+    const AnimationGraphUnit* unit = nullptr;
 };
 
 } // namespace rocks

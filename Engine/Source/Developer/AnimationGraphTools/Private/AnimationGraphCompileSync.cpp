@@ -109,8 +109,13 @@ Result<void> AnimationGraphCompilation::CheckSyncValue(uint32 index, bool& isVal
 }
 
 // 전이와 값 노드가 읽는 그룹 가운데 재생이 들어가지 않는 것이다. 게임의 노드가 들어갈 수 있어
-// 오류로 하지 않는다.
+// 오류로 하지 않는다. 그룹은 부르고 불린 그래프가 함께 쓰므로, 다른 그래프와 이어진 것이 보이면
+// 알리지 않는다.
 Result<void> AnimationGraphCompilation::CheckSyncGroups() noexcept {
+    if (!inputPoses_.IsEmpty() || !calls_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
     for (const uint32 index : reached_) {
         const AnimationNodeType& type = *nodes_[index].type;
         const bool isTransition = type.kind == AnimationNodeKind::StateTransition;
@@ -137,8 +142,10 @@ Result<void> AnimationGraphCompilation::CheckSyncGroups() noexcept {
             continue;
         }
 
-        if (auto warned = Warn(Code::UnknownSyncGroup, index,
-                               "No clip or blend of this graph joins the sync group");
+        if (auto warned =
+                Warn(Code::UnknownSyncGroup, index,
+                     "No clip or blend of this graph joins the sync group. This is fine if a "
+                     "graph that calls this one does");
             !warned) {
             return warned;
         }

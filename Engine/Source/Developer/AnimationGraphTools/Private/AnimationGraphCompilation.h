@@ -315,6 +315,17 @@ private:
     // 재생이 들어가지 않는 그룹을 읽는 전이와 값 노드를 경고한다.
     Result<void> CheckSyncGroups() noexcept;
 
+    // --- 입력 pose와 그래프 부르기 (AnimationGraphCompileCalls.cpp) ---
+    // 경로를 나누는 글자가 든 이름이면 진단하고 isValid를 끈다.
+    Result<void> CheckPathName(uint32 index, Name pin, StringView name, bool& isValid) noexcept;
+    Result<void> AddInputPose(uint32 index) noexcept;
+    // 이름을 읽을 수 없거나 쓸 수 없으면 진단하고 isValid를 거짓으로 한다.
+    Result<void> CheckCallName(uint32 index, bool& isValid) noexcept;
+    Result<void> CheckCallPins(uint32 index) noexcept;
+    Result<void> CheckAsset(uint32 index, uint32 asset) noexcept;
+    Result<void> CheckUnusedAssets() noexcept;
+    Result<void> CheckCallCount() noexcept;
+
     // --- 상태 기계 확인 (AnimationGraphCompileMachineChecks.cpp) ---
     // 노드를 확인해 상수를 안 뒤에 낼 수 있는 경고다.
     Result<void> CheckMachines() noexcept;
@@ -483,10 +494,15 @@ private:
     Array<Value> values_;
     HashMap<Name, uint32> parameters_;
     HashMap<Name, uint32> savedPoses_;
+    HashMap<Name, uint32> inputPoses_;
+    // 부르는 노드의 이름이다.
+    HashMap<Name, uint32> calls_;
     HashMap<SlotKey, uint32, SlotKeyHash> slots_;
     // 재생이 들어가는 동기 그룹과 그 노드 하나다.
     HashMap<Name, uint32> syncGroups_;
     Array<AnimationReference> references_;
+    // CheckAsset이 본 에셋이다(input_.assets의 순서).
+    Array<bool> assetChecks_;
     // 주 그래프의 Output이다.
     uint32 output_ = None;
 

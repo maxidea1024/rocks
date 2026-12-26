@@ -26,6 +26,15 @@ public:
         droppedRequests += message.Contains("transition requests wait for a graph", Exact) ? 1 : 0;
         syncMismatch += message.Contains("are not in the same order as those of", Exact) ? 1 : 0;
         entryBlocked += message.Contains("cannot leave the junction it starts at", Exact) ? 1 : 0;
+        syncMismatchInCall += message.Contains(" of Upper", Exact) ? 1 : 0;
+        inputPoses += message.Contains("has input poses that only", Exact) ? 1 : 0;
+        layerRejected += message.Contains("does not play graph", Exact) ? 1 : 0;
+        foreignLayer += message.Contains("made for another skeleton", Exact) ? 1 : 0;
+        badPostInputs += message.Contains("instead of one", Exact) ? 1 : 0;
+        slotInPost += message.Contains("play before the post process", Exact) ? 1 : 0;
+        inertiaInPost += message.Contains("has no Inertialization node", Exact) ? 1 : 0;
+        noPost += message.Contains("has no post process animation graph", Exact) ? 1 : 0;
+        missingName += message.Contains("or its skeleton does not have", Exact) ? 1 : 0;
         return Result<void>::Success();
     }
 
@@ -38,6 +47,19 @@ public:
     uint32 notLoaded = 0;
     uint32 entryBlocked = 0;
     uint32 syncMismatch = 0;
+    // 부르는 노드 Upper 안의 재생을 가리키는 것이다.
+    uint32 syncMismatchInCall = 0;
+    uint32 inputPoses = 0;
+    uint32 missingName = 0;
+    uint32 layerRejected = 0;
+    // layerRejected 가운데 까닭이 스켈레톤인 것이다.
+    uint32 foreignLayer = 0;
+    // 후처리 그래프의 입력 pose가 하나가 아니다.
+    uint32 badPostInputs = 0;
+    uint32 slotInPost = 0;
+    uint32 inertiaInPost = 0;
+    // 후처리 그래프가 없는데 값을 받았다.
+    uint32 noPost = 0;
     uint32 tooManyTransitions = 0;
     uint32 tooManyRequests = 0;
     uint32 droppedRequests = 0;

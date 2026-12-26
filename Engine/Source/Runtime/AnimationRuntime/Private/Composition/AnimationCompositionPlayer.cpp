@@ -486,6 +486,22 @@ Result<void> AnimationCompositionPlayer::CollectSources(
     return Result<void>::Success();
 }
 
+Result<void>
+AnimationCompositionPlayer::CollectHandles(Array<AnimationCompositionHandle>& out) const noexcept {
+    out.Clear();
+    for (const UniquePtr<Instance>& instance : instances_) {
+        if (instance->IsEnded()) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(instance->Handle()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AnimationCompositionPlayer::CollectSyncSources(
     Array<AnimationCompositionSyncSource>& out) const noexcept {
     out.Clear();

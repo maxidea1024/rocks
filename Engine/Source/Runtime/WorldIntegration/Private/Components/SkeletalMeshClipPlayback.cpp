@@ -23,6 +23,7 @@
 
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshPostProcess.h"
 
 namespace rocks {
 
@@ -216,7 +217,8 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
 }
 
 void SkeletalMeshComponent::RefreshBoneTransforms() noexcept {
-    if ((singleNodeActive_ || IsAnimationGraphPlaying()) && LeaderPoseComponent().IsNull()) {
+    if ((singleNodeActive_ || IsAnimationGraphPlaying() || RunsPostProcess()) &&
+        LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
         RefreshMorphTargets();
     }
@@ -355,8 +357,11 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     }
 
     const bool hasLocalPose = clipLocalShown_;
-    if (hasLocalPose) {
-        SeedInertialPose(*mesh, clipLocal_.View());
+    if (hasLocalPose && postProcess_ && postProcess_->isShown) {
+        // 관성은 후처리 앞에 있으므로 고치기 전의 pose에서 잇는다. 아니면 후처리가 두 번 들어간다.
+        SeedInertialPose(*mesh, postProcess_->inputLocal.View(), postProcess_->inputCurves);
+    } else if (hasLocalPose) {
+        SeedInertialPose(*mesh, clipLocal_.View(), clipCurves_);
     }
 
     if (auto ensured = EnsureClipRequiredBones(); !ensured) {
@@ -368,7 +373,7 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
 
     if (!hasLocalPose) {
         clipCurves_.Clear();
-        SeedInertialPose(*mesh, mesh->bones.ReferenceLocal());
+        SeedInertialPose(*mesh, mesh->bones.ReferenceLocal(), clipCurves_);
     }
 
     constexpr bool UsesBaseCurves = true;
@@ -398,6 +403,8 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     if (!allowAnimCurveEvaluation_) {
         clipCurves_.Clear();
     }
+
+    ApplyPostProcess(*mesh);
 
     FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
     clipPoseApplied_ = true;

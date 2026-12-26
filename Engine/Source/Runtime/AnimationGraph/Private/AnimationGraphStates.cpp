@@ -1,4 +1,5 @@
 #include "AnimationActiveTransition.h"
+#include "AnimationGraphUnit.h"
 #include "AnimationStateMachine.h"
 #include "AnimationStateMachineContext.h"
 #include "AnimationTransitionRequests.h"
@@ -30,10 +31,10 @@ uint32 FindState(const AnimationStateMachine& machine, Name name) noexcept {
 
 } // namespace animation_graph_states
 
-// --- 인스턴스 ---
+// --- 실행 단위 ---
 
-const AnimationMachineNode* AnimationGraphInstance::FindMachine(Name name,
-                                                                uint32 condition) const noexcept {
+const AnimationMachineNode* AnimationGraphUnit::FindMachine(Name name,
+                                                            uint32 condition) const noexcept {
     const Span<const AnimationMachineNode> machines = Program().Machines();
     if (name.IsNone()) {
         return condition < machines.Size() ? &machines[condition] : nullptr;
@@ -48,89 +49,56 @@ const AnimationMachineNode* AnimationGraphInstance::FindMachine(Name name,
     return nullptr;
 }
 
+Optional<uint32> AnimationGraphUnit::FindMachinePath(Name path) const noexcept {
+    for (uint32 machine = 0; machine < machinePaths_.Size(); ++machine) {
+        if (machinePaths_[machine] == path) {
+            return Optional<uint32>(machine);
+        }
+    }
+
+    return Optional<uint32>();
+}
+
 animation_nodes::StateMachineNode&
-AnimationGraphInstance::MachineState(const AnimationMachineNode& machine) const noexcept {
+AnimationGraphUnit::MachineState(const AnimationMachineNode& machine) const noexcept {
     return *static_cast<animation_nodes::StateMachineNode*>(State(Program().Poses()[machine.pose]));
 }
 
-Optional<AnimationGraphInstance::FoundState>
-AnimationGraphInstance::FindState(Name machine, Name state, uint32 condition) const noexcept {
+Optional<AnimationFoundState> AnimationGraphUnit::FindState(Name machine, Name state,
+                                                            uint32 condition) const noexcept {
     const AnimationMachineNode* const found = FindMachine(machine, condition);
     if (found == nullptr) {
-        return Optional<FoundState>();
+        return Optional<AnimationFoundState>();
     }
 
     const animation_nodes::StateMachineNode& node = MachineState(*found);
-    FoundState result;
+    AnimationFoundState result;
     result.node = &node;
     result.machine = found->machine;
     if (state.IsNone()) {
         result.state = node.CurrentState();
-        return Optional<FoundState>(result);
+        return Optional<AnimationFoundState>(result);
     }
 
     result.state = animation_graph_states::FindState(*found->machine, state);
-    return result.state < found->machine->states.Size() ? Optional<FoundState>(result)
-                                                        : Optional<FoundState>();
+    return result.state < found->machine->states.Size() ? Optional<AnimationFoundState>(result)
+                                                        : Optional<AnimationFoundState>();
 }
 
-Optional<Name> AnimationGraphInstance::CurrentState(Name machine) const noexcept {
-    const AnimationMachineNode* const found = FindMachine(machine, NoAnimationMachine);
-    if (found == nullptr) {
-        return Optional<Name>();
-    }
-
-    const animation_nodes::StateMachineNode& node = MachineState(*found);
-    const AnimationMachineState& state = found->machine->states[node.CurrentState()];
-    return Optional<Name>(node.HasStarted() && !state.isJunction ? state.name : Name());
-}
-
-Optional<float> AnimationGraphInstance::StateWeight(Name machine, Name state) const noexcept {
-    const Optional<FoundState> found = FindState(machine, state, NoAnimationMachine);
-    return found && !state.IsNone() ? Optional<float>(found->node->Weight(found->state))
-                                    : Optional<float>();
-}
-
-Optional<double> AnimationGraphInstance::StateSeconds(Name machine) const noexcept {
-    const AnimationMachineNode* const found = FindMachine(machine, NoAnimationMachine);
-    return found != nullptr ? Optional<double>(MachineState(*found).Seconds()) : Optional<double>();
-}
-
-Result<void> AnimationGraphInstance::RequestTransition(
-    Name name, const AnimationTransitionRequestOptions& options, double worldSeconds) noexcept {
-    ROCKS_ASSERT(binding_ && math::IsFinite(worldSeconds));
-    if (name.IsNone() || !options.IsValid()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    for (const AnimationMachineNode& machine : Program().Machines()) {
-        MachineState(machine).Requests().Add(name, options, worldSeconds);
-    }
-
-    return Result<void>::Success();
-}
-
-void AnimationGraphInstance::ResetTransitionRequests() noexcept {
+void AnimationGraphUnit::ResetTransitionRequests() noexcept {
     for (const AnimationMachineNode& machine : Program().Machines()) {
         MachineState(machine).Requests().Clear();
     }
 }
 
-void AnimationGraphInstance::ClearTransitionRequests(Name name) noexcept {
-    ROCKS_ASSERT(binding_);
-    for (const AnimationMachineNode& machine : Program().Machines()) {
-        MachineState(machine).Requests().Remove(name);
-    }
-}
-
 const AnimationActiveTransition*
-AnimationGraphInstance::FindActiveTransition(uint32 machine, uint32 transition) const noexcept {
+AnimationGraphUnit::FindActiveTransition(uint32 machine, uint32 transition) const noexcept {
     return MachineState(Program().Machines()[machine]).NewestActive(transition);
 }
 
 // 상태의 재생 가운데 누적 가중이 가장 큰 것의 남은 시간이다(16.8절).
-AnimationRemainingTime AnimationGraphInstance::RemainingTime(const AnimationMachineState& state,
-                                                             uint64 enteredUpdate) const noexcept {
+AnimationRemainingTime AnimationGraphUnit::RemainingTime(const AnimationMachineState& state,
+                                                         uint64 enteredUpdate) const noexcept {
     AnimationRemainingTime result;
     float weight = 0.0f;
     if (enteredUpdate == 0) {
@@ -141,8 +109,9 @@ AnimationRemainingTime AnimationGraphInstance::RemainingTime(const AnimationMach
         const AnimationPoseRecord& record = records_[player];
         const bool isCurrent =
             record.updated >= enteredUpdate && !IsRestarted(player) && !record.reset;
-        if (isCurrent && record.weight > weight) {
-            weight = record.weight;
+        const float playerWeight = PlayerWeight(player);
+        if (isCurrent && playerWeight > weight) {
+            weight = playerWeight;
             result = record.remaining;
         }
     }
@@ -150,103 +119,180 @@ AnimationRemainingTime AnimationGraphInstance::RemainingTime(const AnimationMach
     return result;
 }
 
+void AnimationGraphUnit::AddTransitionRequest(Name name,
+                                              const AnimationTransitionRequestOptions& options,
+                                              double worldSeconds) noexcept {
+    for (const AnimationMachineNode& machine : Program().Machines()) {
+        MachineState(machine).Requests().Add(name, options, worldSeconds);
+    }
+}
+
+void AnimationGraphUnit::RemoveTransitionRequests(Name name) noexcept {
+    for (const AnimationMachineNode& machine : Program().Machines()) {
+        MachineState(machine).Requests().Remove(name);
+    }
+}
+
+// --- 인스턴스 ---
+
+Optional<AnimationFoundState> AnimationGraphInstance::FindState(Name machine,
+                                                                Name state) const noexcept {
+    ROCKS_ASSERT(unit_);
+    for (const AnimationGraphUnit* unit : units_) {
+        if (const Optional<uint32> index = unit->FindMachinePath(machine)) {
+            return unit->FindState(Name(), state, *index);
+        }
+    }
+
+    return Optional<AnimationFoundState>();
+}
+
+Optional<Name> AnimationGraphInstance::CurrentState(Name machine) const noexcept {
+    const auto found = FindState(machine, Name());
+    if (!found) {
+        return Optional<Name>();
+    }
+
+    const AnimationMachineState& state = found->machine->states[found->state];
+    return Optional<Name>(found->node->HasStarted() && !state.isJunction ? state.name : Name());
+}
+
+Optional<float> AnimationGraphInstance::StateWeight(Name machine, Name state) const noexcept {
+    const auto found = FindState(machine, state);
+    return found && !state.IsNone() ? Optional<float>(found->node->Weight(found->state))
+                                    : Optional<float>();
+}
+
+Optional<double> AnimationGraphInstance::StateSeconds(Name machine) const noexcept {
+    const auto found = FindState(machine, Name());
+    return found ? Optional<double>(found->node->Seconds()) : Optional<double>();
+}
+
+Result<void> AnimationGraphInstance::RequestTransition(
+    Name name, const AnimationTransitionRequestOptions& options, double worldSeconds) noexcept {
+    ROCKS_ASSERT(unit_ && math::IsFinite(worldSeconds));
+    if (name.IsNone() || !options.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (AnimationGraphUnit* unit : units_) {
+        unit->AddTransitionRequest(name, options, worldSeconds);
+    }
+
+    unit_->ForEachWaiting([&](AnimationGraphUnit& unit) noexcept {
+        unit.AddTransitionRequest(name, options, worldSeconds);
+    });
+    return Result<void>::Success();
+}
+
+void AnimationGraphInstance::ClearTransitionRequests(Name name) noexcept {
+    ROCKS_ASSERT(unit_);
+    for (AnimationGraphUnit* unit : units_) {
+        unit->RemoveTransitionRequests(name);
+    }
+
+    unit_->ForEachWaiting(
+        [&](AnimationGraphUnit& unit) noexcept { unit.RemoveTransitionRequests(name); });
+}
+
 // --- 상태 기계 노드의 문맥 ---
 
 AnimationStateMachineContext::AnimationStateMachineContext(
     AnimationUpdateContext& update, const AnimationStateMachine& machine) noexcept
-    : instance_(update.instance_), machine_(machine) {
+    : unit_(update.unit_), machine_(machine) {
 }
 
 uint64 AnimationStateMachineContext::UpdateNumber() const noexcept {
-    return instance_.update_;
+    return unit_.Instance().update_;
 }
 
 uint64 AnimationStateMachineContext::LastSucceededUpdate() const noexcept {
-    return instance_.succeeded_;
+    return unit_.Instance().succeeded_;
 }
 
 bool AnimationStateMachineContext::IsFirstUpdate() const noexcept {
-    return !instance_.hasSucceeded_;
+    return unit_.IsFirstUpdate();
 }
 
 double AnimationStateMachineContext::WorldSeconds() const noexcept {
-    return instance_.step_.worldSeconds;
+    return unit_.Instance().step_.worldSeconds;
 }
 
 double AnimationStateMachineContext::WorldDeltaSeconds() const noexcept {
-    return instance_.step_.worldDeltaSeconds;
+    return unit_.Instance().step_.worldDeltaSeconds;
 }
 
 bool AnimationStateMachineContext::IsTrue(const AnimationCondition& condition,
                                           AnimationTransitionRequests& requests) noexcept {
-    instance_.askedRequests_ = &requests;
-    instance_.values_.EvaluateAgain(condition.required, machine_.index);
-    instance_.askedRequests_ = nullptr;
-    return instance_.values_.Value(condition.value).AsBool();
+    unit_.SetAskedRequests(&requests);
+    unit_.Values().EvaluateAgain(condition.required, machine_.index);
+    unit_.SetAskedRequests(nullptr);
+    return unit_.Values().Value(condition.value).AsBool();
 }
 
 bool AnimationStateMachineContext::IsSyncGroupUsable(Name group) const noexcept {
-    const Optional<AnimationSyncPoint> point = instance_.SyncGroup(group);
+    const Optional<AnimationSyncPoint> point = unit_.Instance().SyncGroup(group);
     return point && point->IsUsable();
 }
 
 AnimationRemainingTime
 AnimationStateMachineContext::RemainingTime(const AnimationMachineState& state,
                                             uint64 enteredUpdate) const noexcept {
-    return instance_.RemainingTime(state, enteredUpdate);
+    return unit_.RemainingTime(state, enteredUpdate);
 }
 
 Result<void> AnimationStateMachineContext::Notify(Name event) noexcept {
-    if (event.IsNone() || instance_.step_.events == nullptr) {
+    if (event.IsNone() || unit_.Instance().step_.events == nullptr) {
         return Result<void>::Success();
     }
 
     QueuedClipEvent queued;
     queued.name = event;
-    return instance_.events_.TryPushBack(queued);
+    return unit_.Instance().events_.TryPushBack(queued);
 }
 
 Result<void> AnimationStateMachineContext::RecordChange(Name previous, Name next) noexcept {
     AnimationStateChange change;
-    change.machine = machine_.name;
+    change.machine = unit_.MachinePath(machine_.index);
     change.previous = previous;
     change.next = next;
-    return instance_.stateChanges_.TryPushBack(change);
+    return unit_.Instance().stateChanges_.TryPushBack(change);
 }
 
 Result<void> AnimationStateMachineContext::Warn(AnimationStateWarningKind kind) noexcept {
-    return instance_.stateWarnings_.TryPushBack(AnimationStateWarning{kind, machine_.name});
+    return unit_.Instance().stateWarnings_.TryPushBack(
+        AnimationStateWarning{kind, unit_.MachinePath(machine_.index)});
 }
 
 // --- 값 노드의 문맥 ---
 
 float AnimationValueContext::StateSeconds(Name machine) const noexcept {
-    if (frame_.instance == nullptr) {
+    if (frame_.unit == nullptr) {
         return 0.0f;
     }
 
-    const auto found = frame_.instance->FindState(machine, Name(), frame_.machine);
+    const auto found = frame_.unit->FindState(machine, Name(), frame_.machine);
     return found ? static_cast<float>(found->node->Seconds()) : 0.0f;
 }
 
 float AnimationValueContext::StateWeight(Name machine, Name state) const noexcept {
-    if (frame_.instance == nullptr) {
+    if (frame_.unit == nullptr) {
         return 0.0f;
     }
 
-    const auto found = frame_.instance->FindState(machine, state, frame_.machine);
+    const auto found = frame_.unit->FindState(machine, state, frame_.machine);
     return found ? found->node->Weight(found->state) : 0.0f;
 }
 
 AnimationRemainingTime AnimationValueContext::StateRemaining(Name machine,
                                                              Name state) const noexcept {
-    if (frame_.instance == nullptr) {
+    if (frame_.unit == nullptr) {
         return AnimationRemainingTime();
     }
 
-    const auto found = frame_.instance->FindState(machine, state, frame_.machine);
-    return found ? frame_.instance->RemainingTime(found->machine->states[found->state],
-                                                  found->node->EnteredUpdate(found->state))
+    const auto found = frame_.unit->FindState(machine, state, frame_.machine);
+    return found ? frame_.unit->RemainingTime(found->machine->states[found->state],
+                                              found->node->EnteredUpdate(found->state))
                  : AnimationRemainingTime();
 }
 
@@ -261,11 +307,11 @@ float AnimationValueContext::StateRemainingFraction(Name machine, Name state) co
 }
 
 const AnimationActiveTransition* AnimationValueContext::ActiveTransition() const noexcept {
-    if (frame_.instance == nullptr || frame_.transition == NoAnimationTransition) {
+    if (frame_.unit == nullptr || frame_.transition == NoAnimationTransition) {
         return nullptr;
     }
 
-    return frame_.instance->FindActiveTransition(frame_.machine, frame_.transition);
+    return frame_.unit->FindActiveTransition(frame_.machine, frame_.transition);
 }
 
 float AnimationValueContext::TransitionSeconds() const noexcept {
@@ -289,13 +335,13 @@ float AnimationValueContext::TransitionAlpha() const noexcept {
 }
 
 Optional<AnimationSyncPoint> AnimationValueContext::SyncGroup(Name group) const noexcept {
-    return frame_.instance != nullptr ? frame_.instance->SyncGroup(group)
-                                      : Optional<AnimationSyncPoint>();
+    return frame_.unit != nullptr ? frame_.unit->Instance().SyncGroup(group)
+                                  : Optional<AnimationSyncPoint>();
 }
 
 bool AnimationValueContext::IsTransitionRequested(Name name) const noexcept {
-    return frame_.instance != nullptr && frame_.instance->askedRequests_ != nullptr &&
-           frame_.instance->askedRequests_->Ask(name);
+    return frame_.unit != nullptr && frame_.unit->AskedRequests() != nullptr &&
+           frame_.unit->AskedRequests()->Ask(name);
 }
 
 } // namespace rocks

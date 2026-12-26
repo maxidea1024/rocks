@@ -1,15 +1,16 @@
 #include <AnimationGraphTools/AnimationGraphAssetCompiler.h>
 
+#include "AnimationDocumentMigration.h"
+
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
+#include <AnimationGraphTools/AnimationGraphSignature.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Move.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
-#include <NodeGraph/GraphClone.h>
-#include <NodeGraph/GraphMigration.h>
 #include <Object/ObjectRegistry.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -105,42 +106,51 @@ Result<void> ReadAssets(ObjectRegistry& registry, const ObjectAccessContext& acc
     return Result<void>::Success();
 }
 
-// 문서의 모양만 담은 배치를 만든다. 노드를 옮기는 함수가 문서와 짝이 맞는 배치를 받기 때문이다.
-// 저장된 배치는 컴파일과 상관없으므로 읽지 않는다. 거기에 흠이 있어도 문서는 옮길 수 있다.
-Result<void> MakePlainLayout(const nodegraph::GraphDocument& document,
-                             nodegraph::GraphDocumentLayout& out) noexcept {
-    Allocator& allocator = out.graphs.GetAllocator();
-    for (const nodegraph::Graph& graph : document.graphs) {
-        nodegraph::GraphLayout placed(allocator);
-        placed.graph = graph.id;
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            nodegraph::NodeLayout entry(allocator);
-            entry.node = node.id;
-            if (auto pushed = placed.nodes.TryPushBack(Move(entry)); !pushed) {
-                return pushed;
-            }
+// 불린 그래프의 정보와 서명을 모은다. out이 signatures의 원소를 가리킨다.
+Result<void> ReadCalledGraphs(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              const AnimationGraph& graph,
+                              const AnimationDocumentNodeRegistry& nodes,
+                              Array<AnimationGraphSignature>& signatures,
+                              Array<AnimationGraphAssetInfo>& out) noexcept {
+    Allocator& allocator = signatures.GetAllocator();
+    // 원소의 주소가 바뀌지 않게 자리를 먼저 만든다.
+    if (auto reserved = signatures.TryReserve(graph.graphs.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const ObjectHandle handle : graph.graphs.View()) {
+        AnimationGraphAssetInfo info;
+        auto read = ReadAsset<AnimationGraph>(
+            registry, access, handle, [&](const AnimationGraph& called) noexcept {
+                info.reference = {AnimationReferenceKind::Graph, called.Id().value};
+                info.sameSkeleton = called.skeleton.Handle() == graph.skeleton.Handle();
+                return Result<void>::Success();
+            });
+        if (!read) {
+            return read;
         }
 
-        if (auto pushed = out.graphs.TryPushBack(Move(placed)); !pushed) {
-            return pushed;
+        auto signature = signatures.TryEmplaceBack(allocator);
+        if (!signature) {
+            return Result<void>::Failure(signature.Error());
+        }
+
+        if (auto done = ReadAnimationGraphSignature(registry, access, handle, graph.Id(), nodes,
+                                                    allocator, *signature.Value());
+            !done) {
+            return done;
+        }
+
+        // 자기를 바로 부르는 것이다.
+        signature.Value()->recursive =
+            signature.Value()->recursive || info.reference.asset == graph.Id().value;
+        info.signature = signature.Value();
+        if (auto added = AddAsset(out, info); !added) {
+            return added;
         }
     }
 
     return Result<void>::Success();
-}
-
-bool NeedsMigration(const nodegraph::GraphDocument& document,
-                    const AnimationGraphCatalog& catalog) noexcept {
-    for (const nodegraph::Graph& graph : document.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            const AnimationNodeType* type = catalog.Find(node.type);
-            if (type != nullptr && node.typeSchemaVersion < type->version) {
-                return true;
-            }
-        }
-    }
-
-    return false;
 }
 
 } // namespace animation_graph_asset_compiler
@@ -158,32 +168,20 @@ Result<void> CompileAnimationGraphAsset(ObjectRegistry& registry, const ObjectAc
         return read;
     }
 
-    nodegraph::GraphDocument migrated(allocator);
-    const nodegraph::GraphDocument* document = &graph.document;
-    if (NeedsMigration(graph.document, nodes.Catalog())) {
-        nodegraph::GraphDocumentLayout layout(allocator);
-        if (auto cloned = nodegraph::CloneGraphDocument(graph.document, migrated); !cloned) {
-            return cloned;
-        }
-
-        if (auto made = MakePlainLayout(migrated, layout); !made) {
-            return made;
-        }
-
-        // 옮기지 못한 노드는 옛 버전 그대로 남고, 결과가 쓰면 컴파일이 진단한다. 문서의 불변식을
-        // 어겼으면 원래 문서를 컴파일해 위반을 알린다.
-        nodegraph::GraphMigrationReport report(allocator);
-        auto moved = nodegraph::MigrateGraphDocument(migrated, layout, nodes.Registry(), report);
-        if (!moved && moved.Error() != ErrorCode::InvalidArgument) {
-            return moved;
-        }
-
-        document = moved ? &migrated : document;
+    Array<AnimationGraphSignature> signatures(allocator);
+    if (auto read = ReadCalledGraphs(registry, access, graph, nodes, signatures, assets); !read) {
+        return read;
     }
 
-    const AnimationGraphCompileInput input{*document,       graph.parameters.View(),
-                                           assets.View(),   nodes.Registry(),
-                                           nodes.Catalog(), graph.Id().value};
+    nodegraph::GraphDocument migrated(allocator);
+    auto document = MigrateAnimationDocument(graph.document, nodes, migrated);
+    if (!document) {
+        return Result<void>::Failure(document.Error());
+    }
+
+    const AnimationGraphCompileInput input{*document.Value(), graph.parameters.View(),
+                                           assets.View(),     nodes.Registry(),
+                                           nodes.Catalog(),   graph.Id().value};
     return CompileAnimationGraph(input, allocator, diagnostics, out);
 }
 

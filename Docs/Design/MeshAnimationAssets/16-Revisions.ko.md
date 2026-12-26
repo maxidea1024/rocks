@@ -54,3 +54,4 @@
 - 개정 44(2026-12-24): 경고 진단 `AnimationCompositionNotPlayable`(11장). 규칙을 어긴 컴포지션의 임포트가 오류 코드로 경고를 내려다 실패하던 것을 고쳤다.
 - 개정 45(2026-12-24): 렌더 세션(Polyte PY1) — 5.7절: 정적 메시 LOD 축소(`ReduceStaticMeshLod`), 기준 LOD에서 만드는 LOD, 축소 오차로 정하는 자동 화면 크기, 정점 cache·fetch 순서. 너겟 머리 판 7, `StaticMeshBuildVersion` 2, 처리기 버전 9.
 - 개정 46(2026-12-26): 애니메이션 블렌드 — 11장: 진단 `InvalidAnimationBlend`, `AnimationBlendNotPlayable`.
+- 개정 47(2026-12-26): 후처리 그래프(AnimationGraph AG7c) — 6.3절: `SkeletalMesh::postProcessGraph`, `postProcessMaxLod`.

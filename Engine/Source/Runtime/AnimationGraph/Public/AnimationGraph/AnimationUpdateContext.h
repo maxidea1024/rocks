@@ -17,7 +17,7 @@ class AnimationBlendPlayback;
 class AnimationClipPlayback;
 class AnimationCompositionPlayer;
 class AnimationGraphBinding;
-class AnimationGraphInstance;
+class AnimationGraphUnit;
 class AnimationStateMachineContext;
 struct AnimationInertialRequest;
 
@@ -101,11 +101,11 @@ public:
                         const AnimationBlendSampleStep& step) noexcept;
 
 private:
-    friend class AnimationGraphInstance;
+    friend class AnimationGraphUnit;
     friend class AnimationStateMachineContext;
 
-    AnimationUpdateContext(AnimationGraphInstance& instance, uint32 node) noexcept
-        : instance_(instance), node_(node) {
+    AnimationUpdateContext(AnimationGraphUnit& unit, uint32 node) noexcept
+        : unit_(unit), node_(node) {
     }
 
     // 노드가 남은 시간에 셀지를 정했는지다.
@@ -115,7 +115,7 @@ private:
     template <typename T>
     void BeginRequest(T& playback) noexcept;
 
-    AnimationGraphInstance& instance_;
+    AnimationGraphUnit& unit_;
     uint32 node_;
 };
 

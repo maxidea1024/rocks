@@ -165,13 +165,13 @@ void SkeletalMeshComponent::TakeCompositionInertialRequests() noexcept {
 }
 
 void SkeletalMeshComponent::SeedInertialPose(const SkinnedMeshShared& mesh,
-                                             Span<const Transform3f> local) noexcept {
+                                             Span<const Transform3f> local,
+                                             const CurveSet& curves) noexcept {
     if (!inertialPose_) {
         return;
     }
 
-    if (auto seeded = inertialPose_->Seed(*this, mesh, clipRequired_, local, clipCurves_);
-        !seeded) {
+    if (auto seeded = inertialPose_->Seed(*this, mesh, clipRequired_, local, curves); !seeded) {
         skeletal_mesh_inertial_pose::WarnNotBlended(*this, seeded.Error());
     }
 }
@@ -219,7 +219,8 @@ bool SkeletalMeshComponent::HasCompositionInertia() const noexcept {
 bool SkeletalMeshComponent::NeedsPoseEvaluation() const noexcept {
     return hasClipBinding_ || IsAnimationGraphPlaying() ||
            (animationCompositions_ && !animationCompositions_->IsIdle()) ||
-           (inertialPose_ && inertialPose_->IsActive()) || HasCompositionInertia();
+           (inertialPose_ && inertialPose_->IsActive()) || HasCompositionInertia() ||
+           RunsPostProcess();
 }
 
 } // namespace rocks

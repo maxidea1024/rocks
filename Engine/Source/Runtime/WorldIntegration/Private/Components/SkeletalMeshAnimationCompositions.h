@@ -87,6 +87,9 @@ public:
     Result<void> CopyLinkOverrides(AnimationCompositionHandle handle,
                                    Array<AnimationCompositionLink>& out) const noexcept;
     AnimationCompositionHandle Active(Name slotGroup) const noexcept;
+    // 끝나지 않은 재생을 시작한 순서로, 이어서 로드를 기다리는 재생을 요청한 순서로 out에 담는다.
+    // out은 시작할 때 비운다. 오류: 할당 실패.
+    Result<void> CollectHandles(Array<AnimationCompositionHandle>& out) const noexcept;
     // 진행 중인 재생이 하나도 없는지다. 로드를 기다리는 재생은 세지 않는다.
     bool IsIdle() const noexcept {
         return player_.IsIdle();
@@ -196,6 +199,9 @@ public:
     // 그래프가 재생을 시작했다. 진행 중인 재생의 슬롯이 그 그래프에 있는지 본다. 멈췄을 때도
     // 부른다. 그때는 다음 재생이 slotLayers를 본다.
     void OnAnimationGraphChanged(SkeletalMeshComponent& owner) noexcept;
+    // 그래프의 레이어를 바꿨다. 보이지 않던 슬롯이 그대로면 다시 알리지 않는다. 계약: 그래프를
+    // 재생 중이다.
+    void OnAnimationLayersChanged(SkeletalMeshComponent& owner) noexcept;
     // 진행 중인 재생마다 화면에 보일 곳이 없는 슬롯을 알린다. 기다리던 그래프를 재생하지 못하게
     // 됐을 때 부른다. 메시가 없으면 무동작이다.
     void CheckPlayingSlots(SkeletalMeshComponent& owner) noexcept;

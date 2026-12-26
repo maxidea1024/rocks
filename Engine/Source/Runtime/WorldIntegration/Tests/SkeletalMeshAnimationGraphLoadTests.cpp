@@ -144,5 +144,41 @@ TEST(SkeletalMeshGraphLoad_SlotWarningsWait) {
     }
 }
 
+// 로드하는 것은 (loading)이고, 에셋은 경로로 쓴다.
+TEST(SkeletalMeshGraphLoad_TextShowsPaths) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && UseGraph(rig, rig.hero, HeroGraph) &&
+            !rig.Play(Attack).IsNull());
+    const auto reads = [&](StringView expected, bool showsCompositions) noexcept {
+        SkeletalMeshAnimationDescription parts;
+        parts.states = false;
+        parts.nodes = false;
+        parts.compositions = showsCompositions;
+        StringBuilder<1024> text(rig.allocator);
+        return rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+            return c.DescribeAnimation(text, parts).IsOk() && text.View() == expected;
+        });
+    };
+    CHECK(reads("Animation graph: /Game/P92 (loading)\n"
+                "Compositions:\n"
+                "  /Game/P80 (loading)\n",
+                true));
+    REQUIRE(rig.Settle());
+    CHECK(reads("Animation graph: /Game/P92 (playing)\n"
+                "Playbacks:\n"
+                "  Clip /Game/P73 100% 0.00/2.00s\n"
+                "Compositions:\n"
+                "  /Game/P80 Default 0.00s 0%\n",
+                true));
+
+    const auto clip = rig.Soft<AnimationAsset>(HeroClip);
+    REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        return c.PlayAnimation(clip, true).IsOk();
+    }));
+    CHECK(reads("Single animation: /Game/P73 (loading)\n", false));
+    REQUIRE(rig.Settle());
+    CHECK(reads("Single animation: /Game/P73 0.00/2.00s\n", false));
+}
+
 } // namespace skeletal_mesh_animation_graph_load_tests_file
 } // namespace rocks::test

@@ -12,6 +12,10 @@ inline constexpr uint32 AnimationMaxNodes = 65536;
 inline constexpr uint32 AnimationMaxRequiredCommands = 262144;
 // 상태 기계 하나에서 함께 진행하는 전이의 수다. 넘으면 가장 오래된 것을 끝낸다(6.4절).
 inline constexpr uint32 AnimationMaxActiveTransitions = 8;
+// 그래프가 그래프를 부르는 깊이다. 주 그래프가 부른 그래프가 1이다(19.3절).
+inline constexpr uint32 AnimationMaxCallDepth = 8;
+// 부르는 그래프를 끝까지 폈을 때의 그래프 수다. 자기도 센다.
+inline constexpr uint32 AnimationMaxGraphUnits = 256;
 // 프로그램에 적는 이름과 노드 키의 길이(byte)다.
 inline constexpr uint32 AnimationMaxNameBytes = 1024;
 

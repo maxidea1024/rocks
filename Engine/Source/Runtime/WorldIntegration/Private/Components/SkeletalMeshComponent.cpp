@@ -23,6 +23,7 @@
 #include "SkeletalMeshClothSources.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshInertialPose.h"
+#include "SkeletalMeshPostProcess.h"
 
 namespace rocks {
 
@@ -30,12 +31,12 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
     : SkinnedMeshComponent(allocator), clipEvent(allocator), animationStateChanged(allocator),
       animationCompositionChanged(allocator), allAnimationCompositionsEnded(allocator),
       scriptClipEvent(allocator), scriptAnimationCompositionChanged(allocator),
-      physicsTeleported(allocator), constraintBroken(allocator), animationGraph_(allocator),
-      initialParameters_(allocator), animationToPlay_(allocator), slotLayers_(allocator),
+      scriptAnimationStateChanged(allocator), physicsTeleported(allocator),
+      constraintBroken(allocator), animationGraph_(allocator), initialParameters_(allocator),
+      postProcessGraph_(allocator), animationToPlay_(allocator), slotLayers_(allocator),
       currentClip_(allocator), clipBinding_(allocator), clipBindingReport_(allocator),
       clipLocal_(allocator), clipRequired_(allocator), clipExcludedBones_(allocator),
-      clipEventHits_(allocator), blendEventHits_(allocator), clipEventQueue_(allocator),
-      clipEventTracker_(allocator), clipEventDispatch_(allocator), clipEventEndDispatch_(allocator),
+      clipEventHits_(allocator), blendEventHits_(allocator), clipEvents_(allocator),
       clipAllBones_(allocator), clipCurveValues_(allocator), clipCurves_(allocator),
       morphOverrideNames_(allocator), morphOverrideValues_(allocator), bodies_(allocator),
       bodyBones_(allocator), bodyWeights_(allocator), bodySimulating_(allocator),

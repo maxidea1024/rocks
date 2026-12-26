@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationGraphInput.h>
 #include <Core/Math/Transform.h>
 #include <Object/ObjectHandle.h>
 
@@ -15,6 +16,8 @@ struct AnimationGraphEvaluation {
     float teleportDistance = 0.0f;
     // 거짓이면 애니메이션 커브를 구하지 않는다. 결과의 커브는 비어 있고 PoseCurve는 0이다.
     bool evaluatesCurves = true;
+    // InputPose 노드가 낼 자세다. 후처리 그래프로 쓸 때만 준다.
+    AnimationGraphInput input;
     // 자세를 물어보기만 한다. 관성을 뺀 자세를 주고, 다음 갱신과 평가를 바꾸지 않는다.
     bool isQuery = false;
 };

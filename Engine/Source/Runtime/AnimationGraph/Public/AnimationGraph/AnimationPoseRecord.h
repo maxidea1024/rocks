@@ -20,6 +20,8 @@ struct AnimationPoseRecord {
     uint64 inertialRequest = 0;
     // 이 노드가 마지막으로 진행한 재생의 남은 시간이다. 표본이면 끝나지 않는 재생으로 본다.
     AnimationRemainingTime remaining;
+    // 부르는 노드만 쓴다. remaining을 준 안쪽 재생의 가중이다. 0이면 셀 재생이 없었다.
+    float remainingWeight = 0.0f;
     // 위쪽 Sync 노드에서 내려온 그룹이다.
     AnimationPoseSync sync;
     // 결과가 든 버퍼의 번호다.

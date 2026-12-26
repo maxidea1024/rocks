@@ -46,7 +46,11 @@ bool CanPlaceAnimationNode(AnimationGraphRole role, const AnimationNodeType& typ
     case AnimationNodeKind::SavePose:
     case AnimationNodeKind::UsePose:
     case AnimationNodeKind::Output:
+    case AnimationNodeKind::CallGraph:
         return makesPose;
+    case AnimationNodeKind::InputPose:
+        // 상태에서는 저장한 pose로 읽는다(19.2절).
+        return role == AnimationGraphRole::Main;
     case AnimationNodeKind::StateMachine:
         // 섞는 동안에만 사는 상태 기계는 쓸 데가 드물고, 평가가 재귀가 된다(17.4절).
         return makesPose && !isTransition;

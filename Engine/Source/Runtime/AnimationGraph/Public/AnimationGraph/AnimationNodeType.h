@@ -44,6 +44,10 @@ enum class AnimationNodeKind : uint8 {
     // 상태를 골라 재생하는 pose 노드다. pose 입력은 문서에 핀으로 보이지 않고 상태마다 하나씩
     // 있다(16.2절).
     StateMachine,
+    // 이 그래프를 부른 그래프가 준 자세다. 주 그래프에만 있다(19.2절).
+    InputPose,
+    // 다른 그래프를 불러 그 결과를 낸다.
+    CallGraph,
     // 전이 그래프에서 떠나는 자세와 들어가는 상태의 자세다. 상태 기계가 평가할 때 준다(17.6절).
     TransitionSource,
     TransitionTarget,

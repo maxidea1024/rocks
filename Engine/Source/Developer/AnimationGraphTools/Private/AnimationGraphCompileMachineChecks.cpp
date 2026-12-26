@@ -257,8 +257,10 @@ Result<bool> AnimationGraphCompilation::HasPlayer(uint32 pose) noexcept {
             }
         }
 
-        // 상태에 든 상태 기계의 전이 그래프는 지나가기만 한다.
-        found = node.playsToTheEnd && !IsInTransitionGraph(index);
+        // 불린 그래프에 재생이 있는지는 실행 중에 달라질 수 있어 있는 것으로 본다. 상태에 든 상태
+        // 기계의 전이 그래프는 지나가기만 한다.
+        const bool mayPlay = node.playsToTheEnd || node.type->kind == AnimationNodeKind::CallGraph;
+        found = mayPlay && !IsInTransitionGraph(index);
         for (const Input& input : InputsOf(index)) {
             if (!IsPoseInput(index, input)) {
                 continue;

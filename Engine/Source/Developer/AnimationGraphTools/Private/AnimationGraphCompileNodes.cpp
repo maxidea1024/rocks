@@ -40,6 +40,10 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
         return reserved;
     }
 
+    if (auto sized = assetChecks_.TryResize(input_.assets.Size()); !sized) {
+        return sized;
+    }
+
     for (const AnimationGraphAssetInfo& asset : input_.assets) {
         if (auto pushed = references_.TryPushBack(asset.reference); !pushed) {
             return pushed;
@@ -69,6 +73,16 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
         bool resolved = true;
         if (type.collectReferences != nullptr || type.poseRule == AnimationPoseRule::Asset) {
             if (auto checked = CheckReferences(index, resolved); !checked) {
+                return checked;
+            }
+        }
+
+        if (type.kind == AnimationNodeKind::CallGraph && resolved) {
+            if (auto checked = CheckCallPins(index); !checked) {
+                return checked;
+            }
+
+            if (auto checked = CheckCallName(index, resolved); !checked) {
                 return checked;
             }
         }
@@ -105,7 +119,7 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
         }
     }
 
-    return Result<void>::Success();
+    return CheckUnusedAssets();
 }
 
 Result<void> AnimationGraphCompilation::CheckInput(uint32 index, Input& input) noexcept {
@@ -283,12 +297,15 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
         }
     }
 
-    if (sink.HasEmpty()) {
-        return Report(Code::UnresolvedAsset, index, Name(), "No asset is selected");
+    bool missing = sink.HasEmpty();
+    if (missing) {
+        auto reported = Report(Code::UnresolvedAsset, index, Name(), "No asset is selected");
+        if (!reported) {
+            return reported;
+        }
     }
 
     bool mixesSpaces = false;
-    bool missing = false;
     for (const AnimationReference& reference : references) {
         uint32 asset = 0;
         while (asset < references_.Size() && !(references_[asset] == reference)) {
@@ -314,13 +331,8 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
         mixesSpaces = mixesSpaces || (node.asset != None && input_.assets[node.asset].space !=
                                                                 input_.assets[asset].space);
         node.asset = asset;
-        if (!input_.assets[asset].sameSkeleton) {
-            if (auto reported = ReportFormat(Code::SkeletonMismatch, index, Name(),
-                                             "The asset {} uses another skeleton than the graph",
-                                             reference.asset);
-                !reported) {
-                return reported;
-            }
+        if (auto checked = CheckAsset(index, asset); !checked) {
+            return checked;
         }
     }
 

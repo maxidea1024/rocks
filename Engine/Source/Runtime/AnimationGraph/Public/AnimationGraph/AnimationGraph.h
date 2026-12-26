@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/AnimationClip.h>
+#include <Animation/AnimationGraphBase.h>
 #include <Animation/Blend/AnimationBlend.h>
 #include <Animation/Skeleton.h>
 #include <AnimationGraph/AnimationGraphData.h>
@@ -27,8 +28,8 @@ inline constexpr uint32 AnimationMaxProgramBytes = 1048576;
 // 재생은 ReadAnimationGraphData가 만든 자료를 읽는다.
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
-class ROCKS_ANIMATIONGRAPH_API AnimationGraph final : public Asset {
+ROCKS_CLASS(ScriptType)
+class ROCKS_ANIMATIONGRAPH_API AnimationGraph final : public AnimationGraphBase {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -53,10 +54,12 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<AnimationClip> clips;
     ROCKS_PROPERTY() ObjectRefArray<AnimationBlend> blends;
     ROCKS_PROPERTY() ObjectRefArray<FloatCurveAsset> curves;
+    // 이 그래프가 부르는 그래프다. 여기에서 다시 부르는 것은 그 그래프의 graphs에 있다.
+    ROCKS_PROPERTY() ObjectRefArray<AnimationGraph> graphs;
 };
 
 // graph의 프로그램과 참조한 에셋에서 out을 만든다. 컴포넌트의 로더가 부르고, 같은 그래프를 쓰는
-// 캐릭터는 그 자료를 함께 쓴다.
+// 캐릭터는 그 자료를 함께 쓴다. 불린 그래프의 자료도 끝까지 읽는다.
 //
 // 사용 예(에셋 범위 안):
 //   AnimationGraphData data(allocator);
@@ -65,7 +68,8 @@ public:
 // 오류: 프로그램이 비어 있음 NotReady, 에셋이 프로그램과 맞지 않음(참조 배열, 스켈레톤, 가산 종류)
 // InvalidArgument, 스켈레톤이나 참조한 에셋이 없음 NotFound, LoadAnimationProgram과
 // ReadAnimationBlendData의 오류, 클립의 재생 데이터를 읽지 못하면 그 오류(에디터 패키지의 클립도
-// 여기에 걸린다), 참조와 할당의 오류. 고칠 수 있는 까닭은 로그로 남긴다. 실패하면 out은 그대로다.
+// 여기에 걸린다), 그래프가 자기를 다시 부르거나 AnimationMaxCallDepth보다 깊이 부름 CorruptData,
+// 참조와 할당의 오류. 고칠 수 있는 까닭은 로그로 남긴다. 실패하면 out은 그대로다.
 // 스레드: registry의 소유 스레드.
 ROCKS_ANIMATIONGRAPH_API Result<void>
 ReadAnimationGraphData(ObjectRegistry& registry, const ObjectAccessContext& access,

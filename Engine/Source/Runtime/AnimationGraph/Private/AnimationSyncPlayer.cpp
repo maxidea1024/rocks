@@ -1,5 +1,7 @@
 #include "AnimationSyncPlayer.h"
 
+#include "AnimationGraphUnit.h"
+
 #include <AnimationGraph/AnimationBlendPlayback.h>
 #include <AnimationGraph/AnimationClipPlayback.h>
 #include <AnimationGraph/AnimationGraphData.h>
@@ -31,10 +33,10 @@ bool HasMarkers(const AnimationBlendData& data,
 
 } // namespace animation_sync_player
 
-AnimationSyncPlayer::AnimationSyncPlayer(const AnimationGraphData& data,
-                                         const AnimationPlaybackRecord& playback,
+AnimationSyncPlayer::AnimationSyncPlayer(const AnimationPlaybackRecord& playback,
                                          double deltaSeconds) noexcept
-    : clip_(playback.clip), blend_(playback.blend), data_(&data), deltaSeconds_(deltaSeconds) {
+    : clip_(playback.clip), blend_(playback.blend), unit_(playback.unit),
+      data_(&playback.unit->Binding().Data()), deltaSeconds_(deltaSeconds) {
     ROCKS_ASSERT((clip_ != nullptr) != (blend_ != nullptr));
 }
 
@@ -105,19 +107,20 @@ bool AnimationSyncPlayer::CanMove() const noexcept {
     return false;
 }
 
-const AnimationClipData* AnimationSyncPlayer::MarkerClip() const noexcept {
+const SharedPtr<const AnimationClipData>* AnimationSyncPlayer::SharedMarkerClip() const noexcept {
     if (clip_ != nullptr) {
-        return clipData_->syncMarkers.IsEmpty() ? nullptr : clipData_;
+        return clipData_->syncMarkers.IsEmpty() ? nullptr : &data_->clips[clip_->Clip()].data;
     }
 
     return leading_ == NoAnimationBlendSample
                ? nullptr
-               : blendData_->clips[blendData_->samples[leading_].clip].data.Get();
+               : &blendData_->clips[blendData_->samples[leading_].clip].data;
 }
 
 AnimationSyncClip AnimationSyncPlayer::MarkerClipIndex() const noexcept {
     ROCKS_ASSERT(MarkerClip() != nullptr);
     AnimationSyncClip index;
+    index.path = unit_->Path();
     if (clip_ != nullptr) {
         index.clip = clip_->Clip();
         return index;

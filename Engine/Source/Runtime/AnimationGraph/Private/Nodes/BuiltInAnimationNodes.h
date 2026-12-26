@@ -54,6 +54,9 @@ Span<const AnimationNodeType> ConversionNodes() noexcept;
 // 벡터의 만들기, 나누기, 배율, 길이다.
 Span<const AnimationNodeType> VectorNodes() noexcept;
 
+// 부른 그래프가 준 자세와, 다른 그래프를 부르는 노드다.
+Span<const AnimationNodeType> CallNodes() noexcept;
+
 // 상태 기계와 그 안의 상태, 분기점, 별칭, 입구, 전이, 조건의 결과다.
 Span<const AnimationNodeType> StateMachineNodes() noexcept;
 // 상태의 시간과 가중을 읽는 값 노드다.

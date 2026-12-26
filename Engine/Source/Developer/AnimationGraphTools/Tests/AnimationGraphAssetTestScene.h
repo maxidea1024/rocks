@@ -34,6 +34,12 @@ struct SceneOpener final : CookDependencyOpener {
                   {BlendPackageId, scene.blend.package}} {
     }
 
+    // 장면 밖에서 만든 패키지도 연다.
+    void Add(uint64 id, ObjectHandle package) noexcept {
+        REQUIRE(count < MaxEntries);
+        entries[count++] = {id, package};
+    }
+
     Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
         ++opens;
         if (id == broken) {
@@ -44,7 +50,7 @@ struct SceneOpener final : CookDependencyOpener {
             return Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
         }
 
-        for (const Entry& entry : entries) {
+        for (const Entry& entry : Span<const Entry>(entries, count)) {
             if (asset_test::FixedId(entry.id) == id) {
                 return Result<ObjectHandle>::Success(entry.package);
             }
@@ -54,11 +60,13 @@ struct SceneOpener final : CookDependencyOpener {
     }
 
     struct Entry {
-        uint64 id;
-        ObjectHandle package;
+        uint64 id = 0;
+        ObjectHandle package{};
     };
 
-    Entry entries[4];
+    static constexpr usize MaxEntries = 16;
+    Entry entries[MaxEntries];
+    usize count = 4;
     AssetId broken;
     uint32 opens = 0;
 };
@@ -79,7 +87,11 @@ struct GraphAssetScene {
     }
 
     AnimationGraph& Graph() noexcept {
-        AnimationGraph* graph = asset_test::Pointer<AnimationGraph>(Registry(), asset.object);
+        return GraphOf(asset);
+    }
+
+    AnimationGraph& GraphOf(const blend_test::SceneAsset& target) noexcept {
+        AnimationGraph* graph = asset_test::Pointer<AnimationGraph>(Registry(), target.object);
         if (graph == nullptr) {
             platform::Fatal("Animation graph test asset is missing");
         }
@@ -88,16 +100,27 @@ struct GraphAssetScene {
     }
 
     bool SetSkeleton(ObjectHandle skeleton) noexcept {
-        return Registry().SetReference(Access(), asset.object, Graph().skeleton, skeleton).IsOk();
+        return SetSkeletonOf(asset, skeleton);
+    }
+
+    bool SetSkeletonOf(const blend_test::SceneAsset& target, ObjectHandle skeleton) noexcept {
+        return Registry()
+            .SetReference(Access(), target.object, GraphOf(target).skeleton, skeleton)
+            .IsOk();
     }
 
     // content의 문서와 파라미터를 에셋에 옮긴다. 배치는 비워 둔다. 컴파일과 쿠킹은 배치를 보지
     // 않아야 한다.
     void Put(GraphScene& content) noexcept {
+        PutInto(asset, content);
+    }
+
+    void PutInto(const blend_test::SceneAsset& target, GraphScene& content) noexcept {
         CHECK(nodegraph::CanonicalizeGraphDocument(content.document, nullptr, env.assets.names,
                                                    env.Memory()));
-        Graph().document = Move(content.document);
-        Graph().parameters = Move(content.parameters);
+        AnimationGraph& graph = GraphOf(target);
+        graph.document = Move(content.document);
+        graph.parameters = Move(content.parameters);
     }
 
     // 클립 둘, 블렌드, 커브를 모두 쓰는 그래프를 넣는다.
@@ -127,6 +150,11 @@ struct GraphAssetScene {
     }
 
     Result<void> Sync(bool& changed, AssetDiagnostic* failure = nullptr) noexcept {
+        return SyncOf(asset, changed, failure);
+    }
+
+    Result<void> SyncOf(const blend_test::SceneAsset& target, bool& changed,
+                        AssetDiagnostic* failure = nullptr) noexcept {
         AnimationGraphReferenceContext context;
         context.registry = &Registry();
         context.access = Access();
@@ -134,7 +162,7 @@ struct GraphAssetScene {
         context.catalog = &env.documentNodes.Catalog();
         context.nodes = &env.documentNodes.Registry();
         context.failure = failure;
-        return SyncAnimationGraphReferences(context, asset.object, changed);
+        return SyncAnimationGraphReferences(context, target.object, changed);
     }
 
     // 배열을 맞추고 바뀌었는지 본다.
@@ -145,8 +173,12 @@ struct GraphAssetScene {
     }
 
     Result<void> Update() noexcept {
+        return UpdateOf(asset);
+    }
+
+    Result<void> UpdateOf(const blend_test::SceneAsset& target) noexcept {
         diagnostics.items.Clear();
-        return UpdateAnimationGraphProgram(Registry(), Access(), asset.object, env.documentNodes,
+        return UpdateAnimationGraphProgram(Registry(), Access(), target.object, env.documentNodes,
                                            env.Memory(), diagnostics);
     }
 

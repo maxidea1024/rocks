@@ -296,7 +296,7 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 2. 컴파일한다. 결과가 쓰는 에셋이 배열에서 빠졌거나 배열에 빈 원소가 있으면 `AnimationGraphReferencesOutOfSync`이고 빠진 에셋을 `related`에 적는다. 다시 저장하면 고쳐진다. 색인에 없는 에셋은 다시 저장해도 들어가지 않으므로 여기에 넣지 않는다. 그 밖에는 `AnimationGraphCompileFailed`다. 세부 칸에 첫 오류의 코드를 넣는다. 첫 오류가 다른 것이어도 `UnresolvedAsset`이 하나라도 있으면 배열을 확인한다. 이어지지 않은 노드가 쓰는 에셋이 배열에 없는 것은 알리지 않는다. 결과에 영향이 없다. 스켈레톤이 비었으면 `AnimationGraphNoSkeleton`이다.
 3. 프로그램을 잠시 에셋에 넣어 쿠킹 패키지를 쓰고, 편집한 에셋의 값은 되돌린다.
 
-참조한 클립이나 블렌드의 스켈레톤이 그래프와 다르면 컴파일 오류 `SkeletonMismatch`다(3.1절).
+참조한 클립이나 블렌드의 스켈레톤이 그래프와 다르면 컴파일 오류 `SkeletonMismatch`다(3.1절). 결과에 이어지지 않은 노드의 것도 확인한다(19.3절).
 
 **다시 쿠킹하는 때.** 처리기의 버전 Guid는 형식 번호나 컴파일 규칙을 바꿀 때 손으로 올린다. 게임 모듈의 노드는 거기에 넣을 수 없다. 그래서 `WriteSettingsKey`가 등록된 노드 전부의 키, 노드 버전, 속성 struct의 id와 버전을 키 순으로 쓴다. 노드의 버전을 올리면 모든 그래프가 다시 쿠킹된다. 컴파일이 빨라서 노드마다 나누지 않는다.
 
@@ -332,7 +332,7 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 | `SavedPoseOutOfReach` | 다른 상태에 저장한 pose를 읽음 |
 | `UnknownStateMachine`, `UnknownState` | 상태 값 노드가 가리키는 것이 없음 |
 | `UnreachableState`, `BlockedTransition`, `ConditionNotConnected`, `AutomaticWithoutPlayer`, `AliasIncomplete`, `EntryMayBlock`(모두 경고) | 16.5절의 경고 여섯 |
-| `UnknownSyncGroup`(경고) | 전이의 `requiredSyncGroup`이나 값 노드의 그룹에 들어가는 재생이 이 그래프에 없음 |
+| `UnknownSyncGroup`(경고) | 전이의 `requiredSyncGroup`이나 값 노드의 그룹에 들어가는 재생이 이 그래프에 없음. 입력 pose나 부르는 노드가 있으면 내지 않는다 |
 
 상태 기계의 코드는 16.5절에서 설명한다.
 

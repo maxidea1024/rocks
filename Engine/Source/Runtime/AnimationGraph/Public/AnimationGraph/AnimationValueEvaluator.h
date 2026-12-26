@@ -40,6 +40,17 @@ public:
     // 한다.
     Result<void> SetParameters(Span<const AnimationValueSlot> values) noexcept;
 
+    // 이번 갱신에 쓸 파라미터 하나다. 부르는 노드의 핀이나 게임 코드의 값이다. 계약: 값은 그
+    // 파라미터의 타입이고 유한하다.
+    void SetParameter(uint32 index, AnimationValueSlot value) noexcept {
+        parameters_[index] = value;
+    }
+
+    // 지금 쓰는 파라미터의 값이다.
+    AnimationValueSlot Parameter(uint32 index) const noexcept {
+        return parameters_[index];
+    }
+
     // 새 갱신을 시작한다. 앞 갱신에서 계산한 명령을 다시 계산하게 한다. 계약(ROCKS_ASSERT):
     // update.update는 앞의 호출에 준 것보다 크다.
     void BeginUpdate(const AnimationValueUpdate& update) noexcept;

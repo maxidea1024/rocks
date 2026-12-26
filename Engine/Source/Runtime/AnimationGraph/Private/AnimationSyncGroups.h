@@ -22,7 +22,6 @@ namespace rocks {
 //
 // 사용 예(갱신 하나):
 //   AnimationSyncUpdate update;
-//   update.data = &data;
 //   update.playbacks = playbacks.View();
 //   ...
 //   if (auto advanced = groups.Advance(update); !advanced) { return advanced; }
@@ -46,6 +45,10 @@ public:
     // 이름이 name인 그룹의 지점이다. succeeded(AnimationSyncUpdate) 뒤의 갱신에서 재생이 하나도
     // 없었으면 비어 있다. passed는 다음 Advance나 Reset까지 유효하다.
     Optional<AnimationSyncPoint> Find(Name name, uint64 succeeded) const noexcept;
+
+    // 이어 갈 수 없게 된 그룹이 쥔 클립을 놓는다. 다시 쓰이지 않는 이름이 물러난 레이어의 클립을
+    // 계속 쥐지 않게 한다.
+    void ReleaseOldClips(uint64 succeeded) noexcept;
 
     // 기억을 지운다. 할당한 자리는 남긴다.
     void Reset() noexcept;

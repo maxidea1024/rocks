@@ -5,6 +5,7 @@
 #include <AnimationGraph/AnimationGraphMesh.h>
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/AnimationGraphWarning.h>
+#include <AnimationGraph/AnimationPathName.h>
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/AnimationStateWarning.h>
 #include <AnimationGraph/AnimationSyncWarning.h>
@@ -13,6 +14,7 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 
@@ -77,29 +79,11 @@ void ReportWarnings(AssetId graph, const SkinnedMeshShared& mesh,
     }
 }
 
-void ReportUnusedParameter(AssetId graph, const SkinnedMeshShared& mesh, Name name,
-                           ErrorCode reason) noexcept {
-    Log::Warning(LogSkeletalMeshGraphPlayback,
-                 "Animation graph {Asset} does not use the value given to parameter {Name}: "
-                 "{Error}",
-                 graph, MeshNameText(mesh, name).View(), ErrorCodeName(reason));
-}
+// 번호 둘과 글자, 보통 길이의 경로가 들어간다. 넘치면 잘린다.
+constexpr usize SyncClipTextBytes = 256;
 
-const AnimationGraphParameterValue* Find(Span<const AnimationGraphParameterValue> values,
-                                         Name name) noexcept {
-    for (const AnimationGraphParameterValue& value : values) {
-        if (value.name == name) {
-            return &value;
-        }
-    }
-
-    return nullptr;
-}
-
-// 번호 둘과 글자가 넉넉히 들어간다.
-constexpr usize SyncClipTextBytes = 64;
-
-StringView DescribeSyncClip(const AnimationSyncClip& clip, Span<char> storage) noexcept {
+StringView DescribeSyncClip(const SkinnedMeshShared& mesh, const AnimationSyncClip& clip,
+                            Span<char> storage) noexcept {
     FixedStringBuilder text{storage};
     if (clip.blend == NoAnimationSyncBlend) {
         text.AppendFormat("clip {}", clip.clip);
@@ -107,26 +91,19 @@ StringView DescribeSyncClip(const AnimationSyncClip& clip, Span<char> storage) n
         text.AppendFormat("clip {} of blend {}", clip.clip, clip.blend);
     }
 
-    return text.View();
-}
-
-// 이름과 타입이 맞는 선언의 번호다. 오류: 없는 이름 NotFound, 다른 타입 TypeMismatch.
-Result<uint32> FindDeclared(const AnimationGraphData& data, Name name,
-                            AnimationValueType type) noexcept {
-    const Span<const AnimationProgramParameter> declared = data.program->Parameters();
-    const uint32 index = data.program->FindParameter(name);
-    if (index == declared.Size()) {
-        return Result<uint32>::Failure(ErrorCode::NotFound);
+    if (!clip.path.IsNone()) {
+        text.AppendFormat(" of {}", MeshNameText(mesh, clip.path).View());
     }
 
-    return declared[index].type == type ? Result<uint32>::Success(index)
-                                        : Result<uint32>::Failure(ErrorCode::TypeMismatch);
+    return text.View();
 }
 
 } // namespace skeletal_mesh_graph_playback
 
-SkeletalMeshGraphPlayback::SkeletalMeshGraphPlayback(Allocator& allocator) noexcept
-    : allocator_(allocator), given_(allocator), values_(allocator), waitingRequests_(allocator),
+SkeletalMeshGraphPlayback::SkeletalMeshGraphPlayback(Allocator& allocator,
+                                                     SkeletalMeshGraphRole role) noexcept
+    : allocator_(allocator), role_(role), given_(allocator), values_(allocator),
+      reportedPaths_(allocator), layers_(allocator), waitingRequests_(allocator),
       startEvents_(allocator), events_(allocator), startChanges_(allocator), changes_(allocator),
       pose_(allocator) {
 }
@@ -136,122 +113,34 @@ SkeletalMeshGraphPlayback::SkeletalMeshGraphPlayback(Allocator& allocator) noexc
 void SkeletalMeshGraphPlayback::SetData(AssetId asset,
                                         SharedPtr<const AnimationGraphShared> data) noexcept {
     ROCKS_ASSERT(!IsPlaying());
+    // 새 판이 오면 바로 이어서 시작한다. 로드하고 있는 레이어를 기다리면 자세가 비게 된다.
+    hasPlayed_ = hasPlayed_ && asset == asset_;
     asset_ = asset;
     data_ = Move(data);
     failedMesh_ = 0;
     reportsInitialParameters_ = true;
     invalidValueReported_ = false;
     droppedRequestReported_ = false;
+    reportedPaths_.Clear();
 }
 
 void SkeletalMeshGraphPlayback::Release() noexcept {
     Stop();
+    layerClips_ = nullptr;
     SetData(AssetId{}, {});
 }
 
-// --- 파라미터 ---
-
-Result<void>
-SkeletalMeshGraphPlayback::SetParameter(const AnimationGraphParameterValue& value) noexcept {
-    uint32 declared = 0;
-    if (data_) {
-        auto found = skeletal_mesh_graph_playback::FindDeclared(*data_, value.name, value.type);
-        if (!found) {
-            return Result<void>::Failure(found.Error());
-        }
-
-        declared = found.Value();
-    }
-
-    bool isReplaced = false;
-    for (AnimationGraphParameterValue& given : given_) {
-        if (given.name == value.name) {
-            given = value;
-            isReplaced = true;
-        }
-    }
-
-    if (!isReplaced) {
-        if (auto added = given_.TryPushBack(value); !added) {
-            return added;
-        }
-    }
-
-    if (IsPlaying()) {
-        values_[declared] = MakeAnimationValueSlot(value.type, value.value);
-    }
-
-    return Result<void>::Success();
+SkeletalMeshAnimationSource SkeletalMeshGraphPlayback::Source() const noexcept {
+    SkeletalMeshAnimationSource source;
+    source.asset = asset_;
+    source.graph = data_;
+    source.layers = layerClips_;
+    return source;
 }
 
-Optional<AnimationGraphValue> SkeletalMeshGraphPlayback::FindParameter(
-    Name name, AnimationValueType type,
-    Span<const AnimationGraphParameterValue> initial) const noexcept {
-    const AnimationGraphParameterValue* given =
-        skeletal_mesh_graph_playback::Find(given_.View(), name);
-    const AnimationGraphParameterValue* started = skeletal_mesh_graph_playback::Find(initial, name);
-    if (!data_) {
-        const AnimationGraphParameterValue* found = given != nullptr ? given : started;
-        return found != nullptr && found->type == type ? Optional<AnimationGraphValue>(found->value)
-                                                       : NullOpt;
-    }
-
-    const auto declared = skeletal_mesh_graph_playback::FindDeclared(*data_, name, type);
-    if (!declared) {
-        return NullOpt;
-    }
-
-    // 선언과 타입이 다른 값은 쓰이지 않는다.
-    const AnimationGraphParameterValue* const candidates[] = {given, started};
-    for (const AnimationGraphParameterValue* found : candidates) {
-        if (found != nullptr && found->type == type) {
-            return Optional<AnimationGraphValue>(found->value);
-        }
-    }
-
-    return Optional<AnimationGraphValue>(
-        data_->program->Parameters()[declared.Value()].defaultValue);
-}
-
-void SkeletalMeshGraphPlayback::ForgetParameters() noexcept {
-    given_.Clear();
-}
-
-Result<void> SkeletalMeshGraphPlayback::FillParameters(
-    const SkinnedMeshShared& mesh, Span<const AnimationGraphParameterValue> initial) noexcept {
-    values_.Clear();
-    if (auto filled = values_.TryAppend(data_->program->ParameterDefaults()); !filled) {
-        return filled;
-    }
-
-    for (const AnimationGraphParameterValue& value : initial) {
-        const auto declared =
-            skeletal_mesh_graph_playback::FindDeclared(*data_, value.name, value.type);
-        if (declared) {
-            values_[declared.Value()] = MakeAnimationValueSlot(value.type, value.value);
-        } else if (reportsInitialParameters_) {
-            skeletal_mesh_graph_playback::ReportUnusedParameter(asset_, mesh, value.name,
-                                                                declared.Error());
-        }
-    }
-
-    reportsInitialParameters_ = false;
-    for (usize index = given_.Size(); index-- > 0;) {
-        const AnimationGraphParameterValue& value = given_[index];
-        const auto declared =
-            skeletal_mesh_graph_playback::FindDeclared(*data_, value.name, value.type);
-        if (declared) {
-            values_[declared.Value()] = MakeAnimationValueSlot(value.type, value.value);
-            continue;
-        }
-
-        // 로드하기 전에 준 값이거나, 에셋의 앞 판에만 있던 것이다.
-        skeletal_mesh_graph_playback::ReportUnusedParameter(asset_, mesh, value.name,
-                                                            declared.Error());
-        (void)given_.TryRemoveAtSwap(index);
-    }
-
-    return Result<void>::Success();
+StringView SkeletalMeshGraphPlayback::PathRoot() const noexcept {
+    return role_ == SkeletalMeshGraphRole::PostProcess ? AnimationPostProcessPathName
+                                                       : StringView();
 }
 
 // --- 전이 요청 ---
@@ -295,11 +184,12 @@ bool SkeletalMeshGraphPlayback::CanStart(const SkinnedMeshShared& mesh) const no
     return data_ && !IsPlaying() && (failedMesh_ == 0 || failedMesh_ != mesh.generation);
 }
 
-Result<void>
-SkeletalMeshGraphPlayback::FindBinding(const SharedPtr<const SkinnedMeshShared>& mesh) noexcept {
-    binding_ = data_->bindings.Find(mesh->generation);
-    if (binding_) {
-        return Result<void>::Success();
+Result<SharedPtr<const AnimationGraphBinding>>
+SkeletalMeshGraphPlayback::FindBinding(const SharedPtr<const AnimationGraphShared>& data,
+                                       const SharedPtr<const SkinnedMeshShared>& mesh) noexcept {
+    using Found = Result<SharedPtr<const AnimationGraphBinding>>;
+    if (auto shared = data->bindings.Find(mesh->generation)) {
+        return Found::Success(Move(shared));
     }
 
     AnimationGraphMesh target;
@@ -310,27 +200,43 @@ SkeletalMeshGraphPlayback::FindBinding(const SharedPtr<const SkinnedMeshShared>&
     target.boneCurves = mesh->linkedCurves.View();
     target.masks = mesh->boneMasks.View();
     target.slotGroups = mesh->slotGroups.View();
-    auto bound = BindAnimationGraph(data_, target, allocator_);
+    auto bound = BindAnimationGraph(data, target, allocator_);
     if (!bound) {
-        return Result<void>::Failure(bound.Error());
+        return bound;
     }
 
-    if (auto added = data_->bindings.Add(mesh->generation, bound.Value()); !added) {
-        return added;
+    if (auto added = data->bindings.Add(mesh->generation, bound.Value()); !added) {
+        return Found::Failure(added.Error());
     }
 
-    binding_ = Move(bound.Value());
-    skeletal_mesh_graph_playback::ReportWarnings(asset_, *mesh, binding_->Warnings());
-    return Result<void>::Success();
+    if (role_ == SkeletalMeshGraphRole::Main && data == data_ &&
+        !data->program->InputPoses().IsEmpty()) {
+        Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
+                     "Animation graph {Asset} has input poses that only a graph calling it can "
+                     "give; they show the reference pose",
+                     asset_);
+    }
+
+    // 알리지 못해도 재생에는 지장이 없다.
+    Array<const AnimationGraphBinding*> graphs(allocator_);
+    (void)bound.Value()->CollectGraphs(graphs);
+    for (const AnimationGraphBinding* graph : graphs) {
+        skeletal_mesh_graph_playback::ReportWarnings(graph->Data().asset, *mesh, graph->Warnings());
+    }
+
+    return bound;
 }
 
 Result<void> SkeletalMeshGraphPlayback::Start(const SharedPtr<const SkinnedMeshShared>& mesh,
                                               Span<const AnimationGraphParameterValue> initial,
                                               uint64 randomSeed) noexcept {
     ROCKS_ASSERT(mesh && CanStart(*mesh));
-    if (auto found = FindBinding(mesh); !found) {
-        return found;
+    auto found = FindBinding(data_, mesh);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
     }
+
+    binding_ = Move(found.Value());
 
     if (auto reset = pose_.Reset(mesh->bones); !reset) {
         return reset;
@@ -340,16 +246,31 @@ Result<void> SkeletalMeshGraphPlayback::Start(const SharedPtr<const SkinnedMeshS
         return filled;
     }
 
+    Name path;
+    if (!PathRoot().IsEmpty()) {
+        auto root = data_->program->Names().TryIntern(PathRoot());
+        if (!root) {
+            return Result<void>::Failure(root.Error());
+        }
+
+        path = root.Value();
+    }
+
     auto made = UniquePtr<AnimationGraphInstance>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
-    if (auto ready = made.Value()->Initialize(binding_, randomSeed); !ready) {
+    if (auto ready = made.Value()->Initialize(binding_, randomSeed, path); !ready) {
         return ready;
     }
 
     instance_ = Move(made.Value());
+    hasPlayed_ = true;
+    // 이 메시로 바꾸기 전에 쓰던 것을 먼저 넣는다. 기다리던 것이 거부되면 그것이 남는다.
+    ReapplyLayers(mesh);
+    PlaceWaitingLayers(mesh);
+    ApplyPathParameters(*mesh, initial);
     return Result<void>::Success();
 }
 
@@ -361,6 +282,9 @@ void SkeletalMeshGraphPlayback::Fail(const SkinnedMeshShared& mesh) noexcept {
 void SkeletalMeshGraphPlayback::Stop() noexcept {
     instance_.Reset();
     binding_.Reset();
+    layers_.ReleaseBindings();
+    layersWaiting_ = false;
+    layersPlaced_ = false;
     startEvents_.Clear();
     startChanges_.Clear();
     ClearEvents();
@@ -395,6 +319,11 @@ Result<void> SkeletalMeshGraphPlayback::Update(const AnimationGraphStep& step) n
     waitingRequests_.Clear();
 
     auto updated = instance.Update(step);
+    if (updated && layersWaiting_) {
+        layersWaiting_ = false;
+        layersPlaced_ = true;
+    }
+
     if (updated && instance.TakeInvalidValue() && !invalidValueReported_) {
         invalidValueReported_ = true;
         Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
@@ -435,13 +364,14 @@ void SkeletalMeshGraphPlayback::ReportUpdateWarnings(const SkinnedMeshShared& me
     for (const AnimationSyncWarning& warning : Instance().SyncWarnings()) {
         char leader[skeletal_mesh_graph_playback::SyncClipTextBytes];
         char follower[skeletal_mesh_graph_playback::SyncClipTextBytes];
-        Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
-                     "Animation graph {Asset} sync group {Group}: the sync markers of {Follower} "
-                     "are not in the same order as those of {Leader}; it follows by the fraction "
-                     "of its length",
-                     asset_, MeshNameText(mesh, warning.group).View(),
-                     skeletal_mesh_graph_playback::DescribeSyncClip(warning.follower, follower),
-                     skeletal_mesh_graph_playback::DescribeSyncClip(warning.leader, leader));
+        Log::Warning(
+            skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
+            "Animation graph {Asset} sync group {Group}: the sync markers of {Follower} "
+            "are not in the same order as those of {Leader}; it follows by the fraction "
+            "of its length",
+            asset_, MeshNameText(mesh, warning.group).View(),
+            skeletal_mesh_graph_playback::DescribeSyncClip(mesh, warning.follower, follower),
+            skeletal_mesh_graph_playback::DescribeSyncClip(mesh, warning.leader, leader));
     }
 }
 

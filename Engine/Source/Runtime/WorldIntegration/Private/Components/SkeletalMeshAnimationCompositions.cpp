@@ -617,13 +617,7 @@ void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner,
             return slotLayers_.Covers(slot);
         }
 
-        for (const Name shown : owner.graphPlayback_->Binding().Slots()) {
-            if (shown == slot) {
-                return true;
-            }
-        }
-
-        return false;
+        return owner.graphPlayback_->Instance().ShowsSlot(slot);
     };
     const Entry* entry = FindEntry(asset);
     const char* kind = KindName(entry != nullptr ? entry->kind : AssetKind::Composition);
@@ -656,6 +650,18 @@ void SkeletalMeshAnimationCompositions::OnAnimationGraphChanged(
     if (owner.IsAnimationGraphPlaying()) {
         CheckPlayingSlots(owner);
     }
+}
+
+void SkeletalMeshAnimationCompositions::OnAnimationLayersChanged(
+    SkeletalMeshComponent& owner) noexcept {
+    const AnimationGraphInstance& graph = owner.graphPlayback_->Instance();
+    for (usize index = missingLayers_.Size(); index-- > 0;) {
+        if (graph.ShowsSlot(missingLayers_[index].slot)) {
+            (void)missingLayers_.TryRemoveAtSwap(index);
+        }
+    }
+
+    CheckPlayingSlots(owner);
 }
 
 void SkeletalMeshAnimationCompositions::CheckPlayingSlots(SkeletalMeshComponent& owner) noexcept {
@@ -1018,8 +1024,10 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
         ROCKS_ASSERT(held.IsOk());
     }
 
-    // 기다리는 그래프가 있으면 시작하거나 실패할 때 CheckPlayingSlots가 본다.
-    if (!owner.WaitsForAnimationGraph()) {
+    // 기다리는 그래프나 레이어가 있으면 시작하거나 실패하거나 끼울 때 CheckPlayingSlots가 본다.
+    const bool isPlacingLayers =
+        owner.IsAnimationGraphPlaying() && owner.graphPlayback_->IsPlacingLayers();
+    if (!owner.WaitsForAnimationGraph() && !isPlacingLayers) {
         CheckSlots(owner, entry.asset, *source.data);
     }
 
@@ -1398,6 +1406,21 @@ SkeletalMeshAnimationCompositions::Find(AnimationCompositionHandle handle) const
 
     static_cast<AnimationCompositionPlayStatus&>(status) = *playing;
     return status;
+}
+
+Result<void> SkeletalMeshAnimationCompositions::CollectHandles(
+    Array<AnimationCompositionHandle>& out) const noexcept {
+    if (auto collected = player_.CollectHandles(out); !collected) {
+        return collected;
+    }
+
+    for (const Waiting& waiting : waiting_) {
+        if (auto added = out.TryPushBack(waiting.handle); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> SkeletalMeshAnimationCompositions::CopyLinkOverrides(

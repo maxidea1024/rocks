@@ -7,7 +7,7 @@
 
 namespace rocks {
 
-class AnimationGraphInstance;
+class AnimationGraphUnit;
 class CurveSet;
 
 // 값 노드 하나를 계산할 때의 환경이다(AnimationValueContext의 인자). 계산기와 시험이 채운다.
@@ -16,8 +16,8 @@ struct AnimationValueFrame {
     Span<const TangentCurve> curves;
     // 마지막으로 평가한 결과의 커브다. 없으면 nullptr이다.
     const CurveSet* poseCurves = nullptr;
-    // 상태 값 노드가 읽는 인스턴스다(AnimationValueUpdate::instance).
-    const AnimationGraphInstance* instance = nullptr;
+    // 상태 값 노드가 읽는 실행 단위다(AnimationValueUpdate::unit).
+    const AnimationGraphUnit* unit = nullptr;
     // 조건이나 전이 그래프의 노드를 계산하는 중이면 그것을 가진 상태
     // 기계다(AnimationGraphProgram::Machines의 번호).
     uint32 machine = NoAnimationMachine;

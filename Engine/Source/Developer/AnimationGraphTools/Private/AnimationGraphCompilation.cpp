@@ -72,12 +72,12 @@ AnimationGraphCompilation::AnimationGraphCompilation(
       names_(input.registry.Names()), scopes_(allocator), flats_(allocator), owners_(allocator),
       nodes_(allocator), byId_(allocator), incoming_(allocator), pins_(allocator),
       inputs_(allocator), rerouteEnds_(allocator), values_(allocator), parameters_(allocator),
-      savedPoses_(allocator), slots_(allocator), syncGroups_(allocator), references_(allocator),
-      machines_(allocator), machineStates_(allocator), machineTransitions_(allocator),
-      machineAliases_(allocator), aliasStates_(allocator), machineOutgoing_(allocator),
-      machineNames_(allocator), stateNames_(allocator), links_(allocator), reached_(allocator),
-      poseOrder_(allocator), stack_(allocator), tables_(allocator), nodeTypes_(allocator),
-      constants_(allocator) {
+      savedPoses_(allocator), inputPoses_(allocator), calls_(allocator), slots_(allocator),
+      syncGroups_(allocator), references_(allocator), assetChecks_(allocator), machines_(allocator),
+      machineStates_(allocator), machineTransitions_(allocator), machineAliases_(allocator),
+      aliasStates_(allocator), machineOutgoing_(allocator), machineNames_(allocator),
+      stateNames_(allocator), links_(allocator), reached_(allocator), poseOrder_(allocator),
+      stack_(allocator), tables_(allocator), nodeTypes_(allocator), constants_(allocator) {
 }
 
 Result<void> AnimationGraphCompilation::Run(Array<uint8>& out) noexcept {
@@ -91,11 +91,11 @@ Result<void> AnimationGraphCompilation::Run(Array<uint8>& out) noexcept {
         &AnimationGraphCompilation::Flatten,           &AnimationGraphCompilation::IndexGraph,
         &AnimationGraphCompilation::FindRoots,         &AnimationGraphCompilation::Gather,
         &AnimationGraphCompilation::LinkMachineInputs, &AnimationGraphCompilation::CheckCycles,
-        &AnimationGraphCompilation::CheckNodes,        &AnimationGraphCompilation::CheckPoseUses,
-        &AnimationGraphCompilation::CheckMachines,     &AnimationGraphCompilation::CheckSyncGroups,
-        &AnimationGraphCompilation::OrderPoses,        &AnimationGraphCompilation::CheckPoseSpaces,
-        &AnimationGraphCompilation::BuildCommands,     &AnimationGraphCompilation::BuildPoses,
-        &AnimationGraphCompilation::BuildMachines,
+        &AnimationGraphCompilation::CheckNodes,        &AnimationGraphCompilation::CheckCallCount,
+        &AnimationGraphCompilation::CheckPoseUses,     &AnimationGraphCompilation::CheckMachines,
+        &AnimationGraphCompilation::CheckSyncGroups,   &AnimationGraphCompilation::OrderPoses,
+        &AnimationGraphCompilation::CheckPoseSpaces,   &AnimationGraphCompilation::BuildCommands,
+        &AnimationGraphCompilation::BuildPoses,        &AnimationGraphCompilation::BuildMachines,
     };
     for (const Step step : Steps) {
         if (auto done = (this->*step)(); !done) {
@@ -166,6 +166,17 @@ Result<void> AnimationGraphCompilation::CheckParameters() noexcept {
                 !reported) {
                 return reported;
             }
+        }
+
+        auto text = names_.Acquire(parameter.name);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        bool isValid = true;
+        if (auto checked = CheckPathName(None, parameter.name, text.Value().View(), isValid);
+            !checked) {
+            return checked;
         }
 
         // 프로그램에는 이름을 글자로 적는다.
@@ -378,6 +389,12 @@ Result<void> AnimationGraphCompilation::FindRoots() noexcept {
 
         if (type->kind == AnimationNodeKind::SavePose) {
             if (auto added = AddSavedPose(index); !added) {
+                return added;
+            }
+        }
+
+        if (type->kind == AnimationNodeKind::InputPose) {
+            if (auto added = AddInputPose(index); !added) {
                 return added;
             }
         }

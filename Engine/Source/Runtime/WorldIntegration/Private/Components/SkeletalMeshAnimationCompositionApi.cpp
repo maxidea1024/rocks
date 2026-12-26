@@ -274,6 +274,9 @@ void SkeletalMeshComponent::OnSkinnedMeshSettled() noexcept {
     }
 
     StartAnimationGraph();
+    EndStoppedPostProcessEvents();
+    ReportUnusedPostProcessParameters();
+    RefreshPostProcess();
 }
 
 void SkeletalMeshComponent::OnSkinnedMeshLoadFailed() noexcept {

@@ -5,11 +5,13 @@
 #include <Animation/Skeleton.generated.h>
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
+#include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationRuntime/SharedAnimationClipReader.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <Object/ObjectRegistry.h>
@@ -106,6 +108,7 @@ Result<void> CheckAllReferences(ObjectRegistry& registry, const ObjectAccessCont
         {AnimationReferenceKind::Clip, graph.clips.View()},
         {AnimationReferenceKind::Blend, graph.blends.View()},
         {AnimationReferenceKind::Curve, graph.curves.View()},
+        {AnimationReferenceKind::Graph, graph.graphs.View()},
     };
     for (const Entry& entry : entries) {
         auto checked = CheckReferences(registry, access, references, entry.kind, entry.handles);
@@ -233,6 +236,47 @@ AdditiveType FindAdditiveType(const AnimationGraphData& data, uint32 reference) 
                                                 : data.blends[index]->additiveType;
 }
 
+// 한 번 읽는 동안 만든 불린 그래프의 자료다.
+struct LoadedGraph {
+    AssetId asset;
+    SharedPtr<const AnimationGraphData> data;
+    // 이 그래프에서 부르는 깊이다. 부르지 않으면 0이다.
+    uint32 callDepth = 0;
+};
+
+Result<void> FailCalls(AssetId asset, StringView why) noexcept {
+    Log::Error(LogAnimationGraphData, "Animation graph {Asset} {Why}; compile the graphs again",
+               asset, why);
+    return Result<void>::Failure(ErrorCode::CorruptData);
+}
+
+// 그래프와 그것이 부르는 그래프를 차례로 읽는다.
+class GraphReader {
+public:
+    GraphReader(ObjectRegistry& registry, const ObjectAccessContext& access,
+                const AnimationNodeRegistry& nodes, Allocator& allocator) noexcept
+        : registry_(registry), access_(access), nodes_(nodes), allocator_(allocator),
+          loaded_(allocator), open_(allocator) {
+    }
+
+    // callDepth는 graph에서 부르는 깊이다.
+    Result<void> Read(const AnimationGraph& graph, AnimationGraphData& out,
+                      uint32& callDepth) noexcept;
+
+private:
+    Result<void> ReadCalls(const AnimationGraph& graph, AnimationGraphData& out,
+                           uint32& callDepth) noexcept;
+    Result<LoadedGraph> ReadCall(ObjectHandle handle, AssetId asset) noexcept;
+
+    ObjectRegistry& registry_;
+    const ObjectAccessContext& access_;
+    const AnimationNodeRegistry& nodes_;
+    Allocator& allocator_;
+    Array<LoadedGraph> loaded_;
+    // 지금 읽고 있는 그래프다. 앞의 것이 뒤의 것을 부른다.
+    Array<AssetId> open_;
+};
+
 // 컴파일한 뒤 에셋의 가산 설정이 바뀌었는지 본다. 프로그램에 적힌 pose의 종류는 에셋에서 온
 // 것이다.
 Result<void> CheckAssetSpaces(const AnimationGraphData& data) noexcept {
@@ -247,21 +291,9 @@ Result<void> CheckAssetSpaces(const AnimationGraphData& data) noexcept {
     return Result<void>::Success();
 }
 
-} // namespace animation_graph_data
-
-AnimationGraph::AnimationGraph(Allocator& allocator) noexcept
-    :
-#if ROCKS_WITH_EDITOR_DATA
-      parameters(allocator), document(allocator), layout(allocator),
-#endif
-      program(allocator), clips(allocator), blends(allocator), curves(allocator) {
-}
-
-Result<void> ReadAnimationGraphData(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                    const AnimationGraph& graph, AnimationGraphData& out,
-                                    const AnimationNodeRegistry& nodes) noexcept {
-    using namespace animation_graph_data;
-    if (graph.program.IsEmpty() || registry.Names() == nullptr) {
+Result<void> GraphReader::Read(const AnimationGraph& graph, AnimationGraphData& out,
+                               uint32& callDepth) noexcept {
+    if (graph.program.IsEmpty() || registry_.Names() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -269,32 +301,130 @@ Result<void> ReadAnimationGraphData(ObjectRegistry& registry, const ObjectAccess
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    Allocator& allocator = out.curves.GetAllocator();
-    AnimationGraphData data(allocator);
-    auto program = LoadAnimationProgram(graph.program.View(), nodes, *registry.Names(), allocator);
+    auto program =
+        LoadAnimationProgram(graph.program.View(), nodes_, *registry_.Names(), allocator_);
     if (!program) {
         return Result<void>::Failure(program.Error());
     }
 
-    data.program = Move(program.Value());
-    if (auto checked = CheckAllReferences(registry, access, graph, data.program->References());
+    out.asset = graph.Id();
+    out.program = Move(program.Value());
+    if (auto checked = CheckAllReferences(registry_, access_, graph, out.program->References());
         !checked) {
         return checked;
     }
 
-    if (auto read = ReadClips(registry, access, graph, data); !read) {
+    if (auto read = ReadClips(registry_, access_, graph, out); !read) {
         return read;
     }
 
-    if (auto read = ReadBlends(registry, access, graph, data); !read) {
+    if (auto read = ReadBlends(registry_, access_, graph, out); !read) {
         return read;
     }
 
-    if (auto checked = CheckAssetSpaces(data); !checked) {
+    if (auto checked = CheckAssetSpaces(out); !checked) {
         return checked;
     }
 
-    if (auto read = ReadCurves(registry, access, graph.curves.View(), data.curves); !read) {
+    if (auto read = ReadCurves(registry_, access_, graph.curves.View(), out.curves); !read) {
+        return read;
+    }
+
+    return ReadCalls(graph, out, callDepth);
+}
+
+Result<void> GraphReader::ReadCalls(const AnimationGraph& graph, AnimationGraphData& out,
+                                    uint32& callDepth) noexcept {
+    callDepth = 0;
+    if (auto added = open_.TryPushBack(graph.Id()); !added) {
+        return added;
+    }
+
+    for (uint32 index = 0; index < graph.graphs.Size(); ++index) {
+        const AnimationReference& reference =
+            FindReference(*out.program, AnimationReferenceKind::Graph, index);
+        auto call = ReadCall(graph.graphs.View()[index], AssetId{reference.asset});
+        if (!call) {
+            return Result<void>::Failure(call.Error());
+        }
+
+        if (!(call.Value().data->skeleton == out.skeleton)) {
+            return FailMismatch(reference, "skeleton");
+        }
+
+        callDepth = math::Max(callDepth, call.Value().callDepth + 1);
+        if (auto added = out.graphs.TryPushBack(Move(call.Value().data)); !added) {
+            return added;
+        }
+    }
+
+    (void)open_.TryPopBack();
+    return Result<void>::Success();
+}
+
+Result<LoadedGraph> GraphReader::ReadCall(ObjectHandle handle, AssetId asset) noexcept {
+    using Loaded = Result<LoadedGraph>;
+    constexpr StringView TooDeep = "calls other graphs too deeply";
+    // 지금 부르는 그래프의 깊이다. 주 그래프만 열려 있으면 1이다.
+    const uint32 depth = static_cast<uint32>(open_.Size());
+    for (const LoadedGraph& loaded : loaded_) {
+        if (loaded.asset == asset) {
+            return depth + loaded.callDepth <= AnimationMaxCallDepth
+                       ? Loaded::Success(loaded)
+                       : Loaded::Failure(FailCalls(asset, TooDeep).Error());
+        }
+    }
+
+    if (open_.Contains(asset)) {
+        return Loaded::Failure(FailCalls(asset, "calls itself").Error());
+    }
+
+    if (depth > AnimationMaxCallDepth) {
+        return Loaded::Failure(FailCalls(asset, TooDeep).Error());
+    }
+
+    auto made = SharedPtr<AnimationGraphData>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Loaded::Failure(made.Error());
+    }
+
+    LoadedGraph result;
+    result.asset = asset;
+    auto read = ReadObject<AnimationGraph>(registry_, access_, handle,
+                                           [&](const AnimationGraph& graph) noexcept {
+                                               return Read(graph, *made.Value(), result.callDepth);
+                                           });
+    if (!read) {
+        Log::Error(LogAnimationGraphData,
+                   "Animation graph {Asset} called by another graph cannot be read ({Error})",
+                   asset, ErrorCodeName(read.Error()));
+        return Loaded::Failure(read.Error());
+    }
+
+    result.data = SharedPtr<const AnimationGraphData>(Move(made.Value()));
+    auto added = loaded_.TryPushBack(result);
+    return added ? Loaded::Success(Move(result)) : Loaded::Failure(added.Error());
+}
+
+} // namespace animation_graph_data
+
+AnimationGraph::AnimationGraph(Allocator& allocator) noexcept
+    :
+#if ROCKS_WITH_EDITOR_DATA
+      parameters(allocator), document(allocator), layout(allocator),
+#endif
+      program(allocator), clips(allocator), blends(allocator), curves(allocator),
+      graphs(allocator) {
+}
+
+Result<void> ReadAnimationGraphData(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    const AnimationGraph& graph, AnimationGraphData& out,
+                                    const AnimationNodeRegistry& nodes) noexcept {
+    Allocator& allocator = out.curves.GetAllocator();
+    AnimationGraphData data(allocator);
+    animation_graph_data::GraphReader reader(registry, access, nodes, allocator);
+    uint32 callDepth = 0;
+    if (auto read = reader.Read(graph, data, callDepth); !read) {
         return read;
     }
 

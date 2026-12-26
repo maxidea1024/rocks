@@ -3,6 +3,7 @@
 #include <AnimationGraph/AnimationSyncPoint.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Text/Name.h>
 
 namespace rocks {
@@ -18,8 +19,9 @@ struct AnimationSyncGroup {
     // 마지막으로 재생이 있던 갱신의 번호다. 0은 없음이다.
     uint64 update = 0;
     // 이끈 재생의 대표 클립과 끝난 시간(초), 반복 여부다. 마커가 없으면 nullptr이다. 지점을 좌표로
-    // 적지 않으므로 다음 갱신의 공통 이름이 달라져도 다시 구한다. 클립은 그래프의 자료가 쥔다.
-    const AnimationClipData* clip = nullptr;
+    // 적지 않으므로 다음 갱신의 공통 이름이 달라져도 다시 구한다. 이끈 재생의 레이어가 사라져도
+    // 지점을 이어 가도록 클립을 쥔다.
+    SharedPtr<const AnimationClipData> clip;
     double seconds = 0.0;
     bool loop = true;
     // 이끈 재생이 끝난 길이 비율이다.

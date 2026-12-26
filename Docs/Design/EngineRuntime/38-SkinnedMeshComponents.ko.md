@@ -190,7 +190,10 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 |---|---|---|---|
 | `animationMode` | `AnimationMode` | `AnimationGraph` | UE `EAnimationMode`의 세 값(`AnimationGraph` 0 — UE `AnimationBlueprint`, `AnimationSingleNode` 1, `AnimationCustomMode` 2) |
 | `animationGraph` | `SoftObjectRef<AnimationGraph>` | null | `AnimationGraph` 방식이 재생하는 그래프([AnimationGraph 15장](../AnimationGraph/15-ComponentDetail.ko.md)) |
-| `initialParameters` | `Array<AnimationGraphParameterValue>` | 빈 배열 | 그래프를 시작할 때 쓰는 파라미터 값 |
+| `initialParameters` | `Array<AnimationGraphParameterValue>` | 빈 배열 | 그래프를 시작할 때 쓰는 파라미터 값. 이름이 `PostProcess/`로 시작하면 후처리 그래프의 것이다 |
+| `postProcessGraph` | `SoftObjectRef<AnimationGraph>` | null | pose를 마지막에 고치는 그래프. 비어 있으면 메시의 것을 쓴다([AnimationGraph 19.9절](../AnimationGraph/19-GraphCallDetail.ko.md), UE `OverridePostProcessAnimBP`) |
+| `postProcessEnabled` | bool | 참 | 후처리 그래프를 돌리는지다(UE `bDisablePostProcessBlueprint`의 반대) |
+| `postProcessMaxLod` | int32 | −1 | 후처리가 도는 마지막 LOD. −1이면 모든 LOD다. −1보다 작으면 거부(UE `PostProcessAnimBPLODThreshold`) |
 | `animationToPlay` | `SoftObjectRef<AnimationAsset>` | null | UE `AnimationData.AnimToPlay`(`FSingleAnimationPlayData` — 편집기는 `ShowOnlyInnerProperties`로 펼쳐 보인다. Rocks는 구조체 없이 펼친 필드로 둔다) |
 | `initialLooping`·`initialPlaying` | bool | 참 | UE `bSavedLooping`·`bSavedPlaying`(시작 값 — 지금 상태가 아니다. 지금 상태는 38.10절 실행 API) |
 | `initialPosition` | float | 0 | UE `SavedPosition`. 클립이면 초, 애니메이션 블렌드면 0에서 1이다. 비유한 거부(길이로 자르기는 재생 시작 — UE `ValidatePosition`) |

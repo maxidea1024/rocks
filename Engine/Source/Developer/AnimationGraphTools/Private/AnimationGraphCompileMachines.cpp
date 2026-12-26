@@ -284,6 +284,15 @@ Result<void> AnimationGraphCompilation::ReadMachineName(uint32 index, HashMap<Na
         return Report(Code::EmptyName, index, Name(), "The node has no name");
     }
 
+    // 상태의 이름은 경로에 들지 않는다.
+    if (KindOf(index) == AnimationNodeKind::StateMachine) {
+        bool isValid = true;
+        if (auto checked = CheckPathName(index, Name(), text.Value(), isValid);
+            !checked || !isValid) {
+            return checked;
+        }
+    }
+
     out = name.Value();
     auto added = used.FindOrAdd(name.Value(), uint32(item));
     if (!added) {

@@ -127,7 +127,7 @@ void AnimationValueEvaluator::Run(uint32 command, uint32 machine, uint32 transit
     AnimationValueFrame frame;
     frame.curves = data_->curves.View();
     frame.poseCurves = update_.poseCurves;
-    frame.instance = update_.instance;
+    frame.unit = update_.unit;
     frame.machine = machine;
     frame.transition = transition;
     frame.deltaSeconds = update_.deltaSeconds;

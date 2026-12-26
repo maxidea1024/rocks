@@ -5,17 +5,16 @@
 #include <AnimationGraph/AnimationGraphSlotShare.h>
 #include <AnimationGraph/AnimationGraphStep.h>
 #include <AnimationGraph/AnimationInertialRequest.h>
-#include <AnimationGraph/AnimationNodeMemory.h>
+#include <AnimationGraph/AnimationLayerResult.h>
+#include <AnimationGraph/AnimationParameterState.h>
 #include <AnimationGraph/AnimationPlaybackRecord.h>
 #include <AnimationGraph/AnimationPoseBufferPool.h>
-#include <AnimationGraph/AnimationPoseRecord.h>
-#include <AnimationGraph/AnimationPoseUpdate.h>
-#include <AnimationGraph/AnimationRemainingTime.h>
 #include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationGraph/AnimationStateWarning.h>
 #include <AnimationGraph/AnimationSyncPoint.h>
 #include <AnimationGraph/AnimationSyncWarning.h>
-#include <AnimationGraph/AnimationValueEvaluator.h>
+#include <AnimationGraph/AnimationValueSlot.h>
+#include <AnimationGraph/AnimationValueType.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipEventFilterContext.h>
 #include <AnimationRuntime/ClipEventHit.h>
@@ -33,21 +32,15 @@
 
 namespace rocks {
 
+class AnimationGraphUnit;
 class AnimationStateMachineContext;
 class AnimationSyncGroups;
-class AnimationTransitionRequests;
 class AnimationTransitionStack;
-class AnimationValueContext;
-struct AnimationActiveTransition;
-struct AnimationMachineState;
-struct AnimationStateMachine;
+struct AnimationFoundState;
+struct AnimationGraphTrace;
+struct AnimationPoseRecord;
 struct AnimationTransitionRequestOptions;
-
-namespace animation_nodes {
-
-class StateMachineNode;
-
-} // namespace animation_nodes
+struct AnimationUnitTotals;
 
 // 캐릭터 하나가 재생하는 그래프다(Docs/Design/AnimationGraph 14.4절). 갱신에서 시간을 옮기고
 // 이벤트와 root motion을 모으고, 평가에서 자세와 커브를 만든다. 갱신만 하고 평가를 건너뛰어도 된다.
@@ -75,18 +68,67 @@ public:
     AnimationGraphInstance& operator=(const AnimationGraphInstance&) = delete;
     ~AnimationGraphInstance() noexcept;
 
-    // binding의 노드마다 상태를 만든다. 다른 함수보다 먼저 한 번만 부른다. 오류: 노드의 create가 낸
+    // binding의 노드와, 부르는 그래프의 노드마다 상태를 만든다. 다른 함수보다 먼저 한 번만 부른다.
+    // 오류: 부르는 그래프가 AnimationMaxGraphUnits보다 많음 CapacityExceeded, 노드의 create가 낸
     // 오류(할당 실패). 실패하면 이 객체를 버린다.
     //
     // randomSeed는 무작위 재생의 시드다. 같은 시드로 같은 갱신을 하면 결과가 같다. 이벤트의 확률은
     // AnimationGraphEventStep의 난수를 쓴다.
-    Result<void> Initialize(SharedPtr<const AnimationGraphBinding> binding,
-                            uint64 randomSeed = 0) noexcept;
+    //
+    // path는 이 인스턴스가 받고 내는 모든 경로의 앞이다. 후처리 그래프는 PostProcess를
+    // 준다(19.9절). 그때 "PostProcess/Upper/Recoil"로 묻고, 상태가 바뀐 기록의 이름도 그렇게
+    // 나온다.
+    Result<void> Initialize(SharedPtr<const AnimationGraphBinding> binding, uint64 randomSeed = 0,
+                            Name path = {}) noexcept;
 
-    // 다음 갱신부터 쓸 파라미터 전체다(AnimationValueEvaluator::SetParameters).
-    Result<void> SetParameters(Span<const AnimationValueSlot> values) noexcept {
-        return values_.SetParameters(values);
+    // 다음 갱신부터 쓸 주 그래프의 파라미터 전체다(AnimationValueEvaluator::SetParameters).
+    Result<void> SetParameters(Span<const AnimationValueSlot> values) noexcept;
+
+    // 다음 갱신부터 쓸 파라미터 하나다. path는 부르는 노드의 이름을 앞에 붙인 경로다(19.8절):
+    // "Upper/Recoil". 주 그래프의 것은 이름 그대로이고, SetParameters가 덮는다.
+    //
+    // 오류: 그런 파라미터가 없음 NotFound, 타입이 다름 TypeMismatch, 부르는 노드의 핀이 정함
+    // Unsupported. 끼우기를 기다리는 레이어가 있으면 끼운 뒤의 모습으로 판정한다. 계약: 실수는
+    // 유한하다.
+    Result<void> SetParameter(Name path, AnimationValueType type,
+                              AnimationValueSlot value) noexcept;
+    // 지금 도는 그래프의 파라미터다. 오류: 없음 NotFound, 타입이 다름 TypeMismatch.
+    Result<AnimationParameterState> Parameter(Name path, AnimationValueType type) const noexcept;
+
+    // 경로가 path인 Layer 노드의 그래프를 바꾼다(19.8절). layer는 이 인스턴스와 같은 메시로
+    // 연결한 것이고, 비어 있으면 노드의 기본 그래프다.
+    //
+    // 다음 갱신을 시작할 때 바뀐다. 그때까지는 옛 레이어가 보인다. 한 번도 갱신하지 않았거나
+    // Reset한 뒤면 바로 바뀐다. 지금 도는 것과 같은 자료를 넣으면 다시 시작하지 않고, 기다리던
+    // 다른 것만 취소한다.
+    //
+    // 사용 예:
+    //   auto layer = BindAnimationGraph(rifle, mesh, allocator);
+    //   if (!layer) { return Result<void>::Failure(layer.Error()); }
+    //   auto set = instance.SetLayer(names.Upper, layer.Value());
+    //   if (!set) { return Result<void>::Failure(set.Error()); }
+    //   if (!set.Value().IsAccepted()) { ... }   // status와 name이 까닭이다
+    //
+    // 오류: 할당 실패. 그때와 거부한 때는 아무것도 바뀌지 않는다. 계약(ROCKS_ASSERT): layer의 본이
+    // 이 인스턴스의 연결과 같은 객체다. 스레드: 게임 스레드. Update와 Evaluate 사이에 불러도 된다.
+    Result<AnimationLayerResult> SetLayer(Name path,
+                                          SharedPtr<const AnimationGraphBinding> layer) noexcept;
+
+    // 경로가 path인 Layer 노드가 있는지다. SetLayer와 같은 곳을 찾으므로 끼우기를 기다리는 레이어
+    // 안의 것도 있다. 그래프를 연결하기 전에 넣을 곳이 있는지 볼 때 쓴다. 오류: NamePool의 오류.
+    Result<bool> HasLayer(Name path) const noexcept;
+
+    // 지금 도는 그래프 가운데 경로가 path인 것이다. 빈 이름이면 주 그래프다. 없으면 nullptr이다.
+    // 다음 갱신, SetLayer, Reset까지 유효하다.
+    const AnimationGraphBinding* FindGraph(Name path) const noexcept;
+
+    // 바꿔서 물러난 레이어의 연결이다. Events의 source와, 구간이 끝나지 않은 이벤트의 클립을 쥔다.
+    // 받는 쪽이 그 구간의 끝을 낸 뒤 ReleaseRetiredLayers로 놓는다. 놓지 않으면 쌓인다.
+    Span<const SharedPtr<const AnimationGraphBinding>> RetiredLayers() const noexcept {
+        return retiredLayers_.View();
     }
+
+    void ReleaseRetiredLayers() noexcept;
 
     // 그래프를 갱신하고 재생을 진행한다. 오류: 할당 실패. 그때는 일부만 진행했을 수 있고, 다음
     // 갱신이 성공할 때까지 평가가 실패한다.
@@ -102,7 +144,8 @@ public:
     Result<void> Evaluate(const RequiredBones& required, Pose& pose, CurveSet& curves,
                           const AnimationGraphEvaluation& options = {}) noexcept;
 
-    // 처음 상태로 되돌린다. 파라미터는 그대로다. 할당하지 않는다.
+    // 처음 상태로 되돌린다. 파라미터와 바꾼 레이어는 그대로다. 기다리던 레이어는 끼운다. 할당하지
+    // 않는다.
     void Reset() noexcept;
 
     // 마지막 갱신에서 나온 이벤트다. source는 클립 자료(AnimationClipData)의 주소다. name이 있는
@@ -137,12 +180,22 @@ public:
         inertialRequests_.Clear();
     }
 
+    // InertialRequests에 요청이 나올 수 있는지다. 컴포지션의 요청은 세지 않는다. 컴포넌트는 이것이
+    // 참이면 그래프를 시작할 때부터 지난 pose를 기억한다.
+    bool UsesComponentInertia() const noexcept;
+
+    // 이 그래프나 부르는 그래프에 slot의 컴포지션을 보이는 노드가 있는지다.
+    bool ShowsSlot(Name slot) const noexcept;
+
     // 컴포지션이 부탁한 관성이 그래프의 관성 노드에 남아 있는지다. 참이면 보이지 않는 캐릭터도
     // 계속 갱신하고 평가한다.
     bool HasCompositionInertia() const noexcept {
         return hasCompositionInertia_;
     }
 
+    // 아래의 machine은 상태 기계의 이름이다. 부르는 그래프 안의 것은 부르는 노드의 이름을 앞에
+    // 붙인 경로다(19.2절): "Upper/Locomotion".
+    //
     // 상태 기계의 지금 상태다. 아직 갱신하지 않았거나 분기점에 머물면 빈 이름이다. 없는 상태 기계면
     // 비어 있다.
     Optional<Name> CurrentState(Name machine) const noexcept;
@@ -153,9 +206,10 @@ public:
     // 지금 상태에 머문 시간(초)이다. 없는 상태 기계면 비어 있다.
     Optional<double> StateSeconds(Name machine) const noexcept;
 
-    // 모든 상태 기계에 전이를 부탁한다(17.2절). 조건의 TransitionRequested 노드가 읽는다.
-    // worldSeconds는 AnimationGraphStep::worldSeconds와 같은 시계의 지금 시각이다. 오류: 빈 이름,
-    // 0 이하이거나 유한하지 않은 lifetime은 InvalidArgument. 그때 아무 데도 넣지 않는다.
+    // 부르는 그래프의 것까지 모든 상태 기계에 전이를 부탁한다(17.2절). 조건의 TransitionRequested
+    // 노드가 읽는다. worldSeconds는 AnimationGraphStep::worldSeconds와 같은 시계의 지금 시각이다.
+    // 오류: 빈 이름, 0 이하이거나 유한하지 않은 lifetime은 InvalidArgument. 그때 아무 데도 넣지
+    // 않는다.
     Result<void> RequestTransition(Name name, const AnimationTransitionRequestOptions& options,
                                    double worldSeconds) noexcept;
 
@@ -183,9 +237,12 @@ public:
     }
 
     // 앞의 호출 뒤로 0으로 나누기 같은 잘못된 계산이 있었는지 알리고 표시를 지운다.
-    bool TakeInvalidValue() noexcept {
-        return values_.TakeInvalid();
-    }
+    bool TakeInvalidValue() noexcept;
+
+    // 도는 그래프와 마지막 갱신에 돈 노드, 재생, 상태 기계를 out에 모은다(20.3절). 진단과 편집기가
+    // 쓴다. 인스턴스를 바꾸지 않는다. 갱신한 적이 없거나 마지막 갱신이 실패했으면 그래프만 모은다.
+    // 오류: 할당 실패. 그때 out은 비어 있다. 사용 예: AnimationGraphTrace.h.
+    Result<void> CollectTrace(AnimationGraphTrace& out) const noexcept;
 
     // 평가에 쓰는 버퍼다. 진단과 시험이 수를 본다.
     const AnimationPoseBufferPool& Buffers() const noexcept {
@@ -194,10 +251,10 @@ public:
 
 private:
     friend class AnimationEvaluateContext;
+    friend class AnimationGraphUnit;
     friend class AnimationStateMachineContext;
     friend class AnimationTransitionStack;
     friend class AnimationUpdateContext;
-    friend class AnimationValueContext;
 
     // 평가할 것이 있는지다.
     enum class Status : uint8 {
@@ -206,47 +263,33 @@ private:
         UpdateFailed
     };
 
-    const AnimationGraphProgram& Program() const noexcept {
-        return *binding_->Data().program;
-    }
-
-    void* State(const AnimationPoseNode& pose) const noexcept {
-        return states_.At(pose.stateOffset);
-    }
-
-    // --- 갱신 ---
-    Result<void> UpdateGraph() noexcept;
-    Result<void> UpdateNode(uint32 node) noexcept;
-    void ResetNode(uint32 node) noexcept;
-    // 상태 기계마다의 전이 요청을 만든 때로 되돌린다.
-    void ResetTransitionRequests() noexcept;
-    // from의 가중에 비율을 곱해 node를 갱신하게 한다.
-    void RequestPose(uint32 from, uint32 node, float weight,
-                     const AnimationPoseUpdate& options) noexcept;
-    bool IsRestarted(uint32 node) const noexcept;
-    // from에서 출력 쪽으로 올라가며 받을 노드에 요청을 준다.
-    Result<void> RequestInertialBlend(uint32 from,
-                                      const AnimationInertialRequest& request) noexcept;
-    Result<void> AddInertialRequest(const AnimationInertialRequest& request) noexcept;
-
-    // --- 상태 기계 ---
-    struct FoundState {
-        const animation_nodes::StateMachineNode* node = nullptr;
-        const AnimationStateMachine* machine = nullptr;
-        uint32 state = 0;
+    // 파라미터 하나가 있는 실행 단위와 그 안의 번호다.
+    struct ParameterPlace {
+        AnimationGraphUnit* unit = nullptr;
+        uint32 index = 0;
     };
 
-    // 이름이 비어 있으면 condition 번호의 상태 기계다. 없으면 nullptr이다.
-    const AnimationMachineNode* FindMachine(Name name, uint32 condition) const noexcept;
-    animation_nodes::StateMachineNode&
-    MachineState(const AnimationMachineNode& machine) const noexcept;
-    // state가 비어 있으면 지금 상태다.
-    Optional<FoundState> FindState(Name machine, Name state, uint32 condition) const noexcept;
-    // 상태 기계에서 진행 중인 그 전이 가운데 가장 새것이다. 없으면 nullptr이다.
-    const AnimationActiveTransition* FindActiveTransition(uint32 machine,
-                                                          uint32 transition) const noexcept;
-    AnimationRemainingTime RemainingTime(const AnimationMachineState& state,
-                                         uint64 enteredUpdate) const noexcept;
+    // --- 레이어 ---
+    // 지금 도는 단위 가운데 경로가 path인 것이다. 없으면 nullptr이다.
+    AnimationGraphUnit* FindUnit(Name path) const noexcept;
+    // 기다리는 레이어를 모두 끼운 뒤의 단위에서 찾는다.
+    AnimationGraphUnit* FindPlannedUnit(Name path) const noexcept;
+    // unit이 nullptr이면 NotFound다.
+    Result<ParameterPlace> FindParameter(AnimationGraphUnit* unit, Name name,
+                                         AnimationValueType type) const noexcept;
+    // 단위가 totals만큼 있어도 끼우기와 갱신이 할당하지 않게 한다. 오류: 할당 실패.
+    Result<void> ReserveUnits(const AnimationUnitTotals& totals) noexcept;
+    // units_를 다시 만든다.
+    void ListUnits() noexcept;
+    // 기다리던 레이어를 끼운다.
+    void PlaceLayers() noexcept;
+    // 사라질 단위의 연결을 retiredLayers_에 옮긴다.
+    void RetireUnits(const AnimationGraphUnit& unit) noexcept;
+    void EndContinuedLayers() noexcept;
+
+    // 경로가 machine인 상태 기계의 상태다. state가 비어 있으면 지금 상태다.
+    Optional<AnimationFoundState> FindState(Name machine, Name state) const noexcept;
+    Result<void> AddInertialRequest(const AnimationInertialRequest& request) noexcept;
 
     // --- 진행 ---
     Result<void> Advance() noexcept;
@@ -257,32 +300,35 @@ private:
         bool inactive = false;
     };
 
-    // 시간을 옮긴 재생에서 남은 시간, root motion, 이벤트를 뽑는다.
-    Result<void> CollectClip(const AnimationClipPlayback& playback,
+    // 시간을 옮긴 재생에서 남은 시간, root motion, 이벤트를 뽑는다. binding은 재생이 있는 실행
+    // 단위의 것이다.
+    Result<void> CollectClip(const AnimationGraphBinding& binding,
+                             const AnimationClipPlayback& playback,
                              AnimationPoseRecord& record) noexcept;
-    Result<void> CollectBlend(const AnimationBlendPlayback& playback,
+    Result<void> CollectBlend(const AnimationGraphBinding& binding,
+                              const AnimationBlendPlayback& playback,
                               AnimationPoseRecord& record) noexcept;
     ClipEventFilterContext EventFilter(const PlaybackShare& share) const noexcept;
     bool ExtractsRootMotion(const PlaybackShare& share) const noexcept;
 
+    // --- 진단 ---
+    Result<void> FillTrace(AnimationGraphTrace& out) const noexcept;
+    // out에 이미 있는 그래프 가운데 unit의 번호다.
+    uint32 FindTracedGraph(const AnimationGraphTrace& out,
+                           const AnimationGraphUnit& unit) const noexcept;
+    // out의 마지막 그래프인 unit의 것을 더한다.
+    Result<void> TraceNodes(const AnimationGraphUnit& unit,
+                            AnimationGraphTrace& out) const noexcept;
+    Result<void> TraceMachines(const AnimationGraphUnit& unit,
+                               AnimationGraphTrace& out) const noexcept;
+    Result<void> TracePlaybacks(AnimationGraphTrace& out) const noexcept;
+
     // --- 평가 ---
-    bool IsEvaluated(uint32 node) const noexcept;
-    void CountReaders() noexcept;
-    Result<void> EvaluateNodes(const RequiredBones& required,
-                               const AnimationGraphEvaluation& options) noexcept;
-    Result<void> EvaluateNode(uint32 node, const RequiredBones& required,
-                              const AnimationGraphEvaluation& options) noexcept;
     Result<void> SizeWorkPose(Array<Transform3f>& pose) noexcept;
 
     Allocator& allocator_;
-    SharedPtr<const AnimationGraphBinding> binding_;
-    AnimationNodeMemory states_;
-    uint64 randomSeed_ = 0;
-    // 상태를 만든 노드의 수다. 이 앞의 것만 지운다.
-    uint32 createdNodes_ = 0;
-    AnimationValueEvaluator values_;
-    Array<AnimationPoseRecord> records_;
-
+    // unit_과 그 안쪽 단위 모두다. 바깥의 것이 앞에 있다.
+    Array<AnimationGraphUnit*> units_;
     AnimationGraphStep step_;
     // 이번 갱신과 마지막으로 성공한 갱신의 번호다. 64 bit라 돌지 않는다.
     uint64 update_ = 0;
@@ -297,8 +343,6 @@ private:
     Array<AnimationStateChange> stateChanges_;
     Array<AnimationStateWarning> stateWarnings_;
     Array<AnimationSyncWarning> syncWarnings_;
-    // 상태 기계가 조건을 계산하는 동안만 그 상태 기계의 요청을 가리킨다.
-    AnimationTransitionRequests* askedRequests_ = nullptr;
     Array<ClipEventHit> clipHits_;
     Array<AnimationBlendEventHit> blendHits_;
     RootMotionAccumulator rootMotion_;
@@ -320,6 +364,16 @@ private:
     Array<Transform3f> baseLocal_;
     Array<Transform3f> workPose_;
     CurveSet baseCurves_;
+
+    // 물러난 단위의 연결이다. 같은 것은 한 번만 있다.
+    Array<SharedPtr<const AnimationGraphBinding>> retiredLayers_;
+    // 끼우기를 기다리는 단위가 있을 수 있다.
+    bool hasWaitingLayers_ = false;
+    // 바꾼 뒤로 성공한 갱신이 없는 레이어가 있을 수 있다(AnimationGraphUnit::EndContinuedLayers).
+    bool hasContinuedLayers_ = false;
+
+    // 그래프의 실행 상태다. Initialize가 만든다. 위의 것을 쓰므로 먼저 지운다.
+    UniquePtr<AnimationGraphUnit> unit_;
 };
 
 } // namespace rocks

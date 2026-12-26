@@ -780,6 +780,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::postProcessEnabled_",
+      "id": "f71cf999276d4e5ba3d91dc0cb83e1cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::postProcessGraph_",
+      "id": "ef14e630c6c34a4f99a2b83af9431f33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::postProcessMaxLod_",
+      "id": "3054e3d056a5401597ecdfe7c4d8581e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::propagateCurvesToFollowers_",
       "id": "6632131a2b2a4c758ad62fe1a0255859",
       "aliases": [],
@@ -803,6 +824,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::scriptAnimationCompositionChanged",
       "id": "523349d5f40140eba1b717f50959d95e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::scriptAnimationStateChanged",
+      "id": "a4526814d1a84c8fbc5bf96228ba1ac7",
       "aliases": [],
       "retired": false
     },
@@ -1522,6 +1550,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::IsAnimationGraphPlaying",
+      "id": "51298eb2286242b1a24c1e0530cab642",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SkeletalMeshComponent::PreloadAnimationComposition",
       "id": "e8501b3f08fd4f7fae0ad0f8ce3905ef",
       "aliases": [],
@@ -1543,8 +1578,85 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationParameterBool",
+      "id": "460acb98c34a42f0bb0b0bcef31301de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationParameterFloat",
+      "id": "7197b656509c486d8fc40f8a29676f74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationParameterInt",
+      "id": "43537f9b1e52405db5921d9cdbcf9d3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationParameterName",
+      "id": "c94764b45e7542a7a1f6edca24ef998e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationParameterVec2",
+      "id": "3cf1a31c52dc4518872bbf8274fe2646",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationParameterVec3",
+      "id": "9f00478db7184b8c8645b57c29056b37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationStateSeconds",
+      "id": "7e8014c2b74947ae94aad32702a95ee7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationStateWeight",
+      "id": "0c8148c727c543b594be14733f54e925",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptClearAnimationTransitionRequests",
+      "id": "4f90c1edfcfa484b839fb4402927fd9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptCurrentAnimationState",
+      "id": "7344e5fb14174f45ac0d5972a570bdc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SkeletalMeshComponent::ScriptFindAnimationComposition",
       "id": "3dbbc0fcc56c474497af5893d45b2f31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptIsAnimationLayerLoadPending",
+      "id": "fa14822eedec4689a502f3f1aa055930",
       "aliases": [],
       "retired": false
     },
@@ -1573,6 +1685,69 @@
       "kind": "function",
       "name": "rocks::SkeletalMeshComponent::ScriptPlayClipInSlot",
       "id": "5f7ce10288b743c7a8a1a7ec226850e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptRequestAnimationTransition",
+      "id": "bfdeee17f69544bb88c3f30309f0b2b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptResetAnimationLayer",
+      "id": "e63e57c0354547a1a048460697cc2aed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptSetAnimationLayer",
+      "id": "9069b3e92d26468582e71689f117a533",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptSetAnimationParameterBool",
+      "id": "07cf392825d74ba9ace3ea3f4428384c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptSetAnimationParameterFloat",
+      "id": "961e64f294c747279b1e5f91584add8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptSetAnimationParameterInt",
+      "id": "8d85a53484cb4560801f11ec355f8c05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptSetAnimationParameterName",
+      "id": "504cbb00f2a249808d54fbe91a236387",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptSetAnimationParameterVec2",
+      "id": "424e463b0e5942809cd867e3c63076ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptSetAnimationParameterVec3",
+      "id": "365897ef501c47dd9dc96f4bf4aba8b6",
       "aliases": [],
       "retired": false
     },
@@ -1629,6 +1804,27 @@
       "kind": "function",
       "name": "rocks::SkeletalMeshComponent::SetAnimationCompositionPosition",
       "id": "e1917639fe6e4397896bee07ac106014",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::SetAnimationGraph",
+      "id": "636d42849d254b89ad28bba9de29d4cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::SetPostProcessEnabled",
+      "id": "c080d847718c40c78a37a0bb346f04d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::SetPostProcessGraph",
+      "id": "da1838ae3f384dab929cd921d1bb28cf",
       "aliases": [],
       "retired": false
     },

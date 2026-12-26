@@ -63,6 +63,8 @@ TypeId ReferenceType(AnimationReferenceKind kind) noexcept {
         return TypeIdOf<AnimationClip>();
     case AnimationReferenceKind::Blend:
         return TypeIdOf<AnimationBlend>();
+    case AnimationReferenceKind::Graph:
+        return TypeIdOf<AnimationGraph>();
     case AnimationReferenceKind::Curve:
         break;
     }
@@ -87,6 +89,7 @@ Result<void> CollectHeld(ObjectRegistry& registry, const ObjectAccessContext& ac
         {AnimationReferenceKind::Clip, graph.clips.View()},
         {AnimationReferenceKind::Blend, graph.blends.View()},
         {AnimationReferenceKind::Curve, graph.curves.View()},
+        {AnimationReferenceKind::Graph, graph.graphs.View()},
     };
     for (const Entry& entry : entries) {
         for (const ObjectHandle handle : entry.handles) {
@@ -305,6 +308,11 @@ Result<void> SyncAnimationGraphReferences(const AnimationGraphReferenceContext& 
 
     if (assigned) {
         assigned = AssignArray(context, graph, target.curves, AnimationReferenceKind::Curve, wanted,
+                               changed);
+    }
+
+    if (assigned) {
+        assigned = AssignArray(context, graph, target.graphs, AnimationReferenceKind::Graph, wanted,
                                changed);
     }
 

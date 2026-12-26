@@ -32,6 +32,7 @@
 #include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPoseTickPlan.h"
+#include "SkeletalMeshPostProcess.h"
 
 // 애니메이션 시간의 진행과 root motion이다(Docs/Design/AnimationComposition 8.3절). 캐릭터 이동이
 // 시간을 먼저 진행하면 컴포넌트의 Tick은 pose 평가와 이벤트만 이어서 한다.
@@ -92,7 +93,8 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
         return {};
     }
 
-    if (isAnimationBusy_ || clipEventsDispatching_ ||
+    if (isAnimationBusy_ || clipEvents_.isDispatching ||
+        (postProcess_ && postProcess_->events.isDispatching) ||
         (animationCompositions_ && animationCompositions_->IsSendingEvents())) {
         Log::Warning(skeletal_mesh_root_motion::LogSkeletalMeshRootMotion,
                      "Root motion on skinned mesh {Mesh} was not advanced because it was requested "
@@ -161,7 +163,7 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
     // 처리기가 leader pose를 걸었으면 그 pose를 덮어쓰지 않는다. 일시정지면 지금 시간으로
     // 평가한다.
     if (evaluatesPose && CanAnimate() &&
-        (singleNodeActive_ || animationCompositions_ || graphPlayback_)) {
+        (singleNodeActive_ || animationCompositions_ || graphPlayback_ || postProcess_)) {
         EvaluateAnimationPose();
     }
 
@@ -173,6 +175,15 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
     clipLocalShown_ = false;
     ForgetInertialPoseHistory();
+    // 끊었으면 자기 pose를 다시 고친다. 걸었으면 구간 이벤트의 끝을 내야 하므로 leader와 follower를
+    // 다 바꾼 뒤에 멈춘다(OnLeaderPoseSettled).
+    if (LeaderPoseComponent().IsNull()) {
+        RefreshPostProcess();
+    }
+}
+
+void SkeletalMeshComponent::OnLeaderPoseSettled() noexcept {
+    RefreshPostProcess();
 }
 
 void SkeletalMeshComponent::OnFollowerTick() noexcept {
@@ -249,6 +260,10 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
         } else {
             advance.endsMainEvents = plan.endsMainEvents;
         }
+
+        if (plan.advancesMainPlayback) {
+            AdvancePostProcess(deltaSeconds);
+        }
     }
 
     animationAdvance_ = advance;
@@ -296,6 +311,11 @@ void SkeletalMeshComponent::SendAnimationEvents() noexcept {
 
     if (animationCompositions_) {
         animationCompositions_->SendEvents(*this);
+    }
+
+    // 앞의 처리기가 후처리를 껐거나 등록을 해제했으면 남은 이벤트가 없다.
+    if (postProcess_ && advance.hasEvents) {
+        SendPostProcessEvents(sendsEvents, advance.endsMainEvents);
     }
 
     isAnimationBusy_ = wasBusy;

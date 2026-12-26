@@ -39,6 +39,7 @@ bool HasSameNames(Span<const AnimationProgramParameter> parameters, usize index)
 } // namespace
 
 Result<void> AnimationProgramLinker::Link() noexcept {
+    program_.names_ = &names_;
     if (auto linked = LinkNodeTypes(); !linked) {
         return linked;
     }
@@ -424,7 +425,8 @@ Result<void> AnimationProgramLinker::LinkPose(uint32 index, AnimationPoseNode& o
     const bool isPoseKind =
         kind == AnimationNodeKind::Pose || kind == AnimationNodeKind::SavePose ||
         kind == AnimationNodeKind::UsePose || kind == AnimationNodeKind::Output ||
-        kind == AnimationNodeKind::StateMachine || kind == AnimationNodeKind::TransitionSource ||
+        kind == AnimationNodeKind::StateMachine || kind == AnimationNodeKind::InputPose ||
+        kind == AnimationNodeKind::CallGraph || kind == AnimationNodeKind::TransitionSource ||
         kind == AnimationNodeKind::TransitionTarget;
     if (!isPoseKind || (kind == AnimationNodeKind::Output) != (index == 0)) {
         return LinkCorrupt();
@@ -523,8 +525,16 @@ Result<void> AnimationProgramLinker::LinkPoses() noexcept {
         return linked;
     }
 
+    if (auto linked = LinkCalls(poses.Value()); !linked) {
+        return linked;
+    }
+
     if (auto checked = CheckPoseSpaces(program_.poses_); !checked) {
         return checked;
+    }
+
+    if (auto listed = ListPlayers(); !listed) {
+        return listed;
     }
 
     if (auto found = FindPlayers(); !found) {
@@ -538,7 +548,8 @@ Result<void> AnimationProgramLinker::LinkPoses() noexcept {
     return CheckRequired();
 }
 
-// 관성을 부탁할 수 있는 노드에서 출력까지 관성 노드를 만나지 않는 길이 있는지 본다.
+// 관성을 부탁할 수 있는 노드에서 출력까지 관성 노드를 만나지 않는 길이 있는지 본다. 부르는 노드의
+// 입력에서 온 요청은 불린 그래프를 그대로 지나는 것으로 본다.
 Result<void>
 AnimationProgramLinker::FindComponentInertia(Span<const AnimationPoseNode> poses) noexcept {
     // 노드의 요청이 컴포넌트까지 갈 수 있는지다(0 또는 1).
@@ -556,10 +567,18 @@ AnimationProgramLinker::FindComponentInertia(Span<const AnimationPoseNode> poses
             continue;
         }
 
+        if (pose.kind == AnimationNodeKind::CallGraph) {
+            AnimationCallNode& call = calls_[pose.boundary];
+            call.reachesOutput = true;
+            // 레이어를 바꾸면 이 노드가 부탁한다.
+            program_.usesComponentInertia_ =
+                program_.usesComponentInertia_ ||
+                (call.settings->isLayer && call.settings->blendDuration > 0.0f);
+        }
+
         if (functions.makesInertialRequests != nullptr &&
             functions.makesInertialRequests(pose.settings)) {
             program_.usesComponentInertia_ = true;
-            return Result<void>::Success();
         }
 
         if (functions.requestInertialBlend == nullptr) {

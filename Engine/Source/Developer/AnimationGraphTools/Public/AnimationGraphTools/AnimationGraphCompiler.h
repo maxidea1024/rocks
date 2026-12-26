@@ -16,6 +16,7 @@
 namespace rocks {
 
 class AnimationGraphCatalog;
+struct AnimationGraphSignature;
 
 // 그래프가 쓸 수 있는 에셋 하나다. 컴파일러는 에셋을 열지 않으므로 부르는 쪽이 알려 준다.
 struct AnimationGraphAssetInfo {
@@ -24,8 +25,11 @@ struct AnimationGraphAssetInfo {
     AnimationPoseSpace space = AnimationPoseSpace::Pose;
     // 블렌드의 축 수다.
     uint32 axisCount = 0;
-    // 클립이나 블렌드의 스켈레톤이 그래프의 것과 같은지다. 커브에는 뜻이 없다.
+    // 클립, 블렌드, 불린 그래프의 스켈레톤이 그래프의 것과 같은지다. 커브에는 뜻이 없다.
     bool sameSkeleton = true;
+    // 불린 그래프의 서명이다(ReadAnimationGraphSignature). 불린 그래프에는 꼭 있어야 하고, 나머지는
+    // 비운다.
+    const AnimationGraphSignature* signature = nullptr;
 };
 
 // 컴파일 입력이다. 모두 컴파일하는 동안 살아 있어야 한다.
@@ -33,8 +37,8 @@ struct AnimationGraphCompileInput {
     const nodegraph::GraphDocument& document;
     // 에셋의 파라미터다. 쓰지 않는 것도 순서대로 프로그램에 들어간다.
     Span<const AnimationGraphParameter> parameters;
-    // 에셋의 참조 배열이다: 클립, 블렌드, 커브의 순서로 배열을 이어 붙인다. 이 순서대로 프로그램에
-    // 들어간다.
+    // 에셋의 참조 배열이다: 클립, 블렌드, 커브, 불린 그래프의 순서로 배열을 이어 붙인다. 이
+    // 순서대로 프로그램에 들어간다.
     Span<const AnimationGraphAssetInfo> assets;
     // catalog를 등록하고 맞춘 등록표다.
     const nodegraph::NodeTypeRegistry& registry;
@@ -60,7 +64,8 @@ struct AnimationGraphCompileInput {
 //       // diagnostics.items에 까닭과 위치가 있다
 //   }
 //
-// 오류: 문서가 잘못됨 InvalidArgument(오류 진단이 하나 이상 있다), catalog가 등록되지 않았거나 실행
+// 오류: 문서가 잘못됨 InvalidArgument(오류 진단이 하나 이상 있다), 불린 그래프의 서명을 주지 않음
+// InvalidArgument(진단은 없다), catalog가 등록되지 않았거나 실행
 // 등록표보다 낡음 NotReady, 이름과 할당의 오류. 실패하면 out은 비어 있다.
 // 스레드: 어디서나 된다. 입력을 읽기만 한다. 노드의 등록이 바뀌는 동안 부르지 않는다.
 ROCKS_ANIMATIONGRAPHTOOLS_API Result<void>

@@ -9,12 +9,9 @@
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
-#include <AnimationRuntime/ClipEventDispatch.h>
 #include <AnimationRuntime/ClipEventHit.h>
-#include <AnimationRuntime/ClipEventStateTracker.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/CurveSet.h>
-#include <AnimationRuntime/QueuedClipEvent.h>
 #include <Base/NumericLimits.h>
 #include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSimResult.h>
@@ -42,13 +39,16 @@
 #include <WorldIntegration/Components/AnimationCompositionStatus.h>
 #include <WorldIntegration/Components/AnimationGraphParameterValue.h>
 #include <WorldIntegration/Components/AnimationGraphShared.h>
+#include <WorldIntegration/Components/AnimationLayerChoice.h>
 #include <WorldIntegration/Components/AnimationSlotClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 #include <WorldIntegration/Components/AnimationSlotLayer.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
 #include <WorldIntegration/Components/ClipInSlotOptions.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationAdvance.h>
+#include <WorldIntegration/Components/SkeletalMeshAnimationDescription.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
+#include <WorldIntegration/Components/SkeletalMeshClipEventChannel.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
 #include <World/Movement/IRootMotionProvider.h>
@@ -63,11 +63,14 @@ namespace rocks {
 
 class AnimationComposition;
 class ClothSimulationInteractor;
+class NamePool;
 class SkeletalMeshAnimationCompositions;
+class SkeletalMeshAnimationText;
 class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
 class SkeletalMeshGraphPlayback;
 class SkeletalMeshInertialPose;
+struct AnimationGraphEvaluation;
 struct AnimationBlendSamplePlayback;
 struct AnimationBlendShared;
 struct AnimationInertialRequest;
@@ -76,6 +79,7 @@ struct SkeletalMeshAnimationSource;
 struct SkeletalMeshBoneQuery;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
+struct SkeletalMeshPostProcess;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
 // 38장). SkinnedMeshComponent의 구체 타입이다. 애니메이션·물리 데이터 필드와 morph override
@@ -744,6 +748,7 @@ public:
 
     bool IsReadyToStart() const noexcept override {
         return !IsClipLoadPending() && !IsAnimationGraphLoadPending() &&
+               !HasPendingAnimationLayers() && !IsPostProcessLoadPending() &&
                !IsBodyOverrideLoadPending() && SkinnedMeshComponent::IsReadyToStart();
     }
 
@@ -857,17 +862,19 @@ public:
 
     // 그래프를 넣고 animationMode를 AnimationGraph로 바꾼다(UE SetAnimInstanceClass).
     // enableAnimation이 꺼져 있어도 바꾼다. 둘 다 이미 같으면 무동작이다. 다른 그래프를 넣으면
-    // SetAnimationParameter로 준 값을 버린다. 도는 컴포지션은 이어진다. 빈 참조면 그래프를 멈추고
-    // 참조 pose를 보인다.
+    // SetAnimationParameter로 준 값과 SetAnimationLayer로 고른 레이어를 버린다. 도는 컴포지션은
+    // 이어진다. 빈 참조면 그래프를 멈추고 참조 pose를 보인다.
     //
     // 사용 예:
     //   (void)mesh.SetAnimationGraph(heroGraph);               // 한 번
     //   (void)mesh.SetAnimationParameter(speedName, speed);    // 프레임마다
     //
     // 오류: 잘못된 soft 참조 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetAnimationGraph(const SoftObjectRef<AnimationGraph>& graph) noexcept;
 
     // 그래프를 재생하고 있는지다. 로드를 기다리거나 재생하지 못했으면 거짓이다.
+    ROCKS_FUNCTION(Pure, ScriptCallable)
     bool IsAnimationGraphPlaying() const noexcept;
 
     // 그래프 요청이 통지를 기다리는지다(IsReadyToStart가 본다).
@@ -904,8 +911,15 @@ public:
     // Warning을 내고 버린다. 준 값은 메시나 모드를 바꾸거나 등록을 해제해도 남고, 다른 그래프를
     // 넣으면 사라진다.
     //
+    // 부르는 그래프의 파라미터는 부르는 노드의 이름을 "/"로 이은 경로로 준다("Upper/Recoil").
+    // 레이어를 지나는 경로는 지금 레이어에 없어도 기억해 두고, 그런 파라미터가 있는 레이어로 바꾸면
+    // 넣는다.
+    //
+    // "PostProcess/"로 시작하면 후처리 그래프의 것이다(SetPostProcessGraph). 재생 방식과 상관없다.
+    //
     // 오류: 빈 이름과 유한하지 않은 수 InvalidArgument, 그래프를 넣지 않았음 NotReady, 로드한
-    // 그래프에 없는 이름 NotFound, 다른 타입 TypeMismatch, 할당 실패. 실패하면 앞의 값이 그대로다.
+    // 그래프에 없는 이름 NotFound, 다른 타입 TypeMismatch, 부르는 노드의 핀이 정하는 파라미터
+    // Unsupported, 할당 실패. 실패하면 앞의 값이 그대로다.
     Result<void> SetAnimationParameter(Name name, bool value) noexcept;
     Result<void> SetAnimationParameter(Name name, int32 value) noexcept;
     Result<void> SetAnimationParameter(Name name, float value) noexcept;
@@ -918,7 +932,8 @@ public:
 
     // 다음 갱신에 쓸 파라미터 값이다. SetAnimationParameter로 준 값, 저장된 시작 값, 그래프가
     // 선언한 기본값 가운데 앞의 것이다. 로드하기 전에는 기본값을 모르므로 앞의 둘만 본다. 그런
-    // 이름이 없거나 타입이 다르면 비어 있다.
+    // 이름이 없거나 타입이 다르면 비어 있다. 부르는 노드의 핀이 정하는 파라미터는 마지막 갱신의
+    // 값이고, 재생하기 전이거나 Name이면 비어 있다.
     Optional<bool> AnimationParameterBool(Name name) const noexcept;
     Optional<int32> AnimationParameterInt(Name name) const noexcept;
     Optional<float> AnimationParameterFloat(Name name) const noexcept;
@@ -926,9 +941,48 @@ public:
     Optional<Vec3> AnimationParameterVec3(Name name) const noexcept;
     Optional<Name> AnimationParameterName(Name name) const noexcept;
 
-    // 그래프에 있는 상태 기계의 지금 상태다(UE GetCurrentStateName). 이름은 그래프에서 준 상태
-    // 기계의 이름이다. 아직 갱신하지 않았거나 분기점에 머물면 빈 이름이다. 그래프를 재생하지
-    // 않거나 그런 상태 기계가 없으면 비어 있다.
+    // 그래프에 있는 Layer 노드가 재생할 그래프를 바꾼다(UE LinkAnimClassLayers). layer는 노드의
+    // 이름이고, 다른 그래프 안의 것이면 부르는 노드를 이은 경로다("Upper/Aim"). 로드가 끝날 때까지
+    // 옛 레이어를 재생하고, 보이던 레이어는 노드의 blendDuration 동안 이어서 바뀐다. 이미 그
+    // 그래프면 다시 시작하지 않는다. 빈 참조는 ResetAnimationLayer와 같다.
+    //
+    // 그래프를 로드하기 전에도 부를 수 있다. 그때는 고른 레이어까지 로드한 뒤에 재생을 시작한다.
+    // 고른 것은 메시나 모드를 바꾸거나 등록을 해제해도 남고, 다른 그래프를 넣으면 사라진다. 레이어
+    // 안의 레이어는 지금 없어도 기억해 두고 바깥 레이어가 바뀌어 생기면 넣는다.
+    //
+    // 사용 예:
+    //   (void)mesh.SetAnimationLayer(upper, rifleLayer);
+    //   (void)mesh.SetAnimationParameter(recoil, 0.6f);          // "Upper/Recoil"
+    //   (void)mesh.ResetAnimationLayer(upper);
+    //
+    // 로드한 그래프가 노드의 입력이나 파라미터와 맞지 않거나, 스켈레톤이 다르거나, 자기를 다시
+    // 부르거나, 로드하지 못하면 Warning을 내고 옛 레이어를 계속 재생한다.
+    //
+    // "PostProcess/"로 시작하면 후처리 그래프의 레이어다.
+    //
+    // 오류: 빈 이름, 잘못된 참조, 하위 객체 경로가 있는 참조 InvalidArgument, 그래프를 넣지 않았음
+    // NotReady, 로드한 그래프에 그런 레이어가 있을 수 없음 NotFound, 고른 레이어가 너무 많음
+    // CapacityExceeded, 할당 실패. 실패하면 그대로다.
+    Result<void> SetAnimationLayer(Name layer, const SoftObjectRef<AnimationGraph>& graph) noexcept;
+    // 여러 레이어를 함께 바꾼다. 모두 로드된 뒤 같은 갱신에 바뀐다. 로드하지 못하거나 맞지 않는
+    // 것은 옛 레이어로 두고 나머지를 바꾼다. 오류: SetAnimationLayer와 같다. 같은 레이어가 둘이면
+    // InvalidArgument다. 후처리의 것과 섞어도 그렇다. 실패하면 하나도 바꾸지 않는다. 사용 예:
+    // AnimationLayerChoice.h.
+    Result<void> SetAnimationLayers(Span<const AnimationLayerChoice> choices) noexcept;
+    // 노드의 기본 그래프로 되돌린다(UE UnlinkAnimClassLayers). 오류: SetAnimationLayer와 같다.
+    Result<void> ResetAnimationLayer(Name layer) noexcept;
+
+    // 고른 레이어가 로드를 기다리는지다. 함께 바꾸는 것과 바깥 레이어의 로드도 센다. 바깥 레이어를
+    // 로드하는 동안에는 그 안의 것도 바뀌지 않는다.
+    bool IsAnimationLayerLoadPending(Name layer) const noexcept;
+
+    // 마지막으로 고른 그래프다. 로드를 기다리는 것도 준다. 기본 그래프면 null이다.
+    AssetId AnimationLayer(Name layer) const noexcept;
+
+    // 그래프에 있는 상태 기계의 지금 상태다(UE GetCurrentStateName). 부르는 그래프의 것은 부르는
+    // 노드의 이름을 이은 경로로 읽는다("Upper/Aim"). 후처리 그래프의 것은 "PostProcess/"로
+    // 시작한다. 이름은 그래프에서 준 상태 기계의 이름이다. 아직 갱신하지 않았거나 분기점에 머물면
+    // 빈 이름이다. 그래프를 재생하지 않거나 그런 상태 기계가 없으면 비어 있다.
     //
     // 사용 예:
     //   const Optional<Name> state = mesh.CurrentAnimationState(locomotion);
@@ -959,14 +1013,18 @@ public:
     // 사용 예:
     //   (void)mesh.RequestAnimationTransition(jumpName);       // 버튼을 누른 순간 한 번
     //
+    // 후처리 그래프에는 "PostProcess/Jump"처럼 부탁한다. 앞을 붙이지 않으면 주 그래프에만 간다.
+    //
     // 오류: 빈 이름, 0 이하이거나 유한하지 않은 lifetime은 InvalidArgument, 그래프를 넣지 않았거나
-    // 모드가 AnimationGraph가 아니면 NotReady, 할당 실패. 그런 이름을 읽는 조건이 없는 것은 오류가
+    // 모드가 AnimationGraph가 아니면 NotReady, 할당 실패. 후처리는 모드와 상관없고, 그래프가 없거나
+    // 껐거나 다른 pose를 따르는 중이면 NotReady다. 그런 이름을 읽는 조건이 없는 것은 오류가
     // 아니다.
     Result<void>
     RequestAnimationTransition(Name name,
                                const AnimationTransitionRequestOptions& options = {}) noexcept;
 
-    // 아직 쓰지 않은 그 이름의 요청을 모두 지운다. 빈 이름이면 전부다(UE ClearTransitionEvents,
+    // 아직 쓰지 않은 그 이름의 요청을 모두 지운다. 빈 이름이면 주 그래프의 것 전부이고,
+    // "PostProcess"면 후처리 그래프의 것 전부다(UE ClearTransitionEvents,
     // ClearAllTransitionEvents).
     void ClearAnimationTransitionRequests(Name name = Name()) noexcept;
 
@@ -976,6 +1034,85 @@ public:
     // 참조와 다르거나, shared가 null이면 InvalidArgument, 할당 실패. 그때는 그대로다.
     Result<void> ApplyLoadedAnimationGraph(AssetId requested,
                                            SharedPtr<const AnimationGraphShared> shared) noexcept;
+
+    // 레이어 로드 통지가 사본을 넣는다(시험과 AssetManager 없는 호스트도 부른다). 묶음의 로드가
+    // 모두 끝났으면 바꾼다. 오류: 등록되지 않았거나, 모드가 AnimationGraph가 아니거나, layer에 고른
+    // 그래프가 requested가 아니거나, shared가 null이면 InvalidArgument. 그때는 그대로다.
+    Result<void> ApplyLoadedAnimationLayer(Name layer, AssetId requested,
+                                           SharedPtr<const AnimationGraphShared> shared) noexcept;
+
+    // --- 진단 ---
+
+    // 지금 재생하는 것을 사람이 읽을 여러 줄의 영어로 out에 붙인다: 그래프, 파라미터, 레이어, 상태
+    // 기계, 재생, 노드, 컴포지션, 후처리. 컴포넌트를 바꾸지 않으므로 이벤트 처리기 안에서도 부를 수
+    // 있다. 오류: 할당 실패, 이름 pool의 오류, out이 넘침. 그때까지 붙인 글은 남는다.
+    //
+    // 사용 예:
+    //   StringBuilder<4096> text(allocator);
+    //   if (auto described = mesh.DescribeAnimation(text); !described) { return described; }
+    //   Log::Info(LogGame, "{Animation}", text.View());
+    Result<void>
+    DescribeAnimation(StringBuilderBase& out,
+                      const SkeletalMeshAnimationDescription& parts = {}) const noexcept;
+
+    // --- 후처리 그래프(Docs/Design/AnimationGraph 19.9절 — UE Post Process Animation Blueprint)
+    // --- 재생이 끝난 pose를 받아 고치는 그래프다. 재생 방식과 상관없이, 컴포지션과 관성 블렌드
+    // 뒤에 돈다. 메시에 있으면 그 메시를 쓰는 모든 컴포넌트에서 돌고, 컴포넌트에 넣으면 메시의 것
+    // 대신 그것을 쓴다. 다른 컴포넌트의 pose를 따르는 동안과 forceRefPose인 동안에는 돌지 않는다.
+    //
+    // 그래프에는 입력 pose 노드가 하나 있어야 하고 스켈레톤이 메시와 같아야 한다. 아니면 Error를
+    // 내고 돌리지 않는다. 주 그래프와 같은 그래프면 돌리지 않는다. 그래프의 root motion은 쓰지
+    // 않고, 컴포지션은 보이지 않는다. 이벤트는 주 재생의 것 다음에 clipEvent로 온다.
+    //
+    // 파라미터, 레이어, 상태 기계, 전이 요청은 주 그래프와 같은 함수에 "PostProcess/"로 시작하는
+    // 경로를 준다.
+    //
+    // 사용 예:
+    //   (void)mesh.SetPostProcessGraph(lookAtGraph);
+    //   (void)mesh.SetAnimationParameter(lookAtAlpha, 1.0f);   // "PostProcess/LookAtAlpha"
+    //   mesh.SetPostProcessEnabled(false);                     // 멈춘다
+
+    // 메시의 것 대신 쓰는 그래프다. 비어 있으면 메시의 것을 쓴다.
+    const SoftObjectRef<AnimationGraph>& GetPostProcessGraph() const noexcept {
+        return postProcessGraph_;
+    }
+
+    // 쓰는 그래프가 바뀌면 그 그래프에 준 파라미터 값과 레이어를 버린다. 새 그래프의 pose는 로드한
+    // 뒤에 보인다. 오류: 잘못된 soft 참조 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> SetPostProcessGraph(const SoftObjectRef<AnimationGraph>& graph) noexcept;
+
+    bool IsPostProcessEnabled() const noexcept {
+        return postProcessEnabled_;
+    }
+
+    // 끄면 다음에 pose를 계산할 때부터 고치기 전의 pose가 보인다. 켜면 처음부터 시작한다. 준 값과
+    // 레이어는 남는다.
+    ROCKS_FUNCTION(ScriptCallable)
+    void SetPostProcessEnabled(bool isEnabled) noexcept;
+
+    int32 PostProcessMaxLod() const noexcept {
+        return postProcessMaxLod_;
+    }
+
+    // 예측 LOD가 이보다 크면 멈추고, 돌아오면 이어 간다. −1이면 늘 돈다. 메시에도 같은 값이 있고
+    // 둘 다 지켜야 돈다. 오류: −1보다 작음 InvalidArgument.
+    Result<void> SetPostProcessMaxLod(int32 lod) noexcept;
+
+    // 후처리 그래프를 시작했는지다. LOD 때문에 멈춘 동안에도 참이다.
+    bool IsPostProcessPlaying() const noexcept;
+
+    // 후처리 그래프나 그 레이어가 로드를 기다리는지다(IsReadyToStart가 본다).
+    bool IsPostProcessLoadPending() const noexcept;
+
+    // 로드한 후처리 그래프다. 로드 전이거나 쓰는 것이 없으면 nullptr이다.
+    const AnimationGraphShared* LoadedPostProcessGraph() const noexcept;
+
+    // 후처리 그래프의 로드 통지가 사본을 넣는다(시험과 AssetManager 없는 호스트도 부른다). 메시가
+    // 있으면 바로 시작한다. 오류: 지금 쓸 후처리 그래프가 requested가 아니거나 shared가 null이면
+    // InvalidArgument. 그때는 그대로다.
+    Result<void> ApplyLoadedPostProcessGraph(AssetId requested,
+                                             SharedPtr<const AnimationGraphShared> shared) noexcept;
 
     // --- 애니메이션 컴포지션(Docs/Design/AnimationComposition 6.1·6.9절 — UE Montage_*) ---
     // 단일 클립과 상관없이 재생한다. 시간은 단일 클립과 같은 조건에서 흐른다(pauseAnims·
@@ -1157,6 +1294,12 @@ public:
     ROCKS_PROPERTY(ScriptAssignable, ScriptName = "AnimationCompositionChanged",
                    Category = "Animation", Params = "change,section")
     Event<const AnimationCompositionChange&, const String&> scriptAnimationCompositionChanged;
+
+    // Sparks의 AnimationStateChanged다(Docs/Design/AnimationGraph 20.2절). animationStateChanged를
+    // 낸 바로 뒤에 이름을 문자열로 바꿔 낸다. 규칙은 위의 두 이벤트와 같다.
+    ROCKS_PROPERTY(ScriptAssignable, ScriptName = "AnimationStateChanged", Category = "Animation",
+                   Params = "machine,previous,next")
+    Event<const String&, const String&, const String&> scriptAnimationStateChanged;
 
     // --- 래그돌 물리 상태(Docs/Design/PhysicsModule 9.5절 — UE InitArticulated·Bodies) ---
     // GetPhysicsAsset() 사본의 body마다 장면 body를, constraint마다 장면 constraint를 만든다.
@@ -1635,6 +1778,7 @@ protected:
     void OnFollowerTick() noexcept override;
     // 걸거나 떼면 앞서 계산한 자기 pose는 보이는 pose가 아니다.
     void OnLeaderPoseChanged() noexcept override;
+    void OnLeaderPoseSettled() noexcept override;
     // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
     // 시작한다.
     void OnSkinnedAssetReferenceChanged() noexcept override;
@@ -1956,6 +2100,54 @@ private:
     // 내고 내지 않는다. 처리기를 불러도 되는지는 부르는 쪽이 본다.
     void BroadcastScriptClipEvent(const SkeletalMeshClipEvent& event) noexcept;
     void BroadcastScriptCompositionChange(const AnimationCompositionChange& change) noexcept;
+    void BroadcastScriptStateChange(const AnimationStateChange& change) noexcept;
+
+    // --- Sparks가 부르는 애니메이션 그래프 함수(Docs/Design/AnimationGraph 20.2절) ---
+    // 같은 이름의 C++ 함수를 부른다. 이름은 문자열로 받는다. 값을 넣는 함수의 오류는 C++ 함수와
+    // 같고, World에 이름 pool이 없으면 Unsupported, 이름을 만들지 못하면 그 오류다. 읽는 함수는
+    // 모르는 이름을 만들지 않는다. 그런 이름이면 비어 있다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterBool")
+    Result<void> ScriptSetAnimationParameterBool(StringView name, bool value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterInt")
+    Result<void> ScriptSetAnimationParameterInt(StringView name, int32 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterFloat")
+    Result<void> ScriptSetAnimationParameterFloat(StringView name, float value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterVec2")
+    Result<void> ScriptSetAnimationParameterVec2(StringView name, Vec2 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterVec3")
+    Result<void> ScriptSetAnimationParameterVec3(StringView name, Vec3 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterName")
+    Result<void> ScriptSetAnimationParameterName(StringView name, StringView value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterBool")
+    Optional<bool> ScriptAnimationParameterBool(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterInt")
+    Optional<int32> ScriptAnimationParameterInt(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterFloat")
+    Optional<float> ScriptAnimationParameterFloat(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterVec2")
+    Optional<Vec2> ScriptAnimationParameterVec2(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterVec3")
+    Optional<Vec3> ScriptAnimationParameterVec3(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterName")
+    Optional<String> ScriptAnimationParameterName(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationLayer")
+    Result<void> ScriptSetAnimationLayer(StringView layer,
+                                         const SoftObjectRef<AnimationGraph>& graph) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ResetAnimationLayer")
+    Result<void> ScriptResetAnimationLayer(StringView layer) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "IsAnimationLayerLoadPending")
+    bool ScriptIsAnimationLayerLoadPending(StringView layer) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "CurrentAnimationState")
+    Optional<String> ScriptCurrentAnimationState(StringView machine) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationStateWeight")
+    Optional<float> ScriptAnimationStateWeight(StringView machine, StringView state) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationStateSeconds")
+    Optional<float> ScriptAnimationStateSeconds(StringView machine) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RequestAnimationTransition")
+    Result<void> ScriptRequestAnimationTransition(StringView name, float lifetime) noexcept;
+    // 빈 문자열이면 주 그래프의 요청 전부다. 모르는 이름이면 아무것도 하지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ClearAnimationTransitionRequests")
+    void ScriptClearAnimationTransitionRequests(StringView name) noexcept;
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
     int32 FindRootBodyIndex(const PhysicsAssetShared& asset) const noexcept;
     // 래그돌 body·constraint·쌍을 만든다(실패하면 만든 것을 지운다).
@@ -1999,12 +2191,19 @@ private:
     Result<void> UpdateAnimationGraph(double deltaSeconds, bool isStarting) noexcept;
     // 마지막 갱신에서 상태가 바뀐 것을 내고, sendsClipEvents면 이벤트를 낸다.
     void SendAnimationGraphEvents(bool sendsClipEvents) noexcept;
+    // playback의 것을 channel로 낸다. 주 그래프와 후처리 그래프가 같이 쓴다.
+    void SendGraphEvents(SkeletalMeshGraphPlayback& playback, SkeletalMeshClipEventChannel& channel,
+                         bool sendsClipEvents) noexcept;
     void BroadcastStateChanges(Span<const AnimationStateChange> changes) noexcept;
     // 그래프의 pose를 local의 required 평가 목록 칸에 쓴다. isQuery면 관성을 뺀 자세이고 다음
     // 평가를 바꾸지 않는다. 오류: AnimationGraphInstance::Evaluate와 같다.
     Result<void> EvaluateAnimationGraph(const SkinnedMeshShared& mesh,
                                         const RequiredBones& required, bool isQuery,
                                         Span<Transform3f> local, CurveSet& curves) noexcept;
+    // 그래프의 평가에 주는 이 컴포넌트의 설정과 위치다.
+    AnimationGraphEvaluation MakeGraphEvaluation(const SkinnedMeshShared& mesh,
+                                                 const RequiredBones& required,
+                                                 bool isQuery) const noexcept;
     // Everything일 때 그래프와 그 슬롯에 보이는 컴포지션의 움직임을 합친 것이다.
     Optional<Transform3f> CollectGraphRootMotion(bool compositionsAdvanced) noexcept;
     static void OnGraphReady(const ComponentAssetReady& ready) noexcept;
@@ -2012,6 +2211,79 @@ private:
     void OnAnimationGraphLoadFailed() noexcept;
     void RequestGraphLoad() noexcept;
     void ReleaseGraphLoad() noexcept;
+    // asset을 slot으로 부탁한다. 부탁하지 못하면 Warning을 낸다.
+    void RequestGraphAsset(AssetId asset, uint32 slot) noexcept;
+    // 이름의 글자를 읽을 pool이다. 메시와 World에 모두 없으면 nullptr이다.
+    NamePool* AnimationNames() const noexcept;
+
+    // --- 후처리 그래프(SkeletalMeshPostProcess.cpp) ---
+    // 이 컴포넌트가 쓸 그래프다. 쓸 것이 없으면 null id이고, 메시를 로드하지 않아 아직 모르면 비어
+    // 있다.
+    Optional<AssetId> ChosenPostProcessGraph() const noexcept;
+    // 등록만 하면 후처리가 돌 수 있는지다: 켜져 있고, 다른 pose를 따르지 않고, 그래프가 주 그래프와
+    // 다르다. 쓸 그래프를 아직 모르면 참이다.
+    bool AllowsPostProcess() const noexcept;
+    bool AllowsPostProcessLod() const noexcept;
+    // 지금 pose를 고치는지다. 성공한 갱신이 없거나 마지막 갱신이 실패했으면 거짓이다.
+    bool RunsPostProcess() const noexcept;
+    Result<void> EnsurePostProcess() noexcept;
+    // 게임이 준 값을 적을 곳이다. 오류: 쓸 후처리 그래프가 없음 NotReady, 할당 실패.
+    Result<void> OpenPostProcessValues() noexcept;
+    // 쓸 그래프가 바뀌었으면 앞의 그래프에 준 값을 버린다.
+    void SyncPostProcessValues() noexcept;
+    void ForgetPostProcessValues() noexcept;
+    // 지금 상태에 맞게 앞의 그래프를 닫고 새 그래프를 로드하거나 시작한다. 상태를 바꾼 뒤 부르면
+    // 되고, 이벤트 처리기가 그 사이 또 바꿨으면 마지막 상태에 맞춘다. isRegistering은 OnRegister
+    // 안인지다.
+    void RefreshPostProcess(bool isRegistering = false) noexcept;
+    // 재생을 멈추고 자료와 로드 자리를 놓는다. 준 값과 고른 레이어는 남는다.
+    void ClosePostProcess(bool broadcastEnded) noexcept;
+    bool CanStartPostProcess() const noexcept;
+    // 조건이 맞으면 인스턴스를 만들어 시간 0으로 갱신한다.
+    void StartPostProcess() noexcept;
+    // 메시가 바뀌었다. 인스턴스를 지운다.
+    void StopPostProcess() noexcept;
+    void EndStoppedPostProcessEvents() noexcept;
+    // 쓸 후처리 그래프가 없는데 시작 값에 후처리의 것이 있으면 Warning을 낸다.
+    void ReportUnusedPostProcessParameters() const noexcept;
+    void AdvancePostProcess(double deltaSeconds) noexcept;
+    Result<void> UpdatePostProcess(double deltaSeconds, bool isStarting) noexcept;
+    // 새로 계산한 clipLocal_과 clipCurves_를 고친다. 실패하면 Warning을 내고 그대로 둔다.
+    void ApplyPostProcess(const SkinnedMeshShared& mesh) noexcept;
+    // 물어보기만 하는 local을 고친다. 오류: AnimationGraphInstance::Evaluate와 같다.
+    Result<void> QueryPostProcess(const SkinnedMeshShared& mesh, const RequiredBones& required,
+                                  Span<Transform3f> local, CurveSet& curves) noexcept;
+    // endsActive면 진행 중인 구간만 끝낸다.
+    void SendPostProcessEvents(bool sendsClipEvents, bool endsActive) noexcept;
+    // path가 후처리 그래프의 것인지다.
+    bool IsPostProcessPath(Name path) const noexcept;
+    // 단일 재생의 제목이다(SkeletalMeshAnimationText.cpp).
+    void DescribeSingleAnimation(SkeletalMeshAnimationText& text,
+                                 StringBuilderBase& out) const noexcept;
+    // 후처리를 쓰면 제목과 켠 부분을 쓴다. 오류: DescribeAnimation과 같다.
+    Result<void> DescribePostProcess(SkeletalMeshAnimationText& text,
+                                     const SkeletalMeshAnimationDescription& parts) const noexcept;
+    // path의 상태 기계나 레이어가 있을 재생이다. 없으면 nullptr이다.
+    SkeletalMeshGraphPlayback* FindPlayback(Name path) const noexcept;
+    // 위와 같지만 재생 중일 때만 준다.
+    const SkeletalMeshGraphPlayback* FindPlaying(Name path) const noexcept;
+
+    // --- 애니메이션 레이어(SkeletalMeshAnimationLayerApi.cpp) ---
+    Result<void> ChooseAnimationLayers(Span<const AnimationLayerChoice> choices) noexcept;
+    bool HasPendingAnimationLayers() const noexcept;
+    // 쓰지 않게 된 로드 자리를 놓고, 새로 고른 것을 부탁한다. 그래프의 로드 자리를 쥐고 있지 않으면
+    // 부탁하지 않는다.
+    void RefreshAnimationLayerLoads() noexcept;
+    void RefreshPostProcessLayerLoads() noexcept;
+    // playback의 레이어를 firstSlot부터의 자리로 로드한다. holdsLoads가 거짓이면 놓기만 한다.
+    void RefreshLayerLoads(SkeletalMeshGraphPlayback& playback, uint32 firstSlot,
+                           bool holdsLoads) noexcept;
+    // 로드가 끝난 레이어를 넣는다. 레이어를 기다리던 그래프면 시작한다.
+    void PlaceAnimationLayers() noexcept;
+    void PlacePostProcessLayers() noexcept;
+    // 바꾼 레이어를 끼운 갱신이 성공했다.
+    void OnAnimationLayersPlaced() noexcept;
+    static void OnAnimationLayerReady(const ComponentAssetReady& ready) noexcept;
 
     // 시작 조건(enableAnimation·AnimationSingleNode)이다.
     bool WantsSingleNode() const noexcept;
@@ -2058,16 +2330,19 @@ private:
     void ClearClipEventHits() noexcept;
     // 모은 구간으로 발행 차례를 돌고, 처리기가 요청한 끝(EndClipEvents)을 맨 뒤에 낸다.
     void RunClipEventRounds(const SkeletalMeshAnimationSource& source) noexcept;
-    // clipEventQueue_로 활성 구간을 고치고 이번 프레임의 목록을 낸다(발행 중 표지 안에서). 할당에
+    // channel의 queue로 활성 구간을 고치고 이번 프레임의 목록을 낸다(발행 중 표지 안에서). 할당에
     // 실패하면 Warning을 내고 거짓이다.
-    bool BroadcastQueuedEvents(const SkeletalMeshAnimationSource& source) noexcept;
+    bool BroadcastQueuedEvents(const SkeletalMeshAnimationSource& source,
+                               SkeletalMeshClipEventChannel& channel) noexcept;
     // 활성 구간을 EndAll로 끝내고 Ended를 낸다(발행 중 표지 안에서).
-    void EndActiveClipEvents(const SkeletalMeshAnimationSource& source) noexcept;
+    void EndActiveClipEvents(const SkeletalMeshAnimationSource& source,
+                             SkeletalMeshClipEventChannel& channel) noexcept;
     // 활성 구간 이벤트를 끝낸다(broadcast면 Ended를 낸다, 아니면 비우기만). 발행 중이면 바깥
     // 발행이 끝난 뒤로 미룬다(UE는 처리기 안 클립 교체를 다음 TriggerAnimNotifies에서 끝낸다).
     void EndClipEvents(bool broadcast) noexcept;
-    // 위와 같다. source는 활성 구간을 낸 재생 자료다. 이미 놓은 자료의 끝을 낼 때 쓴다.
-    void EndClipEvents(const SkeletalMeshAnimationSource& source, bool broadcast) noexcept;
+    // 위와 같다. source는 channel의 활성 구간을 낸 재생 자료다. 이미 놓은 자료의 끝을 낼 때 쓴다.
+    void EndClipEvents(const SkeletalMeshAnimationSource& source,
+                       SkeletalMeshClipEventChannel& channel, bool broadcast) noexcept;
     // events를 phase로 clipEvent에 낸다(파괴 대기면 Ended만 낸다 — 정리 기회).
     void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
                              const SkeletalMeshAnimationSource& source) noexcept;
@@ -2092,7 +2367,7 @@ private:
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
     // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 그래프, 컴포지션, 남은 관성
-    // 블렌드.
+    // 블렌드, 후처리 그래프.
     bool NeedsPoseEvaluation() const noexcept;
 
     // 컴포넌트의 관성 블렌드다(SkeletalMeshInertialPose.cpp — AnimationGraph 15.8절). 처음 쓸 때
@@ -2103,7 +2378,8 @@ private:
     // 컴포지션이 부탁한 것을 넣고 비운다.
     void TakeCompositionInertialRequests() noexcept;
     // pose를 새로 계산하기 전에, 기억한 것이 없으면 지금 보이는 pose를 넣는다.
-    void SeedInertialPose(const SkinnedMeshShared& mesh, Span<const Transform3f> local) noexcept;
+    void SeedInertialPose(const SkinnedMeshShared& mesh, Span<const Transform3f> local,
+                          const CurveSet& curves) noexcept;
     // 새로 계산한 clipLocal_과 clipCurves_에 적용한다.
     void ApplyInertialPose(const SkinnedMeshShared& mesh) noexcept;
     // 보이던 pose가 애니메이션의 것이 아니게 됐을 때 모두 버린다(메시 교체, 참조 pose).
@@ -2125,12 +2401,26 @@ private:
     SoftObjectRef<AnimationGraph> animationGraph_;
     ROCKS_PROPERTY(ReadOnly, Name = "initialParameters", Edit, Category = "Animation",
                    Help = "Parameter values the animation graph starts with. Parameters that are "
-                          "not listed start with the default declared by the graph.")
+                          "not listed start with the default declared by the graph. Names that "
+                          "start with PostProcess/ belong to the post process graph.")
     Array<AnimationGraphParameterValue> initialParameters_;
     ROCKS_PROPERTY(ReadOnly, Name = "animationRandomSeed", Edit, Advanced, Category = "Animation",
                    Help = "Seed for random players in the animation graph. 0 gives every component "
                           "its own seed.")
     uint32 animationRandomSeed_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "postProcessGraph", Edit, Category = "Animation",
+                   Help =
+                       "Animation graph that adjusts the final pose. When it is empty, the graph "
+                       "set on the mesh is used.")
+    SoftObjectRef<AnimationGraph> postProcessGraph_;
+    ROCKS_PROPERTY(ReadOnly, Name = "postProcessEnabled", Edit, Category = "Animation",
+                   Help = "Runs the post process graph of this component or its mesh.")
+    bool postProcessEnabled_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "postProcessMaxLod", Edit, Advanced, Category = "Animation",
+                   DisplayName = "Post Process Maximum LOD", Min = -1,
+                   Help = "Last LOD at which the post process graph runs. -1 runs it at every LOD. "
+                          "The limit set on the mesh applies as well.")
+    int32 postProcessMaxLod_ = -1;
     ROCKS_PROPERTY(ReadOnly, Name = "animationToPlay", Edit, Category = "Animation")
     SoftObjectRef<AnimationAsset> animationToPlay_;
     ROCKS_PROPERTY(ReadOnly, Name = "initialLooping", Edit, Category = "Animation")
@@ -2282,20 +2572,13 @@ private:
     rocks::VisibilityBasedPoseTick clipRequiredPoseTick_ =
         rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones;
     ROCKS_NATIVE() Array<uint16> clipExcludedBones_;
-    // 이벤트(38.10절 CM7e3): 모은 구간 hit, queue, 활성 구간, 프레임 목록·끝 목록, 확률 난수열.
+    // 단일 재생이 모은 구간과, 주 재생의 이벤트를 내는 상태다(38.10절 CM7e3).
     ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
     ROCKS_NATIVE() Array<AnimationBlendEventHit> blendEventHits_;
-    ROCKS_NATIVE() Array<QueuedClipEvent> clipEventQueue_;
-    ROCKS_NATIVE() ClipEventStateTracker clipEventTracker_;
-    ROCKS_NATIVE() ClipEventDispatch clipEventDispatch_;
-    ROCKS_NATIVE() ClipEventDispatch clipEventEndDispatch_;
-    // 발행 중 표지, 발행 중 요청된 끝, 발행 중인 재생 자료의 주소(처리기 안 SetPosition 대조)다.
-    ROCKS_NATIVE() bool clipEventsDispatching_ = false;
+    ROCKS_NATIVE() SkeletalMeshClipEventChannel clipEvents_;
     // 지금 클립의 참조나 사본을 바꿀 때마다 늘어난다(Ended 처리기가 바꿨는지, 진행한 구간이 지금
     // 사본의 것인지 대조).
     ROCKS_NATIVE() uint32 clipChangeSerial_ = 0;
-    ROCKS_NATIVE() bool clipEventEndPending_ = false;
-    ROCKS_NATIVE() const void* clipEventSource_ = nullptr;
     ROCKS_NATIVE() RandomStream clipEventRandom_ { ClipEventRandomSeed };
     // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
     ROCKS_NATIVE() Array<uint16> clipAllBones_;
@@ -2312,6 +2595,8 @@ private:
     ROCKS_NATIVE() UniquePtr<SkeletalMeshGraphPlayback> graphPlayback_;
     // 그래프의 로드 자리를 쥐고 있는지다: 등록되어 있고 모드가 AnimationGraph인 동안.
     ROCKS_NATIVE() bool holdsGraph_ = false;
+    // 후처리 그래프의 상태다(처음 쓸 때 만들고 없애지 않는다 — Docs/Design/AnimationGraph 19.9절).
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshPostProcess> postProcess_;
 
     // 컴포지션 재생 상태다(처음 재생할 때 만든다 — Docs/Design/AnimationComposition 6.9절).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshAnimationCompositions> animationCompositions_;

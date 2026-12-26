@@ -3,6 +3,7 @@
 #include "AnimationCompositionComponentTestSupport.h"
 #include "SkinnedMeshTestSupport.h"
 
+#include <Animation/AnimationGraphBase.generated.h>
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <Animation/Blend/AnimationBlend.h>
 #include <Animation/ClipSource.h>
@@ -12,6 +13,10 @@
 #include <AnimationGraph/AnimationProgramFormat.h>
 #include <AnimationGraph/Nodes/AnimationClipNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationClipNodeProperties.h>
+#include <AnimationGraph/Nodes/AnimationInputPoseProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationInputPoseProperties.h>
+#include <AnimationGraph/Nodes/AnimationLayerProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationLayerProperties.h>
 #include <AnimationGraph/Tests/AnimationGraphTestScene.h>
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/MemoryBulkSource.h>
@@ -80,6 +85,15 @@ inline constexpr uint64 EmptyBlend = 91;
 inline constexpr uint64 HeroGraph = 92;
 inline constexpr uint64 ForeignGraph = 93;
 inline constexpr uint64 EmptyGraph = 94;
+// PoseGraph도 HeroClip을 재생한다. LayeredGraph에는 기본 그래프가 HeroGraph인 레이어 Upper와
+// Lower가 있다.
+inline constexpr uint64 PoseGraph = 95;
+inline constexpr uint64 LayeredGraph = 96;
+// PostGraph는 받은 pose를 그대로 내는 후처리 그래프고, PostMesh는 그것을 쓰는 HeroMesh다.
+inline constexpr uint64 PostGraph = 97;
+inline constexpr uint64 PostMesh = 98;
+// 받은 pose와 레이어 Upper(기본 그래프는 HeroGraph)를 반씩 섞는 후처리 그래프다.
+inline constexpr uint64 LayeredPost = 99;
 // 항목을 채우는 컴포지션이다.
 inline constexpr uint64 FirstFiller = 100;
 inline constexpr uint64 FillerCount = 33;
@@ -376,6 +390,10 @@ struct LoadRig {
     // 출력 <- 클립 하나인 그래프다. clip이 비어 있으면 프로그램도 없다.
     bool AddGraph(uint64 id, ObjectHandle skeleton, ObjectHandle clip, uint64 clipId) noexcept {
         const ObjectHandle handle = NewAsset<AnimationGraph>(id);
+        if (id == HeroGraph) {
+            heroGraphSource = handle;
+        }
+
         auto* graph = asset_test::Pointer<AnimationGraph>(*source, handle);
         const ObjectAccessContext access = source->OwnerAccess();
         if (graph == nullptr || !source->SetReference(access, handle, graph->skeleton, skeleton)) {
@@ -404,6 +422,106 @@ struct LoadRig {
                WritePackage(id);
     }
 
+    // 출력 <- 섞기 <- 레이어 둘인 그래프다.
+    bool AddLayeredGraph(ObjectHandle skeleton) noexcept {
+        const ObjectHandle handle = NewAsset<AnimationGraph>(LayeredGraph);
+        auto* graph = asset_test::Pointer<AnimationGraph>(*source, handle);
+        const ObjectAccessContext access = source->OwnerAccess();
+        if (graph == nullptr || !source->SetReference(access, handle, graph->skeleton, skeleton)) {
+            return false;
+        }
+
+        animation_graph_test::TableBuilder t(allocator);
+        const AnimationReference reference{AnimationReferenceKind::Graph, FixedId(HeroGraph).value};
+        (void)t.Pose(AnimationOutputNodeKey, {1});
+        (void)t.Pose(AnimationTwoWayBlendNodeKey, {2, 3}, {t.Constant(0.5f)});
+        for (const StringView name : {StringView("Upper"), StringView("Lower")}) {
+            (void)t.Pose(AnimationLayerNodeKey, {});
+            t.Properties<AnimationLayerProperties>(
+                [&](nodegraph::NodePropertyWriter& writer) noexcept {
+                    return writer.WriteText("name", name) &&
+                           writer.WriteGuid("graph", reference.asset);
+                });
+        }
+
+        return t.tables.references.TryPushBack(reference) &&
+               WriteAnimationProgram(t.tables, names, graph->program) &&
+               asset_test::WithBorrow<AnimationGraph>(
+                   *source, handle,
+                   [&](AnimationGraph& target) noexcept {
+                       return source->AddReference(access, handle, target.graphs, heroGraphSource)
+                           .IsOk();
+                   }) &&
+               WritePackage(LayeredGraph);
+    }
+
+    // 출력 <- 입력 pose인 그래프와 그것을 쓰는 메시다. 파라미터 Strength(기본값 1)는 읽지 않는다.
+    bool AddPostProcess(ObjectHandle skeleton) noexcept {
+        const ObjectHandle graphHandle = NewAsset<AnimationGraph>(PostGraph);
+        auto* graph = asset_test::Pointer<AnimationGraph>(*source, graphHandle);
+        const ObjectAccessContext access = source->OwnerAccess();
+        if (graph == nullptr ||
+            !source->SetReference(access, graphHandle, graph->skeleton, skeleton)) {
+            return false;
+        }
+
+        animation_graph_test::TableBuilder t(allocator);
+        AnimationProgramParameter strength;
+        strength.name = N("Strength");
+        strength.type = AnimationValueType::Float;
+        strength.defaultValue.x = 1.0f;
+        (void)t.Pose(AnimationOutputNodeKey, {1});
+        (void)t.Pose(AnimationInputPoseNodeKey, {});
+        t.Properties<AnimationInputPoseProperties>(
+            [](nodegraph::NodePropertyWriter& writer) noexcept {
+                return writer.WriteText("name", "Pose").IsOk();
+            });
+        if (!t.tables.parameters.TryPushBack(strength) ||
+            !WriteAnimationProgram(t.tables, names, graph->program) || !WritePackage(PostGraph)) {
+            return false;
+        }
+
+        const ObjectHandle meshHandle = NewAsset<SkeletalMesh>(PostMesh);
+        auto* mesh = asset_test::Pointer<SkeletalMesh>(*source, meshHandle);
+        return mesh != nullptr && FillBones(mesh->bones) &&
+               source->SetReference(access, meshHandle, mesh->skeleton, skeleton) &&
+               source->SetReference(access, meshHandle, mesh->postProcessGraph, graphHandle) &&
+               WritePackage(PostMesh);
+    }
+
+    // 출력 <- 섞기 <- 입력 pose와 레이어인 그래프다.
+    bool AddLayeredPost(ObjectHandle skeleton) noexcept {
+        const ObjectHandle handle = NewAsset<AnimationGraph>(LayeredPost);
+        auto* graph = asset_test::Pointer<AnimationGraph>(*source, handle);
+        const ObjectAccessContext access = source->OwnerAccess();
+        if (graph == nullptr || !source->SetReference(access, handle, graph->skeleton, skeleton)) {
+            return false;
+        }
+
+        animation_graph_test::TableBuilder t(allocator);
+        const AnimationReference reference{AnimationReferenceKind::Graph, FixedId(HeroGraph).value};
+        (void)t.Pose(AnimationOutputNodeKey, {1});
+        (void)t.Pose(AnimationTwoWayBlendNodeKey, {2, 3}, {t.Constant(0.5f)});
+        (void)t.Pose(AnimationInputPoseNodeKey, {});
+        t.Properties<AnimationInputPoseProperties>(
+            [](nodegraph::NodePropertyWriter& writer) noexcept {
+                return writer.WriteText("name", "Pose").IsOk();
+            });
+        (void)t.Pose(AnimationLayerNodeKey, {});
+        t.Properties<AnimationLayerProperties>([&](nodegraph::NodePropertyWriter& writer) noexcept {
+            return writer.WriteText("name", "Upper") && writer.WriteGuid("graph", reference.asset);
+        });
+        return t.tables.references.TryPushBack(reference) &&
+               WriteAnimationProgram(t.tables, names, graph->program) &&
+               asset_test::WithBorrow<AnimationGraph>(
+                   *source, handle,
+                   [&](AnimationGraph& target) noexcept {
+                       return source->AddReference(access, handle, target.graphs, heroGraphSource)
+                           .IsOk();
+                   }) &&
+               WritePackage(LayeredPost);
+    }
+
     bool WriteAssets() noexcept {
         ObjectHandle heroSkeleton;
         ObjectHandle otherSkeleton;
@@ -426,7 +544,10 @@ struct LoadRig {
             !WriteBlends(heroSkeleton, heroClip, movingClip) ||
             !AddGraph(HeroGraph, heroSkeleton, heroClip, HeroClip) ||
             !AddGraph(ForeignGraph, otherSkeleton, otherClip, OtherClip) ||
-            !AddGraph(EmptyGraph, heroSkeleton, {}, 0)) {
+            !AddGraph(EmptyGraph, heroSkeleton, {}, 0) ||
+            !AddGraph(PoseGraph, heroSkeleton, heroClip, HeroClip) ||
+            !AddLayeredGraph(heroSkeleton) || !AddPostProcess(heroSkeleton) ||
+            !AddLayeredPost(heroSkeleton)) {
             return false;
         }
 
@@ -479,6 +600,8 @@ struct LoadRig {
         subsystemTypes[0] = ComponentAssetLoader::Type();
         WorldDesc desc;
         desc.name = "CompositionLoads";
+        // 엔진의 World처럼 에셋과 같은 이름을 쓴다.
+        desc.objects.names = &names;
         desc.context = {0x41434c4f4144ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = WorldKind::Game;
@@ -653,6 +776,7 @@ struct LoadRig {
     // source registry 안의 HeroMesh와 그 스켈레톤이다.
     ObjectHandle heroMeshSource{};
     ObjectHandle heroSkeletonSource{};
+    ObjectHandle heroGraphSource{};
     asset_test::TestPackageIo io;
     asset_test::TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;

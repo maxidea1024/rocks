@@ -373,6 +373,8 @@ TEST(AnimationMachineSchema_Placement) {
         {AnimationSavePoseNodeKey, true, false, false, true},
         {AnimationUsePoseNodeKey, true, false, false, true},
         {AnimationOutputNodeKey, true, false, false, true},
+        {AnimationCallGraphNodeKey, true, false, false, true},
+        {AnimationLayerNodeKey, true, false, false, true},
         {AnimationStateMachineNodeKey, true, false, false, false},
         {"Animation.Add.Float", true, false, true, true},
         {"Animation.Constant.Bool", true, false, true, true},
@@ -407,6 +409,13 @@ TEST(AnimationMachineSchema_Placement) {
         CHECK(allows(AnimationGraphRole::StateMachine, each.key) == each.machine);
         CHECK(allows(AnimationGraphRole::Condition, each.key) == each.condition);
         CHECK(allows(AnimationGraphRole::Transition, each.key) == each.transition);
+    }
+
+    // 입력 pose는 부르는 쪽이 주므로 주 그래프에만 둔다.
+    for (const AnimationGraphRole role :
+         {AnimationGraphRole::Main, AnimationGraphRole::State, AnimationGraphRole::StateMachine,
+          AnimationGraphRole::Condition, AnimationGraphRole::Transition}) {
+        CHECK(allows(role, AnimationInputPoseNodeKey) == (role == AnimationGraphRole::Main));
     }
 
     // 모르는 역할에는 아무것도 두지 못한다.

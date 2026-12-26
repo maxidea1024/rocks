@@ -21,7 +21,7 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
-#include "ComponentAssetRead.h"
+#include "AnimationGraphSharedRead.h"
 #include "SkeletalMeshAnimationCompositions.h"
 
 // 애니메이션 그래프의 로드다(Docs/Design/AnimationGraph 15.2절). 등록되어 있고 모드가
@@ -32,44 +32,6 @@ namespace skeletal_mesh_animation_graph_load {
 
 constexpr LogCategory LogSkeletalMeshAnimationGraphLoad{
     "WorldIntegration.SkeletalMeshAnimationGraphLoad"};
-
-// 같은 그래프 객체의 재생 자료를 찾고, 없으면 읽어서 나눠 쓰게 넣는다(EngineRuntime 33.5절). 오류:
-// 그래프가 아니면 TypeMismatch, ReadAnimationGraphData의 오류, 할당 실패.
-Result<SharedPtr<const AnimationGraphShared>>
-ReadShared(const ComponentAssetReady& ready) noexcept {
-    using ReadResult = Result<SharedPtr<const AnimationGraphShared>>;
-    auto shared = ready.loader->FindShared<AnimationGraphShared>(ready);
-    if (shared) {
-        return ReadResult::Success(Move(shared));
-    }
-
-    auto made = SharedPtr<AnimationGraphShared>::TryMake(*ready.allocator, *ready.allocator);
-    if (!made) {
-        return ReadResult::Failure(made.Error());
-    }
-
-    Result<void> read = Result<void>::Success();
-    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
-        ObjectRegistry& registry = ready.manager->Registry();
-        read = ReadComponentAsset<AnimationGraph>(
-            registry, object, [&](const AnimationGraph& graph) noexcept {
-                return ReadAnimationGraphData(registry, registry.OwnerAccess(), graph,
-                                              *made.Value());
-            });
-    });
-    if (!opened || !read) {
-        return ReadResult::Failure(opened ? read.Error() : opened.Error());
-    }
-
-    // 넣지 못하면 이 컴포넌트만 쓴다.
-    if (auto added = ready.loader->AddShared(ready, made.Value()); !added) {
-        Log::Warning(LogSkeletalMeshAnimationGraphLoad,
-                     "Animation graph {Asset} load copy is not shared: {Error}", ready.asset,
-                     ErrorCodeName(added.Error()));
-    }
-
-    return ReadResult::Success(SharedPtr<const AnimationGraphShared>(Move(made.Value())));
-}
 
 } // namespace skeletal_mesh_animation_graph_load
 
@@ -87,7 +49,7 @@ void SkeletalMeshComponent::OnGraphReady(const ComponentAssetReady& ready) noexc
     ErrorCode error = ready.error;
     SharedPtr<const AnimationGraphShared> shared;
     if (error == ErrorCode::None) {
-        auto read = skeletal_mesh_animation_graph_load::ReadShared(ready);
+        auto read = ReadAnimationGraphShared(ready);
         if (read) {
             shared = Move(read.Value());
         } else {
@@ -102,22 +64,31 @@ void SkeletalMeshComponent::OnGraphReady(const ComponentAssetReady& ready) noexc
     }
 
     // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 With가 실패한다(무동작).
+    const bool isPostProcess = ready.slot == ComponentPostProcessGraphAssetSlot;
     (void)ready.world->With<SkeletalMeshComponent>(
         ready.component, [&](SkeletalMeshComponent& component) noexcept {
+            const auto fail = [&]() noexcept {
+                if (!isPostProcess) {
+                    component.OnAnimationGraphLoadFailed();
+                }
+            };
             if (error != ErrorCode::None) {
                 Log::Warning(skeletal_mesh_animation_graph_load::LogSkeletalMeshAnimationGraphLoad,
                              "Animation graph {Asset} failed to load: {Error}", ready.asset,
                              ErrorCodeName(error));
-                component.OnAnimationGraphLoadFailed();
+                fail();
                 return;
             }
 
-            if (auto applied = component.ApplyLoadedAnimationGraph(ready.asset, shared); !applied) {
+            auto applied = isPostProcess
+                               ? component.ApplyLoadedPostProcessGraph(ready.asset, shared)
+                               : component.ApplyLoadedAnimationGraph(ready.asset, shared);
+            if (!applied) {
                 // loader가 늦은 통지를 이미 거르므로 계약 위반이거나 할당 실패다.
                 Log::Error(skeletal_mesh_animation_graph_load::LogSkeletalMeshAnimationGraphLoad,
                            "Animation graph {Asset} load copy was rejected: {Error}", ready.asset,
                            ErrorCodeName(applied.Error()));
-                component.OnAnimationGraphLoadFailed();
+                fail();
             }
         });
 }
@@ -133,6 +104,17 @@ void SkeletalMeshComponent::RequestGraphLoad() noexcept {
         return;
     }
 
+    if (animationGraph_.objectPath.ByteCount() != 0) {
+        Log::Warning(skeletal_mesh_animation_graph_load::LogSkeletalMeshAnimationGraphLoad,
+                     "Animation graph {Asset} is not loaded: sub-object paths are not supported",
+                     animationGraph_.asset);
+        return;
+    }
+
+    RequestGraphAsset(animationGraph_.asset, ComponentAnimationGraphAssetSlot);
+}
+
+void SkeletalMeshComponent::RequestGraphAsset(AssetId asset, uint32 slot) noexcept {
     auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
     if (loader == nullptr || loader->Manager() == nullptr) {
         // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
@@ -141,26 +123,18 @@ void SkeletalMeshComponent::RequestGraphLoad() noexcept {
             Log::Warning(skeletal_mesh_animation_graph_load::LogSkeletalMeshAnimationGraphLoad,
                          "Animation graph {Asset} is not loaded: the world has no "
                          "ComponentAssetLoader bound to an AssetManager",
-                         animationGraph_.asset);
+                         asset);
         }
 
         return;
     }
 
-    if (animationGraph_.objectPath.ByteCount() != 0) {
-        Log::Warning(skeletal_mesh_animation_graph_load::LogSkeletalMeshAnimationGraphLoad,
-                     "Animation graph {Asset} is not loaded: sub-object paths are not supported",
-                     animationGraph_.asset);
-        return;
-    }
-
     auto requested =
-        loader->Request(Handle(), ComponentAnimationGraphAssetSlot, animationGraph_.asset,
-                        GeneratedType<AnimationGraph>::Id(), &OnGraphReady);
+        loader->Request(Handle(), slot, asset, GeneratedType<AnimationGraph>::Id(), &OnGraphReady);
     if (!requested) {
         Log::Warning(skeletal_mesh_animation_graph_load::LogSkeletalMeshAnimationGraphLoad,
-                     "Animation graph {Asset} could not be requested: {Error}",
-                     animationGraph_.asset, ErrorCodeName(requested.Error()));
+                     "Animation graph {Asset} could not be requested: {Error}", asset,
+                     ErrorCodeName(requested.Error()));
     }
 }
 

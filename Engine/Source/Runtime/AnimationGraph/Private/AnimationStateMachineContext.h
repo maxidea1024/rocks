@@ -10,7 +10,7 @@
 
 namespace rocks {
 
-class AnimationGraphInstance;
+class AnimationGraphUnit;
 class AnimationTransitionRequests;
 class AnimationUpdateContext;
 
@@ -48,7 +48,7 @@ public:
     Result<void> Warn(AnimationStateWarningKind kind) noexcept;
 
 private:
-    AnimationGraphInstance& instance_;
+    AnimationGraphUnit& unit_;
     const AnimationStateMachine& machine_;
 };
 
