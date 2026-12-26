@@ -34,7 +34,7 @@
 
 ## 12.3 Jolt 사상과 Rocks 수정
 
-- **사상**(어댑터 J7): Rocks 표본 (x, y) → Jolt 표본 (y, x)(전치 — Rocks X → Jolt Z, Rocks Y → Jolt X), Jolt `mScale` = (`sampleScale.y`, 1, `sampleScale.x`) m, 표본 높이 = (h − 32768) × `sampleScale.z` m, `mOffset` = 원소 `center`(m, Jolt 축). 칸 재질도 같은 규칙으로 전치한다. 대각선은 전치 뒤에도 (x, y)–(x + 1, y + 1)이라 UE와 같다. Jolt 삼각형 t = 0은 UE 2c, t = 1은 UE 2c + 1이다(faceIndex를 채울 때 — 지금 Rocks hit는 faceIndex를 채우지 않는다).
+- **사상**(어댑터 J7): Rocks 표본 (x, y) → Jolt 표본 (y, x)(전치 — Rocks X → Jolt Z, Rocks Y → Jolt X), Jolt `mScale` = (`sampleScale.y`, 1, `sampleScale.x`) m, 표본 높이 = (h − 32768) × `sampleScale.z` m, `mOffset` = 원소 `center`(m, Jolt 축). 칸 재질도 같은 규칙으로 전치한다. 대각선은 전치 뒤에도 (x, y)–(x + 1, y + 1)이라 UE와 같다. Jolt 삼각형 t = 0은 UE 2c, t = 1은 UE 2c + 1이다(hit `faceIndex`는 이 번호다 — 4.5절).
 - **양자화 범위 고정**: `mMinHeightValue` = (0 − 32768) × `sampleScale.z`, `mMaxHeightValue` = (65535 − 32768) × `sampleScale.z`(m — `HeightFieldShape.h:78–82`)로 uint16 전체 범위를 준다. 그래서 양자화가 데이터와 무관하다(쿠킹 결정성). `mBitsPerSample` = 16, `mBlockSize` = 2. Jolt는 전역 범위로 16 bit 양자화한 뒤 블록 범위로 다시 양자화하므로(`HeightFieldShape.cpp:126`·`:544`·`:722`) 높이 허용 오차는 약 1.5 × `sampleScale.z`다(원본 1 단위 안팎).
 - **표본 수**: Jolt가 블록 배수로 올린 표본을 충돌 없음(`cNoCollisionValue`)으로 채우므로(`:552–559`·`:703`) 따로 채우지 않는다. 블록 수 2 이상(`:467–474`)을 맞추려고 N = 2만 3으로 늘려 넘기고 늘린 표본은 충돌 없음이다.
 - **재질 테이블**: 모든 heightfield가 `SlotPhysicsMaterial(0…255)` 256칸을 갖는다(형상마다 만든다 — 프로세스 공유 static은 Jolt 수명 객체·할당 잔여 0 검사보다 오래 산다)(Jolt는 모든 번호가 테이블 크기보다 작아야 하고 — `:498–503`, 테이블이 하나면 칸 번호를 버린다). `cellMaterials`가 비어도 0으로 채워 넘긴다. Rocks는 `SetMaterials`를 부르지 않는다(포인터 찾기로 번호가 합쳐진다 — `:1294–1308`). 범위 판정은 `PartMaterialAt`(`JoltPhysicsScene.cpp:1630–1640`)이 한다 — `TriangleSlotAt`이 heightfield 잎에서 `GetMaterial(subShape)`로 슬롯을 읽는다.

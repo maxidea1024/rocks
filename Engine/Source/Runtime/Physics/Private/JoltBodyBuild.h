@@ -226,6 +226,11 @@ CookedDecision DecideCooked(const BodyShapeElement& element, bool hasSource,
 // 하위 형상 경로(루트부터)의 삼각형 슬롯 번호다(7.1.32절 PH7b2 — 슬롯 재질이 없는 잎이면 거짓).
 bool TriangleSlotAt(const JPH::Shape& root, const JPH::SubShapeID& subShape, uint16& slot) noexcept;
 
+// 하위 형상 경로(루트부터)의 삼각형 번호다(4.5절 faceIndex). 삼각형 메시는 원소의 삼각형 번호,
+// heightfield는 칸 번호(y·(N−1) + x) × 2 + 칸 안 삼각형(0 또는 1)이다(UE와 같다). 그 밖의 형상은
+// NoHitFaceIndex다.
+int32 FaceIndexAt(const JPH::Shape& root, const JPH::SubShapeID& subShape) noexcept;
+
 // 쿠킹 형상 byte를 복원한다(형식은 호출자가 확인했다). 오류: 해시 불일치·빈 byte·종류가 expected가
 // 아님·Jolt 복원 실패·남는 byte(CorruptData). Warning은 호출자가 남긴다.
 Result<JPH::Ref<JPH::Shape>> RestoreCookedShape(const CookedShape& cooked,
