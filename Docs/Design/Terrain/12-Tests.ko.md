@@ -34,10 +34,26 @@
 | grass | 같은 seed·component → 같은 인스턴스, 밀도 0·1, `max_instances_per_component`를 넘으면 component 분할 수(clamp(ceil(N / √Max), 1, 16))와 하위 component별 수, Halton 시작 번호 이어짐, 격자, weight 감쇠 최대 크기 |
 | 내비 | heightfield 원소 → 삼각형 수·구멍 빼기, navmesh가 지형 높이를 따른다 |
 | 편집 표시 | TN6a: 선택·영역 mask(`TerrainSelection_*`), 색인 번호(`Terrain_InfoRevisions`), component마다의 표시와 갱신(`TerrainWorldDisplay_*`), 엔진 머티리얼(`TerrainDisplayMaterials_*`), 보기 모드 CVar, 모든 장치의 쇼케이스 `terrain-display`. 볼 것은 7.8.6절 |
-| 편집 표시 장면 | SandboxSource 쇼케이스 `terrain-display`(7.8.6절 TN6a5). 실행: `SandboxSource.exe --engine --window --window-size 1920x1080 --showcase terrain-display --editor-source=Programs/Sandbox/TestContent --capture <png> --frames <상한> --ignore-input`(장치마다 `--graphics=`). 종료 코드 0이 통과이고, 화면마다 그 이름을 붙인 PNG가 남는다. 먼저 `M_TerrainHoles`(구멍 장면 행)와 `import_terrain.sh`의 layer 에셋을 가져온다. `--capture` 없이 실행하면 창에서 `terrain.debug_view_mode`를 바꿔 가며 볼 수 있다. `--self-test`에는 들어 있지 않다 |
-| 구멍 장면 | SandboxSource 쇼케이스 `terrain-holes`(14.7.4절 TN5f3). 실행: `SandboxSource.exe --engine --window --showcase terrain-holes --editor-source=Programs/Sandbox/TestContent --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과다. 먼저 `RocksCommandlet asset-import /Game/Materials/M_TerrainHoles Programs/Sandbox/TestContent/Sources/Materials/M_TerrainHoles.rmaterial --asset-id=7c1f9a52-3d84-4e6b-b0a7-5e2d91c8f463 --project=Programs/Sandbox/TestContent`로 가져온 머티리얼이 있어야 한다. `--self-test`에는 들어 있지 않다 |
-| 산맥 장면 | SandboxSource 쇼케이스 `terrain-mountain`(14.7.5절 TN5g4). 실행: `SandboxSource.exe --engine --window --window-size 1920x1080 --showcase terrain-mountain --editor-source=Programs/Sandbox/TestContent --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과이고, 화면 셋과 weight 그림 셋이 남는다. 먼저 `Programs/Sandbox/TestContent/Sources/Terrain/import_terrain.sh`로 콘텐츠를 가져온다. 산맥을 만드는 계산이 길어 Development 빌드로 돌린다. `--self-test`에는 들어 있지 않다 |
+| 편집 표시 장면 | SandboxSource 쇼케이스 `terrain-display`(7.8.6절 TN6a5). 실행: `SandboxSource.exe --engine --window --window-size 1920x1080 --showcase terrain-display --editor-source=Programs/Sandbox/TestContentTerrain --capture <png> --frames <상한> --ignore-input`(장치마다 `--graphics=`). 종료 코드 0이 통과이고, 화면마다 그 이름을 붙인 PNG가 남는다. 먼저 `import_terrain.sh`로 콘텐츠를 가져온다(12.1.1절). `--capture` 없이 실행하면 창에서 `terrain.debug_view_mode`를 바꿔 가며 볼 수 있다. `--self-test`에는 들어 있지 않다 |
+| 구멍 장면 | SandboxSource 쇼케이스 `terrain-holes`(14.7.4절 TN5f3). 실행: `SandboxSource.exe --engine --window --showcase terrain-holes --editor-source=Programs/Sandbox/TestContentTerrain --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과다. 먼저 `import_terrain.sh`로 콘텐츠를 가져온다(12.1.1절). `--self-test`에는 들어 있지 않다 |
+| 산맥 장면 | SandboxSource 쇼케이스 `terrain-mountain`(14.7.5절 TN5g4). 실행: `SandboxSource.exe --engine --window --window-size 1920x1080 --showcase terrain-mountain --editor-source=Programs/Sandbox/TestContentTerrain --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과이고, 화면 셋과 weight 그림 셋이 남는다. 먼저 `import_terrain.sh`로 콘텐츠를 가져온다(12.1.1절). 산맥을 만드는 계산이 길어 Development 빌드로 돌린다. `--self-test`에는 들어 있지 않다 |
 | CVar | `terrain.*` 이름이 등록 규칙을 지난다(컴파일 시 검사), 기본값이 UE와 같다 |
+
+#### 12.1.1 지형 콘텐츠의 프로젝트
+
+지형 장면의 콘텐츠는 `Programs/Sandbox/TestContentTerrain`에 있다. 다른 시험 콘텐츠(`TestContent`)와 나눈 까닭은 셰이더 형식이다.
+
+- `TestContent`는 GLES 미리보기 형식(`GLES31_PC`)도 쿠킹한다(Renderer 31.10절). 이 형식은 셰이더 하나가 읽는 텍스처가 16개까지다.
+- 렌더러가 스스로 쓰는 텍스처와 지형의 heightmap을 빼면 머티리얼에는 두 장쯤만 남는다. 텍스처가 셋인 지형 머티리얼도 17개가 되어 쿠킹 오류다.
+- 넘친 형식을 조용히 빼지 않고 쿠킹 오류로 두는 규칙은 그대로다. 그래서 미리보기 형식을 쿠킹하지 않는 프로젝트를 따로 둔다. 지형 레벨은 제품이 쓰는 backend로만 쿠킹한다.
+
+| 자리 | 내용 |
+| --- | --- |
+| `Config/` | 두 렌더 경로(Forward+, Deferred)를 쿠킹하고, 정적 메시마다 distance field를 만든다 |
+| `Content/Meshes`, `Content/Materials/M_LitConstant` | `TestContent`와 id가 같은 사본. 쇼케이스가 바닥과 물체에 쓴다 |
+| `Sources/` | 텍스처, 메시, 머티리얼의 소스와 `import_terrain.sh`, 화면을 견주는 스크립트 |
+
+나머지 `Content/`는 저장소에 없다. `bash Programs/Sandbox/TestContentTerrain/Sources/Terrain/import_terrain.sh`가 소스에서 만들고, 레벨은 스크립트가 저장한다.
 
 ### 12.2 에디터 시험
 

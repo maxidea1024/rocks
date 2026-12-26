@@ -65,8 +65,13 @@ constexpr double CentimetersPerMeter = 100.0;
 // 재현을 확인하는 작은 산맥의 단계 수다.
 constexpr int32 MountainRepeatLevels = 2;
 
-// 해의 그림자가 지형 전체에 닿는다(cm).
-constexpr float MountainShadowDistance = 500000.0f;
+// 해의 그림자가 지형 전체(5 km)에 닿는다. 첫 cascade가 약 30 m만 덮어 발밑의 돌(반지름 25 cm
+// 안팎)도 그림자가 진다.
+constexpr ShowcaseSunShadow MountainSunShadow = {
+    .distance = 500000.0f,
+    .cascadeExponent = 5.0f,
+    .contactLength = 30.0f,
+};
 
 // 고정 노출(EV100)이다. 낮은 해 10 lux가 비추는 풀밭이 화면의 중간쯤에 온다.
 constexpr float MountainExposureEv100 = 1.4f;
@@ -337,7 +342,7 @@ Result<void> TerrainMountainShowcase::CheckMerge(World& world) noexcept {
 
 Result<void> TerrainMountainShowcase::SpawnSurroundings(World& world) noexcept {
     if (auto sun = SpawnShowcaseSun(world, Rotator<double>(shots_.sunPitch, shots_.sunYaw, 0.0),
-                                    MountainShadowDistance);
+                                    MountainSunShadow);
         !sun) {
         return sun;
     }

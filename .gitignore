@@ -45,8 +45,12 @@ __pycache__/
 # Sandbox texture test content (Docs/Design/RenderBase section 18.5 item 7): cook output, locks and caches
 /Programs/Sandbox/TestContent/Saved/
 /Programs/Sandbox/TestContent/Intermediate/
-# Level that Sources/Terrain/check_cooked_level.sh saves from the terrain-mountain showcase
-/Programs/Sandbox/TestContent/Content/Maps/TerrainMountain.rasset
+# Terrain content: everything that Sources/Terrain/import_terrain.sh imports and the check scripts save
+/Programs/Sandbox/TestContentTerrain/Saved/
+/Programs/Sandbox/TestContentTerrain/Intermediate/
+/Programs/Sandbox/TestContentTerrain/Content/Maps/
+/Programs/Sandbox/TestContentTerrain/Content/Terrain/
+/Programs/Sandbox/TestContentTerrain/Content/Materials/M_TerrainHoles.rasset
 /Programs/Sandbox/TestContentClearCoatNormal/Saved/
 /Programs/Sandbox/TestContentClearCoatNormal/Intermediate/
 /Programs/Sandbox/TestContentForwardSsr/Saved/

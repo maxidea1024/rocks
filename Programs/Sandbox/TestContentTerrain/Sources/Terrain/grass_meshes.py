@@ -15,10 +15,11 @@ STONE_SUBDIVISIONS = 3
 # 돌을 깎는 평면의 수와 가운데에서 떨어진 거리(반지름 1 기준)다.
 STONE_CUTS = 16
 STONE_CUT_RANGE = (0.55, 0.92)
-# 돌의 반지름과 세로 비율이다. SINK만큼 땅에 묻는다.
+# 돌의 반지름과 세로 비율이다. 아래 반쪽의 SINK만큼을 땅에 묻는다. 얕게 묻으면 비탈에서 볼록한
+# 밑면이 드러나 떠 보인다.
 STONE_RADIUS = 0.25
 STONE_FLATNESS = 0.72
-STONE_SINK = 0.3
+STONE_SINK = 0.6
 # 돌 텍스처 한 장이 덮는 크기(m)다.
 STONE_TEXTURE_SIZE = 1.2
 

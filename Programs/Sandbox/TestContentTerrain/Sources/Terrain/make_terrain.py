@@ -5,8 +5,8 @@
 명령(import_terrain.sh)을 쓴다. 출력은 byte까지 늘 같다(id는 이름에서 uuid5로 정한다). layer
 텍스처는 pack_textures.py가 만든다.
 
-사용: python Programs/Sandbox/TestContent/Sources/Terrain/make_terrain.py
-      bash Programs/Sandbox/TestContent/Sources/Terrain/import_terrain.sh
+사용: python Programs/Sandbox/TestContentTerrain/Sources/Terrain/make_terrain.py
+      bash Programs/Sandbox/TestContentTerrain/Sources/Terrain/import_terrain.sh
 """
 import os
 import sys
@@ -26,8 +26,11 @@ ID_NAMESPACE = uuid.UUID("0d5b7c52-3f8e-4c0a-8d3b-6a1e94f7c2d1")
 # 그래프 노드 id의 이름 공간이다. 쇼케이스와 같은 값이다(처음 만든 소스의 id를 지킨다).
 NODE_NAMESPACE = uuid.UUID("5c0e6a3e-7d21-4b8e-9a51-2f6c0e5d1a00")
 GAME_ROOT = "/Game/Terrain"
-CONTENT_ROOT = "Programs/Sandbox/TestContent"
+CONTENT_ROOT = "Programs/Sandbox/TestContentTerrain"
 MATERIAL = "M_TerrainMountain"
+# 쇼케이스가 id로 찾는 머티리얼이다(SandboxTestAssets.h SandboxTerrainHolesMaterial).
+HOLES_PATH = "/Game/Materials/M_TerrainHoles"
+HOLES_ID = "7c1f9a52-3d84-4e6b-b0a7-5e2d91c8f463"
 # 지형 아래에 까는 판의 머티리얼이다. 지형에 틈이 있으면 이 색이 비친다.
 GAP_MATERIAL = "M_TerrainGap"
 # 지형 콘텐츠에 없는 색이다. 어두운 노출에서도 진하게 남도록 밝다.
@@ -407,6 +410,10 @@ def import_script():
         f"src={CONTENT_ROOT}/Sources/Terrain",
         'run() { MSYS_NO_PATHCONV=1 "$tool" "$@" --project="$project"; }',
         'rm -rf "$project/Content/Terrain"',
+        # 구멍 장면의 머티리얼이다(손으로 쓴 소스 — Docs/Design/Terrain 14.7.4절).
+        'rm -f "$project/Content/Materials/M_TerrainHoles.rasset"',
+        f'run asset-import {HOLES_PATH} '
+        f'"{CONTENT_ROOT}/Sources/Materials/M_TerrainHoles.rmaterial" --asset-id={HOLES_ID}',
     ]
     return "\n".join(lines + import_commands()) + "\n"
 

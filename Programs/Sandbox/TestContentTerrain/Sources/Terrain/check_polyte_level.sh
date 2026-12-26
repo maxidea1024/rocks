@@ -28,7 +28,7 @@ if [ $# -eq 0 ]; then
 fi
 
 cd "$here/../../../../.."
-project=Programs/Sandbox/TestContent
+project=Programs/Sandbox/TestContentTerrain
 sandbox_source="${ROCKS_SANDBOX_SOURCE:-out/dotnet-windows-sandboxsource-debug/bin/SandboxSource.exe}"
 commandlet="${ROCKS_COMMANDLET:-out/dotnet-windows-commandlet-development/bin/RocksCommandlet.exe}"
 sandbox="${ROCKS_SANDBOX:-out/dotnet-windows-sandbox-development/bin/Sandbox.exe}"
@@ -38,24 +38,26 @@ deadline_frames=20000
 export MSYS_NO_PATHCONV=1
 
 # 장면마다 쇼케이스, 레벨, 저장할 때 더할 인자, 견줄 화면, 한도(최대 평균 차이와 최대 먼 화소 비율)다.
-# 한도가 비면 값만 찍는다.
+# 한도는 처음 본 결과(Docs/Design/Terrain 16.11절)의 두 배쯤이다.
 select_scene() {
   save_options=()
   views="Overview Middle Ground"
-  limits=()
   case "$1" in
     mountain)
       showcase=terrain-mountain
       level=/Game/Maps/TerrainMountainPolyte
+      limits=(2.5 0.3)
       ;;
     weights)
       showcase=terrain-mountain
       level=/Game/Maps/TerrainWeightsPolyte
+      limits=(1 0.05)
       save_options=(--save-level-terrain-material=/Game/Terrain/M_TerrainWeights)
       ;;
     holes)
       showcase=terrain-holes
       level=/Game/Maps/TerrainHolesPolyte
+      limits=(1.7 1.2)
       views=Overview
       ;;
     *)
