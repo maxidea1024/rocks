@@ -165,6 +165,7 @@ struct WindowBench {
     bool FillRock(bool isBroken) noexcept {
         return assets.With<Material>(assets.rock, [&](Material& material) noexcept {
             material.graph.graphs.Clear();
+            material.graph.mainGraph = Guid{};
             material.layout.graphs.Clear();
             if (!editor::FillNewMaterialGraph(catalog.Registry(), material.graph,
                                               material.layout)) {
