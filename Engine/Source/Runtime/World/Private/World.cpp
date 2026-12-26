@@ -191,12 +191,11 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       componentRecords_(allocator), componentAnchors_(allocator), componentAnchorFrames_(allocator),
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
-      regenerationSlots_(allocator), regenerationEnded_(allocator),
-      regenerationPlaced_(allocator), regenerationListeners_(allocator), regenerationPrepareListeners_(allocator),
+      regenerationSlots_(allocator), regenerationEnded_(allocator), regenerationPlaced_(allocator),
+      regenerationListeners_(allocator), regenerationPrepareListeners_(allocator),
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
-      worldSettingsListeners_(allocator), levelListeners_(allocator),
-      levelReloaders_(allocator),
+      worldSettingsListeners_(allocator), levelListeners_(allocator), levelReloaders_(allocator),
       streamingProviders_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
       settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
       gcSchedule_(desc.gcSchedule) {

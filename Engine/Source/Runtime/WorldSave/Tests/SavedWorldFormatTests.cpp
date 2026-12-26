@@ -93,7 +93,7 @@ TEST(WorldSave_FormatLayoutIsFixed) {
     REQUIRE(saved.removed.Insert(Guid{0x0102030405060708ull, 0x090a0b0c0d0e0f10ull}, true));
     Array<uint8> bytes(allocator);
     REQUIRE(WriteSavedWorld(allocator, saved, {}, bytes));
-    const uint8 expected[] = {'R', 'W', 'S', 'T', 2,  0,  0,  0,  1,  0,  0, 0, 1, 2, 3, 4, 5, 6, 7,
+    const uint8 expected[] = {'R', 'W', 'S', 'T', 2,  0,  0,  0,  1,  0, 0, 0, 1, 2, 3, 4, 5, 6, 7,
                               8,   9,   10,  11,  12, 13, 14, 15, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0};
     REQUIRE(bytes.Size() == sizeof(expected));
     CHECK(memcmp(bytes.Data(), expected, sizeof(expected)) == 0);

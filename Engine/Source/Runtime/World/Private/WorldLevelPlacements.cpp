@@ -209,8 +209,7 @@ LevelPlacementMember World::GetPlacementMember(ObjectHandle actor) noexcept {
 
 usize World::PlacementCount(ObjectHandle level) noexcept {
     usize count = 0;
-    (void)With<Level>(level,
-                      [&](Level& owner) noexcept { count = owner.placements_.Size(); });
+    (void)With<Level>(level, [&](Level& owner) noexcept { count = owner.placements_.Size(); });
     return count;
 }
 

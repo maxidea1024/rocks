@@ -93,10 +93,9 @@ Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
         placed.componentCount = static_cast<uint32>(actor.componentCount);
         placed.replicateTransform = settings.replicateTransform;
         for (usize index = 0; index < actor.componentCount; ++index) {
-            const ObjectHandle component =
-                batch.components[actor.firstComponent + index].handle;
-            if (auto added = RecordPlacedNetPart(roster, placed, component,
-                                                 component == actor.root);
+            const ObjectHandle component = batch.components[actor.firstComponent + index].handle;
+            if (auto added =
+                    RecordPlacedNetPart(roster, placed, component, component == actor.root);
                 !added) {
                 return added;
             }
@@ -231,12 +230,11 @@ void World::SortPlacedNetActors(LevelRecord& level) noexcept {
         return;
     }
 
-    algo::Sort(level.roster->actors.View(),
-               [](const PlacedNetActor& left, const PlacedNetActor& right) noexcept {
-                   return left.entity.high != right.entity.high
-                              ? left.entity.high < right.entity.high
-                              : left.entity.low < right.entity.low;
-               });
+    algo::Sort(level.roster->actors.View(), [](const PlacedNetActor& left,
+                                               const PlacedNetActor& right) noexcept {
+        return left.entity.high != right.entity.high ? left.entity.high < right.entity.high
+                                                     : left.entity.low < right.entity.low;
+    });
 }
 
 PlacedNetActor* World::FindPlacedEntry(ObjectHandle level, const Guid& entity) noexcept {
