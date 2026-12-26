@@ -610,6 +610,8 @@
     {symbol: "LevelComponentData", name: "subPath", reason: "path or URL, not translated"},
     {symbol: "LevelFolder", name: "label", reason: "Outliner folder name the user types, not translated"},
     {symbol: "LevelLightingData", name: "backendVersion", reason: "bake backend version identifier recorded for reproduction (Ignis 3.5), not translated"},
+    {symbol: "LevelNodeTag", name: "key", reason: "identifier (tag key of a level node), not shown as text"},
+    {symbol: "LevelNodeTag", name: "value", reason: "tag value written by the engine for a level node (identifier), not shown as text"},
     {symbol: "ListViewWidget", name: "entryViewModel_", reason: "view model definition name (identifier for lookup and binding), not shown as text"},
     {symbol: "LodSyncMapping", name: "component", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "LodSyncTarget", name: "component", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
