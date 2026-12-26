@@ -1,10 +1,13 @@
 #include "GraphTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
+#include <RenderGraph/GraphParameterCollector.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
+#include <ShaderParameterTestFixtures/ShaderResourceFixtures.shaderparams.h>
 #include <TestSupport/Test.h>
 #include <stdio.h>
 
@@ -110,7 +113,67 @@ auto NoBind() noexcept {
     return [](GraphPassContext&) noexcept {};
 }
 
+// 가속 구조 버퍼와 TLAS view다(Docs/Design/RayScene 2장).
+graphics::BufferDesc StructureDesc() noexcept {
+    graphics::BufferDesc desc;
+    desc.size = 1024;
+    desc.usage = BufferUsage::AccelerationStructure;
+    return desc;
+}
+
+graphics::BufferViewDesc StructureView() noexcept {
+    graphics::BufferViewDesc desc = ViewOf(BufferViewKind::AccelerationStructure, ViewAccess::Read);
+    desc.level = graphics::AccelerationStructureLevel::Top;
+    return desc;
+}
+
 } // namespace
+
+// 가속 구조: 이어지는 빌드 둘 사이에도 전이가 있고, 셰이더 파라미터의 가속 구조 멤버는 compute와
+// raster에서 모두 AccelerationStructureRead로 선언된다.
+TEST(RenderGraph_AccelerationStructuresTransitionBetweenBuildsAndReads) {
+    GraphBench bench;
+    {
+        RenderGraph graph(bench.Next());
+        auto structure = graph.CreateBuffer(StructureDesc(), "Structure");
+        REQUIRE(structure);
+        auto view = graph.CreateBufferView(structure.Value(), StructureView());
+        REQUIRE(view);
+        for (uint32 build = 0; build < 2; ++build) {
+            GraphPassAccesses accesses(graph);
+            accesses.Buffer(structure.Value(), ResourceAccess::AccelerationStructureWrite);
+            REQUIRE(graph.AddPass(ItemsName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                                  accesses, NoBind()));
+        }
+
+        auto* trace = graph.AllocateParameters<shader_test_fixtures::FixtureTrace>();
+        REQUIRE(trace != nullptr);
+        trace->rayScene.view = view.Value();
+        const shader::ShaderParameterLayout& layout =
+            shader::ShaderParameterLayoutOf<shader_test_fixtures::FixtureTrace>();
+        for (const GraphPassKind kind : {GraphPassKind::Compute, GraphPassKind::Raster}) {
+            GraphPassAccesses collected(graph);
+            REQUIRE(CollectGraphPassAccesses(collected, kind, layout, trace, nullptr));
+            REQUIRE(collected.Accesses().Size() == 1);
+            CHECK(collected.Accesses()[0].access == ResourceAccess::AccelerationStructureRead);
+        }
+
+        REQUIRE(graph.AddPass(ReadName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                              trace, nullptr, NoBind()));
+        REQUIRE(graph.Execute());
+    }
+
+    uint32 writes = 0;
+    uint32 reads = 0;
+    for (const RecordingDevice::TransitionCall& call : bench.device.TransitionLog()) {
+        writes += call.after == ResourceAccess::AccelerationStructureWrite ? 1u : 0u;
+        reads += call.after == ResourceAccess::AccelerationStructureRead ? 1u : 0u;
+    }
+
+    CHECK(writes == 2);
+    CHECK(reads == 1);
+    CHECK(bench.device.ValidationErrorCount() == 0);
+}
 
 // 직접 dispatch가 raw 버퍼에 인자를 쓰고, 간접 dispatch가 그 인자로 구조화 버퍼에 쓴다. 인자
 // 버퍼는 도우미가 IndirectArgs로 선언해 UAV → IndirectArgs 전이가 나고, 빈 그룹 수 pass는
@@ -338,6 +401,36 @@ TEST(RenderGraph_ComputePassRejectsInvalidDispatches) {
         return graph
             .AddComputePass(BadName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
                             accesses, dispatch, NoBind())
+            .Error();
+    }));
+
+    // 가속 구조 버퍼는 가속 구조 접근만, 가속 구조 view는 읽기 접근 하나만 받는다.
+    CHECK(RejectsThenFails(bench, "only go together", [&](RenderGraph& graph) noexcept {
+        auto structure = graph.CreateBuffer(StructureDesc(), "Structure");
+        GraphPassAccesses accesses(graph);
+        accesses.Buffer(structure.Value(), ResourceAccess::UavCompute);
+        return graph
+            .AddPass(BadName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects, accesses,
+                     NoBind())
+            .Error();
+    }));
+    CHECK(RejectsThenFails(bench, "only go together", [&](RenderGraph& graph) noexcept {
+        auto items = graph.CreateBuffer(ItemsDesc(), "Items");
+        GraphPassAccesses accesses(graph);
+        accesses.Buffer(items.Value(), ResourceAccess::AccelerationStructureWrite);
+        return graph
+            .AddPass(BadName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects, accesses,
+                     NoBind())
+            .Error();
+    }));
+    CHECK(RejectsThenFails(bench, "through a read view", [&](RenderGraph& graph) noexcept {
+        auto structure = graph.CreateBuffer(StructureDesc(), "Structure");
+        auto view = graph.CreateBufferView(structure.Value(), StructureView());
+        GraphPassAccesses accesses(graph);
+        accesses.BufferView(view.Value(), ResourceAccess::SrvCompute);
+        return graph
+            .AddPass(BadName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects, accesses,
+                     NoBind())
             .Error();
     }));
 

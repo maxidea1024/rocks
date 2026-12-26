@@ -1,4 +1,5 @@
 #include "GraphicsSelfTest.h"
+#include "AccelerationStructureSelfTest.h"
 #include "AnisotropySelfTest.h"
 #include "BufferSelfTest.h"
 #include "CommandSelfTest.h"
@@ -968,6 +969,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunCapsChecks(name, device);
     // 버퍼 용도·view(GX2): 생성·업로드·readback, typed view 능력 ⇔ 생성, VS·PS의 view 읽기.
     failures += RunBufferChecks(name, device, result.triangle.GetAllocator());
+    // 광선 추적 가속 구조(RayScene 2·3장): 크기·빌드·갱신·거절과 ray query의 히트.
+    failures += RunAccelerationStructureChecks(name, device, result.triangle.GetAllocator());
     // 파이프라인 완성·명령 기록 확장(GX3·GX4): compute·간접·MRT·깊이·스텐실·복사·UAV clear.
     failures += RunCommandChecks(name, device, result.triangle.GetAllocator());
     // native 접근(Renderer 50.7절 UP3a1): 장치·텍스처 native 객체, 외부 기록 짝과 그 뒤 기록.

@@ -633,7 +633,7 @@ TEST(ShaderCore_BindingLayoutRules) {
     CHECK(EncodeRejects(
         [](L& l) noexcept { l.resources[0].shape = ShaderResourceShape::Texture2D; }));
     CHECK(EncodeRejects(
-        [](L& l) noexcept { l.resources[2].shape = static_cast<ShaderResourceShape>(13); }));
+        [](L& l) noexcept { l.resources[2].shape = static_cast<ShaderResourceShape>(14); }));
     CHECK(EncodeRejects([](L& l) noexcept {
         l.stage = ShaderStageVertex;
         l.renderTargetMask = 0;
@@ -658,6 +658,20 @@ TEST(ShaderCore_BindingLayoutRules) {
         l.resources[3].shape = ShaderResourceShape::RawBuffer;
         l.resources[3].structureStride = 0;
     }));
+    // 가속 구조는 읽는 버퍼만이고 stride가 없다(Docs/Design/RayScene 3장).
+    CHECK(!EncodeRejects([](L& l) noexcept {
+        l.resources[3].shape = ShaderResourceShape::AccelerationStructure;
+        l.resources[3].structureStride = 0;
+    }));
+    CHECK(EncodeRejects(
+        [](L& l) noexcept { l.resources[3].shape = ShaderResourceShape::AccelerationStructure; }));
+    CHECK(EncodeRejects([](L& l) noexcept {
+        l.resources[3].kind = ShaderResourceKind::StorageBufferReadWrite;
+        l.resources[3].shape = ShaderResourceShape::AccelerationStructure;
+        l.resources[3].structureStride = 0;
+    }));
+    CHECK(StringView(ShaderResourceShapeName(ShaderResourceShape::AccelerationStructure)) ==
+          "AccelerationStructure");
     CHECK(!EncodeRejects([](L& l) noexcept {
         l.resources[2].shape = ShaderResourceShape::TypedBuffer;
         l.resources[2].component = ShaderComponentType::Uint;
@@ -1360,6 +1374,17 @@ TEST(ShaderCore_ParameterLayoutResourceRules) {
     }));
     CHECK(accepts(2, [](Resource& value) noexcept {
         value.shape = Shape::RawBuffer;
+        value.structureStride = 0;
+    }));
+    CHECK(accepts(2, [](Resource& value) noexcept {
+        value.shape = Shape::AccelerationStructure;
+        value.structureStride = 0;
+    }));
+    CHECK(
+        !accepts(2, [](Resource& value) noexcept { value.shape = Shape::AccelerationStructure; }));
+    CHECK(!accepts(2, [](Resource& value) noexcept {
+        value.kind = Kind::GraphBufferUav;
+        value.shape = Shape::AccelerationStructure;
         value.structureStride = 0;
     }));
     CHECK(!accepts(3, [](Resource& value) noexcept { value.shape = Shape::TextureCube; }));

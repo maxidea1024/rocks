@@ -404,11 +404,15 @@ Result<VkDescriptorSet> VulkanDevice::AllocateFrameSet(VkDescriptorSetLayout lay
                 // 상수 버퍼(RenderBase 9.11절)다. set 하나가 단계의 상수 버퍼 전부(최대
                 // MaxConstantBufferSlots)를 담는다.
                 {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, sets * MaxConstantBufferSlots},
-                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets * MaxConstantBufferSlots}};
+                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets * MaxConstantBufferSlots},
+                // 광선 추적 장면(RayScene 3장)이다. 확장을 켠 장치에만 있는 종류라 늘 마지막에
+                // 두고, 없으면 개수에서 뺀다.
+                {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, sets}};
             VkDescriptorPoolCreateInfo info = {};
             info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
             info.maxSets = sets;
-            info.poolSizeCount = static_cast<uint32>(sizeof(sizes) / sizeof(sizes[0]));
+            info.poolSizeCount =
+                static_cast<uint32>(sizeof(sizes) / sizeof(sizes[0])) - (rayQuery_ ? 0u : 1u);
             info.pPoolSizes = sizes;
             VkDescriptorPool created = VK_NULL_HANDLE;
             const VkResult result =
@@ -583,6 +587,7 @@ bool VulkanDevice::PrepareDescriptors(VkPipelineBindPoint bindPoint) noexcept {
     VkDescriptorImageInfo images[MaxPipelineBindings] = {};
     VkDescriptorBufferInfo buffers[MaxPipelineBindings] = {};
     VkBufferView texelViews[MaxPipelineBindings] = {};
+    VkWriteDescriptorSetAccelerationStructureKHR structures[MaxPipelineBindings] = {};
     VkWriteDescriptorSet writes[MaxPipelineBindings] = {};
     for (uint32 set = 0; set < 2; ++set) {
         if ((pipeline->setMask & (1u << set)) == 0) {
@@ -649,6 +654,13 @@ bool VulkanDevice::PrepareDescriptors(VkPipelineBindPoint bindPoint) noexcept {
                     binding.type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) {
                     texelViews[count] = view->view;
                     write.pTexelBufferView = &texelViews[count];
+                } else if (binding.type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+                    structures[count] = {};
+                    structures[count].sType =
+                        VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+                    structures[count].accelerationStructureCount = 1;
+                    structures[count].pAccelerationStructures = &view->structure;
+                    write.pNext = &structures[count];
                 } else {
                     buffers[count] = {view->buffer, view->offset, view->range};
                     write.pBufferInfo = &buffers[count];

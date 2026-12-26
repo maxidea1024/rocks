@@ -92,7 +92,9 @@ Result<AccelerationStructureSizes> D3D12Device::QuerySizes(
     AccelerationStructureSizes sizes;
     sizes.storageBytes = AlignStorage(info.ResultDataMaxSizeInBytes);
     sizes.buildScratchBytes = AlignStorage(info.ScratchDataSizeInBytes);
-    sizes.updateScratchBytes = AlignStorage(info.UpdateScratchDataSizeInBytes);
+    const bool updates =
+        (inputs.Flags & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE) != 0;
+    sizes.updateScratchBytes = updates ? AlignStorage(info.UpdateScratchDataSizeInBytes) : 0;
     return Result<AccelerationStructureSizes>::Success(sizes);
 }
 

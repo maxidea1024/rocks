@@ -281,6 +281,13 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     CHECK((pc->features & ShaderFeatureAdaptiveSurface) == 0);
     CHECK((android->features & ShaderFeatureAdaptiveSurface) == 0);
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureAdaptiveSurface));
+    // RayQuery는 D3D12와 Vulkan만 컴파일하고, 장치마다 달라 런타임 확인 기능이다(RayScene 3장).
+    CHECK((d3d12->features & ShaderFeatureRayQuery) != 0);
+    CHECK((vulkan->features & ShaderFeatureRayQuery) != 0);
+    CHECK((d3d11->features & ShaderFeatureRayQuery) == 0);
+    CHECK((pc->features & ShaderFeatureRayQuery) == 0);
+    CHECK((android->features & ShaderFeatureRayQuery) == 0);
+    CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureRayQuery));
     CHECK(IsRuntimeCheckedShaderFeature(ShaderFeaturePixelStorage));
     CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureSampleRateShading));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureCompute));
@@ -296,6 +303,7 @@ TEST(ShaderFormat_MetalUsesSystemMetalTools) {
     CHECK((metal->features & ShaderFeatureVertexViewportLayerOutput) != 0);
     CHECK((metal->features & ShaderFeaturePixelStorage) == 0);
     CHECK((metal->features & ShaderFeatureAdaptiveSurface) == 0);
+    CHECK((metal->features & ShaderFeatureRayQuery) == 0);
     CHECK(metal->hlsl2021);
     CHECK(metal->compiler.mslVersion == (ShaderVersion{2, 4}));
     // 결정 5: metallib은 Windows에서도 Apple Metal Developer Tools가 있으면 만든다.

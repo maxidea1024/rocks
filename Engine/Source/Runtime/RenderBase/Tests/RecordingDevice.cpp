@@ -1329,10 +1329,14 @@ Result<void> RecordingDevice::SetConstantData(graphics::ShaderStage stage, uint3
     return Result<void>::Success();
 }
 
-// 읽기 view는 셰이더 읽기(그래픽·compute) 상태여야 한다.
+// 읽기 view는 셰이더 읽기(그래픽·compute) 상태, 가속 구조 view는 가속 구조 읽기 상태여야 한다.
 void RecordingDevice::SetBufferView(uint32 slot, BufferViewHandle view) noexcept {
+    const BufferViewState* state = bufferViews_.Find(view.slot);
+    const bool structure =
+        state != nullptr && state->kind == graphics::BufferViewKind::AccelerationStructure;
     const bool valid = CheckBufferView(view, ViewAccess::Read,
-                                       ResourceAccess::SrvGraphics | ResourceAccess::SrvCompute);
+                                       structure ? ResourceAccess::AccelerationStructureRead
+                                                 : graphics::SrvAccessMask);
     Record(Op::SetBufferView, (static_cast<uint64>(slot) << 1) | (valid ? 1u : 0u));
 }
 

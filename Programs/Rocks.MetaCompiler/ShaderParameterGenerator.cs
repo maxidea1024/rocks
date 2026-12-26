@@ -76,6 +76,8 @@ internal static class ShaderParameterGenerator
         ["rocks::shader::ShaderBuffer"] = new(Category.BufferSrv, "TypedBuffer", "Buffer", false, false),
         ["rocks::shader::ShaderStructuredBuffer"] = new(Category.BufferSrv, "StructuredBuffer", "StructuredBuffer", false, false),
         ["rocks::shader::ShaderByteAddressBuffer"] = new(Category.BufferSrv, "RawBuffer", "ByteAddressBuffer", false, false),
+        ["rocks::shader::ShaderAccelerationStructure"] =
+            new(Category.BufferSrv, "AccelerationStructure", "RaytracingAccelerationStructure", false, false),
         ["rocks::shader::ShaderRWTexture2D"] = new(Category.TextureUav, "Texture2D", "RWTexture2D", true, false),
         ["rocks::shader::ShaderRWTexture2DArray"] = new(Category.TextureUav, "Texture2DArray", "RWTexture2DArray", true, false),
         ["rocks::shader::ShaderRWTexture3D"] = new(Category.TextureUav, "Texture3D", "RWTexture3D", true, false),
@@ -1068,13 +1070,13 @@ internal static class ShaderParameterGenerator
         if (!Descriptors.TryGetValue(descriptorName, out Descriptor? descriptor) || descriptor.Category != info.Category)
         {
             throw new MetadataException($"{member}: '{spelling}' needs a {CategoryText(info.Category)} descriptor of ShaderCore/ShaderResourceTypes.h",
-                "RMC6011", "Use the ShaderTexture*, ShaderBuffer*, ShaderStructuredBuffer*, ShaderByteAddressBuffer and ShaderRW* descriptors that fit " +
+                "RMC6011", "Use the ShaderTexture*, ShaderBuffer*, ShaderStructuredBuffer*, ShaderByteAddressBuffer, ShaderAccelerationStructure and ShaderRW* descriptors that fit " +
                 "the resource member type (ShaderSystem 16.2 SSD59).");
         }
 
-        if (descriptor.Shape == "RawBuffer")
+        if (descriptor.Shape is "RawBuffer" or "AccelerationStructure")
         {
-            return new ResourceEntry { Name = name, Kind = info.Kind, Offset = offset, Shape = "RawBuffer", Declaration = descriptor.Hlsl, Member = name };
+            return new ResourceEntry { Name = name, Kind = info.Kind, Offset = offset, Shape = descriptor.Shape, Declaration = descriptor.Hlsl, Member = name };
         }
 
         // Clang 정규 철자는 기본 템플릿 인자를 생략한다(ShaderTexture2D<> — 원소 ShaderFloat4, 짝 ShaderFilterSampler).

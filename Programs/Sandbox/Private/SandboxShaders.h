@@ -126,6 +126,11 @@ constexpr ShaderTypeDesc DevelopmentOnly(ShaderTypeDesc desc) noexcept {
         Filtered(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,                  \
                              ::rocks::shader::ShaderStageCompute),                                 \
                  Filter);
+#define SANDBOX_COMPUTE_REQUIRES(Variable, File, Entry, Features)                                  \
+    inline constexpr ::rocks::shader::ShaderTypeDesc Variable =                                    \
+        Requiring(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,                 \
+                              ::rocks::shader::ShaderStageCompute),                                \
+                  Features);
 #define SANDBOX_PIXEL_DEV_IF(Variable, File, Entry, Filter)                                        \
     inline constexpr ::rocks::shader::ShaderTypeDesc Variable =                                    \
         DevelopmentOnly(Filtered(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,  \
@@ -143,6 +148,7 @@ constexpr ShaderTypeDesc DevelopmentOnly(ShaderTypeDesc desc) noexcept {
 #undef SANDBOX_PIXEL_REQUIRES
 #undef SANDBOX_PIXEL_REQUIRES_IF
 #undef SANDBOX_COMPUTE_IF
+#undef SANDBOX_COMPUTE_REQUIRES
 
 // 생성 셰이더 파라미터 구조체 self-test 타입이다(Docs/Design/ShaderSystem 16.2절 SSD58 3). 두
 // 단계가 같은 원문을 include하므로 둘 다 표를 가진다(VS에는 쓰는 버퍼가 없어 대조하지 않는다).

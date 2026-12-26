@@ -157,3 +157,4 @@
 - 개정 96(2026-12-26): 7.2절 1항 — 64비트 정수 이미지의 읽기 선언을 `Texture2D<uint2>`로 바꿨다(PixelFormat 개정 10).
 - 개정 97(2026-12-23, 처음 번호 93): 13절 생성물 — 모듈 규칙 `ShaderParameterModule`(생성 HLSL 가상 경로의 모듈 이름, MetaCompiler `--virtual-module`). SandboxSource는 Sandbox와 셰이더 폴더를 나눠 쓰는데 생성 경로가 `/Engine/Generated/SandboxSource/`라 include가 어긋나 self-test가 모든 장치에서 NOT RUN이었다. 시험 `Meta.ShaderParametersGenerateTablesAndHlsl`.
 - 개정 98(2026-12-26): 자원 모양 `AccelerationStructure`와 형식 기능 `ShaderFeatureRayQuery`를 [RayScene 3장](../RayScene/03-ShaderBinding.ko.md)에 정했다. `StorageBufferRead` 종류에 모양 하나를 더하고 layout 판은 그대로다.
+- 개정 99(2026-12-26): 7.2절 14항·11.1절·12.1절 — 개정 98을 구현했다(RayScene RT2). 기능 정의가 하나 늘어 셰이더 너겟 키가 모두 바뀐다.
