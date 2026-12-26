@@ -145,9 +145,11 @@ Result<void> CopyRowIdentity(const MaterialInstanceRow& from, MaterialInstanceRo
 
 MaterialInstanceEditing::MaterialInstanceEditing(Allocator& allocator, EditorPackageSet& packages,
                                                  const MaterialCookCatalog& catalog,
-                                                 EditCommands& commands) noexcept
+                                                 EditCommands& commands,
+                                                 AppliedAssetReader* applied) noexcept
     : allocator_(allocator), packages_(packages), catalog_(catalog), assetCommands_(commands),
-      dependencies_(allocator), memory_(allocator), remembered_(allocator), liveTitle_(allocator) {
+      applied_(applied), dependencies_(allocator, applied), memory_(allocator),
+      remembered_(allocator), liveTitle_(allocator) {
 }
 
 MaterialInstanceEditing::~MaterialInstanceEditing() noexcept {
@@ -317,10 +319,6 @@ void MaterialInstanceEditing::MarkPending(bool rows) noexcept {
     rowsPending_ = rowsPending_ || rows;
     valuesPending_ = true;
     (void)onPending_.ExecuteIfBound();
-}
-
-bool MaterialInstanceEditing::HasUnappliedSource() const noexcept {
-    return dependencies_.HasHeld(isUnapplied_);
 }
 
 bool MaterialInstanceEditing::IsDragging() const noexcept {
@@ -538,7 +536,8 @@ Result<void> MaterialInstanceEditing::WriteInside(const PreparedWrite& write, St
 
 Result<void> MaterialInstanceEditing::MoveOverrides(StringView title, uint64 transaction) noexcept {
     MaterialInstanceRows listed(allocator_);
-    if (auto made = ListMaterialInstanceRows(packages_, catalog_, instance_, listed); !made) {
+    if (auto made = ListMaterialInstanceRows(packages_, catalog_, instance_, listed, applied_);
+        !made) {
         // 새 부모를 읽을 수 없어도 부모는 바꾼다. override는 그대로 남고 창이 원인을 보인다.
         return made.Error() == ErrorCode::OutOfMemory ? Move(made) : Result<void>::Success();
     }
@@ -801,7 +800,7 @@ void MaterialInstanceEditing::Flush() noexcept {
         return;
     }
 
-    if (dependencies_.HasChanges(packages_, isUnapplied_)) {
+    if (dependencies_.HasChanges(packages_)) {
         rowsPending_ = true;
     }
 
@@ -817,7 +816,7 @@ void MaterialInstanceEditing::Flush() noexcept {
 
 bool MaterialInstanceEditing::ReadRows() noexcept {
     MaterialInstanceRows listed(allocator_);
-    const auto made = ListMaterialInstanceRows(packages_, catalog_, instance_, listed);
+    const auto made = ListMaterialInstanceRows(packages_, catalog_, instance_, listed, applied_);
     if (made.Error() == ErrorCode::Busy) {
         return false;
     }
@@ -836,6 +835,8 @@ bool MaterialInstanceEditing::ReadRows() noexcept {
 
     const bool errorChanged = made.Error() != listError_;
     listError_ = made.Error();
+    usesSubsurfaceProfile_ = listed.usesSubsurfaceProfile;
+    usesToonProfile_ = listed.usesToonProfile;
     if (auto read = ReadSettings(); !read) {
         Log::Error(LogEditorMaterial,
                    "The settings of a material instance could not be read ({Error})",
@@ -879,7 +880,7 @@ Result<bool> MaterialInstanceEditing::TakeRows(MaterialInstanceRows& listed) noe
 }
 
 bool MaterialInstanceEditing::ReadValues() noexcept {
-    auto read = ReadMaterialInstanceRowValues(packages_, instance_, document_->Rows());
+    auto read = ReadMaterialInstanceRowValues(packages_, instance_, document_->Rows(), applied_);
     if (read) {
         read = ReadSettings();
     }
@@ -919,11 +920,14 @@ Result<void> MaterialInstanceEditing::ReadSettings() noexcept {
     const auto visited = document_->Visit<MaterialInstanceObject>(
         document_->InheritedSettings(), [&](MaterialInstanceObject& inherited) noexcept {
             // 부모를 읽지 못하면 기본값에 덮은 값을 얹어 보인다. 원인은 ListError가 알린다.
-            if (auto made = ReadInheritedMaterialSettings(packages_, parent, inherited);
+            if (auto made = ReadInheritedMaterialSettings(packages_, parent, inherited, applied_);
                 made.Error() == ErrorCode::OutOfMemory || made.Error() == ErrorCode::Busy) {
                 read = Move(made);
                 return;
             }
+
+            inherited.usesSubsurfaceProfile |= usesSubsurfaceProfile_;
+            inherited.usesToonProfile = usesToonProfile_;
 
             (void)document_->Visit<MaterialInstanceObject>(
                 document_->Settings(), [&](MaterialInstanceObject& shown) noexcept {

@@ -35,6 +35,8 @@ struct GraphNodePrepareArgs;
 
 namespace rocks::editor {
 
+class AppliedAssetReader;
+
 class ShellAssetBrowsing;
 
 // 에셋이 정하는 노드 속성을 채운다(Docs/Design/MaterialEditor 9.2절 MEN7·MEN7a — UE
@@ -62,6 +64,11 @@ public:
         // 고른 에셋을 읽는다(null이면 고른 것이 없다).
         ShellAssetBrowsing* browsing = nullptr;
         const material::MaterialNodeCatalog& catalog;
+        // 다른 창이 적용하지 않은 함수를 적용한 판으로 읽는다(없으면 열린 판 — Docs/Design/
+        // MaterialEditor 15.1절 MED118).
+        AppliedAssetReader* applied = nullptr;
+        // 이 창이 고치는 에셋이다. 늘 열린 판을 읽는다.
+        AssetId edited{};
     };
 
     MaterialNodeAssets(Allocator& allocator, const Sources& sources) noexcept
@@ -104,16 +111,36 @@ public:
     Result<void> CollectSamplerFixes(const nodegraph::GraphReadView& view,
                                      Array<PropertyFix>& out) noexcept;
 
-    // view의 문서가 함수 호출 노드로 부르는 함수를 out에 담는다(먼저 비운다). 같은 함수는 한 번이고
-    // 빈 호출은 뺀다. 속성을 읽지 못하는 노드는 건너뛴다(진단이 알린다). 오류: 할당 실패.
-    Result<void> CollectCalls(const nodegraph::GraphReadView& view, Array<AssetId>& out) noexcept;
+    // 함수 호출 노드 하나다.
+    struct FunctionCall {
+        Guid graph{};
+        Guid node{};
+        AssetId function{};
 
-    // functions를 부르는 노드 가운데 입출력 사본이 함수의 지금 입출력과 다른 노드를 out에
-    // 담는다(먼저 비운다, Docs/Design/MaterialEditor 15.1절 MED110). 읽지 못한 함수는 Warning을 한
-    // 번 남기고 건너뛴다. 오류: 할당 실패.
-    Result<void> CollectCallPinFixes(const nodegraph::GraphReadView& view,
-                                     const Array<AssetId>& functions,
-                                     Array<PropertyFix>& out) noexcept;
+        friend bool operator==(const FunctionCall&, const FunctionCall&) noexcept = default;
+    };
+
+    // view의 문서에 있는 함수 호출 노드를 out에 담는다(먼저 비운다). 함수를 고르지 않은 노드는
+    // 뺀다. 속성을 읽지 못하는 노드는 건너뛴다(진단이 알린다). 오류: 할당 실패.
+    Result<void> CollectCalls(const nodegraph::GraphReadView& view,
+                              Array<FunctionCall>& out) noexcept;
+
+    // 호출 노드 하나를 함수의 지금 입출력과 견준 것이다.
+    struct CallPins {
+        explicit CallPins(Allocator& allocator) noexcept : properties(allocator) {
+        }
+
+        FunctionCall call{};
+        // 함수의 지금 입출력을 가리는 값이다. 함수를 읽지 못했으면 0이다.
+        uint64 signature = 0;
+        // 고친 뒤의 속성 전체다. 사본이 이미 맞거나 함수를 읽지 못했으면 비어 있다.
+        Array<uint8> properties;
+    };
+
+    // functions를 부르는 노드마다 하나씩 out에 담는다(먼저 비운다, Docs/Design/MaterialEditor
+    // 15.1절 MED110). 읽지 못한 함수는 Warning을 한 번 남긴다. 오류: 할당 실패.
+    Result<void> CompareCallPins(const nodegraph::GraphReadView& view,
+                                 const Array<AssetId>& functions, Array<CallPins>& out) noexcept;
 
     // function과, 함수 인스턴스면 그래프를 가진 함수까지의 부모를 out에 담는다(먼저 비운다). 열지
     // 못한 데서 멈춘다. 첫 원소는 늘 function이다. 오류: 할당 실패.
@@ -171,6 +198,9 @@ private:
                            StringView typeName, Array<uint8>& properties) noexcept;
     // node가 함수 호출이면 부르는 함수다(아니면 빈 id).
     Result<AssetId> ReadCalledFunction(const nodegraph::GraphNode& node) noexcept;
+    // out.call의 노드를 함수의 지금 입출력과 견준다. 오류: 함수를 읽지 못함, 노드가 가질 수 없는
+    // 핀, 할당 실패.
+    Result<void> ComparePins(const nodegraph::GraphNode& node, CallPins& out) noexcept;
     Result<AssetId> ReadNodeReference(const material::MaterialNodeDefinition& definition,
                                       StringView field, Span<const uint8> properties) noexcept;
     // asset 패키지를 열고 대표 객체를 돌려준다.

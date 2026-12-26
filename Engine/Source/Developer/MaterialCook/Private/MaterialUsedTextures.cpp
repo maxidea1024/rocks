@@ -81,7 +81,12 @@ Result<ObjectHandle> ChainOverride(const MaterialCookGatherContext& context, Obj
             return Result<ObjectHandle>::Success(texture);
         }
 
-        current = value.parent.Handle();
+        auto parent = FollowMaterialAsset(context.opener, value.parent.Handle());
+        if (!parent) {
+            return Result<ObjectHandle>::Failure(parent.Error());
+        }
+
+        current = parent.Value();
     }
 
     // 상한 안에 루트에 닿지 못했으면 런타임처럼 깨진 사슬이다(남은 override를 조용히 빼지 않는다).
@@ -138,8 +143,8 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
 
     const bool instance = type.Value().IsA(TypeIdOf<MaterialInstance>());
     if (instance) {
-        if (auto resolved =
-                ResolveMaterialStaticVariantInputs(registry, context.access, material, inputs);
+        if (auto resolved = ResolveMaterialStaticVariantInputs(registry, context.access, material,
+                                                               inputs, context.opener);
             !resolved) {
             return Result<bool>::Failure(resolved.Error());
         }

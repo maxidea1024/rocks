@@ -10,12 +10,12 @@
 #include "../NodeTitles/MaterialAssetTitles.h"
 #include "MaterialPlatformShaders.h"
 
-#include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <Material/Material.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
@@ -75,9 +75,11 @@ Result<ObjectHandle> FindMaterialPlatformRoot(Allocator& allocator,
         return RootResult::Success(sources.material);
     }
 
+    uint64 opens = 0;
+    AppliedDependencyOpener opener(sources.packages, opens, sources.applied, sources.edited);
     MaterialStaticVariantInputs inputs(allocator);
     const Result<void> resolved = ResolveMaterialStaticVariantInputs(
-        registry, sources.packages.Access(), sources.material, inputs);
+        registry, sources.packages.Access(), sources.material, inputs, &opener);
     return resolved ? RootResult::Success(inputs.root) : RootResult::Failure(resolved.Error());
 }
 
@@ -129,7 +131,7 @@ Result<void> TranslateMaterialPlatform(Allocator& allocator, const MaterialPlatf
 
     // 연 의존 패키지는 열어 둔다(MaterialDiagnosis와 같다).
     uint64 opens = 0;
-    EditorDependencyOpener opener(sources.packages, opens);
+    AppliedDependencyOpener opener(sources.packages, opens, sources.applied, sources.edited);
     const MaterialCookGatherContext gather{
         .registry = &registry, .access = sources.packages.Access(), .opener = &opener};
     MaterialTranslationPrepared prepared(allocator);

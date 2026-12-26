@@ -44,6 +44,13 @@ public:
         return nullptr;
     }
 
+    // 참조를 handle로 따라갈 때(머티리얼 인스턴스의 부모처럼 Open을 거치지 않는 길) asset 대신 읽을
+    // 객체다. 기본 구현은 asset 그대로다. 에디터는 적용하지 않은 편집이 있는 에셋이면 적용한 판을
+    // 준다(Docs/Design/MaterialEditor 15.1절 MED118). asset은 null이 아니다.
+    virtual Result<ObjectHandle> Substitute(ObjectHandle asset) noexcept {
+        return Result<ObjectHandle>::Success(asset);
+    }
+
 protected:
     ~CookDependencyOpener() = default;
 };

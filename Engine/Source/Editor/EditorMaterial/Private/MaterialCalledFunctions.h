@@ -29,6 +29,7 @@ class NodeTypeRegistry;
 
 namespace rocks::editor {
 
+class AppliedAssetReader;
 class MaterialNodeAssets;
 
 // 머티리얼 그래프를 함수까지 들여다볼 때 쓰는 재료다.
@@ -38,6 +39,8 @@ struct MaterialGraphSources {
     const AssetIndex& index;
     const material::MaterialNodeCatalog& catalog;
     const nodegraph::NodeTypeRegistry& registry;
+    // 적용한 판의 상태를 본다(없으면 열린 판). assets도 같은 판을 읽는다.
+    const AppliedAssetReader* applied = nullptr;
 };
 
 // 머티리얼 그래프가 부르는 함수를 찾아 그 그래프를 읽고, 읽은 함수가 바뀌었는지를 안다
@@ -88,6 +91,7 @@ private:
                                  Array<AssetId>& out) const noexcept;
     Result<void> ReadGraph(AssetId function, const Reader& reader, bool& opened) noexcept;
     Result<void> Track(AssetId asset) noexcept;
+    EditorPackageStamp Stamp(AssetId asset) const noexcept;
 
     Allocator& allocator_;
     MaterialGraphSources sources_;

@@ -60,7 +60,8 @@ void TakeUserSceneTextureOutput(material::MaterialPostProcessTraits& traits,
 Result<bool> ResolveMaterialPostProcess(ObjectRegistry& registry, const ObjectAccessContext& access,
                                         ObjectHandle material,
                                         material::MaterialPostProcessTraits& traits,
-                                        Array<UserSceneTextureOverride>& overrides) noexcept {
+                                        Array<UserSceneTextureOverride>& overrides,
+                                        const MaterialRootSubstitute& substitute) noexcept {
     using material::BlendableLocation;
     using BoolResult = Result<bool>;
     traits = material::MaterialPostProcessTraits{};
@@ -71,7 +72,7 @@ Result<bool> ResolveMaterialPostProcess(ObjectRegistry& registry, const ObjectAc
 
     Optional<BlendableLocation> location;
     Optional<int32> priority;
-    ObjectHandle current = material;
+    ObjectHandle current = substitute.Follow(material);
     for (usize step = 0; step < MaxMaterialInstanceChain; ++step) {
         if (current.IsNull()) {
             return BoolResult::Failure(ErrorCode::NotFound);
@@ -129,7 +130,7 @@ Result<bool> ResolveMaterialPostProcess(ObjectRegistry& registry, const ObjectAc
             return BoolResult::Failure(appended.Error());
         }
 
-        current = value.Value()->parent.Handle();
+        current = substitute.Follow(value.Value()->parent.Handle());
     }
 
     return BoolResult::Failure(ErrorCode::CorruptData);

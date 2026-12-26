@@ -18,6 +18,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <ShaderCompiler/DevelopmentShaderStatistics.h>
@@ -53,7 +54,8 @@ MaterialInstanceWindow::BuildPlatformStats(const MaterialInstanceWindowArgs& arg
                         .index = assets_->Service().Index(),
                         .catalog = *args.catalog,
                         .material = instance_,
-                        .platforms = args.platforms},
+                        .platforms = args.platforms,
+                        .applied = args.editor->appliedEdits},
         .choice = *args.platformChoice,
         .table = shader::DevelopmentShaderStatistics(),
         .readName = Delegate<Result<void>(String&)>::CreateLambda([this](String& out) noexcept {

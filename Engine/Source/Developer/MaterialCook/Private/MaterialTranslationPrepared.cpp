@@ -63,8 +63,8 @@ Result<void> MaterialTranslationPrepared::Prepare(const MaterialCookGatherContex
     // 대표 에셋은 Material 또는 MaterialInstance다(쿠킹 처리기와 같은 판정 — 12.9절 MS6b 8항).
     ObjectHandle root = asset;
     if (type.Value().IsA(TypeIdOf<MaterialInstance>())) {
-        if (auto resolved =
-                ResolveMaterialStaticVariantInputs(registry, context.access, asset, variant_);
+        if (auto resolved = ResolveMaterialStaticVariantInputs(registry, context.access, asset,
+                                                               variant_, context.opener);
             !resolved) {
             return resolved;
         }

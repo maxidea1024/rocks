@@ -10,11 +10,11 @@
 #include "../Preview/MaterialEditorPreferences.h"
 #include "MaterialNodePicture.h"
 
-#include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialReferenceTables.h>
@@ -80,8 +80,8 @@ struct MaterialNodePreviews::Drawing {
 
 MaterialNodePreviews::MaterialNodePreviews(Allocator& allocator, Args&& args) noexcept
     : allocator_(allocator), args_(Move(args)), formatId_(allocator),
-      textures_(allocator, args_.textures), changes_(allocator), dependencies_(allocator),
-      states_(allocator) {
+      textures_(allocator, args_.textures), changes_(allocator),
+      dependencies_(allocator, args_.applied), states_(allocator) {
 }
 
 MaterialNodePreviews::~MaterialNodePreviews() noexcept {
@@ -568,7 +568,7 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
 
     // 연 의존 패키지는 열어 둔다(MaterialDiagnosis와 같다).
     uint64 opens = 0;
-    EditorDependencyOpener opener(args_.packages, opens);
+    AppliedDependencyOpener opener(args_.packages, opens, args_.applied, args_.edited);
     const MaterialCookGatherContext gather{
         .registry = &registry, .access = args_.packages.Access(), .opener = &opener};
     const uint64 started = platform::MonotonicTicks();

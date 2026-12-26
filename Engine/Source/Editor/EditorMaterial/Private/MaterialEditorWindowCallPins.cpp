@@ -34,18 +34,14 @@ constexpr TextLiteral MaterialCallPinsUpdatedText =
 Result<void> MaterialEditorWindow::BuildCallPins(const MaterialEditorWindowArgs& args) noexcept {
     auto pins = UniquePtr<MaterialCallPins>::TryMake(
         allocator_, allocator_,
-        MaterialCallPins::Sources{.packages = assets_->Packages(), .assets = *nodeAssets_});
+        MaterialCallPins::Sources{.packages = assets_->Packages(),
+                                  .assets = *nodeAssets_,
+                                  .applied = args.editor->appliedEdits});
     if (!pins) {
         return Result<void>::Failure(pins.Error());
     }
 
     callPins_ = Move(pins.Value());
-    if (const ShellAppliedEdits* applied = args.editor->appliedEdits; applied != nullptr) {
-        // 이 창이 고치는 에셋은 자기를 부를 수 없으므로 여기에 오지 않는다.
-        callPins_->SetUnappliedCheck(MaterialCallPins::UnappliedCheck::CreateLambda(
-            [applied](AssetId asset) noexcept { return applied->HasUnapplied(asset); }));
-    }
-
     hostWindow_ = args.editor->window;
     return Result<void>::Success();
 }

@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
+#include <Material/MaterialRootSubstitute.h>
 #include <Material/UserSceneTextureOverride.h>
 #include <MaterialSchema/MaterialPostProcessTraits.h>
 #include <Object/ObjectHandle.h>
@@ -31,12 +32,15 @@ class ObjectRegistry;
 //   auto post = ResolveMaterialPostProcess(registry, access, material, traits, names);
 //   desc.postProcess = post && post.Value() ? &traits : nullptr;
 //
+// substitute가 있으면 루트를 바꿔 읽는다(MaterialRootSubstitute).
+//
 // 오류: material이 null이면 InvalidArgument, Material·MaterialInstance가 아니면 TypeMismatch, 부모
 // 없는 인스턴스는 NotFound, 사슬이 MaxMaterialInstanceChain을 넘으면 CorruptData, 객체를 열지 못함
 // (Resolve의 오류), 할당 실패. 실패하면 traits·overrides의 내용은 정해지지 않는다.
 ROCKS_MATERIAL_API Result<bool>
 ResolveMaterialPostProcess(ObjectRegistry& registry, const ObjectAccessContext& access,
                            ObjectHandle material, material::MaterialPostProcessTraits& traits,
-                           Array<UserSceneTextureOverride>& overrides) noexcept;
+                           Array<UserSceneTextureOverride>& overrides,
+                           const MaterialRootSubstitute& substitute = {}) noexcept;
 
 } // namespace rocks

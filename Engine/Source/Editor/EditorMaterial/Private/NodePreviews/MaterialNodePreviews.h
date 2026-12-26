@@ -44,6 +44,7 @@ class UiRenderer;
 
 namespace rocks::editor {
 
+class AppliedAssetReader;
 class MaterialEditorPreferences;
 class MaterialNodePicture;
 
@@ -85,6 +86,10 @@ public:
         MaterialNodePreviewBundles& bundles;
         SharedPtr<MaterialNodeTextureAccess> textures;
         MaterialEditorPreferences& preferences;
+        // 다른 창이 적용하지 않은 에셋을 적용한 판으로 읽는다(없으면 열린 판).
+        AppliedAssetReader* applied = nullptr;
+        // 이 창이 고치는 에셋이다. 늘 열린 판을 읽는다.
+        AssetId edited{};
     };
 
     MaterialNodePreviews(Allocator& allocator, Args&& args) noexcept;

@@ -7,6 +7,7 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 
@@ -374,7 +375,9 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         MaterialNodeAssets::Sources{.packages = packages,
                                     .index = editor.details.assets->Service().Index(),
                                     .browsing = editor.details.browsing,
-                                    .catalog = *args.nodes});
+                                    .catalog = *args.nodes,
+                                    .applied = editor.appliedEdits,
+                                    .edited = asset_});
     if (!nodeAssets) {
         pins.Value()->Stop();
         (void)canvas.Value()->SetModel({});

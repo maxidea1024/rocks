@@ -133,7 +133,8 @@ Result<void> MaterialInstanceWindow::Build(MaterialInstanceWindowArgs&& args) no
 Result<void> MaterialInstanceWindow::BuildDetails(const MaterialInstanceWindowArgs& args) noexcept {
     const AssetEditorArgs& editor = *args.editor;
     auto editing = UniquePtr<MaterialInstanceEditing>::TryMake(
-        allocator_, allocator_, assets_->Packages(), *args.catalog, *editor.details.commands);
+        allocator_, allocator_, assets_->Packages(), *args.catalog, *editor.details.commands,
+        editor.appliedEdits);
     if (!editing) {
         return Result<void>::Failure(editing.Error());
     }
@@ -147,10 +148,6 @@ Result<void> MaterialInstanceWindow::BuildDetails(const MaterialInstanceWindowAr
     MaterialInstanceWindow* self = this;
     editing_->SetOnRejected(MaterialInstanceEditing::RejectedHandler::CreateLambda(
         [self](StringView title, ErrorCode error) noexcept { self->ShowRejected(title, error); }));
-    if (const ShellAppliedEdits* applied = editor.appliedEdits; applied != nullptr) {
-        editing_->SetUnappliedCheck(MaterialInstanceEditing::UnappliedCheck::CreateLambda(
-            [applied](AssetId asset) noexcept { return applied->HasUnapplied(asset); }));
-    }
 
     auto details = SharedPtr<MaterialInstanceDetails>::TryMake(allocator_, allocator_);
     if (!details) {

@@ -647,7 +647,12 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
         }
 
         instances[instanceCount++] = source;
-        source = pointer.Value()->parent.Handle();
+        auto parent = FollowMaterialAsset(context.opener, pointer.Value()->parent.Handle());
+        if (!parent) {
+            return Result<void>::Failure(parent.Error());
+        }
+
+        source = parent.Value();
 #else
         source = ObjectHandle{};
 #endif

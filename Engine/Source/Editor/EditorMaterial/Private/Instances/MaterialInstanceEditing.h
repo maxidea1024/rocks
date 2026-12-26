@@ -31,6 +31,7 @@ class MaterialCookCatalog;
 
 namespace rocks::editor {
 
+class AppliedAssetReader;
 struct MaterialInstanceRows;
 
 // 머티리얼 인스턴스를 속성처럼 고치게 한다(Docs/Design/MaterialEditor 15.5절). 인스턴스는 덮은
@@ -66,11 +67,12 @@ public:
     using ChangeHandler = Delegate<void()>;
     // 쓰지 못한 편집의 이름과 원인이다. 부모가 자기 자신이나 자기 자식이면 CycleDetected다.
     using RejectedHandler = Delegate<void(StringView title, ErrorCode error)>;
-    // 에셋에 적용하지 않은 편집이 있는가다.
-    using UnappliedCheck = Delegate<bool(AssetId)>;
 
+    // applied가 있으면 다른 창이 적용하지 않은 머티리얼과 함수를 적용한 판으로 읽는다. 적용하면
+    // 줄을 다시 만든다(Docs/Design/MaterialEditor 15.1절 MED118). 이 객체보다 오래 산다.
     MaterialInstanceEditing(Allocator& allocator, EditorPackageSet& packages,
-                            const MaterialCookCatalog& catalog, EditCommands& commands) noexcept;
+                            const MaterialCookCatalog& catalog, EditCommands& commands,
+                            AppliedAssetReader* applied = nullptr) noexcept;
     ~MaterialInstanceEditing() noexcept override;
 
     MaterialInstanceEditing(const MaterialInstanceEditing&) = delete;
@@ -120,10 +122,6 @@ public:
     // 값을 끄는 중인가다.
     bool IsDragging() const noexcept;
 
-    // 부모 사슬, 루트, 부르는 함수 가운데 적용하지 않은 편집이 있는 것이 있는가다
-    // (SetUnappliedCheck). 그동안 그 그래프는 화면의 것보다 앞선다.
-    bool HasUnappliedSource() const noexcept;
-
     // 덮지 않은 속성도 보이는가다(MaterialInstanceObject::showInherited).
     void SetShowInherited(bool showInherited) noexcept;
 
@@ -143,12 +141,6 @@ public:
 
     void SetOnRejected(RejectedHandler&& handler) noexcept {
         onRejected_ = Move(handler);
-    }
-
-    // 부모나 함수에 적용하지 않은 편집이 있는 동안에는 그 변경으로 줄을 다시 만들지 않는다.
-    // 적용한 뒤 한 번 만든다.
-    void SetUnappliedCheck(UnappliedCheck&& check) noexcept {
-        isUnapplied_ = Move(check);
     }
 
     // target의 값이 부모의 값과 다른지다. 덮지 않은 값과 부모 참조는 거짓이다.
@@ -244,6 +236,7 @@ private:
     EditorPackageSet& packages_;
     const MaterialCookCatalog& catalog_;
     EditCommands& assetCommands_;
+    AppliedAssetReader* applied_;
     // 에셋 문서다.
     EditDocument* owner_ = nullptr;
     ObjectHandle instance_{};
@@ -257,6 +250,9 @@ private:
     MaterialSettingMemory memory_;
     Array<RememberedValue> remembered_;
     usize unknownOverrides_ = 0;
+    // 지금 그래프가 profile을 쓰는가다(줄을 만들 때 함께 읽는다).
+    bool usesSubsurfaceProfile_ = false;
+    bool usesToonProfile_ = false;
     ErrorCode listError_ = ErrorCode::None;
     uint64 revision_ = 1;
     // 자기 편집을 쓰는 중이다(그 통지는 다시 만들 까닭이 아니다).
@@ -275,7 +271,6 @@ private:
     ChangeHandler onPending_{};
     ChangeHandler onRowsChanged_{};
     RejectedHandler onRejected_{};
-    UnappliedCheck isUnapplied_{};
 };
 
 } // namespace rocks::editor

@@ -6,6 +6,10 @@
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <Material/MaterialInstanceParameters.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
@@ -38,6 +42,38 @@ Result<ObjectHandle> OpenMaterialAsset(EditorPackageSet& packages, AssetId id) n
     }
 
     return packages.Registry().FindChild(packages.Access(), package.Value(), StringView());
+}
+
+Result<MaterialRootSubstitute> FindAppliedMaterialRoot(EditorPackageSet& packages,
+                                                       AppliedAssetReader* applied,
+                                                       ObjectHandle material) noexcept {
+    using Outcome = Result<MaterialRootSubstitute>;
+    if (applied == nullptr || material.IsNull()) {
+        return Outcome::Success(MaterialRootSubstitute{});
+    }
+
+    ObjectRegistry& registry = packages.Registry();
+    ObjectHandle root = material;
+    for (usize step = 0; step < MaxMaterialInstanceChain; ++step) {
+        auto lease = registry.Resolve<MaterialInstance>(packages.Access(), root);
+        auto instance =
+            lease ? lease.Value().Get() : Result<MaterialInstance*>::Failure(lease.Error());
+        if (!instance) {
+            break;
+        }
+
+        root = instance.Value()->parent.Handle();
+    }
+
+    if (root.IsNull()) {
+        return Outcome::Success(MaterialRootSubstitute{});
+    }
+
+    uint64 opens = 0;
+    AppliedDependencyOpener opener(packages, opens, applied, AssetId{});
+    auto read = opener.Substitute(root);
+    return read ? Outcome::Success(MaterialRootSubstitute{.from = root, .to = read.Value()})
+                : Outcome::Failure(read.Error());
 }
 
 } // namespace rocks::editor

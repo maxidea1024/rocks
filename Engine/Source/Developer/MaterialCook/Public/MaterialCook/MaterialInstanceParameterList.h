@@ -46,11 +46,13 @@ ROCKS_MATERIALCOOK_API Result<bool> FindMaterialParameterOverride(
 
 // asset에서 parameter가 갖는 값이다. asset이 인스턴스면 자기부터 루트까지 처음 만난 override이고,
 // 없으면 기본값이다. 인스턴스의 부모를 주면 부모의 값이 된다. 텍스처를 None으로 덮은 것은
-// 건너뛴다. 스레드: Registry 소유 스레드 전용이다. 오류: 부모가 없으면 NotFound, 사슬이 너무 길면
-// CorruptData, FindMaterialParameterOverride와 같은 오류.
+// 건너뛴다. opener가 있으면 부모마다 그것이 정한 판을 읽는다(FollowMaterialAsset — asset 자신은
+// 준 그대로다). 스레드: Registry 소유 스레드 전용이다. 오류: 부모가 없으면 NotFound, 사슬이 너무
+// 길면 CorruptData, FindMaterialParameterOverride와 같은 오류.
 ROCKS_MATERIALCOOK_API Result<void>
 ReadMaterialParameterValue(ObjectRegistry& registry, const ObjectAccessContext& access,
                            ObjectHandle asset, const MaterialInstanceParameter& parameter,
-                           MaterialParameterValue& out) noexcept;
+                           MaterialParameterValue& out,
+                           CookDependencyOpener* opener = nullptr) noexcept;
 
 } // namespace rocks

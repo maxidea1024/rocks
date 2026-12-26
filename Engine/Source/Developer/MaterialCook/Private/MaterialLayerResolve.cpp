@@ -12,6 +12,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
+#include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
@@ -349,7 +350,8 @@ bool SameMaterialLayerStacks(Span<const material::MaterialLayerOverride> left,
 
 Result<bool> ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAccessContext& access,
                                        ObjectHandle material,
-                                       Array<material::MaterialLayerOverride>& out) noexcept {
+                                       Array<material::MaterialLayerOverride>& out,
+                                       CookDependencyOpener* opener) noexcept {
     out.Clear();
     if (material.IsNull()) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
@@ -358,6 +360,7 @@ Result<bool> ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAcc
 #if !ROCKS_WITH_EDITOR_DATA
     (void)registry;
     (void)access;
+    (void)opener;
     return Result<bool>::Success(false);
 #else
     // 잎 → 루트 인스턴스다.
@@ -394,7 +397,12 @@ Result<bool> ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAcc
         }
 
         chain[depth++] = current;
-        current = value.Value()->parent.Handle();
+        auto parent = FollowMaterialAsset(opener, value.Value()->parent.Handle());
+        if (!parent) {
+            return Result<bool>::Failure(parent.Error());
+        }
+
+        current = parent.Value();
     }
 
     {

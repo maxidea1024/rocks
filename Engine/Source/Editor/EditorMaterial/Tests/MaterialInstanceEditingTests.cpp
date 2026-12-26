@@ -491,29 +491,68 @@ TEST(MaterialInstanceEditing_TextureRow) {
     }));
 }
 
-// 부모에 적용하지 않은 편집이 있는 동안에는 그대로 둔다. 적용하면 새 값이 보인다.
-TEST(MaterialInstanceEditing_HoldsUnappliedParents) {
+// 다른 창이 고치고 적용하지 않은 부모는 적용한 판으로 읽는다. 적용하면 새 값이 보인다.
+TEST(MaterialInstanceEditing_ReadsAppliedParents) {
     MaterialInstanceBench bench;
     REQUIRE(bench.ok);
-    REQUIRE(bench.Start());
-    bool isUnapplied = true;
-    bench.instances->SetUnappliedCheck(MaterialInstanceEditing::UnappliedCheck::CreateLambda(
-        [&isUnapplied](AssetId asset) noexcept {
-            return isUnapplied && asset == FixedId(ParentInstanceId);
-        }));
+    ObjectRegistry& registry = bench.set->Registry();
+    const ObjectHandle applied = bench.applied.Hold(*bench.set, FixedId(ParentInstanceId),
+                                                    GeneratedType<MaterialInstance>::Id());
+    REQUIRE(!applied.IsNull());
+    REQUIRE(WithBorrow<MaterialInstance>(registry, applied, [&](MaterialInstance& copy) noexcept {
+        return registry
+            .SetReference(bench.set->Access(), applied, copy.parent,
+                          RepresentativeOf(*bench.set, BaseMaterialId))
+            .IsOk();
+    }));
     REQUIRE(bench.With(ParentInstanceId, [](MaterialInstance& value) noexcept {
         value.scalarOverrides[0].value = EditedGloss;
         return true;
     }));
     REQUIRE(bench.set->MarkDirty(FixedId(ParentInstanceId)));
-    const usize gloss = bench.RowOf("Gloss");
+    // 적용한 판은 Gloss를 덮지 않는다.
+    REQUIRE(bench.Start());
+    CHECK(bench.Shows(bench.RowOf("Gloss"), false, BaseGloss));
     bench.instances->Flush();
-    CHECK(bench.Shows(gloss, false, ParentGloss));
-    CHECK(bench.instances->HasUnappliedSource());
-    isUnapplied = false;
-    CHECK(!bench.instances->HasUnappliedSource());
+    CHECK(!bench.instances->HasPending());
+
+    bench.applied.Release();
     bench.instances->Flush();
     CHECK(bench.Shows(bench.RowOf("Gloss"), false, EditedGloss));
+}
+
+// 루트 머티리얼도 그렇다. 속성과 후처리 줄이 적용한 판의 것이다.
+TEST(MaterialInstanceEditing_ReadsTheAppliedRoot) {
+    MaterialInstanceBench bench;
+    REQUIRE(bench.ok);
+    const auto edit = [](Material& material) noexcept {
+        material.traits.domain = MaterialDomain::PostProcess;
+        material.lightBakeSettings.diffuseBoost = 3.0f;
+        return true;
+    };
+    const ObjectHandle applied =
+        bench.applied.Hold(*bench.set, FixedId(BaseMaterialId), GeneratedType<Material>::Id());
+    REQUIRE(!applied.IsNull());
+    REQUIRE(WithBorrow<Material>(bench.set->Registry(), applied, [&](Material& copy) noexcept {
+        return editor::FillNewMaterialGraph(bench.catalog.Registry(), copy.graph, copy.layout) &&
+               bench.AddScalar(copy, "Applied", GlossParameter, NextGloss);
+    }));
+    REQUIRE(WithBorrow<Material>(bench.set->Registry(),
+                                 RepresentativeOf(*bench.set, BaseMaterialId), edit));
+    REQUIRE(bench.set->MarkDirty(FixedId(BaseMaterialId)));
+    REQUIRE(bench.Start());
+    CHECK(bench.RowOf("Applied") != IndexNone && bench.RowOf("Gloss") == IndexNone);
+    CHECK(bench.ShowSettings([](MaterialInstanceObject& shown) noexcept {
+        return !shown.isPostProcess &&
+               shown.diffuseBoost == MaterialLightBakeSettings{}.diffuseBoost;
+    }));
+
+    bench.applied.Release();
+    bench.instances->Flush();
+    CHECK(bench.RowOf("Applied") == IndexNone && bench.RowOf("Gloss") != IndexNone);
+    CHECK(bench.ShowSettings([](MaterialInstanceObject& shown) noexcept {
+        return shown.isPostProcess && shown.diffuseBoost == 3.0f;
+    }));
 }
 
 } // namespace material_instance_test

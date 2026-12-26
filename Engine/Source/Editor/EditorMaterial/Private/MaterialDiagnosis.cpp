@@ -7,11 +7,11 @@
 #include "MaterialDiagnosticPlace.h"
 #include "NodeTitles/MaterialAssetTitles.h"
 
-#include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCompiler/MaterialConstants.h>
@@ -64,7 +64,8 @@ ContentHash HashNodeProperties(const MaterialTranslationPrepared& prepared) noex
 
 MaterialDiagnosis::MaterialDiagnosis(Allocator& allocator, const Sources& sources) noexcept
     : allocator_(allocator), sources_(sources), translated_(allocator), view_(allocator),
-      found_(allocator), marks_(allocator), reported_(allocator), dependencies_(allocator) {
+      found_(allocator), marks_(allocator), reported_(allocator),
+      dependencies_(allocator, sources.applied) {
 }
 
 MaterialDiagnosis::~MaterialDiagnosis() noexcept = default;
@@ -169,13 +170,31 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Present() noexcept {
     return ChangeResult::Success(change);
 }
 
+Result<ObjectHandle> MaterialDiagnosis::OpenRoot() const noexcept {
+    // 번역한 뒤에 적용하면 그때 읽은 임시 판이 사라지므로 객체를 기억하지 않고 다시 연다.
+    uint64 opens = 0;
+    AppliedDependencyOpener opener(sources_.packages, opens, sources_.applied, sources_.edited);
+    auto package = opener.Open(asset_, nullptr);
+    if (!package) {
+        return package;
+    }
+
+    return sources_.packages.Registry().FindChild(sources_.packages.Access(), package.Value(),
+                                                  StringView());
+}
+
 Result<void> MaterialDiagnosis::RefreshTitles(Findings& findings) const noexcept {
     if (findings.titles.IsEmpty()) {
         return Result<void>::Success();
     }
 
     ObjectRegistry& registry = sources_.packages.Registry();
-    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), root_);
+    auto root = OpenRoot();
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), root.Value());
     auto material = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
     if (!material) {
         return Result<void>::Failure(material.Error());
@@ -282,7 +301,12 @@ Result<void> MaterialDiagnosis::AddShaderErrors(const Findings& translated,
                                                 Span<const MaterialErrorLine> errors,
                                                 Findings& out) const noexcept {
     ObjectRegistry& registry = sources_.packages.Registry();
-    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), root_);
+    auto root = OpenRoot();
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), root.Value());
     auto material = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
     if (!material) {
         return Result<void>::Failure(material.Error());
@@ -372,7 +396,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
 
     // 연 의존 패키지는 열어 둔다. 닫으면 편집할 때마다 다시 읽는다.
     uint64 opens = 0;
-    EditorDependencyOpener opener(sources_.packages, opens);
+    AppliedDependencyOpener opener(sources_.packages, opens, sources_.applied, sources_.edited);
     const MaterialCookGatherContext gather{
         .registry = &registry, .access = access, .opener = &opener};
     // 머티리얼 읽기 borrow를 쥐므로 이 함수 안에서 끝낸다.
@@ -386,7 +410,6 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
     }
 
     asset_ = prepared.RootId();
-    root_ = prepared.RootObject();
     const nodegraph::GraphDocument& document = prepared.Root()->graph;
     if (!HasMaterialOutput(document, *names)) {
         // 번역기는 이 경우를 내부 오류와 구별하지 않으므로 먼저 본다.

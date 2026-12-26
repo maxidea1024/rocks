@@ -8,6 +8,7 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <EditorMaterial/MaterialInstanceObject.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -136,7 +137,8 @@ struct EffectiveMaterial {
 
 // 사슬에서 처음 만난 Polyte 대체 머티리얼이다(없음으로 덮은 것도 만난 것이다).
 Result<AssetId> FindPolyteMaterial(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle asset) noexcept {
+                                   ObjectHandle asset,
+                                   const MaterialRootSubstitute& substitute) noexcept {
     ObjectHandle current = asset;
     for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
         if (auto root = registry.Resolve<Material>(access, current)) {
@@ -160,14 +162,15 @@ Result<AssetId> FindPolyteMaterial(ObjectRegistry& registry, const ObjectAccessC
             return Result<AssetId>::Success(instance.Value()->virtualizedGeometryOverride->assetId);
         }
 
-        current = instance.Value()->parent.Handle();
+        current = substitute.Follow(instance.Value()->parent.Handle());
     }
 
     return Result<AssetId>::Failure(ErrorCode::CorruptData);
 }
 
 Result<void> ReadEffectiveMaterial(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle asset, EffectiveMaterial& out) noexcept {
+                                   ObjectHandle asset, const MaterialRootSubstitute& substitute,
+                                   CookDependencyOpener& opener, EffectiveMaterial& out) noexcept {
     if (auto root = registry.Resolve<Material>(access, asset)) {
         auto pointer = root.Value().Get();
         if (!pointer) {
@@ -178,7 +181,8 @@ Result<void> ReadEffectiveMaterial(ObjectRegistry& registry, const ObjectAccessC
     } else {
         SystemAllocator scratch;
         MaterialStaticVariantInputs inputs(scratch);
-        if (auto resolved = ResolveMaterialStaticVariantInputs(registry, access, asset, inputs);
+        if (auto resolved =
+                ResolveMaterialStaticVariantInputs(registry, access, asset, inputs, &opener);
             !resolved) {
             return resolved;
         }
@@ -186,7 +190,7 @@ Result<void> ReadEffectiveMaterial(ObjectRegistry& registry, const ObjectAccessC
         out.traits = inputs.traits;
     }
 
-    auto polyte = FindPolyteMaterial(registry, access, asset);
+    auto polyte = FindPolyteMaterial(registry, access, asset, substitute);
     if (!polyte) {
         return Result<void>::Failure(polyte.Error());
     }
@@ -212,12 +216,22 @@ Result<void> CopyReference(EditorPackageSet& packages, const Result<ObjectHandle
     return Result<void>::Success();
 }
 
-Result<void> ReadInherited(EditorPackageSet& packages, ObjectHandle parent,
-                           MaterialInstanceObject& out) noexcept {
+Result<void> ReadInherited(EditorPackageSet& packages, AppliedAssetReader* applied,
+                           ObjectHandle asset, MaterialInstanceObject& out) noexcept {
     ObjectRegistry& registry = packages.Registry();
     const ObjectAccessContext access = packages.Access();
+    auto root = FindAppliedMaterialRoot(packages, applied, asset);
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    const MaterialRootSubstitute& substitute = root.Value();
+    const ObjectHandle parent = substitute.Follow(asset);
+    uint64 opens = 0;
+    AppliedDependencyOpener opener(packages, opens, applied, AssetId{});
     EffectiveMaterial effective;
-    if (auto read = ReadEffectiveMaterial(registry, access, parent, effective); !read) {
+    if (auto read = ReadEffectiveMaterial(registry, access, parent, substitute, opener, effective);
+        !read) {
         return read;
     }
 
@@ -225,7 +239,7 @@ Result<void> ReadInherited(EditorPackageSet& packages, ObjectHandle parent,
     out.polyteMaterial.assetId = effective.polyteMaterial;
     out.isPostProcess = effective.traits.domain == MaterialDomain::PostProcess;
     out.usesRefraction = material::UsesDistortion(effective.traits);
-    auto light = ResolveMaterialLightBakeSettings(registry, access, parent);
+    auto light = ResolveMaterialLightBakeSettings(registry, access, parent, substitute);
     if (!light) {
         return Result<void>::Failure(light.Error());
     }
@@ -235,7 +249,8 @@ Result<void> ReadInherited(EditorPackageSet& packages, ObjectHandle parent,
     out.diffuseBoost = light.Value().diffuseBoost;
     out.exportResolutionScale = light.Value().exportResolutionScale;
     Result<void> copied = CopyReference(
-        packages, ResolveMaterialPhysicalMaterial(registry, access, parent), out.physicalMaterial);
+        packages, ResolveMaterialPhysicalMaterial(registry, access, parent, substitute),
+        out.physicalMaterial);
     if (copied) {
         copied = CopyReference(packages,
                                ResolveMaterialSubsurfaceProfileOverride(registry, access, parent),
@@ -252,21 +267,14 @@ Result<void> ReadInherited(EditorPackageSet& packages, ObjectHandle parent,
         return copied;
     }
 
-    SystemAllocator scratch;
-    MaterialReferenceTables tables(scratch);
-    if (auto resolved = ResolveMaterialReferenceTables(registry, access, parent, tables);
-        !resolved) {
-        return resolved;
-    }
-
-    out.usesSubsurfaceProfile =
-        !tables.subsurfaceProfiles.IsEmpty() || UsesProfileShading(effective.traits.shadingModel);
-    out.usesToonProfile = !tables.toonProfiles.IsEmpty();
+    // 그래프의 profile은 부르는 쪽이 더한다(저장된 참조 표는 함수가 바뀐 뒤 뒤처질 수 있다).
+    out.usesSubsurfaceProfile = UsesProfileShading(effective.traits.shadingModel);
     if (out.isPostProcess) {
+        SystemAllocator scratch;
         // ReplacingTonemapper는 덮어도 벗어날 수 없다. 렌더가 쓰는 값과 같게 읽는다.
         material::MaterialPostProcessTraits traits;
         Array<UserSceneTextureOverride> names(scratch);
-        auto post = ResolveMaterialPostProcess(registry, access, parent, traits, names);
+        auto post = ResolveMaterialPostProcess(registry, access, parent, traits, names, substitute);
         if (!post) {
             return Result<void>::Failure(post.Error());
         }
@@ -334,13 +342,14 @@ Result<bool> StoreReference(ObjectRegistry& registry, const ObjectAccessContext&
 } // namespace
 
 Result<void> ReadInheritedMaterialSettings(EditorPackageSet& packages, ObjectHandle parent,
-                                           MaterialInstanceObject& out) noexcept {
+                                           MaterialInstanceObject& out,
+                                           AppliedAssetReader* applied) noexcept {
     ClearInherited(out);
     if (parent.IsNull()) {
         return Result<void>::Success();
     }
 
-    auto read = ReadInherited(packages, parent, out);
+    auto read = ReadInherited(packages, applied, parent, out);
     if (!read) {
         ClearInherited(out);
     }

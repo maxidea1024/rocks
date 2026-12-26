@@ -7,6 +7,7 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <Material/MaterialInstanceParameters.h>
+#include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/ParameterKey.h>
@@ -26,12 +27,20 @@ struct ParentChain {
 };
 
 Result<void> BuildParents(ObjectRegistry& registry, const ObjectAccessContext& access,
-                          ObjectHandle parent, AssetId self, ParentChain& out) noexcept {
+                          ObjectHandle parent, AssetId self, CookDependencyOpener* opener,
+                          ParentChain& out) noexcept {
     ObjectHandle current = parent;
     for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
         if (current.IsNull()) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
+
+        auto followed = FollowMaterialAsset(opener, current);
+        if (!followed) {
+            return Result<void>::Failure(followed.Error());
+        }
+
+        current = followed.Value();
 
         if (auto root = registry.Resolve<Material>(access, current)) {
             out.root = current;
@@ -183,7 +192,8 @@ Result<void> AddStatics(const MaterialInstance& from,
 Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
                                                 const ObjectAccessContext& access,
                                                 ObjectHandle instance,
-                                                MaterialStaticVariantInputs& out) noexcept {
+                                                MaterialStaticVariantInputs& out,
+                                                CookDependencyOpener* opener) noexcept {
     out.root = ObjectHandle{};
     out.traits = material::MaterialTraitsDesc{};
     out.statics.Clear();
@@ -212,7 +222,7 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
         }
 
         if (auto built = BuildParents(registry, access, value.Value()->parent.Handle(),
-                                      value.Value()->Id(), parents);
+                                      value.Value()->Id(), opener, parents);
             !built) {
             return built;
         }
@@ -274,14 +284,14 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
     }
 
     // 유효 레이어 스택과 루트 기본 목록과 다른가다(12.10절 MS7a 1·3항).
-    auto layered = ResolveMaterialLayerStack(registry, access, instance, out.layers);
+    auto layered = ResolveMaterialLayerStack(registry, access, instance, out.layers, opener);
     if (!layered) {
         return Result<void>::Failure(layered.Error());
     }
 
     if (layered.Value()) {
         Array<material::MaterialLayerOverride> rootLayers(out.layers.GetAllocator());
-        auto rooted = ResolveMaterialLayerStack(registry, access, parents.root, rootLayers);
+        auto rooted = ResolveMaterialLayerStack(registry, access, parents.root, rootLayers, opener);
         if (!rooted) {
             return Result<void>::Failure(rooted.Error());
         }
@@ -315,7 +325,8 @@ Result<bool> IsMaterialStaticVariant(ObjectRegistry& registry, const ObjectAcces
 
     // 사슬 끝에 루트가 있어야 한다(없으면 NotFound — 처리기는 변형이 아닌 것으로 쓴다).
     ParentChain chain;
-    if (auto built = BuildParents(registry, access, self.parent.Handle(), self.Id(), chain);
+    if (auto built =
+            BuildParents(registry, access, self.parent.Handle(), self.Id(), nullptr, chain);
         !built) {
         return Result<bool>::Failure(built.Error());
     }

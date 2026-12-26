@@ -1,5 +1,7 @@
 #include "ShellAppliedEditsTestSupport.h"
 
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
+
 #include <Base/Compiler.h>
 
 // 적용해야 레벨에 보이는 편집의 시험이다(Docs/Design/MaterialEditor 12.4절): 되돌리기가 적용한 값과
@@ -10,6 +12,7 @@ namespace shell_applied_edits_tests_file {
 
 using namespace rocks;
 using namespace rocks::shell_unsaved_edits_test;
+using editor::AppliedDependencyOpener;
 using editor::AppliedEditsHold;
 
 constexpr StringView DiscardTitle = "Discard Changes";
@@ -158,6 +161,54 @@ TEST(ShellAppliedEdits_OpensTheAppliedState) {
     CHECK(levelOf(opened.Value()) == saved + 4);
     held.Value().Reset();
     CHECK(isNull());
+}
+
+TEST(ShellAppliedEdits_OpenerReadsTheAppliedState) {
+    AppliedScene scene;
+    REQUIRE(scene.Prepare());
+    const AssetId hero = FixedId(HeroEditId);
+    EditorPackageSet& packages = scene.rig.Packages();
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    uint64 opens = 0;
+    AppliedDependencyOpener other(packages, opens, scene.applied.Get(), AssetId{});
+    AppliedDependencyOpener self(packages, opens, scene.applied.Get(), hero);
+    AppliedDependencyOpener plain(packages, opens, nullptr, AssetId{});
+    const ObjectHandle package = packages.Find(hero)->package;
+    auto asset = registry.FindChild(access, package, "");
+    REQUIRE(asset);
+    AppliedDependencyOpener* const all[] = {&other, &self, &plain};
+    const auto readsTheOpenPackage = [&](AppliedDependencyOpener& opener) noexcept {
+        auto opened = opener.Open(hero, nullptr);
+        auto followed = opener.Substitute(asset.Value());
+        return opened && opened.Value() == package && followed && followed.Value() == asset.Value();
+    };
+    for (AppliedDependencyOpener* opener : all) {
+        CHECK(readsTheOpenPackage(*opener));
+    }
+
+    auto held = scene.applied->Hold(hero, FixedId(PreviewEditId), true);
+    REQUIRE(held);
+    const int32 saved = scene.Hero()->level;
+    REQUIRE(scene.SetLevel(saved + 1));
+    CHECK(readsTheOpenPackage(self) && readsTheOpenPackage(plain));
+    auto opened = other.Open(hero, nullptr);
+    auto followed = other.Substitute(asset.Value());
+    REQUIRE(opened && followed);
+    CHECK(!(opened.Value() == package) && !(followed.Value() == asset.Value()));
+    auto child = registry.FindChild(access, opened.Value(), "");
+    REQUIRE(child);
+    CHECK(child.Value() == followed.Value());
+    // 이미 적용한 판이면 그대로다.
+    auto again = other.Substitute(followed.Value());
+    REQUIRE(again);
+    CHECK(again.Value() == followed.Value());
+    const EditableAsset* applied = Pointer<EditableAsset>(registry, followed.Value());
+    REQUIRE(applied != nullptr);
+    CHECK(applied->level == saved);
+
+    REQUIRE(held.Value().Apply());
+    CHECK(readsTheOpenPackage(other));
 }
 
 } // namespace shell_applied_edits_tests_file

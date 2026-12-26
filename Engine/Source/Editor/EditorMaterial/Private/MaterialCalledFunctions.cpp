@@ -10,6 +10,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorFramework/Shell/AppliedAssetReader.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <MaterialSchema/MaterialAssetReferenceField.h>
@@ -92,12 +93,17 @@ bool MaterialCalledFunctions::HasChanges() const noexcept {
     }
 
     for (const EditorPackageStamp& seen : seen_) {
-        if (!SameEditorPackageContent(seen, StampEditorPackage(sources_.packages, seen.id))) {
+        if (!SameEditorPackageContent(seen, Stamp(seen.id))) {
             return true;
         }
     }
 
     return false;
+}
+
+EditorPackageStamp MaterialCalledFunctions::Stamp(AssetId asset) const noexcept {
+    return sources_.applied != nullptr ? sources_.applied->StampApplied(asset)
+                                       : StampEditorPackage(sources_.packages, asset);
 }
 
 void MaterialCalledFunctions::NoteFailed() noexcept {
@@ -155,7 +161,7 @@ Result<void> MaterialCalledFunctions::AppendNodeCalls(const nodegraph::GraphNode
 }
 
 Result<void> MaterialCalledFunctions::Track(AssetId asset) noexcept {
-    return seen_.TryPushBack(StampEditorPackage(sources_.packages, asset));
+    return seen_.TryPushBack(Stamp(asset));
 }
 
 Result<bool> MaterialCalledFunctions::Read(AssetId function, const Reader& reader) noexcept {

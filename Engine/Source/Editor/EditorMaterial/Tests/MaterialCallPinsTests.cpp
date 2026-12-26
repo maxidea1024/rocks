@@ -19,8 +19,9 @@ constexpr Guid NewInput{0x4e46, 1};
 
 struct CallPinsBench {
     CallPinsBench() noexcept
-        : pins(tools.nodes.env.allocator,
-               {.packages = *tools.nodes.set, .assets = *tools.nodes.assets}) {
+        : pins(tools.nodes.env.allocator, {.packages = *tools.nodes.set,
+                                           .assets = *tools.nodes.assets,
+                                           .applied = &tools.nodes.applied}) {
     }
 
     // Constant가 두 입력에 이어진, function을 부르는 노드를 더하고 연다.
@@ -154,28 +155,64 @@ TEST(MaterialCallPins_FixesOnOpen) {
     CHECK(bench.Update() == 1 && bench.IsCurrent(FunctionInstanceId));
 }
 
-// 적용하지 않은 편집이 있는 함수는 적용할 때까지 기다린다. 부모의 것도 기다린다.
-TEST(MaterialCallPins_WaitsForApply) {
+// 다른 창에서 고치고 적용하지 않은 함수는 적용한 판에 맞춘다. 부모의 것도 그렇다.
+TEST(MaterialCallPins_ReadsAppliedFunctions) {
     CallPinsBench bench;
-    uint64 held = SecondFunctionId;
-    bench.pins.SetUnappliedCheck(MaterialCallPins::UnappliedCheck::CreateLambda(
-        [&held](AssetId asset) noexcept { return asset == FixedId(held); }));
+    NodeAssetsBench& nodes = bench.tools.nodes;
     REQUIRE(bench.OpenCall(FunctionInstanceId, SecondA, SecondC));
+    REQUIRE(bench.Update() == 0);
+    const ObjectHandle applied = nodes.applied.Hold(*nodes.set, FixedId(SecondFunctionId),
+                                                    GeneratedType<MaterialFunction>::Id());
+    REQUIRE(!applied.IsNull());
+    REQUIRE(nodes.FillFunction(applied, {{SecondA, "A"}, {SecondC, "C"}},
+                               {{SecondExtra, "Extra"}, {SecondResult, "RESULT"}}));
     REQUIRE(bench.ChangeFunction(SecondFunctionId, SecondA, "A", SecondResult));
-    // 처음 볼 때부터 붙들려 있다.
-    CHECK(bench.Update() == 0 && !bench.IsCurrent(FunctionInstanceId));
     CHECK(!bench.pins.HasWork(bench.revision));
-    held = 0;
-    CHECK(bench.pins.HasWork(bench.revision));
-    CHECK(bench.Update() == 1 && bench.IsCurrent(FunctionInstanceId));
-    CHECK(bench.Update() == 0);
+    // 새 노드도 적용한 판의 핀을 갖는다.
+    CHECK(bench.IsCurrent(FunctionInstanceId));
+    ++bench.revision;
+    CHECK(bench.Update() == 0 && bench.IsCurrent(FunctionInstanceId));
 
-    // 본 뒤에 다른 창에서 고친다.
-    held = SecondFunctionId;
-    REQUIRE(bench.ChangeFunction(SecondFunctionId, SecondC, "C", SecondResult));
-    CHECK(!bench.pins.HasWork(bench.revision) && bench.Update() == 0);
-    held = 0;
+    nodes.applied.Release();
+    CHECK(!bench.IsCurrent(FunctionInstanceId) && bench.pins.HasWork(bench.revision));
     CHECK(bench.Update() == 1 && bench.IsCurrent(FunctionInstanceId));
+}
+
+// 되돌린 편집은 함수를 저장해도 다시 하지 않는다. 입출력이 다시 바뀌면 한다.
+TEST(MaterialCallPins_KeepsUndoneCallsWhenSaved) {
+    CallPinsBench bench;
+    NodeAssetsBench& nodes = bench.tools.nodes;
+    REQUIRE(bench.OpenCall(FirstFunctionId, FirstA, FirstB));
+    REQUIRE(bench.ChangeFunction(FirstFunctionId, FirstA, "Renamed", FirstResult));
+    REQUIRE(bench.Update() == 1);
+    REQUIRE(bench.tools.model->Undo().IsSuccess());
+    ++bench.revision;
+    REQUIRE(bench.Update() == 0);
+    REQUIRE(nodes.set->Save(FixedId(FirstFunctionId), nodes.lock, EditorSaveOptions{}));
+    CHECK(bench.pins.HasWork(bench.revision));
+    CHECK(bench.Update() == 0 && !bench.IsCurrent(FirstFunctionId));
+    CHECK(!bench.pins.HasWork(bench.revision));
+
+    REQUIRE(bench.ChangeFunction(FirstFunctionId, FirstA, "Again", FirstResult));
+    CHECK(bench.Update() == 1 && bench.IsCurrent(FirstFunctionId));
+}
+
+// 이미 부르는 함수의 옛 사본을 붙여 넣으면 그 노드도 고친다.
+TEST(MaterialCallPins_FixesPastedCalls) {
+    CallPinsBench bench;
+    NodeAssetsBench& nodes = bench.tools.nodes;
+    const Array<uint8> old = nodes.CallRecord(FirstFunctionId);
+    REQUIRE(bench.OpenCall(FirstFunctionId, FirstA, FirstB));
+    REQUIRE(bench.ChangeFunction(FirstFunctionId, FirstA, "Renamed", FirstResult));
+    REQUIRE(bench.Update() == 1);
+
+    constexpr Guid pasted{0x4e46, 2};
+    REQUIRE(bench.tools.Add(0, pasted, nodes.Intern(CallType), old.View()));
+    ++bench.revision;
+    CHECK(bench.pins.HasWork(bench.revision));
+    CHECK(bench.Update() == 1);
+    CHECK(CallPinsBench::SameRecord(nodes.CallRecord(FirstFunctionId), bench.tools.Stored(pasted)));
+    CHECK(bench.IsCurrent(FirstFunctionId) && bench.Update() == 0);
 }
 
 // 읽지 못하는 함수의 호출은 그대로 두고, 함수가 바뀔 때까지 되풀이하지 않는다.

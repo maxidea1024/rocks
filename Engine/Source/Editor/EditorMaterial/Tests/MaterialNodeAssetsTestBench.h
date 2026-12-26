@@ -4,6 +4,7 @@
 #include "../../../Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 #include "../Private/MaterialNodeAssets.h"
+#include "AppliedAssetReaderFake.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -131,6 +132,7 @@ struct NodeAssetsBench {
     ~NodeAssetsBench() {
         browsing.RemoveProvider(browser);
         assets.Reset();
+        applied.Release();
         set.Reset();
     }
 
@@ -150,6 +152,7 @@ struct NodeAssetsBench {
         }
 
         set = Move(packages.Value());
+        applied.Watch(*set);
         if (!MakeAsset<Texture2D>("T_Normal", NormalTextureId) ||
             !MakeAsset<Texture2D>("T_Mask", MaskTextureId) ||
             !MakeAsset<TextureCube>("T_Sky", CubeTextureId) ||
@@ -169,7 +172,8 @@ struct NodeAssetsBench {
             MaterialNodeAssets::Sources{.packages = *set,
                                         .index = project.index,
                                         .browsing = &browsing,
-                                        .catalog = catalog.Catalog()});
+                                        .catalog = catalog.Catalog(),
+                                        .applied = &applied});
         if (!made) {
             return false;
         }
@@ -243,9 +247,12 @@ struct NodeAssetsBench {
 
     // 입력 둘과 출력(id가 0이면 뺀다)을 가진 함수 그래프를 넣는다.
     bool FillFunction(uint64 asset, const PinPair& inputs, const PinPair& outputs) noexcept {
+        return FillFunction(RepresentativeOf(*set, asset), inputs, outputs);
+    }
+
+    bool FillFunction(ObjectHandle asset, const PinPair& inputs, const PinPair& outputs) noexcept {
         return WithBorrow<MaterialFunction>(
-            set->Registry(), RepresentativeOf(*set, asset),
-            [&](MaterialFunction& function) noexcept {
+            set->Registry(), asset, [&](MaterialFunction& function) noexcept {
                 function.graph.domain = Intern("MaterialFunction");
                 function.graph.mainGraph = NodeAssetsGraph;
                 Graph main(set->Registry().ObjectAllocator());
@@ -547,6 +554,7 @@ struct NodeAssetsBench {
     MaterialCookCatalog catalog;
     ChosenAssets browser;
     ShellAssetBrowsing browsing;
+    material_editor_test::AppliedAssetReaderFake applied;
     UniquePtr<MaterialNodeAssets> assets;
     GraphDocument document;
     GraphDocumentLayout layout;

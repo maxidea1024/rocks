@@ -36,6 +36,10 @@ enum class ReferenceTable : uint8 {
     ToonProfiles
 };
 
+constexpr ReferenceTable AllTables[] = {
+    ReferenceTable::Textures, ReferenceTable::Collections, ReferenceTable::SubsurfaceProfiles,
+    ReferenceTable::SparseVolumeTextures, ReferenceTable::ToonProfiles};
+
 // role이 table에 드는가.
 bool InTable(MaterialAssetReferenceRole role, ReferenceTable table) noexcept {
     switch (table) {
@@ -94,7 +98,26 @@ bool SameHandles(const ObjectRefArray<T>& field, const Array<ObjectHandle>& want
     return true;
 }
 
-// field를 values로 바꾸고 values에는 전의 값을 남긴다. 다르면 changed를 켠다.
+// field를 values로 채운다(전의 값은 지운다).
+template <typename T>
+Result<void> FillField(const MaterialCookGatherContext& context, ObjectHandle owner,
+                       ObjectRefArray<T>& field, const Array<ObjectHandle>& values) noexcept {
+    if (auto cleared = context.registry->ClearReferences(context.access, owner, field); !cleared) {
+        return cleared;
+    }
+
+    for (ObjectHandle handle : values) {
+        if (auto added = context.registry->AddReference(context.access, owner, field, handle);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// field를 values로 바꾸고 values에는 전의 값을 남긴다. 다르면 changed를 켠다. 실패하면 field를 전의
+// 값으로 되돌리고 values는 그대로다.
 template <typename T>
 Result<void> ExchangeField(const MaterialCookGatherContext& context, ObjectHandle owner,
                            ObjectRefArray<T>& field, Array<ObjectHandle>& values,
@@ -110,15 +133,13 @@ Result<void> ExchangeField(const MaterialCookGatherContext& context, ObjectHandl
         }
     }
 
-    if (auto cleared = context.registry->ClearReferences(context.access, owner, field); !cleared) {
-        return cleared;
-    }
-
-    for (ObjectHandle handle : values) {
-        if (auto added = context.registry->AddReference(context.access, owner, field, handle);
-            !added) {
-            return added;
+    if (auto filled = FillField(context, owner, field, values); !filled) {
+        if (auto restored = FillField(context, owner, field, previous); !restored) {
+            Log::Error(LogMaterialReferenceSync,
+                       "Material reference table could not be restored: {Error}", restored.Error());
         }
+
+        return filled;
     }
 
     values = Move(previous);
@@ -126,7 +147,8 @@ Result<void> ExchangeField(const MaterialCookGatherContext& context, ObjectHandl
     return Result<void>::Success();
 }
 
-// 다섯 표를 필드와 맞바꾼다(ExchangeField).
+// 다섯 표를 필드와 맞바꾼다(ExchangeField). 하나라도 실패하면 이미 바꾼 표도 되돌린다: 반만 바뀐
+// 표가 에셋에 남으면 그다음 저장이 그 표를 디스크에 쓴다.
 template <typename TextureField, typename CollectionField, typename SubsurfaceField,
           typename VolumeField, typename ToonField>
 Result<void> ExchangeFields(const MaterialCookGatherContext& context, ObjectHandle owner,
@@ -134,26 +156,43 @@ Result<void> ExchangeFields(const MaterialCookGatherContext& context, ObjectHand
                             SubsurfaceField& subsurfaceProfiles, VolumeField& volumes,
                             ToonField& toonProfiles, MaterialReferenceTables& own,
                             bool& changed) noexcept {
-    if (auto done = ExchangeField(context, owner, textures, own.textures, changed); !done) {
+    const auto exchange = [&](ReferenceTable table) noexcept -> Result<void> {
+        switch (table) {
+        case ReferenceTable::Textures:
+            return ExchangeField(context, owner, textures, own.textures, changed);
+        case ReferenceTable::Collections:
+            return ExchangeField(context, owner, collections, own.collections, changed);
+        case ReferenceTable::SubsurfaceProfiles:
+            return ExchangeField(context, owner, subsurfaceProfiles, own.subsurfaceProfiles,
+                                 changed);
+        case ReferenceTable::SparseVolumeTextures:
+            return ExchangeField(context, owner, volumes, own.sparseVolumeTextures, changed);
+        case ReferenceTable::ToonProfiles:
+            break;
+        }
+
+        return ExchangeField(context, owner, toonProfiles, own.toonProfiles, changed);
+    };
+
+    for (usize at = 0; at < sizeof(AllTables) / sizeof(AllTables[0]); ++at) {
+        auto done = exchange(AllTables[at]);
+        if (done) {
+            continue;
+        }
+
+        while (at-- > 0) {
+            if (auto restored = exchange(AllTables[at]); !restored) {
+                Log::Error(LogMaterialReferenceSync,
+                           "Material reference table could not be restored: {Error}",
+                           restored.Error());
+            }
+        }
+
+        changed = false;
         return done;
     }
 
-    if (auto done = ExchangeField(context, owner, collections, own.collections, changed); !done) {
-        return done;
-    }
-
-    if (auto done =
-            ExchangeField(context, owner, subsurfaceProfiles, own.subsurfaceProfiles, changed);
-        !done) {
-        return done;
-    }
-
-    if (auto done = ExchangeField(context, owner, volumes, own.sparseVolumeTextures, changed);
-        !done) {
-        return done;
-    }
-
-    return ExchangeField(context, owner, toonProfiles, own.toonProfiles, changed);
+    return Result<void>::Success();
 }
 
 // handle 목록에 handle이 있는가.
@@ -184,10 +223,6 @@ Array<ObjectHandle>& TableOf(MaterialReferenceTables& tables, ReferenceTable tab
     return tables.sparseVolumeTextures;
 }
 
-constexpr ReferenceTable AllTables[] = {
-    ReferenceTable::Textures, ReferenceTable::Collections, ReferenceTable::SubsurfaceProfiles,
-    ReferenceTable::SparseVolumeTextures, ReferenceTable::ToonProfiles};
-
 void ClearTables(MaterialReferenceTables& tables) noexcept {
     for (ReferenceTable table : AllTables) {
         TableOf(tables, table).Clear();
@@ -205,7 +240,8 @@ struct InstanceChain {
 };
 
 Result<void> ReadChain(ObjectRegistry& registry, const ObjectAccessContext& access,
-                       ObjectHandle object, InstanceChain& out) noexcept {
+                       ObjectHandle object, CookDependencyOpener* opener,
+                       InstanceChain& out) noexcept {
     ObjectHandle current = object;
     for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
         if (current.IsNull()) {
@@ -234,7 +270,12 @@ Result<void> ReadChain(ObjectRegistry& registry, const ObjectAccessContext& acce
         out.instances[out.depth] = current;
         out.overridesLayers[out.depth] = pointer.Value()->overridesLayerStack;
         ++out.depth;
-        current = pointer.Value()->parent.Handle();
+        auto parent = FollowMaterialAsset(opener, pointer.Value()->parent.Handle());
+        if (!parent) {
+            return Result<void>::Failure(parent.Error());
+        }
+
+        current = parent.Value();
     }
 
     Log::Error(LogMaterialReferenceSync, "Material instance parent chain exceeds {Limit} steps",
@@ -316,7 +357,7 @@ Result<void> CollectMaterialReferenceTables(const MaterialCookGatherContext& con
 
     ObjectRegistry& registry = *context.registry;
     InstanceChain chain;
-    if (auto read = ReadChain(registry, context.access, object, chain); !read) {
+    if (auto read = ReadChain(registry, context.access, object, context.opener, chain); !read) {
         return read;
     }
 
@@ -352,8 +393,8 @@ Result<void> CollectMaterialReferenceTables(const MaterialCookGatherContext& con
         const bool usesGathered = gathered != nullptr && at == last;
         if (!usesGathered) {
             MaterialStaticVariantInputs inputs(allocator);
-            if (auto resolved = ResolveMaterialStaticVariantInputs(registry, context.access,
-                                                                   chain.instances[at], inputs);
+            if (auto resolved = ResolveMaterialStaticVariantInputs(
+                    registry, context.access, chain.instances[at], inputs, context.opener);
                 !resolved) {
                 return resolved;
             }

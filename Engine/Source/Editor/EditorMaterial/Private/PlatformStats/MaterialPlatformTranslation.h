@@ -40,6 +40,7 @@ struct GraphDocument;
 
 namespace rocks::editor {
 
+class AppliedAssetReader;
 class MaterialAssetTitles;
 struct MaterialPlatformShader;
 
@@ -55,6 +56,10 @@ struct MaterialPlatformSources {
     SharedPtr<const MaterialPlatforms> platforms;
     // 노드 이름에 에셋 이름을 넣는다(없으면 문서의 이름만 쓴다).
     const MaterialAssetTitles* titles = nullptr;
+    // 다른 창이 적용하지 않은 에셋을 적용한 판으로 읽는다(없으면 열린 판).
+    AppliedAssetReader* applied = nullptr;
+    // 이 창이 고치는 에셋이다. 늘 열린 판을 읽는다.
+    AssetId edited{};
 };
 
 // 머티리얼을 platform과 quality로 번역해 out을 채운다. 번역하지 못한 까닭은 errors에 "노드: 글"로

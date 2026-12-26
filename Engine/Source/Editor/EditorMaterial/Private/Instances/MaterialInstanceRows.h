@@ -20,6 +20,8 @@ class MaterialCookCatalog;
 
 namespace rocks::editor {
 
+class AppliedAssetReader;
+
 // 인스턴스 하나의 줄 전체다.
 struct MaterialInstanceRows {
     explicit MaterialInstanceRows(Allocator& allocator) noexcept
@@ -33,9 +35,13 @@ struct MaterialInstanceRows {
     Array<AssetId> assets;
     // 어느 파라미터도 가리키지 않는 override의 수다.
     usize unknownOverrides = 0;
+    // 그래프가 profile을 쓴다(MaterialInstanceGraphFacts).
+    bool usesSubsurfaceProfile = false;
+    bool usesToonProfile = false;
 };
 
 // instance의 줄을 만들고 값을 읽는다(Docs/Design/MaterialEditor 15.5절). 부모가 없으면 줄이 없다.
+// applied가 있으면 다른 창이 적용하지 않은 머티리얼과 함수를 적용한 판으로 읽는다.
 //
 // 사용 예:
 //   MaterialInstanceRows rows(allocator);
@@ -46,12 +52,14 @@ struct MaterialInstanceRows {
 // 있게).
 Result<void> ListMaterialInstanceRows(EditorPackageSet& packages,
                                       const MaterialCookCatalog& catalog, ObjectHandle instance,
-                                      MaterialInstanceRows& out) noexcept;
+                                      MaterialInstanceRows& out,
+                                      AppliedAssetReader* applied = nullptr) noexcept;
 
 // rows의 own과 inherited를 다시 읽는다. 오류: 부모를 읽지 못함, 할당 실패. 실패하면 rows는 일부만
 // 새 값이다.
 Result<void> ReadMaterialInstanceRowValues(EditorPackageSet& packages, ObjectHandle instance,
-                                           Span<MaterialInstanceRow> rows) noexcept;
+                                           Span<MaterialInstanceRow> rows,
+                                           AppliedAssetReader* applied = nullptr) noexcept;
 
 // row의 값을 담는 MaterialInstance 필드의 이름이다(편집 명령에 줄 필드).
 StringView MaterialInstanceRowField(const MaterialInstanceRow& row) noexcept;

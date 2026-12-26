@@ -13,6 +13,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphContextMenuContext.h>
@@ -126,7 +127,9 @@ MaterialEditorWindow::BuildNodePreviews(const MaterialEditorWindowArgs& args) no
             .shaper = args.editor->details.shaper,
             .bundles = *args.previewBundles,
             .textures = Move(textures.Value()),
-            .preferences = *args.preferences});
+            .preferences = *args.preferences,
+            .applied = args.editor->appliedEdits,
+            .edited = asset_});
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

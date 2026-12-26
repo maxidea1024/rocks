@@ -32,6 +32,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
@@ -106,7 +107,9 @@ Result<void> MaterialEditorWindow::BuildStats(const MaterialEditorWindowArgs& ar
                                        .material = material_,
                                        .target = *args.target,
                                        .shaders = &shader::DevelopmentMaterialBundles(),
-                                       .titles = titles_.Get()});
+                                       .titles = titles_.Get(),
+                                       .applied = args.editor->appliedEdits,
+                                       .edited = asset_});
         if (!diagnosis) {
             return Result<void>::Failure(diagnosis.Error());
         }

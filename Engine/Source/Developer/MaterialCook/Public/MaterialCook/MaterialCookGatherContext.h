@@ -17,4 +17,15 @@ struct MaterialCookGatherContext {
     CookDependencyOpener* opener = nullptr;
 };
 
+// 부모 참조 asset을 따라가 읽을 객체다. opener가 다른 판을 주면 그것이고(CookDependencyOpener::
+// Substitute), opener나 asset이 null이면 asset 그대로다. 오류: Substitute의 오류.
+//
+// 사용 예:
+//   auto parent = FollowMaterialAsset(context.opener, instance.parent.Handle());
+inline Result<ObjectHandle> FollowMaterialAsset(CookDependencyOpener* opener,
+                                                ObjectHandle asset) noexcept {
+    return opener == nullptr || asset.IsNull() ? Result<ObjectHandle>::Success(asset)
+                                               : opener->Substitute(asset);
+}
+
 } // namespace rocks

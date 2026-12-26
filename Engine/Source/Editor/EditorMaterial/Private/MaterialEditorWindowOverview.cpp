@@ -11,6 +11,7 @@
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphSessionModel.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -40,7 +41,8 @@ Result<void> MaterialEditorWindow::BuildOverview(const MaterialEditorWindowArgs&
                                               .packages = assets.Packages(),
                                               .index = assets.Service().Index(),
                                               .catalog = *args.nodes,
-                                              .registry = *args.registry},
+                                              .registry = *args.registry,
+                                              .applied = args.editor->appliedEdits},
                                   .document = args.editor->details.document,
                                   .model = model_,
                                   .shaper = args.editor->details.shaper};

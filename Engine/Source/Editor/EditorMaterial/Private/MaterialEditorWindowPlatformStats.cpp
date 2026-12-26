@@ -19,6 +19,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <ShaderCompiler/DevelopmentShaderStatistics.h>
 #include <ToolElements/Controls/ActionButton.h>
@@ -63,7 +64,9 @@ MaterialEditorWindow::BuildPlatformStats(const MaterialEditorWindowArgs& args) n
                         .catalog = *args.catalog,
                         .material = material_,
                         .platforms = args.platforms,
-                        .titles = titles_.Get()},
+                        .titles = titles_.Get(),
+                        .applied = args.editor->appliedEdits,
+                        .edited = asset_},
         .choice = *args.platformChoice,
         .table = shader::DevelopmentShaderStatistics(),
         .readName = Delegate<Result<void>(String&)>::CreateLambda(

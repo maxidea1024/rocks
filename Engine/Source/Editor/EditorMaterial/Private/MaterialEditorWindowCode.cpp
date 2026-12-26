@@ -17,6 +17,7 @@
 #include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
@@ -60,7 +61,9 @@ Result<void> MaterialEditorWindow::BuildCode(const MaterialEditorWindowArgs& arg
                                     .catalog = *args.catalog,
                                     .material = material_,
                                     .platforms = args.platforms,
-                                    .titles = titles_.Get()});
+                                    .titles = titles_.Get(),
+                                    .applied = args.editor->appliedEdits,
+                                    .edited = asset_});
         if (!code) {
             return Result<void>::Failure(code.Error());
         }

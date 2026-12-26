@@ -7,6 +7,7 @@
 
 namespace rocks {
 
+class CookDependencyOpener;
 struct ObjectAccessContext;
 class ObjectRegistry;
 
@@ -14,8 +15,9 @@ class ObjectRegistry;
 // Docs/Design/MaterialSystem 12.10절 MS7a 1항). 루트 주 그래프의 레이어 노드(AttributeLayers·
 // LayerStack) defaultLayers에서 시작해 루트 → 잎으로 overridesLayerStack인 인스턴스마다 UE
 // FMaterialLayersFunctions::ResolveParent(MaterialExpressions.cpp:15455–15640)를 적용하고, 0번
-// 레이어의 혼합을 비운다. 루트에 레이어 노드가 있으면 true, 없으면 false(out 빔 — 인스턴스
-// override는 Warning 뒤 무시)다. 에셋 Registry 접근 범위 안에서 부른다.
+// 레이어의 혼합을 비운다. opener가 있으면 부모마다 그것이 정한 판을 읽는다(FollowMaterialAsset).
+// 루트에 레이어 노드가 있으면 true, 없으면 false(out 빔 — 인스턴스 override는 Warning 뒤 무시)다.
+// 에셋 Registry 접근 범위 안에서 부른다.
 //
 // 사용 예(인스턴스 변형 쿠킹):
 //   Array<material::MaterialLayerOverride> layers(allocator);
@@ -28,8 +30,8 @@ class ObjectRegistry;
 // 에디터 데이터가 없는 빌드에서는 늘 false다.
 ROCKS_MATERIALCOOK_API Result<bool>
 ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAccessContext& access,
-                          ObjectHandle material,
-                          Array<material::MaterialLayerOverride>& out) noexcept;
+                          ObjectHandle material, Array<material::MaterialLayerOverride>& out,
+                          CookDependencyOpener* opener = nullptr) noexcept;
 
 // 두 유효 스택이 번역에 같은가(순서·layerId·레이어·혼합·visible — 12.10절 MS7a 2항).
 ROCKS_MATERIALCOOK_API bool

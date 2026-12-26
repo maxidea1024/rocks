@@ -198,7 +198,8 @@ Result<bool> FindMaterialParameterOverride(ObjectRegistry& registry,
 Result<void> ReadMaterialParameterValue(ObjectRegistry& registry, const ObjectAccessContext& access,
                                         ObjectHandle asset,
                                         const MaterialInstanceParameter& parameter,
-                                        MaterialParameterValue& out) noexcept {
+                                        MaterialParameterValue& out,
+                                        CookDependencyOpener* opener) noexcept {
     out = MaterialParameterValue{};
     ObjectHandle current = asset;
     // 루트까지 인스턴스가 MaxMaterialInstanceChain개를 넘으면 사슬이 돈다.
@@ -240,7 +241,12 @@ Result<void> ReadMaterialParameterValue(ObjectRegistry& registry, const ObjectAc
             return Result<void>::Success();
         }
 
-        current = instance.Value()->parent.Handle();
+        auto parent = FollowMaterialAsset(opener, instance.Value()->parent.Handle());
+        if (!parent) {
+            return Result<void>::Failure(parent.Error());
+        }
+
+        current = parent.Value();
     }
 
     return Result<void>::Failure(ErrorCode::CorruptData);
@@ -393,7 +399,12 @@ Result<void> CollectParentAssets(const MaterialCookGatherContext& context, Objec
             break;
         }
 
-        current = instance.Value()->parent.Handle();
+        auto parent = FollowMaterialAsset(context.opener, instance.Value()->parent.Handle());
+        if (!parent) {
+            break;
+        }
+
+        current = parent.Value();
         auto id = detail::MaterialPackageAssetId(*context.registry, context.access, current);
         if (!id) {
             break;
@@ -467,6 +478,9 @@ Result<void> CollectSceneTextures(NamePool& names, const nodegraph::GraphDocumen
 Result<void> CollectGraphFacts(const MaterialCookGatherContext& context,
                                const MaterialTranslationPrepared& prepared,
                                MaterialInstanceGraphFacts& facts) noexcept {
+    const MaterialReferenceTables& tables = prepared.References();
+    facts.usesSubsurfaceProfile = !tables.subsurfaceProfiles.IsEmpty();
+    facts.usesToonProfile = !tables.toonProfiles.IsEmpty();
     const MaterialCookSources& sources = prepared.Sources();
     for (const MaterialCookReference& reference : sources.References()) {
         if (auto added = facts.assets.TryPushBack(reference.asset); !added) {
@@ -554,6 +568,8 @@ Result<void> ListMaterialInstanceParameters(const MaterialCookGatherContext& con
     if (facts != nullptr) {
         facts->assets.Clear();
         facts->sceneTextures.Clear();
+        facts->usesSubsurfaceProfile = false;
+        facts->usesToonProfile = false;
     }
 
 #if !ROCKS_WITH_EDITOR_DATA

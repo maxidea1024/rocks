@@ -5,6 +5,7 @@
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 #include "../Private/Instances/MaterialInstanceEditing.h"
 #include "../Private/MaterialEditorCreate.h"
+#include "AppliedAssetReaderFake.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -97,6 +98,7 @@ struct MaterialInstanceBench {
 
     ~MaterialInstanceBench() {
         instances.Reset();
+        applied.Release();
         editing.Reset();
         set.Reset();
     }
@@ -117,6 +119,7 @@ struct MaterialInstanceBench {
         }
 
         set = Move(packages.Value());
+        applied.Watch(*set);
         if (!MakeAsset<Texture2D>("T_Old", OldTextureId) ||
             !MakeAsset<Texture2D>("T_New", NewTextureId) ||
             !MakeAsset<Material>("M_Base", BaseMaterialId) ||
@@ -149,7 +152,7 @@ struct MaterialInstanceBench {
 
         document = opened.Value();
         auto made = UniquePtr<MaterialInstanceEditing>::TryMake(env.allocator, env.allocator, *set,
-                                                                catalog, commands);
+                                                                catalog, commands, &applied);
         if (!made) {
             return false;
         }
@@ -458,6 +461,7 @@ struct MaterialInstanceBench {
     EditCommands commands;
     editor::AssetPreSaveHooks preSave;
     UniquePtr<AssetEditing> editing;
+    material_editor_test::AppliedAssetReaderFake applied;
     UniquePtr<MaterialInstanceEditing> instances;
     AssetDocument* document = nullptr;
     uint64 requests = 0;

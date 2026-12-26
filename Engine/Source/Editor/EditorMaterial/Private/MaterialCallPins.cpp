@@ -4,11 +4,14 @@
 
 #include "MaterialCallPins.h"
 
-#include "GraphTools/MaterialGraphEdit.h"
-#include "MaterialNodeAssets.h"
+#include "EditorMaterialLog.h"
 
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorFramework/Shell/AppliedAssetReader.h>
 #include <GraphView/GraphViewModel.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphReadView.h>
@@ -22,23 +25,14 @@ constexpr TextLiteral MaterialCallPinsTitle =
 
 } // namespace
 
-bool MaterialCallPins::IsHeld(const WatchedFunction& watched) const noexcept {
-    if (!isUnapplied_.IsBound()) {
-        return false;
-    }
-
-    for (const EditorPackageStamp& seen : watched.chain) {
-        if (isUnapplied_.Execute(seen.id)) {
-            return true;
-        }
-    }
-
-    return false;
+EditorPackageStamp MaterialCallPins::Stamp(AssetId asset) const noexcept {
+    return sources_.applied != nullptr ? sources_.applied->StampApplied(asset)
+                                       : StampEditorPackage(sources_.packages, asset);
 }
 
 bool MaterialCallPins::HasChanges(const WatchedFunction& watched) const noexcept {
     for (const EditorPackageStamp& seen : watched.chain) {
-        if (!SameEditorPackageContent(seen, StampEditorPackage(sources_.packages, seen.id))) {
+        if (!SameEditorPackageContent(seen, Stamp(seen.id))) {
             return true;
         }
     }
@@ -46,17 +40,17 @@ bool MaterialCallPins::HasChanges(const WatchedFunction& watched) const noexcept
     return false;
 }
 
-bool MaterialCallPins::IsReady(const WatchedFunction& watched) const noexcept {
-    return (watched.isDue || HasChanges(watched)) && !IsHeld(watched);
-}
-
 bool MaterialCallPins::HasWork(uint64 revision) const noexcept {
+    if (revision == failedRevision_) {
+        return false;
+    }
+
     if (revision != seenRevision_) {
         return true;
     }
 
     for (const WatchedFunction& watched : watched_) {
-        if (IsReady(watched)) {
+        if (watched.isDue || HasChanges(watched)) {
             return true;
         }
     }
@@ -72,8 +66,7 @@ Result<void> MaterialCallPins::ReadChain(WatchedFunction& watched) noexcept {
 
     watched.chain.Clear();
     for (const AssetId asset : chain) {
-        if (auto added = watched.chain.TryPushBack(StampEditorPackage(sources_.packages, asset));
-            !added) {
+        if (auto added = watched.chain.TryPushBack(Stamp(asset)); !added) {
             return added;
         }
     }
@@ -81,8 +74,28 @@ Result<void> MaterialCallPins::ReadChain(WatchedFunction& watched) noexcept {
     return Result<void>::Success();
 }
 
+MaterialCallPins::HandledCall*
+MaterialCallPins::FindHandled(const MaterialNodeAssets::FunctionCall& call) noexcept {
+    for (HandledCall& handled : handled_) {
+        if (handled.call.graph == call.graph && handled.call.node == call.node) {
+            return &handled;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> MaterialCallPins::Remember(const MaterialNodeAssets::CallPins& pins) noexcept {
+    if (HandledCall* handled = FindHandled(pins.call)) {
+        *handled = {.call = pins.call, .signature = pins.signature};
+        return Result<void>::Success();
+    }
+
+    return handled_.TryPushBack(HandledCall{.call = pins.call, .signature = pins.signature});
+}
+
 Result<void> MaterialCallPins::Collect(GraphViewModel& model) noexcept {
-    Array<AssetId> calls(allocator_);
+    Array<MaterialNodeAssets::FunctionCall> calls(allocator_);
     {
         auto read = model.Read();
         if (!read) {
@@ -94,30 +107,37 @@ Result<void> MaterialCallPins::Collect(GraphViewModel& model) noexcept {
         }
     }
 
+    const auto isCalled = [&calls](AssetId function) noexcept {
+        for (const MaterialNodeAssets::FunctionCall& call : calls) {
+            if (call.function == function) {
+                return true;
+            }
+        }
+
+        return false;
+    };
     for (usize index = watched_.Size(); index > 0; --index) {
-        if (!calls.Contains(watched_[index - 1].function)) {
+        if (!isCalled(watched_[index - 1].function)) {
             if (auto removed = watched_.TryRemoveAt(index - 1); !removed) {
                 return removed;
             }
         }
     }
 
-    for (const AssetId function : calls) {
-        bool isKnown = false;
-        for (const WatchedFunction& watched : watched_) {
-            isKnown = isKnown || watched.function == function;
+    for (const MaterialNodeAssets::FunctionCall& call : calls) {
+        WatchedFunction* known = nullptr;
+        for (WatchedFunction& watched : watched_) {
+            known = watched.function == call.function ? &watched : known;
         }
 
-        if (isKnown) {
+        if (known != nullptr) {
+            const HandledCall* handled = FindHandled(call);
+            known->isDue = known->isDue || handled == nullptr || !(handled->call == call);
             continue;
         }
 
         WatchedFunction added(allocator_);
-        added.function = function;
-        if (auto read = ReadChain(added); !read) {
-            return read;
-        }
-
+        added.function = call.function;
         if (auto stored = watched_.TryPushBack(Move(added)); !stored) {
             return stored;
         }
@@ -128,68 +148,149 @@ Result<void> MaterialCallPins::Collect(GraphViewModel& model) noexcept {
 
 Result<usize> MaterialCallPins::Update(GraphViewModel& model, uint64 revision) noexcept {
     if (revision != seenRevision_) {
-        seenRevision_ = revision;
         if (auto collected = Collect(model); !collected) {
+            failedRevision_ = revision;
             return Result<usize>::Failure(collected.Error());
         }
+
+        seenRevision_ = revision;
     }
 
+    auto updated = UpdateDue(model);
+    failedRevision_ = updated ? 0 : revision;
+    return updated;
+}
+
+Result<usize> MaterialCallPins::UpdateDue(GraphViewModel& model) noexcept {
+    using Outcome = Result<usize>;
     Array<AssetId> due(allocator_);
     for (WatchedFunction& watched : watched_) {
-        if (!IsReady(watched)) {
+        if (!watched.isDue && !HasChanges(watched)) {
             continue;
         }
 
-        // 부모가 바뀌었을 수 있다. 새 부모가 적용을 기다리면 이 함수도 기다린다.
+        // 끝까지 맞춘 뒤에야 끈다. 도중에 실패하면 다음에 다시 본다.
         watched.isDue = true;
         if (auto read = ReadChain(watched); !read) {
-            return Result<usize>::Failure(read.Error());
+            return Outcome::Failure(read.Error());
         }
 
-        if (IsHeld(watched)) {
-            continue;
-        }
-
-        watched.isDue = false;
         if (auto added = due.TryPushBack(watched.function); !added) {
-            return Result<usize>::Failure(added.Error());
+            return Outcome::Failure(added.Error());
         }
     }
 
     if (due.IsEmpty()) {
-        return Result<usize>::Success(0);
+        return Outcome::Success(0);
     }
 
-    nodegraph::GraphCommandList list(allocator_);
-    usize count = 0;
+    Array<MaterialNodeAssets::CallPins> fixes(allocator_);
     {
         auto read = model.Read();
         if (!read) {
-            return Result<usize>::Failure(read.Error());
+            return Outcome::Failure(read.Error());
         }
 
-        Array<MaterialNodeAssets::PropertyFix> fixes(allocator_);
-        if (auto found = sources_.assets.CollectCallPinFixes(read.Value().View(), due, fixes);
+        Array<MaterialNodeAssets::CallPins> compared(allocator_);
+        if (auto found = sources_.assets.CompareCallPins(read.Value().View(), due, compared);
             !found) {
-            return Result<usize>::Failure(found.Error());
+            return Outcome::Failure(found.Error());
         }
 
-        for (const MaterialNodeAssets::PropertyFix& fix : fixes) {
-            if (auto added = list.SetNodeProperties(fix.graph, fix.node, fix.properties.View());
-                !added) {
-                return Result<usize>::Failure(added.Error());
+        for (MaterialNodeAssets::CallPins& pins : compared) {
+            const HandledCall* handled = FindHandled(pins.call);
+            // 이미 이 입출력에 맞춘 노드가 다르면 사용자가 되돌린 것이다.
+            const bool isHandled = handled != nullptr && handled->call == pins.call &&
+                                   handled->signature == pins.signature;
+            if (isHandled || pins.properties.IsEmpty()) {
+                if (auto kept = Remember(pins); !kept) {
+                    return Outcome::Failure(kept.Error());
+                }
+            } else if (auto added = fixes.TryPushBack(Move(pins)); !added) {
+                return Outcome::Failure(added.Error());
             }
         }
-
-        count = fixes.Size();
     }
 
-    if (count != 0 &&
-        !RunMaterialGraphEdit(model, list, Text(MaterialCallPinsTitle), "update function calls")) {
-        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    usize count = 0;
+    if (!fixes.IsEmpty()) {
+        const Span<const MaterialNodeAssets::CallPins> all = fixes.View();
+        auto rewritten = Rewrite(model, all);
+        if (!rewritten) {
+            return Outcome::Failure(rewritten.Error());
+        }
+
+        if (rewritten.Value() == RewriteOutcome::Busy) {
+            return Outcome::Success(0);
+        }
+
+        // 하나라도 거절되면 아무것도 바뀌지 않았다. 고칠 수 있는 노드만 하나씩 고친다.
+        const bool isRefused = rewritten.Value() == RewriteOutcome::Refused;
+        count = isRefused ? 0 : all.Size();
+        for (usize index = 0; index < all.Size(); ++index) {
+            if (isRefused && all.Size() > 1) {
+                auto single = Rewrite(model, all.Slice(index, 1));
+                if (!single) {
+                    return Outcome::Failure(single.Error());
+                }
+
+                if (single.Value() == RewriteOutcome::Busy) {
+                    return Outcome::Success(count);
+                }
+
+                count += single.Value() == RewriteOutcome::Done ? 1 : 0;
+            }
+
+            // 고치지 못한 노드도 함수가 바뀔 때까지 되풀이하지 않는다.
+            if (auto kept = Remember(all[index]); !kept) {
+                return Outcome::Failure(kept.Error());
+            }
+        }
     }
 
-    return Result<usize>::Success(count);
+    for (WatchedFunction& watched : watched_) {
+        watched.isDue = false;
+    }
+
+    return Outcome::Success(count);
+}
+
+Result<MaterialCallPins::RewriteOutcome>
+MaterialCallPins::Rewrite(GraphViewModel& model,
+                          Span<const MaterialNodeAssets::CallPins> fixes) noexcept {
+    using Outcome = Result<RewriteOutcome>;
+    nodegraph::GraphCommandList list(allocator_);
+    for (const MaterialNodeAssets::CallPins& fix : fixes) {
+        if (auto added =
+                list.SetNodeProperties(fix.call.graph, fix.call.node, fix.properties.View());
+            !added) {
+            return Outcome::Failure(added.Error());
+        }
+    }
+
+    const GraphEditResult done = model.Execute(list, Text(MaterialCallPinsTitle));
+    if (done.IsSuccess()) {
+        return Outcome::Success(RewriteOutcome::Done);
+    }
+
+    if (done.error == ErrorCode::OutOfMemory) {
+        return Outcome::Failure(done.error);
+    }
+
+    if (done.error == ErrorCode::Busy) {
+        return Outcome::Success(RewriteOutcome::Busy);
+    }
+
+    // 여럿이면 하나씩 다시 하며 고치지 못한 것을 알린다.
+    if (fixes.Size() == 1) {
+        Log::Error(LogEditorMaterial,
+                   "A call of the material function {Function} could not be updated ({Error}, "
+                   "{Reason}); its inputs and outputs are unchanged",
+                   fixes[0].call.function.value, ErrorCodeName(done.error),
+                   StringView(nodegraph::GraphCommandReasonName(done.failure.reason)));
+    }
+
+    return Outcome::Success(RewriteOutcome::Refused);
 }
 
 } // namespace rocks::editor

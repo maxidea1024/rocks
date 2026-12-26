@@ -44,6 +44,7 @@ struct GraphNodeTitle;
 
 namespace rocks::editor {
 
+class AppliedAssetReader;
 class MaterialAssetTitles;
 
 // 번역 결과(IR)에서 센 자원 수다. 셰이더 명령 수가 아니다.
@@ -105,6 +106,11 @@ public:
         const shader::DevelopmentMaterialBundleTable* shaders = nullptr;
         // 노드 이름에 에셋 이름을 넣는다(없으면 문서의 이름만 쓴다). 이 객체보다 오래 산다.
         const MaterialAssetTitles* titles = nullptr;
+        // 다른 창이 적용하지 않은 에셋을 적용한 판으로 읽는다(없으면 열린 판). 이 객체보다 오래
+        // 산다.
+        AppliedAssetReader* applied = nullptr;
+        // 이 창이 고치는 에셋이다. 늘 열린 판을 읽는다.
+        AssetId edited{};
     };
 
     MaterialDiagnosis(Allocator& allocator, const Sources& sources) noexcept;
@@ -244,6 +250,8 @@ private:
                          Span<const material::MaterialExpandedSite> sites,
                          nodegraph::GraphDiagnosticSeverity severity, Findings& out) const noexcept;
     // findings의 노드 제목을 다시 읽는다.
+    // 번역한 머티리얼(사슬 끝)의 지금 판이다.
+    Result<ObjectHandle> OpenRoot() const noexcept;
     Result<void> RefreshTitles(Findings& findings) const noexcept;
     // 셰이더 오류와 번역 결과를 합쳐 found_를 바꾼다.
     Result<MaterialDiagnosisChange> Present() noexcept;
@@ -289,9 +297,7 @@ private:
     Guid viewedNode_{};
     // 마지막 Update가 본 viewedNode_다.
     Guid examinedNode_{};
-    // 머티리얼의 에셋이다(첫 번역 뒤).
-    // 노드를 가진 Material이다(Sources::material이 인스턴스면 사슬의 끝).
-    ObjectHandle root_{};
+    // 노드를 가진 Material의 에셋이다(Sources::material이 인스턴스면 사슬의 끝 — 첫 번역 뒤).
     AssetId asset_{};
     MaterialDependencies dependencies_;
     uint32 translations_ = 0;

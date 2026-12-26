@@ -16,6 +16,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorViewport/EditorPreviewAlert.h>
 #include <EditorViewport/EditorPreviewViewport.h>
@@ -57,7 +58,8 @@ Result<void> MaterialInstanceWindow::BuildErrors(const MaterialInstanceWindowArg
                                    .catalog = *args.catalog,
                                    .material = instance_,
                                    .target = *args.target,
-                                   .shaders = &shader::DevelopmentMaterialBundles()});
+                                   .shaders = &shader::DevelopmentMaterialBundles(),
+                                   .applied = args.editor->appliedEdits});
     if (!errors) {
         return Result<void>::Failure(errors.Error());
     }
@@ -67,10 +69,8 @@ Result<void> MaterialInstanceWindow::BuildErrors(const MaterialInstanceWindowArg
 }
 
 bool MaterialInstanceWindow::WantsErrors() const noexcept {
-    // 끄는 중의 값은 놓은 뒤에 보고, 적용하지 않은 부모의 편집은 적용한 뒤에 본다. 미리보기도
-    // 그때 바뀐다.
-    return errors_ && !editing_->IsDragging() && errors_->HasWork(editing_->Revision()) &&
-           !editing_->HasUnappliedSource();
+    // 끄는 중의 값은 놓은 뒤에 본다. 부모와 함수는 적용한 판을 보므로 미리보기와 같다.
+    return errors_ && !editing_->IsDragging() && errors_->HasWork(editing_->Revision());
 }
 
 void MaterialInstanceWindow::UpdateErrors() noexcept {

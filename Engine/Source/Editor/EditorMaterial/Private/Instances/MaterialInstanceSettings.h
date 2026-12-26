@@ -20,6 +20,8 @@ class EditorPackageSet;
 
 namespace rocks::editor {
 
+class AppliedAssetReader;
+
 class MaterialInstanceObject;
 
 // 인스턴스에서 파라미터가 아닌 속성을 읽고 쓴다(Docs/Design/MaterialEditor 15.5절). 인스턴스는 덮은
@@ -47,7 +49,8 @@ struct MaterialSettingAssets {
 // null이면 기본값이다. 오류: 사슬이 끊기거나 돎, 객체를 열지 못함, 할당 실패. 실패하면 out은
 // 기본값이다.
 Result<void> ReadInheritedMaterialSettings(EditorPackageSet& packages, ObjectHandle parent,
-                                           MaterialInstanceObject& out) noexcept;
+                                           MaterialInstanceObject& out,
+                                           AppliedAssetReader* applied = nullptr) noexcept;
 
 // instance의 값을 out에 쓴다. 덮지 않은 속성은 inherited의 값이다. out의 showInherited는 그대로다.
 // 오류: 객체를 열지 못함.

@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/ObjectCapture.h>
+#include <EditorFramework/Shell/AppliedAssetReader.h>
 #include <EditorFramework/Shell/AppliedEditsHold.h>
 #include <EditorFramework/Shell/AssetPreviewWriter.h>
 #include <Object/AssetId.h>
@@ -35,7 +36,7 @@ enum class UnshownEditsReason : uint8 {
 // 수명: 생성자 인자와 이 객체가 모든 AppliedEditsHold보다 오래 산다. 셸 UI 스레드 전용이다.
 //
 // 사용 예: AppliedEditsHold 참고.
-class ROCKS_EDITORFRAMEWORK_API ShellAppliedEdits {
+class ROCKS_EDITORFRAMEWORK_API ShellAppliedEdits final : public AppliedAssetReader {
 public:
     ShellAppliedEdits(Allocator& allocator, AssetEditing& editing,
                       ShellUnsavedEdits& edits) noexcept;
@@ -56,20 +57,9 @@ public:
     // 다른 편집기(머티리얼 인스턴스 창)가 적용할 때까지 기다리는 데 쓴다.
     bool HasUnapplied(AssetId asset) const noexcept;
 
-    // asset의 적용한 판이다(Docs/Design/MaterialEditor 15.1절 MED118). 적용하지 않은 편집이 있으면
-    // 적용한 상태를 담은 임시 패키지를, 아니면 null을 준다 — 그때는 열린 패키지가 적용한 판이다.
-    // 임시 패키지는 읽기만 하고 다음 적용·저장·붙잡기 해제까지 산다. 그 대표 에셋의 Id()는
-    // asset이다. 오류: 적용한 상태를 뜨지 못한 에셋 NotReady, 만들기 실패.
-    //
-    // 사용 예:
-    //   auto applied = edits.OpenApplied(function);
-    //   if (!applied) { ... 원인을 알린다 ... }
-    //   const ObjectHandle package = applied.Value().IsNull() ? opened : applied.Value();
-    Result<ObjectHandle> OpenApplied(AssetId asset) noexcept;
-
-    // 적용한 판의 상태다. 적용하지 않은 편집이 바뀌어도 그대로이고, 적용하면 바뀐다. 붙잡지 않은
-    // 에셋이면 StampEditorPackage와 같다.
-    EditorPackageStamp StampApplied(AssetId asset) const noexcept;
+    // 적용하지 않은 편집이 있으면 적용한 상태를 담은 임시 패키지다. 붙잡기를 놓아도 사라진다.
+    Result<ObjectHandle> OpenApplied(AssetId asset) noexcept override;
+    EditorPackageStamp StampApplied(AssetId asset) const noexcept override;
 
     // asset의 저장하지 않은 편집이 화면에 보이지 않는 까닭이다. 편집이 바로 보이는 에셋(머티리얼
     // 인스턴스)의 창이 저장된 판을 보인다고 알리는 데 쓴다. 열리지 않은 에셋이면 None이다.

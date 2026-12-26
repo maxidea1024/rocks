@@ -52,7 +52,7 @@ CollectMaterialReferenceTables(const MaterialCookGatherContext& context, ObjectH
 // object의 참조 필드를 own과 맞바꾼다(own에는 전의 값이 남는다 — 두 번 부르면 되돌아온다). 쿠킹이
 // 패키지를 쓰는 동안만 다시 만든 표를 넣을 때 쓴다. changed는 필드가 바뀌었는가다. object의 쓰기
 // borrow가 없어야 한다. 오류: registry가 null이면 InvalidArgument, Material·MaterialInstance가
-// 아니면 TypeMismatch, Registry 참조 변경 오류, 할당 실패. 실패하면 필드의 일부만 바뀌었을 수 있다.
+// 아니면 TypeMismatch, Registry 참조 변경 오류, 할당 실패. 실패하면 필드는 전의 값으로 돌아간다.
 ROCKS_MATERIALCOOK_API Result<void>
 ExchangeMaterialReferences(const MaterialCookGatherContext& context, ObjectHandle object,
                            MaterialReferenceTables& own, bool& changed) noexcept;

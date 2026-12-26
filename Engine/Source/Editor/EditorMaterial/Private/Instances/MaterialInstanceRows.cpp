@@ -6,12 +6,12 @@
 
 #include "MaterialInstanceAssets.h"
 
-#include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <CurveAtlas/ColorCurveAtlas.generated.h>
 #include <CurveAtlas/ColorCurveAtlas.h>
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialInstance.generated.h>
@@ -204,13 +204,15 @@ Result<void> AppendVertexInputRows(Span<const Name> names,
 
 // asset(Material이나 MaterialInstance)의 유효한 사용 대상이다.
 Result<void> ReadVertexInputs(ObjectRegistry& registry, const ObjectAccessContext& access,
-                              ObjectHandle asset, Array<Name>& out) noexcept {
+                              ObjectHandle asset, CookDependencyOpener& opener,
+                              Array<Name>& out) noexcept {
     out.Clear();
     SystemAllocator scratch;
     MaterialStaticVariantInputs inputs(scratch);
     inputs.root = asset;
     if (!registry.Resolve<Material>(access, asset)) {
-        if (auto resolved = ResolveMaterialStaticVariantInputs(registry, access, asset, inputs);
+        if (auto resolved =
+                ResolveMaterialStaticVariantInputs(registry, access, asset, inputs, &opener);
             !resolved) {
             return resolved;
         }
@@ -246,21 +248,37 @@ Result<void> ReadVertexInputs(ObjectRegistry& registry, const ObjectAccessContex
     return append(inputs.addedVertexInputs.View());
 }
 
-ObjectHandle ParentOf(const MaterialInstance& instance) noexcept {
-    return instance.parent.Handle();
+// 줄을 읽는 동안의 부모와, 사슬을 적용한 판으로 읽는 길이다.
+struct ParentReading {
+    // 적용한 판의 부모다.
+    ObjectHandle parent{};
+    MaterialRootSubstitute root{};
+    CookDependencyOpener& opener;
+};
+
+Result<ParentReading> ReadParent(EditorPackageSet& packages, AppliedAssetReader* applied,
+                                 const MaterialInstance& instance,
+                                 CookDependencyOpener& opener) noexcept {
+    const ObjectHandle parent = instance.parent.Handle();
+    auto root = FindAppliedMaterialRoot(packages, applied, parent);
+    return root ? Result<ParentReading>::Success({.parent = root.Value().Follow(parent),
+                                                  .root = root.Value(),
+                                                  .opener = opener})
+                : Result<ParentReading>::Failure(root.Error());
 }
 
 // 인스턴스의 값을 빌린 객체에서 읽는다.
 Result<void> ReadRowValue(EditorPackageSet& packages, const MaterialInstance& instance,
-                          const Array<Name>& parentInputs, MaterialInstanceRow& row) noexcept {
+                          const ParentReading& parent, const Array<Name>& parentInputs,
+                          MaterialInstanceRow& row) noexcept {
     ObjectRegistry& registry = packages.Registry();
     const ObjectAccessContext access = packages.Access();
     row.own = MaterialInstanceRowValue{};
     row.inherited = MaterialParameterValue{};
     switch (row.kind) {
     case MaterialInstanceRowKind::Parameter: {
-        if (auto read = ReadMaterialParameterValue(registry, access, ParentOf(instance),
-                                                   row.parameter, row.inherited);
+        if (auto read = ReadMaterialParameterValue(registry, access, parent.parent, row.parameter,
+                                                   row.inherited, &parent.opener);
             !read) {
             return read;
         }
@@ -304,7 +322,8 @@ Result<void> ReadRowValue(EditorPackageSet& packages, const MaterialInstance& in
 
 // 부모의 사용 대상과 후처리 이름의 줄이다.
 Result<void> AppendParentRows(EditorPackageSet& packages, const MaterialInstance& instance,
-                              Span<const Name> sceneTextures, MaterialInstanceRows& out) noexcept {
+                              const ParentReading& parent, Span<const Name> sceneTextures,
+                              MaterialInstanceRows& out) noexcept {
     ObjectRegistry& registry = packages.Registry();
     const ObjectAccessContext access = packages.Access();
     SystemAllocator scratch;
@@ -321,7 +340,8 @@ Result<void> AppendParentRows(EditorPackageSet& packages, const MaterialInstance
     }
 
     Array<Name> declared(scratch);
-    if (auto read = ReadVertexInputs(registry, access, ParentOf(instance), declared); !read) {
+    if (auto read = ReadVertexInputs(registry, access, parent.parent, parent.opener, declared);
+        !read) {
         return read;
     }
 
@@ -336,7 +356,8 @@ Result<void> AppendParentRows(EditorPackageSet& packages, const MaterialInstance
 
     material::MaterialPostProcessTraits traits;
     Array<UserSceneTextureOverride> overrides(scratch);
-    auto post = ResolveMaterialPostProcess(registry, access, ParentOf(instance), traits, overrides);
+    auto post =
+        ResolveMaterialPostProcess(registry, access, parent.parent, traits, overrides, parent.root);
     if (!post) {
         return Result<void>::Failure(post.Error());
     }
@@ -359,7 +380,8 @@ Result<void> AppendParentRows(EditorPackageSet& packages, const MaterialInstance
 }
 
 Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& catalog,
-                      ObjectHandle instance, MaterialInstanceRows& out) noexcept {
+                      ObjectHandle instance, AppliedAssetReader* applied,
+                      MaterialInstanceRows& out) noexcept {
     ObjectRegistry& registry = packages.Registry();
     const ObjectAccessContext access = packages.Access();
     auto lease = registry.Resolve<MaterialInstance>(access, instance);
@@ -372,7 +394,7 @@ Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& cat
         return Result<void>::Failure(source.Error());
     }
 
-    if (ParentOf(*source.Value()).IsNull()) {
+    if (source.Value()->parent.Handle().IsNull()) {
         return Result<void>::Success();
     }
 
@@ -380,7 +402,7 @@ Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& cat
     Array<MaterialInstanceParameter> parameters(out.rows.GetAllocator());
     MaterialInstanceGraphFacts facts(scratch);
     uint64 opens = 0;
-    EditorDependencyOpener opener(packages, opens);
+    AppliedDependencyOpener opener(packages, opens, applied, AssetId{});
     const MaterialCookGatherContext gather{
         .registry = &registry, .access = access, .opener = &opener};
     auto listed =
@@ -399,16 +421,24 @@ Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& cat
     }
 
     out.unknownOverrides = unknown.Value();
+    out.usesSubsurfaceProfile = facts.usesSubsurfaceProfile;
+    out.usesToonProfile = facts.usesToonProfile;
     if (auto added = AppendParameterRows(packages, parameters, out); !added) {
         return added;
     }
 
-    if (auto added = AppendParentRows(packages, *source.Value(), facts.sceneTextures.View(), out);
+    auto parent = ReadParent(packages, applied, *source.Value(), opener);
+    if (!parent) {
+        return Result<void>::Failure(parent.Error());
+    }
+
+    if (auto added = AppendParentRows(packages, *source.Value(), parent.Value(),
+                                      facts.sceneTextures.View(), out);
         !added) {
         return added;
     }
 
-    return ReadMaterialInstanceRowValues(packages, instance, out.rows.View());
+    return ReadMaterialInstanceRowValues(packages, instance, out.rows.View(), applied);
 }
 
 // names에 name이 있거나 없게 한다. 바뀌었으면 참이다.
@@ -474,21 +504,27 @@ Result<bool> WriteSceneTexture(Array<UserSceneTextureOverride>& overrides, Name 
 
 Result<void> ListMaterialInstanceRows(EditorPackageSet& packages,
                                       const MaterialCookCatalog& catalog, ObjectHandle instance,
-                                      MaterialInstanceRows& out) noexcept {
+                                      MaterialInstanceRows& out,
+                                      AppliedAssetReader* applied) noexcept {
     out.rows.Clear();
     out.assets.Clear();
     out.unknownOverrides = 0;
-    auto listed = ListRows(packages, catalog, instance, out);
+    out.usesSubsurfaceProfile = false;
+    out.usesToonProfile = false;
+    auto listed = ListRows(packages, catalog, instance, applied, out);
     if (!listed) {
         out.rows.Clear();
         out.unknownOverrides = 0;
+        out.usesSubsurfaceProfile = false;
+        out.usesToonProfile = false;
     }
 
     return listed;
 }
 
 Result<void> ReadMaterialInstanceRowValues(EditorPackageSet& packages, ObjectHandle instance,
-                                           Span<MaterialInstanceRow> rows) noexcept {
+                                           Span<MaterialInstanceRow> rows,
+                                           AppliedAssetReader* applied) noexcept {
     if (rows.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -507,12 +543,21 @@ Result<void> ReadMaterialInstanceRowValues(EditorPackageSet& packages, ObjectHan
 
     SystemAllocator scratch;
     Array<Name> inputs(scratch);
-    if (auto read = ReadVertexInputs(registry, access, ParentOf(*source.Value()), inputs); !read) {
+    uint64 opens = 0;
+    AppliedDependencyOpener opener(packages, opens, applied, AssetId{});
+    auto parent = ReadParent(packages, applied, *source.Value(), opener);
+    if (!parent) {
+        return Result<void>::Failure(parent.Error());
+    }
+
+    if (auto read = ReadVertexInputs(registry, access, parent.Value().parent, opener, inputs);
+        !read) {
         return read;
     }
 
     for (MaterialInstanceRow& row : rows) {
-        if (auto read = ReadRowValue(packages, *source.Value(), inputs, row); !read) {
+        if (auto read = ReadRowValue(packages, *source.Value(), parent.Value(), inputs, row);
+            !read) {
             return read;
         }
     }

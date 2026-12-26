@@ -11,6 +11,9 @@
 
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
+#include <EditorFramework/Shell/AppliedAssetReader.h>
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
@@ -306,6 +309,17 @@ Result<bool> MaterialNodeAssets::Fits(const MaterialNodeDefinition& definition,
 
 Result<ObjectHandle> MaterialNodeAssets::OpenAsset(AssetId asset) noexcept {
     EditorPackageSet& packages = sources_.packages;
+    if (sources_.applied != nullptr && !(asset == sources_.edited)) {
+        auto applied = sources_.applied->OpenApplied(asset);
+        if (!applied) {
+            return applied;
+        }
+
+        if (!applied.Value().IsNull()) {
+            return packages.Registry().FindChild(packages.Access(), applied.Value(), StringView());
+        }
+    }
+
     Array<EditorWarning> warnings(allocator_);
     auto package = packages.Open(asset, &warnings);
     for (const EditorWarning& warning : warnings) {
@@ -498,8 +512,13 @@ Result<ObjectHandle> MaterialNodeAssets::ReadFunctionParent(ObjectHandle functio
 
     // 부모가 없거나 사라졌으면 그래프를 알 수 없다.
     const ObjectHandle parent = pointer.Value()->parent.Handle();
-    return parent.IsNull() ? Result<ObjectHandle>::Failure(ErrorCode::NotFound)
-                           : Result<ObjectHandle>::Success(parent);
+    if (parent.IsNull()) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    uint64 opens = 0;
+    AppliedDependencyOpener opener(sources_.packages, opens, sources_.applied, sources_.edited);
+    return opener.Substitute(parent);
 }
 
 Result<void> MaterialNodeAssets::ReadFunctionChain(AssetId function, Array<AssetId>& out) noexcept {
@@ -867,7 +886,7 @@ Result<void> MaterialNodeAssets::AdjustFunction(const MaterialNodeDefinition& de
 }
 
 Result<void> MaterialNodeAssets::CollectCalls(const nodegraph::GraphReadView& view,
-                                              Array<AssetId>& out) noexcept {
+                                              Array<FunctionCall>& out) noexcept {
     out.Clear();
     for (const nodegraph::Graph& graph : view.Document().graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
@@ -880,11 +899,13 @@ Result<void> MaterialNodeAssets::CollectCalls(const nodegraph::GraphReadView& vi
                 continue;
             }
 
-            if (function.Value().IsNull() || out.Contains(function.Value())) {
+            if (function.Value().IsNull()) {
                 continue;
             }
 
-            if (auto added = out.TryPushBack(function.Value()); !added) {
+            if (auto added = out.TryPushBack(
+                    FunctionCall{.graph = graph.id, .node = node.id, .function = function.Value()});
+                !added) {
                 return added;
             }
         }
@@ -904,67 +925,84 @@ Result<AssetId> MaterialNodeAssets::ReadCalledFunction(const nodegraph::GraphNod
     return ReadNodeReference(*definition, reference->field, node.properties.bytes.View());
 }
 
-Result<void> MaterialNodeAssets::CollectCallPinFixes(const nodegraph::GraphReadView& view,
-                                                     const Array<AssetId>& functions,
-                                                     Array<PropertyFix>& out) noexcept {
+Result<void> MaterialNodeAssets::CompareCallPins(const nodegraph::GraphReadView& view,
+                                                 const Array<AssetId>& functions,
+                                                 Array<CallPins>& out) noexcept {
     out.Clear();
+    Array<FunctionCall> calls(allocator_);
+    if (auto collected = CollectCalls(view, calls); !collected) {
+        return collected;
+    }
+
     Array<AssetId> failed(allocator_);
-    for (const nodegraph::Graph& graph : view.Document().graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            auto function = ReadCalledFunction(node);
-            if (!function) {
-                if (function.Error() == ErrorCode::OutOfMemory) {
-                    return Result<void>::Failure(function.Error());
-                }
+    for (const FunctionCall& call : calls) {
+        if (!functions.Contains(call.function)) {
+            continue;
+        }
 
-                continue;
-            }
-
-            const AssetId called = function.Value();
-            if (called.IsNull() || !functions.Contains(called) || failed.Contains(called)) {
-                continue;
-            }
-
-            const MaterialNodeDefinition& definition = *sources_.catalog.Find(node.type);
-            const Span<const uint8> properties = node.properties.bytes.View();
-            PropertyFix fix(allocator_);
-            fix.graph = graph.id;
-            fix.node = node.id;
-            if (auto copied = fix.properties.TryAppend(properties); !copied) {
-                return copied;
-            }
-
-            Result<bool> same = Result<bool>::Success(false);
-            if (auto written = RewriteFunctionPins(definition, called, fix.properties); !written) {
-                same = Result<bool>::Failure(written.Error());
-            } else {
-                same = HaveSameCallPins(allocator_, definition, properties, fix.properties.View());
-            }
-
-            if (!same) {
-                if (same.Error() == ErrorCode::OutOfMemory) {
-                    return Result<void>::Failure(same.Error());
+        CallPins pins(allocator_);
+        pins.call = call;
+        if (!failed.Contains(call.function)) {
+            const nodegraph::GraphNode& node =
+                *view.FindNode(*view.FindGraph(call.graph), call.node);
+            if (auto compared = ComparePins(node, pins); !compared) {
+                if (compared.Error() == ErrorCode::OutOfMemory) {
+                    return compared;
                 }
 
                 Log::Warning(LogEditorMaterial,
                              "The inputs and outputs of the material function {Asset} could not be "
                              "read ({Error}); its calls are unchanged",
-                             called.value, ErrorCodeName(same.Error()));
-                if (auto kept = failed.TryPushBack(called); !kept) {
+                             call.function.value, ErrorCodeName(compared.Error()));
+                if (auto kept = failed.TryPushBack(call.function); !kept) {
                     return kept;
                 }
-
-                continue;
-            }
-
-            if (same.Value()) {
-                continue;
-            }
-
-            if (auto added = out.TryPushBack(Move(fix)); !added) {
-                return added;
             }
         }
+
+        if (auto added = out.TryPushBack(Move(pins)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MaterialNodeAssets::ComparePins(const nodegraph::GraphNode& node,
+                                             CallPins& out) noexcept {
+    const MaterialNodeDefinition& definition = *sources_.catalog.Find(node.type);
+    const Span<const uint8> properties = node.properties.bytes.View();
+    // 핀만 쓴 기록의 해시다(함수가 같으면 노드의 다른 속성과 무관하게 같다).
+    NodePropertyWriter pins(allocator_, definition.propertiesSchema());
+    Array<uint8> written(allocator_);
+    Result<void> made = WriteFunctionPins(out.call.function, pins);
+    if (made) {
+        made = FinishProperties(pins, written);
+    }
+
+    Array<uint8> rewritten(allocator_);
+    if (made) {
+        made = rewritten.TryAppend(properties);
+    }
+
+    if (made) {
+        made = RewriteFunctionPins(definition, out.call.function, rewritten);
+    }
+
+    if (!made) {
+        return made;
+    }
+
+    auto same = HaveSameCallPins(allocator_, definition, properties, rewritten.View());
+    if (!same) {
+        return Result<void>::Failure(same.Error());
+    }
+
+    const uint64 hash =
+        HashStringBytes(StringView(reinterpret_cast<const char*>(written.Data()), written.Size()));
+    out.signature = hash != 0 ? hash : 1;
+    if (!same.Value()) {
+        out.properties = Move(rewritten);
     }
 
     return Result<void>::Success();
