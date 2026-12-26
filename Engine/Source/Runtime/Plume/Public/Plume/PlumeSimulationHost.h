@@ -152,9 +152,9 @@ public:
     // 무리의 묶음을 아직 돌지 않은 무리로 옮기면 그 프레임에 두 번 돈다 — 부르는 쪽(World 연결)이
     // 늦어지는 옮기기만 프레임 중에 하고 빨라지는 옮기기는 프레임 끝에 한다(8.22.3절).
     //   (void)host.MoveInstance(*instance, *laterBatch);
-    // 오류: 다른 컴파일 결과(또는 이미터 스크립트 유무가 다름)·다른 호스트·solo(인스턴스나 대상
-    // 묶음)면 InvalidArgument, 알림 중·지운 인스턴스·꺼진 묶음에서 옮기기면 WrongContext, 행
-    // 옮기기 오류(모두 아무것도 바꾸지 않는다).
+    // 오류: 다른 컴파일 결과(또는 이미터 스크립트 유무·포트 실행 객체 테이블이 다름)·다른 호스트·
+    // solo(인스턴스나 대상 묶음)면 InvalidArgument, 알림 중·지운 인스턴스·꺼진 묶음에서 옮기기면
+    // WrongContext, 행 옮기기 오류(모두 아무것도 바꾸지 않는다).
     Result<void> MoveInstance(PlumeSystemInstance& instance, PlumeSystemBatch& target) noexcept;
 
     // 누적 시간이다(시작 0 — Tick마다 dt를 더한 뒤 묶음에 Engine.Time·Engine.RealTime으로 준다).

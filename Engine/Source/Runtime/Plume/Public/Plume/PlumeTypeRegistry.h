@@ -61,6 +61,14 @@ public:
                                               Span<const PlumeStructMember> members,
                                               PlumeStructOptions options = {}) noexcept;
 
+    // 데이터 포트 타입을 등록한다(Docs/Design/Plume/09-DataPorts/09.7-Pu8aPortFoundation.ko.md
+    // 9.7.3절). layout은 typeClass DataPort·값 byte 0이다. 포트 클래스 서술·검사는
+    // PlumePortRegistry::Register가 맡고 이 함수는 그 안에서만 부른다(같은 class의 재등록은
+    // PlumePortRegistry가 먼저 거른다).
+    // 오류: InvalidArgument(빈 이름), AlreadyExists(같은 이름의 타입이 이미 있음 — 포트 타입 포함,
+    // ASCII 대소문자 무시), CapacityExceeded, OutOfMemory.
+    static Result<PlumeTypeId> RegisterDataPort(StringView name) noexcept;
+
     // 이름으로 찾는다(ASCII 대소문자 무시). 엔진 타입(PlumeEngineTypes.h·PlumeLibraryEnums.h)은
     // 처음 찾을 때 RegisterPlumeEngineTypes로 한꺼번에 등록한다.
     // 오류: NotFound, 엔진 타입 등록 오류(OutOfMemory·CapacityExceeded·AlreadyExists — 같은

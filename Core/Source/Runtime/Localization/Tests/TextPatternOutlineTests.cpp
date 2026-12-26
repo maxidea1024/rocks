@@ -117,7 +117,7 @@ TEST(TextPatternOutline_SyntaxErrorsAreValuesAndClearLists) {
     CHECK(outline.Choices().IsEmpty());
     CHECK(outline.LiteralChars() == 0);
 
-    auto unknown = outline.Read("{Name, duration}");
+    auto unknown = outline.Read("{Name, spellout}");
     REQUIRE(unknown);
     CHECK(unknown.Value().error == TextPatternError::UnknownArgumentType);
 

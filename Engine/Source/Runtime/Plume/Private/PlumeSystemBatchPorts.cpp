@@ -1,0 +1,599 @@
+#include "PlumeAllocator.h"
+#include "PlumeLog.h"
+
+#include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Platform/Memory.h>
+#include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeEmitterInstance.h>
+#include <Plume/PlumeEmitterScripts.h>
+#include <Plume/PlumePortClassDesc.h>
+#include <Plume/PlumePortLimits.h>
+#include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumePortRuntime.h>
+#include <Plume/PlumeSystemBatch.h>
+#include <PlumeVm/PlumeVmExternal.h>
+
+// 묶음의 포트 실행이다(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md
+// 9.10.3–9.10.6·9.10.8절): 포트 테이블, 인스턴스 포트 데이터 수명, 결합(이미터 스크립트·시스템
+// 스크립트 인스턴스별), tick 전후, User 포트 바꾸기, tick 그룹.
+namespace rocks {
+namespace {
+
+// 근원 하나의 블록 안 자리 크기다(16 byte 정렬 — 9.10.4절).
+uint64 AlignedPortSize(uint32 size) noexcept {
+    constexpr uint64 Mask = PlumePortInstanceDataAlignment - 1;
+    return (static_cast<uint64>(size) + Mask) & ~Mask;
+}
+
+PlumePortBindInfo MakeBindInfo(const PlumeCompiledExternalData& external,
+                               const PlumeVmExternalDecl& decl) noexcept {
+    PlumePortBindInfo info;
+    info.function = external.function.View();
+    info.functionVersion = external.functionVersion;
+    info.specifiers = external.specifiers.View();
+    info.inputCount = decl.inputCount;
+    info.outputCount = decl.outputCount;
+    return info;
+}
+
+} // namespace
+
+Result<void> PlumeSystemBatch::InitializePorts(Span<const PlumePortRuntime* const> ports) noexcept {
+    const PlumeCompiledSystemData& data = *compiled_;
+    if (ports.Size() != data.portSources.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto reserved = ports_.TryReserve(ports.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = portSources_.TryReserve(ports.Size()); !reserved) {
+        return reserved;
+    }
+
+    uint64 offset = 0;
+    usize users = 0;
+    for (usize index = 0; index < ports.Size(); ++index) {
+        const PlumeCompiledPortSourceData& compiledSource = data.portSources[index];
+        const PlumePortClassDesc* desc = PlumePortRegistry::Find(compiledSource.type);
+        if (desc == nullptr) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        // Object 근원은 실행 객체가 있고 User 근원 자리는 비어 있다(인스턴스 userPorts가 준다).
+        const bool user = compiledSource.kind == PlumePortSourceKind::User;
+        if (user != (ports[index] == nullptr)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        PortSource source;
+        source.offset = static_cast<uint32>(offset);
+        source.size = desc->instanceDataSize;
+        source.runtime = desc->runtime;
+        source.userIndex = user ? static_cast<int32>(users++) : NoUserIndex;
+        offset += AlignedPortSize(source.size);
+        if (offset > NumericLimits<uint32>::Max()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        portPreTick_ =
+            portPreTick_ || HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::PreTick);
+        portPostTick_ = portPostTick_ ||
+                        HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::PostTick);
+        (void)ports_.TryPushBack(ports[index]); // 위에서 자리를 잡았다
+        (void)portSources_.TryPushBack(source); // 위에서 자리를 잡았다
+    }
+
+    portBlockSize_ = static_cast<uint32>(offset);
+    userPortCount_ = users;
+    if (auto spawn = InitializeSystemPortCalls(data.systemSpawn, spawnProgram_, true,
+                                               spawnExternals_, spawnPortCalls_);
+        !spawn) {
+        return spawn;
+    }
+
+    return InitializeSystemPortCalls(data.systemUpdate, updateProgram_, false, updateExternals_,
+                                     updatePortCalls_);
+}
+
+Result<void> PlumeSystemBatch::InitializeSystemPortCalls(const PlumeCompiledScriptData& script,
+                                                         const PlumeVmProgram& program, bool spawn,
+                                                         Array<PlumeVmBoundExternal>& externals,
+                                                         Array<PortCall>& calls) noexcept {
+    // 서술 배열은 여기서 한 번 크기를 정한다(원소 주소가 결합 userData다).
+    const usize count = program.ExternalCount();
+    if (auto resized = externals.TryResize(count); !resized) {
+        return resized;
+    }
+
+    if (auto resized = calls.TryResize(count); !resized) {
+        return resized;
+    }
+
+    for (uint32 decl = 0; decl < count; ++decl) {
+        const PlumeCompiledExternalData& external = script.externals[decl];
+        const uint32 source = script.ports[external.port].source;
+        const PortSource& entry = portSources_[source];
+        calls[decl].spawn = spawn;
+        calls[decl].decl = decl;
+        // UE NeedsPerInstanceBinding: User 근원이거나 인스턴스 데이터가 있으면 인스턴스별이다.
+        if (entry.userIndex != NoUserIndex || entry.size > 0) {
+            externals[decl] = PlumeVmBoundExternal{&CallInstancePort, &calls[decl]};
+            continue;
+        }
+
+        auto bound = ports_[source]->Bind(MakeBindInfo(external, program.External(decl)), nullptr);
+        const ErrorCode error = !bound                              ? bound.Error()
+                                : bound.Value().function == nullptr ? ErrorCode::InvalidArgument
+                                                                    : ErrorCode::None;
+        if (error != ErrorCode::None) {
+            Log::Error(LogPlume,
+                       "Plume port function {Function} of system {System} could not bind ({Error})",
+                       external.function.View(), name_.View(), StringView(ErrorCodeName(error)));
+            return Result<void>::Failure(error);
+        }
+
+        externals[decl] = bound.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+PlumeSystemBatch::CheckUserPorts(Span<const PlumePortRuntime* const> userPorts) const noexcept {
+    if (userPorts.Size() != userPortCount_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const PlumePortRuntime* runtime : userPorts) {
+        if (runtime == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+PlumeSystemBatch::PrepareInstancePorts(PlumeSystemInstance& instance,
+                                       Span<const PlumePortRuntime* const> userPorts) noexcept {
+    if (auto checked = CheckUserPorts(userPorts); !checked) {
+        return checked;
+    }
+
+    // 칸은 여기서 한 번 잡는다(초기화·바꾸기·결합 재설정이 할당 없이 쓴다 — 이미터 결합 테이블만
+    // 이미터를 다시 만들 때 잡는다).
+    if (auto resized = instance.userPorts_.TryResize(userPorts.Size()); !resized) {
+        return resized;
+    }
+
+    if (auto resized = instance.portInitUserPorts_.TryResize(userPorts.Size()); !resized) {
+        return resized;
+    }
+
+    if (auto resized = instance.portLive_.TryResize(portSources_.Size()); !resized) {
+        return resized;
+    }
+
+    if (auto resized = instance.spawnPortBindings_.TryResize(spawnExternals_.Size()); !resized) {
+        return resized;
+    }
+
+    if (auto resized = instance.updatePortBindings_.TryResize(updateExternals_.Size()); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < userPorts.Size(); ++index) {
+        instance.userPorts_[index] = userPorts[index];
+    }
+
+    if (portBlockSize_ > 0) {
+        auto block =
+            detail::PlumeAllocator().Allocate(portBlockSize_, PlumePortInstanceDataAlignment);
+        if (!block) {
+            return Result<void>::Failure(block.Error());
+        }
+
+        instance.portBlock_ = block.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+const PlumePortRuntime*
+PlumeSystemBatch::PortRuntime(uint32 source,
+                              Span<const PlumePortRuntime* const> users) const noexcept {
+    const PortSource& entry = portSources_[source];
+    return entry.userIndex == NoUserIndex ? ports_[source]
+                                          : users[static_cast<usize>(entry.userIndex)];
+}
+
+void* PlumeSystemBatch::PortData(const PlumeSystemInstance& instance,
+                                 uint32 source) const noexcept {
+    const PortSource& entry = portSources_[source];
+    if (entry.size == 0) {
+        return nullptr;
+    }
+
+    return static_cast<uint8*>(instance.portBlock_) + entry.offset;
+}
+
+PlumePortInstanceContext PlumeSystemBatch::PortContext(const PlumeSystemInstance& instance,
+                                                       uint32 source) const noexcept {
+    PlumePortInstanceContext context;
+    context.instance = &instance;
+    context.compiled = compiled_;
+    context.source = source;
+    return context;
+}
+
+bool PlumeSystemBatch::InitInstancePorts(PlumeSystemInstance& instance) noexcept {
+    // 초기화에 쓴 User 실행 객체를 기록한다(해제는 늘 이 기록으로 — 9.10.3절).
+    for (usize index = 0; index < instance.userPorts_.Size(); ++index) {
+        instance.portInitUserPorts_[index] = instance.userPorts_[index];
+    }
+
+    for (uint32 source = 0; source < portSources_.Size(); ++source) {
+        if (!InitPortSource(instance, source)) {
+            ReleaseInstancePorts(instance);
+            return false;
+        }
+    }
+
+    instance.portsReady_ = true;
+    if (!BindInstancePorts(instance)) {
+        ReleaseInstancePorts(instance);
+        return false;
+    }
+
+    return true;
+}
+
+bool PlumeSystemBatch::InitPortSource(PlumeSystemInstance& instance, uint32 source) noexcept {
+    void* data = PortData(instance, source);
+    if (data != nullptr) {
+        platform::MemorySet(data, 0, portSources_[source].size);
+    }
+
+    const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+    if (auto initialized = runtime->InitInstance(data, PortContext(instance, source));
+        !initialized) {
+        Log::Error(LogPlume,
+                   "Plume port {Index} of system {System} could not initialize ({Error}); the "
+                   "instance completes",
+                   source, name_.View(), StringView(ErrorCodeName(initialized.Error())));
+        return false;
+    }
+
+    instance.portLive_[source] = 1;
+    return true;
+}
+
+bool PlumeSystemBatch::BindInstancePorts(PlumeSystemInstance& instance) noexcept {
+    // 이미터의 결합 테이블이 스크립트 수·스크립트마다 외부 함수 수와 같다(다시 잡지 않아도 된다).
+    const auto tablesSized = [](const PlumeEmitterInstance& emitter,
+                                const PlumeEmitterScripts& scripts) noexcept {
+        if (emitter.portBindings_.Size() != scripts.ScriptCount()) {
+            return false;
+        }
+
+        for (usize script = 0; script < scripts.ScriptCount(); ++script) {
+            if (emitter.portBindings_[script].Size() != scripts.Program(script).ExternalCount()) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    // 이미터 스크립트(UE FNiagaraScriptExecutionContext::FunctionTable): 스크립트마다 선언 차례다.
+    for (usize index = 0; index < instance.emitters_.Size(); ++index) {
+        PlumeEmitterInstance& emitter = *instance.emitters_[index];
+        const PlumeEmitterScripts* scripts = EmitterScripts(index);
+        if (scripts == nullptr) {
+            emitter.portBindings_.Clear();
+            continue;
+        }
+
+        // 테이블은 이미터를 새로 만들었을 때만 잡는다(9.10.4절). 다시 결합(tick 재초기화·User 포트
+        // 바꾸기)은 크기가 같은 테이블에 덮어쓴다.
+        if (!tablesSized(emitter, *scripts)) {
+            emitter.portBindings_.Clear();
+            for (usize script = 0; script < scripts->ScriptCount(); ++script) {
+                auto table = emitter.portBindings_.TryEmplaceBack(detail::PlumeAllocator());
+                const bool sized =
+                    table && table.Value()->TryResize(scripts->Program(script).ExternalCount());
+                if (!sized) {
+                    Log::Error(LogPlume,
+                               "Plume port functions of system {System} could not bind ({Error}); "
+                               "the instance completes",
+                               name_.View(), StringView(ErrorCodeName(ErrorCode::OutOfMemory)));
+                    return false;
+                }
+            }
+        }
+
+        for (usize script = 0; script < scripts->ScriptCount(); ++script) {
+            const PlumeVmProgram& program = scripts->Program(script);
+            Array<PlumeVmBoundExternal>& table = emitter.portBindings_[script];
+            for (uint32 decl = 0; decl < program.ExternalCount(); ++decl) {
+                auto bound = BindPortExternal(instance, scripts->Script(script), program, decl);
+                if (!bound) {
+                    return false;
+                }
+
+                table[decl] = bound.Value();
+            }
+        }
+    }
+
+    // 시스템 스크립트 인스턴스별 결합(UE PerInstanceDIFunctions) — 공유 결합 자리는 비워 둔다.
+    const PlumeCompiledSystemData& data = *compiled_;
+    for (uint32 decl = 0; decl < spawnExternals_.Size(); ++decl) {
+        if (spawnExternals_[decl].function != &CallInstancePort) {
+            continue;
+        }
+
+        auto bound = BindPortExternal(instance, data.systemSpawn, spawnProgram_, decl);
+        if (!bound) {
+            return false;
+        }
+
+        instance.spawnPortBindings_[decl] = bound.Value();
+    }
+
+    for (uint32 decl = 0; decl < updateExternals_.Size(); ++decl) {
+        if (updateExternals_[decl].function != &CallInstancePort) {
+            continue;
+        }
+
+        auto bound = BindPortExternal(instance, data.systemUpdate, updateProgram_, decl);
+        if (!bound) {
+            return false;
+        }
+
+        instance.updatePortBindings_[decl] = bound.Value();
+    }
+
+    return true;
+}
+
+Result<PlumeVmBoundExternal>
+PlumeSystemBatch::BindPortExternal(PlumeSystemInstance& instance,
+                                   const PlumeCompiledScriptData& script,
+                                   const PlumeVmProgram& program, uint32 decl) noexcept {
+    const PlumeCompiledExternalData& external = script.externals[decl];
+    const uint32 source = script.ports[external.port].source;
+    const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+    auto bound =
+        runtime->Bind(MakeBindInfo(external, program.External(decl)), PortData(instance, source));
+    const ErrorCode error = !bound                              ? bound.Error()
+                            : bound.Value().function == nullptr ? ErrorCode::InvalidArgument
+                                                                : ErrorCode::None;
+    if (error != ErrorCode::None) {
+        Log::Error(LogPlume,
+                   "Plume port function {Function} of system {System} could not bind ({Error}); "
+                   "the instance completes",
+                   external.function.View(), name_.View(), StringView(ErrorCodeName(error)));
+        return Result<PlumeVmBoundExternal>::Failure(error);
+    }
+
+    return bound;
+}
+
+void PlumeSystemBatch::ReleaseInstancePorts(PlumeSystemInstance& instance) noexcept {
+    // 초기화한 근원만 역순으로 해제한다(User 근원은 초기화 기록의 객체 — 9.10.4절).
+    for (usize index = instance.portLive_.Size(); index > 0; --index) {
+        const uint32 source = static_cast<uint32>(index - 1);
+        if (instance.portLive_[source] == 0) {
+            continue;
+        }
+
+        const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+        runtime->DestroyInstance(PortData(instance, source), PortContext(instance, source));
+        instance.portLive_[source] = 0;
+    }
+
+    for (UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
+        emitter->portBindings_.Clear();
+    }
+
+    for (PlumeVmBoundExternal& bound : instance.spawnPortBindings_) {
+        bound = PlumeVmBoundExternal{};
+    }
+
+    for (PlumeVmBoundExternal& bound : instance.updatePortBindings_) {
+        bound = PlumeVmBoundExternal{};
+    }
+
+    for (const PlumePortRuntime*& runtime : instance.portInitUserPorts_) {
+        runtime = nullptr;
+    }
+
+    instance.portsReady_ = false;
+}
+
+bool PlumeSystemBatch::TickInstancePorts(PlumeSystemInstance& instance, float deltaTime,
+                                         bool post) noexcept {
+    if (!instance.portsReady_) {
+        return true;
+    }
+
+    const PlumePortRuntimeFlags flag =
+        post ? PlumePortRuntimeFlags::PostTick : PlumePortRuntimeFlags::PreTick;
+    bool rebind = false;
+    for (uint32 source = 0; source < portSources_.Size(); ++source) {
+        if (!HasPlumePortRuntimeFlag(portSources_[source].runtime, flag)) {
+            continue;
+        }
+
+        const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+        void* data = PortData(instance, source);
+        const PlumePortInstanceContext context = PortContext(instance, source);
+        const bool reinitialize = post ? runtime->TickInstancePostSimulate(data, context, deltaTime)
+                                       : runtime->TickInstance(data, context, deltaTime);
+        if (!reinitialize) {
+            continue;
+        }
+
+        // UE TickDataInterfaces: 그 근원만 Destroy 뒤 Init, 결합은 모두 다시 만든다.
+        runtime->DestroyInstance(data, context);
+        instance.portLive_[source] = 0;
+        if (!InitPortSource(instance, source)) {
+            return false;
+        }
+
+        rebind = true;
+    }
+
+    return !rebind || BindInstancePorts(instance);
+}
+
+bool PlumeSystemBatch::TickPorts(float deltaTime, bool post) noexcept {
+    if (!(post ? portPostTick_ : portPreTick_)) {
+        return true;
+    }
+
+    // 실패한 인스턴스는 반복이 끝난 뒤 끝낸다(반복 중 행을 지우지 않는다 — 9.10.6절).
+    portFailed_.Clear();
+    if (auto reserved = portFailed_.TryReserve(running_.Size() + pending_.Size()); !reserved) {
+        Disable("could not grow the instance list", reserved.Error());
+        return false;
+    }
+
+    for (PlumeSystemInstance* instance : running_) {
+        if (!TickInstancePorts(*instance, deltaTime, post)) {
+            (void)portFailed_.TryPushBack(instance); // 위에서 자리를 잡았다
+        }
+    }
+
+    if (!post) {
+        for (PlumeSystemInstance* instance : pending_) {
+            if (!TickInstancePorts(*instance, deltaTime, post)) {
+                (void)portFailed_.TryPushBack(instance); // 위에서 자리를 잡았다
+            }
+        }
+    }
+
+    for (PlumeSystemInstance* instance : portFailed_) {
+        if (!FinishPortFailure(*instance)) {
+            portFailed_.Clear();
+            return false;
+        }
+    }
+
+    portFailed_.Clear();
+    return true;
+}
+
+bool PlumeSystemBatch::FinishPortFailure(PlumeSystemInstance& instance) noexcept {
+    if (!LeaveLists(instance)) {
+        return false; // 행 지우기 실패 — 묶음 Disabled로 모든 인스턴스를 마무리했다
+    }
+
+    FinishInstance(instance, true);
+    return true;
+}
+
+void PlumeSystemBatch::SetPortCallRows(bool spawn, int32 firstRow) noexcept {
+    for (PortCall& call : spawn ? spawnPortCalls_ : updatePortCalls_) {
+        call.rows = running_.Data();
+        call.firstRow = firstRow;
+    }
+}
+
+ErrorCode PlumeSystemBatch::CallInstancePort(const PlumeVmExternalContext& context) noexcept {
+    // 실행 행 r(= StartRow() + chunk 행)의 인스턴스는 rows[firstRow + r]이다(9.10.5절 — 행 =
+    // 인스턴스).
+    const PortCall& call = *static_cast<const PortCall*>(context.UserData());
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        const PlumeSystemInstance& instance = *call.rows[call.firstRow + context.StartRow() + row];
+        const Array<PlumeVmBoundExternal>& table =
+            call.spawn ? instance.spawnPortBindings_ : instance.updatePortBindings_;
+        if (const ErrorCode error = PlumeVmCallRows(context, row, 1, table[call.decl]);
+            error != ErrorCode::None) {
+            return error;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+Result<void>
+PlumeSystemBatch::SetInstanceUserPorts(PlumeSystemInstance& instance,
+                                       Span<const PlumePortRuntime* const> userPorts) noexcept {
+    using State = PlumeSystemInstanceState;
+    if (auto checked = CheckUserPorts(userPorts); !checked) {
+        return checked;
+    }
+
+    if (instance.removed_ || disabled_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    // 칸은 AddInstance가 잡았다(같은 수 — 할당 없이 바꾼다).
+    for (usize index = 0; index < userPorts.Size(); ++index) {
+        instance.userPorts_[index] = userPorts[index];
+    }
+
+    // 포트 데이터가 없으면(Inactive·Complete·Disabled) 다음 활성의 결합 재설정이 새 객체로
+    // 초기화한다.
+    if (!instance.portsReady_) {
+        return Result<void>::Success();
+    }
+
+    // 일시정지 인스턴스는 그 자리에서 포트만 다시 만든다(목록·상태·나이는 그대로 — 9.10.3절 표).
+    if (instance.state_ == State::Paused || instance.state_ == State::PendingSpawnPaused) {
+        ReleaseInstancePorts(instance);
+        if (!InitInstancePorts(instance)) {
+            (void)FinishPortFailure(instance);
+            DispatchNotifications();
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 실행·생성 대기는 UE override 변경과 같이 ReInit 재설정이다(warmup이면 solo 묶음으로 옮겨 돌
+    // 수 있다 — 뒤처리는 인스턴스가 있는 묶음이 한다).
+    Result<void> reset = ResetInstance(instance, PlumeResetMode::ReInit);
+    PlumeSystemBatch& owner = *instance.batch_;
+    if (!reset && !instance.removed_) {
+        // 결합 재설정 전 실패면 인스턴스는 아직 옛 데이터로 목록에 있다: 끝내고(기록으로 해제)
+        // 오류를 돌려준다. BuildEmitters 실패는 이미 Disabled이고 해제했다.
+        if (instance.state_ != State::None) {
+            (void)owner.FinishPortFailure(instance);
+        }
+
+        owner.ReleaseInstancePorts(instance);
+    }
+
+    owner.DispatchNotifications();
+    return reset;
+}
+
+PlumePortTickGroups
+PlumeSystemBatch::InstancePortTickGroups(const PlumeSystemInstance& instance) const noexcept {
+    PlumePortTickGroups result;
+    if (!instance.portsReady_) {
+        return result;
+    }
+
+    for (uint32 source = 0; source < portSources_.Size(); ++source) {
+        if (!HasPlumePortRuntimeFlag(portSources_[source].runtime,
+                                     PlumePortRuntimeFlags::TickGroups)) {
+            continue;
+        }
+
+        const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+        const PlumePortTickGroups groups = runtime->TickGroups(PortData(instance, source));
+        result.first = groups.first > result.first ? groups.first : result.first;
+        result.last = groups.last < result.last ? groups.last : result.last;
+    }
+
+    return result;
+}
+
+} // namespace rocks

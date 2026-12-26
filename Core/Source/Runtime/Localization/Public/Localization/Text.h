@@ -2,6 +2,7 @@
 
 #include <Base/TypeTraits.h>
 #include <Localization/Catalog.h>
+#include <Localization/TextCurrency.h>
 #include <Localization/TextPattern.h>
 
 namespace rocks {
@@ -17,6 +18,7 @@ class TextHistoryCodec;
 class DateTime;
 class Text;
 class TextLiteral;
+class TimeSpan;
 struct TextWallClock;
 
 // Text 하나가 받을 수 있는 원문 byte의 상한이다. FromValue·Format의 내부 한도이고, Localized는
@@ -39,7 +41,8 @@ inline constexpr bool IsTextIntegerArgument =
 } // namespace detail
 
 // 서식 인자 값 하나다. Text·코드 문구(TextLiteral)·정수·실수·날짜와 시각(DateTime·
-// TextWallClock)을 받는다(Docs/Design/Localization 4.6절·5.7절). Text·TextLiteral은 Format 호출
+// TextWallClock)·기간(TimeSpan)·금액(TextCurrency)을 받는다(Docs/Design/Localization 4.6절·5.7절·
+// 5.8절). Text·TextLiteral은 Format 호출
 // 동안만 빌리고, Format이 이력 노드로 보존한다. 숫자는 숫자 그대로 넘긴다 — 문자열로 바꿔 넘기면
 // 언어를 바꿀 때 복수형·숫자 표기가 다시 계산되지 않는다.
 //
@@ -79,6 +82,14 @@ public:
     // 바꾸지 않고 그대로 보일 벽시계 시각이다(Localization/TextWallClock.h).
     ROCKS_LOCALIZATION_API TextArgumentValue(const TextWallClock& wall) noexcept;
 
+    // 기간이다({Elapsed, duration} — "1:02:03").
+    ROCKS_LOCALIZATION_API TextArgumentValue(const TimeSpan& span) noexcept;
+
+    // 통화가 붙은 금액이다({Price, number, currency} — Localization/TextCurrency.h).
+    TextArgumentValue(const TextCurrency& amount) noexcept
+        : kind_(Kind::Currency), currency_(amount) {
+    }
+
 private:
     enum class Kind : uint8 {
         Text,
@@ -87,7 +98,9 @@ private:
         UnsignedInteger,
         Real,
         UtcTime,
-        WallTime
+        WallTime,
+        Duration,
+        Currency
     };
 
     Kind kind_ = Kind::Text;
@@ -95,10 +108,11 @@ private:
     // 코드 문구 인자의 키(Invariant이면 데이터가 null)와 원문이다(정적 저장소의 리터럴).
     StringView literalKey_{};
     StringView literalSource_{};
-    // 부호 있는 정수이거나, 날짜·시각의 tick이다.
+    // 부호 있는 정수이거나, 날짜·시각·기간의 tick이다.
     int64 signed_ = 0;
     uint64 unsigned_ = 0;
     double real_ = 0.0;
+    TextCurrency currency_{};
 
     friend class Text;
 };
@@ -240,15 +254,14 @@ public:
     // arguments를 넣은 Text다. pattern과 Text 인자는 공유 보존한다(복사 없음). 이름은 PascalCase
     // [A-Z][A-Za-z0-9]*, MaxTextArgumentNameBytes 이하, 중복 금지다. 인자 이름 집합은 pattern
     // 원문의 인자 이름 집합과 같아야 하고, 숫자 자리(number·plural·selectordinal)에는 숫자를,
-    // date·time에는 DateTime(UTC)이나 TextWallClock을, select에는 Text를 넘긴다
-    // (Docs/Design/Localization 4.6절). 언어가 바뀌면 같은 이력을 다시
-    // 푼다. pattern은 원문을 가진 Text여야 한다(Loc·Localized는 늘 서식으로, Invariant·FromValue는
-    // pattern으로 쓸 때만 서식으로 읽는다).
-    // Fatal(계약 위반 — 모든 구성): pattern이 비어 있거나 원문 Text가 아님, 인자 이름 규칙
-    // 위반·중복, Text 인자가 비어 있음, 인자가 MaxTextArguments를 넘음, 그리고 pattern이 코드
-    // 문구(Loc· Invariant·FromValue)일 때의 문법 오류·인자 불일치. pattern이 데이터(에셋 문구 —
-    // Localized)이면 문법 오류·인자 불일치는 Error 로그와 pattern 그대로의 Text다(화면에 {Name}이
-    // 보여 문제가 숨지 않는다).
+    // date·time에는 DateTime(UTC)이나 TextWallClock을, duration에는 TimeSpan을, number의
+    // currency에는 TextCurrency를, select에는 Text를 넘긴다(Docs/Design/Localization 4.6절). 언어가
+    // 바뀌면 같은 이력을 다시 푼다. pattern은 원문을 가진 Text여야 한다(Loc·Localized는 늘
+    // 서식으로, Invariant·FromValue는 pattern으로 쓸 때만 서식으로 읽는다). Fatal(계약 위반 — 모든
+    // 구성): pattern이 비어 있거나 원문 Text가 아님, 인자 이름 규칙 위반·중복, Text 인자가 비어
+    // 있음, 인자가 MaxTextArguments를 넘음, 그리고 pattern이 코드 문구(Loc· Invariant·FromValue)일
+    // 때의 문법 오류·인자 불일치. pattern이 데이터(에셋 문구 — Localized)이면 문법 오류·인자
+    // 불일치는 Error 로그와 pattern 그대로의 Text다(화면에 {Name}이 보여 문제가 숨지 않는다).
     //
     // 사용 예:
     //   Text line = Text::Format(pattern, {{"Name", playerName}, {"Score", 120}});

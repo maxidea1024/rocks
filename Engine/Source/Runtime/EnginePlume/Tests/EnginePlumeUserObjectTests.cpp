@@ -18,14 +18,16 @@
 
 // PU7d3a 실행 데이터의 객체 User 매개변수 시험이다(Docs/Design/Plume/10-Renderers/
 // 10.17-Pu7dMeshPrep.ko.md 10.17.4·10.17.8절): 에셋 Registry 안 시스템 자산의 Object 선언은
-// userParameterObjects의 같은 차례 handle을 기본 객체로 갖고, DataPort 선언은 칸만 있고 값이 있으면
-// 경고 한 번이다(객체 경고는 없다). 그 실행 설정으로 만든 인스턴스 저장소에 기본 객체가 들어가고,
-// 객체를 지우면 저장소 handle은 풀리지 않는다.
+// userParameterObjects의 같은 차례 handle을 기본 객체로 갖고, DataPort 선언은 칸만 있다(스크립트가
+// 쓰지 않는 포트 값은 경고 없이 남는다 — 쓰면 User 포트 실행 객체, Docs/Design/Plume/09-DataPorts/
+// 09.10-Pu8dPortRuntime.ko.md 9.10.7절). 그 실행 설정으로 만든 인스턴스 저장소에 기본 객체가
+// 들어가고, 객체를 지우면 저장소 handle은 풀리지 않는다.
 namespace engine_plume_user_object_tests_file {
 
 using namespace rocks;
 using namespace rocks::engine_plume_test;
 
+// PU8d1까지 있던 경고다(PU8d2에서 없앴다 — 다시 나오지 않음을 본다).
 constexpr const char* PortWarning =
     "Plume system {System} has {Count} data port user parameter values; data port parameters are "
     "not used until PU15";
@@ -68,8 +70,9 @@ TEST(EnginePlume_UserObjectRuntimeData) {
     CHECK(logs.Count(OldObjectWarning) == 0);
 }
 
-// 포트 선언에 값이 있으면 경고 한 번이고 실행 데이터의 포트 handle은 비어 있다(PU15 전).
-TEST(EnginePlume_UserObjectPortWarning) {
+// 포트 선언에 값이 있어도 스크립트가 쓰지 않으면(포트 근원 없음) 경고·실행 객체가 없고 실행
+// 데이터의 포트 handle은 비어 있다(9.10.7절).
+TEST(EnginePlume_UserObjectPortValueUnused) {
     BatchLogs logs;
     LogInstallScope installed(logs.logs);
     ObjectScene scene;
@@ -80,7 +83,9 @@ TEST(EnginePlume_UserObjectPortWarning) {
     const PlumeSimUserParameter* port = scene.Find(*made.Value(), ObjectPortName);
     REQUIRE(port != nullptr);
     CHECK(port->object.IsNull());
-    CHECK(logs.Count(PortWarning) == 1);
+    CHECK(made.Value()->userPorts.IsEmpty());
+    CHECK(made.Value()->settings.ports.IsEmpty());
+    CHECK(logs.Count(PortWarning) == 0);
     CHECK(logs.Count(OldObjectWarning) == 0);
 }
 

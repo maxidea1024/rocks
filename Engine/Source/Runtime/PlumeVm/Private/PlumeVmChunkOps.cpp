@@ -17,7 +17,7 @@ namespace {
 constexpr uint32 KeepBit = 0x80000000u;
 constexpr uint32 FloatExponentMask = 0x7F800000u;
 constexpr uint16 HalfExponentMask = 0x7C00u;
-constexpr uint32 MaxExternalOperands = 255;
+constexpr uint32 MaxExternalOperands = PlumeVmMaxExternalOperands;
 
 uint32 OperandStep(uint16 word) noexcept {
     return PlumeVmIsConstant(word) ? 0u : 1u;

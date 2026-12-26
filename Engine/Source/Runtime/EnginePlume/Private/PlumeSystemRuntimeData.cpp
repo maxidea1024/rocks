@@ -8,7 +8,9 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Text/StringView.h>
 #include <EnginePlume/PlumeRegistryMeshBoundsLookup.h>
+#include <EnginePlume/PlumeUserPortObject.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/StructRefArray.h>
 #include <Plume/PlumeCompiledFormat.h>
@@ -19,10 +21,12 @@
 #include <Plume/PlumeEmitterVersion.h>
 #include <Plume/PlumeLightGather.h>
 #include <Plume/PlumeLightRendererProperties.h>
+#include <Plume/PlumeMakePortRuntime.h>
 #include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeMeshRendererSetup.h>
 #include <Plume/PlumeParameterArchive.h>
 #include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeRendererBindingContext.h>
 #include <Plume/PlumeRendererBoundsInput.h>
 #include <Plume/PlumeRendererBoundsNames.h>
@@ -47,7 +51,8 @@ PlumeSystemRuntimeData::PlumeSystemRuntimeData(Allocator& allocator) noexcept
     : name(allocator), emitters(allocator), userParameters(allocator), userNames(allocator),
       userBytes(allocator), boundsCalculators(allocator), boundsNames(allocator),
       spriteRenderers(allocator), ribbonRenderers(allocator), meshRenderers(allocator),
-      lightRenderers(allocator) {
+      lightRenderers(allocator), portRuntimes(allocator), portTable(allocator),
+      userPortRuntimes(allocator), userPorts(allocator) {
 }
 
 PlumeSystemRuntimeData::~PlumeSystemRuntimeData() = default;
@@ -125,10 +130,9 @@ Result<PlumeEmitterSimSettings> RuntimeEmitter(const PlumeEmitterVersion& versio
 // User 매개변수를 검사하고 매개변수마다 이름·타입·값 byte 사본을 out에 둔다(8.22.11절). Object
 // 타입은 값 byte 없이 userParameterObjects의 같은 차례 handle을 기본 객체로 두고, DataPort는 선언만
 // 둔다(PU7d3a — 10.17.4절). 검사는 빈 저장소에 LoadPlumeParameters를 해 보아 한다(실행 저장소와
-// 같은 오류 코드). portValues는 값이 있는 DataPort 매개변수 수다(PU15 전까지 쓰지 않음 — 경고).
+// 같은 오류 코드).
 Result<void> RuntimeUsers(const PlumeSystem& system, NamePool& names, StringView systemName,
-                          PlumeSystemRuntimeData& out, usize& portValues) noexcept {
-    portValues = 0;
+                          PlumeSystemRuntimeData& out) noexcept {
     const Span<const ObjectHandle> objects = system.userParameterObjects.View();
     {
         PlumeParameterStore check;
@@ -171,7 +175,8 @@ Result<void> RuntimeUsers(const PlumeSystem& system, NamePool& names, StringView
         if (typeClass == PlumeTypeClass::Object) {
             parameter.object = objects[nextObject++];
         } else if (typeClass == PlumeTypeClass::DataPort) {
-            portValues += objects[nextObject++].IsNull() ? 0 : 1;
+            // 기본 객체는 User 포트 실행 객체가 된다(RuntimePorts — 9.10.7절).
+            ++nextObject;
         }
 
         auto added = out.userNames.TryEmplaceBack(out.userBytes.GetAllocator());
@@ -400,6 +405,107 @@ Result<void> RuntimeMeshReaders(const PlumeCompiledSystemData& compiled, StringV
     return Result<void>::Success();
 }
 
+// 포트 근원 하나의 실행 객체를 만든다(9.10.7절). 객체 없음·class 다름은 CorruptData다.
+Result<UniquePtr<PlumePortRuntime>> RuntimePort(const PlumeSystemRuntimeInput& input,
+                                                const PlumeCompiledPortSourceData& source,
+                                                usize index, ObjectHandle object) noexcept {
+    using PortResult = Result<UniquePtr<PlumePortRuntime>>;
+    ErrorCode error = ErrorCode::CorruptData;
+    if (!object.IsNull()) {
+        auto made = PlumeMakePortRuntime(*input.registry, *input.access, object, source.type);
+        if (made) {
+            return made;
+        }
+
+        error = made.Error() == ErrorCode::TypeMismatch ? ErrorCode::CorruptData : made.Error();
+    }
+
+    Log::Error(LogEnginePlume,
+               "Plume system {System} port {Index} ({Name}) has no usable runtime object ({Error})",
+               input.name, index, source.name.View(), ErrorCodeName(error));
+    return PortResult::Failure(error);
+}
+
+// 포트 근원마다 실행 객체를 만들어 portRuntimes·portTable(근원 차례 — User 자리 null)과
+// userPortRuntimes·userPorts(User 근원 차례)에 둔다(9.10.7절). Object 근원은 쿠킹 portObjects의
+// 같은 차례 객체, User 근원은 같은 이름 DataPort User 매개변수의 기본 객체로 만든다.
+Result<void> RuntimePorts(const PlumeSystem& system, const PlumeCompiledSystemData& compiled,
+                          const PlumeSystemRuntimeInput& input,
+                          PlumeSystemRuntimeData& out) noexcept {
+    const usize count = compiled.portSources.Size();
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    if (input.registry == nullptr || input.access == nullptr) {
+        Log::Error(LogEnginePlume,
+                   "Plume system {System} has data ports but no object registry to read them",
+                   input.name);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Span<const ObjectHandle> objects = system.portObjects.View();
+    if (objects.Size() != count) {
+        Log::Error(LogEnginePlume,
+                   "Plume system {System} has {Objects} port objects for {Sources} port sources",
+                   input.name, objects.Size(), count);
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (auto reserved = out.portRuntimes.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.portTable.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        const PlumeCompiledPortSourceData& source = compiled.portSources[index];
+        if (source.kind == PlumePortSourceKind::Object) {
+            auto made = RuntimePort(input, source, index, objects[index]);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            (void)out.portTable.TryPushBack(made.Value().Get());
+            (void)out.portRuntimes.TryPushBack(Move(made.Value()));
+            continue;
+        }
+
+        if (!objects[index].IsNull()) {
+            Log::Error(LogEnginePlume,
+                       "Plume system {System} port {Index} ({Name}) is a user port but has a port "
+                       "object",
+                       input.name, index, source.name.View());
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        auto object = PlumeUserPortObject(system, *input.names, source.name.View());
+        if (!object) {
+            return Result<void>::Failure(object.Error());
+        }
+
+        auto made = RuntimePort(input, source, index, object.Value());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto pushed = out.userPorts.TryPushBack(made.Value().Get()); !pushed) {
+            return pushed;
+        }
+
+        if (auto pushed = out.userPortRuntimes.TryPushBack(Move(made.Value())); !pushed) {
+            return pushed;
+        }
+
+        (void)out.portTable.TryPushBack(nullptr);
+        (void)out.portRuntimes.TryPushBack(UniquePtr<PlumePortRuntime>());
+    }
+
+    return Result<void>::Success();
+}
+
 // Light 렌더러마다 매개변수·enabled binding 리더를 만든다(10.16.5절 — 인스턴스 layout과 노출 User
 // 선언으로 근원을 정한다). 오류: OutOfMemory.
 Result<void> RuntimeLightReaders(const PlumeDataSetLayout& instanceLayout,
@@ -615,9 +721,12 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
         data.emitters[slot].boundsCalculators = calculators.View();
     }
 
-    usize portValues = 0;
-    if (auto users = RuntimeUsers(system, *input.names, input.name, data, portValues); !users) {
+    if (auto users = RuntimeUsers(system, *input.names, input.name, data); !users) {
         return MakeResult::Failure(users.Error());
+    }
+
+    if (auto ports = RuntimePorts(system, consumed, input, data); !ports) {
+        return MakeResult::Failure(ports.Error());
     }
 
     if (auto readers = RuntimeLightReaders(consumed.instanceLayout, data.userParameters.View(),
@@ -640,6 +749,7 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
     settings.randomSeed = system.randomSeed;
     settings.userParameters = data.userParameters.View();
     settings.emitters = data.emitters.View();
+    settings.ports = data.portTable.View();
     settings.name = data.name.View();
     settings.supportLargeWorld = system.supportLargeWorld && input.projectSupportLargeWorld;
     settings.lwcTileUpdateMode = system.lwcTileUpdateMode.HasValue()
@@ -650,13 +760,6 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
     settings.fixedTick = system.fixedTick;
     settings.warmupTickCount = system.warmup.tickCount;
     settings.warmupTickDelta = system.warmup.tickDelta;
-    if (portValues != 0) {
-        Log::Warning(LogEnginePlume,
-                     "Plume system {System} has {Count} data port user parameter values; data port "
-                     "parameters are not used until PU15",
-                     input.name, portValues);
-    }
-
     if (dynamicWithoutCalculators != 0) {
         Log::Warning(
             LogEnginePlume,
@@ -858,6 +961,9 @@ ReadResult ReadPlumeSystemRuntimeData(const ComponentAssetReady& ready) noexcept
         input.emitterVersions = pointers.View();
         input.emitterRenderers = slotRenderers.View();
         input.names = registry.Names();
+        const ObjectAccessContext access = registry.OwnerAccess();
+        input.registry = &registry;
+        input.access = &access;
         made = MakePlumeSystemRuntimeData(Move(compiled), input, *ready.allocator);
     });
     if (!opened) {

@@ -100,7 +100,10 @@ struct PlumeVmDataSetLayout {
     uint16 outputs[3] = {};
 };
 
-// 외부 함수 선언이다(7.5절). 결합은 호출자(Plume)가 portSlot과 이름으로 한다.
+// 외부 함수 선언이다(7.5절). 결합은 호출자(Plume)가 선언 번호마다 컴파일 결과 externals[번호]
+// (포트 원소·함수·specifier)로 한다. portSlot·name은 그 결과와의 대조와 진단에 쓴다(specifier만
+// 다른 두 선언은 이름으로 구별할 수 없다 — Docs/Design/Plume/09-DataPorts/
+// 09.8-Pu8bPortCompile.ko.md 9.8.8절).
 struct PlumeVmExternalDecl {
     uint16 portSlot = 0;
     StringView name;

@@ -563,6 +563,7 @@
     {symbol: "Component", name: "label_", reason: "component name the user types in the editor, not translated"},
     {symbol: "ControlBus", name: "address", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "ConvertProperties", name: "nodeName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "CurvePortBase", name: "exposedName", reason: "Plume parameter binding name of the curve (identifier, UE ExposedName), not shown as text"},
     {symbol: "CustomDefine", name: "defineName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CustomDefine", name: "defineValue", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CustomHlslProperties", name: "code", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
