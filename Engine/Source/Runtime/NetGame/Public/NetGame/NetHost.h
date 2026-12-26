@@ -112,6 +112,17 @@ public:
     // 까닭을 적고 성공한다.
     Result<void> DumpState(uint32 connectionId, StringBuilderBase& out) noexcept;
 
+    // 복제하는 Actor가 놓인 레벨을 적는다(net.levels). target이 비면 레벨마다의 상태다. 서버는
+    // 연결마다 어디까지 아는지도 적는다. 연결 번호를 주면 그 연결의 것만 적는다. target이 레벨의
+    // 이름이나 key면 그 명단을 차례대로 적는다. 두 쪽의 명단이 다르면 접속이 ContentMismatch로
+    // 끝나고, 두 쪽 모두 이 명단을 NetHostDesc::stateDirectory에 파일로 남긴다.
+    //
+    // 사용 예:
+    //   host.DescribeLevels("", 0, text);
+    //   host.DescribeLevels("Cell_1", 0, text);
+    Result<void> DescribeLevels(StringView target, uint32 connectionId,
+                                StringBuilderBase& out) noexcept;
+
     // 서버의 net.tick.* 통계를 읽을 곳이다. tick마다 부른다. null이면 뗀다. context는 NetHost보다
     // 오래 살거나 먼저 뗀다. DedicatedServer가 부르므로 스스로 루프를 돌리는 서버만 쓴다.
     void SetTickStatsSource(NetTickStatsSource source, void* context) noexcept;

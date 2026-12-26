@@ -12,6 +12,7 @@
 namespace rocks::net {
 
 struct NetLevelReportItem;
+struct NetObjectTextOptions;
 
 // 등록한 레벨 하나다. 뺀 뒤에는 옛 번호가 된다.
 struct NetServerLevelId {
@@ -167,6 +168,11 @@ public:
     // 이 연결이 가장 뒤에 올린 것의 상태다.
     ROCKS_NETREPLICATION_API NetLevelLink LinkOf(uint32 connection, const Guid& key) const noexcept;
 
+    // 레벨마다 구성원의 수와, 연결마다의 상태를 적는다(net.levels). options.connection이 0이면 아직
+    // 열리지 않은 연결만 적는다. label과 nowNs는 보지 않는다. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void> Describe(const NetObjectTextOptions& options,
+                                                   StringBuilderBase& out) const noexcept;
+
     // 연결에 보내기 시작한(Publish) 레벨의 수다.
     uint32 PublishedCount() const noexcept {
         return publishedCount_;
@@ -241,6 +247,7 @@ private:
         uint32 memberCount = 0;
         uint32 level = 0; // 번호를 보낸 레벨이다
         uint32 nextMember = 0;
+        uint32 linkTick = 0; // link가 이렇게 된 서버 tick이다
         NetLevelLink link = NetLevelLink::Waiting;
         bool placed = false;
         bool dirty = true; // 보낼 것이 있을 수 있다
@@ -316,6 +323,11 @@ private:
     void TryRelease(uint32 number) noexcept;
     void MarkDirty(uint32 number) noexcept;
     void SetLink(Entry& entry, NetLevelLink link) noexcept;
+    // 글로 쓴다(NetServerLevelsText.cpp).
+    void AppendEntry(StringBuilderBase& out, uint32 shown, const Entry& entry) const noexcept;
+    // 레벨에 놓인 것이면 그 레벨과 자리, 보내는 까닭을 적는다(net.object).
+    void DescribeMember(uint32 index, StringBuilderBase& out) const noexcept;
+    StringView LinkTextOf(uint32 connection, uint32 level) const noexcept;
     // 상대의 것과 견준다. 다르면 mismatch를 적는다.
     static void Compare(Peer& peer, const Entry& entry, const Level& level) noexcept;
     static bool IsSamePlace(const Entry& entry, const Level& level) noexcept;

@@ -185,6 +185,21 @@ Result<bool> World::KeepsEntityLink(const detail::EntityLink& link) noexcept {
                                  !objects_.AcquireType(Access(), link.written));
 }
 
+bool World::IsFilledByEntityLink(ObjectHandle object, const Guid& field) noexcept {
+    for (const detail::EntityLink& link : entityLinks_.Links()) {
+        if (link.referrer != object || link.written.IsNull() || link.path[0].fieldId != field) {
+            continue;
+        }
+
+        const auto kept = KeepsEntityLink(link);
+        if (!kept || kept.Value()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> World::FillEntityLinksTo(ObjectHandle level, usize end,
                                       Array<ChangedEntityLink>& changed) noexcept {
     Array<ObjectHandle> actors(allocator_);

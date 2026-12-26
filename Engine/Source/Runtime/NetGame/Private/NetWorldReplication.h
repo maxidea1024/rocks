@@ -14,6 +14,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
+#include <NetReplication/NetStateText.h>
 #include <World/ActorObserver.h>
 #include <World/ActorReplication.h>
 #include <World/WorldTypes.h>
@@ -75,11 +76,19 @@ public:
     // 등록하지 않은 actor가 왜 복제되지 않는지 한 구절로 쓴다(net.object).
     void WhyNotReplicated(ObjectHandle actor, StringBuilderBase& out) const noexcept;
 
+    // 레벨마다 등록과 연결의 상태를 적는다(net.levels). 오류: out의 것.
+    Result<void> DescribeLevels(const NetObjectTextOptions& options,
+                                StringBuilderBase& out) const noexcept;
+
     // 레벨의 번호와 큰 레코드다. 레벨이 먼저다.
     void SendMessages(uint32 connection, NetMessageSender& sender) noexcept;
     bool WriteState(uint32 connection, NetPacketWriter& packet) noexcept;
 
     NetServerReplication& Replication() noexcept {
+        return replication_;
+    }
+
+    const NetServerReplication& Replication() const noexcept {
         return replication_;
     }
 

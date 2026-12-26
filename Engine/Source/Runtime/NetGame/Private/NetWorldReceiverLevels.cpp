@@ -8,6 +8,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>
+#include <NetReplication/NetStateText.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
@@ -138,6 +139,57 @@ Result<uint32> NetWorldReceiver::TryAddLevel(ObjectHandle level) noexcept {
                                                                  .place = facts.place});
     });
     return named ? Move(added) : Added::Failure(named.Error());
+}
+
+Result<void> NetWorldReceiver::DescribeLevels(StringBuilderBase& out) const noexcept {
+    if (auto written = replication_->Levels().Describe(out); !written) {
+        return written;
+    }
+
+    for (const ReceivedLevel& entry : levels_) {
+        if (entry.serial == 0) {
+            (void)world_.With<Level>(entry.level, [&](Level& level) noexcept {
+                AppendQuoted(out.Append("level "), level.Name());
+            });
+            out.Append(": its actors do not follow the server (see the log)\n");
+        }
+    }
+
+    return out.Status();
+}
+
+void NetWorldReceiver::WhyNotReplicated(ObjectHandle actor, StringBuilderBase& out) const noexcept {
+    const auto level = world_.GetActorLevel(actor);
+    if (IsReleased(actor)) {
+        out.Append("the server stopped replicating it and left it here");
+    } else if (!world_.IsActorPlacedInNetLevel(actor) || !level) {
+        out.Append("it was created here, not by the server");
+    } else if (world_.HasActorAuthority(actor)) {
+        out.Append("it was saved in its level without replication");
+    } else {
+        const ReceivedLevel* entry = nullptr;
+        for (const ReceivedLevel& known : levels_) {
+            entry = known.level == level.Value() ? &known : entry;
+        }
+
+        const uint32 serial = entry != nullptr ? entry->serial : 0;
+        switch (replication_->Levels().StateOf(serial)) {
+        case NetClientLevelState::Unreported:
+        case NetClientLevelState::Waiting:
+            out.Append("its level waits for the numbers of the server (net.levels)");
+            break;
+        case NetClientLevelState::Closed:
+            out.Append("the server unloaded its level");
+            break;
+        case NetClientLevelState::Bound:
+            out.Append("the server does not replicate it");
+            break;
+        case NetClientLevelState::None:
+        case NetClientLevelState::Leaving:
+            out.Append("its level does not follow the server (see the log)");
+            break;
+        }
+    }
 }
 
 void NetWorldReceiver::RemoveLevel(ObjectHandle level) noexcept {
@@ -304,6 +356,10 @@ Result<void> NetWorldReceiver::Bind(NetObjectId id, const NetPlacedObject& place
     (void)world_.ReclaimReceivedActor(actor);
     for (const PlacedNetPart& part : world_.SavedNetParts(actor)) {
         (void)world_.SetComponentReceived(part.component, true); // 이미 없으면 할 일이 없다
+    }
+
+    if (untouched_) {
+        untouched_->NoteBound(actor, id);
     }
 
     parts[0] = actor;

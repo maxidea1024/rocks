@@ -75,10 +75,28 @@ Result<void> NetKeptValues::TryKeep(ObjectRegistry& registry, const ObjectAccess
     return Result<void>::Success();
 }
 
+StringView NetKeptValues::FieldName(uint32 field) const noexcept {
+    return type_ && field < type_->Schema().Fields().Size() ? type_->Schema().Fields()[field].name
+                                                            : StringView();
+}
+
+Guid NetKeptValues::SourceField(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                uint32 field) const noexcept {
+    const auto type = registry.AcquireType(access, object_);
+    if (!type || !type_ || field >= type_->Schema().Fields().Size()) {
+        return Guid{};
+    }
+
+    const auto fields = type.Value().Schema().fields;
+    const usize index = type.Value().NetFieldAt(type_->Schema().Fields()[field].source);
+    return index < fields.Size() ? fields[index].id : Guid{};
+}
+
 NetKeptValues::Change NetKeptValues::FindChange(ObjectRegistry& registry,
                                                 const ObjectAccessContext& access,
                                                 NetSchemaCache& schemas,
-                                                const NetServerReplication* sender) const noexcept {
+                                                const NetServerReplication* sender,
+                                                uint32 first) const noexcept {
     if (!type_) {
         return Change{.found = true};
     }
@@ -103,7 +121,7 @@ NetKeptValues::Change NetKeptValues::FindChange(ObjectRegistry& registry,
     NetCompareReferences references(registry.Names(), sender);
     NetValueContext context;
     context.references = &references;
-    for (usize field = 0; field < values_.Size(); ++field) {
+    for (usize field = first; field < values_.Size(); ++field) {
         auto now = fields.QuantizeForCompare(field, type_->Value(*value.Value(), field), context);
         if (values_[field].IsEmpty() || !now || !fields.IsSame(values_[field], now.Value()) ||
             references.SawUnnamed()) {

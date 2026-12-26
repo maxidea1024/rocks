@@ -2846,6 +2846,14 @@ public:
     //   if (auto linked = world.AdoptEntityLinks(level); !linked) { /* 원인 로그 */ }
     Result<void> AdoptEntityLinks(ObjectHandle level) noexcept;
 
+    // object의 최상위 필드 field(FieldSchema::id)에 연결이 쓴 대상이 지금 그대로 들어 있는지다.
+    // 배열 필드면 그런 원소가 하나라도 있는지다. 게임이 다른 값을 썼으면 거짓이다. 읽지 못하면(할당
+    // 실패·빌려진 객체) 참이다. 연결을 모두 훑으므로 진단에서만 쓴다.
+    //
+    // 사용 예:
+    //   if (world.IsFilledByEntityLink(actor, field.id)) { /* 게임이 바꾼 값이 아니다 */ }
+    bool IsFilledByEntityLink(ObjectHandle object, const Guid& field) noexcept;
+
     // 지금 지키는 셀 사이 참조 연결 수다(진단·시험용).
     usize EntityLinkCount() const noexcept {
         return entityLinks_.Links().Size();

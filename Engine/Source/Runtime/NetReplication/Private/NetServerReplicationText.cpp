@@ -43,12 +43,6 @@ const char* EndName(uint8 end) noexcept {
     return "destroyed";
 }
 
-uint32 Shown(const NetObjectTextOptions& options, uint32 connection) noexcept {
-    const bool listed = connection != 0 && connection <= options.shownConnections.Size() &&
-                        options.shownConnections[connection - 1] != 0;
-    return listed ? options.shownConnections[connection - 1] : connection;
-}
-
 } // namespace
 
 NetObjectId NetServerReplication::IdAt(uint32 index) const noexcept {
@@ -84,7 +78,11 @@ bool NetServerReplication::HasConfirmed(const Connection& connection, uint32 ind
 void NetServerReplication::NoteWhyUnknown(const Slot& slot, uint32 connection,
                                           NetTextNotes& notes) const noexcept {
     notes.AddIf(slot.state != SlotState::Live, "the object has ended");
-    notes.AddIf(slot.level != 0 && slot.state == SlotState::Live, "its level is not open there");
+    if (slot.level != 0 && slot.state == SlotState::Live) {
+        notes.Next().Append("its level is not open there: ");
+        notes.Append(levels_->LinkTextOf(connection, slot.level));
+    }
+
     notes.AddIf(slot.filter == NetObjectFilter::OwnerOnly && slot.owner != connection,
                 "owner only");
     if (!slot.group.IsNull() && !groups_.IsMember(slot.group, connection)) {
@@ -97,7 +95,7 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
                                               StringBuilderBase& out) const noexcept {
     const Slot& slot = slots_[index];
     const Record* record = FindRecord(*ConnectionOf(number), index);
-    out.AppendFormat("  conn {}: ", Shown(options, number));
+    out.AppendFormat("  conn {}: ", ShownConnection(options, number));
     if (record == nullptr || record->state == NetRecordState::None) {
         out.Append("None");
         {
@@ -263,7 +261,8 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
                          "group ",
                          slot.filter == NetObjectFilter::OwnerOnly ? "OwnerOnly" : "Always",
                          YesNo(slot.keepWhenOutOfScope), YesNo(slot.required),
-                         Shown(options, slot.owner), Shown(options, slot.controller));
+                         ShownConnection(options, slot.owner),
+                         ShownConnection(options, slot.controller));
         if (slot.group.IsNull()) {
             out.Append("-\n");
         } else {
@@ -275,6 +274,10 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
     if (slot.state == SlotState::Stopping) {
         out.AppendFormat("  replication stopped; {} connections still need the last values\n",
                          slot.knownBy);
+    }
+
+    if (slot.state == SlotState::Live) {
+        levels_->DescribeMember(index, out);
     }
 
     for (usize number = 0; number < slot.parts.Size() && !out.HasFailed(); ++number) {

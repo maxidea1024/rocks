@@ -192,6 +192,29 @@ void NetWorldReplication::AdvanceLevel(PlacedLevel& entry) noexcept {
     SyncLevel(entry.level);
 }
 
+Result<void> NetWorldReplication::DescribeLevels(const NetObjectTextOptions& options,
+                                                 StringBuilderBase& out) const noexcept {
+    if (auto written = replication_.Levels().Describe(options, out); !written) {
+        return written;
+    }
+
+    // 위에는 등록한 레벨만 있다.
+    for (const PlacedLevel& entry : levels_) {
+        if (!entry.refused && !entry.id.IsNull()) {
+            continue;
+        }
+
+        (void)world_.With<Level>(entry.level, [&](Level& level) noexcept {
+            AppendQuoted(out.Append("level "), level.Name());
+        });
+        out.Append(entry.refused    ? ": not replicated (see the log)\n"
+                   : entry.toldFull ? ": waits for free object numbers (net.repl.max_objects)\n"
+                                    : ": still being registered\n");
+    }
+
+    return out.Status();
+}
+
 void NetWorldReplication::SyncLevel(ObjectHandle level) noexcept {
     ForEachActorIn(world_, level, [this](ObjectHandle actor) noexcept {
         if (replication_.Find(actor).IsNull() == world_.WantsActorReplication(actor)) {

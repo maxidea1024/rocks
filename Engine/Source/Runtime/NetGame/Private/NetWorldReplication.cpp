@@ -219,9 +219,17 @@ void NetWorldReplication::WhyNotReplicated(ObjectHandle actor,
     } else if (const auto level = world_.GetActorLevel(actor);
                world_.IsActorPlacedInNetLevel(actor) && level) {
         const PlacedLevel* entry = FindLevel(level.Value());
-        const bool refused = entry != nullptr && entry->refused;
-        out.Append(refused ? "its level is not replicated (see the log)"
-                           : "its level is still being registered");
+        if (entry != nullptr && entry->refused) {
+            const bool complete = world_.GetLevelRosterState(level.Value()).IsComplete();
+            out.Append(complete ? "its level is not replicated: another copy of it is loaded, or "
+                                  "it cannot be registered (see the log)"
+                                : "its level is not replicated: not every actor placed in it "
+                                  "could be loaded (see the log)");
+        } else if (entry != nullptr && entry->toldFull) {
+            out.Append("its level waits for free object numbers (net.repl.max_objects)");
+        } else {
+            out.Append("its level is still being registered (net.levels)");
+        }
     } else if (world_.GetActorLedgerEntry(actor) != 0) {
         out.Append("actors spawned from a prefab are not replicated yet");
     } else {

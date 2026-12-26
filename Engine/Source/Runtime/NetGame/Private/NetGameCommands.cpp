@@ -212,6 +212,27 @@ Result<void> RunDumpState(cvar::CommandContext& context, StringView arguments) n
     return Finish(context, host->DumpState(connection, text), text);
 }
 
+// "[레벨의 이름 | key | 연결]"
+Result<void> RunLevels(cvar::CommandContext& context, StringView arguments) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    StringView target = arguments.TrimAscii();
+    uint32 connection = 0;
+    if (const auto parsed = TryParseUInt64(target);
+        parsed && parsed.Value() <= NumericLimits<uint32>::Max()) {
+        connection = static_cast<uint32>(parsed.Value());
+        target = StringView();
+    } else if (target.ByteCount() >= 2 && target.StartsWith("\"") && target.EndsWith("\"")) {
+        target = target.SliceBytes(1, target.ByteCount() - 2); // 수로 보이는 이름이다
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeLevels(target, connection, text), text);
+}
+
 constinit cvar::ConsoleCommand OpenCommand =
     cvar::Command<&RunOpen>("net.open").Help("Join a server: net.open 127.0.0.1:7777");
 constinit cvar::ConsoleCommand DisconnectCommand =
@@ -240,18 +261,23 @@ constinit cvar::ConsoleCommand DumpStateCommand =
         .Help("Write the whole replicated state to Saved/NetStates to compare a server with a "
               "client. A server needs the connection: net.dump_state 3");
 
+constinit cvar::ConsoleCommand LevelsCommand =
+    cvar::Command<&RunLevels>("net.levels")
+        .Help("List the levels with replicated actors and which connections have them open: "
+              "net.levels, net.levels 3 for connection 3, net.levels Cell_1 for its actors");
+
 } // namespace
 
 Result<void> RegisterCommands(config::ConfigContext& context) noexcept {
     return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand,
                             SchemaCommand, ObjectCommand, SchemasCommand, TopCommand,
-                            DumpStateCommand);
+                            DumpStateCommand, LevelsCommand);
 }
 
 Span<const cvar::ConsoleCommand* const> Commands() noexcept {
     static const cvar::ConsoleCommand* const List[] = {
-        &OpenCommand,   &DisconnectCommand, &StatusCommand, &KickCommand,     &SchemaCommand,
-        &ObjectCommand, &SchemasCommand,    &TopCommand,    &DumpStateCommand};
+        &OpenCommand,   &DisconnectCommand, &StatusCommand, &KickCommand,      &SchemaCommand,
+        &ObjectCommand, &SchemasCommand,    &TopCommand,    &DumpStateCommand, &LevelsCommand};
     return Span<const cvar::ConsoleCommand* const>(List);
 }
 

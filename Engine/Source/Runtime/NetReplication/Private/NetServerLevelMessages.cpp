@@ -183,6 +183,7 @@ NetFrameOutcome NetServerLevels::ApplyItem(uint32 connection, Peer& peer,
     entry.place = item.place;
     entry.serial = item.serial;
     entry.memberCount = item.memberCount;
+    entry.linkTick = owner_->serverTick_;
     (void)peer.entries.TryPushBack(Move(entry));
     ++pendingLinks_;
     peer.lastSerial = item.serial;

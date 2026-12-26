@@ -99,6 +99,8 @@ private:
     Result<void> LoginPlayer(NetSessionPlayer& player) noexcept;
     // World의 바뀐 상태를 읽어 보낼 수 있게 한다.
     void Replicate() noexcept;
+    // 상대의 것과 다른 레벨의 명단을 파일로 남긴다(6.57절). World마다 레벨 하나에 한 번이다.
+    void WriteRoster(const Guid& key) noexcept;
     // 복제에 그 사람의 PlayerController와 Pawn을 알린다.
     void SyncPlayer(const Entry& entry) noexcept;
     void RemoveEntry(ObjectHandle player) noexcept;
@@ -115,6 +117,7 @@ private:
     // World가 끝나기 시작할 때까지다.
     UniquePtr<NetWorldReplication> replication_;
     World* world_ = nullptr;
+    Array<Guid> writtenRosters_{NetAllocator()};
     // 세션이 콜백을 부르는 동안만 있다.
     GameInstance* game_ = nullptr;
     // 앞 World들이 실행한 고정 스텝 수다.

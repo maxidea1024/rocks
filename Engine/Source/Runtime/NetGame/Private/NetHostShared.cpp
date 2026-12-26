@@ -3,6 +3,9 @@
 #include "NetGameLog.h"
 
 #include <Base/Compiler.h>
+#include <Core/AtomicFileWrite.h>
+#include <Core/Text/StringBuilder.h>
+#include <Core/Time/DateTime.h>
 #include <NetGame/NetGameSettings.h>
 
 namespace rocks::net {
@@ -26,6 +29,37 @@ bool NetHostShared::TrustsAnyKey() const noexcept {
 
 NetReplicationSettings NetHostShared::Replication() const noexcept {
     return settings != nullptr ? NetReplicationSetting() : desc.replication;
+}
+
+Result<void> NetHostShared::TryWriteStateFile(StringView kind, StringView content,
+                                              String& path) noexcept {
+    const DateTime now = DateTime::UtcNow();
+    int32 year = 0;
+    int32 month = 0;
+    int32 day = 0;
+    now.GetDate(year, month, day);
+    // 같은 때에 여럿을 써도 겹치지 않게 순번을 붙인다.
+    StringBuilder<> name(NetAllocator());
+    name.AppendFormat("{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}-{}-{}.txt", year, month, day,
+                      now.Hour(), now.Minute(), now.Second(), now.Millisecond(), ++stateDumps,
+                      kind);
+    StringBuilder<> whole(NetAllocator());
+    whole.AppendFormat("{}/{}", desc.stateDirectory, name.View());
+    if (auto named = whole.Status(); !named) {
+        return named;
+    }
+
+    if (auto kept = path.TryAssign(whole.View()); !kept) {
+        return kept;
+    }
+
+    if (auto named = name.Status(); !named) {
+        return named;
+    }
+
+    return WriteFileAtomically(
+        platform::PhysicalFileSystem(), NetAllocator(), desc.stateDirectory, name.View(),
+        Span<const uint8>(reinterpret_cast<const uint8*>(content.Data()), content.ByteCount()));
 }
 
 } // namespace rocks::net

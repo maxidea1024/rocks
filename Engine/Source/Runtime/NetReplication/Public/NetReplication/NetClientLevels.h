@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <NetBase/NetBitReader.h>
 #include <NetReplication/NetLevelPlace.h>
 #include <NetReplication/NetMessageSender.h>
@@ -86,6 +87,12 @@ public:
 
     ROCKS_NETREPLICATION_API NetClientLevelState StateOf(uint32 serial) const noexcept;
 
+    // TryAdd에 준 이름이다. 없는 번호면 비어 있다.
+    ROCKS_NETREPLICATION_API StringView NameOf(uint32 serial) const noexcept;
+
+    // 레벨마다 한 줄로 상태를 적는다(net.levels). 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void> Describe(StringBuilderBase& out) const noexcept;
+
     // 확인을 기다리는 것까지 센다.
     usize Count() const noexcept {
         return levels_.Size();
@@ -119,6 +126,7 @@ private:
         bool removing = false; // 지금 하는 적용이 끝나면 내린다
         bool unloadReported = false;
         bool reloadWanted = false;
+        bool reloadAsked = false; // 권한 쪽이 다시 올리라고 한 적이 있다
         bool waitTold = false;
         bool closeTold = false;
         bool missingTold = false;

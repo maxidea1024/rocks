@@ -160,6 +160,12 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
                              "sends for it is dropped\n");
     }
 
+    if (slot.level != 0) {
+        AppendQuoted(out.Append("  placed in level "), levels_.NameOf(slot.level));
+        out.Append(IsAsPlaced(slot) ? "; no value has been received, so it is as it was placed\n"
+                                    : "\n");
+    }
+
     out.AppendFormat("  role {}, owned {}, created {}, started {}\n",
                      slot.controlling ? "Controlling" : "Observing", YesNo(slot.owned),
                      YesNo(slot.spawned), YesNo(slot.finished));
@@ -195,6 +201,11 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
     }
 
     return out.Status();
+}
+
+bool NetClientReplication::IsAsPlaced(NetObjectId id) const noexcept {
+    const Slot* slot = FindSlot(id.Index());
+    return slot != nullptr && slot->generation == id.Generation() && IsAsPlaced(*slot);
 }
 
 bool NetClientReplication::IsAsPlaced(const Slot& slot) const noexcept {

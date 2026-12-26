@@ -346,6 +346,7 @@ Result<void> NetClientLevels::Read(uint8 kind, NetBitReader& reader,
 
         if (level != nullptr) {
             level->reloadWanted = true;
+            level->reloadAsked = true;
         }
 
         return Result<void>::Success();

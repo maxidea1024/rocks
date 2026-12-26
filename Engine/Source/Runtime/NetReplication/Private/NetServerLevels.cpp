@@ -80,6 +80,7 @@ void NetServerLevels::SetLink(Entry& entry, NetLevelLink link) noexcept {
     };
     pendingLinks_ = pendingLinks_ - pending(entry.link) + pending(link);
     entry.link = link;
+    entry.linkTick = owner_->serverTick_;
 }
 
 Result<NetServerLevelId> NetServerLevels::TryAdd(const NetServerLevelDesc& desc) noexcept {

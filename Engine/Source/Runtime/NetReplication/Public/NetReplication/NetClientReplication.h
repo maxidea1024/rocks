@@ -169,6 +169,10 @@ public:
     // 이 번호의 루트다. 없거나 만들지 못했거나 이미 놓았으면(NetObjectHost::Detach) null이다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(NetObjectId id) const noexcept;
 
+    // 레벨에 놓인 객체이고 아직 받은 값이 없는지다. 권한 쪽에서 저장된 그대로이거나, 처음 상태가
+    // 오는 중이다.
+    ROCKS_NETREPLICATION_API bool IsAsPlaced(NetObjectId id) const noexcept;
+
     // 참조가 가리키는 루트나 부분이다. 없거나 만들지 못했으면 null이다. 놓은 객체도 권한 쪽이 그
     // 번호를 다시 쓸 때까지 돌려준다. 그사이 게임이 없앤 객체일 수 있다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(const NetObjectReference& reference) const noexcept;

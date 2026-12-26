@@ -12,6 +12,13 @@ inline const char* YesNo(bool value) noexcept {
     return value ? "yes" : "no";
 }
 
+// 권한 쪽의 연결 번호를 사람에게 보일 번호로 바꾼다.
+inline uint32 ShownConnection(const NetObjectTextOptions& options, uint32 connection) noexcept {
+    const bool listed = connection != 0 && connection <= options.shownConnections.Size() &&
+                        options.shownConnections[connection - 1] != 0;
+    return listed ? options.shownConnections[connection - 1] : connection;
+}
+
 // 문자 하나를 escape해 붙인다. quote는 글을 묶은 따옴표다.
 void AppendEscaped(StringBuilderBase& out, char32_t point, char32_t quote) noexcept;
 
@@ -62,6 +69,11 @@ public:
         out_.Append(any_ ? ", " : " (");
         any_ = true;
         return out_;
+    }
+
+    // 방금 쓴 표시에 잇는다.
+    void Append(StringView more) noexcept {
+        out_.Append(more);
     }
 
     void AddIf(bool on, StringView note) noexcept {

@@ -117,6 +117,8 @@ private:
     void RequestMismatched() noexcept;
     // 올리고 내린 레벨을 알린다(6.54절).
     void ReportLevels() noexcept;
+    // 서버와 내용이 달라 닫힌다. 이쪽의 명단을 파일로 한 번 남긴다(6.57절).
+    void WriteRosters() noexcept;
     NetStatBlock* Stats() noexcept;
 
     void UpdateResolving() noexcept;
@@ -177,6 +179,7 @@ private:
     bool triedWorld_ = false;
     bool leftByGame_ = false;
     bool closing_ = false;
+    bool wroteRosters_ = false;
 };
 
 } // namespace rocks::net

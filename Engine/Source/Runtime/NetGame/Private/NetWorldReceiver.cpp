@@ -62,6 +62,15 @@ Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& options) 
         }
     }
 
+    if (desc.warnClientWrites) {
+        auto check = UniquePtr<NetUntouchedCheck>::TryMake(NetAllocator(), world_, types_);
+        if (!check) {
+            return Result<void>::Failure(check.Error());
+        }
+
+        untouched_ = Move(check.Value());
+    }
+
     NetObjectHost& host = *this;
     auto made = UniquePtr<NetClientReplication>::TryMake(NetAllocator(), objects, world_.Access(),
                                                          host, types_.Table(), desc);
@@ -110,6 +119,10 @@ void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
         }
 
         ReleaseMembers();
+    }
+
+    if (untouched_) {
+        untouched_->Update(*replication_, nowNs);
     }
 
     // 같은 frame의 ScriptInput부터 켜짐과 숨김이 맞아야 한다(6.22절).
@@ -397,7 +410,17 @@ void NetWorldReceiver::OnActor(void* context, World& world, const ActorNotice& n
         }
 
         break;
+    case ActorNoticeKind::Placed:
+        if (self.untouched_ && !world.HasActorAuthority(notice.actor)) {
+            self.untouched_->Keep(notice.actor);
+        }
+
+        break;
     case ActorNoticeKind::Ending:
+        if (self.untouched_) {
+            self.untouched_->Forget(notice.actor);
+        }
+
         if (playing && !self.Find(notice.actor).IsNull() && !self.IsInLeavingLevel(notice.actor)) {
             self.WarnDestroyed(notice.actor);
         }

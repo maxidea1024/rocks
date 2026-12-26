@@ -178,6 +178,56 @@ NetPlacedJudgement NetPlacedValues::Judge(World& world, NetReplicatedTypes& type
     return NetPlacedJudgement{};
 }
 
+NetPlacedChange NetPlacedValues::FindLocalChange(World& world,
+                                                 NetReplicatedTypes& types) const noexcept {
+    for (const NetKeptValues& kept : fields_) {
+        NetKeptValues::Change change =
+            kept.FindChange(world.Objects(), world.Access(), types.Schemas());
+        // 다른 셀이 이쪽에 늦게 올라와 World가 채운 참조는 이쪽이 바꾼 값이 아니다.
+        while (
+            change.found && !change.outOfMemory && change.field != NetKeptValues::AnyField &&
+            world.IsFilledByEntityLink(
+                kept.Object(), kept.SourceField(world.Objects(), world.Access(), change.field))) {
+            change = kept.FindChange(world.Objects(), world.Access(), types.Schemas(), nullptr,
+                                     change.field + 1);
+        }
+
+        // 필드를 모르면 객체가 없어졌거나 타입을 다시 등록한 것이다.
+        if (change.found && !change.outOfMemory && change.field != NetKeptValues::AnyField) {
+            return NetPlacedChange{.touch = NetTouch::Value,
+                                   .object = kept.Object(),
+                                   .field = change.field,
+                                   .fieldName = kept.FieldName(change.field)};
+        }
+    }
+
+    for (const KeptComponent& kept : components_) {
+        const auto now = NetPlacementSource::ReadValues(world, kept.component);
+        if (!now) {
+            continue;
+        }
+
+        const NetComponentValues& values = now.Value();
+        const bool sent = kept.replicated || kept.ownFields;
+        if (sent && values.shown != kept.values.shown) {
+            return NetPlacedChange{.touch = NetTouch::Component, .object = kept.component};
+        }
+
+        // 자리를 복제하지 않는 것은 이쪽이 움직여도 된다.
+        const bool placed = kept.component == root_ ? follows_ : sent && kept.values.follows;
+        const bool same = values.parent == kept.values.parent &&
+                          values.absolute == kept.values.absolute &&
+                          values.attached.translation == kept.values.attached.translation &&
+                          values.attached.rotation == kept.values.attached.rotation &&
+                          values.attached.scale == kept.values.attached.scale;
+        if (kept.values.scene && placed && !same) {
+            return NetPlacedChange{.touch = NetTouch::Place, .object = kept.component};
+        }
+    }
+
+    return NetPlacedChange{};
+}
+
 NetTouch NetPlacedValues::JudgeActor(World& world, ObjectHandle transform) const noexcept {
     struct Now {
         ObjectHandle root{};

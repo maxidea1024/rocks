@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NetReplicatedTypes.h"
+#include "NetUntouchedCheck.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -80,6 +81,11 @@ public:
     const NetReplicatedTypes& Types() const noexcept {
         return types_;
     }
+
+    // 올린 레벨마다 상태를 적는다(net.levels). 오류: out의 것.
+    Result<void> DescribeLevels(StringBuilderBase& out) const noexcept;
+    // 받지 않은 actor가 왜 서버를 따르지 않는지 한 구절로 쓴다(net.object).
+    void WhyNotReplicated(ObjectHandle actor, StringBuilderBase& out) const noexcept;
 
 private:
     struct Received {
@@ -345,6 +351,8 @@ private:
     Array<TypeId> toldSocket_;
     Array<TypeId> toldUnplaced_;
     Array<TypeId> toldLoosened_;
+    // net.debug.warn_client_write가 켜져 있을 때만 있다.
+    UniquePtr<NetUntouchedCheck> untouched_;
     // 놓지 못한 Actor가 있다.
     bool releasing_ = false;
     // 알릴 것에 넣지 못한 레벨이 있다.

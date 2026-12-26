@@ -22,6 +22,16 @@ struct NetPlacedJudgement {
     uint32 field = NetKeptValues::AnyField;
 };
 
+// 클라이언트에서 저장된 값과 달라진 것이다.
+struct NetPlacedChange {
+    NetTouch touch = NetTouch::None;
+    // 달라진 Actor나 component다.
+    ObjectHandle object{};
+    // touch가 Value일 때만 있다. fieldName은 NetPlacedValues가 있는 동안 유효하다.
+    uint32 field = NetKeptValues::AnyField;
+    StringView fieldName{};
+};
+
 // 레벨에 놓인 Actor 하나를 게임의 hook이 돌기 전의 값으로 담아 두고, 등록한 뒤 첫 송신 패스 앞에서
 // 그대로인지 가린다(Docs/Design/GameNetworking 6.55절). 그대로면 클라이언트가 로드한 것과 같으므로
 // 보내지 않는다. 담는 것은 NetPlacementWriter와 NetComponentWriter가 읽는 값 전부와 복제 필드다.
@@ -48,6 +58,10 @@ public:
                              const NetServerReplication& replication,
                              const NetComponentWriter& components,
                              NetObjectId object) const noexcept;
+
+    // 받는 쪽이 쓴다. 담은 뒤에 이쪽에서 달라진 첫 자리다. 메모리가 없어 견주지 못한 것과 이미
+    // 없어진 것은 달라진 것으로 치지 않는다.
+    NetPlacedChange FindLocalChange(World& world, NetReplicatedTypes& types) const noexcept;
 
 private:
     struct KeptComponent {

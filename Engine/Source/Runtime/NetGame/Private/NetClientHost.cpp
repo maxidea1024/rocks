@@ -4,6 +4,7 @@
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
+#include "NetRosterText.h"
 #include "NetWorldReceiver.h"
 
 #include <Core/Move.h>
@@ -427,6 +428,7 @@ void NetClientHost::SettleReceiver() noexcept {
         CloseSession(NetCloseReason::ProtocolViolation,
                      "The replicated state of the server cannot be read");
     } else if (receiver_->Replication().HasTypeMismatch()) {
+        WriteRosters();
         CloseSession(NetCloseReason::ContentMismatch,
                      "The content of this game differs from the server");
     } else {
@@ -465,7 +467,38 @@ void NetClientHost::RequestMismatched() noexcept {
     }
 }
 
+void NetClientHost::WriteRosters() noexcept {
+    // 접속 앞에서 내용이 달라 거절된 것이면 World가 없다.
+    if (world_ == nullptr || receiver_ == nullptr || wroteRosters_) {
+        return;
+    }
+
+    wroteRosters_ = true;
+    StringBuilder<> text(NetAllocator());
+    String path(NetAllocator());
+    auto written = DescribeNetRosters(*world_, text);
+    written =
+        written ? shared_.TryWriteStateFile("client-levels", text.View(), path) : Move(written);
+    if (written) {
+        Log::Error(LogNetGame,
+                   "The content of this game differs from the server. {Skipped} saved objects were "
+                   "skipped here because their type is unknown. Wrote the placed actors to "
+                   "{Path}. Compare it with the file of the server",
+                   CountSkippedObjects(*world_), path.View());
+    } else {
+        Log::Error(LogNetGame,
+                   "The content of this game differs from the server. {Skipped} saved objects were "
+                   "skipped here because their type is unknown. The placed actors could not be "
+                   "written: {Error}",
+                   CountSkippedObjects(*world_), ErrorCodeName(written.Error()));
+    }
+}
+
 void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
+    if (end.reason == NetCloseReason::ContentMismatch) {
+        WriteRosters();
+    }
+
     sessionClosed_ = true;
     // 응답이 없던 주소면 다음 주소로 간다. 답이 있었으면 다른 주소도 같은 서버다.
     retries_ = end.beforeJoin && end.reason == NetCloseReason::Timeout && !handshakeDone_ &&

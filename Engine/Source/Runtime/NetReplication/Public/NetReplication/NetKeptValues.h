@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -61,9 +62,23 @@ public:
     // 복제하지 않는 객체와 null은 보내는 상태가 같다. 그대로라고 하면 나중에 게임이 그 참조를
     // 지워도 바뀐 것이 없어 가지 않고, 받는 쪽은 저장된 객체를 계속 가리킨다. 없어진 객체의
     // handle이 남은 약한 참조도 같다.
-    ROCKS_NETREPLICATION_API Change
-    FindChange(ObjectRegistry& registry, const ObjectAccessContext& access, NetSchemaCache& schemas,
-               const NetServerReplication* sender = nullptr) const noexcept;
+    //
+    // 번호가 first보다 작은 필드는 보지 않는다. 다른 필드를 모두 볼 때는 앞의 답 다음 번호부터 다시
+    // 묻는다.
+    ROCKS_NETREPLICATION_API Change FindChange(ObjectRegistry& registry,
+                                               const ObjectAccessContext& access,
+                                               NetSchemaCache& schemas,
+                                               const NetServerReplication* sender = nullptr,
+                                               uint32 first = 0) const noexcept;
+
+    // schema 번호가 field인 필드의 이름이다. 담은 것이 있는 동안 유효하다. AnyField면 비어 있다.
+    ROCKS_NETREPLICATION_API StringView FieldName(uint32 field) const noexcept;
+
+    // schema 번호가 field인 필드가 든 원본 필드의 ID(FieldSchema::id)다. 담은 것이 없거나 지금 그
+    // 타입이 없거나 AnyField면 빈 값이다.
+    ROCKS_NETREPLICATION_API Guid SourceField(ObjectRegistry& registry,
+                                              const ObjectAccessContext& access,
+                                              uint32 field) const noexcept;
 
     ObjectHandle Object() const noexcept {
         return object_;

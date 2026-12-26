@@ -4,6 +4,7 @@
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
+#include "NetRosterText.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -23,6 +24,7 @@
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetSession/NetSessionSettings.h>
 #include <World/World.h>
 #include <math.h>
@@ -149,6 +151,7 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
 void NetServerHost::EndWorld() noexcept {
     // 이어지는 Actor의 정리와 로그아웃은 복제하지 않는다. 접속자는 이 World를 떠난다.
     replication_.Reset();
+    writtenRosters_.Clear();
     for (Entry& entry : players_) {
         entry.link = 0;
     }
@@ -339,11 +342,35 @@ void NetServerHost::Replicate() noexcept {
         if (player != nullptr) {
             NetConnectionSender sender(player->Connection());
             replication_->SendMessages(entry.link, sender);
-            if (levels.MismatchOf(entry.link) != nullptr) {
+            if (const NetLevelMismatch* mismatch = levels.MismatchOf(entry.link)) {
+                WriteRoster(mismatch->key);
                 // 다른 내용의 레벨로는 이어 갈 수 없다. 까닭은 등록한 쪽이 남겼다.
                 player->Connection().Close(NetCloseReason::ContentMismatch);
             }
         }
+    }
+}
+
+void NetServerHost::WriteRoster(const Guid& key) noexcept {
+    // 틀린 클라이언트가 거듭 들어와도 파일은 레벨마다 하나다. 적을 메모리가 없으면 쓰지 않는다.
+    if (writtenRosters_.Contains(key) || !writtenRosters_.TryPushBack(key)) {
+        return;
+    }
+
+    const ObjectHandle level = FindNetLevel(*world_, key);
+    StringBuilder<> text(NetAllocator());
+    String path(NetAllocator());
+    auto written = DescribeNetRoster(*world_, level, {}, text);
+    written =
+        written ? shared_.TryWriteStateFile("server-levels", text.View(), path) : Move(written);
+    if (written) {
+        Log::Error(LogNetGame,
+                   "Wrote the actors placed in that level to {Path}. Compare it with the file of "
+                   "the client to find the ones that differ",
+                   path.View());
+    } else {
+        Log::Error(LogNetGame, "Cannot write the actors placed in that level: {Error}",
+                   ErrorCodeName(written.Error()));
     }
 }
 
