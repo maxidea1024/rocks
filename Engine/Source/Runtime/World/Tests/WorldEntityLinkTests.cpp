@@ -1,0 +1,212 @@
+#include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Level.generated.h>
+#include <World/Private/LevelStripAccess.h>
+#include <World/World.h>
+#include <WorldTestFixtures/ExpandedReferenceFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+
+// 연결이 채운 자리를 게임이 쓴 값과 가리는 시험이다(World::IsFilledByEntityLink). 셀을 나누는 대신
+// 행을 Level에 바로 넣는다. 연결을 잇고 놓는 규칙의 끝단 시험은 ScriptLevelLinkTests.cpp에 있다.
+namespace rocks::world_entity_link_tests_file {
+
+using world_fixture::ExpandedReferenceLink;
+using world_fixture::ExpandedReferenceProbe;
+
+namespace {
+
+template <class T>
+Guid FieldIdOf(StringView name) noexcept {
+    for (const FieldSchema& field : TypeOf<T>().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == name) {
+            return field.id;
+        }
+    }
+
+    REQUIRE(false);
+    return Guid{};
+}
+
+// 가리키는 쪽의 Level 하나와, 뒤에 올리는 대상 Level 하나다.
+struct LinkScene {
+    LinkScene() noexcept : failing(allocator), types(allocator), modules(types, allocator) {
+        REQUIRE(RegisterWorldTypes(modules));
+        REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+        WorldDesc desc;
+        desc.name = "EntityLinks";
+        desc.context = {0x454c4e4bull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(allocator, failing, types, desc);
+        REQUIRE(made);
+        world = Move(made.Value());
+        REQUIRE(world->Initialize());
+        near = NewLevel("Near");
+        const ObjectHandle actor = Spawn(near);
+        auto added = world->AddComponent<ExpandedReferenceProbe>(actor);
+        REQUIRE(added);
+        probe = added.Value();
+        far = NewLevel("Far");
+        door = Spawn(far);
+        other = Spawn(near);
+    }
+
+    ~LinkScene() {
+        CHECK(world->Shutdown());
+        world.Reset();
+        CHECK(modules.Unregister());
+    }
+
+    ObjectHandle NewLevel(StringView name) noexcept {
+        auto level = world->CreateLevel(name);
+        REQUIRE(level);
+        return level.Value();
+    }
+
+    ObjectHandle Spawn(ObjectHandle level) noexcept {
+        SpawnParams params;
+        params.level = level;
+        auto actor = world->SpawnActor(ObjectTypeIdOf<Actor>(), params);
+        REQUIRE(actor);
+        return actor.Value();
+    }
+
+    // index가 음수가 아니면 배열의 원소다. count는 쿠킹할 때의 원소 수다.
+    void AddRow(const Guid& field, int32 index = -1, uint32 count = 0,
+                const Guid& member = {}) noexcept {
+        const Guid target = world->GetEntityId(door);
+        CHECK(world->With<Level>(near, [&](Level& level) noexcept {
+            Array<LevelEntityLink>& rows = detail::LevelStripAccess::EntityLinks(level);
+            LevelEntityLink row(rows.GetAllocator());
+            row.referrer = probe;
+            LevelExpandedReferenceStep step;
+            step.field = field;
+            step.indexed = index >= 0;
+            step.index = step.indexed ? static_cast<uint32>(index) : 0;
+            CHECK(row.path.TryPushBack(step));
+            if (step.indexed) {
+                CHECK(row.counts.TryPushBack(count));
+            }
+
+            if (member != Guid{}) {
+                LevelExpandedReferenceStep inner;
+                inner.field = member;
+                CHECK(row.path.TryPushBack(inner));
+            }
+
+            row.target.entity = target;
+            CHECK(rows.TryPushBack(Move(row)));
+        }));
+    }
+
+    template <class F>
+    void Edit(F&& change) noexcept {
+        CHECK(world->With<ExpandedReferenceProbe>(probe, change));
+    }
+
+    bool IsFilled(StringView field) noexcept {
+        return world->IsFilledByEntityLink(probe, FieldIdOf<ExpandedReferenceProbe>(field));
+    }
+
+    SystemAllocator allocator;
+    test::NFailAllocator failing;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    UniquePtr<World> world;
+    ObjectHandle near;
+    ObjectHandle far;
+    ObjectHandle probe;
+    ObjectHandle door;
+    ObjectHandle other;
+};
+
+} // namespace
+
+TEST(WorldEntityLinks_FilledFieldsAreTold) {
+    LinkScene scene;
+    CHECK(!scene.IsFilled("single"));
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("single"));
+    CHECK(!scene.IsFilled("single")); // 아직 잇지 않았다
+    REQUIRE(scene.world->AdoptEntityLinks(scene.near));
+    CHECK(scene.IsFilled("single"));
+    // 다른 필드와 다른 객체가 아니다.
+    CHECK((!scene.IsFilled("locked") && !scene.IsFilled("list") && !scene.IsFilled("link")));
+    CHECK(!scene.world->IsFilledByEntityLink(scene.other,
+                                             FieldIdOf<ExpandedReferenceProbe>("single")));
+
+    // 게임이 다른 것을 썼다.
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.single = scene.other; });
+    CHECK(!scene.IsFilled("single"));
+    // 같은 대상을 다시 썼으면 연결의 값과 가릴 수 없다.
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.single = scene.door; });
+    CHECK(scene.IsFilled("single"));
+    // 대상이 있는데 지웠다.
+    scene.Edit([](ExpandedReferenceProbe& probe) noexcept { probe.single = ObjectHandle{}; });
+    CHECK(!scene.IsFilled("single"));
+}
+
+TEST(WorldEntityLinks_UnloadedTargetsAreStillFilled) {
+    LinkScene scene;
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("single"));
+    REQUIRE(scene.world->AdoptEntityLinks(scene.near));
+    REQUIRE(scene.world->DestroyLevel(scene.far));
+    REQUIRE(scene.world->Settle());
+    CHECK(scene.IsFilled("single")); // 비었지만 게임이 지운 것이 아니다
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.single = scene.other; });
+    CHECK(!scene.IsFilled("single"));
+    // 가리키는 쪽이 내려가면 연결도 없다.
+    const Guid field = FieldIdOf<ExpandedReferenceProbe>("single");
+    REQUIRE(scene.world->DestroyLevel(scene.near));
+    REQUIRE(scene.world->Settle());
+    CHECK(!scene.world->IsFilledByEntityLink(scene.probe, field));
+}
+
+TEST(WorldEntityLinks_ElementsAndMembersAreTold) {
+    LinkScene scene;
+    scene.Edit([](ExpandedReferenceProbe& probe) noexcept { CHECK(probe.list.TryResize(3)); });
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("list"), 1, 3);
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("list"), 2, 3);
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("link"), -1, 0,
+                 FieldIdOf<ExpandedReferenceLink>("target"));
+    REQUIRE(scene.world->AdoptEntityLinks(scene.near));
+    CHECK((scene.IsFilled("list") && scene.IsFilled("link")));
+    // 하나라도 남았으면 그렇다고 한다.
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.list[1] = scene.other; });
+    CHECK(scene.IsFilled("list"));
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.list[2] = scene.other; });
+    CHECK((!scene.IsFilled("list") && scene.IsFilled("link")));
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.link.target = scene.other; });
+    CHECK(!scene.IsFilled("link"));
+}
+
+TEST(WorldEntityLinks_ResizedArraysAreTheGames) {
+    LinkScene scene;
+    scene.Edit([](ExpandedReferenceProbe& probe) noexcept { CHECK(probe.list.TryResize(2)); });
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("list"), 0, 2);
+    REQUIRE(scene.world->AdoptEntityLinks(scene.near));
+    CHECK(scene.IsFilled("list"));
+    scene.Edit([](ExpandedReferenceProbe& probe) noexcept { CHECK(probe.list.TryResize(4)); });
+    CHECK(!scene.IsFilled("list"));
+}
+
+// 읽지 못하면 게임이 바꿨다고 하지 않는다. 진단이 거짓 경고를 내는 것보다 낫다.
+TEST(WorldEntityLinks_AllocationFailuresAreNotTheGames) {
+    LinkScene scene;
+    scene.Edit([](ExpandedReferenceProbe& probe) noexcept { CHECK(probe.list.TryResize(2)); });
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("list"), 0, 2);
+    REQUIRE(scene.world->AdoptEntityLinks(scene.near));
+    bool reached = true;
+    for (uint64 attempt = 1; reached; ++attempt) {
+        REQUIRE(attempt < 100);
+        scene.failing.FailOnAttempt(attempt);
+        const bool filled = scene.IsFilled("list");
+        reached = scene.failing.Attempts() >= attempt;
+        scene.failing.DisableFailure();
+        CHECK(filled);
+    }
+}
+
+} // namespace rocks::world_entity_link_tests_file
