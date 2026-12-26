@@ -33,7 +33,7 @@
 - 경계(`TryLocalBounds`)는 모든 구간 상자의 합이다. 숨긴 구간도 넣는다(UE와 같다). 볼록 충돌은 넣지 않는다. 구간이 없으면 원점의 크기 0 상자다.
 - 재질 슬롯 수는 구간 수다. 슬롯 재질은 `MeshComponent`의 override뿐이다. 없으면 엔진 기본 머티리얼이다.
 - 슬롯의 물리 재질은 override 머티리얼의 값이다. 없으면 기본 물리 재질이다. 단순 충돌은 슬롯 0의 값을 쓴다(UE `GetSimplePhysicalMaterial` → `GetMaterial(0)`).
-- `SectionFromCollisionFace(face)`는 충돌이 켜진 구간의 삼각형만 차례로 세어 구간 번호를 준다(DMD9). 삼각형이 아니면 −1이다. 머티리얼은 `OverrideMaterial(section)`으로 얻는다. UE `GetMaterialFromCollisionFaceIndex`는 둘을 함께 주는데, 구간 번호가 곧 슬롯 번호라 함수 하나면 된다.
+- `SectionFromCollisionFace(face)`는 body가 쓰는 형상에서 그 삼각형의 구간 번호를 찾는다(DMD9). 형상에는 충돌이 켜진 구간의 삼각형만 있다. 삼각형이 아니면 −1이다. 머티리얼은 `OverrideMaterial(section)`으로 얻는다. UE `GetMaterialFromCollisionFaceIndex`는 둘을 함께 주는데, 구간 번호가 곧 슬롯 번호라 함수 하나면 된다.
 - 구간 수가 바뀌면 삼각형의 슬롯 재질 표도 다시 보낸다. 형상만 바꾼 body는 앞 표를 그대로 쓰기 때문이다.
 
 ## 4.3 충돌
@@ -114,7 +114,7 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 
 **DM5c 스크립트** — UE처럼 구간을 다루는 함수는 컴포넌트에, 라이브러리 함수는 World 객체에 둔다.
 
-- `ProceduralMeshComponent`의 함수: `CreateMeshSection`(위치·번호·법선·UV0), `UpdateMeshSection`(위치·법선·UV0), `SetMeshSectionUvs`(채널 0–3), `SetMeshSectionColors`, `SetMeshSectionTangents`, `RecalculateMeshSectionTangents`, `ClearMeshSection`, `ClearAllMeshSections`, `SetMeshSectionVisible`, `AddCollisionConvexMesh`, `ClearCollisionConvexMeshes`, `SetUseComplexAsSimpleCollision`. 빈 배열은 "없음"이고 갱신에서는 앞 값을 둔다. 한 함수에 배열을 다 받지 않고 나눈 까닭은 DMD18이다.
+- `ProceduralMeshComponent`의 함수: `CreateMeshSection`(위치·번호·법선·UV0), `UpdateMeshSection`(위치·법선·UV0), `SetMeshSectionUvs`(채널 0–3), `SetMeshSectionColors`, `SetMeshSectionTangents`, `RecalculateMeshSectionTangents`, `ClearMeshSection`, `ClearAllMeshSections`, `SetMeshSectionVisible`, `AddCollisionConvexMesh`, `ClearCollisionConvexMeshes`, `SetUseComplexAsSimpleCollision`, `SetUseAsyncCooking`, `IsCollisionPending`. 빈 배열은 "없음"이고 갱신에서는 앞 값을 둔다. 한 함수에 배열을 다 받지 않고 나눈 까닭은 DMD18이다.
 - 읽는 함수: `NumSections`, `MeshSectionPositions`·`Indices`·`Normals`·`Uvs`·`Colors`·`Tangents`. 사본을 준다. 없는 구간이면 빈 배열이다.
 - `ProceduralMeshSystem`(`ScriptWorldSystem`): `CreateBox`, `CreateGrid`, `CreateSplitGrid`, `GridTriangles`, `Slice`, `CopyFromStaticMesh`. 도형 함수는 배열을 돌려주지 않고 구간을 바로 만든다. 값이 필요하면 만든 구간에서 읽는다. UE의 `CalculateTangentsForMesh`는 컴포넌트의 `RecalculateMeshSectionTangents`가, `GetSectionFromProceduralMesh`는 읽는 함수가 맡는다.
 - 값이 없는 함수는 `Result<void>`를 준다. 값을 주는 함수(`Slice`, `GridTriangles`)가 실패하면 null이나 빈 배열이고 Warning을 남긴다.
@@ -145,11 +145,14 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 - 작업이 도는 동안 또 바꾸면 표시만 남긴다. 끝난 결과를 적용한 뒤 그때의 값으로 다시 보낸다. 끊임없이 바뀌는 메시도 충돌이 뒤따라온다.
 - 컴포넌트는 body가 쓰는 형상(`ProceduralCollisionShape`: 볼록 원소, 삼각형, 미리 만든 형상)을 쥔다. 작업을 기다리는 동안 다른 까닭으로 body를 다시 만들어도(용접, 충돌 켜기) 앞 형상이 그대로 나온다. `SectionFromCollisionFace`도 이 형상에서 구간을 찾으므로 body와 어긋나지 않는다.
 - 끄면(`SetUseAsyncCooking(false)`) 기다리던 것을 버리고 지금 값으로 바로 만든다.
+- 한 World가 한꺼번에 보내 두는 작업은 작업 스레드마다 넷까지다. 스케줄러는 GC와 navmesh도 함께 쓴다. 나머지는 먼저 부탁한 차례로 다음 갱신을 기다린다.
+- `IsCollisionPending()`은 새 형상을 기다리는 동안 참이다. 예: 새로 판 길의 충돌이 준비된 뒤에 문을 연다.
+- 미리 만드는 데 쓰는 물리 설정은 물리 장면과 같은 값이어야 한다. 다르면 게임 스레드가 다시 만든다. 그래서 World의 설정을 읽는 함수를 Physics 모듈의 `WorldPhysicsSettings(world)` 하나로 두고 물리·navmesh·절차 메시가 함께 쓴다.
 
 **실패와 끝내기**
 
-- 작업이 실패하면 앞 형상을 두고 Warning을 남긴다. 앞 형상이 없으면 충돌이 없다. 다음에 바꿀 때 다시 한다.
-- World에 작업 스케줄러가 없거나 작업을 보내지 못하면 게임 스레드에서 바로 만든다. 스케줄러가 가득 찬 것(`CapacityExceeded`)은 다음 갱신에 다시 보낸다.
+- 작업이 실패하면 앞 형상을 두고 Warning을 남긴다(성공할 때까지 한 번). 앞 형상이 없으면 충돌이 없다. 다음에 바꿀 때 다시 한다. 이때는 위치만 바꿔도 형상을 통째로 만든다. body의 삼각형이 지금 구간과 다르기 때문이다.
+- World에 작업 스케줄러가 없거나 작업을 보내지 못하면 게임 스레드에서 바로 만든다. 스케줄러가 가득 찬 것(`CapacityExceeded`)은 다음 갱신에 다시 보낸다. 스케줄러가 작업을 돌리지 않고 취소한 것도 바로 만든다.
 - 등록을 해제한 컴포넌트의 결과는 버린다. World를 닫을 때 도는 작업을 기다린다.
 
 ## 4.7 편집기 변환(DM7)
@@ -168,4 +171,4 @@ Strata의 Details에 "정적 메시로 저장" 단추를 둔다(UE `ProceduralMe
 - navmesh: 만든 메시 위에 길이 생기고, 비우면 사라진다.
 - 자르기: 두 조각의 부피와 충돌, `cap` 셋, 머티리얼, 축척과 회전이 있는 컴포넌트, 빈 조각, 도중 할당 실패 뒤에 원본이 그대로인 것.
 - 정적 메시: 배치마다(UV 0–8 채널, half·float, byte·short 접선, 색 순서 둘, 16·32비트 번호) 쓴 값이 그대로 나온다. 구간은 쓰는 정점만 담는다. 컴포넌트 복사는 쿠킹한 패키지로 구간·볼록체·머티리얼·충돌과 오류마다 대상이 그대로인 것을 본다.
-- 비동기: 작업을 문으로 붙잡아 끝나는 차례를 정하고, 최신 결과가 남는 것·해제 뒤에 버리는 것·앞 형상으로 충돌하는 것을 본다.
+- 비동기: 작업 스레드 하나를 시험 접점(`ProceduralMeshCookTestHooks`)으로 붙잡아 끝나는 때를 정한다. 앞 형상으로 충돌하기, 여러 번 바꿔도 작업 하나, 도는 동안의 편집·위치·배율 변경, 끄기, 되돌리기, 없애기, World 닫기, 멈춘 World, 한 번에 보내는 수, 작업 실패와 보내기 실패, 스케줄러가 없을 때를 본다.

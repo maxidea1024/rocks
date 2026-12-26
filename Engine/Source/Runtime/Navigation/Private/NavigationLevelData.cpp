@@ -8,7 +8,6 @@
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
 #include "NavMeshState.h"
-#include "NavPhysicsSettings.h"
 #include "NavigationLog.h"
 
 #include <Base/NumericLimits.h>
@@ -22,6 +21,7 @@
 #include <Navigation/NavMeshBuilder.h>
 #include <Navigation/NavigationAllocator.h>
 #include <Object/AssetId.h>
+#include <Physics/WorldPhysicsSettings.h>
 #include <World/LevelTransform.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -161,7 +161,7 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
         }
     }
 
-    const PhysicsSettings defaultPhysics;
+    const PhysicsSettings physics = WorldPhysicsSettings(*world_);
     NavLevelDataWriter writer;
     Array<NavTileCoord> rebuilt(NavigationAllocator());
     uint32 pending = 0;
@@ -186,10 +186,8 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
         }
 
         if (!rebuilt.IsEmpty()) {
-            const navigation::NavTileInputs inputs{
-                *world_, navigation::PhysicsOf(*world_, defaultPhysics),
-                areas_,  dynamic_->index,
-                *links_, collectWarnings_};
+            const navigation::NavTileInputs inputs{*world_,         physics, areas_,
+                                                   dynamic_->index, *links_, collectWarnings_};
             Result<NavMesh> made =
                 navigation::BuildTilesWithout(inputs, navMesh, rebuilt.View(), excluded);
             if (!made) {

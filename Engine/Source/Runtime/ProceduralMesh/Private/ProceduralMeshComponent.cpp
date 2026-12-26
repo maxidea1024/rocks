@@ -1,6 +1,7 @@
 // 절차 메시 컴포넌트의 구간·경계·재질이다(Docs/Design/DynamicMesh 4.1·4.2절). 충돌은
 // ProceduralMeshCollision.cpp에 있다.
 #include "MeshInputChecks.h"
+#include "ProceduralCollisionShape.h"
 #include "ProceduralMeshLog.h"
 #include "ProceduralSectionCopy.h"
 #include "SolidShapeChecks.h"
@@ -399,7 +400,7 @@ Result<void> ProceduralMeshComponent::OnRegister() noexcept {
         return measured;
     }
 
-    collisionTriangles_.Reset();
+    DropCollisionShape();
     bodyShapeStale_ = false;
     vertexMoveFailed_ = false;
     InvalidateBounds();
@@ -407,16 +408,38 @@ Result<void> ProceduralMeshComponent::OnRegister() noexcept {
     return MeshComponent::OnRegister();
 }
 
+void ProceduralMeshComponent::OnUnregister() noexcept {
+    DropCollisionShape();
+    MeshComponent::OnUnregister();
+}
+
 void ProceduralMeshComponent::OnConvexesAssigned() noexcept {
     ++contentRevision_;
+    DropCollisionShape();
     OnPhysicsFieldAssigned();
+}
+
+void ProceduralMeshComponent::OnComplexAsSimpleAssigned() noexcept {
+    // setter가 부르면 setter가 스스로 다시 만든다.
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        DropCollisionShape();
+    }
+}
+
+void ProceduralMeshComponent::OnAsyncCookingAssigned() noexcept {
+    if (useAsyncCooking_ || !IsCollisionPending()) {
+        return;
+    }
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        DropCollisionShape();
+    }
 }
 
 void ProceduralMeshComponent::OnSectionsAssigned() noexcept {
     ++contentRevision_;
     // 앞 구간의 요약으로 새 구간을 읽지 않게 한다.
     sectionStates_.Clear();
-    collisionTriangles_.Reset();
+    DropCollisionShape();
     DeferEditEffect(EditEffect::Rebuild);
 }
 
@@ -429,7 +452,8 @@ void ProceduralMeshComponent::ApplyEditEffects(uint16 effects) noexcept {
                        Handle().slot, ErrorCodeName(measured.Error()));
         }
 
-        collisionTriangles_.Reset();
+        // 편집과 되돌리기는 작업을 기다리지 않고 바로 만든다.
+        DropCollisionShape();
         bodyShapeStale_ = false;
         vertexMoveFailed_ = false;
         InvalidateBounds();

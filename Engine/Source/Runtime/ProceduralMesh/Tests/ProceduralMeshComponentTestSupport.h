@@ -2,6 +2,7 @@
 
 // 절차 메시 컴포넌트 시험의 공용 틀이다(Docs/Design/DynamicMesh 4.8절): 물리가 있는 World와
 // 컴포넌트 하나, 수평 사각형 구간.
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -13,6 +14,7 @@
 #include <ProceduralMesh/ProceduralMeshComponent.generated.h>
 #include <ProceduralMesh/ProceduralMeshComponent.h>
 #include <ProceduralMesh/ProceduralMeshModule.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Physics/HitResult.h>
@@ -121,19 +123,27 @@ private:
 //   REQUIRE(bench.CreateQuad(0, Quad(0.0f, 10.0f)));
 //   CHECK(bench.HitsAt(50.0, 40.0, 10.0));
 struct MeshBench {
-    explicit MeshBench(WorldKind kind = WorldKind::Game) noexcept
+    explicit MeshBench(WorldKind kind = WorldKind::Game,
+                       Span<const WorldSubsystemType> extraSubsystems = {},
+                       WorkerScheduler* scheduler = nullptr) noexcept
         : types(allocator), modules(types, allocator) {
         if (!RegisterProceduralMeshTypes(modules)) {
             return;
         }
 
-        const WorldSubsystemType subsystems[] = {PhysicsWorldSubsystem::Type()};
+        Array<WorldSubsystemType> subsystems(allocator);
+        if (!subsystems.TryPushBack(PhysicsWorldSubsystem::Type()) ||
+            !subsystems.TryAppend(extraSubsystems)) {
+            return;
+        }
+
         WorldDesc desc;
         desc.name = "ProceduralMeshComponentTests";
         desc.context = {0x50524f43, 1};
         desc.timeStep = {StepSeconds, 0.25, 8};
         desc.kind = kind;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems);
+        desc.subsystems = subsystems.View();
+        desc.gcScheduler = scheduler;
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!made || !made.Value()->Initialize()) {
             return;
@@ -232,6 +242,18 @@ struct MeshBench {
     ObjectHandle component;
     bool ready = false;
 };
+
+inline Result<void> AddBoxConvex(MeshBench& bench, float half) noexcept {
+    const BoxPoints box(half);
+    return bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
+        return mesh.AddCollisionConvexMesh(box.View());
+    });
+}
+
+inline bool HasBody(MeshBench& bench) noexcept {
+    return bench.Of(
+        [](ProceduralMeshComponent& mesh) noexcept { return !mesh.BodyHandle().IsNull(); });
+}
 
 inline QueryParams ComplexQuery() noexcept {
     QueryParams params;

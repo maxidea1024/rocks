@@ -1,4 +1,6 @@
 // 절차 메시 컴포넌트의 충돌이다(Docs/Design/DynamicMesh 4.3절).
+#include "ProceduralCollisionShape.h"
+#include "ProceduralMeshCookSubsystem.h"
 #include "ProceduralMeshLog.h"
 #include "SolidShapeChecks.h"
 
@@ -10,6 +12,7 @@
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/ConvexHullPoints.h>
 #include <World/Physics/PhysicsScene.h>
+#include <World/Physics/TriangleMeshData.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -125,25 +128,28 @@ void ProceduralMeshComponent::SetUseComplexAsSimpleCollision(bool enabled) noexc
     RefreshCollision();
 }
 
+void ProceduralMeshComponent::SetUseAsyncCooking(bool enabled) noexcept {
+    if (useAsyncCooking_ == enabled) {
+        return;
+    }
+
+    ChangeFieldNow(EditEffect::Rebuild, &ProceduralMeshComponent::AssignUseAsyncCooking, enabled);
+    if (!useAsyncCooking_ && IsCollisionPending()) {
+        BuildCollisionNow();
+    }
+}
+
 int32 ProceduralMeshComponent::SectionFromCollisionFace(int32 face) const noexcept {
-    if (face < 0) {
+    // body가 쓰는 형상에서 찾는다. 구간을 바꾼 뒤 새 형상을 기다리는 동안에도 맞는다.
+    if (face < 0 || !EnsureCollisionShape() || !collisionShape_) {
         return -1;
     }
 
-    auto left = static_cast<usize>(face);
-    for (usize index = 0; index < sections_.Size(); ++index) {
-        if (!IsCollisionSection(index)) {
-            continue;
-        }
-
-        const usize triangleCount = sections_[index].indices.Size() / 3;
-        if (left < triangleCount) {
-            return static_cast<int32>(index);
-        }
-        left -= triangleCount;
-    }
-
-    return -1;
+    const TriangleMeshData* triangles = collisionShape_->Triangles();
+    const auto at = static_cast<usize>(face);
+    return triangles != nullptr && at < triangles->materialSlots.Size()
+               ? static_cast<int32>(triangles->materialSlots[at])
+               : -1;
 }
 
 bool ProceduralMeshComponent::IsCollisionSection(usize index) const noexcept {
@@ -178,35 +184,38 @@ ProceduralMeshComponent::AppendCollisionVertices(Array<Vec3d>& vertices) const n
     return Result<void>::Success();
 }
 
-Result<SharedPtr<TriangleMeshData>> ProceduralMeshComponent::CollisionTriangles() const noexcept {
-    using MeshResult = Result<SharedPtr<TriangleMeshData>>;
-    if (collisionTriangles_) {
-        return MeshResult::Success(SharedPtr<TriangleMeshData>(collisionTriangles_));
+bool ProceduralMeshComponent::HasCollisionTriangles() const noexcept {
+    for (usize index = 0; index < sections_.Size(); ++index) {
+        if (IsCollisionSection(index)) {
+            return true;
+        }
     }
 
+    return false;
+}
+
+Result<void>
+ProceduralMeshComponent::AppendCollisionTriangles(detail::ProceduralCollisionShape& shape,
+                                                  Allocator& allocator) const noexcept {
     usize indexCount = 0;
     for (usize index = 0; index < sections_.Size(); ++index) {
         indexCount += IsCollisionSection(index) ? sections_[index].indices.Size() : 0;
     }
-    if (indexCount == 0) {
-        return MeshResult::Success(SharedPtr<TriangleMeshData>());
-    }
 
-    Allocator& allocator = sections_.GetAllocator();
     auto made = SharedPtr<TriangleMeshData>::TryMake(allocator, allocator);
     if (!made) {
-        return made;
+        return Result<void>::Failure(made.Error());
     }
 
     TriangleMeshData& mesh = *made.Value();
     if (auto appended = AppendCollisionVertices(mesh.vertices); !appended) {
-        return MeshResult::Failure(appended.Error());
+        return appended;
     }
     if (auto reserved = mesh.indices.TryReserve(indexCount); !reserved) {
-        return MeshResult::Failure(reserved.Error());
+        return reserved;
     }
     if (auto reserved = mesh.materialSlots.TryReserve(indexCount / 3); !reserved) {
-        return MeshResult::Failure(reserved.Error());
+        return reserved;
     }
 
     uint32 firstVertex = 0;
@@ -228,25 +237,24 @@ Result<SharedPtr<TriangleMeshData>> ProceduralMeshComponent::CollisionTriangles(
         firstVertex += static_cast<uint32>(sections_[section].vertices.Size());
     }
 
-    collisionTriangles_ = Move(made.Value());
-    return MeshResult::Success(SharedPtr<TriangleMeshData>(collisionTriangles_));
+    BodyShapeElement element = BodyShapeElement::DeformableTriangleMesh(Move(made.Value()));
+    element.doubleSided = true;
+    element.simpleQuery = useComplexAsSimpleCollision_;
+    element.motionRule = useComplexAsSimpleCollision_ ? BodyElementMotionRule::NoSimpleWhenDynamic
+                                                      : BodyElementMotionRule::None;
+    return shape.elements.TryPushBack(element);
 }
 
-Result<void> ProceduralMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) const noexcept {
-    auto triangles = CollisionTriangles();
-    if (!triangles) {
-        return Result<void>::Failure(triangles.Error());
-    }
-
-    const bool complexAsSimple =
-        useComplexAsSimpleCollision_ && static_cast<bool>(triangles.Value());
+Result<void> ProceduralMeshComponent::AppendCollisionHulls(detail::ProceduralCollisionShape& shape,
+                                                           Allocator& allocator) const noexcept {
+    const bool complexAsSimple = useComplexAsSimpleCollision_ && HasCollisionTriangles();
     for (const ProceduralCollisionConvex& convex : collisionConvexes_) {
         // 읽어 온 값이 온전하지 않으면 뺀다(MeasureSections가 알렸다).
         if (!detail::IsSolidConvex(convex.points.View())) {
             continue;
         }
 
-        auto hull = MakeHullPoints(convex.points.View(), collisionConvexes_.GetAllocator());
+        auto hull = MakeHullPoints(convex.points.View(), allocator);
         if (!hull) {
             return Result<void>::Failure(hull.Error());
         }
@@ -256,21 +264,62 @@ Result<void> ProceduralMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) 
         // 삼각형은 움직이는 body에서 부딪치지 못하므로 그때만 볼록체가 대신한다(정적 메시와 같다).
         element.motionRule =
             complexAsSimple ? BodyElementMotionRule::DynamicOnly : BodyElementMotionRule::None;
+        if (auto added = shape.elements.TryPushBack(element); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<detail::ProceduralCollisionShape>>
+ProceduralMeshComponent::MakeCollisionShape(Allocator& allocator) const noexcept {
+    using ShapeResult = Result<SharedPtr<detail::ProceduralCollisionShape>>;
+    auto made = SharedPtr<detail::ProceduralCollisionShape>::TryMake(allocator, allocator);
+    if (!made) {
+        return made;
+    }
+    if (auto added = AppendCollisionHulls(*made.Value(), allocator); !added) {
+        return ShapeResult::Failure(added.Error());
+    }
+    if (HasCollisionTriangles()) {
+        if (auto added = AppendCollisionTriangles(*made.Value(), allocator); !added) {
+            return ShapeResult::Failure(added.Error());
+        }
+    }
+
+    return made;
+}
+
+Result<void> ProceduralMeshComponent::EnsureCollisionShape() const noexcept {
+    if (collisionShape_ || IsCollisionPending()) {
+        return Result<void>::Success();
+    }
+
+    auto made = MakeCollisionShape(sections_.GetAllocator());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    collisionShape_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+Result<void> ProceduralMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) const noexcept {
+    if (auto ready = EnsureCollisionShape(); !ready) {
+        return ready;
+    }
+    if (!collisionShape_) {
+        return Result<void>::Success();
+    }
+
+    for (const BodyShapeElement& element : collisionShape_->elements) {
         if (auto added = geometry.Add(element); !added) {
             return added;
         }
     }
 
-    if (!triangles.Value()) {
-        return Result<void>::Success();
-    }
-
-    BodyShapeElement element = BodyShapeElement::DeformableTriangleMesh(Move(triangles.Value()));
-    element.doubleSided = true;
-    element.simpleQuery = complexAsSimple;
-    element.motionRule =
-        complexAsSimple ? BodyElementMotionRule::NoSimpleWhenDynamic : BodyElementMotionRule::None;
-    return geometry.Add(element);
+    return Result<void>::Success();
 }
 
 Result<void>
@@ -292,7 +341,106 @@ ProceduralMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const 
 }
 
 void ProceduralMeshComponent::RefreshCollision() noexcept {
-    collisionTriangles_.Reset();
+    if (!QueueCook()) {
+        BuildCollisionNow();
+    }
+}
+
+void ProceduralMeshComponent::BuildCollisionNow() noexcept {
+    DropCollisionShape();
+    ApplyCollisionShape();
+}
+
+void ProceduralMeshComponent::DropCollisionShape() noexcept {
+    cookState_ = CookState::Idle;
+    cookChange_ = CollisionChange::None;
+    ++cookTicket_;
+    collisionShape_.Reset();
+}
+
+bool ProceduralMeshComponent::QueueCook() noexcept {
+    ProceduralMeshCookSubsystem* cooks =
+        useAsyncCooking_ && IsRegistered() ? GetWorld().GetSubsystem<ProceduralMeshCookSubsystem>()
+                                           : nullptr;
+    if (cooks == nullptr || !cooks->CanCook()) {
+        return false;
+    }
+    if (cookState_ == CookState::Running) {
+        cookChange_ = CollisionChange::Shape;
+        return true;
+    }
+    if (cookState_ == CookState::Idle) {
+        if (!cooks->Queue(Handle())) {
+            return false;
+        }
+
+        cookState_ = CookState::Queued;
+    }
+
+    return true;
+}
+
+uint32 ProceduralMeshComponent::StartCook() noexcept {
+    cookState_ = CookState::Running;
+    cookChange_ = CollisionChange::None;
+    return ++cookTicket_;
+}
+
+void ProceduralMeshComponent::FinishCook(
+    uint32 ticket, ErrorCode error, SharedPtr<detail::ProceduralCollisionShape>&& shape) noexcept {
+    if (cookState_ != CookState::Running || ticket != cookTicket_) {
+        return;
+    }
+    // 스케줄러가 작업을 돌리지 않고 끝냈다.
+    if (error == ErrorCode::Cancelled) {
+        BuildCollisionNow();
+        return;
+    }
+
+    const CollisionChange change = cookChange_;
+    cookState_ = CookState::Idle;
+    cookChange_ = CollisionChange::None;
+    if (error == ErrorCode::None) {
+        cookFailed_ = false;
+        collisionShape_ = Move(shape);
+        ApplyCollisionShape();
+    } else {
+        ReportCookFailure(error);
+        // body의 삼각형이 지금 구간과 다르다. 다음에 위치만 바꿔도 형상을 통째로 다시 만든다.
+        bodyShapeStale_ = true;
+        if (!collisionShape_) {
+            // 거부된 값으로 body를 다시 만들어 보지 않게 빈 형상을 둔다.
+            shape->elements.Clear();
+            collisionShape_ = Move(shape);
+        }
+    }
+
+    // 형상을 바꾸는 동안 난 이벤트가 등록을 풀 수 있다.
+    if (!IsRegistered() || change == CollisionChange::None) {
+        return;
+    }
+    if (change == CollisionChange::Shape) {
+        RefreshCollision();
+    } else {
+        MoveCollisionVertices();
+    }
+}
+
+void ProceduralMeshComponent::ReportCookFailure(ErrorCode error) noexcept {
+    if (cookFailed_) {
+        return;
+    }
+
+    cookFailed_ = true;
+    LogContextScope context("World", GetWorld().Name());
+    Log::Warning(LogProceduralMesh,
+                 "Procedural mesh component #{Slot} could not build its collision on a worker "
+                 "thread: {Error}; keeping the previous shape until its sections or convexes "
+                 "change",
+                 Handle().slot, ErrorCodeName(error));
+}
+
+void ProceduralMeshComponent::ApplyCollisionShape() noexcept {
     vertexMoveFailed_ = false;
     // 형상을 바꾸는 동안 겹침 이벤트를 받은 코드가 이 메시를 다시 바꿀 수 있다. 나중 것의 결과가
     // 지금 형상이다.
@@ -339,24 +487,49 @@ bool ProceduralMeshComponent::HasWeldedParts() noexcept {
     return !CollectWeldedParts(BodyHandle(), parts) || !parts.IsEmpty();
 }
 
+Result<void> ProceduralMeshComponent::SendCollisionVertices(PhysicsScene& scene) noexcept {
+    Allocator& allocator = sections_.GetAllocator();
+    Array<Vec3d> vertices(allocator);
+    if (auto gathered = AppendCollisionVertices(vertices); !gathered) {
+        return gathered;
+    }
+
+    // body를 다른 까닭으로 다시 만들 때도 새 정점을 쓴다.
+    auto shape = detail::WithVertices(*collisionShape_, vertices.View(), allocator);
+    if (!shape) {
+        return Result<void>::Failure(shape.Error());
+    }
+    if (auto sent = scene.ReplaceDeformableVertices(BodyHandle(), vertices.View()); !sent) {
+        return sent;
+    }
+
+    collisionShape_ = Move(shape.Value());
+    return Result<void>::Success();
+}
+
 void ProceduralMeshComponent::MoveCollisionVertices() noexcept {
-    collisionTriangles_.Reset();
+    // 만드는 중인 형상은 앞 위치다. 끝난 뒤에 새 위치를 보낸다. 아직 보내지 않은 작업은 보낼 때의
+    // 값을 쓴다.
+    if (IsCollisionPending()) {
+        if (cookState_ == CookState::Running && cookChange_ == CollisionChange::None) {
+            cookChange_ = CollisionChange::Vertices;
+        }
+        return;
+    }
     if (!IsRegistered()) {
+        collisionShape_.Reset();
         return;
     }
 
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
     // 정점만 보내는 것은 혼자 쓰는 body가 지금과 같은 삼각형을 가지고 있을 때다.
     if (scene == nullptr || BodyHandle().IsNull() || IsWelded() || bodyShapeStale_ ||
-        HasWeldedParts()) {
+        !collisionShape_ || collisionShape_->Triangles() == nullptr || HasWeldedParts()) {
         RefreshCollision();
         return;
     }
 
-    Array<Vec3d> vertices(sections_.GetAllocator());
-    auto gathered = AppendCollisionVertices(vertices);
-    const Result<void> moved =
-        gathered ? scene->ReplaceDeformableVertices(BodyHandle(), vertices.View()) : Move(gathered);
+    const Result<void> moved = SendCollisionVertices(*scene);
     if (moved) {
         vertexMoveFailed_ = false;
     } else if (!vertexMoveFailed_) {

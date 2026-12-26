@@ -47,23 +47,11 @@ struct PendingMaterialResolver final : BodyMaterialResolver {
     bool pending = false;
 };
 
-Result<void> AddBoxConvex(MeshBench& bench, float half) noexcept {
-    const BoxPoints box(half);
-    return bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
-        return mesh.AddCollisionConvexMesh(box.View());
-    });
-}
-
 void SetComplexAsSimple(MeshBench& bench, bool enabled) noexcept {
     CHECK(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
         mesh.SetUseComplexAsSimpleCollision(enabled);
         return Result<void>::Success();
     }));
-}
-
-bool HasBody(MeshBench& bench) noexcept {
-    return bench.Of(
-        [](ProceduralMeshComponent& mesh) noexcept { return !mesh.BodyHandle().IsNull(); });
 }
 
 double HeightOf(MeshBench& bench) noexcept {

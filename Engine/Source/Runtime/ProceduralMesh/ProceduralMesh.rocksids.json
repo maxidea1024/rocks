@@ -24,6 +24,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ProceduralMeshComponent::useAsyncCooking_",
+      "id": "9c141b5503ff47ed8e31f5b4c7a2c452",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ProceduralMeshComponent::useComplexAsSimpleCollision_",
       "id": "c20003e805ff4da0ba0b392af355a30d",
       "aliases": [],
@@ -150,6 +157,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::IsCollisionPending",
+      "id": "47ade183869846d4880ac4ff10d8c225",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::ProceduralMeshComponent::IsMeshSectionVisible",
       "id": "708bf28b621041b98d28039017085263",
       "aliases": [],
@@ -269,8 +283,22 @@
     },
     {
       "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::SetUseAsyncCooking",
+      "id": "e392b24dd0ab42faab3dd38ffc0d916c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::ProceduralMeshComponent::SetUseComplexAsSimpleCollision",
       "id": "0ab73ba099804985bc04920928faac13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::UsesAsyncCooking",
+      "id": "e2b41d62eca7401c845408e0be31a1f5",
       "aliases": [],
       "retired": false
     },

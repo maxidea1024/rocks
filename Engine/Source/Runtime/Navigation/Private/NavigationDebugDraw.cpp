@@ -9,12 +9,12 @@
 #include "NavDebugLabels.h"
 #include "NavDynamicState.h"
 #include "NavLinkDefinitionDraw.h"
-#include "NavPhysicsSettings.h"
 #include "NavigationLog.h"
 
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Physics/WorldPhysicsSettings.h>
 #include <World/Debug/LineBatcher.h>
 #include <World/World.h>
 #include <string.h>
@@ -96,10 +96,10 @@ Result<void> NavigationWorldSubsystem::DrawDebugInputs(const navigation::NavDebu
 
     navigation::NavDynamicState& state = *dynamic_;
     if (config.geometry) {
-        const PhysicsSettings defaultPhysics;
+        const PhysicsSettings physics = WorldPhysicsSettings(*world_);
         if (Result<bool> updated = navigation::UpdateDebugCollection(
-                *world_, navigation::PhysicsOf(*world_, defaultPhysics), areas_, state,
-                config.options.fillDistance, viewer, collectWarnings_, state.debugCollection);
+                *world_, physics, areas_, state, config.options.fillDistance, viewer,
+                collectWarnings_, state.debugCollection);
             !updated) {
             return Result<void>::Failure(updated.Error());
         }

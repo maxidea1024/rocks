@@ -13,10 +13,16 @@
 #include <ProceduralMesh/ProceduralMeshSection.h>
 #include <ProceduralMesh/ProceduralMeshStreams.h>
 #include <ProceduralMesh/ProceduralMeshTangent.h>
-#include <World/Physics/TriangleMeshData.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 
 namespace rocks {
+
+class PhysicsScene;
+class ProceduralMeshCookSubsystem;
+
+namespace detail {
+struct ProceduralCollisionShape;
+} // namespace detail
 
 // 게임 코드가 넣은 정점과 삼각형으로 충돌하는 메시 컴포넌트다(UE UProceduralMeshComponent —
 // Docs/Design/DynamicMesh 4장). 메시는 번호가 붙은 구간으로 나뉘고, 구간 번호가 머티리얼 슬롯
@@ -29,6 +35,9 @@ namespace rocks {
 // 갱신: UpdateMeshSection은 삼각형을 그대로 두고 정점만 바꾼다. 충돌이 켜진 구간의 위치를 바꾸면
 // 충돌 메시와 navmesh도 따라간다. 프레임마다 바꾸는 메시는 SetCanEverAffectNavigation(false)로
 // navmesh 다시 만들기를 끈다. 정점 수나 삼각형이 바뀌면 CreateMeshSection을 쓴다.
+//
+// 큰 메시: 충돌 형상을 만드는 데 오래 걸리면 SetUseAsyncCooking(true)로 작업 스레드에 맡긴다. 끝날
+// 때까지 앞 형상으로 충돌한다.
 //
 // 값은 World와 함께 저장된다. 네트워크로는 보내지 않는다(UE와 같다).
 //
@@ -133,6 +142,24 @@ public:
         return useComplexAsSimpleCollision_;
     }
 
+    // 충돌 형상을 작업 스레드에서 만든다(기본 거짓 — UE bUseAsyncCooking). 게임과 Tryout
+    // World에서만 듣는다. 켜면 구간의 삼각형이나 볼록체를 바꾼 뒤 몇 프레임 동안 앞 형상으로
+    // 충돌하고, 처음 만들 때는 충돌이 없다. 등록할 때 이미 있던 구간은 바로 만든다. 끄면 기다리던
+    // 것을 바로 만든다.
+    ROCKS_FUNCTION(ScriptCallable) void SetUseAsyncCooking(bool enabled) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool UsesAsyncCooking() const noexcept {
+        return useAsyncCooking_;
+    }
+
+    // 지금 충돌이 앞 형상이고 새 형상을 만드는 중이다.
+    //
+    // 사용 예(새로 판 길이 준비된 뒤에 문을 연다):
+    //   if (!mesh.IsCollisionPending()) { OpenGate(); }
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool IsCollisionPending() const noexcept {
+        return cookState_ != CookState::Idle;
+    }
+
     // --- 재질 ---
 
     usize NumMaterials() const noexcept override {
@@ -204,6 +231,7 @@ public:
 
 protected:
     Result<void> OnRegister() noexcept override;
+    void OnUnregister() noexcept override;
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
     BodyMaterial FallbackBodyMaterial() const noexcept override;
     Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
@@ -212,6 +240,8 @@ protected:
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
 
 private:
+    friend class ProceduralMeshCookSubsystem;
+
     // 저장하지 않는 구간의 요약이다. 구간 값에서 다시 셀 수 있다.
     struct SectionState {
         Vec3 low;
@@ -228,6 +258,13 @@ private:
         // 삼각형은 그대로이고 위치만 바뀌었다.
         Vertices,
         Shape
+    };
+
+    enum class CookState : uint8 {
+        Idle,
+        // 하위 시스템이 다음 갱신에 작업을 보낸다.
+        Queued,
+        Running
     };
 
     static SectionState MeasureSection(const ProceduralMeshSection& section) noexcept;
@@ -250,18 +287,52 @@ private:
     void CommitSections(CollisionChange collision) noexcept;
     // 볼록체를 바꾼 뒤 충돌을 맞추고 알린다.
     void CommitConvexes() noexcept;
-    // 충돌 형상을 지금 값으로 다시 만든다.
+    // 충돌 형상을 지금 값으로 다시 만든다. 비동기면 작업을 부탁한다.
     void RefreshCollision() noexcept;
+    // 기다리던 작업을 버리고 충돌 형상을 바로 다시 만든다.
+    void BuildCollisionNow() noexcept;
+    // body를 collisionShape_로 바꾼다. 없으면 지금 값으로 만든다.
+    void ApplyCollisionShape() noexcept;
+    // 기다리던 작업과 앞 형상을 버린다. 다음에 body를 만들 때 지금 값으로 만든다.
+    void DropCollisionShape() noexcept;
     // 삼각형은 그대로이고 위치만 바뀐 충돌 메시에 새 정점을 보낸다.
     void MoveCollisionVertices() noexcept;
+    Result<void> SendCollisionVertices(PhysicsScene& scene) noexcept;
     bool HasWeldedParts() noexcept;
     Result<void> AppendCollisionVertices(Array<Vec3d>& vertices) const noexcept;
-    // 충돌 구간을 이은 삼각형 메시다. 삼각형이 없으면 null이다. 구간이 바뀔 때까지 같은 것을 준다.
-    Result<SharedPtr<TriangleMeshData>> CollisionTriangles() const noexcept;
+    // 지금 값으로 만든 형상이다. 충돌할 것이 없으면 원소가 없다.
+    Result<SharedPtr<detail::ProceduralCollisionShape>>
+    MakeCollisionShape(Allocator& allocator) const noexcept;
+    Result<void> AppendCollisionTriangles(detail::ProceduralCollisionShape& shape,
+                                          Allocator& allocator) const noexcept;
+    Result<void> AppendCollisionHulls(detail::ProceduralCollisionShape& shape,
+                                      Allocator& allocator) const noexcept;
+    bool HasCollisionTriangles() const noexcept;
+    // collisionShape_가 없으면 지금 값으로 만든다. 첫 작업을 기다리는 동안은 만들지 않는다.
+    Result<void> EnsureCollisionShape() const noexcept;
+
+    // 아래 넷은 ProceduralMeshCookSubsystem과 주고받는다.
+    // 비동기로 만들 수 있으면 작업을 부탁한다. 아니면 거짓이고 기다리던 작업도 버린다.
+    bool QueueCook() noexcept;
+
+    bool WaitsForCook() const noexcept {
+        return cookState_ == CookState::Queued;
+    }
+
+    // 작업을 보냈다. 결과를 가릴 번호를 준다.
+    uint32 StartCook() noexcept;
+    // 작업이 끝났다. error가 None이면 shape로 바꾼다.
+    void FinishCook(uint32 ticket, ErrorCode error,
+                    SharedPtr<detail::ProceduralCollisionShape>&& shape) noexcept;
+    void ReportCookFailure(ErrorCode error) noexcept;
     // sections의 Apply다.
     void OnSectionsAssigned() noexcept;
     // collisionConvexes의 Apply다.
     void OnConvexesAssigned() noexcept;
+    // useComplexAsSimpleCollision의 Apply다.
+    void OnComplexAsSimpleAssigned() noexcept;
+    // useAsyncCooking의 Apply다.
+    void OnAsyncCookingAssigned() noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSectionsAssigned", Name = "sections")
     Array<ProceduralMeshSection> sections_;
@@ -269,18 +340,32 @@ private:
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConvexesAssigned", Name = "collisionConvexes")
     Array<ProceduralCollisionConvex> collisionConvexes_;
     ROCKS_SETTER(AssignCollisionConvexes, collisionConvexes_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnComplexAsSimpleAssigned",
                    Name = "useComplexAsSimpleCollision", Edit, Category = "Collision",
                    Help =
                        "Uses the section triangles for simple collision queries too. Turn it off "
                        "to answer simple queries with the collision convexes only.")
     bool useComplexAsSimpleCollision_ = true;
     ROCKS_SETTER(AssignUseComplexAsSimpleCollision, useComplexAsSimpleCollision_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAsyncCookingAssigned", Name = "useAsyncCooking",
+                   Edit, Category = "Collision",
+                   Help = "Builds the collision on a worker thread while the game runs, so large "
+                          "changes do not stall a frame. The previous collision stays until the "
+                          "new one is ready.")
+    bool useAsyncCooking_ = false;
+    ROCKS_SETTER(AssignUseAsyncCooking, useAsyncCooking_)
 
     // sections_와 길이가 같다. 리플렉션이 sections_를 바꾸면 비우고, 편집 효과가 다시 센다.
     ROCKS_NATIVE() Array<SectionState> sectionStates_;
-    // CollisionTriangles의 결과다. 한 번 바꾸는 동안 형상을 여러 번 묻는다.
-    ROCKS_NATIVE() mutable SharedPtr<TriangleMeshData> collisionTriangles_;
+    // body가 쓰는 형상이다. 새 형상을 만드는 동안에는 앞 형상이다. 없으면 지금 값으로 만든다.
+    ROCKS_NATIVE() mutable SharedPtr<detail::ProceduralCollisionShape> collisionShape_;
+    ROCKS_NATIVE() CookState cookState_ = CookState::Idle;
+    // 작업이 도는 동안 바뀐 것이다. 끝난 뒤 그만큼 다시 만든다.
+    ROCKS_NATIVE() CollisionChange cookChange_ = CollisionChange::None;
+    // 마지막으로 보내거나 버린 작업의 번호다.
+    ROCKS_NATIVE() uint32 cookTicket_ = 0;
+    // 작업이 실패했다고 알렸다. 성공할 때까지 다시 알리지 않는다.
+    ROCKS_NATIVE() bool cookFailed_ = false;
     // body가 지금 삼각형과 다른 앞 형상을 가지고 있다. 정점만 보낼 수 없다.
     ROCKS_NATIVE() bool bodyShapeStale_ = false;
     // 정점 보내기가 실패한 채다. 성공할 때까지 다시 알리지 않는다.

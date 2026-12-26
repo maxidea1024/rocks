@@ -19,7 +19,7 @@
 
 | 모듈 | 내용 | 의존 |
 |---|---|---|
-| `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `ScriptWorld`(DM5c — `ProceduralMeshSystem`의 기반), `WorldIntegration`(로드한 정적 메시를 읽는 `Mesh`·`AssetRuntime`·`EngineAssets`·`PhysicsAssets`가 따라온다 — DM5b). 비공개: `Physics`(DM6 — `PrepareBodyShape`), `Task`(DM6b — 작업 스케줄러) |
+| `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `ScriptWorld`(DM5c — `ProceduralMeshSystem`의 기반), `WorldIntegration`(로드한 정적 메시를 읽는 `Mesh`·`AssetRuntime`·`EngineAssets`·`PhysicsAssets`가 따라온다 — DM5b). 비공개: `Physics`(DM6 — `PrepareBodyShape`), `Task`(DM6b — 작업 스케줄러), `ModuleLoader`(DM6b — World 하위 시스템 목록에 올리기) |
 | `Mesh`(있음) | 정적 메시 LOD의 정점 읽기 `StaticMeshLodVertices`(DM5b) | |
 | `Physics`(있음) | 실행 중 만든 볼록 원소(DM1) | |
 | `WorldIntegration`·`Renderer`(있음) | 장면 메시의 정점 갱신(DM4) | |
@@ -47,7 +47,7 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | DM3 | `ProceduralMeshComponent`의 데이터·경계·충돌·재질·저장 | DM1, DM2 | 구현(빌드 전) |
 | DM4 | 렌더: DM4a `SceneMesh`의 UV 넷·빈 구간·정점 갱신, DM4b 장면 연결과 경계 갱신, DM4c 컴포넌트 연결과 화면 시험 | DM3, UH6e(UI 세션의 push) | 설계 |
 | DM5 | 라이브러리: DM5a 컴포넌트 자르기, DM5b 정적 메시에서 구간 꺼내기·컴포넌트 복사, DM5c 스크립트 함수 | DM3 | 구현(빌드 전) |
-| DM6 | 비동기 충돌(`useAsyncCooking`): DM6a 물리 형상 미리 만들기, DM6b 컴포넌트와 World 하위 시스템 | DM3 | DM6a 구현(빌드 전), DM6b 설계 |
+| DM6 | 비동기 충돌(`useAsyncCooking`): DM6a 물리 형상 미리 만들기, DM6b 컴포넌트와 World 하위 시스템 | DM3 | 구현(빌드 전) |
 | DM7 | 편집기: 정적 메시 에셋으로 바꾸기 | DM5 | 설계 |
 | DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`) | — | 설계 전 |
 | DM9 | `DynamicMeshComponent` | DM4, DM8 | 설계 전 |
