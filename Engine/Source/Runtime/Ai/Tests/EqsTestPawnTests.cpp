@@ -470,6 +470,8 @@ TEST(EqsPawn_QueuedQueriesFinishInTheEditor) {
     EqsScene scene;
     PawnScene s;
     REQUIRE(s.ready && s.Spawn());
+    // 로드를 남기면 AssetManager가 쥔 통지가 World의 할당기보다 오래 산다.
+    s.Load();
     const ObjectHandle query = scene.Query(570, "Queued");
     REQUIRE(!scene.AddOption(query, scene.Points(query, Span<const Vec3d>(Offsets))).IsNull());
     const auto built = scene.BuildQuery(query);

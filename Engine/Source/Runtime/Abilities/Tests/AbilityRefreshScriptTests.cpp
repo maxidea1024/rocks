@@ -171,9 +171,10 @@ private:
 TEST(AbilityRefreshScript_ChangesAfterTheScriptReturns) {
     AssetVersion next;
     ScriptRefreshScene scene;
-    AbilityLogs logs;
     REQUIRE(scene.ready);
     scene.DefineNext(next, NextPower);
+    // 스크립트 클래스를 등록할 때의 경고는 세지 않는다.
+    AbilityLogs logs;
     const auto given = scene.Abilities().GiveAbility(scene.Ability(PreloadScene::Id(Dash)));
     REQUIRE(given);
     scene.Settle();
@@ -199,9 +200,10 @@ TEST(AbilityRefreshScript_ExecutionChangesAfterTheScriptReturns) {
     constexpr usize MaxFrames = 20;
     AssetVersion next;
     ScriptRefreshScene scene("Burst", AbilityInstancing::PerExecution);
-    AbilityLogs logs;
     REQUIRE(scene.ready);
     scene.DefineNext(next, NextPower);
+    // 스크립트 클래스를 등록할 때의 경고는 세지 않는다.
+    AbilityLogs logs;
     const auto given = scene.Abilities().GiveAbility(scene.Ability(PreloadScene::Id(Dash)));
     REQUIRE(given);
     scene.Settle();
