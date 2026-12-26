@@ -14,6 +14,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
@@ -58,6 +59,7 @@ class LevelViewportPreferences;
 class LevelViewportTracker;
 class LevelViewportTransition;
 class MenuRegistry;
+class PlacementMenus;
 class SceneViewRegistry;
 class ShellMenuToolBar;
 class ShellSceneRendering;
@@ -96,7 +98,10 @@ struct LevelViewportPanelArgs {
     EditorAssetSession* assets = nullptr;
     // 에셋 종류 등록부다(끌어 놓은 에셋으로 만들 Actor를 정한다 — 42.10절. null이면 어떤 에셋도
     // 놓을 수 없다).
-    const AssetKindRegistry* kinds = nullptr;
+    AssetKindRegistry* kinds = nullptr;
+    // 배치 메뉴다(끌어 놓은 에셋을 Recent에 넣는다 — 36.3절 25. null이면 넣지 않는다). 패널보다
+    // 오래 산다.
+    PlacementMenus* placement = nullptr;
 };
 
 // 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
@@ -299,6 +304,8 @@ private:
 
     // 끌어 놓기와 미리보기가 쓰는 셸 재료다.
     LevelViewportAssetDropArgs MakeDropArgs() noexcept;
+    // 배치 메뉴와 같은 문맥이다(끌어 놓은 에셋을 Recent에 넣을 때 쓴다).
+    LevelEditorMenuContext PlacementContext() noexcept;
     // 미리보기를 지우고, 보이던 것이 있었으면 다시 그린다.
     void EndDropPreview() noexcept;
     // 놓기가 끝났으면 세워 둔 미리보기를 지운다(42.10절 6).

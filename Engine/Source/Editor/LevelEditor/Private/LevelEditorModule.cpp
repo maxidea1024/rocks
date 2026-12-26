@@ -102,6 +102,7 @@ constexpr TextLiteral LevelViewportName = Loc("LevelEditor.Panel.Viewport", "Vie
 struct LevelViewportServices {
     LevelViewportTracker* tracker = nullptr;
     LevelViewportPreferences* preferences = nullptr;
+    PlacementMenus* placement = nullptr;
 };
 
 Result<SharedPtr<ui::Element>>
@@ -124,7 +125,8 @@ MakeLevelViewportPanel(const PanelContext& context,
                                       .keys = context.levelKeys,
                                       .settings = context.settings,
                                       .assets = context.assets,
-                                      .kinds = context.kinds};
+                                      .kinds = context.kinds,
+                                      .placement = services.placement};
     auto panel = SharedPtr<LevelViewportPanel>::TryMake(context.allocator, context.allocator,
                                                         *context.levels, context.shaper, args);
     if (!panel) {
@@ -400,7 +402,8 @@ private:
     LevelViewportTracker viewportTracker_{allocator_};
     LevelViewportPreferences viewportPreferences_{allocator_};
     LevelViewportServices viewportServices_{.tracker = &viewportTracker_,
-                                            .preferences = &viewportPreferences_};
+                                            .preferences = &viewportPreferences_,
+                                            .placement = &placement_};
     ShellExtensionToken viewportToken_;
     ShellExtensionToken token_;
     ShellExtensionToken thumbnailToken_;

@@ -3,6 +3,7 @@
 #include "../LevelEditorLog.h"
 #include "../LevelEditorTryoutKeys.h"
 #include "../Outliner/OutlinerLevelTarget.h"
+#include "../Placement/PlacementMenus.h"
 #include "../Selection/LevelCommandMapping.h"
 #include "../Selection/LevelEditorCommands.h"
 #include "../Selection/LevelSelection.h"
@@ -95,8 +96,8 @@ LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession&
                                        const LevelViewportPanelArgs& args) noexcept
     : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
       args_(args), toolbarContext_{this}, picking_(allocator), outline_(allocator),
-      navigationDisplay_(allocator),
-      assetDrop_(allocator, MakeDropArgs()), dropPreview_(allocator, MakeDropArgs()) {
+      navigationDisplay_(allocator), assetDrop_(allocator, MakeDropArgs()),
+      dropPreview_(allocator, MakeDropArgs()) {
     views_ = args_.views != nullptr ? args_.views
                                     : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
 }
@@ -105,7 +106,22 @@ LevelViewportAssetDropArgs LevelViewportPanel::MakeDropArgs() noexcept {
     return {.kinds = args_.kinds,
             .tryout = args_.tryout,
             .target = Delegate<OutlinerEditTarget()>::CreateLambda(
-                [this]() noexcept { return MakeOutlinerLevelTarget(allocator_, session_); })};
+                [this]() noexcept { return MakeOutlinerLevelTarget(allocator_, session_); }),
+            .placed = Delegate<void(Span<const AssetId>)>::CreateLambda(
+                [this](Span<const AssetId> assets) noexcept {
+                    if (args_.placement != nullptr) {
+                        args_.placement->RememberDroppedAssets(PlacementContext(), assets);
+                    }
+                })};
+}
+
+LevelEditorMenuContext LevelViewportPanel::PlacementContext() noexcept {
+    return {.levels = &session_,
+            .types = session_.Types(),
+            .settings = args_.settings,
+            .tryout = args_.tryout,
+            .assets = args_.assets,
+            .kinds = args_.kinds};
 }
 
 LevelViewportPanel::~LevelViewportPanel() noexcept {

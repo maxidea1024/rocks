@@ -51,6 +51,11 @@ using namespace rocks;
 namespace placement_catalog_tests_file {
 
 using editor::ClassIcons;
+using editor::IsPlacementAssetName;
+using editor::MakePlacementAssetName;
+using editor::ParsePlacementAssetName;
+using editor::PlacementAsset;
+using editor::PlacementAssetFinder;
 using editor::PlacementCatalog;
 using editor::PlacementCategory;
 using editor::PlacementItem;
@@ -410,6 +415,74 @@ TEST(PlacementCatalog_ShapesFollowUeOrder) {
     CHECK(items[2].asset == "/Engine/BasicShapes/Cube");
     CHECK(logs.Count(LogLevel::Info, PlacementShapeLeftOutTemplate) == 1);
     CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 0);
+}
+
+// Recent의 `asset:` 이름은 끌어 놓은 에셋이다(36.3절 25 — 지금 이름, 지운 에셋·찾는 길 없음은
+// 빠짐).
+TEST(PlacementCatalog_RecentShowsDroppedAssets) {
+    PlacementLogs logs;
+    PlacementTypes fixture(true);
+    REQUIRE(fixture.registered);
+    static constexpr AssetId MeshAsset{Guid{0xA1ull, 0x1ull}};
+    static constexpr AssetId DeletedAsset{Guid{0xA1ull, 0x2ull}};
+    static constexpr AssetId AbstractAsset{Guid{0xA1ull, 0x3ull}};
+    const ui::VectorImageKey icon = ui::VectorImageKey::FromPath("Test/Mesh");
+
+    String mesh(fixture.allocator);
+    String deleted(fixture.allocator);
+    String abstracted(fixture.allocator);
+    REQUIRE(MakePlacementAssetName(MeshAsset, mesh));
+    REQUIRE(MakePlacementAssetName(DeletedAsset, deleted));
+    REQUIRE(MakePlacementAssetName(AbstractAsset, abstracted));
+    CHECK(mesh.View() == "asset:00000000-0000-00a1-0000-000000000001");
+    CHECK(IsPlacementAssetName(mesh.View()));
+    CHECK(!IsPlacementAssetName("PointLight"));
+    CHECK(!IsPlacementAssetName("/Engine/BasicShapes/Cube"));
+    const auto parsed = ParsePlacementAssetName(mesh.View());
+    CHECK(parsed && parsed.Value() == MeshAsset);
+    CHECK(ParsePlacementAssetName("asset:cube").Error() == ErrorCode::InvalidArgument);
+    CHECK(ParsePlacementAssetName("PointLight").Error() == ErrorCode::InvalidArgument);
+
+    const StringView recent[] = {mesh.View(), deleted.View(), "asset:cube", abstracted.View(),
+                                 "PointLight"};
+    Array<PlacementItem> items(fixture.allocator);
+    // 찾는 길이 없으면 에셋 항목이 모두 빠진다.
+    {
+        PlacementCatalog catalog(fixture.allocator, fixture.types);
+        REQUIRE(catalog.Collect(PlacementCategory::Recent, recent, items));
+        const StringView kept[] = {"PointLight"};
+        CHECK(SameNames(items, kept));
+    }
+
+    StringView path = "/Game/Props/Barrel";
+    PlacementCatalog catalog(fixture.allocator, fixture.types);
+    catalog.SetAssetFinder(
+        PlacementAssetFinder::CreateLambda([&path, icon](AssetId id, PlacementAsset& out) noexcept {
+            if (id == DeletedAsset) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            out.actor =
+                id == MeshAsset ? ObjectTypeIdOf<StaticMeshActor>() : ObjectTypeIdOf<Volume>();
+            out.rootField = "staticMesh";
+            out.icon = icon;
+            return out.path.TryAssign(path);
+        }));
+    REQUIRE(catalog.Collect(PlacementCategory::Recent, recent, items));
+    const StringView kept[] = {"StaticMeshActor", "PointLight"};
+    REQUIRE(SameNames(items, kept));
+    CHECK(items[0].type == ObjectTypeIdOf<StaticMeshActor>());
+    CHECK(items[0].assetId == MeshAsset);
+    CHECK(items[0].asset.IsEmpty());
+    CHECK(items[0].icon == icon);
+    CHECK(items[1].assetId.IsNull());
+    CHECK(items[0].displayName.SourcePattern() == "Barrel");
+
+    // 이름을 바꾸면 다음에 열 때 새 이름이다.
+    path = "/Game/Props/Keg";
+    REQUIRE(catalog.Collect(PlacementCategory::Recent, recent, items));
+    REQUIRE(items.Size() == 2);
+    CHECK(items[0].displayName.SourcePattern() == "Keg");
 }
 
 // StaticMeshActor가 없으면 도형 전체가 빠지고 그 타입 이름으로 Info 한 번이다(하위 메뉴가 없다).
