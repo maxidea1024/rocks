@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로, 개정 499 — SVT3 세부, 개정 500 — SVT4 세부, 개정 643 — SVT4b Sandbox GPU 대조 시험)
+## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로, 개정 499 — SVT3 세부, 개정 500 — SVT4 세부, 개정 643 — SVT4b Sandbox GPU 대조 시험, 개정 760 — SVT5 세부: 쿠킹·VDB 가져오기, VDB는 자체 읽기 코드, 개정 761 — SVT5a 구현과 리뷰 반영: 프레임 상주 데이터를 bulk로, 크기 상한, grid 없는 프레임, 개정 762 — SVT5c 구현 반영: 프레임 순서, 기울임, 진단 번호, 개정 763 — SVT5d 세부: 상주 bulk 배치, 너겟을 만든 즉시 넣기, 서버 판정, 개정 764 — 프레임 mip 수는 볼륨 mip 수 이하)
 
 UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도 설계 장으로 둔다(쿠킹·가져오기는 에셋 빌드 세션 몫을 그 장이 나눈다)"고 정했다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47장과 같다). HV의 SVT 소비(HV8)는 47장에 남고, 이 장의 SVT1–SVT6 뒤에 온다.
 
@@ -80,7 +80,7 @@ UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도
   - 셰이더 include: `Engine/Shaders/Private/SparseVolumeTexture/SparseVolumeTextureCommon.rsh`. UE는 tile A·B가 sampler 하나를 함께 쓰고 Rocks는 텍스처마다 자기 sampler라(ShaderSystem 7.2절 9항) 표본 함수가 sampler 둘을 받는다(개정 514 — 호출자는 같은 desc를 묶는다).
 - **D3 세션 몫.**
   - 이 세션(렌더): SVT1 데이터 모델·빌더, SVT2 GPU 자원, SVT3 스트리밍, SVT4 셰이더 표본·머티리얼 binding, SVT6 컨트롤러·보기·시각화, HV8.
-  - 에셋 빌드 세션: SVT5 쿠킹 단계(빌더 호출·bulk 기록·파생 캐시)와 OpenVDB 가져오기(외부 lib OpenVDB를 ThirdParty에 — 에디터·쿠커 전용, 런타임에 들어가지 않음)·가져오기 창. 빌더 자체는 이 세션이 SVT1에서 먼저 만들어 시험이 쿠킹을 기다리지 않게 한다.
+  - 머티리얼 세션(개정 760 — 에셋 빌드 세션 몫에서 옮김): SVT5 쿠킹 단계(빌더 호출·bulk 기록·파생 캐시)와 VDB 가져오기(자체 읽기 코드 `VdbCodec` — 에디터·도구 전용, 런타임에 들어가지 않고 쿠킹은 임포트가 만든 원본을 읽는다, 까닭은 48.11절 1)·가져오기 창. 빌더 자체는 이 세션이 SVT1에서 먼저 만들어 시험이 쿠킹을 기다리지 않게 한다.
   - 머티리얼 세션: `MPQ-SparseVolumeTexture` 풀기 — 노드 넷 lowering(SVT4가 정한 include 함수·uniform 자리를 부른다). SVT4 세부가 정해지면 알린다.
 - **D4 형식 값.** tile 16·테두리 1·덧댄 18, page table 항목 bit 배치, packed uniform 배치, 지원 형식 목록을 UE와 같게 둔다. 쿠킹 데이터에 형식 판(version)을 둔다.
 - **D5 스트리밍은 텍스처 스트리밍과 따로.** UE처럼 SVT 전용 관리자를 둔다(tile 단위·프레임 단위라 mip 교체 전략과 다르다). 대신 TextureStreaming 문서의 규칙을 따른다.
@@ -100,7 +100,7 @@ UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도
 | SVT2 | GPU 자원: 프레임별 page table(mip 포함)·SVT별 tile 데이터 A·B·null tile·root tile 올리기, 올리기 CS·page table 고치기 CS | 렌더 | SVT1 |
 | SVT3 | 스트리밍: 요청·instance·미리 받기·대역 제한·거르기·tile 할당(LRU·잠금)·쫓아낼 때 부모 되돌리기·IO 완료 설치·blocking·CVar | 렌더 | SVT2 |
 | SVT4 | 셰이더 표본 include(주소 모드·mip 계산·page table 읽기·두 mip 보간)와 머티리얼 binding 자리(packed uniform 둘·텍스처 셋), 머티리얼 세션에 lowering 알림 | 렌더(+머티리얼) | SVT2 |
-| SVT5 | 쿠킹 단계·OpenVDB 가져오기·가져오기 창·시퀀스 | 에셋 빌드 | SVT1 |
+| SVT5 | 쿠킹 단계·VDB 가져오기·가져오기 창·시퀀스(48.11절 — SVT5a–SVT5e) | 머티리얼 | SVT1 |
 | SVT6 | 컨트롤러(재생·두 프레임 보간 받기)·최적 mip 식·보기 컴포넌트·스트리밍 시각화 | 렌더 | SVT3·SVT4 |
 | HV8 | 47.3절 HV8 | 렌더 | SVT3·SVT4 |
 
@@ -114,6 +114,7 @@ SVT5가 늦어도 SVT1 빌더로 만든 시험 SVT로 SVT2–SVT4·HV8을 진행
 - (d) 스트리밍(가짜 IO): 요청 mip이 정해진 갱신 수 안에 상주, 용량 넘으면 오래 안 쓴 tile부터 쫓겨나고 page table이 부모를 가리킴, 대역 제한이 mip을 올림, blocking 요청은 같은 프레임에 상주, 미리 받기 비율 식이 UE와 같음.
 - (e) 머티리얼: SVT Sample 노드가 컴파일되고 결과가 CPU 표본과 같음(머티리얼 세션 lowering 뒤).
 - (f) HV: 47.4절 (e).
+- (g) 가져오기·쿠킹: VDB 파일(정적·시퀀스)을 가져와 쿠킹하고 런타임이 읽은 값이 VDB 값과 같음(형식 양자화 뒤). 프레임 수백 개인 시퀀스를 원본 하나와 정한 상주량 안의 메모리로 처리함(48.11절 9).
 
 ### 48.6 다른 문서에 미치는 것
 
@@ -121,6 +122,8 @@ SVT5가 늦어도 SVT1 빌더로 만든 시험 SVT로 SVT2–SVT4·HV8을 진행
 - MaterialSystem 19.4.1절 `MPQ-SparseVolumeTexture`: SVT4가 자원 종류·binding을 정한다(머티리얼 세션이 고친다).
 - TextureStreaming: SVT는 그 문서의 대상 종류 밖이고 D5 규칙만 공유한다.
 - Plume: SVT data interface 요청(D9).
+- AssetSystem [7.1절 28](../AssetSystem/07.28-NumberedOnDemandSources.ko.md) A2m: 번호 붙은 원본·하나씩 읽기·메모리에 남기지 않는 bulk(SVT5b).
+- RocksStrata 23.4절(시퀀스 에셋 이름)·23.7절(가져오기 옵션 창): SVT5e.
 
 ### 48.7 SVT1 세부(개정 497)
 
@@ -250,7 +253,7 @@ UE 대응: StreamingManager.cpp:258–552(갱신 순서)·:896–1132(요청 합
     - SVT가 없거나 꺼졌거나 CS가 없어도 `PrepareSparseVolumeTextures`가 갱신을 부른다(제거한 SVT의 소스를 진행 읽기가 끝나면 놓는다).
     - 설치는 그 읽기를 기다리는 tile(진행 칸 = 이 칸)만 하고, 할당 실패로 설치하지 못한 tile은 놓는다(다음 요청이 다시 낸다).
 13. **구현 정정(SVT3b).**
-    - 캐시(`SparseVolumeTextureRenderCache`)는 에셋 배열을 빌리지 않고 캐시 사본(mips·page 배열·tile offset·voxel 수·root 바이트)을 만든다 — 에셋 객체 포인터는 `AssetManager::With` 밖에서 쥐지 않는다. 사본과 desc는 그 항목의 마지막 Release까지 산다. 검증은 프레임마다 `ValidateSparseVolumeTextureFrame`에 더해 프레임 header 형식·mip 수가 에셋 값과 같아야 한다(아니면 CorruptData — Failed와 Warning). 소스는 root 밖 바이트가 있는 프레임이 있을 때만 만든다.
+    - 캐시(`SparseVolumeTextureRenderCache`)는 에셋 배열을 빌리지 않고 캐시 사본(mips·page 배열·tile offset·voxel 수·root 바이트)을 만든다 — 에셋 객체 포인터는 `AssetManager::With` 밖에서 쥐지 않는다. 사본과 desc는 그 항목의 마지막 Release까지 산다. 검증은 프레임마다 `ValidateSparseVolumeTextureFrame`에 더해 프레임 header 형식이 에셋 값과 같고 프레임 mip 수가 에셋 mip 수 이하여야 한다(아니면 CorruptData — Failed와 Warning. 48.11절 4의 프레임 mip 수). 소스는 root 밖 바이트가 있는 프레임이 있을 때만 만든다.
     - 소스(`StreamedBulkRenderStreamSource`) 수명은 공유 계수다: 캐시가 하나를 쥐고, 연결이 추가를 packet에 실을 때마다(BuildFrame 성공 직전 — 제출 전) `RenderSceneResources::NoteSparseVolumeTextureAddSent`로 하나를 더하고, 그 packet이 거부되면(`Commit(false)`) `NoteSparseVolumeTextureAddUnsent`로 되돌린다. 렌더러는 받은 추가마다 `OnRendererReleased`를 한 번 부르고 그게 참조 하나를 놓는다. 렌더 lane이 받았지만 렌더러에 적용하지 못한 packet(lane이 열리지 않음·그래프 없는 프레임 — `ApplyFrame`을 부르지 않음)의 추가도 `RendererLaneScenes::FinishFrame`이 `ReleaseUnappliedStreamSources`로 한 번 놓는다(개정 513 — 그 packet의 다른 변경처럼 SVT 추가도 렌더러에 닿지 않는다, 처리기가 그 프레임을 Error로 남긴다). 마지막 참조가 소스를 파괴한다(렌더 lane이어도 된다). 같은 에셋을 놓는 중에 다시 쓰면(Retiring 중 Use) 한 소스가 렌더러 행 둘에 쓰이므로 계수가 필요하다. 호스트 종료 순서상 렌더러가 캐시보다 오래 살 수 있다(Sandbox ScreenHost).
     - (개정 678) 한 그래프가 장면 여럿을 기록하면, 첫 장면이 만든 자원의 handle은 그래프가 끝날 때까지 Pending이다. 자원을 만든 렌더러 프레임을 `SparseVolumeTextureGpuEntry::createdFrame`에 두고 같은 프레임의 다음 장면은 다시 만들지 않고 그 그래프 자원을 쓴다.
     - lease는 캐시 항목의 마지막 Release(제거 packet이 받아들여지고 lane 표지가 도달한 뒤)·Shutdown에서 놓는다(10의 "OnRendererReleased 뒤"를 고친다 — StreamedBulk는 lease와 무관하게 sidecar를 쥔다). 같은 때 소스의 `Detach`가 StreamedBulk를 놓는다(AssetManager 파괴 전에 놓아야 한다 — 진행 중 Read가 쓰는 동안이면 그 Read가 끝날 때). 그 뒤 Read는 ShuttingDown 즉시 실패다.
@@ -299,3 +302,79 @@ UE 대응: S/SparseVolumeTexture/SparseVolumeTextureCommon.ush 전체, HLSLMater
      - 없음 binding·모르는 id·프레임 범위 밖: binding이 없고 표본은 0.
      - 참조 볼륨은 시험이 직접 만든다. 쿠킹 빌더(`TextureTools`)는 editor data가 필요해 Game 타깃 Sandbox에 링크되지 않는다. 빌더와 CPU `Load`가 같은지는 TextureTools 단위 시험이 본다. mip마다 무늬가 달라 mip을 잘못 고른 표본도 드러난다.
      - 장치가 tile 형식을 쓰지 못하면(GLES 3.1의 RGB10A2) 그 볼륨만 NOT RUN이다.
+
+### 48.11 SVT5 세부(개정 765)
+
+UE 대응: `Ed/`(SparseVolumeTextureFactory.cpp, SparseVolumeTextureOpenVDBUtility.cpp, OpenVDBGridAdapter.h), SparseVolumeTexture.cpp:1278–1465(프레임 더하기), SparseVolumeTextureData.cpp(원본 데이터).
+
+1. **결정: OpenVDB 라이브러리를 들이지 않고 VDB 읽기 코드를 쓴다**(48.3절 D3의 앞 결정을 바꾼다).
+   - UE가 라이브러리에서 쓰는 것은 "grid 목록, active 값 훑기, 배경값, 변환, 이름, active 범위"뿐이다. 이를 위해 OpenVDB·Boost·TBB·Blosc 넷을 들이고, 그 모듈만 C++ 예외와 RTTI를 켜야 하며, 예외가 모듈 경계를 넘지 않게 막아야 한다. UE도 Windows·Linux에서만 가져오기를 지원한다.
+   - 파일 형식은 고정돼 있고(5-4-3 트리, 압축 셋) 필요한 압축 풀기(zlib·LZ4)는 Compression 모듈에 있다. 자체 코드면 모든 호스트에서 같은 결과가 나온다.
+   - 정확성은 공식 라이브러리(OpenVDB 13.0.0)가 쓴 파일과 그 라이브러리가 읽은 값을 고정 자료로 두고 대조한다. 라이브러리는 고정 자료를 만들 때만 쓰고 저장소에 넣지 않는다.
+2. **단계.**
+
+   | 단계 | 내용 |
+   |---|---|
+   | SVT5a | `VdbCodec` 모듈 — VDB 읽기와 고정 자료 대조 |
+   | SVT5b | AssetDatabase·AssetRuntime — 번호 붙은 파일 찾기, 원본 하나씩 읽기, 원본 수 상한, 메모리에 남기지 않는 bulk(AssetSystem 7.1절 28 A2m) |
+   | SVT5c | 에디터 원본(`sourceFrames`)·가져오기 옵션·임포터 둘 |
+   | SVT5d | 쿠킹 처리기·너겟·제품 등록, 가져오기부터 렌더 캐시까지 끝단 시험 |
+   | SVT5e | 가져오기 옵션 창(Strata와 나눔), 번호를 뺀 에셋 이름 |
+
+3. **SVT5a `VdbCodec`**(Developer, Core·Compression만 의존).
+   - `VdbFile::Open(allocator, bytes)`: 헤더(magic·판·grid offset 있음·uuid)·파일 메타데이터·grid 목록을 읽는다. byte는 빌린다. 판 222–225를 받는다. 222 미만은 Unsupported다(라이브러리도 거부한다). 225보다 새로우면 읽고 `IsNewerVersion()`이 참이다(라이브러리는 경고만 한다).
+   - `VdbGridInfo`: `name`·`typeName`·`valueType`(Half·Float·Double)·`componentCount`(1–4)·`background`(성분마다 float)·`transform`(행렬 4×4 double — 행 벡터 규칙, UE와 같은 순서)·`supported`. grid는 파일에 4096개까지 받는다(넘으면 CapacityExceeded). 이름이 아닌 고유 이름의 꼬리(`\x1e`+번호)는 뗀다. 트리가 5-4-3이 아니거나 값 타입이 셋 밖(bool·정수·문자열·점)이거나 변환이 절두체이거나 모르는 종류이거나 트리의 버퍼가 하나가 아니거나 모르는 압축 bit가 있으면 `supported`가 거짓이다. 목록에는 남고 읽기는 Unsupported다. UE는 절두체 변환을 선형 근사(`getAffineMap`)로 조용히 들여 오는데, 모양이 틀린 볼륨이 되므로 받지 않는다.
+   - `ReadGrid(index, VdbGrid& out)`: active leaf(원점·512 bit mask), active voxel의 값(leaf마다 voxel 번호 순서로 이어짐), active tile(원점·변 길이 8·128·4096·값), active 범위 [min, max). 비활성 voxel에 저장된 값은 주지 않고 건너뛴다(표본에 쓰이지 않는다). active tile이 없는 안쪽 노드의 값은 압축을 풀지 않는다. 값은 모두 float로 바꾼다(UE `GetOpenVDBValueComponent`). `ReadBounds(index)`는 값을 풀지 않고 mask로 범위만 낸다. leaf의 값 부분은 보지 않으므로 그 부분의 손상은 `ReadGrid`에서만 나온다.
+   - 압축: 없음·ZIP·Blosc(LZ4·LZ4HC, shuffle 있음·없음, 저장 그대로)와 ACTIVE_MASK 메타데이터 일곱. 압축해도 줄지 않은 덩어리는 크기를 음수로 적고 원본을 그대로 담는다(라이브러리의 ZIP·Blosc 공통 — 뒤집은 크기가 기대 크기와 다르면 CorruptData). Blosc 블록은 typesize가 16 이하이고 블록이 typesize × 128 이상이며 "나누지 않음" 표시가 없고 끝의 모자란 블록이 아니면 typesize 개 조각으로 나뉜다(c-blosc 1.x). 라이브러리는 typesize 4·블록 하나로만 쓰지만 다른 도구의 파일을 위해 모두 받는다. half로 저장한 float·double·벡터. 다른 Blosc codec은 Unsupported다(라이브러리는 LZ4만 쓴다).
+   - 인스턴스 grid(다른 grid의 트리를 같이 쓴다)는 부모의 트리와 자기 변환으로 읽는다. grid offset이 없는 파일(스트림으로 쓴 것)은 앞에서부터 차례로 읽으므로, 트리의 끝을 알 수 없는 grid(모르는 값 타입·변환·압축 bit, 버퍼가 하나가 아닌 트리)가 앞에 있으면 그 뒤는 Unsupported다. 절두체 grid는 끝을 알 수 있어 뒤를 막지 않는다.
+   - 손상(CorruptData): 범위 밖 offset, 남은 byte로 담을 수 없는 개수, 풀린 크기 불일치, 두 번 적힌 value mask의 차이, 4096 배수가 아닌 root 원점, 같은 자리를 두 번 채운 tile·child, 오름차순이 아닌 root child(라이브러리는 언제나 원점 순서로 쓴다. 다른 순서면 값의 순서를 알 수 없다), 안쪽 노드의 같은 자리가 child이면서 active인 mask. 뒤의 둘과, 버퍼가 하나가 아닌 트리·모르는 압축 bit를 읽지 않는 것은 라이브러리와 일부러 다르다. 라이브러리는 경고만 하거나 무시하고 읽는데, 그런 파일은 값이 틀릴 수 있다. 좌표가 int32 끝에 닿으면 CapacityExceeded다. 개수로 잡는 메모리는 남은 파일 byte로 먼저 확인하고, 압축을 푸는 메모리는 노드 하나(최대 1 MiB)다. 따라서 결과 크기는 파일에 적힌 mask 수에 비례한다.
+4. **원본 데이터**(Texture 모듈, EditorOnly).
+   - `SparseVolumeTextureSourceFrame`: `aabbMin`·`aabbMax`(볼륨 기준 voxel), `transform`(Transform3d), `bulk`(BulkDataRef). 형식·fallback은 에셋 값(`formatA`·`formatB`·`fallbackA`·`fallbackB`)을 같이 쓴다(UE도 모든 프레임이 같아야 한다).
+   - `SparseVolumeTexture::sourceFrames`(EditorOnly 배열). `frames`는 쿠킹만 채우고 에디터 패키지에서는 비어 있다(텍스처의 플랫폼 데이터와 같다).
+   - **프레임 상주 데이터는 bulk로 둔다**(SVT1의 배치를 고친다). 지금 `frames`는 header·topology·streaming·root tile을 객체 필드로 담는데, 객체가 들어가는 패키지 섹션은 64 MiB까지다(`PackageMaxSectionBytes`). 프레임마다 page 하나에 12 byte, tile 하나에 6 byte, root tile 최대 약 180 KB라서 수백 프레임이면 넘는다. `frames`의 원소를 `SparseVolumeTextureFrame`(`header`·`transform`·`resident` BulkDataRef·`streamableMips` BulkDataRef)으로 바꾸고, 나머지는 프레임마다 패키지 안 bulk(`resident` — topology·streaming·root tile의 고정 little-endian 배치) 하나로 둔다. `SparseVolumeTextureFrameData`는 풀린 값의 타입으로 남되 저장하지 않으므로 리플렉션을 뗀다(`transform`·`streamableMips` 칸은 `SparseVolumeTextureFrame`으로 옮긴다). 쓰기와 풀기는 Texture 모듈의 `EncodeSparseVolumeTextureFrame`·`DecodeSparseVolumeTextureFrame`이고 렌더 캐시가 패키지 bulk를 읽어 자기 저장소에 푼다. 손상이면 CorruptData다.
+   - `resident` 배치(판 1): 판·mip 수·page 수 n·tile 수 t·첫 streaming tile·root byte 수(모두 u32), mip마다 page 시작·수(u32 둘), page 좌표 n, tile 번호 n, 부모 번호 n, tile 데이터 시작 t + 1(모두 u32), tile마다 속성 A voxel 수(u16), root tile byte. streamable byte 수는 `streamableMips.rawBytes`에서 온다. 풀기는 크기를 64비트로 먼저 맞춰 보고(틀린 개수로 메모리를 잡지 않는다) 끝에서 `ValidateSparseVolumeTextureFrame`을 지난다.
+   - bulk 배치(TextureTools `EncodeSparseVolumeTextureSource`·`DecodeSparseVolumeTextureSource`): 판 u32, page 수 u32, page table 선형 번호 u32 배열(오름차순), 그 순서로 속성 A의 tile 16³ voxel byte 전부, 속성 B의 것 전부. 테두리는 빌더가 채우므로 담지 않는다. 풀 때 크기·번호 오름차순·범위가 맞지 않거나 page가 프레임 AABB 밖이면 CorruptData다(page table은 2의 거듭제곱으로 올린 크기라 AABB 밖 자리가 있다). 한 프레임의 voxel byte는 4 GiB까지다(`SparseVolumeTextureSourceMaxBytes` — 압축 tile 위치가 u32라 쿠킹한 프레임도 그 크기까지다).
+   - `DescribeSparseVolumeTextureSource(sourceFrames)` → 볼륨 해상도(모든 프레임 `aabbMax`의 최대)·mip 수(합집합 AABB의 전체 사슬). 임포터가 에셋 칸을 채우고 쿠킹이 다시 계산해 쓴다.
+   - **프레임 mip 수**(개정 764): 프레임의 mip 수는 맞춘 page table 크기의 전체 사슬이라 볼륨 mip 수보다 적을 수 있다(원점 가까이의 작은 프레임, 빈 프레임은 1. UE도 같다 — `FResources::NumMipLevels`는 프레임마다, `USparseVolumeTexture::NumMipLevels`는 볼륨 전체다). 임포터가 볼륨 최소를 0으로 옮기므로 넘지는 않고, 넘는 프레임은 쿠킹이 InvalidSource로 거부한다. 볼륨 전체의 값이 필요한 곳(최적 streaming mip의 상한)은 첫 프레임의 mip 수가 아니라 `SparseVolumeTextureRenderInfo::mipCount`를 쓴다. 첫 프레임이 빈 시퀀스에서 첫 프레임의 값을 쓰면 언제나 mip 0을 요청하기 때문이다.
+5. **옵션**(`Texture/SparseVolumeTextureImportOptions.h` — 임포터 둘이 같이 쓴다).
+   - `SparseVolumeImportFormat`: Unorm8·Float16·Float32(기본 Float16).
+   - `SparseVolumeAttributeImport`: `format`과 `x`·`y`·`z`·`w`(String — 이 성분에 넣을 소스 이름, 빈 값이면 없음). `SparseVolumeTextureImportOptions`: `attributesA`·`attributesB`.
+   - **소스 이름**: 성분 하나면 `<grid>`, 여럿이면 `<grid>.X`·`.Y`·`.Z`·`.W`다. 이름이 없거나 이름이 UTF-8이 아닌 grid의 `<grid>`는 `[<파일 안 grid 번호>]`다. 이렇게 만든 이름이 앞의 소스와 같으면(같은 이름의 grid 둘, 또는 스칼라 `vel.X`와 벡터 `vel`) 겹치지 않을 때까지 `[1]`, `[2]`…를 붙인다. 지원하지 않는 grid는 이름 목록과 겹침 계산에 들어가지 않는다. 옵션의 이름은 대소문자까지 같아야 한다(자동 배정의 `density`만 UE처럼 무시한다). UE는 재임포트 때 옵션을 버리고 기본 배정을 다시 계산하지만, Rocks는 기록한 이름으로 같은 데이터를 고른다.
+   - **자동**: 여덟 칸이 모두 비면 UE 기본 배정이다(형식 칸도 자동 — 준 값은 쓰지 않는다). `density`(대소문자 무시)가 있고 다른 성분이 4개 이하이며 3개가 아니면 density → A.x Unorm8, 나머지 → B Float16. 아니면 파일 순서로 A.x부터 B.w까지 Float16이고 여덟을 넘는 성분은 버린다(`IgnoredSourceChannels` 경고, detail = 버린 수 — UE는 알리지 않는다).
+   - 없는 이름은 InvalidImportOption이다(detail = 칸 번호 — A.x가 0, B.w가 7). 로그에 옵션 이름과 고를 수 있는 이름을 적는다. 지원하는 grid가 없으면 `UnsupportedSourceFormat`이다.
+   - 형식: 속성마다 마지막으로 채운 칸까지가 성분 수이고 3은 4로 올린다. Unorm8 → R8·RG8·RGBA8, Float16 → R16F·RG16F·RGBA16F, Float32 → R32F·RG32F·RGBA32F. 채운 칸이 없으면 그 속성은 없다.
+6. **임포터**(TextureTools).
+   - 출력 타입은 임포터마다 하나이므로 둘이다. `sparse_volume`(확장자 `vdb`, 출력 `StaticSparseVolumeTexture`)과 `sparse_volume_sequence`(확장자 없음, 출력 `AnimatedSparseVolumeTexture`).
+   - 둘 다 `inspectsSource`·`findsNumberedFiles`·`readsSourcesOnDemand`를 켜고 `maxSourceBytes`는 16 GiB다. `maxSources`는 정적 1, 시퀀스 8192다.
+   - `sparse_volume_sequence`의 `Inspect`: `numberedFiles` 가운데 주 원본이 아닌 것을 역할 `frame:<번호 아홉 자리>`로 더한다. 재임포트도 같은 길이라 늘고 준 파일이 반영된다. 파일이 하나면 프레임 하나짜리 시퀀스다(`--importer=`로 고른 경우).
+   - `sparse_volume`의 `Inspect`: 고른 파일과 이어지는 번호의 파일이 둘 이상이고 임포터를 바꿀 수 있으면 `sparse_volume_sequence`를 고르고 나머지 파일을 같은 역할로 더한다(UE 기본값 — 파일이 둘 이상이면 시퀀스). `--importer=sparse_volume`이면 그 파일 하나만 정적 에셋으로 가져온다.
+   - **시퀀스 범위**: 고른 파일을 포함하는 빈틈없는 번호 구간이다. UE는 가장 작은 번호부터 첫 빈틈까지를 잡아서, 빈틈 뒤의 파일을 고르면 고르지 않은 파일들이 들어오고 고른 파일은 빠진다. 프레임 순서는 번호 순이다. 문맥은 고른 파일(주 원본)을 맨 앞에, 나머지를 번호 순으로 주므로 임포터가 고른 파일을 제 번호 자리에 넣는다. 실패 진단의 detail은 프레임 번호가 아니라 문맥의 원본 번호다.
+   - **읽기 두 번**: (1) 프레임마다 grid 목록과 범위만 읽어 볼륨 범위(모든 프레임·쓰는 grid의 active 범위 합집합)를 구하고, (2) 프레임마다 다시 읽어 원본을 만든다. 파일은 하나씩만 메모리에 있다(A2m). 2단계에서 함께 있는 것은 파일 하나, 푼 grid 하나씩(`VdbGrid`), 그 프레임의 page 저장소, 부호화한 원본 하나다. 프레임마다 진행을 알리고 취소를 받는다.
+   - **크기 상한**: 볼륨 범위는 64비트로 계산한다. `ValidateSparseVolumeTextureHeader`(page table 축 2048, 2 GiB)를 1단계 끝에서 보고, 넘으면 InvalidSource / CapacityExceeded로 끝낸다. 로그에 볼륨 크기를 적는다. 멀리 떨어진 voxel 하나 때문인 경우가 많으므로 범위를 정한 grid 이름과 파일도 적는다. 진단이 가리키는 파일은 고른 파일의 범위에서 더 먼 끝을 정한 것이다.
+   - voxel 좌표 = grid 좌표 − 볼륨 최소. 프레임 AABB = 그 프레임 grid 범위의 합집합 − 볼륨 최소. fallback 성분 = 그 grid의 배경값, 쓰지 않는 성분은 0.
+   - active tile은 상자 안의 모든 voxel로 방문한다. 한 프레임의 active voxel 수가 2^32를 넘으면 CapacityExceeded다(최상위 tile 하나가 4096³이라 상한 없이는 끝나지 않는다). 흩어진 voxel은 하나마다 16³ page를 만들므로 프레임의 voxel byte가 4 GiB를 넘어도 CapacityExceeded다.
+   - **빈 프레임**(active voxel 없음)은 시뮬레이션 첫 프레임에 흔하다. AABB [0,1)³에 page 없는 프레임으로 둔다(표본은 fallback). 볼륨 범위에는 넣지 않는다. 시뮬레이션 앞부분처럼 파일에 grid가 하나도 없는 프레임도 빈 프레임이다(UE는 실패한다). grid가 있는데 읽을 수 있는 것이 없거나(UnsupportedSourceFormat) 쓰는 소스가 빠진 프레임은 빈 프레임으로 보지 않고 실패한다. 데이터가 있는데 조용히 비우지 않기 위해서다. grid가 없는 프레임은 변환이 없으므로 grid가 있는 첫 프레임의 변환을 쓴다(그보다 앞의 프레임도). 모든 프레임이 비면 `InvalidSource`다(UE는 1³ 볼륨을 만든다 — 보이는 것이 없는 에셋은 원본을 잘못 고른 것이다).
+   - **변환**: grid 변환 행렬을 `Transform3d`로 나눈다. 볼륨 최소만큼 옮긴 것을 되돌리려고 `translation = 변환(볼륨 최소)`로 둔다. **정정**: UE는 최소 × 크기만 더해 회전이 있는 grid가 어긋난다. 한 프레임의 grid 변환이 서로 다르거나(값이 조금이라도 다르면 — UE는 허용 오차를 둔다) 행렬에 기울임이 있으면 로그 Warning을 남기고, UE처럼 마지막 grid(칸 순서)의 변환을 쓴다. 기울임은 버린다: 축마다 길이와 첫 축의 방향을 남기고 나머지 축을 앞 축에 수직으로 세운다. 부피가 없는(축이 겹치거나 0인) 변환은 InvalidSource다.
+   - 소스 이름과 fallback은 grid가 있는 첫 프레임으로 정한다. 그 밖의 grid가 있는 프레임은 쓰는 소스 이름이 모두 있어야 하고 fallback이 같아야 한다. 어긋나면 `InvalidSource`이고 로그에 파일과 까닭을 적는다.
+   - 새 에셋의 주소 모드는 축 셋 다 Clamp다(UE `BeginInitialize` — 클래스 기본값은 Wrap 그대로). 재임포트는 주소 모드·스트리밍 설정을 그대로 두고 데이터 칸만 다시 쓴다(다른 Rocks 임포터와 같은 보존 규칙이다. UE는 객체를 새로 만드는 것으로 보이나 실행해 확인하지는 않았다). `previewFrameIndex`가 프레임 수를 넘으면 마지막 프레임으로 줄인다.
+7. **쿠킹 처리기**(TextureTools `SparseVolumeTextureCookProcessor` — `SparseVolumeTexture`에 등록, 파생 둘에 쓰인다).
+   - 프레임마다 너겟 하나(bucket `texture`)다. 키 = 공통 머리 + 빌더 판 + 원본 bulk hash·크기 + AABB + 형식·fallback + 볼륨 해상도·mip 수 + 주소 모드 셋. 값 0 = 상주 데이터(`resident` bulk의 byte), 값 1 = streamable byte. 적중은 배치·`ValidateSparseVolumeTextureFrame`(mip 수가 header의 page table 전체 사슬과 같은지 포함 — 개정 765)을 지나고 mip 수가 볼륨 mip 수 이하여야 하고 아니면 거부하고 다시 만든다. 변환은 키에 넣지 않고 원본에서 채운다. header는 너겟에 넣지 않고 원본의 AABB·형식과 mip 수로 다시 만든다(빌더와 같은 함수). 만든 프레임은 그 자리에서 너겟에 넣는다(쓰기가 실패해도 너겟 내용은 맞는 값이고, 취소된 긴 시퀀스 쿠킹이 이어서 된다).
+   - 주소 모드 Border는 InvalidSetting, 원본 없는 에셋은 InvalidSource다.
+   - streamable bulk는 sidecar 배치다(스트리밍 읽기 — 48.9절 IO). 0 byte면 ref를 비운다. sidecar 출력이 없는 쿠킹이면 텍스처처럼 패키지 안으로 들어가는데, 런타임 스트리밍은 패키지 안 bulk를 열지 못한다(`OpenStreamedBulk` Unsupported). 렌더링하는 제품은 모두 sidecar를 내므로 그런 쿠킹은 도구·시험뿐이다. 렌더링하지 않는 전용 서버 프로필(`graphicsBackends`가 빈 프로필 — 정적 메시 쿠킹과 같은 판정)은 두 bulk를 모두 비우고 header·변환만 쓴다. 원본도 읽지 않는다.
+   - **메모리**: 원본 bulk는 메모리에 남기지 않는 읽기(`ReadTransientBulk` — A2m 5절)로 프레임마다 읽는다. 시퀀스의 streamable 합이 클 수 있으므로 프레임을 만든 뒤 byte를 모두 쥐지 않는다. 상주 데이터와 streamable의 합이 `SparseVolumeCookResidentBytes`(512 MiB)를 넘으면 넘은 bulk는 hash·크기만 남기고(상주 bulk를 먼저 쥔다 — 모자라면 뒤 프레임의 streamable부터 놓는다. writer가 상주 bulk를 모두 쓴 뒤 streamable을 쓰므로 둘 다 놓은 프레임은 너겟이 없을 때 두 번 다시 만든다 — 개정 765), writer가 그 bulk를 읽을 때 너겟에서 다시 읽거나 다시 만든다(writer는 bulk를 하나씩 읽는다). 너겟에서 읽은 byte의 hash가 다르면 다시 만들고, 다시 만든 byte의 hash도 다르면 쓰기가 CorruptPackage로 실패한다. 프레임은 차례로 만든다(한 번에 원본 하나·빌더 작업 메모리 하나).
+   - 에디터 객체의 `frames`·데이터 칸은 쓰기 동안만 바꾸고 성공·실패 모두 되돌린다(텍스처 처리기와 같다).
+8. **가져오기 창**(SVT5e, 개정 765). 창은 임포터 공용이고(Rocks Strata 23.10절) VDB 임포터는 내용을 답한다(AssetSystem 7.1절 29). 배치와 문구는 UE 창(`SOpenVDBImportWindow`)과 같다.
+   - `sparse_volume`은 짝 `sparse_volume_sequence`를 적는다. 둘 다 `previewsOptions`·`reportsProgress`가 참이다.
+   - 묶음은 Attributes A·B이고, 묶음마다 형식 칸 하나(32bit float·16bit float·8bit unorm)와 R·G·B·A 칸 넷(`attributesA.x`–`w`)이다. 성분 칸의 후보는 `<None>`과 소스 이름들이고 `<파일 안 grid 번호>. <이름>`으로 보인다.
+   - 처음 값은 자동 배정의 결과다(5항). 자동 배정은 채운 칸이 없는 속성의 형식을 정하지 않으므로 그 칸은 Float16으로 보인다(UE 기본값). 여덟을 넘는 소스는 후보에는 있다.
+   - 표(Source File Grid Info)는 파일의 모든 grid다: Index, Name, Type, Dimensions. 읽을 수 없는 grid도 보이고 형식 칸은 파일의 트리 타입 이름이다(왜 후보에 없는지 안다). 크기는 `ReadBounds`가 준 active 범위의 세 변이고, 읽지 못하면 `-`다.
+   - 열지 못한 파일은 창 없이 임포트 실패로 알린다(까닭은 로그 — 임포트와 같은 문구).
+   - 창에서 고른 값은 여덟 이름과 두 형식을 모두 옵션으로 적는다. 자동으로 고른 것과 같은 값이라도 적으므로, 원본에 grid가 늘어도 재임포트가 같은 데이터를 고른다. 명령 도구는 지금처럼 `--attributesA.x=…`이거나 자동이다.
+   - 시퀀스 에셋의 이름은 파일 이름에서 끝 번호와 그 앞의 `_`·쓸 수 없는 글자를 뺀 것이다(UE `GetVDBSequenceBaseFileName`). Asset Browser가 이름을 정하는 자리(23.4절 2)에 더한다.
+   - 한 시퀀스의 파일 여럿을 끌어 놓으면 파일마다 같은 시퀀스 에셋이 생긴다. 끌어 놓은 묶음에서 이미 다른 파일의 시퀀스에 프레임으로 들어간 파일은 따로 가져오지 않는다.
+9. **시험.**
+   - SVT5a: 공식 라이브러리로 만든 고정 자료(`Tools/VdbGolden` — 압축 셋 × mask 압축 켬·끔, 값 타입 아홉, half로 저장, 메타데이터 일곱이 모두 나오는 값 배치, active tile 세 단계, 음수 좌표, 배경값 0 아님, 인스턴스, 이름 겹침·없음, 변환 종류마다, grid offset 없는 스트림, 지원하지 않는 grid 섞임, grid 없음)를 라이브러리가 읽은 값과 voxel마다 대조하고 `ReadBounds`가 `ReadGrid`의 범위와 같다. 라이브러리는 225로만 쓰므로 판 222·223·224·226은 판 byte를 바꿔 본다(그 판에 없는 half grid·Blosc가 없는 파일로). Blosc의 여러 블록·조각 나눔은 시험이 직접 만든 frame으로 본다. 규칙마다 하나씩 어긴 작은 파일, 자르기와 byte 바꾸기, 할당 실패마다 오류로 끝나고 메모리를 남기지 않는다.
+   - SVT5b: AssetSystem 7.1절 28.
+   - SVT5c: 자동 배정(density 있음·없음, 다른 성분 0·3·4·5·9개), 소스 이름 규칙, 형식 표, 원본 부호화 왕복·손상, 정적·시퀀스 임포트 값이 VDB 값과 같음(형식 양자화 뒤), 볼륨 범위·프레임 AABB·변환(회전 포함), 빈 프레임·grid 없는 프레임·모두 빈 시퀀스, 볼륨 크기 상한·좌표 넘침, 이름 겹침, 취소, `--importer=sparse_volume_sequence`와 파일 하나, 열린 채 재임포트, 재임포트가 설정을 남기고 프레임을 늘리고 줄임, 옵션 오류, 같은 입력 두 번이면 패키지 byte가 같음, 할당 실패마다 기존 에셋 보존.
+   - SVT5d: 쿠킹 결과가 빌더 직접 호출과 같음, 너겟 적중·거부·검증, 주소 모드가 키를 바꿈, 상주 상한을 넘는 시퀀스가 넘지 않는 쿠킹과 같은 byte, 원본 읽기가 메모리를 쌓지 않음, 상주 데이터 합이 64 MiB를 넘는 시퀀스의 쿠킹과 로드, 상주 bulk의 왕복·손상, 전용 서버 프로필, 열린 채 재임포트 뒤 쿠킹, 쿠킹 뒤 에디터 객체 그대로, 런타임 로드 → `SparseVolumeTextureRenderCache`가 Ready이고 프레임 데이터가 같음. 제품 임포터·처리기 묶음에 등록됨.
+   - SVT5e: VDB 임포터 둘의 미리 보기(후보 이름·처음 값이 자동 배정과 같음, density 있음·없음, 겹친 이름, 읽을 수 없는 grid가 표에 있음, 빈 파일은 다음 파일로), 고른 값이 임포트와 기록에 들어감. 이름 규칙·묶음 끌어 놓기·창은 Rocks Strata 23.10절.
