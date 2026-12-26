@@ -129,7 +129,7 @@ TEST(SoundGraphTools_ArrayClipCollected) {
     SoundDocument document(env);
     SoundConstantProperties properties(env.objects.ObjectAllocator());
     SoundArrayElementValue element(env.objects.ObjectAllocator());
-    element.clipAsset = ArrayClipAsset;
+    element.clipAsset = AssetId{ArrayClipAsset};
     REQUIRE(properties.arrayValue.TryPushBack(Move(element)));
     (void)document.Add("Sound.Constant.ClipArray", env.Save(properties));
     REQUIRE(document.ready);

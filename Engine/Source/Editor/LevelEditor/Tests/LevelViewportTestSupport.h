@@ -26,6 +26,7 @@
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
 #include <World/World.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
 
 // 레벨 viewport 시험이 함께 쓰는 장면이다(Docs/Design/RocksStrata 37.12절 10, 51.9절).
 #if ROCKS_WITH_EDITOR_DATA
@@ -84,8 +85,10 @@ struct ViewportPanelScene {
         levels.Reset();
     }
 
-    bool Start(AssetEnv& env) noexcept {
+    // meshActors면 Static Mesh Actor 타입도 등록한다.
+    bool Start(AssetEnv& env, bool meshActors = false) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
+            (meshActors && !RegisterWorldIntegrationTypes(env.modules)) ||
             !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
             !base.Open(env) || !MakeLevel(env)) {
             return false;

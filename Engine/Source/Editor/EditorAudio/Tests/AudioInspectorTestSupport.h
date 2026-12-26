@@ -37,7 +37,7 @@ inline SoundSourceRef Tone(Allocator& allocator, uint64 asset) noexcept {
 
 struct InspectorScene : MixScene {
     InspectorScene(const char* projectTag, const char* engineTag) noexcept
-        : MixScene(projectTag, engineTag), session(allocator) {
+        : MixScene(projectTag, engineTag), session(allocator), preferences(allocator) {
         session.Attach(
             {.extensions = preview.extensions, .player = preview.player, .tryout = tryoutAudio});
         preferences.Attach(preview.extensions);

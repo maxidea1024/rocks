@@ -144,6 +144,10 @@ inline constexpr uint32 RenderInstancePolyteOnly = 1u << 27;
 // 편집 선택이 쓰는 비트 전체다(TerrainRenderDesc::editorFlags가 받는 비트이기도 하다).
 inline constexpr uint32 RenderInstanceEditorSelectionMask =
     RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;
+static_assert((RenderInstanceEditorOutlineMask &
+               (RenderInstanceEditorSelected | RenderInstanceEditorSubdued |
+                RenderInstancePolyteForceMasked | RenderInstanceEditorUnpickable)) == 0,
+              "The selection outline number must not share bits with the instance flags");
 
 struct RenderInstanceDesc {
     RenderInstanceKind kind = RenderInstanceKind::StaticMesh;

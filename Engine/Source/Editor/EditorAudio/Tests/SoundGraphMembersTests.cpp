@@ -1,21 +1,14 @@
-#include "../Private/Members/SoundGraphMemberDragOperation.h"
-#include "../Private/Members/SoundGraphMemberRow.h"
 #include "../Private/Members/SoundGraphMembersSectionRow.h"
-#include "../Private/Members/SoundGraphMembersView.h"
-#include "SoundGraphEditorTestSupport.h"
+#include "SoundGraphMembersTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
-#include <Core/Text/String.h>
-#include <GraphView/GraphCanvasClipboard.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphSessionModel.h>
 #include <NodeGraphTools/GraphText.h>
 #include <SoundGraphTools/SoundDocumentNodeType.h>
 #include <SoundGraphTools/SoundGraphCompiler.h>
 #include <SoundGraphTools/SoundGraphNodeRegistry.h>
-#include <ToolElements/Controls/InlineEditableText.h>
-#include <UiCore/DragEvent.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -33,46 +26,14 @@ namespace sound_graph_members_tests_file {
 
 using namespace rocks;
 using namespace rocks::sound_graph_editor_test;
-using editor::NoSoundGraphMemberKey;
-using editor::SoundGraphMemberDragOperation;
-using editor::SoundGraphMembersModel;
-using editor::SoundGraphMembersView;
-using soundgraph::SoundDocumentRole;
 using soundgraph::SoundGraphMember;
-using soundgraph::SoundGraphMemberKind;
 
 namespace {
 
-constexpr SoundGraphMemberKind Kinds[] = {SoundGraphMemberKind::Input, SoundGraphMemberKind::Output,
-                                          SoundGraphMemberKind::Variable};
 // 노드가 없는 그래프 자리다.
 constexpr Vec2 EmptySpot{4000, 4000};
 // 메뉴 거르기 시험 문서의 노드 id 상위 값이다.
 constexpr uint64 ProbeIdHigh = 0x534e444d454e5531ull;
-constexpr usize ClipboardCapacity = 64 * 1024;
-
-// 메모리 클립보드다(함수가 함수 포인터라 파일 정적 버퍼다). 다른 시험 프로세스의 OS 클립보드와
-// 섞이지 않는다.
-char ClipboardBytes[ClipboardCapacity];
-usize ClipboardSize = 0;
-
-Result<void> ReadMemory(String& output) noexcept {
-    output.Clear();
-    return output.TryAppend(StringView(ClipboardBytes, ClipboardSize));
-}
-
-Result<void> WriteMemory(StringView text) noexcept {
-    if (text.ByteCount() > ClipboardCapacity) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
-    }
-
-    for (usize at = 0; at < text.ByteCount(); ++at) {
-        ClipboardBytes[at] = text.Data()[at];
-    }
-
-    ClipboardSize = text.ByteCount();
-    return Result<void>::Success();
-}
 
 usize CountMenuRows(const ui::Element& element) noexcept {
     usize count = ui::ElementCast<ui::MenuRow>(&element) != nullptr ? 1 : 0;
@@ -82,105 +43,6 @@ usize CountMenuRows(const ui::Element& element) noexcept {
 
     return count;
 }
-
-struct MembersScene : WindowScene {
-    using WindowScene::WindowScene;
-
-    bool OpenMembers(StringView path, TypeId type = ObjectTypeIdOf<SoundGraph>()) noexcept {
-        if (!ready || !Register() || !OpenNew(path, type)) {
-            return false;
-        }
-
-        ClipboardSize = 0;
-        editor::GraphCanvasClipboard clipboard = Canvas().Clipboard();
-        clipboard.platform = {.readClipboardText = &ReadMemory, .writeClipboardText = &WriteMemory};
-        Canvas().SetClipboard(clipboard);
-        return Settle();
-    }
-
-    SoundGraphMembersView& Members() noexcept {
-        return *window->Members();
-    }
-
-    const SoundGraphMembersModel& Model() noexcept {
-        return Members().Model();
-    }
-
-    uint64 KeyOf(StringView name) noexcept {
-        for (const SoundGraphMemberKind kind : Kinds) {
-            for (uint32 at = 0; at < Model().Count(kind); ++at) {
-                const uint64 key = Model().KeyAt(kind, at);
-                if (Model().Find(key)->name.View() == name) {
-                    return key;
-                }
-            }
-        }
-
-        return NoSoundGraphMemberKey;
-    }
-
-    // 새 멤버를 만들고 name으로 이름을 확정한다. 돌려주는 값은 그 키다.
-    uint64 Add(SoundGraphMemberKind kind, StringView name) noexcept {
-        Members().AddMember(kind, 0);
-        const uint64 key = Members().SelectedKey();
-        if (!Settle() || key == NoSoundGraphMemberKey) {
-            return NoSoundGraphMemberKey;
-        }
-
-        editor::SoundGraphMemberRow* row = Members().RowFor(key);
-        if (row == nullptr || !row->Label()->IsInEditMode()) {
-            return NoSoundGraphMemberKey;
-        }
-
-        row->Label()->CancelEditMode();
-        Members().CommitName(key, name);
-        return Settle() && Model().Find(key)->name.View() == name ? key : NoSoundGraphMemberKey;
-    }
-
-    bool Key(input::Key key, bool control = false) noexcept {
-        ui::KeyChord chord;
-        chord.key = key;
-        chord.control = control;
-        return Members().SendKey(0, input::InputEvent::KeyDown(key), chord).IsHandled() && Settle();
-    }
-
-    SharedPtr<SoundGraphMemberDragOperation> Drag(uint64 key, AssetId from) noexcept {
-        auto drag = SharedPtr<SoundGraphMemberDragOperation>::TryMake(
-            allocator, SharedPtr<ui::TextShaper>(shaper), from, Model().NodesOf(key)[0].node);
-        return drag ? drag.Value() : SharedPtr<SoundGraphMemberDragOperation>();
-    }
-
-    // 그래프 점을 가리키는 끌기 사건이다.
-    ui::DragEvent EventAt(const SharedPtr<SoundGraphMemberDragOperation>& drag, Vec2 graph,
-                          ui::KeyChord modifiers) noexcept {
-        const Vec2 local = Canvas().View().GraphToPanel(graph);
-        ui::PointerEvent pointer{ui::PointerEventType::Move,
-                                 Canvas().GetGeometry().render.Apply(local)};
-        return {.pointer = pointer, .modifiers = modifiers, .operation = drag};
-    }
-
-    // key를 graph 점에 놓는다. 판정이 Accept이고 처리됐으면 참이다.
-    bool Drop(uint64 key, Vec2 graph, ui::KeyChord modifiers = {}) noexcept {
-        const auto drag = Drag(key, asset);
-        if (!drag) {
-            return false;
-        }
-
-        const ui::DragEvent event = EventAt(drag, graph, modifiers);
-        return Canvas().OnDragOver(event) == ui::DragOverReply::Accept && Canvas().OnDrop(event) &&
-               Settle();
-    }
-
-    // role을 가진 key의 노드 수다.
-    usize RoleCount(uint64 key, SoundDocumentRole role) noexcept {
-        usize count = 0;
-        for (const soundgraph::SoundGraphMemberNode& node : Model().NodesOf(key)) {
-            count += node.role == role ? 1 : 0;
-        }
-
-        return count;
-    }
-};
 
 } // namespace
 
@@ -233,7 +95,12 @@ TEST(EditorAudio_SoundGraphMembersAddAndRename) {
             scene.Canvas().FindNodeElement(scene.Model().NodesOf(key)[0].node);
         return node != nullptr ? node->GraphPosition() : Vec2{};
     };
-    CHECK(!(at(first) == at(second)));
+    const auto box = [&](uint64 key) noexcept {
+        const editor::GraphNodeElement* node =
+            scene.Canvas().FindNodeElement(scene.Model().NodesOf(key)[0].node);
+        return Box2<float>(at(key), at(key) + (node != nullptr ? node->Layout().size : Vec2{}));
+    };
+    CHECK(!box(first).Overlaps(box(second)));
     const Vec2 shown = scene.Canvas().View().GraphToPanel(at(first));
     const Vec2 size = scene.Canvas().GetGeometry().size;
     CHECK(shown.x >= 0 && shown.y >= 0 && shown.x < size.x && shown.y < size.y);

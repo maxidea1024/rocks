@@ -7,6 +7,7 @@
 #include <Core/Math/Quaternion.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/RotatorInputBox.h>
 #include <UiFramework/Controls/VectorInputBox.h>
 #include <UiFramework/Layout/Frame.h>
@@ -101,7 +102,8 @@ struct ValueSetup {
         auto made = SharedPtr<InspectorTestShaper>::TryMake(fixture.allocator, fixture.allocator);
         ready = made.IsOk() && editor::RegisterDefaultValueEditors(editors).IsOk();
         if (made) {
-            source.SetValueEditors(&editors, InspectorUiContext{.shaper = made.Value()});
+            shaper = made.Value();
+            source.SetValueEditors(&editors, InspectorUiContext{.shaper = shaper});
         }
     }
 
@@ -115,6 +117,7 @@ struct ValueSetup {
 
     InspectorValueEditors editors;
     InspectorSource source;
+    SharedPtr<ui::TextShaper> shaper;
     bool ready = false;
 };
 
@@ -184,6 +187,62 @@ TEST(InspectorStructValues_ChildAndSetMembers) {
             .IsOk());
     CHECK(bare.Handle(bare.FindKey(OffsetRow)).SetMembers(xy).Error() ==
           ErrorCode::PermissionDenied);
+}
+
+// 멤버 하나의 칸이 struct의 값 칸이 된다: 멤버 행의 값, 쓰기, 섞인 값, 다시 보이기를 그대로 따른다.
+// 대상의 다른 필드는 행이 없어도 읽는다.
+TEST(InspectorStructValues_MemberCellAndTargetRead) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.MakeProbe<InspectorMathProbeComponent>();
+    const ObjectHandle second = fixture.MakeProbe<InspectorMathProbeComponent>();
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    WithMath(fixture, second, [](InspectorMathProbeComponent& value) noexcept {
+        value.offset = Vec3d(0.0, 5.0, 0.0);
+    });
+
+    ValueSetup setup(fixture);
+    REQUIRE(setup.ready);
+    const ObjectHandle both[] = {first, second};
+    REQUIRE(setup.source.SetTargets(fixture.Targets(both)).IsOk());
+    const uint64 key = setup.source.FindKey(OffsetRow);
+    const FieldHandle handle = setup.source.Handle(key);
+    const ui::PropertyGridItem item = Describe(setup.source, key);
+    const InspectorUiContext context{.shaper = setup.shaper};
+    const editor::InspectorValueArgs args{
+        .handle = handle, .item = item, .allocator = fixture.allocator, .ui = context};
+    auto cell = editor::MakeMemberCell(args, "x");
+    REQUIRE(cell.IsOk());
+    const auto* number = ui::ElementCast<ui::NumericEntryBox>(cell.Value().element.Get());
+    REQUIRE(number != nullptr);
+    CHECK(number->Value() && *number->Value() == 0.0);
+    auto mixed = editor::MakeMemberCell(args, "y");
+    REQUIRE(mixed.IsOk());
+    number = ui::ElementCast<ui::NumericEntryBox>(mixed.Value().element.Get());
+    REQUIRE(number != nullptr);
+    CHECK(!number->Value());
+    CHECK(editor::MakeMemberCell(args, "w").Error() == ErrorCode::NotFound);
+
+    // 멤버를 고치면 원본이 칸을 다시 보인다.
+    const FieldValue four = NumberValue(fixture.allocator, ValueKind::Float64, 4.0);
+    auto written = handle.Child("x").Set(four);
+    REQUIRE(written.IsOk());
+    REQUIRE(written.Value().IsSuccess());
+    setup.source.SyncCells(nullptr);
+    number = ui::ElementCast<ui::NumericEntryBox>(cell.Value().element.Get());
+    CHECK(number->Value() && *number->Value() == 4.0);
+
+    // 대상 읽기는 행의 경로가 아니라 객체부터 푼다.
+    FieldValue value(fixture.allocator);
+    auto read = handle.ReadTarget("offset.x", value);
+    REQUIRE(read.IsOk());
+    CHECK(read.Value() == editor::InspectorValueState::Single && value.float64 == 4.0);
+    read = handle.ReadTarget("offset.y", value);
+    REQUIRE(read.IsOk());
+    CHECK(read.Value() == editor::InspectorValueState::Multiple);
+    CHECK(handle.ReadTarget("missing", value).Error() == ErrorCode::NotFound);
+    CHECK(FieldHandle{}.ReadTarget("offset.x", value).Error() == ErrorCode::NotFound);
+    CHECK(FieldHandle{}.MakeCell(fixture.allocator).Error() == ErrorCode::NotFound);
 }
 
 TEST(InspectorStructValues_VectorComponents) {

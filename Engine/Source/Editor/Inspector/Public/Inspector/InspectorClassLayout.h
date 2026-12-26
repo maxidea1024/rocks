@@ -25,7 +25,7 @@ inline constexpr usize InspectorMaxLayoutDepth = 64;
 // 계속).
 using InspectorClassLayoutFunction = Result<void> (*)(InspectorLayoutBuilder& layout) noexcept;
 
-// 상태를 잡는 배치 함수다(29장 개정 59). 오류의 뜻은 InspectorClassLayoutFunction과 같다. 잡은
+// 상태를 잡는 배치 함수다(29장 개정 62). 오류의 뜻은 InspectorClassLayoutFunction과 같다. 잡은
 // 상태는 UnregisterOwner까지 산다.
 using InspectorClassLayoutCall = Delegate<Result<void>(InspectorLayoutBuilder& layout)>;
 

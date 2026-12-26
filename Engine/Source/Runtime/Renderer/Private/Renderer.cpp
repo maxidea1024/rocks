@@ -2477,12 +2477,12 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
     }
 
     // 반투명 section은 view가 허용할 때만이다(UE bAllowTranslucentPrimitivesInHitProxy — 49.4절).
-    const auto append = [&](Span<const uint32> rows, MeshPass pass,
-                            Array<InstanceBatch>& out) noexcept -> Result<void> {
+    const auto append = [&](Span<const uint32> rows, MeshPass pass, Array<InstanceBatch>& out,
+                            uint32 hiddenFlags = 0) noexcept -> Result<void> {
         auto appended = AppendInstanceBatches(
             scene, gpuScene, DrawRows(rows, &result.visibleInstances), pass, maxInstanceIndices_,
             *allocator_, instanceIndices_, out, false, &instanceCandidates_,
-            InstanceCandidateUnculledGroup, nullptr, 0, &particles_);
+            InstanceCandidateUnculledGroup, nullptr, hiddenFlags, &particles_);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
@@ -2500,11 +2500,11 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
                                           result.view.editorAllowSelectTranslucent, out);
     };
     if (result.editorHitProxy) {
-        // 고를 수 없는 행은 그리지 않아 뒤에 있는 것이 골라진다(UE HitProxy의 IsSelectable). 지형의
-        // Polyte 메시 대신 editorTerrain의 component를 고른다.
+        // 지형의 Polyte 메시 대신 editorTerrain의 component를 고른다. 고를 수 없는 행은 아래 두
+        // 묶음이 빼서 뒤에 있는 것이 골라진다(UE HitProxy의 IsSelectable).
         editorPickRows_.Clear();
         for (const uint32 row : result.visibleRows) {
-            if ((scene.Flags(row) & (RenderInstanceEditorUnpickable | RenderInstancePolyteOnly)) == 0) {
+            if ((scene.Flags(row) & RenderInstancePolyteOnly) == 0) {
                 if (auto pushed = editorPickRows_.TryPushBack(row); !pushed) {
                     return pushed;
                 }
@@ -2517,14 +2517,15 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
             return Result<void>::Failure(rows.Error());
         }
 
-        if (auto opaque = append(rows.Value(), MeshPass::HitProxy, result.hitProxyBatches);
+        if (auto opaque = append(rows.Value(), MeshPass::HitProxy, result.hitProxyBatches,
+                                 RenderInstanceEditorUnpickable);
             !opaque) {
             return opaque;
         }
 
         if (result.view.editorAllowSelectTranslucent) {
-            if (auto translucent =
-                    append(rows.Value(), MeshPass::HitProxyTranslucent, result.hitProxyBatches);
+            if (auto translucent = append(rows.Value(), MeshPass::HitProxyTranslucent,
+                                          result.hitProxyBatches, RenderInstanceEditorUnpickable);
                 !translucent) {
                 return translucent;
             }

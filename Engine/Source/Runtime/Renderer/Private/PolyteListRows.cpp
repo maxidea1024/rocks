@@ -45,6 +45,12 @@ Result<void> AppendPolyteListRows(const PolyteRowSource& source, const RenderSce
     meshRows.Clear();
     Array<ListRow> found(out.candidates.GetAllocator());
     for (const uint32 row : rows.rows) {
+        // 고를 수 없는 물체는 Polyte로도 보통 메시로도 집기에 그리지 않는다(Renderer 49.5절).
+        if (use == PolyteListUse::HitProxy &&
+            (scene.Flags(row) & RenderInstanceEditorUnpickable) != 0) {
+            continue;
+        }
+
         const bool wanted = use != PolyteListUse::CustomDepth || scene.CustomDepth(row).enabled;
         if (!wanted || !source.Draws(row)) {
             if (auto pushed = meshRows.TryPushBack(row); !pushed) {

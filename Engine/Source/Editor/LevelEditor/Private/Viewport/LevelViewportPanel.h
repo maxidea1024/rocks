@@ -2,6 +2,8 @@
 
 #include "../Modes/LevelEditCommands.h"
 #include "LevelSelectionOutline.h"
+#include "LevelViewportAssetDrop.h"
+#include "LevelViewportDropPreview.h"
 #include "LevelViewportPicking.h"
 #include "LevelViewportToolbarContext.h"
 
@@ -44,6 +46,7 @@ class UiTimer;
 
 namespace rocks::editor {
 
+class AssetKindRegistry;
 class EditorAssetSession;
 class EditorCommands;
 class EditorViewportGizmoGuideView;
@@ -94,6 +97,9 @@ struct LevelViewportPanelArgs {
     // 모드를 켜는 명령이다(null이면 이 패널은 모드 단축키를 듣지 않는다). 주 창은 창 명령으로도
     // 듣는다. 떼어 낸 창의 viewport와, 키를 이 viewport에 보내는 패널이 이것으로 듣는다.
     const LevelModeCommands* modeCommands = nullptr;
+    // 에셋 종류 등록부다(끌어 놓은 에셋으로 만들 Actor를 정한다 — 42.10절. null이면 어떤 에셋도
+    // 놓을 수 없다).
+    const AssetKindRegistry* kinds = nullptr;
 };
 
 // 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
@@ -212,6 +218,16 @@ public:
         return outline_;
     }
 
+    // 에셋 끌어 놓기 몫이다(42.10절 — 시험·self-check).
+    LevelViewportAssetDrop& AssetDrop() noexcept {
+        return assetDrop_;
+    }
+
+    // 끄는 동안의 미리보기다(42.10절 6 — 시험·self-check).
+    LevelViewportDropPreview& DropPreview() noexcept {
+        return dropPreview_;
+    }
+
     // 셸 self-check다(37.12절 10 — 툴바 묶음·명령 실행·안내 글). 실패마다 Error 뒤 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
@@ -225,6 +241,11 @@ public:
     // 누름이 이 패널을 지금 viewport로 정한다(UE SetCurrentViewport — 마우스가 viewport에 들어갈
     // 때·누를 때). 누름은 그대로 자식에게 간다.
     ui::PointerReply OnPreviewPointerDown(const ui::PointerEvent& event) noexcept override;
+    // Asset Browser에서 끌어 온 에셋을 레벨에 놓는다(42.10절). viewport 칸 밖(툴바 줄)과 다른
+    // 끌기는 받지 않는다. 놓으면 이 패널이 지금 viewport가 되고 초점을 받는다.
+    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
+    void OnDragLeave(const ui::DragEvent& event) noexcept override;
+    bool OnDrop(const ui::DragEvent& event) noexcept override;
 
 private:
     // 실제 렌더러로 클릭·사각형 선택을 본다(42.9절 6 — 버려도 되는 프로젝트의 열린 레벨에서만,
@@ -235,6 +256,10 @@ private:
     // 편집 모드의 단축키와 Modes 패널을 본다(51.9절 — CheckPicking과 같은 조건, Selection으로
     // 되돌린다).
     bool CheckModes(const PanelSelfCheckContext& context) noexcept;
+
+    // 놓은 큐브 위에 에셋을 끌어 놓아 닿은 자리에 생기는지 본다(42.10절 8 — CheckPicking과 같은
+    // 조건, 기록은 되돌린다).
+    bool CheckAssetDrop(const PanelSelfCheckContext& context) noexcept;
     // pixel을 거듭 눌러 wanted 하나만 골라질 때까지 셸 프레임을 돌린다(메시가 올라와 그려진 뒤에야
     // 골라진다). 상한 시간 안에 안 되거나 셸이 그리지 못하면 false다. self-check에서만 쓴다.
     bool ClickUntilPicked(const PanelSelfCheckContext& context, IntVec2 pixel,
@@ -267,6 +292,14 @@ private:
     // viewport 클릭·사각형을 picking 대기열에 넣는다(42.9절 2·3 — 실패는 Warning).
     void RequestClickPick(const EditorViewportClick& click) noexcept;
     void RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept;
+    // 끌어 놓기와 미리보기가 쓰는 셸 재료다.
+    LevelViewportAssetDropArgs MakeDropArgs() noexcept;
+    // 미리보기를 지우고, 보이던 것이 있었으면 다시 그린다.
+    void EndDropPreview() noexcept;
+    // 놓기가 끝났으면 세워 둔 미리보기를 지운다(42.10절 6).
+    void SettleDropPreview() noexcept;
+    // 장면 프레임이 도는 viewport인지다(거짓이면 picking 결과가 오지 않는다).
+    bool DrawsScene() const noexcept;
     // picking·외곽선을 지금 레벨에 건다(레벨이 바뀔 때).
     void ConnectSelection() noexcept;
 
@@ -326,6 +359,9 @@ private:
     // viewport 클릭·사각형 선택(42.9절 3·4)과 선택 외곽선 표시(42.9절 5)다.
     LevelViewportPicking picking_;
     LevelSelectionOutline outline_;
+    // 에셋 끌어 놓기(42.10절)다.
+    LevelViewportAssetDrop assetDrop_;
+    LevelViewportDropPreview dropPreview_;
     SharedPtr<ui::Overlay> toolBarHost_;
     SharedPtr<ui::TextLabel> hint_;
     // 조명 알림 글과 그 바탕 상자다.

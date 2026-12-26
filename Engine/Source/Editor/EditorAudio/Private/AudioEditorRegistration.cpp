@@ -52,6 +52,8 @@
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EngineAudio/AmbientSound.generated.h>
+#include <EngineAudio/AmbientSound.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <PlatformWindow/Window.h>
@@ -75,6 +77,8 @@ struct AudioKindRow {
     bool create = false;
     // 모듈레이션 종류인지다. New Asset 메뉴에서 Audio 아래 Modulation에 모은다.
     bool modulation = false;
+    // 레벨 viewport에 끌어 놓을 수 있는 소리인지다. AmbientSound를 만든다(3.63.13절).
+    bool placeable = false;
 };
 
 constexpr TextLiteral ModulationMenuText = Loc("AssetKind.ModulationMenu", "Modulation");
@@ -187,9 +191,17 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     const ui::VectorImageKey parameter =
         ui::VectorImageKey::FromPath("AssetBrowser/ControlParameter");
     const AudioKindRow rows[KindCount] = {
-        {ObjectTypeIdOf<SoundClip>(), Loc("AssetKind.SoundClip", "Sound Clip"), sound, true},
-        {ObjectTypeIdOf<SoundGraph>(), Loc("AssetKind.SoundGraph", "Sound Graph"), graph, true,
-         true},
+        {.type = ObjectTypeIdOf<SoundClip>(),
+         .text = Loc("AssetKind.SoundClip", "Sound Clip"),
+         .icon = sound,
+         .preview = true,
+         .placeable = true},
+        {.type = ObjectTypeIdOf<SoundGraph>(),
+         .text = Loc("AssetKind.SoundGraph", "Sound Graph"),
+         .icon = graph,
+         .preview = true,
+         .create = true,
+         .placeable = true},
         {ObjectTypeIdOf<SoundGraphPatch>(), Loc("AssetKind.SoundGraphPatch", "Sound Graph Patch"),
          graph, false, true},
         {ObjectTypeIdOf<AttenuationSettings>(),
@@ -263,6 +275,10 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
                 [this](const AssetCreateArgs& args) noexcept { return editors_.Create(args); });
         }
 
+        const AssetPlacement placement =
+            row.placeable
+                ? AssetPlacement{.actor = ObjectTypeIdOf<AmbientSound>(), .rootField = "sound"}
+                : AssetPlacement{};
         auto registered =
             shell.kinds.Register({.type = row.type,
                                   .displayName = Text(row.text),
@@ -273,6 +289,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
                                   .create = Move(create),
                                   .createMenu = row.modulation ? Text(ModulationMenuText) : Text(),
                                   .preview = Move(preview),
+                                  .placement = placement,
                                   .lease = lease});
         if (!registered) {
             Log::Error(LogEditorAudio, "The {Kind} asset kind could not be registered ({Error})",
