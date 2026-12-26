@@ -14706,7 +14706,14 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         }
 
         if (compares) {
-            CheckRadiaGatherScene(step, path, images, state, &Check);
+            // 이종 볼륨의 CS는 D3D12_SM6만 쿠킹한다(장면 HV와 같다). 다른 형식은 볼륨을 그리지 않는다.
+            if (RadiaTranslucencyLightsSmoke(step.translucency) &&
+                device.Info().backend != graphics::Backend::D3D12) {
+                printf("        not checked, the shader format has no heterogeneous volume "
+                       "shaders\n");
+            } else {
+                CheckRadiaGatherScene(step, path, images, state, &Check);
+            }
         }
     }
 
