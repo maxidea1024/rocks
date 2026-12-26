@@ -325,6 +325,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::nodegraph::NodeLayout::bodyLive",
+      "id": "5893b42924a049e284d0db4f13dbfe34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::nodegraph::NodeLayout::bubble",
       "id": "307e55824bf742e6b510ffda43865edd",
       "aliases": [],

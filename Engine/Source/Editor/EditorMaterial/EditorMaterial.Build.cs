@@ -16,8 +16,8 @@ public sealed class EditorMaterial : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // ObjectRuntime and MetaSchema: the material editor user settings (their generated Settings reflection).
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema"];
+    // ObjectRuntime and MetaSchema: the material editor user settings (their generated Settings reflection). CoreTypeBindings: their colors.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema", "CoreTypeBindings"];
 
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor,
     // pre-save hook) and the command sets. EditorBackend: graph editing sessions and the pre-save hook arguments. GraphView: the graph
@@ -26,17 +26,19 @@ public sealed class EditorMaterial : EngineModuleRules
     // pins of a function call. Material, MaterialSchema, NodeGraph: the material type and its graph.
     // NodeGraphTools: the fragment JSON context of the canvas clipboard.
     // ToolElements, UiFramework, UiCore: the dock area and the tab labels. Localization: the tab and kind names.
-    // EditorViewport, World, WorldIntegration, EngineAssets and Mesh: the material preview (section 6). RenderData: the material domain.
+    // EditorViewport, World, WorldIntegration, EngineAssets, AssetRuntime and Mesh: the material preview (sections 6 and 12.5). RenderData: the material domain.
     // Inspector, CurveAssets, CurveAtlas, Texture, PhysicsAssets: the asset cell of material asset references and the classes it accepts.
     // TargetProfiles, ShaderCore: the shader format the diagnosis translates for (section 11). PlatformWindow: copying diagnostics.
     // ShaderCompiler: the compile failures of material shaders (section 11.6). ContentHashing: telling edits the translation key leaves out.
+    // RenderBase, MaterialRuntime: the pictures inside the nodes (section 12.5b): the shader host, the texture handles and the slots.
+    // SettingsEditor: opening the settings of the material editor from the preview menu (section 12.5c).
     // Config: the user settings. PlatformBase: the self-test wait limit and the file system of the user settings.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "GraphView", "AssetDatabase",
         "AssetCooker", "MaterialCook", "MaterialCompiler", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
-        "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "Mesh", "RenderData", "Config", "PlatformBase",
+        "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "AssetRuntime", "Mesh", "RenderData", "Config", "PlatformBase",
         "Inspector", "CurveAssets", "CurveAtlas", "Texture", "PhysicsAssets", "TargetProfiles", "ShaderCore", "PlatformWindow",
-        "ShaderCompiler", "ContentHashing"
+        "ShaderCompiler", "ContentHashing", "RenderBase", "MaterialRuntime", "SettingsEditor"
     ];
 }

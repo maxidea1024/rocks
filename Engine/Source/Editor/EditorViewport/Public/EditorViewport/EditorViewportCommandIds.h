@@ -57,5 +57,10 @@ inline constexpr Guid EditorViewportParentSpaceCommand{EditorViewportCommandDoma
 // ToggleEnvironment). 미리보기 viewport만 동작을 넣는다.
 inline constexpr Guid EditorViewportToggleFloorCommand{EditorViewportCommandDomain, 27};
 inline constexpr Guid EditorViewportToggleEnvironmentCommand{EditorViewportCommandDomain, 28};
+// 에셋 미리보기의 후처리 토글과 프로필 넘기기다(48.10절 — UE TogglePostProcessing·NextProfile·
+// PreviousProfile). 미리보기 viewport만 동작을 넣는다.
+inline constexpr Guid EditorViewportTogglePostProcessingCommand{EditorViewportCommandDomain, 29};
+inline constexpr Guid EditorViewportNextProfileCommand{EditorViewportCommandDomain, 30};
+inline constexpr Guid EditorViewportPreviousProfileCommand{EditorViewportCommandDomain, 31};
 
 } // namespace rocks::editor

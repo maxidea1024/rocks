@@ -93,7 +93,8 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
                                          .overlayIcon = action.overlayIcon,
                                          .overlayColor = action.overlayColor,
                                          .toolTip = Move(action.toolTip),
-                                         .describe = Move(action.describe)});
+                                         .describe = Move(action.describe),
+                                         .keepsMenuOpen = action.keepsMenuOpen});
     if (!built) {
         return built;
     }

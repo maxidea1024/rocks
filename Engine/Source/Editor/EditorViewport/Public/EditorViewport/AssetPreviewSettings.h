@@ -4,6 +4,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Localization/Text.h>
 #include <Meta/Annotations.h>
 
 namespace rocks::config {
@@ -49,6 +50,16 @@ struct AssetPreviewProfile {
     ROCKS_PROPERTY(Edit, Category = "Lighting", SliderMin = 0, SliderMax = 360,
                    DisplayName = "Sky Rotation")
     float skyRotation = 0.0f;
+    // 켜면 하늘과 방향광이 함께 돈다(초당 rotationSpeed도 — 음수면 반대쪽). 도는 각은 저장하지
+    // 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Lighting", DisplayName = "Rotate Sky and Directional Lighting",
+                   Help =
+                       "Turn the sky and the directional light together. Hold K and drag to turn "
+                       "the sky by hand, or L for the light.")
+    bool rotateLighting = false;
+    ROCKS_PROPERTY(Edit, Category = "Lighting", EnableIf = "rotateLighting", SliderMin = -90,
+                   SliderMax = 90, DisplayName = "Rotation Speed", Help = "Degrees per second.")
+    float rotationSpeed = 2.0f;
 
     // 노출 보정(stop)이다. 노출은 고정이라(EV100 1) 물체 밝기에 따라 화면이 변하지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Lighting", SliderMin = -4, SliderMax = 4,
@@ -61,6 +72,11 @@ struct AssetPreviewProfile {
     ROCKS_PROPERTY(Edit, Category = "Environment", DisplayName = "Show Floor",
                    Help = "Show the floor grid under the previewed asset.")
     bool showFloor = true;
+
+    ROCKS_PROPERTY(Edit, Category = "Post Processing", DisplayName = "Post Processing",
+                   Help = "Apply bloom, color grading, lens effects and ambient occlusion to the "
+                          "preview.")
+    bool postProcessing = true;
 };
 
 // 처음부터 있는 묶음의 이름이다.
@@ -93,6 +109,18 @@ struct AssetPreviewSettings {
 // 부르는 쪽은 AssetPreviewProfile 기본값을 쓴다.
 ROCKS_EDITORVIEWPORT_API const AssetPreviewProfile*
 SelectedPreviewProfile(const AssetPreviewSettings* settings) noexcept;
+
+// 설정 문맥의 미리보기 설정이다. 문맥이 null이거나 AssetPreviewSettings를 등록하지 않았으면
+// null이다. 다음 Sync까지 유효하다.
+ROCKS_EDITORVIEWPORT_API const AssetPreviewSettings*
+FindPreviewSettings(const config::ConfigContext* context) noexcept;
+
+// 고른 묶음의 번호다(selectedProfile이 범위 밖이면 0). 묶음이 없어도 0이다.
+ROCKS_EDITORVIEWPORT_API usize
+SelectedPreviewProfileIndex(const AssetPreviewSettings& settings) noexcept;
+
+// 목록에 보일 묶음 이름이다. 이름이 비었으면 "Profile {번호}"다(번호는 1부터).
+ROCKS_EDITORVIEWPORT_API Text PreviewProfileLabel(StringView name, usize index) noexcept;
 
 // 설정 문맥에서 고른 묶음이다. 문맥이 null이거나 AssetPreviewSettings를 등록하지 않았거나 묶음이
 // 없으면 null이다. 다음 Sync까지 유효하다.
