@@ -108,7 +108,8 @@ TranslationPanel::TranslationPanel(Allocator& allocator, SharedPtr<ui::TextShape
                                    ui::Platform platform, TranslationEditing& editing) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
       editing_(editing), engineDirectory_(allocator), projectDirectory_(allocator),
-      preferredCulture_(allocator), screens_(allocator, platform::PhysicalFileSystem()) {
+      preferredCulture_(allocator), screens_(allocator, platform::PhysicalFileSystem()),
+      clearKey_(allocator) {
 }
 
 TranslationPanel::~TranslationPanel() noexcept = default;
@@ -389,7 +390,7 @@ Result<SharedPtr<ui::Element>> TranslationPanel::MakeBody() noexcept {
     details_ = details.Value();
     splitter.Value()->SetOrientation(ui::StackDirection::Vertical);
     Result<void> built = list_->Initialize(
-        TranslationListView::SelectHandler::CreateRaw(this, &TranslationPanel::SelectRow));
+        TranslationListView::SelectHandler::CreateRaw(this, &TranslationPanel::PickRow));
     if (built) {
         built = details_->Initialize(
             {.onCommand = Delegate<void(TranslationDetailsCommand)>::CreateRaw(
@@ -465,6 +466,7 @@ void TranslationPanel::WarnFailure(StringView action, ErrorCode error) const noe
 }
 
 void TranslationPanel::Reload() noexcept {
+    dropped_ = 0;
     // 언어 폴더가 생기거나 없어졌을 수 있으므로 처음부터 다시 연다. 연 언어와 고른 행은 남는다.
     const auto started =
         editing_.Start(engineDirectory_.View(), projectDirectory_.View(), preferredCulture_.View());
@@ -486,6 +488,7 @@ void TranslationPanel::OpenCulture(usize index) noexcept {
 
     // 여는 동안 목록이 바뀌므로 태그를 복사한다.
     const CultureTag culture = cultures[index];
+    dropped_ = 0;
     const auto opened = editing_.OpenCulture(culture);
     failed_ = !opened;
     if (!opened) {
@@ -498,6 +501,7 @@ void TranslationPanel::OpenCulture(usize index) noexcept {
 }
 
 void TranslationPanel::Search(StringView text) noexcept {
+    dropped_ = 0;
     const auto searched = editing_.SetSearch(text);
     const bool invalid = !searched && searched.Error() == ErrorCode::InvalidArgument;
     if (!searched && !invalid) {
@@ -514,15 +518,20 @@ void TranslationPanel::Search(StringView text) noexcept {
     }
 }
 
+void TranslationPanel::PickRow(usize row) noexcept {
+    dropped_ = 0;
+    SelectRow(row);
+}
+
 void TranslationPanel::SelectRow(usize row) noexcept {
-    const usize shown = editing_.Shown().Size();
+    const uint32 shown = editing_.ShownRevision();
     if (auto selected = editing_.Select(row); !selected) {
         WarnFailure("selected", selected.Error());
     }
 
     SetStatus(Text());
-    // 저장해서 거르기에 맞지 않게 된 행은 고름이 옮겨지면 목록에서 빠진다.
-    if (editing_.Shown().Size() != shown) {
+    // 저장한 뒤 제자리에 남겨 둔 행은 고름이 옮겨지면 빠지거나 정렬한 자리로 간다.
+    if (editing_.ShownRevision() != shown) {
         list_->RefreshShown();
     }
 
@@ -539,6 +548,7 @@ void TranslationPanel::Execute(TranslationDetailsCommand command) noexcept {
         return;
     }
 
+    dropped_ = 0;
     switch (command) {
     case TranslationDetailsCommand::Save:
         Save(TranslationReview::Translated, false);
@@ -581,11 +591,6 @@ void TranslationPanel::Save(TranslationReview review, bool next) noexcept {
 }
 
 bool TranslationPanel::ShowWriteResult(const Result<TranslationWriteResult>& written) noexcept {
-    if (!written) {
-        Log::Warning(LogTranslationEditor, "The translation could not be written ({Error}): {Text}",
-                     ErrorCodeName(written.Error()), editing_.Workspace().Problem());
-    }
-
     const bool done = written && (written.Value() == TranslationWriteResult::Written ||
                                   written.Value() == TranslationWriteResult::Unchanged);
     // 다시 읽으면 Problem이 바뀌므로 화면을 바꾸기 전에 말을 만든다.
@@ -607,6 +612,12 @@ void TranslationPanel::AskToClear() noexcept {
 
     const usize row = editing_.SelectedRow();
     const StringView key = editing_.Workspace().Inspection().sources[row].key;
+    clearCulture_ = editing_.Workspace().Culture();
+    if (auto kept = clearKey_.TryAssign(key); !kept) {
+        WarnFailure("cleared", kept.Error());
+        return;
+    }
+
     auto dialog = SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, shaper_, platform_);
     Result<void> shown =
         dialog ? dialog.Value()->Initialize(
@@ -619,7 +630,8 @@ void TranslationPanel::AskToClear() noexcept {
                       .title = Text(Loc("TranslationEditor.Clear.Title", "Clear Translation"))})
                : Result<void>::Failure(dialog.Error());
     if (shown) {
-        // 대화상자는 모달이라 답할 때까지 고른 행이 바뀌지 않는다.
+        // 모달이어도 그 창에서 문구를 고르면(Ctrl+Alt+Shift+K) 고른 행이 바뀐다. 물은 항목은
+        // clearKey_다.
         TranslationPanel* self = this;
         shown = dialog.Value()->Show(*this, ui::MessageDialog::ResultCallback::CreateLambda(
                                                 [self](ui::AppReturnType result) noexcept {
@@ -639,33 +651,50 @@ void TranslationPanel::AskToClear() noexcept {
 }
 
 void TranslationPanel::ApplyClear() noexcept {
-    if (editing_.SelectedRow() == IndexNone) {
+    const usize row = clearCulture_ == editing_.Workspace().Culture()
+                          ? editing_.Workspace().Find(clearKey_.View())
+                          : IndexNone;
+    if (row == IndexNone) {
+        SetStatus(Text(Loc("TranslationEditor.Status.ClearSkipped",
+                           "Nothing was removed because the panel shows other texts now.")));
         return;
     }
 
-    if (ShowWriteResult(editing_.Clear(editing_.SelectedRow()))) {
+    if (row != editing_.SelectedRow()) {
+        SelectRow(row);
+        list_->Refresh();
+    }
+
+    if (ShowWriteResult(editing_.Clear(row))) {
         SetStatus(Text(Loc("TranslationEditor.Status.Cleared", "The translation was removed.")));
     }
 }
 
 void TranslationPanel::SaveAll() noexcept {
+    dropped_ = 0;
     const auto saved = editing_.SaveDrafts();
     if (!saved) {
         WarnFailure("saved", saved.Error());
-        Refresh();
-        details_->Refresh(ReadProblem());
+        ShowSaveFailure(ReadProblem());
         return;
     }
 
     ShowSaveSummary(saved.Value());
 }
 
+void TranslationPanel::ShowSaveFailure(const Text& problem) noexcept {
+    Refresh();
+    SetStatus(problem);
+    details_->Refresh(problem);
+    list_->RevealSelected();
+}
+
 void TranslationPanel::ShowSaveSummary(const TranslationSaveSummary& summary) noexcept {
-    // 다시 읽으면 Problem이 바뀌므로 화면을 바꾸기 전에 말을 만든다.
     Text problem;
-    if (summary.left != 0) {
-        problem =
-            summary.firstLeft ? TranslationWriteProblemText(*summary.firstLeft) : ReadProblem();
+    if (summary.firstLeft) {
+        problem = TranslationWriteProblemText(*summary.firstLeft);
+    } else if (summary.left != summary.unreadable) {
+        problem = summary.problem.IsEmpty() ? Text(UnknownProblemText) : summary.problem.Clone();
     }
 
     Refresh();
@@ -675,6 +704,17 @@ void TranslationPanel::ShowSaveSummary(const TranslationSaveSummary& summary) no
                 "{Count, plural, one {# translation was saved.} other {# translations were "
                 "saved.}}"),
             {{"Count", static_cast<int64>(summary.saved)}}));
+        return;
+    }
+
+    if (summary.unreadable != 0) {
+        SetStatus(Text::Format(
+            Loc("TranslationEditor.Status.SavedUnreadable",
+                "{Left, plural, one {# translation could not be saved.} other {# translations "
+                "could not be saved.}} Fix the errors in the source text files, then reload."),
+            {{"Left", static_cast<int64>(summary.left)}}));
+        details_->Refresh(problem);
+        list_->RevealSelected();
         return;
     }
 
@@ -689,6 +729,7 @@ void TranslationPanel::ShowSaveSummary(const TranslationSaveSummary& summary) no
 }
 
 void TranslationPanel::Reveal(const TextPick& pick) noexcept {
+    dropped_ = 0;
     if (failed_ || editing_.Workspace().Cultures().IsEmpty()) {
         // 폴더를 더했거나 파일을 고친 뒤일 수 있다. 그래도 안 되면 안내 글이 까닭을 보인다.
         Reload();
@@ -753,7 +794,7 @@ void TranslationPanel::Reveal(const TextPick& pick) noexcept {
     }
 
     Refresh();
-    SetStatus(found ? RevealStatus(found.Value(), parts.Size()) : ReadProblem());
+    SetStatus(found ? RevealStatus(found.Value()) : ReadProblem());
     if (found && found.Value() != 0) {
         list_->RevealSelected();
         FocusTranslation();
@@ -783,14 +824,14 @@ void TranslationPanel::KeepScreen(const TextPick& pick, Span<const StringView> k
     details_->ForgetScreen();
 }
 
-Text TranslationPanel::RevealStatus(usize found, usize parts) const noexcept {
+Text TranslationPanel::RevealStatus(usize found) const noexcept {
     if (found == 0) {
         return Text(Loc("TranslationEditor.Status.NotFound",
                         "The picked text is not in the text files. Run the text-sync command to "
                         "add new texts."));
     }
 
-    return parts > 1 ? Text::Format(Loc("TranslationEditor.Status.Parts",
+    return found > 1 ? Text::Format(Loc("TranslationEditor.Status.Parts",
                                         "The picked text is made of {Count, plural, one {# text} "
                                         "other {# texts}}. Clear the search to see every text."),
                                     {{"Count", static_cast<int64>(found)}})
@@ -933,9 +974,16 @@ void TranslationPanel::UpdateNotice() noexcept {
 }
 
 void TranslationPanel::SetStatus(const Text& text) noexcept {
-    if (auto bound =
-            ui::BindPlainLabel(*status_, shaper_, ui::BlankIfEmpty(text), ui::NormalFontSize);
-        !bound) {
+    dropped_ += editing_.TakeDroppedDrafts();
+    const Text shown =
+        dropped_ == 0
+            ? ui::BlankIfEmpty(text)
+            : Text::Format(Loc("TranslationEditor.Status.Dropped",
+                               "{Count, plural, one {# unsaved translation was} other {# unsaved "
+                               "translations were}} removed because the source text is gone. The "
+                               "output log has the text."),
+                           {{"Count", static_cast<int64>(dropped_)}});
+    if (auto bound = ui::BindPlainLabel(*status_, shaper_, shown, ui::NormalFontSize); !bound) {
         Log::Warning(LogTranslationEditor, "The translation status could not be shown ({Error})",
                      ErrorCodeName(bound.Error()));
     }

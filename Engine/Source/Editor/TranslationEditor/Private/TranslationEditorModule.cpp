@@ -173,6 +173,8 @@ private:
             return Result<void>::Success();
         }
 
+        // 패널을 열면 파일을 다시 읽어 Problem이 바뀐다.
+        const Text problem = Text::FromValue(editing_.Workspace().Problem());
         if (!saved) {
             Log::Error(LogTranslationEditor,
                        "The translations could not be saved ({Error}): {Text}",
@@ -180,8 +182,12 @@ private:
         }
 
         OpenPanel();
-        if (const SharedPtr<TranslationPanel> shown = shown_.Lock(); shown && saved) {
-            shown->ShowSaveSummary(saved.Value());
+        if (const SharedPtr<TranslationPanel> shown = shown_.Lock(); shown) {
+            if (saved) {
+                shown->ShowSaveSummary(saved.Value());
+            } else {
+                shown->ShowSaveFailure(problem);
+            }
         }
 
         return Result<void>::Failure(saved ? ErrorCode::PermissionDenied : saved.Error());

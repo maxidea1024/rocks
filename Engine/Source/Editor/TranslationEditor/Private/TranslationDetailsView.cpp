@@ -116,7 +116,7 @@ TranslationDetailsView::TranslationDetailsView(Allocator& allocator,
                                                ui::Platform platform,
                                                TranslationEditing& editing) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      editing_(editing), screenKey_(allocator) {
+      editing_(editing), screenKey_(allocator), boxKey_(allocator) {
 }
 
 TranslationDetailsView::~TranslationDetailsView() noexcept {
@@ -369,6 +369,17 @@ Result<void> TranslationDetailsView::ShowRow(usize row, const Text& problem) noe
     }
 
     loading_ = false;
+    // 글이 같은 다른 항목으로 옮기면 SetText가 되돌리기를 비우지 않는다. 앞 항목의 고침이 이
+    // 항목으로 오지 않게 한다.
+    const StringView key = editing_.Workspace().Inspection().sources[row].key;
+    if (!(boxCulture_ == editing_.Workspace().Culture()) || boxKey_.View() != key) {
+        translation_->Editor().ClearHistory();
+        boxCulture_ = editing_.Workspace().Culture();
+        if (auto kept = boxKey_.TryAssign(key); shown && !kept) {
+            shown = Move(kept);
+        }
+    }
+
     translation_->Editor().SetReadOnly(!editing_.IsWritable(row));
     if (shown) {
         shown = ShowMessages(row, problem);
@@ -398,6 +409,10 @@ Result<void> TranslationDetailsView::ShowMessages(usize row, const Text& problem
         added = AddMessage(problem, ui::ThemeSlot::Error);
     }
 
+    if (added) {
+        added = AddChangeNotices(row);
+    }
+
     // 아직 쓰지 않은 번역은 틀린 것이 아니다.
     if (!added || editing_.EditedText(row).IsEmpty()) {
         return added;
@@ -418,6 +433,32 @@ Result<void> TranslationDetailsView::ShowMessages(usize row, const Text& problem
     }
 
     return added;
+}
+
+Result<void> TranslationDetailsView::AddChangeNotices(usize row) noexcept {
+    Result<void> added = Result<void>::Success();
+    if (editing_.SavedTextChanged(row)) {
+        const StringView saved = editing_.SavedText(row);
+        added = AddMessage(
+            saved.IsEmpty()
+                ? Text(Loc("TranslationEditor.Changed.Removed",
+                           "The saved translation was removed after you started editing."))
+                : Text::Format(Loc("TranslationEditor.Changed.Saved",
+                                   "The saved translation changed after you started editing. It is "
+                                   "now: {Translation}"),
+                               {{"Translation", Text::FromValue(saved)}}),
+            ui::ThemeSlot::Warning);
+    }
+
+    if (added && editing_.SourceChanged(row)) {
+        added = AddMessage(
+            Text::Format(Loc("TranslationEditor.Changed.Source",
+                             "The source text changed after you started editing. It was: {Source}"),
+                         {{"Source", Text::FromValue(editing_.DraftSource(row))}}),
+            ui::ThemeSlot::Warning);
+    }
+
+    return added ? editing_.MarkDraftSeen(row) : Move(added);
 }
 
 Result<void> TranslationDetailsView::AddBlockReasons(const TranslationRow& row) noexcept {

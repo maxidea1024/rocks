@@ -1,5 +1,6 @@
 #include "TranslationEditorTestSupport.h"
 
+#include "../../../Developer/ToolElements/Tests/DialogTestBench.h"
 #include "../../SettingsEditor/Tests/SettingsViewTestShaper.h"
 #include "../Private/TranslationDetailsView.h"
 #include "../Private/TranslationListRow.h"
@@ -15,6 +16,8 @@
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <ToolElements/Controls/ActionButton.h>
+#include <ToolElements/Dialogs/AppReturnType.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Application.h>
@@ -52,11 +55,13 @@ Result<void> WritePanelClipboard(StringView text) noexcept {
 
 // 패널 하나를 창 없는 Application에 둔 것이다.
 struct PanelScene {
-    PanelScene() noexcept : app(files.allocator), clipboard(files.allocator) {
+    PanelScene() noexcept
+        : app(files.allocator), dialogApp(files.allocator), clipboard(files.allocator) {
         gPanelClipboard = &clipboard;
     }
 
     ~PanelScene() noexcept {
+        dialogApp.SetRoot({});
         app.SetRoot({});
         gPanelClipboard = nullptr;
     }
@@ -83,6 +88,14 @@ struct PanelScene {
             return false;
         }
 
+        auto service =
+            SharedPtr<ui::FakeModalService>::TryMake(allocator, allocator, app, dialogApp);
+        if (!service || !app.SetModalWindowService(service.Value()) ||
+            !dialogApp.SetModalWindowService(service.Value())) {
+            return false;
+        }
+
+        modal = service.Value();
         panel = made.Value();
         host = root.Value();
         app.SetTextContextProvider(&texts);
@@ -142,9 +155,36 @@ struct PanelScene {
     }
 
     bool PressControlEnter() {
+        return PressControl(input::Key::Enter);
+    }
+
+    // 초점이 있는 곳에서 Ctrl과 함께 누른다.
+    bool PressControl(input::Key key) {
         return app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)) &&
-               app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)) &&
+               app.RouteKey(0, input::InputEvent::KeyDown(key)) &&
+               app.RouteKey(0, input::InputEvent::KeyUp(key)) &&
                app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)) && Frame();
+    }
+
+    // Clear Translation을 눌러 묻는 창을 연다.
+    bool AskToClear() {
+        const int32 opened = modal->opens;
+        panel->Execute(TranslationDetailsCommand::Clear);
+        return modal->opens == opened + 1 && panel->Question() != nullptr && Frame();
+    }
+
+    // 묻는 창에서 answer 단추를 누른다.
+    bool Answer(ui::AppReturnType answer) {
+        ui::MessageDialog* question = panel->Question();
+        for (usize index = 0; question != nullptr && index < question->ButtonCount(); ++index) {
+            if (question->ButtonValue(index) == answer) {
+                const bool pressed = static_cast<bool>(question->PressButton(index));
+                modal->Flush();
+                return pressed && Frame();
+            }
+        }
+
+        return false;
     }
 
     // 요소의 가운데를 누른다.
@@ -160,6 +200,9 @@ struct PanelScene {
     EditingScene files;
     ui::ManualClock clock;
     ui::Application app;
+    // 묻는 창이다.
+    ui::Application dialogApp;
+    SharedPtr<ui::FakeModalService> modal;
     String clipboard;
     SharedPtr<ui::Overlay> host;
     SharedPtr<editor::TranslationPanel> panel;
@@ -300,9 +343,121 @@ TEST(TranslationPanel_TellsWhenTheFileChanged) {
     REQUIRE(scene.Frame());
     CHECK(scene.Translation().GetText() == "닫음");
     CHECK(scene.panel->Details()->MessageText(0).Contains("Another program changed the file"));
+    CHECK(scene.panel->Details()->MessageText(1).EndsWith("It is now: 그만"));
     scene.panel->Execute(TranslationDetailsCommand::Save);
     REQUIRE(scene.Frame());
     CHECK(scene.panel->Details()->MessageCount() == 0 && scene.panel->StatusText() == "Saved.");
+}
+
+// 원문이 바뀌면 고치기 시작할 때의 원문을 보인다. 보인 뒤에는 저장한다.
+TEST(TranslationPanel_TellsWhenTheSourceChanged) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Beta.Apple"));
+    REQUIRE(scene.Type("사과"));
+    WriteTexts(scene.files.scratch, "en", "Beta",
+               "    \"Beta.Apple\": { source: \"green apple\" },\n");
+    scene.panel->Reload();
+    REQUIRE(scene.Frame());
+    CHECK(scene.Translation().GetText() == "사과");
+    REQUIRE(scene.panel->Details()->MessageCount() == 1);
+    CHECK(scene.panel->Details()->MessageText(0).EndsWith("It was: apple"));
+    scene.panel->Execute(TranslationDetailsCommand::Save);
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->StatusText() == "Saved.");
+    CHECK(scene.panel->Details()->MessageCount() == 0);
+}
+
+// 지우기 전에 묻는다. 물은 항목만 지운다 — 묻는 동안 다른 문구를 골랐어도 같다.
+TEST(TranslationPanel_ClearsTheAskedText) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Alpha.Close"));
+    REQUIRE(scene.AskToClear());
+    REQUIRE(scene.Answer(ui::AppReturnType::No));
+    CHECK(scene.files.editing.SavedText(scene.files.Row("Alpha.Close")) == "닫기");
+
+    REQUIRE(scene.AskToClear());
+    const auto korean = CultureTag::Parse("ko");
+    REQUIRE(korean);
+    const auto shown = TextContextSnapshot::Create(korean.Value(), {});
+    REQUIRE(shown);
+    const Text save = Loc("Alpha.Save", "Save");
+    scene.panel->Reveal({.text = save, .context = shown.Value()});
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Alpha.Save"));
+    REQUIRE(scene.Answer(ui::AppReturnType::Yes));
+    CHECK(scene.files.editing.SavedText(scene.files.Row("Alpha.Close")).IsEmpty());
+    CHECK(scene.files.editing.SavedText(scene.files.Row("Alpha.Save")) == "저장");
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Alpha.Close"));
+    CHECK(scene.panel->StatusText() == "The translation was removed.");
+
+    // 묻는 동안 언어가 바뀌었으면 지우지 않는다.
+    REQUIRE(scene.Select("Alpha.Save"));
+    REQUIRE(scene.AskToClear());
+    REQUIRE(scene.panel->CultureCombo()->Select(0, ui::SelectionCause::Pointer));
+    REQUIRE(scene.Frame());
+    REQUIRE(scene.Answer(ui::AppReturnType::Yes));
+    CHECK(scene.panel->StatusText().StartsWith("Nothing was removed"));
+    REQUIRE(scene.panel->CultureCombo()->Select(1, ui::SelectionCause::Pointer));
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.SavedText(scene.files.Row("Alpha.Save")) == "저장");
+}
+
+// 원문이 사라져 지운 초안은 다음 조작까지 상태 글이 알린다. 읽지 못한 원문의 초안은 남고 저장할
+// 때 고칠 곳을 알린다.
+TEST(TranslationPanel_TellsAboutDroppedDrafts) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Beta.Apple"));
+    REQUIRE(scene.Type("사과"));
+    scene.files.scratch.Write("Engine/Content/Localization/en/Beta.json5", "<<<<<<< HEAD\n");
+    scene.panel->Reload();
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.DraftCount() == 1 && scene.panel->StatusText().IsEmpty());
+    scene.panel->SaveAll();
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->StatusText().StartsWith("1 translation could not be saved."));
+
+    WriteTexts(scene.files.scratch, "en", "Beta", "    \"Beta.Zebra\": { source: \"Zebra\" },\n");
+    scene.panel->Reload();
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.DraftCount() == 0);
+    CHECK(scene.panel->StatusText().StartsWith("1 unsaved translation was removed"));
+    REQUIRE(scene.Select("Beta.Zebra"));
+    CHECK(scene.panel->StatusText().IsEmpty());
+}
+
+// 글이 같은 다른 항목으로 옮긴 뒤 되돌리기는 앞 항목의 고침을 가져오지 않는다.
+TEST(TranslationPanel_KeepsUndoInsideOneText) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Beta.Apple"));
+    REQUIRE(scene.Type("같은 글"));
+    REQUIRE(scene.files.editing.SetDraft(scene.files.Row("Beta.Zebra"), "같은 글"));
+    REQUIRE(scene.Select("Beta.Zebra"));
+    CHECK(scene.Translation().GetText() == "같은 글");
+    REQUIRE(scene.app.SetFocus(0, scene.Translation()));
+    REQUIRE(scene.PressControl(input::Key::Z));
+    CHECK(scene.Translation().GetText() == "같은 글");
+    CHECK(scene.files.editing.EditedText(scene.files.Row("Beta.Zebra")) == "같은 글");
+
+    // 한 항목 안에서는 되돌린다.
+    REQUIRE(scene.Type("다른 글"));
+    REQUIRE(scene.PressControl(input::Key::Z));
+    CHECK(scene.Translation().GetText() != "다른 글");
+}
+
+// 저장하다가 멈추면 까닭을 상태 글과 세부에 보인다.
+TEST(TranslationPanel_ShowsWhySavingStopped) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Alpha.Close"));
+    scene.panel->ShowSaveFailure(Text::FromValue(StringView("The disk is full.")));
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->StatusText() == "The disk is full.");
+    REQUIRE(scene.panel->Details()->MessageCount() == 1);
+    CHECK(scene.panel->Details()->MessageText(0) == "The disk is full.");
 }
 
 // 손으로 고쳐야 하는 항목은 읽기 전용이고 파일의 진단이 보인다.
@@ -461,6 +616,16 @@ TEST(TranslationPanel_RevealsAPickedText) {
     CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Alpha.Hello"));
     CHECK(scene.panel->Search()->GetText() == "Key=+Alpha.Hello OR Key=+Beta.Zebra");
     CHECK(scene.panel->StatusText().StartsWith("The picked text is made of 2 texts."));
+
+    // 부분 가운데 하나만 파일에 있으면 여러 부분이라고 하지 않는다. 이미 보이는 항목이면 거르기도
+    // 그대로다.
+    const Text partly =
+        Text::Format(Loc("Alpha.Hello", "Hello {Name}"),
+                     {{"Name", Text(Loc("TranslationPanelTest.Missing", "Missing"))}});
+    scene.panel->Reveal({.text = partly, .context = shown.Value()});
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Alpha.Hello"));
+    CHECK(scene.panel->StatusText().IsEmpty());
 
     const Text unknown = Loc("TranslationPanelTest.Unknown", "Unknown");
     scene.panel->Reveal({.text = unknown, .context = shown.Value()});

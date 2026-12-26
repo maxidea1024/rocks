@@ -77,6 +77,13 @@ public:
     void Reveal(const TextPick& pick) noexcept;
     // 한꺼번에 저장한 결과를 보인다. 쓰지 못한 것이 있으면 그 첫 행의 까닭을 세부에 보인다.
     void ShowSaveSummary(const TranslationSaveSummary& summary) noexcept;
+    // 한꺼번에 저장하다가 멈춘 까닭을 보인다. 연 언어가 바뀌었을 수 있으므로 모두 다시 보인다.
+    void ShowSaveFailure(const Text& problem) noexcept;
+
+    // Clear Translation이 묻는 창이다(닫혔으면 null이거나 닫힌 창, 시험).
+    ui::MessageDialog* Question() const noexcept {
+        return dialog_.Get();
+    }
 
     TranslationListView* List() const noexcept {
         return list_.Get();
@@ -144,9 +151,12 @@ private:
     void UpdateOptions() noexcept;
     void UpdateCounts() noexcept;
     void UpdateNotice() noexcept;
+    // 상태 글을 바꾼다. 원문이 사라져 지운 초안이 있으면 다음 조작까지 그 사실을 대신 보인다.
     void SetStatus(const Text& text) noexcept;
-    // 찾은 수와 부분 수로 고른 문구의 상태 글을 만든다.
-    Text RevealStatus(usize found, usize parts) const noexcept;
+    // 사용자가 목록에서 행을 골랐다.
+    void PickRow(usize row) noexcept;
+    // 찾은 수로 고른 문구의 상태 글을 만든다.
+    Text RevealStatus(usize found) const noexcept;
     void FocusTranslation() noexcept;
     // 문구 파일에 있는 keys마다 고른 화면을 남긴다("LZ18d 구현 규칙").
     void KeepScreen(const TextPick& pick, Span<const StringView> keys) noexcept;
@@ -181,6 +191,11 @@ private:
     SharedPtr<TranslationListView> list_;
     SharedPtr<TranslationDetailsView> details_;
     SharedPtr<ui::MessageDialog> dialog_;
+    // Clear Translation이 묻고 있는 항목이다. 묻는 동안에도 고름이 바뀔 수 있다.
+    CultureTag clearCulture_;
+    String clearKey_;
+    // 아직 상태 글로 알리는 지운 초안 수다.
+    usize dropped_ = 0;
     // 마지막 읽기가 실패했다.
     bool failed_ = false;
 };

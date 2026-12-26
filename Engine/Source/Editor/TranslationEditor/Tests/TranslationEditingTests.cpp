@@ -220,6 +220,12 @@ TEST(TranslationEditing_ReloadsAChangedFile) {
     CHECK(SavedAs(editing.Save(close, TranslationReview::Translated),
                   TranslationWriteResult::Changed));
     CHECK(editing.SavedText(close) == "닫아" && editing.EditedText(close) == "닫음");
+    // 바뀐 번역을 보이기 전에는 다시 눌러도 쓰지 않는다.
+    CHECK(editing.SavedTextChanged(close) && !editing.SourceChanged(close));
+    CHECK(SavedAs(editing.Save(close, TranslationReview::Translated),
+                  TranslationWriteResult::Changed));
+    REQUIRE(editing.MarkDraftSeen(close));
+    CHECK(editing.SavedTextChanged(close));
     CHECK(SavedAs(editing.Save(close, TranslationReview::Translated),
                   TranslationWriteResult::Written));
     CHECK(editing.SavedText(close) == "닫음" && editing.DraftCount() == 0);
@@ -352,6 +358,137 @@ TEST(TranslationEditing_RevealsInTheShownLanguage) {
     REQUIRE(editing.Reveal(keys, "ko"));
     CHECK(editing.Workspace().Culture().View() == "ko");
     CHECK(editing.EditedText(editing.SelectedRow()) == "사과");
+}
+
+// 다른 행의 저장이 파일을 다시 읽어도, 그사이 바뀐 번역과 원문은 보기 전에 덮어쓰지 않는다.
+TEST(TranslationEditing_KeepsUnseenChanges) {
+    EditingScene scene;
+    REQUIRE(scene.Start());
+    REQUIRE(scene.editing.SetDraft(scene.Row("Alpha.Close"), "닫음"));
+    REQUIRE(scene.editing.SetDraft(scene.Row("Alpha.Hello"), "안녕 {Name}"));
+    REQUIRE(scene.editing.SetDraft(scene.Row("Beta.Apple"), "사과"));
+    StringBuilder<1024> korean(TextAllocator());
+    AppendEntry(korean, "Alpha.Close", "닫기", "Close", "translated");
+    AppendEntry(korean, "Alpha.Hello", "반가워 {Name}", "Hello {Name}", "translated");
+    WriteTexts(scene.scratch, "ko", "Alpha", korean.View());
+    WriteTexts(scene.scratch, "en", "Beta",
+               "    \"Beta.Apple\": { source: \"green apple\" },\n"
+               "    \"Beta.Zebra\": { source: \"Zebra\" },\n");
+    auto saved = scene.editing.SaveDrafts();
+    REQUIRE(saved);
+    CHECK(saved.Value().saved == 1 && saved.Value().left == 2 && saved.Value().unreadable == 0);
+    CHECK(saved.Value().firstLeft ==
+          Optional<TranslationWriteResult>(TranslationWriteResult::Changed));
+    const usize hello = scene.Row("Alpha.Hello");
+    CHECK(scene.editing.SelectedRow() == hello);
+    CHECK(scene.editing.SavedText(hello) == "반가워 {Name}");
+    CHECK(scene.editing.EditedText(hello) == "안녕 {Name}");
+    const usize apple = scene.Row("Beta.Apple");
+    CHECK(scene.editing.SourceChanged(apple) && scene.editing.DraftSource(apple) == "apple");
+    CHECK(!scene.editing.SavedTextChanged(apple));
+
+    // 본 것만 쓴다.
+    REQUIRE(scene.editing.MarkDraftSeen(apple));
+    saved = scene.editing.SaveAllDrafts();
+    REQUIRE(saved);
+    CHECK(saved.Value().saved == 1 && saved.Value().left == 1);
+    CHECK(scene.editing.SavedText(scene.Row("Beta.Apple")) == "사과");
+    CHECK(scene.editing.HasDraft(scene.Row("Alpha.Hello")));
+
+    // 되돌리면 바뀐 번역이 보이고, 새 초안의 기준은 그것이다.
+    scene.editing.RevertDraft(hello);
+    REQUIRE(scene.editing.SetDraft(hello, "안녕 {Name}"));
+    CHECK(!scene.editing.SavedTextChanged(hello));
+    CHECK(SavedAs(scene.editing.Save(hello, TranslationReview::Translated),
+                  TranslationWriteResult::Written));
+}
+
+// 원문 파일이나 원문 항목에 오류가 있으면 초안을 남긴다. 고치면 다시 보인다. 원문이 정말 사라지면
+// 지우고 센다.
+TEST(TranslationEditing_KeepsDraftsOfRejectedSources) {
+    EditingScene scene;
+    REQUIRE(scene.Start());
+    REQUIRE(scene.editing.SetDraft(scene.Row("Beta.Apple"), "사과"));
+    scene.scratch.Write("Engine/Content/Localization/en/Beta.json5", "<<<<<<< HEAD\n");
+    REQUIRE(scene.editing.Reload());
+    CHECK(scene.Row("Beta.Apple") == IndexNone && scene.editing.DraftCount() == 1);
+    REQUIRE(scene.editing.SetDraft(scene.Row("Alpha.Close"), "닫음"));
+    auto saved = scene.editing.SaveAllDrafts();
+    REQUIRE(saved);
+    CHECK(saved.Value().saved == 1 && saved.Value().left == 1 && saved.Value().unreadable == 1);
+    CHECK(!saved.Value().firstLeft && saved.Value().problem.IsEmpty());
+
+    WriteTexts(scene.scratch, "en", "Beta",
+               "    \"Beta.Apple\": { source: 3 },\n"
+               "    \"Beta.Zebra\": { source: \"Zebra\" },\n");
+    REQUIRE(scene.editing.Reload());
+    CHECK(scene.Row("Beta.Zebra") != IndexNone && scene.editing.DraftCount() == 1);
+    CHECK(scene.editing.TakeDroppedDrafts() == 0);
+
+    WriteTexts(scene.scratch, "en", "Beta", "    \"Beta.Apple\": { source: \"apple\" },\n");
+    REQUIRE(scene.editing.Reload());
+    CHECK(scene.editing.EditedText(scene.Row("Beta.Apple")) == "사과");
+    WriteTexts(scene.scratch, "en", "Beta", "    \"Beta.Zebra\": { source: \"Zebra\" },\n");
+    REQUIRE(scene.editing.Reload());
+    CHECK(scene.editing.DraftCount() == 0);
+    CHECK(scene.editing.TakeDroppedDrafts() == 1 && scene.editing.TakeDroppedDrafts() == 0);
+}
+
+// 상태로 정렬해도 저장한 행은 고름이 옮겨질 때까지 제자리에 있다. 다음 행은 다음 할 일이다.
+TEST(TranslationEditing_KeepsThePlaceOfTheSavedRow) {
+    EditingScene scene;
+    REQUIRE(scene.Start());
+    editor::TranslationEditing& editing = scene.editing;
+    REQUIRE(editing.SetSortOrder({.column = TranslationColumn::State}));
+    CHECK(scene.ShownKeys().View() ==
+          "Alpha.Open,Alpha.Hello,Beta.Apple,Beta.Zebra,Alpha.Close,Alpha.Save");
+    const usize hello = scene.Row("Alpha.Hello");
+    REQUIRE(editing.Select(hello));
+    REQUIRE(editing.SetDraft(hello, "안녕 {Name}"));
+    CHECK(SavedAs(editing.Save(hello, TranslationReview::Translated),
+                  TranslationWriteResult::Written));
+    CHECK(scene.ShownKeys().View() ==
+          "Alpha.Open,Alpha.Hello,Beta.Apple,Beta.Zebra,Alpha.Close,Alpha.Save");
+    CHECK(editing.NextShown() == scene.Row("Beta.Apple"));
+    const uint32 revision = editing.ShownRevision();
+    REQUIRE(editing.Select(editing.NextShown()));
+    CHECK(editing.ShownRevision() != revision);
+    CHECK(scene.ShownKeys().View() ==
+          "Alpha.Open,Beta.Apple,Beta.Zebra,Alpha.Close,Alpha.Hello,Alpha.Save");
+
+    // 첫 행도 같다. 거꾸로 정렬하면 정렬한 자리로 간다.
+    const usize open = scene.Row("Alpha.Open");
+    REQUIRE(editing.Select(open));
+    CHECK(SavedAs(editing.Save(open, TranslationReview::Translated),
+                  TranslationWriteResult::Written));
+    CHECK(editing.Shown()[0] == scene.Row("Alpha.Open"));
+    REQUIRE(editing.SetSortOrder({.column = TranslationColumn::State, .descending = true}));
+    CHECK(scene.ShownKeys().View() ==
+          "Alpha.Save,Alpha.Open,Alpha.Hello,Alpha.Close,Beta.Zebra,Beta.Apple");
+
+    // 찾기 식에 맞지 않게 고친 행은 정렬을 바꿔도 남는다.
+    REQUIRE(editing.SetSearch("닫기"));
+    const usize close = scene.Row("Alpha.Close");
+    REQUIRE(editing.Select(close));
+    REQUIRE(editing.SetDraft(close, "그만"));
+    REQUIRE(editing.SetSortOrder({.column = TranslationColumn::Key}));
+    CHECK(scene.ShownKeys().View() == "Alpha.Close");
+}
+
+// 한꺼번에 저장하다가 파일을 쓰지 못하면 그 까닭을 돌려주고 나머지는 저장한다.
+TEST(TranslationEditing_ReportsWhyAFileWasNotWritten) {
+    EditingScene scene;
+    REQUIRE(scene.Start());
+    REQUIRE(scene.editing.SetDraft(scene.Row("Beta.Apple"), "사과"));
+    REQUIRE(scene.editing.SetDraft(scene.Row("Alpha.Close"), "닫음"));
+    // 쓸 파일의 자리에 폴더가 있다.
+    scene.scratch.MakeFolder("Engine/Content/Localization/ko/Beta.json5");
+    auto saved = scene.editing.SaveDrafts();
+    REQUIRE(saved);
+    CHECK(saved.Value().saved == 1 && saved.Value().left == 1 && saved.Value().unreadable == 0);
+    CHECK(!saved.Value().firstLeft && !saved.Value().problem.IsEmpty());
+    CHECK(scene.editing.HasDraft(scene.Row("Beta.Apple")));
+    CHECK(!scene.editing.HasDraft(scene.Row("Alpha.Close")));
 }
 
 } // namespace translation_editing_tests_file

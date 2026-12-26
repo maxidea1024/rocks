@@ -46,12 +46,13 @@ public:
     Result<void> Start(StringView engineDirectory, StringView projectDirectory,
                        StringView preferredCulture) noexcept;
 
-    // culture를 연다. 초안은 언어마다 남는다. 같은 키가 목록에 있으면 고름도 남는다. 오류는
-    // TranslationWorkspace::Open과 같고, 실패하면 앞 언어가 그대로다.
+    // culture를 연다. 초안은 언어마다 남는다(정리는 Reload와 같다). 같은 키가 목록에 있으면 고름도
+    // 남는다. 오류는 TranslationWorkspace::Open과 같고, 실패하면 앞 언어가 그대로다.
     Result<void> OpenCulture(const CultureTag& culture) noexcept;
 
-    // 연 언어를 디스크에서 다시 읽는다. 초안은 남는다(원문이 사라진 키의 초안은 로그에 적고
-    // 지운다). 오류는 TranslationWorkspace::Reload와 같다.
+    // 연 언어를 디스크에서 다시 읽는다. 초안은 남는다. 원문이 사라진 키의 초안은 로그에 적고
+    // 지운다(TakeDroppedDrafts). 원문 파일을 읽지 못했거나 그 원문 항목이 거부됐으면 사라진 것이
+    // 아니므로 남긴다. 오류는 TranslationWorkspace::Reload와 같다.
     Result<void> Reload() noexcept;
 
     const TranslationWorkspace& Workspace() const noexcept {
@@ -92,10 +93,15 @@ public:
     // 화면 언어가 바뀐 뒤 다시 정렬한다.
     Result<void> RefreshOrder() noexcept;
 
-    // 목록에 보일 행이다(보이는 순서). 저장해서 거르기에 맞지 않게 된 행은 고름이 옮겨질 때까지
-    // 남는다.
+    // 목록에 보일 행이다(보이는 순서). 저장하거나 다시 읽은 뒤에도 고른 행은 고름이 옮겨질 때까지
+    // 그 자리에 남는다(거르기나 정렬에 맞지 않게 됐어도).
     Span<const usize> Shown() const noexcept {
         return shown_.View();
+    }
+
+    // 목록을 다시 만든 횟수다(바뀌었으면 화면이 다시 보인다).
+    uint32 ShownRevision() const noexcept {
+        return shownRevision_;
     }
 
     // 행을 고른다(IndexNone이면 푼다). 오류: 할당 실패.
@@ -124,6 +130,18 @@ public:
     Result<void> SetDraft(usize row, StringView text) noexcept;
     void RevertDraft(usize row) noexcept;
 
+    // 고치기 시작한 뒤 저장된 번역이 바뀌었는지다(다른 프로그램이 고침). 초안이 없으면 거짓이다.
+    bool SavedTextChanged(usize row) const noexcept;
+    // 고치기 시작한 뒤 원문이 바뀌었는지다. 초안이 없으면 거짓이다.
+    bool SourceChanged(usize row) const noexcept;
+    // 고치기 시작할 때의 원문이다. 초안이 없으면 지금 원문이다. 초안이 바뀔 때까지 유효하다.
+    StringView DraftSource(usize row) const noexcept;
+    // 지금 저장된 번역과 원문을 사용자에게 보였다. 부르기 전에는 바뀐 것 위에 저장하지 않는다
+    // (Save·SaveDrafts가 Changed). 초안이 없으면 할 일이 없다. 오류: 할당 실패.
+    Result<void> MarkDraftSeen(usize row) noexcept;
+    // 앞서 부른 뒤 원문이 사라져 지운 초안의 수다(화면이 알린다). 부르면 0이 된다.
+    usize TakeDroppedDrafts() noexcept;
+
     // 연 언어의 초안 수와 모든 언어의 초안 수다.
     usize OpenDraftCount() const noexcept;
     usize DraftCount() const noexcept {
@@ -134,8 +152,10 @@ public:
     // TranslationWorkspace::Check와 같다.
     Result<void> Check(usize row) noexcept;
 
-    // 지금 글을 확정해 쓴다. Written과 Unchanged면 초안을 지운다. Changed면 다시 읽고 초안을
-    // 남긴다. 그 밖의 결과와 오류는 TranslationWorkspace::Save와 같고 초안이 남는다.
+    // 지금 글을 확정해 쓴다. Written과 Unchanged면 초안을 지운다. 파일이 바뀌었으면 다시 읽고,
+    // 초안을 고치는 동안 바뀐 원문이나 번역을 아직 보이지 않았으면(MarkDraftSeen) 쓰지 않고, 둘 다
+    // Changed다. 그 밖의 결과와 오류는 TranslationWorkspace::Save와 같고 초안이 남는다. 쓰거나
+    // 읽지 못한 까닭은 로그에도 남긴다.
     Result<TranslationWriteResult> Save(usize row, TranslationReview review) noexcept;
     // 저장된 번역과 초안을 지운다. 결과와 오류는 TranslationWorkspace::Clear와 같다.
     Result<TranslationWriteResult> Clear(usize row) noexcept;
@@ -144,18 +164,43 @@ public:
     // 맞지 않아도 그 행은 목록에 보인다. 오류: 할당 실패.
     Result<TranslationSaveSummary> SaveDrafts() noexcept;
     // 모든 언어의 초안을 저장한다. 쓰지 못한 것이 있으면 그 언어를 연 채 멈추고, 다 썼으면 처음
-    // 언어로 돌아온다. 오류: 할당 실패, 언어를 열지 못함.
+    // 언어로 돌아온다(돌아오지 못해도 성공이고 Warning을 남긴다). 오류: 할당 실패, 저장할 언어를
+    // 열지 못함 — 연 언어가 바뀌었을 수 있다.
     Result<TranslationSaveSummary> SaveAllDrafts() noexcept;
 
 private:
+    // 초안이 대신할 저장된 번역과 그 원문이다.
+    struct Basis {
+        explicit Basis(Allocator& allocator) noexcept : text(allocator), source(allocator) {
+        }
+
+        Result<void> Assign(StringView newText, StringView newSource) noexcept;
+
+        String text;
+        String source;
+    };
+
     // 저장하지 않은 글이다.
     struct Draft {
-        explicit Draft(Allocator& allocator) noexcept : key(allocator), text(allocator) {
+        explicit Draft(Allocator& allocator) noexcept
+            : key(allocator), text(allocator), started(allocator), seen(allocator) {
         }
 
         CultureTag culture;
         String key;
         String text;
+        // 고치기 시작할 때의 것과 마지막으로 사용자에게 보인 것이다.
+        Basis started;
+        Basis seen;
+    };
+
+    // 저장하거나 다시 읽기 전에 고른 행이 있던 자리다(바로 앞 행의 키 — 첫 행이면 빈 값).
+    struct ShownPlace {
+        explicit ShownPlace(Allocator& allocator) noexcept : previousKey(allocator) {
+        }
+
+        bool known = false;
+        String previousKey;
     };
 
     // 필터 식이 묻는 행이다.
@@ -170,6 +215,12 @@ private:
     // 연 언어의 key 초안이다(없으면 IndexNone).
     usize FindDraft(StringView key) const noexcept;
     void RemoveDraft(StringView key) noexcept;
+    // 원문 목록에 없는 key가 사라진 것이 아니라 읽지 못한 것일 수 있는지다.
+    bool IsSourceUnreadable(StringView key) const noexcept;
+    // 읽기나 쓰기 전에 고른 행의 자리를 기억한다. 기억하지 못하면 정렬한 자리로 간다.
+    void RememberPlace() noexcept;
+    // 고른 행을 기억한 자리로 옮긴다. 바로 앞 행이 없어졌으면 그대로 둔다.
+    void RestorePlace(Span<usize> shown) const noexcept;
     // 읽은 뒤의 정리다: 사라진 키와 저장된 글과 같아진 초안, 없어진 영역을 지우고 목록을 다시
     // 만든다.
     Result<void> AfterRead() noexcept;
@@ -195,6 +246,10 @@ private:
     String selected_;
     // 고른 행이 거르기에 맞지 않아도 목록에 남긴다(저장했거나 다시 읽은 뒤).
     bool pinned_ = false;
+    // pinned_인 동안 쓴다.
+    ShownPlace place_;
+    uint32 shownRevision_ = 0;
+    usize dropped_ = 0;
 };
 
 } // namespace rocks::editor

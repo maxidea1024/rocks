@@ -4,6 +4,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Localization/CultureTag.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
@@ -114,6 +115,8 @@ private:
     Result<void> AddCaption(ui::VerticalStack& stack, TextLiteral text) noexcept;
     Result<void> ShowRow(usize row, const Text& problem) noexcept;
     Result<void> ShowMessages(usize row, const Text& problem) noexcept;
+    // 고치기 시작한 뒤 바뀐 저장된 번역과 원문을 보이고, 보였다고 적는다.
+    Result<void> AddChangeNotices(usize row) noexcept;
     // 쓸 수 없는 행의 까닭을 보인다(번역 파일의 진단).
     Result<void> AddBlockReasons(const TranslationRow& row) noexcept;
     Result<void> ShowFacts(usize row) noexcept;
@@ -146,6 +149,9 @@ private:
     ui::UiTextureId screenTexture_ = ui::NoUiTexture;
     String screenKey_;
     bool screenRead_ = false;
+    // 글 상자가 보이는 항목이다.
+    CultureTag boxCulture_;
+    String boxKey_;
     // 글 상자에 행의 글을 넣는 중이다(고침이 아니다).
     bool loading_ = false;
 };
