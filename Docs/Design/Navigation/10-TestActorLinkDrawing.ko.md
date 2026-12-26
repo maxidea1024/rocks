@@ -66,6 +66,7 @@ Result<void> NavMesh::InspectSearch(const NavPathQuery& query, int32 step, NavSe
 - 두 끝의 투영, filter, heuristic 배율, 비용 상한은 `FindPath`와 같다. 탐색은 Detour의 나눠 찾기(`initSlicedFindPath`·`updateSlicedFindPath(1)`)다.
 - 단계 0은 시작 node 하나만 열린 상태다. 단계마다 가장 싼 node를 닫고 이웃을 연다. 탐색이 끝난 상태는 단계로 세지 않는다(UE와 같다). 그래서 마지막 단계는 끝 다각형이 열려 있고 아직 꺼내지 않은 때다.
 - 한 번 끝까지 돌려 단계를 센다. 담을 단계가 있으면 처음부터 다시 돌려 앞 단계에서 node를 베껴 두고 한 단계 더 간 뒤 견준다. node pool의 번호는 탐색 동안 바뀌지 않으므로 번호로 견준다.
+- 비용 상한을 넘어 열지 않은 다각형은 담지 않는다. 탐색이 그 node를 만들기는 하지만 비용이 없다.
 - 투영하지 못하면 단계가 0개다. 두 끝이 한 다각형이면 역시 0개다.
 - 오류: `InvalidArgument`(`FindPath`가 `Invalid`로 보는 입력), `NotReady`(빈 navmesh), `OutOfMemory`. 오류면 `out`은 비어 있다.
 

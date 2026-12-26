@@ -11,6 +11,7 @@
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavDroppedLink.h>
 #include <Navigation/NavTileCoord.h>
+#include <Navigation/NavWall.h>
 #include <World/Navigation/NavLinkId.h>
 #include <World/Navigation/NavLocation.h>
 #include <Navigation/NavMeshGenerationSettings.h>
@@ -25,6 +26,7 @@ namespace rocks {
 
 struct NavDebugGeometry;
 struct NavDebugGeometryOptions;
+struct NavSearchStep;
 
 // 지은 navmesh다(Docs/Design/Navigation 3장·4.2절 — UE ARecastNavMesh의 navmesh 데이터와 질의).
 // NavMeshBuilder::Build가 만든다. Detour navmesh, 게임 스레드 질의 context(node pool
@@ -181,6 +183,20 @@ public:
     Result<NavLocation>
     RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavQueryFilter* filter = nullptr) noexcept;
+
+    // origin에서 가장 가까운 벽을 찾는다(Docs/Design/Navigation 10.3.2절 — UE FindDistanceToWall).
+    // 벽은 이웃이 없거나 filter가 지나지 못하는 변이다. maxRadius(cm)가 없으면 거리를 제한하지
+    // 않는다. 실패: InvalidArgument(비유한 origin, 음수 반경, 잘못된 filter), NotReady(빈
+    // navmesh), NotFound(origin을 투영하지 못함, 반경 안에 벽이 없음).
+    Result<NavWall> FindNearestWall(const Vec3d& origin, const Optional<double>& maxRadius = {},
+                                    const NavQueryFilter* filter = nullptr) noexcept;
+
+    // query의 경로 탐색을 한 단계씩 돌려 step번째 단계의 node를 out에 담는다(Docs/Design/
+    // Navigation 10.3.1절). 단계마다 가장 싼 node 하나를 닫고 이웃을 연다. step이 단계 수보다 크면
+    // 마지막 단계이고, 음수면 단계의 수만 센다. 진단용이다. 탐색을 두 번 돌린다. 실패하면 out은
+    // 비어 있다. 실패: InvalidArgument(FindPath가 Invalid로 보는 입력), NotReady(빈 navmesh),
+    // OutOfMemory, DependencyFailed(Detour 오류 — Warning).
+    Result<void> InspectSearch(const NavPathQuery& query, int32 step, NavSearchStep& out) noexcept;
 
     // coord의 tile에서 디버그 형상을 꺼내 out 뒤에 더한다(Docs/Design/Navigation 9.4절). tile이
     // 없으면 아무것도 더하지 않는다. 오류: NotReady(빈 navmesh), OutOfMemory(out은 부르기 전

@@ -1266,8 +1266,9 @@ dtStatus dtNavMeshQuery::initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef
 	m_query.costLimit = costLimit; // ROCKS: caller cost limit
 	
 	// Validate input
-	// ROCKS: the scale must be positive and the limit not negative (NaN fails both).
-	if (!m_nav->isValidPolyRef(startRef) || !m_nav->isValidPolyRef(endRef) ||
+	// ROCKS: the scale must be positive and the limit not negative (NaN fails both). endRef 0 heads for the unprojected
+	// endPos like findPath.
+	if (!m_nav->isValidPolyRef(startRef) || (endRef && !m_nav->isValidPolyRef(endRef)) ||
 		!startPos || !dtVisfinite(startPos) ||
 		!endPos || !dtVisfinite(endPos) ||
 		!(heuristicScale > 0.0f) || !(costLimit >= 0.0f) || !filter)
@@ -1316,7 +1317,8 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
 		return m_query.status;
 
 	// Make sure the request is still valid.
-	if (!m_nav->isValidPolyRef(m_query.startRef) || !m_nav->isValidPolyRef(m_query.endRef))
+	// ROCKS: endRef 0 is allowed (initSlicedFindPath).
+	if (!m_nav->isValidPolyRef(m_query.startRef) || (m_query.endRef && !m_nav->isValidPolyRef(m_query.endRef)))
 	{
 		m_query.status = DT_FAILURE;
 		return DT_FAILURE;
