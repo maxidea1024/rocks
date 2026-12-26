@@ -15,6 +15,7 @@
 #include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
 #include <TestSupport/Test.h>
+#include <Texture/RenderTargetTexture.generated.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 
 namespace rocks::test::product_cook_processors_tests_file {
@@ -41,6 +42,9 @@ TEST(ProductCookProcessors_RegistersLevelComponentCookers) {
         auto grassType = table.Find(GeneratedType<TerrainGrassType>::Id());
         REQUIRE(grassType);
         CHECK(grassType.Value() == &processors.terrainGrassType);
+        auto renderTarget = table.Find(GeneratedType<RenderTargetTexture>::Id());
+        REQUIRE(renderTarget);
+        CHECK(renderTarget.Value() == &processors.renderTargetTexture);
         // 이미 걸린 타입은 다시 걸 수 없다.
         const TerrainComponentDataCooker components;
         const TerrainCollisionDataCooker collision;

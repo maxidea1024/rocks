@@ -2,7 +2,7 @@
 
 GPU가 그린 결과를 담고, 머티리얼과 도구가 보통 텍스처처럼 읽는 에셋이다(UE `UTextureRenderTarget`과 그 파생). 지형의 가져오기·내보내기, Plume의 RenderTarget 포트, 뒤에 올 scene capture가 함께 쓴다.
 
-상태: 개정 3(2026-12-26, RT1 시작). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
+상태: 개정 4(2026-12-26, RT1 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
 
 ## 1. 범위
 
@@ -96,7 +96,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 - 필요한 능력은 `RequiredPixelFormatCaps`가 desc에서 정한다: `RenderTarget`과 `Sampled`에, 설정에 따라 `StorageWrite`, `Mipmaps`, volume의 `Texture3D`, cube의 `TextureCube`가 더해진다. 크기는 `CheckTextureLimits`가 장치 한계와 견준다. 둘 가운데 하나라도 안 되면 RTD6이다.
 - 정수 형식에 `supportsStorage`를 켜면 `StorageAtomic`도 본다(이미 있는 능력 비트다). UE Niagara의 정수 포트가 AtomicAdd, AtomicMin, AtomicMax, AtomicCompareAndExchange를 쓴다.
-- sRGB 형식은 storage로 쓸 수 없다. 두 설정을 함께 고르면 저장할 때 오류다.
+- sRGB 형식은 storage로 쓸 수 없다. 두 설정을 함께 고르면 쿠킹과 만들기가 오류를 낸다.
 - 32 bit float의 bilinear 필터를 못 하는 GLES 장치(`GL_OES_texture_float_linear` 없음)는 장치 계층이 이미 가장 가까운 점으로 바꾼다. 캐시가 에셋마다 한 번 Warning을 남긴다.
 - 블렌드하며 그리는 pass(7장)는 `Blendable`도 본다. GLES의 32 bit float는 `GL_EXT_float_blend`가 있어야 한다.
 - GLES의 형식 테이블은 float 형식의 렌더 타깃을 확장 없이 된다고 적는다. ES 3.2 밖의 장치에서 맞는지 RT2가 `EXT_color_buffer_float`까지 확인한다.
@@ -105,9 +105,10 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 - 쿠킹 결과는 필드와, 대상 프로필로 푼 샘플러(필터, 비등방 수, 주소)다. 필터의 `Default`는 텍스처 묶음의 설정이고 그 설정은 쿠킹에만 있기 때문이다. 샘플러는 `platformData.sampler`에 담고, `platformData`의 나머지는 비운다(픽셀 형식 0, mip 0). 원본은 없다.
 - 텍스처 빌드 단계(압축, mip, 원본 검사)는 이 타입을 건너뛰고 샘플러만 푼다. 원본이 없다는 오류를 내지 않는다.
-- 값 검사 `CheckRenderTargetSettings`를 저장, 쿠킹, 실행 중 만들기가 함께 쓴다. 크기 범위, sRGB와 storage의 조합, 정수 형식과 자동 mip의 조합(만들 수 없다)을 본다.
+- 값 검사 `CheckRenderTargetDesc`를 쿠킹과 실행 중 만들기가 함께 쓴다. 크기 범위, sRGB와 storage의 조합, 정수 형식과 자동 mip의 조합(만들 수 없다)을 본다. 쿠킹 진단은 `InvalidSetting`이고 `detail`이 `RenderTargetTextureIssue`의 번호다.
+- 편집하면 정리 hook(`NormalizeRenderTargetSettings`)이 크기와 층을 범위 안으로 자르고 `srgb`를 형식에 맞춘다. 함께 쓸 수 없는 조합은 고치지 않고 저장도 막지 않는다. 텍스처의 다른 설정과 같은 방식이다.
 - 만드는 길은 셋이다: 명령 `asset-new RenderTargetTexture2D /Game/…`, Strata의 새 에셋 메뉴(Texture 묶음 "Render Target"), 다른 에셋 편집기의 새로 만들기. 메뉴에서 만든 크기는 2D, 배열(층 하나), cube가 한 변 256, volume이 64다(UE `EditorFactories.cpp`의 render target factory 넷과 같다).
-- 한 변이 2048을 넘게 바꾸면 Inspector가 메모리 크기를 경고 줄로 보인다. UE처럼 창을 띄워 묻지 않는다.
+- 한 변이 2048을 넘게 바꾸면 Inspector가 메모리 크기를 경고 줄로 보인다. UE처럼 창을 띄워 묻지 않는다. 메모리 크기를 보이는 세부 배치와 함께 RT2에서 넣는다.
 
 ### 4.4 타입이나 원본을 보는 코드
 
@@ -277,3 +278,4 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 개정 1(2026-12-26): 첫 판. Plume(정수 형식, storage 표시, mip, 크기 바꾸기, 읽어 오기)과 Components(2D와 cube, clear 색, 실행 중 만들기, 여러 view의 쓰기)의 요구, Rendering의 조언(용도 조합, import한 자원)을 반영했다.
 - 개정 2(2026-12-26): 리뷰 반영. 판 규칙과 `WriteTarget`의 수명, 쓰기·mip·읽기의 순서, 내용 번호, 올리기를 장치 함수로 넓힘, 쿠킹 결과의 샘플러, 타입을 보는 코드의 목록(4.4절), World에 매이지 않은 저장소. UE 사실 정정: `TargetGamma`, 파일 내보내기, 배열·cube·volume의 기본값, mip 주소. 결정 RTD9, RTD10을 더했다.
 - 개정 3(2026-12-26): Plume의 답을 반영했다. 실행 중에 형식도 바꾼다(`Reshape`), 게임 lane에서 모양을 묻는 함수, 정수 형식의 원자 능력, mip 필터 인자를 넓힐 자리, RT5를 a와 b로 나눔. 쿠킹한 샘플러의 자리(`platformData.sampler`)를 정했다.
+- 개정 4(2026-12-26): RT1 코드를 썼다. 함께 쓸 수 없는 조합을 어디서 막는지 바로잡았다: 편집은 범위와 `srgb`만 정리하고, 쿠킹과 만들기가 오류를 낸다. 메모리 경고 줄은 텍스처 편집기의 세부 배치와 함께 RT2로 옮겼다.

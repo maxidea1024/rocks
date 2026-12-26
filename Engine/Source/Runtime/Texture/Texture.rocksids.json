@@ -10,6 +10,132 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RenderTargetTexture2D::addressX",
+      "id": "5d44a41de8da4f3fb4b26c231eb63f13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture2D::addressY",
+      "id": "c50b4b23ddf44b018dade1f36cb7954a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture2D::sizeX",
+      "id": "cb10867246674d2cb1000c8e41c5a7a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture2D::sizeY",
+      "id": "5d14d3a8975a48ff813542f60fbf9800",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture2DArray::addressX",
+      "id": "1c3bbd7810c24c89afcd2f31276f7054",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture2DArray::addressY",
+      "id": "ebb99f71171d422f86ec074f55b4f47b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture2DArray::sizeX",
+      "id": "68abe5c262d145ef9615a1716932b6a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture2DArray::sizeY",
+      "id": "8fc7b44e36a24c30b1d95761f196ceb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture2DArray::slices",
+      "id": "771b79121edc4430bddb71fee2740723",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture::autoGenerateMips",
+      "id": "0486d059df374e24ab8cdb7662ed6f7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture::clearColor",
+      "id": "6b7878cd79be4df1a98ff80c4be24638",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture::mipsFilter",
+      "id": "40dc421d4fb34aa49413a0512af776fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture::supportsStorage",
+      "id": "4c5e00a00aa6410098110ae0ee8aec36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTexture::targetFormat",
+      "id": "f7b2e7518e174e65a33c09fd12a35841",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetTextureCube::sizeX",
+      "id": "a165cb70adb0444ba80b95ba9276da19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetVolumeTexture::sizeX",
+      "id": "7910f821930a4b5fb14ad7c9e719fc21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetVolumeTexture::sizeY",
+      "id": "175fdcdbd7ff459f9e88c84c28cbae2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTargetVolumeTexture::sizeZ",
+      "id": "83c91c800ef249e3b930ea76c107ebac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SparseVolumeAttributeImport::format",
       "id": "686d0f4f198f45f38546536dbaf00425",
       "aliases": [],
@@ -1902,6 +2028,48 @@
       "kind": "type",
       "name": "rocks::AnimatedSparseVolumeTexture",
       "id": "43842df8745a40c0bcf0052bf8565c4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RenderTargetTexture",
+      "id": "7ea1aab63ec540aabab39e5c315ef21f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RenderTargetTexture2D",
+      "id": "cb07b550a3644da78f5bf1aca9c75397",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RenderTargetTexture2DArray",
+      "id": "8eae81cfa2dd4797a95820cc44adae33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RenderTargetTextureCube",
+      "id": "e573062d7ee14b10bbf55e931d513e77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RenderTargetTextureFormat",
+      "id": "72fb878b093e42e9bc7c35c9b99b1ba1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RenderTargetVolumeTexture",
+      "id": "6314a77743cc4c42bbdcad2780149c10",
       "aliases": [],
       "retired": false
     },
