@@ -84,4 +84,9 @@ RemoveLayerParameterOverrides(ObjectRegistry& registry, const ObjectAccessContex
                               ObjectHandle instance,
                               Span<const MaterialLayerScope> scopes) noexcept;
 
+// 레이어의 파라미터를 덮은 override를 모두 지운다(Layer·LayerBlend 범위). 나머지는 위와 같다.
+ROCKS_MATERIALCOOK_API Result<bool>
+RemoveAllLayerParameterOverrides(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 ObjectHandle instance) noexcept;
+
 } // namespace rocks

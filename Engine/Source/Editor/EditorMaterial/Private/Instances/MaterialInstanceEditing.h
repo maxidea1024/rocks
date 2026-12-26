@@ -6,6 +6,7 @@
 
 #include "../MaterialDependencies.h"
 #include "MaterialInstanceDocument.h"
+#include "MaterialInstanceLayers.h"
 #include "MaterialInstanceRow.h"
 #include "MaterialInstanceRowEdit.h"
 #include "MaterialInstanceSettings.h"
@@ -53,6 +54,8 @@ struct MaterialInstanceRows;
 //     Flush를 부른다.
 //   - 함수 인스턴스도 고친다(15.7절). 임시 인스턴스(StandIn)에서 줄과 물려받은 값을 읽고 함수
 //     인스턴스에 쓴다. 속성은 부모 함수와 미리보기 메시뿐이다.
+//   - 레이어 스택은 줄이 아니라 Layers로 읽고 EditLayers로 고친다(15.8절). 레이어의 파라미터는 다른
+//     파라미터와 같은 줄이다.
 //   - 쓰지 못한 편집은 Error 로그와 SetOnRejected 통지를 내고 화면을 인스턴스의 값으로 되돌린다.
 //
 // 수명: packages·catalog·commands와 Start에 준 문서보다 먼저 부순다. 소유 스레드 전용이다.
@@ -118,6 +121,12 @@ public:
         return unknownOverrides_;
     }
 
+    // 레이어 스택이다. 줄을 다시 만들 때 함께 읽고, 바뀌면 SetOnRowsChanged를 부른다. 함수
+    // 인스턴스에는 스택이 없다.
+    const MaterialInstanceLayers& Layers() const noexcept {
+        return layers_;
+    }
+
     // 줄을 만들지 못한 원인이다. 만들었으면 None이다.
     ErrorCode ListError() const noexcept {
         return listError_;
@@ -168,6 +177,25 @@ public:
     // 끌기·통지 중 Busy, 없는 번호 InvalidArgument, 에셋을 열지 못함, 쓰기 거절(통지도 한다).
     Result<void> WriteRows(Span<const MaterialInstanceRowEdit> edits, StringView title) noexcept;
 
+    // change가 고친 스택으로 인스턴스의 스택을 덮는다(undo 하나). change는 지금 유효 스택의 사본을
+    // 받고, 바꾼 것이 없으면 거짓을 준다. 그러면 아무것도 하지 않고 거짓을 준다. 부모와 같아졌으면
+    // 덮지 않는다. 사라진 레이어와 함수가 바뀐 자리의 파라미터 override는 지운다.
+    //
+    // 사용 예:
+    //   auto moved = editing.EditLayers("Move Layer", Change::CreateLambda(
+    //       [=](MaterialLayerStackView& stack) noexcept {
+    //           return MoveMaterialLayer(stack, from, gap);
+    //       }));
+    //
+    // 오류: 레이어 노드가 없음 NotFound, Layers().error, change의 오류, 함수 에셋을 열지 못함,
+    // 나머지는 WriteRows와 같다.
+    Result<bool> EditLayers(StringView title,
+                            const Delegate<Result<bool>(MaterialLayerStackView&)>& change) noexcept;
+
+    // 덮은 스택과 레이어 파라미터의 override를 모두 버린다(undo 하나). 스택을 덮지 않았으면
+    // 아무것도 하지 않는다. 깨진 스택도 버린다. 오류는 WriteRows와 같다.
+    Result<void> ResetLayers() noexcept;
+
     // 어느 파라미터도 가리키지 않는 override를 지운다. 오류는 WriteRows와 같다.
     Result<void> RemoveUnknownOverrides() noexcept;
 
@@ -184,6 +212,8 @@ private:
 
     // 에셋을 먼저 연 쓰기 하나다.
     struct PreparedWrite;
+    // 스택 쓰기 하나다.
+    struct LayerWrite;
 
     void OnTransactionEvent(const TransactionEvent& event) noexcept override;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
@@ -216,6 +246,12 @@ private:
     // 밖에서 부른 편집을 지금 할 수 있는지 본다(읽기 전용·끌기·통지).
     Result<void> BeginEdit() noexcept;
     Result<void> Apply(PreparedWrite& write, StringView title) noexcept;
+    // write를 자기 Transaction 하나로 쓰고 다시 읽는다. 실패하면 알린다.
+    Result<void> WriteLayers(const LayerWrite& write, StringView title) noexcept;
+    Result<void> WriteLayersInside(const LayerWrite& write, StringView title,
+                                   uint64 transaction) noexcept;
+    // 이 인스턴스가 가진 override 필드의 이름을 모두 더한다.
+    Result<void> ListOverrideFields(Array<StringView>& out) const noexcept;
     // 물려받은 속성의 path 값을 보이는 속성에 쓴다.
     Result<void> CopyInherited(const PropertyPath& path) noexcept;
 
@@ -232,6 +268,8 @@ private:
     bool ReadRows() noexcept;
     // listed의 줄로 바꾼다. 화면이 달라져야 하면 참이다. 오류: MaterialInstanceDocument::Replace.
     Result<bool> TakeRows(MaterialInstanceRows& listed) noexcept;
+    // 레이어 스택을 다시 읽는다. 바뀌었으면 참이다. 오류: ReadMaterialInstanceLayers.
+    Result<bool> ReadLayers() noexcept;
     // 줄은 그대로 두고 값만 다시 읽는다.
     bool ReadValues() noexcept;
     Result<void> ReadSettings() noexcept;
@@ -272,6 +310,7 @@ private:
     MaterialDependencies dependencies_;
     MaterialSettingMemory memory_;
     Array<RememberedValue> remembered_;
+    MaterialInstanceLayers layers_;
     usize unknownOverrides_ = 0;
     // 지금 그래프가 profile을 쓰는가다(줄을 만들 때 함께 읽는다).
     bool usesSubsurfaceProfile_ = false;

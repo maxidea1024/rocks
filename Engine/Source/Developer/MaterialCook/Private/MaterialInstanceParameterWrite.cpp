@@ -8,6 +8,7 @@
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
+#include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/Texture.generated.h>
@@ -454,6 +455,17 @@ Result<bool> RemoveLayerParameterOverrides(ObjectRegistry& registry,
 
             return false;
         });
+}
+
+Result<bool> RemoveAllLayerParameterOverrides(ObjectRegistry& registry,
+                                              const ObjectAccessContext& access,
+                                              ObjectHandle instance) noexcept {
+    return RemoveOverridesWhere(registry, access, instance,
+                                [](const material::ParameterKey& key,
+                                   material::MaterialParameterType,
+                                   detail::OverrideMatch) noexcept {
+                                    return material::IsLayerStaticScope(key.scope.kind);
+                                });
 }
 
 } // namespace rocks

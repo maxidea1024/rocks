@@ -73,7 +73,10 @@ bool ChangesVisibility(const MaterialInstanceRow& row) noexcept {
 // 이름과 종류, 부른 함수의 이름이 같은가다(대소문자를 가리지 않는다).
 bool HasSameName(const MaterialInstanceParameter& left,
                  const MaterialInstanceParameter& right) noexcept {
-    if (left.type != right.type || left.calls.Size() != right.calls.Size() ||
+    // 레이어의 파라미터는 같은 레이어의 같은 자리에서만 같다.
+    if (left.type != right.type || left.key.scope.kind != right.key.scope.kind ||
+        !(left.key.scope.layer == right.key.scope.layer) ||
+        left.calls.Size() != right.calls.Size() ||
         nodegraph::CompareNameText(left.name.View(), right.name.View()) != 0) {
         return false;
     }
@@ -154,7 +157,7 @@ MaterialInstanceEditing::MaterialInstanceEditing(Allocator& allocator, EditorPac
                                                  AppliedAssetReader* applied) noexcept
     : allocator_(allocator), packages_(packages), catalog_(catalog), assetCommands_(commands),
       applied_(applied), dependencies_(allocator, applied), memory_(allocator),
-      remembered_(allocator), liveTitle_(allocator) {
+      remembered_(allocator), layers_(allocator), liveTitle_(allocator) {
 }
 
 MaterialInstanceEditing::~MaterialInstanceEditing() noexcept {
@@ -934,9 +937,20 @@ bool MaterialInstanceEditing::ReadRows() noexcept {
         return taken.Error() != ErrorCode::Busy;
     }
 
+    const auto layersChanged = ReadLayers();
+    if (!layersChanged) {
+        if (layersChanged.Error() == ErrorCode::Busy) {
+            return false;
+        }
+
+        Log::Error(LogEditorMaterial,
+                   "The layers of a material instance could not be read ({Error})",
+                   ErrorCodeName(layersChanged.Error()));
+    }
+
     ShowRows();
     NoteShown();
-    if (taken.Value() || errorChanged) {
+    if (taken.Value() || errorChanged || (layersChanged && layersChanged.Value())) {
         (void)onRowsChanged_.ExecuteIfBound();
     }
 
@@ -961,6 +975,22 @@ Result<bool> MaterialInstanceEditing::TakeRows(MaterialInstanceRows& listed) noe
 
     unknownOverrides_ = listed.unknownOverrides;
     return Result<bool>::Success(!looksSame || countChanged);
+}
+
+Result<bool> MaterialInstanceEditing::ReadLayers() noexcept {
+    MaterialInstanceLayers read(allocator_);
+    if (standIn_ == nullptr) {
+        if (auto done = ReadMaterialInstanceLayers(packages_, instance_, read, applied_); !done) {
+            return Result<bool>::Failure(done.Error());
+        }
+    }
+
+    if (SameMaterialInstanceLayers(layers_, read)) {
+        return Result<bool>::Success(false);
+    }
+
+    layers_ = Move(read);
+    return Result<bool>::Success(true);
 }
 
 bool MaterialInstanceEditing::ReadValues() noexcept {
@@ -1302,6 +1332,21 @@ Result<void> MaterialInstanceEditing::WriteRows(Span<const MaterialInstanceRowEd
     return applied;
 }
 
+Result<void> MaterialInstanceEditing::ListOverrideFields(Array<StringView>& out) const noexcept {
+    for (const material::MaterialParameterType type : MaterialParameterOverrideTypes()) {
+        // 함수 인스턴스에는 그 필드가 없다.
+        if (standIn_ != nullptr && type == material::MaterialParameterType::DynamicBool) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(MaterialParameterOverrideField(type)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> MaterialInstanceEditing::RemoveUnknownOverrides() noexcept {
     if (auto ready = BeginEdit(); !ready) {
         return ready;
@@ -1331,15 +1376,8 @@ Result<void> MaterialInstanceEditing::RemoveUnknownOverrides() noexcept {
     }
 
     Array<StringView> fields(allocator_);
-    for (const material::MaterialParameterType type : MaterialParameterOverrideTypes()) {
-        // 함수 인스턴스에는 그 필드가 없다.
-        if (standIn_ != nullptr && type == material::MaterialParameterType::DynamicBool) {
-            continue;
-        }
-
-        if (auto added = fields.TryPushBack(MaterialParameterOverrideField(type)); !added) {
-            return added;
-        }
+    if (auto listed = ListOverrideFields(fields); !listed) {
+        return listed;
     }
 
     const auto body = Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
