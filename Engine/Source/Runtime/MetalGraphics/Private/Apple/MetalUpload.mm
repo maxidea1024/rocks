@@ -129,7 +129,7 @@ Result<void> MetalDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
     op.buffer = space.Value().buffer;
     op.bufferOffset = start;
     op.bytesPerRow = shape.rowBytes;
-    op.bytesPerImage = 0;
+    op.bytesPerImage = BytesPerImageOf(*record, shape.rowBytes * shape.blockRows);
     op.texture = record->texture.Get();
     // 3D의 layer는 깊이 면이고, 나머지 차원은 배열 slice다.
     const bool volume = record->dimension == TextureDimension::Texture3D;
@@ -843,6 +843,7 @@ Result<ReadbackRequest> MetalDevice::RequestReadbackLocked(TextureHandle target,
     op.kind = UploadOp::Kind::TextureToBuffer;
     op.buffer = readback.staging.Get();
     op.bytesPerRow = rowBytes;
+    op.bytesPerImage = BytesPerImageOf(*record, bytes);
     op.texture = record->texture.Get();
     op.slice = volume ? 0u : layer;
     op.level = mipLevel;

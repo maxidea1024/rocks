@@ -237,6 +237,8 @@ struct RenderMaterial {
     // 쿠킹 데이터 전체를 검증했는가다. 값 갱신은 파라미터 테이블만 다시 본다(artifacts·
     // formatArtifacts와 수는 추가 때 값 그대로다).
     bool cookedDataValid = false;
+    // DropContent가 내용을 놓았다. 다음 Replace까지 값 갱신을 받지 않고 지나간다.
+    bool contentDropped = false;
 };
 
 // 텍스처 매개변수 하나를 다른 텍스처로 바꾸는 값이다(EvaluateConstants — 크기는 쿠킹 mip 0).
@@ -305,7 +307,8 @@ public:
     // 파라미터·텍스처·profile·SVT를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
     // InvalidArgument(textures 수가 referencedTextureCount와,
     // profile·sparseVolumeTextures 수가 추가 때의 수와 다름), NotFound(살아 있지 않은
-    // profile·override·SVT), 할당 실패(머티리얼은 그대로).
+    // profile·override·SVT), 할당 실패(머티리얼은 그대로). DropContent가 내용을 놓은 머티리얼은
+    // 비교할 값이 없으므로 아무것도 바꾸지 않고 성공한다(실패는 그때 한 번 알렸다).
     Result<void> Update(const RenderMaterialUpdate& update) noexcept;
 
     // 머티리얼을 지우고 잡은 profile 사용자를 놓는다. 오류: StaleHandle(살아 있지 않은 id),

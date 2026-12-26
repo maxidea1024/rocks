@@ -1060,7 +1060,9 @@ bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDes
                             left.capturePosition.z == right.capturePosition.z)) &&
            left.realTimeCapture == right.realTimeCapture &&
            left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
-           left.cubemap == right.cubemap && left.sourceCubemapAngle == right.sourceCubemapAngle &&
+           left.cubemap == right.cubemap &&
+           left.cubemapContentRevision == right.cubemapContentRevision &&
+           left.sourceCubemapAngle == right.sourceCubemapAngle &&
            (!sceneViews || (left.skyDistanceThreshold == right.skyDistanceThreshold &&
                             left.captureRevision == right.captureRevision));
 }
@@ -2504,7 +2506,8 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
         // Polyte 메시 대신 editorTerrain의 component를 고른다.
         editorPickRows_.Clear();
         for (const uint32 row : result.visibleRows) {
-            if ((scene.Flags(row) & (RenderInstanceEditorUnpickable | RenderInstancePolyteOnly)) == 0) {
+            if ((scene.Flags(row) & (RenderInstanceEditorUnpickable | RenderInstancePolyteOnly)) ==
+                0) {
                 if (auto pushed = editorPickRows_.TryPushBack(row); !pushed) {
                     return pushed;
                 }
@@ -2644,6 +2647,7 @@ Result<void> Renderer::BuildRectLightAtlas(const RenderScene& scene) noexcept {
         source.height = desc.rectSourceTextureSize[1];
         source.mips = desc.rectSourceTextureMips;
         source.swizzle = desc.rectSourceTextureSwizzle;
+        source.contentRevision = desc.rectSourceTextureRevision;
         for (uint32 channel = 0; channel < 4; ++channel) {
             source.scaleOffset[channel] = desc.rectSourceTextureScaleOffset[channel];
         }

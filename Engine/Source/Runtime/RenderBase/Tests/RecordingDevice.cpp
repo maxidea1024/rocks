@@ -244,6 +244,14 @@ StagingStats RecordingDevice::StagingStatistics() const noexcept {
     return staging_.Stats();
 }
 
+uint64 RecordingDevice::ReadbackBytes(TextureHandle target, uint32 mipLevel) const noexcept {
+    const TextureState* state = textures_.Find(target.slot);
+    return state == nullptr
+               ? 0
+               : PixelFormatImageBytes(state->format, MipExtent(state->width, mipLevel),
+                                       MipExtent(state->height, mipLevel));
+}
+
 Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target, uint32 mipLevel,
                                                          uint32 layer) noexcept {
     auto owner = ownership_.Check();
@@ -268,7 +276,7 @@ Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target, u
     staging_.AssignPending(value);
     Readback readback;
     readback.fenceValue = value;
-    readback.bytes = 16;
+    readback.bytes = ReadbackBytes(target, mipLevel);
     auto added = readbacks_.TryAdd(readback);
     if (!added) {
         return Result<ReadbackRequest>::Failure(added.Error());
@@ -289,6 +297,10 @@ Result<bool> RecordingDevice::TryReadback(ReadbackHandle readback, Span<uint8> o
 
     if (out.Size() != record->bytes) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (readbackWaitError_ != ErrorCode::None) {
+        return Result<bool>::Failure(readbackWaitError_);
     }
 
     auto complete = timeline_.IsComplete(timeline_.Point(record->fenceValue));

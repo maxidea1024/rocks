@@ -381,6 +381,7 @@ void RenderMaterialTable::DropContent(RenderMaterialId id) noexcept {
     material.textureReferences.Clear();
     material.referencedTextureCount = 0;
     material.cookedDataValid = false;
+    material.contentDropped = true;
     Evaluate(id.slot.index, EvaluateCause::Context);
 }
 
@@ -390,6 +391,10 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     }
 
     RenderMaterial& material = materials_[update.id.slot.index];
+    if (material.contentDropped) {
+        return Result<void>::Success();
+    }
+
     if (update.parameters.Size() != material.parameters.Size() ||
         update.textures.Size() != material.referencedTextureCount ||
         update.textureExtents.Size() != update.textures.Size() ||
@@ -699,6 +704,7 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
     material.parameterCollectionCount = desc.parameterCollectionCount;
     material.textureContentRevision = desc.textureContentRevision;
     material.cookedDataValid = false;
+    material.contentDropped = false;
     return Result<void>::Success();
 }
 

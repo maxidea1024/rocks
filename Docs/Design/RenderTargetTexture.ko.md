@@ -187,10 +187,12 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 **쓰기의 끝.** 쓴 쪽은 어느 길이든 게임 lane에서 `FinishRenderTargetWrite(id, mip 상태)`를 부른다. mip 상태는 "다시 만든다"(기본)와 "이미 만들었다"(mip을 스스로 만드는 Plume)다. 하는 일은 둘이다.
 
-1. 내용 번호를 올린다(`TextureRenderInfo::contentRevision`). 캐시 하나에서 하나씩 오르는 번호이고 새 판으로 바뀌어도 이어진다. 장면 연결이 packet을 만들 때, 이 대상을 읽는 에셋 머티리얼과 런타임 머티리얼의 `textureContentRevision`에 읽는 대상의 번호 가운데 가장 큰 것을 더해 값 교체로 싣는다. 받아들여지지 않은 packet의 번호는 다음 packet이 다시 싣는다. 바뀐 내용이 없는 프레임에는 머티리얼을 훑지 않고, 있어도 render target을 읽는 머티리얼만 본다.
+1. 내용 번호를 올린다(`TextureRenderInfo::contentRevision`). 캐시 하나에서 하나씩 오르는 번호이고 새 판으로 바뀌어도 이어진다. 장면 연결이 packet을 만들 때, 이 대상을 읽는 에셋 머티리얼과 런타임 머티리얼의 `textureContentRevision`에 읽는 대상의 번호 가운데 가장 큰 것을 더해 값 교체로 싣는다. 받아들여지지 않은 packet의 번호는 다음 packet이 다시 싣는다. 바뀐 내용이 없는 프레임에는 머티리얼을 훑지 않고, 있어도 render target을 읽는 머티리얼만 본다. 정수 형식은 빈 텍스처로 보이므로 세지 않는다.
+   광원이 읽는 것도 같다. rect light의 소스 텍스처, sky light와 반사 capture의 지정 cube는 desc에 번호를 싣고(`rectSourceTextureRevision`, `cubemapContentRevision`), 번호가 바뀌면 렌더러가 atlas를 다시 채우거나 다시 찍는다. UE는 이 cube에 render target을 받지 않지만 Rocks는 차원이 같으면 받으므로 갱신도 한다.
+   잔디 맵은 따라가지 않는다. 지형 머티리얼이 읽는 render target이 바뀌어도 이미 만든 잔디 맵은 그대로이고, `terrain.grass.map.rebuild`로 다시 만든다(UE도 잔디 맵을 다시 만들지 않는다).
 2. `autoGenerateMips`이고 "다시 만든다"면 mip 요청을 다음 packet에 싣는다(5.4절).
 
-**순서.** lane 작업은 부른 순서대로 돌고, 그래프의 쓰기는 그 프레임의 packet 안에서 돈다. 그래서 packet보다 먼저 올린 작업은 그 프레임의 그래프 쓰기를 보지 못한다. `ReadRenderTarget`은 바로 올리지 않고 요청을 쌓아 두며, 장면 연결이 그 틱의 `SubmitFrame` 뒤에(`Commit`) 올린다. packet을 내지 않는 호스트에서는 요청한 뒤 두 번째 캐시 `Update`가 올린다. handle을 놓기 전에는 그 텍스처의 요청을 먼저 올린다.
+**순서.** lane 작업은 부른 순서대로 돌고, 그래프의 쓰기는 그 프레임의 packet 안에서 돈다. 그래서 packet보다 먼저 올린 작업은 그 프레임의 그래프 쓰기를 보지 못한다. `ReadRenderTarget`은 바로 올리지 않고 요청을 쌓아 두며, 장면 연결이 그 틱의 `SubmitFrame` 뒤에(`Commit`) 올린다. packet이 거부되면 올리지 않는다. 그 packet의 쓰기는 다음 packet이 다시 싣기 때문이다. packet을 내지 않는 호스트에서는(거부가 이어질 때도) 요청한 뒤 두 번째 캐시 `Update`가 올린다. handle을 놓기 전에는 그 텍스처의 요청을 먼저 올린다.
 
 **장치를 잃으면** 기다리던 쓰기와 읽기는 장치가 준 오류로 끝나고 내용은 사라진다. 자원을 다시 만드는 길은 지금 엔진에 없다.
 
@@ -215,7 +217,7 @@ mip은 그래프 pass `AddGenerateMipsPass`가 만든다. 지금은 이런 pass�
 - 층은 배열의 층, cube의 면, volume의 깊이 한 장이다. 모든 백엔드가 volume도 한 장만 준다. 전체를 읽으려면 층마다 요청한다. 기록(sim cache)처럼 한 번에 읽는 요청은 쓰는 곳이 생길 때 더한다.
 - 장치 함수는 `Device::RequestReadback(대상, mip, 층)`이다. 결과는 그 mip의 폭과 높이에 형식의 texel 크기를 곱한 byte이고 행 사이에 빈 곳이 없다.
 - `RenderLane::RequestReadback(텍스처, 표시, mip, 층)`의 요청은 `CancelReadback(번호)`로 놓는다. 캐시의 요청은 `CancelRenderTargetRead(번호)`다. 끝나기 전에 놓으면 끝나는 대로 버린다. 요청한 저장소나 연결이 없어지면 남은 요청을 모두 놓는다. 종료한 뒤에는 어느 요청이든 `ShuttingDown`이다.
-- 아직 끝나지 않은 요청은 `NotReady`, 읽지 못한 요청은 그 오류를 한 번 준다(장치 손실은 `Destroyed`). 가져간 요청은 지워진다.
+- 아직 끝나지 않은 요청은 `NotReady`, 읽지 못한 요청은 그 오류를 한 번 준다(장치 손실은 `Destroyed`). 가져간 요청은 지워진다. 결과의 크기가 이미지와 다르면 `CorruptData`다. lane이 메모리가 모자라 통지를 버렸으면, 온 결과는 직접 가져오고 결과가 없는 요청은 `OutOfMemory`로 끝낸다. 기다리는 요청이 영원히 남지 않는다.
 - 요청 줄은 `RenderTargetReadQueue`다. 실행 중 render target(6장)도 같은 클래스를 쓴다. lane 통지는 `RenderTargetReadbackTag`로 가린다. 에디터의 picking 결과와 섞이지 않는다.
 - 변환 함수 `RenderTargetToLinear`가 형식마다 `LinearColor` 배열로 푼다. sRGB는 선형으로 푼다. 없는 채널은 셰이더가 읽는 값과 같이 G와 B가 0, 알파가 1이다. 정수 형식은 받지 않고 원래 byte를 쓰게 한다.
 
@@ -292,3 +294,4 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 개정 7(2026-12-26): RT2의 나머지를 썼다. 머티리얼 쿠킹은 render target을 차원이 같은 텍스처로 받고, sRGB와 주소는 필드에서 읽는다(`ReadRenderTargetAddress` — 에디터 객체의 `platformData.sampler`는 기본값이다). 정수 형식은 `MaterialTextureFacts::integerFormat`으로 번역이 거절하고, 쿠킹 뒤에 형식이 바뀐 경우는 `ReadsAsFloat`로 렌더 캐시가 빈 텍스처와 Error로 막는다. 텍스처 편집기와 미리 보기 그림이 네 타입을 받는다. 미리 보기 그림에 크기 글을 넣지 않기로 했다(UE도 없다). 굽는 쪽의 이유(IGN034 5)를 더했다. GLES의 float 렌더 타깃은 ES 3.2 core라 확인할 것이 없다.
 - 개정 8(2026-12-26): RT2 리뷰 반영과 RT3의 장치 계층. 정수 형식의 clear를 백엔드의 float → 정수 바꾸기에 맡기면 범위 밖의 값과 NaN이 백엔드마다 달라 `ResolveClearColor`를 두었다. 실행 중 모양만 실패했는데 `refreshFailed`가 참이라 지형 풀이 멈추던 것과, 저장이 실패한 뒤에 만든 판이 `refreshing`이 아니던 것을 고쳤다(5.2절 6). 샘플러를 장치에 넘기지 못하면 다음 갱신에 다시 한다. 정수 형식의 텍스처를 알리는 Error는 그 형식인 동안 머티리얼의 칸마다 하나다. 편집기의 미리보기가 정수 cube를 면이 층인 2D 배열 view로 보인다. 메모리 경고 줄은 함께 쓸 수 없는 설정에서도 크기를 보인다. 장치의 `UpdateTextureRegion`과 `RequestReadback`이 render target의 mip과 층을 받고, lane의 읽기를 취소할 수 있다.
 - 개정 9(2026-12-26): RT3의 나머지를 썼다. 올리기, 지우기, 쓰기의 끝(내용 번호), 읽어 오기(`RenderTargetReadQueue`), `RenderTargetToLinear`다. packet이 없는 틱의 읽기는 연결이 아니라 캐시의 `Update`가 올린다(연결이 없는 호스트에서도 된다). 머티리얼이 읽는 render target을 그래프에 선언하는 일을 RT6에서 RT4로 옮겼다: mip pass와 Plume의 async compute 쓰기가 같은 프레임에 읽히려면 먼저 있어야 한다.
+- 개정 10(2026-12-26): RT3 리뷰 반영. 크래시와 수명 결함은 없었다. 내용 번호가 광원의 텍스처(rect light 소스, sky light와 반사 capture의 지정 cube)에도 닿게 했다. 잔디 맵은 따라가지 않는다고 적었다. 거부된 packet은 읽기를 올리지 않고, 버린 통지와 크기가 다른 결과도 요청을 끝낸다(5.5절). 교체에 실패해 내용을 놓은 머티리얼은 값 갱신을 조용히 지나친다(프레임마다 Error를 남기던 것). 장치: Vulkan의 staging 올리기가 다른 백엔드처럼 render target과 깊이를 거절하고, GLES의 읽기가 기록 중을 먼저 본다. Metal의 volume·배열 복사에 이미지 간격을 준다(Mac에서 확인하지 않았다).

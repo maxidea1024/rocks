@@ -2366,7 +2366,32 @@ RenderSceneLightTextureWant RenderSceneLightTextureOf(const RenderLightRead& rea
 
 } // namespace
 
+void RenderSceneSubsystem::NoteLightTextureContent() noexcept {
+    const uint64 epoch = connection_->TextureContentEpoch();
+    if (epoch == lightContentEpoch_) {
+        return;
+    }
+
+    lightContentEpoch_ = epoch;
+    // Profile 자리는 TextureLightProfile만 받으므로 render target이 없다.
+    for (Light& light : lights_) {
+        const LightTextureUse& use = light.textures[static_cast<usize>(LightTextureSlot::Primary)];
+        TextureRenderInfo info;
+        if (!light.live || !use.used || !connection_->FindTexture(use.texture, info) ||
+            info.contentRevision == use.contentRevision) {
+            continue;
+        }
+
+        if (light.role == static_cast<uint8>(RenderLightRole::Sky)) {
+            skyDirty_ = true;
+        } else {
+            light.valuesDirty = true;
+        }
+    }
+}
+
 void RenderSceneSubsystem::PrepareLightTextures() noexcept {
+    NoteLightTextureContent();
     for (Light& light : lights_) {
         const bool sky = light.role == static_cast<uint8>(RenderLightRole::Sky);
         const bool capture = light.role == static_cast<uint8>(RenderLightRole::ReflectionCapture);
@@ -2586,6 +2611,7 @@ RenderSceneSubsystem::LightTextureState RenderSceneSubsystem::ResolveLightTextur
     // GPU mip i는 논리 mip baseMip + i다(렌더러 import 선언 — 30.3절 RS7b5b, 위에서 mips >
     // baseMip).
     outMips = info.mips - info.baseMip;
+    use.contentRevision = info.contentRevision;
     if (outInfo != nullptr) {
         *outInfo = info;
     }
@@ -2729,6 +2755,8 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
 
         LightTextureUse& primary = light.textures[static_cast<usize>(LightTextureSlot::Primary)];
         primary.inFlight = cubemap == LightTextureState::Ready ? primary.texture : AssetId{};
+        desc.cubemapContentRevision =
+            cubemap == LightTextureState::Ready ? primary.contentRevision : 0;
         primary.hasInFlight = true;
         const render::RenderReflectionCaptureId id{light.id.slot};
         if (needsAdd) {
@@ -3025,6 +3053,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                 continue;
             }
 
+            if (texture == LightTextureState::Ready) {
+                desc.rectSourceTextureRevision = info.contentRevision;
+            }
+
             // 쓸 수 있는 profile이면 그 밝기로 색을 다시 읽는다(UE ComputeLightBrightness).
             if (profile == LightTextureState::Ready) {
                 const RenderLightRead profiled = ReadRenderLight(
@@ -3117,6 +3149,11 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                 sky.captureRevision = skyCaptureRevision_;
                 cubemap = ResolveLightTexture(*active, LightTextureSlot::Primary, read, sky.cubemap,
                                               sky.cubemapMips);
+                sky.cubemapContentRevision =
+                    cubemap == LightTextureState::Ready
+                        ? active->textures[static_cast<usize>(LightTextureSlot::Primary)]
+                              .contentRevision
+                        : 0;
             }
         }
 

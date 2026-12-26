@@ -486,6 +486,8 @@ private:
         AssetId sent{};
         AssetId inFlight{};
         bool hasInFlight = false;
+        // 마지막으로 desc에 실은 내용의 번호다(TextureRenderInfo::contentRevision).
+        uint64 contentRevision = 0;
     };
 
     // 광원 함수 머티리얼의 사용 상태다(Renderer 32.14.7절 RS9e4 — 텍스처 자리와 같은 수명 규칙).
@@ -587,6 +589,8 @@ private:
                                                  render::SceneChangeList& out) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
+    // 광원과 capture가 읽는 render target의 내용이 바뀌었으면 그 값을 다시 보내게 한다.
+    void NoteLightTextureContent() noexcept;
     // 이종 볼륨마다 머티리얼의 첫 SVT를 잡고, 컴포넌트에 SVT·프레임 배치를 넣고, 스트리밍을
     // 요청한다(Renderer 47.5g절 6 — UE TickComponent).
     void PrepareSparseVolumes() noexcept;
@@ -921,6 +925,8 @@ private:
     // 렌더러에 보낸 장면 sky의 지정 cube(사용자 하나)와 이번 packet에 실은 것이다(30.3절 RS7b5a).
     AssetId skyCubemapSent_{};
     AssetId skyCubemapInFlight_{};
+    // 광원 텍스처의 내용을 마지막으로 살핀 번호다(RenderSceneConnection::TextureContentEpoch).
+    uint64 lightContentEpoch_ = 0;
     // 이번 BuildChanges의 적재 중 지정 cube 수다(pendingLoads에 더한다).
     uint32 pendingTextures_ = 0;
     // 이번 BuildChanges가 컴포넌트를 읽지 못해 옛 값으로 남은 광원 수다.

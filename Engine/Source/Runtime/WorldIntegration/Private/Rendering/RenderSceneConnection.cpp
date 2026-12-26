@@ -452,6 +452,10 @@ bool RenderSceneConnection::FindTexture(AssetId texture, TextureRenderInfo& out)
     return resources_.FindTexture(texture, out);
 }
 
+uint64 RenderSceneConnection::TextureContentEpoch() const noexcept {
+    return resources_.TextureContentEpoch();
+}
+
 Result<render::RenderHandle>
 RenderSceneConnection::CreateLaneTexture(const graphics::TextureDesc& desc,
                                          Span<const uint8> pixels) noexcept {
@@ -2060,7 +2064,9 @@ uint64 RenderSceneConnection::TextureContentOf(const MaterialRenderInfo& info,
     readsRenderTarget = false;
     for (const AssetId texture : info.textureAssets) {
         TextureRenderInfo shown;
-        if (!texture.IsNull() && resources_.FindTexture(texture, shown) && shown.isRenderTarget) {
+        // 정수 형식은 빈 텍스처로 보이므로 내용이 바뀌어도 머티리얼은 그대로다.
+        if (!texture.IsNull() && resources_.FindTexture(texture, shown) && shown.isRenderTarget &&
+            ReadsAsFloat(shown)) {
             readsRenderTarget = true;
             newest = shown.contentRevision > newest ? shown.contentRevision : newest;
         }
@@ -2112,8 +2118,12 @@ bool RenderSceneConnection::IsMaterialSendable(const SceneMaterialRef& material)
 void RenderSceneConnection::Commit(bool accepted) noexcept {
     buildOpen_ = false;
     // 이 틱의 packet이 lane에 있다. 이제 읽기를 올려야 그 packet의 그래프가 쓴 내용까지 읽는다.
-    // 아래 마커보다 먼저라 옛 판을 읽는 요청도 그 텍스처를 놓기 전에 돈다.
-    resources_.PostTextureReads();
+    // 아래 마커보다 먼저라 옛 판을 읽는 요청도 그 텍스처를 놓기 전에 돈다. 거부된 packet의 쓰기는
+    // 다음 packet이 다시 싣는다. 그때까지 읽기도 기다린다(자원의 Update가 한 프레임 뒤에는 올린다).
+    if (accepted) {
+        resources_.PostTextureReads();
+    }
+
     if (accepted && contentEpochCarried_) {
         contentEpochSent_ = contentEpochInFlight_;
     }

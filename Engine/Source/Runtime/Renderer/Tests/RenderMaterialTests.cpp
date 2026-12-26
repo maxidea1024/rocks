@@ -1650,8 +1650,20 @@ TEST(RenderMaterial_ReplaceKeepsIdAndUsers) {
     CHECK(row->artifacts.IsEmpty() && row->parameters.IsEmpty() && row->textures.IsEmpty());
     CHECK(bench.materials.UserCount(Material(0)) == users);
     bench.materials.DropContent(Material(5));
+    // 내용이 없는 동안의 값 갱신은 오류 없이 지나간다. 프레임마다 오류를 남기지 않는다.
+    render::RenderMaterialUpdate late;
+    late.id = Material(0);
+    late.parameters = second.parameters.View();
+    late.textures = second.textures.View();
+    late.textureExtents = second.textureExtents.View();
+    late.textureContentRevision = 9;
+    revision = row->revision;
+    CHECK(bench.materials.Update(late));
+    CHECK(row->revision == revision && row->reason == RenderMaterialReason::Failed);
     REQUIRE(bench.materials.Replace(Material(0), first.Desc()));
     CHECK(row->verdict == RenderMaterialVerdict::Draw && row->textures.IsEmpty());
+    // 다시 받으면 검사도 돌아온다(first에는 텍스처가 없다).
+    CHECK(bench.materials.Update(late).Error() == ErrorCode::InvalidArgument);
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(!bench.Batches(MeshPass::BasePass).IsEmpty());
 }

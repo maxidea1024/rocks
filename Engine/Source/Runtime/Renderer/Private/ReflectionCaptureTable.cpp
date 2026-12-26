@@ -23,6 +23,7 @@ bool SameCaptureContent(const RenderReflectionCaptureDesc& left,
 
     if (left.source == RenderReflectionCaptureSource::SpecifiedCubemap) {
         return left.cubemap == right.cubemap && left.cubemapMips == right.cubemapMips &&
+               left.cubemapContentRevision == right.cubemapContentRevision &&
                left.sourceCubemapAngle == right.sourceCubemapAngle;
     }
 

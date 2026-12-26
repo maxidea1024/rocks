@@ -79,7 +79,8 @@ public:
     // render target의 내용 번호 가운데 가장 큰 것이다(TextureRenderInfo::contentRevision). 앞
     // packet과 같으면 연결이 머티리얼을 훑지 않는다.
     virtual uint64 TextureContentEpoch() const noexcept = 0;
-    // 쌓인 render target 읽기를 lane에 올린다. 연결이 packet을 낸 뒤에 부른다.
+    // 쌓인 render target 읽기를 lane에 올린다. 연결이 packet을 낸 뒤에 부른다(거부된 packet은
+    // 빼고).
     virtual void PostTextureReads() noexcept = 0;
     // sparse volume texture(Renderer 48.9절 10 — SVT3b)다. NoteSparseVolumeTextureAddSent는 그
     // desc를 실은 추가를 BuildFrame이 packet에 넣었을 때(제출 전) 한 번,

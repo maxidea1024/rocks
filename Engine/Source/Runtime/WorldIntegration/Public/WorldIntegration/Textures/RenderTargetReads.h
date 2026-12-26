@@ -62,7 +62,8 @@ public:
     // 프레임에서도 요청이 남지 않는다.
     void AdvanceFrame() noexcept;
 
-    // 이 줄의 ReadbackReady 통지로 결과를 받는다. 다른 통지는 무시한다.
+    // 이 줄의 ReadbackReady 통지로 결과를 받는다. 다른 통지는 무시한다. lane이 통지를 버렸으면 온
+    // 결과를 직접 가져오고, 결과가 없는 요청은 OutOfMemory로 끝낸다.
     void HandleNotices(Span<const render::RenderNotice> notices) noexcept;
 
     // 결과를 가져간다. 성공하거나 실패로 끝난 요청은 한 번 가져가면 지워진다. 오류: 아직 끝나지
@@ -103,10 +104,14 @@ private:
     };
 
     void Post(Entry& entry) noexcept;
+    // lane이 준 결과로 요청을 끝낸다. 크기가 다르면 CorruptData다.
+    static void Receive(Entry& entry, Result<render::RenderBlob>&& pixels) noexcept;
 
     render::RenderLane& lane_;
     Array<Entry> entries_;
     uint64 nextNumber_ = 1;
+    // 마지막으로 본 RenderNotices::Dropped다.
+    uint64 noticesDropped_ = 0;
     bool shutDown_ = false;
 };
 

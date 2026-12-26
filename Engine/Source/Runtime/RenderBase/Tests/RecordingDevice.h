@@ -508,6 +508,11 @@ public:
         readbackError_ = error;
     }
 
+    // None이 아니면 TryReadback이 이 오류로 실패한다(GPU를 기다리는 동안의 장치 손실).
+    void SetReadbackWaitError(ErrorCode error) noexcept {
+        readbackWaitError_ = error;
+    }
+
     graphics::GpuFencePoint LastSubmittedFence(
         graphics::QueueKind queue = graphics::QueueKind::Graphics) const noexcept override;
     Result<void> QueueWait(graphics::QueueKind queue,
@@ -704,6 +709,9 @@ private:
         graphics::QueueKind queue = graphics::QueueKind::Graphics;
         uint64 value = 0;
     };
+
+    // 텍스처의 mip 이미지 한 장의 byte다(실제 장치의 readback 크기).
+    uint64 ReadbackBytes(graphics::TextureHandle target, uint32 mipLevel) const noexcept;
 
     struct Readback {
         uint64 fenceValue = 0;
@@ -963,6 +971,7 @@ private:
     graphics::StagingPool staging_;
     uint8 readbackFill_ = 0;
     ErrorCode readbackError_ = ErrorCode::None;
+    ErrorCode readbackWaitError_ = ErrorCode::None;
     graphics::ClearColor lastClear_{};
     ErrorCode clearRenderTextureError_ = ErrorCode::None;
     graphics::SamplerDesc lastSampler_{};

@@ -316,13 +316,13 @@ Result<ReadbackRequest> GlesDevice::RequestReadback(TextureHandle target, uint32
         return Result<ReadbackRequest>::Failure(owner.Error());
     }
 
+    if (recording_) {
+        return Result<ReadbackRequest>::Failure(ErrorCode::Busy);
+    }
+
     const TextureRecord* record = textures_.Find(target.slot);
     if (record == nullptr) {
         return Result<ReadbackRequest>::Failure(ErrorCode::StaleHandle);
-    }
-
-    if (recording_) {
-        return Result<ReadbackRequest>::Failure(ErrorCode::Busy);
     }
 
     const bool volume = record->dimension == TextureDimension::Texture3D;

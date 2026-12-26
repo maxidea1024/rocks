@@ -199,6 +199,9 @@ public:
     Result<void> UseTexture(AssetId texture) noexcept;
     void UnuseTexture(AssetId texture) noexcept;
     bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept;
+    // render target의 내용 번호 가운데 가장 큰 것이다(TextureRenderInfo::contentRevision). 앞 값과
+    // 같으면 바뀐 내용이 없다.
+    uint64 TextureContentEpoch() const noexcept;
 
     // --- sparse volume texture(Renderer 48.9절 10 — SVT3b, 소비자가 쓴다 — 사용자 수) ---
     // 머티리얼이 참조하는 SVT의 사용자는 연결이 스스로 잡고 놓는다(MaterialSystem 6.14절 8항).

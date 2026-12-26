@@ -186,7 +186,25 @@ TEST(WorldIntegration_RenderSceneTextureContentRuntimeSlot) {
     rig.connection->UnuseMaterial(runtime.Value());
 }
 
-// 읽기는 packet마다 Commit에서 오른다(거부된 packet도 같다).
+// 정수 형식은 빈 텍스처로 보이므로 그 쓰기는 머티리얼을 다시 싣지 않는다.
+TEST(WorldIntegration_RenderSceneTextureContentIgnoresIntegers) {
+    ContentRig bench;
+    REQUIRE(bench.ready);
+    SceneRig& rig = bench.rig;
+    rig.resources.Ensure(FirstTexture).textureFormat = graphics::PixelFormat::R32Uint;
+    auto used = rig.connection->UseMaterial(ParentAsset);
+    REQUIRE(used);
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    rig.resources.FinishWrite(FirstTexture);
+    REQUIRE(rig.Frame(frame));
+    CHECK(bench.Updates(frame) == 0);
+    rig.connection->Commit(true);
+    rig.connection->UnuseMaterial(ParentAsset);
+}
+
+// 읽기는 받아들여진 packet의 Commit에서 오른다. 거부된 packet의 쓰기는 다음 packet이 다시 싣는다.
 TEST(WorldIntegration_RenderScenePostsTextureReadsOnCommit) {
     ContentRig bench;
     REQUIRE(bench.ready);
@@ -196,10 +214,10 @@ TEST(WorldIntegration_RenderScenePostsTextureReadsOnCommit) {
     REQUIRE(rig.Frame(frame));
     CHECK(rig.resources.textureReadPosts == before);
     rig.connection->Commit(false);
-    CHECK(rig.resources.textureReadPosts == before + 1);
+    CHECK(rig.resources.textureReadPosts == before);
     REQUIRE(rig.Frame(frame));
     rig.connection->Commit(true);
-    CHECK(rig.resources.textureReadPosts == before + 2);
+    CHECK(rig.resources.textureReadPosts == before + 1);
 }
 
 } // namespace render_scene_texture_content_tests_file

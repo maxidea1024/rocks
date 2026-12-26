@@ -43,6 +43,9 @@ struct RectLightAtlasSource {
     uint32 mips = 0;
     graphics::ChannelSwizzle swizzle;
     float scaleOffset[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+    // 텍스처 내용의 번호다(RenderLightDesc::rectSourceTextureRevision). 슬롯을 나누는 기준은
+    // 아니고, 달라지면 배치가 달라진 것으로 보아 atlas를 다시 채운다.
+    uint64 contentRevision = 0;
 };
 
 // 배치된 슬롯이다: 원천, atlas 안 원점·크기(px — mip 0), 최대 mip이다.

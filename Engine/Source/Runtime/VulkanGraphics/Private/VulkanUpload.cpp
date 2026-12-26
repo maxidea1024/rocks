@@ -593,8 +593,9 @@ Result<void> VulkanDevice::UploadTextureFromStaging(TextureHandle handle, uint32
     }
 
     const uint64 bytes = mipLevel < record->mipLevels ? MipBytes(*record, mipLevel) : 0u;
-    if (record->isView || mipLevel >= record->mipLevels || bytes == 0 ||
-        offset > memory.Value().size || bytes > memory.Value().size - offset) {
+    if (record->isView || record->renderTarget || record->depthTarget ||
+        mipLevel >= record->mipLevels || bytes == 0 || offset > memory.Value().size ||
+        bytes > memory.Value().size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

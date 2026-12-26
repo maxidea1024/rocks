@@ -91,20 +91,51 @@ void RenderTargetReadQueue::HandleNotices(Span<const render::RenderNotice> notic
                 continue;
             }
 
-            entry.error = notice.error;
             if (notice.error == ErrorCode::None) {
-                auto pixels = lane_.TakeReadback(entry.readback);
-                if (pixels) {
-                    entry.result.pixels = Move(pixels.Value());
-                } else {
-                    entry.error = pixels.Error();
-                }
+                Receive(entry, lane_.TakeReadback(entry.readback));
+            } else {
+                entry.error = notice.error;
+                entry.state = State::Failed;
             }
 
-            entry.state = entry.error == ErrorCode::None ? State::Done : State::Failed;
             break;
         }
     }
+
+    // 버린 통지에 이 줄의 결과가 있었을 수 있다. 결과가 왔는지는 lane에 물어야 안다. 결과가 없으면
+    // 실패가 버려진 것인지 아직 오지 않은 것인지 알 수 없으므로 기다리지 않고 실패로 끝낸다.
+    const uint64 dropped = lane_.Notices().Dropped();
+    if (dropped == noticesDropped_) {
+        return;
+    }
+
+    noticesDropped_ = dropped;
+    for (Entry& entry : entries_) {
+        if (entry.state != State::Posted) {
+            continue;
+        }
+
+        if (auto pixels = lane_.TakeReadback(entry.readback); pixels) {
+            Receive(entry, Move(pixels));
+        } else {
+            lane_.CancelReadback(entry.readback);
+            entry.error = ErrorCode::OutOfMemory;
+            entry.state = State::Failed;
+        }
+    }
+}
+
+void RenderTargetReadQueue::Receive(Entry& entry, Result<render::RenderBlob>&& pixels) noexcept {
+    if (!pixels) {
+        entry.error = pixels.Error();
+    } else if (pixels.Value().Size() !=
+               static_cast<uint64>(entry.result.rowBytes) * entry.result.height) {
+        entry.error = ErrorCode::CorruptData;
+    } else {
+        entry.result.pixels = Move(pixels.Value());
+    }
+
+    entry.state = entry.error == ErrorCode::None ? State::Done : State::Failed;
 }
 
 Result<RenderTargetRead> RenderTargetReadQueue::Take(uint64 number) noexcept {

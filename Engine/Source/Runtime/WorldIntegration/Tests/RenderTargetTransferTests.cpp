@@ -2,6 +2,8 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <RenderBase/RenderTargetResource.h>
+#include <TestSupport/NFailAllocator.h>
 #include <Texture/RenderTargetTexture.h>
 #include <WorldIntegration/Textures/RenderTargetReads.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
@@ -351,6 +353,179 @@ TEST(WorldIntegration_RenderTargetReadQueueImages) {
     CHECK(reads.Count() == accepted - 1);
     reads.Shutdown();
     CHECK(reads.Count() == 0);
+}
+
+// 읽을 render target 하나와 lane이다. lane의 할당은 gate를 지난다.
+struct ReadLaneRig {
+    explicit ReadLaneRig(Allocator& system) noexcept
+        : gate(system), device(system), lane(gate, device), reads(system, lane) {
+        render::RenderLaneConfig config;
+        config.mode = render::RenderLaneMode::Inline;
+        config.hangTimeoutMs = 0;
+        desc.width = Width;
+        desc.height = Height;
+        desc.format = graphics::PixelFormat::R32Float;
+        desc.usage = graphics::TextureUsage::RenderTarget;
+        if (!lane.Start(config)) {
+            return;
+        }
+
+        auto reserved = lane.ReserveHandle(render::RenderResourceKind::Texture);
+        render::RenderTargetCreation creation;
+        creation.handle = reserved ? reserved.Value() : render::RenderHandle{};
+        creation.desc = desc;
+        texture = creation.handle;
+        ready = reserved.IsOk() &&
+                lane.PostResource(Move(creation), &render::CreateRenderTargetOnLane).IsOk() &&
+                Drain();
+    }
+
+    ~ReadLaneRig() noexcept {
+        reads.Shutdown();
+        CHECK(lane.Shutdown());
+        CHECK(device.LiveReadbacks() == 0);
+    }
+
+    bool Drain() noexcept {
+        return lane.Drain(render::RenderDrainReason::Test).IsOk();
+    }
+
+    test::NFailAllocator gate;
+    RecordingDevice device;
+    render::RenderLane lane;
+    RenderTargetReadQueue reads;
+    graphics::TextureDesc desc;
+    render::RenderHandle texture;
+    bool ready = false;
+};
+
+// lane이 통지를 할당하지 못해 버려도 요청은 끝난다. 결과를 만드는 동안의 할당을 하나씩 실패시킨다.
+TEST(WorldIntegration_RenderTargetReadsEndWithoutNotices) {
+    SystemAllocator system;
+    constexpr uint32 ReadCount = 9;
+    constexpr uint64 MaxAttempts = 200;
+    bool lost = false;
+    bool finished = false;
+    for (uint64 attempt = 1; attempt <= MaxAttempts && !finished; ++attempt) {
+        ReadLaneRig rig(system);
+        REQUIRE(rig.ready);
+        rig.device.HoldCompletions(true);
+        uint64 numbers[ReadCount] = {};
+        for (uint64& number : numbers) {
+            auto requested = rig.reads.Request(rig.texture, rig.desc, 0, 0);
+            REQUIRE(requested);
+            number = requested.Value();
+        }
+
+        rig.reads.PostAll();
+        REQUIRE(rig.Drain());
+        rig.device.HoldCompletions(false);
+        rig.device.CompleteAll();
+        rig.gate.FailOnAttempt(attempt);
+        (void)rig.Drain();
+        finished = rig.gate.Attempts() < attempt;
+        rig.gate.DisableFailure();
+        REQUIRE(rig.Drain());
+        lost = lost || rig.lane.Notices().Dropped() != 0;
+        Array<render::RenderNotice> notices(system);
+        REQUIRE(rig.lane.Notices().TakeAll(notices));
+        rig.reads.HandleNotices(notices.View());
+        uint32 read = 0;
+        for (const uint64 number : numbers) {
+            auto taken = rig.reads.Take(number);
+            CHECK(taken || taken.Error() == ErrorCode::OutOfMemory);
+            read += taken ? 1u : 0u;
+        }
+
+        // 할당 하나가 실패하면 많아야 요청 하나를 잃는다.
+        CHECK(read + 1 >= ReadCount && (!finished || read == ReadCount));
+        CHECK(rig.reads.Count() == 0);
+    }
+
+    CHECK(lost && finished);
+}
+
+// 크기가 다른 결과는 주지 않는다. GPU를 기다리는 동안 장치를 잃으면 그 오류로 끝난다.
+TEST(WorldIntegration_RenderTargetReadsCheckResult) {
+    SystemAllocator system;
+    ReadLaneRig rig(system);
+    REQUIRE(rig.ready);
+    graphics::TextureDesc larger = rig.desc;
+    larger.height = Height * 2;
+    auto wrong = rig.reads.Request(rig.texture, larger, 0, 0);
+    auto right = rig.reads.Request(rig.texture, rig.desc, 0, 0);
+    REQUIRE(wrong && right);
+    rig.reads.PostAll();
+    REQUIRE(rig.Drain());
+    Array<render::RenderNotice> notices(system);
+    REQUIRE(rig.lane.Notices().TakeAll(notices));
+    rig.reads.HandleNotices(notices.View());
+    CHECK(rig.reads.Take(wrong.Value()).Error() == ErrorCode::CorruptData);
+    auto read = rig.reads.Take(right.Value());
+    REQUIRE(read);
+    CHECK(read.Value().pixels.Size() == Width * Height * PixelBytes);
+
+    rig.device.HoldCompletions(true);
+    auto waiting = rig.reads.Request(rig.texture, rig.desc, 0, 0);
+    REQUIRE(waiting);
+    rig.reads.PostAll();
+    REQUIRE(rig.Drain());
+    rig.device.SetReadbackWaitError(ErrorCode::Destroyed);
+    REQUIRE(rig.Drain());
+    notices.Clear();
+    REQUIRE(rig.lane.Notices().TakeAll(notices));
+    rig.reads.HandleNotices(notices.View());
+    CHECK(rig.reads.Take(waiting.Value()).Error() == ErrorCode::Destroyed);
+    rig.device.SetReadbackWaitError(ErrorCode::None);
+    rig.device.HoldCompletions(false);
+    rig.device.CompleteAll();
+}
+
+// 배열의 층, cube의 면, volume의 깊이 한 장을 읽는다. handle을 놓기 전에 올린 읽기는 그 텍스처를
+// 읽는다.
+TEST(WorldIntegration_RenderTargetReadsOfWholeImages) {
+    SystemAllocator system;
+    ReadLaneRig rig(system);
+    REQUIRE(rig.ready);
+    struct Row {
+        graphics::TextureDimension dimension;
+        uint32 depth;
+        uint32 arraySize;
+        uint32 layer;
+    };
+    const Row rows[] = {
+        {graphics::TextureDimension::Texture2DArray, 1, 3, 2},
+        {graphics::TextureDimension::TextureCube, 1, 1, 5},
+        {graphics::TextureDimension::Texture3D, 4, 1, 1},
+    };
+    for (const Row& row : rows) {
+        auto reserved = rig.lane.ReserveHandle(render::RenderResourceKind::Texture);
+        REQUIRE(reserved);
+        render::RenderTargetCreation creation;
+        creation.handle = reserved.Value();
+        creation.desc = rig.desc;
+        creation.desc.dimension = row.dimension;
+        creation.desc.width = Width;
+        creation.desc.height = Width;
+        creation.desc.depth = row.depth;
+        creation.desc.arraySize = row.arraySize;
+        creation.desc.mipLevels = 2;
+        const graphics::TextureDesc desc = creation.desc;
+        REQUIRE(rig.lane.PostResource(Move(creation), &render::CreateRenderTargetOnLane));
+        auto requested = rig.reads.Request(reserved.Value(), desc, 1, row.layer);
+        REQUIRE(requested);
+        rig.reads.PostReadsOf(reserved.Value());
+        REQUIRE(rig.lane.Retire(reserved.Value()));
+        REQUIRE(rig.Drain());
+        CHECK(rig.device.LastReadbackMip() == 1 && rig.device.LastReadbackLayer() == row.layer);
+        Array<render::RenderNotice> notices(system);
+        REQUIRE(rig.lane.Notices().TakeAll(notices));
+        rig.reads.HandleNotices(notices.View());
+        auto read = rig.reads.Take(requested.Value());
+        REQUIRE(read);
+        // 어느 차원이든 그 mip의 이미지 한 장이다.
+        CHECK(read.Value().pixels.Size() == (Width / 2) * (Width / 2) * PixelBytes);
+    }
 }
 
 } // namespace render_target_transfer_tests_file
