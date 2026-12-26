@@ -62,6 +62,27 @@ struct GrassCookScene {
         });
     }
 
+    // 저장된 그림에 충돌을 바꾸는 값을 더한다. 생성 키는 그대로다.
+    bool StoreCollision() noexcept {
+        Array<int16> offsets(TerrainAllocator());
+        if (!offsets.TryResize(static_cast<usize>(DataQuads + 1) * (DataQuads + 1))) {
+            return false;
+        }
+
+        offsets[0] = 16;
+        auto made = TerrainCollisionMap::TryCreate(DataQuads, Move(offsets),
+                                                   Array<uint8>(TerrainAllocator()),
+                                                   Array<AssetId>(TerrainAllocator()));
+        return made && made.Value() &&
+               cook.data.GetWorld()
+                   .With<TerrainComponent>(cook.data.components[0],
+                                           [&](TerrainComponent& value) noexcept {
+                                               value.EditData()->grass.collision =
+                                                   Move(made.Value());
+                                           })
+                   .IsOk();
+    }
+
     // 지형의 속성을 change로 바꾼다.
     template <class Function>
     bool ChangeTerrain(const Function& change) noexcept {
@@ -268,6 +289,41 @@ TEST(TerrainTools_GrassCookChecksBakedHeights) {
     REQUIRE(scene.cook.data.GetWorld().Shutdown());
 }
 
+// 머티리얼이 충돌을 바꾸지 않게 되었는데 앞의 머티리얼로 만든 충돌이 남아 있으면 거부한다. 충돌은
+// 서버에도 있으므로 화면 없는 대상도 같다. 서버에서 물리를 빼면 보지 않는다.
+TEST(TerrainTools_GrassCookRefusesLeftoverCollision) {
+    AssetEnv env;
+    Sources sources(env.allocator);
+    REQUIRE(GrassCookEnvironment(env, sources));
+    GrassCookScene scene(env, sources);
+    constexpr uint64 MissingId = 5499;
+    REQUIRE(scene.ready && scene.StoreMeadow() && scene.StoreCollision());
+    Array<uint8> out(TerrainAllocator());
+    CHECK(scene.Cook(out) == ErrorCode::None);
+    CHECK(scene.cook.data.logs.ToolErrors() == 0);
+    usize errors = 0;
+    const auto refuses = [&]() noexcept {
+        const bool isRefused = scene.Cook(out) == ErrorCode::NotReady && out.IsEmpty();
+        return isRefused && scene.cook.data.logs.ToolErrors() == ++errors;
+    };
+    for (const uint64 material : {uint64{0}, MissingId, CookGrassId}) {
+        REQUIRE(scene.UseMaterial(material));
+        CHECK(refuses());
+    }
+
+    REQUIRE(scene.UseMaterial(GrassMaterialId) && scene.KeepOnlyPhysicalMaterial(0));
+    CHECK(refuses());
+
+    scene.cook.profile.graphicsBackends.Clear();
+    CHECK(refuses());
+    REQUIRE(scene.UseMaterial(0));
+    CHECK(refuses());
+    REQUIRE(scene.ChangeTerrain(
+        [](TerrainProxy& proxy) noexcept { proxy.stripPhysicsWhenCookedServer = true; }));
+    CHECK(scene.Cook(out) == ErrorCode::None && out.IsEmpty());
+    REQUIRE(scene.cook.data.GetWorld().Shutdown());
+}
+
 // 의존을 열 수 없는 쿠킹은 머티리얼이 있을 때만 거부한다. grass가 없다고 짐작하지 않는다.
 TEST(TerrainTools_GrassCookNeedsDependencies) {
     AssetEnv env;
@@ -342,7 +398,16 @@ TEST(TerrainTools_GrassCookEmbeddedKeyFollowsFunctions) {
     const ContentHash first = keyOf();
     CHECK(!(first == plain) && keyOf() == first);
     REQUIRE(scene.grass.Touch<MaterialFunction>(GrassFunctionId));
-    CHECK(!(keyOf() == first));
+    const ContentHash second = keyOf();
+    CHECK(!(second == first));
+    // 색인에 없는 의존도 키에 든다. 나중에 머티리얼로 생기면 바깥 레벨을 다시 쿠킹한다.
+    constexpr uint64 LateId = 5596;
+    REQUIRE(level.dependencies.TryPushBack(
+        PackageDependencyEntry{FixedId(LateId), PackageDependencyKind::Hard, TypeId{}, false}));
+    const ContentHash missing = keyOf();
+    CHECK(!(missing == second));
+    REQUIRE(scene.grass.CreateGraph<Material>("/Game/Terrain/LateMaterial", LateId, "Material"));
+    CHECK(!(keyOf() == missing));
     REQUIRE(scene.cook.data.GetWorld().Shutdown());
 }
 

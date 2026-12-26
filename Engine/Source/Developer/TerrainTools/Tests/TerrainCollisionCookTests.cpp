@@ -748,7 +748,12 @@ TEST(TerrainTools_CookedCollisionEmbeddedKeyFollowsMaterials) {
     const ContentHash third = keyOf();
     CHECK(third != second);
     REQUIRE(scene.SaveGrassMaterial(CookIceId));
-    CHECK(keyOf() != third);
+    const ContentHash fourth = keyOf();
+    CHECK(fourth != third);
+    // 색인에 없는 의존도 키에 든다. 없음을 적지 않으면 나중에 생겨도 바깥 레벨이 옛 재질로 남는다.
+    REQUIRE(level.dependencies.TryPushBack(PackageDependencyEntry{
+        FixedId(CookMissingId + 1000), PackageDependencyKind::Soft, TypeId{}, false}));
+    CHECK(keyOf() != fourth);
     REQUIRE(scene.GetWorld().Shutdown());
 }
 

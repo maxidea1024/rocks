@@ -83,7 +83,7 @@
 
 **메시까지 쿠킹하기.** `TerrainGrassType`의 메시와 머티리얼은 Soft 참조라 기본 설정에서는 쿠킹 대상이 아니다. 그대로 두면 쿠킹한 게임에 풀이 나오지 않는다. `TerrainGrassTypeCookProcessor`(`TerrainTools/Cook`)가 그래픽 backend가 있는 profile에서 그 간선을 따라간다(`CookDependencyRule::Follow`). 서버 profile은 따라가지 않는다.
 
-**명령 `terrain-grass`(TN11e2).** `RocksStrata <프로젝트> --run=terrain-grass --level=</Game/...> [--rebuild]`. 레벨 하나를 열어 낡은 map을 만들고, 새로 만든 map이 있을 때만 저장한다. 공유 머티리얼을 고치면 열지 않은 레벨까지 모두 낡으므로 쿠킹 앞에 돌린다. `--rebuild`는 낡지 않은 map도 다시 만든다. 품은 레벨의 지형은 그 레벨의 이름으로 부른다.
+**명령 `terrain-grass`(TN11e2).** `RocksStrata <프로젝트> --run=terrain-grass --level=</Game/...> [--rebuild]`. 레벨 하나를 열어 낡은 map을 만들고, 새로 만든 map이나 여는 동안 맞춘 것(충돌, 남은 병합)이 있을 때만 저장한다. 공유 머티리얼을 고치면 열지 않은 레벨까지 모두 낡으므로 쿠킹 앞에 돌린다. `--rebuild`는 낡지 않은 map도 다시 만든다. 품은 레벨의 지형은 그 레벨의 이름으로 부른다.
 
 - 종료 코드는 0 성공(할 일이 없던 것 포함), 1 실패, 2 사용법 오류다.
 - 하나라도 만들지 못하면 만든 것은 저장하고, 못 만든 component를 표준 오류에 16줄까지 까닭과 함께 쓰고 1로 끝난다. 까닭은 숨김, 머티리얼을 읽을 수 없거나 저장하지 않음, 그리기 실패(로그), 아직 그리지 못함이다. 레벨을 저장하는 동안 마저 만든 것은 만든 수에 든다.

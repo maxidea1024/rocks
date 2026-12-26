@@ -483,7 +483,7 @@ TEST(Terrain_EditDataFormatRoundTrip) {
     }
 }
 
-// 판 5의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커·grass map 마커·패치 수.
+// 판 6의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커·grass map 마커·패치 수.
 TEST(Terrain_EditDataFormatLayout) {
     SystemAllocator allocator;
     auto created = TerrainComponentEditData::TryCreate(SmallComponentQuads);
@@ -493,7 +493,7 @@ TEST(Terrain_EditDataFormatLayout) {
     constexpr usize MergedSize = 2 * SmallVertexCount + SmallVertexCount + SmallVertexCount;
     REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1 + 1 + 4);
     CHECK(bytes[0] == 'T' && bytes[1] == 'N' && bytes[2] == 'E' && bytes[3] == 'D');
-    CHECK(bytes[VersionOffset] == 5 && bytes[VersionOffset + 1] == 0);
+    CHECK(bytes[VersionOffset] == 6 && bytes[VersionOffset + 1] == 0);
     CHECK(bytes[PendingOffset] == 0 && bytes[PendingOffset + 1] == 0);
     CHECK(bytes[ComponentQuadsOffset] == SmallComponentQuads &&
           bytes[ComponentQuadsOffset + 1] == 0);
@@ -728,7 +728,8 @@ TEST(Terrain_EditDataFormatRejectsHeader) {
     CHECK(mutated(0, 'X') == ErrorCode::CorruptData);
     CHECK(mutated(3, 'd') == ErrorCode::CorruptData);
     CHECK(mutated(VersionOffset, 0) == ErrorCode::CorruptData);
-    CHECK(mutated(VersionOffset, 6) == ErrorCode::Unsupported);
+    CHECK(mutated(VersionOffset, static_cast<uint8>(TerrainEditDataFormat::Version + 1)) ==
+          ErrorCode::Unsupported);
     CHECK(mutated(PendingOffset, 8) == ErrorCode::CorruptData);
     CHECK(mutated(PendingOffset + 1, 1) == ErrorCode::CorruptData);
     CHECK(mutated(ComponentQuadsOffset + 3, 0x80) == ErrorCode::CorruptData);

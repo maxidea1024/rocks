@@ -186,6 +186,8 @@ private:
         bool bakesHeight = false;
         // 저장한 충돌 값이 바뀌었다. 충돌을 다시 만들지는 RequestCollision이 견준다.
         bool isCollisionChanged = false;
+        // 충돌을 예약하지 못해 Error를 남겼다. 예약할 때까지 다시 알리지 않는다.
+        bool isCollisionFailed = false;
         // key가 지금 mergedRevision과 materialHash, bakesHeight의 것이다.
         bool isKeyed = false;
         // 키가 같아도 다시 만든다(RebuildAll).

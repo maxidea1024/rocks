@@ -680,23 +680,37 @@ void TerrainGrassBuilder::RequestCollision() noexcept {
             continue;
         }
 
-        entry.isCollisionChanged = false;
         const TerrainInfo* info = subsystem->FindInfo(terrains_[entry.terrain].guid);
         if (info == nullptr || !IsCollisionOutdated(*info, entry)) {
+            entry.isCollisionChanged = false;
+            entry.isCollisionFailed = false;
             continue;
         }
 
         if (auto requested = subsystem->RequestMerge(info->TerrainGuid(), entry.component,
                                                      TerrainMergeKind::Collision);
             !requested) {
-            // 레벨을 다시 열 때 같은 비교를 한다.
-            Log::Error(LogTerrainEditor,
-                       "The collision of terrain component ({X}, {Y}) could not be updated from "
-                       "its material: {Error}",
-                       entry.cell.x, entry.cell.y, ErrorCodeName(requested.Error()));
+            // 다음 Tick이 다시 한다. 그 전에 저장하면 남은 병합으로 저장되어 쿠킹이 거부하고, 다시
+            // 연 레벨이 이어서 한다.
+            (void)world_.With<TerrainComponent>(
+                entry.component, [](TerrainComponent& value) noexcept {
+                    if (TerrainComponentEditData* data = value.EditData()) {
+                        data->merged.pending = data->merged.pending | TerrainMergeKind::Collision;
+                    }
+                });
+            if (!entry.isCollisionFailed) {
+                Log::Error(LogTerrainEditor,
+                           "The collision of terrain component ({X}, {Y}) could not be updated "
+                           "from its material: {Error}",
+                           entry.cell.x, entry.cell.y, ErrorCodeName(requested.Error()));
+            }
+
+            entry.isCollisionFailed = true;
             continue;
         }
 
+        entry.isCollisionChanged = false;
+        entry.isCollisionFailed = false;
         isCollisionRequested_ = true;
     }
 }

@@ -234,6 +234,8 @@ TerrainCollisionDataCooker::WriteEmbeddedLevelKey(NuggetKeyWriter& writer,
     for (const PackageDependencyEntry& dependency : embedded.dependencies) {
         auto target = index.FindById(dependency.asset);
         if (!target) {
+            // 형을 모르므로 없다는 사실만 쓴다. 나중에 생기면 키가 바뀐다.
+            (void)WriteCookedAssetKey(writer, index, dependency.asset);
             continue;
         }
 

@@ -121,8 +121,11 @@ Result<int32> RunTerrainGrassCommand(TerrainEditorWorldService& service,
         return Result<int32>::Failure(collected.Error());
     }
 
+    // 레벨을 열 때 맞춘 것(충돌, 남은 병합)도 저장한다. 그림은 맞고 충돌만 낡은 레벨을 쿠킹할 수
+    // 있게 한다.
     usize updated = summary.unsaved;
-    if (summary.unsaved != 0) {
+    const bool isSaving = summary.unsaved != 0 || context.levels.IsDirty();
+    if (isSaving) {
         const usize left = outdated.Size();
         auto saved = editor::SaveCommandletLevel(context, report.Command(), options.level);
         if (!saved) {
@@ -153,10 +156,13 @@ Result<int32> RunTerrainGrassCommand(TerrainEditorWorldService& service,
         return ReportUnbuiltGrass(report, world, *builder, options.level, outdated.View());
     }
 
-    return updated != 0
-               ? report.Done(Updated, updated, options.level)
-               : report.Done("the grass maps of {} are up to date; the level was not saved",
-                             options.level);
+    if (updated != 0) {
+        return report.Done(Updated, updated, options.level);
+    }
+
+    return isSaving ? report.Done("finished the terrain updates of {} and saved it", options.level)
+                    : report.Done("the grass maps of {} are up to date; the level was not saved",
+                                  options.level);
 }
 
 } // namespace rocks

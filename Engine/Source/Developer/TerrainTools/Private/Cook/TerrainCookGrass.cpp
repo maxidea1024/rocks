@@ -156,6 +156,22 @@ FindCookedGrassMaterial(CookContext& context, const LevelComponentCookInput& inp
     return added ? Found::Success(made) : Found::Failure(added.Error());
 }
 
+// 충돌을 바꾸지 않는 머티리얼로 그리는 component다. 머티리얼이 출력을 잃거나 없어지기 전의 충돌이
+// 남아 있으면 거부한다. 충돌 행은 자기 머티리얼을 모르므로 여기서만 알 수 있다.
+Result<void> CheckNoStoredCollision(const TerrainComponent& component,
+                                    const TerrainComponentEditData& edit) noexcept {
+    if (!edit.grass.collision) {
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogTerrainTools,
+               "Collision of the terrain component at section ({X}, {Y}) was built from a terrain "
+               "material that no longer changes it; open the level and save it again, or run "
+               "--run=terrain-grass",
+               component.sectionBase.x, component.sectionBase.y);
+    return Result<void>::Failure(ErrorCode::NotReady);
+}
+
 } // namespace
 
 Result<void> WriteEmbeddedGrassKey(NuggetKeyWriter& writer, const AssetIndexEntry& embedded,
@@ -167,7 +183,14 @@ Result<void> WriteEmbeddedGrassKey(NuggetKeyWriter& writer, const AssetIndexEntr
 
     for (const PackageDependencyEntry& dependency : embedded.dependencies) {
         auto target = index.FindById(dependency.asset);
-        if (!target || !IsTerrainGrassMaterial(*target.Value())) {
+        if (!target) {
+            // 형을 모르므로 없다는 사실만 쓴다. 나중에 생기면 키가 바뀐다.
+            writer.WriteGuid(dependency.asset.value);
+            writer.WriteBool(false);
+            continue;
+        }
+
+        if (!IsTerrainGrassMaterial(*target.Value())) {
             continue;
         }
 
@@ -204,15 +227,19 @@ Result<void> CookGrassMap(CookContext& context, const LevelComponentCookInput& i
         context.profile == nullptr || !context.profile->graphicsBackends.IsEmpty();
     const bool hasCollision = hasGraphics || !owner.Value().stripsOnServer;
     const AssetId& id = owner.Value().material;
-    if (id.IsNull() || !hasCollision) {
+    if (!hasCollision) {
         return Result<void>::Success();
+    }
+
+    if (id.IsNull()) {
+        return CheckNoStoredCollision(component, edit);
     }
 
     // 없거나 머티리얼이 아닌 에셋이면 엔진 기본 머티리얼로 그린다. 그것은 grass를 내지 않고 충돌도
     // 바꾸지 않는다.
     auto entry = input.index->FindById(id);
     if (entry ? !IsTerrainGrassMaterial(*entry.Value()) : entry.Error() == ErrorCode::NotFound) {
-        return Result<void>::Success();
+        return CheckNoStoredCollision(component, edit);
     }
 
     if (!entry) {
@@ -228,7 +255,7 @@ Result<void> CookGrassMap(CookContext& context, const LevelComponentCookInput& i
     const bool bakesHeight = owner.Value().bakesHeight;
     const bool readsGrass = hasGraphics && material.Value().hasGrass;
     if (!readsGrass && !material.Value().hasPhysicalMaterials && !bakesHeight) {
-        return Result<void>::Success();
+        return CheckNoStoredCollision(component, edit);
     }
 
     auto key = TerrainGrassMapKey({edit, material.Value().hash, bakesHeight});

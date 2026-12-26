@@ -1,6 +1,6 @@
 // terrain-grass 명령의 시험이다(Docs/Design/Terrain 6.8.2절 "명령 terrain-grass", 6.8.7절 4 —
 // 에디터 데이터 빌드): 인자, 만들고 저장, 할 일 없음, 모두 다시 만들기, 그릴 수 없음, 실패 목록,
-// 일부 실패와 저장 중에 만든 것, 저장하지 않은 머티리얼, 읽기 전용 레벨.
+// 일부 실패와 저장 중에 만든 것, 충돌만 낡은 레벨, 저장하지 않은 머티리얼, 읽기 전용 레벨.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -86,6 +86,50 @@ struct GrassCommandScene : CommandScene {
         return level.levels->Close(true).IsOk() && has;
     }
 
+    // 저장된 그림의 충돌 값만 바꿔, 충돌을 만들기 전에 저장된 레벨처럼 만든다.
+    bool LeaveCollisionBehind() noexcept {
+        if (!OpenLevel()) {
+            return false;
+        }
+
+        const TerrainInfo* info = Subsystem().FindInfo(OpsTerrainGuid());
+        Array<int16> offsets(level.allocator);
+        if (info == nullptr || !offsets.TryResize(OpsVertices)) {
+            return false;
+        }
+
+        for (int16& offset : offsets) {
+            offset = 16;
+        }
+
+        auto changed =
+            TerrainCollisionMap::TryCreate(OpsQuads, Move(offsets), Array<uint8>(level.allocator),
+                                           Array<AssetId>(level.allocator));
+        if (!changed) {
+            return false;
+        }
+
+        const ObjectHandle component = info->FindComponent(IntVec2{});
+        {
+            auto unrecorded = History().BeginUnrecorded();
+            const bool stored =
+                unrecorded && GetWorld()
+                                  .With<TerrainComponent>(component,
+                                                          [&](TerrainComponent& value) noexcept {
+                                                              value.EditData()->grass.collision =
+                                                                  Move(changed.Value());
+                                                          })
+                                  .IsOk();
+            if (!stored) {
+                return false;
+            }
+
+            History().MarkPackages(Span<const ObjectHandle>(&component, 1));
+        }
+
+        return SaveAndClose();
+    }
+
     Array<AssetTypeHookRegistration> tokens;
     UniquePtr<GrassAssets> assets;
     bool ready = false;
@@ -153,6 +197,23 @@ TEST(TerrainGrassCommand_SavesWhatWasBuilt) {
     renderer.singleUntilWaits = renderer.waits + 1;
     CHECK(scene.Grass(CommandLevel, StringView("--rebuild")) == CommandDone);
     CHECK(scene.capture.out.View().Contains("updated 2 grass maps"));
+}
+
+// 그림은 맞고 충돌만 낡은 레벨은 열 때 맞춘 충돌을 저장한다. 다시 돌리면 할 일이 없다.
+TEST(TerrainGrassCommand_SavesRepairedCollision) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    FakeGrassRenderer renderer;
+    GrassCommandScene scene(env);
+    REQUIRE(scene.ready);
+    scene.service.SetGrassRenderer(&renderer);
+    REQUIRE(scene.Grass(CommandLevel) == CommandDone);
+    REQUIRE(scene.LeaveCollisionBehind());
+    const uint32 begins = renderer.begins;
+    CHECK(scene.Grass(CommandLevel) == CommandDone);
+    CHECK(scene.capture.out.View().Contains("finished the terrain updates"));
+    CHECK(scene.Grass(CommandLevel) == CommandDone);
+    CHECK(scene.capture.out.View().Contains("not saved") && renderer.begins == begins);
 }
 
 // 저장하지 않은 머티리얼의 map은 만들 수 없다. 레벨은 저장하지 않는다.

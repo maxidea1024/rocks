@@ -56,19 +56,20 @@ grass map을 그리는 pass가 둘을 함께 낸다. 이미 정점마다 머티�
 - 충돌 데이터 형식의 판을 올린다.
 - `ReservePhysicalMaterialsChanged`의 "요청했다"에 `outputMaterials`를 더한다.
 
-**다시 만드는 때.** 충돌 데이터는 자기가 쓴 map의 해시(`mapHash`, 쓰지 않았으면 0)를 갖는다. component에 저장된 `collision`의 해시와 다르면 `Collision` 예약을 한다. builder가 결과를 저장하거나 지운 뒤와 레벨을 열 때 같은 비교를 한다. 만들다 만 채 저장된 레벨과 실패한 예약도 여기서 맞춰진다. 생성 키로 견주지 않는다: 키는 지형을 깎을 때마다 바뀌지만 값은 대개 같아서, 열 때마다 레벨이 dirty가 된다. 병합(높이, weight)이 충돌을 다시 만들 때에는 저장된 것을 그대로 쓴다: 번호와 차이는 다음 결과가 올 때까지 앞의 것이다. UE는 높이를 굽는 지형에서 grass 결과마다 충돌 컴포넌트를 새로 만들어(`LandscapeGrassWeightExporter.cpp:1219–1222`), 그 사이 번호가 사라진다.
+**다시 만드는 때.** 충돌 데이터는 자기가 쓴 map의 해시(`mapHash`, 쓰지 않았으면 0)를 갖는다. component에 저장된 `collision`의 해시와 다르면 `Collision` 예약을 한다. builder가 결과를 저장하거나 지운 뒤와 레벨을 열 때 같은 비교를 한다. 만들다 만 채 저장된 레벨도 여기서 맞춰진다. builder가 예약하지 못하면(할당 실패) 편집 데이터의 남은 병합(`merged.pending`)에 `Collision`을 적고 다음 `Tick`에 다시 한다. 그 사이에 저장된 레벨은 쿠킹이 거부하고, 다시 열면 이어서 한다. Error는 예약할 때까지 한 번이다. 생성 키로 견주지 않는다: 키는 지형을 깎을 때마다 바뀌지만 값은 대개 같아서, 열 때마다 레벨이 dirty가 된다. 병합(높이, weight)이 충돌을 다시 만들 때에는 저장된 것을 그대로 쓴다: 번호와 차이는 다음 결과가 올 때까지 앞의 것이다. UE는 높이를 굽는 지형에서 grass 결과마다 충돌 컴포넌트를 새로 만들어(`LandscapeGrassWeightExporter.cpp:1219–1222`), 그 사이 번호가 사라진다.
 
 - 예약은 builder가 모아 두고 `Tick`과 `Finish`의 끝에 한다. 취소하거나 그리기가 멈춘 `Finish`도 그때까지 저장한 것의 예약을 한다. 병합 처리기에 예약이 생겼음을 알린다(`TerrainEditorMerge::NoticeRequests`).
 - `Collision`만 남은 지형은 grass map 만들기를 미루지 않는다. 충돌은 그림의 입력이 아니다. `HasMergeRequests`에 종류를 받는 형태를 더한다.
-- 저장 직전의 순서는 병합, spline 메시, grass map, 새 `Collision` 예약의 처리다. 마지막 단계는 grass map을 만들지 못했거나 만들지 않은 저장에서도 돈다. "Build Grass Maps"와 `terrain-grass`도 같다.
+- 저장 직전의 순서는 병합, spline 메시, grass map, 새 `Collision` 예약의 처리다. 마지막 단계는 grass map을 만들지 못했거나 만들지 않은 저장에서도 돈다. "Build Grass Maps"와 `terrain-grass`도 같다. `terrain-grass`는 새 map이 없어도 레벨을 열 때 맞춘 것이 있으면 저장한다.
 - 충돌 데이터의 같음(`SameAs`)은 `mapHash`를 본다. 값이 달라지면 모양이나 재질도 거의 언제나 달라지므로, 물리에 다시 넣는 일이 늘지 않는다.
 
 #### 4.7.5 쿠킹
 
 - `TerrainComponentDataCooker`는 물리 머티리얼 출력이 있거나 높이를 굽는 지형이면 profile에 상관없이 생성 키를 견준다. 충돌은 서버에도 있다. 서버에서 물리를 빼는 지형(`stripPhysicsWhenCookedServer`)의 서버 profile은 견주지 않는다. 다르면 6.8.2절의 `NotReady`와 같은 Error다. grass 평면은 전과 같이 그래픽 backend가 있는 profile에만 적는다.
+- 지금 머티리얼이 충돌을 바꾸지 않는데(머티리얼이 없거나, 지워졌거나, 두 출력을 잃었고 높이도 굽지 않음) 앞의 머티리얼로 만든 `collision`이 저장되어 있으면 역시 `NotReady`와 Error다. 서버 profile도 같고, 서버에서 물리를 빼는 지형의 서버 profile은 보지 않는다. 충돌 행의 쿠커는 자기 지형 머티리얼을 읽지 않으므로 component 행의 쿠커가 견준다. 앞에는 견줄 키가 없다고 통과시켜, 낡은 재질과 높이가 게임에 나갔다.
 - component의 너겟 키에 지형 속성 둘(`bakeMaterialPositionOffsetIntoCollision`, `stripPhysicsWhenCookedServer`)을 넣는다. 속성만 바뀌면 component의 저장 byte가 그대로여서, 넣지 않으면 앞의 너겟이 맞아 견주기를 건너뛴다. 옮기지 않은 충돌이 오류 없이 나간다.
 - 충돌 쿠커는 `outputMaterials`의 물리 머티리얼을 키에 넣고, 칸 재질을 만든 뒤 번호를 지운다.
-- 충돌 쿠커가 `WriteEmbeddedLevelKey`를 갖는다. 안에 든 레벨이 쓰는 layer info와 물리 머티리얼의 지문을 바깥 레벨의 키에 넣는다. 전에는 물리 머티리얼의 마찰을 고쳐도 바깥 레벨이 옛 값으로 남았다. 물리 머티리얼 출력만의 문제가 아니라 칠 layer와 기본 재질도 그랬다.
+- 충돌 쿠커가 `WriteEmbeddedLevelKey`를 갖는다. 안에 든 레벨이 쓰는 layer info와 물리 머티리얼의 지문을 바깥 레벨의 키에 넣는다. 색인에 없는 의존은 없다는 사실을 넣는다(grass 머티리얼의 키도 같다). 전에는 물리 머티리얼의 마찰을 고쳐도 바깥 레벨이 옛 값으로 남았다. 물리 머티리얼 출력만의 문제가 아니라 칠 layer와 기본 재질도 그랬다.
 - 그래픽이 없는 쿠킹 호스트에서도 된다. 그림은 에디터가 이미 저장했다.
 - 머티리얼의 "Terrain physical materials are not baked yet" Warning을 지운다.
 
@@ -86,6 +87,6 @@ grass map을 그리는 pass가 둘을 함께 낸다. 이미 정점마다 머티�
 - **map.** 만들기의 길이와 범위 검사, 모두 0인 차이를 버림, 해시, 형식 왕복, 손상된 map만 버리고 높이는 열림, 옛 판.
 - **충돌 만들기.** 번호가 layer를 이김, 구멍이 번호를 이김, 번호 0과 빈 id의 기본 재질, mip마다의 자리, 단순 형상, 차이의 bilinear와 자르기, mip이 0보다 클 때 이웃한 가장자리의 높이가 같음, 번호가 없으면 전과 같은 byte.
 - **builder.** grass 없이 물리 머티리얼만 있는 머티리얼, 값이 바뀐 때만 예약, 지울 때의 예약, `Unsupported`의 두 갈래, 저장 직전에 충돌까지 끝남, 취소한 저장에서 만든 것까지 충돌에 들어감, 속성을 켜고 끄기, 머티리얼이 없는 지형, WPO 머티리얼의 셰이더가 없으면 실패, 충돌 예약이 만들기를 막지 않음. 값이 그대로인 채 깎고 저장하고 다시 열면 dirty가 아니다.
-- **쿠킹.** 낡은 키를 서버 profile에서도 거부, 물리를 빼는 서버는 통과, 칸 재질이 지금 에셋을 따름, 번호가 지워짐, 너겟이 있는 채 속성을 켜면 거부, 쿠킹한 게임에서 trace가 준 물리 머티리얼 에셋을 읽음, 물리 머티리얼을 고치면 안에 든 레벨의 바깥 레벨이 다시 쿠킹됨.
+- **쿠킹.** 낡은 키를 서버 profile에서도 거부, 머티리얼이 없어지거나 출력을 잃은 뒤 남은 충돌을 두 profile에서 거부, 색인에 없던 의존이 생기면 바깥 레벨의 키가 바뀜, 물리를 빼는 서버는 통과, 칸 재질이 지금 에셋을 따름, 번호가 지워짐, 너겟이 있는 채 속성을 켜면 거부, 쿠킹한 게임에서 trace가 준 물리 머티리얼 에셋을 읽음, 물리 머티리얼을 고치면 안에 든 레벨의 바깥 레벨이 다시 쿠킹됨.
 - **렌더러.** 장 수, 그림 풀기, 셰이더 조건(세 가지), 요청 검사. Sandbox self-test `TG`에 번호 장을 더해 GPU 결과를 CPU 답과 견준다.
 - **장면.** 물리 World에서 구운 지형에 쏜 trace의 높이와 물리 머티리얼.
