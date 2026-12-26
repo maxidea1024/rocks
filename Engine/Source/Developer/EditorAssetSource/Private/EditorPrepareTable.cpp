@@ -118,6 +118,26 @@ private:
             }
         }
 
+        return classifier.Value() != nullptr ? FollowAdded(*classifier.Value(), entry)
+                                             : Result<void>::Success();
+    }
+
+    // 처리기가 entry에 더하는 Hard 의존을 따라간다(대상 계산과 같다).
+    Result<void> FollowAdded(const CookProcessor& processor,
+                             const AssetIndexEntry& entry) noexcept {
+        Array<AssetId> added(impl_.allocator);
+        if (auto collected =
+                CollectAddedCookDependencies(*impl_.config.processors, processor, entry, added);
+            !collected) {
+            return collected;
+        }
+
+        for (const AssetId asset : added) {
+            if (auto visited = Visit(asset, true); !visited) {
+                return visited;
+            }
+        }
+
         return Result<void>::Success();
     }
 

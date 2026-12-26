@@ -3,6 +3,7 @@
 #include "CompilationChecker.h"
 #include "NameBinder.h"
 #include "Names.h"
+#include "SchemaInput.h"
 
 // 패키지 검사다: binding schema·manifest 읽기, 패키지 이름 중복(S1112), 모듈 경로(S1108–S1110),
 // 의존(S1106·S1111), 순환(S1107). 규칙: Docs/Design/SparksLanguage 3.4절, 10.2절.
@@ -284,6 +285,8 @@ void CompilationChecker::CheckSchemaDuplicates() noexcept {
     Array<SchemaUse> acceptedNames(allocator_);
     Array<SchemaUse> acceptedIds(allocator_);
     Array<SchemaUse> acceptedModules(allocator_);
+    // 모듈 하나에 생성 파일 하나와 host 정의 파일 하나까지다(ScriptRuntime 53.3절 a-D3).
+    Array<SchemaUse> acceptedHostModules(allocator_);
     Array<SchemaUse> names(allocator_);
     Array<SchemaUse> ids(allocator_);
     Array<SchemaUse> modules(allocator_);
@@ -314,6 +317,9 @@ void CompilationChecker::CheckSchemaDuplicates() noexcept {
         }
 
         const BindingSchema& schema = entry.schema;
+        const bool hostDefined = schema.IsHostDefined();
+        const StringView fix = detail::BindingSchemaFix(hostDefined);
+        Array<SchemaUse>& moduleUses = hostDefined ? acceptedHostModules : acceptedModules;
         names.Clear();
         ids.Clear();
         modules.Clear();
@@ -351,14 +357,18 @@ void CompilationChecker::CheckSchemaDuplicates() noexcept {
 
         bool rejected = false;
         for (const SchemaUse& use : modules) {
-            if (contains(acceptedModules, use)) {
+            if (contains(moduleUses, use)) {
                 StringBuilder<CompilationMessageInlineBytes> message(allocator_);
                 message.AppendFormat(
                     "Module '{}' is also described by another binding schema file.", use.text);
                 if (Succeeded(message)) {
                     Report(DiagnosticCode::InvalidBindingSchema, entry.source, use.span,
-                           message.View(), "Each C++ module has one binding schema file.",
-                           "Regenerate the binding schema; do not edit it by hand.");
+                           message.View(),
+                           hostDefined
+                               ? StringView("Each C++ module has one host-defined declaration "
+                                            "file.")
+                               : StringView("Each C++ module has one binding schema file."),
+                           fix);
                 }
 
                 rejected = true;
@@ -369,8 +379,7 @@ void CompilationChecker::CheckSchemaDuplicates() noexcept {
             if (contains(acceptedNames, use)) {
                 Report(DiagnosticCode::InvalidBindingSchema, entry.source, use.span,
                        "This type is also declared in another binding schema file.",
-                       "The files of a package share one type namespace.",
-                       "Regenerate the binding schema; do not edit it by hand.");
+                       "The files of a package share one type namespace.", fix);
                 rejected = true;
             }
         }
@@ -379,8 +388,7 @@ void CompilationChecker::CheckSchemaDuplicates() noexcept {
             if (contains(acceptedIds, use)) {
                 Report(DiagnosticCode::InvalidBindingSchema, entry.source, use.span,
                        "This ID is also used in another binding schema file.",
-                       "TypeId, FieldId and FunctionId values are unique.",
-                       "Regenerate the binding schema; do not edit it by hand.");
+                       "TypeId, FieldId and FunctionId values are unique.", fix);
                 rejected = true;
             }
         }
@@ -392,7 +400,7 @@ void CompilationChecker::CheckSchemaDuplicates() noexcept {
 
         // 받아들인 파일의 글자를 더하고 다시 정렬한다(파일 수는 모듈 수 정도로 작다).
         const Array<SchemaUse>* from[] = {&names, &ids, &modules};
-        Array<SchemaUse>* to[] = {&acceptedNames, &acceptedIds, &acceptedModules};
+        Array<SchemaUse>* to[] = {&acceptedNames, &acceptedIds, &moduleUses};
         for (usize list = 0; list < 3 && error_ == ErrorCode::None; ++list) {
             if (auto appended = to[list]->TryAppend(from[list]->View()); !appended) {
                 error_ = appended.Error();

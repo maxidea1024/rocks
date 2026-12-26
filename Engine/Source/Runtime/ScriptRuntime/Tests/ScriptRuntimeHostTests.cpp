@@ -29,6 +29,37 @@ bool RegisterThing(TypeRegistry& types) noexcept {
 
 } // namespace
 
+namespace {
+
+void CountFrameEnd(void* context, ScriptRuntime&) noexcept {
+    ++*static_cast<uint32*>(context);
+}
+
+} // namespace
+
+// RemoveListener는 context가 같은 것만 모두 빼고, 없는 context에는 아무 일도 하지 않는다.
+TEST(ScriptRuntime_RemovesListenersByContext) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterThing(types));
+    {
+        ObjectRegistry registry(allocator, types, {0x5352, 9});
+        ScriptRuntime runtime(allocator, registry, registry.OwnerAccess());
+        uint32 kept = 0;
+        uint32 removed = 0;
+        REQUIRE(runtime.AddListener({&removed, &CountFrameEnd}));
+        REQUIRE(runtime.AddListener({&kept, &CountFrameEnd}));
+        REQUIRE(runtime.AddListener({&removed, &CountFrameEnd}));
+        runtime.NotifyFrameEnd();
+        CHECK(kept == 1 && removed == 2);
+        runtime.RemoveListener(&removed);
+        runtime.RemoveListener(&types);
+        runtime.NotifyFrameEnd();
+        CHECK(kept == 2 && removed == 2);
+    }
+    CHECK(types.Shutdown());
+}
+
 // 파괴 대기·묶음 시험의 조회 상태다(query context).
 struct Deferral {
     ObjectHandle pending[4] = {};

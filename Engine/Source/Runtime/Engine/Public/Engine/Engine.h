@@ -155,6 +155,18 @@ public:
     virtual void EndFrame(Engine&) noexcept {
     }
 
+    // 게임 스레드가 프레임 가운데에서 멈춰 있다가(스크립트 디버거) 이어 간다
+    // (Engine::ResumeAfterStop). 멈춘 동안 쌓인 입력은 여기서 버리게 한다.
+    virtual void OnExecutionResumed(Engine&) noexcept {
+    }
+
+    // 게임 스레드가 프레임 가운데에서 멈춰 있는 동안(스크립트 디버거) 프로그램을 끝내라는 요청이
+    // 왔는지다(창을 닫았다). 이때는 PumpEvents가 불리지 않으므로 OS 메시지를 처리한 뒤 이것으로
+    // 묻는다. 참이면 멈춘 실행을 이어 가고, 다음 PumpEvents가 RequestExit를 부른다.
+    virtual bool IsExitPending(Engine&) noexcept {
+        return false;
+    }
+
     // 종료: 새 게임·편집 요청과 새 프레임 제출을 막는다(계획 3.2절 첫 단계).
     virtual void BeginShutdown(Engine&) noexcept {
     }
@@ -281,6 +293,11 @@ struct EngineConfig {
     // 뒤 InvalidArgument다(원천이 둘·번호가 비었다).
     const tags::TagDictionary* sharedTags = nullptr;
     Span<const EngineSubsystemType> subsystems;
+    // 참이면 적재된 모듈이 EngineSubsystemCatalog에 올린 Subsystem을 subsystems 뒤에 붙인다
+    // (Docs/Design/EngineRuntime 40장 ERD135). 필수 의존이 목록에 없는 항목은 건너뛰고(Info 로그),
+    // subsystems에 이미 있는 항목은 InvalidArgument다. 게임 실행 파일·Tryout·전용 서버는
+    // GameInstanceConfig::moduleSubsystems와 같은 값을 준다.
+    bool moduleSubsystems = false;
     EngineLoopHooks* hooks = nullptr;
     EngineClient* client = nullptr;
     // 0보다 크면 측정한 실제 시간 대신 이 값을 매 프레임 delta로 쓴다(헤드리스 결정적 실행·테스트).
@@ -479,6 +496,10 @@ public:
         return exitRequested_;
     }
 
+    // 멈춰 있는 게임을 이어 가서 끝내야 하는지다(RequestExit를 불렀거나 hook이
+    // EngineLoopHooks::IsExitPending으로 답했다). 게임 스레드에서 부른다.
+    bool IsExitPending() noexcept;
+
     // 앱 수명 이벤트를 Subsystem(초기화 순), client 순으로 알린다. 게임 스레드에서 프로세스 큐를
     // 꺼내는 호스트가 PumpEvents 안에서 부른다. Running이 아니면 아무것도 하지 않는다.
     //
@@ -621,6 +642,17 @@ public:
         return time_;
     }
 
+    // 게임 스레드가 stoppedNanoseconds 동안 멈춰 있다가 이어 간다고 알린다(스크립트 디버거의 정지
+    // — Docs/Design/SparksDebugger.ko.md 5.3절). 그 시간은 다음 프레임의 delta와 이 프레임의 통계에
+    // 들어가지 않는다: 멈춘 자리에서 게임이 건너뛰지 않는다. hook에는 OnExecutionResumed로
+    // 알린다. 게임 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   const uint64 begin = platform::MonotonicNanoseconds();
+    //   WaitForDebugger();
+    //   engine.ResumeAfterStop(platform::MonotonicNanoseconds() - begin);
+    void ResumeAfterStop(uint64 stoppedNanoseconds) noexcept;
+
     template <class T>
     T* GetSubsystem() const noexcept {
         return subsystems_.template Get<T>();
@@ -735,6 +767,8 @@ private:
     Result<void> StartPostEngineInitModules() noexcept;
     // 엔진 묶음을 놓고 타입 등록기를 떼어 모듈 기록을 놓는다(TypeRegistry 종료 전).
     void DetachModuleTypes() noexcept;
+    // config_.subsystems에 모듈이 올린 Subsystem을 붙여 out에 둔다(EngineConfig::moduleSubsystems).
+    Result<void> CollectSubsystemTypes(Array<EngineSubsystemType>& out) const noexcept;
     // 진단 콘솔 명령(engine.dumpsubsystems·world.dumpticks)을 설정 문맥에 올리고 이 Engine에 묶는다
     // (설정 문맥이 없으면 아무것도 하지 않는다). 실패는 Warning 하나다(진단이 없어도 엔진은 돈다).
     void BindConsoleCommands() noexcept;
@@ -785,7 +819,7 @@ private:
     EngineState state_ = EngineState::Uninitialized;
     uint64 lastClock_ = 0;
     uint64 frameNanoseconds_ = 0;
-    // 이번 프레임에서 뺀 시간이다(ExcludeElapsedTime).
+    // 이번 프레임에서 뺀 시간이다(ExcludeElapsedTime, ResumeAfterStop).
     uint64 excludedNanoseconds_ = 0;
     uint64 worldTickNanoseconds_ = 0;
     uint32 initializedSteps_ = 0;

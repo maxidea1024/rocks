@@ -26,6 +26,9 @@ constexpr uint64 MaxProgramListBytes = 16ull * 1024 * 1024;
 // 모듈 파일 크기 상한(64 MiB)이다.
 constexpr uint64 MaxProgramModuleBytes = 64ull * 1024 * 1024;
 
+// 선언 묶음 파일 크기 상한이다(글은 모두 256 MiB까지이고 나머지는 경로와 길이다).
+constexpr uint64 MaxProgramDeclarationBytes = 512ull * 1024 * 1024;
+
 // `cycle`이 없는 항목의 묶음 표지다(하나짜리 묶음).
 constexpr int64 ProgramNoCycle = -1;
 
@@ -34,10 +37,17 @@ constexpr StringView ProgramChanged = "the Sparks program changed while it was r
 
 // 목록 항목 하나의 읽은 값이다(목록 문서의 문자열을 빌린다).
 struct ProgramEntry {
+    StringView package;
     StringView path;
     StringView file;
     StringView fileHash;
     int64 cycle = ProgramNoCycle;
+};
+
+// 목록의 `declarations`다(없으면 file이 비었다).
+struct ProgramDeclarationEntry {
+    StringView file;
+    StringView fileHash;
 };
 
 Result<UniquePtr<ScriptProgram>> ProgramFailure(ErrorCode error) noexcept {
@@ -124,9 +134,62 @@ platform::FileStatus ProgramReadFile(platform::FileSystem& files, StringView pat
     return status ? closed : status;
 }
 
-// 목록을 읽어 뺀 코드를 strip에, 항목을 entries에 채운다.
+// 목록 폴더(folder) 아래 file을 bytes에 읽고 hash를 맞춘다. path는 읽은 경로다. what은 문장에 적는
+// 파일의 종류, limitText는 limit을 적은 글이다. 실패(reason에 영어 한 줄)는 ScriptProgram::Load의
+// 설명과 같다.
+Result<void> ProgramReadHashed(platform::FileSystem& files, StringView folder, StringView file,
+                               StringView fileHash, StringView what, uint64 limit,
+                               StringView limitText, String& path, Array<uint8>& bytes,
+                               StringBuilderBase& reason) noexcept {
+    if (folder.IsEmpty()) {
+        if (auto assigned = path.TryAssign(file); !assigned) {
+            return assigned;
+        }
+    } else {
+        auto combined = Path::Combine(detail::ScriptGameAllocator(), folder, file);
+        if (!combined) {
+            return Result<void>::Failure(combined.Error());
+        }
+
+        path = Move(combined.Value());
+    }
+
+    bytes.Clear();
+    const platform::FileStatus read = ProgramReadFile(files, path.View(), limit, bytes);
+    if (!read) {
+        if (read.code == platform::FileCode::NotFound) {
+            // 읽는 중 바뀐 프로그램이거나 덜 복사된 출력이다(둘을 가리지 않는다).
+            reason.AppendFormat("the Sparks {} file is missing: {} (the program changed while it "
+                                "was read, or the output is incomplete)",
+                                what, path);
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        if (read.code == platform::FileCode::Overflow) {
+            reason.AppendFormat("the Sparks {} file is larger than {}: {}", what, limitText, path);
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        const ErrorCode error = FileErrorCode(read);
+        reason.AppendFormat("the Sparks {} file could not be read: {} ({})", what, path,
+                            ErrorCodeName(error));
+        return Result<void>::Failure(error);
+    }
+
+    char hex[ContentHash::HexBytes + 1];
+    ContentHasher::Hash(bytes.View()).ToHex(hex);
+    if (StringView(hex, ContentHash::HexBytes) != fileHash) {
+        reason.AppendFormat("{}{}", ProgramChanged, path);
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return Result<void>::Success();
+}
+
+// 목록을 읽어 뺀 코드를 strip에, 선언 묶음을 declarations에, 항목을 entries에 채운다.
 Result<void> ProgramReadEntries(const JsonValue& root, StringView list, sparks::CodeStrip& strip,
-                                Array<ProgramEntry>& entries, StringBuilderBase& reason) noexcept {
+                                ProgramDeclarationEntry& declarations, Array<ProgramEntry>& entries,
+                                StringBuilderBase& reason) noexcept {
     auto invalid = [&](StringView why) noexcept {
         reason.AppendFormat("the Sparks program list is not valid: {}: {}", list, why);
         return Result<void>::Failure(ErrorCode::CorruptData);
@@ -155,6 +218,20 @@ Result<void> ProgramReadEntries(const JsonValue& root, StringView list, sparks::
     if (stripped.IsValid() &&
         (!stripped.IsString() || !sparks::ParseCodeStrip(stripped.GetString(), strip))) {
         return invalid("'strip' is not \"server\" or \"client\"");
+    }
+
+    const JsonValue bundle = root.Find("declarations");
+    if (bundle.IsValid()) {
+        const JsonValue file = bundle.IsObject() ? bundle.Find("file") : JsonValue();
+        const JsonValue hash = bundle.IsObject() ? bundle.Find("fileHash") : JsonValue();
+        if (!file.IsString() || !hash.IsString() || !ProgramRelativeFile(file.GetString()) ||
+            !ProgramHexHash(hash.GetString())) {
+            return invalid("'declarations' does not name a file below the list folder and its "
+                           "'fileHash'");
+        }
+
+        declarations.file = file.GetString();
+        declarations.fileHash = hash.GetString();
     }
 
     const JsonValue modules = root.Find("modules");
@@ -187,6 +264,7 @@ Result<void> ProgramReadEntries(const JsonValue& root, StringView list, sparks::
         }
 
         ProgramEntry entry;
+        entry.package = values[0];
         entry.path = values[1];
         entry.file = values[2];
         entry.fileHash = values[3];
@@ -278,7 +356,8 @@ Result<void> ProgramGroups(Span<const ProgramEntry> entries, StringView list, Al
 
 ScriptProgram::ScriptProgram() noexcept
     : modules_(detail::ScriptGameAllocator()), pointers_(detail::ScriptGameAllocator()),
-      files_(detail::ScriptGameAllocator()), groupEnds_(detail::ScriptGameAllocator()) {
+      files_(detail::ScriptGameAllocator()), packages_(detail::ScriptGameAllocator()),
+      declarations_(detail::ScriptGameAllocator()), groupEnds_(detail::ScriptGameAllocator()) {
 }
 
 Result<void> ScriptProgram::ShareUnchangedModules(const ScriptProgram& previous) noexcept {
@@ -308,6 +387,51 @@ Result<void> ScriptProgram::ShareUnchangedModules(const ScriptProgram& previous)
     }
 
     return Result<void>::Success();
+}
+
+Result<UniquePtr<ScriptProgram>> ScriptProgram::SelectPackage(StringView package) const noexcept {
+    Allocator& allocator = detail::ScriptGameAllocator();
+    auto made = UniquePtr<ScriptProgram>::TryMake(allocator);
+    if (!made) {
+        return ProgramFailure(made.Error());
+    }
+
+    ScriptProgram& selected = *made.Value();
+    selected.strip_ = strip_;
+    usize begin = 0;
+    for (usize end : groupEnds_) {
+        usize taken = 0;
+        for (usize at = begin; at < end; ++at) {
+            if (packages_[at].View() != package) {
+                continue;
+            }
+
+            String file(allocator);
+            String owner(allocator);
+            if (!file.TryAssign(files_[at].View()) || !owner.TryAssign(package) ||
+                !selected.modules_.TryPushBack(modules_[at]) ||
+                !selected.pointers_.TryPushBack(pointers_[at]) ||
+                !selected.files_.TryPushBack(Move(file)) ||
+                !selected.packages_.TryPushBack(Move(owner))) {
+                return ProgramFailure(ErrorCode::OutOfMemory);
+            }
+
+            ++taken;
+        }
+
+        if (taken != 0 && taken != end - begin) {
+            // 패키지 사이의 순환 import는 컴파일러가 막는다. 손으로 고친 목록만 여기 온다.
+            return ProgramFailure(ErrorCode::InvalidArgument);
+        }
+
+        if (taken != 0 && !selected.groupEnds_.TryPushBack(selected.modules_.Size())) {
+            return ProgramFailure(ErrorCode::OutOfMemory);
+        }
+
+        begin = end;
+    }
+
+    return Move(made);
 }
 
 Span<const sparks::BytecodeModule* const> ScriptProgram::Group(usize index) const noexcept {
@@ -352,7 +476,9 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
 
     Array<ProgramEntry> entries(allocator);
     sparks::CodeStrip strip = sparks::CodeStrip::None;
-    if (auto read = ProgramReadEntries(document.Root(), programFile, strip, entries, reason);
+    ProgramDeclarationEntry declarations;
+    if (auto read =
+            ProgramReadEntries(document.Root(), programFile, strip, declarations, entries, reason);
         !read) {
         return ProgramFailure(read.Error());
     }
@@ -372,7 +498,8 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
 
     if (!program.modules_.TryReserve(entries.Size()) ||
         !program.pointers_.TryReserve(entries.Size()) ||
-        !program.files_.TryReserve(entries.Size())) {
+        !program.files_.TryReserve(entries.Size()) ||
+        !program.packages_.TryReserve(entries.Size())) {
         return ProgramFailure(ErrorCode::OutOfMemory);
     }
 
@@ -383,50 +510,29 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
         return ProgramFailure(folder.Error());
     }
 
-    char hex[ContentHash::HexBytes + 1];
+    if (!declarations.file.IsEmpty()) {
+        String joined(allocator);
+        if (auto read = ProgramReadHashed(
+                files, folder.Value(), declarations.file, declarations.fileHash, "declaration",
+                MaxProgramDeclarationBytes, "512 MiB", joined, program.declarations_, reason);
+            !read) {
+            return ProgramFailure(read.Error());
+        }
+    }
+
     for (const ProgramEntry& entry : entries) {
         String joined(allocator);
-        if (folder.Value().IsEmpty()) {
-            if (auto assigned = joined.TryAssign(entry.file); !assigned) {
-                return ProgramFailure(assigned.Error());
-            }
-        } else {
-            auto combined = Path::Combine(allocator, folder.Value(), entry.file);
-            if (!combined) {
-                return ProgramFailure(combined.Error());
-            }
-
-            joined = Move(combined.Value());
+        if (auto read =
+                ProgramReadHashed(files, folder.Value(), entry.file, entry.fileHash, "module",
+                                  MaxProgramModuleBytes, "64 MiB", joined, bytes, reason);
+            !read) {
+            return ProgramFailure(read.Error());
         }
 
         const StringView path = joined.View();
-        bytes.Clear();
-        const platform::FileStatus read =
-            ProgramReadFile(files, path, MaxProgramModuleBytes, bytes);
-        if (!read) {
-            if (read.code == platform::FileCode::NotFound) {
-                // 읽는 중 바뀐 프로그램이거나 덜 복사된 출력이다(리뷰 nit — 둘을 가리지 않는다).
-                reason.AppendFormat("the Sparks module file is missing: {} (the program changed "
-                                    "while it was read, or the output is incomplete)",
-                                    path);
-                return ProgramFailure(ErrorCode::Busy);
-            }
-
-            if (read.code == platform::FileCode::Overflow) {
-                reason.AppendFormat("the Sparks module file is larger than 64 MiB: {}", path);
-                return ProgramFailure(ErrorCode::CorruptData);
-            }
-
-            const ErrorCode error = FileErrorCode(read);
-            reason.AppendFormat("the Sparks module file could not be read: {} ({})", path,
-                                ErrorCodeName(error));
-            return ProgramFailure(error);
-        }
-
-        ContentHasher::Hash(bytes.View()).ToHex(hex);
-        if (StringView(hex, ContentHash::HexBytes) != entry.fileHash) {
-            reason.AppendFormat("{}{}", ProgramChanged, path);
-            return ProgramFailure(ErrorCode::Busy);
+        String package(allocator);
+        if (auto assigned = package.TryAssign(entry.package); !assigned) {
+            return ProgramFailure(assigned.Error());
         }
 
         auto module = SharedPtr<sparks::BytecodeModule>::TryMake(allocator, allocator);
@@ -458,6 +564,7 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
 
         static_cast<void>(program.pointers_.TryPushBack(module.Value().Get())); // 예약했다
         static_cast<void>(program.modules_.TryPushBack(Move(module.Value())));  // 예약했다
+        static_cast<void>(program.packages_.TryPushBack(Move(package)));        // 예약했다
         static_cast<void>(program.files_.TryPushBack(Move(joined)));            // 예약했다
     }
 

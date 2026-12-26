@@ -51,6 +51,13 @@ enum class CompilationStage : uint8 {
     All = Codegen
 };
 
+// 디버거가 멈춘 자리에서 계산할 식에 기대하는 값이다(Compilation::SetProbe).
+enum class ProbeKind : uint8 {
+    Value,     // 값이면 무엇이든(watch)
+    Condition, // `bool`(breakpoint의 조건)
+    Text       // `string`(로그 breakpoint의 메시지)
+};
+
 // 모듈·패키지 번호가 없음을 나타낸다.
 inline constexpr uint32 NoModule = NumericLimits<uint32>::Max();
 inline constexpr uint32 NoPackage = NumericLimits<uint32>::Max();
@@ -134,9 +141,31 @@ public:
     // InvalidArgument.
     Result<void> SetCodeStrip(CodeStrip strip) noexcept;
 
+    // 지역 변수의 값을 선언한 블록이 끝날 때까지 레지스터에 남긴다(기본 false). 디버거가 마지막으로
+    // 쓴 뒤의 변수도 보인다. 실행 결과는 같고 이동 명령과 레지스터를 조금 더 쓴다. 상한을 넘는
+    // 함수는 남기지 않고 컴파일한다(SparksDebugger 3절). 실패: Check 뒤면 InvalidArgument.
+    Result<void> SetKeepLocals(bool keep) noexcept;
+
+    bool KeepsLocals() const noexcept {
+        return keepLocals_;
+    }
+
     CodeStrip Strip() const noexcept {
         return codeStrip_;
     }
+
+    // module의 원문이 InsertProbe(SparksCompiler/Probe.h)가 만든 것이고 byte position에 디버거 식
+    // 문장이 있음을 알린다(SparksDebugger 6.3절 DB-D15). 그 식은 `@pure` 함수처럼 읽기만 할 수
+    // 있고, kind의 값이어야 한다. 코드는 그 식만 내린다: ProbeBytecode에 있고 ModuleBytecode는 모두
+    // nullptr다. 실패: 없는 module, Check 뒤면 InvalidArgument.
+    Result<void> SetProbe(uint32 module, uint32 position, ProbeKind kind) noexcept;
+
+    // module이 실행 중에 보낸 문장이고 다른 모듈은 선언만 있음을 알린다(본문을 뺀 원문 —
+    // SparksRelease 8.2절, SparksCompiler/Snippet.h가 쓴다). 다른 모듈에서는 타입 검사부터의 진단을
+    // 내지 않고 코드도 내지 않는다(ModuleBytecode는 module만). module의 최상위 함수에서 마지막
+    // 문장이 식이고 `return`이 없으면 그 식의 값이 함수의 결과다. 결과는 지역 `$result`이고 그 타입
+    // 표기는 지역 변수 표에 있다. 실패: 없는 module, Check 뒤면 InvalidArgument.
+    Result<void> SetSnippet(uint32 module) noexcept;
 
     // 더한 입력을 검사한다(한 번만). 진단은 diagnostics에 붙인다. 실패: 두 번째 호출은
     // InvalidArgument, 할당 실패는 그 오류(결과·진단은 정해지지 않는다).
@@ -333,6 +362,18 @@ public:
     // 없는 컴파일에서만 있다(아니면 nullptr). 컴파일이 살아 있는 동안 유효하다.
     const BytecodeModule* ModuleBytecode(uint32 module) const noexcept;
 
+    // 모듈의 bytecode를 out으로 옮긴다. 뒤로는 그 모듈의 ModuleBytecode가 nullptr이고, out은 컴파일
+    // 보다 오래 산다(컴파일의 allocator는 그대로 쓴다). bytecode가 없으면 false다.
+    bool TakeModuleBytecode(uint32 module, BytecodeModule& out) noexcept;
+
+    // SetProbe로 알린 식의 bytecode다. 함수 `$probe` 하나를 담고, 원문 모듈의 선언도 다른 모듈의
+    // 것처럼
+    // `<import 경로>:`로 가리킨다. 매개변수는 `this`(class·struct 안이면)와 식이 읽는 지역
+    // 변수이고, 그 이름과 타입은 지역 변수 표에 원문 모듈의 표기로 있다. 결과는 지역 `$result`이고
+    // 그 타입 표기는 이 모듈의 것이다. 진단이 있거나 식을 알리지 않았으면 nullptr다. 컴파일이 살아
+    // 있는 동안 유효하다.
+    const BytecodeModule* ProbeBytecode() const noexcept;
+
     // 모듈의 bytecode 덤프(`.bc` — AppendBytecodeDump)를 out에 붙인다. 실패: bytecode가 없으면
     // InvalidArgument, 할당 실패는 그 오류.
     Result<void> AppendBytecodeDump(StringBuilderBase& out, uint32 module) const noexcept;
@@ -520,6 +561,14 @@ private:
     Array<uint8> subobjectSymbols_;
     CompilationStage lastStage_ = CompilationStage::All;
     CodeStrip codeStrip_ = CodeStrip::None;
+    bool keepLocals_ = false;
+    // 디버거 식이다(SetProbe — 없으면 probeModule_이 NoModule).
+    uint32 probeModule_ = NoModule;
+    uint32 probePosition_ = 0;
+    ProbeKind probeKind_ = ProbeKind::Value;
+    Array<BytecodeModule> probeBytecode_; // 내린 식 하나(없으면 비었다)
+    // 실행 중에 보낸 문장의 모듈이다(SetSnippet — 없으면 NoModule).
+    uint32 snippetModule_ = NoModule;
     bool checked_ = false;
 };
 

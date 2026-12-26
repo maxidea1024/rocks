@@ -1,0 +1,223 @@
+// MaterialSystem MS12d self-test material (Docs/Design/MaterialSystem 6.14, item 11): Volume, Extinction = A.x * 0.02 per local unit, Emissive = B.rgb * 0.02, Albedo 0. Samples a texture parameter whose default is the static volume.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "Volume",
+    "traits.blendMode": "Additive"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-6d12-0003-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-6d12-0003-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-6d12-0003-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-6d12-0003-000000000002",
+            "type": "Material.SurfaceVolumetricFogCloud",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceVolumetricFogCloudProperties",
+              "value": {
+                "emissiveOnly": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6d12-0003-000000000003",
+            "type": "Material.SparseVolumeTextureSampleParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SparseVolumeTextureSampleParameterProperties",
+              "value": {
+                "sparseVolumeTexture": {
+                  "assetId": "ccba4997-805e-4190-bde0-9b5302415fb3",
+                  "expectedClass": "SparseVolumeTexture"
+                },
+                "mipValueMode": "MipLevel",
+                "constMipValue": 0,
+                "parameterName": "Volume",
+                "parameterId": "00000000-0000-6d12-0003-000000000100"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6d12-0003-000000000004",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6d12-0003-000000000005",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": true,
+                "b": true
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6d12-0003-000000000006",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.02
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6d12-0003-000000000007",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-6d12-0003-000000000008",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-6d12-0003-000000000009",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000003",
+              "Attributes A"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000004",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000003",
+              "Attributes B"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000005",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000007",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000007",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000008",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000008",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000002",
+              "Extinction"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6d12-0003-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6d12-0003-000000000002",
+              "Albedo"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

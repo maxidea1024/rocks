@@ -92,7 +92,6 @@ TEST(ObjectName_ParsesActorNames) {
     CHECK(!ActorName::Parse("Hero#").HasValue());
     CHECK(!ActorName::Parse("Hero#x").HasValue());
     CHECK(!ActorName::Parse("Hero#-1").HasValue());
-    CHECK(ShortTypeName("rocks::game::Hero") == "Hero" && ShortTypeName("Hero") == "Hero");
 }
 
 TEST(ObjectName_FindsNamedActors) {

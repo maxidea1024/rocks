@@ -11,7 +11,7 @@ class CutsceneTrigger : ScriptableComponent {
 
     @skipWhileBusy                                          // 재생 중 같은 Actor의 재진입은 버린다
     on TriggerEnter(other: Actor) {
-        if (!other.Tags.Has(Tag("Character.Player"))) { return; }
+        if ((other as? Character) == null) { return; }
         let ctx = Input.StartContext(Asset("/Game/Input/Cinematic"), 10); // 이 블록이 끝나면 해제
         let seq = try await Cutscene.Load();
         await World.Sequencer.Prepare(seq);                 // texture mip·오디오를 미리 상주
@@ -44,7 +44,7 @@ class CutsceneTrigger : ScriptableComponent {
 | Game | 기본 | — |
 | Init | `on Awake` | await, Actor 생성, 자원 획득, 로드, 저장 |
 | Toggle | `on Enable`·`on Disable` | await. `on Disable`에서는 자원 획득과 `emit`도 금지(hook 직후 엔진이 해제하므로). 파괴 경로의 Disable은 Teardown처럼 safepoint를 열지 않음 |
-| Start | `on Start` | 준비 대기(`Load`·`LoadAll`·`Saves`의 값을 주는 요청·`Sequencer.Prepare`·`DataLayerReady`) 외의 await |
+| Start | `on Start` | 준비 대기(`Load`·`LoadAll`·`Saves`의 값을 주는 요청·`Sequencer.Prepare`·`World.LayerReady`) 외의 await |
 | Tick | `on Tick`·`FixedTick`·`LateTick` | await, `World.Spawn`, 자원 획득, 로드, 저장. Tick에서 `emit`한 이벤트의 handler는 자기 문맥으로 실행되므로, 간접 생성 증가는 생성 위치별 ledger와 증가 추세 검사로 검출한다(§9.3) |
 | Reaction | `on X.Changed` | await |
 | Teardown | `on Destroy` | await, Actor 생성, 자원 획득, `emit`(엔진 C++ OnDestroy는 생성을 허용하지만 Sparks는 더 엄격하다). 접근은 `this`·자기 필드, 소유 component와 `Owner`의 읽기 전용 속성, binding이 일회성 효과로 선언한 World 서비스 호출로 한정. 할당은 허용하되 GC safepoint를 열지 않고 별도 실행 상한 적용(전체 계획 §5.2) |

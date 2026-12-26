@@ -5,6 +5,8 @@
 #include <AssetRuntime/PackageWriter.h>
 #include <Prefab/PrefabCookFlatten.h>
 #include <PrefabEditor/PrefabCook.h>
+#include <AssetNugget/ScriptClassCookSource.h>
+#include <WorldTestFixtures/CommandShapeFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <Base/InitializerList.h>
@@ -18,6 +20,9 @@
 namespace rocks::prefab_placement_test::cook_test_file {
 
 using namespace layered_test;
+using world_fixture::CommandShapeKind;
+using world_fixture::CommandShapeKindPlain;
+using world_fixture::CommandShapeProbeComponent;
 using world_fixture::EditorMarkerActor;
 using world_fixture::EditorMarkerComponent;
 using world_fixture::EditorMarkerScene;
@@ -1179,6 +1184,134 @@ TEST(PrefabCook_DerivedKeyFollowsAddedTypes) {
 
     CHECK(listed);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// 유도 키가 묻는 클래스 공급이다: target만 Sparks 클래스로 답하고 그 함수가 쓰는 에셋은 asset이다.
+class PrefabClassSource final : public ScriptClassCookSource {
+public:
+    Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept override {
+        writer.WriteU32(salt);
+        return Result<bool>::Success(type == target);
+    }
+
+    Result<void> AppendClassAssets(TypeId type, Array<AssetId>& out) const noexcept override {
+        return type == target ? out.TryPushBack(asset) : Result<void>::Success();
+    }
+
+    TypeId target{};
+    AssetId asset{};
+    uint32 salt = 1;
+};
+
+// id의 쿠킹 대상에 처리기가 더하는 에셋이 wanted 하나인지(0이면 없는지) 본다.
+bool CookAdds(PrefabCookScene& scene, uint64 id, uint64 wanted) noexcept {
+    auto entry = scene.save.scene.project.index.FindById(FixedId(id));
+    Array<AssetId> added(scene.Alloc());
+    if (!entry || !scene.rig.processor.AppendCookDependencies(*entry.Value(), added)) {
+        return false;
+    }
+
+    return wanted == 0 ? added.IsEmpty() : added.Size() == 1 && added[0] == FixedId(wanted);
+}
+
+} // namespace
+
+// 본문에 든 클래스와 본문 값이 고른 클래스(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.4절): 중첩한
+// prefab의 클래스 코드가 바뀌면 바깥 prefab의 유도 키도 바뀌고, 그 클래스가 함수에서 쓰는 에셋은
+// 평탄화한 바깥 패키지의 Hard 의존이다. 값이 고른 클래스는 저장이 classTypes에 남긴다. 그 클래스가
+// 없는 prefab은 키도 의존도 그대로다.
+TEST(PrefabCook_ScriptClassesEnterKeysAndDependencies) {
+    PrefabCookScene scene("prefab-cook-script-classes");
+    REQUIRE(scene.ready);
+    // 클래스가 쓰는 에셋(Hero)과 그 원형을 색인에 둔다.
+    PlacementScene& placement = scene.save.scene;
+    REQUIRE(placement.project.files.AddFile("Derived.rasset", placement.sources.derived.View()));
+    REQUIRE(placement.project.files.AddFile("Hero.rasset", placement.sources.hero.View()));
+    REQUIRE(placement.project.Rebuild());
+    REQUIRE(scene.NewPrefab(CookSecondOuterId, CookSecondOuterPath));
+    ObjectHandle body{};
+    REQUIRE(SaveCookOuter(scene.save, OuterId, FirstInstance, body));
+
+    // CookSecondOuterId는 값이 CommandShapeKindPlain을 고른 Component를 지닌다.
+    const ObjectHandle holder = scene.save.Spawn<SaveActor>();
+    auto probe = scene.Editor().AddComponent<CommandShapeProbeComponent>(holder);
+    REQUIRE(probe);
+    REQUIRE(scene.Editor().With<CommandShapeProbeComponent>(
+        probe.Value(), [](CommandShapeProbeComponent& value) noexcept {
+            value.kind = ClassRef<CommandShapeKind>::Of<CommandShapeKindPlain>();
+        }));
+    CookComponentGuids guids;
+    REQUIRE(guids.Add(probe.Value()));
+    const ObjectHandle roots[] = {holder};
+    PrefabSaveInput input = scene.save.Input({}, roots);
+    input.guids = guids.Guids();
+    REQUIRE(scene.save.Save(input, CookSecondOuterId));
+    const PrefabAsset* picked = scene.save.Asset(CookSecondOuterId);
+    REQUIRE(picked != nullptr);
+    REQUIRE(picked->classTypes.Size() == 1);
+    CHECK(picked->classTypes[0] == GeneratedType<CommandShapeKindPlain>::Id());
+    CHECK(scene.save.Asset(OuterId)->classTypes.IsEmpty());
+
+    // 중첩 잎의 본문 클래스(SubobjectActor)다. 바깥도 같은 클래스를 지니므로 잎만의 타입 대신 잎
+    // 자신의 키로 다시 확인한다.
+    PrefabClassSource source;
+    source.target = GeneratedType<SubobjectActor>::Id();
+    source.asset = FixedId(HeroId);
+    auto bare = scene.Derived(OuterId, scene.rig.processor);
+    auto bareLeaf = scene.Derived(PrefabId, scene.rig.processor);
+    auto barePicked = scene.Derived(CookSecondOuterId, scene.rig.processor);
+    REQUIRE(bare && bareLeaf && barePicked);
+    CHECK(CookAdds(scene, OuterId, 0));
+    scene.rig.processor.SetScriptClassCookSource(&source);
+    auto keyed = scene.Derived(OuterId, scene.rig.processor);
+    auto keyedLeaf = scene.Derived(PrefabId, scene.rig.processor);
+    auto other = scene.Derived(CookSecondOuterId, scene.rig.processor);
+    REQUIRE(keyed && keyedLeaf && other);
+    CHECK(!(keyed.Value() == bare.Value()));
+    CHECK(!(keyedLeaf.Value() == bareLeaf.Value()));
+    CHECK(other.Value() == barePicked.Value());
+    source.salt = 2;
+    auto changed = scene.Derived(OuterId, scene.rig.processor);
+    REQUIRE(changed);
+    CHECK(!(changed.Value() == keyed.Value()));
+    CHECK(CookAdds(scene, OuterId, HeroId));
+    CHECK(CookAdds(scene, CookSecondOuterId, 0));
+
+    // 평탄화한 바깥 패키지가 그 에셋을 Hard로 쥔다.
+    PrefabCookOutput out(scene.Alloc());
+    REQUIRE(scene.Cook(OuterId, out));
+    auto contents = ReadPackage(scene.Alloc(), out.sink.Bytes(), PackageReadOptions{});
+    REQUIRE(contents);
+    CHECK(CookHasDependency(contents.Value(), HeroId, PackageDependencyKind::Hard));
+
+    // 값이 고른 클래스도 같다. 공급을 다시 걸면 앞 프로그램의 에셋을 기억하지 않는다.
+    source.target = GeneratedType<CommandShapeKindPlain>::Id();
+    scene.rig.processor.SetScriptClassCookSource(&source);
+    auto pickedKey = scene.Derived(CookSecondOuterId, scene.rig.processor);
+    REQUIRE(pickedKey);
+    CHECK(!(pickedKey.Value() == barePicked.Value()));
+    CHECK(CookAdds(scene, CookSecondOuterId, HeroId));
+    CHECK(CookAdds(scene, OuterId, 0));
+    PrefabCookOutput pickedOut(scene.Alloc());
+    REQUIRE(scene.Cook(CookSecondOuterId, pickedOut));
+    auto pickedContents = ReadPackage(scene.Alloc(), pickedOut.sink.Bytes(), PackageReadOptions{});
+    REQUIRE(pickedContents);
+    CHECK(CookHasDependency(pickedContents.Value(), HeroId, PackageDependencyKind::Hard));
+    PrefabCookOutput without(scene.Alloc());
+    REQUIRE(scene.Cook(OuterId, without));
+    auto withoutContents = ReadPackage(scene.Alloc(), without.sink.Bytes(), PackageReadOptions{});
+    REQUIRE(withoutContents);
+    CHECK(!CookMentions(withoutContents.Value(), HeroId));
+    // 공급을 떼면 본문 타입의 lease를 쥔 원형도 놓는다(그래야 프로그램을 닫을 수 있다).
+    CHECK(scene.rig.processor.Archetypes().Size() != 0);
+    CHECK(scene.rig.processor.CookSourceCount() != 0);
+    scene.rig.processor.SetScriptClassCookSource(nullptr);
+    CHECK(scene.rig.processor.Archetypes().Size() == 0);
+    CHECK(scene.rig.processor.CookSourceCount() == 0);
+}
+#endif
 
 // 노드 별칭의 대상이 EditorOnly 노드이고 접두 별칭이 그 별칭 from 경로로만 이어지면(대상 경로 행
 // 없음), 쿠킹은 두 별칭을 모두 버리고 성공한다(옛 주소가 고아 — 16.37.2절 C5 5). 게임 해석도

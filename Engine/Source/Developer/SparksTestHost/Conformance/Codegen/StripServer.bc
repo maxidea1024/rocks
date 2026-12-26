@@ -11,67 +11,71 @@ t4 = "KeptByAlone"
 t5 = "KeptPing"
 t6 = "KeptPong"
 t7 = "KeptByPing"
-t8 = "Chest.on Enable"
-t9 = ">x"
-t10 = "Component.Owner"
-t11 = ">b"
-t12 = "Actor.HasAuthority"
-t13 = ">i64"
-t14 = "Chest.Local"
-t15 = "Chest.on Disable"
-t16 = "Chest.KeptGuarded"
-t17 = "Chest.KeptValue"
-t18 = "Chest.GoneRequest"
-t19 = "Chest.GoneCheck"
-t20 = "Chest.Score"
-t21 = "Chest.GoneRoll"
-t22 = "Chest.KeptAnnounce"
-t23 = "Chest.KeptTell"
-t24 = "Chest.on Tick"
-t25 = "Chest.on Owner.Ordered"
-t26 = "Chest.$init"
-t27 = "Chest.Open"
-t28 = "GoldChest.GoneRoll"
-t29 = "GoldChest.on Start"
-t30 = "Gate.on Enable"
-t31 = "Gate.on this.Respawned"
-t32 = "Gate.$init"
-t33 = "Gate.Up"
-t34 = "Lamp.on Enable"
-t35 = "Lamp.Lit"
-t36 = "Lamp.on Owner.Ordered"
-t37 = "Lamp.on Door.Respawned"
-t38 = "Lamp.on Other.Respawned"
-t39 = "Lamp.$init"
-t40 = "Chest"
-t41 = "ScriptableComponent"
-t42 = "Open"
-t43 = "bool"
-t44 = "Local"
-t45 = "int"
-t46 = "x,x>void"
-t47 = "Actor.Ordered"
-t48 = "Owner"
-t49 = "Ordered"
-t50 = "GoldChest"
-t51 = "Gate"
-t52 = "Actor"
-t53 = "Up"
-t54 = "x>void"
-t55 = "Actor.Respawned"
-t56 = "this"
-t57 = "Respawned"
-t58 = "Lamp"
-t59 = "Lit"
-t60 = "Door"
-t61 = "Gate?"
-t62 = "Other"
-t63 = "Actor?"
-t64 = ">?<x>"
-t65 = "Lamp.Door"
-t66 = "Lamp.Other"
-t67 = "sparks 0.4.0"
-t68 = "Main"
+t8 = "n"
+t9 = "int"
+t10 = "Chest.on Enable"
+t11 = ">x"
+t12 = "Component.Owner"
+t13 = ">b"
+t14 = "Actor.HasAuthority"
+t15 = ">i64"
+t16 = "Chest.Local"
+t17 = "this"
+t18 = "Chest"
+t19 = "Chest.on Disable"
+t20 = "Chest.KeptGuarded"
+t21 = "Chest.KeptValue"
+t22 = "Chest.GoneRequest"
+t23 = "roll"
+t24 = "Chest.GoneCheck"
+t25 = "Chest.Score"
+t26 = "Chest.GoneRoll"
+t27 = "Chest.KeptAnnounce"
+t28 = "level"
+t29 = "Chest.KeptTell"
+t30 = "Chest.on Tick"
+t31 = "Chest.on Owner.Ordered"
+t32 = "by"
+t33 = "Actor"
+t34 = "Chest.$init"
+t35 = "Chest.Open"
+t36 = "GoldChest.GoneRoll"
+t37 = "GoldChest"
+t38 = "GoldChest.on Start"
+t39 = "Gate.on Enable"
+t40 = "Gate"
+t41 = "Gate.on this.Respawned"
+t42 = "Gate.$init"
+t43 = "Gate.Up"
+t44 = "Lamp.on Enable"
+t45 = "Lamp.Lit"
+t46 = "Lamp"
+t47 = "Lamp.on Owner.Ordered"
+t48 = "Lamp.on Door.Respawned"
+t49 = "Lamp.on Other.Respawned"
+t50 = "Lamp.$init"
+t51 = "ScriptableComponent"
+t52 = "Open"
+t53 = "bool"
+t54 = "Local"
+t55 = "x,x>void"
+t56 = "Main:Actor.Ordered"
+t57 = "Owner"
+t58 = "Ordered"
+t59 = "Up"
+t60 = "x>void"
+t61 = "Actor.Respawned"
+t62 = "Respawned"
+t63 = "Lit"
+t64 = "Door"
+t65 = "Gate?"
+t66 = "Other"
+t67 = "Actor?"
+t68 = ">?<x>"
+t69 = "Lamp.Door"
+t70 = "Lamp.Other"
+t71 = "sparks 0.4.0"
+t72 = "Main"
 ref0 = function KeptByAlone #4
 ref1 = function KeptPong #6
 ref2 = function KeptByPing #7
@@ -84,7 +88,7 @@ ref8 = rpc Chest.GoneRequest
 ref9 = field Chest.Open args ">b"
 ref10 = field Gate.Up args ">b"
 ref11 = field Lamp.Lit args ">i64"
-ref12 = event Actor.Ordered args "x,x>void"
+ref12 = event Main:Actor.Ordered args "x,x>void"
 ref13 = event Actor.Respawned args "x>void" id 5a7e000000000000000000000000020a owner 5a7e0000000000000000000000000001
 ref14 = field Lamp.Door args ">?<x>"
 ref15 = field Lamp.Other args ">?<x>"
@@ -120,22 +124,27 @@ function GoneDeep  scalar=0/1 ref=0/0 buf=0/0 params=0/0/0 returns sx1
 
 function KeptShared  scalar=1/1 ref=0/0 buf=0/0 params=0/0/0 returns sx1
   body 9c6c86a411102aea4dac06556f033fdcfb892900930b8f4cbd8059faec443f46
+  @20:5
   0000  LOADI  s0, 5    ; 20:12
   0001  RET  s0 x1    ; 20:5
 
 function KeptAlone  scalar=1/2 ref=0/0 buf=0/0 params=0/0/0 returns sx1
   body 7c0669860bd1a77930f30a78ade4ece4e1d009228b0ce00cd3156c8bbc6cb477
+  @25:5
   0000  CALL  ref0    ; 25:12
   0001  MOV.S  s0, s1    ; 25:12
   0002  RET  s0 x1    ; 25:5
 
 function KeptByAlone  scalar=1/1 ref=0/0 buf=0/0 params=0/0/0 returns sx1
   body 44c18aa179e50d654db170c2380842621f456ee24ca28a31748a70c9c04a88f8
+  @29:5
   0000  LOADI  s0, 7    ; 29:12
   0001  RET  s0 x1    ; 29:5
 
 function KeptPing  scalar=3/4 ref=0/0 buf=0/0 params=1/0/0 returns sx1
   body 9132d71cd795496ad5606da045a455ca24e01f1a3fe2685c1d7b88480dbaa78a
+  param n: int  s0  0000..0007
+  @33:5
   0000  MOV.S  s3, s0    ; 33:12
   0001  CALL  ref1    ; 33:12
   0002  MOV.S  s1, s3    ; 33:12
@@ -146,6 +155,8 @@ function KeptPing  scalar=3/4 ref=0/0 buf=0/0 params=1/0/0 returns sx1
 
 function KeptPong  scalar=2/3 ref=0/0 buf=0/0 params=1/0/0 returns sx1
   body 65fc045f5899f04d39b11bc7e999950f52dd7bcce0e8b84393759e7245279089
+  param n: int  s0  0000..0004
+  @37:5
   0000  MOV.S  s2, s0    ; 37:12
   0001  CALL  ref3    ; 37:12
   0002  MOV.S  s1, s2    ; 37:12
@@ -153,22 +164,28 @@ function KeptPong  scalar=2/3 ref=0/0 buf=0/0 params=1/0/0 returns sx1
 
 function KeptByPing  scalar=1/1 ref=0/0 buf=0/0 params=0/0/0 returns sx1
   body 3e97fe98bdada8f1f0f42965e0d45bdf11d122977d0d225ca4f6dc28b3633cce
+  @41:5
   0000  LOADI  s0, 8    ; 41:12
   0001  RET  s0 x1    ; 41:5
 
 function Chest.on Enable  scalar=2/3 ref=2/2 buf=0/0 params=0/1/0 returns sx0
   body b80c6454c646199267152417de3e82210dd0b45a7ad2be9e9fb464eda75d2913
+  param this: Chest  r0  0000..0069
+  @49:9
   0000  GETF.R  r1, r0, ref4    ; 49:13
   0002  GETF.S  s0, r1, ref5    ; 49:13
   0004  BRF  s0, 0006    ; 49:13
   0005  FAULT  5    ; 49:33
+  @52:13
   0006  CALL  ref6    ; 52:21
   0007  MOV.S  s0, s2    ; 52:21
   0008  SETF.S  r0, s0, ref7    ; 52:13
+  @56:9
   0010  GETF.S  s0, r0, ref7    ; 56:13
   0012  LOADI  s1, 0    ; 56:21
   0013  LT.I  s0, s1, s0    ; 56:13
   0014  BRT  s0, 0021    ; 56:13
+  @60:9
   0015  GETF.S  s0, r0, ref7    ; 60:13
   0017  LOADI  s1, 1    ; 60:21
   0018  LT.I  s0, s1, s0    ; 60:13
@@ -178,6 +195,7 @@ function Chest.on Enable  scalar=2/3 ref=2/2 buf=0/0 params=0/1/0 returns sx0
   0023  GETF.S  s0, r1, ref5    ; 56:26
   0025  BRF  s0, 0015    ; 56:26
   0026  FAULT  5    ; 56:48
+  @64:9
   0027  GETF.R  r1, r0, ref4    ; 64:14
   0029  GETF.S  s0, r1, ref5    ; 64:14
   0031  BRT  s0, 0048    ; 64:14
@@ -186,49 +204,67 @@ function Chest.on Enable  scalar=2/3 ref=2/2 buf=0/0 params=0/1/0 returns sx0
   0035  GETF.S  s0, r1, ref5    ; 60:27
   0037  BRF  s0, 0027    ; 60:27
   0038  FAULT  5    ; 60:49
+  @65:13
   0039  LOADI  s0, 3    ; 65:21
   0040  SETF.S  r0, s0, ref7    ; 65:13
+  @70:9
   0042  GETF.R  r1, r0, ref4    ; 70:15
   0044  GETF.S  s0, r1, ref5    ; 70:15
   0046  BRT  s0, 0058    ; 70:15
   0047  JMP  0049    ; 70:15
   0048  FAULT  5    ; 64:36
+  @71:13
   0049  LOADI  s0, 4    ; 71:21
   0050  SETF.S  r0, s0, ref7    ; 71:13
+  @77:9
   0052  GETF.R  r1, r0, ref4    ; 77:14
   0054  GETF.S  s0, r1, ref5    ; 77:14
   0056  BRT  s0, 0062    ; 77:14
   0057  JMP  0059    ; 77:14
   0058  FAULT  5    ; 70:37
+  @78:13
   0059  LOADI  s0, 5    ; 78:21
   0060  SETF.S  r0, s0, ref7    ; 78:13
+  @81:9
   0062  GETF.S  s0, r0, ref7    ; 81:9
   0064  LOADI  s1, 1    ; 81:18
   0065  ADD.I64  s0, s0, s1    ; 81:9
   0066  SETF.S  r0, s0, ref7    ; 81:9
+  @82:5
   0068  RET  -    ; 82:5
 
 function Chest.on Disable  scalar=1/1 ref=2/2 buf=0/0 params=0/1/0 returns sx0
   body c29a4d1e2900c8b71502dfc60d8bd32ac47e54848a83e90f0f5608df829ebda6
+  param this: Chest  r0  0000..0010
+  @85:9
   0000  LOADI  s0, 6    ; 85:17
   0001  SETF.S  r0, s0, ref7    ; 85:9
+  @86:9
   0003  GETF.R  r1, r0, ref4    ; 86:14
   0005  GETF.S  s0, r1, ref5    ; 86:14
   0007  BRT  s0, 0009    ; 86:14
+  @87:13
   0008  RET  -    ; 87:13
+  @90:9
   0009  FAULT  5    ; 90:9
 
 function Chest.KeptGuarded  scalar=1/1 ref=2/2 buf=0/0 params=0/1/0 returns sx1
   body ed590cb5fa0de453a720929b310dcd07f4c7ae6e0b75788b1c3ee2ff8e3ec3fd
+  param this: Chest  r0  0000..0008
+  @95:9
   0000  GETF.R  r1, r0, ref4    ; 95:14
   0002  GETF.S  s0, r1, ref5    ; 95:14
   0004  BRT  s0, 0007    ; 95:14
+  @96:13
   0005  LOADI  s0, 1    ; 96:20
   0006  RET  s0 x1    ; 96:13
+  @99:9
   0007  FAULT  5    ; 99:9
 
 function Chest.KeptValue  scalar=3/4 ref=2/2 buf=0/0 params=0/1/0 returns sx1
   body 46d55d024ad020630f3edfe4bfa6b6a4948df3e07e0d80175e82b252fcea4f4b
+  param this: Chest  r0  0000..0013
+  @104:9
   0000  GETF.R  r1, r0, ref4    ; 104:16
   0002  GETF.S  s0, r1, ref5    ; 104:16
   0004  BRT  s0, 0007    ; 104:16
@@ -243,108 +279,155 @@ function Chest.KeptValue  scalar=3/4 ref=2/2 buf=0/0 params=0/1/0 returns sx1
 
 function Chest.GoneRequest  scalar=1/1 ref=1/1 buf=0/0 params=1/1/0 returns sx0
   body 6e12a1dd1ebe8b4a261c65417de4bf6bb2add222fdeed37e76dcf52c8b369c1f
+  param roll: int  s0  0000..0001
+  param this: Chest  r0  0000..0001
   0000  FAULT  5    ; 108:31
 
 function Chest.GoneCheck  scalar=1/1 ref=1/1 buf=0/0 params=1/1/0 returns sx1
   body fa32a17fdf1b6ee667898c2003b2dd159f62d47878c1c1acda4a4e3f69356b85
+  param roll: int  s0  0000..0001
+  param this: Chest  r0  0000..0001
   0000  FAULT  5    ; 113:35
 
 function Chest.Score  scalar=1/1 ref=1/1 buf=0/0 params=1/1/0 returns sx1
   body 20a1982655411c0eec6a956961591f7fef1ff1b8eefe17e8a75d284c980cb6fb
+  param roll: int  s0  0000..0001
+  param this: Chest  r0  0000..0001
   0000  FAULT  5    ; 118:30
 
 function Chest.GoneRoll  scalar=0/1 ref=1/1 buf=0/0 params=0/1/0 returns sx1
   body 1fbfb41e90c20aa2e80fd6822c2f0ead825ead474df4cfb6a2813950905b3a47
+  param this: Chest  r0  0000..0001
   0000  FAULT  5    ; 122:29
 
 function Chest.KeptAnnounce  scalar=1/1 ref=1/1 buf=0/0 params=1/1/0 returns sx0
   body 8773b729b14e5a7081058e24fe974a93b34ac5b540fcfde0ec535ddd50e3c271
+  param level: int  s0  0000..0003
+  param this: Chest  r0  0000..0003
+  @128:9
   0000  SETF.S  r0, s0, ref7    ; 128:9
+  @129:5
   0002  RET  -    ; 129:5
 
 function Chest.KeptTell  scalar=2/2 ref=1/1 buf=0/0 params=1/1/0 returns sx0
   body cf3f009253f62fce4532d392b9a201b3bcb75652fa72fbb3f861020f2c723e86
+  param level: int  s0  0000..0005
+  param this: Chest  r0  0000..0005
+  @133:9
   0000  LOADI  s1, 1    ; 133:25
   0001  ADD.I64  s1, s0, s1    ; 133:17
   0002  SETF.S  r0, s1, ref7    ; 133:9
+  @134:5
   0004  RET  -    ; 134:5
 
 function Chest.on Tick  scalar=1/2 ref=1/2 buf=0/0 params=0/1/0 returns sx0
   body bff2dbeb9cc9d7151b558b3ecdc377b26aaac4d25b98dd0ebb3f44bea7b0598b
+  param this: Chest  r0  0000..0005
+  @137:9
   0000  LOADI  s0, 3    ; 137:28
   0001  MOV.R  r1, r0    ; 137:9
   0002  MOV.S  s1, s0    ; 137:9
   0003  CALLRPC  ref8    ; 137:9
+  @138:5
   0004  RET  -    ; 138:5
 
 function Chest.on Owner.Ordered  scalar=0/0 ref=2/2 buf=0/0 params=0/2/0 returns sx0
   body f5e40bc68b8c877a2a0a9457f72405a75ac0b9972762b3b6bb0572574e20599a
+  param this: Chest  r0  0000..0001
+  param by: Actor  r1  0000..0001
   0000  FAULT  5    ; 141:33
 
 function Chest.$init  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body b6832cfc01e7b44c27b5b0a644446c00ab744d25fd6b7fa60915b5a429fdf245
+  param this: Chest  r0  0000..0007
+  @45:14
   0000  LOADI  s0, 0    ; 45:5
   0001  SETF.S  r0, s0, ref9    ; 45:5
+  @46:9
   0003  LOADI  s0, 0    ; 46:5
   0004  SETF.S  r0, s0, ref7    ; 46:5
   0006  RET  -    ; 145:1
 
 function GoldChest.GoneRoll  scalar=0/1 ref=1/1 buf=0/0 params=0/1/0 returns sx1
   body 35525d7a3ef85f9f15742c51e11d9f1bd8b569f03ae08f84de8c2a552bb62d90
+  param this: GoldChest  r0  0000..0001
   0000  FAULT  5    ; 149:33
 
 function GoldChest.on Start  scalar=1/1 ref=2/2 buf=0/0 params=0/1/0 returns sx0
   body 5ab6d86e5113a086bf8456d2575ac83e997486807acf3219bb4a834a76327771
+  param this: GoldChest  r0  0000..0007
+  @154:9
   0000  GETF.R  r1, r0, ref4    ; 154:13
   0002  GETF.S  s0, r1, ref5    ; 154:13
   0004  BRF  s0, 0006    ; 154:13
   0005  FAULT  5    ; 154:33
+  @157:5
   0006  RET  -    ; 157:5
 
 function Gate.on Enable  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body e4655ca199abc828b57f28f871bca8b8aee5beb4cf9029441515685370385442
+  param this: Gate  r0  0000..0005
+  @164:9
   0000  GETF.S  s0, r0, ref5    ; 164:13
   0002  BRF  s0, 0004    ; 164:13
   0003  FAULT  5    ; 164:27
+  @167:5
   0004  RET  -    ; 167:5
 
 function Gate.on this.Respawned  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body 280d60ea3f2709c76f286f0219ac617b499141420de735e822768c47557ee7ca
+  param this: Gate  r0  0000..0001
   0000  FAULT  5    ; 169:25
 
 function Gate.$init  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body fea4ea30fdd1084ec13f87ca73ed08322d307709c2e2a17eacb2c475ae59b0f2
+  param this: Gate  r0  0000..0004
+  @161:14
   0000  LOADI  s0, 0    ; 161:5
   0001  SETF.S  r0, s0, ref10    ; 161:5
   0003  RET  -    ; 172:1
 
 function Lamp.on Enable  scalar=1/1 ref=2/2 buf=0/0 params=0/1/0 returns sx0
   body 2363ed9fa0d81f4272963e74d017188b17f27f5a663cdd84de68d7de9aee985f
+  param this: Lamp  r0  0000..0009
+  @181:9
   0000  GETF.R  r1, r0, ref4    ; 181:13
   0002  GETF.S  s0, r1, ref5    ; 181:13
   0004  BRF  s0, 0008    ; 181:13
+  @182:13
   0005  LOADI  s0, 1    ; 182:19
   0006  SETF.S  r0, s0, ref11    ; 182:13
+  @184:5
   0008  RET  -    ; 184:5
 
 function Lamp.on Owner.Ordered  scalar=1/1 ref=2/2 buf=0/0 params=0/2/0 returns sx0
   body 8081a264b11411cf69242a7a783fa7b71eb796ce5487371c814d12330201561d
+  param this: Lamp  r0  0000..0004
+  param by: Actor  r1  0000..0004
+  @188:9
   0000  LOADI  s0, 2    ; 188:15
   0001  SETF.S  r0, s0, ref11    ; 188:9
+  @189:5
   0003  RET  -    ; 189:5
 
 function Lamp.on Door.Respawned  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body 915690962eac274f8b5bb5af6ca7276d6cbba243d6168d92d7f901487d1818de
+  param this: Lamp  r0  0000..0001
   0000  FAULT  5    ; 192:25
 
 function Lamp.on Other.Respawned  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body 6200c7ddfa98e504c630f987c3ceda1b263a8aa2f88c60bf4efa65588af4350f
+  param this: Lamp  r0  0000..0004
+  @197:9
   0000  LOADI  s0, 3    ; 197:15
   0001  SETF.S  r0, s0, ref11    ; 197:9
+  @198:5
   0003  RET  -    ; 198:5
 
 function Lamp.$init  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body eb3f66bfb7ba81e962798c93acb6a30574574b767046b704b1110d9da7aae09b
+  param this: Lamp  r0  0000..0004
+  @176:9
   0000  LOADI  s0, 0    ; 176:5
   0001  SETF.S  r0, s0, ref11    ; 176:5
   0003  RET  -    ; 199:1

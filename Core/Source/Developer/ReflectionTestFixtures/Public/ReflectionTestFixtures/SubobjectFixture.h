@@ -47,6 +47,24 @@ public:
     ROCKS_PROPERTY(ScriptWritable) float weight = 0;
     ROCKS_PROPERTY(ScriptWritable) ObjectRef<SubobjectPart> next;
     ROCKS_PROPERTY(ScriptWritable) ValidRange range;
+
+    // 계산 속성 생성 인자다: 공개 전 부품에 setter가 불린다. 음수는 거부한다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Load") int32 GetLoad() const noexcept {
+        return load;
+    }
+
+    ROCKS_FUNCTION(ScriptSetter = "Load") Result<void> SetLoad(int32 value) noexcept {
+        ++loadCalls;
+        if (value < 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        load = value;
+        return Result<void>::Success();
+    }
+
+    ROCKS_NATIVE() int32 load = 0;
+    ROCKS_NATIVE() int32 loadCalls = 0;
 };
 
 ROCKS_CLASS(SubobjectList = "parts", SubobjectRoot = "root")

@@ -11,7 +11,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelEntityLookup.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Object/NativeEditData.h>
 #include <Object/TypeLease.h>
 #include <World/EntityRef.h>
@@ -262,11 +261,11 @@ Result<void> EmbedTryoutLevels(Allocator& allocator, World& edit, EditorPackageS
     componentData.user = &native;
     LevelBodyEncodeResult embedded(allocator);
     LevelRecodeReport report;
-    auto recoded = RecodeLevelBodyCooked(
-        allocator, edit.Objects(), body.level, body.bytes.View(),
-        WorldBodyTables{body.types.View(), body.subobjects.View()},
-        tryout_level_embed::TryoutEmbedRegistryContext, TryoutLevelCopyUse, embedded, report,
-        nullptr, nullptr, &componentData, &cells, FindLevelScriptRegistryBinder(&hooks));
+    auto recoded =
+        RecodeLevelBodyCooked(allocator, edit.Objects(), body.level, body.bytes.View(),
+                              WorldBodyTables{body.types.View(), body.subobjects.View()},
+                              tryout_level_embed::TryoutEmbedRegistryContext, TryoutLevelCopyUse,
+                              embedded, report, nullptr, nullptr, &componentData, &cells);
     if (recoded) {
         recoded = tryout_level_embed::ReplaceNativeNodes(native, body);
     }

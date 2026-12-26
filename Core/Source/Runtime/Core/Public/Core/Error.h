@@ -62,7 +62,7 @@ enum class ErrorCode : uint32 {
     // 사용자나 OS 정책이 보호 자원(마이크 등) 접근을 거부했다(예: 마이크 권한 거부 — AudioSystem
     // 3.57.45절). 인자는 올바르며 사용자가 설정에서 허용하면 성공할 수 있다. 장치 없음은 NotFound,
     // 플랫폼에 기능이 없으면 Unsupported·UnsupportedCapability, 권한을 아직 묻지 않았으면
-    // NotReady로 구분한다.
+    // NotReady로 구분한다. 외부 스크립트 모듈이 자기 권한 밖의 기능을 쓸 때도 이 오류다.
     PermissionDenied
 };
 

@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Optional.h>
 #include <Core/ScopeExit.h>
+#include <Engine/ClassAssetHolder.h>
 #include <Engine/EngineBlockingSection.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
@@ -1257,6 +1258,18 @@ Result<void> GameInstance::SpawnDirector(World& world, const MapDesc& map,
                    "OpenWorld {Map} chose a director type that is not a GameDirector ({Code})",
                    map.name, DiagInvalidDirectorType);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 스크립트 Director가 함수에서 쓰는 에셋은 어느 패키지의 의존도 아니다. 만들기 전에 올린다
+    // (Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절).
+    if (auto* holder = static_cast<ClassAssetHolder*>(
+            engine_->FindOuterObject(SubsystemKeyOf<ClassAssetHolder>()))) {
+        stage = "DirectorAssets";
+        if (auto held = holder->HoldDirectorAssets(type); !held) {
+            return held;
+        }
+
+        stage = "Director";
     }
 
     auto spawned = world.SpawnActorDeferred(type);

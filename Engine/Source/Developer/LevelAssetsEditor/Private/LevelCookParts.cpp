@@ -85,6 +85,63 @@ Result<void> LevelCookReferenceReader::AddLevel(const AssetIndexEntry& entry) no
     return Result<void>::Success();
 }
 
+Result<void> LevelCookReferenceReader::AddScriptAssets(const ScriptClassCookSource* scripts,
+                                                       Span<const TypeId> placementTypes,
+                                                       LevelBodyEncodeResult& body) noexcept {
+    if (scripts == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (auto read = ReadDependencies(); !read) {
+        return read;
+    }
+
+    Allocator& allocator = *context_.allocator;
+    Array<TypeId> types(allocator);
+    if (auto reserved = types.TryReserve(body.description.types.Size() + body.classUses.Size() +
+                                         placementTypes.Size());
+        !reserved) {
+        return LevelCookFail(context_, AssetDiagnosticCode::None, reserved.Error());
+    }
+
+    // 자리는 위에서 잡았다.
+    for (const WorldBodyType& type : body.description.types) {
+        (void)types.TryPushBack(type.type);
+    }
+
+    (void)types.TryAppend(body.classUses.View());
+    (void)types.TryAppend(placementTypes);
+    SortLevelTypes(types);
+    Array<AssetId> assets(allocator);
+    for (const TypeId& type : types) {
+        if (auto appended = scripts->AppendClassAssets(type, assets); !appended) {
+            return LevelCookFail(context_, AssetDiagnosticCode::None, appended.Error());
+        }
+    }
+
+    Array<SoftObjectRef<>> values(allocator);
+    for (const AssetId asset : assets) {
+        if (bool* known = dependencies_.Find(asset.value)) {
+            *known = true;
+        } else if (auto inserted = dependencies_.Insert(asset.value, true); !inserted) {
+            return LevelCookFail(context_, AssetDiagnosticCode::None, inserted.Error());
+        }
+
+        SoftObjectRef<> value(allocator);
+        value.asset = asset;
+        if (auto pushed = values.TryPushBack(Move(value)); !pushed) {
+            return LevelCookFail(context_, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    // 본문 값과 같은 정렬·병합 규칙이다(본문이 Soft로만 쓰던 에셋도 Hard가 된다).
+    if (auto merged = AddWorldBodyPlainSoftUses(values.View(), body.softUses); !merged) {
+        return LevelCookFail(context_, AssetDiagnosticCode::None, merged.Error());
+    }
+
+    return Result<void>::Success();
+}
+
 // 저장한 의존에 asset이 있는지다(soft면 Hard·Soft, 아니면 Hard만).
 bool LevelCookReferenceReader::HasDependency(AssetId asset, bool soft) const noexcept {
     const bool* hard = dependencies_.Find(asset.value);
