@@ -295,9 +295,10 @@ TEST(RetargetPole_TakesTheShortWay) {
 
 // 겹친 사슬은 부모 쪽부터, 시작 본이 같으면 rig에 적은 차례로 돌린다. 설정에 적은 차례는 상관없다.
 TEST(RetargetPole_DoesNotDependOnTheListOrder) {
-    constexpr StringView InOrder[] = {"arm_l", "upper", "forearm"};
-    constexpr StringView Swapped[] = {"upper", "arm_l", "forearm"};
-    constexpr StringView Backwards[] = {"forearm", "upper", "arm_l"};
+    // upper와 reach는 시작 본이 같고, upper를 먼저 적었다.
+    constexpr StringView InOrder[] = {"arm_l", "upper", "reach", "forearm"};
+    constexpr StringView Swapped[] = {"arm_l", "reach", "upper", "forearm"};
+    constexpr StringView Backwards[] = {"forearm", "reach", "upper", "arm_l"};
     PoleScene together(8450);
     PoleScene apart(8450);
     PoleScene swapped(8450);
@@ -306,11 +307,14 @@ TEST(RetargetPole_DoesNotDependOnTheListOrder) {
     for (PoleScene* const scene : scenes) {
         for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
             scene->AddChain(side, "upper", "upperarm_l", "hand_l");
+            scene->AddChain(side, "reach", "upperarm_l", "finger_l");
             scene->AddChain(side, "forearm", "lowerarm_l", "finger_l");
         }
 
-        scene->Map("upper", "upper");
-        scene->Map("forearm", "forearm");
+        for (const StringView chain : {"upper", "reach", "forearm"}) {
+            scene->Map(chain, chain);
+        }
+
         scene->TurnRetargetPoses();
     }
 

@@ -118,11 +118,12 @@ TEST(RetargetStretch_MatchesTheSourceLength) {
 // 끝 본이 LOD로 빠져도 남은 본의 결과가 같다. 앞에서 사슬을 고르게 늘여 두었어도 같다.
 TEST(RetargetStretch_KeepsTheResultWithoutTheEnd) {
     StretchScene scene(803);
-    StretchScene longer(803);
-    (void)longer.AddSettings("arm_l", 0.0f, 1.6f);
-    scene.AddBoneStep(StretchChainStep::Make(longer.settings, scene.allocator));
+    (void)scene.AddSettings("arm_l", 0.0f, 1.6f);
+    scene.AddBoneStep(StretchChainStep::Make(scene.settings, scene.allocator));
+    scene.settings.chains.Clear();
     (void)scene.AddSettings("arm_l", 0.7f, 1.2f);
     REQUIRE(scene.BindStretch());
+    CHECK(scene.binding->Issues().IsEmpty() && scene.binding->Steps().Size() == 5);
     scene.PoseSource();
     (void)scene.RunBones();
     const Array<Transform3d> whole = scene.target.ComponentOf(scene.local.View());

@@ -569,9 +569,8 @@ TEST(PoseRetargetCheck_FindsWrongCurves) {
     const struct {
         StringView source;
         StringView target;
-    } rows[] = {
-        {"smile", "smile_l"}, {"", "blink"}, {"blink", "blink"}, {"open", ""}, {"open", "smile_l"},
-        {"wide", "blink"},    {"", ""}};
+    } rows[] = {{"smile", "smile_l"}, {"", "blink"},     {"blink", "blink"}, {"open", ""},
+                {"open", "smile_l"},  {"wide", "blink"}, {"", ""},           {"last", "BLINK"}};
     for (const auto& row : rows) {
         RetargetCurveMap map;
         map.source = row.source.IsEmpty() ? Name{} : scene.Intern(row.source);
@@ -585,7 +584,9 @@ TEST(PoseRetargetCheck_FindsWrongCurves) {
                                  {Kind::RepeatedCurve, None, None, "curves.maps[4].target"},
                                  {Kind::RepeatedCurve, None, None, "curves.maps[5].target"},
                                  {Kind::MissingCurve, None, None, "curves.maps[6].source"},
-                                 {Kind::MissingCurve, None, None, "curves.maps[6].target"}};
+                                 {Kind::MissingCurve, None, None, "curves.maps[6].target"},
+                                 // 앞에 둘이 있어도 한 번만 알린다.
+                                 {Kind::RepeatedCurve, None, None, "curves.maps[7].target"}};
     CHECK(HasExactly(scene.Issues(), expected));
     CHECK(scene.ready);
 }
