@@ -117,6 +117,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/LevelAssets/Private/LevelLoaderComponentData.h",
         // 시험이 에셋 bounds 읽기를 레벨 저장 없이 직접 돌린다(WorldStreaming 2.5.1절 — EngineModular 링크).
         "Engine/Source/Developer/LevelAssetsEditor/Private/LevelStreamingAssetBounds.h",
+        // 시험이 접속할 때 견주는 콘텐츠 해시를 칸마다 바꿔 본다(GameNetworking 6.69절 — EngineModular 링크).
+        "Engine/Source/Developer/LevelAssetsEditor/Private/LevelContentHash.h",
+        "Engine/Source/Developer/PrefabEditor/Private/PrefabContentHash.h",
         // 시험이 레벨 메시 묶기의 기록과 묶는 규칙, 명령 인수를 직접 돌린다(Prefab 35장 — EngineModular 링크).
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",

@@ -24,6 +24,7 @@ struct LevelContent {
 // 셀의 본문, 그 지문 표, 셀이 언제 켜지는지를 넣는다. 화면과 지역 계산에만 쓰는 것(component
 // 데이터, 조명, navigation, 셀의 상자·우선순위·이름)은 넣지 않는다. 압축하기 전의 byte를 보므로
 // 쿠킹 대상이 달라도 같다. 오류: cells와 parts의 수가 다르면 InvalidArgument.
-Result<ContentHash> HashLevelContent(const LevelContent& content) noexcept;
+ROCKS_LEVELASSETSEDITOR_API Result<ContentHash>
+HashLevelContent(const LevelContent& content) noexcept;
 
 } // namespace rocks::level_detail
