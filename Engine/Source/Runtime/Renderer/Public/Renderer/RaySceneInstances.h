@@ -47,9 +47,10 @@ struct RaySceneViewInstances {
     ElementRange candidates;
     // 거리와 크기로 뺀 인스턴스 수다.
     uint32 culled = 0;
-    // 광선에 보이는 반투명한 구획과 물의 구획이 있다.
+    // 광선에 보이는 반투명한 구획, 물의 구획, 표면 아래로 빛이 드나드는 구획이 있다.
     bool translucents = false;
     bool waters = false;
+    bool subsurfaces = false;
 };
 
 // 장면 하나의 광선 추적 인스턴스와 구획 테이블이다(Docs/Design/RayScene 4.2·4.3절, UE

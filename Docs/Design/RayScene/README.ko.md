@@ -1,12 +1,12 @@
 # RayScene — 하드웨어 광선 추적 장면
 
-상태: 설계(개정 24, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
+상태: 설계(개정 25, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
 
 `RayScene`은 하드웨어 광선 추적(ray tracing)이 쓰는 장면 표현이다. 메시마다의 하위 가속 구조(BLAS)와 프레임마다의 상위 가속 구조(TLAS)를 소유하고, 이를 쓰는 기능(Radia의 추적, 반사, 그림자, `DynamicGiMethod::RayTraced`, `RenderMode::PathTracing`)에 같은 장면을 준다. 계획 14.4절과 Renderer 12.3절이 가리키는 "별도 스펙"이 이 문서다.
 
 | 장 | 내용 |
 | --- | --- |
-| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD87, UE와 다른 점 |
+| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD88, UE와 다른 점 |
 | [2. Graphics API](02-GraphicsApi.ko.md) | 가속 구조 버퍼, 크기 질의, 빌드 명령, 접근 상태, D3D12·Vulkan 낮추기 |
 | [3. 셰이더 바인딩](03-ShaderBinding.ko.md) | `RaytracingAccelerationStructure` 자원, 서술자, 리플렉션, 렌더 그래프 |
 | [4. 장면](04-Scene.ko.md) | BLAS 수명, 삼각형 테이블, 인스턴스 선별·마스크, TLAS, 프레임 순서, 움직이는 표면, 지형 |
@@ -21,6 +21,7 @@
 
 ## 개정
 
+- 개정 25(2026-12-27): PT4c 구현(12.5절, RYD88). 걷기를 비추는 CS와 나눈다. 구획 flag `RayGeometrySubsurface`와 경로의 뒤의 16 byte가 늘고, `Subsurface`는 앞쪽 확산과 비쳐 나오는 색을 합쳐 걷는다.
 - 개정 24(2026-12-27): PT4를 12장에 정하고(RYD83–RYD87) PT4a와 PT4b를 구현한다. 경로 추적의 표면에 세부 기록 64 byte가 늘고, 묶음 목록의 머리에 closure를 고르는 씨가 들어간다.
 - 개정 23(2026-12-27): PT3d 구현. 고친 것(11.5절): 안내 그림은 RGBA32F이고, 공급자가 있으면 끈 view에서도 쌓는다. CVar `render.path_tracing.denoiser`를 더한다.
 - 개정 22(2026-12-27): PT3c 구현. 고친 것(11.4절): 적응 표본의 통계는 노출을 곱하지 않은 휘도로 쌓고 판정할 때 노출을 곱한다. 배경의 투과의 분산도 쌓아 윤곽을 끝까지 쏜다. 거친 mip은 덮는 넓이로 무게를 준다.

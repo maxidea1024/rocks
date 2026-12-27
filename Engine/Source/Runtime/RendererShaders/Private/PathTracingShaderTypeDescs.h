@@ -61,6 +61,9 @@ inline constexpr shader::ShaderTypeDesc TraceComputeDesc =
 inline constexpr shader::ShaderTypeDesc ShadeComputeDesc =
     MakeType(PathTracingShadeComputeType, "/Engine/Private/PathTracing/PathTracingShade.rsf",
              shader::ShaderStageCompute, ShadeLayouts);
+inline constexpr shader::ShaderTypeDesc SubsurfaceComputeDesc = MakeType(
+    PathTracingSubsurfaceComputeType, "/Engine/Private/PathTracing/PathTracingSubsurface.rsf",
+    shader::ShaderStageCompute, SampleLayouts);
 inline constexpr shader::ShaderTypeDesc AccumulateComputeDesc = MakeType(
     PathTracingAccumulateComputeType, "/Engine/Private/PathTracing/PathTracingAccumulate.rsf",
     shader::ShaderStageCompute, SampleLayouts);

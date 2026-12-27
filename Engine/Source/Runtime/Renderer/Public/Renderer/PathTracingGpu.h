@@ -42,6 +42,8 @@ struct PathTracingShaders {
     RadiaProbeShaderPass cameraRays;
     RadiaProbeShaderPass trace;
     RadiaProbeShaderPass shade;
+    // 표면 아래를 걷는다(12.5절).
+    RadiaProbeShaderPass subsurface;
     RadiaProbeShaderPass accumulate;
     // 카메라의 매질을 구한다(10.14.4절).
     RadiaProbeShaderPass startMediumTrace;
@@ -53,10 +55,10 @@ struct PathTracingShaders {
 
     bool IsOpen() const noexcept {
         return cameraRays.shader.map != nullptr && trace.shader.map != nullptr &&
-               shade.shader.map != nullptr && accumulate.shader.map != nullptr &&
-               startMediumTrace.shader.map != nullptr && startMediumGather.shader.map != nullptr &&
-               skyTable.shader.map != nullptr && statsReduce.shader.map != nullptr &&
-               composite.IsOpen();
+               shade.shader.map != nullptr && subsurface.shader.map != nullptr &&
+               accumulate.shader.map != nullptr && startMediumTrace.shader.map != nullptr &&
+               startMediumGather.shader.map != nullptr && skyTable.shader.map != nullptr &&
+               statsReduce.shader.map != nullptr && composite.IsOpen();
     }
 };
 
@@ -125,10 +127,16 @@ ROCKS_RENDERER_API Result<void> OpenPathTracing(Allocator& allocator, ShaderSet&
                                                 const SharedConstantSlotTable& slots,
                                                 PathTracingShaders& out) noexcept;
 
-// 표본 하나에서 광선을 쏘고 비추기를 되풀이하는 수다. translucents는 장면에 반투명한 구획이
-// 있는가다(그때만 지나갈 여유를 더한다 — 10.13.2절).
+// 표면 아래로 들어간 빛을 걷게 하는가다. subsurfaces는 장면에 그런 구획이 있는가다(12.5절). 한 번도
+// 튕기지 않는 경로는 나온 빛을 비추지 못하므로 걷지 않는다.
+ROCKS_RENDERER_API bool PathTracingWalksBelowSurfaces(const PathTracingSettings& settings,
+                                                      bool subsurfaces) noexcept;
+
+// 표본 하나에서 광선을 쏘고 비추기를 되풀이하는 수다. translucents와 subsurfaces는 장면에 반투명한
+// 구획과 표면 아래로 빛이 드나드는 구획이 있는가다. 반투명하면 지나갈 여유를(10.13.2절), 걷는
+// 장면이면 나온 자리를 비출 한 번을 더한다.
 ROCKS_RENDERER_API uint32 PathTracingTraceCount(const PathTracingSettings& settings,
-                                                bool translucents) noexcept;
+                                                bool translucents, bool subsurfaces) noexcept;
 
 // 면의 크기가 cubeSize인 하늘의 테이블의 단계 수다(11.1.1절): 한 변이 면의 두 배가 되게 하고
 // PathTracingMaxSkyLevels에서 멈춘다. 0이면 0이다.

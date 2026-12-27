@@ -64,6 +64,7 @@ constexpr char ConversionProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredCo
 constexpr char ClosureProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredClosureProbes.rsf";
 constexpr char GlassProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingGlassProbes.rsf";
 constexpr char ModelProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingModelProbes.rsf";
+constexpr char WalkProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingWalkProbes.rsf";
 constexpr char SpriteProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleSpriteProbes.rsf";
 constexpr char RibbonProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleRibbonProbes.rsf";
 constexpr char MeshProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleMeshProbes.rsf";
@@ -106,6 +107,11 @@ constexpr TestEntry TestEntries[] = {
     {GlassProbes, "PathTracingGlassProbe", ShaderStageCompute, {}},
     {ModelProbes,
      "PathTracingModelProbe",
+     ShaderStageCompute,
+     {},
+     static_cast<uint32>(ShaderFeatureCompute | ShaderFeatureRayQuery)},
+    {WalkProbes,
+     "PathTracingWalkProbe",
      ShaderStageCompute,
      {},
      static_cast<uint32>(ShaderFeatureCompute | ShaderFeatureRayQuery)},

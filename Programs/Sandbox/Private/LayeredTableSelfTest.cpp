@@ -455,6 +455,17 @@ constexpr TableGroup PathTracingModelGroups[] = {
     {"detail record round trip", PathTracingModelRecords, 1.0e-4f},
 };
 
+// 경로 추적이 표면 아래를 걷는 계산이다. 걸음 하나의 식은 셰이더가 구한 답과의 차이이고, 걷기
+// 전체는 따로 구한 기준값과의 차이다(PathTracingWalkProbes.rsf).
+constexpr uint32 PathTracingWalkStepRecords = 4;
+constexpr uint32 PathTracingWalkRecords = 11;
+constexpr float ExpectedPathTracingWalk[PathTracingWalkRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingWalkGroups[] = {
+    {"steps match their density", PathTracingWalkStepRecords, 1.0e-3f},
+    {"walks match the reference", PathTracingWalkRecords, 1.0e-2f},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -574,7 +585,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          OperatorTolerance},
         {"PathTracing.Models", &shaders::PathTracingModelProbe, ExpectedPathTracingModels,
          PathTracingModelRecords, Span<const TableGroup>(PathTracingModelGroups),
-         OperatorTolerance}};
+         OperatorTolerance},
+        {"PathTracing.Walk", &shaders::PathTracingWalkProbe, ExpectedPathTracingWalk,
+         PathTracingWalkRecords, Span<const TableGroup>(PathTracingWalkGroups), OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

@@ -27,6 +27,12 @@ struct PathTracingSystemSettings {
     // 경로 하나가 튕기지 않고 지나갈 수 있는 반투명 면의 여유다(10.13.2절). 하나마다 pass가 늘고,
     // 다 쓴 경로의 뒤는 검다.
     int32 maxTransparentLayers = 8;
+    // 표면 아래로 들어간 빛이 흩어지는 횟수의 상한이다(12.5절). 다 써도 나오지 못한 빛은 없어진다.
+    // 0이면 표면 아래의 산란을 그 표면의 확산으로 본다.
+    int32 maxSubsurfaceBounces = 256;
+    // 표면 아래에서 들어온 면 쪽으로 이끄는 걸음의 비율이다(0–1). 답은 같고 잡음과 걸음 수가
+    // 바뀐다.
+    float subsurfaceGuidingRatio = 0.5f;
     // 경로의 거칠기가 이것 이상이면 데칼을 보지 않는다(10.15.1절). 0이면 데칼이 없고 1이면 언제나
     // 보인다.
     float decalRoughnessCutoff = 0.15f;

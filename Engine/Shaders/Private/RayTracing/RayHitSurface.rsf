@@ -96,6 +96,38 @@ struct RayHitLook {
     RaySurfaceDetail detail;
 };
 
+// Subsurface의 평균 자유 경로(cm)의 최댓값이다. 불투명도 0의 것이다.
+static const float RayHitWrapRadius = 10.0;
+// 위상 g의 한계다.
+static const float RayHitPhaseLimit = 0.99;
+
+// 표면 아래를 걷는 값을 정한다(12.5절). LayeredStateMeanFreePath가 켜지면 meanFreePath(cm)와 phaseAnisotropy가 그 값이고, 꺼진
+// profile은 읽는 쪽이 profile에서 구한다. 맨 아래가 아닌 slab은 걷지 않는다.
+void PrepareRayHitSubsurface(MaterialInputs inputs, bool isBottom, inout LayeredSlab slab) {
+    const uint kind = LayeredScatterKind(slab.state);
+    const bool wraps = kind == LayeredScatterWrap;
+    const bool volume = kind == LayeredScatterDiffusion || kind == LayeredScatterSimpleVolume;
+    bool given = wraps || volume;
+    if (wraps) {
+        slab.meanFreePath = saturate(abs(slab.phaseAnisotropy)) * RayHitWrapRadius;
+        slab.phaseAnisotropy = 0.0;
+    }
+
+    if (wraps || kind == LayeredScatterProfile) {
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_SUBSURFACEMEDIUMMATERIALOUTPUT0)
+        slab.meanFreePath = max(EvaluateMaterialCustomOutput_SubsurfaceMediumMaterialOutput0(inputs).xyz, 0.0);
+        given = true;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_SUBSURFACEMEDIUMMATERIALOUTPUT1)
+        slab.phaseAnisotropy = EvaluateMaterialCustomOutput_SubsurfaceMediumMaterialOutput1(inputs).x;
+#endif
+    }
+
+    slab.phaseAnisotropy = clamp(slab.phaseAnisotropy, -RayHitPhaseLimit, RayHitPhaseLimit);
+    const bool walks = given && isBottom && !HasLayeredState(slab.state, LayeredStateThin);
+    slab.state = (slab.state & ~LayeredStateMeanFreePath) | (walks ? LayeredStateMeanFreePath : 0u);
+}
+
 #if defined(MATERIAL_LAYERED_CLOSURES)
 // closure를 고를 때 되비추는 색의 어림에 더하는 값이다. 어림이 0인 closure도 고를 수 있다.
 static const float LayeredChoiceFloor = 0.02;
@@ -121,8 +153,10 @@ float LayeredChoiceRandom(uint slot, uint seed) {
 }
 
 // 어림에 비례하는 확률로 closure 하나를 골라 surface를 그 closure의 것으로 바꾼다. 무게는 확률로 나눈 것이다.
-RaySurfaceDetail ChooseLayeredClosure(PlacedLayeredClosures placed, float3 cameraVector, float random,
+RaySurfaceDetail ChooseLayeredClosure(PlacedLayeredClosures placed, MaterialInputs inputs, float random,
                                       inout RaySurface surface) {
+    const float3 cameraVector = inputs.cameraVector;
+    bool isBottom = (MATERIAL_LAYERED_BOTTOM_MASK & 1u) != 0u;
     LayeredSlab chosen = placed.slabs[0];
     float3 normal = placed.bases.normals[LayeredClosureBasis(0u)];
     float3 tangent = placed.bases.tangents[LayeredClosureBasis(0u)];
@@ -137,6 +171,7 @@ RaySurfaceDetail ChooseLayeredClosure(PlacedLayeredClosures placed, float3 camer
             const float share = own / total;
             if (random < share) {
                 chosen = placed.slabs[index];
+                isBottom = (MATERIAL_LAYERED_BOTTOM_MASK & (1u << index)) != 0u;
                 normal = slabNormal;
                 tangent = placed.bases.tangents[LayeredClosureBasis(index)];
                 estimate = own;
@@ -160,6 +195,7 @@ RaySurfaceDetail ChooseLayeredClosure(PlacedLayeredClosures placed, float3 camer
     detail.slab = chosen;
     detail.slab.weight = estimate > 0.0 ? chosen.weight * (total / estimate) : float3(0.0, 0.0, 0.0);
     detail.tangent = tangent;
+    PrepareRayHitSubsurface(inputs, isBottom, detail.slab);
 #if CLEAR_COAT_BOTTOM_NORMAL
     detail.secondNormal = DecodeClearCoatBottomNormal(chosen.clearCoatBottomNormal, normal);
 #endif
@@ -215,7 +251,7 @@ RayHitLook EvaluateRayHitMaterial(MaterialInputs inputs, uint slot, uint seed, i
     look.detail = DefaultRaySurfaceDetail(surface.normal);
     if (seed != 0u) {
         look.detail =
-            ChooseLayeredClosure(placed, inputs.cameraVector, LayeredChoiceRandom(slot, seed), surface);
+            ChooseLayeredClosure(placed, inputs, LayeredChoiceRandom(slot, seed), surface);
     }
 
 #if RAY_MATERIAL_TRANSLUCENT
@@ -287,6 +323,7 @@ RayHitLook EvaluateRayHitMaterial(MaterialInputs inputs, uint slot, uint seed, i
     RayHitLook look;
     look.transparency = EvaluateRayMaterialTransparency(inputs, attributes);
     look.detail = RayHitDetailOf(attributes, inputs.pixelNormal);
+    PrepareRayHitSubsurface(inputs, true, look.detail.slab);
     return look;
 }
 #endif

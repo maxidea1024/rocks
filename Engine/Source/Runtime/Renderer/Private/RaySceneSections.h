@@ -18,7 +18,8 @@ struct RenderMaterial;
 //   instance.SetHitGroup(record, RayInstanceFlagsOf(traits));
 
 // 머티리얼의 구획 flag(RayGeometry*)다. null이거나 광선 추적 장면에 없는 머티리얼이면
-// RayGeometryHidden이다. 물(SingleLayerWater)은 pathTraced일 때만 있다(10.14.6절).
+// RayGeometryHidden이다. 물(SingleLayerWater)과 RayGeometrySubsurface는 pathTraced일 때만 있다
+// (10.14.6·12.5절).
 uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexcept;
 
 // 구획의 둘째 값이다: flags와 히트를 평가할 묶음의 번호(NoRayHitBin이면 없음 — 8.3.1절).

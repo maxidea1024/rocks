@@ -6,6 +6,7 @@
 
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathModels.h"
+#include "MaterialScenePathScatter.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialSceneRadiaCommon.h"
 
@@ -144,6 +145,9 @@ LayerLook LookOf(PathTranslucencyMaterial material) noexcept {
     case PathTranslucencyMaterial::LayerMix:
     case PathTranslucencyMaterial::LayerCoat:
     case PathTranslucencyMaterial::LayerSpecularProfile:
+    case PathTranslucencyMaterial::Subsurface:
+    case PathTranslucencyMaterial::ProfileSkinDefault:
+    case PathTranslucencyMaterial::LayerScatter:
         break;
     }
 
@@ -317,6 +321,8 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = LensBoxes;
     } else if (PathSceneShowsModels(content)) {
         boxes = PathModelPlates(content);
+    } else if (PathSceneScatters(content)) {
+        boxes = PathScatterPlates(content);
     }
 
     return boxes;

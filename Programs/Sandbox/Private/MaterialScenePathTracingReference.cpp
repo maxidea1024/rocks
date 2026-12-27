@@ -179,6 +179,66 @@ double PathNumber(uint32& state) noexcept {
     return static_cast<double>((word >> 22u) ^ word) / 4294967296.0;
 }
 
+// 판을 걷는 수다. 비율의 오차가 0.003보다 작다.
+constexpr uint32 SlabPaths = 30000;
+constexpr double SlabIndex = 1.4;
+constexpr double SlabSmallWeight = 0.05;
+
+// 매질에서 바깥으로 나갈 때의 Fresnel 반사다. cosine은 매질 쪽의 각이다.
+double SlabReflectance(double cosine) noexcept {
+    const double sineSquared = (1.0 - cosine * cosine) * SlabIndex * SlabIndex;
+    if (sineSquared >= 1.0) {
+        return 1.0;
+    }
+
+    const double outside = math::Sqrt(1.0 - sineSquared);
+    const double across = (SlabIndex * cosine - outside) / (SlabIndex * cosine + outside);
+    const double along = (cosine - SlabIndex * outside) / (cosine + SlabIndex * outside);
+    return 0.5 * (across * across + along * along);
+}
+
+struct SlabShare {
+    double returned = 0.0;
+    double through = 0.0;
+};
+
+SlabShare WalkSlab(double color, double radius, double depth) noexcept {
+    const double albedo =
+        1.0 - PlatformMath::Exp(color * (-11.43 + color * (15.38 - 13.91 * color)));
+    uint32 state = 1;
+    SlabShare sum;
+    for (uint32 path = 0; path < SlabPaths; ++path) {
+        // 깊이와, 깊어지는 방향의 cosine이다.
+        double place = 0.0;
+        double cosine = math::Sqrt(PathNumber(state));
+        double weight = 1.0;
+        while (weight > 0.0) {
+            const double next =
+                place - cosine * radius * PlatformMath::Log(1.0 - PathNumber(state));
+            if (next > 0.0 && next < depth) {
+                place = next;
+                cosine = PathNumber(state) * 2.0 - 1.0;
+                weight *= albedo;
+                if (weight < SlabSmallWeight) {
+                    weight = PathNumber(state) * SlabSmallWeight < weight ? SlabSmallWeight : 0.0;
+                }
+            } else {
+                place = next <= 0.0 ? 0.0 : depth;
+                if (PathNumber(state) < SlabReflectance(math::Abs(cosine))) {
+                    cosine = -cosine;
+                } else {
+                    (next <= 0.0 ? sum.returned : sum.through) += weight;
+                    weight = 0.0;
+                }
+            }
+        }
+    }
+
+    sum.returned /= SlabPaths;
+    sum.through /= SlabPaths;
+    return sum;
+}
+
 // 방의 한 점이 스스로 내거나 해에서 받아 눈으로 보내는 밝기다.
 Vec3d RoomDirectLight(const PathReferenceSurface& surface, const RadiaSurfaceHit& hit) noexcept {
     const bool lit = radia_test::ShadeOf(hit, 0.0) == radia_test::RadiaShade::Lit;
@@ -188,6 +248,15 @@ Vec3d RoomDirectLight(const PathReferenceSurface& surface, const RadiaSurfaceHit
 }
 
 } // namespace
+
+PathReferenceSlab PathReferenceSlabOf(const Vec3d& color, const Vec3d& radius,
+                                      double depth) noexcept {
+    const SlabShare red = WalkSlab(color.x, radius.x, depth);
+    const SlabShare green = WalkSlab(color.y, radius.y, depth);
+    const SlabShare blue = WalkSlab(color.z, radius.z, depth);
+    return {Vec3d(red.returned, green.returned, blue.returned),
+            Vec3d(red.through, green.through, blue.through)};
+}
 
 Vec3d PathReferenceSky(const PathReferenceSurface& surface, const Vec3d& sky) noexcept {
     const SideAxes sides(surface.normal);

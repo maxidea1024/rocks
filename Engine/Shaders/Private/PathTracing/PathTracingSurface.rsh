@@ -75,6 +75,23 @@ PathSurface MakePathMediumSurface(float3 toViewer, float phaseG) {
     return surface;
 }
 
+// 표면 아래를 걸은 빛이 나가는 자리다. 색은 걸음의 무게에 이미 들어 있으므로 흰 확산 표면이다.
+PathSurface MakePathExitSurface(float3 geometryNormal, float3 normal) {
+    PathSurface surface = (PathSurface)0;
+    surface.model = PathModelExit;
+    surface.geometryNormal = geometryNormal;
+    surface.normal = dot(normal, geometryNormal) < 0.0 ? -normal : normal;
+    surface.baseNormal = surface.normal;
+    surface.toViewer = geometryNormal;
+    surface.NoV = 1.0;
+    surface.roughness = 1.0;
+    surface.diffuse = float3(1.0, 1.0, 1.0);
+    surface.diffuseShare = 1.0;
+    surface.coverage = 1.0;
+    surface.weight = float3(1.0, 1.0, 1.0);
+    return surface;
+}
+
 // 유리면서 glass가 참이면 유리의 표면이고, 아니면 보통 표면이다. 부르는 쪽이 behind.coverage(opacity)의 확률로 고른다.
 // minimumRoughness는 지나온 경로의 거칠기다.
 PathSurface MakePathSurface(RaySurface stored, RaySurfaceDetail detail, RaySurfaceTransparency behind, PathView view,
@@ -145,6 +162,16 @@ PathScattering EvaluatePathGlassSurface(PathSurface surface, float3 direction) {
     return result;
 }
 
+PathScattering EvaluatePathExit(PathSurface surface, float3 direction) {
+    PathScattering result = (PathScattering)0;
+    if (dot(surface.geometryNormal, direction) > 0.0) {
+        result.pdf = saturate(dot(surface.normal, direction)) * InversePi;
+        result.diffuse = result.pdf.xxx;
+    }
+
+    return result;
+}
+
 PathScattering EvaluatePathSurface(PathSurface surface, float3 direction) {
     // 모든 갈래가 같은 변수를 채운다.
     PathScattering result = (PathScattering)0;
@@ -153,6 +180,8 @@ PathScattering EvaluatePathSurface(PathSurface surface, float3 direction) {
         result.diffuse = result.pdf.xxx;
     } else if (surface.model == PathModelHair) {
         result = EvaluatePathHair(surface, direction);
+    } else if (surface.model == PathModelExit) {
+        result = EvaluatePathExit(surface, direction);
     } else if (surface.model == PathModelSurface) {
         result = EvaluatePathModel(surface, direction);
     } else {
@@ -216,7 +245,8 @@ PathDirection SamplePathSurface(PathSurface surface, float2 random, float lobeRa
         result = SamplePathMedium(surface, random);
     } else if (surface.model == PathModelHair) {
         result = SamplePathHair(surface, random, lobeRandom);
-    } else if (surface.model == PathModelSurface) {
+    } else if (surface.model == PathModelSurface || surface.model == PathModelExit) {
+        // 나가는 자리에는 확산의 분포만 있다.
         result = SamplePathModel(surface, random, lobeRandom);
     } else {
         result = SamplePathGlassSurface(surface, random, lobeRandom);

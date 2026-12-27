@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 783(2026-12-27): 경로 추적이 평균 자유 경로가 있는 표면의 확산을 매질 안의 random walk로 그린다: `Subsurface`, Burley profile, Eye의 홍채 밖, 여러 겹 표면의 맨 아래 slab. CVar `render.path_tracing.max_subsurface_bounces`와 `.subsurface_guiding_ratio`가 늘고, 비치는 잎은 앞과 뒤의 색의 합을 1까지로 줄인다(RayScene 12.5절 PT4c).
 - 개정 782(2026-12-27): 경로 추적이 clear coat, cloth, eye, hair, 이방성, subsurface profile의 두 lobe를 Raster와 같은 식으로 그린다. 여러 겹 머티리얼은 히트마다 closure 하나를 확률로 고른다(RayScene 12장 PT4a·PT4b).
 - 개정 781(2026-12-27): 경로 추적에 잡음 제거기를 넣는 자리를 둔다. 플러그인이 `PathTracingDenoiserRegistry`에 공장을 넣으면 마지막 표본 뒤에 한 번 부른다. 엔진은 잡음 제거기를 싣지 않는다(RayScene 11.5절 PT3d).
 - 개정 780(2026-12-27): 경로 추적에 적응 표본을 더한다. 톤매핑 뒤의 오차가 문턱 아래인 픽셀은 더 쏘지 않는다. 기본은 끈다(RayScene 11.4절).

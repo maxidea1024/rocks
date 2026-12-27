@@ -3,8 +3,6 @@
 #include <Core/Math/MathUtility.h>
 #include <stdio.h>
 
-#include "MaterialSceneRadiaCommon.h"
-
 using namespace rocks;
 
 namespace sandbox {
@@ -36,6 +34,10 @@ const PathTranslucencyBox LayeredPlates[] = {
 constexpr double ModelFilterHalf = 1.5;
 constexpr uint32 ModelMinimumPixels = 40;
 constexpr double ModelFloor = 0.01;
+// M_TwoSidedFoliage의 확산색이다. 비쳐 나오는 색 (0.5, 0.8, 0.2)와의 합이 1.4라, 경로 추적은 둘을
+// 그만큼 줄인다(12.1절).
+const Vec3d FoliageDiffuse(0.2, 0.6, 0.1);
+constexpr double FoliageColorSum = 1.4;
 // 판이 이보다 어두우면 견주는 뜻이 없다.
 constexpr double ModelMinimumColor = 0.02;
 constexpr double ModelAverageTolerance = 0.03;
@@ -44,21 +46,6 @@ constexpr double ModelAverageTolerance = 0.03;
 constexpr double ModelPixelTolerance = 0.05;
 constexpr double LayeredPixelTolerance = 0.3;
 constexpr uint32 ModelWrongShare = 20;
-
-// 필터가 닿는 자리가 모두 판의 윗면인가다.
-bool SeesOnlyPlate(const PathTranslucencyBox& plate, const RadiaCameraRays& rays,
-                   const Vec3d& start, uint32 column, uint32 row) noexcept {
-    bool inside = true;
-    for (uint32 corner = 0; corner < 4; ++corner) {
-        const double x = (corner & 1u) != 0 ? ModelFilterHalf : -ModelFilterHalf;
-        const double y = (corner & 2u) != 0 ? ModelFilterHalf : -ModelFilterHalf;
-        const PathBoxFace face =
-            EnterPathBox(plate, start, rays.DirectionOf(column + x, row + y), 0.0);
-        inside = inside && face.distance > 0.0 && face.axis == 2;
-    }
-
-    return inside;
-}
 
 } // namespace
 
@@ -83,6 +70,20 @@ render::RenderLightDesc PathModelLight() noexcept {
     return light;
 }
 
+bool PathSeesOnlyTop(const PathTranslucencyBox& box, const RadiaCameraRays& rays,
+                     const Vec3d& start, uint32 column, uint32 row) noexcept {
+    bool inside = true;
+    for (uint32 corner = 0; corner < 4; ++corner) {
+        const double x = (corner & 1u) != 0 ? ModelFilterHalf : -ModelFilterHalf;
+        const double y = (corner & 2u) != 0 ? ModelFilterHalf : -ModelFilterHalf;
+        const PathBoxFace face =
+            EnterPathBox(box, start, rays.DirectionOf(column + x, row + y), 0.0);
+        inside = inside && face.distance > 0.0 && face.axis == 2;
+    }
+
+    return inside;
+}
+
 void CheckPathModels(PathTracingSceneContent content, const PathTracingSceneReadback& run,
                      PathTracingSceneCheckFn check) noexcept {
     const render::ViewDesc view = MakePathTracingSceneView(content, {});
@@ -93,18 +94,29 @@ void CheckPathModels(PathTracingSceneContent content, const PathTracingSceneRead
                                  ? LayeredPixelTolerance
                                  : ModelPixelTolerance;
     const Span<const PathTranslucencyBox> plates = PathModelPlates(content);
+    const render::RenderLightDesc light = PathModelLight();
+    const Vec3d sun = light.color * (light.direction.z / math::Pi<double>);
     for (usize plate = 0; plate < plates.Size(); ++plate) {
+        // Raster에만 있는 빛이다.
+        Vec3d extra = Vec3d::Zero();
+        if (plates[plate].material == PathTranslucencyMaterial::TwoSidedFoliage) {
+            extra = Vec3d(FoliageDiffuse.x * sun.x, FoliageDiffuse.y * sun.y,
+                          FoliageDiffuse.z * sun.z) *
+                    (1.0 - 1.0 / FoliageColorSum);
+        }
+
         RadiaFaceSum sum;
         uint32 wrong = 0;
         for (uint32 row = 2; row + 2 < height; ++row) {
             for (uint32 column = 2; column + 2 < width; ++column) {
-                if (!SeesOnlyPlate(plates[plate], rays, view.cameraLocation, column, row)) {
+                if (!PathSeesOnlyTop(plates[plate], rays, view.cameraLocation, column, row)) {
                     continue;
                 }
 
                 const usize index = static_cast<usize>(row) * width + column;
                 const Vec3d traced = PixelColor(run.Of(PathTracingSceneImage::Full), index);
-                const Vec3d raster = PixelColor(run.Of(PathTracingSceneImage::Raster), index);
+                const Vec3d raster =
+                    PixelColor(run.Of(PathTracingSceneImage::Raster), index) - extra;
                 sum.Add(traced, raster);
                 wrong += LargestRelativeError(traced, raster, ModelFloor) > tolerance ? 1u : 0u;
             }

@@ -41,6 +41,8 @@ ROCKS_RAY_SCENE_CONSTANT RayGeometryHidden = 16u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryWater = 32u;
 // 데칼을 받지 않는 인스턴스의 구획이다(10.15.1절).
 ROCKS_RAY_SCENE_CONSTANT RayGeometryNoDecals = 64u;
+// 표면 아래로 걷는 머티리얼의 구획이다(12.5절). 경로 추적하는 장면에만 있다.
+ROCKS_RAY_SCENE_CONSTANT RayGeometrySubsurface = 128u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryFlagMask = 255u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryBinShift = 8u;
 
@@ -109,7 +111,8 @@ ROCKS_RAY_SCENE_CONSTANT RayHitPlaceMoving = 1073741824u;
 // 튕긴 광선의 경로(RayTracing/RayPath.rsh, 8.4.7절): 시작, 방향, 무게와 거칠기, 광선의 폭, 아래 flag다.
 ROCKS_RAY_SCENE_CONSTANT RayPathBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RayPathAlive = 1u;
-// 경로 추적만 쓴다(10.13.2·10.14.2·11.1.2절): 카메라에서 꺾이지 않고 온 광선이다, 그렇게 배경에 닿아 끝났다(무게가 배경의 투과),
+// 경로 추적만 쓴다(10.13.2·10.14.2·11.1.2절): 카메라에서 꺾이지 않고 온 광선이다, 그렇게 배경에 닿아 끝났다(무게가 배경의 투과.
+// RayPathAlive와 함께 있으면 끝난 것이 아니라 표면 아래를 걷는다 — 12.5.2절),
 // 처음 산란한 lobe의 종류(RayPathScatter*, 굴절은 산란이 아니다)의 자리, 튕긴 횟수의 자리, 빗나갔을 때 하늘빛에 곱하는
 // 무게(0–1을 65535단계)의 자리.
 ROCKS_RAY_SCENE_CONSTANT RayPathStraight = 2u;
@@ -244,6 +247,9 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingGuideBytes = 32u;
 // 광선이 지나는 매질(PathTracing/PathTracingMedium.rsh, 10.14.4절)이다: 소멸 계수 rgb와 위상 g, 산란 계수 rgb의 half다. 광선의
 // 것은 모든 RayPath의 뒤에 온다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingMediumBytes = 16u;
+// 표면 아래로 들어간 경로의 매질(PathTracing/PathTracingWalkEntry.rsh, 12.5.1절)이다: 색, 평균 자유 경로 rgb와 위상 g, 들어간 면이
+// 앞면인가. 모든 매질의 뒤에 온다.
+ROCKS_RAY_SCENE_CONSTANT PathTracingWalkBytes = 16u;
 // 카메라의 매질을 구하는 광선의 기록이다: 매질, 다음 광선의 시작 거리(음수 = 끝남)다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingStartMediumBytes = 32u;
 // PathTracingRoot.pathTracingState.z의 flag다: 표본의 첫 추적, 마지막 추적(자체발광만 더함), 경로의 거칠기로 표면을 거칠게 함,

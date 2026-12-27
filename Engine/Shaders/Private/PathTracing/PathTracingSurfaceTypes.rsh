@@ -1,10 +1,11 @@
 // 경로가 맞은 표면과, 그 표면이 산란한 결과의 구조다(Docs/Design/RayScene 10.5절). 식은 PathTracingModels.rsh(보통 표면),
 // PathTracingHair.rsh, PathTracingSurface.rsh(유리와 매질)에 있다.
 //
-// include하기 전에 Lighting/DirectLighting.rsh를 LAYERED_SLAB_SHADING 1로 include해야 한다. 방향은 모두 표면에서 떠나는 world
-// 단위 벡터이고, 확률은 입체각의 것이다.
+// include하기 전에 Lighting/DirectLighting.rsh를 LAYERED_SLAB_SHADING 1로 include하고 SUBSURFACE_PROFILE_ATLAS를
+// 정의해야 한다. 방향은 모두 표면에서 떠나는 world 단위 벡터이고, 확률은 입체각의 것이다.
 #pragma once
 
+#include "/Engine/Private/PathTracing/PathTracingSubsurface.rsh"
 #include "/Engine/Private/RayTracing/RaySurface.rsh"
 #include "/Engine/Private/RayTracing/RaySurfaceDetail.rsh"
 #include "/Engine/Private/RayTracing/RaySurfaceTransparency.rsh"
@@ -14,12 +15,14 @@
 // 셰이딩 법선이 눈을 등지면 눈 쪽으로 이만큼 돌아온 것으로 본다.
 static const float PathMinimumViewCosine = 1.0e-3;
 
-// 표면의 식이다: 보통 표면, 속이 찬 유리와 물, 두께가 없는 유리판, 매질 안의 한 자리, 머리카락.
+// 표면의 식이다: 보통 표면, 속이 찬 유리와 물, 두께가 없는 유리판, 매질 안의 한 자리, 머리카락, 표면 아래를 걸은 빛이 나가는
+// 자리.
 static const uint PathModelSurface = 0u;
 static const uint PathModelSolidGlass = 1u;
 static const uint PathModelThinGlass = 2u;
 static const uint PathModelMedium = 3u;
 static const uint PathModelHair = 4u;
+static const uint PathModelExit = 5u;
 
 // 광선이 표면에 닿은 모습이다.
 struct PathView {
@@ -66,6 +69,9 @@ struct PathSurface {
     float secondShare;
     float transmissionShare;
     float secondRoughness;
+    // 표면 아래를 걸을 몫과 그것을 고를 비율이다(12.5.1절). 비율은 diffuseShare에 들어 있다.
+    PathSubsurface subsurface;
+    float subsurfaceShare;
     // BRDF에 곱하는 비율과 무게, 뒤의 빛에 곱하는 색이다(10.13.2·12.4절). 불투명한 표면은 1, 1, 0이다.
     float coverage;
     float3 weight;

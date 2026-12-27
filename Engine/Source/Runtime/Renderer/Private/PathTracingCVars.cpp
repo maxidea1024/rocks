@@ -65,6 +65,18 @@ constinit CVar<int32> MaxTransparentLayersVar =
               "sample of a scene that has translucent surfaces.")
         .Range(0, 64);
 
+constinit CVar<int32> MaxSubsurfaceBouncesVar =
+    cvar::Var("render.path_tracing.max_subsurface_bounces", Defaults.maxSubsurfaceBounces)
+        .Help("Times that light can scatter below a surface before it is dropped. 0 replaces "
+              "subsurface scattering with diffuse reflection (UE r.PathTracing.MaxSSSBounces).")
+        .Range(0, 4096);
+
+constinit CVar<float> SubsurfaceGuidingRatioVar =
+    cvar::Var("render.path_tracing.subsurface_guiding_ratio", Defaults.subsurfaceGuidingRatio)
+        .Help("Share of the steps below a surface that are guided back toward it. Changes only "
+              "the noise, not the result (UE r.PathTracing.SSSGuidingRatio).")
+        .Range(0.0f, 1.0f);
+
 constinit CVar<float> DecalRoughnessCutoffVar =
     cvar::Var("render.path_tracing.decal_roughness_cutoff", Defaults.decalRoughnessCutoff)
         .Help("Decals are not evaluated behind a bounce that is at least this rough. 0 removes "
@@ -101,6 +113,7 @@ Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
         cvars::EnabledVar, cvars::SamplesPerPixelVar, cvars::MaxBouncesVar, cvars::FilterWidthVar,
         cvars::MaxPathIntensityVar, cvars::EmissiveMaterialsVar, cvars::ReferenceDepthOfFieldVar,
         cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar,
+        cvars::MaxSubsurfaceBouncesVar, cvars::SubsurfaceGuidingRatioVar,
         cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar, cvars::AdaptiveSamplingVar,
         cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
 }
@@ -117,6 +130,8 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.referenceDepthOfField = cvars::ReferenceDepthOfFieldVar.Get();
     settings.approximateCaustics = cvars::ApproximateCausticsVar.Get();
     settings.maxTransparentLayers = cvars::MaxTransparentLayersVar.Get();
+    settings.maxSubsurfaceBounces = cvars::MaxSubsurfaceBouncesVar.Get();
+    settings.subsurfaceGuidingRatio = cvars::SubsurfaceGuidingRatioVar.Get();
     settings.decalRoughnessCutoff = cvars::DecalRoughnessCutoffVar.Get();
     settings.skyLightSampling = cvars::SkyLightSamplingVar.Get();
     settings.adaptiveSampling = cvars::AdaptiveSamplingVar.Get();

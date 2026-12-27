@@ -15,7 +15,8 @@
 // 답은 MaterialScenePathMedium.h, 데칼과 그 답은 MaterialScenePathDecals.h, 해가 있는 하늘은
 // MaterialScenePathSky.h, 빛의 몫은 MaterialScenePathParts.h, 렌즈는 MaterialScenePathLens.h, 적응
 // 표본은 MaterialScenePathAdaptive.h, 잡음 제거는 MaterialScenePathDenoiser.h, 셰이딩 모델은
-// MaterialScenePathModels.h에 있다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만 돈다.
+// MaterialScenePathModels.h, 표면 아래의 산란은 MaterialScenePathScatter.h에 있다. 광선을 추적하고
+// 히트의 머티리얼을 평가하는 장치에서만 돈다.
 //
 // 내용마다 첫 표본, 여덟째 표본까지, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫
 // 표본을 읽는다. 난수가 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야
@@ -68,6 +69,10 @@ enum class PathTracingSceneContent : rocks::uint8 {
     // 설정으로 쿠킹한 콘텐츠에서만 그린다.
     Models,
     LayeredModels,
+    // 산란하는 판을 고른 하늘 아래에 두거나 뒤에서 비춘다. 마지막 것은 여러 겹 표면이다.
+    Scattering,
+    ScatteringFromBehind,
+    LayeredScattering,
     Count
 };
 

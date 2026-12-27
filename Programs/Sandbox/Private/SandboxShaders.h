@@ -271,6 +271,14 @@ inline constexpr ShaderTypeDesc PathTracingModelProbe = [] {
     desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
     return desc;
 }();
+// 경로 추적이 표면 아래를 걷는 계산이다. 평면 둘을 장면 대신 쓴다.
+inline constexpr ShaderTypeDesc PathTracingWalkProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingWalkProbe", "PathTracingWalkProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingWalkProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
 inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
     "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
     "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");

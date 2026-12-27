@@ -6,6 +6,8 @@
 // 뒤의 둘은 같은 직접광을 두 가지로 고른 것이라 power heuristic으로 나눈다. 광원은 장면에 면으로 있지 않아서 튕긴 광선이
 // 스스로 맞힐 수 없다. 하늘은 튕긴 광선이 스스로 닿으므로 그 몫의 무게만 정해 경로에 적는다(11.1절). 반투명한 표면에서는
 // 빛을 더한 뒤 확률로 그대로 지나간다(10.13.2절). 유리와 물은 빛을 꺾고, 그 안의 매질은 빛을 줄이고 흩뿌린다(10.14절).
+// 표면 아래로 걷기를 고른 경로는 빛을 더하지 않고 들어간 자리의 매질을 적는다. 다음 추적에서 나간 자리를 흰 확산 표면으로
+// 비춘다(12.5절).
 // view가 고른 몫만 더한다(11.2절): 산란하기 전의 히트에서는 직접광을 lobe마다 켜고 끄고, 처음 산란한 lobe의 간접광이
 // 꺼져 있으면 경로를 끝낸다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -42,6 +44,7 @@
 #include "/Engine/Private/PathTracing/PathTracingLights.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSkyTable.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSurface.rsh"
+#include "/Engine/Private/PathTracing/PathTracingWalkEntry.rsh"
 #include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
 #include "/Engine/Private/RayTracing/RayHitPlace.rsh"
 #include "/Engine/Private/RayTracing/RayPath.rsh"
@@ -52,6 +55,9 @@
 // 광선의 시작을 표면에서 띄우는 거리(cm)의 하한과, 카메라까지의 거리에 곱하는 값이다(8.4.3절과 같다).
 static const float PathRayBias = 0.05;
 static const float PathRayRelativeBias = 1.0e-4;
+
+// 지나온 거칠기가 이것 이상이면 표면 아래를 걷지 않는다(UE SimplifySSS). 확산과 다름이 보이지 않는다.
+static const float PathWalkRoughnessLimit = 0.15;
 
 // 고른 광원이다. total이 0이면 빛을 줄 광원이 없다. lightIndex가 광원 수와 같으면 하늘이고, sky는 하늘의 어림이다.
 struct PathLightChoice {
@@ -314,6 +320,26 @@ RayPath PassThroughPath(RayPath path, RayHitRecord record, RayHitPlace place, fl
     return result;
 }
 
+// 표면 아래로 들어가는 경로다. 나간 자리까지 튕긴 것으로 세지 않는다. chance는 이 경로를 고른 확률이다.
+RayPath EnterPathSubsurface(uint slot, RayPath path, RayHitRecord record, RayHitPlace place, PathSurface surface,
+                            float chance) {
+    PathWalkState state;
+    state.color = surface.subsurface.color;
+    state.radius = surface.subsurface.radius;
+    state.phaseG = surface.subsurface.phaseG;
+    state.frontFace = record.frontFace;
+    StorePathWalkState(rayPathsOutput, PathWalkAddress(slot), state);
+    const float3 cover = PathSubsurfaceCover(surface, PathTracingRandom(slot, PathRandomDirection));
+    RayPath result = path;
+    result.background = true;
+    result.start = place.position - place.normal * PathWalkBiasAt(place.position, record.distanceAlong);
+    result.direction = surface.normal;
+    result.weight = path.weight * surface.weight * cover * (surface.coverage * surface.subsurface.weight / chance);
+    result.roughness = 1.0;
+    result.width = record.coneWidth;
+    return result;
+}
+
 // 광선이 닿은 표면이나 매질의 자리다.
 struct PathHit {
     bool found;
@@ -324,7 +350,8 @@ struct PathHit {
     RaySurfaceTransparency behind;
 };
 
-PathHit LoadPathHit(uint slot, RayHitRecord record, RayHitPlace place, RayPath path, PathMedium medium) {
+// exits는 표면 아래를 걸은 경로가 나온 자리인가다.
+PathHit LoadPathHit(uint slot, RayHitRecord record, RayHitPlace place, RayPath path, PathMedium medium, bool exits) {
     PathHit hit;
     hit.emissive = float3(0.0, 0.0, 0.0);
     hit.behind = OpaqueRaySurface();
@@ -332,6 +359,10 @@ PathHit LoadPathHit(uint slot, RayHitRecord record, RayHitPlace place, RayPath p
     if (record.medium) {
         hit.found = true;
         hit.surface = MakePathMediumSurface(-record.direction, medium.phaseG);
+    } else if (exits) {
+        const RaySurface stored = LoadRaySurface(raySurfaces, slot);
+        hit.found = true;
+        hit.surface = MakePathExitSurface(place.normal, stored.found ? stored.normal : place.normal);
     } else {
         const RaySurface stored = LoadRaySurface(raySurfaces, slot);
         const uint transparencies = PathTracingRoot.pathTracingState.y * RaySurfaceBytes;
@@ -409,7 +440,9 @@ void ShadePathHit(uint slot, RayHitRecord record) {
         place.normal = float3(0.0, 0.0, 0.0);
     }
 
-    const PathHit hit = LoadPathHit(slot, record, place, path, medium);
+    const bool exits = IsWalkingRayPath(path);
+    path.background = false;
+    const PathHit hit = LoadPathHit(slot, record, place, path, medium, exits);
     const bool indirect = path.scatter != RayPathScatterNone;
     const PathParts parts = PathPartsOf(path, record.medium);
     RayPath next = EndedRayPath();
@@ -417,7 +450,7 @@ void ShadePathHit(uint slot, RayHitRecord record) {
     float3 light = float3(0.0, 0.0, 0.0);
     if (hit.found) {
         light = hit.emissive * parts.emissive;
-        const PathSurface surface = hit.surface;
+        PathSurface surface = hit.surface;
         if (PathTracingHas(PathTracingGuides)) {
             AddPathGuides(slot, path, surface);
         }
@@ -430,8 +463,18 @@ void ShadePathHit(uint slot, RayHitRecord record) {
             next = PassThroughPath(path, record, place, surface.transparency / passing);
         }
 
+        const bool mayWalk = scatters && !PathTracingHas(PathTracingLast) &&
+                             PathTracingRoot.pathTracingAdaptive.y > 0.0 && path.roughness < PathWalkRoughnessLimit;
+        const float walking = mayWalk ? surface.subsurfaceShare : 0.0;
+        const bool walks = PathTracingRandom(slot, PathRandomSubsurface).x < walking;
+        if (walks && !passes) {
+            next = EnterPathSubsurface(slot, path, record, place, surface, walking * (1.0 - passing));
+        } else if (walking > 0.0 && !walks) {
+            RemovePathSubsurface(surface);
+        }
+
         [branch]
-        if (scatters && !PathTracingHas(PathTracingLast)) {
+        if (scatters && !walks && !PathTracingHas(PathTracingLast)) {
             const float2 choices = PathTracingRandom(slot, PathRandomChoice);
             const PathLightChoice choice =
                 ChoosePathLight(surface, place.position, EstimatePathSky(medium), choices.x);
@@ -486,8 +529,10 @@ void EndPath(uint slot, float distanceAlong) {
         const PathMedium medium = LoadPathMedium(rayPathsOutput, PathMediumAddress(slot));
         const float3 travelled = PathMediumTravel(medium, PathMediumChoiceOf(path, medium), distanceAlong, false);
         RayPath ended = EndedRayPath();
-        ended.background = path.straight;
-        ended.weight = path.straight ? path.weight * travelled : ended.weight;
+        // 표면 아래에서 나오지 못한 경로는 빛 없이 끝난다.
+        const bool reaches = path.straight && !IsWalkingRayPath(path);
+        ended.background = reaches;
+        ended.weight = reaches ? path.weight * travelled : ended.weight;
         StoreRayPath(rayPathsOutput, slot, ended);
     }
 }

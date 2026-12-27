@@ -1,5 +1,6 @@
 #include "RaySceneSections.h"
 
+#include <MaterialSchema/MaterialSurfaceEnums.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/RayHitBins.h>
 #include <Renderer/RenderMaterialTable.h>
@@ -7,6 +8,23 @@
 #include <Shared/RaySceneLayout.h>
 
 namespace rocks::render {
+
+namespace {
+
+// 빛이 표면 아래로 드나드는 머티리얼인가다(12.5절). 여러 겹 표면은 겹의 기능으로 안다.
+bool ScattersBelowSurface(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    if (traits.surface.layeredShadingModels != 0) {
+        return (traits.surface.features &
+                material::SurfaceFeatureBit(material::SurfaceFeature::Sss)) != 0;
+    }
+
+    constexpr uint32 Models = 1u << static_cast<uint32>(ShadingModel::Subsurface) |
+                              1u << static_cast<uint32>(ShadingModel::SubsurfaceProfile) |
+                              1u << static_cast<uint32>(ShadingModel::Eye);
+    return (traits.shadingModels & Models) != 0;
+}
+
+} // namespace
 
 uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexcept {
     if (material == nullptr || material->traits.domain != MaterialDomain::Surface ||
@@ -24,6 +42,10 @@ uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexc
         flags |= RayGeometryMasked;
     } else if (TranslucentPassNeeded(material->traits)) {
         flags |= RayGeometryTranslucent;
+    }
+
+    if (pathTraced && !water && ScattersBelowSurface(material->traits)) {
+        flags |= RayGeometrySubsurface;
     }
 
     if (material->state.twoSided) {

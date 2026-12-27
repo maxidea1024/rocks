@@ -4,7 +4,8 @@
 // 줄, 표본 번호, 추적의 번호), pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 최대 튕김 수), pathTracingScale = (픽셀 필터의
 // 폭(픽셀), 튕긴 빛의 상한(0이면 자르지 않음), 광선의 길이(cm), 새 표본의 비율), pathTracingSky.x = 하늘의 테이블의 단계 수(0이면
 // 없음), pathTracingLens = (렌즈의 가로와 세로 반지름, 초점 거리(cm, 0이면 렌즈 없음), Petzval 사각형의 모서리 반경),
-// pathTracingPetzval = (세기, 감쇠 지수, 제외 사각형의 반 크기 x와 y), pathTracingAdaptive.x = 적응 표본의 오차 문턱이다.
+// pathTracingPetzval = (세기, 감쇠 지수, 제외 사각형의 반 크기 x와 y), pathTracingAdaptive = (적응 표본의 오차 문턱,
+// 표면 아래를 걷는 걸음의 상한(0이면 걷지 않음), 면 쪽으로 이끄는 비율, 0)이다.
 // PathTracingAdaptive flag가 있으면 자원 pathTracingHistoryStats도 묶는다(PathTracingAdaptive.rsh).
 #pragma once
 
@@ -15,13 +16,15 @@
 #include "/Engine/Shared/RaySceneLayout.h"
 
 // 추적 한 번에 쓰는 난수의 쓰임새다. 둘째 값까지 쓰는 것은 PathRandomChoice(광원, 끝내기), PathRandomLobe(lobe, 지나치기),
-// PathRandomMedium(매질에서 산란할 거리, 유리인지 보통 표면인지)이다.
+// PathRandomMedium(매질에서 산란할 거리, 유리인지 보통 표면인지)이다. PathRandomSubsurface는 표면 아래로 걸을지를 고르고, 걷는
+// 추적에서는 들어가는 방향을 고른다.
 static const uint PathRandomLight = 0u;
 static const uint PathRandomChoice = 1u;
 static const uint PathRandomDirection = 2u;
 static const uint PathRandomLobe = 3u;
 static const uint PathRandomMedium = 4u;
-static const uint PathRandomCount = 5u;
+static const uint PathRandomSubsurface = 5u;
+static const uint PathRandomCount = 6u;
 // 카메라 광선의 픽셀 안의 자리와 렌즈의 점이다. 추적의 번호와 겹치지 않는다.
 static const uint PathRandomCamera = 0x9E3779B9u;
 static const uint PathRandomLens = 0x7F4A7C15u;
@@ -77,6 +80,11 @@ bool IsRestingRayPath(RayPath path) {
 // 광선의 매질이 있는 byte다. 경로의 버퍼에서 모든 RayPath 뒤다.
 uint PathMediumAddress(uint slot) {
     return PathTracingRoot.pathTracingState.y * RayPathBytes + slot * PathTracingMediumBytes;
+}
+
+// 표면 아래로 들어간 경로의 매질이 있는 byte다. 모든 매질의 뒤다.
+uint PathWalkAddress(uint slot) {
+    return PathTracingRoot.pathTracingState.y * (RayPathBytes + PathTracingMediumBytes) + slot * PathTracingWalkBytes;
 }
 
 // 이 광선이 매질에서 산란할 거리를 고르는 확률이다(PathMediumChoice). 더 튕길 수 없거나 마지막 추적이면 산란하지 않는다.

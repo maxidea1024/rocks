@@ -30,6 +30,10 @@ enum class PathTranslucencyMaterial : rocks::uint8 {
     TwoSidedFoliage,
     Hair,
     HairRough,
+    // 표면 아래로 산란하는 판(MaterialScenePathScatter.h)이다.
+    Subsurface,
+    ProfileSkinDefault,
+    LayerScatter,
     LayerA,
     LayerB,
     LayerMix,

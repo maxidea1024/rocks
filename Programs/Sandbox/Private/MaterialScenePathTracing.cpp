@@ -11,6 +11,7 @@
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathModels.h"
 #include "MaterialScenePathParts.h"
+#include "MaterialScenePathScatter.h"
 #include "MaterialScenePathSky.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialScenePathTranslucency.h"
@@ -314,7 +315,8 @@ bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
 } // namespace
 
 bool PathTracingSceneIsLayered(PathTracingSceneContent content) noexcept {
-    return content == PathTracingSceneContent::LayeredModels;
+    return content == PathTracingSceneContent::LayeredModels ||
+           content == PathTracingSceneContent::LayeredScattering;
 }
 
 uint32 PathTracingSceneFrames(PathTracingSceneContent content) noexcept {
@@ -395,6 +397,12 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "shading models";
     case PathTracingSceneContent::LayeredModels:
         return "layered surfaces";
+    case PathTracingSceneContent::Scattering:
+        return "scattering plates in an even sky";
+    case PathTracingSceneContent::ScatteringFromBehind:
+        return "scattering plates lit from behind";
+    case PathTracingSceneContent::LayeredScattering:
+        return "layered scattering plates in an even sky";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -431,6 +439,9 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::Lens:
     case PathTracingSceneContent::Models:
     case PathTracingSceneContent::LayeredModels:
+    case PathTracingSceneContent::Scattering:
+    case PathTracingSceneContent::ScatteringFromBehind:
+    case PathTracingSceneContent::LayeredScattering:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -447,7 +458,8 @@ bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept {
            content == PathTracingSceneContent::DirectDiffuse ||
            content == PathTracingSceneContent::DirectSpecular ||
            content == PathTracingSceneContent::Glass || content == PathTracingSceneContent::Water ||
-           PathTracingSceneHasSun(content);
+           content == PathTracingSceneContent::Scattering ||
+           content == PathTracingSceneContent::LayeredScattering || PathTracingSceneHasSun(content);
 }
 
 Vec3 PathTracingSceneSky() noexcept {
@@ -481,6 +493,7 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::Decals:
     case PathTracingSceneContent::Models:
     case PathTracingSceneContent::LayeredModels:
+    case PathTracingSceneContent::ScatteringFromBehind:
         return 1;
     case PathTracingSceneContent::Furnace:
     case PathTracingSceneContent::Layers:
@@ -491,6 +504,8 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::SunnySky:
     case PathTracingSceneContent::SunnySkyUnsampled:
     case PathTracingSceneContent::Lens:
+    case PathTracingSceneContent::Scattering:
+    case PathTracingSceneContent::LayeredScattering:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -507,6 +522,10 @@ render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
 
     if (PathSceneShowsModels(content)) {
         return PathModelLight();
+    }
+
+    if (PathSceneScatters(content)) {
+        return PathScatterLight();
     }
 
     desc.kind = static_cast<render::RenderLightKind>(math::Min(light, 3u));
@@ -641,6 +660,11 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
     case PathTracingSceneContent::Models:
     case PathTracingSceneContent::LayeredModels:
         CheckPathModels(content, run, check);
+        break;
+    case PathTracingSceneContent::Scattering:
+    case PathTracingSceneContent::ScatteringFromBehind:
+    case PathTracingSceneContent::LayeredScattering:
+        CheckPathScattering(content, run, check);
         break;
     case PathTracingSceneContent::AdaptiveStopped:
         break;

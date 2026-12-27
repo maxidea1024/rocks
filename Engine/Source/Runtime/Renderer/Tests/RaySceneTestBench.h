@@ -42,7 +42,8 @@ enum : uint32 {
     AdditiveMaterial = 4,
     SkyMaterial = 5,
     WavingMaterial = 6,
-    WaterMaterial = 7
+    WaterMaterial = 7,
+    SkinMaterial = 8
 };
 
 // 지형이 없는 MainView다.
@@ -77,6 +78,9 @@ inline TestMaterialOptions OptionsOf(uint32 material) noexcept {
         break;
     case WaterMaterial:
         options.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+        break;
+    case SkinMaterial:
+        options.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
         break;
     default:
         break;
@@ -119,7 +123,8 @@ struct Bench {
           translucent(allocator, OptionsOf(TranslucentMaterial)),
           additive(allocator, OptionsOf(AdditiveMaterial)), sky(allocator, OptionsOf(SkyMaterial)),
           waving(allocator, OptionsOf(WavingMaterial)), water(allocator, OptionsOf(WaterMaterial)),
-          scene(allocator, Scene), gpu(allocator, GpuSceneDesc{64, 2}), geometries(allocator),
+          skin(allocator, OptionsOf(SkinMaterial)), scene(allocator, Scene),
+          gpu(allocator, GpuSceneDesc{64, 2}), geometries(allocator),
           opacity(allocator, geometries), hits(allocator), instances(allocator) {
         split.desc.sections = splitSections;
         geometries.SetTriangleBudget(settings.buildTrianglesPerFrame);
@@ -133,6 +138,7 @@ struct Bench {
                 materials.table.Add(MaterialId(SkyMaterial), sky.Desc()).IsOk() &&
                 materials.table.Add(MaterialId(WavingMaterial), waving.Desc()).IsOk() &&
                 materials.table.Add(MaterialId(WaterMaterial), water.Desc()).IsOk() &&
+                materials.table.Add(MaterialId(SkinMaterial), skin.Desc()).IsOk() &&
                 meshes.Add(BoxMeshId(0), single.desc).IsOk() &&
                 meshes.Add(BoxMeshId(1), split.desc).IsOk() &&
                 meshes.Add(BoxMeshId(2), skinned.box.desc).IsOk();
@@ -203,6 +209,7 @@ struct Bench {
     TestMaterial sky;
     TestMaterial waving;
     TestMaterial water;
+    TestMaterial skin;
     RenderScene scene;
     GpuScene gpu;
     RayGeometryCache geometries;

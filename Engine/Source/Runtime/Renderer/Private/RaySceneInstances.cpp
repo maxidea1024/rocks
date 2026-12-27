@@ -202,6 +202,7 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
 
         out.translucents = (sectionFlags & RayGeometryTranslucent) != 0;
         out.waters = (sectionFlags & RayGeometryWater) != 0;
+        out.subsurfaces = (sectionFlags & RayGeometrySubsurface) != 0;
         out.candidates.count = static_cast<uint32>(candidates_.Size()) - out.candidates.first;
         if (auto pushed = views_.TryPushBack(out); !pushed) {
             return pushed;

@@ -66,7 +66,7 @@ view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장
 
 ## 10.5 비추기
 
-표면의 BRDF는 Raster의 Deferred 조명과 같은 식이다: Lambert 확산과 GGX·Smith joint 근사·Schlick 반사. 셰이딩 모델은 8.4.6절의 규칙을 그대로 쓴다. `Subsurface`와 `TwoSidedFoliage`는 비쳐 나오는 색을 반대쪽의 확산으로 다룬다. 다른 모델과 여러 겹 표면은 12장이다.
+표면의 BRDF는 Raster의 Deferred 조명과 같은 식이다: Lambert 확산과 GGX·Smith joint 근사·Schlick 반사. 셰이딩 모델은 8.4.6절의 규칙을 그대로 쓴다. `TwoSidedFoliage`는 비쳐 나오는 색을 반대쪽의 확산으로 다룬다. `Subsurface`는 표면 아래를 걷는다(12.5절). 다른 모델과 여러 겹 표면은 12장이다.
 
 **직접광.** 광원 하나를 골라 그 면에서 점 하나를 고른다(next event estimation).
 
@@ -149,6 +149,8 @@ view마다 이력을 둔다: RGBA32F(radiance의 평균과 덮인 비율)와 RGB
 | `adaptive_error_threshold` | 0.001 | 적응 표본이 멈추는 오차(톤매핑 뒤, 10⁻⁶–1) |
 | `denoiser` | −1 | 0이면 모든 view에서 잡음 제거기를 부르지 않고, 1이면 부른다(11.5절, `Denoiser`). 누적은 그대로 둔다 |
 | `max_transparent_layers` | 8 | 튕기지 않고 지나갈 수 있는 반투명 면의 여유(0–64, 10.13.2절) |
+| `max_subsurface_bounces` | 256 | 표면 아래에서 흩어지는 횟수의 상한(0–4096, 12.5절, `MaxSSSBounces`). 0이면 표면 아래의 산란을 확산으로 그린다 |
+| `subsurface_guiding_ratio` | 0.5 | 표면 아래에서 면 쪽으로 이끄는 걸음의 비율(0–1, `SSSGuidingRatio`). 답은 같고 잡음이 바뀐다 |
 
 광선이 표면에서 뜨는 거리는 히트의 조명과 같은 식이다(8.4.3절). 설정이 바뀌면 누적을 다시 시작한다. −1인 설정은 view의 후처리 값(`PostSettings::pathTracing`)을 쓴다. 후처리의 항목은 11.2절에 있다.
 

@@ -178,6 +178,31 @@ TEST(RaySceneInstances_WaterIsSeenByPathRaysOnly) {
     CHECK(bench.instances.Records()[bench.FirstRecordOf(0) + 1].y == RayGeometryHidden);
 }
 
+// 표면 아래로 빛이 드나드는 구획은 경로 추적 view의 기록에만 적힌다(12.5절).
+TEST(RaySceneInstances_SubsurfaceIsMarkedForPathRaysOnly) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
+    const RenderMaterialId skin = MaterialId(SkinMaterial);
+    RenderInstanceAdd add = InstanceAddOf(1, TranslationOf(200.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&skin, 1);
+    REQUIRE(bench.Add(add));
+    CHECK(!bench.instances.Views()[0].subsurfaces);
+    CHECK(bench.instances.Records()[bench.FirstRecordOf(1)].y == RayGeometryCastShadow);
+
+    bench.pathTraced = true;
+    REQUIRE(bench.Apply());
+    CHECK(bench.instances.Views()[0].subsurfaces);
+    CHECK(bench.instances.Records()[bench.FirstRecordOf(0)].y == RayGeometryCastShadow);
+    CHECK(bench.instances.Records()[bench.FirstRecordOf(1)].y ==
+          (RayGeometryCastShadow | RayGeometrySubsurface));
+    CHECK(bench.FlagsOf(1) == bench.FlagsOf(0));
+
+    bench.pathTraced = false;
+    REQUIRE(bench.Apply());
+    CHECK(!bench.instances.Views()[0].subsurfaces);
+}
+
 // 데칼을 받는지가 바뀌면 기록이 바뀐다(10.15.1절).
 TEST(RaySceneInstances_DecalFlagReachesTheRecords) {
     Bench bench;

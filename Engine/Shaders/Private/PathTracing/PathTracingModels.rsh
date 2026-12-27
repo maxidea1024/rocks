@@ -116,10 +116,27 @@ void FillPathModel(inout PathSurface surface, RaySurface stored, RaySurfaceDetai
     const bool classic = PathModelIsClassic(stored.shadingModel);
     const float side = dot(stored.normal, surface.normal) < 0.0 ? -1.0 : 1.0;
     LayeredSlab slab = detail.slab;
+    // 비쳐 나오는 색이다. Subsurface는 앞과 뒤를 나누지 않고 합친 색으로 걷는다.
+    float3 behind = float3(0.0, 0.0, 0.0);
+    if (stored.shadingModel == ShadingModelSubsurface || stored.shadingModel == ShadingModelTwoSidedFoliage) {
+        behind = stored.subsurface;
+        BalancePathColors(stored.diffuse, behind);
+        if (stored.shadingModel == ShadingModelSubsurface) {
+            stored.diffuse += behind;
+            behind = float3(0.0, 0.0, 0.0);
+        }
+    }
+
     slab.diffuseAlbedo = stored.diffuse;
     slab.f0 = stored.f0;
     slab.roughness = surface.roughness;
     slab.hazeRoughness = max(slab.hazeRoughness, minimumRoughness);
+    if (LayeredScatterKind(slab.state) == LayeredScatterSimpleVolume &&
+        HasLayeredState(slab.state, LayeredStateMeanFreePath)) {
+        // 맨 아래의 부피는 걷는다. 걷지 않는 경로에는 보통 확산이다.
+        slab.state = WithLayeredScatterKind(slab.state, LayeredScatterNone);
+    }
+
     if (classic) {
         RaySurfaceDetail facing = detail;
         facing.tangent *= side;
@@ -132,10 +149,9 @@ void FillPathModel(inout PathSurface surface, RaySurface stored, RaySurfaceDetai
     surface.diffuse = surface.shading.diffuseColor;
     surface.f0 = surface.shading.f0;
     surface.weight = slab.weight;
-    const bool wraps =
-        stored.shadingModel == ShadingModelSubsurface || stored.shadingModel == ShadingModelTwoSidedFoliage;
-    surface.transmits = wraps;
-    surface.transmission = wraps ? stored.subsurface : float3(0.0, 0.0, 0.0);
+    surface.transmits = stored.shadingModel == ShadingModelTwoSidedFoliage;
+    surface.transmission = behind;
+    surface.subsurface = PathSubsurfaceOf(stored.shadingModel, slab, surface.diffuse);
 
     // lobe마다 되비추는 빛의 어림이다.
     float specular = PathSpecularEstimate(surface, surface.f0, surface.roughness) * LayeredGlintMean(slab);
@@ -177,9 +193,44 @@ void FillPathModel(inout PathSurface surface, RaySurface stored, RaySurfaceDetai
     const float total = diffuse + specular + second + transmission;
     const float inverse = total > 0.0 ? 1.0 / total : 0.0;
     surface.diffuseShare = diffuse * inverse;
+    surface.subsurfaceShare = Luminance(surface.diffuse) * surface.subsurface.weight * inverse;
     surface.specularShare = specular * inverse;
     surface.secondShare = second * inverse;
     surface.transmissionShare = transmission * inverse;
+}
+
+// 걷지 않기로 한 경로의 표면이다. 걷는 몫을 빼고 나머지를 그만큼 키운다. subsurfaceShare가 1보다 작아야 한다.
+void RemovePathSubsurface(inout PathSurface surface) {
+    const float rest = 1.0 - surface.subsurface.weight;
+    if (surface.shading.shadingModel == ShadingModelEye) {
+        // 흰자의 몫만 줄어든다. 홍채의 몫은 그대로다.
+        surface.shading.customData0 = rest > 0.0 ? saturate(surface.shading.customData0 / rest) : 0.0;
+    }
+
+    surface.shading.diffuseColor *= rest;
+    surface.diffuse *= rest;
+    const float scale = 1.0 / (1.0 - surface.subsurfaceShare);
+    surface.diffuseShare = max(surface.diffuseShare - surface.subsurfaceShare, 0.0) * scale;
+    surface.specularShare *= scale;
+    surface.secondShare *= scale;
+    surface.transmissionShare *= scale;
+    surface.weight *= scale;
+    surface.subsurfaceShare = 0.0;
+}
+
+// 표면 아래에서 나온 빛이 위의 층들을 지나 눈에 닿는 비율이다. 광원 쪽으로 지나는 몫은 코사인 분포의 방향 하나로 어림한다.
+float3 PathSubsurfaceCover(PathSurface surface, float2 random) {
+    float3 tangent;
+    float3 bitangent;
+    BuildOrthonormalBasis(surface.normal, tangent, bitangent);
+    const float3 local = CosineHemisphere(random);
+    const float3 direction = normalize(tangent * local.x + bitangent * local.y + surface.normal * local.z);
+    float3 specular = float3(0.0, 0.0, 0.0);
+    float3 transmission = float3(0.0, 0.0, 0.0);
+    float3 cover = float3(1.0, 1.0, 1.0);
+    ApplyLayeredSlabCover(surface.shading, surface.normal, surface.toViewer, PathUnitLight(surface.normal, direction),
+                          cover, specular, transmission);
+    return cover;
 }
 
 // 되비추는 빛의 어림이다. 그대로 지나갈 확률을 정한다.

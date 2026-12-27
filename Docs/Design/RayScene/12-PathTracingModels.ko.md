@@ -15,7 +15,7 @@
 
 모델마다의 BSDF 값은 Raster의 직접광 함수로 구한다: `ForwardDefaultLitTerms`, `ForwardClearCoatBxDF`, `ForwardClothBxDF`, `ForwardEyeBxDF`, `ForwardSubsurfaceProfileBxDF`, `HairShading`, 여러 겹 표면의 `LayeredSlabBxDF`와 `ApplyLayeredSlabCover`. 크기가 없고 밝기가 1인 광원 하나를 주면 BSDF × cos가 나온다(RYD83). 그래서 두 렌더 모드의 차이는 빛의 전달뿐이고, 모델의 식을 고치면 둘이 함께 바뀐다. 새로 두는 것은 다음 방향을 고르는 분포와 그 확률이다.
 
-Raster가 화면 공간이나 그림자 지도로 어림하는 몫은 쓰지 않는다. `Subsurface`와 `TwoSidedFoliage`의 감싸는 확산과 투과는 10.5절대로 반대쪽의 확산이다. profile의 투과 profile, Eye의 화면 공간 산란은 PT4c가 대신한다. `Toon`은 `DefaultLit`으로 본다(UE와 같다).
+Raster가 화면 공간이나 그림자 지도로 어림하는 몫은 쓰지 않는다. `TwoSidedFoliage`의 감싸는 확산과 투과는 10.5절대로 반대쪽의 확산이고, 앞과 뒤의 색을 합쳐 1을 넘으면 합이 1이 되게 줄인다(UE `AdjustPathTracingTwoSidedColorBalance`). `Subsurface`의 투과, profile의 투과 profile, Eye의 화면 공간 산란은 표면 아래의 산란(12.5절)이 대신한다. `Toon`은 `DefaultLit`으로 본다(UE와 같다).
 
 셰이딩 재정의가 있는 보기 모드(`LightingOnly`, `DetailLighting`, `Reflections`)는 Raster와 같이 확산색과 F0를 바꾼다.
 
@@ -33,7 +33,7 @@ Raster가 화면 공간이나 그림자 지도로 어림하는 몫은 쓰지 않
 | 5 | fuzz 색. Hair는 base color다 |
 | 6 | fuzz의 양(Hair는 specular), fuzz 거칠기, specular profile, 산란 profile(8 bit씩) |
 | 7 | 위층이 법선 방향으로 통과시키는 색 |
-| 8, 9 | 평균 자유 경로 rgb(cm)와 위상 g(half) |
+| 8, 9 | 평균 자유 경로 rgb(cm)와 위상 g(half). `LayeredStateMeanFreePath`가 켜져 있으면 표면 아래를 걷는 값이다(12.5절) |
 | 10, 11 | 표면 전체에 곱하는 무게 rgb(half), 산란 반경 8 bit, 이방성 8 bit(128이 0) |
 | 12–15 | 글린트: 밀도, UV의 화면 미분 둘(half), UV(축마다 24 bit) |
 
@@ -77,19 +77,36 @@ lobe마다 분포를 두고 한 번에 하나를 고른다. 무게와 확률은 
 
 평균 자유 경로가 있는 표면은 확산 몫을 매질 안의 random walk로 구한다(RYD86, UE `ProcessSubsurfaceRandomWalk`).
 
-| 표면 | 색 | 평균 자유 경로 |
+| 표면 | 색 | 평균 자유 경로(cm) |
 | --- | --- | --- |
-| `SubsurfaceProfile`, Eye | 확산색 | profile의 확산 평균 자유 경로와 표면 알베도에서 구한 값 × opacity(Eye는 1) |
-| `Subsurface` | 확산색 + 비쳐 나오는 색 | (1 − opacity) × 10 cm |
-| 여러 겹 slab의 diffusion 산란 | 확산색 | slab의 값 |
+| `SubsurfaceProfile`, Eye | 확산색. Eye는 홍채가 아닌 몫만 걷는다 | profile의 구현이 Burley일 때만: 확산 평균 자유 경로 × opacity(Eye는 1) × 0.6 × (1.85 − A + 7\|A − 0.8\|³) ÷ (3.5 + 100(S − 0.33)⁴). A는 확산색, S는 profile의 표면 알베도다 |
+| `Subsurface` | 확산색 + 비쳐 나오는 색(합은 1까지) | (1 − opacity) × 10 |
+| 여러 겹 표면의 맨 아래 slab(diffusion, 단순 부피) | 확산색 | slab의 값 |
 
-1. 확산 몫의 비율로 표면을 비출지 걸을지 고른다. 평균 자유 경로가 0이면 걷지 않고 확산으로 비춘다. 이미 거친 산란(확산)을 한 번 지난 경로도 걷지 않는다(UE `SimplifySSS`).
-2. 코사인 분포로 안쪽에 들어가 소멸과 산란을 되풀이한다. 알베도는 표면 색에서 되짚은 값이다: 1 − exp(C(−11.43 + C(15.38 − 13.91C))).
-3. 한 걸음의 길이는 채널의 확률을 합쳐 고른다(10.14.4절과 같다). 면 쪽으로 돌아오도록 Dwivedi 분포를 섞는다. 섞는 비율은 `render.path_tracing.subsurface_guiding_ratio`(기본 0.5)다.
-4. 면을 만나면 굴절률 1.4의 Fresnel만큼 안으로 되비치고, 아니면 나간다. 겹친 메시의 안쪽 면은 들어온 면과 나간 면의 수를 세어 지나친다.
-5. 나간 자리는 색이 1인 확산 표면이다. 거기서 광원을 고르고 다음 광선을 쏜다.
+- 위 세 줄의 앞 두 줄은 `SubsurfaceMedium` 출력(`MeanFreePath`, `ScatteringDistribution`)이 있으면 그 값을 쓴다. 위상 g는 ±0.99에서 자른다.
+- 평균 자유 경로가 가장 긴 채널에서 0.02 cm보다 짧으면 그 비율만큼 보통 확산으로 돌린다. 걸을 때의 하한도 0.02 cm다.
+- 맨 아래가 아닌 slab의 얇은 부피는 Raster와 같은 식으로 비춘다.
 
-걸음의 상한은 `render.path_tracing.max_subsurface_bounces`(기본 256)다. 상한에 닿으면 경로를 버린다. 0이면 모두 확산이다.
+### 12.5.1 고르기
+
+`PathTracingShade`가 히트에서 고른다. 표면이 되비추는 빛의 어림 가운데 걷는 몫의 비율이 확률 P다.
+
+- P의 확률로 걷는다. 경로의 무게에 표면의 무게 × 걷는 비율 ÷ P를 곱하고, 들어간 자리의 매질(색, 평균 자유 경로, g)과 법선을 경로의 뒤에 적는다. 위층이 광원 쪽에서 가리는 몫은 코사인 분포의 방향 하나로 어림한다.
+- 나머지에서는 걷는 몫을 뺀 표면을 비춘다. 무게를 1 − P로 나눈다.
+- 이미 거친 산란을 지난 경로(거칠기 0.15 이상, UE `SimplifySSS`), 튕김이 남지 않은 경로, 마지막 추적은 걷지 않고 모두 확산으로 비춘다. 그래서 경로 하나는 많아야 한 번 걷는다.
+
+### 12.5.2 걷기
+
+`PathTracingSubsurface.rsf`가 다음 추적의 차례에 걷기를 끝까지 한다(RYD88). 걷는 경로는 `RayPathAlive`와 `RayPathBackground`가 함께 켜져 있고, 추적하는 CS는 건너뛴다.
+
+1. 코사인 분포로 안쪽에 들어가 소멸과 산란을 되풀이한다. 알베도는 표면 색에서 되짚은 값이다: a = 1 − exp(C(−11.43 + C(15.38 − 13.91C))). g가 있으면 a ÷ (1 − g(1 − a))로 바꾼다.
+2. 한 걸음의 길이와 방향은 세 채널의 확률을 합쳐 고른다(10.14.4절과 같다). 면 쪽으로 돌아오도록 Dwivedi 분포를 섞는다. 섞는 비율은 `render.path_tracing.subsurface_guiding_ratio`(기본 0.5) × (1 − \|4g\|^0.0625)다. 들어간 면의 반대쪽으로 광선을 하나 쏘아 두께를 재고, 얇으면 뒷면으로도 이끈다.
+3. 면을 만나면 굴절률 1.4의 Fresnel만큼 안으로 되비치고, 아니면 나간다. 겹친 메시의 안쪽 면은 들어온 면과 나간 면의 수를 세어 지나친다. 광선은 경로의 광선과 같은 마스크를 쓴다.
+4. 나간 삼각형을 보통 히트처럼 적는다. 바깥에서 똑바로 본 것으로 적으므로 이어지는 표면의 평가가 그 자리의 노멀 맵을 읽는다.
+5. `PathTracingShade`는 나간 자리를 색이 1인 확산 표면으로 비춘다. 거기서 광원을 고르고 다음 광선을 쏜다. 튕긴 수와 처음 산란한 lobe의 종류는 걷기 전의 것이다. 나간 자리의 자체발광과 데칼의 색은 쓰지 않는다.
+
+- 걸음의 상한은 `render.path_tracing.max_subsurface_bounces`(기본 256)다. 상한에 닿거나 나갈 면이 없으면 경로를 버린다. 0이면 모두 확산이다.
+- 표면 아래로 걷는 머티리얼이 장면에 있을 때만(구획 flag `RayGeometrySubsurface`) 표본마다 추적이 하나 늘고 걷기 pass가 들어간다.
 
 ## 12.6 에너지 보존(PT4d)
 
@@ -105,10 +122,15 @@ GGX 반사는 미세면 사이에서 여러 번 튕긴 빛을 버려서 거칠�
 | --- | --- | --- |
 | 모델의 식 | UE는 경로 추적의 모델을 따로 쓴다(Hair는 Chiang, Eye는 따로 쓴 식, fuzz는 LTC). Rocks는 Raster의 식이다 | 두 모드의 그림을 견줄 수 있고 식이 한 벌이다 |
 | closure를 고르는 난수 | 해시로 만든 난수 | 머티리얼 CS에는 표본열의 상수가 없다 |
+| 걸음의 난수 | 해시로 만든 난수 | 걸음마다 값이 넷씩 필요해 표본열의 차원이 모자란다 |
+| 나간 자리의 노멀 맵 | 삼각형의 머티리얼을 다시 평가한다. 안에서 되비칠 때는 면 법선을 쓴다 | 걷는 CS는 머티리얼을 평가하지 않는다 |
+| Eye의 반경 | opacity를 곱하지 않는다 | Rocks의 Eye는 opacity를 홍채까지의 거리로 쓴다 |
 | Hair의 표본 | 자른 logistic 분포 | Raster의 근사 식에는 정확한 역함수가 없다 |
 
 ## 12.8 시험
 
 - **단위(EngineTests)**: 세부 기록을 더한 띠의 줄 수, 씨의 자리와 0이 아님, 새 자원과 설정.
 - **셰이더 식(Sandbox probe `PathTracing.Models`)**: 모델 아홉마다 고른 방향의 평균이 확률의 적분과 같고(전체와 방향), 고른 방향으로 구한 빛이 온 방향에 고르게 적분한 빛과 같다. 세부 기록은 왕복해도 형식의 정밀도 안이다. FXC로는 몇 분이 걸리므로 경로 추적이 도는 형식만 컴파일하고, 광선 질의가 없는 장치는 건너뛴다.
-- **장면(Sandbox, 장면 PA)**: clear coat, cloth, 비치는 잎, hair 둘과 여러 겹 머티리얼 여섯의 판을 크기 없는 방향광 하나로 비춘다. 답은 같은 장면을 Forward+로 그린 그림이다. 식이 한 벌이므로 판마다 평균이 같아야 한다. Eye와 profile은 PT4c가 확산을 바꾸므로 여기 넣지 않는다.
+- **걷기(Sandbox probe `PathTracing.Walk`)**: 걸음의 길이로 구한 무게의 평균이 알베도와 투과이고, 방향으로 구한 무게의 평균이 1, 온 방향과의 cos의 평균이 g다. 반무한 매질과 얇은 판을 끝까지 걸은 되비춤과 투과가 이끌기를 켜도 꺼도 따로 구한 기준값과 같다. 기준값은 채널마다 따로 200만 번 걸은 보통의 몬테카를로이고, 반무한 매질의 것은 되짚기 전의 색과 0.013 안에서 같다.
+- **장면(Sandbox, 장면 PA의 산란)**: `Subsurface`의 두꺼운 판과 얇은 판, profile의 판, 여러 겹 산란의 두 판을 고른 하늘 아래에 둔다. 판의 뒤에 방향광을 둔 그림도 본다. 답은 CPU가 이끌지 않고 걸은 되비춤과 투과다. 판의 옆면에서 40 cm 안은 견주지 않는다.
+- **장면(Sandbox, 장면 PA)**: clear coat, cloth, 비치는 잎, hair 둘과 여러 겹 머티리얼 여섯의 판을 크기 없는 방향광 하나로 비춘다. 답은 같은 장면을 Forward+로 그린 그림이다. 식이 한 벌이므로 판마다 평균이 같아야 한다. 비치는 잎은 앞과 뒤의 색을 줄인 만큼(12.1절)을 답에서 뺀다. Eye와 profile은 PT4c가 확산을 바꾸므로 여기 넣지 않는다.

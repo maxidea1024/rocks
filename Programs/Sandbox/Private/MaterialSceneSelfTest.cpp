@@ -15419,6 +15419,12 @@ render::RenderMaterialId PathTranslucencyMaterialId(PathTranslucencyMaterial mat
         return MaterialIdOf(TestMaterial::LayerCoat);
     case PathTranslucencyMaterial::LayerSpecularProfile:
         return MaterialIdOf(TestMaterial::LayerSpecularProfile);
+    case PathTranslucencyMaterial::Subsurface:
+        return MaterialIdOf(TestMaterial::Subsurface);
+    case PathTranslucencyMaterial::ProfileSkinDefault:
+        return MaterialIdOf(TestMaterial::ProfileSkinDefault);
+    case PathTranslucencyMaterial::LayerScatter:
+        return MaterialIdOf(TestMaterial::LayerScatter);
     }
 
     return MaterialIdOf(TestMaterial::LitConstant);

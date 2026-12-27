@@ -35,6 +35,17 @@ struct PathReferenceParts {
     bool bouncedEmission = true;
 };
 
+// 산란하는 넓은 판에 cosine 분포로 들어간 빛 가운데 들어온 쪽과 반대쪽으로 나오는 비율이다.
+struct PathReferenceSlab {
+    rocks::Vec3d returned;
+    rocks::Vec3d through;
+};
+
+// color는 표면 색, radius는 평균 자유 경로, depth는 판의 두께(cm)다. 굴절률은 1.4이고 고르게
+// 산란한다. 채널마다 따로, 이끌지 않고 걷는다. 부를 때마다 값이 같다.
+PathReferenceSlab PathReferenceSlabOf(const rocks::Vec3d& color, const rocks::Vec3d& radius,
+                                      double depth) noexcept;
+
 // 고르게 밝은(sky) 반구가 비추는 밝기다.
 rocks::Vec3d PathReferenceSky(const PathReferenceSurface& surface,
                               const rocks::Vec3d& sky) noexcept;

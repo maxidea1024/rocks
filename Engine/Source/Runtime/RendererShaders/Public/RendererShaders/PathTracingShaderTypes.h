@@ -18,6 +18,8 @@ ROCKS_SHADER_TYPE_NAME(PathTracingCameraRaysComputeType, "PathTracingCameraRaysC
 ROCKS_SHADER_TYPE_NAME(PathTracingTraceComputeType, "PathTracingTraceCompute");
 ROCKS_SHADER_TYPE_NAME(PathTracingShadeComputeType, "PathTracingShadeCompute");
 ROCKS_SHADER_TYPE_NAME(PathTracingAccumulateComputeType, "PathTracingAccumulateCompute");
+// 표면 아래로 들어간 경로를 나올 때까지 걷게 하는 CS다(64 스레드 — 12.5절).
+ROCKS_SHADER_TYPE_NAME(PathTracingSubsurfaceComputeType, "PathTracingSubsurfaceCompute");
 // 카메라가 있는 자리의 매질을 구하는 CS들이다(1 스레드 — 10.14.4절): 다음 면 찾기, 그 면의 매질을
 // 더하거나 빼기.
 ROCKS_SHADER_TYPE_NAME(PathTracingStartMediumTraceComputeType,

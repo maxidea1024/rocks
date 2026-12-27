@@ -122,6 +122,12 @@ TEST(PathTracing_ResetRules) {
     frame.settings.maxTransparentLayers = 3;
     CHECK(ResetsAfter(frame));
     frame = BaseFrame();
+    frame.settings.maxSubsurfaceBounces = 8;
+    CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
+    frame.settings.subsurfaceGuidingRatio = 0.25f;
+    CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
     frame.settings.decalRoughnessCutoff = 0.5f;
     CHECK(ResetsAfter(frame));
     frame = BaseFrame();
@@ -181,6 +187,8 @@ TEST(PathTracing_SystemSettingsOverrideTheView) {
     system.emissiveMaterials = 0;
     system.approximateCaustics = false;
     system.maxTransparentLayers = 0;
+    system.maxSubsurfaceBounces = 0;
+    system.subsurfaceGuidingRatio = 0.25f;
     system.decalRoughnessCutoff = 0.75f;
     system.skyLightSampling = false;
     render::PathTracingSettings settings = render::PathTracingSettingsOf(post, system);
@@ -188,6 +196,7 @@ TEST(PathTracing_SystemSettingsOverrideTheView) {
     CHECK(settings.filterWidth == 1.0f && settings.maxPathIntensity == 0.0f);
     CHECK(!settings.emissiveMaterials);
     CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 0);
+    CHECK(settings.maxSubsurfaceBounces == 0 && settings.subsurfaceGuidingRatio == 0.25f);
     CHECK(settings.decalRoughnessCutoff == 0.75f && !settings.skyLightSampling);
     // 끈 적응 표본의 문턱은 누적을 다시 시작하게 하지 않는다.
     system.adaptiveErrorThreshold = 0.25f;
@@ -300,6 +309,8 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.reference_depth_of_field", "1"},
                                           {"render.path_tracing.approximate_caustics", "false"},
                                           {"render.path_tracing.max_transparent_layers", "3"},
+                                          {"render.path_tracing.max_subsurface_bounces", "0"},
+                                          {"render.path_tracing.subsurface_guiding_ratio", "1"},
                                           {"render.path_tracing.decal_roughness_cutoff", "0.5"},
                                           {"render.path_tracing.sky_light_sampling", "false"},
                                           {"render.path_tracing.adaptive_sampling", "true"},
@@ -318,6 +329,10 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                       {"render.path_tracing.reference_depth_of_field", "-2"},
                                       {"render.path_tracing.max_transparent_layers", "-1"},
                                       {"render.path_tracing.max_transparent_layers", "65"},
+                                      {"render.path_tracing.max_subsurface_bounces", "-1"},
+                                      {"render.path_tracing.max_subsurface_bounces", "4097"},
+                                      {"render.path_tracing.subsurface_guiding_ratio", "-0.1"},
+                                      {"render.path_tracing.subsurface_guiding_ratio", "1.1"},
                                       {"render.path_tracing.decal_roughness_cutoff", "-0.1"},
                                       {"render.path_tracing.decal_roughness_cutoff", "1.1"},
                                       {"render.path_tracing.adaptive_error_threshold", "0"},
@@ -334,6 +349,7 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(!settings.enabled && settings.samplesPerPixel == 128 && settings.maxBounces == 6);
     CHECK(settings.filterWidth == 1.5f && settings.maxPathIntensity == 10.0f);
     CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 3);
+    CHECK(settings.maxSubsurfaceBounces == 0 && settings.subsurfaceGuidingRatio == 1.0f);
     CHECK(settings.decalRoughnessCutoff == 0.5f && !settings.skyLightSampling);
     CHECK(settings.emissiveMaterials == 0 && settings.referenceDepthOfField == 1);
     CHECK(settings.adaptiveSampling && settings.adaptiveErrorThreshold == 0.5f);
@@ -345,12 +361,31 @@ TEST(PathTracing_TranslucentScenesTraceMore) {
     render::PathTracingSettings settings;
     settings.maxBounces = 4;
     settings.maxTransparentLayers = 8;
-    CHECK(render::PathTracingTraceCount(settings, false) == 5);
-    CHECK(render::PathTracingTraceCount(settings, true) == 13);
+    CHECK(render::PathTracingTraceCount(settings, false, false) == 5);
+    CHECK(render::PathTracingTraceCount(settings, true, false) == 13);
     settings.maxTransparentLayers = 0;
-    CHECK(render::PathTracingTraceCount(settings, true) == 5);
+    CHECK(render::PathTracingTraceCount(settings, true, false) == 5);
     settings.maxBounces = 0;
-    CHECK(render::PathTracingTraceCount(settings, false) == 1);
+    CHECK(render::PathTracingTraceCount(settings, false, false) == 1);
+}
+
+// 표면 아래를 걷는 장면은 나온 자리를 비출 한 번을 더한다. 걷지 않는 설정이면 더하지
+// 않는다(12.5절).
+TEST(PathTracing_SubsurfaceScenesTraceOnceMore) {
+    render::PathTracingSettings settings;
+    settings.maxBounces = 4;
+    settings.maxTransparentLayers = 8;
+    CHECK(render::PathTracingWalksBelowSurfaces(settings, true));
+    CHECK(!render::PathTracingWalksBelowSurfaces(settings, false));
+    CHECK(render::PathTracingTraceCount(settings, false, true) == 6);
+    CHECK(render::PathTracingTraceCount(settings, true, true) == 14);
+    settings.maxSubsurfaceBounces = 0;
+    CHECK(!render::PathTracingWalksBelowSurfaces(settings, true));
+    CHECK(render::PathTracingTraceCount(settings, false, true) == 5);
+    settings.maxSubsurfaceBounces = 1;
+    settings.maxBounces = 0;
+    CHECK(!render::PathTracingWalksBelowSurfaces(settings, true));
+    CHECK(render::PathTracingTraceCount(settings, false, true) == 1);
 }
 
 // 하늘의 테이블은 한 변이 cube의 면의 두 배이고 1024칸에서 멈춘다(11.1.1절).

@@ -41,6 +41,7 @@ namespace {
 TraceScopeName PathTracingCameraRaysPassName("Renderer.PathTracingCameraRays");
 TraceScopeName PathTracingTracePassName("Renderer.PathTracingTrace");
 TraceScopeName PathTracingShadePassName("Renderer.PathTracingShade");
+TraceScopeName PathTracingSubsurfacePassName("Renderer.PathTracingSubsurface");
 TraceScopeName PathTracingAccumulatePassName("Renderer.PathTracingAccumulate");
 TraceScopeName PathTracingStartTracePassName("Renderer.PathTracingStartMediumTrace");
 TraceScopeName PathTracingStartGatherPassName("Renderer.PathTracingStartMediumGather");
@@ -50,8 +51,9 @@ TraceScopeName PathTracingCompositePassName("Renderer.PathTracingComposite");
 
 // 광선마다 가장 큰 칸이 표면이다. 띠의 줄 수를 그것으로 정한다.
 constexpr uint32 PathTracingRayBytes = RaySurfaceBytes + RaySurfacePathBytes + RayDecalRecordBytes;
-// 경로와 그 매질이다.
-constexpr uint32 PathTracingPathBytes = RayPathBytes + PathTracingMediumBytes;
+// 경로와 그 매질, 표면 아래를 걷는 상태다.
+constexpr uint32 PathTracingPathBytes =
+    RayPathBytes + PathTracingMediumBytes + PathTracingWalkBytes;
 static_assert(RayHitRecordBytes <= PathTracingRayBytes && RayHitPlaceBytes <= PathTracingRayBytes &&
               PathTracingPathBytes <= PathTracingRayBytes &&
               PathTracingLightBytes + PathTracingGuideBytes <= PathTracingRayBytes);
@@ -445,7 +447,9 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
     const uint32 width = static_cast<uint32>(inputs.renderSize.x);
     const uint32 rays = width * rows;
     const PathTracingSettings& settings = inputs.settings;
-    const uint32 traces = PathTracingTraceCount(settings, inputs.scene.translucents);
+    const uint32 traces =
+        PathTracingTraceCount(settings, inputs.scene.translucents, inputs.scene.subsurfaces);
+    const bool walks = PathTracingWalksBelowSurfaces(settings, inputs.scene.subsurfaces);
     PathTracingConstants constants{};
     constants.pathTracingControl = shader::ShaderUint4{width, firstRow, inputs.sample, 0u};
     constants.pathTracingState =
@@ -462,7 +466,9 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
         shader::ShaderFloat4{lens.petzvalStrength, lens.petzvalFalloff, lens.petzvalBoxExtents[0],
                              lens.petzvalBoxExtents[1]};
     constants.pathTracingAdaptive =
-        shader::ShaderFloat4{settings.adaptiveErrorThreshold, 0.0f, 0.0f, 0.0f};
+        shader::ShaderFloat4{settings.adaptiveErrorThreshold,
+                             walks ? static_cast<float>(settings.maxSubsurfaceBounces) : 0.0f,
+                             settings.subsurfaceGuidingRatio, 0.0f};
 
     const graphics::PipelineBindingNames names = PathTracingNames();
     const ComputeGroupCount groups = WrapGroupCount(GroupsFor(rays, RayHitGroupSize));
@@ -473,6 +479,11 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
         constants.pathTracingState.z = PathTracingFlagsOf(inputs, trace, traces);
         recorder.SetParameters(&shared);
         recorder.Add(shaders.trace, names, PathTracingTracePassName, groups);
+        // 카메라 광선에는 걷는 경로가 없다.
+        if (walks && trace != 0) {
+            recorder.Add(shaders.subsurface, names, PathTracingSubsurfacePassName, groups);
+        }
+
         if (auto added = recorder.Status(); !added) {
             return added;
         }
@@ -646,6 +657,7 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
         {PathTracingCameraRaysComputeType, opened.cameraRays, names},
         {PathTracingTraceComputeType, opened.trace, names},
         {PathTracingShadeComputeType, opened.shade, names},
+        {PathTracingSubsurfaceComputeType, opened.subsurface, names},
         {PathTracingAccumulateComputeType, opened.accumulate, imageNames},
         {PathTracingStartMediumTraceComputeType, opened.startMediumTrace, names},
         {PathTracingStartMediumGatherComputeType, opened.startMediumGather, names},
@@ -683,8 +695,14 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
     return Result<void>::Success();
 }
 
-uint32 PathTracingTraceCount(const PathTracingSettings& settings, bool translucents) noexcept {
-    return settings.maxBounces + 1 + (translucents ? settings.maxTransparentLayers : 0u);
+bool PathTracingWalksBelowSurfaces(const PathTracingSettings& settings, bool subsurfaces) noexcept {
+    return subsurfaces && settings.maxSubsurfaceBounces != 0 && settings.maxBounces != 0;
+}
+
+uint32 PathTracingTraceCount(const PathTracingSettings& settings, bool translucents,
+                             bool subsurfaces) noexcept {
+    return settings.maxBounces + 1 + (translucents ? settings.maxTransparentLayers : 0u) +
+           (PathTracingWalksBelowSurfaces(settings, subsurfaces) ? 1u : 0u);
 }
 
 uint32 PathTracingSkyLevels(uint32 cubeSize) noexcept {
