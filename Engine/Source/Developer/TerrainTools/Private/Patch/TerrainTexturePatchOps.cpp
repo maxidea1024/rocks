@@ -602,21 +602,31 @@ TerrainTexturePatchOps::ReinitializeWeights(World& world, ObjectHandle patch,
         return PatchOpsFail(world, patch, Operation, stored.Error());
     }
 
+    // 담을 자리가 없으면 편집을 열지 않는다(열면 바뀐 것 없는 undo가 남는다). 모두 텍스처 에셋을
+    // 쓰면 그것들이 읽는 패치 전체의 alpha도 그대로 둔다.
+    bool isAnyTaken = false;
+    Array<TerrainWeightPatch> list(TerrainAllocator());
+    const auto plan = [&](const TerrainTexturePatch& value) noexcept -> Result<void> {
+        auto made = PatchOpsMakeWeightPatches(world, value, layers.Value().View(), isAnyTaken);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        list = Move(made.Value());
+        return Result<void>::Success();
+    };
+    if (auto planned = world.With<TerrainTexturePatch>(patch, plan); !planned) {
+        return PatchOpsFail(world, patch, Operation, planned.Error());
+    }
+
+    if (!isAnyTaken) {
+        return PatchOpsRefuse(TerrainTexturePatchRefusal::NothingToStore);
+    }
+
     TerrainPatchEditItems items;
     const bool hasPatches = items.Add<TerrainTexturePatch>("weightPatches");
     const bool isKnown = items.Add<TerrainTexturePatch>("weightAlpha") && hasPatches;
-    bool isAnyTaken = false;
     auto write = [&](TerrainTexturePatch& value) noexcept -> Result<void> {
-        auto list = PatchOpsMakeWeightPatches(world, value, layers.Value().View(), isAnyTaken);
-        if (!list) {
-            return Result<void>::Failure(list.Error());
-        }
-
-        // 모두 텍스처 에셋을 쓰면 그것들이 읽는 패치 전체의 alpha도 그대로 둔다.
-        if (!isAnyTaken) {
-            return Result<void>::Success();
-        }
-
         for (const PatchOpsPaintLayer& layer : layers.Value()) {
             if (!layer.data) {
                 continue;
@@ -629,16 +639,12 @@ TerrainTexturePatchOps::ReinitializeWeights(World& world, ObjectHandle patch,
 
         TerrainPatchAlphaSettings alpha(TerrainAllocator());
         alpha.channel = value.WeightAlpha().channel;
-        return PatchOpsFirst(value.SetWeightPatches(list.Value()), value.SetWeightAlpha(alpha));
+        return PatchOpsFirst(value.SetWeightPatches(list), value.SetWeightAlpha(alpha));
     };
     if (auto edited = isKnown ? PatchOpsEdit(world, patch, items, write)
                               : Result<void>::Failure(ErrorCode::InvalidArgument);
         !edited) {
         return PatchOpsFail(world, patch, Operation, edited.Error());
-    }
-
-    if (!isAnyTaken) {
-        return PatchOpsRefuse(TerrainTexturePatchRefusal::NothingToStore);
     }
 
     PatchOpsReportTaken(world, patch, target, base.Value().outsideCount);

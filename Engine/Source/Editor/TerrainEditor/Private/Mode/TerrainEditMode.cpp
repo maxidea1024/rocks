@@ -591,6 +591,7 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     ForgetAfterReading();
     RefreshLayerFiles();
     newNotice_ = {};
+    resizeFailed_ = false;
     newLayers_->ForgetNotice();
     const Optional<TerrainToolPreferences::Values> values =
         UsesBrush() ? ReadValues() : Optional<TerrainToolPreferences::Values>();
@@ -917,6 +918,7 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
         pickedFlatten_ = {};
         flattenCenter_ = {};
         direction_.ForgetPosition();
+        resizeFailed_ = false;
         ramp_->Clear();
         mirror_->End();
         region_->End();

@@ -33,8 +33,9 @@ using namespace panel_support;
 namespace {
 
 constexpr uint16 PanelHeight = 40000;
-constexpr TerrainFileSize PanelWide{.width = 32, .height = 8};
-constexpr TerrainFileSize PanelTall{.width = 8, .height = 32};
+// 7 quad component 4×1과 1×4에 꼭 맞는다. 그래야 고른 크기마다 새 지형의 크기가 다르다.
+constexpr TerrainFileSize PanelWide{.width = 29, .height = 8};
+constexpr TerrainFileSize PanelTall{.width = 8, .height = 29};
 
 // 크기 후보가 둘인 높이 형식이다.
 class TwoSizeFormat final : public TerrainHeightFileFormat {
@@ -402,7 +403,7 @@ TEST(TerrainEditorPanel_ChoosesImportSize) {
     auto format = SharedPtr<TwoSizeFormat>::TryMake(env.allocator);
     REQUIRE(format && formats.AddHeight(format.Value()));
     import_support::ImportTestFolder folder;
-    REQUIRE(folder.created && folder.Write("Peak.two", 512));
+    REQUIRE(folder.created && folder.Write("Peak.two", 464));
     mode.SetImporting(true);
     mode.ChooseImportFile(folder.Path("Peak.two"), false);
     scene.FinishImport();
@@ -410,7 +411,7 @@ TEST(TerrainEditorPanel_ChoosesImportSize) {
     const SharedPtr<ui::Element> cell = scene.MakeCell("HeightmapResolution");
     auto* sizes = Part<ui::TextComboBox>(cell);
     REQUIRE(sizes != nullptr && sizes->OptionCount() == 2);
-    CHECK(sizes->SelectedIndex() == 0 && sizes->OptionAt(1) == "8x32");
+    CHECK(sizes->SelectedIndex() == 0 && sizes->OptionAt(1) == "8x29");
     const usize undo = scene.SettingsUndo();
 
     REQUIRE(sizes->Select(1, ui::SelectionCause::Pointer));

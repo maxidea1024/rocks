@@ -123,9 +123,17 @@ void TerrainEditMode::MakeToolEditLayer(Name name, TypeId kind, const ui::Elemen
             auto wanted = Types().Acquire(kind);
             auto wantedName = wanted ? TypeDisplayName(wanted.Value().Schema())
                                      : Result<Text>::Failure(wanted.Error());
-            const Text wantedText = wantedName ? Move(wantedName.Value()) : Text();
+            if (!wantedName) {
+                Log::Error(LogTerrainEditor,
+                           "The name of an edit layer type could not be read: {Error}",
+                           ErrorCodeName(wantedName.Error()));
+            }
+
+            // 무효인 Text는 글의 인자로 쓸 수 없다.
             prompter_->ShowRefusal(from, services_->shaper,
-                                   TerrainEditLayerOtherKindText(entry, wantedText));
+                                   wantedName
+                                       ? TerrainEditLayerOtherKindText(entry, wantedName.Value())
+                                       : TerrainEditLayerFailedText());
         }
 
         done.ExecuteIfBound(isUsable ? entry.layer : Guid{});

@@ -324,6 +324,8 @@ TEST(TerrainEditMode_KeepsOnlyTerrainSelected) {
         other = spawned.Value();
     }
 
+    // 지형을 놓아 수정된 레벨을 저장해, 아래의 선택이 레벨을 바꾸지 않는지 본다.
+    REQUIRE(scene.tools.setup.level.SaveSettled() && !scene.tools.setup.LevelDirty());
     const ObjectHandle terrain = PartsInfo(world, second)->Owner();
     const auto selection = [&]() noexcept {
         return scene.tools.setup.level.levels->Document()->Selection().Elements();
@@ -865,7 +867,7 @@ TEST(TerrainEditMode_AnswersAndRestart) {
     scene.modes.LeaveForWorldEnd();
     CHECK(scene.modes.Active() == nullptr);
     scene.tools.target.Reset();
-    REQUIRE(scene.tools.setup.level.levels->Close());
+    REQUIRE(scene.tools.setup.level.levels->Close(true));
     CHECK(scene.modes.Activate(TerrainEditMode::Id).Error() == ErrorCode::NotReady);
     scene.services.levels = nullptr;
     CHECK(scene.modes.Activate(TerrainEditMode::Id).Error() == ErrorCode::NotReady);

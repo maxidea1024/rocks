@@ -52,7 +52,6 @@ Optional<TerrainSizing> TerrainEditMode::CurrentSizing() const noexcept {
 }
 
 void TerrainEditMode::PlaceResize() noexcept {
-    resizeFailed_ = false;
     const Optional<TerrainSizing> current = CurrentSizing();
     if (!current || current->componentCountX == 0) {
         return;

@@ -35,15 +35,25 @@ bool LayerFileNameAllows(char character) noexcept {
 } // namespace
 
 Result<void> AppendTerrainLayerFileName(StringView layer, StringBuilderBase& out) noexcept {
+    // 바꿀 글자는 모두 ASCII라, 그 사이를 통째로 붙이면 UTF-8 글자를 가르지 않는다.
+    usize begin = 0;
     for (usize index = 0; index < layer.ByteCount(); ++index) {
-        const char character = layer.Data()[index];
-        const char kept = LayerFileNameAllows(character) ? character : LayerFileNameReplacement;
-        if (auto appended = out.TryAppendRepeated(kept, 1); !appended) {
-            return appended;
+        if (LayerFileNameAllows(layer.Data()[index])) {
+            continue;
         }
+
+        if (auto kept = out.TryAppend(layer.SliceBytes(begin, index - begin)); !kept) {
+            return kept;
+        }
+
+        if (auto replaced = out.TryAppendRepeated(LayerFileNameReplacement, 1); !replaced) {
+            return replaced;
+        }
+
+        begin = index + 1;
     }
 
-    return Result<void>::Success();
+    return out.TryAppend(layer.SliceBytes(begin, layer.ByteCount() - begin));
 }
 
 } // namespace rocks
