@@ -9,6 +9,7 @@
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <MeshTools/MorphTargetEditing.h>
@@ -329,6 +330,75 @@ TEST(MeshTypeHooks_SkeletalMeshBakePoseDependencies) {
     CHECK(depends(own));
 }
 
+// LOD 설정 에셋은 preset의 클립에, 그것을 쓰는 메시는 에셋과 자기 클립에 Build 의존을 건다. 뺄 본은
+// 쿠킹이 에셋에서 다시 정하므로 메시의 목록이 비어도 덮어쓰는 클립을 건다(MeshAnimationAssets
+// 6.9.1절).
+TEST(MeshTypeHooks_LodSettingsDependencies) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    constexpr uint64 MeshSeed = 60;
+    constexpr uint64 SettingsSeed = 61;
+    constexpr uint64 ClipSeed = 62;
+    constexpr uint64 OverrideSeed = 63;
+    const ObjectHandle mesh = scene.Make<SkeletalMesh>(MeshSeed);
+    const ObjectHandle settings = scene.Make<SkeletalMeshLodSettings>(SettingsSeed);
+    REQUIRE(!mesh.IsNull() && !settings.IsNull());
+    const StringView plain[] = {"Position"};
+    REQUIRE(scene.AddLod(mesh, plain, {}));
+    const auto depends = [&](ObjectHandle object, TypeId type, uint64 self,
+                             Span<const uint64> seeds) noexcept {
+        AssetDependencySink sink(scene.allocator);
+        if (!scene.table.CollectBuildDependencies(*scene.registry, scene.Access(), object, type,
+                                                  MeshId(self), sink) ||
+            sink.Dependencies().Size() != seeds.Size()) {
+            return false;
+        }
+
+        for (const uint64 seed : seeds) {
+            bool found = false;
+            for (const auto& dependency : sink.Dependencies()) {
+                found = found || dependency.asset == MeshId(seed);
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const TypeId settingsType = TypeIdOf<SkeletalMeshLodSettings>();
+    CHECK(depends(settings, settingsType, SettingsSeed, {}));
+    {
+        auto borrowed =
+            scene.registry->ResolveForWrite<SkeletalMeshLodSettings>(scene.Access(), settings);
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        for (const uint64 seed : {ClipSeed, uint64{0}, ClipSeed}) {
+            SkeletalMeshLodPreset preset(scene.allocator);
+            const AssetId clip = seed != 0 ? MeshId(seed) : AssetId{};
+            REQUIRE(preset.bakePose.TryAssign(clip, "") &&
+                    value.Value()->lods.TryPushBack(Move(preset)));
+        }
+    }
+
+    const uint64 clips[] = {ClipSeed};
+    CHECK(depends(settings, settingsType, SettingsSeed, clips));
+    {
+        auto borrowed = scene.registry->ResolveForWrite<SkeletalMesh>(scene.Access(), mesh);
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        SkeletalMesh& target = *value.Value();
+        REQUIRE(target.sourceLods[0].bakePoseOverride.TryAssign(MeshId(OverrideSeed), "") &&
+                scene.registry->SetReference(scene.Access(), mesh, target.lodSettings, settings));
+    }
+
+    const uint64 both[] = {SettingsSeed, OverrideSeed};
+    CHECK(depends(mesh, TypeIdOf<SkeletalMesh>(), MeshSeed, both));
+}
+
 // 스킨 메시는 커브 정보와 morph target의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1 2).
 // 대소문자만 다른 morph는 하나다.
 TEST(MeshTypeHooks_SkeletalMeshNameTags) {
@@ -593,8 +663,8 @@ TEST(MeshTypeHooks_RegisterIsAtomic) {
         taken.Value().Release();
         // 자리가 비면 다시 등록된다.
         REQUIRE(RegisterMeshTypeHooks(nullptr, table, tokens));
-        // 타입마다 hook과 bounds 확장이다.
-        CHECK(tokens.Size() == 4 && table.Count() == 4);
+        // 메시 타입마다 hook과 bounds 확장이고, LOD 설정 에셋은 hook 하나다.
+        CHECK(tokens.Size() == 5 && table.Count() == 5);
         tokens.Clear();
     }
 

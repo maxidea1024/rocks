@@ -172,7 +172,7 @@ struct CookScene {
                       NuggetCache* nuggets = nullptr, bool verify = false) noexcept {
         entry.id = asset;
         CookContext context;
-        context.allocator = &allocator;
+        context.allocator = cookAllocator != nullptr ? cookAllocator : &allocator;
         context.registry = editor.Get();
         context.access = EditorAccess();
         context.package = package.Handle();
@@ -259,6 +259,8 @@ struct CookScene {
     AssetIndexEntry entry;
     // 있으면 쿠킹 패키지를 이 sink에 쓴다(쓰기 실패 시험).
     PackageSink* sinkOverride = nullptr;
+    // 있으면 처리기가 이것으로 할당한다(할당 실패 시험).
+    Allocator* cookAllocator = nullptr;
     // 있으면 처리기가 의존 패키지를 이것으로 연다.
     CookDependencyOpener* dependencies = nullptr;
     bool ready = false;

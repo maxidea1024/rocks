@@ -20,6 +20,7 @@
 
 #include "MeshCookCommon.h"
 #include "SkeletalMeshClothCook.h"
+#include "SkeletalMeshCookPresets.h"
 #include "SkeletalMeshLodBuild.h"
 
 // 스킨 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 6.7.2절 — MA5b2). 흐름은 정적 처리기
@@ -555,10 +556,8 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
 
 Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcept {
     using namespace skeletal_mesh_cook;
-    Allocator& allocator = *context.allocator;
     ObjectRegistry& registry = *context.registry;
     const ObjectAccessContext& access = context.access;
-    const AssetId assetId = context.entry->id;
 
     // 1. 대표 에셋과 타입.
     auto asset = registry.FindChild(access, context.package, "");
@@ -575,6 +574,28 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return CookFail(context, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch);
     }
 
+    // 2. LOD 설정 에셋의 값(6.9.3절 4).
+    CookPresets presets(context, asset.Value());
+    if (auto applied = presets.Apply(); !applied) {
+        return applied;
+    }
+
+    Result<void> cooked = CookMesh(context, asset.Value());
+    Result<void> restored = presets.Restore();
+    if (cooked && !restored) {
+        return CookFail(context, AssetDiagnosticCode::None, restored.Error());
+    }
+
+    return cooked;
+}
+
+Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
+                                                 ObjectHandle asset) const noexcept {
+    using namespace skeletal_mesh_cook;
+    Allocator& allocator = *context.allocator;
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext& access = context.access;
+    const AssetId assetId = context.entry->id;
     NamePool* names = registry.Names();
     if (names == nullptr || context.bulkSource == nullptr) {
         return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
@@ -585,11 +606,11 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     const MeshColorFormat color = StaticMeshColorFormat(*context.profile);
     const bool device = StaticMeshProfileHasDevice(*context.profile);
 
-    // 2. 뺀 본의 pose. 클립 패키지를 열 수 있어 메시를 빌리기 전에 읽는다(6.8.7절 7).
+    // 3. 뺀 본의 pose. 클립 패키지를 열 수 있어 메시를 빌리기 전에 읽는다(6.8.7절 7).
     SkeletalMeshBakePoseInput bakeInput;
     bakeInput.registry = &registry;
     bakeInput.access = &access;
-    bakeInput.mesh = asset.Value();
+    bakeInput.mesh = asset;
     bakeInput.asset = assetId;
     bakeInput.package = context.package;
     bakeInput.bulk = context.bulkSource;
@@ -599,7 +620,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return read;
     }
 
-    // 3. 본 계층·LOD 입력·키·조회·(미적중이면) 원본 로드 — 읽기 Borrow 안.
+    // 4. 본 계층·LOD 입력·키·조회·(미적중이면) 원본 로드 — 읽기 Borrow 안.
     Array<LodInput> inputs(allocator);
     Array<uint32> sourceLods(allocator);
     ClothCookValues cloth(allocator);
@@ -618,7 +639,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     CookedMesh hitMesh(allocator);
     bool hit = false;
     {
-        auto borrowed = registry.Resolve<SkeletalMesh>(access, asset.Value());
+        auto borrowed = registry.Resolve<SkeletalMesh>(access, asset);
         if (!borrowed) {
             return CookFail(context, AssetDiagnosticCode::None, borrowed.Error());
         }
@@ -818,7 +839,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         }
     }
 
-    // 4. 미적중이거나 verify면 빌드·패킹한다.
+    // 5. 미적중이거나 verify면 빌드·패킹한다.
     CookedMesh builtMesh(allocator);
     Array<uint8> builtHeader(allocator);
     Array<uint8> builtCloth(allocator);
@@ -985,7 +1006,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
 
     CookedMesh& cooked = rebuild ? builtMesh : hitMesh;
 
-    // 5. 경고(쿠킹 LOD 순서 — LOD마다 입력 선택 경고, 그다음 빌드 경고).
+    // 6. 경고(쿠킹 LOD 순서 — LOD마다 입력 선택 경고, 그다음 빌드 경고).
     if (auto warned = mesh_cook::ReportWarnings(context, static_cast<uint32>(cooked.lods.Size()),
                                                 selection.View(), cooked.warnings.View());
         !warned) {
@@ -1004,14 +1025,14 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return warned;
     }
 
-    // 6. renderData·inverse-bind·플랫폼 값·쿠킹 천 값을 채우고 쓰고, 성공·실패 모두 되돌린다. 화면
+    // 7. renderData·inverse-bind·플랫폼 값·쿠킹 천 값을 채우고 쓰고, 성공·실패 모두 되돌린다. 화면
     // 크기는 LOD 정보 값이다(자동 계산 없음 — 6.7.2절 2). 천 칸은 맞바꾸고 되돌릴 때 다시
     // 맞바꾼다(ClothSimulation 8.9절 6).
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     Result<void> filled = Result<void>::Success();
     ClothCookValues* swapped = nullptr;
     {
-        auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, asset.Value());
+        auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, asset);
         if (!borrowed) {
             return CookFail(context, AssetDiagnosticCode::None, borrowed.Error());
         }
@@ -1073,7 +1094,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         written = CookFail(context, AssetDiagnosticCode::None, filled.Error());
     }
 
-    Result<void> restored = Restore(registry, access, asset.Value(), savedMinLod, swapped);
+    Result<void> restored = Restore(registry, access, asset, savedMinLod, swapped);
     if (!written) {
         return written;
     }
@@ -1082,7 +1103,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return CookFail(context, AssetDiagnosticCode::None, restored.Error());
     }
 
-    // 7. 미적중이면 Put한다(값 byte를 옮긴다 — 쓰기가 끝난 뒤). Put 실패는 required일 때만 오류다.
+    // 8. 미적중이면 Put한다(값 byte를 옮긴다 — 쓰기가 끝난 뒤). Put 실패는 required일 때만 오류다.
     if (nuggets == nullptr || hit) {
         return Result<void>::Success();
     }

@@ -9,7 +9,8 @@
 // 패키지를 만든다: 본 계층 검사 → LOD 입력 고르기(생성 LOD·baked 원본) → 너겟 조회(bucket mesh, SCC
 // Record) → 미적중이면 원본 로드·빌드(BuildSkinnedMeshLod)·패킹(PackSkinnedMeshLod)·Put →
 // renderData·inverse-bind와 대상 프로파일 값 채우기 → 쿠킹 패키지 쓰기(bulk 정렬 4 KiB 하한) →
-// 에디터 객체 되돌리기(성공·실패 모두). 스켈레톤과 클립은 본을 빼며 pose를 굽는 LOD가 있을 때만
+// 에디터 객체 되돌리기(성공·실패 모두). 메시가 LOD 설정 에셋을 쓰면 그 값을 먼저 메시에 옮기고
+// 끝에 되돌린다(6.9.3절 4). 스켈레톤과 클립은 본을 빼며 pose를 굽는 LOD가 있을 때만
 // 읽는다(그때만 Build 의존이 있다 — 6.7.2절 3, 6.8.7절).
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
@@ -77,6 +78,9 @@ public:
     }
 
 private:
+    // 메시 asset 하나를 쿠킹한다. LOD 설정 에셋의 값은 이미 메시에 있다.
+    Result<void> CookMesh(CookContext& context, ObjectHandle asset) const noexcept;
+
     mutable uint64 builds_ = 0;
     mutable ContentHash lastKey_{};
 };
