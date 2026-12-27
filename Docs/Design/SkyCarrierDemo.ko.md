@@ -317,7 +317,7 @@ TSR(`render.anti_aliasing.method=4`)은 엔진의 기본 안티에일리어싱�
 | 3 | 18.4 ms |
 | 4 | 19.1 ms |
 
-Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 렌더러가 화면 공간 반사를 그린다. 옵션은 고른 값을 지우지 않고 실제로 그리는 단계를 보인다(라이팅 룸은 Radia 반사로 시작하지만 간접광을 끄면 Screen High로 보인다). 간접광을 Radia로 되돌리면 창을 닫았거나 다시 시작한 뒤에도 고른 Radia 반사로 돌아온다. 시작 인자로 Radia 반사만 고르면 화면 공간 반사로 돈다.
+Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 렌더러가 화면 공간 반사를 그린다. 옵션은 고른 값을 지우지 않고 실제로 그리는 단계를 보인다(라이팅 룸은 Radia 반사로 시작하지만 간접광을 끄면 Screen High로 보인다). 간접광을 Radia로 되돌리면 창을 닫았거나 다시 시작한 뒤에도 고른 Radia 반사로 돌아온다. 간접광 없이 시작하는 항모 데모에서 시작 인자로 Radia 반사만 고르면 화면 공간 반사로 돈다.
 
 화면 공간 반사의 단계는 `render.ssr.quality`(1–4)가 정한다. 렌더러는 이 값과 후처리 볼륨의 `screenSpaceReflectionQuality` 가운데 낮은 쪽을 쓰므로, 두 데모의 후처리가 볼륨 값을 100으로 둔다. 볼륨의 기본값 50에서는 High와 Ultra가 Medium으로 돈다. Medium은 광선 1개를 16단계로 쫓는다. High는 광선 4개, Ultra는 12개다. 거칠기가 0.1보다 작은 거울 같은 면에서는 둘 다 광선 1개를 24단계로 쫓는다. 그래서 두 데모는 단계와 상관없이 반사 전용 시간 필터를 켠다(`render.ssr.temporal=1`). 렌더러의 노이즈 주기 32프레임(Renderer 34.2절)과 함께 바닥의 점무늬를 지운다. AO 세기는 Radia일 때 Radia의 AO에 적용한다(100 %와 140 %가 같다. Radia의 상한이 1이다).
 

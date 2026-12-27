@@ -50,6 +50,8 @@ constexpr StringView ScaleName = "render.screen_percentage";
 constexpr StringView AntiAliasingName = "render.anti_aliasing.method";
 constexpr StringView GiName = "post.gi";
 constexpr StringView ReflectionsName = "post.reflections";
+constexpr StringView ReflectionQualityName = "quality.reflections";
+constexpr StringView ScreenReflectionQualityName = "render.ssr.quality";
 constexpr StringView PolyteName = "render.polyte.enabled";
 constexpr StringView SaveFolder = "RocksSandbox";
 constexpr uint64 MaxSaveBytes = 64 * 1024;
@@ -99,6 +101,8 @@ constexpr ReflectionMethod ReflectionMethods[] = {
 constexpr StringView RadiaValue = "2";
 // 화면 공간 반사를 고른 값이다.
 constexpr StringView ScreenReflectionValue = "1";
+// render.ssr.quality의 값 전부다.
+constexpr StringView ScreenReflectionQualities[] = {"0", "1", "2", "3", "4"};
 
 constexpr uint32 StartFrameLimit = 60;
 constexpr double ValueTolerance = 1.0e-4;
@@ -184,6 +188,7 @@ SkyCarrierGraphics::SkyCarrierGraphics(Allocator& allocator, Engine& engine,
     for (usize option = 0; option < SkyCarrierGraphicsOptionCount; ++option) {
         chosen_[option] = Custom;
         draft_[option] = Custom;
+        repicked_[option] = Custom;
     }
 
     for (usize index = 0; index < PostValueCount; ++index) {
@@ -207,12 +212,20 @@ SkyCarrierGraphics::SkyCarrierGraphics(Allocator& allocator, Engine& engine,
     for (usize option = 0; option < SkyCarrierGraphicsOptionCount; ++option) {
         start_[option] = Selected(option);
     }
+
+    for (const StringView quality : ScreenReflectionQualities) {
+        if (Holds(ScreenReflectionQualityName, quality)) {
+            startScreenReflections_ = quality;
+        }
+    }
 }
 
 void SkyCarrierGraphics::Stage(usize option, usize choice) noexcept {
     const SkyCarrierGraphicsChoice& picked = SkyCarrierGraphicsOptions()[option].choices[choice];
-    // 고른 뒤 다른 길로 바뀐 값(끌어서 바꾼 창 크기)은 같은 값을 다시 골라도 적용한다.
+    // 고른 뒤 다른 길로 바뀐 값(끌어서 바꾼 창 크기)은 같은 값을 다시 골라도 적용한다. 적용하지
+    // 않고 버리면 되돌린다(Discard).
     if (chosen_[option] == static_cast<int32>(choice) && !Matches(picked)) {
+        repicked_[option] = chosen_[option];
         chosen_[option] = Custom;
     }
 
@@ -308,6 +321,11 @@ void SkyCarrierGraphics::StageReset() noexcept {
 
 void SkyCarrierGraphics::Discard() noexcept {
     for (usize option = 0; option < SkyCarrierGraphicsOptionCount; ++option) {
+        if (repicked_[option] != Custom) {
+            chosen_[option] = repicked_[option];
+            repicked_[option] = Custom;
+        }
+
         draft_[option] = chosen_[option];
     }
 }
@@ -332,6 +350,7 @@ void SkyCarrierGraphics::Commit() noexcept {
     bool display = RestoreWindow();
     for (usize option = 0; option < options.Size(); ++option) {
         chosen_[option] = draft_[option];
+        repicked_[option] = Custom;
     }
 
     Apply();
@@ -904,6 +923,17 @@ bool SkyCarrierGraphics::WillHold(StringView name, StringView value) const noexc
     StringView known;
     if (FindValue(draft_, name, known)) {
         return SameValue(known, value);
+    }
+
+    // 화면 공간 반사의 품질은 반사 묶음의 단계도 정한다(고를 수 있는 2–4단계는 같은 수를 넣는다).
+    if (Same(name, ScreenReflectionQualityName)) {
+        if (FindValue(draft_, ReflectionQualityName, known)) {
+            return SameValue(known, value);
+        }
+
+        if (FindValue(chosen_, name, known) || FindValue(chosen_, ReflectionQualityName, known)) {
+            return SameValue(startScreenReflections_, value);
+        }
     }
 
     // 초안이 지운 값은 시작할 때의 값으로 돌아간다.

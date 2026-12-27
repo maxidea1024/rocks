@@ -209,6 +209,10 @@ private:
     rocks::int32 draft_[SkyCarrierGraphicsOptionCount];
     // 시작할 때의 값에 맞던 자리다. 초안이 지운 값이 무엇으로 돌아가는지 안다.
     rocks::int32 start_[SkyCarrierGraphicsOptionCount];
+    // Stage가 다시 적용하려고 chosen_에서 뺀 자리다. 없으면 Custom이다.
+    rocks::int32 repicked_[SkyCarrierGraphicsOptionCount];
+    // 시작할 때의 render.ssr.quality다.
+    rocks::StringView startScreenReflections_ = "3";
     // 후처리 값(PostNames 순서)과 옵션이 덮은 것이다.
     float post_[PostValueCount];
     float postStart_[PostValueCount];
