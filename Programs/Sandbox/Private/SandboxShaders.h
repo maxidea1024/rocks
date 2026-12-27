@@ -7,6 +7,8 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ShaderSet.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderType.h>
@@ -194,6 +196,11 @@ inline constexpr rocks::shader::ShaderParameterMember ProbeConstantMembers[] = {
 inline constexpr rocks::uint32 ProbeConstantBytes = 96;
 inline constexpr rocks::shader::ShaderParameterLayout ProbeConstantLayouts[] = {
     {"ProbeConstants", true, ProbeConstantBytes, ProbeConstantMembers}};
+// Lighting/DirectLighting.rsh처럼 View 상수의 선언이 있어야 하는 원문을 include하는 probe의 것이다.
+// probe가 그 값을 읽지 않으므로 묶을 것은 ProbeConstants뿐이다.
+inline constexpr rocks::shader::ShaderParameterLayout ProbeViewLayouts[] = {
+    {"ProbeConstants", true, ProbeConstantBytes, ProbeConstantMembers},
+    rocks::shader::ShaderParameterLayoutOf<rocks::render::ViewConstants>()};
 
 constexpr ShaderTypeDesc EngineShaderProbeType(StringView name, StringView path,
                                                StringView entry) noexcept {
@@ -269,6 +276,7 @@ inline constexpr ShaderTypeDesc PathTracingModelProbe = [] {
         "EngineShaderPathTracingModelProbe", "PathTracingModelProbe",
         "/Plugin/EngineShaderTests/PathTracing/PathTracingModelProbes.rsf");
     desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    desc.parameterLayouts = ProbeViewLayouts;
     return desc;
 }();
 // 경로 추적이 표면 아래를 걷는 계산이다. 평면 둘을 장면 대신 쓴다.
@@ -310,6 +318,7 @@ inline constexpr ShaderTypeDesc PathTracingSegmentProbe = [] {
         "EngineShaderPathTracingSegmentProbe", "PathTracingSegmentProbe",
         "/Plugin/EngineShaderTests/PathTracing/PathTracingSegmentProbes.rsf");
     desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    desc.parameterLayouts = ProbeViewLayouts;
     return desc;
 }();
 inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
