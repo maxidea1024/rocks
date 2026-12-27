@@ -133,6 +133,7 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     config.subsystems = args.subsystems;
     config.moduleSubsystems = args.game.moduleSubsystems;
     config.client = client_.Get();
+    config.hooks = args.hooks;
     config.modules = args.modules;
     config.registerModuleTypes = args.registerModuleTypes;
     config.settings = args.settings;

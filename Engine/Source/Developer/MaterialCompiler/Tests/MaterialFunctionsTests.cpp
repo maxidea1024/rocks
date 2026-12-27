@@ -178,7 +178,7 @@ TEST(MaterialFunctions_CallErrors) {
     {
         FunctionFixture function(env, FunctionAssetF, "F");
         AddFunctionInput(function.graph, FunctionInputIdIn, FunctionInputType::Scalar);
-        AddFunctionOutput(function.graph, FunctionOutputIdOut);
+        const Guid output = AddFunctionOutput(function.graph, FunctionOutputIdOut);
         MemorySources sources(env.allocator);
         REQUIRE(sources.AddFunction(function.snapshot));
         GraphFixture main(env);
@@ -189,6 +189,8 @@ TEST(MaterialFunctions_CallErrors) {
         CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::MissingInput, call));
         // UE는 함수 스택 안에서 낸다(경로에 그 함수 이름 — ME:14267).
         CHECK(HasMessageAt(out, call, "(Function F) Missing function output connection 'Result'"));
+        REQUIRE(out.innerSites.Size() == 1);
+        CHECK((out.innerSites[0].site == MaterialInnerSite{FunctionAssetF, output}));
     }
 
     {
@@ -219,11 +221,59 @@ TEST(MaterialFunctions_CallErrors) {
         GraphFixture main(env);
         const Guid stale[] = {FunctionInputIdIn, Guid{0x5354414c45ull, 9}};
         const Guid call = AddCall(main, FunctionAssetF, stale, outputs);
+        main.Connect(AddConstant(main, 0.5f), "Result", call, PinKey(env, FunctionInputIdIn));
+        EmitEmissive(main, call, PinKey(env, FunctionOutputIdOut));
+        // 함수에서 없어진 입력은 이어지지 않았으면 아무 일도 없다.
+        MaterialTranslation loose(env.allocator);
+        REQUIRE(TranslateWithSources(main, &sources, loose));
+        CHECK(loose.succeeded && loose.diagnostics.items.IsEmpty());
+        CHECK(EmissiveConstant(loose) == 0.5f);
+
+        // 이어졌으면 그 연결만 버리고 한 번 경고한다. 값을 두 번 읽어도 한 번이다.
+        main.Connect(AddConstant(main, 0.25f), "Result", call, PinKey(env, stale[1]));
+        main.Connect(call, PinKey(env, FunctionOutputIdOut), OutputNodeId, "PixelDepthOffset");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateWithSources(main, &sources, out));
+        CHECK(out.succeeded);
+        CHECK(EmissiveConstant(out) == 0.5f);
+        REQUIRE(out.diagnostics.items.Size() == 1);
+        CHECK(out.diagnostics.items[0].severity == nodegraph::GraphDiagnosticSeverity::Warning);
+        CHECK(HasMessageAt(out, call, "Function (F) no longer has the input 'In'."));
+    }
+
+    {
+        // 에디터가 사본을 맞춘 뒤에는 이름이 남지 않지만 연결은 그대로라서 똑같이 경고한다.
+        FunctionFixture function(env, FunctionAssetF, "F");
+        BuildPassThrough(function);
+        MemorySources sources(env.allocator);
+        REQUIRE(sources.AddFunction(function.snapshot));
+        GraphFixture main(env);
+        const Guid call = AddCall(main, FunctionAssetF, inputs, outputs);
+        main.Connect(AddConstant(main, 0.5f), "Result", call, PinKey(env, FunctionInputIdIn));
+        main.Connect(AddConstant(main, 0.25f), "Result", call,
+                     PinKey(env, Guid{0x5354414c45ull, 9}));
         EmitEmissive(main, call, PinKey(env, FunctionOutputIdOut));
         MaterialTranslation out(env.allocator);
         REQUIRE(TranslateWithSources(main, &sources, out));
-        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::InvalidProperty, call));
-        CHECK(HasMessageAt(out, call, "Function (F) call input with index 1 is unset."));
+        CHECK(out.succeeded && EmissiveConstant(out) == 0.5f);
+        REQUIRE(out.diagnostics.items.Size() == 1);
+        CHECK(HasMessageAt(out, call, "Function (F) no longer has a connected input."));
+    }
+
+    {
+        // 쓰지 않는 호출에 남은 연결은 알리지 않는다.
+        FunctionFixture function(env, FunctionAssetF, "F");
+        BuildPassThrough(function);
+        MemorySources sources(env.allocator);
+        REQUIRE(sources.AddFunction(function.snapshot));
+        GraphFixture main(env);
+        const Guid stale[] = {Guid{0x5354414c45ull, 9}};
+        const Guid call = AddCall(main, FunctionAssetF, stale, outputs);
+        main.Connect(AddConstant(main, 0.25f), "Result", call, PinKey(env, stale[0]));
+        EmitEmissive(main, AddConstant(main, 0.5f), "Result");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateWithSources(main, &sources, out));
+        CHECK(out.succeeded && out.diagnostics.items.IsEmpty());
     }
 
     {
@@ -267,6 +317,10 @@ TEST(MaterialFunctions_NestedDiagnostics) {
     CHECK(!out.succeeded);
     CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::MissingInput, call));
     CHECK(HasMessageAt(out, call, "(Function F|G) (Node Abs) Missing input Input"));
+    // 안쪽 자리는 가장 안쪽 함수의 원본 노드다.
+    REQUIRE(out.innerSites.Size() == 1 && out.diagnostics.items.Size() == 1);
+    CHECK(out.innerSites[0].diagnostic == 0);
+    CHECK((out.innerSites[0].site == MaterialInnerSite{FunctionAssetG, broken}));
     REQUIRE(out.dependencies.Size() == 2);
     CHECK(out.dependencies[0].asset == FunctionAssetF);
     CHECK(out.dependencies[1].asset == FunctionAssetG);
@@ -290,6 +344,8 @@ TEST(MaterialFunctions_Recursion) {
     REQUIRE(TranslateWithSources(main, &sources, out));
     CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::FunctionCycle, call));
     CHECK(HasMessageAt(out, call, "(Function F) Material function call is recursive: F"));
+    REQUIRE(out.innerSites.Size() == 1);
+    CHECK((out.innerSites[0].site == MaterialInnerSite{FunctionAssetF, self}));
 }
 
 // 호출 깊이가 MaxFunctionCallDepth(64)를 넘으면 V9다.
@@ -707,7 +763,7 @@ TEST(MaterialFunctions_PreviewRules) {
     }
 }
 
-// 출력 색인·출력 없음, MaterialSample 오류, 같은 scope의 V8이다.
+// 없어진 출력, MaterialSample 오류, 같은 scope의 V8이다.
 TEST(MaterialFunctions_MoreCallErrors) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -721,9 +777,11 @@ TEST(MaterialFunctions_MoreCallErrors) {
         const Guid outputs[] = {FunctionOutputIdOut, stale};
         const Guid call = AddCall(main, FunctionAssetF, {}, outputs);
         EmitEmissive(main, call, PinKey(env, FunctionOutputIdOut));
+        // 함수에서 없어진 출력은 읽지 않으면 그만이다.
         MaterialTranslation out(env.allocator);
         REQUIRE(TranslateWithSources(main, &sources, out));
-        CHECK(HasMessageAt(out, call, "Function (F) call output with index 1 is unset."));
+        CHECK(out.succeeded && out.diagnostics.items.IsEmpty());
+        CHECK(EmissiveConstant(out) == 0.5f);
     }
 
     {

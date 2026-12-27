@@ -59,6 +59,8 @@ EMITTER_STATE_HEADER = "emitter life cycle module, converted from the UE graph"
 SYSTEM_STATE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.25-SystemState.ko.md PU4f5d"
 SYSTEM_STATE_FUNCTION_HEADER = "system execution state function, converted from the UE graph"
 SYSTEM_STATE_HEADER = "system life cycle module, converted from the UE graph"
+EXPORT_DOC = "Docs/Design/Plume/09-DataPorts/09.15-Pu8f4ExportPort.ko.md PU8f4"
+EXPORT_HEADER = "particle data export module, converted from the UE graph"
 # UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
 ALL_DEPENDENCY_USAGES = 30
 # --ue-luts 헤더의 한 줄 값 수다(clang-format 100열 안 — 4칸 들여쓰기 + "0x%08X, " 12자 × 8). 줄 나눔은
@@ -201,6 +203,10 @@ SCRIPTS = [
     {"path": "Modules/Update/SubUV/V2/SubUVAnimation", "source": "NiagaraScriptSource_2", "minor": 2,
      "mask": 1786, "role": "Module", "category": "SubUV", "keywords": "Flipbook UV Movie Loop",
      "doc": SUBUV_DOC, "header": UPDATE_MODULE_HEADER},
+    # Export 포트 모듈(09.15.7 PU8f4) — Set Bool By Timer를 부른다(표에서 앞에 놓였다).
+    {"path": "Modules/ExportParticleData/ExportParticleDataToBlueprint", "source": "NiagaraScriptSource_0",
+     "minor": 0, "mask": 250, "role": "Module", "category": "Export", "keywords": "Gameplay Code BP Blueprint",
+     "doc": EXPORT_DOC, "header": EXPORT_HEADER},
 ]
 
 

@@ -803,6 +803,28 @@ TEST(MaterialTranslator_Convert) {
     const float expected[] = {3.0f, 9.0f, 4.0f};
     CHECK(IsFloatResult(out, "WorldPositionOffset", expected));
 
+    // 적지 않은 기본값의 알파는 1이다.
+    GraphFixture unset(env);
+    ConvertProperties plain(env.allocator);
+    ConvertOutput whole;
+    whole.type = ConvertValueType::Vector4;
+    REQUIRE(plain.convertOutputs.TryPushBack(whole));
+    ComponentMaskProperties last;
+    last.b = true;
+    last.a = true;
+    const Guid tail = unset.Add("Material.ComponentMask", env.Save(last));
+    unset.Connect(unset.Add("Material.Convert", env.Save(plain)), "Output0", tail, "Input");
+    const Guid joined = unset.Add("Material.Append");
+    unset.Connect(tail, "Result", joined, "A");
+    unset.Connect(AddConstant(unset, 4.0f), "Result", joined, "B");
+    unset.Connect(joined, "Result", OutputNodeId, "WorldPositionOffset");
+    REQUIRE(unset.ready);
+    MaterialTranslation defaults(env.allocator);
+    REQUIRE(Translate(unset, Traits(), defaults));
+    REQUIRE(defaults.succeeded);
+    const float opaque[] = {0.0f, 1.0f, 4.0f};
+    CHECK(IsFloatResult(defaults, "WorldPositionOffset", opaque));
+
     GraphFixture bad(env);
     ConvertProperties wrong(env.allocator);
     ConvertMapping outside = mapping;

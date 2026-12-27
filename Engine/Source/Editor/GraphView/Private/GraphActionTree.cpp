@@ -227,6 +227,11 @@ Text GraphActionTree::KeyShortcut(uint64 key) const noexcept {
     return entry && keyText_.IsBound() ? keyText_.Execute(entries_[*entry]) : Text();
 }
 
+Optional<LinearColor> GraphActionTree::KeySwatch(uint64 key) const noexcept {
+    const Optional<usize> entry = EntryOfKey(key);
+    return entry && swatch_.IsBound() ? swatch_.Execute(entries_[*entry]) : Optional<LinearColor>();
+}
+
 Result<void> GraphActionTree::KeyHighlights(uint64 key,
                                             Array<ui::TextByteRange>& out) const noexcept {
     out.Clear();

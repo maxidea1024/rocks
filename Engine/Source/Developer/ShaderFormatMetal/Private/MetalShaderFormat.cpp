@@ -364,6 +364,10 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
         }
 
         SucceedShaderJob(result, text, bound.bindingLayout);
+        if (job.statistics) {
+            AddShaderJobStatistics(result, rewritten.View());
+        }
+
         AddShaderJobWarnings(result, "DXC", warnings.View());
         return;
     }
@@ -418,6 +422,10 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
     }
 
     SucceedShaderJob(result, code, bound.bindingLayout);
+    if (job.statistics) {
+        AddShaderJobStatistics(result, rewritten.View());
+    }
+
     AddShaderJobWarnings(result, "DXC", warnings.View());
 }
 

@@ -1,7 +1,9 @@
 #pragma once
 
+#include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuInsert.h>
 
+#include <Core/Delegate.h>
 #include <Core/Guid.h>
 #include <Localization/Text.h>
 #include <UiCore/KeyChord.h>
@@ -37,8 +39,8 @@ struct MenuEntryDesc {
     // Action·SubMenu의 글자다(빈 Text면 InvalidArgument). Command는 비지 않았으면 명령 글
     // 대신이다(Docs/Design/RocksStrata 25장 STD76 — UE LabelOverride, 툴팁·단축키는 명령).
     Text label{};
-    // Action의 동작(execute·canExecute·isChecked·check·icon·toolTip), Command의 check·icon,
-    // SubMenu의 icon·toolTip(툴바 콤보)이다.
+    // Action의 동작(execute·canExecute·isChecked·check·icon·toolTip·keepsMenuOpen), Command의
+    // check·icon·keepsMenuOpen, SubMenu의 icon·toolTip(툴바 콤보)이다.
     ui::MenuAction action{};
     // Action의 단축키 표시다(실행은 명령 목록의 몫 — ST5d).
     ui::KeyChord shortcut{};
@@ -63,6 +65,14 @@ struct MenuEntryDesc {
     //                                               .subMenu = reimportMenu,
     //                                               .settingsCombo = true});
     bool settingsCombo = false;
+    // 이 문맥의 메뉴나 툴바에 항목을 넣을지다(UE FToolMenuEntry::Visibility). 채울 때마다 부르고,
+    // 묶지 않으면 늘 넣는다. 한 편집기의 툴바를 여러 종류의 에셋이 함께 쓸 때 준다. 메뉴 막대의
+    // 항목에는 뜻이 없다.
+    //
+    // 사용 예(함수 창에는 없는 단추):
+    //   .isShown = Delegate<bool(const MenuFillContext&)>::CreateLambda(
+    //       [this](const MenuFillContext& context) noexcept { return !IsFunction(context); })
+    Delegate<bool(const MenuFillContext&)> isShown{};
     MenuInsert insert{};
 };
 

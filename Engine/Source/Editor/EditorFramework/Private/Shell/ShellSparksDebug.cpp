@@ -111,11 +111,15 @@ void ShellSparksDebug::OnStopped(const ScriptDebugStop& stop) noexcept {
     stopped_ = true;
     noted_ = false;
     stop_ = stop;
-    if (windows_ == nullptr) {
-        return;
-    }
-
     InShellSettings(settings_, [this]() noexcept {
+        if (stopChanged_.IsBound()) {
+            stopChanged_.Execute(true);
+        }
+
+        if (windows_ == nullptr) {
+            return;
+        }
+
         windows_->HoldFrames(
             {.find = Delegate<uint32(ui::UiWindow&, const ui::Element&)>::CreateLambda(
                  [this](ui::UiWindow&, const ui::Element& element) noexcept {
@@ -130,9 +134,15 @@ void ShellSparksDebug::OnResumed() noexcept {
     stopped_ = false;
     stop_ = {};
     resumedAt_ = platform::MonotonicNanoseconds();
-    if (windows_ != nullptr) {
-        InShellSettings(settings_, [this]() noexcept { windows_->ReleaseFrames(); });
-    }
+    InShellSettings(settings_, [this]() noexcept {
+        if (windows_ != nullptr) {
+            windows_->ReleaseFrames();
+        }
+
+        if (stopChanged_.IsBound()) {
+            stopChanged_.Execute(false);
+        }
+    });
 }
 
 void ShellSparksDebug::DrawStopped() noexcept {

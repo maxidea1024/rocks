@@ -1,5 +1,7 @@
 #include "MaterialFunctionRelink.h"
 
+#include "GraphTools/MaterialEdgeMove.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
@@ -128,23 +130,6 @@ const CallPins* FindCall(Span<const CallPins> calls, Guid node) noexcept {
     return nullptr;
 }
 
-// node의 key 핀이 이제 없는 핀(고아 핀)인지다.
-bool IsRetainedPin(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph, Guid node,
-                   Name key) noexcept {
-    const nodegraph::GraphNode* found = view.FindNode(graph, node);
-    if (found == nullptr) {
-        return false;
-    }
-
-    for (const nodegraph::RetainedPin& pin : found->retainedPins) {
-        if (pin.key == key) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 바뀐 호출의 출력에서 나가는 간선의 새 핀이다. 없으면 None이다.
 Name MovedOutput(const CallPins& call, Name pin) noexcept {
     const CallPin* old = FindCallPinByKey(call.oldOutputs.View(), pin);
@@ -169,47 +154,14 @@ Result<void> MovedInputs(const CallPins& call, Name pin, Array<Name>& out) noexc
     return Result<void>::Success();
 }
 
-} // namespace
-
-Result<void> RelinkMaterialFunctionCalls(Allocator& allocator, NamePool& names,
-                                         GraphNodePropertyChange& change,
-                                         Span<const usize> calls) noexcept {
-    const nodegraph::Graph* graph = change.view.FindGraph(change.graph);
-    if (graph == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    Array<CallPins> changed(allocator);
-    for (const usize index : calls) {
-        const GraphNodePropertyEdit& edit = change.nodes[index];
-        const nodegraph::GraphNode* node = change.view.FindNode(*graph, edit.node);
-        if (node == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        CallPins pins(allocator);
-        pins.node = edit.node;
-        if (auto read = ReadCallPins(allocator, names, node->properties.bytes.View(),
-                                     pins.oldInputs, pins.oldOutputs);
-            !read) {
-            return read;
-        }
-
-        if (auto read = ReadCallPins(allocator, names, edit.properties.View(), pins.newInputs,
-                                     pins.newOutputs);
-            !read) {
-            return read;
-        }
-
-        if (auto added = changed.TryPushBack(Move(pins)); !added) {
-            return added;
-        }
-    }
-
+// graph에서 changed의 호출에 닿은 간선을 옮기거나 끊는다.
+Result<void> RelinkGraphCalls(Allocator& allocator, GraphNodePropertyChange& change,
+                              const nodegraph::Graph& graph,
+                              Span<const CallPins> changed) noexcept {
     Array<Name> targets(allocator);
-    for (const nodegraph::GraphEdge& edge : graph->edges) {
-        const CallPins* from = FindCall(changed.View(), edge.fromNode);
-        const CallPins* to = FindCall(changed.View(), edge.toNode);
+    for (const nodegraph::GraphEdge& edge : graph.edges) {
+        const CallPins* from = FindCall(changed, edge.fromNode);
+        const CallPins* to = FindCall(changed, edge.toNode);
         if (from == nullptr && to == nullptr) {
             continue;
         }
@@ -230,10 +182,11 @@ Result<void> RelinkMaterialFunctionCalls(Allocator& allocator, NamePool& names,
         // 바뀌지 않는 쪽이 고아 핀이면 마지막 간선을 끊을 때 핀도 사라진다. 새 간선을 먼저 잇고
         // 끊는다. 그 밖에는 먼저 끊는다(입력 핀은 간선을 하나만 받는다).
         const bool keepsPin =
-            (from == nullptr && IsRetainedPin(change.view, *graph, edge.fromNode, edge.fromPin)) ||
-            (to == nullptr && IsRetainedPin(change.view, *graph, edge.toNode, edge.toPin));
+            (from == nullptr &&
+             IsRetainedMaterialPin(change.view, graph, edge.fromNode, edge.fromPin)) ||
+            (to == nullptr && IsRetainedMaterialPin(change.view, graph, edge.toNode, edge.toPin));
         if (!keepsPin) {
-            if (auto cut = change.before.Disconnect(change.graph, edge); !cut) {
+            if (auto cut = change.before.Disconnect(graph.id, edge); !cut) {
                 return cut;
             }
         }
@@ -246,15 +199,58 @@ Result<void> RelinkMaterialFunctionCalls(Allocator& allocator, NamePool& names,
             nodegraph::GraphEdge moved = edge;
             moved.fromPin = source;
             moved.toPin = target;
-            if (auto joined = change.after.InsertEdge(change.graph, moved); !joined) {
+            if (auto joined = change.after.InsertEdge(graph.id, moved); !joined) {
                 return joined;
             }
         }
 
         if (keepsPin) {
-            if (auto cut = change.after.Disconnect(change.graph, edge); !cut) {
+            if (auto cut = change.after.Disconnect(graph.id, edge); !cut) {
                 return cut;
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> RelinkMaterialFunctionCalls(Allocator& allocator, NamePool& names,
+                                         GraphNodePropertyChange& change,
+                                         Span<const usize> calls) noexcept {
+    Array<CallPins> changed(allocator);
+    for (const usize index : calls) {
+        const GraphNodePropertyEdit& edit = change.nodes[index];
+        const nodegraph::Graph* graph = change.view.FindGraph(edit.place.graph);
+        const nodegraph::GraphNode* node =
+            graph != nullptr ? change.view.FindNode(*graph, edit.place.node) : nullptr;
+        if (node == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        CallPins pins(allocator);
+        pins.node = edit.place.node;
+        if (auto read = ReadCallPins(allocator, names, node->properties.bytes.View(),
+                                     pins.oldInputs, pins.oldOutputs);
+            !read) {
+            return read;
+        }
+
+        if (auto read = ReadCallPins(allocator, names, edit.properties.View(), pins.newInputs,
+                                     pins.newOutputs);
+            !read) {
+            return read;
+        }
+
+        if (auto added = changed.TryPushBack(Move(pins)); !added) {
+            return added;
+        }
+    }
+
+    for (const nodegraph::Graph& graph : change.view.Document().graphs) {
+        if (auto linked = RelinkGraphCalls(allocator, change, graph, changed.View()); !linked) {
+            return linked;
         }
     }
 

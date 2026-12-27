@@ -93,6 +93,24 @@ TEST(NodeGraph_TraversalTransitiveCycle) {
     CHECK(Same(out, {2, 3, 1}));
 }
 
+TEST(NodeGraph_TraversalStops) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    TraversalGraph fixture(env);
+    REQUIRE(fixture.ok);
+    Array<Guid> out(env.allocator);
+    const Guid four[] = {Id(4)};
+    const Guid three[] = {Id(3), Id(77)};
+    // 4 → 2 → 3에서 멈춘다. 멈춘 노드도 담는다.
+    REQUIRE(CollectConnectedNodes(fixture.graph, four, PinDirection::Output, true, env.allocator,
+                                  out, three));
+    CHECK(Same(out, {2, 3}));
+    // from에 있어도 나아가지 않는다.
+    REQUIRE(CollectConnectedNodes(fixture.graph, three, PinDirection::Output, true, env.allocator,
+                                  out, three));
+    CHECK(out.IsEmpty());
+}
+
 TEST(NodeGraph_TraversalSkipsMissing) {
     TestEnv env;
     REQUIRE(env.ready);

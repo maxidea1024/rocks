@@ -126,6 +126,13 @@ public:
         return false;
     }
 
+    // 편집 World가 쉬려 할 때 편집 프레임이 하나 더 필요한가다(16장 ERD250). TickInEditor인
+    // Subsystem에게만 묻는다. 여러 프레임에 나누어 하는 일이 남았거나 방금 바꾼 표시를 다시 그려야
+    // 하면 참이다. 끝나면 거짓이어야 한다. 늘 참이면 편집기가 쉬지 못한다.
+    virtual bool WantsEditorFrame() const noexcept {
+        return false;
+    }
+
     virtual void OnTick(World&, const TickContext&) noexcept {
     }
 
@@ -1583,12 +1590,20 @@ public:
     //   scenes.Frame();   // 다시 만든 Render 상태와 진행한 시간이 이번 장면에 실린다
     Result<void> UpdateEditorFrame(double realDeltaSeconds) noexcept;
 
-    // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시 보내기
-    // 가운데 하나 — 호스트의 유휴 대기 판정).
+    // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시 보내기·
+    // Subsystem의 요청 가운데 하나 — 호스트의 유휴 대기 판정).
     bool HasPendingFrameUpdates() const noexcept {
         return HasDeferredEditEffects() || deferredChanges_.Size() != 0 ||
-               systemStateUpdates_.Size() != 0;
+               systemStateUpdates_.Size() != 0 || SubsystemsWantEditorFrame();
     }
+
+    // 편집 프레임을 더 원하는 Subsystem이 있는가다(WorldSubsystem::WantsEditorFrame). 편집
+    // viewport는 이 값이 참이면 Realtime이 꺼져 있어도 다음 프레임에 다시 그린다. 멈춘 World에서는
+    // TickWhenPaused인 것만 센다.
+    //
+    // 사용 예(viewport):
+    //   if (world.SubsystemsWantEditorFrame()) { viewport.RequestRedraw(); }
+    bool SubsystemsWantEditorFrame() const noexcept;
 
     // 저장 전에 미룬 일을 끝낸다(Docs/Design/LevelPackage/06-World.ko.md 6.3절): 미룬 편집 효과 →
     // World API 밖 파괴 복구 → 대기 중인 파괴 → 빈 파괴 대기 Level 회수를, 모두 빌 때까지

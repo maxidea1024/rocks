@@ -46,6 +46,13 @@ public:
         return nullptr;
     }
 
+    // 참조를 handle로 따라갈 때(머티리얼 인스턴스의 부모처럼 Open을 거치지 않는 길) asset 대신 읽을
+    // 객체다. 기본 구현은 asset 그대로다. 에디터는 적용하지 않은 편집이 있는 에셋이면 적용한 판을
+    // 준다(Docs/Design/MaterialEditor 15.1절 MED118). asset은 null이 아니다.
+    virtual Result<ObjectHandle> Substitute(ObjectHandle asset) noexcept {
+        return Result<ObjectHandle>::Success(asset);
+    }
+
 protected:
     ~CookDependencyOpener() = default;
 };
@@ -194,6 +201,21 @@ public:
         (void)entry;
         (void)profile;
         (void)dependency;
+        return CookDependencyRule::Default;
+    }
+
+    // entry가 Build로 의존하는 target을 어떻게 쓰는지 답한다(Docs/Design/AssetSystem 10.2절 "Build
+    // 간선" — 예: 머티리얼 함수는 Through, 그 함수가 읽는 텍스처는 Follow). 내용을 펼쳐 넣는 에셋의
+    // 참조가 이 처리기의 쿠킹 패키지에 Hard로 들어갈 수 있을 때 답한다. Default와 Skip은 따라가지
+    // 않는다. Follow는 대상으로 한다(진단은 Hard와 같다). Through는 거쳐 간다(쿠킹에서 빠지는
+    // EditorOnly 타입·NeverCook 에셋도 거쳐 간다). target은 색인의 항목이다(없는 의존은 묻지
+    // 않는다). 그 밖의 계약은 ClassifyCookDependency와 같다. 기본은 Default다.
+    virtual CookDependencyRule
+    ClassifyBuildDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                            const AssetIndexEntry& target) const noexcept {
+        (void)entry;
+        (void)profile;
+        (void)target;
         return CookDependencyRule::Default;
     }
 

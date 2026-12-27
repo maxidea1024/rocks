@@ -3,6 +3,8 @@
 #include "GraphViewTestLogs.h"
 #include "GraphViewTestShaper.h"
 
+#include <Core/Delegate.h>
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <GraphView/GraphActionMenu.h>
@@ -1144,6 +1146,96 @@ TEST(GraphView_MenuPasteHere) {
     REQUIRE(bounds);
     CHECK(bounds->min == place);
     CHECK(canvas.UndoEdit() && !edit.model->CanUndo());
+}
+
+// 지우기 전에 묻는 처리기: 참이면 지우지 않고 proceed가 지운다. 거짓이면 바로 지운다. 고칠 수
+// 없는 그래프와 지울 것이 없을 때는 묻지 않는다.
+TEST(GraphView_EditConfirmsBeforeDelete) {
+    struct Question {
+        bool asks = true;
+        uint32 count = 0;
+        usize doomed = 0;
+        Guid first{};
+        Delegate<void()> proceed;
+    } question;
+    const auto listen = [&question](GraphCanvas& canvas) noexcept {
+        canvas.SetOnConfirmDelete(GraphCanvas::ConfirmDeleteHandler::CreateLambda(
+            [&question](Span<const Guid> doomed, Delegate<void()>&& proceed) noexcept {
+                ++question.count;
+                question.doomed = doomed.Size();
+                question.first = doomed[0];
+                question.proceed = Move(proceed);
+                return question.asks;
+            }));
+    };
+    EditBench edit;
+    REQUIRE(edit.ok);
+    GraphCanvas& canvas = edit.Canvas();
+    listen(canvas);
+
+    // Delete: 지울 수 있는 노드만 처리기에 온다.
+    edit.Select({SampleParamA, EditFixedNode});
+    CHECK(edit.Key(input::Key::Delete));
+    CHECK(question.count == 1 && question.doomed == 1 && question.first == SampleParamA);
+    CHECK(edit.HasNode(SampleParamA) && edit.model->executes == 0);
+    REQUIRE(question.proceed.IsBound());
+    question.proceed.Execute();
+    CHECK(question.count == 1 && !edit.HasNode(SampleParamA) && edit.HasNode(EditFixedNode));
+    CHECK(canvas.UndoEdit() && edit.HasNode(SampleParamA));
+
+    // Cut은 클립보드에 쓴 뒤에 묻는다.
+    edit.Select({SampleParamB});
+    CHECK(canvas.CutSelection());
+    CHECK(question.count == 2 && edit.HasNode(SampleParamB));
+    CHECK(EditClipboardText() == edit.Canonical({SampleParamB}).View());
+    question.proceed.Execute();
+    CHECK(question.count == 2 && !edit.HasNode(SampleParamB));
+    CHECK(edit.model->lastTitle.View() == "Cut");
+    CHECK(canvas.UndoEdit());
+
+    // 지우고 다시 잇기도 같은 물음을 지난다.
+    edit.Select({SampleAdd});
+    CHECK(canvas.DeleteSelectionAndReconnect().IsSuccess());
+    CHECK(question.count == 3 && edit.HasNode(SampleAdd));
+    question.proceed.Execute();
+    CHECK(question.count == 3 && !edit.HasNode(SampleAdd));
+    CHECK(canvas.UndoEdit());
+
+    // 거짓이면 바로 지우고, 다음 지우기는 다시 묻는다.
+    question.asks = false;
+    edit.Select({SampleParamA});
+    CHECK(canvas.DeleteSelection().IsSuccess());
+    CHECK(question.count == 4 && !edit.HasNode(SampleParamA));
+    CHECK(canvas.UndoEdit());
+
+    // 지울 노드가 없으면 묻지 않는다.
+    question.asks = true;
+    edit.Select({EditFixedNode});
+    CHECK(canvas.DeleteSelection().IsSuccess());
+    CHECK(question.count == 4);
+
+    // 처리기를 떼면 바로 지운다.
+    canvas.SetOnConfirmDelete({});
+    edit.Select({SampleParamA});
+    CHECK(canvas.DeleteSelection().IsSuccess() && !edit.HasNode(SampleParamA));
+
+    EditBench fixed(true);
+    REQUIRE(fixed.ok);
+    listen(fixed.Canvas());
+    fixed.Select({SampleParamA});
+    CHECK(!fixed.Canvas().DeleteSelection().IsSuccess());
+    CHECK(question.count == 4 && fixed.HasNode(SampleParamA));
+    // 모델을 뗀 뒤에 온 답은 아무것도 하지 않는다.
+    question.count = 0;
+    EditBench late;
+    REQUIRE(late.ok);
+    listen(late.Canvas());
+    late.Select({SampleParamA});
+    CHECK(late.Canvas().DeleteSelection().IsSuccess() && question.count == 1);
+    REQUIRE(late.Canvas().SetModel({}));
+    question.proceed.Execute();
+    CHECK(late.HasNode(SampleParamA));
+    question.proceed = {};
 }
 
 } // namespace graph_canvas_edit_tests_file

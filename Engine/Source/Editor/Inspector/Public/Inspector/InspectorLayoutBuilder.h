@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorSliderRange.h>
 #include <Inspector/InspectorTargets.h>
 #include <Localization/Loc.h>
 #include <Meta/TypeSchema.h>
@@ -53,7 +54,7 @@ inline constexpr usize InspectorMaxObjectFields = MaxClassSubobjects;
 // 짓기 한 번의 사용자 정의 행 수(묶음 자식 포함)·묶음 수 상한이다(29장 ST6d 세부 6 ST6d4 — 넘으면
 // CapacityExceeded). 행 상한은 LOD 8 × 섹션 64를 넘는다.
 inline constexpr usize InspectorMaxCustomRows = 1024;
-inline constexpr usize InspectorMaxCustomGroups = 64;
+inline constexpr usize InspectorMaxCustomGroups = 256;
 
 // 사용자 정의 행 하나의 메뉴 항목 수 상한이다(29장 ST6d6 — 넘으면 CapacityExceeded).
 inline constexpr usize InspectorMaxRowMenuItems = 16;
@@ -69,11 +70,12 @@ using InspectorRowFactory = Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>
 // 사용자 정의 행의 문맥 메뉴 항목이다(29장 ST6d6 — UE
 // FDetailWidgetRow::AddCustomContextMenuAction). 행 메뉴 Edit 묶음 끝에 준 순서로 더한다.
 // label·execute는 필수다. enabled(비면 참)는 메뉴를 열 때 한 번, 항목을 누를 때 다시 한 번 묻는다 —
-// 그 사이 거짓이 되면 실행하지 않고 Warning이다. 행이 꺼지면 항목도 꺼진다.
+// 그 사이 거짓이 되면 실행하지 않고 Warning이다. 행이 꺼지면 항목도 꺼진다. toolTip은 비면 없다.
 struct InspectorRowMenuItem {
     Text label{};
     Delegate<void()> execute{};
     Delegate<bool()> enabled{};
+    Text toolTip{};
 };
 
 // 사용자 정의 행이다(29장 ST6d4 — UE IDetailCategoryBuilder::AddCustomRow). tag는 범주(묶음 자식은
@@ -110,15 +112,41 @@ struct InspectorRowMenuItem {
 // 배열 번호만 지난다(Set·Map 키, Optional 안은 안 된다). 없는 필드·번호나 노출되지 않은 필드면 행이
 // 없고 Warning이다. InstancedStruct 필드는 지금 담긴 struct의 멤버로 풀고, 비었거나 대상마다 형이
 // 다르면 조용히 행이 없다(29장 ST6d9). 지나는 배열의 원소 수나 담긴 형이 바뀌면 다시 짓는다.
+// objects를 주면 보기 대상 대신 그 객체들의 필드다(같은 문서의 객체 — 경로는 objects의 공통
+// 타입에서 푼다, 읽기·쓰기·되돌리기도 objects다). 문서에 없는 객체는 빼고, 남은 것이 없으면 행이
+// 없다. 둘 다 Warning이다.
+//
+// slider는 숫자 칸의 끌기 범위다(필드 메타의 것보다 앞선다 — 값이 어디서 왔는지에 따라 범위가 다른
+// 필드). childNames는 자식 행의 이름이다(보이는 차례 — 비었거나 모자란 자리는 멤버 이름 그대로,
+// 성공하면 기록이 원소를 옮긴다). 둘 다 필드 경로 행만 받는다.
+//
+// onDoubleClicked는 그 행이나 그 아래 행을 두 번 누를 때 부른다(값 칸이 처리한 누름은 빼고).
+//
+// afterFields가 참이면 범주의 필드 행 뒤에 온다(묶음의 자식에는 줄 수 없다). subdued는 이름을
+// 흐리게 그리고, nameNote는 이름 아래에 흐린 글을 보인다. 둘 다 기본 이름 칸에만 걸린다(29장
+// ST6d13). nameWarning은 그 아래에 경고 표지와 함께 보이는 한 줄이다. 넘치면 줄이므로 toolTip에도
+// 넣는다. nameWarningIsError면 오류 색이다.
+//
+// acceptsAsset은 에셋 칸이 받는 에셋을 더 좁힌다. 형식이 맞는 에셋마다 묻는다. 필드 경로 행만
+// 받는다.
+//
+// hidesToggle은 이름 앞의 조건 체크를 보이지 않는다. 조건이 거짓이면 행이 꺼진다. 값을 보이기만
+// 하는 화면에 쓴다. 필드 경로 행만 받는다.
 //
 // 사용 예(LOD 1의 화면 크기 행):
 //   InspectorCustomRow row;
 //   row.tag = "ScreenSize";
 //   row.field = "sourceLods[1].screenSize";
 //   if (auto added = layout.AddCustomRow("LOD1", Move(row)); !added) { return added; }
+//
+// 사용 예(다른 객체의 값 하나):
+//   const ObjectHandle node[] = {parameterNode};
+//   row.field = "properties.defaultValue";
+//   row.objects = node;   // 기록이 복사한다
 struct InspectorCustomRow {
     StringView tag{};
     StringView field{};
+    Span<const ObjectHandle> objects{};
     Text name{};
     Text filterText{};
     Text toolTip{};
@@ -135,7 +163,17 @@ struct InspectorCustomRow {
     Delegate<bool()> canCopy{};
     Delegate<void()> reset{};
     Delegate<bool()> resetVisible{};
+    Delegate<void()> onDoubleClicked{};
     Span<InspectorRowMenuItem> menuItems{};
+    Optional<InspectorSliderRange> slider{};
+    Span<Text> childNames{};
+    bool afterFields = false;
+    bool subdued = false;
+    Text nameNote{};
+    Text nameWarning{};
+    bool nameWarningIsError = false;
+    Delegate<bool(AssetId)> acceptsAsset{};
+    bool hidesToggle = false;
 };
 
 // 사용자 정의 행 공장이 보기와 같은 모양으로 위젯을 만들 재료다(29장 ST6d5 — UE
@@ -150,14 +188,26 @@ struct InspectorRowUi {
     InspectorAssetContext assets{};
 };
 
-// 사용자 정의 묶음이다(29장 ST6d4 — UE IDetailCategoryBuilder::AddCustomBuilder 한 단계). 머리 행은
+// 사용자 정의 묶음이다(29장 ST6d4 — UE IDetailCategoryBuilder::AddGroup). 머리 행은
 // 격자 Group 항목이라 이름 칸만 있고(값 칸 없음 — UiToolkit 35장), makeWholeRow가 있으면 머리가 한
 // 행 전체다. name은 필수다. rows는 자식 행이다(성공하면 기록이 원소의 delegate·Text를 옮긴다 —
-// tag는 남는다). 묶음 안 묶음은 없다. 처음에는 펼쳐 있고 initiallyCollapsed면 접힌다(펼침 기억이
-// 있으면 그것). copy·canCopy·paste·canPaste는 머리 행 메뉴·Shift 누름 복사·붙여넣기다(뜻은
-// InspectorCustomRow와 같다 — 29장 ST6d6, UE 사용자 정의 빌더 머리 행 CopyAction·PasteAction).
+// tag는 남는다). parent가 비지 않으면 같은 범주에 먼저 더한 그 tag의 묶음 안에 든다(UE
+// IDetailGroup::AddGroup — 그 묶음의 행 뒤, 더한 차례). 묶음의 tag는 범주 안에서 유일하다. 처음에는
+// 펼쳐 있고 initiallyCollapsed면 접힌다(펼침 기억이 있으면 그것). copy·canCopy·paste·canPaste는
+// 머리 행 메뉴·Shift 누름 복사·붙여넣기다(뜻은 InspectorCustomRow와 같다 — 29장 ST6d6, UE 사용자
+// 정의 빌더 머리 행 CopyAction·PasteAction). menuItems는 머리 행 메뉴에 더할 항목이다(행의 것과
+// 같다). afterFields가 참이면 범주의 필드 행 뒤에 온다(맨 위 묶음만 — 29장 ST6d13).
+//
+// 사용 예(Surface 묶음 안의 Detail 묶음):
+//   InspectorCustomGroup inner;
+//   inner.tag = "Surface.Detail";
+//   inner.parent = "Surface";
+//   inner.name = Loc("Lamp.Details.Detail", "Detail");
+//   inner.rows = rows;
+//   if (auto added = layout.AddCustomGroup("Lamp", Move(inner)); !added) { return added; }
 struct InspectorCustomGroup {
     StringView tag{};
+    StringView parent{};
     Text name{};
     Text filterText{};
     bool advanced = false;
@@ -167,7 +217,9 @@ struct InspectorCustomGroup {
     Delegate<bool()> canCopy{};
     Delegate<void()> paste{};
     Delegate<bool()> canPaste{};
+    Span<InspectorRowMenuItem> menuItems{};
     Span<InspectorCustomRow> rows{};
+    bool afterFields = false;
 };
 
 // 보기 원본이 쥐는 다시 짓기 신호다(공개 API 아님 — InspectorRefreshRequest가 약하게 가리킨다,
@@ -286,6 +338,13 @@ public:
     // 사용 예:
     //   layout.SetShowAdvanced("LOD0", false);
     Result<void> SetShowAdvanced(StringView category, bool expanded) noexcept;
+    // 맨 위 범주 category를 처음에 접는다(29장 ST6d13 — UE
+    // IDetailCategoryBuilder::InitiallyCollapsed). 펼침 기억이 있으면 그것이고, 다시 지어도
+    // 사용자가 누른 펼침이 남는다. 오류는 EditCategory와 같다.
+    //
+    // 사용 예:
+    //   layout.SetInitiallyCollapsed("Post Process Overrides");
+    Result<void> SetInitiallyCollapsed(StringView category) noexcept;
     // 맨 위 범주 name을 숨긴다(그 아래 묶음·필드 모두). 오류는 EditCategory와 같다.
     Result<void> HideCategory(StringView name) noexcept;
     // 기준 타입의 최상위 필드 하나(도구 이름 — FlattenStruct 필드면 올린 멤버 모두)를 숨긴다. 없는
@@ -332,16 +391,20 @@ public:
     //   layout.SortCategories(order);
     Result<void> SortCategories(Span<const StringView> names) noexcept;
     // category(맨 위 범주 이름 — '|' 없음)에 사용자 정의 행을 더한다(row의 delegate를 옮긴다). 범주
-    // 안 순서는 객체 구획 → 사용자 정의 행·묶음(기록 순서) → 필드 행이다. 오류: 빈 category·tag·
+    // 안 순서는 객체 구획 → 사용자 정의 행·묶음(기록 순서) → 필드 행 → afterFields인 행·묶음(기록
+    // 순서)이다. 오류: 빈 category·tag·
     // name(필드 경로 행은 빈 name 허용), category의 '|'·tag의 '/', makeValue와 makeWholeRow가 모두
-    // 없음, 필드 경로 행에 칸 공장·동작·메뉴 항목을 함께 줌, 메뉴 항목의 빈 label·execute
-    // InvalidArgument, 같은 범주 같은 tag AlreadyExists, 행·메뉴 항목 상한
-    // CapacityExceeded, 할당 실패(실패하면 row는 그대로다).
+    // 없음, 필드 경로 행에 칸 공장·동작·메뉴 항목을 함께 줌, 경로 행이 아닌데 objects를 줌, 메뉴
+    // 항목의 빈 label·execute, 경로 행이 아닌데 slider·childNames·acceptsAsset·hidesToggle을 줌
+    // InvalidArgument, 같은 범주 같은 tag AlreadyExists, 행·메뉴 항목·객체 상한 CapacityExceeded,
+    // 할당 실패(실패하면 row는 그대로다).
     Result<void> AddCustomRow(StringView category, InspectorCustomRow&& row) noexcept;
     // category에 사용자 정의 묶음을 더한다(group.rows 원소를 옮긴다). 자식 tag는 묶음 안에서
-    // 유일하다. 오류: AddCustomRow 규칙(묶음 머리·자식 모두 — 머리는 칸 공장이 없어도 된다), 같은
-    // 범주 같은 tag·묶음 안 같은 자식 tag AlreadyExists, 행·묶음 상한 CapacityExceeded, 할당
-    // 실패(실패하면 아무것도 기록하지 않는다 — 옮기기 전에 검사한다).
+    // 유일하다. 오류: AddCustomRow 규칙(묶음 머리·자식 모두 — 머리는 칸 공장이 없어도 된다), 자식
+    // 행이나 묶음 안 묶음의 afterFields InvalidArgument, 같은
+    // 범주 같은 tag(맨 위 행과 모든 묶음)·묶음 안 같은 자식 tag AlreadyExists, 없는 parent
+    // NotFound, 행·묶음 상한 CapacityExceeded, 할당 실패(실패하면 아무것도 기록하지 않는다 — 옮기기
+    // 전에 검사한다).
     Result<void> AddCustomGroup(StringView category, InspectorCustomGroup&& group) noexcept;
     // 이 보기의 다시 짓기 요청이다(원본이 신호를 주지 않았으면 빈 요청 — Request가 아무것도 하지
     // 않는다).
@@ -401,6 +464,8 @@ public:
     bool IsFieldHidden(StringView toolName) const noexcept;
     // SetShowAdvanced의 마지막 기록이다(없으면 값 없음).
     Optional<bool> ShowAdvancedOf(StringView category) const noexcept;
+    // SetInitiallyCollapsed로 기록한 범주인지다.
+    bool IsInitiallyCollapsed(StringView category) const noexcept;
     // RestrictFieldClass의 마지막 기록 base다(없으면 빈 TypeId).
     TypeId FieldClassOf(StringView toolName) const noexcept;
 
@@ -432,9 +497,10 @@ public:
         return objectFields_.View();
     }
 
-    // 기록한 사용자 정의 행·묶음이다(짓는 쪽 읽기 — 기록 순서, 묶음 바로 뒤에 그 자식이 parent로
-    // 묶음 번호를 가리킨다). 원본은 짓기 전에 TakeCustoms로 자기 저장소로 옮긴다(delegate가 보기
-    // 수명만큼 산다 — 배치 함수는 부르지 않는다).
+    // 기록한 사용자 정의 행·묶음이다(짓는 쪽 읽기 — 기록 순서, 묶음 바로 뒤에 그 자식 행이 parent로
+    // 묶음 번호를 가리킨다. 묶음 안 묶음은 바깥 묶음보다 뒤 어디에든 있다). 원본은 짓기 전에
+    // TakeCustoms로 자기 저장소로 옮긴다(delegate가 보기 수명만큼 산다 — 배치 함수는 부르지
+    // 않는다).
     struct Custom {
         String category;
         String tag;
@@ -447,6 +513,11 @@ public:
         InspectorCustomRow row{};
         // 행 메뉴 항목이다(row.menuItems에서 옮겼다 — 기록의 row.menuItems는 빈 Span).
         Array<InspectorRowMenuItem> menuItems;
+        // 필드 경로 행의 제 대상이다(비면 보기 대상 — 기록의 row.objects는 빈 Span).
+        Array<ObjectHandle> objects;
+        // 필드 경로 행의 자식 행 이름이다(row.childNames에서 옮겼다 — 기록의 row.childNames는 빈
+        // Span).
+        Array<Text> childNames;
     };
 
     // 기록한 범주 머리 내용이다(원본이 TakeCategoryHeaders로 자기 저장소로 옮긴다).
@@ -497,6 +568,7 @@ private:
         FieldClass,
         CategoryHeader,
         ShowAdvanced,
+        CollapsedCategory,
         // SortCategories 한 번의 시작(이름 없음)과 그 이름들이다.
         SortStart,
         SortedCategory
@@ -524,12 +596,18 @@ private:
     // 필드 경로 행이 필드 행의 동작을 다시 정하지 않는지다(칸 공장·동작·메뉴 항목이 있으면
     // InvalidArgument).
     static Result<void> CheckFieldRow(const InspectorCustomRow& row) noexcept;
-    // from을 기록 to로 옮긴다(to.menuItems는 항목 수만큼 예약해 두었다 — 실패하지 않는다).
+    // 메뉴 항목 검사다(CheckCustomRow의 규칙).
+    static Result<void> CheckMenuItems(Span<const InspectorRowMenuItem> items) noexcept;
+    // from을 기록 to로 옮긴다(to.menuItems·childNames는 수만큼 예약해 두었다 — 실패하지 않는다).
     static void MoveRow(InspectorCustomRow&& from, Custom& to) noexcept;
     // 사용자 정의 기록의 범주 이름 검사다(빈 이름·'|' InvalidArgument).
     static Result<void> CheckCustomCategory(StringView category) noexcept;
-    // 맨 위 사용자 정의 기록에 category·tag가 있는지다.
-    bool HasTopCustom(StringView category, StringView tag) const noexcept;
+    // 맨 위 행이나 묶음(안쪽 포함) 기록에 category·tag가 있는지다.
+    bool HasCustomTag(StringView category, StringView tag) const noexcept;
+    // category의 묶음 tag의 기록 번호다(없으면 NoCustomParent).
+    uint32 FindCustomGroup(StringView category, StringView tag) const noexcept;
+    // 묶음 parent의 자식에 tag가 있는지다.
+    bool HasChildTag(uint32 parent, StringView tag) const noexcept;
     usize CustomRowCount() const noexcept;
     usize CustomGroupCount() const noexcept;
 

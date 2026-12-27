@@ -1,5 +1,7 @@
 #pragma once
 
+#include <EditorFramework/Shell/AssetInlineCreateArgs.h>
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
@@ -36,6 +38,12 @@ public:
     // 폴더 NotFound, 임포트할 수 없는 폴더(/Engine·임시 폴더) InvalidArgument, 임포트가 이미 도는
     // 중 Busy, 그 밖은 보기 오류.
     virtual Result<void> ImportInto(StringView folder) noexcept = 0;
+
+    // args의 폴더로 가서(검색·형식 필터를 푼다) 임시 항목을 넣고 이름 편집을 연다. Enter면
+    // args.create로 만들고 고르며, Esc면 버린다(33.12절 10). 오류: 목록에 없는 폴더 NotFound, 만들
+    // 수 없는 폴더(/Engine·임시 폴더)나 빈 이름·모르는 타입 InvalidArgument, 다른 이름을 짓는 중
+    // Busy, 그 밖은 보기 오류. 실패하면 create를 부르지 않는다.
+    virtual Result<void> BeginCreate(AssetInlineCreateArgs&& args) noexcept = 0;
 };
 
 } // namespace rocks::editor

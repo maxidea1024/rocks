@@ -41,6 +41,15 @@ struct ToolBarBlock {
     // 상태에 따라 바뀌는 칸 글자다(CommandAction::label). 묶이면 단추가 프레임마다 묻고 label은
     // 처음 글이다.
     Delegate<Text()> liveLabel{};
+    // 상태에 따라 바뀌는 아이콘이다(CommandAction::icon). 묶이면 단추가 프레임마다 묻고 icon은 처음
+    // 아이콘이다.
+    Delegate<VectorImageKey()> liveIcon{};
+
+    // 지금 보일 아이콘이다(liveIcon이 빈 키면 icon).
+    VectorImageKey ShownIcon() const noexcept {
+        const VectorImageKey live = liveIcon.IsBound() ? liveIcon.Execute() : VectorImageKey{};
+        return live == VectorImageKey{} ? icon : live;
+    }
 
     // 지금 보일 칸 글자다(liveLabel이 빈 글이면 label).
     Text ShownLabel() const noexcept {

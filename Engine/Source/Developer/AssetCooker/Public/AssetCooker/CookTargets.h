@@ -246,16 +246,19 @@ enum class CookDependencyReach : uint8 {
 };
 
 // entry의 dependency 간선을 어디까지 따라가는지다. 판정이 Skip이면 None, Through면 Through다. 그
-// 밖의 Hard는 Target이고, Soft는 판정이 Follow이거나 followSoft(cookSoftReferences — 소스은 거짓)일
-// 때 Target이다. 그 밖의 간선(EditorOnly·Build·ImportOwner)은 묻지 않고 None이다. classifier나
-// profile이 null이면 판정은 Default다. 예:
-//   if (CookDependencyFollowed(classifier, &profile, entry, dependency, followSoft) ==
+// 밖의 Hard는 Target이고, Soft는 판정이 Follow이거나 followSoft(cookSoftReferences — 소스는 거짓)일
+// 때 Target이다. Build는 index에서 찾은 의존 에셋을 처리기의 ClassifyBuildDependency에 묻는다
+// (Follow면 Target, Through면 Through, 그 밖은 None). 색인에 없거나 index가 null이면 None이다. 그
+// 밖의 간선(EditorOnly·ImportOwner)은 묻지 않고 None이다. classifier나 profile이 null이면 판정은
+// Default다. 예:
+//   if (CookDependencyFollowed(classifier, &profile, entry, dependency, followSoft, &index) ==
 //       CookDependencyReach::Target) {
 //       Follow(dependency.asset);
 //   }
-ROCKS_ASSETCOOKER_API CookDependencyReach CookDependencyFollowed(
-    const CookProcessor* classifier, const TargetProfile* profile, const AssetIndexEntry& entry,
-    const PackageDependencyEntry& dependency, bool followSoft) noexcept;
+ROCKS_ASSETCOOKER_API CookDependencyReach
+CookDependencyFollowed(const CookProcessor* classifier, const TargetProfile* profile,
+                       const AssetIndexEntry& entry, const PackageDependencyEntry& dependency,
+                       bool followSoft, const AssetIndex* index = nullptr) noexcept;
 
 // type이 EditorOnly 클래스인지다(대상 계산의 EditorOnly 판정 — 에디터 소스 준비자 Begin도 쓴다,
 // Docs/Design/AssetSystem 22.4절 5 "AS5d 세부"). 타입 0·이 프로세스에 없는 타입(로드되지 않은

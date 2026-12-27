@@ -71,6 +71,10 @@ public:
         }
     }
 
+    void OnWorldFrameStarting() noexcept override {
+        ++worldFrames;
+    }
+
     void OnSceneChanged() noexcept override {
         ++changed;
     }
@@ -80,6 +84,7 @@ public:
     uint32 changed = 0;
     render::ViewId lastId{};
     SceneViewRegistration* releaseOnDrawn = nullptr;
+    uint32 worldFrames = 0;
 
 private:
     double mark_;
@@ -203,6 +208,14 @@ TEST(EditorFramework_SceneViewRegistryFillsInOrder) {
     CHECK(second.drawn == 1);
     CHECK(other.drawn == 1);
     registry.NotifyDrawn();
+    CHECK(first.drawn == 1);
+
+    // World 프레임 알림은 그린 것과 관계없이 등록한 공급자마다다.
+    CHECK(first.worldFrames == 0);
+    registry.NotifyWorldFrame();
+    CHECK(first.worldFrames == 1);
+    CHECK(second.worldFrames == 1);
+    CHECK(other.worldFrames == 1);
     CHECK(first.drawn == 1);
 }
 

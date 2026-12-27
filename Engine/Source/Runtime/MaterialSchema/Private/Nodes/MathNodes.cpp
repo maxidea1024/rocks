@@ -1,6 +1,7 @@
 #include "MaterialBuiltinNodes.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/Math/BumpOffsetProperties.generated.h>
 #include <MaterialSchema/Nodes/Math/BumpOffsetProperties.h>
 #include <MaterialSchema/Nodes/Math/ClampProperties.generated.h>
@@ -563,6 +564,7 @@ constexpr MaterialNodeDefinition MathDefinitions[] = {
         .Pins(AppendPins)
         .Menu("Append", "Math", "Math Vectors AppendVector", "Append."),
     MaterialNode("Material.ComponentMask")
+        .Title(&ComponentMaskTitle)
         .Properties(&GeneratedType<ComponentMaskProperties>::Schema)
         .Pins(ComponentMaskPins)
         .Menu("Component Mask", "Math", "Math Vectors", "Component Mask."),
@@ -571,6 +573,7 @@ constexpr MaterialNodeDefinition MathDefinitions[] = {
         .Pins(IfPins)
         .Menu("If", "Math", "Math", "If."),
     MaterialNode("Material.Switch")
+        .Title(&DescriptionTitle)
         .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<SwitchProperties>::Schema)
         .TextDefaults(SwitchTextDefaults)
@@ -589,12 +592,14 @@ constexpr MaterialNodeDefinition MathDefinitions[] = {
         .Pins(ConstantBiasScalePins)
         .Menu("ConstantBiasScale", "Math", "Utility", "ConstantBiasScale."),
     MaterialNode("Material.Convert")
+        .Title(&ConvertTitle)
         .Preview(MaterialNodePreviewMode::Hidden)
         .Properties(&GeneratedType<ConvertProperties>::Schema)
         .TextDefaults(ConvertTextDefaults)
         .DynamicPins(&ConvertDynamicPins)
         .Menu("Convert", "Math", "", "Convert."),
     MaterialNode("Material.Operator")
+        .Title(&OperatorTitle)
         .Properties(&GeneratedType<OperatorProperties>::Schema)
         .Pins(OperatorPins)
         .DynamicPins(&OperatorDynamicPins)

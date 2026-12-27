@@ -12,6 +12,7 @@
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorViewport/AssetPreviewSettings.h>
+#include <EditorViewport/EditorPreviewAlert.h>
 #include <EditorViewport/EditorPreviewAssets.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
@@ -29,6 +30,7 @@
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -84,10 +86,12 @@ constexpr usize PreviewArrowLines = 5;
 constexpr TypeId PreviewDropType{0x5044, 1};
 constexpr TypeId PreviewOtherType{0x5044, 2};
 // 아래 글 상자의 자식 자리다(그림, 안내 글 다음).
+constexpr usize PreviewHintChild = 1;
 constexpr usize PreviewNoticeChild = 2;
 constexpr usize PreviewCornerChild = 3;
 constexpr usize PreviewToolBarChild = 4;
 constexpr usize PreviewBannerChild = 5;
+constexpr usize PreviewAlertChild = 6;
 
 bool Near(double a, double b) noexcept {
     return math::Abs(a - b) <= PreviewTolerance;
@@ -345,8 +349,12 @@ struct PreviewBench {
     }
 
     bool Frame() noexcept {
+        return Frame(PreviewViewSize);
+    }
+
+    bool Frame(Vec2 size) noexcept {
         app.BeginFrame();
-        return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(PreviewViewSize, {}), 1));
+        return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(size, {}), 1));
     }
 
     // 장면 프레임 하나를 흉내 낸다(채운 view 수를 돌려준다).
@@ -1216,6 +1224,66 @@ TEST(EditorPreviewViewport_CornerTextsDoNotOverlap) {
     CHECK(boxOf(PreviewNoticeChild).max.y == corner.max.y);
 }
 
+// 글 상자는 좁은 화면에서 줄을 나눠 글을 모두 담고, 화면이 넓어지면 한 줄로 돌아온다.
+TEST(EditorPreviewViewport_CornerTextsWrap) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(
+            Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
+    }));
+    viewport.SetScene(bench.scene.Get());
+    (void)bench.SceneFrame();
+    const auto boxOf = [&viewport](usize child) noexcept {
+        auto bounds = viewport.ChildAt(child)->GetGeometry().WindowBounds();
+        CHECK(bounds);
+        return bounds ? bounds.Value() : Box2<float>{};
+    };
+    // 글이 상자 안에 들어 있는가다.
+    const auto holdsText = [&](usize child) noexcept {
+        const ui::Element* const box = viewport.ChildAt(child);
+        const auto* const label = static_cast<const ui::TextLabel*>(box->ChildAt(0));
+        const Vec2 size = label->ComputeDesiredSize(1.0f);
+        return size.x <= label->GetGeometry().size.x && size.y <= label->GetGeometry().size.y &&
+               label->GetGeometry().size.x < box->GetGeometry().size.x;
+    };
+    constexpr Vec2 wide{2000.0f, 240.0f};
+    const Text words = Invariant("The latest changes could not be shown. See the Output Log for "
+                                 "details, then change the graph and look at the preview again.");
+    viewport.SetNotice(words.Clone());
+    REQUIRE(bench.Frame(wide));
+    REQUIRE(viewport.IsNoticeShown());
+    const Box2<float> line = boxOf(PreviewNoticeChild);
+    CHECK(holdsText(PreviewNoticeChild));
+    REQUIRE(line.max.x - line.min.x > PreviewViewSize.x);
+
+    REQUIRE(bench.Frame());
+    const Box2<float> wrapped = boxOf(PreviewNoticeChild);
+    CHECK(holdsText(PreviewNoticeChild));
+    CHECK(wrapped.max.y - wrapped.min.y > line.max.y - line.min.y);
+    CHECK(wrapped.min.x > 0.0f && wrapped.max.x < PreviewViewSize.x);
+    CHECK(wrapped.max.y < PreviewViewSize.y);
+
+    // 다음 프레임에도 그대로다.
+    REQUIRE(bench.Frame());
+    const Box2<float> kept = boxOf(PreviewNoticeChild);
+    CHECK(kept.min == wrapped.min && kept.max == wrapped.max);
+
+    REQUIRE(bench.Frame(wide));
+    const Box2<float> back = boxOf(PreviewNoticeChild);
+    CHECK(back.min == line.min && back.max == line.max);
+    CHECK(holdsText(PreviewNoticeChild));
+
+    // 가운데의 안내 글도 같다.
+    viewport.SetProblem(words.Clone());
+    REQUIRE(bench.Frame());
+    const Box2<float> hint = boxOf(PreviewHintChild);
+    CHECK(holdsText(PreviewHintChild));
+    CHECK(hint.max.y - hint.min.y > line.max.y - line.min.y);
+    CHECK(hint.min.x > 0.0f && hint.max.x < PreviewViewSize.x);
+}
+
 // 띠는 툴바 바로 아래에 가로로 꽉 차고 글은 그 안에 있다. 안내 글이 있어도 남고, 빈 글이면
 // 사라진다.
 TEST(EditorPreviewViewport_Banner) {
@@ -1251,6 +1319,68 @@ TEST(EditorPreviewViewport_Banner) {
     viewport.SetBanner(Text());
     REQUIRE(bench.Frame());
     CHECK(!viewport.IsBannerShown());
+}
+
+// 경고 띠는 툴바와 이름 띠 아래에 가로로 꽉 찬다. 글이 넘쳐도 링크는 안에 있고 누르면 부른다.
+TEST(EditorPreviewViewport_Alert) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    const auto boxOf = [](const ui::Element& element) noexcept {
+        auto bounds = element.GetGeometry().WindowBounds();
+        CHECK(bounds);
+        return bounds ? bounds.Value() : Box2<float>{};
+    };
+    const auto findLink = [](ui::Element& root, const auto& self) noexcept -> ui::Hyperlink* {
+        if (auto* link = ui::ElementCast<ui::Hyperlink>(&root)) {
+            return link;
+        }
+
+        for (usize index = 0; index < root.ChildCount(); ++index) {
+            if (ui::Hyperlink* found = self(*root.ChildAt(index), self)) {
+                return found;
+            }
+        }
+
+        return nullptr;
+    };
+    CHECK(!viewport.IsAlertShown());
+    uint32 opened = 0;
+    viewport.SetAlert(
+        {.message = Invariant("The parent material has errors."),
+         .detail = Invariant("Custom: a compile error that is much longer than the whole width of "
+                             "this small preview viewport"),
+         .link = Invariant("Open M_Rock"),
+         .onLink = Delegate<void()>::CreateLambda([&opened]() noexcept { ++opened; })});
+    REQUIRE(bench.Frame());
+    REQUIRE(viewport.IsAlertShown());
+    ui::Element& strip = *viewport.ChildAt(PreviewAlertChild);
+    const float toolBarEnd = boxOf(*viewport.ChildAt(PreviewToolBarChild)).max.y;
+    const Box2<float> alone = boxOf(strip);
+    CHECK(alone.min.x == 0.0f && alone.max.x == PreviewViewSize.x);
+    CHECK(alone.min.y == toolBarEnd && alone.max.y > alone.min.y);
+    ui::Hyperlink* link = findLink(strip, findLink);
+    REQUIRE(link != nullptr);
+    const Box2<float> linkBox = boxOf(*link);
+    CHECK(linkBox.min.x > 0.0f && linkBox.max.x < PreviewViewSize.x);
+    CHECK(linkBox.max.x > linkBox.min.x && linkBox.max.y <= alone.max.y);
+    CHECK(link->PerformAccessibleAction(ui::AccessibleAction::Invoke, {}));
+    CHECK(opened == 1);
+
+    viewport.SetBanner(Invariant("Previewing: Add"));
+    REQUIRE(bench.Frame());
+    CHECK(boxOf(strip).min.y == boxOf(*viewport.ChildAt(PreviewBannerChild)).max.y);
+
+    // 둘째 줄과 링크가 없으면 낮아진다.
+    viewport.SetAlert({.message = Invariant("This material instance has errors.")});
+    REQUIRE(bench.Frame());
+    const Box2<float> plain = boxOf(strip);
+    CHECK(plain.max.y - plain.min.y < alone.max.y - alone.min.y);
+    CHECK(link->GetVisibility() == ui::Visibility::Collapsed);
+
+    viewport.SetAlert({});
+    REQUIRE(bench.Frame());
+    CHECK(!viewport.IsAlertShown());
 }
 
 // K를 누른 채 초점이 떠나면 뗌이 오지 않는다. 돌아온 뒤의 왼쪽 끌기는 카메라 조작이다.

@@ -33,6 +33,8 @@ struct GraphDropHandler {
     Delegate<bool(const GraphDropSpot&, const ui::DragEvent&)> drop{};
     // 받을 수 없는 자리(노드 몸통)로 가거나 캔버스를 벗어났다. 끌기 연산의 판정 표시를 지운다.
     Delegate<void(const ui::DragEvent&)> leave{};
+    // 노드 몸통 위도 받는다(GraphDropSpot::node). 거짓이면 노드 몸통은 묻지 않는다.
+    bool takesNodes = false;
 };
 
 } // namespace rocks::editor
