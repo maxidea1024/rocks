@@ -9,6 +9,7 @@
 #include <ScriptWorld/ScriptAudioSystem.generated.h>
 #include <ScriptWorld/ScriptInputSystem.generated.h>
 #include <ScriptWorld/ScriptPhysicsSystem.generated.h>
+#include <ScriptWorld/ScriptRenderingSystem.generated.h>
 #include <ScriptWorld/ScriptWorldContext.generated.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/WorldService.generated.h>
@@ -196,6 +197,12 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     if (placed) {
         failed = "World.Audio";
         placed = PlaceAudio(world);
+    }
+
+    // `World.Rendering` 객체(RenderTargetTexture 13장)도 같은 자리·같은 수명이다.
+    if (placed) {
+        failed = "World.Rendering";
+        placed = PlaceRendering(world);
     }
 
     // `World.Physics` 객체(27장 31.1절 i-D1)도 같은 자리·같은 수명이다.
@@ -531,6 +538,28 @@ Result<void> ScriptWorldSubsystem::PlaceAudio(World& world) noexcept {
     // 참조를 넣으면 RootRef(audio)를 놓아도 문맥 객체가 쥔다.
     return world.Objects().SetReference(access, context_.Handle(), pointer.Value()->audio,
                                         audio.Value().Handle());
+}
+
+Result<void> ScriptWorldSubsystem::PlaceRendering(World& world) noexcept {
+    const ObjectAccessContext access = world.Access();
+    auto rendering = world.Objects().NewObject<ScriptRenderingSystem>(
+        access, ObjectTypeIdOf<ScriptRenderingSystem>());
+    if (!rendering) {
+        return Result<void>::Failure(rendering.Error());
+    }
+
+    auto owner = world.Objects().ResolveForWrite<ScriptWorldContext>(access, context_.Handle());
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    auto pointer = owner.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    return world.Objects().SetReference(access, context_.Handle(), pointer.Value()->rendering,
+                                        rendering.Value().Handle());
 }
 
 Result<void> ScriptWorldSubsystem::PlacePhysics(World& world) noexcept {

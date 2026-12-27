@@ -16,7 +16,7 @@ namespace rocks {
 
 // render target의 픽셀 형식이다(저장 형식이라 값을 바꾸지 않는다). 0–10은 UE
 // ETextureRenderTargetFormat과 같은 값이고, 정수 둘은 UE가 OverrideFormat으로만 주는 형식이다.
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class RenderTargetTextureFormat : uint8 {
     R8 = 0,
     RG8 = 1,

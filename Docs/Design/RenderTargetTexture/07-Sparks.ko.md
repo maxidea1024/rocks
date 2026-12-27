@@ -1,6 +1,6 @@
 # Render target 텍스처 — Sparks
 
-[설계 문서](README.ko.md)의 일부다. 앞 장은 [에디터와 지형](05-Editor.ko.md)이다. 단계 RT7이고 아직 설계만 있다.
+[설계 문서](README.ko.md)의 일부다. 앞 장은 [에디터와 지형](05-Editor.ko.md)이다. 단계 RT7이다. 코드는 모듈 `ScriptRendering`에 있고 아직 빌드하지 않았다.
 
 ## 13. Sparks에서 만들고 그리기
 
@@ -24,26 +24,28 @@ Sparks 스크립트가 render target과 런타임 머티리얼을 만들고, 값
 
 ### 13.3 선언
 
-`RenderTargetFormat`은 `RenderTargetTextureFormat`과 같은 이름과 순서다.
+형식은 에셋이 쓰는 enum `RenderTargetTextureFormat`을 그대로 받는다. 색은 엔진 타입 `Color`다.
 
 | 타입 | 함수 | C++ |
 | --- | --- | --- |
-| `RenderingSystem` | `CreateRenderTarget(width: int, height: int, format: RenderTargetFormat): RenderTarget?` | `RenderTargetScene::Create`. 2D이고 mip은 하나다 |
+| `RenderingSystem` | `CreateRenderTarget(width: int, height: int, format: RenderTargetTextureFormat): RenderTarget?` | `RenderTargetScene::Create`. 2D이고 mip은 하나다 |
 | | `OpenRenderTarget(asset: RenderTargetTexture2D): RenderTarget?` | `RenderTargetScene::AddUser` |
-| | `CreateMaterial(parent: MaterialInterface): DynamicMaterial?` | `RenderMaterialScene::CreateRuntimeMaterial` |
+| | `CreateMaterial(parent: MaterialBase): DynamicMaterial?` | `RenderMaterialScene::CreateRuntimeMaterial` |
 | `RenderTarget` | `Width(): int`, `Height(): int` | `FindShape` |
 | | `Resize(width: int, height: int)` | `Reshape` |
-| | `Clear(color: vec4)` | `Clear`, 이어서 `FinishWrite` |
+| | `Clear(color: Color)` | `Clear`, 이어서 `FinishWrite` |
 | | `Draw(material: DynamicMaterial?)` | `DrawMaterial` |
 | `DynamicMaterial` | `SetScalar(name: string, value: float)` | `SetScalar` |
-| | `SetVector(name: string, value: vec4)` | `SetVector` |
+| | `SetVector(name: string, value: Color)` | `SetVector` |
 | | `SetTexture(name: string, texture: Texture)` | `SetTexture` |
 | | `SetRenderTarget(name: string, target: RenderTarget?)` | 실행 중 대상은 `SetRenderTarget`, 에셋은 `SetTexture` |
 
 - `Draw`는 요청을 받는 데까지다. 그리기는 다음 packet에 실리고, 뒤에 실패하면 C++이 Error를 남긴다(7장).
 - **유지 자원 인자.** 매개변수는 `?`를 붙여 선언한다. 유지 자원 필드는 늘 `T?`라서 `?`가 없으면 필드를 줄 수 없다. null을 받으면 Warning을 남기고 아무것도 하지 않는다. 인자는 부르는 동안만 빌린다. `SetRenderTarget`은 부른 뒤에도 대상을 쓰므로 C++의 머티리얼이 자기 몫의 사용자를 따로 더한다. 새로 만든 자원을 바로 인자로 줄 수는 없다(Sparks SD104).
-- **이름.** Sparks에는 `Name` 타입이 없어 `string`으로 받는다. C++은 `NamePool::TryFind`로 찾고, 없는 이름이면 풀에 더하지 않고 Warning을 남긴다.
-- 렌더 연결이 없는 World(전용 서버)에서 만들기는 되고 `Clear`와 `Draw`는 아무것도 하지 않는다. 이때는 Warning을 남기지 않는다. 서버에서 정상인 상태다.
+- **이름.** Sparks에는 `Name` 타입이 없어 `string`으로 받는다. C++은 `NamePool::TryIntern`으로 풀에 더한다. 머티리얼의 파라미터 이름은 머티리얼을 읽은 뒤에야 풀에 들어올 수 있어서, 풀에 없다는 것만으로 틀린 이름이라고 할 수 없다. 머티리얼에 없는 이름을 가리는 일은 C++의 파라미터 설정과 같다.
+- **에셋의 크기.** 연 에셋의 `Width`와 `Height`는 장면이 가진 모양이다. 렌더 캐시가 아직 읽지 않았거나 렌더 연결이 없으면 열 때 상주하던 에셋의 크기를 준다. 그것도 모르면 0이다.
+- **값의 번호.** host 값의 번호는 `세대 << 16 | 칸`이다. 끝난 값의 번호가 다른 값을 가리키지 않는다. 종류마다 동시에 65536개까지다. 넘으면 Warning을 남기고 null을 준다.
+- 렌더 연결이 없는 World(전용 서버)에서 만들기는 되고 `Clear`와 `Draw`, 에셋의 `Resize`는 아무것도 하지 않는다. 이때는 Warning을 남기지 않는다. 서버에서 정상인 상태다.
 - 같은 대상을 한 프레임에 여러 번 그리면 부른 순서대로 그린다.
 
 예:
@@ -53,7 +55,7 @@ class RippleSurface : Actor {
     var Target: RenderTarget? = null;
     var Ripple: DynamicMaterial? = null;
     on Enable() {
-        Target = World.Rendering.CreateRenderTarget(256, 256, RenderTargetFormat.RGBA16Float);
+        Target = World.Rendering.CreateRenderTarget(256, 256, RenderTargetTextureFormat.RGBA16Float);
         Ripple = World.Rendering.CreateMaterial(Asset("/Game/Effects/M_Ripple"));
     }
     fn Splash(strength: float) {
@@ -66,16 +68,18 @@ class RippleSurface : Actor {
 - 필드는 null 검사로 좁혀지지 않으므로 늘 `?.`로 부른다(S0412). `if (let …)`도 유지 자원에는 쓸 수 없다(S0903).
 - 편집 World에서는 `on Enable` 같은 수명 hook이 돌지 않는다. 지형의 스크립트 brush는 재정의한 그리기 함수에서 처음 쓸 때 만든다: `if (Target == null) { Target = World.Rendering.CreateRenderTarget(…); }`. 지역 변수에 담으려면 같은 블록에 `await`가 있어야 하므로(S0905) brush는 필드에 담는다.
 
-### 13.4 구현의 선행
+### 13.4 다른 모듈에서 바뀐 것
 
-1. 유지 자원을 인자로 주는 규칙(SD104)이 본선에 있어야 한다. Sparks 세션이 문법 검사까지 했고 다음 묶음에 올린다.
-2. host 정의 `enum`을 인자로 받는 host 함수는 이것이 처음이다. 선언은 컴파일된다. 묶기 서술자에서는 `e`다(`CreateRenderTarget`은 `x,i64,i64,e>?<x>`). 스크립트는 `RenderTargetFormat.RGBA16Float`처럼 타입 이름까지 쓴다.
-3. `Texture`, `RenderTargetTexture2D`, `MaterialInterface`에 `ScriptType`이 없다. 붙이면 스크립트 필드와 `Asset(...)`에 쓸 수 있는 타입이 된다.
+1. `Texture`와 `RenderTargetTextureFormat`에 `ScriptType`을 붙였다. 파생 텍스처도 스크립트 필드와 `Asset(...)`에 쓸 수 있는 타입이 된다. `MaterialBase`에는 이미 있다.
+2. `ScriptHostValueKind`에 `RenderTarget`과 `DynamicMaterial`을 더했다.
+3. `ScriptWorldContext`에 null 아닌 계산 속성 `Rendering`이 있다. `ScriptWorldSubsystem`이 문맥과 함께 만든다.
+4. `ScriptProgramHost`가 bridge를 넣는다. `WorldIntegration`은 보통 Runtime 모듈이라 전용 서버도 링크한다.
+5. 유지 자원을 인자로 주는 규칙(SD104)과 편집 World의 구간(EI13a)은 본선에 있다. enum을 인자로 받는 host 함수는 `World.SetLayer`가 먼저 있었다. 묶기 서술자에서 enum은 `e`다(`CreateRenderTarget`은 `x,i64,i64,e>?<x>`).
 
 ### 13.5 시험
 
 - 함수마다 양성 하나와 실패 하나, 값이 끝날 때 사용자 수가 하나 줄어듦, 같은 session의 다시 묶기.
-- `enum` 인자의 값마다 실행 한 번(범위 밖 값 포함), 유지 자원 인자의 값과 null, 풀에 없는 이름, 인자로 준 대상을 스크립트가 놓은 뒤의 머티리얼.
+- `enum` 인자의 값마다 실행 한 번, 유지 자원 인자의 값과 null, 인자로 준 대상을 스크립트가 놓은 뒤의 머티리얼.
 - 에셋과 실행 중 대상에 같은 스크립트, 렌더 연결이 없는 World, 다른 World의 값.
 - `EveryHostMember.spark`에 모든 함수를 더한다(ScriptRuntime 53장 a-D6).
-- 편집 World의 구간(EI13a) 안에서 부르기는 EI13a 뒤에 더한다.
+- 편집 World의 구간(EI13a) 안에서 부르기는 지형의 스크립트 brush(TN15)의 시험이 본다.
