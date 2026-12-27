@@ -5,6 +5,9 @@
 #include <Core/Math/Transform.h>
 #include <Core/Move.h>
 #include <Plume/PlumeEmitterSimSettings.h>
+#include <Plume/PlumePortCallContext.h>
+#include <Plume/PlumePortDeferredCalls.h>
+#include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSimulationHostSettings.h>
 #include <Plume/PlumeSystemSimSettings.h>
 #include <World/SceneComponent.generated.h>
@@ -126,10 +129,59 @@ void PlumeWorldSubsystem::Cleanup(World& world) noexcept {
         }
     }
 
+    // 전달 중이면 보관함이 호출 동안 살아 있도록 호스트 해제를 전달 끝으로 미룬다(9.15.5절).
+    if (!delivering_) {
+        ReleaseHost();
+    }
+}
+
+void PlumeWorldSubsystem::ReleaseHost(usize taken) noexcept {
+    // 끝나는 World의 handler에는 값을 보내지 않는다(PUD308 — UE flush는 부른다).
+    const usize dropped = taken + (host_ ? host_->DeferredCalls().Discard() : 0);
+    if (dropped != 0) {
+        Log::Info(LogEnginePlume, "Plume dropped {Count} deferred port calls at world cleanup",
+                  dropped);
+    }
+
     // 호스트를 먼저 없앤다: 남은 묶음의 이미터가 추정 기록에 Forget하고 공유 값의 compiled를 쓴다.
     host_.Reset();
     batches_.Clear();
     estimates_.Clear();
+}
+
+Result<void> PlumeWorldSubsystem::DeliverDeferredCalls() noexcept {
+    if (inGroupTick_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (delivering_ || cleanedUp_ || !host_ || world_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    PlumePortDeferredCalls& calls = host_->DeferredCalls();
+    const PlumePortCallContext context{&world_->Objects(), &calls};
+    delivering_ = true;
+    usize dropped = 0;
+    // 부르는 동안 들어온 호출(handler가 부른 AddEffect warmup·AdvanceEffect)은 다시 꺼내 이어
+    // 부른다.
+    while (!cleanedUp_ && calls.Count() != 0) {
+        Array<PlumePortDeferredCall> taken = calls.Take();
+        for (usize index = 0; index < taken.Size(); ++index) {
+            if (cleanedUp_) {
+                dropped += taken.Size() - index;
+                break;
+            }
+
+            taken[index].call(context);
+        }
+    }
+
+    delivering_ = false;
+    if (cleanedUp_) {
+        ReleaseHost(dropped);
+    }
+
+    return Result<void>::Success();
 }
 
 PlumeWorldSubsystem::EffectRecord* PlumeWorldSubsystem::Find(PlumeEffectHandle effect) noexcept {
@@ -344,6 +396,8 @@ PlumeWorldSubsystem::AddEffect(SharedPtr<const PlumeSystemRuntimeData> data, uin
         OnInstanceComplete(effect);
     }
 
+    // warmup이 뒤 tick에서 넣은 호출을 보낸다(완료 알림 뒤 — 9.15.5절).
+    (void)DeliverDeferredCalls();
     return Result<PlumeEffectHandle>::Success(effect);
 }
 
@@ -528,7 +582,9 @@ Result<void> PlumeWorldSubsystem::TickSoloEffect(PlumeEffectHandle effect, Plume
     }
 
     // 완료 함수가 효과 표를 바꿀 수 있으므로 기록을 다시 보지 않는다.
-    return PlumeTickAgeDriver(*host_, *record->instance, driver, deltaTime);
+    auto ticked = PlumeTickAgeDriver(*host_, *record->instance, driver, deltaTime);
+    (void)DeliverDeferredCalls();
+    return ticked;
 }
 
 Result<void> PlumeWorldSubsystem::AdvanceEffect(PlumeEffectHandle effect, int32 ticks,
@@ -542,7 +598,9 @@ Result<void> PlumeWorldSubsystem::AdvanceEffect(PlumeEffectHandle effect, int32 
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    return host_->AdvanceSimulation(*record->instance, ticks, deltaTime);
+    auto advanced = host_->AdvanceSimulation(*record->instance, ticks, deltaTime);
+    (void)DeliverDeferredCalls();
+    return advanced;
 }
 
 Result<void> PlumeWorldSubsystem::AdvanceEffectByTime(PlumeEffectHandle effect, float seconds,
@@ -556,7 +614,9 @@ Result<void> PlumeWorldSubsystem::AdvanceEffectByTime(PlumeEffectHandle effect, 
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    return host_->AdvanceSimulationByTime(*record->instance, seconds, deltaTime);
+    auto advanced = host_->AdvanceSimulationByTime(*record->instance, seconds, deltaTime);
+    (void)DeliverDeferredCalls();
+    return advanced;
 }
 
 Result<uint64> PlumeWorldSubsystem::BeginEffectActivation(PlumeEffectHandle effect) noexcept {
@@ -843,11 +903,24 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
                      ErrorCodeName(ticked.Error()));
     }
 
+    // 이 phase 무리가 넣은 호출을 완료 알림 앞에 보낸다(9.15.5절 — handler가 정리를 일으키면
+    // 호스트가 없어진다).
+    (void)DeliverDeferredCalls();
+    if (!host_) {
+        return;
+    }
+
     DispatchNotices();
+    if (!host_) {
+        return;
+    }
+
     if (phase == PlumeLastPhase) {
         (void)host_->EndFrame();
         RelocateEffects();
         RemoveEmptyEntries();
+        // 프레임 끝: 위 자리에서 남은 것(프레임 밖 호출)을 비운다.
+        (void)DeliverDeferredCalls();
     }
 }
 

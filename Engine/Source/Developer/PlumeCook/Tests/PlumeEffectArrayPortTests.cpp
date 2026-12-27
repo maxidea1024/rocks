@@ -219,9 +219,11 @@ TEST(EffectArrayPorts_ElementKeepsScriptChanges) {
     REQUIRE(modified.Size() == grown.Size() + 1);
     const Array<float> objectBefore = OverrideValues(rig, component);
     CHECK(SameArrays(objectBefore, grown));
+    // 끝 너머 첫 자리다(이미터 Add로 수정 사본이 grown보다 하나 길다).
+    const int32 pastEnd = static_cast<int32>(modified.Size());
     rig.On(component, [&](EffectComponent& effect) noexcept {
-        CHECK(SetEffectArrayValue<float>(effect, ArrayName, grownIndex + 1, GrownValue, false)
-                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(SetEffectArrayValue<float>(effect, ArrayName, pastEnd, GrownValue, false).Error() ==
+              ErrorCode::InvalidArgument);
         CHECK(SetEffectArrayValue<float>(effect, ArrayName, -1, GrownValue, true).Error() ==
               ErrorCode::InvalidArgument);
         CHECK(SetEffectArrayValue<float>(effect, ArrayName, NumericLimits<int32>::Max(), GrownValue,
