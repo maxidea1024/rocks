@@ -68,22 +68,65 @@ TEST(Renderer_PostBloomKernelPairs) {
     CHECK(Near(kernel.offsets[render::PostBloomMaxSamples - 1], 31.0));
 }
 
-// 1280×720 기본값: 단 크기 반씩, 반경 = 폭 × 크기 × 4 × 0.005, 반경 ≥ 7이면 fast.
+// 표본 하나가 두 texel을 bilinear로 묶으므로 출력 픽셀이 입력 texel 중심에 있을 때만 texel마다의
+// 가중이 Gaussian이다(29.7절 bloom 안정). 두 texel 사이에 있으면(반 너비 가로 pass) 짝수·홀수
+// texel의 가중이 갈려 밝은 점이 한 칸 움직일 때마다 번진 빛의 세기가 바뀐다.
+TEST(Renderer_PostBloomKernelNeedsTexelCenters) {
+    constexpr double Radius = 16.0;
+    constexpr int32 Center = 40;
+    constexpr int32 TexelCount = 81;
+    render::BloomKernel kernel;
+    render::ComputeBloomKernel(Radius, kernel);
+    const auto texelWeights = [&kernel](double shift, double (&out)[TexelCount]) {
+        for (double& weight : out) {
+            weight = 0.0;
+        }
+
+        for (uint32 sample = 0; sample < kernel.count; ++sample) {
+            const double position = Center + shift + kernel.offsets[sample];
+            const int32 texel = static_cast<int32>(position);
+            const double fraction = position - texel;
+            out[texel] += kernel.weights[sample] * (1.0 - fraction);
+            out[texel + 1] += kernel.weights[sample] * fraction;
+        }
+    };
+
+    double sum = 0.0;
+    for (int32 distance = -16; distance <= 16; ++distance) {
+        sum += render::BloomGaussianWeight(distance, Radius);
+    }
+
+    double centered[TexelCount];
+    texelWeights(0.0, centered);
+    for (int32 distance = -16; distance <= 16; ++distance) {
+        CHECK(
+            Near(centered[Center + distance], render::BloomGaussianWeight(distance, Radius) / sum));
+    }
+
+    double between[TexelCount];
+    texelWeights(0.5, between);
+    double even = 0.0;
+    double odd = 0.0;
+    for (int32 texel = 0; texel < TexelCount; ++texel) {
+        (texel % 2 == 0 ? even : odd) += between[texel];
+    }
+
+    CHECK(odd > 10.0 * even);
+}
+
+// 1280×720 기본값: 단 크기 반씩, 반경 = 폭 × 크기 × 4 × 0.005.
 TEST(Renderer_PostBloomPlanDefaults) {
     render::BloomPlan plan;
     REQUIRE(render::PlanBloom(IntVec2(0, 0), IntVec2(1280, 720), render::PostSettings{}, plan));
     CHECK(SizeIs(plan.stages[0].size, 640, 360) && SizeIs(plan.stages[1].size, 320, 180));
     CHECK(SizeIs(plan.stages[2].size, 160, 90) && SizeIs(plan.stages[3].size, 80, 45));
     CHECK(SizeIs(plan.stages[4].size, 40, 23) && SizeIs(plan.stages[5].size, 20, 12));
-    CHECK(Near(plan.stages[0].radius, 3.84, RadiusTolerance) && !plan.stages[0].fast);
-    CHECK(Near(plan.stages[1].radius, 6.4, RadiusTolerance) && !plan.stages[1].fast);
-    CHECK(Near(plan.stages[2].radius, 6.4, RadiusTolerance) && !plan.stages[2].fast);
-    CHECK(Near(plan.stages[3].radius, 16.0, RadiusTolerance) && plan.stages[3].fast);
-    CHECK(SizeIs(plan.stages[3].horizontalSize, 40, 45));
-    CHECK(Near(plan.stages[4].radius, 24.0, RadiusTolerance) &&
-          SizeIs(plan.stages[4].horizontalSize, 20, 23));
-    CHECK(Near(plan.stages[5].radius, 25.6, RadiusTolerance) &&
-          SizeIs(plan.stages[5].horizontalSize, 10, 12));
+    CHECK(Near(plan.stages[0].radius, 3.84, RadiusTolerance));
+    CHECK(Near(plan.stages[1].radius, 6.4, RadiusTolerance));
+    CHECK(Near(plan.stages[2].radius, 6.4, RadiusTolerance));
+    CHECK(Near(plan.stages[3].radius, 16.0, RadiusTolerance));
+    CHECK(Near(plan.stages[4].radius, 24.0, RadiusTolerance));
+    CHECK(Near(plan.stages[5].radius, 25.6, RadiusTolerance));
     // tint = 단 tint × (1/6) × 0.675.
     CHECK(Near(plan.stages[0].tint[0], 0.3465 * 0.675 / 6.0, 1.0e-6));
     CHECK(Near(plan.stages[5].tint[2], 0.061 * 0.675 / 6.0, 1.0e-6));
@@ -180,9 +223,8 @@ TEST(Renderer_PostDownscaledSize) {
     render::BloomPlan plan;
     REQUIRE(render::PlanBloom(IntVec2(0, 0), IntVec2(1280, 720), render::PostSettings{}, plan, 2));
     CHECK(SizeIs(plan.stages[0].size, 320, 180) && SizeIs(plan.stages[5].size, 10, 6));
-    CHECK(Near(plan.stages[0].radius, 1.92, RadiusTolerance) && !plan.stages[0].fast);
-    CHECK(Near(plan.stages[3].radius, 8.0, RadiusTolerance) && plan.stages[3].fast);
-    CHECK(SizeIs(plan.stages[3].horizontalSize, 20, 23));
+    CHECK(Near(plan.stages[0].radius, 1.92, RadiusTolerance));
+    CHECK(Near(plan.stages[3].radius, 8.0, RadiusTolerance));
     // 1/8: 단 0 = 160 × 90.
     REQUIRE(render::PlanBloom(IntVec2(0, 0), IntVec2(1280, 720), render::PostSettings{}, plan, 3));
     CHECK(SizeIs(plan.stages[0].size, 160, 90) && SizeIs(plan.stages[5].size, 5, 3));

@@ -7,7 +7,10 @@
 #include <Plume/PlumeExecutionStateManagement.h>
 #include <Plume/PlumeExecutionStateSource.h>
 #include <Plume/PlumeScriptContext.h>
+#include <Plume/PlumeRendererSourceMode.h>
 #include <Plume/PlumeSimTarget.h>
+#include <Plume/PlumeSpriteAlignment.h>
+#include <Plume/PlumeSpriteFacing.h>
 #include <Plume/PlumeTypeRegistry.h>
 
 // 엔진 상수 표와 엔진 타입이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
@@ -142,6 +145,28 @@ constexpr PlumeEnumValue FunctionDebugStateValues[] = {
     {"Basic", PlumeFunctionDebugStateBasic},
 };
 
+// 렌더러 정보 포트 출력 enum이다(UE 항목 이름, 값은 리플렉션 enum — 9.14.2절).
+constexpr PlumeEnumValue RendererSourceModeValues[] = {
+    {"Particles", static_cast<int32>(PlumeRendererSourceMode::Particles)},
+    {"Emitter", static_cast<int32>(PlumeRendererSourceMode::Emitter)},
+};
+
+constexpr PlumeEnumValue SpriteAlignmentValues[] = {
+    {"Unaligned", static_cast<int32>(PlumeSpriteAlignment::Unaligned)},
+    {"VelocityAligned", static_cast<int32>(PlumeSpriteAlignment::VelocityAligned)},
+    {"CustomAlignment", static_cast<int32>(PlumeSpriteAlignment::CustomAlignment)},
+    {"Automatic", static_cast<int32>(PlumeSpriteAlignment::Automatic)},
+};
+
+constexpr PlumeEnumValue SpriteFacingValues[] = {
+    {"FaceCamera", static_cast<int32>(PlumeSpriteFacing::FaceCamera)},
+    {"FaceCameraPlane", static_cast<int32>(PlumeSpriteFacing::FaceCameraPlane)},
+    {"CustomFacingVector", static_cast<int32>(PlumeSpriteFacing::CustomFacingVector)},
+    {"FaceCameraPosition", static_cast<int32>(PlumeSpriteFacing::FaceCameraPosition)},
+    {"FaceCameraDistanceBlend", static_cast<int32>(PlumeSpriteFacing::FaceCameraDistanceBlend)},
+    {"Automatic", static_cast<int32>(PlumeSpriteFacing::Automatic)},
+};
+
 const detail::PlumeEngineEnumEntry EngineEnums[] = {
     {PlumeExecutionStateTypeName, Span<const PlumeEnumValue>(ExecutionStateValues)},
     {PlumeExecutionStateSourceTypeName, Span<const PlumeEnumValue>(ExecutionStateSourceValues)},
@@ -151,6 +176,9 @@ const detail::PlumeEngineEnumEntry EngineEnums[] = {
     {PlumeCompileUsageTypeName, Span<const PlumeEnumValue>(CompileUsageValues)},
     {PlumeScriptContextTypeName, Span<const PlumeEnumValue>(ScriptContextValues)},
     {PlumeFunctionDebugStateTypeName, Span<const PlumeEnumValue>(FunctionDebugStateValues)},
+    {PlumeRendererSourceModeTypeName, Span<const PlumeEnumValue>(RendererSourceModeValues)},
+    {PlumeSpriteAlignmentTypeName, Span<const PlumeEnumValue>(SpriteAlignmentValues)},
+    {PlumeSpriteFacingTypeName, Span<const PlumeEnumValue>(SpriteFacingValues)},
 };
 
 } // namespace

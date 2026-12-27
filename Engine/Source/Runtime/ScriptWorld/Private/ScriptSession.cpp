@@ -316,7 +316,9 @@ Result<void> ScriptSession::MakeRuntime(ObjectRegistry& registry, const ObjectAc
     runtime_ = Move(created.Value());
     // 레벨 편집 World·임시 Registry면 편집 모드다(35장 32.106절·32.129절 b2-D1 — 묶기가 어디서
     // 실패해 묶인 채 남아도 모드가 맞다).
-    runtime_->SetEditMode(editMode);
+    runtime_->SetEditMode(!editMode          ? ScriptEditMode::None
+                          : watch != nullptr ? ScriptEditMode::World
+                                             : ScriptEditMode::Detached);
     runtime_->SetModuleStandingSource(standing_);
     // 태그 사전(18-EI5a 22절 a-D6)도 링크가 본다 — 모듈 등록 전이라 실패하지 않는다.
     if (auto tagged = runtime_->SetTagDictionary(tags); !tagged) {
@@ -567,7 +569,8 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
 
 Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noexcept {
     // 편집 모드는 묶는 World 종류다(32.106절 — 편집 World 뒤 Game World면 풀린다).
-    runtime_->SetEditMode(world.Kind() == WorldKind::Editor);
+    runtime_->SetEditMode(world.Kind() == WorldKind::Editor ? ScriptEditMode::World
+                                                            : ScriptEditMode::None);
     // 링크된 Tag 값은 처음 사전의 번호다(18-EI5a 22절 a-D6 — 다른 사전의 World로는 가지 않는다).
     if (auto tagged = runtime_->SetTagDictionary(world.Tags()); !tagged) {
         reason.Append("the World uses another tag dictionary than the kept script runtime");

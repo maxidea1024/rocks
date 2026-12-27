@@ -224,7 +224,9 @@ TEST(Renderer_TemporalJitterAcrossFrames) {
     CHECK(Near(first.temporalJitter.y, -1.0 / 6.0, 1.0e-6));
     const render::ViewConstants& firstConstants = renderer.Views()[0].constants;
     CHECK(firstConstants.temporalAaParams.x == 0.0f && firstConstants.temporalAaParams.y == 32.0f);
+    // 비율과 그 역수다(UE ResolutionFractionAndInv).
     CHECK(firstConstants.resolutionFraction.x == 0.5f);
+    CHECK(firstConstants.resolutionFraction.y == 2.0f);
     CHECK(Near(firstConstants.materialTextureMipBias, -166.0 / 128.0, 1.0e-6));
     bool jitteredDiffers = false;
     for (int row = 0; row < 4; ++row) {

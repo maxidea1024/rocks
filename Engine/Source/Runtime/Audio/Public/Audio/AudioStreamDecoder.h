@@ -89,12 +89,20 @@ public:
     // 놓는다.
     Result<void> Restart(uint32 startFrame, bool loop, uint32 loopBegin, uint32 loopEnd) noexcept;
 
-    // 끝 상태를 출판했는지다(그 뒤 Pump는 아무것도 하지 않는다).
+    // 아직 없는 청크를 기다리는데 그 청크에 유효 frame이 없는지다. 재생 위치 frame이 기다리는
+    // 청크를 이미 지났으면 Restart(frame)가 쓸 청크를 바로 청한다(그래프 Clip Player — 3.65.2절).
+    // Pump와 같은 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   if (decoder.AwaitsOtherChunk(cursor)) { (void)decoder.Restart(cursor, false, 0, 0); }
+    bool AwaitsOtherChunk(uint32 frame) const noexcept;
+
     // 열린 청크를 공급자에 돌려준다(멱등). 서비스가 취소·종료로 작업을 반납하기 전에 디코드 쪽에서
     // 부른다(공급자는 디코드 스레드 하나가 쓴다). 소멸자도 부르지만, 그때는 반납 뒤이거나 넘기기
     // 전이라 디코드 쪽이 쓰지 않는다.
     void ReleaseChunk() noexcept;
 
+    // 끝 상태를 출판했는지다(그 뒤 Pump는 아무것도 하지 않는다).
     bool IsFinished() const noexcept {
         return finished_;
     }

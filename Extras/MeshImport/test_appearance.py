@@ -94,6 +94,7 @@ def gltf():
     document["textures"] = [{"source": 0, "sampler": 0}]
     document["materials"] = [
         {"name": "Paint", "doubleSided": True, "alphaMode": "MASK", "alphaCutoff": .25,
+         "normalTexture": view,
          "pbrMetallicRoughness": {"baseColorTexture": view, "metallicRoughnessTexture": view}},
         {"name": "Metal", "pbrMetallicRoughness": {"metallicFactor": .8, "roughnessFactor": .3}}]
     return document
@@ -155,7 +156,10 @@ def verify(commandlet, project, cook):
         assert samples == ({"RGB", "A"} if fmt == "usd" else {"RGB", "A", "G", "B"}), samples
         refs = surface["referencedTextures"]
         textures = [info(ref) for ref in refs]
-        assert sorted(tex["srgb"] for tex in textures) == ([True] if fmt == "usd" else [False, True])
+        assert sorted(tex["srgb"] for tex in textures) == ([True] if fmt == "usd" else [False, False, True])
+        # glTF 노멀 맵은 초록 채널이 위쪽을 가리키므로 노멀 맵 하나만 뒤집어 쿠킹한다.
+        flipped = [tex for tex in textures if tex["flipGreenChannel"]]
+        assert [tex["compressionSettings"] for tex in flipped] == ([] if fmt == "usd" else ["Normalmap"]), textures
         for tex in textures:
             assert tex["addressX"] == "Mirror"
             pixels = tex["source"]
@@ -182,7 +186,10 @@ def verify(commandlet, project, cook):
         if cook:
             config = project / "Config" / "CookSettings.json5"
             config.parent.mkdir(exist_ok=True)
-            config.write_text(json.dumps({"alwaysCook": ["/Game/"]}), encoding="utf-8")
+            # Forward+의 D3D11 형식은 머티리얼에 텍스처 2장만 남긴다(Docs/Design/Renderer 7.4절). 여기서는 그 한도가
+            # 아니라 색·노멀·거칠기를 가진 임포트 결과가 쿠킹되는지 보므로 Deferred로 쿠킹한다.
+            settings = {"alwaysCook": ["/Game/"], "renderPaths": ["Deferred"]}
+            config.write_text(json.dumps(settings), encoding="utf-8")
             run("asset-cook", "--profile=Windows")
             for target in [asset, *slots, *refs]:
                 run("asset-load-cooked", "--profile=Windows", target)

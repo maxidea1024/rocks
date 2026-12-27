@@ -1,0 +1,603 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "PlumeSystemCookTestScene.h"
+
+#include <Base/Compiler.h>
+#include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <EngineAssets/ComponentAssetSlots.h>
+#include <EnginePlume/EffectComponent.generated.h>
+#include <EnginePlume/EffectComponent.h>
+#include <EnginePlume/EnginePlumeModule.h>
+#include <EnginePlume/PlumeWorldSubsystem.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PathTarget.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
+#include <Object/SoftObjectRef.h>
+#include <Plume/CurvePort.generated.h>
+#include <Plume/CurvePort.h>
+#include <Plume/FloatArrayPort.generated.h>
+#include <Plume/FloatArrayPort.h>
+#include <Plume/MatrixArrayPort.generated.h>
+#include <Plume/MatrixArrayPort.h>
+#include <Plume/PositionArrayPort.generated.h>
+#include <Plume/PositionArrayPort.h>
+#include <Plume/ParticleBuffer.h>
+#include <Plume/PlumeEmitterInstance.h>
+#include <Plume/PlumeSystemInstance.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
+#include <PlumeTestFixtures/PlumeFixturePort.generated.h>
+#include <PlumeTestFixtures/PlumeFixturePort.h>
+#include <PlumeTestFixtures/PlumeFixturePorts.h>
+#include <PlumeTestFixtures/PlumeFixtureTickPort.generated.h>
+#include <PlumeTestFixtures/PlumeFixtureTickPort.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+
+// PU5h3b2 쿠킹 → 로드 왕복 시험 틀이다(Docs/Design/Plume/08-Simulation/
+// 08.22-Pu5hWorldAndComponent.ko.md 8.22.12절 PU5h3b2): 쿠킹 시스템 패키지를 매니페스트·손으로
+// 돌리는 로더 IO·worker에 넣고 AssetManager와 World(ComponentAssetLoader·PlumeWorldSubsystem)를
+// 만든다. PlumeSystemCookLoadTests.cpp와 PU8f2 배열 포트 컴포넌트
+// 시험(PlumeEffectArrayPortTests.cpp)이 같이 쓴다.
+namespace rocks::plume_system_cook_load_test {
+
+using namespace rocks::asset_test;
+using namespace rocks::plume_system_cook_test;
+
+inline constexpr double LoadFrameSeconds = 1.0 / 60.0;
+// 두 번째 시스템(손상 compiled) 패키지와 매니페스트에 없는 id의 아래 값이다.
+inline constexpr uint64 LoadCorruptLow = 4;
+inline constexpr uint64 LoadMissingLow = 98;
+// 객체 User 선언 둘을 가진 세 번째 시스템 패키지의 아래 값이다.
+inline constexpr uint64 LoadObjectLow = 5;
+inline constexpr uint64 LoadManagerContextHigh = 0x504c4c4d47520000ull;
+inline constexpr StringView LoadCookedRoot = "cooked";
+inline constexpr StringView LoadProfile = "Windows";
+// 손상 compiled byte다(형식 머리가 아니다).
+inline constexpr uint8 LoadJunk[] = {0xDE, 0xAD, 0xBE, 0xEF};
+
+// 포트 User 선언(User.Px)을 가진 시스템 패키지의 아래 값이다(9.10.7절 시험).
+inline constexpr uint64 LoadPortLow = 6;
+// 포트 시스템의 기본 User 객체 scale과 override 사본에 쓰는 scale이다(서로 다르다).
+inline constexpr float LoadPortDefaultScale = 3.0f;
+inline constexpr float LoadPortEditedScale = 7.0f;
+inline constexpr StringView LoadPortUserObjectName = "UserPort";
+
+// 포트 tick 그룹 시험(9.10.8절)의 패키지 id·tick 그룹 값이다. 기본 User 포트는 LateUpdate부터
+// 요구하고, override 사본은 PostPhysics부터 요구하도록 고친다. 범위 밖 요구는 PreRender로
+// clamp된다.
+inline constexpr uint64 LoadTickPortLow = 9;
+inline constexpr uint64 LoadTickFramelessLow = 11;
+inline constexpr uint32 LoadTickOutOfRangeFirst = 7;
+inline constexpr int32 LoadTickNoLast = -1;
+
+// PU8f2 배열 포트 시험(9.13.9절)의 패키지 id다: Float 배열 User 포트 하나(User.Px), Float 배열·커브
+// User 포트 둘(User.Px·User.Cv CurvePort), Position 배열, Matrix 배열(기본 객체는 빈 배열), 이미터
+// 갱신이 프레임마다 Add하는 Float 배열. 기본
+// Float 배열 값·프레임마다 생성 수다.
+inline constexpr uint64 LoadArrayPortLow = 12;
+inline constexpr uint64 LoadArrayCurveLow = 13;
+inline constexpr uint64 LoadArrayPositionLow = 14;
+inline constexpr uint64 LoadArrayMatrixLow = 15;
+inline constexpr uint64 LoadArrayWriteLow = 16;
+inline constexpr float LoadArrayDefaults[] = {2.0f, 4.0f, 8.0f};
+inline constexpr int32 LoadArraySpawnCount = 2;
+inline constexpr StringView LoadArrayCurveObjectName = "UserCurve";
+inline constexpr StringView LoadArrayUnusedObjectName = "UnusedPort";
+
+class CookLoadActor final : public Actor {
+    ROCKS_NATIVE_TYPE(CookLoadActor, Actor, 0x6c1e4a92d7b35f08ull, 0xb2f07d18e94a6c35ull)
+
+public:
+    explicit CookLoadActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
+// 처리기로 쿠킹한 시스템 패키지(id systemLow) byte다. corrupt면 compiled를 손상 byte로 두고 기본
+// 처리기로 쓴다(로드 때 ReadPlumeSystemRuntimeData가 실패한다).
+inline Array<uint8> LoadCookedSystem(Allocator& allocator, uint64 systemLow, bool corrupt,
+                                     bool objectUsers = false) noexcept {
+    SystemCookScene scene;
+    Need(scene.ready, "cook scene did not start");
+    SystemCookShape shape;
+    shape.systemLow = systemLow;
+    shape.callScript = false;
+    shape.objectUsers = objectUsers;
+    scene.Build(shape);
+    const PackageWriteOptions cooked = CookedOptions();
+    scene.profileSettings = cooked.profileSettings;
+    scene.cookerVersion = cooked.cookerVersion;
+    SystemCookOut out(scene.env.allocator);
+    if (corrupt) {
+        auto junk = scene.bulk.AddCopy(Span<const uint8>(LoadJunk));
+        Need(static_cast<bool>(junk), "junk bulk failed");
+        scene.At<PlumeSystem>(scene.system).compiled = junk.Value();
+        DefaultCookProcessor fallback;
+        Need(static_cast<bool>(scene.CookWith(fallback, out)), "corrupt cook failed");
+    } else {
+        SystemCookOpener opener;
+        Need(static_cast<bool>(scene.Cook(out, &opener)), "system cook failed");
+    }
+
+    Array<uint8> bytes(allocator);
+    Need(bytes.TryAppend(out.sink.Bytes()).IsOk(), "copy failed");
+    return bytes;
+}
+
+// 포트 User 선언(User.Px)을 가진 시스템 패키지(id low) byte다. 기본 User 객체는 시스템 하위 Port
+// 객체이고 fill(객체)이 속성을 정한다. tick이면 User.Px가 Tick 시험 포트 타입이고(입자 갱신이
+// InitCount를 부른다), 아니면 시험 포트 타입이다(입자 갱신이 Scale을 부른다). currentFrame은 시스템
+// requireCurrentFrameData다.
+template <class Port, class Fill>
+inline Array<uint8> LoadCookedUserPortSystem(Allocator& allocator, uint64 low, bool tick,
+                                             bool currentFrame, Fill&& fill) noexcept {
+    PortCookScene scene;
+    Need(scene.ready, "port cook scene did not start");
+    SystemCookShape shape;
+    shape.systemLow = low;
+    shape.callScript = false;
+    shape.userPort = true;
+    shape.userTickPort = tick;
+    scene.Build(shape);
+    scene.At<PlumeSystem>(scene.system).requireCurrentFrameData = currentFrame;
+    const ObjectHandle user = scene.NewInner<Port>(scene.system, LoadPortUserObjectName);
+    fill(scene.At<Port>(user));
+    scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& value) noexcept {
+        const ObjectHandle targets[1] = {user};
+        return scene.Objects()
+            .AssignReferences(scene.Access(), scene.system, value.userParameterObjects,
+                              Span<const ObjectHandle>(targets))
+            .IsOk();
+    });
+    const PackageWriteOptions cooked = CookedOptions();
+    scene.profileSettings = cooked.profileSettings;
+    scene.cookerVersion = cooked.cookerVersion;
+    SystemCookOut out(scene.env.allocator);
+    SystemCookOpener opener;
+    Need(static_cast<bool>(scene.Cook(out, &opener)), "port system cook failed");
+    Array<uint8> bytes(allocator);
+    Need(bytes.TryAppend(out.sink.Bytes()).IsOk(), "copy failed");
+    return bytes;
+}
+
+// 배열 User 포트를 가진 시스템 패키지(id low) byte다(PU8f2 — 9.13.9절). User.Px는 Port(Plume 타입
+// type, Get 값 타입 valueType)이고 기본 객체는 시스템 하위 Port 객체(fill이 values를 채운다)다.
+// curve면 User.Cv(CurvePort — 기본 객체는 빈 커브)도 두고, emitterAdd면 이미터 갱신이 프레임마다
+// Add(기본값)를 부르고(스크립트 수정), unused면 스크립트가 쓰지 않는 배열 선언 User.Unused를
+// 둔다. 이미터 갱신이 프레임마다
+// LoadArraySpawnCount개를 만들고 입자 갱신이 배열 Get(0)·Length와 커브를 읽는다.
+template <class Port, class Fill>
+Array<uint8> LoadCookedArrayPortSystem(Allocator& allocator, uint64 low, StringView type,
+                                       StringView valueType, bool curve, Fill&& fill,
+                                       bool emitterAdd = false, bool unused = false) noexcept {
+    PortCookScene scene;
+    Need(scene.ready, "array port cook scene did not start");
+    SystemCookShape shape;
+    shape.systemLow = low;
+    shape.callScript = false;
+    shape.userPort = true;
+    shape.userArrayPort = true;
+    shape.userArrayType = type;
+    shape.userArrayValue = valueType;
+    shape.userCurvePort = curve;
+    shape.userArrayEmitterAdd = emitterAdd;
+    shape.userArrayUnused = unused;
+    shape.spawnCount = LoadArraySpawnCount;
+    scene.Build(shape);
+    scene.At<PlumeSystem>(scene.system).requireCurrentFrameData = true;
+    const ObjectHandle array = scene.NewInner<Port>(scene.system, LoadPortUserObjectName);
+    fill(scene.At<Port>(array));
+    // 객체 선언 차례(User.Px, User.Cv, User.Unused)대로 객체를 놓는다.
+    ObjectHandle targets[3] = {array, ObjectHandle(), ObjectHandle()};
+    usize count = 1;
+    if (curve) {
+        targets[count++] = scene.NewInner<CurvePort>(scene.system, LoadArrayCurveObjectName);
+    }
+
+    if (unused) {
+        targets[count++] = scene.NewInner<Port>(scene.system, LoadArrayUnusedObjectName);
+    }
+
+    scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& value) noexcept {
+        return scene.Objects()
+            .AssignReferences(scene.Access(), scene.system, value.userParameterObjects,
+                              Span<const ObjectHandle>(targets, count))
+            .IsOk();
+    });
+    const PackageWriteOptions cooked = CookedOptions();
+    scene.profileSettings = cooked.profileSettings;
+    scene.cookerVersion = cooked.cookerVersion;
+    SystemCookOut out(scene.env.allocator);
+    SystemCookOpener opener;
+    Need(static_cast<bool>(scene.Cook(out, &opener)), "array port system cook failed");
+    Array<uint8> bytes(allocator);
+    Need(bytes.TryAppend(out.sink.Bytes()).IsOk(), "copy failed");
+    return bytes;
+}
+
+// Float 배열 기본 객체 값(LoadArrayDefaults)이다.
+inline void FillFloatDefaults(FloatArrayPort& port) noexcept {
+    for (const float value : LoadArrayDefaults) {
+        Need(port.values.TryPushBack(value).IsOk(), "array port default value failed");
+    }
+}
+
+// 쿠킹 시스템 매니페스트·로더·AssetManager·World다. 파괴 순서: World(loader가 항목을 놓는다) →
+// AssetManager Shutdown → AssetManager.
+struct CookLoadRig {
+    CookLoadRig() noexcept
+        : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
+          files(allocator), paths(allocator), io(allocator), worker(allocator) {
+        ready = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk() &&
+                RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
+        auto token = RegisterNativeClass<CookLoadActor>(types);
+        ready = ready && token.IsOk();
+        if (token) {
+            actorToken = token.Value();
+            registeredToken = true;
+        }
+
+        subsystemTypes[0] = ComponentAssetLoader::Type();
+        subsystemTypes[1] = PlumeWorldSubsystem::Type();
+    }
+
+    ~CookLoadRig() noexcept {
+        if (world) {
+            CHECK(world->Shutdown());
+            world.Reset();
+        }
+
+        if (manager) {
+            CHECK(manager->Shutdown());
+        }
+
+        manager.Reset();
+        if (registeredToken) {
+            CHECK(types.Unregister(actorToken).IsOk());
+        }
+
+        CHECK(modules.Unregister());
+    }
+
+    // 쿠킹 패키지 file을 매니페스트·IO 목록에 더한다(id 오름차순으로 부른다).
+    bool AddFile(uint64 low, Array<uint8> file) noexcept {
+        auto added = manifest.entries.TryEmplaceBack(allocator);
+        if (file.IsEmpty() || !added || !FillLoaderEntry(allocator, *added.Value(), file, low)) {
+            return false;
+        }
+
+        StringBuilder<128> path(allocator);
+        String copy(allocator);
+        // 경로는 실제 에셋 id로 만든다(LoaderPackagePath는 FixedId를 쓴다).
+        return path.TryAppend(LoadCookedRoot).IsOk() && path.TryAppendAscii('/').IsOk() &&
+               AppendCookedPackagePath(path, added.Value()->asset, added.Value()->packageHash)
+                   .IsOk() &&
+               copy.TryAssign(path.View()).IsOk() && paths.TryPushBack(Move(copy)).IsOk() &&
+               files.TryPushBack(Move(file)).IsOk();
+    }
+
+    // 정상 시스템과 손상 시스템을 쓰고 AssetManager를 시작한다. ports면 포트 시스템도 쓰고
+    // (9.10.7절 시험), tickPorts면 Tick 포트 시스템 둘을, arrayPorts면 배열 포트 시스템 둘을 쓴다
+    // (9.13.9절 시험).
+    bool StartAssets(bool ports = false, bool tickPorts = false, bool arrayPorts = false) noexcept {
+        if (!ready ||
+            !AddFile(SystemCookSystemLow,
+                     LoadCookedSystem(allocator, SystemCookSystemLow, false)) ||
+            !AddFile(LoadCorruptLow, LoadCookedSystem(allocator, LoadCorruptLow, true)) ||
+            !AddFile(LoadObjectLow, LoadCookedSystem(allocator, LoadObjectLow, false, true))) {
+            return false;
+        }
+
+        auto scale = [](float value) noexcept {
+            return [value](PlumeFixturePort& port) noexcept { port.scale = value; };
+        };
+        auto tickFirst = [](uint32 first) noexcept {
+            return [first](PlumeFixtureTickPort& port) noexcept {
+                port.tickFirst = static_cast<int32>(first);
+                port.tickLast = LoadTickNoLast;
+            };
+        };
+        if (ports && !AddFile(LoadPortLow, LoadCookedUserPortSystem<PlumeFixturePort>(
+                                               allocator, LoadPortLow, false, true,
+                                               scale(LoadPortDefaultScale)))) {
+            return false;
+        }
+
+        if (tickPorts &&
+            (!AddFile(LoadTickPortLow, LoadCookedUserPortSystem<PlumeFixtureTickPort>(
+                                           allocator, LoadTickPortLow, true, true,
+                                           tickFirst(PlumeLateUpdatePhase))) ||
+             !AddFile(LoadTickFramelessLow, LoadCookedUserPortSystem<PlumeFixtureTickPort>(
+                                                allocator, LoadTickFramelessLow, true, false,
+                                                tickFirst(PlumeLateUpdatePhase))))) {
+            return false;
+        }
+
+        auto empty = [](auto&) noexcept {};
+        if (arrayPorts &&
+            (!AddFile(LoadArrayPortLow, LoadCookedArrayPortSystem<FloatArrayPort>(
+                                            allocator, LoadArrayPortLow, "FloatArrayPort", "float",
+                                            false, FillFloatDefaults, false, true)) ||
+             !AddFile(LoadArrayCurveLow, LoadCookedArrayPortSystem<FloatArrayPort>(
+                                             allocator, LoadArrayCurveLow, "FloatArrayPort",
+                                             "float", true, FillFloatDefaults)) ||
+             !AddFile(LoadArrayPositionLow, LoadCookedArrayPortSystem<PositionArrayPort>(
+                                                allocator, LoadArrayPositionLow,
+                                                "PositionArrayPort", "position", false, empty)) ||
+             !AddFile(LoadArrayMatrixLow, LoadCookedArrayPortSystem<MatrixArrayPort>(
+                                              allocator, LoadArrayMatrixLow, "MatrixArrayPort",
+                                              "matrix", false, empty)) ||
+             !AddFile(LoadArrayWriteLow, LoadCookedArrayPortSystem<FloatArrayPort>(
+                                             allocator, LoadArrayWriteLow, "FloatArrayPort",
+                                             "float", false, FillFloatDefaults, true)))) {
+            return false;
+        }
+
+        FillManifestHeader(manifest);
+        if (!ValidateCookedManifest(manifest, allocator)) {
+            return false;
+        }
+
+        for (usize index = 0; index < files.Size(); ++index) {
+            if (!io.Add(paths[index].View(), files[index].View())) {
+                return false;
+            }
+        }
+
+        AssetManagerConfig config;
+        config.loader.allocator = &allocator;
+        config.loader.types = &types;
+        config.loader.manifest = &manifest;
+        config.loader.cookedRoot = LoadCookedRoot;
+        config.loader.runtimeProfile = LoadProfile;
+        config.loader.io = &io;
+        config.loader.worker = &worker;
+        config.registryContext = ContextId{LoadManagerContextHigh, 1};
+        config.registryOptions.names = &names;
+        auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
+        if (!made) {
+            return false;
+        }
+
+        manager = Move(made.Value());
+        return manager->Initialize().IsOk();
+    }
+
+    // World를 만들고 시작한다. 편집 World(kind Editor)는 BeginPlay하지 않는다(배열 포트 설정 거절
+    // 시험 — 9.13.6절).
+    bool StartWorld(WorldKind kind = WorldKind::Game) noexcept {
+        WorldDesc desc;
+        desc.name = "PlumeCookLoads";
+        desc.context = {0x504c4c4f4144ull, 1};
+        desc.timeStep = {LoadFrameSeconds, 0.25, 8};
+        desc.kind = kind;
+        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
+        // override 이름은 World name pool 이름이다(객체 override 시험).
+        desc.objects.names = &names;
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (!created) {
+            return false;
+        }
+
+        world = Move(created.Value());
+        return world->Initialize().IsOk() &&
+               world->GetSubsystem<ComponentAssetLoader>()->BindManager(*manager).IsOk() &&
+               (kind == WorldKind::Editor || world->BeginPlay().IsOk());
+    }
+
+    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
+    bool Settle() noexcept {
+        constexpr uint32 SettleRounds = 1000;
+        for (uint32 round = 0; round < SettleRounds; ++round) {
+            io.Complete();
+            worker.RunAll();
+            if (!manager->Pump()) {
+                return false;
+            }
+
+            AssetManagerSnapshot snapshot(allocator);
+            if (!manager->Describe(snapshot)) {
+                return false;
+            }
+
+            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
+                io.active == 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 지연 Spawn한 actor에 효과 컴포넌트를 붙여 시스템(id와 하위 객체 경로)을 정하고
+    // FinishSpawning한다(등록이 요청한다).
+    ObjectHandle Spawn(AssetId system, StringView objectPath = StringView()) noexcept {
+        return SpawnWith(system, objectPath, [](EffectComponent&) noexcept {});
+    }
+
+    // Spawn과 같고 등록 전(FinishSpawning 앞)에 before(효과)를 부른다.
+    template <class Before>
+    ObjectHandle SpawnWith(AssetId system, StringView objectPath, Before&& before) noexcept {
+        auto spawned = world->SpawnActorDeferred<CookLoadActor>();
+        Need(static_cast<bool>(spawned), "actor was not spawned");
+        auto added = world->AddComponent<EffectComponent>(spawned.Value());
+        Need(static_cast<bool>(added), "effect component was not added");
+        bool set = false;
+        Need(world->With<EffectComponent>(added.Value(),
+                                          [&](EffectComponent& effect) noexcept {
+                                              SoftObjectRef<PlumeSystem> reference(allocator);
+                                              set =
+                                                  reference.TryAssign(system, objectPath).IsOk() &&
+                                                  effect.SetSystem(reference).IsOk();
+                                              before(effect);
+                                              return Result<void>::Success();
+                                          })
+                     .IsOk() &&
+                 set,
+             "system was not set");
+        Need(world->FinishSpawning(spawned.Value()).IsOk(), "actor did not finish spawning");
+        return added.Value();
+    }
+
+    template <class Function>
+    void On(ObjectHandle component, Function&& function) noexcept {
+        Need(world
+                 ->With<EffectComponent>(component,
+                                         [&](EffectComponent& effect) noexcept {
+                                             function(effect);
+                                             return Result<void>::Success();
+                                         })
+                 .IsOk(),
+             "effect component was not reached");
+    }
+
+    // 효과 컴포넌트의 리플렉션 배열 원소를 지운다(Details·undo와 같은 길 — Apply가 다시 맞춘다).
+    Result<void> RemovePath(ObjectHandle component, const char* text) noexcept {
+        auto lease = types.Acquire(ObjectTypeIdOf<EffectComponent>());
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        PropertyPathBuffer path;
+        if (auto parsed = ParsePropertyPath(lease.Value(), text, path); !parsed) {
+            return parsed;
+        }
+
+        return PathRemoveElement(world->Objects(), world->Access(), component, path.View());
+    }
+
+    // World Registry 포트 객체(override 사본)를 Port&로 고친다.
+    template <class Port, class Function>
+    void EditPort(ObjectHandle port, Function&& function) noexcept {
+        Need(world
+                 ->With<Port>(port,
+                              [&](Port& value) noexcept {
+                                  function(value);
+                                  return Result<void>::Success();
+                              })
+                 .IsOk(),
+             "port object was not reached");
+    }
+
+    bool IsActive(ObjectHandle component) noexcept {
+        bool active = false;
+        On(component, [&](EffectComponent& effect) noexcept {
+            active = effect.IsActive() && !effect.Effect().IsNull();
+        });
+        return active;
+    }
+
+    const PlumeSystemRuntimeData* DataOf(ObjectHandle component) noexcept {
+        const PlumeSystemRuntimeData* data = nullptr;
+        On(component, [&](EffectComponent& effect) noexcept { data = effect.SystemData().Get(); });
+        return data;
+    }
+
+    bool Tick() noexcept {
+        return world->Tick(LoadFrameSeconds).IsOk();
+    }
+
+    ComponentAssetLoader& Loader() noexcept {
+        return *world->GetSubsystem<ComponentAssetLoader>();
+    }
+
+    // id 패키지 파일의 IO 완료 오류를 둔다.
+    bool FailIo(uint64 low, ErrorCode error) noexcept {
+        for (usize index = 0; index < manifest.entries.Size(); ++index) {
+            if (manifest.entries[index].asset == SystemCookId(low)) {
+                TestPackageIo::File* file = io.FindFile(paths[index].View());
+                if (file == nullptr) {
+                    return false;
+                }
+
+                file->completeError = error;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    TypeRegistrationToken actorToken{};
+    bool registeredToken = false;
+    NamePool names;
+    CookedManifest manifest;
+    Array<Array<uint8>> files;
+    Array<String> paths;
+    TestPackageIo io;
+    TestLoaderWorker worker;
+    UniquePtr<AssetManager> manager;
+    WorldSubsystemType subsystemTypes[2];
+    UniquePtr<World> world;
+    bool ready = false;
+};
+
+// 슬롯 0 이미터 입자 중 float 속성 name이 value인 수다.
+inline int32 FloatRows(CookLoadRig& rig, ObjectHandle component, StringView name,
+                       float value) noexcept {
+    int32 count = 0;
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        const PlumeSystemInstance* instance = effect.Instance();
+        const PlumeSystemRuntimeData* data = effect.SystemData().Get();
+        if (instance == nullptr || data == nullptr) {
+            return;
+        }
+
+        const PlumeDataSetLayout& layout = data->compiled.emitters[0].particleLayout;
+        auto found = layout.FindVariable(name);
+        const ParticleBuffer* buffer = instance->Emitter(0).Particles().CurrentData();
+        if (!found || buffer == nullptr) {
+            return;
+        }
+
+        const float* column = buffer->FloatComponent(layout.Variable(found.Value()).floatStart);
+        for (int32 row = 0; row < instance->Emitter(0).NumParticles(); ++row) {
+            count += column[row] == value ? 1 : 0;
+        }
+    });
+    return count;
+}
+
+// 슬롯 0 이미터 입자 중 int 속성 name이 value인 수다.
+inline int32 IntRows(CookLoadRig& rig, ObjectHandle component, StringView name,
+                     int32 value) noexcept {
+    int32 count = 0;
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        const PlumeSystemInstance* instance = effect.Instance();
+        const PlumeSystemRuntimeData* data = effect.SystemData().Get();
+        if (instance == nullptr || data == nullptr) {
+            return;
+        }
+
+        const PlumeDataSetLayout& layout = data->compiled.emitters[0].particleLayout;
+        auto found = layout.FindVariable(name);
+        const ParticleBuffer* buffer = instance->Emitter(0).Particles().CurrentData();
+        if (!found || buffer == nullptr) {
+            return;
+        }
+
+        const int32* column = buffer->Int32Component(layout.Variable(found.Value()).int32Start);
+        for (int32 row = 0; row < instance->Emitter(0).NumParticles(); ++row) {
+            count += column[row] == value ? 1 : 0;
+        }
+    });
+    return count;
+}
+
+} // namespace rocks::plume_system_cook_load_test
+
+#endif

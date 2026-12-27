@@ -51,6 +51,8 @@ namespace rocks {
 // 해석기 판(PlumeResolvedScript::version — 빈 판은 ScriptNotFound), 메시지 code 열 더함.
 // 21: 포트 근원 풀이(09.9절 PU8c1 — 원소 source·시스템 portSources, 인스턴스 스크립트의 인스턴스
 // 이름 포트 읽기가 Parameter 원소, 메시지 code 셋 더함).
-inline constexpr uint32 PlumeCompilerVersion = 21;
+// 22: 포트 class 선언 제한(09.14절 PU8f3 — classFlags의 User 선언·System 이름공간 오류, 메시지
+// code 둘 더함).
+inline constexpr uint32 PlumeCompilerVersion = 22;
 
 } // namespace rocks

@@ -22,6 +22,8 @@
 #include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/PlumePortTickGroups.h>
 #include <Plume/PlumeResetMode.h>
+#include <Plume/PlumeUserPortChange.h>
+#include <Plume/PlumeUserPortView.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeSystemSimSettings.h>
@@ -321,8 +323,23 @@ private:
     static ErrorCode CallInstancePort(const PlumeVmExternalContext& context) noexcept;
     // PlumeSystemInstance::SetUserPorts·PortTickGroups의 본체다(instance.batch_가 부른다).
     Result<void> SetInstanceUserPorts(PlumeSystemInstance& instance,
-                                      Span<const PlumePortRuntime* const> userPorts) noexcept;
+                                      Span<const PlumePortRuntime* const> userPorts,
+                                      PlumeUserPortChange change) noexcept;
+    // ValuesOnly 판정이다(9.13.5절): 바뀐 User 근원(userPorts_와 초기화 기록이 다른 자리)이 없으면
+    // None, 모두 RefreshInPlace면 InPlace, 아니면 Replace.
+    enum class UserPortRefresh : uint8 {
+        None,
+        InPlace,
+        Replace
+    };
+    UserPortRefresh PlanUserPortRefresh(const PlumeSystemInstance& instance) const noexcept;
+    // 바뀐 User 근원만 기록 객체로 해제하고 기록을 새 객체로 바꿔 다시 초기화한 뒤 결합을 다시
+    // 만든다. 실패면 거짓이다(부르는 쪽이 FinishPortFailure).
+    bool RefreshUserPortsInPlace(PlumeSystemInstance& instance) noexcept;
     PlumePortTickGroups InstancePortTickGroups(const PlumeSystemInstance& instance) const noexcept;
+    // PlumeSystemInstance::UserPortData의 본체다.
+    Result<PlumeUserPortView> InstanceUserPortData(const PlumeSystemInstance& instance,
+                                                   uint32 userIndex) const noexcept;
     // 포트 실패로 인스턴스를 끝낸다(목록에서 빼고 FinishInstance(external 참)). 행 지우기가
     // 실패하면 묶음이 꺼지고 거짓이다.
     bool FinishPortFailure(PlumeSystemInstance& instance) noexcept;

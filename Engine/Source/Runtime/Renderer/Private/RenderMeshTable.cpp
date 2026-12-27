@@ -19,6 +19,61 @@ bool IsNonNegativeVector(const Vec3d& value) noexcept {
     return value.x >= 0.0 && value.y >= 0.0 && value.z >= 0.0;
 }
 
+void ClearMeshLists(RenderMesh& mesh) noexcept {
+    mesh.streams.Clear();
+    mesh.sections.Clear();
+    mesh.clusters.Clear();
+    mesh.firstClusters.Clear();
+    mesh.clusterGroups.Clear();
+    mesh.firstClusterGroups.Clear();
+    mesh.clothSections.Clear();
+}
+
+// desc의 묶음을 복사하고 section 첫 번호와 묶음 무리 상자를 만든다.
+Result<void> CopyClusters(const RenderMeshDesc& desc, RenderMesh& mesh) noexcept {
+    if (desc.clusters.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const usize groups = desc.clusters.Size() / RenderMeshClustersPerGroup + desc.sections.Size();
+    if (auto copied = mesh.clusters.TryAppend(desc.clusters); !copied) {
+        return copied;
+    }
+
+    if (auto reserved = mesh.firstClusters.TryReserve(desc.sections.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = mesh.firstClusterGroups.TryReserve(desc.sections.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = mesh.clusterGroups.TryReserve(groups); !reserved) {
+        return reserved;
+    }
+
+    uint32 first = 0;
+    for (const RenderMeshSection& section : desc.sections) {
+        (void)mesh.firstClusters.TryPushBack(first);
+        (void)mesh.firstClusterGroups.TryPushBack(static_cast<uint32>(mesh.clusterGroups.Size()));
+        const uint32 count = RenderMeshClusterCount(section.indexCount / TriangleIndexCount);
+        RenderMeshCluster group;
+        for (uint32 index = 0; index < count; ++index) {
+            const RenderMeshCluster& cluster = desc.clusters[first + index];
+            const bool begins = index % RenderMeshClustersPerGroup == 0;
+            group.min = begins ? cluster.min : ComponentMin(group.min, cluster.min);
+            group.max = begins ? cluster.max : ComponentMax(group.max, cluster.max);
+            if (index + 1 == count || (index + 1) % RenderMeshClustersPerGroup == 0) {
+                (void)mesh.clusterGroups.TryPushBack(group);
+            }
+        }
+
+        first += count;
+    }
+
+    return Result<void>::Success();
+}
+
 // 천 섹션 목록 계약이다(38.5e절 RS12e).
 bool AreClothSectionsValid(const RenderMeshDesc& desc) noexcept {
     if (desc.clothSections.IsEmpty()) {
@@ -46,6 +101,31 @@ bool AreClothSectionsValid(const RenderMeshDesc& desc) noexcept {
             if (desc.clothSections[j].dataIndex == cloth.dataIndex) {
                 return false;
             }
+        }
+    }
+
+    return true;
+}
+
+// 삼각형 묶음 계약이다(36.7.2절 VC8b).
+bool AreClustersValid(const RenderMeshDesc& desc) noexcept {
+    if (desc.clusters.IsEmpty()) {
+        return true;
+    }
+
+    usize count = 0;
+    for (const RenderMeshSection& section : desc.sections) {
+        count += RenderMeshClusterCount(section.indexCount / TriangleIndexCount);
+    }
+
+    if (desc.boneCount != 0 || desc.clusters.Size() != count) {
+        return false;
+    }
+
+    for (const RenderMeshCluster& cluster : desc.clusters) {
+        if (!cluster.min.IsFinite() || !cluster.max.IsFinite() || cluster.min.x > cluster.max.x ||
+            cluster.min.y > cluster.max.y || cluster.min.z > cluster.max.z) {
+            return false;
         }
     }
 
@@ -142,6 +222,10 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
                desc.morphEntries.buffer.IsNull() ||
                desc.morphOffsets.offset % RenderMorphOffsetBytes != 0 ||
                desc.morphEntries.offset % RenderMorphEntryBytes != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!AreClustersValid(desc)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -262,24 +346,24 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     }
 
     RenderMesh& mesh = meshes_[index];
-    mesh.streams.Clear();
-    mesh.sections.Clear();
-    mesh.clothSections.Clear();
+    ClearMeshLists(mesh);
     if (auto copied = mesh.streams.TryAppend(desc.streams); !copied) {
-        mesh.streams.Clear();
+        ClearMeshLists(mesh);
         return copied;
     }
 
     if (auto copied = mesh.sections.TryAppend(desc.sections); !copied) {
-        mesh.streams.Clear();
-        mesh.sections.Clear();
+        ClearMeshLists(mesh);
+        return copied;
+    }
+
+    if (auto copied = CopyClusters(desc, mesh); !copied) {
+        ClearMeshLists(mesh);
         return copied;
     }
 
     if (auto copied = mesh.clothSections.TryAppend(desc.clothSections); !copied) {
-        mesh.streams.Clear();
-        mesh.sections.Clear();
-        mesh.clothSections.Clear();
+        ClearMeshLists(mesh);
         return copied;
     }
 
@@ -311,9 +395,7 @@ Result<void> RenderMeshTable::Remove(RenderMeshId id) noexcept {
     }
 
     alive_[index] = false;
-    meshes_[index].streams.Clear();
-    meshes_[index].sections.Clear();
-    meshes_[index].clothSections.Clear();
+    ClearMeshLists(meshes_[index]);
     --liveCount_;
     return Result<void>::Success();
 }

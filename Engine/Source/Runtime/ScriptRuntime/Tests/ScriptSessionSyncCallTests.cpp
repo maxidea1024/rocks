@@ -34,6 +34,8 @@ constexpr StringView Program = R"(open class Watcher : Actor {
     var Mark: int32 = 0;
     var Enables: int32 = 0;
 
+    event Pulsed(amount: int32);
+
     on Source.Scored(amount: int32) { Order = Order * 10 + amount; }
 
     on Enable() {
@@ -108,6 +110,17 @@ constexpr StringView Program = R"(open class Watcher : Actor {
 
     async fn Later() { await NextTick(); }
 
+    fn Flood() {
+        for (_ in 0..<1000) {
+            emit Pulsed(1);
+        }
+    }
+
+    fn Detach(): int32 {
+        Launch(Later());
+        return 3;
+    }
+
     async fn Waits() {
         await NextTick();
         if (let s = Source) {
@@ -138,6 +151,9 @@ constexpr uint32 ShortDepth = 4;
 constexpr uint32 HopGuard = 64; // host가 더 들어가지 않는 Hop 수(검사가 빠져도 스택이 넘치지 않게)
 constexpr uint64 KeeperA = 1002;
 constexpr double FrameDelta = 1.0 / 60.0;
+constexpr uint32 FloodEvents = 1000; // Watcher.Flood 한 번이 내는 이벤트 수
+// 단계 하나의 전달 예산을 넘기는 Flood 호출 수다.
+constexpr uint32 FloodCalls = VmSession::MaxDeliveriesPerPhase / FloodEvents + 2;
 const VmEventKey ScoredKey{StringView(), "engine/scored"};
 
 template <class T>
@@ -740,6 +756,79 @@ TEST(ScriptSessionSync_EnableChainStopsOnIsolation) {
         CHECK(scene.Scalar(k.Value(), "Enables") == 1); // 파생 hook은 돌지 않았다
         CHECK(scene.host.liveConnections <= disabledConnections);
         CHECK(scene.host.liveConnections == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 시계가 멈춘 session(ScriptRuntime 55장): `await`와 `Launch`는 그 자리에서 ClockStopped fault이고
+// 정지한 실행이 남지 않는다. fault는 격리에 세지 않는다. 시계를 다시 켜면 둘 다 받는다.
+TEST(ScriptSessionSync_ClockStoppedRefusesWaits) {
+    SystemAllocator allocator;
+    {
+        Scene scene(allocator);
+        REQUIRE(scene.Build(allocator));
+        auto a = scene.Spawn(WatcherA);
+        REQUIRE(a);
+        scene.session.SetClockStopped(true);
+        for (uint32 round = 0; round < VmSession::IsolationFaults + 1; ++round) {
+            auto detached = scene.Sync(a.Value(), "Detach");
+            REQUIRE(detached);
+            CHECK(FaultedWith(detached.Value(), VmFaultKind::ClockStopped));
+        }
+
+        auto waits = scene.Run(a.Value(), "Later", "Next");
+        REQUIRE(waits);
+        CHECK(waits.Value().outcome == VmOutcome::Faulted);
+        CHECK(waits.Value().fault.kind == VmFaultKind::ClockStopped);
+        CHECK(scene.session.SuspendedCount() == 0);
+        CHECK(scene.session.StateOf(a.Value()) == VmSession::InstanceState::Normal);
+        CHECK(scene.session.Faults().Size() == 2);
+
+        scene.session.SetClockStopped(false);
+        auto detached = scene.Sync(a.Value(), "Detach");
+        REQUIRE(Outcome(detached, VmOutcome::Returned));
+        CHECK(detached.Value().values[0] == 3);
+        auto resumed = scene.Run(a.Value(), "Later", "Next");
+        REQUIRE(resumed);
+        CHECK(resumed.Value().outcome == VmOutcome::Suspended);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 단계를 여는 host가 없는 멈춘 session은 바깥 진입마다 전달 예산을 새로 센다: 한 단계 예산을 넘게
+// 내도 큐가 쌓이지 않는다. 시계가 도는 session은 다음 단계까지 이월하고, World를 놓으면 다음
+// World가 앞 World의 전달 수로 시작하지 않는다.
+TEST(ScriptSessionSync_ClockStoppedDeliversPerEntry) {
+    SystemAllocator allocator;
+    {
+        Scene scene(allocator);
+        REQUIRE(scene.Build(allocator));
+        auto a = scene.Spawn(WatcherA);
+        REQUIRE(a);
+        scene.session.SetClockStopped(true);
+        uint32 returned = 0;
+        for (uint32 call = 0; call < FloodCalls; ++call) {
+            returned += Outcome(scene.Sync(a.Value(), "Flood"), VmOutcome::Returned) ? 1 : 0;
+        }
+
+        CHECK(returned == FloodCalls);
+        CHECK(scene.session.QueuedCount() == 0);
+
+        scene.session.SetClockStopped(false);
+        for (uint32 call = 0; call < FloodCalls; ++call) {
+            static_cast<void>(scene.Sync(a.Value(), "Flood"));
+        }
+
+        CHECK(scene.session.QueuedCount() > 0);
+
+        REQUIRE(scene.session.ReleaseWorldState());
+        CHECK(scene.session.QueuedCount() == 0);
+        auto next = scene.Spawn(KeeperA);
+        REQUIRE(next);
+        CHECK(Outcome(scene.Sync(next.Value(), "Flood"), VmOutcome::Returned));
+        CHECK(scene.session.QueuedCount() == 0);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

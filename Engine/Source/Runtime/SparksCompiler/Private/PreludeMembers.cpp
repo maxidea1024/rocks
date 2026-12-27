@@ -209,6 +209,8 @@ constexpr PreludeMember Members[] = {
     {"InputAction", "Cancelled", F::Event, ""},
 
     {"Text", "Find", F::Static, "(key: string): Text?"},
+    {"Text", "ToUpper", F::Method, "(): Text"},
+    {"Text", "ToLower", F::Method, "(): Text"},
     {"CVars", "Find", F::Function, "<T>(name: string): CVarRef<T>?"},
     {"CVars", "Changed", F::Event, ""},
     {"CVarRef", "Value", F::Property, "T"},
