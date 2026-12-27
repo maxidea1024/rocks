@@ -73,10 +73,17 @@ Result<void> ObjectRegistry::SetRpcWorld(const ObjectAccessContext& access, RpcW
     return Result<void>::Success();
 }
 
-RpcRoute ObjectRegistry::RouteRpc(ObjectHandle object, uint32 rpc, RpcTarget target,
+RpcRoute ObjectRegistry::RouteRpc(ObjectHandle object, uint32 rpc, RpcTarget target, Guid function,
                                   StringView name) noexcept {
-    if (netRpcSink_ != nullptr) {
-        return netRpcSink_->Route(object, rpc);
+    if (NetRpcSink* const sink = netRpcSink_) {
+        const RpcRoute route = sink->Route(object, rpc);
+        // 갈래를 정하다가 접속이 끝나 sink가 떨어졌으면 인자를 받을 쪽이 없다.
+        if (route != RpcRoute::Remote || netRpcSink_ == sink) {
+            return route;
+        }
+
+        ReportDroppedRpc(function, name);
+        return RpcRoute::Dropped;
     }
 
     if (rpcWorldKind_ == RpcWorldKind::Standalone ||
@@ -84,18 +91,38 @@ RpcRoute ObjectRegistry::RouteRpc(ObjectHandle object, uint32 rpc, RpcTarget tar
         return RpcRoute::Local;
     }
 
-    // 접속하기 전이나 끝나는 동안의 호출은 흔하므로 모아서 알린다.
+    ReportDroppedRpc(function, name);
+    return RpcRoute::Dropped;
+}
+
+// 접속하기 전이나 끝나는 동안의 호출은 흔하므로 RPC마다 간격을 두고 알린다.
+void ObjectRegistry::ReportDroppedRpc(Guid function, StringView name) noexcept {
     ++droppedRpcs_;
     const uint64 now = platform::MonotonicNanoseconds();
-    if (rpcDropReportedNs_ == 0 || now - rpcDropReportedNs_ >= DropReportIntervalNs) {
-        Log::Warning(LogRpcSend,
-                     "{Rpc} was dropped: this world is not replicating ({Count} RPC calls dropped "
-                     "so far)",
-                     name, droppedRpcs_);
-        rpcDropReportedNs_ = now;
+    const auto isRecent = [now](const RpcDropReport& report) noexcept {
+        return report.reportedNs != 0 && now - report.reportedNs < DropReportIntervalNs;
+    };
+    RpcDropReport* place = nullptr;
+    for (RpcDropReport& report : rpcDropReports_) {
+        if (isRecent(report)) {
+            if (report.function == function) {
+                return;
+            }
+        } else if (place == nullptr) {
+            place = &report;
+        }
     }
 
-    return RpcRoute::Dropped;
+    // 간격 안에 알린 것이 이미 많으면 수만 센다.
+    if (place == nullptr) {
+        return;
+    }
+
+    *place = {function, now};
+    Log::Warning(LogRpcSend,
+                 "{Rpc} was dropped: this world is not replicating ({Count} RPC calls dropped so "
+                 "far)",
+                 name, droppedRpcs_);
 }
 
 namespace detail {
@@ -134,7 +161,7 @@ RpcSend::RpcSend(Object& object, Guid function, StringView name) noexcept
 
     rpc_ = number;
     call_.target = slot->type.NetRpcAt(number).net->target;
-    route_ = registry_->RouteRpc(object_, rpc_, call_.target, name);
+    route_ = registry_->RouteRpc(object_, rpc_, call_.target, function, name);
     if (route_ == RpcRoute::Local) {
         call_.registry = registry_;
         call_.object = object_;

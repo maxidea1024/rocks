@@ -18,7 +18,7 @@ internal static partial class ModuleMetaTests
         suite.Add("Meta.RpcAcrossModules", async () =>
         {
             using Layout layout = new(options, environment);
-            string[] lowerNames = [.. Enumerable.Range(0, MostRpcs - 1).Select(index => $"probe::Base::Call{index}"), "probe::Base::Turn"];
+            string[] lowerNames = [.. Enumerable.Range(0, MostRpcs - 2).Select(index => $"probe::Base::Call{index}"), "probe::Base::Turn"];
             layout.Write("Lower/Public/Lower/Parent.h",
                 "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\nnamespace probe {\n" +
                 "ROCKS_CLASS()\nclass ROCKS_LOWER_API Base : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n" + RpcLines("Base", "Call", MostRpcs - 2) +

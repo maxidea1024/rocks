@@ -44,6 +44,13 @@ public:
     }
     ROCKS_RPC_SENDER(SendFlash, RpcActor::Flash)
 
+    void OnDestroy(EndPlayReason) noexcept override {
+        if (usesOnDestroy) {
+            SendUse(lastAmount);
+        }
+    }
+
+    bool usesOnDestroy = false;
     uint32 uses = 0;
     uint32 tells = 0;
     uint32 flashes = 0;

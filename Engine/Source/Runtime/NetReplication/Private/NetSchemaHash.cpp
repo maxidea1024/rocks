@@ -132,6 +132,12 @@ ContentHash HashNetRpc(const NetRpcSchema& rpc) noexcept {
     writer.Id(rpc.function->id);
     writer.Integer(static_cast<uint8>(rpc.Net().target));
     writer.Integer(static_cast<uint8>(rpc.Net().reliable));
+    // 매개변수에는 안정 ID가 없다. 이름을 넣지 않으면 형식이 같은 둘의 순서를 바꾼 빌드가 그대로
+    // 붙어 값이 조용히 뒤바뀐다.
+    for (const ParameterSchema& parameter : rpc.function->parameters) {
+        writer.Text(StringView(parameter.name.Data(), parameter.name.Size()));
+    }
+
     writer.Hash(rpc.arguments->Hash());
     return writer.Finish();
 }

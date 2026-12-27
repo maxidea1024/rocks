@@ -38,6 +38,10 @@ public:
         ++routed;
         lastObject = object;
         lastRpc = rpc;
+        if (leaves != nullptr) {
+            CHECK(leaves->SetNetRpcSink(leaves->OwnerAccess(), nullptr));
+        }
+
         return route;
     }
 
@@ -67,6 +71,8 @@ public:
     }
 
     RpcRoute route = RpcRoute::Remote;
+    // null이 아니면 갈래를 정하는 동안 여기에서 떨어진다.
+    ObjectRegistry* leaves = nullptr;
     uint64 tick = 0;
     bool readsText = false;
     uint32 routed = 0;
@@ -89,7 +95,9 @@ struct Scene {
         REQUIRE(GeneratedType<ReplicatedStance>::Register(types));
         REQUIRE(GeneratedType<ReplicatedHit>::Register(types));
         REQUIRE(GeneratedType<RpcModel>::Register(types));
-        REQUIRE(GeneratedType<RpcModelChild>::Register(types));
+        auto child = GeneratedType<RpcModelChild>::Register(types);
+        REQUIRE(child);
+        childToken = child.Value();
         root = Make<RpcModelChild>();
         model = &Get(root);
     }
@@ -155,6 +163,7 @@ struct Scene {
     ObjectAccessContext access = registry.OwnerAccess();
     RootRef<RpcModelChild> root;
     RpcModelChild* model = nullptr;
+    TypeRegistrationToken childToken{};
 };
 
 // 본문 안에서 본 문맥이다.
@@ -350,6 +359,114 @@ TEST(NetRpc_SinksAttachOneAtATime) {
     CHECK(scene.registry.SetNetRpcSink(scene.access, nullptr));
 }
 
+// 접속을 끝내는 일은 갈래를 정하는 동안에도, 본문 안에서도 일어난다.
+TEST(NetRpc_SinksMayLeaveDuringACall) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    scene.Attach();
+    scene.sink.leaves = &scene.registry;
+    // 인자를 받을 쪽이 없어졌으므로 버리고 센다. 문자열을 옮기지도 않는다.
+    scene.model->SendShowText("words", scene.model->title);
+    CHECK((scene.sink.routed == 1 && scene.sink.submitted == 0 && scene.sink.failed == 0));
+    CHECK((scene.registry.DroppedRpcs() == 1 && scene.model->calls == 0));
+    {
+        // 묻지 않은 sink가 인자를 받지 않는다.
+        RecordingSink other(allocator);
+        struct Swap final : NetRpcSink {
+            RpcRoute Route(ObjectHandle, uint32) noexcept override {
+                ObjectRegistry& owner = *registry;
+                CHECK(owner.SetNetRpcSink(owner.OwnerAccess(), nullptr));
+                CHECK(owner.SetNetRpcSink(owner.OwnerAccess(), next));
+                return RpcRoute::Remote;
+            }
+
+            void Submit(ObjectHandle, uint32, Span<const void* const>) noexcept override {
+                CHECK(false);
+            }
+
+            void Fail(ObjectHandle, uint32, ErrorCode) noexcept override {
+                CHECK(false);
+            }
+
+            uint64 ServerTick() const noexcept override {
+                return 0;
+            }
+
+            ObjectRegistry* registry = nullptr;
+            NetRpcSink* next = nullptr;
+        } swap;
+        swap.registry = &scene.registry;
+        swap.next = &other;
+        CHECK(scene.registry.SetNetRpcSink(scene.access, &swap));
+        scene.model->SendBoost();
+        CHECK((other.routed == 0 && other.submitted == 0 && scene.registry.DroppedRpcs() == 2));
+        CHECK(scene.registry.SetNetRpcSink(scene.access, nullptr));
+    }
+
+    // 로컬로 정한 뒤에 떨어지면 본문은 그대로 돈다. tick을 물을 곳만 없다.
+    SeenCall seen;
+    scene.model->hook = &SeenCall::Hook;
+    scene.model->hookUser = &seen;
+    scene.Attach();
+    scene.sink.leaves = &scene.registry;
+    scene.sink.route = RpcRoute::Local;
+    scene.sink.tick = 5;
+    scene.model->SendBoost();
+    CHECK((seen.found && seen.call.serverTick == 0 && scene.registry.DroppedRpcs() == 2));
+    // 본문이 떼어 낸다.
+    scene.sink.leaves = nullptr;
+    scene.Attach();
+    scene.model->hookUser = &scene;
+    scene.model->hook = [](RpcModel&, void* user) noexcept {
+        auto& state = *static_cast<Scene*>(user);
+        CHECK(state.registry.SetNetRpcSink(state.access, nullptr));
+    };
+    const uint32 before = scene.model->calls;
+    scene.model->SendRequestAim(Vec3(1.0F, 0.0F, 0.0F), 1);
+    CHECK((scene.model->calls == before + 1 && detail::RpcScope::Current() == nullptr));
+}
+
+// 핫 리로드가 번호를 바꾸면 살아 있는 객체의 보내는 함수도 새 번호로 묻는다. 없앤 RPC는 버린다.
+TEST(NetRpc_SendersFollowTheRevisionOfTheObject) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    scene.Attach();
+    scene.model->SendBoost();
+    CHECK((scene.sink.lastRpc == 3 && scene.sink.submitted == 1));
+    const auto replace = [&](Span<const FunctionSchema> functions,
+                             Span<const RuntimeFunctionOps> functionOps) noexcept {
+        TypeSchema schema = GeneratedType<RpcModelChild>::Schema();
+        RuntimeTypeOps ops = GeneratedType<RpcModelChild>::Ops();
+        schema.functions = functions;
+        ops.functions = functionOps;
+        auto token = scene.types.RegisterRevision(scene.childToken, schema, Move(ops));
+        REQUIRE(token);
+        scene.childToken = token.Value();
+        auto next = scene.types.Acquire(TypeIdOf<RpcModelChild>());
+        REQUIRE(next);
+        REQUIRE(scene.registry.ReplaceRevision(scene.access, scene.root.Handle(), next.Value()));
+    };
+    FunctionSchema functions[2] = {GeneratedType<RpcModelChild>::Schema().functions[0],
+                                   GeneratedType<RpcModelChild>::Schema().functions[0]};
+    RuntimeFunctionOps functionOps[2] = {GeneratedType<RpcModelChild>::Ops().functions[0],
+                                         GeneratedType<RpcModelChild>::Ops().functions[0]};
+    static constexpr char Added[] = "Added";
+    functions[0].id = Guid{0x5250430000000001ull, 9};
+    functions[0].name = Span<const char>(Added, sizeof(Added) - 1);
+    functionOps[0].functionId = functions[0].id;
+    replace(functions, functionOps);
+    scene.model->SendBoost();
+    CHECK((scene.sink.lastRpc == 4 && scene.sink.submitted == 2));
+
+    replace(Span<const FunctionSchema>(functions, 1),
+            Span<const RuntimeFunctionOps>(functionOps, 1));
+    scene.model->SendBoost();
+    CHECK((scene.sink.routed == 2 && scene.sink.submitted == 2 && scene.model->calls == 0));
+    // 기반의 것은 그대로다.
+    scene.model->SendRequestAim(Vec3(1.0F, 0.0F, 0.0F), 1);
+    CHECK((scene.sink.lastRpc == 0 && scene.sink.submitted == 3));
+}
+
 // 로컬로 도는 본문은 자기 호출의 문맥을 본다.
 TEST(NetRpc_LocalBodiesRunInsideTheirContext) {
     SystemAllocator allocator;
@@ -537,6 +654,9 @@ TEST(NetRpc_RegistrationRejectsBrokenTables) {
             RuntimeFunctionOps&) noexcept {
              function.flags = static_cast<uint32>(FunctionFlags::Const);
          }},
+        {"specifiers on the result",
+         [](FunctionSchema& function, FunctionNetMeta&, FieldNetMeta& parameter,
+            RuntimeFunctionOps&) noexcept { function.result.net = &parameter; }},
         {"replicated parameter", [](FunctionSchema&, FunctionNetMeta&, FieldNetMeta& parameter,
                                     RuntimeFunctionOps&) noexcept { parameter.predicted = true; }},
         {"broken parameter", [](FunctionSchema&, FunctionNetMeta&, FieldNetMeta& parameter,

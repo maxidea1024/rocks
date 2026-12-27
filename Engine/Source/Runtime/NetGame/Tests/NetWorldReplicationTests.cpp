@@ -1,11 +1,12 @@
+#include "NetHostTextTestSupport.h"
 #include "NetWorldReplicationTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <NetReplication/NetServerLevels.h>
 #include <Object/ConstructionContext.h>
-#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
+#include <ReflectionTestFixtures/RpcFixture.generated.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -33,6 +34,16 @@ public:
     explicit LateClassActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
 };
+
+template <class T>
+Result<bool> AddStruct(ModuleRegistration& modules) noexcept {
+    return modules.RegisterStructIfAbsent(GeneratedType<T>::Schema(), GeneratedType<T>::Ops());
+}
+
+template <class T>
+Result<bool> AddClass(ModuleRegistration& modules) noexcept {
+    return modules.RegisterIfAbsent(GeneratedType<T>::Schema(), GeneratedType<T>::Ops());
+}
 
 // 복제하지 않는 까닭의 글이 expected를 담는지다.
 bool IsWhy(ServerWorld& server, ObjectHandle actor, StringView expected) noexcept {
@@ -156,13 +167,18 @@ TEST(NetWorldReplication_EndingActorsAreNotRegisteredAgain) {
     CHECK(server.replication->Owners().Count() == 1);
 }
 
-// 표를 만든 뒤에 등록된 타입과 복제할 수 없는 타입이다.
+// 표를 만든 뒤에 등록된 타입이다.
 TEST(NetWorldReplication_TypesOutsideTheTableAreReportedOnce) {
     ServerWorld server;
     GameLogCounter logs(server.allocator);
     const ObjectHandle actor = server.Spawn(ObjectTypeIdOf<Actor>(), true);
     server.Frame();
-    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(server.modules));
+    using reflection_fixture::ReplicatedStance;
+    REQUIRE(
+        server.modules.RegisterEnumIfAbsent(GeneratedType<ReplicatedStance>::Schema(),
+                                            RuntimeEnumOps{NativeTypeKey<ReplicatedStance>(), {}}));
+    REQUIRE(AddStruct<reflection_fixture::ReplicatedHit>(server.modules));
+    REQUIRE(AddClass<reflection_fixture::ReplicatedModel>(server.modules));
     const TypeId late = ObjectTypeIdOf<reflection_fixture::ReplicatedModel>();
     CHECK(!server.replication->Types().Contains(late));
     World& world = *server.world;
@@ -177,16 +193,31 @@ TEST(NetWorldReplication_TypesOutsideTheTableAreReportedOnce) {
     }
 
     CHECK(server.Has(actor) && world.WantsActorReplication(actor));
-    // 다시 열면 표에 있다. 만들 수 없는 것만 빠지고 나머지는 그대로다.
+    // 다시 열면 표에 있다.
     server.replication.Reset();
     REQUIRE(server.Open());
     server.Send();
     const NetReplicatedTypes& types = server.replication->Types();
     CHECK(types.Contains(late) && server.Has(items[0].Handle()) && server.Has(items[1].Handle()));
-    CHECK(!types.Contains(ObjectTypeIdOf<reflection_fixture::ReplicatedSwitch>()));
     CHECK(types.Contains(ObjectTypeIdOf<Actor>()) && logs.errors == 1);
     items[0] = {};
     items[1] = {};
+}
+
+// 복제할 수 없는 클래스를 빼고 열면 두 쪽이 똑같이 빼므로 아무도 모른다. 열지 않고, 고칠 것을 모두
+// 알린다.
+TEST(NetWorldReplication_RefusesToOpenWithTypesItCannotSend) {
+    ServerWorld server;
+    GameLogCounter logs(server.allocator);
+    server.replication.Reset();
+    // 필드의 struct에 bit 멤버가 있다.
+    REQUIRE(AddStruct<reflection_fixture::ReplicatedBits>(server.modules));
+    REQUIRE(AddClass<reflection_fixture::ReplicatedSwitch>(server.modules));
+    CHECK((!server.Open() && logs.replicationErrors == 1));
+    CHECK(Has(StringView(logs.last), "ReplicatedSwitch cannot be replicated"));
+    // 필드는 보낼 수 있지만 RPC의 인자인 struct가 등록되지 않았다. 처음 만난 것에서 멈추지 않는다.
+    REQUIRE(AddClass<reflection_fixture::RpcModel>(server.modules));
+    CHECK((!server.Open() && logs.replicationErrors == 3 && !server.replication));
 }
 
 TEST(NetWorldReplication_BasePartsFollowTheClass) {

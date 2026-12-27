@@ -1471,7 +1471,9 @@ private:
     void NetReclaimed(ReclaimWork& work) noexcept;
     // 보내는 함수 하나의 갈래다(ObjectRegistryNetRpc.cpp). 받는 쪽이 없어 버리면 세고 알린다.
     // name은 진단에 쓴다.
-    RpcRoute RouteRpc(ObjectHandle object, uint32 rpc, RpcTarget target, StringView name) noexcept;
+    RpcRoute RouteRpc(ObjectHandle object, uint32 rpc, RpcTarget target, Guid function,
+                      StringView name) noexcept;
+    void ReportDroppedRpc(Guid function, StringView name) noexcept;
     void DetachNetRpcSink() noexcept;
     // 쓰기 경로의 통지(CN1b — CN-D10). NotifyWatched는 객체에 통지 상태가 있는지(구독자 있음 — 소유
     // 스레드, 접근 검사를 마친 쓰기 경로만)다. NotifyMember는 Registry 참조·컨테이너 API가 성공한
@@ -1978,7 +1980,15 @@ private:
     NetRpcSink* netRpcSink_ = nullptr;
     void* rpcWorld_ = nullptr;
     uint64 droppedRpcs_ = 0;
-    uint64 rpcDropReportedNs_ = 0;
+    // 알린 지 얼마 안 된 RPC다. 이름은 생성 코드의 글자라 모듈과 함께 내려갈 수 있으므로 ID로
+    // 가른다.
+    struct RpcDropReport {
+        Guid function;
+        uint64 reportedNs = 0;
+    };
+
+    static constexpr usize MaxRpcDropReports = 16;
+    RpcDropReport rpcDropReports_[MaxRpcDropReports];
     RpcWorldKind rpcWorldKind_ = RpcWorldKind::Standalone;
     // 살아 있는 슬롯 묶음(ObjectSlotHold) 수다. 소멸 때 0이 아니면 Fatal이다(소유 스레드에서만
     // 바꾼다).

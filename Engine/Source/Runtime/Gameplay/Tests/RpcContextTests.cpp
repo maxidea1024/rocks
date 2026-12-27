@@ -204,6 +204,19 @@ TEST(RpcContext_ClientRpcsHaveNoCaller) {
     }));
 }
 
+// 끝나는 Actor의 마지막 요청도 누구의 것인지 안다.
+TEST(RpcContext_EndingActorsKnowTheirPlayer) {
+    Fixture fixture;
+    World& world = *fixture.world;
+    const ObjectHandle owned = fixture.Spawn(fixture.controller);
+    CHECK(
+        world.With<RpcActor>(owned, [](RpcActor& value) noexcept { value.usesOnDestroy = true; }));
+    REQUIRE(world.DestroyActor(owned));
+    CHECK(fixture.engine->RunFrame());
+    CHECK((fixture.seen.count == 1 && fixture.seen.found));
+    CHECK((fixture.seen.caller == fixture.player && !fixture.seen.fromNetwork));
+}
+
 TEST(RpcContext_LongAndCircularOwnersEnd) {
     Fixture fixture;
     World& world = *fixture.world;

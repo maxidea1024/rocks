@@ -318,6 +318,20 @@ TEST(NetRpcSchema_HashFollowsWhatIsOnTheWire) {
          [](ModelParts& parts) noexcept {
              parts.parameterNets[parts.Find("PlayHit")][2].maxCount = 5;
          }},
+        {"argument name",
+         [](ModelParts& parts) noexcept {
+             static constexpr char Name[] = "strength";
+             parts.parameters[parts.Find("RequestAim")][1].name =
+                 Span<const char>(Name, sizeof(Name) - 1);
+         }},
+        // 형식이 같은 둘의 자리를 바꿨다. 이름만 옮겨 간 것과 같다.
+        {"argument order",
+         [](ModelParts& parts) noexcept {
+             ParameterSchema* const own = parts.parameters[parts.Find("RequestAim")];
+             const Span<const char> first = own[0].name;
+             own[0].name = own[1].name;
+             own[1].name = first;
+         }},
         {"function", [](ModelParts& parts) noexcept {
              const usize index = parts.Find("ShowText");
              parts.functions[index].id.low ^= 1;
@@ -330,7 +344,7 @@ TEST(NetRpcSchema_HashFollowsWhatIsOnTheWire) {
     }
 }
 
-// 이름과 서버만 쓰는 값은 배치가 아니다.
+// 함수의 이름과 서버만 쓰는 값은 배치가 아니다. 함수는 안정 ID로 가린다.
 TEST(NetRpcSchema_HashIgnoresNamesAndServerSettings) {
     const Hashes own([](ModelParts&) noexcept {});
     const Hashes changed([](ModelParts& parts) noexcept {
@@ -339,10 +353,8 @@ TEST(NetRpcSchema_HashIgnoresNamesAndServerSettings) {
         parts.nets[aim].burst = 0;
         parts.functionOps[aim].validate = nullptr;
         parts.nets[parts.Find("PlayHit")].skipOwner = false;
-        static constexpr char Tool[] = "Aim At";
-        static constexpr char Parameter[] = "strength";
+        static constexpr char Tool[] = "TakeAim";
         parts.functions[aim].toolName = Span<const char>(Tool, sizeof(Tool) - 1);
-        parts.parameters[aim][1].name = Span<const char>(Parameter, sizeof(Parameter) - 1);
     });
     CHECK((changed.whole == own.whole && changed.Changed(own) == 0));
 }

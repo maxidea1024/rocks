@@ -69,7 +69,7 @@ internal static partial class MetaTests
                 ",&rocksFunctionNet_Aim}",
                 "::rocks::StringView(\"probe::Value::SendAim\",21)",
                 // 로컬이면 받은 인자를 그대로 넘기고, 원격이면 문자열 view만 옮긴다.
-                "if(send.Route()==::rocks::RpcRoute::Local){Aim(p0,p1,p2,p3);}elseif(send.Route()==::rocks::RpcRoute::Remote){",
+                "if(send.Route()==::rocks::RpcRoute::Local){this->Aim(p0,p1,p2,p3);}elseif(send.Route()==::rocks::RpcRoute::Remote){",
                 "::rocks::Stringtext2(send.TextAllocator());if(!send.CopyText(text2,p2)){return;}",
                 "{::rocks::platform::AddressOf(p0),::rocks::platform::AddressOf(p1),::rocks::platform::AddressOf(text2),::rocks::platform::AddressOf(p3)};",
                 "send.Submit({});",

@@ -269,7 +269,8 @@ internal static partial class CppEmitter
             string label = $"{type.Name}::{sender.Name}";
             Body($"::rocks::detail::RpcSend send(*this, ::rocks::{GuidValue(function.Id)}, ::rocks::StringView({Label(label)}, {Encoding.UTF8.GetByteCount(label)}));");
             Body("if (send.Route() == ::rocks::RpcRoute::Local) {");
-            Body($"{function.Name}({string.Join(", ", Enumerable.Range(0, count).Select(index => $"p{index}"))});");
+            // RPC의 이름이 이 함수의 지역 이름(send, p0)과 같을 수 있다.
+            Body($"this->{function.Name}({string.Join(", ", Enumerable.Range(0, count).Select(index => $"p{index}"))});");
             Body("} else if (send.Route() == ::rocks::RpcRoute::Remote) {");
             foreach (int index in Enumerable.Range(0, count).Where(IsText))
             {

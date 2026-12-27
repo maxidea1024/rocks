@@ -88,6 +88,11 @@ inline constexpr LogCategory LogRpcRegistration{"Object.TypeRegistry"};
 
 // RPC 서술을 거부하는 이유다. RPC가 아니면서 RPC의 것을 가진 함수도 거부한다. 맞으면 비어 있다.
 StringView RpcProblem(const FunctionSchema& function, const RuntimeFunctionOps& ops) noexcept {
+    // 결과는 상대에게 가지 않는다. 등록이 옮겨 담지도 않으므로 남의 메모리를 가리키게 된다.
+    if (function.result.net != nullptr) {
+        return "a result takes no net specifiers";
+    }
+
     const FunctionNetMeta* net = function.net;
     if (net == nullptr) {
         for (const ParameterSchema& parameter : function.parameters) {
@@ -161,12 +166,6 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
             return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (const StringView problem = RpcProblem(function, functionOps); !problem.IsEmpty()) {
-            Log::Error(LogRpcRegistration, "Function {Function} was rejected: {Reason}",
-                       StringView(function.name.Data(), function.name.Size()), problem);
-            return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
-        }
-
         // Sparks 노출 마커는 하나까지다(Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
         const uint32 exposure = function.flags & ScriptFunctionExposureFlags;
         if ((exposure & (exposure - 1)) != 0) {
@@ -212,6 +211,13 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
             !IsPowerOfTwo(function.frameAlignment) || function.frameSize == 0 ||
             functionOps.construct == nullptr || functionOps.destroy == nullptr ||
             functionOps.invoke == nullptr || function.result.name.Size() != 0) {
+            return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 이름을 검사한 뒤다. 로그에 깨진 글자를 남기지 않는다.
+        if (const StringView problem = RpcProblem(function, functionOps); !problem.IsEmpty()) {
+            Log::Error(LogRpcRegistration, "Function {Function} was rejected: {Reason}",
+                       StringView(function.name.Data(), function.name.Size()), problem);
             return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 

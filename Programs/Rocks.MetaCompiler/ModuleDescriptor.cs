@@ -51,6 +51,7 @@ internal static class ModuleDescriptor
     // 대조한다). OnReplicated는 싣지 않는다(기반의 함수표에서 물려받는다).
     // 26: 함수 flag ScriptIo(효과 `io` — Docs/Design/SparksRelease.ko.md 7.3절). 파생 모듈의 상속 함수가 flag를 잃지 않는다.
     // 27: 클래스 flag NoDefaultRoot(스크립트 파생이 기본 뿌리를 받지 않음 — Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D2). 파생 모듈이 상속한다.
+    // 28: 함수 net(RPC 지정자)과 매개변수의 값 지정자(Docs/Design/GameNetworking 8.10절). 파생 모듈이 물려받은 것까지 클래스의 RPC를 센다.
     internal const int DescriptorSchema = 28;
 
     private static readonly string[] FieldEditorKeys =

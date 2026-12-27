@@ -46,7 +46,7 @@ public:
     NetRpcSink& operator=(const NetRpcSink&) = delete;
 
     // 버리면 까닭을 세고 알리는 것도 여기서 한다. Remote를 돌려주면 Submit이나 Fail 가운데 하나가
-    // 꼭 뒤따른다.
+    // 꼭 뒤따른다. 이 안에서 Registry에서 떨어지면 뒤따르지 않고, 호출은 Registry가 버린다.
     virtual RpcRoute Route(ObjectHandle object, uint32 rpc) noexcept = 0;
 
     // arguments는 매개변수마다 값의 주소다. 형식은 호출 frame의 칸과 같고(StringView 매개변수는
