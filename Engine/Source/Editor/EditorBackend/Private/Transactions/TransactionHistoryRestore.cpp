@@ -2,6 +2,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Object/EditObjects.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 
@@ -45,43 +46,27 @@ Result<void> PinCaptured(Allocator& allocator, ObjectRegistry& registry,
     return Result<void>::Success();
 }
 
-} // namespace
-
-Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
-                                               ObjectCapture& capture) noexcept {
-    if (Reentered() || registry_.IsApplyingUndo() || openEditCount_ != 0) {
-        return Result<void>::Failure(ErrorCode::Busy);
-    }
-
-    if (auto entered = registry_.CheckEditEntry(access_); !entered) {
-        return entered;
-    }
-
-    auto lease = registry_.AcquireType(access_, object);
+// object의 저장되는 최상위 필드를 target.fields 뒤에 뜬다. 기록할 수 없는 필드는 Error 로그를
+// 남긴다.
+Result<void> CaptureFields(Allocator& allocator, ObjectRegistry& registry,
+                           const ObjectAccessContext& access, ObjectHandle object,
+                           TransactionTarget& target) noexcept {
+    auto lease = registry.AcquireType(access, object);
     if (!lease) {
         return Result<void>::Failure(lease.Error());
     }
 
-    auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
-    if (!made) {
-        return Result<void>::Failure(made.Error());
-    }
-
-    TransactionTarget& target = *made.Value();
-    target.object = object;
-    // 상자는 다시 할 쪽 값이다. 되쓰기는 이 기록을 다시 하기 방향으로 적용한다.
-    target.redoSide = true;
     for (const FieldSchema& field : lease.Value().Schema().fields) {
         if (!detail::IsCapturedField(field)) {
             continue;
         }
 
-        TransactionField captured(allocator_);
+        TransactionField captured(allocator);
         captured.confirmed = true;
         Result<void> kept =
-            detail::CaptureField(allocator_, registry_, access_, object, field.id, captured);
+            detail::CaptureField(allocator, registry, access, object, field.id, captured);
         if (kept) {
-            kept = PinCaptured(allocator_, registry_, access_, captured);
+            kept = PinCaptured(allocator, registry, access, captured);
         }
 
         if (!kept) {
@@ -97,6 +82,66 @@ Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
         }
     }
 
+    return Result<void>::Success();
+}
+
+// target에 뜬 값과 object의 값을 맞바꾼다. 실패하면 둘 다 그대로다.
+Result<void> ExchangeFields(Allocator& allocator, ObjectRegistry& registry,
+                            const ObjectAccessContext& access, ObjectHandle object,
+                            TransactionTarget& target) noexcept {
+    Array<Guid> valueFields(allocator);
+    Array<DetachedValue*> values(allocator);
+    Array<Guid> referenceFields(allocator);
+    Array<UndoReferenceValue*> references(allocator);
+    for (TransactionField& field : target.fields) {
+        const bool isReference = field.reference.Get() != nullptr;
+        Result<void> added = (isReference ? referenceFields : valueFields).TryPushBack(field.field);
+        if (added) {
+            added = isReference ? references.TryPushBack(field.reference.Get())
+                                : values.TryPushBack(field.box.Get());
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    if (valueFields.IsEmpty() && referenceFields.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return AssignDetachedValues(
+        registry, access,
+        UndoTarget{object, valueFields.View(),
+                   Span<DetachedValue* const>(values.Data(), values.Size()), referenceFields.View(),
+                   Span<UndoReferenceValue* const>(references.Data(), references.Size())});
+}
+
+} // namespace
+
+Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
+                                               ObjectCapture& capture) noexcept {
+    if (Reentered() || registry_.IsApplyingUndo() || openEditCount_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto entered = registry_.CheckEditEntry(access_); !entered) {
+        return entered;
+    }
+
+    auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    TransactionTarget& target = *made.Value();
+    target.object = object;
+    // 상자는 다시 할 쪽 값이다. 되쓰기는 이 기록을 다시 하기 방향으로 적용한다.
+    target.redoSide = true;
+    if (auto kept = CaptureFields(allocator_, registry_, access_, object, target); !kept) {
+        return kept;
+    }
+
     TransactionPackage package;
     PackageDirtyState state;
     const bool known = tracker_ != nullptr && TrackerPackageOf(object, package.package) &&
@@ -106,6 +151,49 @@ Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
     capture.target_ = Move(made.Value());
     capture.package_ = package;
     capture.hasPackage_ = known;
+    return Result<void>::Success();
+}
+
+Result<void> TransactionHistory::CopyCapture(ObjectCapture& capture, ObjectHandle to) noexcept {
+    if (capture.IsEmpty() || to == capture.Object()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (Reentered() || registry_.IsApplyingUndo() || openEditCount_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto entered = registry_.CheckEditEntry(access_); !entered) {
+        return entered;
+    }
+
+    auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    // 뜬 값을 to로 옮기고, 옮긴 값을 to에서 다시 뜬다(상자는 복사할 수 없다).
+    if (auto moved = ExchangeFields(allocator_, registry_, access_, to, *capture.target_); !moved) {
+        return moved;
+    }
+
+    TransactionTarget& target = *made.Value();
+    target.object = capture.target_->object;
+    target.redoSide = true;
+    if (auto kept = CaptureFields(allocator_, registry_, access_, to, target); !kept) {
+        if (auto returned = ExchangeFields(allocator_, registry_, access_, to, *capture.target_);
+            !returned) {
+            Log::Error(
+                LogEditorBackend,
+                "The captured state of object #{Slot} was lost while it was copied ({Error})",
+                target.object.slot, ErrorCodeName(returned.Error()));
+            capture = ObjectCapture{};
+        }
+
+        return kept;
+    }
+
+    capture.target_ = Move(made.Value());
     return Result<void>::Success();
 }
 

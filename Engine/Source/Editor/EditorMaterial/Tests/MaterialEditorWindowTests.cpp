@@ -58,6 +58,7 @@ struct WindowBench {
                 .extensions = &extensions,
                 .registry = &catalog.MutableRegistry(),
                 .nodes = &catalog.Catalog(),
+                .catalog = &catalog,
                 .visuals = visuals,
                 .preferences = &preferences};
     }
@@ -86,6 +87,9 @@ TEST(MaterialEditor_OpenFailures) {
     MaterialEditorWindowArgs noVisuals = bench.Args(editor);
     noVisuals.visuals = {};
     CHECK(window.Build(noVisuals).Error() == ErrorCode::InvalidArgument);
+    MaterialEditorWindowArgs noCatalog = bench.Args(editor);
+    noCatalog.catalog = nullptr;
+    CHECK(window.Build(noCatalog).Error() == ErrorCode::InvalidArgument);
     MaterialEditorWindowArgs noNodes = bench.Args(editor);
     noNodes.nodes = nullptr;
     CHECK(window.Build(noNodes).Error() == ErrorCode::InvalidArgument);

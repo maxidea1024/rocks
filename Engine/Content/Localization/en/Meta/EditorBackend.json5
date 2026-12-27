@@ -32,6 +32,10 @@
       "source": "Whether to automatically save maps during an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::levels Help"
     },
+    "17440cff-38b7-7d05-5a36-8d972bc77dbc": {
+      "source": "New Window Position",
+      "context": "rocks::editor::TryoutPlaySettings::newWindowPosition DisplayName"
+    },
     "17e340c5-85fc-88dc-95e8-2090138e050d": {
       "source": "Save Content",
       "context": "rocks::editor::LoadingSavingSettings::assets DisplayName"
@@ -39,6 +43,10 @@
     "1ecd3d77-0c02-aead-18f4-b406ee773fbc": {
       "source": "Build",
       "context": "Category Build"
+    },
+    "22e821c7-1f1b-fa3a-20ef-9f59c3be31d5": {
+      "source": "Center Right",
+      "context": "rocks::editor::TryoutMouseHintPosition::CenterRight DisplayName"
     },
     "236d8d6d-c299-2b06-34d3-2faf51e252b1": {
       "source": "Auto Save",
@@ -55,6 +63,10 @@
     "338d00ae-b152-f15b-7dcd-67d87f4e9884": {
       "source": "Warning in Seconds",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds DisplayName"
+    },
+    "378f35d7-2111-59b6-7bab-cfcdb9a0045d": {
+      "source": "Tryout Play Mode",
+      "context": "rocks::editor::TryoutPlayMode DisplayName"
     },
     "38031434-551e-43c5-437f-2341dfd464f8": {
       "source": "How the editor builds lighting.",
@@ -76,6 +88,10 @@
       "source": "The time interval after which to auto save.",
       "context": "rocks::editor::LoadingSavingSettings::intervalMinutes Help"
     },
+    "4a2d26be-dd58-f7a9-d635-3f41ec2f5ce0": {
+      "source": "Bottom Right",
+      "context": "rocks::editor::TryoutMouseHintPosition::BottomRight DisplayName"
+    },
     "4dcb5def-f0cf-9078-f38a-f05956278385": {
       "source": "Save Maps",
       "context": "rocks::editor::LoadingSavingSettings::levels DisplayName"
@@ -83,6 +99,10 @@
     "50a1c30a-d1f1-cefd-18f3-98ed935b8370": {
       "source": "Source Code Editor",
       "context": "rocks::editor::SourceCodeEditor DisplayName"
+    },
+    "51731d03-22e6-7a3a-04ac-a21099ba482f": {
+      "source": "Bottom Center",
+      "context": "rocks::editor::TryoutMouseHintPosition::BottomCenter DisplayName"
     },
     "525eeccd-b5a5-c6f9-80b4-551635a743a7": {
       "source": "Startup",
@@ -104,6 +124,10 @@
       "source": "Load the cells of a streaming level around the player, as the cooked game does. When off, Tryout loads the whole level at once.",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming Help"
     },
+    "62732d65-827f-d204-e6ac-b0d4ce17fd2b": {
+      "source": "Always Center Window to Screen",
+      "context": "rocks::editor::TryoutPlaySettings::centerNewWindow DisplayName"
+    },
     "66f27128-094d-a522-c4a7-213920daa2ec": {
       "source": "Has Description",
       "context": "rocks::editor::GraphNodeObject::hasDescription DisplayName"
@@ -112,6 +136,10 @@
       "source": "Culture tag the game text uses in Tryout, such as ko or pt-BR. Empty uses the source language.",
       "context": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage Help"
     },
+    "69b318ce-877e-9e03-0873-e1ab7255311b": {
+      "source": "Always open the new window at the center of the screen.",
+      "context": "rocks::editor::TryoutPlaySettings::centerNewWindow Help"
+    },
     "6a09b1da-0276-5658-6565-9e099c7a9b2f": {
       "source": "Editor Startup",
       "context": "rocks::editor::EditorStartupSettings DisplayName"
@@ -119,6 +147,14 @@
     "6febaae2-61d4-cce6-a55e-ad41519c7253": {
       "source": "Whether the game plays sound in Tryout. Changes apply to the next Tryout.",
       "context": "rocks::editor::TryoutPlaySettings::enableGameSound Help"
+    },
+    "7211ab67-ddc7-caa6-c91d-a7d329fa4e23": {
+      "source": "New Viewport Height",
+      "context": "rocks::editor::TryoutPlaySettings::newWindowHeight DisplayName"
+    },
+    "76bd1917-377e-48b4-f264-1b14d200ef58": {
+      "source": "Game Gets Mouse Control",
+      "context": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl DisplayName"
     },
     "7caf83bc-1c08-1b74-42a3-87207d04353c": {
       "source": "Editor Culture Options",
@@ -132,9 +168,25 @@
       "source": "Whether to automatically save after a time interval.",
       "context": "rocks::editor::LoadingSavingSettings::enabled Help"
     },
+    "88b3655a-dfad-6b19-066a-1ffb3ccd3138": {
+      "source": "Where the game view of a new window goes on the desktop, in pixels. (-1, -1) centers the window.",
+      "context": "rocks::editor::TryoutPlaySettings::newWindowPosition Help"
+    },
     "898860c7-3e37-27dd-502c-5e3906791ed6": {
       "source": "Preview Culture Options",
       "context": "rocks::editor::PreviewCultureOptions DisplayName"
+    },
+    "89f1ea6e-58e1-5298-35c4-fbc10faedfbc": {
+      "source": "Width of the game view in a new window, in pixels. 0 uses three quarters of the work area.",
+      "context": "rocks::editor::TryoutPlaySettings::newWindowWidth Help"
+    },
+    "947ab39c-fd36-b5c0-692c-9cda1145e58c": {
+      "source": "Give the game view the keyboard focus when Tryout starts. When off, click the game view first.",
+      "context": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl Help"
+    },
+    "94eeeac1-93a1-043b-fb81-9675a3b04370": {
+      "source": "New Viewport Width",
+      "context": "rocks::editor::TryoutPlaySettings::newWindowWidth DisplayName"
     },
     "9557a0fb-ff31-c44d-bf11-30ed77c017b0": {
       "source": "Project Default",
@@ -144,6 +196,14 @@
       "source": "How the editor opens source files.",
       "context": "rocks::editor::SourceCodeAccessSettings Help"
     },
+    "9de9aa13-36aa-a473-f863-bbf42a4914e9": {
+      "source": "Keep the new window above the editor window.",
+      "context": "rocks::editor::TryoutPlaySettings::newWindowAlwaysOnTop Help"
+    },
+    "a3325992-c030-fd40-ea61-822d0c3c20f9": {
+      "source": "Top Center",
+      "context": "rocks::editor::TryoutMouseHintPosition::TopCenter DisplayName"
+    },
     "a50f513a-e1e8-2ea8-e4d8-9c7bcef9e303": {
       "source": "Last Opened",
       "context": "rocks::editor::LevelLoadAtStartup::LastOpened DisplayName"
@@ -152,21 +212,45 @@
       "source": "Viewport",
       "context": "Category Viewport"
     },
+    "a81b14cc-ddc1-873e-ec0b-e6bb082f122f": {
+      "source": "Height of the game view in a new window, in pixels. 0 uses three quarters of the work area.",
+      "context": "rocks::editor::TryoutPlaySettings::newWindowHeight Help"
+    },
+    "aba6f7d4-2867-9ec8-3d4c-a46640db628b": {
+      "source": "Show Mouse Control Label",
+      "context": "rocks::editor::TryoutPlaySettings::showMouseControlLabel DisplayName"
+    },
     "ac30e173-c1f3-e05d-9eeb-e4493afd983b": {
       "source": "Whether to automatically save content packages during an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::assets Help"
+    },
+    "ad8c6f94-9e84-6371-b4f9-00342dc07127": {
+      "source": "Where the mouse control label sits in the game view.",
+      "context": "rocks::editor::TryoutPlaySettings::mouseControlLabelPosition Help"
     },
     "af0bd931-851a-1bca-2c94-81040ca569eb": {
       "source": "Preview Game Language",
       "context": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage DisplayName"
     },
+    "b0e091b8-6d79-dc69-8f70-38c14fb9910d": {
+      "source": "Selected Viewport",
+      "context": "rocks::editor::TryoutPlayMode::SelectedViewport DisplayName"
+    },
     "b194e19d-512b-3308-d649-0572df9e646c": {
       "source": "Source Code",
       "context": "rocks::editor::SourceCodeAccessSettings DisplayName"
     },
+    "b1c5a2b0-76f1-a766-e172-1298e78440fd": {
+      "source": "Centered",
+      "context": "rocks::editor::TryoutMouseHintPosition::Centered DisplayName"
+    },
     "b20c26ad-e5ff-d7b5-47d8-14b2697e37ee": {
       "source": "Game",
       "context": "Category Game"
+    },
+    "b3cad8a2-1cdb-19fa-fbb6-f193d9f601c5": {
+      "source": "Play in New Window",
+      "context": "Category Play in New Window"
     },
     "b4c88e4b-60ed-c07a-3b4e-3c761dbccec4": {
       "source": "Culture tag the editor UI uses, such as ko or pt-BR. Empty uses the OS UI languages and then the source language. --culture= on the command line wins.",
@@ -184,6 +268,14 @@
       "source": "How the editor saves and restores work.",
       "context": "rocks::editor::LoadingSavingSettings Help"
     },
+    "b960db98-c3f1-97a2-1111-41d1793ed400": {
+      "source": "New Editor Window",
+      "context": "rocks::editor::TryoutPlayMode::NewWindow DisplayName"
+    },
+    "bac3140e-e0fb-b870-1895-e10c51104d28": {
+      "source": "Center Left",
+      "context": "rocks::editor::TryoutMouseHintPosition::CenterLeft DisplayName"
+    },
     "bb396e39-31e9-c353-3bea-d970097d4dc2": {
       "source": "Frequency in Minutes",
       "context": "rocks::editor::LoadingSavingSettings::intervalMinutes DisplayName"
@@ -192,6 +284,10 @@
       "source": "Region & Language",
       "context": "rocks::editor::RegionAndLanguageSettings DisplayName"
     },
+    "bdc4e059-44bc-e662-3eff-3b0fee45e95a": {
+      "source": "Show how to give the mouse to the game and how to get it back over the game view.",
+      "context": "rocks::editor::TryoutPlaySettings::showMouseControlLabel Help"
+    },
     "bdedbe78-912e-9db8-2948-0ba9251372ec": {
       "source": "Visual Studio",
       "context": "rocks::editor::SourceCodeEditor::VisualStudio DisplayName"
@@ -199,6 +295,10 @@
     "be104304-17ba-2f40-fa39-56e0e00dca72": {
       "source": "How the editor plays the open level.",
       "context": "rocks::editor::TryoutPlaySettings Help"
+    },
+    "bf5227b3-dff4-2bf3-be68-863f2d62868e": {
+      "source": "Mouse Control Label Position",
+      "context": "rocks::editor::TryoutPlaySettings::mouseControlLabelPosition DisplayName"
     },
     "c125ad3d-29e6-8f29-b047-d0cccdd47ff2": {
       "source": "Properties",
@@ -232,6 +332,10 @@
       "source": "The number of seconds of warning before an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds Help"
     },
+    "e17425ae-667c-fc28-c27d-6e300ee76413": {
+      "source": "Last Play Mode",
+      "context": "rocks::editor::TryoutPlaySettings::lastPlayMode DisplayName"
+    },
     "e2c94a5b-d5d3-8994-25cd-f415a248dc83": {
       "source": "Description",
       "context": "rocks::editor::GraphNodeObject::description DisplayName"
@@ -251,6 +355,30 @@
     "ed17721b-2f08-d043-614e-c1b62c979992": {
       "source": "Source Code Editor",
       "context": "rocks::editor::SourceCodeAccessSettings::editor DisplayName"
+    },
+    "ef595a04-b6fb-625d-eecf-0ec7609699c9": {
+      "source": "Top Right",
+      "context": "rocks::editor::TryoutMouseHintPosition::TopRight DisplayName"
+    },
+    "f21cdeb0-4bc2-fd43-b099-a2976d2bf16d": {
+      "source": "Top Left",
+      "context": "rocks::editor::TryoutMouseHintPosition::TopLeft DisplayName"
+    },
+    "f2f70cd4-935e-35ac-b90c-104022618b87": {
+      "source": "Game Viewport Settings",
+      "context": "Category Game Viewport Settings"
+    },
+    "f604e940-5511-6dde-81c5-6afb40b73339": {
+      "source": "Always On Top",
+      "context": "rocks::editor::TryoutPlaySettings::newWindowAlwaysOnTop DisplayName"
+    },
+    "f7a955e9-f2e6-c1b6-5f6e-2d624be0d0d0": {
+      "source": "Tryout Mouse Hint Position",
+      "context": "rocks::editor::TryoutMouseHintPosition DisplayName"
+    },
+    "fc59e320-de61-c385-f4ed-f1c4af0e69db": {
+      "source": "Bottom Left",
+      "context": "rocks::editor::TryoutMouseHintPosition::BottomLeft DisplayName"
     },
     "fd0ba228-6f1e-d171-b385-c27d5a50c935": {
       "source": "The minimum number of seconds to wait after the last user interaction before an autosave can start.",

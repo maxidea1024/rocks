@@ -1,5 +1,6 @@
 #include "MaterialBuiltinNodes.h"
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 
 #include <MaterialSchema/Nodes/Surface/HairAttributesProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/HairAttributesProperties.h>
@@ -396,11 +397,13 @@ constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
         .Menu("Surface Single Layer Water", "Surface", "SubstrateSingleLayerWaterBSDF",
               "Surface Single Layer Water."),
     MaterialNode("Material.SurfaceVolumetricFogCloud")
+        .Title(&SurfaceVolumetricFogCloudTitle)
         .Properties(&GeneratedType<SurfaceVolumetricFogCloudProperties>::Schema)
         .Pins(SurfaceVolumetricFogCloudPins)
         .Menu("Surface Volumetric Fog Cloud", "Surface", "SubstrateVolumetricFogCloudBSDF",
               "Surface Volumetric Fog Cloud."),
     MaterialNode("Material.SurfaceHorizontalMix")
+        .Title(&SurfaceBlendTitle)
         .Properties(&GeneratedType<SurfaceHorizontalMixProperties>::Schema)
         .Pins(SurfaceHorizontalMixPins)
         // 표면 연산 한도 셈(6.11절 LS1a — 개정 82).
@@ -408,6 +411,7 @@ constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
         .Menu("Surface Horizontal Mix", "Surface", "SubstrateHorizontalMixing",
               "Surface Horizontal Mix."),
     MaterialNode("Material.SurfaceVerticalLayer")
+        .Title(&SurfaceBlendTitle)
         .Properties(&GeneratedType<SurfaceVerticalLayerProperties>::Schema)
         .Pins(SurfaceVerticalLayerPins)
         // 표면 연산 한도 셈(6.11절 LS1a — 개정 82).
@@ -415,6 +419,7 @@ constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
         .Menu("Surface Vertical Layer", "Surface", "SubstrateVerticalLayering",
               "Surface Vertical Layer."),
     MaterialNode("Material.SurfaceAdd")
+        .Title(&SurfaceBlendTitle)
         .Properties(&GeneratedType<SurfaceAddProperties>::Schema)
         .Pins(SurfaceAddPins)
         // 표면 연산 한도 셈(6.11절 LS1a — 개정 82).

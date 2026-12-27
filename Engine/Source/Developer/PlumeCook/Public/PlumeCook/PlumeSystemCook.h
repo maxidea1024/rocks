@@ -32,11 +32,12 @@ namespace rocks {
 
 // 처리기 정체성이다(버전 1: PU5h3b2 첫 판, 2: PU6b cutout 교환, 3: PU8c2 포트 객체 사본
 // portObjects — Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.6절, 4: PU8d2 포트
-// 이미터 의존으로 다시 컴파일 — 09.10-Pu8dPortRuntime.ko.md 9.10.8절). 출력 배치가 바뀌면 버전을
+// 이미터 의존으로 다시 컴파일 — 09.10-Pu8dPortRuntime.ko.md 9.10.8절, 5: PU8f5 포트 속성 읽기로
+// 다듬기를 막아 다시 컴파일 — 09.16-Pu8f5ParticleRead.ko.md 9.16.6절). 출력 배치가 바뀌면 버전을
 // 올린다(컴파일러·형식 버전은 설정 키가 담는다 — PlumeSystemCookVersions).
 inline constexpr NuggetProcessorId PlumeSystemCookProcessorId{
     Guid{0x524f434b504c5359ull, 0x0000000000000001ull},
-    Guid{0x524f434b504c5356ull, 0x0000000000000004ull}};
+    Guid{0x524f434b504c5356ull, 0x0000000000000005ull}};
 
 class ROCKS_PLUMECOOK_API PlumeSystemCookProcessor final : public CookProcessor {
 public:

@@ -8,6 +8,7 @@
 #include <MaterialSchema/MaterialAssetReferenceField.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialGraphKind.h>
+#include <MaterialSchema/MaterialNodeTitleQuery.h>
 #include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/MaterialPinDefinition.h>
 #include <MaterialSchema/MaterialPinType.h>
@@ -19,6 +20,10 @@ namespace rocks {
 class Allocator;
 struct TypeSchema;
 } // namespace rocks
+
+namespace rocks::nodegraph {
+struct GraphNodeTitle;
+} // namespace rocks::nodegraph
 
 // 머티리얼 노드 정의 형식이다(Docs/Design/MaterialSystem 5.2·19.2절, 계획 14.6절
 // MaterialNodeDescriptor). 정의는 정적 데이터다: 이름은 StringView이고 MaterialNodeCatalog가 등록할
@@ -102,6 +107,12 @@ struct MaterialPropertyTextDefault {
 using MaterialParameterValueFn = Result<bool> (*)(nodegraph::NodePropertyReader& properties,
                                                   MaterialParameterMetadata& out) noexcept;
 
+// 노드의 제목을 속성에서 만들어 out에 쓴다(빈 채로 들어온다 — UE UMaterialExpression::GetCaption).
+// 이름을 비워 두면 종류의 메뉴 이름이다. 문서만으로 알 수 없는 이름(에셋 이름)은 편집기가 더한다.
+// 오류: 속성 Record 오류(부르는 쪽이 메뉴 이름을 쓴다), 할당 실패.
+using MaterialNodeTitleFn = Result<void> (*)(const MaterialNodeTitleQuery& query,
+                                             nodegraph::GraphNodeTitle& out) noexcept;
+
 // 속성 struct의 생성 스키마를 돌려준다(GeneratedType<T>::Schema). 속성이 없는 노드는 nullptr이다.
 using MaterialPropertiesSchemaFn = const TypeSchema& (*)() noexcept;
 
@@ -146,6 +157,9 @@ struct MaterialNodeDefinition {
     uint32 loweringVersion = 1;
     // 파라미터 노드의 값 hook이다(파라미터 노드만 — 번역 기본값과 쿠킹 파라미터 표가 함께 쓴다).
     MaterialParameterValueFn parameterValue = nullptr;
+    // 선택이다(값이나 이름을 제목에 보이는 노드). 없으면 파라미터 노드는 파라미터 이름과 메뉴
+    // 이름이고 그 밖은 메뉴 이름이다. propertiesSchema가 있어야 한다(등록 검사).
+    MaterialNodeTitleFn title = nullptr;
     // 노드 안 그림이다.
     MaterialNodePreviewMode preview = MaterialNodePreviewMode::Collapsed;
     // 새 노드의 속성 hook이다(선택 — 속성이 있는 노드만).
@@ -257,6 +271,12 @@ struct MaterialNodeDefinition {
     constexpr MaterialNodeDefinition ParameterValue(MaterialParameterValueFn value) const noexcept {
         MaterialNodeDefinition copy = *this;
         copy.parameterValue = value;
+        return copy;
+    }
+
+    constexpr MaterialNodeDefinition Title(MaterialNodeTitleFn value) const noexcept {
+        MaterialNodeDefinition copy = *this;
+        copy.title = value;
         return copy;
     }
 

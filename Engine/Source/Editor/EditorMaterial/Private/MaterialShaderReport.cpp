@@ -32,13 +32,21 @@ FindSourceLocation(Span<const material::MaterialSourceLocation> locations, uint3
 // 진단 하나의 노드와 글을 정한다(MES15·MES16).
 Result<void> DescribeShaderError(const shader::ShaderDiagnostic& diagnostic,
                                  Span<const material::MaterialSourceLocation> locations,
-                                 StringBuilderBase& text, Guid& node) noexcept {
+                                 StringBuilderBase& text, Guid& node,
+                                 MaterialCodeMark& mark) noexcept {
     const StringView path = diagnostic.virtualPath.View();
     const StringView message = diagnostic.message.View();
+    const bool isGenerated = path == shader::MaterialGeneratedIncludePath;
+    if (isGenerated && diagnostic.line != 0) {
+        mark.line = diagnostic.line;
+        mark.column = diagnostic.column;
+        if (auto copied = mark.message.TryAssign(message); !copied) {
+            return copied;
+        }
+    }
+
     const material::MaterialSourceLocation* place =
-        path == shader::MaterialGeneratedIncludePath
-            ? FindSourceLocation(locations, diagnostic.line)
-            : nullptr;
+        isGenerated ? FindSourceLocation(locations, diagnostic.line) : nullptr;
     if (place != nullptr) {
         node = place->node;
         return place->codeLine != 0 ? text.TryAppendFormat("line {}: {}", place->codeLine, message)
@@ -50,55 +58,62 @@ Result<void> DescribeShaderError(const shader::ShaderDiagnostic& diagnostic,
     }
 
     // 생성 원문의 줄 번호는 다른 노드를 고쳐도 바뀌어 같은 오류가 새 오류로 보인다(MES16).
-    return diagnostic.line != 0 && path != shader::MaterialGeneratedIncludePath
+    return diagnostic.line != 0 && !isGenerated
                ? text.TryAppendFormat("{}({}): {}", path, diagnostic.line, message)
                : text.TryAppendFormat("{}: {}", path, message);
 }
 
-// 정점 입력과 순열마다 되풀이되는 같은 오류는 하나만 남긴다.
-Result<void> AddShaderError(StringView text, Guid node, MaterialShaderReport& out) noexcept {
-    for (const MaterialErrorLine& seen : out.errors) {
-        if (seen.node == node && seen.message.View() == text) {
+// 같은 줄이 없으면 더한다(줄 0은 원문의 줄이 아니다).
+Result<void> AddCodeMark(MaterialCodeMark&& mark, Array<MaterialCodeMark>& out) noexcept {
+    if (mark.line == 0) {
+        return Result<void>::Success();
+    }
+
+    for (const MaterialCodeMark& seen : out) {
+        if (seen.line == mark.line) {
             return Result<void>::Success();
         }
     }
 
-    MaterialErrorLine error(out.errors.GetAllocator());
+    return out.TryPushBack(Move(mark));
+}
+
+// 정점 입력과 순열마다 되풀이되는 같은 오류는 하나만 남긴다. 원문의 줄이 다르면 줄만 더한다.
+Result<void> AddShaderError(StringView text, Guid node, MaterialCodeMark&& mark,
+                            Array<MaterialErrorLine>& out) noexcept {
+    for (MaterialErrorLine& seen : out) {
+        if (seen.node == node && seen.message.View() == text) {
+            return AddCodeMark(Move(mark), seen.marks);
+        }
+    }
+
+    MaterialErrorLine error(out.GetAllocator());
     error.node = node;
+    if (auto marked = AddCodeMark(Move(mark), error.marks); !marked) {
+        return marked;
+    }
+
     if (auto copied = error.message.TryAssign(text); !copied) {
         return copied;
     }
 
-    return out.errors.TryPushBack(Move(error));
+    return out.TryPushBack(Move(error));
 }
 
 Result<void> AddFailure(const shader::DevelopmentMaterialFailure& failure,
                         Span<const material::MaterialSourceLocation> locations,
                         MaterialShaderReport& out) noexcept {
-    StringBuilder<ShaderErrorInlineCapacity> text(out.errors.GetAllocator());
-    bool explained = false;
-    for (const shader::ShaderDiagnostic& diagnostic : failure.diagnostics) {
-        if (diagnostic.severity != shader::ShaderDiagnosticSeverity::Error) {
-            continue;
-        }
-
-        text.Clear();
-        Guid node{};
-        if (auto described = DescribeShaderError(diagnostic, locations, text, node); !described) {
-            return described;
-        }
-
-        if (auto added = AddShaderError(text.View(), node, out); !added) {
-            return added;
-        }
-
-        explained = true;
+    const Result<bool> explained =
+        AppendMaterialShaderErrors(failure.diagnostics.View(), locations, out.errors);
+    if (!explained) {
+        return Result<void>::Failure(explained.Error());
     }
 
-    if (explained) {
+    if (explained.Value()) {
         return Result<void>::Success();
     }
 
+    StringBuilder<ShaderErrorInlineCapacity> text(out.errors.GetAllocator());
     // 컴파일러 글이 없는 실패도 알린다(도구를 찾지 못함, 묶음 충돌).
     if (auto written = text.TryAppendFormat(
             "The material shaders could not be compiled ({}). See the Output Log",
@@ -107,10 +122,39 @@ Result<void> AddFailure(const shader::DevelopmentMaterialFailure& failure,
         return written;
     }
 
-    return AddShaderError(text.View(), Guid{}, out);
+    return AddShaderError(text.View(), Guid{}, MaterialCodeMark(out.errors.GetAllocator()),
+                          out.errors);
 }
 
 } // namespace
+
+Result<bool> AppendMaterialShaderErrors(Span<const shader::ShaderDiagnostic> diagnostics,
+                                        Span<const material::MaterialSourceLocation> locations,
+                                        Array<MaterialErrorLine>& out) noexcept {
+    StringBuilder<ShaderErrorInlineCapacity> text(out.GetAllocator());
+    bool hasErrors = false;
+    for (const shader::ShaderDiagnostic& diagnostic : diagnostics) {
+        if (diagnostic.severity != shader::ShaderDiagnosticSeverity::Error) {
+            continue;
+        }
+
+        text.Clear();
+        Guid node{};
+        MaterialCodeMark mark(out.GetAllocator());
+        Result<void> added = DescribeShaderError(diagnostic, locations, text, node, mark);
+        if (added) {
+            added = AddShaderError(text.View(), node, Move(mark), out);
+        }
+
+        if (!added) {
+            return Result<bool>::Failure(added.Error());
+        }
+
+        hasErrors = true;
+    }
+
+    return Result<bool>::Success(hasErrors);
+}
 
 Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTable& table,
                                       StringView source,
@@ -170,6 +214,40 @@ bool SameMaterialErrorLines(Span<const MaterialErrorLine> left,
 
     for (usize index = 0; index < left.Size(); ++index) {
         if (!(left[index].node == right[index].node) ||
+            !(left[index].message.View() == right[index].message.View())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> CopyMaterialCodeMarks(Span<const MaterialCodeMark> marks,
+                                   Array<MaterialCodeMark>& out) noexcept {
+    for (const MaterialCodeMark& mark : marks) {
+        MaterialCodeMark copy(out.GetAllocator());
+        copy.line = mark.line;
+        copy.column = mark.column;
+        if (auto copied = copy.message.TryAssign(mark.message.View()); !copied) {
+            return copied;
+        }
+
+        if (auto added = out.TryPushBack(Move(copy)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool SameMaterialCodeMarks(Span<const MaterialCodeMark> left,
+                           Span<const MaterialCodeMark> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index].line != right[index].line || left[index].column != right[index].column ||
             !(left[index].message.View() == right[index].message.View())) {
             return false;
         }

@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Transform.h>
+#include <Object/AssetId.h>
 #include <Plume/PlumeSimUserParameter.h>
 
 namespace rocks {
@@ -27,6 +28,9 @@ class PlumePortRuntime;
 // - userPorts: User 포트 근원마다 실행 객체다(User 근원만 센 차례 — Docs/Design/Plume/09-DataPorts/
 //   09.10-Pu8dPortRuntime.ko.md 9.10.3절, 실행 설정 기본 객체나 컴포넌트 override). 수가 다르거나
 //   null이 있으면 InvalidArgument다. 바꾸기는 PlumeSystemInstance::SetUserPorts다.
+// - systemAsset: 효과의 시스템 자산이다(UE SystemInstance->GetSystem() — Docs/Design/Plume/
+//   09-DataPorts/09.15-Pu8f4ExportPort.ko.md 9.15.5절). Export 포트가 handler에 넘긴다(비면
+//   전달이 Warning 뒤 건너뛴다). 효과 컴포넌트는 자기 시스템 참조의 asset을 넣는다.
 //
 // 사용 예:
 //   PlumeInstanceSimSettings instanceSettings;
@@ -45,6 +49,7 @@ struct PlumeInstanceSimSettings {
     Span<const PlumeSimUserParameter> userValues;
     Vec3d ownerVelocity = Vec3d::Zero();
     Span<const PlumePortRuntime* const> userPorts;
+    AssetId systemAsset{};
 };
 
 } // namespace rocks

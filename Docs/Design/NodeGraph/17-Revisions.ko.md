@@ -131,3 +131,13 @@
 - 개정 69(2026-12-25): NG3d 도메인 하위 그래프의 주인(10.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG0에서 나옴 — 상태 기계의 상태와 전이가 자기 그래프를 갖는다. 노드 서술의 `ownedGraphs`, 불변식 GI17, 주인과 함께 지우기, `CanPlaceNode`, `RequiresBothEnds`, 속성이 있는 변환 노드, `AppendOwnedGraphs`, 하위 그래프 복사·붙여넣기(접힌 노드 포함 — NG7에서 앞당김)를 더했다. `CollapsedCycle`은 `OwnerCycle`로 이름을 바꿨다.
 - 개정 70(2026-12-25): 동적 핀 함수가 받는 `dynamicPinsContext`(6.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG1에서 나옴 — 게임 모듈이 실행 등록표에 올린 노드를 문서의 노드 종류로 옮길 때 함수 하나를 함께 쓴다.
 - 개정 71(2026-12-26): `NodePropertyWriter::WriteGuidArray`(11.4.13절). [AnimationGraph](../AnimationGraph/README.ko.md)에서 나옴 — 별칭이 가리키는 상태를 노드 id의 배열로 적는다.
+- 개정 72(2026-12-25): 캔버스가 여는 호스트 팝업(11.4.7절 GD-V145).
+- 개정 73(2026-12-25): 핀 모양 처리기의 노드 제목색 `TitleColor`(11.4.2절). MaterialEditor MED74에서 나옴.
+- 개정 74(2026-12-25): 노드 제목의 설명 줄(11.4.2절 GD-V146). `DescribeNodeTitle`과 `ReadGraphNodeTitle`이 문서 view를 받고 `GraphNodeTitle`에 쓴다(07장). 핀 모양 처리기의 `AdjustTitle`. MaterialEditor MED76–MED78에서 나옴.
+- 개정 75(2026-12-25): 찾기의 줄을 "제목 - 종류의 이름"으로 바꾸고 종류의 이름도 찾음(11.4.14절 GD-V114·GD-V115). 호스트는 찾는 글만 준다.
+- 개정 76(2026-12-26): 붙인 노드를 도메인이 고치는 `AdjustPastedNodes`(9.4절 GD-V147), 팔레트의 색 견본·두 번 누르기·항목 메뉴·빈 목록의 글(11.4.13절 GD-V148). MaterialEditor MED79–MED81에서 나옴.
+- 개정 77(2026-12-26): 지우기 전에 호스트가 묻는 `SetOnConfirmDelete`(11.4.8절 GD-V149), 그래프 모서리의 글 `SetCornerText`(11.4.17절 GD-V150). MaterialEditor 15.6절에서 나옴.
+- 개정 78(2026-12-26): 끈 핀에 맞춘 새 노드 `FitNewNodeToPin`과 도는 항목의 까닭 `GraphActionBlock::CircularDependency`(11.4.7절 GD-V151), 도메인이 다른 조각의 붙여넣기(11.4.8절 GD-V64). MaterialEditor 15.6절에서 나옴.
+- 개정 79(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
+- 개정 80(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
+- 개정 81(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.

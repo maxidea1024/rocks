@@ -22,6 +22,10 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
+    // 머리 내용은 폭의 반이라 끌기는 머리 내용에 넘긴다. 줄 어디에 놓아도 머리 내용이 받는다.
+    DragOverReply OnDragOver(const DragEvent& event) noexcept override;
+    void OnDragLeave(const DragEvent& event) noexcept override;
+    bool OnDrop(const DragEvent& event) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
@@ -41,6 +45,8 @@ private:
     SharedPtr<HorizontalStack> stack_;
     SharedPtr<ExpanderArrow> arrow_;
     SharedPtr<TextLabel> name_;
+    // 원본이 준 머리 내용이다(없으면 null).
+    SharedPtr<Element> header_;
     bool expanded_ = false;
     // 검색에 맞아 이름을 강조할 행이다.
     bool highlightName_ = false;

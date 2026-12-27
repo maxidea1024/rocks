@@ -391,8 +391,9 @@ TEST(NetApply_UnfinishedObjectsAreFinishedBeforeTheyAreKept) {
 
             const bool kept = started || !rejected;
             CHECK(rig.client.host.detached == (kept ? 1 : 0));
-            CHECK(rig.client.stats.Total(StatReplDetachedUnfinished) == (kept ? 1 : 0));
-            CHECK(logs.errors == (kept ? 1 : 0));
+            // 남기지 못한 것도 알린다.
+            CHECK(rig.client.stats.Total(StatReplDetachedUnfinished) == 1);
+            CHECK(logs.errors == 1);
             CHECK((rig.client.replication.ObjectCount() == 0 &&
                    rig.client.replication.Store().Count() == 0));
         }

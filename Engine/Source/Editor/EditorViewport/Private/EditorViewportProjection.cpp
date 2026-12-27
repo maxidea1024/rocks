@@ -112,4 +112,18 @@ double EditorViewportProjection::WorldPerPixel(const Vec3d& point) const noexcep
     return depth * tanHalfFov_ / (static_cast<double>(size_.x) * 0.5);
 }
 
+Mat4d EditorViewportProjection::ViewProjection() const noexcept {
+    const double halfWidth = static_cast<double>(size_.x) * 0.5;
+    const double halfHeight = static_cast<double>(size_.y) * 0.5;
+    // 앞 거리(직교는 화면 평면)에서 cm 하나의 clip 길이다. 세로도 가로와 같은 픽셀 배율이다.
+    const double scaleX = perspective_ ? 1.0 / tanHalfFov_ : 1.0 / (unitsPerPixel_ * halfWidth);
+    const double scaleY = scaleX * halfWidth / halfHeight;
+    const auto column = [this](const Vec3d& axis) noexcept {
+        return Vec4d(axis.x, axis.y, axis.z, -Dot(location_, axis));
+    };
+    return Mat4d::FromColumns(column(axes_.right * scaleX), column(axes_.up * scaleY),
+                              Vec4d(0.0, 0.0, 0.0, 0.0),
+                              perspective_ ? column(axes_.forward) : Vec4d(0.0, 0.0, 0.0, 1.0));
+}
+
 } // namespace rocks::editor

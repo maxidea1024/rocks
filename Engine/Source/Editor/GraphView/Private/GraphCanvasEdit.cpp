@@ -674,6 +674,55 @@ void GraphCanvas::SetOnPreparePaste(PreparePasteHandler&& handler) noexcept {
     onPreparePaste_ = Move(handler);
 }
 
+void GraphCanvas::SetOnConfirmDelete(ConfirmDeleteHandler&& handler) noexcept {
+    onConfirmDelete_ = Move(handler);
+}
+
+bool GraphCanvas::AsksBeforeDelete(DeleteKind kind, Span<const Guid> doomed,
+                                   Guid pressed) noexcept {
+    // 고칠 수 없으면 묻지 않는다. 지우는 길이 까닭을 알린다.
+    if (deleteConfirmed_ || !onConfirmDelete_.IsBound() || doomed.IsEmpty() ||
+        model_->IsReadOnly() || EditBusy()) {
+        return false;
+    }
+
+    return onConfirmDelete_.Execute(
+        doomed, Delegate<void()>::CreateLambda(
+                    [this, kind, pressed]() noexcept { RunConfirmedDelete(kind, pressed); }));
+}
+
+void GraphCanvas::RunConfirmedDelete(DeleteKind kind, Guid pressed) noexcept {
+    // 묻는 사이에 창이 모델을 뗐을 수 있다.
+    if (model_.Get() == nullptr) {
+        return;
+    }
+
+    deleteConfirmed_ = true;
+    GraphEditResult deleted;
+    switch (kind) {
+    case DeleteKind::Selection:
+        deleted = DeleteSelection();
+        break;
+    case DeleteKind::Cut:
+        (void)CutSelection();
+        break;
+    case DeleteKind::Reconnect:
+        // 실패의 까닭은 그 길이 남긴다.
+        (void)DeleteSelectionAndReconnect();
+        break;
+    case DeleteKind::Pressed:
+        DeletePressedNode(pressed);
+        break;
+    }
+
+    deleteConfirmed_ = false;
+    if (!deleted.IsSuccess()) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not delete its selection ({Error}, issue {Issue})",
+                     ErrorCodeName(deleted.error), static_cast<uint32>(deleted.issue));
+    }
+}
+
 bool GraphCanvas::CutSelection() noexcept {
     if (!EditReady("cut", true, true)) {
         return false;
@@ -729,6 +778,11 @@ bool GraphCanvas::CutSelection() noexcept {
     nodegraph::GraphFragment fragment(allocator_);
     if (!CaptureSelection(fragment) || !WriteFragment(fragment)) {
         return false;
+    }
+
+    // 클립보드에는 썼으므로 할 일은 있었다.
+    if (AsksBeforeDelete(DeleteKind::Cut, doomed.View())) {
+        return true;
     }
 
     nodegraph::GraphCommandList list(allocator_);
@@ -876,6 +930,10 @@ GraphEditResult GraphCanvas::DeleteSelectionAndReconnect() noexcept {
     // 지울 노드가 없으면 이을 것도 없다. 고른 주석만 지운다(GD-V97).
     if (doomed.IsEmpty()) {
         return DeleteSelection();
+    }
+
+    if (AsksBeforeDelete(DeleteKind::Reconnect, doomed.View())) {
+        return {};
     }
 
     // 다시 잇기 계산은 지금 문서 사본으로 시험 실행한다(GD-V74 — 켜짐 질의에서는 하지 않는다).

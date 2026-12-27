@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
@@ -52,6 +53,11 @@ public:
     // point 자리에서 물리 픽셀 하나의 world 길이(cm)다(원근 앞 거리 비례, 직교 일정). 눈 앞이
     // 아니면 0이다.
     double WorldPerPixel(const Vec3d& point) const noexcept;
+
+    // 월드 점(행 벡터)을 clip 자리로 옮기는 행렬이다(37.19절 — 글자를 화면에 놓는 쪽이 쓴다).
+    // x ÷ w와 y ÷ w는 WorldToPixel과 같은 자리이고(왼쪽 −1, 위 +1) 원근의 w는 앞 거리(cm)다.
+    // 깊이는 담지 않는다(z = 0).
+    Mat4d ViewProjection() const noexcept;
 
     IntVec2 PixelSize() const noexcept {
         return size_;

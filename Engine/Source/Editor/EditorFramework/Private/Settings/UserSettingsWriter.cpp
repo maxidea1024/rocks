@@ -34,12 +34,26 @@ void UserSettingsWriter::Detach() noexcept {
 }
 
 Result<void> UserSettingsWriter::Write(StringView target, StringView value) noexcept {
+    const UserSettingValue single{target, value};
+    return Write(Span<const UserSettingValue>(&single, 1));
+}
+
+Result<void> UserSettingsWriter::Write(Span<const UserSettingValue> values) noexcept {
     if (config_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     const usize from = config_->Diagnostics().Count();
-    Result<void> applied = config::SetUserValue(*config_, target, value);
+    Result<void> applied = Result<void>::Success();
+    StringView target;
+    for (const UserSettingValue& entry : values) {
+        target = entry.target;
+        applied = config::SetUserValue(*config_, entry.target, entry.value);
+        if (!applied) {
+            break;
+        }
+    }
+
     if (applied) {
         applied = config_->Sync();
     }

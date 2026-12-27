@@ -1,5 +1,6 @@
 #include "CodeViewTestBench.h"
 
+#include <Base/InitializerList.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 
@@ -453,6 +454,37 @@ TEST(ToolElements_CodeViewReadOnlyKeepsText) {
     REQUIRE(bench.view->ReplaceMany(edits, CodeSelection::At({0, 3})));
     CHECK(bench.Is("1 2") && bench.CaretIs(0, 3) && bench.changes == 1);
     CHECK(!bench.view->Undo());
+    // 되돌리기 키는 부모에게 간다.
+    CHECK(!bench.Control(Key::Z) && !bench.Control(Key::Y));
+    bench.view->SetReadOnly(false);
+    CHECK(bench.Control(Key::Z) && bench.Is("one two"));
+}
+
+// 다시 만든 글을 넣어도 보던 자리와 선택이 그대로다. 초점이 있어도 caret으로 돌아가지 않는다.
+TEST(ToolElements_CodeViewSetTextInPlaceKeepsTheView) {
+    for (const bool isFocused : {false, true}) {
+        CodeViewBench bench;
+        String text(bench.allocator);
+        REQUIRE(MakeRows(50, text));
+        REQUIRE(bench.Make(text.View(), {.readOnly = true}));
+        CodeView& view = *bench.view;
+        REQUIRE(!isFocused || bench.Focus());
+        view.Select({{2, 0}, {2, 3}});
+        REQUIRE(bench.Paint());
+        view.SetScrollTop(200);
+        REQUIRE(bench.Paint());
+
+        String longer(bench.allocator);
+        REQUIRE(MakeRows(60, longer));
+        REQUIRE(view.SetTextInPlace(longer.View()) && bench.Paint());
+        CHECK(view.Document().LineCount() == 60);
+        CHECK(view.ScrollTop() == 200 && bench.SelectionIs({2, 0}, {2, 3}));
+
+        // 짧아지면 가까운 자리다.
+        REQUIRE(view.SetTextInPlace("a") && bench.Paint());
+        CHECK(view.ScrollTop() == 0 && bench.SelectionIs({0, 1}, {0, 1}));
+        CHECK(!view.Undo() && bench.changes == 0);
+    }
 }
 
 TEST(ToolElements_CodeViewAppliesAndCommits) {

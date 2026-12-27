@@ -391,7 +391,7 @@ TEST(Plume_PortRegistryRejects) {
 
     // 모르는 class flag bit는 서술 오류다(PU8f3 9.14.4절 — 아는 bit는 둘).
     {
-        constexpr uint8 UnknownClassFlag = 1u << 2;
+        constexpr uint8 UnknownClassFlag = 1u << 3;
         DescCopy copy;
         copy.desc.classFlags = static_cast<PlumePortClassFlags>(UnknownClassFlag);
         CHECK(Rejected(scene, logs, copy.desc,

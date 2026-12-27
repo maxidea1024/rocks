@@ -7,9 +7,17 @@
 #include "../Private/MaterialReferenceCell.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <CurveAssets/ColorCurveAsset.generated.h>
+#include <CurveAssets/ColorCurveAsset.h>
+#include <EditorMaterial/MaterialInstanceObject.generated.h>
+#include <EditorMaterial/MaterialInstanceObject.h>
+#include <EditorMaterial/MaterialParameterObject.generated.h>
+#include <EditorMaterial/MaterialParameterObject.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunctionBase.generated.h>
+#include <Material/MaterialFunctionBase.h>
 #include <Material/MaterialPreviewSettings.generated.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
@@ -120,6 +128,34 @@ TEST(MaterialReferenceCell_Types) {
     CHECK(
         !MaterialReferenceType(FieldId(GeneratedType<Material>::Schema(), "physicalMaterialMask")));
     CHECK(!MaterialReferenceType(Guid{}));
+}
+
+// 인스턴스 창의 대리 객체가 가진 참조 필드는 모두 형식이 있다. 미리보기 메시는 메시만 받는다.
+TEST(MaterialReferenceCell_InstanceTypes) {
+    const TypeId reference = GeneratedType<material::MaterialAssetReference>::Id();
+    const TypeSchema* const schemas[] = {&GeneratedType<editor::MaterialInstanceObject>::Schema(),
+                                         &GeneratedType<editor::MaterialParameterObject>::Schema()};
+    usize count = 0;
+    for (const TypeSchema* schema : schemas) {
+        for (const FieldSchema& field : schema->fields) {
+            if (field.value.type == reference) {
+                CHECK(MaterialReferenceType(field.id).HasValue());
+                ++count;
+            }
+        }
+    }
+
+    CHECK(count == 10);
+    const Optional<TypeId> function = MaterialReferenceType(
+        FieldId(GeneratedType<editor::MaterialInstanceObject>::Schema(), "functionParent"));
+    CHECK(function && function.Value() == GeneratedType<MaterialFunctionBase>::Id());
+    const Optional<TypeId> curve = MaterialReferenceType(
+        FieldId(GeneratedType<editor::MaterialParameterObject>::Schema(), "curve"));
+    CHECK(curve && curve.Value() == GeneratedType<ColorCurveAsset>::Id());
+    const FieldEditorMeta* filters = editor::MaterialReferenceFilters(
+        FieldId(GeneratedType<editor::MaterialInstanceObject>::Schema(), "previewMesh"));
+    REQUIRE(filters != nullptr);
+    CHECK(filters->allowedTypes.Size() == 2);
 }
 
 // 모듈이 등록한 노드의 참조는 등록한 동안 형식이 있다. 배열 원소의 필드도 선언을 따른다.

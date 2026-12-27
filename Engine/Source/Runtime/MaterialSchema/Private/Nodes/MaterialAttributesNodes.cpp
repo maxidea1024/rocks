@@ -1,6 +1,7 @@
 #include "MaterialBuiltinNodes.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
@@ -214,6 +215,7 @@ constexpr MaterialNodeDefinition MaterialAttributesDefinitions[] = {
         .Menu("Layer Stack", "Material Attributes", "", "Layer Stack.")
         .Flags(MaterialNodeFlags::Experimental),
     MaterialNode("Material.ShadingModel")
+        .Title(&ShadingModelTitle)
         .Properties(&GeneratedType<ShadingModelProperties>::Schema)
         .Pins(ShadingModelPins)
         .Menu("Shading Model", "Material Attributes", "Shading Model", "Shading Model."),

@@ -168,6 +168,16 @@ constinit NetStat StatReplTokensFull{
     NetStatScope::Host,     NetStatAlways,
     NetStatUnit::Count,     "Names, assets and classes sent without a number, table full"};
 
+constinit NetStat StatReplPlacedNames{
+    "net.repl.placed_names", NetStatKind::Gauge,
+    NetStatScope::Host,      NetStatAlways,
+    NetStatUnit::Count,      "Level objects that are not replicated and that fields refer to"};
+
+constinit NetStat StatReplPlacedNamesFull{
+    "net.repl.placed_names_full", NetStatKind::Counter,
+    NetStatScope::Host,           NetStatAlways,
+    NetStatUnit::Count,           "References to level objects sent as null, table full"};
+
 constinit NetStat StatReplResyncRequests{
     "net.repl.resync_requests", NetStatKind::Counter,
     NetStatScope::Host,         NetStatAlways,
@@ -183,10 +193,65 @@ constinit NetStat StatReplWaitingParent{
     NetStatScope::Host,        NetStatAlways,
     NetStatUnit::Count,        "Received objects that wait for the object they are attached to"};
 
+constinit NetStat StatReplAssetWaiting{
+    "net.repl.asset_waiting", NetStatKind::Gauge,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Received objects whose prefab is still loading"};
+
+constinit NetStat StatReplAssetFailed{
+    "net.repl.asset_failed", NetStatKind::Counter,
+    NetStatScope::Host,      NetStatAlways,
+    NetStatUnit::Count,      "Prefabs the server spawned from that this client cannot use"};
+
+constinit NetStat StatReplCompanions{
+    "net.repl.companions", NetStatKind::Gauge,
+    NetStatScope::Host,    NetStatAlways,
+    NetStatUnit::Count,    "Actors that clients only create and destroy with their prefab"};
+
 constinit NetStat StatReplClientWrites{
     "net.repl.client_writes", NetStatKind::Counter,
     NetStatScope::Host,       NetStatAlways,
     NetStatUnit::Count,       "Writes by this client to fields the server replicates"};
+
+constinit NetStat StatReplLevelBlocks{
+    "net.repl.level_blocks", NetStatKind::Gauge, NetStatScope::Host,
+    NetStatAlways,           NetStatUnit::Count, "Levels whose placed objects are replicated"};
+
+constinit NetStat StatReplLevelBlockPending{
+    "net.repl.level_block_pending",
+    NetStatKind::Gauge,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Levels a connection loaded and does not have the object numbers of"};
+
+constinit NetStat StatReplUntouchedObjects{
+    "net.repl.untouched_objects", NetStatKind::Gauge,
+    NetStatScope::Host,           NetStatAlways,
+    NetStatUnit::Count,           "Placed objects that are as they were saved and are not sent"};
+
+constinit NetStat StatReplLevelReports{
+    "net.repl.level_reports", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Levels reported as loaded by connections"};
+
+constinit NetStat StatReplLevelLateBinds{
+    "net.repl.level_late_binds", NetStatKind::Counter,
+    NetStatScope::Host,          NetStatAlways,
+    NetStatUnit::Count,          "Numbers sent for placed objects that began to replicate later"};
+
+constinit NetStat StatReplLevelReloads{
+    "net.repl.level_reloads", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Levels a connection was asked to load again"};
+
+constinit NetStat StatReplStaleBlockRecords{
+    "net.repl.stale_block_records",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Received records of objects in a level that is unloaded here"};
 
 Result<void> TryRegisterNetReplicationStats() noexcept {
     NetStat* const stats[] = {&StatQuantizeClamped,
@@ -213,9 +278,14 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplTokens,
                               &StatReplTokenBytes,
                               &StatReplTokensFull,
+                              &StatReplPlacedNames,
+                              &StatReplPlacedNamesFull,
                               &StatReplResyncRequests,
                               &StatReplUnresolvedRefs,
                               &StatReplWaitingParent,
+                              &StatReplAssetWaiting,
+                              &StatReplAssetFailed,
+                              &StatReplCompanions,
                               &StatReplClientWrites,
                               &StatReplLargeWaiting,
                               &StatReplDeferred,
@@ -225,7 +295,14 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplInitialOverwritten,
                               &StatReplSuppressedNotifications,
                               &StatReplFinishFailed,
-                              &StatReplPreviousLost};
+                              &StatReplPreviousLost,
+                              &StatReplLevelBlocks,
+                              &StatReplLevelBlockPending,
+                              &StatReplUntouchedObjects,
+                              &StatReplLevelReports,
+                              &StatReplLevelLateBinds,
+                              &StatReplLevelReloads,
+                              &StatReplStaleBlockRecords};
     return NetStatRegistry::TryRegister(stats);
 }
 
