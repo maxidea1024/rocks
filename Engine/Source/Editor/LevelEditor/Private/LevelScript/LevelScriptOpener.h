@@ -88,6 +88,8 @@ private:
                          const Draft& draft) noexcept;
     void HandleName(bool created, StringView name, usize package) noexcept;
     Result<bool> CreateNamed(StringView name, usize package, Text& problem) noexcept;
+    // 이름 창의 답으로 root 폴더의 패키지에 파일을 만든다. 원문을 다시 읽는다.
+    Result<bool> CreateInPackage(StringView root, StringView name, Text& problem) noexcept;
     // 파일을 만들어 열고 클래스를 기다린다. name은 Levels 폴더 아래 경로다.
     Result<bool> CreateFile(const LevelEditorMenuContext& context,
                             const sparks::tools::LevelScriptWorkspace& scripts, usize package,

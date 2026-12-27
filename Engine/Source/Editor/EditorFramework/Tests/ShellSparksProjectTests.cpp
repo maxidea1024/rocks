@@ -122,6 +122,26 @@ TEST(ShellSparksProject_AnswersWhileTheSaveCompileRuns) {
     CHECK(!scene.sparks.IsCompileEnabled());
 }
 
+TEST(ShellSparksProject_FollowsTheSaveCompile) {
+    SparksProjectScene scene("sparks-project-state");
+    CHECK(scene.sparks.CompileState() == SparksCompileState::Off);
+    REQUIRE(scene.save.Start(SparksSaveMode::Manual));
+    scene.sparks.Connect(&scene.save, scene.sdk.View());
+    CHECK(scene.sparks.CompileState() == SparksCompileState::Ready);
+
+    // 도는 동안은 앞 결과와 상관없이 Ready고, 끝난 결과가 실패면 Failed다.
+    scene.save.CompileScripts();
+    REQUIRE(!scene.save.IsToolIdle());
+    CHECK(scene.sparks.CompileState() == SparksCompileState::Ready);
+    scene.process.Exit(1);
+    scene.save.Tick(1.0);
+    REQUIRE(scene.save.IsToolIdle());
+    CHECK(scene.sparks.CompileState() == SparksCompileState::Failed);
+    scene.save.Mark(SparksSaveMark::Change, 2.0);
+    CHECK(scene.sparks.CompileState() == SparksCompileState::Ready);
+    scene.sparks.Connect(nullptr, {});
+}
+
 TEST(ShellSparksProject_HasNoSourcesWithoutAProject) {
     SparksProjectScene scene("sparks-project-none");
     const ShellSparksProject none(scene.allocator, {}, scene.editScripts);

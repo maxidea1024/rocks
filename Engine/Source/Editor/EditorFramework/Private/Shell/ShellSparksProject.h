@@ -39,6 +39,7 @@ public:
 
     bool IsCompileEnabled() const noexcept override;
     Text CompileOffReason() const noexcept override;
+    SparksCompileState CompileState() const noexcept override;
     Result<bool> FindPackageFolders(platform::FileSystem& files, Array<String>& out,
                                     String& problem) const noexcept override;
     Result<bool> FindSchemaFolders(platform::FileSystem& files, Array<String>& out,

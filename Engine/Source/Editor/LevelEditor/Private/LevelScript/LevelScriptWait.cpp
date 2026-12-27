@@ -11,7 +11,6 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
-#include <EditorFramework/Shell/SparksProject.h>
 #include <Localization/Loc.h>
 #include <Object/ClassRef.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
@@ -34,6 +33,9 @@ constexpr TextLiteral AddedText =
 constexpr TextLiteral CompileFailedText =
     Loc("LevelEditor.LevelScript.CompileFailed",
         "The Sparks scripts do not compile. Fix the errors and save.");
+constexpr TextLiteral CancelledText =
+    Loc("LevelEditor.LevelScript.CompileCancelled",
+        "The Sparks compile was cancelled. Save a script to compile again.");
 constexpr TextLiteral RefusedText =
     Loc("LevelEditor.LevelScript.Refused",
         "The compiled scripts could not be applied. The Output Log has the reason.");
@@ -97,6 +99,7 @@ Result<void> LevelScriptWait::Start(const LevelEditorMenuContext& context, Strin
 
     context_ = context;
     level_ = context.levels->LevelId();
+    compile_ = context.sparks->CompileState();
     waiting_ = true;
     TryAssign();
     if (waiting_) {
@@ -112,11 +115,28 @@ void LevelScriptWait::Update() noexcept {
     }
 
     if (!IsLevelOpen()) {
+        LeaveLevel();
+        return;
+    }
+
+    if (HasOtherScript()) {
+        // 기다리는 동안 다른 것이 지정됐다. 사용자가 고른 것을 바꾸지 않는다.
         End();
         return;
     }
 
-    if (retry_) {
+    if (const SparksCompileState compile = context_.sparks->CompileState(); compile != compile_) {
+        compile_ = compile;
+        ShowReason();
+    }
+
+    if (away_) {
+        // 다시 연 레벨에는 새 프로그램이 적용되어 있다.
+        away_ = false;
+        change_ = SparksProgramChange::Applied;
+        ShowReason();
+        TryAssign();
+    } else if (retry_) {
         TryAssign();
     }
 }
@@ -147,8 +167,19 @@ void LevelScriptWait::Release() noexcept {
     toolName_.Clear();
     file_.Clear();
     notice_.Reset();
+    assignProblem_ = {};
+    change_ = SparksProgramChange::Applied;
     waiting_ = false;
     retry_ = false;
+    away_ = false;
+}
+
+void LevelScriptWait::LeaveLevel() noexcept {
+    if (change_ == SparksProgramChange::Blocked) {
+        away_ = true;
+    } else {
+        End();
+    }
 }
 
 void LevelScriptWait::HandleProgramChanged(SparksProgramChange change) noexcept {
@@ -157,27 +188,57 @@ void LevelScriptWait::HandleProgramChanged(SparksProgramChange change) noexcept 
     }
 
     if (!IsLevelOpen()) {
-        End();
+        LeaveLevel();
         return;
     }
 
-    switch (change) {
-    case SparksProgramChange::Applied:
-    case SparksProgramChange::Rebuilt:
-        ShowReason({});
+    change_ = change;
+    const bool applied =
+        change == SparksProgramChange::Applied || change == SparksProgramChange::Rebuilt;
+    if (applied) {
+        assignProblem_ = {};
+    }
+
+    ShowReason();
+    if (applied) {
         TryAssign();
-        break;
-    case SparksProgramChange::CompileFailed:
-        ShowReason(Text(CompileFailedText));
-        break;
-    case SparksProgramChange::Refused:
-    case SparksProgramChange::Unavailable:
-        ShowReason(Text(RefusedText));
-        break;
-    case SparksProgramChange::Blocked:
-        ShowReason(Text(BlockedText));
+    }
+}
+
+bool LevelScriptWait::HasOtherScript() const noexcept {
+    return !context_.levels->GetWorld()->GetLevelScript(context_.levels->Level()).IsNull();
+}
+
+Text LevelScriptWait::Reason() const noexcept {
+    if (!assignProblem_.IsEmpty()) {
+        return assignProblem_.Clone();
+    }
+
+    switch (compile_) {
+    case SparksCompileState::Off:
+        return context_.sparks->CompileOffReason();
+    case SparksCompileState::Cancelled:
+        return Text(CancelledText);
+    case SparksCompileState::Failed:
+        return Text(CompileFailedText);
+    case SparksCompileState::Ready:
         break;
     }
+
+    switch (change_) {
+    case SparksProgramChange::CompileFailed:
+        return Text(CompileFailedText);
+    case SparksProgramChange::Refused:
+    case SparksProgramChange::Unavailable:
+        return Text(RefusedText);
+    case SparksProgramChange::Blocked:
+        return Text(BlockedText);
+    case SparksProgramChange::Applied:
+    case SparksProgramChange::Rebuilt:
+        break;
+    }
+
+    return Text::FromValue(file_.View());
 }
 
 bool LevelScriptWait::IsLevelOpen() const noexcept {
@@ -194,6 +255,11 @@ bool LevelScriptWait::IsBusy() const noexcept {
 
 void LevelScriptWait::TryAssign() noexcept {
     retry_ = false;
+    if (HasOtherScript()) {
+        End();
+        return;
+    }
+
     if (IsBusy()) {
         retry_ = true;
         return;
@@ -205,25 +271,20 @@ void LevelScriptWait::TryAssign() noexcept {
     if (!type) {
         if (failure == ClassReferenceTextFailure::NotDerived ||
             failure == ClassReferenceTextFailure::NotAClass) {
-            ShowReason(
-                Text::Format(NotLevelScriptText, {{"Class", Text::FromValue(toolName_.View())}}));
+            assignProblem_ =
+                Text::Format(NotLevelScriptText, {{"Class", Text::FromValue(toolName_.View())}});
         } else if (type.Error() != ErrorCode::NotFound) {
-            ShowReason(Text::Format(CannotAssignText,
-                                    {{"Class", Text::FromValue(toolName_.View())},
-                                     {"Error", Text::FromValue(ErrorCodeName(type.Error()))}}));
+            assignProblem_ = Text::Format(
+                CannotAssignText, {{"Class", Text::FromValue(toolName_.View())},
+                                   {"Error", Text::FromValue(ErrorCodeName(type.Error()))}});
         }
 
+        ShowReason();
         return;
     }
 
     EditorLevelSession& levels = *context_.levels;
     const ObjectHandle level = levels.Level();
-    if (!levels.GetWorld()->GetLevelScript(level).IsNull()) {
-        // 기다리는 동안 다른 것이 지정됐다. 사용자가 고른 것을 바꾸지 않는다.
-        End();
-        return;
-    }
-
     const ClassRef<LevelScript> script(type.Value());
     CommandHeader header;
     header.document = levels.Document()->Id();
@@ -240,9 +301,10 @@ void LevelScriptWait::TryAssign() noexcept {
         return;
     }
 
-    ShowReason(
+    assignProblem_ =
         Text::Format(CannotAssignText, {{"Class", Text::FromValue(toolName_.View())},
-                                        {"Error", Text::FromValue(ErrorCodeName(made.error))}}));
+                                        {"Error", Text::FromValue(ErrorCodeName(made.error))}});
+    ShowReason();
 }
 
 void LevelScriptWait::ShowNotice() noexcept {
@@ -252,7 +314,7 @@ void LevelScriptWait::ShowNotice() noexcept {
 
     ui::NotificationInfo info(allocator_);
     info.text = Text(WaitingText);
-    info.subText = Text::FromValue(file_.View());
+    info.subText = Reason();
     info.fireAndForget = false;
     info.defaultState = ui::NotificationCompletionState::Pending;
     auto added = info.buttons.TryPushBack(
@@ -266,10 +328,9 @@ void LevelScriptWait::ShowNotice() noexcept {
     }
 }
 
-void LevelScriptWait::ShowReason(const Text& reason) noexcept {
+void LevelScriptWait::ShowReason() noexcept {
     if (const SharedPtr<ui::NotificationItem> notice = notice_.Lock()) {
-        WarnNotice(
-            notice->SetSubText(reason.IsEmpty() ? Text::FromValue(file_.View()) : reason.Clone()));
+        WarnNotice(notice->SetSubText(Reason()));
     }
 }
 

@@ -132,8 +132,8 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4c5 | 셸 접점(EditorFramework `SparksProject`): 패키지·schema 폴더, 프로그램 변화 알림, 저장 컴파일 상태 | 끝(2026-12-28, 병합 전 — Sparks EI13b push 뒤) |
 | LS4c | 레벨 스크립트 열기 명령과 화면: Outliner 두 번 누르기와 메뉴, 이름·패키지 창, 기다리기, 외부 편집기로 열기 | 끝(2026-12-28, 병합 전 — Sparks EI13b push 뒤) |
 | LS4d1 | 요청 URI 짓기(`LevelScriptRequests` — 4.8절의 JSON과 percent 인코딩). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
-| LS4d2 | 작업 공간 조회에 참조와 이벤트를 더한다(`LevelScriptWorkspace`): 클래스 체인에서 Sparks가 아는 가장 가까운 타입, 그 타입의 이벤트 목록, 필드 이름을 넣어 컴파일한 검사. 화면을 모른다 | LS4c3 |
-| LS4d3 | 편집 보내기: VS Code면 URI 하나(`SourceCodeAccess`), 다른 편집기면 `EditLevelScript`로 얻은 원문을 파일에 쓴다 | LS4d1 |
+| LS4d2 | 작업 공간 조회에 참조와 이벤트를 더한다(`LevelScriptWorkspace`): 클래스 체인에서 Sparks가 아는 가장 가까운 타입, 그 타입의 이벤트 목록, 필드 이름을 넣어 컴파일한 검사. 화면을 모른다 | 끝(2026-12-28, 병합 전) |
+| LS4d3 | 편집 보내기: VS Code면 URI 하나(`SourceCodeAccess`), 다른 편집기면 `EditLevelScript`로 얻은 원문을 파일에 쓴다(`SendLevelScriptEdit`) | 끝(2026-12-28, 병합 전 — 설정을 읽는 시험은 엔진 빌드 때 돌린다) |
 | LS4d4 | 명령과 화면: 필드 이름 정하기, 이름 창, 컴파일된 필드 기다리기와 값 지정, Outliner와 뷰포트 메뉴 | LS4c, LS4d2, LS4d3 |
 | LS4d5 | VS Code 확장이 요청을 맞는 창으로 넘기기(`folder` 키 — 4.8절 "언어 서버 채널"). Game Play 세션이 구현하고 Sparks 세션이 리뷰한다(합의 2026-12-28) | Sparks EI13b push |
 | LS4d6 | 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1)) | LS4d4 |
@@ -178,15 +178,17 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   2. 없으면 계획을 세우고, 필요하면 이름 창을 거쳐 파일을 만든 뒤 바로 외부 편집기로 연다. 컴파일을 기다리는 동안에도 사용자가 코드를 쓸 수 있다.
   3. 클래스가 이미 등록되어 있으면 그 자리에서 지정한다. 아니면 진행 알림 "Waiting for the level script to compile"을 띄우고 `SparksProject`의 알림마다 클래스를 다시 찾는다. 찾으면 `WorldCommands::SetLevelScript`(select 참)를 부르고 알림을 닫는다.
   4. 컴파일 실패, 적용 거부, 막힘이면 알림의 둘째 줄을 그 까닭으로 바꾸고 계속 기다린다. 까닭이 없을 때의 둘째 줄은 파일 경로다. 알림의 Cancel은 기다리기만 끝내고 파일은 둔다.
-  5. 레벨을 닫거나 다른 레벨을 열어도 끝난다. 레벨은 `LevelId`로 견주므로 같은 레벨을 다시 열면 계속 기다린다. "막힘"은 레벨을 다시 열어야 풀리기 때문이다. 기다리는 사이 다른 레벨 스크립트가 생겼으면 바꾸지 않고 끝낸다.
+  5. 레벨을 닫거나 다른 레벨을 열어도 끝난다. "막힘"일 때만 남는다. 그 레벨을 다시 열어야 풀리는데, 같은 레벨을 바로 다시 여는 명령이 없어 다른 레벨을 거치기 때문이다. 돌아오면 다시 지정해 본다. 기다리는 사이 다른 레벨 스크립트가 생겼으면 그 자리에서 끝낸다.
   6. Tryout 중이거나 Transaction이 열려 있으면 지정을 미뤘다가 끝난 뒤 프레임에서 다시 한다. 끌기 도중의 Transaction에 섞이지 않는다.
+  - 알림이 오지 않는 까닭은 `SparksProject::CompileState`를 프레임마다 보고 적는다: 저장 컴파일이 꺼짐(프로젝트 폴더가 지워짐 등), 사용자가 취소함, 이미 실패해 있음. 등록된 클래스를 지정하지 못한 까닭이 있으면 그것이 먼저다.
   - 기다리는 동안 다시 열면 새로 만들지 않고 그 파일을 연다.
   - 저장 컴파일이 꺼져 있으면(SDK 밖에서 빌드한 Strata, 프로젝트 없음) 파일을 만들기 전에 까닭을 보이고 멈춘다. 만들어도 클래스가 생기지 않아 끝없이 기다리게 된다.
-  - 저장한 적 없는 레벨은 경로가 없어 이름을 지을 수 없다. 먼저 저장하라고 알린다.
+  - 저장한 적 없는 레벨은 처음 저장할 경로로 이름을 짓는다.
   - Tryout 중에는 꺼진다. 파일 열기만은 Tryout 중에도 된다(1번).
   - 열지 못하면 실패 알림 "Could not open the level script"를 띄우고 둘째 줄에 까닭을 적는다.
-- **이름 창(LS4c)**: `LevelScriptNameDialog`다. 계획이 이름이나 패키지를 정하지 못할 때만 뜬다. 패키지 칸은 고를 것이 둘 이상일 때만 있다. 이름이 이름 규칙(4.8절)을 통과해야 Create가 켜진다. 창이 닫힌 뒤 작업 공간을 다시 읽는다. 창이 떠 있는 동안 디스크가 바뀌었을 수 있다. 프로젝트에 패키지가 하나도 없으면 Create가 `Scripts` 패키지부터 만든다.
+- **이름 창(LS4c)**: `LevelScriptNameDialog`다. 계획이 이름이나 패키지를 정하지 못할 때만 뜬다. 패키지 칸은 고를 것이 둘 이상일 때만 있다. 이름이 이름 규칙(4.8절)을 통과해야 Create가 켜진다. 창이 닫힌 뒤 작업 공간을 다시 읽는다. 창이 떠 있는 동안 디스크가 바뀌었을 수 있다. 프로젝트에 패키지가 하나도 없으면 Create가 `Scripts` 패키지부터 만든다. 새 패키지에서 쓸 수 없는 기반은 이름을 묻기 전에 거부한다. 패키지를 만든 뒤 다른 까닭으로 멈추면 패키지는 남기고, 남았다고 까닭에 적는다.
 - **자리(LS4c)**: 명령은 레벨 편집기 메뉴의 "Open Level Script"(UE 툴바 Blueprints 메뉴의 "Open Level Blueprint"와 같은 자리 — Sparks 메뉴의 첫 항목), Outliner의 레벨 스크립트 줄 두 번 누르기와 그 줄 문맥 메뉴의 "Edit Level Script"다. 레벨 스크립트가 없는 레벨에서도 첫째 자리로 만든다. 첫째 자리의 섹션 이름은 `LevelEditorLevelScriptSection`(제목 "Level Scripts")이다.
+- **편집 보내기(LS4d3)**: `EditLevelScript`를 디스크의 원문에 먼저 계산한다. 이름이 겹치는지(`LevelScriptEdit::nameTaken`)와 편집할 수 없는 까닭을 편집기 화면에서 바로 알리기 위해서다. 그 뒤 VS Code면 URI만 열고 원문은 쓰지 않는다. 저장하지 않은 내용까지 아는 언어 서버가 다시 계산한다. 다른 편집기면 계산한 원문을 원자 교체로 쓰고 커서의 줄을 연다.
 - **참조와 이벤트 추가(LS4d2–LS4d4)**: 메뉴는 Actor 하나를 골랐을 때 "Add Reference to Level Script"와 하위 메뉴 "Add Level Script Event"다. 하위 메뉴는 그 Actor 타입의 이벤트를 가까운 클래스부터 보인다.
   - 켜지는 조건: 같은 Level에 Sparks로 쓴 레벨 스크립트가 있고 Tryout 중이 아니다. 레벨 스크립트가 없으면 꺼지고, 툴팁이 먼저 "Open Level Script"로 만들라고 알린다. 저장 컴파일이 꺼져 있으면 필드가 생기지 않으므로 까닭을 보이고 멈춘다.
   - 타입: Actor의 클래스에서 기반으로 올라가며 Sparks가 아는 첫 클래스다. Sparks 클래스면 그 모듈을 함께 넘긴다. 레벨 스크립트의 패키지가 그 모듈을 import할 수 없으면(다른 패키지이고 `dependencies`에 없음) 그 클래스를 건너뛰고 기반으로 올라간다. manifest를 대신 고치지 않는다.

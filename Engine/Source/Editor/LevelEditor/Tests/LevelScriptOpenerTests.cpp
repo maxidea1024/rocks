@@ -5,6 +5,7 @@
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/ClassRef.h>
+#include <Object/NativeClass.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -33,6 +34,14 @@ constexpr StringView AiManifest = "{ name: \"Ai\", sparks: 1, profile: \"core\" 
 constexpr StringView CannotOpenNotice = "Could not open the level script";
 // 레벨 `/Game/Maps/Main`의 스크립트다.
 constexpr StringView MainScript = "Scripts/Levels/Maps/Main.spark";
+
+class HiddenLevelScript final : public LevelScript {
+    ROCKS_NATIVE_TYPE(HiddenLevelScript, LevelScript, 0xa4c1f02d9e6b4873ull, 0x1f85d3c07b92e6a5ull)
+
+public:
+    explicit HiddenLevelScript(Allocator& allocator) noexcept : LevelScript(allocator) {
+    }
+};
 
 struct OpenerBench {
     explicit OpenerBench(AssetEnv& env) noexcept : bench(env), opener(env.allocator) {
@@ -131,6 +140,39 @@ TEST(LevelScriptOpener_MakesTheFirstPackage) {
     CHECK(opens.bench.Exists("Scripts/SparksPackage.json5"));
     CHECK(opens.bench.Exists(MainScript));
     CHECK(opens.opener.Wait().IsWaiting());
+}
+
+TEST(LevelScriptOpener_KeepsTheProjectCleanWhenTheBaseCannotBeUsed) {
+    // Sparks가 모르는 C++ 기반이면 이름을 묻기 전에, 패키지를 만들기 전에 멈춘다.
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    OpenerBench opens(env);
+    auto registered = RegisterNativeClass<HiddenLevelScript>(env.types);
+    REQUIRE(registered);
+    REQUIRE(opens.bench.settings->ReplaceLayerText(
+        config::ConfigLayer::Session, "probe", "Engine", "<test>",
+        "{\"DefaultClasses\":{\"defaultLevelScriptClass\":"
+        "\"a4c1f02d9e6b48731f85d3c07b92e6a5\"}}"));
+    REQUIRE(opens.bench.settings->Sync());
+    opens.Open();
+    CHECK(opens.opener.Dialog() == nullptr);
+    CHECK(opens.Refused("HiddenLevelScript"));
+    CHECK(!opens.bench.Exists("Scripts/SparksPackage.json5"));
+    CHECK(env.types.Unregister(registered.Value()));
+}
+
+TEST(LevelScriptOpener_TellsAboutTheNewPackage) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    OpenerBench opens(env);
+    opens.Open();
+    REQUIRE(opens.opener.Dialog() != nullptr);
+    // 만든 뒤의 찾기가 실패한다.
+    opens.bench.sparks.reason = "The folder Scripts is a link.";
+    REQUIRE(opens.opener.Dialog()->Dialog()->PressButton(CreateButton));
+    CHECK(opens.bench.Exists("Scripts/SparksPackage.json5"));
+    CHECK(opens.Refused("The folder Scripts is a link. The new Sparks package"));
+    CHECK(!opens.opener.Wait().IsWaiting());
 }
 
 TEST(LevelScriptOpener_SaysWhyItCannotCreate) {

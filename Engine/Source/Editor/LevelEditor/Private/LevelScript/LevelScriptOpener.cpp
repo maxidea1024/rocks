@@ -53,8 +53,11 @@ constexpr TextLiteral NoFileText =
     Loc("LevelEditor.LevelScript.NoFile",
         "The project has no Sparks file for the class {Class}. A C++ class is edited in its own "
         "project.");
-constexpr TextLiteral NotSavedText =
-    Loc("LevelEditor.LevelScript.NotSaved", "Save the level first. The script is named after it.");
+constexpr TextLiteral LevelChangedText =
+    Loc("LevelEditor.LevelScript.LevelChanged",
+        "The level changed while the dialog was open. Open the level script again.");
+constexpr TextLiteral PackageMadeText = Loc("LevelEditor.LevelScript.PackageMade",
+                                            "{Problem} The new Sparks package {Folder} was kept.");
 constexpr TextLiteral BadBaseText =
     Loc("LevelEditor.LevelScript.BadBase",
         "The Default Level Script Class in the project settings can't be used: {Reason}.");
@@ -77,6 +80,10 @@ constexpr TextLiteral ChoosePackageNote =
 constexpr TextLiteral NewPackageNote =
     Loc("LevelEditor.LevelScript.Create.NewPackage",
         "The project has no Sparks package. A new one is created in the Scripts folder.");
+constexpr TextLiteral NewPackageReviewNameNote =
+    Loc("LevelEditor.LevelScript.Create.NewPackageReviewName",
+        "The project has no Sparks package. A new one is created in the Scripts folder. Check the "
+        "name too. The level's path has characters a script name can't use.");
 
 bool IsComplete(const LevelEditorMenuContext& context) noexcept {
     return context.levels != nullptr && context.types != nullptr && context.settings != nullptr &&
@@ -241,11 +248,6 @@ Result<bool> LevelScriptOpener::LoadSources(const LevelEditorMenuContext& contex
         return Result<bool>::Failure(viewed.Error());
     }
 
-    // 패키지가 없는 프로젝트는 빈 작업 공간이다.
-    if (packages.IsEmpty()) {
-        return Result<bool>::Success(true);
-    }
-
     auto loaded = scripts.Load(files, packageViews.View(), schemaViews.View(), reason);
     if (loaded && !loaded.Value()) {
         return Refuse(reason, problem);
@@ -284,8 +286,7 @@ Result<bool> LevelScriptOpener::MakeDraft(const LevelEditorMenuContext& context,
                                           Text& problem) const noexcept {
     String level(allocator_);
     if (!context.levels->LevelPath(level)) {
-        problem = Text(NotSavedText);
-        return Result<bool>::Success(false);
+        return Result<bool>::Failure(ErrorCode::NotReady);
     }
 
     const ProjectLayout& layout = context.assets->Layout();
@@ -375,6 +376,20 @@ Result<bool> LevelScriptOpener::Create(const LevelEditorMenuContext& context,
         return CreateFile(context, scripts, draft.packages[0], draft.name.text.View(), problem);
     }
 
+    if (draft.packages.IsEmpty()) {
+        // 새 패키지에서 쓸 수 없는 기반이면 패키지를 만들기 전에 멈춘다.
+        const LevelScriptTarget target{.className = draft.name.text.View(),
+                                       .packageName = ProjectScriptsFolder,
+                                       .fullProfile = false,
+                                       .dependencies = {}};
+        const LevelScriptBase resolved = ResolveLevelScriptBase(scripts, base.View());
+        const LevelScriptBaseProblem unusable = CheckLevelScriptBase(target, resolved);
+        if (unusable != LevelScriptBaseProblem::None) {
+            problem = LevelScriptBaseProblemText(unusable, target, resolved);
+            return Result<bool>::Success(false);
+        }
+    }
+
     auto asked = AskName(context, anchor, scripts, draft);
     return asked ? Result<bool>::Success(true) : Result<bool>::Failure(asked.Error());
 }
@@ -404,7 +419,7 @@ Result<void> LevelScriptOpener::AskName(const LevelEditorMenuContext& context,
 
     Text note = draft.name.needsReview ? Text(ReviewNameNote) : Text(ChoosePackageNote);
     if (draft.packages.IsEmpty()) {
-        note = Text(NewPackageNote);
+        note = draft.name.needsReview ? Text(NewPackageReviewNameNote) : Text(NewPackageNote);
         if (auto kept = names.TryPushBack(ProjectScriptsFolder); !kept) {
             return kept;
         }
@@ -450,11 +465,13 @@ Result<bool> LevelScriptOpener::CreateNamed(StringView name, usize package,
                                             Text& problem) noexcept {
     // 창이 떠 있는 동안 레벨이 바뀌었으면 만들 자리가 없다.
     if (!CanOpen(asked_) || asked_.levels->LevelId() != askedLevel_) {
-        return Result<bool>::Failure(ErrorCode::Cancelled);
+        problem = Text(LevelChangedText);
+        return Result<bool>::Success(false);
     }
 
     String root(allocator_);
-    if (askedPackages_.IsEmpty()) {
+    const bool newPackage = askedPackages_.IsEmpty();
+    if (newPackage) {
         auto made = CreateProjectScriptsPackage(platform::PhysicalFileSystem(),
                                                 asked_.assets->Layout().Root(),
                                                 asked_.sparks->Name(), root);
@@ -464,10 +481,25 @@ Result<bool> LevelScriptOpener::CreateNamed(StringView name, usize package,
                                     {"Error", Text::FromValue(ErrorCodeName(made.Error()))}});
             return Result<bool>::Success(false);
         }
+
+        Log::Info(LogLevelEditor, "Created the Sparks package {Folder}", root.View());
     } else if (package < askedPackages_.Size()) {
         root = Move(askedPackages_[package]);
     }
 
+    auto created = CreateInPackage(root.View(), name, problem);
+    if (newPackage && created && !created.Value()) {
+        // 패키지는 되돌리지 않으므로 남았다고 알린다.
+        Text whole = Text::Format(PackageMadeText, {{"Problem", problem.Clone()},
+                                                    {"Folder", Text::FromValue(root.View())}});
+        problem = Move(whole);
+    }
+
+    return created;
+}
+
+Result<bool> LevelScriptOpener::CreateInPackage(StringView root, StringView name,
+                                                Text& problem) noexcept {
     // 창이 떠 있는 동안 원문이 바뀌었을 수 있어 다시 읽는다.
     LevelScriptWorkspace scripts(allocator_);
     auto loaded = LoadSources(asked_, true, scripts, problem);
@@ -476,7 +508,7 @@ Result<bool> LevelScriptOpener::CreateNamed(StringView name, usize package,
     }
 
     for (usize index = 0; index < scripts.PackageCount(); ++index) {
-        auto same = IsSameFolder(allocator_, scripts.Package(index).root, root.View());
+        auto same = IsSameFolder(allocator_, scripts.Package(index).root, root);
         if (!same) {
             return Result<bool>::Failure(same.Error());
         }
@@ -486,7 +518,7 @@ Result<bool> LevelScriptOpener::CreateNamed(StringView name, usize package,
         }
     }
 
-    problem = Text::Format(PackageGoneText, {{"Package", Text::FromValue(root.View())}});
+    problem = Text::Format(PackageGoneText, {{"Package", Text::FromValue(root)}});
     return Result<bool>::Success(false);
 }
 

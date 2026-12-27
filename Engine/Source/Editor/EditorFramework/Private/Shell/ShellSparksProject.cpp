@@ -33,6 +33,20 @@ Text ShellSparksProject::CompileOffReason() const noexcept {
                                 Text());
 }
 
+SparksCompileState ShellSparksProject::CompileState() const noexcept {
+    if (!IsCompileEnabled()) {
+        return SparksCompileState::Off;
+    }
+
+    if (save_->IsAutoCompileSuspended()) {
+        return SparksCompileState::Cancelled;
+    }
+
+    return !save_->IsDirty() && save_->LastResult() == ProjectRebuildState::Failed
+               ? SparksCompileState::Failed
+               : SparksCompileState::Ready;
+}
+
 Result<bool> ShellSparksProject::FindPackageFolders(platform::FileSystem& files, Array<String>& out,
                                                     String& problem) const noexcept {
     out.Clear();

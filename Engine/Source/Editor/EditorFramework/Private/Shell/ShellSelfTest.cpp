@@ -226,8 +226,13 @@ constexpr StringView SparksDirectorNotOverriddenLabel = "Director: Not overridde
 constexpr StringView SparksDirectorLabelPrefix = "Director: ";
 constexpr StringView SparksSelectDirectorClassLabel = "Select GameDirector Class";
 constexpr StringView SparksDirectorNoneLabel = "None";
-// Sparks 메뉴 첫 단 행 수다(Project Settings 행·World Override 행 — 41.6절 1·3).
-constexpr usize SparksMenuRowCount = 2;
+// Sparks 메뉴 첫 단의 행이다: Open Level Script(LevelScript 11.10절), Project Settings, World
+// Override(41.6절 1·3).
+constexpr usize SparksMenuRowCount = 3;
+constexpr usize SparksMenuLevelScriptRow = 0;
+constexpr usize SparksMenuProjectRow = 1;
+constexpr usize SparksMenuWorldRow = 2;
+constexpr StringView SparksOpenLevelScriptLabel = "Open Level Script";
 // 일반 에셋 창(기본 공장) 검사 대상이다 — 편집기가 없는 형식(MaterialEditor 5.10절 — 그 형식에
 // 편집기가 생기면 그 단계가 대상을 다시 고른다).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Terrain/HoleLayer";
@@ -3373,12 +3378,17 @@ void CheckSparksProjectDirector(Allocator& allocator, ui::UiWindowSet& windows,
         combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
     Array<ui::MenuRow*> rows(allocator);
     const bool collected = opened && CollectSelfTestMenuRows(combo->MenuContent(), rows);
-    ui::MenuRow* project = collected && rows.Size() == SparksMenuRowCount ? rows[0] : nullptr;
+    ui::MenuRow* project =
+        collected && rows.Size() == SparksMenuRowCount ? rows[SparksMenuProjectRow] : nullptr;
+    expect(project != nullptr &&
+               rows[SparksMenuLevelScriptRow]->LabelText() == SparksOpenLevelScriptLabel &&
+               rows[SparksMenuLevelScriptRow]->IsEnabled(),
+           "the Sparks menu starts with an enabled Open Level Script row");
     const String label = SelfTestDefaultDirectorLabel(allocator);
     expect(project != nullptr && !label.IsEmpty() && project->LabelText() == label.View() &&
                project->HasSubMenu() && project->IsEnabled() &&
                project->CheckKind() == ui::MenuCheckKind::Radio && project->IsChecked(),
-           "the Sparks menu starts with the checked default project Director row");
+           "the Sparks menu has the checked default project Director row");
     const bool projectOpened = project != nullptr && project->Open().IsOk() &&
                                DrawShellFrames(windows) && project->IsOpen();
     ui::MenuRow* select =
@@ -3484,12 +3494,12 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     const bool listedAgain = reopened &&
                              CollectSelfTestMenuRows(combo->MenuContent(), reopenedRows) &&
                              reopenedRows.Size() == SparksMenuRowCount;
-    ui::MenuRow* overridden = named && listedAgain ? reopenedRows[1] : nullptr;
+    ui::MenuRow* overridden = named && listedAgain ? reopenedRows[SparksMenuWorldRow] : nullptr;
     expect(overridden != nullptr && overridden->LabelText() == label.View() &&
                overridden->IsChecked(),
            "the Sparks menu row names the chosen Director and is checked");
     // World override가 서면 Project 행 체크가 빠진다(UE IsGameModeActive — 실제로 쓰이는 쪽).
-    expect(listedAgain && !reopenedRows[0]->IsChecked(),
+    expect(listedAgain && !reopenedRows[SparksMenuProjectRow]->IsChecked(),
            "the project Director row is unchecked while the world overrides it");
     if (combo != nullptr) {
         combo->Close();
@@ -4316,17 +4326,22 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                             DrawShellFrames(windows) && sparksCombo->IsOpen();
         Array<ui::MenuRow*> rows(allocator);
         const bool collected = opened && CollectSelfTestMenuRows(sparksCombo->MenuContent(), rows);
-        // Project Settings 행(프로젝트 값 — 레벨과 무관, 41.6절 3)이 앞이고 켜져 있다.
+        // Project Settings 행(프로젝트 값 — 레벨과 무관, 41.6절 3)은 켜져 있다.
         const String projectLabel = SelfTestDefaultDirectorLabel(allocator);
         expect(collected && rows.Size() == SparksMenuRowCount && !projectLabel.IsEmpty() &&
-                   rows[0]->LabelText() == projectLabel.View() && rows[0]->HasSubMenu() &&
-                   rows[0]->IsEnabled() && rows[0]->IsChecked() &&
-                   rows[0]->CheckKind() == ui::MenuCheckKind::Radio,
-               "without a level the Sparks menu starts with the checked default project Director "
-               "row");
+                   rows[SparksMenuProjectRow]->LabelText() == projectLabel.View() &&
+                   rows[SparksMenuProjectRow]->HasSubMenu() &&
+                   rows[SparksMenuProjectRow]->IsEnabled() &&
+                   rows[SparksMenuProjectRow]->IsChecked() &&
+                   rows[SparksMenuProjectRow]->CheckKind() == ui::MenuCheckKind::Radio,
+               "without a level the Sparks menu has the checked default project Director row");
         expect(collected && rows.Size() == SparksMenuRowCount &&
-                   rows[1]->LabelText() == SparksDirectorNotOverriddenLabel &&
-                   rows[1]->HasSubMenu() && !rows[1]->IsEnabled(),
+                   rows[SparksMenuLevelScriptRow]->LabelText() == SparksOpenLevelScriptLabel &&
+                   !rows[SparksMenuLevelScriptRow]->IsEnabled(),
+               "without a level the Sparks menu starts with a disabled Open Level Script row");
+        expect(collected && rows.Size() == SparksMenuRowCount &&
+                   rows[SparksMenuWorldRow]->LabelText() == SparksDirectorNotOverriddenLabel &&
+                   rows[SparksMenuWorldRow]->HasSubMenu() && !rows[SparksMenuWorldRow]->IsEnabled(),
                "without a level the Sparks menu has a disabled 'Director: Not overridden!' row");
         if (sparksCombo != nullptr) {
             sparksCombo->Close();

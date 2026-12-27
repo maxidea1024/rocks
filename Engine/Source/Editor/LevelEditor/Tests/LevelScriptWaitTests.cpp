@@ -14,8 +14,8 @@
 #include <World/LevelScript.h>
 
 // 새 레벨 스크립트 클래스를 기다리는 시험이다(Docs/Design/LevelScript 11.10절 "열기 명령" 3·4):
-// 바로 지정, 알림과 까닭, 컴파일된 뒤 지정, Tryout과 열린 Transaction 뒤로 미루기, Cancel, 레벨
-// 닫기, 그사이 생긴 다른 레벨 스크립트.
+// 바로 지정, 알림과 까닭, 저장 컴파일의 상태, 컴파일된 뒤 지정, 지정하지 못함, Tryout과 열린
+// Transaction 뒤로 미루기, Cancel, 레벨 닫기, 막힌 뒤 다시 열기, 그사이 생긴 다른 레벨 스크립트.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -27,7 +27,9 @@ using editor::LevelScriptWait;
 
 namespace {
 
-constexpr StringView AwaitedClass = "AwaitedLevelScript";
+// C++ 클래스에는 도구 이름이 없어 TypeId 글자로 찾는다.
+constexpr StringView AwaitedClass = "3f0a9c5e71b84d269d64e1f7280cb5a3";
+constexpr StringView PlainClass = "6b2e8d0f43a7419cb15c7e9a02d4f863";
 constexpr StringView AwaitedFile = "C:/Game/Scripts/Levels/Awaited.spark";
 constexpr StringView WaitingNotice = "Waiting for the level script to compile";
 
@@ -37,6 +39,11 @@ class AwaitedLevelScript final : public LevelScript {
 public:
     explicit AwaitedLevelScript(Allocator& allocator) noexcept : LevelScript(allocator) {
     }
+};
+
+// 레벨 스크립트가 아닌 클래스다.
+class AwaitedPlainObject final : public Object {
+    ROCKS_NATIVE_TYPE(AwaitedPlainObject, Object, 0x6b2e8d0f43a7419cull, 0xb15c7e9a02d4f863ull)
 };
 
 struct WaitBench {
@@ -62,6 +69,10 @@ struct WaitBench {
         REQUIRE(registered);
         token = registered.Value();
         compiled = true;
+    }
+
+    bool Says(StringView reason) noexcept {
+        return NoticeSubText(*bench.list, 0) == reason;
     }
 
     void Tell(SparksProgramChange change) noexcept {
@@ -137,6 +148,72 @@ TEST(LevelScriptWait_WaitsAndTellsWhy) {
     CHECK(waits.bench.Records() == 1);
 }
 
+TEST(LevelScriptWait_FollowsTheSaveCompile) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    WaitBench waits(env);
+    // 이미 실패해 있으면 처음부터 까닭을 보인다.
+    waits.bench.sparks.state = SparksCompileState::Failed;
+    waits.Start();
+    REQUIRE(waits.bench.list->Count() == 1);
+    CHECK(waits.Says("The Sparks scripts do not compile. Fix the errors and save."));
+    waits.bench.sparks.state = SparksCompileState::Ready;
+    waits.wait.Update();
+    CHECK(waits.Says(AwaitedFile));
+    waits.bench.sparks.state = SparksCompileState::Cancelled;
+    waits.wait.Update();
+    CHECK(waits.Says("The Sparks compile was cancelled. Save a script to compile again."));
+    waits.bench.sparks.enabled = false;
+    waits.wait.Update();
+    CHECK(waits.Says("Sparks compiles are off"));
+    CHECK(waits.wait.IsWaiting());
+    waits.bench.sparks.enabled = true;
+    waits.bench.sparks.state = SparksCompileState::Ready;
+    waits.wait.Update();
+    CHECK(waits.Says(AwaitedFile));
+}
+
+TEST(LevelScriptWait_SaysWhyAClassCannotBeAssigned) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScriptBench bench(env);
+    auto registered = RegisterNativeClass<AwaitedPlainObject>(env.types);
+    REQUIRE(registered);
+    {
+        // 이미 등록되어 있어 시작할 때 거부된다. 알림은 그 뒤에 뜨지만 까닭을 보인다.
+        LevelScriptWait wait(env.allocator);
+        REQUIRE(wait.Start(bench.context, PlainClass, AwaitedFile));
+        CHECK(wait.IsWaiting());
+        REQUIRE(bench.list->Count() == 1);
+        CHECK(NoticeSubText(*bench.list, 0).Contains("does not derive from LevelScript"));
+        // 저장 컴파일의 상태가 이 까닭을 덮지 않는다.
+        bench.sparks.state = SparksCompileState::Failed;
+        wait.Update();
+        CHECK(NoticeSubText(*bench.list, 0).Contains("does not derive from LevelScript"));
+    }
+
+    CHECK(env.types.Unregister(registered.Value()));
+}
+
+TEST(LevelScriptWait_StaysWhileABlockedLevelIsReopened) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    WaitBench waits(env);
+    waits.Start();
+    waits.Tell(SparksProgramChange::Blocked);
+    REQUIRE(waits.bench.scene.levels->Open(FixedId(OtherLevelId)));
+    waits.wait.Update();
+    waits.Compile();
+    waits.Tell(SparksProgramChange::Rebuilt);
+    CHECK(waits.wait.IsWaitingFor(FixedId(MainLevelId)));
+    CHECK(waits.bench.Script().IsNull());
+
+    REQUIRE(waits.bench.scene.levels->Open(FixedId(MainLevelId)));
+    waits.wait.Update();
+    CHECK(!waits.wait.IsWaiting());
+    CHECK(waits.HasScript());
+}
+
 TEST(LevelScriptWait_WaitsForTryoutAndOpenTransactions) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -197,9 +274,11 @@ TEST(LevelScriptWait_EndsWithoutAScript) {
             waits.bench.scene.Header(), waits.bench.scene.levels->Level(),
             ClassRef<LevelScript>::Of<LevelScript>());
     REQUIRE(other.IsSuccess());
+    // 클래스가 생기기 전에 끝난다. 나중에 그것을 지워도 지정하지 않는다.
+    waits.wait.Update();
+    CHECK(!waits.wait.IsWaiting());
     waits.Compile();
     waits.Tell(SparksProgramChange::Applied);
-    CHECK(!waits.wait.IsWaiting());
     CHECK(waits.bench.Script() == other.created);
 }
 

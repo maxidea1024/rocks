@@ -8,6 +8,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Shell/SparksProgramChange.h>
+#include <EditorFramework/Shell/SparksProject.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 
@@ -20,11 +21,12 @@ class NotificationItem;
 namespace rocks::editor {
 
 // 새 레벨 스크립트 클래스가 컴파일되기를 기다렸다가 레벨에 지정한다(Docs/Design/LevelScript 11.10절
-// "열기 명령"). 기다리는 동안 알림을 띄우고, 컴파일이 실패하면 그 까닭을 알림에 적은 채 계속
+// "열기 명령"). 기다리는 동안 알림을 띄우고, 클래스가 생기지 않는 까닭을 알림에 적은 채 계속
 // 기다린다. 한 번에 하나만 기다린다. UI 스레드 전용이다.
 //
 // 끝나는 때: 지정함, 사용자가 Cancel을 누름, 레벨을 닫거나 다른 레벨을 엶, 그사이 레벨에 다른 레벨
-// 스크립트가 생김, End.
+// 스크립트가 생김, End. 레벨을 다시 열어야 적용되는 프로그램(SparksProgramChange::Blocked)이면
+// 다른 레벨을 여는 동안에도 남고, 그 레벨로 돌아오면 지정한다.
 //
 // 사용 예:
 //   auto started = wait_.Start(context, plan.toolName.View(), plan.file.View());
@@ -44,7 +46,8 @@ public:
     Result<void> Start(const LevelEditorMenuContext& context, StringView toolName,
                        StringView file) noexcept;
 
-    // 셸 프레임마다 부른다. 레벨이 바뀌었으면 끝내고, 미뤄 둔 지정을 다시 해 본다.
+    // 셸 프레임마다 부른다. 레벨이나 레벨 스크립트가 바뀌었으면 끝내고, 저장 컴파일의 상태를 알림에
+    // 옮기고, 미뤄 둔 지정을 다시 해 본다.
     void Update() noexcept;
 
     // 미뤄 둔 지정이 있어 다음 프레임이 바로 필요한지다.
@@ -75,13 +78,17 @@ public:
 private:
     void HandleProgramChanged(SparksProgramChange change) noexcept;
     bool IsLevelOpen() const noexcept;
+    // 기다리던 레벨이 닫혔다. 막혀 있으면 남고 아니면 끝낸다.
+    void LeaveLevel() noexcept;
     // Tryout 중이거나 사용자가 무언가를 끌고 있어 지금 레벨을 바꿀 수 없는지다.
     bool IsBusy() const noexcept;
     // 클래스가 있으면 지정한다. 지금 바꿀 수 없으면 다음 프레임으로 미룬다.
     void TryAssign() noexcept;
     void ShowNotice() noexcept;
-    // 기다리는 까닭을 알림에 적는다(빈 글이면 지운다).
-    void ShowReason(const Text& reason) noexcept;
+    // 클래스가 아직 생기지 않거나 지정하지 못한 까닭이다. 없으면 파일 경로다.
+    Text Reason() const noexcept;
+    void ShowReason() noexcept;
+    bool HasOtherScript() const noexcept;
     // 알림을 지정했다는 글로 바꾸고 사라지게 한다.
     void FinishNotice() noexcept;
     void Release() noexcept;
@@ -93,8 +100,15 @@ private:
     String file_;
     WeakPtr<ui::NotificationItem> notice_;
     DelegateHandle changed_{};
+    // 등록된 클래스를 지정하지 못한 까닭이다. 다음 프로그램이 적용되면 지운다.
+    Text assignProblem_;
+    // 마지막으로 받은 알림과 마지막으로 본 상태다.
+    SparksProgramChange change_ = SparksProgramChange::Applied;
+    SparksCompileState compile_ = SparksCompileState::Ready;
     bool waiting_ = false;
     bool retry_ = false;
+    // 막힌 채로 다른 레벨을 열었다. 돌아오면 다시 지정해 본다.
+    bool away_ = false;
 };
 
 } // namespace rocks::editor
