@@ -33,7 +33,8 @@ struct GraphNodePrepareArgs {
 
 // 새 노드의 속성 Record를 문서에 넣기 전에 호스트가 고친다(Docs/Design/NodeGraph 11.4.13절
 // GD-V109). 고른 에셋처럼 편집기만 아는 값에 쓴다. properties는 schema가 정한 첫 값이고, 고쳐도
-// 같은 schema의 Record여야 한다. 실패를 돌려주면 노드를 만들지 않는다.
+// 같은 schema의 Record여야 한다. 실패를 돌려주면 노드를 만들지 않는다. 고른 것이 이 문서를 다시
+// 부르게 되면 DependencyFailed를 돌려준다(끌어 놓기가 그 까닭을 보인다).
 //
 // 사용 예:
 //   prepare = GraphNodePrepare::CreateLambda(

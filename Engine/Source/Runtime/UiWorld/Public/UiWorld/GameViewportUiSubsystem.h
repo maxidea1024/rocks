@@ -88,8 +88,9 @@ public:
     ObjectHandle ViewModelCollection() const noexcept;
 
     // 게임 창의 글꼴 서비스다(Docs/Design/AudioSystem 3.59.4절). 호스트가 창 Application과 맞는
-    // 셰이퍼를 한 번 준다. 엔진이 스스로 만드는 화면(자막)이 자기 WidgetTree에 셰이퍼가 없을 때
-    // 쓴다. AddWidget은 이 값을 화면에 넣지 않는다. 빈 포인터는 해제이고, Deinitialize가 놓는다.
+    // 셰이퍼를 한 번 준다. AddWidget·AddWidgetForPlayer와 엔진이 스스로 만드는 화면(자막, 월드
+    // 위젯)이 자기 WidgetTree에 셰이퍼가 없는 화면에 이것을 준다. 이미 붙은 화면은 그대로 둔다.
+    // 빈 포인터는 해제이고, Deinitialize가 놓는다.
     //
     // 사용 예:
     //   viewports->SetTextShaper(fontShaper);

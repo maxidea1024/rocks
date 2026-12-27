@@ -363,7 +363,7 @@ private:
             // 카드 밖의 점은 가장자리로 자른다.
             const float x = static_cast<float>(1.05 * RadiaRandomSigned(random));
             const float y = static_cast<float>(1.05 * RadiaRandomSigned(random));
-            uint32 row = gpuScene->GpuRowOf(placed.sceneRow);
+            uint32 row = render::SceneInstanceGpuRow(*gpuScene, placed.instance);
             ExpectedRadiaSample sample;
             sample.card = cardIndex;
             const render::RadiaSurfaceCache& surface = radia->SurfaceCache();

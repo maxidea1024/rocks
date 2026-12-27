@@ -32,11 +32,11 @@ TEST(Terrain_EditLayerOpsQueries) {
     CHECK(refusal([&] { return CanCollapseAllTerrainEditLayers(world, terrain); }) ==
           TerrainEditLayerRefusal::None);
 
-    // 이름: 자기 이름·대소문자만 다른 이름도 NameExists, 새 이름은 None.
+    // 이름: 다른 layer의 이름은 대소문자만 달라도 NameExists, 자기 이름과 새 이름은 None.
     CHECK(refusal([&] {
               return CanRenameTerrainEditLayer(world, terrain, upper,
-                                               scene.fixture.Intern("Upper"));
-          }) == TerrainEditLayerRefusal::NameExists);
+                                               scene.fixture.Intern("upper"));
+          }) == TerrainEditLayerRefusal::None);
     CHECK(refusal([&] {
               return CanRenameTerrainEditLayer(world, terrain, upper, scene.fixture.Intern("base"));
           }) == TerrainEditLayerRefusal::NameExists);
@@ -168,8 +168,6 @@ TEST(Terrain_EditLayerOpsRefusals) {
     refused(SetTerrainEditLayerAlpha(world, terrain, upper, TerrainToolTargetType::Visibility,
                                      OpsHalfAlpha),
             "Cannot change alpha : the type of layer Upper (");
-    refused(RenameTerrainEditLayer(world, terrain, upper, scene.fixture.Intern("upper")),
-            "This edit layer name already exists (terrain ");
     refused(RenameTerrainEditLayer(world, terrain, upper, scene.fixture.Intern("Base")),
             "This edit layer name already exists (terrain ");
 
@@ -443,6 +441,14 @@ TEST(Terrain_EditLayerOpsProperties) {
     auto renamed = RenameTerrainEditLayer(world, terrain, upper, hills);
     REQUIRE(renamed);
     CHECK(renamed.Value());
+    // 대소문자만 바꿔도 바뀐 것이다. 글자까지 같으면 아니다.
+    const ObjectHandle renamedLayer = OpsFindLayer(world, terrain, upper);
+    auto recased = RenameTerrainEditLayer(world, terrain, upper, scene.fixture.Intern("HILLS"));
+    REQUIRE(recased);
+    CHECK(recased.Value() && OpsLayerNameText(world, renamedLayer, "HILLS"));
+    auto restored = RenameTerrainEditLayer(world, terrain, upper, hills);
+    REQUIRE(restored);
+    CHECK(restored.Value() && OpsLayerNameText(world, renamedLayer, "Hills"));
     CHECK(!scene.HasMerge());
     scene.ReadLayer(OpsUpper,
                     [&](TerrainEditLayer& layer) noexcept { CHECK(layer.name == hills); });

@@ -72,6 +72,36 @@ public:
     // 있는지다.
     bool HasRegion(IntVec2 key) const noexcept;
 
+    // mask는 한 변이 ComponentSizeQuads()인 칸으로 나뉘고, 칸 key는 정점
+    // [key · 크기, key · 크기 + 크기 − 1]을 갖는다. 아래는 칸을 통째로 다룬다(undo가 쓴다).
+
+    // Reset이 정한 크기다. 그 전에는 0이다.
+    int32 ComponentSizeQuads() const noexcept {
+        return quads_;
+    }
+
+    // 정점 vertex를 가진 칸의 key다. Reset 뒤에 부른다(계약).
+    IntVec2 TileAt(IntVec2 vertex) const noexcept;
+
+    // 0이 아닌 정점이 있는 칸의 key를 행 우선 순서로 out에 담는다(먼저 비운다). 오류: 할당
+    // 실패(out은 빈다).
+    Result<void> RegionTiles(Array<IntVec2>& out) const noexcept;
+
+    // 칸 key의 값을 행 우선으로 out에 담는다(먼저 비운다). 모두 0인 칸이면 out은 빈다. 오류: 할당
+    // 실패(out은 빈다).
+    Result<void> CopyTile(IntVec2 key, Array<float>& out) const noexcept;
+
+    // 칸 key의 값을 values와 통째로 맞바꾼다. 빈 배열은 모두 0이라는 뜻이고, 바꾼 뒤에도 그렇다.
+    // 오류(둘 다 그대로다): Reset 전 NotReady, 비어 있지도 크기 × 크기도 아닌 길이나 0–1 밖의 값
+    // InvalidArgument, 할당 실패.
+    //
+    // 사용 예(선택 영역의 undo):
+    //   Array<float> before(allocator);
+    //   (void)selection.CopyTile(key, before);
+    //   ... WriteRegion ...
+    //   (void)selection.SwapTile(key, before);   // undo. before는 이제 redo 값이다
+    Result<void> SwapTile(IntVec2 key, Array<float>& values) noexcept;
+
     // 선택이 바뀔 때마다 오르는 번호다.
     uint64 Revision() const noexcept {
         return revision_;
@@ -93,6 +123,7 @@ private:
     struct TilePart;
 
     static uint64 PackKey(IntVec2 key) noexcept;
+    static IntVec2 UnpackKey(uint64 packed) noexcept;
     Result<usize> CheckRect(IntVec2 min, IntVec2 max) const noexcept;
     TilePart PartOf(IntVec2 key, IntVec2 min, IntVec2 max) const noexcept;
     bool HasValues(IntVec2 key, IntVec2 localMax) const noexcept;

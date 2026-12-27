@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Terrain/Render/TerrainCombinationKind.h>
 
 namespace rocks {
 
@@ -22,8 +23,7 @@ struct TerrainDecodedCombination {
 
     Array<String> names;
     Array<uint32> weightmapIndices;
-    // 원본이 Opaque면 구멍을 뚫도록 Masked로 덮는 조합인가다(TerrainCombinationHolesMarker).
-    bool maskHoles = false;
+    TerrainCombinationKind kind = TerrainCombinationKind::Heightmap;
 };
 
 } // namespace rocks

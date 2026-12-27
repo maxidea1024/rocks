@@ -117,13 +117,7 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
     out.overridesProfile = false;
 
     ObjectRegistry& registry = *inputs.registry;
-    MaterialReferenceTables references(allocator);
-    if (auto resolved = ResolveMaterialReferenceTables(registry, inputs.access,
-                                                       inputs.representative, references);
-        !resolved) {
-        return FailWith(resolved.Error());
-    }
-
+    const MaterialReferenceTables& references = inputs.prepared->References();
     // 쿠킹과 같은 표와 연결이다. subsurface profile 행은 늘 기본 행이라(IGD53) 단계는 잇지 않는다
     // (MakeBakeMaterialConstants가 기본 profile로 잇는다).
     MaterialTranslationLinkSource source;
@@ -131,8 +125,8 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
     source.parameters = inputs.module->Parameters();
     source.textures = inputs.module->Textures();
     source.collections = inputs.module->Collections();
-    MaterialTranslationLinker linker(
-        allocator, inputs.prepared->LinkInputs(*inputs.catalog, references, inputs.asset));
+    MaterialTranslationLinker linker(allocator,
+                                     inputs.prepared->LinkInputs(*inputs.catalog, inputs.asset));
     if (auto added = linker.AddOrigins(source.origins); !added) {
         return FailWith(added.Error());
     }

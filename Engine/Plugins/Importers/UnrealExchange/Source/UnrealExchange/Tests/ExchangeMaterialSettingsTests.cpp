@@ -595,7 +595,7 @@ TEST(UnrealExchange_MaterialSettingsEnumTables) {
 
 // 경고: 필드 + TODO 칸(테셀레이션·물리 재질·조명 굽기·미리보기 메시)과 TODO 사용 플래그의 기본값
 // 아닌 값, 모르는 키, Flatten의 모르는 멤버, Rocks에 없는 값(MD_RuntimeVirtualTexture — 기본
-// Surface가 남는다), ColoredTransmittance는 Substrate 프로젝트에서만 경고하고 둘 다 Translucent다.
+// Surface가 남는다). ColoredTransmittance는 경고 없이 Substrate 프로젝트에서만 그대로 옮긴다.
 TEST(UnrealExchange_MaterialSettingsWarnings) {
     SystemAllocator allocator;
     {
@@ -621,12 +621,9 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
             REQUIRE(attempt.prepared);
             REQUIRE(attempt.error == ErrorCode::None);
             // 최상위 경고(설정 순서) 뒤에 묶음 행(postProcess의 UserTextureDivisor)의 경고가 온다.
-            const uint64 expected[] = {
-                RowOf("MaterialDomain"),
-                RowOf("bEnableTessellation"),
-                RowOf("bUsedWithNanite"),
-                RowOf("LightmassSettings"),   ExchangeUnknownSettingDetail,
-                RowOf("UserTextureDivisor")};
+            const uint64 expected[] = {RowOf("MaterialDomain"),      RowOf("bEnableTessellation"),
+                                       RowOf("bUsedWithNanite"),     RowOf("LightmassSettings"),
+                                       ExchangeUnknownSettingDetail, RowOf("UserTextureDivisor")};
             REQUIRE(attempt.warnings.Size() == sizeof(expected) / sizeof(expected[0]));
             for (usize index = 0; index < attempt.warnings.Size(); ++index) {
                 CHECK(attempt.warnings[index].code == AssetDiagnosticCode::UnsupportedSetting);
@@ -644,13 +641,10 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
             Run(env, allocator, base, Span<const JsonEdit>(edits), attempt, substrate);
             REQUIRE(attempt.prepared);
             REQUIRE(attempt.error == ErrorCode::None);
-            CHECK(attempt.traits.blendMode == BlendMode::Translucent);
-            REQUIRE(attempt.warnings.Size() == (substrate ? 1u : 0u));
-            if (substrate) {
-                CHECK(attempt.warnings[0].code == AssetDiagnosticCode::UnsupportedSetting &&
-                      attempt.warnings[0].detail ==
-                          static_cast<uint64>(ExchangeMaterialSettingRow::BlendMode));
-            }
+            CHECK(
+                attempt.traits.blendMode ==
+                (substrate ? BlendMode::TranslucentColoredTransmittance : BlendMode::Translucent));
+            CHECK(attempt.warnings.IsEmpty());
         }
     }
 

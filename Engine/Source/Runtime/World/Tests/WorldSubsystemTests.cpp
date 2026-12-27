@@ -20,7 +20,7 @@ constexpr uint32 MaxLog = 64;
 char logText[MaxLog * 3 + 1] = {};
 uint32 logCount = 0;
 
-// 사건 하나는 세 글자(대상 표지 + 사건 두 글자)다.
+// 사건 하나는 세 글자(대상 마커 + 사건 두 글자)다.
 void Log(char tag, const char* event) noexcept {
     if (logCount < MaxLog) {
         logText[logCount * 3] = tag;
@@ -57,7 +57,7 @@ void* FindOuter(const void*, SubsystemKey key) noexcept {
     return key == OuterKey ? &outerThing : nullptr;
 }
 
-// hook마다 기록하는 Subsystem이다. 표지는 파생 타입이 정한다.
+// hook마다 기록하는 Subsystem이다. 마커는 파생 타입이 정한다.
 template <char Tag>
 class Recorder : public WorldSubsystem {
 public:
@@ -116,8 +116,41 @@ public:
         return inEditor;
     }
 
+    bool WantsEditorFrame() const noexcept override {
+        return wantsFrame;
+    }
+
     static inline bool whenPaused = false;
     static inline bool inEditor = false;
+    static inline bool wantsFrame = false;
+};
+
+// 편집 World의 프레임에서도 도는 Subsystem이다. doomed가 있으면 그 Actor를 파괴한다.
+class EditorTickingRecorder final : public WorldSubsystem {
+public:
+    bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    bool TickInEditor() const noexcept override {
+        return true;
+    }
+
+    bool WantsEditorFrame() const noexcept override {
+        return busy;
+    }
+
+    void OnTick(World& world, const TickContext& context) noexcept override {
+        Log('E', "et");
+        lastDelta = context.unscaledDeltaSeconds;
+        if (!doomed.IsNull()) {
+            CHECK(world.DestroyActor(doomed).IsOk());
+        }
+    }
+
+    static inline double lastDelta = -1.0;
+    static inline ObjectHandle doomed{};
+    static inline bool busy = false;
 };
 
 class LateActor final : public Actor {
@@ -345,6 +378,45 @@ Result<void> RecordStage(World&, const TickContext&, void* user) noexcept {
 
 } // namespace
 
+// 16.9절 ERD202: Tick하지 않는 편집 World의 프레임은 TickInEditor인 Subsystem만 부른다.
+TEST(WorldSubsystem_EditorFrameTicksEditorSubsystems) {
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, TickingRecorder>("Ticking"),
+        MakeSubsystemType<WorldSubsystem, EditorTickingRecorder>("EditorTicking")};
+    Fixture fixture(types, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<LateActor>();
+    REQUIRE(actor);
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    ResetLog();
+    REQUIRE(world.UpdateEditorFrame(0.25));
+    CHECK(LogIs("Eet"));
+    CHECK(EditorTickingRecorder::lastDelta == 0.25);
+
+    // 프레임 안에서 요청한 파괴는 그 프레임이 끝날 때 정리된다(저장이 Settle을 기다리지 않는다).
+    EditorTickingRecorder::doomed = actor.Value();
+    REQUIRE(world.UpdateEditorFrame(0.25));
+    EditorTickingRecorder::doomed = {};
+    CHECK(!world.HasActor(actor.Value()));
+    CHECK(world.IsSettled() && !world.HasPendingFrameUpdates());
+
+    // 프레임 밖에서 요청한 파괴도 같다.
+    auto other = world.SpawnActor<LateActor>();
+    REQUIRE(other && world.DestroyActor(other.Value()));
+    CHECK(world.HasPendingFrameUpdates());
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    CHECK(world.IsSettled());
+
+    // 할 일이 남은 subsystem이 있으면 프레임이 더 필요하다. 저장을 막는 일은 아니다.
+    EditorTickingRecorder::busy = true;
+    CHECK(world.HasPendingFrameUpdates() && world.IsSettled());
+    EditorTickingRecorder::busy = false;
+    CHECK(!world.HasPendingFrameUpdates());
+    REQUIRE(world.Shutdown());
+}
+
 // 16.5절 tickable: LateUpdate 시작 엔진 단계에서 Timers 뒤·Camera 전에, 등록 항목(OnLateTick) 앞에
 // 돈다. pause 중에는 TickWhenPaused인 것만.
 TEST(WorldSubsystem_TickableRunsAtLateUpdateStart) {
@@ -372,6 +444,37 @@ TEST(WorldSubsystem_TickableRunsAtLateUpdateStart) {
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(LogIs("TsgKtp"));
     TickingRecorder::whenPaused = false;
+    REQUIRE(world.Shutdown());
+}
+
+// 16장 ERD250: 편집 프레임을 더 원하는 Subsystem이 있으면 할 일이 남은 것이다. 편집 World에서 돌지
+// 않거나 멈춰서 돌지 않는 것의 요청은 세지 않는다.
+TEST(WorldSubsystem_AsksForEditorFrames) {
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, TickingRecorder>("Ticking")};
+    Fixture fixture(types, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.UpdateEditorFrame(1.0 / 60.0));
+    CHECK(!world.HasPendingFrameUpdates());
+
+    TickingRecorder::wantsFrame = true;
+    CHECK(!world.SubsystemsWantEditorFrame());
+    TickingRecorder::inEditor = true;
+    CHECK(world.SubsystemsWantEditorFrame());
+    CHECK(world.HasPendingFrameUpdates());
+
+    world.SetPaused(true);
+    CHECK(!world.HasPendingFrameUpdates());
+    TickingRecorder::whenPaused = true;
+    CHECK(world.HasPendingFrameUpdates());
+    TickingRecorder::whenPaused = false;
+    world.SetPaused(false);
+
+    TickingRecorder::wantsFrame = false;
+    CHECK(!world.HasPendingFrameUpdates());
+    TickingRecorder::inEditor = false;
     REQUIRE(world.Shutdown());
 }
 

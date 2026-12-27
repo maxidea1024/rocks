@@ -117,7 +117,7 @@ Result<void> AppendForwardLightRecords(const RenderLightTable& lights,
         }
     }
 
-    if (!lights.SkyAtmosphere().present) {
+    if (!lights.SkyAtmosphere().present || !rows.atmosphereTransmittance) {
         return Result<void>::Success();
     }
 

@@ -13,6 +13,11 @@
 #include <Base/InitializerList.h>
 
 #include <MaterialCook/MaterialCookTarget.h>
+#include <Material/MaterialAggregate.generated.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/ParameterCollection.generated.h>
+#include <MaterialCook/MaterialFunctionCookProcessor.h>
+#include <Material/MaterialInstanceTags.h>
 #include <MaterialCook/MaterialNodePreview.h>
 
 // Material 쿠킹 처리기 시험이다(Docs/Design/MaterialSystem 12.8절 MS3d3): 파라미터 하나·텍스처
@@ -245,6 +250,11 @@ TEST(MaterialCook_NodeViewTraits) {
         CHECK(view.blendMode == BlendMode::Opaque && !view.twoSided);
         CHECK(view.shadingModel == material::ShadingModelPreset::Unlit);
         CHECK(!view.useMaterialAttributes);
+        // 함수 미리보기는 블렌드 모드만 더 지킨다.
+        const auto function =
+            MakeNodeViewTraits(traits, material::MaterialPreviewRoot::Color, true);
+        CHECK(function.domain == view.domain && !function.twoSided);
+        CHECK(function.blendMode == BlendMode::Translucent);
     }
 
     const auto attributes = MakeNodeViewTraits(traits, material::MaterialPreviewRoot::Attributes);
@@ -255,25 +265,105 @@ TEST(MaterialCook_NodeViewTraits) {
     CHECK(!surface.useMaterialAttributes);
 }
 
-// 실패: 참조 동기화 누락, 적중 때 같은 parameterId의 다른 기본값(연결되지 않은 노드 — 번역은 읽지
-// 않는다), 대표 에셋이 Material이 아님.
-TEST(MaterialCook_ProcessorFailures) {
-    {
-        ProcessorScene scene;
-        REQUIRE(scene.ready);
-        REQUIRE(asset_test::WithBorrow<Material>(
-            *scene.env.source, scene.material, [&](Material& value) noexcept {
-                return scene.env.source
-                    ->ClearReferences(scene.env.source->OwnerAccess(), scene.material,
-                                      value.referencedTextures)
-                    .IsOk();
-            }));
-        CookOut out(scene.env.allocator);
-        CHECK(!scene.Cook(out));
-        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
-        CHECK(out.failure.related == asset_test::FixedId(BrickIdValue));
+// 저장된 참조 표가 뒤처져도 표를 그래프에서 다시 만들어 쿠킹한다(12.8절 개정 184). 빈 표, 그래프에
+// 없는 텍스처가 남은 표, 맞춘 표의 쿠킹 패키지가 같고, 쿠킹은 저장된 표를 바꾸지 않는다.
+TEST(MaterialCook_ProcessorRebuildsReferences) {
+    constexpr uint64 StaleIdValue = 0x9c0;
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    CookOut synced(scene.env.allocator);
+    REQUIRE(scene.Cook(synced));
+
+    ObjectRegistry& registry = *scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            return registry.ClearReferences(access, scene.material, value.referencedTextures)
+                .IsOk();
+        }));
+    CookOut empty(scene.env.allocator);
+    REQUIRE(scene.Cook(empty));
+    CHECK(SameBytes(synced.sink.Bytes(), empty.sink.Bytes()));
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            return value.referencedTextures.IsEmpty();
+        }));
+
+    const ObjectHandle stale = scene.MakeAsset<Texture2D>(StaleIdValue, 2);
+    REQUIRE(!stale.IsNull());
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            return registry.AddReference(access, scene.material, value.referencedTextures, stale)
+                .IsOk();
+        }));
+    CookOut extra(scene.env.allocator);
+    REQUIRE(scene.Cook(extra));
+    CHECK(SameBytes(synced.sink.Bytes(), extra.sink.Bytes()));
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            return value.referencedTextures.Size() == 1 && value.referencedTextures[0] == stale;
+        }));
+}
+
+// Build 의존의 판정이다(12.8절 개정 184): 함수·머티리얼은 거쳐 가고, 참조 표에 드는 타입은
+// 따라가고, 그 밖의 타입·타입 0·없는 타입은 따라가지 않는다. 인스턴스와 함수의 처리기도 같다.
+TEST(MaterialCook_ProcessorClassifiesBuildDependencies) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.allocator;
+    MaterialCookProcessor materials(allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
+                                    nullptr);
+    MaterialInstanceCookProcessor instances(materials);
+    MaterialFunctionCookProcessor functions(materials);
+    const AssetIndexEntry entry(allocator);
+    AssetIndexEntry target(allocator);
+    target.type = GeneratedType<MaterialFunction>::Id();
+    // 등록 전에는 타입을 모른다.
+    CHECK(materials.ClassifyBuildDependency(entry, scene.profile, target) ==
+          CookDependencyRule::Default);
+
+    DefaultCookProcessor fallback;
+    CookProcessorTable table(allocator, scene.env.types, fallback);
+    REQUIRE(RegisterMaterialCookProcessor(&materials, table));
+    REQUIRE(RegisterMaterialInstanceCookProcessor(&instances, table));
+    REQUIRE(RegisterMaterialFunctionCookProcessor(&functions, table));
+    CHECK(RegisterMaterialFunctionCookProcessor(nullptr, table).Error() ==
+          ErrorCode::InvalidArgument);
+    auto found = table.Find(GeneratedType<MaterialFunctionInstance>::Id());
+    REQUIRE(found);
+    CHECK(found.Value() == &functions);
+
+    const struct {
+        TypeId type;
+        CookDependencyRule rule;
+    } cases[] = {{GeneratedType<MaterialFunction>::Id(), CookDependencyRule::Through},
+                 {GeneratedType<MaterialFunctionInstance>::Id(), CookDependencyRule::Through},
+                 {GeneratedType<Material>::Id(), CookDependencyRule::Through},
+                 {GeneratedType<MaterialInstance>::Id(), CookDependencyRule::Through},
+                 {GeneratedType<Texture2D>::Id(), CookDependencyRule::Follow},
+                 {GeneratedType<StaticSparseVolumeTexture>::Id(), CookDependencyRule::Follow},
+                 {GeneratedType<ParameterCollection>::Id(), CookDependencyRule::Follow},
+                 {GeneratedType<SubsurfaceProfile>::Id(), CookDependencyRule::Follow},
+                 {GeneratedType<ToonProfile>::Id(), CookDependencyRule::Follow},
+                 {GeneratedType<MaterialAggregate>::Id(), CookDependencyRule::Default},
+                 {TypeId{}, CookDependencyRule::Default},
+                 {TypeId{Guid{0x1, 0x2}}, CookDependencyRule::Default}};
+    const CookProcessor* const processors[] = {&materials, &instances, &functions};
+    for (const auto& item : cases) {
+        target.type = item.type;
+        for (const CookProcessor* processor : processors) {
+            CHECK(processor->ClassifyBuildDependency(entry, scene.profile, target) == item.rule);
+        }
     }
 
+    CookOut out(allocator);
+    CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
+    CHECK(functions.Cook(context).Error() == ErrorCode::Unsupported);
+}
+
+// 실패: 적중 때 같은 parameterId의 다른 기본값(연결되지 않은 노드 — 번역은 읽지 않는다), 대표
+// 에셋이 Material이 아님.
+TEST(MaterialCook_ProcessorFailures) {
     {
         ProcessorScene scene;
         REQUIRE(scene.ready);
@@ -378,34 +468,34 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
     CHECK(count(*clothRecord, cloth) == 1);
     CHECK(count(*clothRecord, staticMesh) == 1);
 
-    // 입자 입력도 같다(개정 168 — Renderer 53.13절 FU13).
-    const StringView particleInputs[] = {material::PlumeSpriteVertexInputName,
-                                         material::PlumeRibbonVertexInputName,
-                                         material::PlumeMeshVertexInputName};
-    for (usize index = 0; index < 3; ++index) {
-        const StringView particleName = particleInputs[index];
+    // 입자 입력(개정 168 — Renderer 53.13절 FU13)과 휘는 메시(개정 179 — Renderer 56.8절)도 같다.
+    const StringView otherInputs[] = {
+        material::PlumeSpriteVertexInputName, material::PlumeRibbonVertexInputName,
+        material::PlumeMeshVertexInputName, material::SplineMeshVertexInputName};
+    for (usize index = 0; index < sizeof(otherInputs) / sizeof(otherInputs[0]); ++index) {
+        const StringView inputName = otherInputs[index];
         const usize slot = 2 + index;
         REQUIRE(variants.Setup(
             slot, scene.material, 1,
-            [particleName](ObjectRegistry& names, MaterialInstance& value) noexcept {
+            [inputName](ObjectRegistry& names, MaterialInstance& value) noexcept {
                 auto removedStatic = names.Names()->TryIntern(material::StaticMeshVertexInputName);
                 auto removedSkinned =
                     names.Names()->TryIntern(material::SkinnedMeshVertexInputName);
-                auto added = names.Names()->TryIntern(particleName);
+                auto added = names.Names()->TryIntern(inputName);
                 auto& traits = value.traitOverrides;
                 return removedStatic && removedSkinned && added &&
                        traits.removedVertexInputs.TryPushBack(removedStatic.Value()).IsOk() &&
                        traits.removedVertexInputs.TryPushBack(removedSkinned.Value()).IsOk() &&
                        traits.addedVertexInputs.TryPushBack(added.Value()).IsOk();
             }));
-        CookOut particleVariant(scene.env.allocator);
-        REQUIRE(variants.Cook(slot, particleVariant));
-        const MaterialShaderBundleRecord* particleRecord =
+        CookOut otherVariant(scene.env.allocator);
+        REQUIRE(variants.Cook(slot, otherVariant));
+        const MaterialShaderBundleRecord* otherRecord =
             variants.Record(VariantScene::FirstIdValue + slot);
-        REQUIRE(particleRecord != nullptr);
-        CHECK(count(*particleRecord, skinned) == 0);
-        CHECK(count(*particleRecord, shader::ShaderTypeNameHash(particleName)) == 1);
-        CHECK(count(*particleRecord, staticMesh) == 1);
+        REQUIRE(otherRecord != nullptr);
+        CHECK(count(*otherRecord, skinned) == 0);
+        CHECK(count(*otherRecord, shader::ShaderTypeNameHash(inputName)) == 1);
+        CHECK(count(*otherRecord, staticMesh) == 1);
     }
 }
 
@@ -458,6 +548,32 @@ TEST(MaterialCook_PolyteProfileAddsTheVertexInput) {
     REQUIRE(cooked(hasPolyte, inputs));
     CHECK(!hasPolyte);
     CHECK(inputs == declared + 1);
+}
+
+// 이름을 직접 선언한 머티리얼(지형의 Polyte 조합)도 Polyte를 끈 대상에서는 그 입력이 없다. 남는
+// 입력이 없어도 오류가 아니다(지형 16.5절).
+TEST(MaterialCook_PolyteProfileRemovesTheDeclaredInput) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            value.usage.vertexInputs.Clear();
+            auto name = scene.env.source->Names()->TryIntern(material::PolyteVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    for (const bool enabled : {true, false}) {
+        scene.profile.polyte = enabled;
+        MaterialShaderBundleTable table(scene.env.allocator);
+        CookOut out(scene.env.allocator);
+        REQUIRE(scene.Cook(out, nullptr, false, &table));
+        const MaterialShaderBundleRecord* record = table.Find(
+            asset_test::FixedId(MaterialIdValue), ContentHasher::Hash(Span<const uint8>()));
+        REQUIRE(record != nullptr);
+        CHECK(record->sets.Size() == 1);
+        REQUIRE(record->vertexInputTypes.Size() == (enabled ? 1u : 0u));
+        CHECK(!enabled || record->vertexInputTypes[0] ==
+                              shader::ShaderTypeNameHash(material::PolyteVertexInputName));
+    }
 }
 
 // static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를
@@ -750,18 +866,18 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
                 }
 
                 value.overridesLayerStack = true;
-                auto at = registry.AddElement(access, instance, value.layerStack.layers);
+                auto at = registry.AddElement(access, instance, value.layers);
                 if (!at) {
                     return false;
                 }
 
-                MaterialLayerEntry& entry = value.layerStack.layers[at.Value()];
+                MaterialLayerEntry& entry = value.layers[at.Value()];
                 entry.layerId = LayerId;
                 entry.linkState = link;
                 return function.IsNull() ||
                        registry
-                           .SetElementReference(access, instance, value.layerStack.layers,
-                                                at.Value(), entry.layer, function)
+                           .SetElementReference(access, instance, value.layers, at.Value(),
+                                                entry.layer, function)
                            .IsOk();
             });
     };
@@ -798,8 +914,8 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
     REQUIRE(linked->sets.Size() == 1);
     CHECK(linked->sets[0].shaderSetId == rootRecord->sets[0].shaderSetId);
 
-    // MS7a2: 루트에 없는 텍스처를 쓰는 레이어 함수로 끊으면, 인스턴스 참조를 동기화하기 전에는
-    // 참조 누락이고 동기화 뒤에는 layerTextures에 들어 번호 공간이 루트 테이블 뒤에 잇는다. 레이어
+    // MS7a2: 루트에 없는 텍스처를 쓰는 레이어 함수로 끊으면, 그 텍스처는 layerTextures에 들어
+    // 번호 공간이 루트 테이블 뒤에 잇는다. 레이어
     // 함수의 SVT(연결 없는 노드)도 같은 규칙으로 layerSparseVolumeTextures에 든다(6.14절 1항).
     constexpr uint64 TexturedLayerIdValue = 0xa34;
     constexpr uint64 TwinIdValue = 0xa35;
@@ -856,18 +972,27 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         registry, handles[2], [&](MaterialInstance& value) noexcept {
             return registry
-                .SetElementReference(access, handles[2], value.layerStack.layers, 0,
-                                     value.layerStack.layers[0].layer, textured)
+                .SetElementReference(access, handles[2], value.layers, 0, value.layers[0].layer,
+                                     textured)
                 .IsOk();
         }));
+    // 루트와 인스턴스의 저장된 표가 모두 뒤처진 채 쿠킹한다. 결과는 아래 맞춘 표의 쿠킹과 같다.
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            return registry.ClearReferences(access, scene.material, value.referencedTextures)
+                .IsOk();
+        }));
+    CookOut stale(scene.env.allocator);
     {
-        CookOut out(scene.env.allocator);
-        CookContext context = scene.Context(packages[2].Handle(), OverriddenIdValue, out);
-        CHECK(!instances.Cook(context));
-        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
-        CHECK(out.failure.related == asset_test::FixedId(TwinIdValue));
+        CookContext context = scene.Context(packages[2].Handle(), OverriddenIdValue, stale);
+        REQUIRE(instances.Cook(context));
+        REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+            registry, handles[2], [&](MaterialInstance& value) noexcept {
+                return value.layerTextures.IsEmpty() && value.layerSparseVolumeTextures.IsEmpty();
+            }));
     }
 
+    REQUIRE(scene.Sync());
     auto nodes = material::MaterialNodeLibrary::Get().Current();
     REQUIRE(nodes);
     const MaterialCookGatherContext gather{&registry, access, &scene.opener, nodes.Value().Get()};
@@ -901,6 +1026,7 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
         CookOut out(scene.env.allocator);
         CookContext context = scene.Context(packages[2].Handle(), OverriddenIdValue, out);
         REQUIRE(instances.Cook(context));
+        CHECK(SameBytes(stale.sink.Bytes(), out.sink.Bytes()));
     }
 
     // 3단 사슬: 레이어를 덮은 인스턴스 아래 trait만 다른 변형은 조상 레이어 테이블을 번호 공간으로
@@ -2077,6 +2203,7 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
         for (const material::MaterialParameterInfo& info : cooked->parameters) {
             if (info.key.parameterId == InnerId) {
                 copy.key.ownerAssetId = info.key.ownerAssetId;
+                copy.defaultOwner = info.defaultOwner;
                 copy.defaults[0] = info.defaults[0];
                 return 1;
             }
@@ -2099,6 +2226,8 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
     REQUIRE(cookInner(hit, inner) == 1);
     CHECK(inner.key.ownerAssetId == asset_test::FixedId(NumericIdValue));
     CHECK(inner.defaults[0] == static_cast<double>(OverrideValue));
+    // 인스턴스가 바꾼 값은 함수의 기본값이 아니다.
+    CHECK(inner.defaultOwner == asset_test::FixedId(NumericIdValue));
 
     // static override 거짓: 상수 가지라 Inner가 테이블에 없다.
     REQUIRE(callInstance(StaticIdValue));
@@ -2112,6 +2241,7 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
     REQUIRE(scene.Cook(plain));
     REQUIRE(cookInner(plain, inner) == 1);
     CHECK(inner.key.ownerAssetId == asset_test::FixedId(FunctionIdValue));
+    CHECK(inner.defaultOwner == asset_test::FixedId(FunctionIdValue));
     CHECK(inner.defaults[0] == static_cast<double>(InnerDefault));
 
     // 머티리얼 인스턴스 static 값(원래 parameterId)이 함수 안 static 파라미터에 걸리고 함수
@@ -3562,6 +3692,12 @@ TEST(MaterialCook_UsageDerivation) {
         CHECK(viewedKey(Guid{}) == ContentHash{});
     }
 
+    // 아무도 쓰지 않는 머티리얼이다(아래에서 미리보기 사본으로 표시한다).
+    constexpr uint64 UsagePreviewIdValue = 0x9d5;
+    REQUIRE(
+        !create("/Game/UsagePreview", GeneratedType<Material>::Id(), UsagePreviewIdValue).IsNull());
+    REQUIRE(set.Save(asset_test::FixedId(UsagePreviewIdValue), lock, EditorSaveOptions{}));
+
     // 메시 하나는 인스턴스를, 다른 하나는 머티리얼을 직접 쓴다(같은 태그 — 목록에 한 번).
     const ObjectHandle mesh =
         create("/Game/UsageMesh", GeneratedType<asset_fixture::TestAsset>::Id(), UsageMeshIdValue);
@@ -3589,8 +3725,13 @@ TEST(MaterialCook_UsageDerivation) {
     // 미리보기 사본은 원본의 용도를 얻는다. 표시가 없으면 아무도 쓰지 않는 에셋이다.
     AssetIndex snapshot(allocator, project.index.Layout());
     REQUIRE(project.index.CopyTo(snapshot));
-    const AssetId preview = asset_test::FixedId(UsageUntaggedIdValue);
+    const AssetId preview = asset_test::FixedId(UsagePreviewIdValue);
     REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
+    CHECK(derived.IsEmpty());
+    // 원본과 타입이 다른 사본은 원본의 용도를 얻지 않는다(함수를 보이는 머티리얼).
+    const AssetId otherType = asset_test::FixedId(UsageUntaggedIdValue);
+    REQUIRE(snapshot.MarkCopy(otherType, materialId));
+    REQUIRE(DeriveMaterialVertexInputs(snapshot, otherType, derived));
     CHECK(derived.IsEmpty());
     REQUIRE(snapshot.MarkCopy(preview, materialId));
     REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
@@ -3870,6 +4011,20 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
     };
     CHECK(variantTag(MeshInstanceIdValue) == 1);
     CHECK(variantTag(MeshMaterialIdValue) == 0);
+    // 부모의 태그는 인스턴스에만 있다(Docs/Design/MaterialEditor 15.5a절).
+    const auto parentTag = [&](uint64 id) noexcept -> Optional<AssetId> {
+        auto entry = project.index.FindById(asset_test::FixedId(id));
+        for (const PackageTag& tag : entry.Value()->tags) {
+            if (tag.key.View() == MaterialParentTagKey) {
+                const Result<Guid> parsed = TryParseGuid(tag.value.View());
+                return parsed ? Optional<AssetId>(AssetId{parsed.Value()}) : Optional<AssetId>();
+            }
+        }
+
+        return {};
+    };
+    CHECK(parentTag(MeshInstanceIdValue) == Optional<AssetId>(materialId));
+    CHECK(!parentTag(MeshMaterialIdValue).HasValue());
 
     // 변형 아래의 변형 아닌 인스턴스는 변형 유도에 들어간다(skinned 메시가 그 인스턴스를 쓴다).
     constexpr uint64 InnerInstanceIdValue = 0x9e4;
@@ -4407,7 +4562,7 @@ bool ProfileReferences(const material::MaterialArtifact& artifact, Array<uint64>
 }
 
 // subsurface profile(Renderer 32.6.5절): 노드 profile은 동기화가 Material::subsurfaceProfiles에
-// 넣고 artifact 명령은 그 번호다. 동기화 전이면 MaterialReferencesOutOfSync, 빈 profile은 기본
+// 넣고 artifact 명령은 그 번호다. 동기화 전에도 쿠킹 결과가 같다. 빈 profile은 기본
 // 마커다.
 TEST(MaterialCook_ProcessorSubsurfaceProfiles) {
     constexpr uint64 SkinIdValue = 0x9d0;
@@ -4416,12 +4571,8 @@ TEST(MaterialCook_ProcessorSubsurfaceProfiles) {
     const ObjectHandle skin = scene.MakeAsset<SubsurfaceProfile>(SkinIdValue, 2);
     REQUIRE(!skin.IsNull());
     REQUIRE(UseProfileSurface(scene, asset_test::FixedId(SkinIdValue)));
-    {
-        CookOut out(scene.env.allocator);
-        CHECK(!scene.Cook(out));
-        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
-        CHECK(out.failure.related == asset_test::FixedId(SkinIdValue));
-    }
+    CookOut unsynced(scene.env.allocator);
+    REQUIRE(scene.Cook(unsynced));
 
     REQUIRE(scene.Sync());
     REQUIRE(asset_test::WithBorrow<Material>(
@@ -4430,6 +4581,7 @@ TEST(MaterialCook_ProcessorSubsurfaceProfiles) {
         }));
     CookOut out(scene.env.allocator);
     REQUIRE(scene.Cook(out));
+    CHECK(SameBytes(unsynced.sink.Bytes(), out.sink.Bytes()));
     DefaultCookProcessor dependencies;
     CookOut brick(scene.env.allocator);
     CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
@@ -4589,7 +4741,7 @@ bool CookToonReferences(ProcessorScene& scene, uint64 profileId, Array<uint64>& 
 }
 
 // toon profile(ToonShading 4.2절): 노드 profile은 동기화가 Material::toonProfiles에 넣고 artifact
-// 명령은 그 번호다. 동기화 전이면 MaterialReferencesOutOfSync다.
+// 명령은 그 번호다. 동기화 전에도 쿠킹 결과가 같다.
 TEST(MaterialCook_ProcessorToonProfiles) {
     constexpr uint64 ToonIdValue = 0x9f0;
     ProcessorScene scene;
@@ -4597,12 +4749,8 @@ TEST(MaterialCook_ProcessorToonProfiles) {
     const ObjectHandle toon = scene.MakeAsset<ToonProfile>(ToonIdValue, 2);
     REQUIRE(!toon.IsNull());
     REQUIRE(UseToonSurface(scene, asset_test::FixedId(ToonIdValue)));
-    {
-        CookOut out(scene.env.allocator);
-        CHECK(!scene.Cook(out));
-        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
-        CHECK(out.failure.related == asset_test::FixedId(ToonIdValue));
-    }
+    CookOut unsynced(scene.env.allocator);
+    REQUIRE(scene.Cook(unsynced));
 
     REQUIRE(scene.Sync());
     REQUIRE(asset_test::WithBorrow<Material>(
@@ -4610,6 +4758,12 @@ TEST(MaterialCook_ProcessorToonProfiles) {
             return value.toonProfiles.Size() == 1 && value.toonProfiles[0] == toon &&
                    value.subsurfaceProfiles.IsEmpty();
         }));
+    {
+        CookOut out(scene.env.allocator);
+        REQUIRE(scene.Cook(out));
+        CHECK(SameBytes(unsynced.sink.Bytes(), out.sink.Bytes()));
+    }
+
     Array<uint64> references(scene.env.allocator);
     usize tableSize = 0;
     REQUIRE(CookToonReferences(scene, ToonIdValue, references, tableSize));
@@ -4630,6 +4784,90 @@ TEST(MaterialCook_ProcessorDefaultToonProfile) {
     CHECK(tableSize == 0);
     REQUIRE(references.Size() == 1);
     CHECK(references[0] == material::DefaultToonProfileReference);
+}
+
+// 표면을 specular profile이 profile인 Surface Slab으로 바꾼다.
+bool UseSpecularProfileSurface(ProcessorScene& scene, AssetId profile) noexcept {
+    constexpr Guid SlabNodeId{0x11, 0x47};
+    return asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::SurfaceSlabProperties properties;
+            properties.specularProfile.assetId = profile;
+            if (!scene.AddNode(value.graph, SlabNodeId, "Material.SurfaceSlab", &properties)) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.fromNode == UnlitNodeId) {
+                    edge.fromNode = SlabNodeId;
+                    return true;
+                }
+            }
+
+            return false;
+        });
+}
+
+// specular profile(LayeredSurface 12.3절): 노드 profile은 동기화가 Material::specularProfiles에
+// 넣고 쿠킹 상수 명령은 그 번호다. 표가 작으면 손상이다.
+TEST(MaterialCook_ProcessorSpecularProfiles) {
+    constexpr uint64 ProfileIdValue = 0x9f8;
+    constexpr usize FileCount = 3;
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle profile = scene.MakeAsset<SpecularProfile>(ProfileIdValue, 2);
+    REQUIRE(!profile.IsNull());
+    REQUIRE(UseSpecularProfileSurface(scene, asset_test::FixedId(ProfileIdValue)));
+    {
+        CookOut out(scene.env.allocator);
+        CHECK(!scene.Cook(out));
+        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
+        CHECK(out.failure.related == asset_test::FixedId(ProfileIdValue));
+    }
+
+    REQUIRE(scene.Sync());
+    Allocator& allocator = scene.env.allocator;
+    CookOut material(allocator);
+    CookOut brick(allocator);
+    CookOut color(allocator);
+    REQUIRE(scene.Cook(material));
+    DefaultCookProcessor dependencies;
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(dependencies.Cook(brickContext));
+    CookContext colorContext = scene.Context(scene.packages[2].Handle(), ProfileIdValue, color);
+    REQUIRE(dependencies.Cook(colorContext));
+    Array<uint8> files[FileCount] = {asset_test::Copy(allocator, material.sink.Bytes()),
+                                     asset_test::Copy(allocator, brick.sink.Bytes()),
+                                     asset_test::Copy(allocator, color.sink.Bytes())};
+    RootRef<Object> loaded[FileCount];
+    ObjectHandle handles[FileCount];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, handles));
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    REQUIRE(found);
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    REQUIRE(cooked->artifacts.Size() == 1);
+    REQUIRE(cooked->specularProfiles.Size() == 1);
+    CHECK(cooked->toonProfiles.IsEmpty() && cooked->subsurfaceProfiles.IsEmpty());
+    usize steps = 0;
+    for (const material::MaterialConstantInstruction& instruction : cooked->artifacts[0].program) {
+        if (instruction.op == material::MaterialConstantOp::SpecularProfile) {
+            CHECK(instruction.immediates[material::MaterialConstantTableImmediate] == 0);
+            ++steps;
+        }
+    }
+
+    CHECK(steps == 1);
+    const auto validate = [&](usize specularProfiles) noexcept {
+        return material::ValidateCookedMaterial(
+            cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+            cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0, 0, 0,
+            specularProfiles);
+    };
+    CHECK(validate(1));
+    CHECK(validate(0).Error() == ErrorCode::CorruptData);
 }
 
 // 표면을 두 FromShadingModel(SubsurfaceProfile 모델)의 수평 병합으로 바꾼다. Mix는 접히지 않는

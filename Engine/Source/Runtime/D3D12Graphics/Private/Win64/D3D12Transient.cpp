@@ -175,7 +175,9 @@ Result<TransientPlacement> D3D12Device::GetBufferPlacement(const BufferDesc& des
         return Result<TransientPlacement>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (desc.size > caps_.limits.bufferBytes) {
+    // 가속 구조 저장소는 나눠 쓰는 heap에 두지 않는다(내용이 프레임을 넘어 산다).
+    if (desc.size > caps_.limits.bufferBytes ||
+        HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
         return Result<TransientPlacement>::Failure(ErrorCode::Unsupported);
     }
 
@@ -205,6 +207,10 @@ Result<TextureHandle> D3D12Device::CreatePlacedTexture(TransientHeapHandle heap,
 
 Result<BufferHandle> D3D12Device::CreatePlacedBuffer(TransientHeapHandle heap, uint64 offset,
                                                      const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::Unsupported);
+    }
+
     const Placement placement{heap.slot, offset};
     return CreateBufferIn(desc, {}, &placement);
 }

@@ -4,8 +4,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"
-#include "TerrainComponentSetup.h"
+#include "TerrainComponentPlacer.h"
 #include "TerrainEditLayerOpsShared.h"
+#include "TerrainNewComponent.h"
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -17,9 +18,7 @@
 #include <Core/Guid.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
-#include <Meta/TypeSchema.h>
 #include <Platform/PlatformMath.h>
-#include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditLayerData.h>
@@ -29,7 +28,6 @@
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
-#include <TerrainTools/Edit/TerrainComponentPrepare.h>
 #include <TerrainTools/Edit/TerrainMissingHeights.h>
 #include <TerrainTools/World/TerrainComponentKeys.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
@@ -61,12 +59,6 @@ Result<void> ComponentOpsFailed(const Guid& terrain, StringView operation, Strin
                terrain, operation, what, ErrorCodeName(error));
     return Result<void>::Failure(error);
 }
-
-// 만들 칸 하나다.
-struct ComponentOpsCell {
-    IntVec2 key;
-    TerrainComponentEditData editData;
-};
 
 // edit layer 하나의 번호와 도구 편집 여부다.
 struct ComponentOpsLayer {
@@ -258,7 +250,7 @@ Result<void> ComponentOpsPlan(const TerrainInfo& info, Span<const IntVec2> keys,
     return Result<void>::Success();
 }
 
-// 주인의 edit layer 번호와 도구 편집 여부를 읽는다.
+// 주인의 edit layer 가운데 데이터를 저장하는 것의 번호와 도구 편집 여부를 읽는다.
 Result<void> ComponentOpsReadLayers(World& world, ObjectHandle owner,
                                     Array<ComponentOpsLayer>& out) noexcept {
     TerrainLayerOpsStack stack;
@@ -270,6 +262,10 @@ Result<void> ComponentOpsReadLayers(World& world, ObjectHandle owner,
         auto facts = TerrainLayerOpsReadFacts(world, stack.layers[index]);
         if (!facts) {
             return Result<void>::Failure(facts.Error());
+        }
+
+        if (!facts.Value().storesData) {
+            continue;
         }
 
         const ComponentOpsLayer layer{stack.guids[index], facts.Value().editingTools};
@@ -303,7 +299,7 @@ Result<void> ComponentOpsBuildCells(World& world, const TerrainInfo& info,
                                     Span<const IntVec2> order,
                                     const HashMap<uint64, usize>& planned,
                                     Span<const ComponentOpsLayer> layers,
-                                    Array<ComponentOpsCell>& out) noexcept {
+                                    Array<TerrainNewComponent>& out) noexcept {
     const Guid& guid = info.TerrainGuid();
     const int32 quads = info.ComponentSizeQuads();
     ComponentOpsNeighborHeights neighbors(quads);
@@ -325,7 +321,7 @@ Result<void> ComponentOpsBuildCells(World& world, const TerrainInfo& info,
                                       created.Error());
         }
 
-        ComponentOpsCell cell{key, Move(created.Value())};
+        TerrainNewComponent cell{.key = key, .editData = Move(created.Value())};
         const usize vertexCount = cell.editData.VertexCount();
         for (const ComponentOpsLayer& layer : layers) {
             // 높이는 모두 32768이고 weight는 없다.
@@ -380,90 +376,14 @@ Result<void> ComponentOpsBuildCells(World& world, const TerrainInfo& info,
     return Result<void>::Success();
 }
 
-// 등록 전에 component 하나를 채우는 준비 단계다.
-class ComponentOpsTilePrepare final : public TerrainComponentPrepare {
-public:
-    TerrainComponentPlacement placement;
-    TerrainComponentEditData* editData = nullptr;
-
-    Result<void> Prepare(World& world, ObjectHandle component) noexcept override {
-        return TerrainSetupComponent(world, component, placement, Move(*editData));
-    }
-};
-
-// 등록 전에 충돌 짝 하나를 채우는 준비 단계다.
-class ComponentOpsCollisionPrepare final : public TerrainComponentPrepare {
-public:
-    IntVec2 sectionBase;
-
-    Result<void> Prepare(World& world, ObjectHandle component) noexcept override {
-        return TerrainSetupCollision(world, component, sectionBase);
-    }
-};
-
-// 칸 하나의 component와 충돌 짝을 sink로 만들고 색인에 들었는지 본다. added에 component를 잇는다
-// (자리는 미리 잡았다).
-Result<void> ComponentOpsAddCell(World& world, const TerrainInfo& info, ComponentOpsCell& cell,
-                                 TerrainChangeSink& sink, Array<ObjectHandle>& added) noexcept {
-    const Guid& guid = info.TerrainGuid();
-    const ObjectHandle owner = info.Owner();
-    const int32 quads = info.ComponentSizeQuads();
-    const IntVec2 base{cell.key.x * quads, cell.key.y * quads};
-
-    ComponentOpsTilePrepare tile;
-    tile.placement = {base, quads, info.SubsectionSizeQuads(), info.NumSubsections()};
-    tile.editData = &cell.editData;
-    auto component = sink.AddComponent(world, owner, ObjectTypeIdOf<TerrainComponent>(), tile);
-    if (!component) {
-        return ComponentOpsFailed(guid, ComponentOpsAdd, "create a component", component.Error());
-    }
-
-    (void)added.TryPushBack(component.Value());
-
-    ComponentOpsCollisionPrepare collision;
-    collision.sectionBase = base;
-    auto pair =
-        sink.AddComponent(world, owner, ObjectTypeIdOf<TerrainCollisionComponent>(), collision);
-    if (!pair) {
-        return ComponentOpsFailed(guid, ComponentOpsAdd, "create a collision component",
-                                  pair.Error());
-    }
-
-    // 등록 hook은 거부를 로그로만 남기고 만들기는 성공한다.
-    if (info.FindComponent(cell.key) != component.Value() ||
-        info.FindCollisionComponent(cell.key) != pair.Value()) {
-        Log::Error(LogTerrainTools,
-                   "Terrain {Terrain} component at ({X}, {Y}) was created but the terrain index "
-                   "did not accept it",
-                   guid, cell.key.x, cell.key.y);
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    return Result<void>::Success();
-}
-
-// 편집 소스가 쥔 평면 byte다(기록 예산 셈).
-usize ComponentOpsDataBytes(const TerrainComponentEditData& data) noexcept {
-    const TerrainMergedData& merged = data.merged;
-    usize bytes =
-        merged.heights.Size() * sizeof(uint16) + merged.normalX.Size() + merged.normalY.Size();
-    for (const TerrainMergedWeights& weights : merged.weights) {
-        bytes += weights.weights.Size();
-    }
-
-    for (const TerrainEditLayerData& layer : data.layers) {
-        bytes += TerrainLayerOpsEntryBytes(layer);
-    }
-
-    return bytes;
-}
-
 // 지우기가 바꾸기 전에 모으는 값이다.
 struct ComponentOpsRemoval {
     // 지울 component와 충돌 짝이다.
     Array<ObjectHandle> doomed{TerrainAllocator()};
     // 지운 뒤 높이를 다시 합칠 이웃이다.
     Array<ObjectHandle> neighbors{TerrainAllocator()};
+    // 지울 component를 가진 proxy다.
+    Array<ObjectHandle> proxies{TerrainAllocator()};
     usize bytes = 0;
 };
 
@@ -473,6 +393,7 @@ Result<void> ComponentOpsPlanRemoval(World& world, const TerrainInfo& info,
                                      ComponentOpsRemoval& out) noexcept {
     HashSet<ObjectHandle> listed(TerrainAllocator());
     HashSet<ObjectHandle> beside(TerrainAllocator());
+    HashSet<ObjectHandle> holders(TerrainAllocator());
     for (const ObjectHandle component : components) {
         if (!info.ComponentKey(component).HasValue()) {
             return ComponentOpsRefuse(info.TerrainGuid(), ComponentOpsRemove,
@@ -502,7 +423,7 @@ Result<void> ComponentOpsPlanRemoval(World& world, const TerrainInfo& info,
         }
 
         auto bytes = world.With<TerrainComponent>(component, [](TerrainComponent& value) noexcept {
-            return value.EditData() != nullptr ? ComponentOpsDataBytes(*value.EditData())
+            return value.EditData() != nullptr ? TerrainLayerOpsDataBytes(*value.EditData())
                                                : usize{0};
         });
         if (!bytes) {
@@ -510,6 +431,16 @@ Result<void> ComponentOpsPlanRemoval(World& world, const TerrainInfo& info,
         }
 
         out.bytes += bytes.Value();
+        if (const ObjectHandle proxy = info.ComponentProxy(key); !holders.Contains(proxy)) {
+            if (auto noted = holders.Add(proxy); !noted) {
+                return Result<void>::Failure(noted.Error());
+            }
+
+            if (auto pushed = out.proxies.TryPushBack(proxy); !pushed) {
+                return pushed;
+            }
+        }
+
         for (const IntVec2& offset : TerrainComponentKeys::Neighbors) {
             const ObjectHandle neighbor = info.FindComponent(key + offset);
             if (neighbor.IsNull() || listed.Contains(neighbor) || beside.Contains(neighbor)) {
@@ -563,13 +494,19 @@ Result<void> AddTerrainComponents(World& world, const Guid& terrainGuid, Span<co
         return Result<void>::Success();
     }
 
+    auto grid = TerrainReadGridSize(world, *info);
+    if (!grid) {
+        return ComponentOpsFailed(terrainGuid, ComponentOpsAdd, "read the region grid",
+                                  grid.Error());
+    }
+
     Array<ComponentOpsLayer> layers(TerrainAllocator());
     if (auto read = ComponentOpsReadLayers(world, info->Owner(), layers); !read) {
         return ComponentOpsFailed(terrainGuid, ComponentOpsAdd, "read the edit layers",
                                   read.Error());
     }
 
-    Array<ComponentOpsCell> cells(TerrainAllocator());
+    Array<TerrainNewComponent> cells(TerrainAllocator());
     if (auto built =
             ComponentOpsBuildCells(world, *info, order.View(), planned, layers.View(), cells);
         !built) {
@@ -581,10 +518,21 @@ Result<void> AddTerrainComponents(World& world, const Guid& terrainGuid, Span<co
                                   reserved.Error());
     }
 
-    for (ComponentOpsCell& cell : cells) {
-        if (auto made = ComponentOpsAddCell(world, *info, cell, sink, added); !made) {
-            return made;
+    TerrainComponentPlacer placer(world, *subsystem, terrainGuid, sink);
+    auto placed = placer.Place(grid.Value(), cells.View());
+    for (const TerrainNewComponent& cell : cells) {
+        if (!cell.component.IsNull()) {
+            (void)added.TryPushBack(cell.component);
         }
+    }
+
+    if (!placed) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} component {Operation} operation could not {What} at ({X}, "
+                   "{Y}): {Error}",
+                   terrainGuid, ComponentOpsAdd, placer.Step(), placer.StepKey().x,
+                   placer.StepKey().y, ErrorCodeName(placed.Error()));
+        return placed;
     }
 
     for (const ObjectHandle component : added) {
@@ -625,6 +573,13 @@ Result<void> RemoveTerrainComponents(World& world, const Guid& terrainGuid,
                                   destroyed.Error());
     }
 
+    if (auto emptied = TerrainDestroyEmptyRegions(world, *info, removal.proxies.View(), sink);
+        !emptied) {
+        return ComponentOpsFailed(terrainGuid, ComponentOpsRemove, "destroy an empty region",
+                                  emptied.Error());
+    }
+
+    // region이 마지막 proxy였으면 색인에서 지형이 사라지므로 여기서부터 info를 쓰지 않는다.
     if (removal.bytes > sink.SnapshotBudgetBytes()) {
         Log::Warning(LogTerrainTools,
                      "Terrain {Terrain}: the {Count} deleted components hold {Bytes} bytes of edit "

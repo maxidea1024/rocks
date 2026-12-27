@@ -59,6 +59,13 @@ struct alignas(16) FixtureReduce {
     render::GraphBufferAccessParameter arguments;
 };
 
+// 광선 추적 장면을 읽는 구조체다(Docs/Design/RayScene 3장).
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) FixtureTrace {
+    render::GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    render::GraphBufferUavParameter<shader::ShaderRWStructuredBuffer<uint32>> hits;
+};
+
 // raster pass 구조체(상수 없음, 렌더 타깃 묶음)다.
 ROCKS_SHADER_PARAMETERS()
 struct alignas(16) FixtureComposite {

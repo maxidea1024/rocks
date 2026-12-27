@@ -11,6 +11,8 @@ enum class TrackItemPart : uint8 {
     // 막대의 양 끝이다. 끌면 자른다.
     Start,
     End,
+    // 이름 앞의 아이콘이다. 끌면 몸과 같다.
+    Icon,
 };
 
 // 포인터가 가리키는 항목이다. id가 None이면 빈 곳이다.

@@ -12,6 +12,7 @@
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorViewport/AssetPreviewSettings.h>
+#include <EditorViewport/EditorPreviewAlert.h>
 #include <EditorViewport/EditorPreviewAssets.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
@@ -29,6 +30,7 @@
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -88,6 +90,7 @@ constexpr usize PreviewNoticeChild = 2;
 constexpr usize PreviewCornerChild = 3;
 constexpr usize PreviewToolBarChild = 4;
 constexpr usize PreviewBannerChild = 5;
+constexpr usize PreviewAlertChild = 6;
 
 bool Near(double a, double b) noexcept {
     return math::Abs(a - b) <= PreviewTolerance;
@@ -1251,6 +1254,68 @@ TEST(EditorPreviewViewport_Banner) {
     viewport.SetBanner(Text());
     REQUIRE(bench.Frame());
     CHECK(!viewport.IsBannerShown());
+}
+
+// 경고 띠는 툴바와 이름 띠 아래에 가로로 꽉 찬다. 글이 넘쳐도 링크는 안에 있고 누르면 부른다.
+TEST(EditorPreviewViewport_Alert) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    const auto boxOf = [](const ui::Element& element) noexcept {
+        auto bounds = element.GetGeometry().WindowBounds();
+        CHECK(bounds);
+        return bounds ? bounds.Value() : Box2<float>{};
+    };
+    const auto findLink = [](ui::Element& root, const auto& self) noexcept -> ui::Hyperlink* {
+        if (auto* link = ui::ElementCast<ui::Hyperlink>(&root)) {
+            return link;
+        }
+
+        for (usize index = 0; index < root.ChildCount(); ++index) {
+            if (ui::Hyperlink* found = self(*root.ChildAt(index), self)) {
+                return found;
+            }
+        }
+
+        return nullptr;
+    };
+    CHECK(!viewport.IsAlertShown());
+    uint32 opened = 0;
+    viewport.SetAlert(
+        {.message = Invariant("The parent material has errors."),
+         .detail = Invariant("Custom: a compile error that is much longer than the whole width of "
+                             "this small preview viewport"),
+         .link = Invariant("Open M_Rock"),
+         .onLink = Delegate<void()>::CreateLambda([&opened]() noexcept { ++opened; })});
+    REQUIRE(bench.Frame());
+    REQUIRE(viewport.IsAlertShown());
+    ui::Element& strip = *viewport.ChildAt(PreviewAlertChild);
+    const float toolBarEnd = boxOf(*viewport.ChildAt(PreviewToolBarChild)).max.y;
+    const Box2<float> alone = boxOf(strip);
+    CHECK(alone.min.x == 0.0f && alone.max.x == PreviewViewSize.x);
+    CHECK(alone.min.y == toolBarEnd && alone.max.y > alone.min.y);
+    ui::Hyperlink* link = findLink(strip, findLink);
+    REQUIRE(link != nullptr);
+    const Box2<float> linkBox = boxOf(*link);
+    CHECK(linkBox.min.x > 0.0f && linkBox.max.x < PreviewViewSize.x);
+    CHECK(linkBox.max.x > linkBox.min.x && linkBox.max.y <= alone.max.y);
+    CHECK(link->PerformAccessibleAction(ui::AccessibleAction::Invoke, {}));
+    CHECK(opened == 1);
+
+    viewport.SetBanner(Invariant("Previewing: Add"));
+    REQUIRE(bench.Frame());
+    CHECK(boxOf(strip).min.y == boxOf(*viewport.ChildAt(PreviewBannerChild)).max.y);
+
+    // 둘째 줄과 링크가 없으면 낮아진다.
+    viewport.SetAlert({.message = Invariant("This material instance has errors.")});
+    REQUIRE(bench.Frame());
+    const Box2<float> plain = boxOf(strip);
+    CHECK(plain.max.y - plain.min.y < alone.max.y - alone.min.y);
+    CHECK(link->GetVisibility() == ui::Visibility::Collapsed);
+
+    viewport.SetAlert({});
+    REQUIRE(bench.Frame());
+    CHECK(!viewport.IsAlertShown());
 }
 
 // K를 누른 채 초점이 떠나면 뗌이 오지 않는다. 돌아온 뒤의 왼쪽 끌기는 카메라 조작이다.

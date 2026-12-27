@@ -275,6 +275,10 @@ void OpenGLShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
     }
 
     SucceedShaderJob(result, code, bound.bindingLayout, bound.gles.header);
+    if (job.statistics) {
+        AddShaderJobStatistics(result, rewritten.View());
+    }
+
     AddShaderJobWarnings(result, "DXC", warnings.View());
 }
 

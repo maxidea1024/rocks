@@ -5,6 +5,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
+#include <Core/Assert.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -27,6 +28,21 @@ bool TerrainSelectionHandleLess(ObjectHandle left, ObjectHandle right) noexcept 
     }
 
     return left.generation < right.generation;
+}
+
+bool TerrainSelectionTileLess(IntVec2 left, IntVec2 right) noexcept {
+    return left.y != right.y ? left.y < right.y : left.x < right.x;
+}
+
+bool TerrainSelectionInRange(Span<const float> values) noexcept {
+    for (const float value : values) {
+        // NaN도 걸린다.
+        if (!(value >= 0.0f && value <= 1.0f)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -144,6 +160,11 @@ uint64 TerrainSelection::PackKey(IntVec2 key) noexcept {
            static_cast<uint64>(static_cast<uint32>(key.y));
 }
 
+IntVec2 TerrainSelection::UnpackKey(uint64 packed) noexcept {
+    return IntVec2(static_cast<int32>(static_cast<uint32>(packed >> 32)),
+                   static_cast<int32>(static_cast<uint32>(packed)));
+}
+
 Result<usize> TerrainSelection::CheckRect(IntVec2 min, IntVec2 max) const noexcept {
     if (quads_ == 0) {
         return Result<usize>::Failure(ErrorCode::NotReady);
@@ -226,17 +247,12 @@ Result<void> TerrainSelection::WriteRegion(IntVec2 min, IntVec2 max,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const float value : values) {
-        // NaN도 걸린다.
-        if (!(value >= 0.0f && value <= 1.0f)) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    if (!TerrainSelectionInRange(values)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const IntVec2 firstTile{TerrainSelectionFloorDivide(min.x, quads_),
-                            TerrainSelectionFloorDivide(min.y, quads_)};
-    const IntVec2 lastTile{TerrainSelectionFloorDivide(max.x, quads_),
-                           TerrainSelectionFloorDivide(max.y, quads_)};
+    const IntVec2 firstTile = TileAt(min);
+    const IntVec2 lastTile = TileAt(max);
 
     // 값을 쓰기 전에 필요한 타일을 모두 만든다. 0만 쓰는 새 타일은 만들지 않는다.
     const usize tileValues = static_cast<usize>(quads_) * static_cast<usize>(quads_);
@@ -355,6 +371,85 @@ bool TerrainSelection::HasAnyRegion() const noexcept {
     tiles_.ForEach(
         [&](const uint64&, const Tile& tile) noexcept { any = any || tile.nonZero != 0; });
     return any;
+}
+
+IntVec2 TerrainSelection::TileAt(IntVec2 vertex) const noexcept {
+    ROCKS_ASSERT(quads_ > 0);
+    return IntVec2(TerrainSelectionFloorDivide(vertex.x, quads_),
+                   TerrainSelectionFloorDivide(vertex.y, quads_));
+}
+
+Result<void> TerrainSelection::RegionTiles(Array<IntVec2>& out) const noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(tiles_.Count()); !reserved) {
+        return reserved;
+    }
+
+    tiles_.ForEach([&](const uint64& packed, const Tile& tile) noexcept {
+        if (tile.nonZero != 0) {
+            (void)out.TryPushBack(UnpackKey(packed)); // 자리를 확보했다
+        }
+    });
+    algo::Sort(out.View(), &TerrainSelectionTileLess);
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSelection::CopyTile(IntVec2 key, Array<float>& out) const noexcept {
+    out.Clear();
+    const Tile* tile = tiles_.Find(PackKey(key));
+    return tile != nullptr && tile->nonZero != 0 ? out.TryAppend(tile->values.View())
+                                                 : Result<void>::Success();
+}
+
+Result<void> TerrainSelection::SwapTile(IntVec2 key, Array<float>& values) noexcept {
+    if (quads_ == 0) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const usize tileValues = static_cast<usize>(quads_) * static_cast<usize>(quads_);
+    if ((!values.IsEmpty() && values.Size() != tileValues) ||
+        !TerrainSelectionInRange(values.View())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Tile* tile = tiles_.Find(PackKey(key));
+    if (tile == nullptr) {
+        if (values.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        auto added = tiles_.FindOrAdd(PackKey(key), Tile{Array<float>(*allocator_)});
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        tile = tiles_.Find(PackKey(key));
+    }
+
+    // 배열의 allocator가 다를 수 있으므로 내용을 옮긴다. 두 쪽의 자리를 먼저 확보한다.
+    Array<float> next(*allocator_);
+    if (auto copied = next.TryAppend(values.View()); !copied) {
+        return copied;
+    }
+
+    if (auto reserved = values.TryReserve(tile->values.Size()); !reserved) {
+        return reserved;
+    }
+
+    values.Clear();
+    (void)values.TryAppend(tile->values.View()); // 자리를 확보했다
+    tile->values = Move(next);
+    tile->nonZero = 0;
+    for (const float value : tile->values) {
+        tile->nonZero += value != 0.0f ? 1 : 0;
+    }
+
+    if (tile->nonZero == 0) {
+        tile->values.Empty();
+    }
+
+    tile->revision = ++revision_;
+    return Result<void>::Success();
 }
 
 bool TerrainSelection::HasValues(IntVec2 key, IntVec2 localMax) const noexcept {

@@ -1,0 +1,34 @@
+// 광선 추적 장면의 대조 CS다(엔진 셰이더 타입 RaySceneTraceSampleCompute — Docs/Design/RayScene 6장). 소비 셰이더와
+// 같은 함수를 부른다. 시험과 진단이 쓴다.
+//
+// 버퍼는 raw(ByteAddressBuffer)다:
+//   - raySceneTraceInputs: 광선마다 (카메라에 상대적인 시작 xyz, 최소 거리), (방향 xyz, 최대 거리), (RayMask*, RAY_FLAG_*,
+//     0, 0) — 48 byte,
+//   - raySceneTraceResults: 광선마다 (맞음 0·1, 거리, GPU Scene 행, 삼각형 테이블의 자리), (world 법선 xyz, 앞면 0·1),
+//     (구획 번호, 구획 flag, 정점 1의 무게, 정점 2의 무게) — 48 byte.
+// root 상수 RaySceneTraceSampleRoot(C++ RaySceneTraceSampleConstants): sampleControl = (광선 수, 0, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/RaySceneTraceSampleParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RaySceneTraceSampleConstants.rsh"
+#include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
+
+[numthreads(64, 1, 1)]
+void RaySceneTraceSampleCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index >= RaySceneTraceSampleRoot.sampleControl.x) {
+        return;
+    }
+
+    const uint address = index * 48u;
+    const float4 start = asfloat(raySceneTraceInputs.Load4(address));
+    const float4 direction = asfloat(raySceneTraceInputs.Load4(address + 16u));
+    const uint4 options = raySceneTraceInputs.Load4(address + 32u);
+    const RaySceneHit hit =
+        TraceRayScene(MakeRay(start.xyz, start.w, direction.xyz, direction.w), options.y, options.x);
+    raySceneTraceResults.Store4(
+        address, uint4(hit.found ? 1u : 0u, asuint(hit.distanceAlong), hit.sceneRow, hit.triangleNumber));
+    raySceneTraceResults.Store4(address + 16u, asuint(float4(hit.normal, hit.frontFace ? 1.0 : 0.0)));
+    raySceneTraceResults.Store4(address + 32u,
+                                uint4(hit.section, hit.flags, asuint(hit.barycentrics.x), asuint(hit.barycentrics.y)));
+}

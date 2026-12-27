@@ -39,6 +39,8 @@ struct EditorViewportViewInput {
     EditorViewportExposure exposure{};
     // 장면 대신 보일 시각화다(Docs/Design/Polyte 6.5.4절).
     EditorViewportVisualization visualization{};
+    // 포인터가 있는 출력 픽셀이다. 밖이면 (−1, −1)이다. 포인터를 따르는 시각화만 읽는다.
+    IntVec2 pointerPixel{-1, -1};
 };
 
 // 카메라와 입력으로 view의 카메라·크기·출력 칸을 채운다(Docs/Design/RocksStrata 37.11절 4). 렌더러
@@ -54,11 +56,6 @@ struct EditorViewportViewInput {
 ROCKS_EDITORVIEWPORT_API bool FillEditorViewportView(const EditorViewportCamera& camera,
                                                      const EditorViewportViewInput& input,
                                                      render::ViewDesc& view) noexcept;
-
-// 배치 크기(논리)와 배율(요소 배치 변환의 축 길이)로 물리 픽셀 크기를 셈한다(STD198 — 축마다
-// 반올림, 0.5 올림). 배율·크기가 유한한 양수가 아니면 그 축은 0이다.
-//   EditorViewportPixelSize(Vec2(101, 51), 1.5f);  // (152, 77)
-ROCKS_EDITORVIEWPORT_API IntVec2 EditorViewportPixelSize(Vec2 layoutSize, float scale) noexcept;
 
 // bounds(중심·반 크기)에 카메라를 맞춘다(37.11절 5 — UE FocusViewportOnBox, 바로 옮김). 원근은
 // 회전을 두고 거리를 옮기며 LookAt을 중심에 둔다(거리는 UE 값 × EditorViewportFocusPadding —

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Material/MaterialRootSubstitute.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -26,10 +27,13 @@ inline constexpr usize MaxMaterialPhysicalMaterialChain = 64;
 //   auto physical = ResolveMaterialPhysicalMaterial(registry, access, slot.material.Handle());
 //   if (physical && !physical.Value().IsNull()) { /* ReadPhysicalBodyMaterial(...) */ }
 //
+// substitute가 있으면 루트를 바꿔 읽는다(MaterialRootSubstitute).
+//
 // 오류: material이 null이면 InvalidArgument, Material·MaterialInstance가 아니면 TypeMismatch,
 // 객체를 열지 못함(Resolve의 오류 — 회수·접근).
 ROCKS_MATERIAL_API Result<ObjectHandle>
 ResolveMaterialPhysicalMaterial(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                ObjectHandle material) noexcept;
+                                ObjectHandle material,
+                                const MaterialRootSubstitute& substitute = {}) noexcept;
 
 } // namespace rocks

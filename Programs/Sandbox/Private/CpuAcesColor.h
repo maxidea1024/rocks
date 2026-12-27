@@ -16,13 +16,20 @@ struct AcesColor {
     double c[3];
 };
 
+// ACES 2.0은 AP1이 닿는 M이 색역 경계의 1.0001배를 넘을 때만 색역 압축을 건다. 규격의 이 문턱에서는
+// 결과가 끊겨 있어(압축하면 경계에 놓이고, 하지 않으면 그대로 남는다) 비율이 문턱에 붙은 색은
+// 단정밀도 반올림에 따라 어느 쪽도 된다. 단정밀도에서 비율이 흔들리는 폭이다.
+inline constexpr double AcesGamutReachRounding = 1.0e-4;
+
 // 장면 색(선형 AP1, 1 = 100 nit — 배율을 곱한 뒤) → 화면 색(선형 display.output, nit)이다. tables는
-// 같은 display로 만든 것이다.
+// 같은 display로 만든 것이다. reachShift는 색역 압축의 문턱에 더하는 값이다. 0이면 규격대로이고,
+// ±AcesGamutReachRounding이면 문턱에 붙은 색이 반대쪽으로 간 답이다.
 AcesColor Aces2Display(const AcesColor& scene, const rocks::render::AcesDisplay& display,
-                       rocks::Span<const float> tables) noexcept;
+                       rocks::Span<const float> tables, double reachShift = 0.0) noexcept;
 
 // 100 nit·sRGB 화면의 색(선형 sRGB, 1 = 100 nit) → 장면 색(선형 AP1, 1 = 100 nit)이다.
-AcesColor Aces2SceneFromSdr(const AcesColor& sdr, rocks::Span<const float> tables) noexcept;
+AcesColor Aces2SceneFromSdr(const AcesColor& sdr, rocks::Span<const float> tables,
+                            double reachShift = 0.0) noexcept;
 
 // ACES 1.3이다. gamutCompression은 [0, 1]이고 결과는 output 색역의 선형 값(nit)이다.
 AcesColor Aces1Display(const AcesColor& scene, double gamutCompression,

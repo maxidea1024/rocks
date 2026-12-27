@@ -1,4 +1,4 @@
-// 편집 원천 hook 짝 시험(Docs/Design/Terrain 2.3절 "구조 스냅샷·복제", 12.1절 "편집 원천 hook" —
+// 편집 소스 hook 짝 시험(Docs/Design/Terrain 2.3절 "구조 스냅샷·복제", 12.1절 "편집 소스 hook" —
 // TN2f): TerrainComponent의 WriteNativeEditData·ReadNativeEditData와 블록 왕복.
 #include <Base/Compiler.h>
 
@@ -33,7 +33,7 @@ constexpr int32 NativeQuads = 7;
 constexpr int32 NativeOtherQuads = 15;
 // 시험 지형 GUID 값이다.
 constexpr uint64 NativeTerrainGuidHigh = 0x4e41544956455445ull;
-// 편집 원천 값을 다르게 만드는 씨앗이다.
+// 편집 소스 값을 다르게 만드는 씨앗이다.
 constexpr uint16 NativeFirstSeed = 1;
 constexpr uint16 NativeSecondSeed = 3;
 // weight 값을 정점마다 바꾸는 곱이다.
@@ -49,14 +49,15 @@ constexpr uint64 NativeFailureTerrain = 2;
 constexpr uint64 NativeSourceTerrain = 3;
 constexpr uint64 NativeTargetTerrain = 4;
 constexpr uint64 NativeWriteFailureTerrain = 5;
+constexpr uint64 NativePendingTerrain = 6;
 // 질의로 보는 정점(첫 component만 가진 정점 — 병합 높이 번호 0)이다.
 constexpr IntVec2 NativeQueryVertex{0, 0};
-// byte 형식 머리 자리(2.3절 — 표지 4·판 2)와 잘림 시험이 남기는 byte 수다.
+// byte 형식 헤더 자리(2.3절 — 마커 4·판 2)와 잘림 시험이 남기는 byte 수다.
 constexpr usize NativeVersionOffset = 4;
 constexpr usize NativeTruncatedSize = 10;
-// 표지 첫 byte를 바꾼 값이다("T" 아님).
+// 마커 첫 byte를 바꾼 값이다("T" 아님).
 constexpr uint8 NativeBrokenMagic = 0x00;
-// 칸 두 개(첫 칸은 편집 원천 있음, 둘째 칸은 없음)다.
+// 칸 두 개(첫 칸은 편집 소스 있음, 둘째 칸은 없음)다.
 constexpr IntVec2 NativeBases[] = {{0, 0}, {NativeQuads, 0}};
 constexpr usize NativeWithData = 0;
 constexpr usize NativeWithoutData = 1;
@@ -70,7 +71,7 @@ Guid NativeGuid(uint64 high, uint64 low) noexcept {
     return value;
 }
 
-// 병합 높이·layer 높이·layer weight가 seed마다 다른 편집 원천이다.
+// 병합 높이·layer 높이·layer weight가 seed마다 다른 편집 소스이다.
 TerrainComponentEditData NativeSampleEditData(uint16 seed) noexcept {
     auto created = TerrainComponentEditData::TryCreate(NativeQuads);
     if (!created) {
@@ -107,9 +108,10 @@ TerrainComponentEditData NativeSampleEditData(uint16 seed) noexcept {
     return data;
 }
 
-Array<uint8> NativeFormatBytes(const TerrainComponentEditData& data) noexcept {
+Array<uint8> NativeFormatBytes(const TerrainComponentEditData& data,
+                               const TerrainEditDataOwner& owner = {}) noexcept {
     Array<uint8> bytes(TerrainAllocator());
-    if (!TerrainEditDataFormat::TryWrite(data, bytes)) {
+    if (!TerrainEditDataFormat::TryWrite(data, bytes, TerrainMergeKind::None, owner)) {
         platform::Fatal("Terrain native test bytes could not be written");
     }
 
@@ -130,7 +132,7 @@ bool NativeSameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     return true;
 }
 
-// 칸마다 component를 단 Terrain을 spawn한다. 첫 칸에만 seed의 편집 원천을 넣는다.
+// 칸마다 component를 단 Terrain을 spawn한다. 첫 칸에만 seed의 편집 소스를 넣는다.
 Result<ObjectHandle> NativeSpawn(World& world, const Guid& guid, uint16 seed,
                                  Array<ObjectHandle>& components) noexcept {
     using SpawnResult = Result<ObjectHandle>;
@@ -229,7 +231,7 @@ ErrorCode NativeRead(World& world, ObjectHandle component, Span<const uint8> byt
     return read ? read.Value() : read.Error();
 }
 
-// component 편집 원천의 byte 형식이다(없으면 빈 배열). 빌리지 못하면 false.
+// component 편집 소스의 byte 형식이다(없으면 빈 배열). 빌리지 못하면 false.
 bool NativeCurrentBytes(World& world, ObjectHandle component, Array<uint8>& out) noexcept {
     out.Clear();
     auto current = world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
@@ -257,18 +259,34 @@ TEST(Terrain_NativeEditDataHookRoundTrip) {
                         NativeFirstSeed, components));
     const Array<uint8> expected = NativeFormatBytes(NativeSampleEditData(NativeFirstSeed));
 
-    // 용도와 관계없이 2.3절 byte 형식 그대로다.
+    // 용도와 관계없이 2.3절 byte 형식 그대로이고 앞에 주인이 있다.
+    TerrainEditDataOwner owner;
+    owner.terrainGuid = NativeGuid(NativeTerrainGuidHigh, NativeHookTerrain);
+    owner.sectionBase = NativeBases[NativeWithData];
+    const Array<uint8> owned = NativeFormatBytes(NativeSampleEditData(NativeFirstSeed), owner);
     Array<uint8> bytes(env.allocator);
     for (const NativeEditDataPurpose purpose : NativePurposes) {
         REQUIRE(NativeWrite(world, components[NativeWithData], purpose, bytes));
-        CHECK(NativeSameBytes(bytes.View(), expected.View()));
+        CHECK(NativeSameBytes(bytes.View(), owned.View()));
     }
 
-    // 편집 원천이 없으면 아무것도 쓰지 않는다.
+    // 주인은 읽은 component의 값을 바꾸지 않고, 다시 적으면 그 component의 것이다.
+    REQUIRE(NativeRead(world, components[NativeWithoutData], owned.View(),
+                       NativeEditDataPurpose::Duplicate) == ErrorCode::None);
+    REQUIRE(
+        NativeWrite(world, components[NativeWithoutData], NativeEditDataPurpose::LevelSave, bytes));
+    auto rewritten = TerrainEditDataFormat::TryReadHeader(bytes.View());
+    REQUIRE(rewritten);
+    CHECK(rewritten.Value().owner.terrainGuid == owner.terrainGuid);
+    CHECK(rewritten.Value().owner.sectionBase == NativeBases[NativeWithoutData]);
+    REQUIRE(NativeRead(world, components[NativeWithoutData], Span<const uint8>(),
+                       NativeEditDataPurpose::Undo) == ErrorCode::None);
+
+    // 편집 소스가 없으면 아무것도 쓰지 않는다.
     REQUIRE(NativeWrite(world, components[NativeWithoutData], NativeEditDataPurpose::Undo, bytes));
     CHECK(bytes.IsEmpty());
 
-    // 읽기는 같은 편집 원천을 만든다(용도마다 — 먼저 비운다).
+    // 읽기는 같은 편집 소스를 만든다(용도마다 — 먼저 비운다).
     Array<uint8> current(env.allocator);
     for (const NativeEditDataPurpose purpose : NativePurposes) {
         REQUIRE(NativeRead(world, components[NativeWithoutData], Span<const uint8>(), purpose) ==
@@ -280,7 +298,7 @@ TEST(Terrain_NativeEditDataHookRoundTrip) {
         CHECK(NativeSameBytes(current.View(), expected.View()));
     }
 
-    // 등록된 component에 읽으면 World 질의 묶음이 새 편집 원천으로 다시 만들어진다(2.7절 TN2c2b).
+    // 등록된 component에 읽으면 World 질의 묶음이 새 편집 소스로 다시 만들어진다(2.7절 TN2c2b).
     TerrainWorldSubsystem* subsystem = env.Subsystem();
     REQUIRE(subsystem != nullptr);
     const Guid terrainGuid = NativeGuid(NativeTerrainGuidHigh, NativeHookTerrain);
@@ -294,12 +312,93 @@ TEST(Terrain_NativeEditDataHookRoundTrip) {
     REQUIRE(after.HasValue());
     CHECK(*after == NativeSeedHeight(NativeSecondSeed));
 
-    // 0 byte 읽기는 있던 편집 원천을 비운다(편집 원천 없음도 옮긴다).
+    // 0 byte 읽기는 있던 편집 소스를 비운다(편집 소스 없음도 옮긴다).
     CHECK(NativeRead(world, components[NativeWithoutData], Span<const uint8>(),
                      NativeEditDataPurpose::Undo) == ErrorCode::None);
     CHECK(!NativeHasData(world, components[NativeWithoutData]));
     CHECK(logs.Errors() == 0);
     CHECK(logs.Warnings() == 0);
+}
+
+// World의 색인에 아직 없는 지형의 component도 주인을 적는다.
+TEST(Terrain_NativeEditDataOwnerBeforeRegistration) {
+    TerrainTestWorld env;
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    const Guid terrainGuid = NativeGuid(NativeTerrainGuidHigh, NativeHookTerrain);
+    auto actor = world.SpawnActorDeferred<Terrain>();
+    REQUIRE(actor);
+    REQUIRE(world.With<TerrainProxy>(
+        actor.Value(), [&](TerrainProxy& proxy) noexcept { proxy.terrainGuid = terrainGuid; }));
+    auto component = world.AddComponent<TerrainComponent>(actor.Value());
+    REQUIRE(component);
+    REQUIRE(world.With<TerrainComponent>(component.Value(), [&](TerrainComponent& value) noexcept {
+        value.sectionBase = NativeBases[NativeWithData];
+        value.componentSizeQuads = NativeQuads;
+        return value.SetEditData(NativeSampleEditData(NativeFirstSeed));
+    }));
+    REQUIRE(env.Subsystem() != nullptr && env.Subsystem()->FindInfo(terrainGuid) == nullptr);
+    Array<uint8> bytes(env.allocator);
+    REQUIRE(NativeWrite(world, component.Value(), NativeEditDataPurpose::LevelSave, bytes));
+    auto header = TerrainEditDataFormat::TryReadHeader(bytes.View());
+    REQUIRE(header);
+    CHECK(header.Value().owner.terrainGuid == terrainGuid);
+    CHECK(header.Value().owner.sectionBase == NativeBases[NativeWithData]);
+    CHECK(header.Value().componentSizeQuads == NativeQuads);
+}
+
+// 끝나지 않은 병합은 byte로 옮겨 가고, 읽은 쪽의 예약으로 되살아난다(5.4절 "남은 병합의 저장").
+TEST(Terrain_NativeEditDataKeepsPendingMerge) {
+    TerrainTestLogs logs;
+    TerrainTestWorld env;
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    const Guid terrainGuid = NativeGuid(NativeTerrainGuidHigh, NativePendingTerrain);
+    Array<ObjectHandle> components(env.allocator);
+    REQUIRE(NativeSpawn(world, terrainGuid, NativeFirstSeed, components));
+    TerrainWorldSubsystem* subsystem = env.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    const ObjectHandle source = components[NativeWithData];
+    const ObjectHandle target = components[NativeWithoutData];
+    const auto savedPending = [](Span<const uint8> bytes) noexcept {
+        auto read = TerrainEditDataFormat::TryRead(bytes);
+        CHECK(read);
+        return read ? read.Value().merged.pending : TerrainMergeKind::None;
+    };
+
+    // component 예약과 지형 전체 예약을 합친 값이다.
+    REQUIRE(subsystem->RequestMerge(terrainGuid, source, TerrainMergeKind::Heightmap));
+    REQUIRE(subsystem->RequestFullMerge(terrainGuid, TerrainMergeKind::Collision));
+    Array<uint8> bytes(env.allocator);
+    REQUIRE(NativeWrite(world, source, NativeEditDataPurpose::LevelSave, bytes));
+    constexpr TerrainMergeKind Expected = TerrainMergeKind::Heightmap | TerrainMergeKind::Collision;
+    CHECK(savedPending(bytes.View()) == Expected);
+
+    // 쓰기는 예약을 비우지 않는다. 비우면 다음 byte에는 없다.
+    TerrainMergeBatch batch;
+    REQUIRE(subsystem->TakeMergeRequests(terrainGuid, batch));
+    CHECK(batch.full == TerrainMergeKind::Collision && batch.components.Size() == 1);
+    Array<uint8> clean(env.allocator);
+    REQUIRE(NativeWrite(world, source, NativeEditDataPurpose::LevelSave, clean));
+    CHECK(savedPending(clean.View()) == TerrainMergeKind::None);
+
+    // 등록된 component가 읽으면 그 component의 예약이 되고 값은 None으로 돌아간다.
+    CHECK(!subsystem->HasMergeRequests(terrainGuid));
+    REQUIRE(subsystem->ClearModifiedProxies(terrainGuid));
+    const uint64 restored = subsystem->RestoredMergeSerial();
+    REQUIRE(NativeRead(world, target, bytes.View(), NativeEditDataPurpose::LevelSave) ==
+            ErrorCode::None);
+    // 에디터가 알아채고, 병합한 결과가 저장된다.
+    CHECK(subsystem->RestoredMergeSerial() == restored + 1);
+    CHECK(subsystem->FindInfo(terrainGuid)->ModifiedProxyCount() == 1);
+    CHECK(world.With<TerrainComponent>(target, [](TerrainComponent& value) noexcept {
+        CHECK(value.EditData()->merged.pending == TerrainMergeKind::None);
+    }));
+    REQUIRE(subsystem->TakeMergeRequests(terrainGuid, batch));
+    REQUIRE(batch.components.Size() == 1);
+    CHECK(batch.full == TerrainMergeKind::None && batch.components[0].component == target &&
+          batch.components[0].kind == Expected);
+    CHECK(logs.Errors() == 0 && logs.Warnings() == 0);
 }
 
 TEST(Terrain_NativeEditDataReadFailuresLeaveNoData) {
@@ -313,7 +412,7 @@ TEST(Terrain_NativeEditDataReadFailuresLeaveNoData) {
     const ObjectHandle component = components[NativeWithData];
     const Array<uint8> expected = NativeFormatBytes(NativeSampleEditData(NativeSecondSeed));
 
-    // 표지가 다르면 손상이고 편집 원천을 비운다.
+    // 마커가 다르면 손상이고 편집 소스를 비운다.
     Array<uint8> broken(env.allocator);
     REQUIRE(broken.TryAppend(expected.View()));
     broken[0] = NativeBrokenMagic;
@@ -339,7 +438,7 @@ TEST(Terrain_NativeEditDataReadFailuresLeaveNoData) {
                      NativeEditDataPurpose::Duplicate) == ErrorCode::CorruptData);
     CHECK(!NativeHasData(world, component));
 
-    // 크기가 이 component와 다른 편집 원천은 InvalidArgument다(SetEditData 규칙).
+    // 크기가 이 component와 다른 편집 소스는 InvalidArgument다(SetEditData 규칙).
     REQUIRE(NativeRead(world, component, expected.View(), NativeEditDataPurpose::Undo) ==
             ErrorCode::None);
     auto other = TerrainComponentEditData::TryCreate(NativeOtherQuads);
@@ -363,8 +462,8 @@ TEST(Terrain_NativeEditDataWriteFailurePassesTheError) {
                         NativeFirstSeed, components));
     const ObjectHandle component = components[NativeWithData];
 
-    // Validate를 지나지 못하는 편집 원천(병합 높이 길이가 정점 수가 아님)은 0 byte로 바뀌지 않고
-    // TryWrite의 오류다 — 스냅샷이 편집 원천을 조용히 잃지 않는다.
+    // Validate를 지나지 못하는 편집 소스(병합 높이 길이가 정점 수가 아님)은 0 byte로 바뀌지 않고
+    // TryWrite의 오류다 — 스냅샷이 편집 소스를 조용히 잃지 않는다.
     REQUIRE(world.With<TerrainComponent>(component, [](TerrainComponent& value) noexcept {
         return value.EditData()->merged.heights.TryResize(1);
     }));

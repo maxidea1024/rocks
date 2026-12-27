@@ -43,7 +43,8 @@ struct LeasedWork {
 AssetThumbnailService::AssetThumbnailService(Allocator& allocator, Sources&& sources) noexcept
     : allocator_(allocator), sources_(Move(sources)), entries_(allocator), holders_(allocator),
       closure_(allocator), workers_(allocator), work_(allocator), abandoned_(allocator),
-      indexRevision_(sources_.index.Revision()), kindRevision_(sources_.kinds.Revision()),
+      indexRevision_(sources_.index.Revision()), derivedRevision_(sources_.index.DerivedRevision()),
+      kindRevision_(sources_.kinds.Revision()),
       editRevision_(sources_.editRevision.IsBound() ? sources_.editRevision.Execute() : 0),
       extensionRevision_(sources_.extensions.AssetThumbnailRevision()) {
     if (sources_.packages != nullptr) {
@@ -231,7 +232,23 @@ const AssetThumbnailExtension* AssetThumbnailService::FindExtension(AssetId asse
     return kind != nullptr ? sources_.extensions.FindAssetThumbnail(kind->type) : nullptr;
 }
 
+void AssetThumbnailService::NoteDerivedChanges() noexcept {
+    const uint64 derived = sources_.index.DerivedRevision();
+    if (derived == derivedRevision_) {
+        return;
+    }
+
+    // 지형을 고치는 동안 자주 바뀐다. 파일이 있는 에셋의 키는 다시 셈하지 않는다.
+    derivedRevision_ = derived;
+    for (Entry& entry : entries_) {
+        const auto found = sources_.index.FindById(entry.asset);
+        const bool isDerived = found && found.Value()->derived;
+        entry.isKeyStale = entry.isKeyStale || isDerived != entry.isDerived;
+    }
+}
+
 void AssetThumbnailService::NoteChanges() noexcept {
+    NoteDerivedChanges();
     const uint64 index = sources_.index.Revision();
     const uint64 kinds = sources_.kinds.Revision();
     const uint64 extensions = sources_.extensions.AssetThumbnailRevision();
@@ -289,7 +306,7 @@ AssetThumbnailService::MakeKey(Entry& entry, const AssetThumbnailExtension& exte
         sources_.index, entry.asset, extension.version, closure_,
         {.subject = subject, .followsSoft = extension.followsSoftDependencies});
     if (key) {
-        // 실패하면 앞의 열쇠가 그대로이므로 그 열쇠의 대상도 그대로 둔다.
+        // 실패하면 앞의 키가 그대로이므로 그 키의 대상도 그대로 둔다.
         entry.subject = subject;
     }
 
@@ -297,6 +314,8 @@ AssetThumbnailService::MakeKey(Entry& entry, const AssetThumbnailExtension& exte
 }
 
 void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
+    const auto found = sources_.index.FindById(entry.asset);
+    entry.isDerived = found && found.Value()->derived;
     TypeId type{};
     const AssetThumbnailExtension* extension = FindExtension(entry.asset, type);
     ErrorCode error = ErrorCode::NotFound;
@@ -316,7 +335,7 @@ void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
 
             entry.key = key.Value();
             entry.hasKey = true;
-            // 읽는 중이던 앞 열쇠의 결과는 AdvanceReads가 버리고 새 열쇠로 다시 읽는다.
+            // 읽는 중이던 앞 키의 결과는 AdvanceReads가 버리고 새 키로 다시 읽는다.
             if (entry.stage != Stage::Reading) {
                 entry.stage = HasFailedKey(entry) ? Stage::Settled : Stage::Wanted;
             }
@@ -485,7 +504,7 @@ void AssetThumbnailService::AdvancePainting() noexcept {
 
     if (!done) {
         Fail(*entry, key, done.Error());
-        // 워커가 읽던 파일이 그 사이 옮겨졌으면 열쇠는 그대로다(열쇠는 경로를 보지 않는다).
+        // 워커가 읽던 파일이 그 사이 옮겨졌으면 키는 그대로다(키는 경로를 보지 않는다).
         entry->isFailureRetriable = isRetriable;
         entry->failedRevision = startRevision;
         entry->isKeyStale = isRetriable && startRevision != indexRevision_;

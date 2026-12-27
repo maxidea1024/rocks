@@ -56,6 +56,18 @@ struct RenderMesh {
     uint32 polyteRow = NoPolyteMesh;
 };
 
+// 메시의 section번 구획이 천이면 그 천 자료이고, 아니면 null이다(38.5e절 RS12e).
+inline const RenderMeshClothSection* FindRenderClothSection(const RenderMesh& mesh,
+                                                            uint32 section) noexcept {
+    for (const RenderMeshClothSection& cloth : mesh.clothSections) {
+        if (cloth.section == section) {
+            return &cloth;
+        }
+    }
+
+    return nullptr;
+}
+
 class ROCKS_RENDERER_API RenderMeshTable {
 public:
     explicit RenderMeshTable(Allocator& allocator) noexcept;

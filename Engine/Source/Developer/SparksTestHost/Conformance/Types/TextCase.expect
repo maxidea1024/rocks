@@ -1,0 +1,8 @@
+# Text.ToUpper and ToLower (ScriptRuntime 23.15 b-D10): Text in, Text out, also through ?. and as a
+# Loc argument. S0412 on Text?, S0403 with an argument, S0326 for the string and Text member names
+# mixed up.
+error S0412 16:9
+error S0403 17:9
+error S0326 18:9
+error S0326 19:9
+stage types

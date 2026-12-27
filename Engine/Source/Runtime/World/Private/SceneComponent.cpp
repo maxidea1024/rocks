@@ -122,6 +122,10 @@ void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
     if ((effects & EditEffectBit(EditEffect::Geometry)) != 0) {
         OnGeometryEdited();
     }
+
+    if ((effects & EditEffectBit(EditEffect::Render)) != 0) {
+        MarkRenderStateDirtyIfPresent();
+    }
 }
 
 void SceneComponent::NotifyVisibilityChanged() noexcept {
@@ -772,13 +776,16 @@ Optional<Color> SceneComponent::DisplayedEditorArrowColor() const noexcept {
 void SceneComponent::AppendEditorSelectionLines(ShapeLineList&) const noexcept {
 }
 
+bool SceneComponent::ShowsEditorSelectionLines() const noexcept {
+    return HasEditorSelectionLines() || !DisplayedEditorSprite().IsNull();
+}
+
 bool SceneComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     if (kind != SystemStateKind::EditorSprite) {
         return Component::WantsSystemState(kind);
     }
 
-    return HasWorld() && GetWorld().Kind() == WorldKind::Editor &&
-           !DisplayedEditorSprite().IsNull();
+    return HasWorld() && GetWorld().Kind() == WorldKind::Editor && ShowsEditorSelectionLines();
 }
 
 Result<void> SceneComponent::CreateSystemState(SystemStateKind kind) noexcept {

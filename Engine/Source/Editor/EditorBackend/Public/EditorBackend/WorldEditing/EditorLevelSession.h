@@ -7,6 +7,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorBackend/WorldEditing/EditorWorldSource.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <LevelAssetsEditor/LevelEditing.h>
@@ -15,7 +16,7 @@
 
 // 편집 레벨 세션이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD60·STD61, UE UEditorEngine
 // 편집 World·FEditorFileUtils::LoadMap·SaveCurrentLevel). 열린 레벨 하나를 편집 World(WorldKind::
-// Editor)에 편입하고 그 World 문서(TrackLevels = 에셋 세션 집합)를 자기 문서 표에 등록해 편집
+// Editor)에 편입하고 그 World 문서(TrackLevels = 에셋 세션 집합)를 자기 문서 테이블에 등록해 편집
 // 명령(EditCommands·WorldCommands)과 함께 화면에 빌려 준다. 다른 레벨을 열면 앞 것을 닫는다.
 // 저장은 에셋 세션 쓰기 구간 안에서 한다. 에셋 세션이 열린 패키지를 지우기 전에 부르는 closer를
 // 겸한다(셸이 SetPackageCloser로 건다). 창 없는 객체라 EditorTests가 시험한다. 게임 스레드
@@ -44,7 +45,7 @@ class AutosaveService;
 class EditorAssetSession;
 class EditorWorldServices;
 
-// 편집 World의 문맥 id("EDLEVEL" 표지)와 진단 이름이다.
+// 편집 World의 문맥 id("EDLEVEL" 마커)와 진단 이름이다.
 inline constexpr ContextId EditorLevelWorldContext{0x45444C4556454C00ull, 1};
 inline constexpr StringView EditorLevelWorldName = "EditorLevel";
 
@@ -94,7 +95,7 @@ struct EditorLevelSessionConfig {
     // 선택 — 편집 World의 설정 문맥이다(STD221 — 셸 설정, WorldDesc::settings). 없으면 설정
     // 기본값이다. 이 세션보다 오래 살고 같은 게임 스레드가 소유한다.
     config::ConfigContext* settings = nullptr;
-    // 선택 — 편집 World의 바깥 subsystem 조회 창이다(Docs/Design/RocksStrata 40.10절 — 셸 표
+    // 선택 — 편집 World의 바깥 subsystem 조회 창이다(Docs/Design/RocksStrata 40.10절 — 셸 테이블
     // ShellOuterSubsystems가 Render 장면 연결·Sparks 편집 session을 담는다). Open마다
     // WorldDesc::outerSubsystems로 넘긴다. 비면 바깥 조회가 언제나 nullptr다. 창의 context와 그
     // 뒤 subsystem은 이 세션보다 오래 산다.
@@ -107,13 +108,17 @@ struct EditorLevelSessionConfig {
     // 뒤에 worldEnded). started 동안 세션은 열리는 중이다(LevelId·dirty·세대는 열기 전 값). 서비스
     // 콜백 안의 Open·Close·ClosePackage는 Fatal이다. 비면 서비스 없이 연다. 이 세션보다 오래 산다.
     EditorWorldServices* worldServices = nullptr;
+    // 선택 — 편집 World의 작업 스레드다(WorldDesc::gcScheduler — GC 표식, navmesh 짓기, 지형 grass
+    // 배치). 없으면 그 일을 모두 부른 스레드에서 한다(창 없는 명령). 이 세션보다 오래 산다.
+    WorkerScheduler* scheduler = nullptr;
     // 선택 — 편집 World의 WorldSettings 클래스다(WorldDesc::worldSettingsType — 수리·편집
     // CreateLevel의 클래스, Docs/Design/WorldSettings 2.6절). types에 등록된 것이어야 한다. 비면
     // WorldSettings다.
     TypeId worldSettingsType{};
 };
 
-class ROCKS_EDITORBACKEND_API EditorLevelSession final : public AssetPackageCloser {
+class ROCKS_EDITORBACKEND_API EditorLevelSession final : public AssetPackageCloser,
+                                                         public EditorWorldSource {
 public:
     EditorLevelSession(Allocator& allocator, const EditorLevelSessionConfig& config) noexcept;
     ~EditorLevelSession();
@@ -125,23 +130,23 @@ public:
     // 있으면 먼저 닫는다(dirty면 Busy — 물음은 셸 몫, Close(true) 뒤 다시 부른다). catalog 형
     // 모으기 → 편집 World 만들기(설정의 settings — 생략한 형은 Info 한 줄) → OpenLevel(편입 —
     // 읽기 전용이면 IsReadOnly) → WorldDocument + TrackLevels + Start →
-    // 문서 표 등록 → World 서비스 시작(설정의 worldServices) → 세대 오름 → 관찰자 순이다. 실패하면
-    // 만든 것을 거꾸로 정리하고 이 호출이 연 패키지를 닫는다(열린 레벨 없음 — 세대·관찰자 그대로).
-    // 오류(진단은 failure): 설정에 에셋 세션·Registry가 없거나 에셋 세션이 열리지 않음 NotReady, 앞
-    // 레벨 닫기의 오류(Busy 등), World Initialize· OpenLevel(없는 id NotFound, 레벨 아님
-    // TypeMismatch 등)·문서 시작·등록·World 서비스 시작의 오류, 할당 실패.
+    // 문서 테이블 등록 → World 서비스 시작(설정의 worldServices) → 세대 오름 → 관찰자 순이다.
+    // 실패하면 만든 것을 거꾸로 정리하고 이 호출이 연 패키지를 닫는다(열린 레벨 없음 — 세대·관찰자
+    // 그대로). 오류(진단은 failure): 설정에 에셋 세션·Registry가 없거나 에셋 세션이 열리지 않음
+    // NotReady, 앞 레벨 닫기의 오류(Busy 등), World Initialize· OpenLevel(없는 id NotFound, 레벨
+    // 아님 TypeMismatch 등)·문서 시작·등록·World 서비스 시작의 오류, 할당 실패.
     Result<void> Open(AssetId id, AssetDiagnostic* failure = nullptr) noexcept;
 
     // 열린 레벨을 닫는다(열리지 않았으면 성공): dirty인데 discard가 거짓이면 Busy. 문서 끌기 취소 →
-    // 문서 표 해제 → 문서 → World → 집합에서 레벨 패키지 닫기(저장하지 않은 편집은 버린다 — 닫기
-    // 실패는 Warning이고 패키지는 열린 채 남는다) → 세대 오름 → 관찰자 순이다.
+    // 문서 테이블 해제 → 문서 → World → 집합에서 레벨 패키지 닫기(저장하지 않은 편집은 버린다 —
+    // 닫기 실패는 Warning이고 패키지는 열린 채 남는다) → 세대 오름 → 관찰자 순이다.
     Result<void> Close(bool discard = false) noexcept;
 
     // 열린 레벨을 저장한다(에셋 세션 쓰기 구간 → WorldDocument::SaveLevel). 오류(진단은 failure):
     // 열린 레벨 없음 NotReady, 쓰기 구간의 오류(다른 프로세스 잠금 Busy), SaveLevel의 오류.
     Result<LevelSaveResult> Save(AssetDiagnostic* failure = nullptr) noexcept;
 
-    bool IsOpen() const noexcept {
+    bool IsOpen() const noexcept override {
         return document_ != nullptr;
     }
 
@@ -168,38 +173,38 @@ public:
 
     // 편집 World의 타입 Registry다(설정의 types — 에셋 세션과 같은 Registry, 게임 모듈 타입 포함).
     // 설정에 없었으면 null이다. 이 세션보다 오래 산다.
-    TypeRegistry* Types() const noexcept {
+    TypeRegistry* Types() const noexcept override {
         return config_.types;
     }
 
     // 편집 World·편입한 Level·World 문서다(열린 레벨이 없으면 null).
-    World* GetWorld() const noexcept {
+    World* GetWorld() const noexcept override {
         return world_.Get();
     }
 
-    ObjectHandle Level() const noexcept {
+    ObjectHandle Level() const noexcept override {
         return openResult_.level;
     }
 
-    WorldDocument* Document() const noexcept {
+    WorldDocument* Document() const noexcept override {
         return document_.Get();
     }
 
-    // 문서 표와 명령이다(열린 레벨이 없으면 명령은 문서를 찾지 못해 거부한다).
+    // 문서 테이블과 명령이다(열린 레벨이 없으면 명령은 문서를 찾지 못해 거부한다).
     EditDocuments& Documents() noexcept {
         return documents_;
     }
 
-    EditCommands& Commands() noexcept {
+    EditCommands& Commands() noexcept override {
         return commands_;
     }
 
-    WorldCommands& StructureCommands() noexcept {
+    WorldCommands& StructureCommands() noexcept override {
         return structure_;
     }
 
     // 열기·닫기마다 오르는 세대다(화면이 레벨을 다시 잡는 기준).
-    uint64 Generation() const noexcept {
+    uint64 Generation() const noexcept override {
         return generation_;
     }
 
@@ -235,16 +240,13 @@ public:
         return autosave_;
     }
 
-    // 관찰자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). RemoveListener까지 산다.
+    // 레벨 관찰자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). RemoveListener까지
+    // 산다. 어느 World든 보여 주는 패널은 EditorWorldSourceListener로 듣는다. 둘 다 알릴 때는 레벨
+    // 관찰자가 먼저다.
+    using EditorWorldSource::AddListener;
+    using EditorWorldSource::RemoveListener;
     Result<void> AddListener(EditorLevelSessionListener& listener) noexcept;
     void RemoveListener(EditorLevelSessionListener& listener) noexcept;
-
-    // objects(열린 레벨의 Actor나 컴포넌트)에 모든 레벨 viewport를 맞춰 달라고 관찰자에게
-    // 알린다(Docs/Design/RocksStrata 47.6.1절 11 — UE MoveViewportCamerasToComponent). 컴포넌트가
-    // 있으면 컴포넌트만 본다. 선택은 바꾸지 않는다. 열린 레벨이 없으면 아무 일도 없다.
-    void RequestFrame(Span<const ObjectHandle> objects) noexcept;
-    // 지금 선택으로 RequestFrame을 부른다(37.15절 3 — Outliner의 두 번 누르기).
-    void RequestFrameSelection() noexcept;
 
     // AssetPackageCloser(STD61): id가 열린 레벨이면 dirty·discard 거짓은 Busy, 아니면 레벨을
     // 닫는다(Close). 다른 id는 집합 상태로 닫는다(dirty·discard 거짓 Busy, 그 밖은 집합 Close의
@@ -252,9 +254,9 @@ public:
     Result<void> ClosePackage(AssetId id, bool discard) noexcept override;
 
 private:
-    // 열린 레벨을 정리한다(World 서비스 끝·문서 끌기 취소·문서 표 해제·문서·World, 그다음 집합에서
-    // 레벨 패키지 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만 열린 채
-    // 남는다).
+    // 열린 레벨을 정리한다(World 서비스 끝·문서 끌기 취소·문서 테이블 해제·문서·World, 그다음
+    // 집합에서 레벨 패키지 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만
+    // 열린 채 남는다).
     Result<void> Teardown() noexcept;
     // 편집 World를 Shutdown하고 끝 hook을 부른 뒤 소멸한다(World가 없으면 아무것도 하지 않는다).
     // Shutdown이 실패하면(외부 Borrow·RootRef·생성 허가·hook 안 호출, GC 오류) 원인과 함께
@@ -271,7 +273,7 @@ private:
     Allocator& allocator_;
     EditorLevelSessionConfig config_;
     EditDocuments documents_;
-    // 문서 표보다 먼저 부순다(멤버 역순).
+    // 문서 테이블보다 먼저 부순다(멤버 역순).
     EditCommands commands_;
     WorldCommands structure_;
     // 편집 World에 넘길 subsystem 형이다(catalog에서 Open마다 다시 모은다 — World는 Initialize

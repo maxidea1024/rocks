@@ -4,7 +4,6 @@
 #include <Terrain/Actors/TerrainSharedCollisionSettings.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
-#include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "../TerrainLog.h"
@@ -46,38 +45,7 @@ struct TerrainCollisionOwnerValues {
 #endif
 };
 
-// 한 변 sizeQuads 칸 원소의 원천을 만든다(heights는 (sizeQuads + 1)², cells는 sizeQuads²).
-Result<SharedPtr<HeightfieldData>> MakeTerrainCollisionShape(int32 sizeQuads, double spacing,
-                                                             Span<const uint16> heights,
-                                                             Span<const uint8> cells) noexcept {
-    using MakeResult = Result<SharedPtr<HeightfieldData>>;
-    Allocator& allocator = TerrainAllocator();
-    auto made = SharedPtr<HeightfieldData>::TryMake(allocator, allocator);
-    if (!made) {
-        return MakeResult::Failure(made.Error());
-    }
-
-    HeightfieldData& shape = *made.Value();
-    shape.sampleCount = static_cast<uint32>(sizeQuads) + 1;
-    // 높이 표본 한 단위의 로컬 높이다(UE LANDSCAPE_ZSCALE — 2.1절).
-    shape.sampleScale =
-        Vec3d(spacing, spacing, static_cast<double>(TerrainHeightCodec::HeightScale));
-    if (!shape.heights.TryResize(heights.Size()) || !shape.cellMaterials.TryResize(cells.Size())) {
-        return MakeResult::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (usize index = 0; index < heights.Size(); ++index) {
-        shape.heights[index] = heights[index];
-    }
-
-    for (usize index = 0; index < cells.Size(); ++index) {
-        shape.cellMaterials[index] = cells[index];
-    }
-
-    return MakeResult::Success(Move(made.Value()));
-}
-
-// 두 원천이 같은 표본·칸 재질인지다(둘 다 null이면 같다).
+// 두 heightfield의 높이와 칸 재질이 같은지다(둘 다 null이면 같다).
 bool TerrainCollisionSameShape(const SharedPtr<HeightfieldData>& left,
                                const SharedPtr<HeightfieldData>& right) noexcept {
     if (!left || !right) {
@@ -105,7 +73,7 @@ bool TerrainCollisionSameShape(const SharedPtr<HeightfieldData>& left,
     return true;
 }
 
-// 두 원천의 원소 구성(있음·표본 수)이 같은지다.
+// 두 heightfield의 원소 구성(있는지와 한 변 정점 수)이 같은지다.
 bool TerrainCollisionSameLayout(const SharedPtr<HeightfieldData>& left,
                                 const SharedPtr<HeightfieldData>& right) noexcept {
     if (!left || !right) {
@@ -135,7 +103,7 @@ bool TerrainCollisionSameMaterials(const Array<BodyMaterial>* left,
 } // namespace
 
 TerrainCollisionComponent::TerrainCollisionComponent(Allocator& allocator) noexcept
-    : PrimitiveComponent(allocator) {
+    : PrimitiveComponent(allocator), outputPhysicalMaterials(allocator) {
     // UE 생성자와 같다(LandscapeCollision.cpp:2496–2503 — profile BlockAll은 기반 기본).
     SetMobility(ComponentMobility::Static);
     generateOverlapEvents_ = false;
@@ -221,37 +189,24 @@ Result<void> TerrainCollisionComponent::ApplySharedCollisionSettings(
     return settings.ApplyTo(*this);
 }
 
-Result<TerrainCollisionComponent::Shapes>
-TerrainCollisionComponent::MakeShapes(const TerrainCollisionData& data) noexcept {
-    using ShapesResult = Result<Shapes>;
-    const Span<const uint8> cells = data.cellMaterials.View();
-    const usize complexCells = data.ComplexCellCount();
-    Shapes shapes;
-    // 복잡 원소: 표본 간격 collisionScale(UE 형상 transform의 CollisionScale — :388).
-    auto complex =
-        MakeTerrainCollisionShape(data.collisionSizeQuads, static_cast<double>(data.collisionScale),
-                                  data.heights.View(), cells.Slice(0, complexCells));
-    if (!complex) {
-        return ShapesResult::Failure(complex.Error());
+Result<Array<SoftObjectRef<PhysicalMaterial>>>
+TerrainCollisionComponent::MakeOutputReferences(const TerrainCollisionData& data) noexcept {
+    using References = Result<Array<SoftObjectRef<PhysicalMaterial>>>;
+    Array<SoftObjectRef<PhysicalMaterial>> references(TerrainAllocator());
+    if (auto reserved = references.TryReserve(data.outputMaterials.Size()); !reserved) {
+        return References::Failure(reserved.Error());
     }
 
-    shapes.complex = Move(complex.Value());
-    if (data.simpleCollisionSizeQuads > 0) {
-        // 단순 원소: collisionScale × collisionSizeQuads / simpleCollisionSizeQuads(UE :385).
-        const double spacing = static_cast<double>(data.collisionScale) *
-                               static_cast<double>(data.collisionSizeQuads) /
-                               static_cast<double>(data.simpleCollisionSizeQuads);
-        auto simple = MakeTerrainCollisionShape(data.simpleCollisionSizeQuads, spacing,
-                                                data.simpleHeights.View(),
-                                                cells.Slice(complexCells, data.SimpleCellCount()));
-        if (!simple) {
-            return ShapesResult::Failure(simple.Error());
+    for (const AssetId& material : data.outputMaterials) {
+        SoftObjectRef<PhysicalMaterial> reference(TerrainAllocator());
+        if (auto assigned = reference.TryAssign(material, StringView()); !assigned) {
+            return References::Failure(assigned.Error());
         }
 
-        shapes.simple = Move(simple.Value());
+        (void)references.TryPushBack(Move(reference));
     }
 
-    return ShapesResult::Success(Move(shapes));
+    return References::Success(Move(references));
 }
 
 Result<void> TerrainCollisionComponent::SetCollisionData(TerrainCollisionData&& data) noexcept {
@@ -259,7 +214,12 @@ Result<void> TerrainCollisionComponent::SetCollisionData(TerrainCollisionData&& 
         return valid;
     }
 
-    auto shapes = MakeShapes(data);
+    auto references = MakeOutputReferences(data);
+    if (!references) {
+        return Result<void>::Failure(references.Error());
+    }
+
+    auto shapes = TerrainCollisionShapes::Make(data);
     if (!shapes) {
         return Result<void>::Failure(shapes.Error());
     }
@@ -271,12 +231,12 @@ Result<void> TerrainCollisionComponent::SetCollisionData(TerrainCollisionData&& 
 
     // 반영이 비교할 앞 값이다(앞 데이터는 반영이 끝날 때까지 살려 둔다).
     UniquePtr<TerrainCollisionData> previousData = Move(data_);
-    Shapes previous;
-    previous.complex = Move(complexShape_);
-    previous.simple = Move(simpleShape_);
+    const TerrainCollisionShapes previous = Move(shapes_);
     data_ = Move(made.Value());
-    complexShape_ = Move(shapes.Value().complex);
-    simpleShape_ = Move(shapes.Value().simple);
+    shapes_ = Move(shapes.Value());
+    outputPhysicalMaterials = Move(references.Value());
+    cookedComplexShape_.Reset();
+    cookedSimpleShape_.Reset();
     InvalidateBounds();
     ApplyToPhysics(previous, previousData ? &previousData->materials : nullptr);
     return Result<void>::Success();
@@ -285,8 +245,10 @@ Result<void> TerrainCollisionComponent::SetCollisionData(TerrainCollisionData&& 
 void TerrainCollisionComponent::ResetCollisionData() noexcept {
     const bool hadData = static_cast<bool>(data_);
     data_.Reset();
-    complexShape_.Reset();
-    simpleShape_.Reset();
+    outputPhysicalMaterials.Clear();
+    shapes_ = TerrainCollisionShapes{};
+    cookedComplexShape_.Reset();
+    cookedSimpleShape_.Reset();
     InvalidateBounds();
     if (hadData && IsRegistered()) {
         (void)RecreateSystemStateNow(SystemStateKind::Physics);
@@ -296,13 +258,13 @@ void TerrainCollisionComponent::ResetCollisionData() noexcept {
 }
 
 void TerrainCollisionComponent::ApplyToPhysics(
-    const Shapes& previous, const Array<BodyMaterial>* previousMaterials) noexcept {
+    const TerrainCollisionShapes& previous, const Array<BodyMaterial>* previousMaterials) noexcept {
     if (!IsRegistered()) {
         return;
     }
 
-    const bool sameLayout = TerrainCollisionSameLayout(previous.complex, complexShape_) &&
-                            TerrainCollisionSameLayout(previous.simple, simpleShape_);
+    const bool sameLayout = TerrainCollisionSameLayout(previous.complex, shapes_.complex) &&
+                            TerrainCollisionSameLayout(previous.simple, shapes_.simple);
     // 데이터 바꾸기는 에디터 데이터 빌드의 병합 갱신 길이다(Release는 Unsupported — 4.6절 3).
 #if ROCKS_WITH_EDITOR_DATA
     const bool canReplace = sameLayout && !BodyHandle().IsNull() && !IsWelded();
@@ -314,8 +276,17 @@ void TerrainCollisionComponent::ApplyToPhysics(
         if (!TerrainCollisionSameMaterials(previousMaterials, &data_->materials)) {
             RefreshBodyContactMaterial();
         }
-    } else if (auto recreated = RecreateSystemStateNow(SystemStateKind::Physics);
-               !recreated && recreated.Error() == ErrorCode::Busy) {
+    } else {
+        RecreatePhysics();
+    }
+
+    UpdateOverlaps();
+    NotifyNavigationDataChanged();
+}
+
+void TerrainCollisionComponent::RecreatePhysics() noexcept {
+    if (auto recreated = RecreateSystemStateNow(SystemStateKind::Physics);
+        !recreated && recreated.Error() == ErrorCode::Busy) {
         // 다른 실패는 기반이 Warning(SystemStateRecreateFailed)을 남긴다. 물리 상태를 만들거나
         // 지우는 중에 다시 들어온 반영만 여기서 알린다.
         Log::Warning(terrain::LogTerrain,
@@ -324,19 +295,16 @@ void TerrainCollisionComponent::ApplyToPhysics(
                      "the next collision update applies the new data ({Code})",
                      sectionBase.x, sectionBase.y, DiagSystemStateRecreateFailed);
     }
-
-    UpdateOverlaps();
-    NotifyNavigationDataChanged();
 }
 
-bool TerrainCollisionComponent::ReplaceShapes(const Shapes& previous) noexcept {
+bool TerrainCollisionComponent::ReplaceShapes(const TerrainCollisionShapes& previous) noexcept {
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
     if (scene == nullptr) {
         return false;
     }
 
-    const SharedPtr<HeightfieldData>* next[TerrainCollisionElementCount] = {&complexShape_,
-                                                                            &simpleShape_};
+    const SharedPtr<HeightfieldData>* next[TerrainCollisionElementCount] = {&shapes_.complex,
+                                                                            &shapes_.simple};
     const SharedPtr<HeightfieldData>* before[TerrainCollisionElementCount] = {&previous.complex,
                                                                               &previous.simple};
     const usize elements[TerrainCollisionElementCount] = {TerrainCollisionComplexElement,
@@ -363,32 +331,60 @@ bool TerrainCollisionComponent::ReplaceShapes(const Shapes& previous) noexcept {
 }
 
 Result<void> TerrainCollisionComponent::BuildBodyGeometry(BodyGeometry& geometry) const noexcept {
-    if (!data_ || !complexShape_) {
+    if (!data_ || (!shapes_.complex && !cookedComplexShape_)) {
         return Result<void>::Success();
     }
 
+    const bool hasSimple = shapes_.simple || cookedSimpleShape_;
+
     // 단순 형상을 따로 두지 않으면 원소 하나가 두 질의 역할을 모두 갖는다(UE :418–450).
-    BodyShapeElement complex = BodyShapeElement::Heightfield(complexShape_);
-    complex.simpleQuery = !simpleShape_;
+    BodyShapeElement complex = cookedComplexShape_
+                                   ? BodyShapeElement::CookedHeightfield(cookedComplexShape_)
+                                   : BodyShapeElement::Heightfield(shapes_.complex);
+    complex.simpleQuery = !hasSimple;
     complex.complexQuery = true;
     if (auto added = geometry.Add(complex); !added) {
         return added;
     }
 
-    if (!simpleShape_) {
+    if (!hasSimple) {
         return Result<void>::Success();
     }
 
-    BodyShapeElement simple = BodyShapeElement::Heightfield(simpleShape_);
+    BodyShapeElement simple = cookedSimpleShape_
+                                  ? BodyShapeElement::CookedHeightfield(cookedSimpleShape_)
+                                  : BodyShapeElement::Heightfield(shapes_.simple);
     simple.simpleQuery = true;
     simple.complexQuery = false;
     return geometry.Add(simple);
 }
 
 Result<void>
+TerrainCollisionComponent::BuildNavigationGeometry(BodyGeometry& geometry) const noexcept {
+    if (!data_) {
+        return Result<void>::Success();
+    }
+
+    SharedPtr<HeightfieldData> samples = shapes_.simple ? shapes_.simple : shapes_.complex;
+    if (!samples) {
+        auto made = TerrainCollisionShapes::MakeForSimpleQuery(*data_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        samples = Move(made.Value());
+    }
+
+    BodyShapeElement element = BodyShapeElement::Heightfield(samples);
+    element.simpleQuery = true;
+    element.complexQuery = false;
+    return geometry.Add(element);
+}
+
+Result<void>
 TerrainCollisionComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
-    // override 재질과 관계없이 데이터의 표다(UE SetMaterials :425·:447 — 지형 칸 재질은 override를
-    // 쓰지 않는다).
+    // override 재질과 관계없이 데이터의 테이블이다(UE SetMaterials :425·:447 — 지형 칸 재질은
+    // override를 쓰지 않는다).
     if (!data_) {
         return Result<void>::Success();
     }

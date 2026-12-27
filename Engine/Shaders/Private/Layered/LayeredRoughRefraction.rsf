@@ -1,0 +1,69 @@
+// 겉층의 거친 굴절을 흐리는 pass PS다(엔진 셰이더 타입 LayeredRoughRefractionPixel — Docs/Design/LayeredSurface 11.2절,
+// UE SubstrateRoughRefraction.usf). FullscreenTriangleVertex와 짝으로 가로·세로 두 번 그린다. 입력은 화면 공간 산란까지
+// 끝난 장면 색(거친 굴절 화소는 최상층의 빛이 빠져 있다)이고 출력은 새 장면 색이다. 거친 굴절 화소가 아니면 그대로
+// 옮긴다. 세로 pass가 최상층의 빛(layeredTopLight)을 더한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LayeredRoughRefractionConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LayeredRoughRefractionParameters.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
+#include "/Engine/Private/Layered/LayeredRoughRefraction.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+
+// 표본은 -3 표준 편차에서 3까지 0.5 간격이다.
+static const int LayeredRoughHalfSamples = 6;
+static const float LayeredRoughSampleStep = 0.5;
+// 깊이가 이만큼(cm) 다르면 다른 표면으로 본다.
+static const float LayeredRoughDepthLimit = 5.0;
+
+bool HasLayeredRoughLayer(int2 pixel) {
+    const uint header = layeredSurface.Load(int4(pixel, 0, 0));
+    return (header & LayeredKindMask) == LayeredKindComplex && (header & LayeredHeaderRoughRefraction) != 0u;
+}
+
+// 카메라 앞 거리(cm)다.
+float LayeredRoughDepth(int2 pixel) {
+    return ConvertFromDeviceZ(sceneDepth.Load(int3(pixel, 0)));
+}
+
+float3 BlurLayeredRoughPixel(float2 position, int2 pixel, float3 center) {
+    const LayeredRoughLayer layer =
+        UnpackLayeredRoughLayer(layeredSurface.Load(int4(pixel, int(LayeredScatterSlice), 0)));
+    const float depth = LayeredRoughDepth(pixel);
+    const float2 halfExtent = float2(1.0 / viewToClip[0][0], 1.0 / viewToClip[1][1]) * invRenderSize;
+    // 픽셀의 폭(cm)은 반경의 두 배다. 함수는 거리를 m로 받는다.
+    const float pixelSize = 2.0 * RoughRefractionPixelRadiusAt(depth * RoughRefractionCentimeterToMeter, halfExtent,
+                                                               viewToClip[3][3] >= 1.0);
+    const float4 blur = LayeredRoughRefraction.blur;
+    const float2 deviation = blur.xy * (layer.deviation * blur.z / max(pixelSize, 1.0e-6));
+    const int4 rect = LayeredRoughRefraction.viewRect;
+    const float noise = InterleavedGradientNoise(float2(pixel), frameIndexMod8) - 0.5;
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float weights = 0.0;
+    [loop]
+    for (int index = -LayeredRoughHalfSamples; index <= LayeredRoughHalfSamples; ++index) {
+        const float offset = (float(index) + noise) * LayeredRoughSampleStep;
+        const int2 texel = int2(floor(position + deviation * offset));
+        const bool inside = all(texel >= rect.xy) && all(texel < rect.zw);
+        const int2 safe = clamp(texel, rect.xy, rect.zw - int2(1, 1));
+        const bool same =
+            inside && HasLayeredRoughLayer(safe) && abs(LayeredRoughDepth(safe) - depth) < LayeredRoughDepthLimit;
+        const float weight = same ? exp(-0.5 * offset * offset) : 0.0;
+        sum += sceneColorInput.Load(int3(safe, 0)).rgb * weight;
+        weights += weight;
+    }
+
+    // 표본을 모두 뺐으면 흐리지 않는다.
+    return weights > 0.0 ? lerp(center, sum / weights, layer.coverage) : center;
+}
+
+float4 LayeredRoughRefractionPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    float4 color = sceneColorInput.Load(int3(pixel, 0));
+    [branch] if (HasLayeredRoughLayer(pixel)) {
+        color.rgb = BlurLayeredRoughPixel(svPosition.xy, pixel, color.rgb);
+        color.rgb += layeredTopLight.Load(int3(pixel, 0)).rgb * LayeredRoughRefraction.blur.w;
+    }
+
+    return color;
+}

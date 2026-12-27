@@ -216,8 +216,8 @@ MaterialGraphSchema::CanConnect(const nodegraph::GraphReadView&,
 }
 
 Result<void>
-MaterialGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, Guid graph,
-                                        nodegraph::GraphIdSource& ids,
+MaterialGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, uint32 /*domainRole*/,
+                                        Guid graph, nodegraph::GraphIdSource& ids,
                                         nodegraph::GraphCommandList& out) const noexcept {
     if (kind_ != MaterialGraphKind::Material || role != nodegraph::GraphRole::Main) {
         return Result<void>::Success();

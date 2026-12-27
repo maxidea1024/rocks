@@ -189,13 +189,18 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 제목 hook은 속성을 읽는다(Docs/Design/MaterialEditor 13.6절 MED77).
+    if (definition.title != nullptr && definition.propertiesSchema == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 새 노드 속성 hook은 속성 Record를 쓰므로 속성이 있어야 한다.
     if (definition.newProperties != nullptr && definition.propertiesSchema == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 에셋 참조 선언은 속성(또는 그 struct 배열의 원소)의 MaterialAssetReference 필드이고 같은
-    // 필드는 한 번이다.
+    // 필드는 한 번이다. 클래스는 Opaque 역할만 선언한다.
     if (!definition.assetReferences.IsEmpty()) {
         if (definition.propertiesSchema == nullptr) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -206,7 +211,9 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
         for (usize index = 0; index < references.Size(); ++index) {
             if (!ResolveMaterialAssetReference(schema, references[index]) ||
                 static_cast<uint8>(references[index].role) >
-                    static_cast<uint8>(LastMaterialAssetReferenceRole)) {
+                    static_cast<uint8>(LastMaterialAssetReferenceRole) ||
+                (references[index].role == MaterialAssetReferenceRole::Opaque) !=
+                    (references[index].assetType != nullptr)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 

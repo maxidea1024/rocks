@@ -5,7 +5,7 @@
 
 #include <Base/InitializerList.h>
 
-// AR5c 시험이다(Docs/Design/AnimationRuntime 8.5절): 구간 이벤트 상태.
+// AR5c 시험이다(Docs/Design/AnimationRuntime 8.6절): 구간 이벤트 상태.
 namespace rocks::test {
 namespace clip_event_state_tracker_tests_file {
 

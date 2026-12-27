@@ -1,5 +1,7 @@
 #include "RocksAnimationDataWriter.h"
 
+#include "Animation/AnimLinkableElement.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "Animation/AnimSequenceBase.h"
@@ -74,9 +76,36 @@ void FRocksAnimationDataWriter::WriteFloatCurves(TConstArrayView<FFloatCurve> Cu
 	Writer.EndArray();
 }
 
+void FRocksAnimationDataWriter::WriteLink(const UAnimMontage& Montage, const FAnimLinkableElement& Element, FRocksJsonWriter& Writer)
+{
+	Writer.Key(TEXT("linkMethod"));
+	switch (Element.GetLinkMethod())
+	{
+	case EAnimLinkMethod::Relative:
+		Writer.String(TEXT("Relative"));
+		break;
+	case EAnimLinkMethod::Proportional:
+		Writer.String(TEXT("Proportional"));
+		break;
+	default:
+		Writer.String(TEXT("Absolute"));
+		break;
+	}
+
+	Writer.Key(TEXT("linkSlot"));
+	if (Montage.SlotAnimTracks.IsValidIndex(Element.GetSlotIndex()))
+	{
+		Writer.String(Montage.SlotAnimTracks[Element.GetSlotIndex()].SlotName.ToString());
+	}
+	else
+	{
+		Writer.Null();
+	}
+}
+
 void FRocksAnimationDataWriter::WriteEvents(const UAnimSequenceBase& Asset, bool bMontage, FRocksPropertyDumper& Dumper, FRocksJsonWriter& Writer)
 {
-	// 계산한 절대 시간·길이(7.3절 — link 방식은 쓰지 않는다)와 종류 클래스, notify 객체 덤프.
+	// 계산한 절대 시간·길이(7.3절)와 종류 클래스, notify 객체 덤프.
 	Writer.Key(TEXT("events"));
 	Writer.BeginArray();
 	for (const FAnimNotifyEvent& Event : Asset.Notifies)
@@ -118,6 +147,7 @@ void FRocksAnimationDataWriter::WriteEvents(const UAnimSequenceBase& Asset, bool
 			// MontageTickType뿐 아니라 늘 branching point인 notify 클래스도 본다.
 			Writer.Key(TEXT("immediate"));
 			Writer.Bool(Event.IsBranchingPoint());
+			WriteLink(*CastChecked<UAnimMontage>(&Asset), Event, Writer);
 		}
 
 		Writer.Key(TEXT("properties"));

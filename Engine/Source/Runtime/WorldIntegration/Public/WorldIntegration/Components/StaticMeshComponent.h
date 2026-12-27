@@ -6,6 +6,7 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldIntegration/Components/StaticMeshCollisionShapes.h>
 #include <WorldIntegration/Components/StaticMeshLoadInfo.h>
 
 namespace rocks {
@@ -113,6 +114,13 @@ public:
         return loadedMesh_;
     }
 
+    // 이 컴포넌트를 천 환경 충돌로 쓸 때의 형상이다(Docs/Design/ClothSimulation 13.4.7절). 메시가
+    // 읽히지 않았으면 null이다. 메시를 휘는 파생 클래스는 휜 형상을 준다. 컴포넌트가 바뀌기 전까지
+    // 유효하다.
+    virtual const ClothEnvironmentGeometry* ClothEnvironment() const noexcept {
+        return loadedMesh_.clothEnvironment.Get();
+    }
+
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials — 메시가 없으면 0).
     usize NumMaterials() const noexcept override {
         return loadedMeshInfo_ ? loadedMesh_.materialSlotCount : 0;
@@ -204,6 +212,12 @@ public:
     }
 
     // --- 가상 기하(Nanite) ---
+
+    // 지형 component를 대신해 Polyte로만 그리는 메시인가다(RenderInstancePolyteOnly —
+    // Docs/Design/Terrain 16.6절). 참이면 이 메시를 가리키는 지형 component가 있을 때만 보인다.
+    virtual bool DrawsOnlyAsPolyte() const noexcept {
+        return false;
+    }
 
     bool ForcesNaniteForMasked() const noexcept {
         return forceNaniteForMasked_;
@@ -389,7 +403,8 @@ protected:
                                     ComponentBounds& local) const noexcept;
 
     // 메시의 지역 bounds mesh(boundsScale을 곱하기 전)로 월드 경계를 계산한다. CalcBounds와
-    // TryBoundsFromAssets가 함께 쓴다. 메시를 다르게 놓는 파생(인스턴스)이 재정의한다.
+    // TryBoundsFromAssets가 함께 쓴다. 기본은 TryLocalMeshBounds의 상자를 옮긴다. 상자 하나로 옮길
+    // 수 없는 파생(인스턴스)이 재정의한다.
     virtual ComponentBounds CalcMeshBounds(const Transform& world,
                                            const ComponentBounds& mesh) const noexcept;
 
@@ -408,6 +423,27 @@ protected:
     // 메시 complexity로 단순 원소와 삼각형 메시 원소의 질의 역할을 정한다(7.1.29절 PH6d1b —
     // ComplexAsSimple은 운동 규칙: Dynamic body에서는 단순 형상이 시뮬레이션한다). 오류: 할당 실패.
     Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
+
+    // 충돌 형상 소스다(EngineRuntime 46.5절). 기본은 로드 사본의 값이고, 사본이 없으면 빈다. 오류:
+    // 파생이 형상을 만들다 할당에 실패함.
+    virtual Result<StaticMeshCollisionShapes> CollisionShapes() const noexcept;
+
+    // 로드 사본이 들어오거나 지워졌을 때, bounds와 시스템 상태를 다시 맞추기 전에 불린다. 메시에서
+    // 만든 값을 쥔 파생 클래스가 그 값을 버린다.
+    virtual void OnMeshInfoChanged() noexcept {
+    }
+
+    // OnLoadedMeshChanged가 렌더 상태를 다루는 방법이다. InPlace는 파생 클래스가 장면의
+    // 프리미티브를 이미 고쳤을 때이고 렌더 상태를 건드리지 않는다.
+    enum class LoadedMeshRenderChange : uint8 {
+        Recreate,
+        InPlace
+    };
+
+    // 메시 모양이 바뀐 뒤 bounds·렌더·물리·내비게이션을 다시 맞춘다(33.4절). 사본 교체가 부르고,
+    // 모양을 바꾸는 파생 클래스도 부른다.
+    void
+    OnLoadedMeshChanged(LoadedMeshRenderChange change = LoadedMeshRenderChange::Recreate) noexcept;
 
     // profile을 바꾸면 메시 기본 충돌을 끈다(UE SetCollisionProfileName — :2621).
     void OnCollisionProfileNameSet() noexcept override {
@@ -591,8 +627,6 @@ private:
     // 요청). SetStaticMesh가 부르고, `staticMesh` 필드 Apply라 리플렉션 쓰기(setter
     // AssignStaticMesh — 편집·경로 쓰기)와 undo·취소 되쓰기도 부른다(33.3절 1 ERD168).
     void RestartMeshLoad() noexcept;
-    // 사본이 바뀐 뒤 시스템 상태를 갱신한다(렌더 갱신·물리 다시 만들기 — 33.4절).
-    void OnLoadedMeshChanged() noexcept;
     // 시스템 상태 하나를 지금 다시 만든다(실패는 Warning — 조용히 넘기지 않는다).
     void RecreateLoadedMeshState(SystemStateKind kind) noexcept;
 

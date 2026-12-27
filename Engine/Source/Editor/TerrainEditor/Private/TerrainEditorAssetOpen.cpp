@@ -30,7 +30,7 @@ Result<TerrainEditorOpenedAsset> TerrainEditorOpenAsset(editor::EditorWorldServi
     }
 
     return Result<TerrainEditorOpenedAsset>::Success(
-        TerrainEditorOpenedAsset{set, representative.Value()});
+        TerrainEditorOpenedAsset{set, package.Value(), representative.Value()});
 }
 
 } // namespace rocks

@@ -116,6 +116,9 @@
     "AssetKind.SubsurfaceProfile": {
       "source": "Subsurface Profile"
     },
+    "AssetKind.TerrainGrassType": {
+      "source": "Terrain Grass Type"
+    },
     "AssetKind.TerrainLayerInfo": {
       "source": "Terrain Layer Info"
     },

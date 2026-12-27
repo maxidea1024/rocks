@@ -3,6 +3,7 @@
 #include "ComponentTree/ComponentTreeView.h"
 #include "InspectorLog.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -32,24 +33,21 @@ constexpr StringView InspectorTreePickTitle = "Clicking on Component (tree view)
 } // namespace
 
 InspectorPanel::InspectorPanel(Allocator& allocator, EditorLevelSession& session,
-                               SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
-                               const InspectorValueEditors& editors,
+                               EditorWorldSource& worldSource, SharedPtr<ui::TextShaper> shaper,
+                               ui::Platform platform, const InspectorValueEditors& editors,
                                const InspectorClassLayouts& layouts, InspectorAssetContext assets,
                                StringView viewId, InspectorViewState& state,
                                InspectorPreferences& preferences) noexcept
-    : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
-      platform_(platform), editors_(editors), layouts_(layouts), assets_(assets), viewId_(viewId),
-      state_(state), preferences_(preferences), selected_(allocator) {
+    : Element(allocator), allocator_(allocator), session_(session), worldSource_(worldSource),
+      shaper_(Move(shaper)), platform_(platform), editors_(editors), layouts_(layouts),
+      assets_(assets), viewId_(viewId), state_(state), preferences_(preferences),
+      selected_(allocator) {
 }
 
 InspectorPanel::~InspectorPanel() noexcept {
-    if (document_ != nullptr) {
-        document_->Selection().RemoveListener(*this);
-        document_->RemoveListener(*this);
-    }
-
+    StopWatchingSelection();
     if (listening_) {
-        session_.RemoveListener(*this);
+        worldSource_.RemoveListener(*this);
     }
 }
 
@@ -77,7 +75,7 @@ Result<void> InspectorPanel::Initialize() noexcept {
     }
 
     if (built) {
-        built = session_.AddListener(*this);
+        built = worldSource_.AddListener(*this);
     }
 
     if (!built) {
@@ -97,10 +95,17 @@ Result<void> InspectorPanel::Initialize() noexcept {
     return Result<void>::Success();
 }
 
-void InspectorPanel::OnLevelChanged(EditorLevelSession&) noexcept {
-    // 앞 문서는 이미 사라졌다(세션이 닫은 뒤 알린다) — 풀지 않고 잊는다.
-    document_ = nullptr;
-    view_->ForgetDocument();
+void InspectorPanel::OnWorldReleasing(EditorWorldSource&) noexcept {
+    // 잠금이 풀리며 옛 선택을 다시 보이지 않게 먼저 적는다.
+    releasing_ = true;
+    StopWatchingSelection();
+    ShowComponents({}, {});
+    // 실패는 보기가 알린다(대상 없음 안내가 된다).
+    (void)view_->SetTargets({});
+}
+
+void InspectorPanel::OnWorldChanged(EditorWorldSource&) noexcept {
+    releasing_ = false;
     WatchSelection();
     Follow();
 }
@@ -109,8 +114,18 @@ void InspectorPanel::OnSelectionChanged(const SelectionSet&, const SelectionEven
     Follow();
 }
 
+void InspectorPanel::StopWatchingSelection() noexcept {
+    if (document_ == nullptr) {
+        return;
+    }
+
+    document_->Selection().RemoveListener(*this);
+    document_->RemoveListener(*this);
+    document_ = nullptr;
+}
+
 void InspectorPanel::WatchSelection() noexcept {
-    WorldDocument* document = session_.Document();
+    WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         return;
     }
@@ -138,8 +153,8 @@ void InspectorPanel::WatchSelection() noexcept {
 void InspectorPanel::OnRevisionChanged(const EditDocument&, uint64) noexcept {
     // 컴포넌트가 더해지거나 빠지거나 부착이 바뀌었을 수 있다. 바뀐 것이 없으면 트리는 그대로다.
     const ObjectHandle actor = components_->Actor();
-    World* world = session_.GetWorld();
-    WorldDocument* document = session_.Document();
+    World* world = worldSource_.GetWorld();
+    WorldDocument* document = worldSource_.Document();
     if (actor.IsNull() || world == nullptr || document == nullptr) {
         return;
     }
@@ -163,8 +178,12 @@ void InspectorPanel::OnRevisionChanged(const EditDocument&, uint64) noexcept {
 }
 
 void InspectorPanel::Follow() noexcept {
-    WorldDocument* document = session_.Document();
-    if (!session_.IsOpen() || document == nullptr) {
+    if (releasing_) {
+        return;
+    }
+
+    WorldDocument* document = worldSource_.Document();
+    if (!worldSource_.IsOpen() || document == nullptr) {
         ShowComponents({}, {});
         if (auto shown = view_->ShowMessage(Text(InspectorNoLevelText)); !shown) {
             Log::Warning(LogInspector, "The Inspector could not show its empty text ({Error})",
@@ -174,8 +193,8 @@ void InspectorPanel::Follow() noexcept {
         return;
     }
 
-    // 잠긴 보기는 선택을 따르지 않는다(29장 ST6d3a — UE SActorDetails bOverrideLock 없음). 레벨이
-    // 바뀌면 ForgetDocument가 먼저 풀었다.
+    // 잠긴 보기는 선택을 따르지 않는다(29장 ST6d3a — UE SActorDetails bOverrideLock 없음). World가
+    // 바뀌면 OnWorldReleasing이 먼저 풀었다.
     if (view_->IsLocked()) {
         return;
     }
@@ -185,12 +204,79 @@ void InspectorPanel::Follow() noexcept {
                      ErrorCodeName(read.Error()));
     }
 
+    ShowRead(*document);
+}
+
+void InspectorPanel::OnInspectRequested(EditorWorldSource&,
+                                        Span<const ObjectHandle> objects) noexcept {
+    WorldDocument* document = worldSource_.Document();
+    if (document == nullptr || view_->IsLocked()) {
+        return;
+    }
+
+    if (auto read = selected_.Read(document->GetWorld(), objects); !read) {
+        Log::Warning(LogInspector, "The Inspector could not read the requested objects ({Error})",
+                     ErrorCodeName(read.Error()));
+        return;
+    }
+
+    if (!selected_.Actors().IsEmpty() || !selected_.Components().IsEmpty()) {
+        ShowRead(*document);
+        return;
+    }
+
+    // Actor도 컴포넌트도 아닌 레벨의 객체다(지형의 edit layer 등). 트리에 보일 Actor가 없다.
+    Array<ObjectHandle> others(allocator_);
+    for (const ObjectHandle object : objects) {
+        if (!document->Contains(object)) {
+            continue;
+        }
+
+        if (auto added = others.TryPushBack(object); !added) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not read the requested objects ({Error})",
+                         ErrorCodeName(added.Error()));
+            return;
+        }
+    }
+
+    if (others.IsEmpty()) {
+        Follow();
+        return;
+    }
+
+    ShowComponents({}, {});
+    // 실패는 보기가 알린다.
+    (void)view_->SetTargets(
+        {.document = document, .commands = &worldSource_.Commands(), .objects = others.View()});
+}
+
+ObjectHandle InspectorPanel::ReadActor(World& world) const noexcept {
+    const Span<const ObjectHandle> actors = selected_.Actors();
+    if (!actors.IsEmpty()) {
+        return actors.Size() == 1 ? actors[0] : ObjectHandle{};
+    }
+
+    ObjectHandle owner{};
+    for (const ObjectHandle component : selected_.Components()) {
+        const ObjectHandle actor = world.GetOwningActor(component);
+        if (!owner.IsNull() && actor != owner) {
+            return {};
+        }
+
+        owner = actor;
+    }
+
+    return owner;
+}
+
+void InspectorPanel::ShowRead(WorldDocument& document) noexcept {
     const Span<const ObjectHandle> actors = selected_.Actors();
     const Span<const ObjectHandle> components = selected_.Components();
-    ShowComponents(actors.Size() == 1 ? actors[0] : ObjectHandle{}, components);
+    ShowComponents(ReadActor(document.GetWorld()), components);
     // 실패는 보기가 알린다(대상 없음 안내가 된다).
-    (void)view_->SetTargets({.document = document,
-                             .commands = &session_.Commands(),
+    (void)view_->SetTargets({.document = &document,
+                             .commands = &worldSource_.Commands(),
                              .objects = components.IsEmpty() ? actors : components});
 }
 
@@ -287,7 +373,7 @@ void InspectorPanel::SaveSplit() noexcept {
 
 void InspectorPanel::ShowComponents(ObjectHandle actor,
                                     Span<const ObjectHandle> components) noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (actor.IsNull() || world == nullptr) {
         components_->Clear();
         components_->SetVisibility(ui::Visibility::Collapsed);
@@ -301,7 +387,7 @@ void InspectorPanel::ShowComponents(ObjectHandle actor,
 }
 
 bool InspectorPanel::ShowTree(World& world, ObjectHandle actor) noexcept {
-    const auto shown = components_->Show(world, session_.Types(), actor);
+    const auto shown = components_->Show(world, worldSource_.Types(), actor);
     if (!shown) {
         Log::Warning(LogInspector, "The component tree could not be built ({Error})",
                      ErrorCodeName(shown.Error()));
@@ -321,12 +407,12 @@ void InspectorPanel::ShowOwnTargets(WorldDocument& document, ObjectHandle actor,
     // 실패는 보기가 알린다(대상 없음 안내가 된다).
     const Span<const ObjectHandle> self(&actor, 1);
     (void)view_->SetTargets({.document = &document,
-                             .commands = &session_.Commands(),
+                             .commands = &worldSource_.Commands(),
                              .objects = components.IsEmpty() ? self : components});
 }
 
 void InspectorPanel::OnComponentsPicked(Span<const ObjectHandle> components) noexcept {
-    WorldDocument* document = session_.Document();
+    WorldDocument* document = worldSource_.Document();
     const ObjectHandle actor = components_->Actor();
     if (document == nullptr || actor.IsNull()) {
         return;
@@ -354,7 +440,8 @@ void InspectorPanel::OnComponentsPicked(Span<const ObjectHandle> components) noe
     CommandHeader header;
     header.document = document->Id();
     header.expectedRevision = AnyRevision;
-    const CommandResult result = session_.Commands().Select(
+    const uint64 selectionSerial = document->Selection().Serial();
+    const CommandResult result = worldSource_.Commands().Select(
         header, SelectionEdit{.mode = SelectionMode::Replace, .handles = handles.View()},
         InspectorTreePickTitle);
     if (!result.IsSuccess()) {
@@ -362,6 +449,13 @@ void InspectorPanel::OnComponentsPicked(Span<const ObjectHandle> components) noe
                      "The picked components could not be selected ({Status}, {Issue})",
                      CommandStatusName(result.status), CommandIssueName(result.issue));
         // 트리를 편집기 선택으로 되돌린다.
+        Follow();
+        return;
+    }
+
+    // 편집 모드가 보여 달라고 한 객체를 보이는 동안(RequestInspect) 레벨 선택과 같은 줄을 고르면
+    // 선택이 바뀌지 않아 알림이 없다.
+    if (document->Selection().Serial() == selectionSerial) {
         Follow();
     }
 }

@@ -63,10 +63,12 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
     }
 
     SharedPtr<TextLabel> keys;
-    // 단축키가 없으면(빈 KeyChord) 칸을 비운다. 단축키 글자는 수정키·키 이름 Text라 창 언어를
+    // 단축키도 대신할 글도 없으면 칸을 비운다. 단축키 글자는 수정키·키 이름 Text라 창 언어를
     // 따른다(Docs/Design/Localization 8.5절 LZ3k3b).
-    if (shortcut.IsValid() && shortcut != KeyChord{}) {
-        auto chord = KeyChordText(shortcut);
+    const bool hasText = !action.keybinding.IsEmpty();
+    if (hasText || (shortcut.IsValid() && shortcut != KeyChord{})) {
+        auto chord =
+            hasText ? Result<Text>::Success(Move(action.keybinding)) : KeyChordText(shortcut);
         auto made = chord ? context_->MakeLabel(chord.Value(), style.keybinding.font)
                           : Result<SharedPtr<TextLabel>>::Failure(chord.Error());
         if (!made) {
@@ -111,7 +113,8 @@ void MenuBuilder::AddEntry(const Text& label, MenuAction action, KeyChord shortc
 }
 
 void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind check,
-                             VectorImageKey icon, const Text& labelOverride) noexcept {
+                             VectorImageKey icon, const Text& labelOverride,
+                             bool keepsMenuOpen) noexcept {
     const CommandInfo* info = commands.Definitions().Find(id);
     if (!info) {
         if (status_) {
@@ -130,7 +133,8 @@ void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind
                       .check = check,
                       .icon = icon,
                       .toolTip = info->description.Clone(),
-                      .describe = Move(delegates.describe)};
+                      .describe = Move(delegates.describe),
+                      .keepsMenuOpen = keepsMenuOpen};
     // 바꾼 글은 이름만 바꾼다(UE FMenuBuilder::AddMenuEntry LabelOverride — 툴팁·단축키는 명령).
     const Text label = labelOverride.IsEmpty() ? commands.LabelOf(id) : labelOverride.Clone();
     AddEntry(label, Move(action), FirstValidChord(commands.Bindings().Chords(*info)));

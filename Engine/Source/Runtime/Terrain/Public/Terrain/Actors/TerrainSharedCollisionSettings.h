@@ -31,10 +31,16 @@ struct ROCKS_TERRAIN_API TerrainSharedCollisionSettings {
     // overlap 사건을 낼지다(UE bGenerateOverlapEvents — 기본 끔).
     bool generateOverlapEvents = false;
 
+    // 내비 형상에 드는지와 표면 아래를 채울지다(UE bUsedForNavigation·
+    // bFillCollisionUnderLandscapeForNavmesh — LandscapeEdit.cpp:494–497, 4.5절).
+    bool usedForNavigation = true;
+    bool fillCollisionUnderneathForNavigation = false;
+
     // component에 값을 넣는다: bodyCollision은 UseExternalCollision으로, generateOverlapEvents는
     // 값이 바뀌었을 때 SetGenerateOverlapEvents 뒤 등록돼 있으면 UpdateOverlaps(UE는 이 값이 바뀌면
-    // 충돌 component를 다시 만든다). 한 값이 실패해도 나머지는 넣고 첫 오류를 돌려준다. 오류:
-    // UseExternalCollision의 오류(World 밖 InvalidArgument, 할당 실패).
+    // 충돌 component를 다시 만든다). 내비 값 둘은 component의 같은 이름 setter로 넣는다. 한 값이
+    // 실패해도 나머지는 넣고 첫 오류를 돌려준다. 오류: UseExternalCollision의 오류(World 밖
+    // InvalidArgument, 할당 실패).
     Result<void> ApplyTo(TerrainCollisionComponent& component) const noexcept;
 };
 

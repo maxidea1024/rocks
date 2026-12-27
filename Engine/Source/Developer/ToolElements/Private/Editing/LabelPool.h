@@ -32,6 +32,9 @@ public:
 
     usize Count() const noexcept;
     StringView TextAt(usize index) const noexcept;
+    // 글자 상자의 크기다. 크기를 보고 자리를 정하려면 아무 자리에나 넣고 MoveTo로 옮긴다.
+    Vec2 SizeAt(usize index) const noexcept;
+    void MoveTo(usize index, Vec2 at, Vec2 pivot) noexcept;
     // at은 geometry의 로컬 픽셀이다.
     Result<void> Arrange(const Geometry& geometry) noexcept;
     Result<void> Paint(PaintList& list, int32 layer) const noexcept;

@@ -307,7 +307,8 @@ struct Fixture {
     }
 
     // 컴파일해 session에 더하고 bridge를 붙인 뒤 World를 만들어 시작한다(거짓이면 원인 기록).
-    bool Start() noexcept {
+    // 편집 World(Editor)는 BeginPlay가 없다.
+    bool Start(WorldKind kind = WorldKind::Game) noexcept {
         if (!RegisterScriptWorldTypes(modules)) {
             return FailWith("register", "ScriptWorld types");
         }
@@ -334,7 +335,7 @@ struct Fixture {
         desc.context = {0x5350574eull, 1};
         desc.timeStep = {Frame, 0.25, 8};
         desc.subsystems = ScriptOnly;
-        desc.kind = WorldKind::Game;
+        desc.kind = kind;
         desc.outerSubsystems = {&FindSession, &session};
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created) {
@@ -347,11 +348,28 @@ struct Fixture {
             return FailWith("initialize", ErrorCodeName(initialized.Error()));
         }
 
+        if (kind == WorldKind::Editor) {
+            return true;
+        }
+
         if (auto began = world->BeginPlay(); !began) {
             return FailWith("begin play", ErrorCodeName(began.Error()));
         }
 
         return true;
+    }
+
+    // object의 Start 본문을 VM에 바로 돌린다(편집 World는 수명 hook을 부르지 않는다).
+    Result<sparks::VmCallResult> RunStart(ObjectHandle object) noexcept {
+        ScriptRuntime& runtime = *session.Runtime();
+        auto vm = runtime.Host().ToVm(object);
+        if (!vm) {
+            return Result<sparks::VmCallResult>::Failure(vm.Error());
+        }
+
+        return runtime.Session().RunHook(runtime.Session().Find(vm.Value()),
+                                         sparks::BytecodeHookKind::Start, Span<const uint64>(),
+                                         Span<const uint64>());
     }
 
     bool Tick() noexcept {
@@ -444,6 +462,48 @@ TEST(ScriptWorldSpawn_AwakeAndEnableRunNested) {
     late.call = &Spawner::Call;
     CHECK(runtime.DefineHostFunction(late).Error() == ErrorCode::WrongContext);
     CHECK(logs.Contains("must be defined before any module is added"));
+}
+
+// 편집 World에서 도는 스크립트(편집 호출 구간)의 생성은 거부된다(55장 13a-D10): 부른 조각이 fault로
+// 끝나고 Actor는 생기지 않는다.
+TEST(ScriptWorldSpawn_EditModeRefuses) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.Start(WorldKind::Editor));
+    CHECK(fixture.session.Runtime()->CurrentEditMode() == ScriptEditMode::World);
+    const ObjectHandle maker = fixture.Spawn(MakerType);
+    REQUIRE(!maker.IsNull());
+    auto ran = fixture.RunStart(maker);
+    REQUIRE(ran);
+    CHECK(ran.Value().outcome == sparks::VmOutcome::Faulted);
+    CHECK(ran.Value().fault.kind == sparks::VmFaultKind::ContractViolation);
+    CHECK(fixture.spawner.refused == 1);
+    CHECK(fixture.spawner.calls == 0);
+    CHECK(fixture.IntIs(maker, MakerMadeId, 0));
+    CHECK(logs.Contains("cannot create objects in an edited world"));
+}
+
+// 편집 World에서 스크립트가 부른 C++ 함수의 생성(13a-D10): Sparks 클래스는 원인 로그와 함께
+// 실패하고 엔진 클래스는 만들어진다. 스크립트 실행 밖의 생성은 그대로 된다.
+TEST(ScriptWorldSpawn_EditedWorldEngineSpawn) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.Start(WorldKind::Editor));
+    const ObjectHandle maker = fixture.Spawn(MakerType);
+    REQUIRE(!maker.IsNull());
+    fixture.spawner.mode = SpawnerMode::EngineSpawn;
+    auto refused = fixture.RunStart(maker);
+    REQUIRE(refused);
+    CHECK(refused.Value().outcome == sparks::VmOutcome::Returned);
+    CHECK(fixture.spawner.failed == 1);
+    CHECK(logs.Contains("cannot be created while script code runs in an edited world"));
+
+    fixture.spawner.type = ObjectTypeIdOf<Actor>();
+    auto native = fixture.RunStart(maker);
+    REQUIRE(native);
+    CHECK(fixture.spawner.failed == 1);
+    CHECK(!fixture.spawner.last.IsNull());
+    CHECK(!fixture.Spawn(CrateType).IsNull());
 }
 
 // 생성의 Awake fault는 그 생성의 실패다(SL 8.3절): `World.Spawn()`이 null을 돌려주고 부른 조각은

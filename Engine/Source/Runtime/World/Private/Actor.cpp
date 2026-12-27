@@ -244,6 +244,10 @@ void Actor::OnActorEnableCollisionAssigned() noexcept {
     DeferEditEffect(EditEffect::ActorCollision);
 }
 
+void Actor::OnNavigationValueAssigned() noexcept {
+    DeferEditEffect(EditEffect::Navigation);
+}
+
 void Actor::OnInitialLifeSpanAssigned() noexcept {
     // 효과는 없고(시작이 건다) 장부 사본만 맞춘다.
     if (world_ != nullptr) {

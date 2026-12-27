@@ -16,16 +16,19 @@
 | TN3 | `TerrainCollisionComponent`, 단순·복잡 질의 마커, 물리 머티리얼 테이블·우세 layer, 질의 API의 충돌 소스, 병합 뒤 충돌 갱신(세부 4.6절·아래 TN3 세부 단계 — 개정 78. heightfield 형상·칸 구멍 patch는 물리 PH13) | TN2, TNR8 | 충돌 시험(12.1절)·캐릭터가 지형 위를 걷는 World 시험 |
 | TN4 | 렌더: World interface `RenderTerrainScene`, 인스턴스 종류 `Terrain`·`TerrainRenderDesc`·`TerrainVertexInput`·LOD(강제 우선순위)·morph·LOD 그룹 이웃 LOD·component LOD bias·편집 부분 갱신, mip 전체 상주. 나눔 TN4a–TN4d와 세부는 3.10절. 끝(개정 101·103) | TN2, TNR1, TNR2, TNR4(사용 마커 "지형") | 렌더 시험(같은 입력 → 같은 이미지 해시, D3D12·D3D11·GL ES·Vulkan), 화면 직접 확인 |
 | TN5 | 머티리얼 노드 8개 `Terrain.*`(`TerrainMaterial` 모듈 등록, 코드의 `Landscape.*` 이름 바꿈 — 10.4절), 조합 머티리얼 instance, 런타임 머티리얼 instance·파라미터 API, 구멍 렌더(Masked — `terrainHoleMaterial`, 3.5절) | TN4, TNR1c, TNR4(정적 파라미터) | 머티리얼 컴파일 시험, 산맥·텍스처 스플래팅 장면 스크린샷(3.11절) |
-| TN6 | 편집 모드 틀(TNR11 — Strata 장 먼저), `TerrainEditMode`, `TerrainEditor` 패널 뼈대, Manage: New·Import(높이)·Select·Add·Delete, 붓 표시·보기 모드(TNR5), TargetLayers 패널의 칠 layer 썸네일(TN5에서 옮김 — 14.7.4절). 둘로 나눈다: TN6a 편집 표시(붓·선택·mask·보기 모드 — 7.8절), TN6b 모드·패널·Manage 도구·썸네일 | TN4, TNR11, TNR5, ST9b | 실제 UI 경로로 새 지형 만들기·저장·다시 열기(self-test·snapshot) |
+| TN6 | 편집 모드 틀(TNR11 — Strata 장 먼저), `TerrainEditMode`, `TerrainEditor` 패널 뼈대, Manage: New·Import(높이)·Select·Add·Delete, 붓 표시·보기 모드(TNR5). 둘로 나눈다: TN6a 편집 표시(붓·선택·mask·보기 모드 — 7.8절), TN6b 모드·패널·Manage 도구·보기 메뉴 | TN4, TNR11, TNR5, ST9b | 실제 UI 경로로 새 지형 만들기·저장·다시 열기(self-test·snapshot) |
 | TN7 | Sculpt 도구 12개(합성 읽기·Flatten eyedropper 포함)·붓 7종·단축키, 기존 지형 가져오기 변환(8.8절) | TN6, ST9c(gizmo가 쓰는 Copy/Paste·Mirror·가져오기 변환만) | 도구별 UE 식 대조 시험, 실제 UI 경로 |
-| TN8 | Paint 도구·TargetLayers 패널·Create Layer Info 화면·칠 제한·layer 가져오기·내보내기. `TerrainLayerInfo` 새 에셋 만들기 hook(새 layer info 기본)과 `layerName` 태그 hook(2.6절 TN2a 세부) | TN7, TN5 | 칠 시험·화면 |
-| TN9 | EditLayersStack 패널·메뉴(UE 항목 — 7.5절) | TN8 | 조작마다 undo 시험·화면 |
-| TN10 | spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시 생성은 CM6 뒤 TN10b) | TN9, ST9c | 래스터 UE 식 대조·화면 |
-| TN11 | grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6, TNR10 | 결정적 배치 시험·화면 |
-| TN12 | 쿠킹: 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축 측정(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). CR22 뒤 TN12b: region 공간 로드·격자 크기 바꾸기·편집 영역·spline 메시 Actor | TN3, TN4, TNR13, (TN12b) CR22·CM6 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |
-| TN13 | 내비게이션 heightfield 원소·수집 방식 | TN3, TNR7 | navmesh 시험(1.1절 5) |
+| TN8 | (8.10절, TN8a–TN8e로 나눈다) Paint 도구·TargetLayers 패널과 칠 layer 썸네일(7.9.7절 — 그리기는 Strata ST8b2)·Create Layer Info 화면·칠 제한·layer 가져오기·내보내기. `TerrainLayerInfo` 새 에셋 만들기 hook(새 layer info 기본)과 `layerName` 태그 hook(2.6절 TN2a 세부) | TN7, TN5 | 칠 시험·화면 |
+| TN9 | (8.11절, TN9a–TN9c로 나눈다) EditLayersStack 패널·메뉴(UE 항목 — 7.5절), 종류를 고르는 창, 도구가 만드는 layer | TN8 | 조작마다 undo 시험·화면 |
+| TN10 | (8.12절, TN10a1–TN10a6으로 나눈다) spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시는 TN10b1–TN10b3 — 8.13절) | TN9, ST9c | 래스터 UE 식 대조·화면 |
+| TN11 | (6.8절, TN11a–TN11f로 나눈다) grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6(CM6a2·CM6a4), TNR10. TN11a–TN11c는 렌더러를 기다리지 않는다 | 결정적 배치 시험·화면 |
+| TN12 | 쿠킹(TN12a1–a6 — 9.7절): 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). TN12b(b1–b4 — 9.8절): region 만들기와 격자 바꾸기, 셀마다의 조합 머티리얼, 화면, region마다의 파일 | TN3, TN4, TNR13, (TN12b) CR22 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |
+| TN13 | 내비게이션 heightfield 원소, 지형 아래 채우기, 지형 속성 둘(4.5절) | TN3, TNR7 | navmesh 시험(1.1절 5) |
 | TN14 | HLOD `TerrainMeshProxyComponent` | TN12b, CR36, CM19 | HLOD 시험 |
-| TN15 | Polyte 지형, runtime virtual texture, Sparks 스크립트 brush·사용자 도구(절차 edit layer, EditLayersStack Brushes 메뉴), LandscapePatch 대응, GPU 물리 머티리얼 출력, 머티리얼 위치 오프셋 충돌 굽기, render target 그리기·가져오기·내보내기, 절차 edit layer GPU 그리기(GPU 병합 전체는 TN1 측정이 예산을 넘으면 그때 — 5.3절) | Polyte, 렌더 RVT·render target, Sparks | 항목별 |
+| TN15 | runtime virtual texture, Sparks 스크립트 brush·사용자 도구(절차 edit layer, EditLayersStack Brushes 메뉴), LandscapePatch 대응(15장 — TN15a–TN15d로 나눈다. 아래 선행 없이 한다), render target 그리기·가져오기·내보내기, 절차 edit layer GPU 그리기(GPU 병합 전체는 TN1 측정이 예산을 넘으면 그때 — 5.3절) | Polyte, 렌더 RVT·render target, Sparks | 항목별 |
+| TN15r1–r3 | render target으로 지형 높이와 weight를 내보내고 가져오기(r1), 실행 중 그리기(r2), 패치의 render target 소스(r3) — [Render target 텍스처](../RenderTargetTexture.ko.md) 9장 | 그 문서의 RT1–RT3(r1), RT5(r2·r3) | 그 문서 10장의 시험 |
+| TN15f | Polyte 지형([16장](16-PolyteTerrain.ko.md)): 묶음과 해시, 파생 메시, 조합의 Polyte 판, 렌더러의 전환, 에디터와 쿠킹, 측정 | PY10, TN12b | 16.10절의 시험 |
+| TN15e | 머티리얼로 만드는 충돌([4.7절](04-MaterialCollision.ko.md)): GPU 물리 머티리얼 출력, 머티리얼 위치 오프셋 충돌 굽기 | TN11d, TNR10 | 4.7.7절의 시험 |
 
 텍스처 스트리밍 연결(TNR3)은 단계 번호를 두지 않는다. 텍스처 스트리밍 시스템이 생기면 그 문서의 단계에서 지형 삽입 텍스처를 붙인다(3.6절·9.5절). 그 전까지 지형은 mip 전체 상주다.
 
@@ -88,8 +91,8 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | --- | --- | --- |
 | Strata ST9b(레벨 viewport·구성 요소 트리) | TN6, component Details | 설계 37장, ST9b1–3 막힘 없음 |
 | Strata ST9c(picking·gizmo) | TN7(Copy/Paste·Mirror·가져오기 변환)·TN10 | SP-RN2 스펙 대기 |
-| 카탈로그 CM6(ISM·SplineMesh) | TN10b·TN11·TN12b | 대기 |
-| 카탈로그 CR22(World Partition) | TN12b·TN14 | 스펙 push(WorldStreaming 개정 2 — d9dfd02bc). Actor 필드는 WS1, 쿠킹은 WS3이고 TN12b는 WS3 뒤에 시작한다(런타임 셀과 맞추는 일은 WS8) |
+| 카탈로그 CM6(ISM·SplineMesh) | TN10b·TN11 | ISM과 휘는 메시의 컴포넌트, 충돌, 굽기는 끝. 화면(CM6a4b, CM6b4)은 렌더러 묶음 뒤 |
+| 카탈로그 CR22(World Partition) | TN12b·TN14 | WS1–WS7 구현됨. TN12b를 시작할 수 있다 |
 | 카탈로그 CR36(HLOD) | TN14 | 없음 |
 | 물리 PA07(heightfield 형상) | TN3 | 물리 PH13(12장) — 지형 세션이 구현(개정 75). TN3은 PH13a·PH13b 뒤, 편집 획 충돌 갱신은 PH13c, TN12 쿠킹은 PH13d |
 | 레벨 패키지 component별 bulk(TNR13) | TN2e·TN12 | 설계 끝(LevelPackage 7장 개정 5 — a28b671ec, LP-D17–D25), 구현 TNR13a부터(TN2e는 TNR13a 뒤). TNR13b(쿠커·로드)·TNR13c(행 너겟) 끝(f67b10754 — LevelPackage 7장 개정 11 7.4–7.6절, 개정 59): `WriteComponentKey`에 이웃 8방향 가장자리 hash·없음 마커, 읽는 노드 리플렉션 값, 읽는 에셋 지문(간접 포함)을 모두 쓴다. 쿠커는 같은 레벨 행만 본다(LP-D24 — 다른 레벨 패키지의 이웃은 없음으로 키에 들고 가장자리도 이웃 없이 구한다. CR22 셀도 행 쿠킹 뒤에 나누므로 이웃은 같은 레벨 안에서 끝난다 — 9.2절). 테이블 `LevelAsset::componentData`(`LevelComponentData{entity, subPath, type, data, codec, rawBytes, hash}` — 키는 레벨 값 entityGuid와 Actor 아래 이름 경로), 에디터 용도 `NativeEditDataPurpose::LevelSave`, 쿠킹 `LevelComponentDataCooker`(`WriteLevelKey`·`WriteComponentKey`·`CookComponent` — `LevelCookProcessor::AddComponentDataCooker(TypeId, cooker)`, base 사슬로 찾음), 런타임 타입 hook `ReadCookedLevelData(CookedLevelDataReader&)`(쿠커를 건 형에 없으면 쿠킹 `Unsupported`) |
@@ -97,7 +100,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | 편집 동반 필드(TNR17) | — | 끝, 지형은 쓰지 않음(개정 36 — UE 5.8은 명시 토글이라 동반 필드가 없다) — Strata EF1(09d7d4f55, engine-runtime 병합 918730652): 형의 `CollectEditCompanions(EditCompanions& out) const`(`Object/EditChange.h`)가 `out.Add(fieldId)`로 알리고 Transaction이 같은 첫 기록 규칙으로 기록한다(Strata 40.9절, ChangeNotification CN-D31). origin으로만 거르고 kind로는 거르지 않는다 |
 | 구조 스냅샷·복제 부가 byte(TNR15) | TN2f | 지형 쪽에 필요한 것 끝 — Strata NP1(6b718f544): 형의 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(`<Object/NativeEditData.h>`, 에디터 데이터 빌드, 판 번호는 형 byte 안, 읽기 실패는 빈 상태와 `CorruptData`), 삭제 undo 스냅샷이 싣고 되읽음. NP2(95f9bf947): 용도 `NativeEditDataPurpose`(Undo·Tryout·Duplicate), Tryout World 복제가 본문에 실리는 노드의 byte를 싣고 편입 전에 읽음. 복제·복사·붙이기(NP3)는 Strata 복제 명령 단계가 같은 hook을 부른다(아직 그 명령이 없다) |
 | 텍스처 스트리밍 시스템 | 지형 mip 스트리밍(TNR3) | 설계만, 착수 전([텍스처 스트리밍](../TextureStreaming.ko.md) `:15`) — 그 전까지 mip 전체 상주 |
-| Polyte·RVT·render target·Sparks 스크립트 brush | TN15 | 각 문서 |
+| RVT·render target·Sparks 스크립트 brush | TN15 | 각 문서 |
 
 ### 10.3 요청
 
@@ -109,10 +112,10 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | TNR4 | 머티리얼 | TN5e1이 태그와 유도를 없앰(개정 129, 14.7.1절 — 조합 머티리얼이 `Terrain`을 스스로 가짐). 그 전 기록: TNR4a 끝(개정 93 — 머티리얼 세션이 구현, f06f36464·머티리얼 개정 144 12.8절: 상수 `material::TerrainVertexInputName`·`TerrainMaterialTagKey`(MaterialSchema `VertexInputUsage.h`), 태그 값은 AssetId 36자 소문자 정규 표기만 받고 읽지 못하는 값·빈 값·null id는 그 레벨이 Hard로 참조하는 머티리얼 유도를 `InvalidArgument`로 멈춘다(Error 로그). 일치 대상은 유도가 따라가는 머티리얼·instance id다: 조합 instance(레벨 하위 객체)면 부모 머티리얼 id, 별도 패키지 instance면 그 instance id. 레벨에 `VertexInputType=Terrain`은 내지 않는다(참조 머티리얼 전부에 붙는다). TN4가 태그를 낸다). 사용 대상 몫 스펙 접수(개정 91 — 머티리얼 8.4절 개정 143: 이름 `Terrain`, 쿠킹 유도 패키지 태그, 단계 TNR4a). 9.3절 정적 파라미터 몫은 TN5 스펙 때 접수한다. 처음 기록은 개정 74 — 머티리얼 8.4절 사용 대상 `Terrain`·9.3절 정적 파라미터. Rocks 사용 마커는 bool이 아니라 사용 대상 집합(`VertexInputUsage` — 머티리얼 8.4절)의 이름 `Terrain`이고 쿠킹 유도는 Plume처럼 패키지 태그 `VertexInputType`을 바란다(태그를 내는 쪽은 지형 TN4). 사용 마커 "지형"(UE `bIsUsedWithLandscape` — `TerrainVertexInput` 셰이더 조건, TN4 선행), 정적 파라미터 종류 "지형 layer weight"(UE `FStaticTerrainLayerWeightParameter` — Rocks 9.3절 테이블에 없음, TN5 선행) | TN4·TN5 |
 | TNR5 | 렌더 세션 | 구현함(개정 143 — 렌더러 45.2.14절 개정 653·654, 빌드 전). UE처럼 바탕 머티리얼 바꾸기와 덧그리기 목록이다. 처음 요청의 view 상수 방식은 버렸다(3.9절). 선·원·상자는 기존 simple element 묶음(RS13) | TN6 |
 | TNR6 | EditorMetadata·Inspector | meta `TerrainInherited`(읽기 전용 표시)·`TerrainOverridable`(override 마커) | TN2 |
-| TNR7 | Navigation | 수집 원소에 heightfield(칸 → 삼각형, 구멍 칸 빼기 — 4.5절), 수집 방식(Default·Instant·Lazy) | TN13 |
+| TNR7 | Navigation | 수집 원소에 heightfield(tile 안 칸만 삼각형으로, 구멍 칸 빼기), 표면 아래 채우기와 막기. 지형 세션이 구현한다 — 설계 [내비게이션 11장](../Navigation/11-Heightfields.ko.md) NV11a·NV11b | TN13 |
 | TNR8 | 물리(PhysicsModule·PhysicsJoltAdapter) | 사용자 결정(2026-12-17 "니가 다 해도 되지 않아?")으로 지형 세션이 구현한다 — 설계 [물리 모듈 12장](../PhysicsModule/12-Heightfield.ko.md) PH13a–PH13d(물리 개정 116·117 리뷰 반영, 어댑터 개정 12, 지형 개정 75). PH13a·PH13b 구현 끝(물리 개정 118 — 12.9절, 지형 개정 76), PH13c 구현 끝(물리 개정 119 — 12.10절, 지형 개정 77 — `PhysicsScene::ReplaceHeightfield`), PH13d 구현 끝(물리 개정 120 — 12.11절, 지형 개정 89 — `CookHeightfieldShape`, TN12 선행). PA07 heightfield 형상 원소(정사각 표본·`uint16` 높이·표본 scale(offset은 UE처럼 −32768 고정)·칸 재질 번호, Static body), Jolt 칸 구멍 patch(재질 번호 255 — CastRay·CastShape·CollideShape·삼각형 열거 모두), 칸 물리 재질 테이블(삼각형 메시 재질 테이블과 같은 길), 편집 획의 높이·칸 재질 갱신(물리 12.4절 — 형상 다시 만들기), heightfield 쿠킹 형상. 단순·복잡 형상 거르기는 원소 마커 `simpleQuery`·`complexQuery`가 이미 있어(물리 7.1.29절) heightfield 원소에 같이 쓰기만 하면 된다(4.2절 — 개정 74 확인) | TN3·TN12·TN13 |
 | TNR9 | (지움 — 개정 1) | 요청하던 "사용자 변경 기록 단계"는 기존 `StructuralStep`(EditorBackend)으로 충족한다(5.7절). 번호는 다시 쓰지 않는다 | — |
-| TNR10 | 렌더 세션 | 받는 곳 문서에 적음, 접수 전(개정 74 — 렌더러 17.3절). 고정 LOD 오프스크린 그리기로 머티리얼 `Terrain.GrassOutput` 값 읽기(6.6절) | TN11 |
+| TNR10 | 지형 세션이 구현(렌더 세션 동의) | 설계 끝([렌더러 55.7절](../Renderer/55-InstancedMeshDesign.ko.md)), 구현은 `render-fu13` 뒤. 고정 LOD 오프스크린 그리기로 머티리얼 `Terrain.GrassOutput` 값 읽기(6.6절) | TN11 |
 | TNR11 | Strata | 편집 모드 틀(7.3절) — [Strata 51장](../RocksStrata/51-EditorModes.ko.md)(설계 끝, 이 세션이 구현), 모드 콤보·Modes 패널·입력 먼저 받기·ray·편집 명령 가로채기 | TN6 |
 | TNR12 | 입력·UI 툴킷 | 펜 압력(뒤로 미룸 — 없으면 1) | TN7 뒤 |
 | TNR13 | 레벨 패키지(LevelAssets·AssetRuntime) | 레벨 안 Actor·component가 쓰는 bulk를 두는 자리: `LevelAsset` 옆 테이블(entity·component 경로 → `BulkDataRef` — `navigationData`와 같은 방식, 레벨 패키지가 (가)로 정함). 에디터 저장 staging·열기, 쿠킹 sidecar 배치, component 단위 증분 쿠킹 hook(이웃 가장자리 해시 키 — 9.3절). 접수: 2026-12-15 레벨 패키지 담당 세션 회신(SP-AS5 나머지·Prefab 요청 뒤 착수, 착수 때 LevelPackage 문서에 먼저 적음) | TN2e·TN12 |
@@ -143,7 +146,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | [렌더러](../Renderer/README.ko.md) 4.2절·WorldIntegration | 인스턴스 종류 `Terrain`, World interface `RenderTerrainScene`(TNR1), 텍스처 부분 갱신(TNR2), 편집 표시 상태(TNR5), grass 출력 읽기(TNR10) | TN4 직전 — 17.3절 "받은 요청(접수 전)"으로 적음(개정 74), 본문 개정은 렌더 세션이 접수 때 |
 | [Plume](../Plume/README.ko.md) 9장 | `LandscapePort` → `TerrainPort`(Plume 세션에 요청) | Plume 세션 |
 | [물리 Jolt 어댑터](../PhysicsJoltAdapter.ko.md) | heightfield 칸 구멍 patch(TNR8 — 질의 마커 거르기는 이미 있다) | TN3 — 구멍 항목에 요청을 적음(개정 74), 본문 개정은 물리 세션이 접수 때 |
-| [내비게이션](../Navigation/README.ko.md) 2.4절 | heightfield 원소·수집 방식(TNR7) | TN13 |
+| [내비게이션](../Navigation/README.ko.md) 2.4절 | heightfield 원소·아래 채우기(TNR7, 10장) | TN13 |
 | [Strata](../RocksStrata/README.ko.md) 20장·51장 | 모드 콤보·편집 모드 틀(TNR11) | TN6 |
 | [Strata](../RocksStrata/README.ko.md)·[레벨 패키지](../LevelPackage/README.ko.md) 6장 World | 편집 World의 모듈 subsystem(TNR14) | TN6 전 |
 | [Strata](../RocksStrata/README.ko.md) 17장·ObjectSerialization | 구조 스냅샷·복제·Tryout의 native 부가 byte(TNR15) | NP1·NP2 끝, NP3은 Strata 복제 명령 때 |

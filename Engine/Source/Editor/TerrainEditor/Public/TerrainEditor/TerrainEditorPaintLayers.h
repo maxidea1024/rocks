@@ -26,7 +26,7 @@ class EditorWorldServices;
 //
 // 사용 예(편집 World 서비스가 처리기에 빌려준다):
 //   TerrainEditorPaintLayers paintLayers(services);
-//   TerrainEditorMerge merge(world, history, paintLayers);
+//   TerrainEditorMerge merge(world, history, paintLayers, collision, modulation, meshes);
 //
 // 수명: services를 빌리고 그보다 먼저 부순다. 게임 스레드 전용이고, 서비스 목록이 열 수 있는
 // 자리(서비스 콜백 — ended 안 제외, 기록부 구독자·닫기 직전 통지·편집 관찰자, 기록 없는 편집 구간

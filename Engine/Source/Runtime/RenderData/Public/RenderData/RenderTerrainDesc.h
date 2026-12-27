@@ -91,6 +91,14 @@ struct TerrainRenderDesc {
     Span<const RenderMaterialId> materials;
     Span<const uint8> lodToMaterial;
 
+    // --- Polyte(Terrain 16.6절) ---
+    // 이 component가 든 묶음의 Polyte 메시 인스턴스다(RenderInstancePolyteOnly). null이거나 살아
+    // 있지 않으면 heightmap으로만 그린다. 묶음의 모든 component가 같은 값을 가져야 한다. 그 메시를
+    // Polyte로 그리는 view에서는 이 component를 그리지 않는다. 한쪽만 빠지는 view가 없어야 하므로
+    // 메시와 component의 castShadow가 같고 둘 다 주 pass에 보이며 그리기 거리가 없어야 한다. 아니면
+    // 묶음을 heightmap으로 그린다.
+    RenderInstanceId polyteInstance;
+
     // --- LOD 설정(Terrain 3.1절 1의 결과 — UE FLandscapeRenderSystem LOD 값) ---
     // 기본값은 UE 지형 기본값(LOD0ScreenSize 0.5, LOD0DistributionSetting 1.25,
     // LODDistributionSetting 3, LODBlendRange 0.1)에서 나온 값이다(LandscapeRender.cpp:1547–1559).
@@ -116,6 +124,8 @@ struct TerrainRenderDesc {
     bool renderCustomDepth = false;
     uint8 customDepthStencilValue = 0;
     bool visibleInMainPass = true;
+    // 광선 추적 장면에 넣는가다(UE bVisibleInRayTracing — Docs/Design/RayScene 4.11절).
+    bool visibleInRayTracing = true;
     // decal을 받는가와 contact shadow를 드리우는가다(UE primitive 기본 decal 수신·지형 proxy
     // bCastContactShadow — 둘 다 기본 참, base pass 스텐실 기준 값·그리기 flag가 읽는다, 45.2.9절).
     bool receivesDecals = true;
@@ -161,6 +171,14 @@ struct RenderTerrainUpdate {
 struct RenderTerrainEditorFlagsUpdate {
     RenderTerrainId id;
     uint32 editorFlags = 0;
+};
+
+// component가 든 묶음의 Polyte 메시만 바꾼다(TerrainRenderDesc::polyteInstance — 다른 값은
+// 그대로다). 메시의 장면 인스턴스는 머티리얼이 바뀔 때마다 새로 만들어진다. 이 갱신은 component의
+// 새 머티리얼을 기다리지 않고 그 추가와 같은 packet에 간다.
+struct RenderTerrainPolyteUpdate {
+    RenderTerrainId id;
+    RenderInstanceId instance;
 };
 
 } // namespace rocks::render

@@ -118,6 +118,8 @@ struct MaterialShaderTraitsFixed {
     bool usesTemporalResponsiveness = false;
     bool usesMotionVectorOffset = false;
     bool frontLayerTranslucency = false;
+    bool composesTransmittance = false;
+    bool usesTerrainGrass = false;
 };
 
 } // namespace rocks::material

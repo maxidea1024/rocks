@@ -1,0 +1,81 @@
+// 맞은 자리를 머티리얼 묶음(bin)마다 모으는 CS 셋이다(엔진 셰이더 타입 RayHitCountCompute, RayHitPlaceCompute,
+// RayHitListCompute — Docs/Design/RayScene 8.3.2절). 이 순서로 돈다. 묶음 수는 감싸 낸다(WrapGroupCount).
+//
+//   세기: 기록마다 묶음의 수를 올리고 그 광선의 표면을 "없음"으로 적는다.
+//   자리: 묶음마다 목록의 시작을 정하고 간접 dispatch 인자를 쓴다. 수는 0으로 되돌린다.
+//   목록: 광선 번호를 자기 묶음의 자리에 적는다. 끝나면 수가 다시 찬다.
+//
+// rayHitListsOutput은 묶음마다 (수, 시작) 두 word, 그 뒤 두 칸(목록에서 쓴 자리의 수, 투과와 세부의 첫 byte, 데칼 기록의 첫 byte,
+// closure를 고르는 씨), 그 뒤 목록이다. 시작하기 전에 목록 앞까지를 0으로 채운다. 목록의 순서는 정해져 있지 않다. 결과는 광선 번호의 자리에 쓰므로 순서와
+// 상관없다.
+// root 상수 RayHitGatherRoot(C++ RayHitGatherConstants): gatherControl = (광선 수, 묶음 수, 투과와 세부를 적을 첫 byte 또는 0,
+// 데칼 기록의 첫 byte 또는 0), gatherChoice.x = closure 하나를 고르는 난수의 씨(0이면 고르지 않는다).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Shared/RaySceneLayout.h"
+#include "/Engine/Generated/RendererShaders/RayHitGatherParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RayHitGatherConstants.rsh"
+
+// 광선이 맞은 구획의 묶음이다. 없으면 묶음 수 이상이다.
+uint LoadRayHitBin(uint slot) {
+    const uint place = rayHits.Load(slot * RayHitRecordBytes);
+    uint bin = RayHitNone;
+    if (place < RayHitMedium) {
+        // 묶음이 없는 구획은 0 − 1이라 가장 큰 값이다.
+        bin = (rayGeometries[place & ~RayHitFrontFace].y >> RayGeometryBinShift) - 1u;
+    }
+
+    return bin;
+}
+
+[numthreads(64, 1, 1)]
+void RayHitCountCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot >= RayHitGatherRoot.gatherControl.x) {
+        return;
+    }
+
+    raySurfacesOutput.Store(slot * RaySurfaceBytes, 0u);
+    const uint bin = LoadRayHitBin(slot);
+    if (bin < RayHitGatherRoot.gatherControl.y) {
+        rayHitListsOutput.InterlockedAdd(bin * RayHitBinBytes, 1u);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void RayHitPlaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint bin = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    const uint binCount = RayHitGatherRoot.gatherControl.y;
+    if (bin >= binCount) {
+        return;
+    }
+
+    if (bin == 0u) {
+        rayHitListsOutput.Store3(binCount * RayHitBinBytes + 4u,
+                                 uint3(RayHitGatherRoot.gatherControl.zw, RayHitGatherRoot.gatherChoice.x));
+    }
+
+    const uint count = rayHitListsOutput.Load(bin * RayHitBinBytes);
+    uint first = 0u;
+    rayHitListsOutput.InterlockedAdd(binCount * RayHitBinBytes, count, first);
+    rayHitListsOutput.Store2(bin * RayHitBinBytes, uint2(0u, first));
+    WriteDispatchArguments(rayHitArgumentsOutput, bin * RayHitArgumentBytes,
+                           DispatchArgumentsForThreads(count, RayHitGroupSize));
+}
+
+[numthreads(64, 1, 1)]
+void RayHitListCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot >= RayHitGatherRoot.gatherControl.x) {
+        return;
+    }
+
+    const uint binCount = RayHitGatherRoot.gatherControl.y;
+    const uint bin = LoadRayHitBin(slot);
+    if (bin < binCount) {
+        const uint first = rayHitListsOutput.Load(bin * RayHitBinBytes + 4u);
+        uint number = 0u;
+        rayHitListsOutput.InterlockedAdd(bin * RayHitBinBytes, 1u, number);
+        rayHitListsOutput.Store((binCount + RayHitListHeaderCells) * RayHitBinBytes + (first + number) * 4u, slot);
+    }
+}

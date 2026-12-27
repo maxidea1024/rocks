@@ -47,7 +47,7 @@ bool RegisterProcessProbe(const char* mode,
 
 // 인스턴스 정적 메시 CM6a1 시험이다(Docs/Design/EngineRuntime 43장 43.9절 시험 2–10): 기본값·
 // 리플렉션·저장 왕복과 등록 맞추기, 필드 setter 맞추기, 더하기·지우기·변환·custom data, bounds
-// 손계산(UE CalcBoundsImpl), 번호 알림, 겹침 질의, 렌더·물리 상태 없음, 할당 실패 무변경.
+// 손계산(UE CalcBoundsImpl), 번호 알림, 겹침 질의, 렌더 상태의 조건, 할당 실패 무변경.
 using namespace rocks;
 namespace instanced_static_mesh_component_tests_file {
 
@@ -550,12 +550,12 @@ TEST(InstancedStaticMesh_DefaultsAndReflection) {
     CHECK(HasFlag(schema.flags, TypeFlags::WorldOnly));
     CHECK(!HasFlag(schema.flags, TypeFlags::Abstract));
     CHECK(schema.baseType == ObjectTypeIdOf<StaticMeshComponent>());
-    // StaticMeshComponent 107(StaticMeshComponentTests) + ISM 10 + Primitive 굽기 필드
+    // StaticMeshComponent 114(StaticMeshComponentTests) + ISM 10 + Primitive 굽기 필드
     // (lightmapType, 에디터 데이터 빌드의 lightBakeSettings — Ignis 14.8.1절).
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
-    CHECK(schema.fields.Size() == 121 + PrimitiveBakeFields + ComponentEditorFields);
+    CHECK(schema.fields.Size() == 125 + PrimitiveBakeFields + ComponentEditorFields);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
@@ -591,9 +591,9 @@ TEST(InstancedStaticMesh_DefaultsAndReflection) {
     REQUIRE(world.Shutdown());
 }
 
-// 43.9절 시험 10: 등록된 게임 World에서 렌더 상태를 만들지 않는다(ERD155). 이 World는 물리 장면이
-// 없어 물리 상태도 없다(물리 상태는 InstancedStaticMeshPhysicsTests.cpp — 43.10절).
-TEST(InstancedStaticMesh_NoRenderOrPhysicsState) {
+// 43.12절: 렌더 상태는 인스턴스가 하나 이상일 때만 있다. 이 World는 물리 장면이 없어 물리 상태는
+// 없다(물리 상태는 InstancedStaticMeshPhysicsTests.cpp — 43.10절).
+TEST(InstancedStaticMesh_RenderStateNeedsInstances) {
     Fixture fixture;
     REQUIRE(fixture.registered);
     World& world = *fixture.world;
@@ -609,15 +609,23 @@ TEST(InstancedStaticMesh_NoRenderOrPhysicsState) {
         handle, [&](InstancedStaticMeshComponent& ism) noexcept {
             CHECK(ism.IsRegistered());
             REQUIRE(cube.Apply(ism, allocator));
-            REQUIRE(ism.AddInstance(At(0.0, 0.0, 0.0)));
             CHECK(!ism.HasSystemState(SystemStateKind::Render));
+            REQUIRE(ism.AddInstance(At(0.0, 0.0, 0.0)));
+            CHECK(ism.HasSystemState(SystemStateKind::Render));
+            REQUIRE(ism.RemoveInstance(0));
+            CHECK(!ism.HasSystemState(SystemStateKind::Render));
+            REQUIRE(ism.AddInstance(At(5.0, 0.0, 0.0)));
+            REQUIRE(ism.AddInstance(At(9.0, 0.0, 0.0)));
+            CHECK(ism.HasSystemState(SystemStateKind::Render));
             CHECK(!ism.HasSystemState(SystemStateKind::Physics));
         }));
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(world.With<InstancedStaticMeshComponent>(
         handle, [](InstancedStaticMeshComponent& ism) noexcept {
-            CHECK(!ism.HasSystemState(SystemStateKind::Render));
+            CHECK(ism.HasSystemState(SystemStateKind::Render));
             CHECK(!ism.HasSystemState(SystemStateKind::Physics));
+            REQUIRE(ism.ClearInstances());
+            CHECK(!ism.HasSystemState(SystemStateKind::Render));
         }));
     REQUIRE(world.Shutdown());
 }

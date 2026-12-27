@@ -1,0 +1,37 @@
+// 타일과 광원의 짝마다 가려짐을 하드웨어 광선 추적으로 구한다(엔진 셰이더 타입 RadiaLightRayShadowCompute —
+// Docs/Design/RayScene 5.4절, UE LumenSceneDirectLightingHardwareRayTracing.usf). RadiaLightShadow.rsf와 같은 짝을 받고
+// 같은 것을 적는다. root 상수 lightingMesh = (0, 시작을 광원 쪽으로 띄우는 거리(cm), 지역 광원에 닿기 전에 멈추는
+// 거리(cm), 0)이다.
+#include "/Engine/Private/Radia/RadiaLightShadowMask.rsh"
+#include "/Engine/Private/Radia/RadiaLightingViewOffset.rsh"
+#include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
+
+float RadiaTraceShadow(RadiaShadowQuery query) {
+    const float bias = RadiaLightingRoot.lightingMesh.y;
+    const bool directional = query.light.kind == ForwardLightKindDirectional;
+    const float reach = directional ? RadiaLightingRoot.lightingScale.z
+                                    : length(query.toLight) - RadiaLightingRoot.lightingMesh.z;
+    const float3 direction = normalize(query.toLight);
+    // 비스듬한 빛일수록 표면에서 멀리 시작한다.
+    const float begin = bias + 2.0 * bias * saturate(1.0 - query.NoL);
+    float visibility = 1.0;
+    if (begin < reach) {
+        const float3 start =
+            query.surface.position + RadiaLightingViewOffset(RadiaLightingRoot.lightingControl.w);
+        // 광선을 보는 면은 지나간다. 카드의 표면이 실제 삼각형에서 조금 떨어져 있어도 자기를 가리지 않고, 닫힌 물체는
+        // 광선이 나가는 면이 가린다.
+        const RaySceneHit hit =
+            TraceRayScene(MakeRay(start, begin, direction, reach),
+                          RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_FRONT_FACING_TRIANGLES,
+                          RayMaskOpaqueShadow);
+        visibility = hit.found ? 0.0 : 1.0;
+    }
+
+    return visibility;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaLightRayShadowCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID,
+                                uint threadIndex : SV_GroupIndex) {
+    StoreRadiaLightShadow(groupId, thread, threadIndex);
+}

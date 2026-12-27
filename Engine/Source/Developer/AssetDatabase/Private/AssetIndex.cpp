@@ -1259,6 +1259,35 @@ Result<void> AssetIndex::Refresh(platform::FileSystem& files, AssetMount mount, 
     return Result<void>::Success();
 }
 
+Result<void> AssetIndex::ReadFileEntry(platform::FileSystem& files, AssetMount mount,
+                                       StringView fileName, StringView absolutePath,
+                                       const PackageReadOptions& options,
+                                       AssetIndexEntry& out) const noexcept {
+    if (absolutePath.IsEmpty() || !layout_->HasMount(mount) ||
+        fileName.ByteCount() <= EditorPackageExtension.ByteCount() ||
+        !fileName.EndsWith(EditorPackageExtension)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PackageReadOptions editor = options;
+    editor.expectedKind = PackageKind::Editor;
+    editor.types = nullptr;
+    Array<AssetIndexEntry> found(*allocator_);
+    Array<AssetIndexDiagnostic> diagnostics(*allocator_);
+    if (auto read = RereadFile(files, editor, mount, fileName, absolutePath, found, diagnostics);
+        !read) {
+        return read;
+    }
+
+    if (found.IsEmpty()) {
+        const ErrorCode error = diagnostics.IsEmpty() ? ErrorCode::NotFound : diagnostics[0].error;
+        return Result<void>::Failure(error != ErrorCode::None ? error : ErrorCode::CorruptData);
+    }
+
+    out = Move(found[0]);
+    return Result<void>::Success();
+}
+
 Result<void> AssetIndex::RereadFile(platform::FileSystem& files, const PackageReadOptions& editor,
                                     AssetMount mount, StringView fileName, StringView readPath,
                                     Array<AssetIndexEntry>& found,

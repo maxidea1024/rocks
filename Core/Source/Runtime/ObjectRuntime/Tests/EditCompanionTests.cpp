@@ -438,22 +438,34 @@ TEST(EditCompanions_InteractiveCancelWithUnevenBoxes) {
     }
 }
 
-// 강한 참조 동반 필드는 Interactive 시작 값을 둘 수 없어 Begin Unsupported다(관찰자 없음, 원인
-// Error 로그 — 형이 고른 필드다). 일반 편집은 시작 값을 두지 않으므로 된다.
+// 강한 참조 동반 필드도 Interactive 시작 값에 들어간다: 끄는 동안 바뀐 partner를 Cancel이 시작
+// 대상으로 되돌린다(value와 한 묶음).
 TEST(EditCompanions_StrongReferenceCompanionInInteractive) {
     SystemAllocator allocator;
     CompanionFixture fixture(allocator);
     REQUIRE(fixture.Start());
     auto target = fixture.Make<EditCompanionTarget>(fixture.partner);
+    auto start = fixture.Make<EditCompanionTarget>(fixture.marker);
+    auto other = fixture.Make<EditCompanionTarget>(fixture.marker);
     const ObjectHandle objects[] = {target.Handle()};
+    EditCompanionTarget* edited = fixture.Get(objects[0]);
+    edited->value = 3;
+    REQUIRE(
+        fixture.registry.SetReference(fixture.access, objects[0], edited->partner, start.Handle()));
     const EditItem items[] = {{fixture.valuePath.View(), EditChangeKind::Committed}};
-    CHECK(CompanionErrorOf(InteractiveEdit::Begin(fixture.registry, fixture.access,
-                                                  {objects, items, EditOrigin::User})) ==
-          ErrorCode::Unsupported);
-    CHECK(fixture.recorder.count == 0);
-    CHECK(fixture.Errors() == 1);
-    REQUIRE(fixture.SetValue(objects, 8));
-    CHECK(fixture.Get(objects[0])->value == 8);
+    CompanionWrite write{fixture, 20};
+    auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                        {objects, items, EditOrigin::User});
+    REQUIRE(begun);
+    InteractiveEdit edit = Move(begun.Value());
+    REQUIRE(edit.Update(&WriteCompanionValue, &write));
+    REQUIRE(
+        fixture.registry.SetReference(fixture.access, objects[0], edited->partner, other.Handle()));
+    REQUIRE(edit.Cancel());
+    CHECK(edited->value == 3);
+    CHECK(edited->partner.Handle() == start.Handle());
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    CHECK(fixture.Errors() == 0);
 }
 #endif
 

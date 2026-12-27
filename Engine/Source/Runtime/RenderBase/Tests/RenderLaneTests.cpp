@@ -8,6 +8,7 @@
 #include <Meta/LaneTransfer.h>
 #include <ReflectionTestFixtures/ArrayFixture.generated.h>
 #include <ReflectionTestFixtures/WeakObjectRefFixture.generated.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 using namespace rocks;
@@ -1004,6 +1005,70 @@ TEST(RenderLane_ReadbackNoticeCarriesTag) {
     CHECK(result.Value().View()[0] == 0x3c);
     REQUIRE(lane.Retire(textures[0]));
     CHECK(lane.Shutdown());
+}
+
+// 실패한 결과: 통지에 tag와 오류가 있고, lane에는 가져갈 결과가 남지 않는다. 결과를 보관할 자리를
+// 할당하지 못해도 통지는 간다.
+TEST(RenderLane_FailedReadbackNotifiesAndLeavesNothing) {
+    constexpr uint64 Tag = 0x4B434950u;
+    const auto findNotice = [](RenderLane& lane, Allocator& allocator, RenderNotice& out) noexcept {
+        Array<RenderNotice> notices(allocator);
+        CHECK(lane.Notices().TakeAll(notices));
+        usize found = 0;
+        for (const RenderNotice& notice : notices) {
+            if (notice.kind == RenderNoticeKind::ReadbackReady) {
+                out = notice;
+                ++found;
+            }
+        }
+
+        return found == 1;
+    };
+    SystemAllocator system;
+    {
+        // 만들어지지 않은 텍스처의 readback이다.
+        RecordingDevice device(system);
+        TestProcessor processor;
+        RenderLane lane(system, device);
+        REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+        auto texture = lane.ReserveHandle(RenderResourceKind::Texture);
+        CHECK(texture);
+        auto readback = lane.RequestReadback(texture ? texture.Value() : RenderHandle{}, Tag);
+        CHECK(readback && lane.Drain(RenderDrainReason::Test));
+        RenderNotice notice;
+        CHECK(findNotice(lane, system, notice));
+        CHECK(notice.error != ErrorCode::None && notice.value == Tag);
+        CHECK(readback && notice.frame == readback.Value());
+        CHECK(lane.TakeReadback(notice.frame).Error() == ErrorCode::NotFound);
+        CHECK(!texture || lane.Retire(texture.Value()));
+        CHECK(lane.Shutdown());
+    }
+
+    // 첫 할당은 결과 자리, 둘째는 통지 자리다.
+    for (uint64 failure = 1; failure <= 3; ++failure) {
+        test::NFailAllocator allocator(system);
+        RecordingDevice device(system);
+        TestProcessor processor;
+        RenderLane lane(allocator, device);
+        REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Inline, processor)));
+        Array<RenderNotice> before(system);
+        CHECK(lane.Notices().TakeAll(before));
+        allocator.FailOnAttempt(failure);
+        auto posted = lane.PostReadbackResult(RenderBlob{}, Tag);
+        allocator.DisableFailure();
+        CHECK(posted.IsOk() == (failure != 1));
+        // 통지를 할당하지 못하면 Dropped가 오른다.
+        CHECK(lane.Notices().Dropped() == (failure == 2 ? 1u : 0u));
+        if (failure != 2) {
+            RenderNotice notice;
+            CHECK(findNotice(lane, system, notice));
+            CHECK(notice.value == Tag);
+            CHECK(notice.error == (failure == 1 ? ErrorCode::OutOfMemory : ErrorCode::None));
+            CHECK(lane.TakeReadback(notice.frame).IsOk() == posted.IsOk());
+        }
+
+        CHECK(lane.Shutdown());
+    }
 }
 
 // CPU 결과 게시(개정 92): 복사 없이 바로 ReadbackReady(value = tag)가 오고 TakeReadback이 그 byte를

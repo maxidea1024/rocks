@@ -1,0 +1,121 @@
+# Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
+
+개정 2(2026-12-27 — ST10d1a 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+
+## 54. Tryout World 보기
+
+### 54.1 확인한 사실
+
+UE 5.8(`Engine/Source/` 아래):
+
+| 사실 | 근거 |
+|---|---|
+| Outliner는 World를 스스로 고른다. 사용자가 고른 World, Standalone Play World, 편집 World 순이다 | `Editor/SceneOutliner/Private/SceneOutlinerHelpers.cpp` 105–170행 |
+| 설정 메뉴의 Worlds 묶음에 `Auto`와 World마다 항목이 있다 | `Editor/SceneOutliner/Private/ActorMode.cpp` 196–235행 |
+| Play World에만 있는 Actor의 이름은 노란색(0.9, 0.8, 0.4)이다 | `Editor/SceneOutliner/Private/SceneOutlinerStandaloneTypes.cpp` 69–74행 |
+| Play가 시작되면 편집 선택을 비우고, 끝나면 되돌린다 | `Editor/UnrealEd/Private/PlayLevel.cpp` 296행, 2951행 |
+| Eject(F8)는 viewport만 바꾼다. 게임은 계속 돌고 플레이어도 폰을 그대로 가진다. 게임 화면이 내려가면서 마우스와 입력이 에디터로 온다 | 같은 파일 2028–2173행 `ToggleBetweenPIEandSIE`, `Editor/LevelEditor/Private/SLevelViewport.cpp` 5262–5299행 |
+| Eject한 편집 카메라는 플레이어가 보던 자리에서 시작하고 Roll은 0이다. viewport는 Realtime이다 | `PlayLevel.cpp` 2120–2144행 |
+| Eject와 Possess는 선택을 비운다. Eject할 때는 Play 전에 골랐던 Actor의 대응 Actor를 고른다 | 같은 파일 2147–2170행 |
+| Possess는 undo 기록을 비운다 | 같은 파일 2068행 |
+| Simulate로 시작하면 플레이어는 폰 없이 관전한다. Possess할 때 자동 조종 폰이 있으면 그것을, 없으면 새 폰을 준다. PlayerStart가 없으면 카메라 자리에 놓는다 | `Runtime/Engine/Private/GameModeBase.cpp` 1421행 `SpawnPlayerFromSimulate`, `PlayLevel.cpp` 2882행 |
+| Keep Simulation Changes(K)는 고른 Play Actor의 편집 가능한 속성을 같은 편집 Actor에 옮긴다. undo 하나이고, 옮긴 수를 알림으로 보인다. 새로 생긴 Actor와 붙이기는 옮기지 않는다 | `Editor/LevelEditor/Private/LevelEditorActions.cpp` 2720–2823행 |
+| 툴바의 Simulate와 Possess/Eject는 한 칸을 나눠 쓴다. 새 창에서 돌면 켜지지 않는다 | `Editor/UnrealEd/Private/Kismet2/DebuggerCommands.cpp` 653–679행, 1916행 |
+
+Rocks에서 확인한 사실:
+
+- Tryout World의 객체는 Tryout Engine의 Registry에 있고 타입 Registry도 다르다. 네이티브 타입의 `TypeId`는 같다. 실행 문맥이 열려 있지 않은 UI 스레드는 어느 Registry든 읽을 수 있다(`ObjectRegistry::ScopedAccess`).
+- 패널이 `EditorLevelSession`에서 쓰는 것은 World, 문서, 명령, 타입 Registry, 세대, 관찰자다. 레벨 파일에 닿는 함수(`Open`·`Save`·`Close`)는 따로 쓴다.
+- 구조 명령(Actor 만들기·지우기·붙이기)은 편집 World에서만 돈다(`EnterStructural`). 값 명령은 World 종류를 보지 않는다.
+- Tryout Actor는 원본과 Entity Guid가 같다(WE-D4).
+- World가 사라지는 때는 `EngineSubsystem::OnWorldDestroyed`로 안다. 맵을 옮길 때도 온다.
+
+### 54.2 결정
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| STD370 | 패널은 World를 `EditorWorldSource`에서 얻는다. `EditorLevelSession`이 그 하나이고, Tryout World를 보이는 `TryoutWorldSource`가 다른 하나다 | 패널이 두 World를 같은 코드로 다룬다. `EditorLevelSession`이 Tryout World를 돌려주게 하면 저장·자동 저장·조명 굽기가 게임 World를 편집 레벨로 안다 |
+| STD371 | 어느 World를 볼지는 패널마다 `EditorWorldView`가 정한다. Outliner와 Inspector는 하나를 나눠 쓰고, 레벨 viewport는 자기 것을 쓴다 | UE도 Outliner는 Play를 시작하면 바로 Play World로 바뀌고, viewport는 Eject해야 바뀐다. Inspector는 고른 것을 따르므로 Outliner와 같아야 한다 |
+| STD372 | Tryout World의 문서는 자기 undo 기록을 갖고 World와 함께 사라진다. 레벨 파일의 dirty와 자동 저장에 닿지 않는다 | 게임이 만든 상태는 저장할 것이 아니다. UE도 Possess와 Play 끝에서 기록을 비운다 |
+| STD373 | Tryout World에서는 값만 고친다. Actor를 만들고 지우고 붙이는 명령은 꺼진다 | 구조 기록은 레벨 본문을 전제로 한다. 게임 도중의 Destroy는 `EndPlay`를 부르므로 되돌릴 수 없다. UE는 지울 수 있다(차이) |
+| STD374 | 조종 놓기는 화면과 입력만 바꾼다. 플레이어와 폰은 그대로다 | UE와 같다. 다시 잡으면 보던 게임이 이어진다 |
+| STD375 | 놓은 화면은 레벨 viewport의 편집 화면이다. 카메라만 Tryout용으로 따로 두고 끝나면 편집 카메라로 돌아간다 | 보기 모드·Show·기즈모·격자를 다시 만들지 않는다. Tryout이 편집 카메라를 옮기지 않는 규칙(53장 STD379)을 지킨다 |
+| STD376 | 바뀐 것 가져오기는 값을 Entity Guid로 짝지은 편집 Actor에 undo 하나로 쓴다. 읽기 전용이거나 편집 화면에 나오지 않는 필드는 옮기지 않는다 | UE와 같다. 핸들은 두 Registry 사이에서 뜻이 없다 |
+
+### 54.3 구조
+
+```
+EditorWorldSource(EditorBackend)            World · 문서 · 명령 · 타입 · 세대 · 관찰자
+  ├─ EditorLevelSession                     편집 World
+  └─ TryoutWorldSource                      지금 Tryout World(맵을 옮기면 새 World)
+EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르고 바뀌면 알린다
+  ├─ Outliner · Inspector                   고른 것(Auto · Editor World · Tryout World)
+  └─ 레벨 viewport                          조종을 놓았으면 Tryout World
+```
+
+- `EditorWorldSource`: `IsOpen`, `GetWorld`, `Document`, `Level`, `Types`, `Commands`, `StructureCommands`, `Generation`, `AddListener`, `RemoveListener`, `RequestFrame`, `RequestFrameSelection`. 관찰자 목록은 기반 클래스가 쥔다.
+- `EditorWorldSourceListener`의 알림은 셋이다.
+  - `OnWorldReleasing`: 앞 World를 곧 놓는다. 문서와 World가 아직 살아 있다. 패널은 여기서 구독을 풀고 World를 가리키는 것을 버린다. 뒤에 World가 사라지든(레벨 닫기) 살아 있든(보일 World 바꾸기) 같은 코드로 끝난다.
+  - `OnWorldChanged`: 새 World를 준다. 열린 것이 없을 수도 있다.
+  - `OnFrameRequested`: 레벨 viewport가 고른 것에 화면을 맞춘다.
+- 열려 있던 끌기 기록은 World를 놓는 쪽이 `OnWorldReleasing` 뒤에 취소한다. 패널은 끌던 상태만 버린다.
+- 레벨 파일에 묶인 화면(창 제목, World Settings, 섬네일)은 `EditorLevelSessionListener`로 듣는다. 둘 다 알릴 때는 이쪽이 먼저다.
+- `TryoutWorldSource`는 셸 Tryout이 쥔다. 세션이 Running이 되면 지금 World의 문서를 열고, World가 사라지기 전에 닫는다. 게임 프레임마다 죽은 선택을 뺀다(`SelectionSet::Prune`).
+- 값 명령이 부르는 게임 코드(`PostEditChange`)는 세션 안에서 돈다(`ShellTryoutHost::RunInSession`). 세션이 바쁘면 명령은 Busy로 거부된다.
+
+### 54.4 Outliner와 Inspector
+
+1. Tryout이 시작되면 둘은 Tryout World로 바뀌고, 끝나면 편집 World로 돌아온다(`Auto`). Outliner의 설정 메뉴에서 고정할 수 있다. 고정한 값은 저장하지 않는다.
+2. 편집 World의 선택은 그 문서에 그대로 남는다. 돌아오면 다시 보인다.
+3. Tryout World에만 있는 Actor의 이름은 노란색이다(테마 색 하나).
+4. 이름 바꾸기, 끌어서 붙이기, 폴더, 지우기, 배치 메뉴는 Tryout World에서 꺼진다. 찾기, 정렬, 펼치기, 고르기는 그대로다.
+5. 게임 도중 Actor가 생기고 사라지는 것은 목록에 모아서 반영한다. 정렬은 1초에 한 번까지만 다시 한다(UE와 같다).
+6. Inspector의 값은 게임이 바꾸면 따라 바뀐다. 프레임마다 다시 읽는 것은 보이는 줄뿐이다.
+
+### 54.5 조종 놓기와 잡기
+
+1. 명령은 `Possess or Eject Player`(F8, `Strata.PlayWorld`)다. 툴바 단추는 돌 때만 보이고, 놓을 수 있으면 `Eject`, 잡을 수 있으면 `Possess`다. 새 게임 창에서 돌거나 스크립트가 멈춰 있으면 꺼진다.
+2. 놓기: 게임 화면을 내리고 게임 입력을 비운다(`FocusLost`와 같은 길). 편집 화면이 Tryout World를 그린다. 카메라는 플레이어가 보던 자리와 방향이고 Roll은 0이다. 직교 보기면 자리만 옮긴다. Realtime은 켜진다.
+3. 잡기: 게임 화면이 돌아오고 초점을 얻는다. 마우스는 누를 때 잡는다.
+4. 바뀔 때마다 53.5b절의 테두리가 보인다. 놓을 때는 노란색, 잡을 때는 초록색이다.
+5. 놓으면 Play 전에 골랐던 Actor와 짝이 되는 Actor를 고른다. 잡으면 선택을 비운다.
+6. 끝내면 편집 카메라와 보기 모드가 Tryout 전 값으로 돌아온다. 놓은 채 끝나도 같다.
+
+### 54.6 Simulate
+
+1. Play 방식에 `Simulate`(Alt+S)를 더한다. 플레이어는 폰 없이 관전하고, 처음부터 조종을 놓은 화면이다. 카메라는 편집 카메라 자리 그대로다.
+2. 도는 도중의 Alt+S는 조종 놓기와 같다. 이미 놓았으면 꺼진다.
+3. 처음 잡을 때 `GameDirector`가 폰을 준다. 자동 조종 폰, PlayerStart, 카메라 자리 순으로 찾는다.
+
+### 54.7 바뀐 것 가져오기
+
+1. 명령은 `Keep Simulation Changes`(K, `LevelEditor` 셋)다. Tryout World에서 고른 Actor 가운데 편집 World의 짝과 다른 값이 있을 때 켜진다.
+2. Actor와 그 컴포넌트(이름으로 짝지음)의 편집 가능한 필드를 비교해 다른 것만 옮긴다. 월드 변환은 루트의 상대 변환으로 옮긴다.
+3. 다른 Actor를 가리키는 참조는 Guid로 편집 World의 대상을 찾는다. 짝이 없으면 그 필드를 건너뛰고 Info를 남긴다.
+4. 편집 문서의 기록 하나(`Keep Simulation Changes`)다. 레벨은 dirty가 된다.
+5. 알림: `Saved state for {Label} ({Count} properties)`, 여럿이면 `Saved state for {Actors} actors ({Count} properties)`, 없으면 `No properties were copied`(실패 표시).
+
+### 54.8 단계
+
+| 단계 | 내용 | 판정 |
+|---|---|---|
+| ST10d1a | `EditorWorldSource`를 뽑아 패널을 옮김(동작은 그대로) | 있는 EditorTests와 self-test |
+| ST10d1b | `TryoutWorldSource`, `EditorWorldView`, Outliner와 Inspector의 전환 | EditorTests: 시작·끝·맵 이동에서 문서 수명, 죽은 Actor가 선택에서 빠짐, 구조 명령이 꺼짐, 편집 선택이 남음. self-test: 도는 동안 Outliner를 갈무리 |
+| ST10d2a | 조종 놓기와 잡기 | EditorTests: 화면과 입력이 바뀜, 카메라 자리, 끝난 뒤의 편집 카메라, 켜짐 조건. self-test: 놓은 화면을 갈무리 |
+| ST10d2b | Simulate | EditorTests: 폰 없는 시작, 잡을 때의 폰 셋. self-test: 시작과 잡기 |
+| ST10d3 | 놓은 화면의 고르기와 기즈모 | EditorTests: 고른 Tryout Actor를 옮김, undo. self-test: 실제 클릭 |
+| ST10d4 | 바뀐 것 가져오기 | EditorTests: 값·변환·참조, 짝 없음, 읽기 전용, undo 하나, 알림 글 |
+| ST10d5 | 여러 세션(35.9절) | PI03·PI04. NetMode는 네트워킹 세션의 게임 서버 단계 뒤 |
+
+### 54.9 한계와 UE와 다른 점
+
+- Tryout World에서 Actor를 지우거나 복제할 수 없다(STD373).
+- UE의 Update In PIE 설정(끄면 Outliner가 게임 도중 갱신을 멈춘다)은 넣지 않는다. 갱신을 모아서 하므로 끌 까닭이 없다. 큰 레벨에서 느리면 다시 본다.
+- Keep Simulation Changes의 애니메이션 저장은 스켈레탈 메시 녹화가 생긴 뒤에 한다.
+
+### 54.10 개정 이력
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-27 | 설계: STD370–STD376, 단계 ST10d1a–ST10d5 |
+| 2 | 2026-12-27 | ST10d1a 구현: `EditorWorldSource`와 관찰자를 뽑고 Outliner, Inspector, 레벨 viewport를 옮김. 문서 구독은 World가 살아 있을 때 푼다 |

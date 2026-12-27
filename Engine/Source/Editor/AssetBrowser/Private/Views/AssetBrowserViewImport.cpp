@@ -189,6 +189,20 @@ void AssetBrowserView::OpenImportDialog() noexcept {
     RequestFileDialog(AssetBrowserFileDialogPurpose::Import, ImportFolderPath());
 }
 
+void AssetBrowserView::ShowUnfiltered(uint32 folder) noexcept {
+    query_.Clear();
+    if (auto cleared = search_->SetText(StringView()); !cleared) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser could not clear the search ({Error})",
+                     ErrorCodeName(cleared.Error()));
+    }
+
+    Navigate(folder, true);
+    if (!typeFilter_.IsEmpty()) {
+        typeFilter_.Clear();
+        RefreshAssets(false);
+    }
+}
+
 Result<void> AssetBrowserView::ImportInto(StringView folderPath) noexcept {
     RebuildIfStale();
     const uint32 folder = model_.FindFolderByPath(folderPath);
@@ -219,20 +233,8 @@ Result<void> AssetBrowserView::ImportInto(StringView folderPath) noexcept {
         return copied;
     }
 
-    // 검색·형식 필터를 비우고 그 폴더로 간 뒤(Show in Folder와 같다 — 임포트 결과가 보인다) 그 폴더
-    // 대상으로 연다.
-    query_.Clear();
-    if (auto cleared = search_->SetText(StringView()); !cleared) {
-        Log::Warning(LogAssetBrowser, "The Asset Browser could not clear the search ({Error})",
-                     ErrorCodeName(cleared.Error()));
-    }
-
-    Navigate(folder, true);
-    if (!typeFilter_.IsEmpty()) {
-        typeFilter_.Clear();
-        RefreshAssets(false);
-    }
-
+    // 임포트 결과가 보이게 그 폴더로 간 뒤 그 폴더 대상으로 연다.
+    ShowUnfiltered(folder);
     RequestFileDialog(AssetBrowserFileDialogPurpose::Import, path.View());
     return Result<void>::Success();
 }

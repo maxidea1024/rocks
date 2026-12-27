@@ -224,7 +224,8 @@ Result<BufferHandle> D3D12Device::CreateBuffer(const BufferDesc& desc,
 
 D3D12_RESOURCE_DESC D3D12Device::BufferResourceFor(const BufferDesc& desc) noexcept {
     D3D12_RESOURCE_DESC resource = BufferResource(desc.size);
-    if (HasAnyBufferUsage(desc.usage, BufferUsage::ShaderWrite)) {
+    if (HasAnyBufferUsage(desc.usage,
+                          BufferUsage::ShaderWrite | BufferUsage::AccelerationStructure)) {
         resource.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     }
 
@@ -234,12 +235,21 @@ D3D12_RESOURCE_DESC D3D12Device::BufferResourceFor(const BufferDesc& desc) noexc
 Result<BufferHandle> D3D12Device::CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
                                                  const Placement* placement) noexcept {
     // placed 버퍼는 초기 데이터가 없다(내용은 획득 뒤 쓴다).
+    // 가속 구조 저장소도 빌드가 채운다.
     auto valid = ValidateBufferDesc(desc);
-    if (!valid || initial.Size() != (placement != nullptr ? 0u : desc.size)) {
+    const bool acceleration = HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure);
+    const bool uploads = placement == nullptr && !acceleration;
+    if (!valid || initial.Size() != (uploads ? desc.size : 0u) ||
+        (acceleration && placement != nullptr)) {
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
     platform::LockGuard lock(gate_);
+    if (acceleration && !caps_.features.rayQuery) {
+        return FailCode<BufferHandle>(ErrorCode::Unsupported,
+                                      "acceleration structure buffer needs ray query support");
+    }
+
     if (desc.size > caps_.limits.bufferBytes) {
         return FailCode<BufferHandle>(ErrorCode::Unsupported,
                                       "buffer size exceeds the device limit (bufferBytes)");
@@ -270,9 +280,13 @@ Result<BufferHandle> D3D12Device::CreateBufferIn(const BufferDesc& desc, Span<co
 
         record.heap = placement->heap;
     } else {
+        // 가속 구조 저장소는 만들 때의 상태로 끝까지 산다(D3D12 규칙 — 전이할 수 없다).
+        const D3D12_RESOURCE_STATES state =
+            acceleration ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
+                         : D3D12_RESOURCE_STATE_COMMON;
         const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_DEFAULT);
-        if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &resource,
-                                                    D3D12_RESOURCE_STATE_COMMON, nullptr,
+        if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &resource, state,
+                                                    nullptr,
                                                     IID_PPV_ARGS(record.resource.Out())))) {
             return FailWith<BufferHandle>("buffer creation failed");
         }
@@ -282,7 +296,7 @@ Result<BufferHandle> D3D12Device::CreateBufferIn(const BufferDesc& desc, Span<co
     record.size = desc.size;
     record.desc = desc;
     // placed 버퍼는 업로드하지 않는다(heap 구간을 다른 자원이 쓰는 중일 수 있다).
-    if (placement == nullptr) {
+    if (uploads) {
         auto copied = RecordBufferUpload(record.resource.Get(), 0, initial);
         if (!copied) {
             return Result<BufferHandle>::Failure(copied.Error());
@@ -340,7 +354,15 @@ Result<BufferViewHandle> D3D12Device::CreateBufferView(BufferHandle handle,
     int64 cpuDescriptor = -1;
     const UINT64 first = range.offset / range.elementBytes;
     const UINT count = static_cast<UINT>(range.elementCount);
-    if (desc.access == ViewAccess::Read) {
+    const bool acceleration = desc.kind == BufferViewKind::AccelerationStructure;
+    if (acceleration) {
+        // 자원 인자는 null이고 주소로 가리킨다(D3D12 규칙).
+        D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+        view.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.RaytracingAccelerationStructure.Location = buffer->address + range.offset;
+        device_->CreateShaderResourceView(nullptr, &view, srvs_.Cpu(descriptor.Value()));
+    } else if (desc.access == ViewAccess::Read) {
         D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
         view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
         view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -404,6 +426,14 @@ Result<BufferViewHandle> D3D12Device::CreateBufferView(BufferHandle handle,
                             ? GetPixelFormatInfo(desc.format).shaderType
                             : PixelShaderType::None;
     record.heap = buffer->heap;
+    if (acceleration) {
+        record.level = desc.level;
+        record.storage = handle;
+        record.offset = range.offset;
+        record.bytes = range.Bytes();
+        record.address = buffer->address + range.offset;
+    }
+
     auto added = bufferViews_.TryAdd(Move(record));
     if (!added) {
         srvs_.Free(descriptor.Value());

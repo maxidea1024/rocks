@@ -322,6 +322,26 @@ TEST(AssetTypeHooks_FindExtensionByTypeAndKind) {
     CHECK(table.FindExtension(base, OtherKind) == nullptr);
     CHECK(table.FindExtension(base, Guid{}) == nullptr);
     CHECK(table.FindExtension(derived, Kind) == nullptr);
+    // base 사슬을 보는 조회는 하위 타입에서도 찾고, 하위 타입에 따로 등록하면 그것을 준다.
+    const auto nearest = [&](TypeId type, Guid kind) noexcept {
+        auto found = table.FindNearestExtension(type, kind);
+        CHECK(found);
+        return found ? found.Value() : nullptr;
+    };
+    CHECK(nearest(derived, Kind) == &Payload && nearest(base, Kind) == &Payload);
+    CHECK(nearest(derived, OtherKind) == nullptr);
+    CHECK(nearest(derived, Guid{}) == nullptr && nearest(TypeId{}, Kind) == nullptr);
+    CHECK(!table.FindNearestExtension(TypeId{0xe7e7e7e7ull, 9}, Kind));
+    {
+        static constexpr uint32 DerivedPayload = 8;
+        AssetTypeHooks own = extension;
+        own.extension = &DerivedPayload;
+        auto derivedToken = table.Register(derived, own);
+        REQUIRE(derivedToken);
+        CHECK(nearest(derived, Kind) == &DerivedPayload && nearest(base, Kind) == &Payload);
+    }
+
+    CHECK(nearest(derived, Kind) == &Payload);
     CHECK(table.Register(base, extension).Error() == ErrorCode::AlreadyExists);
 
     AssetTypeHooks kindOnly;

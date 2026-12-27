@@ -90,11 +90,11 @@ Result<void> WriteTestClipboard(StringView text) noexcept {
     return TestClipboard().TryAssign(text);
 }
 
-// 선택이 없는 시험 브라우저다(찾아가기만 센다).
+// 시험 브라우저다. 선택은 selected 하나이고(null이면 없음) 찾아가기를 센다.
 class TestBrowser final : public AssetBrowsingProvider {
 public:
-    Result<void> SelectedAssets(Array<AssetId>&) noexcept override {
-        return Result<void>::Success();
+    Result<void> SelectedAssets(Array<AssetId>& out) noexcept override {
+        return selected.IsNull() ? Result<void>::Success() : out.TryPushBack(selected);
     }
 
     Result<void> ShowAssets(Span<const AssetId> assets) noexcept override {
@@ -107,8 +107,13 @@ public:
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    Result<void> BeginCreate(editor::AssetInlineCreateArgs&&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     uint32 shows = 0;
     AssetId shown{};
+    AssetId selected{};
 };
 
 // 시험 장면이다: 에셋 세션(Axle·Wheel·Cart — Wheel은 닫는다), Cart 에셋 문서, 셸 브라우저 연결,
@@ -487,9 +492,67 @@ TEST(InspectorAssetEntry_PickAndClear) {
     kept.Value()->Menu()->Clear();
     CHECK(changes == 3u && value == FixedId(MissingId));
 
+    // accepts는 타입이 맞는 에셋을 더 좁힌다. 이미 든 값은 그대로 보인다.
+    value = FixedId(WheelId);
+    auto narrowed = InspectorAssetEntryBox::Make(
+        scene.allocator, scene.RowUi(),
+        {.allowedType = AxleType(),
+         .current = Delegate<AssetId()>::CreateLambda([&value]() noexcept { return value; }),
+         .onChanged = Delegate<void(AssetId)>::CreateLambda(
+             [&value](AssetId asset) noexcept { value = asset; }),
+         .accepts = Delegate<bool(AssetId)>::CreateLambda(
+             [](AssetId asset) noexcept { return asset == FixedId(AxleId); })});
+    REQUIRE(narrowed.IsOk());
+    InspectorAssetMenu& narrow = *narrowed.Value()->Menu();
+    CHECK(LabelIs(narrow, StringView("Wheel")));
+    narrow.Pick(FixedId(AxleId));
+    CHECK(value == FixedId(AxleId));
+    narrow.Pick(FixedId(WheelId));
+    CHECK(value == FixedId(AxleId));
+
     InspectorAssetEntryArgs unbound;
     CHECK(InspectorAssetEntryBox::Make(scene.allocator, scene.RowUi(), Move(unbound)).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// accepts가 거른 에셋은 고르거나 붙일 수 없고, 이미 정한 값은 그대로 보인다.
+TEST(InspectorAssetEntry_AcceptsOnPasteAndUseSelected) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    AssetId value = FixedId(AxleId);
+    uint32 changes = 0;
+    AssetId allowed = FixedId(WheelId);
+    auto made = InspectorAssetEntryBox::Make(
+        scene.allocator, scene.RowUi(),
+        {.allowedType = AxleType(),
+         .current = Delegate<AssetId()>::CreateLambda([&value]() noexcept { return value; }),
+         .onChanged =
+             Delegate<void(AssetId)>::CreateLambda([&value, &changes](AssetId asset) noexcept {
+                 value = asset;
+                 ++changes;
+             }),
+         .accepts = Delegate<bool(AssetId)>::CreateLambda(
+             [&allowed](AssetId asset) noexcept { return asset == allowed; })});
+    REQUIRE(made.IsOk());
+    InspectorAssetMenu& menu = *made.Value()->Menu();
+    CHECK(LabelIs(menu, StringView("Axle")));
+    menu.Copy();
+    menu.Pick(FixedId(WheelId));
+    CHECK(changes == 1u && value == FixedId(WheelId));
+    menu.Pick(FixedId(AxleId));
+    menu.Paste();
+    CHECK(changes == 1u && value == FixedId(WheelId));
+    allowed = FixedId(AxleId);
+    menu.Paste();
+    CHECK(changes == 2u && value == FixedId(AxleId));
+
+    // Use Selected도 거른 에셋은 쓰지 않는다.
+    scene.browser.selected = FixedId(WheelId);
+    menu.UseSelected();
+    CHECK(changes == 2u);
+    allowed = FixedId(WheelId);
+    menu.UseSelected();
+    CHECK(changes == 3u && value == FixedId(WheelId));
 }
 
 // 배치 함수의 RowUi는 보기 셰이퍼·글자 크기·에셋 문맥이다(짓기 동안 원본이 채운다).

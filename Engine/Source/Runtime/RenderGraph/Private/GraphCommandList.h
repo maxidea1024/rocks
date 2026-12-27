@@ -12,7 +12,8 @@ namespace rocks::render::detail {
 // 계약(설계 "기록 목록의 한계"):
 // - 값을 돌려주는
 // 호출(SetDrawConstants·SetConstantData·CopyBuffer·CopyTexture·ClearWritableBufferView·
-//   CopyPassTarget)은 기록 때 성공을 돌려주고, 재생 때 실패하면 Replay가 첫 실패를 돌려준다.
+//   CopyPassTarget·BuildBottomLevels·BuildTopLevel)은 기록 때 성공을 돌려주고, 재생 때 실패하면
+//   Replay가 첫 실패를 돌려준다.
 // - WriteTimestamp는 Unsupported, BeginTransitions는 무효 짝을 돌려주고 EndTransitions는 무시한다
 //   (둘 다 기록 오류로 남긴다). GPU 구간·분리 전이는 그래프가 소유 스레드에서 낸다.
 // - Span 인자는 기록 때 arena에 복사한다(호출 뒤 원본을 바꿔도 된다).
@@ -71,6 +72,8 @@ public:
     Result<void> ClearWritableBufferView(graphics::BufferViewHandle view,
                                          uint32 value) noexcept override;
     Result<void> CopyPassTarget(graphics::TextureHandle destination) noexcept override;
+    Result<void> BuildBottomLevels(Span<const graphics::BottomLevelBuild> builds) noexcept override;
+    Result<void> BuildTopLevel(const graphics::TopLevelBuild& build) noexcept override;
     void Transition(Span<const graphics::ResourceTransition> transitions) noexcept override;
     graphics::SplitTransition
     BeginTransitions(Span<const graphics::ResourceTransition> transitions) noexcept override;
@@ -107,6 +110,8 @@ private:
         CopyTexture,
         ClearWritableBufferView,
         CopyPassTarget,
+        BuildBottomLevels,
+        BuildTopLevel,
         Transition,
         PushMarker,
         PopMarker

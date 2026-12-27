@@ -13,6 +13,7 @@
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/NativeClass.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -47,6 +48,7 @@ using editor::LevelSelectionMarkSink;
 using editor::LevelSelectionOutline;
 using editor::LevelViewportComponentResolver;
 using editor::LevelViewportElementResolver;
+using editor::LevelViewportPickedHandler;
 using editor::LevelViewportPicking;
 using editor::LevelViewportPickState;
 using editor::LevelViewportTerrainResolver;
@@ -65,12 +67,54 @@ constexpr usize PickInstanceSlots = 8;
 // 가짜 편집 요소 표를 남긴 packet 프레임 번호다.
 constexpr uint64 PickElementFrame = 21;
 
+// 정해 준 Actor를 누른 것으로 치는 Actor다.
+class PickForwarder final : public Actor {
+    ROCKS_NATIVE_TYPE(PickForwarder, Actor, 0x5069636b466f7277ull, 0x0000000000000001ull)
+
+public:
+    explicit PickForwarder(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    ObjectHandle PickTarget() const noexcept override {
+        return target;
+    }
+
+    ObjectHandle target{};
+};
+
+// 프리미티브가 아니고 고른 동안의 선만 있는 컴포넌트다.
+class PickLines final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(PickLines, SceneComponent, 0x5069636b4c696e65ull, 0x0000000000000002ull)
+
+public:
+    explicit PickLines(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+    bool HasEditorSelectionLines() const noexcept override {
+        return true;
+    }
+};
+
 // 편집 World 하나와 그 문서·명령, 가짜 인스턴스 표다(소멸: 문서 표 해제 → 문서 → World → 등록).
 struct PickFixture {
     PickFixture() noexcept
         : types(allocator), modules(types, allocator), documents(allocator),
           commands(allocator, documents), picking(allocator) {
         registered = RegisterWorldTypes(modules).IsOk();
+        auto token = RegisterNativeClass<PickForwarder>(types);
+        registered = registered && token;
+        if (token) {
+            forwarderToken = token.Value();
+            forwarderRegistered = true;
+        }
+
+        auto lines = RegisterNativeClass<PickLines>(types);
+        registered = registered && lines;
+        if (lines) {
+            linesToken = lines.Value();
+            linesRegistered = true;
+        }
+
         WorldDesc desc;
         desc.name = "LevelViewportPicking";
         desc.context = {0x4C5650494B31ull, 1u};
@@ -96,6 +140,14 @@ struct PickFixture {
 
         document.Reset();
         world.Reset();
+        if (linesRegistered) {
+            CHECK(types.Unregister(linesToken).IsOk());
+        }
+
+        if (forwarderRegistered) {
+            CHECK(types.Unregister(forwarderToken).IsOk());
+        }
+
         CHECK(modules.Unregister().IsOk());
     }
 
@@ -109,8 +161,9 @@ struct PickFixture {
         picking.Bind(world.Get(), document.Get(), &commands);
         PickFixture* self = this;
         picking.SetResolver(LevelViewportComponentResolver::CreateLambda(
-            [self](render::RenderInstanceId instance) noexcept {
-                return self->Resolve(instance);
+            [self](render::RenderInstanceId instance,
+                   render::EditorPickInstanceSlot slot) noexcept {
+                return self->Resolve(instance, slot);
             }));
         picking.SetElementResolver(LevelViewportElementResolver::CreateLambda(
             [self](uint64 frame, uint32 element) noexcept {
@@ -120,8 +173,9 @@ struct PickFixture {
     }
 
     // 루트 BoxComponent를 가진 Actor를 Spawn하고 인스턴스 칸 slot에 그 컴포넌트를 건다(기록 없이).
+    template <class T = Actor>
     ObjectHandle Spawn(usize slot) noexcept {
-        auto spawned = world->SpawnActor<Actor>(SpawnParams{});
+        auto spawned = world->SpawnActor<T>(SpawnParams{});
         if (!spawned) {
             return {};
         }
@@ -146,9 +200,12 @@ struct PickFixture {
         return render::RenderInstanceId{SlotHandle{static_cast<uint32>(slot), 1}};
     }
 
-    Optional<ObjectHandle> Resolve(render::RenderInstanceId instance) const noexcept {
+    // 묶음의 자리는 세대 1만 살아 있다.
+    Optional<ObjectHandle> Resolve(render::RenderInstanceId instance,
+                                   render::EditorPickInstanceSlot picked) noexcept {
+        ++resolves;
         const usize slot = instance.slot.index;
-        if (instance.slot.generation != 1 || slot >= PickInstanceSlots ||
+        if (instance.slot.generation != 1 || picked.generation > 1 || slot >= PickInstanceSlots ||
             components[slot].IsNull()) {
             return Optional<ObjectHandle>();
         }
@@ -260,6 +317,12 @@ struct PickFixture {
     UniquePtr<WorldDocument> document;
     LevelViewportPicking picking;
     ObjectHandle components[PickInstanceSlots]{};
+    // 인스턴스를 컴포넌트로 바꾼 횟수다.
+    uint32 resolves = 0;
+    TypeRegistrationToken forwarderToken{};
+    TypeRegistrationToken linesToken{};
+    bool forwarderRegistered = false;
+    bool linesRegistered = false;
     bool registered = false;
     bool started = false;
 };
@@ -468,6 +531,115 @@ TEST(LevelViewportPicking_PicksEditorElements) {
     CHECK(fixture.SelectionIs(both));
 }
 
+// 다른 Actor가 만든 Actor(Actor::PickTarget — 지형 spline의 메시)를 누르면 만든 Actor가 골라진다.
+// 그 Actor가 없거나 지워지면 빈 곳이다. 사각형은 만든 Actor와 겹치지 않게 하나만 고른다.
+TEST(LevelViewportPicking_FollowsPickTarget) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle maker = fixture.Spawn(0);
+    const ObjectHandle made = fixture.Spawn<PickForwarder>(1);
+    REQUIRE(!maker.IsNull() && !made.IsNull());
+    const auto forward = [&](ObjectHandle target) noexcept {
+        CHECK(fixture.world->With<PickForwarder>(
+            made, [&](PickForwarder& value) noexcept { value.target = target; }));
+    };
+    const ObjectHandle onlyMaker[] = {maker};
+    forward(maker);
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    CHECK(fixture.SelectionIs(onlyMaker));
+    // 만든 Actor가 골라진 채 두 번 눌러도 눌린 Actor의 컴포넌트를 고르지 않는다.
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1, true);
+    CHECK(fixture.SelectionIs(onlyMaker));
+
+    const usize slots[] = {0, 1};
+    fixture.Marquee(NoKeys, false, slots);
+    CHECK(fixture.SelectionIs(onlyMaker));
+
+    forward({});
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    CHECK(fixture.document->Selection().Count() == 0);
+
+    // 자신을 돌려주면 여느 Actor와 같다.
+    forward(made);
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    const ObjectHandle onlyMade[] = {made};
+    CHECK(fixture.SelectionIs(onlyMade));
+
+    forward(maker);
+    REQUIRE(fixture.world->DestroyActor(maker));
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    CHECK(fixture.document->Selection().Count() == 0);
+}
+
+// 클릭의 결과는 편집 모드에 먼저 묻는다(51.5절): 바꾸기 전의 컴포넌트를 주고, 받으면 선택이
+// 그대로고, 받지 않으면 보통 선택이다. 사각형, 거부, 잃은 결과는 묻지 않고, 그 사이 모드가 바뀌면
+// 묻지 않는다.
+TEST(LevelViewportPicking_AsksModeFirst) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle maker = fixture.Spawn(0);
+    const ObjectHandle made = fixture.Spawn<PickForwarder>(1);
+    REQUIRE((!maker.IsNull() && !made.IsNull()));
+
+    struct Asked {
+        usize count = 0;
+        ObjectHandle component;
+        EditorViewportClick click;
+        bool takes = false;
+    } asked;
+    fixture.picking.SetOnPicked(LevelViewportPickedHandler::CreateLambda(
+        [&asked](const EditorViewportClick& click, ObjectHandle component) noexcept {
+            ++asked.count;
+            asked.component = component;
+            asked.click = click;
+            return asked.takes;
+        }));
+
+    // 받지 않으면 보통 선택이다.
+    fixture.Click(EditorViewportButton::Left, ShiftKey, 0);
+    const ObjectHandle onlyMaker[] = {maker};
+    CHECK(asked.count == 1 && asked.component == fixture.components[0]);
+    CHECK(asked.click.pointer.modifiers.shift && asked.click.pointer.pixel == Vec2d(40.0, 20.0));
+    CHECK(fixture.SelectionIs(onlyMaker));
+
+    // 고를 것이 없는 Actor라도 맞은 컴포넌트는 그대로 준다.
+    asked.takes = true;
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    CHECK(asked.count == 2 && asked.component == fixture.components[1]);
+    fixture.Click(EditorViewportButton::Right, NoKeys, Empty);
+    CHECK(asked.count == 3 && asked.component.IsNull());
+    CHECK(asked.click.button == EditorViewportButton::Right);
+    CHECK(fixture.SelectionIs(onlyMaker) && fixture.Records() == 1);
+
+    // 사각형은 묻지 않는다.
+    const usize slots[] = {0};
+    fixture.Marquee(NoKeys, false, slots);
+    CHECK(asked.count == 3 && fixture.SelectionIs(onlyMaker));
+
+    // 누른 뒤에 모드가 바뀌었으면 그 클릭은 보통 선택이다. 다음 클릭은 다시 묻는다.
+    const uint64 before = fixture.SendClick(EditorViewportButton::Left, NoKeys);
+    REQUIRE(before != 0);
+    fixture.picking.ForgetMode();
+    fixture.ApplyPoint(before, Empty);
+    CHECK(asked.count == 3 && fixture.document->Selection().Count() == 0);
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    CHECK(asked.count == 4 && fixture.document->Selection().Count() == 0);
+
+    // 거부한 것과 잃은 것은 묻지 않는다.
+    render::EditorPickResult rejected(fixture.allocator);
+    rejected.request = fixture.SendClick(EditorViewportButton::Left, NoKeys);
+    rejected.status = render::EditorPickStatus::Rejected;
+    fixture.picking.ApplyResult(rejected);
+    REQUIRE(fixture.SendClick(EditorViewportButton::Left, NoKeys) != 0);
+    fixture.picking.DropSent();
+    CHECK(asked.count == 4 && !fixture.picking.HasPending());
+
+    // 지워지는 것은 빈 곳이다.
+    REQUIRE(fixture.world->DestroyActor(maker));
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    CHECK(asked.count == 5 && asked.component.IsNull());
+}
+
 // 지형(Renderer 45.2.13절 TNR1e): 지형 칸은 그 component의 actor다. 지난 generation은 빈 곳이다.
 // 사각형은 인스턴스와 지형을 합친다. 지형 component 여럿이 걸린 actor는 하나만 남는다.
 TEST(LevelViewportPicking_PicksTerrain) {
@@ -610,6 +782,52 @@ TEST(LevelViewportPicking_IdToActorSkipsStaleAndPendingDestroy) {
     REQUIRE(fixture.world->IsPendingDestroy(b));
     fixture.Click(EditorViewportButton::Left, NoKeys, 1);
     CHECK(fixture.document->Selection().Count() == 0);
+}
+
+// 묶음의 인스턴스는 자리와 함께 온다(Renderer 55.5절 RSI3a). 지워진 자리는 빈 곳이고, 사각형은
+// 묶음마다 살아 있는 자리 하나를 찾으면 그만 본다.
+TEST(LevelViewportPicking_InstanceSlots) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle a = fixture.Spawn(0);
+    const ObjectHandle b = fixture.Spawn(1);
+    REQUIRE((!a.IsNull() && !b.IsNull()));
+
+    // 1×2: 지워진 자리, 살아 있는 자리.
+    render::EditorPickResult point(fixture.allocator);
+    point.request = fixture.SendClick(EditorViewportButton::Left, NoKeys);
+    point.size = IntVec2(2, 1);
+    REQUIRE((point.instances.TryPushBack(PickFixture::Instance(1)) &&
+             point.instances.TryPushBack(PickFixture::Instance(0))));
+    REQUIRE((point.instanceSlots.TryPushBack(render::EditorPickInstanceSlot{7, 2}) &&
+             point.instanceSlots.TryPushBack(render::EditorPickInstanceSlot{7, 1})));
+    fixture.picking.ApplyResult(point);
+    const ObjectHandle onlyA[] = {a};
+    CHECK(fixture.SelectionIs(onlyA));
+
+    EditorViewportMarquee marquee;
+    marquee.end = IntVec2(60, 40);
+    REQUIRE(fixture.picking.RequestMarquee(marquee));
+    Array<render::EditorPickRequest> out(fixture.allocator);
+    REQUIRE(fixture.picking.Collect(out));
+    fixture.picking.NoteDrawn();
+    render::EditorPickResult rect(fixture.allocator);
+    rect.request = out[0].request;
+    rect.kind = render::EditorPickKind::Rect;
+    constexpr uint32 Slots = 100;
+    for (uint32 slot = 0; slot < Slots; ++slot) {
+        // 묶음 1의 앞 셋은 지워졌다.
+        REQUIRE((rect.instances.TryPushBack(PickFixture::Instance(1)) &&
+                 rect.instanceSlots.TryPushBack(
+                     render::EditorPickInstanceSlot{slot, slot < 3 ? 2u : 1u})));
+    }
+
+    REQUIRE((rect.instances.TryPushBack(PickFixture::Instance(0)) &&
+             rect.instanceSlots.TryPushBack(render::EditorPickInstanceSlot{})));
+    fixture.resolves = 0;
+    fixture.picking.ApplyResult(rect);
+    const ObjectHandle both[] = {a, b};
+    CHECK(fixture.SelectionIs(both) && fixture.resolves == 5);
 }
 
 TEST(LevelViewportPicking_ClickRulesFollowUnreal) {
@@ -912,6 +1130,30 @@ TEST(LevelSelectionOutline_MarksEveryComponentOfSelection) {
     CHECK(marks.IsEmpty());
 }
 
+// 프리미티브가 아니어도 고른 동안 선을 그리는 컴포넌트는 표시를 받는다(Terrain 15.11절,
+// AudioSystem 3.63.13절). 아무것도 그리지 않는 컴포넌트는 받지 않는다.
+TEST(LevelSelectionOutline_MarksComponentsWithSelectionLines) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle actor = fixture.Spawn(0);
+    REQUIRE(!actor.IsNull());
+    auto lines = fixture.world->AddComponent<PickLines>(actor);
+    auto plain = fixture.world->AddComponent<SceneComponent>(actor);
+    REQUIRE(lines && plain);
+    LevelSelectionOutline outline(fixture.allocator);
+    REQUIRE(outline.Bind(fixture.world.Get(), fixture.document.Get()));
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    REQUIRE(outline.Marked().Size() == 2);
+    bool isMarked = false;
+    for (const editor::LevelSelectionMark& entry : outline.Marked()) {
+        CHECK(entry.component != plain.Value());
+        isMarked = isMarked || entry.component == lines.Value();
+    }
+
+    CHECK(isMarked);
+    outline.Unbind();
+}
+
 // 직접 고른 컴포넌트는 SelectedComponent, 같은 Actor의 나머지는 Subdued다(47.4절 — UE
 // GetStencilValue).
 TEST(LevelSelectionOutline_SubduesTheRestOfTheActor) {
@@ -1016,8 +1258,8 @@ TEST(LevelSelectionOutline_FollowsDocumentEdits) {
     CHECK(outline.Marked().Size() == 1);
 }
 
-// 레벨이 바뀜: 옛 World·문서가 구독이 걸린 채 부서진 뒤 대상 없이 걸면 옛 문서를 건드리지 않고
-// 잊는다. 새 레벨에 걸면 그 선택만 표시한다(옛 컴포넌트에 None을 보내지 않는다).
+// 레벨이 바뀜: 옛 World·문서를 부수기 전에 푼다. 부서진 뒤에는 옛 컴포넌트에 아무것도 보내지
+// 않고, 새 레벨에 걸면 그 선택만 표시한다.
 TEST(LevelSelectionOutline_ForgetsClosedLevel) {
     SystemAllocator allocator;
     LevelSelectionOutline outline(allocator);
@@ -1032,6 +1274,8 @@ TEST(LevelSelectionOutline_ForgetsClosedLevel) {
         REQUIRE(outline.Bind(closed.world.Get(), closed.document.Get()));
         closed.Click(EditorViewportButton::Left, NoKeys, 0);
         REQUIRE(outline.Marked().Size() == 1);
+        outline.Unbind();
+        CHECK(outline.Marked().IsEmpty());
     }
 
     sent = 0;

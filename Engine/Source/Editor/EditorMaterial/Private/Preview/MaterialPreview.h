@@ -12,10 +12,18 @@
 #include <Core/Result.h>
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
 #include <EditorViewport/EditorPreviewMesh.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
 #include <Object/AssetId.h>
 #include <Object/Object.h>
 #include <RenderData/MaterialEnums.h>
 #include <UiFramework/Text/TextShaper.h>
+
+namespace rocks {
+
+class Material;
+class NamePool;
+
+} // namespace rocks
 
 namespace rocks::editor {
 
@@ -35,9 +43,19 @@ struct PanelSelfCheckContext;
 // 미리보기가 머티리얼을 보일 수 없는 까닭이다(Docs/Design/MaterialEditor 6.2절 MED17).
 enum class MaterialPreviewProblem : uint8 {
     None,
+    // 부모가 없는 머티리얼 인스턴스다. 도형은 기본 머티리얼로 보인다.
+    NoParent,
+    // 인스턴스의 부모를 읽지 못했다. 도형은 기본 머티리얼로 보인다.
+    MissingParent,
     // 보일 방법이 없는 도메인이다(Post Process 등). 도형을 숨긴다(기본 머티리얼을 자기 머티리얼로
     // 오해하지 않게).
     Domain,
+    // 함수의 미리보기를 쓸 수 없다: 저장한 적이 없다, 가리키는 에셋이 없다, 읽기 전용이다, 그 밖.
+    // 함수는 그대로 그릴 수 없어 도형은 기본 머티리얼로 보인다.
+    FunctionNoFile,
+    FunctionMissingReference,
+    FunctionReadOnly,
+    FunctionFailed,
     // 메시를 찾거나 로드하지 못했다.
     Mesh,
     // 머티리얼을 로드하거나 풀지 못했다.
@@ -55,7 +73,40 @@ enum class MaterialPreviewNotice : uint8 {
     // 마지막 변경을 보이지 못해 앞의 모습을 보이고 있다(50.4절).
     OldVersion,
     // Live Update가 꺼져 있다(12.4절).
-    LiveUpdateOff
+    LiveUpdateOff,
+    // 저장된 판을 보인다(15.5c절). 저장한 적이 없다, 저장할 수 없다, 가리키는 에셋이 없다.
+    SavedNoFile,
+    SavedReadOnly,
+    SavedMissingReference
+};
+
+// 보일 머티리얼에서 미리보기가 읽는 값이다.
+struct MaterialPreviewValues {
+    // 머티리얼이 정한 메시다. null이면 사용자 설정의 도형이다.
+    AssetId mesh{};
+    MaterialDomain domain = MaterialDomain::Surface;
+    // 정적 메시용 셰이더를 만든다고 선언했다(DeclaresStaticMeshInput).
+    bool hasStaticMeshInput = false;
+    // None이 아니면 에셋 대신 도형의 기본 머티리얼을 보이고 이 까닭을 알린다.
+    MaterialPreviewProblem problem = MaterialPreviewProblem::None;
+    // 창이 아는 까닭이다. None이 아니면 미리보기가 스스로 찾은 것보다 앞선다.
+    MaterialPreviewNotice notice = MaterialPreviewNotice::None;
+
+    friend bool operator==(const MaterialPreviewValues&,
+                           const MaterialPreviewValues&) noexcept = default;
+};
+
+// 미리보기의 재료다. 포인터는 MaterialPreview::Release까지 산다.
+struct MaterialPreviewArgs {
+    // 보일 에셋과 Live Update를 정한다. 없으면 문서의 에셋을 보인다.
+    MaterialApplyFlow* applying = nullptr;
+    // viewport에서 바꾼 조명을 저장할 모듈이다. 없으면 이 창에만 남는다.
+    EditorViewportModuleApi* viewports = nullptr;
+    // UI 머티리얼을 그릴 서비스다. 없으면 UI 머티리얼은 문제 글이다.
+    MaterialFlatServices flat{};
+    // 문서가 Material이 아닐 때(인스턴스) 처음 값이다. 바뀌면 창이 SetValues로 넘긴다. 비면 문서의
+    // Material에서 읽는다.
+    Optional<MaterialPreviewValues> values{};
 };
 
 // 머티리얼 편집기의 미리보기다(Docs/Design/MaterialEditor 6장 — UE
@@ -86,13 +137,12 @@ public:
     // viewport와 장면을 짓고 처음 도형을 놓는다. 장면을 만들 수 없으면(셸 렌더 없음·만들기 실패)
     // viewport만 두고 성공이다 — 까닭은 로그와 안내 글이고 그래프는 그대로 편집한다. 오류: 문서가
     // 에셋 문서가 아님 InvalidArgument, 머티리얼 객체를 읽지 못함, viewport 만들기의 오류.
-    // applying이 보일 에셋과 Live Update를 정한다(Release까지 산다). 없으면 머티리얼 에셋을 보인다.
-    // viewports는 viewport에서 바꾼 조명을 저장할 모듈이다(없으면 이 창에만 남는다). flat은 UI
-    // 머티리얼을 그릴 서비스다(없으면 UI 머티리얼은 문제 글이다).
     Result<void> Build(const AssetEditorArgs& editor, MaterialEditorPreferences& preferences,
-                       MaterialApplyFlow* applying = nullptr,
-                       EditorViewportModuleApi* viewports = nullptr,
-                       MaterialFlatServices&& flat = {}) noexcept;
+                       MaterialPreviewArgs&& args = {}) noexcept;
+
+    // 문서에서 읽지 않는 미리보기의 값을 바꾼다(MaterialPreviewArgs::values를 준 때만 — 아니면
+    // 무동작). 메시가 바뀌면 도형을 다시 놓는다. 같은 값이면 무동작이라 프레임마다 불러도 된다.
+    void SetValues(const MaterialPreviewValues& values) noexcept;
 
     // 장면을 부수고 문서·설정에서 손을 뗀다(여러 번 불러도 된다).
     void Release() noexcept;
@@ -159,6 +209,11 @@ public:
     // 오른쪽 아래에 셰이더 수를 보인다("Shaders: N" — 12.5절 MED34). 0이면 지운다.
     void SetShaderCount(uint32 count) noexcept;
 
+    // 미리보기 메시에 custom primitive data를 넣는다(13.6절 MED86 — UE
+    // FMaterialEditor::SetCustomPrimitiveData). 빈 목록이면 뺀다. 메시의 종류를 바꿔도 그대로다.
+    // 값은 MaxCustomPrimitiveDataFloats개까지다. 실패는 Warning이다. Release 뒤에는 무동작이다.
+    void SetCustomPrimitiveData(Span<const float> values) noexcept;
+
     // 머티리얼 전체 대신 노드 node를 보인다고 알린다(12.5b절 MED52). 보일 내용은 applying의 사본이
     // 정하므로 MaterialApplyFlow::SetViewedNode를 먼저 부른다. banner는 뷰포트 위쪽의 띠에 쓸
     // 글이다. 0과 빈 글이면 머티리얼로 돌아간다. 새 모습이 올 때까지 준비 중이라고 알린다.
@@ -200,15 +255,10 @@ private:
     // --- PreviewWorldFrameClient --- 문서·메시·머티리얼의 바뀜을 본다(6.3절 4).
     void UpdateFrame(double seconds) noexcept override;
 
-    // 편집 중인 머티리얼에서 미리보기가 읽는 값이다.
-    struct EditedValues {
-        AssetId mesh{};
-        MaterialDomain domain = MaterialDomain::Surface;
-        // 정적 메시용 셰이더를 만든다고 선언했다.
-        bool hasStaticMeshInput = false;
-    };
-
-    Result<EditedValues> ReadEdited() const noexcept;
+    Result<MaterialPreviewValues> ReadEdited() const noexcept;
+    void TakeValues(const MaterialPreviewValues& values) noexcept;
+    // 지금 슬롯에 넣을 에셋이다.
+    AssetId AssetToShow() const noexcept;
     // 지금 메시(mesh)를 그리는 데 모자란 정점 입력을 미리보기 에셋에만 더한다(12.5절 MED38).
     void ShareMesh(AssetId mesh) noexcept;
     Result<void> BuildScene(const AssetEditorArgs& editor) noexcept;
@@ -221,6 +271,7 @@ private:
     // 메시 컴포넌트를 돌리고 보이거나 숨긴다.
     Result<void> PlaceMesh() noexcept;
     Result<void> SetSlots(usize first, usize count) noexcept;
+    Result<void> PlacePrimitiveData() noexcept;
     // 고른 슬롯 가운데 changed 비트를 slots 값으로 바꿔 저장하고 메시에 넣는다.
     void ChangeSlots(uint64 changed, uint64 slots) noexcept;
     // 메시에 편집 중인 머티리얼로 보이는 슬롯이 있는가다.
@@ -230,6 +281,8 @@ private:
     void UpdateAsset() noexcept;
     void UpdateSlots() noexcept;
     void UpdateProblem() noexcept;
+    // 함수의 미리보기가 없는 까닭이다.
+    MaterialPreviewProblem FunctionProblem() const noexcept;
     // 화면에 있는 머티리얼의 도메인을 정하고 3D와 평면 화면을 바꾼다(12.5c절 MED54).
     void UpdateScreen() noexcept;
     // 두 화면이 함께 쓰는 상태다.
@@ -257,6 +310,8 @@ private:
     bool DrawSelfCheckFrame(const PanelSelfCheckContext& context) noexcept;
     // 방금 한 편집의 모습이 아직 오지 않았는가다.
     bool IsScreenUpdating() const noexcept;
+    // 보일 새 판을 더 기다릴 것 없이 문제가 남았는지다. 갱신 중의 문제는 앞 판의 것이다.
+    bool HasFailedToShow() const noexcept;
     bool CaptureLightArrow(const PanelSelfCheckContext& context) noexcept;
     // 후처리를 껐다 켠다. 그림이 두 번 다 바뀌어야 한다.
     bool CheckPostProcessing(const PanelSelfCheckContext& context) noexcept;
@@ -282,7 +337,12 @@ private:
     AssetId shownAsset_{};
     EditorPreviewMesh mesh_;
     MaterialPreviewChoice choice_{};
-    EditedValues edited_{};
+    // 메시에 넣은 custom primitive data다.
+    float primitiveData_[material::MaxCustomPrimitiveDataFloats] = {};
+    usize primitiveDataCount_ = 0;
+    MaterialPreviewValues edited_{};
+    // 값을 창이 준다(문서에서 읽지 않는다).
+    bool hasGivenValues_ = false;
     // 화면에 있는 머티리얼의 도메인이다. Live Update가 꺼져 있으면 edited_와 다를 수 있다.
     MaterialDomain shownDomain_ = MaterialDomain::Surface;
     // 화면에 온 판의 도메인이 shownDomain_과 다르다.

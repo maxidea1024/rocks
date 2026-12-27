@@ -15,6 +15,7 @@ using namespace rocks;
 namespace inspector_layout_tests_file {
 
 using editor::InspectorCategoryPriority;
+using editor::InspectorClassLayoutCall;
 using editor::InspectorClassLayouts;
 using editor::InspectorLayoutBuilder;
 using editor::InspectorSource;
@@ -365,6 +366,39 @@ TEST(InspectorLayout_FailingLayoutIsDiscarded) {
     RootNames(source, names);
     Moved(defaults.View(), "Rendering", "", expected);
     CHECK(names.View() == expected.View());
+}
+
+// 상태가 있는 배치는 delegate로 등록한다. 규칙은 함수와 같다.
+TEST(InspectorLayout_DelegateLayouts) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    InspectorClassLayouts layouts(fixture.allocator);
+    const TypeId type = GeneratedType<InspectorProbeComponent>::Id();
+    usize calls = 0;
+    const auto make = [&calls]() noexcept {
+        return InspectorClassLayoutCall::CreateLambda(
+            [&calls](InspectorLayoutBuilder& layout) noexcept {
+                ++calls;
+                return layout.HideCategory("Behavior");
+            });
+    };
+    CHECK(layouts.Register(type, LayoutOwner, InspectorClassLayoutCall{}).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(layouts.Register(type, LayoutOwner, make()).IsOk());
+    CHECK(layouts.Register(type, LayoutOwner, make()).Error() == ErrorCode::AlreadyRegistered);
+    CHECK(layouts.Register(type, LayoutOwner, &LayoutProbe).Error() ==
+          ErrorCode::AlreadyRegistered);
+
+    InspectorSource source(fixture.allocator);
+    source.SetClassLayouts(&layouts);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(calls == 1u && RootNamed(source, "Behavior") == 0);
+    CHECK(layouts.UnregisterOwner(LayoutOwner) == 1u);
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(calls == 1u && RootNamed(source, "Behavior") != 0);
 }
 
 TEST(InspectorLayout_RegistryAndBuilderRules) {

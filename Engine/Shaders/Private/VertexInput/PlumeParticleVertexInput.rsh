@@ -121,6 +121,11 @@ uint VertexInputGetInstanceIndex(VertexInputVaryings varyings) {
     return ParticleGpuSceneRow();
 }
 
+// 입자는 인스턴스마다의 거리 제한이 없다(정점 입력 계약 — StaticMeshVertexFetch.rsh).
+float4 VertexInputDrawLimits(GpuSceneInstance instance) {
+    return float4(0.0, 0.0, 0.0, 0.0);
+}
+
 // 래스터할 위치다(sprite의 구 불투명도 머티리얼은 카메라 쪽으로 당긴다).
 float3 VertexInputGetRasterPosition(VertexInputIntermediates intermediates, float3 translatedWorldPosition) {
     return PlumeParticleRasterPosition(translatedWorldPosition);

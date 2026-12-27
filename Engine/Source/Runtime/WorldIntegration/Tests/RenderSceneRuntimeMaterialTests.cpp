@@ -1,6 +1,8 @@
 #include "RuntimeMaterialTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <Core/Optional.h>
 #include <MaterialSchema/MaterialParameterCopy.h>
 #include <RenderData/RenderTerrainDesc.h>
@@ -17,12 +19,14 @@ namespace render_scene_runtime_material_tests_file {
 
 constexpr AssetId FirstVolume{Guid{0x524d504100000000ull, 4}};
 constexpr AssetId SecondVolume{Guid{0x524d504100000000ull, 5}};
+constexpr AssetId SpecularAsset{Guid{0x524d504100000000ull, 6}};
 // 고친 부모의 파라미터 자리다: Wetness와 Weights만 남겨 번호가 당겨졌다(테이블은 키 순서다).
 constexpr uint32 EditedWetness = 0;
 constexpr uint32 EditedWeights = 1;
 constexpr uint32 EditedParameterCount = 2;
 
-// SVT 하나를 읽는 부모와, 그것을 쓰는 런타임 머티리얼이다. Weights에는 렌더 타깃을 넣는다.
+// SVT 하나와 specular profile 하나를 읽는 부모와, 그것을 쓰는 런타임 머티리얼이다. Weights에는 렌더
+// 타깃을 넣는다.
 struct WaitingScene {
     WaitingScene() noexcept
         : parent(rig.allocator), edited(rig.allocator), editedArtifacts(rig.allocator) {
@@ -36,6 +40,10 @@ struct WaitingScene {
         parent.Install(rig.resources);
         SetVolume(FirstVolume);
         rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+        if (!SetSpecularProfile()) {
+            return false;
+        }
+
         rig.resources.Ensure(FirstVolume).svtState = SparseVolumeTextureRenderState::Ready;
         rig.resources.Ensure(SecondVolume);
         if (!rig.Begin()) {
@@ -64,7 +72,12 @@ struct WaitingScene {
         }
 
         volume = add->desc.sparseVolumeTextures[0];
-        return !volume.IsNull() && Commit(true);
+        if (add->desc.specularProfiles.Size() != 1) {
+            return false;
+        }
+
+        specular = add->desc.specularProfiles[0];
+        return !volume.IsNull() && !specular.IsNull() && Commit(true);
     }
 
     bool MakeEdited() noexcept {
@@ -94,6 +107,19 @@ struct WaitingScene {
         editedDesc.textureExtents =
             Span<const render::RenderTextureExtent>(parent.extents, ParentTextureCount);
         return editedArtifacts[0].textures.TryPushBack(texture).IsOk();
+    }
+
+    bool SetSpecularProfile() noexcept {
+        auto made = SharedPtr<SpecularProfileRenderData>::TryMake(rig.allocator);
+        if (!made) {
+            return false;
+        }
+
+        FakeResources::Entry& entry = rig.resources.Ensure(ParentAsset);
+        entry.specularProfiles[0] = SpecularAsset;
+        entry.specularData[0] = Move(made.Value());
+        entry.specularCount = 1;
+        return true;
     }
 
     void SetVolume(AssetId asset) noexcept {
@@ -139,6 +165,11 @@ struct WaitingScene {
         return true;
     }
 
+    // 값만 바꾸는 갱신도 profile id를 함께 싣는다(렌더러는 수가 다른 갱신을 거절한다).
+    bool KeepsSpecularProfile(const render::RenderMaterialUpdate& update) const noexcept {
+        return update.specularProfiles.Size() == 1 && update.specularProfiles[0] == specular;
+    }
+
     // 렌더러에 있는 첫 판의 배치로 온 갱신인가다.
     bool IsOldLayout(const render::RenderMaterialUpdate& update, double wetness,
                      render::RenderHandle target) const noexcept {
@@ -146,7 +177,8 @@ struct WaitingScene {
                update.textures.Size() == ParentTextureCount + 2 &&
                update.parameters[WetnessParameter].defaults[0] == wetness &&
                update.textures[update.parameters[WeightsParameter].texture].slot == target.slot &&
-               update.sparseVolumeTextures.Size() == 1 && update.sparseVolumeTextures[0] == volume;
+               update.sparseVolumeTextures.Size() == 1 &&
+               update.sparseVolumeTextures[0] == volume && KeepsSpecularProfile(update);
     }
 
     SceneRig rig;
@@ -159,6 +191,7 @@ struct WaitingScene {
     RuntimeMaterialId id;
     render::RenderMaterialId slot;
     render::RenderSparseVolumeTextureId volume;
+    render::RenderSpecularProfileId specular;
     RenderSceneFrame frame;
 };
 
@@ -211,6 +244,7 @@ TEST(WorldIntegration_RenderSceneRuntimeMaterialSendsValuesWhileReplaceWaits) {
     REQUIRE(changes != nullptr);
     REQUIRE(changes->materialUpdates.Size() == 1);
     CHECK(changes->materialUpdates[0].parameters.Size() == EditedParameterCount);
+    CHECK(scene.KeepsSpecularProfile(changes->materialUpdates[0]));
     REQUIRE(scene.Commit(true));
     scene.rig.connection->UnuseMaterial(scene.id);
     REQUIRE(scene.Store().Release(scene.id));

@@ -33,6 +33,13 @@ struct LayeredMaterialClosure {
     float coverage;
     // 단순 clear coat 아래층의 법선(world)이다.
     float3 bottomNormal;
+    // 글린트(12.2절)의 비율, UV와 그 화면 미분이다. MATERIAL_LAYERED_GLINT에 있는 closure만 채운다.
+    float glintDensity;
+    float2 glintUv;
+    float2 glintUvDx;
+    float2 glintUvDy;
+    // specular profile(12.3절)의 행 / 255다. MATERIAL_LAYERED_SPECULAR_PROFILE에 있는 closure만 채운다.
+    float specularProfile;
     // LayeredScatter* 종류다.
     uint scatter;
     bool hasF90;

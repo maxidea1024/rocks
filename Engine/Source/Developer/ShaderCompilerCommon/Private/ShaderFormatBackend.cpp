@@ -127,6 +127,38 @@ void AddShaderJobDebugSymbols(ShaderWorkerJobResult& result, ShaderDebugSymbolKi
     value.Value()->bytes = Move(bytes);
 }
 
+void AddShaderJobStatistics(ShaderWorkerJobResult& result,
+                            const ShaderStatistics& statistics) noexcept {
+    if (result.status != ShaderWorkerJobStatus::Success) {
+        return;
+    }
+
+    constexpr uint32 StatisticsValue = 4;
+    auto value = result.values.TryEmplaceBack(result.values.GetAllocator());
+    if (!value || !EncodeShaderStatistics(statistics, value.Value()->bytes)) {
+        FailShaderJob(result, ShaderWorkerJobStatus::ToolError,
+                      "the shader statistics could not be written");
+        return;
+    }
+
+    value.Value()->id = StatisticsValue;
+}
+
+void AddShaderJobStatistics(ShaderWorkerJobResult& result, Span<const uint32> module) noexcept {
+    if (result.status != ShaderWorkerJobStatus::Success) {
+        return;
+    }
+
+    auto counted = CountSpirvInstructions(module);
+    if (!counted) {
+        FailShaderJob(result, ShaderWorkerJobStatus::ToolError,
+                      "the SPIR-V instructions could not be counted");
+        return;
+    }
+
+    AddShaderJobStatistics(result, counted.Value());
+}
+
 void AddShaderJobWarnings(ShaderWorkerJobResult& result, StringView stage,
                           StringView warnings) noexcept {
     if (result.status != ShaderWorkerJobStatus::Success || warnings.IsEmpty()) {

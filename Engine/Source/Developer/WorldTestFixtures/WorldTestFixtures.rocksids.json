@@ -710,6 +710,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::anchor_",
+      "id": "16e084f3815341bf98f74f86c77306ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::choice",
+      "id": "3b2f0b8a4f20432caced191c0a8196dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::others",
+      "id": "7d4cf20cedd24f29b5ef01b83a6fcf4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::part",
+      "id": "fd249f7afb554256ac5e758bc8dcb4f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::shown",
+      "id": "96a144da6d4a45f4ba7bd3b771cddb90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::target",
+      "id": "62af3849bf914aa8b48f473861e7d1f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ExpandedReferenceLink::target",
       "id": "c7a745e1c00f43bb9e42ecf1cec8c050",
       "aliases": [],
@@ -3136,6 +3178,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::EntityLinksComponent",
       "id": "9f75509c77fe43a3b21bc62967f2b132",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent",
+      "id": "b0afcb4825f542c5aa662ec33fb8c213",
       "aliases": [],
       "retired": false
     },

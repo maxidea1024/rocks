@@ -102,6 +102,12 @@ void VmSession::BeginEntry() noexcept {
         return;
     }
 
+    // 시계가 멈춘 session은 단계를 열지 않는다. 바깥 진입 하나가 전달 예산의
+    // 단계다(SetClockStopped).
+    if (clockStopped_) {
+        deliveredInPhase_ = 0;
+    }
+
     execution_.logs_.Clear();
     execution_.logText_.Clear();
     execution_.droppedLogs_ = 0;

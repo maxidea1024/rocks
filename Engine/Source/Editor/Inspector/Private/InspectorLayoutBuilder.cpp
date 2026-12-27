@@ -1,8 +1,31 @@
+#include <Base/InitializerList.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 
 #include "InspectorFieldLookup.h"
 
 namespace rocks::editor {
+
+namespace {
+
+// path가 tools를 점으로 이은 글인지다.
+bool IsPathOf(StringView path, Span<const StringView> tools) noexcept {
+    usize at = 0;
+    for (usize index = 0; index < tools.Size(); ++index) {
+        const StringView separator = index == 0 ? StringView() : StringView(".");
+        for (const StringView part : {separator, tools[index]}) {
+            if (path.ByteCount() - at < part.ByteCount() ||
+                path.SliceBytes(at, part.ByteCount()) != part) {
+                return false;
+            }
+
+            at += part.ByteCount();
+        }
+    }
+
+    return at == path.ByteCount();
+}
+
+} // namespace
 
 InspectorLayoutBuilder::InspectorLayoutBuilder(Allocator& allocator, const TypeLease& base,
                                                Span<const ObjectHandle> targets,
@@ -59,15 +82,23 @@ Result<void> InspectorLayoutBuilder::SetShowAdvanced(StringView category, bool e
 }
 
 Optional<bool> InspectorLayoutBuilder::ShowAdvancedOf(StringView category) const noexcept {
-    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
-    for (usize index = edits_.Size(); index > 0; --index) {
-        const Edit& edit = edits_[index - 1];
-        if (edit.kind == EditKind::ShowAdvanced && edit.name.View() == category) {
-            return edit.expanded;
+    const Edit* const edit = LastEdit(EditKind::ShowAdvanced, category);
+    return edit != nullptr ? Optional<bool>(edit->expanded) : Optional<bool>();
+}
+
+Result<void> InspectorLayoutBuilder::SetInitiallyCollapsed(StringView category) noexcept {
+    return Record(EditKind::CollapsedCategory, category, InspectorCategoryPriority::Default,
+                  Text());
+}
+
+bool InspectorLayoutBuilder::IsInitiallyCollapsed(StringView category) const noexcept {
+    for (const Edit& edit : edits_) {
+        if (edit.kind == EditKind::CollapsedCategory && edit.name.View() == category) {
+            return true;
         }
     }
 
-    return {};
+    return false;
 }
 
 Result<void> InspectorLayoutBuilder::TakeCategoryHeaders(Array<CategoryHeader>& out) noexcept {
@@ -116,6 +147,93 @@ Result<void> InspectorLayoutBuilder::RestrictFieldClass(StringView toolName, Typ
     return Record(EditKind::FieldClass, toolName, InspectorCategoryPriority::Default, Text(), base);
 }
 
+Result<void> InspectorLayoutBuilder::SetFieldToggle(StringView toolName,
+                                                    InspectorFieldToggle&& toggle) noexcept {
+    if (!toggle.state.IsBound() || !toggle.change.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto kept = SharedPtr<InspectorFieldToggle>::TryMake(allocator_);
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    if (auto recorded =
+            Record(EditKind::FieldToggle, toolName, InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    *kept.Value() = Move(toggle);
+    edits_[edits_.Size() - 1].toggle = Move(kept.Value());
+    return Result<void>::Success();
+}
+
+Result<void> InspectorLayoutBuilder::SetFieldNote(StringView toolName, Text note) noexcept {
+    if (note.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Record(EditKind::FieldNote, toolName, InspectorCategoryPriority::Default, Move(note));
+}
+
+Result<void> InspectorLayoutBuilder::SetFieldOptions(StringView path,
+                                                     InspectorFieldOptions&& options) noexcept {
+    if (!options.list.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto kept = SharedPtr<InspectorFieldOptions>::TryMake(allocator_);
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    if (auto recorded =
+            Record(EditKind::FieldOptions, path, InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    *kept.Value() = Move(options);
+    edits_[edits_.Size() - 1].options = Move(kept.Value());
+    return Result<void>::Success();
+}
+
+const InspectorLayoutBuilder::Edit*
+InspectorLayoutBuilder::LastEdit(EditKind kind, StringView name) const noexcept {
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == kind && edit.name.View() == name) {
+            return &edit;
+        }
+    }
+
+    return nullptr;
+}
+
+SharedPtr<InspectorFieldToggle>
+InspectorLayoutBuilder::FieldToggleOf(StringView toolName) const noexcept {
+    const Edit* const edit = LastEdit(EditKind::FieldToggle, toolName);
+    return edit != nullptr ? edit->toggle : SharedPtr<InspectorFieldToggle>();
+}
+
+SharedPtr<InspectorFieldOptions>
+InspectorLayoutBuilder::FieldOptionsOf(Span<const StringView> tools) const noexcept {
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == EditKind::FieldOptions && IsPathOf(edit.name.View(), tools)) {
+            return edit.options;
+        }
+    }
+
+    return {};
+}
+
+const Text* InspectorLayoutBuilder::FieldNoteOf(StringView toolName) const noexcept {
+    const Edit* const edit = LastEdit(EditKind::FieldNote, toolName);
+    return edit != nullptr ? &edit->displayName : nullptr;
+}
+
 Result<void> InspectorLayoutBuilder::Record(EditKind kind, StringView name,
                                             InspectorCategoryPriority priority, Text displayName,
                                             TypeId type) noexcept {
@@ -145,15 +263,9 @@ InspectorCategoryPriority InspectorLayoutBuilder::PriorityOf(StringView category
 
 Optional<InspectorCategoryPriority>
 InspectorLayoutBuilder::FindPriority(StringView category) const noexcept {
-    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
-    for (usize index = edits_.Size(); index > 0; --index) {
-        const Edit& edit = edits_[index - 1];
-        if (edit.kind == EditKind::Category && edit.name.View() == category) {
-            return edit.priority;
-        }
-    }
-
-    return {};
+    const Edit* const edit = LastEdit(EditKind::Category, category);
+    return edit != nullptr ? Optional<InspectorCategoryPriority>(edit->priority)
+                           : Optional<InspectorCategoryPriority>();
 }
 
 const Text* InspectorLayoutBuilder::CategoryDisplayNameOf(StringView category) const noexcept {
@@ -191,15 +303,8 @@ bool InspectorLayoutBuilder::IsFieldHidden(StringView toolName) const noexcept {
 }
 
 TypeId InspectorLayoutBuilder::FieldClassOf(StringView toolName) const noexcept {
-    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
-    for (usize index = edits_.Size(); index > 0; --index) {
-        const Edit& edit = edits_[index - 1];
-        if (edit.kind == EditKind::FieldClass && edit.name.View() == toolName) {
-            return edit.type;
-        }
-    }
-
-    return TypeId{};
+    const Edit* const edit = LastEdit(EditKind::FieldClass, toolName);
+    return edit != nullptr ? edit->type : TypeId{};
 }
 
 Result<void>
@@ -337,9 +442,9 @@ Result<void> InspectorLayoutBuilder::SortedCategories(Array<StringView>& out) co
 }
 
 Result<void> InspectorLayoutBuilder::CheckFieldRow(const InspectorCustomRow& row) noexcept {
-    // 필드 행이 이미 갖는 동작이라 함께 주면 어느 쪽인지 모호하다(29장 ST6d7).
-    const bool factories =
-        row.makeName.IsBound() || row.makeValue.IsBound() || row.makeWholeRow.IsBound();
+    // 필드 행이 이미 갖는 동작이라 함께 주면 어느 쪽인지 모호하다(29장 ST6d7). 값 칸만 바꿀 수
+    // 있다.
+    const bool factories = row.makeName.IsBound() || row.makeWholeRow.IsBound();
     const bool copies = row.copy.IsBound() || row.canCopy.IsBound();
     const bool pastes = row.paste.IsBound() || row.canPaste.IsBound();
     const bool resets = row.reset.IsBound() || row.resetVisible.IsBound();
@@ -350,6 +455,19 @@ Result<void> InspectorLayoutBuilder::CheckFieldRow(const InspectorCustomRow& row
     return Result<void>::Success();
 }
 
+Result<void>
+InspectorLayoutBuilder::CheckMenuItems(Span<const InspectorRowMenuItem> items) noexcept {
+    for (const InspectorRowMenuItem& item : items) {
+        if (!item.label.IsValid() || !item.execute.IsBound()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return items.Size() > InspectorMaxRowMenuItems
+               ? Result<void>::Failure(ErrorCode::CapacityExceeded)
+               : Result<void>::Success();
+}
+
 Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& row,
                                                     bool needsFactory) noexcept {
     // '/'는 persistId 구분자다.
@@ -357,9 +475,19 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (row.objects.Size() > InspectorMaxTargets) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     // 필드 경로 행은 빈 이름이면 필드 표시 이름이다.
     if (!row.field.IsEmpty()) {
         return CheckFieldRow(row);
+    }
+
+    // 값을 배치가 대는 행에는 대상도, 필드 칸의 모양도 뜻이 없다.
+    if (!row.objects.IsEmpty() || row.slider || !row.childNames.IsEmpty() ||
+        row.acceptsAsset.IsBound() || row.hidesToggle) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 이름 없는 마디는 짓기 전체를 실패시킨다(InspectorBuilder — 행 이름 Text 필수).
@@ -371,17 +499,7 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const InspectorRowMenuItem& item : row.menuItems) {
-        if (!item.label.IsValid() || !item.execute.IsBound()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
-    if (row.menuItems.Size() > InspectorMaxRowMenuItems) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
-    }
-
-    return Result<void>::Success();
+    return CheckMenuItems(row.menuItems);
 }
 
 Result<void> InspectorLayoutBuilder::CheckCustomCategory(StringView category) noexcept {
@@ -407,10 +525,31 @@ Result<void> InspectorLayoutBuilder::TakeCustoms(Array<Custom>& out) noexcept {
     return Result<void>::Success();
 }
 
-bool InspectorLayoutBuilder::HasTopCustom(StringView category, StringView tag) const noexcept {
+bool InspectorLayoutBuilder::HasCustomTag(StringView category, StringView tag) const noexcept {
     for (const Custom& custom : customs_) {
-        if (custom.parent == NoCustomParent && custom.category.View() == category &&
-            custom.tag.View() == tag) {
+        if ((custom.group || custom.parent == NoCustomParent) &&
+            custom.category.View() == category && custom.tag.View() == tag) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint32 InspectorLayoutBuilder::FindCustomGroup(StringView category, StringView tag) const noexcept {
+    for (usize index = 0; index < customs_.Size(); ++index) {
+        const Custom& custom = customs_[index];
+        if (custom.group && custom.category.View() == category && custom.tag.View() == tag) {
+            return static_cast<uint32>(index);
+        }
+    }
+
+    return NoCustomParent;
+}
+
+bool InspectorLayoutBuilder::HasChildTag(uint32 parent, StringView tag) const noexcept {
+    for (const Custom& custom : customs_) {
+        if (custom.parent == parent && custom.tag.View() == tag) {
             return true;
         }
     }
@@ -437,11 +576,18 @@ void InspectorLayoutBuilder::MoveRow(InspectorCustomRow&& from, Custom& to) noex
         (void)to.menuItems.TryPushBack(Move(item));
     }
 
-    // tag·field는 기록의 String이, 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를 가리키지 않는다).
+    for (Text& name : from.childNames) {
+        (void)to.childNames.TryPushBack(Move(name));
+    }
+
+    // tag·field는 기록의 String이, 객체와 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를 가리키지
+    // 않는다).
     to.row = Move(from);
     to.row.tag = StringView{};
     to.row.field = StringView{};
+    to.row.objects = {};
     to.row.menuItems = {};
+    to.row.childNames = {};
 }
 
 Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
@@ -454,7 +600,7 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
         return checked;
     }
 
-    if (HasTopCustom(category, row.tag)) {
+    if (HasCustomTag(category, row.tag)) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -465,7 +611,9 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
     Custom custom{.category = String(allocator_),
                   .tag = String(allocator_),
                   .field = String(allocator_),
-                  .menuItems = Array<InspectorRowMenuItem>(allocator_)};
+                  .menuItems = Array<InspectorRowMenuItem>(allocator_),
+                  .objects = Array<ObjectHandle>(allocator_),
+                  .childNames = Array<Text>(allocator_)};
     if (auto named = custom.category.TryAssign(category); !named) {
         return named;
     }
@@ -479,6 +627,14 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
     }
 
     if (auto reserved = custom.menuItems.TryReserve(row.menuItems.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto copied = custom.objects.TryAppend(row.objects); !copied) {
+        return copied;
+    }
+
+    if (auto reserved = custom.childNames.TryReserve(row.childNames.Size()); !reserved) {
         return reserved;
     }
 
@@ -505,9 +661,22 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         return checked;
     }
 
+    if (auto checked = CheckMenuItems(group.menuItems); !checked) {
+        return checked;
+    }
+
+    // 자리는 맨 위 묶음이 정한다.
+    if (group.afterFields && !group.parent.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (usize index = 0; index < group.rows.Size(); ++index) {
         if (auto checked = CheckCustomRow(group.rows[index], true); !checked) {
             return checked;
+        }
+
+        if (group.rows[index].afterFields) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         for (usize other = 0; other < index; ++other) {
@@ -517,7 +686,14 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         }
     }
 
-    if (HasTopCustom(category, group.tag)) {
+    const uint32 outer =
+        group.parent.IsEmpty() ? NoCustomParent : FindCustomGroup(category, group.parent);
+    if (!group.parent.IsEmpty() && outer == NoCustomParent) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (HasCustomTag(category, group.tag) ||
+        (outer != NoCustomParent && HasChildTag(outer, group.tag))) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -537,7 +713,9 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         Custom custom{.category = String(allocator_),
                       .tag = String(allocator_),
                       .field = String(allocator_),
-                      .menuItems = Array<InspectorRowMenuItem>(allocator_)};
+                      .menuItems = Array<InspectorRowMenuItem>(allocator_),
+                      .objects = Array<ObjectHandle>(allocator_),
+                      .childNames = Array<Text>(allocator_)};
         if (auto named = custom.category.TryAssign(category); !named) {
             return named;
         }
@@ -551,7 +729,19 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
             return kept;
         }
 
-        const usize menuItems = index == 0 ? 0 : group.rows[index - 1].menuItems.Size();
+        if (index != 0) {
+            if (auto copied = custom.objects.TryAppend(group.rows[index - 1].objects); !copied) {
+                return copied;
+            }
+
+            const usize childNames = group.rows[index - 1].childNames.Size();
+            if (auto reserved = custom.childNames.TryReserve(childNames); !reserved) {
+                return reserved;
+            }
+        }
+
+        const usize menuItems =
+            index == 0 ? group.menuItems.Size() : group.rows[index - 1].menuItems.Size();
         if (auto reserved = custom.menuItems.TryReserve(menuItems); !reserved) {
             return reserved;
         }
@@ -567,15 +757,22 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
 
     const auto groupIndex = static_cast<uint32>(customs_.Size());
     made[0].group = true;
+    made[0].parent = outer;
     made[0].initiallyCollapsed = group.initiallyCollapsed;
     made[0].row.name = Move(group.name);
     made[0].row.filterText = Move(group.filterText);
     made[0].row.advanced = group.advanced;
+    made[0].row.afterFields = group.afterFields;
     made[0].row.makeWholeRow = Move(group.makeWholeRow);
     made[0].row.copy = Move(group.copy);
     made[0].row.canCopy = Move(group.canCopy);
     made[0].row.paste = Move(group.paste);
     made[0].row.canPaste = Move(group.canPaste);
+    for (InspectorRowMenuItem& item : group.menuItems) {
+        // 예약했으므로 실패하지 않는다.
+        (void)made[0].menuItems.TryPushBack(Move(item));
+    }
+
     for (usize index = 0; index < group.rows.Size(); ++index) {
         Custom& child = made[index + 1];
         child.parent = groupIndex;

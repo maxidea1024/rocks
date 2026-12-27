@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorSliderRange.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
@@ -56,6 +57,16 @@ struct InspectorShape {
 struct InspectorTypeChoice {
     TypeId type{};
     Text displayName{};
+};
+
+// 객체를 가리키는 행의 지금 값이다(FieldHandle::ReadReference). state가 Multiple이면 대상마다
+// 가리키는 것이 다르고 나머지는 첫 대상의 값이다. object는 가리키는 객체(비었거나 풀리지 않으면
+// null), isMissing은 값은 있지만 지금 풀리지 않는지다(엔티티 참조만 — 로드되지 않은 레벨의 객체나
+// 지운 객체).
+struct InspectorReferenceValue {
+    InspectorValueState state = InspectorValueState::Single;
+    ObjectHandle object{};
+    bool isMissing = false;
 };
 
 // 객체 참조 후보 상한이다(FieldHandle::ObjectChoices — 넘으면 앞 이만큼만 두고 Warning 한 번,
@@ -147,6 +158,12 @@ public:
     // 실패.
     Result<void> PathMetas(Array<const FieldEditorMeta*>& out) const noexcept;
 
+    // 배치가 이 행에 준 끌기 범위다(InspectorCustomRow::slider — 없으면 빈 값, 필드 메타의 것은
+    // PathMetas로 본다).
+    Optional<InspectorSliderRange> RowSliderRange() const noexcept;
+    // 배치가 이 행에 준 조건이 asset을 받는지다(InspectorCustomRow::acceptsAsset — 없으면 참).
+    // 형식은 보지 않는다.
+    bool RowAcceptsAsset(AssetId asset) const noexcept;
     // 행 값 형식이다(필드 행은 필드 값 형식, 배열 원소 행은 원소 형식 — 29장 ST6b3b 세부 3. 값 칸
     // 공장은 이것으로 고르고 읽는다). 없는 행·범주 행은 Opaque다. Field()는 원소 행에서도 컨테이너
     // 필드다(메타 — 범위·단위·노출).
@@ -251,23 +268,45 @@ public:
     //   auto name = handle.ClassName(value.guid);
     Result<Text> ClassName(TypeId type) const noexcept;
 
-    // String·Name 값 행(필드·배열 원소)의 후보 목록이다(Docs/Design/EditorMetadata 2.5절 Options —
-    // UE GetOptions, Localization 8.4절 LZ5e3). 필드의 후보 함수를 대상마다 불러 첫 대상 순서의
-    // 교집합을 out에 둔다(CallEditOptions — 같은 후보는 한 번). 부를 때마다 함수를 다시 부른다(값
-    // 칸이 펼칠 때마다 부른다). out은 먼저 비운다.
+    // 후보가 있는 값 행의 후보 목록이다(String·Name 행 — 필드·배열 원소. 배치가 주는 후보
+    // SetFieldOptions는 Guid 행도 — Docs/Design/EditorMetadata 2.5절 Options,
+    // UE GetOptions, Localization 8.4절 LZ5e3, RocksStrata 29장 ST6d16). 필드의 후보 함수를
+    // 대상마다 불러 첫 대상 순서의 교집합을 out에 둔다(CallEditOptions — 같은 후보는 한 번). 부를
+    // 때마다 함수를 다시 부른다(값 칸이 펼칠 때마다 부른다). out은 먼저 비운다.
     //
     // 사용 예(후보 콤보를 펼칠 때):
     //   Array<String> options(allocator);
     //   if (auto listed = handle.ValueOptions(options); !listed) { ... }
     //
-    // 오류(실패하면 out은 비어 있다): 없는 행 NotFound, 후보 함수가 없거나 String·Name 값 행이
-    // 아님 Unsupported, 그 밖은 CallEditOptions의 오류(함수 조회·호출·반환 형식·함수 자신의 실패),
-    // 할당 실패.
+    // 오류(실패하면 out은 비어 있다): 없는 행 NotFound, 후보가 없는 행 Unsupported, 그 밖은
+    // CallEditOptions의 오류(함수 조회·호출·반환 형식·함수 자신의 실패), 할당 실패.
     Result<void> ValueOptions(Array<String>& out) const noexcept;
 
-    // 객체 참조 행(ObjectReference·WeakObjectReference — 필드·원소·Map 값)에 고를 수 있는 객체를
-    // 표시 이름 순(화면 언어의 순서, 같으면 handle 순)으로 out에 둔다(29장 ST6b3d 세부 4 — World
-    // 문서의 파괴 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고
+    // 이 String·Name 값 행에 문서가 제안할 값이 있을 수 있는지다(EditDocument::Suggestions). 참이면
+    // 기본 글 칸이 목록 단추를 붙인다. 적는 값은 제한하지 않는다.
+    bool OffersSuggestions() const noexcept;
+    // 제안할 값을 out에 담는다(먼저 비운다). 오류: 없는 행 NotFound, OffersSuggestions가 거짓
+    // Unsupported, 목록의 오류.
+    Result<void> Suggestions(Array<String>& out) const noexcept;
+
+    // 객체를 가리키는 행의 지금 값이다. 객체 참조 행(ObjectReference·WeakObjectReference)과 엔티티
+    // 참조 행(SoftEntityId — 29장 ST6d16)을 같은 모양으로 읽는다. 엔티티 참조는 대상마다 자기
+    // Level 기준으로 푼다. 오류: 없는 행 NotFound, 객체를 가리키는 행이 아니거나 World 문서가 아닌
+    // 곳의 엔티티 참조 Unsupported, 읽기 실패는 그 오류다.
+    //
+    // 사용 예:
+    //   auto value = handle.ReadReference();
+    //   if (value && value.Value().isMissing) { /* 로드되지 않은 레벨의 객체 */ }
+    Result<InspectorReferenceValue> ReadReference() const noexcept;
+
+    // 그 행이 object를 가리키게 한다(null이면 비운다). 객체 참조 행은 Set, 엔티티 참조 행은
+    // SetEntityReference 명령 하나다. 모든 대상이 이미 그 객체를 가리키면 명령을 부르지 않는다.
+    // 오류는 Set과 같다.
+    Result<CommandResult> SetReference(ObjectHandle object) const noexcept;
+
+    // 객체 참조 행(ObjectReference·WeakObjectReference·SoftEntityId — 필드·원소·Map 값)에 고를 수
+    // 있는 객체를 표시 이름 순(화면 언어의 순서, 같으면 handle 순)으로 out에 둔다(29장 ST6b3d
+    // 세부 4 — World 문서의 파괴 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고
     // AllowedTypes·ExcludedTypes·MustImplement를 지키는 것). World 문서가 아니면 빈 목록이다.
     // InspectorMaxObjectChoices를 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류:
     // 없는 행 NotFound, 객체 참조 행이 아님 Unsupported, 형 조회 오류, 할당 실패.
@@ -281,7 +320,7 @@ public:
     // 오류: 맞는 선택이 없으면 NotFound, 나머지는 ObjectChoices와 같다.
     //
     // 사용 예(Use Selected 단추):
-    //   if (auto picked = handle.SelectedObject()) { value.reference = picked.Value(); }
+    //   if (auto picked = handle.SelectedObject()) { (void)handle.SetReference(picked.Value()); }
     Result<ObjectHandle> SelectedObject() const noexcept;
 
     // 행이 가리키는 객체 하나로 문서 선택을 바꾼다(18장 Select Replace — UE "Select Actor in the

@@ -15,6 +15,7 @@
 #include <Platform/File.h>
 #include <RenderBase/UtilityShaderTypes.h>
 #include <RendererShaders/PolyteShaderTypes.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -166,7 +167,39 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 더해졌다. 단순 요소 묶음의 깊이 pass PS(39.5f절)가 더해졌다.
     // 광선 축 미리 흐림 PS와 voxel AO 키우기 CS(36.7.6절 VC8d)가 더해졌다.
     // 지형 voxel화 CS(머티리얼 — 45.2.12절 TNR1d3c)가 더해졌다.
-    REQUIRE(types.Size() == 451);
+    // Radia의 하드웨어 광선 추적 CS 둘(RayScene 5.3절 RT4)과 움직이는 표면의 정점 CS(RayScene
+    // 4.7절 RT5a), 광선 추적 그림자 CS(RayScene 7장 RT6a)와 그 잡음을 없애는 CS 다섯(7.5절
+    // RT6b), 마스크의 불투명도 CS(8.2절 RT7a), 히트를 모으고 표면을 구하고 그리는 CS 여섯(8.3절
+    // RT7b), 히트를 비추는 CS(8.4절 RT7c), 튕긴 광선을 쏘는 CS(8.4.7절 RT7e), 선형
+    // 깊이를 적는 CS(9.2.4절 RT9a), 광선 추적 GI의 CS 다섯(9.3절 RT9b), 경로 추적의 CS 넷과 PS
+    // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c)이 더해졌다.
+    REQUIRE(types.Size() == 500);
+    CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
+    // 광선을 추적하지 못하는 형식은 광선 추적 GI와 경로 추적의 셰이더를 굽지 않는다.
+    const StringView rayTraced[] = {"RayTracedGiRaysCompute",
+                                    "RayTracedGiTemporalCompute",
+                                    "RayTracedGiSpatialCompute",
+                                    "RayTracedGiIntegrateCompute",
+                                    "RayTracedGiFilterCompute",
+                                    "PathTracingCameraRaysCompute",
+                                    "PathTracingTraceCompute",
+                                    "PathTracingShadeCompute",
+                                    "PathTracingAccumulateCompute",
+                                    "PathTracingCompositePixel",
+                                    "PathTracingStartMediumTraceCompute",
+                                    "PathTracingStartMediumGatherCompute",
+                                    "PathTracingSkyTableCompute",
+                                    "PathTracingStatsReduceCompute"};
+    for (const StringView name : rayTraced) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK((type->requiredFeatures & shader::ShaderFeatureRayQuery) != 0);
+    }
+
+    // 히트를 비추는 CS는 한 번 튕기는 것과 여러 번 튕기는 것 둘이다.
+    const shader::ShaderTypeDesc* hitLighting = FindType("RadiaRayHitLightingCompute");
+    REQUIRE(hitLighting != nullptr && FindType("RadiaRayBounceTraceCompute") != nullptr);
+    CHECK(hitLighting->permutation.dimensions.Size() == 1);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -185,8 +218,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(preshadedCache->parameterLayouts.Size() == 6);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)·Terrain(45.2.8절 TNR1b2)·PlumeSprite(53.13절
-    // FU13)·PlumeRibbon(53.13b절 FU13b)·PlumeMesh(53.13c절 FU13c)·Polyte(Polyte 6.2.3절)다.
-    REQUIRE(inputs.Size() == 9);
+    // FU13)·PlumeRibbon(53.13b절 FU13b)·PlumeMesh(53.13c절 FU13c)·Polyte(Polyte
+    // 6.2.3절)·SplineMesh(56.5절)다.
+    REQUIRE(inputs.Size() == 10);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 테이블이 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
@@ -200,10 +234,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[4].id == shader::ShaderTypeNameHash(material::TerrainVertexInputName));
     CHECK(inputs[4].id == render::TerrainVertexInputName.hash);
     CHECK(inputs[4].sourcePath == StringView("/Engine/Private/VertexInput/TerrainVertexInput.rsh"));
-    CHECK(
-        inputs[0].usedWithMaterials && inputs[1].usedWithMaterials && inputs[2].usedWithMaterials &&
-        inputs[3].usedWithMaterials && inputs[4].usedWithMaterials && inputs[5].usedWithMaterials &&
-        inputs[6].usedWithMaterials && inputs[7].usedWithMaterials && inputs[8].usedWithMaterials);
+    CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials &&
+          inputs[2].usedWithMaterials && inputs[3].usedWithMaterials &&
+          inputs[4].usedWithMaterials && inputs[5].usedWithMaterials &&
+          inputs[6].usedWithMaterials && inputs[7].usedWithMaterials &&
+          inputs[8].usedWithMaterials && inputs[9].usedWithMaterials);
     CHECK(inputs[5].id == shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName));
     CHECK(inputs[5].id == render::PlumeSpriteVertexInputName.hash);
     CHECK(inputs[5].sourcePath ==
@@ -219,6 +254,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[8].id == shader::ShaderTypeNameHash(material::PolyteVertexInputName));
     CHECK(inputs[8].id == render::PolyteVertexInputName.hash);
     CHECK(inputs[8].sourcePath == StringView("/Engine/Private/VertexInput/PolyteVertexInput.rsh"));
+    CHECK(inputs[9].id == shader::ShaderTypeNameHash(material::SplineMeshVertexInputName));
+    CHECK(inputs[9].id == render::SplineMeshVertexInputName.hash);
+    CHECK(inputs[9].sourcePath ==
+          StringView("/Engine/Private/VertexInput/SplineMeshVertexInput.rsh"));
     // morph gather CS는 퍼뮤테이션 없는 엔진 compute 타입이다.
     const shader::ShaderTypeDesc* morphGather = FindType("MorphGatherCompute");
     REQUIRE(morphGather != nullptr);
@@ -400,7 +439,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(layeredResolve->permutation.dimensions[2].defineName ==
           StringView("LAYERED_RESOLVE_CUSTOM_DATA"));
     CHECK(render::LayeredGBufferResolveCustomData == 4);
-    // 여러 겹 화소의 조명 PS 둘(8.7절)은 GBuffer 조명과 자원·퍼뮤테이션이 같다.
+    // 여러 겹 화소의 조명 PS 둘(8.7절)은 GBuffer 조명과 자원·퍼뮤테이션이 같고 draw 상수가 더 있다.
     for (const StringView name :
          {StringView("LayeredClosureLightingPixel"), StringView("LayeredClosureReflectionPixel")}) {
         const shader::ShaderTypeDesc* closure = FindType(name);
@@ -409,9 +448,38 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(closure->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
         CHECK(closure->entryPoint == name);
         CHECK(closure->sourcePath != deferredLighting->sourcePath);
-        CHECK(closure->parameterLayouts.Size() == deferredLighting->parameterLayouts.Size());
+        CHECK(closure->parameterLayouts.Size() == deferredLighting->parameterLayouts.Size() + 1);
         CHECK(closure->permutation.dimensions.Size() == 2);
     }
+
+    // 겉층의 거친 굴절을 흐리는 PS(11.2절)다.
+    const shader::ShaderTypeDesc* roughLayer = FindType("LayeredRoughRefractionPixel");
+    REQUIRE(roughLayer != nullptr);
+    CHECK(roughLayer->renderPaths == shader::ShaderRenderPathDeferredLayered);
+    CHECK(roughLayer->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
+    CHECK(roughLayer->stage == shader::ShaderStagePixel);
+    CHECK(roughLayer->parameterLayouts.Size() == 3);
+    CHECK(roughLayer->permutation.dimensions.Size() == 0);
+
+    // closure 하나를 Radia의 GBuffer 칸으로 옮기는 PS(14.2절)다.
+    const shader::ShaderTypeDesc* radiaSurface = FindType("LayeredRadiaSurfacePixel");
+    REQUIRE(radiaSurface != nullptr);
+    CHECK(radiaSurface->renderPaths == shader::ShaderRenderPathDeferredLayered);
+    CHECK(radiaSurface->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
+    CHECK(radiaSurface->stage == shader::ShaderStagePixel && radiaSurface->flags == 0);
+    CHECK(radiaSurface->parameterLayouts.Size() == 2);
+    REQUIRE(radiaSurface->permutation.dimensions.Size() == 1);
+    CHECK(radiaSurface->permutation.dimensions[0].defineName ==
+          StringView("LAYERED_RADIA_CUSTOM_DATA"));
+
+    // 표면 저장 시각화 PS(13.4절)다. 두 저장이 같은 셰이더를 쓴다.
+    const shader::ShaderTypeDesc* visualizeLayers = FindType("LayeredVisualizePixel");
+    REQUIRE(visualizeLayers != nullptr);
+    CHECK(visualizeLayers->renderPaths == shader::DeferredShaderRenderPaths);
+    CHECK(visualizeLayers->requiredFeatures == 0);
+    CHECK(visualizeLayers->stage == shader::ShaderStagePixel && visualizeLayers->flags == 0);
+    CHECK(visualizeLayers->parameterLayouts.Size() == 2);
+    CHECK(visualizeLayers->permutation.dimensions.Size() == 0);
 
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b, 산란 모드 32.8.5절 RS9b3c — 파라미터 셋(View·
     // SubsurfaceRecombine 상수·자원), 퍼뮤테이션 없음 — 모드는 draw 상수)다.
@@ -479,7 +547,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("AmbientCubemapCompositePixel") ||
             type->name == StringView("LayeredGBufferResolvePixel") ||
             type->name == StringView("LayeredClosureLightingPixel") ||
-            type->name == StringView("LayeredClosureReflectionPixel")) {
+            type->name == StringView("LayeredClosureReflectionPixel") ||
+            type->name == StringView("LayeredRoughRefractionPixel") ||
+            type->name == StringView("LayeredRadiaSurfacePixel") ||
+            type->name == StringView("LayeredVisualizePixel")) {
             return true;
         }
 
@@ -725,14 +796,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // TNR1d3c)를 더한다.
         constexpr usize VoxelizeTypeCount = 9;
         // 위치 전용 depth 하나 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
-        // 그리는 정점 입력 다섯(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
-        // RS12c, SkinnedMeshCloth — 38.5e절 RS12e, Terrain — 45.2.8절 TNR1b2)과 velocity 엔진 타입
-        // 둘 × 메시 정점 입력 넷(지형은 velocity pass에 없다 — 45.2.6절)이다. hit proxy VS·PS와
-        // 선택 깊이 PS(49장 SP-RN2)도 그리는 정점 입력마다다.
+        // 그리는 정점 입력 여섯(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
+        // RS12c, SkinnedMeshCloth — 38.5e절 RS12e, Terrain — 45.2.8절 TNR1b2, SplineMesh
+        // — 56.5절)과 velocity 엔진 타입 둘 × 메시 정점 입력 다섯(지형은 velocity pass에 없다
+        // — 45.2.6절)이다. hit proxy VS·PS와 선택 깊이 PS(49장 SP-RN2)도 그리는 정점 입력마다다.
         constexpr usize DrawnEngineMeshTypeCount = 8;
-        constexpr usize DrawnVertexInputCount = 5;
+        constexpr usize DrawnVertexInputCount = 6;
         constexpr usize VelocityTypeCount = 2;
-        constexpr usize MeshVertexInputCount = 4;
+        constexpr usize MeshVertexInputCount = 5;
         // morph gather CS(38.5c절 RS12c)와 천 변형 CS(38.5e절 RS12e — 모두 모든 경로)다.
         constexpr usize MorphGatherTypeCount = 2;
         // 볼륨 안개 CS 셋(40.5b절 VF2 — 모든 경로)이다.
@@ -796,6 +867,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                       combination.vertexInputType == render::SkinnedMeshVertexInputName.hash ||
                       combination.vertexInputType == render::SkinnedMeshMorphVertexInputName.hash ||
                       combination.vertexInputType == render::SkinnedMeshClothVertexInputName.hash ||
+                      combination.vertexInputType == render::SplineMeshVertexInputName.hash ||
                       combination.vertexInputType == render::TerrainVertexInputName.hash);
                 const bool velocity = combination.type == FindType("VelocityPositionOnlyVertex") ||
                                       combination.type == FindType("VelocityPositionOnlyPixel");
@@ -833,7 +905,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     }
 
     // 엔진 메시 타입은 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph —
-    // 38.5c절 RS12c, SkinnedMeshCloth — 38.5e절 RS12e)을 컴파일하고 다른 정점 입력 타입은 빠진다.
+    // 38.5c절 RS12c, SkinnedMeshCloth — 38.5e절 RS12e, SplineMesh — 56.5절)을 컴파일하고 다른 정점
+    // 입력 타입은 빠진다.
     // Terrain(45.2.8절 TNR1b2)은 위치 전용 depth·그림자·Wireframe만 받고 velocity는 받지 않는다.
     const shader::ShaderFormatFacts d3d12 = FormatFacts("D3D12_SM6");
     for (const StringView name : engineTypes) {
@@ -842,6 +915,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(type->shouldCompile(render::SkinnedMeshVertexInputName.hash, 0, d3d12));
         CHECK(type->shouldCompile(render::SkinnedMeshMorphVertexInputName.hash, 0, d3d12));
         CHECK(type->shouldCompile(render::SkinnedMeshClothVertexInputName.hash, 0, d3d12));
+        CHECK(type->shouldCompile(render::SplineMeshVertexInputName.hash, 0, d3d12));
         CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("ParticleSprite"), 0, d3d12));
         const bool velocity = name != StringView("DepthPositionOnlyVertex");
         CHECK(type->shouldCompile(render::TerrainVertexInputName.hash, 0, d3d12) == !velocity);
@@ -1028,6 +1102,37 @@ TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
     }
 }
 
+// grass map 셰이더는 GrassWeight 출력이 있는 Surface 머티리얼의 Terrain 정점 입력에만 있다.
+TEST(RendererShaders_TerrainGrassNeedsTheOutput) {
+    for (const bool grass : {false, true}) {
+        MaterialShaderTraits traits(manager_test::TestAllocator());
+        traits.shadingModels = Bit(ShadingModel::DefaultLit);
+        traits.usesTerrainGrass = grass;
+        const Array<uint8> bytes = TraitsBytes(traits);
+        for (const StringView format : {StringView("D3D12_SM6"), StringView("D3D11_SM5"),
+                                        StringView("VULKAN_SM5"), StringView("GLES31_PC")}) {
+            Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+            REQUIRE(shader::EnumerateMaterialShaderCombinations(
+                render::RendererShaderTypes(), render::RendererVertexInputTypes(),
+                FormatFacts(format), bytes.View(), 7, false, plans));
+            usize terrain = 0;
+            usize other = 0;
+            for (const shader::ShaderLibraryCombination& plan : plans) {
+                if (plan.type->nameHash != render::TerrainGrassVertexType.hash &&
+                    plan.type->nameHash != render::TerrainGrassPixelType.hash) {
+                    continue;
+                }
+
+                const bool isTerrain = plan.vertexInputType == render::TerrainVertexInputName.hash;
+                terrain += isTerrain ? 1u : 0u;
+                other += isTerrain ? 0u : 1u;
+            }
+
+            CHECK(terrain == (grass ? 2u : 0u) && other == 0);
+        }
+    }
+}
+
 // 엔진 기본 머티리얼은 머티리얼 pass마다, 그 타입을 거르지 않는 정점 입력마다 셰이더를 갖는다
 // (쿠킹의 완결 검사 DefaultMaterialComplete와 같은 조건이다).
 TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
@@ -1076,6 +1181,194 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
         CHECK((input.shouldCompile != nullptr && !input.shouldCompile(*velocity, 0, deferred)) ==
               (input.name == StringView("Terrain")));
+    }
+}
+
+// 움직이는 표면의 정점 CS는 WPO를 쓰는 Surface 머티리얼과 엔진 기본 머티리얼만, 메시와 지형 정점
+// 입력마다, 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 4.7절).
+TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
+    const shader::ShaderTypeDesc* type = FindType(render::RayVertexDeformComputeType.name);
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStageCompute);
+    MaterialShaderTraits still(manager_test::TestAllocator());
+    still.shadingModels = Bit(ShadingModel::DefaultLit);
+    MaterialShaderTraits waving(manager_test::TestAllocator());
+    waving.shadingModels = Bit(ShadingModel::DefaultLit);
+    waving.usesWpo = true;
+    MaterialShaderTraits decal(manager_test::TestAllocator());
+    decal.domain = MaterialDomain::DeferredDecal;
+    decal.usesWpo = true;
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                    StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        const bool rays = (facts.features & shader::ShaderFeatureRayQuery) != 0;
+        CHECK(rays == (format == StringView("D3D12_SM6") || format == StringView("VULKAN_SM5")));
+        CHECK(shader::ShaderTypeAvailableInFormat(*type, facts) == rays);
+    }
+
+    const shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+    usize inputs = 0;
+    for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+        const bool mesh = input.id == render::StaticMeshVertexInputName.hash ||
+                          input.id == render::SkinnedMeshVertexInputName.hash ||
+                          input.id == render::SkinnedMeshMorphVertexInputName.hash ||
+                          input.id == render::SkinnedMeshClothVertexInputName.hash ||
+                          input.id == render::TerrainVertexInputName.hash;
+        const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
+            const Array<uint8> bytes = TraitsBytes(traits);
+            return input.shouldCompile(*type, 0, facts) &&
+                   type->materialShouldCompile(bytes.View(), input.id, 0, facts);
+        };
+        inputs += mesh ? 1u : 0u;
+        CHECK(compiles(waving) == mesh);
+        CHECK(!compiles(still) && !compiles(decal));
+    }
+
+    CHECK(inputs == 5);
+}
+
+// 불투명도 CS는 불투명도 마스크를 쓰는 Surface 머티리얼과, 히트의 머티리얼을 쿠킹하면 Additive가
+// 아닌 반투명 머티리얼을 정적 메시와 지형 정점 입력으로, 광선 추적을 쓰는 형식에서만 컴파일한다
+// (Docs/Design/RayScene 8.2.3절과 10.13.4절).
+TEST(RendererShaders_RayOpacityCompilesForSeeThroughMaterials) {
+    const shader::ShaderTypeDesc* type = FindType(render::RayOpacityComputeType.name);
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStageCompute);
+    MaterialShaderTraits solid(manager_test::TestAllocator());
+    solid.shadingModels = Bit(ShadingModel::DefaultLit);
+    MaterialShaderTraits masked(manager_test::TestAllocator());
+    masked.shadingModels = Bit(ShadingModel::DefaultLit);
+    masked.blendMode = BlendMode::Masked;
+    masked.usesOpacityMask = true;
+    MaterialShaderTraits decal(manager_test::TestAllocator());
+    decal.domain = MaterialDomain::DeferredDecal;
+    decal.usesOpacityMask = true;
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                    StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        CHECK(shader::ShaderTypeAvailableInFormat(*type, facts) ==
+              ((facts.features & shader::ShaderFeatureRayQuery) != 0));
+    }
+
+    MaterialShaderTraits translucent(manager_test::TestAllocator());
+    translucent.shadingModels = Bit(ShadingModel::DefaultLit);
+    translucent.blendMode = BlendMode::Translucent;
+    MaterialShaderTraits additive(manager_test::TestAllocator());
+    additive.shadingModels = Bit(ShadingModel::DefaultLit);
+    additive.blendMode = BlendMode::Additive;
+    for (const bool hitMaterials : {false, true}) {
+        shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+        facts.rayHitMaterials = hitMaterials;
+        for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+            const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
+                const Array<uint8> bytes = TraitsBytes(traits);
+                return (input.shouldCompile == nullptr || input.shouldCompile(*type, 0, facts)) &&
+                       type->materialShouldCompile(bytes.View(), input.id, 0, facts);
+            };
+            const bool supported = input.id == render::StaticMeshVertexInputName.hash ||
+                                   input.id == render::TerrainVertexInputName.hash;
+            CHECK(compiles(masked) == supported);
+            CHECK(compiles(translucent) == (supported && hitMaterials));
+            CHECK(!compiles(solid) && !compiles(decal) && !compiles(additive));
+        }
+    }
+}
+
+// 히트에 데칼을 쌓는 CS는 프로젝트가 켠 쿠킹의 DeferredDecal 머티리얼 가운데 표면이나 자체발광을
+// 쓰는 것만, 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 10.15.3절).
+TEST(RendererShaders_RayDecalCompilesWhenTheProjectAsks) {
+    const shader::ShaderTypeDesc* type = FindType(render::RayDecalSurfaceComputeType.name);
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStageCompute && type->renderPaths == 0);
+    CHECK(type->flags == (shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific));
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                    StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        CHECK(shader::ShaderTypeAvailableInFormat(*type, facts) ==
+              ((facts.features & shader::ShaderFeatureRayQuery) != 0));
+    }
+
+    for (const bool asked : {false, true}) {
+        shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+        facts.rayHitMaterials = asked;
+        const auto compiles = [&](MaterialDomain domain, uint8 writes) noexcept {
+            MaterialShaderTraits traits(manager_test::TestAllocator());
+            traits.domain = domain;
+            traits.blendMode = BlendMode::Translucent;
+            traits.shadingModels = Bit(ShadingModel::DefaultLit);
+            traits.decalWrites = writes;
+            const Array<uint8> bytes = TraitsBytes(traits);
+            return type->materialShouldCompile(bytes.View(), shader::NoVertexInputType, 0, facts);
+        };
+        for (const uint8 writes :
+             {material::MaterialDecalWriteBaseColor, material::MaterialDecalWriteNormal,
+              material::MaterialDecalWriteRoughness, material::MaterialDecalWriteEmissive}) {
+            CHECK(compiles(MaterialDomain::DeferredDecal, writes) == asked);
+            CHECK(!compiles(MaterialDomain::Surface, writes));
+        }
+
+        CHECK(!compiles(MaterialDomain::DeferredDecal, 0));
+        CHECK(
+            !compiles(MaterialDomain::DeferredDecal, material::MaterialDecalWriteAmbientOcclusion));
+    }
+}
+
+// 히트의 표면 CS는 프로젝트가 켠 쿠킹의 Surface 머티리얼(하늘은 빼고)을 메시와 지형 정점
+// 입력마다, 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 8.3.4절).
+TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
+    const shader::ShaderTypeDesc* type = FindType(render::RayHitSurfaceComputeType.name);
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStageCompute);
+    MaterialShaderTraits solid(manager_test::TestAllocator());
+    solid.shadingModels = Bit(ShadingModel::DefaultLit);
+    MaterialShaderTraits masked(manager_test::TestAllocator());
+    masked.shadingModels = Bit(ShadingModel::DefaultLit);
+    masked.blendMode = BlendMode::Masked;
+    masked.usesOpacityMask = true;
+    MaterialShaderTraits translucent(manager_test::TestAllocator());
+    translucent.shadingModels = Bit(ShadingModel::DefaultLit);
+    translucent.blendMode = BlendMode::TranslucentColoredTransmittance;
+    MaterialShaderTraits sky(manager_test::TestAllocator());
+    sky.shadingModels = Bit(ShadingModel::Unlit);
+    sky.isSky = true;
+    MaterialShaderTraits fallback(manager_test::TestAllocator());
+    fallback.shadingModels = Bit(ShadingModel::DefaultLit);
+    fallback.engineDefaultMaterial = true;
+    MaterialShaderTraits water(manager_test::TestAllocator());
+    water.shadingModels = Bit(ShadingModel::SingleLayerWater);
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                    StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        CHECK(shader::ShaderTypeAvailableInFormat(*type, facts) ==
+              ((facts.features & shader::ShaderFeatureRayQuery) != 0));
+    }
+
+    for (const bool asked : {false, true}) {
+        shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+        CHECK(!facts.rayHitMaterials);
+        facts.rayHitMaterials = asked;
+        usize inputs = 0;
+        for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+            const bool mesh = input.id == render::StaticMeshVertexInputName.hash ||
+                              input.id == render::SkinnedMeshVertexInputName.hash ||
+                              input.id == render::SkinnedMeshMorphVertexInputName.hash ||
+                              input.id == render::SkinnedMeshClothVertexInputName.hash ||
+                              input.id == render::TerrainVertexInputName.hash;
+            const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
+                const Array<uint8> bytes = TraitsBytes(traits);
+                return (input.shouldCompile == nullptr || input.shouldCompile(*type, 0, facts)) &&
+                       type->materialShouldCompile(bytes.View(), input.id, 0, facts);
+            };
+            inputs += mesh ? 1u : 0u;
+            CHECK(compiles(solid) == (asked && mesh));
+            CHECK(compiles(masked) == (asked && mesh));
+            CHECK(compiles(fallback) == (asked && mesh));
+            CHECK(compiles(translucent) == (asked && mesh));
+            CHECK(compiles(water) == (asked && mesh));
+            CHECK(!compiles(sky));
+        }
+
+        CHECK(inputs == 5);
     }
 }
 
@@ -1206,8 +1499,8 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
 
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
 // 라이트맵 정책 퍼뮤테이션(Docs/Design/Renderer 30.6.4절 RS7e1)은 정적 조명을 쿠킹하는 형식,
-// StaticMesh 정점 입력, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 정책 없음은 설정과
-// 상관없이 그대로다.
+// StaticMesh와 SplineMesh 정점 입력, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 정책 없음은
+// 설정과 상관없이 그대로다.
 TEST(RendererShaders_StaticLightingPolicyFilter) {
     constexpr uint32 None = static_cast<uint32>(render::StaticLightingPolicy::None);
     constexpr uint32 Lightmap = static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
@@ -1252,6 +1545,11 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
         CHECK(!compiles(translucentBytes, staticMesh, Lightmap, format));
         CHECK(compiles(litBytes, staticMesh, None, disallowed));
         CHECK(!compiles(litBytes, staticMesh, Lightmap, disallowed));
+        CHECK(compiles(litBytes, render::SplineMeshVertexInputName.hash, Lightmap, format));
+        CHECK(!compiles(unlitBytes, render::SplineMeshVertexInputName.hash, Lightmap, format));
+        CHECK(!compiles(litBytes, render::SplineMeshVertexInputName.hash, Lightmap, disallowed));
+        CHECK(compiles(litBytes, render::SkinnedMeshVertexInputName.hash, None, format));
+        CHECK(!compiles(litBytes, render::SkinnedMeshVertexInputName.hash, Lightmap, format));
         CHECK(compiles(litBytes, render::TerrainVertexInputName.hash, None, format));
         CHECK(!compiles(litBytes, render::TerrainVertexInputName.hash, Lightmap, format));
     }
@@ -1324,6 +1622,7 @@ TEST(RendererShaders_MaterialFilterTable) {
     const uint64 skinnedMesh = render::SkinnedMeshVertexInputName.hash;
     const uint64 morphMesh = render::SkinnedMeshMorphVertexInputName.hash;
     const uint64 clothMesh = render::SkinnedMeshClothVertexInputName.hash;
+    const uint64 splineMesh = render::SplineMeshVertexInputName.hash;
     // Terrain(45.2.8절 TNR1b2)도 머티리얼 pass에서 StaticMesh와 같다(사용 대상이 거른다).
     const uint64 terrain = render::TerrainVertexInputName.hash;
     usize checked = 0;
@@ -1536,6 +1835,10 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                        facts) == opaque);
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), clothMesh, 0,
                                                                        facts) == opaque);
+                            CHECK(forwardVertex->materialShouldCompile(bytes.View(), splineMesh, 0,
+                                                                       facts) == opaque);
+                            CHECK(shadowVertex->materialShouldCompile(bytes.View(), splineMesh, 0,
+                                                                      facts) == expectShadow);
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), terrain, 0,
                                                                        facts) == opaque);
                             ++checked;
@@ -1633,8 +1936,15 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         return count;
     };
     constexpr usize CardCaptureTypes = 2;
+    // 스플라인 메시는 재질 voxel화 VS·PS도 없다(56.7절).
+    constexpr usize VoxelMaterialTypes = 2;
     // 엔진 기본 머티리얼의 velocity VS·PS는 지형 정점 입력에 없다(53.5절 FU5).
     constexpr usize DefaultVelocityTypes = 2;
+    // 엔진 기본 머티리얼은 움직이는 표면의 정점 CS(RayScene 4.7절)도 메시와 지형 정점 입력마다
+    // 갖는다.
+    constexpr usize DefaultRayDeformTypes = 1;
+    // grass map VS·PS(55.7절)는 지형 정점 입력에만 있다.
+    constexpr usize DefaultTerrainGrassTypes = 2;
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
@@ -1647,6 +1957,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
                 expected.unlitCount + CardCaptureTypes);
         REQUIRE(countOf(plans.View(), render::SkinnedMeshVertexInputName.hash) ==
                 expected.unlitCount);
+        CHECK(countOf(plans.View(), render::SplineMeshVertexInputName.hash) ==
+              expected.unlitCount - VoxelMaterialTypes);
         CHECK(countOf(plans.View(), render::PolyteVertexInputName.hash) == expected.polyteCount);
         for (usize index = 0; index < expected.unlitCount; ++index) {
             bool found = false;
@@ -1661,6 +1973,9 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
             const bool cardCapture = plan.type->name == StringView("RadiaCardCaptureVertex") ||
                                      plan.type->name == StringView("RadiaCardCapturePixel");
             CHECK(!cardCapture || plan.vertexInputType == render::StaticMeshVertexInputName.hash);
+            const bool voxelized = plan.type->name == StringView("VoxelMaterialVertex") ||
+                                   plan.type->name == StringView("VoxelMaterialPixel");
+            CHECK(!voxelized || plan.vertexInputType != render::SplineMeshVertexInputName.hash);
         }
 
         Array<shader::ShaderLibraryCombination> defaults(manager_test::TestAllocator());
@@ -1668,11 +1983,15 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
             render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
             defaultBytes.View(), Bundle, false, defaults));
         CHECK(countOf(defaults.View(), render::StaticMeshVertexInputName.hash) ==
-              expected.defaultCount + DefaultVelocityTypes + CardCaptureTypes);
+              expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes +
+                  CardCaptureTypes);
         CHECK(countOf(defaults.View(), render::SkinnedMeshVertexInputName.hash) ==
-              expected.defaultCount + DefaultVelocityTypes);
+              expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
-              expected.defaultCount);
+              expected.defaultCount + DefaultRayDeformTypes + DefaultTerrainGrassTypes);
+        CHECK(countOf(defaults.View(), render::SplineMeshVertexInputName.hash) ==
+              expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes -
+                  VoxelMaterialTypes);
         CHECK(countOf(defaults.View(), render::PolyteVertexInputName.hash) ==
               expected.polyteCount + (expected.polyteCount != 0 ? DefaultVelocityTypes : 0));
         for (const shader::ShaderLibraryCombination& plan : defaults) {
@@ -2097,6 +2416,8 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
             shader::ShaderRenderPathsForFormat(shader::AllShaderRenderPaths, facts.features);
         // 프로젝트가 정적 조명을 쓰는 쿠킹이다(정책 퍼뮤테이션까지 컴파일한다).
         facts.staticLighting = true;
+        // 히트의 표면 CS도 컴파일한다(RayScene 8.3.4절).
+        facts.rayHitMaterials = true;
         for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
             // 쿠킹과 같이 형식에 없는 기능을 요구하는 타입은 job을 만들지 않는다(typed UAV load —
             // 구름 추적·이종 볼륨 CS는 D3D12만).

@@ -1,3 +1,4 @@
+#include "InstanceGroupBench.h"
 #include "RadiaTestScene.h"
 #include "RendererTestInstances.h"
 
@@ -26,8 +27,16 @@ using namespace rocks::render;
 
 namespace radia_scene_tables_tests_file {
 
+using renderer_test::AllSlots;
+using renderer_test::GroupAddOf;
+using renderer_test::GroupChanges;
+using renderer_test::GroupId;
+using renderer_test::GroupLocalAt;
+using renderer_test::GroupUpdate;
+using renderer_test::GroupValues;
 using renderer_test::InstanceAddOf;
 using renderer_test::InstanceId;
+using renderer_test::MakeLinePayload;
 using renderer_test::RadiaBench;
 using renderer_test::TranslationOf;
 using shader::ShaderUint2;
@@ -302,6 +311,65 @@ TEST(RadiaSceneTables_InstancesFollowTheGpuRows) {
     REQUIRE(bench.tables.DirtyInstances().Size() == 1);
     CHECK((bench.tables.DirtyInstances()[0] == ElementRange{freed, 1}));
     CHECK(MatchesFreshTables(bench));
+}
+
+// 묶음의 인스턴스마다 자기 GPU 행 칸이 자기 카드를 가리킨다.
+bool AreGroupRowsLinked(const TableBench& bench, uint32 row, uint32 slotCount) noexcept {
+    const ElementRange rows = bench.gpuScene.GroupRowsOf(row);
+    for (uint32 slot = 0; slot < slotCount; ++slot) {
+        const uint32 meshCards = bench.bench.radia.MeshCardsOf(row, slot);
+        if (slot >= rows.count || meshCards == NoRadiaMeshCards ||
+            bench.tables.Instances()[rows.first + slot] != meshCards) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool AddLine(TableBench& bench, uint32 row, uint32 slotCount, double y) noexcept {
+    const RenderInstanceAdd add = GroupAddOf(row, TranslationOf(0.0, y));
+    const RenderInstanceGroupUpdate update =
+        AllSlots(GroupId(row), GroupValues(slotCount),
+                 MakeLinePayload(bench.bench.allocator, slotCount, 20.0));
+    return bench.bench.Apply(GroupChanges(update, &add)) && bench.Follow();
+}
+
+// 묶음의 GPU 행 구간이 옮겨지면 바뀌지 않은 인스턴스의 칸도 따라간다.
+TEST(RadiaSceneTables_GroupsFollowTheMovedGpuRange) {
+    TableBench bench(1024);
+    REQUIRE(bench.bench.ready && AddLine(bench, 0, 64, 0.0) && AddLine(bench, 1, 2, 500.0));
+    CHECK(AreGroupRowsLinked(bench, 0, 64) && AreGroupRowsLinked(bench, 1, 2));
+    CHECK(MatchesFreshTables(bench));
+    bench.MarkUploaded();
+    const uint32 first = bench.gpuScene.GroupRowsOf(0).first;
+    GroupUpdate grow(bench.bench.allocator, GroupId(0), GroupValues(65));
+    grow.Spawn(64, GroupLocalAt(0.0, 300.0, 0.0));
+    REQUIRE(bench.bench.Apply(GroupChanges(grow.View())) && bench.Follow());
+    REQUIRE(bench.gpuScene.GroupRowsOf(0).first != first);
+    CHECK(AreGroupRowsLinked(bench, 0, 65) && AreGroupRowsLinked(bench, 1, 2));
+    CHECK(bench.tables.Instances()[first] == RadiaNoMeshCards);
+    CHECK(MatchesFreshTables(bench));
+}
+
+// 구간을 늦게 받은 묶음은 받은 프레임에 모두 들어간다.
+TEST(RadiaSceneTables_GroupsFollowLateGpuRanges) {
+    TableBench bench(64);
+    REQUIRE(bench.bench.ready && AddLine(bench, 0, 64, 0.0) && AddLine(bench, 1, 3, 500.0));
+    REQUIRE(bench.gpuScene.GroupRowsOf(1).count == 0 &&
+            bench.bench.radia.MeshCardsOf(1, 2) != NoRadiaMeshCards);
+    CHECK(MatchesFreshTables(bench));
+    const RenderInstanceId removed = InstanceId(0);
+    SceneChangeList removal;
+    removal.removes = Span<const RenderInstanceId>(&removed, 1);
+    bench.MarkUploaded();
+    REQUIRE(bench.bench.Apply(removal) && bench.Follow());
+    for (uint32 step = 0; step < 8 && bench.gpuScene.GroupRowsOf(1).count == 0; ++step) {
+        bench.MarkUploaded();
+        REQUIRE(bench.bench.Apply() && bench.Follow());
+    }
+
+    CHECK(AreGroupRowsLinked(bench, 1, 3) && MatchesFreshTables(bench));
 }
 
 TEST(RadiaSceneTables_ChangesMatchFreshTables) {

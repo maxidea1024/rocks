@@ -75,6 +75,10 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,
 
         icon.Value()->SetDesiredSize(size);
         icon.Value()->SetVisibility(Visibility::HitTestInvisible);
+        if (args.madeIcon != nullptr) {
+            *args.madeIcon = icon.Value();
+        }
+
         Vec4 padding = showLabel && style.iconPaddingWithVisibleLabel
                            ? *style.iconPaddingWithVisibleLabel
                            : style.iconPadding;

@@ -1,12 +1,14 @@
 #include <ProductAssetHooks/ProductAssetHooks.h>
 
 #include <AbilitiesCook/AbilityCueTypeHooks.h>
+#include <AnimationGraphTools/AnimationGraphTypeHooks.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AudioAssets/WaveTableBankAssetHooks.h>
 #include <Core/Module/ModuleEntry.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Material/MaterialAssetHooks.h>
+#include <MeshComponentCook/SplineMeshAssetTags.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
@@ -16,6 +18,7 @@
 #include <PrefabEditor/PrefabPlacementTypes.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
 #include <StaticLightingCook/LightingDataTags.h>
+#include <TerrainTools/World/TerrainLayerInfoTags.h>
 #include <TerrainTools/World/TerrainLevelTags.h>
 #include <TextureTools/TextureImport.h>
 
@@ -29,6 +32,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     }
 
     if (auto registered = RegisterAnimationTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 애니메이션 그래프 빌드 의존(AnimationGraph 13.10절 — 클립의 가산 종류, 블렌드의 축 수).
+    if (auto registered = RegisterAnimationGraphTypeHooks(state, table, tokens); !registered) {
         return registered;
     }
 
@@ -129,6 +137,17 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     if (auto pushed = tokens.TryPushBack(Move(types.Value())); !pushed) {
         return pushed;
+    }
+
+    // layer info의 칠 layer 이름 태그(Docs/Design/Terrain 8.10.4절).
+    if (auto layers = RegisterTerrainLayerInfoTags(table, tokens); !layers) {
+        return layers;
+    }
+
+    // 스플라인 메시로 놓은 메시와 머티리얼의 태그(머티리얼 쿠킹의 SplineMesh 정점 입력 —
+    // Docs/Design/Renderer 56.8절).
+    if (auto spline = RegisterSplineMeshAssetTags(table, tokens); !spline) {
+        return spline;
     }
 
     // 레벨 저장의 지형 머티리얼 태그(머티리얼 쿠킹의 지형 정점 입력 —

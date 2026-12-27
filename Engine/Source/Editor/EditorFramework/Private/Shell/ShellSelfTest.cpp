@@ -202,19 +202,26 @@ constexpr StringView MessageLogSelfTestId = "SelfTest";
 constexpr TextLiteral MessageLogSelfTestName = Invariant("Self Test");
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
 // 16)·구분선·Play·Resume·Pause·Skip·Stop·Play Options 콤보 — 44장 44.4.1). LevelEditor가 Sparks
-// 콤보를 Add 뒤에 달면 하나 늘고 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1).
+// 콤보를 Add 뒤에 달면 하나 늘고 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1). LevelEditor의 모드
+// 콤보(51장 51.6절)는 Browse Level 뒤에 구분선과 함께 두 칸을 넣는다.
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
 constexpr usize ToolBarSelfTestBlockCount = 11;
 // 상태 표시줄·주 툴바의 높이다(논리 픽셀 — UE 값, 44장 44.4.3 1).
 constexpr float StatusBarSelfTestHeight = 32.0f;
 constexpr float MainToolBarSelfTestHeight = 40.0f;
-// Add 콤보 블록 번호와 Sparks 콤보 블록 번호(있을 때)다.
+// Add 콤보 블록 번호와 Sparks 콤보 블록 번호(있을 때)다. 모드 콤보가 있으면 ToolBarModesShift만큼
+// 뒤다(SelfTestModesShift).
 constexpr usize ToolBarAddBlock = 3;
 constexpr usize ToolBarSparksBlock = 4;
+constexpr usize ToolBarModesBlock = 3;
+constexpr usize ToolBarModesShift = 2;
 // Sparks 콤보 아이콘이다(LevelEditor가 다는 Engine/Content/Editor/Icons/Toolbar/Sparks.svg).
 constexpr ui::VectorImageKey ToolBarSparksIcon = ui::VectorImageKey::FromPath("Toolbar/Sparks");
 // Sparks 메뉴 캡처와 행 글이다(41장 41.6절 1 — LevelEditor Loc 원문, self-test 언어는 영어).
 constexpr StringView ToolBarSparksMenuFileName = "ToolBarSparksMenu.ppm";
+// 모드 콤보의 메뉴 캡처와 첫 행 글이다(51장 51.6절 — EditorViewport Loc 원문).
+constexpr StringView ToolBarModesMenuFileName = "ToolBarModesMenu.ppm";
+constexpr StringView ToolBarSelectionModeRow = "Selection";
 constexpr StringView SparksDirectorNotOverriddenLabel = "Director: Not overridden!";
 constexpr StringView SparksDirectorLabelPrefix = "Director: ";
 constexpr StringView SparksSelectDirectorClassLabel = "Select GameDirector Class";
@@ -261,6 +268,9 @@ struct EditorWindowSelfTestRow {
     // 내용이 독 영역인지다. 아니면 속성 창이다(컨트롤 믹스와 생성기 —
     // AudioSystem 3.60c.4·3.60c.5절).
     bool docks = true;
+    // 종류에 더한 만드는 방법의 기본 이름이다(비면 종류 자신의 방법 — 33.12절 11). 타입이 같은
+    // 머티리얼 함수와 레이어를 가른다.
+    StringView creation{};
 };
 constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
 constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
@@ -288,6 +298,36 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      {},
      false},
+    {"MaterialInstance",
+     "/Game/SelfTest/MI_SelfTest",
+     "MaterialInstanceEditor",
+     "MaterialInstanceWindow.ppm",
+     {},
+     {},
+     false},
+    {"MaterialFunctionInstance",
+     "/Game/SelfTest/MFI_SelfTest",
+     "MaterialInstanceEditor",
+     "MaterialFunctionInstanceWindow.ppm",
+     {},
+     {},
+     false},
+    {"MaterialFunction",
+     "/Game/SelfTest/MF_SelfTest",
+     "MaterialEditor",
+     "MaterialFunctionWindow.ppm",
+     {},
+     {},
+     false},
+    {"MaterialFunction",
+     "/Game/SelfTest/ML_SelfTest",
+     "MaterialEditor",
+     "MaterialLayerWindow.ppm",
+     {},
+     {},
+     false,
+     true,
+     "NewMaterialLayer"},
     {"ControlMix",
      "/Game/SelfTest/CM_SelfTest",
      "ControlMixEditor",
@@ -333,6 +373,9 @@ constexpr PreviewWindowSelfTest PreviewWindowSelfTests[] = {
 // 13.9절 — 엔진 콘텐츠에는 스킨 메시가 없다).
 constexpr StringView SkeletalMeshPreviewSelfTestFile = "SelfTestPillar.gltf";
 constexpr StringView SkeletalMeshPreviewSelfTestPath = "/Game/SelfTest/SK_SelfTestPillar";
+
+// Tryout 화면 검사가 바닥으로 놓는 상자 메시다.
+constexpr StringView TryoutFloorMeshPath = "/Engine/BasicShapes/Cube";
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -898,7 +941,8 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
                playWorld->Find(PlayWorldTogglePauseCommand) != nullptr &&
                playWorld->Find(PlayWorldPauseCommand) != nullptr &&
                playWorld->Find(PlayWorldResumeCommand) != nullptr &&
-               playWorld->Find(PlayWorldSkipCommand) != nullptr,
+               playWorld->Find(PlayWorldSkipCommand) != nullptr &&
+               playWorld->Find(PlayWorldMouseControlCommand) != nullptr,
            "the command registry starts with the Generic, MainFrame, AssetEditor, PlayWorld "
            "and Sparks sets");
     // Generic 편집 명령과 UE 기본 단축키다(Docs/Design/NodeGraph 11.4.8절 GD-V61 — Delete 보조
@@ -2677,6 +2721,25 @@ void CheckNewMaterial(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
     }
 }
 
+// 검사가 연 대화상자(활성 모달 창)를 fileName으로 캡처한다. 없으면 Error 로그와 거짓이다.
+bool CaptureModalWindow(Allocator& allocator, ui::UiWindowSet& windows,
+                        StringView fileName) noexcept {
+    if (!DrawShellFrames(windows)) {
+        return false;
+    }
+
+    ui::UiWindow* modal = windows.ActiveModalWindow();
+    if (modal == nullptr) {
+        Log::Error(LogEditorFramework,
+                   "The modal capture '{File}' was asked with no modal window open", fileName);
+        return false;
+    }
+
+    ShellImage image(allocator);
+    return CaptureShellWindow(windows, *modal, image) &&
+           WriteShellCapture(allocator, image, fileName);
+}
+
 // 적용하지 않은 값의 닫기 물음 검사다(33.15절, MeshEditor 9.7절). 끝내기 사슬은 메시 창의 물음에서
 // Cancel하면 멈추고, No면 Save Content로 이어진다(Don't Save로 다음 할 일까지 간다 — 창은 열린 채
 // 값을 쥔다). 이어서 창 닫기 요청에 Yes로 답하면 적용하고 닫힌다. 물음은 활성 모달이고 캡처를
@@ -2813,7 +2876,14 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
         const TypeId type = lease.Value().Schema().id;
         // 만드는 함수가 있는 종류는 메뉴와 같은 길로 만든다(그래프의 기본 노드 등).
         Result<AssetId> made = Result<AssetId>::Failure(ErrorCode::NotReady);
-        if (kinds.CanCreate(type)) {
+        if (!row.creation.IsEmpty()) {
+            for (const AssetKindRegistry::Creation& creation : kinds.Creations()) {
+                if (creation.desc.type == type && creation.desc.defaultName == row.creation) {
+                    made = creation.desc.create.Execute({.path = row.path, .type = type});
+                    break;
+                }
+            }
+        } else if (kinds.CanCreate(type)) {
             made = kinds.Create({.path = row.path, .type = type});
         } else {
             AssetOperationReport report(allocator);
@@ -2867,6 +2937,9 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
             return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, shown) &&
                    WriteShellCapture(allocator, shown, fileName);
         };
+        const auto captureModal = [&allocator, &windows](StringView fileName) noexcept {
+            return CaptureModalWindow(allocator, windows, fileName);
+        };
         const auto captureElement = [&allocator, &windows, window](const ui::Element& element,
                                                                    StringView fileName) noexcept {
             ShellImage shown(allocator);
@@ -2879,6 +2952,7 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
                    type, *content,
                    {.scratchProject = true,
                     .capture = PanelSelfCheckCapture::CreateLambda(captureWindow),
+                    .captureModal = PanelSelfCheckCapture::CreateLambda(captureModal),
                     .captureElement = PanelSelfCheckElementCapture::CreateLambda(captureElement),
                     .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
                         [&windows]() noexcept { return DrawShellFrames(windows); })}),
@@ -3036,6 +3110,13 @@ bool OutlineHasSelfTestEntry(MenuRegistry& menus, Allocator& allocator, StringVi
     return false;
 }
 
+// 모드 콤보가 주 툴바의 뒤 블록을 민 칸 수다(LevelEditor가 없으면 0 — 51장 51.6절).
+usize SelfTestModesShift(MenuRegistry& menus, Allocator& allocator) noexcept {
+    return OutlineHasSelfTestEntry(menus, allocator, ShellMainToolBarName, ShellToolBarModesEntry)
+               ? ToolBarModesShift
+               : 0;
+}
+
 // root 아래 처음 그린 메뉴 행이다(없으면 null — 행 안으로는 들어가지 않는다).
 ui::MenuRow* FindFirstSettingsMenuRow(ui::Element* root) noexcept {
     if (root == nullptr) {
@@ -3134,10 +3215,10 @@ void CheckAddMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
            "the Add menu has Get Content, Place Actors and Recent in order");
 
     // Add 콤보를 열면 메뉴(Get Content·Place Actors 분류)가 그려진다.
-    auto* combo =
-        toolBar.Main() != nullptr
-            ? ui::ElementCast<ui::ToolBarComboButton>(toolBar.Main()->BlockElement(ToolBarAddBlock))
-            : nullptr;
+    auto* combo = toolBar.Main() != nullptr
+                      ? ui::ElementCast<ui::ToolBarComboButton>(toolBar.Main()->BlockElement(
+                            ToolBarAddBlock + SelfTestModesShift(menus, allocator)))
+                      : nullptr;
     const bool opened =
         combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
     ui::Element* menu = opened ? combo->MenuContent() : nullptr;
@@ -3296,9 +3377,10 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
         return TypeId{};
     }
 
-    auto* combo = toolBar.Main() != nullptr ? ui::ElementCast<ui::ToolBarComboButton>(
-                                                  toolBar.Main()->BlockElement(ToolBarSparksBlock))
-                                            : nullptr;
+    auto* combo = toolBar.Main() != nullptr
+                      ? ui::ElementCast<ui::ToolBarComboButton>(toolBar.Main()->BlockElement(
+                            ToolBarSparksBlock + SelfTestModesShift(menus, allocator)))
+                      : nullptr;
     CheckSparksProjectDirector(allocator, windows, combo, expect);
     const bool opened =
         combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
@@ -3511,7 +3593,8 @@ bool ReadViewportAreaLayout(PanelRegistry& panels, Array<uint8>& layout) noexcep
 // viewport 장면을 본다(RunViewportSceneSelfTest — 37.13절 8, 끝에 레벨을 닫는다). 남아 있으면
 // 닫는다(끝 검사는 열린 레벨이 없음을 본다).
 void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                         ShellLevels& levels, PanelRegistry& panels, ShellExtensions& extensions,
+                         ShellAssets& assets, ShellLevels& levels, PanelRegistry& panels,
+                         ShellExtensions& extensions, ShellTryout& tryout,
                          ShellSceneRendering& scenes, AssetThumbnailService* thumbnails,
                          const config::ConfigContext* settings, const NamePool& names,
                          const auto& expect) noexcept {
@@ -3535,6 +3618,14 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     if (World* world = levels.Session().GetWorld(); world != nullptr) {
         CheckEditorWorldSubsystems(*world, settings, names, expect);
         CheckLightingValidity(windows, *world, expect);
+        // 레벨이 열린 동안 게임 화면을 본다(아래 장면 검사는 끝에 레벨을 닫는다).
+        auto boxPath = ParseLogicalPath(allocator, TryoutFloorMeshPath);
+        const auto box = boxPath ? assets.Session().Service().Index().FindByPath(boxPath.Value())
+                                 : Result<const AssetIndexEntry*>::Failure(boxPath.Error());
+        expect(scenes.SceneConnection() != nullptr &&
+                   RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, *world,
+                                         box ? box.Value()->id : AssetId{}),
+               "the Tryout game view checks pass");
         // 레벨 viewport 패널 검사를 레벨이 열린 채 다시 부른다(42.9절 6 — picking).
         const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
             ShellImage image(allocator);
@@ -4049,21 +4140,33 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     // LevelEditor가 Sparks 콤보를 Add 뒤에 달았으면(41장 41.6절 1) 뒤 블록이 한 칸 밀린다.
     const bool sparks =
         OutlineHasSelfTestEntry(menus, allocator, ShellMainToolBarName, ShellToolBarSparksEntry);
-    const usize shift = sparks ? 1 : 0;
+    // 모드 콤보는 그보다 앞이다(Browse Level 뒤, 앞에 구분선 — 51장 51.6절).
+    const usize front = SelfTestModesShift(menus, allocator);
+    const usize addIndex = ToolBarAddBlock + front;
+    const usize sparksIndex = ToolBarSparksBlock + front;
+    const usize shift = front + (sparks ? 1 : 0);
     const usize blockCount = ToolBarSelfTestBlockCount + shift;
     const ui::ToolBarBlock* save = main->BlockAt(0);
-    const ui::ToolBarBlock* sparksBlock = sparks ? main->BlockAt(ToolBarSparksBlock) : nullptr;
+    const ui::ToolBarBlock* sparksBlock = sparks ? main->BlockAt(sparksIndex) : nullptr;
     expect(!sparks ||
                (sparksBlock != nullptr && sparksBlock->kind == ui::ToolBarBlockKind::ComboButton &&
                 sparksBlock->icon == ToolBarSparksIcon && sparksBlock->fill),
            "the Sparks combo follows the Add combo when the level editor adds it");
+    const ui::ToolBarBlock* modesBlock = front != 0 ? main->BlockAt(ToolBarModesBlock) : nullptr;
+    expect(front == 0 ||
+               (modesBlock != nullptr && modesBlock->kind == ui::ToolBarBlockKind::ComboButton &&
+                !modesBlock->icon.IsNull() && !modesBlock->label.IsEmpty() &&
+                modesBlock->labelVisibility == Optional<bool>(true) &&
+                main->BlockStyleName(ToolBarModesBlock) == ui::EditorModesToolBarStyleName &&
+                blockIs(ToolBarModesBlock + 1, ui::ToolBarBlockKind::Separator, {})),
+           "the editor mode combo follows Browse Level and shows its label");
     expect(main->BlockCount() == blockCount && save != nullptr && save->command.HasValue() &&
                save->command.Value() == MainFrameSaveLevelCommand &&
                blockIs(0, ui::ToolBarBlockKind::Button, ui::icons::Save) &&
                blockIs(1, ui::ToolBarBlockKind::Button, ui::icons::BrowseContent) &&
                blockIs(2, ui::ToolBarBlockKind::Separator, {}) &&
-               blockIs(ToolBarAddBlock, ui::ToolBarBlockKind::ComboButton, ShellAddContentIcon) &&
-               main->BlockAt(ToolBarAddBlock)->fill &&
+               blockIs(addIndex, ui::ToolBarBlockKind::ComboButton, ShellAddContentIcon) &&
+               main->BlockAt(addIndex)->fill &&
                blockIs(4 + shift, ui::ToolBarBlockKind::Separator, {}) &&
                blockIs(5 + shift, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
                blockIs(6 + shift, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
@@ -4075,7 +4178,7 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
            "Play Options in order");
     // Add 콤보는 초록 + 배지를 겹치고(44.4.1 5), Play 묶음은 backplate 칸 스타일이며 Play Options는
     // 세션이 없어 켜진다(44.4.1 4).
-    const ui::ToolBarBlock* addBlock = main->BlockAt(ToolBarAddBlock);
+    const ui::ToolBarBlock* addBlock = main->BlockAt(addIndex);
     expect(addBlock != nullptr && addBlock->overlayIcon == ShellAddContentBadgeIcon &&
                addBlock->overlayColor == ui::ColorRef::FromTheme(ui::ThemeSlot::AccentGreen),
            "the Add combo overlays the green plus badge");
@@ -4145,11 +4248,38 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
         expect(false, "the main window is captured with the main tool bar");
     }
 
+    // 모드 메뉴의 첫 행은 켜진 Selection이고, 레벨이 없으면 나머지는 꺼져 있다(51장 STD332).
+    if (front != 0) {
+        auto* modesCombo =
+            ui::ElementCast<ui::ToolBarComboButton>(main->BlockElement(ToolBarModesBlock));
+        const bool opened = modesCombo != nullptr && modesCombo->Open().IsOk() &&
+                            DrawShellFrames(windows) && modesCombo->IsOpen();
+        Array<ui::MenuRow*> rows(allocator);
+        const bool collected = opened && CollectSelfTestMenuRows(modesCombo->MenuContent(), rows);
+        bool rowsMatch = collected && !rows.IsEmpty();
+        for (usize index = 0; rowsMatch && index < rows.Size(); ++index) {
+            rowsMatch = rows[index]->CheckKind() == ui::MenuCheckKind::Radio &&
+                        rows[index]->IsChecked() == (index == 0) &&
+                        rows[index]->IsEnabled() == (index == 0) && !rows[index]->Icon().IsNull() &&
+                        (index != 0 || rows[index]->LabelText() == ToolBarSelectionModeRow);
+        }
+
+        expect(rowsMatch, "without a level the mode menu lists the modes with only Selection on");
+        ShellImage menuImage(allocator);
+        expect(opened && CaptureShellWindow(windows, primary, menuImage) &&
+                   WriteShellCapture(allocator, menuImage, ToolBarModesMenuFileName),
+               "the mode menu capture is written");
+        if (modesCombo != nullptr) {
+            modesCombo->Close();
+            expect(!modesCombo->IsOpen() && DrawShellFrames(windows), "the mode menu closes");
+        }
+    }
+
     // 레벨이 없으면 Sparks 메뉴는 켜진 Project 행과 꺼진 World Director 행이다(41.6절 1·3 — 빈
     // 팝업이 아니다).
     if (sparks) {
         auto* sparksCombo =
-            ui::ElementCast<ui::ToolBarComboButton>(main->BlockElement(ToolBarSparksBlock));
+            ui::ElementCast<ui::ToolBarComboButton>(main->BlockElement(sparksIndex));
         const bool opened = sparksCombo != nullptr && sparksCombo->Open().IsOk() &&
                             DrawShellFrames(windows) && sparksCombo->IsOpen();
         Array<ui::MenuRow*> rows(allocator);
@@ -4256,20 +4386,7 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
     };
     // 패널 검사가 연 대화상자는 활성 모달 창이다(36장 36.3절 23 — Advanced Copy 보고).
     const auto captureModal = [&allocator, &windows](StringView fileName) noexcept {
-        if (!DrawShellFrames(windows)) {
-            return false;
-        }
-
-        ui::UiWindow* modal = windows.ActiveModalWindow();
-        if (modal == nullptr) {
-            Log::Error(LogEditorFramework,
-                       "The modal capture '{File}' was asked with no modal window open", fileName);
-            return false;
-        }
-
-        ShellImage image(allocator);
-        return CaptureShellWindow(windows, *modal, image) &&
-               WriteShellCapture(allocator, image, fileName);
+        return CaptureModalWindow(allocator, windows, fileName);
     };
     // 패널 검사가 연 에셋 창은 그 검사가 닫는다(36장 36.3절 20 — 뒤 CheckAssetWindows가 새로 연다).
     const auto editorOpen = [assetEditors](AssetId asset) noexcept {
@@ -4503,8 +4620,8 @@ int32 RunShellSelfTest(
         expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, extensions,
                                  settings, pick),
                "the Tryout checks pass");
-        CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
-                            assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
+        CheckNewLevelCreate(allocator, windows, primary, assets, levels, panels, extensions, tryout,
+                            scenes, assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
                             settings, assets.Names(), expect);
         // 저장한 에셋이 화면에 다시 보이는지다(49.7절 AP3a4 — /Game에 쓰므로 self-test 프로젝트만).
         expect(assetEditors != nullptr && scenes.SceneConnection() != nullptr &&

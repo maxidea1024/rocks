@@ -754,11 +754,25 @@ TEST(MaterialDynamicPins_LayerStackAndMaterialCache) {
     unnamedLayer.inputType = FunctionInputType::MaterialAttributes;
     REQUIRE(stack.layerInputs.TryPushBack(wet));
     REQUIRE(stack.layerInputs.TryPushBack(unnamedLayer));
+    // 이름이 같고 종류가 다르면 다른 핀이다(UE).
+    LayerStackInput wetColor = wet;
+    wetColor.inputType = FunctionInputType::Vector3;
+    REQUIRE(stack.layerInputs.TryPushBack(wetColor));
     nodegraph::PinList stackPins(env.allocator);
     REQUIRE(CollectDynamicPins(env, "Material.LayerStack", env.Save(stack), fixture, stackPins));
-    REQUIRE(stackPins.Size() == 2);
-    CHECK(IsPin(env, stackPins.View()[0], "Wetness", In, MaterialPinType::Float1, "Wetness"));
-    CHECK(IsPin(env, stackPins.View()[1], "Input1", In, MaterialPinType::MaterialAttributes, ""));
+    REQUIRE(stackPins.Size() == 3);
+    CHECK(IsPin(env, stackPins.View()[0], "Wetness (Scalar)", In, MaterialPinType::Float1,
+                "Wetness (Scalar)"));
+    CHECK(IsPin(env, stackPins.View()[1], "None (MaterialAttributes)", In,
+                MaterialPinType::MaterialAttributes, "None (MaterialAttributes)"));
+    CHECK(IsPin(env, stackPins.View()[2], "Wetness (Vector3)", In, MaterialPinType::Float3,
+                "Wetness (Vector3)"));
+
+    // 이름과 종류가 모두 같은 입력 둘은 거부한다.
+    REQUIRE(stack.layerInputs.TryPushBack(wet));
+    nodegraph::PinList twinPins(env.allocator);
+    CHECK(CollectDynamicPins(env, "Material.LayerStack", env.Save(stack), fixture, twinPins)
+              .Error() == ErrorCode::InvalidArgument);
 
     MaterialCacheOutputProperties cache(env.allocator);
     MaterialCacheAttribute color(env.allocator);

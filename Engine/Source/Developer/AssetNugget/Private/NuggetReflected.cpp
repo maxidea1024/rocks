@@ -1,5 +1,6 @@
 #include "NuggetInternal.h"
 
+#include <AssetNugget/NuggetReferenceWriter.h>
 #include <AssetNugget/NuggetReflected.h>
 #include <Core/Algorithms.h>
 #include <Core/Text/NamePool.h>
@@ -36,17 +37,35 @@ struct SortFrame {
 
 class KeyVisitor final : public ValueVisitor {
 public:
-    KeyVisitor(NuggetKeyWriter& root, NamePool* names, Allocator& allocator) noexcept
-        : root_(root), names_(names), allocator_(allocator), frames_(allocator) {
+    KeyVisitor(NuggetKeyWriter& root, NamePool* names, Allocator& allocator,
+               const NuggetReflectedOptions& options) noexcept
+        : root_(root), names_(names), allocator_(allocator), options_(options), frames_(allocator) {
+    }
+
+    // 뺄 필드가 모두 대상에 있었는가다.
+    bool SkippedEveryListedField() const noexcept {
+        return skippedCount_ == options_.skippedFields.Size();
     }
 
     Result<void> BeginStruct() noexcept override {
+        ++structDepth_;
+        if (skipping_) {
+            return Result<void>::Success();
+        }
+
         Out out(*this, Current());
         out.writer.WriteStructBegin();
         return out.writer.Error();
     }
 
     Result<void> EndStruct() noexcept override {
+        // 최상위 struct의 끝은 마지막 필드를 뺐어도 쓴다.
+        --structDepth_;
+        skipping_ = skipping_ && structDepth_ != 0;
+        if (skipping_) {
+            return Result<void>::Success();
+        }
+
         Out out(*this, Current());
         out.writer.WriteStructEnd();
         return out.writer.Error();
@@ -56,12 +75,25 @@ public:
     Result<void> Field(StringView name, const FieldSchema& field, uint32 flags) noexcept override {
         (void)field;
         (void)flags;
+        if (structDepth_ == 1) {
+            skipping_ = IsSkippedField(name);
+            skippedCount_ += skipping_ ? 1 : 0;
+        }
+
+        if (skipping_) {
+            return Result<void>::Success();
+        }
+
         Out out(*this, Current());
         out.writer.WriteField(name);
         return out.writer.Error();
     }
 
     Result<void> Value(const FieldValue& value) noexcept override {
+        if (skipping_) {
+            return Result<void>::Success();
+        }
+
         // Set 원소는 원소마다 항목 하나다(자리는 BeginSet이 원소 수만큼 잡았다).
         if (!frames_.IsEmpty() && !frames_[frames_.Size() - 1].map) {
             if (auto started = StartEntry(); !started) {
@@ -75,18 +107,30 @@ public:
     }
 
     Result<void> Absent() noexcept override {
+        if (skipping_) {
+            return Result<void>::Success();
+        }
+
         Out out(*this, Current());
         out.writer.WriteNone();
         return out.writer.Error();
     }
 
     Result<void> Bytes(Span<const uint8> bytes) noexcept override {
+        if (skipping_) {
+            return Result<void>::Success();
+        }
+
         Out out(*this, Current());
         out.writer.WriteBytes(bytes);
         return out.writer.Error();
     }
 
     Result<void> BeginArray(usize count) noexcept override {
+        if (skipping_) {
+            return Result<void>::Success();
+        }
+
         Out out(*this, Current());
         out.writer.WriteList(count);
         return out.writer.Error();
@@ -97,18 +141,22 @@ public:
     }
 
     Result<void> BeginSet(usize count) noexcept override {
-        return Push(false, count);
+        return skipping_ ? Result<void>::Success() : Push(false, count);
     }
 
     Result<void> EndSet() noexcept override {
-        return Pop();
+        return skipping_ ? Result<void>::Success() : Pop();
     }
 
     Result<void> BeginMap(usize count) noexcept override {
-        return Push(true, count);
+        return skipping_ ? Result<void>::Success() : Push(true, count);
     }
 
     Result<void> MapKey(const FieldValue& key) noexcept override {
+        if (skipping_) {
+            return Result<void>::Success();
+        }
+
         if (auto started = StartEntry(); !started) {
             return started;
         }
@@ -117,10 +165,14 @@ public:
     }
 
     Result<void> EndMap() noexcept override {
-        return Pop();
+        return skipping_ ? Result<void>::Success() : Pop();
     }
 
     Result<void> Instanced(TypeId type, StringView toolName) noexcept override {
+        if (skipping_) {
+            return Result<void>::Success();
+        }
+
         (void)toolName;
         Out out(*this, Current());
         out.writer.WriteGuid(type);
@@ -139,6 +191,16 @@ private:
         NuggetKeyWriter local;
         NuggetKeyWriter& writer;
     };
+
+    bool IsSkippedField(StringView name) const noexcept {
+        for (const StringView skipped : options_.skippedFields) {
+            if (skipped == name) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     // 기록 대상 버퍼다(Map·Set 밖이면 root 기록기 — nullptr).
     Array<uint8>* Current() noexcept {
@@ -274,9 +336,21 @@ private:
             writer.WriteString(StringView(folded.Data(), folded.Size()));
             break;
         }
+        case ValueKind::ObjectReference:
+        case ValueKind::WeakObjectReference:
+            // 실행 중 handle은 키가 될 수 없다. 대상의 이름은 호출자가 안다.
+            if (options_.references == nullptr) {
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
+            if (value.reference.IsNull()) {
+                writer.WriteNone();
+                break;
+            }
+
+            return options_.references->Write(writer, value.reference);
         default:
-            // ObjectRef·WeakObjectRef(실행 중 handle)·Text(지역화 원문이 바뀔 수 있다)는 키에 쓸 수
-            // 없다.
+            // Text는 지역화 원문이 바뀔 수 있어 키에 쓸 수 없다.
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
@@ -286,20 +360,32 @@ private:
     NuggetKeyWriter& root_;
     NamePool* names_;
     Allocator& allocator_;
+    const NuggetReflectedOptions& options_;
     Array<SortFrame> frames_;
+    // 연 struct의 깊이다. 최상위 대상의 필드가 1이다.
+    uint32 structDepth_ = 0;
+    // 지금 최상위 필드를 빼는 중인가와 지금까지 뺀 수다.
+    bool skipping_ = false;
+    usize skippedCount_ = 0;
 };
 
 } // namespace
 
-Result<void> WriteReflected(NuggetKeyWriter& writer, const AssignmentTarget& target) noexcept {
+Result<void> WriteReflected(NuggetKeyWriter& writer, const AssignmentTarget& target,
+                            const NuggetReflectedOptions& reflectedOptions) noexcept {
     if (auto failed = writer.Error(); !failed) {
         return failed;
     }
 
     TextCodecOptions options;
     options.use = TextUse::Report;
-    KeyVisitor visitor(writer, target.Registry().Names(), target.ValueAllocator());
+    KeyVisitor visitor(writer, target.Registry().Names(), target.ValueAllocator(),
+                       reflectedOptions);
     auto visited = reflection_text::VisitValues(target, visitor, options);
+    if (visited && !visitor.SkippedEveryListedField()) {
+        visited = Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!visited) {
         // 순회의 오류를 기록기 상태로도 남긴다(Finish가 같은 오류를 돌려준다).
         writer.Fail(visited.Error());

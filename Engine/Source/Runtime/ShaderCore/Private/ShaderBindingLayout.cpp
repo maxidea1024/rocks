@@ -29,7 +29,8 @@ constexpr const char* ShapeNames[ShaderResourceShapeCount] = {"None",
                                                               "TextureCubeArray",
                                                               "TypedBuffer",
                                                               "StructuredBuffer",
-                                                              "RawBuffer"};
+                                                              "RawBuffer",
+                                                              "AccelerationStructure"};
 
 bool IsTextureShape(ShaderResourceShape shape) noexcept {
     return shape >= ShaderResourceShape::Texture1D &&
@@ -65,6 +66,10 @@ const char* CheckShape(const ShaderBindingResource& resource) noexcept {
                shape == ShaderResourceShape::TypedBuffer;
         break;
     case ShaderResourceKind::StorageBufferRead:
+        fits = shape == ShaderResourceShape::StructuredBuffer ||
+               shape == ShaderResourceShape::RawBuffer ||
+               shape == ShaderResourceShape::AccelerationStructure;
+        break;
     case ShaderResourceKind::StorageBufferReadWrite:
         fits = shape == ShaderResourceShape::StructuredBuffer ||
                shape == ShaderResourceShape::RawBuffer;

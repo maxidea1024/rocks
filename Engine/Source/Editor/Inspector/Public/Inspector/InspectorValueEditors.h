@@ -218,7 +218,7 @@ enum class InspectorEmptyOption : uint8 {
 //
 // labeler가 실패하거나 대상이 사라지면 그 값은 값 글자 그대로이고 칸마다 Warning 한 번이다
 // (OutOfMemory는 칸 만들기 실패, 다시 보이기·펼침에서는 그 오류·Warning). 오류: labeler가
-// 비었음 InvalidArgument, 행이 String·Name이 아님 TypeMismatch, 할당 실패.
+// 비었음 InvalidArgument, 행이 String·Name·Guid가 아님 TypeMismatch, 할당 실패.
 //
 // 사용 예(필드 공장 안):
 //   return MakeLabeledOptionsCell(

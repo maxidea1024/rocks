@@ -3,10 +3,13 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorFieldOptions.h>
+#include <Inspector/InspectorFieldToggle.h>
 #include <Localization/Text.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
@@ -106,6 +109,18 @@ struct InspectorNode {
     // 전용이라 함, 툴팁 끝 안내(첫 대상의 것).
     bool gateReadOnly = false;
     Text gateNote{};
+    // 대상 하나라도 타입의 CanEdit가 사용자 편집을 거부했는지다(29장 ST6d14 — ReadValues가
+    // 채운다).
+    bool typeLocked = false;
+    // 배치가 준 툴팁 안내와 체크 상자다(SetFieldNote·SetFieldToggle — 최상위 필드 마디만).
+    // layoutState는 마지막으로 읽은 상자의 상태다.
+    Text layoutNote{};
+    SharedPtr<InspectorFieldToggle> layoutToggle{};
+    ui::CheckState layoutState = ui::CheckState::Checked;
+    // 배치가 준 후보다(SetFieldOptions — struct 멤버 필드 마디까지).
+    SharedPtr<InspectorFieldOptions> layoutOptions{};
+    // 자기나 위 마디의 그 상자가 Unchecked인지다(ReadValues가 채운다).
+    bool toggledOff = false;
     // 인라인 토글 bool이다(29장 ST6c1 세부 5 — 토글 행이면 그 필드, 아니면 null). toggleWhenTrue는
     // 그 bool이 참일 때 EnableIf 값이다(거짓일 때는 반대).
     const FieldSchema* toggle = nullptr;
@@ -164,18 +179,21 @@ struct InspectorNode {
     // 범주 마디의 고급 펼침이다(29장 ST6d7 InspectorLayoutBuilder::SetShowAdvanced — 없으면 값
     // 없음).
     Optional<bool> showAdvanced{};
+    // 범주 마디를 처음에 접는다(29장 ST6d13 InspectorLayoutBuilder::SetInitiallyCollapsed).
+    bool initiallyCollapsed = false;
 };
 
-// 행이 편집을 막는지다: 필드 메타(DisplayOnly·ReadOnly — 지을 때)나 행 hook(InspectorEditGate —
-// 읽을 때, 31장 세부 14 c1).
+// 행이 편집을 막는지다: 필드 메타(DisplayOnly·ReadOnly — 지을 때), 행 hook(InspectorEditGate —
+// 읽을 때, 31장 세부 14 c1), 타입의 CanEdit(읽을 때, 29장 ST6d14).
 inline bool IsReadOnlyNode(const InspectorNode& node) noexcept {
-    return node.readOnly || node.gateReadOnly;
+    return node.readOnly || node.gateReadOnly || node.typeLocked;
 }
 
 // 행이 쓰기를 거절하는지다: 읽기 전용이거나 필드 경로 행이 꺼졌거나 다시 짓기를 기다린다(29장
-// ST6d7), 일부 대상에만 있는 플랫폼 덮어쓰기다(ST6d8).
+// ST6d7), 일부 대상에만 있는 플랫폼 덮어쓰기다(ST6d8), 배치의 상자가 꺼졌다(ST6d14).
 inline bool RefusesWrite(const InspectorNode& node) noexcept {
-    return IsReadOnlyNode(node) || node.rowOff || node.pathStale || node.platformPartial;
+    return IsReadOnlyNode(node) || node.rowOff || node.pathStale || node.platformPartial ||
+           node.toggledOff;
 }
 
 // FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장

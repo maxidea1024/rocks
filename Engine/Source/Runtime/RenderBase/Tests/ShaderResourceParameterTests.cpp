@@ -404,6 +404,43 @@ TEST(RenderBase_ParameterBatchSetsGeneratedParameters) {
     CHECK(plainBatch.SetParameters(values).Error() == ErrorCode::InvalidArgument);
 }
 
+// 가속 구조 자리는 가속 구조 view만 받는다(Docs/Design/RayScene 3장).
+TEST(RenderBase_ParameterBatchChecksAccelerationStructureViews) {
+    RecordingDevice device(Allocator_());
+    constexpr ResourceParameter table[] = {{"rayScene", ResourceParameterKind::BufferView}};
+    ShaderBindingLayout layout(Allocator_());
+    layout.stage = ShaderStagePixel;
+    ShaderBindingResource scene;
+    scene.kind = ShaderResourceKind::StorageBufferRead;
+    scene.name = "rayScene";
+    scene.shape = ShaderResourceShape::AccelerationStructure;
+    REQUIRE(layout.resources.TryPushBack(scene));
+    const ShaderBindingLayout* layouts[] = {&layout};
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = "rayScene";
+    auto map = ShaderResourceMap::Build(Allocator_(), table, layouts, names);
+    REQUIRE(map);
+    const uint8 bytes[256] = {};
+    graphics::BufferDesc bufferDesc;
+    bufferDesc.size = sizeof(bytes);
+    bufferDesc.usage = graphics::BufferUsage::AccelerationStructure;
+    auto buffer = device.CreateBuffer(bufferDesc, Span<const uint8>(bytes, sizeof(bytes)));
+    REQUIRE(buffer);
+    graphics::BufferViewDesc viewDesc;
+    viewDesc.kind = graphics::BufferViewKind::AccelerationStructure;
+    viewDesc.level = graphics::AccelerationStructureLevel::Top;
+    auto structure = device.CreateBufferView(buffer.Value(), viewDesc);
+    viewDesc.kind = graphics::BufferViewKind::Raw;
+    auto raw = device.CreateBufferView(buffer.Value(), viewDesc);
+    REQUIRE(structure && raw);
+    ParameterBatch batch(Allocator_(), map.Value());
+    REQUIRE(batch.Initialize());
+    REQUIRE(batch.SetBufferView("rayScene", structure.Value()));
+    CHECK(batch.Validate(device));
+    REQUIRE(batch.SetBufferView("rayScene", raw.Value()));
+    CHECK(!batch.Validate(device));
+}
+
 // 텍스처 slot 비우기(RenderBase 9.13절 2항, 개정 79): (단계, slot)으로 기록되고, 범위 밖은
 // 무시하며, NullTextureBindings를 세지 않는다(SetTexture(null)은 센다).
 TEST(RenderBase_ClearTextureRecordsWithoutNullBinding) {

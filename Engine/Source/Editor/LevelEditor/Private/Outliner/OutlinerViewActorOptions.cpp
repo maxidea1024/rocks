@@ -8,7 +8,6 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Selection/SelectionSet.h>
-#include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
@@ -41,7 +40,7 @@ constexpr TextLiteral OutlinerAttachNoneText = Loc("LevelEditor.Outliner.AttachT
 // Detach 행 아이콘이다(Engine/Content/Editor/Icons/Actors/Detach.svg — UE Actors.Detach).
 constexpr ui::VectorImageKey OutlinerDetachIcon = ui::VectorImageKey::FromPath("Actors/Detach");
 
-// selected 가운데 붙은 자식 Actor가 있는 것이 있는지다(UE AddSelectChildrenEntry — 레벨 Actor를 한
+// selected 가운데 아래에 Actor가 있는 것이 있는지다(UE AddSelectChildrenEntry — 레벨 Actor를 한
 // 번 훑는다).
 bool OutlinerHasAttachedChildren(World& world, ObjectHandle level,
                                  Span<const ObjectHandle> selected) noexcept {
@@ -51,7 +50,7 @@ bool OutlinerHasAttachedChildren(World& world, ObjectHandle level,
             return;
         }
 
-        const ObjectHandle parent = AttachParentActor(world, actor);
+        const ObjectHandle parent = OutlinerActions::ParentActor(world, actor);
         if (parent.IsNull()) {
             return;
         }
@@ -70,14 +69,14 @@ bool OutlinerHasAttachedChildren(World& world, ObjectHandle level,
 
 bool OutlinerView::LevelActorSelection(Array<ObjectHandle>& out) const noexcept {
     out.Clear();
-    const WorldDocument* document = session_.Document();
-    World* world = session_.GetWorld();
+    const WorldDocument* document = worldSource_.Document();
+    World* world = worldSource_.GetWorld();
     if (document == nullptr || world == nullptr) {
         return true;
     }
 
     for (const ObjectHandle actor : document->Selection().Elements()) {
-        if (OutlinerActions::IsLevelActor(*world, session_.Level(), actor) &&
+        if (OutlinerActions::IsLevelActor(*world, worldSource_.Level(), actor) &&
             !out.TryPushBack(actor)) {
             Log::Warning(LogLevelEditor, "The Outliner level selection could not be listed");
             out.Clear();
@@ -90,13 +89,14 @@ bool OutlinerView::LevelActorSelection(Array<ObjectHandle>& out) const noexcept 
 
 void OutlinerView::FillActorOptions(ui::MenuBuilder& menu) noexcept {
     Array<ObjectHandle> selected(allocator_);
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     // 빈 자리 메뉴(고른 레벨 Actor 없음)에는 묶음이 없다(STD188).
     if (world == nullptr || !LevelActorSelection(selected) || selected.IsEmpty()) {
         return;
     }
 
-    if (levelCommands_ && OutlinerHasAttachedChildren(*world, session_.Level(), selected.View())) {
+    if (levelCommands_ &&
+        OutlinerHasAttachedChildren(*world, worldSource_.Level(), selected.View())) {
         menu.AddCommand(LevelEditorSelectImmediateChildrenCommand, *levelCommands_);
     }
 
@@ -135,7 +135,7 @@ Result<void> OutlinerView::FillVisibility(ui::MenuBuilder& menu) noexcept {
 
 Result<void> OutlinerView::FillAttachTo(ui::MenuBuilder& menu) noexcept {
     Array<ObjectHandle> selected(allocator_);
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || !LevelActorSelection(selected) || selected.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -148,7 +148,7 @@ Result<void> OutlinerView::FillAttachTo(ui::MenuBuilder& menu) noexcept {
         menu.AddEntry(Text(OutlinerAttachNoneText), Move(none));
     }
 
-    auto picker = SharedPtr<OutlinerActorPicker>::TryMake(allocator_, allocator_, session_,
+    auto picker = SharedPtr<OutlinerActorPicker>::TryMake(allocator_, allocator_, worldSource_,
                                                           menuContext_.types, shaper_);
     if (!picker) {
         return Result<void>::Failure(picker.Error());
@@ -171,14 +171,14 @@ Result<void> OutlinerView::FillAttachTo(ui::MenuBuilder& menu) noexcept {
 
 bool OutlinerView::CanDetach() const noexcept {
     Array<ObjectHandle> selected(allocator_);
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     return world != nullptr && LevelActorSelection(selected) &&
            OutlinerActions::CheckDetach(*world, selected.View()) == ActorAttachCheck::Allowed;
 }
 
 void OutlinerView::DetachSelection() noexcept {
     Array<ObjectHandle> selected(allocator_);
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = worldSource_.Document();
     if (document == nullptr || !LevelActorSelection(selected)) {
         return;
     }
@@ -194,7 +194,7 @@ void OutlinerView::AttachSelectionTo(ObjectHandle parent) noexcept {
     }
 
     Array<ObjectHandle> selected(allocator_);
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         Log::Warning(LogLevelEditor, "Attach To is ignored: no level is open");
         return;

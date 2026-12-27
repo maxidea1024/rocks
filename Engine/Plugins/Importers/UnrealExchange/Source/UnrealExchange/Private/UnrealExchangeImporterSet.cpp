@@ -39,8 +39,10 @@ Result<void> RegisterUnrealExchangeImporters(void* state, AssetImporterTable& ta
     all[UnrealTextureImporterCount + 8] = &importers.MaterialFunctionInstanceImporter();
     all[UnrealTextureImporterCount + 9] = &importers.MaterialInstanceImporter();
     all[UnrealTextureImporterCount + 10] = &importers.PhysicsAssetImporter();
-    all[UnrealTextureImporterCount + 11] = &importers.CurveFloatImporter();
-    all[UnrealTextureImporterCount + 12] = &importers.AnimMontageImporter();
+    all[UnrealTextureImporterCount + 11] = &importers.GrassTypeImporter();
+    all[UnrealTextureImporterCount + 12] = &importers.CurveFloatImporter();
+    all[UnrealTextureImporterCount + 13] = &importers.AnimMontageImporter();
+    all[UnrealTextureImporterCount + 14] = &importers.BlendSpaceImporter();
     for (AssetImporter* importer : all) {
         auto registered = table.Register(*importer);
         if (!registered) {
