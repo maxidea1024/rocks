@@ -174,7 +174,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 깊이를 적는 CS(9.2.4절 RT9a), 광선 추적 GI의 CS 다섯(9.3절 RT9b), 경로 추적의 CS 넷과 PS
     // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c)이 더해졌다.
     // render target에 머티리얼을 그리는 VS·PS(RenderTargetTexture 7.3절)가 더해졌다.
-    REQUIRE(types.Size() == 502);
+    // 지형 grass map VS·PS(Renderer 55.7절)가 더해졌다.
+    REQUIRE(types.Size() == 504);
     CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
     // 광선을 추적하지 못하는 형식은 광선 추적 GI와 경로 추적의 셰이더를 굽지 않는다.
     const StringView rayTraced[] = {"RayTracedGiRaysCompute",
@@ -1273,6 +1274,7 @@ TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
                           input.id == render::SkinnedMeshVertexInputName.hash ||
                           input.id == render::SkinnedMeshMorphVertexInputName.hash ||
                           input.id == render::SkinnedMeshClothVertexInputName.hash ||
+                          input.id == render::SplineMeshVertexInputName.hash ||
                           input.id == render::TerrainVertexInputName.hash;
         const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
             const Array<uint8> bytes = TraitsBytes(traits);
@@ -1284,7 +1286,7 @@ TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
         CHECK(!compiles(still) && !compiles(decal));
     }
 
-    CHECK(inputs == 5);
+    CHECK(inputs == 6);
 }
 
 // 불투명도 CS는 불투명도 마스크를 쓰는 Surface 머티리얼과, 히트의 머티리얼을 쿠킹하면 Additive가
@@ -1413,6 +1415,7 @@ TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
                               input.id == render::SkinnedMeshVertexInputName.hash ||
                               input.id == render::SkinnedMeshMorphVertexInputName.hash ||
                               input.id == render::SkinnedMeshClothVertexInputName.hash ||
+                              input.id == render::SplineMeshVertexInputName.hash ||
                               input.id == render::TerrainVertexInputName.hash;
             const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
                 const Array<uint8> bytes = TraitsBytes(traits);
@@ -1428,7 +1431,7 @@ TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
             CHECK(!compiles(sky));
         }
 
-        CHECK(inputs == 5);
+        CHECK(inputs == 6);
     }
 }
 
@@ -2003,6 +2006,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     // 엔진 기본 머티리얼은 움직이는 표면의 정점 CS(RayScene 4.7절)도 메시와 지형 정점 입력마다
     // 갖는다.
     constexpr usize DefaultRayDeformTypes = 1;
+    // 마스크의 불투명도 CS(RayScene 8.2절)는 StaticMesh와 지형 정점 입력에만 있다.
+    constexpr usize DefaultRayOpacityTypes = 1;
     // grass map VS·PS(55.7절)는 지형 정점 입력에만 있다.
     constexpr usize DefaultTerrainGrassTypes = 2;
     constexpr uint64 Bundle = 7;
@@ -2044,11 +2049,12 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
             defaultBytes.View(), Bundle, false, defaults));
         CHECK(countOf(defaults.View(), render::StaticMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes +
-                  CardCaptureTypes);
+                  DefaultRayOpacityTypes + CardCaptureTypes);
         CHECK(countOf(defaults.View(), render::SkinnedMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
-              expected.defaultCount + DefaultRayDeformTypes + DefaultTerrainGrassTypes);
+              expected.defaultCount + DefaultRayDeformTypes + DefaultRayOpacityTypes +
+                  DefaultTerrainGrassTypes);
         CHECK(countOf(defaults.View(), render::SplineMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes -
                   VoxelMaterialTypes);
