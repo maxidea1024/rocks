@@ -138,6 +138,11 @@ TEST(EditorAnimation_BlendEditsOutsideChangeDuringADrag) {
     CHECK(bench.Stored(0) == 200.0f && bench.Stored(1) == 300.0f);
     CHECK(edits.Samples()[0].position.x == 200.0f);
 
+    // 묶음을 열기 전에 바뀐 것은 옮긴 자리를 버리게 하지 않는다.
+    REQUIRE(place(150.0f) && edits.BeginEdit(MoveLabel) && bench.Drag(1, 450.0f));
+    edits.EndEdit(true);
+    CHECK(bench.Stored(0) == 150.0f && bench.Stored(1) == 450.0f);
+
     // 편집 하나도 먼저 다시 읽는다.
     REQUIRE(place(50.0f));
     REQUIRE(edits.Edit(
@@ -355,7 +360,33 @@ TEST(EditorAnimation_BlendEditsPasteOpensTheClip) {
     CHECK(!bench.edits.PasteSample(skeleton.View(), Vec2(100.0f, 0.0f)));
     CHECK(ShowsAs(bench.lastFailure, "Only animation clips can be placed in the blend."));
     CHECK(bench.edits.PasteSample("hello", Vec2(100.0f, 0.0f)).Error() == ErrorCode::CorruptData);
-    CHECK(bench.failures == 3 && bench.edits.Samples().Size() == 3);
+    CHECK(ShowsAs(bench.lastFailure, "The clipboard does not contain a blend sample."));
+    CHECK(bench.edits.PasteSample(R"({"rocksAnimationBlendSample":2})", {}).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(ShowsAs(bench.lastFailure,
+                  "The copied sample was made by a different version of the editor."));
+    CHECK(bench.failures == 4 && bench.edits.Samples().Size() == 3);
+}
+
+TEST(EditorAnimation_BlendEditsIssueOfRepeatedClip) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    // 가져온 에셋은 같은 클립을 두 번 가질 수 있다. 검증은 앞의 것에만 문제를 단다.
+    REQUIRE(bench.Change<AnimationBlend>(bench.Asset(BlendId), [&](AnimationBlend& blend) noexcept {
+        const ObjectHandle clips[] = {bench.Asset(WalkId), bench.Asset(WalkId)};
+        return bench.Packages()
+            .Registry()
+            .AssignReferences(bench.Packages().Access(), bench.Asset(BlendId), blend.clips,
+                              Span<const ObjectHandle>(clips))
+            .IsOk();
+    }));
+    REQUIRE(bench.Change<AnimationClip>(bench.Asset(WalkId), [](AnimationClip& clip) noexcept {
+        clip.rateScale = 0.0f;
+        return true;
+    }));
+    (void)bench.edits.Revision();
+    CHECK(ShowsAs(bench.edits.SampleIssue(0), "The rate scale of the animation clip is zero."));
+    CHECK(ShowsAs(bench.edits.SampleIssue(1), "The rate scale of the animation clip is zero."));
 }
 
 TEST(EditorAnimation_BlendSampleTextRules) {

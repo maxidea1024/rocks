@@ -289,8 +289,9 @@ void AnimationBlendGridFields::Commit(uint32 axis, double value,
         return;
     }
 
+    // 보일 수 없는 값이면 칸이 비어 있다. 칸을 떠나며 오는 확정은 그 전에 보이던 수다.
     const Optional<double> now = CurrentValue(axis);
-    if (!now) {
+    if (!now || (!fields_[axis].shown && reason == ui::SpinCommitReason::FocusLost)) {
         return;
     }
 

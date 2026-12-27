@@ -1,5 +1,7 @@
 #include "AnimationBlendGridTestBench.h"
 
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -222,6 +224,13 @@ TEST(EditorAnimation_BlendGridFieldsDropStaleText) {
     ++bench.blend.revision;
     REQUIRE(bench.Refresh() && bench.app.SetFocus(0, SharedPtr<ui::Element>{}) && bench.Refresh());
     CHECK(bench.blend.kept == 1 && bench.blend.At(0).x == 77);
+    // 보일 수 없는 값으로 바뀌면 칸에 남은 앞의 수를 쓰지 않는다.
+    REQUIRE(bench.Type(0, "88"));
+    bench.blend.samples[0].position.x = platform::PlatformMath::QuietNaN<float>();
+    bench.blend.hasIssue = true;
+    ++bench.blend.revision;
+    REQUIRE(bench.Refresh() && bench.app.SetFocus(0, SharedPtr<ui::Element>{}) && bench.Refresh());
+    CHECK(bench.blend.kept == 1 && !math::IsFinite(bench.blend.At(0).x));
 }
 
 TEST(EditorAnimation_BlendGridFieldsCommitBeforePress) {

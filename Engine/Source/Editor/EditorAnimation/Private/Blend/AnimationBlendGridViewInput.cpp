@@ -248,8 +248,8 @@ ui::PointerReply AnimationBlendGridView::OnPointerEvent(const ui::PointerEvent& 
 ui::PointerReply AnimationBlendGridView::OnPress(const ui::PointerEvent& event,
                                                  Vec2 local) noexcept {
     using namespace animation_blend_grid_input;
-    // 이미 누르고 있으면 다른 단추는 무시한다.
-    if (gesture_ != Gesture::None) {
+    // 이미 누르고 있으면 다른 단추는 무시한다. 끌기를 취소한 뒤에도 놓을 때까지 그렇다.
+    if (isHeld_) {
         return {.handled = true};
     }
 
@@ -261,6 +261,7 @@ ui::PointerReply AnimationBlendGridView::OnPress(const ui::PointerEvent& event,
     ui::TakePointerFocus(*this, event.userId);
     Sync();
     grip_ = ui::PointerGrip::Of(event);
+    heldButton_ = event.button;
     pointerUser_ = event.userId;
     pressAt_ = local;
     dragAt_ = local;
@@ -349,22 +350,20 @@ ui::PointerReply AnimationBlendGridView::OnMove(const ui::PointerEvent& event, V
 
 ui::PointerReply AnimationBlendGridView::OnRelease(const ui::PointerEvent& event,
                                                    Vec2 local) noexcept {
-    if (gesture_ == Gesture::None) {
-        if (!isHeld_) {
-            return Element::OnPointerEvent(event);
-        }
-
-        isHeld_ = false;
-        SetHovered(FindHovered(local));
-        return {.handled = true, .releaseCapture = true};
+    if (!isHeld_) {
+        return Element::OnPointerEvent(event);
     }
 
-    if (event.button !=
-        (gesture_ == Gesture::PressRight ? input::MouseButton::Right : input::MouseButton::Left)) {
+    if (event.button != heldButton_) {
         return {.handled = true};
     }
 
     isHeld_ = false;
+    if (gesture_ == Gesture::None) {
+        SetHovered(FindHovered(local));
+        return {.handled = true, .releaseCapture = true};
+    }
+
     const bool hasMoved = !(local == dragAt_);
     dragAt_ = local;
     if (gesture_ == Gesture::PressRight) {

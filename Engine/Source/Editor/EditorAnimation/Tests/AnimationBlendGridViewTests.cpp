@@ -124,8 +124,18 @@ TEST(EditorAnimation_BlendGridCancelsDrag) {
     CHECK(!view.IsDragging() && bench.blend.dropped == 1 && bench.blend.kept == 0);
     CHECK((bench.blend.At(4) == Vec2{300, 0}) && view.Selected() == Optional<uint32>(4));
     // 단추를 누른 채 움직여도 다시 시작하지 않는다.
-    REQUIRE(bench.MoveTo(center) && bench.Up(center));
+    REQUIRE(bench.MoveTo(center));
+    // 다른 단추를 눌렀다 놓아도 누른 것이 끝나거나 새로 시작하지 않는다.
+    int32 clicks = 0;
+    view.SetOnRightClick(AnimationBlendGridView::ClickHandler::CreateLambda(
+        [&](const ui::PointerEvent&, const Optional<uint32>&) noexcept { ++clicks; }));
+    REQUIRE(bench.Click(center, input::MouseButton::Right));
+    CHECK(clicks == 0);
+    REQUIRE(bench.MoveTo(to) && bench.Up(to));
     CHECK(bench.blend.begun == 1);
+    REQUIRE(bench.Click(center, input::MouseButton::Right));
+    CHECK(clicks == 1);
+    view.SetOnRightClick({});
 
     // 제자리에 놓으면 실행 취소에 남지 않는다.
     REQUIRE(bench.Down(center) && bench.MoveTo(to) && bench.MoveTo(center) && bench.Up(center));

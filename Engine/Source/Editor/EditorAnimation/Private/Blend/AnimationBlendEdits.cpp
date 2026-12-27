@@ -34,8 +34,13 @@ constexpr StringView PasteTitle = "Paste Sample";
 constexpr TextLiteral MissingClipText =
     Loc("AnimationBlendEditor.Edit.ClipNotFound",
         "The animation clip of the copied sample is not in this project.");
+constexpr TextLiteral ClosedClipText =
+    Loc("AnimationBlendEditor.Edit.ClipNotOpened", "The animation clip could not be opened.");
 constexpr TextLiteral BadTextText =
     Loc("AnimationBlendEditor.Edit.BadClipboard", "The clipboard does not contain a blend sample.");
+constexpr TextLiteral NewerTextText =
+    Loc("AnimationBlendEditor.Edit.NewerClipboard",
+        "The copied sample was made by a different version of the editor.");
 
 // 풀리지 않는 객체의 표지다. 진짜 표지는 1씩 오르므로 이 값에 닿지 않는다.
 constexpr uint64 GoneStamp = NumericLimits<uint64>::Max();
@@ -127,6 +132,12 @@ bool IsPlacementIssue(AnimationBlendIssue issue) noexcept {
     default:
         return false;
     }
+}
+
+Text CopiedTextErrorText(ErrorCode error) noexcept {
+    return error == ErrorCode::CorruptData   ? Text(BadTextText)
+           : error == ErrorCode::Unsupported ? Text(NewerTextText)
+                                             : AnimationBlendEditErrorText(error);
 }
 
 // 진단의 번호가 표본의 번호인지다.
@@ -524,12 +535,15 @@ Result<uint32> AnimationBlendEdits::PasteSample(StringView text, Vec2 position) 
 
     const auto copied = ReadAnimationBlendSampleText(text, allocator_);
     if (!copied) {
-        return Pasted::Failure(Fail(PasteTitle, copied.Error(), Text(BadTextText)));
+        return Pasted::Failure(
+            Fail(PasteTitle, copied.Error(), CopiedTextErrorText(copied.Error())));
     }
 
     const auto handle = OpenClip(copied.Value().clip);
     if (!handle) {
-        return Pasted::Failure(Fail(PasteTitle, handle.Error(), Text(MissingClipText)));
+        return Pasted::Failure(
+            Fail(PasteTitle, handle.Error(),
+                 Text(handle.Error() == ErrorCode::NotFound ? MissingClipText : ClosedClipText)));
     }
 
     AnimationBlendDraftClip clip;
@@ -630,10 +644,18 @@ Text AnimationBlendEdits::SampleIssue(uint32 sample) const noexcept {
         return Text();
     }
 
+    // 같은 클립이 두 번 든 에셋에서는 앞의 것에만 문제가 있다.
+    uint32 clip = samples[sample].clip;
+    const AssetId asset = SampleClip(sample);
+    for (uint32 index = 0; !asset.IsNull() && index < clip; ++index) {
+        if (Current().Clips()[index].asset == asset) {
+            clip = index;
+        }
+    }
+
     for (const AnimationBlendDiagnostic& issue : issues_) {
         if ((animation_blend_edits::IsSampleIssue(issue.issue) && issue.index == sample) ||
-            (animation_blend_edits::IsClipIssue(issue.issue) &&
-             issue.index == samples[sample].clip)) {
+            (animation_blend_edits::IsClipIssue(issue.issue) && issue.index == clip)) {
             return AnimationBlendIssueText(issue);
         }
     }
@@ -661,6 +683,8 @@ bool AnimationBlendEdits::BeginEdit(const Text& label) noexcept {
         return false;
     }
 
+    // 묶음을 열기 전에 바뀐 값 때문에 옮긴 자리를 버리지 않게 먼저 다시 읽는다.
+    (void)Revision();
     label_ = label.Clone();
     isEditing_ = true;
     hasMoved_ = false;

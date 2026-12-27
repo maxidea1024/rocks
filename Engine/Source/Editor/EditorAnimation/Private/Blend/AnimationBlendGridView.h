@@ -299,6 +299,7 @@ private:
     ui::PointerGrip grip_;
     // grip_의 단추를 아직 놓지 않았다. 취소한 뒤에는 gesture_ 없이 참이다.
     bool isHeld_ = false;
+    input::MouseButton heldButton_ = input::MouseButton::Left;
     // 마지막 포인터 사건의 창 좌표다.
     Optional<Vec2> pointerAt_;
     Vec2 pressAt_{};
