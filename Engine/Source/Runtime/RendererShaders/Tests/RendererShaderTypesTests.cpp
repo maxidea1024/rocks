@@ -722,11 +722,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
         // 빠진다)다.
         usize illuminanceMeterStampCombinations;
-        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 여덟과 조명 PS 넷 둘이다. adaptiveSurface가
-        // 있는 형식에만 있다.
+        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 여덟과 조명 PS 넷 둘, 거친 굴절 PS 하나, Radia
+        // 표면 PS 둘, 가시화 PS 하나다. adaptiveSurface가 있는 형식에만 있다.
         usize layeredSurfaceCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 63, 20, 31, 18, 13, 2, 16},
-                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 8, 6, 1, 0}};
+        // 광선 장면·그림자·간접광 CS 스물하나(RayScene)와 path tracing 열(RayScene 10장)이다. ray
+        // query가 있는 형식에만 있다.
+        usize rayTracingCombinations;
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 20, 31, 18, 13, 2, 20, 31},
+                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 8, 6, 1, 0, 0}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -792,8 +795,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize MsaaPassCombinationCount = 13 * 2;
         // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
         constexpr usize RectLightAtlasTypeCount = 2;
-        // 광원 profile atlas와 toon profile atlas의 채우기 PS 하나씩이다.
-        constexpr usize ProfileAtlasTypeCount = 2;
+        // 광원·toon·specular profile atlas의 채우기 PS 하나씩이다.
+        constexpr usize ProfileAtlasTypeCount = 3;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
         // 6방향 축소 CS(36.6d절 BW5d), voxel AO 키우기 CS(36.7.6절 VC8d), 지형 voxel화 CS(45.2.12절
         // TNR1d3c)를 더한다.
@@ -851,7 +854,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
             ConvolutionBloomTypeCount + CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
-            expected.illuminanceMeterStampCombinations;
+            expected.illuminanceMeterStampCombinations + expected.rayTracingCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }

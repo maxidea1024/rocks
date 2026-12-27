@@ -98,7 +98,9 @@ inline uint32 RayOpacityBitOf(const Vec2& barycentrics, uint32 level) noexcept {
     const float u = math::Clamp(barycentrics.x, 0.0f, 1.0f) * scale;
     const float v = math::Clamp(barycentrics.y, 0.0f, 1.0f) * scale;
     const uint32 x = math::Min(static_cast<uint32>(u), last);
-    const uint32 y = math::Min(static_cast<uint32>(v), last);
+    // 빗변 위의 자리는 바깥 칸으로 떨어질 수 있다. 그 칸의 번호는 뒤집힌 작은 삼각형의 것이라
+    // 안쪽으로 당긴다.
+    const uint32 y = math::Min(static_cast<uint32>(v), last - x);
     const bool flipped =
         (u - static_cast<float>(x)) + (v - static_cast<float>(y)) > 1.0f && x + y < last;
     return flipped ? (last - y) * (last + 1u) + (last - x) : y * (last + 1u) + x;

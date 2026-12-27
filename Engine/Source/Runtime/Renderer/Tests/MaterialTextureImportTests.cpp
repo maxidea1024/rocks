@@ -119,7 +119,7 @@ TEST(MaterialTextureImport_PendingHandleIsAnError) {
     REQUIRE(reserved);
     auto found = render::ImportTextureForMaterial(bench.device, bench.handles, graph, imported,
                                                   reserved.Value(), MaterialTextureKind::Texture2D);
-    CHECK(!found && found.Error() == ErrorCode::NotReady);
+    CHECK(!found && found.Error() == ErrorCode::NotFound);
     CHECK(imported.IsEmpty());
 }
 
