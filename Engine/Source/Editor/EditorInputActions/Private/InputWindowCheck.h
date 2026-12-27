@@ -43,8 +43,8 @@ struct InputWindowCheckArgs {
 
 // 열린 입력 에셋 창의 self-test다(Docs/Design/InputActions 9.10절 IA6c7). 액션과 진동은 규칙과 커브
 // 칸을 채워 화면을 남긴다. 컨텍스트는 매핑을 채우고, 실제 포인터와 키로 끌어 옮기기, 키 메뉴,
-// 듣기, 지우기를 본다. 에셋을 고치므로 self-test가 만든 프로젝트에서만 돈다. 진동은 재생하지
-// 않는다. UI 스레드 전용이다.
+// 듣기, 지우기를 보고 액션을 고르는 칸을 펼쳐 본다. 에셋을 고치므로 self-test가 만든 프로젝트에서만
+// 돈다. 진동은 재생하지 않는다. UI 스레드 전용이다.
 //
 // 사용 예(AssetEditorDesc::selfCheck):
 //   return InputWindowCheck(content, args, context).Run();
@@ -61,6 +61,10 @@ private:
     bool Draw() noexcept;
     void Capture(StringView fileName) noexcept;
     void ExpandAll() noexcept;
+    // 펼친 줄 가운데 필드 이름이 field인 첫 줄로 스크롤해 그 칸에 Box가 있는지 본다. 화면 밖의 줄은
+    // 만들어지지 않으므로 창 높이에 기대지 않으려면 줄마다 부른다.
+    template <class Box>
+    bool ShowsBox(StringView field) noexcept;
 
     void CheckAction() noexcept;
     void CheckHaptic() noexcept;
@@ -72,6 +76,8 @@ private:
     void CheckKeyMenu() noexcept;
     void CheckListening() noexcept;
     void CheckRemove() noexcept;
+    // 매핑의 줄을 모두 펼친다. 끌 줄이 화면 밖으로 밀리므로 마지막에 본다.
+    void CheckChord() noexcept;
 
     // 검사에 쓸 액션이다. 없으면 만든다. 실패하면 null이다.
     AssetId FindOrMakeAction(StringView path) noexcept;

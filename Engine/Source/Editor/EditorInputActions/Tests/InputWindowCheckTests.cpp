@@ -81,7 +81,7 @@ TEST(InputWindowCheck_Context) {
     CHECK(scene.shown->Revision() == revision && scene.captures == 0);
 
     CHECK(scene.Check(scene.target.context));
-    CHECK(scene.captures == 4 && scene.Bindings().Size() == 3);
+    CHECK(scene.captures == 5 && scene.Bindings().Size() == 3);
 }
 
 TEST(InputWindowCheck_ActionAndHaptic) {

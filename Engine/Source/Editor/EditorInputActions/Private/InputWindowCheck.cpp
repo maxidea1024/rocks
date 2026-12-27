@@ -31,11 +31,14 @@
 #include <InputActions/InputAction.h>
 #include <InputActions/InputContext.generated.h>
 #include <InputActions/InputContext.h>
+#include <Inspector/InspectorAssetEntryBox.h>
 #include <Inspector/InspectorObjectEntryBox.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <ToolElements/PropertyGrid/PropertyGridItem.h>
+#include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboButton.h>
@@ -54,6 +57,7 @@ constexpr StringView MappingsCapture = "InputContextMappings.ppm";
 constexpr StringView DragCapture = "InputContextDrag.ppm";
 constexpr StringView KeyMenuCapture = "InputContextKeyMenu.ppm";
 constexpr StringView ListenCapture = "InputContextListening.ppm";
+constexpr StringView ChordCapture = "InputContextChord.ppm";
 
 constexpr float HoldSeconds = 0.5f;
 constexpr float RumbleSeconds = 0.4f;
@@ -86,6 +90,22 @@ T* FindBelow(ui::Element* root, const Test& test) noexcept {
 template <class T>
 T* FindFirst(ui::Element* root) noexcept {
     return FindBelow<T>(root, [](const T&) noexcept { return true; });
+}
+
+// key와 그 아래에서 필드 이름이 field인 첫 줄이다(깊이 우선). 없으면 0이다.
+uint64 FindField(ui::PropertyGridSource& source, uint64 key, StringView field) noexcept {
+    ui::PropertyGridItem item;
+    if (source.Describe(key, item) && item.internalName == field) {
+        return key;
+    }
+
+    for (uint32 index = 0; index < source.ChildCount(key); ++index) {
+        if (const uint64 found = FindField(source, source.ChildKey(key, index), field)) {
+            return found;
+        }
+    }
+
+    return 0;
 }
 
 // 창의 객체에서 field 하나를 change로 고친다.
@@ -166,6 +186,20 @@ void InputWindowCheck::ExpandAll() noexcept {
     (void)Expect(grid != nullptr && grid->ExpandAll() && Draw(), "the rows can be expanded");
 }
 
+template <class Box>
+bool InputWindowCheck::ShowsBox(StringView field) noexcept {
+    auto* grid = FindFirst<ui::PropertyGrid>(&content_);
+    uint64 key = 0;
+    for (uint32 index = 0; grid != nullptr && key == 0 && index < grid->Source().RootCount();
+         ++index) {
+        key = FindField(grid->Source(), grid->Source().RootKey(index), field);
+    }
+
+    // 강조 표시는 화면에 남기지 않는다.
+    return key != 0 && grid->HighlightItem(key) && Draw() && grid->HighlightItem(0) && Draw() &&
+           FindFirst<Box>(grid->RowElement(key)) != nullptr;
+}
+
 void InputWindowCheck::CheckAction() noexcept {
     const bool edited =
         EditObject<input::InputAction>(args_, "settings", [](input::InputAction& action) noexcept {
@@ -183,8 +217,10 @@ void InputWindowCheck::CheckAction() noexcept {
     }
 
     ExpandAll();
-    (void)Expect(FindFirst<InspectorObjectEntryBox>(&content_) != nullptr,
-                 "the response curve modifier shows its curve asset boxes");
+    (void)Expect(ShowsBox<InspectorObjectEntryBox>("responseX") &&
+                     ShowsBox<InspectorObjectEntryBox>("responseY") &&
+                     ShowsBox<InspectorObjectEntryBox>("responseZ"),
+                 "the response curve modifier shows a curve asset box for each axis");
     Capture(ActionCapture);
 }
 
@@ -205,7 +241,7 @@ void InputWindowCheck::CheckHaptic() noexcept {
     }
 
     ExpandAll();
-    (void)Expect(FindFirst<InspectorObjectEntryBox>(&content_) != nullptr,
+    (void)Expect(ShowsBox<InspectorObjectEntryBox>("curve"),
                  "the haptic channel shows its curve asset box");
     Capture(HapticCapture);
 }
@@ -227,6 +263,7 @@ void InputWindowCheck::CheckContext() noexcept {
     CheckKeyMenu();
     CheckListening();
     CheckRemove();
+    CheckChord();
 }
 
 bool InputWindowCheck::FillContext(AssetId first, AssetId second) noexcept {
@@ -246,7 +283,7 @@ bool InputWindowCheck::FillContext(AssetId first, AssetId second) noexcept {
     layout.AddProfile();
     layout.AddMapping(0, {});
     layout.ChangeAction(0, {}, first);
-    // 액션을 고르는 칸도 화면에 남긴다.
+    // CheckChord가 볼 액션 칸이다.
     const bool hasChord =
         EditObject<input::InputContext>(args_, "data", [this](input::InputContext& value) noexcept {
             if (value.data.bindings.Size() != 3) {
@@ -310,6 +347,12 @@ void InputWindowCheck::CheckListening() noexcept {
                         app->RouteKey(0, input::InputEvent::KeyUp(input::Key::E)).IsOk();
     (void)Expect(routed && Draw() && KeyIs(0, input::InputKey::FromKey(input::Key::E)),
                  "the pressed key becomes the key of the mapping");
+    // 다음 검사의 누름이 키로 들리지 않게 한다. 줄이 다시 지어졌을 수 있어 다시 찾는다.
+    box = FindKeyBox(0, second_);
+    listen = box != nullptr ? box->ListenButton() : nullptr;
+    if (listen != nullptr && listen->IsListening()) {
+        listen->StopListening();
+    }
 }
 
 void InputWindowCheck::CheckRemove() noexcept {
@@ -322,6 +365,13 @@ void InputWindowCheck::CheckRemove() noexcept {
     (void)Expect(clicked && args_.commands->Undo(header).IsSuccess() && Draw() &&
                      Bindings().Size() == 3 && FindRow(true, 0, second_) != nullptr,
                  "undo brings the mapping back");
+}
+
+void InputWindowCheck::CheckChord() noexcept {
+    ExpandAll();
+    (void)Expect(ShowsBox<InspectorAssetEntryBox>("chordActionId"),
+                 "the chord trigger shows its action asset box");
+    Capture(ChordCapture);
 }
 
 AssetId InputWindowCheck::FindOrMakeAction(StringView path) noexcept {

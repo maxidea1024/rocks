@@ -127,6 +127,34 @@ TEST(InputContextWindow_ReleasesTheLayoutOnFailure) {
     CHECK(editor::AddInputMapping(scene.target, BaseInputMappings, {}));
 }
 
+// self-test는 등록한 편집기가 만든 내용만 받고, 창이 여럿이어도 제 창의 재료를 찾는다.
+TEST(InputContextWindow_SelfCheckFindsItsWindow) {
+    AssetEnv env;
+    WindowScene scene(env);
+    REQUIRE(scene.ready);
+    const TypeId action = ObjectTypeIdOf<input::InputAction>();
+    const TypeId context = ObjectTypeIdOf<input::InputContext>();
+    auto first = scene.Open(action);
+    auto second = scene.Open(context);
+    REQUIRE(first && second);
+    CHECK(scene.extensions.RunAssetEditorSelfCheck(action, *first.Value().element, {}));
+    CHECK(scene.extensions.RunAssetEditorSelfCheck(context, *second.Value().element, {}));
+
+    // 닫은 창 뒤에 연 창도 찾는다.
+    first.Value().release.ExecuteIfBound();
+    first.Value() = {};
+    auto third = scene.Open(action);
+    REQUIRE(third);
+    CHECK(scene.extensions.RunAssetEditorSelfCheck(context, *second.Value().element, {}));
+    CHECK(scene.extensions.RunAssetEditorSelfCheck(action, *third.Value().element, {}));
+
+    auto foreign = SharedPtr<ui::Frame>::TryMake(env.allocator, env.allocator);
+    REQUIRE(foreign);
+    CHECK(!scene.extensions.RunAssetEditorSelfCheck(action, *foreign.Value(), {}));
+    second.Value().release.ExecuteIfBound();
+    third.Value().release.ExecuteIfBound();
+}
+
 } // namespace input_context_window_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA
