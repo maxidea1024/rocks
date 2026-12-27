@@ -59,6 +59,11 @@ Result<void> AppendFileUri(StringView path, RequestText& out) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 인코딩하면 어떤 바이트든 ASCII가 되어 뒤의 JSON 검사에 걸리지 않는다.
+    if (!path.ValidateUtf8()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const bool network = !drive && path.ByteCount() > 1 && IsSeparator(path.Data()[1]);
     auto added = out.TryAppend(FileUriScheme);
     if (added && drive) {

@@ -113,7 +113,8 @@ TEST(LevelScriptRequests_RejectsIncompleteRequests) {
     SystemAllocator allocator;
     String uri(allocator);
     REQUIRE(uri.TryAssign("Old"));
-    for (const StringView path : {"", "Levels/Stage.spark", "C:Stage.spark", "C:"}) {
+    for (const StringView path :
+         {"", "Levels/Stage.spark", "C:Stage.spark", "C:", "C:/\xFF.spark"}) {
         CHECK(MakeAddReferenceUri(path, "Stage", Gate, uri).Error() == ErrorCode::InvalidArgument);
     }
 
