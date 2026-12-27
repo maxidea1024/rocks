@@ -533,6 +533,18 @@ TEST(InspectorFieldEditors_CheckedText) {
     CHECK(ReadQuality(fixture, probe).View() == StringView("Free"));
     CHECK(fixture.History().UndoCount() == before);
 
+    // Enter는 초점을 놓지 않아 칸이 다시 보이지 않는다. 이어 친 글도 확정한 값을 기준으로 되돌린다.
+    Type(*box, "Next");
+    PressEnter(*box);
+    Type(*box, RefusedText);
+    box->Editor().OnFocusLost(0);
+    CHECK(box->Editor().GetText() == StringView("Next"));
+    CHECK(ReadQuality(fixture, probe).View() == StringView("Next"));
+    // 확정하기 전의 글로 되돌려 친 것도 새 글이다.
+    Type(*box, "Free");
+    box->Editor().OnFocusLost(0);
+    CHECK(ReadQuality(fixture, probe).View() == StringView("Free"));
+
     // 다른 화면이 값을 고치면 치던 글과 까닭이 함께 사라진다.
     Type(*box, RefusedText);
     REQUIRE(box->HasError());

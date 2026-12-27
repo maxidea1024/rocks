@@ -29,19 +29,16 @@ struct TextBoxEdit {
     InspectorTextCheck check{};
     WeakPtr<ui::EditableTextBox> box{};
 
-    // 행 값을 shown에 읽는다(다르거나 읽지 못하면 빈 글자).
-    Result<void> ReadShown(const InspectorValueArgs& args) noexcept {
+    // 지금 값을 shown에 읽는다(다르거나 읽지 못하면 빈 글자).
+    Result<void> ReadShown() noexcept {
         shown.Clear();
-        if (args.item.undetermined) {
+        FieldValue value(*allocator);
+        const auto read = handle.Read(value);
+        if (!read || read.Value() != InspectorValueState::Single) {
             return Result<void>::Success();
         }
 
-        FieldValue value(args.allocator);
-        if (auto read = args.handle.Read(value); !read) {
-            return Result<void>::Success();
-        }
-
-        return kind == ValueKind::Name ? args.handle.NameText(value.name, shown)
+        return kind == ValueKind::Name ? handle.NameText(value.name, shown)
                                        : shown.TryAssign(value.string.View());
     }
 
@@ -109,6 +106,12 @@ struct TextBoxEdit {
         }
 
         SubmitValue(handle, value);
+        // Enter는 초점을 놓지 않아 다시 보이기(sync)가 이 칸을 건너뛴다. 이어 친 글을 견주고 되돌릴
+        // 기준은 지금 값이다.
+        if (auto read = ReadShown(); !read) {
+            Log::Warning(LogInspector, "The Inspector could not read the text back ({Error})",
+                         ErrorCodeName(read.Error()));
+        }
     }
 };
 
@@ -132,7 +135,7 @@ Result<InspectorValueCell> MakeTextCell(const InspectorValueArgs& args,
     edit.Value()->handle = args.handle;
     edit.Value()->kind = kind;
     edit.Value()->allocator = &args.allocator;
-    if (auto read = edit.Value()->ReadShown(args); !read) {
+    if (auto read = edit.Value()->ReadShown(); !read) {
         return Result<InspectorValueCell>::Failure(read.Error());
     }
 
@@ -162,7 +165,9 @@ Result<InspectorValueCell> MakeTextCell(const InspectorValueArgs& args,
     box.Value()->Editor().SetOnTextCommitted(
         Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
             [state](StringView text, ui::TextCommitReason reason) noexcept {
-                state->Committed(text, reason);
+                // 값을 쓰는 사이에 칸이 다시 지어져 이 람다가 사라질 수 있다.
+                const SharedPtr<TextBoxEdit> kept = state;
+                kept->Committed(text, reason);
             }));
     // 다시 보이기는 같은 상태를 쓴다(shown이 새 값 글자가 된다 — 초점을 잃을 때 비교 기준).
     const auto sync = [state](ui::Element& element, const InspectorValueArgs& next) noexcept {
@@ -171,7 +176,8 @@ Result<InspectorValueCell> MakeTextCell(const InspectorValueArgs& args,
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        if (auto read = state->ReadShown(next); !read) {
+        state->handle = next.handle;
+        if (auto read = state->ReadShown(); !read) {
             return read;
         }
 

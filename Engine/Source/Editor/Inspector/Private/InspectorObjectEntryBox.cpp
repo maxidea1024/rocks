@@ -20,11 +20,15 @@ public:
     EntryObjectValue(Allocator& allocator, const InspectorAssetContext& context,
                      InspectorObjectEntryArgs&& args) noexcept
         : InspectorEntryAssetValue(allocator, context, args.allowedType, args.allowClear,
-                                   Move(args.enabled), Move(args.accepts)),
+                                   Move(args.enabled), Move(args.accepts), Move(args.status)),
           current_(Move(args.current)), onChanged_(Move(args.onChanged)) {
     }
 
     Current Read() const noexcept override {
+        if (const InspectorEntryStatus status = Status(); status != InspectorEntryStatus::Value) {
+            return ReadStatus(status);
+        }
+
         Current current{.same = true};
         const ObjectHandle object = current_.Execute();
         if (object.IsNull()) {
@@ -73,7 +77,7 @@ public:
             return;
         }
 
-        if (object == current_.Execute()) {
+        if (Status() == InspectorEntryStatus::Value && object == current_.Execute()) {
             return;
         }
 
