@@ -45,14 +45,6 @@ TEST(EditorAnimation_BlendDetailsEditAxis) {
     const SharedPtr<ui::Element> divisions =
         bench.Cell(bench.Row("Axis Settings", "gridDivisions"));
     REQUIRE(max && divisions && Number(max.Get()) == Optional<double>(600.0));
-    // 눈금의 간격을 지킨다.
-    REQUIRE(Enter(max.Get(), 1200.0));
-    CHECK(bench.assets.edits.Axes()[0].max == 1200.0f);
-    CHECK(Number(divisions.Get()) == Optional<double>(12.0));
-    REQUIRE(Enter(divisions.Get(), 0.0));
-    CHECK(bench.assets.edits.Axes()[0].gridDivisions == 12 && bench.assets.failures == 1);
-    CHECK(Number(divisions.Get()) == Optional<double>(12.0));
-
     // 눈금에 붙이면 표본도 붙는다.
     REQUIRE(bench.ChangeBlend([](AnimationBlend& blend) noexcept {
         blend.samples[1].position.x = 330.0f;
@@ -61,6 +53,14 @@ TEST(EditorAnimation_BlendDetailsEditAxis) {
     const SharedPtr<ui::Element> snap = bench.Cell(bench.Row("Axis Settings", "snapToGrid"));
     REQUIRE(snap && Press(Part<ui::CheckBox>(snap)));
     CHECK(bench.assets.edits.Axes()[0].snapToGrid && Near(bench.At(1).position.x, 300.0));
+
+    // 붙이는 동안에는 눈금의 간격을 지킨다.
+    REQUIRE(Enter(max.Get(), 1200.0));
+    CHECK(bench.assets.edits.Axes()[0].max == 1200.0f);
+    CHECK(Number(divisions.Get()) == Optional<double>(12.0));
+    REQUIRE(Enter(divisions.Get(), 0.0));
+    CHECK(bench.assets.edits.Axes()[0].gridDivisions == 12 && bench.assets.failures == 1);
+    CHECK(Number(divisions.Get()) == Optional<double>(12.0));
 
     bench.Frame();
     const uint64 snapRow = bench.Row("Axis Settings", "snapToGrid");

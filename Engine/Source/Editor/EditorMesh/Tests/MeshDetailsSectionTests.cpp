@@ -711,7 +711,7 @@ TEST(MeshDetailsSections_TooManySections) {
     REQUIRE(details.Source().Describe(note, item));
     auto whole = details.Source().MakeWholeRowElement(item, scene.allocator);
     REQUIRE(whole);
-    CHECK(FindText(whole.Value().Get(), "Too many sections to show (1536)") != nullptr);
+    CHECK(FindText(whole.Value().Get(), "Too many sections to show (1,536)") != nullptr);
 
     REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
     CHECK(details.SectionKey(1, 1) != 0u);

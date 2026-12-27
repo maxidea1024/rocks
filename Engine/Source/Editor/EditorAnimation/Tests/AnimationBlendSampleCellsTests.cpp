@@ -171,6 +171,8 @@ TEST(EditorAnimation_BlendSampleCellsInTheMenu) {
     // 축, 배율, 프레임의 차례다.
     REQUIRE(Enter(menu, 2.0, 1));
     CHECK(bench.At(1).rateScale == 2.0f && bench.View().Menu()->IsOpen());
+    // 속도는 배율만큼 빨라진다. 배율을 되돌려 잰 값을 400으로 둔다.
+    REQUIRE(Enter(menu, 1.0, 1));
     REQUIRE(Enter(menu, 350.0, 0));
     CHECK(bench.At(1).position.x == 350.0f && bench.View().Menu()->IsOpen());
 

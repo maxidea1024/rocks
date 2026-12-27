@@ -6,6 +6,9 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <Animation/Skeleton.generated.h>
+#include <AnimationTools/AnimationTypeHooks.h>
+#include <AssetRuntime/AssetTypeHooks.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
@@ -44,9 +47,10 @@ inline bool ShowsAs(const Text& text, StringView expected) noexcept {
 // 30프레임 1초다. 모두 저장돼 있고 실행 취소 기록은 비어 있다.
 struct EditsBench {
     EditsBench() noexcept
-        : assets(env, "blend-edits", "blend-edits-engine"), documents(env.allocator),
-          edits(env.allocator) {
+        : assets(env, "blend-edits", "blend-edits-engine"), hooks(env.allocator),
+          documents(env.allocator), edits(env.allocator) {
         ready = env.Ready() && RegisterAnimationTypes(env.modules).IsOk() &&
+                RegisterAnimationTypeHooks(nullptr, assets.hooks, hooks) &&
                 assets.Prepare(env, nullptr) && assets.Open(env) && MakeAssets() && StartEdits();
     }
 
@@ -197,6 +201,8 @@ struct EditsBench {
 
     AssetEnv env;
     SessionScene assets;
+    // 클립을 저장할 때 색인의 태그를 쓴다.
+    Array<AssetTypeHookRegistration> hooks;
     EditDocuments documents;
     UniquePtr<AssetEditing> editing;
     AssetDocument* document = nullptr;

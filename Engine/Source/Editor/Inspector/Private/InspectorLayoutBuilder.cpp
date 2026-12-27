@@ -548,7 +548,7 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
         return reserved;
     }
 
-    if (auto reserved = customs_.TryReserve(customs_.Size() + 1); !reserved) {
+    if (auto reserved = customs_.TryEnsureCapacity(customs_.Size() + 1); !reserved) {
         return reserved;
     }
 
@@ -661,7 +661,7 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         }
     }
 
-    if (auto reserved = customs_.TryReserve(customs_.Size() + made.Size()); !reserved) {
+    if (auto reserved = customs_.TryEnsureCapacity(customs_.Size() + made.Size()); !reserved) {
         return reserved;
     }
 

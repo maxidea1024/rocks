@@ -78,6 +78,11 @@ inline bool Press(ui::Button* button) noexcept {
            button->PerformAccessibleAction(ui::AccessibleAction::Invoke, {});
 }
 
+inline bool Press(ui::CheckBox* box) noexcept {
+    return box != nullptr && box->IsEnabled() &&
+           box->PerformAccessibleAction(ui::AccessibleAction::Toggle, {});
+}
+
 // Enter로 확정한 것과 같다.
 inline bool Enter(ui::Element* root, double value, uint32 number = 0) noexcept {
     ui::NumericEntryBox* const box = Part<ui::NumericEntryBox>(root, number);

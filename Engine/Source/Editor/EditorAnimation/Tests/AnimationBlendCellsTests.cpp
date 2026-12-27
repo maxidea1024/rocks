@@ -94,6 +94,20 @@ TEST(EditorAnimation_BlendCellsNumberFollowsTheValue) {
     CHECK(!Part<ui::NumericEntryBox>(cell)->IsEnabled());
 }
 
+// 범위를 주지 않은 칸은 화살표로 바꿔도 숫자 칸의 처음 범위(0–100)로 잘리지 않는다.
+TEST(EditorAnimation_BlendCellsNumberHasNoRange) {
+    CellsBench bench;
+    bench.number = 600.0;
+    REQUIRE(bench.MakeNumber() && bench.Type(""));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Up)));
+    CHECK(bench.number == Optional<double>(601.0));
+    bench.number = -180.0;
+    bench.cells.Refresh();
+    REQUIRE(bench.Type(""));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Down)));
+    CHECK(bench.number == Optional<double>(-181.0));
+}
+
 TEST(EditorAnimation_BlendCellsNumberKeepsTypedText) {
     CellsBench bench;
     REQUIRE(bench.MakeNumber() && bench.Type("7"));

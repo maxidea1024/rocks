@@ -333,6 +333,11 @@ AnimationBlendCells::MakeNumber(Allocator& allocator, const InspectorRowUi& ui,
         ready = entry.SetFractionalDigits(0, cell.isInteger ? 0 : NumberDigits);
     }
 
+    // 숫자 칸의 처음 범위는 0–100이다. 범위가 없는 값을 끌거나 화살표로 바꿀 때 잘리지 않게 없앤다.
+    if (ready && !cell.slider.IsBound()) {
+        ready = entry.SetSliderRange({}, {});
+    }
+
     if (ready && cell.toolTip.IsBound()) {
         ready = SetToolTip(entry, allocator, ui, Move(cell.toolTip));
     }
