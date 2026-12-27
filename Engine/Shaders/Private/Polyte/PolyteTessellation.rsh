@@ -22,6 +22,13 @@ uint3 UnpackPolytePatchPlace(uint place) {
     return uint3(x, y, PolytePatchUnit - x - y);
 }
 
+// 완성 patch의 마지막 word에 든 factor 셋이다. 아래 PolytePatchRowBits bit는 줄 번호다.
+uint3 UnpackPolytePatchFactors(uint code) {
+    return uint3(code >> PolytePatchRowBits, code >> (PolytePatchRowBits + PolytePatchFactorBits),
+                 code >> (PolytePatchRowBits + PolytePatchFactorBits * 2u)) &
+           PolytePatchFactorMask;
+}
+
 // 바탕 삼각형 전체인 patch다.
 uint3 PolyteWholePatch() {
     return uint3(PackPolytePatchPlace(PolytePatchUnit, 0u), PackPolytePatchPlace(0u, PolytePatchUnit),

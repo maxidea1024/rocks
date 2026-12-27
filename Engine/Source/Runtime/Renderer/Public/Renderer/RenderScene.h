@@ -312,6 +312,11 @@ public:
         return rows_[row].worldOffsetExtent;
     }
 
+    // bounds에 더한 길이(cm)다: WPO의 최대 변위와 Polyte가 표면을 미는 가장 긴 거리의 합이다.
+    float BoundsPad(uint32 row) const noexcept {
+        return rows_[row].boundsPad;
+    }
+
     // 인스턴스가 WPO를 평가하는가다(RenderInstanceDesc::evaluateWorldPositionOffset).
     bool EvaluatesWorldOffset(uint32 row) const noexcept {
         return evaluateWorldOffset_[row];
@@ -610,6 +615,9 @@ private:
         // 켜진 WPO 머티리얼이 있는가와 그 최대 변위(cm, 0이면 제한 없음 — 53.5절)다.
         bool worldOffsetActive = false;
         float worldOffsetExtent = 0.0f;
+        // 변위 머티리얼이 표면을 미는 가장 긴 거리(인스턴스 배율 1의 cm)와, bounds에 더한 길이다.
+        float displacementReach = 0.0f;
+        float boundsPad = 0.0f;
         // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
         bool pixelAnimation = false;
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).

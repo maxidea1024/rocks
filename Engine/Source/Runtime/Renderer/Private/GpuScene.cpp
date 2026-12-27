@@ -159,7 +159,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     const uint32 sectionStart =
         polyteRow != NoPolyteMesh && sections != nullptr ? sections->StartOf(sceneRow) : 0u;
     out[GpuSceneWorldOffsetFloat4] = {
-        scene.WorldOffsetExtent(sceneRow),
+        scene.BoundsPad(sceneRow),
         static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)),
         // 없으면(NoPolyteMesh) 더해서 0이 된다.
         static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};

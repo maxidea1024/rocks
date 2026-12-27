@@ -27,7 +27,8 @@ namespace rocks::render {
 struct RenderMesh {
     explicit RenderMesh(Allocator& allocator) noexcept
         : streams(allocator), sections(allocator), clusters(allocator), firstClusters(allocator),
-          clusterGroups(allocator), firstClusterGroups(allocator), clothSections(allocator) {
+          clusterGroups(allocator), firstClusterGroups(allocator), clothSections(allocator),
+          polyteUvDensities(allocator) {
     }
 
     Array<RenderVertexStreamDesc> streams;
@@ -54,6 +55,9 @@ struct RenderMesh {
     Array<RenderMeshClothSection> clothSections;
     // PolytePageStreaming의 행이다(없으면 NoPolyteMesh).
     uint32 polyteRow = NoPolyteMesh;
+    // 섹션마다 UV 밀도 넷을 half로 담은 uint 둘이다(Shared/PolyteVisibilityLayout.h의 배치). 메시에
+    // Polyte가 없거나 밀도를 모르면 비어 있다.
+    Array<uint32> polyteUvDensities;
 };
 
 // 메시의 section번 구획이 천이면 그 천 자료이고, 아니면 null이다(38.5e절 RS12e).

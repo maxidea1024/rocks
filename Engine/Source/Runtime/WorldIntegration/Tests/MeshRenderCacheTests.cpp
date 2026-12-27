@@ -17,6 +17,7 @@
 #include <Object/ObjectRegistry.h>
 #include <RenderBase/RenderLane.h>
 #include <TestSupport/Test.h>
+#include <Mesh/Common/MeshUvDensity.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -174,6 +175,11 @@ struct MeshRig {
             polyte.rootPageCount = 4;
         }
 
+        if (!polyte.uvDensities.TryResize(MeshUvDensityChannels)) {
+            return false;
+        }
+
+        polyte.uvDensities[0] = 32.0f;
         return polyte.pages.TryPushBack(root).IsOk() && polyte.pages.TryPushBack(page).IsOk() &&
                polyte.pages.TryPushBack(page).IsOk();
     }
@@ -863,6 +869,8 @@ TEST(WorldIntegration_MeshRenderCachePolyte) {
     CHECK(polyte->positionPrecision == -2 && polyte->normalBits == 9 &&
           polyte->texCoordChannels == 1 && polyte->sectionCount == 1 && !polyte->colors);
     REQUIRE(polyte->pageBytes.Size() == 3);
+    REQUIRE(polyte->uvDensities.Size() == MeshUvDensityChannels);
+    CHECK(polyte->uvDensities[0] == 32.0f && polyte->uvDensities[1] == 0.0f);
     CHECK(polyte->pageBytes[0] == CoarseFieldBytes && polyte->pageBytes[2] == FineFieldBytes);
     REQUIRE(polyte->tables.Size() == LodBytes && polyte->rootPages.Size() == CoarseFieldBytes);
     CHECK(platform::MemoryEquals(polyte->tables.Data(), rig.lodBytes.Data(), LodBytes));

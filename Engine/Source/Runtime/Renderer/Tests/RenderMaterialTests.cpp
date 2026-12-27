@@ -766,6 +766,43 @@ TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
     CHECK(bench.scene.DirtyRows().Size() == 2);
 }
 
+// 변위 머티리얼을 쓰는 행의 bounds는 미는 가장 긴 거리에 인스턴스의 가장 큰 배율을 곱한 만큼
+// 커진다. WPO처럼 velocity나 occlusion을 바꾸지는 않는다. 값이 바뀌면 bounds와 그림자가 따라간다.
+TEST(RenderMaterial_DisplacementGrowsTheBounds) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions options;
+    options.usesDisplacement = true;
+    options.displacement.magnitude = 8.0f;
+    options.displacement.center = 0.25f;
+    renderer_test::TestMaterial displacing(bench.allocator, options);
+    renderer_test::TestMaterial plain(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), displacing));
+    REQUIRE(bench.AddMaterial(Material(1), plain));
+    const RenderMaterialId mixed[] = {Material(1), Material(0)};
+    render::RenderInstanceDesc scaled = InstanceWith(mixed);
+    scaled.localToWorld = Mat4d::Scale(Vec3d(1.0, 3.0, 2.0));
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(mixed)}, {Instance(1), scaled}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.BoundsPad(0) == 6.0f);
+    CHECK(bench.scene.WorldBounds(0).boxExtent == Vec3d(56.0, 56.0, 56.0));
+    CHECK(math::Abs(bench.scene.BoundsPad(1) - 18.0f) < 1e-4f);
+    CHECK(bench.scene.WorldOffsetExtent(0) == 0.0f && !bench.scene.WorldOffsetActive(0));
+    CHECK(!render::HasInstanceVelocity(bench.scene, 0) && !bench.scene.OcclusionExempt(0));
+
+    const uint64 shadow = bench.materials.Find(Material(0))->shadowRevision;
+    const uint64 structure = bench.materials.Find(Material(0))->structureRevision;
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.displacement.magnitude = 8.0f;
+    update.displacement.center = 1.0f;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(bench.materials.Find(Material(0))->shadowRevision != shadow);
+    CHECK(bench.materials.Find(Material(0))->structureRevision == structure);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.scene.BoundsPad(0) == 8.0f && bench.scene.DirtyRows().Size() == 2);
+}
+
 // 투명 section(28.3절 RS5b)은 Translucent 항목 하나다(depth·velocity·base·그림자 없음). 투명 묶음은
 // (행, section)마다 인스턴스 하나로 카메라에서 먼 것부터, 같은 거리면 행·section 순이다.
 TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {

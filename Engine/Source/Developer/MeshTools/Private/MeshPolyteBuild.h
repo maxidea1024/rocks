@@ -31,12 +31,14 @@ enum class PolyteCookIssue : uint8 {
 
 struct MeshPolyteBuild {
     explicit MeshPolyteBuild(Allocator& allocator) noexcept
-        : encoded(allocator), fallback(allocator) {
+        : encoded(allocator), uvDensities(allocator), fallback(allocator) {
     }
 
     PolyteCookIssue issue = PolyteCookIssue::None;
     // issue가 None일 때만 채운다.
     PolyteEncodedMesh encoded;
+    // 섹션마다 UV 채널 MeshUvDensityChannels개의 밀도다(MeshPolyte::uvDensities).
+    Array<float> uvDensities;
     // 가장 자세한 단계의 삼각형 수와 가장 거친 단계의 cluster 수다.
     uint32 leafTriangles = 0;
     uint32 rootClusters = 0;

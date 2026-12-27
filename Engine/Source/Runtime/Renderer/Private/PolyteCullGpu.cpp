@@ -222,6 +222,9 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
     lists_.capacity.clusters = math::Clamp(capacity_.clusters, 1u, deviceLimit);
     lists_.capacity.visible = math::Clamp(capacity_.visible, 1u, deviceLimit);
     lists_.capacity.material = math::Clamp(capacity_.material, 1u, deviceLimit);
+    // 변위의 버퍼 하나에 함께 드는 둘은 PolyteTessellateGpu가 장치 크기에 맞춘다.
+    lists_.capacity.patches = math::Max(capacity_.patches, 1u);
+    lists_.capacity.microTriangles = math::Max(capacity_.microTriangles, 1u);
     lists_.candidateCount = static_cast<uint32>(inputs.candidates.Size());
     struct Request {
         GraphBuffer* target;
@@ -455,17 +458,20 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters,
         overflowReported_ = true;
         Log::Warning(LogRenderer,
                      "Polyte culling lists are full: {Nodes} nodes, {Clusters} candidate clusters, "
-                     "{Visible} visible clusters and {Material} material clusters are needed, so "
-                     "some clusters are not drawn. Raise render.polyte.max_nodes, "
-                     "render.polyte.max_candidate_clusters, render.polyte.max_visible_clusters or "
-                     "render.polyte.max_material_clusters",
-                     counters.nodes, counters.clusters, counters.visible,
-                     counters.materialClusters);
+                     "{Visible} visible clusters, {Material} material clusters, {Patches} patches "
+                     "and {Triangles} displaced triangles are needed, so some surfaces are not "
+                     "drawn. Raise render.polyte.max_nodes, render.polyte.max_candidate_clusters, "
+                     "render.polyte.max_visible_clusters, render.polyte.max_material_clusters, "
+                     "render.polyte.max_patches or render.polyte.max_micro_triangles",
+                     counters.nodes, counters.clusters, counters.visible, counters.materialClusters,
+                     counters.patches, counters.microTriangles);
     }
 
     overflows_ += counters.nodes > capacity_.nodes || counters.clusters > capacity_.clusters ||
                           counters.visible > capacity_.visible ||
-                          counters.materialClusters > capacity_.material
+                          counters.materialClusters > capacity_.material ||
+                          counters.patches > capacity_.patches ||
+                          counters.microTriangles > capacity_.microTriangles
                       ? 1u
                       : 0u;
     // 상한을 낮춘 설정은 다음 프레임부터 따른다.

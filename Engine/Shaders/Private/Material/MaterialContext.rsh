@@ -19,6 +19,11 @@
 #ifndef MATERIAL_ANALYTIC_DERIVATIVES
 #define MATERIAL_ANALYTIC_DERIVATIVES 0
 #endif
+// 1 when only EvaluateMaterialDisplacement does so: a vertex stage that has no hardware
+// neighbors calls it.
+#ifndef MATERIAL_DISPLACEMENT_DERIVATIVES
+#define MATERIAL_DISPLACEMENT_DERIVATIVES 0
+#endif
 
 // Supply flags (0 unless the pass defines them).
 #ifndef MATERIAL_SUPPLY_VIEW
@@ -191,7 +196,7 @@ struct MaterialVertexInputs {
 
 struct MaterialInputs {
     float4 interpolants[MATERIAL_MAX_INTERPOLANT_VECTORS];
-#if MATERIAL_ANALYTIC_DERIVATIVES
+#if MATERIAL_ANALYTIC_DERIVATIVES || MATERIAL_DISPLACEMENT_DERIVATIVES
     uint derivativeCorner;
 #endif
     float3 cameraVector;
@@ -270,7 +275,7 @@ struct MaterialInputs {
     float materialTextureDerivativeMultiply;
 };
 
-#if MATERIAL_ANALYTIC_DERIVATIVES
+#if MATERIAL_ANALYTIC_DERIVATIVES || MATERIAL_DISPLACEMENT_DERIVATIVES
 // Inputs of the same surface one pixel to the right and one pixel down.
 static MaterialInputs MaterialNeighborX;
 static MaterialInputs MaterialNeighborY;

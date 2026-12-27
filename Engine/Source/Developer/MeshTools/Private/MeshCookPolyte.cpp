@@ -4,6 +4,7 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
+#include <Mesh/Common/MeshUvDensity.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 #include <MeshTools/StaticMeshCook.h>
@@ -22,7 +23,7 @@ namespace mesh_cook_polyte {
 
 constexpr LogCategory LogPolyteCook{"MeshCookPolyte"};
 // 너겟 머리의 형식 버전이다(배치가 바뀌면 올린다).
-constexpr uint32 PolyteHeaderVersion = 3;
+constexpr uint32 PolyteHeaderVersion = 4;
 // 이보다 오래 걸린 빌드를 로그에 남긴다.
 constexpr uint64 PolyteSlowBuildNs = 1'000'000'000;
 // 가장 거친 단계의 cluster가 이보다 많으면 멀리서도 삼각형이 줄지 않는 메시다.
@@ -38,8 +39,8 @@ enum ValuePart : uint32 {
 constexpr usize PartsWithoutFallback = 3;
 constexpr usize PartsWithFallback = 4;
 
-// 수를 옮긴다. bulk 참조는 옮기지 않는다.
-void CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
+// 수와 섹션의 UV 밀도를 옮긴다. bulk 참조는 옮기지 않는다. 오류: 할당 실패.
+Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     to.positionPrecision = from.positionPrecision;
     to.normalBits = from.normalBits;
     to.tangentBits = from.tangentBits;
@@ -57,10 +58,12 @@ void CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     to.hierarchyDepth = from.hierarchyDepth;
     to.clusterCount = from.clusterCount;
     to.triangleCount = from.triangleCount;
+    to.uvDensities.Clear();
+    return to.uvDensities.TryAppend(from.uvDensities.View());
 }
 
-// 머리: 버전, 까닭, 루트 cluster 수, shape의 수들, page마다 byte 수, 대체 메시가 있는지와 그
-// 배치다.
+// 머리: 버전, 까닭, 루트 cluster 수, shape의 수들과 UV 밀도, page마다 byte 수, 대체 메시가
+// 있는지와 그 배치다.
 Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) noexcept {
     out.Clear();
     ByteWriter writer(out);
@@ -85,6 +88,10 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     writer.WriteU32LE(shape.hierarchyDepth);
     writer.WriteU32LE(shape.clusterCount);
     writer.WriteU32LE(shape.triangleCount);
+    for (const float density : shape.uvDensities) {
+        writer.WriteF32LE(density);
+    }
+
     writer.WriteU32LE(static_cast<uint32>(cooked.pageBytes.Size()));
     for (const uint32 bytes : cooked.pageBytes) {
         writer.WriteU32LE(bytes);
@@ -132,6 +139,19 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     shape.hierarchyDepth = reader.ReadU32LE();
     shape.clusterCount = reader.ReadU32LE();
     shape.triangleCount = reader.ReadU32LE();
+    const uint64 densities = uint64{shape.sectionCount} * MeshUvDensityChannels;
+    if (!valid || reader.Failed() || reader.Remaining() < densities * sizeof(float)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto reserved = shape.uvDensities.TryReserve(static_cast<usize>(densities)); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    for (uint64 index = 0; index < densities; ++index) {
+        (void)shape.uvDensities.TryPushBack(reader.ReadF32LE());
+    }
+
     const uint32 pages = reader.ReadU32LE();
     if (!valid || reader.Failed() || pages > PolyteMaxPages ||
         (pages != 0) != (out.issue == PolyteCookIssue::None) ||
@@ -214,7 +234,10 @@ bool ValidPages(const CookedPolyte& cooked, const PolyteTablesView& tables) noex
 // 로드 검증을 그대로 쓰도록 bulk 참조를 임시로 채운 shape를 보고 표와 page를 연다.
 Result<bool> ValidShape(const CookedPolyte& cooked, const PolyteCookQuery& query) noexcept {
     MeshPolyte shape(cooked.pageBytes.GetAllocator());
-    CopyShape(cooked.shape, shape);
+    if (auto copied = CopyShape(cooked.shape, shape); !copied) {
+        return Result<bool>::Failure(copied.Error());
+    }
+
     if (auto reserved = shape.pages.TryReserve(cooked.pageBytes.Size()); !reserved) {
         return Result<bool>::Failure(reserved.Error());
     }
@@ -453,6 +476,7 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     shape.hierarchyDepth = encoded.hierarchyDepth;
     shape.clusterCount = encoded.clusterCount;
     shape.triangleCount = built.leafTriangles;
+    shape.uvDensities = Move(built.uvDensities);
     out.rootClusters = built.rootClusters;
     if (auto appended = AppendPolyteTables(encoded, out.tables); !appended) {
         return appended;
@@ -544,7 +568,10 @@ Result<void> StoreMeshPolyte(const CookedPolyte& cooked, CookChainedBulkSource& 
     }
 
     const MeshPolyte& shape = cooked.shape;
-    mesh_cook_polyte::CopyShape(shape, out);
+    if (auto copied = mesh_cook_polyte::CopyShape(shape, out); !copied) {
+        return copied;
+    }
+
     auto tables = bulk.Add(AsBytes(cooked.tables.View()), PackageBulkPlacement::Package);
     if (!tables) {
         return Result<void>::Failure(tables.Error());

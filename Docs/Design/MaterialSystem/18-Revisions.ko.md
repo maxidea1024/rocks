@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 185 | 2026-12-28 | 7.9절: 변위 함수만 차분 기울기로 여는 `MATERIAL_DISPLACEMENT_DERIVATIVES`(Polyte PY12c). 아직 배포하지 않은 번역 너겟 0x11 안의 변경이라 번호는 그대로다 |
 | 184 | 2026-12-27 | `Displacement` 핀을 번역한다(Polyte 9장, PY12a). 진입점 `Displacement`, tessellation이 켜졌고 값이 이어진 Surface 영역의 Opaque·Masked에만 나오는 정의 `MATERIAL_USES_DISPLACEMENT`와 함수 `EvaluateMaterialDisplacement`, 셰이더 특성 `usesDisplacement`(판 22). 인스턴스 사슬에서 크기·중립 높이·감쇠를 푸는 `ResolveMaterialDisplacement`. `traits.displacement`는 더는 선행 요구가 아니다. 다른 재질의 생성 원문은 바뀌지 않는다 |
 | 183 | 2026-12-26 | 6.14절 11항 추가: `.vdb` 원본에서 화면 픽셀까지 보는 SVT 장면 자체 시험(MS12d) 설계. 181·182는 렌더 브랜치의 specular profile과 색 투과 몫 |
 | 180 | 2026-12-26 | 6.9절 "입자 공급 함수": 공급 헤더를 렌더러의 것 하나로 합치고 컴파일 시험을 렌더러의 실제 pass와 정점 입력 넷으로 옮김(Renderer FU13 후속). 16절 MRD20 반영. 원본 필드 `MaterialTraitsDesc::usesDistortion` 삭제(개정 172의 후속 — 파생 값 `MaterialShaderTraits::usesDistortion`은 그대로). 5.6.1절 "오류 모으기": 한 핀의 오류가 다른 핀의 오류를 가리지 않는다. 178·179는 Renderer와 Terrain 몫 |

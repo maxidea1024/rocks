@@ -4,7 +4,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/PolyteDisplacement.h>
+#include <Renderer/PolyteTessellateGpu.h>
 #include <Renderer/PolyteTessellationReference.h>
+#include <Shared/PolyteShadingLayout.h>
 #include <Shared/PolyteTessellationLayout.h>
 #include <TestSupport/Test.h>
 
@@ -490,4 +492,36 @@ TEST(Renderer_PolyteDisplacedPlaceInverts) {
 
     CHECK(worstWeight < 1.0e-3);
     CHECK(worstOffset < 1.0e-2);
+}
+
+// 나눈 결과의 버퍼는 머리, 줄 상태, cluster, 나눌 patch, 다 나눈 patch, 작은 삼각형의 차례이고
+// 서로 겹치지 않는다. 장치의 상한을 넘으면 patch와 삼각형의 용량을 절반씩 줄인다.
+TEST(PolyteTessellation_PlacesTheLists) {
+    constexpr uint32 Rows = 5;
+    constexpr uint32 Clusters = 32;
+    constexpr uint32 PatchWords =
+        polyte_layout::PolytePendingPatchWords + polyte_layout::PolytePatchWords;
+    constexpr uint32 First =
+        polyte_layout::PolyteTessellationHeaderWords + Rows * polyte_layout::PolyteBinStateWords;
+    constexpr uint64 Whole = First + Clusters + 64ull * PatchWords + 1024;
+    const auto whole = PlacePolyteTessellation(Rows, Clusters, 64, 1024, Whole);
+    REQUIRE(whole);
+    const PolyteTessellationPlaces& places = whole.Value();
+    CHECK(places.clusters == First && places.pending == First + Clusters);
+    CHECK(places.patches == places.pending + 64 * polyte_layout::PolytePendingPatchWords);
+    CHECK(places.microTriangles == places.patches + 64 * polyte_layout::PolytePatchWords);
+    CHECK(places.end == Whole && places.patchCapacity == 64 && places.microCapacity == 1024);
+
+    const auto halved = PlacePolyteTessellation(Rows, Clusters, 64, 1024, Whole - 1);
+    REQUIRE(halved);
+    CHECK(halved.Value().patchCapacity == 32 && halved.Value().microCapacity == 512);
+    CHECK(halved.Value().end == First + Clusters + 32 * PatchWords + 512);
+
+    // 하나씩은 있어야 한다. 용량 0은 하나로 본다.
+    constexpr uint64 Least = First + Clusters + PatchWords + 1;
+    const auto least = PlacePolyteTessellation(Rows, Clusters, 0, 0, Least);
+    REQUIRE(least);
+    CHECK(least.Value().patchCapacity == 1 && least.Value().microCapacity == 1);
+    const auto none = PlacePolyteTessellation(Rows, Clusters, 64, 1024, Least - 1);
+    CHECK(!none && none.Error() == ErrorCode::CapacityExceeded);
 }

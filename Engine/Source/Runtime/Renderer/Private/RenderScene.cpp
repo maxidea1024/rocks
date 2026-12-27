@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <Renderer/BasePassDrawState.h>
 #include <Renderer/MaterialVertexLayout.h>
+#include <Renderer/PolyteDisplacement.h>
 #include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RendererLog.h>
@@ -1136,7 +1137,17 @@ void RenderScene::UpdateWorldState(uint32 row) noexcept {
 }
 
 void RenderScene::UpdatePaddedBounds(uint32 row) noexcept {
-    const double pad = rows_[row].worldOffsetExtent;
+    RowSections& sections = rows_[row];
+    // 변위의 길이는 인스턴스에서 가장 크게 늘어난 축을 따라 커진다(PolyteLargestScale).
+    double scaleSquared = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+        scaleSquared =
+            math::Max(scaleSquared, localToWorld_[row].GetScaledAxis(axis).LengthSquared());
+    }
+
+    sections.boundsPad = sections.worldOffsetExtent +
+                         static_cast<float>(sections.displacementReach * math::Sqrt(scaleSquared));
+    const double pad = sections.boundsPad;
     BoxSphereBounds<double>& bounds = worldBounds_[row];
     bounds = meshBounds_[row];
     if (pad > 0.0) {
@@ -1313,6 +1324,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     bool polyteSupported = sections.materials.Size() != 0;
     bool maskedSection = false;
     float worldOffsetExtent = 0.0f;
+    float displacementReach = 0.0f;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
     const graphics::CullMode objectCull =
@@ -1416,6 +1428,11 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                             (material->traits.usesWpo &&
                              (evaluateWorldOffset_[row] || material->traits.alwaysEvaluatesWpo));
         worldOffsetExtent = math::Max(worldOffsetExtent, material->maxWorldPositionOffset);
+        // 대체 메시로 그릴 때는 밀지 않지만, 무엇으로 그릴지는 view마다 정한다.
+        if (material->traits.usesDisplacement) {
+            displacementReach = math::Max(
+                displacementReach, PolyteDisplacementRangeOf(material->displacement).Reach());
+        }
 
         opaqueSection = opaqueSection || !TranslucentPassNeeded(material->traits);
         const bool ownPass =
@@ -1538,12 +1555,14 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                                    : maskedSection  ? PolyteMaterials::Masked
                                                     : PolyteMaterials::Opaque;
     const bool changed = extent != sections.worldOffsetExtent ||
+                         displacementReach != sections.displacementReach ||
                          worldOffsetActive != sections.worldOffsetActive ||
                          distanceField != sections.distanceField || polyte != sections.polyte;
     sections.polyte = polyte;
     sections.distanceField = distanceField;
     sections.worldOffsetActive = worldOffsetActive;
     sections.worldOffsetExtent = extent;
+    sections.displacementReach = displacementReach;
     if (changed) {
         UpdatePaddedBounds(row);
     }

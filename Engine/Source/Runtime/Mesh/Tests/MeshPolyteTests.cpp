@@ -1,5 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
+#include <Mesh/Common/MeshUvDensity.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 
 // 메시 Polyte 데이터의 로드 검증 시험이다(Docs/Design/Polyte 3.1절).
@@ -39,7 +41,7 @@ bool MakePolyte(MeshPolyte& polyte) noexcept {
     }
 
     polyte.tables = Bulk(polyte.TableCounts().Words() * sizeof(uint32));
-    return true;
+    return polyte.uvDensities.TryResize(Sections * MeshUvDensityChannels).IsOk();
 }
 
 } // namespace
@@ -65,6 +67,13 @@ TEST(MeshPolyte_ValidationViolations) {
         // 표의 크기가 수와 다르다.
         {[](MeshPolyte& polyte) noexcept { polyte.partCount = 4; }, MeshNoIndex},
         {[](MeshPolyte& polyte) noexcept { polyte.tables = BulkDataRef{}; }, MeshNoIndex},
+        // UV 밀도는 섹션마다 넷이고 음수가 아닌 유한한 값이다.
+        {[](MeshPolyte& polyte) noexcept { (void)polyte.uvDensities.TryPopBack(); }, MeshNoIndex},
+        {[](MeshPolyte& polyte) noexcept { polyte.uvDensities[1] = -1.0f; }, MeshNoIndex},
+        {[](MeshPolyte& polyte) noexcept {
+             polyte.uvDensities[2] = platform::PlatformMath::QuietNaN<float>();
+         },
+         MeshNoIndex},
         // 정적 메시에는 본이 없다.
         {[](MeshPolyte& polyte) noexcept { polyte.boneCount = 1; }, MeshNoIndex},
         {[](MeshPolyte& polyte) noexcept {
@@ -94,6 +103,7 @@ TEST(MeshPolyte_ValidationViolations) {
     REQUIRE(MakePolyte(polyte));
     polyte.Reset();
     CHECK(!polyte.IsPresent() && polyte.tables.IsEmpty() && polyte.clusterCount == 0);
+    CHECK(polyte.uvDensities.IsEmpty());
 }
 
 // 스킨 메시는 LOD 0 boneMap의 크기와 본 수가 같고 노드의 본 목록이 표에 든다.

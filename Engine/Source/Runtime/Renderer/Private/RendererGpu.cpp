@@ -10818,6 +10818,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
         PolyteViewInputs polyteInputs;
         PolyteViewOutput polyteDrawn;
+        // AddPost까지 살아 있어야 한다.
+        Array<PolyteDisplacedColumn> polyteDisplaced(*allocator_);
         PolyteMaterialRasterInputs polyteMaterialRaster;
         // AddMain과 AddPost가 고정 기능 래스터 뒤에 부른다.
         auto addPolyteMaterialRaster =
@@ -10854,6 +10856,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (NeedsPolyteMaterialRaster(device, view.polyte.bins.View())) {
                 polyteInputs.materialRaster = PolyteMaterialRasterHook::Of(addPolyteMaterialRaster);
                 polyteInputs.binLimit = PolyteBinLimitOf(view.polyte.bins.View());
+                for (const PolyteShadingBin& bin : view.polyte.bins) {
+                    if (auto pushed = AppendPolyteDisplacedColumn(bin.key.material, bin.number,
+                                                                  polyteDisplaced);
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+
+                polyteInputs.displaced = polyteDisplaced.View();
             }
 
             auto drawn =
@@ -11163,8 +11174,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             // 실패해도 앞 단계에서 그린 것은 남는다.
-            if (auto added = polyteViews_.AddPost(sceneFrame, polyteInputs, polyteDrawn,
-                                                  currentView.Value());
+            if (auto added = polyteViews_.AddPost(sceneFrame, renderer_->Polyte().Settings(),
+                                                  polyteInputs, polyteDrawn, currentView.Value());
                 !added) {
                 renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
             }

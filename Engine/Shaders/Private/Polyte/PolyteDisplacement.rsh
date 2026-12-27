@@ -31,6 +31,12 @@ float PolyteDisplacementLength(PolyteDisplacementRow displacement, float height,
     return faded + (whole - faded) * fade;
 }
 
+// 인스턴스 행렬(행 벡터 4×3의 열 셋)이 가장 크게 늘이는 축의 배율이다. 변위의 거리들은 배율 1의 값이라 이것을 곱해 쓴다.
+float PolyteLargestScale(float3 column0, float3 column1, float3 column2) {
+    const float3 squares = column0 * column0 + column1 * column1 + column2 * column2;
+    return sqrt(max(squares.x, max(squares.y, squares.z)));
+}
+
 struct PolyteDisplacedPlace {
     // 바탕 삼각형의 무게(합 1)와 민 길이다.
     float3 weights;

@@ -48,6 +48,7 @@
 #include <Renderer/PolyteListGpu.h>
 #include <Renderer/PolyteListRows.h>
 #include <Renderer/PolyteStatistics.h>
+#include <Renderer/PolyteTessellateGpu.h>
 #include <Renderer/PolyteViewGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
@@ -3272,6 +3273,11 @@ private:
     // view의 bin 가운데 머티리얼 래스터가 필요한 것이 있는가다. 머티리얼을 준비한다.
     bool NeedsPolyteMaterialRaster(graphics::Device& device,
                                    Span<const PolyteShadingBin> bins) noexcept;
+    // Polyte로 그릴 때 표면을 미는 머티리얼인가다(Docs/Design/Polyte 9장).
+    bool IsPolyteDisplaced(RenderMaterialId id) const noexcept;
+    // 표면을 미는 머티리얼이면 column이 쓰는 변위 값을 out에 더한다. 오류: 할당 실패.
+    Result<void> AppendPolyteDisplacedColumn(RenderMaterialId id, uint32 column,
+                                             Array<PolyteDisplacedColumn>& out) const noexcept;
     // 고정 기능 래스터 바로 뒤에 부른다(PolyteMaterialRasterHook). accesses에는 부르는 쪽이
     // parameters가 읽는 자원을 미리 선언한다. 오류: 할당·그래프 기록 실패.
     Result<void> AddPolyteMaterialRaster(const SceneGpuFrame& frame,
@@ -3294,7 +3300,8 @@ private:
 
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
     struct PolyteListPlan {
-        explicit PolyteListPlan(Allocator& allocator) noexcept : binColumns(allocator) {
+        explicit PolyteListPlan(Allocator& allocator) noexcept
+            : binColumns(allocator), displaced(allocator) {
         }
 
         bool IsEmpty() const noexcept {
@@ -3306,6 +3313,8 @@ private:
         // 셰이딩 bin 번호마다의 칸(0은 고정 기능)과 view 하나의 칸 수다.
         Array<uint32> binColumns;
         uint32 columns = 1;
+        // 변위 머티리얼의 칸들이다(PolyteListInputs::displaced).
+        Array<PolyteDisplacedColumn> displaced;
     };
 
     // 그림자 묶음 하나의 목록이다(5.8.2절).

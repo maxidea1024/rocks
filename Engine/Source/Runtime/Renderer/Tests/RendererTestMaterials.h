@@ -34,6 +34,9 @@ struct TestMaterialOptions {
     bool usesOpacityMask = false;
     bool usesWpo = false;
     bool usesPdo = false;
+    // Polyte의 변위 머티리얼이다(Polyte 9장).
+    bool usesDisplacement = false;
+    render::RenderMaterialDisplacement displacement;
     // 굴절을 쓴다(투명 블렌드일 때 Distortion 항목).
     bool usesDistortion = false;
     // 인스턴스의 WPO 끄기를 무시한다(53.5절 FU5).
@@ -103,6 +106,8 @@ struct TestMaterial {
         traits.usesOpacityMask = options.usesOpacityMask;
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
+        traits.usesDisplacement = options.usesDisplacement;
+        displacement = options.displacement;
         traits.usesDistortion = options.usesDistortion;
         traits.alwaysEvaluatesWpo = options.alwaysEvaluatesWpo;
         traits.responsiveAntialiasing = options.responsiveAntialiasing;
@@ -234,6 +239,7 @@ struct TestMaterial {
         desc.toonProfileCount = toonProfileCount;
         desc.specularProfileCount = specularProfileCount;
         desc.maxWorldPositionOffset = maxWorldPositionOffset;
+        desc.displacement = displacement;
         return desc;
     }
 
@@ -248,6 +254,7 @@ struct TestMaterial {
     uint32 toonProfileCount = 0;
     uint32 specularProfileCount = 0;
     float maxWorldPositionOffset = 0.0f;
+    render::RenderMaterialDisplacement displacement;
     bool ready = false;
 };
 

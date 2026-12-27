@@ -174,8 +174,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 깊이를 적는 CS(9.2.4절 RT9a), 광선 추적 GI의 CS 다섯(9.3절 RT9b), 경로 추적의 CS 넷과 PS
     // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c), 경로가 지나는 구름의 CS 셋(머티리얼
     // — 13.9절 PT5c), 광선 위의 광원을 고르는 CS(13.10절 PT5d), 지형을 전역
-    // 거리장에 합치는 CS 셋(37.5s절 RD2d1)이 더해졌다.
-    REQUIRE(types.Size() == 507);
+    // 거리장에 합치는 CS 셋(37.5s절 RD2d1), 미는 표면을 나누는 CS 여섯(Polyte 9.4절)이 더해졌다.
+    REQUIRE(types.Size() == 513);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -1712,6 +1712,23 @@ TEST(RendererShaders_MaterialFilterTable) {
                                 CHECK(!velocity->materialShouldCompile(
                                     bytes.View(), render::TerrainVertexInputName.hash, 0, facts));
                             }
+
+                            // 변위 머티리얼은 Polyte에서만 정점을 움직인다.
+                            material::MaterialShaderTraitsFixed displacing = fixed;
+                            displacing.usesDisplacement = true;
+                            const material::MaterialShaderTraitsFixed plain =
+                                render::MaterialTraitsForVertexInput(displacing, staticMesh);
+                            CHECK(!plain.usesDisplacement && plain.usesWpo == fixed.usesWpo &&
+                                  plain.usesPdo == fixed.usesPdo);
+                            const material::MaterialShaderTraitsFixed diced =
+                                render::MaterialTraitsForVertexInput(
+                                    displacing, render::PolyteVertexInputName.hash);
+                            CHECK(diced.usesDisplacement && diced.usesWpo && !diced.usesPdo);
+                            const material::MaterialShaderTraitsFixed undiced =
+                                render::MaterialTraitsForVertexInput(
+                                    fixed, render::PolyteVertexInputName.hash);
+                            CHECK(undiced.usesWpo == fixed.usesWpo &&
+                                  undiced.usesPdo == fixed.usesPdo);
 
                             // 입자는 WPO 머티리얼처럼 고른다(53.13절 FU13).
                             CHECK(render::MaterialTraitsForVertexInput(fixed, staticMesh).usesWpo ==

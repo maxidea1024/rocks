@@ -1,5 +1,6 @@
-// Polyte 변위 tessellation의 격자 한도다(Docs/Design/Polyte 9.3절). 셰이더는 Polyte/PolyteTessellation.rsh, C++는
-// Renderer/PolyteTessellationReference다.
+// Polyte 변위 tessellation의 격자 한도와 버퍼의 배치다(Docs/Design/Polyte 9.3–9.4절). 셰이더는
+// Polyte/PolyteTessellation.rsh와 Polyte/PolyteTessellate.rsf, C++는 Renderer/PolyteTessellationReference와
+// Renderer/PolyteTessellateGpu다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -23,6 +24,44 @@ ROCKS_POLYTE_TESSELLATION_CONSTANT PolytePatchMaxTriangles = 64u;
 ROCKS_POLYTE_TESSELLATION_CONSTANT PolytePatchSplits = 3u;
 ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteMaxEdgeFactor = 4096u;
 
+// ---- 버퍼 polyteTessellation ----
+// 차례로 카운터, 줄마다의 상태(PolyteShadingLayout.h의 PolyteBinState), cluster 목록, 나눌 patch, 완성 patch, 작은
+// 삼각형이다. 뒤 넷의 시작 word는 root 상수가 준다.
+//
+// 카운터: 넣으려 한 cluster와 나눌 patch, 이번에 나눌 구간, 넣으려 한 완성 patch와 작은 삼각형의 수(용량을 넘을 수 있다),
+// 완성 patch가 시작하는 word다(그리는 셰이더는 root 상수를 받지 않는다).
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationClusters = 0u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationPending = 1u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationLevelBegin = 2u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationLevelEnd = 3u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationPatches = 4u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationTriangles = 5u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationPatchStart = 6u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationHeaderWords = 8u;
+// 나눌 patch: 바탕 삼각형(visibility의 아래 word와 같은 꼴), 꼭짓점 셋이다.
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolytePendingPatchWords = 4u;
+// 완성 patch: 위의 넷과, 줄 번호 | factor 셋(4 bit씩)이다.
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolytePatchWords = 5u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolytePatchRowBits = 20u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolytePatchMaxRows = 1u << 20u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolytePatchFactorBits = 4u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolytePatchFactorMask = 15u;
+// 작은 삼각형: patch 안 번호(6 bit) | 완성 patch의 번호다.
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteMicroPatchShift = 6u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteMicroTriangleMask = 63u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteMaxPatches = 1u << 26u;
+
+// ---- 표 polyteDisplacement: 줄마다 float4 둘 ----
+// 변위 값(PolyteDisplacementRow)과, (factor 배율, 가까운 평면(cm), 그림자면 1, 0)이다.
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteDisplacementFloat4Count = 2u;
+
+// ---- PolyteTessellateArgsCompute가 만드는 인자(root 상수 polyteTessellationLimits.z) ----
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationArgsTriangles = 0u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationArgsSplit = 1u;
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationArgsList = 2u;
+// CS들의 그룹 하나가 맡는 thread 수다. 나누는 CS는 그룹 하나가 patch 하나를 맡는다.
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteTessellationGroupSize = 64u;
+
 ROCKS_SHADER_STATIC_ASSERT(PolytePatchUnit % 2u == 0u, "both sides of an edge must round ties alike");
 ROCKS_SHADER_STATIC_ASSERT(PolytePatchUnit < (1u << PolytePatchPlaceShift), "a corner packs into one word");
 ROCKS_SHADER_STATIC_ASSERT(PolytePatchMaxTriangles == PolytePatchMaxFactor * PolytePatchMaxFactor,
@@ -30,6 +69,13 @@ ROCKS_SHADER_STATIC_ASSERT(PolytePatchMaxTriangles == PolytePatchMaxFactor * Pol
 ROCKS_SHADER_STATIC_ASSERT(PolyteMaxEdgeFactor == PolytePatchMaxFactor * PolytePatchMaxFactor * PolytePatchMaxFactor *
                                                       PolytePatchMaxFactor,
                            "every split and the last grid multiply the factor");
+ROCKS_SHADER_STATIC_ASSERT(PolytePatchRowBits + PolytePatchFactorBits * 3u == 32u,
+                           "the row and the three factors fill one word");
+ROCKS_SHADER_STATIC_ASSERT(PolytePatchMaxFactor <= PolytePatchFactorMask, "a factor fits in its bits");
+ROCKS_SHADER_STATIC_ASSERT(PolytePatchMaxTriangles == PolyteMicroTriangleMask + 1u,
+                           "a triangle of the largest patch fits in its bits");
+ROCKS_SHADER_STATIC_ASSERT(PolyteTessellationGroupSize == PolytePatchMaxTriangles,
+                           "one group handles every triangle of one patch");
 
 #undef ROCKS_POLYTE_TESSELLATION_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)

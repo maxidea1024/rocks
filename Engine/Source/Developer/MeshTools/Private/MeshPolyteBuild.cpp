@@ -2,6 +2,7 @@
 
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
+#include <Mesh/Common/MeshUvDensity.h>
 #include <PolyteBuild/PolyteCut.h>
 #include <PolyteBuild/PolyteFallback.h>
 
@@ -329,6 +330,49 @@ Result<void> BuildFallback(const PolyteDag& dag, const StaticMeshBuildResult& me
     return Result<void>::Success();
 }
 
+// 섹션의 넓이와 UV 넓이의 비로 밀도를 구한다. UV 넓이가 없는 채널은 0이다. UE UpdateUVChannelData는
+// 삼각형마다의 밀도에서 양 끝을 버리고 평균하지만, 여기서는 변위의 mip만 정하므로 넓이의 비로
+// 충분하다.
+Result<void> MeasureUvDensities(const StaticMeshBuildResult& mesh, Array<float>& out) noexcept {
+    if (auto sized = out.TryResize(mesh.sections.Size() * MeshUvDensityChannels); !sized) {
+        return sized;
+    }
+
+    const usize vertices = mesh.positions.Size();
+    const uint32 channels = math::Min(mesh.texCoordChannels, MeshUvDensityChannels);
+    for (usize number = 0; number < mesh.sections.Size(); ++number) {
+        const MeshBuildSection& section = mesh.sections[number];
+        double area = 0.0;
+        double uvAreas[MeshUvDensityChannels] = {};
+        for (uint32 triangle = 0; triangle < section.triangleCount; ++triangle) {
+            const uint32* const corners =
+                mesh.indices.Data() + section.firstIndex + usize{triangle} * 3;
+            const Vec3d origin(mesh.positions[corners[0]]);
+            const Vec3d first = Vec3d(mesh.positions[corners[1]]) - origin;
+            const Vec3d second = Vec3d(mesh.positions[corners[2]]) - origin;
+            area += Cross(first, second).Length();
+            for (uint32 channel = 0; channel < channels; ++channel) {
+                const Vec2* const uvs = mesh.texCoords.Data() + channel * vertices;
+                const Vec2 uv = uvs[corners[0]];
+                const double firstU = static_cast<double>(uvs[corners[1]].x) - uv.x;
+                const double firstV = static_cast<double>(uvs[corners[1]].y) - uv.y;
+                const double secondU = static_cast<double>(uvs[corners[2]].x) - uv.x;
+                const double secondV = static_cast<double>(uvs[corners[2]].y) - uv.y;
+                uvAreas[channel] += math::Abs(firstU * secondV - firstV * secondU);
+            }
+        }
+
+        for (uint32 channel = 0; channel < channels; ++channel) {
+            const double density =
+                uvAreas[channel] > 0.0 ? math::Sqrt(area / uvAreas[channel]) : 0.0;
+            const float stored = static_cast<float>(density);
+            out[number * MeshUvDensityChannels + channel] = math::IsFinite(stored) ? stored : 0.0f;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 PolyteCookIssue IssueOf(PolyteEncodeIssue issue) noexcept {
     return issue == PolyteEncodeIssue::TooLarge        ? PolyteCookIssue::TooLarge
            : issue == PolyteEncodeIssue::PositionRange ? PolyteCookIssue::PositionRange
@@ -430,7 +474,7 @@ Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const SkinArrays&
 
     out.leafTriangles = dag.leafTriangles;
     out.rootClusters = dag.rootClusters;
-    return Result<void>::Success();
+    return MeasureUvDensities(mesh, out.uvDensities);
 }
 
 } // namespace mesh_polyte_build

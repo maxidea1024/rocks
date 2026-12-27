@@ -573,7 +573,8 @@ bool PolyteMaterialRasterShouldCompile(Span<const uint8> traitsBytes,
     }
 
     material::MaterialShaderTraitsFixed traits;
-    return ReadTraits(traitsBytes, traits) && DepthPassVertexNeeded(traits);
+    return ReadTraits(traitsBytes, traits) &&
+           DepthPassVertexNeeded(MaterialTraitsForVertexInput(traits, vertexInputType));
 }
 
 // Polyte는 Deferred view만 그린다. 저장 이미지는 PS만 쓴다.
@@ -617,7 +618,8 @@ bool PolyteShadowMaterialShouldCompile(Span<const uint8> traitsBytes,
     }
 
     material::MaterialShaderTraitsFixed traits;
-    return ReadTraits(traitsBytes, traits) && PolyteMaterialShadowNeeded(traits);
+    return ReadTraits(traitsBytes, traits) &&
+           PolyteMaterialShadowNeeded(MaterialTraitsForVertexInput(traits, vertexInputType));
 }
 
 constexpr shader::ShaderTypeDesc MakePolyteShadowMaterial(shader::ShaderTypeName name,
@@ -710,7 +712,9 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPas
 bool PolyteVelocityShouldCompile(Span<const uint8> traitsBytes) noexcept {
     material::MaterialShaderTraitsFixed traits;
     return ReadTraits(traitsBytes, traits) &&
-           (traits.engineDefaultMaterial || PolyteMaterialVelocityNeeded(traits));
+           (traits.engineDefaultMaterial ||
+            PolyteMaterialVelocityNeeded(
+                MaterialTraitsForVertexInput(traits, PolyteVertexInputName.hash)));
 }
 
 // 머티리얼 velocity의 거르기다(53.5절 FU5·54.6절 TS5a): 메시와 입자 정점 입력만이다(지형은
@@ -3984,6 +3988,12 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::MaterialClusterCountComputeDesc,
     &polyte::MaterialClusterArgsComputeDesc,
     &polyte::MaterialClusterListComputeDesc,
+    &polyte::TessellateClustersComputeDesc,
+    &polyte::TessellateArgsComputeDesc,
+    &polyte::TessellateTrianglesComputeDesc,
+    &polyte::TessellateSplitComputeDesc,
+    &polyte::TessellateRowsComputeDesc,
+    &polyte::TessellateListComputeDesc,
     &polyte::DepthExportPixelDesc,
     &polyte::VelocityExportPixelDesc,
     &polyte::MaterialDepthPixelDesc,
@@ -4554,6 +4564,13 @@ MaterialTraitsForVertexInput(const material::MaterialShaderTraitsFixed& traits,
                              shader::VertexInputTypeId vertexInputType) noexcept {
     material::MaterialShaderTraitsFixed result = traits;
     result.usesWpo = traits.usesWpo || IsParticleVertexInput(vertexInputType);
+    if (vertexInputType == PolyteVertexInputName.hash) {
+        result.usesWpo = result.usesWpo || traits.usesDisplacement;
+        result.usesPdo = traits.usesPdo && !traits.usesDisplacement;
+    } else {
+        result.usesDisplacement = false;
+    }
+
     return result;
 }
 
@@ -4671,7 +4688,9 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
 }
 
 bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
-                             const material::MaterialShaderTraitsFixed& traits) noexcept {
+                             const material::MaterialShaderTraitsFixed& materialTraits) noexcept {
+    const material::MaterialShaderTraitsFixed traits =
+        MaterialTraitsForVertexInput(materialTraits, PolyteVertexInputName.hash);
     const shader::ShaderFormatFacts& facts = set.Library().Facts();
     if (!polyte::FormatHasPolyte(facts) || traits.domain != MaterialDomain::Surface ||
         !OpaquePassNeeded(traits)) {

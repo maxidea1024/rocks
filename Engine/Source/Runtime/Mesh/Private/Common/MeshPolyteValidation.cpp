@@ -1,5 +1,7 @@
 #include <PolyteData/PolytePageView.h>
+#include <Core/Math/MathUtility.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
+#include <Mesh/Common/MeshUvDensity.h>
 #include <Shared/PolyteLayout.h>
 
 #include "MeshRenderLodChecks.h"
@@ -35,6 +37,20 @@ bool ValidCounts(const MeshPolyte& polyte) noexcept {
            !polyte.tables.IsEmpty() && polyte.tables.rawBytes == counts.Words() * sizeof(uint32);
 }
 
+bool ValidUvDensities(const MeshPolyte& polyte) noexcept {
+    if (polyte.uvDensities.Size() != usize{polyte.sectionCount} * MeshUvDensityChannels) {
+        return false;
+    }
+
+    for (const float density : polyte.uvDensities) {
+        if (!math::IsFinite(density) || density < 0.0f) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace mesh_polyte_validation
 
 } // namespace
@@ -47,7 +63,7 @@ Result<void> ValidateMeshPolyte(const MeshPolyte& polyte, usize sectionCount, us
     }
 
     if (!ValidFormat(polyte) || !ValidCounts(polyte) || polyte.sectionCount != sectionCount ||
-        polyte.boneCount != boneCount) {
+        polyte.boneCount != boneCount || !ValidUvDensities(polyte)) {
         return Corrupt(failure, MeshNoIndex);
     }
 

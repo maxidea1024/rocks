@@ -23,7 +23,9 @@
 - fade: 최대 변위가 화면에서 `fadeStartSizePixels`일 때 1, `fadeEndSizePixels`일 때 0이다. 사이는 view 깊이의 1차식이다. `enableFade`가 꺼졌으면 늘 1이다. 직교 view는 깊이 대신 1을 쓰므로 view 전체가 한 값이다.
 - **그림자의 fade**는 0이 아니라 최소 변위로 간다. 표면은 밀려 있는데 그림자만 0이면 파인 자리가 스스로를 가린다. 가장 안쪽으로 물리면 이런 잘못된 그림자가 생기지 않는다(UE와 같다).
 
-`Displacement`는 정점 셰이더에서 평가한다. 화면 미분이 없으므로 텍스처의 mip은 생성 소스의 차분 기울기(MaterialSystem 7.9절)로 고른다. 이웃 자리는 같은 자리에서 UV만 옮긴 것이고, 옮기는 양은 **섹션마다 하나인 UV 밀도**(`MeshUvDensity`)와 그 자리의 view 깊이로만 정한다. 삼각형마다 다른 기울기를 쓰면 두 삼각형이 맞닿은 변에서 mip이 달라 틈이 생긴다. 밀도를 모르는 섹션은 mip 0을 읽는다.
+`Displacement`는 정점 셰이더에서 평가한다. 화면 미분이 없으므로 텍스처의 mip은 생성 소스의 차분 기울기(MaterialSystem 7.9절)로 고른다. pass가 `MATERIAL_DISPLACEMENT_DERIVATIVES`를 정의하면 변위 함수만 차분 기울기를 쓰고, 픽셀 셰이더가 부르는 나머지 함수는 하드웨어 미분을 그대로 쓴다. 이웃 자리는 같은 자리에서 UV만 옮긴 것이고, 옮기는 양은 **섹션마다 하나인 UV 밀도**와 그 자리의 view 깊이로만 정한다. 삼각형마다 다른 기울기를 쓰면 두 삼각형이 맞닿은 변에서 mip이 달라 틈이 생긴다. 밀도를 모르는 섹션은 mip 0을 읽는다.
+
+UV 밀도는 UV 1이 덮는 길이(cm, 인스턴스 배율 1)이고 채널 0–3에 하나씩이다. 메시를 쿠킹할 때 섹션의 삼각형 넓이의 합과 UV 넓이의 합의 비로 구해 `MeshPolyte::uvDensities`에 둔다. 머티리얼 슬롯의 `overrideDensities`는 텍스처 스트리밍의 어림을 고치는 값이라 쓰지 않는다. 실행할 때는 섹션 상태 표가 half 넷(word 둘)으로 싣고, 자리는 그 메시의 상태 앞에 거꾸로다(`시작 − 1 − 2 × (섹션 + 1)`부터). 그래서 상태를 읽는 셰이더는 바뀌지 않는다.
 
 ## 9.3 나누기
 
@@ -64,26 +66,29 @@ UE는 factor 셋의 조합마다 미리 만든 표(`TessellationTable.cpp`)를 �
 
 ### 9.3.4 화면 밖 버리기
 
-patch의 밀린 자리는 모두 `P_i + d_min × N_i`와 `P_i + d_max × N_i` 여섯 점의 볼록 껍질 안에 있다(9.2절의 1차식). 여섯 점이 한 평면의 바깥이면 버린다. 정확한 조건이라 여유가 필요 없다. WPO를 쓰는 섹션은 최대 WPO만큼 평면을 넓히고, 한도가 없으면 버리지 않는다. 가까운 평면으로 자르지 않는 view는 옆 평면만 본다.
+밀린 자리는 바탕 자리에서 GPU Scene의 여유 칸(9.5절: 최대 WPO + 최대 변위 × 인스턴스 배율)보다 멀리 가지 않는다. 그래서 patch의 세 꼭짓점이 모두 한 평면에서 여유보다 멀리 바깥에 있으면 버린다. 옆 평면 넷과 가까운 평면을 본다. 가까운 평면으로 자르지 않는 view와 직교 view는 옆 평면만 본다. WPO에 한도가 없으면 버리지 않는다.
+
+법선을 읽어 밀린 여섯 점의 껍질로 보면 더 딱 맞지만, 정점마다 법선을 풀어야 하고 WPO의 여유는 어차피 필요하다(PYD63).
 
 HZB로 patch를 다시 보지는 않는다. cluster가 이미 그 시험을 지났다. 최적화 때 더한다.
 
 ## 9.4 pass
 
-섹션 상태에 `PolyteSectionDisplaced`(bit 32)를 더한다. 이 섹션은 `PolyteSectionMaterialRaster`도 갖고, cluster 목록(5.7.2절)에는 들지 않는다(Radia 카드의 목록은 예외다: 변위 없이 그린다).
+섹션 상태에 `PolyteSectionDisplaced`(값 32)를 더한다. 이 섹션은 `PolyteSectionMaterialRaster`도 갖고, cluster 목록(5.7.2절)에는 들지 않는다(Radia 카드의 목록은 예외다: 변위 없이 그린다).
 
-view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessellateGpu`가 돈다. 메인 view는 Main과 Post마다 한 번, 목록(5.8.1절)은 `AddLists`마다 한 번이다.
+view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessellateGpu`가 돈다. 메인 view는 Main과 Post마다 한 번, 목록(5.8.1절)은 `AddLists`마다 한 번이다. 줄의 번호는 cluster 목록과 같다(메인 view는 bin, 깊이만 그리는 view는 `view 번호 · 칸 수 + 칸`).
 
 | pass | 하는 일 |
 |---|---|
-| `PolyteTessellateClear` | 카운터와 줄 상태를 지운다 |
+| 지우기 | 카운터와 줄 상태를 0으로 지운다(raw 버퍼 지우기) |
 | `PolyteTessellateClusters` | 이번 단계의 cluster 가운데 변위 섹션이 있는 것을 목록에 넣는다 |
 | `PolyteTessellateTriangles` | cluster의 변위 삼각형마다 factor를 구해 완성 patch나 나눌 patch로 보낸다 |
 | `PolyteTessellateSplit` × 3 | 나눌 patch를 나눈다 |
-| `PolyteTessellateCount` | 완성 patch마다 `N²`을 줄(view, 칸)에 더한다 |
 | `PolyteTessellateRows` | 줄의 시작 자리와 간접 그리기 인자를 정한다 |
+| `PolyteTessellateArgs` | 간접 dispatch(Triangles, Split, List) 앞마다 그 인자를 적는다. 마지막 것은 넣으려 한 수를 culling의 카운터(5.4.4절)에 남긴다 |
 | `PolyteTessellateList` | 작은 삼각형마다 word 하나를 줄의 구간에 적는다 |
-| `PolyteTessellateArgs` | 앞의 간접 dispatch 사이마다 다음 인자를 적는다 |
+
+완성 patch의 작은 삼각형 수(`N²`)는 patch를 넣는 자리에서 줄에 바로 더하므로 세는 pass가 따로 없다. 목록에 자리가 없어 버린 patch는 더하지 않는다.
 
 그리기는 줄마다 `DrawIndirect(정점 3 × 작은 삼각형 수, instance 1)` 하나다. 정점 번호 ÷ 3이 목록의 자리다. patch 크기가 제각각이어도 빈 정점이 없다.
 
@@ -91,31 +96,37 @@ view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessell
 
 | 구간 | 내용 |
 |---|---|
-| 카운터 | cluster 수, 나눌 patch의 끝과 지금 단계의 구간, 완성 patch 수, 넣으려 한 수들 |
-| 줄 상태 | 줄마다 word 셋(수, 시작, 적은 수)과 목록의 끝을 세는 줄 하나. 5.7.2절과 같다 |
-| cluster 목록 | 보이는 목록의 자리 |
+| 카운터 | cluster 수, 나눌 patch의 끝과 지금 단계의 구간, 완성 patch 수, 작은 삼각형 수(모두 넣으려 한 수라 용량을 넘을 수 있다), 완성 patch가 시작하는 word |
+| 줄 상태 | 줄마다 word 셋(수, 시작, 적은 수). 5.7.2절과 같다 |
+| cluster 목록 | 보이는 목록의 자리. 용량은 머티리얼 cluster 목록과 같다(5.7.2절, 5.8.1절의 표) |
 | 나눌 patch | 단계를 이어 쓰는 목록 하나 |
 | 완성 patch | patch마다 word 다섯: 보이는 자리와 삼각형(visibility의 아래 word와 같은 꼴), 꼭짓점 셋(x 16 bit, y 16 bit, z = M − x − y), 줄 번호 20 bit와 factor 셋(4 bit씩) |
 | 작은 삼각형 | 완성 patch의 번호 26 bit와 patch 안 번호 6 bit |
 
-용량은 다른 Polyte 목록처럼 작게 시작해 카운터 readback으로 자란다(PYD10). 넘친 프레임은 뒤의 patch가 빠지고 Warning을 한 번 낸다.
+용량은 다른 Polyte 목록처럼 작게 시작해 카운터 readback으로 자란다(PYD10). 카운터는 Main과 Post, view와 목록 가운데 가장 큰 수를 남긴다. 넘친 프레임은 뒤의 patch가 빠지고 Warning을 한 번 낸다. 버퍼가 장치의 한도를 넘으면 patch와 작은 삼각형의 용량을 들 때까지 절반씩 줄이고 Warning을 한 번 낸다(`PlacePolyteTessellation`).
 
 | CVar | 기본 | 내용 |
 |---|---|---|
 | `render.polyte.tessellation` | true | 끄면 변위 머티리얼도 변위 0, factor 1로 그린다 |
-| `render.polyte.dicing_rate` | 2 | 작은 삼각형 변의 목표 픽셀 수(UE `r.Nanite.DicingRate`) |
-| `render.polyte.max_patches` | 1048576 | 완성 patch와 나눌 patch 목록의 상한 |
+| `render.polyte.dicing_rate` | 2 | 작은 삼각형 변의 목표 길이. `render.polyte.max_pixels_per_edge`의 배수다(UE `r.Nanite.DicingRate`) |
+| `render.polyte.max_patches` | 1048576 | 완성 patch와 나눌 patch 목록 각각의 상한 |
 | `render.polyte.max_micro_triangles` | 8388608 | 작은 삼각형 목록의 상한 |
 
 UE는 작은 삼각형을 compute로 래스터하지만 Rocks는 하드웨어로 그린다(PYD58).
 
-줄마다의 변위 값은 `polyteDisplacement`(RGBA32F, 줄마다 float4 둘)로 올린다: `(magnitude, center, fade 시작 거리, fade 끝 거리)`와 `(factor 배율, 깊이를 쓰는가, 그림자인가, 0)`. 거리는 인스턴스 배율 1의 값이고 셰이더가 배율을 곱한다. 머티리얼 인스턴스가 덮어쓴 값도 여기로 온다. 셰이딩 pass도 메인 view의 같은 표를 읽는다.
+줄마다의 변위 값은 `polyteDisplacement`(RGBA32F, 줄마다 float4 둘)로 올린다: `(magnitude, center, fade 시작 거리, fade 끝 거리)`와 `(factor 배율, 가까운 평면(cm), 그림자인가, 0)`. factor 배율이 0이면 나누지 않는다. 거리는 인스턴스 배율 1의 값이고 셰이더가 배율을 곱한다. 머티리얼 인스턴스가 덮어쓴 값도 여기로 온다. 셰이딩 pass도 메인 view의 같은 표를 읽는다.
+
+그리는 정점 셰이더는 `polyteTessellationRead`(자리 14)와 `polyteDisplacement`(자리 15)를 메시 pass의 자원에 더해 읽는다. page 버퍼는 자리 13이다. 처음에는 skin 자료와 같은 자리 4를 써서, 스킨 행이 있으면 한쪽이 덮였다.
+
+`MATERIAL_USES_DISPLACEMENT`가 있는 머티리얼은 셰이더 trait가 WPO를 쓰는 것과 같다: 위치 전용 셰이더를 쓰지 않고, 그림자와 velocity의 머티리얼 판을 쿠킹한다. pixel depth offset은 끈다. `Polyte`가 아닌 정점 입력에서는 변위 trait를 지우므로 셰이더가 늘지 않는다.
 
 ## 9.5 경계 상자
 
 - 변위 섹션이 있는 Polyte 행은 최대 `|변위|`(인스턴스 배율을 곱한 값)를 최대 WPO에 더해 GPU Scene의 여유 칸에 적는다. cluster와 노드의 상자가 그만큼 넓어진다. CPU 가시성의 상자도 같다.
 - WPO에 한도가 없으면 지금처럼 늘 보임이다. 변위만 있으면 한도가 늘 있다.
 - 변위 섹션만 있는 행도 이 값을 갖지만 WPO를 쓴다는 표시는 켜지 않는다. 서 있는 물체가 velocity를 쓰게 되면 안 된다.
+- 여유는 `RenderScene::BoundsPad(row)`다: 섹션의 최대 WPO + 섹션의 최대 `|변위|` × 인스턴스 배율의 가장 큰 축. voxel화와 "한도 없는 WPO" 판정은 WPO만 본다.
+- 머티리얼 인스턴스가 변위 값을 바꾸면 그림자 캐시도 다시 그린다(`shadowRevision`).
 
 ## 9.6 셰이딩
 
@@ -158,7 +169,7 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 |---|---|
 | PY12a(끝) | 머티리얼: 핀 낮추기, `EvaluateMaterialDisplacement`, trait, 인스턴스 값, 렌더 머티리얼로 전달 |
 | PY12b(끝) | 격자, factor, 역변환의 공용 식(`Polyte/PolyteTessellation.rsh`, `Polyte/PolyteDisplacement.rsh`, `Shared/PolyteTessellationLayout.h`)과 CPU 참조(`Renderer/PolyteTessellationReference`), 변위 표의 한 줄(`Renderer/PolyteDisplacement`), 시험(`PolyteTessellationTests.cpp`, probe 표 `Polyte.Tessellation`) |
-| PY12c | `PolyteTessellateGpu`, 변위 표, 경계 상자, UV 밀도, 메인 view 래스터 |
-| PY12d | 셰이딩, velocity, 그림자와 목록 |
+| PY12c(끝) | `PolyteTessellateGpu`, 변위 표, 경계 상자, UV 밀도, 메인 view와 깊이 전용 목록(그림자, custom depth, 집기, 선택)의 래스터 |
+| PY12d | 셰이딩, velocity |
 | PY12e | 자가 검사 장면과 Sandbox 비교 |
 | PY12f | 빌드할 때 굽는 변위 |

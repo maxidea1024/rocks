@@ -12,8 +12,9 @@
 // Polyte 엔진 셰이더의 상수와 자원이다(Docs/Design/Polyte 5장). 빌드가
 // PolyteShaderParameters.shaderparams.h(생성 표)와 /Engine/Generated/RendererShaders/<구조체
 // 이름>.rsh(생성 HLSL)를 만든다. 버퍼의 배치는 Shared/PolyteLayout.h와
-// Shared/PolyteCullLayout.h, Shared/PolyteVisibilityLayout.h, Shared/PolyteShadingLayout.h이고
-// 채우는 쪽은 Renderer/PolyteCullGpu, Renderer/PolyteRasterGpu, Renderer/PolyteMaterialClusterGpu,
+// Shared/PolyteCullLayout.h, Shared/PolyteVisibilityLayout.h, Shared/PolyteShadingLayout.h,
+// Shared/PolyteTessellationLayout.h이고 채우는 쪽은 Renderer/PolyteCullGpu,
+// Renderer/PolyteRasterGpu, Renderer/PolyteMaterialClusterGpu, Renderer/PolyteTessellateGpu,
 // Renderer/PolyteExportGpu, Renderer/PolyteVisualizeGpu, Renderer/PolyteShadingGpu와 메시 pass다.
 namespace rocks::render {
 
@@ -107,6 +108,36 @@ struct alignas(16) PolyteMaterialClusterConstants {
     shader::ShaderUint4 polyteMaterialClusterSizes;
 };
 
+// 변위 섹션의 삼각형을 나누는 셰이더들의 자원이다(9.4절). 셰이더마다 저마다 일부만 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteTessellateResources")
+struct alignas(16) PolyteTessellateParameters {
+    // culling과 같은 GPU Scene 항목, skin 자료, view 표다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteStateRead;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    // 셰이딩 bin 번호를 칸 번호로 바꾸는 표다. 깊이만 그리는 view가 읽는다(5.8.1절).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
+    // 줄마다의 변위 값이다(Shared/PolyteTessellationLayout.h).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    // 카운터와 목록, 간접 dispatch의 인자, 줄마다의 간접 그리기 인자, culling의 카운터다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteTessellation;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteArguments;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteBinArguments;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteState;
+};
+
+// 그 상수다(48 byte — 뜻은 Polyte/PolyteTessellate.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteTessellate", RootConstants)
+struct alignas(16) PolyteTessellateConstants {
+    shader::ShaderUint4 polyteTessellationSizes;
+    shader::ShaderUint4 polyteTessellationPlaces;
+    shader::ShaderUint4 polyteTessellationLimits;
+};
+
 // 머티리얼 셰이더가 visibility buffer에 그리는 자원이다(정점 입력 Polyte의 depth pass — 5.7절).
 // 메시 pass의 파라미터와 따로 묶는 까닭은 PolyteSurfaceParameters와 같다.
 ROCKS_SHADER_PARAMETERS(Name = "PolyteMaterialRasterResources")
@@ -116,6 +147,9 @@ struct alignas(16) PolyteMaterialRasterParameters {
     // bin마다의 상태와 cluster 목록이다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    // 표면을 미는 머티리얼만 읽는다: 작은 삼각형의 목록과 줄마다의 변위 값이다(9.4절).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTessellationRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint64, shader::ShaderImageR64ui>>
         polyteVisibility;
 };
@@ -129,6 +163,9 @@ struct alignas(16) PolyteClusterListParameters {
     // 줄마다의 상태와 cluster 목록이다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    // 표면을 미는 머티리얼만 읽는다: 작은 삼각형의 목록과 줄마다의 변위 값이다(9.4절).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTessellationRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
 };
 
 // 엔진 셰이더가 같은 목록을 그리는 자원이다(고정 기능 칸 — 5.8절).

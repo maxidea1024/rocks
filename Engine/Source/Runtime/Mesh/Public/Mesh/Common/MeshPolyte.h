@@ -26,7 +26,7 @@ ROCKS_STRUCT()
 struct MeshPolyte {
     ROCKS_GENERATED_BODY()
 
-    explicit MeshPolyte(Allocator& allocator) noexcept : pages(allocator) {
+    explicit MeshPolyte(Allocator& allocator) noexcept : uvDensities(allocator), pages(allocator) {
     }
 
     bool IsPresent() const noexcept {
@@ -76,6 +76,9 @@ struct MeshPolyte {
     ROCKS_PROPERTY() uint32 clusterCount = 0;
     // 가장 자세한 단계의 삼각형 수다(통계).
     ROCKS_PROPERTY() uint32 triangleCount = 0;
+    // 섹션마다 UV 채널 0–3의 밀도다(UV 1이 덮는 길이, cm). 모르는 채널은 0이다. 변위가 읽는
+    // 텍스처의 mip을 정한다(Docs/Design/Polyte 9.2절).
+    ROCKS_PROPERTY() Array<float> uvDensities;
     ROCKS_PROPERTY() BulkDataRef tables;
     ROCKS_PROPERTY() Array<BulkDataRef> pages;
 };

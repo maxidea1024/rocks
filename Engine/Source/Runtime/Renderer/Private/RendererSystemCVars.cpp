@@ -205,6 +205,33 @@ constinit CVar<int32> PolyteMaxMaterialClustersVar =
               "for each such material. The list starts small and grows up to this size.")
         .Range(1024, 1 << 26);
 
+constinit CVar<int32> PolyteTessellationVar =
+    cvar::Var("render.polyte.tessellation", 1)
+        .Help("Divide the triangles of Polyte materials that use Displacement and move them. When "
+              "it is off, these materials are drawn without displacement (UE "
+              "r.Nanite.Tessellation).")
+        .Range(0, 1);
+
+constinit CVar<float> PolyteDicingRateVar =
+    cvar::Var("render.polyte.dicing_rate", PolyteSettings{}.dicingRate)
+        .Help("Edge length of the triangles that displacement makes, in multiples of "
+              "render.polyte.max_pixels_per_edge. Smaller values follow the displacement more "
+              "closely and draw more triangles (UE r.Nanite.DicingRate).")
+        .Range(0.25f, 64.0f);
+
+constinit CVar<int32> PolyteMaxPatchesVar =
+    cvar::Var("render.polyte.max_patches", static_cast<int32>(PolyteSettings{}.maxPatches))
+        .Help("Most patches that Polyte displacement can hold in one pass. The list starts small "
+              "and grows up to this size (UE r.Nanite.MaxVisiblePatches).")
+        .Range(1024, 1 << 26);
+
+constinit CVar<int32> PolyteMaxMicroTrianglesVar =
+    cvar::Var("render.polyte.max_micro_triangles",
+              static_cast<int32>(PolyteSettings{}.maxMicroTriangles))
+        .Help("Most triangles that Polyte displacement can make in one pass. The list starts small "
+              "and grows up to this size.")
+        .Range(1024, 1 << 28);
+
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
         .Help("Let render graph resources whose lifetimes do not overlap share memory on devices "
@@ -678,7 +705,8 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PolyteMaxPixelsPerEdgeVar, cvars::PolyteMinPixelsPerEdgeHardwareVar,
         cvars::PolyteMaxNodesVar, cvars::PolyteMaxCandidateClustersVar,
         cvars::PolyteMaxVisibleClustersVar, cvars::PolyteMaxMaterialClustersVar,
-        cvars::TransientAliasingVar);
+        cvars::PolyteSkinnedVar, cvars::PolyteTessellationVar, cvars::PolyteDicingRateVar,
+        cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar, cvars::TransientAliasingVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -739,6 +767,11 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
         static_cast<uint32>(cvars::PolyteMaxVisibleClustersVar.Get());
     settings.polyte.maxMaterialClusters =
         static_cast<uint32>(cvars::PolyteMaxMaterialClustersVar.Get());
+    settings.polyte.tessellation = cvars::PolyteTessellationVar.Get() != 0;
+    settings.polyte.dicingRate = cvars::PolyteDicingRateVar.Get();
+    settings.polyte.maxPatches = static_cast<uint32>(cvars::PolyteMaxPatchesVar.Get());
+    settings.polyte.maxMicroTriangles =
+        static_cast<uint32>(cvars::PolyteMaxMicroTrianglesVar.Get());
     settings.distanceFields.enabled = cvars::DistanceFieldsEnabledVar.Get() != 0;
     settings.distanceFields.keepScene = cvars::DistanceFieldsKeepSceneVar.Get() != 0;
     settings.distanceFields.atlasMaxDepth =

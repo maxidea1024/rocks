@@ -1124,6 +1124,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshPolyte::uvDensities",
+      "id": "9ccaf1a853a74c60abee0ccba2516c19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshReductionSettings::baseLod",
       "id": "b13a6b9643354436960f02389495edb2",
       "aliases": [],

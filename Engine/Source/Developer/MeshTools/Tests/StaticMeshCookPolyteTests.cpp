@@ -124,6 +124,11 @@ TEST(StaticMeshCookPolyte_LoadsTheCookedData) {
     CHECK(polyte.triangleCount == SphereTriangles && polyte.sectionCount == 1);
     // 원본 UV와 만든 lightmap UV다.
     CHECK(polyte.texCoordChannels == 2 && polyte.tangentBits == 0);
+    // 반지름 50인 구의 넓이를 단위 정사각형 UV가 덮으므로 약 177이다. 없는 채널은 0이다.
+    REQUIRE(polyte.uvDensities.Size() == 4);
+    CHECK(polyte.uvDensities[0] > 170.0f && polyte.uvDensities[0] < 185.0f);
+    CHECK(polyte.uvDensities[1] > 0.0f);
+    CHECK(polyte.uvDensities[2] == 0.0f && polyte.uvDensities[3] == 0.0f);
     Array<uint32> tableWords(scene.allocator);
     REQUIRE(ReadWords(*package, polyte.tables, tableWords));
     auto tables = PolyteTablesView::Open(tableWords.View(), polyte.TableCounts());

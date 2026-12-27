@@ -114,6 +114,10 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
           system.polyte.maxCandidateClusters == render::PolyteSettings{}.maxCandidateClusters &&
           system.polyte.maxVisibleClusters == render::PolyteSettings{}.maxVisibleClusters &&
           system.polyte.maxMaterialClusters == render::PolyteSettings{}.maxMaterialClusters);
+    CHECK(system.polyte.tessellation &&
+          system.polyte.dicingRate == render::PolyteSettings{}.dicingRate &&
+          system.polyte.maxPatches == render::PolyteSettings{}.maxPatches &&
+          system.polyte.maxMicroTriangles == render::PolyteSettings{}.maxMicroTriangles);
     const render::DistanceFieldSettings distanceFields;
     CHECK(system.distanceFields.enabled && !system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == distanceFields.atlasMaxDepth);
@@ -209,6 +213,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.polyte.max_candidate_clusters", "8192"));
     REQUIRE(Assign(context, "render.polyte.max_visible_clusters", "2048"));
     REQUIRE(Assign(context, "render.polyte.max_material_clusters", "1024"));
+    REQUIRE(Assign(context, "render.polyte.tessellation", "0"));
+    REQUIRE(Assign(context, "render.polyte.dicing_rate", "4"));
+    REQUIRE(Assign(context, "render.polyte.max_patches", "2048"));
+    REQUIRE(Assign(context, "render.polyte.max_micro_triangles", "8192"));
     REQUIRE(Assign(context, "render.distance_fields.enabled", "0"));
     REQUIRE(Assign(context, "render.distance_fields.keep_scene", "1"));
     REQUIRE(Assign(context, "render.distance_fields.atlas_max_depth", "16"));
@@ -450,6 +458,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
           system.polyte.minPixelsPerEdgeHardware == 16.0f);
     CHECK(system.polyte.maxNodes == 4096 && system.polyte.maxCandidateClusters == 8192 &&
           system.polyte.maxVisibleClusters == 2048 && system.polyte.maxMaterialClusters == 1024);
+    CHECK(!system.polyte.tessellation && system.polyte.dicingRate == 4.0f &&
+          system.polyte.maxPatches == 2048 && system.polyte.maxMicroTriangles == 8192);
     CHECK(!system.distanceFields.enabled && system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
     CHECK(system.distanceFields.uploadLimitBytes == 65536);
