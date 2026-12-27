@@ -50,7 +50,7 @@ struct PlacedWitness {
 
 bool HasSaveFlag(const TypeSchema& schema, StringView name, bool& found) noexcept {
     for (const FieldSchema& field : schema.fields) {
-        if (StringView(field.name.Data(), field.name.Size()) == name) {
+        if (StringView(field.toolName.Data(), field.toolName.Size()) == name) {
             found = true;
             return (field.flags & static_cast<uint32>(FieldFlags::SaveGame)) != 0;
         }

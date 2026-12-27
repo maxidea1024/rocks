@@ -292,7 +292,7 @@ TEST(WorldSave_RestoreRejectsDamagedState) {
     REQUIRE(log.started);
     CHECK(restores.Restore(save, OnRestored(scene.allocator, receipt)).Error() ==
           ErrorCode::CorruptData);
-    const uint8 newer[] = {'R', 'W', 'S', 'T', 2, 0, 0, 0};
+    const uint8 newer[] = {'R', 'W', 'S', 'T', world_save::SavedWorldFormatVersion + 1, 0, 0, 0};
     REQUIRE(save.SetWorldState(MapAsset.value, newer));
     CHECK(restores.Restore(save, OnRestored(scene.allocator, receipt)).Error() ==
           ErrorCode::Unsupported);

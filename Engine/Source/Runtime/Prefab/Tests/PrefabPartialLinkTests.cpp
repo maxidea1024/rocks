@@ -36,10 +36,11 @@ Result<Guid> NameNode(ObjectHandle node, void*) noexcept {
 
 constexpr PrefabNodeGuids NodeGuids{&NameNode, nullptr};
 
+// 로그 자체의 알림(앞 시험이 LogSystem 없이 남긴 기록의 수)은 세지 않는다.
 class WarningSink final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
-        count += event.level >= LogLevel::Warning ? 1 : 0;
+        count += event.level >= LogLevel::Warning && event.category != "Log" ? 1 : 0;
         return Result<void>::Success();
     }
 
