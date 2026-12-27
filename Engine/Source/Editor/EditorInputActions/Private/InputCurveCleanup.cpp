@@ -46,7 +46,12 @@ void InputCurveCleanup::Release() noexcept {
     }
 }
 
-void InputCurveCleanup::OnTransactionClosing(TransactionHistory&, uint64) noexcept {
+void InputCurveCleanup::OnTransactionClosing(TransactionHistory& history, uint64) noexcept {
+    // 기록부는 모든 에셋 문서가 나눠 쓴다. 남의 편집이나 바꾼 것이 없는 편집에 끼어들지 않는다.
+    if (args_.document->IsReadOnly() || !history.HasOpenEdit(args_.object)) {
+        return;
+    }
+
     // 정리하지 못해도 데이터는 맞다. 다음 편집이 다시 정리한다.
     if (auto cleaned = Clean(); !cleaned) {
         Log::Warning(LogEditorInputActions,

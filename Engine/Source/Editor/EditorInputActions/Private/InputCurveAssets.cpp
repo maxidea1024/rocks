@@ -3,8 +3,10 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "CurveSlotPlan.h"
+#include "InputCurveAppend.h"
 #include "InputCurveAssets.h"
 #include "InputCurveSlots.h"
+#include "InputFieldIds.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -43,16 +45,6 @@ constexpr CurveSlotName CurveSlotNames[] = {
     {&GeneratedType<input::InputModifier>::Schema, "responseZ", "responseZAsset"},
     {&GeneratedType<input::HapticChannel>::Schema, "curve", "curveAsset"},
 };
-
-Guid FieldIdOf(const TypeSchema& schema, StringView name) noexcept {
-    for (const FieldSchema& field : schema.fields) {
-        if (StringView(field.name.Data(), field.name.Size()) == name) {
-            return field.id;
-        }
-    }
-
-    return {};
-}
 
 input::InputActionSettings& DataOf(input::InputAction& action) noexcept {
     return action.settings;
@@ -232,34 +224,26 @@ Result<bool> WriteInputCurveAsset(ObjectRegistry& registry, const ObjectAccessCo
         return Result<bool>::Failure(before.Error());
     }
 
-    auto number =
-        curve.IsNull()
-            ? Result<uint32>::Success(NoCurveAssetSlot)
-            : VisitCurveOwner<uint32, CurveAccess::Write>(
-                  registry, access, object, [&](auto& asset) noexcept -> Result<uint32> {
-                      for (uint32 index = 0; index < asset.curveAssets.Size(); ++index) {
-                          if (asset.curveAssets[index] == curve) {
-                              return Result<uint32>::Success(index);
-                          }
-                      }
-
-                      auto added = registry.AddReference(access, object, asset.curveAssets, curve);
-                      return added ? Result<uint32>::Success(
-                                         static_cast<uint32>(asset.curveAssets.Size() - 1))
-                                   : Result<uint32>::Failure(added.Error());
-                  });
-    if (!number) {
-        return Result<bool>::Failure(number.Error());
+    const Result<AddedInputCurve> chosen =
+        curve.IsNull() ? Result<AddedInputCurve>::Success({.number = NoCurveAssetSlot})
+                       : VisitCurveOwner<AddedInputCurve, CurveAccess::Write>(
+                             registry, access, object, [&](auto& asset) noexcept {
+                                 return TryAddInputCurve(registry, access, object,
+                                                         asset.curveAssets, DataOf(asset), curve);
+                             });
+    if (!chosen) {
+        return Result<bool>::Failure(chosen.Error());
     }
 
-    if (number.Value() == before.Value()) {
+    // 원소를 더했으면 번호가 같아도 바뀐 것이다. 목록 끝을 잘못 가리키던 slot이 그렇다.
+    if (!chosen.Value().isAdded && chosen.Value().number == before.Value()) {
         return Result<bool>::Success(false);
     }
 
     SystemAllocator scratch;
     FieldValue value(scratch);
     value.kind = ValueKind::UInt32;
-    value.unsignedInteger = number.Value();
+    value.unsignedInteger = chosen.Value().number;
     auto written = PathWrite(registry, access, object, slot, value);
     return written ? Result<bool>::Success(true) : Result<bool>::Failure(written.Error());
 }
@@ -274,7 +258,7 @@ Result<bool> RemoveUnusedInputCurves(ObjectRegistry& registry, const ObjectAcces
                 return Result<bool>::Failure(planned.Error());
             }
 
-            // 뒤에서부터 빼면 앞의 번호가 그대로다.
+            // 뒤에서부터 빼면 앞의 번호가 그대로다. 중간에 실패해도 slot이 맞게 하나마다 당긴다.
             usize kept = plan.Kept().Size();
             for (usize index = asset.curveAssets.Size(); index > 0; --index) {
                 if (kept > 0 && plan.Kept()[kept - 1] == index - 1) {
@@ -282,14 +266,16 @@ Result<bool> RemoveUnusedInputCurves(ObjectRegistry& registry, const ObjectAcces
                     continue;
                 }
 
+                const usize count = asset.curveAssets.Size();
                 auto removed =
                     registry.RemoveReferenceAt(access, object, asset.curveAssets, index - 1);
                 if (!removed) {
                     return Result<bool>::Failure(removed.Error());
                 }
+
+                PullCurveSlots(DataOf(asset), static_cast<uint32>(index - 1), count);
             }
 
-            MoveCurveSlots(DataOf(asset), plan);
             return Result<bool>::Success(plan.Changes());
         });
 }

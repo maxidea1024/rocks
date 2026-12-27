@@ -39,14 +39,4 @@ Result<void> CurveSlotPlan::TryBuild(Span<const uint32> slots, usize assetCount)
     return Result<void>::Success();
 }
 
-uint32 CurveSlotPlan::Moved(uint32 slot) const noexcept {
-    for (usize index = 0; index < kept_.Size(); ++index) {
-        if (kept_[index] == slot) {
-            return static_cast<uint32>(index);
-        }
-    }
-
-    return slot;
-}
-
 } // namespace rocks::editor

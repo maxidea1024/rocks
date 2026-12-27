@@ -130,13 +130,15 @@ Mapping Profile Overrides
 
 ### 9.6 액션·커브를 가리키는 칸
 
-- **Chord Action**(`InputTrigger::chordActionId`): Guid 글자 대신 에셋 칸(`InspectorAssetEntryBox`, `InputAction`만)이다. 고르면 실효 id를 적는다. 에셋이 아닌 id는 칸 아래에 까닭을 보인다. 컨텍스트가 하위 객체로 담은 액션이면 "This is an action stored inside the context ({Id}), not an asset."이고, 어디에도 없으면 "The action {Id} cannot be found. Choose another action."이다. 둘 다 바꾸거나 비울 수 있다.
+- **Chord Action**(`InputTrigger::chordActionId`): Guid 글자 대신 에셋 칸(`InspectorAssetEntryBox`, `InputAction`만)이다. 고르면 실효 id를 적는다. 에셋이 아닌 id는 칸 아래에 까닭을 보인다. 컨텍스트가 하위 객체로 담은 액션이면 "This is an action stored inside the context ({Id}), not an asset."이고, 어디에도 없으면 "The action {Id} cannot be found. Choose another action."이다. 둘 다 바꾸거나 비울 수 있다. 대상마다 다르면 "Multiple Values"다(커브 에셋 칸도 같다).
 - **ChordBlocker**: 종류 콤보에서 뺀다(UE도 편집기에서 숨긴다). enum 열거자에 `Hidden`을 준다. 데이터에 이미 있으면 콤보가 그 이름을 보인다(Inspector의 enum 칸 공통 규칙 — 숨김 값은 빈칸이 아니라 이름이고, 고를 수만 없다).
 - **커브 에셋**: `ResponseCurveUser`의 X·Y·Z와 진동 채널에 에셋 칸(`FloatCurveAsset`)을 둔다. 고르면 `curveAssets`에 넣고(이미 있으면 그 번호) slot 번호를 적는다. 비우면 slot을 `NoCurveAssetSlot`으로 하고 인라인 커브가 다시 쓰인다. 칸은 커브 필드의 행에 있고 목록과 slot을 한 편집으로 쓴다(RocksStrata 29장 ST6d16).
   - 인라인 커브는 아직 화면에서 고칠 수 없다(`TangentCurve`의 멤버에 `Edit`가 없다 — 공용 커브 편집기가 생기면 이 행 아래에 붙인다). 그동안 에셋이 없는데 인라인 키가 있으면 칸 아래에 "Uses the curve stored in this asset ({Count} keys)."를 보인다. 칸이 비어 보여도 평가는 그 커브를 쓰기 때문이다.
-  - slot이 목록 밖을 가리키면 오류 이름과 함께 다시 고르라고 알린다.
+  - slot이 목록 밖을 가리키면 칸은 "Missing Asset"이고, 오류 이름과 함께 다시 고르거나 비우라고 알린다. 컨텍스트 전체의 모으기가 거부되는 상태라 칸에서 풀 수 있어야 한다.
+  - 목록에 원소를 더할 때(고르기·붙여넣기) 그 새 번호를 이미 가리키던 다른 slot은 비우고 경고를 남긴다(`TryAddInputCurve`). 그대로 두면 깨진 slot이 고르지 않은 커브를 가리킨다.
+  - 칸으로 값을 쓴 뒤에는 이름과 알림을 바로 다시 맞춘다(`AssetNote::Update`). 단추가 초점을 쥔 칸은 Inspector가 다시 보이지 않는다.
 - **적힌 slot은 모두 쓰는 것이다.** 모디파이어의 종류를 응답 커브가 아닌 것으로 바꿔도 slot은 남는다(다른 매개변수처럼 종류를 되돌리면 그대로 나온다).
-- **`curveAssets` 정리**: 아무 slot도 쓰지 않는 원소는 빼고 남은 slot 번호를 당긴다(`CurveSlotPlan` — 순수 계산과 쓰기로 나눈다). 남은 원소가 Hard 참조로 함께 쿠킹되는 것을 막는다. 커브를 놓는 편집은 커브 칸 말고도 많으므로(모디파이어·채널·매핑·프로필 지우기, 붙여넣기) 편집마다 부르지 않고, 창이 연 문서의 Transaction이 닫히기 직전에 한 번 한다(`TransactionClosingListener`). 그래서 정리도 그 편집의 undo에 든다. 정리하지 못하면 경고만 남긴다. 데이터는 여전히 맞고 다음 편집이 다시 정리한다.
+- **`curveAssets` 정리**: 아무 slot도 쓰지 않는 원소는 빼고 남은 slot 번호를 당긴다(`CurveSlotPlan` — 순수 계산과 쓰기로 나눈다. 원소를 하나 뺄 때마다 번호를 당겨 중간에 실패해도 slot이 맞다). 남은 원소가 Hard 참조로 함께 쿠킹되는 것을 막는다. 커브를 놓는 편집은 커브 칸 말고도 많으므로(모디파이어·채널·매핑·프로필 지우기, 붙여넣기) 편집마다 부르지 않고, 창이 연 문서의 Transaction이 닫히기 직전에 한 번 한다(`TransactionClosingListener`). 그래서 정리도 그 편집의 undo에 든다. 기록부는 모든 에셋 문서가 나눠 쓰므로 이 에셋을 실제로 바꾼 Transaction에서만 한다(`TransactionHistory::HasOpenEdit`). 남의 편집, 바꾼 것 없는 Transaction, 취소, 읽기 전용 문서는 건드리지 않는다. 정리하지 못하면 경고만 남긴다. 데이터는 여전히 맞고 다음 편집이 다시 정리한다.
 - slot 필드(`responseXAsset` 등)는 번호 그대로 화면에 내지 않는다.
 
 ### 9.7 매핑 이름 검사

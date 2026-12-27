@@ -25,10 +25,16 @@ Result<void> TryCollectCurveSlots(const input::HapticEffect& effect, Array<uint3
 Result<void> TryCollectCurveSlots(Span<const input::InputBinding> bindings,
                                   Array<uint32>& slots) noexcept;
 
-// 적힌 slot을 모두 plan.Moved로 바꾼다.
-void MoveCurveSlots(input::InputActionSettings& settings, const CurveSlotPlan& plan) noexcept;
-void MoveCurveSlots(input::InputContextData& data, const CurveSlotPlan& plan) noexcept;
-void MoveCurveSlots(input::HapticEffect& effect, const CurveSlotPlan& plan) noexcept;
+// 크기가 count이던 목록에서 removed번 원소가 빠졌을 때 그 뒤를 가리키던 slot을 하나 당긴다. 목록
+// 밖을 가리키던 slot은 그대로다(깨진 데이터를 감추지 않는다 — 모으기가 거부한다).
+void PullCurveSlots(input::InputActionSettings& settings, uint32 removed, usize count) noexcept;
+void PullCurveSlots(input::InputContextData& data, uint32 removed, usize count) noexcept;
+void PullCurveSlots(input::HapticEffect& effect, uint32 removed, usize count) noexcept;
+
+// number를 가리키는 slot을 모두 NoCurveAssetSlot으로 바꾸고 그 수를 돌려준다.
+usize ClearCurveSlots(input::InputActionSettings& settings, uint32 number) noexcept;
+usize ClearCurveSlots(input::InputContextData& data, uint32 number) noexcept;
+usize ClearCurveSlots(input::HapticEffect& effect, uint32 number) noexcept;
 
 // 매핑에 적힌 slot을 모두 moved[slot]으로 바꾼다. moved 밖의 slot은 NoCurveAssetSlot이 된다.
 void ReplaceCurveSlots(Span<input::InputBinding> bindings, Span<const uint32> moved) noexcept;

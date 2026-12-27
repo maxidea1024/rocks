@@ -31,7 +31,8 @@ struct InputCurveCleanupArgs {
 // 입력 에셋을 고칠 때마다 쓰지 않게 된 커브 에셋을 목록에서 뺀다(Docs/Design/InputActions 9.6절).
 // 남겨 두면 Hard 참조라 함께 쿠킹된다. 커브 칸을 비우는 편집뿐 아니라 모디파이어, 채널, 매핑을
 // 지우는 편집도 커브를 놓으므로 칸마다 부르지 않고 Transaction이 닫히기 직전에 한다. 그래서 정리도
-// 그 편집의 undo에 든다. UI 스레드 전용이다.
+// 그 편집의 undo에 든다. 이 에셋을 바꾸지 않은 Transaction에는 아무것도 하지 않는다. UI 스레드
+// 전용이다.
 //
 // 사용 예:
 //   auto started = cleanup.Start({.packages = &session.Packages(), .document = document,

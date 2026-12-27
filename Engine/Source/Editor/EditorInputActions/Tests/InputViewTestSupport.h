@@ -4,6 +4,7 @@
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Text/TextLabel.h>
 
 // 입력 편집기 시험이 만든 요소를 읽는 도우미다.
 namespace rocks::input_view_test {
@@ -32,6 +33,26 @@ T* FindElement(ui::Element* root, usize& skip) noexcept {
 inline bool ShowsText(const Text& text, StringView expected) noexcept {
     auto shown = ResolveText(text, TextContextSnapshot::Source());
     return shown && shown.Value().value.View() == expected;
+}
+
+// root 아래의 보이는 글줄 가운데 expected인 것이 있는지다.
+inline bool FindText(ui::Element& root, StringView expected) noexcept {
+    if (root.GetVisibility() == ui::Visibility::Collapsed) {
+        return false;
+    }
+
+    const auto* label = ui::ElementCast<ui::TextLabel>(&root);
+    if (label != nullptr && label->GetText() == expected) {
+        return true;
+    }
+
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        if (root.ChildAt(index) != nullptr && FindText(*root.ChildAt(index), expected)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks::input_view_test

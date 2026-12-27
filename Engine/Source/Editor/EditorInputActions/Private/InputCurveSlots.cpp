@@ -48,12 +48,27 @@ struct SlotCollector {
     Result<void>& result;
 };
 
-struct SlotMover {
+struct SlotPuller {
     void operator()(uint32& slot) const noexcept {
-        slot = plan.Moved(slot);
+        if (slot > removed && slot < count) {
+            --slot;
+        }
     }
 
-    const CurveSlotPlan& plan;
+    uint32 removed;
+    usize count;
+};
+
+struct SlotClearer {
+    void operator()(uint32& slot) const noexcept {
+        if (slot == number) {
+            slot = NoCurveAssetSlot;
+            ++cleared;
+        }
+    }
+
+    uint32 number;
+    usize& cleared;
 };
 
 } // namespace
@@ -89,16 +104,34 @@ Result<void> TryCollectCurveSlots(Span<const input::InputBinding> bindings,
     return result;
 }
 
-void MoveCurveSlots(input::InputActionSettings& settings, const CurveSlotPlan& plan) noexcept {
-    VisitModifierSlots(settings.modifiers, SlotMover{plan});
+void PullCurveSlots(input::InputActionSettings& settings, uint32 removed, usize count) noexcept {
+    VisitModifierSlots(settings.modifiers, SlotPuller{removed, count});
 }
 
-void MoveCurveSlots(input::InputContextData& data, const CurveSlotPlan& plan) noexcept {
-    VisitContextSlots(data, SlotMover{plan});
+void PullCurveSlots(input::InputContextData& data, uint32 removed, usize count) noexcept {
+    VisitContextSlots(data, SlotPuller{removed, count});
 }
 
-void MoveCurveSlots(input::HapticEffect& effect, const CurveSlotPlan& plan) noexcept {
-    VisitHapticSlots(effect, SlotMover{plan});
+void PullCurveSlots(input::HapticEffect& effect, uint32 removed, usize count) noexcept {
+    VisitHapticSlots(effect, SlotPuller{removed, count});
+}
+
+usize ClearCurveSlots(input::InputActionSettings& settings, uint32 number) noexcept {
+    usize cleared = 0;
+    VisitModifierSlots(settings.modifiers, SlotClearer{number, cleared});
+    return cleared;
+}
+
+usize ClearCurveSlots(input::InputContextData& data, uint32 number) noexcept {
+    usize cleared = 0;
+    VisitContextSlots(data, SlotClearer{number, cleared});
+    return cleared;
+}
+
+usize ClearCurveSlots(input::HapticEffect& effect, uint32 number) noexcept {
+    usize cleared = 0;
+    VisitHapticSlots(effect, SlotClearer{number, cleared});
+    return cleared;
 }
 
 void ReplaceCurveSlots(Span<input::InputBinding> bindings, Span<const uint32> moved) noexcept {

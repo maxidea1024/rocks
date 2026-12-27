@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "InputContextEditing.h"
+#include "InputCurveAppend.h"
 
 #include "ContextActionPlan.h"
 #include "EditorInputActionsLog.h"
@@ -342,19 +343,14 @@ Result<void> AddPastedCurves(ObjectRegistry& registry, const ObjectAccessContext
                              Span<const ObjectHandle> curves, Array<uint32>& slots) noexcept {
     for (const ObjectHandle curve : curves) {
         uint32 slot = NoCurveAssetSlot;
-        for (uint32 index = 0; !curve.IsNull() && index < context.curveAssets.Size(); ++index) {
-            if (context.curveAssets[index] == curve) {
-                slot = index;
-                break;
+        if (!curve.IsNull()) {
+            const Result<AddedInputCurve> added = TryAddInputCurve(
+                registry, access, object, context.curveAssets, context.data, curve);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
             }
-        }
 
-        if (!curve.IsNull() && slot == NoCurveAssetSlot) {
-            slot = static_cast<uint32>(context.curveAssets.Size());
-            if (auto added = registry.AddReference(access, object, context.curveAssets, curve);
-                !added) {
-                return added;
-            }
+            slot = added.Value().number;
         }
 
         if (auto added = slots.TryPushBack(slot); !added) {

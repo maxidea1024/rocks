@@ -82,6 +82,8 @@ TEST(ChordActionCell_TellsMissingAction) {
           scene.Note().EndsWith(" cannot be found. Choose another action."));
     box->Menu()->Pick(AssetId{scene.fire});
     CHECK(scene.Chord() == scene.fire);
+    // 칸을 다시 만들지 않아도 알림이 사라진다.
+    CHECK(scene.Note().IsEmpty());
 }
 
 // 컨텍스트 안에 담긴 액션은 에셋이 아니라고 알린다.

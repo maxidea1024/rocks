@@ -39,6 +39,14 @@ Guid CurrentAction(const FieldHandle& handle) noexcept {
     return read && read.Value() == InspectorValueState::Single ? value.guid : Guid{};
 }
 
+InspectorEntryStatus StatusOf(const FieldHandle& handle) noexcept {
+    SystemAllocator scratch;
+    FieldValue value(scratch);
+    auto read = handle.Read(value);
+    return read && read.Value() == InspectorValueState::Multiple ? InspectorEntryStatus::Mixed
+                                                                 : InspectorEntryStatus::Value;
+}
+
 // 대상 컨텍스트가 action을 하위 객체로 담고 있는지다.
 bool HoldsAction(const FieldHandle& handle, EditorPackageSet& packages,
                  const Guid& action) noexcept {
@@ -82,30 +90,40 @@ Text NoteOf(const FieldHandle& handle) noexcept {
 
 Result<InspectorValueCell> MakeChordActionCell(const InspectorValueArgs& args) noexcept {
     const FieldHandle handle = args.handle;
+    auto note = AssetNote::Make(
+        args, Delegate<Text()>::CreateLambda([handle]() noexcept { return NoteOf(handle); }));
+    if (!note) {
+        return Result<InspectorValueCell>::Failure(note.Error());
+    }
+
     auto box = InspectorAssetEntryBox::Make(
         args.allocator, AssetRowUi(args),
         {.allowedType = ObjectTypeIdOf<input::InputAction>(),
          .current = Delegate<AssetId()>::CreateLambda(
              [handle]() noexcept { return AssetId{CurrentAction(handle)}; }),
-         .onChanged = Delegate<void(AssetId)>::CreateLambda([handle](AssetId chosen) noexcept {
-             SystemAllocator scratch;
-             FieldValue value(scratch);
-             value.kind = ValueKind::Guid;
-             value.guid = chosen.value;
-             // 거절은 Inspector가 알린다.
-             (void)handle.Set(value);
-         }),
+         .onChanged = Delegate<void(AssetId)>::CreateLambda(
+             [handle, shown = WeakPtr<AssetNote>(note.Value())](AssetId chosen) noexcept {
+                 // 쓰는 사이에 칸이 다시 지어져 이 람다가 사라질 수 있다.
+                 const WeakPtr<AssetNote> kept = shown;
+                 SystemAllocator scratch;
+                 FieldValue value(scratch);
+                 value.kind = ValueKind::Guid;
+                 value.guid = chosen.value;
+                 // 거절은 Inspector가 알린다.
+                 (void)handle.Set(value);
+                 UpdateNote(kept);
+             }),
          .enabled =
-             Delegate<bool()>::CreateLambda([handle]() noexcept { return handle.IsEditable(); })});
+             Delegate<bool()>::CreateLambda([handle]() noexcept { return handle.IsEditable(); }),
+         .status = Delegate<InspectorEntryStatus()>::CreateLambda(
+             [handle]() noexcept { return StatusOf(handle); })});
     if (!box) {
         return Result<InspectorValueCell>::Failure(box.Error());
     }
 
-    return MakeAssetNoteCell(
-        args, box.Value(), Delegate<Result<void>()>::CreateLambda([kept = box.Value()]() noexcept {
-            return kept->Refresh();
-        }),
-        Delegate<Text()>::CreateLambda([handle]() noexcept { return NoteOf(handle); }));
+    return MakeAssetNoteCell(args, box.Value(), note.Value(),
+                             Delegate<Result<void>()>::CreateLambda(
+                                 [kept = box.Value()]() noexcept { return kept->Refresh(); }));
 }
 
 } // namespace rocks::editor

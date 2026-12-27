@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "InputFieldCells.h"
+#include "InputFieldIds.h"
 
 #include <InputActions/Haptics/HapticChannel.generated.h>
 #include <InputActions/Haptics/HapticChannel.h>
@@ -40,16 +41,6 @@ constexpr FieldCell FieldCells[] = {
     {&GeneratedType<input::PlayerMappingSettings>::Schema, "name", &MakeMappingNameCell,
      ui::PropertyGridTextValueWidth},
 };
-
-Guid FieldIdOf(const TypeSchema& schema, StringView name) noexcept {
-    for (const FieldSchema& field : schema.fields) {
-        if (StringView(field.name.Data(), field.name.Size()) == name) {
-            return field.id;
-        }
-    }
-
-    return {};
-}
 
 } // namespace
 

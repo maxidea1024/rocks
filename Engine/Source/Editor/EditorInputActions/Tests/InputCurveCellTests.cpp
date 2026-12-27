@@ -236,6 +236,142 @@ TEST(InputCurveCell_Notes) {
     CHECK(scene.Modifier(1).responseXAsset == 0 && scene.CurvesAre({scene.first}));
 }
 
+// 목록 밖을 가리키는 slot은 "Missing Asset"이고 비울 수 있다. 빈 목록의 0번처럼 새 원소가 앉을
+// 번호를 가리키던 slot을 다시 골라도 기록에 남는다.
+TEST(InputCurveCell_RepairsBrokenSlots) {
+    AssetEnv env;
+    ActionCurveScene scene(env);
+    REQUIRE(scene.ready);
+    const auto breakSlot = [&scene](usize index, uint32 slot) noexcept {
+        return scene.EditSettings([index, slot](input::InputAction& value) noexcept {
+            value.settings.modifiers[index].responseXAsset = slot;
+            return Result<void>::Success();
+        });
+    };
+    REQUIRE(breakSlot(0, 0));
+    auto* box = scene.Cell<InspectorObjectEntryBox>(AxisX);
+    REQUIRE(box != nullptr);
+    CHECK(ShowsText(box->Menu()->Label(), "Missing Asset"));
+    const usize before = scene.shown->History().UndoCount();
+    box->Menu()->Pick(scene.first);
+    CHECK(scene.CurvesAre({scene.first}) && scene.Modifier(0).responseXAsset == 0);
+    CHECK(scene.shown->History().UndoCount() == before + 1);
+    REQUIRE(scene.UndoDocument());
+    CHECK(scene.CurvesAre({}) && scene.Modifier(0).responseXAsset == 0);
+
+    REQUIRE(scene.Pick(AxisX, 0, {}));
+    CHECK(scene.Modifier(0).responseXAsset == NoCurveAssetSlot);
+
+    // 다른 칸이 더한 커브를 깨진 slot이 가리키지 않는다.
+    REQUIRE(scene.Pick(AxisX, 0, scene.first) && breakSlot(1, 1));
+    REQUIRE(scene.Pick(AxisY, 0, scene.second));
+    CHECK(scene.CurvesAre({scene.first, scene.second}));
+    CHECK(scene.Modifier(0).responseYAsset == 1);
+    CHECK(scene.Modifier(1).responseXAsset == NoCurveAssetSlot);
+}
+
+// 칸으로 고른 뒤에는 칸을 다시 만들지 않아도 이름과 알림이 새 값을 말한다.
+TEST(InputCurveCell_UpdatesInPlace) {
+    AssetEnv env;
+    ActionCurveScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.EditSettings([](input::InputAction& value) noexcept {
+        value.settings.modifiers[0].responseXAsset = 9;
+        return Result<void>::Success();
+    }));
+    auto* box = scene.Cell<InspectorObjectEntryBox>(AxisX);
+    REQUIRE(box != nullptr && !scene.Note().IsEmpty());
+    box->Menu()->Pick(scene.first);
+    CHECK(scene.Note().IsEmpty());
+    CHECK(FindText(*scene.cell, "First") && !FindText(*scene.cell, "Missing Asset"));
+}
+
+// 앞에서 남은 커브는 이 에셋을 실제로 바꾸는 편집에서만 빠진다. 남의 편집, 취소, 바꾼 것 없는
+// Transaction, 읽기 전용 창은 목록을 건드리지 않는다.
+TEST(InputCurveCell_CleansOnlyOwnEdits) {
+    AssetEnv env;
+    ActionCurveScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Pick(AxisX, 0, scene.first) && scene.Pick(AxisX, 1, scene.second));
+    scene.Hide();
+    REQUIRE(scene.EditSettings([](input::InputAction& value) noexcept {
+        value.settings.modifiers[0].responseXAsset = NoCurveAssetSlot;
+        return Result<void>::Success();
+    }));
+    REQUIRE(scene.Show(AssetId{scene.jump}));
+    REQUIRE(scene.CurvesAre({scene.first, scene.second}));
+    editor::TransactionHistory& history = scene.shown->History();
+
+    auto other = scene.editing.OpenDocument(AssetId{scene.fire});
+    REQUIRE(other);
+    REQUIRE(scene.EditObject<input::InputAction>(
+        *other.Value(), scene.ObjectOf(AssetId{scene.fire}), "settings",
+        [&env](input::InputAction& value) noexcept {
+            return value.settings.modifiers.TryPushBack(input::InputModifier(env.allocator));
+        }));
+    CHECK(scene.CurvesAre({scene.first, scene.second}));
+
+    // 아무것도 바꾸지 않은 Transaction은 버려지고 redo가 남는다.
+    REQUIRE(scene.UndoDocument());
+    REQUIRE(history.RedoCount() == 1);
+    auto empty = history.Begin("Empty");
+    REQUIRE(empty && history.End(empty.Value()));
+    CHECK(history.RedoCount() == 1 && scene.CurvesAre({scene.first, scene.second}));
+
+    const auto touch = [](input::InputAction& value) noexcept {
+        value.settings.modifiers[0].negateX = !value.settings.modifiers[0].negateX;
+        return Result<void>::Success();
+    };
+    auto canceled = history.Begin("Canceled");
+    REQUIRE(canceled && scene.EditSettings(touch) && history.Cancel(canceled.Value()));
+    CHECK(scene.CurvesAre({scene.first, scene.second}));
+
+    REQUIRE(scene.EditSettings(touch));
+    CHECK(scene.CurvesAre({scene.second}) && scene.Modifier(1).responseXAsset == 0);
+}
+
+// 끌기는 끝낼 때 정리한다. 같은 에셋의 창이 둘이어도 한 번만 정리하고, undo 하나로 돌아온다.
+TEST(InputCurveCell_CleansAfterDrag) {
+    AssetEnv env;
+    ActionCurveScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Pick(AxisX, 0, scene.first) && scene.Pick(AxisX, 1, scene.second));
+    scene.Hide();
+    REQUIRE(scene.EditSettings([](input::InputAction& value) noexcept {
+        value.settings.modifiers[0].responseXAsset = NoCurveAssetSlot;
+        return Result<void>::Success();
+    }));
+    REQUIRE(scene.Show(AssetId{scene.jump}));
+    editor::InputCurveCleanup second;
+    REQUIRE(second.Start({.packages = &scene.Packages(),
+                          .document = scene.shown,
+                          .commands = &scene.edits,
+                          .object = scene.action}));
+
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(scene.Packages().Registry(), scene.Packages().Access(), scene.action,
+                              "settings.modifiers[0].lowerThreshold", path));
+    editor::CommandHeader header;
+    header.document = scene.shown->Id();
+    const usize before = scene.shown->History().UndoCount();
+    const auto begun = scene.edits.BeginInteractive(
+        header, Span<const ObjectHandle>(&scene.action, 1), path.View());
+    REQUIRE(begun.IsSuccess());
+    header.transactionId = begun.transactionId;
+    FieldValue value(env.allocator);
+    value.kind = ValueKind::Float32;
+    value.float32 = 0.5f;
+    REQUIRE(scene.edits.UpdateInteractive(header, value).IsSuccess());
+    CHECK(scene.CurvesAre({scene.first, scene.second}));
+    REQUIRE(scene.edits.CommitInteractive(header, value).IsSuccess());
+    CHECK(scene.CurvesAre({scene.second}) && scene.Modifier(1).responseXAsset == 0);
+    CHECK(scene.shown->History().UndoCount() == before + 1);
+    REQUIRE(scene.UndoDocument());
+    CHECK(scene.CurvesAre({scene.first, scene.second}));
+    CHECK(scene.Modifier(1).responseXAsset == 1);
+    second.Release();
+}
+
 // 고칠 수 없는 문서의 칸은 아무것도 쓰지 않는다.
 TEST(InputCurveCell_ReadOnly) {
     AssetEnv env;
