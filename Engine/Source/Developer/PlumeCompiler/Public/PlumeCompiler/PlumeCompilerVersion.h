@@ -57,6 +57,8 @@ namespace rocks {
 // 다듬지 않음(요청 ignoreParticleReadsForTrim), key의 포트 class 기록에 classFlags.
 // 24: 이미터 요청 attributesReadByPorts(09.16.6절 PU8f5 — 쿠킹이 판정한 포트 속성 읽기)면 다듬지
 // 않음, 다듬기를 볼 때 key의 이미터 기록에 그 칸.
-inline constexpr uint32 PlumeCompilerVersion = 24;
+// 25: 입자 스크립트(생성·갱신·이벤트 처리기)가 이벤트를 쓰는 이미터는 다듬지 않음(06.12.11절
+// 다듬기 5항 — 그동안 빠져 있던 규칙, UE TrimAttributes의 AdditionalDataSetWrites).
+inline constexpr uint32 PlumeCompilerVersion = 25;
 
 } // namespace rocks

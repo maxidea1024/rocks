@@ -590,7 +590,9 @@ TEST(PlumeExport_WorldObjectRules) {
     REQUIRE((rig.IsActive(objects) && rig.IsActive(hidden) && rig.IsActive(moved)));
     rig.On(objects, [&](EffectComponent& effect) noexcept {
         CHECK(effect.SetWorldObject(MeshName, handler.Handle()).Error() == ErrorCode::TypeMismatch);
-        CHECK(effect.GetWorldObject(MeshName).Error() == ErrorCode::TypeMismatch);
+        // GetWorldObject 오류 규칙은 GetObject와 같다(9.15.4절): Object 등급 선언이라 성공이고,
+        // World 값은 들어가지 않았으니 빈 handle이다.
+        CHECK(effect.GetWorldObject(MeshName).Value().IsNull());
         REQUIRE(effect.SetWorldObject(ThingName, handler.Handle()).IsOk());
         CHECK(effect.GetWorldObject(ThingName).Value() == handler.Handle());
     });

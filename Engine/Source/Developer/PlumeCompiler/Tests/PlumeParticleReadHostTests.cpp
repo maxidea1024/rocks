@@ -5,6 +5,7 @@
 #include <Core/Math/Float16.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/ParticleBuffer.h>
@@ -839,13 +840,33 @@ struct WarningCounts {
     uint32 ids = 0;
 };
 
+// 진단 문구 칸 크기다(종류 여섯의 기대·실제 수).
+constexpr usize WarningReportBytes = 256;
+
+// 종류마다 수가 같은가. 다르면 기대·실제 수를 실패 문구로 남긴다(어느 종류가 틀렸는지 보인다).
 bool SameWarnings(PlumeCompilerTestLogs& logs, const WarningCounts& want) noexcept {
-    return logs.Count(LogLevel::Warning, ResolveTemplate) == want.resolve &&
-           logs.Count(LogLevel::Warning, DisabledTemplate) == want.disabled &&
-           logs.Count(LogLevel::Warning, NoNameTemplate) == want.noName &&
-           logs.Count(LogLevel::Warning, UnreadableTemplate) == want.unreadable &&
-           logs.Count(LogLevel::Warning, AlternateTemplate) == want.alternate &&
-           logs.Count(LogLevel::Warning, IdsTemplate) == want.ids;
+    WarningCounts got;
+    got.resolve = logs.Count(LogLevel::Warning, ResolveTemplate);
+    got.disabled = logs.Count(LogLevel::Warning, DisabledTemplate);
+    got.noName = logs.Count(LogLevel::Warning, NoNameTemplate);
+    got.unreadable = logs.Count(LogLevel::Warning, UnreadableTemplate);
+    got.alternate = logs.Count(LogLevel::Warning, AlternateTemplate);
+    got.ids = logs.Count(LogLevel::Warning, IdsTemplate);
+    const bool same = got.resolve == want.resolve && got.disabled == want.disabled &&
+                      got.noName == want.noName && got.unreadable == want.unreadable &&
+                      got.alternate == want.alternate && got.ids == want.ids;
+    if (!same) {
+        char buffer[WarningReportBytes] = {};
+        FixedStringBuilder report(Span<char>(buffer, WarningReportBytes));
+        (void)report.TryAppendFormat(
+            "warnings resolve {}/{} disabled {}/{} noName {}/{} unreadable {}/{} alternate {}/{} "
+            "ids {}/{} (got/want)",
+            got.resolve, want.resolve, got.disabled, want.disabled, got.noName, want.noName,
+            got.unreadable, want.unreadable, got.alternate, want.alternate, got.ids, want.ids);
+        test::RecordFailure(report.CString(), __FILE__, __LINE__);
+    }
+
+    return same;
 }
 
 // 전체 장면(값·수·경고·Self·시스템 읽기)이다.
@@ -961,16 +982,23 @@ TEST(PlumeParticleRead_HostDeadIds) {
     scene.ReadPrevious();
     ReadRun run(env, scene);
     PlumeSystemInstance* instance = run.Add();
-    constexpr int32 Frames = 3;
-    for (int32 frame = 0; frame < Frames; ++frame) {
-        run.Tick();
-    }
-
-    // 셋째 프레임 B 갱신 행 0..SpawnA−1은 둘째 프레임에 저장한 A ID를 가진다.
-    const int32 tag = instance->Emitter(SlotA).Particles().AcquireTag();
+    run.Tick();
+    run.Tick();
+    // 둘째 프레임 B 갱신 행 0..SpawnA−1이 저장한 ID는 둘째 프레임 A ID(그 tag)다.
+    const int32 previousTag = instance->Emitter(SlotA).Particles().AcquireTag();
     REQUIRE(instance->Emitter(SlotA).NumParticles() == SpawnA);
     for (int32 row = 0; row < SpawnA; ++row) {
-        CHECK(run.Int(*instance, SlotB, "Particles.PrevId", 1, row) != tag);
+        CHECK(run.Int(*instance, SlotB, "Particles.PrevId", 1, row) == previousTag);
+    }
+
+    // 셋째 프레임: A가 그 입자를 모두 버리고 새로 만든다(다른 tag). B는 저장한 ID로 읽지 못하고,
+    // 읽은 뒤 PrevId를 이번 프레임 ID로 덮는다.
+    run.Tick();
+    const int32 tag = instance->Emitter(SlotA).Particles().AcquireTag();
+    CHECK(tag != previousTag);
+    REQUIRE(instance->Emitter(SlotA).NumParticles() == SpawnA);
+    for (int32 row = 0; row < SpawnA; ++row) {
+        CHECK(run.Int(*instance, SlotB, "Particles.PrevId", 1, row) == tag);
         CHECK(run.Int(*instance, SlotB, "Particles.DeadValid", 0, row) == VmFalse);
         // 이번 프레임 ID로는 읽는다.
         CHECK(run.Int(*instance, SlotB, "Particles.SIValid", 0, row) == VmTrue);
@@ -999,8 +1027,9 @@ TEST(PlumeParticleRead_HostSpawnKills) {
 
 TEST(PlumeParticleRead_HostEventSelf) {
     // 이벤트 처리기 패스의 Self 읽기는 같은 프레임 주 패스 값이다(9.16.5절): 둘째 프레임에 A 입자
-    // SpawnA개가 이벤트를 쓰면 B 처리기가 SpawnA개를 만들고, 그 행은 주 패스 뒤 B 수(두 프레임
-    // 생성)와 주 패스 생성 수(SpawnB)를 읽는다. 주 패스 행은 처리기를 돌지 않는다.
+    // SpawnA개가 이벤트를 쓰면 B 주 패스의 생성 단계가 SpawnA개를 더 만들고(UE TotalNumSpawned),
+    // 처리기 행은 그 뒤 B 수(두 프레임 생성 + 이벤트 생성)와 생성 수(SpawnB + 이벤트 생성)를
+    // 읽는다. 주 패스 행은 처리기를 돌지 않는다.
     PortScriptEnv env;
     SceneOptions options;
     options.eventSelf = true;
@@ -1011,11 +1040,12 @@ TEST(PlumeParticleRead_HostEventSelf) {
     REQUIRE(instance->Emitter(SlotB).NumParticles() == SpawnB);
     run.Tick();
     const int32 mainCount = SpawnB * 2;
-    REQUIRE(instance->Emitter(SlotB).NumParticles() == mainCount + SpawnA);
+    const int32 afterMain = mainCount + SpawnA;
+    REQUIRE(instance->Emitter(SlotB).NumParticles() == afterMain);
     CHECK(run.Int(*instance, SlotB, "Particles.EventNum", 0, 0) == 0);
-    for (int32 row = mainCount; row < mainCount + SpawnA; ++row) {
-        CHECK(run.Int(*instance, SlotB, "Particles.EventNum", 0, row) == mainCount);
-        CHECK(run.Int(*instance, SlotB, "Particles.EventSpawned", 0, row) == SpawnB);
+    for (int32 row = mainCount; row < afterMain; ++row) {
+        CHECK(run.Int(*instance, SlotB, "Particles.EventNum", 0, row) == afterMain);
+        CHECK(run.Int(*instance, SlotB, "Particles.EventSpawned", 0, row) == SpawnB + SpawnA);
     }
 }
 

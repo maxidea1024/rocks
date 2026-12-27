@@ -42,6 +42,8 @@ constexpr uint64 TrimHandlerHigh = 0x504c554d45545248ull;
 constexpr uint64 TrimHandlerLow = 1;
 // 처리기 원천 이미터 B의 slot이다(A는 0).
 constexpr uint64 TrimSourceSlot = 1;
+// 이미터 둘(A·B) 요청의 EmitterRef slot 수다.
+constexpr usize TrimTwoEmitters = 2;
 // key Text 칸 길이 머리 byte 수다(u32 LE).
 constexpr usize TrimKeyLengthBytes = 4;
 
@@ -227,7 +229,7 @@ TEST(PlumeExportPort_TrimStages) {
             TrimOther other(env, true);
             const PlumeSystemCompileEmitter emitters[] = {
                 emitter.Entry(), other.emitter.Entry(TrimSourceSlot, SystemEmitterB)};
-            SystemDoc system(env);
+            SystemDoc system(env, true, StringView(), {}, false, TrimTwoEmitters);
             system.trim = true;
             system.ignoreParticleReads = ignore;
             system.userParameters = users;
@@ -244,7 +246,7 @@ TEST(PlumeExportPort_TrimStages) {
     TrimOther other(env, true);
     const PlumeSystemCompileEmitter emitters[] = {
         plain.Entry(), other.emitter.Entry(TrimSourceSlot, SystemEmitterB)};
-    SystemDoc system(env);
+    SystemDoc system(env, true, StringView(), {}, false, TrimTwoEmitters);
     system.trim = true;
     system.userParameters = users;
     const PlumeCompiledSystem compiled = system.Compile(env, emitters);
@@ -262,7 +264,7 @@ TEST(PlumeExportPort_TrimOtherEmitter) {
     TrimOther other(env, false);
     const PlumeSystemCompileEmitter emitters[] = {
         emitter.Entry(), other.emitter.Entry(TrimSourceSlot, SystemEmitterB)};
-    SystemDoc system(env);
+    SystemDoc system(env, true, StringView(), {}, false, TrimTwoEmitters);
     system.trim = true;
     system.userParameters = users;
     const PlumeCompiledSystem compiled = system.Compile(env, emitters);

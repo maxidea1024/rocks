@@ -755,6 +755,24 @@ bool SystemCompileReadsOwnAttributes(const PlumeCompiledSystem& result,
             SystemCompilePortsReadOwnAttributes(result.systemUpdate.ports.View(), emitter));
 }
 
+// 입자 스크립트(생성·갱신·이벤트 처리기)가 이벤트를 쓰는가다(06.12.11절 다듬기 5항 — UE
+// TrimAttributes는 입자 스크립트 묶음에 AdditionalDataSetWrites가 있으면 다듬지 않는다: 이벤트
+// 쓰기의 변수 연결을 보지 않기 때문이다). 요청 ignoreParticleReadsForTrim과 상관없다.
+bool SystemCompileWritesEvents(const PlumeCompiledEmitter& slot) noexcept {
+    if (!slot.particleSpawn.eventsWritten.IsEmpty() ||
+        !slot.particleUpdate.eventsWritten.IsEmpty()) {
+        return true;
+    }
+
+    for (const PlumeCompiledScript& handler : slot.eventHandlerScripts) {
+        if (!handler.eventsWritten.IsEmpty()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 렌더러가 읽는 이전 값 속성(rendererPreviousAttributes — Particles.Previous.X)마다 원본
 // Particles.X가 모은 속성에 있으면 원본 타입으로 더하고 이름 순으로 다시 정렬한다(10.12.4절 합성 —
 // UE bFoundSource, 없으면 더하지 않아 렌더러는 기본값을 읽는다). 더한 속성은 생성·갱신이 커밋한다.
@@ -1066,11 +1084,12 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         // 다듬기(입자 생성·갱신·처리기 스크립트가 모두 성공했을 때만 — 오류가 있으면 그대로).
         bool recompile = false;
         Array<PlumeScriptAttribute> discarded(allocator);
-        // 자기 속성을 읽는 포트(Export — 9.15.6절)를 쓰는 이미터와 쿠킹이 포트 읽기를 알린
-        // 이미터(attributesReadByPorts — 9.16.6절)는 다듬지 않는다(요청
-        // ignoreParticleReadsForTrim이면 보지 않는다). 다듬지 않은 까닭은 결과에 남기지 않는다.
-        bool trimBlocked = false;
-        if (request.trimAttributes && !request.ignoreParticleReadsForTrim) {
+        // 이벤트를 쓰는 이미터(06.12.11절 다듬기 5항), 자기 속성을 읽는 포트(Export — 9.15.6절)를
+        // 쓰는 이미터와 쿠킹이 포트 읽기를 알린 이미터(attributesReadByPorts — 9.16.6절)는 다듬지
+        // 않는다(포트 둘은 요청 ignoreParticleReadsForTrim이면 보지 않는다). 다듬지 않은 까닭은
+        // 결과에 남기지 않는다.
+        bool trimBlocked = request.trimAttributes && SystemCompileWritesEvents(slot);
+        if (request.trimAttributes && !trimBlocked && !request.ignoreParticleReadsForTrim) {
             auto emitterName = names.TryIntern(emitter.name);
             if (!emitterName) {
                 return Out::Failure(emitterName.Error());

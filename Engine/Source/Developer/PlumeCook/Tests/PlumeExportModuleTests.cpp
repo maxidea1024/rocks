@@ -51,17 +51,19 @@
 #include <PlumeTestFixtures/PlumeFixtureExportHandler.generated.h>
 #include <PlumeTestFixtures/PlumeFixtureExportHandler.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
+#include <PlumeTestFixtures/PlumeScriptPortTestEnv.h>
 #include <TestSupport/Test.h>
 
 #include <stdio.h>
 
 // PU8f4 Export Particle Data To Blueprint golden이다(Docs/Design/Plume/09-DataPorts/
 // 09.15-Pu8f4ExportPort.ko.md 9.15.7절): 엔진 원본 Modules/ExportParticleData/
-// ExportParticleDataToBlueprint를 입자 갱신에 부르고(입력은 모두 명시), 모듈 기본값 Export 포트
-// 사본의 handler 매개변수를 User.H(World handler)로 맞춰 시뮬레이션 호스트에서 돈다. tick마다
-// 호스트 보관함을 꺼내 부르고(World 전달 대신) handler가 받은 입자 수·값과 모듈 출력
-// DataWasExportedThisFrame을 UE 그래프 식(SetBoolByTimer 포함)을 손으로 푼 기대와 견준다.
-// 입자는 프레임마다 BenchRows개 생기고(CurveRigSpawn) 생긴 프레임의 갱신은 건너뛴다(08.16절).
+// ExportParticleDataToBlueprint를 입자 갱신에 부르고(입력은 모두 명시), 이미터 그래프의 Export 포트
+// Input(UE 스택이 DI 입력마다 만드는 override — 모듈에는 DI 기본값이 없다) 사본의 handler
+// 매개변수를 User.H(World handler)로 맞춰 시뮬레이션 호스트에서 돈다. tick마다 호스트 보관함을 꺼내
+// 부르고(World 전달 대신) handler가 받은 입자 수·값과 모듈 출력 DataWasExportedThisFrame을 UE
+// 그래프 식(SetBoolByTimer 포함)을 손으로 푼 기대와 견준다. 입자는 프레임마다 BenchRows개
+// 생기고(CurveRigSpawn) 생긴 프레임의 갱신은 건너뛴다(08.16절).
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -79,6 +81,9 @@ constexpr StringView ExportModuleExportedOutput = "Output.Export.DataWasExported
 constexpr StringView ExportModuleExportedProbe = "Particles.ExportedProbe";
 constexpr StringView ExportModuleHandlerName = "User.H";
 constexpr StringView ExportModuleClass = "ExportPort";
+// 모듈 DI 입력(별칭 Module. → 호출 이름)과 이미터 그래프의 포트 Input 이름이다.
+constexpr StringView ExportModuleInterfaceInput = "Export.Export Particle Data Interface";
+constexpr StringView ExportModulePortInput = "ExportInterface";
 constexpr float ExportModulePosition[] = {1.5f, -2.0f, 3.25f};
 constexpr float ExportModuleSize = 4.5f;
 constexpr float ExportModuleVelocity[] = {-5.0f, 6.5f, 7.0f};
@@ -164,11 +169,11 @@ struct ExportModuleRecord {
 // 사라진다.
 class ExportModuleRig {
 public:
-    ExportModuleRig(ModuleBench& bench, const PlumeCompiledSystemData& data,
+    ExportModuleRig(ModuleBench& bench, const PlumeCompiledSystemData& data, Guid portInput,
                     ObjectHandle handler) noexcept
         : bench_(bench), data_(data), objects_(bench.env.allocator), runtimes_(bench.env.allocator),
           table_(bench.env.allocator), host_(HostSettings()) {
-        ready = Make(handler);
+        ready = Make(portInput, handler);
     }
 
     ExportModuleRig(const ExportModuleRig&) = delete;
@@ -244,8 +249,8 @@ private:
         CHECK(static_cast<bool>(registry.Discard(registry.OwnerAccess(), handle)));
     }
 
-    // 근원 하나가 모듈 기본값(Script 주인) Export 포트인가.
-    bool SourceIsModuleDefault() const noexcept {
+    // 근원 하나가 이미터 그래프 포트 Input(portInput — 스크립트 판 주인이 아님)의 Export 포트인가.
+    bool SourceIsEmitterInput(Guid portInput) const noexcept {
         if (data_.portSources.Size() != 1) {
             fprintf(stderr, "export module has %u port sources\n",
                     static_cast<uint32>(data_.portSources.Size()));
@@ -266,8 +271,7 @@ private:
         }
 
         const PlumeCompiledPortData& port = origin->ports[static_cast<usize>(source.element)];
-        return port.owner == PlumePortOwnerKind::Script &&
-               port.script == PlumeEngineScriptExportParticleDataToBlueprintId;
+        return port.owner != PlumePortOwnerKind::Script && port.node == portInput;
     }
 
     // 사본의 기본값을 읽고 handler 매개변수를 User.H로 맞춘다.
@@ -291,8 +295,8 @@ private:
         return true;
     }
 
-    bool Make(ObjectHandle handler) noexcept {
-        if (!SourceIsModuleDefault()) {
+    bool Make(Guid portInput, ObjectHandle handler) noexcept {
+        if (!SourceIsEmitterInput(portInput)) {
             return false;
         }
 
@@ -417,10 +421,13 @@ ExportModuleRecord ExportModuleRead(ModuleBench& bench, ObjectHandle handle) noe
     return record;
 }
 
-// 입자 갱신 사슬: 입력을 모두 쓰고(Delay는 writeDelay일 때) 모듈을 부른 뒤 출력
-// DataWasExportedThisFrame을 probe로 옮긴다.
-void ExportModuleBuild(BenchFunctionEmitter& function, const ExportModuleCase& test) noexcept {
+// 입자 갱신 사슬: 입력을 모두 쓰고(Delay는 writeDelay일 때 — DI 입력은 이미터 포트 Input) 모듈을
+// 부른 뒤 출력 DataWasExportedThisFrame을 probe로 옮긴다. 포트 Input 노드 id다.
+Guid ExportModuleBuild(BenchFunctionEmitter& function, const ExportModuleCase& test) noexcept {
     BenchChain& update = function.update;
+    const Guid port =
+        pct::PortInput(function.emitter.doc, ExportModulePortInput, ExportModuleClass, false);
+    update.Store(port, "Output", ExportModuleInterfaceInput, ExportModuleClass);
     update.Write(ExportModulePositionInput, "vec3",
                  pct::FloatBytes(
                      {ExportModulePosition[0], ExportModulePosition[1], ExportModulePosition[2]}));
@@ -440,6 +447,7 @@ void ExportModuleBuild(BenchFunctionEmitter& function, const ExportModuleCase& t
     function.SetBool(call, ExportModuleTimerPin, test.useDelayTimer);
     update.Then(call);
     update.Copy(ExportModuleExportedOutput, ExportModuleExportedProbe, "bool");
+    return port;
 }
 
 bool ExportModuleSameParticle(const PlumeBasicParticleData& particle) noexcept {
@@ -456,15 +464,15 @@ void ExportModuleCheck(const ExportModuleCase& test) noexcept {
     REQUIRE(bench.ImportAll());
     BenchFunctionEmitter function(bench);
     CurveRigSpawn(function);
-    ExportModuleBuild(function, test);
+    const Guid portInput = ExportModuleBuild(function, test);
     BenchFunctionCompile compiled(function, false);
     REQUIRE(compiled.Clean());
     RootRef<PlumeFixtureExportHandler> handler = ExportModuleHandler(bench);
     {
-        ExportModuleRig rig(bench, compiled.compiled.data, handler.Handle());
+        ExportModuleRig rig(bench, compiled.compiled.data, portInput, handler.Handle());
         REQUIRE(rig.ready);
-        // 변환 결과 기본값: handler 매개변수 없음(UE 원본 — 사용자가 고른다), GPU 칸은 class
-        // 기본값.
+        // 사본 기본값은 class 기본값이다(UE 스택이 새로 만드는 DI): handler 매개변수 없음(사용자가
+        // 고른다), GPU 칸 FixedSize.
         CHECK(rig.defaultBindingEmpty);
         CHECK(rig.defaultMode == PlumeExportGpuAllocationMode::FixedSize);
         const ExportModuleSchedule schedule(test);

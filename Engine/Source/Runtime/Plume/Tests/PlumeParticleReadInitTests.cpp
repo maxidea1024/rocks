@@ -269,7 +269,8 @@ TEST(PlumeParticleRead_InitOutOfMemory) {
     // DestroyInstance를 부르지 않는다 — PlumePortRuntime 계약).
     for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
         InstanceBlock failed{};
-        failing.FailOnAttempt(failing.Attempts() + attempt);
+        // FailOnAttempt는 시도 수를 0부터 다시 센다(순번은 이번 InitInstance 안의 것이다).
+        failing.FailOnAttempt(attempt);
         auto result = runtime.InitInstance(failed.bytes, scene.Context(ReadSource));
         failing.DisableFailure();
         CHECK((!result && result.Error() == ErrorCode::OutOfMemory));

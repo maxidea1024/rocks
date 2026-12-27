@@ -981,7 +981,13 @@ TEST(Plume_ParticleSetSpawnedCount) {
     CHECK(set.CurrentData()->InstanceCount() == 0);
     CHECK(set.CurrentData()->SpawnedCount() == 0);
 
-    // 프레임 처음 쓰기 버퍼는 0이고, ResetBuffers의 빈 현재 버퍼도 0이다.
+    // 프레임 처음 쓰기 버퍼는 0이다. 쓰기 결과를 버리면(EndSimulate(false)) 현재 버퍼의 생성 수가
+    // 그대로 남고, ResetBuffers의 빈 현재 버퍼는 0이다.
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(SpawnedRows)));
+    set.SetDestinationCount(SpawnedRows);
+    set.SetDestinationSpawnedCount(SpawnedKept);
+    set.EndSimulate();
     REQUIRE(static_cast<bool>(set.BeginSimulate()));
     CHECK(set.DestinationData()->SpawnedCount() == 0);
     set.EndSimulate(false);
