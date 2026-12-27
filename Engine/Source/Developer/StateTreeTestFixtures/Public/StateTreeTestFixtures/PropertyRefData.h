@@ -8,7 +8,7 @@ namespace rocks::state_tree_fixture {
 // property ref 시험의 대상 instance data다(Docs/Design/StateTree 8.8절): 받는 형식마다 선택 ref
 // 하나다. 형식의 생성 헤더가 필요하므로 ref는 생성자(StateTreePropertyRefNodes.cpp)가 만든다.
 ROCKS_STRUCT()
-struct PropertyRefData {
+struct ROCKS_STATETREETESTFIXTURES_API PropertyRefData {
     ROCKS_GENERATED_BODY()
 
     PropertyRefData() noexcept;
