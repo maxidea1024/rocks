@@ -137,9 +137,10 @@ constinit CVar<int32> RpcMaxPendingBytesVar =
         .Range(1024, 64 * 1024 * 1024)
         .Clamp();
 constinit CVar<int32> RpcUnreliableLifeVar =
-    cvar::Var("net.rpc.unreliable_life", static_cast<int32>(Defaults.rpc.unreliableLife))
-        .Help("Send passes that an unreliable RPC call waits for room before it is dropped.")
-        .Range(1, 1000)
+    cvar::Var("net.rpc.unreliable_life_ms", static_cast<int32>(Defaults.rpc.unreliableLifeMs))
+        .Help("Milliseconds that an unreliable RPC call waits for room in a packet before it is "
+              "dropped. The first try is always made.")
+        .Range(0, 60'000)
         .Clamp();
 constinit CVar<bool> RecordGuardsVar =
     cvar::Var("net.debug.record_guards", false)
@@ -270,7 +271,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.rpc.maxBytesPerSecond = RpcMaxBytesVar.Get();
     settings.rpc.floodFactor = RpcFloodFactorVar.Get();
     settings.rpc.maxPendingBytes = static_cast<uint32>(RpcMaxPendingBytesVar.Get());
-    settings.rpc.unreliableLife = static_cast<uint32>(RpcUnreliableLifeVar.Get());
+    settings.rpc.unreliableLifeMs = static_cast<uint32>(RpcUnreliableLifeVar.Get());
     return settings;
 }
 

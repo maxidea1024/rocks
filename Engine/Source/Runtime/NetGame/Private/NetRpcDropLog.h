@@ -36,6 +36,8 @@ private:
     };
 
     Entry entries_[MaxEntries];
+    // 자리를 다른 RPC에 내준 것이 알리지 못한 수다.
+    uint64 forgotten_ = 0;
 };
 
 } // namespace rocks::net

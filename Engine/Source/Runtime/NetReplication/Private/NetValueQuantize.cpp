@@ -79,6 +79,10 @@ Result<NetStateBlock*> NetValueOps::AllocateBlock(uint32 count, usize size) noex
 
     auto* block = ::new (memory.Value()) NetStateBlock{count, static_cast<uint32>(size)};
     platform::MemoryZero(block->Data(), size);
+    if (context_.blockBytes != nullptr) {
+        *context_.blockBytes += sizeof(NetStateBlock) + size;
+    }
+
     return Result<NetStateBlock*>::Success(block);
 }
 

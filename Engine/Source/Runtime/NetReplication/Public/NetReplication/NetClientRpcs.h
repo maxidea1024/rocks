@@ -50,15 +50,16 @@ struct NetClientRpcsDesc {
 //   // PlayerStart를 받으면
 //   rpcs.SetStarted();
 //   // 송신 단계마다 한 번, 그 뒤 NetConnectionClient::WriteFrames마다
-//   rpcs.BeginPass(&stats);
+//   rpcs.BeginPass(nowNs, &stats);
 //   return rpcs.WriteFrames(packet, &stats);
 //   // 연결의 결말마다
 //   rpcs.OnPacketFate(fate, &stats);
 class NetClientRpcs {
 public:
-    // 객체 하나의 확정되지 않은 신뢰 RPC의 상한이다. 넘으면 연결을 닫는다.
-    static constexpr usize MaxStreamCalls = 32;
-    static constexpr usize MaxStreamBytes = 16 * 1024;
+    // 객체 하나의 확정되지 않은 신뢰 RPC의 상한이다. 넘으면 연결을 닫는다. 한꺼번에 가는 것은
+    // 그중 앞의 32개다. 회선이 몇 초 멈춰도 계속 부르는 게임이 닫히지 않을 만큼 둔다.
+    static constexpr usize MaxStreamCalls = 256;
+    static constexpr usize MaxStreamBytes = 64 * 1024;
     // 객체 하나에서 기다리는 비신뢰 RPC의 상한이다. 넘으면 가장 오래된 것을 버린다.
     static constexpr usize MaxUnreliable = 16;
 
@@ -87,7 +88,7 @@ public:
                                                  NetStatBlock* stats) noexcept;
 
     // 송신 단계를 시작한다. 이제 보낼 수 없는 것을 버리고 오래 기다린 비신뢰 RPC를 버린다.
-    ROCKS_NETREPLICATION_API void BeginPass(NetStatBlock* stats) noexcept;
+    ROCKS_NETREPLICATION_API void BeginPass(uint64 nowNs, NetStatBlock* stats) noexcept;
 
     // Rpc frame 하나를 쓴다. 더 쓸 것이 남았으면 참이다.
     ROCKS_NETREPLICATION_API bool WriteFrames(NetPacketWriter& packet,
@@ -134,7 +135,9 @@ private:
     Stream* OpenStream(NetObjectId id, uint8 epoch, NetStatBlock* stats) noexcept;
     NetRpcDrop AddReliable(Stream& stream, Call&& call, StringView name) noexcept;
     NetRpcDrop AddUnreliable(Stream& stream, Call&& call, NetStatBlock* stats) noexcept;
-    void RefreshCalls(Stream& stream, NetStatBlock* stats) noexcept;
+    // 객체 하나나 연결 전체가 상한의 절반을 넘었으면 한 번 경고한다.
+    void WarnHalfFull(Stream& stream, StringView name) noexcept;
+    void RefreshCalls(Stream& stream, uint64 nowNs, NetStatBlock* stats) noexcept;
     void DropCalls(Stream& stream, NetRpcDrop why, NetStatBlock* stats) noexcept;
     void RemoveStream(usize position) noexcept;
     // 자리가 모자라면 아무것도 남기지 않고 거짓이다.

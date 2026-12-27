@@ -142,6 +142,9 @@ struct NetValueContext {
     // 강한 참조가 있는 필드를 Dequantize할 때 그 값을 가진 객체다(없으면 Fatal). 호출자가 객체의
     // Borrow를 쥔다.
     const RuntimeReferenceOwner* owner = nullptr;
+    // 있으면 상태가 새로 갖는 블록(문자열과 컨테이너)의 byte 수를 더한다. 상대가 보낸 값이 메모리를
+    // 얼마나 쓰는지 셀 때 쓴다.
+    usize* blockBytes = nullptr;
 };
 
 struct NetValueTextOptions {

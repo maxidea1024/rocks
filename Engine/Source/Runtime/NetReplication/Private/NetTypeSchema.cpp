@@ -3,6 +3,7 @@
 #include "NetShapeTree.h"
 
 #include <Core/Assert.h>
+#include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetTypeNames.h>
 #include <NetReplication/NetTypeSchema.h>
@@ -58,7 +59,20 @@ Result<void> AddRpc(const TypeLease& type, uint32 number, NetSchemaFailure& fail
                 }
             }
 
-            return rpcs.TryPushBack(NetRpcSchema{&function, Move(arguments.Value())});
+            StringBuilder<128> text(NetAllocator());
+            text.AppendFormat("{}::{}", NetTypeName(type), name);
+            String fullName(NetAllocator());
+            auto named = text.Status();
+            if (named) {
+                named = fullName.TryAssign(text.View());
+            }
+
+            if (!named) {
+                return named;
+            }
+
+            return rpcs.TryPushBack(
+                NetRpcSchema{&function, Move(arguments.Value()), Move(fullName)});
         }
 
         built = Result<void>::Failure(arguments.Error());

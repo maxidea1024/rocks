@@ -35,7 +35,7 @@ public:
 
     // 클라이언트가 지금 보낼 것의 첫 항목이다. 클라이언트에는 도착한 것으로 해 둔다.
     Forged Take() noexcept {
-        bed_->sender.BeginPass(&bed_->client.stats);
+        bed_->sender.BeginPass(bed_->now, &bed_->client.stats);
         RpcPacket packet;
         bed_->Write(packet, 1'150);
         bed_->Resolve(packet, true);
@@ -438,8 +438,9 @@ TEST(NetServerRpcs_FramesOfOthersAreSkipped) {
     NetBitReader none(forger.Bits().View());
     CHECK(bed.receiver.ReadFrame(0, none, bed.now, bed.tick) == NetFrameOutcome::Accepted);
     CHECK((bed.receiver.QueuedCount() == 0 && bed.Got(StatRpcReceived) == 0));
-    CHECK(bed.receiver.AddConnection(0).Error() == ErrorCode::InvalidArgument);
-    CHECK(bed.receiver.AddConnection(bed.connection).Error() == ErrorCode::InvalidArgument);
+    CHECK(bed.receiver.AddConnection(0, bed.now).Error() == ErrorCode::InvalidArgument);
+    CHECK(bed.receiver.AddConnection(bed.connection, bed.now).Error() ==
+          ErrorCode::InvalidArgument);
     bed.receiver.RemoveConnection(77);
 }
 
@@ -642,7 +643,7 @@ TEST(NetServerRpcs_BodiesMayTearThingsDown) {
         CHECK((bed.receiver.QueuedCount() == 0 && bed.receiver.HeldCount() == 0));
         if (act != 0) {
             // 같은 번호로 다시 들어올 수 있다. 순번은 처음부터다.
-            CHECK(bed.receiver.AddConnection(bed.connection));
+            CHECK(bed.receiver.AddConnection(bed.connection, bed.now));
         }
     }
 }
@@ -650,6 +651,8 @@ TEST(NetServerRpcs_BodiesMayTearThingsDown) {
 // 대기열이 차면 받지 않은 것으로 하고, 돌고 나면 이어서 받는다.
 TEST(NetServerRpcs_FullQueuesAskForAResend) {
     ReplicationTypes types;
+    String text(types.allocator);
+    LogCounter logs(types.allocator, &text);
     RpcBed bed(types, {.settings = {.maxPerSecond = 1.0e6, .maxBytesPerSecond = 1.0e9}});
     constexpr uint32 Objects = 10;
     RpcObject<RpcCommands> objects[Objects];
@@ -669,6 +672,7 @@ TEST(NetServerRpcs_FullQueuesAskForAResend) {
     (void)bed.Carry();
     CHECK(bed.receiver.QueuedCount() == NetServerRpcs::MaxQueuedCalls);
     CHECK((bed.Got(StatRpcRetried) != 0 && bed.sender.PendingCalls() != 0));
+    CHECK((logs.warnings == 1 && text.View().Contains("RpcCommands::Step does not fit")));
     // 비신뢰는 다시 오지 않으므로 버린다.
     CHECK(forger.Send(wave) == NetFrameOutcome::Accepted);
     CHECK(bed.ReceiveDrops(NetRpcDrop::Rate) == 1);
@@ -692,6 +696,45 @@ TEST(NetServerRpcs_FullQueuesAskForAResend) {
     }
 
     CHECK((bed.violations == 0 && bed.floods == 0));
+    CHECK((logs.warnings == 1 && logs.errors == 0));
+}
+
+// 짧은 항목이 큰 메모리로 풀려도 상한 안이다.
+TEST(NetServerRpcs_UnpackedArgumentsAreBounded) {
+    ReplicationTypes types;
+    RpcBed bed(types, {.settings = {.maxPerSecond = 1.0e6, .maxBytesPerSecond = 1.0e9}});
+    constexpr uint32 Objects = 8;
+    RpcObject<RpcCommands> objects[Objects];
+    for (RpcObject<RpcCommands>& object : objects) {
+        object = bed.Add<RpcCommands>();
+    }
+
+    Array<WeakObjectRef<Object>> nothing(types.allocator);
+    REQUIRE(nothing.TryResize(200));
+    Forger forger(bed);
+    bed.On<RpcCommands>(objects[0].id)->SendGather(nothing);
+    Forged gather = forger.Take();
+    CHECK(gather.item.length < 100 * 8);
+    uint32 held = 0;
+    uint32 refused = 0;
+    for (const RpcObject<RpcCommands>& object : objects) {
+        gather.item.object = object.id;
+        for (uint16 sequence = 1; sequence < 32; ++sequence) {
+            gather.item.sequence = sequence;
+            (forger.Send(gather) == NetFrameOutcome::Accepted ? held : refused) += 1;
+        }
+    }
+
+    // 원소 하나가 적어도 객체 번호와 부분을 갖는다.
+    constexpr usize Least = 200 * sizeof(NetObjectReference);
+    CHECK((held != 0 && refused != 0 && held * Least <= NetServerRpcs::MaxHeldBytes));
+    CHECK(bed.receiver.HeldCount() == held);
+    for (uint32 at = 0; at < Objects; ++at) {
+        bed.server.replication.Unregister(objects[at].id);
+    }
+
+    bed.Run();
+    CHECK((bed.receiver.HeldCount() == 0 && bed.ReceiveDrops(NetRpcDrop::NoObject) == held));
 }
 
 // 큰 인자도 붙잡는 양에 상한이 있다. 비어 있으면 하나는 언제나 받는다.
@@ -737,6 +780,161 @@ TEST(NetServerRpcs_HeldBytesAreBounded) {
     }
 
     CHECK(bed.ReceiveDrops(NetRpcDrop::NoObject) != 0);
+}
+
+// 내용이 없는 순번은 메모리를 쓰지 않고, 어떤 차례로 와도 뒤를 풀어 준다.
+TEST(NetServerRpcs_EmptySequencesOnlyMoveTheOrder) {
+    ReplicationTypes types;
+    NFailAllocator failing(types.allocator);
+    ScopedNetAllocatorOverride scope(failing);
+    RpcBed bed(types);
+    const auto object = bed.Add<RpcCommands>();
+    Forger forger(bed);
+    bed.On<RpcCommands>(object.id)->SendStep(1);
+    Forged step = forger.Take();
+    step.item.sequence = 7;
+    CHECK(forger.Send(step) == NetFrameOutcome::Accepted);
+    Forged empty = step;
+    empty.item.live = false;
+    empty.item.length = 0;
+    failing.FailFromAttempt(1);
+    for (const uint16 sequence : {31, 3, 1, 6, 2, 5, 9, 4, 8}) {
+        empty.item.sequence = sequence;
+        CHECK(forger.Send(empty) == NetFrameOutcome::Accepted);
+        CHECK(forger.Send(empty) == NetFrameOutcome::Accepted); // 겹쳐 온 것이다
+    }
+
+    failing.DisableFailure();
+    CHECK((bed.Got(StatRpcEmpty) == 9 && bed.Got(StatRpcDuplicate) == 9));
+    CHECK((bed.receiver.HeldCount() == 1 && bed.receiver.QueuedCount() == 0));
+    step.item.sequence = 0;
+    CHECK(forger.Send(step) == NetFrameOutcome::Accepted);
+    CHECK((bed.receiver.HeldCount() == 0 && bed.receiver.QueuedCount() == 2));
+    // 다음은 10이다. 9까지는 이미 받았다.
+    for (const uint16 sequence : {9, 10}) {
+        step.item.sequence = sequence;
+        CHECK(forger.Send(step) == NetFrameOutcome::Accepted);
+    }
+
+    CHECK((bed.receiver.QueuedCount() == 3 && bed.Got(StatRpcDuplicate) == 10));
+    // 31은 이미 왔으므로 11부터 30까지 채우면 32가 바로 돈다.
+    for (uint16 sequence = 11; sequence < 31; ++sequence) {
+        empty.item.sequence = sequence;
+        CHECK(forger.Send(empty) == NetFrameOutcome::Accepted);
+    }
+
+    step.item.sequence = 32;
+    CHECK(forger.Send(step) == NetFrameOutcome::Accepted);
+    CHECK((bed.receiver.HeldCount() == 0 && bed.receiver.QueuedCount() == 4));
+    bed.Run();
+    CHECK(HasLog(bed.server.Get(object.root), {1, 1, 1, 1}));
+}
+
+// 무엇을 부르는지 모를 항목만 보내도 넘친 것으로 센다.
+TEST(NetServerRpcs_EveryItemCountsAsTraffic) {
+    ReplicationTypes types;
+    for (const uint32 kind : {0U, 1U, 2U}) {
+        RpcBed bed(types);
+        const auto object = bed.Add<RpcCommands>();
+        const auto other = bed.Add<RpcCommands>({.owned = false});
+        bed.receiver.SetSettings({.maxPerSecond = 5.0});
+        Forger forger(bed);
+        bed.On<RpcCommands>(object.id)->SendStep(1);
+        Forged item = forger.Take();
+        item.item.object = other.id;
+        item.item.stream = bed.server.replication.RpcPeerOf(bed.connection, other.id).stream;
+        if (kind == 0) { // 소유하지 않은 객체의 빈 순번
+            item.item.live = false;
+            item.item.length = 0;
+        } else if (kind == 1) { // 지난 회차
+            item.item.stream += 1;
+        } else { // 없는 객체
+            item.item.object = NetObjectId(other.id.Index() + 50, 1);
+        }
+
+        uint16 sequence = 0;
+        const auto burst = [&](uint32 count) noexcept {
+            for (uint32 call = 0; call < count; ++call) {
+                item.item.sequence = sequence++;
+                CHECK(forger.Send(item) == NetFrameOutcome::Accepted);
+            }
+        };
+        // 초당 5개의 4배와 한꺼번에 오는 10개다.
+        burst(40);
+        bed.now += 1'000 * RpcBed::MsNs;
+        burst(30);
+        CHECK(bed.floods == 0);
+        burst(1);
+        CHECK((bed.floods == 1 && bed.lastRpc.IsEmpty() && bed.violations == 0));
+        const uint64 received = bed.Got(StatRpcReceived);
+        burst(5);
+        CHECK((bed.floods == 1 && bed.Got(StatRpcReceived) == received));
+    }
+}
+
+// 위반으로 닫았으면 같은 frame의 나머지를 읽지 않는다.
+TEST(NetServerRpcs_ClosingStopsTheFrame) {
+    ReplicationTypes types;
+    RpcBed bed(types);
+    bed.allowedViolations = 3;
+    const auto object = bed.Add<RpcCommands>();
+    Forger forger(bed);
+    bed.On<RpcCommands>(object.id)->SendWave(1);
+    const Forged wave = forger.Take();
+    Forged broken = wave;
+    broken.item.number = 200;
+    forger.Begin();
+    for (uint32 item = 0; item < 50; ++item) {
+        forger.Add(broken);
+    }
+
+    forger.Add(wave);
+    CHECK(forger.End() == NetFrameOutcome::Accepted);
+    CHECK((bed.violations == 4 && bed.Got(StatRpcReceived) == 4));
+    CHECK(forger.Send(wave) == NetFrameOutcome::Accepted);
+    bed.Run();
+    CHECK((bed.server.Get(object.root).log.IsEmpty() && bed.receiver.QueuedCount() == 0));
+}
+
+// 빈도를 기다리는 것이 있는 동안 객체가 범위를 벗어나도 순서는 그대로다.
+TEST(NetServerRpcs_LeavingTheScopeKeepsTheOrder) {
+    ReplicationTypes types;
+    RpcBed bed(types);
+    const auto object = bed.Add<RpcCommands>();
+    const NetGroupId team = bed.server.replication.AddGroup("Team").Value();
+    CHECK(bed.server.replication.SetGroupMember(team, bed.connection, true));
+    CHECK(bed.server.replication.SetObjectGroup(object.id, team));
+    bed.Sync();
+    Forger forger(bed);
+    RpcCommands& mine = *bed.On<RpcCommands>(object.id);
+    mine.SendSlow(0);
+    Forged slow = forger.Take();
+    mine.SendStep(100);
+    Forged step = forger.Take();
+    for (uint16 sequence = 0; sequence < 4; ++sequence) {
+        slow.item.sequence = sequence;
+        CHECK(forger.Send(slow) == NetFrameOutcome::Accepted);
+    }
+
+    step.item.sequence = 4;
+    CHECK(forger.Send(step) == NetFrameOutcome::Accepted);
+    bed.Run();
+    CHECK(HasLog(bed.server.Get(object.root), {0, 0}));
+    CHECK(bed.server.replication.SetGroupMember(team, bed.connection, false));
+    bed.Sync();
+    for (uint32 turn = 0; turn < 4; ++turn) {
+        bed.Run();
+    }
+
+    // 소유자는 그대로이므로 시간이 되면 이어서 돈다.
+    CHECK(HasLog(bed.server.Get(object.root), {0, 0}));
+    for (uint32 turn = 0; turn < 3; ++turn) {
+        bed.now += 501 * RpcBed::MsNs;
+        bed.Run();
+    }
+
+    CHECK(HasLog(bed.server.Get(object.root), {0, 0, 0, 0, 100}));
+    CHECK(bed.receiver.QueuedCount() == 0);
 }
 
 // 붙잡은 것을 놓으면 그 자리를 다시 쓴다.
@@ -790,6 +988,10 @@ TEST(NetServerRpcs_NewStreamsStartOver) {
     bed.Sync();
     CHECK(forger.Send(step) == NetFrameOutcome::Accepted);
     CHECK(bed.ReceiveDrops(NetRpcDrop::StaleEpoch) == 1);
+    // 새로 부르지 않아도 붙잡던 것을 놓는다.
+    CHECK(bed.receiver.HeldCount() == 1);
+    bed.Run();
+    CHECK((bed.receiver.HeldCount() == 0 && bed.ReceiveDrops(NetRpcDrop::StaleEpoch) == 2));
     bed.On<RpcCommands>(object.id)->SendStep(4);
     bed.Exchange();
     CHECK(HasLog(bed.server.Get(object.root), {0, 1, 2, 4}));
@@ -870,7 +1072,7 @@ TEST(NetServerRpcs_ReadingRetriesWithoutMemory) {
                     mine.SendWave(60);
                 }
 
-                bed.sender.BeginPass(&bed.client.stats);
+                bed.sender.BeginPass(bed.now, &bed.client.stats);
                 bed.Write(packet);
             }
 
@@ -1070,7 +1272,7 @@ TEST(NetServerRpcs_RandomDeliveryKeepsTheRules) {
                 bed.Sync();
             }
 
-            bed.sender.BeginPass(&bed.client.stats);
+            bed.sender.BeginPass(bed.now, &bed.client.stats);
             RpcPacket packet;
             bed.Write(packet, 60 + random.NextUInt32() % 200);
             if (packet.bytes != 0) {

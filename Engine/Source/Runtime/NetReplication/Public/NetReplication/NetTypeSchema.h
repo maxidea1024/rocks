@@ -30,6 +30,8 @@ struct NetRpcSchema {
     // (FunctionCall::ArgumentSlot)이거나 NetRpcSink::Submit이 준 인자의 주소다. StringView
     // 매개변수의 값은 String이다.
     UniquePtr<NetSchema> arguments;
+    // "RpcActor::Use"다. 로그에 쓴다.
+    String fullName;
 
     const FunctionNetMeta& Net() const noexcept {
         return *function->net;
@@ -37,6 +39,10 @@ struct NetRpcSchema {
 
     StringView Name() const noexcept {
         return arguments->Name();
+    }
+
+    StringView FullName() const noexcept {
+        return fullName.View();
     }
 };
 

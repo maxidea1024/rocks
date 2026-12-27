@@ -70,7 +70,7 @@ struct NetServerRpcsDesc {
 //
 // 사용 예:
 //   NetServerRpcs rpcs(replication, registry, access, host, {.stats = &stats});
-//   rpcs.AddConnection(link);
+//   rpcs.AddConnection(link, nowNs);
 //   ...
 //   rpcs.SetStarted(link); // PlayerStart를 보낼 때
 //   // NetConnectionClient::OnFrame에서 종류가 Rpc면
@@ -81,9 +81,9 @@ class NetServerRpcs {
 public:
     // 연결 하나의 실행 대기열의 상한이다. 넘으면 받지 않고 다시 보내게 한다.
     static constexpr usize MaxQueuedCalls = 256;
-    static constexpr usize MaxQueuedBytes = 64 * 1024;
-    // 앞의 것이 아직 오지 않아 붙잡아 두는 것의 상한이다.
-    static constexpr usize MaxHeldBytes = 64 * 1024;
+    static constexpr usize MaxQueuedBytes = 128 * 1024;
+    // 앞의 것이 아직 오지 않아 붙잡아 두는 것의 상한이다. 둘 다 풀어 놓은 인자의 메모리를 센다.
+    static constexpr usize MaxHeldBytes = 128 * 1024;
 
     ROCKS_NETREPLICATION_API NetServerRpcs(const NetServerReplication& replication,
                                            ObjectRegistry& registry,
@@ -96,8 +96,9 @@ public:
 
     ROCKS_NETREPLICATION_API void SetSettings(const NetRpcSettings& settings) noexcept;
 
-    // connection은 복제의 연결 번호다. 오류: 0이거나 이미 있으면 InvalidArgument, OutOfMemory.
-    ROCKS_NETREPLICATION_API Result<void> AddConnection(uint32 connection) noexcept;
+    // connection은 복제의 연결 번호다. nowNs부터 이 접속자가 부를 수 있다. 오류: 0이거나 이미
+    // 있으면 InvalidArgument, OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void> AddConnection(uint32 connection, uint64 nowNs) noexcept;
     // 이 연결의 것을 모두 버린다. 없으면 아무 일도 하지 않는다. why는 Disconnected나 WorldEnded다.
     ROCKS_NETREPLICATION_API void
     RemoveConnection(uint32 connection, NetRpcDrop why = NetRpcDrop::Disconnected) noexcept;
@@ -145,15 +146,18 @@ private:
     // 이 순번을 받은 것으로 적고, 차례가 된 것을 대기열에 넣는다. 메모리가 없으면 아무것도 바꾸지
     // 않고 거짓이다. call이 null이면 순번만 적는다.
     bool TryAccept(Connection& from, Stream& stream, uint32 ahead, UniquePtr<Call>& call) noexcept;
-    // 자리는 잡아 두었다.
-    void Enqueue(Connection& from, UniquePtr<Call> call) noexcept;
+    // 자리는 잡아 두었다. stream은 신뢰 RPC의 흐름이다. 비신뢰면 null이다.
+    void Enqueue(Connection& from, Stream* stream, UniquePtr<Call> call) noexcept;
+    // 로그에 쓸 이름이다. 모르면 비어 있다.
+    StringView NameOf(const NetRpcItem& item) const noexcept;
+    void WarnFull(Connection& from, StringView rpc) noexcept;
     void DropHeld(Connection& from, Stream& stream, NetRpcDrop why) noexcept;
     // 끝났으면 참이다. 거짓이면 대기열에 남는다.
     bool Execute(Connection& from, Call& call, uint64 nowNs) noexcept;
     // later면 지금은 할 수 없었고 본문을 부르지 않았다.
     NetRpcDrop Invoke(Connection& from, const Call& call, const NetRpcSender& sender,
                       bool& later) noexcept;
-    // 없어진 객체의 흐름을 연결 하나에서 지운다.
+    // 없어진 객체와 지난 회차의 흐름을 연결 하나에서 지운다.
     void SweepStreams() noexcept;
     void EraseRemoved() noexcept;
     void EraseConnection(uint32 connection) noexcept;

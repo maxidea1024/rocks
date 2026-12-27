@@ -100,6 +100,11 @@ TEST(NetClientRpcs_RefusedCallsSayWhy) {
     RpcModel& shown = *bed.On<RpcModel>(model.id);
     shown.SendShowText("a", shown.title);
     CHECK(bed.last.drop == NetRpcDrop::WrongSide);
+    // 소유하지 않아서가 아니다. 소유해도 부를 수 없다.
+    bed.Own(model.id, false);
+    bed.Sync();
+    shown.SendPlayHit(shown.hit, shown.stance, shown.marks, {});
+    CHECK(bed.last.drop == NetRpcDrop::WrongSide);
     CHECK(bed.sender.PendingCalls() == 0);
 
     bed.sender.Close(NetRpcDrop::Disconnected, &bed.client.stats);
@@ -172,7 +177,7 @@ TEST(NetClientRpcs_LossReorderAndDuplicatesKeepTheOrder) {
     RpcPacket packets[3];
     for (int32 value = 0; value < 3; ++value) {
         mine.SendStep(value);
-        bed.sender.BeginPass(&bed.client.stats);
+        bed.sender.BeginPass(bed.now, &bed.client.stats);
         bed.Write(packets[value]);
         CHECK((packets[value].bytes != 0 && !packets[value].more));
     }
@@ -215,13 +220,13 @@ TEST(NetClientRpcs_SequencesWrapAround) {
     int32 next = 0;
     bool ordered = true;
     for (uint32 turn = 0; turn < 2'100; ++turn) {
-        for (uint32 call = 0; call < NetClientRpcs::MaxStreamCalls; ++call) {
+        for (uint32 call = 0; call < NetRpcWindow; ++call) {
             mine.SendStep(next + static_cast<int32>(call));
         }
 
         bed.Exchange(1'100);
-        ordered = ordered && RanInOrder(theirs, NetClientRpcs::MaxStreamCalls, next);
-        next += static_cast<int32>(NetClientRpcs::MaxStreamCalls);
+        ordered = ordered && RanInOrder(theirs, NetRpcWindow, next);
+        next += static_cast<int32>(NetRpcWindow);
         theirs.log.Clear();
         bed.now += 10 * RpcBed::MsNs;
     }
@@ -236,7 +241,7 @@ TEST(NetClientRpcs_ObjectsDoNotBlockEachOther) {
     const auto first = bed.Add<RpcCommands>();
     const auto second = bed.Add<RpcCommands>();
     bed.On<RpcCommands>(first.id)->SendStep(1);
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     RpcPacket lost;
     bed.Write(lost);
     bed.On<RpcCommands>(first.id)->SendStep(2);
@@ -256,7 +261,7 @@ TEST(NetClientRpcs_UnreliableCallsAreSentOnce) {
     RpcCommands& mine = *bed.On<RpcCommands>(object.id);
     RpcCommands& theirs = bed.server.Get(object.root);
     mine.SendWave(1);
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     RpcPacket lost;
     bed.Write(lost);
     CHECK((lost.bytes != 0 && lost.itemCount == 0 && bed.sender.PendingCalls() == 0));
@@ -265,7 +270,7 @@ TEST(NetClientRpcs_UnreliableCallsAreSentOnce) {
 
     // 부른 순서로 가지만, 앞의 신뢰 RPC를 기다리지 않는다.
     mine.SendStep(2);
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     bed.Write(lost);
     mine.SendWave(3);
     mine.SendWave(4);
@@ -281,16 +286,18 @@ TEST(NetClientRpcs_UnreliableCallsExpire) {
     RpcBed bed(types);
     const auto object = bed.Add<RpcCommands>();
     RpcCommands& mine = *bed.On<RpcCommands>(object.id);
-    // 패스 둘 동안 실리지 못했다. 자리가 없는 패킷이다.
+    // 100 ms 동안 실리지 못했다. 자리가 없는 패킷이다. 송신 단계가 몇 번이었는지는 상관없다.
     mine.SendWave(1);
     RpcPacket packet;
-    for (uint32 pass = 0; pass < 2; ++pass) {
-        bed.sender.BeginPass(&bed.client.stats);
+    for (uint32 pass = 0; pass < 10; ++pass) {
+        bed.sender.BeginPass(bed.now, &bed.client.stats);
         bed.Write(packet, TestLeadingBytes + 4);
         CHECK((packet.bytes == 0 && packet.more && bed.sender.PendingCalls() == 1));
+        bed.now += (pass == 0 ? 90 : 1) * RpcBed::MsNs;
     }
 
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.now += RpcBed::MsNs;
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     CHECK((bed.sender.PendingCalls() == 0 && bed.SendDrops(NetRpcDrop::UnreliableExpired) == 1));
 
     // 자리가 모자라면 오래된 것부터 버린다.
@@ -301,6 +308,8 @@ TEST(NetClientRpcs_UnreliableCallsExpire) {
     }
 
     CHECK(bed.SendDrops(NetRpcDrop::UnreliableExpired) == 4);
+    // 송신 단계 사이가 아주 길어도 한 번은 보낸다.
+    bed.now += 5'000 * RpcBed::MsNs;
     bed.Exchange();
     CHECK(RanInOrder(bed.server.Get(object.root), NetClientRpcs::MaxUnreliable, 3));
 }
@@ -320,7 +329,7 @@ TEST(NetClientRpcs_TooManyWaitingCallsOverflow) {
         const auto blob = BytesOf(types.allocator, 1'000);
         // 객체 하나의 수, 객체 하나의 byte, 연결 전체의 byte다.
         const uint32 fits = limit == 0   ? static_cast<uint32>(NetClientRpcs::MaxStreamCalls)
-                            : limit == 1 ? 16
+                            : limit == 1 ? 65
                                          : 2;
         for (uint32 call = 0; call < fits; ++call) {
             if (limit == 0) {
@@ -342,7 +351,8 @@ TEST(NetClientRpcs_TooManyWaitingCallsOverflow) {
 
         CHECK((bed.last.drop == NetRpcDrop::Disconnected && bed.sender.HasOverflowed()));
         CHECK(logs.errors == 1);
-        CHECK(text.View().Contains(limit == 0 ? StringView("Step x32") : StringView("Upload x")));
+        CHECK(text.View().Contains(limit == 0 ? StringView("RpcCommands::Step x256")
+                                              : StringView("RpcCommands::Upload x")));
         // 이제 아무것도 보내지 않는다. 순서에 구멍이 난 채 가면 안 된다.
         mine.SendStep(2);
         CHECK((bed.last.drop == NetRpcDrop::Disconnected && bed.Carry() == 0));
@@ -368,6 +378,43 @@ TEST(NetClientRpcs_HalfOfTheLimitIsReportedOnce) {
     CHECK(pending.View().EndsWith("Upload x4"));
 }
 
+// 한 객체에만 쌓여도 닫히기 전에 어느 RPC인지 안다. 객체마다 한 번이다.
+TEST(NetClientRpcs_HalfFullObjectsAreReported) {
+    ReplicationTypes types;
+    String text(types.allocator);
+    LogCounter logs(types.allocator, &text);
+    RpcBed bed(types,
+               {.settings = {.maxPerSecond = 1.0e6, .maxBytesPerSecond = 1.0e9}, .started = false});
+    const auto object = bed.Add<RpcCommands>();
+    const auto other = bed.Add<RpcCommands>();
+    constexpr auto Half = static_cast<int32>(NetClientRpcs::MaxStreamCalls / 2);
+    uint32 expected = 0;
+    for (const NetObjectId id : {object.id, other.id}) {
+        RpcCommands& mine = *bed.On<RpcCommands>(id);
+        for (int32 value = 0; value < Half; ++value) {
+            mine.SendStep(value);
+        }
+
+        CHECK(logs.warnings == expected);
+        for (int32 value = Half; value < 2 * Half; ++value) {
+            mine.SendStep(value);
+        }
+
+        CHECK(logs.warnings == ++expected);
+    }
+
+    CHECK(text.View().Contains("RpcCommands::Step"));
+    // 한꺼번에 가는 것은 32개씩이지만 순서대로 모두 닿는다.
+    bed.Start();
+    for (uint32 turn = 0; turn < 40 && bed.sender.PendingCalls() != 0; ++turn) {
+        bed.Exchange();
+    }
+
+    CHECK(RanInOrder(bed.server.Get(object.root), 2 * Half));
+    CHECK(RanInOrder(bed.server.Get(other.root), 2 * Half));
+    CHECK((bed.sender.PendingBytes() == 0 && logs.errors == 0 && bed.violations == 0));
+}
+
 // 보낼 수 없게 된 것은 빈 순번이 되어 뒤의 것을 막지 않는다.
 TEST(NetClientRpcs_LosingTheObjectLeavesEmptySequences) {
     ReplicationTypes types;
@@ -377,7 +424,7 @@ TEST(NetClientRpcs_LosingTheObjectLeavesEmptySequences) {
     RpcCommands& theirs = bed.server.Get(object.root);
     // 0은 가다가 사라지고, 1은 아직 가지 않았다.
     mine.SendStep(0);
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     RpcPacket lost;
     bed.Write(lost);
     mine.SendStep(1);
@@ -385,7 +432,7 @@ TEST(NetClientRpcs_LosingTheObjectLeavesEmptySequences) {
     bed.Own(object.id, false);
     bed.Sync();
     CHECK(!bed.client.replication.IsOwned(object.id));
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     // 가는 중인 것은 결말을 기다린다.
     CHECK((bed.SendDrops(NetRpcDrop::NotOwner) == 2 && bed.sender.PendingCalls() == 1));
     bed.Resolve(lost, false);
@@ -457,7 +504,7 @@ TEST(NetClientRpcs_DestroyedObjectsDropTheirCalls) {
     auto object = bed.Add<RpcCommands>();
     RpcCommands& mine = *bed.On<RpcCommands>(object.id);
     mine.SendStep(1);
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     RpcPacket late;
     bed.Write(late);
     mine.SendStep(2);
@@ -492,7 +539,7 @@ TEST(NetClientRpcs_ReenteringObjectsStartAgain) {
         RpcCommands* mine = bed.On<RpcCommands>(object.id);
         RpcCommands& theirs = bed.server.Get(object.root);
         mine->SendStep(1);
-        bed.sender.BeginPass(&bed.client.stats);
+        bed.sender.BeginPass(bed.now, &bed.client.stats);
         RpcPacket late;
         bed.Write(late);
         mine->SendStep(2);
@@ -530,7 +577,7 @@ TEST(NetClientRpcs_IgnoresFatesFromTheWorldBefore) {
     RpcBed bed(types, {.server = {.worldEpoch = 21}});
     const auto object = bed.Add<RpcCommands>();
     bed.On<RpcCommands>(object.id)->SendStep(1);
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     RpcPacket packet;
     bed.Write(packet);
     RpcPacket old = packet;
@@ -559,7 +606,7 @@ TEST(NetClientRpcs_SmallPacketsCarryEverything) {
     }
 
     // 장부에 넷만 들어간다.
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     RpcPacket packet;
     bed.Write(packet, 1'100, 4);
     CHECK((packet.itemCount == 4 && !packet.more)); // 장부가 다 찼다
@@ -590,7 +637,7 @@ TEST(NetClientRpcs_ObjectsTakeTurns) {
         }
 
         // 패스마다 하나만 들어간다.
-        bed.sender.BeginPass(&bed.client.stats);
+        bed.sender.BeginPass(bed.now, &bed.client.stats);
         RpcPacket packet;
         bed.Write(packet, 260);
         CHECK(bed.Read(packet) == NetFrameOutcome::Accepted);
@@ -610,6 +657,35 @@ TEST(NetClientRpcs_ObjectsTakeTurns) {
     }
 
     CHECK((least != 0 && most - least <= 1));
+}
+
+// 비신뢰도 같다. 패킷을 채우는 객체가 있어도 뒤의 것이 낡아 버려지지 않는다.
+TEST(NetClientRpcs_UnreliableCallsTakeTurns) {
+    ReplicationTypes types;
+    RpcBed bed(types, {.settings = {.maxPerSecond = 1.0e6, .maxBytesPerSecond = 1.0e9}});
+    const auto busy = bed.Add<RpcCommands>();
+    const auto quiet = bed.Add<RpcCommands>();
+    const auto last = bed.Add<RpcCommands>();
+    for (int32 pass = 0; pass < 30; ++pass) {
+        for (int32 value = 0; value < 12; ++value) {
+            bed.On<RpcCommands>(busy.id)->SendWave(value);
+        }
+
+        bed.On<RpcCommands>(quiet.id)->SendWave(pass);
+        bed.On<RpcCommands>(last.id)->SendWave(pass);
+        bed.sender.BeginPass(bed.now, &bed.client.stats);
+        RpcPacket packet;
+        bed.Write(packet, TestLeadingBytes + 80);
+        CHECK((packet.more && bed.Read(packet) == NetFrameOutcome::Accepted));
+        bed.Resolve(packet, true);
+        bed.Run();
+        bed.now += 30 * RpcBed::MsNs;
+    }
+
+    // 셋이 번갈아 가므로 적어도 열 번은 맨 앞이다.
+    CHECK(bed.server.Get(quiet.root).log.Size() >= 10);
+    CHECK(bed.server.Get(last.root).log.Size() >= 10);
+    CHECK(bed.server.Get(busy.root).log.Size() >= 10);
 }
 
 // 할당이 어디에서 실패해도 반쯤 넣은 것이 남지 않는다.

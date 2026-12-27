@@ -55,8 +55,8 @@ struct NetRpcSettings {
     double floodFactor = 4.0;
     // 확정되지 않은 신뢰 RPC의 합이다. 넘으면 ReliableOverflow다.
     uint32 maxPendingBytes = 256 * 1024;
-    // 비신뢰 RPC가 이만큼의 송신 패스 안에 실리지 못하면 버린다.
-    uint32 unreliableLife = 2;
+    // 비신뢰 RPC가 이만큼 기다려도 실리지 못하면 버린다. 부른 뒤의 첫 송신 단계는 언제나 해 본다.
+    uint32 unreliableLifeMs = 100;
 };
 
 } // namespace rocks::net

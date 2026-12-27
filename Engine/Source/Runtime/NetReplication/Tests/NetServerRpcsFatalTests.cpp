@@ -56,7 +56,7 @@ public:
                                                       NetServerRpcsDesc{});
         REQUIRE(made);
         rpcs = Move(made.Value());
-        REQUIRE(rpcs->AddConnection(bed.connection));
+        REQUIRE(rpcs->AddConnection(bed.connection, bed.now));
     }
 
     void Enter() noexcept {
@@ -71,7 +71,7 @@ public:
             rpcs->Run(bed_->now);
             break;
         case Inner::Add:
-            (void)rpcs->AddConnection(bed_->connection + 1);
+            (void)rpcs->AddConnection(bed_->connection + 1, bed_->now);
             break;
         case Inner::Destroy:
             rpcs.Reset();
@@ -127,7 +127,7 @@ int EnterTwice(const Probe& probe) noexcept {
         static_cast<ReentryHost*>(user)->Enter();
     };
     bed.On<RpcCommands>(object.id)->SendStep(1);
-    bed.sender.BeginPass(&bed.client.stats);
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
     RpcPacket packet;
     bed.Write(packet);
     NetFrameReader frames(packet.Body());

@@ -144,6 +144,8 @@ public:
     uint32 violations = 0;
     uint32 floods = 0;
     uint32 refusals = 0; // OnValidationFailed
+    // 위반이 이보다 많으면 접속자를 내보낸다.
+    uint32 allowedViolations = 1'000;
     StringView lastRpc{};
     StringView lastWhat{};
     // 참이면 접속자가 떠났다. OnFlood와 OnValidationFailed도 이렇게 만든다.

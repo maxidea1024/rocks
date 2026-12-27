@@ -1,6 +1,7 @@
 #include "NetRpcRates.h"
 
 #include <NetBase/NetMemory.h>
+#include <NetTransport/NetPacketWriter.h>
 
 namespace rocks::net {
 namespace {
@@ -10,6 +11,10 @@ constexpr uint64 SecondNs = 1'000'000'000;
 constexpr double WholeBurst = 2.0;
 // RPC 하나의 한도가 아무리 작아도 한 구간에 이만큼은 넘친 것으로 보지 않는다.
 constexpr double FloodFloor = 32.0;
+// 두 쪽의 시계가 조금 다르게 가도 정상 상대를 의심하지 않는다.
+constexpr double AllowedMargin = 1.25;
+// 오래 조용하던 상대가 한꺼번에 보내도 되는 양의 상한이다. 가장 긴 로딩보다 길게 둔다.
+constexpr double AllowedSeconds = 120.0;
 
 } // namespace
 
@@ -29,7 +34,13 @@ void NetRpcBucket::Fill(uint64 nowNs, double rate, double burst) noexcept {
     level_ = level_ < burst ? level_ : burst;
 }
 
-bool NetRpcFlood::Add(uint64 nowNs, double amount, double limit) noexcept {
+bool NetRpcFlood::Add(uint64 nowNs, uint64 startNs, double amount, const Limits& limits) noexcept {
+    if (!allowed_.IsStarted()) {
+        allowed_.Start(startNs, limits.burst);
+    }
+
+    allowed_.Fill(nowNs, limits.rate * AllowedMargin, limits.burst + limits.rate * AllowedSeconds);
+    allowed_.Take(amount);
     if (!started_ || nowNs - startNs_ >= SecondNs) {
         const bool adjacent = started_ && nowNs - startNs_ < 2 * SecondNs;
         overBefore_ = adjacent && over_;
@@ -41,13 +52,13 @@ bool NetRpcFlood::Add(uint64 nowNs, double amount, double limit) noexcept {
     }
 
     received_ += amount;
-    limit_ = limit;
-    over_ = received_ > limit;
-    return over_ && overBefore_;
+    limit_ = limits.limit;
+    over_ = received_ > limit_;
+    return over_ && overBefore_ && allowed_.Level() < 0.0;
 }
 
-NetRpcRates::NetRpcRates(const NetRpcSettings& settings) noexcept
-    : settings_(settings), entries_(NetAllocator()), numbers_(NetAllocator()) {
+NetRpcRates::NetRpcRates(const NetRpcSettings& settings, uint64 startNs) noexcept
+    : settings_(settings), startNs_(startNs), entries_(NetAllocator()), numbers_(NetAllocator()) {
 }
 
 Result<uint32> NetRpcRates::Find(const NetRpcSchema& rpc) noexcept {
@@ -109,23 +120,39 @@ void NetRpcRates::Return(uint32 rpc, uint32 cost) noexcept {
     bytes_.Take(-static_cast<double>(cost));
 }
 
-bool NetRpcRates::NoteReceived(uint32 rpc, uint32 cost, uint64 nowNs) noexcept {
-    Entry& entry = entries_[rpc];
-    const double factor = settings_.floodFactor;
-    const double own = RateOf(entry) * factor + BurstOf(entry);
-    const double count = settings_.maxPerSecond * (factor + WholeBurst);
-    const double bytes = settings_.maxBytesPerSecond * (factor + WholeBurst);
-    // 셋을 모두 센다. 앞의 답으로 뒤를 건너뛰면 구간이 어긋난다.
-    const bool rpcOver = entry.flood.Add(nowNs, 1.0, own > FloodFloor ? own : FloodFloor);
-    const bool countOver = countFlood_.Add(nowNs, 1.0, count);
-    const bool byteOver = byteFlood_.Add(nowNs, cost, bytes);
-    return rpcOver || countOver || byteOver;
+bool NetRpcRates::NoteItem(uint32 cost, uint64 nowNs) noexcept {
+    const double factor = settings_.floodFactor + WholeBurst;
+    const double count = settings_.maxPerSecond;
+    const double bytes = settings_.maxBytesPerSecond;
+    // 둘을 모두 센다. 앞의 답으로 뒤를 건너뛰면 구간이 어긋난다.
+    const bool countOver =
+        countFlood_.Add(nowNs, startNs_, 1.0,
+                        {.limit = count * factor, .rate = count, .burst = count * WholeBurst});
+    // byte는 하나까지 넘겨 쓸 수 있다.
+    const bool byteOver = byteFlood_.Add(
+        nowNs, startNs_, cost,
+        {.limit = bytes * factor,
+         .rate = bytes,
+         .burst = bytes * WholeBurst + static_cast<double>(NetGuaranteedContentBytes)});
+    return countOver || byteOver;
 }
 
-void NetRpcRates::ForgetReceived(uint32 rpc, uint32 cost) noexcept {
-    entries_[rpc].flood.Undo(1.0);
+bool NetRpcRates::NoteCall(uint32 rpc, uint64 nowNs) noexcept {
+    Entry& entry = entries_[rpc];
+    const double own = RateOf(entry) * settings_.floodFactor + BurstOf(entry);
+    return entry.flood.Add(nowNs, startNs_, 1.0,
+                           {.limit = own > FloodFloor ? own : FloodFloor,
+                            .rate = RateOf(entry),
+                            .burst = BurstOf(entry)});
+}
+
+void NetRpcRates::ForgetItem(uint32 cost) noexcept {
     countFlood_.Undo(1.0);
     byteFlood_.Undo(cost);
+}
+
+void NetRpcRates::ForgetCall(uint32 rpc) noexcept {
+    entries_[rpc].flood.Undo(1.0);
 }
 
 } // namespace rocks::net

@@ -11,6 +11,17 @@ namespace rocks::net {
 // 초당 rate씩 burst까지 차는 양이다. 처음에는 가득하다.
 class NetRpcBucket {
 public:
+    // startNs부터 level에서 차기 시작한 것으로 한다.
+    void Start(uint64 startNs, double level) noexcept {
+        level_ = level;
+        filledNs_ = startNs;
+        started_ = true;
+    }
+
+    bool IsStarted() const noexcept {
+        return started_;
+    }
+
     // 시각은 줄지 않는다. 한도는 부를 때마다 달라도 된다.
     void Fill(uint64 nowNs, double rate, double burst) noexcept;
 
@@ -29,15 +40,25 @@ private:
     bool started_ = false;
 };
 
-// 1 s 구간마다 받은 양이다. 두 구간 이어서 한도를 넘는 것을 찾는다.
+// 한도를 크게 넘겨 계속 보내는 것을 찾는다. 둘 다여야 한다.
+//   - 1 s 구간마다 받은 양이 두 구간 이어서 limit를 넘었다.
+//   - 연결이 시작한 뒤 한도 안에서 부를 수 있었던 것보다 많이 받았다. 시작을 기다리거나 회선이 멈춘
+//     동안 쌓인 것은 한꺼번에 와도 이만큼을 넘지 않는다.
 class NetRpcFlood {
 public:
-    // amount를 더한다. 이 구간과 바로 앞 구간이 모두 limit를 넘었으면 참이다.
-    bool Add(uint64 nowNs, double amount, double limit) noexcept;
+    struct Limits {
+        double limit = 0.0; // 한 구간의 상한
+        double rate = 0.0;  // 정상 상대가 초당 부르는 상한
+        double burst = 0.0; // 한꺼번에 부르는 상한
+    };
+
+    // amount를 더한다. 넘치면 참이다. startNs는 연결이 시작한 때다.
+    bool Add(uint64 nowNs, uint64 startNs, double amount, const Limits& limits) noexcept;
 
     // 방금 더한 것을 되돌린다.
     void Undo(double amount) noexcept {
         received_ -= amount;
+        allowed_.Take(-amount);
         over_ = received_ > limit_;
     }
 
@@ -45,6 +66,7 @@ private:
     uint64 startNs_ = 0;
     double received_ = 0.0;
     double limit_ = 0.0; // 마지막에 준 한도다
+    NetRpcBucket allowed_;
     bool started_ = false;
     bool over_ = false;       // 이 구간이 넘었다
     bool overBefore_ = false; // 바로 앞 구간이 넘었다
@@ -60,7 +82,8 @@ private:
 //   if (!rates.TryTake(rpc.Value(), NetRpcCost(bits), nowNs)) { /* 한도를 넘었다 */ }
 class ROCKS_NETREPLICATION_API NetRpcRates {
 public:
-    explicit NetRpcRates(const NetRpcSettings& settings) noexcept;
+    // startNs는 상대가 부르기 시작할 수 있던 때다. 받는 쪽만 쓴다.
+    explicit NetRpcRates(const NetRpcSettings& settings, uint64 startNs = 0) noexcept;
 
     void SetSettings(const NetRpcSettings& settings) noexcept {
         settings_ = settings;
@@ -73,10 +96,14 @@ public:
     // TryTake로 쓴 것을 돌려준다.
     void Return(uint32 rpc, uint32 cost) noexcept;
 
-    // 하나를 받았다. 한도의 floodFactor배를 두 구간 이어서 넘었으면 참이다.
-    bool NoteReceived(uint32 rpc, uint32 cost, uint64 nowNs) noexcept;
-    // NoteReceived를 되돌린다.
-    void ForgetReceived(uint32 rpc, uint32 cost) noexcept;
+    // 항목 하나를 받았다. 무엇을 부르는지 몰라도 센다. 연결 전체의 한도의 floodFactor배를 두 구간
+    // 이어서 넘었으면 참이다.
+    bool NoteItem(uint32 cost, uint64 nowNs) noexcept;
+    // 그 항목이 이 RPC다. RPC 하나의 한도로 같은 것을 본다.
+    bool NoteCall(uint32 rpc, uint64 nowNs) noexcept;
+    // 되돌린다.
+    void ForgetItem(uint32 cost) noexcept;
+    void ForgetCall(uint32 rpc) noexcept;
 
 private:
     struct Entry {
@@ -91,6 +118,7 @@ private:
     double BurstOf(const Entry& entry) const noexcept;
 
     NetRpcSettings settings_;
+    uint64 startNs_;
     Array<Entry> entries_;
     HashMap<Guid, uint32> numbers_; // 함수의 안정 ID다. 파생 타입에서도 같다
     NetRpcBucket count_;

@@ -34,6 +34,8 @@ public:
     // 비어 있지 않으면 이 글이 든 NetGame의 경고는 expected로만 센다.
     StringView expectedText;
     uint32 expected = 0;
+    // 그 가운데 마지막 것의 글이다.
+    char lastExpected[320] = {};
     // NetReplication이 남긴 오류다. 시작에 실패한 객체의 오류가 여기에 든다.
     uint32 replicationErrors = 0;
     // NetReplication의 경고와 Info다. 이쪽 코드의 쓰기, 오지 않는 참조, 적용 기록이 든다.

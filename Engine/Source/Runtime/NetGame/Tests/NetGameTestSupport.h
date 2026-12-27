@@ -269,6 +269,10 @@ struct PeerClient final : public NetSessionClientHandler {
         return state != nullptr ? state->OnMessage(connection, message) : NetFrameOutcome::Accepted;
     }
 
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
+        return state != nullptr && state->WriteFrames(connection, packet);
+    }
+
     String worldName{NetAllocator()};
     String text{NetAllocator()};
     String detail{NetAllocator()};

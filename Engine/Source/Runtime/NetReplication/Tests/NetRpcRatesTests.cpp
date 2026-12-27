@@ -130,16 +130,22 @@ uint32 Receive(NetRpcRates& rates, uint32 rpc, uint32 count, uint64 nowNs,
                uint32 cost = 1) noexcept {
     uint32 flagged = 0;
     for (uint32 turn = 0; turn < count; ++turn) {
-        flagged += rates.NoteReceived(rpc, cost, nowNs) ? 1 : 0;
+        const bool whole = rates.NoteItem(cost, nowNs);
+        flagged += rates.NoteCall(rpc, nowNs) || whole ? 1 : 0;
     }
 
     return flagged;
 }
 
+void Forget(NetRpcRates& rates, uint32 rpc) noexcept {
+    rates.ForgetItem(1);
+    rates.ForgetCall(rpc);
+}
+
 // 한 구간의 넘침은 회선이 멈췄다 풀린 것일 수 있다.
 TEST(NetRpcRates_FloodNeedsTwoIntervalsInARow) {
     ReplicationTypes types;
-    NetRpcRates rates(Wide());
+    NetRpcRates rates(Wide(), Start);
     const uint32 aim = rates.Find(RpcOf<RpcModel>(types, "RequestAim")).Value();
     constexpr uint32 Limit = 10 * 4 + 4;
     CHECK(Receive(rates, aim, 1'000, Start) == 0);
@@ -159,7 +165,7 @@ TEST(NetRpcRates_FloodCountsTheWholeConnection) {
     NetRpcSettings settings = Wide();
     settings.maxPerSecond = 10.0;
     settings.floodFactor = 3.0;
-    NetRpcRates counted(settings);
+    NetRpcRates counted(settings, Start);
     const uint32 step = counted.Find(RpcOf<RpcCommands>(types, "Step")).Value();
     const uint32 wave = counted.Find(RpcOf<RpcCommands>(types, "Wave")).Value();
     CHECK(Receive(counted, step, 51, Start) == 0);
@@ -170,9 +176,9 @@ TEST(NetRpcRates_FloodCountsTheWholeConnection) {
     settings = Wide();
     settings.maxBytesPerSecond = 100.0;
     settings.floodFactor = 3.0;
-    NetRpcRates sized(settings);
+    NetRpcRates sized(settings, Start);
     const uint32 upload = sized.Find(RpcOf<RpcCommands>(types, "Upload")).Value();
-    CHECK(Receive(sized, upload, 1, Start, 501) == 0);
+    CHECK(Receive(sized, upload, 1, Start, 2'000) == 0);
     CHECK(Receive(sized, upload, 1, Start + 1'000 * MsNs, 500) == 0);
     CHECK(Receive(sized, upload, 1, Start + 1'000 * MsNs, 1) == 1);
 }
@@ -180,7 +186,7 @@ TEST(NetRpcRates_FloodCountsTheWholeConnection) {
 // 한도가 아주 작은 RPC를 몇 번 더 부른 것만으로 닫지 않는다.
 TEST(NetRpcRates_SmallLimitsHaveAFloor) {
     ReplicationTypes types;
-    NetRpcRates rates(Wide());
+    NetRpcRates rates(Wide(), Start);
     const uint32 slow = rates.Find(RpcOf<RpcCommands>(types, "Slow")).Value();
     for (uint32 second = 0; second < 5; ++second) {
         CHECK(Receive(rates, slow, 32, Start + second * 1'000 * MsNs) == 0);
@@ -193,18 +199,38 @@ TEST(NetRpcRates_SmallLimitsHaveAFloor) {
 // 자리가 없어 다시 보내게 한 것은 받은 것이 아니다.
 TEST(NetRpcRates_ForgottenOnesAreNotCounted) {
     ReplicationTypes types;
-    NetRpcRates rates(Wide());
+    NetRpcRates rates(Wide(), Start);
     const uint32 slow = rates.Find(RpcOf<RpcCommands>(types, "Slow")).Value();
     CHECK(Receive(rates, slow, 33, Start) == 0);
-    rates.ForgetReceived(slow, 1); // 이제 넘지 않았다
+    Forget(rates, slow); // 이제 넘지 않았다
     CHECK(Receive(rates, slow, 33, Start + 1'000 * MsNs) == 0);
     for (uint32 turn = 0; turn < 100; ++turn) {
-        CHECK(!rates.NoteReceived(slow, 1, Start + 2'000 * MsNs));
-        rates.ForgetReceived(slow, 1);
+        CHECK(Receive(rates, slow, 1, Start + 2'000 * MsNs) == 0);
+        Forget(rates, slow);
     }
 
     CHECK(Receive(rates, slow, 32, Start + 2'100 * MsNs) == 0);
     CHECK(Receive(rates, slow, 1, Start + 2'100 * MsNs) == 1);
+}
+
+// 시작을 기다리거나 회선이 멈춘 동안 한도 안에서 부른 것은 한꺼번에 와도 넘친 것이 아니다.
+TEST(NetRpcRates_BacklogsAreNotFloods) {
+    ReplicationTypes types;
+    NetRpcRates rates(Wide(), Start);
+    const uint32 aim = rates.Find(RpcOf<RpcModel>(types, "RequestAim")).Value();
+    // 초당 10개씩 40 s 동안 쌓인 것이 두 구간에 온다.
+    CHECK(Receive(rates, aim, 202, Start + 40'000 * MsNs) == 0);
+    CHECK(Receive(rates, aim, 202, Start + 41'000 * MsNs) == 0);
+    // 그보다 많으면 넘친 것이다. 부를 수 있던 것은 4 + 41 s x 12.5다.
+    CHECK(Receive(rates, aim, 112, Start + 41'000 * MsNs) == 0);
+    CHECK(Receive(rates, aim, 1, Start + 41'000 * MsNs) == 1);
+
+    // 아무리 오래 조용했어도 120 s만큼이다.
+    NetRpcRates quiet(Wide(), Start);
+    const uint32 late = quiet.Find(RpcOf<RpcModel>(types, "RequestAim")).Value();
+    CHECK(Receive(quiet, late, 1'000, Start + 1'000'000 * MsNs) == 0);
+    CHECK(Receive(quiet, late, 216, Start + 1'001'000 * MsNs) == 0);
+    CHECK(Receive(quiet, late, 1, Start + 1'001'000 * MsNs) == 1);
 }
 
 TEST(NetRpcRates_RunsOutOfMemoryCleanly) {

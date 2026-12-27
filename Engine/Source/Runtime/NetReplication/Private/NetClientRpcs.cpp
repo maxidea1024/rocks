@@ -20,8 +20,8 @@ namespace {
 constexpr uint32 EpochShift = 16;
 static_assert(NetObjectId::IndexBits <= NetPacketItem::IdBits);
 static_assert(NetRpcMaxArgumentBits / NetBitsPerByte < NetGuaranteedContentBytes);
-// 창 안의 것이 늦게 다시 와도 이미 받은 것임을 받는 쪽이 안다.
-static_assert(NetClientRpcs::MaxStreamCalls == NetRpcWindow);
+// 흐름 안의 두 RPC가 같은 순번을 갖지 않는다.
+static_assert(NetClientRpcs::MaxStreamCalls < (uint32{1} << 16));
 
 NetPacketItem ItemOf(NetObjectId object, uint16 sequence, uint8 epoch) noexcept {
     return NetPacketItem{.kind = NetRpcItemKind,
@@ -43,9 +43,9 @@ struct NetClientRpcs::Call {
     uint32 part = 0; // NetObjectReference::part
     uint16 sequence = 0;
     uint8 number = 0;
-    // 비신뢰 RPC가 지난 송신 단계의 수다.
-    uint32 passes = 0;
-    bool live = true; // 거짓이면 빈 순번이다
+    uint64 calledNs = 0;
+    bool waited = false; // 비신뢰 RPC가 송신 단계 하나를 지났다
+    bool live = true;    // 거짓이면 빈 순번이다
     bool inFlight = false;
     bool sent = false; // 한 번이라도 실었다
 };
@@ -66,6 +66,7 @@ struct NetClientRpcs::Stream {
     Array<Call> reliable;
     Array<Call> unreliable; // 부른 순서다
     usize bytes = 0;        // reliable의 인자의 byte 수
+    bool warned = false;    // 상한의 절반을 넘은 것을 알렸다
 };
 
 struct NetClientRpcs::Target {
@@ -132,11 +133,6 @@ NetClientRpcs::Target NetClientRpcs::FindTarget(ObjectHandle object, uint32 rpc)
         return target;
     }
 
-    if (!replication_->IsOwned(target.reference.object)) {
-        target.drop = NetRpcDrop::NotOwner;
-        return target;
-    }
-
     target.epoch = epoch.Value();
     target.type = replication_->TypeOf(target.reference);
     // 서버가 아는 타입의 번호여야 한다.
@@ -147,7 +143,10 @@ NetClientRpcs::Target NetClientRpcs::FindTarget(ObjectHandle object, uint32 rpc)
 
     const FunctionNetMeta& net = target.type->Rpcs()[rpc].Net();
     if (net.target != RpcTarget::Server) {
+        // 소유와 무관하게 부를 수 없다.
         target.drop = NetRpcDrop::WrongSide;
+    } else if (!replication_->IsOwned(target.reference.object)) {
+        target.drop = NetRpcDrop::NotOwner;
     } else if (!started_ && !net.reliable) {
         target.drop = NetRpcDrop::NotStarted;
     }
@@ -200,6 +199,7 @@ NetRpcSubmit NetClientRpcs::Submit(ObjectHandle object, uint32 rpc,
     call.length = static_cast<uint32>(writer.BitPosition());
     call.part = target.reference.part;
     call.number = static_cast<uint8>(rpc);
+    call.calledNs = nowNs;
     if (!call.bits.TryAppend(writer.View())) {
         return {.drop = NetRpcDrop::NoMemory};
     }
@@ -215,8 +215,9 @@ NetRpcSubmit NetClientRpcs::Submit(ObjectHandle object, uint32 rpc,
     }
 
     call.type = Move(target.type);
-    const NetRpcDrop drop = schema.Net().reliable ? AddReliable(*stream, Move(call), schema.Name())
-                                                  : AddUnreliable(*stream, Move(call), stats);
+    const NetRpcDrop drop = schema.Net().reliable
+                                ? AddReliable(*stream, Move(call), schema.FullName())
+                                : AddUnreliable(*stream, Move(call), stats);
     if (drop != NetRpcDrop::None) {
         rates_->Return(rate.Value(), cost);
         return {.drop = drop};
@@ -273,17 +274,28 @@ NetRpcDrop NetClientRpcs::AddReliable(Stream& stream, Call&& call, StringView na
     ++stream.next;
     stream.bytes += bytes;
     pendingBytes_ += bytes;
-    if (!warned_ && pendingBytes_ > settings_.maxPendingBytes / 2) {
-        warned_ = true;
-        StringBuilder<> pending(NetAllocator());
-        (void)DescribePending(pending);
-        Log::Warning(LogNetRepl,
-                     "{Bytes} bytes of reliable RPCs wait for the server, more than half of the "
-                     "limit: {Rpcs}",
-                     pendingBytes_, pending.View());
+    WarnHalfFull(stream, name);
+    return NetRpcDrop::None;
+}
+
+void NetClientRpcs::WarnHalfFull(Stream& stream, StringView name) noexcept {
+    const bool streamHalf = !stream.warned && (stream.reliable.Size() > MaxStreamCalls / 2 ||
+                                               stream.bytes > MaxStreamBytes / 2);
+    const bool wholeHalf = !warned_ && pendingBytes_ > settings_.maxPendingBytes / 2;
+    if (!streamHalf && !wholeHalf) {
+        return;
     }
 
-    return NetRpcDrop::None;
+    stream.warned = stream.warned || streamHalf;
+    warned_ = warned_ || wholeHalf;
+    StringBuilder<> pending(NetAllocator());
+    (void)DescribePending(pending);
+    Log::Warning(LogNetRepl,
+                 "Reliable RPCs of {Scope} wait for the server and fill more than half of the "
+                 "limit; the connection closes when it is full. The last one is {Rpc} of object "
+                 "{Object}. Waiting: {Rpcs}",
+                 streamHalf ? "one object" : "this connection", name, stream.object.Index(),
+                 pending.View());
 }
 
 NetRpcDrop NetClientRpcs::AddUnreliable(Stream& stream, Call&& call, NetStatBlock* stats) noexcept {
@@ -330,7 +342,7 @@ void NetClientRpcs::RemoveStream(usize position) noexcept {
     }
 }
 
-void NetClientRpcs::BeginPass(NetStatBlock* stats) noexcept {
+void NetClientRpcs::BeginPass(uint64 nowNs, NetStatBlock* stats) noexcept {
     for (usize position = streams_.Size(); position-- > 0;) {
         Stream& stream = *streams_[position];
         const Optional<uint8> epoch = replication_->StreamOf(stream.object);
@@ -348,12 +360,13 @@ void NetClientRpcs::BeginPass(NetStatBlock* stats) noexcept {
         }
 
         if (!stream.IsEmpty()) {
-            RefreshCalls(stream, stats);
+            RefreshCalls(stream, nowNs, stats);
         }
     }
 }
 
-void NetClientRpcs::RefreshCalls(Stream& stream, NetStatBlock* stats) noexcept {
+void NetClientRpcs::RefreshCalls(Stream& stream, uint64 nowNs, NetStatBlock* stats) noexcept {
+    const uint64 lifeNs = uint64{settings_.unreliableLifeMs} * 1'000'000;
     const bool owned = replication_->IsOwned(stream.object);
     const auto whyNot = [&](const Call& call) noexcept {
         return !owned ? NetRpcDrop::NotOwner
@@ -380,12 +393,12 @@ void NetClientRpcs::RefreshCalls(Stream& stream, NetStatBlock* stats) noexcept {
     for (usize at = 0; at < stream.unreliable.Size();) {
         Call& call = stream.unreliable[at];
         NetRpcDrop why = whyNot(call);
-        if (why == NetRpcDrop::None && call.passes >= settings_.unreliableLife) {
+        if (why == NetRpcDrop::None && call.waited && nowNs - call.calledNs >= lifeNs) {
             why = NetRpcDrop::UnreliableExpired;
         }
 
         if (why == NetRpcDrop::None) {
-            ++call.passes;
+            call.waited = true;
             ++at;
             continue;
         }
@@ -493,6 +506,9 @@ bool NetClientRpcs::WriteFrames(NetPacketWriter& packet, NetStatBlock* stats) no
         Stream& stream = at(step);
         for (uint32 call = 0; call < stream.unreliable.Size() && !full; ++call) {
             full = !take(stream, call, false);
+            if (full && !more) {
+                cursor_ = (first + step + (call != 0 ? 1 : 0)) % count;
+            }
         }
     }
 
@@ -606,7 +622,7 @@ Result<void> NetClientRpcs::DescribePending(StringBuilderBase& out) const noexce
                 continue;
             }
 
-            const StringView name = call.type->Rpcs()[call.number].Name();
+            const StringView name = call.type->Rpcs()[call.number].FullName();
             usize at = 0;
             while (at < entries.Size() && !(entries[at].name == name)) {
                 ++at;

@@ -235,7 +235,7 @@
 
 NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, **c2**는 `NetGame` 모듈(`NetInstanceSubsystem`·`NetHost`·`NetPlayer`), **c3**은 명령·CVar·통계다. c2와 c3은 [게임 네트워킹 5.11절](../GameNetworking/05-Session.ko.md)에 적는다.
 
-**엔진 단계.** `NetReceive`와 `NetSend` 둘만 더한다. `NetStarted`와 `NetStepBegin`은 NW7에서, 나머지 셋은 쓰는 쪽이 생기는 NW11에서 더한다.
+**엔진 단계.** `NetReceive`와 `NetSend` 둘만 더한다. `NetStepBegin`은 NW7b에서 더했고 서버 World만 등록한다. `NetStarted`는 NW7c에서, 나머지 셋은 쓰는 쪽이 생기는 NW11에서 더한다.
 
 **GameInstance Subsystem hook.** 셋 다 `GameInstance&`를 받는다. Subsystem은 GameInstance 포인터를 남길 수 없는데 `OnInstanceTick`은 `OpenWorld`를 불러야 한다.
 

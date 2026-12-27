@@ -94,6 +94,9 @@ private:
         // 복제의 연결 번호다. 0이면 아직 없다.
         uint32 link = 0;
         NetServerStart start;
+        // 규칙을 어긴 것을 마지막으로 알린 때와 그 뒤의 수다.
+        uint64 violationNs = 0;
+        uint32 violations = 0;
         // 연결이 닫혔다. 로그아웃은 다음에 객체를 파괴할 수 있을 때 한다.
         bool left = false;
     };

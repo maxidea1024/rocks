@@ -26,6 +26,17 @@ LogSystemConfig ImmediateLogs() noexcept {
     return config;
 }
 
+// 길면 자른다.
+void Keep(StringView message, char (&text)[320]) noexcept {
+    const usize size =
+        message.ByteCount() < sizeof(text) - 1 ? message.ByteCount() : sizeof(text) - 1;
+    for (usize index = 0; index < size; ++index) {
+        text[index] = message.Data()[index];
+    }
+
+    text[size] = '\0';
+}
+
 } // namespace
 
 GameLogCounter::GameLogCounter(Allocator& allocator) noexcept : logs_(allocator, ImmediateLogs()) {
@@ -38,6 +49,7 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     if (ours && event.level == LogLevel::Warning && !expectedText.IsEmpty() &&
         event.message.Contains(expectedText, StringComparison::CaseSensitive)) {
         ++expected;
+        Keep(event.message, lastExpected);
         return Result<void>::Success();
     }
 
@@ -50,13 +62,7 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     replicationWarnings += below && event.level == LogLevel::Warning;
     replicationNotes += below && event.level == LogLevel::Info;
     if ((ours || below) && (event.level == LogLevel::Warning || event.level == LogLevel::Error)) {
-        const usize size = event.message.ByteCount() < sizeof(last) - 1 ? event.message.ByteCount()
-                                                                        : sizeof(last) - 1;
-        for (usize index = 0; index < size; ++index) {
-            last[index] = event.message.Data()[index];
-        }
-
-        last[size] = '\0';
+        Keep(event.message, last);
     }
 
     return Result<void>::Success();

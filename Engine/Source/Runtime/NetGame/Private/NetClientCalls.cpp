@@ -39,7 +39,7 @@ uint64 NetClientCalls::ServerTick() const noexcept {
 
 void NetClientCalls::BeginPass(const NetRpcSettings& settings) noexcept {
     rpcs_.SetSettings(settings);
-    rpcs_.BeginPass(&Stats());
+    rpcs_.BeginPass(session_.Endpoint().NowNs(), &Stats());
 }
 
 bool NetClientCalls::WriteFrames(NetPacketWriter& packet) noexcept {

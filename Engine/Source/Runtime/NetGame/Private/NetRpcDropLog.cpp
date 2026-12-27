@@ -57,7 +57,9 @@ void NetRpcDropLog::Note(ObjectRegistry& registry, const ObjectAccessContext& ac
             break;
         }
 
-        if (place == nullptr && !isRecent(entry)) {
+        // 알리지 못한 수가 없는 자리를 먼저 쓴다.
+        if (!isRecent(entry) &&
+            (place == nullptr || (place->unreported != 0 && entry.unreported == 0))) {
             place = &entry;
         }
     }
@@ -67,6 +69,7 @@ void NetRpcDropLog::Note(ObjectRegistry& registry, const ObjectAccessContext& ac
     }
 
     if (place->reason != drop.drop || !(place->function == function.id)) {
+        forgotten_ += place->unreported;
         *place = Entry{.function = function.id, .reason = drop.drop};
     } else if (isRecent(*place)) {
         ++place->unreported;
@@ -83,6 +86,11 @@ void NetRpcDropLog::Note(ObjectRegistry& registry, const ObjectAccessContext& ac
 
     if (place->unreported != 0) {
         text.AppendFormat("; {} more calls since the last report", place->unreported);
+    }
+
+    if (forgotten_ != 0) {
+        text.AppendFormat("; {} calls of other RPCs were dropped without a report", forgotten_);
+        forgotten_ = 0;
     }
 
     place->reportedNs = nowNs;

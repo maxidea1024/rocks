@@ -43,6 +43,8 @@ constexpr usize MaxWrittenRosters = 16;
 // 고정 스텝이 이만큼 없으면 받은 RPC가 스텝을 기다리지 않는다. 시간 배율이 0에 가깝거나 고정 누적을
 // 멈춘 World다.
 constexpr uint64 MaxStepWaitNs = 250'000'000;
+// 한 접속자의 규칙 위반을 로그에 다시 적는 간격이다.
+constexpr uint64 ViolationReportNs = 10'000'000'000;
 
 // World의 고정 스텝에 맞는 tick rate다. 오류: 정수가 아니거나 범위 밖이면 InvalidArgument.
 Result<uint16> TickRateOf(const World& world) noexcept {
@@ -457,18 +459,18 @@ NetSessionPlayer* NetServerHost::PlayerOfLink(uint32 link) noexcept {
 }
 
 bool NetServerHost::FindSender(uint32 link, NetRpcSender& sender) noexcept {
-    const NetSessionPlayer* player = PlayerOfLink(link);
-    if (player == nullptr || player->Connection().State() != NetConnectionState::Open) {
-        return false;
-    }
-
     for (const Entry& entry : players_) {
-        if (entry.link == link) {
-            sender = {.player = entry.player.Handle(), .connection = entry.connectionId};
+        if (entry.link != link) {
+            continue;
         }
+
+        sender = {.player = entry.player.Handle(), .connection = entry.connectionId};
+        const NetSessionPlayer* player =
+            entry.left ? nullptr : session_.FindPlayer(entry.connectionId);
+        return player != nullptr && player->Connection().State() == NetConnectionState::Open;
     }
 
-    return true;
+    return false;
 }
 
 bool NetServerHost::CanRun(ObjectHandle object) noexcept {
@@ -482,11 +484,33 @@ bool NetServerHost::CanRun(ObjectHandle object) noexcept {
 }
 
 void NetServerHost::OnViolation(uint32 link, StringView rpc, StringView what) noexcept {
-    if (NetSessionPlayer* player = PlayerOfLink(link)) {
-        Log::Warning(LogNetGame, "Player {Player} {What}{Separator}{Rpc}", player->Id(), what,
-                     rpc.IsEmpty() ? "" : ": ", rpc);
-        player->Connection().ReportClientViolation(static_cast<uint32>(NetFrameKind::Rpc));
+    NetSessionPlayer* player = PlayerOfLink(link);
+    if (player == nullptr) {
+        return;
     }
+
+    // 한도 아래로 계속 어기는 접속자가 로그를 채우지 못하게 한다. 연결의 이력과 통계는 모두 센다.
+    const uint64 now = session_.Endpoint().NowNs();
+    for (Entry& entry : players_) {
+        if (entry.link != link) {
+            continue;
+        }
+
+        if (entry.violationNs != 0 && now - entry.violationNs < ViolationReportNs) {
+            ++entry.violations;
+            break;
+        }
+
+        Log::Warning(LogNetGame,
+                     "Player {Player} {What}{Separator}{Rpc}. {Count} violations were not reported "
+                     "since the last one",
+                     player->Id(), what, rpc.IsEmpty() ? "" : ": ", rpc, entry.violations);
+        entry.violationNs = now;
+        entry.violations = 0;
+        break;
+    }
+
+    player->Connection().ReportClientViolation(static_cast<uint32>(NetFrameKind::Rpc));
 }
 
 void NetServerHost::OnFlood(uint32 link, StringView rpc) noexcept {
@@ -494,7 +518,8 @@ void NetServerHost::OnFlood(uint32 link, StringView rpc) noexcept {
         Log::Warning(LogNetGame,
                      "Player {Player} keeps calling far more RPCs than allowed and is removed; the "
                      "last one was {Rpc}",
-                     player->Id(), rpc);
+                     player->Id(),
+                     rpc.IsEmpty() ? StringView("of an object it does not have") : rpc);
         player->Connection().Close(NetCloseReason::RpcFlood);
     }
 }
@@ -817,7 +842,7 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
     }
 
     players_.Last().link = link.Value();
-    if (auto added = rpcs_->AddConnection(link.Value()); !added) {
+    if (auto added = rpcs_->AddConnection(link.Value(), session_.Endpoint().NowNs()); !added) {
         RemoveEntry(handle);
         return added;
     }

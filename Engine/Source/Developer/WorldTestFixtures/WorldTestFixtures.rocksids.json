@@ -2728,6 +2728,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Buy",
+      "id": "95b00b1ee6774fb8b9c52c3210786485",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::RpcActor::Flash",
       "id": "003451ecf7b5479d973d4b99529812a7",
       "aliases": [],
@@ -2744,6 +2751,13 @@
       "kind": "function",
       "name": "rocks::world_fixture::RpcActor::Use",
       "id": "7be51e6430e442f8b9fc7586a1d3d201",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Wave",
+      "id": "2ce326014ff04cf1a4ae001dd5e36867",
       "aliases": [],
       "retired": false
     },

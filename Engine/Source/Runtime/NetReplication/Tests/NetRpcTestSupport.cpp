@@ -35,7 +35,7 @@ RpcBed::RpcBed(ReplicationTypes& types, const RpcBedDesc& desc) noexcept
       receiver(server.replication, server.registry, server.access, *this,
                {.settings = desc.settings, .placed = desc.serverPlaces, .stats = &server.stats}),
       sink(*this), player(server.Make<reflection_fixture::ReplicatedModel>()) {
-    REQUIRE(receiver.AddConnection(connection));
+    REQUIRE(receiver.AddConnection(connection, now));
     REQUIRE(client.registry.SetNetRpcSink(client.host.access, &sink));
     if (desc.started) {
         Start();
@@ -120,7 +120,7 @@ void RpcBed::Resolve(const RpcPacket& packet, bool delivered) noexcept {
 }
 
 uint32 RpcBed::Carry(usize capacity) noexcept {
-    sender.BeginPass(&client.stats);
+    sender.BeginPass(now, &client.stats);
     uint32 count = 0;
     RpcPacket packet;
     do {
@@ -177,7 +177,7 @@ bool RpcBed::CanRun(ObjectHandle object) noexcept {
 
 void RpcBed::OnViolation(uint32 connection_, StringView rpc, StringView what) noexcept {
     CHECK((connection_ == connection && !what.IsEmpty()));
-    ++violations;
+    gone = gone || ++violations > allowedViolations;
     lastRpc = rpc;
     lastWhat = what;
 }

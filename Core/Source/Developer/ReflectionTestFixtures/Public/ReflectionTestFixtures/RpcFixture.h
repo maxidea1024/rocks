@@ -155,6 +155,14 @@ public:
     }
     ROCKS_RPC_SENDER(SendUpload, RpcCommands::Upload)
 
+    // null은 몇 bit로 가지만 받는 쪽에서는 원소마다 자리를 차지한다.
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10000)
+    void Gather(ROCKS_PARAMETER(NetMaxCount = 200)
+                    const Array<WeakObjectRef<Object>>& objects) noexcept {
+        Ran(static_cast<int32>(objects.Size()));
+    }
+    ROCKS_RPC_SENDER(SendGather, RpcCommands::Gather)
+
     ROCKS_PROPERTY(Replicated) int32 score = 0;
 
     // 본문이 받은 값이다. 온 순서다.

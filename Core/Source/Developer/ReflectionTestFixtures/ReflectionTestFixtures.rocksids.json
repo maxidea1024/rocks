@@ -7566,6 +7566,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Gather",
+      "id": "555f9db39e3a432089e38a028ca4849e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::RpcCommands::Point",
       "id": "6242d877647a4dffba60048721f9e2fd",
       "aliases": [],

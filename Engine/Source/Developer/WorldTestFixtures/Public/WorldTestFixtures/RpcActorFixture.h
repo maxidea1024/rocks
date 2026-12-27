@@ -31,6 +31,24 @@ public:
     }
     ROCKS_RPC_SENDER(SendUse, RpcActor::Use)
 
+    // CanBuy가 거절하면 보낸 접속을 닫는다.
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, Validate = "CanBuy") void Buy(int32 amount) noexcept {
+        ++buys;
+        lastAmount = amount;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendBuy, RpcActor::Buy)
+
+    bool CanBuy(int32 amount) const noexcept {
+        return amount <= 10;
+    }
+
+    ROCKS_FUNCTION(Rpc = "Server", Unreliable) void Wave() noexcept {
+        ++waves;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendWave, RpcActor::Wave)
+
     ROCKS_FUNCTION(Rpc = "OwnerClient", Reliable) void Tell(int32 amount) noexcept {
         ++tells;
         lastAmount = amount;
@@ -52,6 +70,8 @@ public:
 
     ROCKS_NATIVE() bool usesOnDestroy = false;
     ROCKS_NATIVE() uint32 uses = 0;
+    ROCKS_NATIVE() uint32 buys = 0;
+    ROCKS_NATIVE() uint32 waves = 0;
     ROCKS_NATIVE() uint32 tells = 0;
     ROCKS_NATIVE() uint32 flashes = 0;
     ROCKS_NATIVE() int32 lastAmount = 0;
