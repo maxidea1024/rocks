@@ -26,6 +26,14 @@ Quat NearSide(const Quat& rotation, const Quat& from) noexcept {
                                       : rotation;
 }
 
+bool StaysAt(const Transform3f& reference, const ClipTrack& track) noexcept {
+    return track.translation.Size() == 1 && track.rotation.Size() == 1 && track.scale.Size() == 1 &&
+           IsClose(track.translation[0], reference.translation, ClipRetargetTranslationTolerance) &&
+           IsClose(track.rotation[0], NearSide(reference.rotation, track.rotation[0]),
+                   ClipRetargetRotationTolerance) &&
+           IsClose(track.scale[0], reference.scale, ClipRetargetScaleTolerance);
+}
+
 // 모든 키가 첫 키와 같으면 첫 키만 남긴다.
 template <class T>
 Result<void> Fold(Array<T>& keys, float tolerance) noexcept {
@@ -100,15 +108,33 @@ void ClipKeyRecorder::Record(Span<const Transform3f> local) noexcept {
     }
 }
 
-bool ClipKeyRecorder::StaysAtReference(uint32 bone, const ClipTrack& track) const noexcept {
-    const Transform3f& reference = bones_->ReferenceLocal()[bone];
-    return track.translation.Size() == 1 && track.rotation.Size() == 1 && track.scale.Size() == 1 &&
-           IsClose(track.translation[0], reference.translation, ClipRetargetTranslationTolerance) &&
-           IsClose(track.rotation[0], reference.rotation, ClipRetargetRotationTolerance) &&
-           IsClose(track.scale[0], reference.scale, ClipRetargetScaleTolerance);
+bool ClipKeyRecorder::CanLeaveOut(uint32 bone, bool isAdditive,
+                                  const ClipTrack& track) const noexcept {
+    return StaysAt(bones_->SkeletonReferenceLocal()[bone], track) &&
+           (isAdditive || StaysAt(bones_->ReferenceLocal()[bone], track));
 }
 
-Result<void> ClipKeyRecorder::TakeTracks(bool keepsOnlyMoved, Array<ClipTrack>& out) noexcept {
+Name ClipKeyRecorder::FindLostTranslation(bool isAdditive) const noexcept {
+    const Span<const Transform3f> reference =
+        isAdditive ? bones_->SkeletonReferenceLocal() : bones_->ReferenceLocal();
+    for (usize index = 0; index < tracks_.Size(); ++index) {
+        const uint32 bone = boneOf_[index];
+        if (bones_->RetargetMode(bone) != BoneTranslationRetarget::Skeleton) {
+            continue;
+        }
+
+        for (const Vec3& key : tracks_[index].translation) {
+            if (!IsClose(key, reference[bone].translation, ClipRetargetLostTranslation)) {
+                return tracks_[index].bone;
+            }
+        }
+    }
+
+    return Name{};
+}
+
+Result<void> ClipKeyRecorder::TakeTracks(bool keepsOnlyMoved, bool isAdditive,
+                                         Array<ClipTrack>& out) noexcept {
     out.Clear();
     for (usize index = 0; index < tracks_.Size(); ++index) {
         ClipTrack& track = tracks_[index];
@@ -121,7 +147,7 @@ Result<void> ClipKeyRecorder::TakeTracks(bool keepsOnlyMoved, Array<ClipTrack>& 
             step = Fold(track.scale, ClipRetargetScaleTolerance);
         }
 
-        if (step && !(keepsOnlyMoved && StaysAtReference(boneOf_[index], track))) {
+        if (step && !(keepsOnlyMoved && CanLeaveOut(boneOf_[index], isAdditive, track))) {
             step = out.TryPushBack(Move(track));
         }
 

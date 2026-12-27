@@ -4,6 +4,7 @@
 #include "ClipTarget.h"
 #include "LoadedClip.h"
 #include "OpenedPackages.h"
+#include "PlanRig.h"
 #include "RetargetSourcePose.h"
 
 #include <Animation/AnimationClip.generated.h>
@@ -53,6 +54,10 @@ Result<void> ClipRetargetPlanner::Run(ClipRetargetPlan& out, AssetDiagnostic* fa
 
     if (step) {
         step = FindSourcePose(failure);
+    }
+
+    if (step) {
+        step = CheckRig(failure);
     }
 
     for (usize index = 0; step && index < request_->assets.Size(); ++index) {
@@ -112,6 +117,21 @@ Result<void> ClipRetargetPlanner::FindSourcePose(AssetDiagnostic* failure) noexc
     plan_.addsRetargetSource = pose.isNew;
     return pose.isNew ? CheckSkeletonWritable(set, assets_.targetSkeletonId, failure)
                       : Result<void>::Success();
+}
+
+Result<void> ClipRetargetPlanner::CheckRig(AssetDiagnostic* failure) noexcept {
+    EditorPackageSet& set = service_->Packages();
+    auto rig = BuildPlanRig(set, assets_, plan_, true, *allocator_, failure);
+    if (!rig) {
+        return Result<void>::Failure(rig.Error());
+    }
+
+    const ClipRetargetRig& made = *rig.Value();
+    if (auto copied = plan_.bindIssues.TryAppend(made.Binding()->Issues()); !copied) {
+        return copied;
+    }
+
+    return WarnBindIssues(set, made, plan_.retarget);
 }
 
 Result<void> ClipRetargetPlanner::AddItem(AssetId source, bool isAdded) noexcept {
@@ -257,7 +277,8 @@ Result<void> ClipRetargetPlanner::PlaceTarget(ClipRetargetItem& item, String& ke
         return step;
     }
 
-    auto target = CheckClipTarget(*service_, path.Value(), request_->overwrites);
+    auto target =
+        CheckClipTarget(*service_, path.Value(), request_->overwrites, assets_.targetSkeleton);
     if (!target) {
         return NoteFailure(item, ClipRetargetIssue::PathTaken, target.Error());
     }
@@ -269,8 +290,31 @@ Result<void> ClipRetargetPlanner::PlaceTarget(ClipRetargetItem& item, String& ke
     } else if (item.issue == ClipRetargetIssue::None) {
         item.target = target.Value().existing;
         item.overwrites = !item.target.IsNull();
+    } else if (item.isAdded && (item.issue == ClipRetargetIssue::AlreadyExists ||
+                                item.issue == ClipRetargetIssue::Imported)) {
+        return ReuseBase(item, target.Value().existing);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> ClipRetargetPlanner::ReuseBase(ClipRetargetItem& item, AssetId existing) noexcept {
+    auto uses =
+        UsesSkeleton(service_->Packages(), existing, assets_.targetSkeleton, &item.diagnostic);
+    if (!uses) {
+        return NoteFailure(item, ClipRetargetIssue::Unreadable, uses.Error());
+    }
+
+    if (!uses.Value()) {
+        item.issue = ClipRetargetIssue::TargetSkeleton;
+        return Result<void>::Success();
+    }
+
+    item.state = ClipRetargetState::Reused;
+    item.issue = ClipRetargetIssue::None;
+    item.target = existing;
+    // 만들지 않으므로 그 기준 클립도 필요 없다.
+    item.baseClip = AssetId{};
     return Result<void>::Success();
 }
 
@@ -290,6 +334,7 @@ Result<void> ClipRetargetPlanner::MarkSameTargets(Span<const String> keys) noexc
         for (const usize row : {other, index}) {
             if (other != index && plan_.items[row].issue == ClipRetargetIssue::None) {
                 plan_.items[row].issue = ClipRetargetIssue::SameTarget;
+                plan_.items[row].state = ClipRetargetState::Planned;
             }
         }
     }
@@ -305,15 +350,27 @@ Result<void> ClipRetargetPlanner::SortByBase() noexcept {
         return sized;
     }
 
+    // 고른 줄과, 만들 줄이 기준으로 쓰는 줄만 남긴다.
+    Array<bool> isNeeded(*allocator_);
+    if (auto sized = isNeeded.TryResize(count); !sized) {
+        return sized;
+    }
+
     usize deepest = 0;
     for (usize index = 0; index < count; ++index) {
         ClipRetargetItem& item = plan_.items[index];
         const ClipRetargetItem* at = &item;
+        const bool isMade = !item.isAdded && item.issue == ClipRetargetIssue::None;
+        isNeeded[index] = isNeeded[index] || !item.isAdded;
         usize depth = 0;
         bool returns = false;
         while (depth <= count && !at->baseClip.IsNull() && !(at->baseClip == at->source)) {
             at = FindItem(at->baseClip);
             returns = returns || at == &item;
+            if (isMade) {
+                isNeeded[*rows_.Find(at->source)] = true;
+            }
+
             ++depth;
         }
 
@@ -334,7 +391,7 @@ Result<void> ClipRetargetPlanner::SortByBase() noexcept {
 
     for (usize depth = 0; depth <= deepest; ++depth) {
         for (usize index = 0; index < count; ++index) {
-            if (depths[index] != depth) {
+            if (depths[index] != depth || !isNeeded[index]) {
                 continue;
             }
 

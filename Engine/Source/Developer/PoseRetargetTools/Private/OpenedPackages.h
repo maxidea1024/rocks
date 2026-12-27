@@ -27,10 +27,20 @@ public:
     // 지금 열린 패키지를 적어 둔다. 오류: OutOfMemory.
     Result<void> Begin() noexcept;
 
+    // 앞에서 열려 있던 id의 에셋이 이번에 바뀌었다. 그것이 지금 가리키는 패키지를 닫지 않게 한다.
+    // 닫으면 열린 에셋의 참조가 끊긴다. 앞에서 열려 있지 않았으면 아무것도 하지 않는다. 메모리가
+    // 모자라면 이번에 연 것을 하나도 닫지 않는다.
+    void KeepReferencesOf(AssetId id) noexcept;
+
 private:
+    bool WasOpen(AssetId id) const noexcept;
+    Result<void> KeepAll(AssetId from) noexcept;
+
     EditorPackageSet* set_;
+    // 닫지 않을 패키지다. id 차례다.
     Array<AssetId> before_;
     bool begun_ = false;
+    bool keepsEvery_ = false;
 };
 
 } // namespace rocks::clip_retarget

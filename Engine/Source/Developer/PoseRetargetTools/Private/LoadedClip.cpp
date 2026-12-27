@@ -3,6 +3,7 @@
 #include "AssetAccess.h"
 #include "ClipRetargetLog.h"
 #include "OpenedRetarget.h"
+#include "TransientBulkSource.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Skeleton.generated.h>
@@ -102,8 +103,10 @@ Result<void> LoadClip(EditorPackageSet& set, const OpenedRetarget& assets,
 
             ClipSource source(out.playback.tracks.GetAllocator());
             ClipDiagnostic failure;
-            if (auto loaded = LoadClipSource(clip.source, *set.Find(item.source)->store,
-                                             *set.Registry().Names(), source, &failure);
+            TransientBulkSource bulk(*set.Find(item.source)->store,
+                                     out.playback.tracks.GetAllocator());
+            if (auto loaded =
+                    LoadClipSource(clip.source, bulk, *set.Registry().Names(), source, &failure);
                 !loaded) {
                 item.diagnostic = {
                     .code = failure.code, .error = loaded.Error(), .asset = item.source};

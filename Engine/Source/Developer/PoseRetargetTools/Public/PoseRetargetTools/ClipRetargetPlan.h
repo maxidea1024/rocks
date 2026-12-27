@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Object/AssetId.h>
+#include <PoseRetarget/RetargetBindIssue.h>
 #include <PoseRetarget/RetargetGameValue.h>
 #include <PoseRetargetTools/ClipRetargetItem.h>
 
@@ -13,7 +14,7 @@ namespace rocks {
 // 설정을 복사해 가지므로 요청이 사라져도 실행할 수 있다.
 struct ClipRetargetPlan {
     explicit ClipRetargetPlan(Allocator& allocator) noexcept
-        : profiles(allocator), gameValues(allocator), items(allocator) {
+        : profiles(allocator), gameValues(allocator), bindIssues(allocator), items(allocator) {
     }
 
     AssetId retarget;
@@ -23,6 +24,9 @@ struct ClipRetargetPlan {
     Array<Name> profiles;
     Array<RetargetGameValue> gameValues;
     bool keepsOnlyMovedBones = true;
+
+    // 이 메시 짝에서 쓰지 못하는 사슬과 step이다. 새 클립은 모두 그만큼 덜 움직인다.
+    Array<RetargetBindIssue> bindIssues;
 
     // 기준 클립이 그것을 쓰는 클립보다 앞에 있다. 나머지는 고른 차례다.
     Array<ClipRetargetItem> items;

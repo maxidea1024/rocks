@@ -26,6 +26,8 @@ const char* ClipRetargetIssueName(ClipRetargetIssue issue) noexcept {
         return "AlreadyExists";
     case ClipRetargetIssue::Imported:
         return "Imported";
+    case ClipRetargetIssue::TargetSkeleton:
+        return "TargetSkeleton";
     case ClipRetargetIssue::UnsavedEdits:
         return "UnsavedEdits";
     case ClipRetargetIssue::NotWritable:

@@ -55,6 +55,9 @@ public:
     explicit ClipRetargetScene(retarget_test::RetargetScene& body,
                                FrameRate rate = FrameRate::TryCreate(30, 1).Value()) noexcept;
 
+    // 두 뼈대로 메시와 뼈대 에셋을 채운다. 그 뒤에 고친 것을 Build가 쓴다.
+    void FillMeshes() noexcept;
+    // FillMeshes를 부르지 않았으면 부른다.
     void Build(SharedPtr<const RetargetTemplate> retarget) noexcept;
 
     // body.source의 지금 pose를 다음 키로 더한다.
@@ -74,8 +77,10 @@ public:
     // 키 key의 원본의 component pose다.
     Array<Transform3f> SourceComponent(uint32 key) noexcept;
 
-    // 옮긴 클립의 키 key를 대상 메시의 모든 본의 local로 편다. 트랙이 없는 본은 기준 pose다.
-    Array<Transform3f> TargetLocal(const RetargetedClip& clip, uint32 key) noexcept;
+    // 옮긴 클립의 키 key를 대상 메시의 모든 본의 local로 편다. 트랙이 없는 본은 reference이고,
+    // 비우면 메시의 기준 pose다.
+    Array<Transform3f> TargetLocal(const RetargetedClip& clip, uint32 key,
+                                   Span<const Transform3f> reference = {}) noexcept;
 
     retarget_test::RetargetScene& body;
     TestMesh sourceMesh;
@@ -87,7 +92,12 @@ public:
     Array<ClipCurve> curves;
     ClipPlayback playback;
     ClipBinding binding;
+    AdditiveType additiveType = AdditiveType::None;
+    AdditiveBasePose additiveBasePose = AdditiveBasePose::None;
     bool ready = false;
+
+private:
+    bool isFilled_ = false;
 };
 
 // 이름이 name인 본의 트랙이다. 없으면 nullptr이다.

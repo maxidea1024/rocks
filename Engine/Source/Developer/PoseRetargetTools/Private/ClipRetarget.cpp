@@ -1,11 +1,13 @@
 #include <PoseRetargetTools/ClipRetarget.h>
 
 #include "ClipKeyRecorder.h"
+#include "ReferenceAdditive.h"
 
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipEvaluation.h>
 #include <AnimationRuntime/Pose.h>
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Core/Time/FrameRate.h>
 #include <PoseRetarget/RetargetCurve.h>
 #include <PoseRetarget/RetargetInput.h>
@@ -110,6 +112,11 @@ Result<void> RetargetClip(const ClipRetargetInput& input, Allocator& allocator,
     SourceSampler sampler(input, allocator);
     clip_retarget::ClipKeyRecorder recorder(rig.Target(), allocator);
     RetargetRunner runner(allocator);
+    Optional<clip_retarget::ReferenceAdditive> additive;
+    if (clip_retarget::ReferenceAdditive::IsNeeded(input)) {
+        additive.Emplace(input, allocator);
+    }
+
     Array<Transform3f> local(allocator);
     auto step = sampler.Prepare();
     if (step) {
@@ -122,6 +129,10 @@ Result<void> RetargetClip(const ClipRetargetInput& input, Allocator& allocator,
 
     if (step) {
         step = local.TryResize(rig.Target().BoneCount());
+    }
+
+    if (step && additive.HasValue()) {
+        step = additive->Prepare();
     }
 
     if (!step) {
@@ -143,10 +154,17 @@ Result<void> RetargetClip(const ClipRetargetInput& input, Allocator& allocator,
         frame.curves = sampler.Curves();
         frame.gameValues = input.gameValues;
         KeepFirst(runner.Run(frame, local.View()), made.issues);
+        if (additive.HasValue()) {
+            additive->Apply(frame, local.View());
+        }
+
         recorder.Record(local.View());
     }
 
-    if (auto taken = recorder.TakeTracks(input.keepsOnlyMovedBones, made.source.tracks); !taken) {
+    const bool isAdditive = input.additiveType != AdditiveType::None;
+    made.lostTranslation = recorder.FindLostTranslation(isAdditive);
+    if (auto taken = recorder.TakeTracks(input.keepsOnlyMovedBones, isAdditive, made.source.tracks);
+        !taken) {
         return taken;
     }
 

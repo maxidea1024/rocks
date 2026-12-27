@@ -3,10 +3,12 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <PoseRetargetTools/ClipRetargetIssue.h>
 
 namespace rocks {
 class AssetService;
+class EditorPackageSet;
 class LogicalPath;
 } // namespace rocks
 
@@ -20,9 +22,14 @@ struct ClipTarget {
     AssetId existing;
 };
 
-// path를 본다. overwrites이면 있는 클립을 열어 고쳐 쓸 수 있는지까지 본다. 오류: 별칭 표를 읽는
-// 오류, OutOfMemory.
-Result<ClipTarget> CheckClipTarget(AssetService& service, const LogicalPath& path,
-                                   bool overwrites) noexcept;
+// path를 본다. overwrites이면 있는 클립을 열어 고쳐 쓸 수 있는지까지 본다. skeleton은 열린 대상
+// 뼈대다. 오류: 별칭 표를 읽는 오류, OutOfMemory.
+Result<ClipTarget> CheckClipTarget(AssetService& service, const LogicalPath& path, bool overwrites,
+                                   ObjectHandle skeleton) noexcept;
+
+// id의 클립을 열어 skeleton을 쓰는지 본다. 오류(failure 진단): 여는 오류, 클립이 아님
+// TypeMismatch.
+Result<bool> UsesSkeleton(EditorPackageSet& set, AssetId id, ObjectHandle skeleton,
+                          AssetDiagnostic* failure) noexcept;
 
 } // namespace rocks::clip_retarget

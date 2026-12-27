@@ -17,10 +17,11 @@
 
 namespace rocks {
 class ProgressScope;
-struct RetargetTemplate;
 } // namespace rocks
 
 namespace rocks::clip_retarget {
+
+class OpenedPackages;
 
 // 계획을 실행한다(RunClipRetarget). 한 번만 쓴다.
 class ClipRetargetRunner {
@@ -40,12 +41,18 @@ private:
                           AssetDiagnostic* failure) noexcept;
     Result<void> LoadItem(usize index) noexcept;
     Result<void> ComputeGroup(ProgressScope& progress) noexcept;
-    Result<void> WriteGroup(AssetDiagnostic* failure) noexcept;
-    Result<void> WriteClip(LoadedClip& clip) noexcept;
+    // opened는 이 묶음이 연 패키지다.
+    Result<void> WriteGroup(OpenedPackages& opened, AssetDiagnostic* failure) noexcept;
+    // 뼈대를 저장하지 못하면 실행을 멈출 오류를 주고, 클립의 실패는 줄에 적는다.
+    Result<void> WriteClip(LoadedClip& clip, AssetDiagnostic* failure) noexcept;
+    // 만든 줄로 적고, 잃은 것이 있으면 알린다.
+    void NoteWritten(const LoadedClip& clip) noexcept;
+    // 클립을 충분히 다뤘으면 닫은 패키지의 메모리를 거둔다.
+    void CollectClosed() noexcept;
     // 새 클립이 가리킬 pose가 대상 뼈대에 없으면 더한다. 처음 한 번만 한다.
     Result<void> PrepareSkeleton(AssetDiagnostic* failure) noexcept;
 
-    // 이번에 새로 만든 에셋을 뒤에서부터 지운다.
+    // 이번에 새로 만든 에셋을 뒤에서부터 지운다. 덮어쓴 클립이 쓰는 기준 클립은 남긴다.
     void RemoveCreated() noexcept;
 
     // item의 기준 클립이 아직 만들어지지 않았거나 만들 수 없는지다. isLoaded이면 같은 묶음에서
@@ -58,12 +65,17 @@ private:
     ClipRetargetPlan* plan_;
     Allocator* allocator_;
     OpenedRetarget assets_;
-    SharedPtr<const RetargetTemplate> template_;
     SharedPtr<const ClipRetargetRig> rig_;
     HashMap<AssetId, usize, SeededHash<AssetId>> rows_;
     Array<LoadedClip> group_;
     // 이번에 만든 줄이다.
     Array<usize> written_;
+    // RemoveCreated가 남길 줄이다. 메모리가 모자라 멈출 때도 쓰므로 먼저 잡아 둔다.
+    Array<bool> isKept_;
+    // 실행 전체가 연 패키지다. Run 안에서만 있다.
+    OpenedPackages* opened_ = nullptr;
+    // 마지막으로 메모리를 거둔 뒤에 읽은 클립의 수다.
+    usize loadedClips_ = 0;
     bool isSkeletonReady_ = false;
 };
 

@@ -23,27 +23,23 @@ ClipAssetWriter::ClipAssetWriter(AssetService& service, const AssetDatabaseLock&
       staged_(allocator) {
 }
 
-Result<void> ClipAssetWriter::Write(ClipRetargetItem& item, LoadedClip& clip,
-                                    AssetId base) noexcept {
+Result<void> ClipAssetWriter::Open(ClipRetargetItem& item, AssetId base) noexcept {
     id_ = AssetId{};
     asset_ = ObjectHandle{};
     base_ = ObjectHandle{};
     isNew_ = false;
-    isOpen_ = false;
+    wasOpen_ = false;
     isExchanged_ = false;
     hasReferences_ = false;
     staged_.Clear();
 
-    EditorPackageSet& set = service_->Packages();
     auto step = OpenTarget(item);
-    if (step) {
-        step = OpenBase(item, base);
-    }
+    return step ? OpenBase(item, base) : Move(step);
+}
 
-    if (step) {
-        step = StageTracks(item, clip);
-    }
-
+Result<void> ClipAssetWriter::Store(ClipRetargetItem& item, LoadedClip& clip) noexcept {
+    EditorPackageSet& set = service_->Packages();
+    auto step = StageTracks(item, clip);
     if (step) {
         step = StoreFields(item, clip);
     }
@@ -72,7 +68,8 @@ Result<void> ClipAssetWriter::OpenTarget(ClipRetargetItem& item) noexcept {
         return Result<void>::Failure(path.Error());
     }
 
-    auto target = CheckClipTarget(*service_, path.Value(), item.overwrites);
+    wasOpen_ = item.overwrites && set.Find(item.target) != nullptr;
+    auto target = CheckClipTarget(*service_, path.Value(), item.overwrites, skeleton_);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
@@ -104,7 +101,6 @@ Result<void> ClipAssetWriter::OpenTarget(ClipRetargetItem& item) noexcept {
         id_ = planned;
     }
 
-    isOpen_ = true;
     auto opened = OpenAsset(set, id_, GeneratedType<AnimationClip>::Id(), &item.diagnostic);
     if (!opened) {
         return Result<void>::Failure(opened.Error());
@@ -122,6 +118,13 @@ Result<void> ClipAssetWriter::OpenBase(ClipRetargetItem& item, AssetId base) noe
     if (item.baseClip == item.source) {
         base_ = asset_;
         return Result<void>::Success();
+    }
+
+    // 이미 있던 기준 클립은 계획한 뒤에 바뀌었을 수 있다.
+    auto uses = UsesSkeleton(service_->Packages(), base, skeleton_, &item.diagnostic);
+    if (uses && !uses.Value()) {
+        item.issue = ClipRetargetIssue::DependencyFailed;
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
     auto opened =
@@ -217,12 +220,12 @@ Result<void> ClipAssetWriter::SetReferences(AnimationClip& clip, ObjectHandle sk
 }
 
 void ClipAssetWriter::Undo(ClipRetargetItem& item, LoadedClip& clip) noexcept {
-    if (!isOpen_) {
+    // 새 클립은 여기서 닫지 않는다. 하나만 닫으면 편집기의 실행 취소 기록이 모두 사라진다.
+    if (isNew_) {
         return;
     }
 
-    auto undone = isNew_ ? service_->Packages().Close(id_) : Restore(clip);
-    if (!undone) {
+    if (auto undone = Restore(clip); !undone) {
         Log::Error(LogClipRetarget, "{}: cannot restore the clip after a failed write: {}",
                    item.targetPath.View(), ErrorCodeName(undone.Error()));
     }
@@ -247,12 +250,14 @@ Result<void> ClipAssetWriter::Restore(LoadedClip& clip) noexcept {
         }
     }
 
-    // 계획과 쓰기 앞에서 저장하지 않은 편집이 없음을 봤다.
-    if (!step) {
-        return step;
+    // 계획과 쓰기 앞에서 저장하지 않은 편집이 없음을 봤다. 되돌리지 못했어도 이번에 연 것이면 곧
+    // 닫히므로 편집으로 남기지 않는다. 남기면 함께 연 패키지가 모두 닫히지 않는다.
+    if (step || !wasOpen_) {
+        auto cleared = set.SetDirty(id_, false);
+        return step ? Move(cleared) : Move(step);
     }
 
-    return set.SetDirty(id_, false);
+    return step;
 }
 
 } // namespace rocks::clip_retarget

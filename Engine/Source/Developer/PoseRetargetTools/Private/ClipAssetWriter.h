@@ -26,11 +26,16 @@ public:
     ClipAssetWriter(AssetService& service, const AssetDatabaseLock& lock, ObjectHandle skeleton,
                     Allocator& allocator) noexcept;
 
-    // 새 기준 클립 base(없으면 null)를 가리키는 클립을 item.targetPath에 쓰고 저장한다. 성공하면
-    // item.target이 그 id다. clip.fields는 쓰고 난 뒤 정하지 않는다. 오류(item.diagnostic, 자리의
-    // 문제는 item.issue): 자리를 쓸 수 없음 AlreadyExists, 만들기·여는 오류, 검증, 저장,
-    // OutOfMemory.
-    Result<void> Write(ClipRetargetItem& item, LoadedClip& clip, AssetId base) noexcept;
+    // item.targetPath에 새 클립을 만들거나 덮어쓸 클립을 열고, 새 클립이 가리킬 기준 클립
+    // base(없으면 null)를 연다. 있던 에셋은 아직 바꾸지 않는다. 오류(item.diagnostic, 까닭은
+    // item.issue): 자리를 쓸 수 없음 AlreadyExists, 기준 클립을 쓸 수 없음 DependencyFailed,
+    // 만들기·여는 오류, OutOfMemory.
+    Result<void> Open(ClipRetargetItem& item, AssetId base) noexcept;
+
+    // Open한 클립에 값을 넣고 저장한다. 성공하면 item.target이 그 id다. clip.fields는 쓰고 난 뒤
+    // 정하지 않는다. 실패하면 덮어쓰려던 클립은 앞의 값이고, 새 클립은 저장하지 않은 채 열려 있다
+    // (부르는 쪽의 OpenedPackages가 닫는다). 오류(item.diagnostic): 검증, 저장, OutOfMemory.
+    Result<void> Store(ClipRetargetItem& item, LoadedClip& clip) noexcept;
 
 private:
     // 새 클립을 만들거나 덮어쓸 클립을 연다.
@@ -42,7 +47,7 @@ private:
     Result<void> StoreFields(ClipRetargetItem& item, LoadedClip& clip) noexcept;
     Result<void> SetReferences(AnimationClip& clip, ObjectHandle skeleton,
                                ObjectHandle base) noexcept;
-    // 쓰기를 시작하기 전으로 되돌린다.
+    // 덮어쓰려던 클립을 쓰기 전으로 되돌린다.
     void Undo(ClipRetargetItem& item, LoadedClip& clip) noexcept;
     Result<void> Restore(LoadedClip& clip) noexcept;
 
@@ -56,7 +61,8 @@ private:
     ObjectHandle asset_;
     ObjectHandle base_;
     bool isNew_ = false;
-    bool isOpen_ = false;
+    // 덮어쓸 클립이 앞에서 열려 있었는지다.
+    bool wasOpen_ = false;
     bool isExchanged_ = false;
     bool hasReferences_ = false;
     ObjectHandle oldSkeleton_;

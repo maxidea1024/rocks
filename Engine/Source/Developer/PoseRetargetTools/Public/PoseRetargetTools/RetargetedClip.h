@@ -16,6 +16,9 @@ struct RetargetedClip {
     ClipSource source;
     // 프레임마다의 결과에서 까닭마다 처음 생긴 것이다.
     RetargetResult issues;
+    // 옮긴 이동이 틀 때 사라지는 첫 본이다. 뼈대에서 이동 방식이 BoneTranslationRetarget::Skeleton
+    // 이라 이동 트랙을 쓰지 않는다. 없으면 비어 있다.
+    Name lostTranslation;
 };
 
 } // namespace rocks

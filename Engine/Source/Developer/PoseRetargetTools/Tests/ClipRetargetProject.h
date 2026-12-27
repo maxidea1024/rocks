@@ -31,6 +31,9 @@ public:
     // 서비스를 버리고 파일에서 다시 연다.
     void Reopen() noexcept;
 
+    // count가 0이면 부른 스레드에서 돈다.
+    bool StartWorkers(uint32 count) noexcept;
+
     ClipRetargetContext Context() noexcept;
 
     // 색인에서 path의 에셋을 찾는다. 없으면 null이다.
@@ -56,6 +59,8 @@ public:
     asset_database_test::MemoryFileSystem files;
     WorkerScheduler scheduler;
     UniquePtr<AssetService> service;
+    // 편집기처럼 엔진 폴더를 지키는지다. 바꾼 뒤에 Reopen한다.
+    bool protectsEngine = false;
     bool ready = false;
 
 private:

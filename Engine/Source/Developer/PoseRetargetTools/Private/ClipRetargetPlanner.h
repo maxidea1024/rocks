@@ -28,6 +28,8 @@ public:
 private:
     Result<void> CopySettings() noexcept;
     Result<void> FindSourcePose(AssetDiagnostic* failure) noexcept;
+    // 두 메시에 연결해 보고 쓰지 못하는 사슬과 step을 적는다.
+    Result<void> CheckRig(AssetDiagnostic* failure) noexcept;
 
     // 처음 보는 에셋이면 줄을 더한다.
     Result<void> AddItem(AssetId source, bool isAdded) noexcept;
@@ -36,9 +38,12 @@ private:
     Result<void> ReadClip(usize index) noexcept;
 
     Result<void> PlaceTarget(ClipRetargetItem& item, String& key) noexcept;
+    // 따라온 기준 클립의 자리에 있는 existing이 대상 뼈대의 클립이면 그것을 쓰기로 한다.
+    Result<void> ReuseBase(ClipRetargetItem& item, AssetId existing) noexcept;
     Result<void> MarkSameTargets(Span<const String> keys) noexcept;
 
     // 기준 클립이 앞에 오도록 줄의 차례를 바꾸고, 만들 수 없는 기준 클립을 쓰는 줄을 표시한다.
+    // 따라왔지만 만들 클립이 쓰지 않는 줄은 뺀다.
     Result<void> SortByBase() noexcept;
     ClipRetargetItem* FindItem(AssetId source) noexcept;
 

@@ -8,6 +8,9 @@ namespace rocks {
 enum class ClipRetargetState : uint8 {
     // 아직 만들지 않았다. issue가 있으면 실행해도 만들지 않는다.
     Planned,
+    // 고르지 않은 기준 클립(isAdded)의 새 경로에 대상 뼈대의 클립이 이미 있다. 만들지 않고 그것을
+    // 쓴다. target이 그 클립이다.
+    Reused,
     Written,
     // 실행하면서 실패했다. 까닭은 issue에 있다.
     Failed,

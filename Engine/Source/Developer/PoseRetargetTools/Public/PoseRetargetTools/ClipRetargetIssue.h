@@ -17,6 +17,7 @@ enum class ClipRetargetIssue : uint8 {
     PathTaken,
     AlreadyExists,
     Imported,
+    TargetSkeleton,
     UnsavedEdits,
     NotWritable,
     BaseClipCycle,

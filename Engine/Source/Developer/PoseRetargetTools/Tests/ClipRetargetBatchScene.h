@@ -4,7 +4,7 @@
 
 #include <AssetDatabase/Tests/AssetDatabaseTestSupport.h>
 #include <PoseRetarget/Tests/RetargetAllSteps.h>
-#include <PoseRetarget/Tests/RetargetAssetScene.h>
+#include <PoseRetarget/Tests/RetargetProfileScene.h>
 
 #include <Animation/AnimationClip.h>
 #include <Animation/Skeleton.h>
@@ -87,11 +87,12 @@ public:
     // name 클립의 키로 채운 계산 장면이다. 파일을 거치지 않은 결과와 견줄 때 쓴다.
     void FillKeys(StringView name, ClipRetargetScene& scene) noexcept;
 
-    retarget_test::RetargetAssetScene assets;
+    retarget_test::RetargetProfileScene assets;
     Optional<retarget_test::AllRetargetSteps> steps;
     MemoryBulkSource bulk;
     Array<Entry> entries;
     asset_database_test::TempProject root;
+    String engineRoot;
     ProjectLayout layout;
     AssetTypeHookTable hooks;
     asset_database_test::ManualAssetClock clock;

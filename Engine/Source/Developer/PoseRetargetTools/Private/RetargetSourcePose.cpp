@@ -44,13 +44,6 @@ bool IsNearTransform(const Transform& a, const Transform& b) noexcept {
            IsNearVector(a.scale, b.scale, ClipRetargetScaleTolerance);
 }
 
-// 틀 때 클립을 만든 pose와 메시를 견주는 방식인지다.
-bool ComparesProportions(BoneTranslationRetarget mode) noexcept {
-    return mode == BoneTranslationRetarget::AnimationScaled ||
-           mode == BoneTranslationRetarget::AnimationRelative ||
-           mode == BoneTranslationRetarget::OrientAndScale;
-}
-
 // 뼈대의 본 차례로 놓은 메시의 기준 local이다. 메시에 없는 본은 뼈대의 것이다.
 Result<void> ReadMeshPose(const Skeleton& skeleton, const SkeletalMesh& mesh,
                           Array<Transform>& out) noexcept {
@@ -66,17 +59,6 @@ Result<void> ReadMeshPose(const Skeleton& skeleton, const SkeletalMesh& mesh,
     }
 
     return Result<void>::Success();
-}
-
-bool NeedsSourcePose(const Skeleton& skeleton, Span<const Transform> pose) noexcept {
-    for (usize bone = 0; bone < pose.Size(); ++bone) {
-        if (ComparesProportions(skeleton.retargetModes[bone]) &&
-            !IsNearTransform(pose[bone], skeleton.bones.referencePose[bone])) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 bool IsSamePose(Span<const Transform> a, Span<const Transform> b) noexcept {
@@ -145,7 +127,8 @@ Result<void> FindRetargetSourcePose(const Skeleton& skeleton, const SkeletalMesh
         return read;
     }
 
-    if (!NeedsSourcePose(skeleton, out.pose.View())) {
+    // 지금 비율을 보는 이동 방식의 본이 없어도 적는다. 방식은 나중에 바뀔 수 있다.
+    if (IsSamePose(skeleton.bones.referencePose.View(), out.pose.View())) {
         return Result<void>::Success();
     }
 

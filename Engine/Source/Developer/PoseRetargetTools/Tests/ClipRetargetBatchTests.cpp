@@ -25,6 +25,7 @@ constexpr StringView Walk = "/Game/Anims/Walk";
 constexpr StringView WalkDwarf = "/Game/Anims/Walk_Dwarf";
 constexpr float PositionTolerance = 5.0e-3f;
 constexpr float RotationTolerance = 1.0e-6f;
+constexpr float ScaleTolerance = 2.0e-5f;
 
 bool SameTracks(const ClipSource& left, const ClipSource& right) noexcept {
     if (left.tracks.Size() != right.tracks.Size() || left.frameCount != right.frameCount ||
@@ -268,6 +269,13 @@ TEST(ClipRetargetBatch_KeepsEverySetting) {
     REQUIRE(made->source.curves.Size() == 1);
     CHECK(clip_test::SameCurve(made->source.curves[0], source->source.curves[0]));
 
+    // 루트를 붙잡거나 키 사이를 잇지 않는 설정은 틀 때의 일이다. 트랙은 온전하다.
+    ClipRetargetScene direct(scene.assets.body);
+    scene.FillKeys("Walk", direct);
+    const RetargetedClip expected = direct.Retarget(true);
+    REQUIRE(direct.ready && scene.ready);
+    CHECK(SameTracks(expected.source, project.Tracks(WalkDwarf)));
+
     // 원본은 그대로다.
     const AnimationClip* const kept = project.Asset<AnimationClip>(Walk);
     REQUIRE(kept != nullptr);
@@ -472,6 +480,8 @@ TEST(ClipRetargetBatch_PlaysTheSameOnAMeshOfOtherProportions) {
                   PositionTolerance);
             CHECK(math::Abs(Dot(local[bone].rotation, wanted[bone].rotation)) >=
                   1.0f - RotationTolerance);
+            CHECK((local[bone].scale - wanted[bone].scale).GetAbs().MaxComponent() <=
+                  ScaleTolerance);
         }
     }
 

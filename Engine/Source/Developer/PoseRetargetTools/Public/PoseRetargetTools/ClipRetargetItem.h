@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Object/AssetId.h>
 #include <PoseRetarget/RetargetResult.h>
@@ -21,7 +22,7 @@ struct ClipRetargetItem {
     String sourcePath;
     // 새 에셋의 경로다. 원본을 읽지 못하면 비어 있다.
     String targetPath;
-    // 덮어쓸 에셋이다. 새로 만들 것이면 쓴 뒤에 그 id가 된다.
+    // 덮어쓰거나 그대로 쓸(Reused) 에셋이다. 새로 만들 것이면 쓴 뒤에 그 id가 된다.
     AssetId target;
     // target을 고쳐 쓴다.
     bool overwrites = false;
@@ -37,6 +38,8 @@ struct ClipRetargetItem {
     ClipRetargetState state = ClipRetargetState::Planned;
     // 프레임마다의 결과에서 까닭마다 처음 생긴 것이다. 클립은 만들었다.
     RetargetResult motion;
+    // 옮긴 이동이 틀 때 사라지는 첫 본이다(RetargetedClip::lostTranslation). 클립은 만들었다.
+    Name lostTranslation;
     // 옮기지 않은 변환 커브 가운데 켜져 있던 것의 수다.
     uint32 droppedTransformCurves = 0;
 };

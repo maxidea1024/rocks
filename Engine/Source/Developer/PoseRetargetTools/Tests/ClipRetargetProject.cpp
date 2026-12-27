@@ -21,8 +21,8 @@ ClipRetargetProject::ClipRetargetProject(ClipRetargetBatchScene& scene, Allocato
     : scene(scene), memory(memory != nullptr ? *memory : scene.Memory()),
       files(scene.Memory(), scene.layout.Root()), scheduler(scene.Memory()) {
     ready = scene.ready && files.Ready();
-    for (const StringView folder :
-         {"Content", "Config", "Content/Rigs", "Content/Bodies", "Content/Anims"}) {
+    for (const StringView folder : {"Content", "Config", "Content/Rigs", "Content/Bodies",
+                                    "Content/Anims", "Engine", "Engine/Content", "Engine/Config"}) {
         ready = ready && files.AddDirectory(folder);
     }
 
@@ -39,6 +39,7 @@ void ClipRetargetProject::Reopen() noexcept {
     config.packages.types = &scene.assets.env.types;
     config.packages.files = &files;
     config.packages.hooks = &scene.hooks;
+    config.packages.protectEngineContent = protectsEngine;
     config.packages.read.engineVersion = asset_test::TestEngineVersion;
     config.packages.writeEngineVersion = asset_test::TestEngineVersion;
     config.packages.registryContext = ContextId{RegistryNumber, ++openCount_};
@@ -50,6 +51,12 @@ void ClipRetargetProject::Reopen() noexcept {
         service = Move(made.Value());
         ready = service->Initialize().IsOk();
     }
+}
+
+bool ClipRetargetProject::StartWorkers(uint32 count) noexcept {
+    WorkerSchedulerConfig config;
+    config.workerCount = count;
+    return count == 0 || scheduler.Start(config).IsOk();
 }
 
 ClipRetargetContext ClipRetargetProject::Context() noexcept {

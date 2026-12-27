@@ -48,8 +48,16 @@ ClipRetargetScene::ClipRetargetScene(RetargetScene& body, FrameRate rate) noexce
     source.frameRate = rate;
 }
 
-void ClipRetargetScene::Build(SharedPtr<const RetargetTemplate> retarget) noexcept {
+void ClipRetargetScene::FillMeshes() noexcept {
     ready = body.ready && sourceMesh.Fill(body.source) && targetMesh.Fill(body.target);
+    isFilled_ = true;
+}
+
+void ClipRetargetScene::Build(SharedPtr<const RetargetTemplate> retarget) noexcept {
+    if (!isFilled_) {
+        FillMeshes();
+    }
+
     if (!ready) {
         return;
     }
@@ -116,6 +124,8 @@ ClipRetargetInput ClipRetargetScene::Input() const noexcept {
     input.rig = rig.Get();
     input.playback = &playback;
     input.binding = &binding;
+    input.additiveType = additiveType;
+    input.additiveBasePose = additiveBasePose;
     return input;
 }
 
@@ -144,9 +154,12 @@ Array<Transform3f> ClipRetargetScene::SourceComponent(uint32 key) noexcept {
     return component;
 }
 
-Array<Transform3f> ClipRetargetScene::TargetLocal(const RetargetedClip& clip, uint32 key) noexcept {
+Array<Transform3f> ClipRetargetScene::TargetLocal(const RetargetedClip& clip, uint32 key,
+                                                  Span<const Transform3f> reference) noexcept {
     Array<Transform3f> local(body.allocator);
-    ready = ready && local.TryAppend(rig->Target().ReferenceLocal()).IsOk();
+    ready =
+        ready &&
+        local.TryAppend(reference.IsEmpty() ? rig->Target().ReferenceLocal() : reference).IsOk();
     for (uint32 track = 0; ready && track < clip.source.tracks.Size(); ++track) {
         const int32 bone = rig->Target().FindBone(clip.source.tracks[track].bone);
         ready = bone >= 0;

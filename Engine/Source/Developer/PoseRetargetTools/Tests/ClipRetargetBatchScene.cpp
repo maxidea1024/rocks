@@ -33,9 +33,11 @@ constexpr StringView RetargetName = "HumanToDwarf";
 
 ClipRetargetBatchScene::ClipRetargetBatchScene(const char* tag, bool hasEveryStep) noexcept
     : bulk(assets.env.allocator), entries(assets.env.allocator), root(tag),
-      layout(assets.env.allocator), hooks(assets.env.allocator, assets.env.types), clock(0),
-      random(KeySeed) {
-    ready = assets.ready && root.made && layout.Initialize(root.Root(), StringView()).IsOk() &&
+      engineRoot(assets.env.allocator), layout(assets.env.allocator),
+      hooks(assets.env.allocator, assets.env.types), clock(0), random(KeySeed) {
+    ready = assets.ready && root.made && engineRoot.TryAssign(root.Root()).IsOk() &&
+            engineRoot.TryAppend("/Engine").IsOk() &&
+            layout.Initialize(root.Root(), engineRoot.View()).IsOk() &&
             lock.Acquire(layout, 0).IsOk() && RegisterAnimationTypes(assets.env.modules).IsOk() &&
             RegisterMeshTypes(assets.env.modules).IsOk();
     if (!ready) {

@@ -3,18 +3,14 @@
 #include "AssetAccess.h"
 #include "ClipRetargetLog.h"
 #include "OpenedPackages.h"
+#include "PlanRig.h"
 #include "RetargetSourcePose.h"
 
-#include <Animation/Skeleton.generated.h>
-#include <Animation/Skeleton.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetService.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
-#include <Mesh/SkeletalMesh/SkeletalMesh.h>
-#include <PoseRetarget/PoseRetargetBuild.h>
-#include <PoseRetarget/RetargetBuildOptions.h>
+#include <Core/Text/NamePool.h>
 #include <PoseRetarget/RetargetTemplate.h>
 #include <PoseRetargetTools/ClipRetarget.h>
 #include <Progress/ProgressParallelFor.h>
@@ -23,10 +19,17 @@
 
 namespace rocks::clip_retarget {
 
+namespace {
+
+// 클립을 이만큼 읽을 때마다 닫은 패키지의 메모리를 거둔다.
+constexpr usize ClipsPerCollect = 64;
+
+} // namespace
+
 ClipRetargetRunner::ClipRetargetRunner(const ClipRetargetContext& context, ClipRetargetPlan& plan,
                                        Allocator& allocator) noexcept
     : context_(context), plan_(&plan), allocator_(&allocator), rows_(allocator), group_(allocator),
-      written_(allocator) {
+      written_(allocator), isKept_(allocator) {
 }
 
 Result<void> ClipRetargetRunner::Run(AssetDiagnostic* failure) noexcept {
@@ -35,7 +38,9 @@ Result<void> ClipRetargetRunner::Run(AssetDiagnostic* failure) noexcept {
         OpenedPackages opened(context_.service->Packages(), *allocator_);
         step = opened.Begin();
         if (step) {
+            opened_ = &opened;
             step = RunOpened(failure);
+            opened_ = nullptr;
         }
     }
 
@@ -64,6 +69,10 @@ Result<void> ClipRetargetRunner::RunOpened(AssetDiagnostic* failure) noexcept {
         if (step) {
             step = RunGroup(next, groupSize, progress, failure);
         }
+
+        if (step) {
+            CollectClosed();
+        }
     }
 
     return step;
@@ -74,6 +83,10 @@ Result<void> ClipRetargetRunner::IndexItems() noexcept {
         if (auto added = rows_.Insert(plan_->items[index].source, index); !added) {
             return Result<void>::Failure(added.Error());
         }
+    }
+
+    if (auto sized = isKept_.TryResize(plan_->items.Size()); !sized) {
+        return sized;
     }
 
     return written_.TryReserve(plan_->items.Size());
@@ -87,45 +100,15 @@ Result<void> ClipRetargetRunner::BuildRig(AssetDiagnostic* failure) noexcept {
         return opened;
     }
 
-    RetargetBuildOptions options;
-    options.usesDefaultProfiles = plan_->usesDefaultProfiles;
-    options.profiles = plan_->profiles.View();
-    auto made =
-        BuildRetargetTemplate(set.Registry(), set.Access(), assets_.retarget, *allocator_, options);
-    if (!made) {
-        Log::Error(LogClipRetarget, "Cannot build the retarget {}: {}", plan_->retarget,
-                   ErrorCodeName(made.Error()));
-        return FailAsset<void>(failure, AssetDiagnosticCode::None, made.Error(), plan_->retarget);
+    auto rig = BuildPlanRig(set, assets_, *plan_, false, *allocator_, failure);
+    if (!rig) {
+        return Result<void>::Failure(rig.Error());
     }
 
-    template_ = Move(made).Value();
-    auto step = ReadAsset<SkeletalMesh>(
-        set, assets_.sourceMesh, [&](const SkeletalMesh& sourceMesh) noexcept {
-            return ReadAsset<SkeletalMesh>(
-                set, assets_.targetMesh, [&](const SkeletalMesh& targetMesh) noexcept {
-                    return ReadAsset<Skeleton>(
-                        set, assets_.sourceSkeleton, [&](const Skeleton& source) noexcept {
-                            return ReadAsset<Skeleton>(
-                                set, assets_.targetSkeleton,
-                                [&](const Skeleton& target) noexcept -> Result<void> {
-                                    auto rig =
-                                        ClipRetargetRig::Build(template_, {&sourceMesh, &source},
-                                                               {&targetMesh, &target}, *allocator_);
-                                    if (!rig) {
-                                        return Result<void>::Failure(rig.Error());
-                                    }
-
-                                    rig_ = Move(rig).Value();
-                                    return Result<void>::Success();
-                                });
-                        });
-                });
-        });
-    if (!step) {
-        return FailAsset<void>(failure, AssetDiagnosticCode::None, step.Error(), plan_->retarget);
-    }
-
-    return step;
+    rig_ = Move(rig).Value();
+    // 계획한 뒤에 리타깃이나 메시가 바뀌었을 수 있다.
+    plan_->bindIssues.Clear();
+    return plan_->bindIssues.TryAppend(rig_->Binding()->Issues());
 }
 
 bool ClipRetargetRunner::IsBaseReady(const ClipRetargetItem& item, bool isLoaded) const noexcept {
@@ -139,7 +122,7 @@ bool ClipRetargetRunner::IsBaseReady(const ClipRetargetItem& item, bool isLoaded
     }
 
     const ClipRetargetItem& base = plan_->items[*row];
-    if (base.state == ClipRetargetState::Written) {
+    if (base.state == ClipRetargetState::Written || base.state == ClipRetargetState::Reused) {
         return true;
     }
 
@@ -199,7 +182,7 @@ Result<void> ClipRetargetRunner::RunGroup(usize& next, usize groupSize, Progress
         return computed;
     }
 
-    return WriteGroup(failure);
+    return WriteGroup(opened, failure);
 }
 
 Result<void> ClipRetargetRunner::LoadItem(usize index) noexcept {
@@ -217,7 +200,9 @@ Result<void> ClipRetargetRunner::LoadItem(usize index) noexcept {
         return reserved;
     }
 
-    auto loaded = LoadClip(set, assets_, rig_->Source(), template_->curves, item, clip);
+    ++loadedClips_;
+    auto loaded =
+        LoadClip(set, assets_, rig_->Source(), rig_->Binding()->Template().curves, item, clip);
     if (!loaded || item.issue != ClipRetargetIssue::None) {
         Fail(item, ClipRetargetIssue::Unreadable,
              loaded ? ErrorCode::InvalidArgument : loaded.Error());
@@ -240,6 +225,8 @@ Result<void> ClipRetargetRunner::ComputeGroup(ProgressScope& progress) noexcept 
                                             input.rig = rig_.Get();
                                             input.playback = &clip.playback;
                                             input.binding = &clip.binding;
+                                            input.additiveType = clip.fields.additiveType;
+                                            input.additiveBasePose = clip.fields.additiveBasePose;
                                             input.gameValues = plan_->gameValues.View();
                                             input.keepsOnlyMovedBones = plan_->keepsOnlyMovedBones;
                                             input.cancel = context_.cancel;
@@ -275,7 +262,8 @@ Result<void> ClipRetargetRunner::PrepareSkeleton(AssetDiagnostic* failure) noexc
     return step;
 }
 
-Result<void> ClipRetargetRunner::WriteGroup(AssetDiagnostic* failure) noexcept {
+Result<void> ClipRetargetRunner::WriteGroup(OpenedPackages& opened,
+                                            AssetDiagnostic* failure) noexcept {
     for (LoadedClip& clip : group_) {
         if (auto checked = context_.cancel.CheckCancelled(); !checked) {
             return checked;
@@ -292,47 +280,100 @@ Result<void> ClipRetargetRunner::WriteGroup(AssetDiagnostic* failure) noexcept {
             continue;
         }
 
-        if (auto prepared = PrepareSkeleton(failure); !prepared) {
-            return prepared;
+        if (auto written = WriteClip(clip, failure); !written) {
+            return written;
         }
 
-        if (auto written = WriteClip(clip); !written) {
-            Fail(item, ClipRetargetIssue::WriteFailed, written.Error());
-            continue;
+        if (item.state == ClipRetargetState::Written && item.overwrites) {
+            opened.KeepReferencesOf(item.target);
+            opened_->KeepReferencesOf(item.target);
         }
-
-        item.state = ClipRetargetState::Written;
-        item.motion = clip.made.issues;
-        item.droppedTransformCurves = clip.droppedTransformCurves;
-        (void)written_.TryPushBack(clip.item);
     }
 
     return Result<void>::Success();
 }
 
-Result<void> ClipRetargetRunner::WriteClip(LoadedClip& clip) noexcept {
+Result<void> ClipRetargetRunner::WriteClip(LoadedClip& clip, AssetDiagnostic* failure) noexcept {
     ClipRetargetItem& item = plan_->items[clip.item];
     AssetId base;
     if (const usize* const row = rows_.Find(item.baseClip); row != nullptr) {
         base = plan_->items[*row].target;
     }
 
-    clip.fields.retargetSource = plan_->retargetSource;
     ClipAssetWriter writer(*context_.service, *context_.lock, assets_.targetSkeleton, *allocator_);
-    return writer.Write(item, clip, base);
+    if (auto opened = writer.Open(item, base); !opened) {
+        Fail(item, ClipRetargetIssue::WriteFailed, opened.Error());
+        return Result<void>::Success();
+    }
+
+    // 자리를 쓸 수 있음을 본 뒤에야 뼈대를 바꾼다.
+    if (auto prepared = PrepareSkeleton(failure); !prepared) {
+        return prepared;
+    }
+
+    clip.fields.retargetSource = plan_->retargetSource;
+    if (auto stored = writer.Store(item, clip); !stored) {
+        Fail(item, ClipRetargetIssue::WriteFailed, stored.Error());
+        return Result<void>::Success();
+    }
+
+    NoteWritten(clip);
+    return Result<void>::Success();
+}
+
+void ClipRetargetRunner::NoteWritten(const LoadedClip& clip) noexcept {
+    ClipRetargetItem& item = plan_->items[clip.item];
+    item.state = ClipRetargetState::Written;
+    item.motion = clip.made.issues;
+    item.lostTranslation = clip.made.lostTranslation;
+    item.droppedTransformCurves = clip.droppedTransformCurves;
+    (void)written_.TryPushBack(clip.item);
+    if (item.lostTranslation.IsNone()) {
+        return;
+    }
+
+    auto bone = context_.service->Packages().Registry().Names()->Acquire(item.lostTranslation);
+    Log::Warning(LogClipRetarget,
+                 "{}: the skeleton ignores the translation tracks of the bone {}, so the clip "
+                 "does not move it",
+                 item.targetPath.View(), bone ? bone.Value().View() : StringView("?"));
+}
+
+void ClipRetargetRunner::CollectClosed() noexcept {
+    if (loadedClips_ < ClipsPerCollect) {
+        return;
+    }
+
+    // 거두지 못해도 클립은 온전하다. 다음 묶음 뒤에 다시 한다.
+    EditorPackageSet& set = context_.service->Packages();
+    if (auto collected = set.Registry().Collect(set.Access(), context_.scheduler); !collected) {
+        Log::Warning(LogClipRetarget, "Cannot free the memory of the closed packages: {}",
+                     ErrorCodeName(collected.Error()));
+        return;
+    }
+
+    loadedClips_ = 0;
 }
 
 void ClipRetargetRunner::RemoveCreated() noexcept {
     // 기준 클립이 앞에 있으므로 뒤에서부터 지우면 가리키는 것이 남지 않는다.
+    const ProjectLayout& layout = context_.service->Packages().Layout();
     for (usize count = written_.Size(); count != 0; --count) {
         ClipRetargetItem& item = plan_->items[written_[count - 1]];
-        if (item.overwrites) {
+        if (item.overwrites || isKept_[written_[count - 1]]) {
+            if (const usize* const base = rows_.Find(item.baseClip); base != nullptr) {
+                isKept_[*base] = true;
+            }
+
             continue;
         }
 
+        // 엔진 폴더의 에셋은 force가 있어야 지운다. 이번에 만든 것이라 다른 에셋이 쓰지 않는다.
+        auto path = layout.ParsePath(item.targetPath.View());
+        const bool isForced = path && layout.IsEngineOwned(layout.MountOf(path.Value()));
         AssetDeleteResult result(*allocator_);
         auto removed =
-            context_.service->Delete(*context_.lock, item.targetPath.View(), false, result);
+            context_.service->Delete(*context_.lock, item.targetPath.View(), isForced, result);
         if (!removed) {
             Log::Error(LogClipRetarget, "{}: cannot remove the new clip: {}",
                        item.targetPath.View(), ErrorCodeName(removed.Error()));

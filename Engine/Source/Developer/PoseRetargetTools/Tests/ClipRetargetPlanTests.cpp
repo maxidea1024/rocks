@@ -221,6 +221,7 @@ TEST(ClipRetargetPlan_RejectsTheClipsThatCannotBeOverwritten) {
         (void)scene.AddClip(name);
     }
 
+    scene.SetSkeleton("Walk_Dwarf", scene.Find("DwarfSkeleton").asset);
     scene.Write();
     REQUIRE(scene.ready);
     const AssetId clips[] = {scene.Id("Walk")};
@@ -243,7 +244,7 @@ TEST(ClipRetargetPlan_RejectsTheClipsThatCannotBeOverwritten) {
         CHECK(PlanOne(project, "Walk", request) == ClipRetargetIssue::UnsavedEdits);
     }
 
-    // 임포트한 클립이다.
+    // 임포트한 클립이다. 원본이 없는 기록은 도구가 만든 것이라 막지 않는다.
     const ImportSourceInput sources[] = {{"source", "Raw", "Walk.fbx", ContentHash{}, 1}};
     const ImportOutputInput outputs[] = {
         {"clip", scene.Id("Walk_Dwarf"), GeneratedType<AnimationClip>::Id()}};
@@ -254,17 +255,21 @@ TEST(ClipRetargetPlan_RejectsTheClipsThatCannotBeOverwritten) {
     input.importerVersion = 1;
     input.sources = sources;
     input.outputs = outputs;
-    auto record = WriteImportRecord(scene.Memory(), scene.Id("Walk_Dwarf"), input);
-    REQUIRE(record);
-    PackageWriteOptions options = asset_test::EditorOptions();
-    options.bulkSource = &scene.bulk;
-    options.importRecord = record.Value().View();
-    ClipRetargetBatchScene::Entry& imported = scene.Find("Walk_Dwarf");
-    imported.bytes =
-        asset_test::Write(scene.Memory(), scene.assets.registry, imported.package, options);
-    ClipRetargetProject project(scene);
-    REQUIRE(project.ready);
-    CHECK(PlanOne(project, "Walk", request) == ClipRetargetIssue::Imported);
+    for (const bool isGenerated : {false, true}) {
+        input.sources = Span<const ImportSourceInput>(sources).Left(isGenerated ? 0 : 1);
+        auto record = WriteImportRecord(scene.Memory(), scene.Id("Walk_Dwarf"), input);
+        REQUIRE(record);
+        PackageWriteOptions options = asset_test::EditorOptions();
+        options.bulkSource = &scene.bulk;
+        options.importRecord = record.Value().View();
+        ClipRetargetBatchScene::Entry& imported = scene.Find("Walk_Dwarf");
+        imported.bytes =
+            asset_test::Write(scene.Memory(), scene.assets.registry, imported.package, options);
+        ClipRetargetProject project(scene);
+        REQUIRE(project.ready);
+        CHECK(PlanOne(project, "Walk", request) ==
+              (isGenerated ? ClipRetargetIssue::None : ClipRetargetIssue::Imported));
+    }
 }
 
 // 기준 클립을 만들 수 없으면 그것을 쓰는 클립도 만들지 않는다.

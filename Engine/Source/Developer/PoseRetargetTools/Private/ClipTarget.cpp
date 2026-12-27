@@ -15,6 +15,13 @@ namespace {
 
 Result<void> CheckNewPath(AssetService& service, const LogicalPath& path,
                           ClipTarget& out) noexcept {
+    const AssetMount mount = service.Packages().Layout().MountOf(path);
+    if (service.Packages().ProtectsMount(mount)) {
+        out.issue = ClipRetargetIssue::NotWritable;
+        out.diagnostic.error = ErrorCode::PermissionDenied;
+        return Result<void>::Success();
+    }
+
     auto owner = service.Packages().FindPathOwner(path, AssetId{});
     if (!owner) {
         return Result<void>::Failure(owner.Error());
@@ -26,7 +33,7 @@ Result<void> CheckNewPath(AssetService& service, const LogicalPath& path,
         return Result<void>::Success();
     }
 
-    auto aliases = service.Aliases(service.Packages().Layout().MountOf(path));
+    auto aliases = service.Aliases(mount);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }
@@ -38,9 +45,15 @@ Result<void> CheckNewPath(AssetService& service, const LogicalPath& path,
     return Result<void>::Success();
 }
 
-Result<void> CheckOverwrite(EditorPackageSet& set, ClipTarget& out) noexcept {
-    auto opened = OpenAsset(set, out.existing, GeneratedType<AnimationClip>::Id(), &out.diagnostic);
-    auto step = opened ? Result<void>::Success() : Result<void>::Failure(opened.Error());
+Result<void> CheckOverwrite(EditorPackageSet& set, ObjectHandle skeleton,
+                            ClipTarget& out) noexcept {
+    auto uses = UsesSkeleton(set, out.existing, skeleton, &out.diagnostic);
+    if (uses && !uses.Value()) {
+        out.issue = ClipRetargetIssue::TargetSkeleton;
+        return Result<void>::Success();
+    }
+
+    auto step = uses ? Result<void>::Success() : Result<void>::Failure(uses.Error());
     if (step && set.Find(out.existing)->dirty) {
         out.issue = ClipRetargetIssue::UnsavedEdits;
         return step;
@@ -60,8 +73,24 @@ Result<void> CheckOverwrite(EditorPackageSet& set, ClipTarget& out) noexcept {
 
 } // namespace
 
-Result<ClipTarget> CheckClipTarget(AssetService& service, const LogicalPath& path,
-                                   bool overwrites) noexcept {
+Result<bool> UsesSkeleton(EditorPackageSet& set, AssetId id, ObjectHandle skeleton,
+                          AssetDiagnostic* failure) noexcept {
+    auto opened = OpenAsset(set, id, GeneratedType<AnimationClip>::Id(), failure);
+    if (!opened) {
+        return Result<bool>::Failure(opened.Error());
+    }
+
+    bool uses = false;
+    auto read =
+        ReadAsset<AnimationClip>(set, opened.Value(), [&](const AnimationClip& clip) noexcept {
+            uses = clip.skeleton.Handle() == skeleton;
+            return Result<void>::Success();
+        });
+    return read ? Result<bool>::Success(uses) : Result<bool>::Failure(read.Error());
+}
+
+Result<ClipTarget> CheckClipTarget(AssetService& service, const LogicalPath& path, bool overwrites,
+                                   ObjectHandle skeleton) noexcept {
     ClipTarget out;
     auto step = Result<void>::Success();
     auto found = service.Index().FindByPath(path);
@@ -80,7 +109,7 @@ Result<ClipTarget> CheckClipTarget(AssetService& service, const LogicalPath& pat
         } else if (entry.importRecord.present && !entry.importRecord.generated) {
             out.issue = ClipRetargetIssue::Imported;
         } else {
-            step = CheckOverwrite(service.Packages(), out);
+            step = CheckOverwrite(service.Packages(), skeleton, out);
         }
     }
 

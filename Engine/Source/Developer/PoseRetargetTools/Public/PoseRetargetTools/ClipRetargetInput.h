@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/AnimationClip.h>
 #include <Core/CancelToken.h>
 #include <Core/Containers/Span.h>
 #include <PoseRetarget/RetargetGameValue.h>
@@ -21,6 +22,10 @@ struct ClipRetargetInput {
     const ClipBinding* binding = nullptr;
     // 모든 프레임에 줄 게임 값이다(PoseRetarget::gameValues).
     Span<const RetargetGameValue> gameValues{};
+    // 원본의 가산 설정이다(AnimationClip::additive). 기준이 뼈대의 기준 pose(RefPose)이면 대상
+    // 뼈대의 기준에 맞춘다.
+    AdditiveType additiveType = AdditiveType::None;
+    AdditiveBasePose additiveBasePose = AdditiveBasePose::None;
     // 참이면 기준 pose에서 움직이지 않은 본의 트랙을 만들지 않는다.
     bool keepsOnlyMovedBones = true;
     CancelToken cancel{};

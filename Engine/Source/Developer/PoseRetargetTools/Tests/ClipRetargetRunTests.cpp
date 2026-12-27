@@ -1,3 +1,4 @@
+#include "CancellingAllocator.h"
 #include "ClipRetargetBatchScene.h"
 #include "ClipRetargetProject.h"
 
@@ -111,33 +112,6 @@ usize CountWritten(const ClipRetargetPlan& plan) noexcept {
 
     return count;
 }
-
-// 정한 차례의 할당에서 취소한다. 할당은 실패하지 않는다.
-class CancellingAllocator final : public Allocator {
-public:
-    CancellingAllocator(Allocator& allocator, CancelSource& source) noexcept
-        : allocator_(allocator), source_(source) {
-    }
-
-    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
-        if (++attempts == cancelAt) {
-            source_.Cancel();
-        }
-
-        return allocator_.Allocate(bytes, alignment, tag);
-    }
-
-    Result<void> Deallocate(void* address) noexcept override {
-        return allocator_.Deallocate(address);
-    }
-
-    uint64 attempts = 0;
-    uint64 cancelAt = 0;
-
-private:
-    Allocator& allocator_;
-    CancelSource& source_;
-};
 
 } // namespace clip_retarget_run_tests_file
 
