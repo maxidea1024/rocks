@@ -29,14 +29,23 @@ Result<void> LanguageOptionLabelIn(StringView value, StringView uiCulture, Strin
 // 에서 부른다. 오류는 LanguageOptionLabelIn과 같다.
 Result<void> LanguageOptionLabel(StringView value, String& out) noexcept;
 
-// 에디터 언어 칸의 글자다: 빈 값이면 지금 쓰는 UI 언어의 이름(고르는 항목이 없는 빈 값이 실제로
-// 뜻하는 언어 — pseudo 언어는 태그 그대로), 아니면 LanguageOptionLabel이다. 오류는
-// LanguageOptionLabel과 같다.
-Result<void> EditorLanguageLabel(StringView value, String& out) noexcept;
+// 콤보 머리에 보일 글자다(LZ19b — UE SCulturePickerCombo): UI 언어 uiCulture로 쓴 value의 이름
+// 하나다. pseudo UI 언어면 원문 언어로 쓴다. 오류는 LanguageOptionLabelIn과 같다.
+//
+// 사용 예:
+//   auto made = LanguageHeaderLabelIn("ko", "en", out);   // "Korean"
+Result<void> LanguageHeaderLabelIn(StringView value, StringView uiCulture, String& out) noexcept;
+// 지금 에디터 UI 언어로 쓴 머리 글자다(UI 언어를 정하는 법은 LanguageOptionLabel과 같다).
+Result<void> LanguageHeaderLabel(StringView value, String& out) noexcept;
 
-// 에디터 서식 언어 칸의 글자다(8.8절 LZ10d): 빈 값이면 지금 표기를 정하는 언어의 이름(OS 지역
-// 서식이나 UI 언어), 아니면 LanguageOptionLabel이다. 오류는 LanguageOptionLabel과 같다.
-Result<void> EditorFormatCultureLabel(StringView value, String& out) noexcept;
+// 에디터 언어 칸의 머리 글자다: 빈 값이면 지금 쓰는 UI 언어의 이름(고르는 항목이 없는 빈 값이
+// 실제로 뜻하는 언어 — pseudo 언어는 태그 그대로), 아니면 LanguageHeaderLabel이다. 오류는
+// LanguageOptionLabel과 같다.
+Result<void> EditorLanguageHeader(StringView value, String& out) noexcept;
+
+// 에디터 서식 언어 칸의 머리 글자다(8.8절 LZ10d): 빈 값이면 지금 표기를 정하는 언어의 이름(OS 지역
+// 서식이나 UI 언어), 아니면 LanguageHeaderLabel이다. 오류는 LanguageOptionLabel과 같다.
+Result<void> EditorFormatCultureHeader(StringView value, String& out) noexcept;
 
 // 세 언어 필드에 필드 공장을 LanguageCellsOwner로 등록한다(모듈 Startup — Shutdown은 패널을 놓은
 // 뒤 UnregisterOwner). 필드마다 따로 등록한다: 실패한 필드는 Warning 하나 뒤 그 칸만 태그 후보

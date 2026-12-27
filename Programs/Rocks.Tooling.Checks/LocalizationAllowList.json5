@@ -459,6 +459,7 @@
     {symbol: "SearchBox::GetText", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "SearchBox::SetText", name: "text", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "SearchableComboBox::FilterText", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
+    {symbol: "SearchableComboBox::HeaderAt", name: "return", reason: "header text of an option value (the pair of OptionAt), already resolved by the caller"},
     {symbol: "SearchableComboBox::OptionAt", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "ShellAssetBrowsing::AddProvider", name: "panel", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "ShellAssetBrowsing::ImportInto", name: "folder", reason: "path or URL, not translated"},
