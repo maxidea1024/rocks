@@ -1,0 +1,22 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
+
+namespace rocks {
+
+// 한 프레임의 입력이다(Docs/Design/PoseRetarget 2.1절).
+struct RetargetInput {
+    // 원본 메시의 본마다의 component 변환이다. 길이는 원본의 본 수와 같아야 한다.
+    Span<const Transform3f> source;
+    // source에 값이 있는 본의 번호다(오름차순). 비어 있으면 모든 본에 있다. 값이 없는 본은 리타깃
+    // pose의 모양으로 부모에 잇는다.
+    Span<const uint16> sourceEvaluated = {};
+    // 앞 프레임에서 지난 시간이다(초). 0이면 발 고정 같은 기억을 바꾸지 않는다.
+    double deltaSeconds = 0.0;
+    // 대상 메시의 LOD다.
+    uint32 lod = 0;
+};
+
+} // namespace rocks

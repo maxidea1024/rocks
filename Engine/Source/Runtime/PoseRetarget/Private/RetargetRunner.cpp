@@ -1,0 +1,148 @@
+#include <Core/Assert.h>
+#include <Core/Move.h>
+#include <PoseRetarget/RetargetFrame.h>
+#include <PoseRetarget/RetargetRunner.h>
+
+namespace rocks {
+
+namespace {
+
+Transform3d Unscaled(const Transform3d& transform) noexcept {
+    return Transform3d(transform.rotation, transform.translation, Vec3d::One());
+}
+
+} // namespace
+
+RetargetRunner::RetargetRunner(Allocator& allocator) noexcept
+    : allocator_(&allocator), source_(allocator), target_(allocator), works_(allocator) {
+}
+
+// 작업 메모리와 pose가 연결을 가리킬 수 있으므로, 앞의 연결은 마지막에 놓는다.
+RetargetRunner& RetargetRunner::operator=(RetargetRunner&& other) noexcept {
+    if (this != &other) {
+        works_ = Move(other.works_);
+        target_ = Move(other.target_);
+        source_ = Move(other.source_);
+        binding_ = Move(other.binding_);
+        allocator_ = other.allocator_;
+    }
+
+    return *this;
+}
+
+Result<void> RetargetRunner::Bind(SharedPtr<const RetargetBinding> binding) noexcept {
+    ROCKS_ASSERT(binding.Get() != nullptr);
+    if (binding.Get() == binding_.Get()) {
+        return Result<void>::Success();
+    }
+
+    // 실패하면 앞의 연결이 남도록 따로 만들어 옮긴다.
+    IkPose target(*allocator_);
+    if (auto prepared = target.Prepare(binding->Target().Hierarchy()); !prepared) {
+        return prepared;
+    }
+
+    Array<Transform3d> source(*allocator_);
+    if (auto sized = source.TryResize(binding->Source().Hierarchy().BoneCount()); !sized) {
+        return sized;
+    }
+
+    Array<UniquePtr<RetargetStepWork>> works(*allocator_);
+    for (const RetargetBinding::Step& entry : binding->Steps()) {
+        auto work = entry.step->CreateWork(*allocator_);
+        if (!work) {
+            return Result<void>::Failure(work.Error());
+        }
+
+        ROCKS_ASSERT(work.Value().Get() != nullptr);
+        if (auto added = works.TryPushBack(Move(work.Value())); !added) {
+            return added;
+        }
+    }
+
+    works_ = Move(works);
+    target_ = Move(target);
+    source_ = Move(source);
+    binding_ = Move(binding);
+    return Result<void>::Success();
+}
+
+void RetargetRunner::Forget() noexcept {
+    for (const UniquePtr<RetargetStepWork>& work : works_) {
+        work->Forget();
+    }
+}
+
+RetargetResult RetargetRunner::Run(const RetargetInput& input,
+                                   Span<Transform3f> targetLocal) noexcept {
+    ROCKS_ASSERT(binding_.Get() != nullptr);
+    target_.Load(binding_->Target().PoseLocal());
+    return RunLoaded(input, targetLocal);
+}
+
+RetargetResult RetargetRunner::Run(const RetargetInput& input, Span<Transform3f> targetLocal,
+                                   Span<const uint16> evaluated) noexcept {
+    ROCKS_ASSERT(binding_.Get() != nullptr);
+    target_.Load(binding_->Target().PoseLocal(), evaluated);
+    return RunLoaded(input, targetLocal);
+}
+
+RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
+                                         Span<Transform3f> targetLocal) noexcept {
+    RetargetResult result;
+    LoadSource(input, result);
+    RetargetFrame frame{
+        .source = source_.View(), .target = target_, .deltaSeconds = input.deltaSeconds};
+    const Span<const RetargetBinding::Step> steps = binding_->Steps();
+    for (usize index = 0; index < steps.Size(); ++index) {
+        const RetargetBinding::Step& entry = steps[index];
+        if (entry.lodLimit >= 0 && input.lod > static_cast<uint32>(entry.lodLimit)) {
+            continue;
+        }
+
+        if (!entry.step->Run(frame, *works_[index]) &&
+            result.rejectedStep == RetargetResult::None) {
+            result.rejectedStep = entry.index;
+        }
+    }
+
+    target_.Store(targetLocal);
+    return result;
+}
+
+void RetargetRunner::LoadSource(const RetargetInput& input, RetargetResult& result) noexcept {
+    const RetargetSkeleton& skeleton = binding_->Source();
+    const IkHierarchy& hierarchy = skeleton.Hierarchy();
+    ROCKS_ASSERT(input.source.Size() == source_.Size());
+    usize next = 0;
+    for (uint32 bone = 0; bone < source_.Size(); ++bone) {
+        const bool isGiven =
+            input.sourceEvaluated.IsEmpty() ||
+            (next < input.sourceEvaluated.Size() && input.sourceEvaluated[next] == bone);
+        if (isGiven) {
+            ++next;
+            const Transform3f& given = input.source[bone];
+            auto rotation = Quatd(given.rotation).TryNormalize();
+            if (rotation && given.translation.IsFinite()) {
+                source_[bone] =
+                    Transform3d(rotation.Value(), Vec3d(given.translation), Vec3d::One());
+                continue;
+            }
+
+            if (result.invalidSourceBone == RetargetResult::None) {
+                result.invalidSourceBone = bone;
+            }
+        }
+
+        // 값이 없는 본은 리타깃 pose의 모양으로 부모에 잇는다.
+        const Transform3d reference = Unscaled(skeleton.PoseComponent(bone));
+        const int32 parent = hierarchy.ParentIndex(bone);
+        source_[bone] = parent < 0 ? reference
+                                   : Transform3d::MultiplyDiscardShear(
+                                         reference.RelativeToDiscardShear(Unscaled(
+                                             skeleton.PoseComponent(static_cast<uint32>(parent)))),
+                                         source_[static_cast<usize>(parent)]);
+    }
+}
+
+} // namespace rocks

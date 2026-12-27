@@ -1,0 +1,46 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
+#include <PoseRetarget/RetargetChainMap.h>
+#include <PoseRetarget/RetargetRig.h>
+#include <PoseRetarget/RetargetStep.h>
+
+namespace rocks {
+
+// 리타깃의 실행 사본이다(Docs/Design/PoseRetarget 2.1절). 다 채운 뒤 SharedPtr<const
+// RetargetTemplate>으로 넘기고, 그 뒤에는 바꾸지 않는다. 그래서 여러 메시와 스레드가 함께 쓴다.
+struct RetargetTemplate {
+    struct Step {
+        // 메시의 LOD가 이 값보다 크면 쉰다. 음수면 늘 돈다.
+        static constexpr int32 EveryLod = -1;
+
+        // 에셋의 step 목록에서의 번호다. 꺼진 step이 있으면 이 목록의 번호와 다르다.
+        uint32 index = 0;
+        int32 lodLimit = EveryLod;
+        // 메시에 연결하지 않은 step이다. CloneUnbound로 복사해 쓴다.
+        UniquePtr<const RetargetStep> step;
+    };
+
+    explicit RetargetTemplate(Allocator& allocator) noexcept
+        : name(allocator), source(allocator), target(allocator), chainMap(allocator),
+          steps(allocator) {
+    }
+
+    RetargetTemplate(const RetargetTemplate&) = delete;
+    RetargetTemplate& operator=(const RetargetTemplate&) = delete;
+
+    // 로그에 적을 이름이다.
+    String name;
+    RetargetRig source;
+    RetargetRig target;
+    // 대상 사슬마다 한 줄이다. 같은 대상 사슬을 두 번 적으면 앞의 것을 쓴다.
+    Array<RetargetChainMap> chainMap;
+    // 적은 차례대로 돈다.
+    Array<Step> steps;
+};
+
+} // namespace rocks

@@ -19,6 +19,8 @@ if (auto bound = runner.Bind(binding.Value()); !bound) { ... }
 
 RetargetInput input;                      // 매 프레임
 input.source = sourceComponentPose;       // 원본 메시의 component 공간 변환. 원본의 본 차례
+input.sourceEvaluated = sourceBones;      // 값이 있는 본(오름차순). 비면 모두 있다
+input.lod = 0;                            // 대상 메시의 LOD
 input.deltaSeconds = 0.016;               // 발 고정과 필터가 쓴다. 0이면 기억을 바꾸지 않는다
 runner.Run(input, targetLocal, required);
 ```
@@ -42,10 +44,12 @@ runner.Run(input, targetLocal, required);
 | 값 | 뜻 |
 |---|---|
 | 본 번호 | 시작에서 끝의 차례. 끝 본이 시작 본이거나 그 자손이 아니면 그 사슬만 쉰다 |
-| 본마다의 비율 | 리타깃 pose에서 시작 본부터 그 본까지의 길이 / 사슬의 길이. 본이 하나면 1이다. 길이가 1e-4 이하면 고르게 나눈다 |
+| 본마다의 비율 | 리타깃 pose에서 시작 본부터 그 본까지의 길이 / 사슬의 길이. 본이 하나면 1이다. 길이가 1e-4cm 이하면 고르게 나눈다 |
 | 리타깃 pose의 component와 local | 사슬의 본과 사슬의 부모 |
 
-비율 t에서의 변환은 양옆 본의 자리와 회전을 섞은 것이다(회전은 짧은 쪽). 본이 하나인 사슬은 언제나 그 본이다.
+비율 t에서의 변환은 양옆 본의 자리와 회전을 섞은 것이다(회전은 짧은 쪽). 본이 하나인 사슬은 언제나 그 본이다. 두 사슬의 본 수와 비율이 모두 같으면 섞지 않고 같은 번째 본을 본다. 섞을 두 본과 정도는 연결할 때 구해 둔다.
+
+대상의 사슬에 가상 본이 있으면 그 사슬은 쉰다. 가상 본은 다른 본에서 만들어지는 본이라 옮길 수 없다. 원본의 사슬에는 있어도 된다.
 
 짝은 대상 사슬마다 원본 사슬 하나다. 원본이 없는 대상 사슬은 옮기지 않고 부모를 따라간다. 이것은 잘못이 아니라 알리지 않는다. 한 원본 사슬을 여러 대상 사슬이 써도 된다.
 
@@ -70,11 +74,17 @@ public:
     virtual Result<bool> Bind(RetargetBindContext& context) noexcept = 0;
     virtual Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept;
     // 여러 캐릭터가 함께 쓰므로 자기 상태를 바꾸지 않는다. 기억은 work에 둔다.
-    virtual void Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept = 0;
+    // 옮기지 못한 본이 있으면 거짓이다.
+    virtual bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept = 0;
 };
 ```
 
-`RetargetFrame`이 주는 것: 원본 pose(읽기), 대상 pose(`IkPose`), 앞의 골반 step이 적은 값(비율, 고친 거리 — 3.1절), 목표(IK step 안에서), 시간, 커브. 결과가 유한하지 않은 step은 그 step 앞의 pose로 되돌리고 한 번 알린다(IKD7).
+`RetargetFrame`이 주는 것: 원본 pose(읽기), 대상 pose(`IkPose`), 앞의 골반 step이 적은 값(비율, 고친 거리 — 3.1절), 목표(IK step 안에서), 시간, 커브.
+
+유한하지 않은 값은 두 곳에서 막는다:
+
+- 원본의 본에 유한하지 않은 값이 있으면 그 본은 없는 본으로 본다(2.7절). 결과에 그 본의 번호를 적어 노드가 한 번 알린다.
+- step의 계산이 유한하지 않으면 `IkPose`가 그 본이나 그 사슬을 받지 않는다. 그 부분만 step 앞의 자리에 남고, 결과에 step의 번호를 적는다(IKD7).
 
 ## 2.5 사슬에 없는 본
 
