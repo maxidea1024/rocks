@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <IkRig/IkPose.h>
+#include <PoseRetarget/RetargetCurve.h>
 #include <PoseRetarget/RetargetGoal.h>
 #include <PoseRetarget/RetargetPelvisMotion.h>
 
@@ -22,6 +23,9 @@ struct RetargetGoalFrame {
     Span<RetargetGoal> goals;
     // 앞 프레임에서 지난 시간이다(초). 0이면 기억을 바꾸지 않는다.
     double deltaSeconds = 0.0;
+    // 원본의 커브와, 앞 프레임의 component 공간에 적은 자리를 이번 공간으로 옮기는 변환이다(2.8절).
+    Span<const RetargetCurve> curves = {};
+    Transform3d componentMotion = Transform3d::Identity();
 };
 
 } // namespace rocks

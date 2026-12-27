@@ -20,7 +20,7 @@ IkRig
 | `SetTransformIkSolverDefinition` | `SetTransformIkSettings`(3.6절) |
 | `FullBodyIkSolverDefinition` | `FullBodyIkSettings`(4.1절) |
 
-모두 `isEnabled`(참)가 있다. 에셋에서 실행까지는 네 층이다.
+모두 `isEnabled`(참)가 있다. 에셋에서 실행까지는 다섯 층이다.
 
 | 층 | 만드는 때 | 담는 것 | 스레드 |
 |---|---|---|---|

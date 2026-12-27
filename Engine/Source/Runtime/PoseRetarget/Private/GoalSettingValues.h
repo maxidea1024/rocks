@@ -21,6 +21,19 @@ inline bool ClampAlphas(std::initializer_list<float*> values) noexcept {
     return true;
 }
 
+// 값이 모두 유한하면 minimum보다 작은 값을 올리고 참을 준다.
+inline bool ClampToFloor(std::initializer_list<float*> values, float minimum) noexcept {
+    for (float* const value : values) {
+        if (!math::IsFinite(*value)) {
+            return false;
+        }
+
+        *value = math::Max(*value, minimum);
+    }
+
+    return true;
+}
+
 // 길이를 1로 맞춘다. 맞출 수 없으면 거짓이다.
 inline bool Normalize(Quatd& rotation) noexcept {
     auto normalized = rotation.TryNormalize();

@@ -2,7 +2,6 @@
 #include "GoalSettingValues.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 
 namespace rocks {
@@ -10,16 +9,8 @@ namespace rocks {
 namespace {
 
 bool PrepareScaleGoal(ScaleGoalSettings& settings) noexcept {
-    for (float* const value :
-         {&settings.scaleVertical, &settings.scaleHorizontal, &settings.scaleAlongChain}) {
-        if (!math::IsFinite(*value)) {
-            return false;
-        }
-
-        *value = math::Max(*value, 0.0f);
-    }
-
-    return true;
+    return goal_settings::ClampToFloor(
+        {&settings.scaleVertical, &settings.scaleHorizontal, &settings.scaleAlongChain}, 0.0f);
 }
 
 bool ScalesGoal(const ScaleGoalSettings& settings) noexcept {

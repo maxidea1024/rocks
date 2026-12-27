@@ -49,6 +49,7 @@ private:
     Result<void> BindChains(RetargetBindContext& context) noexcept;
     Result<void> BindGoalSteps(RetargetBindContext& context) noexcept;
     bool MoveGoalBones(RetargetFrame& frame, IkRetargetWork& work) const noexcept;
+    bool FinishGoalSteps(RetargetFrame& frame, IkRetargetWork& work) const noexcept;
     void MakeGoals(RetargetGoalFrame& frame) const noexcept;
     bool Solve(RetargetFrame& frame, IkRetargetWork& work) const noexcept;
 

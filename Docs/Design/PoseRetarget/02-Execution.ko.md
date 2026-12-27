@@ -22,6 +22,8 @@ input.source = sourceComponentPose;       // 원본 메시의 component 공간 �
 input.sourceEvaluated = sourceBones;      // 값이 있는 본(오름차순). 비면 모두 있다
 input.lod = 0;                            // 대상 메시의 LOD
 input.deltaSeconds = 0.016;               // 발 고정과 필터가 쓴다. 0이면 기억을 바꾸지 않는다
+input.curves = curves;                    // 원본의 커브. 발 고정이 쓴다(2.8절)
+input.componentMotion = motion;           // 메시가 지난 프레임에서 움직인 것(2.8절)
 runner.Run(input, targetLocal, required);
 ```
 
@@ -104,3 +106,10 @@ public:
 - LOD로 빠진 본은 `required`에 없다. 사슬의 가운데 본이 빠질 수는 없고(부모가 늘 들어 있다) 끝 본들이 빠질 수 있다. 빠진 본은 계산하지 않고 비율은 바꾸지 않는다. 그래서 LOD가 바뀌어도 남은 본의 결과가 같다. IK step은 끝 본이 빠진 목표만 쉰다.
 - 원본은 모든 본이 있어야 한다. 원본 메시의 LOD로 빠진 본은 원본의 리타깃 pose의 local로 부모에 잇는다. UE는 원본의 마지막 값을 쓴다.
 - 기억이 있는 step(발 고정, 필터)은 `RetargetRunner::Forget()`이 지운다. 클립을 처음부터 다시 틀거나 순간 이동했을 때 부른다. LOD로 쉬는 step의 기억도 지운다. 남겨 두면 다시 돌 때 오래전에 고정한 자리로 발이 끌려간다.
+
+## 2.8 커브와 움직인 거리
+
+- `curves`는 이름과 값의 목록(`RetargetCurve`)이다. 같은 이름이 둘이면 앞의 것이다. 노드(5.3절)는 대상의 그래프에 이미 있는 커브를 앞에, 원본의 것을 뒤에 넣는다. 대상의 값이 이기는 것은 UE와 같다. 목록에 없는 커브와 유한하지 않은 값은 없는 것이다.
+- `componentMotion`은 앞 프레임의 component 공간에 적은 자리를 이번 프레임의 component 공간으로 옮기는 변환이다. 땅에 가만히 있는 점이 이번에는 메시에서 어디에 있는지를 준다. 노드는 `이번 메시⁻¹ · 바닥이 움직인 것 · 앞의 메시`로 구한다. 움직이는 발판에 서 있으면 발판이 움직인 것이 가운데에 들어가, 고정한 발이 발판과 함께 간다.
+- 회전과 이동만 쓴다. 기본값은 움직이지 않은 것이다. 클립을 만들 때(5.4절)는 루트 모션이 pose에 들어 있으므로 기본값을 쓴다.
+- 유한하지 않으면 움직이지 않은 것으로 보고 결과의 `hasInvalidMotion`에 적는다.

@@ -34,7 +34,8 @@ struct RetargetBindIssue {
         // 원본 사슬의 본이 하나이거나 사슬의 길이가 0이라, 원본에서 목표를 만들 수 없다. 목표는
         // 본의 자리에 머문다. name은 사슬이다.
         ShortChain,
-        // 목표를 만들지 않는 사슬에 적은 설정이다. name은 사슬이다.
+        // 목표를 만들지 않는 사슬에 적은 설정이다. rig에 없거나, 목표를 적지 않았거나, 원본 사슬과
+        // 짝짓지 않았다. name은 사슬이다.
         ChainWithoutGoal,
         // 손에 놓인 목표가 없다. name은 손의 본이다.
         HandWithoutGoal,

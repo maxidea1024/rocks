@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
+#include <PoseRetarget/RetargetCurve.h>
 
 namespace rocks {
 
@@ -15,6 +16,12 @@ struct RetargetInput {
     Span<const uint16> sourceEvaluated = {};
     // 앞 프레임에서 지난 시간이다(초). 0이면 발 고정 같은 기억을 바꾸지 않는다.
     double deltaSeconds = 0.0;
+    // 원본의 커브다. 발 고정이 쓴다. 같은 이름이 둘이면 앞의 것이다.
+    Span<const RetargetCurve> curves = {};
+    // 앞 프레임의 component 공간에 적은 자리를 이번 공간으로 옮기는 변환이다(2.8절). 고정한 발을
+    // 땅에 붙여 두는 데 쓴다. 회전과 이동만 본다. 메시가 세계에서 움직였으면 `이번 메시⁻¹ · 앞의
+    // 메시`이고, 움직이지 않았으면 기본값이다.
+    Transform3d componentMotion = Transform3d::Identity();
     // 대상 메시의 LOD다.
     uint32 lod = 0;
     // 거짓이면 IK step이 풀지 않는다. 멀리 있는 캐릭터에서 끈다. 사슬과 골반은 옮긴다.

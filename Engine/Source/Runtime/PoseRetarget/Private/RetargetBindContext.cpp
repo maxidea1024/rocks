@@ -27,7 +27,7 @@ const char* DescribeRetargetBindIssue(RetargetBindIssue::Kind kind) noexcept {
     case RetargetBindIssue::Kind::ShortChain:
         return "the chain has one bone or no length, so its goal stays on the bone";
     case RetargetBindIssue::Kind::ChainWithoutGoal:
-        return "the chain drives no IK goal, so its settings are not used";
+        return "the chain has no IK goal or no source chain, so its settings are not used";
     case RetargetBindIssue::Kind::HandWithoutGoal:
         return "no IK goal is on the hand bone";
     case RetargetBindIssue::Kind::NoGoals:

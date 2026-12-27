@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <IkRig/IkPose.h>
+#include <PoseRetarget/RetargetCurve.h>
 #include <PoseRetarget/RetargetPelvisMotion.h>
 
 namespace rocks {
@@ -17,6 +18,9 @@ struct RetargetFrame {
     RetargetPelvisMotion pelvis = {};
     // 앞 프레임에서 지난 시간이다(초). 0이면 기억을 바꾸지 않는다.
     double deltaSeconds = 0.0;
+    // RetargetInput의 것이다. componentMotion은 유한하고 크기가 1이다.
+    Span<const RetargetCurve> curves = {};
+    Transform3d componentMotion = Transform3d::Identity();
     // 대상 메시의 LOD다. 안에 든 step의 lodLimit에 쓴다.
     uint32 lod = 0;
     // 거짓이면 IK를 풀지 않는다(4.1절).

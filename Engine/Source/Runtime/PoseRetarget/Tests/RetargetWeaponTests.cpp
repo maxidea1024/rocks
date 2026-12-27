@@ -1,6 +1,7 @@
 #include "../../IkRig/Tests/IkTestRig.h"
 #include "../Private/WeaponGoalStep.h"
 #include "RetargetIkScene.h"
+#include "RetargetUeGoals.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
@@ -97,8 +98,8 @@ TEST(RetargetWeapon_MovesTheGoalsToTheGun) {
         settings.scalesWeapon = false;
         settings.alpha = round % 3 == 0 ? 1.0f : Random01(random);
         settings.gunHandAlpha = Random01(random);
-        settings.leftHandAlpha = Random01(random);
-        settings.rightHandAlpha = Random01(random);
+        settings.leftHandAlpha = round % 4 == 0 ? 1.0f : Random01(random);
+        settings.rightHandAlpha = round % 4 == 1 ? 0.0f : Random01(random);
         REQUIRE(scene.BindWeapon());
         CHECK(scene.binding->Issues().IsEmpty());
         scene.PoseSource();
@@ -127,13 +128,8 @@ TEST(RetargetWeapon_MovesTheGoalsToTheGun) {
             CHECK(ik_test::NearPoint(Lerp(goal.translation, wanted, weight),
                                      scene.After(side.hand).translation, 2.0e-3));
             const Quatd& rotation = scene.before[scene.target.Find(side.ikHand)].rotation;
-            // 섞인 회전은 두 끝에서 확인한다.
-            if (weight == 1.0) {
-                CHECK(ik_test::NearRotation(rotation, scene.After(side.hand).rotation, 1.0e-4));
-            }
-
-            const double turn = AngularDistance(goal.rotation, rotation);
-            CHECK(AngularDistance(goal.rotation, scene.After(side.hand).rotation) <= turn + 1.0e-3);
+            CHECK(ik_test::NearRotation(BlendGoalLikeUe(goal.rotation, rotation, weight),
+                                        scene.After(side.hand).rotation, 1.0e-4));
         }
     }
 }
@@ -232,6 +228,45 @@ TEST(RetargetWeapon_KeepsTheGunWithoutBothHands) {
                              1.0e-3));
     CHECK(ik_test::NearPoint(scene.After("ik_hand_r").translation,
                              scene.After("hand_r").translation, 1.0e-3));
+}
+
+// 한 손이라도 계산하지 않으면 총을 옮기지 않는다. 남은 손은 총을 따라간다.
+TEST(RetargetWeapon_KeepsTheGunWhenAHandIsNotEvaluated) {
+    for (const bool isLeft : {true, false}) {
+        WeaponScene scene(39);
+        scene.settings.scalesWeapon = false;
+        REQUIRE(scene.BindWeapon());
+        scene.PoseSource();
+        // 손의 자식은 모두 손보다 뒤에 있다.
+        const uint32 hand = scene.target.Find(isLeft ? "hand_l" : "hand_r");
+        Array<bool> isLeftOut(scene.allocator);
+        Array<uint16> evaluated(scene.allocator);
+        REQUIRE(isLeftOut.TryResize(scene.target.Count()));
+        for (uint32 bone = 0; bone < scene.target.Count(); ++bone) {
+            const int32 parent = scene.target.parents[bone];
+            isLeftOut[bone] =
+                bone == hand || (parent >= 0 && isLeftOut[static_cast<usize>(parent)]);
+            if (!isLeftOut[bone]) {
+                REQUIRE(evaluated.TryPushBack(static_cast<uint16>(bone)));
+            }
+        }
+
+        // 계산하지 않는 본에는 앞 프레임의 값이 있다.
+        const Array<Transform3f> component = scene.source.PoseComponent();
+        RetargetInput input;
+        input.source = component.View();
+        CHECK(scene.runner.Run(input, scene.local.View(), evaluated.View()).rejectedStep ==
+              RetargetResult::None);
+        const Array<Transform3d> after = scene.target.ComponentOf(scene.local.View());
+        CHECK(ik_test::NearPoint(scene.Before("ik_hand_gun"),
+                                 after[scene.target.Find("ik_hand_gun")].translation, 1.0e-3));
+        const StringView other = isLeft ? "r" : "l";
+        CHECK(ik_test::NearPoint(
+            after[scene.target.Find(other == StringView("r") ? "ik_hand_r" : "ik_hand_l")]
+                .translation,
+            after[scene.target.Find(other == StringView("r") ? "hand_r" : "hand_l")].translation,
+            1.0e-3));
+    }
 }
 
 TEST(RetargetWeapon_ReportsHandsWithoutGoals) {

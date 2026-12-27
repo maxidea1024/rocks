@@ -13,6 +13,8 @@ struct RetargetResult {
     uint32 rejectedStep = None;
     // 값이 유한하지 않은 첫 원본 본이다. 그 본은 값이 없는 본으로 본다.
     uint32 invalidSourceBone = None;
+    // componentMotion이 유한하지 않아 움직이지 않은 것으로 봤는지다.
+    bool hasInvalidMotion = false;
 };
 
 } // namespace rocks

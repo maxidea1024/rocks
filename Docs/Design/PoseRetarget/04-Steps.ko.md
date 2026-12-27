@@ -1,6 +1,6 @@
 # 4. 나머지 step
 
-4.1절과 4.2절의 앞 다섯은 UE의 코드를 읽고 자세히 썼다(RTG2a). 나머지는 UE의 설정과 기본값만 옮겨 적었다. 그 단계를 시작할 때 코드를 읽어 계산을 자세히 쓰고 고칠 것을 1.5절에 더한다.
+4.1절과 4.2절은 UE의 코드를 읽고 자세히 썼다(RTG2a, RTG2b). 나머지는 UE의 설정과 기본값만 옮겨 적었다. 그 단계를 시작할 때 코드를 읽어 계산을 자세히 쓰고 고칠 것을 1.5절에 더한다.
 
 ## 4.1 IK step — `IkRetargetStep`(RTG2a)
 
@@ -25,7 +25,7 @@
 3. 목표 step을 적은 차례대로 돌린다. 앞의 것이 고친 목표를 뒤의 것이 받는다.
 4. `overridesGoalAlpha`인 사슬의 세기를 바꾼다.
 5. rig를 푼다. 솔버의 기억은 `deltaSeconds`가 0이면 바꾸지 않는다.
-6. 목표 step의 뒤처리(`Finish`)를 부른다. 지금은 발끝을 바닥에 맞추는 일뿐이다(RTG2b).
+6. 목표 step의 뒤처리(`Finish`)를 적은 차례대로 부른다. 지금은 발가락을 바닥에 맞추는 일뿐이다. IK를 풀지 않은 프레임에는 부르지 않는다.
 
 기본 목표(UE `FRunIKRigChain::Run`)는 원본의 사슬이 얼마나 펴졌는지를 대상의 사슬 길이로 옮긴 것이다. `시작`과 `끝`은 사슬의 첫 본과 끝 본이다.
 
@@ -68,12 +68,17 @@ public:
     virtual bool MoveBones(RetargetFrame& frame, RetargetStepWork& work) const noexcept;
     // 목표를 고친다.
     virtual void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept;
+    // 6에서 부른다. IK가 끝난 pose를 고친다. 옮기지 못하면 거짓이다.
+    virtual bool Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
+                        RetargetStepWork& work) const noexcept;
 };
 ```
 
 `RetargetGoalBindContext`는 4.1절의 사슬 목록(`RetargetGoalChain`: 원본 사슬, 대상 사슬, 목표의 번호)과 목표의 본을 준다. `RetargetGoalFrame`은 원본과 대상의 pose, 골반의 값, 목표마다의 위치·회전·세기·켜짐을 준다.
 
 사슬마다의 설정을 가진 step은 적지 않은 사슬에 기본값을 쓴다. 기본값이 아무것도 하지 않는 step이 많아, 그때는 그 사슬을 건너뛴다. 목표를 만들지 않는 사슬의 설정을 적으면 알린다. 같은 사슬을 두 번 적으면 앞의 것이다. 유한하지 않은 값이 있는 사슬은 알리고 건너뛴다. IK step의 사슬 설정이 그러면 그 목표를 끈다. 할 일이 남지 않은 step은 쉰다.
+
+사슬마다 기억이 있는 step은 그 사슬의 목표가 꺼진 프레임에 그 사슬의 기억을 지운다. 발이 LOD로 빠졌다가 돌아왔을 때 오래전에 고정한 자리로 끌려가지 않게 한다. step은 계속 돌고 있으므로 IK step이 대신 지워 줄 수 없다.
 
 UE의 op은 모두 전체 세기 `alpha`(1)가 있다. 0이면 아무것도 하지 않는다. 세기는 0–1이다.
 
@@ -84,9 +89,9 @@ UE의 op은 모두 전체 세기 `alpha`(1)가 있다. 0이면 아무것도 하�
 | `OffsetGoalStep` | `OffsetGoalsOp` | 메시의 축과 목표의 축으로 옮기고 돌린다 | RTG2a |
 | `ScaleGoalStep` | `ScaleGoalsOp` | 수직, 수평, 사슬 방향으로 곱한다 | RTG2a |
 | `WeaponGoalStep` | `WeaponGoalsOp` | 두 손의 목표를 무기에 딸린 IK 본에 맞춘다 | RTG2a |
-| `StrideWarpGoalStep` | `StrideWarpingOp` | 보폭을 넓히고, 발 사이를 벌리고, 벌린 만큼 발을 돌린다 | RTG2b |
+| `StrideWarpGoalStep` | `StrideWarpingOp` | 보폭을 늘이거나 줄이고, 발을 옆으로 밀고, 목표끼리 벌린다 | RTG2b |
 | `SpeedPlantGoalStep` | `SpeedPlantingOp` | 원본의 발 속도 커브가 느리면 발을 제자리에 고정한다 | RTG2b |
-| `FloorGoalStep` | `FloorConstraintOp` | 바닥에 가까운 발을 원본의 높이에 맞춘다. 발바닥과 발끝이 바닥을 뚫지 않게 돌린다 | RTG2b |
+| `FloorGoalStep` | `FloorConstraintOp` | 바닥에 가까운 발을 원본의 높이에 맞춘다. 발바닥이 바닥을 뚫지 않게 올리고, IK 뒤에 발가락을 굽힌다 | RTG2b |
 
 발 고정과 바닥 맞추기는 앞 프레임의 값을 기억한다. 기억은 `RetargetRunner`에 있고 `Forget()`이 지운다.
 
@@ -103,8 +108,8 @@ UE의 op은 모두 전체 세기 `alpha`(1)가 있다. 0이면 아무것도 하�
 | `appliesPelvisOffset` | 거짓 | 원본의 자리에 `골반이 고친 거리 · ikFollow`를 더한다 |
 | `offset`, `localOffset` | 0 | 메시의 축, 목표의 축(cm) |
 | `rotationOffset` | 0 | 목표의 축 |
-| `scaleVertical` | 1 | 높이에 곱한다 |
-| `extension` | 1 | 뿌리(4.1절)에서 목표까지의 거리에 곱한다 |
+| `scaleVertical` | 1 | 높이에 곱한다(0 이상) |
+| `extension` | 1 | 뿌리(4.1절)에서 목표까지의 거리에 곱한다(0–5) |
 
 회전: 기본 목표의 회전 → 원본 끝 본의 지금 회전으로 `blendToSource · blendToSourceRotation`만큼 섞기 → `· rotationOffset`. 여기의 원본 회전은 리타깃 pose로 고치지 않은 것이다. 두 뼈대의 발 본의 축이 같을 때만 쓴다.
 
@@ -162,6 +167,102 @@ UE의 op은 모두 전체 세기 `alpha`(1)가 있다. 0이면 아무것도 하�
 목표(`Run`): 왼손의 목표를 `leftIkHandBone`의 자리와 회전으로 `alpha · leftHandAlpha`만큼 섞는다. 오른손도 같다.
 
 표의 이름은 에셋에 step을 더할 때 채우는 것이다(RTG4). 본의 이름을 비우면 그 본은 쓰지 않는다. 적은 본이 메시에 없거나 손에 놓인 목표가 없으면 알린다. 무기가 없는 메시에서 매번 알리지 않도록 `reportsMissingBones`(참)로 본의 알림을 끌 수 있다. 쓸 것이 하나도 없으면 쉰다.
+
+### 앞 방향 — `RetargetForwardAxis`
+
+보폭과 바닥 step은 메시의 앞을 알아야 한다. `PositiveX`, `PositiveY`(기본), `NegativeX`, `NegativeY` 가운데 하나다. UE의 사람 메시는 +Y를 본다. 옆은 `앞 × 위`다. 앞이 +Y이면 옆은 +X다.
+
+### 보폭 — `StrideWarpGoalStep`
+
+걷기 클립의 보폭을 캐릭터의 속도에 맞출 때 쓴다. 예: 초속 200cm로 걷는 클립을 초속 260cm로 움직이는 캐릭터에 쓰면 `warpForwards`를 1.3으로 둔다.
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `alpha` | 1 | 전체 세기 |
+| `directionSource` | `Goals` | 지금의 앞 방향을 무엇에서 구할지: `Goals`, `Chain`, `RootBone` |
+| `forwardAxis` | `PositiveY` | 리타깃 pose에서 메시의 앞 |
+| `directionChain` | — | `Chain`일 때 볼 대상 사슬. 보통 척추다. 짝이 없어도 된다 |
+| `warpForwards` | 1 | 앞뒤로 늘이는 비율(0 이상) |
+| `sidewaysOffset` | 0 | 옆으로 미는 거리(cm). 양수면 바깥으로 |
+| `warpSplay` | 1 | 가운데에서 벌리는 비율(0 이상) |
+| `chains[].isEnabled`, `alpha` | 참, 1 | 적지 않은 사슬도 기본값으로 듣는다. 손을 빼려면 팔의 사슬을 적고 끈다. 세기가 0인 사슬도 방향을 구할 때는 본다 |
+
+지금 몸이 도는 각(`yaw`)과 몸의 가운데를 리타깃 pose(0)와 지금에서 구한다. 모두 수평만 본다.
+
+- `Goals`: 이 step이 고치는 켜진 목표들의 자리. 0은 리타깃 pose에서 목표의 본이다. 가운데는 평균이다. 가운데에서 본 단위 방향 `p`(0), `q`(지금)로 `yaw = atan2(Σ (p × q).z, Σ p · q)`다. 목표가 하나면 0이다. UE는 같은 값을 되풀이해서 구한다.
+- `Chain`: 가운데는 사슬의 본들의 평균이고, 각은 첫 본에서 끝 본으로 가는 방향이 돈 것이다. 본이 하나면 그 본이 돈 회전으로 앞을 돌려 구한다. LOD로 끝 본들이 빠졌으면 남은 본만 양쪽에서 본다.
+- `RootBone`: 뼈대의 첫 본의 자리와, 그 본이 돈 회전. 루트 본은 저절로 옮겨지지 않는다. 사슬이나 `RootMotionStep`이 IK step보다 앞에서 루트를 돌려 두어야 한다.
+- 방향이 수직이거나 길이가 1e-4cm 이하면 돌지 않은 것으로 본다. `Chain`의 사슬이 없으면 알리고 쉰다.
+
+두 발의 목표만으로는 `Goals`로 방향을 알 수 없다. 두 점을 잇는 선이 언제나 옆으로 보여 보폭이 바뀌지 않는다. 손의 목표도 함께 쓰거나 다른 방식을 고른다.
+
+목표마다:
+
+1. `앞 = yaw · forwardAxis`, `옆 = 앞 × 위`.
+2. 처음 자리를 몸과 함께 옮긴다: `기준 = 가운데 + yaw · (목표0 − 가운데0)`.
+3. `자리 += 앞 · ((자리 − 기준) · 앞) · (warpForwards − 1)`.
+4. `자리 += 옆 · sidewaysOffset · 쪽`. 쪽은 리타깃 pose에서 목표가 메시의 원점의 어느 옆에 있는지다(±1). 가운데에서 1cm 안이면 0이다(머리, 꼬리).
+5. 수평으로 `자리 = 가운데 + (자리 − 가운데) · warpSplay`.
+6. 처음 자리와 `alpha · 사슬의 alpha`로 섞는다.
+
+세 값이 모두 기본이면 쉰다.
+
+### 발 고정 — `SpeedPlantGoalStep`
+
+원본의 발이 땅을 딛고 있는 동안 대상의 발을 그 자리에 붙들어 미끄러지지 않게 한다. 딛고 있는지는 원본 클립의 커브(발의 속도, cm/s)로 안다.
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `alpha` | 1 | 전체 세기 |
+| `speedThreshold` | 15 | 커브가 이보다 작으면 고정한다(cm/s) |
+| `blendMethod` | `Spring` | 풀 때 따라잡는 방식: `Spring`, `MoveTowards` |
+| `springStrength` | 3 | `Spring`의 빠르기(Hz, 0.1 이상). 클수록 빨리 따라잡는다 |
+| `maxBlendSpeed` | 900 | `MoveTowards`가 낼 수 있는 가장 빠른 속도(cm/s, 0 이상) |
+| `timeToMaxSpeedMs` | 200 | 그 속도까지 걸리는 시간(ms, 1 이상) |
+| `arrivalSpeedGain` | 10 | 가까워지면 속도를 줄이는 정도(0.001 이상). 1은 부드럽고 20은 날카롭다 |
+| `chains[].speedCurve` | — | 원본의 커브. 비우면 이 사슬은 건드리지 않는다 |
+| `chains[].alpha` | 1 | |
+
+기억(사슬마다): 지금 자리, 고정한 자리, 앞 프레임의 목표, 스프링의 속도, 고정했는지, 목표에 붙어 있는지, 가속한 시간, 효과의 세기. 자리는 매 프레임 먼저 `componentMotion`으로 옮긴다(2.8절). 속도는 회전만 한다.
+
+1. 기억이 없으면 모든 자리를 지금 목표로 두고 시작한다. 커브가 없거나 음수면 시작하지 않는다.
+2. 커브가 `speedThreshold`보다 작으면 고정이다. 이제 막 고정했으면 고정한 자리는 지금 목표다. 이제 막 풀었으면 목표에서 떨어진 것으로 둔다.
+3. 갈 곳은 고정했으면 고정한 자리, 아니면 목표다.
+4. `Spring`: 갈 곳으로 임계 감쇠 스프링을 한 걸음 푼다. `ω = 2π · springStrength`, `e = 자리 − 갈 곳`, `c = 속도 + ω · e`이면 `자리 = 갈 곳 + (e + c · dt) · exp(−ω · dt)`, `속도 = (속도 − c · ω · dt) · exp(−ω · dt)`. 고정하지 않은 발도 스프링으로 따라가므로 빠른 발은 늘 조금 늦는다.
+5. `MoveTowards`: 목표에 붙어 있으면 갈 곳에 그대로 둔다. 떨어져 있으면 `목표의 속도 + 갈 곳의 방향 · 더하는 속도`로 옮긴다. 더하는 속도는 `min((가속한 시간 / timeToMaxSpeed)² · max(0, maxBlendSpeed − 목표의 속도), 남은 거리 · arrivalSpeedGain)`이다. 한 걸음이 남은 거리보다 길거나 0.1cm보다 가까우면 다시 붙는다. 고정한 동안 목표의 속도는 0이다.
+6. 커브가 없으면 고정을 풀고 효과의 세기를 0.2초에 걸쳐 0으로 줄인다. 0이 되면 기억을 지운다. 커브가 돌아오면 같은 빠르기로 되돌린다.
+7. 목표를 지금 자리로 `alpha · 사슬의 alpha · 효과의 세기`만큼 섞는다. 회전은 바꾸지 않는다.
+
+`deltaSeconds`가 0이면 기억을 바꾸지 않고 지금 자리로만 섞는다. 커브는 편집기의 도구가 클립에서 만든다(RTG8).
+
+### 바닥 — `FloorGoalStep`
+
+바닥은 메시의 `Z = 0`이다. 비탈과 계단은 다루지 않는다. 그것은 IK Rig와 게임의 몫이다.
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `alpha` | 1 | 전체 세기 |
+| `forwardAxis` | `PositiveY` | 리타깃 pose에서 발끝이 향하는 쪽 |
+| `heightFalloffOffset` | 8 | 원본의 발이 이보다 낮으면 그 높이를 그대로 쓴다(cm, 0 이상) |
+| `heightFalloffDistance` | 20 | 그 위로 이만큼에 걸쳐 원래 목표로 돌아간다(cm, 0 이상) |
+| `chains[].isEnabled` | 거짓 | |
+| `chains[].alpha` | 1 | |
+| `chains[].maintainHeightOffset` | 0 | 리타깃 pose에서 두 발의 높이 차이를 지키는 정도(0–1) |
+| `chains[].usesFoot` | 거짓 | 발바닥을 본다 |
+| `chains[].foot` | 안쪽·바깥쪽·뒤·앞 10, 높이 0 | 발목을 바닥에 내린 자리에서 발바닥 네 꼭짓점까지의 거리(cm, 0 이상). 높이는 발바닥 메시에 맞춘다 |
+| `chains[].toeAlpha` | 1 | 발가락의 세기 |
+| `chains[].toeCutoffFrequency`, `toeResponsiveness`, `toeVelocityCutoffFrequency` | 8, 0.02, 1 | 발가락 각도의 필터(0 이상) |
+| `toes[]` | 없음 | 사슬, 본, 길이(4cm, 0 이상), 옆으로 돌린 각(0도), 끝의 높이(0cm). 사슬은 `chains`에서 켜 두어야 한다 |
+
+목표(`Run`):
+
+1. `높이 = max(0, 원본 끝 본의 z)`. 무게는 `높이 ≤ heightFalloffOffset`이면 1, 거기에서 `heightFalloffDistance`만큼 위에서 0, 사이는 직선이다.
+2. `목표.z`를 `높이 + (T0목표.z − S0끝.z) · maintainHeightOffset`으로 `무게 · alpha · 사슬의 alpha`만큼 섞는다.
+3. `usesFoot`이면 발바닥 네 꼭짓점을 목표의 자리와 회전에 붙여 본다. 가장 낮은 것이 바닥 아래면 그만큼 `alpha · 사슬의 alpha`를 곱해 목표를 올린다. 안쪽은 발목에서 메시의 가운데 선을 보는 쪽이다.
+
+발가락(`Finish`, IK 뒤): 발가락마다 끝의 자리와 굽히는 축을 리타깃 pose에서 재어 발가락 본에 붙여 둔다. 끝이 바닥 아래면 끝이 바닥에 놓이는 각을 구해 위로 굽힌다. 끝은 축 둘레로 원을 그리므로 높이는 `A cosθ + B sinθ + C`이고, 답 둘 가운데 0 이상의 작은 것을 쓴다. 닿지 않으면 가장 높이 올라가는 각이다. 둘 다 음수면 굽히지 않는다. 각은 One-Euro 필터로 부드럽게 한 뒤 `alpha · 사슬의 alpha · toeAlpha`를 곱한다. `deltaSeconds`가 0이면 필터를 돌리지 않고 앞의 각을 쓴다. 목표가 꺼진 사슬의 발가락은 건드리지 않는다.
+
+One-Euro 필터(UE `FOneEuroScalarFilter`): `dt`를 1/240–1/15초로 맞추고, 진동수는 `0.5 / dt`를 넘지 않게 한다. `저역(앞, 지금, f) = 앞 + (지금 − 앞) · w / (1 + w)`, `w = 2π · f · dt`. 값의 속도를 `toeVelocityCutoffFrequency`로 거른 뒤, 값을 `toeCutoffFrequency + toeResponsiveness · |속도|`로 거른다. 본 필터(4.3절)와 함께 쓴다.
 
 ## 4.3 본 step(RTG3)
 

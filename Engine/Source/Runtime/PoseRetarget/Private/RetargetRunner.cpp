@@ -11,6 +11,17 @@ Transform3d Unscaled(const Transform3d& transform) noexcept {
     return Transform3d(transform.rotation, transform.translation, Vec3d::One());
 }
 
+// 회전과 이동만 남긴다. 유한하지 않으면 움직이지 않은 것이다.
+Transform3d ReadMotion(const Transform3d& motion, RetargetResult& result) noexcept {
+    auto rotation = motion.rotation.TryNormalize();
+    if (!rotation || !motion.translation.IsFinite()) {
+        result.hasInvalidMotion = true;
+        return Transform3d::Identity();
+    }
+
+    return Transform3d(rotation.Value(), motion.translation, Vec3d::One());
+}
+
 } // namespace
 
 RetargetRunner::RetargetRunner(Allocator& allocator) noexcept
@@ -95,6 +106,8 @@ RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
                         .target = target_,
                         .pelvis = {.scale = binding_->PelvisScale()},
                         .deltaSeconds = input.deltaSeconds,
+                        .curves = input.curves,
+                        .componentMotion = ReadMotion(input.componentMotion, result),
                         .lod = input.lod,
                         .isIkEnabled = input.isIkEnabled};
     const Span<const RetargetBinding::Step> steps = binding_->Steps();

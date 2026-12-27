@@ -8,14 +8,6 @@ namespace {
 
 constexpr double KindaSmallGoal = 1.0e-4;
 
-Quatd FastLerpGoal(const Quatd& from, const Quatd& to, double alpha) noexcept {
-    const double keep = (1.0 - alpha) * (Dot(from, to) >= 0.0 ? 1.0 : -1.0);
-    const Quatd mixed(from.x * keep + to.x * alpha, from.y * keep + to.y * alpha,
-                      from.z * keep + to.z * alpha, from.w * keep + to.w * alpha);
-    auto normalized = mixed.TryNormalize();
-    return normalized ? normalized.Value() : from;
-}
-
 Vec3d LerpEach(const Vec3d& from, const Vec3d& to, const Vec3d& weight) noexcept {
     return Vec3d(from.x + (to.x - from.x) * weight.x, from.y + (to.y - from.y) * weight.y,
                  from.z + (to.z - from.z) * weight.z);
@@ -23,20 +15,26 @@ Vec3d LerpEach(const Vec3d& from, const Vec3d& to, const Vec3d& weight) noexcept
 
 } // namespace
 
+Quatd BlendGoalLikeUe(const Quatd& from, const Quatd& to, double alpha) noexcept {
+    const double keep = (1.0 - alpha) * (Dot(from, to) >= 0.0 ? 1.0 : -1.0);
+    const Quatd mixed(from.x * keep + to.x * alpha, from.y * keep + to.y * alpha,
+                      from.z * keep + to.z * alpha, from.w * keep + to.w * alpha);
+    auto normalized = mixed.TryNormalize();
+    return normalized ? normalized.Value() : from;
+}
+
 UeGoalInput::UeGoalInput(IkScene& scene, const Limb& limb) noexcept {
-    const Array<Transform3d> reference = scene.source.ComponentOf(scene.source.reference.View());
     const Array<Transform3d> now = scene.SourceNow();
-    const Array<Transform3d> target0 = scene.target.ComponentOf(scene.target.reference.View());
     const uint32 start = scene.source.Find(limb.start);
     const uint32 end = scene.source.Find(limb.end);
-    sourceStart0 = reference[start];
-    sourceEnd0 = reference[end];
+    sourceStart0 = scene.binding->Source().PoseComponent(start);
+    sourceEnd0 = scene.binding->Source().PoseComponent(end);
     sourceStart = now[start];
     sourceEnd = now[end];
     const uint32 targetFirst = scene.target.Find(limb.start);
     const uint32 targetLast = scene.target.Find(limb.end);
-    targetStart0 = target0[targetFirst];
-    targetEnd0 = target0[targetLast];
+    targetStart0 = scene.binding->Target().PoseComponent(targetFirst);
+    targetEnd0 = scene.binding->Target().PoseComponent(targetLast);
     targetStart = scene.before[targetFirst];
     targetEnd = scene.before[targetLast];
     pelvisDelta = scene.seen.pelvis.correction;
@@ -50,7 +48,7 @@ UeGoal MakeChainGoalLikeUe(const UeGoalInput& input, const ChainGoalSettings& se
     const double toSource = static_cast<double>(settings.blendToSource);
     const double rotationBlend = toSource * static_cast<double>(settings.blendToSourceRotation);
     if (rotationBlend > KindaSmallGoal) {
-        goal.rotation = FastLerpGoal(goal.rotation, input.sourceEnd.rotation, rotationBlend);
+        goal.rotation = BlendGoalLikeUe(goal.rotation, input.sourceEnd.rotation, rotationBlend);
     }
 
     goal.rotation = goal.rotation * settings.rotationOffset;
@@ -99,7 +97,8 @@ void BlendGoalToSourceLikeUe(const UeGoalInput& input, double alpha,
 
     const double rotationAlpha = alpha * static_cast<double>(settings.rotationAlpha) * blend;
     const Quatd delta = input.sourceEnd.rotation * input.sourceEnd0.rotation.Conjugate();
-    goal.rotation = FastLerpGoal(goal.rotation, delta * input.targetEnd0.rotation, rotationAlpha);
+    goal.rotation =
+        BlendGoalLikeUe(goal.rotation, delta * input.targetEnd0.rotation, rotationAlpha);
 }
 
 void OffsetGoalLikeUe(const OffsetGoalStepSettings& whole, const OffsetGoalSettings& settings,
@@ -108,7 +107,7 @@ void OffsetGoalLikeUe(const OffsetGoalStepSettings& whole, const OffsetGoalSetti
     Quatd rotation = settings.globalRotationOffset * goal.rotation;
     rotation = rotation * settings.localRotationOffset;
     goal.rotation =
-        FastLerpGoal(goal.rotation, rotation, alpha * static_cast<double>(whole.rotationAlpha));
+        BlendGoalLikeUe(goal.rotation, rotation, alpha * static_cast<double>(whole.rotationAlpha));
     Vec3d position = goal.position;
     position += Vec3d(settings.globalOffset);
     position += goal.rotation.RotateVector(Vec3d(settings.localOffset));

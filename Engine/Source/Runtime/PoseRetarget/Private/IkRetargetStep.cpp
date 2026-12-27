@@ -249,7 +249,9 @@ bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
                                 .target = frame.target,
                                 .pelvis = frame.pelvis,
                                 .goals = own.goals.View(),
-                                .deltaSeconds = frame.deltaSeconds};
+                                .deltaSeconds = frame.deltaSeconds,
+                                .curves = frame.curves,
+                                .componentMotion = frame.componentMotion};
     MakeGoals(goalFrame);
     for (usize index = 0; index < steps_.Size(); ++index) {
         if (IsPastLodLimit(frame.lod, steps_[index].lodLimit)) {
@@ -269,7 +271,8 @@ bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
         }
     }
 
-    return Solve(frame, own) && isMoved;
+    const bool isSolved = Solve(frame, own);
+    return FinishGoalSteps(frame, own) && isSolved && isMoved;
 }
 
 bool IkRetargetStep::MoveGoalBones(RetargetFrame& frame, IkRetargetWork& work) const noexcept {
@@ -277,6 +280,19 @@ bool IkRetargetStep::MoveGoalBones(RetargetFrame& frame, IkRetargetWork& work) c
     for (usize index = 0; index < steps_.Size(); ++index) {
         if (!IsPastLodLimit(frame.lod, steps_[index].lodLimit)) {
             isMoved = steps_[index].step->MoveBones(frame, *work.stepWorks[index]) && isMoved;
+        }
+    }
+
+    return isMoved;
+}
+
+bool IkRetargetStep::FinishGoalSteps(RetargetFrame& frame, IkRetargetWork& work) const noexcept {
+    bool isMoved = true;
+    for (usize index = 0; index < steps_.Size(); ++index) {
+        if (!IsPastLodLimit(frame.lod, steps_[index].lodLimit)) {
+            isMoved =
+                steps_[index].step->Finish(frame, work.goals.View(), *work.stepWorks[index]) &&
+                isMoved;
         }
     }
 

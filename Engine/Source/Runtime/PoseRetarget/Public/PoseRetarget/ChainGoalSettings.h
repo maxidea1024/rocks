@@ -45,9 +45,9 @@ struct ChainGoalSettings {
     ROCKS_PROPERTY(Edit, Category = "Offset") Quatd rotationOffset = Quatd::Identity();
 
     // 높이에 곱한다.
-    ROCKS_PROPERTY(Edit, Category = "Scale") float scaleVertical = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Scale", Min = 0) float scaleVertical = 1.0f;
     // 사슬의 시작에서 목표까지의 거리에 곱한다.
-    ROCKS_PROPERTY(Edit, Category = "Scale") float extension = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Scale", Min = 0, Max = 5) float extension = 1.0f;
 };
 
 } // namespace rocks

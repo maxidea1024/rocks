@@ -100,6 +100,11 @@ TEST(RetargetUeGoal_BaseGoalMatches) {
         RandomStream random(900 + round);
         IkScene scene(1000 + round, MovedPelvis(random));
         scene.AddLimbGoals();
+        // 절반은 리타깃 pose가 메시의 기준 pose와 다르다.
+        if (round % 2 == 0) {
+            scene.TurnRetargetPoses();
+        }
+
         REQUIRE(scene.BindWithIk());
         CHECK(scene.binding->Issues().IsEmpty());
         scene.PoseSource();
@@ -117,6 +122,11 @@ TEST(RetargetUeGoal_ChainGoalMatches) {
         RandomStream random(1900 + round);
         IkScene scene(2000 + round, MovedPelvis(random));
         scene.AddLimbGoals();
+        // 절반은 리타깃 pose가 메시의 기준 pose와 다르다.
+        if (round % 2 == 0) {
+            scene.TurnRetargetPoses();
+        }
+
         ChainGoalStepSettings settings(scene.allocator);
         for (const Limb& limb : Limbs) {
             REQUIRE(settings.chains.TryPushBack(RandomChainGoal(scene, limb.chain)));
@@ -144,6 +154,11 @@ TEST(RetargetUeGoal_StackMatches) {
         RandomStream random(2900 + round);
         IkScene scene(3000 + round, MovedPelvis(random));
         scene.AddLimbGoals();
+        // 절반은 리타깃 pose가 메시의 기준 pose와 다르다.
+        if (round % 2 == 0) {
+            scene.TurnRetargetPoses();
+        }
+
         BlendToSourceGoalStepSettings blend(scene.allocator);
         OffsetGoalStepSettings offset(scene.allocator);
         ScaleGoalStepSettings scale(scene.allocator);

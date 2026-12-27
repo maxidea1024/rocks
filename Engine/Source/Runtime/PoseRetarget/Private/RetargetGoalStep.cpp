@@ -14,4 +14,9 @@ bool RetargetGoalStep::MoveBones(RetargetFrame&, RetargetStepWork&) const noexce
 void RetargetGoalStep::Run(RetargetGoalFrame&, RetargetStepWork&) const noexcept {
 }
 
+bool RetargetGoalStep::Finish(RetargetFrame&, Span<const RetargetGoal>,
+                              RetargetStepWork&) const noexcept {
+    return true;
+}
+
 } // namespace rocks

@@ -742,6 +742,7 @@ public abstract class TestsModule : ModuleRules
         ["SubtitleUi"] = ["AssetRuntime"],
         ["SmartObjects"] = ["AssetRuntime"],
         ["IkRig"] = ["AssetRuntime"],
+        ["PoseRetarget"] = ["IkRig"],
         ["WorldIntegration"] = ["AssetRuntime"],
         ["ProceduralMesh"] = ["AssetRuntime", "Navigation"],
         ["DynamicMeshFramework"] = ["ProceduralMesh"],

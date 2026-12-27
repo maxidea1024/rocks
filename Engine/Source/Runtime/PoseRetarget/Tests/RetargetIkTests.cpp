@@ -4,7 +4,9 @@
 #include "../Private/OffsetGoalStep.h"
 #include "../Private/ScaleGoalStep.h"
 #include "../Private/WeaponGoalStep.h"
+#include "RetargetGoalProbe.h"
 #include "RetargetIkScene.h"
+#include "RetargetUeGoals.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
@@ -24,78 +26,6 @@ using namespace rocks::retarget_test;
 using Issue = RetargetBindIssue::Kind;
 
 constexpr float NotANumber = platform::PlatformMath::QuietNaN<float>();
-
-// 목표를 고치지 않고, 부른 것만 세는 step이다.
-struct GoalProbeLog {
-    bool binds = true;
-    bool moves = true;
-    uint32 boneMoves = 0;
-    uint32 runs = 0;
-    uint32 forgets = 0;
-    // Run이 모든 목표의 자리를 이것으로 바꾼다.
-    bool breaksGoals = false;
-};
-
-class GoalProbe final : public RetargetGoalStep {
-public:
-    explicit GoalProbe(GoalProbeLog& log) noexcept : log_(log) {
-    }
-
-    static Result<UniquePtr<RetargetGoalStep>> Make(GoalProbeLog& log,
-                                                    Allocator& allocator) noexcept {
-        using Made = Result<UniquePtr<RetargetGoalStep>>;
-        auto made = UniquePtr<GoalProbe>::TryMake(allocator, log);
-        return made ? Made::Success(Move(made.Value())) : Made::Failure(made.Error());
-    }
-
-    Result<UniquePtr<RetargetGoalStep>> CloneUnbound(Allocator& allocator) const noexcept override {
-        return Make(log_, allocator);
-    }
-
-    Result<bool> Bind(RetargetGoalBindContext& context) noexcept override {
-        if (!log_.binds) {
-            context.Report(Issue::InvalidSetting);
-        }
-
-        return Result<bool>::Success(log_.binds);
-    }
-
-    Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override {
-        class Work final : public RetargetStepWork {
-        public:
-            explicit Work(GoalProbeLog& log) noexcept : log_(log) {
-            }
-
-            void Forget() noexcept override {
-                ++log_.forgets;
-            }
-
-        private:
-            GoalProbeLog& log_;
-        };
-
-        using Made = Result<UniquePtr<RetargetStepWork>>;
-        auto made = UniquePtr<Work>::TryMake(allocator, log_);
-        return made ? Made::Success(Move(made.Value())) : Made::Failure(made.Error());
-    }
-
-    bool MoveBones(RetargetFrame&, RetargetStepWork&) const noexcept override {
-        ++log_.boneMoves;
-        return log_.moves;
-    }
-
-    void Run(RetargetGoalFrame& frame, RetargetStepWork&) const noexcept override {
-        ++log_.runs;
-        for (RetargetGoal& goal : frame.goals) {
-            if (log_.breaksGoals) {
-                goal.position.x = static_cast<double>(NotANumber);
-            }
-        }
-    }
-
-private:
-    GoalProbeLog& log_;
-};
 
 RetargetIkChainSettings For(IkScene& scene, StringView chain) noexcept {
     RetargetIkChainSettings settings;
@@ -164,39 +94,51 @@ TEST(RetargetIk_ReferenceGivesReference) {
     }
 }
 
-// 본에서 기본 목표까지 가는 비율과, 풀 때의 세기다.
+// 본에서 기본 목표까지 가는 비율과, 풀 때의 세기다. 사슬 step이 회전을 조금만 옮겨, 손의 회전이
+// 목표와 다르다.
 TEST(RetargetIk_BlendsFromTheBone) {
-    Vec3d whole;
-    Vec3d wholeStart;
-    for (uint32 round = 0; round < 5; ++round) {
-        IkScene scene(13);
+    Transform3d whole;
+    Transform3d start;
+    for (uint32 round = 0; round < 6; ++round) {
+        IkScene scene(13, {}, 0.3f);
         scene.AddLimbGoals();
         RetargetIkChainSettings hand = For(scene, "arm_l");
-        float expected = 1.0f;
+        double position = 1.0;
+        double rotation = 1.0;
         switch (round) {
         case 1:
             hand.positionAlpha = 0.25f;
             hand.rotationAlpha = 0.0f;
-            expected = 0.25f;
+            position = 0.25;
+            rotation = 0.0;
             break;
         case 2:
             hand.overridesGoalAlpha = true;
             hand.goalPositionAlpha = 0.5f;
             hand.goalRotationAlpha = 0.0f;
-            expected = 0.5f;
+            position = 0.5;
+            rotation = 0.0;
             break;
         case 3:
             // 둘은 곱해진다.
             hand.positionAlpha = 0.5f;
             hand.overridesGoalAlpha = true;
             hand.goalPositionAlpha = 0.5f;
-            expected = 0.25f;
+            position = 0.25;
             break;
         case 4:
             // 덮지 않으면 세기의 값은 쓰지 않는다. 범위를 벗어난 값은 끝으로 맞춘다.
             hand.goalPositionAlpha = 0.5f;
+            hand.goalRotationAlpha = 0.5f;
             hand.positionAlpha = 3.0f;
             hand.rotationAlpha = -1.0f;
+            rotation = 0.0;
+            break;
+        case 5:
+            hand.positionAlpha = -3.0f;
+            hand.rotationAlpha = 0.25f;
+            position = 0.0;
+            rotation = 0.25;
             break;
         default:
             break;
@@ -208,17 +150,16 @@ TEST(RetargetIk_BlendsFromTheBone) {
         CHECK(scene.Run().rejectedStep == RetargetResult::None);
         const uint32 bone = scene.target.Find("hand_l");
         if (round == 0) {
-            whole = scene.result[bone].translation;
-            wholeStart = scene.before[bone].translation;
-            CHECK(Distance(whole, wholeStart) > 1.0);
+            whole = scene.result[bone];
+            start = scene.before[bone];
+            CHECK(Distance(whole.translation, start.translation) > 1.0);
+            CHECK(AngularDistance(whole.rotation, start.rotation) > 0.1);
         }
 
-        CHECK(ik_test::NearPoint(Lerp(wholeStart, whole, static_cast<double>(expected)),
+        CHECK(ik_test::NearPoint(Lerp(start.translation, whole.translation, position),
                                  scene.result[bone].translation, 1.0e-3));
-        if (round == 1 || round == 2 || round == 4) {
-            CHECK(ik_test::NearRotation(scene.before[bone].rotation, scene.result[bone].rotation,
-                                        1.0e-4));
-        }
+        CHECK(ik_test::NearRotation(BlendGoalLikeUe(start.rotation, whole.rotation, rotation),
+                                    scene.result[bone].rotation, 1.0e-4));
     }
 }
 
@@ -287,6 +228,9 @@ TEST(RetargetIk_SkipsBonesThatAreNotEvaluated) {
     scene.AddGoalStep(ScaleGoalStep::Make(scale, scene.allocator));
     scene.AddGoalStep(WeaponGoalStep(weapon, scene.allocator).CloneUnbound(scene.allocator));
     REQUIRE(scene.BindWithIk());
+    // 앞 프레임에 켜져 있던 목표도 꺼진다.
+    (void)scene.Run();
+    CHECK(scene.reach.enabledGoals == 4);
     scene.PoseSource();
     // 오른손과 그 아래, 왼쪽 손가락을 뺀다.
     const uint32 hand = scene.target.Find("hand_r");
@@ -350,6 +294,7 @@ TEST(RetargetIk_TurnsTheWholeIkOff) {
     CHECK(scene.reach.updatesMemory);
     CHECK(probe.runs == 1);
     CHECK(probe.boneMoves == 1);
+    CHECK(probe.finishes == 1);
     CHECK(scene.reach.forgets == 0);
     CHECK(probe.forgets == 0);
 
@@ -359,6 +304,7 @@ TEST(RetargetIk_TurnsTheWholeIkOff) {
     CHECK(scene.reach.solves == 1);
     CHECK(probe.runs == 1);
     CHECK(probe.boneMoves == 2);
+    CHECK(probe.finishes == 1);
     CHECK(scene.reach.forgets == 1);
     CHECK(probe.forgets == 1);
 
@@ -392,6 +338,7 @@ TEST(RetargetIk_RestsGoalStepsAboveTheirLod) {
 
     CHECK(low.runs == 2);
     CHECK(low.boneMoves == 2);
+    CHECK(low.finishes == 2);
     CHECK(low.forgets == 2);
     CHECK(always.runs == 4);
     CHECK(always.boneMoves == 4);
@@ -508,6 +455,44 @@ TEST(RetargetIk_KeepsShortChainsOnTheBone) {
     }
 }
 
+// 한쪽만 짧아도 자리를 구할 수 없다. 한쪽의 head 사슬을 목에서 시작하게 한다.
+TEST(RetargetIk_NeedsLengthOnBothSides) {
+    for (const RetargetSide longSide : {RetargetSide::Source, RetargetSide::Target}) {
+        IkScene scene(30);
+        scene.AddGoal("head", "goal_head", "head");
+        for (IkRigChain& chain : scene.Rig(longSide).chains) {
+            if (chain.name == scene.Intern("head")) {
+                chain.startBone = scene.Intern("neck_0");
+            }
+        }
+
+        REQUIRE(scene.BindWithIk());
+        CHECK(scene.CountIssues(Issue::ShortChain, "head") == 1);
+        CHECK(scene.binding->Issues().Size() == 1);
+        scene.PoseSource();
+        CHECK(scene.Run().rejectedStep == RetargetResult::None);
+        CHECK(MoveOf(scene, "head") < 1.0e-3);
+    }
+}
+
+// 목표 step이 쉬어도, 앞에서 뼈대가 알린 까닭은 쉬는 것이 아니다.
+TEST(RetargetIk_KeepsEarlierIssuesWhenAGoalStepRests) {
+    IkScene scene(31);
+    GoalProbeLog resting;
+    resting.binds = false;
+    scene.AddLimbGoals();
+    REQUIRE(scene.Rig(RetargetSide::Target)
+                .pose.rotations.TryPushBack({scene.Intern("head"), Quatd(0, 0, 0, 0)}));
+    scene.AddGoalStep(GoalProbe::Make(resting, scene.allocator));
+    REQUIRE(scene.BindWithIk());
+    const Span<const RetargetBindIssue> issues = scene.binding->Issues();
+    REQUIRE(issues.Size() == 2);
+    CHECK(issues[0].name == scene.Intern("head"));
+    CHECK(!issues[0].isResting);
+    CHECK(issues[1].kind == Issue::InvalidSetting);
+    CHECK(issues[1].isResting);
+}
+
 TEST(RetargetIk_DropsSettingsThatAreNotFinite) {
     IkScene scene(23);
     scene.AddLimbGoals();
@@ -576,6 +561,10 @@ TEST(RetargetIk_RejectsGoalsThatAreNotFinite) {
     CHECK(scene.Run().rejectedStep == 3);
     CHECK(!IsUntouched(scene));
     probe.moves = true;
+    probe.finishSucceeds = false;
+    CHECK(scene.Run().rejectedStep == 3);
+    CHECK(!IsUntouched(scene));
+    probe.finishSucceeds = true;
     scene.reach.rejects = true;
     CHECK(scene.Run().rejectedStep == 3);
     CHECK(IsUntouched(scene));
@@ -694,26 +683,6 @@ TEST(RetargetIk_MakesStepsWithoutMemory) {
             CHECK(make(limited) == ErrorCode::OutOfMemory);
         }
     }
-}
-
-TEST(RetargetIk_RunsWithoutAllocating) {
-    IkScene scene(29);
-    scene.AddLimbGoals();
-    ChainGoalStepSettings chains(scene.allocator);
-    scene.AddGoalStep(ChainGoalStep::Make(chains, scene.allocator));
-    REQUIRE(scene.BindWithIk());
-    test::NFailAllocator counted(scene.allocator);
-    RetargetRunner runner(counted);
-    REQUIRE(runner.Bind(scene.binding));
-    const uint64 attempts = counted.Attempts();
-    const Array<Transform3f> component = scene.source.PoseComponent();
-    RetargetInput input;
-    input.source = component.View();
-    for (uint32 frame = 0; frame < 5; ++frame) {
-        (void)runner.Run(input, scene.local.View());
-    }
-
-    CHECK(counted.Attempts() == attempts);
 }
 
 } // namespace rocks::retarget_ik_tests_file

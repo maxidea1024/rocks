@@ -39,6 +39,9 @@ struct UeGoalInput {
     Vec3d affectIk;
 };
 
+// FQuat::FastLerp와 GetNormalized다.
+Quatd BlendGoalLikeUe(const Quatd& from, const Quatd& to, double alpha) noexcept;
+
 // FIKChainRetargeter::GenerateGoalTransform.
 UeGoal MakeChainGoalLikeUe(const UeGoalInput& input, const ChainGoalSettings& settings) noexcept;
 

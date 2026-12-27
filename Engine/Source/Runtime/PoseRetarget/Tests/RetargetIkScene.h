@@ -12,6 +12,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Text/StringView.h>
 #include <IkRig/IkRigGoal.h>
+#include <IkRig/IkRigTemplate.h>
 
 namespace rocks::retarget_test {
 
@@ -27,8 +28,13 @@ namespace rocks::retarget_test {
 //   CHECK(scene.result[scene.target.Find("hand_l")] ... scene.before[...]);
 class IkScene : public RetargetScene {
 public:
-    // 두 몸의 뼈의 길이와 축이 무작위로 다르다.
-    explicit IkScene(uint64 seed, const PelvisRetargetSettings& pelvis = {}) noexcept;
+    // 두 몸의 뼈의 길이와 축이 무작위로 다르다. chainRotation은 사슬 step이 원본의 회전을 옮기는
+    // 정도다. 1보다 작으면 손과 발의 회전이 목표와 다르다.
+    explicit IkScene(uint64 seed, const PelvisRetargetSettings& pelvis = {},
+                     float chainRotation = 1.0f) noexcept;
+
+    // 두 rig의 리타깃 pose에서 루트가 아닌 모든 본을 무작위로 돌린다.
+    void TurnRetargetPoses() noexcept;
 
     // 대상 사슬에 목표를 적고, rig의 bone에 놓는다.
     void AddGoal(StringView chain, StringView goal, StringView bone) noexcept;
@@ -42,7 +48,8 @@ public:
     void AddGoalStep(Result<UniquePtr<RetargetGoalStep>> step,
                      int32 lodLimit = EveryRetargetLod) noexcept;
 
-    // 지금까지 더한 것으로 IK step을 만든다. 실패하면 비어 있다.
+    // 지금까지 더한 것으로 IK step을 만든다. solvers가 비어 있으면 ReachSolver를 넣는다. 실패하면
+    // 비어 있다.
     UniquePtr<RetargetStep> MakeIkStep() noexcept;
 
     // pose를 보는 step과 IK step을 넣고 연결한다.
@@ -64,6 +71,7 @@ public:
     Array<IkRigGoal> goals;
     Array<RetargetIkChainSettings> chainSettings;
     Array<IkRetargetStep::GoalStep> goalSteps;
+    Array<IkRigTemplate::Solver> solvers;
 };
 
 // 손과 발의 사슬이다. AddLimbGoals가 목표를 놓는다.

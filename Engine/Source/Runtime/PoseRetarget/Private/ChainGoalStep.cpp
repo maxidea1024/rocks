@@ -10,14 +10,21 @@ namespace rocks {
 
 namespace {
 
+// 사슬의 시작에서 목표까지의 거리를 늘이는 가장 큰 비율이다.
+constexpr float MaximumChainExtension = 5.0f;
+
 bool PrepareChainGoal(ChainGoalSettings& settings) noexcept {
+    if (!goal_settings::ClampToFloor({&settings.scaleVertical, &settings.extension}, 0.0f)) {
+        return false;
+    }
+
+    settings.extension = math::Min(settings.extension, MaximumChainExtension);
     return goal_settings::ClampAlphas(
                {&settings.blendToSource, &settings.blendToSourceTranslation,
                 &settings.blendToSourceRotation, &settings.blendToSourceWeights.x,
                 &settings.blendToSourceWeights.y, &settings.blendToSourceWeights.z}) &&
            goal_settings::Normalize(settings.rotationOffset) && settings.offset.IsFinite() &&
-           settings.localOffset.IsFinite() && math::IsFinite(settings.scaleVertical) &&
-           math::IsFinite(settings.extension);
+           settings.localOffset.IsFinite();
 }
 
 Quatd MakeGoalRotation(const ChainGoalSettings& settings, const RetargetGoalChain& chain,

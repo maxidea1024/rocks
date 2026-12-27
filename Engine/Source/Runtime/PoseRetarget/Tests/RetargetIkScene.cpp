@@ -1,9 +1,9 @@
+#include "../../IkRig/Tests/IkTestRig.h"
 #include "RetargetIkScene.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
-#include <IkRig/IkRigTemplate.h>
 
 namespace rocks::retarget_test {
 
@@ -13,9 +13,9 @@ constexpr usize GoalNameBytes = 32;
 
 } // namespace
 
-IkScene::IkScene(uint64 seed, const PelvisRetargetSettings& pelvis) noexcept
+IkScene::IkScene(uint64 seed, const PelvisRetargetSettings& pelvis, float chainRotation) noexcept
     : random(seed), before(allocator), goals(allocator), chainSettings(allocator),
-      goalSteps(allocator) {
+      goalSteps(allocator), solvers(allocator) {
     const BodyShape from{.axes = &random, .lengths = &random};
     const BodyShape to{.size = static_cast<float>(0.5 + random.NextDouble01()),
                        .axes = &random,
@@ -24,7 +24,22 @@ IkScene::IkScene(uint64 seed, const PelvisRetargetSettings& pelvis) noexcept
     FillBody(target, to);
     AddBodyChains(*this, from, to);
     AddPelvis(pelvis);
-    AddChains();
+    RetargetChainSettings chains;
+    chains.rotationAlpha = chainRotation;
+    AddChainsWith(chains);
+}
+
+void IkScene::TurnRetargetPoses() noexcept {
+    for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+        const TestSkeleton& skeleton = side == RetargetSide::Source ? source : target;
+        for (uint32 bone = 1; bone < skeleton.Count(); ++bone) {
+            ready = ready &&
+                    Rig(side)
+                        .pose.rotations
+                        .TryPushBack({skeleton.boneNames[bone], ik_test::RandomRotation(random)})
+                        .IsOk();
+        }
+    }
 }
 
 void IkScene::NameGoal(StringView chain, StringView goal) noexcept {
@@ -67,10 +82,12 @@ void IkScene::AddGoalStep(Result<UniquePtr<RetargetGoalStep>> step, int32 lodLim
 }
 
 UniquePtr<RetargetStep> IkScene::MakeIkStep() noexcept {
-    auto solver = UniquePtr<ReachSolver>::TryMake(allocator, reach);
-    Array<IkRigTemplate::Solver> solvers(allocator);
-    ready = ready && solver.IsOk() &&
-            solvers.TryPushBack(IkRigTemplate::Solver{3, Move(solver.Value())}).IsOk();
+    if (solvers.IsEmpty()) {
+        auto solver = UniquePtr<ReachSolver>::TryMake(allocator, reach);
+        ready = ready && solver.IsOk() &&
+                solvers.TryPushBack(IkRigTemplate::Solver{3, Move(solver.Value())}).IsOk();
+    }
+
     auto rig = IkRigTemplate::Make(goals.View(), Move(solvers), allocator);
     ready = ready && rig.IsOk();
     if (!ready) {

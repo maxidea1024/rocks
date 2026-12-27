@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <PoseRetarget/RetargetFrame.h>
+#include <PoseRetarget/RetargetGoal.h>
 #include <PoseRetarget/RetargetGoalBindContext.h>
 #include <PoseRetarget/RetargetGoalFrame.h>
 #include <PoseRetarget/RetargetStepWork.h>
@@ -35,8 +37,14 @@ public:
     // 쓰지 않는다. 할당하지 않는다. 옮기지 못한 본이 있으면 거짓이다.
     virtual bool MoveBones(RetargetFrame& frame, RetargetStepWork& work) const noexcept;
 
-    // 켜진 목표를 고친다. 앞 step이 고친 목표를 받는다. 할당하지 않는다.
+    // 켜진 목표를 고친다. 앞 step이 고친 목표를 받는다. 목표마다 기억이 있으면 꺼진 목표의 기억은
+    // 지운다. 할당하지 않는다.
     virtual void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept;
+
+    // IK가 끝난 pose를 고친다. IK를 풀지 않은 프레임에는 부르지 않는다. goals는 풀 때 쓴 목표다.
+    // 할당하지 않는다. 옮기지 못한 본이 있으면 거짓이다.
+    virtual bool Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
+                        RetargetStepWork& work) const noexcept;
 };
 
 } // namespace rocks
