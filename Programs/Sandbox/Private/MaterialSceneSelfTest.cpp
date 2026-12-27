@@ -28,6 +28,8 @@
 #include "MaterialSceneParticles.h"
 #include "MaterialScenePolyte.h"
 #include "MaterialScenePostMaterials.h"
+#include "MaterialSceneDynamicMesh.h"
+#include "MaterialSceneProceduralMesh.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
 #include "MaterialSceneRadiaSmoke.h"
@@ -1734,6 +1736,10 @@ struct LoadedContent {
     const Material* materials[TestMaterialCount] = {};
     // 엔진 기본 머티리얼(EngineDefaultSurfaceMaterialId — /Engine 마운트, 모든 쿠킹에 든다)이다.
     const Material* engineDefault = nullptr;
+#if SANDBOX_EDITOR_SOURCE
+    // 정점 색 엔진 머티리얼이다(편집 메시 장면만 쓴다).
+    const Material* vertexColor = nullptr;
+#endif
     Array<UploadedTexture> textures;
     Array<render::RenderTextureRef> textureRefs[TestMaterialCount];
     // textureRefs와 같은 순서의 크기다(머티리얼 텍스처 크기 상수의 입력 — 53.4절 FU4).
@@ -21479,12 +21485,14 @@ void RunTerrainPickScene(graphics::Device& device, Allocator& allocator, render:
 }
 
 #if SANDBOX_EDITOR_SOURCE
-// 장면 TW(MaterialSceneTerrainWorld.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
-void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocator& allocator,
-                            render::RenderLane& lane, render::EngineRenderResources& resources,
-                            const render::EngineShaderHost& shaderHost, LoadedContent& content,
-                            config::ConfigContext& settings, StringView cookRoot,
-                            Array<render::RenderHandle>& removals) noexcept {
+// 장면 TW와 PM(MaterialSceneTerrainWorld.h, MaterialSceneProceduralMesh.h,
+// MaterialSceneDynamicMesh.h)에 이 self-test의
+// 장치·lane·쿠킹 콘텐츠를 넘긴다.
+void RunWorldScenes(const char* name, graphics::Device& device, Allocator& allocator,
+                    render::RenderLane& lane, render::EngineRenderResources& resources,
+                    const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                    config::ConfigContext& settings, StringView cookRoot,
+                    Array<render::RenderHandle>& removals) noexcept {
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     TerrainWorldSceneInput input;
@@ -21507,6 +21515,26 @@ void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocato
     input.cookRoot = cookRoot;
     input.removals = &removals;
     RunTerrainWorldScene(input, &Check);
+
+    ProceduralMeshSceneInput procedural;
+    procedural.host = input;
+    procedural.host.scene = "PM";
+    for (uint32 index = 0; index < materialAddCount; ++index) {
+        const render::RenderMaterialAdd& add = materialAdds[index];
+        if (add.id == MaterialIdOf(TestMaterial::UnlitConstant)) {
+            procedural.flat = add.desc;
+        } else if (add.id == MaterialIdOf(TestMaterial::LitConstant)) {
+            procedural.lit = add.desc;
+        } else if (add.id == MaterialIdOf(TestMaterial::PolyteAttributes)) {
+            procedural.attributes = add.desc;
+        }
+    }
+
+    procedural.vertexColor.parameters = content.vertexColor->parameters.View();
+    procedural.vertexColor.artifacts = content.vertexColor->artifacts.View();
+    procedural.vertexColor.formatArtifacts = content.vertexColor->formatArtifacts.View();
+    RunProceduralMeshScene(procedural, &Check);
+    RunDynamicMeshScene(procedural, &Check);
 }
 #endif
 
@@ -30294,7 +30322,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             constexpr usize CheckerTextureIndex = 0;
             constexpr usize SwapTextureIndex = 2;
             bool loaded =
-                leases.TryEnsureCapacity(TestMaterialCount + 4 + IesSceneProfileCount).IsOk();
+                leases.TryEnsureCapacity(TestMaterialCount + 5 + IesSceneProfileCount).IsOk();
             const usize textureCount = testContent ? sizeof(textureIds) / sizeof(textureIds[0]) : 0;
             for (usize textureIndex = 0; textureIndex < textureCount; ++textureIndex) {
                 const AssetLease* lease =
@@ -30533,6 +30561,22 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             loaded = loaded && content.engineDefault != nullptr &&
                      content.engineDefault->referencedTextures.IsEmpty();
+#if SANDBOX_EDITOR_SOURCE
+            if (const AssetLease* lease =
+                    load(EngineVertexColorMaterialId, GeneratedType<Material>::Id());
+                lease != nullptr) {
+                (void)manager.With(*lease, [&](ObjectHandle object) noexcept {
+                    ObjectRegistry& registry = manager.Registry();
+                    auto resolved = registry.Resolve<Material>(registry.OwnerAccess(), object);
+                    auto value = resolved ? resolved.Value().Get()
+                                          : Result<Material*>::Failure(resolved.Error());
+                    content.vertexColor = value ? value.Value() : nullptr;
+                });
+            }
+
+            loaded = loaded && content.vertexColor != nullptr &&
+                     content.vertexColor->referencedTextures.IsEmpty();
+#endif
             Check(loaded, "the test materials and textures load from the cook and upload");
             MaterialMesh cube;
             MaterialMesh plane;
@@ -31397,13 +31441,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 TW(World 지형 — 지형 3.10.4절 TN4d, 45.4절 TNR1b4): World에서 만든 지형의 깊이가
-            // 직접 packet 지형과 같고 LOD 이음매에 틈이 없다.
+            // 직접 packet 지형과 같고 LOD 이음매에 틈이 없다. 장면 PM(절차 메시 — DynamicMesh
+            // 4.4절)도 여기서 그린다.
             if (testContent) {
 #if SANDBOX_EDITOR_SOURCE
-                RunTerrainWorldContent(name, device, allocator, lane, resources, cooked.Host(),
-                                       content, host.Context(), root.View(), removals);
+                RunWorldScenes(name, device, allocator, lane, resources, cooked.Host(), content,
+                               host.Context(), root.View(), removals);
 #else
-                printf("  [NOT RUN] %s scene TW: World terrain needs editor data (SandboxSource)\n",
+                printf("  [NOT RUN] %s scenes TW and PM: they need editor data (SandboxSource)\n",
                        name);
 #endif
             }

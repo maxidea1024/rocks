@@ -54,6 +54,8 @@ struct RenderMesh {
     Array<RenderMeshClothSection> clothSections;
     // PolytePageStreaming의 행이다(없으면 NoPolyteMesh).
     uint32 polyteRow = NoPolyteMesh;
+    // 정점이 바뀔 수 있어 인스턴스가 bounds 갱신을 받는다(Docs/Design/DynamicMesh 4.4절).
+    bool hasDynamicVertices = false;
 };
 
 class ROCKS_RENDERER_API RenderMeshTable {

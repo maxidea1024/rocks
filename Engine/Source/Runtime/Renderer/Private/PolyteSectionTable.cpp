@@ -178,7 +178,9 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
     }
 
     row.drawable = true;
-    const BasePassDrawState drawState = BasePassDrawStateOf(scene.Flags(sceneRow));
+    const uint32 instanceFlags = scene.Flags(sceneRow);
+    const BasePassDrawState drawState = BasePassDrawStateOf(instanceFlags);
+    const bool drawsBackFaces = (instanceFlags & RenderInstanceDrawBackFaces) != 0;
     uint32 shaded = 0;
     for (const DrawItemKey& item : scene.DrawItems(sceneRow)) {
         if (item.pass == MeshPass::BasePass) {
@@ -203,8 +205,9 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
             }
 
             ++shaded;
-            scratch_[item.section] |=
-                item.cull == graphics::CullMode::None ? polyte_layout::PolyteSectionTwoSided : 0u;
+            scratch_[item.section] |= drawsBackFaces || item.cull == graphics::CullMode::None
+                                          ? polyte_layout::PolyteSectionTwoSided
+                                          : 0u;
             // velocity 항목으로 정하면 Masked 섹션이 빠진다. 그 항목은 머티리얼 velocity이지만
             // Polyte는 Masked만으로 머티리얼 velocity를 그리지 않는다.
             scratch_[item.section] |= material != nullptr && material->traits.hasPixelAnimation

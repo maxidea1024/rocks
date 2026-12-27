@@ -131,6 +131,39 @@ Result<void> MeshComponent::SetMaterial(int32 index,
     return NotifyChanged<&MeshComponent::overrideMaterials_>();
 }
 
+Result<void> MeshComponent::TruncateOverrideMaterials(usize count) noexcept {
+    const usize size = overrideMaterials_.Size();
+    if (size <= count) {
+        return Result<void>::Success();
+    }
+
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
+
+    if (auto removed = overrideMaterials_.TryRemoveAt(count, size - count); !removed) {
+        return removed;
+    }
+
+    for (usize slot = count; slot < size; ++slot) {
+        (void)ReleaseRuntimeMaterialSlot(slot);
+    }
+
+    if (IsRegistered()) {
+        const usize states = overrideSlotStates_.Size();
+        for (usize slot = count; slot < states; ++slot) {
+            RestartMaterialSlot(slot);
+        }
+
+        if (count < states) {
+            OnMaterialSlotChanged();
+        }
+    }
+
+    MarkRenderStateDirtyIfPresent();
+    return NotifyChanged<&MeshComponent::overrideMaterials_>();
+}
+
 RuntimeMaterialId MeshComponent::RuntimeMaterial(int32 index) const noexcept {
     return index >= 0 && static_cast<usize>(index) < runtimeMaterials_.Size()
                ? runtimeMaterials_[static_cast<usize>(index)]
@@ -570,18 +603,28 @@ bool MeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     return PrimitiveComponent::WantsSystemState(kind);
 }
 
-Result<void> MeshComponent::CreateRenderPrimitive(bool hasMesh) noexcept {
+bool MeshComponent::WantsRenderPrimitive() const noexcept {
     // 숨은 컴포넌트는 장면에 넣지 않는다 — 숨은 그림자 caster(castHiddenShadow)는 그림자만 그리게
     // 넣는다(UE ShouldComponentAddToScene, Renderer 26.7절). 숨어도 간접 조명에 기여하는 컴포넌트는
     // 아무것도 그리지 않게 넣어 거리장 장면만 채운다(Renderer 37.5b절).
-    auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
     const bool hiddenCaster = CastsHiddenShadow() && CastsShadow() && CastsDynamicShadow();
     const bool hiddenContributor =
         AffectsIndirectLightingWhileHidden() && AffectsDynamicIndirectLighting();
-    if (scene == nullptr || !(IsVisible() || hiddenCaster || hiddenContributor) || !hasMesh) {
+    if (!(IsVisible() || hiddenCaster || hiddenContributor)) {
+        return false;
+    }
+
+    // 연결이 나중에 붙으면 장면이 모든 Render 상태를 다시 만들게 한다.
+    const auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
+    return scene != nullptr && scene->Connection() != nullptr;
+}
+
+Result<void> MeshComponent::CreateRenderPrimitive(bool hasMesh) noexcept {
+    if (!hasMesh || !WantsRenderPrimitive()) {
         return Result<void>::Success();
     }
 
+    auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
     auto added = scene->AddPrimitive(Handle());
     if (!added) {
         return Result<void>::Failure(added.Error());

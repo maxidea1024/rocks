@@ -45,6 +45,7 @@ class Device;
 //   render::AddVoxelizeOpacityPass(graph, cache, engineSet, shaders, atlas, sections, &failures);
 namespace rocks::render {
 
+class RenderMeshTable;
 class RenderScene;
 
 // brick atlas(r = opacity — 36.2절)와 페이지 표(brick 번호 또는 VoxelNoBrick)의 형식이다.

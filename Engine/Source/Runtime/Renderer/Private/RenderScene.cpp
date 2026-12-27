@@ -552,17 +552,18 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         MarkShapeDirty(row, frame);
     }
 
-    // Particles 행의 bounds(53.13절 — 추가·변환 뒤)다.
+    // Particles 행(53.13절)과 정점이 바뀌는 메시 행의 bounds(추가·변환 뒤)다.
     for (const RenderInstanceBoundsUpdate& update : changes.boundsUpdates) {
         if (!CheckLive(update.id, "bounds")) {
             continue;
         }
 
         const uint32 row = update.id.slot.index;
-        if (kind_[row] != RenderInstanceKind::Particles ||
-            !IsValidLocalBounds(update.localBounds)) {
+        const bool changesBounds = kind_[row] == RenderInstanceKind::Particles ||
+                                   meshes.Find(mesh_[row])->hasDynamicVertices;
+        if (!changesBounds || !IsValidLocalBounds(update.localBounds)) {
             Violation("bounds", update.id,
-                      "the instance has no caller bounds or the bounds are not finite");
+                      "the bounds of the instance are fixed or the new bounds are not finite");
             continue;
         }
 
@@ -661,8 +662,12 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         const uint32 row = update.id.slot.index;
-        // Polyte의 셰이딩 bin은 그리기 상태를 담는다(Docs/Design/Polyte 6.2.1절).
-        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(update.flags)) {
+        // Polyte의 셰이딩 bin은 그리기 상태를 담고(Docs/Design/Polyte 6.2.1절), 구간 상태는 뒷면을
+        // 그리는지도 담는다(Docs/Design/Renderer 53.3절).
+        const bool backFacesChanged =
+            ((flags_[row] ^ update.flags) & RenderInstanceDrawBackFaces) != 0;
+        if (backFacesChanged ||
+            BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(update.flags)) {
             MarkSectionsChanged(row);
         }
 

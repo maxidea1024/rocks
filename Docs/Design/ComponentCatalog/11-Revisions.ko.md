@@ -4,6 +4,8 @@
 
 ## 11. 개정 기록
 
+- 개정 24(2026-12-27): CR41의 IK Rig 부분을 [IK Rig](../IkRig/README.ko.md)로 쓰고 9.6절 CR41 행에 링크.
+- 개정 23(2026-12-27): CR44의 상세 설계를 [애니메이션 예산](../AnimationBudget.ko.md)으로 쓰고 9.6절 CR44 행에 링크.
 - 개정 22(2026-12-27): CR42의 상세 설계를 [Motion Warping](../MotionWarping/README.ko.md)으로 쓰고 9.6절 CR42 행에 링크.
 - 개정 21(2026-12-26): CR37·CM20의 상세 설계를 [동적 메시](../DynamicMesh/README.ko.md)로 쓰고 8.5절 CR37 행에 링크.
 - 개정 20(2026-12-26): CM16 구현 끝 — 남아 있던 시험용 Actor, 링크 정의 그리기, 모서리 띄우기([내비게이션 10장](../Navigation/10-TestActorLinkDrawing.ko.md) NV10).

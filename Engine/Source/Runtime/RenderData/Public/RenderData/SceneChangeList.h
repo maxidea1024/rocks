@@ -109,7 +109,10 @@ enum RenderInstanceFlagBits : uint32 {
     // 편집 picking이 고르지 않는다(UE bSelectable 거짓 — Renderer 49.5절). hit proxy에서만 빠지고
     // 다른 pass와 선택 외곽선은 그대로다. 비트 21–25는 선택 외곽선 묶음
     // 번호(RenderInstanceEditorOutlineMask)다.
-    RenderInstanceEditorUnpickable = 1u << 26
+    RenderInstanceEditorUnpickable = 1u << 26,
+    // 모든 section의 뒷면도 그린다(UE FMeshBatch::bDisableBackfaceCulling — Renderer 53.3절). 양면
+    // 머티리얼과 달리 뒷면의 법선을 뒤집지 않는다. 입자에는 뜻이 없다.
+    RenderInstanceDrawBackFaces = 1u << 27
 };
 
 // 선택 외곽선 묶음 번호(Renderer 45.2.13절 TNR1e — UE GetStencilValue의 고유 id)가 플래그에서
@@ -126,7 +129,8 @@ inline constexpr uint32 RenderInstanceEditorSelectionMask =
     RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;
 static_assert((RenderInstanceEditorOutlineMask &
                (RenderInstanceEditorSelected | RenderInstanceEditorSubdued |
-                RenderInstancePolyteForceMasked | RenderInstanceEditorUnpickable)) == 0,
+                RenderInstancePolyteForceMasked | RenderInstanceEditorUnpickable |
+                RenderInstanceDrawBackFaces)) == 0,
               "The selection outline number must not share bits with the instance flags");
 
 // 인스턴스 섹션 하나의 상태 bit다(Renderer 49.10절 SP-RN2d — 메시 편집기의 섹션 격리·강조).
@@ -221,8 +225,9 @@ struct RenderInstanceTransform {
     bool teleport = false;
 };
 
-// Particles 행의 local bounds 갱신이다(53.13절 — 효과 bounds는 프레임마다 바뀐다). 메시 행은 메시
-// bounds를 쓰므로 거부한다.
+// local bounds 갱신이다. Particles 행(Renderer 53.13절 — 효과 bounds는 프레임마다 바뀐다)과 정점이
+// 바뀌는 메시(RenderMeshDesc::hasDynamicVertices)의 행만 받는다. 메시 행은 정점이 바뀌었다는 뜻이라
+// bounds가 같아도 그림자 캐시를 다시 그린다.
 struct RenderInstanceBoundsUpdate {
     RenderInstanceId id;
     RenderLocalBounds localBounds;
