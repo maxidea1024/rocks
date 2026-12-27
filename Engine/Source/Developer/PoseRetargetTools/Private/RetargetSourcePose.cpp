@@ -1,16 +1,14 @@
 #include "RetargetSourcePose.h"
 
 #include "AssetAccess.h"
-#include "ClipRetargetLog.h"
 #include "OpenedRetarget.h"
+#include "SkeletonEdit.h"
 
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
-#include <AssetRuntime/AssetDiagnostic.h>
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
@@ -160,81 +158,19 @@ Result<void> FindRetargetSourcePose(EditorPackageSet& set, const OpenedRetarget&
     });
 }
 
-Result<void> CheckSkeletonWritable(EditorPackageSet& set, AssetId skeleton,
-                                   AssetDiagnostic* failure) noexcept {
-    const EditorPackageInfo* info = set.Find(skeleton);
-    if (info != nullptr && info->dirty) {
-        Log::Error(LogClipRetarget,
-                   "The target skeleton {} needs a new retarget pose but has unsaved edits",
-                   skeleton);
-        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::Busy, skeleton);
-    }
-
-    auto writable = set.CheckWritable(skeleton, failure);
-    if (!writable) {
-        Log::Error(LogClipRetarget,
-                   "The target skeleton {} needs a new retarget pose but cannot be saved: {}",
-                   skeleton, ErrorCodeName(writable.Error()));
-    }
-
-    return writable;
-}
-
 Result<void> SaveRetargetSourcePose(EditorPackageSet& set, const AssetDatabaseLock& lock,
                                     const OpenedRetarget& assets, const RetargetSourcePose& added,
                                     AssetDiagnostic* failure) noexcept {
-    const AssetId id = assets.targetSkeletonId;
-    if (auto writable = CheckSkeletonWritable(set, id, failure); !writable) {
-        return writable;
-    }
-
-    ObjectRegistry& registry = set.Registry();
-    bool isAdded = false;
-    auto step = EditAsset<Skeleton>(
-        set, assets.targetSkeleton, [&](Skeleton& skeleton) noexcept -> Result<void> {
-            NamedReferencePose pose(registry.ObjectAllocator());
-            pose.name = added.name;
-            if (auto copied = pose.pose.TryAppend(added.pose.View()); !copied) {
-                return copied;
-            }
-
-            if (auto pushed = skeleton.retargetSources.TryPushBack(Move(pose)); !pushed) {
-                return pushed;
-            }
-
-            isAdded = true;
-            return ValidateSkeleton(skeleton, *registry.Names(), registry.ObjectAllocator());
-        });
-    if (step) {
-        step = set.MarkDirty(id);
-    }
-
-    if (step) {
-        step = set.Save(id, lock, EditorSaveOptions{}, nullptr, failure);
-    }
-
-    if (step) {
-        return step;
-    }
-
-    Log::Error(LogClipRetarget, "Cannot add a retarget pose to the target skeleton {}: {}", id,
-               ErrorCodeName(step.Error()));
-    if (isAdded) {
-        auto undone =
-            EditAsset<Skeleton>(set, assets.targetSkeleton, [&](Skeleton& skeleton) noexcept {
-                return skeleton.retargetSources.TryRemoveAt(skeleton.retargetSources.Size() - 1, 1);
-            });
-        if (undone) {
-            undone = set.SetDirty(id, false);
-        }
-
-        if (!undone) {
-            Log::Error(LogClipRetarget, "Cannot restore the target skeleton {}: {}", id,
-                       ErrorCodeName(undone.Error()));
-        }
-    }
-
-    return step;
+    const auto add = [&](Skeleton& skeleton) noexcept {
+        NamedReferencePose pose(set.Registry().ObjectAllocator());
+        pose.name = added.name;
+        auto copied = pose.pose.TryAppend(added.pose.View());
+        return copied ? skeleton.retargetSources.TryPushBack(Move(pose)) : Move(copied);
+    };
+    const auto undo = [](Skeleton& skeleton) noexcept {
+        (void)skeleton.retargetSources.TryRemoveAt(skeleton.retargetSources.Size() - 1, 1);
+    };
+    return SaveSkeletonEdit(set, lock, assets, add, undo, failure);
 }
 
 } // namespace rocks::clip_retarget

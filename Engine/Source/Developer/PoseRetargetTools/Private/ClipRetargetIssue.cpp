@@ -32,6 +32,8 @@ const char* ClipRetargetIssueName(ClipRetargetIssue issue) noexcept {
         return "UnsavedEdits";
     case ClipRetargetIssue::NotWritable:
         return "NotWritable";
+    case ClipRetargetIssue::TargetOpen:
+        return "TargetOpen";
     case ClipRetargetIssue::BaseClipCycle:
         return "BaseClipCycle";
     case ClipRetargetIssue::DependencyFailed:

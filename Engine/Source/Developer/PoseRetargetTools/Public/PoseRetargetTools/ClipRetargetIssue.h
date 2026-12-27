@@ -20,6 +20,7 @@ enum class ClipRetargetIssue : uint8 {
     TargetSkeleton,
     UnsavedEdits,
     NotWritable,
+    TargetOpen,
     BaseClipCycle,
     DependencyFailed,
     RetargetFailed,

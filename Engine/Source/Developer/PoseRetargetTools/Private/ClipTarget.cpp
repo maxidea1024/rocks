@@ -4,6 +4,7 @@
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
+#include <Animation/Composition/AnimationComposition.h>
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -45,9 +46,16 @@ Result<void> CheckNewPath(AssetService& service, const LogicalPath& path,
     return Result<void>::Success();
 }
 
-Result<void> CheckOverwrite(EditorPackageSet& set, ObjectHandle skeleton,
+Result<void> CheckOverwrite(EditorPackageSet& set, ClipRetargetKind kind, ObjectHandle skeleton,
                             ClipTarget& out) noexcept {
-    auto uses = UsesSkeleton(set, out.existing, skeleton, &out.diagnostic);
+    // 컴포지션은 파일을 통째로 바꾸므로, 열려 있으면 메모리의 것이 옛 내용으로 남는다.
+    const EditorPackageInfo* const info = set.Find(out.existing);
+    if (kind == ClipRetargetKind::Composition && info != nullptr) {
+        out.issue = info->dirty ? ClipRetargetIssue::UnsavedEdits : ClipRetargetIssue::TargetOpen;
+        return Result<void>::Success();
+    }
+
+    auto uses = UsesSkeleton(set, out.existing, kind, skeleton, &out.diagnostic);
     if (uses && !uses.Value()) {
         out.issue = ClipRetargetIssue::TargetSkeleton;
         return Result<void>::Success();
@@ -73,23 +81,24 @@ Result<void> CheckOverwrite(EditorPackageSet& set, ObjectHandle skeleton,
 
 } // namespace
 
-Result<bool> UsesSkeleton(EditorPackageSet& set, AssetId id, ObjectHandle skeleton,
-                          AssetDiagnostic* failure) noexcept {
-    auto opened = OpenAsset(set, id, GeneratedType<AnimationClip>::Id(), failure);
+Result<bool> UsesSkeleton(EditorPackageSet& set, AssetId id, ClipRetargetKind kind,
+                          ObjectHandle skeleton, AssetDiagnostic* failure) noexcept {
+    auto opened = OpenAsset(set, id, RetargetAssetType(kind), failure);
     if (!opened) {
         return Result<bool>::Failure(opened.Error());
     }
 
     bool uses = false;
     auto read =
-        ReadAsset<AnimationClip>(set, opened.Value(), [&](const AnimationClip& clip) noexcept {
-            uses = clip.skeleton.Handle() == skeleton;
+        ReadAsset<AnimationAsset>(set, opened.Value(), [&](const AnimationAsset& asset) noexcept {
+            uses = asset.skeleton.Handle() == skeleton;
             return Result<void>::Success();
         });
     return read ? Result<bool>::Success(uses) : Result<bool>::Failure(read.Error());
 }
 
-Result<ClipTarget> CheckClipTarget(AssetService& service, const LogicalPath& path, bool overwrites,
+Result<ClipTarget> CheckClipTarget(AssetService& service, const LogicalPath& path,
+                                   ClipRetargetKind kind, bool overwrites,
                                    ObjectHandle skeleton) noexcept {
     ClipTarget out;
     auto step = Result<void>::Success();
@@ -102,14 +111,14 @@ Result<ClipTarget> CheckClipTarget(AssetService& service, const LogicalPath& pat
     } else {
         const AssetIndexEntry& entry = *found.Value();
         out.existing = entry.id;
-        if (entry.type != GeneratedType<AnimationClip>::Id()) {
+        if (entry.type != RetargetAssetType(kind)) {
             out.issue = ClipRetargetIssue::PathTaken;
         } else if (!overwrites) {
             out.issue = ClipRetargetIssue::AlreadyExists;
         } else if (entry.importRecord.present && !entry.importRecord.generated) {
             out.issue = ClipRetargetIssue::Imported;
         } else {
-            step = CheckOverwrite(service.Packages(), skeleton, out);
+            step = CheckOverwrite(service.Packages(), kind, skeleton, out);
         }
     }
 

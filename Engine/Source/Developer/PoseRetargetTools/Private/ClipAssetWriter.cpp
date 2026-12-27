@@ -69,7 +69,8 @@ Result<void> ClipAssetWriter::OpenTarget(ClipRetargetItem& item) noexcept {
     }
 
     wasOpen_ = item.overwrites && set.Find(item.target) != nullptr;
-    auto target = CheckClipTarget(*service_, path.Value(), item.overwrites, skeleton_);
+    auto target = CheckClipTarget(*service_, path.Value(), ClipRetargetKind::Clip, item.overwrites,
+                                  skeleton_);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
@@ -121,7 +122,8 @@ Result<void> ClipAssetWriter::OpenBase(ClipRetargetItem& item, AssetId base) noe
     }
 
     // 이미 있던 기준 클립은 계획한 뒤에 바뀌었을 수 있다.
-    auto uses = UsesSkeleton(service_->Packages(), base, skeleton_, &item.diagnostic);
+    auto uses = UsesSkeleton(service_->Packages(), base, ClipRetargetKind::Clip, skeleton_,
+                             &item.diagnostic);
     if (uses && !uses.Value()) {
         item.issue = ClipRetargetIssue::DependencyFailed;
         return Result<void>::Failure(ErrorCode::DependencyFailed);

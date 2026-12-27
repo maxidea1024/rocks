@@ -2,10 +2,13 @@
 
 #include "AssetAccess.h"
 #include "ClipRetargetLog.h"
+#include "CompositionAssetWriter.h"
 #include "OpenedPackages.h"
 #include "PlanRig.h"
 #include "RetargetSourcePose.h"
 
+#include <Animation/Skeleton.generated.h>
+#include <Animation/Skeleton.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetService.h>
 #include <Core/Diagnostics/Log.h>
@@ -66,7 +69,11 @@ Result<void> ClipRetargetRunner::RunOpened(AssetDiagnostic* failure) noexcept {
     ProgressScope progress(static_cast<double>(plan_->items.Size()));
     for (usize next = 0; step && next < plan_->items.Size();) {
         step = context_.cancel.CheckCancelled();
-        if (step) {
+        if (step && plan_->items[next].kind == ClipRetargetKind::Composition) {
+            progress.EnterStep(1.0);
+            step = RunComposition(next, failure);
+            ++next;
+        } else if (step) {
             step = RunGroup(next, groupSize, progress, failure);
         }
 
@@ -150,9 +157,9 @@ void ClipRetargetRunner::Fail(ClipRetargetItem& item, ClipRetargetIssue issue,
         item.diagnostic.error = error;
     }
 
-    Log::Error(LogClipRetarget, "{}: the clip is not made: {} ({}, {})", item.sourcePath.View(),
-               ClipRetargetIssueName(item.issue), ErrorCodeName(item.diagnostic.error),
-               AssetDiagnosticName(item.diagnostic.code));
+    Log::Error(LogClipRetarget, "{}: the new asset is not made: {} ({}, {})",
+               item.sourcePath.View(), ClipRetargetIssueName(item.issue),
+               ErrorCodeName(item.diagnostic.error), AssetDiagnosticName(item.diagnostic.code));
 }
 
 Result<void> ClipRetargetRunner::RunGroup(usize& next, usize groupSize, ProgressScope& progress,
@@ -166,6 +173,10 @@ Result<void> ClipRetargetRunner::RunGroup(usize& next, usize groupSize, Progress
     group_.Clear();
     for (; next < plan_->items.Size() && group_.Size() < groupSize; ++next) {
         const ClipRetargetItem& item = plan_->items[next];
+        if (item.kind != ClipRetargetKind::Clip) {
+            break;
+        }
+
         if (item.state != ClipRetargetState::Planned || item.issue != ClipRetargetIssue::None) {
             continue;
         }
@@ -321,6 +332,84 @@ Result<void> ClipRetargetRunner::WriteClip(LoadedClip& clip, AssetDiagnostic* fa
     return Result<void>::Success();
 }
 
+Result<void> ClipRetargetRunner::RunComposition(usize index, AssetDiagnostic* failure) noexcept {
+    ClipRetargetItem& item = plan_->items[index];
+    if (item.state != ClipRetargetState::Planned || item.issue != ClipRetargetIssue::None) {
+        return Result<void>::Success();
+    }
+
+    OpenedPackages opened(context_.service->Packages(), *allocator_);
+    if (auto begun = opened.Begin(); !begun) {
+        return begun;
+    }
+
+    CompositionAssetWriter writer(*context_.service, *context_.lock, assets_, *allocator_);
+    if (auto mapped = AddClipRemaps(item, writer); !mapped) {
+        Fail(item, ClipRetargetIssue::DependencyFailed, mapped.Error());
+        return Result<void>::Success();
+    }
+
+    if (auto read = writer.Open(item); !read) {
+        Fail(item, ClipRetargetIssue::WriteFailed, read.Error());
+        return Result<void>::Success();
+    }
+
+    // 자리를 쓸 수 있음을 본 뒤에야 뼈대를 바꾼다.
+    if (auto saved = writer.SaveSlots(failure); !saved) {
+        return saved;
+    }
+
+    DropSavedSlots();
+    if (auto stored = writer.Store(item); !stored) {
+        Fail(item, ClipRetargetIssue::WriteFailed, stored.Error());
+        return Result<void>::Success();
+    }
+
+    item.state = ClipRetargetState::Written;
+    (void)written_.TryPushBack(index);
+    if (auto checked = writer.Check(item); !checked) {
+        item.diagnostic.error = checked.Error();
+        Log::Warning(LogClipRetarget, "{}: cannot check the new composition: {}",
+                     item.targetPath.View(), ErrorCodeName(checked.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ClipRetargetRunner::AddClipRemaps(const ClipRetargetItem& item,
+                                               CompositionAssetWriter& writer) const noexcept {
+    for (const AssetId clip : item.clips) {
+        const usize* const row = rows_.Find(clip);
+        const bool isReady =
+            row != nullptr && (plan_->items[*row].state == ClipRetargetState::Written ||
+                               plan_->items[*row].state == ClipRetargetState::Reused);
+        if (!isReady) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        if (auto added = writer.AddRemap(clip, plan_->items[*row].target); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void ClipRetargetRunner::DropSavedSlots() noexcept {
+    // 뼈대를 저장했으므로 이름 조회만 남았다. 실패하면 목록을 그대로 둔다.
+    EditorPackageSet& set = context_.service->Packages();
+    (void)ReadAsset<Skeleton>(set, assets_.targetSkeleton, [&](const Skeleton& skeleton) noexcept {
+        for (usize index = plan_->newSlots.Size(); index != 0; --index) {
+            const Name slot = plan_->newSlots[index - 1].slot;
+            if (FindAnimationSlotGroup(skeleton, *set.Registry().Names(), slot)) {
+                (void)plan_->newSlots.TryRemoveAt(index - 1, 1);
+            }
+        }
+
+        return Result<void>::Success();
+    });
+}
+
 void ClipRetargetRunner::NoteWritten(const LoadedClip& clip) noexcept {
     ClipRetargetItem& item = plan_->items[clip.item];
     item.state = ClipRetargetState::Written;
@@ -356,15 +445,12 @@ void ClipRetargetRunner::CollectClosed() noexcept {
 }
 
 void ClipRetargetRunner::RemoveCreated() noexcept {
-    // 기준 클립이 앞에 있으므로 뒤에서부터 지우면 가리키는 것이 남지 않는다.
+    // 쓰는 클립이 앞에 있으므로 뒤에서부터 지우면 가리키는 것이 남지 않는다.
     const ProjectLayout& layout = context_.service->Packages().Layout();
     for (usize count = written_.Size(); count != 0; --count) {
         ClipRetargetItem& item = plan_->items[written_[count - 1]];
         if (item.overwrites || isKept_[written_[count - 1]]) {
-            if (const usize* const base = rows_.Find(item.baseClip); base != nullptr) {
-                isKept_[*base] = true;
-            }
-
+            KeepUsed(item);
             continue;
         }
 
@@ -375,13 +461,23 @@ void ClipRetargetRunner::RemoveCreated() noexcept {
         auto removed =
             context_.service->Delete(*context_.lock, item.targetPath.View(), isForced, result);
         if (!removed) {
-            Log::Error(LogClipRetarget, "{}: cannot remove the new clip: {}",
+            Log::Error(LogClipRetarget, "{}: cannot remove the new asset: {}",
                        item.targetPath.View(), ErrorCodeName(removed.Error()));
             continue;
         }
 
         item.state = ClipRetargetState::Removed;
         item.target = AssetId{};
+    }
+}
+
+void ClipRetargetRunner::KeepUsed(const ClipRetargetItem& item) noexcept {
+    if (const usize* const base = rows_.Find(item.baseClip); base != nullptr) {
+        isKept_[*base] = true;
+    }
+
+    for (const AssetId clip : item.clips) {
+        isKept_[*rows_.Find(clip)] = true;
     }
 }
 

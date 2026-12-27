@@ -23,6 +23,7 @@ struct OpenedRetarget {
     ObjectHandle targetMesh;
     ObjectHandle sourceSkeleton;
     ObjectHandle targetSkeleton;
+    AssetId sourceSkeletonId;
     AssetId targetSkeletonId;
 };
 

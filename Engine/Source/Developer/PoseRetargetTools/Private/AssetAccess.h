@@ -5,6 +5,7 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistry.h>
+#include <PoseRetargetTools/ClipRetargetKind.h>
 
 namespace rocks::clip_retarget {
 
@@ -12,6 +13,13 @@ namespace rocks::clip_retarget {
 // 것, 타입이 다름 TypeMismatch.
 Result<ObjectHandle> OpenAsset(EditorPackageSet& set, AssetId id, TypeId type,
                                AssetDiagnostic* failure) noexcept;
+
+// 앞의 것과 같지만 타입을 고르지 않고 type에 알려 준다.
+Result<ObjectHandle> OpenAnyAsset(EditorPackageSet& set, AssetId id, TypeId& type,
+                                  AssetDiagnostic* failure) noexcept;
+
+// kind의 대표 에셋의 타입이다.
+TypeId RetargetAssetType(ClipRetargetKind kind) noexcept;
 
 // 에셋을 빌려 body(const T&)를 부른다. body는 Result<void>를 돌려주고, 그 안에서 패키지를 열지
 // 않는다. 오류: 빌리는 오류, body의 것.

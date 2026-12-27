@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetDatabase/EditorCopyFields.h>
+#include <AssetDatabase/EditorDuplicateOptions.h>
 #include <AssetDatabase/EditorPackageCloseGuard.h>
 #include <AssetDatabase/EditorPackageUndoRetention.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -629,7 +630,7 @@ public:
     Result<void> Duplicate(AssetId source, const LogicalPath& target, AssetId newId,
                            const AssetDatabaseLock& lock, Array<EditorWarning>* warnings = nullptr,
                            AssetDiagnostic* failure = nullptr) noexcept {
-        return Duplicate(source, target, newId, {}, lock, warnings, failure);
+        return Duplicate(source, target, newId, EditorDuplicateOptions{}, lock, warnings, failure);
     }
 
     // 위 Duplicate에 참조 바꾸기 테이블 remap(7.1절 26 A2k — PackageWriteOptions::referenceRemap
@@ -651,7 +652,30 @@ public:
                            Span<const PackageAssetRemap> remap, const AssetDatabaseLock& lock,
                            Array<EditorWarning>* warnings = nullptr,
                            AssetDiagnostic* failure = nullptr,
-                           AssetDuplicateGroup* group = nullptr) noexcept;
+                           AssetDuplicateGroup* group = nullptr) noexcept {
+        EditorDuplicateOptions options;
+        options.remap = remap;
+        options.group = group;
+        return Duplicate(source, target, newId, options, lock, warnings, failure);
+    }
+
+    // 위 둘에 있는 파일을 교체하는 것(options.overwrites)과 임포트 기록을 버리는
+    // 것(options.dropsImportRecord)을 더한 것이다(7.1절 30 A2o). overwrites이면 newId와 대상의
+    // 점유를 거꾸로 본다: newId의 파일이 target에 하나 있어야 한다. AssetId가 그대로라 그것을
+    // 가리키던 에셋은 다음에 열 때 새 내용을 본다. 임포트한 파일인지는 부르는 쪽이 본다.
+    //
+    // overwrites의 오류(파일은 그대로다): newId가 원본과 같음 InvalidArgument, 열려 있음 Busy,
+    // 색인에 없음 NotFound, 색인에 둘 DuplicateAssetId / AlreadyExists, 다른 경로에 있음
+    // DuplicatePath / AlreadyExists, 읽기 전용 NewerVersion / Unsupported, 대표 에셋의 타입이
+    // 원본과 다름 TypeMismatch. 나머지는 같다.
+    //
+    //   EditorDuplicateOptions options;
+    //   options.overwrites = true;
+    //   (void)set.Duplicate(attack, target, existingCopy, options, lock, &warnings, &failure);
+    Result<void> Duplicate(AssetId source, const LogicalPath& target, AssetId newId,
+                           const EditorDuplicateOptions& options, const AssetDatabaseLock& lock,
+                           Array<EditorWarning>* warnings = nullptr,
+                           AssetDiagnostic* failure = nullptr) noexcept;
 
     // mount의 fileName(Content 상대 이름 — 색인 항목이 같은 id 둘 이상인 DuplicateAssetId 파일)
     // 패키지를 newId로 다시 쓴다(7.1절 17 A2e4b — asset-fix-duplicate-id). 그 파일을 이름으로
@@ -1096,6 +1120,10 @@ private:
     // 새 파일 대상(논리 경로의 NFC 이름 — 첫 저장·복제)을 plan에 정한다.
     Result<void> PlanNewTarget(const LogicalPath& path, AssetId id, SavePlan& plan,
                                AssetDiagnostic& diagnostic) noexcept;
+    // 복제가 교체할 파일(대상 경로에 있는 id의 것)을 plan에 정한다. 오류는 Duplicate의 overwrites의
+    // 것이다.
+    Result<void> PlanOverwrite(const EditorPackageInfo& source, const LogicalPath& path, AssetId id,
+                               SavePlan& plan, AssetDiagnostic& diagnostic) noexcept;
     // 대표 에셋 타입 hook의 Tags·Build 의존과 importOwner를 plan에 모은다(asset은 저장할 id — hook
     // 문맥에 준다). Tags에는 bundle 태그(A4e2b)와, importRecord(이번에 쓸 기록 byte — self =
     // asset)가 소유 기록이면 그 임포터 태그(A2f3a)도 더한다. 에셋 id 값 태그는 info.id를 asset으로,

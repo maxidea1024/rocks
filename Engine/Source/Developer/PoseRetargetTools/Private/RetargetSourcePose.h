@@ -44,13 +44,8 @@ Result<void> FindRetargetSourcePose(const Skeleton& skeleton, const SkeletalMesh
 Result<void> FindRetargetSourcePose(EditorPackageSet& set, const OpenedRetarget& assets,
                                     AssetId meshId, RetargetSourcePose& out) noexcept;
 
-// 대상 뼈대에 pose를 더하고 저장할 수 있는지 본다. 오류(Error 로그, failure 진단): 저장하지 않은
-// 편집이 있음 Busy, EditorPackageSet::CheckWritable의 것.
-Result<void> CheckSkeletonWritable(EditorPackageSet& set, AssetId skeleton,
-                                   AssetDiagnostic* failure) noexcept;
-
 // added를 대상 뼈대에 더하고 저장한다. 실패하면 뼈대는 앞의 상태다. 오류(Error 로그, failure 진단):
-// CheckSkeletonWritable의 것, ValidateSkeleton과 저장의 것, OutOfMemory.
+// SaveSkeletonEdit의 것, OutOfMemory.
 Result<void> SaveRetargetSourcePose(EditorPackageSet& set, const AssetDatabaseLock& lock,
                                     const OpenedRetarget& assets, const RetargetSourcePose& added,
                                     AssetDiagnostic* failure) noexcept;

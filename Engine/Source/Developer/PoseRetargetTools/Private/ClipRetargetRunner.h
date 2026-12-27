@@ -21,6 +21,7 @@ class ProgressScope;
 
 namespace rocks::clip_retarget {
 
+class CompositionAssetWriter;
 class OpenedPackages;
 
 // 계획을 실행한다(RunClipRetarget). 한 번만 쓴다.
@@ -36,7 +37,7 @@ private:
     Result<void> BuildRig(AssetDiagnostic* failure) noexcept;
     Result<void> IndexItems() noexcept;
 
-    // next부터 한 묶음을 읽고, 계산하고, 쓴다. next는 다음 묶음의 처음이 된다.
+    // next부터 클립 한 묶음을 읽고, 계산하고, 쓴다. next는 다음 묶음의 처음이 된다.
     Result<void> RunGroup(usize& next, usize groupSize, ProgressScope& progress,
                           AssetDiagnostic* failure) noexcept;
     Result<void> LoadItem(usize index) noexcept;
@@ -45,6 +46,14 @@ private:
     Result<void> WriteGroup(OpenedPackages& opened, AssetDiagnostic* failure) noexcept;
     // 뼈대를 저장하지 못하면 실행을 멈출 오류를 주고, 클립의 실패는 줄에 적는다.
     Result<void> WriteClip(LoadedClip& clip, AssetDiagnostic* failure) noexcept;
+    // 컴포지션 하나를 만든다. 뼈대를 저장하지 못하면 실행을 멈출 오류를 주고, 그 밖의 실패는 줄에
+    // 적는다.
+    Result<void> RunComposition(usize index, AssetDiagnostic* failure) noexcept;
+    // 새 클립의 id를 writer에 준다. 만들어지지 않은 클립이 있으면 DependencyFailed다.
+    Result<void> AddClipRemaps(const ClipRetargetItem& item,
+                               CompositionAssetWriter& writer) const noexcept;
+    // 대상 뼈대에 더한 슬롯을 계획에서 뺀다.
+    void DropSavedSlots() noexcept;
     // 만든 줄로 적고, 잃은 것이 있으면 알린다.
     void NoteWritten(const LoadedClip& clip) noexcept;
     // 클립을 충분히 다뤘으면 닫은 패키지의 메모리를 거둔다.
@@ -52,8 +61,10 @@ private:
     // 새 클립이 가리킬 pose가 대상 뼈대에 없으면 더한다. 처음 한 번만 한다.
     Result<void> PrepareSkeleton(AssetDiagnostic* failure) noexcept;
 
-    // 이번에 새로 만든 에셋을 뒤에서부터 지운다. 덮어쓴 클립이 쓰는 기준 클립은 남긴다.
+    // 이번에 새로 만든 에셋을 뒤에서부터 지운다. 덮어쓴 에셋이 쓰는 클립은 남긴다.
     void RemoveCreated() noexcept;
+    // item이 쓰는 줄을 RemoveCreated가 남기게 한다.
+    void KeepUsed(const ClipRetargetItem& item) noexcept;
 
     // item의 기준 클립이 아직 만들어지지 않았거나 만들 수 없는지다. isLoaded이면 같은 묶음에서
     // 곧 쓸 것은 기다린다.

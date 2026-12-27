@@ -76,16 +76,17 @@ UE와 다른 점 둘이 있다.
 | 까닭(`ClipRetargetIssue`) | 뜻 |
 |---|---|
 | `NotFound`, `Unreadable` | 에셋이 없거나 열 수 없다 |
-| `UnsupportedType` | 클립이 아니다. 컴포지션은 RTG6c부터 받는다 |
+| `UnsupportedType` | 클립이나 컴포지션이 아니다 |
 | `OtherSkeleton` | 원본 메시의 뼈대를 쓰지 않는다 |
 | `InvalidPath` | 새 이름이 경로 규칙에 어긋난다 |
 | `IsSource` | 새 경로가 옮길 원본 가운데 하나다 |
 | `SameTarget` | 새 경로가 같은 줄이 또 있다. 같은 줄을 모두 만들지 않는다 |
 | `PathTaken` | 다른 타입의 에셋, 저장하지 않은 새 에셋, 옛 경로의 별칭이 그 자리에 있다. 색인에 없는 파일은 저장할 때 안다 |
-| `AlreadyExists` | 클립이 이미 있고 `overwrites`가 아니다 |
+| `AlreadyExists` | 같은 타입의 에셋이 이미 있고 `overwrites`가 아니다 |
 | `Imported` | 덮어쓸 클립이 임포트한 것이다 |
 | `TargetSkeleton` | 덮어쓸 클립이 대상 메시의 뼈대를 쓰지 않는다. 바꾸면 그 클립을 쓰던 컴포지션과 그래프가 깨진다 |
 | `UnsavedEdits`, `NotWritable` | 덮어쓸 클립에 저장하지 않은 편집이 있거나, 쓸 수 없다. 편집기에서 새 경로가 엔진 폴더일 때도 `NotWritable`이다 |
+| `TargetOpen` | 덮어쓸 컴포지션이 열려 있다(6.4절) |
 | `BaseClipCycle` | 기준 클립이 서로를 가리킨다 |
 | `DependencyFailed` | 필요한 에셋을 만들 수 없다. 기준 클립이 있어야 하는데 비었거나 없어진 가산 클립도 여기다 |
 | `RetargetFailed`, `WriteFailed` | 실행하면서 계산이나 쓰기가 실패했다. 오류 코드와 진단이 줄에 있다 |
@@ -160,22 +161,104 @@ UE는 클립이 메시를 가리키고 그 pose를 클립에 굽는다. Rocks의
 
 ## 6.4 컴포지션(RTG6c)
 
-`EditorPackageSet::Duplicate`로 복제하면서 뼈대와 클립의 AssetId를 새 것으로 바꾼다. 필드를 하나씩 옮기지 않으므로 컴포지션에 무엇이 늘어도 빠지지 않는다.
+`EditorPackageSet::Duplicate`로 원본을 복제하면서 뼈대와 클립의 AssetId를 새 것으로 바꾼다. 필드를 하나씩 옮기지 않으므로 컴포지션에 무엇이 늘어도 빠지지 않는다. 섹션, 이벤트, 자체 커브, 블렌드 설정은 원본 그대로다. 자체 커브의 이름은 바꾸지 않는다(RTD36).
 
-- 원본의 슬롯이 대상 뼈대에 없으면 원본 뼈대의 그룹 이름으로 더한다. UE도 컴포지션을 만들 때 슬롯을 뼈대에 적는다. 같은 슬롯이 다른 그룹에 있으면 그대로 두고 쓴다.
-- 고쳐 쓸 때는 옛 파일을 임시 폴더로 옮기고 같은 AssetId로 복제한다. 복제가 실패하면 되돌린다. 다른 에셋이 그 컴포지션을 열어 두고 있으면 만들지 않는다.
-- 만든 뒤 `ValidateAnimationComposition`으로 보고, 어긴 것은 결과에 적는다(예: 대상 뼈대에 없는 블렌드 프로필).
+### 계획
 
-그래프는 AnimationComposition 세션의 그래프 에셋이 들어온 뒤에 더한다. 복제하면서 바꾸는 길은 같다.
+- 컴포지션도 줄 하나다. `ClipRetargetItem::kind`가 `Composition`이고, 쓰는 클립은 `clips`에 있다. 클립의 줄은 모두 컴포지션보다 앞에 온다.
+- 클립은 기준 클립처럼 따라온다(`isAdded`). 새 경로에 대상 뼈대의 클립이 이미 있으면 그것을 쓴다(`Reused`, RTD33). 기준 클립도 이어서 따라온다.
+- 클립 칸이 비었거나, 클립 가운데 하나라도 만들 수 없으면 컴포지션은 `DependencyFailed`다. 클립의 줄에 까닭이 있다. 클립이 하나도 없는 컴포지션은 만든다.
+- 덮어쓰는 조건은 클립과 같다: 대상 뼈대를 쓰고, 임포트한 것이 아니고, 저장하지 않은 편집이 없고, 쓸 수 있다. 하나가 더 있다. 열려 있는 컴포지션은 덮어쓰지 않는다(`TargetOpen`). 파일을 통째로 바꾸므로 메모리에 있는 것이 옛 내용으로 남기 때문이다. 창(RTG8)은 실행하기 전에 그 문서를 닫는다.
+- 원본의 슬롯이 대상 뼈대에 없으면 더해야 한다. 그 뼈대를 저장할 수 없으면 계획이 실패한다. 비율 pose를 더할 때와 같다. 더할 슬롯은 계획의 `newSlots`에 있다.
+
+### 실행
+
+클립을 모두 쓴 뒤에 컴포지션을 하나씩 만든다. 계산이 없으므로 묶지 않는다.
+
+1. 새 경로를 다시 본다. 이때 연 것은 닫는다.
+2. 원본을 열고, 뼈대와 클립 목록이 계획할 때와 같은지 본다. 다르면 `DependencyFailed`나 `OtherSkeleton`이다.
+3. 대상 뼈대에 없는 슬롯을 더하고 저장한다. 그룹 이름은 원본 뼈대의 것이다. UE도 컴포지션을 만들 때 슬롯을 뼈대에 적는다. 같은 슬롯이 다른 그룹에 있으면 그대로 두고 쓴다. 원본 뼈대에도 없는 슬롯은 더하지 않는다.
+4. 바꿀 id의 표(원본 뼈대에서 대상 뼈대, 원본 클립에서 새 클립)로 복제한다. 두 메시의 뼈대가 같으면 뼈대의 줄은 넣지 않는다.
+5. 새 컴포지션을 열어 `CollectAnimationCompositionIssues`로 보고, 어긴 것을 줄의 `compositionIssues`에 적고 경고한다. 컴포지션은 남긴다. 예: 대상 뼈대에 없는 블렌드 프로필, 한 컴포지션의 슬롯이 대상에서 다른 그룹에 있음, 그대로 쓴 클립이 원본보다 짧음.
+
+덮어쓸 때는 `Duplicate`가 같은 id의 파일을 교체한다(`EditorDuplicateOptions::overwrites`, [AssetSystem 7.1절 30](../AssetSystem/07.30-DuplicateOptions.ko.md)). 임시 파일에 쓰고 다시 읽어 본 뒤에 바꾸므로, 어디서 실패해도 앞의 파일이 그대로 있다.
+
+원본의 임포트 기록은 옮기지 않는다(`dropsImportRecord`). 옮기면 새 컴포지션을 다시 임포트할 수 있게 되고, 그러면 원본 뼈대의 것으로 돌아간다. 클립도 기록을 갖지 않는다.
+
+실행이 취소되거나 멈추면 새로 만든 컴포지션을 지운다. 덮어쓴 컴포지션이 가리키는 새 클립과 그 기준 클립은 남긴다.
+
+그래프는 AnimationGraph의 리타깃 노드가 들어온 뒤에 더한다. 복제하면서 바꾸는 길은 같다.
 
 ## 6.5 commandlet(RTG6d)
 
+편집기 없이 클립을 만든다. 빌드 스크립트가 원본이 바뀔 때마다 다시 만들게 할 수 있다. 모듈은 `Developer/PoseRetargetCommandlets`이고, 계획과 실행은 6.3절의 함수 그대로다. UE에는 이 일을 하는 명령이 없다.
+
 ```
 clip-retarget --retarget=/Game/Anim/RTG_HumanToDwarf --source-mesh=/Game/Human/Body --target-mesh=/Game/Dwarf/Body
-              --folder=/Game/Dwarf/Anims --suffix=_Dwarf /Game/Human/Walk /Game/Human/Attack
+              --folder=/Game/Dwarf/Anims --suffix=_Dwarf /Game/Human/Walk /Game/Human/Attacks/
 ```
 
-에셋 대신 폴더를 주면 그 아래의 클립과 컴포지션을 모두 넣는다. 원본 메시와 뼈대가 다른 것은 건너뛰고 적는다. `--overwrite`, `--check`, `--profile=이름`(여러 번), `--keep-all-bones`가 있다. 코드는 셋이다: 0 모두 만들었음, 1 만들지 못한 것이 있음, 2 인자가 틀림.
+| 인자 | 뜻 |
+|---|---|
+| `--retarget=`, `--source-mesh=`, `--target-mesh=` | 6.1절의 에셋 셋. 경로나 AssetId. 꼭 있어야 한다 |
+| `<에셋 또는 폴더>` | 옮길 것. 하나 이상 |
+| `--folder=`, `--prefix=`, `--suffix=`, `--replace-from=`, `--replace-to=` | 6.1절의 새 경로. `--replace-to`를 빼면 찾은 글자를 지운다. `--replace-from` 없이 쓰면 인자가 틀린 것이다 |
+| `--profile=이름` | 기본으로 켜진 것 대신 켤 프로필. 여러 번 쓸 수 있고 뒤의 것이 앞의 것을 덮는다. `--profile=none`이면 아무것도 켜지 않는다 |
+| `--game-value=이름=값` | 모든 프레임에 줄 게임 값. 여러 번 쓸 수 있다. 값의 모양은 에셋이 정한 종류를 따른다: 숫자 `0.5`, 참거짓 `true`·`false`·`on`·`off`, 벡터 `x,y,z`, 회전 `pitch,yaw,roll`(도) |
+| `--keep-all-bones` | 움직이지 않은 본도 적는다 |
+| `--overwrite` | 같은 경로에 있는 에셋을 고쳐 쓴다 |
+| `--check` | 계획만 찍는다. 쓰지 않으므로 쓰기 잠금도 잡지 않는다 |
+| `--project=`, `--wait=` | 다른 에셋 명령과 같다 |
+
+에셋에 없는 프로필이나 게임 값의 이름, 종류에 맞지 않는 값은 오류다(RTD38). 게임에서는 경고하고 건너뛰지만, 여기서는 오타 하나로 잘못된 클립 수백 개가 쓰인다.
+
+### 폴더
+
+- 인자가 에셋의 경로면 그 에셋이다. 아니면 폴더로 보고, 그 아래의 클립과 컴포지션을 경로의 차례로 모두 넣는다. 이름이 같은 에셋과 폴더가 있으면 `/`로 끝내 폴더를 가리킨다.
+- 폴더에서 온 에셋이 원본 메시의 뼈대를 쓰지 않으면 건너뛴다(RTD37). 한 폴더에 여러 몸의 클립이 있는 것은 잘못이 아니다. 이름을 적은 에셋이 그러면 실패다. 같은 에셋이 둘 다로 들어오면 이름을 적은 것으로 본다.
+- 에셋도 폴더도 아니거나, 폴더에 클립과 컴포지션이 없으면 오류다.
+- 두 메시가 같은 뼈대를 쓰면, 앞서 만든 클립도 원본 메시의 뼈대를 쓴다. 새 에셋을 원본 폴더 안에 두면 다음에 그 폴더를 줄 때 함께 들어온다. 이때는 새 에셋을 다른 폴더에 둔다.
+
+### 출력
+
+표준 출력에 줄마다 에셋 하나를 쓰고 끝에 수를 적는다. 실행하면 모두 끝난 뒤에 쓴다.
+
+```
+/Game/Human/Walk -> /Game/Dwarf/Anims/Walk_Dwarf: written
+/Game/Human/Run -> /Game/Dwarf/Anims/Run_Dwarf: AlreadyExists: an asset is already there; --overwrite replaces it
+/Game/Human/Attacks/OgreSlam: skipped: it uses another skeleton
+target skeleton: got the pose Body
+1 written, 0 used as they are, 1 skipped, 1 failed
+```
+
+| 끝난 상태 | 글 |
+|---|---|
+| `Written` | `written`, 덮어썼으면 `overwritten` |
+| `Reused` | `used as it is` |
+| `Planned`(`--check`) | `will be written`, `will be overwritten` |
+| `Planned`(실행이 도중에 멈춤) | `not made` |
+| `Removed` | `removed` |
+| 까닭이 있음 | 까닭의 이름과 설명. 오류 코드와 진단이 있으면 뒤에 붙인다 |
+
+대상 뼈대에 더한 pose와 슬롯도 한 줄씩 쓴다. 만들려던 것이 아닌 에셋이 바뀌기 때문이다. `--check`에서는 `will get`이다.
+
+이 메시 짝에서 쓰지 못하는 사슬과 step, 클립마다의 경고는 도구가 로그로 알린다(6.3절). 명령의 로그는 표준 오류로 나간다. 명령은 그것을 되풀이하지 않는다.
+
+종료 코드는 셋이다.
+
+| 코드 | 뜻 |
+|---|---|
+| 0 | 건너뛴 것 말고는 모두 만들었거나 이미 있다. `--check`에서는 모두 만들 수 있다 |
+| 1 | 하나라도 만들지 못했거나, 만든 컴포지션을 재생할 수 없거나, 모두 건너뛰어 만든 것이 없다. 계획이나 실행이 통째로 실패한 것도 여기다 |
+| 2 | 인자가 틀렸다 |
+
+모두 건너뛴 것을 실패로 보는 까닭은 원본 메시를 잘못 골랐을 때 그렇게 되기 때문이다.
+
+Ctrl-C는 프로세스를 그 자리에서 끝낸다. 파일은 임시 파일에 쓰고 바꾸므로 반쯤 쓰인 것은 없다. 그때까지 만든 클립은 남는다. 다시 만들려면 `--overwrite`를 준다.
+
+### 에셋 타입 모듈
+
+`PoseRetarget`을 에셋 타입 모듈(`AssetTypeModules`)에 더한다(RTD39). `IkRig`는 그 의존이라 함께 올라온다. 없으면 이 명령뿐 아니라 `asset-new`, `asset-cook`, 편집기가 리타깃 에셋과 rig를 모르는 타입으로 거절한다.
 
 ## 6.6 시험
 
@@ -187,4 +270,6 @@ clip-retarget --retarget=/Game/Anim/RTG_HumanToDwarf --source-mesh=/Game/Human/B
 - 필드마다 원본과 같은지(리플렉션), 커브의 이름 바꾸기와 겹침, 기준 클립이 새 클립을 가리키는지.
 - 덮어쓰기: 열려 있던 클립의 참조가 실행 뒤에도 살아 있고, 쓰기가 실패하면 값과 참조가 앞의 것이다.
 - 계획: 겹친 경로, 있는 경로, 다른 타입, 자기 자신, 순환하는 기준 클립.
+- 컴포지션: 뼈대와 클립 말고는 원본과 같은 값(리플렉션), 같은 클립을 여럿이 쓸 때, 없는 슬롯과 다른 그룹의 슬롯, 임포트한 원본, 이미 옮긴 클립, 만들 수 없는 클립, 열려 있는 대상, 덮어쓰기와 id.
+- commandlet: 인자의 규칙, 폴더와 이름을 적은 에셋, 다른 뼈대, 없는 프로필과 게임 값, `--check`가 아무것도 쓰지 않는 것, 출력과 종료 코드.
 - 할당과 파일 쓰기가 자리마다 실패해도 새 파일이 남지 않고, 고쳐 쓰던 에셋은 앞의 것이거나 새것이다. 취소도 같다.

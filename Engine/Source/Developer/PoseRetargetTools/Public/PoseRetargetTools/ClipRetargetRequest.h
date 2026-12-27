@@ -32,7 +32,7 @@ struct ClipRetargetRequest {
     StringView prefix{};
     StringView suffix{};
 
-    // 같은 경로에 있는 클립을 고쳐 쓴다. AssetId는 그대로다.
+    // 같은 경로에 있는 에셋을 고쳐 쓴다. AssetId는 그대로다. 열려 있는 컴포지션은 고치지 않는다.
     bool overwrites = false;
     // 기준 pose에서 움직이지 않은 본의 트랙은 만들지 않는다.
     bool keepsOnlyMovedBones = true;
