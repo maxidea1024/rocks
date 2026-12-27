@@ -25,6 +25,7 @@
 #include <NetGame/NetInstanceSubsystem.h>
 #include <NetGame/NetPlayer.generated.h>
 #include <NetGame/NetPlayer.h>
+#include <NetReplication/NetReplicationMessages.h>
 #include <NetSession/NetServerBrowser.h>
 #include <NetSession/NetSessionClient.h>
 #include <NetSession/NetSessionServer.h>
@@ -272,7 +273,14 @@ struct PeerServer final : public NetSessionServerHandler {
 
     NetFrameOutcome OnMessage(NetSessionPlayer& player,
                               Span<const uint8> message) noexcept override {
-        return state != nullptr ? state->OnMessage(player, message) : NetFrameOutcome::Rejected;
+        if (state == nullptr) {
+            // 접속하는 것이 엔진이면 World에 들어온 뒤 레벨을 알린다.
+            return !message.IsEmpty() && message[0] == NetLevelReportMessageKind
+                       ? NetFrameOutcome::Accepted
+                       : NetFrameOutcome::Rejected;
+        }
+
+        return state->OnMessage(player, message);
     }
 
     void OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept override {

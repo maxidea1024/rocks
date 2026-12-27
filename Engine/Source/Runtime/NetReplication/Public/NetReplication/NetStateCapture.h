@@ -141,6 +141,17 @@ public:
         });
     }
 
+    // 가리킬 수 없어 null이 된 필드마다 묻는다. canName(ObjectHandle target)이 참이면 그 필드를
+    // 다시 읽게 표시한다. 안에서 이것을 바꾸지 않는다.
+    template <class CanName>
+    void MarkMissing(CanName&& canName) noexcept {
+        uses_.VisitMissing([&](const NetReferenceUser& user, uint64 target) noexcept {
+            if (canName(TargetOf(target))) {
+                MarkUser(user);
+            }
+        });
+    }
+
     // 빼지 않았는데 상태를 잃은 객체의 수다: 회수되었거나, 처음 상태를 담기 전에 파괴
     // 요청됐거나, 타입을 다시 읽지 못했거나, CaptureNow가 메모리가 없어 처음 상태를 다 담지 못했다.
     // 늘기만 한다. 커졌으면 등록한 쪽이 Find로 없어진 것을 찾아 정리한다.
@@ -149,6 +160,9 @@ public:
     }
 
 private:
+    // NetReferenceTarget::KeyOf와 짝이다.
+    ROCKS_NETREPLICATION_API ObjectHandle TargetOf(uint64 target) const noexcept;
+    ROCKS_NETREPLICATION_API void MarkUser(const NetReferenceUser& user) noexcept;
     void OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept override;
     void OnNetObjectReclaimed(ObjectHandle object) noexcept override;
     void OnNetTypeReplaced(ObjectHandle object) noexcept override;

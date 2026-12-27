@@ -12,6 +12,8 @@ namespace {
 // 받는 쪽의 표를 한 번에 늘리는 단위다.
 constexpr usize TokenGrowth = 256;
 
+constexpr uint32 LayoutBits = sizeof(NetToken::layout) * NetBitsPerByte;
+
 Result<NetToken> ReadNameContent(NetBitReader& reader, NamePool* names,
                                  NetReceivedTokens& tokens) noexcept {
     using Read = Result<NetToken>;
@@ -60,7 +62,23 @@ Result<NetToken> ReadContent(NetBitReader& reader, NetTokenKind kind, NamePool* 
         reader.MarkFailed();
     }
 
-    return Result<NetToken>::Success(NetToken::Of(kind, id));
+    if (kind == NetTokenKind::Prefab) {
+        const auto layout = static_cast<uint32>(reader.ReadBits(LayoutBits));
+        return Result<NetToken>::Success(NetToken{.kind = kind, .id = id, .layout = layout});
+    }
+
+    if (kind != NetTokenKind::Placed) {
+        return Result<NetToken>::Success(NetToken::Of(kind, id));
+    }
+
+    const uint64 index = reader.ReadVarUInt();
+    const auto layout = static_cast<uint32>(reader.ReadBits(LayoutBits));
+    if (index > NetPlacedName::MaxIndex) {
+        reader.MarkFailed();
+    }
+
+    return Result<NetToken>::Success(NetToken::Of(
+        NetPlacedName{.entity = id, .index = static_cast<uint32>(index), .layout = layout}));
 }
 
 } // namespace
@@ -133,6 +151,13 @@ void WriteTokenContent(NetBitWriter& writer, const NetToken& token, StringView t
 
     writer.WriteBits(token.id.high, NetMaxFieldBits);
     writer.WriteBits(token.id.low, NetMaxFieldBits);
+    if (token.kind == NetTokenKind::Placed) {
+        writer.WriteVarUInt(token.placedIndex);
+    }
+
+    if (token.kind == NetTokenKind::Placed || token.kind == NetTokenKind::Prefab) {
+        writer.WriteBits(token.layout, LayoutBits);
+    }
 }
 
 Result<NetToken> ReadToken(NetBitReader& reader, NetTokenKind kind, NamePool* names,

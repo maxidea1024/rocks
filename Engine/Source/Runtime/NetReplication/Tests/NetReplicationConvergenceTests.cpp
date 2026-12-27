@@ -20,6 +20,13 @@ constexpr usize MaxExtras = 3;
 constexpr usize NameCount = 40;
 constexpr int32 NamedKeys = 12;
 constexpr usize MaxPins = 3;
+constexpr uint32 PrefabCount = 3;
+constexpr uint32 RemovedRoots[] = {1, 4};
+constexpr uint32 RemovedParts[] = {2, 9, 700};
+
+Guid PrefabAt(uint32 number) noexcept {
+    return Guid{0x5052, uint64{number} + 1};
+}
 
 struct Entry {
     RootRef<ReplicatedModel> model;
@@ -64,6 +71,8 @@ struct Stopped {
     bool allied[ConnectionCount]{};
     // 범위 밖에서 멈춰 있어 마지막 값이 가지 않는다.
     bool stale[ConnectionCount]{};
+    // 받는 쪽이 받았지만 아직 만들지 못했다.
+    bool unmade[ConnectionCount]{};
 };
 
 struct FlyingMessage {
@@ -166,6 +175,7 @@ public:
             link->messages.room.now = NetMaxReliableMessageBytes;
             link->client.host.spawnError = ErrorCode::None;
             link->client.host.subobjectError = ErrorCode::None;
+            link->client.host.loadingPrefab = Guid{};
             for (HeldPin& held : link->pins) {
                 held.pin.Reset();
             }
@@ -204,6 +214,7 @@ public:
                       "different values") &&
                 Holds(IsDumpReceived(server_, link->client, link->connection), "different dumps") &&
                 Holds(HaveReferencesConverged(*link), "different references") &&
+                Holds(HaveOriginsConverged(*link), "different origins or initial values") &&
                 Holds(IsHealthy(*link), "unexpected statistics");
             seen_.large += server_.stats.Total(StatReplLargeRecords);
             seen_.detached += link->client.host.detached;
@@ -221,6 +232,26 @@ public:
 
         stopped_.Clear();
         return settled;
+    }
+
+    // 출처가 같고, 처음에만 가는 필드도 마지막으로 부탁한 때의 값이다.
+    bool HaveOriginsConverged(Link& link) noexcept {
+        for (const Entry& entry : entries_) {
+            if (entry.id.IsNull() || server_.replication.RecordState(link.connection, entry.id) !=
+                                         NetRecordState::Present) {
+                continue;
+            }
+
+            const auto* copy = link.client.Get<ReplicatedModel>(entry.id);
+            if (!(link.client.replication.OriginOf(entry.id) ==
+                  server_.replication.OriginOf(entry.id)) ||
+                (!entry.model.Handle().IsNull() &&
+                 (copy == nullptr || copy->team != server_.Get(entry.model).team))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // 가리키는 객체가 이쪽에 있으면 그것이고, 없으면 null이다.
@@ -332,6 +363,9 @@ public:
         uint32 doomed = 0; // 파괴를 요청하고 등록은 나중에 풀었다
         double retries = 0.0;
         double ignored = 0.0; // 놓기를 기다리는 자리에 온 파괴
+        double waits = 0.0;   // 에셋을 기다린 객체와 단계의 수
+        uint32 dropped = 0;   // 만들지 못한 채 번호가 다시 쓰였다
+        uint32 resends = 0;
     };
 
     // 넣으려던 일이 실제로 있었는지 본다.
@@ -371,6 +405,7 @@ private:
 
     // 놓은 객체는 끝낼 때의 값으로 남는다. 다 쓰지 못하고 놓은 것은 그렇지 않다.
     void OnDetached(Link& link, NetObjectId id) noexcept {
+        NoteDrops(link);
         seen_.lateDetaches += link.applying ? 1 : 0;
         const double unfinished = link.client.stats.Total(StatReplDetachedUnfinished);
         const bool finished = unfinished == link.unfinished;
@@ -405,6 +440,23 @@ private:
         healthy_ = false; // 끝내지 않은 객체다
     }
 
+    // 만들지 못한 채 번호가 다시 쓰이면 버린다. host에는 알리지 않으므로 여기서 찾는다.
+    void NoteDrops(Link& link) noexcept {
+        for (const UniquePtr<Stopped>& stopped : stopped_) {
+            const NetObjectId id = stopped->last.Id();
+            bool& unmade = stopped->unmade[link.index];
+            if (link.client.replication.IdAt(id.Index()) == id) {
+                unmade = link.client.replication.Find(id).IsNull();
+            } else if (unmade) {
+                unmade = false;
+                stopped->mayDetach[link.index] = false;
+                stopped->mustDetach[link.index] = false;
+                link.unfinished += 1.0;
+                ++seen_.dropped;
+            }
+        }
+    }
+
     // 복제를 끝낸 객체는 없애지 않고 놓는다.
     void OnDestroyed(Link& link, NetObjectId id) noexcept {
         if (link.client.host.lastReason != NetDestroyReason::Destroyed) {
@@ -436,6 +488,9 @@ private:
             stopped.allied[index] =
                 !entry.scope.allies.IsNull() &&
                 server_.replication.Groups().IsMember(entry.scope.allies, connection);
+            const NetClientReplication& client = links_[index]->client.replication;
+            stopped.unmade[index] =
+                client.IdAt(entry.id.Index()) == entry.id && client.Find(entry.id).IsNull();
         }
 
         CHECK(stopped_.TryPushBack(Move(made.Value())));
@@ -460,6 +515,7 @@ private:
     // 같은 연결에서 복제를 처음부터 다시 시작한다. 날아가던 것의 결말은 그래도 온다.
     void Restart(Link& link) noexcept {
         ++seen_.restarts;
+        NoteDrops(link);
         healthy_ = healthy_ && IsHealthy(link);
         seen_.retries += link.client.stats.Total(StatReplApplyRetry);
         seen_.ignored += link.client.stats.Total(StatReplDestroyIgnored);
@@ -477,6 +533,7 @@ private:
         for (const UniquePtr<Stopped>& stopped : stopped_) {
             stopped->mayDetach[link.index] = false;
             stopped->mustDetach[link.index] = false;
+            stopped->unmade[link.index] = false;
         }
 
         for (Flying& flying : link.flying) {
@@ -501,6 +558,29 @@ private:
     NetGroupId AnyGroup() noexcept {
         const uint32 pick = random_.NextUInt32Below(GroupCount * 2);
         return pick < GroupCount ? groups_[pick] : NetGroupId{};
+    }
+
+    // 반은 출처가 없다.
+    NetObjectOrigin AnyOrigin() noexcept {
+        const uint32 pick = random_.NextUInt32Below(PrefabCount * 2);
+        if (pick >= PrefabCount) {
+            return NetObjectOrigin{};
+        }
+
+        NetObjectOrigin origin{.prefab = PrefabAt(pick), .layout = pick * 77};
+        const uint32 shape = random_.NextUInt32Below(8);
+        origin.root = shape;
+        if ((shape & 1) != 0) {
+            origin.removed = RemovedParts;
+        }
+
+        if ((shape & 2) != 0) {
+            origin.instance = Guid{0x494e, uint64{++instances_}};
+            origin.removedRoots =
+                shape == 6 ? Span<const uint32>(RemovedRoots) : Span<const uint32>();
+        }
+
+        return origin;
     }
 
     uint32 AnyConnection() noexcept {
@@ -549,6 +629,7 @@ private:
             desc.subobjects = subobjects;
         }
 
+        desc.origin = AnyOrigin();
         auto id = server_.replication.Register(desc, server_.context);
         if (id) {
             entry.id = id.Value();
@@ -644,6 +725,21 @@ private:
             return;
         case 6:
             server_.replication.Resend(AnyConnection(), entry.id);
+            return;
+        case 7:
+            // 처음에만 가는 필드를 바꾸고, 가게 하는 것은 앞이거나 뒤다.
+            if (!entry.model.Handle().IsNull()) {
+                const bool before = value % 2 == 0;
+                const ObjectHandle model = entry.model.Handle();
+                CHECK((!before || server_.replication.ResendInitialFields(model)));
+                server_.Get(entry.model).team = value;
+                server_.Mark(model, "team");
+                CHECK((before || server_.replication.ResendInitialFields(model)));
+                ++seen_.resends;
+            } else {
+                CHECK(server_.replication.ResendInitialFields(entry.Root()));
+            }
+
             return;
         default:
             break;
@@ -1017,6 +1113,8 @@ private:
         link.applying = false;
         Receive(link);
         ReceiveMessages(link);
+        NoteDrops(link);
+        seen_.waits += link.client.stats.Value(StatReplAssetWaiting);
         failingObjects_.DisableFailure();
     }
 
@@ -1038,6 +1136,12 @@ private:
 
         link.client.host.spawnError = AnyShortage();
         link.client.host.subobjectError = AnyShortage();
+        // 에셋을 읽는 것은 여러 단계가 걸린다.
+        if (random_.NextUInt32Below(10) == 0) {
+            const uint32 pick = random_.NextUInt32Below(PrefabCount * 2);
+            link.client.host.loadingPrefab = pick < PrefabCount ? PrefabAt(pick) : Guid{};
+        }
+
         for (HeldPin& held : link.pins) {
             if (held.until > now_) {
                 continue;
@@ -1209,6 +1313,7 @@ private:
     Entry entries_[MaxObjects];
     uint32 now_ = 0;
     uint32 toggles_ = 0;
+    uint32 instances_ = 0;
     // 다시 시작한 연결도 그때까지 어긋난 적이 없다.
     bool healthy_ = true;
 };
@@ -1251,8 +1356,12 @@ TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
         total.retries += seen.retries;
         total.ignored += seen.ignored;
         total.doomed += seen.doomed;
+        total.waits += seen.waits;
+        total.dropped += seen.dropped;
+        total.resends += seen.resends;
     }
 
+    CHECK((total.waits > 1'000.0 && total.dropped > 20 && total.resends > 500));
     CHECK((total.large > 100.0 && total.detached > 100));
     CHECK((total.roles > 100 && total.subobjects > 100 && total.emptyParts > 100));
     CHECK((total.resolved > 300 && total.missing > 300));

@@ -114,6 +114,10 @@ Result<void> WorldStreamingSubsystem::Initialize(World& world) noexcept {
     }
 
     if (added) {
+        added = world.AddLevelReloader(&OnReload, this);
+    }
+
+    if (added) {
         added = AddDumpCommand(world);
     }
 
@@ -129,6 +133,7 @@ Result<void> WorldStreamingSubsystem::Initialize(World& world) noexcept {
 void WorldStreamingSubsystem::Detach(World& world) noexcept {
     RemoveDumpCommand(world);
     // 달지 못한 것을 떼면 NotFound이고 아무 일도 없다.
+    (void)world.RemoveLevelReloader(&OnReload, this);
     (void)world.RemoveRegenerationPrepareListener(&OnRegenerationPrepare, this);
     (void)world.RemoveLevelListener(&OnLevelChanged, this);
     if (blocking_) {
@@ -219,6 +224,11 @@ void WorldStreamingSubsystem::OnLevelChanged(void* owner, World& world, ObjectHa
 bool WorldStreamingSubsystem::OnRegenerationPrepare(void* owner, World& world) noexcept {
     (void)world;
     return static_cast<WorldStreamingSubsystem*>(owner)->table_->DropAllPrepared();
+}
+
+bool WorldStreamingSubsystem::OnReload(void* owner, World& world, ObjectHandle level) noexcept {
+    (void)world;
+    return static_cast<WorldStreamingSubsystem*>(owner)->table_->RequestReload(level);
 }
 
 void WorldStreamingSubsystem::Clear() noexcept {
