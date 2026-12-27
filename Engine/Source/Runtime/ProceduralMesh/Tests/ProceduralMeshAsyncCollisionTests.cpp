@@ -15,9 +15,9 @@
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 
-using namespace procedural_mesh_component_test_support;
-
 namespace procedural_mesh_async_collision_tests_file {
+
+using namespace procedural_mesh_component_test_support;
 
 constexpr uint32 MaxGateEntries = 1024;
 constexpr double Side = 40.0;

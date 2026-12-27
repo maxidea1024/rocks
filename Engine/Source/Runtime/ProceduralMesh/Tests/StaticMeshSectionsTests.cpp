@@ -9,9 +9,10 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
+namespace static_mesh_sections_tests_file {
+
 using namespace static_mesh_lod_test_support;
 
-namespace static_mesh_sections_tests_file {
 namespace {
 
 constexpr uint32 VertexTotal = 7;

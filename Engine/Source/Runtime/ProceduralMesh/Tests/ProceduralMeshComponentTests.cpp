@@ -9,9 +9,9 @@
 #include <World/Level.generated.h>
 #include <World/WorldCreationPermit.h>
 
-using namespace procedural_mesh_component_test_support;
-
 namespace procedural_mesh_component_tests_file {
+
+using namespace procedural_mesh_component_test_support;
 
 constexpr int32 LastSectionIndex = ProceduralMeshComponent::MaxMaterialSlots - 1;
 

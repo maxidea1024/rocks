@@ -6,9 +6,10 @@
 #include <Core/Math/Vector3.h>
 #include <Material/MaterialBase.h>
 
+namespace procedural_mesh_script_tests_file {
+
 using namespace procedural_mesh_script_test_support;
 
-namespace procedural_mesh_script_tests_file {
 namespace {
 
 constexpr Guid RockId{0x5eed0001ull, 0x11ull};

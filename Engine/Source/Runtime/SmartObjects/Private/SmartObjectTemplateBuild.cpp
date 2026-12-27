@@ -1,6 +1,7 @@
 #include "SmartObjectDefinitionCopy.h"
 #include "SmartObjectsLog.h"
 
+#include <Base/Compiler.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/MathUtility.h>

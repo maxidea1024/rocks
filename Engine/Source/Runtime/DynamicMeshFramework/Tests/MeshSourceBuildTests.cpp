@@ -1,6 +1,7 @@
 // WriteMeshSource가 만든 원본을 정적 메시로 빌드하는 시험이다(Docs/Design/DynamicMesh 5.6.2절).
 #include "MeshConversionTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <DynamicMesh/MeshNormals.h>
 #include <DynamicMeshFramework/MeshSourceConversion.h>

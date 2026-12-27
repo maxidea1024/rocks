@@ -3,6 +3,7 @@
 #include "NavDebugColors.h"
 #include "NavValidation.h"
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>

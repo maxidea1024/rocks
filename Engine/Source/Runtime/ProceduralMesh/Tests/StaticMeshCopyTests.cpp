@@ -36,11 +36,13 @@
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
-using namespace static_mesh_lod_test_support;
 using namespace rocks::asset_test;
 using procedural_mesh_test_support::WarningCounter;
 
 namespace static_mesh_copy_tests_file {
+
+using namespace static_mesh_lod_test_support;
+
 namespace {
 
 constexpr double FrameSeconds = 1.0 / 60.0;

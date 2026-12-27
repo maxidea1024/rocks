@@ -8,9 +8,10 @@
 #include <Mesh/StaticMesh/StaticMeshRenderData.h>
 #include <TestSupport/Test.h>
 
+namespace static_mesh_lod_vertices_tests_file {
+
 using namespace static_mesh_lod_test_support;
 
-namespace static_mesh_lod_vertices_tests_file {
 namespace {
 
 constexpr uint32 VertexTotal = 5;

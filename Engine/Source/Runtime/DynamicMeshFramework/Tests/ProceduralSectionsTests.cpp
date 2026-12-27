@@ -1,6 +1,7 @@
 // DynamicMesh를 절차 메시의 구간으로 바꾸는 시험이다(Docs/Design/DynamicMesh 5.6.2절).
 #include "MeshConversionTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <DynamicMesh/MeshNormals.h>
 #include <DynamicMesh/MeshTangents.h>
 #include <DynamicMeshFramework/ProceduralSections.h>

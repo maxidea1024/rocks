@@ -1,5 +1,6 @@
 #include "SmartObjectDrawTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <World/Tests/ComponentEditTestSupport.h>
 
 #include <SmartObjects/Testing/SmartObjectQueryTest.generated.h>

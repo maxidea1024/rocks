@@ -1,5 +1,7 @@
 #include <SmartObjects/Testing/SmartObjectTest.h>
 
+#include <Base/Compiler.h>
+
 namespace rocks {
 
 SmartObjectTest::SmartObjectTest(Allocator&) noexcept {

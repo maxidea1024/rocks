@@ -31,9 +31,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-using namespace procedural_mesh_component_test_support;
-
 namespace static_mesh_conversion_tests_file {
+
+using namespace procedural_mesh_component_test_support;
 
 using asset_test::AssetEnv;
 using asset_test::FixedId;

@@ -2,6 +2,7 @@
 // 짓지 않은 편집 World에서 콘솔 변수와 선택만으로 나오는 선과 면을 본다.
 #include "NavLevelAttachFixture.h"
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>

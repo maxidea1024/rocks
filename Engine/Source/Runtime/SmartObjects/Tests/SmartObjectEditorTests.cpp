@@ -1,5 +1,7 @@
 #include "SmartObjectDrawTestSupport.h"
 
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <World/Tests/ComponentEditTestSupport.h>
 
 #if ROCKS_WITH_EDITOR_DATA

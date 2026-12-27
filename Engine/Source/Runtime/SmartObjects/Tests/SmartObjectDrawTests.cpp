@@ -1,5 +1,6 @@
 #include "SmartObjectDrawTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/Rotator.h>
 #include <SmartObjects/SmartObjectCollectionComponent.generated.h>
 #include <SmartObjects/SmartObjectCollectionComponent.h>

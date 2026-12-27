@@ -18,9 +18,9 @@
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 
-using namespace procedural_mesh_component_test_support;
-
 namespace procedural_mesh_collision_tests_file {
+
+using namespace procedural_mesh_component_test_support;
 
 constexpr int FallSteps = 20;
 constexpr int SettleSteps = 180;

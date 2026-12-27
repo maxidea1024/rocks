@@ -1,6 +1,7 @@
 // MeshSource를 DynamicMesh로 읽는 시험이다(Docs/Design/DynamicMesh 5.6.2절).
 #include "MeshConversionTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 #include <DynamicMesh/MeshNormals.h>
 #include <DynamicMeshFramework/MeshSourceConversion.h>
