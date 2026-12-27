@@ -27,6 +27,10 @@ public:
     // 글자는 그리지 않는다).
     Result<void> Add(TextShaper& shaper, StringView text, float fontSize, ColorRef color, Vec2 at,
                      Vec2 pivot) noexcept;
+    // Add와 같지만 앞의 count개 가운데 하나와 겹치면 놓지 않는다. 구석에서 만나는 두 축의 글자처럼
+    // 먼저 놓은 쪽이 남는다.
+    Result<void> AddUnlessCovered(usize count, TextShaper& shaper, StringView text, float fontSize,
+                                  ColorRef color, Vec2 at, Vec2 pivot) noexcept;
     // 쓰지 않은 레이블을 버린다.
     void End() noexcept;
 
@@ -46,6 +50,8 @@ private:
         Vec2 at{};
         Vec2 pivot{};
     };
+
+    Box2<float> BoxAt(usize index) const noexcept;
 
     Allocator& allocator_;
     Array<Placed> labels_;

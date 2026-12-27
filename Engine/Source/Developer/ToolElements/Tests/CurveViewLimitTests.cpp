@@ -1,3 +1,4 @@
+#include "../Private/Editing/LabelPool.h"
 #include "CurveViewTestBench.h"
 
 #include <Core/Text/String.h>
@@ -265,6 +266,25 @@ TEST(ToolElements_CurveViewAsksForTheHoverText) {
     REQUIRE(label != nullptr);
     bench.view->SetHoverText({});
     CHECK(label->GetText().Contains("Curve"));
+}
+
+// 두 축의 글자가 구석에서 만나면 먼저 놓은 쪽만 남는다. 뒤에 놓은 것끼리는 견주지 않는다.
+TEST(ToolElements_LabelPoolSkipsCoveredLabels) {
+    SystemAllocator allocator;
+    RichTestShaper shaper(allocator);
+    LabelPool labels(allocator);
+    const ColorRef color = ColorRef::FromTheme(ThemeSlot::Foreground);
+    // 8 px 글자는 폭 4 px, 높이 10 px이다. 값의 글자는 (3, 88)–(15, 98)이다.
+    labels.Begin();
+    REQUIRE(labels.Add(shaper, "0.0", 8, color, {3, 98}, {0, 1}));
+    REQUIRE(labels.AddUnlessCovered(1, shaper, "-1", 8, color, {10, 97}, {0, 1}));
+    CHECK(labels.Count() == 1);
+    // 맞닿기만 한 것은 겹침이 아니다.
+    REQUIRE(labels.AddUnlessCovered(1, shaper, "0", 8, color, {15, 97}, {0, 1}));
+    REQUIRE(labels.AddUnlessCovered(1, shaper, "1", 8, color, {16, 97}, {0, 1}));
+    labels.End();
+    REQUIRE(labels.Count() == 3);
+    CHECK(labels.TextAt(0) == "0.0" && labels.TextAt(1) == "0" && labels.TextAt(2) == "1");
 }
 
 // 가로가 시간이 아닌 곡선이다: 눈금에 초 표시가 없고 칸 이름을 바꾼다.
