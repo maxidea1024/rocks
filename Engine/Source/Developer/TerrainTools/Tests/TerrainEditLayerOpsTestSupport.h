@@ -19,6 +19,7 @@
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
+#include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
@@ -31,6 +32,7 @@
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/TerrainSettings.h>
 #include <Terrain/TerrainSizing.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
@@ -400,6 +402,21 @@ inline Result<void> OpsSpawnRegion(World& world, usize layerCount, bool painted,
     }
 
     region = spawned.Value();
+    // 에디터가 만드는 region처럼 주인의 공유 값을 갖는다. 주인이 없으면 기본값 그대로다.
+    const auto* const owners = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* const info =
+        owners != nullptr ? owners->FindInfo(OpsTerrainGuid()) : nullptr;
+    if (info != nullptr && !info->Owner().IsNull()) {
+        auto shared = world.With<TerrainRegion>(region, [&](TerrainRegion& target) noexcept {
+            return world.With<Terrain>(info->Owner(), [&](Terrain& source) noexcept {
+                return AssignTerrainSharedProperties(world, source, target);
+            });
+        });
+        if (!shared) {
+            return shared;
+        }
+    }
+
     if (auto filled = OpsFillRegion(world, region, layerCount, painted, component); !filled) {
         return filled;
     }

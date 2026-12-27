@@ -12,9 +12,13 @@
 #include <Core/Text/Name.h>
 #include <Object/AssetId.h>
 #include <Terrain/Splines/TerrainSplineSegmentMesh.h>
+#include <Terrain/Splines/TerrainSplinesComponent.generated.h>
+#include <Terrain/Splines/TerrainSplinesComponent.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Spline/TerrainSplineModulation.h>
 #include <TerrainTools/Spline/TerrainSplineModulationSource.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
 
 #include "../../../Runtime/Terrain/Tests/TerrainSplineTestSupport.h"
 #include "TerrainEditLayerOpsTestSupport.h"
@@ -48,6 +52,16 @@ inline UpdateSpline AddUpdateSpline(World& world, ObjectHandle terrain, const Ve
     }
 
     made.component = added.Value();
+    // 에디터가 만드는 것처럼 지형 root에 붙인다. 지형을 옮기면 spline도 따라간다.
+    const auto root =
+        world.With<Actor>(terrain, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    if (!root || !world.With<TerrainSplinesComponent>(
+                     made.component, [&](TerrainSplinesComponent& splines) noexcept {
+                         return splines.AttachTo(root.Value());
+                     })) {
+        return made;
+    }
+
     TerrainSplinePointValues values;
     values.location = from;
     values.width = UpdateHalfWidth;
