@@ -128,6 +128,76 @@ Result<void> CheckSolver(ObjectRegistry& assets, const ObjectAccessContext& acce
     return Result<void>::Success();
 }
 
+bool IsCompleteChain(const IkRigChain& chain) noexcept {
+    return chain.name != Name{} && chain.startBone != Name{} && chain.endBone != Name{};
+}
+
+// chains[index]보다 앞의 쓸 수 있는 사슬 가운데 isSame인 것이 있는지다.
+template <class IsSame>
+bool HasEarlierChain(Span<const IkRigChain> chains, usize index, IsSame&& isSame) noexcept {
+    for (const IkRigChain& before : chains.Left(index)) {
+        if (IsCompleteChain(before) && isSame(before)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool IsRepeatedChain(Span<const IkRigChain> chains, usize index) noexcept {
+    return HasEarlierChain(chains, index, [&](const IkRigChain& before) noexcept {
+        return before.name == chains[index].name;
+    });
+}
+
+bool HasGoalNamed(Span<const IkRigGoal> goals, Name name) noexcept {
+    for (const IkRigGoal& goal : goals) {
+        if (goal.name == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> CheckChains(const IkRig& rig, Array<IkRigIssue>& out) noexcept {
+    const Span<const IkRigChain> chains = rig.chains.View();
+    for (usize index = 0; index < chains.Size(); ++index) {
+        const IkRigChain& chain = chains[index];
+        const bool hasGoal = chain.goal != Name{};
+        const auto sharesGoal = [&](const IkRigChain& before) noexcept {
+            return before.goal == chain.goal;
+        };
+        const struct {
+            bool isWrong;
+            IssueKind kind;
+            const char* field;
+        } checks[] = {
+            {chain.name == Name{}, IssueKind::EmptyChainName, "name"},
+            {IsRepeatedChain(chains, index), IssueKind::RepeatedChainName, "name"},
+            {chain.startBone == Name{}, IssueKind::EmptyChainBone, "startBone"},
+            {chain.endBone == Name{}, IssueKind::EmptyChainBone, "endBone"},
+            {hasGoal && !HasGoalNamed(rig.goals.View(), chain.goal), IssueKind::UnknownChainGoal,
+             "goal"},
+            {hasGoal && HasEarlierChain(chains, index, sharesGoal), IssueKind::SharedChainGoal,
+             "goal"},
+        };
+        for (const auto& check : checks) {
+            if (!check.isWrong) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(IkRigIssue{
+                    .kind = check.kind, .chain = static_cast<uint32>(index), .field = check.field});
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CheckRig(ObjectRegistry& assets, const ObjectAccessContext& access, const IkRig& rig,
                       Array<IkRigIssue>& out) noexcept {
     if (auto checked = CheckGoals(rig.goals.View(), out); !checked) {
@@ -164,13 +234,19 @@ Result<void> CheckRig(ObjectRegistry& assets, const ObjectAccessContext& access,
         }
     }
 
-    return Result<void>::Success();
+    return CheckChains(rig, out);
 }
 
-// 잘못이 있는 칸이다. 예: goals[3], solvers[1].settings.bones[2].bone, excludedBones[0].
+// 잘못이 있는 칸이다. 예: goals[3], solvers[1].settings.bones[2].bone, excludedBones[0],
+// chains[2].startBone.
 void AppendIssuePlace(const IkRigIssue& issue, StringBuilderBase& out) noexcept {
     if (issue.goal != IkRigIssue::None) {
         out.AppendFormat("goals[{}]", issue.goal);
+        return;
+    }
+
+    if (issue.chain != IkRigIssue::None) {
+        out.AppendFormat("chains[{}].{}", issue.chain, StringView(issue.field));
         return;
     }
 
@@ -213,6 +289,16 @@ const char* DescribeIkRigIssue(IkRigIssue::Kind kind) noexcept {
         return "the excluded bone has no name";
     case IssueKind::UnusedGoal:
         return "no solver uses the goal";
+    case IssueKind::EmptyChainName:
+        return "the chain has no name";
+    case IssueKind::RepeatedChainName:
+        return "an earlier chain has the same name";
+    case IssueKind::EmptyChainBone:
+        return "the chain needs a start bone and an end bone";
+    case IssueKind::UnknownChainGoal:
+        return "the goal of the chain is not in the goal list";
+    case IssueKind::SharedChainGoal:
+        return "an earlier chain has the same goal";
     case IssueKind::MissingBone:
         return "no bone is set";
     case IssueKind::MissingGoal:
@@ -316,6 +402,19 @@ private:
             }
 
             if (auto added = output_->excludedBones_.TryPushBack(bone); !added) {
+                return added;
+            }
+        }
+
+        output_->pelvisBone_ = rig.pelvisBone;
+        output_->rootBone_ = rig.rootBone;
+        const Span<const IkRigChain> chains = rig.chains.View();
+        for (usize index = 0; index < chains.Size(); ++index) {
+            if (!IsCompleteChain(chains[index]) || IsRepeatedChain(chains, index)) {
+                continue;
+            }
+
+            if (auto added = output_->chains_.TryPushBack(chains[index]); !added) {
                 return added;
             }
         }

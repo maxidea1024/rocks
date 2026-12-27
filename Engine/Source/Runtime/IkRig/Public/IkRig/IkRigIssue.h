@@ -22,6 +22,16 @@ struct IkRigIssue {
         EmptyExcludedBone,
         // 어느 솔버도 goals[goal]을 쓰지 않는다.
         UnusedGoal,
+        // chains[chain]의 이름이 비었다.
+        EmptyChainName,
+        // chains[chain]의 이름이 앞의 쓸 수 있는 사슬과 같다.
+        RepeatedChainName,
+        // chains[chain]의 field 본이 비었다.
+        EmptyChainBone,
+        // chains[chain]의 목표가 goals에 없다.
+        UnknownChainGoal,
+        // chains[chain]의 목표를 앞의 쓸 수 있는 사슬도 쓴다.
+        SharedChainGoal,
         // 여기부터 solvers[solver]의 칸이다. 본 이름을 비워 두었다.
         MissingBone,
         // 목표 이름을 비워 두었다.
@@ -41,9 +51,10 @@ struct IkRigIssue {
     Kind kind = Kind::EmptyGoalName;
     uint32 goal = None;
     uint32 solver = None;
+    uint32 chain = None;
     uint32 item = None;
-    // 솔버 안의 칸 이름이다(정적 문자열). 솔버의 칸이 아니면 비어 있다. 목록이면 item이 번호이고
-    // itemField가 항목 안의 칸이다. 예: "settings.goals", 1, "pinRotation"은
+    // 솔버나 사슬 안의 칸 이름이다(정적 문자열). 둘의 칸이 아니면 비어 있다. 목록이면 item이
+    // 번호이고 itemField가 항목 안의 칸이다. 예: "settings.goals", 1, "pinRotation"은
     // settings.goals[1].pinRotation이다.
     const char* field = "";
     const char* itemField = "";

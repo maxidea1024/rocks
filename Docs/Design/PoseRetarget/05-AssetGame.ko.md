@@ -2,30 +2,96 @@
 
 각 단계를 시작할 때 이 장의 해당 절을 자세히 고쳐 쓴다.
 
-## 5.1 에셋(RTG4)
+## 5.1 에셋(RTG4a, RTG4b)
 
 ```
 IkRig (더하는 필드)
-  rootBone, pelvisBone
+  pelvisBone, rootBone
   chains[]          이름, 시작 본, 끝 본, 목표 이름
 
 PoseRetarget
-  sourceRig, targetRig      IkRig 참조
+  sourceRig, targetRig      IkRig 참조(RTD15)
   sourcePoses[], targetPoses[]   이름, 골반 이동, 본마다의 회전
-  sourcePose, targetPose    쓸 pose의 이름
+  sourcePose, targetPose    쓸 pose의 이름. 비우면 메시의 기준 pose
   chainMap[]                대상 사슬 → 원본 사슬
-  steps[]                   RetargetStepDefinition 하위 객체
+  steps[]                   RetargetStepDefinition 하위 객체. 적은 차례대로 돈다
+  sourceScale, curves       4.4절
   profiles[]                5.2절
 ```
 
+### step 정의
+
+모두 `name`(편집기와 프로필이 부르는 이름), `isEnabled`(참), `lodLimit`(−1 — 2.7절)이 있고, 설정은 `settings`에 담는다.
+
+| 정의 | 만드는 step |
+|---|---|
+| `PelvisRetargetStepDefinition` | 골반(3.1절) |
+| `ChainRetargetStepDefinition` | 사슬(3.2절) |
+| `IkRetargetStepDefinition` | IK(4.1절). `rig`(비우면 대상 rig)와 `goalSteps[]`가 더 있다 |
+| `StretchChainStepDefinition`, `AlignPoleStepDefinition`, `PinBoneStepDefinition`, `CopySourcePoseStepDefinition`, `FilterBoneStepDefinition`, `AdditivePoseStepDefinition` | 본 step(4.3절) |
+| `RootMotionStepDefinition` | 루트 모션(4.4절) |
+
+IK step의 `goalSteps[]`에는 `RetargetGoalStepDefinition`을 상속한 것을 넣는다: `ChainGoalStepDefinition`, `BlendToSourceGoalStepDefinition`, `OffsetGoalStepDefinition`, `ScaleGoalStepDefinition`, `WeaponGoalStepDefinition`, `StrideWarpGoalStepDefinition`, `SpeedPlantGoalStepDefinition`, `FloorGoalStepDefinition`(4.2절). 이것들에도 `name`, `isEnabled`, `lodLimit`이 있다.
+
+다른 모듈이 step을 더하려면 정의를 상속해 두 함수를 만든다.
+
+```cpp
+Result<UniquePtr<RetargetStep>> CreateStep(RetargetStepCreateContext& context) const noexcept override;
+void Validate(RetargetValidateContext& context) const noexcept override {
+    context.Check("settings", settings);   // 모든 칸의 값과 사슬 이름
+    context.NeedBone("settings.tailBone", settings.tailBone);
+}
+```
+
+`RetargetStepCreateContext`는 만드는 데 필요한 에셋을 준다: rig의 실행 사본(같은 rig는 한 번만 만든다), 대상 rig, 대상의 리타깃 pose(이름으로), 에셋 Registry.
+
+### 실행 사본 — `BuildRetargetTemplate`
+
+에셋마다 하나인 불변 `RetargetTemplate`(2.1절)을 만든다. 잘못은 모두 경고로 알리고 쓸 수 없는 것만 뺀다(IK Rig 5.1절과 같다).
+
+- 두 rig의 실행 사본(`IkRigTemplate`)에서 쓸 수 있는 사슬과 골반, 루트를 옮긴다. rig가 비었거나 읽지 못하면 오류다. 옮길 뼈대가 없다.
+- 없는 이름의 리타깃 pose는 기준 pose로 바꾼다. 같은 이름의 pose가 둘이면 앞의 것이다.
+- 꺼졌거나 비었거나 만들지 못한 step은 뺀다. 칸을 덜 채운 step은 남고 메시에 연결할 때 쉰다. 번호는 에셋의 목록에서의 번호다. 목표 step도 같다.
+- `AdditivePose`의 pose가 없으면 그 step을 뺀다.
+
+### 검사 — `ValidatePoseRetarget`
+
+잘못을 모두 모은다. 항목은 까닭, step과 목표 step의 번호, 칸의 경로다. 경로는 step이 있으면 그 정의에서, 없으면 에셋에서 시작한다.
+
+| 까닭 | 칸 |
+|---|---|
+| 비었거나 읽지 못하는 rig | `sourceRig`, `targetRig`, IK step의 `rig`(읽지 못할 때만) |
+| 이름이 없거나 앞과 겹친 pose, 이름이 없는 본의 회전 | `sourcePoses[1].name`, `targetPoses[0].rotations[3].bone` |
+| 없는 pose | `sourcePose`, `targetPose`, `AdditivePose`의 `settings.pose` |
+| 짝에 적은 대상 사슬이 비었거나 앞과 겹쳤거나 대상 rig에 없음, 원본 사슬이 원본 rig에 없음 | `chainMap[2].targetChain` |
+| 비었거나 읽지 못하는 step | 번호만 |
+| 이름이 앞의 step이나 목표 step과 겹침 | `name`. 이름이 없는 것은 잘못이 아니지만 프로필이 부르지 못한다 |
+| 설정에 적은 사슬이 비었거나 대상 rig에 없음, 한 목록에서 앞과 겹침 | `settings.chains[1].chain` |
+| 있어야 하는 본을 비움(핀의 두 본, 거르는 본, 복사에서 뺄 본, 발가락) | `settings.pins[0].to` |
+| 유한하지 않은 값, 길이가 0인 회전 | 모든 칸 |
+| 커브 짝의 빈 이름, 앞과 겹친 `target` | `curves.maps[1].target` |
+
+- 이름은 rig에 적힌 것과 견준다. 메시에 본이 있는지는 연결할 때 본다(2.1절).
+- 꺼진 step의 칸은 검사하지 않는다. 이름이 겹친 것은 본다.
+- rig가 비었거나 읽지 못하면 그 rig의 사슬 이름은 견주지 않는다. 비운 것만 알린다.
+- rig 자신의 잘못은 rig의 검사가 알린다. 실행 사본을 만들 때는 rig마다 한 번 경고로 나온다.
+- `IkRig`의 검사에 사슬을 더한다: 빈 이름, 앞과 겹친 이름, 비운 본, 목록에 없는 목표, 앞의 사슬과 같은 목표. 이름과 두 본이 있고 이름이 겹치지 않은 사슬만 `IkRigTemplate::Chains()`에 담는다. 골반과 루트는 비워도 된다.
+
+### 편집 함수(RTG4b)
+
+에셋을 고치는 함수이고 실행 중에는 부르지 않는다. 편집기와 commandlet이 쓴다.
+
 - 사슬의 짝(`chainMap`)은 대상 사슬마다 한 줄이다. rig에서 없어진 사슬의 줄은 검사가 알리고, 새 사슬은 짝이 없는 줄로 보인다. UE처럼 읽을 때 에셋을 고치지 않는다.
-- 자동으로 맞추기: 같은 이름, 비슷한 이름(편집 거리로 잰 점수가 0.2를 넘는 것 가운데 가장 높은 것, 대소문자 무시), 지우기. 편집 함수이고 실행 중에는 하지 않는다.
-- 검사(`ValidatePoseRetarget`)는 IK Rig와 같은 모양으로 잘못을 모두 모은다: 비었거나 읽지 못하는 rig, 이름이 겹친 pose와 프로필, 없는 사슬이나 step을 가리키는 칸, 유한하지 않은 값.
-- 사슬이 더해지므로 `IkRig`의 검사에 사슬의 항목(이름, 겹친 이름, 비운 본, 없는 목표, 다른 사슬과 같은 목표)을 더한다.
+- `MapRetargetChains(retarget, 방식, 이미 있는 짝도 바꿀지)`:
+  - 같은 이름: 대소문자를 무시하고 이름이 같은 원본 사슬.
+  - 비슷한 이름: `1 − 편집 거리 / (두 이름의 길이의 합)`이 0.2를 넘는 것 가운데 가장 높은 것(대소문자 무시, 같으면 앞의 것).
+  - 지우기.
+  - 새 대상 사슬의 줄을 더하고, 대상 rig에 없는 사슬의 줄은 지운다. 줄의 차례는 대상 rig의 차례다. "이미 있는 짝"은 원본 rig에 있는 사슬을 가리키는 줄이다.
+- `FillRetargetStep(정의)`: step을 더한 뒤 부른다. 대상 rig의 사슬마다 줄을 만들고, 무기 step의 본 이름을 UE 마네킹의 이름으로 채운다(UE `OnAddedToStack`).
 
-## 5.2 프로필(RTG4)
+## 5.2 프로필(RTG4c, RTG4d)
 
-같은 에셋을 상황에 따라 조금 다르게 쓴다. 예: 무기를 든 동안 손의 IK만 끄기, 앉을 때만 바닥 맞추기.
+RTG4c는 적은 값과 리타깃 pose만, RTG4d는 커브와 게임 값을 만든다. 같은 에셋을 상황에 따라 조금 다르게 쓴다. 예: 무기를 든 동안 손의 IK만 끄기, 앉을 때만 바닥 맞추기.
 
 - 프로필 하나는 이름과, 바꿀 칸의 목록과, 바꿀 리타깃 pose다. 칸은 step의 이름과 필드 경로로 적는다(예: `Legs IK`의 `chains[0].positionAlpha`).
 - 값은 셋 가운데 하나다: 적은 값, 커브의 값, 게임이 이름으로 주는 값.
@@ -33,7 +99,7 @@ PoseRetarget
 - 커브와 게임 값에 이은 칸은 수, 참·거짓, 벡터만 된다. 연결을 다시 해야 하는 칸(본, 사슬, 방식)은 이을 수 없고 검사가 알린다. 값은 `RetargetInput`으로 매 프레임 준다. 연결한 step은 캐릭터가 함께 쓰므로 바뀌는 설정은 `RetargetStepWork`에 둔다: 칸이 이어진 step만 설정의 사본을 work에 만들고, 실행기가 `Run` 앞에서 사본에 값을 써 넣고 연결할 때와 같은 범위로 다듬는다. `Run`은 사본이 있으면 그것을 읽는다. 전체 비율에 드는 칸(`scaleHorizontal`, `scaleVertical`)은 연결할 때 정하므로 이을 수 없다.
 - 칸이 이어진 step은 지금 값으로 할 일이 없어도 쉬지 않고 사슬도 빼지 않는다. 지금은 연결할 때 세기가 0인 step과 기본값인 사슬을 뺀다. 이어진 칸이 있는지를 연결 문맥으로 알린다. 연결할 때 값을 곱해 두는 곳(무기의 크기와 손의 세기)은 `Run`에서 구하도록 바꾼다.
 - 프로필을 바꿔도 솔버의 기억이 이어지려면 같은 rig와 메시의 `IkRigBinding`을 프로필들이 함께 써야 한다. step의 번호가 같은 기억을 새 runner의 상태로 옮긴다.
-- 프로필을 여러 개 켜면 적은 차례대로 덮는다. 켜는 조합마다 사본이 생기므로 조합의 수를 센다. 상한과 버리는 규칙은 RTG4에서 정한다.
+- 프로필을 여러 개 켜면 적은 차례대로 덮는다. 켜는 조합마다 사본이 생기므로 조합의 수를 센다. 상한과 버리는 규칙은 RTG4c에서 정한다.
 
 ## 5.3 그래프 노드(RTG5)
 
@@ -75,6 +141,7 @@ UE `IK Retargeter Editor`의 구성을 따른다: 두 메시를 나란히 두는
 - 성질: 같은 뼈대끼리는 결과가 원본과 같다(모든 회전 방식). 원본이 리타깃 pose면 대상도 리타깃 pose다(모든 step의 기본값). 원본의 자리를 쓰는 `Absolute`와 `GloballyScaled`, 원본의 선에 맞추는 두 방식, 골반이 원점에서 어긋난 정도가 다른 짝(3.1절)은 빠진다. 크기가 두 배인 같은 모양의 대상은 자리가 두 배다. 메시를 통째로 돌리면 결과도 함께 돈다. 사슬의 위치 방식이 `None`이면 뼈의 길이가 지켜진다. 유한하지 않은 값이 나오지 않는다. 매 프레임 할당하지 않는다.
 - 사슬: 본 하나, 본 수가 다른 짝, 길이 0, 사이에 사슬 아닌 본, 겹친 사슬, 짝이 없는 사슬, 메시에 없는 본.
 - 부모와 어긋난 사슬: 부모의 세기를 0, 0.5로 두고 방식마다 확인한다. 1.5절의 흠은 대부분 여기에서 드러난다.
+- 에셋: 모든 step을 넣은 에셋으로 만든 것과, 같은 설정으로 손으로 만든 것의 결과가 여러 프레임 동안 bit까지 같다. 정의마다 틀린 값과 이름을 하나씩 넣어 까닭과 자리를 확인한다. 다른 모듈(`PoseRetargetTestFixtures`)의 step과 목표 step도 같은 길로 만든다.
 - 기준 pose에 크기가 있는 뼈대, 원본에 움직이는 크기가 있는 pose.
 - 연결 하나를 두 캐릭터가 두 스레드에서 함께 쓴다.
 

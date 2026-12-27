@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftGoalStepDefinition::creation",
+      "id": "823f9208d2ba48a6ab69d8be52bb62fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftGoalStepDefinition::height",
+      "id": "4af6eb42459b418fb124ff8e6dbc2d8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition::bone",
+      "id": "bfccfe0264b34262a1d9e951483f2efb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition::creation",
+      "id": "66bd7d4a3b8c4144a3aa67a45140a0b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition::height",
+      "id": "98f300a7730d4e199f7750d02c7b26a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::pose_retarget_fixture::TestLiftGoalStepDefinition",
+      "id": "7f7d675ff79040778184bd96d157a28e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition",
+      "id": "18ab47a63707493da868cc662aaf9fdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::pose_retarget_fixture::TestStepCreation",
+      "id": "1dedee2960b8450f9ad04ae568d9c845",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

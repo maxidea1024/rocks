@@ -41,6 +41,7 @@ struct Expected {
     StringView field = {};
     uint32 item = None;
     StringView itemField = {};
+    uint32 chain = None;
 };
 
 // 틀린 값 하나를 넣을 칸과 그 이름이다.
@@ -60,8 +61,9 @@ bool HasExactly(const Array<IkRigIssue>& found, Span<const Expected> expected) n
         const IkRigIssue& issue = found[index];
         const Expected& wanted = expected[index];
         if (issue.kind != wanted.kind || issue.goal != wanted.goal ||
-            issue.solver != wanted.solver || StringView(issue.field) != wanted.field ||
-            issue.item != wanted.item || StringView(issue.itemField) != wanted.itemField) {
+            issue.solver != wanted.solver || issue.chain != wanted.chain ||
+            StringView(issue.field) != wanted.field || issue.item != wanted.item ||
+            StringView(issue.itemField) != wanted.itemField) {
             return false;
         }
     }
@@ -182,6 +184,62 @@ TEST(IkRigAsset_FindsWrongGoals) {
     CHECK(made->FindGoal(scene.Intern("foot")) == 1);
     CHECK(made->FindGoal(scene.Intern("head")) == -1 && made->FindGoal(Name{}) == -1);
     CHECK(made->ExcludedBones().Size() == 1);
+}
+
+// 리타깃이 쓰는 사슬이다. 이름과 두 본이 있고 이름이 겹치지 않은 것만 남는다.
+TEST(IkRigAsset_FindsWrongChains) {
+    RigScene scene;
+    REQUIRE(scene.ready);
+    scene.FillTwoLimbs();
+    const auto add = [&](StringView name, StringView start, StringView end,
+                         StringView goal) noexcept {
+        const auto nameOf = [&](StringView text) noexcept {
+            return text.IsEmpty() ? Name{} : scene.Intern(text);
+        };
+        IkRigChain chain;
+        chain.name = nameOf(name);
+        chain.startBone = nameOf(start);
+        chain.endBone = nameOf(end);
+        chain.goal = nameOf(goal);
+        scene.ready = scene.ready && scene.Rig().chains.TryPushBack(chain).IsOk();
+    };
+    add("arm", "", "RightHand", "hand");
+    add("arm", "RightUpperArm", "RightHand", "hand");
+    add("spine", "Spine", "Chest", "");
+    add("arm", "LeftUpperArm", "LeftHand", "");
+    add("", "Head", "Head", "");
+    add("leg", "LeftThigh", "LeftFoot", "nothing");
+    add("claw", "RightHand", "RightHand", "hand");
+    add("tail", "Pelvis", "", "");
+    scene.Rig().pelvisBone = scene.Intern("Pelvis");
+    scene.Rig().rootBone = scene.Intern("Root");
+    REQUIRE(scene.ready);
+    const Expected expected[] = {
+        {.kind = Kind::EmptyChainBone, .field = "startBone", .chain = 0},
+        {.kind = Kind::RepeatedChainName, .field = "name", .chain = 3},
+        {.kind = Kind::EmptyChainName, .field = "name", .chain = 4},
+        {.kind = Kind::UnknownChainGoal, .field = "goal", .chain = 5},
+        {.kind = Kind::SharedChainGoal, .field = "goal", .chain = 6},
+        {.kind = Kind::EmptyChainBone, .field = "endBone", .chain = 7},
+    };
+    CHECK(HasExactly(scene.Issues(), expected));
+    RigWarnings warnings;
+    REQUIRE(warnings.ready);
+    const auto made = scene.Build();
+    REQUIRE(made.Get() != nullptr);
+    CHECK(warnings.Count() == 6);
+    CHECK(warnings.CountWith("(chains[7].endBone)") == 1);
+    CHECK(warnings.CountWith("an earlier chain has the same goal (chains[6].goal)") == 1);
+    const StringView kept[] = {"arm", "spine", "leg", "claw"};
+    REQUIRE(made->Chains().Size() == 4);
+    for (usize index = 0; index < 4; ++index) {
+        CHECK(made->Chains()[index].name == scene.Intern(kept[index]));
+    }
+
+    CHECK(made->Chains()[0].startBone == scene.Intern("RightUpperArm"));
+    CHECK(made->Chains()[0].goal == scene.Intern("hand"));
+    CHECK(made->PelvisBone() == scene.Intern("Pelvis"));
+    CHECK(made->RootBone() == scene.Intern("Root"));
 }
 
 // 본이 없는 목표는 어차피 빠지므로, 뒤에 오는 같은 이름의 목표를 막지 않는다.
@@ -503,6 +561,11 @@ TEST(IkRigAsset_ReportsMissingMemory) {
     REQUIRE(solvers.ready);
     scene.AddGoal("", "");
     solvers.limb->settings.goal = Name{};
+    REQUIRE(scene.Rig().chains.TryPushBack({}));
+    IkRigChain arm;
+    arm.name = scene.Intern("arm");
+    arm.startBone = arm.endBone = scene.Intern("RightHand");
+    REQUIRE(scene.Rig().chains.TryPushBack(arm));
     const RigWarnings warnings;
     REQUIRE(warnings.ready);
     test::NFailAllocator failing(scene.env.allocator);
@@ -564,6 +627,14 @@ TEST(IkRigAsset_KeepsValuesThroughSaving) {
         solvers.full->settings.goals[0].chainDepth = 3;
         solvers.full->settings.bones[0].limitX.mode = FullBodyIkLimitMode::Limited;
         solvers.full->settings.bones[0].preferredAngles = Vec3(1.0f, 2.0f, 3.0f);
+        IkRigChain arm;
+        arm.name = scene.Intern("arm");
+        arm.startBone = scene.Intern("RightUpperArm");
+        arm.endBone = scene.Intern("RightHand");
+        arm.goal = scene.Intern("hand");
+        REQUIRE(scene.Rig().chains.TryPushBack(arm));
+        scene.Rig().pelvisBone = scene.Intern("Pelvis");
+        scene.Rig().rootBone = scene.Intern("Root");
         const PackageWriteOptions options =
             kind == PackageKind::Editor ? asset_test::EditorOptions() : asset_test::CookedOptions();
         Array<uint8> files[1] = {asset_test::Write(scene.env.allocator, scene.registry,
@@ -580,6 +651,10 @@ TEST(IkRigAsset_KeepsValuesThroughSaving) {
         CHECK(detail::ValueSame<Array<IkRigGoal>>::Same(loaded->goals, scene.Rig().goals));
         CHECK(
             detail::ValueSame<Array<Name>>::Same(loaded->excludedBones, scene.Rig().excludedBones));
+        CHECK(detail::ValueSame<Array<IkRigChain>>::Same(loaded->chains, scene.Rig().chains));
+        CHECK(loaded->chains.Size() == 1);
+        CHECK(loaded->pelvisBone == scene.Rig().pelvisBone);
+        CHECK(loaded->rootBone == scene.Rig().rootBone);
         const auto same = [&](usize index, const auto& original) noexcept {
             using Definition = RemoveCvRefT<decltype(original)>;
             const auto* const read =

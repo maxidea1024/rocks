@@ -186,6 +186,7 @@ public abstract class TestsModule : ModuleRules
         // The IK rig tests (Docs/Design/IkRig section 5.5) build rig assets, among them one with the solver of the fixture module, and round
         // trip the asset package.
         ["IkRig"] = ["IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
+        ["PoseRetarget"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
         // The gameplay interaction tests (Docs/Design/SmartObject section 6.6) run trees of the StateTree test scene on slots of the smart object
         // test world. The AI and behavior tree task tests move an agent on a navigation mesh with the scenes of the Ai and GameplayStateTree tests.
         // The Sparks tests (section 7.2) compile programs (test only, SR-D1) and run them in that world with a script session.
@@ -742,7 +743,7 @@ public abstract class TestsModule : ModuleRules
         ["SubtitleUi"] = ["AssetRuntime"],
         ["SmartObjects"] = ["AssetRuntime"],
         ["IkRig"] = ["AssetRuntime"],
-        ["PoseRetarget"] = ["IkRig"],
+        ["PoseRetarget"] = ["IkRig", "AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
         ["ProceduralMesh"] = ["AssetRuntime", "Navigation"],
         ["DynamicMeshFramework"] = ["ProceduralMesh"],
@@ -897,7 +898,8 @@ public abstract class TestsModule : ModuleRules
         // feature fixture (GameFeaturesTestFixtures: feature actions, section 6.9) and the ability fixture (AbilitiesTestFixtures: attribute sets,
         // Docs/Design/Abilities section 11.4) and the level mesh batching fixture (LevelMeshBatchingTestFixtures: a mesh component subclass,
         // Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md section 16.43.6) and the IK rig fixture (IkRigTestFixtures: a solver of another module,
-        // Docs/Design/IkRig section 5.5).
+        // Docs/Design/IkRig section 5.5) and the pose retarget fixture (PoseRetargetTestFixtures: steps of another module, Docs/Design/PoseRetarget
+        // section 5.6).
         string[] fixtures = Layer switch
         {
             TestLayer.Core => [],
@@ -908,7 +910,8 @@ public abstract class TestsModule : ModuleRules
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
                 "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures", "GameplayStateTreeTestFixtures",
                 "SaveGameTestFixtures", "WorldConditionsTestFixtures", "SmartObjectsTestFixtures", "ScriptWorldTestFixtures",
-                "ModularGameplayTestFixtures", "GameFeaturesTestFixtures", "AbilitiesTestFixtures", "LevelMeshBatchingTestFixtures", "IkRigTestFixtures"]
+                "ModularGameplayTestFixtures", "GameFeaturesTestFixtures", "AbilitiesTestFixtures", "LevelMeshBatchingTestFixtures", "IkRigTestFixtures",
+                "PoseRetargetTestFixtures"]
         };
         return new()
         {

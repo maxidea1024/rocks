@@ -304,6 +304,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::IkRig::chains",
+      "id": "9ad3a2d3bd0c463c8b3799ab1f2644c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::IkRig::excludedBones",
       "id": "97d8a4a0fb2d49a199922af596bbe022",
       "aliases": [],
@@ -313,6 +320,20 @@
       "kind": "field",
       "name": "rocks::IkRig::goals",
       "id": "72e4e56baa3046efb6f6ac1a1e7540a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRig::pelvisBone",
+      "id": "231dbedfe80641c28b9cede5c74b7973",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRig::rootBone",
+      "id": "c45a1696069e405cbc6c541284fdda38",
       "aliases": [],
       "retired": false
     },

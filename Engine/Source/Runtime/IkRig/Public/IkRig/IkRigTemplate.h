@@ -10,6 +10,7 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <IkRig/IkRigChain.h>
 #include <IkRig/IkRigGoal.h>
 #include <IkRig/IkRigIssue.h>
 #include <IkRig/IkSolver.h>
@@ -34,7 +35,8 @@ public:
     };
 
     explicit IkRigTemplate(Allocator& allocator) noexcept
-        : assetName_(allocator), goals_(allocator), solvers_(allocator), excludedBones_(allocator) {
+        : assetName_(allocator), goals_(allocator), solvers_(allocator), excludedBones_(allocator),
+          chains_(allocator) {
     }
 
     // 에셋 없이 만든다. 실행 중에 만든 뼈대에 쓴다. 솔버는 연결하지 않은 것이고 비어 있지 않아야
@@ -71,6 +73,20 @@ public:
         return excludedBones_.View();
     }
 
+    // 이름과 두 본이 있고 이름이 서로 다른 사슬이다. 포즈 리타깃이 쓴다. Make로 만들면 비어 있다.
+    Span<const IkRigChain> Chains() const noexcept {
+        return chains_.View();
+    }
+
+    // 적지 않았으면 빈 이름이다.
+    Name PelvisBone() const noexcept {
+        return pelvisBone_;
+    }
+
+    Name RootBone() const noexcept {
+        return rootBone_;
+    }
+
 private:
     friend class IkRigTemplateBuilder;
 
@@ -78,6 +94,9 @@ private:
     Array<IkRigGoal> goals_;
     Array<Solver> solvers_;
     Array<Name> excludedBones_;
+    Array<IkRigChain> chains_;
+    Name pelvisBone_;
+    Name rootBone_;
 };
 
 // rig의 잘못을 모두 찾아 out 끝에 더한다. 본이 메시에 있는지는 보지 않는다(BindIkRig가 본다).

@@ -3,6 +3,7 @@
 #include <AssetRuntime/Package.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
+#include <IkRig/IkRigChain.h>
 #include <IkRig/IkRigGoal.h>
 #include <IkRig/IkSolverDefinition.h>
 #include <Meta/Annotations.h>
@@ -21,7 +22,7 @@ class ROCKS_IKRIG_API IkRig final : public Asset {
 
 public:
     explicit IkRig(Allocator& allocator) noexcept
-        : goals(allocator), solvers(allocator), excludedBones(allocator) {
+        : goals(allocator), solvers(allocator), excludedBones(allocator), chains(allocator) {
     }
 
     ROCKS_PROPERTY(Edit, Category = "IK Rig") Array<IkRigGoal> goals;
@@ -30,6 +31,11 @@ public:
     // 전신 솔버가 풀지 않고 부모를 따라가게 할 본이다. 예: 비틀림 본, 옷 본. 메시에 없는 이름은
     // 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "IK Rig") Array<Name> excludedBones;
+    // 포즈 리타깃이 골반과 루트로 볼 본이다. 비워도 된다.
+    ROCKS_PROPERTY(Edit, Category = "Retarget") Name pelvisBone;
+    ROCKS_PROPERTY(Edit, Category = "Retarget") Name rootBone;
+    // 팔다리와 척추처럼 다른 뼈대의 것과 짝지을 본의 묶음이다. 솔버는 쓰지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Retarget") Array<IkRigChain> chains;
 };
 
 } // namespace rocks

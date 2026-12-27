@@ -17,6 +17,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AdditivePoseStepDefinition::settings",
+      "id": "555a0d26f5084e81a3b6d3ac833c0150",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AlignPoleSettings::alpha",
       "id": "e8d6cf419efe4c69886a94432dc5c75a",
       "aliases": [],
@@ -47,6 +54,13 @@
       "kind": "field",
       "name": "rocks::AlignPoleSettings::keepsOffset",
       "id": "3b3cf1b4630848279151156e79a6da50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AlignPoleStepDefinition::settings",
+      "id": "a5e2d533a3ee417baf27014b9d8e2607",
       "aliases": [],
       "retired": false
     },
@@ -103,6 +117,13 @@
       "kind": "field",
       "name": "rocks::BlendToSourceGoalSettings::translationWeights",
       "id": "976a0038008b41c3ad27c764e4201ba0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlendToSourceGoalStepDefinition::settings",
+      "id": "ce8e3596a3f04be18d11441d5568afd8",
       "aliases": [],
       "retired": false
     },
@@ -206,6 +227,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ChainGoalStepDefinition::settings",
+      "id": "77d3f4acb4e74b7bb368688d07326c3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ChainGoalStepSettings::chains",
       "id": "91adcbfdeaac460a9c93867483ef54e2",
       "aliases": [],
@@ -220,6 +248,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ChainRetargetStepDefinition::settings",
+      "id": "c0bc1fcff04b445c942cd61d5e98a50a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CopySourcePoseSettings::excludedBones",
       "id": "4319425217124611887711dbe557e315",
       "aliases": [],
@@ -229,6 +264,13 @@
       "kind": "field",
       "name": "rocks::CopySourcePoseSettings::startBone",
       "id": "e87d317e40bd4316b9948b55de77de2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CopySourcePoseStepDefinition::settings",
+      "id": "59a342f530f7410ea47cb69f0c3f122a",
       "aliases": [],
       "retired": false
     },
@@ -264,6 +306,13 @@
       "kind": "field",
       "name": "rocks::FilterBoneSettings::velocityCutoffFrequency",
       "id": "e1762712d59540b394bb83eeae87ba38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FilterBoneStepDefinition::settings",
+      "id": "8a1ff8a282994ca6b8bf5f30b92150dc",
       "aliases": [],
       "retired": false
     },
@@ -374,6 +423,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FloorGoalStepDefinition::settings",
+      "id": "bf5cd92a8eed4885867f7c0dd7ea9ed9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FloorGoalStepSettings::alpha",
       "id": "87edb18d6a814677b1110ccb3f3e5426",
       "aliases": [],
@@ -458,6 +514,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::IkRetargetStepDefinition::goalSteps",
+      "id": "43ba301b618d4845a7093af05b45799e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRetargetStepDefinition::rig",
+      "id": "05610cd85d2a4105845b6dd481b5f594",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRetargetStepDefinition::settings",
+      "id": "08d89bb6781b47e3afbc314533ba24c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::OffsetGoalSettings::alpha",
       "id": "871959e4aeaa4b8caeda9d3a110c682f",
       "aliases": [],
@@ -495,6 +572,13 @@
       "kind": "field",
       "name": "rocks::OffsetGoalSettings::localRotationOffset",
       "id": "2f5daf6a1f21401d8edd84540ab19aa2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::OffsetGoalStepDefinition::settings",
+      "id": "39b86bafddaf4cc6b47e4a81086feb18",
       "aliases": [],
       "retired": false
     },
@@ -668,6 +752,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PelvisRetargetStepDefinition::settings",
+      "id": "0fc6163f428545659770f7f34ad038c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PinBonePair::from",
       "id": "b0703ad6e68a4ef9aa7f7f7e5212203e",
       "aliases": [],
@@ -773,6 +864,83 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PinBoneStepDefinition::settings",
+      "id": "a5325e113f6a4f709ae074281a1ed69d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::chainMap",
+      "id": "a0ed8415fb264ab7addcfddeae461dcf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::curves",
+      "id": "848c8d5bb3314b908754a82352289375",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::sourcePose",
+      "id": "e7428628637649f694a4f394941d2b33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::sourcePoses",
+      "id": "7fd77345b1904da6bea2409dce380968",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::sourceRig",
+      "id": "da21f5e720ce47dbb221a3b7be31370c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::sourceScale",
+      "id": "32349bc0047743119466b1c6a6c84556",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::steps",
+      "id": "2998e44365ce45a08721e71205948800",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::targetPose",
+      "id": "5857c87d6a034b99a53552f4b5b99c41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::targetPoses",
+      "id": "a7b870bbc29548ef887020e539fc9a1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetarget::targetRig",
+      "id": "96898ef316b5416fa34cd7c31c7722e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RetargetBoneRotation::bone",
       "id": "26ed57bddffd4720a8a2dc960e6153e8",
       "aliases": [],
@@ -866,6 +1034,27 @@
       "kind": "field",
       "name": "rocks::RetargetCurveOutput::maps",
       "id": "adb95ecc9f824dbda6d699bde2631f1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetGoalStepDefinition::isEnabled",
+      "id": "578d99fe5adc4a18bebc6448ae68e058",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetGoalStepDefinition::lodLimit",
+      "id": "63e7c11afda049d7b1233de34a29b32c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetGoalStepDefinition::name",
+      "id": "eacd2cc7427746f5aa521b724e97afd3",
       "aliases": [],
       "retired": false
     },
@@ -969,6 +1158,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RetargetStepDefinition::isEnabled",
+      "id": "642a8b8be8e64c4dbc5ee67402be2c6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetStepDefinition::lodLimit",
+      "id": "3022a1c5c2484d4bbb4e5f4fde7abedb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetStepDefinition::name",
+      "id": "f04c0d188a01473ba8e2c965a3021833",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepDefinition::settings",
+      "id": "259df14a417e4574bc46dc8fe79f4e99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RootMotionStepSettings::globalOffset",
       "id": "a598efa9f2fb4cf9bcb9d340a27cc14e",
       "aliases": [],
@@ -1067,6 +1284,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ScaleGoalStepDefinition::settings",
+      "id": "dd538751087e41c0955ede253fad6e15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ScaleGoalStepSettings::alpha",
       "id": "18455f1bb9f34644b5f125c8acf3696a",
       "aliases": [],
@@ -1097,6 +1321,13 @@
       "kind": "field",
       "name": "rocks::SpeedPlantGoalSettings::speedCurve",
       "id": "9ea2503c33ce4010afb4727fc9cc76b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SpeedPlantGoalStepDefinition::settings",
+      "id": "24ae981120754035a65eafe9b289a4d9",
       "aliases": [],
       "retired": false
     },
@@ -1200,6 +1431,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StretchChainStepDefinition::settings",
+      "id": "77e5f3dd8002445f91140d3b7cc2ab46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StretchChainStepSettings::chains",
       "id": "efc27eb038c840ea9d965216f6946322",
       "aliases": [],
@@ -1223,6 +1461,13 @@
       "kind": "field",
       "name": "rocks::StrideWarpGoalSettings::isEnabled",
       "id": "ea8534dba82c44778e3f99855cc9a845",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StrideWarpGoalStepDefinition::settings",
+      "id": "7919433ef80a491bb5a8ccab2101862e",
       "aliases": [],
       "retired": false
     },
@@ -1279,6 +1524,13 @@
       "kind": "field",
       "name": "rocks::StrideWarpGoalStepSettings::warpSplay",
       "id": "3ebf2657e7474d1eb9d8ab6b68ddfd20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WeaponGoalStepDefinition::settings",
+      "id": "078aa0204125468ea04b2ab31d38e392",
       "aliases": [],
       "retired": false
     },
@@ -1410,8 +1662,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AdditivePoseStepDefinition",
+      "id": "3fb77acc30614d469a1f6f4ebe003973",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AlignPoleSettings",
       "id": "84910e35a6a1498185b8ffa0119f0b51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AlignPoleStepDefinition",
+      "id": "21c6333938d94a3eae71c73192024c0c",
       "aliases": [],
       "retired": false
     },
@@ -1431,6 +1697,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BlendToSourceGoalStepDefinition",
+      "id": "6f0f6eca049b4ebaaeda02c4d3793727",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BlendToSourceGoalStepSettings",
       "id": "6520a2bab438421998dfb5df73c8477a",
       "aliases": [],
@@ -1440,6 +1713,13 @@
       "kind": "type",
       "name": "rocks::ChainGoalSettings",
       "id": "4a50f9a325b14d709ff1f52f4f874dc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ChainGoalStepDefinition",
+      "id": "16d4259b62c94de6a2e03c5e896fa398",
       "aliases": [],
       "retired": false
     },
@@ -1459,6 +1739,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ChainRetargetStepDefinition",
+      "id": "6c73455b157d49dfa2ec1bc9e8498f3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CopySourcePoseSettings",
       "id": "9ad27bef85634a08868c6a61224020f7",
       "aliases": [],
@@ -1466,8 +1753,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CopySourcePoseStepDefinition",
+      "id": "cafa30027455468c94f8c4df7de05806",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::FilterBoneSettings",
       "id": "a891916385594b0aa59f9c96a2539546",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FilterBoneStepDefinition",
+      "id": "cf2d0ac747b94b69b41e333daf55a924",
       "aliases": [],
       "retired": false
     },
@@ -1482,6 +1783,13 @@
       "kind": "type",
       "name": "rocks::FloorGoalSettings",
       "id": "c6c3cf78bb84481e803fff74193514f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FloorGoalStepDefinition",
+      "id": "1a4421647b4a49ecb5e0df9cdbb87c05",
       "aliases": [],
       "retired": false
     },
@@ -1508,8 +1816,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::IkRetargetStepDefinition",
+      "id": "2ecd35ede5b74b87b49ede671c58be55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::OffsetGoalSettings",
       "id": "71c5325a553248259c11af491ea23e08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::OffsetGoalStepDefinition",
+      "id": "88916861f53d48818ac3453420e0bc9b",
       "aliases": [],
       "retired": false
     },
@@ -1529,6 +1851,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PelvisRetargetStepDefinition",
+      "id": "b65bab670572425e8540d9a668f2f2be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PinBonePair",
       "id": "bce559d1e4bb48d28c8f7daca6a442d2",
       "aliases": [],
@@ -1538,6 +1867,13 @@
       "kind": "type",
       "name": "rocks::PinBoneSettings",
       "id": "257f30ff065d4c15b92a1d14ec40143e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PinBoneStepDefinition",
+      "id": "343e76abd91a481e9a50714bfbe6f4a1",
       "aliases": [],
       "retired": false
     },
@@ -1559,6 +1895,13 @@
       "kind": "type",
       "name": "rocks::PlantBlendMethod",
       "id": "fc11b571ae144f129711ecde511ed247",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PoseRetarget",
+      "id": "ff8007b733b34ecd9540677744b0d8e7",
       "aliases": [],
       "retired": false
     },
@@ -1606,6 +1949,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RetargetGoalStepDefinition",
+      "id": "d517bd2d955248c4a4a068dc2b891da9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RetargetIkChainSettings",
       "id": "11386b2e47b14d15bff4f43932082b10",
       "aliases": [],
@@ -1648,6 +1998,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RetargetStepDefinition",
+      "id": "66b9f78b618b40a9b9adeeb0d34bdd46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RetargetTranslationMode",
       "id": "c21d8b436a844cf88c4b3d70d1bfcf17",
       "aliases": [],
@@ -1669,6 +2026,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RootMotionStepDefinition",
+      "id": "c7de420c70e04f4ca685fbdb9ea93166",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RootMotionStepSettings",
       "id": "0f2197f1b5d34134bb41e39cdde99eaf",
       "aliases": [],
@@ -1678,6 +2042,13 @@
       "kind": "type",
       "name": "rocks::ScaleGoalSettings",
       "id": "a36167dde7fe4bb09aa1ed8c4fe8330b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScaleGoalStepDefinition",
+      "id": "61a1b6f78cf845c59c62525a18e1dea2",
       "aliases": [],
       "retired": false
     },
@@ -1697,6 +2068,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SpeedPlantGoalStepDefinition",
+      "id": "19cd01667a75431297ca38f8ae38fff5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SpeedPlantGoalStepSettings",
       "id": "0cff3b5225c343b3b1f564be506c3bb2",
       "aliases": [],
@@ -1706,6 +2084,13 @@
       "kind": "type",
       "name": "rocks::StretchChainSettings",
       "id": "632d3c0ed13f439f953d25c0c5cda3a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StretchChainStepDefinition",
+      "id": "6a0c23433b3a4985baf26f3b1d445ac5",
       "aliases": [],
       "retired": false
     },
@@ -1732,8 +2117,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StrideWarpGoalStepDefinition",
+      "id": "edcff949274e43f9b873d69275a65559",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StrideWarpGoalStepSettings",
       "id": "d3d3f71c80f24ea1b7202315473899fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WeaponGoalStepDefinition",
+      "id": "0aeb72ccbb374f66b38b109616bd241c",
       "aliases": [],
       "retired": false
     },

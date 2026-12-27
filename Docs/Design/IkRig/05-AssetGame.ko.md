@@ -9,6 +9,8 @@ IkRig
   goals[]            IkRigGoal: 이름, 본
   solvers[]          IkSolverDefinition 하위 객체. 적은 차례대로 돈다
   excludedBones[]    전신 솔버가 풀지 않을 본
+  pelvisBone, rootBone   포즈 리타깃이 골반과 루트로 볼 본. 비워도 된다
+  chains[]           IkRigChain: 이름, 시작 본, 끝 본, 끝 본을 끄는 목표. 포즈 리타깃이 짝짓는다
 ```
 
 | 솔버 클래스 | 담는 설정 |
@@ -25,7 +27,7 @@ IkRig
 | 층 | 만드는 때 | 담는 것 | 스레드 |
 |---|---|---|---|
 | `IkRig` | 편집, 로드 | 적은 값 | 에셋 스레드 |
-| `IkRigTemplate` | 에셋마다 한 번(`BuildIkRigTemplate`) | 쓸 수 있는 목표, 켜진 솔버(연결 전), 뺀 본 | 불변 |
+| `IkRigTemplate` | 에셋마다 한 번(`BuildIkRigTemplate`) | 쓸 수 있는 목표와 사슬, 켜진 솔버(연결 전), 뺀 본, 골반과 루트의 이름 | 불변 |
 | `IkRigBinding` | 메시마다 한 번(`BindIkRig`) | 뼈대, 목표의 본, 연결한 솔버, 쉬는 솔버의 까닭 | 불변 |
 | `IkRigSolveState` | 캐릭터마다 | 목표의 값, 솔버의 작업 메모리와 기억 | 한 번에 한 스레드 |
 | `IkRigRunner` | 캐릭터마다 | `IkRigSolveState`와 pose | 한 번에 한 스레드 |
@@ -40,7 +42,7 @@ if (auto bound = runner.Bind(binding.Value()); !bound) { ... }
 const IkRigSolveResult result = runner.Solve({componentToWorld}, localPose, required); // 매 프레임
 ```
 
-- 검사(`ValidateIkRig`)는 잘못을 모두 모아 준다: 이름이나 본을 비운 목표, 이름이 겹친 목표, 비었거나 읽지 못하는 솔버 칸, 이름을 비운 뺀 본, 솔버가 필요한 칸을 비웠거나 목록에 없는 목표를 적은 것, 정하지 않은 축, 유한하지 않은 값, 어느 솔버도 쓰지 않는 목표. 항목마다 몇 번째 목표나 솔버의 어느 칸인지 들어 있다(예: `solvers[2].settings.goals[1].pinRotation`). 편집기는 그 칸에 표시한다.
+- 검사(`ValidateIkRig`)는 잘못을 모두 모아 준다: 이름이나 본을 비운 목표, 이름이 겹친 목표, 비었거나 읽지 못하는 솔버 칸, 이름을 비운 뺀 본, 솔버가 필요한 칸을 비웠거나 목록에 없는 목표를 적은 것, 정하지 않은 축, 유한하지 않은 값, 어느 솔버도 쓰지 않는 목표, 이름이나 본을 비운 사슬, 이름이 겹친 사슬, 목록에 없는 목표나 앞의 사슬과 같은 목표를 적은 사슬. 항목마다 몇 번째 목표나 솔버의 어느 칸인지 들어 있다(예: `solvers[2].settings.goals[1].pinRotation`). 편집기는 그 칸에 표시한다.
 - 꺼진 솔버의 칸은 검사하지 않지만, 꺼진 솔버가 쓰는 목표는 쓰는 것으로 센다. 잠깐 껐다고 경고가 나오지 않게 한다.
 - 이름이 겹친 목표는 앞의 것이 남는다. 본을 비운 목표는 어차피 빠지므로 견주지 않는다.
 - `BuildIkRigTemplate`은 잘못을 모두 경고로 알리고, 이름이나 본이 없거나 이름이 앞과 겹친 목표와, 비었거나 꺼졌거나 만들지 못한 솔버만 뺀다. 칸을 덜 채운 솔버는 남고 메시에 연결할 때 쉰다. 본이 없어 쉬는 것과 같은 길이라 일부만 틀린 솔버는 나머지로 돈다(IKD5). 에셋을 읽지 못하면 오류다.
@@ -54,7 +56,7 @@ const IkRigSolveResult result = runner.Solve({componentToWorld}, localPose, requ
 - `ClearGoal(name)`은 목표 하나를, `ClearGoals()`는 모두를 지운다. 매 프레임 지우고 다시 주어도 `sourceBone`은 이름이 바뀔 때만 다시 찾는다.
 - 볼 메시(`previewMesh`)는 편집기를 만들 때(IK6) 더한다.
 - 뼈대를 복사해 담지 않는다. UE는 미리 보기 메시의 뼈대를 에셋에 담아 메시를 바꾸면 에셋이 바뀐다. Rocks는 이름만 담고 메시에 연결할 때 찾는다.
-- 본 사슬과 골반 필드는 리타깃의 RTG4에서 더한다([포즈 리타깃 5.1절](../PoseRetarget/05-AssetGame.ko.md)).
+- 사슬은 IK를 푸는 데 쓰지 않는다. 이름과 두 본이 있고 이름이 앞과 겹치지 않은 것만 실행 사본에 담는다. 목표가 잘못된 사슬은 남는다. 시작 본이 끝 본의 조상인지는 메시에 연결할 때 리타깃이 본다([포즈 리타깃 2.3절](../PoseRetarget/02-Execution.ko.md)).
 
 ## 5.2 그래프 노드(IK4)
 
