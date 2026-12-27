@@ -81,8 +81,8 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass source,
                                                           ExchangeClass target) noexcept;
 
 // 임포터가 참조로 옮기는 대상 클래스면 참이다. 거짓인 대상(Unsupported와, notify 속성만 가리키고 그
-// 속성은 버리는 AnimMontage와 Blend Space 넷)을 가리키는 의존은 임포트 순서와 누락 판정에 쓰지
-// 않는다(9.3절).
+// 속성은 버리는 AnimMontage와 Blend Space 넷, 애니메이션 노드의 설정이 가리키는 IK rig)을 가리키는
+// 의존은 임포트 순서와 누락 판정에 쓰지 않는다(9.3절).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReferenceTarget(ExchangeClass type) noexcept;
 
 // blob 배치다(3.3절). 앞 7개는 고정 크기 원소, 뒤 3개는 가변 길이 배치(MeshAnimationAssets

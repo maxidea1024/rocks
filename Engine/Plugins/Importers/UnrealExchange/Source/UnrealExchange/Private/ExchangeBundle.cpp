@@ -1238,8 +1238,8 @@ bool IsExchangeReplaceableTarget(ExchangeClass source, ExchangeClass target) noe
 
 bool IsExchangeReferenceTarget(ExchangeClass type) noexcept {
     return type != ExchangeClass::Unsupported && type != ExchangeClass::AnimMontage &&
-           type != ExchangeClass::BlendSpace && type != ExchangeClass::BlendSpace1D &&
-           type != ExchangeClass::AimOffsetBlendSpace &&
+           type != ExchangeClass::IKRigDefinition && type != ExchangeClass::BlendSpace &&
+           type != ExchangeClass::BlendSpace1D && type != ExchangeClass::AimOffsetBlendSpace &&
            type != ExchangeClass::AimOffsetBlendSpace1D;
 }
 

@@ -398,12 +398,13 @@ TEST(UnrealExchange_PlanIkRigReferences) {
               UnitOfAsset(plan, 0).depth == 0);
         CHECK(UnitOfAsset(plan, 2).state == ExchangeUnitState::Ready &&
               UnitOfAsset(plan, 2).depth == 1);
+        // 클립은 rig를 참조로 옮기지 않는다. 노드의 설정이 가리킨 없는 rig는 클립을 막지 않는다.
         CHECK(UnitOfAsset(plan, 1).state == ExchangeUnitState::Failed &&
-              UnitOfAsset(plan, 3).state == ExchangeUnitState::Failed);
+              UnitOfAsset(plan, 3).state == ExchangeUnitState::Ready);
         CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
               HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
                             ExchangeIssue::MissingTarget, 0));
-        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingDependency) == 2);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingDependency) == 1);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

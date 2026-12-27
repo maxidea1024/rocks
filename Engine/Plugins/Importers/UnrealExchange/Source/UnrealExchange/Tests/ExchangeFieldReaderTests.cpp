@@ -2,7 +2,9 @@
 #include "ExchangeMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/NFailAllocator.h>
 #include <stdio.h>
 
 // 덤프 객체를 칸 목록으로 읽는 도구의 시험이다(Docs/Design/UnrealExchange 24.4절).
@@ -21,6 +23,7 @@ enum class Side : uint8 {
     Right
 };
 constexpr StringView SideNames[] = {"Left", "Right"};
+constexpr StringView OtherSides[] = {"Both"};
 
 struct Values {
     bool flag = false;
@@ -31,6 +34,11 @@ struct Values {
     Name bone;
     Vec3 axis{1.0f, 2.0f, 3.0f};
     Side side = Side::Left;
+    bool inverted = true;
+    Quatd turn = Quatd::Identity();
+    Quatd spin = Quatd::Identity();
+    float milliseconds = 1.0f;
+    float inner = 0.0f;
 };
 
 // text를 Values로 읽은 결과다.
@@ -45,6 +53,7 @@ struct Attempt {
                                     nullptr, env.names, warnings};
         ExchangeFieldReader reader(context, "/Game/A.A", Row, "values");
         reader.SetUnknownDetail(UnknownRow);
+        const ExchangeField group[] = {{"Inner", values.inner, UnitRange}};
         const ExchangeField fields[] = {
             {"bFlag", values.flag},
             {"Count", values.count, Between(0.0, 10.0)},
@@ -53,7 +62,13 @@ struct Attempt {
             {"Name", values.name},
             ExchangeField::Bone("Bone", values.bone),
             {"Axis", values.axis, AtLeast(-1.0)},
-            {"Side", values.side, SideNames},
+            {"Side", values.side, SideNames, OtherSides},
+            ExchangeField::Inverted("bOff", values.inverted),
+            ExchangeField::Rotator("Turn", values.turn),
+            ExchangeField::Quaternion("Spin", values.spin),
+            ExchangeField::UnitScale("Scale"),
+            ExchangeField("Seconds", values.milliseconds, Between(0.0, 2.0)).Times(1000.0),
+            {"Group", group},
             ExchangeField::Ignored("Old"),
         };
         auto read = reader.Read(document.Root(), fields);
@@ -109,6 +124,111 @@ TEST(UnrealExchangeFieldReader_ReadsEveryKind) {
         // UE의 빈 이름은 문자열 None이다.
         const Attempt empty(allocator, env, R"({"Name": "None", "Bone": {"BoneName": "None"}})");
         CHECK(empty.Clean() && empty.values.name == Name{} && empty.values.bone == Name{});
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 리타깃 설정이 더한 종류(25장)다: 반대 뜻의 참·거짓, 회전 둘, 크기, 곱하는 수, 구조 안의 칸.
+TEST(UnrealExchangeFieldReader_ReadsRetargetKinds) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        REQUIRE(env.registered);
+        const Attempt all(allocator, env,
+                          R"({"bOff": true, "Turn": {"Pitch": 0, "Yaw": 90, "Roll": 0},
+                              "Spin": {"X": 0, "Y": 0, "Z": 2, "W": 0},
+                              "Scale": {"X": 1, "Y": 1, "Z": 1}, "Seconds": 0.25,
+                              "Group": {"Inner": 0.75}})");
+        REQUIRE(all.Clean());
+        const Quatd yaw = Rotator<double>(0.0, 90.0, 0.0).ToQuaternion();
+        CHECK(!all.values.inverted && all.values.milliseconds == 250.0f &&
+              all.values.inner == 0.75f);
+        CHECK(all.values.turn.x == yaw.x && all.values.turn.y == yaw.y &&
+              all.values.turn.z == yaw.z && all.values.turn.w == yaw.w);
+        CHECK(all.values.spin.z == 1.0 && all.values.spin.w == 0.0);
+
+        const Attempt off(allocator, env, R"({"bOff": false})");
+        CHECK(off.Clean() && off.values.inverted);
+
+        const struct {
+            StringView text;
+            StringView key;
+            uint64 detail;
+        } warned[] = {
+            {R"({"Side": "Both"})", "Side", Row},
+            {R"({"Scale": {"X": 1, "Y": 2, "Z": 1}})", "Scale", Row},
+            {R"({"Spin": {"X": 0, "Y": 0, "Z": 0, "W": 0}})", "Spin", Row},
+            {R"({"Turn": {"Pitch": "nan", "Yaw": 0, "Roll": 0}})", "Turn", Row},
+            {R"({"Seconds": 3})", "Seconds", Row},
+            {R"({"Group": {"Inner": 2}})", "Inner", Row},
+            {R"({"Group": {"Other": 2}})", "Other", UnknownRow},
+            {R"({"Turn": {"Pitch": 0, "Yaw": 0, "Roll": 0, "W": 1}})", "W", UnknownRow},
+            {R"({"Spin": {"X": 0, "Y": 0, "Z": 0, "W": 1, "Q": 1}})", "Q", UnknownRow},
+            {R"({"Scale": {"X": 1, "Y": 1, "Z": 1, "W": 1}})", "W", UnknownRow},
+            {R"({"Axis": {"X": 1, "Y": 1, "Z": 1, "W": 1}})", "W", UnknownRow},
+            {R"({"Bone": {"BoneName": "a", "BoneIndex": 1}})", "BoneIndex", UnknownRow},
+        };
+        for (const auto& item : warned) {
+            const Attempt attempt(allocator, env, item.text);
+            CHECK(attempt.Warned(item.key, item.detail));
+            // 쓸 수 없는 값은 앞의 값을 둔다. 범위를 벗어난 값은 자른 뒤 곱한다.
+            CHECK(attempt.values.side == Side::Left && attempt.values.spin.w == 1.0 &&
+                  attempt.values.turn.w == 1.0);
+            CHECK(attempt.values.milliseconds == (item.key == "Seconds" ? 2000.0f : 1.0f));
+        }
+
+        for (const StringView text :
+             {StringView(R"({"bOff": 0})"), StringView(R"({"Turn": 1})"),
+              StringView(R"({"Turn": {"Pitch": true, "Yaw": 0, "Roll": 0}})"),
+              StringView(R"({"Spin": [0, 0, 0, 1]})"), StringView(R"({"Scale": 1})"),
+              StringView(R"({"Seconds": "1"})"), StringView(R"({"Group": 1})"),
+              StringView(R"({"Group": {"Inner": "a"}})")}) {
+            const Attempt attempt(allocator, env, text);
+            CHECK(attempt.error == ErrorCode::CorruptData);
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 이름과 경고의 할당이 실패하면 코드 없이 OutOfMemory다.
+TEST(UnrealExchangeFieldReader_AllocationFailures) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        REQUIRE(env.registered);
+        test::NFailAllocator failing(allocator);
+        bool finished = false;
+        uint64 failures = 0;
+        for (uint64 attempt = 1; !finished && attempt < 100; ++attempt) {
+            failing.DisableFailure();
+            NamePool names(failing);
+            REQUIRE(names.Initialize());
+            JsonDocument document(allocator);
+            REQUIRE(document.Parse(R"({"Name": "NewBone", "Other": 1})").Succeeded());
+            {
+                Array<ExchangeSettingWarning> warnings(failing);
+                ExchangeMeshFailure failure;
+                ExchangeMeshContext context{failure, failing, env.objects, env.access,
+                                            nullptr, names,   warnings};
+                ExchangeFieldReader reader(context, "/Game/A.A", Row, "values");
+                Name name;
+                const ExchangeField fields[] = {{"Name", name}};
+                failing.FailOnAttempt(attempt);
+                auto read = reader.Read(document.Root(), fields);
+                finished = failing.Attempts() < attempt;
+                failures += finished ? 0 : 1;
+                CHECK(finished ? static_cast<bool>(read)
+                               : read.Error() == ErrorCode::OutOfMemory &&
+                                     failure.code == AssetDiagnosticCode::None);
+            }
+
+            failing.DisableFailure();
+            CHECK(names.Shutdown());
+        }
+
+        CHECK(finished && failures != 0);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

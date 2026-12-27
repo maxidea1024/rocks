@@ -6,6 +6,7 @@
 #include <IkRig/BodyMoverIkSolverDefinition.generated.h>
 #include <IkRig/FullBodyIkSolverDefinition.generated.h>
 #include <IkRig/IkRig.generated.h>
+#include <IkRig/IkSolverDefinition.generated.h>
 #include <IkRig/LimbIkSolverDefinition.generated.h>
 #include <IkRig/PoleIkSolverDefinition.generated.h>
 #include <IkRig/SetTransformIkSolverDefinition.generated.h>
@@ -220,6 +221,7 @@ bool WriteTo(ik_test::RigScene& scene, Attempt& attempt) noexcept {
 // 명령 시험의 경로다. 미리 보기 메시는 이 묶음에 없는 것이다.
 constexpr StringView MiniBundle = "IkRig.rxbundle";
 constexpr StringView RigAsset = "/Game/Unreal/Game/A/Rig";
+constexpr StringView RigFile = "Content/Unreal/Game/A/Rig.rasset";
 
 // rig 하나의 묶음을 scene 아래에 쓰고 그 절대 경로를 path에 둔다.
 bool WriteRig(Scene& scene, Span<const JsonEdit> edits, StringBuilderBase& path) noexcept {
@@ -238,7 +240,7 @@ bool WriteRig(Scene& scene, Span<const JsonEdit> edits, StringBuilderBase& path)
     return asset.TryAppendFormat(
                "{{\"objectPath\": \"/Game/A/Rig.Rig\", \"class\": \"IKRigDefinition\", "
                "\"ueClass\": \"/Script/IKRig.IKRigDefinition\", \"dependencies\": "
-               "[{{\"objectPath\": \"{}\", \"class\": \"SkeletalMesh\", \"kind\": \"soft\"}}], "
+               "[{{\"objectPath\": \"{}\", \"class\": \"SkeletalMesh\", \"kind\": \"hard\"}}], "
                "\"diagnostics\": [],",
                MeshPath) &&
            asset.TryAppend(body.View().SliceBytes(open + 1, body.View().ByteCount() - open - 1)) &&
@@ -312,21 +314,78 @@ TEST(UnrealExchangeIkRig_Converts) {
     CHECK(empty.Build(ExchangeIkRigInput{}, failure).Error() == ErrorCode::InvalidArgument);
 }
 
-// 빈 솔버는 Rocks의 기본값이고, 그 값은 UE의 기본값과 같다. 이름이 있는 열거 값이 모두 옮겨진다.
+// 빈 솔버는 Rocks의 기본값이고, 그 값은 UE 5.8 헤더의 기본값과 같다.
 TEST(UnrealExchangeIkRig_Defaults) {
     ik_test::RigScene scene;
     REQUIRE(scene.ready);
     Attempt attempt(scene, scene.env.allocator, {}, R"({"settings": {}, "data": {"solvers": [
       {"type": "/Script/IKRig.IKRigLimbSolver", "properties": {"Settings": {}}},
-      {"type": "/Script/IKRig.IKRigStretchLimbSolver", "properties": {"Settings": {}}},
-      {"type": "/Script/IKRig.IKRigFullBodyIKSolver", "properties": {"Settings": {}}}]}})");
-    REQUIRE(attempt.Clean() && attempt.rig.Solvers().Size() == 3);
+      {"type": "/Script/IKRig.IKRigStretchLimbSolver", "properties": {"Settings": {},
+        "AllBoneSettings": [{"Bone": "calf_l"}]}},
+      {"type": "/Script/IKRig.IKRigPoleSolver", "properties": {"Settings": {}}},
+      {"type": "/Script/IKRig.IKRigBodyMoverSolver", "properties": {"Settings": {},
+        "AllGoalSettings": [{"Goal": "Foot"}]}},
+      {"type": "/Script/IKRig.IKRigSetTransform", "properties": {"Settings": {}}},
+      {"type": "/Script/IKRig.IKRigFullBodyIKSolver", "properties": {"Settings": {},
+        "AllGoalSettings": [{"Goal": "Foot"}], "AllBoneSettings": [{"Bone": "calf_l"}]}}]}})");
+    REQUIRE(attempt.Clean() && attempt.rig.Solvers().Size() == 6);
     CHECK(attempt.rig.PreviewMesh().IsNull() && attempt.rig.Goals().IsEmpty() &&
           attempt.rig.PelvisBone() == Name{});
-    CHECK(attempt.rig.Solvers()[0].isEnabled &&
-          attempt.rig.Solvers()[0].limb.options.maxIterations == 12);
-    CHECK(attempt.rig.Solvers()[1].stretchLimb.orientsToGoal);
-    CHECK(attempt.rig.Solvers()[2].fullBody.goals.IsEmpty());
+    for (const ExchangeIkSolver& solver : attempt.rig.Solvers()) {
+        CHECK(solver.isEnabled);
+    }
+
+    const LimbIkSettings& limb = attempt.rig.Solvers()[0].limb;
+    CHECK(limb.options.reachPrecision == 0.01f && limb.options.hingeAxis == IkAxis::None &&
+          limb.options.maxIterations == 12 && !limb.options.limitsRotation &&
+          limb.options.minRotationAngle == 15.0f && limb.options.averagesPull);
+    CHECK(limb.options.pullDistribution == 0.5f && limb.options.reachStepAlpha == 0.7f &&
+          !limb.correctsTwist && limb.endForwardAxis == IkAxis::Y);
+
+    const StretchLimbIkSettings& stretch = attempt.rig.Solvers()[1].stretchLimb;
+    CHECK(stretch.allowsStretching && stretch.maxStretchDistance == -1.0f &&
+          stretch.stretchStartPercent == 0.95f && stretch.orientsToGoal &&
+          stretch.endRotationAlpha == 1.0f && stretch.iterations == 8 &&
+          stretch.squashMode == StretchLimbSquashMode::Uniform && stretch.squashStrength == 50.0f);
+    REQUIRE(stretch.bones.Size() == 1);
+    CHECK(stretch.bones[0].squashDirection == Vec3(0.0f, 0.0f, 1.0f));
+    CHECK(attempt.rig.Solvers()[2].pole.alpha == 1.0f);
+
+    const BodyMoverIkSettings& body = attempt.rig.Solvers()[3].bodyMover;
+    CHECK(body.positionAlpha == 1.0f && body.rotationAlpha == 1.0f &&
+          body.positionPositive == Vec3::One() && body.positionNegative == Vec3::One() &&
+          body.rotationAxisAlpha == Vec3::One());
+    REQUIRE(body.goals.Size() == 1);
+    CHECK(body.goals[0].influence == 1.0f);
+
+    const SetTransformIkSettings& set = attempt.rig.Solvers()[4].setTransform;
+    CHECK(set.positionAlpha == 1.0f && set.rotationAlpha == 1.0f && set.alpha == 1.0f &&
+          set.movesChildren);
+
+    const FullBodyIkSettings& full = attempt.rig.Solvers()[5].fullBody;
+    CHECK(full.iterations == 20 && full.subIterations == 0 && full.massMultiplier == 1.0f &&
+          !full.allowsStretch && full.rootBehavior == FullBodyIkRootBehavior::PrePull &&
+          full.pullChainAlpha == 1.0f && full.maxAngle == 30.0f && full.overRelaxation == 1.3f);
+    CHECK(full.rootPrePull.rotationAlpha == 0.0f && full.rootPrePull.positionAlpha == 1.0f &&
+          full.rootPrePull.rotationAxisAlpha == Vec3::One() &&
+          full.rootPrePull.positionAxisAlpha == Vec3::One());
+    REQUIRE(full.goals.Size() == 1 && full.bones.Size() == 1);
+    CHECK(full.goals[0].chainDepth == 0 && full.goals[0].strengthAlpha == 1.0f &&
+          full.goals[0].pullChainAlpha == 1.0f && full.goals[0].pinRotation == 1.0f);
+    const FullBodyIkBone& bone = full.bones[0];
+    CHECK(bone.rotationStiffness == 0.0f && bone.positionStiffness == 0.0f &&
+          !bone.usesPreferredAngles && bone.preferredAngles == Vec3::Zero());
+    const FullBodyIkLimit limits[] = {bone.limitX, bone.limitY, bone.limitZ};
+    for (const FullBodyIkLimit& limit : limits) {
+        CHECK(limit.mode == FullBodyIkLimitMode::Free && limit.minimum == 0.0f &&
+              limit.maximum == 0.0f);
+    }
+}
+
+// 이름이 있는 열거 값이 모두 옮겨진다.
+TEST(UnrealExchangeIkRig_Enumerations) {
+    ik_test::RigScene scene;
+    REQUIRE(scene.ready);
 
     const struct {
         StringView value;
@@ -406,6 +465,16 @@ TEST(UnrealExchangeIkRig_Warns) {
         CHECK(other.Warned("BoneName", solvers));
     }
 
+    // UE 편집기는 목표를 옮길 때 늘이는 팔다리의 시작 본을 바꾼다. 값은 그대로 옮긴다.
+    const JsonEdit moved[] = {
+        {"data.goals.1.BoneName", R"("ball_l")"},
+        {"data.solvers.1.properties.Settings.StartBone", R"("ball_l")"},
+        {"data.solvers.3.properties.AllGoalSettings.0.BoneName", R"("ball_l")"}};
+    Attempt stretched(scene, allocator, moved);
+    CHECK(stretched.Warned("EndBone", solvers) &&
+          stretched.rig.Solvers()[1].stretchLimb.startBone == scene.Intern("ball_l") &&
+          stretched.rig.Solvers()[1].stretchLimb.endBone == scene.Intern("foot_l"));
+
     // rig에 없는 목표는 읽을 때 알리지 않는다. 쓴 뒤의 검사가 찾는다.
     const JsonEdit gone{"data.solvers.3.properties.AllGoalSettings.0.Goal", R"("Nobody")"};
     Attempt unknown(scene, allocator, Span<const JsonEdit>(&gone, 1));
@@ -425,6 +494,8 @@ TEST(UnrealExchangeIkRig_Warns) {
         {{"data.newList", "[]"}, RowOf(ExchangeIkRigRow::Bones)},
         {{"data.goals.0.NewKey", "1"}, RowOf(ExchangeIkRigRow::Goals)},
         {{"data.chains.0.NewKey", "1"}, RowOf(ExchangeIkRigRow::Chains)},
+        {{"data.chains.0.StartBone.NewKey", "1"}, RowOf(ExchangeIkRigRow::Chains)},
+        {{"data.solvers.1.properties.AllBoneSettings.0.SquashDirection.W", "1"}, solvers},
         {{"data.solvers.0.properties.NewKey", "1"}, solvers},
         {{"data.solvers.0.properties.Settings.NewKey", "1"}, solvers},
         // 팔다리 솔버에는 본의 목록이 없다.
@@ -575,7 +646,7 @@ TEST(UnrealExchangeIkRig_Rewrites) {
 
     CheckPole(scene, SolverAt<PoleIkSolverDefinition>(scene, 2)->settings);
 
-    // 0번을 빼면 뒤의 솔버가 한 칸씩 당겨진다. 전신 솔버만 남기고 앞을 무릎 솔버로 바꾼다.
+    // 0번은 무릎, 2번은 팔다리로 종류가 바뀌고 1번은 그대로다. 뒤의 셋은 없어진다.
     const JsonEdit fewer{"data.solvers",
                          R"([{"type": "/Script/IKRig.IKRigPoleSolver", "properties": {"Settings":
                                {"Alpha": 0.25}}},
@@ -606,6 +677,15 @@ TEST(UnrealExchangeIkRig_Rewrites) {
     Attempt cleared(scene, scene.env.allocator, Span<const JsonEdit>(&empty, 1));
     REQUIRE(WriteTo(scene, cleared));
     CHECK(scene.Rig().solvers.IsEmpty() && scene.Rig().goals.Size() == 2);
+
+    // 목록에서만 빠져 rig 안에 남아 있던 솔버도 지운다.
+    REQUIRE(scene.registry.NewObject<PoleIkSolverDefinition>(
+        scene.access, TypeIdOf<PoleIkSolverDefinition>(), scene.rig, "Stray"));
+    Attempt again(scene, scene.env.allocator, Span<const JsonEdit>(&empty, 1));
+    REQUIRE(WriteTo(scene, again));
+    inners.Clear();
+    CHECK(scene.registry.CollectInners(scene.access, scene.rig, InnerOrder::DepthFirst, inners) &&
+          inners.IsEmpty());
 
     // rig가 아닌 객체에는 쓰지 않는다.
     Attempt wrong(scene, scene.env.allocator, {});
@@ -664,6 +744,45 @@ TEST(UnrealExchangeIkRig_AllocationFailures) {
     CHECK(finished && scene.env.allocator.Stats().liveAllocations == live);
 }
 
+// 쓰기의 할당이 실패해도 새지 않는다. 실패한 rig에 다시 쓰면 온전해진다.
+TEST(UnrealExchangeIkRig_WriteAllocationFailures) {
+    SystemAllocator allocator;
+    {
+        // rig가 배열을 넘겨받으므로 장면보다 오래 산다.
+        test::NFailAllocator failing(allocator);
+        ik_test::RigScene scene;
+        REQUIRE(scene.ready);
+        Attempt source(scene, scene.env.allocator, {});
+        REQUIRE(source.Clean());
+        bool finished = false;
+        uint64 failures = 0;
+        for (uint64 attempt = 1; !finished && attempt < 1000; ++attempt) {
+            failing.DisableFailure();
+            ExchangeIkRig rig(failing);
+            ExchangeMeshFailure failure;
+            REQUIRE(rig.Build(source.input, failure));
+            failing.FailOnAttempt(attempt);
+            auto written = rig.Write(scene.registry, scene.access, scene.rig);
+            finished = failing.Attempts() < attempt;
+            failures += finished ? 0 : 1;
+            CHECK(finished ? static_cast<bool>(written)
+                           : written.Error() == ErrorCode::OutOfMemory);
+        }
+
+        failing.DisableFailure();
+        CHECK(finished && failures != 0);
+        REQUIRE(scene.Rig().solvers.Size() == 6);
+        CheckLimb(scene, SolverAt<LimbIkSolverDefinition>(scene, 0)->settings);
+        CheckFullBody(scene, SolverAt<FullBodyIkSolverDefinition>(scene, 5)->settings);
+        Array<ObjectHandle> inners(scene.env.allocator);
+        CHECK(
+            scene.registry.CollectInners(scene.access, scene.rig, InnerOrder::DepthFirst, inners) &&
+            inners.Size() == 6);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // asset-import-unreal: 새로 만들고, 고친 값은 재임포트가 되돌린다.
 TEST(UnrealExchangeIkRig_ImportCommand) {
     CHECK(ExchangeServiceImporterName(ExchangeClass::IKRigDefinition) == UnrealIkRigImporterName);
@@ -684,6 +803,13 @@ TEST(UnrealExchangeIkRig_ImportCommand) {
         CHECK(tool.Out("LeftArm") && tool.Out("pelvisBone=pelvis"));
         String before(allocator);
         REQUIRE(Keep(tool, before));
+        Array<char> file(allocator);
+        Array<char> again(allocator);
+        REQUIRE(scene.ReadBytes(RigFile, file));
+        const auto isSameFile = [&]() noexcept {
+            return scene.ReadBytes(RigFile, again) &&
+                   StringView(again.Data(), again.Size()) == StringView(file.Data(), file.Size());
+        };
         const StringView importInfo[] = {RigAsset, "--import", scene.project.View()};
         CHECK(Ran(tool, tool.Info(importInfo), "import.importer=unreal_ik_rig 1 current"));
 
@@ -693,6 +819,7 @@ TEST(UnrealExchangeIkRig_ImportCommand) {
                   "asset-import-unreal: 0 created, 1 reimported, 0 failed, 0 skipped"));
         CHECK(tool.Info(info) == 0);
         CHECK(StringView(tool.captured.out.View()) == before.View());
+        CHECK(isSameFile());
 
         // 깨진 문서는 에셋을 바꾸지 않는다.
         bundle.Clear();
@@ -701,6 +828,7 @@ TEST(UnrealExchangeIkRig_ImportCommand) {
         CHECK(tool.Unreal(run) != 0 && tool.Error("CorruptBundle"));
         CHECK(tool.Info(info) == 0);
         CHECK(StringView(tool.captured.out.View()) == before.View());
+        CHECK(isSameFile());
 
         // 솔버가 줄어든 rig다.
         bundle.Clear();
@@ -709,7 +837,8 @@ TEST(UnrealExchangeIkRig_ImportCommand) {
         CHECK(Ran(tool, tool.Unreal(run),
                   "asset-import-unreal: 0 created, 1 reimported, 0 failed, 0 skipped"));
         CHECK(tool.Info(info) == 0);
-        CHECK(StringView(tool.captured.out.View()) != before.View());
+        CHECK(tool.Out("solvers=/Game/Unreal/Game/A/Rig.StretchLimb,/Game/Unreal/Game/A/Rig.Pole,"
+                       "/Game/Unreal/Game/A/Rig.BodyMover,/Game/Unreal/Game/A/Rig.SetTransform\n"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

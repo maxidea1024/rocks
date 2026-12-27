@@ -16,6 +16,7 @@ namespace RocksExportGoldenRigsPrivate
 	static const FName KneeGoal(TEXT("Knee"));
 
 	// 편집기가 하는 순서로 솔버 하나를 만든다: 더하기, 시작 본, 끝 본, 목표 연결. 하나라도 거부되면 bOutFailed가 참이 된다.
+	// 끝 본은 무릎 솔버만 받는다. 팔다리 솔버의 끝 본은 연결한 목표의 본이 된다.
 	template <class T>
 	static T& AddSolver(const UIKRigController& Controller, const TCHAR* Struct, FName StartBone, FName EndBone, TConstArrayView<FName> Goals, bool& bOutFailed)
 	{
@@ -45,7 +46,7 @@ namespace RocksExportGoldenRigsPrivate
 		Limb.bEnableTwistCorrection = true;
 		Limb.EndBoneForwardAxis = EAxis::X;
 
-		FIKRigStretchLimbSolver& Stretch = AddSolver<FIKRigStretchLimbSolver>(Controller, TEXT("/Script/IKRig.IKRigStretchLimbSolver"), TEXT("thigh_l"), TEXT("foot_l"), {FootGoal}, bOutFailed);
+		FIKRigStretchLimbSolver& Stretch = AddSolver<FIKRigStretchLimbSolver>(Controller, TEXT("/Script/IKRig.IKRigStretchLimbSolver"), TEXT("thigh_l"), NAME_None, {FootGoal}, bOutFailed);
 		Stretch.Settings.bEnableStretching = false;
 		Stretch.Settings.MaximumStretchDistance = 12.5;
 		Stretch.Settings.StretchStartPercent = 0.5;

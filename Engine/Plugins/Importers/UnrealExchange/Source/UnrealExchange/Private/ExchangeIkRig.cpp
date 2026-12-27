@@ -13,6 +13,7 @@
 #include <IkRig/StretchLimbIkSolverDefinition.generated.h>
 
 #include "ExchangeFieldReader.h"
+#include "ExchangeObjectList.h"
 
 // 교환 IK rig → IkRig 변환이다(Docs/Design/UnrealExchange 24.5절).
 
@@ -201,6 +202,17 @@ struct ExchangeIkRigBuilder : exchange_detail::ExchangeMeshContext {
                        });
     }
 
+    // rig가 목표 goal을 bone이 아닌 본에 두었으면 참이다. rig에 없는 목표는 거짓이다.
+    bool GoalDiffers(Name goal, Name bone) const noexcept {
+        for (const IkRigGoal& rigGoal : out.goals_) {
+            if (rigGoal.name == goal && rigGoal.bone != bone) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     Result<void> ReadLimb(JsonValue object, Reader& reader, LimbIkSettings& settings) noexcept {
         using namespace exchange_ik_rig;
         LimbIkOptions& options = settings.options;
@@ -222,8 +234,28 @@ struct ExchangeIkRigBuilder : exchange_detail::ExchangeMeshContext {
         return reader.Read(object, fields);
     }
 
+    // UE 편집기는 목표를 다른 본으로 옮길 때 이 솔버의 끝 본이 아니라 시작 본을 바꾼다. 그런 에셋은
+    // 다리가 엉뚱한 본에서 시작하므로 알린다. 값은 UE가 쓰는 그대로 둔다. object는 솔버의 설정이다.
+    Result<void> CheckStretchEnd(JsonValue object, const StretchLimbIkSettings& settings,
+                                 StringView place) noexcept {
+        if (!GoalDiffers(settings.goal, settings.endBone)) {
+            return Result<void>::Success();
+        }
+
+        StringView goal;
+        StringView bone;
+        (void)exchange_detail::ReadString(exchange_detail::Member(object, "Goal"), goal);
+        (void)exchange_detail::ReadString(exchange_detail::Member(object, "EndBone"), bone);
+        Log::Warning(exchange_ik_rig::LogUnrealExchangeIkRig,
+                     "Unreal IK rig {Asset}: {Place} ends at the bone {Bone}, but the rig puts its "
+                     "goal {Goal} on another bone; check the start and end bones of the solver",
+                     input.asset->objectPath, place, bone, goal);
+        return Warn(AssetDiagnosticCode::UnsupportedSetting,
+                    static_cast<uint64>(ExchangeIkRigRow::Solvers), "EndBone");
+    }
+
     Result<void> ReadStretchLimb(JsonValue object, JsonValue bones, Reader& reader,
-                                 StretchLimbIkSettings& settings) noexcept {
+                                 StringView place, StretchLimbIkSettings& settings) noexcept {
         using namespace exchange_ik_rig;
         StretchRotationMode rotation = StretchRotationMode::OrientToGoal;
         const Field fields[] = {
@@ -244,6 +276,10 @@ struct ExchangeIkRigBuilder : exchange_detail::ExchangeMeshContext {
         }
 
         settings.orientsToGoal = rotation == StretchRotationMode::OrientToGoal;
+        if (auto checked = CheckStretchEnd(object, settings, place); !checked) {
+            return checked;
+        }
+
         return ForEach(bones, ExchangeIkRigRow::Solvers, "AllBoneSettings",
                        [&](JsonValue item, usize) noexcept -> Result<void> {
                            StretchLimbIkBone bone;
@@ -272,12 +308,7 @@ struct ExchangeIkRigBuilder : exchange_detail::ExchangeMeshContext {
     // UE의 솔버가 목표마다 따로 적은 본이 rig의 목표와 같은지 본다. Rocks는 rig의 본을 쓴다. item은
     // 솔버의 목표 설정이다.
     Result<void> CheckGoalBone(JsonValue item, Name goal, Name bone, StringView place) noexcept {
-        bool differs = false;
-        for (const IkRigGoal& rigGoal : out.goals_) {
-            differs = differs || (rigGoal.name == goal && rigGoal.bone != bone);
-        }
-
-        if (!differs) {
+        if (!GoalDiffers(goal, bone)) {
             return Result<void>::Success();
         }
 
@@ -480,7 +511,7 @@ struct ExchangeIkRigBuilder : exchange_detail::ExchangeMeshContext {
         case Kind::Limb:
             return ReadLimb(settings, reader, solver.limb);
         case Kind::StretchLimb:
-            return ReadStretchLimb(settings, Member(properties, "AllBoneSettings"), reader,
+            return ReadStretchLimb(settings, Member(properties, "AllBoneSettings"), reader, place,
                                    solver.stretchLimb);
         case Kind::Pole:
             return ReadPole(settings, reader, solver.pole);
@@ -593,136 +624,22 @@ struct ExchangeIkRigBuilder : exchange_detail::ExchangeMeshContext {
 };
 
 // ExchangeIkRig::Write의 단계들이다.
-struct ExchangeIkRigWriter {
-    ObjectRegistry& registry;
-    const ObjectAccessContext& access;
-    ObjectHandle output;
-    Allocator& allocator;
-
-    template <class T, class Function>
-    Result<void> With(ObjectHandle handle, Function&& function) noexcept {
-        auto borrowed = registry.ResolveForWrite<T>(access, handle);
-        if (!borrowed) {
-            return Result<void>::Failure(borrowed.Error());
-        }
-
-        auto value = borrowed.Value().Get();
-        return value ? function(*value.Value()) : Result<void>::Failure(value.Error());
-    }
-
-    // handle이 이 rig 안의 kind 솔버면 참이다.
-    bool CanReuse(ObjectHandle handle, ExchangeIkSolverKind kind) noexcept {
-        auto type = registry.AcquireType(access, handle);
-        auto outer = registry.GetOuter(access, handle);
-        return type && outer && outer.Value() == output &&
-               type.Value().Id() == exchange_ik_rig::DefinitionType(kind);
-    }
-
-    static bool Contains(Span<const ObjectHandle> handles, ObjectHandle handle) noexcept {
-        for (const ObjectHandle item : handles) {
-            if (item == handle) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    Result<RootRef<IkSolverDefinition>> Create(ExchangeIkSolverKind kind) noexcept {
-        using namespace exchange_ik_rig;
-        using Out = Result<RootRef<IkSolverDefinition>>;
-        const StringView base = SolverTypes[static_cast<usize>(kind)].name;
-        StringBuilder<32> name(allocator);
-        for (uint32 number = 0;; ++number) {
-            name.Clear();
-            auto made =
-                number == 0 ? name.TryAppend(base) : name.TryAppendFormat("{}_{}", base, number);
-            if (!made) {
-                return Out::Failure(made.Error());
-            }
-
-            auto taken = registry.IsNameTaken(access, output, name.View());
-            if (!taken) {
-                return Out::Failure(taken.Error());
-            }
-
-            if (!taken.Value()) {
-                return registry.NewObject<IkSolverDefinition>(access, DefinitionType(kind), output,
-                                                              name.View());
-            }
-        }
-    }
-
+struct ExchangeIkRigWriter : exchange_detail::ExchangeObjectWriter {
     // out[i]를 solvers[i]의 객체로 채우고 에셋의 목록을 그것으로 바꾼다.
-    Result<void> PlaceSolvers(Span<const ExchangeIkSolver> solvers,
+    Result<void> PlaceSolvers(ObjectHandle output, Span<const ExchangeIkSolver> solvers,
                               Array<ObjectHandle>& out) noexcept {
-        Array<ObjectHandle> old(allocator);
-        if (auto read = With<IkRig>(output,
-                                    [&](IkRig& rig) noexcept -> Result<void> {
-                                        return old.TryAppend(rig.solvers.View());
-                                    });
-            !read) {
-            return read;
-        }
-
-        Array<ObjectHandle> kept(allocator);
-        for (usize index = 0; index < solvers.Size(); ++index) {
-            const bool reused = index < old.Size() && !Contains(kept.View(), old[index]) &&
-                                CanReuse(old[index], solvers[index].kind);
-            const ObjectHandle handle = reused ? old[index] : ObjectHandle{};
-            if (auto pushed = out.TryPushBack(handle); !pushed) {
-                return pushed;
-            }
-
-            if (reused) {
-                if (auto pushed = kept.TryPushBack(handle); !pushed) {
-                    return pushed;
-                }
-            }
-        }
-
-        // 지울 객체의 이름을 새 객체가 쓸 수 있게 먼저 떼고 지운다.
-        if (auto detached = AssignSolvers(kept.View()); !detached) {
-            return detached;
-        }
-
-        for (const ObjectHandle handle : old) {
-            auto outer = registry.GetOuter(access, handle);
-            const bool owned = outer && outer.Value() == output;
-            if (!owned || Contains(kept.View(), handle)) {
-                continue;
-            }
-
-            if (auto discarded = registry.Discard(access, handle); !discarded) {
-                return discarded;
-            }
-        }
-
-        // 목록에 넣을 때까지 새 객체를 붙들어 둔다.
-        Array<RootRef<IkSolverDefinition>> created(allocator);
-        for (usize index = 0; index < solvers.Size(); ++index) {
-            if (!out[index].IsNull()) {
-                continue;
-            }
-
-            auto made = Create(solvers[index].kind);
-            if (!made) {
-                return Result<void>::Failure(made.Error());
-            }
-
-            out[index] = made.Value().Handle();
-            if (auto pushed = created.TryPushBack(Move(made.Value())); !pushed) {
+        Array<exchange_detail::ExchangeListedObject> wanted(allocator);
+        for (const ExchangeIkSolver& solver : solvers) {
+            const StringView name =
+                exchange_ik_rig::SolverTypes[static_cast<usize>(solver.kind)].name;
+            if (auto pushed =
+                    wanted.TryPushBack({exchange_ik_rig::DefinitionType(solver.kind), name});
+                !pushed) {
                 return pushed;
             }
         }
 
-        return AssignSolvers(out.View());
-    }
-
-    Result<void> AssignSolvers(Span<const ObjectHandle> handles) noexcept {
-        return With<IkRig>(output, [&](IkRig& rig) noexcept -> Result<void> {
-            return registry.AssignReferences(access, output, rig.solvers, handles);
-        });
+        return Place(output, &IkRig::solvers, wanted.View(), out);
     }
 
     template <class T, class Settings>
@@ -783,9 +700,9 @@ Result<void> ExchangeIkRig::Build(const ExchangeIkRigInput& input,
 
 Result<void> ExchangeIkRig::Write(ObjectRegistry& registry, const ObjectAccessContext& access,
                                   ObjectHandle output) noexcept {
-    ExchangeIkRigWriter writer{registry, access, output, *allocator_};
+    ExchangeIkRigWriter writer{{registry, access, *allocator_}};
     Array<ObjectHandle> objects(*allocator_);
-    if (auto placed = writer.PlaceSolvers(solvers_.View(), objects); !placed) {
+    if (auto placed = writer.PlaceSolvers(output, solvers_.View(), objects); !placed) {
         return placed;
     }
 
