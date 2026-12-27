@@ -91,7 +91,8 @@ public:
 
     // 뺄 타일을 고른다: 잠기지 않았고, 이 프레임에 그리지 않았고, threshold 프레임 안에 쓰지 않은
     // 것 가운데 가장 오래 쓰지 않은 것, 같으면 자세한 level, 그다음 작은 번호다. 없으면 NoTile이다.
-    uint32 FindVictim(uint64 frame, uint32 threshold) const noexcept;
+    // 한 번 없었으면 같은 프레임의 같거나 엄한 문턱에는 다시 찾지 않는다.
+    uint32 FindVictim(uint64 frame, uint32 threshold) noexcept;
 
     void Assign(uint32 tile, VirtualTextureId owner, const VirtualTexturePage& page, uint64 frame,
                 bool locked) noexcept;
@@ -131,6 +132,9 @@ private:
     // 빈 타일 번호다. 뒤에서 꺼낸다.
     Array<uint32> free_;
     uint64 residencyFrame_ = NumericLimits<uint64>::Max();
+    // 뺄 타일이 없었던 프레임과 문턱이다. 프레임 안에서 타일은 더 최근에 쓰이기만 한다.
+    uint64 crowdedFrame_ = NumericLimits<uint64>::Max();
+    uint32 crowdedThreshold_ = 0;
     uint32 columns_ = 0;
     uint32 locked_ = 0;
     uint32 dirty_ = 0;

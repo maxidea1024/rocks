@@ -130,6 +130,24 @@ TEST(VirtualTexturePageMapHandlesParentAndChildLeavingTogether) {
     CHECK(edits.edits.Size() == 3);
 }
 
+TEST(VirtualTexturePageMapEditsReachTheLargestPages) {
+    SystemAllocator allocator;
+    VirtualTexturePageMap pages(allocator, VirtualTextureMaxLevel);
+    VirtualTexturePageTableEdits edits(allocator);
+    const uint32 last = VirtualTextureMaxPagesPerAxis - 1;
+    REQUIRE(pages.Map({VirtualTextureMaxLevel, 0, 0}, 1).IsOk());
+    REQUIRE(pages.Map({0, last, last}, 9).IsOk());
+    REQUIRE(pages.BuildEdits(PoolColumns, edits).IsOk());
+    REQUIRE(edits.edits.Size() == 2);
+    CHECK(edits.edits[0].page.level == VirtualTextureMaxLevel);
+    CHECK(edits.edits[0].entry == EncodeVirtualTextureEntry(1, 0, VirtualTextureMaxLevel));
+    CHECK(edits.edits[1].page.x == last);
+    CHECK(edits.edits[1].entry == EncodeVirtualTextureEntry(1, 1, 0));
+    CHECK(edits.CountForMip(0) == 2);
+    CHECK(edits.CountForMip(1) == 1);
+    CHECK(edits.CountForMip(VirtualTextureMaxLevel) == 1);
+}
+
 TEST(VirtualTexturePageMapEditsMatchARebuiltTable) {
     SystemAllocator allocator;
     // 정사각형, 한쪽으로 긴 것, 가장 거친 level에 페이지가 여럿인 것이다.

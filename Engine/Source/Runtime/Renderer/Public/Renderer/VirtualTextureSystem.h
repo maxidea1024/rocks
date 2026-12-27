@@ -86,13 +86,14 @@ struct VirtualTextureStatistics {
 //   8; auto texture = system.Add(desc, frame);
 //   // 프레임마다
 //   (void)system.AddFeedback(scene, cells, boardFrame);
-//   if (system.Update(scene, budget, frame, targets)) {
-//       ... // targets를 그리고, system.Pages(texture)->BuildEdits로 테이블을 고친다
-//       system.Complete(scene, graphSucceeded);
-//   }
+//   (void)system.Update(scene, budget, frame, targets);   // 실패하면 targets가 빌 뿐이다
+//   ... // targets를 그리고, 장면의 텍스처마다 system.BuildEdits로 테이블을 고친다
+//   system.Complete(scene, graphSucceeded);
 //
 // 한 그래프에서 여러 장면을 그리면 모두 Update한 뒤에 BuildEdits를 부른다. 뒤의 장면이 앞 장면의
-// 오래된 타일을 빼앗을 수 있기 때문이다. Complete는 장면마다 부른다.
+// 오래된 타일을 빼앗을 수 있기 때문이다. Complete는 장면마다 부른다. Update부터 Complete까지는 한
+// 덩어리다. 그 사이에 Remove하면 targets에서 Contains가 거짓인 것을 그리지 않고, 그래프에 기록하기
+// 시작한 뒤에는 Complete 전에 Remove하지 않는다(놓은 타일을 다른 장면이 받을 수 있다).
 //
 // frame은 모든 장면이 함께 쓰는 렌더러의 프레임 번호이고 줄지 않는다. 스레드: 렌더 lane 전용이다.
 class ROCKS_RENDERER_API VirtualTextureSystem {
@@ -134,8 +135,12 @@ public:
     // 장면 안의 공간 번호(0–15)다. 있는 가상 텍스처여야 한다.
     uint32 Space(VirtualTextureId texture) const noexcept;
 
-    // 없으면 null이다. 바꾸는 쪽은 이 클래스뿐이다.
+    // 없으면 null이다. 다음 Add나 Remove까지 유효하다.
     const VirtualTexturePageMap* Pages(VirtualTextureId texture) const noexcept;
+
+    // 바뀐 페이지의 테이블 고치기 목록을 만든다. Update가 실패했어도 부른다. 고르다 만 타일이 이미
+    // 풀렸을 수 있다. 오류: 없으면 StaleHandle, 할당 실패(그래프가 실패한 것과 같이 다룬다).
+    Result<void> BuildEdits(VirtualTextureId texture, VirtualTexturePageTableEdits& out) noexcept;
 
     // 페이지 테이블 텍스처를 새로 만들었을 때 부른다. 다음 고치기가 전체를 다시 만든다.
     void RequestTableRebuild(VirtualTextureId texture) noexcept;
@@ -145,7 +150,9 @@ public:
     void Invalidate(VirtualTextureId texture, const VirtualTextureRegion& region,
                     VirtualTextureDirty dirty, uint64 frame) noexcept;
 
-    // region을 덮는 level의 페이지를 미리 만든다. 모두 있게 되면 끝난다. 끝난 뒤에는 붙잡지 않는다.
+    // region을 덮는 level의 페이지를 미리 만든다. 페이지마다 한 번씩 만들면 끝난다. 만든 페이지는
+    // 붙잡지 않으므로, 풀이 모자라면 끝날 때 이미 빠진 것이 있을 수 있다. 붙잡으면 뒤에 더한 가상
+    // 텍스처의 잠글 페이지와 서로 막혀 둘 다 끝나지 않는다.
     // 오류: 없는 가상 텍스처면 StaleHandle, level이나 region이 맞지 않으면 InvalidArgument, 끝나지
     // 않은 다른 미리 부르기와 합쳐 잠그지 않은 타일보다 많으면 CapacityExceeded, 할당 실패.
     Result<VirtualTexturePreloadId>
@@ -163,9 +170,10 @@ public:
     Result<void> AddFeedback(const RenderSceneId& scene, Span<const uint32> cells,
                              uint64 boardFrame) noexcept;
 
-    // 이 프레임에 그릴 타일을 고르고 맵에 잇는다. 성공하면 반드시 Complete를 부른다. targets는
-    // 비우고 채운다. 같은 상태와 입력은 늘 같은 순서를 낸다. 오류: 할당 실패(고른 것을 모두 물리고
-    // targets가 빈다. Complete를 부르지 않는다).
+    // 이 프레임에 그릴 타일을 고르고 맵에 잇는다. targets는 비우고 채운다. 같은 상태와 입력은 늘
+    // 같은 순서를 낸다. 예산은 이 장면의 것이다. 오류: 할당 실패(고른 것을 모두 물리고 targets가
+    // 빈다). 실패해도 자리를 내준 타일이 있을 수 있으므로, 이 장면을 그리면 BuildEdits와 Complete를
+    // 부른다.
     Result<void> Update(const RenderSceneId& scene, const VirtualTextureBudget& budget,
                         uint64 frame, Array<VirtualTexturePageTarget>& targets) noexcept;
 
@@ -177,7 +185,12 @@ public:
         return statistics_;
     }
 
-    // 없는 페이지가 나오지 않은 채 이어진 피드백 판의 수다. 가상 텍스처가 없는 장면이면 0이다.
+    // 깨끗한 판을 frame부터 다시 센다. 카메라를 옮긴 뒤에 자리 잡음을 기다릴 때 부른다. 그 전에
+    // 그린 판은 세지 않는다.
+    void RestartCleanFeedback(const RenderSceneId& scene, uint64 frame) noexcept;
+
+    // 없는 페이지가 나오지 않은 채 이어진 피드백 판의 수다. 이 장면의 타일이 빠지면 0부터 다시
+    // 센다. 가상 텍스처가 없는 장면이면 0이다.
     uint32 CleanFeedbackCount(const RenderSceneId& scene) const noexcept;
 
     // 장면의 모든 가상 텍스처가 준비되었고, 다시 그릴 것과 미리 부르기가 없고, 깨끗한 판이
@@ -200,8 +213,8 @@ private:
     struct SceneState {
         RenderSceneId scene;
         VirtualTextureId spaces[VirtualTextureSpaceCount];
-        // 가상 텍스처를 마지막으로 더한 프레임이다. 그 전의 판은 깨끗한 판으로 세지 않는다.
-        uint64 addedFrame = 0;
+        // 이 프레임보다 앞의 판은 깨끗한 판으로 세지 않는다.
+        uint64 cleanSince = 0;
         uint32 cleanFeedback = 0;
     };
 
@@ -215,12 +228,25 @@ private:
         uint64 Count() const noexcept {
             return uint64{endX - firstX} * (endY - firstY);
         }
+
+        bool Contains(const VirtualTexturePage& page) const noexcept {
+            return page.x >= firstX && page.x < endX && page.y >= firstY && page.y < endY;
+        }
     };
 
     struct PreloadState {
+        explicit PreloadState(Allocator& allocator) noexcept : remaining(allocator) {
+        }
+
+        bool Contains(VirtualTextureId owner, const VirtualTexturePage& page) const noexcept {
+            return owner == texture && page.level == level && range.Contains(page);
+        }
+
         VirtualTextureId texture;
         uint32 level = 0;
         PageRange range;
+        // 아직 한 번도 만들지 않은 페이지의 키다.
+        Array<uint32> remaining;
     };
 
     // 만들 페이지 후보다.
@@ -249,14 +275,19 @@ private:
         uint64 dirtyFrame = 0;
     };
 
-    static PageRange RangeOf(const VirtualTextureDesc& desc, const VirtualTextureRegion& region,
-                             uint32 level, float border) noexcept;
+    // region이 테두리까지 해서 닿는 페이지다. 경계에 닿기만 해도 넣는다.
+    static PageRange TouchedRange(const VirtualTextureDesc& desc,
+                                  const VirtualTextureRegion& region, uint32 level) noexcept;
+    // region을 덮는 페이지다. 끝이 페이지의 경계면 다음 페이지는 넣지 않는다.
+    static PageRange CoveringRange(const VirtualTextureDesc& desc,
+                                   const VirtualTextureRegion& region, uint32 level) noexcept;
     static bool Covers(const VirtualTextureDesc& desc, const VirtualTexturePage& page) noexcept;
     // 풀을 쓰는 모든 가상 텍스처의 잠글 페이지 수다. 아직 만들지 않은 것도 센다.
     uint64 LockedPagesOf(VirtualTexturePoolId pool) const noexcept;
 
     SceneState* FindScene(const RenderSceneId& scene) noexcept;
     const SceneState* FindScene(const RenderSceneId& scene) const noexcept;
+    // 있는 가상 텍스처의 풀은 없앨 수 없다(RemovePool).
     VirtualTexturePool& PoolOf(const Texture& texture) noexcept {
         return pools_[texture.desc.pool.slot];
     }
@@ -267,8 +298,12 @@ private:
     Result<void> CollectPreloads(const RenderSceneId& scene, uint64 frame) noexcept;
     Result<void> ProduceLocked(const SceneState& scene, const VirtualTextureBudget& budget,
                                uint64 frame) noexcept;
-    Result<void> RedrawDirty(const RenderSceneId& scene, const VirtualTextureBudget& budget,
-                             uint32 allowance, uint64 frame, uint32& used) noexcept;
+    // 다시 그릴 타일을 순서대로 dirtyTiles_에 모은다. 보이지 않는 것은 푼다.
+    Result<void> CollectDirty(const RenderSceneId& scene, const VirtualTextureBudget& budget,
+                              uint64 frame) noexcept;
+    // dirtyTiles_에서 많아야 allowance개를 그린다. next는 볼 차례이고 앞으로 나아간다.
+    Result<void> RedrawDirty(uint32 allowance, uint64 frame, usize& next, uint32& used) noexcept;
+    bool IsWaitingPreload(VirtualTextureId texture, const VirtualTexturePage& page) const noexcept;
     Result<void> RedrawContinuous(const SceneState& scene, uint32 allowance, uint32 threshold,
                                   uint64 frame) noexcept;
     // 타일을 정해 page를 잇는다. 자리가 없으면 produced가 거짓이다.

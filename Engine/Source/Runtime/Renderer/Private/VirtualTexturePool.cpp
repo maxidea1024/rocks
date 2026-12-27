@@ -25,6 +25,7 @@ Result<void> VirtualTexturePool::Reset(uint32 columns, uint32 rows) noexcept {
     dirty_ = 0;
     mipBias_ = 0.0f;
     residencyFrame_ = NumericLimits<uint64>::Max();
+    crowdedFrame_ = NumericLimits<uint64>::Max();
     if (columns == 0 || rows == 0 || columns > MaxTilesPerAxis || rows > MaxTilesPerAxis ||
         columns * rows < 2) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -56,7 +57,11 @@ uint32 VirtualTexturePool::TakeFree() noexcept {
     return free_.TryPopBack().Value();
 }
 
-uint32 VirtualTexturePool::FindVictim(uint64 frame, uint32 threshold) const noexcept {
+uint32 VirtualTexturePool::FindVictim(uint64 frame, uint32 threshold) noexcept {
+    if (crowdedFrame_ == frame && threshold >= crowdedThreshold_) {
+        return NoTile;
+    }
+
     uint32 victim = NoTile;
     for (uint32 index = 1; index < tiles_.Size(); ++index) {
         const VirtualTextureTile& tile = tiles_[index];
@@ -70,6 +75,11 @@ uint32 VirtualTexturePool::FindVictim(uint64 frame, uint32 threshold) const noex
              tile.page.level < tiles_[victim].page.level)) {
             victim = index;
         }
+    }
+
+    if (victim == NoTile) {
+        crowdedFrame_ = frame;
+        crowdedThreshold_ = threshold;
     }
 
     return victim;

@@ -90,13 +90,15 @@ public:
     // 테이블 전체를 다시 만들게 한다. 그래프가 실패했거나 테이블 텍스처를 새로 만들었을 때 부른다.
     void RequestRebuild() noexcept {
         rebuild_ = true;
+        ++revision_;
     }
 
-    // 바뀐 페이지의 고치기 목록을 만든다. poolColumns는 타일 번호를 (x, y)로 바꾸는 데 쓴다. 상태는
-    // 바꾸지 않는다. 오류: 할당 실패(out은 정해지지 않는다).
-    Result<void> BuildEdits(uint32 poolColumns, VirtualTexturePageTableEdits& out) const noexcept;
+    // 바뀐 페이지의 고치기 목록을 만든다. poolColumns는 타일 번호를 (x, y)로 바꾸는 데 쓴다. 변화는
+    // ClearChanges까지 남는다. 오류: 할당 실패(out은 정해지지 않는다. 테이블을 읽지 않는다).
+    Result<void> BuildEdits(uint32 poolColumns, VirtualTexturePageTableEdits& out) noexcept;
 
-    // 만든 목록이 GPU에 반영되었다.
+    // 마지막으로 만든 목록이 GPU에 반영되었다. 그 뒤에 바뀐 것이 있으면 아무것도 지우지 않는다.
+    // 다음 목록이 겹쳐 고쳐도 결과는 같다.
     void ClearChanges() noexcept;
 
 private:
@@ -105,6 +107,9 @@ private:
 
     HashMap<uint32, uint32> tiles_;
     HashSet<uint32> changed_;
+    // 바뀔 때마다 느는 번호와, 마지막 목록이 담은 번호다.
+    uint64 revision_ = 1;
+    uint64 builtRevision_ = 0;
     uint32 maxLevel_ = 0;
     bool rebuild_ = true;
 };

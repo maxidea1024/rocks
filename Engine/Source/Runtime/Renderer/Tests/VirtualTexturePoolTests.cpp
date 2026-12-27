@@ -84,6 +84,9 @@ TEST(VirtualTexturePoolNeverEvictsLockedOrJustDrawnTiles) {
     // 쓰지 않은 지 오래여도 이 프레임에 그린 타일은 남긴다.
     pool.MarkProduced(2, 100);
     CHECK(pool.FindVictim(100, 0) == VirtualTexturePool::NoTile);
+    // 엄한 문턱에서 없었던 것이 느슨한 문턱의 답을 막지 않는다.
+    CHECK(pool.FindVictim(110, 200) == VirtualTexturePool::NoTile);
+    CHECK(pool.FindVictim(110, 0) == 2);
     CHECK(pool.FindVictim(101, 0) == 2);
     pool.Release(1);
     CHECK(pool.LockedCount() == 0);

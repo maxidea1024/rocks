@@ -30,6 +30,7 @@ Result<void> VirtualTexturePageMap::Map(const VirtualTexturePage& page, uint32 t
         return Result<void>::Failure(inserted.Error());
     }
 
+    ++revision_;
     if (!changed_.Add(key)) {
         rebuild_ = true;
     }
@@ -43,6 +44,7 @@ void VirtualTexturePageMap::Unmap(const VirtualTexturePage& page) noexcept {
         return;
     }
 
+    ++revision_;
     // 적을 자리가 없으면 전체를 다시 만든다. 빠진 페이지를 잊으면 테이블이 남의 타일을 가리킨다.
     if (!changed_.Add(key)) {
         rebuild_ = true;
@@ -80,7 +82,7 @@ bool VirtualTexturePageMap::HasChangedAncestor(const VirtualTexturePage& page,
 }
 
 Result<void> VirtualTexturePageMap::BuildEdits(uint32 poolColumns,
-                                               VirtualTexturePageTableEdits& out) const noexcept {
+                                               VirtualTexturePageTableEdits& out) noexcept {
     out.edits.Clear();
     out.clear = rebuild_;
     uint32 changedLevels = 0;
@@ -119,10 +121,15 @@ Result<void> VirtualTexturePageMap::BuildEdits(uint32 poolColumns,
                       const VirtualTexturePageTableEdit& right) noexcept {
         return left.page.Key() > right.page.Key();
     });
+    builtRevision_ = revision_;
     return Result<void>::Success();
 }
 
 void VirtualTexturePageMap::ClearChanges() noexcept {
+    if (builtRevision_ != revision_) {
+        return;
+    }
+
     changed_.Clear();
     rebuild_ = false;
 }
