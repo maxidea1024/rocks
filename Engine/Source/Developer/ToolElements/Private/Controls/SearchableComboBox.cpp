@@ -42,12 +42,28 @@ bool MatchesComboSearch(StringView name, StringView query) noexcept {
     return true;
 }
 
+// 검색에 낱말이 하나라도 있는가다(공백뿐이면 빈 검색과 같다).
+bool HasComboSearchWord(StringView query) noexcept {
+    usize at = 0;
+    while (at < query.ByteCount()) {
+        const usize space = detail::FilterSpaceLength(query, at);
+        if (space == 0) {
+            return true;
+        }
+
+        at += space;
+    }
+
+    return false;
+}
+
 } // namespace
 
 SearchableComboBox::SearchableComboBox(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                        Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      options_(allocator), filter_(allocator) {
+      items_{.names = Array<String>(allocator), .headers = Array<String>(allocator)},
+      filter_(allocator) {
 }
 
 Result<void> SearchableComboBox::Construct(Args&& args) noexcept {
@@ -59,13 +75,15 @@ Result<void> SearchableComboBox::Construct(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (!math::IsFinite(args.fontSize) || args.fontSize < 0 || args.selected < -1 ||
-        (args.selected >= 0 && static_cast<usize>(args.selected) >= args.options.Size())) {
+    if (!math::IsFinite(args.fontSize) || args.fontSize < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     fontSize_ = args.fontSize > 0 ? args.fontSize : NormalFontSize;
-    auto copied = CopyOptions(args.options);
+    auto copied = CopyItems({.names = args.options,
+                             .headers = args.headers,
+                             .pinned = args.pinned,
+                             .selected = args.selected});
     if (!copied) {
         return Result<void>::Failure(copied.Error());
     }
@@ -75,15 +93,15 @@ Result<void> SearchableComboBox::Construct(Args&& args) noexcept {
         return Result<void>::Failure(combo.Error());
     }
 
-    options_ = Move(copied.Value());
+    items_ = Move(copied.Value());
     opening_ = Move(args.onOpening);
     emptyText_ = Move(args.emptyText);
     combo_ = combo.Value();
     auto built = combo_->Construct(
-        {.count = options_.Size(),
+        {.count = items_.names.Size(),
          .selected = args.selected,
          .makeOption = ComboBox::MakeOption::CreateLambda(
-             [this](usize index, bool) noexcept { return MakeOption(index); }),
+             [this](usize index, bool header) noexcept { return MakeOption(index, header); }),
          .makeHeader =
              ComboBox::MakeHeader::CreateLambda([this]() noexcept { return MakeHeader(); }),
          .onSelectionChanged = Move(args.onSelectionChanged),
@@ -100,33 +118,34 @@ Result<void> SearchableComboBox::Construct(Args&& args) noexcept {
     }
 
     combo_->SetOptionFilter(Delegate<bool(usize)>::CreateLambda([this](usize index) noexcept {
-        return index < options_.Size() &&
-               MatchesComboSearch(options_[index].View(), filter_.View());
+        return index < items_.pinned ||
+               (index < items_.names.Size() &&
+                MatchesComboSearch(items_.names[index].View(), filter_.View()));
     }));
     return TryAddChild(combo_);
 }
 
 Result<void> SearchableComboBox::SetOptions(Span<const StringView> options,
                                             int32 selected) noexcept {
+    return SetOptions({.names = options, .selected = selected});
+}
+
+Result<void> SearchableComboBox::SetOptions(const SearchableComboItems& items) noexcept {
     if (!combo_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (selected < -1 || (selected >= 0 && static_cast<usize>(selected) >= options.Size())) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    auto copied = CopyOptions(options);
+    auto copied = CopyItems(items);
     if (!copied) {
         return Result<void>::Failure(copied.Error());
     }
 
     // 표시 칸이 새 항목으로 지어지도록 항목을 먼저 바꾼다(실패하면 되돌린다).
-    Array<String> previous = Move(options_);
-    options_ = Move(copied.Value());
-    auto refreshed = combo_->Refresh(options_.Size(), selected);
+    Items previous = Move(items_);
+    items_ = Move(copied.Value());
+    auto refreshed = combo_->Refresh(items_.names.Size(), items.selected);
     if (!refreshed) {
-        options_ = Move(previous);
+        items_ = Move(previous);
     }
 
     return refreshed;
@@ -137,22 +156,55 @@ ComboBox* SearchableComboBox::Combo() const noexcept {
 }
 
 usize SearchableComboBox::OptionCount() const noexcept {
-    return options_.Size();
+    return items_.names.Size();
 }
 
 StringView SearchableComboBox::OptionAt(usize index) const noexcept {
-    return index < options_.Size() ? options_[index].View() : StringView{};
+    return index < items_.names.Size() ? items_.names[index].View() : StringView{};
 }
 
-Result<Array<String>> SearchableComboBox::CopyOptions(Span<const StringView> options) noexcept {
+StringView SearchableComboBox::HeaderAt(usize index) const noexcept {
+    return index < items_.headers.Size() && !items_.headers[index].IsEmpty()
+               ? items_.headers[index].View()
+               : OptionAt(index);
+}
+
+usize SearchableComboBox::PinnedCount() const noexcept {
+    return items_.pinned;
+}
+
+Result<SearchableComboBox::Items>
+SearchableComboBox::CopyItems(const SearchableComboItems& items) noexcept {
+    const usize count = items.names.Size();
+    if (items.selected < -1 ||
+        (items.selected >= 0 && static_cast<usize>(items.selected) >= count) ||
+        items.pinned > count || (items.headers.Size() != 0 && items.headers.Size() != count)) {
+        return Result<Items>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto names = CopyTexts(items.names);
+    if (!names) {
+        return Result<Items>::Failure(names.Error());
+    }
+
+    auto headers = CopyTexts(items.headers);
+    if (!headers) {
+        return Result<Items>::Failure(headers.Error());
+    }
+
+    return Result<Items>::Success(Items{
+        .names = Move(names.Value()), .headers = Move(headers.Value()), .pinned = items.pinned});
+}
+
+Result<Array<String>> SearchableComboBox::CopyTexts(Span<const StringView> texts) noexcept {
     Array<String> copies(allocator_);
-    if (auto reserved = copies.TryReserve(options.Size()); !reserved) {
+    if (auto reserved = copies.TryReserve(texts.Size()); !reserved) {
         return Result<Array<String>>::Failure(reserved.Error());
     }
 
-    for (const StringView option : options) {
+    for (const StringView text : texts) {
         String copy(allocator_);
-        if (auto assigned = copy.TryAssign(option); !assigned) {
+        if (auto assigned = copy.TryAssign(text); !assigned) {
             return Result<Array<String>>::Failure(assigned.Error());
         }
 
@@ -171,14 +223,14 @@ StringView SearchableComboBox::FilterText() const noexcept {
     return filter_.View();
 }
 
-Result<SharedPtr<Element>> SearchableComboBox::MakeOption(usize index) noexcept {
-    if (index >= options_.Size()) {
+Result<SharedPtr<Element>> SearchableComboBox::MakeOption(usize index, bool header) noexcept {
+    if (index >= items_.names.Size()) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 항목은 값이지만 묶는다 — 목록 행(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
     // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). Text 할당 실패는 InvalidArgument로 온다.
-    return MakeLabel(Text::FromValue(options_[index].View()));
+    return MakeLabel(Text::FromValue(header ? HeaderAt(index) : OptionAt(index)));
 }
 
 Result<SharedPtr<Element>> SearchableComboBox::MakeEmpty() noexcept {
@@ -287,11 +339,27 @@ void SearchableComboBox::ApplyFilter(StringView text) noexcept {
         }
     }
 
-    // 글자가 있으면 거른 첫 항목을 강조한다(UE: Enter는 FilteredOptionsSource[0]). 비우면(펼침)
-    // 선택 항목 강조를 둔다.
-    if (combo_) {
-        combo_->RefreshOptionFilter(!text.IsEmpty());
+    if (!combo_) {
+        return;
     }
+
+    // 낱말이 있으면 이름이 맞는 첫 항목을 강조한다(UE: Enter는 FilteredOptionsSource[0]). 없으면
+    // (펼침·공백뿐) 선택 항목 강조를 둔다.
+    const bool searching = HasComboSearchWord(filter_.View());
+    combo_->RefreshOptionFilter(searching);
+    if (!searching || items_.pinned == 0) {
+        return;
+    }
+
+    // 고정 항목은 이름이 맞지 않아도 보인다 — 그것을 강조하면 Enter가 뜻하지 않은 것을 고른다.
+    int32 match = -1;
+    for (usize index = 0; match < 0 && index < items_.names.Size(); ++index) {
+        if (MatchesComboSearch(items_.names[index].View(), filter_.View())) {
+            match = static_cast<int32>(index);
+        }
+    }
+
+    combo_->SetHighlighted(match);
 }
 
 Vec2 SearchableComboBox::ComputeDesiredSize(float) const noexcept {

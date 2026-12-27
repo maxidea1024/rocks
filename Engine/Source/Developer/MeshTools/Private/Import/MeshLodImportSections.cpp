@@ -3,8 +3,12 @@
 #include <MeshTools/Import/MeshLodImport.h>
 #include <MeshTools/MeshSectionEditing.h>
 
+#include <Base/NumericLimits.h>
+#include <Core/Move.h>
 #include <Core/Text/Name.h>
 #include <MeshSource/MeshSourceTypes.h>
+
+#include "../MeshSectionEntries.h"
 
 // LOD 임포트의 슬롯·섹션 규칙이다(Docs/Design/MeshEditor 10.14절 2).
 namespace rocks::mesh_import {
@@ -41,6 +45,17 @@ uint32 PreviousGroupOf(Span<const StringView> previous, Span<const StringView> g
 }
 
 } // namespace
+
+void DisableSkeletalReduction(SkeletalMeshReductionSettings& settings, uint32 lod) noexcept {
+    settings.percentTriangles = 1.0f;
+    settings.percentVertices = 1.0f;
+    settings.maxTriangles = NumericLimits<uint32>::Max();
+    settings.maxVertices = NumericLimits<uint32>::Max();
+    settings.maxTrianglesFromPercent = NumericLimits<uint32>::Max();
+    settings.maxVerticesFromPercent = NumericLimits<uint32>::Max();
+    settings.maxDeviationPercent = 0.0f;
+    settings.baseLod = static_cast<int32>(lod);
+}
 
 Result<void> EnsureGroupSlots(const MeshLodImportContext& context,
                               StructRefArray<MeshMaterialSlot>& target,
@@ -133,6 +148,29 @@ Result<void> RebuildLodSections(Span<const MeshSectionInfoEntry> table, uint32 l
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> RebuildFollowerSections(Array<MeshSectionInfoEntry>& table, uint32 follower,
+                                     bool ownsValues, Span<const uint32> previousOf,
+                                     Span<const int32> slots) noexcept {
+    Array<MeshSectionInfoEntry> next(table.GetAllocator());
+    const Span<const uint32> groups = ownsValues ? previousOf : Span<const uint32>();
+    if (auto built = RebuildLodSections(table.View(), follower, follower, groups, slots, next);
+        !built) {
+        return built;
+    }
+
+    // LOD 0과 값이 같아 넣지 않은 섹션이 있으면 모두 이어받는 것으로 읽힌다.
+    if (ownsValues) {
+        if (auto listed = mesh_sections::ListAllSections(next, follower, follower,
+                                                         static_cast<uint32>(previousOf.Size()));
+            !listed) {
+            return listed;
+        }
+    }
+
+    table = Move(next);
     return Result<void>::Success();
 }
 

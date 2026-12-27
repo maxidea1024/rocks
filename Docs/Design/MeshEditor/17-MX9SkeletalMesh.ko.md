@@ -35,7 +35,6 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 - Mesh Controller Mapping: Control Rig 대응이 없다.
 - 블렌드 마스크(UE Add Blend Mask, 열 메뉴의 "Blend Masks" 묶음): 스켈레톤의 블렌드 프로필에 마스크 방식이 없다(`BoneBlendProfileMode`는 Time과 Weight뿐). 데이터가 생기면 MX9e3의 메뉴에 더한다.
 - Attached Assets(Add Preview Asset): 스켈레톤·메시에 미리보기 부착 데이터가 없다.
-- LOD Bone Reduction(Remove Selected…): 메시 축소기와 함께 한다(MX2c4).
 - Selected Bone Weight·Selected Morph Target Vertices 겹쳐 보기: 렌더러의 보기가 먼저 있어야 한다(MX8h와 함께).
 - Bake Out Materials: 머티리얼 굽기가 먼저 있어야 한다.
 
