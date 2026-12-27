@@ -68,7 +68,7 @@ PolyteCullView MakePolyteCullView(const ViewConstants& constants,
     view.forward = forward;
     view.nearPlane = constants.nearPlane;
     // 자기 카메라라 상대 위치는 0이다.
-    view.cullCameraCount = IsPolyteOrthographic(view.current) ? 0u : 1u;
+    view.cullCameraCount = 1;
     return view;
 }
 

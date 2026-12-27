@@ -189,20 +189,19 @@ bool DependsOnViewDistance(const RenderInstanceGroupValues& values) noexcept {
 Result<void> SelectViewInstances(const RenderScene& scene, const RenderView& view,
                                  Span<const uint32> rows, WorkerScheduler& scheduler,
                                  Allocator& scratch, VisibleInstances& out) noexcept {
-    const bool byDistance = view.projection == ViewProjection::Perspective;
-    return SelectChunks(scene, rows, scheduler, scratch, out,
-                        [&view, byDistance](const GroupCells& entry, const ChunkBox& box) noexcept {
-                            const Vec3d offset = entry.origin - view.cameraLocation;
-                            if (byDistance && !MayBeInRange(entry.group->Values(), box, offset,
-                                                            view.viewDistanceScale)) {
-                                return false;
-                            }
+    return SelectChunks(
+        scene, rows, scheduler, scratch, out,
+        [&view](const GroupCells& entry, const ChunkBox& box) noexcept {
+            const Vec3d offset = entry.origin - view.cameraLocation;
+            if (!MayBeInRange(entry.group->Values(), box, offset, view.viewDistanceScale)) {
+                return false;
+            }
 
-                            const Vec3d pad(entry.pad, entry.pad, entry.pad);
-                            return Overlap(view.frustum, Box<double>(box.minimum + offset - pad,
-                                                                     box.maximum + offset + pad)) ==
-                                   QueryResult::Hit;
-                        });
+            const Vec3d pad(entry.pad, entry.pad, entry.pad);
+            return Overlap(view.frustum,
+                           Box<double>(box.minimum + offset - pad, box.maximum + offset + pad)) ==
+                   QueryResult::Hit;
+        });
 }
 
 Span<const RenderViewResult> ShadowDistanceViews(Span<const RenderViewResult> views,
@@ -220,12 +219,8 @@ Span<const RenderViewResult> ShadowDistanceViews(Span<const RenderViewResult> vi
 
 Span<const RenderViewResult>
 ShadowInstanceDistanceViews(Span<const RenderViewResult> distanceViews) noexcept {
-    bool isMeasured = distanceViews.Size() <= MaxShadowCullCameras;
-    for (const RenderViewResult& result : distanceViews) {
-        isMeasured = isMeasured && result.view.projection == ViewProjection::Perspective;
-    }
-
-    return isMeasured ? distanceViews : Span<const RenderViewResult>();
+    return distanceViews.Size() <= MaxShadowCullCameras ? distanceViews
+                                                        : Span<const RenderViewResult>();
 }
 
 Result<void> SelectShadowInstances(const RenderScene& scene, const ShadowViewSetup& setup,

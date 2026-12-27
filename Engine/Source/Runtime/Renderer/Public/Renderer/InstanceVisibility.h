@@ -37,9 +37,9 @@ inline constexpr usize InstanceVisibilityMinBatchChunks = 1024;
 ROCKS_RENDERER_API bool DependsOnViewDistance(const RenderInstanceGroupValues& values) noexcept;
 
 // rows(오름차순 장면 행) 가운데 묶음마다 view frustum과 겹치고 그리기 거리 안에 인스턴스가 있을 수
-// 있는 chunk를 out에 담는다(앞 내용은 지운다). chunk 상자는 그 행의 WPO 변위 한도만큼 늘린다. 직교
-// view는 거리를 보지 않는다. 묶음이 아닌 행은 건너뛴다. scratch는 여러 스레드가 해제한다. 오류:
-// 할당 실패(out은 비운다).
+// 있는 chunk를 out에 담는다(앞 내용은 지운다). chunk 상자는 그 행의 WPO 변위 한도만큼 늘린다.
+// 거리는 원근 view와 직교 view 모두 카메라에서 잰다. 묶음이 아닌 행은 건너뛴다. scratch는 여러
+// 스레드가 해제한다. 오류: 할당 실패(out은 비운다).
 ROCKS_RENDERER_API Result<void> SelectViewInstances(const RenderScene& scene,
                                                     const RenderView& view, Span<const uint32> rows,
                                                     WorkerScheduler& scheduler, Allocator& scratch,
@@ -55,7 +55,7 @@ ShadowDistanceViews(Span<const RenderViewResult> views, const ShadowViewGroup& g
                     const ShadowViewSetup& setup) noexcept;
 
 // distanceViews 가운데 인스턴스마다의 거리를 재는 화면이다. CPU 판정과 그림자 상수가 같은 답을
-// 쓴다. MaxShadowCullCameras보다 많거나 직교 view가 있으면 비어 있고, 그때는 거리로 빼지 않는다.
+// 쓴다. MaxShadowCullCameras보다 많으면 비어 있고, 그때는 거리로 빼지 않는다.
 ROCKS_RENDERER_API Span<const RenderViewResult>
 ShadowInstanceDistanceViews(Span<const RenderViewResult> distanceViews) noexcept;
 

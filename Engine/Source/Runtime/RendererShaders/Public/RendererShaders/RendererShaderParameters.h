@@ -930,8 +930,7 @@ struct alignas(16) InstanceCullConstants {
     shader::ShaderUint4 counts;
     // view renderSize x·y와 HZB 크기 x·y다(판정 사각형은 view 상대 — 27.3절).
     shader::ShaderInt4 sizes;
-    // 단계 viewToClip의 M22·M32, 직교 여부(1), 인스턴스 묶음을 그리기 거리로 버리는가(1 — 지금
-    // view가 원근일 때)다.
+    // 단계 viewToClip의 M22·M32, 직교 여부(1), 예약 0이다.
     shader::ShaderFloat4 projection;
 };
 

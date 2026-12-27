@@ -183,9 +183,8 @@ TEST(InstanceVisibility_KeepsEveryVisibleInstance) {
                 const BoxSphereBounds<double> bounds = bench.InstanceBounds(row, slot);
                 const Vec3d origin = bounds.origin - view.cameraLocation;
                 const Box<double> box(origin - bounds.boxExtent, origin + bounds.boxExtent);
-                const bool isVisible =
-                    Overlap(view.frustum, box) == QueryResult::Hit &&
-                    (isOrthographic || IsInRange(group.Values(), bounds.origin, view));
+                const bool isVisible = Overlap(view.frustum, box) == QueryResult::Hit &&
+                                       IsInRange(group.Values(), bounds.origin, view);
                 missed += isVisible && !HasChunk(visible, *entry, slot / InstanceChunkSlots);
             }
         }
@@ -301,7 +300,7 @@ TEST(InstanceVisibility_DistanceCutsWholeChunks) {
     desc.orthoWidth = 1000.0;
     desc.orthoFarPlane = 50000.0;
     view = render::MakeRenderView(desc).Value();
-    CHECK(count() == 128);
+    CHECK(count() == 64 && visible.chunks[0].chunk == 0);
 
     // 최소 거리는 끝 거리가 있을 때만 가까운 무리를 뺀다.
     view = render::MakeRenderView(ViewAt(Vec3d(-1000.0, 0.0, 0.0))).Value();
@@ -391,10 +390,10 @@ TEST(InstanceVisibility_ShadowsUseTheirViews) {
     // 광원은 X 10000의 무리에만 닿는다. 첫 view에서는 멀고 둘째 view에서는 가깝다.
     CHECK(count(0, 1) == 0 && count(1, 1) == 64 && count(0, 2) == 64);
     CHECK(visible.chunks[0].chunk == 1);
-    // 거리를 보는 view가 없거나 직교 view가 있으면 거리로 빼지 않는다.
+    // 거리를 보는 view가 없으면 거리로 빼지 않는다. 직교 view의 거리도 본다.
     CHECK(count(0, 0) == 64);
     views[0].view.projection = render::ViewProjection::Orthographic;
-    CHECK(count(0, 1) == 64);
+    CHECK(count(0, 1) == 0);
 }
 
 // 그림자의 거리를 재는 화면은 종류마다 정해져 있고, 상수에 담지 못하는 묶음은 거리로 빼지 않는다.
@@ -430,7 +429,7 @@ TEST(InstanceVisibility_ShadowDistanceViews) {
     CHECK(render::ShadowInstanceDistanceViews(measured(render::ShadowViewKind::Spot)).IsEmpty());
     group.viewCount = 2;
     views[2].view.projection = render::ViewProjection::Orthographic;
-    CHECK(render::ShadowInstanceDistanceViews(measured(render::ShadowViewKind::Spot)).IsEmpty());
+    CHECK(render::ShadowInstanceDistanceViews(measured(render::ShadowViewKind::Spot)).Size() == 2);
 }
 
 // 그림자 상수의 카메라는 그림자 정점이 쓰는 원점에서 잰 위치다. 남는 칸은 0이다.

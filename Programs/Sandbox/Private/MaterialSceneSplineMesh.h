@@ -36,6 +36,9 @@ inline constexpr rocks::uint32 SplineMeshSceneMeshCount =
 inline constexpr rocks::render::RenderSceneId SplineMeshSceneId{77, 1, 0};
 // 덜 자세한 run이 고르는 cluster의 모서리 길이(픽셀)다.
 inline constexpr float SplineMeshSceneCoarseEdge = 4.0f;
+// 휘지 않은 메시의 PolyteDagInput::maxEdgeLengthFactor다. 접은 모서리 길이의 1/16을 오차로 치므로,
+// 가장 자세한 run은 접지 않은 cluster를, 덜 자세한 run은 접은 cluster를 고른다.
+inline constexpr float SplineMeshSceneEdgeFactor = 16.0f;
 
 // 장면을 그리는 방법이다.
 enum class SplineMeshSceneMode : rocks::uint8 {

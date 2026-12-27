@@ -38,6 +38,13 @@ SceneImageDifference CompareSceneVelocity(const rocks::Array<rocks::uint8>& left
 SceneImageDifference CompareSceneShadowAtlas(const rocks::Array<rocks::uint8>& left,
                                              const rocks::Array<rocks::uint8>& right) noexcept;
 
+// 한 변이 size인 D16 그림자 atlas 둘에서, 래스터 자리의 반올림으로 설명되지 않는 텍셀의 수다. 같은
+// 삼각형을 다른 자리의 viewport에 그리면 꼭짓점이 1/256 텍셀의 격자에 다르게 붙고, 깊이는 그 거리에
+// 텍셀 사이의 기울기를 곱한 만큼 달라진다. 텍셀마다 한 단계 + 기울기의 1/64까지 허용한다.
+rocks::usize CountShadowDepthMismatches(const rocks::Array<rocks::uint8>& left,
+                                        const rocks::Array<rocks::uint8>& right,
+                                        rocks::uint32 size) noexcept;
+
 // half 목록의 index번째 값이다.
 double SceneHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept;
 

@@ -81,8 +81,7 @@ bool IsInstanceGroupSceneVoxelMode(InstanceGroupSceneMode mode) noexcept;
 // voxel run의 설정이다. 모든 페이지를 한 프레임에 만들고 태양은 voxel 전용 그림자 맵을 쓴다.
 rocks::render::VoxelConeTracingSettings InstanceGroupSceneVoxelSettings() noexcept;
 
-// 앞에서 보는 원근 view(step 4에서 움직인다)와 옆에서 보는 직교 view다. 직교 view는 거리로 자르지
-// 않는다.
+// 앞에서 보는 원근 view(step 4에서 움직인다)와 옆에서 보는 직교 view다.
 void MakeInstanceGroupSceneViews(
     rocks::render::RenderPath path, rocks::uint32 step,
     rocks::render::ViewDesc (&views)[InstanceGroupSceneViewCount]) noexcept;
@@ -122,8 +121,6 @@ private:
         rocks::Array<rocks::uint32> generations;
         rocks::Array<rocks::uint32> randomSlots;
         rocks::Array<float> randoms;
-        rocks::Array<rocks::uint32> customSlots;
-        rocks::Array<float> customData;
         rocks::Array<rocks::uint32> emptied;
     };
 
@@ -139,6 +136,8 @@ private:
     bool PushUpdate(rocks::render::RenderInstanceId id,
                     const rocks::render::RenderInstanceGroupValues& values,
                     const GroupArrays& arrays) noexcept;
+
+    rocks::Allocator& allocator_;
 
     // 묶음 셋과, 버퍼를 늘리는 묶음이다.
     GroupArrays groups_[InstanceGroupSceneGroups + 1];
@@ -186,8 +185,9 @@ struct InstanceGroupSceneReadback {
         rocks::Array<float> depth;
         // 화소마다 half 둘이다. 첫 프레임은 이전 프레임이 없어 비어 있다.
         rocks::Array<rocks::uint8> velocity;
-        // D16이다.
+        // D16이고 한 변이 atlasSize다.
         rocks::Array<rocks::uint8> atlas;
+        rocks::uint32 atlasSize = 0;
         // RGBA16Float다. 값 run만 읽는다.
         rocks::Array<rocks::uint8> sceneColor;
         // voxel run만 채운다.
@@ -218,9 +218,9 @@ enum class InstanceGroupSceneMatch : rocks::uint8 {
     Edges,
     // 모든 값이 bit까지 같다. 같은 묶음을 다른 버퍼에서 읽는 run이다.
     Bits,
-    // 깊이와 velocity는 같고 그림자 깊이는 D16 한 단계까지 다르다. 캐시에 그려 옮긴 깊이는 atlas에
-    // 바로 그린 깊이와 보간의 반올림이 다르다.
-    ShadowDepthStep
+    // 깊이와 velocity는 같고 그림자 깊이는 래스터 자리의 반올림만큼 다르다. 캐시에 그려 옮긴 깊이와
+    // atlas에 바로 그린 깊이는 viewport 자리가 다르다(CountShadowDepthMismatches).
+    ShadowRaster
 };
 
 // 묶음 run을 기준 run과 match만큼 대조한다.

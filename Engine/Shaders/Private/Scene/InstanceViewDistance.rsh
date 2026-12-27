@@ -8,10 +8,10 @@
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
 
-// 인스턴스가 거리 밖이면 clip 공간 밖의 점, 아니면 clip이다. 직교 view는 거리로 버리지 않는다.
+// 인스턴스가 거리 밖이면 clip 공간 밖의 점, 아니면 clip이다. 거리는 원근 view와 직교 view 모두 카메라에서 잰다.
 float4 InstanceClipInView(GpuSceneInstance instance, float4 limits, float4 clip) {
     precise float4 position = clip;
-    if (InstanceHasDrawDistance(limits) && viewToClip._44 < 1.0) {
+    if (InstanceHasDrawDistance(limits)) {
         const float3 center = GpuSceneTranslatedWorldPosition(instance, instance.localBoundsCenter);
         position = InstanceInDrawDistance(limits, dot(center, center)) ? clip : InstanceHiddenClipPosition;
     }

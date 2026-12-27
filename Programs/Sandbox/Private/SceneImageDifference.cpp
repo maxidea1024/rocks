@@ -14,11 +14,27 @@ constexpr double DisplayTolerance = 3.0;
 constexpr double DepthTolerance = 2.0e-6;
 constexpr double VelocityTolerance = 1.0e-4;
 constexpr double AtlasTolerance = 2.0;
+// 깊이 한 단계와, 텍셀 사이 기울기에 곱하는 자리 오차(텍셀)다.
+constexpr double AtlasRasterStep = 1.0;
+constexpr double AtlasRasterShift = 1.0 / 64.0;
 // 벽의 역 z보다 이만큼 크면 벽 앞이다.
 constexpr float WallDepthMargin = 1.05f;
 
 double SceneUnorm16At(const Array<uint8>& bytes, usize at) noexcept {
     return bytes[at] | (bytes[at + 1] << 8);
+}
+
+// 텍셀 (x, y)와 상하좌우 이웃의 깊이 차이 가운데 가장 큰 것이다.
+double AtlasSlopeAt(const Array<uint8>& bytes, uint32 size, uint32 x, uint32 y) noexcept {
+    const auto at = [&bytes, size](uint32 column, uint32 row) noexcept {
+        return SceneUnorm16At(bytes, (usize{row} * size + column) * 2);
+    };
+    const double center = at(x, y);
+    double slope = 0.0;
+    slope = x > 0 ? math::Max(slope, math::Abs(at(x - 1, y) - center)) : slope;
+    slope = x + 1 < size ? math::Max(slope, math::Abs(at(x + 1, y) - center)) : slope;
+    slope = y > 0 ? math::Max(slope, math::Abs(at(x, y - 1) - center)) : slope;
+    return y + 1 < size ? math::Max(slope, math::Abs(at(x, y + 1) - center)) : slope;
 }
 
 } // namespace
@@ -69,6 +85,27 @@ SceneImageDifference CompareSceneShadowAtlas(const Array<uint8>& left,
     }
 
     return result;
+}
+
+usize CountShadowDepthMismatches(const Array<uint8>& left, const Array<uint8>& right,
+                                 uint32 size) noexcept {
+    usize mismatches = 0;
+    for (uint32 y = 0; y < size; ++y) {
+        for (uint32 x = 0; x < size; ++x) {
+            const usize at = (usize{y} * size + x) * 2;
+            const double difference =
+                math::Abs(SceneUnorm16At(left, at) - SceneUnorm16At(right, at));
+            if (difference <= AtlasRasterStep) {
+                continue;
+            }
+
+            const double slope =
+                math::Max(AtlasSlopeAt(left, size, x, y), AtlasSlopeAt(right, size, x, y));
+            mismatches += difference > AtlasRasterStep + slope * AtlasRasterShift ? 1u : 0u;
+        }
+    }
+
+    return mismatches;
 }
 
 double SceneHalfAt(const Array<uint8>& bytes, usize index) noexcept {

@@ -14206,6 +14206,7 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
             ok = ok && gpuScene != nullptr;
             if (ok) {
                 record.capacity = gpuScene->Capacity();
+                record.atlasSize = renderer.Shadows().atlas.size;
                 record.waiting = static_cast<uint32>(gpuScene->WaitingRows().Size());
                 for (const render::ShadowCacheMode cacheMode : gpu.LastFrameShadowCacheModes()) {
                     record.shadowRefreshes += cacheMode == render::ShadowCacheMode::Refresh ? 1 : 0;
@@ -14335,7 +14336,7 @@ void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, A
                                 InstanceGroupSceneMatch::Bits, &Check);
     CheckInstanceGroupScenePair("without shadow caches", run(InstanceGroupSceneMode::Groups),
                                 run(InstanceGroupSceneMode::UncachedGroups),
-                                InstanceGroupSceneMatch::ShadowDepthStep, &Check);
+                                InstanceGroupSceneMatch::ShadowRaster, &Check);
     CheckInstanceGroupScenePair("distance limits", run(InstanceGroupSceneMode::LimitedMeshes),
                                 run(InstanceGroupSceneMode::LimitedGroups),
                                 InstanceGroupSceneMatch::Edges, &Check);
@@ -14454,6 +14455,9 @@ bool BuildSplineScenePolyte(Allocator& allocator, uint32 index, PolyteTestMesh& 
     input.indices = indices.View();
     input.triangleSections = sections.View();
     input.explicitTangents = true;
+    // 곧은 관의 옆면은 평면이라 모서리를 접어도 오차가 0이다. 휘면 모양이 달라지므로 접은 모서리의
+    // 길이를 오차로 친다(Renderer 56.10.6절).
+    input.maxEdgeLengthFactor = SplineMeshSceneEdgeFactor;
     PolyteEncodeSettings settings;
     settings.normalPrecision = 15;
     settings.tangentPrecision = 12;

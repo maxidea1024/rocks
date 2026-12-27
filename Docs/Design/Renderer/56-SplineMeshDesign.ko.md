@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 56. 스플라인 메시 설계(2026-12-26, 개정 752)
+## 56. 스플라인 메시 설계(2026-12-27, 개정 900)
 
 `SplineMeshComponent`([엔진 런타임 46장](../EngineRuntime/46-SplineMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다. 휘는 식은 46.3절이 정하고 이 장은 옮긴다. CM6b4는 정점 셰이더로 그리는 길 전부, CM6b5는 Polyte 메시다.
 
@@ -148,6 +148,10 @@ Polyte의 파라미터 묶음 가운데 위 셰이더의 것에 `polyteInstanceC
 - Radia 카드에는 넣지 않는다(MRD51).
 - 그림자 캐시는 `ShapeFrame`으로 다시 그린다. page 서명은 정적 메시와 같다.
 - CPU 기준 구현(`PolyteCullReference`, `PolyteRasterReference`)이 같은 식을 double로 계산한다. 휘는 식은 Renderer의 `SplineMeshReference`에 두고 셰이더, `SplineMeshCurve`와 대조한다. 식의 셰이더 파일은 `VertexInput/SplineMeshFormula.rsh` 하나이고, 메시 pass와 Polyte가 자기 버퍼 이름을 매크로로 준다.
+
+#### 56.10.6 단순화와 `maxEdgeLengthFactor`
+
+계층의 오차는 휘지 않은 메시에서 잰다. 곧은 관의 옆면처럼 평평한 부분은 모서리를 접어도 오차가 0이라, 아무리 가까이서 보아도 접은 cluster가 그려지고 곡선이 각진다. 엔진이 오차를 바꾸지는 않는다. UE와 같이 메시의 `VirtualGeometrySettings::maxEdgeLengthFactor`(UE `MaxEdgeLengthFactor` — `EngineTypes.h:3360–3365`, 스플라인 메시와 WPO로 모양이 바뀌는 메시에 쓰라고 적혀 있다)를 켠다. 값이 F면 접은 모서리 길이의 1/F을 오차로 친다. 휘어 쓸 메시는 16을 권한다(지형의 기본값과 같다). 장면 `SM`의 메시도 16이다.
 
 ### 56.11 단계, 결정, 시험
 

@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 55. 인스턴스 묶음 설계(2026-12-26, 개정 754)
+## 55. 인스턴스 묶음 설계(2026-12-27, 개정 900)
 
 `InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절). 개정 733은 55.2절의 계약 둘을 더했다. 개정 736은 55.5절을 다시 정했다: 구간 목록 대신 보이는 chunk 목록과 bit, index 버퍼 하나, 거리 배율의 자리, 정적 caster 조건, velocity 하한(MRD36–MRD39). 개정 737은 거리의 자리를 고쳤다: 배율을 곱한 값을 묶음 테이블에 담는다(MRD40). fade도 인스턴스 bounds의 중심에서 재고(UE), 머티리얼 공급과 그림자 카메라, 바인딩을 구체로 적었다(55.4·55.5절). 개정 738은 RSI2b 리뷰를 반영했다: 정점 단계의 Local → World와 `ObjectPosition`은 인스턴스 값이다(MRD41). 개정 740은 RSI3을 셋으로 나누고 picking, 물체별 반투명 그림자, VCT 복셀화를 구체로 적었다(55.5절 "RSI3a"). 개정 741은 VCT를 구현에 맞췄다: 값만 바뀐 조각과 GPU 행을 기다리는 page는 dirty가 아니라 stale이다. 장면 IG에 VCT run을 더했다. 개정 742는 거리장과 Radia를 구체로 적었다(55.5절 "RSI3b", MRD44·MRD45). 개정 739는 장치 self-test 장면 IG를 적었다(55.8절). 개정 735는 RSI1 구현에 맞춰 갱신 계약(55.2절), 부호 bit(55.3절), 할당기와 버퍼 늘리기 순서(55.4절)를 고쳤다. 개정 743은 RSI3a 리뷰를 반영했다: VCT의 점유와 바뀜을 chunk 상자가 아니라 인스턴스 상자로 세고, 불투명도 voxel을 인스턴스 여럿씩 dispatch한다. 개정 744는 RSI3b 구현에 맞췄다: 카드 묶음의 키는 `SceneInstance`이고, 장면 RD에 인스턴스 묶음 run을 더했다(55.8절). 개정 745는 RSI3b 리뷰를 반영했다: 구간을 옮기거나 잃은 묶음의 객체를 모두 바뀐 자리로 내고, RSI4에서 잴 것을 더했다. 개정 747은 Polyte를 구현에 맞춰 적었다(55.5절 "RSI3c", MRD47). 개정 748은 RSI3c 리뷰를 반영했다: 그릴 인스턴스가 없는 묶음은 Polyte 목록의 view를 만들지 않고, Fallback 보기는 인스턴스의 거리를 하나씩 잰다. 장면 PY에 인스턴스 묶음 그림 넷을 더했다(55.8절). 개정 749는 컴포넌트 연결(EngineRuntime 43.12절 CM6a4b)과 함께 온 둘이다: 고르지 못하는 인스턴스의 표시 `RenderInstanceEditorUnpickable`(49.4절)과, 게임 쪽도 쓰는 장치 상한 함수 `SceneInstanceLimit`(`RenderData/SceneBufferLimits.h`)이다. 개정 753은 grass map 그리기를 구현에 맞춰 다시 적었다(55.7절): 요청과 결과의 짝은 readback tag이고, 낡은 값은 게임 쪽이 판정한다. 개정 754는 grass map 그림에 물리 머티리얼 번호 장을 더한다(55.7절, Terrain 4.7절 TN15e).
 
@@ -127,19 +127,19 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 
 어느 자리를 그리는가는 목록에 적지 않는다. 쓰는 쪽이 chunk마다 묶음의 bit를 읽는다: 점유 bit, 부호 bit, 이 프레임에 움직인 bit(`RenderInstanceGroup::MovingMask`). bit 연산이 빈 자리, 부호, velocity를 한 번에 거르므로 자리 구간 목록을 만들고 쪼개는 일이 없다. 묶음 행이 `groups`에 없으면 **모든 인스턴스를 그린다**. 판정을 거치지 않은 행 목록을 넘긴 곳이 묶음을 조용히 빠뜨리지 않는다. 항목이 있고 `instanceCount`가 0이면 그릴 것이 없다.
 
-거리: 재는 점은 인스턴스 bounds의 **중심**이다. 끝 거리가 0보다 클 때만 자른다: 거리 > 끝이거나 거리 < 최소면 뺀다. 끝 거리가 없으면 최소 거리도 보지 않는다(UE `GetInstanceDrawDistanceMinMax` — `InstancedStaticMesh.cpp:1767–1790`). 두 거리에 view의 거리 배율을 곱한다. 직교 view는 거리로 자르지 않는다(지금 행 규칙과 같다).
+거리: 재는 점은 인스턴스 bounds의 **중심**이다. 끝 거리가 0보다 클 때만 자른다: 거리 > 끝이거나 거리 < 최소면 뺀다. 끝 거리가 없으면 최소 거리도 보지 않는다(UE `GetInstanceDrawDistanceMinMax` — `InstancedStaticMesh.cpp:1767–1790`). 두 거리에 view의 거리 배율을 곱한다. 직교 view도 카메라에서 잰 거리로 자른다. 낱개 메시의 규칙과 같고(UE `SceneVisibility.cpp:867–1032`), UE의 Nanite 인스턴스 cull도 투영을 가리지 않는다(`NaniteCullingCommon.ush:434–446`).
 - CPU: chunk 상자의 가장 가까운 점이 끝보다 멀거나 가장 먼 점이 최소보다 가까울 때만 chunk를 뺀다. 상자가 중심을 모두 담으므로 놓치지 않는다. 비교에 상대 1e-4의 여유를 둔다(셰이더의 float 거리와 어긋나도 chunk를 먼저 버리지 않는다).
 - 정점 셰이더: 화면과 그림자의 모든 pass가 부른다. 정점 입력이 `VertexInputDrawLimits(instance)`로 묶음 float4 0을 준다. 묶음이 없는 정점 입력(지형, 입자, 스킨, Polyte)은 0이다. Polyte는 인스턴스 cull이 자른다(RSI3). 뺄 인스턴스의 정점은 모두 clip 공간 밖의 같은 점 (2, 2, 2, 1)로 내보낸다. 한 인스턴스의 정점은 모두 같은 답을 얻으므로 삼각형이 통째로 사라진다. NaN은 쓰지 않는다(빠른 수학을 켠 셰이더 컴파일러마다 다르다). HZB가 없는 장치에서도 화면이 같다. **화면을 정하는 것은 이 판정 하나다.** 나머지 둘은 일을 줄일 뿐이다.
 - HZB 단계: candidate 판정에서 같은 셰이더 함수(`InstanceDrawDistance.rsh`)로 뺀다. 1차와 2차 모두 지금 카메라와 지금 변환으로 잰다(1차의 직전 행렬로 재면 방금 들어온 인스턴스를 뺀다). 1차에서 거리로 뺀 것은 2차에서도 빠진다. 늘 보이는 후보(WPO 한도 없음)도 거리로는 뺀다.
 
-셰이더의 거리 배율은 묶음 값에 이미 들어 있다(55.4절). 직교 view는 정점 셰이더가 `viewToClip._44 ≥ 1`로 안다. view 상수는 바꾸지 않는다. VCT 복셀화와 Radia 카드 capture는 거리로 버리지 않는다(화면 카메라와 무관하다). 카드 capture는 직교 view라 저절로 그렇고, 복셀화 셰이더는 거리 판정을 부르지 않는다.
+셰이더의 거리 배율은 묶음 값에 이미 들어 있다(55.4절). view 상수는 바꾸지 않는다. VCT 복셀화와 Radia 카드 capture는 거리로 버리지 않는다(화면 카메라와 무관하다). 두 셰이더는 거리 판정을 부르지 않는다.
 
 **그림자.** cascade와 local 그림자도 같은 chunk 판정을 쓴다. 거리는 그림자를 쓰는 view의 카메라로 잰다. 그림자 view 상수(`ShadowDepthConstants`)에 `shadowCullCameras[4]`를 더한다. xyz는 카메라 위치 − 그림자 문맥 view의 카메라 위치(그림자 정점의 translated world와 같은 원점)다. 수는 `shadowLinearDepth.z`에 담는다. 하나라도 범위 안이면 남긴다(지금 `ShadowCasterInDrawDistance`와 같은 뜻). 수가 0이면 거리로 버리지 않는다. 어느 카메라를 담는지는 CPU 판정과 상수 채우기가 같은 함수(`ShadowDistanceViews`, `ShadowInstanceDistanceViews`)로 정한다.
 
 | 그림자 view | 카메라 |
 |---|---|
 | `Cascade` | 그 cascade의 view 하나 |
-| local(spot, point 면) | 그 그림자를 쓰는 같은 묶음의 view 모두. 넷을 넘거나 직교 view가 있으면 0 |
+| local(spot, point 면) | 그 그림자를 쓰는 같은 묶음의 view 모두. 넷을 넘으면 0 |
 | 물체별 그림자(inset, 자기 전용) | local과 같다 |
 | `VoxelSun` | 0 |
 
@@ -223,7 +223,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 - **GPU Scene.** 묶음의 모든 자리가 같은 Polyte 메시 행과 같은 section 구간을 가리킨다. Masked 플래그도 자리마다 쓴다. 메시, 머티리얼 구성, section 구간이 바뀌면 모든 자리를 다시 올린다.
 - **후보.** 화면(`PolyteViewRows`), custom depth·집기·선택(`PolyteListRows`), 그림자(`ShadowCasterLists`)가 모두 `DrawRows`로 자리를 돈다. chunk 판정이 고른 자리만 들고, 그런 자리가 없는 묶음은 아무것도 넣지 않는다. velocity 표시와 그림자의 정적·움직임 몫은 자리마다다. 후보는 word 둘이고 CPU가 view마다 올린다. 보이는 인스턴스 10만 개면 view마다 0.8 MB다. RSI4에서 잰다.
 - **그리기 거리.** `PolyteInstanceCull`이 정점 셰이더와 같은 식, 같은 묶음 값으로 판정한다. 여유를 두지 않는다: Polyte에서는 이 판정이 화면을 정한다(MRD37의 정점 셰이더 자리). 뺀 인스턴스는 보류 목록에도 넣지 않는다. "늘 보임"도 거리는 본다.
-- **거리를 재는 카메라.** culling view가 자기 카메라 목록을 갖는다(최대 4 — MRD47). 원근 view는 자기 카메라 하나, 그림자는 그것을 보는 화면 view들(`ShadowInstanceDistanceViews`), 직교 화면과 Radia 카드는 없음이다. 목록이 비면 자르지 않는다. 여럿이면 하나라도 안이면 그린다.
+- **거리를 재는 카메라.** culling view가 자기 카메라 목록을 갖는다(최대 4 — MRD47). 화면 view는 자기 카메라 하나, 그림자는 그것을 보는 화면 view들(`ShadowInstanceDistanceViews`), Radia 카드는 없음이다. 목록이 비면 자르지 않는다. 여럿이면 하나라도 안이면 그린다.
 - **Radia 카드.** 카드의 주인 인스턴스 하나만 후보로 넣는다.
 - **Fallback 시각화.** 보통 메시로 그린 묶음은 보이는 인스턴스마다 상자를 그리고, 이유의 수도 인스턴스로 센다.
 - **셰이딩.** `Polyte` 정점 입력이 `MATERIAL_SUPPLY_INSTANCE_GROUP`을 켜므로 custom data, random, fade, primitive 값은 보통 메시의 묶음과 같은 공급을 지난다(55.4절).
@@ -274,9 +274,9 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | 비교 | 기준 | 허용 |
 |---|---|---|
 | 묶음 | 같은 변환의 낱개 메시 | 화면, 깊이, velocity, 그림자 atlas에서 물체 경계의 화소(0.4 %). 변환을 float로 다시 곱하기 때문이다 |
-| 거리 제한이 있는 묶음(520–640 cm) | 같은 제한의 낱개 메시 | 위와 같음. 직교 view는 자르지 않는다 |
+| 거리 제한이 있는 묶음(520–640 cm) | 같은 제한의 낱개 메시 | 위와 같음. 직교 view도 같은 거리로 자른다 |
 | 처음 512행에서 버퍼를 늘리는 묶음 | 묶음 | 모든 프레임이 bit까지 같음 |
-| 그림자 캐시를 끈 묶음 | 묶음 | 깊이와 velocity는 bit까지 같고 그림자 atlas는 D16 한 단계까지, 화면은 물체 경계의 화소(0.4 %) |
+| 그림자 캐시를 끈 묶음 | 묶음 | 깊이와 velocity는 bit까지 같다. 그림자 atlas는 텍셀마다 D16 한 단계 + 이웃 텍셀과의 기울기 × 1/64까지다: 캐시와 atlas의 viewport 자리가 달라 꼭짓점이 1/256 텍셀 격자에 다르게 붙는다. 화면은 물체 경계의 화소(0.4 %) |
 | VCT를 켠 묶음(가운데 묶음은 동적 층) | VCT를 켠 낱개 메시 | 화면과 그림자 atlas(`VoxelSun` 포함)는 물체 경계의 화소(0.4 %). voxel은 page마다 대조해 opacity와 albedo가 다른 것이 채워진 voxel의 0.4 %까지. 한쪽에만 있는 brick은 비어 있어야 한다 |
 | custom data, random, fade를 색으로 내는 묶음과 낱개 메시 | CPU 식 | 0.002 |
 

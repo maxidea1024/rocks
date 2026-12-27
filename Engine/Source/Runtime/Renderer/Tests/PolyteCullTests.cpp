@@ -87,7 +87,7 @@ TEST(PolyteCullView_EncodesTheRows) {
     CHECK(rows[polyte_layout::PolyteViewCullCameras + 1].y == 40.0f);
 }
 
-// 원근 view는 자기 카메라에서 인스턴스의 거리를 재고, 직교 view는 재지 않는다.
+// 원근 view와 직교 view 모두 자기 카메라에서 인스턴스의 거리를 잰다.
 TEST(PolyteCullView_MeasuresFromItsCamera) {
     ViewConstants constants;
     const shader::ShaderFloat3 forward{1.0f, 0.0f, 0.0f};
@@ -95,7 +95,7 @@ TEST(PolyteCullView_MeasuresFromItsCamera) {
     const PolyteCullView view = MakePolyteCullView(constants, forward, CullViewSize);
     CHECK(view.cullCameraCount == 1 && view.cullCameras[0].x == 0.0f);
     constants.viewToClip = MakeCullOrthoView().current.viewToClip;
-    CHECK(MakePolyteCullView(constants, forward, CullViewSize).cullCameraCount == 0);
+    CHECK(MakePolyteCullView(constants, forward, CullViewSize).cullCameraCount == 1);
 }
 
 TEST(PolyteCullView_FlagsFollowTheProjection) {

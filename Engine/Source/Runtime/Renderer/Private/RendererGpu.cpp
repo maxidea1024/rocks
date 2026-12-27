@@ -10562,9 +10562,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 같음을 요구한다(27.5절 — Renderer occlusionFromHistory).
             constants.sizes = {view.view.renderSize.x, view.view.renderSize.y, hzbExtent.x,
                                hzbExtent.y};
-            constants.projection = {
-                viewToClip[2][2], viewToClip[3][2], viewToClip[3][3] >= 1.0f ? 1.0f : 0.0f,
-                view.view.projection == ViewProjection::Perspective ? 1.0f : 0.0f};
+            constants.projection = {viewToClip[2][2], viewToClip[3][2],
+                                    viewToClip[3][3] >= 1.0f ? 1.0f : 0.0f, 0.0f};
             return constants;
         };
 

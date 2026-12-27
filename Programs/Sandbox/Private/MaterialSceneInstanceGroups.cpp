@@ -107,9 +107,6 @@ constexpr double SpotRadius = 1600.0;
 constexpr float SpotCosOuter = 0.7f;
 constexpr float SpotInvConeDifference = 10.0f;
 
-// 캐시에 그려 옮긴 그림자 깊이와 atlas에 바로 그린 깊이의 차이(D16 단계)다.
-constexpr double AtlasCopyTolerance = 1.0;
-
 // voxel run이다. 페이지 한 변은 640 cm와 1280 cm다. 2D 텍스처 한도가 4096인 장치도 모든 페이지를 한
 // 프레임에 만든다.
 constexpr float VoxelRunVoxelSize = 40.0f;
@@ -329,8 +326,7 @@ void MakeInstanceGroupSceneLights(
 
 InstanceGroupSceneChanges::GroupArrays::GroupArrays(Allocator& allocator) noexcept
     : slots(allocator), transforms(allocator), flags(allocator), generations(allocator),
-      randomSlots(allocator), randoms(allocator), customSlots(allocator), customData(allocator),
-      emptied(allocator) {
+      randomSlots(allocator), randoms(allocator), emptied(allocator) {
 }
 
 bool InstanceGroupSceneChanges::GroupArrays::Place(uint32 slot,
@@ -350,14 +346,12 @@ void InstanceGroupSceneChanges::GroupArrays::AppendTo(
     update.generations = generations.View();
     update.randomSlots = randomSlots.View();
     update.randoms = randoms.View();
-    update.customSlots = customSlots.View();
-    update.customData = customData.View();
     update.emptied = emptied.View();
 }
 
 InstanceGroupSceneChanges::InstanceGroupSceneChanges(Allocator& allocator) noexcept
-    : groups_{GroupArrays(allocator), GroupArrays(allocator), GroupArrays(allocator),
-              GroupArrays(allocator)},
+    : allocator_(allocator), groups_{GroupArrays(allocator), GroupArrays(allocator),
+                                     GroupArrays(allocator), GroupArrays(allocator)},
       removes_(allocator), adds_(allocator), transforms_(allocator), updates_(allocator) {
 }
 
@@ -519,8 +513,19 @@ bool InstanceGroupSceneChanges::BuildFiller(render::RenderMeshId cube) noexcept 
 
 bool InstanceGroupSceneChanges::BuildValues(const InstanceGroupSceneMaterials& materials,
                                             render::RenderMeshId cube) noexcept {
-    const Span<const render::RenderMaterialId> sections(&materials.values, 1);
-    GroupArrays& arrays = groups_[0];
+    // custom data의 수를 정하는 갱신은 모든 자리를 담는다.
+    auto created = SharedPtr<render::RenderInstancePayload>::TryMake(allocator_, allocator_);
+    if (!created) {
+        return false;
+    }
+
+    render::RenderInstancePayload& payload = *created.Value();
+    if (!payload.transforms.TryResize(ValueSlots) || !payload.randoms.TryResize(ValueSlots) ||
+        !payload.customData.TryResize(usize{ValueSlots} * ValueCustomCount) ||
+        !payload.occupied.TryPushBack(uint64{0})) {
+        return false;
+    }
+
     for (uint32 order = 0; order < ValueInstanceCount; ++order) {
         const uint32 slot = ValueSlotList[order];
         const Vec3d position = ValuePosition(order);
@@ -531,23 +536,24 @@ bool InstanceGroupSceneChanges::BuildValues(const InstanceGroupSceneMaterials& m
             local.columns[axis][3] = static_cast<float>(translation[axis]);
         }
 
-        if (!arrays.Place(slot, local, true, ValueRandom(slot)) ||
-            !arrays.customSlots.TryPushBack(slot)) {
-            return false;
-        }
-
+        payload.transforms[slot] = local;
+        payload.randoms[slot] = ValueRandom(slot);
+        payload.occupied[0] |= uint64{1} << slot;
         for (uint32 index = 0; index < ValueCustomCount; ++index) {
-            if (!arrays.customData.TryPushBack(ValueCustom(slot, index))) {
-                return false;
-            }
+            payload.customData[usize{slot} * ValueCustomCount + index] = ValueCustom(slot, index);
         }
     }
 
-    render::RenderInstanceGroupValues values;
-    values.slotCount = ValueSlots;
-    values.customDataCount = ValueCustomCount;
-    values.fadeStartDistance = ValueFadeStart;
-    values.fadeEndDistance = ValueFadeEnd;
+    render::RenderInstanceGroupUpdate update;
+    update.id = GroupId(0);
+    update.values.slotCount = ValueSlots;
+    update.values.customDataCount = ValueCustomCount;
+    update.values.fadeStartDistance = ValueFadeStart;
+    update.values.fadeEndDistance = ValueFadeEnd;
+    update.all = Move(created.Value());
+    update.allFlags = static_cast<uint8>(render::RenderInstanceSlotReset);
+    update.allGeneration = 1;
+    const Span<const render::RenderMaterialId> sections(&materials.values, 1);
     const Vec3d single(ValueDistance, 1.5 * ValueSpacing, 0.0);
     const Mat4d transform =
         Transform(Quatd(), single, Vec3d(ValueCubeScale, ValueCubeScale, ValueCubeScale))
@@ -558,7 +564,7 @@ bool InstanceGroupSceneChanges::BuildValues(const InstanceGroupSceneMaterials& m
            adds_.TryPushBack(render::RenderInstanceAdd{
                MeshId(0, 1), DescOf(render::RenderInstanceKind::StaticMesh, cube, transform, single,
                                     sections)}) &&
-           PushUpdate(GroupId(0), values, arrays);
+           updates_.TryPushBack(update);
 }
 
 bool InstanceGroupSceneChanges::PushUpdate(render::RenderInstanceId id,
@@ -626,6 +632,7 @@ void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadb
                static_cast<unsigned long long>(velocity.beyond), velocity.largest,
                static_cast<unsigned long long>(atlas.beyond), atlas.largest);
         const double pixels = static_cast<double>(PixelCount);
+        const usize atlasTexels = usize{left.atlasSize} * left.atlasSize;
         if (match == InstanceGroupSceneMatch::Bits) {
             check(display.any == 0 && side.any == 0 && depth.any == 0 && velocity.any == 0 &&
                       atlas.any == 0,
@@ -633,11 +640,19 @@ void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadb
             continue;
         }
 
-        if (match == InstanceGroupSceneMatch::ShadowDepthStep) {
-            check(depth.any == 0 && velocity.any == 0 && atlas.largest <= AtlasCopyTolerance &&
+        if (match == InstanceGroupSceneMatch::ShadowRaster) {
+            const bool isAtlasSized = left.atlasSize == right.atlasSize && atlasTexels != 0 &&
+                                      left.atlas.Size() == atlasTexels * 2;
+            const usize mismatches =
+                isAtlasSized ? CountShadowDepthMismatches(left.atlas, right.atlas, left.atlasSize)
+                             : left.atlas.Size();
+            printf("    scene IG %s frame %u: %llu shadow texels differ more than their slope "
+                   "explains\n",
+                   name, step + 1, static_cast<unsigned long long>(mismatches));
+            check(depth.any == 0 && velocity.any == 0 && mismatches == 0 &&
                       display.beyond <= pixels * 4.0 * SceneImageEdgeFraction &&
                       side.beyond <= pixels * 4.0 * SceneImageEdgeFraction,
-                  "scene IG shadow caches keep the groups' shadows within one depth step");
+                  "scene IG shadow caches keep the groups' shadows within the raster rounding");
             continue;
         }
 
