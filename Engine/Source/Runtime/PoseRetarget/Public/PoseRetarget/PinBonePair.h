@@ -10,7 +10,7 @@ ROCKS_STRUCT()
 struct PinBonePair {
     ROCKS_GENERATED_BODY()
 
-    // PinBoneSettings::fromSide의 본이다.
+    // PinBoneSettings::fromSide의 본이다. 대상의 가상 본은 쓸 수 없다.
     ROCKS_PROPERTY(Edit, Category = "Bones") Name from;
     // 대상의 본이다.
     ROCKS_PROPERTY(Edit, Category = "Bones") Name to;

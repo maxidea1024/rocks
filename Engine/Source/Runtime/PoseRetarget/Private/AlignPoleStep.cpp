@@ -14,6 +14,9 @@ namespace {
 
 // 사슬 축에 수직인 면에 내린 극이 이보다 짧으면 방향을 잴 수 없다.
 constexpr double MinimumPoleLength = 1.0e-4;
+// 사슬이 이보다 덜 굽었으면(본이 사슬 축에서 벗어난 거리를 사슬의 폭으로 나눈 것) 굽는 축을 믿을 수
+// 없다.
+constexpr double MinimumBend = 0.01;
 
 // direction에서 axis(단위) 쪽의 성분을 뺀 것이다.
 Vec3d AcrossAxis(const Vec3d& direction, const Vec3d& axis) noexcept {
@@ -61,45 +64,71 @@ Optional<double> AlignPoleStep::AngleBetween(const Line& source, const Line& tar
     return ik_math::AngleAround(axis, from, to);
 }
 
-Optional<AlignPoleStep::Pole> AlignPoleStep::ChoosePole(const Line& source,
-                                                        const Line& target) noexcept {
+Vec3d AlignPoleStep::BendOf(const RetargetSkeleton& skeleton, const RetargetChain& chain) noexcept {
+    const Span<const uint32> bones = chain.Bones();
+    const Vec3d start = skeleton.PoseComponent(bones[0]).translation;
+    const Vec3d span = skeleton.PoseComponent(bones.Last()).translation - start;
+    const Vec3d axis = ik_math::SafeNormal(span);
+    if (axis == Vec3d::Zero()) {
+        return Vec3d::Zero();
+    }
+
+    Vec3d bend = Vec3d::Zero();
+    for (usize link = 1; link + 1 < bones.Size(); ++link) {
+        bend += Cross(skeleton.PoseComponent(bones[link]).translation - start, axis);
+    }
+
+    return bend / span.Length();
+}
+
+Optional<AlignPoleStep::Pole> AlignPoleStep::ChoosePole(const Line& source, const Vec3d& sourceBend,
+                                                        const Line& target,
+                                                        const Vec3d& targetBend) noexcept {
     const Vec3d axis = ik_math::SafeNormal(target.span);
     if (axis == Vec3d::Zero() || ik_math::SafeNormal(source.span) == Vec3d::Zero()) {
         return {};
     }
 
     const Vec3d units[] = {Vec3d::UnitX(), Vec3d::UnitY(), Vec3d::UnitZ()};
-    Pole pole;
+    Vec3d targetAxis = Vec3d::Zero();
     double smallest = 2.0;
     for (const Vec3d& unit : units) {
-        const double along = math::Abs(Dot(target.rotation.RotateVector(unit), axis));
+        const Vec3d direction = target.rotation.RotateVector(unit);
+        const double along = math::Abs(Dot(direction, axis));
         if (along < smallest) {
             smallest = along;
-            pole.target = unit;
+            targetAxis = direction;
         }
     }
 
-    // 원본의 축을 짓는 법이 달라도, 대상의 극과 가장 비슷한 쪽을 가리키는 축을 고른다.
-    const Vec3d wanted = AcrossAxis(target.rotation.RotateVector(pole.target), axis);
+    // 원본의 축을 짓는 법이 달라도, 대상의 축과 가장 비슷한 쪽을 가리키는 축을 고른다.
+    const Vec3d wanted = AcrossAxis(targetAxis, axis);
     const Quatd carry = ik_math::RotationBetween(source.span, target.span);
+    Vec3d sourceAxis = Vec3d::Zero();
     double nearest = -2.0;
     for (const Vec3d& unit : units) {
-        for (const Vec3d& direction : {unit, -unit}) {
-            const double match =
-                Dot(carry.RotateVector(source.rotation.RotateVector(direction)), wanted);
+        for (const Vec3d& signedUnit : {unit, -unit}) {
+            const Vec3d direction = carry.RotateVector(source.rotation.RotateVector(signedUnit));
+            const double match = Dot(direction, wanted);
             if (match > nearest) {
                 nearest = match;
-                pole.source = direction;
+                sourceAxis = direction;
             }
         }
     }
 
-    const Optional<double> angle = AngleBetween(source, target, pole);
-    if (!angle.HasValue()) {
-        return {};
+    // 곧은 사슬은 굽는 축을 알 수 없으므로 본의 축을 쓴다.
+    Vec3d bend = wanted;
+    if (math::Max(sourceBend.Length(), targetBend.Length()) > MinimumBend) {
+        bend =
+            sourceBend.Length() > targetBend.Length() ? carry.RotateVector(sourceBend) : targetBend;
     }
 
-    pole.restAngle = angle.Value();
+    const Vec3d direction = ik_math::SafeNormal(bend);
+    Pole pole;
+    pole.target = target.rotation.UnrotateVector(direction);
+    pole.source = source.rotation.UnrotateVector(carry.UnrotateVector(direction));
+    pole.restAngle = ik_math::AngleAround(axis, targetAxis, sourceAxis);
     return pole;
 }
 
@@ -131,14 +160,15 @@ Result<bool> AlignPoleStep::Bind(RetargetBindContext& context) noexcept {
             return Line(skeleton.PoseComponent(chain.Bones()[0]),
                         skeleton.PoseComponent(chain.Bones().Last()));
         };
-        const Optional<Pole> pole = ChoosePole(lineOf(context.Source(), *entry.source),
-                                               lineOf(context.Target(), *entry.target));
+        const Optional<Pole> pole = ChoosePole(
+            lineOf(context.Source(), *entry.source), BendOf(context.Source(), *entry.source),
+            lineOf(context.Target(), *entry.target), BendOf(context.Target(), *entry.target));
         if (!pole.HasValue()) {
             context.Report(RetargetBindIssue::Kind::ChainTooShort, entry.settings.chain);
             continue;
         }
 
-        if (entry.settings.alpha <= 0.0f) {
+        if (entry.settings.alpha <= 0.0f && entry.settings.angleOffset == 0.0f) {
             continue;
         }
 
@@ -180,13 +210,13 @@ bool AlignPoleStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noex
         }
 
         const double wanted = math::UnwindRadians(
-            angle.Value() - (entry.settings.keepsOffset ? poles_[index].restAngle : 0.0));
+            angle.Value() + (entry.settings.keepsOffset ? 0.0 : poles_[index].restAngle));
         const double offset =
             math::DegreesToRadians(static_cast<double>(entry.settings.angleOffset));
         const Quatd turn =
             Quatd::FromUnitAxisAngle(ik_math::SafeNormal(target.span),
-                                     (wanted + offset) * static_cast<double>(settings_.alpha) *
-                                         static_cast<double>(entry.settings.alpha));
+                                     (wanted * static_cast<double>(entry.settings.alpha) + offset) *
+                                         static_cast<double>(settings_.alpha));
         // 끝 본은 축 위에 있다. 회전까지 그대로 두어 손과 발이 제자리에 남게 한다.
         const usize last = bones.Size() - 1;
         for (usize link = 0; link <= last; ++link) {

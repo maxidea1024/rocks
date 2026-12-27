@@ -40,19 +40,23 @@ private:
         Vec3d span;
     };
 
-    // 시작 본의 축으로 본, 사슬이 향하는 쪽을 재는 단위 벡터다.
+    // 리타깃 pose에서 무릎이 굽는 축을 두 시작 본에 저마다 붙여 둔 단위 벡터다. 무릎이 굽어도 이
+    // 축은 움직이지 않는다.
     struct Pole {
         Vec3d source = Vec3d::Zero();
         Vec3d target = Vec3d::Zero();
-        // 리타깃 pose에서 대상의 극에서 원본의 극까지의 각이다(라디안).
+        // 리타깃 pose에서 두 시작 본의 축이 어긋난 각이다(라디안).
         double restAngle = 0.0;
     };
 
     // 대상의 사슬 축 둘레로 대상의 극에서 원본의 극까지의 각이다(라디안). 잴 수 없으면 비어 있다.
     static Optional<double> AngleBetween(const Line& source, const Line& target,
                                          const Pole& pole) noexcept;
-    // 리타깃 pose에서 극을 고른다. 고를 수 없으면 비어 있다.
-    static Optional<Pole> ChoosePole(const Line& source, const Line& target) noexcept;
+    // 리타깃 pose에서 사슬이 굽는 축이다. 사슬 축에 수직이고, 길이는 굽은 정도다.
+    static Vec3d BendOf(const RetargetSkeleton& skeleton, const RetargetChain& chain) noexcept;
+    // 리타깃 pose에서 극을 고른다. bend는 저마다의 BendOf다. 고를 수 없으면 비어 있다.
+    static Optional<Pole> ChoosePole(const Line& source, const Vec3d& sourceBend,
+                                     const Line& target, const Vec3d& targetBend) noexcept;
 
     AlignPoleStepSettings settings_;
     Array<StepChainBinding<AlignPoleSettings>> chains_;

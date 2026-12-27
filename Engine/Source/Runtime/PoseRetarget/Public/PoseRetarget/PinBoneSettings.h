@@ -36,7 +36,8 @@ struct PinBoneSettings {
     // 거짓이면 아래의 본들은 메시에서 제자리에 남는다.
     ROCKS_PROPERTY(Edit, Category = "Channels") bool movesChildren = false;
 
-    // 옮긴 본의 축으로 더한다. 복사하지 않는 항목에는 듣지 않는다.
+    // 복사할 회전(rotationMode)의 축으로 더한다. copiesRotation이 꺼져 있어도 이 축이다. 복사하지
+    // 않는 항목에는 듣지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Offset", Units = "Centimeters")
     Vec3 localOffset = Vec3::Zero();
     ROCKS_PROPERTY(Edit, Category = "Offset") Quatd localRotationOffset = Quatd::Identity();

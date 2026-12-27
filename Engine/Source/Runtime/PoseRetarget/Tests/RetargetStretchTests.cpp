@@ -115,9 +115,12 @@ TEST(RetargetStretch_MatchesTheSourceLength) {
     CHECK(math::Abs(scene.ArmLength(scene.result.View()) - scene.SourceArmLength()) < 1.0e-3);
 }
 
-// 끝 본이 LOD로 빠져도 남은 본의 결과가 같다.
+// 끝 본이 LOD로 빠져도 남은 본의 결과가 같다. 앞에서 사슬을 고르게 늘여 두었어도 같다.
 TEST(RetargetStretch_KeepsTheResultWithoutTheEnd) {
     StretchScene scene(803);
+    StretchScene longer(803);
+    (void)longer.AddSettings("arm_l", 0.0f, 1.6f);
+    scene.AddBoneStep(StretchChainStep::Make(longer.settings, scene.allocator));
     (void)scene.AddSettings("arm_l", 0.7f, 1.2f);
     REQUIRE(scene.BindStretch());
     scene.PoseSource();
@@ -135,6 +138,26 @@ TEST(RetargetStretch_KeepsTheResultWithoutTheEnd) {
         CHECK(scene.RunBones({&gone, 1}).rejectedStep == RetargetResult::None);
         CHECK(scene.IsStill("spine_2"));
     }
+}
+
+// 길이를 바꾸지 않는 사슬만 있으면 쉰다.
+TEST(RetargetStretch_DropsChainsItWouldNotChange) {
+    StretchScene scene(809);
+    (void)scene.AddSettings("arm_l", 0.0f, 1.0f);
+    (void)scene.AddSettings("leg_l", 0.0f, 1.0f);
+    REQUIRE(scene.BindStretch());
+    CHECK(scene.binding->Issues().IsEmpty());
+    CHECK(scene.binding->Steps().Size() == 3);
+
+    StretchScene one(809);
+    (void)one.AddSettings("arm_l", 0.0f, 1.0f);
+    (void)one.AddSettings("leg_l", 0.0f, 1.5f);
+    REQUIRE(one.BindStretch());
+    CHECK(one.binding->Steps().Size() == 4);
+    one.PoseSource();
+    (void)one.RunBones();
+    CHECK(one.IsStill("hand_l"));
+    CHECK(!one.IsStill("toe_l"));
 }
 
 // 배율이 0이면 한 점에 모인다. 사슬에 길이가 없으면 그대로 둔다.

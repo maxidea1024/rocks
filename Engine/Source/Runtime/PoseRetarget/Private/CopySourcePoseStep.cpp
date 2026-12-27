@@ -71,6 +71,16 @@ Result<bool> CopySourcePoseStep::Bind(RetargetBindContext& context) noexcept {
     return Result<bool>::Success(!branches_.IsEmpty());
 }
 
+int32 CopySourcePoseStep::FindInBranch(usize first, int32 target) const noexcept {
+    for (usize index = bones_.Size(); index > first; --index) {
+        if (static_cast<int32>(bones_[index - 1].target) == target) {
+            return static_cast<int32>(index - 1 - first);
+        }
+    }
+
+    return -1;
+}
+
 Result<void> CopySourcePoseStep::AddBranch(const RetargetBindContext& context, uint32 start,
                                            const Array<uint32>& excluded) noexcept {
     const IkHierarchy& hierarchy = context.Target().Hierarchy();
@@ -90,22 +100,23 @@ Result<void> CopySourcePoseStep::AddBranch(const RetargetBindContext& context, u
             continue;
         }
 
-        const int32 parent = hierarchy.ParentIndex(made.target);
-        for (usize before = bones_.Size(); index > 0 && before > first; --before) {
-            if (static_cast<int32>(bones_[before - 1].target) == parent) {
-                made.parent = static_cast<int32>(before - 1 - first);
-                break;
-            }
-        }
-
+        made.parent = FindInBranch(first, hierarchy.ParentIndex(made.target));
         made.source = source.FindBone(hierarchy.BoneName(made.target));
         if (made.source >= 0) {
             copies = true;
-            // 두 뼈대의 중간 본이 달라도, 대상의 부모에서 본 자리를 얻는다.
-            const int32 namesake =
-                parent < 0 ? -1 : source.FindBone(hierarchy.BoneName(static_cast<uint32>(parent)));
-            made.sourceParent =
-                namesake >= 0 ? namesake : source.ParentIndex(static_cast<uint32>(made.source));
+            // 두 뼈대의 중간 본이 달라도 어긋나지 않게, 둘 다 가진 조상에서 잰다.
+            made.anchor = hierarchy.ParentIndex(made.target);
+            while (made.anchor >= 0) {
+                const uint32 above = static_cast<uint32>(made.anchor);
+                made.sourceAnchor = source.FindBone(hierarchy.BoneName(above));
+                if (made.sourceAnchor >= 0) {
+                    break;
+                }
+
+                made.anchor = hierarchy.ParentIndex(above);
+            }
+
+            made.anchorInBranch = FindInBranch(first, made.anchor);
         }
 
         if (auto added = bones_.TryPushBack(made); !added) {
@@ -166,42 +177,34 @@ bool CopySourcePoseStep::Run(RetargetFrame& frame, RetargetStepWork& work) const
                 continue;
             }
 
-            const Transform3d now = pose.Component(bone.target);
-            Vec3d position = now.translation;
-            Quatd rotation = now.rotation;
-            const int32 parentBone = pose.Hierarchy().ParentIndex(bone.target);
-            const Transform3d parent = parentBone < 0
-                                           ? Transform3d::Identity()
-                                           : pose.Component(static_cast<uint32>(parentBone));
-            Vec3d parentPosition = parent.translation;
-            Quatd parentRotation = parent.rotation;
-            if (bone.parent >= 0) {
-                const usize place = own.places[static_cast<usize>(bone.parent)];
-                parentPosition = own.positions[place];
-                parentRotation = own.rotations[place];
+            // 원본에 없는 본은 지금 모양으로 부모를 따라간다.
+            const int32 base =
+                bone.source >= 0 ? bone.anchor : pose.Hierarchy().ParentIndex(bone.target);
+            const int32 baseInBranch = bone.source >= 0 ? bone.anchorInBranch : bone.parent;
+            const Transform3d baseNow =
+                base < 0 ? Transform3d::Identity() : pose.Component(static_cast<uint32>(base));
+            Vec3d basePosition = baseNow.translation;
+            Quatd baseRotation = baseNow.rotation;
+            if (baseInBranch >= 0) {
+                const usize place = own.places[static_cast<usize>(baseInBranch)];
+                basePosition = own.positions[place];
+                baseRotation = own.rotations[place];
             }
 
+            Transform3d from = baseNow;
+            Transform3d to = pose.Component(bone.target);
             if (bone.source >= 0) {
-                const Transform3d& from = frame.source[static_cast<usize>(bone.source)];
-                const Transform3d fromParent =
-                    bone.sourceParent < 0 ? Transform3d::Identity()
-                                          : frame.source[static_cast<usize>(bone.sourceParent)];
-                position =
-                    parentPosition + parentRotation.RotateVector(fromParent.rotation.UnrotateVector(
-                                         from.translation - fromParent.translation));
-                rotation = parentRotation * (fromParent.rotation.Conjugate() * from.rotation);
-            } else {
-                // 원본에 없는 본은 지금 모양으로 부모를 따라간다.
-                position =
-                    parentPosition + parentRotation.RotateVector(parent.rotation.UnrotateVector(
-                                         now.translation - parent.translation));
-                rotation = parentRotation * (parent.rotation.Conjugate() * now.rotation);
+                from = bone.sourceAnchor < 0 ? Transform3d::Identity()
+                                             : frame.source[static_cast<usize>(bone.sourceAnchor)];
+                to = frame.source[static_cast<usize>(bone.source)];
             }
 
+            const Quatd turn = baseRotation * from.rotation.Conjugate();
             own.bones[count] = bone.target;
             own.places[index] = count;
-            own.positions[count] = position;
-            own.rotations[count] = ik_math::Renormalize(rotation);
+            own.positions[count] =
+                basePosition + turn.RotateVector(to.translation - from.translation);
+            own.rotations[count] = ik_math::Renormalize(turn * to.rotation);
             ++count;
         }
 

@@ -14,14 +14,15 @@ struct AlignPoleSettings {
     // 대상 사슬의 이름이다.
     ROCKS_PROPERTY(Edit, Category = "Chain") Name chain;
     ROCKS_PROPERTY(Edit, Category = "Chain") bool isEnabled = false;
-    // 전체 세기에 곱한다(0–1).
+    // 원본에 맞추는 세기다(0–1). angleOffset에는 듣지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Chain", Min = 0, Max = 1, EnableIf = "isEnabled")
     float alpha = 1.0f;
     // 사슬의 시작에서 끝으로 그은 선 둘레로 더 돌린다(도).
     ROCKS_PROPERTY(Edit, Category = "Chain", Min = -180, Max = 180, Units = "Degrees",
                    EnableIf = "isEnabled")
     float angleOffset = 0.0f;
-    // 리타깃 pose에서 두 사슬이 어긋난 각을 지킨다.
+    // 리타깃 pose에서 두 시작 본의 축이 어긋난 각을 지킨다. 본의 축을 짓는 법이 다른 두 뼈대에서
+    // 켠다.
     ROCKS_PROPERTY(Edit, Category = "Chain", EnableIf = "isEnabled") bool keepsOffset = false;
 };
 

@@ -72,6 +72,32 @@ struct TwinScene : RetargetScene {
                     Quatd::FromUnitAxisAngle(now[thigh].rotation.UnrotateVector(axis), angle));
     }
 
+    // 원본의 본을 메시의 Y축 둘레로 돌린다. 몸의 다리는 XZ면에 있어서, 무릎이 굽는 축이다.
+    void FlexSource(StringView bone, double angle) noexcept {
+        const uint32 index = source.Find(bone);
+        const Array<Transform3d> now = source.ComponentOf(source.pose.View());
+        source.Turn(index, Quatd::FromUnitAxisAngle(
+                               now[index].rotation.UnrotateVector(Vec3d::UnitY()), angle));
+    }
+
+    // 리타깃 pose의 다리를 거의 곧게 펴고, 무릎을 옆으로 조금 굽힌다.
+    void BendLegSideways(TestSkeleton& skeleton) noexcept {
+        const Vec3d offsets[] = {Vec3d(0, 3, -44), Vec3d(0, -3, -43), Vec3d(0, 0, -10)};
+        const Array<Transform3d> rest = skeleton.ComponentOf(skeleton.reference.View());
+        for (usize link = 0; link < 3; ++link) {
+            skeleton.reference[skeleton.Find(LegBones[link + 1])].translation =
+                Vec3(rest[skeleton.Find(LegBones[link])].rotation.UnrotateVector(offsets[link]));
+        }
+
+        skeleton.ResetPose();
+    }
+
+    // 대상이 리타깃 pose에 그대로 있는지다.
+    bool IsTargetAtRest() noexcept {
+        const Array<Transform3d> rest = target.ComponentOf(target.reference.View());
+        return NearPose(rest.View(), result.View(), 2.0e-3, 2.0e-4);
+    }
+
     Vec3d LegAxis() noexcept {
         const Array<Transform3d> rest = target.ComponentOf(target.reference.View());
         return (rest[target.Find("toe_l")].translation - rest[target.Find("thigh_l")].translation)
@@ -127,23 +153,92 @@ TEST(RetargetPole_TurnsTheChainLikeTheSource) {
     CHECK(kinds == 20);
 }
 
-// 세기와 더 돌릴 각이다. 각은 축을 오른손으로 감싸는 방향이다.
-TEST(RetargetPole_AppliesTheAlphasAndTheOffset) {
-    TwinScene scene(8200, true);
-    scene.settings.alpha = 0.5f;
-    scene.settings.chains[0].alpha = 0.8f;
-    scene.settings.chains[0].angleOffset = 40.0f;
-    REQUIRE(scene.BindPole());
-    const Vec3d axis = scene.LegAxis();
-    scene.TurnSourceLeg(axis, 1.0);
-    (void)scene.Run();
-    const Array<Transform3d> rest = scene.target.ComponentOf(scene.target.reference.View());
-    const uint32 thigh = scene.target.Find("thigh_l");
-    const Quatd turn = Quatd::FromUnitAxisAngle(axis, (1.0 + math::DegreesToRadians(40.0)) * 0.4);
-    CHECK(ik_test::NearRotation(turn * rest[thigh].rotation, scene.result[thigh].rotation, 1.0e-4));
+// 원본의 무릎이 얼마나 굽고 다리를 얼마나 들어도, 비틀지 않았으면 대상의 다리는 돌지 않는다. 본의
+// 축이 사슬에 수직이 아니어도 같다.
+TEST(RetargetPole_IgnoresTheBendOfTheKnee) {
+    for (uint64 round = 0; round < 60; ++round) {
+        for (const bool sharesAxes : {false, true}) {
+            TwinScene scene(8120 + round, sharesAxes);
+            // 본의 축이 같으면 어긋난 각이 없다.
+            scene.settings.chains[0].keepsOffset = !sharesAxes;
+            REQUIRE(scene.BindPole());
+            scene.FlexSource("thigh_l", -1.0 + 2.0 * scene.random.NextDouble01());
+            scene.FlexSource("calf_l", 2.6 * scene.random.NextDouble01());
+            CHECK(scene.Run().rejectedStep == RetargetResult::None);
+            CHECK(scene.IsTargetAtRest());
+        }
+    }
 }
 
-// 본의 축이 달라도 리타깃 pose에서 45도 넘게 돌지 않는다. keepsOffset이면 전혀 돌지 않고, 원본이
+// 굽는 축은 더 굽은 쪽의 다리에서 얻는다.
+TEST(RetargetPole_ReadsTheHingeFromTheMoreBentLeg) {
+    for (uint64 round = 0; round < 20; ++round) {
+        for (const RetargetSide straight : {RetargetSide::Source, RetargetSide::Target}) {
+            TwinScene scene(8180 + round, false);
+            scene.settings.chains[0].keepsOffset = true;
+            scene.BendLegSideways(straight == RetargetSide::Source ? scene.source : scene.target);
+            REQUIRE(scene.BindPole());
+            CHECK(scene.binding->Issues().IsEmpty());
+            scene.FlexSource("thigh_l", 0.9);
+            scene.FlexSource("calf_l", 1.4);
+            (void)scene.Run();
+            CHECK(scene.IsTargetAtRest());
+        }
+    }
+}
+
+// 본이 둘인 사슬에는 굽는 축이 없다. 본의 축으로 잰다.
+TEST(RetargetPole_TurnsAStraightChain) {
+    for (uint64 round = 0; round < 20; ++round) {
+        TwinScene scene(8220 + round, round % 2 == 0);
+        for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+            scene.AddChain(side, "shin", "calf_l", "foot_l");
+        }
+
+        scene.Map("shin", "shin");
+        scene.settings.chains[0].chain = scene.Intern("shin");
+        scene.settings.chains[0].keepsOffset = true;
+        REQUIRE(scene.BindPole());
+        // 다리 사슬과 겹친 것만 알린다.
+        CHECK(scene.CountIssues(Issue::ChainTooShort, "shin") == 0);
+        CHECK(scene.binding->Steps().Size() == 1);
+        const Array<Transform3d> rest = scene.target.ComponentOf(scene.target.reference.View());
+        const uint32 calf = scene.target.Find("calf_l");
+        const Vec3d axis = (rest[scene.target.Find("foot_l")].translation - rest[calf].translation)
+                               .NormalizedOr(Vec3d::Zero());
+        scene.source.Turn(
+            scene.source.Find("calf_l"),
+            Quatd::FromUnitAxisAngle(
+                scene.source.ComponentOf(scene.source.pose.View())[calf].rotation.UnrotateVector(
+                    axis),
+                1.3));
+        (void)scene.Run();
+        CHECK(ik_test::NearRotation(Quatd::FromUnitAxisAngle(axis, 1.3) * rest[calf].rotation,
+                                    scene.result[calf].rotation, 1.0e-4));
+    }
+}
+
+// 세기와 더 돌릴 각이다. 각은 축을 오른손으로 감싸는 방향이고, 사슬의 세기와 상관없다.
+TEST(RetargetPole_AppliesTheAlphasAndTheOffset) {
+    for (const float alpha : {0.8f, 0.0f}) {
+        TwinScene scene(8200, true);
+        scene.settings.alpha = 0.5f;
+        scene.settings.chains[0].alpha = alpha;
+        scene.settings.chains[0].angleOffset = 40.0f;
+        REQUIRE(scene.BindPole());
+        const Vec3d axis = scene.LegAxis();
+        scene.TurnSourceLeg(axis, 1.0);
+        (void)scene.Run();
+        const Array<Transform3d> rest = scene.target.ComponentOf(scene.target.reference.View());
+        const uint32 thigh = scene.target.Find("thigh_l");
+        const Quatd turn = Quatd::FromUnitAxisAngle(
+            axis, (static_cast<double>(alpha) + math::DegreesToRadians(40.0)) * 0.5);
+        CHECK(ik_test::NearRotation(turn * rest[thigh].rotation, scene.result[thigh].rotation,
+                                    1.0e-4));
+    }
+}
+
+// 본의 축이 달라도 리타깃 pose에서 55도 넘게 돌지 않는다. keepsOffset이면 전혀 돌지 않고, 원본이
 // 돈 만큼만 돈다.
 TEST(RetargetPole_HandlesDifferentBoneAxes) {
     double largest = 0.0;
@@ -203,7 +298,8 @@ TEST(RetargetPole_IsDoneAfterOnePass) {
             CHECK(once.IsStill(still));
         }
 
-        CHECK(!once.IsStill("calf_l"));
+        // 사슬 step이 원본의 비틀림을 거의 옮겨 두었으므로, 어긋난 각을 지키면 돌릴 것이 적다.
+        CHECK(round % 2 == 0 || !once.IsStill("calf_l"));
     }
 }
 

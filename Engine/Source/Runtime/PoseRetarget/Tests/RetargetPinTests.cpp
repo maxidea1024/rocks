@@ -106,7 +106,8 @@ TEST(RetargetPin_MatchesUe) {
         REQUIRE(scene.BindPins());
         const bool copiesAny = settings.copiesTranslation || settings.copiesRotation ||
                                (settings.copiesScale && settings.fromSide == RetargetSide::Target);
-        CHECK(scene.binding->Issues().IsEmpty());
+        // 원본에서 크기만 복사하게 적은 것은 알린다.
+        CHECK(scene.binding->Issues().Size() == (!copiesAny && settings.copiesScale ? 1u : 0u));
         scene.PoseSource();
         CHECK(scene.RunBones().rejectedStep == RetargetResult::None);
         CHECK(scene.binding->Steps().Size() == (copiesAny ? 4u : 3u));
@@ -172,8 +173,8 @@ TEST(RetargetPin_KeepsTheLengthOfAnEmptyBone) {
     }
 }
 
-// 가상 본도 볼 수 있다. 가상 본은 옮기지 못한다.
-TEST(RetargetPin_ReadsVirtualBones) {
+// 원본의 가상 본은 볼 수 있다. 대상의 가상 본은 보지도 옮기지도 못한다.
+TEST(RetargetPin_ReadsVirtualBonesOfTheSource) {
     for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
         PinScene scene(912);
         const uint32 hand = scene.source.Find("hand_r");
@@ -183,20 +184,25 @@ TEST(RetargetPin_ReadsVirtualBones) {
         scene.AddPin("VB grip", "finger_l");
         scene.AddPin("head", "VB grip");
         REQUIRE(scene.BindPins());
-        CHECK(scene.CountIssues(Issue::VirtualBone, "VB grip") == 1);
-        CHECK(scene.binding->Issues().Size() == 1);
+        const uint32 refused = side == RetargetSide::Source ? 1 : 2;
+        CHECK(scene.CountIssues(Issue::VirtualBone, "VB grip") == refused);
+        CHECK(scene.binding->Issues().Size() == refused);
         scene.PoseSource();
         CHECK(scene.RunBones().rejectedStep == RetargetResult::None);
-        const Array<Transform3d> now = scene.SourceNow();
-        const Vec3d wanted = side == RetargetSide::Source ? now[hand].translation
-                                                          : scene.Before("hand_r").translation;
-        CHECK(ik_test::NearPoint(wanted, scene.After("finger_l").translation, 1.0e-3));
+        if (side == RetargetSide::Target) {
+            CHECK(scene.IsStill("finger_l"));
+            continue;
+        }
+
+        CHECK(ik_test::NearPoint(scene.SourceNow()[hand].translation,
+                                 scene.After("finger_l").translation, 1.0e-3));
     }
 }
 
 TEST(RetargetPin_ReportsWhatItCannotUse) {
     PinScene scene(913);
     scene.target.reference[scene.target.Find("finger_l")].scale = Vec3::Zero();
+    scene.settings.translationMode = PinTranslationMode::PositionWithOffset;
     scene.AddPin("tail", "hand_l");
     scene.AddPin("hand_l", "wing");
     scene.AddPin("finger_l", "hand_r");
@@ -213,6 +219,32 @@ TEST(RetargetPin_ReportsWhatItCannotUse) {
     source.AddPin("tail", "hand_l");
     REQUIRE(source.BindPins());
     CHECK(source.binding->Issues()[0].side == RetargetSide::Source);
+
+    // 크기가 0인 본도 자리와 회전은 있다.
+    PinScene flat(918);
+    flat.target.reference[flat.target.Find("finger_l")].scale = Vec3::Zero();
+    flat.settings.copiesScale = false;
+    flat.AddPin("finger_l", "finger_r");
+    REQUIRE(flat.BindPins());
+    CHECK(flat.binding->Issues().IsEmpty());
+    flat.PoseSource();
+    (void)flat.RunBones();
+    CHECK(ik_test::NearPoint(flat.Before("finger_l").translation,
+                             flat.After("finger_r").translation, 1.0e-3));
+
+    // 원본에는 복사할 크기가 없다. 끈 것은 알리지 않는다.
+    for (const bool copiesScale : {true, false}) {
+        PinScene still(919);
+        still.settings.fromSide = RetargetSide::Source;
+        still.settings.copiesTranslation = false;
+        still.settings.copiesRotation = false;
+        still.settings.copiesScale = copiesScale;
+        still.AddPin("head", "hand_l");
+        REQUIRE(still.BindPins());
+        CHECK(still.CountIssues(Issue::InvalidSetting, "") == (copiesScale ? 1u : 0u));
+        CHECK(still.binding->Issues().Size() == (copiesScale ? 1u : 0u));
+        CHECK(still.binding->Steps().Size() == 3);
+    }
 
     for (uint32 field = 0; field < 5; ++field) {
         PinScene invalid(915);

@@ -3,6 +3,7 @@
 #include "RetargetBoneScene.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -87,6 +88,24 @@ TEST(RetargetAdditive_AddsThePose) {
 
         CHECK(NearPose(expected.View(), scene.result.View(), 3.0e-3, 2.0e-4));
     }
+}
+
+// 세기는 회전을 정규화한 선형 보간으로 섞는다. 많이 돌리면 각에 비례하지 않는다.
+TEST(RetargetAdditive_BlendsLikeUe) {
+    constexpr double Angle = 2.6;
+    constexpr double Weight = 0.25;
+    AdditiveScene scene(1207);
+    scene.settings.alpha = static_cast<float>(Weight);
+    scene.AddRotation("hand_l", Quatd::FromUnitAxisAngle(Vec3d::UnitY(), Angle));
+    REQUIRE(scene.BindPose());
+    scene.PoseSource();
+    (void)scene.RunBones();
+    const double blended = 2.0 * math::Atan2(Weight * math::Sin(Angle * 0.5),
+                                             1.0 - Weight + Weight * math::Cos(Angle * 0.5));
+    CHECK(math::Abs(blended - Angle * Weight) > 0.05);
+    CHECK(ik_test::NearRotation(scene.Before("hand_l").rotation *
+                                    Quatd::FromUnitAxisAngle(Vec3d::UnitY(), blended),
+                                scene.After("hand_l").rotation, 1.0e-4));
 }
 
 // 한쪽만 있어도 돈다.

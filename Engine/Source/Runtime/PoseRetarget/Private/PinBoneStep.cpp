@@ -56,6 +56,11 @@ Result<bool> PinBoneStep::Bind(RetargetBindContext& context) noexcept {
 
     if (!settings_.copiesTranslation && !settings_.copiesRotation &&
         (!settings_.copiesScale || ReadsSource())) {
+        if (settings_.copiesScale) {
+            // 원본에는 복사할 크기가 없다.
+            context.Report(RetargetBindIssue::Kind::InvalidSetting);
+        }
+
         return Result<bool>::Success(false);
     }
 
@@ -65,10 +70,11 @@ Result<bool> PinBoneStep::Bind(RetargetBindContext& context) noexcept {
                         : skeleton.PoseComponent(static_cast<uint32>(bone));
     };
     for (const PinBonePair& pair : settings_.pins) {
-        // 가상 본도 자리는 있으므로 볼 수 있다.
-        const int32 from = fromSkeleton.Hierarchy().FindBone(pair.from);
-        if (from < 0) {
-            context.Report(RetargetBindIssue::Kind::MissingBone, pair.from, settings_.fromSide);
+        // 원본의 가상 본은 볼 수 있다. 대상의 가상 본은 pose가 끝난 뒤에 정해지므로 볼 수 없다.
+        const int32 from = ReadsSource() ? fromSkeleton.Hierarchy().FindBone(pair.from)
+                                         : context.FindBone(pair.from, RetargetSide::Target);
+        if (from < 0 && ReadsSource()) {
+            context.Report(RetargetBindIssue::Kind::MissingBone, pair.from, RetargetSide::Source);
         }
 
         const int32 to = context.FindBone(pair.to, RetargetSide::Target);
@@ -88,14 +94,19 @@ Result<bool> PinBoneStep::Bind(RetargetBindContext& context) noexcept {
             fromPose.scale = Vec3d::One();
         }
 
-        const auto offset = fromPose.TryInverseTransformPoint(toPose.translation);
-        if (!offset) {
-            // 크기가 0인 본에는 붙일 자리가 없다.
-            context.Report(RetargetBindIssue::Kind::InvalidSetting, pair.from, settings_.fromSide);
-            continue;
+        if (settings_.copiesTranslation &&
+            settings_.translationMode == PinTranslationMode::PositionWithOffset) {
+            const auto offset = fromPose.TryInverseTransformPoint(toPose.translation);
+            if (!offset) {
+                // 크기가 0인 본에는 붙일 자리가 없다.
+                context.Report(RetargetBindIssue::Kind::InvalidSetting, pair.from,
+                               settings_.fromSide);
+                continue;
+            }
+
+            pin.offset = offset.Value();
         }
 
-        pin.offset = offset.Value();
         pin.rotationOffset = ik_math::Renormalize(fromPose.rotation.Conjugate() * toPose.rotation);
         pin.fromLength =
             Distance(fromPose.translation, referenceOf(fromSkeleton, pin.fromParent).translation);

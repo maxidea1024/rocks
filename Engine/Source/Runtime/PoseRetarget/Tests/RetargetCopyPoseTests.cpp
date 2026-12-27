@@ -52,7 +52,8 @@ struct CopyScene : BoneScene {
         return false;
     }
 
-    // 부모부터 차례로 부모에서 본 변환을 정해 이은 것이다.
+    // 옮길 본은 이름이 같은 본이 원본에 있는 가장 가까운 조상에서 본 변환이 원본과 같다. 나머지는
+    // 부모에서 본 변환이 그대로다.
     Array<Transform3d> Expected() noexcept {
         const Array<Transform3d> now = SourceNow();
         Array<Transform3d> made(allocator);
@@ -69,10 +70,18 @@ struct CopyScene : BoneScene {
 
             const int32 from = SourceOf(target.boneNames[bone]);
             if (copies && from >= 0) {
-                int32 anchor =
-                    parent < 0 ? -1 : SourceOf(target.boneNames[static_cast<usize>(parent)]);
-                anchor = anchor < 0 ? source.parents[static_cast<usize>(from)] : anchor;
-                own = of(now.View(), from).RelativeToDiscardShear(of(now.View(), anchor));
+                int32 anchor = parent;
+                while (anchor >= 0 && SourceOf(target.boneNames[static_cast<usize>(anchor)]) < 0) {
+                    anchor = target.parents[static_cast<usize>(anchor)];
+                }
+
+                const int32 sourceAnchor =
+                    anchor < 0 ? -1 : SourceOf(target.boneNames[static_cast<usize>(anchor)]);
+                own = of(now.View(), from).RelativeToDiscardShear(of(now.View(), sourceAnchor));
+                ready = ready && made.TryPushBack(Transform3d::MultiplyDiscardShear(
+                                                      own, of(made.View(), anchor)))
+                                     .IsOk();
+                continue;
             }
 
             ready =
@@ -135,6 +144,10 @@ TEST(RetargetCopyPose_CopiesWhatTheMeshesShare) {
             (void)skeleton->Add("prop", -1, Vec3(0, skeleton == &scene.source ? 40.0f : 70.0f, 0));
         }
 
+        // 대상에서만 받침이 있다. 둘 다 가진 조상이 없다.
+        const uint32 stand = scene.target.Add("stand", -1, Vec3(30, 0, 0));
+        (void)scene.target.Add("flag", static_cast<int32>(stand), Vec3(0, 0, 50));
+        (void)scene.source.Add("flag", -1, Vec3(-20, 5, 60));
         const StringView start = Starts[round % 5];
         scene.settings.startBone = start.IsEmpty() ? Name{} : scene.Intern(start);
         if (round % 2 == 1) {

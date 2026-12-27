@@ -51,6 +51,15 @@ Result<bool> StretchChainStep::Bind(RetargetBindContext& context) noexcept {
         return Result<bool>::Failure(bound.Error());
     }
 
+    for (usize index = chains_.Size(); index > 0; --index) {
+        const StretchChainSettings& settings = chains_[index - 1].settings;
+        if (settings.matchSourceLength == 0.0f && settings.lengthScale == 1.0f) {
+            if (auto removed = chains_.TryRemoveAt(index - 1, 1); !removed) {
+                return Result<bool>::Failure(removed.Error());
+            }
+        }
+    }
+
     return Result<bool>::Success(!chains_.IsEmpty());
 }
 
@@ -63,15 +72,23 @@ double StretchChainStep::TargetLength(const IkPose& pose, const RetargetChain& c
                                       usize count) const noexcept {
     const Span<const uint32> bones = chain.Bones();
     double length = 0.0;
+    double rest = 0.0;
+    double leftOut = 0.0;
     for (usize link = 1; link < bones.Size(); ++link) {
-        // LOD로 빠진 뼈는 리타깃 pose의 길이로 잰다. LOD가 바뀌어도 남은 본의 결과가 같다.
-        length += link < count ? Distance(pose.Component(bones[link - 1]).translation,
-                                          pose.Component(bones[link]).translation)
-                               : Distance(target_->PoseComponent(bones[link - 1]).translation,
-                                          target_->PoseComponent(bones[link]).translation);
+        const double own = Distance(target_->PoseComponent(bones[link - 1]).translation,
+                                    target_->PoseComponent(bones[link]).translation);
+        if (link < count) {
+            length += Distance(pose.Component(bones[link - 1]).translation,
+                               pose.Component(bones[link]).translation);
+            rest += own;
+        } else {
+            leftOut += own;
+        }
     }
 
-    return length;
+    // LOD로 빠진 뼈도 남은 뼈만큼 늘어났다고 본다. 앞의 step이 사슬을 고르게 늘였으면 LOD가
+    // 바뀌어도 남은 본의 결과가 같다.
+    return length + leftOut * (rest > MinimumStretchedLength ? length / rest : 1.0);
 }
 
 bool StretchChainStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept {

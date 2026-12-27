@@ -33,8 +33,12 @@ private:
         int32 parent = -1;
         // 이름이 같은 원본 본이다. 없으면 −1이고 지금 local로 부모를 따라간다.
         int32 source = -1;
-        // 원본의 변환을 볼 부모다. −1이면 메시의 원점이다.
-        int32 sourceParent = -1;
+        // 원본에도 있는 가장 가까운 조상이다. 없으면 −1이고 두 메시의 원점에서 잰다.
+        int32 anchor = -1;
+        // 같은 가지에서 anchor의 번호다. 가지에 없으면 −1이다.
+        int32 anchorInBranch = -1;
+        // anchor와 이름이 같은 원본 본이다.
+        int32 sourceAnchor = -1;
     };
 
     // bones_에서 이어진 한 가지다. 부모가 자식보다 앞이다.
@@ -43,6 +47,8 @@ private:
         usize count = 0;
     };
 
+    // bones_의 first부터에서 target을 옮기는 것의 번호다(first에서 센다). 없으면 −1이다.
+    int32 FindInBranch(usize first, int32 target) const noexcept;
     // start와 그 아래의 본을 한 가지로 담는다. 복사할 본이 없으면 담지 않는다.
     Result<void> AddBranch(const RetargetBindContext& context, uint32 start,
                            const Array<uint32>& excluded) noexcept;
