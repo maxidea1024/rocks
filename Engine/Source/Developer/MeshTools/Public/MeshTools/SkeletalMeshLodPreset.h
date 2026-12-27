@@ -24,7 +24,8 @@ class SkeletalMeshLodSettings;
 // 사용 예:
 //   auto changed = ApplySkeletalMeshLodPresets(mesh, settings, groups.View(), lost);
 //
-// 오류: 할당 실패 OutOfMemory(일부를 고친 뒤일 수 있다 — 부르는 쪽이 편집을 취소해 되돌린다).
+// 오류: 할당 실패 OutOfMemory, 에셋의 클립 참조가 잘못됨 InvalidArgument. 일부를 고친 뒤일 수
+// 있으므로 부르는 쪽이 편집을 취소해 되돌린다.
 ROCKS_MESHTOOLS_API Result<bool>
 ApplySkeletalMeshLodPresets(SkeletalMesh& mesh, const SkeletalMeshLodSettings& settings,
                             Span<const SkeletalLodGroupNames> groups,

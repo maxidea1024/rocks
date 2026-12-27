@@ -155,9 +155,10 @@ Result<void> CookPresets::Copy(const SkeletalMesh& mesh) noexcept {
     }
 
     for (usize index = 0; index < mesh.clothing.Size(); ++index) {
-        Array<int32> lodMap(allocator);
-        if (!lodMap.TryAppend(mesh.clothing[index].lodMap.View()) ||
-            !values_.lodMaps.TryPushBack(Move(lodMap))) {
+        ClothValues cloth(allocator);
+        cloth.referenceBoneIndex = mesh.clothing[index].referenceBoneIndex;
+        if (!cloth.lodMap.TryAppend(mesh.clothing[index].lodMap.View()) ||
+            !values_.cloths.TryPushBack(Move(cloth))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -169,8 +170,10 @@ void CookPresets::Swap(SkeletalMesh& mesh) noexcept {
     detail::SwapValues(mesh.sourceLods, values_.sourceLods);
     detail::SwapValues(mesh.sectionInfo, values_.sectionInfo);
     detail::SwapValues(mesh.minLod, values_.minLod);
-    for (usize index = 0; index < values_.lodMaps.Size(); ++index) {
-        detail::SwapValues(mesh.clothing[index].lodMap, values_.lodMaps[index]);
+    for (usize index = 0; index < values_.cloths.Size(); ++index) {
+        ClothingData& cloth = mesh.clothing[index];
+        detail::SwapValues(cloth.lodMap, values_.cloths[index].lodMap);
+        detail::SwapValues(cloth.referenceBoneIndex, values_.cloths[index].referenceBoneIndex);
     }
 
     swapped_ = !swapped_;

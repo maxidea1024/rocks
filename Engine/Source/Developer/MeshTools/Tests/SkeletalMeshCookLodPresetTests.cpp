@@ -26,6 +26,7 @@ using rocks::test::skeletal_mesh_cook_test::SameBytes;
 
 constexpr float PresetScreen = 0.2f;
 constexpr float PresetPercent = 0.25f;
+constexpr float BakedLift = 40.0f;
 
 // LOD 1을 1/4로 줄이고 본 3을 빼는 LOD 둘짜리 값이다. minLod는 1이다.
 bool FillPresets(CookScene& scene, SkeletalMeshLodSettings& settings) noexcept {
@@ -53,6 +54,62 @@ bool PresetValuesUntouched(CookScene& scene, usize sectionEntries = 0) noexcept 
                lod.screenSize.defaultValue == SkeletalMeshSourceLod::DefaultScreenSize &&
                mesh.sectionInfo.Size() == sectionEntries && !mesh.lodSettings.Handle().IsNull();
     });
+}
+
+// LOD lod에 묶음 이름이 slot 차례인 판 원본을 준다. swapped면 섹션 둘의 자리가 반대다.
+bool StoreNamedSheet(CookScene& scene, SkeletalMeshSourceLod& lod, bool swapped,
+                     Span<const StringView> names) noexcept {
+    MeshSource sheet(scene.allocator);
+    if (!BuildSheet(sheet, SheetCells, swapped)) {
+        return false;
+    }
+
+    uint32 attribute =
+        sheet.FindAttribute(MeshElement::PolygonGroup, MeshAttributeName::MaterialSlotName);
+    if (attribute == MeshNoAttribute) {
+        auto added = sheet.AddAttribute(
+            MeshElement::PolygonGroup, MeshAttributeName::MaterialSlotName, MeshValueType::Name, 1);
+        if (!added) {
+            return false;
+        }
+
+        attribute = added.Value();
+    }
+
+    for (uint32 section = 0; section < names.Size(); ++section) {
+        if (!sheet.SetNameValue(attribute, 0, section, names[section])) {
+            return false;
+        }
+    }
+
+    lod.hasSource = true;
+    return sheet.Store(scene.sourceBulk, scene.names, lod.source).IsOk();
+}
+
+// 천을 묶은 두 LOD가 제 원본을 갖고, 에셋은 LOD 1이 LOD 0을 줄이게 하는 장면이다. LOD 1에서 천이
+// 묶인 섹션의 이름은 clothName이다.
+bool MakeMovedCape(CookScene& scene, uint64 id, StringView clothName) noexcept {
+    return MakeReduced(scene, id, 2) && AddCape(scene) &&
+           scene.Edit([&](SkeletalMesh& mesh) noexcept {
+               const StringView first[] = {"Body", "Hat"};
+               const StringView second[] = {clothName, "Hat"};
+               mesh.sourceLods[1].reduction.baseLod = 1;
+               return StoreNamedSheet(scene, mesh.sourceLods[0], false, first) &&
+                      StoreNamedSheet(scene, mesh.sourceLods[1], false, second) &&
+                      mesh.sectionInfo.TryPushBack(EntryFor(1, 1, 2)).IsOk();
+           });
+}
+
+// MakeMovedCape가 만든 값이 그대로인지다.
+bool MovedCapeUntouched(CookScene& scene) noexcept {
+    return PresetValuesUntouched(scene, 1) && CapeUntouched(scene) &&
+           scene.Edit([](SkeletalMesh& mesh) noexcept {
+               const SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
+               const MeshSectionInfoEntry& entry = mesh.sectionInfo[0];
+               return lod.reduction.baseLod == 1 && lod.clothBindings.Size() == 1 &&
+                      lod.clothBindings[0].section == 0 && entry.lod == 1 && entry.section == 1 &&
+                      entry.info.materialIndex == 2;
+           });
 }
 
 } // namespace
@@ -95,33 +152,12 @@ TEST(SkeletalMeshCookLodPreset_FollowsTheAsset) {
 TEST(SkeletalMeshCookLodPreset_MovesSectionsByName) {
     CookScene scene;
     REQUIRE(scene.ready && MakeReduced(scene, 2, 2));
-    const auto store = [&](SkeletalMeshSourceLod& lod, bool swapped) noexcept {
-        MeshSource sheet(scene.allocator);
-        if (!BuildSheet(sheet, SheetCells, swapped)) {
-            return false;
-        }
-
-        uint32 attribute =
-            sheet.FindAttribute(MeshElement::PolygonGroup, MeshAttributeName::MaterialSlotName);
-        if (attribute == MeshNoAttribute) {
-            auto added =
-                sheet.AddAttribute(MeshElement::PolygonGroup, MeshAttributeName::MaterialSlotName,
-                                   MeshValueType::Name, 1);
-            if (!added) {
-                return false;
-            }
-
-            attribute = added.Value();
-        }
-
-        lod.hasSource = true;
-        return sheet.SetNameValue(attribute, 0, swapped ? 1 : 0, "Body").IsOk() &&
-               sheet.SetNameValue(attribute, 0, swapped ? 0 : 1, "Hat").IsOk() &&
-               sheet.Store(scene.sourceBulk, scene.names, lod.source).IsOk();
-    };
     REQUIRE(scene.Edit([&](SkeletalMesh& mesh) noexcept {
+        const StringView first[] = {"Body", "Hat"};
+        const StringView second[] = {"Hat", "Body"};
         mesh.sourceLods[1].reduction.baseLod = 1;
-        return store(mesh.sourceLods[0], false) && store(mesh.sourceLods[1], true) &&
+        return StoreNamedSheet(scene, mesh.sourceLods[0], false, first) &&
+               StoreNamedSheet(scene, mesh.sourceLods[1], true, second) &&
                mesh.sourceLods[1].lodMaterialMap.TryPushBack(2).IsOk();
     }));
     LodSettingsAsset asset(scene);
@@ -189,6 +225,64 @@ TEST(SkeletalMeshCookLodPreset_RestoresOnFailure) {
     scene.cookAllocator = nullptr;
 }
 
+// 에셋이 천을 묶은 LOD의 원본을 바꾸면 이름이 같은 섹션에 다시 묶어 쿠킹하고, 그런 섹션이 없으면 그
+// LOD에는 천이 없다. 어느 쪽이든 메시의 천과 섹션 값은 쿠킹 전으로 돌아온다.
+TEST(SkeletalMeshCookLodPreset_RestoresMovedCloth) {
+    struct Case {
+        StringView name;
+        bool bound;
+    };
+
+    for (const Case& one : {Case{"Body", true}, Case{"Cape", false}}) {
+        // 적용이 기준 본을 다시 정한다는 것을 먼저 본다. 아니면 아래의 되돌림을 시험하지 못한다.
+        CookScene applied;
+        REQUIRE(applied.ready && MakeMovedCape(applied, 6, one.name));
+        SkeletalMeshLodSettings direct(applied.allocator);
+        Array<LostClothBinding> lost(applied.allocator);
+        REQUIRE(FillPresets(applied, direct));
+        const StringView first[] = {"Body", "Hat"};
+        const StringView second[] = {one.name, "Hat"};
+        const SkeletalLodGroupNames groups[] = {{.source = first, .bakedSource = {}},
+                                                {.source = second, .bakedSource = {}}};
+        REQUIRE(applied.Edit([&](SkeletalMesh& mesh) noexcept {
+            return ApplySkeletalMeshLodPresets(mesh, direct, groups, lost).IsOk() &&
+                   (mesh.clothing[0].referenceBoneIndex != 0) == one.bound &&
+                   (mesh.clothing[0].lodMap[1] != ClothNoLod) == one.bound;
+        }));
+        CHECK(lost.IsEmpty() == one.bound);
+
+        CookScene scene;
+        REQUIRE(scene.ready && MakeMovedCape(scene, 6, one.name));
+        LodSettingsAsset asset(scene);
+        REQUIRE(asset.ready && asset.Assign());
+        REQUIRE(asset.Edit([&](SkeletalMeshLodSettings& settings) noexcept {
+            return FillPresets(scene, settings);
+        }));
+        SkeletalMeshCookProcessor processor;
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 2);
+        CHECK(!mesh->renderData.lods[0].clothSections.IsEmpty());
+        CHECK(mesh->renderData.lods[1].clothSections.IsEmpty() != one.bound);
+        CHECK(MovedCapeUntouched(scene));
+
+        constexpr uint64 Attempts = 80;
+        test::NFailAllocator failing(scene.allocator);
+        scene.cookAllocator = &failing;
+        for (uint64 attempt = 1; attempt <= Attempts; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            CookOut broken(scene.allocator);
+            auto cooked = scene.Cook(processor, broken);
+            failing.DisableFailure();
+            CHECK(!cooked && cooked.Error() == ErrorCode::OutOfMemory);
+            REQUIRE(MovedCapeUntouched(scene));
+        }
+
+        scene.cookAllocator = nullptr;
+    }
+}
+
 // 에셋만 고쳐도 너겟 키가 바뀐다. 같은 값이면 적중한다. 화면 크기는 키에 없어 빌드 없이 새 값이다.
 TEST(SkeletalMeshCookLodPreset_NuggetKey) {
     CookScene scene;
@@ -222,14 +316,14 @@ TEST(SkeletalMeshCookLodPreset_NuggetKey) {
     CHECK(PresetValuesUntouched(scene));
 }
 
-// 에셋이 고른 클립을 연다. 뺄 본도 에셋의 것이다. 메시의 값만 보면 굽는 LOD가 없다.
+// 에셋이 고른 클립을 굽는다. 뺄 본도 에셋의 것이다. 메시의 값만 보면 굽는 LOD가 없다.
 TEST(SkeletalMeshCookLodPreset_BakesTheClipOfTheAsset) {
     CookScene scene;
     REQUIRE(scene.ready && MakeReduced(scene, 5, 2));
     BakeAssets assets(scene);
     const ObjectHandle skeleton = assets.AddSkeleton(SkeletonSeed);
     Vec3 first(animation_test::PoseFor(3).translation);
-    first.z += 40.0f;
+    first.z += BakedLift;
     REQUIRE(assets.UseSkeleton(skeleton) && assets.AddClip(ClipSeed, skeleton, 3, first));
     LodSettingsAsset asset(scene);
     REQUIRE(asset.ready && asset.Assign());
@@ -243,6 +337,25 @@ TEST(SkeletalMeshCookLodPreset_BakesTheClipOfTheAsset) {
     const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
     REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 2);
     CHECK(assets.Opens(ClipSeed) == 1u && out.warnings.IsEmpty());
+    // 마지막 본의 열만 클립의 자리로 올라간다. 판의 물결보다 훨씬 높다.
+    const auto isRaised = [&](const SkinnedRenderLod& lod) noexcept {
+        const Package* package = scene.LoadedPackage(loaded);
+        auto bytes = package->BulkBytes(lod.data);
+        if (!bytes) {
+            return false;
+        }
+
+        const auto* const positions =
+            reinterpret_cast<const Vec3*>(bytes.Value().Data() + lod.positions.offset);
+        for (uint32 vertex = 0; vertex < lod.vertexCount; ++vertex) {
+            if (positions[vertex].z > BakedLift * 0.5f) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    CHECK(!isRaised(mesh->renderData.lods[0]) && isRaised(mesh->renderData.lods[1]));
     CHECK(PresetValuesUntouched(scene));
 }
 

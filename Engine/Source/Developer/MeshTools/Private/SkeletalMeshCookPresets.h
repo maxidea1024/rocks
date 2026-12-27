@@ -33,17 +33,25 @@ public:
     Result<void> Restore() noexcept;
 
 private:
+    // Apply가 바꿀 수 있는 천 하나의 값이다. 섹션을 다시 묶으면 바뀐다.
+    struct ClothValues {
+        explicit ClothValues(Allocator& allocator) noexcept : lodMap(allocator) {
+        }
+
+        Array<int32> lodMap;
+        int32 referenceBoneIndex = 0;
+    };
+
     // Apply가 바꿀 수 있는 메시 값이다.
     struct Values {
         explicit Values(Allocator& allocator) noexcept
-            : sourceLods(allocator), sectionInfo(allocator), minLod(allocator), lodMaps(allocator) {
+            : sourceLods(allocator), sectionInfo(allocator), minLod(allocator), cloths(allocator) {
         }
 
         Array<SkeletalMeshSourceLod> sourceLods;
         Array<MeshSectionInfoEntry> sectionInfo;
         PerPlatformInt32 minLod;
-        // 천마다의 lodMap이다.
-        Array<Array<int32>> lodMaps;
+        Array<ClothValues> cloths;
     };
 
     Result<void> ApplyValues(ObjectHandle settings) noexcept;
