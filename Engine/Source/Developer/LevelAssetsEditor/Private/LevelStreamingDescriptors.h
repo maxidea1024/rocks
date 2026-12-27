@@ -43,6 +43,14 @@ Result<void> DraftLevelStreaming(Allocator& allocator, World& world, ObjectHandl
                                  AssetId asset, const AssetTypeHookTable* hooks,
                                  LevelStreamingDraft& out) noexcept;
 
+// 레벨 에셋 asset에 저장된 스트리밍 정보를 out에 복사한다. 쿠킹이 읽는 값이다. asset은 packages에
+// 열려 있어야 한다. out.layers는 비운다(층 에셋은 저장할 때 보았다).
+//
+// 오류: 열려 있지 않음 NotReady, 레벨 에셋이 아님 TypeMismatch, 객체 접근 오류, 할당 실패, 에디터
+// 데이터가 없는 구성 Unsupported.
+Result<void> ReadSavedLevelStreaming(EditorPackageSet& packages, AssetId asset,
+                                     LevelStreamingDraft& out) noexcept;
+
 // layers가 모두 월드 층 에셋(WorldLayerAsset)인지 set의 색인으로 본다. 색인에 없는 대상은
 // 넘어간다(의존 표가 없는 대상으로 이미 알린다). 오류: 다른 타입 TypeMismatch(Error 로그 — wrong에
 // 그 에셋), 색인 조회 오류.

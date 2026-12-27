@@ -1,3 +1,4 @@
+#include "SmartObjectDrawSource.h"
 #include "SmartObjectTemplateLoad.h"
 #include "SmartObjectsLog.h"
 
@@ -30,15 +31,43 @@ Result<void> SmartObjectCollectionComponent::OnRegister() noexcept {
         return registered;
     }
 
+    if (GetWorld().Kind() == WorldKind::Editor) {
+        auto attached = detail::SmartObjectDrawSource::Attach(
+            GetWorld(), Handle(), &SmartObjectCollectionComponent::DrawArrows,
+            GetWorld().Objects().ObjectAllocator());
+        if (!attached) {
+            return Result<void>::Failure(attached.Error());
+        }
+
+        drawSource_ = Move(attached.Value());
+    }
+
     if (Subsystem() == nullptr) {
         return Result<void>::Success();
     }
 
+    active_ = true;
+    auto loading = LoadEntries();
+    if (!loading) {
+        active_ = false;
+    }
+
+    return loading;
+}
+
+void SmartObjectCollectionComponent::OnUnregister() noexcept {
+    // 아래 event를 받은 쪽이 다시 등록하지 못하게 먼저 내린다.
+    active_ = false;
+    ReleaseEntries();
+    drawSource_.Reset();
+    Component::OnUnregister();
+}
+
+Result<void> SmartObjectCollectionComponent::LoadEntries() noexcept {
     if (auto sized = definitions_.TryResize(entries_.Size()); !sized) {
         return sized;
     }
 
-    active_ = true;
     RequestDefinitions();
     if (!IsLoadPending()) {
         RegisterCollection();
@@ -47,9 +76,7 @@ Result<void> SmartObjectCollectionComponent::OnRegister() noexcept {
     return Result<void>::Success();
 }
 
-void SmartObjectCollectionComponent::OnUnregister() noexcept {
-    // 아래 event를 받은 쪽이 다시 등록하지 못하게 먼저 내린다.
-    active_ = false;
+void SmartObjectCollectionComponent::ReleaseEntries() noexcept {
     if (SmartObjectSubsystem* const objects = Subsystem()) {
         (void)objects->Unregister(*this);
     }
@@ -62,7 +89,6 @@ void SmartObjectCollectionComponent::OnUnregister() noexcept {
 
     waiting_.Clear();
     definitions_.Clear();
-    Component::OnUnregister();
 }
 
 void SmartObjectCollectionComponent::RequestDefinitions() noexcept {

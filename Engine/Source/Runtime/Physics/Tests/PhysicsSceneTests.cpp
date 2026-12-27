@@ -7,10 +7,13 @@
 #include "../Private/JoltPhysicsScene.h"
 #include "../Private/JoltRuntime.h"
 
+#include <Core/Function.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
 #include <Physics/PhysicsSettings.h>
 #include <Platform/FloatingPointEnvironment.h>
+#include <Platform/Sync.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <World/Physics/PhysicsScene.h>
@@ -257,6 +260,41 @@ TEST(Physics_JobsOnSchedulerMatchInlineAndDeferredRuns) {
     CHECK(deferred.deferredJobs != 0u);
     CHECK(physics::JoltRuntimeReferenceCount() == 0u);
     CHECK(physics::JoltLiveAllocations() == baseline);
+}
+
+// scheduler의 worker가 모두 다른 시스템의 긴 작업을 하고 있어도 step은 그 작업을 기다리지 않는다.
+// 작업은 장면을 다 돌린 뒤에만 끝난다.
+TEST(Physics_StepDoesNotWaitForOtherWorkOnTheScheduler) {
+    JPH::StateRecorderImpl reference;
+    RunStack(nullptr, reference, nullptr);
+
+    SystemAllocator schedulerAllocator;
+    WorkerScheduler scheduler(schedulerAllocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = 1;
+    config.maxInFlight = SchedulerInFlight;
+    REQUIRE(scheduler.Start(config));
+    platform::Semaphore entered(0, 1);
+    platform::Semaphore released(0, 1);
+    auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+        schedulerAllocator, [&entered, &released](WorkerTaskContext&) noexcept {
+            (void)entered.Release();
+            (void)released.Wait();
+        });
+    REQUIRE(body);
+    auto busy = scheduler.Submit(Move(body.Value()));
+    REQUIRE(busy);
+    CHECK(entered.Wait() == platform::WaitResult::Signaled);
+
+    JPH::StateRecorderImpl state;
+    StackCounters counters;
+    RunStack(&scheduler, state, &counters);
+    CHECK(reference.IsEqual(state));
+    // 남은 Task는 도는 작업 하나다. job은 모두 제출했고 미루지 않았다.
+    CHECK(scheduler.Stats().inFlight == 1u);
+    CHECK(counters.deferredJobs == 0u);
+    CHECK(released.Release());
+    CHECK(scheduler.Shutdown());
 }
 
 // 장면 thread가 다른 FP 환경(FTZ — 실시간 오디오 환경)에 있어도 step은 결정적 환경에서 돌아 같은

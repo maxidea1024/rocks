@@ -137,15 +137,15 @@ struct PlacementLogs {
     LogInstallScope install{logs};
 };
 
-// World·Gameplay·Navigation·World fixture 타입을 등록한 등록부다(meshActors면 StaticMeshActor가
-// 있는 WorldIntegration도 — 기본 도형 시험).
+// World·Gameplay·WorldIntegration·Navigation·World fixture 타입을 등록한 등록부다. meshActors가
+// 거짓이면 StaticMeshActor가 있는 WorldIntegration과 그에 기대는 Navigation을 뺀다.
 struct PlacementTypes {
-    explicit PlacementTypes(bool meshActors = false) noexcept
+    explicit PlacementTypes(bool meshActors = true) noexcept
         : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() && RegisterGameplayTypes(modules).IsOk() &&
-                     RegisterNavigationTypes(modules).IsOk() &&
                      generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk() &&
-                     (!meshActors || RegisterWorldIntegrationTypes(modules).IsOk());
+                     (!meshActors || (RegisterWorldIntegrationTypes(modules).IsOk() &&
+                                      RegisterNavigationTypes(modules).IsOk()));
     }
 
     ~PlacementTypes() {
@@ -373,7 +373,7 @@ TEST(PlacementCatalog_RecentKeepsOrderAndDropsUnknown) {
 // 기본 도형은 UE 순서 다섯이고 StaticMeshActor + 도형 경로다(36.3절 24 STD230).
 TEST(PlacementCatalog_ShapesFollowUeOrder) {
     PlacementLogs logs;
-    PlacementTypes fixture(true);
+    PlacementTypes fixture;
     REQUIRE(fixture.registered);
     PlacementCatalog catalog(fixture.allocator, fixture.types);
     Array<PlacementItem> items(fixture.allocator);
@@ -417,7 +417,7 @@ TEST(PlacementCatalog_ShapesFollowUeOrder) {
 // StaticMeshActor가 없으면 도형 전체가 빠지고 그 타입 이름으로 Info 한 번이다(하위 메뉴가 없다).
 TEST(PlacementCatalog_ShapesNeedStaticMeshActor) {
     PlacementLogs logs;
-    PlacementTypes fixture;
+    PlacementTypes fixture(false);
     REQUIRE(fixture.registered);
     PlacementCatalog catalog(fixture.allocator, fixture.types);
     Array<PlacementItem> items(fixture.allocator);

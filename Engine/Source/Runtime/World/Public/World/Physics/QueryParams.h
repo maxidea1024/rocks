@@ -22,7 +22,7 @@ struct QueryParams {
     bool traceComplex = false;
     // shape trace의 시작점 겹침을 hit로 돌려준다(PH3c).
     bool findInitialOverlaps = true;
-    // complex hit의 삼각형 번호를 채운다(complex 형상 단계에서).
+    // 삼각형 형상 hit의 삼각형 번호(HitResult::faceIndex)를 채운다(UE bReturnFaceIndex).
     bool returnFaceIndex = false;
     // hit의 물리 재질·표면 종류를 채운다(PhysicsModule 7.1.32절 PH7b3 — UE
     // bReturnPhysicalMaterial).

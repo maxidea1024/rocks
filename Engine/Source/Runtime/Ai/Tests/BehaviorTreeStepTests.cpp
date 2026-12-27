@@ -2,10 +2,14 @@
 #include "BehaviorTreeStepTestSupport.h"
 
 #include <Ai/BehaviorTree/Debugger/BehaviorTreeNodeValue.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskRunBehaviorDynamic.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskRunBehaviorDynamic.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskWait.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskWait.h>
 #include <Base/InitializerList.h>
 #include <Core/Time/GameClock.h>
+#include <Tags/NativeTag.h>
+#include <Tags/TagDictionary.h>
 #include <TestSupport/NFailAllocator.h>
 
 // behavior tree가 남기는 단계의 시험이다(Docs/Design/AiRuntime 17장).
@@ -15,6 +19,8 @@ namespace rocks::test::ai_bt_run {
 namespace ai_behavior_tree_step_tests_file {
 
 namespace {
+
+ROCKS_DEFINE_TAG(AiStepTestSwapTag, "AiStepTest.Swap");
 
 constexpr const char* LostStepTemplate =
     "A behavior tree debug step could not be recorded: {Error}";
@@ -523,6 +529,213 @@ TEST(BehaviorTreeSteps_LogicChangedInExecute) {
     world.Frames(2);
     CHECK(log.steps.Size() == 1);
     ExpectStep(log, 0, "Root>S | Root!", __LINE__);
+}
+
+// 17.1절: task가 실행 중에 스스로 끝나면 결과는 다음 단계에 있다. 실행 중에 다른 트리를 시작해도 그
+// task의 단계가 먼저 나가고, 새 트리는 새 run이다.
+TEST(BehaviorTreeSteps_FinishAndReplaceInExecute) {
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Main: Root(selector) [A(스스로 실패), B(다른 트리를 시작)] / Next: Other(sequence)
+    // [X(latent)]
+    const ObjectHandle main = scene.Tree(1);
+    const ObjectHandle next = scene.Tree(2);
+    const ObjectHandle root = scene.Node<BtSelector>(main, "Root");
+    const ObjectHandle other = scene.Node<BtSequence>(next, "Other");
+    REQUIRE(scene.SetRoot(main, root));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, main, "A")));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, main, "B")));
+    REQUIRE(scene.SetRoot(next, other));
+    REQUIRE(scene.AddChild(other, MakeTask(scene, next, "X")));
+    for (const char* const name : {"A", "B", "X"}) {
+        scene.control.For(name).result = BtNodeResult::InProgress;
+    }
+
+    auto built = scene.Build(main);
+    REQUIRE(built);
+    auto builtNext = scene.Build(next);
+    REQUIRE(builtNext);
+    TreeSet replacement = Move(builtNext.Value());
+
+    scene.control.For("A").onExecute = [](const BtRuntimeTask& task, BehaviorTreeComponent& owner,
+                                          void*) noexcept {
+        task.FinishLatentTask(owner, BtNodeResult::Failed);
+    };
+    scene.control.For("B").onExecute = [](const BtRuntimeTask&, BehaviorTreeComponent& owner,
+                                          void* context) noexcept {
+        CHECK(owner.StartTree(*static_cast<const TreeSet*>(context), BtExecutionMode::Looped));
+    };
+    scene.control.For("B").executeContext = &replacement;
+
+    StepLog log;
+    StepWorld world(log.allocator);
+    REQUIRE(world.Start());
+    REQUIRE(world.Listen(log));
+    REQUIRE(world.StartTree(world.SpawnBrain(), built.Value()));
+    REQUIRE(world.WaitForSteps(log, 3));
+    ExpectStep(log, 0, "Root>A | Root!", __LINE__);
+    ExpectStep(log, 1, "Root>B | A-", __LINE__);
+    ExpectStep(log, 2, "Other>X | Other!", __LINE__);
+    CHECK(log.steps[1]->run == 1);
+    CHECK(log.steps[2]->run == 2);
+    CHECK(log.steps[2]->number == 3);
+    CHECK(log.steps[2]->trees[0].info->asset == next);
+    world.Frames(3);
+    CHECK(log.steps.Size() == 3);
+}
+
+// 17.2절: task의 단계는 실행이 끝날 때 듣고 있는 쪽이 받는다. 실행 중에 듣기 시작하면 그 단계부터
+// 받고, 그만두면 받지 않는다. 듣는 이가 없어져도 트리는 그대로 돈다.
+TEST(BehaviorTreeSteps_ObserversChangedInExecute) {
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Root(sequence) [A, B(latent)]
+    const ObjectHandle tree = scene.Tree(1);
+    const ObjectHandle root = scene.Node<BtSequence>(tree, "Root");
+    REQUIRE(scene.SetRoot(tree, root));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, tree, "A")));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, tree, "B")));
+    scene.control.For("B").result = BtNodeResult::InProgress;
+    auto built = scene.Build(tree);
+    REQUIRE(built);
+
+    struct Change {
+        StepWorld* world = nullptr;
+        BehaviorTreeStepObserver* added = nullptr;
+        BehaviorTreeStepObserver* removed = nullptr;
+    };
+
+    StepLog first;
+    StepLog second;
+    StepWorld world(first.allocator);
+    REQUIRE(world.Start());
+    REQUIRE(world.Listen(first));
+    Change change{&world, &second, &first};
+    scene.control.For("A").executeContext = &change;
+    scene.control.For("A").onExecute = [](const BtRuntimeTask&, BehaviorTreeComponent&,
+                                          void* context) noexcept {
+        const Change& wanted = *static_cast<const Change*>(context);
+        if (wanted.added != nullptr) {
+            CHECK(wanted.world->Listen(*wanted.added));
+        }
+
+        wanted.world->StopListening(*wanted.removed);
+    };
+
+    REQUIRE(world.StartTree(world.SpawnBrain(), built.Value()));
+    REQUIRE(world.WaitForSteps(second, 2));
+    CHECK(first.steps.IsEmpty());
+    ExpectStep(second, 0, "Root>A | Root!", __LINE__);
+    ExpectStep(second, 1, "Root>B | A+", __LINE__);
+
+    // 듣는 이가 아무도 남지 않는다.
+    change = Change{&world, nullptr, &second};
+    scene.events.Clear();
+    REQUIRE(world.StartTree(world.SpawnBrain(), built.Value()));
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("B", ai_fixture::TestEventKind::Execute) == 1;
+    }));
+    CHECK(first.steps.IsEmpty());
+    CHECK(second.steps.Size() == 2);
+}
+
+// 17.2절: 실행 중에 자기 component의 파괴를 청해도 정리는 뒤에 하므로 그 task의 단계는 온전히
+// 나간다.
+TEST(BehaviorTreeSteps_DestroyedInExecute) {
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+    const ObjectHandle tree = scene.Tree(1);
+    const ObjectHandle root = scene.Node<BtSequence>(tree, "Root");
+    REQUIRE(scene.SetRoot(tree, root));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, tree, "A")));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, tree, "B")));
+    scene.control.For("A").onExecute = [](const BtRuntimeTask&, BehaviorTreeComponent& owner,
+                                          void*) noexcept {
+        CHECK(owner.GetWorld().DestroyComponent(owner.Handle()));
+    };
+    auto built = scene.Build(tree);
+    REQUIRE(built);
+
+    StepLog log;
+    StepWorld world(log.allocator);
+    REQUIRE(world.Start());
+    REQUIRE(world.Listen(log));
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, built.Value()));
+    REQUIRE(world.WaitForSteps(log, 1));
+    world.Frames(3);
+    CHECK(log.steps.Size() == 1);
+    ExpectStep(log, 0, "Root>A | Root!", __LINE__);
+    CHECK(!world.On(brain, [](BehaviorTreeComponent&) noexcept {}));
+    CHECK(scene.events.CountOf("B", ai_fixture::TestEventKind::Execute) == 0);
+}
+
+// 17.1절: 도는 동적 하위 트리를 바꾸면 그 task가 요청으로 남고 새 트리의 정보가 온다. 정리한 뒤
+// 다시 시작하면 처음 트리로 돌아간다.
+TEST(BehaviorTreeSteps_DynamicSubtree) {
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+    StepLog log;
+    StepWorld world(log.allocator);
+    REQUIRE(world.Start());
+    const tags::TagDictionary* const dictionary = world.Current().Tags();
+    REQUIRE(dictionary != nullptr);
+    const tags::TagId swap = dictionary->Find("AiStepTest.Swap");
+    REQUIRE(swap.IsValid());
+
+    // Main: Root(selector) [Dyn(기본 SubA)] / SubA: RootA [A(latent)] / SubB: RootB [B(latent)]
+    const ObjectHandle main = scene.Tree(1);
+    const ObjectHandle subA = scene.Tree(2);
+    const ObjectHandle subB = scene.Tree(3);
+    const ObjectHandle root = scene.Node<BtSelector>(main, "Root");
+    const ObjectHandle dynamic = scene.Node<BtTaskRunBehaviorDynamic>(main, "Dyn");
+    const ObjectHandle rootA = scene.Node<BtSequence>(subA, "RootA");
+    const ObjectHandle rootB = scene.Node<BtSequence>(subB, "RootB");
+    REQUIRE(scene.SetRoot(main, root));
+    REQUIRE(scene.AddChild(root, dynamic));
+    REQUIRE(scene.SetDefaultSubtree(dynamic, subA));
+    scene.Get<BtTaskRunBehaviorDynamic>(dynamic)->injectionTag.id = dictionary->IdOf(swap);
+    REQUIRE(scene.SetRoot(subA, rootA));
+    REQUIRE(scene.AddChild(rootA, MakeTask(scene, subA, "A")));
+    REQUIRE(scene.SetRoot(subB, rootB));
+    REQUIRE(scene.AddChild(rootB, MakeTask(scene, subB, "B")));
+    scene.control.For("A").result = BtNodeResult::InProgress;
+    scene.control.For("B").result = BtNodeResult::InProgress;
+    auto built = scene.Build(main);
+    REQUIRE(built);
+    auto builtB = scene.Build(subB);
+    REQUIRE(builtB);
+
+    REQUIRE(world.Listen(log));
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, built.Value()));
+    REQUIRE(world.WaitForSteps(log, 2));
+    ExpectStep(log, 0, "Root>Dyn | Root!", __LINE__);
+    ExpectStep(log, 1, "Root>Dyn / RootA>A | RootA!", __LINE__);
+    CHECK(log.steps[1]->trees[1].info->asset == subA);
+
+    const auto changed = world.On(brain, [&](BehaviorTreeComponent& value) noexcept {
+        const auto set = value.SetDynamicSubtree(swap, builtB.Value());
+        return set && set.Value();
+    });
+    REQUIRE(changed);
+    CHECK(changed.Value());
+    REQUIRE(world.WaitForSteps(log, 4));
+    ExpectStep(log, 2, "Root>Dyn | Dyn!", __LINE__);
+    ExpectStep(log, 3, "Root>Dyn / RootB>B | RootB!", __LINE__);
+    CHECK(log.steps[3]->trees[1].info->asset == subB);
+    CHECK(log.steps[3]->trees[0].info.Get() == log.steps[0]->trees[0].info.Get());
+    CHECK(log.steps[3]->run == 1);
+
+    CHECK(world.On(brain, [](BehaviorTreeComponent& value) noexcept { value.Cleanup(); }));
+    REQUIRE(world.StartTree(brain, built.Value()));
+    REQUIRE(world.WaitForSteps(log, 6));
+    ExpectStep(log, 4, "Root>Dyn | Root!", __LINE__);
+    ExpectStep(log, 5, "Root>Dyn / RootA>A | RootA!", __LINE__);
+    CHECK(log.steps[5]->trees[1].info->asset == subA);
+    CHECK(log.steps[5]->run == 2);
 }
 
 // 17.1절: 하위 트리를 떠나려고 latent 중단을 기다리는 동안 멈추면 그 트리는 아직 쌓여 있다. 떠난

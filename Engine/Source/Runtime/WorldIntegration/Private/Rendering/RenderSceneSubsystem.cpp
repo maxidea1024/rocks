@@ -1888,7 +1888,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1).
-    out.pendingLoads = PendingPrimitives() + staticLighting_.PendingLoads();
+    out.pendingLoads = PendingLoads();
     // 지형 component(Renderer 45.2.1절 TNR1 — 머티리얼을 기다리는 것은 pendingLoads에 더한다)다.
     if (auto built = BuildTerrainChanges(arena, out); !built) {
         return built;
@@ -3429,6 +3429,10 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     atmosphereInFlight_ = false;
     cloudDirty_ = false;
     cloudInFlight_ = false;
+}
+
+uint32 RenderSceneSubsystem::PendingLoads() const noexcept {
+    return PendingPrimitives() + staticLighting_.PendingLoads();
 }
 
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {
