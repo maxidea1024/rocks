@@ -535,8 +535,9 @@ public abstract class TestsModule : ModuleRules
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and
         // world fixtures, level assets, tags) and read layer info packages from its editor package set. The hole check tests (section 14.7.4
         // TN5f2) make material packages there. The edit mode tests (section 7.9.8 TN6b2) lay out a viewport element with a manual clock.
+        // The layer thumbnail tests check thumbnail images (the EditorFramework thumbnail test support).
         ["TerrainEditor"] = ["ConfigTestFixtures", "AssetTestFixtures", "WorldTestFixtures", "ContentHashing", "ObjectSerialization", "LevelAssets",
-            "LevelAssetsEditor", "Tags", "AssetDatabase", "Material", "Texture", "TextureTools", "UiCore"],
+            "LevelAssetsEditor", "Tags", "AssetDatabase", "Material", "RasterCodec", "Texture", "TextureTools", "UiCore"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
@@ -758,6 +759,8 @@ public abstract class TestsModule : ModuleRules
         ["ProceduralMesh"] = ["AssetRuntime", "Navigation"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
         ["Terrain"] = ["AssetRuntime"],
+        // AssetThumbnailKey.h, AssetThumbnailStore.h: the layer thumbnail tests use the thumbnail test support of the shell.
+        ["TerrainEditor"] = ["AssetRuntime", "EditorFramework"],
         ["TerrainTools"] = ["AssetRuntime"],
         ["StaticLightingCook"] = ["AssetRuntime"],
         ["GameFeatures"] = ["AssetRuntime"],
