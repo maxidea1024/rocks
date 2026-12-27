@@ -199,6 +199,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ParticleReadPort::emitterBinding",
+      "id": "7d7a2159cc9e4960b839e9d855dc5649",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeAssetVersion::id",
       "id": "5a802ccfd76946e1970876f5e1847bcc",
       "aliases": [],
@@ -3372,6 +3379,13 @@
       "kind": "type",
       "name": "rocks::ParticleAllocationMode",
       "id": "ffc2d36983cc4db9aacc208652589788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ParticleReadPort",
+      "id": "530ed0097a3c42418a90ddb79610041a",
       "aliases": [],
       "retired": false
     },

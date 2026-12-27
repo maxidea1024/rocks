@@ -8,6 +8,8 @@
 #include "PlumeEnginePorts.h"
 #include "PlumeExportInstanceData.h"
 #include "PlumeExportPortNames.h"
+#include "PlumeParticleReadInstance.h"
+#include "PlumeParticleReadPortNames.h"
 #include "PlumeRendererInfoPortNames.h"
 
 #include <Base/TypeTraits.h>
@@ -33,12 +35,14 @@
 #include <Plume/EmitterPropertiesPort.generated.h>
 #include <Plume/ExportPort.generated.h>
 #include <Plume/MeshRendererInfoPort.generated.h>
+#include <Plume/ParticleReadPort.generated.h>
 #include <Plume/PlumeDataPort.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumePortClassFlags.h>
 #include <Plume/PlumePortArgument.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortRoles.h>
+#include <Plume/PlumePortSpecifier.h>
 #include <Plume/SpriteRendererInfoPort.generated.h>
 #include <Plume/Vector2CurvePort.generated.h>
 #include <Plume/Vector4CurvePort.generated.h>
@@ -288,6 +292,285 @@ constexpr PlumePortFunction ExportFunctions[] = {
                                PlumePortFunctionFlags::RequiresSerial |
                                PlumePortFunctionFlags::RequiresExecPin},
 };
+
+namespace particle_read_names = plume_particle_read_port;
+
+constexpr PlumePortText ParticleReadValidText{"Plume.ParticleReadPort.Valid",
+                                              "True if the value was read"};
+constexpr PlumePortText ParticleReadValueText{"Plume.ParticleReadPort.Value",
+                                              "Attribute value of the particle"};
+constexpr PlumePortText ParticleReadIdText{"Plume.ParticleReadPort.ParticleID",
+                                           "Persistent ID of the particle to read"};
+constexpr PlumePortText ParticleReadIndexText{"Plume.ParticleReadPort.ParticleIndex",
+                                              "Index of the particle to read"};
+
+constexpr PlumePortArgument ParticleReadLocalSpaceOutputs[] = {
+    {"IsLocalSpace",
+     "bool",
+     {"Plume.ParticleReadPort.IsLocalSpace", "True if the emitter simulates in local space"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument ParticleReadNumSpawnedOutputs[] = {
+    {"Num Spawned",
+     "int",
+     {"Plume.ParticleReadPort.NumSpawned", "Number of particles spawned this frame"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument ParticleReadSpawnIndexInputs[] = {
+    {"Spawn Index",
+     "int",
+     {"Plume.ParticleReadPort.SpawnIndex", "Index into the particles spawned this frame"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument ParticleReadSpawnedIdOutputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"ID", "id", {"Plume.ParticleReadPort.ID", "Persistent ID of the spawned particle"}, {}, {}},
+};
+
+constexpr PlumePortArgument ParticleReadNumParticlesOutputs[] = {
+    {"Num Particles",
+     "int",
+     {"Plume.ParticleReadPort.NumParticles", "Number of particles in the buffer"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument ParticleReadIdInputs[] = {
+    {"Particle ID", "id", ParticleReadIdText, {}, {}},
+};
+
+constexpr PlumePortArgument ParticleReadIndexOutputs[] = {
+    {"Index",
+     "int",
+     {"Plume.ParticleReadPort.Index", "Index of the particle, or -1 if not valid"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument ParticleReadIdTableInputs[] = {
+    {"ID Table Index",
+     "int",
+     {"Plume.ParticleReadPort.IDTableIndex", "Index into the ID to index table"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument ParticleReadTableOutputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Particle Index",
+     "int",
+     {"Plume.ParticleReadPort.TableParticleIndex", "Particle index stored in the ID table"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument ParticleReadIndexInputs[] = {
+    {"Particle Index", "int", ParticleReadIndexText, {}, {}},
+};
+
+constexpr PlumePortArgument ParticleReadIntOutputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "int", ParticleReadValueText, {}, {}}};
+constexpr PlumePortArgument ParticleReadBoolOutputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "bool", ParticleReadValueText, {}, {}}};
+constexpr PlumePortArgument ParticleReadFloatOutputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "float", ParticleReadValueText, {}, {}}};
+constexpr PlumePortArgument ParticleReadVec2Outputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "vec2", ParticleReadValueText, {}, {}}};
+constexpr PlumePortArgument ParticleReadVec3Outputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "vec3", ParticleReadValueText, {}, {}}};
+constexpr PlumePortArgument ParticleReadPositionOutputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "position", ParticleReadValueText, {}, {}}};
+constexpr PlumePortArgument ParticleReadVec4Outputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "vec4", ParticleReadValueText, {}, {}}};
+constexpr PlumePortArgument ParticleReadColorOutputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "color", ParticleReadValueText, {}, {}}};
+constexpr PlumePortArgument ParticleReadQuatOutputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "quat", ParticleReadValueText, {}, {}}};
+constexpr PlumePortArgument ParticleReadIdOutputs[] = {
+    {"Valid", "bool", ParticleReadValidText, {}, {}},
+    {"Value", "id", ParticleReadValueText, {}, {}}};
+
+// 속성 함수 20개의 specifier다(UE FunctionSpecifiers "Attribute" — 기본 빈 값).
+constexpr PlumePortSpecifier ParticleReadAttributeSpecifiers[] = {
+    {particle_read_names::AttributeSpecifier, {}},
+};
+
+constexpr PlumePortFunction ParticleReadFunction(StringView name,
+                                                 Span<const PlumePortArgument> inputs,
+                                                 Span<const PlumePortArgument> outputs,
+                                                 Span<const PlumePortSpecifier> specifiers,
+                                                 PlumePortText description) noexcept {
+    return PlumePortFunction{.name = name,
+                             .inputs = inputs,
+                             .outputs = outputs,
+                             .specifiers = specifiers,
+                             .description = description,
+                             .experimentalMessage = {},
+                             .version = particle_read_names::FunctionVersion,
+                             .targets = PlumePortTargets::Cpu,
+                             .roles = 0,
+                             .flags = PlumePortFunctionFlags::Member};
+}
+
+constexpr PlumePortFunction ParticleReadById(StringView name, Span<const PlumePortArgument> outputs,
+                                             PlumePortText description) noexcept {
+    return ParticleReadFunction(name, ParticleReadIdInputs, outputs,
+                                ParticleReadAttributeSpecifiers, description);
+}
+
+constexpr PlumePortFunction ParticleReadByIndex(StringView name,
+                                                Span<const PlumePortArgument> outputs,
+                                                PlumePortText description) noexcept {
+    return ParticleReadFunction(name, ParticleReadIndexInputs, outputs,
+                                ParticleReadAttributeSpecifiers, description);
+}
+
+// 설명 글은 UE 원문이다(NiagaraDataInterfaceParticleRead.cpp). Get Num Spawned Particles 끝
+// 문장만 CPU 실제 동작으로 바꿨다(PUD317 — 9.16.2절). 차례는 UE GetFunctionsInternal 차례다.
+constexpr PlumePortFunction ParticleReadFunctions[] = {
+    ParticleReadFunction(particle_read_names::GetLocalSpace, {}, ParticleReadLocalSpaceOutputs, {},
+                         {"Plume.ParticleReadPort.GetLocalSpace",
+                          "Returns if the emitter is using local space or world space."}),
+    ParticleReadFunction(particle_read_names::GetNumSpawnedParticles, {},
+                         ParticleReadNumSpawnedOutputs, {},
+                         {"Plume.ParticleReadPort.GetNumSpawnedParticles",
+                          "Returns the current number of spawned particles this frame.  On CPU "
+                          "emitters this is the number actually spawned this frame."}),
+    ParticleReadFunction(particle_read_names::GetIdAtSpawnIndex, ParticleReadSpawnIndexInputs,
+                         ParticleReadSpawnedIdOutputs, {},
+                         {"Plume.ParticleReadPort.GetIDAtSpawnIndex",
+                          "Returns the Niagara ID for the particle spawned at Index."}),
+    ParticleReadFunction(particle_read_names::GetNumParticles, {}, ParticleReadNumParticlesOutputs,
+                         {},
+                         {"Plume.ParticleReadPort.GetNumParticles",
+                          "Returns the current number of particles in the buffer.  Note: When "
+                          "reading from self this will be the previous frames data."}),
+    ParticleReadFunction(particle_read_names::GetParticleIndex, ParticleReadIdInputs,
+                         ParticleReadIndexOutputs, {},
+                         {"Plume.ParticleReadPort.GetParticleIndex",
+                          "Returns the particle index from the NiagaraID or -1 if not valid."}),
+    ParticleReadFunction(particle_read_names::GetParticleIndexFromIdTable,
+                         ParticleReadIdTableInputs, ParticleReadTableOutputs, {},
+                         {"Plume.ParticleReadPort.GetParticleIndexFromIDTable",
+                          "Returns the particle index from the ID table, or -1 if that index or "
+                          "particle is not valid.\nThe ID to Index table is guaranteed to give a "
+                          "stable particle index over a range should the source emitter only "
+                          "ever spawn and not kill particles."}),
+    ParticleReadById(particle_read_names::GetIntById, ParticleReadIntOutputs,
+                     {"Plume.ParticleReadPort.GetIntByID",
+                      "Returns an Int value from a particle by NiagaraID.  Note: When reading "
+                      "from self this will be the previous frames data."}),
+    ParticleReadById(particle_read_names::GetBoolById, ParticleReadBoolOutputs,
+                     {"Plume.ParticleReadPort.GetBoolByID",
+                      "Returns a Bool value from a particle by NiagaraID.  Note: When reading "
+                      "from self this will be the previous frames data."}),
+    ParticleReadById(particle_read_names::GetFloatById, ParticleReadFloatOutputs,
+                     {"Plume.ParticleReadPort.GetFloatByID",
+                      "Returns a Float value from a particle by NiagaraID.  Note: When reading "
+                      "from self this will be the previous frames data."}),
+    ParticleReadById(particle_read_names::GetVector2DById, ParticleReadVec2Outputs,
+                     {"Plume.ParticleReadPort.GetVector2DByID",
+                      "Returns a Vector2 value from a particle by NiagaraID.  Note: When reading "
+                      "from self this will be the previous frames data."}),
+    ParticleReadById(particle_read_names::GetVectorById, ParticleReadVec3Outputs,
+                     {"Plume.ParticleReadPort.GetVectorByID",
+                      "Returns a Vector3 value from a particle by NiagaraID.  Note: When reading "
+                      "from self this will be the previous frames data."}),
+    ParticleReadById(particle_read_names::GetPositionById, ParticleReadPositionOutputs,
+                     {"Plume.ParticleReadPort.GetPositionByID",
+                      "Returns a Position value from a particle by NiagaraID.  Note: When "
+                      "reading from self this will be the previous frames data."}),
+    ParticleReadById(particle_read_names::GetVector4ById, ParticleReadVec4Outputs,
+                     {"Plume.ParticleReadPort.GetVector4ByID",
+                      "Returns a Vector4 value from a particle by NiagaraID.  Note: When reading "
+                      "from self this will be the previous frames data."}),
+    ParticleReadById(particle_read_names::GetColorById, ParticleReadColorOutputs,
+                     {"Plume.ParticleReadPort.GetColorByID",
+                      "Returns a Color value from a particle by NiagaraID.  Note: When reading "
+                      "from self this will be the previous frames data."}),
+    ParticleReadById(particle_read_names::GetQuaternionById, ParticleReadQuatOutputs,
+                     {"Plume.ParticleReadPort.GetQuaternionByID",
+                      "Returns a Quat value from a particle by NiagaraID.  Note: When reading "
+                      "from self this will be the previous frames data."}),
+    ParticleReadById(particle_read_names::GetIdById, ParticleReadIdOutputs,
+                     {"Plume.ParticleReadPort.GetIDByID",
+                      "Returns a NiagaraID value from a particle by NiagaraID.  Note: When "
+                      "reading from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetIntByIndex, ParticleReadIntOutputs,
+                        {"Plume.ParticleReadPort.GetIntByIndex",
+                         "Returns an Int value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetBoolByIndex, ParticleReadBoolOutputs,
+                        {"Plume.ParticleReadPort.GetBoolByIndex",
+                         "Returns a Bool value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetFloatByIndex, ParticleReadFloatOutputs,
+                        {"Plume.ParticleReadPort.GetFloatByIndex",
+                         "Returns a Float value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetVector2DByIndex, ParticleReadVec2Outputs,
+                        {"Plume.ParticleReadPort.GetVector2DByIndex",
+                         "Returns a Vector2 value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetVectorByIndex, ParticleReadVec3Outputs,
+                        {"Plume.ParticleReadPort.GetVectorByIndex",
+                         "Returns a Vector3 value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetVector4ByIndex, ParticleReadVec4Outputs,
+                        {"Plume.ParticleReadPort.GetVector4ByIndex",
+                         "Returns a Vector4 value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetPositionByIndex, ParticleReadPositionOutputs,
+                        {"Plume.ParticleReadPort.GetPositionByIndex",
+                         "Returns a position value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetColorByIndex, ParticleReadColorOutputs,
+                        {"Plume.ParticleReadPort.GetColorByIndex",
+                         "Returns a Color value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetQuaternionByIndex, ParticleReadQuatOutputs,
+                        {"Plume.ParticleReadPort.GetQuaternionByIndex",
+                         "Returns a Quat value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+    ParticleReadByIndex(particle_read_names::GetIdByIndex, ParticleReadIdOutputs,
+                        {"Plume.ParticleReadPort.GetIDByIndex",
+                         "Returns a NiagaraID value from a particle by index.  Note: When reading "
+                         "from self this will be the previous frames data."}),
+};
+
+static_assert(sizeof(ParticleReadFunctions) / sizeof(ParticleReadFunctions[0]) ==
+                  particle_read_names::FunctionCount,
+              "the ParticleRead description lists every function");
+
+// ParticleRead 판 올림이다(9.16.2절 — UE UpgradeFunctionCall). 판 0의 "Get Spawned ID At Index"는
+// "Get ID At Spawn Index"로 바꾸고, 다른 함수는 판만 올린다(핀·specifier는 그대로).
+Result<bool> UpgradeParticleReadCall(StringView function, uint32 from,
+                                     PlumePortCallUpgrade& edit) noexcept {
+    if (from >= particle_read_names::FunctionVersion) {
+        return Result<bool>::Success(false);
+    }
+
+    if (function == particle_read_names::LegacyGetSpawnedIdAtIndex) {
+        edit.renamedTo = particle_read_names::GetIdAtSpawnIndex;
+    }
+
+    return Result<bool>::Success(true);
+}
 
 namespace renderer_info = plume_renderer_info_port;
 
@@ -563,6 +846,11 @@ constexpr EnginePort EnginePortTable[] = {
                                 RefreshInPlace,
                             nullptr, PlumePortClassFlags::ReadsOwnerEmitterAttributes),
      export_port::Type},
+    {EngineDesc<ParticleReadPort>(particle_read_names::MemberPin, ParticleReadFunctions,
+                                  static_cast<uint32>(sizeof(PlumeParticleReadInstance)),
+                                  PlumePortRuntimeFlags::None, &UpgradeParticleReadCall,
+                                  PlumePortClassFlags::NoUserParameter),
+     particle_read_names::Type},
     {EngineDesc<SpriteRendererInfoPort>(renderer_info::SpriteMemberPin, SpriteRendererInfoFunctions,
                                         NoInstanceData, RefreshInPlace, nullptr,
                                         PlumePortClassFlags::NoUserParameter |

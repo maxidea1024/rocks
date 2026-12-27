@@ -164,7 +164,8 @@ DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
               "NiagaraDataInterfaceEmitterProperties": "EmitterPropertiesPort",
               "NiagaraDataInterfaceSpriteRendererInfo": "SpriteRendererInfoPort",
               "NiagaraDataInterfaceMeshRendererInfo": "MeshRendererInfoPort",
-              "NiagaraDataInterfaceExport": "ExportPort"}
+              "NiagaraDataInterfaceExport": "ExportPort",
+              "NiagaraDataInterfaceParticleRead": "ParticleReadPort"}
 # 렌더러 정보 DI class → 렌더러 참조 UE 칸(09.14.11 PU8f3). 스크립트 원본은 렌더러가 없어 빈 참조만 옮긴다.
 RENDERER_INFO_FIELDS = {"NiagaraDataInterfaceSpriteRendererInfo": "SpriteRenderer",
                         "NiagaraDataInterfaceMeshRendererInfo": "MeshRenderer"}
@@ -474,9 +475,27 @@ def convert_data_port(di_class, props, where):
             raise ConvertError(f"{where}.{field}: renderer {renderer['ref']!r} cannot be carried "
                                "(renderer references are converted with systems, PU20)")
         return port, {}
+    if di_class == "NiagaraDataInterfaceParticleRead":
+        # 옛 칸 EmitterName(FString)이 비지 않으면 UE PostLoad처럼 Other 결합으로 이긴다(09.16.9 PU8f5).
+        unknown = set(props) - {"EmitterBinding", "EmitterName"}
+        if unknown:
+            raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")
+        binding = convert_emitter_binding(props, where)
+        legacy = props.get("EmitterName", "")
+        if not isinstance(legacy, str):
+            raise ConvertError(f"{where}.EmitterName: {legacy!r} is not a string")
+        if legacy:
+            binding = {"mode": "Other", "emitterName": legacy}
+        return port, {"emitterBinding": binding}
     unknown = set(props) - {"EmitterBinding"}
     if unknown:
         raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")
+    return port, {"emitterBinding": convert_emitter_binding(props, where)}
+
+
+def convert_emitter_binding(props, where):
+    """DI 칸 EmitterBinding(FNiagaraDataInterfaceEmitterBinding) → Rocks PlumeEmitterBinding JSON(09.12.6 PU8f1).
+    칸이 없으면 UE 기본값(Other, 빈 이름)이다."""
     binding = props.get("EmitterBinding", {"_struct": "NiagaraDataInterfaceEmitterBinding"})
     if not isinstance(binding, dict) or binding.get("_struct") != "NiagaraDataInterfaceEmitterBinding":
         raise ConvertError(f"{where}.EmitterBinding: not a NiagaraDataInterfaceEmitterBinding")
@@ -491,7 +510,29 @@ def convert_data_port(di_class, props, where):
         raise ConvertError(f"{where}.EmitterBinding.EmitterName: {name!r} is not a name")
     # UE NAME_None은 빈 이름이다(IsNone — 풀이가 −1).
     name = "" if name == "None" else name
-    return port, {"emitterBinding": {"mode": UE_EMITTER_BINDING_MODES[mode], "emitterName": name}}
+    return {"mode": UE_EMITTER_BINDING_MODES[mode], "emitterName": name}
+
+
+def convert_function_specifiers(props, where):
+    """포트 호출 노드 칸 FunctionSpecifiers(TMap<FName, FName> — [key, value] 쌍 목록) → 노드 specifiers
+    ([{key, value}], 원본 차례 — 09.16.9 PU8f5). 칸이 없거나 빈 map이면 None이다(노드에 적지 않는다). FName
+    None 값은 빈 글이다."""
+    pairs = props.get("FunctionSpecifiers")
+    if pairs is None:
+        return None
+    if not isinstance(pairs, list):
+        raise ConvertError(f"{where}.FunctionSpecifiers: not a map")
+    specifiers = []
+    for pair in pairs:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ConvertError(f"{where}.FunctionSpecifiers: {pair!r} is not a key and value pair")
+        key, value = pair
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise ConvertError(f"{where}.FunctionSpecifiers: {pair!r} is not a pair of names")
+        if key in ("", "None"):
+            raise ConvertError(f"{where}.FunctionSpecifiers: {pair!r} has no key")
+        specifiers.append({"key": key, "value": "" if value == "None" else value})
+    return specifiers or None
 
 
 def convert_export_port(props, where):
@@ -1579,6 +1620,9 @@ def convert(spec):
                 raise ConvertError(f"{name}: function version {version!r} is not a uint32")
             if version:
                 call["functionVersion"] = version
+            specifiers = convert_function_specifiers(props, name)
+            if specifiers:
+                call["specifiers"] = specifiers
             add(name, "Plume.Call", "PlumeCallNodeProperties", call, export, defaults or None)
             wire_inputs(name, export)
         elif cls == "NiagaraNodeFunctionCall" and plans[name].get("inline"):

@@ -55,6 +55,8 @@ namespace rocks {
 // code 둘 더함).
 // 23: 자기 속성을 읽는 포트 class(ReadsOwnerEmitterAttributes — 09.15.6절 PU8f4)를 쓰는 이미터는
 // 다듬지 않음(요청 ignoreParticleReadsForTrim), key의 포트 class 기록에 classFlags.
-inline constexpr uint32 PlumeCompilerVersion = 23;
+// 24: 이미터 요청 attributesReadByPorts(09.16.6절 PU8f5 — 쿠킹이 판정한 포트 속성 읽기)면 다듬지
+// 않음, 다듬기를 볼 때 key의 이미터 기록에 그 칸.
+inline constexpr uint32 PlumeCompilerVersion = 24;
 
 } // namespace rocks

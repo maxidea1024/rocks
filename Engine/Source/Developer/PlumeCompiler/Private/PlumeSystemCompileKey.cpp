@@ -802,6 +802,12 @@ private:
                                             !WriteNames(writer, emitter.rendererAttributes))) {
                 return false;
             }
+
+            // 포트 읽기 칸은 다듬기를 볼 때만 결과를 바꾼다(9.16.6절 — 마커 값 16과 같은 규칙).
+            if (request_.trimAttributes && !request_.ignoreParticleReadsForTrim &&
+                !writer.Bool(emitter.attributesReadByPorts)) {
+                return false;
+            }
         }
 
         return true;

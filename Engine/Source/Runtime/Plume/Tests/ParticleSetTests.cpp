@@ -29,6 +29,12 @@ constexpr int32 CarrySpawn = 4;
 constexpr int32 CarryUntouched = 2;
 constexpr uint32 CarryIdColumn = 0;
 constexpr int32 CarryBrokenId = -1;
+// 생성 수 시험(09.16.3절): 주 패스 행·생성 행, 처리기 패스가 남기는 행이다.
+constexpr int32 SpawnedRows = 3;
+constexpr int32 SpawnedNew = 2;
+constexpr int32 SpawnedKept = 1;
+// ID 보존 시험: 첫 프레임에 만드는 입자 수다.
+constexpr int32 KeepIdSpawn = 3;
 
 Allocator& TestAllocator() noexcept {
     static SystemAllocator allocator;
@@ -899,6 +905,154 @@ TEST(Plume_ParticleAllocationEstimateMedianAndEviction) {
     estimate.Clear();
     CHECK(estimate.ReportCount() == 0);
     CHECK(estimate.Estimate() == 0);
+}
+
+TEST(Plume_ParticleSetSpawnedCount) {
+    // 버퍼 생성 수(09.16.3절 — UE NumSpawnedInstances): 프레임 처음 0, 처리기 패스는 이어받고
+    // 인스턴스 수보다 크면 줄이며, 복사해 바꾸는 길은 옮긴다.
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Age", PlumeTypes::Float)));
+    ParticleSet set;
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    CHECK(set.CurrentData()->SpawnedCount() == 0);
+
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    CHECK(set.DestinationData()->SpawnedCount() == 0);
+    REQUIRE(static_cast<bool>(set.Allocate(SpawnedRows)));
+    set.SetDestinationCount(SpawnedRows);
+    set.SetDestinationSpawnedCount(SpawnedNew);
+    set.EndSimulate();
+    CHECK(set.CurrentData()->SpawnedCount() == SpawnedNew);
+
+    // 처리기 패스(clearSpawnedIds 거짓)는 이어받는다. 행을 줄이면 생성 수도 줄어든다.
+    REQUIRE(static_cast<bool>(set.BeginSimulate(true, false)));
+    CHECK(set.DestinationData()->SpawnedCount() == SpawnedNew);
+    REQUIRE(static_cast<bool>(set.Allocate(SpawnedRows, true)));
+    set.SetDestinationCount(SpawnedRows);
+    CHECK(set.DestinationData()->SpawnedCount() == SpawnedNew);
+    set.SetDestinationCount(SpawnedKept);
+    CHECK(set.DestinationData()->SpawnedCount() == SpawnedKept);
+    set.EndSimulate();
+    CHECK(set.CurrentData()->SpawnedCount() == SpawnedKept);
+
+    // 읽기 참조가 있어 복사하는 MakeCurrentWritable은 옮긴다.
+    ParticleBuffer* read = set.CurrentData();
+    read->AddReadRef();
+    REQUIRE(static_cast<bool>(set.MakeCurrentWritable()));
+    CHECK(set.CurrentData() != read);
+    CHECK(set.CurrentData()->SpawnedCount() == SpawnedKept);
+    read->ReleaseReadRef();
+
+    // 다음 프레임: 3행 중 2행 생성. AppendRow는 옮기고, RemoveRowSwap은 제자리 길과 복사하는 길
+    // 모두 남은 행 수로 줄인다.
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(SpawnedRows)));
+    set.SetDestinationCount(SpawnedRows);
+    set.SetDestinationSpawnedCount(SpawnedNew);
+    set.EndSimulate();
+    ParticleSet other;
+    REQUIRE(static_cast<bool>(other.Init(layout)));
+    REQUIRE(static_cast<bool>(other.BeginSimulate()));
+    REQUIRE(static_cast<bool>(other.Allocate(1)));
+    other.SetDestinationCount(1);
+    other.EndSimulate();
+    auto appended = set.AppendRow(*other.CurrentData(), 0);
+    REQUIRE(static_cast<bool>(appended));
+    CHECK(set.CurrentData()->InstanceCount() == SpawnedRows + 1);
+    CHECK(set.CurrentData()->SpawnedCount() == SpawnedNew);
+    REQUIRE(static_cast<bool>(set.RemoveRowSwap(0)));
+    CHECK(set.CurrentData()->SpawnedCount() == SpawnedNew);
+    REQUIRE(static_cast<bool>(set.RemoveRowSwap(0)));
+    CHECK(set.CurrentData()->InstanceCount() == SpawnedNew);
+    CHECK(set.CurrentData()->SpawnedCount() == SpawnedNew);
+    // 읽기 참조가 있으면 새 버퍼에 복사하고 줄인다.
+    ParticleBuffer* removedFrom = set.CurrentData();
+    removedFrom->AddReadRef();
+    REQUIRE(static_cast<bool>(set.RemoveRowSwap(0)));
+    CHECK(set.CurrentData() != removedFrom);
+    CHECK(set.CurrentData()->InstanceCount() == SpawnedKept);
+    CHECK(set.CurrentData()->SpawnedCount() == SpawnedKept);
+    CHECK(removedFrom->SpawnedCount() == SpawnedNew);
+    removedFrom->ReleaseReadRef();
+    // 읽기 참조가 없으면 제자리에서 줄인다.
+    ParticleBuffer* inPlace = set.CurrentData();
+    REQUIRE(static_cast<bool>(set.RemoveRowSwap(0)));
+    CHECK(set.CurrentData() == inPlace);
+    CHECK(set.CurrentData()->InstanceCount() == 0);
+    CHECK(set.CurrentData()->SpawnedCount() == 0);
+
+    // 프레임 처음 쓰기 버퍼는 0이고, ResetBuffers의 빈 현재 버퍼도 0이다.
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    CHECK(set.DestinationData()->SpawnedCount() == 0);
+    set.EndSimulate(false);
+    CHECK(set.CurrentData()->SpawnedCount() == SpawnedKept);
+    REQUIRE(static_cast<bool>(set.ResetBuffers()));
+    CHECK(set.CurrentData()->SpawnedCount() == 0);
+}
+
+TEST(Plume_ParticleSetMakeCurrentWritableKeepsIds) {
+    // 이미 있던 결함(09.16.3절): 읽기 참조를 쥔 채 MakeCurrentWritable(LWC tile rebase)하면 ID
+    // 표·MaxUsedId·이번 프레임 생성 ID가 사라졌다. 이제 그대로이고 다음 프레임이 이어 간다.
+    PlumeDataSetLayout layout;
+    BuildAgeIdLayout(layout);
+    ParticleSet set;
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    const PlumeVmProgram spawn = BuildSpawnProgram();
+    const PlumeVmProgram update = BuildUpdateProgram();
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(KeepIdSpawn)));
+    REQUIRE(static_cast<bool>(set.BeginIdUpdate(KeepIdSpawn)));
+    REQUIRE(static_cast<bool>(Run(spawn, set.MakeVmBinding(0, false), KeepIdSpawn)));
+    set.EndIdUpdate();
+    set.SetDestinationCount(KeepIdSpawn);
+    set.SetDestinationSpawnedCount(KeepIdSpawn);
+    set.EndSimulate();
+
+    ParticleBuffer* read = set.CurrentData();
+    const int32 maxUsed = set.MaxUsedId();
+    Array<int32> table(TestAllocator());
+    REQUIRE(static_cast<bool>(table.TryAppend(read->IdToIndex())));
+    Array<int32> spawned(TestAllocator());
+    REQUIRE(static_cast<bool>(spawned.TryAppend(set.SpawnedIds())));
+    REQUIRE(spawned.Size() == static_cast<usize>(KeepIdSpawn));
+
+    read->AddReadRef();
+    REQUIRE(static_cast<bool>(set.MakeCurrentWritable()));
+    const ParticleBuffer& copied = *set.CurrentData();
+    CHECK(&copied != read);
+    CHECK(set.MaxUsedId() == maxUsed);
+    REQUIRE(copied.IdToIndex().Size() == table.Size());
+    for (usize index = 0; index < table.Size(); ++index) {
+        CHECK(copied.IdToIndex()[index] == table[index]);
+    }
+
+    REQUIRE(set.SpawnedIds().Size() == spawned.Size());
+    for (usize index = 0; index < spawned.Size(); ++index) {
+        CHECK(set.SpawnedIds()[index] == spawned[index]);
+    }
+
+    CHECK(copied.SpawnedCount() == KeepIdSpawn);
+    read->ReleaseReadRef();
+
+    // 다음 프레임: 갱신이 모든 행을 남기고 새 입자 하나를 만든다. 새 ID는 앞 ID와 겹치지 않는다.
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(KeepIdSpawn + 1)));
+    REQUIRE(static_cast<bool>(set.BeginIdUpdate(1)));
+    auto updated = Run(update, set.MakeVmBinding(0, true), KeepIdSpawn);
+    REQUIRE(static_cast<bool>(updated));
+    REQUIRE(updated.Value().outputCount[0] == KeepIdSpawn);
+    REQUIRE(static_cast<bool>(Run(spawn, set.MakeVmBinding(KeepIdSpawn, false), 1)));
+    set.EndIdUpdate();
+    set.SetDestinationCount(KeepIdSpawn + 1);
+    set.EndSimulate();
+    const ParticleBuffer& next = *set.CurrentData();
+    const int32 fresh = next.Int32Component(CarryIdColumn)[KeepIdSpawn];
+    for (int32 row = 0; row < KeepIdSpawn; ++row) {
+        CHECK(next.Int32Component(CarryIdColumn)[row] != fresh);
+        CHECK(next.IdToIndex()[static_cast<usize>(next.Int32Component(CarryIdColumn)[row])] == row);
+    }
+
+    CHECK(next.IdToIndex()[static_cast<usize>(fresh)] == KeepIdSpawn);
 }
 
 } // namespace particle_set_tests_file

@@ -1066,7 +1066,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         // 다듬기(입자 생성·갱신·처리기 스크립트가 모두 성공했을 때만 — 오류가 있으면 그대로).
         bool recompile = false;
         Array<PlumeScriptAttribute> discarded(allocator);
-        // 자기 속성을 읽는 포트(Export — 9.15.6절)를 쓰는 이미터는 다듬지 않는다(요청
+        // 자기 속성을 읽는 포트(Export — 9.15.6절)를 쓰는 이미터와 쿠킹이 포트 읽기를 알린
+        // 이미터(attributesReadByPorts — 9.16.6절)는 다듬지 않는다(요청
         // ignoreParticleReadsForTrim이면 보지 않는다). 다듬지 않은 까닭은 결과에 남기지 않는다.
         bool trimBlocked = false;
         if (request.trimAttributes && !request.ignoreParticleReadsForTrim) {
@@ -1075,7 +1076,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                 return Out::Failure(emitterName.Error());
             }
 
-            trimBlocked = SystemCompileReadsOwnAttributes(result, slot, emitterName.Value());
+            trimBlocked = emitter.attributesReadByPorts ||
+                          SystemCompileReadsOwnAttributes(result, slot, emitterName.Value());
         }
 
         if (request.trimAttributes && !trimBlocked && particlesSucceeded()) {

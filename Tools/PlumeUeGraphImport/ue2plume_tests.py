@@ -1038,6 +1038,74 @@ def test_port_call_function_version():
             and new["functionVersion"] == 1 and new["function"] == "Length" and bad)
 
 
+def test_particle_read_port_mapping():
+    # ParticleRead DI(09.16.9 PU8f5): EmitterBinding은 다른 결합 DI와 같고, 옛 칸 EmitterName(FString)이 비지 않으면
+    # UE PostLoad처럼 Other 결합으로 이긴다. 빈 옛 칸은 결합을 그대로 둔다. 모르는 칸·글 아닌 옛 칸은 ConvertError다.
+    cls = "NiagaraDataInterfaceParticleRead"
+    ref = array_di(cls)
+    self_mode = "ENiagaraDataInterfaceEmitterBindingMode::Self"
+
+    def read(props):
+        document, _, luts = curve_graph(props, cls, ref)
+        entry = document["version"]["portDefaults"][0]
+        return None if luts or entry["class"] != "ParticleReadPort" else entry["properties"]
+
+    def binding(fields):
+        return {"EmitterBinding": {"_struct": EMITTER_BINDING, **fields}}
+
+    checks = [
+        read({}) == {"emitterBinding": {"mode": "Other", "emitterName": ""}},
+        read(binding({"BindingMode": self_mode}))["emitterBinding"] == {"mode": "Self", "emitterName": ""},
+        read(binding({"EmitterName": "Sparks"}))["emitterBinding"] == {"mode": "Other", "emitterName": "Sparks"},
+        # 옛 칸이 Self 결합도 이긴다(UE PostLoad — 옛 칸을 Other 결합 이름으로 옮긴다).
+        read({**binding({"BindingMode": self_mode}), "EmitterName": "Legacy"})["emitterBinding"]
+        == {"mode": "Other", "emitterName": "Legacy"},
+        read({"EmitterName": "Legacy"})["emitterBinding"] == {"mode": "Other", "emitterName": "Legacy"},
+        read({**binding({"BindingMode": self_mode}), "EmitterName": ""})["emitterBinding"]
+        == {"mode": "Self", "emitterName": ""},
+        curve_fails({"EmitterName": 3}, "EmitterName: 3 is not a string", cls, ref),
+        curve_fails({"Other": 1}, "unknown NiagaraDataInterfaceParticleRead fields", cls, ref),
+        curve_fails(binding({"BindingMode": "Bogus"}), "has no Rocks value", cls, ref),
+        curve_fails({}, "does not match the input type", cls, EMITTER_PROPERTIES_DI),
+    ]
+    return all(checks)
+
+
+def test_port_call_function_specifiers():
+    # 포트 함수 호출 노드에 UE FunctionSpecifiers(TMap<FName, FName>)를 원본 차례로 쓴다(09.16.9 PU8f5). 칸이
+    # 없거나 빈 map이면 쓰지 않고, None 값은 빈 글이다. 쌍이 아니거나 이름이 아니거나 키가 없으면 ConvertError다.
+    cls = "NiagaraDataInterfaceParticleRead"
+    ref = array_di(cls)
+
+    def call(specifiers):
+        props = {"Signature": {"Name": "GetFloatByIndex"}, "FunctionScript": {},
+                 "FunctionDisplayName": "Call"}
+        if specifiers is not None:
+            props["FunctionSpecifiers"] = specifiers
+        return node("NiagaraNodeFunctionCall", "Call", [pin("Reader", "in", ref, links=[f"{INPUT}.Reader"]),
+                                                       pin("Value", "out", INT)], props)
+
+    def nodes(specifiers):
+        return [curve_input(INPUT, "Di", ref, "Reader"), call(specifiers)]
+
+    extra = [curve_di(INPUT, "Di", {}, cls)]
+
+    def value(specifiers):
+        return find(run(nodes(specifiers), extra), "Call")["properties"]["value"]
+
+    absent = value(None)
+    empty = value([])
+    written = value([["Attribute", "Age"], ["Other", "None"]])
+    return ("specifiers" not in absent and "specifiers" not in empty
+            and written["specifiers"] == [{"key": "Attribute", "value": "Age"}, {"key": "Other", "value": ""}]
+            and written["portType"] == "ParticleReadPort"
+            and raises(nodes({"Attribute": "Age"}), "FunctionSpecifiers: not a map", extra)
+            and raises(nodes([["Attribute"]]), "is not a key and value pair", extra)
+            and raises(nodes([["Attribute", 1]]), "is not a pair of names", extra)
+            and raises(nodes([["None", "Age"]]), "has no key", extra)
+            and raises(nodes([["", "Age"]]), "has no key", extra))
+
+
 def test_curl_noise_golden_header():
     # 시험 헤더의 비트가 모의(port_goldens.py)와 같다 — 헤더가 낡지 않게(clang-format 차이는 보지 않고 비트 차례만).
     import port_goldens
@@ -1057,6 +1125,7 @@ TESTS = [test_export_port_mapping, test_port_call_map_pins, test_output_tag, tes
          test_curve_rejected_subobjects, test_ue_luts_header, test_ue_luts_full_list, test_data_port_mapping,
          test_renderer_info_port_mapping, test_renderer_info_enums,
          test_array_port_mapping, test_matrix_native_read, test_port_call_function_version,
+         test_particle_read_port_mapping, test_port_call_function_specifiers,
          test_curl_noise_golden_header]
 
 
