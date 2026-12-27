@@ -55,6 +55,26 @@ Result<void> GraphOverlayLayer::SetFeedback(const SharedPtr<ui::Element>& box) n
     return Result<void>::Success();
 }
 
+Result<void> GraphOverlayLayer::SetCorner(const SharedPtr<ui::TextLabel>& label) noexcept {
+    if (corner_) {
+        (void)RemoveChild(*corner_);
+        corner_.Reset();
+    }
+
+    InvalidateLayout();
+    InvalidatePaint();
+    if (!label) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = TryAddChild(label); !added) {
+        return added;
+    }
+
+    corner_ = label;
+    return Result<void>::Success();
+}
+
 void GraphOverlayLayer::SetFeedbackAnchor(Vec2 cursor, bool leftOfCursor) noexcept {
     if (cursor == feedbackCursor_ && leftOfCursor == feedbackLeft_) {
         return;
@@ -73,6 +93,12 @@ Vec2 GraphOverlayLayer::ComputeDesiredSize(float) const noexcept {
 
 Result<void> GraphOverlayLayer::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
+    if (corner_) {
+        if (auto placed = PlaceCorner(geometry); !placed) {
+            return placed;
+        }
+    }
+
     if (feedback_.Get() == nullptr) {
         return Result<void>::Success();
     }
@@ -89,6 +115,14 @@ Result<void> GraphOverlayLayer::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> GraphOverlayLayer::PlaceCorner(const ui::Geometry& geometry) noexcept {
+    const Vec2 size = corner_->GetDesiredSize();
+    const Vec2 origin{geometry.size.x - GraphCornerTextPadding - size.x,
+                      geometry.size.y - GraphCornerTextPadding - size.y};
+    return corner_->Arrange(
+        geometry.MakeChild(size, ui::AffineTransform2D{1, 0, 0, 1, origin.x, origin.y}, {}, {}));
 }
 
 Result<void> GraphOverlayLayer::PlaceFeedback(const ui::Geometry& geometry) noexcept {

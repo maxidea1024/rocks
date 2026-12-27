@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorSliderRange.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
@@ -147,6 +148,12 @@ public:
     // 실패.
     Result<void> PathMetas(Array<const FieldEditorMeta*>& out) const noexcept;
 
+    // 배치가 이 행에 준 끌기 범위다(InspectorCustomRow::slider — 없으면 빈 값, 필드 메타의 것은
+    // PathMetas로 본다).
+    Optional<InspectorSliderRange> RowSliderRange() const noexcept;
+    // 배치가 이 행에 준 조건이 asset을 받는지다(InspectorCustomRow::acceptsAsset — 없으면 참).
+    // 형식은 보지 않는다.
+    bool RowAcceptsAsset(AssetId asset) const noexcept;
     // 행 값 형식이다(필드 행은 필드 값 형식, 배열 원소 행은 원소 형식 — 29장 ST6b3b 세부 3. 값 칸
     // 공장은 이것으로 고르고 읽는다). 없는 행·범주 행은 Opaque다. Field()는 원소 행에서도 컨테이너
     // 필드다(메타 — 범위·단위·노출).
@@ -264,6 +271,13 @@ public:
     // 아님 Unsupported, 그 밖은 CallEditOptions의 오류(함수 조회·호출·반환 형식·함수 자신의 실패),
     // 할당 실패.
     Result<void> ValueOptions(Array<String>& out) const noexcept;
+
+    // 이 String·Name 값 행에 문서가 제안할 값이 있을 수 있는지다(EditDocument::Suggestions). 참이면
+    // 기본 글 칸이 목록 단추를 붙인다. 적는 값은 제한하지 않는다.
+    bool OffersSuggestions() const noexcept;
+    // 제안할 값을 out에 담는다(먼저 비운다). 오류: 없는 행 NotFound, OffersSuggestions가 거짓
+    // Unsupported, 목록의 오류.
+    Result<void> Suggestions(Array<String>& out) const noexcept;
 
     // 객체 참조 행(ObjectReference·WeakObjectReference — 필드·원소·Map 값)에 고를 수 있는 객체를
     // 표시 이름 순(화면 언어의 순서, 같으면 handle 순)으로 out에 둔다(29장 ST6b3d 세부 4 — World

@@ -73,6 +73,12 @@ public:
         stopAction_ = Move(action);
     }
 
+    // 스크립트가 멈추면 참으로, 이어 가면 거짓으로 부른다(Tryout이 게임이 잡은 마우스를 돌려주고
+    // 다시 잡는다). 멈춘 자리에서 바로 부르므로 게임 코드를 부르지 않는다. 비우면 떼는 것이다.
+    void SetStopChanged(Delegate<void(bool stopped)>&& changed) noexcept {
+        stopChanged_ = Move(changed);
+    }
+
     // Tryout이 돌지 않는 프레임에도 붙은 디버거의 요청에 답하고, 이어 간 뒤의 알림을 지운다(셸
     // 프레임마다).
     void Tick() noexcept;
@@ -133,6 +139,7 @@ private:
     ui::UiWindowSet* windows_ = nullptr;
     const ShellToolBar* toolBar_ = nullptr;
     Delegate<void()> stopAction_;
+    Delegate<void(bool stopped)> stopChanged_;
     ShellSparksStopNotice notice_;
     // 지금 정지의 자리다(글자는 이어 갈 때까지만 산다).
     ScriptDebugStop stop_;

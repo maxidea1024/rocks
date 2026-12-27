@@ -167,6 +167,7 @@ Result<void> StoreMenuEntry(detail::MenuEntryRecord& record, uint64 owner,
     record.command = desc.command;
     record.downArrow = desc.downArrow;
     record.settingsCombo = desc.settingsCombo;
+    record.isShown = Move(desc.isShown);
     if (auto named = record.name.TryAssign(desc.name); !named) {
         return named;
     }

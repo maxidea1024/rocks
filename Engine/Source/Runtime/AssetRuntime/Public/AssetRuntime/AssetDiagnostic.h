@@ -474,6 +474,17 @@ enum class AssetDiagnosticCode : uint16 {
     PlumePortDefaultInvalid,
     PlumeUserPortParameterInvalid,
     PlumePortDefaultUnused,
+    // 애니메이션 블렌드(Docs/Design/AnimationBlend 3.2절): 쿠킹과 로드의 규칙 위반
+    // (InvalidAnimationBlend — 오류), 규칙을 어긴 블렌드를 임포트함(AnimationBlendNotPlayable —
+    // 경고, detail = 어긴 항목의 번호, 규칙 이름은 로그).
+    InvalidAnimationBlend,
+    AnimationBlendNotPlayable,
+    // 애니메이션 그래프의 쿠킹(Docs/Design/AnimationGraph 13.10절 — 모두 오류): 스켈레톤을 고르지
+    // 않았다, 에셋의 참조 배열이 문서와 맞지 않는다(related = 빠진 에셋 — 다시 저장하면 고쳐진다),
+    // 컴파일하지 못했다(detail = 첫 오류 진단의 코드 — AnimationGraphDiagnosticCode나 GI 번호).
+    AnimationGraphNoSkeleton,
+    AnimationGraphReferencesOutOfSync,
+    AnimationGraphCompileFailed,
     // 쿠킹 게시(Docs/Design/SparksRelease.ko.md 4.2절 — 오류): PrimaryAsset이나 prefab이 Hard
     // 의존으로 함께 상주시키는 패키지 크기의 합이 프로파일 hardDependencyBudgetKb를 넘었다(asset =
     // 그 에셋, related = 폐포에서 가장 큰 에셋 — 크기와 목록은 로그).

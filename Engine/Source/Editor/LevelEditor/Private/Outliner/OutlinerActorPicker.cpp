@@ -4,14 +4,14 @@
 #include "OutlinerActions.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldSource.h>
 
 namespace rocks::editor {
 
-OutlinerActorPicker::OutlinerActorPicker(Allocator& allocator, EditorLevelSession& session,
+OutlinerActorPicker::OutlinerActorPicker(Allocator& allocator, EditorWorldSource& source,
                                          TypeRegistry* types,
                                          SharedPtr<ui::TextShaper> shaper) noexcept
-    : OutlinerPicker(allocator, Move(shaper), "Attach To"), session_(session), types_(types),
+    : OutlinerPicker(allocator, Move(shaper), "Attach To"), worldSource_(source), types_(types),
       selected_(allocator), candidates_(allocator), classIcons_(allocator) {
 }
 
@@ -43,13 +43,13 @@ Result<void> OutlinerActorPicker::Initialize(Span<const ObjectHandle> selected,
 Result<void> OutlinerActorPicker::Collect(StringView search,
                                           Array<OutlinerPickerEntry>& out) noexcept {
     candidates_.Clear();
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr) {
         return Result<void>::Success();
     }
 
-    auto collected = OutlinerActions::AttachCandidates(PickerAllocator(), *world, session_.Level(),
-                                                       selected_.View(), search, candidates_);
+    auto collected = OutlinerActions::AttachCandidates(
+        PickerAllocator(), *world, worldSource_.Level(), selected_.View(), search, candidates_);
     for (usize index = 0; collected && index < candidates_.Size(); ++index) {
         OutlinerPickerEntry entry(PickerAllocator());
         entry.icon = classIcons_.Find(types_, candidates_[index].type);

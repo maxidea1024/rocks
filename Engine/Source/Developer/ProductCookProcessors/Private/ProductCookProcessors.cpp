@@ -74,6 +74,16 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterAnimationBlendCookProcessor(&processors.animationBlend, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAnimationGraphCookProcessor(&processors.animationGraph, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterSoundClipCookProcessor(&processors.soundClip, table);
         !registered) {
         return registered;
@@ -206,6 +216,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     if (auto registered =
             RegisterMaterialInstanceCookProcessor(&processors.materialInstance, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered =
+            RegisterMaterialFunctionCookProcessor(&processors.materialFunction, table);
         !registered) {
         return registered;
     }

@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
+#include <Plume/PlumePortAttributeReads.h>
 #include <Plume/PlumePortCopyTarget.h>
 #include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumePortRuntimeSource.h>
@@ -81,6 +82,20 @@ public:
     //   }
     // 오류: 할당 실패.
     virtual Result<void> EmitterDependencies(Array<String>& out) const noexcept;
+
+    // 이 포트가 입자 속성을 읽는 이미터를 out에 더한다(Docs/Design/Plume/09-DataPorts/
+    // 09.16-Pu8f5ParticleRead.ko.md 9.16.6절, UE HasInternalAttributeReads). 쿠킹이 모든 스크립트의
+    // 포트 원소에서 모아 그 이미터의 속성 다듬기를 막는다(owner는 포트를 쓰는 이미터, emitters는
+    // slot 이름). out에는 이미 값이 있을 수 있다(지우지 않는다). 기본은 읽지 않음이다. 부르는 쪽이
+    // 이 객체를 빌린 채 소유 스레드에서 부른다.
+    // 사용 예(Other 이름 칸 emitter를 읽는 하위 클래스):
+    //   Result<void> ReadsEmitterAttributes(PlumePortAttributeReads& out) const noexcept override {
+    //       String name(out.emitters.GetAllocator());
+    //       if (auto assigned = name.TryAssign(emitter.View()); !assigned) { return assigned; }
+    //       return out.emitters.TryPushBack(Move(name));
+    //   }
+    // 오류: 할당 실패.
+    virtual Result<void> ReadsEmitterAttributes(PlumePortAttributeReads& out) const noexcept;
 };
 
 } // namespace rocks

@@ -104,8 +104,8 @@ public:
     // 고른 것 가운데 위치를 열 수 있는 첫 메시지의 위치를 연다.
     void OpenSelected() noexcept;
     // listing 메시지 index의 위치를 연다. 위치가 없으면 아무 일 없다. 파일 위치인데 여는 서비스가
-    // 없으면 Warning이다(실패는 서비스가 알린다).
-    void OpenMessage(usize message) noexcept;
+    // 없으면 Warning이다(실패는 서비스가 알린다). isDoubleClick이면 행을 두 번 누른 것이다.
+    void OpenMessage(usize message, bool isDoubleClick = false) noexcept;
 
     // 지금 listing이다(없거나 고름이 낡았으면 null).
     MessageLogListing* Listing() const noexcept;

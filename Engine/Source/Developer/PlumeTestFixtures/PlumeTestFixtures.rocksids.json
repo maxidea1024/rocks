@@ -66,6 +66,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeFixtureExportHandler",
+      "id": "d30312a861cf492e8199f0bf251dd55f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeFixtureLatePort",
       "id": "82399e21084044a39e92f2eead1b4203",
       "aliases": [],

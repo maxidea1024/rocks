@@ -238,7 +238,13 @@ TEST(PlumeCompiler_CompileKeyFlagsAndValues) {
     emitters[0].rendererAttributes = preserve;
     CHECK(!KeySame(trimmed, KeyOf(env, system, emitters)));
     emitters[0].rendererAttributes = Span<const Name>();
+    // 입자 읽기 무시(UE bIgnoreParticleReadsForAttributeTrim)는 다듬기를 켰을 때만 키를 바꾼다
+    // (09.15.6절).
+    system.ignoreParticleReads = true;
+    CHECK(!KeySame(trimmed, KeyOf(env, system, emitters)));
     system.trim = false;
+    CHECK(KeySame(base, KeyOf(env, system, emitters)));
+    system.ignoreParticleReads = false;
     // 렌더러 이전 값 목록은 다듬기를 끈 채로도 키를 바꾼다(layout을 바꾸므로 — 10.12.4절).
     const Name previous[] = {env.Intern("Particles.Previous.Age")};
     emitters[0].rendererPreviousAttributes = previous;

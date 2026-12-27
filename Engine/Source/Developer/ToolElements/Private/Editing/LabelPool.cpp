@@ -53,6 +53,15 @@ StringView LabelPool::TextAt(usize index) const noexcept {
     return labels_[index].label->GetText();
 }
 
+Vec2 LabelPool::SizeAt(usize index) const noexcept {
+    return labels_[index].label->ComputeDesiredSize(1);
+}
+
+void LabelPool::MoveTo(usize index, Vec2 at, Vec2 pivot) noexcept {
+    labels_[index].at = at;
+    labels_[index].pivot = pivot;
+}
+
 Result<void> LabelPool::Arrange(const Geometry& geometry) noexcept {
     for (usize i = 0; i < used_; ++i) {
         const Placed& placed = labels_[i];

@@ -486,6 +486,19 @@ public:
     // 필드의 오류(필드 이름을 Error 로그에 남긴다), 할당 실패.
     Result<void> CaptureObject(ObjectHandle object, ObjectCapture& capture) noexcept;
 
+    // capture에 뜬 내용을 다른 객체 to에도
+    // 쓴다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.14절 6 — 붙잡은 에셋의 적용한 판을 읽는
+    // 사본). capture는 그대로 되쓰는 데 쓸 수 있다. 실행 취소 기록과 통지는 없으므로 to는 기록하지
+    // 않는 임시 객체여야 한다.
+    //
+    // 오류: 빈 capture·to가 뜬 객체 자신 InvalidArgument, 적용 중·열린 편집 Busy, 타입이 다른 to와
+    // 죽은 객체의 오류, 할당 실패. 실패하면 to와 capture는 그대로다. 되돌리는 일까지 실패하면 Error
+    // 로그를 남기고 capture가 빈다.
+    //
+    // 사용 예:
+    //   if (auto copied = history.CopyCapture(applied, snapshot); !copied) { return copied; }
+    Result<void> CopyCapture(ObjectCapture& capture, ObjectHandle to) noexcept;
+
     // capture를 뜬 객체를 그 내용으로 되쓴다. title의 실행 취소 단계 하나가 되고(undo하면 되쓰기
     // 전으로 돌아간다), 다른 Transaction은 그대로다. 관찰자는 다시 하기처럼 OnUndoApplied(origin
     // Undo)로 받고, 통지는 보통 Transaction처럼 Started·Finalized·HistoryChanged다. 패키지는 뜬 때

@@ -11,7 +11,8 @@ class RenderSceneConnection;
 // 자원 캐시로 RenderSceneConnection을 만들어 Attach하면, 그 뒤 초기화되는 월드의
 // RenderSceneSubsystem이 연결에 등록된다. 연결이 없으면 월드 장면은 무동작이다(서버·도구).
 //
-// 사용 예(호스트 — 엔진 Initialize 뒤, 월드를 만들기 전):
+// 사용 예(호스트 — EngineLoopHooks::OnSubsystemsReady. 기본 맵은 그 뒤 OnEngineReady에서 열리므로
+// Engine::Initialize가 돌아온 뒤에 붙이면 늦다):
 //   engine.GetSubsystem<RenderSceneEngineSubsystem>()->Attach(&connection);
 //   // 종료: 월드 파괴 뒤 Attach(nullptr)
 //

@@ -7,11 +7,13 @@
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Documents/FieldSuggestions.h>
 #include <EditorBackend/GraphEditing/GraphCommands.h>
 #include <EditorBackend/GraphEditing/GraphEditListener.h>
 #include <EditorBackend/GraphEditing/GraphEditSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/GraphEditing/GraphEditingListener.h>
+#include <EditorBackend/GraphEditing/GraphNodePlace.h>
 #include <EditorBackend/GraphEditing/GraphNodePropertyEdit.h>
 #include <EditorBackend/InspectorDefaultsProvider.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
@@ -94,6 +96,8 @@ public:
     // 지금 보이는 것이 그대로다.
     Result<void> Show(Guid graph, Span<const Guid> nodes) noexcept;
 
+    // 여러 그래프의 노드를 함께 보인다(목록에 겹친 노드를 넣지 않는다). 나머지는 Show와 같다.
+    Result<void> ShowNodes(Span<const GraphNodePlace> nodes) noexcept;
     // 설명 행 없이 속성만 보인다(그래프가 아니라 노드가 뜻하는 것을 고른 화면 — 예: 사운드 그래프의
     // 멤버 목록). 나머지는 Show와 같다.
     Result<void> ShowProperties(Guid graph, Span<const Guid> nodes) noexcept;
@@ -139,10 +143,11 @@ public:
         onRejected_ = Move(handler);
     }
 
-    // 노드 속성을 문서에 쓰기 전마다 부른다(고치기·되돌리기 — 주석은 빼고). 한 값이 다른 값과 핀을
-    // 정하는 노드에 쓴다. 처리기의 명령도 같은 undo에 든다. 처리기가 속성을 고쳤으면 대리 값을 다시
-    // 읽는다. 끄는 동안 고치려 하면 그 끌기는 놓을 때 한 번에 쓴다. 처리기 안에서 이 객체와
-    // 그래프를 바꾸지 않는다.
+    // 노드 속성이나 설명을 문서에 쓰기 전마다 부른다(고치기·되돌리기 — 주석은 빼고). 한 값이 다른
+    // 값과 핀을 정하거나, 여러 노드가 한 값을 나누는 종류에 쓴다. 처리기의 명령과 더한 노드도 같은
+    // undo에 든다. 처리기가 속성을 고쳤거나 보이는 노드를 더했으면 대리 값을 다시 읽는다. 끄는 동안
+    // 고치려 하면 그 끌기는 놓을 때 한 번에 쓴다(노드를 더하는 것은 끄는 동안에도 된다). 처리기
+    // 안에서 이 객체와 그래프를 바꾸지 않는다.
     //
     // 사용 예(에셋을 바꾸면 핀 목록도 다시 만든다):
     //   nodes.SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
@@ -151,6 +156,13 @@ public:
     void SetOnPropertyChange(PropertyChangeHandler&& handler) noexcept {
         onPropertyChange_ = Move(handler);
     }
+
+    // 노드의 글 필드에 제안할 값을 정한다(null이면 없음 — 이 객체보다 오래 산다). Start 앞뒤 아무
+    // 때나 부른다. 이미 지은 칸은 다음에 지을 때 바뀐다.
+    //
+    // 사용 예(그래프에 이미 있는 묶음 이름):
+    //   nodes.SetSuggestions(&groupNames);
+    void SetSuggestions(const FieldSuggestions* suggestions) noexcept;
 
     // target의 path 값이 새 노드의 값과 다른지다. 설명은 비어 있지 않으면 다르다. 보이지 않는
     // 객체거나 기준이 없거나 노드마다 따로 정하는 필드(GraphSchema::NodeIdentityFields)면 거짓이다.
@@ -205,27 +217,30 @@ private:
     void MarkPending() noexcept;
     // batch가 보이는 노드의 값이나 종류를 바꿨는지다.
     bool Concerns(const nodegraph::GraphChangeBatch& batch) const noexcept;
-    bool IsShowing(Guid graph, Span<const Guid> items, ItemKind kind) const noexcept;
+    bool IsShowing(Span<const GraphNodePlace> items, ItemKind kind) const noexcept;
     // Show, ShowProperties, ShowComments의 공통이다.
-    Result<void> ShowItems(Guid graph, Span<const Guid> items, ItemKind kind) noexcept;
+    Result<void> ShowIn(Guid graph, Span<const Guid> items, ItemKind kind) noexcept;
+    Result<void> ShowItems(Span<const GraphNodePlace> items, ItemKind kind) noexcept;
     // 문서에서 item(노드나 주석)의 보일 값을 읽는다. 주석의 바이트는 storage에 만든다(out이
     // 빌린다). 없으면 거짓이다. 오류: 주석 Record 쓰기 실패.
-    Result<bool> ReadItem(const GraphSessionRead& read, Guid item, ItemKind kind, Guid graph,
+    Result<bool> ReadItem(const GraphSessionRead& read, const GraphNodePlace& item, ItemKind kind,
                           Array<uint8>& storage, detail::GraphNodeValue& out) const noexcept;
     // 새 노드나 새 주석의 속성 바이트와, 하나마다 따로 정하는 필드다.
     Result<void> WriteDefaults(const GraphSessionRead& read, Name nodeType, Array<uint8>& out,
                                Span<const StringView>& identity) const noexcept;
-    // edits의 속성을 바꾸는 명령을 list에 넣는다. 처리기가 edits를 고칠 수 있다. 주석의 자리와
-    // 크기는 문서의 것이다. 실패하면 list에 일부만 들어 있을 수 있다.
-    Result<void> AppendProperties(const GraphSessionRead& read, nodegraph::GraphCommandList& list,
-                                  Span<GraphNodePropertyEdit> edits) const noexcept;
+    // edits와 descriptions를 쓰는 명령을 list에 넣는다. 처리기가 edits를 고치고 둘 다 뒤에 더할 수
+    // 있다. 주석의 자리와 크기는 문서의 것이다. 실패하면 list에 일부만 들어 있을 수 있다.
+    Result<void> AppendEdits(const GraphSessionRead& read, nodegraph::GraphCommandList& list,
+                             Array<GraphNodePropertyEdit>& edits,
+                             Array<GraphNodeDescriptionEdit>& descriptions) noexcept;
     // 주석 하나의 속성을 바꾸는 명령을 list에 넣는다.
     Result<void> AppendComment(const GraphSessionRead& read, nodegraph::GraphCommandList& list,
-                               Guid comment, Span<const uint8> properties) const noexcept;
+                               const GraphNodePlace& comment,
+                               Span<const uint8> properties) const noexcept;
     // writes의 명령을 list에 넣는다. live면 처리기가 고친 속성은 Busy다.
     Result<void> AppendWrites(const GraphSessionRead& read, bool live,
                               Span<detail::GraphNodeWrite> writes,
-                              nodegraph::GraphCommandList& list) const noexcept;
+                              nodegraph::GraphCommandList& list) noexcept;
     // 구독을 모두 뗀다.
     void Detach() noexcept;
     void Stop() noexcept;
@@ -240,9 +255,8 @@ private:
     UniquePtr<detail::GraphNodeDocument> document_;
     UniquePtr<EditDocuments> documents_;
     UniquePtr<EditCommands> editCommands_;
-    // 보이는 그래프와 부른 쪽이 준 노드 목록이다.
-    Guid graph_;
-    Array<Guid> nodes_;
+    // 부른 쪽이 준 노드 목록이다.
+    Array<GraphNodePlace> nodes_;
     // nodes_가 무엇인지다(Comments면 주석 id다).
     ItemKind kind_ = ItemKind::Nodes;
     uint32 typeRevision_ = 0;
@@ -260,6 +274,7 @@ private:
     PendingHandler onPending_{};
     RejectedHandler onRejected_{};
     PropertyChangeHandler onPropertyChange_{};
+    const FieldSuggestions* suggestions_ = nullptr;
 };
 
 } // namespace rocks::editor

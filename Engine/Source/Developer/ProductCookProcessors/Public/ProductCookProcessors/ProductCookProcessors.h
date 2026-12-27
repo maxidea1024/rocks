@@ -6,7 +6,9 @@
 #include <AbilitiesCook/AbilityInputMapCook.h>
 #include <AbilitiesCook/AbilityKitCook.h>
 #include <AbilitiesCook/TagEffectTableCook.h>
+#include <AnimationGraphTools/AnimationGraphCook.h>
 #include <AnimationTools/AnimationClipCook.h>
+#include <AnimationTools/AnimationBlendCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetNugget/ScriptClassCookSource.h>
@@ -19,6 +21,7 @@
 #include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
+#include <MaterialCook/MaterialFunctionCookProcessor.h>
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MeshTools/PhysicsAssetCook.h>
@@ -63,10 +66,10 @@ class ProjectLayout;
 struct ProductCookProcessors {
     // project는 layout이다. 아직 모르면 null을 주고 등록하기 전에 넣는다.
     ProductCookProcessors(Allocator& allocator, const ProjectLayout* project) noexcept
-        : layout(project), soundGraph(allocator), plumeSystem(allocator), level(allocator),
-          prefab(allocator), tags(allocator), abilityEffect(allocator), abilityKit(allocator),
-          abilityCue(allocator), material(allocator, {}, nullptr), formats(allocator),
-          bundles(allocator) {
+        : layout(project), animationGraph(allocator), soundGraph(allocator), plumeSystem(allocator),
+          level(allocator), prefab(allocator), tags(allocator), abilityEffect(allocator),
+          abilityKit(allocator), abilityCue(allocator), material(allocator, {}, nullptr),
+          formats(allocator), bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -85,6 +88,9 @@ struct ProductCookProcessors {
     PhysicsAssetCookProcessor physicsAsset;
     AnimationClipCookProcessor animationClip;
     AnimationCompositionCookProcessor animationComposition;
+    AnimationBlendCookProcessor animationBlend;
+    // 애니메이션 그래프(Docs/Design/AnimationGraph 13.10절 — 문서를 컴파일해 싣는다).
+    AnimationGraphCookProcessor animationGraph;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 테이블로 굽는다).
@@ -132,6 +138,8 @@ struct ProductCookProcessors {
     MaterialEditorShaderSetRebuilder rebuilder{material};
     // 변형 인스턴스 쿠킹은 머티리얼 처리기를 빌린다(MaterialSystem 12.9절 MS6b2).
     MaterialInstanceCookProcessor materialInstance{material};
+    // 함수를 거쳐 텍스처까지 대상에 넣는 판정이다(MaterialSystem 12.8절 개정 184).
+    MaterialFunctionCookProcessor materialFunction{material};
     // 에셋이 고른 Sparks 클래스의 쿠킹 공급이다. 등록이 테이블에 걸고
     // SetProductScriptClassCookSource가 공급을
     // 바꾼다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절).

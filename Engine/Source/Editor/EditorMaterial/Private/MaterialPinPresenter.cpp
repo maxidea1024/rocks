@@ -5,15 +5,15 @@
 #include "MaterialPinPresenter.h"
 
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialSubject.h"
 
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <GraphView/GraphCanvas.h>
 #include <Localization/Text.h>
-#include <Material/Material.generated.h>
-#include <Material/Material.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <NodeGraph/GraphDocument.h>
@@ -146,7 +146,8 @@ StringView MaterialAttributePinKey(MaterialOutputPin pin, bool isBreak) noexcept
     return material::MaterialOutputPinInfoOf(pin).key;
 }
 
-MaterialPinPresenter::MaterialPinPresenter(Allocator& allocator) noexcept : allocator_(allocator) {
+MaterialPinPresenter::MaterialPinPresenter(Allocator& allocator) noexcept
+    : allocator_(allocator), titleColors_(allocator), assetNames_(allocator) {
 }
 
 MaterialPinPresenter::~MaterialPinPresenter() noexcept {
@@ -159,13 +160,15 @@ Result<void> MaterialPinPresenter::Initialize(NamePool& names) noexcept {
         Name& name;
     };
 
-    const Wanted types[] = {{material::MaterialOutputNodeTypeName, outputType_},
-                            {MaterialMakeAttributesTypeName, makeType_},
-                            {MaterialBreakAttributesTypeName, breakType_},
-                            {MaterialShadingModelTypeName, shadingModelType_},
-                            {MaterialFunctionCallTypeName, functionCallType_},
-                            {MaterialGetAttributesTypeName, getAttributesType_},
-                            {MaterialSetAttributesTypeName, setAttributesType_}};
+    const Wanted types[] = {
+        {material::MaterialOutputNodeTypeName, outputType_},
+        {MaterialMakeAttributesTypeName, makeType_},
+        {MaterialBreakAttributesTypeName, breakType_},
+        {MaterialShadingModelTypeName, shadingModelType_},
+        {MaterialFunctionCallTypeName, functionCallType_},
+        {MaterialGetAttributesTypeName, getAttributesType_},
+        {MaterialSetAttributesTypeName, setAttributesType_},
+        {material::MaterialRerouteDeclarationNodeTypeName, rerouteDeclarationType_}};
     for (const Wanted& type : types) {
         if (auto found = FindMaterialPinName(names, type.text, type.name); !found) {
             return found;
@@ -194,7 +197,7 @@ Result<void> MaterialPinPresenter::Start(EditDocument& document, ObjectHandle as
     }
 
     document_ = &document;
-    material_ = asset;
+    asset_ = asset;
     canvas_ = WeakPtr<GraphCanvas>(canvas);
     return Result<void>::Success();
 }
@@ -206,6 +209,39 @@ void MaterialPinPresenter::Stop() noexcept {
     }
 
     canvas_ = {};
+    titles_.Reset();
+    called_ = nullptr;
+}
+
+void MaterialPinPresenter::SetAssetTitles(const SharedPtr<MaterialAssetTitles>& titles) noexcept {
+    titles_ = titles;
+}
+
+Result<void>
+MaterialPinPresenter::SetFunctionSources(const MaterialGraphSources& sources) noexcept {
+    auto made = UniquePtr<MaterialCalledShadingModels>::TryMake(allocator_, allocator_, sources,
+                                                                shadingModelType_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    called_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+void MaterialPinPresenter::FollowAssets() noexcept {
+    const uint64 titles = titles_ ? titles_->Revision() : titlesRevision_;
+    const bool isRenamed = titles != titlesRevision_ && titles != requestedTitles_;
+    const bool isCallChanged = !isCallRequested_ && called_ && called_->HasChanges();
+    if (!isRenamed && !isCallChanged) {
+        return;
+    }
+
+    requestedTitles_ = titles;
+    isCallRequested_ = isCallRequested_ || isCallChanged;
+    if (const SharedPtr<GraphCanvas> canvas = canvas_.Lock()) {
+        canvas->RefreshPinPresentation();
+    }
 }
 
 void MaterialPinPresenter::OnRevisionChanged(const EditDocument&, uint64) noexcept {
@@ -214,14 +250,30 @@ void MaterialPinPresenter::OnRevisionChanged(const EditDocument&, uint64) noexce
     }
 }
 
+Result<material::MaterialShadingModelSet>
+MaterialPinPresenter::GraphModels(const nodegraph::GraphReadView& view) const noexcept {
+    auto models =
+        material::MaterialGraphShadingModels(view.Document(), shadingModelType_, allocator_);
+    if (!models || !called_) {
+        return models;
+    }
+
+    const auto called = called_->Collect(view);
+    if (!called) {
+        return Result<material::MaterialShadingModelSet>::Failure(called.Error());
+    }
+
+    models.Value().Add(called.Value());
+    return models;
+}
+
 Result<void>
 MaterialPinPresenter::Compute(const material::MaterialTraitsDesc& traits,
                               const nodegraph::GraphReadView& view, Guid graph,
                               MaterialPinLook (&looks)[MaterialOutputPinCount]) const noexcept {
     material::MaterialShadingModelSet graphModels;
     if (traits.shadingModel == material::ShadingModelPreset::FromMaterialExpression) {
-        auto collected =
-            material::MaterialGraphShadingModels(view.Document(), shadingModelType_, allocator_);
+        auto collected = GraphModels(view);
         if (!collected) {
             return Result<void>::Failure(collected.Error());
         }
@@ -294,6 +346,9 @@ bool MaterialPinPresenter::Replace(
 
 bool MaterialPinPresenter::Follow(const material::MaterialTraitsDesc& traits,
                                   const nodegraph::GraphReadView& view, Guid graph) noexcept {
+    // 함수를 보지 않는 설정이면 알린 채로 둔다. 바뀐 함수를 프레임마다 다시 알리지 않는다.
+    isCallRequested_ = isCallRequested_ &&
+                       traits.shadingModel != material::ShadingModelPreset::FromMaterialExpression;
     MaterialPinLook next[MaterialOutputPinCount]{};
     if (auto computed = Compute(traits, view, graph, next); !computed) {
         ShowAll(next, computed.Error());
@@ -309,17 +364,97 @@ bool MaterialPinPresenter::Update(const nodegraph::GraphReadView& view, Guid gra
         return false;
     }
 
+    const bool isRecolored = UpdateTitleColors(view);
+    const bool isRetitled = UpdateTitleNames(view) || isRecolored;
     const TransactionHistory& history = document_->History();
-    auto resolved = history.Registry().Resolve<Material>(history.Access(), material_);
-    auto pointer = resolved ? resolved.Value().Get()
-                            : decltype(resolved.Value().Get())::Failure(resolved.Error());
-    if (!pointer) {
-        MaterialPinLook next[MaterialOutputPinCount]{};
-        ShowAll(next, pointer.Error());
-        return Replace(next);
+    const auto subject = MaterialSubject::Read(history.Registry(), history.Access(), asset_);
+    if (subject && !IsFunctionSubject(subject.Value().Kind())) {
+        return Follow(subject.Value().Traits(), view, graph) || isRetitled;
     }
 
-    return Follow(pointer.Value()->traits, view, graph);
+    // 함수에는 결과 노드가 없고, 속성을 묶고 푸는 노드는 모든 속성을 보인다.
+    MaterialPinLook next[MaterialOutputPinCount]{};
+    if (!subject) {
+        ShowAll(next, subject.Error());
+    }
+
+    return Replace(next) || isRetitled;
+}
+
+bool MaterialPinPresenter::UpdateTitleNames(const nodegraph::GraphReadView& view) noexcept {
+    // 사용 노드는 다른 노드인 선언의 이름을 보이므로 선언이 바뀌면 함께 다시 채워야 한다.
+    ContentHasher hasher;
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (!(node.type == rerouteDeclarationType_)) {
+                continue;
+            }
+
+            const uint64 head[] = {node.id.high, node.id.low, node.properties.bytes.Size()};
+            hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(head), sizeof(head)));
+            hasher.Update(node.properties.bytes.View());
+        }
+    }
+
+    const ContentHash reroutes = hasher.Finish();
+    const bool isRenamed = !(reroutes == rerouteNames_);
+    rerouteNames_ = reroutes;
+    return UpdateAssetNames(view) || isRenamed;
+}
+
+bool MaterialPinPresenter::UpdateAssetNames(const nodegraph::GraphReadView& view) noexcept {
+    if (!titles_) {
+        return false;
+    }
+
+    titlesRevision_ = titles_->Revision();
+    Array<MaterialAssetTitles::ShownName> next(allocator_);
+    if (auto collected = titles_->CollectNames(view, next); !collected) {
+        Log::Warning(LogEditorMaterial,
+                     "The asset names of the material nodes could not be read ({Error})",
+                     ErrorCodeName(collected.Error()));
+        return false;
+    }
+
+    // 새로 가리킨 에셋의 노드는 방금 바뀌어 이미 다시 채워진다. 색인만 바뀐 것(상관없는 에셋의
+    // 저장)으로 모든 노드를 다시 채우지 않는다.
+    bool changed = false;
+    for (const MaterialAssetTitles::ShownName& shown : next) {
+        for (usize index = 0; !changed && index < assetNames_.Size(); ++index) {
+            changed = assetNames_[index].asset == shown.asset &&
+                      !(assetNames_[index].name.View() == shown.name.View());
+        }
+    }
+
+    assetNames_ = Move(next);
+    return changed;
+}
+
+Result<void> MaterialPinPresenter::AdjustTitle(const nodegraph::GraphReadView& view,
+                                               const nodegraph::GraphNode& node,
+                                               nodegraph::GraphNodeTitle& title) const noexcept {
+    (void)view;
+    return titles_ ? titles_->Adjust(node, title) : Result<void>::Success();
+}
+
+bool MaterialPinPresenter::UpdateTitleColors(const nodegraph::GraphReadView& view) noexcept {
+    if (catalog_ == nullptr) {
+        return false;
+    }
+
+    const Result<bool> updated = titleColors_.Update(view, *catalog_);
+    if (!updated) {
+        Log::Warning(LogEditorMaterial, "The material node colors could not be updated ({Error})",
+                     ErrorCodeName(updated.Error()));
+        return false;
+    }
+
+    return updated.Value();
+}
+
+Optional<LinearColor>
+MaterialPinPresenter::TitleColor(const nodegraph::GraphNode& node) const noexcept {
+    return titleColors_.Find(node.id);
 }
 
 void PresentMaterialPinName(const nodegraph::PinDescriptor& pin,

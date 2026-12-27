@@ -6,7 +6,11 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionCreate.h"
+#include "GraphTools/MaterialNodeActions.h"
+#include "Instances/MaterialHierarchyMenu.h"
 #include "MaterialEditorCreate.h"
+#include "MaterialEditorIcons.h"
 #include "MaterialEditorWindow.h"
 #include "MaterialNodeKeys.h"
 #include "NodePreviews/MaterialNodePreviewBundles.h"
@@ -22,6 +26,7 @@
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
+#include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -43,6 +48,8 @@
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -74,6 +81,19 @@ namespace {
 constexpr TextLiteral MaterialKindText = Loc("AssetKind.Material", "Material");
 constexpr ui::VectorImageKey MaterialKindIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/Material");
+// MaterialFunction 종류와 레이어·혼합의 만드는 방법이다. 메뉴의 머리글과 처음 이름은 UE와 같다
+// (UAssetDefinition_MaterialFunction, UMaterialFunctionMaterialLayerFactory).
+constexpr TextLiteral MaterialFunctionKindText =
+    Loc("AssetKind.MaterialFunction", "Material Function");
+constexpr TextLiteral MaterialLayerKindText = Loc("AssetKind.MaterialLayer", "Material Layer");
+constexpr TextLiteral MaterialLayerBlendKindText =
+    Loc("AssetKind.MaterialLayerBlend", "Material Layer Blend");
+constexpr TextLiteral MaterialAdvancedMenuText = Loc("AssetKind.MaterialMenu.Advanced", "Advanced");
+constexpr TextLiteral MaterialLayersMenuText = Loc("AssetKind.MaterialMenu.Layers", "Layers");
+constexpr StringView NewMaterialLayerName = "NewMaterialLayer";
+constexpr StringView NewMaterialLayerBlendName = "NewMaterialLayerBlend";
+// 함수 창의 배치다. 머티리얼 창과 탭이 다르다.
+constexpr StringView MaterialFunctionLayoutVariant = "Function";
 // 새 머티리얼 만들기 실패 알림 글이다(5.8절 ME1d 세부 2 — UE ContentBrowserAssetDataSource
 // Error_FailedToCreateAsset).
 constexpr TextLiteral MaterialCreateFailedText =
@@ -81,7 +101,7 @@ constexpr TextLiteral MaterialCreateFailedText =
 // 편집기 표시 이름이다(UE FMaterialEditor::GetBaseToolkitName "Material Editor").
 constexpr TextLiteral MaterialEditorDisplayText = Loc("MaterialEditor.Name", "Material Editor");
 // 배치 판이다(5.8절 Startup 2).
-constexpr uint32 MaterialEditorLayoutVersion = 3;
+constexpr uint32 MaterialEditorLayoutVersion = 4;
 // 머티리얼 썸네일(구)의 카메라 방향(도 — UE 궤도 −35·−180)과 그리는 법의 판이다(그림이 달라지게
 // 고치면 올린다).
 constexpr double MaterialThumbnailPitch = -35.0;
@@ -114,6 +134,12 @@ constexpr TextLiteral MaterialEditorStatsCommandText =
 constexpr TextLiteral MaterialEditorStatsToolTip =
     Loc("MaterialEditor.Commands.StatsToolTip",
         "Shows or hides the errors and statistics of the current Material");
+constexpr TextLiteral MaterialEditorPlatformStatsCommandText =
+    Loc("MaterialEditor.Commands.PlatformStats", "Platform Stats");
+constexpr TextLiteral MaterialEditorPlatformStatsToolTip =
+    Loc("MaterialEditor.Commands.PlatformStatsToolTip",
+        "Shows or hides the stats and compilation errors of the current Material for multiple "
+        "platforms");
 
 constexpr TextLiteral MaterialEditorApplyText = Loc("MaterialEditor.Commands.Apply", "Apply");
 constexpr TextLiteral MaterialEditorApplyToolTip =
@@ -142,6 +168,81 @@ constexpr TextLiteral MaterialEditorPreviewHoveredNodeText =
     Loc("MaterialEditor.Commands.PreviewHoveredNode", "Preview Hovered Node");
 constexpr TextLiteral MaterialEditorPreviewHoveredNodeToolTip =
     Loc("MaterialEditor.Commands.PreviewHoveredNodeToolTip", "Previews the currently-hovered node");
+// Clean Graph와 Hide Unrelated의 명령이다(13.3절 — 문구는 UE와 같다).
+constexpr TextLiteral MaterialEditorCleanUpText =
+    Loc("MaterialEditor.Commands.CleanUp", "Clean Up");
+constexpr TextLiteral MaterialEditorCleanUpToolTip =
+    Loc("MaterialEditor.Commands.CleanUpToolTip", "Cleans up any unused Expressions.");
+constexpr TextLiteral MaterialEditorHideUnconnectedPinsText =
+    Loc("MaterialEditor.Commands.HideUnconnectedPins", "Hide Unconnected Pins");
+constexpr TextLiteral MaterialEditorHideUnconnectedPinsToolTip =
+    Loc("MaterialEditor.Commands.HideUnconnectedPinsToolTip", "Hides all pins with no connections");
+constexpr TextLiteral MaterialEditorFixSamplersText =
+    Loc("MaterialEditor.Commands.FixSamplers", "Fixup mismatched samplers");
+constexpr TextLiteral MaterialEditorFixSamplersToolTip =
+    Loc("MaterialEditor.Commands.FixSamplersToolTip",
+        "Automatically fixes all texture samplers with the wrong type for their texture.");
+constexpr TextLiteral MaterialEditorHideUnrelatedText =
+    Loc("MaterialEditor.Commands.HideUnrelated", "Hide Unrelated");
+constexpr TextLiteral MaterialEditorHideUnrelatedToolTip =
+    Loc("MaterialEditor.Commands.HideUnrelatedToolTip",
+        "Toggles hiding nodes which are unrelated to the selected nodes automatically.");
+constexpr TextLiteral MaterialEditorLockNodeStateText =
+    Loc("MaterialEditor.Commands.LockNodeState", "Lock Node State");
+constexpr TextLiteral MaterialEditorLockNodeStateToolTip =
+    Loc("MaterialEditor.Commands.LockNodeStateToolTip", "Lock the current state of all nodes.");
+constexpr TextLiteral MaterialEditorFocusWholeChainText =
+    Loc("MaterialEditor.Commands.FocusWholeChain", "Focus Whole Chain");
+constexpr TextLiteral MaterialEditorFocusWholeChainToolTip =
+    Loc("MaterialEditor.Commands.FocusWholeChainToolTip", "Focus all nodes in the chain.");
+constexpr TextLiteral MaterialEditorSelectFocusedNodesText =
+    Loc("MaterialEditor.Commands.SelectFocusedNodes", "Select Focused Nodes");
+constexpr TextLiteral MaterialEditorSelectFocusedNodesToolTip =
+    Loc("MaterialEditor.Commands.SelectFocusedNodesToolTip",
+        "Select focused nodes in the chain. \nThis only works if Focus Whole Chain is also "
+        "enabled.");
+
+// Preview State의 이름과 툴팁이다(14.3절 — UE FMaterialEditorCommands). UE의 첫 툴팁 끝에 남은
+// 괄호는 뺐다.
+constexpr TextLiteral MaterialEditorQualityAllText =
+    Loc("MaterialEditor.Commands.QualityAll", "All");
+constexpr TextLiteral MaterialEditorQualityAllToolTip = Loc(
+    "MaterialEditor.Commands.QualityAllToolTip", "Sets node preview to show all quality levels.");
+constexpr TextLiteral MaterialEditorQualityEpicText =
+    Loc("MaterialEditor.Commands.QualityEpic", "Epic");
+constexpr TextLiteral MaterialEditorQualityEpicToolTip =
+    Loc("MaterialEditor.Commands.QualityEpicToolTip", "Sets node preview to Epic quality.");
+constexpr TextLiteral MaterialEditorQualityHighText =
+    Loc("MaterialEditor.Commands.QualityHigh", "High");
+constexpr TextLiteral MaterialEditorQualityHighToolTip =
+    Loc("MaterialEditor.Commands.QualityHighToolTip", "Sets node preview to high quality.");
+constexpr TextLiteral MaterialEditorQualityMediumText =
+    Loc("MaterialEditor.Commands.QualityMedium", "Medium");
+constexpr TextLiteral MaterialEditorQualityMediumToolTip =
+    Loc("MaterialEditor.Commands.QualityMediumToolTip", "Sets node preview to medium quality.");
+constexpr TextLiteral MaterialEditorQualityLowText =
+    Loc("MaterialEditor.Commands.QualityLow", "Low");
+constexpr TextLiteral MaterialEditorQualityLowToolTip =
+    Loc("MaterialEditor.Commands.QualityLowToolTip", "Sets node preview to low quality.");
+constexpr TextLiteral MaterialEditorTierAllText = Loc("MaterialEditor.Commands.TierAll", "All");
+constexpr TextLiteral MaterialEditorTierAllToolTip =
+    Loc("MaterialEditor.Commands.TierAllToolTip", "Sets node preview to show all feature levels.");
+constexpr TextLiteral MaterialEditorTierMobileText =
+    Loc("MaterialEditor.Commands.TierMobile", "Mobile");
+constexpr TextLiteral MaterialEditorTierMobileToolTip =
+    Loc("MaterialEditor.Commands.TierMobileToolTip",
+        "Sets node preview to show the Mobile feature level.");
+constexpr TextLiteral MaterialEditorTierSm5Text = Loc("MaterialEditor.Commands.TierSm5", "SM5");
+constexpr TextLiteral MaterialEditorTierSm5ToolTip = Loc(
+    "MaterialEditor.Commands.TierSm5ToolTip", "Sets node preview to show the SM5 feature level.");
+constexpr TextLiteral MaterialEditorTierSm6Text = Loc("MaterialEditor.Commands.TierSm6", "SM6");
+constexpr TextLiteral MaterialEditorTierSm6ToolTip = Loc(
+    "MaterialEditor.Commands.TierSm6ToolTip", "Sets node preview to show the SM6 feature level.");
+constexpr TextLiteral MaterialEditorHideDisabledText =
+    Loc("MaterialEditor.Commands.HideDisabled", "Hide Disabled");
+constexpr TextLiteral MaterialEditorHideDisabledToolTip =
+    Loc("MaterialEditor.Commands.HideDisabledToolTip",
+        "Hide disabled nodes in the graph, according to switch params.");
 
 // 명령 정의 한 줄이다(단축키는 UE와 같다).
 struct MaterialEditorCommandRow {
@@ -161,6 +262,8 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
      MaterialEditorSearchToolTip,
      {.primary = {.key = input::Key::F, .control = true}, .secondary = {}}},
     {MaterialEditorStatsCommand, MaterialEditorStatsCommandText, MaterialEditorStatsToolTip},
+    {MaterialEditorPlatformStatsCommand, MaterialEditorPlatformStatsCommandText,
+     MaterialEditorPlatformStatsToolTip},
     {MaterialEditorApplyCommand, MaterialEditorApplyText, MaterialEditorApplyToolTip},
     {MaterialEditorLivePreviewCommand, MaterialEditorLivePreviewText,
      MaterialEditorLivePreviewToolTip},
@@ -176,7 +279,41 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
      MaterialEditorPreviewHoveredNodeText,
      MaterialEditorPreviewHoveredNodeToolTip,
      {.primary = {.key = input::Key::Space, .shift = true}, .secondary = {}}},
+    {MaterialEditorCleanUpCommand, MaterialEditorCleanUpText, MaterialEditorCleanUpToolTip},
+    {MaterialEditorHideUnconnectedPinsCommand, MaterialEditorHideUnconnectedPinsText,
+     MaterialEditorHideUnconnectedPinsToolTip},
+    {MaterialEditorFixSamplersCommand, MaterialEditorFixSamplersText,
+     MaterialEditorFixSamplersToolTip},
+    {MaterialEditorHideUnrelatedCommand, MaterialEditorHideUnrelatedText,
+     MaterialEditorHideUnrelatedToolTip},
+    {MaterialEditorLockNodeStateCommand, MaterialEditorLockNodeStateText,
+     MaterialEditorLockNodeStateToolTip},
+    {MaterialEditorFocusWholeChainCommand, MaterialEditorFocusWholeChainText,
+     MaterialEditorFocusWholeChainToolTip},
+    {MaterialEditorSelectFocusedNodesCommand, MaterialEditorSelectFocusedNodesText,
+     MaterialEditorSelectFocusedNodesToolTip},
+    {MaterialEditorQualityAllCommand, MaterialEditorQualityAllText,
+     MaterialEditorQualityAllToolTip},
+    {MaterialEditorQualityEpicCommand, MaterialEditorQualityEpicText,
+     MaterialEditorQualityEpicToolTip},
+    {MaterialEditorQualityHighCommand, MaterialEditorQualityHighText,
+     MaterialEditorQualityHighToolTip},
+    {MaterialEditorQualityMediumCommand, MaterialEditorQualityMediumText,
+     MaterialEditorQualityMediumToolTip},
+    {MaterialEditorQualityLowCommand, MaterialEditorQualityLowText,
+     MaterialEditorQualityLowToolTip},
+    {MaterialEditorTierAllCommand, MaterialEditorTierAllText, MaterialEditorTierAllToolTip},
+    {MaterialEditorTierMobileCommand, MaterialEditorTierMobileText,
+     MaterialEditorTierMobileToolTip},
+    {MaterialEditorTierSm5Command, MaterialEditorTierSm5Text, MaterialEditorTierSm5ToolTip},
+    {MaterialEditorTierSm6Command, MaterialEditorTierSm6Text, MaterialEditorTierSm6ToolTip},
+    {MaterialEditorHideDisabledCommand, MaterialEditorHideDisabledText,
+     MaterialEditorHideDisabledToolTip},
 };
+
+// 노드 명령 가운데 하나만 단축키가 있다(UE CreateComponentMaskNode — Shift+C).
+constexpr ui::CommandChords MaterialEditorComponentMaskChords{
+    .primary = {.key = input::Key::C, .shift = true}, .secondary = {}};
 
 // 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).
 constexpr StringView MaterialEditorMenuOwnerName = "EditorMaterial";
@@ -187,13 +324,10 @@ constexpr StringView MaterialEditorLiveUpdateEntry = "LiveUpdate";
 constexpr StringView MaterialEditorLivePreviewEntry = "LivePreview";
 constexpr StringView MaterialEditorRealtimeNodesEntry = "RealtimeNodes";
 constexpr StringView MaterialEditorAllNodePreviewsEntry = "AllNodePreviews";
-constexpr ui::VectorImageKey MaterialEditorApplyIcon =
-    ui::VectorImageKey::FromPath("MaterialEditor/Apply");
-constexpr ui::VectorImageKey MaterialEditorLiveUpdateIcon =
-    ui::VectorImageKey::FromPath("MaterialEditor/LiveUpdate");
 constexpr StringView MaterialEditorHomeEntry = "Home";
 constexpr StringView MaterialEditorAutoArrangeEntry = "AutoArrange";
 constexpr StringView MaterialEditorStatsEntry = "Stats";
+constexpr StringView MaterialEditorPlatformStatsEntry = "PlatformStats";
 constexpr StringView MaterialEditorWiresEntry = "Wires";
 constexpr StringView MaterialEditorCurveWiresEntry = "CurveWires";
 constexpr StringView MaterialEditorLineWiresEntry = "LineWires";
@@ -205,6 +339,35 @@ constexpr TextLiteral MaterialEditorLiveUpdateText =
 constexpr TextLiteral MaterialEditorLiveUpdateToolTip =
     Loc("MaterialEditor.ToolBar.LiveUpdateToolTip",
         "Set the elements of the Material Editor UI to update in realtime");
+// 그래프 정리 항목이다(13.3절 — 이름과 순서는 UE와 같다).
+constexpr StringView MaterialEditorCleanGraphEntry = "CleanGraph";
+constexpr StringView MaterialEditorPreviewStateEntry = "NodePreview";
+constexpr StringView MaterialEditorHideUnrelatedEntry = "HideUnrelated";
+constexpr StringView MaterialEditorHideUnrelatedOptionsEntry = "HideUnrelatedNodesOptions";
+constexpr TextLiteral MaterialEditorCleanGraphText =
+    Loc("MaterialEditor.ToolBar.CleanGraph", "Clean Graph");
+constexpr TextLiteral MaterialEditorCleanGraphToolTip =
+    Loc("MaterialEditor.ToolBar.CleanGraphToolTip",
+        "Tools to help clean up graph nodes and connections");
+constexpr TextLiteral MaterialEditorPreviewStateText =
+    Loc("MaterialEditor.ToolBar.PreviewState", "Preview State");
+constexpr TextLiteral MaterialEditorPreviewStateToolTip =
+    Loc("MaterialEditor.ToolBar.PreviewStateToolTip",
+        "Preview the graph state for a given feature level, material quality, or static switch "
+        "value.");
+constexpr TextLiteral MaterialEditorPreviewQualityHeading =
+    Loc("MaterialEditor.ToolBar.PreviewQualityHeading", "Quality Level");
+constexpr TextLiteral MaterialEditorPreviewTierHeading =
+    Loc("MaterialEditor.ToolBar.PreviewTierHeading", "Feature Level");
+constexpr TextLiteral MaterialEditorPreviewSwitchHeading =
+    Loc("MaterialEditor.ToolBar.PreviewSwitchHeading", "Switch Params");
+constexpr TextLiteral MaterialEditorHideUnrelatedOptionsText =
+    Loc("MaterialEditor.ToolBar.HideUnrelatedOptions", "Hide Unrelated Nodes Options");
+constexpr TextLiteral MaterialEditorHideUnrelatedOptionsToolTip =
+    Loc("MaterialEditor.ToolBar.HideUnrelatedOptionsToolTip", "Hide Unrelated Nodes options menu");
+constexpr TextLiteral MaterialEditorHideUnrelatedHeading =
+    Loc("MaterialEditor.ToolBar.HideUnrelatedHeading", "Hide Unrelated Options");
+
 MenuEntryDesc
 MaterialEditorCommandEntry(StringView name, Guid command, ui::VectorImageKey icon = {},
                            ui::MenuCheckKind check = ui::MenuCheckKind::None) noexcept {
@@ -214,13 +377,163 @@ MaterialEditorCommandEntry(StringView name, Guid command, ui::VectorImageKey ico
                          .command = command};
 }
 
+// Preview State 콤보의 메뉴를 등록한다(14.3절).
+Result<void> RegisterPreviewStateMenu(MenuRegistry& menus, const MenuOwnerToken& token) noexcept {
+    struct Row {
+        StringView section;
+        StringView name;
+        Guid command;
+    };
+    constexpr Row Rows[] = {
+        {MaterialEditorPreviewQualitySection, "QualityAll", MaterialEditorQualityAllCommand},
+        {MaterialEditorPreviewQualitySection, "QualityEpic", MaterialEditorQualityEpicCommand},
+        {MaterialEditorPreviewQualitySection, "QualityHigh", MaterialEditorQualityHighCommand},
+        {MaterialEditorPreviewQualitySection, "QualityMedium", MaterialEditorQualityMediumCommand},
+        {MaterialEditorPreviewQualitySection, "QualityLow", MaterialEditorQualityLowCommand},
+        {MaterialEditorPreviewTierSection, "TierAll", MaterialEditorTierAllCommand},
+        {MaterialEditorPreviewTierSection, "TierMobile", MaterialEditorTierMobileCommand},
+        {MaterialEditorPreviewTierSection, "TierSm5", MaterialEditorTierSm5Command},
+        {MaterialEditorPreviewTierSection, "TierSm6", MaterialEditorTierSm6Command},
+    };
+    struct Section {
+        StringView name;
+        TextLiteral heading;
+    };
+    constexpr Section Sections[] = {
+        {MaterialEditorPreviewQualitySection, MaterialEditorPreviewQualityHeading},
+        {MaterialEditorPreviewTierSection, MaterialEditorPreviewTierHeading},
+        {MaterialEditorPreviewSwitchSection, MaterialEditorPreviewSwitchHeading},
+    };
+    Result<void> added = menus.RegisterMenu(token, MaterialEditorPreviewStateMenuName);
+    for (const Section& section : Sections) {
+        if (added) {
+            added = menus.AddSection(token, MaterialEditorPreviewStateMenuName,
+                                     {.name = section.name, .heading = Text(section.heading)});
+        }
+    }
+
+    for (const Row& row : Rows) {
+        if (added) {
+            added = menus.AddEntry(
+                token, MaterialEditorPreviewStateMenuName, row.section,
+                MaterialEditorCommandEntry(row.name, row.command, {}, ui::MenuCheckKind::Radio));
+        }
+    }
+
+    if (!added) {
+        return added;
+    }
+
+    // UE의 체크 상자처럼 눌러도 메뉴가 닫히지 않는다.
+    MenuEntryDesc hide = MaterialEditorCommandEntry(
+        "HideDisabled", MaterialEditorHideDisabledCommand, {}, ui::MenuCheckKind::Check);
+    hide.action.keepsMenuOpen = true;
+    return menus.AddEntry(token, MaterialEditorPreviewStateMenuName,
+                          MaterialEditorPreviewSwitchSection, Move(hide));
+}
+
+// Graph 묶음의 앞쪽 넷(Clean Graph, Preview State, Hide Unrelated, 그 옵션)과 그 메뉴를
+// 등록한다(13.3절).
+Result<void> RegisterGraphToolMenus(MenuRegistry& menus, const MenuOwnerToken& token) noexcept {
+    Result<void> added = menus.RegisterMenu(token, MaterialEditorCleanGraphMenuName);
+    if (added) {
+        added = menus.RegisterMenu(token, MaterialEditorHideUnrelatedMenuName);
+    }
+
+    if (added) {
+        added = menus.AddSection(token, MaterialEditorHideUnrelatedMenuName,
+                                 {.name = MaterialEditorHideUnrelatedSection,
+                                  .heading = Text(MaterialEditorHideUnrelatedHeading)});
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                               {.kind = MenuEntryKind::SubMenu,
+                                .name = MaterialEditorCleanGraphEntry,
+                                .label = Text(MaterialEditorCleanGraphText),
+                                .action = {.icon = MaterialEditorCleanGraphIcon,
+                                           .toolTip = Text(MaterialEditorCleanGraphToolTip)},
+                                .subMenu = MaterialEditorCleanGraphMenuName});
+    }
+
+    if (added) {
+        added = RegisterPreviewStateMenu(menus, token);
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                               {.kind = MenuEntryKind::SubMenu,
+                                .name = MaterialEditorPreviewStateEntry,
+                                .label = Text(MaterialEditorPreviewStateText),
+                                .action = {.icon = MaterialEditorPreviewStateIcon,
+                                           .toolTip = Text(MaterialEditorPreviewStateToolTip)},
+                                .subMenu = MaterialEditorPreviewStateMenuName});
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                               MaterialEditorCommandEntry(MaterialEditorHideUnrelatedEntry,
+                                                          MaterialEditorHideUnrelatedCommand,
+                                                          MaterialEditorHideUnrelatedIcon,
+                                                          ui::MenuCheckKind::Check));
+    }
+
+    if (added) {
+        added =
+            menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                           {.kind = MenuEntryKind::SubMenu,
+                            .name = MaterialEditorHideUnrelatedOptionsEntry,
+                            .label = Text(MaterialEditorHideUnrelatedOptionsText),
+                            .action = {.toolTip = Text(MaterialEditorHideUnrelatedOptionsToolTip)},
+                            .subMenu = MaterialEditorHideUnrelatedMenuName,
+                            .settingsCombo = true});
+    }
+
+    struct Row {
+        StringView menu;
+        StringView section;
+        StringView name;
+        Guid command;
+        ui::MenuCheckKind check = ui::MenuCheckKind::None;
+        bool keepsMenuOpen = false;
+    };
+    constexpr Row Rows[] = {
+        {MaterialEditorCleanGraphMenuName, MaterialEditorCleanGraphSection, "CleanUp",
+         MaterialEditorCleanUpCommand},
+        {MaterialEditorCleanGraphMenuName, MaterialEditorCleanGraphSection, "HideUnconnectedPins",
+         MaterialEditorHideUnconnectedPinsCommand, ui::MenuCheckKind::Check},
+        {MaterialEditorCleanGraphMenuName, MaterialEditorCleanGraphSection, "FixSamplers",
+         MaterialEditorFixSamplersCommand},
+        // 옵션 셋은 함께 고르는 일이 많아 눌러도 메뉴가 닫히지 않는다.
+        {MaterialEditorHideUnrelatedMenuName, MaterialEditorHideUnrelatedSection, "LockNodeState",
+         MaterialEditorLockNodeStateCommand, ui::MenuCheckKind::Check, true},
+        {MaterialEditorHideUnrelatedMenuName, MaterialEditorHideUnrelatedSection, "FocusWholeChain",
+         MaterialEditorFocusWholeChainCommand, ui::MenuCheckKind::Check, true},
+        {MaterialEditorHideUnrelatedMenuName, MaterialEditorHideUnrelatedSection,
+         "SelectFocusedNodes", MaterialEditorSelectFocusedNodesCommand, ui::MenuCheckKind::Check,
+         true},
+    };
+    for (const Row& row : Rows) {
+        if (!added) {
+            break;
+        }
+
+        MenuEntryDesc entry = MaterialEditorCommandEntry(row.name, row.command, {}, row.check);
+        entry.action.keepsMenuOpen = row.keepsMenuOpen;
+        added = menus.AddEntry(token, row.menu, row.section, Move(entry));
+    }
+
+    return added;
+}
+
 } // namespace
 
 MaterialEditorRegistration::MaterialEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator),
+    : allocator_(allocator), favorites_(allocator), platformChoice_(allocator), windows_(allocator),
       catalog_(allocator, {.context = this,
                            .anyWindow = &MaterialEditorRegistration::AnyWindow,
-                           .closeSessions = &MaterialEditorRegistration::CloseSessions}) {
+                           .closeSessions = &MaterialEditorRegistration::CloseSessions}),
+      instances_(allocator) {
 }
 
 MaterialEditorRegistration::~MaterialEditorRegistration() noexcept {
@@ -245,6 +558,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
 
     const auto unwind = [this]() noexcept {
         menuOwner_.Reset();
+        hierarchy_.Reset();
         ReleaseCommands();
     };
     const TypeId material = ObjectTypeIdOf<Material>();
@@ -266,17 +580,20 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     }
 
     MaterialEditorRegistration* self = this;
+    // 함수도 같은 창에서 고친다(UE CreateMaterialEditor — Docs/Design/MaterialEditor 15.6절).
+    const TypeId editedTypes[] = {material, ObjectTypeIdOf<MaterialFunction>()};
     auto editor = shell.extensions.RegisterAssetEditor(
-        material, {.name = MaterialEditorName,
-                   .displayName = Text(MaterialEditorDisplayText),
-                   .make = AssetEditorFactory::CreateLambda(
-                       [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
-                   .layoutVersion = MaterialEditorLayoutVersion,
-                   .selfCheck = AssetEditorSelfCheck::CreateLambda(
-                       [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
-                           return self->SelfCheck(content, context);
-                       }),
-                   .lease = lease});
+        Span<const TypeId>(editedTypes),
+        {.name = MaterialEditorName,
+         .displayName = Text(MaterialEditorDisplayText),
+         .make = AssetEditorFactory::CreateLambda(
+             [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
+         .layoutVersion = MaterialEditorLayoutVersion,
+         .selfCheck = AssetEditorSelfCheck::CreateLambda(
+             [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                 return self->SelfCheck(content, context);
+             }),
+         .lease = lease});
     if (!editor) {
         Log::Error(LogEditorMaterial, "The material editor could not be registered ({Error})",
                    ErrorCodeName(editor.Error()));
@@ -331,6 +648,43 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
         return Result<void>::Failure(frame.Error());
     }
 
+    // 인스턴스 창은 이 등록의 설정과 catalog를 쓴다.
+    if (auto instances = instances_.Register(
+            {.extensions = shell.extensions,
+             .kinds = shell.kinds,
+             .commands = shell.commands,
+             .menus = shell.menus,
+             .preferences = preferences_,
+             .catalog = Delegate<Result<const MaterialCookCatalog*>(NamePool*)>::CreateLambda(
+                 [self](NamePool* names) noexcept {
+                     using CatalogResult = Result<const MaterialCookCatalog*>;
+                     const Result<void> ready = self->catalog_.Ensure(names);
+                     return ready ? CatalogResult::Success(self->catalog_.Get())
+                                  : CatalogResult::Failure(ready.Error());
+                 }),
+             .notifications = shell.notifications,
+             .viewports = shell.viewports,
+             .openSettings = shell.openSettings,
+             .targets = Delegate<MaterialInstanceTargets(ShellHostProfile*)>::CreateLambda(
+                 [self](ShellHostProfile* host) noexcept {
+                     Targets targets{.nodeFormatId = String(self->allocator_)};
+                     self->ReadTargets(host, targets);
+                     return MaterialInstanceTargets{.material = targets.material,
+                                                    .platforms = Move(targets.platforms)};
+                 }),
+             .platformChoice = &platformChoice_},
+            lease);
+        !instances) {
+        unwind();
+        return instances;
+    }
+
+    if (auto functions = RegisterFunctions(shell, lease); !functions) {
+        instances_.Release();
+        unwind();
+        return functions;
+    }
+
     kind_ = Move(kind.Value());
     frame_ = Move(frame.Value());
     thumbnail_ = Move(thumbnail.Value());
@@ -341,8 +695,80 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     notifications_ = shell.notifications;
     viewports_ = shell.viewports;
     openSettings_ = shell.openSettings;
+    reveal_ = MaterialNodeReveal::CreateRaw(this, &MaterialEditorRegistration::RevealNode);
     shaders_ = shell.shaders;
     return Result<void>::Success();
+}
+
+Result<void> MaterialEditorRegistration::RegisterFunctions(const Shell& shell,
+                                                           const ModuleLease& lease) noexcept {
+    using material::MaterialFunctionUsage;
+    MaterialEditorRegistration* self = this;
+    const TypeId function = ObjectTypeIdOf<MaterialFunction>();
+    const auto creator = [self](MaterialFunctionUsage usage) noexcept {
+        return AssetCreator::CreateLambda([self, usage](const AssetCreateArgs& args) noexcept {
+            return self->CreateFunction(args, usage);
+        });
+    };
+    const auto keep = [](auto&& registered, auto& token) noexcept {
+        if (registered) {
+            token = Move(registered.Value());
+            return Result<void>::Success();
+        }
+
+        return Result<void>::Failure(registered.Error());
+    };
+    Result<void> done =
+        keep(shell.kinds.Register({.type = function,
+                                   .displayName = Text(MaterialFunctionKindText),
+                                   .icon = MaterialKindIcon,
+                                   .tint = ui::ThemeSlot::AccentGreen,
+                                   .categories = AssetCategoryBit(AssetCategory::Material),
+                                   .open = {},
+                                   .create = creator(MaterialFunctionUsage::General),
+                                   .createSection = Text(MaterialAdvancedMenuText),
+                                   .lease = lease}),
+             functionKind_);
+    if (done) {
+        done = keep(
+            shell.kinds.RegisterCreation({.type = function,
+                                          .displayName = Text(MaterialLayerKindText),
+                                          .defaultName = NewMaterialLayerName,
+                                          .icon = MaterialKindIcon,
+                                          .categories = AssetCategoryBit(AssetCategory::Material),
+                                          .create = creator(MaterialFunctionUsage::Layer),
+                                          .createSection = Text(MaterialLayersMenuText),
+                                          .lease = lease}),
+            layerCreation_);
+    }
+
+    if (done) {
+        done = keep(
+            shell.kinds.RegisterCreation({.type = function,
+                                          .displayName = Text(MaterialLayerBlendKindText),
+                                          .defaultName = NewMaterialLayerBlendName,
+                                          .icon = MaterialKindIcon,
+                                          .categories = AssetCategoryBit(AssetCategory::Material),
+                                          .create = creator(MaterialFunctionUsage::LayerBlend),
+                                          .createSection = Text(MaterialLayersMenuText),
+                                          .lease = lease}),
+            layerBlendCreation_);
+    }
+
+    if (!done) {
+        Log::Error(LogEditorMaterial,
+                   "The Material Function asset kind could not be registered ({Error})",
+                   ErrorCodeName(done.Error()));
+        ReleaseFunctions();
+    }
+
+    return done;
+}
+
+void MaterialEditorRegistration::ReleaseFunctions() noexcept {
+    layerBlendCreation_.Reset();
+    layerCreation_.Reset();
+    functionKind_.Reset();
 }
 
 void MaterialEditorRegistration::Tick() noexcept {
@@ -352,6 +778,7 @@ void MaterialEditorRegistration::Tick() noexcept {
         }
     }
 
+    instances_.Tick();
     PublishPreviewBundles();
 }
 
@@ -413,7 +840,7 @@ bool MaterialEditorRegistration::NeedsFrames() const noexcept {
         }
     }
 
-    return previewBundles_ && previewBundles_->CanPublish();
+    return instances_.NeedsFrames() || (previewBundles_ && previewBundles_->CanPublish());
 }
 
 void MaterialEditorRegistration::Release() noexcept {
@@ -421,20 +848,26 @@ void MaterialEditorRegistration::Release() noexcept {
     thumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다 — 내용은 catalog 등록부를 가리킨다).
     editor_.Reset();
+    ReleaseFunctions();
+    instances_.Release();
     preSave_.Reset();
     kind_.Reset();
     menuOwner_.Reset();
+    hierarchy_.Reset();
     ReleaseCommands();
     // extensions_를 비우기 전에 놓는다(셸이 살아 있으면 그래프 세션을 닫아야 한다).
     catalog_.Release();
     previewBundles_.Reset();
     shaders_ = nullptr;
     preferences_.Detach();
+    favorites_.Detach();
+    platformChoice_.Detach();
     extensions_ = nullptr;
     commands_ = nullptr;
     notifications_ = nullptr;
     viewports_ = nullptr;
     openSettings_ = nullptr;
+    reveal_ = {};
 }
 
 Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
@@ -453,18 +886,38 @@ Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
     }
 
     ui::CommandSet& set = *commandSet_;
-    for (const MaterialEditorCommandRow& row : MaterialEditorCommandRows) {
+    const auto define = [&set](const MaterialEditorCommandRow& row) noexcept {
         if (set.Find(row.id) != nullptr) {
-            continue;
+            return Result<void>::Success();
         }
 
-        if (auto added =
-                set.Add(row.id, row.label, row.toolTip, row.chords, MaterialEditorCommandCategory);
-            !added) {
+        auto added =
+            set.Add(row.id, row.label, row.toolTip, row.chords, MaterialEditorCommandCategory);
+        if (!added) {
             Log::Error(LogEditorMaterial,
                        "The material editor commands could not be defined ({Error})",
                        ErrorCodeName(added.Error()));
-            return added;
+        }
+
+        return added;
+    };
+    for (const MaterialEditorCommandRow& row : MaterialEditorCommandRows) {
+        if (auto defined = define(row); !defined) {
+            return defined;
+        }
+    }
+
+    for (usize index = 0; index < static_cast<usize>(MaterialNodeAction::Count); ++index) {
+        const auto action = static_cast<MaterialNodeAction>(index);
+        const MaterialNodeActionInfo& info = MaterialNodeActionInfoOf(action);
+        if (auto defined = define({.id = info.command,
+                                   .label = info.label,
+                                   .toolTip = info.toolTip,
+                                   .chords = action == MaterialNodeAction::CreateComponentMask
+                                                 ? MaterialEditorComponentMaskChords
+                                                 : ui::CommandChords{}});
+            !defined) {
+            return defined;
         }
     }
 
@@ -546,6 +999,10 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
     // 부모 CommonActions 뒤 MaterialTools·Graph다.
     MenuRegistry& menus = shell.menus;
     const MenuOwnerToken& token = owner.Value();
+    const auto shownForMaterials = [this]() noexcept {
+        return Delegate<bool(const MenuFillContext&)>::CreateLambda(
+            [this](const MenuFillContext& context) noexcept { return !IsFunctionWindow(context); });
+    };
     Result<void> added =
         menus.AddSection(token, MaterialEditorToolBarName, {.name = MaterialEditorToolsSection});
     if (added) {
@@ -558,7 +1015,7 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
                                  {.name = MaterialEditorStatsSection});
     }
 
-    // UE와 같은 순서다: Apply, Search, Home, Live Update.
+    // UE와 같은 순서다: Apply, Search, Home, Hierarchy, Live Update.
     if (added) {
         added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorToolsSection,
                                MaterialEditorCommandEntry(MaterialEditorApplyEntry,
@@ -578,6 +1035,23 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
             menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorToolsSection,
                            MaterialEditorCommandEntry(MaterialEditorHomeEntry,
                                                       MaterialEditorHomeCommand, GraphHomeIcon));
+    }
+
+    if (added) {
+        auto hierarchy = UniquePtr<MaterialHierarchyMenu>::TryMake(
+            allocator_, allocator_,
+            MaterialHierarchyMenu::Shell{.extensions = shell.extensions,
+                                         .kinds = shell.kinds,
+                                         .notifications = shell.notifications});
+        if (hierarchy) {
+            hierarchy_ = Move(hierarchy.Value());
+            added = hierarchy_->Register(menus, token,
+                                         {.toolBar = MaterialEditorToolBarName,
+                                          .section = MaterialEditorToolsSection,
+                                          .menu = MaterialEditorHierarchyMenuName});
+        } else {
+            added = Result<void>::Failure(hierarchy.Error());
+        }
     }
 
     if (added) {
@@ -618,6 +1092,10 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
                                                       ui::MenuCheckKind::Check));
     }
 
+    if (added) {
+        added = RegisterGraphToolMenus(menus, token);
+    }
+
     // Auto Arrange는 캔버스 GraphEditor 목록에서 찾는다(창 내용 elementCommands — 세부 4).
     if (added) {
         added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
@@ -631,6 +1109,15 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
             token, MaterialEditorToolBarName, MaterialEditorStatsSection,
             MaterialEditorCommandEntry(MaterialEditorStatsEntry, MaterialEditorStatsCommand,
                                        panel_icons::Stats, ui::MenuCheckKind::Check));
+    }
+
+    if (added) {
+        MenuEntryDesc platformStats = MaterialEditorCommandEntry(
+            MaterialEditorPlatformStatsEntry, MaterialEditorPlatformStatsCommand,
+            panel_icons::PlatformStats, ui::MenuCheckKind::Check);
+        platformStats.isShown = shownForMaterials();
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorStatsSection,
+                               Move(platformStats));
     }
 
     if (added) {
@@ -706,6 +1193,10 @@ MaterialEditorRegistration::FillPreviewToolBar(ui::ToolBarBuilder& bar,
         }
     }
 
+    if (const SharedPtr<MaterialPreview> preview = instances_.FindPreview(shown->viewport)) {
+        return AppendMaterialPreviewToolBar(bar, allocator_, preview);
+    }
+
     // 다른 편집기의 미리보기다.
     return Result<void>::Success();
 }
@@ -736,9 +1227,10 @@ void MaterialEditorRegistration::ReadTargets(ShellHostProfile* host, Targets& ou
 
     TargetProfile profile(allocator_);
     Array<shader::ShaderFormatFacts> formats(allocator_);
+    Array<String> compilable(allocator_);
     uint32 renderPaths = 0;
     // 실패의 까닭은 읽는 쪽이 남긴다.
-    if (!host->Read(profile, formats) || !host->ReadRenderPaths(renderPaths)) {
+    if (!host->Read(profile, formats, &compilable) || !host->ReadRenderPaths(renderPaths)) {
         return;
     }
 
@@ -751,14 +1243,31 @@ void MaterialEditorRegistration::ReadTargets(ShellHostProfile* host, Targets& ou
                                               profile.shaderSettings, renderPaths);
     }
 
+    // 렌더러가 쓰는 형식이다(셰이더 호스트가 없으면 비었다).
+    char used[shader::MaxShaderFormatIdBytes] = {};
+    if (shaders_ != nullptr) {
+        shaders_->ProjectBundles().CopyFormatId(used);
+    }
+
+    auto platforms = MakeMaterialPlatforms(allocator_, {.formats = formats.View(),
+                                                        .compilable = compilable.View(),
+                                                        .drawnFormat = used,
+                                                        .shaderSettings = &profile.shaderSettings,
+                                                        .renderPaths = renderPaths});
+    if (platforms) {
+        out.platforms = Move(platforms.Value());
+    } else {
+        Log::Error(LogEditorMaterial,
+                   "The platforms of the material platform stats could not be listed ({Error})",
+                   ErrorCodeName(platforms.Error()));
+    }
+
     if (shaders_ == nullptr) {
         return;
     }
 
     // 개발 셰이더 공급자는 렌더러가 쓰는 형식만 컴파일한다. 프로필의 첫 형식과 다를 수
     // 있다(D3D11이나 Vulkan으로 켠 에디터).
-    char used[shader::MaxShaderFormatIdBytes] = {};
-    shaders_->ProjectBundles().CopyFormatId(used);
     const shader::ShaderFormatFacts* drawn = FindMaterialCookFormat(formats.View(), used);
     if (drawn == nullptr) {
         Log::Warning(LogEditorMaterial,
@@ -791,6 +1300,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
     // 동안만 남는다.
     if (args.preview.settings != nullptr) {
         (void)preferences_.Attach(*args.preview.settings, platform::PhysicalFileSystem());
+        (void)favorites_.Attach(*args.preview.settings, platform::PhysicalFileSystem());
+        (void)platformChoice_.Attach(*args.preview.settings, platform::PhysicalFileSystem());
     }
 
     auto window = SharedPtr<MaterialEditorWindow>::TryMake(allocator_, allocator_);
@@ -818,8 +1329,13 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .nodeCommands = nodeCommandSet_,
         .bindings = commands_ != nullptr ? &commands_->Bindings() : nullptr,
         .preferences = &preferences_,
+        .favorites = &favorites_,
+        .platforms = targets.platforms,
+        .platformChoice = &platformChoice_,
         .viewports = viewports_,
-        .openSettings = openSettings_};
+        .openSettings = openSettings_,
+        .notifications = notifications_,
+        .reveal = &reveal_};
     if (auto built = window.Value()->Build(windowArgs); !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
@@ -850,26 +1366,23 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
                                .commands = window.Value()->Commands(),
                                .elementCommands = window.Value()->ElementCommands(),
                                .docks = docks,
+                               .layoutVariant = IsFunctionSubject(window.Value()->SubjectKind())
+                                                    ? MaterialFunctionLayoutVariant
+                                                    : StringView(),
                                .release = Move(release.Value())};
-    // 적용하지 않은 변경은 닫기 전에, 오류는 저장하기 전에 묻는다(12.4절).
-    const WeakPtr<MaterialApplyFlow> weak(window.Value()->Applying());
-    content.hasUnapplied = Delegate<bool()>::CreateLambda([weak]() noexcept {
-        const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
-        return flow && flow->HasUnapplied();
-    });
-    content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
-        [weak](AssetEditorCloseReply&& reply) noexcept {
-            const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
-            return flow ? flow->AskBeforeClose(Move(reply))
-                        : Result<void>::Failure(ErrorCode::NotReady);
-        });
-    content.confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
-        [weak](AssetEditorCloseReply&& reply) noexcept {
-            const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
-            return flow ? flow->AskBeforeSave(Move(reply))
-                        : Result<void>::Failure(ErrorCode::NotReady);
-        });
+    ConnectApplying(window.Value()->Applying(), content);
     return Result<AssetEditorContent>::Success(Move(content));
+}
+
+bool MaterialEditorRegistration::RevealNode(AssetId asset, Guid node) noexcept {
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        if (window && window->Asset() == asset && window->RevealNode(node)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 GraphEditing* MaterialEditorRegistration::Graphs() const noexcept {
@@ -891,40 +1404,70 @@ Result<nodegraph::NodeTypeRegistry*> MaterialEditorRegistration::NodeTypes() noe
 }
 
 Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) noexcept {
+    MaterialEditorRegistration* self = this;
+    return CreateWith(
+        args,
+        AssetCreateInitializer::CreateLambda([self](const AssetCreateInitArgs& initArgs) noexcept {
+            return FillNewMaterial(self->catalog_.Get()->Registry(), initArgs);
+        }));
+}
+
+Result<AssetId>
+MaterialEditorRegistration::CreateFunction(const AssetCreateArgs& args,
+                                           material::MaterialFunctionUsage usage) noexcept {
+    MaterialEditorRegistration* self = this;
+    return CreateWith(args, AssetCreateInitializer::CreateLambda(
+                                [self, usage](const AssetCreateInitArgs& initArgs) noexcept {
+                                    return FillNewMaterialFunction(*self->catalog_.Get(), usage,
+                                                                   initArgs);
+                                }));
+}
+
+Result<AssetId>
+MaterialEditorRegistration::CreateWith(const AssetCreateArgs& args,
+                                       const AssetCreateInitializer& init) noexcept {
     EditorAssetSession* session = extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
     if (session == nullptr || !session->IsOpen()) {
         Log::Error(LogEditorMaterial,
-                   "The material '{Path}' could not be created: the editor asset session is not "
-                   "attached or not open",
+                   "The material asset '{Path}' could not be created: the editor asset session is "
+                   "not attached or not open",
                    args.path);
         return Result<AssetId>::Failure(ErrorCode::NotReady);
     }
 
     if (auto ready = catalog_.Ensure(session->Packages().Registry().Names()); !ready) {
         Log::Error(LogEditorMaterial,
-                   "The material '{Path}' could not be created: the material node catalog is not "
-                   "ready ({Error})",
+                   "The material asset '{Path}' could not be created: the material node catalog is "
+                   "not ready ({Error})",
                    args.path, ErrorCodeName(ready.Error()));
         NotifyCreateFailed(ready.Error());
         return Result<AssetId>::Failure(ready.Error());
     }
 
-    const nodegraph::NodeTypeRegistry* registry = &catalog_.Get()->Registry();
-    const auto init = AssetCreateInitializer::CreateLambda(
-        [registry](const AssetCreateInitArgs& initArgs) noexcept {
-            return FillNewMaterial(*registry, initArgs);
-        });
     AssetOperationReport report(allocator_);
     if (auto created = session->CreateAsset(args.path, args.type, init, report); !created) {
         Log::Error(LogEditorMaterial,
-                   "The material '{Path}' could not be created ({Error}, {Diagnostic})", args.path,
-                   ErrorCodeName(created.Error()), AssetDiagnosticName(report.diagnostic.code));
+                   "The material asset '{Path}' could not be created ({Error}, {Diagnostic})",
+                   args.path, ErrorCodeName(created.Error()),
+                   AssetDiagnosticName(report.diagnostic.code));
         NotifyCreateFailed(created.Error());
         return Result<AssetId>::Failure(created.Error());
     }
 
     // 편집기는 열지 않는다(UE OnFinalizeCreateAsset — Asset Browser가 새 항목을 고른다).
     return Result<AssetId>::Success(report.id);
+}
+
+bool MaterialEditorRegistration::IsFunctionWindow(const MenuFillContext& context) const noexcept {
+    const auto* editor = context.Find<AssetEditorMenuContext>();
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        if (editor != nullptr && window && window->Docks().Get() == editor->docks) {
+            return IsFunctionSubject(window->SubjectKind());
+        }
+    }
+
+    return false;
 }
 
 void MaterialEditorRegistration::NotifyCreateFailed(ErrorCode error) noexcept {

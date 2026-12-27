@@ -82,6 +82,7 @@ struct PanelServices {
     ShellSceneRendering* scenes = nullptr;
     StartupProject* startupProject = nullptr;
     LevelViewportKeys* levelKeys = nullptr;
+    TryoutViewports* tryoutViewports = nullptr;
     AssetThumbnailService* thumbnails = nullptr;
     ui::UiRenderer* renderer = nullptr;
 };

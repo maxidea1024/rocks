@@ -4,6 +4,7 @@
 #include "../../../Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 #include "../Private/MaterialNodeAssets.h"
+#include "AppliedAssetReaderFake.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -14,6 +15,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <Material/MaterialAssetHooks.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialFunctionBase.generated.h>
@@ -30,6 +32,10 @@
 #include <MaterialSchema/Nodes/Functions/FunctionCallInput.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackInput.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackInput.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 #include <NodeGraph/GraphMenu.h>
@@ -100,35 +106,45 @@ struct ChosenAssets final : AssetBrowsingProvider {
         return out.TryAppend(chosen);
     }
 
-    Result<void> ShowAssets(Span<const AssetId>) noexcept override {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    Result<void> ShowAssets(Span<const AssetId> assets) noexcept override {
+        shown = assets[0];
+        return Result<void>::Success();
     }
 
     Result<void> ImportInto(StringView) noexcept override {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    Result<void> BeginCreate(editor::AssetInlineCreateArgs&&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     Span<const AssetId> chosen;
+    // 마지막에 보이라고 한 에셋이다.
+    AssetId shown{};
 };
 
 struct NodeAssetsBench {
     NodeAssetsBench() noexcept
         : root("material-node-assets"), project(env.allocator, root.Root()),
-          hooks(env.allocator, env.types), catalog(env.allocator, env.names),
-          browsing(env.allocator), document(env.allocator), layout(env.allocator) {
+          hooks(env.allocator, env.types), registrations(env.allocator),
+          catalog(env.allocator, env.names), browsing(env.allocator), document(env.allocator),
+          layout(env.allocator) {
         ok = Make();
     }
 
     ~NodeAssetsBench() {
         browsing.RemoveProvider(browser);
         assets.Reset();
+        applied.Release();
         set.Reset();
     }
 
     bool Make() noexcept {
         Allocator& allocator = env.allocator;
         if (!env.Ready() || !project.ready || !project.files.Ready() || !project.Rebuild() ||
-            !root.made || !RegisterMaterialTypes(env.modules) || !catalog.Initialize()) {
+            !root.made || !RegisterMaterialTypes(env.modules) || !catalog.Initialize() ||
+            !RegisterMaterialAssetHooks(hooks, registrations)) {
             return false;
         }
 
@@ -140,6 +156,7 @@ struct NodeAssetsBench {
         }
 
         set = Move(packages.Value());
+        applied.Watch(*set);
         if (!MakeAsset<Texture2D>("T_Normal", NormalTextureId) ||
             !MakeAsset<Texture2D>("T_Mask", MaskTextureId) ||
             !MakeAsset<TextureCube>("T_Sky", CubeTextureId) ||
@@ -159,7 +176,8 @@ struct NodeAssetsBench {
             MaterialNodeAssets::Sources{.packages = *set,
                                         .index = project.index,
                                         .browsing = &browsing,
-                                        .catalog = catalog.Catalog()});
+                                        .catalog = catalog.Catalog(),
+                                        .applied = &applied});
         if (!made) {
             return false;
         }
@@ -220,11 +238,25 @@ struct NodeAssetsBench {
         PinSpec second;
     };
 
+    // 함수의 노출 이름을 바꾸고 저장한다(색인에 태그가 남는다).
+    bool ExposeFunction(uint64 function, StringView caption) noexcept {
+        return WithBorrow<MaterialFunction>(
+                   set->Registry(), RepresentativeOf(*set, function),
+                   [&](MaterialFunction& value) noexcept {
+                       return value.userExposedCaption.TryAssign(caption).IsOk();
+                   }) &&
+               set->MarkDirty(FixedId(function)) &&
+               set->Save(FixedId(function), lock, EditorSaveOptions{});
+    }
+
     // 입력 둘과 출력(id가 0이면 뺀다)을 가진 함수 그래프를 넣는다.
     bool FillFunction(uint64 asset, const PinPair& inputs, const PinPair& outputs) noexcept {
+        return FillFunction(RepresentativeOf(*set, asset), inputs, outputs);
+    }
+
+    bool FillFunction(ObjectHandle asset, const PinPair& inputs, const PinPair& outputs) noexcept {
         return WithBorrow<MaterialFunction>(
-            set->Registry(), RepresentativeOf(*set, asset),
-            [&](MaterialFunction& function) noexcept {
+            set->Registry(), asset, [&](MaterialFunction& function) noexcept {
                 function.graph.domain = Intern("MaterialFunction");
                 function.graph.mainGraph = NodeAssetsGraph;
                 Graph main(set->Registry().ObjectAllocator());
@@ -402,7 +434,7 @@ struct NodeAssetsBench {
         for (const Guid id : nodes) {
             const GraphNode* node = view.FindNode(*graph, id);
             GraphNodePropertyEdit edit(env.allocator);
-            edit.node = id;
+            edit.place = {.graph = NodeAssetsGraph, .node = id};
             if (node == nullptr ||
                 !WithReference(node->type, node->properties.bytes.View(), field, asset,
                                edit.properties) ||
@@ -411,11 +443,30 @@ struct NodeAssetsBench {
             }
         }
 
+        return ApplyEdits(edits);
+    }
+
+    // node의 속성 전체를 properties로 바꾸는 편집을 처리기에 넘기고, 성공하면 문서에 적용한다.
+    Result<void> ChangeRecord(Guid node, Array<uint8>&& properties) noexcept {
+        Array<GraphNodePropertyEdit> edits(env.allocator);
+        GraphNodePropertyEdit edit(env.allocator);
+        edit.place = {.graph = NodeAssetsGraph, .node = node};
+        edit.properties = Move(properties);
+        if (auto added = edits.TryPushBack(Move(edit)); !added) {
+            return added;
+        }
+
+        return ApplyEdits(edits);
+    }
+
+    Result<void> ApplyEdits(Array<GraphNodePropertyEdit>& edits) noexcept {
+        const GraphReadView view = mutator->View();
         GraphCommandList list(env.allocator);
         GraphCommandList after(env.allocator);
+        Array<editor::GraphNodeDescriptionEdit> descriptions(env.allocator);
         GraphNodePropertyChange change{.view = view,
-                                       .graph = NodeAssetsGraph,
-                                       .nodes = edits.View(),
+                                       .nodes = edits,
+                                       .descriptions = descriptions,
                                        .before = list,
                                        .after = after};
         if (auto adjusted = assets->Adjust(change); !adjusted) {
@@ -423,8 +474,8 @@ struct NodeAssetsBench {
         }
 
         for (const GraphNodePropertyEdit& edit : edits) {
-            if (auto written =
-                    list.SetNodeProperties(NodeAssetsGraph, edit.node, edit.properties.View());
+            if (auto written = list.SetNodeProperties(edit.place.graph, edit.place.node,
+                                                      edit.properties.View());
                 !written) {
                 return written;
             }
@@ -461,6 +512,75 @@ struct NodeAssetsBench {
         auto bytes = writer.Finish();
         out = bytes ? Move(bytes.Value()) : Array<uint8>(env.allocator);
         return bytes.IsOk();
+    }
+
+    // 쓸 수 있는 레이어와 혼합, Vector3 입력들을 담은 Layer Stack의 Record다.
+    Array<uint8> StackRecord(Span<const uint64> layers, Span<const uint64> blends,
+                             Span<const StringView> inputs) noexcept {
+        NodePropertyWriter writer(env.allocator,
+                                  GeneratedType<material::LayerStackProperties>::Schema());
+        const TypeSchema& inputSchema = GeneratedType<material::LayerStackInput>::Schema();
+        Array<Array<uint8>> records(env.allocator);
+        bool isMade = true;
+        for (const StringView name : inputs) {
+            NodePropertyWriter input(env.allocator, inputSchema);
+            auto bytes = input.WriteText("inputName", name) &&
+                                 input.WriteEnum("inputType", material::FunctionInputType::Vector3)
+                             ? input.Finish()
+                             : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
+            isMade = isMade && bytes && records.TryPushBack(Move(bytes.Value()));
+        }
+
+        isMade = isMade && WriteFunctionList(writer, "availableLayers", layers) &&
+                 WriteFunctionList(writer, "availableBlends", blends) &&
+                 writer.WriteRecordArray("layerInputs", inputSchema, records.View());
+        CHECK(isMade);
+        auto made = writer.Finish();
+        CHECK(made);
+        return made ? Move(made.Value()) : Array<uint8>(env.allocator);
+    }
+
+    bool WriteFunctionList(NodePropertyWriter& writer, StringView field,
+                           Span<const uint64> functions) noexcept {
+        const TypeSchema& schema = GeneratedType<material::MaterialAssetReference>::Schema();
+        Array<Array<uint8>> records(env.allocator);
+        for (const uint64 function : functions) {
+            NodePropertyWriter reference(env.allocator, schema);
+            auto bytes = reference.WriteGuid("assetId", FixedId(function).value)
+                             ? reference.Finish()
+                             : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
+            if (!bytes || !records.TryPushBack(Move(bytes.Value()))) {
+                return false;
+            }
+        }
+
+        return writer.WriteRecordArray(field, schema, records.View()).IsOk();
+    }
+
+    // Layer Stack의 Record가 차례로 names인 Vector3 입력을 갖는지다.
+    bool HasStackInputs(Span<const uint8> properties, Span<const StringView> names) noexcept {
+        auto reader = NodePropertyReader::Open(
+            env.allocator, properties, GeneratedType<material::LayerStackProperties>::Schema());
+        if (!reader) {
+            return false;
+        }
+
+        auto list = reader.Value().OpenStructArray(
+            "layerInputs", GeneratedType<material::LayerStackInput>::Schema());
+        if (!list || list.Value().Count() != names.Size()) {
+            return false;
+        }
+
+        for (usize index = 0; index < names.Size(); ++index) {
+            auto input = list.Value().Element(index);
+            if (!input || input.Value().ReadText("inputName").Value() != names[index] ||
+                input.Value().ReadInteger("inputType", -1).Value() !=
+                    static_cast<int64>(material::FunctionInputType::Vector3)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // Record의 참조 field와 샘플러 종류다.
@@ -519,11 +639,13 @@ struct NodeAssetsBench {
     TempProject root;
     Project project;
     AssetTypeHookTable hooks;
+    Array<AssetTypeHookRegistration> registrations;
     AssetDatabaseLock lock;
     UniquePtr<EditorPackageSet> set;
     MaterialCookCatalog catalog;
     ChosenAssets browser;
     ShellAssetBrowsing browsing;
+    material_editor_test::AppliedAssetReaderFake applied;
     UniquePtr<MaterialNodeAssets> assets;
     GraphDocument document;
     GraphDocumentLayout layout;

@@ -8,6 +8,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -407,8 +408,8 @@ private:
         const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
                                     .writeClipboardText = &platform::WriteClipboardText};
         auto panel = SharedPtr<InspectorPanel>::TryMake(
-            context.allocator, context.allocator, *context.levels, context.shaper, platform,
-            editors_, layouts_,
+            context.allocator, context.allocator, *context.levels, *context.levels, context.shaper,
+            platform, editors_, layouts_,
             InspectorAssetContext{.assets = context.assets,
                                   .browsing = context.assetBrowsing,
                                   .kinds = context.kinds,
@@ -435,7 +436,7 @@ private:
     // 구독을 푼다.
     Result<AssetDetailsContent> MakeDetails(const AssetDetailsArgs& args) noexcept {
         if (args.allocator == nullptr || args.document == nullptr || args.commands == nullptr ||
-            args.object.IsNull() || !args.shaper) {
+            (args.object.IsNull() && !args.emptyText) || !args.shaper) {
             Log::Error(LogInspector,
                        "The asset details need an allocator, document, commands, object and text "
                        "shaper ({Document}, {Object})",
@@ -457,7 +458,9 @@ private:
                                            .state = &detailsState_,
                                            .layouts = &layouts_,
                                            .preferences = &preferences_,
-                                           .instanceLayouts = args.instanceLayouts});
+                                           .instanceLayouts = args.instanceLayouts,
+                                           .emptyText = args.emptyText,
+                                           .customFilter = args.customFilter});
             !ready) {
             Log::Error(LogInspector, "The asset details view could not be built ({Error})",
                        ErrorCodeName(ready.Error()));
@@ -487,6 +490,10 @@ private:
             }
 
             if (targets.document == nullptr) {
+                if (asset->object.IsNull()) {
+                    return made->SetTargets({});
+                }
+
                 const ObjectHandle objects[] = {asset->object};
                 return made->SetTargets(
                     {.document = asset->document, .commands = asset->commands, .objects = objects});

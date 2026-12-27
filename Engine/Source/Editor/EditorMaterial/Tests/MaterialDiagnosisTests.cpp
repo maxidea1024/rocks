@@ -1,11 +1,6 @@
-#include "../Private/MaterialDiagnosis.h"
-#include "MaterialNodeAssetsTestBench.h"
-#include "MaterialShaderResultTestBench.h"
+#include "MaterialDiagnosisTestBench.h"
 
 #include <Base/Compiler.h>
-#include <Material/Material.generated.h>
-#include <Material/Material.h>
-#include <MaterialSchema/MaterialGraphTypes.h>
 #include <TestSupport/Test.h>
 
 // 편집 중 진단의 시험이다(Docs/Design/MaterialEditor 11장 MES1–MES3·MES7): 자원 수, 빠진 입력, 함수
@@ -15,205 +10,8 @@
 
 namespace material_diagnosis_tests_file {
 
-using namespace material_node_assets_test;
-using editor::MaterialDiagnosis;
+using namespace material_diagnosis_test;
 using editor::MaterialDiagnosisChange;
-using rocks::material_shader_result_test::ShaderResultBench;
-
-namespace {
-
-constexpr uint64 DiagnosedMaterialId = 4320;
-constexpr Guid DiagnosedOutput{0x4e46, 1};
-constexpr Guid DiagnosedNormalize{0x4e46, 2};
-constexpr Guid DiagnosedConstant{0x4e46, 3};
-constexpr Guid DiagnosedCall{0x4e46, 4};
-constexpr Guid DiagnosedTexture{0x4e46, 5};
-constexpr Guid DiagnosedLoose{0x4e46, 6};
-constexpr Guid DiagnosedCustom{0x4e46, 7};
-constexpr Guid DiagnosedSum{0x4e46, 8};
-constexpr Guid DiagnosedCopy{0x4e46, 9};
-constexpr Guid DiagnosedParameter{0x4e46, 10};
-constexpr StringView BrokenCode = "return UnknownValue;";
-constexpr StringView EmissivePin = "EmissiveColor";
-constexpr StringView OffsetPin = "WorldPositionOffset";
-constexpr uint32 TextureCoordinateComponents = 2;
-
-struct DiagnosisBench {
-    DiagnosisBench() noexcept {
-        ok = Make();
-    }
-
-    ~DiagnosisBench() {
-        diagnosis.Reset();
-    }
-
-    bool Make() noexcept {
-        if (!nodes.ok || !nodes.MakeAsset<Material>("M_Diagnosed", DiagnosedMaterialId)) {
-            return false;
-        }
-
-        material = RepresentativeOf(*nodes.set, DiagnosedMaterialId);
-        const bool filled =
-            WithBorrow<Material>(nodes.set->Registry(), material, [&](Material& value) noexcept {
-                value.graph.domain = nodes.Intern(rocks::material::MaterialDomainName);
-                value.graph.mainGraph = NodeAssetsGraph;
-                value.graph.graphs.Clear();
-                Graph main(nodes.set->Registry().ObjectAllocator());
-                main.id = NodeAssetsGraph;
-                return value.graph.graphs.TryPushBack(Move(main)).IsOk();
-            });
-        auto made = UniquePtr<MaterialDiagnosis>::TryMake(
-            nodes.env.allocator, nodes.env.allocator,
-            MaterialDiagnosis::Sources{.packages = *nodes.set,
-                                       .catalog = nodes.catalog,
-                                       .material = material,
-                                       .shaders = &shaders.table});
-        if (!filled || !made) {
-            return false;
-        }
-
-        diagnosis = Move(made.Value());
-        return Add(DiagnosedOutput, rocks::material::MaterialOutputNodeTypeName);
-    }
-
-    // 머티리얼의 주 그래프를 고치고 패키지에 알린다.
-    template <typename Edit>
-    bool Change(Edit&& edit) noexcept {
-        return WithBorrow<Material>(
-                   nodes.set->Registry(), material,
-                   [&](Material& value) noexcept { return edit(value.graph.graphs[0]); }) &&
-               nodes.set->MarkDirty(FixedId(DiagnosedMaterialId));
-    }
-
-    bool Add(Guid id, StringView type) noexcept {
-        return Add(id, type, nodes.Record(type));
-    }
-
-    bool Add(Guid id, StringView type, const Array<uint8>& properties) noexcept {
-        GraphNode node(nodes.set->Registry().ObjectAllocator());
-        node.id = id;
-        node.type = nodes.Intern(type);
-        node.typeSchemaVersion = 1;
-        return node.properties.bytes.TryAppend(properties.View()) &&
-               Change([&](Graph& graph) noexcept {
-                   return graph.nodes.TryPushBack(Move(node)).IsOk();
-               });
-    }
-
-    bool Wire(Guid from, Name fromPin, Guid to, Name toPin) noexcept {
-        return Change([&](Graph& graph) noexcept {
-            return graph.edges.TryPushBack(NodeAssetsBench::Edge(from, fromPin, to, toPin)).IsOk();
-        });
-    }
-
-    bool Remove(Guid id) noexcept {
-        return Change([&](Graph& graph) noexcept {
-            for (usize index = 0; index < graph.nodes.Size(); ++index) {
-                if (graph.nodes[index].id == id) {
-                    return graph.nodes.TryRemoveAt(index).IsOk();
-                }
-            }
-
-            return false;
-        });
-    }
-
-    // 기본값이 value인 scalar 파라미터의 속성이다. 파라미터 id는 늘 같다.
-    Array<uint8> ParameterRecord(float value) noexcept {
-        constexpr StringView Type = "Material.ScalarParameter";
-        const material::MaterialNodeDefinition* definition =
-            nodes.catalog.Catalog().Find(nodes.Intern(Type));
-        NodePropertyWriter writer(nodes.env.allocator, definition->propertiesSchema());
-        CHECK(writer.WriteText("parameterName", "Strength"));
-        CHECK(writer.WriteGuid("parameterId", DiagnosedParameter));
-        CHECK(writer.WriteFloat("defaultValue", value));
-        auto bytes = writer.Finish();
-        CHECK(bytes);
-        return bytes ? Move(bytes.Value()) : Array<uint8>(nodes.env.allocator);
-    }
-
-    bool SetProperties(Guid id, const Array<uint8>& properties) noexcept {
-        return Change([&](Graph& graph) noexcept {
-            for (GraphNode& node : graph.nodes) {
-                if (node.id == id) {
-                    node.properties.bytes.Clear();
-                    return node.properties.bytes.TryAppend(properties.View()).IsOk();
-                }
-            }
-
-            return false;
-        });
-    }
-
-    // HLSL이 code인 Custom 노드를 Emissive에 잇는다.
-    bool AddCustom(StringView code) noexcept {
-        constexpr StringView Type = "Material.CustomHlsl";
-        const material::MaterialNodeDefinition* definition =
-            nodes.catalog.Catalog().Find(nodes.Intern(Type));
-        NodePropertyWriter writer(nodes.env.allocator, definition->propertiesSchema());
-        auto bytes = writer.WriteText("code", code)
-                         ? writer.Finish()
-                         : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
-        return bytes && Add(DiagnosedCustom, Type, bytes.Value()) &&
-               Wire(DiagnosedCustom, nodes.Intern("Result"), DiagnosedOutput,
-                    nodes.Intern(EmissivePin));
-    }
-
-    // 함수 asset 안에 HLSL이 code인 Custom 노드를 두고 출력 to에 잇는다.
-    bool AddFunctionCustom(uint64 asset, StringView code, Guid to) noexcept {
-        constexpr StringView Type = "Material.CustomHlsl";
-        const material::MaterialNodeDefinition* definition =
-            nodes.catalog.Catalog().Find(nodes.Intern(Type));
-        NodePropertyWriter writer(nodes.env.allocator, definition->propertiesSchema());
-        auto bytes = writer.WriteText("code", code)
-                         ? writer.Finish()
-                         : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
-        return bytes &&
-               WithBorrow<MaterialFunction>(
-                   nodes.set->Registry(), RepresentativeOf(*nodes.set, asset),
-                   [&](MaterialFunction& function) noexcept {
-                       GraphNode node(nodes.set->Registry().ObjectAllocator());
-                       node.id = DiagnosedCustom;
-                       node.type = nodes.Intern(Type);
-                       node.typeSchemaVersion = 1;
-                       return node.properties.bytes.TryAppend(bytes.Value().View()) &&
-                              function.graph.graphs[0].nodes.TryPushBack(Move(node)).IsOk();
-                   }) &&
-               WireFunction(asset, DiagnosedCustom, to);
-    }
-
-    // Constant → 함수 입력 둘, 함수 출력 첫째 → Emissive다.
-    bool AddCall(uint64 function, const NodeAssetsBench::PinPair& inputs, Guid output) noexcept {
-        const Name result = nodes.Intern("Result");
-        return Add(DiagnosedConstant, "Material.Constant") &&
-               Add(DiagnosedCall, "Material.FunctionCall", nodes.CallRecord(function)) &&
-               Wire(DiagnosedConstant, result, DiagnosedCall, nodes.Pin(inputs.first.id)) &&
-               Wire(DiagnosedConstant, result, DiagnosedCall, nodes.Pin(inputs.second.id)) &&
-               Wire(DiagnosedCall, nodes.Pin(output), DiagnosedOutput, nodes.Intern(EmissivePin));
-    }
-
-    // 함수 asset의 입력 from을 출력 to에 잇는다.
-    bool WireFunction(uint64 asset, Guid from, Guid to) noexcept {
-        return WithBorrow<MaterialFunction>(
-                   nodes.set->Registry(), RepresentativeOf(*nodes.set, asset),
-                   [&](MaterialFunction& function) noexcept {
-                       return function.graph.graphs[0]
-                           .edges
-                           .TryPushBack(NodeAssetsBench::Edge(from, nodes.Intern("Result"), to,
-                                                              nodes.Intern("A")))
-                           .IsOk();
-                   }) &&
-               nodes.set->MarkDirty(FixedId(asset));
-    }
-
-    NodeAssetsBench nodes;
-    ShaderResultBench shaders;
-    ObjectHandle material;
-    UniquePtr<MaterialDiagnosis> diagnosis;
-    bool ok = false;
-};
-
-} // namespace
 
 // 오류 없는 그래프는 번역 결과에서 센 수를 준다. 같은 그래프는 다시 번역하지 않는다.
 TEST(MaterialDiagnosis_CleanGraphStatistics) {
@@ -249,6 +47,27 @@ TEST(MaterialDiagnosis_CleanGraphStatistics) {
     REQUIRE(changed);
     CHECK(!changed.Value().IsAny());
     CHECK(bench.diagnosis->TranslationCount() == 1);
+}
+
+// 코드가 바뀌거나 오류의 줄이 생기고 사라지면 CodeRevision이 오른다. 같은 결과에는 그대로다.
+TEST(MaterialDiagnosis_CodeRevision) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok && bench.AddCustom(BrokenCode) && bench.diagnosis->Update());
+    const uint64 translated = bench.diagnosis->CodeRevision();
+    CHECK(translated != 0);
+    REQUIRE(bench.diagnosis->Update());
+    CHECK(bench.diagnosis->CodeRevision() == translated);
+
+    REQUIRE(bench.shaders.Compile(bench.diagnosis->ShaderSource(), BrokenCode) &&
+            bench.diagnosis->Update());
+    const uint64 marked = bench.diagnosis->CodeRevision();
+    CHECK(marked > translated);
+    CHECK(bench.diagnosis->SourceLine(0) ==
+          material_shader_result_test::LineOf(bench.diagnosis->ShaderSource(), BrokenCode));
+
+    REQUIRE(bench.shaders.Compile(bench.diagnosis->ShaderSource(), {}) &&
+            bench.diagnosis->Update());
+    CHECK(bench.diagnosis->CodeRevision() > marked);
 }
 
 // 빠진 입력은 그 노드의 오류다. 이으면 사라지고 자원 수가 돌아온다.
@@ -405,6 +224,26 @@ TEST(MaterialDiagnosis_FunctionErrorsFollowTheFunction) {
     CHECK(!bench.diagnosis->HasDependencyChanges());
 }
 
+// 함수의 이름이 바뀌면 번역하지 않고 제목만 다시 읽는다.
+TEST(MaterialDiagnosis_FollowsAssetNames) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.AddCall(FirstFunctionId, {{FirstA, "A"}, {FirstB, "B"}}, FirstResult));
+    REQUIRE(bench.diagnosis->Update());
+    REQUIRE(bench.diagnosis->ErrorCount() != 0);
+    CHECK(bench.diagnosis->NodeTitle(0) == "MF_First");
+    CHECK(!bench.diagnosis->HasNameChanges());
+
+    REQUIRE(bench.nodes.ExposeFunction(FirstFunctionId, "Blend Layers"));
+    CHECK(bench.diagnosis->HasNameChanges());
+    auto changed = bench.diagnosis->UpdateShaderErrors();
+    REQUIRE(changed);
+    CHECK(changed.Value().diagnostics);
+    CHECK(bench.diagnosis->NodeTitle(0) == "Blend Layers");
+    CHECK(!bench.diagnosis->HasNameChanges());
+    CHECK(bench.diagnosis->TranslationCount() == 1);
+}
+
 // 함수 안 Custom 노드의 셰이더 오류는 함수를 부른 노드에 호출 경로와 함께 나온다.
 TEST(MaterialDiagnosis_ShaderErrorsInFunctions) {
     DiagnosisBench bench;
@@ -420,6 +259,8 @@ TEST(MaterialDiagnosis_ShaderErrorsInFunctions) {
     CHECK(error.node == DiagnosedCall && error.graph == NodeAssetsGraph);
     CHECK(error.message.View().StartsWith("(Function "));
     CHECK(error.message.View().EndsWith(") (Node CustomHlsl) line 1: broken"));
+    CHECK((bench.diagnosis->InnerSite(0) ==
+           material::MaterialInnerSite{FixedId(FirstFunctionId).value, DiagnosedCustom}));
     CHECK(!bench.diagnosis->NodeTitle(0).IsEmpty());
 }
 
@@ -445,9 +286,13 @@ TEST(MaterialDiagnosis_SeveralErrorsOnOneNode) {
                        bench.nodes.Intern(OffsetPin)));
     REQUIRE(bench.diagnosis->Update());
     REQUIRE(bench.diagnosis->ErrorCount() == 2);
-    for (const GraphDiagnostic& diagnostic : bench.diagnosis->Diagnostics().items) {
-        CHECK(diagnostic.node == DiagnosedCall);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(bench.diagnosis->Diagnostics().items[index].node == DiagnosedCall);
+        // 잇지 않은 출력은 함수의 것이다.
+        CHECK(bench.diagnosis->InnerSite(index).asset == FixedId(SecondFunctionId).value);
     }
+
+    CHECK(!(bench.diagnosis->InnerSite(0) == bench.diagnosis->InnerSite(1)));
 }
 
 // 함수 인스턴스를 부르면 부모 함수의 변경도 본다.
@@ -457,6 +302,8 @@ TEST(MaterialDiagnosis_FunctionInstanceFollowsItsParent) {
     REQUIRE(bench.AddCall(FunctionInstanceId, {{SecondA, "A"}, {SecondC, "C"}}, SecondExtra));
     REQUIRE(bench.diagnosis->Update());
     REQUIRE(bench.diagnosis->ErrorCount() != 0);
+    // 그래프는 부모 함수의 것이다.
+    CHECK(bench.diagnosis->InnerSite(0).asset == FixedId(SecondFunctionId).value);
     CHECK(!bench.diagnosis->HasDependencyChanges());
 
     REQUIRE(bench.WireFunction(SecondFunctionId, SecondA, SecondExtra));
@@ -512,6 +359,8 @@ TEST(MaterialDiagnosis_ShaderErrorsMarkTheNode) {
     CHECK(error.node == DiagnosedCustom && error.graph == NodeAssetsGraph);
     CHECK(error.message.View() == "line 1: broken");
     CHECK(!bench.diagnosis->NodeTitle(0).IsEmpty());
+    CHECK(bench.diagnosis->SourceLine(0) ==
+          material_shader_result_test::LineOf(bench.diagnosis->ShaderSource(), BrokenCode));
     CHECK(bench.diagnosis->TranslationCount() == 1);
 
     // 원문이 바뀌면 아직 결과가 없다. 다시 컴파일해 돌아온 같은 오류는 새 오류가 아니다.
@@ -540,6 +389,37 @@ TEST(MaterialDiagnosis_ShaderErrorsMarkTheNode) {
     REQUIRE(changed);
     CHECK(changed.Value().newErrors && bench.diagnosis->ErrorCount() == 1);
     CHECK(changed.Value().shaderCount && bench.diagnosis->ShaderCount() == 0);
+}
+
+// 다른 노드를 더해 줄만 밀린 같은 오류는 새 오류가 아니다. 줄은 새 자리다.
+TEST(MaterialDiagnosis_MovedShaderErrorsAreNotNew) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.AddCustom(BrokenCode) && bench.diagnosis->Update());
+    REQUIRE(bench.shaders.Compile(bench.diagnosis->ShaderSource(), BrokenCode));
+    auto changed = bench.diagnosis->UpdateShaderErrors();
+    REQUIRE(changed && changed.Value().newErrors);
+    const uint32 before = bench.diagnosis->SourceLine(0);
+
+    // 먼저 계산하는 Custom 노드의 함수가 앞에 놓인다.
+    const Name result = bench.nodes.Intern("Result");
+    REQUIRE(bench.Add(DiagnosedLoose, "Material.CustomHlsl", bench.CustomRecord("return 0.5;")) &&
+            bench.Add(DiagnosedSum, "Material.Add") &&
+            bench.Change([](nodegraph::Graph& graph) noexcept {
+                graph.edges.Clear();
+                return true;
+            }) &&
+            bench.Wire(DiagnosedLoose, result, DiagnosedSum, bench.nodes.Intern("A")) &&
+            bench.Wire(DiagnosedCustom, result, DiagnosedSum, bench.nodes.Intern("B")) &&
+            bench.Wire(DiagnosedSum, result, DiagnosedOutput, bench.nodes.Intern(EmissivePin)));
+    REQUIRE(bench.diagnosis->Update());
+    REQUIRE(bench.shaders.Compile(bench.diagnosis->ShaderSource(), BrokenCode));
+    changed = bench.diagnosis->UpdateShaderErrors();
+    REQUIRE(changed && bench.diagnosis->ErrorCount() == 1);
+    CHECK(changed.Value().diagnostics && !changed.Value().newErrors);
+    CHECK(bench.diagnosis->SourceLine(0) != before);
+    CHECK(bench.diagnosis->SourceLine(0) ==
+          material_shader_result_test::LineOf(bench.diagnosis->ShaderSource(), BrokenCode));
 }
 
 } // namespace material_diagnosis_tests_file

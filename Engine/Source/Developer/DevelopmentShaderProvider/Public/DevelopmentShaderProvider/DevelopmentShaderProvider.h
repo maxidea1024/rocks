@@ -8,6 +8,7 @@
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
+#include <ShaderCompiler/DevelopmentShaderStatistics.h>
 
 // Development 셰이더 공급자다(Docs/Design/RenderBase 9.12절 4항, ShaderSystem 12.3.1절 SSD16 —
 // UE의 셰이더 컴파일 관리자처럼 셰이더 컴파일을 허용하는 개발 실행에만 있다). 형식마다 한 번
@@ -83,6 +84,9 @@ struct DevelopmentShaderProviderOptions {
     // 머티리얼 묶음 표다(null이면 프로세스 표 DevelopmentMaterialBundles() — 시험은 자기 표를
     // 넘긴다). 공급자보다 오래 산다.
     DevelopmentMaterialBundleTable* materialBundles = nullptr;
+    // 셰이더 명령 수를 묻는 표다(null이면 프로세스 표 DevelopmentShaderStatistics()). 공급자보다
+    // 오래 산다.
+    DevelopmentShaderStatisticsTable* shaderStatistics = nullptr;
 };
 
 class ROCKS_DEVELOPMENTSHADERPROVIDER_API DevelopmentShaderProvider final

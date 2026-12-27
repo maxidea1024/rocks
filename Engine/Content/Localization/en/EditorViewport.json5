@@ -191,6 +191,12 @@
     "EditorViewport.Commands.UnlitModeToolTip": {
       "source": "Renders the scene with no lights"
     },
+    "EditorViewport.Commands.UseDefaultShowFlags": {
+      "source": "Use Defaults"
+    },
+    "EditorViewport.Commands.UseDefaultShowFlagsToolTip": {
+      "source": "Resets all show flags to default"
+    },
     "EditorViewport.Commands.WireframeMode": {
       "source": "Wireframe View Mode"
     },
@@ -272,6 +278,36 @@
     "EditorViewport.PreviewSettings.Unnamed": {
       "source": "Profile {Number}"
     },
+    "EditorViewport.ShowFlag.ColorGrading": {
+      "source": "Color Grading"
+    },
+    "EditorViewport.ShowFlag.DepthOfField": {
+      "source": "Depth Of Field"
+    },
+    "EditorViewport.ShowFlag.EyeAdaptation": {
+      "source": "Eye Adaptation"
+    },
+    "EditorViewport.ShowFlag.Grain": {
+      "source": "Grain"
+    },
+    "EditorViewport.ShowFlag.LensDistortion": {
+      "source": "Lens Distortion"
+    },
+    "EditorViewport.ShowFlag.LensFlares": {
+      "source": "Lens Flares"
+    },
+    "EditorViewport.ShowFlag.MotionBlur": {
+      "source": "Motion Blur"
+    },
+    "EditorViewport.ShowFlag.SceneColorFringe": {
+      "source": "Scene Color Fringe"
+    },
+    "EditorViewport.ShowFlag.Vignette": {
+      "source": "Vignette"
+    },
+    "EditorViewport.Toolbar.AllShowFlagsHeading": {
+      "source": "All Show Flags"
+    },
     "EditorViewport.Toolbar.CameraSpeed": {
       "source": "Camera Speed"
     },
@@ -307,6 +343,12 @@
     },
     "EditorViewport.Toolbar.PerspectiveHeading": {
       "source": "Perspective"
+    },
+    "EditorViewport.Toolbar.PostProcessingShowFlags": {
+      "source": "Post Processing"
+    },
+    "EditorViewport.Toolbar.PostProcessingShowFlagsToolTip": {
+      "source": "Post process show flags"
     },
     "EditorViewport.Toolbar.Settings": {
       "source": "Settings"

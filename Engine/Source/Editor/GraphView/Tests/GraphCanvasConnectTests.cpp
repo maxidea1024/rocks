@@ -3,6 +3,7 @@
 #include "GraphForwardingModel.h"
 #include "GraphViewTestIconProbe.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphWireCurve.h>
@@ -99,8 +100,36 @@ enum class OrphanLink : uint8 {
 };
 
 struct ConnectBench {
-    explicit ConnectBench(bool withLate = false, OrphanLink orphan = OrphanLink::None) noexcept {
-        ok = Setup(withLate, orphan);
+    explicit ConnectBench(bool withLate = false, OrphanLink orphan = OrphanLink::None,
+                          bool bothEnds = false) noexcept {
+        ok = (!bothEnds || UseBothEnds()) && Setup(withLate, orphan);
+    }
+
+    // Add를 양 끝이 있어야 하는 종류로 바꾼다(NodeGraph 10.2절). 핀은 같고, 들어오는 간선은
+    // ParamA.Value → Add.A 하나만 남긴다.
+    bool UseBothEnds() noexcept {
+        TestEnv& env = bench.env;
+        const PinDescriptor pins[] = {InputPin(env.pinA, TestFloatType, "A"),
+                                      InputPin(env.pinB, TestFloatType, "B"),
+                                      OutputPin(env.pinResult, TestFloatType, "Result")};
+        NodeTypeDescriptor link;
+        link.type = env.Intern("Test.ConnectLink");
+        link.staticPins = pins;
+        link.capabilities = DefaultNodeCapabilities | NodeCapabilities::RequiresBothEnds;
+        if (!env.Register(link)) {
+            return false;
+        }
+
+        bench.sample.Node(SampleAdd).type = link.type;
+        Array<GraphEdge>& edges = bench.sample.Main().edges;
+        for (usize at = edges.Size(); at > 0; --at) {
+            if (edges[at - 1].toNode == SampleAdd && edges[at - 1].toPin == env.pinB &&
+                !edges.TryRemoveAt(at - 1)) {
+                return false;
+            }
+        }
+
+        return bench.sample.ok;
     }
 
     bool LinkOrphan(OrphanLink orphan) noexcept {
@@ -884,6 +913,76 @@ TEST(GraphView_CanvasConnectMove) {
     CHECK(connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
     CHECK(connect.EdgeCount() == edges);
     CHECK(!connect.bench.model->CanUndo());
+}
+
+// 양 끝이 있어야 하는 노드(상태 기계의 전이)의 간선: 옮기기가 끝을 채우지 못하면 되돌리고, 채우면
+// 남는다. 끊기는 그 노드까지 한 편집으로 지운다(NodeGraph 10.2절).
+TEST(GraphView_CanvasConnectBothEnds) {
+    ConnectBench connect(false, OrphanLink::None, true);
+    REQUIRE(connect.ok);
+    connect.BindDrop();
+    GraphCanvas& canvas = connect.Canvas();
+    const TestEnv& env = connect.bench.env;
+    const usize edges = connect.EdgeCount();
+    const Vec2 addA = connect.Pin(SampleAdd, PinDirection::Input, env.pinA);
+    const Vec2 defaultsA = connect.Pin(SampleDefaults, PinDirection::Input, env.pinA);
+    const Vec2 paramB = connect.Pin(SampleParamB, PinDirection::Output, env.pinValue);
+    const auto unchanged = [&]() noexcept {
+        return connect.EdgeCount() == edges && connect.HasNode(SampleAdd) &&
+               connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA) &&
+               connect.bench.model->InteractionOwner() == nullptr &&
+               !connect.bench.model->CanUndo();
+    };
+
+    // 빈 곳, 이을 수 없는 핀, 다른 노드의 핀에 놓으면 끝이 비므로 되돌린다.
+    REQUIRE(connect.Key(input::Key::LeftControl, true));
+    for (const Vec2 target : {EmptyPoint, paramB, defaultsA}) {
+        REQUIRE(connect.Down(addA));
+        CHECK(canvas.ConnectMoveOpen());
+        REQUIRE(connect.Move(target));
+        REQUIRE(connect.Up(target));
+        CHECK(!canvas.ConnectDragOpen());
+        CHECK(unchanged());
+    }
+
+    CHECK(connect.drops == 0);
+
+    // 반대쪽 끝을 옮기면 노드의 끝이 다시 찬다. 편집 하나다.
+    const Vec2 nearOutput =
+        connect.WirePoint(SampleParamA, env.pinValue, SampleAdd, env.pinA, 0.2f);
+    REQUIRE(connect.Down(nearOutput));
+    REQUIRE(connect.Move(paramB));
+    REQUIRE(connect.Up(paramB));
+    REQUIRE(connect.Key(input::Key::LeftControl, false));
+    CHECK(connect.HasEdge(SampleParamB, env.pinValue, SampleAdd, env.pinA));
+    CHECK(!connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
+    REQUIRE(connect.bench.model->Undo().IsSuccess());
+    REQUIRE(connect.bench.Paint());
+    CHECK(unchanged());
+
+    // Alt 끊기와 메뉴의 끊기 셋은 노드도 지우고 되돌리기 한 번이다.
+    const GraphPinRef pin{SampleAdd, env.pinA, PinDirection::Input};
+    const GraphEdge edge = MakeEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA);
+    const Guid source = SampleParamA;
+    for (uint32 way = 0; way < 4; ++way) {
+        if (way == 0) {
+            REQUIRE(connect.Key(input::Key::LeftAlt, true));
+            REQUIRE(connect.Down(addA));
+            REQUIRE(connect.Up(addA));
+            REQUIRE(connect.Key(input::Key::LeftAlt, false));
+        } else if (way == 1) {
+            CHECK(canvas.BreakPinLinks(pin));
+        } else if (way == 2) {
+            CHECK(canvas.BreakPinLink(pin, edge));
+        } else {
+            CHECK(canvas.BreakNodeLinks(Span<const Guid>(&source, 1)));
+        }
+
+        CHECK(!connect.HasNode(SampleAdd));
+        REQUIRE(connect.bench.model->Undo().IsSuccess());
+        REQUIRE(connect.bench.Paint());
+        CHECK(unchanged());
+    }
 }
 
 // Ctrl 연결선 누름은 커서에 가까운 끝을 떼고 다른 끝 핀에서 끈다(GD-V39·GD-V40).

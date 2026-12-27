@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
@@ -20,10 +21,13 @@ namespace rocks {
 struct TargetProfile;
 
 // <엔진 폴더>/Config/ShaderFormats/<id>.json5 전부를 id 순으로 읽어 형식 사실을 out에 쓴다(out을
-// 비우고 채운다). 오류: 엔진 폴더·형식 폴더를 찾지 못함 NotFound, 정의를 읽지 못함 InvalidArgument
+// 비우고 채운다). compilable을 주면 이 컴퓨터에서 컴파일할 수 있는 형식의 id도 같은 차례로 쓴다
+// (자리만 둔 형식과 다른 호스트의 형식은 빠진다. 도구를 설치했는지는 보지 않는다 — 비우고 채운다).
+// 오류: 엔진 폴더·형식 폴더를 찾지 못함 NotFound, 정의를 읽지 못함 InvalidArgument
 // (영어 Log에 파일·이유), 할당 실패.
 ROCKS_MATERIALCOOK_API Result<void>
-LoadMaterialCookFormats(Allocator& allocator, Array<shader::ShaderFormatFacts>& out) noexcept;
+LoadMaterialCookFormats(Allocator& allocator, Array<shader::ShaderFormatFacts>& out,
+                        Array<String>* compilable = nullptr) noexcept;
 
 // formats에서 id인 형식의 사실이다(없으면 null). formats보다 오래 쓰지 않는다.
 ROCKS_MATERIALCOOK_API const shader::ShaderFormatFacts*

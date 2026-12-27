@@ -343,20 +343,31 @@ private:
         uint64 askedChain = 0;
     };
 
+    // 배치 파일 하나다. LayoutFile은 이름을 복사하지 않으므로 fileName이 먼저 선언돼 나중에
+    // 부서진다.
+    struct EditorLayout {
+        explicit EditorLayout(Allocator& allocator) noexcept
+            : variant(allocator), fileName(allocator) {
+        }
+
+        // AssetEditorContent::layoutVariant다.
+        String variant;
+        // `AssetEditor-<name>`이나 `AssetEditor-<name>-<variant>`다.
+        String fileName;
+        UniquePtr<LayoutFile> file;
+    };
+
     // 편집기 하나의 메뉴 등록과 배치 파일이다(그 편집기 소유자 — 놓으면 막대·하위 메뉴가 빠진다).
     struct EditorMenus {
-        explicit EditorMenus(Allocator& allocator) noexcept
-            : name(allocator), layoutName(allocator) {
+        explicit EditorMenus(Allocator& allocator) noexcept : name(allocator), layouts(allocator) {
         }
 
         String name;
         // 등록 편집기 타입이다(기본 공장이면 빈 값 — host가 떨어질 때만 놓는다).
         TypeId type{};
         MenuOwnerToken owner;
-        // 배치 파일 이름(`AssetEditor-<name>`)과 파일이다(배치 파일이 켜진 뒤 docks 창을 처음 열 때
-        // 만든다 — LayoutFile은 이름을 복사하지 않으므로 layoutName이 먼저 선언돼 나중에 부서진다).
-        String layoutName;
-        UniquePtr<LayoutFile> layout;
+        // 배치 파일이 켜진 뒤 docks 창을 처음 열 때 만든다.
+        Array<UniquePtr<EditorLayout>> layouts;
     };
 
     void OnDocumentClosing(AssetDocument& document) noexcept override;

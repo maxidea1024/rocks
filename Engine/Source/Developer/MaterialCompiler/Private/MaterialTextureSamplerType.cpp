@@ -2,6 +2,35 @@
 
 namespace rocks::material {
 
+namespace {
+
+// UE EMaterialSamplerType 표시 이름이다(EngineTypes.h:946–970).
+constexpr StringView SamplerTypeNames[] = {"Color",
+                                           "Grayscale",
+                                           "Alpha",
+                                           "Normal",
+                                           "Masks",
+                                           "Distance Field Font",
+                                           "Linear Color",
+                                           "Linear Grayscale",
+                                           "Data",
+                                           "External",
+                                           "Virtual Color",
+                                           "Virtual Grayscale",
+                                           "Virtual Alpha",
+                                           "Virtual Normal",
+                                           "Virtual Mask",
+                                           "Virtual Linear Color",
+                                           "Virtual Linear Grayscale"};
+
+} // namespace
+
+StringView SamplerTypeDisplayName(SamplerType type) noexcept {
+    const usize index = static_cast<usize>(type);
+    return index < sizeof(SamplerTypeNames) / sizeof(SamplerTypeNames[0]) ? SamplerTypeNames[index]
+                                                                          : StringView();
+}
+
 SamplerType MaterialTextureSamplerType(const MaterialTextureFacts& facts,
                                        bool forceNoVirtual) noexcept {
     if (facts.kind == IrTextureKind::External) {

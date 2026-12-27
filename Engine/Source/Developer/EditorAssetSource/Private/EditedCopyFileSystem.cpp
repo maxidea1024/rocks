@@ -1,7 +1,6 @@
 #include "EditedCopyFileSystem.h"
 
 #include <AssetDatabase/AssetIndex.h>
-#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 
@@ -27,6 +26,16 @@ Result<void> MakePreviewCopyPath(AssetId asset, String& out) noexcept {
     return out.TryAssign(text.View());
 }
 
+Result<void> MakePreviewCopyFileName(StringView previewPath, String& out) noexcept {
+    const StringView name = previewPath.SliceBytes(
+        PreviewCopyFolder.ByteCount(), previewPath.ByteCount() - PreviewCopyFolder.ByteCount());
+    if (auto assigned = out.TryAssign(name); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(PreviewCopyExtension);
+}
+
 Result<void> EditedCopyFileSystem::MakeTable(Allocator& allocator, Span<const EditedCopy> copies,
                                              const AssetIndex& index, Table& out) noexcept {
     out.Clear();
@@ -39,14 +48,9 @@ Result<void> EditedCopyFileSystem::MakeTable(Allocator& allocator, Span<const Ed
         row.asset = copy.asset;
         Result<void> built = row.to.TryAssign(copy.path.View());
         if (!copy.original.IsNull()) {
-            const StringView path = copy.previewPath.View();
-            const StringView name = path.SliceBytes(
-                PreviewCopyFolder.ByteCount(), path.ByteCount() - PreviewCopyFolder.ByteCount());
             row.mount = AssetMount::Game;
-            for (const StringView piece : {name, PreviewCopyExtension}) {
-                if (built) {
-                    built = row.fileName.TryAppend(piece);
-                }
+            if (built) {
+                built = MakePreviewCopyFileName(copy.previewPath.View(), row.fileName);
             }
         } else {
             auto found = index.FindById(copy.asset);

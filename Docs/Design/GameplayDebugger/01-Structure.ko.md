@@ -31,7 +31,7 @@ DebugTextSubsystem → 화면 글자   LineBatchSubsystem → 선과 면
 - **본체**(`GameplayDebuggerSubsystem`)는 World Subsystem이다. 대상, 켠 항목, 키를 맡고 항목을 부른다.
 - **그리기**는 이미 있는 공급자 길을 쓴다. 화면은 [디버그 글자](../EngineRuntime/45-DebugText.ko.md) 45.4절, 선은 [내비게이션](../Navigation/09-DebugDrawing.ko.md) 9.3절이다. 그래서 `ui::ShowDebugTexts`를 부르는 호스트는 고칠 것이 없다.
 
-모듈 `GameplayDebugger`(Runtime)는 `World`와 `Gameplay`에 기댄다. UI는 모른다. 전용 서버도 이 모듈을 쓴다. 항목은 그 시스템의 모듈이 가진다. `Ai`, `Abilities`가 `GameplayDebugger`에 기대고 거꾸로는 아니다.
+모듈 `GameplayDebugger`(Runtime)는 `World`와 `Gameplay`에 기댄다. UI는 모른다. 전용 서버도 이 모듈을 쓴다. 항목은 그 시스템의 모듈이 가진다. 그 시스템이 `Gameplay`를 몰라야 하면 항목만 따로 모듈에 둔다(`AnimationDebug` — [4.1절](04-SystemCategories.ko.md)). `Ai`, `Abilities`가 `GameplayDebugger`에 기대고 거꾸로는 아니다.
 
 ## 1.3 항목
 

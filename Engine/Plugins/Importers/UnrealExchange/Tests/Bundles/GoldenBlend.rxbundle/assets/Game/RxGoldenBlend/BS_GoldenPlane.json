@@ -1,0 +1,201 @@
+{
+  "objectPath": "/Game/RxGoldenBlend/BS_GoldenPlane.BS_GoldenPlane",
+  "class": "BlendSpace",
+  "ueClass": "/Script/Engine.BlendSpace",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxGoldenBlend/A_GoldenJog.A_GoldenJog",
+      "class": "AnimSequence",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenBlend/A_GoldenRun.A_GoldenRun",
+      "class": "AnimSequence",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenBlend/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim",
+      "class": "AnimSequence",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenBlend/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton",
+      "class": "Skeleton",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "InterpolationParam": [
+      {
+        "InterpolationTime": 0.150000006,
+        "DampingRatio": 1,
+        "MaxSpeed": 0,
+        "InterpolationType": "BSIT_ExponentialDecay"
+      },
+      {
+        "InterpolationTime": 0.25999999,
+        "DampingRatio": 1,
+        "MaxSpeed": 0,
+        "InterpolationType": "BSIT_Average"
+      },
+      {
+        "InterpolationTime": 0,
+        "DampingRatio": 1,
+        "MaxSpeed": 0,
+        "InterpolationType": "BSIT_SpringDamper"
+      }
+    ],
+    "TargetWeightInterpolationSpeedPerSec": 0,
+    "bTargetWeightInterpolationEaseInOut": true,
+    "bAllowMeshSpaceBlending": false,
+    "bLoop": true,
+    "bAllowMarkerBasedSync": true,
+    "bShouldMatchSyncPhases": false,
+    "bUseLegacySamplePointAnimationLengthCalculations": false,
+    "PreviewBasePose": null,
+    "NotifyTriggerMode": "HighestWeightedAnimation",
+    "bInterpolateUsingGrid": false,
+    "PreferredTriangulationDirection": "Tangential",
+    "MirrorDataTable": null,
+    "PerBoneBlendMode": "ManualPerBoneOverride",
+    "ManualPerBoneOverrides": [],
+    "PerBoneBlendProfile": {
+      "BlendProfile": null,
+      "TargetWeightInterpolationSpeedPerSec": 0
+    },
+    "BlendParameters": [
+      {
+        "DisplayName": "Direction",
+        "Min": -180,
+        "Max": 180,
+        "GridNum": 8,
+        "bSnapToGrid": false,
+        "bWrapInput": true
+      },
+      {
+        "DisplayName": "Speed",
+        "Min": 0,
+        "Max": 300,
+        "GridNum": 4,
+        "bSnapToGrid": false,
+        "bWrapInput": false
+      },
+      {
+        "DisplayName": "None",
+        "Min": 0,
+        "Max": 100,
+        "GridNum": 4,
+        "bSnapToGrid": false,
+        "bWrapInput": false
+      }
+    ],
+    "AxisToScaleAnimation": "BSA_Y",
+    "Skeleton": {
+      "objectPath": "/Game/RxGoldenBlend/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton"
+    },
+    "MetaData": [],
+    "ParentAsset": null,
+    "AssetMappingTable": null,
+    "AssetUserData": [],
+    "ThumbnailInfo": null,
+    "PreviewPoseAsset": null,
+    "PreviewSkeletalMesh": null
+  },
+  "data": {
+    "axisCount": 2,
+    "samples": [
+      {
+        "clip": {
+          "objectPath": "/Game/RxGoldenBlend/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim"
+        },
+        "position": [
+          -180,
+          0
+        ],
+        "rateScale": 1,
+        "singleFrameTime": null,
+        "mirror": false,
+        "valid": true
+      },
+      {
+        "clip": {
+          "objectPath": "/Game/RxGoldenBlend/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim"
+        },
+        "position": [
+          0,
+          0
+        ],
+        "rateScale": 1,
+        "singleFrameTime": null,
+        "mirror": false,
+        "valid": true
+      },
+      {
+        "clip": {
+          "objectPath": "/Game/RxGoldenBlend/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim"
+        },
+        "position": [
+          180,
+          0
+        ],
+        "rateScale": 1,
+        "singleFrameTime": null,
+        "mirror": false,
+        "valid": true
+      },
+      {
+        "clip": {
+          "objectPath": "/Game/RxGoldenBlend/A_GoldenJog.A_GoldenJog"
+        },
+        "position": [
+          -180,
+          300
+        ],
+        "rateScale": 1,
+        "singleFrameTime": null,
+        "mirror": false,
+        "valid": true
+      },
+      {
+        "clip": {
+          "objectPath": "/Game/RxGoldenBlend/A_GoldenRun.A_GoldenRun"
+        },
+        "position": [
+          0,
+          300
+        ],
+        "rateScale": 1,
+        "singleFrameTime": null,
+        "mirror": false,
+        "valid": true
+      },
+      {
+        "clip": {
+          "objectPath": "/Game/RxGoldenBlend/A_GoldenJog.A_GoldenJog"
+        },
+        "position": [
+          180,
+          300
+        ],
+        "rateScale": 1,
+        "singleFrameTime": null,
+        "mirror": false,
+        "valid": true
+      },
+      {
+        "clip": {
+          "objectPath": "/Game/RxGoldenBlend/A_GoldenJog.A_GoldenJog"
+        },
+        "position": [
+          45,
+          120
+        ],
+        "rateScale": 0.75,
+        "singleFrameTime": null,
+        "mirror": false,
+        "valid": true
+      }
+    ]
+  }
+}
