@@ -264,7 +264,8 @@ public abstract class TestsModule : ModuleRules
         // The mesh details tests (Docs/Design/MeshEditor section 8.10) open mesh packages with the editor asset session test scene of EditorBackend.
         ["EditorMesh"] = ["Animation", "AssetTestFixtures"],
         // The blend edit tests (Docs/Design/AnimationBlend section 10.10) open blend packages with the same session test scene.
-        ["EditorAnimation"] = ["AssetTestFixtures"],
+        // The blend grid tests record icons with the GraphView test icon probe (GraphViewTestIconProbe.h).
+        ["EditorAnimation"] = ["AssetTestFixtures", "GraphView"],
         // The static mesh draft tests (Docs/Design/DynamicMesh section 4.8) read a component of a physics world, save the asset with the
         // editor asset session test scene of EditorBackend and build it.
         ["DynamicMeshFramework"] = ["MeshTools"],
