@@ -31,23 +31,29 @@ constexpr double LeastSimilarity = 0.2;
 // step의 이름과 객체의 이름이 넉넉히 들어가는 크기다.
 constexpr usize EditedNameBytes = 64;
 
+// 객체를 빌리는 까닭이다. 고치려고 빌리면 변경 표지가 오르고, 저장하느라 읽는 중이면 Busy다.
+enum class BorrowFor : uint8 {
+    Reading,
+    Writing
+};
+
 // 에셋 하나를 고치는 동안의 상태다.
 class PoseRetargetEditor {
 public:
     PoseRetargetEditor(ObjectRegistry& assets, const ObjectAccessContext& access,
-                       ObjectHandle handle, PoseRetarget& retarget) noexcept
+                       ObjectHandle handle, PoseRetarget& retarget, BorrowFor purpose) noexcept
         : assets_(assets), access_(access), allocator_(assets.ObjectAllocator()), handle_(handle),
-          retarget_(retarget) {
+          retarget_(retarget), purpose_(purpose) {
     }
 
     // retarget을 빌려 edit(편집기)를 부른다.
     template <class Edit>
     static Result<void> Open(ObjectRegistry& assets, const ObjectAccessContext& access,
-                             ObjectHandle retarget, Edit&& edit) noexcept {
+                             ObjectHandle retarget, BorrowFor purpose, Edit&& edit) noexcept {
         bool isOpen = false;
         return EditObject<PoseRetarget>(
-            assets, access, retarget, isOpen, [&](PoseRetarget& data) noexcept {
-                PoseRetargetEditor editor(assets, access, retarget, data);
+            assets, access, retarget, purpose, isOpen, [&](PoseRetarget& data) noexcept {
+                PoseRetargetEditor editor(assets, access, retarget, data, purpose);
                 return edit(editor);
             });
     }
@@ -94,21 +100,21 @@ public:
                 }
 
                 isFound = true;
-                return FillDefinition(goalRig, definition);
+                return FillDefinition(goalRig, definition, true);
             });
         return filled && !isFound ? Result<void>::Failure(ErrorCode::NotFound) : Move(filled);
     }
 
     Result<void> FillSteps() noexcept {
         return VisitSteps([&](ObjectHandle, ObjectHandle goalRig, auto& definition) noexcept {
-            return FillDefinition(goalRig, definition);
+            return FillDefinition(goalRig, definition, false);
         });
     }
 
     Result<void> RenameChain(const RetargetChainEdit::Rename& rename) noexcept {
         RetargetChainEdit edit(rename);
+        edit.RenameRows(retarget_.chainMap, &RetargetChainMap::targetChain);
         for (RetargetChainMap& row : retarget_.chainMap) {
-            edit.Chain(row.targetChain, RetargetSide::Target);
             edit.Chain(row.sourceChain, RetargetSide::Source);
         }
 
@@ -117,7 +123,8 @@ public:
         });
     }
 
-    Result<Name> UniqueStepName(StringView base) noexcept {
+    // ignored의 이름은 세지 않는다.
+    Result<Name> UniqueStepName(StringView base, ObjectHandle ignored) noexcept {
         NamePool* const pool = assets_.Names();
         if (pool == nullptr) {
             return Result<Name>::Failure(ErrorCode::NotReady);
@@ -133,8 +140,8 @@ public:
         }
 
         Array<Name> used(allocator_);
-        auto read = VisitSteps([&](ObjectHandle, ObjectHandle, auto& definition) noexcept {
-            return used.TryPushBack(definition.name);
+        auto read = VisitSteps([&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
+            return step == ignored ? Result<void>::Success() : used.TryPushBack(definition.name);
         });
         if (!read) {
             return Result<Name>::Failure(read.Error());
@@ -161,7 +168,7 @@ public:
     // T를 만들어 step 목록 끝에 넣고 채운다.
     template <class T>
     Result<void> AddStep(StringView name, StringView objectName) noexcept {
-        auto stepName = UniqueStepName(name);
+        auto stepName = UniqueStepName(name, {});
         if (!stepName) {
             return Result<void>::Failure(stepName.Error());
         }
@@ -173,15 +180,18 @@ public:
 
         const ObjectHandle step = made.Value().Handle();
         bool isOpen = false;
-        auto named = EditObject<T>(assets_, access_, step, isOpen, [&](T& definition) noexcept {
-            definition.name = stepName.Value();
-            return Result<void>::Success();
-        });
-        if (!named) {
-            return named;
+        auto added =
+            EditObject<T>(assets_, access_, step, purpose_, isOpen, [&](T& definition) noexcept {
+                definition.name = stepName.Value();
+                return Result<void>::Success();
+            });
+        if (added) {
+            added = assets_.AddReference(access_, handle_, retarget_.steps, step);
         }
 
-        if (auto added = assets_.AddReference(access_, handle_, retarget_.steps, step); !added) {
+        if (!added) {
+            // 에셋이 하위 객체를 붙잡으므로 루트를 놓는 것만으로는 사라지지 않는다.
+            (void)assets_.Discard(access_, step);
             return added;
         }
 
@@ -192,9 +202,11 @@ private:
     // handle의 T를 빌려 edit(값)을 부른다. isOpen은 빌렸는지다. 거짓이면 edit을 부르지 않았다.
     template <class T, class Edit>
     static Result<void> EditObject(ObjectRegistry& assets, const ObjectAccessContext& access,
-                                   ObjectHandle handle, bool& isOpen, Edit&& edit) noexcept {
+                                   ObjectHandle handle, BorrowFor purpose, bool& isOpen,
+                                   Edit&& edit) noexcept {
         isOpen = false;
-        auto borrowed = assets.Resolve<T>(access, handle);
+        auto borrowed = purpose == BorrowFor::Writing ? assets.ResolveForWrite<T>(access, handle)
+                                                      : assets.Resolve<T>(access, handle);
         if (!borrowed) {
             return Result<void>::Failure(borrowed.Error());
         }
@@ -208,6 +220,13 @@ private:
         return edit(*data.Value());
     }
 
+    // 이어 갈 수 없는 실패인지다. 저장하느라 읽는 중인 step을 건너뛰면 반만 고친 에셋이 성공으로
+    // 끝난다.
+    static bool IsEditFailure(const Result<void>& edited, bool isOpen) noexcept {
+        return retarget_detail::IsReadFailure(edited, isOpen) ||
+               (!edited && edited.Error() == ErrorCode::Busy);
+    }
+
     // step과 목표 step마다 visit(handle, 목표를 읽을 rig, 정의)를 부른다. 읽지 못하는 것은
     // 건너뛴다.
     template <class Visit>
@@ -216,7 +235,8 @@ private:
             const ObjectHandle step = retarget_.steps.View()[index];
             bool isOpen = false;
             auto visited = EditObject<RetargetStepDefinition>(
-                assets_, access_, step, isOpen, [&](RetargetStepDefinition& definition) noexcept {
+                assets_, access_, step, purpose_, isOpen,
+                [&](RetargetStepDefinition& definition) noexcept {
                     const ObjectHandle goalRig = definition.GoalRig();
                     if (auto edited = visit(step, goalRig, definition); !edited) {
                         return edited;
@@ -224,7 +244,7 @@ private:
 
                     return VisitGoalSteps(definition, goalRig, visit);
                 });
-            if (retarget_detail::IsReadFailure(visited, isOpen)) {
+            if (IsEditFailure(visited, isOpen)) {
                 return visited;
             }
         }
@@ -239,11 +259,11 @@ private:
             const ObjectHandle goalStep = step.GoalSteps()[index];
             bool isOpen = false;
             auto visited = EditObject<RetargetGoalStepDefinition>(
-                assets_, access_, goalStep, isOpen,
+                assets_, access_, goalStep, purpose_, isOpen,
                 [&](RetargetGoalStepDefinition& definition) noexcept {
                     return visit(goalStep, goalRig, definition);
                 });
-            if (retarget_detail::IsReadFailure(visited, isOpen)) {
+            if (IsEditFailure(visited, isOpen)) {
                 return visited;
             }
         }
@@ -252,7 +272,25 @@ private:
     }
 
     template <class Definition>
-    Result<void> FillDefinition(ObjectHandle goalRig, Definition& definition) noexcept {
+    Result<void> FillDefinition(ObjectHandle goalRig, Definition& definition,
+                                bool isNewStep) noexcept {
+        // 원본 rig를 읽지 못하면 적힌 짝을 그대로 믿는다.
+        Array<Name> sources(allocator_);
+        bool hasSources = false;
+        auto readSources = ReadRig(retarget_.sourceRig.Handle(), [&](const IkRig& rig) noexcept {
+            hasSources = true;
+            for (const IkRigChain& chain : rig.chains) {
+                if (auto added = AddName(sources, chain.name); !added) {
+                    return added;
+                }
+            }
+
+            return Result<void>::Success();
+        });
+        if (!readSources) {
+            return readSources;
+        }
+
         Array<Name> goals(allocator_);
         Array<Name> all(allocator_);
         Array<Name> withGoal(allocator_);
@@ -286,7 +324,9 @@ private:
                     return added;
                 }
 
-                if (SourceOf(chain.name) == Name{}) {
+                const Name source = SourceOf(chain.name);
+                if (source == Name{} ||
+                    (hasSources && !retarget_detail::HasName(sources.View(), source))) {
                     continue;
                 }
 
@@ -301,8 +341,8 @@ private:
             return readChains;
         }
 
-        RetargetChainEdit edit(
-            RetargetChainEdit::Fill{all.View(), withGoal.View(), mapped.View(), assets_.Names()});
+        RetargetChainEdit edit(RetargetChainEdit::Fill{all.View(), withGoal.View(), mapped.View(),
+                                                       assets_.Names(), isNewStep});
         return definition.EditChains(edit);
     }
 
@@ -358,8 +398,15 @@ private:
                        RetargetChainMap& row) noexcept {
         switch (match) {
         case RetargetChainMatch::SameName:
-            row.sourceChain =
-                retarget_detail::HasName(sources, row.targetChain) ? row.targetChain : Name{};
+            // 대소문자가 다를 수 있으므로 원본 rig에 적힌 이름을 쓴다.
+            row.sourceChain = Name{};
+            for (const Name source : sources) {
+                if (source == row.targetChain) {
+                    row.sourceChain = source;
+                    break;
+                }
+            }
+
             break;
         case RetargetChainMatch::SimilarName:
             return MatchSimilar(sources, row);
@@ -429,6 +476,7 @@ private:
     Allocator& allocator_;
     ObjectHandle handle_;
     PoseRetarget& retarget_;
+    BorrowFor purpose_;
 };
 
 } // namespace
@@ -437,21 +485,21 @@ Result<void> MapRetargetChains(ObjectRegistry& assets, const ObjectAccessContext
                                ObjectHandle retarget, RetargetChainMatch match,
                                RetargetChainMapRows rows) noexcept {
     return PoseRetargetEditor::Open(
-        assets, access, retarget,
+        assets, access, retarget, BorrowFor::Writing,
         [&](PoseRetargetEditor& editor) noexcept { return editor.MapChains(match, rows); });
 }
 
 Result<void> FillRetargetStep(ObjectRegistry& assets, const ObjectAccessContext& access,
                               ObjectHandle retarget, ObjectHandle step) noexcept {
     return PoseRetargetEditor::Open(
-        assets, access, retarget,
+        assets, access, retarget, BorrowFor::Writing,
         [&](PoseRetargetEditor& editor) noexcept { return editor.FillStep(step); });
 }
 
 Result<void> FillRetargetSteps(ObjectRegistry& assets, const ObjectAccessContext& access,
                                ObjectHandle retarget) noexcept {
     return PoseRetargetEditor::Open(
-        assets, access, retarget,
+        assets, access, retarget, BorrowFor::Writing,
         [](PoseRetargetEditor& editor) noexcept { return editor.FillSteps(); });
 }
 
@@ -463,16 +511,17 @@ Result<void> RenameRetargetChain(ObjectRegistry& assets, const ObjectAccessConte
     }
 
     return PoseRetargetEditor::Open(
-        assets, access, retarget,
+        assets, access, retarget, BorrowFor::Writing,
         [&](PoseRetargetEditor& editor) noexcept { return editor.RenameChain({side, from, to}); });
 }
 
 Result<Name> UniqueRetargetStepName(ObjectRegistry& assets, const ObjectAccessContext& access,
-                                    ObjectHandle retarget, StringView base) noexcept {
+                                    ObjectHandle retarget, StringView base,
+                                    ObjectHandle ignoredStep) noexcept {
     Name name;
-    auto found = PoseRetargetEditor::Open(assets, access, retarget,
+    auto found = PoseRetargetEditor::Open(assets, access, retarget, BorrowFor::Reading,
                                           [&](PoseRetargetEditor& editor) noexcept {
-                                              auto made = editor.UniqueStepName(base);
+                                              auto made = editor.UniqueStepName(base, ignoredStep);
                                               if (!made) {
                                                   return Result<void>::Failure(made.Error());
                                               }
@@ -486,7 +535,7 @@ Result<Name> UniqueRetargetStepName(ObjectRegistry& assets, const ObjectAccessCo
 Result<void> AddDefaultRetargetSteps(ObjectRegistry& assets, const ObjectAccessContext& access,
                                      ObjectHandle retarget) noexcept {
     return PoseRetargetEditor::Open(
-        assets, access, retarget, [](PoseRetargetEditor& editor) noexcept {
+        assets, access, retarget, BorrowFor::Writing, [](PoseRetargetEditor& editor) noexcept {
             if (auto added = editor.AddStep<PelvisRetargetStepDefinition>("Pelvis", "PelvisStep");
                 !added) {
                 return added;

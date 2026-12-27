@@ -136,7 +136,7 @@ Result<void> WeaponGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexc
     }
 
     // 하나라도 적었으면 나머지는 일부러 비운 것이다.
-    if (!edit.IsFilling() || !isEmpty) {
+    if (!edit.IsNewStep() || !isEmpty) {
         return Result<void>::Success();
     }
 
@@ -201,10 +201,7 @@ void FloorGoalStepDefinition::Validate(RetargetValidateContext& context) const n
 }
 
 Result<void> FloorGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
-    for (FloorToeSettings& toe : settings.toes) {
-        edit.Chain(toe.chain);
-    }
-
+    edit.RenameRows(settings.toes, &FloorToeSettings::chain);
     return edit.Rows(settings.chains, RetargetChainRows::WithGoal);
 }
 

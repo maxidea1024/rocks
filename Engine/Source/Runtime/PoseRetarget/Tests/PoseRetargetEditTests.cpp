@@ -1,8 +1,11 @@
 #include "RetargetAllSteps.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/NameText.h>
 #include <IkRig/IkRig.generated.h>
+#include <Object/ConstructionContext.h>
 #include <PoseRetarget/AlignPoleStepDefinition.generated.h>
 #include <PoseRetarget/BlendToSourceGoalStepDefinition.generated.h>
 #include <PoseRetarget/ChainGoalStepDefinition.generated.h>
@@ -83,8 +86,9 @@ public:
         const Array<RetargetChainMap>& map = Retarget().chainMap;
         usize index = 0;
         for (const auto& row : rows) {
-            if (index >= map.Size() || map[index].targetChain != Intern(row[0]) ||
-                map[index].sourceChain != Intern(row[1])) {
+            // 저장하는 글자도 rig와 같아야 한다.
+            if (index >= map.Size() || !IsSameNameText(map[index].targetChain, Intern(row[0])) ||
+                !IsSameNameText(map[index].sourceChain, Intern(row[1]))) {
                 return false;
             }
 
@@ -134,6 +138,87 @@ public:
         auto name = UniqueRetargetStepName(registry, access, Asset(), base);
         return name && name.Value() == Intern(expected);
     }
+};
+
+// scene의 타입과 이름을 쓰는 다른 Registry다. 할당이 실패하거나 이름 저장소가 없는 때를 본다.
+class OtherRegistry {
+public:
+    OtherRegistry(EditScene& scene, NamePool* names) noexcept
+        : scene_(scene), allocator(scene.env.allocator) {
+        RegistryOptions options;
+        options.names = names;
+        options.policy.packageNativeType = NativeTypeKey<Package>();
+        options.policy.rejectWorldOnly = true;
+        auto made =
+            UniquePtr<ObjectRegistry>::TryMake(scene.env.allocator, allocator, scene.env.types,
+                                               ContextId{0x505245444954ull, 1}, options);
+        ready = made.IsOk();
+        if (ready) {
+            registry = Move(made.Value());
+        }
+    }
+
+    // 새 패키지의 T다. 이 객체가 사라질 때까지 산다.
+    template <class T>
+    ObjectHandle Add() noexcept {
+        ConstructionContext transaction(*registry, registry->OwnerAccess());
+        auto package = NewPackage(transaction, asset_test::FixedId(FirstAsset + ++count_),
+                                  PackageKind::Editor);
+        if (!package) {
+            ready = false;
+            return {};
+        }
+
+        auto asset = NewRepresentativeAsset(transaction, package.Value(), GeneratedType<T>::Id());
+        auto root = transaction.Commit();
+        ready = ready && asset && root && roots_.TryPushBack(Move(root.Value())).IsOk();
+        return ready ? asset.Value() : ObjectHandle{};
+    }
+
+    // 두 rig와, scene의 짝을 쓰는 리타깃 에셋이다.
+    ObjectHandle AddRetarget() noexcept {
+        const ObjectHandle retarget = Add<PoseRetarget>();
+        PoseRetarget* const data = asset_test::Pointer<PoseRetarget>(*registry, retarget);
+        if (data == nullptr) {
+            ready = false;
+            return {};
+        }
+
+        LinkRig(retarget, data->sourceRig, scene_.Rig(RetargetSide::Source));
+        LinkRig(retarget, data->targetRig, scene_.Rig(RetargetSide::Target));
+        ready = ready && data->chainMap.TryAppend(scene_.Retarget().chainMap.View()).IsOk();
+        return retarget;
+    }
+
+    PoseRetarget& Retarget(ObjectHandle handle) noexcept {
+        return *asset_test::Pointer<PoseRetarget>(*registry, handle);
+    }
+
+private:
+    static constexpr uint64 FirstAsset = 0x505300;
+
+    void LinkRig(ObjectHandle retarget, ObjectRef<IkRig>& field, const IkRig& from) noexcept {
+        const ObjectHandle handle = Add<IkRig>();
+        IkRig* const rig = asset_test::Pointer<IkRig>(*registry, handle);
+        ready =
+            ready && rig != nullptr && rig->chains.TryAppend(from.chains.View()).IsOk() &&
+            rig->goals.TryAppend(from.goals.View()).IsOk() &&
+            asset_test::WithBorrow<PoseRetarget>(*registry, retarget, [&](PoseRetarget&) noexcept {
+                return registry->SetReference(registry->OwnerAccess(), retarget, field, handle)
+                    .IsOk();
+            });
+    }
+
+    EditScene& scene_;
+    uint64 count_ = 0;
+
+public:
+    test::NFailAllocator allocator;
+    UniquePtr<ObjectRegistry> registry;
+    bool ready = false;
+
+private:
+    Array<RootRef<Object>> roots_{scene_.env.allocator};
 };
 
 // 모든 step의 목록을 비운다.
@@ -221,6 +306,19 @@ TEST(PoseRetargetEdit_KeepsThePairWhenNothingIsSimilar) {
     CHECK((scene.HasMap({{"x", "klmnopqrst"}, {"y", ""}})));
 }
 
+// 모든 줄을 정할 때는 이미 있는 짝도 더 비슷한 것으로 바꾼다.
+TEST(PoseRetargetEdit_ReplacesPairsWithMoreSimilarNames) {
+    EditScene scene;
+    scene.SetChains(RetargetSide::Source, {"LeftArm", "RightArm"});
+    scene.SetChains(RetargetSide::Target, {"left_arm", "right_arm"});
+    scene.SetMap({{"left_arm", "RightArm"}, {"right_arm", "LeftArm"}});
+    REQUIRE(scene.ready);
+    CHECK(scene.Map(Match::SimilarName, MapRows::Unmapped) == ErrorCode::None);
+    CHECK((scene.HasMap({{"left_arm", "RightArm"}, {"right_arm", "LeftArm"}})));
+    CHECK(scene.Map(Match::SimilarName, MapRows::All) == ErrorCode::None);
+    CHECK((scene.HasMap({{"left_arm", "LeftArm"}, {"right_arm", "RightArm"}})));
+}
+
 TEST(PoseRetargetEdit_MatchesTheRowsToTheRig) {
     EditScene scene;
     scene.SetChains(RetargetSide::Source, {"arm", "leg", "arm"});
@@ -243,6 +341,72 @@ TEST(PoseRetargetEdit_MapNeedsBothRigs) {
         CHECK(scene.Map(Match::SameName, MapRows::All) == ErrorCode::NotReady);
         CHECK((scene.HasMap({{"tail", "gone"}})));
     }
+}
+
+TEST(PoseRetargetEdit_KeepsTheAssetWhenARigCannotBeRead) {
+    for (const usize package :
+         {RetargetAssetScene::SourcePackage, RetargetAssetScene::TargetPackage}) {
+        EditScene scene;
+        const All steps(scene);
+        REQUIRE(steps.ready);
+        scene.SetMap({{"spine", "gone"}});
+        REQUIRE(scene.registry.Discard(scene.access, scene.packages[package].Handle()));
+        CHECK(scene.Map(Match::SameName, MapRows::All) != ErrorCode::None);
+        CHECK((scene.HasMap({{"spine", "gone"}})));
+        if (package == RetargetAssetScene::TargetPackage) {
+            CHECK(scene.FillAll() == ErrorCode::None);
+            CHECK((scene.HasRows(steps.chains->settings.chains,
+                                 {"spine", "arm_l", "arm_r", "leg_l", "leg_r"})));
+        }
+    }
+}
+
+// 저장하느라 읽는 중에는 고치지 않는다. 빈 step처럼 건너뛰면 반만 고친 에셋이 남는다.
+TEST(PoseRetargetEdit_WaitsWhileTheAssetIsBeingSaved) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    ClearRows(steps);
+    {
+        auto pin = scene.registry.PinForEncode(scene.access, scene.Asset());
+        REQUIRE(pin.IsOk());
+        CHECK(scene.Map(Match::SameName, MapRows::All) == ErrorCode::Busy);
+        CHECK(scene.FillAll() == ErrorCode::Busy);
+        CHECK(scene.Rename(RetargetSide::Target, "spine", "back") == ErrorCode::Busy);
+        CHECK(scene.IsStepName("New", "New"));
+    }
+
+    for (const ObjectHandle step :
+         {scene.StepHandle(All::Ik), steps.ik->goalSteps.View()[All::Offset]}) {
+        auto pin = scene.registry.PinForEncode(scene.access, step);
+        REQUIRE(pin.IsOk());
+        CHECK(scene.FillAll() == ErrorCode::Busy);
+        CHECK(scene.Rename(RetargetSide::Target, "spine", "back") == ErrorCode::Busy);
+    }
+
+    CHECK(scene.FillAll() == ErrorCode::None);
+}
+
+// 되돌리기와 저장이 바뀐 것을 안다.
+TEST(PoseRetargetEdit_MarksWhatItChanges) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    const ObjectHandle offset = steps.ik->goalSteps.View()[All::Offset];
+    const auto stamp = [&](ObjectHandle handle) noexcept {
+        auto made = scene.registry.MutationStamp(scene.access, handle);
+        return made ? made.Value() : 0;
+    };
+    const uint64 asset = stamp(scene.Asset());
+    const uint64 step = stamp(offset);
+    CHECK(scene.IsStepName("New", "New"));
+    CHECK(stamp(scene.Asset()) == asset);
+    CHECK(stamp(offset) == step);
+    CHECK(scene.Map(Match::SameName, MapRows::All) == ErrorCode::None);
+    CHECK(stamp(scene.Asset()) != asset);
+    CHECK(stamp(offset) == step);
+    CHECK(scene.FillAll() == ErrorCode::None);
+    CHECK(stamp(offset) != step);
 }
 
 TEST(PoseRetargetEdit_RefusesOtherObjects) {
@@ -286,6 +450,39 @@ TEST(PoseRetargetEdit_FillsEveryStep) {
     CHECK(scene.HasRows(steps.stride->settings.chains, mapped));
     CHECK(scene.HasRows(steps.plant->settings.chains, mapped));
     CHECK(scene.Issues().IsEmpty());
+
+    // 짝이 없는 사슬의 줄은 연결할 때 알린다. UE와 같다.
+    const auto made = scene.Build();
+    REQUIRE(made.Get() != nullptr);
+    const auto binding = scene.BindTo(made);
+    REQUIRE(binding.Get() != nullptr);
+    usize unmapped = 0;
+    for (const RetargetBindIssue& issue : binding->Issues()) {
+        if (issue.kind == RetargetBindIssue::Kind::ChainWithoutGoal) {
+            CHECK(issue.name == scene.Intern("arm_r"));
+            ++unmapped;
+        }
+    }
+
+    CHECK(unmapped == 5);
+}
+
+// 원본 rig에 없는 사슬과 지은 짝은 짝이 아니다. 원본 rig를 고르지 않았으면 적힌 대로 믿는다.
+TEST(PoseRetargetEdit_IgnoresPairsWithMissingSources) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.SetMap({{"arm_l", "gone"}, {"leg_l", "leg_l"}});
+    REQUIRE(scene.ready);
+    ClearRows(steps);
+    CHECK(scene.FillAll() == ErrorCode::None);
+    CHECK((scene.HasRows(steps.goal->settings.chains, {"leg_l"})));
+
+    ClearRows(steps);
+    scene.SetRig(RetargetSide::Source, {});
+    REQUIRE(scene.ready);
+    CHECK(scene.FillAll() == ErrorCode::None);
+    CHECK((scene.HasRows(steps.goal->settings.chains, {"arm_l", "leg_l"})));
 }
 
 TEST(PoseRetargetEdit_KeepsTheRowsThatFit) {
@@ -395,13 +592,50 @@ TEST(PoseRetargetEdit_SkipsStepsThatCannotBeRead) {
     CHECK(floor->settings.chains.Size() == 4);
 }
 
-TEST(PoseRetargetEdit_FillsTheBonesOfAnEmptyWeaponStep) {
+TEST(PoseRetargetEdit_SkipsDestroyedSteps) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    ClearRows(steps);
+    const ObjectHandle chains = scene.StepHandle(All::Chains);
+    const ObjectHandle offset = steps.ik->goalSteps.View()[All::Offset];
+    REQUIRE(scene.registry.Discard(scene.access, chains));
+    REQUIRE(scene.registry.Discard(scene.access, offset));
+    CHECK(scene.FillAll() == ErrorCode::None);
+    CHECK(steps.ik->settings.chains.Size() == 4);
+    CHECK(steps.floor->settings.chains.Size() == 4);
+    CHECK(scene.Fill(chains) == ErrorCode::NotFound);
+    CHECK(scene.Fill(offset) == ErrorCode::NotFound);
+}
+
+// IK step의 rig를 읽지 못하면 목표를 모른다. 목록은 그대로다.
+TEST(PoseRetargetEdit_KeepsTheRowsWhenTheStepRigCannotBeRead) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.Link<IkRetargetStepDefinition>(scene.StepHandle(All::Ik), steps.ik->rig,
+                                         scene.assets[RetargetAssetScene::SourcePackage]);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.registry.Discard(scene.access,
+                                   scene.packages[RetargetAssetScene::SourcePackage].Handle()));
+    CHECK(scene.FillAll() == ErrorCode::None);
+    CHECK((scene.HasRows(steps.ik->settings.chains, {"arm_r"})));
+    CHECK(steps.chains->settings.chains.Size() == 6);
+}
+
+TEST(PoseRetargetEdit_FillsTheBonesOfANewWeaponStep) {
     EditScene scene;
     const All steps(scene);
     REQUIRE(steps.ready);
     WeaponGoalStepSettings& weapon = steps.weapon->settings;
+    const ObjectHandle step = steps.ik->goalSteps.View()[All::Weapon];
+    // 있던 step의 본은 일부러 비운 것이다.
     weapon = {};
     CHECK(scene.FillAll() == ErrorCode::None);
+    CHECK(weapon.leftHandBone == Name{});
+    CHECK(weapon.ikHandGunBone == Name{});
+
+    CHECK(scene.Fill(step) == ErrorCode::None);
     CHECK(weapon.leftHandBone == scene.Intern("hand_l"));
     CHECK(weapon.rightHandBone == scene.Intern("hand_r"));
     CHECK(weapon.ikHandGunBone == scene.Intern("ik_hand_gun"));
@@ -415,7 +649,7 @@ TEST(PoseRetargetEdit_FillsTheBonesOfAnEmptyWeaponStep) {
     // 하나라도 적었으면 나머지는 그대로다.
     weapon = {};
     weapon.rightHandAttachBone = scene.Intern("prop");
-    CHECK(scene.FillAll() == ErrorCode::None);
+    CHECK(scene.Fill(step) == ErrorCode::None);
     CHECK(weapon.rightHandAttachBone == scene.Intern("prop"));
     CHECK(weapon.leftHandBone == Name{});
 
@@ -423,6 +657,12 @@ TEST(PoseRetargetEdit_FillsTheBonesOfAnEmptyWeaponStep) {
     weapon = {};
     CHECK(scene.Rename(RetargetSide::Target, "spine", "back") == ErrorCode::None);
     CHECK(weapon.leftHandBone == Name{});
+
+    // 본의 이름은 rig에서 오지 않는다.
+    scene.SetRig(RetargetSide::Target, {});
+    REQUIRE(scene.ready);
+    CHECK(scene.Fill(step) == ErrorCode::None);
+    CHECK(weapon.leftHandBone == scene.Intern("hand_l"));
 }
 
 TEST(PoseRetargetEdit_RenamesTargetChainsEverywhere) {
@@ -478,6 +718,67 @@ TEST(PoseRetargetEdit_RenamesSourceChains) {
     CHECK(lift->settings.sourceChain == scene.Intern("left"));
 }
 
+// 전에 지운 사슬의 줄이 남아 있어도 이름을 바꾼 사슬의 설정이 이긴다.
+TEST(PoseRetargetEdit_RenameReplacesStaleRows) {
+    EditScene scene;
+    auto* const chains = scene.AddStep<ChainRetargetStepDefinition>();
+    scene.AddStep<IkRetargetStepDefinition>();
+    auto* const floor = scene.AddGoalStep<FloorGoalStepDefinition>(1);
+    REQUIRE(scene.ready);
+    scene.SetMap({{"arm", "head"}, {"spine", "spine"}, {"arm_new", "arm_l"}});
+    Array<RetargetChainSettings>& rows = chains->settings.chains;
+    Array<FloorToeSettings>& toes = floor->settings.toes;
+    float alpha = 0.0f;
+    for (const StringView name : {"arm", "spine", "arm_new", "ARM"}) {
+        RetargetChainSettings row;
+        row.chain = scene.Intern(name);
+        row.rotationAlpha = alpha += 0.25f;
+        REQUIRE(rows.TryPushBack(row).IsOk());
+        FloorToeSettings toe;
+        toe.chain = row.chain;
+        toe.bone = scene.Intern(alpha == 0.75f ? "new" : "old");
+        REQUIRE(toes.TryPushBack(toe).IsOk());
+    }
+
+    REQUIRE(scene.ready);
+    // 대소문자만 바꾸면 지울 줄이 없다.
+    CHECK(scene.Rename(RetargetSide::Target, "arm", "Arm") == ErrorCode::None);
+    REQUIRE(rows.Size() == 4);
+    CHECK(IsSameNameText(rows[0].chain, scene.Intern("Arm")));
+    CHECK(toes.Size() == 4);
+    CHECK((scene.HasMap({{"Arm", "head"}, {"spine", "spine"}, {"arm_new", "arm_l"}})));
+
+    // 바꿀 줄이 없는 목록도 그대로다.
+    CHECK(scene.Rename(RetargetSide::Target, "missing", "arm") == ErrorCode::None);
+    CHECK(rows.Size() == 4);
+    CHECK(toes.Size() == 4);
+
+    // 원본의 이름은 대상의 줄과 상관없다. 두 줄이 같은 원본을 써도 된다.
+    CHECK(scene.Rename(RetargetSide::Source, "arm_l", "head") == ErrorCode::None);
+    CHECK((scene.HasMap({{"Arm", "head"}, {"spine", "spine"}, {"arm_new", "head"}})));
+    CHECK(scene.Rename(RetargetSide::Source, "arm_new", "arm") == ErrorCode::None);
+    CHECK(rows.Size() == 4);
+
+    CHECK(scene.Rename(RetargetSide::Target, "arm_new", "arm") == ErrorCode::None);
+    CHECK((scene.HasMap({{"spine", "spine"}, {"arm", "head"}})));
+    REQUIRE((scene.HasRows(rows, {"spine", "arm"})));
+    CHECK(rows[0].rotationAlpha == 0.5f);
+    CHECK(rows[1].rotationAlpha == 0.75f);
+    REQUIRE((scene.HasRows(toes, {"spine", "arm"})));
+    CHECK(toes[1].bone == scene.Intern("new"));
+}
+
+// 이름을 맞바꾸는 세 번의 이름 바꾸기에서 아무 줄도 잃지 않는다.
+TEST(PoseRetargetEdit_SwapsTwoNames) {
+    EditScene scene;
+    REQUIRE(scene.ready);
+    scene.SetMap({{"a", "spine"}, {"b", "head"}});
+    CHECK(scene.Rename(RetargetSide::Target, "a", "tmp") == ErrorCode::None);
+    CHECK(scene.Rename(RetargetSide::Target, "b", "a") == ErrorCode::None);
+    CHECK(scene.Rename(RetargetSide::Target, "tmp", "b") == ErrorCode::None);
+    CHECK((scene.HasMap({{"b", "spine"}, {"a", "head"}})));
+}
+
 // 빈 이름을 바꾸면 비워 둔 칸이 모두 채워진다.
 TEST(PoseRetargetEdit_RenameNeedsTwoNames) {
     EditScene scene;
@@ -504,6 +805,19 @@ TEST(PoseRetargetEdit_MakesUniqueStepNames) {
     CHECK(scene.IsStepName("IK_7", "IK_8"));
     CHECK(scene.IsStepName("IK_2", "IK_2"));
     CHECK(scene.IsStepName("Floor", "Floor"));
+    // 번호의 상한을 넘으면 번호가 아니라 글자다.
+    floor->name = scene.Intern("IK_2147483646");
+    CHECK(scene.IsStepName("IK_2147483646", "IK_2147483647"));
+
+    // 이름을 바꾸는 step 자신의 이름은 겹친 것이 아니다.
+    const ObjectHandle step = scene.StepHandle(0);
+    auto own = UniqueRetargetStepName(scene.registry, scene.access, scene.Asset(), "IK", step);
+    REQUIRE(own.IsOk());
+    CHECK(IsSameNameText(own.Value(), scene.Intern("IK")));
+    floor->name = scene.Intern("Floor");
+    auto taken = UniqueRetargetStepName(scene.registry, scene.access, scene.Asset(), "Floor", step);
+    REQUIRE(taken.IsOk());
+    CHECK(taken.Value() == scene.Intern("Floor_1"));
 
     auto empty = UniqueRetargetStepName(scene.registry, scene.access, scene.Asset(), "");
     CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
@@ -547,7 +861,95 @@ TEST(PoseRetargetEdit_AddsTheDefaultSteps) {
     CHECK(scene.Issues().IsEmpty());
     const auto made = scene.Build();
     REQUIRE(made.Get() != nullptr);
-    CHECK(scene.BindTo(made).Get() != nullptr);
+    const auto binding = scene.BindTo(made);
+    REQUIRE(binding.Get() != nullptr);
+    CHECK(binding->Issues().IsEmpty());
+}
+
+TEST(PoseRetargetEdit_NeedsNames) {
+    EditScene scene;
+    REQUIRE(scene.ready);
+    OtherRegistry other(scene, nullptr);
+    REQUIRE(other.ready);
+    const ObjectHandle asset = other.AddRetarget();
+    REQUIRE(other.ready);
+    ObjectRegistry& registry = *other.registry;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    const usize rows = other.Retarget(asset).chainMap.Size();
+    auto similar = MapRetargetChains(registry, access, asset, Match::SimilarName, MapRows::All);
+    CHECK(!similar && similar.Error() == ErrorCode::NotReady);
+    CHECK(other.Retarget(asset).chainMap.Size() == rows);
+    CHECK(MapRetargetChains(registry, access, asset, Match::SameName, MapRows::All).IsOk());
+    auto name = UniqueRetargetStepName(registry, access, asset, "IK");
+    CHECK(!name && name.Error() == ErrorCode::NotReady);
+    auto added = AddDefaultRetargetSteps(registry, access, asset);
+    CHECK(!added && added.Error() == ErrorCode::NotReady);
+    CHECK(other.Retarget(asset).steps.IsEmpty());
+}
+
+// 어디에서 할당하지 못해도 짝은 다 바뀌거나 그대로다.
+TEST(PoseRetargetEdit_MapsAllRowsOrNone) {
+    EditScene scene;
+    scene.SetMap({{"spine", "head"}});
+    REQUIRE(scene.ready);
+    OtherRegistry other(scene, &scene.body.names);
+    REQUIRE(other.ready);
+    const ObjectHandle asset = other.AddRetarget();
+    REQUIRE(other.ready);
+    ObjectRegistry& registry = *other.registry;
+    uint64 failures = 0;
+    for (;; ++failures) {
+        REQUIRE(failures < 1000);
+        other.allocator.FailOnAttempt(failures + 1);
+        auto mapped = MapRetargetChains(registry, registry.OwnerAccess(), asset, Match::SimilarName,
+                                        MapRows::All);
+        other.allocator.DisableFailure();
+        if (mapped) {
+            break;
+        }
+
+        CHECK(mapped.Error() == ErrorCode::OutOfMemory);
+        REQUIRE(other.Retarget(asset).chainMap.Size() == 1);
+        CHECK(other.Retarget(asset).chainMap[0].sourceChain == scene.Intern("head"));
+    }
+
+    CHECK(failures > 2);
+    CHECK(other.Retarget(asset).chainMap.Size() == 6);
+}
+
+// 중간에 할당하지 못하면 앞의 step만 남고, 목록에 없는 객체를 남기지 않는다.
+TEST(PoseRetargetEdit_LeavesNoStepOutsideTheList) {
+    EditScene scene;
+    REQUIRE(scene.ready);
+    OtherRegistry other(scene, &scene.body.names);
+    REQUIRE(other.ready);
+    ObjectRegistry& registry = *other.registry;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    const StringView objects[] = {"PelvisStep", "ChainStep", "IkStep", "RootMotionStep"};
+    uint64 failures = 0;
+    for (;; ++failures) {
+        REQUIRE(failures < 1000);
+        const ObjectHandle asset = other.AddRetarget();
+        REQUIRE(other.ready);
+        other.allocator.FailOnAttempt(failures + 1);
+        auto added = AddDefaultRetargetSteps(registry, access, asset);
+        other.allocator.DisableFailure();
+        const usize count = other.Retarget(asset).steps.Size();
+        for (usize index = 0; index < 4; ++index) {
+            auto taken = registry.IsNameTaken(access, asset, objects[index]);
+            REQUIRE(taken.IsOk());
+            CHECK(taken.Value() == (index < count));
+        }
+
+        if (added) {
+            CHECK(count == 4);
+            break;
+        }
+
+        CHECK(added.Error() == ErrorCode::OutOfMemory);
+    }
+
+    CHECK(failures > 8);
 }
 
 TEST(PoseRetargetEdit_FillsRowsThatOwnMemory) {
@@ -580,7 +982,7 @@ TEST(PoseRetargetEdit_FillsRowsThatOwnMemory) {
     CHECK(rows[1].values.IsEmpty());
 
     // 이름 저장소가 없으면 이름을 만들지 못한다.
-    CHECK(edit.IsFilling());
+    CHECK(!edit.IsNewStep());
     auto name = edit.Intern("hand_l");
     CHECK(!name && name.Error() == ErrorCode::NotReady);
 }

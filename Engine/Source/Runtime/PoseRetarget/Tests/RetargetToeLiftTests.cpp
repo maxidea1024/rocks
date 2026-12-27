@@ -2,6 +2,7 @@
 #include "../Private/ToeLift.h"
 #include "RetargetUeGround.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/RandomStream.h>
@@ -57,7 +58,10 @@ TEST(RetargetToeLift_MatchesUe) {
 TEST(RetargetToeLift_LeavesAnEmptyToe) {
     const Vec3d start(3, 4, -5);
     CHECK(floor_math::ToeLiftAngle(start, start, Vec3d::UnitY()) == 0.0);
-    CHECK(floor_math::ToeLiftAngle(start, start + Vec3d(1.0e-4, 0, 0), Vec3d::UnitY()) == 0.0);
+    // 두 방향 가운데 하나는 위로 굽는 쪽이다.
+    for (const double reach : {1.0e-4, -1.0e-4}) {
+        CHECK(floor_math::ToeLiftAngle(start, start + Vec3d(reach, 0, 0), Vec3d::UnitY()) == 0.0);
+    }
 }
 
 // 끝이 바닥에 꼭 놓였는데 반올림으로 조금 아래에 있어도, 발가락이 뒤집히지 않는다.

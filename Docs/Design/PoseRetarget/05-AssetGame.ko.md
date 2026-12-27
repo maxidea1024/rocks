@@ -94,12 +94,21 @@ void Validate(RetargetValidateContext& context) const noexcept override {
 |---|---|---|
 | `MapRetargetChains(…, match, rows)` | 사슬의 짝을 정한다 | `AutoMapChains` |
 | `FillRetargetStep(…, step)` | step이나 목표 step 하나의 목록을 rig에 맞춘다. 더한 직후에 부른다 | `OnAddedToStack` |
-| `FillRetargetSteps(…)` | 모든 step과 목표 step을 맞춘다. rig를 바꾼 뒤에 부른다 | `OnAssignIKRig` |
+| `FillRetargetSteps(…)` | 모든 step과 목표 step의 목록을 맞춘다. 짝을 바꾼 뒤에 부른다 | `OnAssignIKRig`의 목록 맞추기 |
 | `RenameRetargetChain(…, side, from, to)` | rig에서 사슬의 이름을 바꾼 뒤에 부른다. 짝과 모든 step이 새 이름을 쓴다 | `OnTargetChainRenamed` |
-| `UniqueRetargetStepName(…, base)` | 앞의 step과 겹치지 않는 이름. 겹치면 `IK_1`, `IK_2`로 센다 | `GetUniqueOpName` |
-| `AddDefaultRetargetSteps(…)` | 골반, 사슬, IK, 루트 모션 step을 끝에 더하고 채운다 | `AddDefaultOps` |
+| `UniqueRetargetStepName(…, base, ignoredStep)` | 다른 step과 겹치지 않는 이름. 겹치면 `IK_1`, `IK_2`로 센다. 이름을 바꾸는 step은 `ignoredStep`에 준다 | `GetUniqueOpName` |
+| `AddDefaultRetargetSteps(…)` | 골반, 사슬, IK, 루트 모션 step을 끝에 더하고 채운다. 짝은 만들지 않는다 | `AddDefaultOps`(짝도 만든다) |
 
-여러 step을 고치는 함수가 실패하면 앞의 step은 이미 바뀌었을 수 있다. 편집기는 트랜잭션으로 되돌린다. 목록 하나는 다 만든 뒤에 바꾼다.
+부르는 차례:
+
+- 두 rig를 처음 고름: `MapRetargetChains` → `AddDefaultRetargetSteps`.
+- rig를 바꾸거나 rig의 사슬을 더하고 지움: `MapRetargetChains` → `FillRetargetSteps`. 거꾸로 부르면 새 사슬에 아직 짝이 없어서, 짝이 있어야 하는 목록에 들어가지 않는다.
+- 짝만 바꿈: `FillRetargetSteps`.
+- rig에서 사슬의 이름을 바꿈: `RenameRetargetChain`.
+
+여러 step을 고치는 함수가 실패하면 앞의 step은 이미 바뀌었을 수 있다. 편집기는 트랜잭션으로 되돌린다. 목록 하나는 다 만든 뒤에 바꾼다. 에셋이나 step을 저장하느라 읽는 중이면 고치지 않고 `Busy`다.
+
+이름을 바꿀 때 새 이름의 줄이 목록에 이미 있으면 그 줄을 지운다. 전에 rig에서 지운 사슬이 남긴 줄이다. 두면 앞의 줄이 이겨서 이름을 바꾼 사슬의 설정이 쓰이지 않는다.
 
 #### 사슬의 짝
 
@@ -124,7 +133,7 @@ Result<void> EditChains(RetargetChainEdit& edit) noexcept override {
 }
 ```
 
-채울 때 `Rows`는 필요한 사슬 가운데 없는 것을 기본값으로 끝에 더하고(rig의 차례), 필요 없는 사슬과 겹친 줄은 지운다. 있던 줄의 차례와 값은 지킨다. 필요한 사슬이 하나도 없으면 목록을 그대로 둔다. rig를 잠시 비웠다가 다시 정해도 설정이 남는다(UE와 같다).
+채울 때 `Rows`는 필요한 사슬 가운데 없는 것을 기본값으로 끝에 더하고(rig의 차례), 필요 없는 사슬과 겹친 줄은 지운다. 있던 줄의 차례와 값은 지킨다. 필요한 사슬이 하나도 없으면 목록을 그대로 둔다. rig를 잠시 비웠다가 다시 정해도 설정이 남는다(UE와 같다). 사슬 하나의 짝만 비우고 채우면 `MappedWithGoal` 목록에서 그 줄이 값과 함께 지워진다(이것도 UE와 같다).
 
 | 필요한 사슬 | step |
 |---|---|
@@ -133,22 +142,72 @@ Result<void> EditChains(RetargetChainEdit& edit) noexcept override {
 | `MappedWithGoal` — 목표와 원본의 짝이 있는 것 | 사슬 목표, 보폭, 발 고정 |
 
 - 목표가 있는 사슬은 사슬에 적은 목표가 IK step의 `rig`(비우면 대상 rig)에 있는 것이다(4.1절). UE는 이름을 적었는지만 본다.
+- 원본 rig에 없는 사슬과 지은 짝은 짝으로 세지 않는다. 원본 rig가 비었거나 읽지 못하면 적힌 대로 믿는다.
+- `WithGoal`에는 짝이 없는 사슬도 든다. 그 줄은 쓰이지 않고 연결할 때 `ChainWithoutGoal`로 알린다(UE와 같다).
 - 바닥 step의 발가락은 자동으로 만들지 않는다. 목록에서 지운 사슬의 발가락은 남고 검사가 알린다.
-- 무기 step은 본을 하나도 적지 않았으면 UE 마네킹의 이름으로 채운다(`weapon_l`, `weapon_r`, `hand_attach_l`, `hand_attach_r`, `hand_l`, `hand_r`, `ik_hand_l`, `ik_hand_r`, `ik_hand_gun`).
+- 무기 step은 더한 직후에(`FillRetargetStep`) 본을 하나도 적지 않았으면 UE 마네킹의 이름으로 채운다. 나중에 비운 본은 다시 채우지 않는다(`weapon_l`, `weapon_r`, `hand_attach_l`, `hand_attach_r`, `hand_l`, `hand_r`, `ik_hand_l`, `ik_hand_r`, `ik_hand_gun`).
 - 꺼진 step도 채운다.
 - 골반과 루트의 본은 채우지 않는다. 비우면 rig의 것을 쓴다(3.1절, 4.4절).
 
-## 5.2 프로필(RTG4c, RTG4d)
+## 5.2 프로필(RTG4c1, RTG4c2, RTG4d)
 
-RTG4c는 적은 값과 리타깃 pose만, RTG4d는 커브와 게임 값을 만든다. 같은 에셋을 상황에 따라 조금 다르게 쓴다. 예: 무기를 든 동안 손의 IK만 끄기, 앉을 때만 바닥 맞추기.
+같은 에셋을 상황에 따라 조금 다르게 쓴다. 예: 무기를 든 동안 손의 IK 끄기, 앉을 때만 바닥 맞추기. UE의 `FRetargetOverrideSet`이다. RTG4c1은 에셋의 모양과 적은 값, RTG4c2는 실행 중에 프로필을 바꾸는 일, RTG4d는 커브와 게임이 매 프레임 주는 값을 만든다.
 
-- 프로필 하나는 이름과, 바꿀 칸의 목록과, 바꿀 리타깃 pose다. 칸은 step의 이름과 필드 경로로 적는다(예: `Legs IK`의 `chains[0].positionAlpha`).
-- 값은 셋 가운데 하나다: 적은 값, 커브의 값, 게임이 이름으로 주는 값.
-- 적은 값만 있는 프로필은 `RetargetTemplate`을 따로 만들어 둔다. 바꾸는 것은 가리키는 사본을 바꾸는 일이라 싸다. 사슬이 같으면 step의 기억도 이어 간다.
-- 커브와 게임 값에 이은 칸은 수, 참·거짓, 벡터만 된다. 연결을 다시 해야 하는 칸(본, 사슬, 방식)은 이을 수 없고 검사가 알린다. 값은 `RetargetInput`으로 매 프레임 준다. 연결한 step은 캐릭터가 함께 쓰므로 바뀌는 설정은 `RetargetStepWork`에 둔다: 칸이 이어진 step만 설정의 사본을 work에 만들고, 실행기가 `Run` 앞에서 사본에 값을 써 넣고 연결할 때와 같은 범위로 다듬는다. `Run`은 사본이 있으면 그것을 읽는다. 전체 비율에 드는 칸(`scaleHorizontal`, `scaleVertical`)은 연결할 때 정하므로 이을 수 없다.
+### 에셋의 모양(RTG4c1)
+
+`profiles[]`의 `RetargetProfile`:
+
+| 칸 | 기본 | 뜻 |
+|---|---|---|
+| `name` | — | 게임이 부르는 이름 |
+| `parent` | 없음 | 이 프로필보다 먼저 켤 프로필 |
+| `isActiveByDefault` | 거짓 | 게임이 프로필을 고르지 않으면 켠다 |
+| `changesSourcePose`, `sourcePose` | 거짓 | 참이면 원본의 리타깃 pose를 바꾼다. 비운 이름은 메시의 기준 pose다 |
+| `changesTargetPose`, `targetPose` | 거짓 | 대상도 같다 |
+| `overrides[]` | 없음 | 바꿀 칸 |
+
+`overrides[]`의 `RetargetOverride`:
+
+| 칸 | 뜻 | 예 |
+|---|---|---|
+| `step` | step이나 목표 step의 이름 | `Legs IK` |
+| `chain` | 적으면 `field`는 그 사슬의 줄에 있는 칸이다(`settings.chains`) | `leg_l` |
+| `field` | 칸의 경로. `chain`을 비우면 정의에서 시작한다 | `positionAlpha`, `settings.alpha`, `isEnabled` |
+| `value` | 값. 명령줄과 같은 표기다(`asset-set`) | `0.5`, `off` |
+
+- UE는 사슬의 줄을 번호로 적어서(`Chains[0]`) 줄이 바뀌면 다른 사슬의 값이 바뀐다. 우리는 이름으로 적는다(RTD20).
+- 켤 프로필을 적은 차례대로 덮는다. 프로필마다 `parent`를 거슬러 올라가 먼 것부터 켠다. 이미 켠 프로필은 다시 켜지 않는다. 같은 칸은 뒤의 것이 이긴다.
+- 켤 프로필은 `BuildRetargetTemplate`에 이름으로 준다. 주지 않으면 `isActiveByDefault`인 것을 목록의 차례대로 켠다. 빈 목록을 주면 아무것도 켜지 않는다.
+- 값은 정의의 사본에 써 넣고, 그 사본으로 실행용 step을 만든다(RTD21). 사본은 공개하지 않은 객체이고 만들자마자 버린다. 에셋은 바뀌지 않는다. 다른 모듈의 step도 따로 할 일이 없다.
+- 꺼진 step도 `isEnabled`를 덮으면 켜진다. `lodLimit`도 바꿀 수 있다.
+- 바꿀 수 없는 칸: `name`, 에셋 참조와 하위 객체의 목록, 목록의 길이.
+- 쓸 수 없는 것(없는 step, 없는 사슬의 줄, 없는 칸, 읽지 못하는 값)은 경고로 알리고 그것만 건너뛴다.
+
+`ValidatePoseRetarget`이 프로필에서 더 찾는 것이다. 경로는 에셋에서 시작한다.
+
+| 까닭 | 칸 |
+|---|---|
+| 이름이 없거나 앞과 겹친 프로필 | `profiles[1].name` |
+| 없는 `parent`, 자신에게 돌아오는 `parent` | `profiles[1].parent` |
+| 바꿀 pose가 없음 | `profiles[1].targetPose` |
+| 없는 step, 없는 사슬의 줄 | `profiles[1].overrides[2].step`, `.chain` |
+| 없는 칸이나 바꿀 수 없는 칸 | `profiles[1].overrides[2].field` |
+| 읽지 못하는 값 | `profiles[1].overrides[2].value` |
+| 프로필만 켰을 때 step에 새로 생기는 잘못(예: 무기 step의 손 본을 비움) | `profiles[1]` + step의 자리와 설명 |
+
+편집 함수도 프로필을 고친다. `RenameRetargetChain`은 `chain`을, 새 함수 `RenameRetargetStep(…, from, to)`은 step의 이름과 `step`을 함께 바꾼다. `UniqueRetargetStepName`은 프로필을 보지 않는다.
+
+### 실행 중에 바꾸기(RTG4c2)
+
+- 적은 값만 있는 프로필은 켜는 조합마다 `RetargetTemplate`을 만들어 둔다. 바꾸는 것은 가리키는 사본을 바꾸는 일이라 싸다.
+- 조합의 수를 센다. 상한과 버리는 규칙은 RTG4c2에서 정한다.
+- 솔버의 기억이 이어지려면 같은 rig와 메시의 `IkRigBinding`을 프로필들이 함께 써야 한다. 번호가 같은 step의 기억은 새 runner의 상태로 옮긴다. 옮길 수 있는지는 step이 정한다(본과 사슬의 구성이 같을 때).
+
+### 매 프레임 바뀌는 값(RTG4d)
+
+- `overrides[]`에 `value` 대신 커브의 이름이나 게임 값의 이름을 적는다. 이을 수 있는 칸은 수, 참·거짓, 벡터다. 연결을 다시 해야 하는 칸(본, 사슬, 방식)은 이을 수 없고 검사가 알린다. 전체 비율에 드는 칸(`scaleHorizontal`, `scaleVertical`)도 연결할 때 정하므로 이을 수 없다.
+- 값은 `RetargetInput`으로 매 프레임 준다. 연결한 step은 캐릭터가 함께 쓰므로 바뀌는 설정은 `RetargetStepWork`에 둔다: 칸이 이어진 step만 설정의 사본을 work에 만들고, 실행기가 `Run` 앞에서 사본에 값을 써 넣고 연결할 때와 같은 범위로 다듬는다. `Run`은 사본이 있으면 그것을 읽는다.
 - 칸이 이어진 step은 지금 값으로 할 일이 없어도 쉬지 않고 사슬도 빼지 않는다. 지금은 연결할 때 세기가 0인 step과 기본값인 사슬을 뺀다. 이어진 칸이 있는지를 연결 문맥으로 알린다. 연결할 때 값을 곱해 두는 곳(무기의 크기와 손의 세기)은 `Run`에서 구하도록 바꾼다.
-- 프로필을 바꿔도 솔버의 기억이 이어지려면 같은 rig와 메시의 `IkRigBinding`을 프로필들이 함께 써야 한다. step의 번호가 같은 기억을 새 runner의 상태로 옮긴다.
-- 프로필을 여러 개 켜면 적은 차례대로 덮는다. 켜는 조합마다 사본이 생기므로 조합의 수를 센다. 상한과 버리는 규칙은 RTG4c에서 정한다.
 
 ## 5.3 그래프 노드(RTG5)
 
