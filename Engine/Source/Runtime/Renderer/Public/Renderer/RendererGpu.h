@@ -2978,7 +2978,8 @@ private:
         Depth,
         Base,
         Shadow,
-        Wireframe
+        Wireframe,
+        LightmapDensity
     };
 
     // pass 묶음 하나의 기록 요청이다. blockStart는 LOD 블록 시작(float 번호 — view는 view 번호 ×
@@ -3105,6 +3106,13 @@ private:
                                const MaterialPassShaders& shaders,
                                const TerrainDrawRequest& request, GBufferOptionalTargets written,
                                uint32& targetSamples) noexcept;
+    // Lightmap Density 항목을 원래 머티리얼 대신 엔진 셰이더로 그리는가다(Ignis 14.19.3절).
+    // 머티리얼에 그 셰이더가 없으면 알리고 참이다. 준비하지 못한 머티리얼은 거짓이다(그리지
+    // 않는다).
+    bool TerrainDensityUsesEngineShaders(graphics::Device& device,
+                                         const TerrainDrawItem& item) noexcept;
+    // 머티리얼에 Lightmap Density 셰이더가 없다고 알린다(revision마다 Error 한 번).
+    static void ReportLightmapDensityMissing(MaterialGpu& material) noexcept;
     // 행의 heightmap 상태가 바뀌었으면 알린다(Ready가 아니면 Warning).
     void ReportTerrainHeightmapState(SceneBuffers& buffers, uint32 row, RenderHandle heightmap,
                                      RenderResourceState state) noexcept;

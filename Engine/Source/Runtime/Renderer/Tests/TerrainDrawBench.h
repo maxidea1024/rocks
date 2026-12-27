@@ -38,6 +38,7 @@ using render::TerrainDrawItem;
 using render::TerrainMaterialOutcome;
 using render::TerrainMaterialPick;
 using render::TerrainRenderDesc;
+using render::TerrainViewDrawMode;
 
 inline constexpr render::RenderSceneId Scene{12, 1, 0};
 inline constexpr uint32 FrameSlots = 2;

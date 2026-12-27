@@ -57,15 +57,20 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
         return visible;
     }
 
-    auto appended = AppendTerrainViewDraws(
-        table, materials_, result.visibleTerrain.View(), result.terrainLods.View(),
-        result.view.wireframe, result.terrainDraws, result.terrainBatchDraws, editorView);
+    const TerrainViewDrawMode mode = result.view.wireframe ? TerrainViewDrawMode::Wireframe
+                                     : result.view.lightmapDensity
+                                         ? TerrainViewDrawMode::LightmapDensity
+                                         : TerrainViewDrawMode::Surface;
+    auto appended = AppendTerrainViewDraws(table, materials_, result.visibleTerrain.View(),
+                                           result.terrainLods.View(), mode, result.terrainDraws,
+                                           result.terrainBatchDraws, editorView);
     if (!appended) {
         return Result<void>::Failure(appended.Error());
     }
 
     result.terrainWaiting = appended.Value();
-    if (!editorView) {
+    // Lightmap Density view에는 편집 덧그리기가 없다(색을 가린다 — Ignis 14.19.3절).
+    if (!editorView || mode == TerrainViewDrawMode::LightmapDensity) {
         return Result<void>::Success();
     }
 

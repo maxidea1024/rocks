@@ -116,6 +116,26 @@ RendererGpu::TerrainMaterialPasses RendererGpu::TerrainPassesOf(graphics::Device
     return out;
 }
 
+bool RendererGpu::TerrainDensityUsesEngineShaders(graphics::Device& device,
+                                                  const TerrainDrawItem& item) noexcept {
+    if (item.pass != MeshPass::LightmapDensity || item.material.IsNull()) {
+        return false;
+    }
+
+    // 프로젝트 셰이더 집합이 없어도 밀도는 보인다(메시와 같다).
+    if (project_ == nullptr) {
+        return true;
+    }
+
+    const TerrainMaterialPasses chosen = TerrainPassesOf(device, item.material);
+    if (chosen.passes == nullptr || chosen.passes->hasLightmapDensity) {
+        return false;
+    }
+
+    ReportLightmapDensityMissing(*chosen.owner);
+    return true;
+}
+
 void RendererGpu::ReportTerrainHeightmapState(SceneBuffers& buffers, uint32 row,
                                               RenderHandle heightmap,
                                               RenderResourceState state) noexcept {
@@ -249,7 +269,8 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
 
     const TerrainRenderDesc& desc = table.Desc(item.row);
     // 위치 전용 항목에는 머티리얼이 없다.
-    const bool materialPass = !item.material.IsNull();
+    const bool materialPass =
+        !item.material.IsNull() && !TerrainDensityUsesEngineShaders(device, item);
     // 프로젝트 셰이더 집합이 없으면 머티리얼 그리기가 없다(메시 머티리얼 pass와 같다).
     if (materialPass && project_ == nullptr) {
         return Result<bool>::Success(false);
@@ -262,10 +283,17 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     MaterialPassShaderChoice choice;
     if (!materialPass) {
         const bool wireframe = item.pass == MeshPass::Wireframe;
+        const bool density = item.pass == MeshPass::LightmapDensity;
         const bool editor = IsEditorMeshPass(item.pass);
-        const bool open = editor      ? EditorPassOpen(item.pass, EditorTerrainInput)
-                          : wireframe ? wireframeTerrainOpen_
-                                      : terrainPositionOpen_;
+        // Lightmap Density 셰이더가 없는 집합이면 렌더러가 view를 Lit으로 바꾸므로 알리지 않는다.
+        if (density && !lightmapDensityOpen_[EditorTerrainInput]) {
+            outcome.incomplete = true;
+            return Result<bool>::Success(false);
+        }
+
+        const bool open = density || (editor      ? EditorPassOpen(item.pass, EditorTerrainInput)
+                                      : wireframe ? wireframeTerrainOpen_
+                                                  : terrainPositionOpen_);
         if (!open) {
             bool& reported = editor      ? hitProxyTerrainMissingReported_
                              : wireframe ? terrainWireframeMissingReported_
@@ -284,7 +312,8 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             return Result<bool>::Success(false);
         }
 
-        positionShaders = editor      ? &EditorPassShaders(item.pass, EditorTerrainInput)
+        positionShaders = density     ? &lightmapDensityShaders_[EditorTerrainInput]
+                          : editor    ? &EditorPassShaders(item.pass, EditorTerrainInput)
                           : wireframe ? &wireframeTerrainShaders_
                           : item.pass == MeshPass::ShadowDepth ? &shadowTerrainShaders_
                                                                : &depthTerrainShaders_;
@@ -542,6 +571,8 @@ RendererGpu::RecordTerrainDraws(TerrainDrawFrame& frame, const TerrainDrawReques
             return pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
         case TerrainPassGroup::Wireframe:
             return pass == MeshPass::Wireframe;
+        case TerrainPassGroup::LightmapDensity:
+            return pass == MeshPass::LightmapDensity;
         }
 
         return false;

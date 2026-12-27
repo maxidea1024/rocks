@@ -175,7 +175,8 @@ TEST(Renderer_TerrainMaterialWithoutTerrainShaders) {
         Array<TerrainDrawItem> items(bench.allocator);
         Array<TerrainDrawItem> batched(bench.allocator);
         REQUIRE(render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows,
-                                               block.View(), false, items, batched));
+                                               block.View(), TerrainViewDrawMode::Surface, items,
+                                               batched));
         REQUIRE(items.Size() == 2 && batched.IsEmpty());
         CHECK(SameItem(items[0], 0, MeshPass::PositionDepth, {}, graphics::CullMode::None) &&
               SameItem(items[1], 0, MeshPass::BasePass, TwoSidedMaterialId,
@@ -328,7 +329,8 @@ TEST(Renderer_TerrainVisibility) {
 
 // view 그리기: 불투명은 위치 전용 depth + base(cull Back), 양면은 cull None, 마스크는 머티리얼
 // depth, 음수 행렬식은 Front, Wait는 빼고 센다. Wireframe view는 Wireframe 항목만(WPO 없는
-// 머티리얼은 머티리얼 없음·cull None)이다.
+// 머티리얼은 머티리얼 없음·cull None)이다. Lightmap Density view도 항목 하나이고 cull은 머티리얼의
+// 것이다. 마스크만 머티리얼을 갖는다(Ignis 14.19.3절).
 TEST(Renderer_TerrainViewDraws) {
     DrawBench bench;
     REQUIRE(bench.ready);
@@ -360,8 +362,9 @@ TEST(Renderer_TerrainViewDraws) {
     const uint32 rows[] = {0, 1, 2, 3, 4};
     Array<TerrainDrawItem> items(bench.allocator);
     Array<TerrainDrawItem> batched(bench.allocator);
-    auto appended = render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows,
-                                                   block.View(), false, items, batched);
+    auto appended =
+        render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows, block.View(),
+                                       TerrainViewDrawMode::Surface, items, batched);
     REQUIRE(appended);
     CHECK(appended.Value() == 1);
     REQUIRE(items.Size() == 8);
@@ -378,8 +381,9 @@ TEST(Renderer_TerrainViewDraws) {
     CHECK(SameItem(items[7], 3, MeshPass::BasePass, draw, graphics::CullMode::Front));
 
     Array<TerrainDrawItem> wire(bench.allocator);
-    auto wired = render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows,
-                                                block.View(), true, wire, batched);
+    auto wired =
+        render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows, block.View(),
+                                       TerrainViewDrawMode::Wireframe, wire, batched);
     REQUIRE(wired);
     CHECK(batched.IsEmpty());
     REQUIRE(wire.Size() == 4);
@@ -387,6 +391,19 @@ TEST(Renderer_TerrainViewDraws) {
         CHECK(item.pass == MeshPass::Wireframe && item.material.IsNull() &&
               item.cull == graphics::CullMode::None);
     }
+
+    Array<TerrainDrawItem> density(bench.allocator);
+    auto measured =
+        render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows, block.View(),
+                                       TerrainViewDrawMode::LightmapDensity, density, batched);
+    REQUIRE(measured);
+    CHECK(measured.Value() == 1 && batched.IsEmpty());
+    REQUIRE(density.Size() == 4);
+    constexpr MeshPass Density = MeshPass::LightmapDensity;
+    CHECK(SameItem(density[0], 0, Density, {}, graphics::CullMode::Back) && density[0].lod == 1);
+    CHECK(SameItem(density[1], 1, Density, {}, graphics::CullMode::None));
+    CHECK(SameItem(density[2], 2, Density, MaskedMaterialId, graphics::CullMode::Back));
+    CHECK(SameItem(density[3], 3, Density, {}, graphics::CullMode::Front));
 }
 
 // 머티리얼 종류마다의 항목(45.2.12절 TNR1d2): 투명은 Translucent, 굴절 투명은 Distortion도, 물은
@@ -416,7 +433,7 @@ TEST(Renderer_TerrainBatchedDraws) {
     Array<TerrainDrawItem> items(bench.allocator);
     Array<TerrainDrawItem> batched(bench.allocator);
     REQUIRE(render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows, block.View(),
-                                           false, items, batched));
+                                           TerrainViewDrawMode::Surface, items, batched));
     REQUIRE(items.Size() == 2 && batched.Size() == 5);
     CHECK(items[0].row == 4 && items[1].row == 4);
     constexpr graphics::CullMode Back = graphics::CullMode::Back;
@@ -456,9 +473,17 @@ TEST(Renderer_TerrainBatchedDraws) {
     Array<TerrainDrawItem> wire(bench.allocator);
     Array<TerrainDrawItem> wireBatched(bench.allocator);
     REQUIRE(render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows, block.View(),
-                                           true, wire, wireBatched));
+                                           TerrainViewDrawMode::Wireframe, wire, wireBatched));
     REQUIRE(wire.Size() == 4 && wireBatched.IsEmpty());
     CHECK(wire[0].row == 0 && wire[1].row == 1 && wire[2].row == 2 && wire[3].row == 4);
+
+    // Lightmap Density view는 투명·물도 뺀다.
+    Array<TerrainDrawItem> density(bench.allocator);
+    REQUIRE(render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows, block.View(),
+                                           TerrainViewDrawMode::LightmapDensity, density,
+                                           wireBatched));
+    REQUIRE(density.Size() == 1 && wireBatched.IsEmpty());
+    CHECK(density[0].row == 4 && density[0].pass == MeshPass::LightmapDensity);
 
     Array<TerrainDrawItem> shadows(bench.allocator);
     Array<render::ShadowStaticCaster> casters(bench.allocator);
@@ -613,7 +638,7 @@ TEST(Renderer_TerrainCullEntries) {
     Array<TerrainDrawItem> items(bench.allocator);
     Array<TerrainDrawItem> batched(bench.allocator);
     REQUIRE(render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows, block.View(),
-                                           false, items, batched));
+                                           TerrainViewDrawMode::Surface, items, batched));
     REQUIRE(items.Size() == 6 && batched.IsEmpty());
     for (const TerrainDrawItem& item : items) {
         CHECK(item.listEntry == render::NoTerrainListEntry);

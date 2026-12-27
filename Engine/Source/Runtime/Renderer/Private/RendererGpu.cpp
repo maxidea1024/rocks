@@ -4494,6 +4494,19 @@ RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode
     return pipeline;
 }
 
+void RendererGpu::ReportLightmapDensityMissing(MaterialGpu& material) noexcept {
+    if (material.lightmapDensityMissingReported) {
+        return;
+    }
+
+    material.lightmapDensityMissingReported = true;
+    Log::Error(LogRenderer,
+               "Render material {Index}:{Generation} has no Lightmap Density shaders (recook it "
+               "with development shaders); Lightmap Density views draw it without its opacity mask "
+               "and world position offset",
+               material.id.slot.index, material.id.slot.generation);
+}
+
 bool RendererGpu::HasLightmapDensityShaders() const noexcept {
     bool open = true;
     for (const bool input : lightmapDensityOpen_) {
@@ -12456,7 +12469,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (batch.skinRow != NoSkinRow) {
                 const RenderMesh* mesh = renderer_->Meshes().Find(batch.mesh);
                 const bool clothSection =
-                    mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
+                    mesh != nullptr && FindRenderClothSection(*mesh, batch.section) != nullptr;
                 const bool morphMesh =
                     !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
                 passes = SkinnedPassesOf(material, clothSection, morphMesh);
@@ -12466,14 +12479,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return true;
             }
 
-            if (!material->lightmapDensityMissingReported) {
-                material->lightmapDensityMissingReported = true;
-                Log::Error(LogRenderer,
-                           "Render material {Index}:{Generation} has no Lightmap Density shaders "
-                           "(recook it with development shaders); Lightmap Density views draw it "
-                           "without its opacity mask and world position offset",
-                           batch.material.slot.index, batch.material.slot.generation);
-            }
+            ReportLightmapDensityMissing(*material);
 
             return false;
         };
@@ -12529,20 +12535,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 materialDraws = recorded.Value();
             }
 
-            // 지형 Wireframe(45.2.10절 TNR1b3b2 — 위치 전용은 엔진 지형 셋, WPO는 머티리얼)이다.
+            // 지형 Wireframe(45.2.10절 TNR1b3b2 — 위치 전용은 엔진 지형 셋, WPO는 머티리얼)이나
+            // Lightmap Density(Ignis 14.19.3절 — 라이트맵을 받지 않는 색)다.
             TerrainDrawRequest terrainRequest;
-            terrainRequest.group = TerrainPassGroup::Wireframe;
+            terrainRequest.group =
+                densityView ? TerrainPassGroup::LightmapDensity : TerrainPassGroup::Wireframe;
             terrainRequest.items = view.terrainDraws.View();
             terrainRequest.blockStart = static_cast<uint32>(viewIndex) * terrainLodCells;
             terrainRequest.sampleCount = viewSamples;
             terrainRequest.viewConstantSamples = viewConstantSamples;
-            auto wireTerrain = recordTerrain(terrainRequest, wireAccesses);
-            if (!wireTerrain) {
-                return Result<void>::Failure(wireTerrain.Error());
+            auto terrainDraws = recordTerrain(terrainRequest, modeAccesses);
+            if (!terrainDraws) {
+                return Result<void>::Failure(terrainDraws.Error());
             }
 
             const usize drawCount =
-                engineDraws.Size() + materialDraws.Size() + wireTerrain.Value().Size();
+                engineDraws.Size() + materialDraws.Size() + terrainDraws.Value().Size();
             auto draws = graph.Arena().TryNewArray<DrawBatch>(drawCount + 1);
             MeshPassParameters* modeParameters = graph.AllocateParameters<MeshPassParameters>();
             auto modeFailures = graph.Arena().TryNew<PassFailures>();
@@ -12558,9 +12566,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 draws.Value()[engineDraws.Size() + index] = materialDraws[index];
             }
 
-            for (usize index = 0; index < wireTerrain.Value().Size(); ++index) {
+            for (usize index = 0; index < terrainDraws.Value().Size(); ++index) {
                 draws.Value()[engineDraws.Size() + materialDraws.Size() + index] =
-                    wireTerrain.Value()[index];
+                    terrainDraws.Value()[index];
             }
 
             graphics::TextureDesc colorDesc;
@@ -13787,10 +13795,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // 구운 조명에 화면 AO를 곱한다(30.6.8절 RS7e3 — AO decal 뒤, 직접광을 더하기 전).
         if (drawMaterials && deferred &&
-            StaticAmbientOcclusionNeeded(
-                view.view, (view.constants.viewFlags & ViewFlagBakedLighting) != 0,
-                screenAo != aoWhite,
-                ResolveIndirectLightingMethods(view.view.post, IndirectLightingCaps{}))) {
+            StaticAmbientOcclusionNeeded(view.view,
+                                         (view.constants.viewFlags & ViewFlagBakedLighting) != 0,
+                                         screenAo != aoWhite, view.view.indirectLighting)) {
             if (!staticAmbientOcclusion_.IsOpen()) {
                 if (!staticAmbientOcclusionMissingReported_) {
                     staticAmbientOcclusionMissingReported_ = true;

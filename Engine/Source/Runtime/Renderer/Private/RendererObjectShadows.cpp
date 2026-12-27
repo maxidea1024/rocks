@@ -244,8 +244,7 @@ Result<void> Renderer::CollectUnmaskedReceivers(const RenderScene& scene,
     receivers.isEverywhere = scene.Terrains().LiveCount() > 0;
     for (const RenderViewResult& view : views) {
         const bool voxelsReceive =
-            ResolveIndirectLightingMethods(view.view.post, indirectLightingCaps_).gi ==
-            DynamicGiMethod::VoxelConeTracing;
+            view.view.indirectLighting.gi == DynamicGiMethod::VoxelConeTracing;
         receivers.isEverywhere =
             receivers.isEverywhere || voxelsReceive || !view.heterogeneousVolumes.volumes.IsEmpty();
         receivers.hasVolumetricFog = receivers.hasVolumetricFog || view.volumetricFog.enabled;

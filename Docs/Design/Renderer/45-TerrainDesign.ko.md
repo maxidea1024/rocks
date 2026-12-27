@@ -251,7 +251,7 @@
     - 머티리얼 묶기 공유: 메시 머티리얼 그리기의 머티리얼 묶기 몫(텍스처·샘플러·상수·파이프라인 상태)을 `RendererGpu::BuildMaterialDraw` 멤버로 꺼내 메시와 지형이 같이 쓴다(같은 규칙을 두 벌 두지 않는다).
     - 묶기 풀기: 지형 그리기 뒤 단계마다 `ClearTexture`와 `SetSampler(…, nullptr)`를 둘 다 한다(샘플러만 풀면 다음 그리기가 같은 자리 텍스처를 다시 묶지 않을 때 지형 heightmap이 남는다).
     - 진단 기록: `TerrainDrawRecord{pass, shadowCache, row, record, blockStart, firstIndex, indexCount, fallbackHeightmap}`(공개 `TerrainDrawRecord.h`)이고 pass는 따로 enum을 두지 않고 `MeshPass`(depth·base·그림자·Wireframe)와 `shadowCache`(그림자 캐시 정적 pass면 참)로 나타낸다.
-    - pass 묶음: `TerrainPassGroup{Depth, Base, Shadow, Wireframe}`과 `TerrainDrawRequest`(묶음·항목·블록 시작·sample 수·GBuffer 여부·P1 여부·그림자 캐시 여부), 결과 `TerrainDrawOutcome{incomplete, pending}`이다. `incomplete`는 캐시 완전성, `pending`은 capture 다시 찍기에 쓴다.
+    - pass 묶음: `TerrainPassGroup{Depth, Base, Shadow, Wireframe, LightmapDensity}`(마지막은 개정 792 — Ignis 14.19.3절)과 `TerrainDrawRequest`(묶음·항목·블록 시작·sample 수·GBuffer 여부·P1 여부·그림자 캐시 여부), 결과 `TerrainDrawOutcome{incomplete, pending}`이다. `incomplete`는 캐시 완전성, `pending`은 capture 다시 찍기에 쓴다.
     - 캐시 완전성: `ShadowCacheQuery::entryComplete`(새 칸)를 둔다. `PrepareShadowCache`가 항목의 `complete`를 넘기고 `ChooseShadowCacheMode`는 `entryComplete`가 거짓이면 Reuse 대신 Refresh다. 새 Refresh 항목의 `complete`는 `ExportShadowCacheEntry(…, view, complete)`가 정한다(인자를 더한다).
     - GBuffer 판정: `ViewNeedsGBufferD`·`ViewShadingModelMask`가 지형 base 항목도 본다(인자 `Span<const TerrainDrawItem>` 더함 — 지형만 Subsurface 등을 쓰면 GBuffer D를 빠뜨리지 않게).
     - 머티리얼 대체: 지형 머티리얼이 `Terrain` pass를 갖지 않으면 엔진 기본 머티리얼(`M_DefaultSurface` — 모든 정점 입력으로 쿠킹된다)로 그리고 Warning 한 번이다. 엔진 기본 머티리얼도 `Terrain` pass가 없으면(옛 쿠킹) Error 한 번·그리지 않는다.
