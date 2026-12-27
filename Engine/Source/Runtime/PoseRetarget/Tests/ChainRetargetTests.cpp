@@ -551,4 +551,27 @@ TEST(ChainRetarget_KeepsThePlacedPelvis) {
     }
 }
 
+// 골반이 사슬에 있으면 뒤에 도는 사슬이 정한다.
+TEST(ChainRetarget_MovesThePelvisOfAChain) {
+    RetargetScene scene;
+    FillBody(scene.source, {});
+    FillBody(scene.target, {});
+    AddBodyChains(scene, {}, {});
+    for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+        scene.AddChain(side, "base", "root", "pelvis");
+    }
+
+    scene.Map("base", "base");
+    scene.AddPelvis();
+    RetargetChainSettings rest;
+    rest.chain = scene.Intern("base");
+    rest.rotationAlpha = 0.0f;
+    scene.AddChains({&rest, 1});
+    REQUIRE(scene.Bind());
+    const uint32 pelvis = scene.source.Find("pelvis");
+    scene.source.Turn(pelvis, Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 1.0));
+    CHECK(scene.Run().rejectedStep == RetargetResult::None);
+    CHECK(ik_test::NearRotation(Quatd::Identity(), scene.result[pelvis].rotation, 1.0e-4));
+}
+
 } // namespace rocks::chain_retarget_tests_file

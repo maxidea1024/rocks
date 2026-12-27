@@ -151,6 +151,7 @@ TEST(RetargetRootMotion_PlacesTheRoot) {
         const Transform3d expected = scene.Expected();
         CHECK(ik_test::NearPoint(expected.translation, scene.After("root").translation, 2.0e-3));
         CHECK(ik_test::NearRotation(expected.rotation, scene.After("root").rotation, 1.0e-4));
+        CHECK(ik_test::NearPoint(scene.Before("root").scale, scene.After("root").scale, 1.0e-4));
         // 골반과 사슬은 제자리다.
         for (const StringView still : {"pelvis", "hand_l", "toe_r", "head", "tail_0", "tail_1"}) {
             CHECK(scene.IsStill(still));
@@ -296,6 +297,38 @@ TEST(RetargetRootMotion_HoldsTheBodyBelowAChainThroughTheRoot) {
     }
 }
 
+// 루트에서 시작하는 사슬은 루트 아래의 첫 본을 제자리에 둔다.
+TEST(RetargetRootMotion_HoldsTheRestOfAChainFromTheRoot) {
+    RootScene scene(1409);
+    scene.AddMappedChain("reach", "root", "ik_hand");
+    scene.settings.globalOffset = Vec3(3, 4, 5);
+    REQUIRE(scene.BindRoot());
+    scene.PoseRoot();
+    CHECK(scene.RunBones().rejectedStep == RetargetResult::None);
+    CHECK(!scene.IsStill("root"));
+    CHECK(scene.IsStill("ik_root"));
+    CHECK(scene.IsStill("ik_hand"));
+}
+
+// 원본의 루트가 간 거리에는 골반의 비율을 축마다 곱한다.
+TEST(RetargetRootMotion_ScalesEachAxisLikeThePelvis) {
+    RetargetScene scene;
+    FillBody(scene.source, {});
+    FillBody(scene.target, {.size = 0.5f});
+    AddBodyChains(scene, {}, {});
+    PelvisRetargetSettings pelvis;
+    pelvis.scaleHorizontal = 3.0f;
+    pelvis.scaleVertical = 0.5f;
+    scene.AddPelvis(pelvis);
+    auto step = RootMotionStep::Make({}, scene.allocator);
+    REQUIRE(step.IsOk());
+    scene.AddStep(Move(step.Value()));
+    REQUIRE(scene.Bind());
+    scene.source.pose[0].translation = Vec3(20, 40, 8);
+    CHECK(scene.Run().rejectedStep == RetargetResult::None);
+    CHECK(ik_test::NearPoint(Vec3d(30, 60, 2), scene.result[0].translation, 1.0e-3));
+}
+
 // 골반을 적지 않아도 사슬의 시작 본은 제자리에 둔다. 이름을 적으면 rig의 것보다 이긴다.
 TEST(RetargetRootMotion_HoldsTheChainsWithoutAPelvis) {
     RootScene scene(1401);
@@ -361,8 +394,14 @@ TEST(RetargetRootMotion_SkipsBonesTheLodLeavesOut) {
     CHECK(scene.RunBones({&pelvis, 1}).rejectedStep == RetargetResult::None);
     CHECK(ik_test::NearPoint(scene.binding->Target().PoseComponent(0).translation,
                              scene.After("root").translation, 1.0e-3));
+    // 골반을 보지 않아도 루트가 없으면 쉰다.
+    RootScene copying(1403);
+    REQUIRE(copying.BindRoot());
+    copying.PoseRoot();
     const StringView root = "root";
-    CHECK(scene.RunBones({&root, 1}).rejectedStep == RetargetResult::None);
+    for (RootScene* const one : {&scene, &copying}) {
+        CHECK(one->RunBones({&root, 1}).rejectedStep == RetargetResult::None);
+    }
 }
 
 TEST(RetargetRootMotion_ReportsWhatItCannotUse) {
@@ -429,6 +468,7 @@ TEST(RetargetRootMotion_ReportsWhatItCannotUse) {
     grip.PoseRoot();
     CHECK(grip.RunBones().rejectedStep == RetargetResult::None);
     CHECK(grip.IsStill("hand_l"));
+    CHECK(grip.FollowsParent("VB grip") && !grip.IsStill("VB grip"));
 }
 
 TEST(RetargetRootMotion_FailsWithoutMemory) {
