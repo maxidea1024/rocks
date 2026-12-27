@@ -97,7 +97,7 @@ struct TryoutCells {
 
     bool Open() noexcept {
         if (!SyncLevelsForTryout(*project.world) ||
-            !EncodeLevelForTryout(env.allocator, *project.world, project.level, nullptr, body) ||
+            !EncodeLevelForTryout(env.allocator, *project.world, project.level, body) ||
             !EncodeLevelStreamingForTryout(env.allocator, *project.world, project.level,
                                            project.hooks, project.set, body)) {
             return false;
@@ -114,8 +114,8 @@ struct TryoutCells {
 
         world = Move(made.Value());
         TryoutLevelAdoption report;
-        auto prepared = PrepareTryoutStreamingLevel(env.allocator, *world, body, nullptr, cells,
-                                                    report, nullptr);
+        auto prepared =
+            PrepareTryoutStreamingLevel(env.allocator, *world, body, cells, report, nullptr);
         return prepared && world->ReserveMainLevel(prepared.Value().Level()) &&
                AdoptPreparedTryoutLevel(*world, Move(prepared.Value()), report);
     }

@@ -14,7 +14,7 @@ namespace render_scene_instanced_tests_file {
 using namespace rocks::test::render_scene_test_support;
 using namespace rocks::test::instanced_scene_copy;
 
-constexpr AssetId ReplacementMaterial{Guid{0x5253494e00000000ull, 1}};
+constexpr AssetId InstancedReplacementMaterial{Guid{0x5253494e00000000ull, 1}};
 
 // 인스턴스 메시 하나를 그리는 장면이다. 받아들인 packet을 렌더러처럼 적용한다: 장면 인스턴스는 늘
 // 하나 이하이고 갱신은 그 인스턴스의 것이어야 한다.
@@ -296,7 +296,7 @@ TEST(WorldIntegration_RenderSceneInstancedUpdatesWhileWaiting) {
     InstancedRig rig;
     REQUIRE(rig.Show(3));
     const render::RenderInstanceId first = rig.instance;
-    REQUIRE(rig.Reload(ReplacementMaterial));
+    REQUIRE(rig.Reload(InstancedReplacementMaterial));
     REQUIRE(rig.Edit(
         [](InstancedStaticMeshComponent& ism) noexcept { return ism.RemoveInstance(1).IsOk(); }));
     REQUIRE(rig.Step());
@@ -311,7 +311,7 @@ TEST(WorldIntegration_RenderSceneInstancedUpdatesWhileWaiting) {
     CHECK(rig.Changes().instanceGroupUpdates[0].transformSlots.Size() == 1);
     CHECK(rig.Matches());
 
-    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
+    rig.resources.Ensure(InstancedReplacementMaterial).state = MaterialRenderState::Ready;
     REQUIRE(rig.Step());
     REQUIRE(rig.Changes().adds.Size() == 1 && rig.Changes().removes.Size() == 1);
     REQUIRE(rig.Changes().instanceGroupUpdates.Size() == 1);
@@ -324,7 +324,7 @@ TEST(WorldIntegration_RenderSceneInstancedUpdatesWhileWaiting) {
 TEST(WorldIntegration_RenderSceneInstancedRefillsWhileWaiting) {
     InstancedRig rig;
     REQUIRE(rig.Show(3));
-    REQUIRE(rig.Reload(ReplacementMaterial));
+    REQUIRE(rig.Reload(InstancedReplacementMaterial));
     REQUIRE(rig.Step());
     REQUIRE(rig.Edit([](InstancedStaticMeshComponent& ism) noexcept {
         return ism.ClearInstances().IsOk() && ism.AddInstance(RenderAt(12.0)).IsOk();
@@ -332,7 +332,7 @@ TEST(WorldIntegration_RenderSceneInstancedRefillsWhileWaiting) {
     REQUIRE(rig.Step());
     CHECK(rig.instance.slot.IsNull() || rig.Matches());
 
-    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
+    rig.resources.Ensure(InstancedReplacementMaterial).state = MaterialRenderState::Ready;
     REQUIRE(rig.Step());
     CHECK(!rig.instance.slot.IsNull() && rig.Matches());
 }
@@ -376,8 +376,8 @@ TEST(WorldIntegration_RenderSceneInstancedRejectedReplace) {
     InstancedRig rig;
     REQUIRE(rig.Show(3));
     const render::RenderInstanceId first = rig.instance;
-    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
-    REQUIRE(rig.Reload(ReplacementMaterial));
+    rig.resources.Ensure(InstancedReplacementMaterial).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Reload(InstancedReplacementMaterial));
     REQUIRE(rig.Step(false));
     CHECK(rig.Changes().adds.Size() == 1 && rig.Changes().removes.Size() == 1);
 

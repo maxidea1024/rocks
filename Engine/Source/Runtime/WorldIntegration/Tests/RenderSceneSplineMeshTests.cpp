@@ -14,7 +14,7 @@ namespace render_scene_spline_mesh_tests_file {
 
 using namespace rocks::test::render_scene_test_support;
 
-constexpr AssetId ReplacementMaterial{Guid{0x5253534d00000000ull, 1}};
+constexpr AssetId SplineReplacementMaterial{Guid{0x5253534d00000000ull, 1}};
 
 // 스플라인 메시 하나를 그리는 장면이다. 받아들인 packet을 렌더러처럼 적용한다.
 struct SplineRig : SceneRig {
@@ -235,13 +235,13 @@ TEST(WorldIntegration_RenderSceneSplineMeshBendsWhileWaiting) {
     SplineRig rig;
     REQUIRE(rig.Show());
     const render::RenderInstanceId first = rig.instance;
-    REQUIRE(rig.Reload(ReplacementMaterial) && rig.Step());
+    REQUIRE(rig.Reload(SplineReplacementMaterial) && rig.Step());
     CHECK(rig.KeepsInstance() && rig.scene->PendingPrimitives() == 1);
     REQUIRE(rig.Bend(800.0) && rig.Step());
     REQUIRE(rig.KeepsInstance() && rig.Changes().splineMeshUpdates.Size() == 1);
     CHECK(rig.instance == first && rig.Matches());
 
-    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
+    rig.resources.Ensure(SplineReplacementMaterial).state = MaterialRenderState::Ready;
     REQUIRE(rig.Step());
     REQUIRE(rig.Changes().adds.Size() == 1 && rig.Changes().removes.Size() == 1);
     CHECK(rig.Changes().splineMeshUpdates.IsEmpty());
