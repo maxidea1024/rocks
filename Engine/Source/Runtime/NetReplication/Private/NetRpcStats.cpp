@@ -98,57 +98,64 @@ Span<DropStat> DropsOf(NetRpcStage stage) noexcept {
 
 } // namespace
 
-constinit NetStat StatRpcCalled{"net.rpc.called",   NetStatKind::Counter, NetStatScope::Host,
-                                NetStatAlways,      NetStatUnit::Count,   "RPC calls made here"};
-constinit NetStat StatRpcLocal{"net.rpc.local",    NetStatKind::Counter, NetStatScope::Host,
-                               NetStatAlways,      NetStatUnit::Count,
-                               "RPC calls that ran here at once"};
-constinit NetStat StatRpcQueued{"net.rpc.queued",   NetStatKind::Counter, NetStatScope::Host,
-                                NetStatAlways,      NetStatUnit::Count,   "RPC calls to be sent"};
+constinit NetStat StatRpcCalled{"net.rpc.called", NetStatKind::Counter, NetStatScope::Host,
+                                NetStatAlways,    NetStatUnit::Count,   "RPC calls made here"};
+constinit NetStat StatRpcLocal{"net.rpc.local",    NetStatKind::Counter,
+                               NetStatScope::Host, NetStatAlways,
+                               NetStatUnit::Count, "RPC calls that ran here at once"};
+constinit NetStat StatRpcQueued{"net.rpc.queued", NetStatKind::Counter, NetStatScope::Host,
+                                NetStatAlways,    NetStatUnit::Count,   "RPC calls to be sent"};
 
-constinit NetStat StatRpcEnqueued{"net.rpc.enqueued", NetStatKind::Counter, NetStatScope::Host,
-                                  NetStatAlways,      NetStatUnit::Count,
-                                  "RPCs waiting for a connection, each connection counted"};
-constinit NetStat StatRpcConfirmed{"net.rpc.confirmed", NetStatKind::Counter, NetStatScope::Host,
-                                   NetStatAlways,       NetStatUnit::Count,
-                                   "Reliable RPCs that the other side has"};
-constinit NetStat StatRpcUnreliableSent{
-    "net.rpc.unreliable_sent", NetStatKind::Counter, NetStatScope::Host,
-    NetStatAlways,             NetStatUnit::Count,   "Unreliable RPCs sent"};
-constinit NetStat StatRpcResent{"net.rpc.resent", NetStatKind::Counter, NetStatScope::Host,
-                                NetStatAlways,    NetStatUnit::Count,
-                                "Reliable RPCs sent again after a loss"};
+constinit NetStat StatRpcEnqueued{
+    "net.rpc.enqueued", NetStatKind::Counter,
+    NetStatScope::Host, NetStatAlways,
+    NetStatUnit::Count, "RPCs waiting for a connection, each connection counted"};
+constinit NetStat StatRpcConfirmed{"net.rpc.confirmed", NetStatKind::Counter,
+                                   NetStatScope::Host,  NetStatAlways,
+                                   NetStatUnit::Count,  "Reliable RPCs that the other side has"};
+constinit NetStat StatRpcUnreliableSent{"net.rpc.unreliable_sent", NetStatKind::Counter,
+                                        NetStatScope::Host,        NetStatAlways,
+                                        NetStatUnit::Count,        "Unreliable RPCs sent"};
+constinit NetStat StatRpcResent{"net.rpc.resent",   NetStatKind::Counter,
+                                NetStatScope::Host, NetStatAlways,
+                                NetStatUnit::Count, "Reliable RPCs sent again after a loss"};
 constinit NetStat StatRpcUnresolvedArg{
-    "net.rpc.unresolved_arg", NetStatKind::Counter, NetStatScope::Host,
-    NetStatAlways,            NetStatUnit::Count,
+    "net.rpc.unresolved_arg",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
     "RPC object arguments sent as null because the other side does not have the object"};
 
-constinit NetStat StatRpcReceived{"net.rpc.received", NetStatKind::Counter, NetStatScope::Host,
-                                  NetStatAlways,      NetStatUnit::Count,
-                                  "RPCs received for the first time"};
-constinit NetStat StatRpcExecuted{"net.rpc.executed", NetStatKind::Counter, NetStatScope::Host,
-                                  NetStatAlways,      NetStatUnit::Count, "Received RPCs that ran"};
-constinit NetStat StatRpcEmpty{"net.rpc.empty", NetStatKind::Counter, NetStatScope::Host,
-                               NetStatAlways,   NetStatUnit::Count,
-                               "Received reliable RPCs that their sender had cancelled"};
-constinit NetStat StatRpcDuplicate{"net.rpc.duplicate", NetStatKind::Counter, NetStatScope::Host,
-                                   NetStatAlways,       NetStatUnit::Count,
-                                   "Reliable RPCs received again"};
-constinit NetStat StatRpcRetried{"net.rpc.retried", NetStatKind::Counter, NetStatScope::Host,
-                                 NetStatAlways,     NetStatUnit::Count,
-                                 "RPCs that could not be taken yet and must be sent again"};
+constinit NetStat StatRpcReceived{"net.rpc.received", NetStatKind::Counter,
+                                  NetStatScope::Host, NetStatAlways,
+                                  NetStatUnit::Count, "RPCs received for the first time"};
+constinit NetStat StatRpcExecuted{"net.rpc.executed", NetStatKind::Counter,
+                                  NetStatScope::Host, NetStatAlways,
+                                  NetStatUnit::Count, "Received RPCs that ran"};
+constinit NetStat StatRpcEmpty{
+    "net.rpc.empty",    NetStatKind::Counter,
+    NetStatScope::Host, NetStatAlways,
+    NetStatUnit::Count, "Received reliable RPCs that their sender had cancelled"};
+constinit NetStat StatRpcDuplicate{"net.rpc.duplicate", NetStatKind::Counter,
+                                   NetStatScope::Host,  NetStatAlways,
+                                   NetStatUnit::Count,  "Reliable RPCs received again"};
+constinit NetStat StatRpcRetried{
+    "net.rpc.retried",  NetStatKind::Counter,
+    NetStatScope::Host, NetStatAlways,
+    NetStatUnit::Count, "RPCs that could not be taken yet and must be sent again"};
 constinit NetStat StatRpcDeferredRate{
     "net.rpc.deferred_rate", NetStatKind::Counter, NetStatScope::Host,
     NetStatAlways,           NetStatUnit::Count,   "Reliable RPCs that waited for a rate limit"};
 constinit NetStat StatRpcEpochSkipped{
     "net.rpc.epoch_skipped", NetStatKind::Counter, NetStatScope::Host,
     NetStatAlways,           NetStatUnit::Count,   "RPC frames skipped, for another world"};
-constinit NetStat StatRpcQueueDepth{"net.rpc.queue_depth", NetStatKind::Gauge, NetStatScope::Host,
-                                    NetStatAlways,         NetStatUnit::Count,
-                                    "Received RPCs that are ready to run"};
-constinit NetStat StatRpcWaiting{"net.rpc.waiting", NetStatKind::Gauge, NetStatScope::Host,
-                                 NetStatAlways,     NetStatUnit::Count,
-                                 "Received reliable RPCs that wait for an earlier one"};
+constinit NetStat StatRpcQueueDepth{"net.rpc.queue_depth", NetStatKind::Gauge,
+                                    NetStatScope::Host,    NetStatAlways,
+                                    NetStatUnit::Count,    "Received RPCs that are ready to run"};
+constinit NetStat StatRpcWaiting{
+    "net.rpc.waiting", NetStatKind::Gauge, NetStatScope::Host,
+    NetStatAlways,     NetStatUnit::Count, "Received reliable RPCs that wait for an earlier one"};
 
 const NetStat* FindRpcDropStat(NetRpcStage stage, NetRpcDrop reason) noexcept {
     for (const DropStat& entry : DropsOf(stage)) {
@@ -222,8 +229,8 @@ Result<void> TryRegisterNetRpcStats() noexcept {
     for (NetStat* stat :
          {&StatRpcCalled, &StatRpcLocal, &StatRpcQueued, &StatRpcEnqueued, &StatRpcConfirmed,
           &StatRpcUnreliableSent, &StatRpcResent, &StatRpcUnresolvedArg, &StatRpcReceived,
-          &StatRpcExecuted, &StatRpcEmpty, &StatRpcDuplicate, &StatRpcRetried,
-          &StatRpcDeferredRate, &StatRpcEpochSkipped, &StatRpcQueueDepth, &StatRpcWaiting}) {
+          &StatRpcExecuted, &StatRpcEmpty, &StatRpcDuplicate, &StatRpcRetried, &StatRpcDeferredRate,
+          &StatRpcEpochSkipped, &StatRpcQueueDepth, &StatRpcWaiting}) {
         stats.PushBack(stat);
     }
 

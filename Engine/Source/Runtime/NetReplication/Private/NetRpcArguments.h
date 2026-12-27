@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Text/StringView.h>
 #include <NetReplication/NetTypeSchema.h>
 
 namespace rocks {
@@ -14,7 +15,8 @@ namespace rocks::net {
 //
 // 사용 예:
 //   NetRpcArguments arguments;
-//   if (auto taken = arguments.TryCapture(rpc, values, context); !taken) { return taken; }
+//   StringView failed;
+//   if (auto taken = arguments.TryCapture(rpc, values, context, failed); !taken) { ... }
 //   arguments.Write(writer, context);
 //   ...
 //   NetRpcArguments received;
@@ -28,9 +30,9 @@ public:
     NetRpcArguments& operator=(const NetRpcArguments&) = delete;
 
     // 매개변수마다의 값(NetRpcSink::Submit)을 담는다. 한 번 부른다. 오류: NetSchema::Quantize의
-    // 것.
+    // 것. 값 때문에 실패하면 failed에 그 매개변수의 이름을 둔다.
     Result<void> TryCapture(const NetRpcSchema& rpc, Span<const void* const> values,
-                            const NetValueContext& context) noexcept;
+                            const NetValueContext& context, StringView& failed) noexcept;
     // 상대가 보낸 것을 담는다. 한 번 부른다. 오류: NetSchema::Read의 것.
     Result<void> TryRead(const NetRpcSchema& rpc, NetBitReader& reader,
                          const NetValueContext& context) noexcept;

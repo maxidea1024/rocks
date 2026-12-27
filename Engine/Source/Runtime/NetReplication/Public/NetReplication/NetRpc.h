@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Error.h>
 #include <Core/Text/StringView.h>
 
 // RPC를 주고받는 두 쪽이 함께 쓰는 값이다(Docs/Design/GameNetworking 8.5·8.16·8.19절).
@@ -9,28 +10,37 @@ namespace rocks::net {
 // 호출 하나가 본문까지 가지 못한 까닭이다.
 enum class NetRpcDrop : uint8 {
     None,
-    NotOwner,         // 부른 쪽이나 보낸 쪽이 객체를 소유하지 않는다
-    NoObject,         // 상대나 이쪽에 그 객체가 없다
-    NotStarted,       // 플레이어가 아직 시작하지 않았다
-    Rate,             // 빈도 한도를 넘었다
-    BadArgument,      // 보낼 수 없는 인자다
-    TooLarge,         // 인자가 너무 크다
-    NoMemory,         // 메모리가 없다
-    Disconnected,     // 연결이 닫혔거나 닫는 중이다
-    WrongSide,        // 이쪽에서 부를 수 없는 방향이다
+    NotOwner,          // 부른 쪽이나 보낸 쪽이 객체를 소유하지 않는다
+    NoObject,          // 상대나 이쪽에 그 객체가 없다
+    NotStarted,        // 플레이어가 아직 시작하지 않았다
+    Rate,              // 빈도 한도를 넘었다
+    BadArgument,       // 보낼 수 없는 인자다
+    TooLarge,          // 인자가 너무 크다
+    NoMemory,          // 메모리가 없다
+    Disconnected,      // 연결이 닫혔거나 닫는 중이다
+    WrongSide,         // 이쪽에서 부를 수 없는 방향이다
     UnreliableExpired, // 비신뢰 RPC가 보내기 전에 낡았다
-    PartGone,         // 부른 component가 보내기 전에 없어졌다
-    ObjectGone,       // 부른 객체가 보내기 전에 없어졌다
-    StaleEpoch,       // 앞 객체의 것이다
-    ArgUnresolved,    // 가리킨 객체·이름·클래스가 받는 쪽에 없다
-    CallerGone,       // 보낸 접속자가 떠났다
-    ValidationFailed, // 검증 함수가 거절했다
-    Violation,        // 틀린 내용이다
+    PartGone,          // 부른 component가 보내기 전에 없어졌다
+    ObjectGone,        // 부른 객체가 보내기 전에 없어졌다
+    StaleEpoch,        // 앞 객체의 것이다
+    ArgUnresolved,     // 가리킨 객체·이름·클래스가 받는 쪽에 없다
+    CallerGone,        // 보낸 접속자가 떠났다
+    ValidationFailed,  // 검증 함수가 거절했다
+    Violation,         // 틀린 내용이다
     WorldEnded,
 };
 
 // 통계 이름의 마지막 마디다("not_owner"). None이면 "none"이다.
 ROCKS_NETREPLICATION_API StringView NetRpcDropName(NetRpcDrop reason) noexcept;
+
+// 호출 하나를 보내기로 한 결과다.
+struct NetRpcSubmit {
+    // None이면 보낸다.
+    NetRpcDrop drop = NetRpcDrop::None;
+    // BadArgument면 담지 못한 매개변수의 이름과 까닭이다. 등록한 타입이 있는 동안 유효하다.
+    StringView parameter{};
+    ErrorCode error = ErrorCode::None;
+};
 
 // 연결 하나의 한도다(CVar net.rpc.*). 두 쪽이 같은 값을 쓰면 정상 클라이언트가 보낸 것은 서버의
 // 한도를 넘지 않는다. 마지막 판정은 서버가 한다.

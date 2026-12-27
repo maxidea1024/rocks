@@ -135,8 +135,7 @@ bool NetRpcReceivedReferences::Knows(const NetObjectReference& reference) const 
     return false;
 }
 
-Result<NetObjectReference>
-NetRpcReceivedReferences::Resolve(const NetPlacedName& name) noexcept {
+Result<NetObjectReference> NetRpcReceivedReferences::Resolve(const NetPlacedName& name) noexcept {
     using Found = Result<NetObjectReference>;
     if (directory_ == nullptr) {
         return Found::Success(NetObjectReference{});
@@ -159,8 +158,8 @@ NetRpcReceivedReferences::Resolve(const NetPlacedName& name) noexcept {
     }
 
     const Guid level = directory_->LevelKeyOf(object);
-    const NetLevelLink link = level != Guid{} ? replication_->Levels().LinkOf(connection_, level)
-                                              : NetLevelLink::None;
+    const NetLevelLink link =
+        level != Guid{} ? replication_->Levels().LinkOf(connection_, level) : NetLevelLink::None;
     if (link == NetLevelLink::None || link == NetLevelLink::Closing) {
         return Found::Success(NetObjectReference{});
     }
@@ -175,8 +174,8 @@ NetRpcReceivedReferences::Resolve(const NetPlacedName& name) noexcept {
 Result<NetObjectReference> NetRpcReceivedReferences::ReadObject(NetBitReader& reader) noexcept {
     using Read = Result<NetObjectReference>;
     bool placed = false;
-    NetObjectReference reference = ReadObjectReference(reader, replication_->IndexBits(),
-                                                       replication_->MaxObjects(), &placed);
+    NetObjectReference reference =
+        ReadObjectReference(reader, replication_->IndexBits(), replication_->MaxObjects(), &placed);
     if (reader.HasFailed() || (!placed && reference.IsNull())) {
         return Read::Success(NetObjectReference{});
     }
@@ -238,8 +237,7 @@ Result<ObjectHandle> NetRpcReceivedReferences::ObjectOf(const NetObjectReference
     return Found::Success(ObjectHandle{});
 }
 
-NetPlacedName
-NetRpcReceivedReferences::PlacedNameOf(const NetObjectReference& reference) noexcept {
+NetPlacedName NetRpcReceivedReferences::PlacedNameOf(const NetObjectReference& reference) noexcept {
     return (*placed_)[reference.part - 1];
 }
 

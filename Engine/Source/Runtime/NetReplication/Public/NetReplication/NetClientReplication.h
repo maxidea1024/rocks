@@ -194,6 +194,10 @@ public:
     //   if (target.IsNull()) { /* 서버에 이 객체가 없다 */ }
     ROCKS_NETREPLICATION_API NetObjectReference FindLive(ObjectHandle object) const noexcept;
 
+    // FindLive가 준 부분의 schema다. 그 부분이 이제 없으면 null이다.
+    ROCKS_NETREPLICATION_API SharedPtr<const NetTypeSchema>
+    TypeOf(const NetObjectReference& reference) const noexcept;
+
     // 권한 쪽이 객체 번호를 싣는 bit 수다. 첫 State frame을 받기 전이면 0이다.
     uint32 IndexBits() const noexcept {
         return indexBits_;

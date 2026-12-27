@@ -189,6 +189,23 @@ NetObjectReference NetClientReplication::FindLive(ObjectHandle object) const noe
     return slot != nullptr && !slot->detaching ? found : NetObjectReference{};
 }
 
+SharedPtr<const NetTypeSchema>
+NetClientReplication::TypeOf(const NetObjectReference& reference) const noexcept {
+    const Slot* slot = FindSlot(reference.object.Index());
+    if (slot == nullptr || slot->generation != reference.object.Generation() || slot->kept) {
+        return {};
+    }
+
+    for (usize number = 0; number < slot->parts.Size(); ++number) {
+        const Part& part = slot->parts[number];
+        if (part.made && PartNumber(*slot, number) == reference.part) {
+            return store_.Type(part.ref);
+        }
+    }
+
+    return {};
+}
+
 void NetClientReplication::SetMade(uint32 index, NetStateRef ref, ObjectHandle object) noexcept {
     store_.SetObject(ref, object);
     if (object.slot >= indexOf_.Size() &&

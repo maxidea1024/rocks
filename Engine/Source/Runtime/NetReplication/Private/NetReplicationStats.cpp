@@ -304,8 +304,11 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplLevelLateBinds,
                               &StatReplLevelReloads,
                               &StatReplStaleBlockRecords};
-    const auto registered = NetStatRegistry::TryRegister(stats);
-    return registered ? TryRegisterNetRpcStats() : registered;
+    if (auto registered = NetStatRegistry::TryRegister(stats); !registered) {
+        return registered;
+    }
+
+    return TryRegisterNetRpcStats();
 }
 
 } // namespace rocks::net

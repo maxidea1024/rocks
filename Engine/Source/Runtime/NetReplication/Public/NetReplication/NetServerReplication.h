@@ -444,6 +444,11 @@ public:
         return revision_;
     }
 
+    // NetObjectPart::schema가 가리키는 표다.
+    const NetSchemaTable& Table() const noexcept {
+        return *table_;
+    }
+
     // 객체 번호를 싣는 bit 수와 번호의 상한이다.
     uint32 IndexBits() const noexcept {
         return indexBits_;

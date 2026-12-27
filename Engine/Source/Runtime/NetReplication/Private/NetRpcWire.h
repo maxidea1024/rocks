@@ -12,8 +12,8 @@
 //   call := part number(8) length(14) args(length bit)     // 비신뢰이거나 live일 때
 //   part := added(1) (serial(16) | base(8))
 //
-// live가 0이면 빈 순번이다. 보내는 쪽이 순번을 준 뒤에 보낼 수 없게 된 것이고, 받는 쪽은 받은 것으로
-// 치고 넘어간다.
+// live가 0이면 빈 순번이다. 보내는 쪽이 순번을 준 뒤에 보낼 수 없게 된 것이고, 받는 쪽은 받은
+// 것으로 치고 넘어간다.
 namespace rocks::net {
 
 // 신뢰 RPC 하나의 NetPacketItem::kind다. NetRecordKind·NetTokenItemKind와 겹치지 않는다.

@@ -24,7 +24,7 @@ class NetServerReplication;
 //
 // 사용 예:
 //   references.Begin(&stats);
-//   arguments.TryCapture(rpc, values, {.references = &references});
+//   arguments.TryCapture(rpc, values, {.references = &references}, failed);
 //   arguments.Write(writer, {.references = &references});
 class NetRpcSendReferences final : public NetPartialReferences {
 public:

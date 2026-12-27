@@ -50,7 +50,8 @@ Span<const uint8> NetRpcArguments::State() const noexcept {
 }
 
 Result<void> NetRpcArguments::TryCapture(const NetRpcSchema& rpc, Span<const void* const> values,
-                                         const NetValueContext& context) noexcept {
+                                         const NetValueContext& context,
+                                         StringView& failed) noexcept {
     if (auto opened = TryOpen(rpc); !opened) {
         return opened;
     }
@@ -59,6 +60,7 @@ Result<void> NetRpcArguments::TryCapture(const NetRpcSchema& rpc, Span<const voi
         const NetSchemaField& each = schema_->Fields()[field];
         const void* value = AddressOf(each, const_cast<void*>(values[each.source]));
         if (auto taken = schema_->Quantize(field, value, State(), context); !taken) {
+            failed = each.name;
             return Result<void>::Failure(taken.Error());
         }
     }

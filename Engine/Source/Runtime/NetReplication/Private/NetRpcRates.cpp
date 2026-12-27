@@ -55,8 +55,8 @@ Result<uint32> NetRpcRates::Find(const NetRpcSchema& rpc) noexcept {
     }
 
     const auto number = static_cast<uint32>(entries_.Size());
-    if (auto added = entries_.TryPushBack(
-            Entry{.rate = rpc.Net().rateLimit, .burst = rpc.Net().burst});
+    if (auto added =
+            entries_.TryPushBack(Entry{.rate = rpc.Net().rateLimit, .burst = rpc.Net().burst});
         !added) {
         return Result<uint32>::Failure(added.Error());
     }
