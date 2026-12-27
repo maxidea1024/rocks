@@ -132,8 +132,12 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4c5 | 셸 접점(EditorFramework `SparksProject`): 패키지·schema 폴더, 프로그램 변화 알림, 저장 컴파일 상태 | 끝(2026-12-28, 병합 전 — Sparks EI13b push 뒤) |
 | LS4c | 레벨 스크립트 열기 명령과 화면: Outliner 두 번 누르기와 메뉴, 이름·패키지 창, 기다리기, 외부 편집기로 열기 | 끝(2026-12-28, 병합 전 — Sparks EI13b push 뒤) |
 | LS4d1 | 요청 URI 짓기(`LevelScriptRequests` — 4.8절의 JSON과 percent 인코딩). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
-| LS4d | 참조 추가와 이벤트 추가: `vscode://rocks.sparks/levelScript/…` URI(4.8절). 서버·확장·편집 계산·프로그램 바뀜 알림은 Sparks 세션이 EI13b 묶음에 넣는다(형식 합의 2026-12-28) | LS4c, Sparks EI13b push |
-| LS4e | 창 self-test와 스냅숏 확인 | LS4d |
+| LS4d2 | 작업 공간 조회에 참조와 이벤트를 더한다(`LevelScriptWorkspace`): 클래스 체인에서 Sparks가 아는 가장 가까운 타입, 그 타입의 이벤트 목록, 필드 이름을 넣어 컴파일한 검사. 화면을 모른다 | LS4c3 |
+| LS4d3 | 편집 보내기: VS Code면 URI 하나(`SourceCodeAccess`), 다른 편집기면 `EditLevelScript`로 얻은 원문을 파일에 쓴다 | LS4d1 |
+| LS4d4 | 명령과 화면: 필드 이름 정하기, 이름 창, 컴파일된 필드 기다리기와 값 지정, Outliner와 뷰포트 메뉴 | LS4c, LS4d2, LS4d3 |
+| LS4d5 | VS Code 확장이 요청을 맞는 창으로 넘기기(`folder` 키 — 4.8절 "언어 서버 채널"). Game Play 세션이 구현하고 Sparks 세션이 리뷰한다(합의 2026-12-28) | Sparks EI13b push |
+| LS4d6 | 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1)) | LS4d4 |
+| LS4e | 창 self-test와 스냅숏 확인, 실제 VS Code 확인(별도 사용자 폴더와 별도 데스크톱) | LS4d2–LS4d6 |
 
 - **되돌리기(LS4b1)**: 바꾸기 하나는 구조 기록 둘이다 — 옛것을 없앤 기록과 새것을 만든 기록. 액터의 기록(`SubtreeRecord` — [RocksStrata 17장](../RocksStrata/17-StructuralChanges.ko.md))을 그대로 쓰고 루트 종류 `LevelScript`만 더한다. 그래서 undo·redo가 같은 handle, 이름, Level 안의 자리, 값, 다른 객체가 가리키던 weak 참조를 되살린다.
   - `World::DestroyLevelScript(actor, hold)`: `DestroyActor(actor, hold)`와 같고 레벨 스크립트만 받는다. `levelScript` 간선을 끊고 파괴 대기에 넣는다. Level의 레벨 스크립트가 아닌 액터는 `InvalidArgument`다. 편집 World 전용이다. 실패하면 간선도 그대로다.
@@ -151,7 +155,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - 실패하면 `DestroyObjects`와 같은 규칙으로 되돌린다: 바깥 Transaction이 없으면 취소하고, 있으면 선택만 되돌리고 바깥이 취소한다.
   - 레벨 스크립트가 없는데 지우라고 하면 기록 없이 성공이다.
   - `SpawnActor`와 `DestroyObjects`는 WorldSettings처럼 레벨 스크립트를 Warning과 함께 거부한다. 하나라도 들어 있으면 `DestroyObjects`는 아무것도 지우지 않는다. `ActorFolders`의 만들기·옮기기도 대상에 레벨 스크립트가 있으면 `InvalidTarget`이다.
-- 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1))는 참조를 만드는 LS4d에서 함께 넣는다.
+- 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1))는 참조를 만드는 LS4d6에서 넣는다.
 - 같은 패키지의 최상위 선언, 그리고 Sparks가 이미 쓰는 타입 이름(`World`, `Actor` 등)은 클래스 이름 충돌로 본다. LS4c가 `PickLevelScriptName`의 질문을 새 파일 검사(아래 LS4c3)로 답한다. 기반이 Sparks 클래스면 그 모듈의 최상위 선언도 충돌이다. import가 그 이름을 모두 도입해 겹치면 컴파일되지 않는다(SL 3.4절). 기반에서 물려받는 멤버 이름도 같다(`Enabled`, `Components`, 기반의 `fn Intro` 등). 클래스 이름이 물려받은 멤버와 같으면 S0310이다.
 - **새 파일의 내용(LS4c1)**: 기반이 C++ 클래스면 import 줄이 없다. Sparks 클래스면 `import <경로>;` 줄과 빈 줄을 앞에 두고, 다른 패키지면 경로 앞에 패키지 이름을 붙인다. 쓸 수 없는 기반은 파일을 만들기 전에 까닭을 보이고 멈춘다: Sparks에서 상속할 수 없는 C++ 클래스(노출되지 않음, `NotScriptExtensible`, 구현하지 않은 추상 함수가 있음), 대상 패키지가 core(4.8절), `open class`가 아님, 기반의 패키지가 대상 manifest의 `dependencies`에 없음. manifest를 대신 고치지 않는다.
 
@@ -183,6 +187,12 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - 열지 못하면 실패 알림 "Could not open the level script"를 띄우고 둘째 줄에 까닭을 적는다.
 - **이름 창(LS4c)**: `LevelScriptNameDialog`다. 계획이 이름이나 패키지를 정하지 못할 때만 뜬다. 패키지 칸은 고를 것이 둘 이상일 때만 있다. 이름이 이름 규칙(4.8절)을 통과해야 Create가 켜진다. 창이 닫힌 뒤 작업 공간을 다시 읽는다. 창이 떠 있는 동안 디스크가 바뀌었을 수 있다. 프로젝트에 패키지가 하나도 없으면 Create가 `Scripts` 패키지부터 만든다.
 - **자리(LS4c)**: 명령은 레벨 편집기 메뉴의 "Open Level Script"(UE 툴바 Blueprints 메뉴의 "Open Level Blueprint"와 같은 자리 — Sparks 메뉴의 첫 항목), Outliner의 레벨 스크립트 줄 두 번 누르기와 그 줄 문맥 메뉴의 "Edit Level Script"다. 레벨 스크립트가 없는 레벨에서도 첫째 자리로 만든다. 첫째 자리의 섹션 이름은 `LevelEditorLevelScriptSection`(제목 "Level Scripts")이다.
+- **참조와 이벤트 추가(LS4d2–LS4d4)**: 메뉴는 Actor 하나를 골랐을 때 "Add Reference to Level Script"와 하위 메뉴 "Add Level Script Event"다. 하위 메뉴는 그 Actor 타입의 이벤트를 가까운 클래스부터 보인다.
+  - 켜지는 조건: 같은 Level에 Sparks로 쓴 레벨 스크립트가 있고 Tryout 중이 아니다. 레벨 스크립트가 없으면 꺼지고, 툴팁이 먼저 "Open Level Script"로 만들라고 알린다. 저장 컴파일이 꺼져 있으면 필드가 생기지 않으므로 까닭을 보이고 멈춘다.
+  - 타입: Actor의 클래스에서 기반으로 올라가며 Sparks가 아는 첫 클래스다. Sparks 클래스면 그 모듈을 함께 넘긴다. 레벨 스크립트의 패키지가 그 모듈을 import할 수 없으면(다른 패키지이고 `dependencies`에 없음) 그 클래스를 건너뛰고 기반으로 올라간다. manifest를 대신 고치지 않는다.
+  - 이미 있는 필드: 레벨 스크립트의 편집 가능한 참조 필드 가운데 그 Actor를 가리키는 것이 있으면 그 필드를 쓴다. 참조 추가는 커서만 옮기고, 이벤트 추가는 그 필드에 handler를 넣는다.
+  - 이름: Actor의 표시 이름을 4.8절 규칙으로 바꾸고, 겹치면 번호를 붙인다. 겹치는지는 LS4c3처럼 필드를 넣은 원문을 컴파일해 답한다. 버린 글자가 있거나 비었으면 이름 창을 띄운다.
+  - 기다리기: 새 필드를 넣을 때만 기다린다. LS4c의 기다리기와 같은 규칙이고, 레벨 스크립트의 클래스에서 그 이름의 필드를 찾으면 고른 Actor를 지정한다. 값 지정은 실행 취소 하나다. Actor가 그사이 지워졌으면 지정하지 않고 까닭을 보인 뒤 끝낸다. 필드에 이미 다른 값이 있으면 바꾸지 않는다.
 
 ### 11.11 시험(LS1)
 
