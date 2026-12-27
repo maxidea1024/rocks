@@ -295,6 +295,50 @@ usize TypeLease::NetFieldAt(uint32 number) const noexcept {
     return record->netFields[number];
 }
 
+uint32 TypeLease::NetRpcCount() const noexcept {
+    const auto* record = static_cast<TypeRegistry::Record*>(record_);
+    if (!record) {
+        platform::Fatal("TypeLease::NetRpcCount called on an empty lease");
+    }
+
+    return record->netRpcCount;
+}
+
+uint32 TypeLease::NetRpcIndex(Guid functionId) const noexcept {
+    const auto* record = static_cast<TypeRegistry::Record*>(record_);
+    if (!record) {
+        platform::Fatal("TypeLease::NetRpcIndex called on an empty lease");
+    }
+
+    usize low = 0;
+    usize high = record->netRpcCount;
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const uint32 number = record->netRpcOrder[middle];
+        const Guid id = record->netRpcs[number]->id;
+        if (id == functionId) {
+            return number;
+        }
+
+        if (id.high < functionId.high || (id.high == functionId.high && id.low < functionId.low)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return NetRpcIndexNone;
+}
+
+const FunctionSchema& TypeLease::NetRpcAt(uint32 number) const& noexcept {
+    const auto* record = static_cast<TypeRegistry::Record*>(record_);
+    if (!record || number >= record->netRpcCount) {
+        platform::Fatal("TypeLease::NetRpcAt called on an empty lease or out of range");
+    }
+
+    return *record->netRpcs[number];
+}
+
 const RuntimeEventOps* TypeLease::EventOps(usize schemaIndex) const& noexcept {
     const auto* record = static_cast<TypeRegistry::Record*>(record_);
     if (!record || record->kind != TypeKind::Class || schemaIndex >= record->schema.fields.Size()) {

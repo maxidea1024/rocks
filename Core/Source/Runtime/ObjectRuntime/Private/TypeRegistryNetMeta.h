@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 
 // 등록이 복제 지정자 블록(FieldSchema::net — Docs/Design/GameNetworking 6.16절)을 검사·배치·깊게
@@ -22,6 +23,9 @@ struct NetMetaBlockLayout {
     // start 뒤에 배열을 놓고 끝 위치를 돌려준다.
     usize Place(usize start) noexcept;
 };
+
+// RPC 매개변수(ROCKS_PARAMETER)의 값 지정자가 맞는지다. 거부 이유를 돌려주고, 맞으면 비어 있다.
+StringView ParameterNetMetaProblem(const FieldNetMeta& net) noexcept;
 
 // fields의 복제 블록을 검사한다. 이벤트·EditorOnly 필드에는 둘 수 없고, struct
 // 멤버(structMembers)는 값 지정자만 갖는다. 위반은 원인을 Object.TypeRegistry Error 로그로 남기고

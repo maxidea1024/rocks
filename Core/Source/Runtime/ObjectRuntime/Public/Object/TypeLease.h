@@ -332,6 +332,26 @@ public:
     //   }
     usize NetFieldAt(uint32 number) const noexcept;
 
+    // Class lease의 RPC(FunctionSchema::net) 수다(Docs/Design/GameNetworking 8.10절 — 상속한 것
+    // 포함). RPC 번호는 0부터 이 값 미만이고 기반 클래스의 것이 앞, 자기 것이 선언 순서로
+    // 뒤다(기반과 파생에서 같은 RPC는 같은 번호다). Class가 아닌 lease는 0이다. 빈 lease는
+    // Fatal이다.
+    uint32 NetRpcCount() const noexcept;
+
+    // 함수 ID의 RPC 번호다. RPC가 아니면 NetRpcIndexNone이다. 빈 lease는 Fatal이다.
+    uint32 NetRpcIndex(Guid functionId) const noexcept;
+
+    // RPC 번호의 함수 서술이다. 기반이 선언한 것도 이 lease가 있는 동안 유효하다. number가
+    // NetRpcCount() 이상이면 Fatal이다.
+    //
+    // 사용 예:
+    //   for (uint32 number = 0; number < lease.NetRpcCount(); ++number) {
+    //       const FunctionSchema& function = lease.NetRpcAt(number);
+    //       const RpcTarget target = function.net->target;
+    //   }
+    const FunctionSchema& NetRpcAt(uint32 number) const& noexcept;
+    const FunctionSchema& NetRpcAt(uint32 number) const&& = delete;
+
     // Class·Struct lease에서 필드 ID의 스키마 위치다(필드 ID 정렬 색인의 이진 탐색 — 상속 필드도
     // 파생 스키마의 같은 ID로 찾는다). 없으면 NoField다(Enum lease는 필드가 없어 항상 NoField). 빈
     // lease는 Fatal이다.

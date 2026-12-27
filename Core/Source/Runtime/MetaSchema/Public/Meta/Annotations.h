@@ -70,7 +70,20 @@
 //       ROCKS_FUNCTION() rocks::Result<void> Open(rocks::ObjectHandle opener) noexcept;
 //       ROCKS_FUNCTION(Pure) bool IsOpen() const noexcept;
 //   };
+//
+// RPC(Docs/Design/GameNetworking 8.1·8.10절): Rpc = "Server"·"OwnerClient"·"AllClients"와
+// Reliable·Unreliable 하나를 쓴다. SkipOwner(AllClients만),
+// NetRateLimit·NetBurst·Validate(Server만)를 더할 수 있다. 부르는 쪽은 이 함수가 아니라
+// ROCKS_RPC_SENDER가 선언한 보내는 함수를 부른다.
 #define ROCKS_FUNCTION(...) [[clang::annotate("rocks", "rocks.function", #__VA_ARGS__)]]
+
+// RPC 매개변수의 값 지정자다(UE UPARAM). NetRange·NetPrecision·NetQuantize·NetBits·NetMaxCount·
+// NetMaxElementBytes를 받고 뜻은 ROCKS_PROPERTY의 것과 같다. 매개변수 선언 맨 앞에 둔다.
+//
+// 사용 예:
+//   ROCKS_FUNCTION(Rpc = "Server", Unreliable)
+//   void Aim(ROCKS_PARAMETER(NetPrecision = 0.01) const Vec3& direction) noexcept;
+#define ROCKS_PARAMETER(...) [[clang::annotate("rocks", "rocks.parameter", #__VA_ARGS__)]]
 
 // 리플렉션 enum이다(Docs/Design/ReflectionFoundations.ko.md 3.4절). 바로 뒤에 underlying을 명시한
 // enum class 정의가 와야 한다(UE와 같은 정수 8종 uint8·uint16·uint32·uint64·int8·int16·int32·int64,
@@ -165,6 +178,18 @@
 
 namespace rocks::detail {
 
+// ROCKS_RPC_SENDER가 선언하는 함수의 형식이다. RPC는 값을 돌려주지 않는 noexcept 멤버 함수다.
+template <class Rpc>
+struct RpcSenderOf;
+
+template <class C, class... Args>
+struct RpcSenderOf<void (C::*)(Args...) noexcept> {
+    using Type = void(Args...) noexcept;
+};
+
+template <class Rpc>
+using RpcSenderType = typename RpcSenderOf<Rpc>::Type;
+
 // 생성 setter(ROCKS_SETTER)의 매개변수 형식이다: 산술·enum 스칼라는 값, 그 밖은 const 참조다.
 template <class T>
 using SetterParam = ConditionalT<IsArithmeticV<T> || IsEnumV<T>, T, const T&>;
@@ -209,6 +234,23 @@ using SetterParam = ConditionalT<IsArithmeticV<T> || IsEnumV<T>, T, const T&>;
 #define ROCKS_SETTER(name, field)                                                                  \
     [[clang::annotate("rocks", "rocks.setter", #field)]] ::rocks::Result<void> name(               \
         ::rocks::detail::SetterParam<decltype(field)> value) noexcept;
+
+// RPC를 보내는 함수를 선언한다(Docs/Design/GameNetworking 8.10절). name은 선언할 함수, rpc는
+// `클래스::RPC 함수`다. 인자는 RPC와 같고 정의는 메타 컴파일러가 모듈 생성 .cpp에 쓴다. 부르면 이
+// World의 역할에 따라 본문을 바로 돌리거나 상대에게 보낸다. RPC마다 꼭 하나이고 RPC의 선언 뒤에
+// 둔다. 접근 수준은 이 매크로를 둔 자리의 것이다. 세미콜론 없이 쓴다.
+//
+// 사용 예:
+//   public:
+//       ROCKS_RPC_SENDER(SendRequestOpen, Door::RequestOpen)
+//
+//   private:
+//       ...   // 위 줄보다 앞에: ROCKS_FUNCTION(Rpc = "Server", Reliable)
+//             //                void RequestOpen(int32 code) noexcept;
+//   door.SendRequestOpen(42);
+#define ROCKS_RPC_SENDER(name, rpc)                                                                \
+    [[clang::annotate("rocks", "rocks.rpc.sender",                                                 \
+                      #rpc)]] ::rocks::detail::RpcSenderType<decltype(&rpc)> name;
 
 // 리플렉션 클래스 필드의 getter를 선언·정의한다(CN-D13): `const decltype(field)& name() const
 // noexcept`가 필드를 그대로 돌려준다(인라인 — 생성 정의 없음). 자리와 대상 규칙은 ROCKS_SETTER와

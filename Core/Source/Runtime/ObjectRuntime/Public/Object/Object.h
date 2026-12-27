@@ -22,6 +22,9 @@ namespace detail {
 // ScriptProxy.cpp — Registry·handle·allocator를 읽는다).
 struct ScriptObjectAccess;
 
+// 생성된 보내는 함수의 호출이다(Object/RpcSend.h).
+class RpcSend;
+
 // 멤버 포인터 형식의 소유 클래스·멤버 형식이다(멤버 함수 포인터면 Value는 함수 형식이다).
 template <class T>
 struct MemberPointerParts;
@@ -186,6 +189,7 @@ private:
     template <class>
     friend struct detail::SetterAccess;
     friend struct detail::ScriptObjectAccess;
+    friend class detail::RpcSend;
 
     // 이 객체의 통지 진입점이다(ObjectRegistry::NotifySelf — Registry가 없으면 Success).
     Result<void> NotifySelf(Guid id) noexcept;
