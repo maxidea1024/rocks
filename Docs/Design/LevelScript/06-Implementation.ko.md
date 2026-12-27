@@ -116,9 +116,20 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 - 상태: 끝. LS3a 위치별 보고(VM `VmSession::IgnoredSites`·ObjectRuntime `RefusedRequestCapture`·`ScriptHost` Warning — 위치마다 한 줄, 그 뒤는 세기만), LS3b 재생성 끝내기 두 번(`ScriptRegenerationHandler::FinishesLast` — World 판정은 `IsLevelScript`), LS3c 끝단 시험(`ScriptLevelHooks/Tests/ScriptLevelScriptTests.cpp` — 저장·쿠킹·로드, 내림 순서, cookKey, 위치별 보고, 재생성 순서).
 - 남은 빈틈(LS3 밖): Sparks `Log.*`가 엔진 로그로 가지 않는다(ScriptRuntime 12-EI3b2). 그래서 끝단 시험은 내림 순서를 로그가 아니라 WorldService(`Trail`) 값으로 본다.
 
-### 11.10 편집기(LS4 — Strata)
+### 11.10 편집기(LS4 — Game Play 세션)
 
-- Outliner "레벨 스크립트" 항목·Details 편집·명령 거부(4.1절), 4.8절 명령, `SetLevelScript`의 undo 기록(구조 기록 — 옛 LevelScript를 붙잡는 World API가 필요하면 그때 엔진 런타임에 요청한다), 프로젝트 설정 `DefaultLevelScriptClass`, LSP `sparks.levelScript.*`.
+모듈은 LevelEditor다. 파일은 `LevelEditor/Private/LevelScript`에 둔다.
+
+| 단계 | 내용 | 기다리는 것 |
+|---|---|---|
+| LS4a | 이름 계산(`LevelScriptNames` — 4.8절 "생성 경로"의 구간 바꾸기, 예약 이름, 충돌 번호, 필드 이름). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-27) |
+| LS4b | Outliner "레벨 스크립트" 항목과 Details 편집, 명령 거부(4.1절), 레벨 스크립트 제거, `SetLevelScript`의 undo 기록 | Strata ME7–ME9 push |
+| LS4c | 레벨 스크립트 열기: 템플릿 파일 만들기, 컴파일 완료 통지 뒤 `SetLevelScript`, 편집기로 열기, 프로젝트 설정 `DefaultLevelScriptClass` | LS4b |
+| LS4d | 참조 추가와 이벤트 추가: LSP `sparks.levelScript.addReference`·`addEvent` | LS4c, Sparks 세션과 명령 형식 합의 |
+| LS4e | 창 self-test와 스냅숏 확인 | LS4d |
+
+- undo는 구조 기록이다. 옛 LevelScript를 붙잡는 World API가 필요하면 이 단계에서 World에 더한다.
+- 같은 패키지의 최상위 선언, 그리고 Sparks가 이미 쓰는 타입 이름(`World`, `Actor` 등)은 클래스 이름 충돌로 본다. LS4c가 `PickLevelScriptName`의 질문에 넣는다.
 
 ### 11.11 시험(LS1)
 

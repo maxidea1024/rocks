@@ -109,8 +109,9 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 - `<레벨 경로 이름>`은 레벨 에셋의 콘텐츠 루트 기준 경로(폴더 + 이름, 확장자 제외)를 마디마다 Sparks 경로 이름 규칙(SL 3.1절 — 대문자로 시작하는 ASCII 영문자·숫자, `_` 없음, SL 3.4절)으로 바꾼 것이다. 바꾸는 규칙:
   1. 마디를 ASCII 영문자·숫자가 아닌 문자(`_`·`-`·공백·`.` 등)에서 나눈다.
   2. 조각마다 첫 글자를 대문자로 바꾸고 이어 붙인다(`stage_01` → `Stage01`, `forest-night` → `ForestNight`).
-  3. 결과가 숫자로 시작하면 `Level`을 앞에 붙인다(`01_Intro` → `Level01Intro`).
-  4. ASCII가 아닌 글자(한글 등)는 버린다. 버린 글자가 있거나 결과가 비면 명령이 이름 입력 창을 띄우고 변환 결과를 초안으로 채운다(사용자가 고친 이름도 같은 규칙으로 검사한다).
+  3. 결과가 숫자로 시작하면 `Level`을 앞에 붙인다(`01_Intro` → `Level01Intro`). 참조 추가의 필드 이름이면 `Actor`를 붙인다(`3rd door` → `Actor3rdDoor`).
+  4. ASCII가 아닌 글자(한글 등)는 버린다. 버린 글자가 있거나 결과가 비면 명령이 이름 입력 창을 띄우고 변환 결과를 초안으로 채운다(사용자가 고친 이름도 같은 규칙으로 검사한다). 비면 초안은 접두(`Level`)다.
+  5. 결과가 Windows 예약 이름(`Con`·`Aux`·`Com1` 등)이면 아래 충돌 규칙으로 번호를 붙인다(`Aux2`, `Com1V2`). Windows는 확장자가 있어도 그 이름의 파일을 만들지 못한다. 충돌 번호를 고를 때도 예약 이름은 건너뛴다.
 - **충돌**: 경로 비교는 대소문자를 무시한다(SL 3.4절 — 대소문자만 다른 두 경로 금지, `X.spark`와 폴더 `X/` 공존 금지). 같은 경로에 LevelScript 파생이 아닌 파일이나 폴더가 있으면 마지막 마디에 2부터 가장 작은 빈 번호를 접미로 붙인다. 이름이 숫자로 끝나면 사이에 `V`를 넣어 숫자가 섞이지 않게 한다(`Forest` → `Forest2`, `Stage01` → `Stage01V2`). 참조 추가의 필드 이름 접미도 같은 규칙이다. 클래스 이름은 마지막 마디와 같다. 같은 패키지의 다른 최상위 선언과 이름이 겹치면 같은 접미 규칙을 클래스 이름에도 적용한다.
 
 **템플릿**(EIP 22.3절 기본 카탈로그, Copy 방식): 기반 클래스는 프로젝트 설정 `DefaultLevelScriptClass`(`ClassRef<LevelScript>`, 기본값 `LevelScript`)로 고른다(LD20, UE `LevelScriptActorClass` 대응 — 2.2절). core 패키지에서는 Sparks 클래스를 기반으로 쓸 수 없으므로(SL SD27) 프로젝트 공통 기반은 C++ LevelScript 파생으로 둔다. 설정이 Sparks 클래스를 가리키는데 대상 패키지가 core면 명령이 그 이유와 대안(C++ 기반 또는 full 패키지)을 보이고 멈춘다. Sparks 클래스끼리 상속은 full의 `open class`로 한다.
