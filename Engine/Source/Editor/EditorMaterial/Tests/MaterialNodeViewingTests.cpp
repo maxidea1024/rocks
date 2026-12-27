@@ -1,4 +1,5 @@
 #include "../Private/NodePreviews/MaterialNodeViewing.h"
+#include "../Private/NodeTitles/MaterialAssetTitles.h"
 #include "MaterialNodeAssetsTestBench.h"
 
 #include <Base/Compiler.h>
@@ -19,6 +20,7 @@ namespace material_node_viewing_tests_file {
 using namespace material_node_assets_test;
 using editor::GraphMutatorModel;
 using editor::GraphViewModel;
+using editor::MaterialAssetTitles;
 using editor::MaterialNodeViewing;
 
 namespace {
@@ -63,6 +65,15 @@ struct ViewingBench {
         }
 
         model = Move(made.Value());
+        auto named = SharedPtr<MaterialAssetTitles>::TryMake(
+            allocator, allocator,
+            MaterialAssetTitles::Sources{.index = nodes.project.index,
+                                         .packages = *nodes.set,
+                                         .catalog = nodes.catalog.Catalog()});
+        if (!named) {
+            return false;
+        }
+
         auto viewer = SharedPtr<MaterialNodeViewing>::TryMake(
             allocator, allocator,
             MaterialNodeViewing::Args{.model = SharedPtr<GraphViewModel>(model),
@@ -81,7 +92,8 @@ struct ViewingBench {
                                               shown = node;
                                               bannerShown = !banner.IsEmpty();
                                               return true;
-                                          })});
+                                          }),
+                                      .titles = named.Value()});
         if (!viewer) {
             return false;
         }
@@ -249,6 +261,27 @@ TEST(MaterialNodeViewing_Unavailable) {
     viewing.Toggle(ViewedSum);
     viewing.Update();
     CHECK(bench.shows == 3 && !viewing.CanView(ViewedSum));
+}
+
+// 보는 노드가 부르는 함수의 이름이 바뀌면 그래프를 고치지 않아도 띠를 고친다.
+TEST(MaterialNodeViewing_FollowsAssetNames) {
+    ViewingBench bench;
+    REQUIRE(bench.ok);
+    constexpr Guid ViewedCall{0x4e56, 9};
+    GraphCommandList list(bench.nodes.env.allocator);
+    REQUIRE(bench.nodes.AddNode(list, ViewedCall, "Material.FunctionCall",
+                                bench.nodes.CallRecord(FirstFunctionId)));
+    REQUIRE(bench.Run(list));
+    bench.viewing->Toggle(ViewedCall);
+    REQUIRE(bench.shown == ViewedCall && bench.shows == 1);
+    bench.viewing->Update();
+    CHECK(bench.shows == 1);
+
+    REQUIRE(bench.nodes.ExposeFunction(FirstFunctionId, "Blend Layers"));
+    bench.viewing->Update();
+    CHECK(bench.shows == 2 && bench.shown == ViewedCall);
+    bench.viewing->Update();
+    CHECK(bench.shows == 2);
 }
 
 } // namespace material_node_viewing_tests_file

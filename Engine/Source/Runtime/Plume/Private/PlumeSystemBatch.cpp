@@ -191,7 +191,7 @@ PlumeSystemBatch::PlumeSystemBatch() noexcept
       ports_(detail::PlumeAllocator()), portSources_(detail::PlumeAllocator()),
       spawnExternals_(detail::PlumeAllocator()), updateExternals_(detail::PlumeAllocator()),
       spawnPortCalls_(detail::PlumeAllocator()), updatePortCalls_(detail::PlumeAllocator()),
-      portFailed_(detail::PlumeAllocator()) {
+      portFailed_(detail::PlumeAllocator()), ownDeferred_(detail::PlumeAllocator()) {
 }
 
 PlumeSystemBatch::~PlumeSystemBatch() noexcept {
@@ -228,6 +228,7 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    externalDeferred_ = settings.deferredCalls;
     // 시간 설정(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.2·8.20.3절): 고정 틱은 유한(0 이하는
     // 받는다), warmup 수 0 이상·간격 유한.
     if ((settings.fixedTick.HasValue() && !math::IsFinite(settings.fixedTick.Value())) ||
@@ -243,7 +244,7 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
 
     // User 선언의 객체 칸이 타입 등급과 맞아야 한다(PU7d3a — 적재·할당 전에 본다).
     for (const PlumeSimUserParameter& user : settings.userParameters) {
-        if (!PlumeSimUserDeclarationValid(user)) {
+        if (!PlumeSimUserDefaultValid(user)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -537,6 +538,7 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
     instance.batch_ = this;
     instance.stream_ = &stream;
     instance.randomSeedOffset_ = instanceSettings.randomSeedOffset;
+    instance.systemAsset_ = instanceSettings.systemAsset;
     if (auto users = InitializeUsers(instance); !users) {
         return InstanceResult::Failure(users.Error());
     }

@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -8,6 +9,7 @@
 #include <Plume/PlumeCompiledPortData.h>
 #include <Plume/PlumeDataPort.generated.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
+#include <Plume/PlumePortAttributeReads.h>
 #include <Plume/PlumeScriptVersion.generated.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeTypeClass.h>
@@ -161,9 +163,11 @@ Result<ObjectHandle> UserSourcePort(ObjectRegistry& registry, const ObjectAccess
     return Result<ObjectHandle>::Success(ObjectHandle{});
 }
 
-// 포트 객체 port의 의존 이름을 names 뒤에 더한다(빈 handle·포트가 아닌 class는 의존 없음).
+// 포트 객체 port의 의존 이름을 names 뒤에, 속성 읽기를 reads에 더한다(빈 handle·포트가 아닌
+// class는 의존·읽기 없음).
 Result<void> PortNames(ObjectRegistry& registry, const ObjectAccessContext& access,
-                       ObjectHandle port, Array<String>& names) noexcept {
+                       ObjectHandle port, Array<String>& names,
+                       PlumePortAttributeReads& reads) noexcept {
     if (port.IsNull()) {
         return Result<void>::Success();
     }
@@ -187,14 +191,30 @@ Result<void> PortNames(ObjectRegistry& registry, const ObjectAccessContext& acce
         return CollectFail(listed.Error(), "a port object did not list its emitter dependencies");
     }
 
+    if (auto listed = value.Value()->ReadsEmitterAttributes(reads); !listed) {
+        return CollectFail(listed.Error(), "a port object did not list its attribute reads");
+    }
+
     return Result<void>::Success();
 }
 
-// 근원 source의 의존 이름이다(처음 물을 때 한 번 모은다).
+// 근원마다 물은 값이다(처음 물을 때 한 번 모은다).
+struct SourceAnswers {
+    explicit SourceAnswers(Allocator& allocator) noexcept
+        : names(allocator), reads(allocator), queried(allocator) {
+    }
+
+    Array<Array<String>> names;
+    Array<PlumePortAttributeReads> reads;
+    Array<bool> queried;
+};
+
+// 근원 source의 의존 이름과 속성 읽기다(처음 물을 때 한 번 모은다).
 Result<void> SourceNames(ObjectRegistry& registry, const ObjectAccessContext& access,
                          const PlumeCompiledSystemData& compiled,
                          const PlumePortOwnerLookup& lookup, usize source,
-                         Array<Array<String>>& names, Array<bool>& queried) noexcept {
+                         SourceAnswers& answers) noexcept {
+    Array<bool>& queried = answers.queried;
     if (queried[source]) {
         return Result<void>::Success();
     }
@@ -207,7 +227,9 @@ Result<void> SourceNames(ObjectRegistry& registry, const ObjectAccessContext& ac
         return Result<void>::Failure(port.Error());
     }
 
-    if (auto listed = PortNames(registry, access, port.Value(), names[source]); !listed) {
+    if (auto listed =
+            PortNames(registry, access, port.Value(), answers.names[source], answers.reads[source]);
+        !listed) {
         return listed;
     }
 
@@ -279,6 +301,45 @@ Result<void> AddDependency(const PlumeCompiledSystemData& compiled, int32 emitte
     return Result<void>::Success();
 }
 
+// script의 포트 원소마다 근원의 속성 읽기를 reads에 표시한다(9.16.6절). user는 원소를 쓰는
+// 이미터 slot이다(−1이면 원소 sourceEmitter로 찾는다 — 시스템 스크립트).
+Result<void> MarkAttributeReads(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                const PlumeCompiledSystemData& compiled,
+                                const PlumePortOwnerLookup& lookup,
+                                const PlumeCompiledScriptData& script, int32 user,
+                                SourceAnswers& answers, Array<bool>& reads) noexcept {
+    for (const PlumeCompiledPortData& port : script.ports) {
+        if (port.source >= answers.queried.Size()) {
+            return CollectFail(ErrorCode::InvalidArgument, "a port element source is out of range");
+        }
+
+        if (auto listed = SourceNames(registry, access, compiled, lookup, port.source, answers);
+            !listed) {
+            return listed;
+        }
+
+        const PlumePortAttributeReads& read = answers.reads[port.source];
+        const int32 owner = user >= 0 ? user
+                                      : (port.sourceEmitter.IsEmpty()
+                                             ? -1
+                                             : SlotNamed(compiled, port.sourceEmitter.View()));
+        // 꺼진 이미터는 컴파일하지 않으므로(다듬을 layout이 없다) 표시하지 않는다. 표시하면
+        // 쓸모없는 두 번째 컴파일만 돈다.
+        if (read.owner && owner >= 0 && compiled.emitters[static_cast<usize>(owner)].enabled) {
+            reads[static_cast<usize>(owner)] = true;
+        }
+
+        for (const String& name : read.emitters) {
+            const int32 slot = SlotNamed(compiled, name.View());
+            if (slot >= 0 && compiled.emitters[static_cast<usize>(slot)].enabled) {
+                reads[static_cast<usize>(slot)] = true;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 #endif
 
 } // namespace
@@ -292,26 +353,28 @@ Result<void> PlumeCollectPortEmitterDependencies(ObjectRegistry& registry,
                                                  PlumePortEmitterDependencies& out) noexcept {
     out.emitters.Clear();
     out.missing.Clear();
+    out.attributeReads.Clear();
 #if ROCKS_WITH_EDITOR_DATA
     using namespace plume_collect_port_emitter_dependencies;
     Allocator& allocator = out.missing.GetAllocator();
     auto fail = [&](Result<void> failed) noexcept {
         out.emitters.Clear();
         out.missing.Clear();
+        out.attributeReads.Clear();
         return failed;
     };
 
     const usize sourceCount = compiled.portSources.Size();
-    Array<Array<String>> names(allocator);
-    Array<bool> queried(allocator);
+    SourceAnswers answers(allocator);
     Array<bool> used(allocator);
-    if (!names.TryReserve(sourceCount) || !queried.TryResize(sourceCount) ||
-        !used.TryResize(sourceCount)) {
+    if (!answers.names.TryReserve(sourceCount) || !answers.reads.TryReserve(sourceCount) ||
+        !answers.queried.TryResize(sourceCount) || !used.TryResize(sourceCount) ||
+        !out.attributeReads.TryResize(compiled.emitters.Size())) {
         return fail(CollectFail(ErrorCode::OutOfMemory, "the source tables could not grow"));
     }
 
     for (usize source = 0; source < sourceCount; ++source) {
-        if (!names.TryEmplaceBack(allocator)) {
+        if (!answers.names.TryEmplaceBack(allocator) || !answers.reads.TryEmplaceBack(allocator)) {
             return fail(CollectFail(ErrorCode::OutOfMemory, "the source tables could not grow"));
         }
     }
@@ -344,18 +407,51 @@ Result<void> PlumeCollectPortEmitterDependencies(ObjectRegistry& registry,
                 continue;
             }
 
-            if (auto listed =
-                    SourceNames(registry, access, compiled, owners, source, names, queried);
+            if (auto listed = SourceNames(registry, access, compiled, owners, source, answers);
                 !listed) {
                 return fail(Move(listed));
             }
 
-            for (const String& name : names[source]) {
+            for (const String& name : answers.names[source]) {
                 if (auto dependency = AddDependency(compiled, static_cast<int32>(slot), name.View(),
                                                     out.emitters[slot], out.missing);
                     !dependency) {
                     return fail(Move(dependency));
                 }
+            }
+        }
+    }
+
+    // 속성 읽기는 모든 스크립트의 원소를 본다(UE는 이미터 그래프만 본다 — PUD321).
+    for (const PlumeCompiledScriptData* system : {&compiled.systemSpawn, &compiled.systemUpdate}) {
+        if (auto marked = MarkAttributeReads(registry, access, compiled, owners, *system, -1,
+                                             answers, out.attributeReads);
+            !marked) {
+            return fail(Move(marked));
+        }
+    }
+
+    for (usize slot = 0; slot < compiled.emitters.Size(); ++slot) {
+        const PlumeCompiledEmitterData& emitter = compiled.emitters[slot];
+        if (!emitter.enabled) {
+            continue;
+        }
+
+        const int32 user = static_cast<int32>(slot);
+        for (const PlumeCompiledScriptData* particles :
+             {&emitter.particleSpawn, &emitter.particleUpdate}) {
+            if (auto marked = MarkAttributeReads(registry, access, compiled, owners, *particles,
+                                                 user, answers, out.attributeReads);
+                !marked) {
+                return fail(Move(marked));
+            }
+        }
+
+        for (const PlumeCompiledScriptData& handler : emitter.eventHandlerScripts) {
+            if (auto marked = MarkAttributeReads(registry, access, compiled, owners, handler, user,
+                                                 answers, out.attributeReads);
+                !marked) {
+                return fail(Move(marked));
             }
         }
     }

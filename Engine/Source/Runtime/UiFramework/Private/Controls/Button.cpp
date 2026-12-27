@@ -281,7 +281,7 @@ void Button::OnMouseEnter(uint32) noexcept {
 
 void Button::OnMouseLeave(uint32 user) noexcept {
     // capture하지 않는 활성(Precise·Down)은 뗌을 못 받을 수 있어 떠나면 눌림을 푼다(UE
-    // SButton::OnMouseLeave 551–556행).
+    // SButton::OnMouseLeave 551–556행). 터치는 늘 capture하므로 뗌이 푼다.
     if (pressed_ && userId_ == user && pointerSource_ == PointerSource::Mouse &&
         (activeMethod_ == ButtonClickMethod::Precise || activeMethod_ == ButtonClickMethod::Down)) {
         ReleasePointer();
@@ -396,8 +396,8 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
 
         // 마우스의 Down·Precise 활성은 capture하지 않는다(UE SButton.cpp 361–367·374–375행) — 여는
         // 버튼에서 누른 채 끌어 메뉴 항목 위에서 떼면 뗌이 그 항목에 간다(20.15절). 터치는 언제나
-        // capture한다 — Rocks 터치에는 hover·이탈이 없어 이탈로 눌림을 풀 수 없다(20.15절 — 의도한
-        // 차이).
+        // capture한다 — 터치 팬이 capture한 요소의 경로에서 시작하고, 메뉴 막대가 끌어 뗀 손가락을
+        // 받는다(20.18절 — 의도한 차이).
         const bool touch = event.source == PointerSource::Touch;
         return {.handled = true,
                 .capture = pressed_ && (touch || (activeMethod_ != ButtonClickMethod::Down &&

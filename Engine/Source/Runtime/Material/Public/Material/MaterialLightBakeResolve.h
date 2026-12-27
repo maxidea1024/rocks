@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Material/MaterialRootSubstitute.h>
 #include <Material/MaterialLightBakeSettings.h>
 #include <Object/ObjectHandle.h>
 
@@ -27,11 +28,14 @@ inline constexpr float MaxLightBakeExportResolutionScale = 10.0f;
 //   auto settings = ResolveMaterialLightBakeSettings(registry, access, slotMaterial);
 //   if (settings && settings.Value().castShadowAsMasked) { /* alpha test 그림자 */ }
 //
+// substitute가 있으면 루트를 바꿔 읽는다(MaterialRootSubstitute).
+//
 // 오류: material이 null이면 InvalidArgument, Material·MaterialInstance가 아니면 TypeMismatch,
 // 부모가 없으면 NotFound, 사슬이 MaxMaterialInstanceChain을 넘으면 CorruptData(Error Log), 객체를
 // 열지 못함(Resolve의 오류).
 ROCKS_MATERIAL_API Result<MaterialLightBakeSettings>
 ResolveMaterialLightBakeSettings(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 ObjectHandle material) noexcept;
+                                 ObjectHandle material,
+                                 const MaterialRootSubstitute& substitute = {}) noexcept;
 
 } // namespace rocks

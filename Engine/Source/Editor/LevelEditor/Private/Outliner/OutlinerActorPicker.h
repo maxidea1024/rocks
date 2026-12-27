@@ -12,7 +12,7 @@ class TypeRegistry;
 
 namespace rocks::editor {
 
-class EditorLevelSession;
+class EditorWorldSource;
 
 // Attach To 하위 메뉴의 Actor 선택기다(Docs/Design/RocksStrata 36.3절 19 — UE
 // SceneOutlinerModule::CreateActorPicker, LevelEditorContextMenu.cpp FillActorMenu). 줄은
@@ -20,19 +20,19 @@ class EditorLevelSession;
 // 이름이고, 고르면 onPicked(그 Actor)다(닫기·부착은 쓰는 쪽 몫). 모양·초점·키는 OutlinerPicker다.
 //
 // 사용 예(Outliner 문맥 메뉴):
-//   auto picker = SharedPtr<OutlinerActorPicker>::TryMake(allocator, allocator, session, types,
+//   auto picker = SharedPtr<OutlinerActorPicker>::TryMake(allocator, allocator, source, types,
 //                                                          shaper);
 //   if (picker && picker.Value()->Initialize(selected, Move(onPicked))) {
 //       menu.AddWidget(Text(), picker.Value());
 //   }
 //
-// 수명: session·types·shaper는 이 객체보다 오래 산다(Outliner 본체가 쥔 것). UI 스레드 전용이다.
+// 수명: source·types·shaper는 이 객체보다 오래 산다(Outliner 본체가 쥔 것). UI 스레드 전용이다.
 class OutlinerActorPicker final : public OutlinerPicker {
     ROCKS_UI_ELEMENT(OutlinerActorPicker, OutlinerPicker)
 
 public:
     // types가 null이면 모든 행이 Actor 아이콘이다(Initialize가 Warning).
-    OutlinerActorPicker(Allocator& allocator, EditorLevelSession& session, TypeRegistry* types,
+    OutlinerActorPicker(Allocator& allocator, EditorWorldSource& source, TypeRegistry* types,
                         SharedPtr<ui::TextShaper> shaper) noexcept;
     ~OutlinerActorPicker() noexcept override;
 
@@ -51,7 +51,7 @@ protected:
     void OnPicked(usize index) noexcept override;
 
 private:
-    EditorLevelSession& session_;
+    EditorWorldSource& worldSource_;
     TypeRegistry* types_;
     Array<ObjectHandle> selected_;
     Delegate<void(ObjectHandle)> onPicked_{};

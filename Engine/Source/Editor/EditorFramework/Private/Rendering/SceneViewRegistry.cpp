@@ -121,15 +121,16 @@ void SceneViewRegistry::ForgetPostProcess(const World* world) noexcept {
     }
 }
 
-void SceneViewRegistry::ApplyPostProcess(World& world, render::ViewDesc& view) noexcept {
-    const Result<uint32> applied =
-        ApplyWorldPostProcessToView(world, order_.GetAllocator(), {}, view);
+void SceneViewRegistry::ApplyPostProcess(World& world, Entry& entry,
+                                         render::ViewDesc& view) noexcept {
+    const Result<uint32> applied = ApplyWorldPostProcessToView(
+        world, order_.GetAllocator(), entry.provider->CameraPostProcessLayers(), view);
     const ErrorCode error = applied ? ErrorCode::None : applied.Error();
-    if (error == postProcessError_) {
+    if (error == entry.postProcessError) {
         return;
     }
 
-    postProcessError_ = error;
+    entry.postProcessError = error;
     if (error != ErrorCode::None) {
         Log::Error(
             LogEditorFramework,
@@ -174,7 +175,7 @@ uint32 SceneViewRegistry::FillViews(World& world, Span<render::ViewDesc> out) no
             continue;
         }
 
-        ApplyPostProcess(world, out[filled]);
+        ApplyPostProcess(world, entry, out[filled]);
         if (entry.awaitingContent) {
             if (!loadingAsked) {
                 loadingAsked = true;
@@ -334,6 +335,12 @@ void SceneViewRegistry::NotifySceneChanged(render::RenderSceneId scene) noexcept
 void SceneViewRegistry::NotifyContentChanged() noexcept {
     for (const SlotHandle slot : order_) {
         entries_[slot].provider->OnSceneChanged();
+    }
+}
+
+void SceneViewRegistry::NotifyWorldFrame() noexcept {
+    for (const SlotHandle slot : order_) {
+        entries_[slot].provider->OnWorldFrameStarting();
     }
 }
 

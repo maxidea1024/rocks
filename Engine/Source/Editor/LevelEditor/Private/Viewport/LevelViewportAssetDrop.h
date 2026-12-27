@@ -3,6 +3,7 @@
 #include "../Outliner/OutlinerActions.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
@@ -32,6 +33,9 @@ struct LevelViewportAssetDropArgs {
     // 지금 편집 레벨의 배치 대상을 준다. 열린 레벨이 없으면 IsValid가 거짓인 값이다. 놓을 때마다
     // 부른다(현재 레벨은 놓기를 기다리는 사이에도 바뀐다).
     Delegate<OutlinerEditTarget()> target{};
+    // 끌어 놓은 에셋이 모두 놓인 뒤 놓은 순서로 부른다(최근 배치에 넣는다 — 36.3절 25). 없어도
+    // 된다.
+    Delegate<void(Span<const AssetId>)> placed{};
 };
 
 // 레벨 viewport에 에셋을 끌어 놓는 몫이다(Docs/Design/RocksStrata 42.10절 3–5 — UE

@@ -2,6 +2,7 @@
 
 #include <ShaderCompilerCommon/ShaderDebugSymbols.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
+#include <ShaderCompilerCommon/ShaderStatistics.h>
 #include <ShaderCompilerCommon/ShaderWorkerProtocol.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 
@@ -69,6 +70,19 @@ ROCKS_SHADERCOMPILERCOMMON_API void AddShaderJobDebugSymbols(ShaderWorkerJobResu
                                                              ShaderDebugSymbolKind kind,
                                                              StringView name,
                                                              Span<const uint8> contents) noexcept;
+
+// 성공한 result 끝에 값 4(Statistics — ShaderSystem 16.3절 SSD103)를 더한다. 값 0–3을 모두 둔 뒤에
+// 부른다. result가 성공이 아니면 아무 일도 하지 않는다. 할당 실패는 ToolError로 job을 실패시킨다.
+ROCKS_SHADERCOMPILERCOMMON_API void
+AddShaderJobStatistics(ShaderWorkerJobResult& result, const ShaderStatistics& statistics) noexcept;
+
+// 위와 같되 SPIR-V 모듈을 세어 둔다. 셀 수 없는 모듈은 ToolError로 job을 실패시킨다.
+//
+// 사용 예:
+//   SucceedShaderJob(result, code, binding);
+//   if (job.statistics) { AddShaderJobStatistics(result, rewritten.View()); }
+ROCKS_SHADERCOMPILERCOMMON_API void AddShaderJobStatistics(ShaderWorkerJobResult& result,
+                                                           Span<const uint32> module) noexcept;
 
 // 성공한 result의 진단에 한 도구 단계의 경고를 더한다(ShaderSystem 16.4절 SSD79 — `<stage>:
 // <warnings>`, 줄 끝 개행). 결과 값 뒤에 부른다(SucceedShaderJob이 진단을 비운다). warnings가

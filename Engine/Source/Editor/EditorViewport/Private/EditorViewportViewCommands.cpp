@@ -4,10 +4,37 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportDisplay.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <UiFramework/Application/Commands.h>
 
 namespace rocks::editor {
+
+Result<void> MapEditorViewportDisplayCommands(ui::CommandList& list,
+                                              EditorViewportDisplay& display) noexcept {
+    EditorViewportDisplay* target = &display;
+    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
+        const render::RenderViewMode mode = command.mode;
+        auto mapped = list.Map(
+            command.id, {.execute = Delegate<void()>::CreateLambda([target, mode]() noexcept {
+                             if (auto changed = target->SetViewMode(mode); !changed) {
+                                 Log::Warning(LogEditorViewport,
+                                              "The view mode could not be changed ({Error})",
+                                              ErrorCodeName(changed.Error()));
+                             }
+                         }),
+                         .isChecked = Delegate<bool()>::CreateLambda([target, mode]() noexcept {
+                             return target->ViewMode() == mode && target->Visualization().IsNone();
+                         })});
+        if (!mapped) {
+            return mapped;
+        }
+    }
+
+    return list.Map(EditorViewportUseDefaultShowFlagsCommand,
+                    {.execute = Delegate<void()>::CreateLambda(
+                         [target]() noexcept { target->UseDefaultShowFlags(); })});
+}
 
 Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
                                            EditorViewportView& view) noexcept {
@@ -25,22 +52,8 @@ Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
         }
     }
 
-    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
-        const render::RenderViewMode mode = command.mode;
-        auto mapped = list.Map(
-            command.id, {.execute = Delegate<void()>::CreateLambda([target, mode]() noexcept {
-                             if (auto changed = target->SetViewMode(mode); !changed) {
-                                 Log::Warning(LogEditorViewport,
-                                              "The view mode could not be changed ({Error})",
-                                              ErrorCodeName(changed.Error()));
-                             }
-                         }),
-                         .isChecked = Delegate<bool()>::CreateLambda([target, mode]() noexcept {
-                             return target->ViewMode() == mode && target->Visualization().IsNone();
-                         })});
-        if (!mapped) {
-            return mapped;
-        }
+    if (auto mapped = MapEditorViewportDisplayCommands(list, view); !mapped) {
+        return mapped;
     }
 
     if (auto mapped = list.Map(EditorViewportToggleRealtimeCommand,

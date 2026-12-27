@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Base/Types.h>
+#include <MaterialSchema/MaterialParameterType.h>
 #include <MaterialSchema/ParameterKey.h>
 
 // 번역 입력의 static 파라미터 값 하나다(Docs/Design/MaterialSystem 6.10절 MS2c2, 9.5·9.6절).
@@ -37,6 +38,13 @@ struct MaterialStaticParameterValue {
     // Layer·LayerBlend의 layerId다(그 밖은 null).
     Guid layer{};
 };
+
+// 값이 셰이더를 바꾸는 종류인가. 이런 파라미터의 override는 함수 호출 위치를 가리지 않는다.
+inline bool IsStaticParameterType(MaterialParameterType type) noexcept {
+    return type == MaterialParameterType::StaticSwitch ||
+           type == MaterialParameterType::StaticComponentMask ||
+           type == MaterialParameterType::StaticEnum;
+}
 
 // 값이 레이어 scope인가(Layer·LayerBlend).
 inline bool IsLayerStaticScope(ParameterScopeKind scope) noexcept {

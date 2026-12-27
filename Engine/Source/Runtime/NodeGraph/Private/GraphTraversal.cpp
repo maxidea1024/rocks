@@ -14,7 +14,7 @@ constexpr usize TraversalExpandAll = NumericLimits<usize>::Max();
 
 Result<void> CollectConnectedNodes(const Graph& graph, Span<const Guid> from,
                                    PinDirection direction, bool transitive, Allocator& allocator,
-                                   Array<Guid>& out) noexcept {
+                                   Array<Guid>& out, Span<const Guid> stops) noexcept {
     out.Clear();
     const usize nodeCount = graph.nodes.Size();
     HashMap<Guid, usize> indexOf(allocator);
@@ -80,6 +80,22 @@ Result<void> CollectConnectedNodes(const Graph& graph, Span<const Guid> from,
         mark = false;
     }
 
+    // 나아가지 않는 노드는 이웃이 없는 것으로 본다.
+    Array<bool> stopped(allocator);
+    if (auto sized = stopped.TryResize(nodeCount); !sized) {
+        return sized;
+    }
+
+    for (bool& mark : stopped) {
+        mark = false;
+    }
+
+    for (const Guid& id : stops) {
+        if (const usize* found = indexOf.Find(id)) {
+            stopped[*found] = true;
+        }
+    }
+
     for (const Guid& id : from) {
         if (const usize* found = indexOf.Find(id)) {
             if (auto pushed = frontier.TryPushBack(*found); !pushed) {
@@ -93,7 +109,7 @@ Result<void> CollectConnectedNodes(const Graph& graph, Span<const Guid> from,
     const usize expandLimit = transitive ? TraversalExpandAll : frontier.Size();
     while (head < frontier.Size()) {
         const usize at = frontier[head];
-        const bool expand = head < expandLimit;
+        const bool expand = head < expandLimit && !stopped[at];
         ++head;
         if (!expand) {
             continue;

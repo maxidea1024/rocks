@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
@@ -14,6 +15,7 @@ class NodePropertyWriter;
 namespace rocks::material {
 
 class MaterialNodeCatalog;
+struct LayerStackInput;
 
 // function(머티리얼 함수 에셋의 그래프 문서)의 입출력을 호출 노드 속성의 inputs·outputs로 쓴다
 // (Docs/Design/MaterialEditor 9.2절 MEN7a — UE UMaterialFunction::GetInputsAndOutputs). 함수를 고른
@@ -33,5 +35,25 @@ class MaterialNodeCatalog;
 ROCKS_MATERIALCOMPILER_API Result<void> WriteMaterialFunctionCallPins(
     Allocator& allocator, NamePool& names, const MaterialNodeCatalog& catalog,
     const nodegraph::GraphDocument& function, nodegraph::NodePropertyWriter& call) noexcept;
+
+// function이 LayerStack에 더하는 입력을 out 뒤에 더한다(Docs/Design/MaterialEditor 15.9절 — UE
+// UMaterialExpressionLayerStack::ResolveLayerInputs의 GetLayerInputs). 혼합의 위·아래가 아닌
+// 입력(BlendInputRelevance::General)만 들고, StaticBool은 받지 않는다. 이름(대소문자 무시)과 종류가
+// 모두 같은 입력이 out에 있으면 더하지 않으므로, 쓸 수 있는 레이어와 혼합을 차례로 넘기면 노드의
+// 입력 전체가 된다. 읽는 규칙은 WriteMaterialFunctionCallPins와 같다.
+//
+// 오류: 주 그래프가 없음 NotFound, 할당 실패. 실패하면 out은 그대로다.
+//
+// 사용 예:
+//   Array<LayerStackInput> inputs(allocator);
+//   for (const MaterialFunction* function : functions) {
+//       if (auto added = CollectLayerStackInputs(allocator, names, catalog, function->graph,
+//       inputs);
+//           !added) { ... }
+//   }
+ROCKS_MATERIALCOMPILER_API Result<void>
+CollectLayerStackInputs(Allocator& allocator, NamePool& names, const MaterialNodeCatalog& catalog,
+                        const nodegraph::GraphDocument& function,
+                        Array<LayerStackInput>& out) noexcept;
 
 } // namespace rocks::material

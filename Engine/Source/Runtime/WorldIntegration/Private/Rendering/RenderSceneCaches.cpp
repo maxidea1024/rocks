@@ -17,6 +17,10 @@ RenderSceneCaches::RenderSceneCaches(Allocator& allocator, AssetManager& manager
       sparseVolumeTextures_(allocator, manager), textures_(textures) {
 }
 
+bool RenderSceneCaches::UsesAssetManager(const AssetManager& manager) const noexcept {
+    return meshes_.UsesAssetManager(manager);
+}
+
 Result<void> RenderSceneCaches::AcquireMesh(const RenderMeshKey& mesh,
                                             const AssetLease* held) noexcept {
     return meshes_.Acquire(mesh, held);
@@ -87,7 +91,8 @@ void RenderSceneCaches::PublishNext(MaterialNextJudge judge, void* context,
                                     RenderResourceSwap& out) noexcept {
     out.Clear();
     if (textures_.NextCount() == 0 && sparseVolumeTextures_.NextCount() == 0 &&
-        materials_.NextCount() == 0 && !materials_.HasBlankTextures()) {
+        materials_.NextCount() == 0 && !materials_.HasBlankTextures() &&
+        !materials_.HasDraftChanges()) {
         return;
     }
 
@@ -118,7 +123,7 @@ void RenderSceneCaches::ReleaseRetired(const RenderResourceRetired& count) noexc
 
 bool RenderSceneCaches::HasReadyNext() const noexcept {
     return textures_.HasReadyNext() || sparseVolumeTextures_.HasReadyNext() ||
-           materials_.HasReadyNext();
+           materials_.HasReadyNext() || materials_.HasDraftChanges();
 }
 
 uint32 RenderSceneCaches::HandleNotices(Span<const render::RenderNotice> notices) noexcept {

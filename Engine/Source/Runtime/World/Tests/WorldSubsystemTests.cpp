@@ -116,8 +116,13 @@ public:
         return inEditor;
     }
 
+    bool WantsEditorFrame() const noexcept override {
+        return wantsFrame;
+    }
+
     static inline bool whenPaused = false;
     static inline bool inEditor = false;
+    static inline bool wantsFrame = false;
 };
 
 class LateActor final : public Actor {
@@ -372,6 +377,37 @@ TEST(WorldSubsystem_TickableRunsAtLateUpdateStart) {
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(LogIs("TsgKtp"));
     TickingRecorder::whenPaused = false;
+    REQUIRE(world.Shutdown());
+}
+
+// 16장 ERD250: 편집 프레임을 더 원하는 Subsystem이 있으면 할 일이 남은 것이다. 편집 World에서 돌지
+// 않거나 멈춰서 돌지 않는 것의 요청은 세지 않는다.
+TEST(WorldSubsystem_AsksForEditorFrames) {
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, TickingRecorder>("Ticking")};
+    Fixture fixture(types, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.UpdateEditorFrame(1.0 / 60.0));
+    CHECK(!world.HasPendingFrameUpdates());
+
+    TickingRecorder::wantsFrame = true;
+    CHECK(!world.SubsystemsWantEditorFrame());
+    TickingRecorder::inEditor = true;
+    CHECK(world.SubsystemsWantEditorFrame());
+    CHECK(world.HasPendingFrameUpdates());
+
+    world.SetPaused(true);
+    CHECK(!world.HasPendingFrameUpdates());
+    TickingRecorder::whenPaused = true;
+    CHECK(world.HasPendingFrameUpdates());
+    TickingRecorder::whenPaused = false;
+    world.SetPaused(false);
+
+    TickingRecorder::wantsFrame = false;
+    CHECK(!world.HasPendingFrameUpdates());
+    TickingRecorder::inEditor = false;
     REQUIRE(world.Shutdown());
 }
 

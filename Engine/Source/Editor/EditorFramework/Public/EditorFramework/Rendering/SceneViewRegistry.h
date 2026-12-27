@@ -83,7 +83,7 @@ public:
     // 내용 대기 중인 등록(Add 뒤 아직 cut 프레임이 받아들여지지 않음)의 view는 로드가 없으면
     // cut을 켠다(37.16절 STD236 — 공급자가 켠 cut은 그대로). 질의는 대기 중인 등록이 있을 때만
     // 호출마다 한 번 부른다.
-    // 채운 view마다 프로젝트 후처리 기본값과 그 카메라 위치의 후처리 볼륨을
+    // 채운 view마다 프로젝트 후처리 기본값과 그 카메라 위치의 후처리 볼륨, 공급자의 카메라 층을
     // 싣는다(Renderer 51.9.4절 — UE 레벨 에디터처럼 Realtime과 관계없다). 섞지 못하면 원인이 바뀔
     // 때 한 번 Error를 남기고 그 view는 볼륨 없이 그린다.
     // 지난번 채운 뒤 world의 후처리 볼륨이 바뀌었으면 먼저 world 공급자에 OnSceneChanged를 부른다
@@ -131,6 +131,9 @@ public:
     // 달라질 때다(머티리얼 셰이더 컴파일 — 37.16절 STD321). 프레임을 채우기 전에 부른다.
     void NotifyContentChanged() noexcept;
 
+    // 모든 공급자에 OnWorldFrameStarting을 부른다. 셸이 World 프레임을 갱신하기 직전에 부른다.
+    void NotifyWorldFrame() noexcept;
+
     // 이번 프레임 목록의 공급자에 OnSceneViewDrawn을 부르고 목록을 비운다(프레임이 받아들여짐).
     // 이번 프레임에 내용 대기 cut을 실은 등록은 대기를 끈다(37.16절 STD236).
     void NotifyDrawn() noexcept;
@@ -154,8 +157,6 @@ private:
     bool HasPostProcessChanged(World& world) noexcept;
     // world에 남은 등록이 없으면 기억한 후처리를 버린다.
     void ForgetPostProcess(const World* world) noexcept;
-    // view에 world의 후처리를 싣는다.
-    void ApplyPostProcess(World& world, render::ViewDesc& view) noexcept;
 
     struct Entry {
         World* world = nullptr;
@@ -169,9 +170,15 @@ private:
         bool awaitingContent = true;
         // 이번 프레임에 내용 대기 cut을 실었다(받아들여지면 대기를 끈다).
         bool contentCutFilled = false;
+        // 마지막 후처리 섞기 오류다(바뀔 때만 알린다).
+        ErrorCode postProcessError = ErrorCode::None;
     };
 
     void KeepUndrawnViews(const World& world, RenderSceneSubsystem& scene) noexcept;
+
+    // view에 world의 후처리와 entry의 카메라 층을 싣는다.
+    void ApplyPostProcess(World& world, Entry& entry, render::ViewDesc& view) noexcept;
+
     void Remove(SlotHandle slot) noexcept;
     // slot이 이번 프레임 목록(drawn_)에 있는가다.
     bool IsDrawnThisFrame(SlotHandle slot) const noexcept;
@@ -191,8 +198,6 @@ private:
     // 레벨 내용 로드 질의다(null이면 로드 없음 — 37.16절 STD236).
     ContentLoadingQuery contentLoading_ = nullptr;
     void* contentLoadingUser_ = nullptr;
-    // 마지막 후처리 섞기 오류다(바뀔 때만 알린다).
-    ErrorCode postProcessError_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor

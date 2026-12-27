@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorFramework/Shell/AssetCreationDesc.h>
 #include <EditorFramework/Shell/AssetKindDesc.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
@@ -107,6 +108,29 @@ public:
     //   auto made = kinds.Create({.path = "/Game/Maps/NewLevelAsset", .type = levelType});
     Result<AssetId> Create(const AssetCreateArgs& args) noexcept;
 
+    // 같은 타입을 다른 처음 내용으로 만드는 방법을 더한다(33.12절 11). 한 타입에 여럿이어도 된다.
+    // 오류: null 타입·빈 표시 이름·빈 처음 이름·빈 함수 InvalidArgument, 할당 실패.
+    Result<AssetKindToken> RegisterCreation(AssetCreationDesc&& desc) noexcept;
+
+    // 더한 만드는 방법 하나다.
+    struct Creation {
+        // 등록마다 다르다. 다시 쓰지 않는다.
+        uint64 id = 0;
+        AssetCreationDesc desc;
+    };
+
+    // 더한 만드는 방법들이다(등록 순서). 다음 RegisterCreation·놓기 전까지만 쓴다.
+    Span<const Creation> Creations() const noexcept {
+        return creations_.View();
+    }
+
+    // id의 만드는 방법이다(놓였으면 null). 포인터의 수명은 Creations와 같다.
+    //
+    // 사용 예:
+    //   const auto* layer = kinds.FindCreation(id);
+    //   if (layer != nullptr) { (void)layer->desc.create.Execute({.path = path, .type = type}); }
+    const Creation* FindCreation(uint64 id) const noexcept;
+
     // type을 열 수 있는지다(찾은 종류에 여는 함수가 있거나, 종류가 있고 대체 여는 쪽이 있다).
     bool CanOpen(TypeId type) const noexcept;
     // type의 종류로 id를 연다(여는 함수가 없으면 대체 여는 쪽). 오류: 종류가 없거나 여는 함수도
@@ -164,6 +188,7 @@ private:
 
     Allocator& allocator_;
     Array<Entry> entries_;
+    Array<Creation> creations_;
     AssetOpener fallback_{};
     ModuleLease fallbackLease_{};
     // 대체 여는 쪽 토큰 handle이다(걸리지 않았으면 0).

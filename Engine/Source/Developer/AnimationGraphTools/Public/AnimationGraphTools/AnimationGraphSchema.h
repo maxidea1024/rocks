@@ -47,8 +47,9 @@ public:
                                         const nodegraph::NodeTypeDescriptor& type,
                                         nodegraph::GraphIdSource* ids, Allocator& allocator,
                                         Array<uint8>& out) const noexcept override;
-    Result<void> DescribeNodeTitle(const nodegraph::GraphNode& node, Allocator& allocator,
-                                   String& out) const noexcept override;
+    Result<void> DescribeNodeTitle(const nodegraph::GraphReadView& view,
+                                   const nodegraph::GraphNode& node, Allocator& allocator,
+                                   nodegraph::GraphNodeTitle& out) const noexcept override;
     Result<void> DescribePinValue(const nodegraph::GraphPinValueQuery& query,
                                   nodegraph::GraphPinValueInfo& out) const noexcept override;
     Result<void> DecodePinValue(const nodegraph::GraphPinValueQuery& query,

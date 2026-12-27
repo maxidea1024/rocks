@@ -429,6 +429,11 @@ GraphEditResult GraphCanvas::DeleteSelection() noexcept {
         return {};
     }
 
+    // 읽기 전용이면 묻지 않는다. 아래의 실행을 모델이 거부한다.
+    if (!model_->IsReadOnly() && AsksBeforeDelete(DeleteKind::Selection, doomed.View())) {
+        return {};
+    }
+
     nodegraph::GraphCommandList list(allocator_);
     if (!doomed.IsEmpty()) {
         if (auto added = list.RemoveNodes(graph_, doomed.View()); !added) {
@@ -451,6 +456,10 @@ void GraphCanvas::DeletePressedNode(Guid node) noexcept {
     }
 
     const Guid doomed[] = {node};
+    if (AsksBeforeDelete(DeleteKind::Pressed, doomed, node)) {
+        return;
+    }
+
     nodegraph::GraphCommandList list(allocator_);
     GraphEditResult deleted;
     if (auto added = list.RemoveNodes(graph_, Span<const Guid>(doomed)); !added) {
@@ -1104,7 +1113,7 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
         const bool over = local && ButtonUnder(*local, node, button);
         ResetLeftGesture();
         if (over) {
-            PressButton(node, button);
+            PressButton(node, button, event.userId);
         }
 
         return reply;

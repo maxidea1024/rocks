@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../RenderBase/Tests/RecordingDevice.h"
+#include <AssetRuntime/AssetManager.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -117,7 +118,19 @@ struct FakeResources final : public RenderSceneResources {
         AssetId firstVolume{};
     };
 
-    Result<void> AcquireMesh(const RenderMeshKey& mesh, const AssetLease*) noexcept override {
+    bool UsesAssetManager(const AssetManager& manager) const noexcept override {
+        return assetManager == nullptr || assetManager == &manager;
+    }
+
+    // assetManager가 있으면 메시 캐시처럼 그것으로 held를 복제한다(다른 manager의 lease는
+    // StaleHandle).
+    Result<void> AcquireMesh(const RenderMeshKey& mesh, const AssetLease* held) noexcept override {
+        if (assetManager != nullptr && held != nullptr) {
+            if (auto copied = assetManager->DuplicateLease(*held); !copied) {
+                return Result<void>::Failure(copied.Error());
+            }
+        }
+
         lastMeshKey = mesh;
         return Acquire(mesh.asset);
     }
@@ -405,6 +418,8 @@ struct FakeResources final : public RenderSceneResources {
         return const_cast<FakeResources*>(this)->Find(asset);
     }
 
+    // 이 자원이 에셋을 읽는 manager다(null이면 어느 World의 lease든 받는다).
+    AssetManager* assetManager = nullptr;
     Entry entries[MaxEntries];
     usize count = 0;
     // 요청을 거부할 SVT다(null이면 없음).

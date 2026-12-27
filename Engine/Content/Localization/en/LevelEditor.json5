@@ -95,6 +95,12 @@
     "LevelEditor.Commands.ShowAllToolTip": {
       "source": "Shows all items"
     },
+    "LevelEditor.Commands.ShowNavigation": {
+      "source": "Navigation"
+    },
+    "LevelEditor.Commands.ShowNavigationToolTip": {
+      "source": "Show Navigation"
+    },
     "LevelEditor.Commands.ShowOnlySelected": {
       "source": "Show Only Selected"
     },
@@ -250,6 +256,12 @@
     },
     "LevelEditor.ToolBar.SparksToolTip": {
       "source": "List of world Sparks classes available to the user for editing or creation."
+    },
+    "LevelEditor.TryoutViewportToolbar.Settings": {
+      "source": "Settings"
+    },
+    "LevelEditor.TryoutViewportToolbar.SettingsToolTip": {
+      "source": "Viewport-related settings"
     },
     "LevelEditor.Viewport.NoLevel": {
       "source": "Open a level to view it here."

@@ -84,9 +84,11 @@ bool MaterialEditorWindow::SelfCheckPreviewScene(const PanelSelfCheckContext& co
     expect(settings != nullptr && settings->HasSettings() &&
                (!captures || context.capture.Execute(MaterialPreviewSceneCapture)),
            "the preview scene settings can be edited");
+    // 닫으면 오른쪽 탭이 앞에 선다(UE와 같다). 다음 검사를 위해 Details를 앞에 세운다.
     expect(docks_->CloseTab(MaterialEditorPreviewSceneTab).IsOk() &&
+               docks_->ActivateTab(MaterialEditorDetailsTab).IsOk() &&
                docks_->IsActive(MaterialEditorDetailsTab) && context.drawFrames.Execute(),
-           "closing the tab leaves Details in front");
+           "the tab closes and Details comes back to the front");
     return passed;
 }
 

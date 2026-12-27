@@ -15,6 +15,7 @@
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
+#include <Gameplay/Camera/PlayerCamera.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <TestSupport/Test.h>
@@ -585,6 +586,28 @@ TEST(GameplayFlow_FourteenStepScenario) {
         auto view = arena.With<CameraDirector>(
             camera.Value(), [](CameraDirector& value) noexcept { return value.View().location.x; });
         CHECK(view && view.Value() == 110.0);
+
+        // 호스트가 읽는 화면용 카메라다(FindPlayerCamera). fade는 화면용 시점이 켜져 있으면 없다.
+        PlayerCamera shown;
+        auto found = FindPlayerCamera(client, shown);
+        CHECK(found && found.Value() && shown.view.location.x == 110.0 && shown.fade.a == 0.0f);
+        REQUIRE(arena.With<CameraDirector>(camera.Value(), [](CameraDirector& value) noexcept {
+            value.SetManualCameraFade(0.25, LinearColor(1.0f, 0.5f, 0.0f), false);
+        }));
+        found = FindPlayerCamera(client, shown);
+        CHECK(found && found.Value() && shown.fade.r == 1.0f && shown.fade.g == 0.5f &&
+              shown.fade.a == 0.25f);
+        REQUIRE(arena.With<CameraDirector>(camera.Value(), [](CameraDirector& value) noexcept {
+            CameraView free = value.View();
+            free.location.x = 500.0;
+            value.SetOutputOverride(free);
+        }));
+        found = FindPlayerCamera(client, shown);
+        CHECK(found && found.Value() && shown.view.location.x == 500.0 && shown.fade.a == 0.0f);
+        REQUIRE(arena.With<CameraDirector>(camera.Value(), [](CameraDirector& value) noexcept {
+            value.ClearOutputOverride();
+            value.StopCameraFade();
+        }));
 
         // 12단계: 게임 중 Pawn 파괴 → Controller Inactive(PlayerState 유지) → RestartPlayer.
         REQUIRE(arena.DestroyActor(pawn.Value()));

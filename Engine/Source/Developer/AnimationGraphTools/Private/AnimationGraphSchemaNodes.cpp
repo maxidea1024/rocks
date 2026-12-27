@@ -10,6 +10,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <NodeGraph/GraphIdMapping.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
@@ -241,9 +242,11 @@ AnimationGraphSchema::RemapNodeReferences(const nodegraph::GraphReadView& view,
     return properties.bytes.TryAppend(bytes.Value().View());
 }
 
-Result<void> AnimationGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode& node,
-                                                     Allocator& allocator,
-                                                     String& out) const noexcept {
+Result<void>
+AnimationGraphSchema::DescribeNodeTitle(const nodegraph::GraphReadView& view,
+                                        const nodegraph::GraphNode& node, Allocator& allocator,
+                                        nodegraph::GraphNodeTitle& out) const noexcept {
+    (void)view;
     out.Clear();
     const AnimationNodeType* type = catalog_.Find(node.type);
     if (type == nullptr) {
@@ -253,7 +256,7 @@ Result<void> AnimationGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode&
     // 메뉴에 없는 노드는 메뉴 이름도 없으므로 여기서 준다.
     if (type->kind == AnimationNodeKind::Output || type->kind == AnimationNodeKind::StateEntry ||
         type->kind == AnimationNodeKind::ConditionOutput) {
-        return out.TryAppend(type->displayName);
+        return out.name.TryAppend(type->displayName);
     }
 
     const bool nameOnly = ShowsOnlyAnimationName(type->kind);
@@ -278,7 +281,7 @@ Result<void> AnimationGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode&
     }
 
     if (nameOnly) {
-        return out.TryAppend(name.Value());
+        return out.name.TryAppend(name.Value());
     }
 
     const StringView verb =
@@ -288,7 +291,7 @@ Result<void> AnimationGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode&
         return formatted;
     }
 
-    return out.TryAppend(title.View());
+    return out.name.TryAppend(title.View());
 }
 
 } // namespace rocks

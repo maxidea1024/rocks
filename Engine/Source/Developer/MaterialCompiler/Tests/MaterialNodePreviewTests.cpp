@@ -233,6 +233,60 @@ TEST(MaterialNodePreview_ShowsFunctionCallResult) {
     CHECK(PreviewRun(main, call, &sources).Is(0.5f, 0.5f, 0.5f, 1));
 }
 
+// 함수 미리보기의 문서다: 함수의 입출력 노드가 머티리얼 출력과 한 그래프에 있다. 출력 노드를 보면
+// 그 입력에 이은 값이고, 이은 핀이 첫 출력이 아니어도 그 핀이다. 부른 쪽이 없는 입력은 미리보기
+// 값이다. 다른 출력의 상류는 번역하지 않는다.
+TEST(MaterialNodePreview_ShowsFunctionOutputs) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid in =
+        AddFunctionInput(fixture, PreviewFunctionInput, FunctionInputType::Scalar, false, 0.25f);
+    const Guid twice = fixture.Add("Material.Add");
+    fixture.Connect(in, "Result", twice, "A");
+    fixture.Connect(in, "Result", twice, "B");
+    const Guid doubled = AddFunctionOutput(fixture, PreviewFunctionOutput, "Doubled");
+    fixture.Connect(twice, "Result", doubled, "A");
+    Constant3Properties color;
+    color.constant = LinearColor{0.1f, 0.2f, 0.3f, 1.0f};
+    const Guid triple = fixture.Add("Material.Constant3", env.Save(color));
+    const Guid green = AddFunctionOutput(fixture, Guid{PreviewIdHigh, 4}, "Green");
+    fixture.Connect(triple, "G", green, "A");
+    const Guid empty = AddFunctionOutput(fixture, Guid{PreviewIdHigh, 5}, "Nothing");
+    REQUIRE(fixture.ready);
+
+    CHECK(PreviewRun(fixture, doubled).Is(0.5f, 0.5f, 0.5f, 1));
+    CHECK(PreviewRun(fixture, green).Is(0.2f, 0.2f, 0.2f, 1));
+    const PreviewRun missing(fixture, empty);
+    CHECK(missing.done && !missing.out.succeeded);
+    CHECK(HasOnlyErrorAt(missing.out, MaterialDiagnosticCode::MissingInput, empty));
+    CHECK(HasMessage(missing.out, "Missing function output 'Nothing'"));
+}
+
+// 속성 집합을 내는 함수 출력은 조명을 받는 모습으로 다시 번역할 수 있게 종류를 알린다. 레이어의
+// 출력 노드도 같다.
+TEST(MaterialNodePreview_FunctionOutputsKeepTheirKind) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid make = fixture.Add("Material.MakeAttributes");
+    fixture.Connect(PreviewConstant3(fixture, 0.1f, 0.2f, 0.3f), "Result", make, "BaseColor");
+    const Guid output = AddFunctionOutput(fixture, PreviewFunctionOutput);
+    fixture.Connect(make, "Result", output, "A");
+    const Guid layer = fixture.Add("Material.LayerOutput");
+    fixture.Connect(make, "Result", layer, "A");
+    REQUIRE(fixture.ready);
+    MaterialTraitsDesc attributes = Traits(BlendMode::Opaque, MaterialDomain::Surface);
+    attributes.useMaterialAttributes = true;
+    for (const Guid node : {output, layer}) {
+        const PreviewRun run(fixture, node);
+        CHECK(run.Is(0.1f, 0.2f, 0.3f, 3));
+        CHECK(run.out.previewRoot == MaterialPreviewRoot::Attributes);
+        const PreviewRun lit(fixture, node, nullptr, attributes, MaterialPreviewRoot::Attributes);
+        CHECK(lit.done && lit.out.succeeded);
+    }
+}
+
 // 속성 집합은 Base Color(없으면 그 기본값 0), shading model은 0이다.
 TEST(MaterialNodePreview_AttributesShowBaseColor) {
     TranslatorEnv env;

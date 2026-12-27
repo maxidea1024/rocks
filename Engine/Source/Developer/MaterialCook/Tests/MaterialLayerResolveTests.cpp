@@ -1,5 +1,6 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -10,6 +11,9 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
+#include <MaterialCook/MaterialInstanceParameter.h>
+#include <MaterialCook/MaterialInstanceParameterList.h>
+#include <MaterialCook/MaterialInstanceParameterWrite.h>
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/StaticSwitchOverride.h>
@@ -17,13 +21,15 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <TestSupport/Test.h>
 
 // 인스턴스 유효 레이어 스택 시험이다(Docs/Design/MaterialSystem 12.10절 MS7a 1·2항 — UE
 // FMaterialLayersFunctions::ResolveParent): 연결·끊김·자기 레이어, 부모에 더해진 레이어
 // 끼우기(위치· 부모 visible)·지운 부모 레이어, 0번 혼합 정규화, Uninitialized·중복 연결·기반 자리
-// 거부, 유효 스택 대비 변형 판정, 레이어 노드 없는 루트.
+// 거부, 유효 스택 대비 변형 판정, 레이어 노드 없는 루트, Layer Stack 노드가 고르게 하는 함수.
 using namespace rocks;
 namespace material_layer_resolve_tests_file {
 
@@ -101,10 +107,16 @@ struct LayerScene {
             material::AttributeLayersProperties properties(registry.ObjectAllocator());
             const Guid ids[] = {L1, L2, L3};
             const usize layers[] = {0, 1, 2};
+            const StringView names[] = {"Stone", "Moss", "Snow"};
             for (usize at = 0; at < 3; ++at) {
                 material::LayerStackLayer layer(registry.ObjectAllocator());
                 layer.layerId = ids[at];
                 layer.layer.assetId = AssetId{FunctionId(layers[at])};
+                layer.restrictToLayerRelatives = at == 1;
+                if (!layer.displayName.TryAssign(names[at])) {
+                    return false;
+                }
+
                 if (at > 0 || baseBlend) {
                     layer.blend.assetId = AssetId{FunctionId(4)};
                 }
@@ -114,31 +126,64 @@ struct LayerScene {
                 }
             }
 
-            auto lease = env.types.AcquireValueType(
-                GeneratedType<material::AttributeLayersProperties>::Id(), TypeKind::Struct);
-            if (!lease) {
-                return false;
-            }
-
-            auto saved = SaveStructRecord(env.allocator, registry, registry.OwnerAccess(),
-                                          lease.Value(), &properties);
-            auto type = registry.Names()->TryIntern("Material.AttributeLayers");
-            if (!saved || !type) {
-                return false;
-            }
-
-            value.graph.graphs.Clear();
-            nodegraph::Graph main(registry.ObjectAllocator());
-            main.id = Guid{0x10, 1};
-            value.graph.mainGraph = main.id;
-            nodegraph::GraphNode node(registry.ObjectAllocator());
-            node.id = Guid{0x11, 1};
-            node.type = type.Value();
-            node.typeSchemaVersion = 1;
-            return node.properties.bytes.TryAppend(saved.Value().View()).IsOk() &&
-                   main.nodes.TryPushBack(Move(node)).IsOk() &&
-                   value.graph.graphs.TryPushBack(Move(main)).IsOk();
+            return SetNode(value, "Material.AttributeLayers", properties);
         });
+    }
+
+    // 루트 그래프에 LayerStack 노드 하나를 둔다. 목록에 함수의 번호를 주고, FunctionCount는 빈
+    // 칸이다.
+    bool AddStackNode(Span<const usize> layers, Span<const usize> blends) noexcept {
+        ObjectRegistry& registry = *env.source;
+        return asset_test::WithBorrow<Material>(registry, root, [&](Material& value) noexcept {
+            material::LayerStackProperties properties(registry.ObjectAllocator());
+            const auto fill = [&](Span<const usize> from,
+                                  Array<material::MaterialAssetReference>& to) noexcept {
+                for (const usize index : from) {
+                    material::MaterialAssetReference reference;
+                    if (index < FunctionCount) {
+                        reference.assetId = AssetId{FunctionId(index)};
+                    }
+
+                    if (!to.TryPushBack(reference)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            };
+            return fill(layers, properties.availableLayers) &&
+                   fill(blends, properties.availableBlends) &&
+                   SetNode(value, "Material.LayerStack", properties);
+        });
+    }
+
+    // material의 그래프를 이 노드 하나로 바꾼다.
+    template <class Properties>
+    bool SetNode(Material& material, StringView typeName, const Properties& properties) noexcept {
+        ObjectRegistry& registry = *env.source;
+        auto lease = env.types.AcquireValueType(GeneratedType<Properties>::Id(), TypeKind::Struct);
+        if (!lease) {
+            return false;
+        }
+
+        auto saved = SaveStructRecord(env.allocator, registry, registry.OwnerAccess(),
+                                      lease.Value(), &properties);
+        auto type = registry.Names()->TryIntern(typeName);
+        if (!saved || !type) {
+            return false;
+        }
+
+        material.graph.graphs.Clear();
+        nodegraph::Graph main(registry.ObjectAllocator());
+        main.id = Guid{0x10, 1};
+        material.graph.mainGraph = main.id;
+        nodegraph::GraphNode node(registry.ObjectAllocator());
+        node.id = Guid{0x11, 1};
+        node.type = type.Value();
+        node.typeSchemaVersion = 1;
+        return node.properties.bytes.TryAppend(saved.Value().View()).IsOk() &&
+               main.nodes.TryPushBack(Move(node)).IsOk() &&
+               material.graph.graphs.TryPushBack(Move(main)).IsOk();
     }
 
     struct Entry {
@@ -159,37 +204,35 @@ struct LayerScene {
         return asset_test::WithBorrow<MaterialInstance>(
             registry, self, [&](MaterialInstance& value) noexcept {
                 if (!registry.SetReference(access, self, value.parent, parent) ||
-                    !registry.ClearElements(access, self, value.layerStack.layers)) {
+                    !registry.ClearElements(access, self, value.layers)) {
                     return false;
                 }
 
                 value.overridesLayerStack = !entries.IsEmpty();
-                value.layerStack.deletedParentLayerIds.Clear();
-                if (!value.layerStack.deletedParentLayerIds.TryAppend(deleted)) {
+                value.deletedParentLayerIds.Clear();
+                if (!value.deletedParentLayerIds.TryAppend(deleted)) {
                     return false;
                 }
 
                 for (const Entry& entry : entries) {
-                    auto at = registry.AddElement(access, self, value.layerStack.layers);
+                    auto at = registry.AddElement(access, self, value.layers);
                     if (!at) {
                         return false;
                     }
 
-                    MaterialLayerEntry& layer = value.layerStack.layers[at.Value()];
+                    MaterialLayerEntry& layer = value.layers[at.Value()];
                     layer.layerId = entry.layerId;
                     layer.linkState = entry.link;
                     layer.visible = entry.visible;
                     if (entry.layer < FunctionCount &&
-                        !registry.SetElementReference(access, self, value.layerStack.layers,
-                                                      at.Value(), layer.layer,
-                                                      functions[entry.layer])) {
+                        !registry.SetElementReference(access, self, value.layers, at.Value(),
+                                                      layer.layer, functions[entry.layer])) {
                         return false;
                     }
 
                     if (entry.blend < FunctionCount &&
-                        !registry.SetElementReference(access, self, value.layerStack.layers,
-                                                      at.Value(), layer.blend,
-                                                      functions[entry.blend])) {
+                        !registry.SetElementReference(access, self, value.layers, at.Value(),
+                                                      layer.blend, functions[entry.blend])) {
                         return false;
                     }
                 }
@@ -217,6 +260,180 @@ struct LayerScene {
 using Entry = LayerScene::Entry;
 
 } // namespace
+
+// Layer Stack 노드는 목록에 든 함수만 고르게 한다. 빈 목록이면 고를 것이 없다. Attribute Layers
+// 노드에는 목록이 없다.
+TEST(MaterialCook_ReadLayerChoices) {
+    LayerScene scene;
+    REQUIRE(scene.ready);
+    SystemAllocator allocator;
+    ObjectRegistry& registry = *scene.env.source;
+    MaterialLayerChoices choices(allocator);
+    const auto read = [&](ObjectHandle material) noexcept {
+        return ReadMaterialLayerChoices(registry, registry.OwnerAccess(), material, choices).IsOk();
+    };
+    CHECK(read(scene.root) && !choices.isLimited);
+
+    const usize layers[] = {1, FunctionCount, 2};
+    const usize blends[] = {4};
+    REQUIRE(scene.AddStackNode(layers, blends));
+    REQUIRE(scene.SetInstance(0, scene.root, {}) && scene.SetInstance(1, scene.instances[0], {}));
+    for (const ObjectHandle material : {scene.root, scene.instances[1]}) {
+        REQUIRE(read(material));
+        CHECK(choices.isLimited);
+        // 빈 칸은 뺀다.
+        REQUIRE(choices.layers.Size() == 2 && choices.blends.Size() == 1);
+        CHECK(choices.layers[0] == scene.FunctionId(1));
+        CHECK(choices.layers[1] == scene.FunctionId(2));
+        CHECK(choices.blends[0] == scene.FunctionId(4));
+    }
+
+    REQUIRE(scene.AddStackNode({}, {}));
+    CHECK(read(scene.root) && choices.isLimited);
+    CHECK(choices.layers.IsEmpty() && choices.blends.IsEmpty());
+
+    REQUIRE(scene.AddLayerNode());
+    CHECK(read(scene.instances[1]) && !choices.isLimited);
+
+    // 앞의 값은 실패해도 남지 않는다.
+    choices.isLimited = true;
+    REQUIRE(choices.layers.TryPushBack(L1));
+    REQUIRE(scene.SetInstance(2, {}, {}));
+    CHECK(!read(scene.instances[2]));
+    CHECK(!read({}));
+    CHECK(!choices.isLimited && choices.layers.IsEmpty());
+}
+
+// 화면이 쓰는 스택은 이름과 거르기와 링크 상태까지 든다. 쿠킹이 쓰는 스택과 순서와 값이 같다.
+TEST(MaterialCook_ReadLayerStack) {
+    LayerScene scene;
+    REQUIRE(scene.ready && scene.AddLayerNode());
+    SystemAllocator allocator;
+    ObjectRegistry& registry = *scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    MaterialLayerStackView stack(allocator);
+    MaterialLayerStackView parent(allocator);
+    REQUIRE(parent.deletedParentLayerIds.TryPushBack(LX));
+    auto read = ReadMaterialLayerStack(registry, access, scene.root, stack, &parent);
+    REQUIRE(read && read.Value() && stack.layers.Size() == 3);
+    CHECK(stack.layers[1].displayName.View() == "Moss");
+    CHECK(stack.layers[1].restrictsLayer && !stack.layers[1].restrictsBlend);
+    CHECK(!stack.layers[2].restrictsLayer);
+    // 머티리얼에는 부모가 없다.
+    CHECK(parent.layers.IsEmpty() && parent.deletedParentLayerIds.IsEmpty());
+
+    // 이어진 레이어의 이름은 부모의 것이고 거르기는 자기 것이다. 지운 레이어는 부모에 있는 것만
+    // 남는다.
+    const Entry entries[] = {{L1, MaterialLayerLinkState::LinkedToParent},
+                             {L2, MaterialLayerLinkState::LinkedToParent, 3, 3, false},
+                             {LX, MaterialLayerLinkState::UnlinkedFromParent, 3, 4}};
+    const Guid deleted[] = {L3, LX};
+    REQUIRE(scene.SetInstance(0, scene.root, entries, deleted));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        registry, scene.instances[0], [](MaterialInstance& value) noexcept {
+            value.layers[1].restrictToBlendRelatives = true;
+            return value.layers[1].displayName.TryAssign("Stored").IsOk() &&
+                   value.layers[2].displayName.TryAssign("Dust").IsOk();
+        }));
+    read = ReadMaterialLayerStack(registry, access, scene.instances[0], stack, &parent);
+    REQUIRE(read && read.Value() && stack.layers.Size() == 3 && parent.layers.Size() == 3);
+    CHECK(stack.layers[1].displayName.View() == "Moss");
+    CHECK(stack.layers[1].value.layer == scene.FunctionId(1) && !stack.layers[1].value.visible);
+    CHECK(!stack.layers[1].restrictsLayer && stack.layers[1].restrictsBlend);
+    CHECK(stack.layers[1].linkState == MaterialLayerLinkState::LinkedToParent);
+    CHECK(stack.layers[2].displayName.View() == "Dust");
+    CHECK(stack.layers[2].linkState == MaterialLayerLinkState::NotFromParent);
+    CHECK(stack.deletedParentLayerIds.Size() == 1 && stack.deletedParentLayerIds[0] == L3);
+    CHECK(parent.layers[1].displayName.View() == "Moss" && parent.layers[1].restrictsLayer);
+
+    // 덮지 않은 자식의 레이어는 모두 이어져 있다. 부모의 끊은 상태나 지운 것은 자기 것이 아니다.
+    REQUIRE(scene.SetInstance(1, scene.instances[0], {}));
+    read = ReadMaterialLayerStack(registry, access, scene.instances[1], stack, &parent);
+    REQUIRE(read && read.Value() && stack.layers.Size() == 3 && parent.layers.Size() == 3);
+    for (const MaterialLayerView& layer : stack.layers) {
+        CHECK(layer.linkState == MaterialLayerLinkState::LinkedToParent);
+    }
+
+    CHECK(stack.deletedParentLayerIds.IsEmpty());
+    CHECK(stack.layers[2].displayName.View() == "Dust");
+    Array<material::MaterialLayerOverride> cooked(allocator);
+    Array<material::MaterialLayerOverride> shown(allocator);
+    REQUIRE(scene.Resolve(scene.instances[1], cooked));
+    for (const MaterialLayerView& layer : stack.layers) {
+        REQUIRE(shown.TryPushBack(layer.value));
+    }
+
+    CHECK(SameMaterialLayerStacks(cooked.View(), shown.View()));
+}
+
+// 자리의 종류와 레이어가 모두 맞는 override만 지운다.
+TEST(MaterialInstanceParameterWrite_RemovesLayerScopes) {
+    using material::ParameterScopeKind;
+    LayerScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    const ObjectHandle instance = scene.instances[0];
+    const MaterialLayerScope all[] = {{ParameterScopeKind::Global, {}},
+                                      {ParameterScopeKind::Layer, L2},
+                                      {ParameterScopeKind::LayerBlend, L2},
+                                      {ParameterScopeKind::Layer, L3}};
+    const material::MaterialParameterType types[] = {material::MaterialParameterType::Scalar,
+                                                     material::MaterialParameterType::StaticSwitch};
+    const auto parameterAt = [&](usize at, material::MaterialParameterType type) noexcept {
+        MaterialInstanceParameter parameter(scene.env.allocator);
+        parameter.type = type;
+        parameter.key.ownerAssetId = AssetId{scene.FunctionId(1)};
+        parameter.key.parameterId = Guid{0x77, type == types[0] ? 1u : 2u};
+        parameter.key.scope.kind = all[at].kind;
+        parameter.key.scope.layer = all[at].layerId;
+        return parameter;
+    };
+    const auto isKept = [&](usize at, material::MaterialParameterType type) noexcept {
+        bool kept = false;
+        CHECK(asset_test::WithBorrow<MaterialInstance>(
+            registry, instance, [&](MaterialInstance& value) noexcept {
+                MaterialParameterValue own;
+                auto found = FindMaterialParameterOverride(registry, access, value,
+                                                           parameterAt(at, type), own);
+                kept = found && found.Value();
+                return found.IsOk();
+            }));
+        return kept;
+    };
+    MaterialParameterValue one;
+    one.numbers[0] = 1.0;
+    for (usize at = 0; at < 4; ++at) {
+        for (const material::MaterialParameterType type : types) {
+            auto set = SetMaterialParameterOverride(registry, access, instance,
+                                                    parameterAt(at, type), one, {});
+            REQUIRE(set && set.Value());
+        }
+    }
+
+    const MaterialLayerScope gone[] = {{ParameterScopeKind::Layer, L2}};
+    auto removed = RemoveLayerParameterOverrides(registry, access, instance, gone);
+    REQUIRE(removed);
+    CHECK(removed.Value());
+    for (usize at = 0; at < 4; ++at) {
+        for (const material::MaterialParameterType type : types) {
+            CHECK(isKept(at, type) == (at != 1));
+        }
+    }
+
+    removed = RemoveLayerParameterOverrides(registry, access, instance, gone);
+    CHECK(removed && !removed.Value());
+    CHECK(RemoveLayerParameterOverrides(registry, access, scene.root, gone).Error() ==
+          ErrorCode::TypeMismatch);
+
+    removed = RemoveAllLayerParameterOverrides(registry, access, instance);
+    CHECK(removed && removed.Value());
+    for (usize at = 0; at < 4; ++at) {
+        for (const material::MaterialParameterType type : types) {
+            CHECK(isKept(at, type) == (at == 0));
+        }
+    }
+}
 
 TEST(MaterialCook_ResolveLayerStack) {
     LayerScene scene;
