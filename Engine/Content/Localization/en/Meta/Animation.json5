@@ -8,6 +8,10 @@
       "source": "Name",
       "context": "rocks::AnimationSlotGroup::name DisplayName"
     },
+    "00cec7d9-dedd-0e00-f113-ae2fcf1726b0": {
+      "source": "Ease In/Out",
+      "context": "rocks::AnimationBlendSmoothing::EaseInOut DisplayName"
+    },
     "014f4b85-2ba0-7991-2680-0495ba326276": {
       "source": "Animation Asset",
       "context": "rocks::AnimationAsset DisplayName"
@@ -23,6 +27,10 @@
     "0498d150-f900-47cd-5676-6c3f8c0e25d7": {
       "source": "Force Root Lock",
       "context": "rocks::RootMotionSettings::forceRootLock DisplayName"
+    },
+    "04d3403c-bb0a-5431-2c3e-af5d7312939a": {
+      "source": "Exponential",
+      "context": "rocks::AnimationBlendSmoothing::Exponential DisplayName"
     },
     "04dbef26-e211-6f4b-3716-b35800195cde": {
       "source": "Additive Base Pose",
@@ -40,6 +48,14 @@
       "source": "Clip End Time",
       "context": "rocks::AnimationCompositionSegment::clipEndTime DisplayName"
     },
+    "078d0103-4f21-d3b2-7825-6e69e1fbf3e8": {
+      "source": "Character Up Axis",
+      "context": "rocks::AnimationBlendAnalysis::characterUp DisplayName"
+    },
+    "0808c396-d553-af67-c8d6-b3bd932a968f": {
+      "source": "Animation Blend Analysis Yaw",
+      "context": "rocks::AnimationBlendAnalysisYaw DisplayName"
+    },
     "090b427e-b9bb-ad91-54f3-6247b0cb057f": {
       "source": "Bones",
       "context": "rocks::BoneBlendProfile::bones DisplayName"
@@ -47,6 +63,10 @@
     "0adb612a-02d2-acda-9cc8-41857c5462ae": {
       "source": "Track",
       "context": "rocks::ClipEvent::track DisplayName"
+    },
+    "0bb9f394-ed22-2711-c183-35385bb67e04": {
+      "source": "-Y",
+      "context": "rocks::AnimationBlendAnalysisAxis::MinusY DisplayName"
     },
     "0c0cdb14-ae5f-9bb7-cdb4-f3f18873ae05": {
       "source": "Rate Scale",
@@ -88,9 +108,25 @@
       "source": "Slot Groups",
       "context": "rocks::Skeleton::slotGroups DisplayName"
     },
+    "110723f6-8e85-c4c4-a7e3-85a3530242a0": {
+      "source": "Grid Divisions",
+      "context": "rocks::AnimationBlendAxis::gridDivisions DisplayName"
+    },
+    "11693134-e174-8b71-4e31-ad56d61fb576": {
+      "source": "Animation Notifies",
+      "context": "Category Animation Notifies"
+    },
+    "11cb0523-5cc9-a077-2efa-26ac2bfde65f": {
+      "source": "Samples",
+      "context": "rocks::AnimationBlend::samples DisplayName"
+    },
     "12075a88-e34e-c4bb-a12c-713d7670127e": {
       "source": "Slots",
       "context": "rocks::AnimationSlotGroup::slots DisplayName"
+    },
+    "121a0295-c665-cd71-fd4c-f34f6cbce215": {
+      "source": "Bone",
+      "context": "rocks::AnimationBlendBoneSpeed::bone DisplayName"
     },
     "12322ee8-1c4b-feb7-534d-449272d7aee3": {
       "source": "Relative Rotation",
@@ -112,6 +148,10 @@
       "source": "Skeleton",
       "context": "rocks::BoneTranslationRetarget::Skeleton DisplayName"
     },
+    "15ef2313-1c44-8efd-20c8-aa7092057ff7": {
+      "source": "Character Facing Axis",
+      "context": "rocks::AnimationBlendAnalysis::characterForward DisplayName"
+    },
     "15f699a9-1fbf-aaa7-58d2-671e76f47544": {
       "source": "Root Motion",
       "context": "rocks::AnimationClip::rootMotion DisplayName"
@@ -124,13 +164,33 @@
       "source": "Name",
       "context": "rocks::SkeletonCurveInfo::name DisplayName"
     },
+    "188c3eda-6a2f-e7d7-7603-322d941ab162": {
+      "source": "Wrap Input",
+      "context": "rocks::AnimationBlendAxis::wrapInput DisplayName"
+    },
     "18ac05ab-f694-041a-aad5-97e8d5d18af8": {
       "source": "Bone Blend Scale",
       "context": "rocks::BoneBlendScale DisplayName"
     },
+    "18db16c2-35eb-6b21-0cd4-5cf2ac091a5d": {
+      "source": "Preview Mesh",
+      "context": "rocks::AnimationBlend::previewMesh DisplayName"
+    },
     "1a60634d-6ee4-e2ee-bf15-d4f3f2f0a4ca": {
       "source": "Animation Clip",
       "context": "rocks::AnimationClip DisplayName"
+    },
+    "1a764d04-c196-c045-965a-2e6539c112c3": {
+      "source": "Preview",
+      "context": "Category Preview"
+    },
+    "1a96d57a-bdbe-00ce-9340-e1f92dac45b4": {
+      "source": "Animation Blend Rate Axis",
+      "context": "rocks::AnimationBlendRateAxis DisplayName"
+    },
+    "1bbe975f-6601-680d-56cc-bc1303e7be1e": {
+      "source": "Proportional",
+      "context": "rocks::AnimationLinkMethod::Proportional DisplayName"
     },
     "1cbe2810-5eef-87b8-0259-b0bdeddb5b77": {
       "source": "Sample Rate",
@@ -139,6 +199,14 @@
     "1e7b3e7a-c4b0-de22-6939-ec9f8d0ba37d": {
       "source": "Linked Bones",
       "context": "rocks::SkeletonCurveInfo::linkedBones DisplayName"
+    },
+    "1f5241ab-c4f4-8c0e-1c3f-6deeb46344f7": {
+      "source": "Relative",
+      "context": "rocks::AnimationLinkMethod::Relative DisplayName"
+    },
+    "1fd3ee7f-aea3-4ad4-e48f-0bc6a39f6df8": {
+      "source": "Axis Settings",
+      "context": "Category Axis Settings"
     },
     "21ca584a-66b0-1cf2-78ef-95a7106347a1": {
       "source": "Clip Curve",
@@ -164,9 +232,25 @@
       "source": "Notify Filter Type",
       "context": "rocks::ClipEvent::filterType DisplayName"
     },
+    "265b4c31-4ee2-1c1a-1763-78b758d1f7b7": {
+      "source": "Axis",
+      "context": "rocks::AnimationBlendAnalysis::axis DisplayName"
+    },
+    "267470e0-0385-fc99-c637-be1e7ee8b131": {
+      "source": "Function",
+      "context": "rocks::AnimationBlendAnalysis::function DisplayName"
+    },
     "27e81879-eb71-ddc8-581f-754bef3dc12b": {
       "source": "Type",
       "context": "rocks::ClipEvent::type DisplayName"
+    },
+    "28191673-8bf1-068a-ac83-fbdb12a6cee8": {
+      "source": "Single Frame Time",
+      "context": "rocks::AnimationBlendSample::singleFrameTime DisplayName"
+    },
+    "28e6ac3f-cd34-5f84-c9bb-04042200e2c8": {
+      "source": "Allow Mesh Space Blending",
+      "context": "rocks::AnimationBlend::meshSpaceBoneBlend DisplayName"
     },
     "29dd91c3-b5d5-4ada-7973-b84c45937b1b": {
       "source": "Time",
@@ -180,6 +264,10 @@
       "source": "Anim First Frame",
       "context": "rocks::RootMotionRootLock::FirstFrame DisplayName"
     },
+    "2b57f10c-024d-c122-4e34-fc2c0d93bb6e": {
+      "source": "Smoothing",
+      "context": "rocks::AnimationBlend::weightEaseInOut DisplayName"
+    },
     "2b5c0322-a167-fa9d-8a97-b9c3e7d6c7ba": {
       "source": "Bone Info",
       "context": "rocks::BoneInfo DisplayName"
@@ -191,6 +279,14 @@
     "2b801cf2-deab-e344-f302-80f4b51cb314": {
       "source": "Source Bone",
       "context": "rocks::VirtualBone::sourceBone DisplayName"
+    },
+    "2b9c74ab-179a-8f89-3693-a93c86a4b47c": {
+      "source": "Yaw Calculation",
+      "context": "rocks::AnimationBlendAnalysis::yawFrom DisplayName"
+    },
+    "2c73b2f7-0cd9-cf39-3d90-e460cf2358df": {
+      "source": "Horizontal (X) Axis",
+      "context": "rocks::AnimationBlendRateAxis::First DisplayName"
     },
     "2c7c117a-0ea2-a752-5b06-6fd9f7799c42": {
       "source": "Anim Notify Event",
@@ -220,6 +316,14 @@
       "source": "Reference Pose",
       "context": "rocks::BoneHierarchy::referencePose DisplayName"
     },
+    "335198a8-5061-21eb-e8c6-1f364d1066ae": {
+      "source": "Smoothing Type",
+      "context": "rocks::AnimationBlendAxis::smoothing DisplayName"
+    },
+    "33eca425-ac2c-b340-80b7-ba6a034d6f23": {
+      "source": "Angular Velocity",
+      "context": "rocks::AnimationBlendAnalysisFunction::AngularVelocity DisplayName"
+    },
     "34268f66-e205-ba87-dbad-a3d024ccc4d0": {
       "source": "Playback",
       "context": "rocks::AnimationClip::playback DisplayName"
@@ -239,6 +343,10 @@
     "37e92a82-f99e-373a-f2bc-63cd528ab27f": {
       "source": "Translation Retargeting Modes",
       "context": "rocks::Skeleton::retargetModes DisplayName"
+    },
+    "38357571-34b3-89e0-a27b-bf7a2a5b3c64": {
+      "source": "Bone Facing Axis",
+      "context": "rocks::AnimationBlendAnalysis::boneForward DisplayName"
     },
     "38a36b66-b23d-2fee-2b80-feac1a4003b5": {
       "source": "Slot Tracks",
@@ -260,9 +368,21 @@
       "source": "Rate Scale",
       "context": "rocks::AnimationClip::rateScale DisplayName"
     },
+    "39e8ad8e-79be-4923-29d5-00cda9d4c73c": {
+      "source": "Should Match Sync Phases",
+      "context": "rocks::AnimationBlend::matchMarkerPhases DisplayName"
+    },
+    "39ebd68d-ba24-160b-e7ae-333472968cdd": {
+      "source": "Space Bone",
+      "context": "rocks::AnimationBlendAnalysis::spaceBone DisplayName"
+    },
     "39f63308-a378-78b4-b04d-db440eb0999f": {
       "source": "Curve",
       "context": "rocks::ClipCurve::curve DisplayName"
+    },
+    "3acb1c2e-2dd4-0083-f80f-9e79874e7482": {
+      "source": "Bone",
+      "context": "rocks::AnimationBlendAnalysis::bone DisplayName"
     },
     "3b4c8e56-b2bc-51a4-6ae3-ad41e1667500": {
       "source": "Segments",
@@ -275,6 +395,22 @@
     "3c64ef41-a4fb-85bc-6e71-32d2fda19ec2": {
       "source": "Bone Tracks",
       "context": "rocks::ClipSourceData::boneTracks DisplayName"
+    },
+    "3cff685e-b9f2-ea8e-cb5c-21dec8f86324": {
+      "source": "Minimum Axis Value",
+      "context": "rocks::AnimationBlendAxis::min DisplayName"
+    },
+    "3d481c93-84eb-9d43-96a4-98bf17b43308": {
+      "source": "Velocity",
+      "context": "rocks::AnimationBlendAnalysisFunction::Velocity DisplayName"
+    },
+    "3e2a83c4-38ce-b7c0-4d14-0565dbacabe1": {
+      "source": "End Time Fraction",
+      "context": "rocks::AnimationBlendAnalysis::endFraction DisplayName"
+    },
+    "3e31ab3a-b21d-f5cf-970c-ffef721dcf16": {
+      "source": "Animation Blend Smoothing",
+      "context": "rocks::AnimationBlendSmoothing DisplayName"
     },
     "3e3201ed-e7af-15da-459b-2aa82d86ff96": {
       "source": "Immediate",
@@ -292,6 +428,14 @@
       "source": "Blend Option",
       "context": "rocks::AnimationCompositionBlend::easing DisplayName"
     },
+    "44c7dbb6-763a-984f-e48c-6cce7c484e9a": {
+      "source": "Preview Base Pose",
+      "context": "rocks::AnimationBlend::previewBaseClip DisplayName"
+    },
+    "44d87d0b-3501-fe78-8c36-ce525112b402": {
+      "source": "Blend Profile",
+      "context": "rocks::AnimationBlend::boneProfile DisplayName"
+    },
     "452030bf-990e-8ecb-45d6-05f662573901": {
       "source": "Everything",
       "context": "rocks::RootMotionMode::Everything DisplayName"
@@ -299,6 +443,10 @@
     "45bc2cc1-1268-612d-8203-8adecb1f85e9": {
       "source": "Exponential Out",
       "context": "rocks::BlendEasing::ExponentialOut DisplayName"
+    },
+    "45d720f8-7916-b9a1-c05c-13bfe1f2505f": {
+      "source": "Absolute",
+      "context": "rocks::AnimationLinkMethod::Absolute DisplayName"
     },
     "45fcc1f7-9158-d7bd-beb3-c9fe1b81af34": {
       "source": "Blend Depth",
@@ -308,13 +456,33 @@
       "source": "Name",
       "context": "rocks::ClipTransformCurve::name DisplayName"
     },
+    "46ac061f-6f0e-c677-9635-c40c1598ec41": {
+      "source": "Animation Blend Analysis Axis",
+      "context": "rocks::AnimationBlendAnalysisAxis DisplayName"
+    },
     "47ecacb2-2e5f-66a7-125b-9fe51634e17f": {
       "source": "Selected animation scaled",
       "context": "rocks::AdditiveBasePose::Scaled DisplayName"
     },
+    "493ced3a-0388-4306-2647-2e11b49e1230": {
+      "source": "Animation Blend Diagonal",
+      "context": "rocks::AnimationBlendDiagonal DisplayName"
+    },
+    "4a16b0ed-835b-02ac-0698-635b3db4010b": {
+      "source": "-X",
+      "context": "rocks::AnimationBlendAnalysisAxis::MinusX DisplayName"
+    },
     "4a563c9c-e8f7-1315-168e-a7734238d3c8": {
       "source": "Clip Transform Curve",
       "context": "rocks::ClipTransformCurve DisplayName"
+    },
+    "4ab2970d-e18c-1b66-1acb-cca1d6bce5e8": {
+      "source": "Orientation Rate",
+      "context": "rocks::AnimationBlendAnalysisFunction::OrientationRate DisplayName"
+    },
+    "4abd2530-1617-fe34-d960-5593dac59ee5": {
+      "source": "Orientation",
+      "context": "rocks::AnimationBlendAnalysisFunction::Orientation DisplayName"
     },
     "4cf82de5-e3d1-c1cf-7ff5-cc412253509f": {
       "source": "Curves",
@@ -324,6 +492,18 @@
       "source": "Number of bones over which the weight reaches 1. 0 applies the full weight from the first bone. A negative value removes weight from earlier filters.",
       "context": "rocks::BranchFilter::blendDepth Help"
     },
+    "4ecf43c4-1ad8-6a6c-bb5f-cbab29cfe388": {
+      "source": "Clips",
+      "context": "rocks::AnimationBlend::clips DisplayName"
+    },
+    "4edcb221-34f7-1c5c-c05b-4f4aa4774152": {
+      "source": "Moving",
+      "context": "rocks::AnimationBlendAnalysisSpace::Moving DisplayName"
+    },
+    "4f333084-aac7-a0d5-82ae-0293b5149ccd": {
+      "source": "Delta Orientation",
+      "context": "rocks::AnimationBlendAnalysisFunction::DeltaOrientation DisplayName"
+    },
     "50d0acf1-ce36-9242-f0d5-910781850e71": {
       "source": "Selected animation frame",
       "context": "rocks::AdditiveBasePose::Frame DisplayName"
@@ -332,9 +512,17 @@
       "source": "Events",
       "context": "rocks::AnimationClip::events DisplayName"
     },
+    "51f4c861-2bdd-6340-aa45-6045511bd6ac": {
+      "source": "Socket",
+      "context": "rocks::AnimationBlendAnalysis::socket DisplayName"
+    },
     "53096754-c7dd-1d72-a961-e8eeeaf9f9ca": {
       "source": "Per Platform",
       "context": "Category Per Platform"
+    },
+    "53c0bfe3-522b-d32e-7155-ab96f31a2a45": {
+      "source": "Highest Weighted Animation",
+      "context": "rocks::AnimationBlendEventMode::HighestWeight DisplayName"
     },
     "5555e7dc-00a8-df0b-4e21-89d5f77e7c32": {
       "source": "None",
@@ -364,6 +552,10 @@
       "source": "Animation Composition Blend",
       "context": "rocks::AnimationCompositionBlend DisplayName"
     },
+    "58aadbb5-7ea7-d5f9-7f59-4f3caf1b545a": {
+      "source": "Sync Group",
+      "context": "rocks::AnimationComposition::syncGroup DisplayName"
+    },
     "59b4e5fc-abf2-2a73-63f1-46c6bc3b98ca": {
       "source": "Time Stretch Curve",
       "context": "rocks::AnimationComposition::timeStretchCurve DisplayName"
@@ -384,6 +576,10 @@
       "source": "Socket Name",
       "context": "rocks::BoneSocket::name DisplayName"
     },
+    "5d1096f7-6a38-4360-b4a9-1493a4b35362": {
+      "source": "Preferred Triangulation Direction",
+      "context": "rocks::AnimationBlend::diagonal DisplayName"
+    },
     "5dff0840-bfef-fb8c-9e5e-99b4ac0a3d89": {
       "source": "Base Pose Type",
       "context": "rocks::AdditiveSettings::basePose DisplayName"
@@ -391,6 +587,10 @@
     "5edc5b99-2ef5-ef9b-792e-1e8b5da88a37": {
       "source": "Loop Count",
       "context": "rocks::AnimationCompositionSegment::loopCount DisplayName"
+    },
+    "5ef4b743-b6a8-0f7e-a61a-43a21d0d6236": {
+      "source": "Animation Graph Base",
+      "context": "rocks::AnimationGraphBase DisplayName"
     },
     "60abfe66-4839-f041-b653-0ec7ed5e2217": {
       "source": "Animation Composition Slot Track",
@@ -400,9 +600,17 @@
       "source": "Skeleton",
       "context": "Category Skeleton"
     },
+    "618ba6fa-4fa1-d787-ac18-4587b9fc043c": {
+      "source": "Animation Blend Sample",
+      "context": "rocks::AnimationBlendSample DisplayName"
+    },
     "627b9da9-60ec-14b3-d009-26e29c3f2814": {
       "source": "Trigger on Follower",
       "context": "rocks::ClipEvent::triggerOnFollower DisplayName"
+    },
+    "63aa9e00-0254-b884-521f-43553876ccf6": {
+      "source": "Animation Blend",
+      "context": "rocks::AnimationBlend DisplayName"
     },
     "64fba3e1-6356-7480-7be6-939c864fd139": {
       "source": "Orient and Scale",
@@ -411,6 +619,18 @@
     "65ac9489-7cbc-4693-e186-4fede7eaad21": {
       "source": "Ref Pose",
       "context": "rocks::RootMotionRootLock::RefPose DisplayName"
+    },
+    "65bee8f3-97d3-32f8-6f14-125474a86ea1": {
+      "source": "None",
+      "context": "rocks::AnimationBlendRateAxis::None DisplayName"
+    },
+    "66170a49-9fc9-2b2d-6ec8-37f835059572": {
+      "source": "Animation Blend Analysis",
+      "context": "rocks::AnimationBlendAnalysis DisplayName"
+    },
+    "6739760b-46c6-21d1-a3a0-4dcd677cfdda": {
+      "source": "Averaged",
+      "context": "rocks::AnimationBlendSmoothing::Average DisplayName"
     },
     "6881bacd-743c-9d34-714e-863c98dd39fa": {
       "source": "Compatible Skeletons",
@@ -424,6 +644,18 @@
       "source": "Events",
       "context": "rocks::AnimationComposition::events DisplayName"
     },
+    "69ff51ad-95ca-0526-b322-1581943f45c9": {
+      "source": "Loop",
+      "context": "rocks::AnimationBlend::loop DisplayName"
+    },
+    "6ab71387-e77f-50c5-b27c-16e46f8c8efe": {
+      "source": "Pitch",
+      "context": "rocks::AnimationBlendAnalysisAngle::Pitch DisplayName"
+    },
+    "6b940ab7-9ad7-4f41-1f10-fee35bd1b483": {
+      "source": "Angle",
+      "context": "rocks::AnimationBlendAnalysis::angle DisplayName"
+    },
     "6bb700ed-0164-5df1-71a6-74b33a73e903": {
       "source": "Bone Socket",
       "context": "rocks::BoneSocket DisplayName"
@@ -431,6 +663,14 @@
     "6d40f04a-4aed-78cd-a9bb-fd64b13df709": {
       "source": "Force Always Animated",
       "context": "rocks::BoneSocket::forceAlwaysAnimated DisplayName"
+    },
+    "6d9ef3d8-595d-2231-7e99-1180d5deadbf": {
+      "source": "Animation Link Method",
+      "context": "rocks::AnimationLinkMethod DisplayName"
+    },
+    "6e429097-ce53-c851-df7b-45f929ca4823": {
+      "source": "Blend Mask",
+      "context": "rocks::BoneBlendProfileMode::BlendMask DisplayName"
     },
     "6f17ea3b-abf1-875a-afca-97834961ace1": {
       "source": "Skeleton",
@@ -447,6 +687,10 @@
     "71cb9e7f-24d2-8bbe-ac73-e360007f01c5": {
       "source": "Blend Option",
       "context": "Category Blend Option"
+    },
+    "75434a02-3bfd-9512-102e-b8ac0bb8cd64": {
+      "source": "Aim Direction",
+      "context": "rocks::AnimationBlendAnalysisYaw::AimDirection DisplayName"
     },
     "7956f884-38bc-580e-a23e-8992ffab61d1": {
       "source": "Blend In",
@@ -472,9 +716,21 @@
       "source": "Name of a blend profile on the skeleton that scales the blend per bone.",
       "context": "rocks::AnimationCompositionBlend::boneProfile Help"
     },
+    "7c90f7d5-d1bf-c652-4d09-59847177d604": {
+      "source": "Animation Blend Event Mode",
+      "context": "rocks::AnimationBlendEventMode DisplayName"
+    },
+    "7de11beb-815b-24fb-d6b0-aaf23db75e8a": {
+      "source": "Space",
+      "context": "rocks::AnimationBlendAnalysis::space DisplayName"
+    },
     "7e707a87-7420-02b1-1208-9cd14da2e857": {
       "source": "Is Material",
       "context": "rocks::SkeletonCurveInfo::isMaterial DisplayName"
+    },
+    "7f6cc78c-e19d-924e-a0d3-c3a8feafa152": {
+      "source": "Sample Smoothing",
+      "context": "Category Sample Smoothing"
     },
     "7fbc08ca-c45f-6629-2d7b-236ac04a68ac": {
       "source": "Exponential InOut",
@@ -487,6 +743,14 @@
     "80568151-df87-d7ab-aa33-62a5427953f9": {
       "source": "Retarget Source",
       "context": "rocks::AnimationClip::retargetSource DisplayName"
+    },
+    "8120e34c-49ad-d156-0a96-1b60510932c4": {
+      "source": "Maximum Axis Value",
+      "context": "rocks::AnimationBlendAxis::max DisplayName"
+    },
+    "81be02c2-cc25-7a52-1773-5142f083ecd8": {
+      "source": "Speeds the animation up or down when the input leaves the axis range or the smoothed input lags behind, so feet do not slide.",
+      "context": "rocks::AnimationBlend::rateAxis Help"
     },
     "8202f6a7-411a-86b2-1891-909e465f7d81": {
       "source": "Clip",
@@ -532,6 +796,10 @@
       "source": "Bone",
       "context": "rocks::BoneBlendScale::boneName DisplayName"
     },
+    "8b5a93be-6e07-cb8f-c585-88aa71eba94b": {
+      "source": "+X",
+      "context": "rocks::AnimationBlendAnalysisAxis::PlusX DisplayName"
+    },
     "8b68cac3-bf18-05b1-4dcf-9d5117ab5cbc": {
       "source": "Use Retarget Modes from Compatible Skeleton",
       "context": "rocks::Skeleton::useRetargetModesFromCompatibleSkeleton DisplayName"
@@ -540,13 +808,29 @@
       "source": "Root Motion Settings",
       "context": "rocks::RootMotionSettings DisplayName"
     },
+    "8be8fdf6-a399-1223-9ac8-57994be076ad": {
+      "source": "Clip",
+      "context": "rocks::AnimationBlendSample::clip DisplayName"
+    },
     "8bedfc9e-b674-b643-14d3-6561c6bc0e38": {
       "source": "Zero",
       "context": "rocks::RootMotionRootLock::Zero DisplayName"
     },
+    "8c002784-3759-c6ca-f695-4ee79cdeca7b": {
+      "source": "Name of a blend profile on the skeleton that sets the weight speed per bone.",
+      "context": "rocks::AnimationBlend::boneProfile Help"
+    },
+    "8c3a6906-eb54-0430-eeb5-221078813273": {
+      "source": "Tangential",
+      "context": "rocks::AnimationBlendDiagonal::Tangential DisplayName"
+    },
     "8d1ea2ac-2668-0517-2813-28238edb9320": {
       "source": "No additive",
       "context": "rocks::AdditiveType::None DisplayName"
+    },
+    "8e69ee31-ec8c-b9d0-4e95-ea838c5b5190": {
+      "source": "Analysis",
+      "context": "rocks::AnimationBlend::analysis DisplayName"
     },
     "8eb233b9-c960-e756-ed01-5edb9976c847": {
       "source": "Mode",
@@ -556,13 +840,29 @@
       "source": "Loop",
       "context": "rocks::AnimationClip::loop DisplayName"
     },
+    "90671e57-02be-ddec-4d15-56a3d3ed57c0": {
+      "source": "+Z",
+      "context": "rocks::AnimationBlendAnalysisAxis::PlusZ DisplayName"
+    },
+    "91ca0fb2-584b-9300-2795-c19df507a09d": {
+      "source": "Max Speed",
+      "context": "rocks::AnimationBlendAxis::maxSpeed DisplayName"
+    },
     "925cbb70-bf0c-3e74-0e21-30d6b993734d": {
       "source": "Name",
       "context": "rocks::AnimationCompositionSection::name DisplayName"
     },
+    "939bbad8-02e1-fd53-72d5-57dc60dc36aa": {
+      "source": "Vertical (Y) Axis",
+      "context": "rocks::AnimationBlendRateAxis::Second DisplayName"
+    },
     "93e7087d-8ba3-764f-90fa-ba42fc2b09e9": {
       "source": "Name",
       "context": "rocks::ClipSyncMarker::name DisplayName"
+    },
+    "94c798f5-5250-f3bf-3eed-b524eec86fcf": {
+      "source": "None",
+      "context": "rocks::AnimationBlendAnalysisFunction::None DisplayName"
     },
     "960d0652-41fc-f03b-4c6b-6fbe578b2e1e": {
       "source": "Bone where the branch starts. The bone and everything below it are affected.",
@@ -592,13 +892,33 @@
       "source": "Circular InOut",
       "context": "rocks::BlendEasing::CircularInOut DisplayName"
     },
+    "9aad933f-beb9-8a94-d3f6-6dac7af38d05": {
+      "source": "Bone Right Axis",
+      "context": "rocks::AnimationBlendAnalysis::boneRight DisplayName"
+    },
+    "9bb1e187-c203-3db9-9eeb-9b258d2212dd": {
+      "source": "Damping Ratio",
+      "context": "rocks::AnimationBlendAxis::dampingRatio DisplayName"
+    },
+    "9c0acedb-46bc-11a6-7d76-e9fe1f1e9398": {
+      "source": "Input Interpolation",
+      "context": "Category Input Interpolation"
+    },
     "9c9eb5f5-48e7-82ed-b4b2-d9800057d607": {
       "source": "Animation Composition Handle",
       "context": "rocks::AnimationCompositionHandle DisplayName"
     },
+    "9d39295e-451e-d8ab-ac1c-bbde1047cb84": {
+      "source": "Sync Slot",
+      "context": "rocks::AnimationComposition::syncSlot DisplayName"
+    },
     "9e3060fe-df11-81b1-0478-f832f339cafd": {
       "source": "Animation Scaled",
       "context": "rocks::BoneTranslationRetarget::AnimationScaled DisplayName"
+    },
+    "9ee8b11c-0b05-d517-79a3-c506796c7581": {
+      "source": "Fixed",
+      "context": "rocks::AnimationBlendAnalysisSpace::Fixed DisplayName"
     },
     "9f0505a0-4fdb-b7c5-630d-a79202212cbe": {
       "source": "Sockets",
@@ -607,6 +927,10 @@
     "9f1cc76a-cdaf-4626-243a-6ae46401aa07": {
       "source": "Skeleton",
       "context": "rocks::AnimationAsset::skeleton DisplayName"
+    },
+    "9f90325c-3d30-7c5a-1a6a-de19a1d3a852": {
+      "source": "Notify Trigger Mode",
+      "context": "rocks::AnimationBlend::eventMode DisplayName"
     },
     "a061ea4f-f034-c1df-d901-65dc19ff2522": {
       "source": "Step",
@@ -644,6 +968,14 @@
       "source": "Sync Markers",
       "context": "rocks::AnimationClip::syncMarkers DisplayName"
     },
+    "a8219e1e-5b77-45ac-ab22-4613152bda31": {
+      "source": "Animation Blend Analysis Function",
+      "context": "rocks::AnimationBlendAnalysisFunction DisplayName"
+    },
+    "aa3ab11d-8889-57d8-5cbe-a6014912a969": {
+      "source": "Linear",
+      "context": "rocks::AnimationBlendSmoothing::Linear DisplayName"
+    },
     "aa67f24e-4151-2925-1d3d-2364719c7b41": {
       "source": "Bone Hierarchy",
       "context": "rocks::BoneHierarchy DisplayName"
@@ -655,6 +987,10 @@
     "aba55812-127b-8ca4-222b-e90df91e2dd3": {
       "source": "Notify Trigger Chance",
       "context": "rocks::ClipEvent::triggerChance DisplayName"
+    },
+    "abb00659-6f82-f6bd-300a-e95004543720": {
+      "source": "Changing",
+      "context": "rocks::AnimationBlendAnalysisSpace::Changing DisplayName"
     },
     "acd3ef29-1600-0801-70be-4f269c59833b": {
       "source": "Sinusoidal",
@@ -668,9 +1004,21 @@
       "source": "Relative Location",
       "context": "rocks::BoneSocket::relativeLocation DisplayName"
     },
+    "b03e05f8-ee0b-43d8-7c76-2798fa94ce5f": {
+      "source": "Yaw",
+      "context": "rocks::AnimationBlendAnalysisAngle::Yaw DisplayName"
+    },
     "b081c2f2-4a5f-295c-8474-abbdc4bc77d6": {
       "source": "Compatible Skeletons",
       "context": "rocks::Skeleton::compatibleSkeletons DisplayName"
+    },
+    "b110e140-480a-752e-fd0a-4ef470325d38": {
+      "source": "Include in Analyze All",
+      "context": "rocks::AnimationBlendSample::includeInAnalyzeAll DisplayName"
+    },
+    "b1ea3ffe-029a-7f4a-94de-08ec8fc44443": {
+      "source": "Delta Position",
+      "context": "rocks::AnimationBlendAnalysisFunction::DeltaPosition DisplayName"
     },
     "b3645f81-100e-935d-31f4-03ba47c2f405": {
       "source": "Editable",
@@ -680,9 +1028,17 @@
       "source": "Blend Profiles",
       "context": "Category Blend Profiles"
     },
+    "b41b0cff-63a4-c461-8ab0-efd951b5cf9b": {
+      "source": "Link Slot",
+      "context": "rocks::AnimationCompositionSection::linkSlot DisplayName"
+    },
     "b421ca88-d448-602b-ae06-adaa2335c72d": {
       "source": "Clip Interpolation",
       "context": "rocks::ClipInterpolation DisplayName"
+    },
+    "b546bcec-42f2-b958-62ce-d3498394efd8": {
+      "source": "+Y",
+      "context": "rocks::AnimationBlendAnalysisAxis::PlusY DisplayName"
     },
     "b55adbcf-8a6e-4d65-4323-2b5d2421e2b7": {
       "source": "Quartic InOut",
@@ -695,6 +1051,22 @@
     "b68f019f-caa1-7a2e-e243-7533652cb68e": {
       "source": "Retarget Sources",
       "context": "rocks::Skeleton::retargetSources DisplayName"
+    },
+    "b6ad48e6-1aab-0843-f9fc-aaf8cfe8e13a": {
+      "source": "Snap to Grid",
+      "context": "rocks::AnimationBlendAxis::snapToGrid DisplayName"
+    },
+    "b72769cd-690e-1cd0-6ca1-387289f15552": {
+      "source": "Weight Speed",
+      "context": "rocks::AnimationBlendBoneSpeed::speed DisplayName"
+    },
+    "b85d7328-09c1-72d1-7439-183dab0f1820": {
+      "source": "Analysis",
+      "context": "Category Analysis"
+    },
+    "ba3354b3-567d-bbbe-22dc-bdc2737ad5a0": {
+      "source": "Position",
+      "context": "rocks::AnimationBlendSample::position DisplayName"
     },
     "badf9b0f-7909-f86e-4692-20bc451e264c": {
       "source": "Local Space",
@@ -720,6 +1092,10 @@
       "source": "Animation Relative",
       "context": "rocks::BoneTranslationRetarget::AnimationRelative DisplayName"
     },
+    "bef17326-3e99-a393-6c59-b120c98b6c84": {
+      "source": "Blend Profile Weight Speed",
+      "context": "rocks::AnimationBlend::boneProfileSpeed DisplayName"
+    },
     "c0243781-1867-f424-fced-e0974d019d89": {
       "source": "Custom Curve",
       "context": "rocks::AnimationCompositionBlend::customCurve DisplayName"
@@ -735,6 +1111,14 @@
     "c1cfa427-18ff-455e-9a22-1308071381c2": {
       "source": "Animation Composition Segment",
       "context": "rocks::AnimationCompositionSegment DisplayName"
+    },
+    "c1f0190d-b1c5-016f-c877-212623a9dcf7": {
+      "source": "Smoothing Time",
+      "context": "rocks::AnimationBlendAxis::smoothingTime DisplayName"
+    },
+    "c6a1b2b7-2084-c4ed-ef85-b92667b4194a": {
+      "source": "Rate Scale",
+      "context": "rocks::AnimationBlendSample::rateScale DisplayName"
     },
     "c740d3b4-322d-7587-52f3-6df11c6dfe18": {
       "source": "Anim Notify Trigger Settings",
@@ -756,6 +1140,10 @@
       "source": "Clip Start Time",
       "context": "rocks::AnimationCompositionSegment::clipStartTime DisplayName"
     },
+    "c829f63b-3b5b-4969-682b-782e721b900f": {
+      "source": "Position",
+      "context": "rocks::AnimationBlendAnalysisFunction::Position DisplayName"
+    },
     "c8ff9c6a-46a7-0795-67d4-4bfd9300d86e": {
       "source": "Transform Curves",
       "context": "rocks::ClipSourceData::transformCurves DisplayName"
@@ -768,6 +1156,10 @@
       "source": "Default",
       "context": "rocks::PlatformFrameRate::defaultRate DisplayName"
     },
+    "cc39768a-a890-707f-61b1-cd279e301fee": {
+      "source": "Name",
+      "context": "rocks::AnimationBlendAxis::name DisplayName"
+    },
     "cd3e0412-2ce5-f1d0-7318-ec14dd8df9c5": {
       "source": "Additive Type",
       "context": "rocks::AdditiveType DisplayName"
@@ -779,6 +1171,10 @@
     "d0469b57-a11e-5ac9-cd90-e197ccab0696": {
       "source": "Linear",
       "context": "rocks::ClipInterpolation::Linear DisplayName"
+    },
+    "d0590e0d-2b7b-c142-9f8e-95ebb8e0a122": {
+      "source": "Spring Damper",
+      "context": "rocks::AnimationBlendSmoothing::Spring DisplayName"
     },
     "d0bf4e06-a8fb-3827-6794-8fcdbecd0be9": {
       "source": "Source",
@@ -796,9 +1192,21 @@
       "source": "Blend Mode",
       "context": "rocks::AnimationCompositionBlend::mode DisplayName"
     },
+    "d5539723-0eb2-ae14-e25e-f33ab6046d2b": {
+      "source": "Link Slot",
+      "context": "rocks::ClipEvent::linkSlot DisplayName"
+    },
+    "d587cf88-99da-b156-a3e8-0cb1a617108c": {
+      "source": "None",
+      "context": "rocks::AnimationBlendEventMode::None DisplayName"
+    },
     "d6c806aa-bc7b-3c59-525a-e75b875fded6": {
       "source": "Interpolation",
       "context": "rocks::AnimationClip::interpolation DisplayName"
+    },
+    "d6d6c9ba-f485-5bc1-4b3c-eaab1894e077": {
+      "source": "Axes",
+      "context": "rocks::AnimationBlend::axes DisplayName"
     },
     "d74f816a-8938-4b87-a2aa-0ca46d94586f": {
       "source": "Skeleton Reference Pose",
@@ -828,21 +1236,73 @@
       "source": "Bone Blend Profile",
       "context": "rocks::BoneBlendProfile DisplayName"
     },
+    "dee9f6ca-2901-4482-ae0b-8fac5904c91d": {
+      "source": "Animation Blend Axis",
+      "context": "rocks::AnimationBlendAxis DisplayName"
+    },
     "e0252ea9-62d7-29d4-5a76-40b77f2c54ce": {
       "source": "Id",
       "context": "rocks::AnimationCompositionHandle::id DisplayName"
+    },
+    "e075de13-241e-5899-51d7-8b1e54d6643f": {
+      "source": "Use Single Frame",
+      "context": "rocks::AnimationBlendSample::useSingleFrame DisplayName"
+    },
+    "e0ccba07-fd35-4d32-0389-efaae9a60294": {
+      "source": "Sync",
+      "context": "Category Sync"
     },
     "e1606801-92ba-1e11-5316-049759757986": {
       "source": "Discard",
       "context": "rocks::RootMotionMode::Discard DisplayName"
     },
+    "e1e23bc7-879b-95f3-e660-774e16fba2ef": {
+      "source": "Link Method",
+      "context": "rocks::AnimationCompositionSection::linkMethod DisplayName"
+    },
+    "e24b4efc-6e79-568e-0be1-fb5f78e7ae59": {
+      "source": "Per Bone Overrides",
+      "context": "rocks::AnimationBlend::boneWeightSpeeds DisplayName"
+    },
+    "e3497827-714d-e7ad-7a7f-45ed9a746995": {
+      "source": "Blend Parameter",
+      "context": "Category Blend Parameter"
+    },
     "e402a2ac-1f72-13c7-9af6-60a9cac21d9a": {
       "source": "Blend Out",
       "context": "rocks::AnimationComposition::blendOut DisplayName"
     },
+    "e525593b-5d2b-90e2-1bfa-8710793cca38": {
+      "source": "Animation Blend Analysis Angle",
+      "context": "rocks::AnimationBlendAnalysisAngle DisplayName"
+    },
+    "e552e766-db12-c16d-dc1a-3dc8b0749d01": {
+      "source": "-Z",
+      "context": "rocks::AnimationBlendAnalysisAxis::MinusZ DisplayName"
+    },
+    "e617a2ce-cac1-cbcd-9124-dcc406d79dcd": {
+      "source": "Radial",
+      "context": "rocks::AnimationBlendDiagonal::Radial DisplayName"
+    },
+    "e6aa820f-5e03-b6c4-bb70-e5536695af58": {
+      "source": "Axis to Scale Animation",
+      "context": "rocks::AnimationBlend::rateAxis DisplayName"
+    },
     "e72d32ac-0341-e864-b38c-9bacbdf02089": {
       "source": "Frame Rate",
       "context": "rocks::ClipSourceData::frameRate DisplayName"
+    },
+    "e76b72f8-d4e2-f797-c917-8a0ae62d6b67": {
+      "source": "Start Time Fraction",
+      "context": "rocks::AnimationBlendAnalysis::startFraction DisplayName"
+    },
+    "e7c6875c-9490-13d3-bb5e-a31f0308e13d": {
+      "source": "Use Grid",
+      "context": "rocks::AnimationBlend::useGrid DisplayName"
+    },
+    "e8139db2-6f85-1105-26cf-5981818d9c53": {
+      "source": "Animation Blend Bone Speed",
+      "context": "rocks::AnimationBlendBoneSpeed DisplayName"
     },
     "e842683d-2b95-3ee4-b1bb-558fe91eb3a8": {
       "source": "Trigger on Dedicated Server",
@@ -864,6 +1324,10 @@
       "source": "Clip Event Filter Type",
       "context": "rocks::ClipEventFilterType DisplayName"
     },
+    "ecd94367-e217-d5d2-c8cd-3ed7f3e4cd4a": {
+      "source": "Link Method",
+      "context": "rocks::ClipEvent::linkMethod DisplayName"
+    },
     "ed7aa11f-040c-5a1c-a070-ef4181c2f9ac": {
       "source": "Bones",
       "context": "rocks::BoneHierarchy::bones DisplayName"
@@ -876,6 +1340,10 @@
       "source": "Bone Translation Retarget",
       "context": "rocks::BoneTranslationRetarget DisplayName"
     },
+    "efa92f57-24b6-559d-a27a-678be7f93f92": {
+      "source": "Weight Speed",
+      "context": "rocks::AnimationBlend::weightSpeed DisplayName"
+    },
     "f017f3e2-01c5-8b0b-364f-0d03acaf5e85": {
       "source": "Clip Sync Marker",
       "context": "rocks::ClipSyncMarker DisplayName"
@@ -883,6 +1351,10 @@
     "f078e376-0088-3220-08d7-bdf5ae338a0d": {
       "source": "Blend Out Trigger Time",
       "context": "rocks::AnimationComposition::blendOutTriggerTime DisplayName"
+    },
+    "f0a64632-88c6-3c5e-d2ed-e427d6a249be": {
+      "source": "Roll",
+      "context": "rocks::AnimationBlendAnalysisAngle::Roll DisplayName"
     },
     "f15d097a-8a3b-537d-35bd-43b2c63d2fed": {
       "source": "Metadata",
@@ -896,13 +1368,25 @@
       "source": "Time Factor",
       "context": "rocks::BoneBlendProfileMode::TimeFactor DisplayName"
     },
+    "f49714ce-c8e4-055f-49e8-11d10a9df1fd": {
+      "source": "Smoothing",
+      "context": "Category Smoothing"
+    },
     "f5c60529-2ee8-8d40-dfd1-479d6df9e281": {
       "source": "Metadata",
       "context": "rocks::ClipCurve::metadata DisplayName"
     },
+    "f6181a13-7dd3-02b2-b19d-55f80c12d30d": {
+      "source": "Component",
+      "context": "rocks::AnimationBlendAnalysisSpace::Component DisplayName"
+    },
     "f683139c-a612-ce43-0a5a-1765450918c6": {
       "source": "Target Bone",
       "context": "rocks::VirtualBone::targetBone DisplayName"
+    },
+    "f6f61fb2-7b09-a7cd-aa84-2d5299481861": {
+      "source": "Animation Blend Analysis Space",
+      "context": "rocks::AnimationBlendAnalysisSpace DisplayName"
     },
     "f730c7c6-ee28-b50c-81f0-d197382d119b": {
       "source": "Max Lod",
@@ -911,6 +1395,10 @@
     "f8bab0b8-ee2f-8517-4706-f766ee4566fa": {
       "source": "Event kind that selects the gameplay handler.",
       "context": "rocks::ClipEvent::type Help"
+    },
+    "f8d45139-beae-aff8-2436-db27a969f705": {
+      "source": "Space Socket",
+      "context": "rocks::AnimationBlendAnalysis::spaceSocket DisplayName"
     },
     "f937fa82-0865-bc17-c6cc-7ee50ef221d6": {
       "source": "No Filtering",
@@ -924,13 +1412,33 @@
       "source": "Weight Factor",
       "context": "rocks::BoneBlendProfileMode::WeightFactor DisplayName"
     },
+    "fa31bc96-4efb-3e5d-45be-1ce813385167": {
+      "source": "Allow Marker Based Sync",
+      "context": "rocks::AnimationBlend::markerSync DisplayName"
+    },
     "fb13de38-085b-5f0c-638a-2e70bca90121": {
       "source": "Animation",
       "context": "Category Animation"
     },
+    "fb7dea52-03b0-42f4-6426-6ff66965625b": {
+      "source": "None",
+      "context": "rocks::AnimationBlendDiagonal::None DisplayName"
+    },
     "fbf0ed16-7b4a-4b75-dcf9-f346db02be55": {
       "source": "Relative Scale",
       "context": "rocks::BoneSocket::relativeScale DisplayName"
+    },
+    "fdde7e95-a11a-8e59-ae5a-5f0c3807ee84": {
+      "source": "Point Direction",
+      "context": "rocks::AnimationBlendAnalysisYaw::PointDirection DisplayName"
+    },
+    "fe1326c7-1e57-6e9b-f672-12163eee337c": {
+      "source": "All Animations",
+      "context": "rocks::AnimationBlendEventMode::AllSamples DisplayName"
+    },
+    "ff47b6a7-dd1d-917c-180d-5157813247f4": {
+      "source": "Cubic",
+      "context": "rocks::AnimationBlendSmoothing::Cubic DisplayName"
     }
   }
 }

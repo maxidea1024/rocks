@@ -19,10 +19,6 @@
     "ab4fc843-1d5b-0e86-65ee-fbe44b7eef83": {
       "source": "Disable All Adjustments",
       "context": "rocks::ColorCurveAtlas::disableAdjustments DisplayName"
-    },
-    "f3d3d220-5f53-6745-7c5c-da8e84dfaa88": {
-      "source": "Curves",
-      "context": "Category Curves"
     }
   }
 }
