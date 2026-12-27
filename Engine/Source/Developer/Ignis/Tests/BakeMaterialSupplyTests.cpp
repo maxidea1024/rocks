@@ -33,7 +33,7 @@ bool IsInvalid(const Result<void>& result) noexcept {
 
 } // namespace
 
-// 출처 테이블: 247칸의 상태와 출처가 짝이 맞고, 적은 상수는 형별 기본값과 다르다.
+// 출처 테이블: 248칸의 상태와 출처가 짝이 맞고, 적은 상수는 형별 기본값과 다르다.
 TEST(BakeMaterialSupply_SourceTable) {
     const Span<const MaterialContextValue> values = MaterialContextValues();
     SystemAllocator allocator;
@@ -78,7 +78,7 @@ TEST(BakeMaterialSupply_SourceTable) {
     CHECK(counts[static_cast<usize>(BakeContextSource::Primitive)] == 41);
     CHECK(counts[static_cast<usize>(BakeContextSource::View)] == 10);
     // 출처 이름이 문맥 값 테이블에 없으면 여기가 늘고 위의 수가 준다.
-    CHECK(counts[static_cast<usize>(BakeContextSource::TypeDefault)] == 115);
+    CHECK(counts[static_cast<usize>(BakeContextSource::TypeDefault)] == 116);
     CHECK(counts[static_cast<usize>(BakeContextSource::Evaluator)] == 1);
     CHECK(counts[static_cast<usize>(BakeContextSource::Unsupported)] == 30);
     CHECK(RuleOf("PixelNormal").source == BakeContextSource::Evaluator);

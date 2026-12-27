@@ -420,11 +420,11 @@ TEST(RenderBase_ParameterBatchChecksAccelerationStructureViews) {
     names.bufferViews[0] = "rayScene";
     auto map = ShaderResourceMap::Build(Allocator_(), table, layouts, names);
     REQUIRE(map);
-    const uint8 bytes[256] = {};
+    // 가속 구조 저장소는 초기 내용을 받지 않는다(AllowsBufferTransfer).
     graphics::BufferDesc bufferDesc;
-    bufferDesc.size = sizeof(bytes);
+    bufferDesc.size = 256;
     bufferDesc.usage = graphics::BufferUsage::AccelerationStructure;
-    auto buffer = device.CreateBuffer(bufferDesc, Span<const uint8>(bytes, sizeof(bytes)));
+    auto buffer = device.CreateBuffer(bufferDesc, {});
     REQUIRE(buffer);
     graphics::BufferViewDesc viewDesc;
     viewDesc.kind = graphics::BufferViewKind::AccelerationStructure;
