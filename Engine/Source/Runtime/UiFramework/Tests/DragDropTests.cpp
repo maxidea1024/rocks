@@ -430,7 +430,9 @@ TEST(UiFramework_DragDetectThreshold) {
     REQUIRE(bench.Pointer(PointerEventType::Move, DragPressPoint + Vec2{20, 0}));
     CHECK(bench.source->detected == 1 && bench.source->ups >= 1);
 
-    // 터치 문턱은 10이다.
+    // 터치 문턱은 10이다. 마우스가 원천 위에 남아 있으면 그 hover가 이어지므로 먼저 비운다.
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragEmptyPoint));
+    CHECK(!bench.app.IsHovered(*bench.source));
     REQUIRE(bench.Pointer(PointerEventType::Down, DragPressPoint, 0, input::MouseButton::Left,
                           PointerSource::Touch, 3));
     REQUIRE(bench.Pointer(PointerEventType::Move, DragPressPoint + Vec2{8, 0}, 0,
