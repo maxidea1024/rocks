@@ -45,6 +45,9 @@ struct RenderVolumeLightmapDesc {
     Span<const uint8> indirection;
     // 조각의 벽돌마다 바탕 색인의 칸이다. 벽돌 i는 atlas에서 x, y, z 순으로 i번째 벽돌이다.
     Span<const IntVec3> subLevelBrickPositions;
+    // 스트리밍 셀의 조각이다. 나누기 전에는 바탕의 벽돌이었으므로 다른 조각과 겹친 칸은 켠 차례와
+    // 상관없이 다른 조각이 이긴다. 바탕이면 거짓이다.
+    bool isCell = false;
     // 벽돌 한 변의 칸 수다(1–8, atlas에서는 테두리 하나가 더해진다).
     int32 brickSize = 0;
     // 벽돌 atlas의 texel 차원이다(축마다 brickSize + 1의 배수).

@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Base/Types.h>
+#include <Core/Hash/TypeHash.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -18,6 +19,15 @@ struct VolumeLightmapKey {
     bool isBase = false;
 
     friend bool operator==(const VolumeLightmapKey&, const VolumeLightmapKey&) noexcept = default;
+};
+
+template <>
+struct Hash<VolumeLightmapKey> {
+    uint64 operator()(const VolumeLightmapKey& key) const noexcept {
+        // isBase는 levelInstance가 비었는가와 함께 정해진다.
+        return HashCombine(HashCombine(Hash<ObjectHandle>{}(key.level), MixHash(key.serial)),
+                           Hash<Guid>{}(key.levelInstance));
+    }
 };
 
 } // namespace rocks

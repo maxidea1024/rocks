@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
@@ -42,7 +43,8 @@ bool HasHighQualityCoefficients(Span<const LightingAtlasTextures> atlases) noexc
 } // namespace render_scene_static_lighting_cpp
 
 RenderSceneStaticLighting::RenderSceneStaticLighting(Allocator& allocator) noexcept
-    : allocator_(allocator), data_(allocator), volumes_(allocator), readyCells_(allocator) {
+    : allocator_(allocator), data_(allocator), dataNumbers_(allocator), volumes_(allocator),
+      readyCells_(allocator) {
 }
 
 RenderSceneLightingChange
@@ -86,6 +88,7 @@ void RenderSceneStaticLighting::Clear(RenderSceneConnection& connection) noexcep
     }
 
     data_.Clear();
+    dataNumbers_.Clear();
     volumes_.Clear(connection);
     // 다음 연결에서 처음부터 다시 잡는다.
     readyCells_.Clear();
@@ -106,8 +109,8 @@ bool RenderSceneStaticLighting::Synchronize(const World& world,
     if (registry != nullptr) {
         registry->ForEachRegistered(
             [this](ObjectHandle, uint64 serial, Span<const LightingAtlasTextures>, bool) noexcept {
-                for (Data& data : data_) {
-                    data.isSeen = data.isSeen || data.serial == serial;
+                if (const uint32* number = dataNumbers_.Find(serial); number != nullptr) {
+                    data_[*number].isSeen = true;
                 }
             });
     }
@@ -142,29 +145,40 @@ bool RenderSceneStaticLighting::Synchronize(const World& world,
         (void)data_.TryPopBack();
     }
 
+    IndexData();
     if (registry != nullptr) {
         registry->ForEachRegistered([this, &connection](ObjectHandle level, uint64 serial,
                                                         Span<const LightingAtlasTextures> atlases,
                                                         bool isCell) noexcept {
-            for (const Data& data : data_) {
-                if (data.serial == serial) {
-                    return;
-                }
+            if (!dataNumbers_.Contains(serial)) {
+                Acquire(level, serial, atlases, isCell, connection);
             }
-
-            Acquire(level, serial, atlases, isCell, connection);
         });
     }
 
     return dropped;
 }
 
+void RenderSceneStaticLighting::IndexData() noexcept {
+    dataNumbers_.Clear();
+    for (usize index = 0; index < data_.Size(); ++index) {
+        const bool added =
+            dataNumbers_.Insert(data_[index].serial, static_cast<uint32>(index)).IsOk();
+        ROCKS_ASSERT(added);
+        (void)added;
+    }
+}
+
 void RenderSceneStaticLighting::Acquire(ObjectHandle level, uint64 serial,
                                         Span<const LightingAtlasTextures> atlases, bool isCell,
                                         RenderSceneConnection& connection) noexcept {
     using namespace render_scene_static_lighting_cpp;
-    auto slot = data_.TryEmplaceBack(allocator_);
+    const auto number = static_cast<uint32>(data_.Size());
+    const auto indexed = dataNumbers_.Insert(serial, number);
+    auto slot =
+        indexed ? data_.TryEmplaceBack(allocator_) : Result<Data*>::Failure(indexed.Error());
     if (!slot) {
+        (void)dataNumbers_.Erase(serial);
         Log::Warning(LogRenderStaticLighting,
                      "Baked lighting could not be recorded ({Error}); its level is drawn unbuilt",
                      ErrorCodeName(slot.Error()));
@@ -212,8 +226,8 @@ void RenderSceneStaticLighting::Poll(const RenderSceneConnection& connection,
             continue;
         }
 
-        // 바탕 볼륨이 정해지기 전에 광원을 빼면 이동 물체의 간접광이 빈다. 셀의 자료에는 볼륨이
-        // 없다.
+        // 바탕 볼륨이 정해지기 전에 광원을 빼면 이동 물체의 간접광이 빈다. 셀은 자기 볼륨을
+        // 기다리지 않는다. 그동안은 바탕의 거친 벽돌이 보인다.
         bool ready = data.isCell || volumes_.IsBaseSettled(data.serial);
         for (const Atlas& atlas : data.atlases) {
             const RenderLightmapAtlasState state = connection.LightmapAtlasState(atlas.key);
@@ -258,13 +272,8 @@ bool RenderSceneStaticLighting::IsUsed(const Data& data) const noexcept {
 
 const RenderSceneStaticLighting::Data*
 RenderSceneStaticLighting::FindUsed(uint64 serial) const noexcept {
-    for (const Data& data : data_) {
-        if (data.serial == serial && IsUsed(data)) {
-            return &data;
-        }
-    }
-
-    return nullptr;
+    const uint32* number = dataNumbers_.Find(serial);
+    return number != nullptr && IsUsed(data_[*number]) ? &data_[*number] : nullptr;
 }
 
 RenderSceneInstanceLighting

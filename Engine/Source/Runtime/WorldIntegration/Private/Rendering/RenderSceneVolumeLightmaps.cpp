@@ -25,13 +25,14 @@ render::RenderVolumeLightmapLayer LayerOf(const VolumeLightmapLayerView& view) n
     return layer;
 }
 
-render::RenderVolumeLightmapDesc DescOf(RenderVolumeLightmapHold& hold) noexcept {
+render::RenderVolumeLightmapDesc DescOf(RenderVolumeLightmapHold& hold, bool isCell) noexcept {
     const VolumeLightmapView view = hold.load->View();
     render::RenderVolumeLightmapDesc desc;
     desc.bounds = view.bounds;
     desc.indirectionDimensions = view.indirectionDimensions;
     desc.indirection = view.indirection;
     desc.subLevelBrickPositions = hold.load->SubLevelBrickPositions();
+    desc.isCell = isCell;
     desc.brickSize = view.brickSize;
     desc.brickDataDimensions = view.brickDataDimensions;
     desc.ambientVector = LayerOf(view.ambientVector);
@@ -54,7 +55,7 @@ bool HasNoBricks(const VolumeLightmapData& data) noexcept {
 } // namespace render_scene_volume_lightmaps_cpp
 
 RenderSceneVolumeLightmaps::RenderSceneVolumeLightmaps(Allocator& allocator) noexcept
-    : allocator_(allocator), volumes_(allocator), removals_(allocator) {
+    : allocator_(allocator), volumes_(allocator), numbers_(allocator), removals_(allocator) {
 }
 
 RenderSceneVolumeLightmaps::~RenderSceneVolumeLightmaps() noexcept {
@@ -83,15 +84,11 @@ void RenderSceneVolumeLightmaps::Synchronize(World& world, LevelLightingRegistry
 
     if (registry != nullptr) {
         registry->ForEachVolume([this, &world](const VolumeLightmapFound& found) noexcept {
-            for (Volume& volume : volumes_) {
-                if (volume.level == found.level && volume.serial == found.serial &&
-                    volume.isBase == found.isBase) {
-                    volume.isSeen = true;
-                    return;
-                }
+            if (const uint32* number = numbers_.Find(found.Key()); number != nullptr) {
+                volumes_[*number].isSeen = true;
+            } else {
+                Record(world, found);
             }
-
-            Record(world, found);
         });
     }
 
@@ -100,16 +97,18 @@ void RenderSceneVolumeLightmaps::Synchronize(World& world, LevelLightingRegistry
     for (usize index = 0; index < volumes_.Size(); ++index) {
         Volume& volume = volumes_[index];
         if (volume.isSeen) {
-            // ForEachVolume 안에서는 등록부를 바꿀 수 없어 유효성을 따로 본다.
-            volume.isValid = registry->FindValidVolume(volume.level).IsFound();
+            // ForEachVolume 안에서는 등록부를 바꿀 수 없어 유효성을 따로 본다. 쿠킹한 셀은 편집할
+            // 수 없어 묻지 않는다.
+            volume.isValid = volume.isCell || registry->FindValidVolume(volume.key).IsFound();
         } else {
-            const auto leaving = world.IsLevelPendingDestroy(volume.level);
+            const auto leaving = world.IsLevelPendingDestroy(volume.key.level);
             if (!leaving || !leaving.Value()) {
                 Drop(volume, connection);
                 continue;
             }
 
             hasLeaving_ = true;
+            Leave(volume, connection);
         }
 
         if (kept != index) {
@@ -121,6 +120,29 @@ void RenderSceneVolumeLightmaps::Synchronize(World& world, LevelLightingRegistry
 
     while (volumes_.Size() > kept) {
         (void)volumes_.TryPopBack();
+    }
+
+    IndexVolumes();
+}
+
+void RenderSceneVolumeLightmaps::IndexVolumes() noexcept {
+    numbers_.Clear();
+    for (usize index = 0; index < volumes_.Size(); ++index) {
+        const bool added = numbers_.Insert(volumes_[index].key, static_cast<uint32>(index)).IsOk();
+        ROCKS_ASSERT(added);
+        (void)added;
+    }
+}
+
+void RenderSceneVolumeLightmaps::Leave(Volume& volume, RenderSceneConnection& connection) noexcept {
+    if (volume.key.isBase || volume.isLeaving) {
+        return;
+    }
+
+    volume.isLeaving = true;
+    if (volume.state == VolumeState::Loading || volume.state == VolumeState::Loaded) {
+        Drop(volume, connection);
+        volume.state = VolumeState::Waiting;
     }
 }
 
@@ -134,6 +156,10 @@ void RenderSceneVolumeLightmaps::Record(const World& world,
 
     Result<void> reserved = removals_.TryReserve(removals_.Size() + volumes_.Size() + 1);
     if (reserved) {
+        reserved = numbers_.Reserve(volumes_.Size() + 1);
+    }
+
+    if (reserved) {
         reserved = volumes_.TryPushBack(Volume{});
     }
 
@@ -145,13 +171,12 @@ void RenderSceneVolumeLightmaps::Record(const World& world,
     }
 
     Volume& volume = volumes_[volumes_.Size() - 1];
-    volume.level = found.level;
+    volume.key = found.Key();
+    volume.isCell = found.isCell;
     if (const auto asset = world.GetLevelAsset(found.level); asset) {
         volume.levelAsset = asset.Value();
     }
 
-    volume.serial = found.serial;
-    volume.isBase = found.isBase;
     volume.isSeen = true;
     if (found.isBase == data.indirection.IsEmpty()) {
         volume.state = VolumeState::Refused;
@@ -168,7 +193,7 @@ void RenderSceneVolumeLightmaps::PollBases(LevelLightingRegistry* registry,
     // 먼저 올린 바탕이 살아 있는 동안 다음 바탕은 기다린다(장면의 바탕은 하나다).
     bool hasBase = false;
     for (Volume& volume : volumes_) {
-        if (!volume.isBase) {
+        if (!volume.key.isBase) {
             continue;
         }
 
@@ -185,8 +210,9 @@ void RenderSceneVolumeLightmaps::PollBases(LevelLightingRegistry* registry,
 void RenderSceneVolumeLightmaps::PollParts(LevelLightingRegistry* registry,
                                            RenderSceneConnection& connection) noexcept {
     const bool isBaseReady = FindReadyBase() != nullptr;
+    uint32 cellLoads = 0;
     for (Volume& volume : volumes_) {
-        if (volume.isBase || volume.state == VolumeState::Refused) {
+        if (volume.key.isBase || volume.state == VolumeState::Refused) {
             continue;
         }
 
@@ -197,24 +223,40 @@ void RenderSceneVolumeLightmaps::PollParts(LevelLightingRegistry* registry,
             continue;
         }
 
-        if (volume.state == VolumeState::Waiting) {
-            StartLoad(volume, registry, connection);
+        Poll(volume, connection);
+        cellLoads += volume.isCell && !volume.isLeaving && IsInFlight(volume) ? 1u : 0u;
+    }
+
+    if (!isBaseReady) {
+        return;
+    }
+
+    for (Volume& volume : volumes_) {
+        if (volume.key.isBase || volume.isLeaving || volume.state != VolumeState::Waiting ||
+            (volume.isCell && cellLoads >= MaximumCellLoads)) {
+            continue;
         }
 
+        StartLoad(volume, registry, connection);
+        // 패키지 안의 byte는 바로 준비된다.
         Poll(volume, connection);
+        cellLoads += volume.isCell && IsInFlight(volume) ? 1u : 0u;
     }
 }
 
 void RenderSceneVolumeLightmaps::StartLoad(Volume& volume, LevelLightingRegistry* registry,
                                            RenderSceneConnection& connection) noexcept {
     const VolumeLightmapFound found =
-        registry != nullptr ? registry->FindVolume(volume.level) : VolumeLightmapFound{};
-    if (!found.IsFound() || found.serial != volume.serial || registry->Manager() == nullptr) {
+        registry != nullptr ? registry->FindVolume(volume.key) : VolumeLightmapFound{};
+    if (!found.IsFound() || registry->Manager() == nullptr) {
         // 떠나는 Level의 볼륨이다. 읽지 않은 채 Level과 함께 사라진다.
         return;
     }
 
-    auto load = VolumeLightmapLoad::Start(allocator_, *registry->Manager(), found);
+    // 셀이 들어올 때는 그 셀의 텍스처와 메시가 먼저다.
+    const BulkReadPriority priority =
+        volume.isCell ? BulkReadPriority::Low : BulkReadPriority::Normal;
+    auto load = VolumeLightmapLoad::Start(allocator_, *registry->Manager(), found, priority);
     if (!load) {
         Fail(volume, load.Error(), "read", connection);
         return;
@@ -274,13 +316,13 @@ void RenderSceneVolumeLightmaps::Fail(Volume& volume, ErrorCode error, const cha
     Log::Warning(LogRenderVolumeLightmaps,
                  "The volume lightmap of level {Level} is not used (main level "
                  "{Main}, step {Step}, {Error}); moving objects get no baked light from it",
-                 volume.levelAsset.value, volume.isBase, step, ErrorCodeName(error));
+                 volume.levelAsset.value, volume.key.isBase, step, ErrorCodeName(error));
     Drop(volume, connection);
     volume.state = VolumeState::Failed;
 }
 
 void RenderSceneVolumeLightmaps::Drop(Volume& volume, RenderSceneConnection& connection) noexcept {
-    droppedUsed_ = droppedUsed_ || volume.isUsed;
+    droppedUsed_ = droppedUsed_ || (volume.isUsed && !volume.isCell);
     volume.isUsed = false;
     volume.usedSent = false;
     if (volume.hold.Get() == nullptr) {
@@ -308,7 +350,7 @@ void RenderSceneVolumeLightmaps::Drop(Volume& volume, RenderSceneConnection& con
 const RenderSceneVolumeLightmaps::Volume*
 RenderSceneVolumeLightmaps::FindReadyBase() const noexcept {
     for (const Volume& volume : volumes_) {
-        if (volume.isBase && volume.state == VolumeState::Ready) {
+        if (volume.key.isBase && volume.state == VolumeState::Ready) {
             return &volume;
         }
     }
@@ -318,7 +360,7 @@ RenderSceneVolumeLightmaps::FindReadyBase() const noexcept {
 
 bool RenderSceneVolumeLightmaps::IsBaseSettled(uint64 serial) const noexcept {
     for (const Volume& volume : volumes_) {
-        if (volume.isBase && volume.serial == serial) {
+        if (volume.key.isBase && volume.key.serial == serial) {
             return volume.state == VolumeState::Ready || volume.state == VolumeState::Failed ||
                    volume.state == VolumeState::Refused;
         }
@@ -355,7 +397,8 @@ Result<void> RenderSceneVolumeLightmaps::BuildChanges(FrameArena& arena,
     usize use = 0;
     for (Volume& volume : volumes_) {
         if (volume.addInFlight) {
-            adds.Value()[add++] = render::RenderVolumeLightmapAdd{volume.id, DescOf(*volume.hold)};
+            adds.Value()[add++] =
+                render::RenderVolumeLightmapAdd{volume.id, DescOf(*volume.hold, volume.isCell)};
         }
 
         if (volume.useInFlight) {
@@ -410,6 +453,7 @@ void RenderSceneVolumeLightmaps::Clear(RenderSceneConnection& connection) noexce
     }
 
     volumes_.Clear();
+    numbers_.Clear();
     removals_.Clear();
     removalsInFlight_ = 0;
     // 다음 연결에서 처음부터 다시 잡는다.
@@ -418,15 +462,31 @@ void RenderSceneVolumeLightmaps::Clear(RenderSceneConnection& connection) noexce
     droppedUsed_ = false;
 }
 
+bool RenderSceneVolumeLightmaps::IsInFlight(const Volume& volume) noexcept {
+    return volume.state == VolumeState::Loading || volume.state == VolumeState::Loaded ||
+           volume.state == VolumeState::Uploading;
+}
+
 uint32 RenderSceneVolumeLightmaps::PendingVolumes() const noexcept {
     uint32 count = 0;
     for (const Volume& volume : volumes_) {
         // 바탕을 기다리는 조각은 세지 않는다. 바탕이 실패하면 끝나지 않는다.
-        const bool isPending = volume.state == VolumeState::Loading ||
-                               volume.state == VolumeState::Loaded ||
-                               volume.state == VolumeState::Uploading ||
-                               (volume.isBase && volume.state == VolumeState::Waiting);
-        count += isPending ? 1u : 0u;
+        const bool isPending =
+            IsInFlight(volume) || (volume.key.isBase && volume.state == VolumeState::Waiting);
+        count += isPending && !volume.isCell && !volume.isLeaving ? 1u : 0u;
+    }
+
+    return count;
+}
+
+uint32 RenderSceneVolumeLightmaps::PendingCellVolumes() const noexcept {
+    // 바탕이 준비되지 않았으면 그 바탕이 대기에 들고, 실패했으면 조각의 대기는 끝나지 않는다.
+    const bool isBaseReady = FindReadyBase() != nullptr;
+    uint32 count = 0;
+    for (const Volume& volume : volumes_) {
+        const bool isPending =
+            IsInFlight(volume) || (isBaseReady && volume.state == VolumeState::Waiting);
+        count += isPending && volume.isCell && !volume.isLeaving ? 1u : 0u;
     }
 
     return count;

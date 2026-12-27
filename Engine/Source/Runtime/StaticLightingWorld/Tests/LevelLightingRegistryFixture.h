@@ -793,6 +793,54 @@ struct RegistryScene {
         return data.subLevelBrickPositions.TryPushBack(LitPartCell).IsOk();
     }
 
+    // 자료 id의 자기 몫 볼륨(LitSpec::isOwnVolumePart)을 벽돌로 갖는 셀 몫이다. byte는 그
+    // 패키지에서 읽는다. texture가 있으면 그것을 고품질 계수로 쓰는 atlas를 둔다. 실패하면
+    // null이다.
+    SharedPtr<const LevelLightingPayload> MakeBrickPart(uint64 id, AssetId texture = {}) noexcept {
+        AssetLease lease;
+        if (!MakeResident(id, lease)) {
+            return {};
+        }
+
+        LightingPart part(env.allocator);
+        Array<BulkDataRef> bulk(env.allocator);
+        VolumeLightmapEntry volume(env.allocator);
+        LightingAtlasTextures atlas;
+        atlas.hqCoefficients = texture;
+        bool filled = texture.IsNull() || part.atlases.TryPushBack(atlas).IsOk();
+        const auto visited = rig.manager->With(lease, [&](ObjectHandle object) noexcept {
+            const auto* lighting = Pointer<LevelLightingData>(rig.manager->Registry(), object);
+            if (lighting == nullptr || lighting->volumes.IsEmpty()) {
+                filled = false;
+                return;
+            }
+
+            const VolumeLightmapData& source = lighting->volumes[0].data;
+            volume.data.bounds = source.bounds;
+            volume.data.indirectionDimensions = source.indirectionDimensions;
+            volume.data.brickSize = source.brickSize;
+            volume.data.brickDataDimensions = source.brickDataDimensions;
+            filled = filled && volume.data.subLevelBrickPositions
+                                   .TryAppend(source.subLevelBrickPositions.View())
+                                   .IsOk();
+            for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+                const VolumeLightmapLayer& layer = PackedVolumeLayer(source, index);
+                PackedVolumeLayer(volume.data, index) = layer;
+                filled = filled && bulk.TryPushBack(layer.data).IsOk();
+            }
+        });
+        Array<uint8> bytes(env.allocator);
+        auto made = SharedPtr<LightingPartPayload>::TryMake(env.allocator, env.allocator);
+        if (!visited || !filled || !part.volumes.TryPushBack(Move(volume)) ||
+            !WriteLightingPart(part, bulk.View(), bytes) || !made ||
+            !made.Value()->Read(bytes.View(), bulk.View())) {
+            return {};
+        }
+
+        made.Value()->SetPackage(Move(lease));
+        return Move(made.Value());
+    }
+
     // 에셋을 상주시킨다(lease를 쥔다 — 상주 경로 시험).
     bool MakeResident(uint64 id, AssetLease& lease) noexcept {
         AssetRequest request;
