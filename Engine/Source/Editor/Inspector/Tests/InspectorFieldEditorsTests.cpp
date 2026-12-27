@@ -2,9 +2,13 @@
 
 #include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
+#include <Inspector/InspectorView.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SelectionCause.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <WorldTestFixtures/InspectorOptionsFixture.generated.h>
 #include <WorldTestFixtures/InspectorOptionsFixture.h>
 
@@ -12,7 +16,8 @@
 // 규칙" LZ5e5b3 — UE details customization이 속성 하나의 값 칸을 바꾸는 몫, SCulturePicker 글자):
 // 필드 공장은 그 필드 자신의 행에서 후보 콤보·값 종류 공장보다 앞이고 원소 행에는 쓰지 않는다.
 // 글자 붙은 칸은 항목 글자만 labeler 글자이고 저장 값은 값이다. Offered 칸은 맨 앞이 빈 값
-// "None" 항목이다(LZ5e5c — UE SCulturePicker CanSelectNone).
+// "None" 항목이다(LZ5e5c — UE SCulturePicker CanSelectNone). 머리 글자는 따로 줄 수 있고(LZ19b),
+// 화면 언어만 바뀌어도 글자를 다시 짓는다(LZ19c).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -27,6 +32,7 @@ using editor::InspectorValueArgs;
 using editor::InspectorValueCell;
 using editor::InspectorValueEditors;
 using editor::InspectorValueFactory;
+using editor::InspectorView;
 using world_fixture::InspectorOptionsProbeComponent;
 
 namespace {
@@ -40,6 +46,8 @@ constexpr StringView ChannelRow = "InspectorOptionsProbeComponent/Options/channe
 constexpr StringView TestOwner = "InspectorFieldEditorsTests";
 // labeler가 실패하는 후보 값이다(그 항목은 값 글자 그대로).
 constexpr StringView UnnamedOption = "High";
+// 화면 언어 시험의 창 크기다(모든 행이 보인다).
+constexpr Vec2 LanguageTestViewSize{640, 900};
 
 // 지금 글자 앞붙이다(다시 보이기가 글자를 다시 짓는지 본다).
 StringView labelPrefix = "Quality: ";
@@ -56,15 +64,44 @@ Result<void> PrefixLabel(StringView value, String& out) noexcept {
     return out.TryAppend(value);
 }
 
+// 지금 머리 글자 앞붙이다.
+StringView headerPrefix = "";
+
+// 빈 값이면 "Current", 아니면 앞붙이와 값이다.
+Result<void> HeaderLabel(StringView value, String& out) noexcept {
+    if (value == UnnamedOption) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto assigned = out.TryAssign(headerPrefix); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(value.IsEmpty() ? StringView("Current") : value);
+}
+
 Result<InspectorValueCell> MakePrefixedCell(const InspectorValueArgs& args) noexcept {
-    return editor::MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&PrefixLabel),
-                                          editor::InspectorEmptyOption::Hidden);
+    return editor::MakeLabeledOptionsCell(
+        args, {.item = InspectorOptionLabeler::CreateStatic(&PrefixLabel)},
+        editor::InspectorEmptyOption::Hidden);
+}
+
+// 머리 글자를 따로 주는 칸이다.
+Result<InspectorValueCell> MakeHeaderCell(const InspectorValueArgs& args) noexcept {
+    return editor::MakeLabeledOptionsCell(
+        args,
+        {.item = InspectorOptionLabeler::CreateStatic(&PrefixLabel),
+         .header = InspectorOptionLabeler::CreateStatic(&HeaderLabel)},
+        editor::InspectorEmptyOption::Hidden);
 }
 
 // 빈 값 항목이 있는 칸이다(빈 값에 labeler를 부르면 "Quality: "가 보인다 — "None"이 아니다).
 Result<InspectorValueCell> MakeOfferedCell(const InspectorValueArgs& args) noexcept {
-    return editor::MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&PrefixLabel),
-                                          editor::InspectorEmptyOption::Offered);
+    return editor::MakeLabeledOptionsCell(
+        args,
+        {.item = InspectorOptionLabeler::CreateStatic(&PrefixLabel),
+         .header = InspectorOptionLabeler::CreateStatic(&HeaderLabel)},
+        editor::InspectorEmptyOption::Offered);
 }
 
 Result<InspectorValueCell> MakeUnusedCell(const InspectorValueArgs&) noexcept {
@@ -94,6 +131,30 @@ ui::SearchableComboBox* MakeCombo(Fixture& fixture, InspectorSource& source, Str
     holder = element ? element.Value() : SharedPtr<ui::Element>{};
     auto* combo = ui::ElementCast<ui::SearchableComboBox>(holder.Get());
     return combo != nullptr && combo->Combo() != nullptr ? combo : nullptr;
+}
+
+// 콤보 머리에 지금 보이는 글자다(없으면 빈 뷰).
+StringView ShownHeader(const ui::SearchableComboBox& combo) noexcept {
+    const ui::Element* head = combo.Combo()->ChildCount() > 0 ? combo.Combo()->ChildAt(0) : nullptr;
+    const auto* label = head != nullptr ? ui::ElementCast<ui::TextLabel>(head) : nullptr;
+    return label != nullptr ? label->GetText() : StringView{};
+}
+
+// element 아래(자신 포함)의 첫 검색 콤보다(없으면 null).
+const ui::SearchableComboBox* FindComboUnder(const ui::Element& element) noexcept {
+    if (const auto* combo = ui::ElementCast<ui::SearchableComboBox>(&element); combo != nullptr) {
+        return combo;
+    }
+
+    for (usize index = 0; index < element.ChildCount(); ++index) {
+        const ui::Element* child = element.ChildAt(index);
+        const ui::SearchableComboBox* found = child != nullptr ? FindComboUnder(*child) : nullptr;
+        if (found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
 }
 
 bool HasOptions(const ui::SearchableComboBox& combo, Span<const StringView> expected) noexcept {
@@ -219,6 +280,103 @@ TEST(InspectorFieldEditors_LabeledOptions) {
     CHECK(setup.editors.UnregisterOwner(TestOwner) == 1u);
 }
 
+// 머리 글자를 따로 주면 고른 값과 빈 값의 머리가 그 글자이고 목록은 항목 글자다. 머리 글자
+// labeler가 실패한 값은 항목 글자이고, 머리 글자만 바뀌어도 다시 보이기가 다시 짓는다.
+TEST(InspectorFieldEditors_HeaderLabels) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorOptionsProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    CellSetup setup(fixture, source);
+    REQUIRE(setup.ready);
+    labelPrefix = "Quality: ";
+    headerPrefix = "";
+    REQUIRE(setup.editors.RegisterField(FieldIdOf(source, QualityRow), TestOwner, &MakeHeaderCell)
+                .IsOk());
+
+    SharedPtr<ui::Element> cell;
+    ui::SearchableComboBox* quality = MakeCombo(fixture, source, QualityRow, cell);
+    REQUIRE(quality != nullptr);
+    const StringView labeled[] = {"Quality: Low", "High"};
+    CHECK(HasOptions(*quality, Span<const StringView>(labeled)));
+    CHECK(quality->PinnedCount() == 0u);
+    CHECK(quality->HeaderAt(0) == "Low");
+    CHECK(quality->HeaderAt(1) == "High");
+    CHECK(quality->Combo()->SelectedIndex() == -1);
+    CHECK(ShownHeader(*quality) == "Current");
+
+    REQUIRE(quality->Combo()->Select(0, ui::SelectionCause::Pointer).IsOk());
+    CHECK(ReadQuality(fixture, probe).View() == StringView("Low"));
+    CHECK(ShownHeader(*quality) == "Low");
+
+    headerPrefix = "H: ";
+    source.ReadValues();
+    source.SyncCells(nullptr);
+    CHECK(HasOptions(*quality, Span<const StringView>(labeled)));
+    CHECK(ShownHeader(*quality) == "H: Low");
+    headerPrefix = "";
+    CHECK(setup.editors.UnregisterOwner(TestOwner) == 1u);
+}
+
+// 화면 언어만 바뀌면(값·문서는 그대로) 보기가 다음 프레임에 칸을 다시 읽어 글자를 새 언어로 짓는다
+// (Localization 8.4절 LZ19c). 언어가 그대로인 프레임은 다시 읽지 않는다.
+TEST(InspectorFieldEditors_LanguageChangeRelabels) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    FixedTextContextProvider provider(TextContextSnapshot::Source());
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorOptionsProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    const ObjectHandle one[] = {probe};
+    InspectorSource rows(fixture.allocator);
+    REQUIRE(rows.SetTargets(fixture.Targets(one)).IsOk());
+    InspectorValueEditors editors(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultValueEditors(editors).IsOk());
+    REQUIRE(
+        editors.RegisterField(FieldIdOf(rows, QualityRow), TestOwner, &MakePrefixedCell).IsOk());
+
+    auto shaper = SharedPtr<InspectorTestShaper>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(shaper.IsOk());
+    auto view = SharedPtr<InspectorView>::TryMake(fixture.allocator, fixture.allocator,
+                                                  shaper.Value(), ui::Platform{});
+    REQUIRE(view.IsOk());
+    REQUIRE(view.Value()->Initialize({.editors = &editors}).IsOk());
+    REQUIRE(view.Value()->SetTargets(fixture.Targets(one)).IsOk());
+
+    ui::Application app(fixture.allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(view.Value());
+    const auto frame = [&app]() noexcept {
+        return app.UpdatePaintCache(ui::Geometry::Root(LanguageTestViewSize, {}), 1).IsOk();
+    };
+    const auto shownOption = [&view]() noexcept {
+        const uint64 key = view.Value()->FindField(QualityRow).Key();
+        const ui::Element* row = view.Value()->Grid()->RowElement(key);
+        const ui::SearchableComboBox* combo = row != nullptr ? FindComboUnder(*row) : nullptr;
+        return combo != nullptr ? combo->OptionAt(0) : StringView{};
+    };
+    labelPrefix = "Quality: ";
+    REQUIRE(frame());
+    CHECK(shownOption() == "Quality: Low");
+
+    // 글자를 짓는 법이 바뀌어도 언어가 그대로면 칸은 그대로다.
+    labelPrefix = "Q: ";
+    REQUIRE(frame());
+    REQUIRE(frame());
+    CHECK(shownOption() == "Quality: Low");
+
+    const usize undoCount = fixture.History().UndoCount();
+    provider.Set(GermanTextContext({}));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    CHECK(shownOption() == "Q: Low");
+    CHECK(fixture.History().UndoCount() == undoCount);
+    app.Shutdown();
+}
+
 // 원소 행에는 필드 공장을 쓰지 않고(배열 필드의 공장은 원소 행이 아니다), 읽기 전용 행의 글자 붙은
 // 칸은 꺼진 콤보다. 후보 함수가 없는 행에서도 필드 공장이 값 종류 공장(글자 상자)보다 앞이다(후보
 // 읽기 실패 — 지금 값만, 빈 값이면 항목 없음). 빈 labeler는 InvalidArgument다.
@@ -265,8 +423,12 @@ TEST(InspectorFieldEditors_ScopeAndReadOnly) {
     const InspectorUiContext context{};
     const InspectorValueArgs args{
         .handle = handle, .item = item, .allocator = fixture.allocator, .ui = context};
-    CHECK(editor::MakeLabeledOptionsCell(args, InspectorOptionLabeler{},
-                                         editor::InspectorEmptyOption::Offered)
+    CHECK(editor::MakeLabeledOptionsCell(args, {}, editor::InspectorEmptyOption::Offered).Error() ==
+          ErrorCode::InvalidArgument);
+    // 머리 글자만으로는 만들지 않는다(항목 글자가 있어야 한다).
+    CHECK(editor::MakeLabeledOptionsCell(
+              args, {.header = InspectorOptionLabeler::CreateStatic(&HeaderLabel)},
+              editor::InspectorEmptyOption::Offered)
               .Error() == ErrorCode::InvalidArgument);
     CHECK(setup.editors.UnregisterOwner(TestOwner) == 3u);
 }
@@ -296,6 +458,11 @@ TEST(InspectorFieldEditors_EmptyOption) {
     const StringView offered[] = {"None", "Quality: Low", "High"};
     CHECK(HasOptions(*quality, Span<const StringView>(offered)));
     CHECK(quality->Combo()->SelectedIndex() == 0);
+    // 빈 값 항목은 검색과 무관하게 보이는 고정 항목이고 머리도 "None"이다(머리 글자 labeler를
+    // 부르지 않는다).
+    CHECK(quality->PinnedCount() == 1u);
+    CHECK(ShownHeader(*quality) == "None");
+    CHECK(quality->HeaderAt(1) == "Low");
 
     REQUIRE(quality->Combo()->Select(1, ui::SelectionCause::Pointer).IsOk());
     CHECK(ReadQuality(fixture, probe).View() == StringView("Low"));

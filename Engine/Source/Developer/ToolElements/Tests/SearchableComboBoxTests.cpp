@@ -108,6 +108,84 @@ TEST(ToolElements_SearchableComboBoxShowsEmptyTextWithoutASelection) {
     CHECK(header() == "English");
 }
 
+// 머리 글자와 고정 항목(Localization 8.4절 LZ19b — UE SCulturePickerCombo): 목록은 이름, 머리는
+// headers(빈 글자면 이름)다. 고정 항목은 검색해도 보이지만 강조는 이름이 맞는 항목이고, 맞는 것이
+// 없으면 Enter가 아무것도 고르지 않는다.
+TEST(ToolElements_SearchableComboBoxHeadersAndPinnedOptions) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && root);
+    auto made =
+        SharedPtr<SearchableComboBox>::TryMake(allocator, allocator, shaper.Value(), Platform{});
+    REQUIRE(made);
+    SearchableComboBox& combo = *made.Value();
+    const StringView names[] = {"None", "Korean [\uD55C\uAD6D\uC5B4]", "English"};
+    const StringView headers[] = {"None", "Korean", ""};
+    const StringView shortHeaders[] = {"None", "Korean"};
+    CHECK(combo.SetOptions({.names = names}).Error() == ErrorCode::NotReady);
+    CHECK(combo.Construct({.options = names, .headers = shortHeaders}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(combo.Construct({.options = names, .pinned = 4}).Error() == ErrorCode::InvalidArgument);
+    int32 changes = 0;
+    REQUIRE(
+        combo.Construct({.options = names,
+                         .selected = 1,
+                         .headers = headers,
+                         .pinned = 1,
+                         .onSelectionChanged = Delegate<void(int32, SelectionCause)>::CreateLambda(
+                             [&changes](int32, SelectionCause) noexcept { ++changes; })}));
+    REQUIRE(root.Value()->TryAddChild(made.Value()));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const auto area = Geometry::Root({300, 300}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    ComboBox& list = *combo.Combo();
+    const auto header = [&list]() noexcept {
+        const auto* label =
+            list.ChildCount() > 0 ? ElementCast<TextLabel>(list.ChildAt(0)) : nullptr;
+        return label != nullptr ? label->GetText() : StringView{};
+    };
+    CHECK(header() == "Korean" && combo.PinnedCount() == 1u);
+    CHECK(combo.OptionAt(1) == names[1] && combo.HeaderAt(1) == "Korean");
+    CHECK(combo.HeaderAt(2) == "English" && combo.HeaderAt(3).IsEmpty());
+
+    REQUIRE(list.OpenFocused(0));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(TypeComboSearch(app, "eng"));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(list.IsOptionVisible(0) && !list.IsOptionVisible(1) && list.IsOptionVisible(2));
+    CHECK(list.HighlightedIndex() == 2);
+    // 맞는 이름이 없으면 고정 항목만 보이고 강조가 없다.
+    REQUIRE(TypeComboSearch(app, "zzz"));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(list.IsOptionVisible(0) && !list.IsOptionVisible(2) && list.HighlightedIndex() == -1);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
+    CHECK(changes == 0 && list.SelectedIndex() == 1 && list.IsOpen());
+    // 아래 키로 고정 항목에 갈 수 있고, 이름이 맞으면 고정 항목도 강조한다.
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Down)));
+    CHECK(list.HighlightedIndex() == 0);
+    REQUIRE(combo.Search());
+    combo.Search()->Clear(0);
+    REQUIRE(TypeComboSearch(app, "none"));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(list.HighlightedIndex() == 0);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
+    CHECK(changes == 1 && list.SelectedIndex() == 0 && header() == "None");
+
+    // 빈 머리 글자는 이름이고, 잘못된 항목은 아무것도 바꾸지 않는다.
+    REQUIRE(combo.SetOptions({.names = names, .headers = headers, .pinned = 1, .selected = 2}));
+    CHECK(header() == "English");
+    CHECK(combo.SetOptions({.names = names, .headers = shortHeaders}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(combo.SetOptions({.names = names, .pinned = 4}).Error() == ErrorCode::InvalidArgument);
+    CHECK(combo.PinnedCount() == 1u && combo.HeaderAt(1) == "Korean" && header() == "English");
+    // 머리 글자·고정 항목이 없는 꼴은 둘을 비운다.
+    REQUIRE(combo.SetOptions(names, 1));
+    CHECK(combo.PinnedCount() == 0u && header() == names[1]);
+    app.SetRoot({});
+}
+
 TEST(ToolElements_SearchableComboBoxMouseOpenFocusesSearchAndMatchesWords) {
     SystemAllocator allocator;
     auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);

@@ -127,6 +127,18 @@ TEST(UiFramework_ComboBoxOptionFilterMovesAndAcceptsVisibleRows) {
     CHECK(combo.HighlightedIndex() == 8);
     combo.MoveHighlight(NumericLimits<int32>::Min());
     CHECK(combo.HighlightedIndex() == 0);
+    // 정한 강조: 보이는 행만이고, 거른 행·범위 밖·-1은 강조 없음이다.
+    combo.SetHighlighted(6);
+    CHECK(combo.HighlightedIndex() == 6);
+    combo.SetHighlighted(3);
+    CHECK(combo.HighlightedIndex() == -1);
+    combo.SetHighlighted(4);
+    combo.SetHighlighted(static_cast<int32>(ComboFilterCount));
+    CHECK(combo.HighlightedIndex() == -1);
+    combo.SetHighlighted(4);
+    combo.SetHighlighted(-1);
+    CHECK(combo.HighlightedIndex() == -1);
+    combo.SetHighlighted(0);
     // 첫 일치 강조: 보이는 강조(0)가 있어도 highlightFirst면 첫 보이는 행이다.
     combo.SetOptionFilter(
         Delegate<bool(usize)>::CreateLambda([](usize index) noexcept { return index >= 5; }));

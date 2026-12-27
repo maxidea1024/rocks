@@ -50,6 +50,9 @@ constexpr uint64 RockAId = 3306;
 constexpr uint64 StoneId = 3307;
 constexpr uint64 RockBId = 3308;
 constexpr uint64 EngineRockId = 3309;
+constexpr uint64 RockId = 3310;
+constexpr uint64 Rock2Id = 3311;
+constexpr uint64 Rock10Id = 3312;
 
 // type 패키지를 text에 만들어 저장한다(SessionScene::CreateSaved의 형식 지정판).
 bool CreateTyped(SessionScene& scene, StringView text, TypeId type, uint64 id) noexcept {
@@ -233,6 +236,50 @@ TEST(AssetBrowserModel_CollectQueries) {
     // Show Engine Content를 끄면 /Engine 뿌리가 All에서 빠진다.
     REQUIRE(model.Collect({.showEngine = false}, shown));
     CHECK(shown.Size() == 1 && shown[0] == model.Folder(model.RootAt(0))->viewKey);
+}
+
+// 이름 끝의 숫자는 값이다(Docs/Design/Localization 5.11절 "이름 순서" — 폴더 트리, 이름 열·경로 열,
+// 내림).
+TEST(AssetBrowserModel_NumbersSortByValue) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "browser-numbers", "browser-numbers-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    REQUIRE(scene.CreateSaved("/Game/Rock10", Rock10Id));
+    REQUIRE(scene.CreateSaved("/Game/rock2", Rock2Id));
+    REQUIRE(scene.CreateSaved("/Game/Rock", RockId));
+    REQUIRE(scene.session.AddFolder("/Game/Level10"));
+    REQUIRE(scene.session.AddFolder("/Game/Level2"));
+
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    const uint32 game = model.RootAt(0);
+    const AssetBrowserFolder* folder = model.Folder(game);
+    REQUIRE(folder != nullptr && folder->children.Size() == 2);
+    CHECK(model.Folder(folder->children[0])->Name() == "Level2");
+    CHECK(model.Folder(folder->children[1])->Name() == "Level10");
+
+    Array<uint64> shown(env.allocator);
+    const auto shows = [&](Span<const StringView> names) noexcept {
+        bool same = shown.Size() == names.Size();
+        for (usize index = 0; same && index < names.Size(); ++index) {
+            same = NameOf(model, shown[index]) == names[index];
+        }
+
+        return same;
+    };
+    const StringView ascending[] = {"Level2", "Level10", "Rock", "rock2", "Rock10"};
+    REQUIRE(model.Collect({.folder = game}, shown));
+    CHECK(shows(ascending));
+    const StringView descending[] = {"Level10", "Level2", "Rock10", "rock2", "Rock"};
+    REQUIRE(model.Collect({.folder = game, .ascending = false}, shown));
+    CHECK(shows(descending));
+    const StringView unknown[] = {UnknownAssetTypeName};
+    const StringView byPath[] = {"Rock", "rock2", "Rock10"};
+    REQUIRE(model.Collect({.folder = game, .types = unknown, .sort = AssetBrowserSortColumn::Path},
+                          shown));
+    CHECK(shows(byPath));
 }
 
 TEST(AssetBrowserModel_TypesAndEngine) {
