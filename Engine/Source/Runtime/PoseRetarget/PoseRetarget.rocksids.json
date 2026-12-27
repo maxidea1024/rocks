@@ -815,6 +815,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SpeedPlantGoalStepSettings::unplantAngle",
+      "id": "b8fb8eee031f4b5caf3e8ec8b0b41a2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SpeedPlantGoalStepSettings::unplantDistance",
+      "id": "0ada6e86e68f4b9083a49441b189bc36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StrideWarpGoalSettings::alpha",
       "id": "0b0006f03ba74b1cbd52dd4aa9863597",
       "aliases": [],

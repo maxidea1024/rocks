@@ -39,6 +39,9 @@ struct RetargetBindIssue {
         ChainWithoutGoal,
         // 손에 놓인 목표가 없다. name은 손의 본이다.
         HandWithoutGoal,
+        // 바닥 step의 chains에 적지 않은 사슬의 발가락이다. 적지 않은 사슬은 꺼져 있다. name은
+        // 사슬이다.
+        ToeWithoutChain,
         // rig의 목표 가운데 이 메시에서 쓸 것이 하나도 없다.
         NoGoals,
         // IK step의 rig에서 쓰지 못하는 목표나 솔버다. 까닭은 ikIssue이고 name은 그 까닭의

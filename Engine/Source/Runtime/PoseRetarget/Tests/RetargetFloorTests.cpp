@@ -151,6 +151,10 @@ TEST(RetargetFloor_MatchesUeForTheFoot) {
             chain.foot.vertical = Between(random, -2, 2);
         }
 
+        if (round % 2 == 0) {
+            scene.TurnRetargetPoses();
+        }
+
         REQUIRE(scene.BindFloor());
         CHECK(scene.binding->Issues().IsEmpty());
         scene.PoseSource();
@@ -456,6 +460,48 @@ TEST(RetargetFloor_LeavesDisabledChainsAlone) {
     CHECK(scene.local[digit].translation == untouched.translation);
 }
 
+// 끝이 바닥에 꼭 놓인 발가락은 어느 쪽을 보아도 굽히지 않는다. 발가락 본이 바닥 아래에 있으면
+// 반올림이 반대쪽 답을 고를 수 있다.
+TEST(RetargetFloor_LeavesToesOnTheFloor) {
+    for (uint64 round = 0; round < 40; ++round) {
+        FloorScene scene(7200 + round);
+        scene.AddToe("leg_l", "digit_l", 4.0f);
+        scene.TurnRetargetPoses();
+        REQUIRE(scene.BindFloor());
+        // 원본이 리타깃 pose에 있으면 대상도 그렇다.
+        for (uint32 bone = 0; bone < scene.source.Count(); ++bone) {
+            scene.source.pose[bone] = scene.binding->Source().PoseLocal()[bone];
+        }
+
+        (void)scene.Step(Frame);
+        const ToeFrame toe(scene.Start("digit_l"), scene.settings.toes[0], Vec3d::UnitX());
+        const Transform3d plain = Transform3d::MultiplyDiscardShear(
+            scene.binding->Target().PoseLocal()[scene.target.Find("digit_l")].ToTransform3d(),
+            scene.After("toe_l"));
+        const double end = toe.EndOf(plain).z;
+        const double turned = AngularDistance(plain.rotation, scene.After("digit_l").rotation);
+        // 목표가 발을 바닥으로 옮기므로 끝의 높이는 조금 다를 수 있다. 굽힌 각은 그만큼만이다.
+        CHECK(turned < 0.02 + math::Max(-end, 0.0));
+    }
+}
+
+// 목표의 본이 사슬의 끝이 아니면 높이의 차이를 목표의 본에서 잰다.
+TEST(RetargetFloor_MeasuresTheGoalBone) {
+    FloorScene scene(714);
+    scene.goals[2].bone = scene.Intern("foot_l");
+    scene.settings.heightFalloffOffset = 1000.0f;
+    scene.settings.chains[0].maintainHeightOffset = 1.0f;
+    REQUIRE(scene.BindFloor());
+    CHECK(scene.CountIssues(Issue::GoalNotOnChainEnd, "leg_l") == 1);
+    scene.PoseSource();
+    (void)scene.Step(Frame);
+    const uint32 end = scene.source.Find("toe_l");
+    const double height = math::Max(scene.SourceNow()[end].translation.z, 0.0);
+    const double offset = scene.Start("foot_l").translation.z -
+                          scene.binding->Source().PoseComponent(end).translation.z;
+    CHECK(math::Abs(scene.After("foot_l").translation.z - (height + offset)) < 1.0e-3);
+}
+
 TEST(RetargetFloor_ReportsToesItCannotUse) {
     FloorScene scene(708);
     scene.AddToe("leg_l", "tentacle");
@@ -466,13 +512,16 @@ TEST(RetargetFloor_ReportsToesItCannotUse) {
     scene.settings.toes[2].length = NotANumber;
     scene.settings.toes[3].yawOffset = NotANumber;
     scene.settings.toes[4].vertical = NotANumber;
+    // arm_l은 목표가 있지만 바닥 step에 적지 않았다.
+    scene.AddToe("arm_l", "finger_l");
     REQUIRE(scene.BindFloor());
+    CHECK(scene.CountIssues(Issue::ToeWithoutChain, "arm_l") == 1);
     CHECK(scene.CountIssues(Issue::MissingBone, "tentacle") == 1);
     CHECK(scene.CountIssues(Issue::ChainWithoutGoal, "spine") == 1);
     CHECK(scene.CountIssues(Issue::InvalidSetting, "digit_r") == 1);
     CHECK(scene.CountIssues(Issue::InvalidSetting, "digit_l") == 1);
     CHECK(scene.CountIssues(Issue::InvalidSetting, "toe_r") == 1);
-    CHECK(scene.binding->Issues().Size() == 5);
+    CHECK(scene.binding->Issues().Size() == 6);
     for (const RetargetBindIssue& issue : scene.binding->Issues()) {
         CHECK(!issue.isResting);
     }
@@ -494,8 +543,8 @@ TEST(RetargetFloor_RestsWithNothingToDo) {
         } else if (kind == 3) {
             settings.alpha = 0.0f;
         } else if (kind == 4) {
-            // 기본값은 꺼져 있다.
-            settings.chains.Clear();
+            settings.chains[0].isEnabled = false;
+            settings.chains[1].isEnabled = false;
         } else {
             settings.chains[0].alpha = 0.0f;
             settings.chains[1].alpha = 0.0f;

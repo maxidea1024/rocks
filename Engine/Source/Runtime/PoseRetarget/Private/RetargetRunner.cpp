@@ -1,4 +1,5 @@
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <PoseRetarget/RetargetFrame.h>
 #include <PoseRetarget/RetargetRunner.h>
@@ -20,6 +21,15 @@ Transform3d ReadMotion(const Transform3d& motion, RetargetResult& result) noexce
     }
 
     return Transform3d(rotation.Value(), motion.translation, Vec3d::One());
+}
+
+double ReadTime(double deltaSeconds, RetargetResult& result) noexcept {
+    if (!math::IsFinite(deltaSeconds) || deltaSeconds < 0.0) {
+        result.hasInvalidTime = true;
+        return 0.0;
+    }
+
+    return deltaSeconds;
 }
 
 } // namespace
@@ -105,7 +115,7 @@ RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
     RetargetFrame frame{.source = source_.View(),
                         .target = target_,
                         .pelvis = {.scale = binding_->PelvisScale()},
-                        .deltaSeconds = input.deltaSeconds,
+                        .deltaSeconds = ReadTime(input.deltaSeconds, result),
                         .curves = input.curves,
                         .componentMotion = ReadMotion(input.componentMotion, result),
                         .lod = input.lod,
@@ -125,6 +135,7 @@ RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
         }
     }
 
+    result.missingCurve = frame.missingCurve;
     target_.Store(targetLocal);
     return result;
 }

@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Text/Name.h>
 
 namespace rocks {
 
@@ -15,6 +16,11 @@ struct RetargetResult {
     uint32 invalidSourceBone = None;
     // componentMotion이 유한하지 않아 움직이지 않은 것으로 봤는지다.
     bool hasInvalidMotion = false;
+    // deltaSeconds가 음수이거나 유한하지 않아 0으로 봤는지다.
+    bool hasInvalidTime = false;
+    // step이 찾았으나 입력에 없는 첫 커브다. 비어 있으면 모두 있다. 커브가 없는 클립도 있으므로
+    // 잘못이 아닐 수 있다. 편집기와 디버그 표시가 보여 준다.
+    Name missingCurve = {};
 };
 
 } // namespace rocks

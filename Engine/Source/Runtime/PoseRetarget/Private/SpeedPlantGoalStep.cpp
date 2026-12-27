@@ -18,7 +18,9 @@ constexpr float MinimumArrivalSpeedGain = 0.001f;
 
 bool PreparePlantSettings(SpeedPlantGoalStepSettings& settings) noexcept {
     return goal_settings::ClampAlphas({&settings.alpha}) &&
-           goal_settings::ClampToFloor({&settings.speedThreshold, &settings.maxBlendSpeed}, 0.0f) &&
+           goal_settings::ClampToFloor({&settings.speedThreshold, &settings.maxBlendSpeed,
+                                        &settings.unplantDistance, &settings.unplantAngle},
+                                       0.0f) &&
            goal_settings::ClampToFloor({&settings.springStrength}, MinimumSpringStrength) &&
            goal_settings::ClampToFloor({&settings.timeToMaxSpeedMs}, MinimumTimeToMaxSpeedMs) &&
            goal_settings::ClampToFloor({&settings.arrivalSpeedGain}, MinimumArrivalSpeedGain);
@@ -38,6 +40,8 @@ SpeedPlantGoalStep::Make(const SpeedPlantGoalStepSettings& settings,
     SpeedPlantGoalStepSettings& copy = made.Value()->settings_;
     copy.alpha = settings.alpha;
     copy.speedThreshold = settings.speedThreshold;
+    copy.unplantDistance = settings.unplantDistance;
+    copy.unplantAngle = settings.unplantAngle;
     copy.blendMethod = settings.blendMethod;
     copy.springStrength = settings.springStrength;
     copy.maxBlendSpeed = settings.maxBlendSpeed;
@@ -107,14 +111,20 @@ void SpeedPlantGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) c
             continue;
         }
 
+        const Optional<float> speed = FindRetargetCurve(frame.curves, entry.settings.speedCurve);
+        if (!speed.HasValue() && frame.missingCurve == Name{}) {
+            frame.missingCurve = entry.settings.speedCurve;
+        }
+
         if (frame.deltaSeconds > 0.0) {
-            const Optional<float> speed =
-                FindRetargetCurve(frame.curves, entry.settings.speedCurve);
-            memory.Carry(frame.componentMotion);
-            memory.Advance(settings_, goal.position,
-                           speed.HasValue() ? Optional<double>(static_cast<double>(speed.Value()))
-                                            : Optional<double>(),
-                           frame.deltaSeconds);
+            memory.Advance(settings_,
+                           {.position = goal.position,
+                            .rotation = goal.rotation,
+                            .speed = speed.HasValue()
+                                         ? Optional<double>(static_cast<double>(speed.Value()))
+                                         : Optional<double>(),
+                            .motion = frame.componentMotion,
+                            .deltaSeconds = frame.deltaSeconds});
         }
 
         if (memory.IsStarted()) {

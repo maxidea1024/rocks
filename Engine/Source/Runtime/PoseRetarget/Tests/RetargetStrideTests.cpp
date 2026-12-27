@@ -139,8 +139,13 @@ TEST(RetargetStride_MatchesUeWithEveryDirectionSource) {
 
         float alphas[LimbCount];
         for (usize index = 0; index < LimbCount; ++index) {
-            alphas[index] = Between(random, 0, 1);
+            // 세기가 0인 사슬도 방향을 구할 때는 본다.
+            alphas[index] = index == round % 7 ? 0.0f : Between(random, 0, 1);
             scene.AddSettings(Limbs[index].chain).alpha = alphas[index];
+        }
+
+        if (round % 2 == 0) {
+            scene.TurnRetargetPoses();
         }
 
         REQUIRE(scene.BindStride());
@@ -186,26 +191,29 @@ TEST(RetargetStride_MatchesUeWithEveryDirectionSource) {
 
 // 원본이 통째로 돌면 앞 방향도 함께 돌아, 발 사이의 모양이 같다.
 TEST(RetargetStride_TurnsWithTheBody) {
-    const Transform3d whole(Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), 2.2), Vec3d(70, -40, 0),
-                            Vec3d::One());
-    StrideScene still(521);
-    StrideScene turned(521);
-    for (StrideScene* const scene : {&still, &turned}) {
-        scene->settings.warpForwards = 1.5f;
-        scene->settings.sidewaysOffset = 4.0f;
-        scene->settings.warpSplay = 0.7f;
-        REQUIRE(scene->BindStride());
-        scene->PoseSource();
-    }
+    // 정반대로 돈 것도 본다. UE의 반복 풀이는 여기에서 멈춘다.
+    for (const double angle : {2.2, math::Pi<double>}) {
+        const Transform3d whole(Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), angle), Vec3d(70, -40, 0),
+                                Vec3d::One());
+        StrideScene still(521);
+        StrideScene turned(521);
+        for (StrideScene* const scene : {&still, &turned}) {
+            scene->settings.warpForwards = 1.5f;
+            scene->settings.sidewaysOffset = 4.0f;
+            scene->settings.warpSplay = 0.7f;
+            REQUIRE(scene->BindStride());
+            scene->PoseSource();
+        }
 
-    turned.source.pose[0] = whole.RoundToTransform3f();
-    (void)still.Run();
-    (void)turned.Run();
-    // 골반을 비율로 옮기므로 옮긴 거리는 견주지 않는다.
-    for (const StringView bone : {"toe_l", "hand_l", "hand_r"}) {
-        const Vec3d expected =
-            whole.rotation.RotateVector(still.After(bone) - still.After("toe_r"));
-        CHECK(ik_test::NearPoint(expected, turned.After(bone) - turned.After("toe_r"), 5.0e-3));
+        turned.source.pose[0] = whole.RoundToTransform3f();
+        (void)still.Run();
+        (void)turned.Run();
+        // 골반을 비율로 옮기므로 옮긴 거리는 견주지 않는다.
+        for (const StringView bone : {"toe_l", "hand_l", "hand_r"}) {
+            const Vec3d expected =
+                whole.rotation.RotateVector(still.After(bone) - still.After("toe_r"));
+            CHECK(ik_test::NearPoint(expected, turned.After(bone) - turned.After("toe_r"), 5.0e-3));
+        }
     }
 }
 

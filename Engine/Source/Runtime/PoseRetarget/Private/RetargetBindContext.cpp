@@ -30,6 +30,8 @@ const char* DescribeRetargetBindIssue(RetargetBindIssue::Kind kind) noexcept {
         return "the chain has no IK goal or no source chain, so its settings are not used";
     case RetargetBindIssue::Kind::HandWithoutGoal:
         return "no IK goal is on the hand bone";
+    case RetargetBindIssue::Kind::ToeWithoutChain:
+        return "the chain of the toe is not in the chains of the floor step, so it is off";
     case RetargetBindIssue::Kind::NoGoals:
         return "the mesh has no bone for any goal of the IK rig";
     case RetargetBindIssue::Kind::IkRig:

@@ -31,10 +31,28 @@ Vec3d Blended(const PlantedGoal& memory, const Vec3d& goal) noexcept {
     return memory.IsStarted() ? Lerp(goal, memory.Position(), memory.Weight()) : goal;
 }
 
+void Advance(PlantedGoal& memory, const SpeedPlantGoalStepSettings& settings, const Vec3d& goal,
+             Optional<double> speed, double deltaSeconds,
+             const Transform3d& motion = Transform3d::Identity(),
+             const Quatd& rotation = Quatd::Identity()) noexcept {
+    memory.Advance(settings, {.position = goal,
+                              .rotation = rotation,
+                              .speed = speed,
+                              .motion = motion,
+                              .deltaSeconds = deltaSeconds});
+}
+
+// 멀어지거나 돌아도 풀지 않게 한다. UE와 같다.
+void RemoveLimits(SpeedPlantGoalStepSettings& settings) noexcept {
+    settings.unplantDistance = 0.0f;
+    settings.unplantAngle = 0.0f;
+}
+
 // 왼발만 고정하는 장면이다. 커브 이름은 speed_l이다.
 struct PlantScene : IkScene {
     explicit PlantScene(uint64 seed) noexcept : IkScene(seed), settings(allocator) {
         AddLimbGoals();
+        RemoveLimits(settings);
         SpeedPlantGoalSettings foot;
         foot.chain = Intern("leg_l");
         foot.speedCurve = Intern("speed_l");
@@ -91,6 +109,7 @@ TEST(RetargetPlant_MatchesUe) {
         settings.maxBlendSpeed = static_cast<float>(100.0 + 900.0 * random.NextDouble01());
         settings.timeToMaxSpeedMs = static_cast<float>(20.0 + 400.0 * random.NextDouble01());
         settings.arrivalSpeedGain = static_cast<float>(1.0 + 19.0 * random.NextDouble01());
+        RemoveLimits(settings);
         PlantedGoal memory;
         UePlantState ue;
         Vec3d goal = ik_test::RandomVector(random, 50.0);
@@ -103,9 +122,11 @@ TEST(RetargetPlant_MatchesUe) {
                 velocity = ik_test::RandomVector(random, speed);
             }
 
-            const double delta = Frame * (0.5 + random.NextDouble01());
+            // 가끔 화면이 오래 멈춘다.
+            const double hitch = random.NextDouble01() < 0.03 ? 20.0 : 1.0;
+            const double delta = Frame * (0.5 + random.NextDouble01()) * hitch;
             goal += velocity * delta;
-            memory.Advance(settings, goal, speed, delta);
+            Advance(memory, settings, goal, speed, delta);
             CHECK(memory.IsStarted());
             CHECK(memory.Weight() == 1.0);
             const Vec3d expected = ue.Update(goal, speed, delta, 1.0, settings);
@@ -121,10 +142,10 @@ TEST(RetargetPlant_CatchesUpAfterLifting) {
     settings.blendMethod = PlantBlendMethod::MoveTowards;
     PlantedGoal memory;
     Vec3d goal = Vec3d::Zero();
-    memory.Advance(settings, goal, Still, Frame);
+    Advance(memory, settings, goal, Still, Frame);
     for (uint32 frame = 0; frame < 30; ++frame) {
         goal += Vec3d(1, 0, 0);
-        memory.Advance(settings, goal, Still, Frame);
+        Advance(memory, settings, goal, Still, Frame);
         CHECK(memory.Position() == Vec3d::Zero());
     }
 
@@ -133,7 +154,7 @@ TEST(RetargetPlant_CatchesUpAfterLifting) {
     uint32 frames = 0;
     while (memory.Position() != goal && frames < 200) {
         goal += Vec3d(0, 1, 0);
-        memory.Advance(settings, goal, Moving, Frame);
+        Advance(memory, settings, goal, Moving, Frame);
         const double distance = Distance(memory.Position(), goal);
         CHECK(distance <= last);
         last = distance;
@@ -144,8 +165,8 @@ TEST(RetargetPlant_CatchesUpAfterLifting) {
     CHECK(frames < 60);
     // 다시 디디면 지금 목표에 고정한다.
     const Vec3d planted = goal + Vec3d(0, 0, 1);
-    memory.Advance(settings, planted, Still, Frame);
-    memory.Advance(settings, planted + Vec3d(5, 5, 5), Still, Frame);
+    Advance(memory, settings, planted, Still, Frame);
+    Advance(memory, settings, planted + Vec3d(5, 5, 5), Still, Frame);
     CHECK(memory.Position() == planted);
 }
 
@@ -155,12 +176,12 @@ TEST(RetargetPlant_ReachesThePlantWhileTheGoalDrifts) {
     SpeedPlantGoalStepSettings settings(scene.allocator);
     settings.blendMethod = PlantBlendMethod::MoveTowards;
     PlantedGoal memory;
-    memory.Advance(settings, Vec3d::Zero(), Still, Frame);
-    memory.Advance(settings, Vec3d(20, 0, 0), Moving, Frame);
+    Advance(memory, settings, Vec3d::Zero(), Still, Frame);
+    Advance(memory, settings, Vec3d(20, 0, 0), Moving, Frame);
     const Vec3d plant(20, 0, 0);
     Vec3d goal = plant;
     for (uint32 frame = 0; frame < 120; ++frame) {
-        memory.Advance(settings, goal, 10.0, Frame);
+        Advance(memory, settings, goal, 10.0, Frame);
         goal += Vec3d(10.0 * Frame, 0, 0);
     }
 
@@ -174,24 +195,25 @@ TEST(RetargetPlant_LetsGoWithoutTheCurve) {
         IkScene scene(603);
         SpeedPlantGoalStepSettings settings(scene.allocator);
         settings.blendMethod = method;
+        RemoveLimits(settings);
         PlantedGoal memory;
         const Vec3d plant(3, 4, 5);
         const Vec3d goal(43, 4, 5);
         // 커브가 없으면 시작하지 않는다. 음수도 없는 것이다.
-        memory.Advance(settings, goal, {}, Frame);
+        Advance(memory, settings, goal, {}, Frame);
         CHECK(!memory.IsStarted());
-        memory.Advance(settings, goal, -1.0, Frame);
+        Advance(memory, settings, goal, -1.0, Frame);
         CHECK(!memory.IsStarted());
         for (uint32 frame = 0; frame < 10; ++frame) {
-            memory.Advance(settings, frame == 0 ? plant : goal, Still, Frame);
+            Advance(memory, settings, frame == 0 ? plant : goal, Still, Frame);
         }
 
         CHECK(ik_test::NearPoint(plant, Blended(memory, goal), 1.0e-9));
         Vec3d last = Blended(memory, goal);
         // 음수와 없는 것이 섞여도 같다.
         for (uint32 frame = 0; frame < 6; ++frame) {
-            memory.Advance(settings, goal,
-                           frame % 2 == 0 ? Optional<double>(-1.0) : Optional<double>(), Frame);
+            Advance(memory, settings, goal,
+                    frame % 2 == 0 ? Optional<double>(-1.0) : Optional<double>(), Frame);
             const Vec3d now = Blended(memory, goal);
             CHECK(now.x > last.x);
             CHECK(now.x - last.x < 15.0);
@@ -202,53 +224,223 @@ TEST(RetargetPlant_LetsGoWithoutTheCurve) {
         // 돌아오면 세기를 되돌린다. 자리는 이어진다.
         PlantedGoal back = memory;
         for (uint32 frame = 0; frame < 6; ++frame) {
-            back.Advance(settings, goal, Moving, Frame);
+            Advance(back, settings, goal, Moving, Frame);
         }
 
         CHECK(math::Abs(back.Weight() - 1.0) < 1.0e-9);
         for (uint32 frame = 0; frame < 7; ++frame) {
-            memory.Advance(settings, goal, {}, Frame);
+            Advance(memory, settings, goal, {}, Frame);
         }
 
         CHECK(!memory.IsStarted());
         CHECK(Blended(memory, goal) == goal);
         // 새로 시작하면 지금 목표에서 시작한다.
-        memory.Advance(settings, goal, Moving, Frame);
+        Advance(memory, settings, goal, Moving, Frame);
         CHECK(ik_test::NearPoint(goal, memory.Position(), 1.0e-9));
     }
 }
 
-// 메시가 움직이면 기억한 자리와 속도가 모두 땅에 남는다. 땅에서 본 결과는 메시가 가만히 있을 때와
-// 같다.
-TEST(RetargetPlant_StaysOnTheGroundWhenTheMeshMoves) {
-    IkScene scene(604);
-    RandomStream& random = scene.random;
+// 놓은 발은 메시와 함께 간다. 캐릭터가 빨리 달리거나 떨어져도 뒤처지지 않는다.
+TEST(RetargetPlant_FollowsTheMeshWhenLifted) {
     for (const PlantBlendMethod method :
          {PlantBlendMethod::Spring, PlantBlendMethod::MoveTowards}) {
+        IkScene scene(604);
         SpeedPlantGoalStepSettings settings(scene.allocator);
         settings.blendMethod = method;
         PlantedGoal still;
         PlantedGoal carried;
-        Transform3d mesh = Transform3d::Identity();
-        for (uint32 frame = 0; frame < 120; ++frame) {
-            // 땅에서 본 목표다.
-            const Vec3d goal(static_cast<double>(frame) * 0.7, ik_test::RandomVector(random, 1.0).y,
-                             0);
-            const Transform3d next(
-                Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), 0.02 * static_cast<double>(frame)),
-                Vec3d(3.0 * static_cast<double>(frame), 5, 0), Vec3d::One());
-            // 앞의 메시에서 땅으로, 땅에서 이번 메시로 간다.
-            const Transform3d motion = mesh.RelativeToDiscardShear(next);
-            mesh = next;
-            const double speed = frame / 20 % 2 == 0 ? Still : Moving;
-            still.Advance(settings, goal, speed, Frame);
-            carried.Carry(motion);
-            const auto local = next.TryInverseTransformPoint(goal);
-            REQUIRE(local);
-            carried.Advance(settings, local.Value(), speed, Frame);
-            CHECK(ik_test::NearPoint(still.Position(), next.TransformPoint(carried.Position()),
-                                     1.0e-6));
+        const Transform3d motion(Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), 0.03), Vec3d(-10, 0, 16),
+                                 Vec3d::One());
+        for (uint32 frame = 0; frame < 60; ++frame) {
+            const Vec3d goal(20.0 * math::Sin(0.2 * static_cast<double>(frame)), 5, 0);
+            Advance(still, settings, goal, Moving, Frame);
+            Advance(carried, settings, goal, Moving, Frame, motion);
+            CHECK(still.Position() == carried.Position());
         }
+    }
+}
+
+// 고정한 발은 땅에 남는다.
+TEST(RetargetPlant_StaysOnTheGroundWhenTheMeshMoves) {
+    for (const PlantBlendMethod method :
+         {PlantBlendMethod::Spring, PlantBlendMethod::MoveTowards}) {
+        IkScene scene(604);
+        SpeedPlantGoalStepSettings settings(scene.allocator);
+        settings.blendMethod = method;
+        RemoveLimits(settings);
+        PlantedGoal memory;
+        const Vec3d plant(10, 5, 0);
+        Transform3d mesh = Transform3d::Identity();
+        for (uint32 frame = 0; frame < 60; ++frame) {
+            const double at = static_cast<double>(frame);
+            const Transform3d next(Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), 0.02 * at),
+                                   Vec3d(3.0 * at, at, 0), Vec3d::One());
+            // 첫 프레임에 움직인 것은 시작한 자리에 영향이 없다.
+            const Transform3d motion =
+                frame == 0 ? Transform3d(Quatd::Identity(), Vec3d(9, 9, 9), Vec3d::One())
+                           : mesh.RelativeToDiscardShear(next);
+            mesh = next;
+            // 목표는 몸에 붙어 있다.
+            Advance(memory, settings, plant, Still, Frame, motion);
+            CHECK(ik_test::NearPoint(plant, next.TransformPoint(memory.Position()), 1.0e-9));
+        }
+    }
+}
+
+// 달리는 몸에서 딛거나 떼도 발의 속도가 이어진다.
+TEST(RetargetPlant_KeepsTheVelocityWhenThePlantChanges) {
+    constexpr double Short = 1.0 / 600.0;
+    constexpr double Speed = 300.0;
+    const Transform3d motion(Quatd::Identity(), Vec3d(-Speed * Short, 0, 0), Vec3d::One());
+    IkScene scene(612);
+    SpeedPlantGoalStepSettings settings(scene.allocator);
+    PlantedGoal memory;
+    Vec3d last = Vec3d::Zero();
+    double lastSpeed = 0.0;
+    double slowest = 0.0;
+    double fastest = -Speed;
+    for (uint32 frame = 0; frame < 180; ++frame) {
+        // 놓은 발에서 시작해 딛고 다시 뗀다.
+        const bool isStill = frame >= 60 && frame < 120;
+        Advance(memory, settings, Vec3d::Zero(), isStill ? Still : Moving, Short, motion);
+        const double speed = (memory.Position().x - last.x) / Short;
+        CHECK(math::Abs(speed - lastSpeed) < 40.0);
+        slowest = math::Min(slowest, speed);
+        if (frame >= 120) {
+            fastest = math::Max(fastest, speed);
+        }
+
+        last = memory.Position();
+        lastSpeed = speed;
+    }
+
+    // 고정한 동안은 땅과 함께 뒤로 가고, 뗀 뒤에는 앞으로 따라잡는다.
+    CHECK(slowest < -0.5 * Speed);
+    CHECK(fastest > 20.0);
+}
+
+// 클립은 서 있는데 캐릭터만 움직이면, 발이 정한 거리에서 풀려 몸을 따라온다.
+TEST(RetargetPlant_LetsGoWhenTheBodyLeaves) {
+    const Transform3d motion(Quatd::Identity(), Vec3d(-5, 0, 0), Vec3d::One());
+    for (const PlantBlendMethod method :
+         {PlantBlendMethod::Spring, PlantBlendMethod::MoveTowards}) {
+        IkScene scene(613);
+        SpeedPlantGoalStepSettings settings(scene.allocator);
+        settings.blendMethod = method;
+        double farthest = 0.0;
+        double nearest = 100.0;
+        PlantedGoal memory;
+        for (uint32 frame = 0; frame < 240; ++frame) {
+            Advance(memory, settings, Vec3d::Zero(), Still, Frame, motion);
+            farthest = math::Max(farthest, memory.Position().Length());
+            if (frame > 60) {
+                nearest = math::Min(nearest, memory.Position().Length());
+            }
+        }
+
+        CHECK(farthest >= 30.0);
+        // 스프링은 놓은 뒤에도 땅의 속도가 남아 조금 더 간다.
+        CHECK(farthest < 45.0);
+        CHECK(nearest < 20.0);
+
+        // 0이면 거리를 보지 않는다.
+        RemoveLimits(settings);
+        PlantedGoal unlimited;
+        for (uint32 frame = 0; frame < 60; ++frame) {
+            Advance(unlimited, settings, Vec3d::Zero(), Still, Frame, motion);
+        }
+
+        CHECK(math::Abs(unlimited.Position().x + 59.0 * 5.0) < 1.0e-9);
+    }
+}
+
+// 제자리에서 돌면 정한 각에서 풀려 두 발이 엇갈리지 않는다.
+TEST(RetargetPlant_LetsGoWhenTheBodyTurns) {
+    constexpr double Turn = -0.05;
+    const Transform3d motion(Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), Turn), Vec3d::Zero(),
+                             Vec3d::One());
+    const Vec3d goal(15, 0, 0);
+    // 45도에 한 프레임을 더 돈 만큼의 거리다.
+    const double limit =
+        2.0 * 15.0 * math::Sin(0.5 * (math::DegreesToRadians(45.0) - Turn)) + 1.0e-9;
+    for (uint32 kind = 0; kind < 3; ++kind) {
+        IkScene scene(614);
+        SpeedPlantGoalStepSettings settings(scene.allocator);
+        settings.blendMethod = PlantBlendMethod::MoveTowards;
+        settings.unplantDistance = kind == 1 ? 0.0f : 35.0f;
+        settings.unplantAngle = kind == 2 ? 0.0f : 45.0f;
+        PlantedGoal memory;
+        double farthest = 0.0;
+        for (uint32 frame = 0; frame < 150; ++frame) {
+            Advance(memory, settings, goal, Still, Frame, motion);
+            farthest = math::Max(farthest, Distance(memory.Position(), goal));
+        }
+
+        CHECK(farthest > 11.0);
+        CHECK((farthest <= limit) == (kind != 2));
+    }
+}
+
+// 클립 안에서 목표가 돌아도 푼다. 뒤꿈치를 드는 것처럼 기우는 것은 보지 않는다.
+TEST(RetargetPlant_SeesOnlyTheYawOfTheGoal) {
+    for (const bool isYaw : {false, true}) {
+        IkScene scene(615);
+        SpeedPlantGoalStepSettings settings(scene.allocator);
+        settings.blendMethod = PlantBlendMethod::MoveTowards;
+        const Quatd start = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 0.7);
+        const Vec3d axis = isYaw ? Vec3d::UnitZ() : Vec3d::UnitY();
+        const Vec3d plant(1, 2, 3);
+        const Vec3d goal(21, 2, 3);
+        const Transform3d stay = Transform3d::Identity();
+        PlantedGoal memory;
+        Advance(memory, settings, plant, Still, Frame, stay, start);
+        // 40도에서는 아직 고정한 채다. 부호가 반대인 같은 회전도 같다.
+        const Quatd below = Quatd::FromUnitAxisAngle(axis, math::DegreesToRadians(40.0)) * start;
+        Advance(memory, settings, goal, Still, Frame, stay, below);
+        Advance(memory, settings, goal, Still, Frame, stay,
+                Quatd(-below.x, -below.y, -below.z, -below.w));
+        CHECK(memory.Position() == plant);
+        const Quatd above = Quatd::FromUnitAxisAngle(axis, math::DegreesToRadians(-50.0)) * start;
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            Advance(memory, settings, goal, Still, Frame, stay, above);
+        }
+
+        CHECK((memory.Position() == plant) == !isYaw);
+    }
+}
+
+// 멀어져서 놓은 발은 거의 따라잡은 뒤에야 다시 고정한다. 발을 뗐다가 디디면 바로 고정한다.
+TEST(RetargetPlant_PlantsAgainAfterCatchingUp) {
+    for (const bool isLifted : {false, true}) {
+        IkScene scene(616);
+        SpeedPlantGoalStepSettings settings(scene.allocator);
+        settings.blendMethod = PlantBlendMethod::MoveTowards;
+        PlantedGoal memory;
+        Advance(memory, settings, Vec3d::Zero(), Still, Frame);
+        Vec3d goal = Vec3d::Zero();
+        Vec3d plant = Vec3d::Zero();
+        uint32 pulledAt = 0;
+        uint32 plantedAt = 0;
+        for (uint32 frame = 1; frame < 100; ++frame) {
+            // 40cm까지 멀어진 뒤에는 옆으로 조금씩만 간다.
+            goal += Vec3d(frame <= 8 ? 5.0 : 0.0, 0.1, 0);
+            const bool isUp = isLifted && pulledAt > 0 && frame == pulledAt + 2;
+            const bool isNear = Distance(memory.Position(), goal) <= 35.0 * 0.35;
+            const bool wasLifted = isLifted && frame > pulledAt + 2;
+            if (pulledAt > 0 && plantedAt == 0 && !isUp && (isNear || wasLifted)) {
+                plantedAt = frame;
+                plant = goal;
+            }
+
+            if (pulledAt == 0 && goal.Length() > 35.0) {
+                pulledAt = frame;
+            }
+
+            Advance(memory, settings, goal, isUp ? Moving : Still, Frame);
+        }
+
+        CHECK(isLifted ? plantedAt == pulledAt + 3 : plantedAt > pulledAt + 3);
+        CHECK(memory.Position() == plant);
     }
 }
 
@@ -362,19 +554,89 @@ TEST(RetargetPlant_ReadsTheFirstCurve) {
     CHECK(!FindRetargetCurve(broken, name).HasValue());
 }
 
+// 찾은 커브가 없으면 결과에 적는다. 지난 시간이 없는 프레임도 같다. 꺼진 목표의 것은 찾지 않는다.
+TEST(RetargetPlant_TellsTheMissingCurve) {
+    PlantScene scene(617);
+    SpeedPlantGoalSettings right;
+    right.chain = scene.Intern("leg_r");
+    right.speedCurve = scene.Intern("speed_r");
+    REQUIRE(scene.settings.chains.TryPushBack(right));
+    REQUIRE(scene.BindPlant());
+    scene.PoseSource();
+    for (const double delta : {Frame, 0.0}) {
+        CHECK(scene.Step(Still, delta).missingCurve == right.speedCurve);
+    }
+
+    scene.curve.name = scene.Intern("other");
+    // 도는 차례에서 앞의 것이다.
+    CHECK(scene.Step(Still).missingCurve == scene.Intern("speed_l"));
+    scene.isIkEnabled = false;
+    CHECK(scene.Step(Still).missingCurve == Name{});
+
+    PlantScene found(617);
+    REQUIRE(found.BindPlant());
+    found.PoseSource();
+    CHECK(found.Step(Still).missingCurve == Name{});
+}
+
+// 쓸 수 없는 시간은 0으로 보고 알린다. 기억이 상하지 않는다.
+TEST(RetargetPlant_KeepsTheMemoryWithAnInvalidTime) {
+    PlantScene scene(618);
+    REQUIRE(scene.BindPlant());
+    scene.PoseSource();
+    CHECK(!scene.Step(Still).hasInvalidTime);
+    CHECK(!scene.Step(Still, 0.0).hasInvalidTime);
+    const Vec3d plant = scene.PlainGoal();
+    scene.PoseSource();
+    for (const double time : {platform::PlatformMath::QuietNaN<double>(),
+                              platform::PlatformMath::Infinity<double>(), -Frame}) {
+        const RetargetResult answer = scene.Step(Moving, time);
+        CHECK(answer.hasInvalidTime);
+        CHECK(answer.rejectedStep == RetargetResult::None);
+        CHECK(ik_test::NearPoint(plant, scene.Foot(), 1.0e-3));
+    }
+
+    CHECK(!scene.Step(Still).hasInvalidTime);
+    CHECK(ik_test::NearPoint(plant, scene.Foot(), 1.0e-3));
+}
+
+// 장면에서 목표의 회전과 메시가 움직인 것이 한도에 닿으면 놓는다.
+TEST(RetargetPlant_LetsGoInTheScene) {
+    for (const bool isTurned : {false, true}) {
+        PlantScene scene(619);
+        scene.settings.unplantDistance = isTurned ? 0.0f : 20.0f;
+        scene.settings.unplantAngle = isTurned ? 30.0f : 0.0f;
+        scene.settings.blendMethod = PlantBlendMethod::MoveTowards;
+        REQUIRE(scene.BindPlant());
+        scene.PoseSource();
+        (void)scene.Step(Still);
+        const Vec3d plant = scene.PlainGoal();
+        const Transform3d motion(Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), isTurned ? 0.3 : 0.0),
+                                 isTurned ? Vec3d::Zero() : Vec3d(-15, 0, 0), Vec3d::One());
+        (void)scene.Step(Still, Frame, motion);
+        const Vec3d held = motion.rotation.RotateVector(plant) + motion.translation;
+        CHECK(ik_test::NearPoint(held, scene.Foot(), 1.0e-3));
+        (void)scene.Step(Still, Frame, motion);
+        const Vec3d dragged = motion.rotation.RotateVector(held) + motion.translation;
+        CHECK(Distance(scene.Foot(), dragged) > 1.0);
+        CHECK(Distance(scene.Foot(), plant) <= Distance(held, plant) + 1.0e-3);
+    }
+}
+
 TEST(RetargetPlant_RestsWithNothingToDo) {
-    for (uint32 kind = 0; kind < 9; ++kind) {
+    for (uint32 kind = 0; kind < 11; ++kind) {
         PlantScene scene(608);
         SpeedPlantGoalStepSettings& settings = scene.settings;
         float* const values[] = {
-            &settings.alpha,         &settings.speedThreshold,   &settings.springStrength,
-            &settings.maxBlendSpeed, &settings.timeToMaxSpeedMs, &settings.arrivalSpeedGain};
-        const bool isReported = kind < 6;
+            &settings.alpha,           &settings.speedThreshold,   &settings.springStrength,
+            &settings.maxBlendSpeed,   &settings.timeToMaxSpeedMs, &settings.arrivalSpeedGain,
+            &settings.unplantDistance, &settings.unplantAngle};
+        const bool isReported = kind < 8;
         if (isReported) {
             *values[kind] = NotANumber;
-        } else if (kind == 6) {
+        } else if (kind == 8) {
             settings.alpha = 0.0f;
-        } else if (kind == 7) {
+        } else if (kind == 9) {
             settings.chains[0].speedCurve = {};
         } else {
             settings.chains[0].alpha = 0.0f;

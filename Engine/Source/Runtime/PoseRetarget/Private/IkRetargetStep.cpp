@@ -262,6 +262,10 @@ bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
         steps_[index].step->Run(goalFrame, *own.stepWorks[index]);
     }
 
+    if (frame.missingCurve == Name{}) {
+        frame.missingCurve = goalFrame.missingCurve;
+    }
+
     for (usize index = 0; index < chains_.Size(); ++index) {
         const RetargetIkChainSettings& settings = chainSettings_[index];
         if (settings.overridesGoalAlpha) {

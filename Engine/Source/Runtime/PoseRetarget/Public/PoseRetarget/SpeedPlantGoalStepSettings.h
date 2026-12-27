@@ -22,6 +22,13 @@ struct SpeedPlantGoalStepSettings {
     // 커브의 속도가 이보다 느리면 고정한다(cm/s).
     ROCKS_PROPERTY(Edit, Category = "Plant", Min = 0, Units = "CentimetersPerSecond")
     float speedThreshold = 15.0f;
+    // 고정한 자리에서 목표가 이보다 멀어지면 푼다(cm). 0이면 거리를 보지 않는다. 클립은 서 있는데
+    // 캐릭터만 움직일 때 발이 몸에서 떨어져 나가지 않게 한다.
+    ROCKS_PROPERTY(Edit, Category = "Plant", Min = 0, Units = "Centimeters")
+    float unplantDistance = 35.0f;
+    // 고정한 뒤로 목표가 위에서 보아 이보다 많이 돌면 푼다(도). 0이면 각을 보지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Plant", Min = 0, Max = 180, Units = "Degrees")
+    float unplantAngle = 45.0f;
 
     ROCKS_PROPERTY(Edit, Category = "Blend")
     PlantBlendMethod blendMethod = PlantBlendMethod::Spring;

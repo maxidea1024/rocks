@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
+#include <Core/Text/Name.h>
 #include <IkRig/IkPose.h>
 #include <PoseRetarget/RetargetCurve.h>
 #include <PoseRetarget/RetargetPelvisMotion.h>
@@ -25,6 +26,8 @@ struct RetargetFrame {
     uint32 lod = 0;
     // 거짓이면 IK를 풀지 않는다(4.1절).
     bool isIkEnabled = true;
+    // step이 찾았으나 curves에 없는 첫 커브다. 결과에 적는다.
+    Name missingCurve = {};
 };
 
 } // namespace rocks

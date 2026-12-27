@@ -12,6 +12,10 @@ namespace rocks {
 
 namespace {
 
+// 끝이 이만큼 아래여도 바닥 위로 본다(cm). 바닥에 꼭 놓인 끝이 반올림으로 조금 내려가면 0에
+// 가까운 답이 음수가 되어, 발가락이 반대쪽 답으로 뒤집힌다.
+constexpr double FloorTolerance = 1.0e-4;
+
 bool PrepareFloorGoal(FloorGoalSettings& settings) noexcept {
     FloorFootSettings& foot = settings.foot;
     return goal_settings::ClampAlphas(
@@ -30,7 +34,7 @@ bool PrepareFloorGoal(FloorGoalSettings& settings) noexcept {
 //   start.z + r.z cosθ + (axis × r).z sinθ + axis.z (axis · r) (1 − cosθ)
 //   = a cosθ + b sinθ + c = |(a, b)| cos(θ − atan2(b, a)) + c
 double ToeLiftAngle(const Vec3d& start, const Vec3d& end, const Vec3d& axis) noexcept {
-    if (end.z >= 0.0) {
+    if (end.z >= -FloorTolerance) {
         return 0.0;
     }
 
@@ -170,7 +174,12 @@ Result<void> FloorGoalStep::BindToes(RetargetGoalBindContext& context) noexcept 
             ++chain;
         }
 
-        // 켜지 않은 사슬의 발가락이다.
+        if (FindChainSettings(settings_.chains, settings.chain) == nullptr) {
+            context.Report(RetargetBindIssue::Kind::ToeWithoutChain, settings.chain);
+            continue;
+        }
+
+        // 꺼 둔 사슬의 발가락이다.
         if (chain == chains_.Size() || chains_[chain].settings.toeAlpha <= 0.0f) {
             continue;
         }
