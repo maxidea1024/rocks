@@ -405,7 +405,7 @@ private:
         }
 
         if (added) {
-            added = RegisterActiveViewport(shell->Extensions(), context.Lease());
+            added = RegisterActiveViewport(shell.Extensions(), context.Lease());
         }
 
         if (!added) {

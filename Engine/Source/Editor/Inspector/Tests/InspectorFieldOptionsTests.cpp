@@ -172,13 +172,14 @@ bool HasOptions(const ui::SearchableComboBox& combo, const StringView (&expected
 }
 
 Result<InspectorValueCell> MakeOwnOptionsCell(const InspectorValueArgs& args) noexcept {
-    return editor::MakeLabeledOptionsCell(
-        args,
-        editor::InspectorOptionLabeler::CreateLambda([](StringView value, String& out) noexcept {
-            auto written = out.TryAssign("Own ");
-            return written ? out.TryAppend(value) : Move(written);
-        }),
-        InspectorEmptyOption::Hidden);
+    return editor::MakeLabeledOptionsCell(args,
+                                          {.item = editor::InspectorOptionLabeler::CreateLambda(
+                                               [](StringView value, String& out) noexcept {
+                                                   auto written = out.TryAssign("Own ");
+                                                   return written ? out.TryAppend(value)
+                                                                  : Move(written);
+                                               })},
+                                          InspectorEmptyOption::Hidden);
 }
 
 } // namespace

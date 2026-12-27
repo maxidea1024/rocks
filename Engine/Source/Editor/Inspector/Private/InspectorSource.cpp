@@ -210,13 +210,14 @@ MakeNodeOptions(const InspectorValueArgs& args,
     }
 
     // label은 배치의 기록과 함께 산다. 없으면 값 그대로다.
-    return MakeLabeledOptionsCell(
-        args,
-        InspectorOptionLabeler::CreateLambda([options](StringView value, String& out) noexcept {
-            return options->label.IsBound() ? options->label.Execute(value, out)
-                                            : out.TryAssign(value);
-        }),
-        options->empty);
+    return MakeLabeledOptionsCell(args,
+                                  {.item = InspectorOptionLabeler::CreateLambda(
+                                       [options](StringView value, String& out) noexcept {
+                                           return options->label.IsBound()
+                                                      ? options->label.Execute(value, out)
+                                                      : out.TryAssign(value);
+                                       })},
+                                  options->empty);
 }
 
 } // namespace
