@@ -11,7 +11,10 @@ namespace rocks::editor::animation_blend_edits_tests {
 
 using namespace animation_blend_edits_test_support;
 
-const Text MoveLabel = Text::FromValue("Move Sample");
+// 파일 범위에 Text를 두면 프로그램이 끝날 때 누수로 보고된다. 쓸 때마다 만든다.
+Text MoveLabel() noexcept {
+    return Text::FromValue("Move Sample");
+}
 
 TEST(EditorAnimation_BlendEditsReadTheAsset) {
     EditsBench bench;
@@ -57,7 +60,7 @@ TEST(EditorAnimation_BlendEditsMoveIsOneUndoStep) {
     REQUIRE(bench.ready);
     AnimationBlendEdits& edits = bench.edits;
     const usize records = bench.History().UndoCount();
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     REQUIRE(bench.Drag(1, 200.0f));
     REQUIRE(bench.Drag(1, 450.0f));
     // 끄는 동안에는 화면만 바뀐다.
@@ -80,7 +83,7 @@ TEST(EditorAnimation_BlendEditsMovesStartFromTheFirstValue) {
     EditsBench bench;
     REQUIRE(bench.ready);
     AnimationBlendEdits& edits = bench.edits;
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     // 범위 밖으로 끌면 축이 넓어지고, 돌아오면 처음 축이다.
     REQUIRE(bench.Drag(1, 750.0f));
     CHECK(edits.Axes()[0].max == 800.0f);
@@ -98,15 +101,15 @@ TEST(EditorAnimation_BlendEditsCancelAndEmptyBundle) {
     REQUIRE(bench.ready);
     AnimationBlendEdits& edits = bench.edits;
     const usize records = bench.History().UndoCount();
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     REQUIRE(bench.Drag(1, 450.0f));
     const uint64 moved = edits.Revision();
     edits.EndEdit(false);
     CHECK(edits.Revision() != moved && edits.Samples()[1].position.x == 300.0f);
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     edits.EndEdit(true);
     // 제자리로 끌어도 기록하지 않는다.
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     REQUIRE(bench.Drag(1, 300.0f));
     edits.EndEdit(true);
     CHECK(bench.Stored(1) == 300.0f && bench.History().UndoCount() == records);
@@ -124,7 +127,7 @@ TEST(EditorAnimation_BlendEditsOutsideChangeDuringADrag) {
                                                 return true;
                                             });
     };
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     REQUIRE(bench.Drag(1, 450.0f));
     REQUIRE(place(100.0f));
     (void)edits.Revision();
@@ -139,7 +142,7 @@ TEST(EditorAnimation_BlendEditsOutsideChangeDuringADrag) {
     CHECK(edits.Samples()[0].position.x == 200.0f);
 
     // 묶음을 열기 전에 바뀐 것은 옮긴 자리를 버리게 하지 않는다.
-    REQUIRE(place(150.0f) && edits.BeginEdit(MoveLabel) && bench.Drag(1, 450.0f));
+    REQUIRE(place(150.0f) && edits.BeginEdit(MoveLabel()) && bench.Drag(1, 450.0f));
     edits.EndEdit(true);
     CHECK(bench.Stored(0) == 150.0f && bench.Stored(1) == 450.0f);
 
@@ -188,7 +191,7 @@ TEST(EditorAnimation_BlendEditsRefusals) {
     EditsBench bench;
     REQUIRE(bench.ready);
     AnimationBlendEdits& edits = bench.edits;
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     CHECK(edits.RemoveSample("Delete Sample", 0).Error() == ErrorCode::Busy);
     CHECK(edits.PasteSample("", {}).Error() == ErrorCode::Busy);
     edits.EndEdit(false);
@@ -198,7 +201,7 @@ TEST(EditorAnimation_BlendEditsRefusals) {
     CHECK(!edits.CanEdit());
     CHECK(edits.RemoveSample("Delete Sample", 0).Error() == ErrorCode::PermissionDenied);
     CHECK(ShowsAs(bench.lastFailure, "The animation blend is read-only."));
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     REQUIRE(bench.Drag(1, 450.0f));
     edits.EndEdit(true);
     CHECK(bench.failures == 4 && bench.Stored(1) == 300.0f);
@@ -206,7 +209,7 @@ TEST(EditorAnimation_BlendEditsRefusals) {
     bench.document->SetReadOnly(false);
 
     // 문서를 놓은 뒤에 화면이 묶음을 닫아도 된다.
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     REQUIRE(bench.Drag(1, 450.0f));
     edits.Release();
     edits.EndEdit(true);
@@ -229,7 +232,7 @@ TEST(EditorAnimation_BlendEditsSeeOtherAssets) {
     CHECK(!edits.HasPlacementIssue() && edits.Issues().Size() == 1);
 
     // 색인이 바뀌면 이름을 다시 읽게 번호만 오른다. 끌던 자리는 남는다.
-    edits.BeginEdit(MoveLabel);
+    edits.BeginEdit(MoveLabel());
     REQUIRE(bench.Drag(1, 450.0f));
     revision = edits.Revision();
     REQUIRE(bench.MakeClip("/Game/Later", ExtraId));
@@ -397,7 +400,7 @@ TEST(EditorAnimation_BlendEditsTryEditChangesNothing) {
     CHECK(edits.TryEdit(move(0.0f)).Error() == ErrorCode::AlreadyExists);
     CHECK(edits.Samples()[1].position.x == 300.0f && bench.Stored(1) == 300.0f);
     CHECK(bench.History().UndoCount() == records);
-    REQUIRE(edits.BeginEdit(MoveLabel));
+    REQUIRE(edits.BeginEdit(MoveLabel()));
     CHECK(edits.TryEdit(move(450.0f)).Error() == ErrorCode::Busy);
     edits.EndEdit(false);
     bench.document->SetReadOnly(true);
