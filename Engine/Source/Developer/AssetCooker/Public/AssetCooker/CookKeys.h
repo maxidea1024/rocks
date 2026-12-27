@@ -23,10 +23,11 @@ namespace rocks {
 
 // cookKey 공통 헤더의 쿠커 정체성이다(쿠커 키 배치·의미가 바뀌면 CookerKeyVersion을 바꾼다).
 inline constexpr Guid CookerProcessorGuid{0x524f434b434f4f4bull, 0x0000000000000001ull};
-inline constexpr Guid CookerKeyVersion{0x524f434b4b455931ull, 0x0000000000000001ull};
+inline constexpr Guid CookerKeyVersion{0x524f434b4b455931ull, 0x0000000000000002ull};
 // 쿠커 버전이다(매니페스트 cookerVersion — 출력 의미가 바뀌면 올린다). 3: 처리기의 의존 판정이
-// 대상을 바꾼다(AssetSystem 10.2절 "IG1c1 개정" — 옛 매니페스트를 부분 쿠킹에 병합하지 않는다).
-inline constexpr uint32 CookerVersion = 3;
+// 대상을 바꾼다(AssetSystem 10.2절 "IG1c1 개정" — 옛 매니페스트를 부분 쿠킹에 병합하지 않는다). 4:
+// 플랫폼별 값을 대상 프로파일의 값으로 쓴다(Docs/Design/VirtualTexture 5.4절).
+inline constexpr uint32 CookerVersion = 4;
 // SCC 외부 튜플의 역할 이름이다.
 inline constexpr StringView CookBuildRole = "Build";
 inline constexpr StringView CookHardRole = "Hard";

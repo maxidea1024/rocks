@@ -1,4 +1,5 @@
 #include <AssetRuntime/DuplicatedTextId.h>
+#include <AssetRuntime/PerPlatformResolver.h>
 #include <Compression/Compression.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -104,7 +105,13 @@ class EncodeHooks final : public FieldCodecHooks {
 public:
     EncodeHooks(Allocator& allocator, WorldBodyRewrite rewrite, FieldCodecHooks* user) noexcept
         : allocator_(allocator), rewrite_(rewrite), user_(user), uses_(allocator),
-          classes_(allocator) {
+          classes_(allocator), platform_(allocator) {
+    }
+
+    // 쿠킹 대상 프로파일이다(WorldBodyEncodeOptions::profileId). 오류는
+    // PerPlatformResolver::Begin과 같다.
+    Result<void> SetProfile(const NamePool* names, StringView profileId) noexcept {
+        return platform_.Begin(names, profileId);
     }
 
     Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
@@ -174,8 +181,17 @@ public:
 
     Result<const void*> SubstituteStruct(const FieldCodecFrame& frame, TypeId type,
                                          const void* nativeKey, const void* in) noexcept override {
-        return user_ != nullptr ? user_->SubstituteStruct(frame, type, nativeKey, in)
-                                : Result<const void*>::Success(in);
+        const void* value = in;
+        if (user_ != nullptr) {
+            auto replaced = user_->SubstituteStruct(frame, type, nativeKey, in);
+            if (!replaced || replaced.Value() == nullptr) {
+                return replaced;
+            }
+
+            value = replaced.Value();
+        }
+
+        return Result<const void*>::Success(platform_.Substitute(type, value));
     }
 
     Result<ExternalAdmission>
@@ -198,6 +214,8 @@ private:
     FieldCodecHooks* user_;
     Array<WorldBodySoftUse> uses_;
     Array<TypeId> classes_;
+    // 플랫폼별 값을 푸는 부품이다.
+    PerPlatformResolver platform_;
 };
 
 bool SoftUseLess(const WorldBodySoftUse& left, const WorldBodySoftUse& right) noexcept {
@@ -226,7 +244,15 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     }
 
     const bool cooked = options.configuration == ClassDefaultsConfiguration::Cooked;
+    if (!cooked && !options.profileId.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     EncodeHooks hooks(allocator, options.rewrite, options.hooks);
+    if (auto named = hooks.SetProfile(objects.Names(), options.profileId); !named) {
+        return named;
+    }
+
     ObjectGraphSaveOptions graph;
     graph.limits = options.limits;
     graph.hooks = &hooks;

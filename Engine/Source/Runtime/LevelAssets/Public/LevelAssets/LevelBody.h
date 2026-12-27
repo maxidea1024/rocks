@@ -89,6 +89,10 @@ struct LevelBodyEncodeResult {
 // Level이고 World::GetLevelTransform이 항등이 아니면 인코딩 동안 Scene Component의 상대 Transform을
 // 레벨 좌표로 바꿔 쓰고 끝나면(실패 포함) 되돌린다(LevelTransformSaveSwap).
 //
+// 플랫폼별 값(Docs/Design/VirtualTexture 5.4절): 쿠킹은 profileId(대상 프로파일 id)를 준다. 그러면
+// PerPlatformFloat 같은 값을 그 프로파일의 값으로 쓴다. 비면(편집 저장·Tryout) 그대로 쓴다. Editor
+// 구성에 주면 InvalidArgument다.
+//
 // 오류: graph 저장의 오류(외부 참조 — 본문 밖 강한 참조 InvalidArgument, 한도 CapacityExceeded,
 // Required InvalidArgument), DescribeLevelBody의 오류, level이 Level이 아님 TypeMismatch, 편입한
 // Level에 spawnedActors가 있는데 references가 null InvalidArgument(계약 위반 — 펼친 노드 weak가 행
@@ -97,7 +101,8 @@ ROCKS_LEVELASSETS_API Result<void>
 EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                 const ObjectAccessContext& access, ObjectHandle level, LevelSaveConfig config,
                 LevelBodyEncodeResult& out, WorldBodyRewrite rewrite = {},
-                Array<LevelExpandedReference>* references = nullptr) noexcept;
+                Array<LevelExpandedReference>* references = nullptr,
+                StringView profileId = {}) noexcept;
 
 // 레벨 한도(MakeLevelGraphLimits)와 로그 이름으로 BeginWorldBody를 부른다(options.limits·label은
 // 덮어쓴다). 오류는 BeginWorldBody와 같다.

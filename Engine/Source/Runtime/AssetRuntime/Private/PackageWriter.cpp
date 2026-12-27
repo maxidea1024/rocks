@@ -5,6 +5,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageWriter.h>
+#include <AssetRuntime/PerPlatformResolver.h>
 #include <Compression/CompressedBlocks.h>
 #include <Compression/Compression.h>
 #include <Core/Algorithms.h>
@@ -63,7 +64,13 @@ public:
     WriterHooks(Allocator& allocator, ObjectRegistry& registry, const ObjectAccessContext& access,
                 ObjectHandle package, AssetId self, AssetId source) noexcept
         : registry_(registry), access_(access), package_(package), self_(self), source_(source),
-          softUses_(allocator), bulk_(allocator), bulkIds_(allocator) {
+          softUses_(allocator), bulk_(allocator), bulkIds_(allocator), platform_(allocator) {
+    }
+
+    // 쿠킹 대상 프로파일이다(플랫폼별 값을 그 값으로 쓴다). 오류는 PerPlatformResolver::Begin과
+    // 같다.
+    Result<void> SetProfile(StringView profileId) noexcept {
+        return platform_.Begin(registry_.Names(), profileId);
     }
 
     Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept override {
@@ -116,7 +123,7 @@ public:
                                          const void* nativeKey, const void* in) noexcept override {
         (void)nativeKey;
         if (!(type == GeneratedType<BulkDataRef>::Id())) {
-            return Result<const void*>::Success(in);
+            return Result<const void*>::Success(platform_.Substitute(type, in));
         }
 
         const BulkDataRef& value = *static_cast<const BulkDataRef*>(in);
@@ -272,6 +279,8 @@ private:
     Array<BulkDraft> bulk_;
     // 옛 bulkId → 새 bulkId다(참조 수에 비례하게 — 같은 옛 id를 찾느라 bulk_를 훑지 않는다).
     HashMap<uint32, uint32> bulkIds_;
+    // 플랫폼별 값을 푸는 부품이다(쿠킹 패키지만).
+    PerPlatformResolver platform_;
     bool reissueAllTextIds_ = false;
     // 제자리 재발급 목록이다(PackageWriteOptions::reissueTextIds — 쓰는 동안 산다).
     Span<const Guid> chosenTextIds_{};
@@ -1633,6 +1642,10 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     hooks.SetBulkReplacement(options.bulkReplacement);
     hooks.SetReferenceRemap(options.referenceRemap);
     hooks.SetReissueTextIds(!options.duplicateId.IsNull(), options.reissueTextIds);
+    // 에디터 패키지는 profileId가 비어 아무것도 바꾸지 않는다.
+    if (auto named = hooks.SetProfile(options.profileId); !named) {
+        return Result<Out>::Failure(named.Error());
+    }
     ObjectGraphSaveOptions save;
     save.unsaveable = UnsaveablePolicy::Exclude;
     save.unsaveableTypeFlags = unsaveableMask;

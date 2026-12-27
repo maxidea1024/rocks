@@ -81,10 +81,11 @@ Actor `VirtualTextureVolume`은 이 component 하나를 갖는다. 레벨 스트
 `PerPlatformBool`, `PerPlatformFloat`, `PerPlatformInt32`는 기본값과 프로필마다의 덮어쓴 값을 갖는다. 게임은 기본값만 읽으므로, 쿠킹이 대상 프로필의 값을 기본값 자리에 써야 한다. 지금은 메시와 텍스처의 쿠킹만 자기 필드에 그렇게 한다. 레벨과 프리팹의 component, 그 밖의 에셋(예: `SkinWeightProfileInfo::defaultProfile`)은 덮어쓴 값을 잃는다. UE는 이 형식의 `Serialize`가 쿠킹할 때 대상 플랫폼의 값을 쓰므로 어디에 있든 풀린다. Rocks도 저장하는 자리 하나에서 푼다.
 
 1. **푸는 곳.** 객체를 저장하는 encode에는 struct 값을 바꿔 쓰는 hook(`FieldCodecHooks::SubstituteStruct`)이 있다. AssetRuntime의 `PerPlatformResolver`가 세 형식을 받으면 `Resolve(프로필)`한 값만 가진 사본을 돌려준다. 프로필이 없으면 아무것도 바꾸지 않는다. 배열, 다른 struct 안, `InstancedStruct` 안의 값도 같은 hook을 지난다. 클래스 기본값과의 비교는 바꾼 뒤의 byte로 하므로, 기본값과 같던 값도 풀린 값이 다르면 남는다.
-2. **쓰는 곳.** `PackageWriter`는 쿠킹 패키지를 쓸 때 `PackageWriteOptions::profileId`로 푼다. 메시처럼 이미 푼 값을 쓰는 쿠킹은 바뀌지 않는다. 레벨과 프리팹의 본문은 패키지 안의 byte 묶음이라 따로 인코딩한다. `WorldBodyEncodeOptions`에 프로필을 더하고, 레벨의 주 본문, 셀 본문, 안에 구운 레벨, 프리팹의 쿠킹 원형이 모두 `CookContext::profile`의 id를 넘긴다. Tryout의 사본은 프로필을 넘기지 않아 에디터처럼 기본값을 쓴다. 프로필 id는 `CookContext::registry`의 이름 풀에서 `Name`으로 바꾼다. 풀에 없는 이름이면 덮어쓴 값도 없는 것이라 기본값이다.
+2. **쓰는 곳.** `PackageWriter`는 쿠킹 패키지를 쓸 때 `PackageWriteOptions::profileId`로 푼다. 풀고 나서 값을 더 고치는 쿠킹(메시의 `minLod`를 쿠킹 LOD 번호로 옮기기)은 쓰는 동안 덮어쓴 값의 표를 비운다. 표가 남으면 옮긴 값이 원래 값으로 돌아간다. 레벨과 프리팹의 본문은 패키지 안의 byte 묶음이라 따로 인코딩한다. `WorldBodyEncodeOptions`에 프로필을 더하고, 레벨의 주 본문, 셀 본문, 안에 구운 레벨, 프리팹의 쿠킹 원형이 모두 `CookContext::profile`의 id를 넘긴다. Tryout의 사본은 프로필을 넘기지 않아 에디터처럼 기본값을 쓴다. 프로필은 문자열 id로 넘기고, 인코더마다 자기가 저장하는 Registry의 이름 풀에서 `Name`으로 바꾼다(프리팹 원형은 자기 임시 Registry에 올려 인코딩하므로 쿠킹 문맥의 풀 하나로는 모자란다). 풀에 없는 이름이면 덮어쓴 값도 없는 것이라 기본값이다.
 3. **프리팹이 물려준 값.** variant와 중첩 배치의 덮어쓰기는 쿠킹 원형을 만들 때 에디터의 값으로 모두 합쳐진 뒤 저장되므로 1번으로 풀린다.
 4. **레벨에 놓은 프리팹의 덮어쓰기.** 배치는 덮어쓴 값만 갖고 게임이 쿠킹 원형에 적용한다. `perPlatform`은 에디터의 필드라 지금은 그 항목을 빼고 끝난다. 배치 쿠커가 다음을 더 한다.
    - 경로가 세 형식의 필드를 지나는 값·key 항목마다, 덮어쓰기를 모두 적용한 에디터 원형(7단계가 이미 만든다)에서 그 필드의 값을 읽는다. 푼 값을 `<그 필드>.defaultValue`의 값 항목 하나로 쓰고 그 필드 아래의 다른 항목은 뺀다. 원형의 값과 같아도 쓴다. 게임이 원형의 푼 값 위에 덮어쓰므로 결과가 같다.
-   - 배열처럼 통째로 적는 값의 payload와 추가 노드의 record 안에 든 세 형식의 Record는 기본값 자리를 제자리에서 고친다. 크기가 바뀌지 않는다. Record의 머리에 struct의 형식 ID가 있어 스키마 없이 찾는다. 남은 `perPlatform` 멤버는 게임이 읽을 때 버린다.
+   - 배열처럼 통째로 적는 값의 payload와 추가 노드의 record 안에 든 세 형식의 Record는 기본값 자리를 제자리에서 고친다. 크기가 바뀌지 않는다. Record의 머리에 struct의 형식 ID가 있어 스키마 없이 찾는다. 남은 `perPlatform` 멤버는 게임이 읽을 때 버린다. key 항목의 값은 단일 값뿐이라 볼 것이 없다.
+   - 배치 쿠커의 부품은 `PrefabPlatformValues`(PrefabEditor)다. 원형의 값은 EditorOnly 검사(`CheckPrefabArchetypeEditorOnly`)가 원형을 올린 김에 같이 읽는다. Record 걷기는 `RewriteWireRecords`(ObjectSerialization)다.
 5. **쿠킹 키.** 키에는 프로필 설정의 해시가 이미 들어 있다. 결과가 달라지므로 레벨, 프리팹 쿠커와 공용 쿠킹의 버전을 올린다.
 6. **실패.** 고칠 Record가 깨졌거나 형식이 맞지 않으면 배치 쿠커가 Error로 실패한다. 조용히 기본값을 쓰지 않는다.

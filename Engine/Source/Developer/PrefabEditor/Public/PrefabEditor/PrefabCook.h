@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetCooker/CookProcessor.h>
+#include <Core/Text/String.h>
 #include <LevelAssetsEditor/LevelPlacementCook.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabRevision.h>
@@ -46,7 +47,7 @@ struct PrefabCookedArchetype;
 // 함께).
 inline constexpr NuggetProcessorId PrefabCookProcessorId{
     Guid{0x524f434b50524643ull, 0x0000000000000001ull},
-    Guid{0x524f434b50524656ull, 0x0000000000000003ull}};
+    Guid{0x524f434b50524656ull, 0x0000000000000004ull}};
 
 // 쿠킹 prefab Hard 닫힘 예산이다(Docs/Design/Prefab 4.3절 — 넘으면 쿠킹 경고, 게시는 막지 않는다).
 inline constexpr usize PrefabCookHardDependencyBudget = 1024;
@@ -156,10 +157,12 @@ private:
     // 같다).
     struct CookSource {
         explicit CookSource(Allocator& allocator) noexcept
-            : softUses(allocator), classAssets(allocator) {
+            : profile(allocator), softUses(allocator), classAssets(allocator) {
         }
 
         AssetId prefab{};
+        // 쿠킹 대상 프로파일 id다(플랫폼별 값을 그 값으로 풀어 두었다).
+        String profile;
         ContentHash editorKey{};
         SharedPtr<const PrefabArchetype> editor;
         ContentHash cookedKey{};

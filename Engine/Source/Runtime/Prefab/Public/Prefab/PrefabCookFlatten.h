@@ -64,11 +64,29 @@ struct PrefabCookedArchetype {
 // EditorOnlyRoot·EditorOnlyAttachment·EditorOnlyStrongReference, detail = 위반 수, 위반마다 Error
 // 로그), Stage·Commit·EncodePrefabNodes·표 판정·FinishPrefabArchetype의 오류,
 // 임시 Registry 닫기 오류, 할당 실패.
+//
+// profileId는 쿠킹 대상 프로파일 id다. 있으면 플랫폼별 값(PerPlatformFloat 등)을 그 프로파일의
+// 값으로 쓴다(Docs/Design/VirtualTexture 5.4절). 비면 덮어쓴 값을 버리고 기본값을 쓴다.
 ROCKS_PREFAB_API Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegistry& types,
                                                   NamePool* names, const PrefabArchetype& editor,
                                                   const ContentHash& cookedRevision,
                                                   PrefabCookedArchetype& out,
-                                                  AssetDiagnostic* failure = nullptr) noexcept;
+                                                  AssetDiagnostic* failure = nullptr,
+                                                  StringView profileId = {}) noexcept;
+
+// CheckPrefabArchetypeEditorOnly가 원형에서 읽는 플랫폼별 값 하나다(레벨 배치 쿠커 — 배치가 그 값의
+// 일부만 덮어썼을 때 다 합친 값이 필요하다, Docs/Design/VirtualTexture 5.4절 4).
+struct PrefabPlatformRead {
+    // 읽을 곳이다: 원형 노드 번호, 그 노드의 플랫폼별 값 필드까지의 필드 ID 사슬(읽는 동안 살아
+    // 있어야 한다), 그 타입(IsPerPlatformType).
+    uint32 node = 0;
+    Span<const Guid> path{};
+    TypeId type{};
+    // 읽은 값이다: 대상 프로파일의 값(덮어쓴 값이 없으면 기본값)의 wire와 그 byte다.
+    uint32 wireType = 0;
+    uint32 byteCount = 0;
+    uint8 bytes[sizeof(uint64)] = {};
+};
 
 // 편집기 구성 원형 archetype의 쿠킹 EditorOnly 검증이다(CookPrefabArchetype의 1–2단계와 같은
 // 코드 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B8). 레벨 배치 쿠커가 배치 집합을 적용한
@@ -80,13 +98,18 @@ ROCKS_PREFAB_API Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegi
 //                                                     &failure);
 //       !checked) { return checked; }
 //
+// reads가 있으면 검증을 지난 뒤 profileId 프로파일의 플랫폼별 값을 읽어 채운다(원형을 한 번만
+// 올리려고 여기서 같이 한다).
+//
 // 오류(failure 진단 — asset = archetype.Asset()): names null·Editor 구성이 아님 InvalidArgument와
-// Error 로그, 검증 위반 InvalidArgument(CookPrefabArchetype과 같은 코드·detail·위반마다 Error
-// 로그), Stage·Commit의 오류, 임시 Registry 닫기 오류, 할당 실패.
+// Error 로그, reads의 노드가 원형 밖이거나 타입이 플랫폼별 값이 아님 InvalidArgument, 값 읽기의
+// 오류(둘 다 Error 로그), 검증 위반 InvalidArgument(CookPrefabArchetype과 같은 코드·detail·위반마다
+// Error 로그), Stage·Commit의 오류, 임시 Registry 닫기 오류, 할당 실패.
 ROCKS_PREFAB_API Result<void>
 CheckPrefabArchetypeEditorOnly(Allocator& allocator, TypeRegistry& types, NamePool* names,
-                               const PrefabArchetype& archetype,
-                               AssetDiagnostic* failure = nullptr) noexcept;
+                               const PrefabArchetype& archetype, AssetDiagnostic* failure = nullptr,
+                               StringView profileId = {},
+                               Span<PrefabPlatformRead> reads = {}) noexcept;
 
 // 쿠킹 패키지 PrefabAsset의 원형 칸이다(16.37.2절 C1·30-Pf8cPartialGraphs 16.38.1절 E6). 쿠커가
 // 에디터 객체의 같은 칸과 맞바꿔 쓰고, body는 패키지 bulk로 쓴다.
