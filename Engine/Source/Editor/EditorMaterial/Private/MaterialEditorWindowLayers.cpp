@@ -160,7 +160,11 @@ bool MaterialEditorWindow::SelfCheckLayers(const PanelSelfCheckContext& context)
     canvas_->ClearSelection();
     const bool isAdded =
         isOpen && expect(AddNodeFromMenu({}, LayerNodeMenuName), "the layer node is added");
-    if (isAdded && expect(draw() && layerCount() == 1, "the new node has a background layer")) {
+    // 새 노드를 고르면 다음 프레임에 Details가 앞에 선다. 먼저 끝낸다.
+    FlushDetails();
+    if (isAdded && expect(docks_->ActivateTab(MaterialEditorLayersTab).IsOk() && draw() &&
+                              IsShowingLayers() && layerCount() == 1,
+                          "the new node has a background layer")) {
         const MaterialCheckLayers& made = functions.Value();
         const auto filled = layers_->Editing()->EditLayers(
             FillLayersTitle, Delegate<Result<bool>(MaterialLayerStackView&)>::CreateLambda(
@@ -179,7 +183,8 @@ bool MaterialEditorWindow::SelfCheckLayers(const PanelSelfCheckContext& context)
             isExpanded = key != 0 && grid->SetExpanded(key, true);
         }
 
-        expect(isExpanded && draw() && context.capture.Execute(LayersCheckCapture),
+        expect(isExpanded && draw() && IsShowingLayers() &&
+                   context.capture.Execute(LayersCheckCapture),
                "the tab shows the parameters of the layers");
         expect(!isFilled || (canvas_->UndoEdit() && draw() && layerCount() == 1),
                "one undo restores the layers");

@@ -242,11 +242,21 @@ void ShellSceneRendering::SendFrame() noexcept {
         reportedConnectionError_ = ErrorCode::None;
     }
 
-    if (!connectionWork && !testFramePending_ && !testRemovePending_) {
+    // 새 셰이더는 프레임이 있어야 채택된다. 그릴 장면이 없어도(평면 미리보기만 보일 때) 하나
+    // 보낸다. 순번을 먼저 읽으므로 그 뒤에 만든 것은 다음 프레임이 맡는다.
+    const uint64 shaderRevision =
+        connection_ != nullptr ? connection_->ShaderLibraryRevision() : sentShaderRevision_;
+    const bool hasNewShaders = shaderRevision != sentShaderRevision_;
+    if (!connectionWork && !testFramePending_ && !testRemovePending_ && !hasNewShaders) {
         return;
     }
 
-    const Result<void> submitted = SubmitPending(connectionWork);
+    const uint64 framesBefore = framesSubmitted_;
+    const Result<void> submitted = SubmitPending(connectionWork, hasNewShaders);
+    if (framesSubmitted_ != framesBefore) {
+        sentShaderRevision_ = shaderRevision;
+    }
+
     testFramePending_ = false;
     testRemovePending_ = false;
     if (submitted) {
@@ -276,6 +286,7 @@ void ShellSceneRendering::AttachConnection(RenderSceneConnection* connection,
     textures_ = all ? textures : nullptr;
     committedWorlds_ = 0;
     shadersWaiting_ = false;
+    sentShaderRevision_ = 0;
     reportedConnectionError_ = ErrorCode::None;
     reportedFrameError_ = ErrorCode::None;
     // 떼면 이번 프레임 목록도 비운다(채운 공급자에 알리지 않는다).
@@ -363,7 +374,7 @@ bool ShellSceneRendering::HasConnectionWork() const noexcept {
            committedWorlds_ != 0 || connection_->HasReadyRefresh();
 }
 
-Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
+Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool hasNewShaders) noexcept {
     auto begun = scenes_.BeginFrame();
     if (!begun) {
         return Result<void>::Failure(begun.Error());
@@ -437,9 +448,10 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
     }
 
     // 실을 것이 없으면(그릴 view도 바뀜도 제거도 없다 — Realtime이 꺼진 viewport만 있는 World)
-    // 보내지 않는다(STD202). 빈 프레임은 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release
-    // 대기가 lane 표지를 받는다(실은 바뀜이 없어 잃는 변경도 없다).
-    if (!CarriesSceneWork(packets, removed)) {
+    // 보내지 않는다(STD202). 새 셰이더가 있으면 채택할 자리로 보낸다(STD391). 빈 프레임은
+    // 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release 대기가 lane 표지를 받는다(실은 바뀜이
+    // 없어 잃는 변경도 없다).
+    if (!hasNewShaders && !CarriesSceneWork(packets, removed)) {
         scenes_.Abandon(Move(frame));
         if (built) {
             connection_->Commit(true);

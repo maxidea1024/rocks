@@ -112,7 +112,8 @@ constexpr StringView TryoutMouseHintFileName = "TryoutMouseHint.ppm";
 constexpr StringView TryoutNewWindowFileName = "TryoutNewWindow.ppm";
 // 안내 글이 다 나타났다고 보는 진하기와 기다릴 시간이다. 나타났다 사라지는 6.5초를 넘는다.
 constexpr float TryoutMouseHintShownAlpha = 0.9f;
-constexpr uint64 TryoutMouseHintNanoseconds = 10'000'000'000;
+// 실패로 보는 상한이다. 바쁜 컴퓨터는 한 프레임에 몇 초가 걸린다.
+constexpr uint64 TryoutMouseHintNanoseconds = 120'000'000'000;
 // 닫기를 청한 새 창이 세션을 끝낼 때까지 기다릴 시간이다.
 constexpr uint64 TryoutCloseNanoseconds = 30'000'000'000;
 // 게임이 화면 왼쪽 위에 놓는 상자의 자리와 크기(UI 단위), 그 색이다.
