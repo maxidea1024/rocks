@@ -23,6 +23,12 @@ struct ProbeVolumeRoot {
 static ProbeVolumeRoot PathTracingRoot;
 // 이 probe는 광선을 직접 채우므로 읽지 않는다.
 ByteAddressBuffer pathTracingVolumes;
+// 격자는 PathTracingVoxelGridProbes.rsf가 본다. 여기의 광선은 격자를 지나지 않는다.
+static uint ProbeNoGrid[2];
+#define PATH_GRID_TOP ProbeNoGrid
+#define PATH_GRID_INDIRECTION ProbeNoGrid
+#define PATH_GRID_DENSEST ProbeNoGrid
+#define PATH_GRID_EXTINCTION ProbeNoGrid
 
 #include "/Engine/Private/PathTracing/PathTracingVolumes.rsh"
 
@@ -82,6 +88,8 @@ PathVolumeRay ProbeRay(float one, float altitude, float3 start, float3 direction
     ray.airRay = MakePathAtmosphereRay(ray.air, start, direction);
     ray.fogSpan = PathFogSpan(ray.fog, start, direction);
     ray.airSpan = PathAtmosphereSpan(ray.air, ray.airRay) * PathKilometer;
+    ray.grid = (PathVoxelGrid)0;
+    ray.gridSpan = float2(0.0, -1.0);
     return ray;
 }
 

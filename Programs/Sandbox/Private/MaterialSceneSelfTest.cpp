@@ -35,6 +35,7 @@
 #include "MaterialScenePathDenoiser.h"
 #include "MaterialScenePathTracing.h"
 #include "MaterialScenePathTranslucency.h"
+#include "MaterialScenePathSmoke.h"
 #include "MaterialScenePathVolume.h"
 #include "MaterialSceneRadiaHitLighting.h"
 #include "MaterialSceneRadiaLeak.h"
@@ -15845,6 +15846,9 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
         lightAdds[light].desc = PathTracingSceneLight(sceneContent, light);
     }
 
+    const render::RenderHeterogeneousVolumeAdd smoke{
+        render::RenderHeterogeneousVolumeId{SlotHandle{0, 1}},
+        PathSmokeVolume(MaterialIdOf(TestMaterial::VolumeConstant))};
     const Span<const PathSceneDecal> decals = PathSceneDecals(sceneContent);
     render::RenderDecalAdd decalAdds[PathSceneMaxDecals];
     for (uint32 index = 0; index < decals.Size(); ++index) {
@@ -15900,6 +15904,9 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
             packet.changes.skyLightChanged = PathTracingSceneHasSky(sceneContent);
             packet.changes.fogChanged = PathSceneHasFog(sceneContent);
             packet.changes.fog = PathSceneFog(sceneContent);
+            packet.changes.heterogeneousVolumeAdds =
+                Span<const render::RenderHeterogeneousVolumeAdd>(
+                    &smoke, PathSceneHasSmoke(sceneContent) ? 1 : 0);
             packet.changes.skyAtmosphereChanged = PathSceneHasAtmosphere(sceneContent);
             packet.changes.skyAtmosphere = PathSceneAtmosphere(sceneContent);
             packet.changes.skyLight = skyLight;
@@ -15976,7 +15983,16 @@ void RunPathTracingScenes(bool layered, graphics::Device& device, Allocator& all
                           Array<render::RenderHandle>& removals) noexcept {
     for (uint32 index = 0; index < static_cast<uint32>(PathTracingSceneContent::Count); ++index) {
         const auto sceneContent = static_cast<PathTracingSceneContent>(index);
-        if (PathTracingSceneIsLayered(sceneContent) == layered) {
+        // 이질 볼륨의 격자를 만드는 셰이더는 이 형식에만 있다.
+        const bool drawn =
+            !PathSceneHasSmoke(sceneContent) || device.Info().backend == graphics::Backend::D3D12;
+        if (!drawn && !layered) {
+            printf("    scene PA, %s: not run (the shader format has no heterogeneous volume "
+                   "material shaders)\n",
+                   PathTracingSceneName(sceneContent));
+        }
+
+        if (drawn && PathTracingSceneIsLayered(sceneContent) == layered) {
             RunPathTracingScene(sceneContent, device, allocator, handles, engineShaders,
                                 projectShaders, slots, content, cube, removals);
         }

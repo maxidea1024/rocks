@@ -3100,7 +3100,7 @@ private:
         const RenderViewResult& view, const MeshPassParameters& sceneParameters,
         const SharedConstantBindings& bindings, GraphBufferView lightData, GraphTexture sceneDepth,
         HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept;
-    // 장면 렌더의 voxel 격자(Renderer::GetHeterogeneousVolumeVoxelGrid)를 GPU에 만든다(47.5f절
+    // voxel 격자 grid(장면 렌더의 그림자 격자나 경로 추적 view의 격자)를 GPU에 만든다(47.5f절
     // HV7b1 — RendererHeterogeneousVolumeVoxelGrid.cpp): 만들기 테이블을 올리고 top·indirection을
     // 빈 값, 할당자를 0으로 지운 뒤 voxel 크기·할당·raster tile·간접 인자 CS와 볼륨마다 머티리얼
     // 래스터 CS 간접 dispatch를 넣고 majorant 격자(47.5f절 HV7b2 — 칸 CS, 켜졌으면 줄이기·복사)를
@@ -3108,12 +3108,14 @@ private:
     // 된다. 빈 격자·엔진 CS 없음(Warning 한 번)·top·indirection·raster tile이
     // 장치 typed buffer 상한을 넘음(Warning — 바뀔 때)이면 자원 없이 성공이다. bottom voxel 수가
     // 상한을 넘으면 줄이고 Warning 한 번이다. 머티리얼에 래스터 CS가 없으면 그 볼륨을 뺀다(머티리얼
-    // 마다 Warning 한 번). 오류: 할당 실패.
+    // 마다 Warning 한 번). jitterFrame은 grid.options.jitter가 참일 때 칸 안에서 재는 자리를 고르는
+    // 번호다. 오류: 할당 실패.
     Result<void> AddHeterogeneousVolumeVoxelGridPasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const RenderViewResult& view, const MeshPassParameters& sceneParameters,
         const SharedConstantBindings& bindings, GraphTexture blueNoise,
+        const HeterogeneousVolumeVoxelGrid& grid, uint32 jitterFrame,
         HeterogeneousVolumeVoxelGridResources& out) noexcept;
     // 격자 광원·카메라 맵 하나의 list를 만든다(47.5f절 HV7b1 — 격자 그림자 CS를 (⌈w/8⌉, ⌈h/8⌉,
     // 면 수)로 dispatch한다, 기록 recordOffset, list 원소 listElements, cameraTraceDistance는
@@ -3577,6 +3579,14 @@ private:
                                 RenderSceneId scene, const RenderViewResult& view,
                                 const RayHitContext& context, PathTracingInputs& inputs,
                                 PathTracingCompositeInputs& composite) noexcept;
+    // 경로가 걸을 이질 볼륨의 격자를 만든다(13.8절). 만들 수 없으면 inputs.volumes.heterogeneous를
+    // 거짓으로 바꾼다.
+    Result<void> AddPathTracingVoxelGrid(const SceneGpuFrame& frame, const RenderViewResult& view,
+                                         const RayHitContext& context,
+                                         PathTracingInputs& inputs) noexcept;
+    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되면 바뀐다.
+    uint64 PathTracingVoxelGridContents(graphics::Device& device,
+                                        const HeterogeneousVolumeVoxelGrid& grid) noexcept;
     // 누적을 이을지 정하는 이번 프레임의 값이다.
     Result<PathTracingFrame> PathTracingFrameOf(const SceneGpuFrame& frame,
                                                 const SceneBuffers& buffers, RenderSceneId scene,

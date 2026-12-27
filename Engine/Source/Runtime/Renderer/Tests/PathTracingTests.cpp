@@ -325,6 +325,7 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.analytic_transmittance", "false"},
                                           {"render.path_tracing.max_volume_steps", "32"},
                                           {"render.path_tracing.fog_density_clamp", "2"},
+                                          {"render.path_tracing.heterogeneous_voxel_size", "8"},
                                           {"render.path_tracing.adaptive_sampling", "true"},
                                           {"render.path_tracing.adaptive_error_threshold", "0.5"},
                                           {"render.path_tracing.denoiser", "0"}};
@@ -353,6 +354,8 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                       {"render.path_tracing.max_volume_steps", "65537"},
                                       {"render.path_tracing.fog_density_clamp", "0.5"},
                                       {"render.path_tracing.fog_density_clamp", "257"},
+                                      {"render.path_tracing.heterogeneous_voxel_size", "0"},
+                                      {"render.path_tracing.heterogeneous_voxel_size", "101"},
                                       {"render.path_tracing.denoiser", "2"}};
     for (const auto& assignment : refused) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
@@ -373,11 +376,12 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(settings.denoiser == 0 && !settings.energyConservation);
     CHECK(settings.referenceAtmosphere == 1 && settings.atmosphereGround);
     CHECK(!settings.analyticTransmittance && settings.maxVolumeSteps == 32);
-    CHECK(settings.fogDensityClamp == 2.0f);
+    CHECK(settings.fogDensityClamp == 2.0f && settings.heterogeneousVoxelSize == 8.0f);
     const render::PathTracingSettings traced =
         render::PathTracingSettingsOf(render::PostSettings{}, settings);
     CHECK(traced.referenceAtmosphere && traced.atmosphereGround && !traced.analyticTransmittance);
     CHECK(traced.maxVolumeSteps == 32 && traced.fogDensityClamp == 2.0f);
+    CHECK(traced.heterogeneousVoxelSize == 8.0f);
 }
 
 // 반투명한 구획이 있는 장면만 지나갈 여유를 더한다(10.13.2절).

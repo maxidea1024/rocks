@@ -64,6 +64,16 @@ struct PathTracingShaders {
     }
 };
 
+// 이질 볼륨을 담은 격자의 버퍼다(R32Uint, 13.8절 — 만드는 쪽은 Renderer 47.5f절).
+struct PathTracingVoxelGrid {
+    GraphBufferView top;
+    GraphBufferView indirection;
+    GraphBufferView densest;
+    GraphBufferView extinction;
+    GraphBufferView scattering;
+    GraphBufferView emission;
+};
+
 // view 하나의 표본 하나다(그래프 자원 — 같은 그래프의 것).
 struct PathTracingInputs {
     // View, SkyLight, CloudShadowSampling을 묶은 것이다.
@@ -79,8 +89,10 @@ struct PathTracingInputs {
     // BuildPathGlassEnergy가 채운 테이블이다. PathTracingNeedsGlassEnergy가 참일 때만 읽는다. 이
     // 호출 동안만 살아 있으면 된다.
     Span<const uint32> glassEnergy;
-    // 경로가 지나는 안개와 대기다(13장).
+    // 경로가 지나는 안개와 대기, 이질 볼륨이다(13장). grid는 volumes.heterogeneous가 참일 때만
+    // 읽는다.
     PathTracingVolumes volumes;
+    PathTracingVoxelGrid grid;
     // 매질에서 산란한 빛에 곱하는 하늘빛의 배율이다(RenderSkyLightDesc의 같은 이름).
     float skyVolumetricScattering = 1.0f;
     // 이번에 구하는 표본의 번호다. 0이 아니면 이력이 있어야 한다.

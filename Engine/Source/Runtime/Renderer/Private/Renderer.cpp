@@ -1898,6 +1898,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             ? MakePathTracingVolumes(scene.Lights(), result.view.cameraLocation,
                                      PathTracingSettingsOf(result.view.post, pathTracing_))
             : PathTracingVolumes{};
+    if (result.view.pathTraced && heterogeneousVolume_.enabled &&
+        result.view.heterogeneousVolumes) {
+        if (auto built = SetupHeterogeneousVolumePathTracingGrid(
+                heterogeneousVolume_, scene.HeterogeneousVolumes(), result.view,
+                pathTracing_.heterogeneousVoxelSize, result.pathTracingGrid);
+            !built) {
+            return built;
+        }
+
+        SetPathTracingVoxelGrid(result.pathTracingGrid, result.view.cameraLocation,
+                                result.pathTracingVolumes);
+    }
+
     const bool fogDrawn = fog.present && result.view.lighting && !result.pathTracingVolumes.fog &&
                           (!skyMeshes || fog.visibleInRealTimeSkyCaptures);
     result.fog = fogDrawn;
@@ -1973,8 +1986,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     // Forward+ view는 그리지 않는다(UE는 Deferred만 — 47.5b절, 조용히 빠지지 않게 한 번 알린다).
+    // 경로 추적 view는 렌더 경로와 상관없이 그린다(RayScene 13.8절).
     if (result.view.renderPath == RenderPath::ForwardPlus && heterogeneousVolume_.enabled &&
-        result.view.heterogeneousVolumes && !reflectionCapture &&
+        result.view.heterogeneousVolumes && !reflectionCapture && !result.view.pathTraced &&
         scene.HeterogeneousVolumes().LiveCount() > 0 && !heterogeneousVolumeForwardReported_) {
         heterogeneousVolumeForwardReported_ = true;
         Log::Warning(LogRenderer, "Renderer heterogeneous volumes are drawn only in Deferred "

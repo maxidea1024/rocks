@@ -3,6 +3,7 @@
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 #include <Renderer/PathTracing.h>
 #include <Renderer/PathTracingVolumes.h>
 #include <Renderer/RenderLightTable.h>
@@ -193,6 +194,30 @@ TEST(PathTracingVolumes_ShowsTheAtmosphereLights) {
     const double solidAngle = 2.0 * math::Pi<double> * 0.2;
     CHECK(Near(rows[1].x, 10.0 / solidAngle, 1.0e-5) && Near(rows[1].z, 6.0 / solidAngle, 1.0e-5));
     CHECK(rows[2].w == 2.0f && rows[3].x == 0.0f);
+}
+
+// 격자의 자리는 카메라에서 잰다. 빈 격자는 없는 것과 같다.
+TEST(PathTracingVolumes_DescribesTheVoxelGrid) {
+    SystemAllocator allocator;
+    render::HeterogeneousVolumeVoxelGrid grid(allocator);
+    PathTracingVolumes volumes;
+    volumes.heterogeneous = true;
+    render::SetPathTracingVoxelGrid(grid, Vec3d::Zero(), volumes);
+    CHECK(!volumes.heterogeneous);
+
+    grid.boundsMin = Vec3d(1.0e7 + 100.0, -50.0, 0.0);
+    grid.boundsMax = Vec3d(1.0e7 + 400.0, 50.0, 60.0);
+    grid.topResolution = IntVec3(6, 2, 3);
+    grid.options.indirection = true;
+    render::SetPathTracingVoxelGrid(grid, Vec3d(1.0e7, 0.0, 10.0), volumes);
+    CHECK(volumes.heterogeneous);
+    const shader::ShaderFloat4* const rows = &volumes.rows[render::PathVolumeGridRow];
+    CHECK(rows[0].x == 100.0f && rows[0].y == -50.0f && rows[0].z == -10.0f && rows[0].w == 1.0f);
+    CHECK(rows[1].x == 300.0f && rows[1].y == 100.0f && rows[1].z == 60.0f);
+    CHECK(rows[2].x == 6.0f && rows[2].y == 2.0f && rows[2].z == 3.0f);
+    grid.options.indirection = false;
+    render::SetPathTracingVoxelGrid(grid, Vec3d::Zero(), volumes);
+    CHECK(volumes.heterogeneous && rows[0].w == 0.0f);
 }
 
 } // namespace path_tracing_volumes_tests_file

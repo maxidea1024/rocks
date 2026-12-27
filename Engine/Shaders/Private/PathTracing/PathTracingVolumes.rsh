@@ -1,4 +1,4 @@
-// 경로가 지나는 안개와 대기를 함께 적분한다(Docs/Design/RayScene 13.2절, UE PathTracingCore.ush의 볼륨 반복).
+// 경로가 지나는 안개, 대기, 이질 볼륨의 격자를 함께 적분한다(Docs/Design/RayScene 13.2절, UE PathTracingCore.ush의 볼륨 반복).
 //
 // 광선을 볼륨들이 겹치는 모양이 바뀌는 자리마다 잘라, 조각마다 소멸 계수의 상한으로 다음 자리를 고른다(delta tracking). 만난
 // 자리들 가운데 하나를 빛을 산란할 만큼에 비례해 고르고, 끝까지 지난 빛과 견주어 산란할지 정한다. 볼륨 자료 pathTracingVolumes와
@@ -17,6 +17,10 @@
 #include "/Engine/Private/PathTracing/PathTracingFog.rsh"
 #include "/Engine/Private/PathTracing/PathTracingMedium.rsh"
 #include "/Engine/Private/PathTracing/PathTracingPhase.rsh"
+#include "/Engine/Private/PathTracing/PathTracingVoxelGrid.rsh"
+
+// 이보다 적게 지난 광선은 다 막힌 것으로 본다.
+static const float PathVolumeFaintest = 1.0e-4;
 
 // 광선 하나와 볼륨들이다. 거리는 모두 cm다.
 struct PathVolumeRay {
@@ -25,14 +29,18 @@ struct PathVolumeRay {
     PathFog fog;
     PathAtmosphere air;
     PathAtmosphereRay airRay;
+    PathVoxelGrid grid;
     // 볼륨마다 들어가고 나오는 거리다. 없는 볼륨은 끝이 시작보다 작다.
     float2 fogSpan;
     float2 airSpan;
+    float2 gridSpan;
 };
 
 // 볼륨을 걸은 결과다. chosen은 고른 자리까지 지난 비율 × 산란 계수 ÷ 그 자리를 고른 확률이다.
 struct PathVolumeWalk {
     float3 passed;
+    // 광선 위의 발광이 시작에 닿는 밝기다. PATH_TRACING_GRID_MEDIUM을 정의한 셰이더에서만 0이 아니다.
+    float3 emitted;
     // 산란 후보들의 무게를 더한 값과, 고른 후보의 무게다.
     float total;
     float share;
@@ -45,6 +53,7 @@ struct PathVolumeWalk {
 struct PathVolumePlace {
     float3 extinction;
     float3 scattering;
+    float3 emission;
     PathPhase phase;
 };
 
@@ -58,6 +67,12 @@ PathVolumeRay MakePathVolumeRay(float3 start, float3 direction) {
     ray.airRay = MakePathAtmosphereRay(ray.air, start, direction);
     ray.fogSpan = float2(0.0, -1.0);
     ray.airSpan = float2(0.0, -1.0);
+    ray.gridSpan = float2(0.0, -1.0);
+    ray.grid = LoadPathVoxelGrid(pathTracingVolumes);
+    if ((flags & PathTracingHeterogeneous) != 0u) {
+        ray.gridSpan = PathVoxelGridSpan(ray.grid, start, direction);
+    }
+
     if ((flags & PathTracingFog) != 0u) {
         ray.fogSpan = PathFogSpan(ray.fog, start, direction);
     }
@@ -75,6 +90,11 @@ float PathVolumeGround(PathVolumeRay ray) {
     return present ? PathGroundDistance(ray.airRay) : PathNoDistance;
 }
 
+// reach까지 가는 광선이 이질 볼륨의 격자를 지나는가다. 그 투과율은 식으로 구할 수 없다.
+bool CrossesPathGrid(PathVolumeRay ray, float reach) {
+    return ray.gridSpan.x < min(ray.gridSpan.y, reach);
+}
+
 bool InsidePathSpan(float2 span, float along) {
     return span.x <= along && along < span.y;
 }
@@ -89,7 +109,7 @@ float NextPathSpanEdge(float2 span, float along, float next) {
     return edge;
 }
 
-// 구간 [from, to]의 소멸 계수의 상한이다. 구간 안에서는 같은 볼륨들만 겹친다.
+// 구간 [from, to]의 안개와 대기의 소멸 계수의 상한이다. 구간 안에서는 같은 볼륨들만 겹친다.
 float3 PathVolumeDensest(PathVolumeRay ray, float from, float to) {
     float3 densest = float3(0.0, 0.0, 0.0);
     if (InsidePathSpan(ray.fogSpan, from)) {
@@ -129,16 +149,24 @@ PathVolumePlace PathVolumePlaceAt(PathVolumeRay ray, float along) {
         mie = ray.air.mieScattering * density.y;
     }
 
-    place.scattering = fog + mie + rayleigh;
+    PathVoxelMedium voxel = (PathVoxelMedium)0;
+    if (InsidePathSpan(ray.gridSpan, along)) {
+        voxel = PathVoxelMediumAt(ray.grid, ray.start + ray.direction * along);
+        place.extinction += voxel.extinction;
+    }
+
+    place.scattering = fog + mie + rayleigh + voxel.scattering;
+    place.emission = voxel.emission;
     place.phase.rayleigh = rayleigh / max(place.scattering, 1.0e-20);
-    // 두 g를 산란하는 빛의 밝기로 섞는다.
+    // g를 산란하는 빛의 밝기로 섞는다. 격자의 g는 0이다.
     const float fogShare = Luminance(fog);
     const float mieShare = Luminance(mie);
-    place.phase.g = (fogShare * ray.fog.phaseG + mieShare * ray.air.mieG) / max(fogShare + mieShare, 1.0e-20);
+    place.phase.g = (fogShare * ray.fog.phaseG + mieShare * ray.air.mieG) /
+                    max(fogShare + mieShare + Luminance(voxel.scattering), 1.0e-20);
     return place;
 }
 
-// reach까지의 광학적 두께다.
+// reach까지의 안개와 대기의 광학적 두께다. 격자의 것은 없다.
 float3 PathVolumeDepth(PathVolumeRay ray, float reach) {
     float3 depth = float3(0.0, 0.0, 0.0);
     const float fogEnd = min(ray.fogSpan.y, reach);
@@ -163,13 +191,31 @@ PathVolumeWalk WalkPathVolumes(PathVolumeRay ray, float reach, float3 weight, bo
     PathMedium densest = (PathMedium)0;
     float along = 0.0;
     float edge = 0.0;
-    const uint mostSteps = PathTracingRoot.pathTracingSky.w;
+    int3 cell = int3(-1, -1, -1);
+    uint mostSteps = PathTracingRoot.pathTracingSky.w;
+    if (CrossesPathGrid(ray, reach)) {
+        mostSteps += uint(ray.grid.cells.x + ray.grid.cells.y + ray.grid.cells.z);
+    }
+
     [loop]
-    for (uint step = 0u; step < mostSteps && along < reach && any(walk.passed > 0.0); ++step) {
+    for (uint step = 0u; step < mostSteps && along < reach && any(walk.passed > PathVolumeFaintest); ++step) {
         if (along >= edge) {
             edge = NextPathSpanEdge(ray.fogSpan, along, reach);
             edge = NextPathSpanEdge(ray.airSpan, along, edge);
-            densest.extinction = PathVolumeDensest(ray, along, edge);
+            edge = NextPathSpanEdge(ray.gridSpan, along, edge);
+            float voxels = 0.0;
+            if (InsidePathSpan(ray.gridSpan, along)) {
+                if (cell.x < 0) {
+                    cell = PathVoxelCellAt(ray.grid, ray.start + ray.direction * along);
+                } else {
+                    cell = AdvancePathVoxelCell(ray.grid, ray.start, ray.direction, cell, along);
+                }
+
+                edge = min(edge, max(NextPathVoxelEdge(ray.grid, ray.start, ray.direction, cell), along));
+                voxels = PathVoxelDensest(ray.grid, cell);
+            }
+
+            densest.extinction = PathVolumeDensest(ray, along, edge) + voxels;
             // 상한 안의 매질은 만날 때마다 산란하거나 그냥 지나가므로 거리를 고르는 식에서는 모두 산란이다.
             densest.scattering = densest.extinction;
         }
@@ -188,6 +234,7 @@ PathVolumeWalk WalkPathVolumes(PathVolumeRay ray, float reach, float3 weight, bo
             const PathVolumePlace place = PathVolumePlaceAt(ray, along);
             const float3 met = walk.passed * through / max(densest.extinction, 1.0e-20);
             const float3 candidate = met * place.scattering;
+            walk.emitted += met * place.emission;
             const float3 carried = weight * candidate;
             const float share = max(carried.x, max(carried.y, carried.z));
             if (collects && share > 0.0) {
@@ -206,15 +253,25 @@ PathVolumeWalk WalkPathVolumes(PathVolumeRay ray, float reach, float3 weight, bo
         }
     }
 
+    if (!any(walk.passed > PathVolumeFaintest)) {
+        walk.passed = float3(0.0, 0.0, 0.0);
+    }
+
     return walk;
 }
 
-// reach까지 지난 비율이다. seed는 식을 끈 view에서만 쓴다.
+// reach까지 지난 비율이다. seed는 식을 끈 view와 격자를 지나는 광선에서만 쓴다.
 float3 PathVolumePassed(PathVolumeRay ray, float reach, uint4 seed) {
     float3 passed;
     [branch]
     if ((PathTracingRoot.pathTracingState.z & PathTracingAnalyticTransmittance) != 0u) {
         passed = exp(-PathVolumeDepth(ray, reach));
+        if (CrossesPathGrid(ray, reach)) {
+            PathVolumeRay voxels = ray;
+            voxels.fogSpan = float2(0.0, -1.0);
+            voxels.airSpan = float2(0.0, -1.0);
+            passed *= WalkPathVolumes(voxels, reach, passed, false, seed).passed;
+        }
     } else {
         passed = WalkPathVolumes(ray, reach, float3(1.0, 1.0, 1.0), false, seed).passed;
     }

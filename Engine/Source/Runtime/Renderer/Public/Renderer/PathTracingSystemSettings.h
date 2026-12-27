@@ -51,9 +51,13 @@ struct PathTracingSystemSettings {
     // 볼륨을 지난 비율을 식으로 구한다. 거짓이면 걸으며 어림한다. 답은 같고 잡음과 비용이 다르다.
     bool analyticTransmittance = true;
     // 광선 하나가 볼륨에서 걷는 걸음의 상한이다(1 이상). 모자라면 뒤쪽의 볼륨이 산란하지 않는다.
+    // 이질 볼륨의 격자를 지나는 광선은 격자의 칸 수만큼 더 걷는다.
     int32 maxVolumeSteps = 768;
     // 안개의 높이 아래에서 밀도가 커지는 배수의 상한이다(1 이상).
     float fogDensityClamp = 8.0f;
+    // 이질 볼륨을 담는 격자의 가장 작은 칸(cm, 0보다 큼)이다(13.8절). 볼륨의 minimumVoxelSize가 더
+    // 크면 그것을 쓴다.
+    float heterogeneousVoxelSize = 4.0f;
     // 이미 충분히 고른 픽셀은 더 쏘지 않는다(11.4절). 톤매핑 뒤의 오차가
     // adaptiveErrorThreshold(0보다 큼)보다 작으면 쉰다.
     bool adaptiveSampling = false;

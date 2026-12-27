@@ -287,6 +287,14 @@ inline constexpr ShaderTypeDesc PathTracingVolumeProbe = [] {
     desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
     return desc;
 }();
+// 경로 추적이 이질 볼륨의 격자를 걷는 계산이다(Docs/Design/RayScene 13.8절).
+inline constexpr ShaderTypeDesc PathTracingVoxelGridProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingVoxelGridProbe", "PathTracingVoxelGridProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingVoxelGridProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
 inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
     "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
     "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");

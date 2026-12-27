@@ -395,7 +395,7 @@ struct TranslucentShadowFrame {
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
-        : localFogVolumes(allocator), heterogeneousVolumes(allocator),
+        : pathTracingGrid(allocator), localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
           visibleRows(allocator), polyte(allocator), polyteLists(allocator), batches(allocator),
           velocityBatches(allocator), materialVelocityBatches(allocator),
@@ -431,9 +431,10 @@ struct RenderViewResult {
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
     ViewConstants constants;
-    // 경로 추적이 경로 안에서 적분하는 안개와 대기다(Docs/Design/RayScene 13장). 든 것은 아래의
-    // 안개와 하늘 값에서 빠진다. 경로 추적하지 않는 view면 비었다.
+    // 경로 추적이 경로 안에서 적분하는 안개, 대기, 이질 볼륨이다(Docs/Design/RayScene 13장). 든
+    // 것은 아래의 안개와 하늘, 이질 볼륨 값에서 빠진다. 경로 추적하지 않는 view면 비었다.
     PathTracingVolumes pathTracingVolumes;
+    HeterogeneousVolumeVoxelGrid pathTracingGrid;
     // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 NoHeightFogConstants)다.
     bool fog = false;
     // 장면 height fog를 그리는가다(fog는 지역 안개 볼륨만 있어도 참 — 44.5f절 VC6b 구름 추적 안

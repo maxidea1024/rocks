@@ -66,6 +66,7 @@ struct PathTracingSettings {
     bool analyticTransmittance = PathTracingSystemSettings{}.analyticTransmittance;
     uint32 maxVolumeSteps = static_cast<uint32>(PathTracingSystemSettings{}.maxVolumeSteps);
     float fogDensityClamp = PathTracingSystemSettings{}.fogDensityClamp;
+    float heterogeneousVoxelSize = PathTracingSystemSettings{}.heterogeneousVoxelSize;
     // 적응 표본의 오차 문턱이다. 0이면 모든 픽셀을 고르게 쏜다(adaptiveSampling이 거짓이다).
     float adaptiveErrorThreshold = 0.0f;
 

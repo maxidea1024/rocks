@@ -145,6 +145,51 @@ Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history,
 
 } // namespace
 
+uint64
+RendererGpu::PathTracingVoxelGridContents(graphics::Device& device,
+                                          const HeterogeneousVolumeVoxelGrid& grid) noexcept {
+    uint64 contents = HeterogeneousVolumeVoxelGridContents(grid);
+    for (const HeterogeneousVolumeViewItem& item : grid.volumes) {
+        const MaterialGpu* const material = PrepareMaterial(device, item.material);
+        const bool ready = material != nullptr && material->hasHeterogeneousVolume &&
+                           material->hasHeterogeneousVolumeGridRasterize;
+        contents = HashCombine(contents, ready ? 1u : 0u);
+    }
+
+    return contents;
+}
+
+Result<void> RendererGpu::AddPathTracingVoxelGrid(const SceneGpuFrame& frame,
+                                                  const RenderViewResult& view,
+                                                  const RayHitContext& context,
+                                                  PathTracingInputs& inputs) noexcept {
+    inputs.volumes.heterogeneous = false;
+    if (view.pathTracingGrid.IsEmpty() || systemTextures_.blueNoise.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto blueNoise = ImportTextureOnce(frame.device, frame.handles, frame.graph,
+                                       context.importedTextures, systemTextures_.blueNoise);
+    if (!blueNoise) {
+        return Result<void>::Failure(blueNoise.Error());
+    }
+
+    // 프레임 번호를 쓰지 않는다. 같은 장면은 같은 그림이다.
+    HeterogeneousVolumeVoxelGridResources grid;
+    if (auto built = AddHeterogeneousVolumeVoxelGridPasses(
+            frame.device, frame.handles, frame.graph, frame.cache, context.importedTextures, view,
+            context.parameters, *inputs.bindings, blueNoise.Value(), view.pathTracingGrid,
+            inputs.sample, grid);
+        !built) {
+        return built;
+    }
+
+    inputs.volumes.heterogeneous = !grid.top.IsNull();
+    inputs.grid = PathTracingVoxelGrid{grid.top,        grid.indirection, grid.majorant,
+                                       grid.extinction, grid.scattering,  grid.emission};
+    return Result<void>::Success();
+}
+
 Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame,
                                                          const SceneBuffers& buffers,
                                                          RenderSceneId scene,
@@ -167,8 +212,9 @@ Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& fr
     state.settings = PathTracingSettingsOf(view.view.post, renderer_->PathTracing());
     state.settings.lens = PathTracingLensOf(view.view);
     const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents());
-    state.contents =
-        HashCombine(HashCombine(rays.contents, surfaceContents), buffers.skyCaptureSerial);
+    const uint64 volumeContents = HashCombine(
+        PathTracingVoxelGridContents(frame.device, view.pathTracingGrid), buffers.skyCaptureSerial);
+    state.contents = HashCombine(HashCombine(rays.contents, surfaceContents), volumeContents);
     state.cut = view.historyReset;
     return Result<PathTracingFrame>::Success(state);
 }
@@ -292,6 +338,10 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
         inputs.historyMedium = image.medium;
         inputs.historySkyTable = image.skyTable;
         inputs.historySkyLevels = image.skyLevels;
+        if (auto grid = AddPathTracingVoxelGrid(frame, view, context, inputs); !grid) {
+            return grid;
+        }
+
         auto traced = AddPathTracingPasses(frame, pathTracing_, inputs);
         if (!traced) {
             return Result<void>::Failure(traced.Error());

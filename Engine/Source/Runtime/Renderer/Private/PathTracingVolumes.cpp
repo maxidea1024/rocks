@@ -4,6 +4,7 @@
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 #include <Renderer/PathTracing.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/SkyAtmosphere.h>
@@ -121,6 +122,20 @@ PathTracingVolumes MakePathTracingVolumes(const RenderLightTable& lights,
     }
 
     return volumes;
+}
+
+void SetPathTracingVoxelGrid(const HeterogeneousVolumeVoxelGrid& grid, const Vec3d& cameraLocation,
+                             PathTracingVolumes& volumes) noexcept {
+    volumes.heterogeneous = !grid.IsEmpty();
+    if (!volumes.heterogeneous) {
+        return;
+    }
+
+    const IntVec3& cells = grid.topResolution;
+    shader::ShaderFloat4* const rows = &volumes.rows[PathVolumeGridRow];
+    rows[0] = RowOf(grid.boundsMin - cameraLocation, grid.options.indirection ? 1.0 : 0.0);
+    rows[1] = RowOf(grid.boundsMax - grid.boundsMin, 0.0);
+    rows[2] = RowOf(cells.x, cells.y, cells.z, 0.0);
 }
 
 } // namespace rocks::render

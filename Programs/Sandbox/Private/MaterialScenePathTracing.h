@@ -16,7 +16,8 @@
 // MaterialScenePathSky.h, 빛의 몫은 MaterialScenePathParts.h, 렌즈는 MaterialScenePathLens.h, 적응
 // 표본은 MaterialScenePathAdaptive.h, 잡음 제거는 MaterialScenePathDenoiser.h, 셰이딩 모델은
 // MaterialScenePathModels.h, 표면 아래의 산란은 MaterialScenePathScatter.h, 거친 면의 에너지는
-// MaterialScenePathEnergy.h, 안개와 대기는 MaterialScenePathVolume.h에 있다. 광선을 추적하고 히트의
+// MaterialScenePathEnergy.h, 안개와 대기는 MaterialScenePathVolume.h, 연기는
+// MaterialScenePathSmoke.h에 있다. 광선을 추적하고 히트의
 // 머티리얼을 평가하는 장치에서만 돈다.
 //
 // 내용마다 첫 표본, 여덟째 표본까지, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫
@@ -82,6 +83,8 @@ enum class PathTracingSceneContent : rocks::uint8 {
     MarchedFog,
     // 대기를 올려다본다. 해 하나는 보이고, 하나는 카메라 뒤에서 판을 비춘다.
     Atmosphere,
+    // 바닥 위에 뜬 연기다. 이질 볼륨의 셰이더가 있는 형식에서만 그린다.
+    Smoke,
     Count
 };
 

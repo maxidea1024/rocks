@@ -46,6 +46,7 @@ PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
     settings.analyticTransmittance = system.analyticTransmittance;
     settings.maxVolumeSteps = static_cast<uint32>(math::Max(system.maxVolumeSteps, 1));
     settings.fogDensityClamp = system.fogDensityClamp;
+    settings.heterogeneousVoxelSize = system.heterogeneousVoxelSize;
     settings.adaptiveErrorThreshold =
         system.adaptiveSampling ? system.adaptiveErrorThreshold : 0.0f;
     return settings;

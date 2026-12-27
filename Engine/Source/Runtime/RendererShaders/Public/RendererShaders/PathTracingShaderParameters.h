@@ -42,8 +42,16 @@ struct alignas(16) PathTracingParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingSkyTable;
     // 거친 유리의 알베도다(PathTracing/PathTracingEnergy.rsh).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingGlassEnergy;
-    // 안개와 대기의 값이다(Renderer/PathTracingVolumes.h, 줄마다 float4).
+    // 안개와 대기, 격자의 값이다(Renderer/PathTracingVolumes.h, 줄마다 float4).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingVolumes;
+    // 이질 볼륨의 격자다(PathTracing/PathTracingVoxelGrid.rsh): 큰 칸, 그 안의 칸, 큰 칸마다의 가장
+    // 큰 소멸, voxel의 소멸, 산란, 발광. 뒤의 둘은 추적하는 CS만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridTop;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridIndirection;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridDensest;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridExtinction;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridScattering;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridEmission;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;

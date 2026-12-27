@@ -14,6 +14,7 @@
 #include "MaterialScenePathParts.h"
 #include "MaterialScenePathScatter.h"
 #include "MaterialScenePathSky.h"
+#include "MaterialScenePathSmoke.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialScenePathTranslucency.h"
 #include "MaterialScenePathVolume.h"
@@ -415,6 +416,8 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "fog around a floor with marched transmittance";
     case PathTracingSceneContent::Atmosphere:
         return "the sky atmosphere with two suns";
+    case PathTracingSceneContent::Smoke:
+        return "smoke above a floor";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -459,6 +462,7 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::Fog:
     case PathTracingSceneContent::MarchedFog:
     case PathTracingSceneContent::Atmosphere:
+    case PathTracingSceneContent::Smoke:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -516,6 +520,7 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::ScatteringFromBehind:
     case PathTracingSceneContent::Fog:
     case PathTracingSceneContent::MarchedFog:
+    case PathTracingSceneContent::Smoke:
         return 1;
     case PathTracingSceneContent::Furnace:
     case PathTracingSceneContent::Layers:
@@ -554,6 +559,10 @@ render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
 
     if (PathSceneHasFog(content) || PathSceneHasAtmosphere(content)) {
         return PathVolumeLight(content, light);
+    }
+
+    if (PathSceneHasSmoke(content)) {
+        return PathSmokeLight();
     }
 
     desc.kind = static_cast<render::RenderLightKind>(math::Min(light, 3u));
@@ -640,6 +649,10 @@ render::RendererSystemSettings PathTracingSceneSettings(PathTracingSceneContent 
     settings.pathTracing.adaptiveSampling = PathSceneIsAdaptive(content);
     settings.pathTracing.adaptiveErrorThreshold = PathAdaptiveThreshold(content);
     SetPathVolumeSettings(content, settings.pathTracing);
+    if (PathSceneHasSmoke(content)) {
+        SetPathSmokeSettings(settings.pathTracing);
+    }
+
     return settings;
 }
 
@@ -707,6 +720,9 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
     case PathTracingSceneContent::MarchedFog:
     case PathTracingSceneContent::Atmosphere:
         CheckPathVolume(content, run, check);
+        break;
+    case PathTracingSceneContent::Smoke:
+        CheckPathSmoke(run, check);
         break;
     case PathTracingSceneContent::AdaptiveStopped:
         break;

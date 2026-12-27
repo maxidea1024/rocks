@@ -125,6 +125,13 @@ constinit CVar<float> FogDensityClampVar =
               "steps through deep valleys (UE r.PathTracing.FogDensityClamp).")
         .Range(1.0f, 256.0f);
 
+constinit CVar<float> HeterogeneousVoxelSizeVar =
+    cvar::Var("render.path_tracing.heterogeneous_voxel_size", Defaults.heterogeneousVoxelSize)
+        .Help("Size in centimeters of the smallest cell of the grid that holds heterogeneous "
+              "volumes. Smaller cells keep more detail and cost more memory and time (UE "
+              "r.HeterogeneousVolumes.OrthoGrid.ShadingRate).")
+        .Range(0.1f, 100.0f);
+
 constinit CVar<bool> AdaptiveSamplingVar =
     cvar::Var("render.path_tracing.adaptive_sampling", Defaults.adaptiveSampling)
         .Help("Stop sampling pixels that are already smooth (UE r.PathTracing.AdaptiveSampling).");
@@ -153,8 +160,8 @@ Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
         cvars::MaxSubsurfaceBouncesVar, cvars::SubsurfaceGuidingRatioVar,
         cvars::EnergyConservationVar, cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar,
         cvars::ReferenceAtmosphereVar, cvars::AtmosphereGroundVar, cvars::AnalyticTransmittanceVar,
-        cvars::MaxVolumeStepsVar, cvars::FogDensityClampVar, cvars::AdaptiveSamplingVar,
-        cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
+        cvars::MaxVolumeStepsVar, cvars::FogDensityClampVar, cvars::HeterogeneousVoxelSizeVar,
+        cvars::AdaptiveSamplingVar, cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
 }
 
 PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
@@ -179,6 +186,7 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.analyticTransmittance = cvars::AnalyticTransmittanceVar.Get();
     settings.maxVolumeSteps = cvars::MaxVolumeStepsVar.Get();
     settings.fogDensityClamp = cvars::FogDensityClampVar.Get();
+    settings.heterogeneousVoxelSize = cvars::HeterogeneousVoxelSizeVar.Get();
     settings.adaptiveSampling = cvars::AdaptiveSamplingVar.Get();
     settings.adaptiveErrorThreshold = cvars::AdaptiveErrorThresholdVar.Get();
     settings.denoiser = cvars::DenoiserVar.Get();

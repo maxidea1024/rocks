@@ -342,4 +342,40 @@ TEST(SkyMesh_TracedVolumesReplaceTheRasterPasses) {
     CHECK(drawn.hasSkyMaterial && !dropsAerial(drawn) && !drawn.pathTracingVolumes.fog);
 }
 
+// 경로 추적 view는 이질 볼륨을 격자에 담고 Raster의 볼륨 목록은 비운다(RayScene 13.8절).
+TEST(SkyMesh_TracedVoxelGridReplacesTheRasterVolumes) {
+    SkyBench bench;
+    REQUIRE(bench.ready);
+    render::RaySceneCaps caps;
+    caps.supported = caps.hitMaterials = caps.pathTracing = true;
+    bench.renderer.SetRaySceneCaps(caps);
+    bench.view.renderMode = render::RenderMode::PathTracing;
+    bench.view.renderPath = render::RenderPath::Deferred;
+    render::RenderHeterogeneousVolumeAdd volume;
+    volume.id = render::RenderHeterogeneousVolumeId{SlotHandle{0, 1}};
+    volume.desc.localToWorld = Mat4d::Translation(Vec3d(400.0, 0.0, 0.0));
+    volume.desc.localBoundsExtent = Vec3(50.0f, 50.0f, 50.0f);
+    volume.desc.material = bench.surfaceId;
+    render::SceneChangeList changes;
+    changes.heterogeneousVolumeAdds = Span<const render::RenderHeterogeneousVolumeAdd>(&volume, 1);
+    REQUIRE(bench.Start(changes, 0, 0));
+    REQUIRE(bench.renderer.Views().Size() == 1);
+    const render::RenderViewResult& traced = bench.renderer.Views()[0];
+    CHECK(traced.view.pathTraced && traced.pathTracingVolumes.heterogeneous);
+    CHECK(!traced.pathTracingGrid.IsEmpty() && traced.pathTracingGrid.volumes.Size() == 1);
+    CHECK(traced.heterogeneousVolumes.volumes.IsEmpty());
+
+    // view가 이질 볼륨을 끄면 격자도 없다.
+    bench.view.heterogeneousVolumes = false;
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    const render::RenderViewResult& hidden = bench.renderer.Views()[0];
+    CHECK(hidden.pathTracingGrid.IsEmpty() && !hidden.pathTracingVolumes.heterogeneous);
+
+    bench.view.heterogeneousVolumes = true;
+    bench.view.renderMode = render::RenderMode::Raster;
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    const render::RenderViewResult& drawn = bench.renderer.Views()[0];
+    CHECK(drawn.pathTracingGrid.IsEmpty() && drawn.heterogeneousVolumes.volumes.Size() == 1);
+}
+
 } // namespace sky_mesh_tests_file

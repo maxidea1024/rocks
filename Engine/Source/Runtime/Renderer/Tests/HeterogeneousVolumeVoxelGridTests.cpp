@@ -6,11 +6,13 @@
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/SceneChangeList.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/HeterogeneousVolumeAvsm.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
 #include <Renderer/HeterogeneousVolumeVoxelGrid.h>
+#include <Renderer/RenderHeterogeneousVolumeTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
@@ -330,6 +332,73 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridSetup) {
     settings.orthoGrid = false;
     CHECK(Setup(grid, settings, view, volumes).IsEmpty());
     CHECK(grid.volumes.IsEmpty() && grid.views.IsEmpty());
+}
+
+// 경로 추적의 격자는 화면 밖의 볼륨과 castShadow를 끈 볼륨도 담고, 숨기거나 머티리얼이 없는 볼륨만
+// 뺀다. 칸의 크기는 거리와 상관없다(Docs/Design/RayScene 13.8절).
+TEST(Renderer_HeterogeneousVolumePathTracingGrid) {
+    SystemAllocator allocator;
+    render::RenderHeterogeneousVolumeTable table(allocator);
+    const render::RenderView view = MakeGridView();
+    HeterogeneousVolumeSettings settings;
+    settings.orthoGrid = false;
+    settings.gridMajorant = false;
+    settings.gridMajorantMax = true;
+    HeterogeneousVolumeVoxelGrid grid(allocator);
+    REQUIRE(render::SetupHeterogeneousVolumePathTracingGrid(settings, table, view, 4.0f, grid));
+    CHECK(grid.IsEmpty() && grid.volumes.IsEmpty() && grid.views.IsEmpty());
+
+    render::RenderHeterogeneousVolumeAdd adds[4];
+    const Vec3d places[] = {Vec3d(50000.0, 0.0, 0.0), Vec3d(-300.0, 0.0, 0.0),
+                            Vec3d(0.0, 9000.0, 0.0), Vec3d(0.0, 0.0, 9000.0)};
+    for (uint32 index = 0; index < 4; ++index) {
+        adds[index].id = render::RenderHeterogeneousVolumeId{SlotHandle{index, 1}};
+        adds[index].desc.localToWorld = Mat4d::Translation(places[index]);
+        adds[index].desc.localBoundsExtent = Vec3(100.0f, 100.0f, 100.0f);
+        adds[index].desc.minimumVoxelSize = 1.0f;
+        adds[index].desc.material = render::RenderMaterialId{SlotHandle{1, 1}};
+    }
+
+    adds[1].desc.castShadow = false;
+    adds[1].desc.minimumVoxelSize = 6.0f;
+    adds[2].desc.visible = false;
+    adds[3].desc.material = render::RenderMaterialId{};
+    render::SceneChangeList changes;
+    changes.heterogeneousVolumeAdds = adds;
+    REQUIRE(table.Reserve(changes));
+    table.Apply(changes);
+    REQUIRE(render::SetupHeterogeneousVolumePathTracingGrid(settings, table, view, 5.0f, grid));
+    REQUIRE(grid.volumes.Size() == 2 && grid.views.Size() == 1 && !grid.IsEmpty());
+    CHECK(GridNear(grid.boundsMin.x, -400.0, 1.0e-6) &&
+          GridNear(grid.boundsMax.x, 50100.0, 1.0e-6));
+    CHECK(grid.minimumVoxelSize == math::Min(5.0f, settings.gridMinVoxelSizeOutsideFrustum));
+    CHECK(grid.options.orthoGrid && grid.options.majorant && !grid.options.majorantMax);
+    CHECK(grid.options.jitter == settings.jitter && grid.views[0].pixelWidth == 0.0);
+    CHECK(grid.origin == view.cameraLocation);
+
+    // 볼륨이 정한 크기는 설정보다 작아지지 않는 바닥이다.
+    REQUIRE(render::SetupHeterogeneousVolumePathTracingGrid(settings, table, view, 0.5f, grid));
+    CHECK(grid.minimumVoxelSize == 1.0f);
+
+    // 같은 격자는 지문이 같고, 칸의 크기나 나누는 설정이 바뀌면 다르다.
+    const uint64 contents = render::HeterogeneousVolumeVoxelGridContents(grid);
+    REQUIRE(render::SetupHeterogeneousVolumePathTracingGrid(settings, table, view, 0.5f, grid));
+    CHECK(render::HeterogeneousVolumeVoxelGridContents(grid) == contents);
+    settings.jitter = !settings.jitter;
+    REQUIRE(render::SetupHeterogeneousVolumePathTracingGrid(settings, table, view, 0.5f, grid));
+    CHECK(render::HeterogeneousVolumeVoxelGridContents(grid) != contents);
+    settings.jitter = !settings.jitter;
+    REQUIRE(render::SetupHeterogeneousVolumePathTracingGrid(settings, table, view, 40.0f, grid));
+    CHECK(render::HeterogeneousVolumeVoxelGridContents(grid) != contents);
+
+    // 볼륨을 모두 빼면 다시 빈 격자다.
+    const render::RenderHeterogeneousVolumeId removes[] = {adds[0].id, adds[1].id};
+    render::SceneChangeList removal;
+    removal.heterogeneousVolumeRemoves = removes;
+    REQUIRE(table.Reserve(removal));
+    table.Apply(removal);
+    REQUIRE(render::SetupHeterogeneousVolumePathTracingGrid(settings, table, view, 4.0f, grid));
+    CHECK(grid.IsEmpty() && grid.volumes.IsEmpty());
 }
 
 // CPU 참조 만들기: 칸 pack·Morton·half, 할당(r_i 정수 나눗셈·clamp 4·indirection 끔), 래스터(상수 →

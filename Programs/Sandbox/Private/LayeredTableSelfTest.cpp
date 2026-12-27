@@ -483,6 +483,15 @@ constexpr TableGroup PathTracingVolumeGroups[] = {
     {"phase sampling matches its density", PathTracingVolumeRecords, 1.0e-3f},
 };
 
+// 경로 추적이 이질 볼륨의 격자를 걷는 계산이다. 셰이더가 잘게 나눈 적분과의 차이다
+// (PathTracingVoxelGridProbes.rsf). 표준오차는 0.0015쯤이다.
+constexpr uint32 PathTracingVoxelGridRecords = 16;
+constexpr float ExpectedPathTracingVoxelGrid[PathTracingVoxelGridRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingVoxelGridGroups[] = {
+    {"walks match the integrals", PathTracingVoxelGridRecords, 7.0e-3f},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -607,6 +616,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          PathTracingWalkRecords, Span<const TableGroup>(PathTracingWalkGroups), OperatorTolerance},
         {"PathTracing.Volumes", &shaders::PathTracingVolumeProbe, ExpectedPathTracingVolume,
          PathTracingVolumeRecords, Span<const TableGroup>(PathTracingVolumeGroups),
+         OperatorTolerance},
+        {"PathTracing.VoxelGrid", &shaders::PathTracingVoxelGridProbe, ExpectedPathTracingVoxelGrid,
+         PathTracingVoxelGridRecords, Span<const TableGroup>(PathTracingVoxelGridGroups),
          OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);

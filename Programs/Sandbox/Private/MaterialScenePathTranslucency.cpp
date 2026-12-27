@@ -8,6 +8,7 @@
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathModels.h"
 #include "MaterialScenePathScatter.h"
+#include "MaterialScenePathSmoke.h"
 #include "MaterialScenePathVolume.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialSceneRadiaCommon.h"
@@ -332,6 +333,8 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = PathEnergyPlates();
     } else if (PathSceneHasFog(content) || PathSceneHasAtmosphere(content)) {
         boxes = PathVolumeBoxes(content);
+    } else if (PathSceneHasSmoke(content)) {
+        boxes = PathSmokeBoxes();
     }
 
     return boxes;

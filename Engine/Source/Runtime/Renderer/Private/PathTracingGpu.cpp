@@ -14,6 +14,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightProfileAtlasGpu.h>
 #include <Renderer/PathTracingGlassEnergy.h>
 #include <Renderer/RadiaHitLightingGpu.h>
@@ -87,6 +88,28 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     return names;
 }
 
+// 추적하는 CS의 이름이다. 이 CS는 광선의 버퍼를 쓰기만 하므로 읽는 자리에 격자를 둔다.
+graphics::PipelineBindingNames PathTracingTraceNames() noexcept {
+    graphics::PipelineBindingNames names = PathTracingNames();
+    names.bufferViews[4] = PathTracingGridTopName;
+    names.bufferViews[5] = PathTracingGridIndirectionName;
+    names.bufferViews[6] = PathTracingGridDensestName;
+    names.bufferViews[8] = PathTracingGridExtinctionName;
+    names.bufferViews[9] = PathTracingGridScatteringName;
+    names.bufferViews[11] = PathTracingGridEmissionName;
+    return names;
+}
+
+// 비추는 CS의 이름이다. 그림자 광선이 격자를 지난다.
+graphics::PipelineBindingNames PathTracingShadeNames() noexcept {
+    graphics::PipelineBindingNames names = PathTracingNames();
+    names.bufferViews[9] = PathTracingGridTopName;
+    names.bufferViews[13] = PathTracingGridIndirectionName;
+    names.bufferViews[14] = PathTracingGridDensestName;
+    names.bufferViews[15] = PathTracingGridExtinctionName;
+    return names;
+}
+
 // 그림만 쓰는 CS 둘(누적, 통계 줄이기)의 이름이다. 광선의 버퍼를 쓰지 않으므로 그 자리에 통계와
 // 안내 그림을 둔다.
 graphics::PipelineBindingNames PathTracingImageNames() noexcept {
@@ -136,6 +159,11 @@ Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 r
     return Result<PathTracingStreams>::Success(streams);
 }
 
+bool HasPathTracingGrid(const PathTracingVoxelGrid& grid) noexcept {
+    return !grid.top.IsNull() && !grid.indirection.IsNull() && !grid.densest.IsNull() &&
+           !grid.extinction.IsNull() && !grid.scattering.IsNull() && !grid.emission.IsNull();
+}
+
 bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
     const bool stats = inputs.settings.adaptiveErrorThreshold > 0.0f;
     const bool history =
@@ -147,6 +175,7 @@ bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
            inputs.lighting->surfaces != nullptr && !inputs.skyCube.IsNull() &&
            (!PathTracingNeedsGlassEnergy(inputs.settings, inputs.scene) ||
             inputs.glassEnergy.Size() == PathGlassEnergyTexels) &&
+           (!inputs.volumes.heterogeneous || HasPathTracingGrid(inputs.grid)) &&
            (inputs.sample == 0 || history);
 }
 
@@ -156,6 +185,29 @@ Result<GraphBufferView> ReadOrZeros(RenderGraph& graph, radia_lighting::GraphVie
     constexpr uint8 Zeros[PathTracingStartMediumBytes] = {};
     return source.IsNull() ? engine_compute::UploadRawBuffer(graph, Zeros, name)
                            : Result<GraphBufferView>::Success(views.Read(source));
+}
+
+// 격자를 묶는다. 격자가 없으면 읽히지 않는 버퍼 하나를 그 자리에 둔다.
+Result<void> FillPathTracingGrid(RenderGraph& graph, const PathTracingInputs& inputs,
+                                 PathTracingParameters& out) noexcept {
+    PathTracingVoxelGrid grid = inputs.grid;
+    if (!inputs.volumes.heterogeneous) {
+        auto none = UploadUintBuffer(graph, Span<const uint32>(), "PathTracingNoGrid");
+        if (!none) {
+            return Result<void>::Failure(none.Error());
+        }
+
+        const GraphBufferView unused = none.Value();
+        grid = PathTracingVoxelGrid{unused, unused, unused, unused, unused, unused};
+    }
+
+    out.pathTracingGridTop.view = grid.top;
+    out.pathTracingGridIndirection.view = grid.indirection;
+    out.pathTracingGridDensest.view = grid.densest;
+    out.pathTracingGridExtinction.view = grid.extinction;
+    out.pathTracingGridScattering.view = grid.scattering;
+    out.pathTracingGridEmission.view = grid.emission;
+    return Result<void>::Success();
 }
 
 // 표면만 빼고 모두 채운 자원이다. CS마다 제가 쓰는 것만 고르므로 읽는 칸과 쓰는 칸이 같은 버퍼여도
@@ -253,6 +305,10 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     parameters->pathTracingVolumes.view = volumes.Value();
     parameters->pathTracingStartMedium.view = medium.Value();
     parameters->pathTracingSkyTable.view = skyTable.Value();
+    if (auto filled = FillPathTracingGrid(graph, inputs, *parameters); !filled) {
+        return Out::Failure(filled.Error());
+    }
+
     auto made = views.Status();
     return made ? Out::Success(parameters) : Out::Failure(made.Error());
 }
@@ -459,6 +515,7 @@ uint32 PathTracingPartsOf(const PathTracingSettings& settings) noexcept {
 uint32 PathTracingVolumeFlagsOf(const PathTracingInputs& inputs) noexcept {
     return (inputs.volumes.fog ? PathTracingFog : 0u) |
            (inputs.volumes.atmosphere ? PathTracingAtmosphere : 0u) |
+           (inputs.volumes.heterogeneous ? PathTracingHeterogeneous : 0u) |
            (inputs.settings.analyticTransmittance ? PathTracingAnalyticTransmittance : 0u) |
            (inputs.settings.atmosphereGround ? PathTracingShowsGround : 0u);
 }
@@ -506,6 +563,8 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
                              settings.subsurfaceGuidingRatio, inputs.skyVolumetricScattering};
 
     const graphics::PipelineBindingNames names = PathTracingNames();
+    const graphics::PipelineBindingNames traceNames = PathTracingTraceNames();
+    const graphics::PipelineBindingNames shadeNames = PathTracingShadeNames();
     const ComputeGroupCount groups = WrapGroupCount(GroupsFor(rays, RayHitGroupSize));
     PathTracingRecorder recorder(frame, &shared, constants, *inputs.bindings);
     recorder.Add(shaders.cameraRays, names, PathTracingCameraRaysPassName, groups);
@@ -513,7 +572,7 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
         constants.pathTracingControl.w = trace;
         constants.pathTracingState.z = PathTracingFlagsOf(inputs, trace, traces);
         recorder.SetParameters(&shared);
-        recorder.Add(shaders.trace, names, PathTracingTracePassName, groups);
+        recorder.Add(shaders.trace, traceNames, PathTracingTracePassName, groups);
         // 카메라 광선에는 걷는 경로가 없다.
         if (walks && trace != 0) {
             recorder.Add(shaders.subsurface, names, PathTracingSubsurfacePassName, groups);
@@ -530,7 +589,7 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
         }
 
         recorder.SetParameters(surfaces.Value());
-        recorder.Add(shaders.shade, names, PathTracingShadePassName, groups);
+        recorder.Add(shaders.shade, shadeNames, PathTracingShadePassName, groups);
     }
 
     recorder.SetParameters(&shared);
