@@ -9,7 +9,8 @@
 namespace rocks::ui {
 
 // 모든 셀을 같은 크기로 배치한다. AddAt의 셀 좌표는 x가 열, y가 행이며 0부터 시작한다. 배치는 위젯
-// 트리의 슬롯에 저장되어 화면을 재구성할 때도 유지된다.
+// 트리의 슬롯에 저장되어 화면을 재구성할 때도 유지된다. 정렬의 기본은 칸 왼쪽 위에 제 크기다(UE
+// UUniformGridSlot).
 ROCKS_CLASS()
 class ROCKS_UIWIDGET_API UniformGridWidgetSlot final : public WidgetSlot {
     ROCKS_GENERATED_BODY()
@@ -36,10 +37,10 @@ private:
     int32 y_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "horizontal", Edit, Category = "Layout",
                    DisplayName = "Horizontal Alignment")
-    WidgetHorizontalAlignment horizontal_ = WidgetHorizontalAlignment::Fill;
+    WidgetHorizontalAlignment horizontal_ = WidgetHorizontalAlignment::Left;
     ROCKS_PROPERTY(ReadOnly, Name = "vertical", Edit, Category = "Layout",
                    DisplayName = "Vertical Alignment")
-    WidgetVerticalAlignment vertical_ = WidgetVerticalAlignment::Fill;
+    WidgetVerticalAlignment vertical_ = WidgetVerticalAlignment::Top;
 };
 
 } // namespace rocks::ui

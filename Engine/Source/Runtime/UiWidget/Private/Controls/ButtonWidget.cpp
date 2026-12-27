@@ -86,28 +86,10 @@ LinearColor ButtonWidget::GetBackgroundColor() const noexcept {
     return backgroundColor_;
 }
 
-Result<void> ButtonWidget::SetPadding(Vec4 padding) noexcept {
-    if (!SlotPlacement{.padding = padding}.IsValid()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    padding_ = padding;
-    if (auto live = CachedElement()) {
-        return StaticElementCast<Button>(*live).SetContentPadding(padding);
-    }
-
-    return Result<void>::Success();
-}
-
-Vec4 ButtonWidget::Padding() const noexcept {
-    return padding_;
-}
-
 void ButtonWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& button = StaticElementCast<Button>(element);
     button.SetColor(backgroundColor_);
     report.Check("style", button.SetStyle(style_));
-    report.Check("padding", button.SetContentPadding(padding_));
     button.SetFocusable(focusable_);
     report.Check("clickMethod",
                  button.SetInputMethods(ToElement(clickMethod_), ToElement(touchMethod_),
