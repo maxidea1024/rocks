@@ -22,6 +22,8 @@ struct AnimationCompositionPlayResume {
     double blendElapsed = 0.0;
     // 재생 중에 바꾼 섹션 연결이다. Play를 부르는 동안만 살아 있으면 된다.
     Span<const AnimationCompositionLink> linkOverrides{};
+    // 재생할 때 덮어쓴 값이다. 없으면 에셋 값이다.
+    Optional<bool> autoBlendOut;
 };
 
 // AnimationCompositionPlayer::Play의 설정이다.
@@ -36,6 +38,9 @@ struct AnimationCompositionPlaySettings {
     bool stopOthersInGroup = true;
     // 없으면 에셋의 블렌드 인이다. resume이 있으면 비워야 한다.
     Optional<AnimationCompositionPlayBlend> blendIn;
+    // 끝에서 스스로 블렌드 아웃할지다. 거짓이면 끝의 자세로 머물며 정지를 기다린다. 없으면 에셋
+    // 값이다. resume이 있으면 비우고 resume의 것을 쓴다.
+    Optional<bool> autoBlendOut;
     Optional<AnimationCompositionPlayResume> resume;
 };
 

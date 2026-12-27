@@ -20,7 +20,6 @@ namespace rocks::material::detail {
 
 namespace {
 
-constexpr StringView CustomOutputCacheType = "Material.MaterialCacheOutput";
 constexpr StringView CustomOutputVirtualTexture = "VirtualTextureOutput";
 constexpr StringView CustomOutputNeuralInput = "NeuralInput";
 // UE ENeuralIndexType::NIT_TextureIndex의 batch 번호(−1)와 BufferIndex(0)다.

@@ -46,15 +46,26 @@ float3 MaterialTestLayeredClosures(MaterialInputs inputs) {
         total.y += float(closure.scatter) + (closure.hasF90 ? 1.0 : 0.0) + (closure.hasHaze ? 2.0 : 0.0) +
                    (closure.simpleClearCoat ? 3.0 : 0.0) + (closure.hasFuzz ? 4.0 : 0.0) +
                    (closure.hasAnisotropy ? 5.0 : 0.0);
+#if MATERIAL_LAYERED_GLINT != 0
+        total.x += closure.glintDensity;
+        total.xy += closure.glintUv + closure.glintUvDx + closure.glintUvDy;
+#endif
+#if MATERIAL_LAYERED_SPECULAR_PROFILE != 0
+        total.x += closure.specularProfile;
+#endif
         placements[leaf] = BeginLayeredPlacement(closure.coverage, closure.roughness);
         leaves[leaf].coverage = closure.coverage;
         leaves[leaf].throughput = closure.diffuseAlbedo;
         leaves[leaf].transmittance = closure.f0;
         leaves[leaf].variance = closure.roughness;
+        leaves[leaf].thickness = closure.thickness;
+        leaves[leaf].topCoverage = closure.coverage;
+        leaves[leaf].topRoughness = closure.roughness;
     }
 
 #if MATERIAL_LAYERED_COMPLEX
-    CombineMaterialLayeredClosures(closures, leaves, placements);
+    const LayeredNode root = CombineMaterialLayeredClosures(closures, leaves, placements);
+    total += root.throughput + root.transmittance + root.coverage + root.variance;
 #endif
     [unroll]
     for (uint placed = 0u; placed < MATERIAL_LAYERED_CLOSURES; ++placed) {
@@ -107,6 +118,9 @@ float4 MaterialTestPixel(float4 position : SV_Position) : SV_Target0 {
     result.z += EvaluateMaterialOpacity(inputs) + EvaluateMaterialOpacityMask(inputs) +
                 EvaluateMaterialPixelDepthOffset(inputs);
     result += EvaluateMaterialPreview(inputs);
+#if defined(MATERIAL_HAS_TRANSMITTANCE)
+    result.xyz += EvaluateMaterialTransmittance(inputs);
+#endif
 #if defined(MATERIAL_LAYERED_CLOSURES)
     result.xyz += MaterialTestLayeredClosures(inputs);
 #endif

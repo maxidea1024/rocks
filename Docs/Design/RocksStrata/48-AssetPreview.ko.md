@@ -81,6 +81,7 @@
    - 재료: `EditorPreviewViewportArgs`(scenes·views·commands·menus)다. `SetScene(scene)`이 view 등록 토큰을 걸고 `SetScene(nullptr)`이 놓는다. 장면은 viewport보다 오래 산다.
    - 처음 방향은 UE 썸네일 궤도 기본값(Pitch −11.25°, Yaw −157.5°)이다. 궤도 yaw는 물체를 돌리는 각이므로 카메라 yaw는 `90 − (−157.5)` = −112.5°다. 편집기는 `EditorPreviewViewportArgs::initialPitch`·`initialYaw`로 자기 값을 준다. 머티리얼 편집기는 −15°·−90°다(UE `SMaterialEditorViewport.cpp`). 에셋마다 저장하는 궤도 값은 ST8b가 더한다.
    - 키: 레벨 viewport와 같은 카메라 조작, F(대상 맞추기).
+   - `SetAlert(EditorPreviewAlert)`: 툴바(와 `SetBanner`의 띠) 아래에 바탕이 있는 경고 띠를 보인다. 아이콘, 글 두 줄, 링크다. 넘치는 글은 줄이고 툴팁이 모두 보인다. 글이 비면 띠가 없다(MaterialEditor 15.5c절).
    - 조명 끌기: K를 누르고 끌면 하늘이, L을 누르고 끌면 빛이 돈다(0.22°/픽셀). 어느 마우스 단추든 된다. K나 L을 떼거나 단추를 떼면 끝난다. 빛을 돌리는 동안 커서 자리에 빛 방향 화살표를 그린다(UE와 같은 크기 규칙, 굵기 2픽셀).
    - 조명 저장: 끌기를 마치면 돌린 각을 고른 프로필에 저장한다. Toggle Floor·Environment도 같다. 그래서 다시 열어도 그대로이고, 열린 다른 미리보기도 따라간다. 돌리지 않았으면 쓰지 않는다. 편집기는 `EditorPreviewViewportArgs::profiles`로 `EditorViewportModuleApi`를 준다. 주지 않았거나 장면이 설정을 따르지 않으면 그 창에만 남는다. 저장하지 못하면 Warning을 남기고 그 창의 조명은 그대로 둔다.
    - 툴바: 메뉴 `AssetEditor.PreviewToolbar`의 묶음 `View`(Camera·View Modes·Show)와 `Settings`(Performance and Scalability·Settings)다. 편집기는 같은 메뉴에 자기 묶음을 더한다. LOD 메뉴는 `View` 뒤에 더해 UE처럼 Show와 Performance 사이에 선다([MeshEditor 13.4절](../MeshEditor/13-MX5SkeletalPreview.ko.md)). 자기 묶음의 글이 바뀌면 `EditorPreviewViewport::RefreshToolBar`를 부른다.

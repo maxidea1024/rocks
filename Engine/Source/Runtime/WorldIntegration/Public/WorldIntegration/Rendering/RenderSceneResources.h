@@ -13,6 +13,7 @@
 namespace rocks {
 
 class AssetLease;
+class AssetManager;
 class TextureRenderCache;
 
 // 놓기를 기다리는 옛 판 수다(종류별 — 먼저 바뀐 것부터 센다).
@@ -48,7 +49,8 @@ struct RenderResourceSwap {
     Array<RuntimeRenderTargetId> renderTargets;
     Array<AssetId> sparseVolumeTextures;
     Array<AssetId> materials;
-    // 텍스처 handle만 바뀐 머티리얼이다(profile·SVT 목록은 그대로다). materials와 겹치지 않는다.
+    // 텍스처 handle이나 저장하지 않은 기본값만 바뀐 머티리얼이다(profile·SVT 목록은 그대로다).
+    // materials와 겹치지 않는다.
     Array<AssetId> refilledMaterials;
     // 이번에 놓기 대기 줄에 들어간 옛 판 수다.
     RenderResourceRetired retired;
@@ -65,6 +67,9 @@ class RenderSceneResources {
 public:
     virtual ~RenderSceneResources() = default;
 
+    // 이 자원이 에셋을 manager에서 읽는가다. 다른 AssetManager의 lease는 복제할 수 없으므로(그
+    // Registry의 객체다), 거짓이면 AcquireMesh에 held를 주지 않는다 — 자기 manager에 id로 요청한다.
+    virtual bool UsesAssetManager(const AssetManager& manager) const noexcept = 0;
     // 메시는 (에셋, LOD, 종류, 판) 키다(Renderer 38.5d절 RS12d2). held는 key.version의 lease다
     // (MeshRenderCache::Acquire).
     virtual Result<void> AcquireMesh(const RenderMeshKey& mesh,
@@ -112,7 +117,7 @@ public:
     // 먼저 바뀐 것부터 count만큼 옛 판을 놓는다. 옛 판을 쓰는 마지막 packet이 렌더 lane에서 끝난
     // 뒤에 부른다.
     virtual void ReleaseRetired(const RenderResourceRetired& count) noexcept = 0;
-    // PublishNext가 옮기거나 물어볼 새 판이 있는가다.
+    // PublishNext가 옮기거나 물어볼 새 판이나 다시 채울 값이 있는가다.
     virtual bool HasReadyNext() const noexcept = 0;
 };
 

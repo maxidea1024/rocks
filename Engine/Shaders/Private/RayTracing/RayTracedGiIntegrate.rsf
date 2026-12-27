@@ -1,0 +1,123 @@
+// 픽셀마다 둘레의 표본으로 확산 간접광과 거친 반사를 구한다(엔진 셰이더 타입 RayTracedGiIntegrateCompute — Docs/Design/RayScene
+// 9.3.4절, UE LumenReSTIRGather.usf UpsampleAndIntegrate). 결과의 배치와 단위는 Radia/RadiaProbeIntegrate.rsf와 같다: 노출을 뺀
+// 조도 ÷ π의 앞면(a는 0이면 읽지 못한 픽셀)과 뒷면, 거친 반사(GBuffer가 있는 view만)다.
+//
+// root 상수: probeScreen.x = 표본을 찾는 반경(texel)이다.
+#include "/Engine/Private/Radia/RadiaReflectionMath.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionSurface.rsh"
+#include "/Engine/Private/Radia/RadiaRoughReflection.rsh"
+#include "/Engine/Private/RayTracing/RayTracedGiCommon.rsh"
+#include "/Engine/Private/Shading/MicrofacetTerms.rsh"
+
+// 평면에서 떨어진 표본의 무게를 줄이는 엄격함이다.
+static const float RayTracedGiPlaneScale = 100000.0;
+// 읽은 픽셀의 a가 가지는 값이다. 0은 읽지 못한 픽셀이다.
+static const float RayTracedGiRead = 0.004;
+static const float RayTracedGiMinWeight = 0.01;
+// RGBA16Float에 담는 밝기의 상한이다.
+static const float RayTracedGiMaxRadiance = 65000.0;
+
+struct RayTracedGiSums {
+    float3 front;
+    float3 back;
+    float3 rough;
+    float weight;
+};
+
+// F0 = 1인 GGX가 모든 방향에서 되돌리는 비율이다(Karis, "Physically Based Shading on Mobile", 2014의 근사에서 F0 = 1이면 시선과
+// 상관없는 식이 된다).
+float RayTracedGiRoughAlbedo(float roughness) {
+    return 1.0 - 0.55 * roughness;
+}
+
+// 표본 하나를 더한다(노출을 곱한 값).
+void AddRayTracedGiSample(inout RayTracedGiSums sums, RadiaProbeSurface surface, float3 roughNormal, float roughness,
+                          GiReservoir reservoir, float weight) {
+    const float3 light = reservoir.radiance * reservoir.weight;
+    const float facing = dot(surface.normal, reservoir.direction);
+    sums.front += light * (weight * InversePi * saturate(facing));
+    if (surface.foliage) {
+        sums.back += light * (weight * InversePi * saturate(-facing));
+    }
+
+    const float roughFacing = dot(roughNormal, reservoir.direction);
+    if (roughness >= 0.0 && roughFacing > 0.0) {
+        const float3 toViewer = RadiaTowardCamera(surface.position);
+        const float alpha = RoughnessToAlpha(roughness);
+        const float3 halfway = normalize(toViewer + reservoir.direction);
+        const float lobe = DistributionGgx(alpha, saturate(dot(roughNormal, halfway))) *
+                           VisibilitySmithJointGgx(alpha, max(dot(roughNormal, toViewer), 1.0e-3), roughFacing) *
+                           roughFacing / RayTracedGiRoughAlbedo(roughness);
+        // 아주 밝은 표본 하나가 평균을 차지하지 않게 눌러서 섞는다.
+        sums.rough += ToRadiaDenoiser(light * lobe) * weight;
+    }
+
+    sums.weight += weight;
+}
+
+GiReservoir ReadRayTracedGiSample(int2 texel) {
+    return DecodeGiReservoir(rayTracedGiSamples.Load(int3(texel, 0)), rayTracedGiRadiance.Load(int3(texel, 0)).rgb);
+}
+
+[numthreads(8, 8, 1)]
+void RayTracedGiIntegrateCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint2 pixel = threadId.xy;
+    const uint2 size = uint2(renderSize);
+    if (all(pixel < size)) {
+        float4 front = float4(0.0, 0.0, 0.0, 0.0);
+        float4 back = float4(0.0, 0.0, 0.0, 0.0);
+        float3 rough = float3(0.0, 0.0, 0.0);
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
+        if (surface.valid) {
+            // 거친 반사를 구하지 않으면 음수다.
+            float roughness = -1.0;
+            float diffuseShare = 1.0;
+            float3 roughNormal = surface.normal;
+            if (RadiaProbeHas(RadiaProbeFlagGBuffer)) {
+                const RadiaReflectionSurface reflector = LoadRadiaReflectionSurface(pixel, surface.normal);
+                diffuseShare = RadiaRoughDiffuseShare(reflector.roughness);
+                roughness = diffuseShare < 1.0 ? max(reflector.roughness, RadiaRoughMinRoughness) : -1.0;
+                roughNormal = reflector.normal;
+            }
+
+            const float2 center = (float2(pixel) + 0.5) / float(RadiaProbeRoot.probeGrid.z);
+            const int2 last = int2(RadiaProbeRoot.probeGrid.xy) - 1;
+            const uint count = max(RadiaProbeRoot.probeGrid.w, 1u);
+            const float turn = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(pixel, 3u)).x * TwoPi;
+            RayTracedGiSums sums = (RayTracedGiSums)0;
+            [loop]
+            for (uint number = 0u; number < count; ++number) {
+                const float2 offset = RayTracedGiSpiral(number, count, turn) * RadiaProbeRoot.probeScreen.x;
+                const int2 texel = clamp(int2(floor(center + offset)), int2(0, 0), last);
+                const RadiaProbeSurface other = LoadRadiaProbeSurface(RayTracedGiPixel(uint2(texel)));
+                if (other.valid) {
+                    const float away = RayTracedGiPlaneDistance(surface, other.position);
+                    const float weight = exp2(-RayTracedGiPlaneScale * away * away);
+                    if (weight > 0.0) {
+                        AddRayTracedGiSample(sums, surface, roughNormal, roughness, ReadRayTracedGiSample(texel),
+                                             weight);
+                    }
+                }
+            }
+
+            const bool found = sums.weight >= RayTracedGiMinWeight;
+            if (!found) {
+                sums = (RayTracedGiSums)0;
+                const int2 nearest = clamp(int2(center), int2(0, 0), last);
+                AddRayTracedGiSample(sums, surface, roughNormal, roughness, ReadRayTracedGiSample(nearest), 1.0);
+            }
+
+            const float scale = oneOverPreExposure / sums.weight;
+            front = float4(min(sums.front * scale, RayTracedGiMaxRadiance), found ? RayTracedGiRead : 0.0);
+            back = float4(min(sums.back * scale, RayTracedGiMaxRadiance), 0.0);
+            const float3 lobes = FromRadiaDenoiser(sums.rough / sums.weight) * oneOverPreExposure;
+            rough = lerp(min(lobes, RayTracedGiMaxRadiance), front.rgb, diffuseShare);
+        }
+
+        radiaGatherTarget[pixel] = front;
+        radiaGatherTarget[pixel + uint2(0u, size.y * RadiaGatherBackRow)] = back;
+        if (RadiaProbeHas(RadiaProbeFlagGBuffer)) {
+            radiaGatherTarget[pixel + uint2(0u, size.y * RadiaGatherRoughRow)] = float4(rough, 0.0);
+        }
+    }
+}

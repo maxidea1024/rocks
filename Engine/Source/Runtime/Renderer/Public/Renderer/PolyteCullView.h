@@ -66,8 +66,7 @@ struct PolyteCullView {
 };
 
 // 장면 view의 상수가 정한 카메라로 view를 만든다. forward는 보는 방향(단위 길이), size는 그리는
-// 대상의 크기다. HZB는 없고 가림을 보지 않는다. 그리기 거리는 원근 투영이면 이 카메라에서 재고,
-// 직교 투영이면 재지 않는다.
+// 대상의 크기다. HZB는 없고 가림을 보지 않는다. 그리기 거리는 이 카메라에서 잰다.
 //
 // 사용 예: views.TryPushBack(MakePolyteCullView(constants, forward, renderSize));
 ROCKS_RENDERER_API PolyteCullView MakePolyteCullView(const ViewConstants& constants,

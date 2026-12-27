@@ -1,10 +1,10 @@
 // 머티리얼 pass의 하늘·주 방향 광원 공급 함수다(Docs/Design/Renderer 53.6절 FU6). 공급 기능 SKY의 함수형 문맥 값
-// 10개와 LIGHT의 주 방향 광원 값 둘(MaterialPass<이름> — 생성 표 MaterialContext.rsh)을 정의한다. MeshPassCommon.rsh가
+// 10개와 LIGHT의 주 방향 광원 값 둘, specular profile 색(MaterialPass<이름> — 생성 표 MaterialContext.rsh)을 정의한다. MeshPassCommon.rsh가
 // MaterialPassSupply.rsh 뒤에 include한다.
 //
 // 광원의 방향과 조도는 Scene 상수라 모든 메시 pass와 단계에서 같은 값이다(정점 변위에 써도 depth와 base pass의
 // 위치가 같다). LUT와 cubemap에서 읽는 값은 pass 원문이 MESH_PASS_SKY_VALUES를 1로 정의했을 때만이다(색을 내는 base
-// pass와 반투명·물). 그 밖의 pass는 0이고 공중 원근은 (0, 0, 0, 1)이다. 값은 노출 전이다.
+// pass와 반투명·물). 그 밖의 pass는 0이고 공중 원근은 (0, 0, 0, 1), specular profile은 흰색이다. 값은 노출 전이다.
 #pragma once
 
 #include "/Engine/Generated/RendererShaders/SceneConstants.rsh"
@@ -32,6 +32,8 @@ float3 MaterialPassAtmosphereLightGroundOf(uint lightIndex) {
 
 #include "/Engine/Private/Common/AlphaHoldout.rsh"
 #include "/Engine/Private/Lighting/SkyLightingCube.rsh"
+#define SPECULAR_PROFILE_ATLAS forwardLight_specularProfileAtlas
+#include "/Engine/Private/Shading/SpecularProfile.rsh"
 #include "/Engine/Private/Sky/SkyAtmosphereLookup.rsh"
 
 // 노드의 위치 입력(translated world 또는 머티리얼 Double world)을 translated world로 맞춘다.
@@ -116,6 +118,12 @@ float3 MaterialPassSkyLightSample(float3 direction, float roughness) {
     return radiance;
 }
 
+// closure를 내지 않는 표면이 F0와 F90에 굽는 specular profile 색이다(LayeredSurface 12.3절): 보는 각도만 남기고
+// 나머지 각도는 정면으로 본다.
+float3 MaterialPassSpecularProfileOf(float profile, float NoV) {
+    return SpecularProfileLight(profile, saturate(NoV), 1.0, 1.0, 1.0);
+}
+
 #define MaterialPassSkyAtmosphereLightIlluminance(c, a0, a1)                                                           \
     MaterialPassSkyLightIlluminanceAt(MaterialPassSkyTranslated((a0)), (a1))
 #define MaterialPassSkyAtmosphereLightDiskLuminance(c, a0, a1) MaterialPassSkyLightDiskOf((c), (a0), (a1))
@@ -124,6 +132,7 @@ float3 MaterialPassSkyLightSample(float3 direction, float roughness) {
     MaterialPassSkyAerialPerspectiveAt((c), MaterialPassSkyTranslated((a0)))
 #define MaterialPassSkyAtmosphereDistantLightScatteredLuminance(c) MaterialPassSkyDistantLight()
 #define MaterialPassSkyLightEnvironmentSample(c, a0, a1) MaterialPassSkyLightSample((a0), (a1))
+#define MaterialPassSpecularProfileReflectance(c, a0, a1) MaterialPassSpecularProfileOf((a0), (a1))
 
 #else
 
@@ -133,5 +142,6 @@ float3 MaterialPassSkyLightSample(float3 direction, float roughness) {
 #define MaterialPassSkyAtmosphereAerialPerspective(c, a0) float4(0.0, 0.0, 0.0, 1.0)
 #define MaterialPassSkyAtmosphereDistantLightScatteredLuminance(c) float3(0.0, 0.0, 0.0)
 #define MaterialPassSkyLightEnvironmentSample(c, a0, a1) float3(0.0, 0.0, 0.0)
+#define MaterialPassSpecularProfileReflectance(c, a0, a1) float3(1.0, 1.0, 1.0)
 
 #endif

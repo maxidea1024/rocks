@@ -63,6 +63,28 @@ TextLabel* FindToolBarLabel(Element& element) noexcept {
     return nullptr;
 }
 
+// frame이 보이는 아이콘이다(아이콘 바탕이 아니면 빈 키).
+VectorImageKey ShownToolBarIcon(const Frame& frame) noexcept {
+    const Optional<StyleBrush>& brush = frame.GetStyleBrush();
+    return brush ? brush->vectorImage : VectorImageKey{};
+}
+
+// element 아래 첫 아이콘 칸이다(없으면 null).
+const Frame* FindToolBarIcon(Element& element) noexcept {
+    const Frame* frame = ElementCast<Frame>(&element);
+    if (frame != nullptr && !(ShownToolBarIcon(*frame) == VectorImageKey{})) {
+        return frame;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (const Frame* found = FindToolBarIcon(*element.ChildAt(i))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
 // element 아래(자신 포함)에서 글이 text인 TextLabel을 센다.
 void CountToolBarLabels(Element& element, StringView text, usize& count) noexcept {
     const TextLabel* label = ElementCast<TextLabel>(&element);
@@ -278,6 +300,47 @@ TEST(ToolElements_ToolBarToolTipFollowsDescribe) {
     CHECK(tip.View() == "Search");
 }
 
+// 아이콘이 상태에 따라 바뀌는 명령(icon)은 단추 아이콘이 따라온다. 빈 키면 항목이 정한 아이콘이다.
+TEST(ToolElements_ToolBarIconFollowsState) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    VectorImageKey shown = icons::Stop;
+    REQUIRE(fixture.commands->Unmap(SaveId));
+    REQUIRE(fixture.commands->Map(
+        SaveId,
+        {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+         .icon = Delegate<VectorImageKey()>::CreateLambda([&shown]() noexcept { return shown; })}));
+    CHECK(fixture.commands->HasLiveIcon(SaveId) && !fixture.commands->HasLiveIcon(UndoId));
+    CHECK(fixture.commands->IconOf(SaveId) == icons::Stop &&
+          fixture.commands->IconOf(UndoId) == VectorImageKey{});
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Plus);
+    // 아이콘 칸이 없는 단추에는 아이콘이 생기지 않는다.
+    builder.AddCommand(SaveId, MenuCheckKind::None);
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* live = fixture.Button(0);
+    ToolBarButton* fixed = fixture.Button(1);
+    ToolBarButton* plain = fixture.Button(2);
+    REQUIRE(live && fixed && plain);
+    const Frame* icon = FindToolBarIcon(*live);
+    REQUIRE(icon != nullptr);
+    const auto wideFrame = [&fixture]() noexcept {
+        fixture.bench.app.BeginFrame();
+        return fixture.bench.app.PrepareLayout(Geometry::Root({800, 100}, {}), 1).IsOk();
+    };
+    REQUIRE(wideFrame() && wideFrame());
+    CHECK(live->Block()->ShownIcon() == icons::Stop && ShownToolBarIcon(*icon) == icons::Stop);
+    shown = VectorImageKey{};
+    REQUIRE(wideFrame());
+    CHECK(live->Block()->ShownIcon() == icons::Plus && ShownToolBarIcon(*icon) == icons::Plus);
+    CHECK(!fixed->Block()->liveIcon.IsBound() && !plain->Block()->liveIcon.IsBound());
+}
+
 // 글이 상태에 따라 바뀌는 명령(label)은 단추 글과 접근 이름이 따라온다. 항목이 글을 정했으면 그
 // 글이 남고, 빈 글이면 명령 이름이다.
 TEST(ToolElements_ToolBarLabelFollowsState) {
@@ -366,6 +429,7 @@ TEST(ToolElements_MenuToolTipFollowsDescribe) {
 // 키가 아닌 조작의 글은 단축키 칸에 보이고, 단축키보다 앞선다.
 TEST(ToolElements_MenuEntryShowsKeybindingText) {
     ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
     Allocator* labels = &fixture.bench.allocator;
     SharedPtr<TextShaper> shaper = fixture.bench.shaper;
     auto context = SharedPtr<MenuContext>::TryMake(
@@ -1364,9 +1428,12 @@ TEST(ToolElements_ToolBarNextBlockLabelVisibility) {
     CHECK(toolbar.BlockAt(2)->labelVisibility.Value());
     CHECK(!toolbar.BlockAt(3)->labelVisibility);
     CHECK(!toolbar.BlockAt(4)->labelVisibility);
-    const auto label = [&toolbar](usize index) noexcept {
+    // 보이지 않는 글자도 레이블은 만들고 접어 둔다.
+    const auto label = [&toolbar](usize index) noexcept -> TextLabel* {
         Element* element = toolbar.BlockElement(index);
-        return element != nullptr ? FindToolBarLabel(*element) : nullptr;
+        TextLabel* found = element != nullptr ? FindToolBarLabel(*element) : nullptr;
+        return found != nullptr && found->GetVisibility() != Visibility::Collapsed ? found
+                                                                                   : nullptr;
     };
     CHECK(label(0) == nullptr);
     REQUIRE(label(2) != nullptr);

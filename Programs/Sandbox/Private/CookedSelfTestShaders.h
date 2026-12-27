@@ -38,6 +38,10 @@ bool FindClearCoatNormalCook(rocks::String& root) noexcept;
 // 없으면 false다.
 bool FindForwardSsrCook(rocks::String& root) noexcept;
 
+// 공중 항모 데모 쿠킹 루트(<엔진>/../Programs/Sandbox/SkyCarrierContent/Saved/Cooked/<실행
+// 프로파일> — Docs/Design/SkyCarrierDemo.ko.md)를 root에 둔다. 매니페스트가 없으면 false다.
+bool FindSkyCarrierCook(rocks::String& root) noexcept;
+
 // 다층 표면 시험 콘텐츠 쿠킹 루트(<엔진>/../Programs/Sandbox/TestContentLayered/Saved/Cooked/<실행
 // 프로파일> — 렌더 경로 ForwardPlus·Deferred·DeferredLayered, LayeredSurface 8.1절 LS2g4)를 root에
 // 둔다. 매니페스트가 없으면 false다.

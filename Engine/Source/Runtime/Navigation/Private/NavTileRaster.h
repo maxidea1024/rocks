@@ -1,6 +1,6 @@
 #pragma once
 
-// tile 입력을 Recast heightfield에 넣는다(Docs/Design/Navigation 2.3절 1, 10장): 삼각형,
+// tile 입력을 Recast heightfield에 넣는다(Docs/Design/Navigation 2.3절 1, 11장): 삼각형,
 // heightfield의 tile 안 조각, 표면 아래 채우기.
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -43,7 +43,7 @@ struct NavTileRasterBuffers {
 };
 
 // 입력을 solid(빈 heightfield — config의 크기·범위)에 넣는다. 차례는 채우지 않는 삼각형, 채우지
-// 않는 heightfield(번호 차례), 채우는 것이다(10.2절). 오류: OutOfMemory(할당 실패 — Recast 안의
+// 않는 heightfield(번호 차례), 채우는 것이다(11.2절). 오류: OutOfMemory(할당 실패 — Recast 안의
 // 실패는 Recast 로그에도 남는다).
 ErrorCode RasterizeTileInput(rcContext& context, const rcConfig& config,
                              const NavTileRasterInput& input, NavTileRasterBuffers& buffers,

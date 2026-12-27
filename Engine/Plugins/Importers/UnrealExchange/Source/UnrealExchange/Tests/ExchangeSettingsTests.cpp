@@ -178,7 +178,7 @@ TEST(UnrealExchange_SettingsTranslateKinds) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 품질 수준별 값과 자리를 지키는 참조 배열(23.2절 3번): 수준은 key 순으로 옮기고 0–4 밖의 key와
+// 품질 수준별 값과 자리를 지키는 참조 배열(24.2절 3번): 수준은 key 순으로 옮기고 0–4 밖의 key와
 // 모르는 멤버는 경고 뒤 버린다, 없는 대상과 null은 그 자리에 null이다, 항목의 모양 위반은 거부다.
 TEST(UnrealExchange_SettingsQualityAndSlots) {
     SystemAllocator allocator;

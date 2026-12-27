@@ -5,6 +5,8 @@
 #include "MaterialNodeViewing.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionOutputs.h"
+#include "../NodeTitles/MaterialAssetTitles.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -46,7 +48,9 @@ MaterialNodeViewing::MaterialNodeViewing(Allocator& allocator, Args&& args) noex
 
 bool MaterialNodeViewing::IsViewable(const NamePool& names,
                                      const nodegraph::GraphNode& node) const noexcept {
-    if (IsNodeType(names, node.type, nodegraph::RerouteNodeTypeName)) {
+    // 함수의 출력 노드에는 출력 핀이 없지만, 보이면 그 입력에 이은 값이다.
+    if (IsNodeType(names, node.type, nodegraph::RerouteNodeTypeName) ||
+        IsMaterialFunctionOutput(names, node.type)) {
         return true;
     }
 
@@ -95,8 +99,7 @@ Result<Optional<Guid>> MaterialNodeViewing::Find(Guid node, bool followsBreak,
     const nodegraph::GraphReadView view = read.Value().View();
     const nodegraph::Graph* graph = GraphOf(view, node);
     const nodegraph::GraphNode* found = graph != nullptr ? view.FindNode(*graph, node) : nullptr;
-    const nodegraph::NodeTypeRegistry& registry = read.Value().Registry();
-    const NamePool& names = registry.Names();
+    const NamePool& names = read.Value().Registry().Names();
     if (found == nullptr || !IsViewable(names, *found)) {
         return FindResult::Success({});
     }
@@ -117,11 +120,14 @@ Result<Optional<Guid>> MaterialNodeViewing::Find(Guid node, bool followsBreak,
         }
     }
 
-    if (auto named = nodegraph::ReadGraphNodeTitle(registry, read.Value().Document().domain, *found,
-                                                   allocator_, title);
+    nodegraph::GraphNodeTitle shown(allocator_);
+    if (auto named = args_.titles ? args_.titles->Read(view, *found, shown)
+                                  : nodegraph::ReadGraphNodeTitle(view, *found, allocator_, shown);
         !named) {
         return FindResult::Failure(named.Error());
     }
+
+    title = Move(shown.name);
 
     return FindResult::Success(found->id);
 }
@@ -170,12 +176,36 @@ void MaterialNodeViewing::Toggle(Guid node) noexcept {
 
     const Guid target = found.Value().HasValue() ? *found.Value() : Guid{};
     seenRevision_ = args_.readRevision.Execute();
-    if (target == viewed_) {
-        Show({}, String(allocator_));
+    seenNames_ = NamesRevision();
+    if (target == Guid{} || target == viewed_ || target == default_) {
+        Stop();
         return;
     }
 
-    Show(target, target == Guid{} ? String(allocator_) : Move(title));
+    (void)Show(target, Move(title));
+}
+
+void MaterialNodeViewing::Stop() noexcept {
+    (void)Show(default_, String(allocator_));
+}
+
+void MaterialNodeViewing::FollowDefault() noexcept {
+    if (!args_.readDefault.IsBound()) {
+        return;
+    }
+
+    const bool showsDefault = viewed_ == Guid{} || viewed_ == default_;
+    if (const uint64 revision = args_.readRevision.Execute(); revision != defaultRevision_) {
+        defaultRevision_ = revision;
+        default_ = args_.readDefault.Execute(default_);
+    }
+
+    if (!IsAvailable()) {
+        offeredDefault_ = {};
+    } else if (showsDefault && !(viewed_ == default_) && !(offeredDefault_ == default_)) {
+        offeredDefault_ = default_;
+        (void)Show(default_, String(allocator_));
+    }
 }
 
 bool MaterialNodeViewing::IsViewing(Guid node) const noexcept {
@@ -188,18 +218,38 @@ bool MaterialNodeViewing::IsViewing(Guid node) const noexcept {
     return found && found.Value().HasValue() && *found.Value() == viewed_;
 }
 
+uint64 MaterialNodeViewing::NamesRevision() const noexcept {
+    return args_.titles ? args_.titles->Revision() : 0;
+}
+
 void MaterialNodeViewing::Update() noexcept {
+    if (!args_.model) {
+        return;
+    }
+
+    FollowDefault();
     if (viewed_ == Guid{}) {
         return;
     }
 
     if (!IsAvailable()) {
-        Show({}, String(allocator_));
+        (void)Show({}, String(allocator_));
         return;
     }
 
     const uint64 revision = args_.readRevision.Execute();
-    if (revision == seenRevision_) {
+    if (viewed_ == default_) {
+        // FollowDefault가 노드가 남아 있는지 이미 보았다. 보던 출력이 첫 출력이 됐으면 띠를 지운다.
+        if (!title_.IsEmpty() && revision != seenRevision_) {
+            seenRevision_ = revision;
+            Stop();
+        }
+
+        return;
+    }
+
+    const uint64 names = NamesRevision();
+    if (revision == seenRevision_ && names == seenNames_) {
         return;
     }
 
@@ -217,35 +267,40 @@ void MaterialNodeViewing::Update() noexcept {
     }
 
     seenRevision_ = revision;
+    seenNames_ = names;
     if (found.Value().HasValue()) {
-        Show(viewed_, Move(title));
+        (void)Show(viewed_, Move(title));
     } else {
-        Show({}, String(allocator_));
+        Stop();
     }
 }
 
 void MaterialNodeViewing::Release() noexcept {
     viewed_ = {};
+    default_ = {};
     title_.Clear();
     args_.show = {};
+    args_.readDefault = {};
     args_.model.Reset();
 }
 
-void MaterialNodeViewing::Show(Guid node, String&& title) noexcept {
+bool MaterialNodeViewing::Show(Guid node, String&& title) noexcept {
     if (node == viewed_ && title.View() == title_.View()) {
-        return;
+        return true;
     }
 
     const Text banner =
-        node == Guid{} ? Text()
-                       : Text::Format(Text(NodeViewingBannerText),
-                                      {{"Name", ui::BlankIfEmpty(Text::FromValue(title.View()))}});
+        node == Guid{} || node == default_
+            ? Text()
+            : Text::Format(Text(NodeViewingBannerText),
+                           {{"Name", ui::BlankIfEmpty(Text::FromValue(title.View()))}});
     if (!args_.show.Execute(node, banner)) {
-        return;
+        return false;
     }
 
     viewed_ = node;
     title_ = Move(title);
+    return true;
 }
 
 } // namespace rocks::editor

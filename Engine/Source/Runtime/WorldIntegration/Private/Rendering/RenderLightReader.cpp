@@ -5,6 +5,8 @@
 #include <World/Actor.generated.h>
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
+#include <World/Environment/DecalComponent.generated.h>
+#include <World/Environment/DecalComponent.h>
 #include <World/Environment/HeterogeneousVolumeComponent.generated.h>
 #include <World/Environment/HeterogeneousVolumeComponent.h>
 #include <World/Environment/LocalFogVolumeComponent.generated.h>
@@ -74,6 +76,19 @@ render::RenderLightMobility ToRenderMobility(ComponentMobility mobility) noexcep
     return render::RenderLightMobility::Movable;
 }
 
+render::RenderRayShadowMode ToRenderRayShadow(RayTracedShadowMode mode) noexcept {
+    switch (mode) {
+    case RayTracedShadowMode::Disabled:
+        return render::RenderRayShadowMode::Disabled;
+    case RayTracedShadowMode::Enabled:
+        return render::RenderRayShadowMode::Enabled;
+    case RayTracedShadowMode::UseProjectSetting:
+        break;
+    }
+
+    return render::RenderRayShadowMode::UseProjectSetting;
+}
+
 // −X축(광원이 비추는 방향의 반대)과 그에 수직인 Z축이다(UE −GetDirection·광원 Z축, scale 제외).
 void FillFrame(const LightComponent& light, render::RenderLightDesc& desc) noexcept {
     const Vec3d forward = light.Direction();
@@ -132,6 +147,10 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.contactShadowLengthInWorldSpace = light.ContactShadowLengthInWorldSpace();
     desc.contactShadowCastingIntensity = light.ContactShadowCastingIntensity();
     desc.contactShadowNonCastingIntensity = light.ContactShadowNonCastingIntensity();
+    // 광선 추적 그림자(Docs/Design/RayScene 7장)다. 저장된 값이 범위 밖이어도 광원을 잃지 않는다.
+    desc.rayShadow = ToRenderRayShadow(light.CastRayTracedShadows());
+    desc.rayShadowSamples = static_cast<uint32>(
+        math::Clamp(light.RayTracedShadowSamples(), 1, LightComponent::MaxRayTracedShadowSamples));
     // 광선 축 bloom(Renderer 40.5g절 LS1 — tint는 sRGB → 선형, UE FLinearColor(FColor))이다.
     desc.lightShaftBloom = light.IsLightShaftBloomEnabled();
     desc.bloomScale = light.BloomScale();
@@ -266,6 +285,34 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                 // 머티리얼 handle은 장면 연결이 채운다.
                 read.material = volume.Material().asset;
             })) {
+        return read;
+    }
+
+    // decal(Renderer 30.5절 RS7d — UE FDeferredDecalSceneProxyDesc: 변환의 scale에 DecalSize를 곱한
+    // 상자, fade는 게임이 도는 World에서만).
+    if (TryRead<DecalComponent>(world, component, [&](DecalComponent& decal) noexcept {
+            read.role = RenderLightRole::Decal;
+            render::RenderDecalDesc& desc = read.decal;
+            desc.decalToWorld = Mat4d::Scale(decal.DecalSize()) * decal.WorldMatrix();
+            desc.sortOrder = decal.SortOrder();
+            desc.fadeScreenSize = decal.FadeScreenSize();
+            // 수명이 도는 World에서만 흐려진다(UE는 편집기에서 PIE만 — DecalComponent.cpp:191–194).
+            desc.fading = (world.Kind() == WorldKind::Game || world.Kind() == WorldKind::Tryout) &&
+                          (decal.FadeDuration() > 0.0f || decal.FadeInDuration() > 0.0f);
+            desc.fadeOutSpawnTime = decal.FadeOutSpawnTime();
+            desc.fadeInSpawnTime = decal.FadeInSpawnTime();
+            // 지속 시간의 음수는 UE 식에서 0(그 방향 fade 없음)과 같다. 지연의 음수는 그대로다(이미
+            // 그만큼 지난 상태 — 수명 = 지연 + 지속과 맞는다).
+            desc.fadeStartDelay = decal.FadeStartDelay();
+            desc.fadeDuration = math::Max(static_cast<double>(decal.FadeDuration()), 0.0);
+            desc.fadeInStartDelay = decal.FadeInStartDelay();
+            desc.fadeInDuration = math::Max(static_cast<double>(decal.FadeInDuration()), 0.0);
+            const LinearColor& color = decal.DecalColor();
+            desc.decalColor = Vec4(color.r, color.g, color.b, color.a);
+            desc.visible = decal.IsVisible();
+            // 머티리얼 handle은 장면 연결이 채운다.
+            read.material = decal.Material().asset;
+        })) {
         return read;
     }
 
@@ -431,6 +478,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                 math::Max(math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceAngle())), 0.0f);
             read.light.softSourceRadius = math::Max(
                 math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceSoftAngle())), 0.0f);
+            read.light.shadowSourceAngleFactor = math::Max(sun.ShadowSourceAngleFactor(), 0.0f);
             read.light.forwardShadingPriority = sun.ForwardShadingPriority();
             // UE ComputeWholeSceneDynamicShadowRadius(DirectionalLightComponent.cpp:198–208):
             // Movable이면 Movable 거리, 아니면 Stationary 거리(기본 0 — CSM 없음).

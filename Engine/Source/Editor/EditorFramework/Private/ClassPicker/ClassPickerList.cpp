@@ -1,4 +1,4 @@
-// 클래스 고르기 창의 검색 상자와 목록(Docs/Design/RocksStrata 54.4절).
+// 클래스 고르기 창의 검색 상자와 목록(Docs/Design/RocksStrata 56.4절).
 #include "ClassPickerList.h"
 
 #include "ClassPickerFilterTarget.h"

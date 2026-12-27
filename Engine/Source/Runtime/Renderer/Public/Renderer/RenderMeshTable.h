@@ -26,12 +26,20 @@ namespace rocks::render {
 // 표 안의 메시 하나다(desc의 복사본).
 struct RenderMesh {
     explicit RenderMesh(Allocator& allocator) noexcept
-        : streams(allocator), sections(allocator), clothSections(allocator) {
+        : streams(allocator), sections(allocator), clusters(allocator), firstClusters(allocator),
+          clusterGroups(allocator), firstClusterGroups(allocator), clothSections(allocator) {
     }
 
     Array<RenderVertexStreamDesc> streams;
     RenderIndexBufferDesc indices;
     Array<RenderMeshSection> sections;
+    // 삼각형 묶음과 section마다 첫 묶음 번호다(없는 메시는 둘 다 비움 — 36.7.2절 VC8b).
+    Array<RenderMeshCluster> clusters;
+    Array<uint32> firstClusters;
+    // section 안에서 RenderMeshClustersPerGroup개씩 합친 상자와 section마다 첫 번호다(고르기를
+    // 줄인다).
+    Array<RenderMeshCluster> clusterGroups;
+    Array<uint32> firstClusterGroups;
     RenderLocalBounds bounds;
     uint32 texCoordCount = 0;
     uint32 vertexCount = 0;
@@ -47,6 +55,18 @@ struct RenderMesh {
     // PolytePageStreaming의 행이다(없으면 NoPolyteMesh).
     uint32 polyteRow = NoPolyteMesh;
 };
+
+// 메시의 section번 구획이 천이면 그 천 자료이고, 아니면 null이다(38.5e절 RS12e).
+inline const RenderMeshClothSection* FindRenderClothSection(const RenderMesh& mesh,
+                                                            uint32 section) noexcept {
+    for (const RenderMeshClothSection& cloth : mesh.clothSections) {
+        if (cloth.section == section) {
+            return &cloth;
+        }
+    }
+
+    return nullptr;
+}
 
 class ROCKS_RENDERER_API RenderMeshTable {
 public:
@@ -109,7 +129,8 @@ private:
 // 1·5, 정점 구간이 비지 않고 메시 정점 안, requiredSimVertices > 0, 매핑 버퍼 있음·시작 byte 4의
 // 배수여야 한다. 거리장(37.5b절 RD2a)은 정적 메시만이고 ValidateRenderMeshDistanceField를 통과해야
 // 한다. 카드(37.5f절 RD3b)는 거리장이 있는 메시만이고 ValidateRenderMeshCards를 통과해야 한다.
-// Polyte는 정적 메시만이고 ValidateRenderMeshPolyte를 통과해야 한다.
+// Polyte는 정적 메시만이고 ValidateRenderMeshPolyte를 통과해야 한다. 묶음(36.7.2절
+// VC8b)은 정적 메시만 갖고, 수가 section 묶음 수의 합이며 상자가 유한하고 min ≤ max여야 한다.
 ROCKS_RENDERER_API Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept;
 
 } // namespace rocks::render

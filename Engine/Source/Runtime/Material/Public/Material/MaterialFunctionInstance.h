@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Material/MaterialFunctionBase.h>
+#include <Material/MaterialPreviewSettings.h>
 #include <Material/SparseVolumeTextureParameterOverride.h>
 #include <Material/TextureParameterOverride.h>
 #include <MaterialSchema/AssetParameterOverride.h>
@@ -65,6 +66,11 @@ public:
     ROCKS_PROPERTY(EditorOnly)
     Array<material::StaticComponentMaskOverride> staticComponentMaskOverrides;
     ROCKS_PROPERTY(EditorOnly) Array<material::StaticEnumOverride> staticEnumOverrides;
+
+    // 함수 인스턴스 창의 미리보기 메시다(UE 임시 인스턴스의 PreviewMesh). 비면 부모 사슬에서 처음
+    // 만난 것을 쓴다. 이 함수를 쓰는 머티리얼에는 닿지 않는다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Previewing", FlattenStruct)
+    MaterialPreviewSettings preview;
 #endif
 };
 

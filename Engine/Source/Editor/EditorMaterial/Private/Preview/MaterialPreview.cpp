@@ -6,6 +6,7 @@
 
 #include "../Apply/MaterialApplyFlow.h"
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialSubject.h"
 #include "MaterialEditorPreferences.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -16,6 +17,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
@@ -47,6 +49,22 @@ constexpr StringView MaterialPreviewWorldName = "MaterialPreview";
 constexpr TextLiteral MaterialPreviewDomainText =
     Loc("MaterialEditor.Preview.DomainNotSupported",
         "The preview supports Surface and User Interface materials only.");
+constexpr TextLiteral MaterialPreviewNoParentText =
+    Loc("MaterialEditor.Preview.NoParent", "This material instance has no parent.");
+constexpr TextLiteral MaterialPreviewMissingParentText =
+    Loc("MaterialEditor.Preview.MissingParent",
+        "The parent material could not be read. See the Output Log for details.");
+constexpr TextLiteral MaterialPreviewFunctionNoFileText =
+    Loc("MaterialEditor.Preview.FunctionNoFile", "Save this material function to preview it.");
+constexpr TextLiteral MaterialPreviewFunctionReferenceText =
+    Loc("MaterialEditor.Preview.FunctionMissingReference",
+        "This material function cannot be previewed because it uses a missing asset.");
+constexpr TextLiteral MaterialPreviewFunctionReadOnlyText =
+    Loc("MaterialEditor.Preview.FunctionReadOnly",
+        "This material function cannot be previewed because it is read-only.");
+constexpr TextLiteral MaterialPreviewFunctionText =
+    Loc("MaterialEditor.Preview.FunctionFailed",
+        "This material function cannot be previewed. See the Output Log for details.");
 constexpr TextLiteral MaterialPreviewMaterialText =
     Loc("MaterialEditor.Preview.MaterialFailed",
         "The material could not be shown. See the Output Log for details.");
@@ -66,6 +84,15 @@ constexpr TextLiteral MaterialPreviewOldText =
         "The latest changes could not be shown. See the Output Log for details.");
 constexpr TextLiteral MaterialPreviewLiveOffText =
     Loc("MaterialEditor.Preview.LiveUpdateOff", "Live Update is off.");
+constexpr TextLiteral MaterialPreviewNoFileText =
+    Loc("MaterialEditor.Preview.SavedNoFile",
+        "The preview shows the saved version. Save this asset to see its changes.");
+constexpr TextLiteral MaterialPreviewReadOnlyText =
+    Loc("MaterialEditor.Preview.SavedReadOnly",
+        "The preview shows the saved version because this asset is read-only.");
+constexpr TextLiteral MaterialPreviewMissingReferenceText =
+    Loc("MaterialEditor.Preview.SavedMissingReference",
+        "The preview shows the saved version because this asset uses a missing asset.");
 constexpr TextLiteral MaterialPreviewShadersText =
     Loc("MaterialEditor.Preview.Shaders", "Shaders: {Count}",
         {.note = "The number of compiled shaders of the material, shown over the preview."});
@@ -81,8 +108,20 @@ constexpr Rotator<double> MaterialPreviewPlaneRotation(0.0, 0.0, 90.0);
 
 Text ProblemText(MaterialPreviewProblem problem) noexcept {
     switch (problem) {
+    case MaterialPreviewProblem::NoParent:
+        return Text(MaterialPreviewNoParentText);
+    case MaterialPreviewProblem::MissingParent:
+        return Text(MaterialPreviewMissingParentText);
     case MaterialPreviewProblem::Domain:
         return Text(MaterialPreviewDomainText);
+    case MaterialPreviewProblem::FunctionNoFile:
+        return Text(MaterialPreviewFunctionNoFileText);
+    case MaterialPreviewProblem::FunctionMissingReference:
+        return Text(MaterialPreviewFunctionReferenceText);
+    case MaterialPreviewProblem::FunctionReadOnly:
+        return Text(MaterialPreviewFunctionReadOnlyText);
+    case MaterialPreviewProblem::FunctionFailed:
+        return Text(MaterialPreviewFunctionText);
     case MaterialPreviewProblem::Mesh:
         return Text(MaterialPreviewMeshText);
     case MaterialPreviewProblem::Material:
@@ -106,6 +145,12 @@ Text NoticeText(MaterialPreviewNotice notice) noexcept {
         return Text(MaterialPreviewOldText);
     case MaterialPreviewNotice::LiveUpdateOff:
         return Text(MaterialPreviewLiveOffText);
+    case MaterialPreviewNotice::SavedNoFile:
+        return Text(MaterialPreviewNoFileText);
+    case MaterialPreviewNotice::SavedReadOnly:
+        return Text(MaterialPreviewReadOnlyText);
+    case MaterialPreviewNotice::SavedMissingReference:
+        return Text(MaterialPreviewMissingReferenceText);
     case MaterialPreviewNotice::None:
         break;
     }
@@ -150,8 +195,7 @@ MaterialPreview::~MaterialPreview() noexcept {
 
 Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
                                     MaterialEditorPreferences& preferences,
-                                    MaterialApplyFlow* applying, EditorViewportModuleApi* viewports,
-                                    MaterialFlatServices&& flat) noexcept {
+                                    MaterialPreviewArgs&& args) noexcept {
     const AssetDocument* document =
         editor.details.document != nullptr ? editor.details.document->AsAssetDocument() : nullptr;
     if (document == nullptr) {
@@ -160,8 +204,7 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
 
     document_ = document;
     material_ = editor.details.object;
-    applying_ = applying;
-    shownAsset_ = applying != nullptr ? applying->ShownAsset() : document->GetAssetId();
+    applying_ = args.applying;
     assets_ = editor.details.assets;
     browsing_ = editor.details.browsing;
     scenes_ = editor.preview.scenes;
@@ -170,12 +213,19 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
     shaper_ = editor.details.shaper;
     slots_ = preferences.Values().previewSlots;
     seenRevision_ = document->Revision();
-    auto edited = ReadEdited();
-    if (!edited) {
-        return Result<void>::Failure(edited.Error());
+    hasGivenValues_ = args.values.HasValue();
+    if (hasGivenValues_) {
+        edited_ = *args.values;
+    } else {
+        auto edited = ReadEdited();
+        if (!edited) {
+            return Result<void>::Failure(edited.Error());
+        }
+
+        edited_ = edited.Value();
     }
 
-    edited_ = edited.Value();
+    shownAsset_ = AssetToShow();
     shownDomain_ = edited_.domain;
     choice_ = InitialMaterialPreviewChoice(edited_.mesh, preferences.Values());
     auto viewport = SharedPtr<EditorPreviewViewport>::TryMake(
@@ -185,7 +235,7 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
                                   .menus = editor.preview.menus,
                                   .initialPitch = MaterialPreviewPitch,
                                   .initialYaw = MaterialPreviewYaw,
-                                  .profiles = viewports});
+                                  .profiles = args.viewports});
     if (!viewport) {
         return Result<void>::Failure(viewport.Error());
     }
@@ -216,9 +266,9 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
     }
 
     host_ = editor.preview.worlds;
-    materials_ = flat.materials;
-    if (flat.CanDraw()) {
-        auto made = MaterialFlatPreview::Create(allocator_, shaper_, preferences, Move(flat));
+    materials_ = args.flat.materials;
+    if (args.flat.CanDraw()) {
+        auto made = MaterialFlatPreview::Create(allocator_, shaper_, preferences, Move(args.flat));
         const Result<void> placed =
             made ? viewport_->SetReplacement(made.Value()->View(), made.Value()->ToolBar().Root())
                  : Result<void>::Failure(made.Error());
@@ -296,25 +346,41 @@ void MaterialPreview::Release() noexcept {
     applying_ = nullptr;
 }
 
-Result<MaterialPreview::EditedValues> MaterialPreview::ReadEdited() const noexcept {
+Result<MaterialPreviewValues> MaterialPreview::ReadEdited() const noexcept {
     const TransactionHistory& history = document_->History();
-    auto material = history.Registry().Resolve<Material>(history.Access(), material_);
-    if (!material) {
-        return Result<EditedValues>::Failure(material.Error());
+    const auto subject = MaterialSubject::Read(history.Registry(), history.Access(), material_);
+    if (!subject) {
+        return Result<MaterialPreviewValues>::Failure(subject.Error());
     }
 
-    auto pointer = material.Value().Get();
-    if (!pointer) {
-        return Result<EditedValues>::Failure(pointer.Error());
+    const MaterialSubject& read = subject.Value();
+    return Result<MaterialPreviewValues>::Success(
+        {.mesh = read.PreviewMesh(),
+         .domain = read.Traits().domain,
+         .hasStaticMeshInput = read.HasStaticMeshInput(*history.Registry().Names())});
+}
+
+MaterialPreviewProblem MaterialPreview::FunctionProblem() const noexcept {
+    switch (applying_->WhyNoPreview()) {
+    case UnshownEditsReason::NoFile:
+        return MaterialPreviewProblem::FunctionNoFile;
+    case UnshownEditsReason::MissingReference:
+        return MaterialPreviewProblem::FunctionMissingReference;
+    case UnshownEditsReason::ReadOnly:
+        return MaterialPreviewProblem::FunctionReadOnly;
+    case UnshownEditsReason::None:
+        break;
     }
 
-    const auto staticMesh =
-        history.Registry().Names()->TryFind(material::StaticMeshVertexInputName);
-    return Result<EditedValues>::Success(
-        {.mesh = pointer.Value()->preview.mesh.assetId,
-         .domain = pointer.Value()->traits.domain,
-         .hasStaticMeshInput = staticMesh && material::ContainsVertexInput(pointer.Value()->usage,
-                                                                           staticMesh.Value())});
+    return MaterialPreviewProblem::FunctionFailed;
+}
+
+AssetId MaterialPreview::AssetToShow() const noexcept {
+    if (applying_ != nullptr) {
+        return applying_->ShownAsset();
+    }
+
+    return edited_.problem == MaterialPreviewProblem::None ? document_->GetAssetId() : AssetId{};
 }
 
 bool MaterialPreview::IsDomainShown() const noexcept {
@@ -525,6 +591,10 @@ void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
         shown = SetSlots(0, 1);
     }
 
+    if (shown) {
+        shown = PlacePrimitiveData();
+    }
+
     if (!shown || meshMissing_) {
         meshMissing_ = true;
         Log::Error(LogEditorMaterial, "The preview mesh {Mesh} could not be shown ({Error})",
@@ -571,10 +641,42 @@ void MaterialPreview::PlaceMeshOrWarn() noexcept {
     }
 }
 
+void MaterialPreview::SetCustomPrimitiveData(Span<const float> values) noexcept {
+    primitiveDataCount_ = values.Left(material::MaxCustomPrimitiveDataFloats).Size();
+    for (usize index = 0; index < primitiveDataCount_; ++index) {
+        primitiveData_[index] = values[index];
+    }
+
+    if (!scene_) {
+        return;
+    }
+
+    if (auto placed = PlacePrimitiveData(); !placed) {
+        Log::Warning(LogEditorMaterial,
+                     "The custom primitive data of the preview mesh could not be set ({Error})",
+                     ErrorCodeName(placed.Error()));
+    }
+
+    viewport_->RequestFrame();
+}
+
+Result<void> MaterialPreview::PlacePrimitiveData() noexcept {
+    return scene_->GetWorld().With<rocks::MeshComponent>(
+        mesh_.Component(), [this](rocks::MeshComponent& value) noexcept {
+            // 에셋을 고치지 않는 실행 중 값이다. 앞에서 넣은 더 긴 값을 남기지 않는다.
+            value.ResetCustomPrimitiveData();
+            return value.SetCustomPrimitiveData(
+                0, Span<const float>(primitiveData_, primitiveDataCount_));
+        });
+}
+
 Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
+    // 보일 에셋이 없으면(부모 없는 인스턴스) 모든 슬롯이 빈 참조다.
     SoftObjectRef<MaterialBase> edited(allocator_);
-    if (auto assigned = edited.TryAssign(shownAsset_, {}); !assigned) {
-        return assigned;
+    if (!shownAsset_.IsNull()) {
+        if (auto assigned = edited.TryAssign(shownAsset_, {}); !assigned) {
+            return assigned;
+        }
     }
 
     // 빈 참조면 메시의 원래 머티리얼이 보인다.
@@ -611,7 +713,7 @@ void MaterialPreview::UpdateFrame(double seconds) noexcept {
 }
 
 void MaterialPreview::ReadDocument() noexcept {
-    if (document_->Revision() == seenRevision_) {
+    if (hasGivenValues_ || document_->Revision() == seenRevision_) {
         return;
     }
 
@@ -624,9 +726,20 @@ void MaterialPreview::ReadDocument() noexcept {
         return;
     }
 
-    const bool isMeshChanged = !(edited.Value().mesh == edited_.mesh);
-    const bool isInputChanged = edited.Value().hasStaticMeshInput != edited_.hasStaticMeshInput;
-    edited_ = edited.Value();
+    TakeValues(edited.Value());
+}
+
+void MaterialPreview::SetValues(const MaterialPreviewValues& values) noexcept {
+    // 화면은 다음 UpdateFrame이 맞춘다.
+    if (hasGivenValues_ && document_ != nullptr && !(values == edited_)) {
+        TakeValues(values);
+    }
+}
+
+void MaterialPreview::TakeValues(const MaterialPreviewValues& values) noexcept {
+    const bool isMeshChanged = !(values.mesh == edited_.mesh);
+    const bool isInputChanged = values.hasStaticMeshInput != edited_.hasStaticMeshInput;
+    edited_ = values;
     if (isMeshChanged) {
         Show(InitialMaterialPreviewChoice(edited_.mesh, preferences_->Values()));
     } else if (isInputChanged) {
@@ -641,11 +754,12 @@ void MaterialPreview::UpdateKind() noexcept {
 }
 
 void MaterialPreview::UpdateAsset() noexcept {
-    if (applying_ == nullptr || applying_->ShownAsset() == shownAsset_) {
+    const AssetId asset = AssetToShow();
+    if (asset == shownAsset_) {
         return;
     }
 
-    shownAsset_ = applying_->ShownAsset();
+    shownAsset_ = asset;
     unknownFrames_ = 0;
     if (auto set = SetSlots(0, filledSlots_); !set) {
         Log::Error(LogEditorMaterial,
@@ -681,7 +795,11 @@ void MaterialPreview::UpdateProblem() noexcept {
     }
 
     ScreenState screen;
-    if (isFlat_) {
+    if (edited_.problem != MaterialPreviewProblem::None) {
+        screen.problem = edited_.problem;
+    } else if (applying_ != nullptr && shownAsset_.IsNull()) {
+        screen.problem = FunctionProblem();
+    } else if (isFlat_) {
         screen = ReadFlatScreen();
     } else if (IsDomainShown()) {
         screen = ReadMeshScreen();
@@ -694,8 +812,10 @@ void MaterialPreview::UpdateProblem() noexcept {
         screen.isOld || (applying_ != nullptr && applying_->IsLive() && applying_->HasUnapplied() &&
                          shownAsset_ == document_->GetAssetId());
     viewport_->SetPreparing(screen.isPreparing);
-    MaterialPreviewNotice notice = MaterialPreviewNotice::None;
-    if (screen.isOld) {
+    MaterialPreviewNotice notice = edited_.notice;
+    if (notice != MaterialPreviewNotice::None) {
+        // 창이 더 잘 안다.
+    } else if (screen.isOld) {
         notice = MaterialPreviewNotice::OldVersion;
     } else if (applying_ != nullptr && !applying_->IsLive()) {
         notice = MaterialPreviewNotice::LiveUpdateOff;

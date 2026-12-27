@@ -487,9 +487,10 @@ Result<void> RendererGpu::AddTargetMaterialPass(TargetDrawFrame& frame,
     state.raster = RasterFor(graphics::CullMode::None);
     state.blend[0] = RenderTargetDrawBlend(
         traits.blendMode,
-        isUi ? ThinTranslucentBlend::None
-             : ThinTranslucentBlendOf(traits.shadingModels,
-                                      project_->Library().Facts().dualSourceBlending));
+        isUi ? TransmittanceBlend::None
+             : TransmittanceBlendOf(traits.blendMode, traits.shadingModels,
+                                    traits.composesTransmittance,
+                                    project_->Library().Facts().dualSourceBlending));
     graphics::VertexAttribute attributes[UiMaterialAttributeCount];
     const graphics::VertexStream stream{sizeof(TargetUiVertex), graphics::VertexStepRate::Vertex};
     if (isUi) {

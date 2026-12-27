@@ -228,6 +228,35 @@ TEST(Terrain_GrassCullScaleKeepsThePlacement) {
     CHECK(grass.Shown().IsEmpty());
 }
 
+// 풀은 기본으로 광선 추적 장면에 없다. 변수를 바꾸면 다시 놓지 않고 있는 컴포넌트에 적용한다.
+TEST(Terrain_GrassRayTracingFollowsTheVariable) {
+    GrassRig grass;
+    REQUIRE(grass.Start(OneBase));
+    REQUIRE(grass.LookFrom(NearView));
+    REQUIRE(grass.Tick(2));
+    const Array<GrassShown> before = grass.Shown();
+    REQUIRE(before.Size() == 1);
+    CHECK(!before[0].rayTraced);
+    REQUIRE(grass.Console("terrain.grass.ray_tracing true"));
+    REQUIRE(grass.Tick());
+    const Array<GrassShown> after = grass.Shown();
+    REQUIRE(after.Size() == 1);
+    CHECK(after[0].component == before[0].component && after[0].rayTraced);
+    CHECK(grass.Stats().startedJobs == 1);
+
+    // 켜 둔 채로 새로 놓은 것도 보인다.
+    grass.Grass().Flush();
+    REQUIRE(grass.Tick(3));
+    const Array<GrassShown> placed = grass.Shown();
+    REQUIRE(placed.Size() == 1);
+    CHECK(placed[0].component != before[0].component && placed[0].rayTraced);
+    REQUIRE(grass.Console("terrain.grass.ray_tracing false"));
+    REQUIRE(grass.Tick());
+    const Array<GrassShown> hidden = grass.Shown();
+    REQUIRE(hidden.Size() == 1);
+    CHECK(!hidden[0].rayTraced);
+}
+
 // 제외 상자가 닿는 구역만 다시 놓고, 주인이 사라지면 되돌린다.
 TEST(Terrain_GrassStaysOutOfExclusionBoxes) {
     GrassRig grass;
@@ -250,10 +279,10 @@ TEST(Terrain_GrassStaysOutOfExclusionBoxes) {
     CHECK(grass.VisibleInstances() == 3 * GrassInstances - GrassInstances / 2);
     CHECK(grass.Shown().Size() == 3);
 
-    REQUIRE(grass.Console("terrain.grass.ignore_exclude_boxes 1"));
+    REQUIRE(grass.Console("terrain.grass.ignore_exclude_boxes true"));
     REQUIRE(grass.Tick(3));
     CHECK(grass.VisibleInstances() == 3 * GrassInstances);
-    REQUIRE(grass.Console("terrain.grass.ignore_exclude_boxes 0"));
+    REQUIRE(grass.Console("terrain.grass.ignore_exclude_boxes false"));
     REQUIRE(grass.Tick(3));
     CHECK(grass.VisibleInstances() == 3 * GrassInstances - GrassInstances / 2);
 
@@ -324,10 +353,10 @@ TEST(Terrain_GrassTurnsOffAndOn) {
     REQUIRE(grass.Tick(3));
     CHECK(grass.VisibleInstances() == GrassInstances);
 
-    REQUIRE(grass.Console("terrain.grass.enable 0"));
+    REQUIRE(grass.Console("terrain.grass.enable false"));
     REQUIRE(grass.Tick());
     CHECK(grass.Shown().IsEmpty() && grass.Actor().IsNull());
-    REQUIRE(grass.Console("terrain.grass.enable 1"));
+    REQUIRE(grass.Console("terrain.grass.enable true"));
     REQUIRE(grass.Tick(3));
     CHECK(grass.VisibleInstances() == GrassInstances);
 }
@@ -336,7 +365,7 @@ TEST(Terrain_GrassTurnsOffAndOn) {
 TEST(Terrain_GrassUsesTheOverrides) {
     GrassRig grass;
     REQUIRE(grass.Start(OneBase));
-    REQUIRE(grass.SetType(CloverId, GrassDensity * 4.0f, GrassCull));
+    REQUIRE(grass.SetType(CloverId, GrassDensity / 4.0f, GrassCull));
     REQUIRE(grass.LookFrom(NearView));
     REQUIRE(grass.Tick(2));
     REQUIRE(grass.VisibleInstances() == GrassInstances);
@@ -363,15 +392,15 @@ TEST(Terrain_GrassUsesTheOverrides) {
     // 새 종류가 다 놓일 때까지 앞의 종류를 보인다.
     CHECK(grass.VisibleInstances() == GrassInstances);
     REQUIRE(grass.Tick(3));
-    CHECK(grass.VisibleInstances() == 4 * GrassInstances);
+    CHECK(grass.VisibleInstances() == GrassInstances / 4);
 
     REQUIRE(setOverride({}));
     REQUIRE(grass.Tick(2));
     CHECK(grass.Shown().IsEmpty());
 }
 
-// 모두 지우고 처음부터 다시 만든다. 편집한 종류는 버리고 저장된 에셋을 다시 읽는다: 이 World에는
-// 에셋 관리자가 없으므로 읽지 못했다고 한 번 알린다.
+// 모두 지우고 처음부터 다시 만든다. 열린 종류는 편집하던 값으로 다시 놓는다. 닫은 종류는 저장된
+// 에셋을 읽는다: 이 World에는 에셋 관리자가 없으므로 읽지 못했다고 한 번 알린다.
 TEST(Terrain_GrassFlushStartsOver) {
     GrassRig grass;
     REQUIRE(grass.Start(OneBase));
@@ -379,6 +408,11 @@ TEST(Terrain_GrassFlushStartsOver) {
     REQUIRE(grass.Tick(2));
     REQUIRE(grass.VisibleInstances() == GrassInstances);
     CHECK(grass.rig.logs.Warnings() == 0);
+    REQUIRE(grass.Console("terrain.grass.flush"));
+    REQUIRE(grass.Tick(4));
+    CHECK(grass.VisibleInstances() == GrassInstances && grass.rig.logs.Warnings() == 0);
+
+    grass.types.Close(MeadowId);
     REQUIRE(grass.Console("terrain.grass.flush"));
     REQUIRE(grass.Tick(4));
     CHECK(grass.Shown().IsEmpty() && grass.rig.logs.Warnings() == 1);

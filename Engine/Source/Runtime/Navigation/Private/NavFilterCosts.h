@@ -19,7 +19,7 @@ inline constexpr int NavNoNextArea = -1;
 // NavDetourFilter가 Detour 가상 함수에서 이 규칙을 부른다. area마다 이동 비용(거리당 배율)·진입
 // 비용, include·exclude flag, heuristic 배율에 곱할 가장 낮은 이동 비용 이력(UE lowestAreaCost)을
 // 쥔다. 할당하지 않는 값이다.
-class NavFilterCosts {
+class ROCKS_NAVIGATION_API NavFilterCosts {
 public:
     // 아무 다각형도 지나지 않는 값이다(Reset 전).
     NavFilterCosts() noexcept;
@@ -89,8 +89,10 @@ enum class NavFilterResolution : uint8 {
 // Exclude, 아니면 이동 비용 max(1, 값)·진입 비용 max(0, 값), 끝에 include·exclude flag — 이름 없는
 // 항목은 건너뛴다). Invalid는 out을 쓰다 만 상태로 둘 수 있다. 로그는 남기지 않는다(호출자가
 // navmesh마다 한 번 Warning).
-NavFilterResolution ApplyQueryFilter(const NavFilterCosts& base, const NavAreaTable& areas,
-                                     const NavQueryFilter& filter, NavFilterCosts& out) noexcept;
+ROCKS_NAVIGATION_API NavFilterResolution ApplyQueryFilter(const NavFilterCosts& base,
+                                                          const NavAreaTable& areas,
+                                                          const NavQueryFilter& filter,
+                                                          NavFilterCosts& out) noexcept;
 
 } // namespace navigation
 

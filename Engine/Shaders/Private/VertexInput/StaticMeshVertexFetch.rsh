@@ -22,6 +22,7 @@
 //   STATIC_MESH_SPLINE         1이면 위치와 기저를 곡선을 따라 휜다(SplineMesh — 56.5절).
 //   STATIC_MESH_TARGET_QUAD    1이면 render target을 덮는 사각형이다(RenderTargetQuad — Docs/Design/
 //                              RenderTargetTexture 7.3절). 정점은 pass가 만들고 물체 행은 셰이더가 만든다.
+//   VERTEX_INPUT_DIRECT_INSTANCE  1이면 CS가 정점과 GPU Scene 행을 넣는다(RayTracing/RayVertexDeform.rsf).
 #pragma once
 
 #ifndef STATIC_MESH_SKINNED
@@ -54,6 +55,10 @@
 
 #ifndef STATIC_MESH_TARGET_QUAD
 #define STATIC_MESH_TARGET_QUAD 0
+#endif
+
+#ifndef VERTEX_INPUT_DIRECT_INSTANCE
+#define VERTEX_INPUT_DIRECT_INSTANCE 0
 #endif
 
 #if STATIC_MESH_SPLINE && STATIC_MESH_SKINNED
@@ -163,7 +168,7 @@ bool StaticMeshBends(GpuSceneInstance instance) {
 uint GetVertexInputInstanceIndex(uint instanceId) {
 #if STATIC_MESH_TARGET_QUAD
     return 0u;
-#elif STATIC_MESH_POLYTE
+#elif STATIC_MESH_POLYTE || VERTEX_INPUT_DIRECT_INSTANCE
     return instanceId;
 #else
     return GpuSceneInstanceIndex(instanceId);

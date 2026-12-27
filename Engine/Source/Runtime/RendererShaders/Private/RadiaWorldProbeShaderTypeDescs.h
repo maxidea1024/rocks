@@ -40,6 +40,9 @@ inline constexpr shader::ShaderTypeDesc WorldProbeSelectComputeDesc = MakeWorldP
     RadiaWorldProbeSelectComputeType, "/Engine/Private/Radia/RadiaWorldProbeSelect.rsf");
 inline constexpr shader::ShaderTypeDesc WorldProbeTraceComputeDesc = MakeWorldProbeType(
     RadiaWorldProbeTraceComputeType, "/Engine/Private/Radia/RadiaWorldProbeTrace.rsf");
+inline constexpr shader::ShaderTypeDesc WorldProbeRayTraceComputeDesc =
+    MakeStagedRayType(RadiaWorldProbeRayTraceComputeType,
+                      "/Engine/Private/Radia/RadiaWorldProbeRayTrace.rsf", WorldProbeLayouts);
 inline constexpr shader::ShaderTypeDesc WorldProbeFilterComputeDesc = MakeWorldProbeType(
     RadiaWorldProbeFilterComputeType, "/Engine/Private/Radia/RadiaWorldProbeFilter.rsf");
 

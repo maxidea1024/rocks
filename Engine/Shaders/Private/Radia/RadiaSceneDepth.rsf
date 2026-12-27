@@ -1,0 +1,14 @@
+// 다음 프레임의 반사가 표면을 견줄 선형 깊이(cm, 하늘은 0)를 적는다(엔진 셰이더 타입 RadiaSceneDepthCompute —
+// Docs/Design/RayScene 9.2.4절). 확산 간접광을 Radia가 구하는 view는 그 시간 누적(RadiaGatherTemporal.rsf)이 같은 것을
+// 적으므로 부르지 않는다.
+#include "/Engine/Private/Common/DeviceDepth.rsh"
+#include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaSceneDepthCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint2 pixel = threadId.xy;
+    if (all(pixel < uint2(renderSize))) {
+        const float deviceZ = sceneDepth.Load(int3(int2(viewRectMin) + int2(pixel), 0));
+        radiaSceneDepthTarget[pixel] = deviceZ > 0.0 ? ConvertFromDeviceZ(deviceZ) : 0.0;
+    }
+}

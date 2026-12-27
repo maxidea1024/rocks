@@ -7,7 +7,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/Selection/SelectionListener.h>
-#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorBackend/WorldEditing/EditorWorldSourceListener.h>
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorPreferences.h>
@@ -33,6 +33,7 @@ inline constexpr TextLiteral InspectorNoLevelText = Loc("Inspector.NoLevel", "No
 class ComponentTreeView;
 class EditDocument;
 class EditorLevelSession;
+class EditorWorldSource;
 class InspectorClassLayouts;
 class InspectorValueEditors;
 class InspectorView;
@@ -40,10 +41,10 @@ class WorldDocument;
 struct ComponentCatalogEntry;
 struct PanelSelfCheckContext;
 
-// 셸 Inspector 패널 내용이다(Docs/Design/RocksStrata 29장 STD107 — UE Details 탭). 열린 레벨
+// 셸 Inspector 패널 내용이다(Docs/Design/RocksStrata 29장 STD107 — UE Details 탭). 보는 World
 // 문서의 선택을 InspectorView에 넘긴다: 레벨이 없으면 "No level is open"(Outliner와 같은 글),
-// 선택이 없으면 보기의 대상 없음 안내다. 레벨이 바뀌면(세션 통지) 새 문서의 선택을 구독하고 다시
-// 묶는다. 쓰기는 레벨 세션의 편집 명령이다. 보기는 잠글 수 있고(잠기면 선택을 따르지 않는다 — 29장
+// 선택이 없으면 보기의 대상 없음 안내다. World가 바뀌면 새 문서의 선택을 구독하고 다시
+// 묶는다. 쓰기는 그 World의 편집 명령이다. 보기는 잠글 수 있고(잠기면 선택을 따르지 않는다 — 29장
 // ST6d3a) 탭(Inspector·Inspector 2–4)마다 패널 하나다(viewId는 탭 패널 ID, state는 그 탭 기억 —
 // ST6d3b).
 //
@@ -53,17 +54,20 @@ struct PanelSelfCheckContext;
 // 줄의 "Add" 단추로 컴포넌트를 더하고, 트리에서 이름 바꾸기·지우기·부착을 한다(47.6절 — 이 패널이
 // 트리의 편집 host다).
 class InspectorPanel final : public ui::Element,
-                             private EditorLevelSessionListener,
+                             private EditorWorldSourceListener,
                              private SelectionListener,
                              private DocumentListener,
                              private ComponentTreeHost {
     ROCKS_UI_ELEMENT(InspectorPanel, ui::Element)
 
 public:
+    // session은 편집 레벨이다(self-test가 레벨을 연다). worldSource는 보이고 고칠 World다(54장
+    // STD371 — 편집 레벨이면 session과 같다). 둘 다 이 패널보다 오래 산다.
     InspectorPanel(Allocator& allocator, EditorLevelSession& session,
-                   SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
-                   const InspectorValueEditors& editors, const InspectorClassLayouts& layouts,
-                   InspectorAssetContext assets, StringView viewId, InspectorViewState& state,
+                   EditorWorldSource& worldSource, SharedPtr<ui::TextShaper> shaper,
+                   ui::Platform platform, const InspectorValueEditors& editors,
+                   const InspectorClassLayouts& layouts, InspectorAssetContext assets,
+                   StringView viewId, InspectorViewState& state,
                    InspectorPreferences& preferences) noexcept;
     ~InspectorPanel() noexcept override;
 
@@ -108,8 +112,9 @@ public:
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 
 private:
-    void OnLevelChanged(EditorLevelSession& session) noexcept override;
-    void OnInspectRequested(EditorLevelSession& session,
+    void OnWorldReleasing(EditorWorldSource& source) noexcept override;
+    void OnWorldChanged(EditorWorldSource& source) noexcept override;
+    void OnInspectRequested(EditorWorldSource& source,
                             Span<const ObjectHandle> objects) noexcept override;
     void OnSelectionChanged(const SelectionSet& selection,
                             const SelectionEvent& event) noexcept override;
@@ -144,6 +149,7 @@ private:
     float ComponentTreeRatio() const noexcept;
     void SaveSplit() noexcept;
     void WatchSelection() noexcept;
+    void StopWatchingSelection() noexcept;
     void Follow() noexcept;
     // selected_에 읽은 Actor와 컴포넌트를 트리와 속성에 보인다.
     void ShowRead(WorldDocument& document) noexcept;
@@ -167,6 +173,7 @@ private:
 
     Allocator& allocator_;
     EditorLevelSession& session_;
+    EditorWorldSource& worldSource_;
     SharedPtr<ui::TextShaper> shaper_;
     ui::Platform platform_;
     const InspectorValueEditors& editors_;
@@ -193,6 +200,8 @@ private:
     float viewShare_ = 0.0f;
     bool resizing_ = false;
     EditDocument* document_ = nullptr;
+    // 보던 World를 놓는 중이다(OnWorldReleasing부터 OnWorldChanged까지 — 선택을 따르지 않는다).
+    bool releasing_ = false;
     uint64 requestId_ = 0;
     bool listening_ = false;
     bool initialized_ = false;

@@ -197,6 +197,11 @@ constinit cvar::CVar<bool> GrassIgnoreExcludeBoxesVar =
     cvar::Var("terrain.grass.ignore_exclude_boxes", false)
         .Help("Whether grass is also placed inside exclusion boxes.");
 
+constinit cvar::CVar<bool> GrassRayTracingVar =
+    cvar::Var("terrain.grass.ray_tracing", false)
+        .Help("Whether grass is visible in ray tracing effects and in path tracing (UE "
+              "r.RayTracing.Geometry.LandscapeGrass).");
+
 constinit cvar::CVar<int32> GrassTickIntervalVar =
     cvar::Var("terrain.grass.tick_interval", 1)
         .Help("Grass is updated once in this many frames.")
@@ -246,11 +251,12 @@ Result<void> RegisterTerrainConsoleSettings(config::ConfigContext& context) noex
     }
 #endif
 
-    if (auto registered = context.Register(
-            GrassEnableVar, GrassDensityScaleVar, GrassCullDistanceScaleVar, GrassGuardBandVar,
-            GrassGuardBandDiscardVar, GrassMinTimeToKeepVar, GrassMinFramesToKeepVar,
-            GrassMaxInstancesVar, GrassMaxAsyncTasksVar, GrassMaxCreatePerFrameVar,
-            GrassIgnoreExcludeBoxesVar, GrassTickIntervalVar, GrassFlushCommand);
+    if (auto registered =
+            context.Register(GrassEnableVar, GrassDensityScaleVar, GrassCullDistanceScaleVar,
+                             GrassGuardBandVar, GrassGuardBandDiscardVar, GrassMinTimeToKeepVar,
+                             GrassMinFramesToKeepVar, GrassMaxInstancesVar, GrassMaxAsyncTasksVar,
+                             GrassMaxCreatePerFrameVar, GrassIgnoreExcludeBoxesVar,
+                             GrassRayTracingVar, GrassTickIntervalVar, GrassFlushCommand);
         !registered) {
         return registered;
     }
@@ -312,6 +318,7 @@ TerrainGrassConsoleValues TerrainGrassConsoleValues::Current() noexcept {
     values.maxAsyncTasks = GrassMaxAsyncTasksVar.Get();
     values.maxCreatePerFrame = GrassMaxCreatePerFrameVar.Get();
     values.ignoreExcludeBoxes = GrassIgnoreExcludeBoxesVar.Get();
+    values.rayTracing = GrassRayTracingVar.Get();
     values.tickInterval = GrassTickIntervalVar.Get();
     values.flushSerial = GrassFlushSerial;
     values.quality = TerrainQualityGroup.Get();

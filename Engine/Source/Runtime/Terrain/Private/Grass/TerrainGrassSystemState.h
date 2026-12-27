@@ -105,6 +105,8 @@ struct TerrainGrassSystem::State {
     // --- 컴포넌트 ---
 
     void ApplyHoldout(World& world, const TerrainGrassPatch& patch, bool holdout) noexcept;
+    // 놓은 컴포넌트가 모두 지금의 terrain.grass.ray_tracing을 따르게 한다.
+    void ApplyRayTracing(World& world) noexcept;
     void RetireSections(World& world, TerrainGrassPatch& patch) noexcept;
     void RevealSections(World& world, TerrainGrassPatch& patch) noexcept;
     void ClearPatch(World& world, TerrainGrassPatch& patch) noexcept;

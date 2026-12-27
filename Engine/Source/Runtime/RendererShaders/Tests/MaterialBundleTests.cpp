@@ -378,7 +378,7 @@ TEST(RendererShaders_MaterialBundleRenderTargetDraw) {
         CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, traits));
     }
 
-    // 엔진 기본 머티리얼과 다른 영역, 아직 받지 않는 블렌드는 셰이더가 있어도 그리지 않는다.
+    // 엔진 기본 머티리얼과 다른 영역은 셰이더가 있어도 그리지 않는다. UI에는 색 투과가 없다.
     material::MaterialShaderTraitsFixed engineDefault = UnlitTraits();
     engineDefault.engineDefaultMaterial = true;
     CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, engineDefault));
@@ -387,7 +387,7 @@ TEST(RendererShaders_MaterialBundleRenderTargetDraw) {
     CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, postProcess));
     material::MaterialShaderTraitsFixed colored = UnlitTraits();
     colored.blendMode = BlendMode::TranslucentColoredTransmittance;
-    CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, colored));
+    CHECK(render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, colored));
     colored.domain = MaterialDomain::UserInterface;
     CHECK(!render::MaterialHasRenderTargetDrawPasses(*ui.set, Bundle, colored));
 }

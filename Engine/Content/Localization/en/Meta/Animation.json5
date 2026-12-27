@@ -442,7 +442,7 @@
     },
     "717acfab-014f-d696-34fe-a9269c276e27": {
       "source": "Inertial",
-      "context": "rocks::AnimationBlendMode::Inertial DisplayName"
+      "context": "rocks::CompositionBlendMode::Inertial DisplayName"
     },
     "71cb9e7f-24d2-8bbe-ac73-e360007f01c5": {
       "source": "Blend Option",
@@ -662,7 +662,7 @@
     },
     "add5067e-83f7-0459-fcf3-b81459d83e7c": {
       "source": "Standard",
-      "context": "rocks::AnimationBlendMode::Standard DisplayName"
+      "context": "rocks::CompositionBlendMode::Standard DisplayName"
     },
     "afaec42b-547e-ca2a-35cc-8bd423e1ac33": {
       "source": "Relative Location",
@@ -809,8 +809,8 @@
       "context": "rocks::ClipCurve::name DisplayName"
     },
     "d9cf910f-c1a5-e0b7-dfc0-0a8a6292f920": {
-      "source": "Animation Blend Mode",
-      "context": "rocks::AnimationBlendMode DisplayName"
+      "source": "Composition Blend Mode",
+      "context": "rocks::CompositionBlendMode DisplayName"
     },
     "db222201-98bb-7ddf-93ec-fce17f6ca48b": {
       "source": "Event Tracks",

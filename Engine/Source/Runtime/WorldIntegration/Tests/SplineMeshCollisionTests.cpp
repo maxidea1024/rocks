@@ -104,7 +104,8 @@ TEST(SplineMesh_BendsRoundElements) {
     CHECK(fabs(bent[2].halfHeight - 16.0) < 1.0e-9);
 }
 
-// 휜 값이 유한하지 않은 원소는 빼고 센다. 유한한 원소는 남는다.
+// 휜 값이 한도를 넘거나 유한하지 않은 원소는 빼고 센다. 한도 안의 원소는 남는다. 삼각형은 정점
+// 하나만 넘어도 비고, 천 환경에서도 빠진다.
 TEST(SplineMesh_SkipsOverflowingElements) {
     SystemAllocator allocator;
     Array<BodyShapeElement> source(allocator);
@@ -112,12 +113,40 @@ TEST(SplineMesh_SkipsOverflowingElements) {
             source.TryPushBack(BodyShapeElement::Sphere(0.5)) &&
             source.TryPushBack(BodyShapeElement::Box(Vec3d(10.0, 100.0, 10.0))));
     SplineMeshParams params;
-    params.startScale = params.endScale = Vec2d(1.0e307, 1.0);
+    params.startScale = params.endScale = Vec2d(MaxBentCollisionCoordinate * 0.1, 1.0);
     Array<BodyShapeElement> bent(allocator);
     usize skipped = 0;
     REQUIRE(BendCollisionElements(SlabCurve(params), source.View(), true, bent, skipped));
     REQUIRE(bent.Size() == 1u && skipped == 2u);
-    CHECK(bent[0].kind == BodyGeometryKind::Sphere && math::IsFinite(bent[0].radius));
+    CHECK(bent[0].kind == BodyGeometryKind::Sphere && bent[0].radius <= MaxBentCollisionCoordinate);
+
+    StaticMeshLoadInfo info(allocator);
+    REQUIRE(MakeSlabInfo(allocator, true, true, info));
+    auto triangles = BendTriangleMesh(SlabCurve(params), *info.triangles, allocator);
+    REQUIRE(triangles);
+    CHECK(!triangles.Value());
+
+    ClothEnvironmentGeometry cloth(allocator);
+    CollisionSphere wide;
+    wide.radius = 100.0f;
+    CollisionSphere small;
+    small.radius = 0.5f;
+    CollisionBox box;
+    box.size = Vec3d(20.0, 200.0, 20.0);
+    REQUIRE(cloth.geometry.spheres.TryPushBack(wide) && cloth.geometry.spheres.TryPushBack(small) &&
+            cloth.geometry.boxes.TryPushBack(box));
+    auto environment = BendClothEnvironment(SlabCurve(params), cloth, allocator);
+    REQUIRE(environment);
+    CHECK(environment.Value()->geometry.spheres.Size() == 1u);
+    CHECK(environment.Value()->convexes.IsEmpty() &&
+          environment.Value()->geometry.convexes.IsEmpty());
+
+    // 휘면서 double이 넘친 값도 뺀다.
+    params.startScale = params.endScale = Vec2d(1.0e307, 1.0);
+    bent.Clear();
+    skipped = 0;
+    REQUIRE(BendCollisionElements(SlabCurve(params), source.View(), true, bent, skipped));
+    CHECK(bent.IsEmpty() && skipped == 3u);
 }
 
 // 상자와 원기둥은 꼭짓점의 convex가 되고 convex는 점마다 휜다. 차례와 원소 값은 그대로다. 껍질을

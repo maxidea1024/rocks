@@ -66,8 +66,9 @@ constexpr uint64 TextureA = 0x21;
 constexpr uint64 TextureCpu = 0x22;
 constexpr uint64 CubeAsset = 0x23;
 constexpr uint64 FieldTexture = 0x24;
-constexpr uint64 TargetAsset = 0x25;
-constexpr uint64 CubeTargetAsset = 0x26;
+constexpr uint64 TextureB = 0x25;
+constexpr uint64 TargetAsset = 0x26;
+constexpr uint64 CubeTargetAsset = 0x27;
 constexpr uint64 MaterialGood = 0x31;
 constexpr uint64 MaterialBad = 0x32;
 constexpr uint64 InstanceGood = 0x33;
@@ -387,7 +388,8 @@ struct BrushRig {
         return linked && Publish(id, Move(package.Value()), nullptr);
     }
 
-    // from이 쿠킹한 파일을 IO에, 항목을 준비자에 더한다(from은 이 rig보다 오래 산다).
+    // from이 쿠킹한 파일을 IO에, 항목을 준비자에 더한다(from은 이 rig보다 오래 산다 — byte를
+    // 빌린다).
     bool AddFiles(const BrushRig& from) noexcept {
         for (usize index = 0; index < from.files.Size(); ++index) {
             if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
@@ -399,22 +401,60 @@ struct BrushRig {
         return true;
     }
 
-    // 디스크의 id가 version의 내용이 된다(version은 시작하지 않은 rig다).
-    bool Save(const BrushRig& version, uint64 id) noexcept {
-        const AssetId asset = FixedId(id);
-        return AddFiles(version) && manager->RefreshAssets(Span<const AssetId>(&asset, 1)).IsOk() &&
-               manager->Pump().IsOk() && manager->PendingRefreshes() == 0;
-    }
-
-    // 매니페스트를 검증하고 AssetManager·lane·캐시·UI 렌더러·해석기를 시작한다. refreshable이면
-    // 다시 저장할 수 있다(Save).
-    bool Start(bool refreshable = false) noexcept {
-        FillManifestHeader(manifest);
-        if (!ValidateCookedManifest(manifest, allocator)) {
+    // 디스크의 id가 version의 내용이 되고(version은 시작하지 않은 rig다) 두 캐시가 새 판을 준비해
+    // 보이게 한다. 옛 판은 ReleaseRetired까지 남는다. 해석기는 아직 부르지 않는다.
+    bool Refresh(const BrushRig& version, uint64 id) noexcept {
+        const AssetId assets[] = {FixedId(id)};
+        if (!AddFiles(version) || !manager->RefreshAssets(assets) || !manager->Pump()) {
             return false;
         }
 
-        if (!AddFiles(*this)) {
+        // 요청, 올리기, 통지, 머티리얼 칸이 차례로 끝난다.
+        for (uint32 round = 0; round < MaxRounds; ++round) {
+            if (!StepCaches()) {
+                return false;
+            }
+
+            if (textures->HasReadyNext() || materials->HasReadyNext()) {
+                break;
+            }
+        }
+
+        return PublishVersions();
+    }
+
+    // 준비된 새 판과 저장하지 않은 기본값을 보이게 한다(장면 연결의 PublishRefreshed 자리).
+    bool PublishVersions() noexcept {
+        Array<AssetId> changedTextures(allocator);
+        Array<AssetId> published(allocator);
+        Array<AssetId> refilled(allocator);
+        Array<RuntimeRenderTargetId> changedTargets(allocator);
+        (void)textures->PublishNext(changedTextures, changedTargets);
+        if (!published.TryReserve(materials->Count()) || !refilled.TryReserve(materials->Count())) {
+            return false;
+        }
+
+        (void)materials->PublishNext(
+            changedTextures.View(),
+            [](void*, AssetId, const MaterialRenderInfo&) noexcept {
+                return MaterialNextVerdict::Publish;
+            },
+            nullptr, published, refilled);
+        return true;
+    }
+
+    // 옛 판을 놓고 렌더 lane이 처리하기를 기다린다.
+    bool ReleaseRetired() noexcept {
+        materials->ReleaseRetired(materials->RetiredCount());
+        textures->ReleaseRetired(textures->RetiredCount());
+        return lane.DrainRetires().IsOk();
+    }
+
+    // 매니페스트를 검증하고 AssetManager·lane·캐시·UI 렌더러·해석기를 시작한다. refreshable이면
+    // 준비자가 있는 소스 모드다(Refresh).
+    bool Start(bool refreshable = false) noexcept {
+        FillManifestHeader(manifest);
+        if (!ValidateCookedManifest(manifest, allocator) || !AddFiles(*this)) {
             return false;
         }
 
@@ -494,8 +534,8 @@ struct BrushRig {
         return false;
     }
 
-    // 호스트 한 프레임이다(41.16절 7항 순서). 아직 읽는 기록이 있으면 참이다.
-    bool Frame() noexcept {
+    // 캐시의 한 프레임이다(해석기 앞까지).
+    bool StepCaches() noexcept {
         if (!Settle()) {
             return false;
         }
@@ -512,31 +552,30 @@ struct BrushRig {
 
         (void)textures->HandleNotices(notices.View());
         (void)textures->Update();
-        // 장면 연결이 없는 호스트의 순서다(RenderTargetTexture 6.1절).
-        changedTextures.Clear();
-        changedTargets.Clear();
-        const uint32 replaced = textures->PublishNext(changedTextures, changedTargets);
-        changedMaterials.Clear();
-        refilledMaterials.Clear();
-        CHECK(changedMaterials.TryReserve(materials->Count()) &&
-              refilledMaterials.TryReserve(materials->Count()));
-        const uint32 remade = materials->PublishNext(
-            changedTextures.View(),
-            [](void*, AssetId, const MaterialRenderInfo&) noexcept {
-                return MaterialNextVerdict::Publish;
-            },
-            nullptr, changedMaterials, refilledMaterials);
         (void)materials->Update();
-        const bool loading = brushes->Update();
-        materials->ReleaseRetired(remade);
-        textures->ReleaseRetired(replaced);
-        return loading;
+        return true;
     }
 
-    // 프레임을 몇 번 돈다(새 판을 만들고 바꿀 만큼).
+    // 호스트 한 프레임이다(41.16절 7항 순서). 아직 읽는 기록이 있으면 참이다.
+    bool Frame() noexcept {
+        return StepCaches() && brushes->Update();
+    }
+
+    // 장면 연결이 없는 호스트의 한 프레임이다(RenderTargetTexture 6.1절). 새 판을 보이게 하고,
+    // 해석기가 따라간 뒤에 옛 판을 놓는다.
+    bool PublishedFrame() noexcept {
+        if (!StepCaches() || !PublishVersions()) {
+            return false;
+        }
+
+        (void)brushes->Update();
+        return ReleaseRetired();
+    }
+
+    // 위 프레임을 몇 번 돈다(새 판을 만들고 바꿀 만큼).
     void RunFrames() noexcept {
         for (uint32 round = 0; round < MaxRounds; ++round) {
-            (void)Frame();
+            CHECK(PublishedFrame());
         }
     }
 
@@ -607,10 +646,6 @@ struct BrushRig {
     UniquePtr<ui::LaneUiRenderer> ui;
     UniquePtr<ui::UiAssetBrushes> brushes;
     Array<render::RenderNotice> notices{allocator};
-    Array<AssetId> changedTextures{allocator};
-    Array<RuntimeRenderTargetId> changedTargets{allocator};
-    Array<AssetId> changedMaterials{allocator};
-    Array<AssetId> refilledMaterials{allocator};
     bool ready = false;
 };
 
@@ -855,6 +890,159 @@ TEST(UiWorld_AssetBrushesMaterialInstance) {
     instance.Value().Release();
 }
 
+// 텍스처가 다시 저장되면 UI id는 그대로고 새 판의 handle을 읽는다. 그 텍스처를 쓰는 머티리얼과 이미
+// 만든 동적 인스턴스도 같은 id로 따라간다. 옛 handle은 Update 뒤에 놓아도 된다.
+TEST(UiWorld_AssetBrushesFollowsTextureVersion) {
+    BrushRig version;
+    REQUIRE(version.ready);
+    version.mip0[0] = 0xEE;
+    REQUIRE(version.AddTexture(TextureA, TextureAvailability::GPU));
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddMaterial(MaterialGood, TextureA));
+    REQUIRE(rig.Start(true));
+    auto texture = rig.brushes->Acquire(KeyOf(TextureA));
+    auto material = rig.brushes->Acquire(KeyOf(MaterialGood));
+    REQUIRE(texture && material);
+    REQUIRE(rig.Run());
+    const ui::UiTextureId id = rig.brushes->Find(KeyOf(TextureA)).texture;
+    const render::RenderHandle old = rig.ui->HandleOf(id);
+    auto dynamic = rig.brushes->CreateDynamicMaterial(KeyOf(MaterialGood));
+    REQUIRE(dynamic);
+
+    // 판이 그대로면 아무것도 바뀌지 않는다.
+    const uint64 before = rig.brushes->Revision();
+    CHECK(!rig.Frame());
+    CHECK(rig.brushes->Revision() == before);
+
+    REQUIRE(rig.Refresh(version, TextureA));
+    CHECK(rig.ui->HandleOf(id) == old);
+    (void)rig.brushes->Update();
+    CHECK(rig.brushes->Revision() == before + 1);
+    TextureRenderInfo info;
+    REQUIRE(rig.textures->Find(FixedId(TextureA), info));
+    CHECK(!(info.handle == old));
+    const ui::UiAssetState state = rig.brushes->Find(KeyOf(TextureA));
+    CHECK(state.status == ui::UiAssetStatus::Ready && state.texture == id);
+    CHECK(rig.ui->HandleOf(id) == info.handle);
+    CHECK(rig.ui->LiveTextures() == 1);
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).status == ui::UiAssetStatus::Ready);
+    CHECK(dynamic.Value()->Textures()[0] == id);
+
+    REQUIRE(rig.ReleaseRetired());
+    REQUIRE(rig.Run());
+    CHECK(rig.ui->HandleOf(id) == info.handle);
+    dynamic.Value().Reset();
+    material.Value().Release();
+    texture.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 0);
+    CHECK(rig.ui->LiveTextures() == 0 && rig.ui->LiveMaterials() == 0);
+}
+
+// 머티리얼이 다시 저장되면 새 id로 만들고 새 칸 텍스처를 쓴다. 옛 판이 놓인 뒤에도 동적 인스턴스를
+// 새 판의 기술로 만들고, 앞 판으로 만든 인스턴스의 칸 텍스처는 lease까지 산다.
+TEST(UiWorld_AssetBrushesFollowsMaterialVersion) {
+    BrushRig version;
+    REQUIRE(version.ready);
+    REQUIRE(version.AddTexture(TextureB, TextureAvailability::GPU));
+    REQUIRE(version.AddMaterial(MaterialGood, TextureB));
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddTexture(TextureB, TextureAvailability::GPU));
+    REQUIRE(rig.AddMaterial(MaterialGood, TextureA));
+    REQUIRE(rig.Start(true));
+    auto material = rig.brushes->Acquire(KeyOf(MaterialGood));
+    REQUIRE(material);
+    REQUIRE(rig.Run());
+    const ui::UiAssetState old = rig.brushes->Find(KeyOf(MaterialGood));
+    REQUIRE(old.status == ui::UiAssetStatus::Ready);
+    auto first = rig.brushes->CreateDynamicMaterial(KeyOf(MaterialGood));
+    REQUIRE(first);
+    const ui::UiTextureId firstTexture = first.Value()->Textures()[0];
+
+    REQUIRE(rig.Refresh(version, MaterialGood));
+    // 캐시는 바뀌었고 해석기는 아직 옛 칸을 쥐고 있다.
+    auto between = rig.brushes->CreateDynamicMaterial(KeyOf(MaterialGood));
+    CHECK(!between && between.Error() == ErrorCode::NotReady);
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).material == old.material);
+
+    // 새 칸 텍스처가 올라가는 동안은 옛 판을 보인다.
+    const uint64 before = rig.brushes->Revision();
+    CHECK(rig.brushes->Update());
+    CHECK(rig.brushes->Revision() == before);
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).status == ui::UiAssetStatus::Ready);
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).material == old.material);
+    REQUIRE(rig.Run());
+    CHECK(rig.brushes->Revision() == before + 1);
+    const ui::UiAssetState fresh = rig.brushes->Find(KeyOf(MaterialGood));
+    CHECK(fresh.status == ui::UiAssetStatus::Ready);
+    CHECK(!(fresh.material == old.material) && !fresh.material.IsNull());
+    REQUIRE(rig.ReleaseRetired());
+    REQUIRE(rig.Settle());
+
+    auto second = rig.brushes->CreateDynamicMaterial(KeyOf(MaterialGood));
+    REQUIRE(second);
+    const ui::UiTextureId secondTexture = second.Value()->Textures()[0];
+    CHECK(!(secondTexture == firstTexture));
+    TextureRenderInfo info;
+    REQUIRE(rig.textures->Find(FixedId(TextureB), info));
+    CHECK(rig.ui->HandleOf(secondTexture) == info.handle);
+    REQUIRE(rig.textures->Find(FixedId(TextureA), info));
+    CHECK(rig.ui->HandleOf(firstTexture) == info.handle);
+
+    first.Value().Reset();
+    second.Value().Reset();
+    CHECK(rig.ui->LiveMaterials() == 1);
+    material.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 0);
+    CHECK(rig.ui->LiveTextures() == 0 && rig.ui->LiveMaterials() == 0);
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 0);
+    CHECK(rig.textures->UsersOf(FixedId(TextureB)) == 0);
+}
+
+// UI가 그릴 수 없는 새 판이면 텍스처와 그것을 쓰는 머티리얼이 Failed가 되고 옛 id를 놓는다. 고쳐서
+// 다시 저장하면 둘 다 다시 Ready다.
+TEST(UiWorld_AssetBrushesRecoversFromFailedVersion) {
+    BrushRig broken;
+    REQUIRE(broken.ready);
+    REQUIRE(broken.AddTexture(TextureA, TextureAvailability::CPU));
+    BrushRig repaired;
+    REQUIRE(repaired.ready);
+    repaired.mip0[0] = 0xEE;
+    REQUIRE(repaired.AddTexture(TextureA, TextureAvailability::GPU));
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddMaterial(MaterialGood, TextureA));
+    REQUIRE(rig.Start(true));
+    auto texture = rig.brushes->Acquire(KeyOf(TextureA));
+    auto material = rig.brushes->Acquire(KeyOf(MaterialGood));
+    REQUIRE(texture && material);
+    REQUIRE(rig.Run());
+    REQUIRE(rig.brushes->Find(KeyOf(MaterialGood)).status == ui::UiAssetStatus::Ready);
+
+    REQUIRE(rig.Refresh(broken, TextureA));
+    (void)rig.brushes->Update();
+    CHECK(rig.brushes->Find(KeyOf(TextureA)).error == ErrorCode::Unsupported);
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).error == ErrorCode::Unsupported);
+    CHECK(rig.ui->LiveTextures() == 0 && rig.ui->LiveMaterials() == 0);
+    REQUIRE(rig.ReleaseRetired());
+    REQUIRE(rig.Run());
+
+    REQUIRE(rig.Refresh(repaired, TextureA));
+    (void)rig.brushes->Update();
+    REQUIRE(rig.Run());
+    CHECK(rig.brushes->Find(KeyOf(TextureA)).status == ui::UiAssetStatus::Ready);
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).status == ui::UiAssetStatus::Ready);
+    CHECK(rig.ui->LiveTextures() == 1 && rig.ui->LiveMaterials() == 1);
+    REQUIRE(rig.ReleaseRetired());
+    material.Value().Release();
+    texture.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 0);
+}
+
 // 캐시가 요청하지 못한 칸(텍스처 캐시가 닫힌 뒤 머티리얼을 풀었다)은 조용히 빈 칸으로 그리지 않고
 // 머티리얼을 그 오류로 Failed로 둔다(41.16절 6항).
 TEST(UiWorld_AssetBrushesRequestFailedSlot) {
@@ -896,7 +1084,7 @@ TargetShape(uint32 width, uint32 height,
 }
 
 // render target 에셋: 텍스처처럼 Ready가 된다. 크기를 바꾸면 UI id는 그대로이고 새 handle과 크기를
-// 보인다. 머티리얼 칸도 따라간다. 크기가 바뀐 때만 Revision이 오른다.
+// 보인다. 머티리얼 칸도 따라간다. 모양이 바뀔 때마다 Revision이 한 번 오른다.
 TEST(UiWorld_AssetBrushesFollowRenderTargetSize) {
     BrushRig rig;
     REQUIRE(rig.ready);
@@ -937,11 +1125,11 @@ TEST(UiWorld_AssetBrushesFollowRenderTargetSize) {
     CHECK(row->textures[0].handle == newHandle);
     CHECK(row->textures[0].extent.x == 16 && row->textures[0].extent.y == 32);
 
-    // 크기가 같고 형식만 바꾸면 배치를 다시 재지 않는다.
+    // 형식만 바꿔도 새 판이다.
     REQUIRE(rig.textures->ReshapeRenderTarget(
         FixedId(TargetAsset), TargetShape(16, 32, RenderTargetTextureFormat::RGBA8)));
     rig.RunFrames();
-    CHECK(rig.brushes->Revision() == revision + 1);
+    CHECK(rig.brushes->Revision() == revision + 2);
     CHECK(rig.ui->HandleOf(after.texture) == rig.InfoOf(FixedId(TargetAsset)).handle);
     CHECK(rig.ui->HandleOf(after.texture) != newHandle);
 }
@@ -965,7 +1153,7 @@ TEST(UiWorld_AssetBrushesFollowRenderTargetContent) {
 
     REQUIRE(rig.textures->WriteTarget(FixedId(TargetAsset)));
     REQUIRE(rig.textures->FinishRenderTargetWrite(FixedId(TargetAsset)));
-    (void)rig.Frame();
+    CHECK(rig.PublishedFrame());
     const uint64 written = rig.ui->TextureContentRevision(texture);
     CHECK(written > content);
     rig.RunFrames();
@@ -1062,90 +1250,6 @@ TEST(UiWorld_AssetBrushesMaterialContentFollowsRenderTarget) {
     CHECK(rig.ui->MaterialContentRevision(material) > written);
     CHECK(rig.brushes->Find(KeyOf(MaterialGood)).material == material);
     CHECK(rig.brushes->Revision() == revision);
-}
-
-// 다시 저장한 머티리얼은 새 판으로 다시 만든다. 이미 올라간 텍스처를 읽으면 비는 프레임이 없다. 옛
-// 판만 읽던 텍스처는 놓는다.
-TEST(UiWorld_AssetBrushesFollowSavedMaterial) {
-    BrushRig version;
-    REQUIRE(version.ready);
-    REQUIRE(version.AddTexture(TextureA, TextureAvailability::GPU));
-    REQUIRE(version.AddRenderTarget<RenderTargetTexture2D>(TargetAsset));
-    REQUIRE(version.AddMaterial(MaterialGood, TargetAsset));
-    BrushRig rig;
-    REQUIRE(rig.ready);
-    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
-    REQUIRE(rig.AddRenderTarget<RenderTargetTexture2D>(TargetAsset));
-    REQUIRE(rig.AddMaterial(MaterialGood, TextureA));
-    REQUIRE(rig.Start(true));
-    auto lease = rig.brushes->Acquire(KeyOf(MaterialGood));
-    auto target = rig.brushes->Acquire(KeyOf(TargetAsset));
-    REQUIRE(lease && target);
-    REQUIRE(rig.Run());
-    const ui::UiMaterialId before = rig.brushes->Find(KeyOf(MaterialGood)).material;
-    REQUIRE(!before.IsNull());
-    const uint64 revision = rig.brushes->Revision();
-
-    REQUIRE(rig.Save(version, MaterialGood));
-    bool hasGap = false;
-    for (uint32 round = 0; round < MaxRounds; ++round) {
-        (void)rig.Frame();
-        hasGap =
-            hasGap || rig.brushes->Find(KeyOf(MaterialGood)).status != ui::UiAssetStatus::Ready;
-    }
-
-    CHECK(!hasGap);
-    const ui::UiMaterialId after = rig.brushes->Find(KeyOf(MaterialGood)).material;
-    REQUIRE(!after.IsNull());
-    CHECK(after != before && rig.ui->LiveMaterials() == 1);
-    CHECK(rig.brushes->Revision() == revision + 1);
-    const ui::UiMaterialRow* row = rig.uiLane.Materials().Find(after);
-    REQUIRE(row != nullptr && row->textures.Size() == 1);
-    CHECK(row->textures[0].handle == rig.InfoOf(FixedId(TargetAsset)).handle);
-    // 남은 기록은 머티리얼과 render target이다.
-    CHECK(rig.brushes->RecordCount() == 2);
-    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 0);
-    // 새 판을 빌린 desc로 동적 머티리얼을 만든다.
-    CHECK(rig.brushes->CreateDynamicMaterial(KeyOf(MaterialGood)));
-    lease.Value().Release();
-    target.Value().Release();
-    CHECK(rig.brushes->RecordCount() == 0);
-    rig.Close();
-}
-
-// GPU에 올리던 텍스처를 CPU 전용으로 다시 저장하면 장치 텍스처가 없어진다. 놓은 handle을 그리지
-// 않고 실패로 바뀌며 한 번 알린다. 다시 GPU용으로 저장하면 돌아온다.
-TEST(UiWorld_AssetBrushesFollowSavedAvailability) {
-    BrushWarnings warnings;
-    REQUIRE(warnings.started);
-    BrushRig hidden;
-    REQUIRE(hidden.ready && hidden.AddTexture(TextureA, TextureAvailability::CPU));
-    BrushRig shown;
-    REQUIRE(shown.ready && shown.AddTexture(TextureA, TextureAvailability::GPU));
-    BrushRig rig;
-    REQUIRE(rig.ready && rig.AddTexture(TextureA, TextureAvailability::GPU));
-    REQUIRE(rig.Start(true));
-    auto lease = rig.brushes->Acquire(KeyOf(TextureA));
-    REQUIRE(lease);
-    REQUIRE(rig.Run());
-    const ui::UiTextureId texture = rig.brushes->Find(KeyOf(TextureA)).texture;
-    REQUIRE(!texture.IsNull());
-
-    REQUIRE(rig.Save(hidden, TextureA));
-    rig.RunFrames();
-    const ui::UiAssetState failed = rig.brushes->Find(KeyOf(TextureA));
-    CHECK(failed.status == ui::UiAssetStatus::Failed);
-    CHECK(failed.error == ErrorCode::Unsupported);
-    CHECK(rig.ui->HandleOf(texture).IsNull() && rig.ui->LiveTextures() == 0);
-    CHECK(warnings.Count() == 1);
-
-    REQUIRE(rig.Save(shown, TextureA));
-    rig.RunFrames();
-    const ui::UiAssetState restored = rig.brushes->Find(KeyOf(TextureA));
-    REQUIRE(restored.status == ui::UiAssetStatus::Ready);
-    CHECK(rig.ui->HandleOf(restored.texture) == rig.InfoOf(FixedId(TextureA)).handle);
-    CHECK(warnings.Count() == 1);
-    rig.Close();
 }
 
 // 실행 중 render target: 키가 번호를 그대로 담고, 에셋처럼 그리고 크기를 따라간다. 없는 번호는

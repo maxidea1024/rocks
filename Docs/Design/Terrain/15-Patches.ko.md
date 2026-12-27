@@ -231,7 +231,7 @@ static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Gui
 - 필드가 가리키는 묶음이 없으면 읽지 못한 텍스처와 같다(`NotFound`, 15.7절). 저장된 지형은 그대로다.
 - **병합.** 상태는 id다. 높이는 z₀ = 32768, k = 1로 읽고(NativePackedHeight와 같다) 부호화 필드와 channel은 쓰지 않는다. 풀어 둔 사본을 만들지 않고 묶음을 바로 샘플링한다(`TerrainPatchData::Sample`): 묶음은 바뀌지 않으므로 병합이 나눠 쥔다. 같은 id의 묶음이 여러 패치에 없으면 한 번만 알린다. alpha 소스가 SourceTextureChannel이면 묶음의 alpha이고 없으면 1이다. 텍스처 변환은 그대로 쓴다.
 - **소스 바꾸기.** 사람이나 도구가 편집하면 컴포넌트의 `AfterEdit`가 하고, 코드는 `SetHeightSource`가 한다. 함께 바뀌는 필드는 동반 필드로 알려 undo 한 번이 되돌린다.
-  - TextureAsset → Internal: 에셋의 해상도 그대로 묶음을 만들고 에셋 참조를 비운다. 높이는 지금의 부호화로 푼 heightmap 값이다: 32768 + 128 · `worldSpaceScale` / 지형 scale.Z · (v − `zeroInEncoding`)(UE `GetHeightConvertToNativeParams`). `worldSpaceScale`이 0이면 1로, 붙은 지형이 없으면 지형 scale.Z를 1로 본다(UE와 같다). alpha 소스가 SourceTextureChannel이면 그 channel을 묶음의 alpha로 담는다. UE는 에셋을 패치 해상도(기본 32)로 줄여 담는다. Rocks는 줄이지 않으므로 지형이 그대로다.
+  - TextureAsset → Internal: 에셋의 해상도 그대로 묶음을 만들고 에셋 참조를 비운다. 높이는 지금의 부호화로 푼 heightmap 값이다: 32768 + 128 · `worldSpaceScale` / 지형 scale.Z · (v − `zeroInEncoding`)(UE `GetHeightConvertToNativeParams`). `worldSpaceScale`이 0이면 1로, 붙은 지형이 없으면 지형 scale.Z를 1로 본다(UE와 같다). alpha 소스가 SourceTextureChannel이면 그 channel을 묶음의 alpha로 담는다. UE는 에셋을 패치 해상도(기본 32)로 줄여 담는다. Rocks는 줄이지 않으므로 지형이 그대로다. 지형이 담지 못하는 높이(±256 cm · 지형 scale.Z 밖)는 자르고 그 수를 Warning으로 알린다.
   - None → Internal: 빈 묶음이다. 높이는 32768, weight와 alpha는 255다(UE와 같다). 크기는 아래 해상도 규칙이다.
   - TextureAsset이나 None으로: `data`를 비운다. None이면 에셋 참조도 비운다. alpha 소스의 SourceTextureChannel도 None처럼 비운다.
   - 에셋을 읽지 못하면 Warning을 남기고 소스를 TextureAsset으로 둔다.
@@ -259,7 +259,7 @@ static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Gui
 Inspector와 선택 표시는 엔진의 공용 기능을 넓혀 쓰고, 지형은 무엇을 보일지만 준다(TND39). 지형만의 칸이나 그리기 경로는 없다.
 
 - **넣기.** 컴포넌트 더하기 메뉴의 Terrain 묶음에 "Terrain Circle Height Patch"와 "Terrain Texture Patch"가 나온다.
-- **지형 고르기.** `terrain`은 레벨의 지형 Actor를 고르는 행이다(RocksStrata 29장 ST6d13, `AllowedTypes = "rocks::Terrain"`). region은 고를 수 없다. 로드되지 않은 레벨의 지형이면 "Not Loaded"다.
+- **지형 고르기.** `terrain`은 레벨의 지형 Actor를 고르는 행이다(RocksStrata 29장 ST6d16, `AllowedTypes = "rocks::Terrain"`). region은 고를 수 없다. 로드되지 않은 레벨의 지형이면 "Not Loaded"다.
 - **지형을 바꾼 뒤.** 사용자가 `terrain`을 바꾸면 `editLayer`가 같은 편집에서 따라간다(UE `SetLandscape`). undo 하나로 둘 다 돌아간다.
 
   | 새 값 | `editLayer` |

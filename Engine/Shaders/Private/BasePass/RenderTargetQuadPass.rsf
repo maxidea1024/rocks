@@ -11,12 +11,22 @@
 //   AlphaHoldout             (0, a)
 //   ThinTranslucent          (더하는 색, 덮은 정도), 둘째 원본은 곱하는 투과
 //
+// 투과를 합성하는 머티리얼(MATERIAL_COMPOSES_TRANSMITTANCE)과 closure를 낸 머티리얼은 반투명 pass와 같은 합성을 조명 없이
+// 한다(Docs/Design/LayeredSurface 10.3절). L은 덮은 비율을 곱한 색, M은 배경에 곱하는 투과다:
+//   Opaque·Masked            (L, 1)
+//   Translucent, 색 투과     (L, 1 − mean(M)), 둘째 원본은 M
+//   Additive                 (L, 0)
+//   Modulate                 (M, 0)
+//   AlphaComposite           (L, a)
+//   AlphaHoldout             (0, 덮은 비율)
+//
 // View는 대상을 위에서 내려다보는 직교 view다. MeshDraw.instanceListOffset은 색의 상한이다
 // (RenderTargetQuadClampHalf — C++ RendererTargetDraws.cpp와 같다). 인스턴스 번호를 읽지 않으므로 비어 있는 칸이다.
 // 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 0
+#define MATERIAL_PASS_LAYERED_SURFACE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Common/StageOutputs.rsh"
 
@@ -31,8 +41,25 @@
 #if THIN_TRANSLUCENT_MATERIAL
 #include "/Engine/Private/Shading/ThinTranslucent.rsh"
 #endif
+#ifndef MATERIAL_COMPOSES_TRANSMITTANCE
+#define MATERIAL_COMPOSES_TRANSMITTANCE 0
+#endif
+// 표면을 L과 M으로 합성하는가다.
+#if !THIN_TRANSLUCENT_MATERIAL && (MATERIAL_COMPOSES_TRANSMITTANCE || defined(MATERIAL_LAYERED_CLOSURES))
+#define TARGET_QUAD_COMPOSITION 1
+#else
+#define TARGET_QUAD_COMPOSITION 0
+#endif
+#if TARGET_QUAD_COMPOSITION && defined(MATERIAL_LAYERED_CLOSURES)
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/Layered/LayeredClosurePlacement.rsh"
+#endif
 
-#if THIN_TRANSLUCENT_MATERIAL && DUAL_SOURCE_COLOR_BLENDING_ENABLED
+// 번역기는 얇은 투명과 색 투과 블렌드에만 DUAL_SOURCE_COLOR_BLENDING_ENABLED를 정의한다.
+#define TARGET_QUAD_DUAL_SOURCE                                                                                        \
+    (DUAL_SOURCE_COLOR_BLENDING_ENABLED &&                                                                             \
+     (THIN_TRANSLUCENT_MATERIAL || (TARGET_QUAD_COMPOSITION && MATERIAL_BLEND_TRANSLUCENT_COLORED_TRANSMITTANCE)))
+#if TARGET_QUAD_DUAL_SOURCE
 ROCKS_PIXEL_OUTPUT_DUAL_SOURCE(RenderTargetQuadOutput, float4, float4)
 #else
 ROCKS_PIXEL_OUTPUT_1(RenderTargetQuadOutput, float4)
@@ -70,6 +97,85 @@ float3 RenderTargetQuadClamp(float3 color) {
                : color;
 }
 
+#if TARGET_QUAD_COMPOSITION
+struct RenderTargetQuadSurface {
+    // 내는 빛이다. 덮은 비율을 이미 곱했다.
+    float3 luminance;
+    // 덮은 비율과, 덮은 부분이 뒤의 색을 통과시키는 비율이다.
+    float coverage;
+    float3 transmittance;
+};
+
+#if defined(MATERIAL_LAYERED_CLOSURES)
+RenderTargetQuadSurface ComposeRenderTargetQuad(MaterialInputs inputs, SurfaceAttributes surface, float opacity) {
+    LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
+    closures.ambientOcclusion = 1.0;
+    EvaluateMaterialLayeredClosures(inputs, closures);
+    LayeredClosureFrame frame;
+    frame.cameraVector = inputs.cameraVector;
+#if MATERIAL_TANGENT_SPACE_NORMAL
+    frame.normalSign = inputs.twoSidedSign;
+#else
+    frame.normalSign = 1.0;
+#endif
+    frame.mirror = false;
+    const PlacedLayeredClosures placed = PlaceLayeredClosures(closures, frame);
+    RenderTargetQuadSurface result;
+    result.luminance = float3(0.0, 0.0, 0.0);
+    [unroll]
+    for (uint index = 0u; index < MATERIAL_LAYERED_CLOSURES; ++index) {
+        result.luminance += placed.slabs[index].weight * max(closures.items[index].emissive, 0.0);
+    }
+
+#if MATERIAL_BLEND_ALPHA_COMPOSITE
+    result.coverage = opacity;
+    result.transmittance = float3(0.0, 0.0, 0.0);
+#else
+    result.coverage = saturate(placed.root.coverage);
+    result.transmittance = saturate(placed.root.throughput);
+#endif
+    return result;
+}
+#else
+RenderTargetQuadSurface ComposeRenderTargetQuad(MaterialInputs inputs, SurfaceAttributes surface, float opacity) {
+    RenderTargetQuadSurface result;
+#if MATERIAL_BLEND_ALPHA_COMPOSITE
+    result.luminance = surface.emissive;
+#else
+    result.luminance = surface.emissive * opacity;
+#endif
+    result.coverage = opacity;
+#if defined(MATERIAL_HAS_TRANSMITTANCE)
+    result.transmittance = EvaluateMaterialTransmittance(inputs);
+#else
+    result.transmittance = float3(0.0, 0.0, 0.0);
+#endif
+    return result;
+}
+#endif
+
+void WriteRenderTargetQuad(RenderTargetQuadSurface surface, inout RenderTargetQuadOutput output) {
+#if MATERIAL_BLEND_ADDITIVE
+    output.target0 = float4(RenderTargetQuadClamp(surface.luminance), 0.0);
+#elif MATERIAL_BLEND_ALPHA_HOLDOUT
+    output.target0 = float4(0.0, 0.0, 0.0, surface.coverage);
+#elif MATERIAL_BLEND_OPAQUE || MATERIAL_BLEND_MASKED
+    output.target0 = float4(RenderTargetQuadClamp(surface.luminance), 1.0);
+#else
+    const float3 passed = lerp(float3(1.0, 1.0, 1.0), surface.transmittance, surface.coverage);
+#if MATERIAL_BLEND_MODULATE
+    output.target0 = float4(passed, 0.0);
+#else
+    output.target0 =
+        float4(RenderTargetQuadClamp(surface.luminance), saturate(1.0 - dot(passed, float3(1.0, 1.0, 1.0) / 3.0)));
+#if TARGET_QUAD_DUAL_SOURCE
+    output.target1 = float4(passed, 1.0);
+#endif
+#endif
+#endif
+}
+#endif
+
 RenderTargetQuadOutput RenderTargetQuadPixel(VertexInputVaryings varyings) {
     const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, true);
     MeshPassClipMask(inputs);
@@ -88,9 +194,11 @@ RenderTargetQuadOutput RenderTargetQuadPixel(VertexInputVaryings varyings) {
     const float3 passed = lerp(float3(1.0, 1.0, 1.0), thin.transmittance, thin.coverage);
     output.target0 = float4(RenderTargetQuadClamp(thin.luminance),
                             saturate(1.0 - dot(passed, float3(1.0, 1.0, 1.0) / 3.0)));
-#if DUAL_SOURCE_COLOR_BLENDING_ENABLED
+#if TARGET_QUAD_DUAL_SOURCE
     output.target1 = float4(passed, 1.0);
 #endif
+#elif TARGET_QUAD_COMPOSITION
+    WriteRenderTargetQuad(ComposeRenderTargetQuad(inputs, surface, opacity), output);
 #elif MATERIAL_BLEND_ADDITIVE
     output.target0 = float4(RenderTargetQuadClamp(surface.emissive * opacity), 0.0);
 #elif MATERIAL_BLEND_MODULATE

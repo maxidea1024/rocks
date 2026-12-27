@@ -137,11 +137,7 @@ bool EvaluateAdditiveClipPose(const PoseSkeleton& bones, const ClipBinding& bind
     ROCKS_ASSERT(local.Size() == bones.BoneCount() && baseLocal.Size() == bones.BoneCount());
     const Span<const uint16> evaluate = required.Evaluate();
     if (!IsValidAdditive(input)) {
-        // UE ResetToAdditiveIdentity: 적용해도 pose가 바뀌지 않는 값이다.
-        for (const uint16 bone : evaluate) {
-            local[bone] = Transform3f(Quat::Identity(), Vec3::Zero(), Vec3::Zero());
-        }
-
+        ResetToAdditiveIdentity(evaluate, local);
         return false;
     }
 

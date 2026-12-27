@@ -90,7 +90,7 @@ public:
 
     // 놓을 grass나 견줄 Polyte 묶음이 남았으면 화면이 가만히 있어도 편집 World의 프레임을 이어
     // 간다.
-    bool NeedsEditorFrame() const noexcept override {
+    bool WantsEditorFrame() const noexcept override {
         return grass_.HasPendingWork() || HasGrassMapsPending() ||
                (world_ != nullptr && polyte_.HasPendingWork(*world_, renderInputSerial_));
     }
@@ -399,7 +399,7 @@ public:
     }
 
     // grass map을 만들 일이 남았음을 알린다(에디터의 TerrainGrassBuilder). 참인 동안
-    // NeedsEditorFrame이 참이라 화면이 가만히 있어도 프레임이 이어진다.
+    // WantsEditorFrame이 참이라 화면이 가만히 있어도 프레임이 이어진다.
     void SetGrassMapsPending(bool isPending) noexcept {
         grassMapsPending_ = isPending;
     }

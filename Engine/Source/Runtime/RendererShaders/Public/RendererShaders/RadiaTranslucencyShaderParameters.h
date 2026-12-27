@@ -25,6 +25,11 @@ struct alignas(16) RadiaTranslucencyParameters {
     // 앞 pass가 쓴 볼륨과, 지난 프레임의 볼륨이다.
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaTranslucencyVolume;
     GraphTextureParameter<shader::ShaderTexture2D<>> radiaPreviousTranslucency;
+    // 하드웨어 광선 추적의 장면이다(RayTracing/RaySceneCommon.rsh).
+    // RadiaTranslucencyRayTraceCompute만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
     // 전역 거리장과 surface cache, 하늘이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> globalDistanceFieldClipmaps;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;

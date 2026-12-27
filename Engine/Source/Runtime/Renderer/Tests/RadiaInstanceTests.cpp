@@ -21,6 +21,7 @@ using namespace rocks::render;
 
 namespace radia_instance_tests_file {
 
+using renderer_test::AllSlots;
 using renderer_test::GroupAddOf;
 using renderer_test::GroupChanges;
 using renderer_test::GroupId;
@@ -30,6 +31,7 @@ using renderer_test::GroupUpdate;
 using renderer_test::GroupValues;
 using renderer_test::InstanceAddOf;
 using renderer_test::InstanceId;
+using renderer_test::MakeLinePayload;
 using renderer_test::PlainInstanceFlags;
 using renderer_test::RadiaBench;
 using renderer_test::TranslationOf;
@@ -135,19 +137,14 @@ bool CapturesOnly(RadiaBench& bench, const SceneInstance& instance) noexcept {
     return !bench.radia.SurfaceCache().Captures().IsEmpty();
 }
 
-// 자리 count개가 X로 300 cm 간격인 묶음이다. customDataCount개의 값은 0이다.
+// 자리 count개가 X로 300 cm 간격인 묶음이다. 자리마다 custom data가 customDataCount개 있다. 개수를
+// 정하는 갱신은 모든 자리를 담아야 한다.
 bool AddLine(RadiaBench& bench, uint32 count, uint32 customDataCount = 0) noexcept {
-    const float zeros[4] = {};
-    GroupUpdate update(bench.allocator, GroupId(0), GroupValues(count, customDataCount));
-    for (uint32 slot = 0; slot < count; ++slot) {
-        update.Spawn(slot, GroupLocalAt(300.0 * slot, 0.0, 0.0));
-        if (customDataCount != 0) {
-            update.Custom(slot, Span<const float>(zeros, customDataCount));
-        }
-    }
-
+    const render::RenderInstanceGroupUpdate update =
+        AllSlots(GroupId(0), GroupValues(count, customDataCount),
+                 MakeLinePayload(bench.allocator, count, 300.0, customDataCount));
     const RenderInstanceAdd add = GroupAddOf(0, TranslationOf(0.0));
-    return bench.Apply(GroupChanges(update.View(), &add)) && bench.Settle();
+    return bench.Apply(GroupChanges(update, &add)) && bench.Settle();
 }
 
 // 회전, 거울상, 비균일 배율, 너무 작은 인스턴스, 기울어진 변환, 빈 자리가 섞인 묶음이다. 인스턴스의

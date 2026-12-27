@@ -5,6 +5,7 @@
 #include <AnimationRuntime/RootMotion.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks {
@@ -96,6 +97,33 @@ Transform3f ExtractRootMotion(const ClipBinding& binding, const ClipPlayback& pl
         current = previous;
     }
 
+    return motion.Transform();
+}
+
+Transform3f ExtractRootMotion(const ClipBinding& binding, const ClipPlayback& playback,
+                              const ClipPoseContext& context, const ClipTravel& travel,
+                              const AdditiveClipInput* additive) noexcept {
+    const auto between = [&](double from, double to) noexcept {
+        return ExtractRootMotionFromRange(binding, playback, from, to, context, additive);
+    };
+    if (travel.loops == 0) {
+        return travel.Moved() ? between(travel.startSeconds, travel.endSeconds)
+                              : Transform3f::Identity();
+    }
+
+    const bool forward = travel.loops > 0;
+    const double exit = forward ? playback.Length() : 0.0;
+    const double entry = forward ? 0.0 : playback.Length();
+    RootMotionAccumulator motion;
+    motion.Accumulate(between(travel.startSeconds, exit));
+    if (const int32 laps = math::Abs(travel.loops) - 1; laps > 0) {
+        const Transform3f lap = between(entry, exit);
+        for (int32 index = 0; index < laps; ++index) {
+            motion.Accumulate(lap);
+        }
+    }
+
+    motion.Accumulate(between(entry, travel.endSeconds));
     return motion.Transform();
 }
 

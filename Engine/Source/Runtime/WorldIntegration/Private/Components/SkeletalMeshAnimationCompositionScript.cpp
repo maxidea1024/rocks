@@ -26,6 +26,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshScriptNames.h"
 
 // Sparks가 부르는 컴포지션 함수와 스크립트용 이벤트다(Docs/Design/AnimationComposition 6.11절).
 namespace rocks {
@@ -34,32 +35,6 @@ namespace skeletal_mesh_composition_script {
 
 constexpr LogCategory LogSkeletalMeshCompositionScript{
     "WorldIntegration.SkeletalMeshCompositionScript"};
-
-// text의 이름이다. 빈 글자는 빈 이름이다. 오류: World에 없으면 Unsupported, 이름 pool의 오류.
-Result<Name> InternName(const SkeletalMeshComponent& mesh, StringView text) noexcept {
-    if (text.IsEmpty()) {
-        return Result<Name>::Success(Name{});
-    }
-
-    NamePool* names = mesh.HasWorld() ? mesh.GetWorld().Objects().Names() : nullptr;
-    return names != nullptr ? names->TryIntern(text)
-                            : Result<Name>::Failure(ErrorCode::Unsupported);
-}
-
-// name의 글자를 out에 쓴다. 빈 이름은 빈 글자다. 오류: World에 없으면 Unsupported, 할당 실패.
-Result<void> CopyNameText(const SkeletalMeshComponent& mesh, Name name, String& out) noexcept {
-    if (name.IsNone()) {
-        return out.TryAssign({});
-    }
-
-    NamePool* names = mesh.HasWorld() ? mesh.GetWorld().Objects().Names() : nullptr;
-    if (names == nullptr) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    auto lease = names->Acquire(name);
-    return lease ? out.TryAssign(lease.Value().View()) : Result<void>::Failure(lease.Error());
-}
 
 // seconds만 준 블렌드다(곡선은 Hermite).
 Optional<AnimationCompositionBlendOverride> BlendOf(const Optional<float>& seconds) noexcept {
@@ -77,7 +52,7 @@ Optional<AnimationCompositionBlendOverride> BlendOf(const Optional<float>& secon
 Result<AnimationCompositionHandle> SkeletalMeshComponent::ScriptPlayAnimationComposition(
     const SoftObjectRef<AnimationComposition>& composition, float playRate,
     StringView startSection) noexcept {
-    auto section = skeletal_mesh_composition_script::InternName(*this, startSection);
+    auto section = skeletal_mesh_script::InternName(*this, startSection);
     if (!section) {
         return Result<AnimationCompositionHandle>::Failure(section.Error());
     }
@@ -103,7 +78,7 @@ Result<AnimationCompositionHandle> SkeletalMeshComponent::ScriptPlayClipInSlot(
     const SoftObjectRef<AnimationClip>& clip, StringView slot, float blendInTime,
     float blendOutTime, float playRate, float loopCount, float blendOutTriggerTime,
     float startPosition) noexcept {
-    auto name = skeletal_mesh_composition_script::InternName(*this, slot);
+    auto name = skeletal_mesh_script::InternName(*this, slot);
     if (!name) {
         return Result<AnimationCompositionHandle>::Failure(name.Error());
     }
@@ -127,7 +102,7 @@ SkeletalMeshComponent::ScriptStopAnimationComposition(AnimationCompositionHandle
 
 Result<void> SkeletalMeshComponent::ScriptStopAnimationCompositionsInGroup(
     StringView slotGroup, Optional<float> blendOutTime) noexcept {
-    auto group = skeletal_mesh_composition_script::InternName(*this, slotGroup);
+    auto group = skeletal_mesh_script::InternName(*this, slotGroup);
     return group ? StopAnimationCompositionsInGroup(
                        group.Value(), skeletal_mesh_composition_script::BlendOf(blendOutTime))
                  : Result<void>::Failure(group.Error());
@@ -141,19 +116,19 @@ SkeletalMeshComponent::ScriptStopAllAnimationCompositions(Optional<float> blendO
 Result<void>
 SkeletalMeshComponent::ScriptJumpToAnimationCompositionSection(AnimationCompositionHandle handle,
                                                                StringView section) noexcept {
-    auto name = skeletal_mesh_composition_script::InternName(*this, section);
+    auto name = skeletal_mesh_script::InternName(*this, section);
     return name ? JumpToAnimationCompositionSection(handle, name.Value())
                 : Result<void>::Failure(name.Error());
 }
 
 Result<void> SkeletalMeshComponent::ScriptSetNextAnimationCompositionSection(
     AnimationCompositionHandle handle, StringView section, StringView next) noexcept {
-    auto name = skeletal_mesh_composition_script::InternName(*this, section);
+    auto name = skeletal_mesh_script::InternName(*this, section);
     if (!name) {
         return Result<void>::Failure(name.Error());
     }
 
-    auto nextName = skeletal_mesh_composition_script::InternName(*this, next);
+    auto nextName = skeletal_mesh_script::InternName(*this, next);
     return nextName ? SetNextAnimationCompositionSection(handle, name.Value(), nextName.Value())
                     : Result<void>::Failure(nextName.Error());
 }
@@ -166,8 +141,7 @@ Optional<AnimationCompositionScriptStatus> SkeletalMeshComponent::ScriptFindAnim
     }
 
     AnimationCompositionScriptStatus status(slotLayers_.GetAllocator());
-    if (auto copied =
-            skeletal_mesh_composition_script::CopyNameText(*this, found->section, status.section);
+    if (auto copied = skeletal_mesh_script::CopyNameText(*this, found->section, status.section);
         !copied) {
         Log::Warning(skeletal_mesh_composition_script::LogSkeletalMeshCompositionScript,
                      "Animation {Asset} status is not returned to the script: {Error}",
@@ -207,9 +181,9 @@ void SkeletalMeshComponent::BroadcastScriptClipEvent(const SkeletalMeshClipEvent
 
     String name(slotLayers_.GetAllocator());
     String type(slotLayers_.GetAllocator());
-    auto copied = skeletal_mesh_composition_script::CopyNameText(*this, event.name, name);
+    auto copied = skeletal_mesh_script::CopyNameText(*this, event.name, name);
     if (copied) {
-        copied = skeletal_mesh_composition_script::CopyNameText(*this, event.type, type);
+        copied = skeletal_mesh_script::CopyNameText(*this, event.type, type);
     }
 
     if (!copied) {
@@ -232,9 +206,7 @@ void SkeletalMeshComponent::BroadcastScriptCompositionChange(
     }
 
     String section(slotLayers_.GetAllocator());
-    if (auto copied =
-            skeletal_mesh_composition_script::CopyNameText(*this, change.section, section);
-        !copied) {
+    if (auto copied = skeletal_mesh_script::CopyNameText(*this, change.section, section); !copied) {
         Log::Warning(skeletal_mesh_composition_script::LogSkeletalMeshCompositionScript,
                      "Animation {Asset} change is not sent to scripts: {Error}", change.composition,
                      ErrorCodeName(copied.Error()));

@@ -182,6 +182,7 @@ bool DecalClassicActive(Pin pin, BlendMode blend) noexcept {
 
     switch (blend) {
     case BlendMode::Translucent:
+    case BlendMode::TranslucentColoredTransmittance:
         return pin == Pin::EmissiveColor || pin == Pin::Normal || pin == Pin::Metallic ||
                pin == Pin::Specular || pin == Pin::BaseColor || pin == Pin::Roughness ||
                pin == Pin::Opacity || pin == Pin::AmbientOcclusion;
@@ -572,10 +573,12 @@ MaterialOutputPinLabel MaterialOutputPinDisplayName(MaterialOutputPin pin,
                                    {ShadingModelPreset::Eye, "Curvature"}};
         return ModelPinName(models, names, "Metallic");
     }
+
     case Pin::Normal: {
         const ModelName names[] = {{ShadingModelPreset::Hair, "Tangent"}};
         return ModelPinName(models, names, "Normal");
     }
+
     case Pin::WorldPositionOffset:
         return PlainLabel(ui ? StringView("Screen Position") : StringView("World Position Offset"));
     case Pin::SubsurfaceColor: {
@@ -586,6 +589,7 @@ MaterialOutputPinLabel MaterialOutputPinDisplayName(MaterialOutputPin pin,
         const ModelName names[] = {{ShadingModelPreset::Cloth, "Fuzz Color"}};
         return ModelPinName(models, names, "Subsurface Color");
     }
+
     case Pin::CustomData0: {
         const ModelName names[] = {{ShadingModelPreset::ClearCoat, "Clear Coat"},
                                    {ShadingModelPreset::Hair, "Backlit"},
@@ -594,17 +598,20 @@ MaterialOutputPinLabel MaterialOutputPinDisplayName(MaterialOutputPin pin,
                                    {ShadingModelPreset::SubsurfaceProfile, "Curvature"}};
         return ModelPinName(models, names, "Custom Data 0");
     }
+
     case Pin::CustomData1: {
         const ModelName names[] = {{ShadingModelPreset::ClearCoat, "Clear Coat Roughness"},
                                    {ShadingModelPreset::Eye, "Iris Distance"}};
         return ModelPinName(models, names, "Custom Data 1");
     }
+
     case Pin::Refraction: {
         MaterialOutputPinLabel label = PlainLabel("Refraction (");
         AppendLabel(label, RefractionSuffix(traits.refractionMethod));
         AppendLabel(label, ")");
         return label;
     }
+
     default:
         return PlainLabel(MaterialOutputPinInfoOf(pin).displayName);
     }

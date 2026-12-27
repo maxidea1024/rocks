@@ -23,7 +23,7 @@ namespace rocks::editor {
 
 class ClassPickerRowSource;
 
-// 클래스 고르기 창의 [검색 상자] / [목록]이다(Docs/Design/RocksStrata 54.4절). 검색 글과 고른 줄을
+// 클래스 고르기 창의 [검색 상자] / [목록]이다(Docs/Design/RocksStrata 56.4절). 검색 글과 고른 줄을
 // 갖는다.
 //
 // 사용 예(ClassPickerDialog):

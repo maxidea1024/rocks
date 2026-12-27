@@ -6,7 +6,7 @@
 
 namespace rocks::editor {
 
-// 배치가 필드 행 이름 앞에 두는 체크 상자다(Docs/Design/RocksStrata 29장 ST6d11 — UE
+// 배치가 필드 행 이름 앞에 두는 체크 상자다(Docs/Design/RocksStrata 29장 ST6d14 — UE
 // FLandscapeProxyUIDetails의 덮어쓰기 상자). 상자가 행을 여닫고, 여닫는 뜻과 쓰기는 배치 주인이
 // 정한다. InspectorLayoutBuilder::SetFieldToggle에 넘긴다.
 //

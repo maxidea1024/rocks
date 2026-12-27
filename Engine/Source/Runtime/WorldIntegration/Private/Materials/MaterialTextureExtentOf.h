@@ -9,8 +9,7 @@ namespace rocks {
 
 // 머티리얼의 텍스처 크기 노드가 읽을 값이다(RenderTextureExtent의 규칙). GPU 텍스처가 없으면
 // (0, 0, 0)이다.
-inline render::RenderTextureExtent
-MaterialTextureExtentOf(const TextureRenderInfo& info) noexcept {
+inline render::RenderTextureExtent MaterialTextureExtentOf(const TextureRenderInfo& info) noexcept {
     if (info.handle.IsNull()) {
         return render::RenderTextureExtent{};
     }

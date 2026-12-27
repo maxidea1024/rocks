@@ -42,6 +42,7 @@
 머티리얼 캐시의 추가 규칙:
 
 - 텍스처 표가 가리키는 텍스처가 `PublishNext`로 바뀌면, 머티리얼은 새로 로드하지 않고 desc의 텍스처 칸만 새 handle로 다시 채운다. `refilledMaterials`로 알린다.
+- 편집기가 아직 적용하지 않은 수 기본값(`SetDraftDefaults`)도 새 판 없이 desc의 값만 바꾸고 `refilledMaterials`로 알린다([MaterialEditor 15.9절](../MaterialEditor/15-InstancesAndFunctions.ko.md) MED116).
 - 바뀐 텍스처의 차원이 다르면(2D → 배열) 그 칸을 비우고 Warning을 남긴다. 옛 셰이더는 옛 차원으로 읽는다. 머티리얼의 새 판이 오면 새 handle로 그린다.
 - 텍스처를 저장하면 AssetManager가 그 텍스처를 가리키는 머티리얼도 지난 판으로 만든다(22.9절 EPS13). 텍스처가 먼저 바뀌어 위 규칙으로 보이고, 머티리얼은 그다음에 바뀐다.
 - `Next` 머티리얼은 쓰는 텍스처가 새 판을 준비하는 동안(`TextureRenderInfo::refreshing`) Ready가 되지 않는다. 새 셰이더가 옛 차원의 텍스처를 읽는 프레임이 없다. 처음 보이는 머티리얼은 기다리지 않고 그 칸을 비워 두었다가 텍스처가 바뀔 때 채운다. 연결이 첫 머티리얼을 기다리므로 여기서 막으면 화면 전체가 멈춘다. 비워 둔 칸은 그 텍스처의 새 판이 실패해도 채운다(옛 텍스처를 쓴다).
@@ -54,10 +55,10 @@
 1. 월드마다 `ComponentAssetLoader::RequestChangedAssets()`를 부른 다음, 텍스처 → SVT → 머티리얼 순으로 `PublishNext()`를 부른다.
 2. 머티리얼은 셰이더 묶음 판정(`JudgeMaterialShaderReadiness` — 첫 판과 같은 규칙, 대상만 그 desc)이 `Ready`나 `NotSource`일 때만 바꾼다. 실패 갈래면 그 `Next`를 버리고 STD312를 따른다.
 3. 바뀐 머티리얼이 렌더러에 있으면(`added`) `replaceNeeded`를 세운다. 없으면 보통 추가가 새 desc를 싣는다.
-   - profile·SVT 사용자는 새 desc로 새로 잡고, 옛 것은 새 것을 잡은 다음 놓는다. 같은 profile이 0이 되는 순간이 없다. 이미 있는 profile은 새 값을 `subsurfaceProfileUpdates`·`toonProfileUpdates`로 보낸다.
+   - profile·SVT 사용자는 새 desc로 새로 잡고, 옛 것은 새 것을 잡은 다음 놓는다. 같은 profile이 0이 되는 순간이 없다. 이미 있는 profile은 새 값을 `subsurfaceProfileUpdates`·`toonProfileUpdates`·`specularProfileUpdates`로 보낸다.
    - SVT의 새 판은 렌더러 id도 새로 받는다. 옛 id의 제거를 놓기 줄에 넣고, 쓰는 머티리얼을 다시 싣는다. 아직 추가하지 않은 SVT면 id를 그대로 쓴다.
    - `replaceNeeded`인 머티리얼은 packet의 `materialReplaces`에 싣는다. 수락되면 지우고, 거부되면 다음 packet에 다시 싣는다. desc의 텍스처 표는 packet arena에 복사한다. 캐시가 다음 프레임에 그 표를 제자리에서 고친다.
-   - 텍스처 칸만 다시 채운 머티리얼은 profile 목록을 새로 잡지 않는다. 그 머티리얼이 쥔 옛 profile 값이 다른 머티리얼의 새 값을 덮지 않게 하기 위해서다. toon profile의 패턴 텍스처만 새 handle로 옮겨 `toonProfileUpdates`로 보낸다.
+   - 텍스처 칸만 다시 채운 머티리얼은 profile 목록을 새로 잡지 않는다. 그 머티리얼이 쥔 옛 profile 값이 다른 머티리얼의 새 값을 덮지 않게 하기 위해서다. toon profile의 패턴 텍스처와 specular profile의 텍스처만 새 handle로 옮겨 각 갱신 목록으로 보낸다.
 4. 준비에 실패해 기본 머티리얼로 그리던 section·지형의 머티리얼이 새 판을 얻으면 다시 그린다(49.5절).
 5. 바뀐 텍스처를 쓰는 광원에 `valuesDirty`를 세운다. sky는 장면 sky도 다시 보낸다. 바뀐 텍스처를 쓰는 라이트맵 atlas는 `lightmapAtlasReplaces`로 바꾼다(Renderer 30.6.11절).
 6. 이번에 나온 옛 자원은 `Retiring` 항목 하나(`Superseded`)로 묶어, 마커가 도달하면 `ReleaseRetired`를 부른다. 마커는 옛 자원을 가리키는 것이 남지 않은 다음에 단다: 싣지 못한 머티리얼 replace·라이트맵 atlas replace와 toon profile 갱신이 없고, 값을 다시 보내야 하는 광원이 남은 월드가 없을 때다. profile·SVT 제거도 replace가 남아 있으면 미룬다(렌더러가 `Busy`로 거부한다). 옛 메시 id의 제거는 기존 `Unuse` 길이 싣는다.
@@ -67,7 +68,7 @@
 렌더러:
 
 - `SceneChangeList::materialReplaces`(`RenderMaterialAdd`와 같은 꼴)는 `materialAdds` 다음, `materialUpdates` 앞에 적용한다.
-- `RenderMaterialTable::Replace(id, desc)`: 없는 id `StaleHandle`, 나머지 검증은 `Add`와 같다. 실패하면 행이 그대로다. 렌더러 전체의 추가·교체 단계는 실패한 교체의 내용을 `DropContent(id)`로 비운다. 보내는 쪽은 packet이 수락된 뒤 옛 텍스처를 놓으므로, 옛 내용을 남기면 사라진 텍스처를 가리킨다. 성공하면 revision을 1 올리고 바뀐 목록에 넣어, 장면·지형이 section 판정을 다시 한다.
+- `RenderMaterialTable::Replace(id, desc)`: 없는 id `StaleHandle`, 나머지 검증은 `Add`와 같다. 실패하면 행이 그대로다. 렌더러 전체의 추가·교체 단계는 실패한 교체의 내용을 `DropContent(id)`로 비운다. 보내는 쪽은 packet이 수락된 뒤 옛 텍스처를 놓으므로, 옛 내용을 남기면 사라진 텍스처를 가리킨다. 비운 행은 다음 교체까지 값 갱신을 조용히 넘긴다. 실패한 값 갱신도 같은 까닭으로 파라미터 표만 `DropParameters(id)`로 비우고, 다음 갱신이 되살린다. 성공하면 revision을 1 올리고 바뀐 목록에 넣어, 장면·지형이 section 판정을 다시 한다.
 - 머티리얼 revision을 기억하는 자리는 둘이고 모두 새 판을 본다. GPU 자원(`RendererGpu::PrepareMaterial`)은 쓸 때마다 행의 revision과 비교하므로 decal·광원 함수·구름·이종 볼륨·안개 voxel화도 다시 만든다. 그림자 캐시는 렌더러 전체의 `MaterialRevision()`으로 버린다. 지형은 머티리얼을 프레임마다 고르고 기억한 값은 로그에만 쓴다.
 
 ### 49.5 메시와 컴포넌트

@@ -252,7 +252,7 @@ private:
     Span<const StringView> paths_;
 };
 
-// 지형 grass 종류(23.3절 1번): 없는 grass 종류는 머티리얼에서, 없는 정적 메시는 grass 종류에서만
+// 지형 grass 종류(24.3절 1번): 없는 grass 종류는 머티리얼에서, 없는 정적 메시는 grass 종류에서만
 // 경고이고 다른 에셋의 없는 정적 메시는 오류다.
 TEST(UnrealExchange_PlanMissingGrassDependencies) {
     SystemAllocator allocator;
@@ -396,6 +396,51 @@ TEST(UnrealExchange_PlanAnimMontageReferences) {
         CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
               HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
                             ExchangeIssue::MissingTarget, 1));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// Blend Space는 표본의 클립 뒤에 온다(23장). notify 속성이 Blend Space를 Hard로 가리켜도 순서와
+// 누락 판정에 들지 않으므로 클립과의 순환이 Ready고, 없는 Blend Space는 네 클래스 모두 진단이 없다.
+// 없는 클립을 표본으로 쓰는 Blend Space는 MissingDependency다.
+TEST(UnrealExchange_PlanBlendSpaceReferences) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onAim[] = {{"/Game/A/Clip.Clip", "AnimSequence"}};
+        const SyntheticDependency onBroken[] = {{"/Game/Ext/Gone.Gone", "AnimSequence"}};
+        const SyntheticDependency onClip[] = {{"/Game/A/Aim.Aim", "AimOffsetBlendSpace"},
+                                              {"/Game/A/Walk.Walk", "BlendSpace1D"},
+                                              {"/Game/Ext/Aim1D.Aim1D", "AimOffsetBlendSpace1D"},
+                                              {"/Game/Ext/Aim2D.Aim2D", "AimOffsetBlendSpace"},
+                                              {"/Game/Ext/Walk1D.Walk1D", "BlendSpace1D"},
+                                              {"/Game/Ext/Walk2D.Walk2D", "BlendSpace"}};
+        const SyntheticDependency onWalk[] = {{"/Game/A/Clip.Clip", "AnimSequence"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/Aim.Aim", "AimOffsetBlendSpace", Span<const SyntheticDependency>(onAim)},
+            {"/Game/A/Broken.Broken", "BlendSpace", Span<const SyntheticDependency>(onBroken)},
+            {"/Game/A/Clip.Clip", "AnimSequence", Span<const SyntheticDependency>(onClip)},
+            {"/Game/A/Walk.Walk", "BlendSpace1D", Span<const SyntheticDependency>(onWalk)},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        REQUIRE(plan.Units().Size() == 4);
+        const uint32 readyAssets[] = {0, 2, 3};
+        for (const uint32 index : readyAssets) {
+            const ExchangeImportUnit& unit = UnitOfAsset(plan, index);
+            CHECK(unit.state == ExchangeUnitState::Ready && unit.memberCount == 1);
+        }
+
+        CHECK(UnitOfAsset(plan, 0).depth == 1 && UnitOfAsset(plan, 2).depth == 0 &&
+              UnitOfAsset(plan, 3).depth == 1);
+        const ExchangeImportUnit& broken = UnitOfAsset(plan, 1);
+        CHECK(broken.state == ExchangeUnitState::Failed &&
+              broken.failure == AssetDiagnosticCode::MissingDependency);
+        CHECK(diagnostics.Count(ExchangeSeverity::Error) == 1);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 0);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

@@ -29,7 +29,10 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPoseTickPlan.h"
+#include "SkeletalMeshPostProcess.h"
 
 // 애니메이션 시간의 진행과 root motion이다(Docs/Design/AnimationComposition 8.3절). 캐릭터 이동이
 // 시간을 먼저 진행하면 컴포넌트의 Tick은 pose 평가와 이벤트만 이어서 한다.
@@ -90,8 +93,7 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
         return {};
     }
 
-    if (isAnimationBusy_ || clipEventsDispatching_ ||
-        (animationCompositions_ && animationCompositions_->IsSendingEvents())) {
+    if (IsAdvancingAnimation()) {
         Log::Warning(skeletal_mesh_root_motion::LogSkeletalMeshRootMotion,
                      "Root motion on skinned mesh {Mesh} was not advanced because it was requested "
                      "inside an animation event handler",
@@ -117,6 +119,8 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
 
     const Optional<Transform3f> kept = keptRootMotion_;
     keptRootMotion_.Reset();
+    // 이 진행의 그래프가 보는 시계다. 이어지는 Tick은 다시 더하지 않는다.
+    tickedSeconds_ += deltaSeconds;
     AdvanceAnimation(deltaSeconds);
     // 처리기가 애니메이션을 끄거나 leader를 따르게 했어도 이 프레임의 시간은 흘렀다. 남은 이벤트는
     // 그 Tick이 낸다. 컴포넌트를 뗐으면 이어서 할 일이 없다.
@@ -137,6 +141,12 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
     return motion.Transform();
 }
 
+bool SkeletalMeshComponent::IsAdvancingAnimation() const noexcept {
+    return isAnimationBusy_ || clipEvents_.isDispatching ||
+           (postProcess_ && postProcess_->events.isDispatching) ||
+           (animationCompositions_ && animationCompositions_->IsSendingEvents());
+}
+
 bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
     if (animationCompositions_) {
         animationCompositions_->SetEventsHeld(true);
@@ -154,11 +164,13 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
     animationAdvance_.isAhead = false;
     const bool evaluatesPose = animationAdvance_.evaluatesPose;
     // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
-    // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 컴포지션을
-    // 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 즉시 이벤트 처리기가 leader
-    // pose를 걸었으면 그 pose를 덮어쓰지 않는다. 일시정지면 지금 시간으로 평가한다.
+    // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 그래프나
+    // 컴포지션을 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 즉시 이벤트
+    // 처리기가 leader pose를 걸었으면 그 pose를 덮어쓰지 않는다. 일시정지면 지금 시간으로
+    // 평가한다.
     if (evaluatesPose && CanAnimate() &&
-        (singleNodeActive_ || animationCompositions_ || HasPreviewPose())) {
+        (singleNodeActive_ || animationCompositions_ || graphPlayback_ || postProcess_ ||
+         HasPreviewPose())) {
         EvaluateAnimationPose();
     }
 
@@ -169,17 +181,22 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
     clipLocalShown_ = false;
-    if (animationCompositions_) {
-        animationCompositions_->ForgetPoseHistory();
+    ForgetInertialPoseHistory();
+    // 끊었으면 자기 pose를 다시 고친다. 걸었으면 구간 이벤트의 끝을 내야 하므로 leader와 follower를
+    // 다 바꾼 뒤에 멈춘다(OnLeaderPoseSettled).
+    if (LeaderPoseComponent().IsNull()) {
+        RefreshPostProcess();
     }
+}
+
+void SkeletalMeshComponent::OnLeaderPoseSettled() noexcept {
+    RefreshPostProcess();
 }
 
 void SkeletalMeshComponent::OnFollowerTick() noexcept {
     // leader의 pose를 쓰는 동안에는 앞서 기억한 pose를 관성 블렌드에 쓸 수 없다. 재생의 시간이
     // 흐르지 않으므로 기다리던 요청은 남긴다.
-    if (animationCompositions_) {
-        animationCompositions_->ForgetPoseHistory();
-    }
+    ForgetInertialPoseHistory();
 
     // leader를 따르기 전에 진행한 시간의 이벤트와 통지다. pose와 움직임은 쓰지 않는다.
     animationAdvance_.isAhead = false;
@@ -201,8 +218,7 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
     // 재생 중이므로 보이지 않을 때 시간을 진행할 이유로 삼지 않는다(UE
     // IsPlayingNetworkedRootMotion).
     const bool isPlaying = animationCompositions_ && !animationCompositions_->IsIdle();
-    const bool isBlending =
-        animationCompositions_ && !isPlaying && animationCompositions_->AffectsPose();
+    const bool isBlending = !isPlaying && HasCompositionInertia();
     const bool hasRootMotion =
         rootMotionMode_ == rocks::RootMotionMode::AnimationCompositionsOnly &&
         animationCompositions_ && animationCompositions_->HasRootMotion();
@@ -227,14 +243,33 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
 
     // 처리기가 상태를 바꿨을 수 있어 다시 본다.
     if (CanAnimate() && !pauseAnims_) {
-        if (singleNodeActive_ && plan.advancesClip) {
-            advance.movesClip = true;
-            advance.clipStart = clipTime_;
-            advance.clipLooping = clipLooping_;
-            advance.clipSerial = clipChangeSerial_;
-            advance.clipMove = AdvanceClip(static_cast<float>(deltaSeconds) * globalAnimRateScale_);
+        const double seconds = deltaSeconds * static_cast<double>(globalAnimRateScale_);
+        if (IsAnimationGraphPlaying() && plan.advancesMainPlayback) {
+            // 컴포지션을 진행했으면 그때 이미 셌다.
+            secondsSincePose_ += compositionsAdvanced ? 0.0 : seconds;
+            constexpr bool IsStarting = false;
+            auto updated = UpdateAnimationGraph(deltaSeconds, IsStarting);
+            advance.movesGraph = updated.IsOk();
+            if (!updated) {
+                Log::Warning(skeletal_mesh_root_motion::LogSkeletalMeshRootMotion,
+                             "Animation graph {Asset} was not updated this frame: {Error}",
+                             animationGraph_.asset, ErrorCodeName(updated.Error()));
+            }
+        } else if (singleNodeActive_ && plan.advancesMainPlayback) {
+            // 재생 자료가 아직 없으면 진행하지 않는다(UE CurrentAsset 없음).
+            if (AnimationLength()) {
+                advance.movesClip = true;
+                advance.clipSerial = clipChangeSerial_;
+                advance.clipTravel = AdvanceSingleNode(seconds);
+                // 컴포지션을 진행했으면 그때 이미 셌다.
+                secondsSincePose_ += compositionsAdvanced ? 0.0 : seconds;
+            }
         } else {
-            advance.endsClipEvents = plan.endsClipEvents;
+            advance.endsMainEvents = plan.endsMainEvents;
+        }
+
+        if (plan.advancesMainPlayback) {
+            AdvancePostProcess(deltaSeconds);
         }
     }
 
@@ -246,7 +281,7 @@ void SkeletalMeshComponent::SendAnimationEvents() noexcept {
     const SkeletalMeshAnimationAdvance advance = animationAdvance_;
     animationAdvance_.hasEvents = false;
     animationAdvance_.movesClip = false;
-    animationAdvance_.endsClipEvents = false;
+    animationAdvance_.endsMainEvents = false;
     const bool wasBusy = isAnimationBusy_;
     isAnimationBusy_ = true;
     // 단일 클립의 처리기가 조작 함수를 불러도 컴포지션의 이벤트는 그 차례에 낸다(6.9절).
@@ -256,21 +291,38 @@ void SkeletalMeshComponent::SendAnimationEvents() noexcept {
 
     // suppressNotifyEventDispatch면 이 구간을 버린다(활성 구간은 그대로). 진행한 뒤에 애니메이션을
     // 껐어도 지나온 구간의 이벤트는 낸다.
-    if (advance.hasEvents && IsRegistered() && !suppressNotifyEventDispatch_) {
+    const bool sendsEvents = !suppressNotifyEventDispatch_;
+    if (advance.hasEvents && IsRegistered()) {
         if (advance.movesClip) {
             // 진행한 뒤에 클립이 바뀌었으면 새 클립의 구간이 아니다.
-            if (advance.clipSerial == clipChangeSerial_) {
-                DispatchClipEvents(advance.clipStart, advance.clipMove, advance.clipLooping);
+            if (sendsEvents && advance.clipSerial == clipChangeSerial_) {
+                DispatchClipEvents(advance.clipTravel,
+                                   blendPlayback_ ? blendPlayback_->AdvancedSamples()
+                                                  : Span<const AnimationBlendSamplePlayback>());
             }
-        } else if (advance.endsClipEvents) {
+        } else if (advance.endsMainEvents) {
             // UE UpdateAnimation(:709): 컴포지션만 진행하면 이벤트 목록을 비워 구간 이벤트가
             // 끝난다.
-            EndClipEvents(true);
+            if (sendsEvents) {
+                EndClipEvents(true);
+            }
+        } else {
+            SendAnimationGraphEvents(sendsEvents);
         }
+    }
+
+    // 내지 않기로 한 것은 다음 프레임에도 내지 않는다.
+    if (graphPlayback_) {
+        graphPlayback_->ClearEvents();
     }
 
     if (animationCompositions_) {
         animationCompositions_->SendEvents(*this);
+    }
+
+    // 앞의 처리기가 후처리를 껐거나 등록을 해제했으면 남은 이벤트가 없다.
+    if (postProcess_ && advance.hasEvents) {
+        SendPostProcessEvents(sendsEvents, advance.endsMainEvents);
     }
 
     isAnimationBusy_ = wasBusy;
@@ -287,6 +339,10 @@ Optional<Transform3f> SkeletalMeshComponent::CollectRootMotion(bool compositions
                                     : Optional<Transform3f>();
     case rocks::RootMotionMode::Everything:
         break;
+    }
+
+    if (IsAnimationGraphPlaying()) {
+        return CollectGraphRootMotion(compositionsAdvanced);
     }
 
     // 단일 클립은 레이어가 덮고 남은 비율만 움직인다. 비율은 컴포지션이 진행한 뒤의 가중이다.
@@ -323,23 +379,24 @@ Optional<Transform3f> SkeletalMeshComponent::CollectRootMotion(bool compositions
 }
 
 Optional<Transform3f> SkeletalMeshComponent::ClipRootMotion() const noexcept {
-    if (!animationAdvance_.movesClip || animationAdvance_.clipMove == 0.0f || !hasClipBinding_ ||
-        !loadedClip_ || !loadedClip_->rootMotion.enable) {
+    if (!animationAdvance_.movesClip || !hasClipBinding_) {
         return {};
     }
 
+    if (!loadedClip_) {
+        return blendPlayback_->RootMotion();
+    }
+
     // 끝에 머문 클립은 움직임이 없다(8.3.1절).
-    if (!animationAdvance_.clipLooping && clipTime_ == animationAdvance_.clipStart) {
+    if (!loadedClip_->rootMotion.enable || !animationAdvance_.clipTravel.Moved()) {
         return {};
     }
 
     const AnimationClipShared& clip = *loadedClip_;
     ClipPoseContext context;
-    context.seconds = animationAdvance_.clipStart;
     context.interpolation = clip.interpolation;
     context.rootMotion = clip.rootMotion;
-    return ExtractRootMotion(clipBinding_, clip.playback, context, animationAdvance_.clipMove,
-                             animationAdvance_.clipLooping);
+    return ExtractRootMotion(clipBinding_, clip.playback, context, animationAdvance_.clipTravel);
 }
 
 void SkeletalMeshComponent::ApplyOwnRootMotion() noexcept {

@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Guid.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
@@ -88,6 +89,55 @@ public:
         Array<WeakObjectRef<StructTarget>> copy(friends.GetAllocator());
         static_cast<void>(copy.TryAppend(friends));
         return copy;
+    }
+
+    // Array 인자 함수다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.6절): 받은 배열로 같은 이름의
+    // 필드를 바꾼다(통지하지 않는다).
+    ROCKS_FUNCTION(ScriptCallable) void StoreNumbers(const Array<int32>& values) noexcept {
+        numbers.Clear();
+        static_cast<void>(numbers.TryAppend(values));
+    }
+
+    ROCKS_FUNCTION(ScriptCallable) void StoreNames(const Array<String>& values) noexcept {
+        names.Clear();
+        for (const String& value : values) {
+            String item(names.GetAllocator());
+            if (!item.TryAssign(value.View()) || !names.TryPushBack(Move(item))) {
+                break;
+            }
+        }
+    }
+
+    ROCKS_FUNCTION(ScriptCallable) void StorePoints(const Array<Vec3>& values) noexcept {
+        points.Clear();
+        static_cast<void>(points.TryAppend(values));
+    }
+
+    ROCKS_FUNCTION(ScriptCallable) void StoreInners(const Array<ScriptInner>& values) noexcept {
+        inners.Clear();
+        for (const ScriptInner& value : values) {
+            ScriptInner item(inners.GetAllocator());
+            item.depth = value.depth;
+            if (!item.tag.TryAssign(value.tag.View()) || !inners.TryPushBack(Move(item))) {
+                break;
+            }
+        }
+    }
+
+    ROCKS_FUNCTION(ScriptCallable)
+    void StoreFriends(const Array<WeakObjectRef<StructTarget>>& values) noexcept {
+        friends.Clear();
+        static_cast<void>(friends.TryAppend(values));
+    }
+
+    // 배열과 다른 인자를 섞는다(인자 창의 bank별 순서): 배열은 필드에 넣고 first·text의 byte
+    // 수·scale을 더해 돌려준다.
+    ROCKS_FUNCTION(ScriptCallable)
+    int32 StoreMixed(int32 first, const Array<Vec3>& newPoints, StringView text,
+                     const Array<int32>& newNumbers, double scale) noexcept {
+        StorePoints(newPoints);
+        StoreNumbers(newNumbers);
+        return first + static_cast<int32>(text.ByteCount()) + static_cast<int32>(scale);
     }
 };
 

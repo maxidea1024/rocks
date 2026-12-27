@@ -26,6 +26,7 @@ public:
     RenderSceneCaches(Allocator& allocator, AssetManager& manager, render::RenderLane& lane,
                       TextureRenderCache& textures) noexcept;
 
+    bool UsesAssetManager(const AssetManager& manager) const noexcept override;
     Result<void> AcquireMesh(const RenderMeshKey& mesh, const AssetLease* held) noexcept override;
     void ReleaseMesh(const RenderMeshKey& mesh) noexcept override;
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override;

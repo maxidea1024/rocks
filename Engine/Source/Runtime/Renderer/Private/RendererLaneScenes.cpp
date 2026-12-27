@@ -7,6 +7,7 @@
 #include <Graphics/Device.h>
 #include <RenderData/SceneBufferLimits.h>
 #include <Renderer/FsrUpscaler.h>
+#include <Renderer/PathTracingDenoiserRegistry.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SuperResolutionUpscaler.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
@@ -16,7 +17,8 @@ namespace rocks::render {
 RendererLaneScenes::RendererLaneScenes(Allocator& allocator, const RendererDesc& desc,
                                        const RendererGpuDesc& gpuDesc) noexcept
     : allocator_(allocator), temporalUpscalers_(gpuDesc.temporalUpscalers),
-      renderer_(allocator, desc), gpu_(allocator, renderer_, gpuDesc) {
+      pathTracingDenoisers_(gpuDesc.pathTracingDenoisers), renderer_(allocator, desc),
+      gpu_(allocator, renderer_, gpuDesc) {
 }
 
 Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTable& handles,
@@ -63,6 +65,7 @@ Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTabl
     }
 
     RegisterPluginUpscalers(device);
+    RegisterPathTracingDenoiser(device);
 
     if (projectShaders != nullptr) {
         if (auto installed = gpu_.InstallMaterialContext(handles, hooks); !installed) {
@@ -150,6 +153,7 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         PolyteCaps polyteCaps = PolyteCapsOf(device);
         polyteCaps.deferredShaders = gpu_.HasDeferredShaders();
         renderer_.SetPolyteCaps(polyteCaps);
+        renderer_.SetRaySceneCaps(gpu_.RaySceneCapsFor(device));
         // Wireframe 보기 모드 능력도 이 장치의 것이다(42.5c절 RN6c).
         renderer_.SetWireframeFill(device.Caps().features.wireframeFill);
         // 노출 readback 회수는 BuildViews(ApplyFrame) 앞이다(51.4.1절 — UE 지연 2프레임).
@@ -230,6 +234,24 @@ void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexc
                        "{Error}; the method stays unregistered",
                        index, ErrorCodeName(registered.Error()));
         }
+    }
+}
+
+void RendererLaneScenes::RegisterPathTracingDenoiser(graphics::Device& device) noexcept {
+    const PathTracingDenoiserFactory factory =
+        pathTracingDenoisers_ != nullptr ? pathTracingDenoisers_->Factory() : nullptr;
+    if (factory == nullptr || !gpu_.RaySceneCapsFor(device).pathTracing) {
+        return;
+    }
+
+    auto made = factory(allocator_, device);
+    auto registered = made ? gpu_.SetPathTracingDenoiser(Move(made.Value()))
+                           : Result<void>::Failure(made.Error());
+    if (!registered) {
+        Log::Error(LogRenderer,
+                   "The path tracing denoiser plugin could not be used: {Error}; path traced "
+                   "images keep their noise",
+                   ErrorCodeName(registered.Error()));
     }
 }
 

@@ -75,12 +75,15 @@ public:
         return Result<void>::Success();
     }
 
-    // 정해진 번호의 준비에서 실패한다.
+    // 정해진 번호의 component를 준비한 뒤에 실패한다.
     class FailPrepare final : public TerrainComponentPrepare {
     public:
-        Result<void> Prepare(World&, ObjectHandle) noexcept override {
+        Result<void> Prepare(World& world, ObjectHandle component) noexcept override {
+            CHECK(inner != nullptr && inner->Prepare(world, component));
             return Result<void>::Failure(ErrorCode::Cancelled);
         }
+
+        TerrainComponentPrepare* inner = nullptr;
     };
 
     Result<void> AddComponents(World& world, Span<const TerrainComponentAdd> adds,
@@ -98,6 +101,7 @@ public:
 
         FailPrepare failing;
         if (failAt < wrapped.Size()) {
+            failing.inner = wrapped[failAt].prepare;
             wrapped[failAt].prepare = &failing;
         }
 

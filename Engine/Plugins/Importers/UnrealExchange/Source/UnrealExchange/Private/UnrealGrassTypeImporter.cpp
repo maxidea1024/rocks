@@ -7,18 +7,18 @@
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>
 #include <UnrealExchange/UnrealGrassTypeImporter.h>
 
-// 교환 지형 grass 종류 A2f 임포터다(Docs/Design/UnrealExchange 23.2절, 10.6절 5–8번).
+// 교환 지형 grass 종류 A2f 임포터다(Docs/Design/UnrealExchange 24.2절, 10.6절 5–8번).
 
 namespace rocks {
 
 namespace unreal_grass_type_import {
 
-// 임포터 id·버전이다(23.2절 1번 — 명세에 적은 값).
+// 임포터 id·버전이다(24.2절 1번 — 명세에 적은 값).
 constexpr Guid ImporterId{0x3f6c1c5e8a274d0bull, 0x9e5371b4d2a8c960ull};
 constexpr uint32 ImporterVersion = 1;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
-// UE가 품질 수준별 필드를 쓰는지다(23.1절 3번).
+// UE가 품질 수준별 필드를 쓰는지다(24.1절 3번).
 constexpr StringView UsesQualityLevelsKey = "usesQualityLevels";
 
 // 출력의 TerrainGrassType을 쓰기로 빌려 action을 부른다.

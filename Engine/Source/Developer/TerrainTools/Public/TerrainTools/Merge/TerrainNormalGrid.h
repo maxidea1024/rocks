@@ -13,7 +13,8 @@ namespace rocks {
 // - heights: 병합 높이(16 bit).
 // - valid: 정점마다 0이면 표본 없음(지형 밖·component 없는 칸 — UE component id 없음), 0이 아니면
 //   있음. 비어 있으면 모두 있음이다.
-// - scale: 지형 Actor scale(UE LandscapeGridScale — X·Y는 quad 간격 cm, Z는 높이 배율).
+// - scale: 지형 Actor scale(UE LandscapeGridScale — X·Y는 quad 간격 cm, Z는 높이 배율). 음수(뒤집힌
+//   지형)도 받는다.
 // - originX·originY: 격자 (0, 0) 정점의 지형 전체 정점 좌표(지형 첫 정점이 0). 위치 계산이 이
 //   좌표를 쓰므로 같은 정점은 어느 조각에서 구해도 같은 값이다(5.3절 4 — component 경계 정점).
 //

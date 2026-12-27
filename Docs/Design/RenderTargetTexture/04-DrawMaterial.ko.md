@@ -80,7 +80,12 @@ RenderTargetScene& targets = world.GetSubsystem<RenderSceneSubsystem>()->RenderT
 
 - Additive의 `C·a`는 Surface만 pass 셰이더가 곱한다. UserInterface는 머티리얼 컴파일러가 이미 곱했다(`LowerSurface.cpp`).
 - Thin Translucent는 블렌드가 아니라 shading model이다. 엔진의 반투명 pass처럼 `C + D·T`(T는 색이 있는 투과)이고, 알파는 투과의 평균을 뺀 값 `t = 1 − mean(T)`로 `t + Da·(1 − t)`다. 상태는 색 One/Src1Color, 알파 One/InvSrcAlpha다. 장치에 dual source 블렌드가 없으면 같은 pass처럼 회색 투과로 그린다(색과 알파 모두 One/InvSrcAlpha). 빛이 없으므로 더하는 색은 Emissive에서만 온다. 같은 pass처럼 Opacity와 표면이 덮은 정도를 곱한 값이고, 투과도 덮은 정도만큼만 적용한다.
-- Colored Transmittance는 렌더러가 아직 받지 않는 블렌드다(MPQ-ColoredTransmittance). 머티리얼이 준비되지 않아 오류로 끝난다.
+- 투과를 합성하는 표면(투과 색이 있는 Unlit, closure를 낸 반투명, 블렌드 Colored Transmittance)은 반투명 pass와 같은 합성을 조명 없이 한다([LayeredSurface](../LayeredSurface/README.ko.md) 10.3절). 덮은 비율을 `k`, 덮은 부분의 투과를 `T`, 발광에 `k`를 곱한 색을 `L`이라 하면 `M = lerp(1, T, k)`이고 `t = 1 − mean(M)`이다.
+  - Colored Transmittance는 `L + D·M`과 `t + Da·(1 − t)`다. 상태는 Thin Translucent와 같다. dual source 블렌드가 없으면 `M`의 평균을 곱한다.
+  - Translucent는 늘 그 회색 투과다. Additive는 `L + D`, Modulate는 `D·M`이고 둘 다 알파를 그대로 둔다.
+  - Alpha Composite는 Opacity 핀만큼 가린다(표의 식에서 `C`가 `L`). Alpha Holdout은 `k`만큼 가린다.
+  - closure를 낸 불투명 머티리얼은 closure의 무게로 더한 발광이다.
+- 방식은 장면과 같은 `TransmittanceBlendOf`가 고른다. UserInterface 영역에는 Colored Transmittance가 없다. 머티리얼이 준비되지 않아 오류로 끝난다.
 
 UE는 알파를 뒤집어 담는다(불투명이 0). 장면 색의 관례가 canvas로 새어 나온 것이고, 그래서 UE에서는 결과를 UI나 PNG로 쓰려면 알파를 다시 뒤집는다. Rocks의 render target은 알파가 덮은 정도다. UE 프로젝트를 옮길 때 다른 점이므로 여기 적는다.
 
@@ -176,6 +181,7 @@ Sandbox의 `--renderer-self-test`가 도는 장면이다. 렌더러에 packet을
 - **시간.** 요청마다 장면 시간이 다르다. 같은 머티리얼을 한 프레임에 두 번 그려 저마다 자기 요청의 시간을 읽는지 본다.
 - **자르기.** 65504는 블렌드 앞에서 자른다. Opaque, Translucent, Additive(opacity를 곱한 뒤), Modulate를 본다.
 - **UI.** 표면 노드(`Material.SurfaceUserInterface`)와 결과 노드의 핀, 두 길을 모두 그린다. 블렌드는 Translucent, Additive, Modulate, AlphaComposite, AlphaHoldout, Masked다.
+- **투과.** 투과 색이 있는 Unlit을 Translucent와 Colored Transmittance로 그린다. dual source 블렌드가 없는 장치에서는 둘이 같다. 무게를 준 slab 하나는 Translucent와 같은 값이어야 한다.
 - **머티리얼 규칙.** AlphaComposite의 opacity는 결과 노드의 `Opacity` 핀에 잇는다. AlphaHoldout은 반투명 pass가 `BeforeDepthOfField`여야 컴파일된다.
 - **순서.** `import_target_draw.sh`로 임포트한 뒤 TestContent를 쿠킹한다. `/Game/TargetDraw/`는 늘 쿠킹하는 폴더다.
 

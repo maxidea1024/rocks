@@ -3,8 +3,10 @@
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
+#include <Material/MaterialInstanceTags.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
@@ -12,6 +14,23 @@
 #include <MaterialSchema/VertexInputUsage.h>
 
 namespace rocks {
+
+namespace {
+
+Result<void> AddTag(StringView key, StringView value, Array<PackageTag>& out) noexcept {
+    PackageTag tag(out.GetAllocator());
+    if (auto assigned = tag.key.TryAssign(key); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = tag.value.TryAssign(value); !assigned) {
+        return assigned;
+    }
+
+    return out.TryPushBack(Move(tag));
+}
+
+} // namespace
 
 Result<void> DescribeTerrainVariant(const AssetId& source, bool hasLayers,
                                     DerivedAssetDescription& out) noexcept {
@@ -35,16 +54,17 @@ Result<void> DescribeTerrainVariant(const AssetId& source, bool hasLayers,
         }
     }
 
-    PackageTag tag(out.tags.GetAllocator());
-    if (auto assigned = tag.key.TryAssign(MaterialStaticVariantTagKey); !assigned) {
-        return assigned;
+    // 머티리얼 instance의 태그 hook이 저장할 때 남기는 것과 같다.
+    StringBuilder<64> parent(out.tags.GetAllocator());
+    if (auto written = parent.TryAppendFormat("{}", source.value); !written) {
+        return written;
     }
 
-    if (auto assigned = tag.value.TryAssign(MaterialStaticVariantTagValue); !assigned) {
-        return assigned;
+    if (auto added = AddTag(MaterialParentTagKey, parent.View(), out.tags); !added) {
+        return added;
     }
 
-    return out.tags.TryPushBack(Move(tag));
+    return AddTag(MaterialStaticVariantTagKey, MaterialStaticVariantTagValue, out.tags);
 }
 
 Result<void> LinkTerrainVariant(const DerivedAssetBuildContext& context) noexcept {

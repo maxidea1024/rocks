@@ -17,7 +17,7 @@
 #include <WorldTestFixtures/EntityReferenceFixture.generated.h>
 #include <WorldTestFixtures/InspectorFixture.generated.h>
 
-// 엔티티 참조 행과 배치가 후보를 주는 Guid 행 시험이다(Docs/Design/RocksStrata 29장 ST6d13):
+// 엔티티 참조 행과 배치가 후보를 주는 Guid 행 시험이다(Docs/Design/RocksStrata 29장 ST6d16):
 // 객체 참조와 같은 칸(None, 후보, Use Selected, 찾아가기), 필터와 NoClear, 배열 원소, 풀리지 않는
 // 값의 "Not Loaded", 대상마다 다른 값, 읽기 전용. Guid 행은 이름으로 보이고 Guid로 쓴다.
 #if ROCKS_WITH_EDITOR_DATA

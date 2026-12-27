@@ -346,13 +346,11 @@ Result<void> SplineMeshComponent::OnRegister() noexcept {
 
 // --- bounds·상태 ---
 
-bool SplineMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
-    if (!HasLoadedMeshInfo()) {
-        return false;
-    }
-
+bool SplineMeshComponent::TryLocalMeshBounds(const ComponentBounds& mesh,
+                                             ComponentBounds& local) const noexcept {
     const double scale = static_cast<double>(BoundsScale());
-    local = Curve().DeformBounds();
+    local =
+        CurveFor(mesh, HasLoadedMeshInfo() ? LoadedMeshInfo().sourceBounds : mesh).DeformBounds();
     local.boxExtent = local.boxExtent * scale;
     local.sphereRadius = local.sphereRadius * scale;
     return true;
@@ -470,6 +468,7 @@ Result<void> SplineMeshComponent::BendShapes(const SplineMeshCurve& curve) const
         }
 
         bentTriangles_ = Move(bent.Value());
+        skipped += bentTriangles_ ? 0u : 1u;
     } else if (mesh.cookedTriangles) {
         // 구운 형상만 있으면 정점을 알 수 없다.
         ++skipped;

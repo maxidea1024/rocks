@@ -42,10 +42,17 @@ enum class SlabValue : uint8 {
     // subsurface profile 값(IR SubsurfaceProfile — Renderer 32.6.5절)이다. 기록에서는 노드
     // profile이 있을 때만 값이 있고, 접은 slab에서는 Profile 종류가 아니면 0이다(UE
     // SLAB_SSSPROFILEID).
-    SubsurfaceProfileId = 26
+    SubsurfaceProfileId = 26,
+    // 글린트 조각이 덮는 비율(0–1)과 UV(float2)다(LayeredSurface 12.2절). 기록에서는 연결했을 때만
+    // 값이 있고, 접은 slab에서 비율 1은 글린트가 없다는 뜻이다.
+    GlintDensity = 27,
+    GlintUv = 28,
+    // specular profile 값(IR SpecularProfile — LayeredSurface 12.3절)이다. 기록에서는 노드에
+    // profile이 있을 때만 값이 있고, 접은 slab에서 0은 profile이 없다는 뜻이다.
+    SpecularProfileId = 29
 };
 
-inline constexpr usize SlabValueCount = 27;
+inline constexpr usize SlabValueCount = 30;
 
 // SSS 종류 번호다(UE SSS_TYPE_* — 병합은 max·min이므로 번호 순서가 의미다).
 enum class SlabSubsurface : uint32 {

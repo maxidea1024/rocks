@@ -713,18 +713,28 @@ struct FunctionProbes {
     // 입자 실행 run(입자 생성 실행, 또는 probe 속성을 그대로 넘긴 입자 갱신 프레임 실행 —
     // BenchFramesWithProbes)의 행 0에서 읽는다. 돌려주는 값은 위와 같다.
     bool Read(plume_compiler_test::VmRun& run) noexcept {
+        return ReadWith([&](StringView name,
+                            uint32 component) noexcept { return run.OutFloat(name, component, 0); },
+                        [&](StringView name) noexcept { return run.OutInt(name, 0, 0); });
+    }
+
+    // 실행기와 무관한 읽기다: floatAt(이름, 성분)·intAt(이름)이 한 행(probe 입력은 저장 값이라 모든
+    // 행이 같다)의 값을 준다(예: 호스트 실행 — PU8e3b PlumeCurveModuleRig.h). 돌려주는 값은 위와
+    // 같다.
+    template <class FloatAt, class IntAt>
+    bool ReadWith(FloatAt&& floatAt, IntAt&& intAt) noexcept {
         bool same = true;
         for (usize index = 0; index < count; ++index) {
             FunctionProbe& probe = probes[index];
             float outputs[FunctionProbeOutputs] = {};
             const usize width = OutputWidth(probe.kind);
             for (usize component = 0; component < width; ++component) {
-                outputs[component] = run.OutFloat(names[index], static_cast<uint32>(component), 0);
+                outputs[component] = floatAt(names[index], static_cast<uint32>(component));
             }
 
             if (probe.kind == FunctionProbeKind::SafeDirection) {
-                outputs[VmVector3] = run.OutFloat(lengthNames[index], 0, 0);
-                outputs[VmVector3 + 1] = run.OutInt(belowNames[index], 0, 0) != 0 ? 1.0f : 0.0f;
+                outputs[VmVector3] = floatAt(lengthNames[index], 0);
+                outputs[VmVector3 + 1] = intAt(belowNames[index]) != 0 ? 1.0f : 0.0f;
             }
 
             for (usize component = 0; component < FunctionProbeOutputs; ++component) {

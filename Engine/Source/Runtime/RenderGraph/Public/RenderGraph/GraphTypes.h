@@ -103,8 +103,10 @@ struct GraphPass {
 //   타깃(SwapChainTarget, 같은 스왑체인의 pass들은 백버퍼 하나를 함께 쓴다)이 있어야 한다. 셰이더
 //   읽기는 SrvGraphics·Constant·VertexOrIndex·IndirectArgs. UAV는 텍스처 UavGraphics(PS storage
 //   image — 셰이더 시스템 7.2절 13항, RenderBase 개정 93)만이고 버퍼 UAV·UavCompute는 검증 오류다.
-// - Compute: SRV·UAV·Constant·IndirectArgs. 렌더 타깃 없음(열린 기록이 없으면 attachment 없는
-//   기록을 연다).
+//   광선 추적 장면은 AccelerationStructureRead로 읽는다(Docs/Design/RayScene 3장).
+// - Compute: SRV·UAV·Constant·IndirectArgs, 가속 구조 읽기와 빌드(AccelerationStructureRead·
+//   AccelerationStructureWrite — 가속 구조 버퍼에만). 렌더 타깃 없음(열린 기록이 없으면 attachment
+//   없는 기록을 연다).
 // - Copy: CopySource·CopyDestination만(그래픽 pipe, 기록은 Compute와 같다).
 // - AsyncCompute: Compute와 같은 접근이고 compute queue에서 graphics와 겹쳐 실행한다(RenderBase 8절
 //   RG4). 그래프 설정(RenderGraphDesc::asyncCompute)·장치가 허락하지 않으면 graphics pipe의

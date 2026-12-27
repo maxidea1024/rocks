@@ -1,6 +1,7 @@
 #include "MaterialBuiltinNodes.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.h>
 #include <MaterialSchema/Nodes/Particles/ParticlePositionProperties.generated.h>
@@ -104,6 +105,7 @@ constexpr MaterialNodeDefinition ParticlesDefinitions[] = {
               "Particle Motion Blur Fade.")
         .Features(ToMask(MaterialContextFeature::Particle)),
     MaterialNode("Material.ParticlePosition")
+        .Title(&OriginPositionTitle)
         .Properties(&GeneratedType<ParticlePositionProperties>::Schema)
         .Pins(ParticlePositionPins)
         .Menu("Particle Position", "Particles", "Particles Coordinates Vectors ParticlePositionWS",

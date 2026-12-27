@@ -5,9 +5,9 @@
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
 #include <Meta/GeneratedType.h>
-#include <Texture/Texture.generated.h>
 #include <Texture/RenderTargetTexture.generated.h>
 #include <Texture/RenderTargetTexture.h>
+#include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <UiWorld/MakeUiMaterialDesc.h>
 
@@ -20,9 +20,6 @@ constexpr LogCategory LogUiAssetBrushes{"UiWorld.AssetBrushes"};
 // 실행 중 render target의 키가 갖는 앞 32 bit다("RTGT"). 나머지는 저장소 번호, slot, 세대다.
 constexpr uint64 RuntimeTargetKeyTag = 0x52544754u;
 constexpr uint32 KeyHalfBits = 32;
-
-// Update가 도는 수다: 칸 텍스처를 잡는 한 번과, 잡은 텍스처로 머티리얼을 만드는 한 번.
-constexpr uint32 UpdatePasses = 2;
 
 AssetId AssetOf(UiAssetKey key) noexcept {
     return AssetId{key.id};
@@ -77,7 +74,8 @@ UiAssetBrushes::UiAssetBrushes(Allocator& allocator, TypeRegistry& types,
                                const CookedManifest& manifest, TextureRenderCache& textures,
                                MaterialRenderCache& materials, LaneUiRenderer& renderer) noexcept
     : UiAssetResolver(allocator), allocator_(allocator), types_(types), manifest_(manifest),
-      textures_(textures), materials_(materials), renderer_(renderer), records_(allocator) {
+      textures_(textures), materials_(materials), renderer_(renderer), records_(allocator),
+      pendingMaterials_(allocator) {
 }
 
 UiAssetBrushes::~UiAssetBrushes() noexcept {
@@ -135,13 +133,20 @@ Result<SharedPtr<MaterialBrush>> UiAssetBrushes::CreateDynamicMaterial(UiAssetKe
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
-    // desc는 캐시의 그 판을 빌린다. 새 판으로 바뀌었으면 다음 Update가 다시 만든 뒤에 받는다.
+    // 기술은 캐시의 보이는 판이 빌려 주므로 그때마다 만든다. 캐시가 새 판으로 바꾸고 아직 Update를
+    // 부르지 않았으면 칸 텍스처가 맞지 않는다 — 다음 Update 뒤에 만든다.
     MaterialRenderInfo info;
-    if (!materials_.Find(AssetOf(key), info) || info.version != record->version) {
+    if (!materials_.Find(AssetOf(key), info) || info.desc == nullptr ||
+        info.version != record->seenVersion) {
         return ResultType::Failure(ErrorCode::NotReady);
     }
 
-    return MaterialBrush::TryCreate(renderer_, record->desc, allocator_);
+    UiMaterialDesc desc;
+    if (auto made = MakeUiMaterialDesc(*info.desc, record->textureIds.View(), desc); !made) {
+        return ResultType::Failure(made.Error());
+    }
+
+    return MaterialBrush::TryCreate(renderer_, desc, allocator_);
 }
 
 Result<void> UiAssetBrushes::OnAcquire(UiAssetKey key) noexcept {
@@ -265,14 +270,11 @@ void UiAssetBrushes::ReleaseResources(AssetId asset, Record& record) noexcept {
         record.texture = NoUiTexture;
     }
 
-    if (record.texturesHeld) {
-        record.texturesHeld = false;
-        for (const AssetId& texture : record.textureAssets) {
-            if (!texture.IsNull()) {
-                ReleaseDependency(texture);
-            }
-        }
+    for (const AssetId& texture : record.heldTextures) {
+        ReleaseDependency(texture);
     }
+
+    record.heldTextures.Clear();
 
     if (record.cacheHeld) {
         record.cacheHeld = false;
@@ -300,6 +302,17 @@ void UiAssetBrushes::Fail(AssetId asset, Record& record, ErrorCode error, const 
                           AssetId texture) noexcept {
     record.status = UiAssetStatus::Failed;
     record.error = error;
+    // 새 판이 실패하면 옛 판의 id를 더 쓰지 않는다(옛 자원은 곧 놓인다).
+    if (!record.material.IsNull()) {
+        renderer_.ReleaseMaterial(record.material);
+        record.material = NoUiMaterial;
+    }
+
+    if (!record.texture.IsNull()) {
+        renderer_.ReleaseTexture(record.texture);
+        record.texture = NoUiTexture;
+    }
+
     // 실패는 키마다 한 번 알린다(기록은 마지막 lease까지 남아 다시 읽지 않는다 — 조용한 대체 없음).
     if (texture.IsNull()) {
         Log::Warning(LogUiAssetBrushes, "UI asset {Asset} {Reason}: {Error}", asset,
@@ -311,6 +324,31 @@ void UiAssetBrushes::Fail(AssetId asset, Record& record, ErrorCode error, const 
     }
 }
 
+bool UiAssetBrushes::NeedsTextureUpdate(const Record& record) const noexcept {
+    if (record.kind != UiAssetKind::Texture || !record.cacheHeld) {
+        return false;
+    }
+
+    if (record.status == UiAssetStatus::Loading) {
+        return true;
+    }
+
+    TextureRenderInfo info;
+    return textures_.Find(record.source, info) && !(info.handle == record.seenHandle);
+}
+
+void UiAssetBrushes::FollowTextureContent(Record& record) noexcept {
+    TextureRenderInfo info;
+    if (record.kind != UiAssetKind::Texture || record.status != UiAssetStatus::Ready ||
+        !record.cacheHeld || !textures_.Find(record.source, info) ||
+        info.contentRevision == record.contentRevision) {
+        return;
+    }
+
+    record.contentRevision = info.contentRevision;
+    renderer_.NoteTextureContentChanged(record.texture);
+}
+
 bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
     TextureRenderInfo info;
     if (!textures_.Find(record.source, info)) {
@@ -318,178 +356,93 @@ bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
         return true;
     }
 
-    // 실패해도 적는다 — 같은 장치 텍스처를 프레임마다 다시 판정하지 않는다.
-    record.handle = info.handle;
-
-    switch (info.state) {
-    case TextureRenderState::Loading:
-    case TextureRenderState::Uploading:
+    if (info.state == TextureRenderState::Loading || info.state == TextureRenderState::Uploading) {
         return false;
-    case TextureRenderState::Failed:
+    }
+
+    record.seenHandle = info.handle;
+    if (info.state == TextureRenderState::Failed) {
         Fail(asset, record,
              info.error == ErrorCode::None ? ErrorCode::DependencyFailed : info.error,
              "texture could not be loaded or uploaded");
         return true;
-    case TextureRenderState::CpuPlaceholder:
+    }
+
+    if (info.state == TextureRenderState::CpuPlaceholder) {
         Fail(asset, record, ErrorCode::Unsupported,
              "is a CPU-only texture and has no device texture for UI drawing");
         return true;
-    case TextureRenderState::Ready:
-        break;
     }
 
-    if (!CheckDrawable(asset, record, info)) {
-        return true;
-    }
-
-    auto registered = renderer_.RegisterExternalTexture(info.handle, info.width, info.height);
-    if (!registered) {
-        Fail(asset, record, registered.Error(), "could not be registered with the UI renderer");
-        return true;
-    }
-
-    record.texture = registered.Value();
-    CopyTextureInfo(info, record);
-    record.status = UiAssetStatus::Ready;
-    record.error = ErrorCode::None;
-    return true;
-}
-
-bool UiAssetBrushes::CheckDrawable(AssetId asset, Record& record,
-                                   const TextureRenderInfo& info) noexcept {
     // UI 셰이더는 2D 텍스처만 읽는다.
     if (info.dimension != graphics::TextureDimension::Texture2D) {
         Fail(asset, record, ErrorCode::InvalidArgument, "is not a 2D texture");
-        return false;
+        return true;
     }
 
     if (!ReadsAsFloat(info)) {
         Fail(asset, record, ErrorCode::InvalidArgument,
              "has an integer format that UI shaders cannot sample");
-        return false;
+        return true;
     }
 
     // 거리장은 R16Float 한 채널이다(쿠킹 검증 TexturePlatformData::Validate가 막는 조합이라, 오면
     // 읽은 데이터가 깨진 것이다 — 유리 셰이더가 다른 형식을 거리로 읽지 않게).
-    if (info.distanceField.spread != 0 && info.format != graphics::PixelFormat::R16Float) {
+    const TextureDistanceFieldMeta& field = info.distanceField;
+    if (field.spread != 0 && info.format != graphics::PixelFormat::R16Float) {
         Fail(asset, record, ErrorCode::CorruptData,
              "has distance field metadata but is not an R16Float texture");
-        return false;
+        return true;
     }
 
-    return true;
-}
+    // 새 판은 같은 UI id로 옮긴다 — 이 텍스처를 쓰는 brush와 동적 인스턴스가 따라간다.
+    if (!record.texture.IsNull()) {
+        if (auto replaced = renderer_.UpdateExternalTexture(record.texture, info.handle, info.width,
+                                                            info.height);
+            !replaced) {
+            Fail(asset, record, replaced.Error(),
+                 "new version could not be registered with the UI renderer");
+            return true;
+        }
+    } else {
+        auto registered = renderer_.RegisterExternalTexture(info.handle, info.width, info.height);
+        if (!registered) {
+            Fail(asset, record, registered.Error(), "could not be registered with the UI renderer");
+            return true;
+        }
 
-void UiAssetBrushes::CopyTextureInfo(const TextureRenderInfo& info, Record& record) noexcept {
-    record.handle = info.handle;
+        record.texture = registered.Value();
+    }
+
     record.contentRevision = info.contentRevision;
     record.size = {static_cast<float>(info.width), static_cast<float>(info.height)};
     record.distanceField = {
-        .spread = info.distanceField.spread,
-        .contentSize = {static_cast<float>(info.distanceField.contentSizeX),
-                        static_cast<float>(info.distanceField.contentSizeY)},
+        .spread = field.spread,
+        .contentSize = {static_cast<float>(field.contentSizeX),
+                        static_cast<float>(field.contentSizeY)},
     };
+    record.error = ErrorCode::None;
+    record.status = UiAssetStatus::Ready;
+    return true;
 }
 
-bool UiAssetBrushes::FollowTexture(AssetId asset, Record& record) noexcept {
-    TextureRenderInfo info;
-    if (!textures_.Find(record.source, info)) {
+bool UiAssetBrushes::NeedsMaterialUpdate(AssetId asset, const Record& record) const noexcept {
+    if (record.kind != UiAssetKind::Material || !record.cacheHeld) {
         return false;
-    }
-
-    if (record.status == UiAssetStatus::Failed) {
-        // 실패한 뒤에 캐시가 다른 장치 텍스처를 내면(다시 저장, 모양 바꾸기) 새로 판정한다.
-        return info.state == TextureRenderState::Ready && info.handle != record.handle &&
-               UpdateTexture(asset, record);
-    }
-
-    if (info.handle == record.handle) {
-        if (info.contentRevision != record.contentRevision) {
-            record.contentRevision = info.contentRevision;
-            renderer_.NoteTextureContentChanged(record.texture);
-        }
-
-        return false;
-    }
-
-    // 캐시는 새 판을 다 만든 뒤에 바꾼다. GPU에 올리지 않는 텍스처로 다시 저장했으면 장치 텍스처가
-    // 없는 판이 온다.
-    bool isDrawable = false;
-    if (info.state != TextureRenderState::Ready) {
-        Fail(asset, record, ErrorCode::Unsupported, "no longer has a device texture");
-    } else {
-        isDrawable = CheckDrawable(asset, record, info);
-    }
-
-    if (isDrawable) {
-        if (auto replaced = renderer_.ReplaceExternalTexture(record.texture, info.handle,
-                                                             info.width, info.height);
-            !replaced) {
-            Fail(asset, record, replaced.Error(), "could not follow its new device texture");
-            isDrawable = false;
-        }
-    }
-
-    if (!isDrawable) {
-        // 옛 장치 텍스처는 곧 놓인다. id를 남기면 놓은 handle을 그린다.
-        renderer_.ReleaseTexture(record.texture);
-        record.texture = NoUiTexture;
-        record.handle = info.handle;
-        return true;
-    }
-
-    const Vec2 size = record.size;
-    const UiAssetDistanceField distanceField = record.distanceField;
-    CopyTextureInfo(info, record);
-    return size != record.size || distanceField != record.distanceField;
-}
-
-bool UiAssetBrushes::FollowMaterial(AssetId asset, Record& record,
-                                    Array<AssetId>& replaced) noexcept {
-    MaterialRenderInfo info;
-    if (!materials_.Find(asset, info) || info.state != MaterialRenderState::Ready) {
-        return false;
-    }
-
-    // 머티리얼을 다시 저장했다. 칸 텍스처가 달라졌을 수 있어 표부터 다시 만든다. 옛 칸은 새 칸을
-    // 잡은 뒤에 놓는다(둘 다 쓰는 텍스처를 놓았다 다시 읽지 않게).
-    const bool isUnstarted = record.status == UiAssetStatus::Loading && !record.texturesHeld;
-    if (info.version != record.version && !isUnstarted) {
-        if (record.texturesHeld) {
-            if (auto queued = replaced.TryAppend(record.textureAssets.View()); !queued) {
-                // 다음 Update에 다시 한다.
-                return false;
-            }
-
-            record.texturesHeld = false;
-        }
-
-        RestartMaterial(record);
-        return true;
     }
 
     if (record.status == UiAssetStatus::Loading) {
-        return false;
-    }
-
-    if (record.status == UiAssetStatus::Failed) {
-        // 칸 텍스처 때문에 실패했고 그 텍스처가 다시 그릴 수 있게 됐다.
-        const Record* cause =
-            record.failedTexture.IsNull() ? nullptr : FindRecord(record.failedTexture);
-        if (cause == nullptr || cause->status == UiAssetStatus::Failed) {
-            return false;
-        }
-
-        RestartMaterial(record);
         return true;
     }
 
-    for (const AssetId& texture : record.textureAssets) {
-        const Record* slot = texture.IsNull() ? nullptr : FindRecord(texture);
-        if (slot != nullptr && slot->status == UiAssetStatus::Failed) {
-            RestartMaterial(record);
-            Fail(asset, record, slot->error, "failed", texture);
-            record.failedTexture = texture;
+    MaterialRenderInfo info;
+    if (materials_.Find(asset, info) && info.version != record.seenVersion) {
+        return true;
+    }
+
+    for (const AssetId& texture : record.heldTextures) {
+        const Record* slot = FindRecord(texture);
+        if (slot != nullptr && slot->changed) {
             return true;
         }
     }
@@ -497,40 +450,59 @@ bool UiAssetBrushes::FollowMaterial(AssetId asset, Record& record,
     return false;
 }
 
-void UiAssetBrushes::RestartMaterial(Record& record) noexcept {
-    if (!record.material.IsNull()) {
-        renderer_.ReleaseMaterial(record.material);
-        record.material = NoUiMaterial;
+bool UiAssetBrushes::HoldTextures(AssetId asset, Record& record,
+                                  Span<const AssetId> textures) noexcept {
+    for (const AssetId& texture : textures) {
+        if (texture.IsNull() || record.heldTextures.Contains(texture)) {
+            continue;
+        }
+
+        // 자리를 먼저 잡는다(잡은 사용을 적지 못하면 놓을 수 없다).
+        Result<void> held = record.heldTextures.TryEnsureCapacity(record.heldTextures.Size() + 1);
+        if (held) {
+            held = AcquireDependency(texture);
+        }
+
+        // 첫 실패 뒤 칸은 잡지 않는다(Warning은 키마다 한 번).
+        if (!held) {
+            Fail(asset, record, held.Error(), "could not hold", texture);
+            return false;
+        }
+
+        (void)record.heldTextures.TryPushBack(texture);
+        // 캐시가 이미 읽은 텍스처는 곧바로 Ready다. 새 판의 머티리얼이 한 프레임 늦지 않는다.
+        Record* slot = FindRecord(texture);
+        if (slot != nullptr && NeedsTextureUpdate(*slot)) {
+            (void)UpdateTexture(texture, *slot);
+        }
     }
 
-    record.status = UiAssetStatus::Loading;
-    record.error = ErrorCode::None;
-    record.failedTexture = AssetId{};
+    return true;
 }
 
-bool UiAssetBrushes::UpdateMaterial(AssetId asset, Record& record, bool& holdTextures) noexcept {
+bool UiAssetBrushes::UpdateMaterial(AssetId asset, Record& record) noexcept {
     MaterialRenderInfo info;
     if (!materials_.Find(asset, info)) {
         Fail(asset, record, ErrorCode::NotFound, "lost its material cache entry");
         return true;
     }
 
-    switch (info.state) {
-    case MaterialRenderState::Loading:
-    case MaterialRenderState::WaitingTextures:
+    if (info.state == MaterialRenderState::Loading ||
+        info.state == MaterialRenderState::WaitingTextures) {
         return false;
-    case MaterialRenderState::Failed:
+    }
+
+    if (info.state == MaterialRenderState::Failed) {
+        record.seenVersion = info.version;
         Fail(asset, record,
              info.error == ErrorCode::None ? ErrorCode::DependencyFailed : info.error,
              "material could not be resolved");
         return true;
-    case MaterialRenderState::Ready:
-        break;
     }
 
-    record.version = info.version;
     if (info.desc == nullptr || info.textureAssets.Size() != info.desc->referencedTextureCount ||
         info.textureErrors.Size() != info.textureAssets.Size()) {
+        record.seenVersion = info.version;
         Fail(asset, record, ErrorCode::CorruptData, "material cache description is inconsistent");
         return true;
     }
@@ -539,145 +511,82 @@ bool UiAssetBrushes::UpdateMaterial(AssetId asset, Record& record, bool& holdTex
     // Failed).
     for (const ErrorCode error : info.textureErrors) {
         if (error != ErrorCode::None) {
+            record.seenVersion = info.version;
             Fail(asset, record, error, "has a texture slot that could not be requested");
             return true;
         }
     }
 
-    // 칸 텍스처 기록은 이 순회 밖에서 잡는다(표에 기록을 더하면 순회가 깨진다).
-    if (!record.texturesHeld) {
-        holdTextures = true;
-        return false;
+    if (!HoldTextures(asset, record, info.textureAssets)) {
+        record.seenVersion = info.version;
+        return true;
     }
 
-    if (!record.textureIds.TryResize(record.textureAssets.Size())) {
+    Array<UiTextureId> textureIds(allocator_);
+    if (!textureIds.TryResize(info.textureAssets.Size())) {
+        record.seenVersion = info.version;
         Fail(asset, record, ErrorCode::OutOfMemory, "could not size its texture table");
         return true;
     }
 
-    for (usize index = 0; index < record.textureAssets.Size(); ++index) {
-        const AssetId texture = record.textureAssets[index];
-        record.textureIds[index] = NoUiTexture;
+    for (usize index = 0; index < info.textureAssets.Size(); ++index) {
+        const AssetId texture = info.textureAssets[index];
+        textureIds[index] = NoUiTexture;
         if (texture.IsNull()) {
             continue;
         }
 
         const Record* slot = FindRecord(texture);
         if (slot == nullptr) {
+            record.seenVersion = info.version;
             Fail(asset, record, ErrorCode::NotFound, "lost a texture record", texture);
             return true;
         }
 
+        // 새 판이 아직 읽는 텍스처를 쓰면 보이던 판을 그대로 둔다(seenVersion이 옛 값이라 다음
+        // Update가 다시 본다).
         if (slot->status == UiAssetStatus::Loading) {
             return false;
         }
 
         // 하나라도 Failed면 머티리얼도 Failed다(41.16절 6항 — UI는 에셋 하나를 통째로 쓴다).
         if (slot->status == UiAssetStatus::Failed) {
+            record.seenVersion = info.version;
             Fail(asset, record, slot->error, "failed", texture);
-            record.failedTexture = texture;
             return true;
         }
 
-        record.textureIds[index] = slot->texture;
+        textureIds[index] = slot->texture;
     }
 
-    if (auto made = MakeUiMaterialDesc(*info.desc, record.textureIds.View(), record.desc); !made) {
+    // 칸 텍스처의 handle만 바뀌었다. 렌더러가 id를 따라가므로 머티리얼은 그대로다.
+    if (record.status == UiAssetStatus::Ready && record.seenVersion == info.version &&
+        record.textureIds == textureIds) {
+        return false;
+    }
+
+    record.seenVersion = info.version;
+    UiMaterialDesc desc;
+    if (auto made = MakeUiMaterialDesc(*info.desc, textureIds.View(), desc); !made) {
         Fail(asset, record, made.Error(), "description could not be made");
         return true;
     }
 
-    auto created = renderer_.CreateMaterial(record.desc);
+    auto created = renderer_.CreateMaterial(desc);
     if (!created) {
         Fail(asset, record, created.Error(), "could not be registered with the UI renderer");
         return true;
     }
 
-    record.material = created.Value();
-    record.status = UiAssetStatus::Ready;
-    return true;
-}
-
-bool UiAssetBrushes::UpdateTextures() noexcept {
-    bool changed = false;
-    records_.ForEach([&](const AssetId& asset, UniquePtr<Record>& record) noexcept {
-        if (record->kind != UiAssetKind::Texture || !record->cacheHeld) {
-            return;
-        }
-
-        const bool isUpdated = record->status == UiAssetStatus::Loading
-                                   ? UpdateTexture(asset, *record)
-                                   : FollowTexture(asset, *record);
-        // lease 없는 의존 전용 기록의 변화는 그 머티리얼이 바뀔 때 알린다(같은 Update). 머티리얼이
-        // 그대로면 배치에 영향이 없고, 다시 그리기는 텍스처의 내용 번호가 알린다.
-        changed = changed || (isUpdated && record->leases > 0);
-    });
-    return changed;
-}
-
-bool UiAssetBrushes::UpdateMaterials(Array<AssetId>& holds, Array<AssetId>& replaced) noexcept {
-    bool changed = false;
-    records_.ForEach([&](const AssetId& asset, UniquePtr<Record>& record) noexcept {
-        if (record->kind != UiAssetKind::Material || !record->cacheHeld) {
-            return;
-        }
-
-        // 다시 만들기로 한 머티리얼은 바로 이어서 진행한다.
-        changed = FollowMaterial(asset, *record, replaced) || changed;
-        if (record->status != UiAssetStatus::Loading) {
-            return;
-        }
-
-        bool hold = false;
-        changed = UpdateMaterial(asset, *record, hold) || changed;
-        if (hold && !holds.TryPushBack(asset)) {
-            Fail(asset, *record, ErrorCode::OutOfMemory, "could not queue its textures");
-            changed = true;
-        }
-    });
-    return changed;
-}
-
-bool UiAssetBrushes::HoldTextures(Span<const AssetId> holds) noexcept {
-    bool changed = false;
-    for (const AssetId& asset : holds) {
-        Record* record = FindRecord(asset);
-        MaterialRenderInfo info;
-        if (record == nullptr || !materials_.Find(asset, info)) {
-            continue;
-        }
-
-        record->textureAssets.Clear();
-        if (auto copied = record->textureAssets.TryAppend(info.textureAssets); !copied) {
-            Fail(asset, *record, copied.Error(), "could not copy its texture table");
-            changed = true;
-            continue;
-        }
-
-        record->texturesHeld = true;
-        bool failed = false;
-        for (AssetId& texture : record->textureAssets) {
-            if (texture.IsNull()) {
-                continue;
-            }
-
-            // 첫 실패 뒤 칸은 잡지 않는다(Warning은 키마다 한 번). 잡지 못한 칸은 놓을 때 건너뛰게
-            // null로 바꾼다. 기록은 UniquePtr라 표에 더해도 record는 그대로다.
-            if (failed) {
-                texture = AssetId{};
-                continue;
-            }
-
-            if (auto held = AcquireDependency(texture); !held) {
-                Fail(asset, *record, held.Error(), "could not hold", texture);
-                texture = AssetId{};
-                failed = true;
-                changed = true;
-            }
-        }
+    if (!record.material.IsNull()) {
+        renderer_.ReleaseMaterial(record.material);
     }
 
-    return changed;
+    record.material = created.Value();
+    record.textureIds = Move(textureIds);
+    record.error = ErrorCode::None;
+    record.status = UiAssetStatus::Ready;
+    return true;
 }
 
 bool UiAssetBrushes::Update() noexcept {
@@ -685,33 +594,43 @@ bool UiAssetBrushes::Update() noexcept {
         return false;
     }
 
-    // 텍스처를 먼저 진행한다 — 같은 Update에서 머티리얼이 Ready 텍스처를 본다. 칸 텍스처를 잡은
-    // 머티리얼이 있으면 한 번 더 돈다: 이미 올라간 텍스처면 같은 Update에서 Ready가 되어, 다시
-    // 저장한 머티리얼이 한 프레임 비지 않는다. 표를 도는 동안에는 기록을 더하거나 지우지 못하므로
-    // 잡기와 놓기는 순회 뒤에 한다.
     bool changed = false;
-    Array<AssetId> holds(allocator_);
-    Array<AssetId> replaced(allocator_);
-    for (uint32 pass = 0; pass < UpdatePasses; ++pass) {
-        changed = UpdateTextures() || changed;
-        holds.Clear();
-        changed = UpdateMaterials(holds, replaced) || changed;
-        if (holds.IsEmpty()) {
-            break;
-        }
+    // 텍스처를 먼저 진행한다 — 같은 Update에서 머티리얼이 Ready 텍스처를 본다.
+    records_.ForEach([&](const AssetId& asset, UniquePtr<Record>& record) noexcept {
+        record->changed = NeedsTextureUpdate(*record) && UpdateTexture(asset, *record);
+        FollowTextureContent(*record);
+        // lease 없는 의존 전용 기록의 변화는 그 머티리얼이 바뀔 때 알린다(아래 — 같은 Update).
+        changed = changed || (record->changed && record->leases > 0);
+    });
 
-        changed = HoldTextures(holds.View()) || changed;
+    // 머티리얼은 순회 밖에서 진행한다(칸 텍스처를 잡으면 표에 기록이 더해진다).
+    bool queued = true;
+    pendingMaterials_.Clear();
+    records_.ForEach([&](const AssetId& asset, UniquePtr<Record>& record) noexcept {
+        if (NeedsMaterialUpdate(asset, *record)) {
+            queued = pendingMaterials_.TryPushBack(asset).IsOk() && queued;
+        }
+    });
+    if (!queued) {
+        Log::Error(LogUiAssetBrushes, "UI materials could not be queued for an update (out of "
+                                      "memory); this is tried again next frame");
     }
 
-    for (const AssetId& texture : replaced) {
-        if (!texture.IsNull()) {
-            ReleaseDependency(texture);
+    for (const AssetId& asset : pendingMaterials_) {
+        // 기록은 UniquePtr라 표에 더해도 그 자리에 있다.
+        if (Record* record = FindRecord(asset)) {
+            changed = UpdateMaterial(asset, *record) || changed;
         }
     }
 
-    bool loading = false;
-    records_.ForEach([&](const AssetId&, const UniquePtr<Record>& record) noexcept {
+    bool loading = !queued;
+    records_.ForEach([&](const AssetId& asset, const UniquePtr<Record>& record) noexcept {
         loading = loading || record->status == UiAssetStatus::Loading;
+        // 새 판을 기다리는 머티리얼도 다음 프레임에 다시 본다.
+        if (!loading && record->kind == UiAssetKind::Material && record->cacheHeld) {
+            MaterialRenderInfo info;
+            loading = materials_.Find(asset, info) && info.version != record->seenVersion;
+        }
     });
     if (changed) {
         ++revision_;
@@ -740,7 +659,7 @@ void UiAssetBrushes::Shutdown() noexcept {
                 (void)materials_.Release(asset);
             }
 
-            record->texturesHeld = false;
+            record->heldTextures.Clear();
         }
     });
     records_.ForEach([&](const AssetId&, UniquePtr<Record>& record) noexcept {

@@ -19,6 +19,7 @@
 #include <Platform/Clock.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ProjectShaderSettings.h>
+#include <UiWorld/UiAssetBrushes.h>
 #include <World/Subsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -179,6 +180,14 @@ Result<void> ShellSceneConnection::Build(AssetPrepareService& service,
     }
 
     caches_ = Move(caches.Value());
+    auto brushes = UniquePtr<ui::UiAssetBrushes>::TryMake(
+        allocator_, allocator_, types_, service.Manifest(), *textures_, caches_->Materials(),
+        scenes_.UiRenderer());
+    if (!brushes) {
+        return ShellSceneStageFailure(stage, "game ui assets", brushes.Error());
+    }
+
+    brushes_ = Move(brushes.Value());
     auto connection =
         UniquePtr<RenderSceneConnection>::TryMake(allocator_, allocator_, *caches_, scenes_.Lane());
     if (!connection) {
@@ -242,6 +251,8 @@ void ShellSceneConnection::PumpAssets() noexcept {
         }
     }
 
+    // 캐시는 그리기 앞에서 갱신된다. 그 결과를 다음 프레임의 게임 UI가 쓴다.
+    brushesLoading_ = brushes_->Update();
     if (!gcPending_ && lingering_) {
         const double waited = static_cast<double>(platform::MonotonicTicks() - lingerStart_) /
                               static_cast<double>(platform::MonotonicTickFrequency());
@@ -263,9 +274,13 @@ bool ShellSceneConnection::HasPendingWork() const noexcept {
     // 시간은 일이 아니다(다음 프레임에 잰다).
     // 머티리얼 셰이더 컴파일이 끝난 것도 프레임이 알아챈다(37.16절 STD321). render target 그리기도
     // 프레임이 돌아야 끝난다.
-    return !connection_->IsReady() || gcPending_ ||
+    return !connection_->IsReady() || gcPending_ || brushesLoading_ ||
            SceneLoadsInFlight(*connection_, *caches_, *textures_) ||
            connection_->IsWaitingForMaterialShaders() || connection_->HasRenderTargetDraws();
+}
+
+ui::UiAssetResolver* ShellSceneConnection::UiAssets() const noexcept {
+    return brushes_.Get();
 }
 
 void ShellSceneConnection::StepGarbageCollection() noexcept {
@@ -335,6 +350,11 @@ void ShellSceneConnection::Teardown() noexcept {
 
     // 남은 연결 World는 연결 소멸이 수를 Error로 남긴다(편집 World가 먼저 부서져야 한다).
     connection_.Reset();
+    // 해석기가 잡은 텍스처와 머티리얼을 캐시보다 먼저 놓는다(UiAssetBrushes 수명).
+    if (brushes_.Get() != nullptr) {
+        brushes_->Shutdown();
+    }
+
     if (caches_.Get() != nullptr) {
         caches_->Shutdown();
     }
@@ -351,6 +371,8 @@ void ShellSceneConnection::Teardown() noexcept {
         }
     }
 
+    brushes_.Reset();
+    brushesLoading_ = false;
     caches_.Reset();
     textures_.Reset();
     manager_.Reset();

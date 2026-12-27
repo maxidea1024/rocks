@@ -54,6 +54,7 @@ ui::MenuAction ForwardAction(const SharedPtr<detail::MenuEntryRecord>& entry) no
     action.toolTip = entry->action.toolTip.Clone();
     action.overlayIcon = entry->action.overlayIcon;
     action.overlayColor = entry->action.overlayColor;
+    action.keepsMenuOpen = entry->action.keepsMenuOpen;
     return action;
 }
 
@@ -202,6 +203,10 @@ Result<void> MenuRegistry::Fill(StringView menu, ui::MenuBuilder& builder,
         }
 
         for (const SharedPtr<detail::MenuEntryRecord>& entry : section.entries) {
+            if (!entry->IsShown(context)) {
+                continue;
+            }
+
             switch (entry->kind) {
             case MenuEntryKind::Action:
                 builder.AddEntry(entry->label, ForwardAction(entry), entry->shortcut);
@@ -210,7 +215,8 @@ Result<void> MenuRegistry::Fill(StringView menu, ui::MenuBuilder& builder,
                 // 항목 글이 있으면 명령 글 대신이다(STD76 — UE LabelOverride).
                 if (const ui::CommandList* commands = FindEntryCommands(menu, *entry, context)) {
                     builder.AddCommand(entry->command, *commands, entry->action.check,
-                                       entry->action.icon, entry->label);
+                                       entry->action.icon, entry->label,
+                                       entry->action.keepsMenuOpen);
                 }
 
                 break;
@@ -272,6 +278,10 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
         }
 
         for (const SharedPtr<detail::MenuEntryRecord>& entry : section.entries) {
+            if (!entry->IsShown(context)) {
+                continue;
+            }
+
             if (entry->kind == MenuEntryKind::Separator) {
                 builder.AddSeparator();
                 continue;

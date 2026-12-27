@@ -109,7 +109,7 @@ struct InspectorNode {
     // 전용이라 함, 툴팁 끝 안내(첫 대상의 것).
     bool gateReadOnly = false;
     Text gateNote{};
-    // 대상 하나라도 타입의 CanEdit가 사용자 편집을 거부했는지다(29장 ST6d11 — ReadValues가
+    // 대상 하나라도 타입의 CanEdit가 사용자 편집을 거부했는지다(29장 ST6d14 — ReadValues가
     // 채운다).
     bool typeLocked = false;
     // 배치가 준 툴팁 안내와 체크 상자다(SetFieldNote·SetFieldToggle — 최상위 필드 마디만).
@@ -179,16 +179,18 @@ struct InspectorNode {
     // 범주 마디의 고급 펼침이다(29장 ST6d7 InspectorLayoutBuilder::SetShowAdvanced — 없으면 값
     // 없음).
     Optional<bool> showAdvanced{};
+    // 범주 마디를 처음에 접는다(29장 ST6d13 InspectorLayoutBuilder::SetInitiallyCollapsed).
+    bool initiallyCollapsed = false;
 };
 
 // 행이 편집을 막는지다: 필드 메타(DisplayOnly·ReadOnly — 지을 때), 행 hook(InspectorEditGate —
-// 읽을 때, 31장 세부 14 c1), 타입의 CanEdit(읽을 때, 29장 ST6d11).
+// 읽을 때, 31장 세부 14 c1), 타입의 CanEdit(읽을 때, 29장 ST6d14).
 inline bool IsReadOnlyNode(const InspectorNode& node) noexcept {
     return node.readOnly || node.gateReadOnly || node.typeLocked;
 }
 
 // 행이 쓰기를 거절하는지다: 읽기 전용이거나 필드 경로 행이 꺼졌거나 다시 짓기를 기다린다(29장
-// ST6d7), 일부 대상에만 있는 플랫폼 덮어쓰기다(ST6d8), 배치의 상자가 꺼졌다(ST6d11).
+// ST6d7), 일부 대상에만 있는 플랫폼 덮어쓰기다(ST6d8), 배치의 상자가 꺼졌다(ST6d14).
 inline bool RefusesWrite(const InspectorNode& node) noexcept {
     return IsReadOnlyNode(node) || node.rowOff || node.pathStale || node.platformPartial ||
            node.toggledOff;

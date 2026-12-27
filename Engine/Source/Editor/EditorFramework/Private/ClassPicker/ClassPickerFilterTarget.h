@@ -6,7 +6,7 @@
 
 namespace rocks::editor {
 
-// 검색 식이 보는 클래스의 이름이다: 보이는 이름이나 원문 이름(Docs/Design/RocksStrata 54.4절).
+// 검색 식이 보는 클래스의 이름이다: 보이는 이름이나 원문 이름(Docs/Design/RocksStrata 56.4절).
 class ClassPickerFilterTarget final : public ui::TextFilterTarget {
 public:
     // 두 글은 이 객체보다 오래 산다.

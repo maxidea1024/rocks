@@ -1,4 +1,4 @@
-// 고를 수 있는 클래스 모으기(Docs/Design/RocksStrata 54.3절).
+// 고를 수 있는 클래스 모으기(Docs/Design/RocksStrata 56.3절).
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>

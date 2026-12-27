@@ -1036,7 +1036,7 @@ TEST(LevelViewportPicking_MarqueeRulesFollowUnreal) {
     CHECK(fixture.Records() == ++records);
 }
 
-TEST(LevelSelectionOutline_MarksPrimitiveComponentsOfSelection) {
+TEST(LevelSelectionOutline_MarksEveryComponentOfSelection) {
     PickFixture fixture;
     REQUIRE(fixture.Start());
     const ObjectHandle a = fixture.Spawn(0);
@@ -1079,20 +1079,23 @@ TEST(LevelSelectionOutline_MarksPrimitiveComponentsOfSelection) {
         return found;
     };
 
-    // a를 고르면 a의 프리미티브 둘에 Selected(프리미티브가 아닌 것은 없다).
+    // a를 고르면 a의 컴포넌트 셋에 Selected다. 프리미티브가 아닌 것도 고른 동안 그림을 그릴 수
+    // 있다.
     fixture.Click(EditorViewportButton::Left, NoKeys, 0);
-    CHECK(marks.Size() == 2);
+    CHECK(marks.Size() == 3);
     CHECK(count(fixture.components[0], EditorSelectionMark::Selected) == 1);
     CHECK(count(extra.Value(), EditorSelectionMark::Selected) == 1);
-    CHECK(outline.Marked().Size() == 2);
+    CHECK(count(plain.Value(), EditorSelectionMark::Selected) == 1);
+    CHECK(outline.Marked().Size() == 3);
     CHECK(changes == 1);
 
-    // b로 바꾸면 a의 둘은 None, b의 것은 Selected(차이만).
+    // b로 바꾸면 a의 셋은 None, b의 것은 Selected(차이만).
     marks.Clear();
     fixture.Click(EditorViewportButton::Left, NoKeys, 1);
-    CHECK(marks.Size() == 3);
+    CHECK(marks.Size() == 4);
     CHECK(count(fixture.components[0], EditorSelectionMark::None) == 1);
     CHECK(count(extra.Value(), EditorSelectionMark::None) == 1);
+    CHECK(count(plain.Value(), EditorSelectionMark::None) == 1);
     CHECK(count(fixture.components[1], EditorSelectionMark::Selected) == 1);
 
     // 같은 선택으로 다시 맞추면 보낼 것이 없다.
@@ -1183,9 +1186,9 @@ TEST(LevelSelectionOutline_SubduesTheRestOfTheActor) {
     outline.Unbind();
 }
 
-// 뷰포트 아이콘이 있는 컴포넌트(광원·소리 등)도 표시를 받는다: 고른 동안 자기 선을 그린다.
-// 고르기를 풀면 None이고, 아이콘도 모양도 없는 컴포넌트는 표시가 없다.
-TEST(LevelSelectionOutline_MarksComponentsWithIcons) {
+// 모양이 없는 컴포넌트(광원 등)도 표시를 받고, 직접 고르지 않으면 약한 표시다. 고르기를 풀면 모두
+// 사라진다.
+TEST(LevelSelectionOutline_MarksComponentsWithoutShapes) {
     PickFixture fixture;
     REQUIRE(fixture.Start());
     const ObjectHandle a = fixture.Spawn(0);
@@ -1207,10 +1210,10 @@ TEST(LevelSelectionOutline_MarksComponentsWithIcons) {
     };
 
     fixture.Click(EditorViewportButton::Left, NoKeys, 0);
-    CHECK(outline.Marked().Size() == 2);
+    CHECK(outline.Marked().Size() == 3);
     CHECK(markOf(fixture.components[0]) == EditorSelectionMark::Selected);
     CHECK(markOf(light.Value()) == EditorSelectionMark::Selected);
-    CHECK(markOf(plain.Value()) == EditorSelectionMark::None);
+    CHECK(markOf(plain.Value()) == EditorSelectionMark::Selected);
     // 상자만 고르면 광원은 약한 표시다.
     fixture.Click(EditorViewportButton::Left, NoKeys, 0, true);
     CHECK(markOf(light.Value()) == EditorSelectionMark::Subdued);
@@ -1255,8 +1258,8 @@ TEST(LevelSelectionOutline_FollowsDocumentEdits) {
     CHECK(outline.Marked().Size() == 1);
 }
 
-// 레벨이 바뀜: 옛 World·문서가 구독이 걸린 채 부서진 뒤 대상 없이 걸면 옛 문서를 건드리지 않고
-// 잊는다. 새 레벨에 걸면 그 선택만 표시한다(옛 컴포넌트에 None을 보내지 않는다).
+// 레벨이 바뀜: 옛 World·문서를 부수기 전에 푼다. 부서진 뒤에는 옛 컴포넌트에 아무것도 보내지
+// 않고, 새 레벨에 걸면 그 선택만 표시한다.
 TEST(LevelSelectionOutline_ForgetsClosedLevel) {
     SystemAllocator allocator;
     LevelSelectionOutline outline(allocator);
@@ -1271,6 +1274,8 @@ TEST(LevelSelectionOutline_ForgetsClosedLevel) {
         REQUIRE(outline.Bind(closed.world.Get(), closed.document.Get()));
         closed.Click(EditorViewportButton::Left, NoKeys, 0);
         REQUIRE(outline.Marked().Size() == 1);
+        outline.Unbind();
+        CHECK(outline.Marked().IsEmpty());
     }
 
     sent = 0;

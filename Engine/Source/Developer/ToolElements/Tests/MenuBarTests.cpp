@@ -375,20 +375,21 @@ TEST(ToolElements_MenuCommandLabelOverride) {
     auto made = SharedPtr<MenuBar>::TryMake(bench.allocator, bench.allocator, bench.context);
     REQUIRE(made);
     SharedPtr<MenuBar> asset = Move(made.Value());
-    REQUIRE(asset->AddMenu(Text::FromValue("Asset"),
-                           MenuFill::CreateLambda([&commands](MenuBuilder& menu) noexcept {
-                               menu.AddCommand(MenuBrowseCommandId, commands, MenuCheckKind::None,
-                                               {}, Text::FromValue("Find in Asset Browser..."));
-                               menu.AddCommand(MenuBrowseCommandId, commands);
-                               return Result<void>::Success();
-                           })));
+    REQUIRE(asset->AddMenu(
+        Text::FromValue("Asset"), MenuFill::CreateLambda([&commands](MenuBuilder& menu) noexcept {
+            menu.AddCommand(MenuBrowseCommandId, commands, MenuCheckKind::None, {},
+                            Text::FromValue("Find in Asset Browser..."));
+            menu.AddCommand(MenuBrowseCommandId, commands);
+            menu.AddCommand(MenuBrowseCommandId, commands, MenuCheckKind::None, {}, {}, true);
+            return Result<void>::Success();
+        })));
     REQUIRE(bench.canvas->TryAddSlot(asset, {.offset = {0, 30, 200, 24}, .alignment = {0, 0}}));
     REQUIRE(bench.Frame());
     REQUIRE(bench.Click(*asset->Button(0)));
     REQUIRE(bench.Frame());
     MenuPanel* panel = StaticElementCast<MenuPanel>(asset->Button(0)->MenuContent());
     REQUIRE(panel != nullptr);
-    REQUIRE(panel->ChildCount() == 2);
+    REQUIRE(panel->ChildCount() == 3);
     MenuRow* overridden = RowAt(*panel, 0);
     MenuRow* plain = RowAt(*panel, 1);
     REQUIRE(overridden->ChildCount() == 2 && plain->ChildCount() == 2);
@@ -404,6 +405,16 @@ TEST(ToolElements_MenuCommandLabelOverride) {
     CHECK(tipLabel->GetText() == "Browses the asset");
     overridden->Invoke();
     CHECK(browsed == 1);
+    REQUIRE(bench.Frame());
+
+    // 열어 두기로 한 명령 항목은 골라도 메뉴가 닫히지 않는다.
+    REQUIRE(bench.Click(*asset->Button(0)) && bench.Frame());
+    panel = StaticElementCast<MenuPanel>(asset->Button(0)->MenuContent());
+    REQUIRE(panel != nullptr && panel->ChildCount() == 3);
+    REQUIRE(bench.Click(*RowAt(*panel, 2)) && bench.Frame());
+    CHECK(browsed == 2 && asset->Button(0)->IsOpen());
+    REQUIRE(bench.Click(*RowAt(*panel, 1)) && bench.Frame());
+    CHECK(browsed == 3 && !asset->Button(0)->IsOpen());
     REQUIRE(bench.canvas->RemoveChild(*asset));
     asset.Reset();
     bindings.Unregister(set);

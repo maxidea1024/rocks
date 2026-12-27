@@ -153,7 +153,13 @@ namespace rocks::graphics::vulkan {
     X(vkCmdSetEvent2KHR)                                                                           \
     X(vkCmdWaitEvents2KHR)                                                                         \
     X(vkCmdResetEvent2KHR)                                                                         \
-    X(vkCmdPipelineBarrier2KHR)
+    X(vkCmdPipelineBarrier2KHR)                                                                    \
+    X(vkGetBufferDeviceAddressKHR)                                                                 \
+    X(vkGetAccelerationStructureBuildSizesKHR)                                                     \
+    X(vkCreateAccelerationStructureKHR)                                                            \
+    X(vkDestroyAccelerationStructureKHR)                                                           \
+    X(vkGetAccelerationStructureDeviceAddressKHR)                                                  \
+    X(vkCmdBuildAccelerationStructuresKHR)
 
 #define ROCKS_VULKAN_DECLARE_FUNCTION(name) PFN_##name name = nullptr;
 

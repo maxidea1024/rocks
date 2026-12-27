@@ -1,6 +1,6 @@
 ## 35. 이름·값 격자 — 디테일 패널 부품(UW4d3 — 9.1절)
 
-- 상태: 개정 11(2026-12-24 — 편집 조건 체크 상자의 툴팁과 읽기 전용 행의 체크 상자, 35.18 — RocksStrata 29장 ST6d11). 개정 10(2026-12-11 — 값 칸 폭 리뷰 반영 35.17: InstancedStruct 250 이상, 배열·Map 원소 struct 130·500, 빈 Optional 170, Guid 325, 배열 머리 170을 SizeBox 하나로, 최대 NaN도 Error, "고정" 표현 정정). 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
+- 상태: 개정 12(2026-12-24 — 편집 조건 체크 상자의 툴팁과 읽기 전용 행의 체크 상자, 35.18 — RocksStrata 29장 ST6d14). 개정 11(2026-12-26 — 사용자 정의 거르기 `Args::customFilter`, 35.4). 개정 10(2026-12-11 — 값 칸 폭 리뷰 반영 35.17: InstancedStruct 250 이상, 배열·Map 원소 struct 130·500, 빈 Optional 170, Guid 325, 배열 머리 170을 SizeBox 하나로, 최대 NaN도 Error, "고정" 표현 정정). 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
 - 목표: UE 디테일 패널(`SDetailsView`)의 겉모습과 행 동작을 Object 모델 없이 Element로 만든다. 리플렉션 필드 → 행 생성, `FieldHandle`, Transaction 연결은 Rocks Strata ST6 `Inspector`가 이 부품 위에 얹는다. RocksStrata 13장 SO2(겉모습을 ToolElements에 둘지)는 이 장에서 "겉모습은 ToolElements, Object 연결은 Inspector"로 확정한다 — CVar·설정 화면도 같은 격자를 쓴다.
 - 위치: Developer `ToolElements`(RocksStrata 05장 5.1 — 게임 화면이 쓰지 않고 Object 모델에 닿지 않는다). 목록·분할선 보강(35.2)은 UiFramework. rocks-e8 ToolElements 이동 push 뒤 시작한다.
 - 바탕: `TreeView`·`TableRowSource`(UW4w·UW4c), `Splitter`(UW4w), `SearchBox`, `ResetToDefaultButton`·`RotatorInputBox`·`TransformInputBox`(34장), 값 부품 전부(CheckBox·NumericEntryBox·VectorInputBox·ComboBox·EditableTextBox·ColorPickerButton).
@@ -31,7 +31,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 - `PropertyGridItem` 필드:
   - 정체: `key`(uint64 — 뷰 안에서 유일, 소스 계약 — 중복이면 Refresh가 InvalidArgument와 Error 로그), `persistId`(StringView — 펼침 저장용 안정 이름, 경로 형식 "Category/Field/Sub").
   - 종류: `kind`(Category·Group·Property·AdvancedToggle·ArrayHeader·ArrayElement), `containerKind`(Array·Set·Map — 머리 문구·원소 행 모양, 35.15), `arrayIndex`, `fixedCount`(35.14), `depth`, `hasChildren`·`expanded`, `advanced`, `categoryColor`(Optional — 왼쪽 2px 띠).
-  - 표시: `displayName`, `internalName`(검색·"Copy Internal Name"), `toolTip`, `valueText`(검색용 값 글자 — 컨테이너·자식 있는 구조체는 비움), `filterText`(사용자 정의 행 검색용).
+  - 표시: `displayName`, `internalName`(검색·"Copy Internal Name"), `toolTip`, `valueText`(검색용 값 글자 — 컨테이너·자식 있는 구조체는 비움), `filterText`(사용자 정의 행 검색용), `subduedName`(이름을 흐리게), `nameNote`(이름 아래의 흐린 글 — 여러 줄이 된다, 검색하지 않는다), `nameWarning`·`nameWarningIsError`(그 아래의 경고 한 줄과 아이콘 — 넘치면 줄인다, 검색하지 않는다).
   - 상태: `enabled`, `editConditionToggle`(`Optional<CheckState>` — 꺼짐·켜짐·섞임, 35.12), `differsFromDefault`, `customResetVisible`(사용자 정의 되돌리기 — Show Only Modified 판정), `undetermined`(여러 대상 값이 다름 — 배열 머리는 "Multiple Values"), `readOnly`, `valueWidth`(Optional `PropertyGridValueWidth` — UE ValueContent 최소·최대 폭, 35.16).
 - 공장(행이 가상화로 다시 쓰일 때 다시 만든다 — UE도 보일 때 OnGenerateRow): `MakeValueElement(item, allocator)`(필수), `MakeNameElement(item, allocator)`(선택 — 없으면 기본 이름 칸), `MakeWholeRowElement(item, allocator)`(선택 — 이름·값 대신 한 행 전체, UE WholeRowContent). 행을 반납할 때 그 안에 초점이 있으면 지운다(UE `ClearKeyboardFocusIfWithin`, `SDetailsViewBase.cpp` 180–183행). 값 바꿈·커밋은 값 부품 콜백이 호출자에게 바로 간다 — 격자는 값을 모른다.
 - 콜백: `OnResetToDefault(key)`, `OnEditConditionChanged(key, bool)`, `OnArrayAdd`·`OnArrayClear`·`OnArrayInsert`·`OnArrayDelete`·`OnArrayDuplicate(key)`·`CanArrayDuplicate(key)`, `OnCopy`·`OnPaste`·`CanPaste(key)`(클립보드가 맞지 않으면 비활성 — 동적), `OnCopyCategory`·`OnPasteCategory(key)`, `customMenuItems(key, MenuBuilder&)`, `OnExpansionChanged(key, bool)`(AdvancedToggle 항목이면 고급 펼침).
@@ -69,7 +69,8 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 ### 35.4 검색·보기 설정
 
 - 위 줄: `SearchBox`(여백 6, 힌트 "Search"), 오른쪽 보기 설정 버튼(톱니 아이콘 `Settings` — 거르는 옵션이 켜져 있으면 수정 배지, UE `DetailsView.ViewOptions`·`Icons.BadgeModified`).
-- 보기 메뉴(UE 5.8 `SDetailsView.cpp` 127–284행 중): "Show" 묶음 — "Show Only Modified Properties", "Show All Advanced Details", "Show Child On Category Match". 다음 묶음 — "Collapse All", "Expand All". 상태는 `OnViewOptionsChanged`로 호출자가 저장한다. 미룸(ST6a에서 확정): Show Only Differing·Keyable·Animated Properties, Show Hidden Properties while Playing, Show Sections·Helper Sections, 사용자 정의 필터.
+- 보기 메뉴(UE 5.8 `SDetailsView.cpp` 127–284행 중): "Show" 묶음 — "Show Only Modified Properties", "Show All Advanced Details", "Show Child On Category Match". 다음 묶음 — "Collapse All", "Expand All". 상태는 `OnViewOptionsChanged`로 호출자가 저장한다. 미룸(ST6a에서 확정): Show Only Differing·Keyable·Animated Properties, Show Hidden Properties while Playing, Show Sections·Helper Sections.
+- 사용자 정의 거르기(개정 11, UE `IDetailsView::SetCustomFilterLabel`·`SetCustomFilterDelegate`): `PropertyGrid::Args::customFilter`(`PropertyGridCustomFilter{label, isActive, toggle}`)를 주면 "Show Only Modified Properties" 바로 뒤에 체크 항목 하나가 온다. 켜져 있으면 보기 설정 버튼에 수정 배지가 붙는다. 격자는 행을 스스로 거르지 않는다. 거르고 상태를 저장하는 것은 준 쪽이다.
 - 검색 규칙(UE `SDetailsViewBase.cpp` 1175–1192행, `DetailItemNode.cpp` 131–147·572–586·731–764·1084–1112행):
   - 앞뒤 공백을 지우고 공백으로 나눈 낱말 전부가 들어 있어야 맞는다(AND, 대소문자 무시).
   - 대상: 표시 이름, 내부 이름, `valueText`, `filterText`, 묶음 이름, 범주 이름("Show Child On Category Match" 켬일 때).
@@ -93,6 +94,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 - 마우스 단축: Shift+오른쪽 누름 = Copy, Shift+왼쪽 누름 = Paste(맥박 효과 — UE 917–944행).
 - 저장(호출자 콜백, 키에 보기 식별자 `viewId`를 붙인다 — UE `DetailCategories`·`DetailCategoriesAdvanced`·`DetailPropertyExpansion`·`DetailsView.ValueColumnWidth`, `SDetailsViewBase.cpp` 29–35·1317–1319행): 범주 펼침, 범주별 고급 펼침, 속성 펼침(`persistId`), 값 열 비율.
 - 접근성: 격자는 Tree, 행 이름은 표시 이름, 값 칸은 값 부품 그대로, 범주·고급 행은 펼침 상태(AccessibleState).
+- **행 두 번 누르기.** `SetOnItemDoubleClicked(Delegate<void(uint64)>)`가 그 항목 키로 알린다(고급 펼침 행 제외). 묶여 있으면 모든 행에 접근성 동작 `Invoke`가 생기므로 쓰는 화면만 묶는다(RocksStrata 29장 ST6d11).
 
 ### 35.6 TransformInputBox와 격자(34.3과 함께)
 
@@ -262,7 +264,7 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
    - `ToolElements_PropertyGridValueWidthRejects`: 음수 최소·NaN 최대는 행 짓기 실패와 Error다.
    - Inspector: Set 원소 키, Optional(빈·찬), InstancedStruct, 클래스·객체 참조, struct 배열 원소, 사용자 struct 공장이 있으면 비움(공장을 등록할 때 폭을 줄 수 있다 — RocksStrata 33.13절 11), Guid.
 
-### 35.18 체크 상자의 툴팁과 읽기 전용 행(개정 11 — RocksStrata 29장 ST6d11)
+### 35.18 체크 상자의 툴팁과 읽기 전용 행(개정 12 — RocksStrata 29장 ST6d14)
 
 - `PropertyGridItem::editConditionToolTip`은 편집 조건 체크 상자의 툴팁이다. 원본이 글을 쥐고, 없으면 툴팁이 없다. 행을 묶을 때 단다.
 - `editConditionWhenReadOnly`가 참이면 읽기 전용 행에서도 체크 상자와 되돌리기를 누를 수 있다. 체크 상자가 그 잠금을 여닫는 행에 쓴다(지형 region의 덮어쓰기). 값 칸과 배열 단추, 붙여넣기는 그대로 잠긴다. 행이 `enabled=false`면 이것과 상관없이 모두 꺼진다.

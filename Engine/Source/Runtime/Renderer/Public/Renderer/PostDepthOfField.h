@@ -47,8 +47,13 @@ ValidateDepthOfFieldSettings(const ViewDepthOfFieldSettings& settings,
                              const PostDepthOfFieldSettings& lens) noexcept;
 
 // 이 view가 DOF를 그리는가다(UE DiaphragmDOF::IsEnabled — show flag, 품질 > 0, 설정 켬, 초점 거리나
-// 거리 흐림 반경 > 0). 후처리를 끈 보기·직교 view·DOF 가시화 view는 거짓이다.
+// 거리 흐림 반경 > 0). 후처리를 끈 보기·직교 view·DOF 가시화 view와 아래가 참인 view는 거짓이다.
 ROCKS_RENDERER_API bool DepthOfFieldEnabled(const RenderView& view) noexcept;
+
+// 경로 추적 view가 DOF를 그리는 대신 렌즈에서 광선을 쏘는가다(Docs/Design/RayScene 11.3절): 그
+// 설정(post.pathTracing.referenceDepthOfField)을 켰고, 끄면 DOF를 그렸을 view이고, 초점 거리와
+// f-stop이 0보다 크다. 거리 흐림만 켠 view는 거짓이다.
+ROCKS_RENDERER_API bool ReferenceDepthOfFieldEnabled(const RenderView& view) noexcept;
 
 // 이 view가 DOF 대신 가시화(51.5.11절 PP2f)를 그리는가다: 가시화 표시를 켰고, 그 표시가 없었다면
 // DOF를 그렸을 view다.
@@ -99,8 +104,8 @@ struct CircleDepthOfField {
     float blurRadius = 0.0f;
 };
 
-// view의 렌즈로 위 값을 만든다. DOF를 끈 view(표시 끔·품질 0·설정 끔·초점 거리 0)와 뜻이 없는
-// 렌즈(조리개 0, 초점 거리 = 초점 길이)는 기본값이라 반경이 0이다.
+// view의 렌즈로 위 값을 만든다. DOF를 끈 view(표시 끔·품질 0·설정 끔·초점 거리 0), 렌즈에서 광선을
+// 쏘는 view, 뜻이 없는 렌즈(조리개 0, 초점 거리 = 초점 길이)는 기본값이라 반경이 0이다.
 ROCKS_RENDERER_API CircleDepthOfField MakeCircleDepthOfField(const RenderView& view) noexcept;
 
 // view 깊이(cm)의 CoC 반경 × basis다(UE DepthToResCocRadius).

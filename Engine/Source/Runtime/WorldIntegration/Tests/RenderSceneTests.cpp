@@ -233,7 +233,8 @@ TEST(WorldIntegration_RenderSceneLongWaitSkipsEmptyMesh) {
     public:
         Result<void> Write(const LogEvent& event) noexcept override {
             waits += StringView(event.message)
-                             .Contains("primitive has waited", StringComparison::CaseSensitive)
+                             .Contains("frames for its mesh or materials",
+                                       StringComparison::CaseSensitive)
                          ? 1
                          : 0;
             return Result<void>::Success();
@@ -553,20 +554,24 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     REQUIRE(addedFlags(flags));
     CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow));
 
-    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)은 끌 때만 플래그가 켜진다.
+    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)과 광선 추적(RayScene 4.11절)은 끌 때만 플래그가
+    // 켜진다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(false);
         value.SetVisibleInReflectionCaptures(false);
         value.SetVisibleInRealTimeSkyCaptures(false);
+        value.SetVisibleInRayTracing(false);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoMainPass | render::RenderInstanceNoReflectionCapture |
-                    render::RenderInstanceNoRealTimeSkyCapture));
+    CHECK(flags ==
+          (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+           render::RenderInstanceNoMainPass | render::RenderInstanceNoReflectionCapture |
+           render::RenderInstanceNoRealTimeSkyCapture | render::RenderInstanceNoRayTracing));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(true);
         value.SetVisibleInReflectionCaptures(true);
         value.SetVisibleInRealTimeSkyCaptures(true);
+        value.SetVisibleInRayTracing(true);
     }));
     REQUIRE(addedFlags(flags));
 
@@ -1186,6 +1191,9 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetPerPixelAtmosphereTransmittance(true);
             (void)value.SetShadowDistanceFadeoutFraction(0.3f);
             (void)value.SetAffectTranslucentLighting(false);
+            (void)value.SetCastRayTracedShadows(RayTracedShadowMode::Enabled);
+            (void)value.SetRayTracedShadowSamples(4);
+            (void)value.SetShadowSourceAngleFactor(2.0f);
         }));
     REQUIRE(rig.world->With<PointLightComponent>(
         hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(false); }));
@@ -1251,6 +1259,12 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
     // 반투명 조명 볼륨 주입(Renderer 52.6절 TLV2)은 값 그대로다(기본 참).
     CHECK(!sunDesc->affectTranslucentLighting && spotDesc->affectTranslucentLighting);
+    // 광선 추적 그림자(Docs/Design/RayScene 7장)도 그대로다. sourceRadius에는 배율이 없다(위에서
+    // 봤다).
+    CHECK(sunDesc->rayShadow == render::RenderRayShadowMode::Enabled &&
+          sunDesc->rayShadowSamples == 4 && sunDesc->shadowSourceAngleFactor == 2.0f);
+    CHECK(spotDesc->rayShadow == render::RenderRayShadowMode::UseProjectSetting &&
+          spotDesc->rayShadowSamples == 1 && spotDesc->shadowSourceAngleFactor == 1.0f);
     rig.connection->Commit(true);
 
     REQUIRE(rig.world->With<PointLightComponent>(

@@ -128,7 +128,8 @@ private:
     // 상한마다 한 번만 알린다.
     bool warnedActorLimit_ = false;
     bool warnedWorldLimit_ = false;
-    bool warnedSourceBatch_ = false;
+    // ROCKS_DEBUG_DRAWING이 0이면 쓰지 않는다.
+    [[maybe_unused]] bool warnedSourceBatch_ = false;
     DebugTextBatch sourceBatch_;
     DebugSourceList<DebugTextSource> sources_;
 };

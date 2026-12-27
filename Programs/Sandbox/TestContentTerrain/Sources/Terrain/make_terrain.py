@@ -316,7 +316,10 @@ def stone_material():
     packed = g.terrain_texture("T_TerrainRock_NRA", g.uv(), "LinearColor")
     shade = g.lerp(0.75, 1.15, g.op("Material.PerInstanceRandom"))
     slopes = g.sub(g.mul(g.mask(packed, "rg"), 2.0), 1.0)
-    g.surface("DefaultLit", BaseColor=g.saturate(g.mul(g.mul(color, (1.05, 0.95, 0.8)), shade)),
+    # 절벽과 같은 바위이므로 Rock layer의 채도와 색을 쓴다.
+    rock = next(layer for layer in LAYERS if layer.name == "Rock")
+    color = g.mul(g.desaturation(color, 1.0 - rock.saturation), rock.tint)
+    g.surface("DefaultLit", BaseColor=g.saturate(g.mul(color, shade)),
               Roughness=g.mask(packed, "b"), Specular=GROUND_SPECULAR,
               Normal=g.normalize(g.append(slopes, 1.0)))
     g.out(AmbientOcclusion=g.lerp(1.0, g.mask(packed, "a"), OCCLUSION_STRENGTH))

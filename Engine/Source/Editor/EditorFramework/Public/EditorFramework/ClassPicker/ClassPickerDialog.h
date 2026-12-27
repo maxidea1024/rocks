@@ -26,7 +26,7 @@ namespace rocks::editor {
 
 class ClassPickerList;
 
-// 기반 타입의 하위 클래스 하나를 고르는 모달 창이다(Docs/Design/RocksStrata 54장 — UE
+// 기반 타입의 하위 클래스 하나를 고르는 모달 창이다(Docs/Design/RocksStrata 56장 — UE
 // SClassPickerDialog): [검색 상자], [클래스 목록], [Select] [Cancel].
 //
 // 사용 예:

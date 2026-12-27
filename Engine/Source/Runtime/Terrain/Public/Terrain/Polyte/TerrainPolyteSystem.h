@@ -72,7 +72,7 @@ private:
     void Tick(World& world, TerrainWorldSubsystem& terrains, uint64 inputSerial) noexcept;
     // 렌더 연결이 없는 프레임이다. 다음 Tick에 모두 다시 본다.
     void Idle() noexcept;
-    // 다음 프레임에 할 일이 남았는지다(WorldSubsystem::NeedsEditorFrame).
+    // 다음 프레임에 할 일이 남았는지다(WorldSubsystem::WantsEditorFrame).
     bool HasPendingWork(World& world, uint64 inputSerial) const noexcept;
 
     // proxy의 머티리얼 값 하나가 바뀌었다(TerrainProxy::SetMaterialParameter). 메시의 머티리얼에

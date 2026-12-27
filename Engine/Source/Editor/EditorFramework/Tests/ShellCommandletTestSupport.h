@@ -5,7 +5,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 
-// 셸 명령 시험이 함께 쓰는 출력 받이다(Docs/Design/RocksStrata 53.5절).
+// 셸 명령 시험이 함께 쓰는 출력 받이다(Docs/Design/RocksStrata 55.5절).
 namespace rocks::shell_commandlet_test {
 
 // 명령의 출력을 모은다.

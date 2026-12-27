@@ -834,20 +834,20 @@ TEST(UiRender_LaneRendererReplacesExternalTextures) {
         REQUIRE(material);
         REQUIRE(bench.Settle());
 
-        CHECK(user.ReplaceExternalTexture(external.Value(), {}, 16, 32).Error() ==
+        CHECK(user.UpdateExternalTexture(external.Value(), {}, 16, 32).Error() ==
               ErrorCode::InvalidArgument);
-        CHECK(user.ReplaceExternalTexture(external.Value(), after, 0, 32).Error() ==
+        CHECK(user.UpdateExternalTexture(external.Value(), after, 0, 32).Error() ==
               ErrorCode::InvalidArgument);
-        CHECK(owner.ReplaceExternalTexture(first.Value(), after, 16, 32).Error() ==
+        CHECK(owner.UpdateExternalTexture(first.Value(), after, 16, 32).Error() ==
               ErrorCode::InvalidArgument);
-        CHECK(user.ReplaceExternalTexture(UiTextureId{}, after, 16, 32).Error() ==
+        CHECK(user.UpdateExternalTexture(UiTextureId{}, after, 16, 32).Error() ==
               ErrorCode::NotFound);
         CHECK(user.HandleOf(external.Value()) == before);
 
         const uint64 content = user.TextureContentRevision(external.Value());
-        REQUIRE(user.ReplaceExternalTexture(external.Value(), before, 8, 4));
+        REQUIRE(user.UpdateExternalTexture(external.Value(), before, 8, 4));
         CHECK(user.TextureContentRevision(external.Value()) == content);
-        REQUIRE(user.ReplaceExternalTexture(external.Value(), after, 16, 32));
+        REQUIRE(user.UpdateExternalTexture(external.Value(), after, 16, 32));
         CHECK(user.HandleOf(external.Value()) == after);
         CHECK(user.TextureContentRevision(external.Value()) > content);
         auto described = user.DescribeTexture(external.Value());
@@ -881,8 +881,9 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
         LaneUiRenderer owner(bench.allocator, bench.lane, bench.laneRenderer);
         const uint8 pixels[2 * 2 * 4]{};
         auto made = owner.CreateTexture({.width = 2, .height = 2}, pixels);
+        auto second = owner.CreateTexture({.width = 2, .height = 2}, pixels);
         auto target = owner.CreateRenderTarget(16, 8, UiTextureSampling::Image);
-        REQUIRE(made && target);
+        REQUIRE(made && second && target);
         REQUIRE(bench.Settle());
         const render::RenderHandle handle = owner.HandleOf(made.Value());
         REQUIRE(!handle.IsNull());
@@ -966,6 +967,39 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
             CHECK(copied.textures[0].handle == handle);
             CHECK(copied.textures[0].sampling == UiTextureSampling::Image);
 
+            // 새 판의 handle로 바꾸면 id는 그대로고, 머티리얼 칸과 그리기 명령이 새 handle을
+            // 읽는다. 창은 목록이 같아도 다시 그린다(내용 revision과 머티리얼 보류).
+            const uint64 seen = user.TextureContentRevision();
+            CHECK(!user.HasPendingMaterialUpdates());
+            REQUIRE(user.UpdateExternalTexture(external.Value(), handle, 64, 32));
+            CHECK(user.TextureContentRevision() == seen && !user.HasPendingMaterialUpdates());
+            const render::RenderHandle fresh = owner.HandleOf(second.Value());
+            REQUIRE(user.UpdateExternalTexture(external.Value(), fresh, 8, 4));
+            CHECK(user.HandleOf(external.Value()) == fresh);
+            CHECK(user.TextureContentRevision(external.Value()) > seen);
+            CHECK(user.HasPendingMaterialUpdates());
+            REQUIRE(bench.Settle());
+            CHECK(row->textures[0].kind == UiMaterialTextureKind::Live);
+            CHECK(row->textures[0].handle == fresh);
+            CHECK(row->textures[0].extent.x == 8 && row->textures[0].extent.y == 4);
+            FrameArena freshArena(bench.allocator);
+            UiDrawBuffer freshBuffer(bench.allocator);
+            REQUIRE(freshBuffer.AddOffscreen(userTarget.Value(), 16, 8, {0, 0, 0, 1}, batch));
+            auto freshPacket = user.RecordWindows(freshArena, freshBuffer);
+            REQUIRE(freshPacket);
+            CHECK(freshPacket.Value().Targets()[0].batch.textures[0].handle == fresh);
+            CHECK(!user.HasPendingMaterialUpdates());
+
+            // 바꿀 수 없으면 앞의 텍스처가 남는다.
+            CHECK(user.UpdateExternalTexture(external.Value(), {}, 2, 2).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(user.UpdateExternalTexture(external.Value(), handle, 0, 2).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(user.UpdateExternalTexture(userTarget.Value(), handle, 2, 2).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(user.UpdateExternalTexture({}, handle, 2, 2).Error() == ErrorCode::NotFound);
+            CHECK(user.HandleOf(external.Value()) == fresh);
+
             // 해제는 id만 치운다 — handle은 살아 있다. 머티리얼 칸은 Missing이다.
             user.ReleaseTexture(external.Value());
             CHECK(user.HandleOf(external.Value()).IsNull());
@@ -994,6 +1028,7 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
             CHECK(retired.Error() == ErrorCode::StaleHandle);
         }
 
+        owner.ReleaseTexture(second.Value());
         owner.ReleaseTexture(target.Value());
         CHECK(owner.LiveTextures() == 0);
     }

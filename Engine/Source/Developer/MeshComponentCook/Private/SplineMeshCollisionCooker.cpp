@@ -211,6 +211,12 @@ Result<void> CookSplineTriangles(CookContext& context, const PhysicsSettings& ph
         return Result<void>::Failure(bent.Error());
     }
 
+    // 스플라인 값이 너무 커서 물리가 쓸 수 없는 크기다.
+    if (!bent.Value()) {
+        out.hasRefusedTriangles = true;
+        return Result<void>::Success();
+    }
+
     const TriangleMeshData& data = *bent.Value();
     auto cooked = CookSplineShape(context, [&](CookedShape& shape) noexcept {
         return CookTriangleMeshShape(data.vertices.View(), data.indices.View(), physics, shape,

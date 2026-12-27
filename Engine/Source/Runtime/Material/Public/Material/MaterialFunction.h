@@ -7,6 +7,7 @@
 #include <Material/MaterialFunctionBase.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <NodeGraph/GraphDocument.h>
+#include <RenderData/MaterialEnums.h>
 
 // 머티리얼 함수 에셋이다(Docs/Design/MaterialSystem 4.2·4.6절, UE UMaterialFunction). 쿠킹
 // 런타임에는 남지 않는다: 함수를 쓰는 머티리얼에 펼쳐져 들어간다(Build 의존 — 4.4절).
@@ -42,6 +43,12 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Material Function") String description;
     // 함수 호출 노드에 보일 이름이다(UE UserExposedCaption).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Material Function") String userExposedCaption;
+    // 함수 창의 미리보기 머티리얼이 쓰는 블렌드 모드와 도메인이다(UE PreviewBlendMode·
+    // PreviewMaterialDomain). 함수를 쓰는 머티리얼에는 닿지 않는다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Preview")
+    BlendMode previewBlendMode = BlendMode::Opaque;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Preview")
+    MaterialDomain previewMaterialDomain = MaterialDomain::Surface;
 #endif
 
     ROCKS_PROPERTY()

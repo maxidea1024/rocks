@@ -1,6 +1,5 @@
 #include <EditorViewport/EditorViewportViewFill.h>
 
-#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 
 // view 채우기·물리 크기·Frame Selected 틀이다(Docs/Design/RocksStrata 37.11절 4·5).
@@ -10,16 +9,6 @@ namespace {
 
 // 직교 Frame Selected의 확대 배수(UE FocusViewportOnBox의 15 — 짧은 축 × 15)다.
 constexpr double FrameOrthoZoomFactor = 15.0;
-
-int32 RoundPixels(float value) noexcept {
-    if (!math::IsFinite(value) || value <= 0.0f) {
-        return 0;
-    }
-
-    const double rounded = math::Floor(static_cast<double>(value) + 0.5);
-    constexpr double Largest = static_cast<double>(NumericLimits<int32>::Max());
-    return static_cast<int32>(math::Min(rounded, Largest));
-}
 
 } // namespace
 
@@ -33,6 +22,7 @@ bool FillEditorViewportView(const EditorViewportCamera& camera,
     view.editorView = input.editorView;
     view.viewMode = input.viewMode;
     ApplyEditorViewportVisualization(input.visualization, view);
+    view.layeredVisualizationPixel = input.pointerPixel;
     // 고정 노출은 편집 view만이다(UE FEditorViewportClient가 자기 ViewFamily에만 싣는다).
     view.fixedExposure = input.editorView && input.exposure.fixed;
     view.fixedExposureEv100 = input.exposure.ev100;
@@ -58,14 +48,6 @@ bool FillEditorViewportView(const EditorViewportCamera& camera,
     view.frameIndex = input.frameIndex;
     view.cut = input.cut;
     return true;
-}
-
-IntVec2 EditorViewportPixelSize(Vec2 layoutSize, float scale) noexcept {
-    if (!math::IsFinite(scale) || scale <= 0.0f) {
-        return IntVec2();
-    }
-
-    return IntVec2(RoundPixels(layoutSize.x * scale), RoundPixels(layoutSize.y * scale));
 }
 
 Result<EditorViewportCamera> FrameEditorViewportBox(const EditorViewportCamera& camera,

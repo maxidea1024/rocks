@@ -99,11 +99,19 @@ TEST(ShellSparksDebug_DoesNotWaitWithoutWindows) {
     EditorNotifications notifications;
     ShellSparksDebug debugging(allocator, notifications, nullptr);
     CHECK(!debugging.IsStopped());
+    uint32 stops = 0;
+    uint32 resumes = 0;
+    debugging.SetStopChanged(
+        Delegate<void(bool)>::CreateLambda([&stops, &resumes](bool stopped) noexcept {
+            stops += stopped ? 1u : 0u;
+            resumes += stopped ? 0u : 1u;
+        }));
     debugging.Pump().Stopped({});
-    CHECK(debugging.IsStopped());
+    CHECK(debugging.IsStopped() && stops == 1 && resumes == 0);
     CHECK(!debugging.Pump().Wait());
     debugging.Pump().Resumed(0);
     CHECK(!debugging.IsStopped() && !debugging.Notice().Shown());
+    CHECK(stops == 1 && resumes == 1);
 }
 
 // 알림은 하나다: step마다 글자만 바뀌고, 멈춘 동안 누를 수 있는 것은 그 단추뿐이다.

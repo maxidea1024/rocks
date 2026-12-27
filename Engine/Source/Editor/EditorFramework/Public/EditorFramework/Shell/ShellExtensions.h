@@ -428,7 +428,7 @@ public:
         return preSaveHooks_;
     }
 
-    // 창 없이 부를 명령을 등록한다(Docs/Design/RocksStrata 53장 — `--run=<이름>`). 토큰을 놓으면
+    // 창 없이 부를 명령을 등록한다(Docs/Design/RocksStrata 55장 — `--run=<이름>`). 토큰을 놓으면
     // 명령(그 lease)을 놓는다. 오류: 이름 규칙 위반이나 함수 없음 InvalidArgument, 같은 이름
     // AlreadyExists, 할당 실패.
     Result<ShellExtensionToken> RegisterCommandlet(CommandletExtension&& extension) noexcept;

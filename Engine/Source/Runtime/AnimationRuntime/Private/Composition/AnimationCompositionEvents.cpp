@@ -285,8 +285,8 @@ bool AnimationCompositionEventCollector::IsBefore(
         return !left.afterPosition;
     }
 
-    const bool leftOwn = left.clip == AnimationCompositionNoClip;
-    const bool rightOwn = right.clip == AnimationCompositionNoClip;
+    const bool leftOwn = left.clip == NoSharedAnimationClip;
+    const bool rightOwn = right.clip == NoSharedAnimationClip;
     if (leftOwn != rightOwn) {
         return leftOwn;
     }

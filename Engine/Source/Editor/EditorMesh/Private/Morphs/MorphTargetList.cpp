@@ -24,6 +24,7 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -33,10 +34,8 @@ namespace morph_target_list_file {
 namespace {
 
 constexpr TextLiteral ActionsHeading = Loc("MorphTargets.Menu.Actions", "Selected Item Actions");
-constexpr TextLiteral RenameText = Loc("MorphTargets.Menu.Rename", "Rename");
 constexpr TextLiteral RenameToolTip =
     Loc("MorphTargets.Menu.RenameToolTip", "Rename the selected morph targets");
-constexpr TextLiteral DeleteText = Loc("MorphTargets.Menu.Delete", "Delete");
 constexpr TextLiteral DeleteToolTip =
     Loc("MorphTargets.Menu.DeleteToolTip", "Deletes the selected morph targets.");
 constexpr TextLiteral CopyNamesText = Loc("MorphTargets.CopyNames", "Copy Names");
@@ -597,13 +596,13 @@ Result<SharedPtr<ui::Element>> MorphTargetList::MakeContextMenu() noexcept {
     }
 
     menu.AddEntry(
-        Text(RenameText),
+        Text(ui::CommonText::Rename),
         {.execute = Delegate<void()>::CreateRaw(this, &MorphTargetList::RenameSelected),
          .canExecute = Delegate<bool()>::CreateRaw(this, &MorphTargetList::CanEditSelected),
          .toolTip = Text(RenameToolTip)},
         commands_ ? CommandShortcut(*commands_, GenericRenameCommand) : ui::KeyChord{});
     menu.AddEntry(
-        Text(DeleteText),
+        Text(ui::CommonText::Delete),
         {.execute = Delegate<void()>::CreateRaw(this, &MorphTargetList::DeleteSelected),
          .canExecute = Delegate<bool()>::CreateRaw(this, &MorphTargetList::CanEditSelected),
          .toolTip = Text(DeleteToolTip)},

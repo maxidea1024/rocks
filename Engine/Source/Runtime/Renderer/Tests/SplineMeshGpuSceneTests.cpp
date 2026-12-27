@@ -8,7 +8,8 @@
 #include <Core/Math/RandomStream.h>
 #include <Renderer/GpuInstanceGroups.h>
 #include <Renderer/InstanceBatches.h>
-#include <Renderer/VoxelMeshTracker.h>
+#include <Renderer/VoxelGroupTracker.h>
+#include <Renderer/VoxelRowTracker.h>
 #include <TestSupport/Test.h>
 
 // 스플라인 메시의 GPU 테이블, 그리기 묶음과 소비자 시험이다(Docs/Design/Renderer 56.3·56.6·56.7절,
@@ -231,6 +232,7 @@ TEST(GpuScene_SplineMeshesShareTheTableWithGroups) {
 // 곡선 자리가 모자라면 곧은 메시로 그리지 않고 기다린다. 자리가 나면 들어온다.
 TEST(GpuScene_SplineMeshWaitsWhenTheTableIsFull) {
     CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
     SplineBench bench;
     REQUIRE(bench.ready);
     // 원소 버퍼에 곡선 넷이 들어가고 행은 다섯이 들어간다.
@@ -354,24 +356,12 @@ TEST(SplineMesh_BatchesApartFromStaticMeshes) {
 TEST(SplineMesh_StaysOutOfTheVoxelScene) {
     SplineBench bench;
     REQUIRE(bench.ready);
-    render::VoxelConeTracingSettings settings;
-    settings.levels = 1;
-    render::VoxelMeshTracker tracker(bench.allocator);
-    REQUIRE(tracker.Configure(settings));
-    const auto occupied = [&]() noexcept {
-        uint32 count = 0;
-        for (const uint32 pages : tracker.Pages(false)) {
-            count += pages;
-        }
-
-        return count;
-    };
     REQUIRE(bench.AddOne(SplineAddOf(0, Mat4d::Identity(), BentSpline(100.0f))));
-    REQUIRE(tracker.Update(bench.scene, Vec3d()));
-    CHECK(occupied() == 0);
     REQUIRE(bench.AddOne(PlainAdd(1)));
-    REQUIRE(tracker.Update(bench.scene, Vec3d()));
-    CHECK(occupied() > 0);
+    render::VoxelRowPose pose;
+    CHECK(!render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    CHECK(!render::VoxelGroupTracker::IsVoxelizedGroup(bench.scene, 0));
+    CHECK(render::MakeVoxelRowPose(bench.scene, 1, nullptr, pose));
 }
 
 // 거리장과 Radia 카드도 곧은 메시의 것이라 넣지 않는다.

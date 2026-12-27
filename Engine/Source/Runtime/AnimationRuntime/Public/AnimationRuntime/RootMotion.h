@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationRuntime/ClipPoseContext.h>
+#include <AnimationRuntime/ClipTravel.h>
 #include <Core/Math/Transform.h>
 
 namespace rocks {
@@ -46,5 +47,11 @@ ExtractRootMotionFromRange(const ClipBinding& binding, const ClipPlayback& playb
 ROCKS_ANIMATIONRUNTIME_API Transform3f ExtractRootMotion(
     const ClipBinding& binding, const ClipPlayback& playback, const ClipPoseContext& context,
     double deltaSeconds, bool looping, const AdditiveClipInput* additive = nullptr) noexcept;
+
+// 위와 같되 지나간 구간을 시작과 끝 시간으로 받는다. context.seconds는 쓰지 않는다. 비용은
+// travel.loops에 비례하므로 부르는 쪽이 상한을 둔다. 할당하지 않는다.
+ROCKS_ANIMATIONRUNTIME_API Transform3f ExtractRootMotion(
+    const ClipBinding& binding, const ClipPlayback& playback, const ClipPoseContext& context,
+    const ClipTravel& travel, const AdditiveClipInput* additive = nullptr) noexcept;
 
 } // namespace rocks

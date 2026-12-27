@@ -6,20 +6,20 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
-#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldSource.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 
 namespace rocks::editor {
 
-bool CanDeleteLevelSelection(Allocator& allocator, EditorLevelSession& session,
+bool CanDeleteLevelSelection(Allocator& allocator, EditorWorldSource& source,
                              const ShellTryoutState* tryout) noexcept {
-    return session.IsOpen() && (tryout == nullptr || !tryout->IsTryoutInProgress()) &&
-           LevelSelection::CanDelete(MakeOutlinerLevelTarget(allocator, session));
+    return source.IsOpen() && (tryout == nullptr || !tryout->IsTryoutInProgress()) &&
+           LevelSelection::CanDelete(MakeOutlinerLevelTarget(allocator, source));
 }
 
-void DeleteLevelSelection(Allocator& allocator, EditorLevelSession& session) noexcept {
+void DeleteLevelSelection(Allocator& allocator, EditorWorldSource& source) noexcept {
     const CommandResult deleted =
-        LevelSelection::Delete(MakeOutlinerLevelTarget(allocator, session));
+        LevelSelection::Delete(MakeOutlinerLevelTarget(allocator, source));
     if (!deleted.IsSuccess()) {
         Log::Warning(LogLevelEditor,
                      "The level selection could not be deleted ({Status}, {Issue}, {Error})",

@@ -7,6 +7,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorBackend/WorldEditing/EditorWorldSource.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <LevelAssetsEditor/LevelEditing.h>
@@ -116,7 +117,8 @@ struct EditorLevelSessionConfig {
     TypeId worldSettingsType{};
 };
 
-class ROCKS_EDITORBACKEND_API EditorLevelSession final : public AssetPackageCloser {
+class ROCKS_EDITORBACKEND_API EditorLevelSession final : public AssetPackageCloser,
+                                                         public EditorWorldSource {
 public:
     EditorLevelSession(Allocator& allocator, const EditorLevelSessionConfig& config) noexcept;
     ~EditorLevelSession();
@@ -144,7 +146,7 @@ public:
     // 열린 레벨 없음 NotReady, 쓰기 구간의 오류(다른 프로세스 잠금 Busy), SaveLevel의 오류.
     Result<LevelSaveResult> Save(AssetDiagnostic* failure = nullptr) noexcept;
 
-    bool IsOpen() const noexcept {
+    bool IsOpen() const noexcept override {
         return document_ != nullptr;
     }
 
@@ -171,20 +173,20 @@ public:
 
     // 편집 World의 타입 Registry다(설정의 types — 에셋 세션과 같은 Registry, 게임 모듈 타입 포함).
     // 설정에 없었으면 null이다. 이 세션보다 오래 산다.
-    TypeRegistry* Types() const noexcept {
+    TypeRegistry* Types() const noexcept override {
         return config_.types;
     }
 
     // 편집 World·편입한 Level·World 문서다(열린 레벨이 없으면 null).
-    World* GetWorld() const noexcept {
+    World* GetWorld() const noexcept override {
         return world_.Get();
     }
 
-    ObjectHandle Level() const noexcept {
+    ObjectHandle Level() const noexcept override {
         return openResult_.level;
     }
 
-    WorldDocument* Document() const noexcept {
+    WorldDocument* Document() const noexcept override {
         return document_.Get();
     }
 
@@ -193,16 +195,16 @@ public:
         return documents_;
     }
 
-    EditCommands& Commands() noexcept {
+    EditCommands& Commands() noexcept override {
         return commands_;
     }
 
-    WorldCommands& StructureCommands() noexcept {
+    WorldCommands& StructureCommands() noexcept override {
         return structure_;
     }
 
     // 열기·닫기마다 오르는 세대다(화면이 레벨을 다시 잡는 기준).
-    uint64 Generation() const noexcept {
+    uint64 Generation() const noexcept override {
         return generation_;
     }
 
@@ -238,27 +240,13 @@ public:
         return autosave_;
     }
 
-    // 관찰자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). RemoveListener까지 산다.
+    // 레벨 관찰자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). RemoveListener까지
+    // 산다. 어느 World든 보여 주는 패널은 EditorWorldSourceListener로 듣는다. 둘 다 알릴 때는 레벨
+    // 관찰자가 먼저다.
+    using EditorWorldSource::AddListener;
+    using EditorWorldSource::RemoveListener;
     Result<void> AddListener(EditorLevelSessionListener& listener) noexcept;
     void RemoveListener(EditorLevelSessionListener& listener) noexcept;
-
-    // objects(열린 레벨의 Actor나 컴포넌트)에 모든 레벨 viewport를 맞춰 달라고 관찰자에게
-    // 알린다(Docs/Design/RocksStrata 47.6.1절 11 — UE MoveViewportCamerasToComponent). 컴포넌트가
-    // 있으면 컴포넌트만 본다. 선택은 바꾸지 않는다. 열린 레벨이 없으면 아무 일도 없다.
-    void RequestFrame(Span<const ObjectHandle> objects) noexcept;
-    // 지금 선택으로 RequestFrame을 부른다(37.15절 3 — Outliner의 두 번 누르기).
-    void RequestFrameSelection() noexcept;
-
-    // objects(열린 레벨의 객체)의 속성을 보여 달라고 관찰자에게 알린다(Docs/Design/RocksStrata
-    // 51.7절 — UE FPropertyEditorModule::UpdatePropertyViews). 편집 모드가 자기 선택을 Inspector에
-    // 보일 때 쓴다. Actor와 컴포넌트가 있으면 그것만 보이고, 없으면 나머지 객체(Actor가 가진 하위
-    // 객체 등)를 보인다. 레벨 선택은 그대로이고, 다음에 레벨 선택이 바뀌면 Inspector는 다시 그
-    // 선택을 보인다. 보일 것이 없으면 지금 레벨 선택으로 돌아간다. 열린 레벨이 없으면 아무 일도
-    // 없다.
-    //
-    // 사용 예(지형 모드가 고른 component를 보일 때):
-    //   session.RequestInspect(selectedComponents.View());
-    void RequestInspect(Span<const ObjectHandle> objects) noexcept;
 
     // AssetPackageCloser(STD61): id가 열린 레벨이면 dirty·discard 거짓은 Busy, 아니면 레벨을
     // 닫는다(Close). 다른 id는 집합 상태로 닫는다(dirty·discard 거짓 Busy, 그 밖은 집합 Close의

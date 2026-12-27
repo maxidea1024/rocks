@@ -261,6 +261,7 @@ TEST(UiWidget_ViewModelColorFollowsPath) {
 
     REQUIRE(ViewModelVectorSetStats(bench, model, second));
     CHECK(ViewModelVectorTint(bench, image) == ViewModelVectorGreen);
+    // Construct의 첫 실행이 넣은 first의 여백(0)이다. 바뀐 끝의 여백은 지연 실행 때 온다.
     CHECK(ViewModelVectorReadBorder(bench, border).padding == Vec4{});
     CHECK(ViewModelVectorFlush(bench, owner) == 1);
     CHECK(ViewModelVectorReadBorder(bench, border).padding == Margin);

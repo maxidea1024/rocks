@@ -3,6 +3,7 @@
 #include <InputActions/InputAction.generated.h>
 #include <InputActions/InputContext.generated.h>
 #include <Localization/CodeTextId.h>
+#include <UiWidget/Core/AlignedWidgetSlot.generated.h>
 #include <UiWidget/Core/PanelWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
@@ -135,6 +136,19 @@ Result<ObjectHandle> WidgetAssetBuilder::AddWidget(ObjectHandle parent, TypeId t
     }
 
     return Result<ObjectHandle>::Success(widget);
+}
+
+Result<void> WidgetAssetBuilder::Place(ObjectHandle child,
+                                       const ui::SlotPlacement& placement) noexcept {
+    auto widget = objects_.Resolve<ui::Widget>(access_, child);
+    if (!widget) {
+        return Result<void>::Failure(widget.Error());
+    }
+
+    return Edit<ui::AlignedWidgetSlot>(widget.Value().Get().Value()->Slot(),
+                                       [&](ui::AlignedWidgetSlot& value) noexcept {
+                                           return value.SetLayout(objects_, placement);
+                                       });
 }
 
 Result<void> WidgetAssetBuilder::Define(Guid id, StringView name, TypeId type) noexcept {

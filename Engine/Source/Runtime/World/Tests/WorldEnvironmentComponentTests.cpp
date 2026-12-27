@@ -71,6 +71,8 @@ constexpr double EnvironmentTolerance = 1.0e-6;
 constexpr float EnvironmentRelativeTolerance = 1.0e-5f;
 // decal 수명 시험의 한 Tick(초 — 2진 정확값)이다.
 constexpr double DecalTickSeconds = 0.125;
+// decal 머티리얼 참조 시험의 에셋이다(적재하지 않는다).
+constexpr AssetId DecalMaterialAsset{Guid{0x5745444d00000000ull, 1}};
 
 bool NearEnvironmentFloat(float value, float expected) noexcept {
     const float scale = fabsf(expected) > 1.0f ? fabsf(expected) : 1.0f;
@@ -582,6 +584,13 @@ TEST(Environment_SettersRejectOutOfRange) {
         CHECK(c.SetDecalSize(Vec3d(-1.0, 1.0, 1.0)));
         CHECK(c.SetFadeOut(-1.0f, 0.5f));
         CHECK(c.FadeStartDelay() == -1.0f && c.RemainingLifeSpan() == 0.0);
+        // 머티리얼은 기본이 비어 있고, 넣은 참조를 그대로 돌려준다.
+        CHECK(c.Material().asset.IsNull());
+        SoftObjectRef<Object> material(fixture.allocator);
+        REQUIRE(material.TryAssign(DecalMaterialAsset, {}));
+        CHECK(c.SetMaterial(material) && c.Material().asset == DecalMaterialAsset);
+        CHECK(c.SetMaterial(SoftObjectRef<Object>(fixture.allocator)));
+        CHECK(c.Material().asset.IsNull());
     }));
 
     CHECK(world.With<SphereReflectionCaptureComponent>(
@@ -1124,7 +1133,7 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<HeightFogComponent>(), ObjectTypeIdOf<SceneComponent>(),
          18 + ComponentEditorFields, false},
         {ObjectTypeIdOf<DecalComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         26 + ComponentEditorFields, false},
+         27 + ComponentEditorFields, false},
         {ObjectTypeIdOf<PostProcessComponent>(), ObjectTypeIdOf<SceneComponent>(),
          24 + ComponentEditorFields, false},
         {ObjectTypeIdOf<ReflectionCaptureComponent>(), ObjectTypeIdOf<SceneComponent>(),
@@ -1158,12 +1167,12 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         CHECK(schema.fields.Size() == entry.fields);
     }
 
-    // 설정 구조체 필드 수(후처리는 값 178 + override 플래그 178).
+    // 설정 구조체 필드 수(후처리는 값 192 + override 플래그 192).
     CHECK(GeneratedType<SkyAtmosphereSettings>::Schema().fields.Size() == 26);
     CHECK(GeneratedType<SkyAtmosphereTentDistribution>::Schema().fields.Size() == 3);
     CHECK(GeneratedType<HeightFogSettings>::Schema().fields.Size() == 32);
     CHECK(GeneratedType<HeightFogData>::Schema().fields.Size() == 3);
-    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 356);
+    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 386);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());

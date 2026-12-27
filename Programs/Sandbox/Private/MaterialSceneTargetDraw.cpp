@@ -95,6 +95,9 @@ enum class TargetUse : uint32 {
     AlphaHoldout,
     Masked,
     Thin,
+    Transmittance,
+    ColoredTransmittance,
+    Slab,
     Bright,
     BrightTranslucent,
     BrightAdditive,
@@ -138,6 +141,9 @@ constexpr TargetUseDesc TargetUses[] = {
     {"/Game/TargetDraw/M_TargetAlphaHoldout", TargetImage::None},
     {"/Game/TargetDraw/M_TargetMasked", TargetImage::None},
     {"/Game/TargetDraw/M_TargetThin", TargetImage::None},
+    {"/Game/TargetDraw/M_TargetTransmittance", TargetImage::None},
+    {"/Game/TargetDraw/M_TargetColoredTransmittance", TargetImage::None},
+    {"/Game/TargetDraw/M_TargetSlab", TargetImage::None},
     {"/Game/TargetDraw/M_TargetBright", TargetImage::None},
     {"/Game/TargetDraw/M_TargetBrightTranslucent", TargetImage::None},
     {"/Game/TargetDraw/M_TargetBrightAdditive", TargetImage::None},
@@ -280,6 +286,25 @@ void ExpectThin(const TargetPixel& pixel, double (&out)[4]) noexcept {
     out[3] = (1.0 - mean) + out[3] * mean;
 }
 
+// 덮은 비율이 1이라 배경에 투과 색을 그대로 곱한다. 색 투과 블렌드가 아니면 회색이다.
+void ExpectTransmittanceOf(bool colored, double (&out)[4]) noexcept {
+    const double mean = (DrawTransmittance[0] + DrawTransmittance[1] + DrawTransmittance[2]) / 3.0;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] =
+            DrawColor[channel] + out[channel] * (colored ? DrawTransmittance[channel] : mean);
+    }
+
+    out[3] = (1.0 - mean) + out[3] * mean;
+}
+
+void ExpectTransmittance(const TargetPixel&, double (&out)[4]) noexcept {
+    ExpectTransmittanceOf(false, out);
+}
+
+void ExpectColoredTransmittance(const TargetPixel& pixel, double (&out)[4]) noexcept {
+    ExpectTransmittanceOf(pixel.hasDualSource, out);
+}
+
 void ExpectBright(const TargetPixel& pixel, double (&out)[4]) noexcept {
     SetTexel(out, pixel.format == PixelFormat::RGBA16Float ? DrawMaxHalf : DrawBright, 1.0, 0.0,
              1.0);
@@ -381,6 +406,11 @@ constexpr TargetCase TargetCases[] = {
      &ExpectAlphaHoldout},
     {"masked", TargetUse::Masked, PixelFormat::RGBA16Float, ErrorCode::None, &ExpectMasked},
     {"thin translucent", TargetUse::Thin, PixelFormat::RGBA16Float, ErrorCode::None, &ExpectThin},
+    {"transmittance", TargetUse::Transmittance, PixelFormat::RGBA16Float, ErrorCode::None,
+     &ExpectTransmittance},
+    {"colored transmittance", TargetUse::ColoredTransmittance, PixelFormat::RGBA16Float,
+     ErrorCode::None, &ExpectColoredTransmittance},
+    {"slab", TargetUse::Slab, PixelFormat::RGBA16Float, ErrorCode::None, &ExpectTranslucent},
     {"bright", TargetUse::Bright, PixelFormat::RGBA16Float, ErrorCode::None, &ExpectBright},
     {"bright on 32 bit", TargetUse::Bright, PixelFormat::RGBA32Float, ErrorCode::None,
      &ExpectBright},

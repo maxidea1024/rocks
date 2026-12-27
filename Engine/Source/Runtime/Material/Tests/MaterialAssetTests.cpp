@@ -33,6 +33,8 @@
 #include <Material/MaterialReferenceTables.h>
 #include <Material/MaterialScalarParameterNames.h>
 #include <Material/MaterialSurfaceSidesResolution.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/MaterialUnknownNodes.h>
 #include <Material/SubsurfaceProfile.h>
@@ -67,6 +69,8 @@
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
 #include <TestSupport/Test.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
@@ -514,20 +518,19 @@ TEST(Material_InstanceOverridesRoundTrip) {
 #if ROCKS_WITH_EDITOR_DATA
         // 레이어 스택의 참조 아닌 칸(함수 참조 왕복은 다른 시험이 본다).
         instance.overridesLayerStack = true;
-        auto layerIndex =
-            source.AddElement(source.OwnerAccess(), handle, instance.layerStack.layers);
+        auto layerIndex = source.AddElement(source.OwnerAccess(), handle, instance.layers);
         if (!layerIndex) {
             return false;
         }
 
-        MaterialLayerEntry& entry = instance.layerStack.layers[layerIndex.Value()];
+        MaterialLayerEntry& entry = instance.layers[layerIndex.Value()];
         entry.layerId = Guid{0x61, 6};
         entry.visible = false;
         entry.restrictToLayerRelatives = true;
         entry.restrictToBlendRelatives = true;
         entry.linkState = MaterialLayerLinkState::UnlinkedFromParent;
         if (!entry.displayName.TryAssign("Moss") ||
-            !instance.layerStack.deletedParentLayerIds.TryPushBack(Guid{0x62, 6})) {
+            !instance.deletedParentLayerIds.TryPushBack(Guid{0x62, 6})) {
             return false;
         }
 #endif
@@ -576,15 +579,15 @@ TEST(Material_InstanceOverridesRoundTrip) {
     CHECK(copy->physicalMaterialMask.IsNull());
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(copy->overridesLayerStack);
-    REQUIRE(copy->layerStack.layers.Size() == 1);
-    const MaterialLayerEntry& layer = copy->layerStack.layers[0];
+    REQUIRE(copy->layers.Size() == 1);
+    const MaterialLayerEntry& layer = copy->layers[0];
     CHECK(layer.layerId == (Guid{0x61, 6}));
     CHECK(!layer.visible && layer.restrictToLayerRelatives && layer.restrictToBlendRelatives);
     CHECK(layer.linkState == MaterialLayerLinkState::UnlinkedFromParent);
     CHECK(layer.displayName.View() == StringView("Moss"));
     CHECK(layer.layer.Handle().IsNull() && layer.blend.Handle().IsNull());
-    REQUIRE(copy->layerStack.deletedParentLayerIds.Size() == 1);
-    CHECK(copy->layerStack.deletedParentLayerIds[0] == (Guid{0x62, 6}));
+    REQUIRE(copy->deletedParentLayerIds.Size() == 1);
+    CHECK(copy->deletedParentLayerIds[0] == (Guid{0x62, 6}));
 #endif
     CHECK(ResaveSame(env, files[0], loaded.packages[0]));
 }
@@ -662,17 +665,17 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
 
 #if ROCKS_WITH_EDITOR_DATA
         value.overridesLayerStack = true;
-        auto index = source.AddElement(access, instance, value.layerStack.layers);
+        auto index = source.AddElement(access, instance, value.layers);
         if (!index) {
             return false;
         }
 
-        MaterialLayerEntry& entry = value.layerStack.layers[index.Value()];
+        MaterialLayerEntry& entry = value.layers[index.Value()];
         entry.layerId = Guid{0x60, 6};
         entry.linkState = MaterialLayerLinkState::LinkedToParent;
         return source
-            .SetElementReference(access, instance, value.layerStack.layers, index.Value(),
-                                 entry.layer, function)
+            .SetElementReference(access, instance, value.layers, index.Value(), entry.layer,
+                                 function)
             .IsOk();
 #else
         return true;
@@ -729,6 +732,45 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
                                            asset_test::FixedId(0x643), functionSink));
     REQUIRE(functionSink.Dependencies().Size() == 1);
     CHECK(functionSink.Dependencies()[0].asset == asset_test::FixedId(0x640));
+
+    // 덮어쓴 텍스처·sparse volume texture도 낸다(부르는 머티리얼의 쿠킹이 읽는다).
+    RootRef<Package> overridePackages[2];
+    const ObjectHandle texture = MakeAsset<Texture2D>(env, 0x644, overridePackages[0]);
+    const ObjectHandle volume =
+        MakeAsset<StaticSparseVolumeTexture>(env, 0x645, overridePackages[1]);
+    REQUIRE(!texture.IsNull() && !volume.IsNull());
+    REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
+        source, functionInstance, [&](MaterialFunctionInstance& value) noexcept {
+            auto textureAt = source.AddElement(access, functionInstance, value.textureOverrides);
+            auto volumeAt =
+                source.AddElement(access, functionInstance, value.sparseVolumeTextureOverrides);
+            return textureAt && volumeAt &&
+                   source
+                       .SetElementReference(
+                           access, functionInstance, value.textureOverrides, textureAt.Value(),
+                           value.textureOverrides[textureAt.Value()].value, texture)
+                       .IsOk() &&
+                   source
+                       .SetElementReference(
+                           access, functionInstance, value.sparseVolumeTextureOverrides,
+                           volumeAt.Value(),
+                           value.sparseVolumeTextureOverrides[volumeAt.Value()].value, volume)
+                       .IsOk();
+        }));
+    AssetDependencySink overrideSink(env.allocator);
+    REQUIRE(table.CollectBuildDependencies(source, access, functionInstance,
+                                           TypeOf<MaterialFunctionInstance>(),
+                                           asset_test::FixedId(0x643), overrideSink));
+    CHECK(overrideSink.Dependencies().Size() == 3);
+    for (const uint64 expected : {uint64(0x640), uint64(0x644), uint64(0x645)}) {
+        bool declared = false;
+        for (const PackageDependencyEntry& entry : overrideSink.Dependencies()) {
+            declared = declared || (entry.asset == asset_test::FixedId(expected) &&
+                                    entry.kind == PackageDependencyKind::Build);
+        }
+
+        CHECK(declared);
+    }
 #else
     (void)functionDeclared;
 #endif
@@ -797,13 +839,18 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
         layer.layerId = Guid{0x40, 1};
         layer.layer.assetId = asset_test::FixedId(0x6a4);
         layer.blend.assetId = asset_test::FixedId(0x6a5);
+        // 머티리얼은 SVT를 Hard 필드로 가지므로 Build 의존이 아니다.
+        material::SparseVolumeTextureObjectProperties volume;
+        volume.sparseVolumeTexture.assetId = asset_test::FixedId(0x6a9);
         value.graph.domain = source.Names()->TryIntern("Material").Value();
         return layers.defaultLayers.layers.TryPushBack(Move(layer)).IsOk() &&
                AddGraphNode(env, value.graph, Guid{0x20, 1}, "Material.FunctionCall", call) &&
                AddGraphNode(env, value.graph, Guid{0x20, 2}, "Material.MaterialSample", sample) &&
                AddGraphNode(env, value.graph, Guid{0x20, 3}, "Material.MaterialSample", self) &&
                AddGraphNode(env, value.graph, Guid{0x20, 4}, "Material.FunctionCall", empty) &&
-               AddGraphNode(env, value.graph, Guid{0x20, 5}, "Material.AttributeLayers", layers);
+               AddGraphNode(env, value.graph, Guid{0x20, 5}, "Material.AttributeLayers", layers) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 6}, "Material.SparseVolumeTextureObject",
+                            volume);
     }));
     REQUIRE(asset_test::WithBorrow<MaterialFunction>(
         source, function, [&](MaterialFunction& value) noexcept {
@@ -825,7 +872,7 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
                                 "Material.SparseVolumeTextureObject", volume);
         }));
 
-    // SVT 참조는 역할 8로 수집되지만 Hard라 Build 의존에는 들지 않는다(6.14절 1항).
+    // SVT 참조는 역할 8로 수집된다(6.14절 1항).
     {
         SystemAllocator scratch;
         Array<MaterialGraphReference> references(scratch);
@@ -866,12 +913,14 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     AssetDependencySink functionSink(env.allocator);
     REQUIRE(table.CollectBuildDependencies(source, access, function, TypeOf<MaterialFunction>(),
                                            asset_test::FixedId(0x6a1), functionSink));
-    REQUIRE(functionSink.Dependencies().Size() == 3);
+    REQUIRE(functionSink.Dependencies().Size() == 4);
     CHECK(functionSink.Dependencies()[0].asset == asset_test::FixedId(0x6a3));
     // ColorRamp 색 커브도 번역이 읽는 Build 의존이다(6.13절 MS2f4).
     CHECK(functionSink.Dependencies()[1].asset == asset_test::FixedId(0x6a6));
     // CurveAtlasRowParameter는 atlas(행 목록)만이다 — 커브 값은 atlas가 굽는다(6.10절 MS2c5).
     CHECK(functionSink.Dependencies()[2].asset == asset_test::FixedId(0x6a7));
+    // 함수에는 Hard 필드가 없으므로 SVT도 적는다(12.8절 개정 184).
+    CHECK(functionSink.Dependencies()[3].asset == asset_test::FixedId(0x6a9));
     registrations.Clear();
 }
 
@@ -1057,7 +1106,12 @@ TEST(Material_FunctionLibraryTags) {
             CHECK(value.description.TryAppend(Letter));
         }
     }));
-    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+    // 드러내지 않은 함수도 노출 이름은 남긴다(호출 노드의 제목).
+    const auto onlyCaption = [&](Span<const PackageTag> tags) noexcept {
+        CHECK(tags.Size() == 1);
+        CHECK(count(tags, MaterialFunctionCaptionTagKey, "Soft Blend") == 1);
+    };
+    collect(onlyCaption);
 
     REQUIRE(edit([](MaterialFunction& value) noexcept { value.exposeToLibrary = true; }));
     collect([&](Span<const PackageTag> tags) noexcept {
@@ -1077,10 +1131,22 @@ TEST(Material_FunctionLibraryTags) {
         }
     });
 
-    REQUIRE(edit([](MaterialFunction& value) noexcept {
-        value.usage = material::MaterialFunctionUsage::Layer;
-    }));
-    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+    // 레이어와 혼합은 드러내지 않고 쓰임만 적는다.
+    const struct {
+        material::MaterialFunctionUsage usage;
+        StringView value;
+    } usages[] = {
+        {material::MaterialFunctionUsage::Layer, MaterialFunctionLayerUsageTagValue},
+        {material::MaterialFunctionUsage::LayerBlend, MaterialFunctionBlendUsageTagValue}};
+    for (const auto& expected : usages) {
+        REQUIRE(edit([&](MaterialFunction& value) noexcept { value.usage = expected.usage; }));
+        collect([&](Span<const PackageTag> tags) noexcept {
+            CHECK(tags.Size() == 2);
+            CHECK(count(tags, MaterialFunctionCaptionTagKey, "Soft Blend") == 1);
+            CHECK(count(tags, MaterialFunctionUsageTagKey, expected.value) == 1);
+        });
+    }
+
     registrations.Clear();
 }
 
@@ -1448,11 +1514,10 @@ TEST(Material_CookedPackagesDropEditorOnlyReferences) {
             }
 
             value.overridesLayerStack = true;
-            auto index = source.AddElement(access, instance, value.layerStack.layers);
+            auto index = source.AddElement(access, instance, value.layers);
             return index && source
-                                .SetElementReference(
-                                    access, instance, value.layerStack.layers, index.Value(),
-                                    value.layerStack.layers[index.Value()].layer, function)
+                                .SetElementReference(access, instance, value.layers, index.Value(),
+                                                     value.layers[index.Value()].layer, function)
                                 .IsOk();
         }));
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
@@ -1504,12 +1569,12 @@ TEST(Material_BuildHookResolvesOutermostPackage) {
             value.overridesLayerStack = true;
             const ObjectHandle targets[] = {remoteInner, localInner};
             for (const ObjectHandle target : targets) {
-                auto index = source.AddElement(access, instance, value.layerStack.layers);
-                if (!index || !source
-                                   .SetElementReference(
-                                       access, instance, value.layerStack.layers, index.Value(),
-                                       value.layerStack.layers[index.Value()].layer, target)
-                                   .IsOk()) {
+                auto index = source.AddElement(access, instance, value.layers);
+                if (!index ||
+                    !source
+                         .SetElementReference(access, instance, value.layers, index.Value(),
+                                              value.layers[index.Value()].layer, target)
+                         .IsOk()) {
                     return false;
                 }
             }
@@ -1589,10 +1654,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     };
 
     const MaterialCase materialCases[] = {
-        {[](Material& m) noexcept {
-             m.traits.blendMode = BlendMode::TranslucentColoredTransmittance;
-         },
-         MaterialPrerequisite::ColoredTransmittance, "traits.blendMode"},
         {[](Material& m) noexcept { m.traits.displacement.enableFade = true; },
          MaterialPrerequisite::VirtualizedGeometry, "traits.displacement"},
         {[](Material& m) noexcept { m.traits.relaxVirtualTextureRestrictions = true; },
@@ -1609,10 +1670,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              m.virtualizedGeometryOverride.assetId = asset_test::FixedId(1);
          },
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
-        {[](Material& m) noexcept {
-             (void)m.specularProfiles.TryPushBack(material::MaterialAssetReference{});
-         },
-         MaterialPrerequisite::SpecularProfile, "specularProfiles"},
         {[](Material& m) noexcept { m.neuralProfile.assetId = asset_test::FixedId(1); },
          MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };
@@ -1667,10 +1724,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.traitOverrides.displacementCenter = 0.1f;
          },
          MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.specularProfileOverride = material::MaterialAssetReference{};
-         },
-         MaterialPrerequisite::SpecularProfile, "specularProfileOverride"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1865,6 +1918,7 @@ TEST(Material_PostProcessChain) {
     const Name cold = name("Cold");
     const Name warm = name("Warm");
     const Name mask = name("Mask");
+    const Name bloom = name("Bloom");
     RootRef<Package> packages[6];
     ObjectHandle materials[6];
     for (usize index = 0; index < 6; ++index) {
@@ -1886,6 +1940,7 @@ TEST(Material_PostProcessChain) {
             value.traits.postProcess.location = location;
             value.traits.postProcess.priority = 4;
             value.traits.postProcess.outputAlpha = true;
+            value.traits.postProcess.userSceneTexture = heat;
             value.traits.maxWorldPositionOffset = 60.0f;
             return true;
         });
@@ -1899,6 +1954,7 @@ TEST(Material_PostProcessChain) {
             value.traitOverrides.maxWorldPositionOffset = 25.0f;
             return value.userSceneTextureOverrides.TryPushBack({heat, cold}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({mask, heat}).IsOk() &&
+                   value.userSceneTextureOverrides.TryPushBack({Name{}, bloom}).IsOk() &&
                    source.SetReference(access, parent, value.parent, root).IsOk();
         }));
     // 잎의 자리는 들어갈 수 없는 자리라 부모 값이 남고, None 이름은 건너뛴다.
@@ -1924,18 +1980,20 @@ TEST(Material_PostProcessChain) {
     };
     CHECK(resolve(root));
     CHECK(traits.location == BlendableLocation::SceneColorBeforeBloom && traits.priority == 4 &&
-          traits.outputAlpha && overrides.IsEmpty());
+          traits.outputAlpha && overrides.IsEmpty() && traits.userSceneTexture == heat);
+    // 쓰는 이름은 key가 None인 override만 바꾼다(heat를 읽는 이름의 override는 무관하다).
     CHECK(resolve(parent));
     CHECK(traits.location == BlendableLocation::SceneColorAfterDepthOfField &&
-          traits.priority == -3 && overrides.Size() == 2);
+          traits.priority == -3 && overrides.Size() == 2 && traits.userSceneTexture == bloom);
     CHECK(resolve(leaf));
     CHECK(traits.location == BlendableLocation::SceneColorAfterDepthOfField &&
-          traits.priority == -3 && traits.outputAlpha);
+          traits.priority == -3 && traits.outputAlpha && traits.userSceneTexture == bloom);
     REQUIRE(overrides.Size() == 2);
     CHECK(overrides[0].key == heat && overrides[0].value == warm);
     CHECK(overrides[1].key == mask && overrides[1].value == heat);
     CHECK(resolve(locked));
-    CHECK(traits.location == BlendableLocation::ReplacingTonemapper && traits.priority == 4);
+    CHECK(traits.location == BlendableLocation::ReplacingTonemapper && traits.priority == 4 &&
+          traits.userSceneTexture.IsNone());
     auto other = ResolveMaterialPostProcess(source, access, surface, traits, overrides);
     CHECK(other && !other.Value());
     CHECK(ResolveMaterialPostProcess(source, access, ObjectHandle{}, traits, overrides).Error() ==
@@ -2156,6 +2214,57 @@ TEST(Material_SubsurfaceProfileOverrideChain) {
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 
+// specular profile 에셋(LayeredSurface 12.3절): 기본은 ViewLight이고 키가 없다.
+// TrySetDefaultColors가 두 곡선을 흰색으로 채운다. 필드와 Material::specularProfiles(Hard)는
+// 저장·로드에서 그대로다.
+TEST(Material_SpecularProfileRoundTrip) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    CHECK(IsA(env.types, TypeOf<SpecularProfile>(), GeneratedType<Asset>::Id()));
+    RootRef<Package> profilePackage;
+    const ObjectHandle profile = MakeAsset<SpecularProfile>(env, 0x710, profilePackage);
+    RootRef<Package> materialPackage;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x711, materialPackage);
+    REQUIRE(!profile.IsNull() && !material.IsNull());
+    REQUIRE(asset_test::WithBorrow<SpecularProfile>(
+        source, profile, [&](SpecularProfile& value) noexcept {
+            const bool defaults = value.format == SpecularProfileFormat::ViewLight &&
+                                  value.viewColor.r.KeyCount() == 0 &&
+                                  value.texture.Handle().IsNull();
+            value.format = SpecularProfileFormat::HalfVector;
+            return defaults && value.TrySetDefaultColors().IsOk() &&
+                   value.lightColor.b.TryAddKey(0.5f, 0.25f).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return source.AddReference(access, material, value.specularProfiles, profile).IsOk();
+    }));
+
+    const Array<uint8> files[2] = {asset_test::Write(env.allocator, source, profilePackage.Handle(),
+                                                     asset_test::EditorOptions()),
+                                   asset_test::Write(env.allocator, source,
+                                                     materialPackage.Handle(),
+                                                     asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty());
+    CHECK(HasDependency(env, files[1], asset_test::FixedId(0x710), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const SpecularProfile* copy =
+        asset_test::Pointer<SpecularProfile>(*env.target, loaded.assets[0]);
+    const Material* materialCopy = asset_test::Pointer<Material>(*env.target, loaded.assets[1]);
+    REQUIRE(copy != nullptr && materialCopy != nullptr);
+    CHECK(copy->format == SpecularProfileFormat::HalfVector);
+    CHECK(copy->viewColor.r.Evaluate(0.3f) == 1.0f);
+    CHECK(copy->lightColor.g.Evaluate(0.5f) == 1.0f);
+    CHECK(copy->lightColor.b.Evaluate(0.5f) == 0.25f);
+    REQUIRE(materialCopy->specularProfiles.Size() == 1);
+    CHECK(materialCopy->specularProfiles[0] == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[0], loaded.packages[0]));
+    CHECK(ResaveSame(env, files[1], loaded.packages[1]));
+}
+
 // toon profile override 사슬이다(ToonShading 4.2절 — UE MaterialInstance.cpp ToonProfileOverride).
 // 규칙은 subsurface profile과 같다.
 TEST(Material_ToonProfileOverrideChain) {
@@ -2213,6 +2322,66 @@ TEST(Material_ToonProfileOverrideChain) {
     REQUIRE(copy != nullptr);
     CHECK(copy->overrideToonProfile);
     CHECK(copy->toonProfileOverride.Handle() == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+
+// specular profile override 사슬이다(LayeredSurface 12.3절 — UE SpecularProfileOverride). 규칙은
+// toon profile과 같다.
+TEST(Material_SpecularProfileOverrideChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> packages[5];
+    const ObjectHandle first = MakeAsset<SpecularProfile>(env, 0x720, packages[0]);
+    const ObjectHandle second = MakeAsset<SpecularProfile>(env, 0x721, packages[1]);
+    const ObjectHandle root = MakeAsset<Material>(env, 0x722, packages[2]);
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x723, packages[3]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x724, packages[4]);
+    REQUIRE(!first.IsNull() && !second.IsNull() && !root.IsNull() && !own.IsNull() &&
+            !leaf.IsNull());
+    const auto instance = [&](ObjectHandle target, ObjectHandle parent, bool override,
+                              ObjectHandle profile) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, target, [&](MaterialInstance& value) noexcept {
+                value.overrideSpecularProfile = override;
+                return source.SetReference(access, target, value.parent, parent).IsOk() &&
+                       source.SetReference(access, target, value.specularProfileOverride, profile)
+                           .IsOk();
+            });
+    };
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialSpecularProfileOverride(source, access, material);
+    };
+    REQUIRE(instance(own, root, true, first));
+    // 토글이 꺼져 있으면 자기 값(second)은 쓰지 않는다.
+    REQUIRE(instance(leaf, own, false, second));
+    CHECK(resolve(root) && resolve(root).Value().IsNull());
+    CHECK(resolve(own) && resolve(own).Value() == first);
+    CHECK(resolve(leaf) && resolve(leaf).Value() == first);
+    REQUIRE(instance(leaf, own, true, second));
+    CHECK(resolve(leaf) && resolve(leaf).Value() == second);
+    REQUIRE(instance(leaf, own, true, ObjectHandle{}));
+    CHECK(resolve(leaf) && resolve(leaf).Value().IsNull());
+    // toon profile override와 섞이지 않는다.
+    CHECK(ResolveMaterialToonProfileOverride(source, access, own).Value().IsNull());
+    CHECK(resolve(first).Error() == ErrorCode::TypeMismatch);
+
+    const Array<uint8> files[3] = {
+        asset_test::Write(env.allocator, source, packages[0].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[2].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[3].Handle(),
+                          asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x720), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const MaterialInstance* copy =
+        asset_test::Pointer<MaterialInstance>(*env.target, loaded.assets[2]);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->overrideSpecularProfile);
+    CHECK(copy->specularProfileOverride.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 

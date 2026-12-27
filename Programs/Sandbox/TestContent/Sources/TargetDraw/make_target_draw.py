@@ -146,6 +146,25 @@ def thin(g):
         "traits.translucency.lightingMode": "SurfacePerPixelLighting"}
 
 
+def transmittance(mode):
+    """투과 색이 있는 Unlit 표면이다. 덮은 비율은 1이다."""
+    def build(g):
+        node = g.op("Material.SurfaceUnlit", EmissiveColor=COLOR, TransmittanceColor=TRANSMITTANCE)
+        g.link(node, g.output, "Surface")
+        return f"unlit with a colored transmittance, {mode} blend.", {
+            **SURFACE, "traits.blendMode": mode}
+    return build
+
+
+def slab(g):
+    """무게를 준 slab 하나다. 평균 자유 경로가 없어 덮은 부분은 뒤를 다 가린다."""
+    layer = g.op("Material.SurfaceSlab", DiffuseAlbedo=(0.0, 0.0, 0.0), EmissiveColor=COLOR)
+    g.link(g.op("Material.SurfaceWeight", A=layer, Weight=OPACITY), g.output, "Surface")
+    return "a weighted emissive slab.", {
+        **SURFACE, "traits.blendMode": "Translucent",
+        "traits.translucency.lightingMode": "SurfacePerPixelLighting"}
+
+
 def bright(mode):
     def build(g):
         g.unlit((BRIGHT, 1.0, 0.0), None if mode == "Opaque" else OPACITY)
@@ -239,6 +258,9 @@ MATERIALS = {
     "M_TargetAlphaHoldout": alpha_holdout,
     "M_TargetMasked": masked,
     "M_TargetThin": thin,
+    "M_TargetTransmittance": transmittance("Translucent"),
+    "M_TargetColoredTransmittance": transmittance("TranslucentColoredTransmittance"),
+    "M_TargetSlab": slab,
     "M_TargetBright": bright("Opaque"),
     "M_TargetBrightTranslucent": bright("Translucent"),
     "M_TargetBrightAdditive": bright("Additive"),

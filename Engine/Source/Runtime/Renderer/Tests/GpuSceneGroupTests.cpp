@@ -90,7 +90,8 @@ TEST(GpuScene_GroupTakesOneRange) {
 }
 
 TEST(GpuScene_GroupMovesWhenItGrowsAndShrinks) {
-    GroupBench bench;
+    // 버퍼가 더 늘 수 있어야 새로 잡는 구간에 여유를 둔다.
+    GroupBench bench(8192, 4096);
     REQUIRE(bench.ready);
     REQUIRE(AddLine(bench, 0, 64));
     CHECK(bench.gpu.GroupRowsOf(0).count == 64);
@@ -137,6 +138,7 @@ TEST(GpuScene_GroupKeepsItsRangeWhenItCannotShrink) {
 // 상한에 닿으면 일부만 그리지 않고 기다리며, Error는 모자란 수가 바뀔 때만 쓴다.
 TEST(GpuScene_GroupWaitsAtTheMaximum) {
     CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
     GroupBench bench(256, 256);
     REQUIRE(bench.ready);
     REQUIRE(AddLine(bench, 0, 192));
@@ -182,7 +184,15 @@ TEST(GpuScene_GroupValuesFollowThePrimitive) {
     distances.fadeStartDistance = 500.0f;
     distances.fadeEndDistance = 900.0f;
     distances.minDrawDistance = -1.0f;
-    REQUIRE(bench.Add(GroupId(0), Mat4d::Translation(Vec3d(10.0, 0.0, 0.0)),
+    // float로 떨어지지 않는 자리다. 행렬은 float로 자른 위치를 뺀 나머지를 담는다.
+    constexpr double Start = 1000000.03;
+    constexpr double End = 3000000.07;
+    const auto high = [](double x) noexcept { return static_cast<float>(x); };
+    const auto low = [&high](double x) noexcept {
+        return static_cast<float>(x - static_cast<double>(high(x)));
+    };
+    REQUIRE(low(Start) != 0.0f && low(End) != 0.0f);
+    REQUIRE(bench.Add(GroupId(0), Mat4d::Translation(Vec3d(Start, 0.0, 0.0)),
                       AllSlots(GroupId(0), distances, MakeLinePayload(bench.allocator, 2, 100.0))));
     const auto value = [&bench](uint32 element) noexcept {
         const uint32 number = bench.gpu.Groups().Find(0)->number;
@@ -197,18 +207,20 @@ TEST(GpuScene_GroupValuesFollowThePrimitive) {
     const float center = value(render::InstanceGroupBoundsCenterFloat4).x;
     const float extent = value(render::InstanceGroupBoundsExtentFloat4).x;
     CHECK(center > 50.99f && center < 51.01f && extent > 59.99f && extent < 60.01f);
-    CHECK(value(render::InstanceGroupMatrixFloat4).w == 10.0f);
+    CHECK(value(render::InstanceGroupMatrixFloat4).w == low(Start));
 
-    render::RenderInstanceTransform moved{GroupId(0), Mat4d::Translation(Vec3d(30.0, 0.0, 0.0)),
-                                          Vec3d(30.0, 0.0, 0.0), false};
+    render::RenderInstanceTransform moved{GroupId(0), Mat4d::Translation(Vec3d(End, 0.0, 0.0)),
+                                          Vec3d(End, 0.0, 0.0), false};
     SceneChangeList changes;
     changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
     REQUIRE(bench.Apply(changes));
-    CHECK(value(render::InstanceGroupMatrixFloat4).w == 30.0f);
-    CHECK(value(render::InstanceGroupPreviousMatrixFloat4).w == 10.0f);
+    CHECK(value(render::InstanceGroupMatrixFloat4).w == low(End));
+    CHECK(value(render::InstanceGroupPreviousPositionFloat4).x == high(Start));
+    CHECK(value(render::InstanceGroupPreviousMatrixFloat4).w == low(Start));
     // 멈춘 다음 프레임에 이전 값이 지금 값이 된다.
     REQUIRE(Idle(bench));
-    CHECK(value(render::InstanceGroupPreviousMatrixFloat4).w == 30.0f);
+    CHECK(value(render::InstanceGroupPreviousPositionFloat4).x == high(End));
+    CHECK(value(render::InstanceGroupPreviousMatrixFloat4).w == low(End));
 }
 
 // 셰이더의 거리 값이다(UE GetInstancingFadeOutParams·GetInstanceDrawDistanceMinMax).
@@ -279,6 +291,7 @@ TEST(GpuScene_GroupsShareTheLastRows) {
 // 상한보다 큰 묶음은 버퍼를 늘리지 않고 바로 알린다.
 TEST(GpuScene_OversizedGroupDoesNotGrowTheBuffer) {
     CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
     GroupBench bench(1024, 128);
     REQUIRE(bench.ready);
     REQUIRE(AddLine(bench, 0, 64));
@@ -332,6 +345,7 @@ TEST(GpuScene_BufferGrowsOverTwoFrames) {
 // 버퍼를 만들지 못하면 있는 행으로 계속 그리고 64 프레임 뒤에 다시 한다.
 TEST(GpuScene_BufferGrowthFailureRetries) {
     CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
     GroupBench bench(100000, 64);
     REQUIRE(bench.ready);
     REQUIRE(AddLine(bench, 0, 64));

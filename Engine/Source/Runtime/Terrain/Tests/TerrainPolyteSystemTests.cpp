@@ -65,7 +65,7 @@ TEST(Terrain_PolyteMeshesFollowTheSavedGroups) {
     REQUIRE(rig.Tick());
     CHECK(rig.AllAre(State::Checking, 2));
     CHECK(rig.Meshes().IsEmpty() && rig.AllLinked(false));
-    CHECK(rig.Subsystem().NeedsEditorFrame());
+    CHECK(rig.Subsystem().WantsEditorFrame());
 
     REQUIRE(rig.Tick());
     CHECK(rig.AllAre(State::Loading, 2));
@@ -81,7 +81,7 @@ TEST(Terrain_PolyteMeshesFollowTheSavedGroups) {
     CHECK(rig.Linked(rig.components[0]) == shown[0].component);
     CHECK(rig.Linked(rig.components[1]) == shown[0].component);
     CHECK(rig.Linked(rig.components[2]) == shown[1].component);
-    CHECK(!rig.Subsystem().NeedsEditorFrame());
+    CHECK(!rig.Subsystem().WantsEditorFrame());
 
     REQUIRE(rig.FinishLoading(shown[0], true));
     CHECK(rig.CountOf(State::Ready) == 1 && rig.CountOf(State::Loading) == 1);
@@ -106,17 +106,17 @@ TEST(Terrain_PolyteGroupsWithoutAMesh) {
     CHECK(rig.AllAre(State::Missing));
     CHECK(rig.Meshes().IsEmpty() && rig.AllLinked(false));
 
-    CHECK(!rig.Subsystem().NeedsEditorFrame());
+    CHECK(!rig.Subsystem().WantsEditorFrame());
 
     REQUIRE(rig.Index(rig.terrain));
     REQUIRE(rig.Tick());
     CHECK(rig.AllAre(State::Missing));
     const AssetId saved[] = {PolyteLevelId};
     REQUIRE(rig.manager.manager->RefreshAssets(saved) && rig.manager.Pump());
-    CHECK(rig.Subsystem().NeedsEditorFrame());
+    CHECK(rig.Subsystem().WantsEditorFrame());
     REQUIRE(rig.Tick());
     CHECK(rig.AllAre(State::Loading) && rig.AllLinked(true));
-    CHECK(!rig.Subsystem().NeedsEditorFrame());
+    CHECK(!rig.Subsystem().WantsEditorFrame());
 
     PolyteShown shown;
     REQUIRE(ShownOnce(rig, shown));
@@ -136,7 +136,7 @@ TEST(Terrain_PolyteGroupsOfHolesHaveNoMesh) {
     CHECK(rig.CountOf(State::Empty) == 1 && rig.CountOf(State::Loading) == 1);
     CHECK(rig.Meshes().Size() == 1);
     CHECK(rig.Linked(rig.components[0]).IsNull() && !rig.Linked(rig.components[2]).IsNull());
-    CHECK(!rig.Subsystem().NeedsEditorFrame());
+    CHECK(!rig.Subsystem().WantsEditorFrame());
     CHECK(rig.rig.logs.Infos() == infos && rig.rig.logs.Warnings() == 0);
 #if ROCKS_WITH_EDITOR_DATA
     constexpr uint16 Filled = 9000;
@@ -249,7 +249,7 @@ TEST(Terrain_PolyteFollowsSculptingAndUndo) {
     REQUIRE(rig.Sculpt(rig.components[0], Sculpted));
     REQUIRE(rig.Tick(2));
     CHECK(rig.CountOf(State::Stale) == 1 && rig.CountOf(State::Ready) == 1);
-    CHECK(rig.Meshes().Size() == 1 && !rig.Subsystem().NeedsEditorFrame());
+    CHECK(rig.Meshes().Size() == 1 && !rig.Subsystem().WantsEditorFrame());
 
     // 저장하면 새 메시를 읽는다.
     REQUIRE(rig.Save());
@@ -274,9 +274,9 @@ TEST(Terrain_PolyteHashesAFewGroupsEachTick) {
     REQUIRE(rig.Tick());
     CHECK(rig.CountOf(State::Loading) == TerrainPolyteSystem::MaxHashesPerTick);
     CHECK(rig.CountOf(State::Checking) == GroupCount - TerrainPolyteSystem::MaxHashesPerTick);
-    CHECK(rig.Subsystem().NeedsEditorFrame());
+    CHECK(rig.Subsystem().WantsEditorFrame());
     REQUIRE(rig.Tick());
-    CHECK(rig.AllAre(State::Loading, GroupCount) && !rig.Subsystem().NeedsEditorFrame());
+    CHECK(rig.AllAre(State::Loading, GroupCount) && !rig.Subsystem().WantsEditorFrame());
 }
 
 // 높이나 weight의 병합이 남은 지형은 기다린다. 기다리는 동안 프레임을 이어 달라고 하지 않는다. 충돌
@@ -291,11 +291,11 @@ TEST(Terrain_PolyteHashesWaitForTheMerge) {
     REQUIRE(
         subsystem.RequestMerge(rig.TerrainId(), rig.components[0], TerrainMergeKind::Weightmap));
     REQUIRE(rig.Tick(4));
-    CHECK(rig.AllAre(State::Checking) && !subsystem.NeedsEditorFrame());
+    CHECK(rig.AllAre(State::Checking) && !subsystem.WantsEditorFrame());
 
     // 병합이 바꾼 것 없이 끝나도 다시 본다.
     REQUIRE(subsystem.TakeMergeRequests(rig.TerrainId(), batch));
-    CHECK(subsystem.NeedsEditorFrame());
+    CHECK(subsystem.WantsEditorFrame());
     REQUIRE(
         subsystem.RequestMerge(rig.TerrainId(), rig.components[0], TerrainMergeKind::Collision));
     REQUIRE(rig.Tick(2));
@@ -318,7 +318,7 @@ TEST(Terrain_PolyteSettingsMakeGroupsStale) {
     REQUIRE(setLod(1));
     REQUIRE(rig.Tick());
     CHECK(rig.AllAre(State::Stale) && rig.Meshes().IsEmpty() && rig.AllLinked(false));
-    CHECK(!rig.Subsystem().NeedsEditorFrame());
+    CHECK(!rig.Subsystem().WantsEditorFrame());
 
     REQUIRE(setLod(0));
     REQUIRE(rig.Tick());
@@ -544,7 +544,7 @@ TEST(Terrain_PolyteMeshesSurviveANewRenderConnection) {
     const ObjectHandle mesh = rig.Linked(rig.components[0]);
     rig.rig.scene.Disconnect();
     REQUIRE(rig.Tick(2));
-    CHECK(!rig.Subsystem().NeedsEditorFrame());
+    CHECK(!rig.Subsystem().WantsEditorFrame());
 
     rig.rig.scene.Connect();
     // 렌더 장면이 연결을 붙이며 모든 component를 다시 표시한다(RenderSceneSubsystem).
@@ -572,7 +572,7 @@ TEST(Terrain_PolyteRetriesAfterAFailure) {
         REQUIRE(rig.Tick(3));
         CHECK(rig.AllLinked(false) && rig.CountOf(State::Ready) == 0);
         CHECK(rig.rig.logs.Warnings() == 1 && rig.rig.logs.Errors() == 0);
-        CHECK(rig.Subsystem().NeedsEditorFrame());
+        CHECK(rig.Subsystem().WantsEditorFrame());
 
         rig.rig.materials.failCreate = false;
         rig.rig.scene.failPolyteMesh = false;
@@ -594,7 +594,7 @@ TEST(Terrain_PolyteSettlesAfterALastingFailure) {
     rig.rig.scene.polyteMeshError = ErrorCode::CapacityExceeded;
     REQUIRE(rig.Tick(2));
     CHECK(rig.AllAre(State::Missing) && rig.AllLinked(false));
-    CHECK(rig.rig.logs.Warnings() == 1 && !rig.Subsystem().NeedsEditorFrame());
+    CHECK(rig.rig.logs.Warnings() == 1 && !rig.Subsystem().WantsEditorFrame());
 
     rig.Subsystem().PolyteGroupsChanged();
     REQUIRE(rig.Tick());
@@ -626,7 +626,7 @@ TEST(Terrain_PolyteFailureStaysInItsTerrain) {
     rig.rig.materials.failCreate = true;
     REQUIRE(rig.Tick(2));
     CHECK(rig.AllAre(State::Ready, 1, rig.terrain) && rig.AllLinked(true));
-    CHECK(rig.AllAre(State::Checking, 1, failing) && rig.Subsystem().NeedsEditorFrame());
+    CHECK(rig.AllAre(State::Checking, 1, failing) && rig.Subsystem().WantsEditorFrame());
 
     REQUIRE(rig.OnProxy(rig.terrain, [](TerrainProxy& proxy) noexcept {
         proxy.enablePolyte = false;
@@ -665,7 +665,7 @@ TEST(Terrain_PolyteForgetsGoneObjects) {
     rig.Subsystem().PolyteGroupsChanged();
     REQUIRE(rig.Tick(3));
     CHECK(rig.AllAre(State::Stale) && rig.Linked(rig.components[0]).IsNull());
-    CHECK(rig.rig.logs.Warnings() == 1 && !rig.Subsystem().NeedsEditorFrame());
+    CHECK(rig.rig.logs.Warnings() == 1 && !rig.Subsystem().WantsEditorFrame());
 }
 
 } // namespace rocks::test::terrain_polyte_system_tests_file

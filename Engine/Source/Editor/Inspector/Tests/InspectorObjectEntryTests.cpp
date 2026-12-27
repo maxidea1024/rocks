@@ -107,6 +107,10 @@ public:
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    Result<void> BeginCreate(editor::AssetInlineCreateArgs&&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     uint32 shows = 0;
     AssetId shown{};
     AssetId selected{};
@@ -488,13 +492,31 @@ TEST(InspectorAssetEntry_PickAndClear) {
     kept.Value()->Menu()->Clear();
     CHECK(changes == 3u && value == FixedId(MissingId));
 
+    // accepts는 타입이 맞는 에셋을 더 좁힌다. 이미 든 값은 그대로 보인다.
+    value = FixedId(WheelId);
+    auto narrowed = InspectorAssetEntryBox::Make(
+        scene.allocator, scene.RowUi(),
+        {.allowedType = AxleType(),
+         .current = Delegate<AssetId()>::CreateLambda([&value]() noexcept { return value; }),
+         .onChanged = Delegate<void(AssetId)>::CreateLambda(
+             [&value](AssetId asset) noexcept { value = asset; }),
+         .accepts = Delegate<bool(AssetId)>::CreateLambda(
+             [](AssetId asset) noexcept { return asset == FixedId(AxleId); })});
+    REQUIRE(narrowed.IsOk());
+    InspectorAssetMenu& narrow = *narrowed.Value()->Menu();
+    CHECK(LabelIs(narrow, StringView("Wheel")));
+    narrow.Pick(FixedId(AxleId));
+    CHECK(value == FixedId(AxleId));
+    narrow.Pick(FixedId(WheelId));
+    CHECK(value == FixedId(AxleId));
+
     InspectorAssetEntryArgs unbound;
     CHECK(InspectorAssetEntryBox::Make(scene.allocator, scene.RowUi(), Move(unbound)).Error() ==
           ErrorCode::InvalidArgument);
 }
 
-// filter가 거른 에셋은 고르거나 붙일 수 없고, 이미 정한 값은 그대로 보인다.
-TEST(InspectorAssetEntry_Filter) {
+// accepts가 거른 에셋은 고르거나 붙일 수 없고, 이미 정한 값은 그대로 보인다.
+TEST(InspectorAssetEntry_AcceptsOnPasteAndUseSelected) {
     Scene scene;
     REQUIRE(scene.ready);
     AssetId value = FixedId(AxleId);
@@ -509,7 +531,7 @@ TEST(InspectorAssetEntry_Filter) {
                  value = asset;
                  ++changes;
              }),
-         .filter = Delegate<bool(AssetId)>::CreateLambda(
+         .accepts = Delegate<bool(AssetId)>::CreateLambda(
              [&allowed](AssetId asset) noexcept { return asset == allowed; })});
     REQUIRE(made.IsOk());
     InspectorAssetMenu& menu = *made.Value()->Menu();

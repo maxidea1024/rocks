@@ -2,7 +2,7 @@
 
 #include "ExchangeMeshSettingTables.h"
 
-// 지형 grass 종류 설정 번역 테이블이다(Docs/Design/UnrealExchange 23.2절 2번).
+// 지형 grass 종류 설정 번역 테이블이다(Docs/Design/UnrealExchange 24.2절 2번).
 
 namespace rocks {
 
@@ -78,15 +78,22 @@ constexpr VarietyTable MakeVarietyTable(bool usesQualityLevels) noexcept {
 constexpr VarietyTable PlatformVarieties = MakeVarietyTable(false);
 constexpr VarietyTable QualityVarieties = MakeVarietyTable(true);
 
+constexpr ExchangeSettingRow
+VarietiesRow(const ExchangeSettingRow (&members)[VarietyRowCount]) noexcept {
+    ExchangeSettingRow row = StructRow("GrassVarieties", Kind::StructArray, members);
+    row.rocksKey = "varieties";
+    return row;
+}
+
 // 최상위 행이다(ExchangeGrassTypeSettingRow 순서).
 constexpr ExchangeSettingRow PlatformRows[] = {
-    StructRow("GrassVarieties", Kind::StructArray, PlatformVarieties.rows),
+    VarietiesRow(PlatformVarieties.rows),
     Renamed("bEnableDensityScaling", "enableDensityScaling"),
     // UE가 값에서 다시 계산하는 해시다.
     Row("StateHash", Kind::Ignore),
 };
 constexpr ExchangeSettingRow QualityRows[] = {
-    StructRow("GrassVarieties", Kind::StructArray, QualityVarieties.rows),
+    VarietiesRow(QualityVarieties.rows),
     PlatformRows[1],
     PlatformRows[2],
 };

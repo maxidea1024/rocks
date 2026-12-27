@@ -33,8 +33,8 @@ constexpr TextLiteral GraphFindInsideName =
     Loc("GraphView.Find.Inside", "Is found inside of {Name}",
         {.note = "A find result whose match is in the graph that the node refers to."});
 constexpr TextLiteral GraphFindNamedNode =
-    Loc("GraphView.Find.NamedNode", "{Name} - {Title}",
-        {.note = "A find result: the node's own name, then its title."});
+    Loc("GraphView.Find.NamedNode", "{Name} - {Type}",
+        {.note = "A find result: the node's title, then the name of its type."});
 constexpr TextLiteral GraphFindPinValue = Loc("GraphView.Find.PinValue", "({Value})");
 constexpr TextLiteral GraphFindNodeComment =
     Loc("GraphView.Find.NodeComment", "Node Comment:[{Comment}]");
@@ -49,10 +49,10 @@ constexpr TextLiteral GraphFindPinCategory = Loc("GraphView.Find.Category.Pin", 
 constexpr TextLiteral GraphFindCommentCategory = Loc("GraphView.Find.Category.Comment", "Comment");
 
 Text GraphFindItemName(const GraphFindItem& item) noexcept {
-    Text name = item.name.IsEmpty() ? item.title.Clone()
-                                    : Text::Format(Text(GraphFindNamedNode),
-                                                   {{"Name", Text::FromValue(item.name.View())},
-                                                    {"Title", ui::BlankIfEmpty(item.title)}});
+    Text name = item.typeName.IsEmpty() ? item.title.Clone()
+                                        : Text::Format(Text(GraphFindNamedNode),
+                                                       {{"Name", ui::BlankIfEmpty(item.title)},
+                                                        {"Type", item.typeName.Clone()}});
     return item.inside ? Text::Format(Text(GraphFindInsideName), {{"Name", ui::BlankIfEmpty(name)}})
                        : Move(name);
 }

@@ -320,7 +320,7 @@ TEST(SkeletalMeshSlotClipLoad_ReloadWhileWaiting) {
 
     // 새 자료는 길이가 1초라, 1.5초에서 시작하는 재생은 설정이 잘못된 것이 된다.
     auto shorter = SharedPtr<AnimationSlotClipShared>::TryMake(rig.allocator, rig.allocator);
-    AnimationCompositionClip clip = NewCompositionClip(rig.allocator);
+    SharedAnimationClip clip = NewCompositionClip(rig.allocator);
     REQUIRE(shorter && clip.data);
     EditClip(clip).skeleton = FixedId(HeroSkeleton);
     EditClip(clip).playLength = 1.0f;

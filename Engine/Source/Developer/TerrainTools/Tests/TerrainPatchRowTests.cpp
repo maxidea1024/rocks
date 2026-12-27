@@ -279,7 +279,8 @@ TEST(TerrainTools_PatchRowsOfTwoLevelInstances) {
     CHECK(ownerRows[0].level == RowPlacedLevel && regionRows[0].level == RowPlacedLevel);
     CHECK(ownerRows[0].levelInstance == RowInstances[0]);
     CHECK(regionRows[0].levelInstance == RowInstances[1]);
-    CHECK(ownerRows[0].key != regionRows[0].key);
+    // 키는 레벨 안의 것이라 같다. 레벨 인스턴스가 두 패치를 가른다.
+    CHECK(ownerRows[0].key == regionRows[0].key && !ownerRows[0].IsSamePatch(regionRows[0]));
 
     REQUIRE(world.DestroyLevel(second) && world.Settle());
     CHECK(patches.Collected() == 1);

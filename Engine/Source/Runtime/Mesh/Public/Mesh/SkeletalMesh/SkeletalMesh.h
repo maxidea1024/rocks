@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/AnimationGraphBase.h>
 #include <Animation/BoneHierarchy.h>
 #include <Animation/Skeleton.h>
 #include <AssetRuntime/PerPlatformInt32.h>
@@ -75,6 +76,18 @@ public:
     // 뼈 body·constraint 에셋이다(UE PhysicsAsset — Hard, PhysicsModule 9.3절). 비면 컴포넌트가
     // 뼈 물리 상태를 만들지 않는다. 컴포넌트 override가 있으면 그것이 앞선다.
     ROCKS_PROPERTY(Edit, Category = "Physics") ObjectRef<PhysicsAsset> physicsAsset;
+    // 이 메시를 쓰는 모든 컴포넌트에서 재생이 끝난 pose를 고치는 애니메이션 그래프다(UE
+    // PostProcessAnimBlueprint — Hard, Docs/Design/AnimationGraph 19.9절). 입력 pose 노드가 하나
+    // 있어야 한다. 컴포넌트에 넣은 것이 있으면 그것이 앞선다.
+    ROCKS_PROPERTY(Edit, Category = "Animation",
+                   Help = "Animation graph that adjusts the final pose of every component that "
+                          "uses this mesh. It needs exactly one Input Pose node.")
+    ObjectRef<AnimationGraphBase> postProcessGraph;
+    // 후처리 그래프가 도는 마지막 LOD다(UE PostProcessAnimGraphLODThreshold). −1이면 늘 돈다.
+    // 컴포넌트에 넣은 그래프에도 걸린다.
+    ROCKS_PROPERTY(Edit, Category = "Animation", DisplayName = "Post Process Maximum LOD", Min = -1,
+                   Help = "Last LOD at which the post process graph runs. -1 runs it at every LOD.")
+    int32 postProcessMaxLod = -1;
     // per-poly 충돌 소스를 둘지다(UE bEnablePerPolyCollision — ContainsPhysicsTriMeshData). 참이면
     // 로드 사본이 LOD 0 삼각형·영향을 읽고, per-poly 컴포넌트가 그것으로 물리 상태를 만든다
     // (PhysicsModule 9.9.1절).

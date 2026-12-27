@@ -30,7 +30,7 @@
   - 툴팁: "Location: {폴더}" 다음 줄에 설명이다. 설명이 없으면 첫 줄만 보인다.
   - 핀에서 끈 메뉴: 그 핀과 이을 수 있는 함수만 나온다. 판정은 노드 메뉴의 다른 종류와 같은 연결 규칙(MaterialSystem 5.4절)이다. 함수의 출력 타입은 번역 때 정해지므로 입력 핀에서 끌면 출력이 있는 함수가 모두 나온다.
   - 고른 에셋(MEN7)은 넣지 않는다. 항목의 함수를 넣고, 함수를 읽지 못하면 노드를 만들지 않는다.
-- **MEN2b 함수의 색인 태그.** 목록은 함수를 열지 않고 에셋 색인의 태그로 만든다. 드러낸 General 함수를 저장할 때 `MaterialFunction.Library`(값 "1"), `MaterialFunction.Category`(분류마다), `MaterialFunction.Caption`, `MaterialFunction.Description`, `MaterialFunction.Input`(입력의 핀 타입 이름마다), `MaterialFunction.Output`(출력이 있으면 "Any")을 남긴다. 값은 4 KiB까지이고 넘으면 글자 경계에서 자른다. 저장하지 않은 변경은 목록에 나오지 않는다. 이 태그가 생기기 전에 저장한 함수도 다시 저장해야 나온다.
+- **MEN2b 함수의 색인 태그.** 목록은 함수를 열지 않고 에셋 색인의 태그로 만든다. 드러낸 General 함수를 저장할 때 `MaterialFunction.Library`(값 "1"), `MaterialFunction.Category`(분류마다), `MaterialFunction.Caption`, `MaterialFunction.Description`, `MaterialFunction.Input`(입력의 핀 타입 이름마다), `MaterialFunction.Output`(출력이 있으면 "Any")을 남긴다. 레이어와 혼합은 드러내지 않아도 쓰임 `MaterialFunction.Usage`를 남긴다(15.8절). 값은 4 KiB까지이고 넘으면 글자 경계에서 자른다. 저장하지 않은 변경은 목록에 나오지 않는다. 이 태그가 생기기 전에 저장한 함수도 다시 저장해야 나온다.
 - **MEN2c 다시 모으기.** 셸 에셋 알림(색인 revision — `AssetEditorArgs::assetEvents`)마다 함수 목록을 다시 모으고, 달라졌을 때만 Palette를 바꾼다. 그때 열려 있던 노드 메뉴는 닫는다.
 - **MEN3 New Comment.** 이름은 선택과 상관없이 늘 "New Comment"다. 끌어 놓으면 노드 메뉴의 주석 항목과 같다: 고른 것이 있으면 그것을 감싸고, 없으면 그 자리에 빈 주석을 만든 뒤 이름 칸을 연다(UE `CreateNewMaterialExpressionComment`와 같다).
 - **MEN4 키 표.** UE 기본값 그대로다. 조합 키까지 똑같아야 만든다. 만들기 동작은 NodeGraph GD-V106이 정한다.
@@ -53,7 +53,7 @@
   | O | OneMinus | C | 주석(NG6b) |
 
 - **MEN5 첫 배열 원소(MaterialSystem E15).** Custom은 이름 없는 입력 하나, Switch도 이름 없는 입력 하나, Operator는 연산의 항 수만큼이다.
-  - Layer Stack의 배경 층은 Layer Parameters 탭(ME9)과 함께 넣는다.
+  - Material Attribute Layers와 Layer Stack은 배경 레이어 하나다(`MaterialBackgroundLayer.h` — UE `AddDefaultBackgroundLayer`).
 - **MEN6 그 밖의 첫 값.** TransformPosition은 Local에서 World로 만든다. DynamicParameter의 이름은 Param1–Param4다. 문서에 `parameterIndex`가 같은 노드가 있으면 그 노드의 이름 넷과 기본값을 가져온다. 이름을 덜 적은 노드면 나머지는 기본 이름이다.
   - UE와 다른 것: 그런 노드가 여럿이면 UE는 먼저 만든 노드, 우리는 id가 가장 앞선 노드를 본다(그래프가 노드를 id 순서로 둔다). 번호가 같은 노드는 값이 같아야 하므로 정상 문서에서는 결과가 같다.
 - **MEN7 고른 에셋 넣기.** Asset Browser에서 고른 에셋이 새 노드에 맞으면 넣는다: 텍스처 노드에 텍스처, 함수 호출에 머티리얼 함수, 파라미터 컬렉션 노드에 컬렉션. 텍스처 노드는 샘플러 종류도 그 텍스처에 맞춘다(UE `AutoSetSampleType`). 맞지 않으면 빈 채로 만든다. Details에서 텍스처를 바꿀 때도 샘플러 종류를 맞춘다(UE `PostEditChangeProperty`). 이때 undo는 하나다.

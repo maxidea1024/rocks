@@ -200,6 +200,10 @@ Result<void> ShellSceneRendering::CaptureRenderTarget(ui::UiTextureId target,
     return ui_.TakeCapture(capture.Value(), rgba);
 }
 
+void ShellSceneRendering::BeginWorldFrame() noexcept {
+    views_.NotifyWorldFrame();
+}
+
 void ShellSceneRendering::Frame() noexcept {
     inFrame_ = true;
     ROCKS_ON_SCOPE_EXIT {
@@ -320,13 +324,23 @@ void ShellSceneRendering::SendFrame(bool withViews) noexcept {
         reportedConnectionError_ = ErrorCode::None;
     }
 
+    // 새 셰이더는 프레임이 있어야 채택된다. 그릴 장면이 없어도(평면 미리보기만 보일 때) 하나
+    // 보낸다. 순번을 먼저 읽으므로 그 뒤에 만든 것은 다음 프레임이 맡는다.
+    const uint64 shaderRevision =
+        connection_ != nullptr ? connection_->ShaderLibraryRevision() : sentShaderRevision_;
     // 창이 있으면 UI 프레임이 새 셰이더 묶음을 채택하지만, 프레임 루프 밖에서는 이 프레임뿐이다.
-    const bool adoption = !withViews && IsWaitingForShaders();
+    const bool adoption =
+        shaderRevision != sentShaderRevision_ || (!withViews && IsWaitingForShaders());
     if (!connectionWork && !testFramePending_ && !testRemovePending_ && !adoption) {
         return;
     }
 
+    const uint64 framesBefore = framesSubmitted_;
     const Result<void> submitted = SubmitPending(connectionWork, withViews, adoption);
+    if (framesSubmitted_ != framesBefore) {
+        sentShaderRevision_ = shaderRevision;
+    }
+
     testFramePending_ = false;
     testRemovePending_ = false;
     if (submitted) {
@@ -356,6 +370,7 @@ void ShellSceneRendering::AttachConnection(RenderSceneConnection* connection,
     textures_ = all ? textures : nullptr;
     committedWorlds_ = 0;
     shadersWaiting_ = false;
+    sentShaderRevision_ = 0;
     reportedConnectionError_ = ErrorCode::None;
     reportedFrameError_ = ErrorCode::None;
     // 떼면 이번 프레임 목록도 비운다(채운 공급자에 알리지 않는다).
@@ -550,8 +565,8 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
     }
 
     // 실을 것이 없으면(그릴 view도 바뀜도 제거도 없다 — Realtime이 꺼진 viewport만 있는 World)
-    // 보내지 않는다(STD202 — 셰이더 채택을 기다리는 프레임은 비어 있어도 보낸다). 빈 프레임은
-    // 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release 대기가 lane 표지를 받는다(실은 바뀜이
+    // 보내지 않는다(STD202). 셰이더를 채택할 프레임은 비어 있어도 보낸다(STD391). 빈 프레임은
+    // 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release 대기가 lane 마커를 받는다(실은 바뀜이
     // 없어 잃는 변경도 없다).
     if (!adoption && !CarriesSceneWork(packets, removed)) {
         scenes_.Abandon(Move(frame));
@@ -898,6 +913,19 @@ void ShellSceneRendering::ReleaseMaterial(AssetId material) noexcept {
     if (auto released = caches_->Materials().Release(material); !released) {
         Log::Error(LogEditorFramework, "A previewed material could not be released ({Error})",
                    ErrorCodeName(released.Error()));
+    }
+}
+
+Result<void>
+ShellSceneRendering::SetDraftDefaults(AssetId owner,
+                                      Span<const MaterialDraftDefault> drafts) noexcept {
+    return caches_ != nullptr ? caches_->Materials().SetDraftDefaults(owner, drafts)
+                              : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void ShellSceneRendering::ReleaseDraftDefaults(AssetId owner) noexcept {
+    if (caches_ != nullptr) {
+        caches_->Materials().ReleaseDraftDefaults(owner);
     }
 }
 

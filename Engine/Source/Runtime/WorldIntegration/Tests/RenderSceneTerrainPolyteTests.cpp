@@ -18,7 +18,7 @@ namespace render_scene_terrain_polyte_tests_file {
 using namespace rocks::test::render_scene_test_support;
 
 constexpr AssetId LateMaterial{Guid{0x5254504C00000000ull, 1}};
-constexpr uint32 TextureSize = 4;
+constexpr uint32 PolyteTextureSize = 4;
 
 // 메시 하나와 component 둘이다. first만 메시에 잇는다.
 struct LinkRig : SceneRig {
@@ -36,8 +36,8 @@ struct LinkRig : SceneRig {
 
     // heightmap과 component 둘이다. 메시에는 잇지 않는다.
     bool AddTerrain() noexcept {
-        const uint8 pixels[TextureSize * TextureSize * 4] = {};
-        auto added = terrain->AddTexture({TextureSize, TextureSize, 1}, pixels);
+        const uint8 pixels[PolyteTextureSize * PolyteTextureSize * 4] = {};
+        auto added = terrain->AddTexture({PolyteTextureSize, PolyteTextureSize, 1}, pixels);
         if (!added) {
             return false;
         }

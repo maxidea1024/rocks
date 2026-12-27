@@ -25,9 +25,11 @@ namespace rocks {
 // 머티리얼 쿠킹 설정 키에도 들어가 이미 쿠킹한 패키지가 재사용되지 않게 한다(12.8절).
 // 0c: 입자 문맥(168–171)과 기울기 판(7.9절)이 들어간 생성 원문.
 // 0d: 결과에 이어진 TexCoord만 세는 맞춤 UV(6장, 개정 178)와 custom 출력 module 배치(IR 판 11).
+// 0e·0f: 색 투과와 closure의 specular profile(LayeredSurface 10장·12.3절).
+// 10: 위 둘(0d와 0f)을 합친 생성 원문.
 inline constexpr NuggetProcessorId MaterialTranslationNuggetId{
     Guid{0x524f434b4d415452ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d41544eull, 0x000000000000000dull}};
+    Guid{0x524f434b4d41544eull, 0x0000000000000010ull}};
 
 // 번역 너겟 bucket이다(소문자 규칙 — UE "MaterialTranslation" 버킷 대응, 12.1절).
 inline constexpr char MaterialTranslationBucket[] = "material_translation";

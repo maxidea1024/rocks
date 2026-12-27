@@ -14,6 +14,7 @@
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCompiler/MaterialTranslation.h>
+#include <MaterialCompiler/MaterialListedParameter.h>
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCompiler/MaterialTranslationInput.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
@@ -25,6 +26,7 @@
 #include "FunctionOverrideHit.h"
 #include "FunctionSignature.h"
 #include "NodeLowering.h"
+#include "ReachedNodes.h"
 #include "SurfaceRecord.h"
 
 // 그래프 → IR 번역기 본체다(Docs/Design/MaterialSystem 6.3·6.8절). 먼저 출력 노드의 활성 핀에서
@@ -76,11 +78,24 @@ inline constexpr usize MaxExpandedMaterialNodes = 65536;
 // 함수 호출 깊이 상한이다(주 그래프 호출이 1 — 넘으면 V9).
 inline constexpr uint32 MaxFunctionCallDepth = 64;
 
+// 파라미터를 모을 때의 노드 수 상한이다(MaterialEditor 15.4절). 번역에는 들지 않는 숨긴 레이어와 끈
+// 호출까지 펼치므로 번역의 상한보다 크다.
+inline constexpr usize MaxListedMaterialNodes = MaxExpandedMaterialNodes * 4;
+
 // ReportInFunction의 "안쪽 함수 없음" 마커다.
 inline constexpr uint32 NoInnerFunction = NumericLimits<uint32>::Max();
 
 // 레이어 노드 하나의 레이어 수 상한이다(6.12절 MS2e3 — UE에는 상한이 없다, 넘으면 V14).
 inline constexpr usize MaxMaterialLayers = 32;
+
+// 번역기가 펼친 그래프를 쓰는 일이다. Reach와 List는 파라미터 모으기다(MaterialEditor 15.4절).
+enum class GraphUse : uint8 {
+    Translate,
+    // 결과에 닿는 노드를 찾는다. 부르는 쪽의 핀 사본과 함수의 용도는 검사하지 않는다.
+    Reach,
+    // 파라미터를 모은다. 끈 호출과 숨긴 레이어, 구성이 틀린 레이어까지 모두 펼치고 잇지는 않는다.
+    List
+};
 
 class Translator {
 public:
@@ -92,6 +107,16 @@ public:
 
     // 번역 전체다(색인 → V8 → 출력 핀 → 진입점 → V4 → 모듈).
     Result<void> Run() noexcept;
+
+    // 지금 static 값과 레이어 표시로 결과에 닿는 노드(펼친 id)를 out에 더한다(MaterialEditor
+    // 15.4절). Run 대신 한 번만 부른다. 오류: 문서 도메인이 다르거나 출력 노드가 없으면
+    // InvalidArgument, 할당 실패.
+    Result<void> CollectReachedNodes(ReachedNodes& out) noexcept;
+
+    // 모두 펼친 그래프의 파라미터 노드를 out에 더한다(MaterialEditor 15.4절). reached는
+    // CollectReachedNodes의 결과다. Run 대신 한 번만 부른다. 오류: CollectReachedNodes와 같다.
+    Result<void> ListParameters(const ReachedNodes& reached,
+                                Array<MaterialListedParameter>& out) noexcept;
 
     // consumer 노드 입력 pin에 연결된 값이다. 연결이 없으면(비활성 노드가 통과 쌍 없이 끊은 경우
     // 포함) connected가 거짓이고 NoIrValue다.
@@ -263,8 +288,9 @@ public:
     Guid ParameterIdentity(Guid node, Guid parameterId, bool shared) const noexcept;
 
     // node 사본의 바깥 호출 사슬(안 → 바깥)에서 (parameterId, 그 호출부터의 상대 callPath — 공유는
-    // 빈 경로, type) override를 찾는다. 가장 바깥 일치가 이긴다(UE 함수 스택 순서). 레이어 합성
-    // 호출은 건너뛰고 MaterialSample 경계에서 멈춘다. 찾았으면 true다. 오류: 할당 실패.
+    // 빈 경로, type) override를 찾는다. 가장 바깥 일치가 이긴다(UE 함수 스택 순서). static 종류의
+    // 빈 경로 항목은 안쪽 함수의 모든 호출에 걸린다(경로가 맞는 항목이 먼저다). 레이어 합성 호출은
+    // 건너뛰고 MaterialSample 경계에서 멈춘다. 찾았으면 true다. 오류: 할당 실패.
     Result<bool> FindFunctionOverride(Guid node, Guid parameterId, MaterialParameterType type,
                                       bool shared, FunctionOverrideHit& out) const noexcept;
 
@@ -282,9 +308,13 @@ public:
     // 경로(바깥 → 안), 가장 안쪽 레이어 합성 호출의 레이어. 공유 파라미터는 경로·레이어 없이
     // Global이다(IR 정체가 호출·레이어를 섞지 않는다). override는 기본값을 덮은 함수
     // 인스턴스(FindFunctionOverride 결과 — entry가 null이면 없음)다. 오류: 할당 실패.
-
     Result<void> RecordParameterOrigin(Guid node, Guid identity, Guid parameterId, StringView name,
                                        bool shared, const FunctionOverrideHit& override) noexcept;
+    // RecordParameterOrigin이 기록할 출처를 out에 채운다(out은 빈 채로 들어온다). 오류: 할당 실패.
+    Result<void> DescribeParameterOrigin(Guid node, Guid identity, Guid parameterId,
+                                         StringView name, bool shared,
+                                         const FunctionOverrideHit& override,
+                                         IrParameterOrigin& out) const noexcept;
 
     // consumer 사본 노드의 속성이 가리키는 원본 그래프 노드 id를 같은 호출의 사본 id로 바꾼다
     // (NamedRerouteUsage declaration — 6.12절 MS2e2 노드 id 속성). 주 그래프 노드면 그대로다.
@@ -337,6 +367,28 @@ private:
         PinKey input;
     };
 
+    // 번역할 그래프를 정한다: 주 그래프를 찾아 하위 그래프를 평탄하게 하고, 노드 미리보기면 그
+    // 상류를 고르고, 함수와 레이어를 펼쳐 색인한 뒤 출력 노드를 찾는다. 미리볼 노드의 문제를
+    // 진단했으면 false다. 오류: 문서 도메인이 다르거나 출력 노드가 없으면 InvalidArgument, 할당
+    // 실패.
+    Result<bool> PrepareGraph() noexcept;
+    // node의 종류 이름이 type인가다.
+    bool IsNodeType(const nodegraph::GraphNode& node, StringView type) const noexcept;
+    // consumer의 pin이 기대는 노드 색인을 out에 더한다(이어지지 않았으면 그대로).
+    Result<void> AddReachSource(const nodegraph::GraphNode& consumer, StringView pin,
+                                Array<usize>& out) noexcept;
+    // node가 static 스위치면 지금 값의 쪽만 out에 더하고 true다.
+    Result<bool> AddStaticSwitchSources(const nodegraph::GraphNode& node,
+                                        Array<usize>& out) noexcept;
+    // 노드가 결과에 닿을 때 함께 닿는 노드다(out을 비우고 채운다).
+    Result<void> CollectReachSources(usize index, Array<usize>& out) noexcept;
+    // 닿는 노드 찾기의 시작이다: 활성 출력 핀의 출발 노드와 custom 출력 노드.
+    Result<void> CollectReachStarts(Array<usize>& out) noexcept;
+    // 사본 node까지 부른 함수의 이름이다(바깥 → 안).
+    Result<void> CollectCallNames(Guid node, Array<String>& out) const noexcept;
+    // node가 인스턴스에 보일 파라미터면 out을 채우고 true다(reachesResult는 채우지 않는다).
+    Result<bool> DescribeListedParameter(const nodegraph::GraphNode& node,
+                                         MaterialListedParameter& out) noexcept;
     // 함수 호출·MaterialSample을 펼친 그래프를 만든다(6.12절 MS2e2 — BuildIndex 전, 펼칠 노드가
     // 없으면 주 그래프 그대로).
     Result<void> ExpandFunctions() noexcept;
@@ -357,13 +409,16 @@ private:
     // 영역·블렌드 모드·shading model과 traits의 조합(UE FinalCompileValidation — 6.8절 "머티리얼
     // 설정 규칙")을 진단한다. customOutputs를 채운 뒤에 부른다.
     Result<void> CheckMaterialSettings() noexcept;
+    // id 노드가 reached에 들거나 그 안까지 닿는 것으로 본 노드 안에 있는가다.
+    bool IsReached(Guid id, const ReachedNodes& reached) const noexcept;
     // index 노드(FunctionCall·MaterialSample) 하나를 펼친다(사본은 expanded_ 끝에 붙는다).
     Result<void> ExpandCall(usize index, bool sample) noexcept;
-    // callId 호출(노드 또는 합성 호출)로 asset 그래프를 펼친다. inputIds·outputIds는 호출 사본의
-    // 입출력 id(검사용 — 합성 호출은 비어 있다), signature가 있으면 함수 입출력을 채운다.
+    // callId 호출(노드 또는 합성 호출)로 asset 그래프를 펼친다. signature가 있으면 함수 입출력을
+    // 채운다.
     Result<void> ExpandAsset(Guid callId, Guid asset, bool sample, bool parentSampled,
-                             Span<const Guid> inputIds, Span<const Guid> outputIds,
                              FunctionSignature* signature) noexcept;
+    // node 호출이 부르는 snapshot 함수에서 없어진 입력에 남은 연결을 경고한다(호출마다 한 번).
+    Result<void> ReportStaleInputs(const nodegraph::GraphNode& node, uint32 snapshot) noexcept;
     // asset의 snapshot과 주 그래프다(없으면 nullptr). 처음이면 snapshots_·의존 목록에 넣는다.
     Result<const MaterialGraphSnapshot*>
     LoadSnapshot(Guid asset, bool sample, const nodegraph::Graph*& graph, uint32& index) noexcept;
@@ -396,20 +451,26 @@ private:
     // 함수 용도(Layer·LayerBlend) 규칙 오류를 진단한다(6.12절 MS2e3 — UE ValidateFunctionUsage
     // 문구).
     Result<void> ReportUsageError(const nodegraph::GraphNode& node) noexcept;
-    // 함수 안에서 나는 호출 오류다(UE PushFunction 뒤 — 경로에 innerSnapshot 함수 이름까지 붙인다,
-    // 6.12절 MS2e2 진단 위치). innerSnapshot이 NoInnerFunction이면 Report와 같다.
     // 펼친 사본 node의 가장 바깥 호출 노드(outer)와 호출 경로 접두(path — 호출 경로가 없으면
     // 비었다)를 정한다. 사본이 아니면 outer는 node 자신이고 false다.
     Result<bool> DescribeOrigin(Guid node, uint32 innerSnapshot, Guid& outer,
                                 String& path) const noexcept;
     // 만든 module의 원인 위치 가운데 펼친 사본을 out_.expandedSites에 적는다.
     Result<void> CollectExpandedSites() noexcept;
+    // node가 부른 함수 안의 사본이면 원본의 자리다. 레이어 합성 호출이면 그것을 만든 레이어 노드로
+    // 본다. 머티리얼 그래프의 노드면 비었다.
+    MaterialInnerSite InnerSiteOf(Guid node) const noexcept;
+    // 함수 안에서 나는 호출 오류다(UE PushFunction 뒤 — 경로에 innerSnapshot 함수 이름까지 붙인다,
+    // 6.12절 MS2e2 진단 위치). innerNode는 그 함수의 사본 노드다(0이면 함수 전체). innerSnapshot이
+    // NoInnerFunction이면 Report와 같다.
     Result<void> ReportInFunction(nodegraph::GraphDiagnosticSeverity severity,
                                   MaterialDiagnosticCode code, Guid node, Name pin,
-                                  StringView message, uint32 innerSnapshot) noexcept;
-    // 진단을 그대로 남긴다(Report가 사본 위치를 바꾼 뒤).
+                                  StringView message, uint32 innerSnapshot,
+                                  Guid innerNode) noexcept;
+    // 진단을 그대로 남긴다(Report가 사본 위치를 바꾼 뒤). inner는 함수 안의 자리다.
     Result<void> ReportAt(nodegraph::GraphDiagnosticSeverity severity, MaterialDiagnosticCode code,
-                          Guid node, Name pin, StringView message) noexcept;
+                          Guid node, Name pin, StringView message,
+                          const MaterialInnerSite& inner) noexcept;
     Result<void> BuildIndex() noexcept;
     Result<void> CheckParameterNames() noexcept;
     // 지금 문맥의 진입점 결과를 출력 노드 핀에서 만든다(대기 핀·비활성 핀 진단은 문맥마다 같고
@@ -460,6 +521,10 @@ private:
     Result<void> TranslateLayeredSurface(LoweringContext& context, IrValueId surface,
                                          const MaterialTranslationTarget& target,
                                          const SurfaceClosurePlan& plan) noexcept;
+    // 표면 뒤의 빛을 색으로 통과시키는 합성을 쓰는지 정하고 투과 색 결과를 낸다(LayeredSurface
+    // 10.3절).
+    Result<void> ComposeTransmittance(LoweringContext& context,
+                                      const SurfaceRecord& exported) noexcept;
     // 접은 표면을 Surface·Normal·Opacity 결과로 내보낸다(출력 슬롯 결과 뒤 — 표면 AO가 출력 노드
     // AO 결과를 대신한다). 표면 번역이 위쪽 오류로 멈췄으면 아무것도 하지 않는다.
     Result<void> FinishSurface(LoweringContext& context) noexcept;
@@ -528,8 +593,9 @@ private:
                                                                : statesPixel_;
     }
 
-    // node가 기대는 노드들이다(들어오는 간선의 출발 노드, 이름 있는 재경유의 선언).
-    Result<void> CollectDependencies(usize node, Array<Dependency>& out) noexcept;
+    // node가 기대는 노드들이다(들어오는 간선의 출발 노드, 이름 있는 재경유의 선언). isPlan이면 늦은
+    // 입력(번역할 때 고르는 스위치의 가지)을 뺀다.
+    Result<void> CollectDependencies(usize node, bool isPlan, Array<Dependency>& out) noexcept;
     // 이름 있는 재경유 usage가 가리키는 선언 노드의 id다(펼치기 전의 id). 읽지 못하면 0이다.
     Guid ReadRerouteDeclaration(const nodegraph::GraphNode& usage) const noexcept;
     // 노드 미리보기의 그래프를 만들어 graph_로 삼는다(MaterialEditor 12.5b절). problem은 하위
@@ -543,6 +609,10 @@ private:
     Result<bool> ShowsShadingModel(const nodegraph::GraphNode& node, Name pin) noexcept;
     // 문서의 어느 그래프에든 있는 노드인가다.
     bool IsNodeOfDocument(Guid id) const noexcept;
+    // 함수나 레이어의 출력 노드인가다. 함수 미리보기의 문서에만 있다(MaterialEditor 15.6절).
+    bool IsFunctionOutputNode(const nodegraph::GraphNode& node) const noexcept;
+    // 아무것도 잇지 않은 함수 출력을 그 노드에 진단한다.
+    Result<void> ReportEmptyFunctionOutput(const nodegraph::GraphNode& node) noexcept;
     // node의 첫 출력 핀이다(정적 핀 다음 동적 핀). 출력이 없으면 false다.
     Result<bool> FirstOutputPin(const nodegraph::GraphNode& node, Name& pin) noexcept;
     // 출력 노드 roots 핀(활성 핀)에 들어오는 간선의 출발 노드다(간선 저장 순서).
@@ -580,16 +650,12 @@ private:
         Recursive = 3,
         // 펼친 그래프·호출 깊이 상한을 넘는다(V9).
         TooLarge = 4,
-        // 호출 사본의 입력 id가 함수에 없다.
-        UnsetInput = 5,
-        // 호출 사본의 출력 id가 함수에 없다.
-        UnsetOutput = 6,
         // 호출 노드 속성을 읽지 못한다.
-        Unreadable = 7,
+        Unreadable = 5,
         // 함수 용도(Layer·LayerBlend)의 입출력 규칙을 어긴다(6.12절 MS2e3 함수 용도 검사).
-        InvalidUsage = 8,
+        InvalidUsage = 6,
         // MaterialSample 참조 머티리얼에 출력 노드가 없다.
-        MissingSurface = 9
+        MissingSurface = 7
     };
 
     struct CallInfo {
@@ -597,11 +663,18 @@ private:
         bool sample = false;
         // 펼친(또는 Recursive가 가리키는) snapshot 번호다.
         uint32 snapshot = 0;
-        // UnsetInput·UnsetOutput의 목록 색인이다.
-        uint32 index = 0;
         // InvalidUsage의 MaterialAttributes 입력·출력 수다.
         uint32 attributeInputs = 0;
         uint32 attributeOutputs = 0;
+    };
+
+    // 함수에서 없어진 입력에 남은 연결이다(MaterialEditor 15.3절 MED110). 값은 버리고, 그 호출을
+    // 쓸 때 한 번 경고한다.
+    struct StaleCallInput {
+        Guid call;
+        // 호출 사본에 적힌 입력 이름이다.
+        Name name;
+        bool reported = false;
     };
 
     // 레이어 노드 하나의 펼치기 결과다(6.12절 MS2e3).
@@ -626,6 +699,9 @@ private:
     MaterialTranslation& out_;
     IrBuilder builder_;
     const nodegraph::Graph* graph_ = nullptr;
+    GraphUse use_ = GraphUse::Translate;
+    // 접힌 그래프 가운데 풀지 못한 것이 있었다.
+    bool hasFlattenProblem_ = false;
     // 노드 미리보기의 그래프다(MaterialEditor 12.5b절 — previewNode가 있을 때만).
     nodegraph::Graph preview_;
     // 미리보는 출력의 핀 형이 ShadingModel인가다.
@@ -643,6 +719,7 @@ private:
     nodegraph::Graph expanded_;
     HashMap<Guid, ExpandedOrigin> origins_;
     HashMap<Guid, CallInfo> calls_;
+    Array<StaleCallInput> staleInputs_;
     // (호출 노드, 출력 핀) → (출력 사본, 그 입력 핀 — FunctionOutput A·출력 노드 Surface)이다.
     HashMap<PinKey, PinKey, PinKeyHash> callOutputs_;
     // FunctionInput 사본 → (호출 노드, P_<입력 id>)이다.

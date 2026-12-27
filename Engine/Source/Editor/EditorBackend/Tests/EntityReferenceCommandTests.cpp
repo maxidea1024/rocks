@@ -19,7 +19,7 @@
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 엔티티 참조 명령과 읽기 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.6절 명령 표
-// SetEntityReference, 29장 ST6d13): Actor와 Component, 여러 대상, 배열 원소, 다른 Level의 대상,
+// SetEntityReference, 29장 ST6d16): Actor와 Component, 여러 대상, 배열 원소, 다른 Level의 대상,
 // setter가 있는 필드의 한 번 쓰기, 비우기, 바뀜 없음은 기록 없음, undo·redo, 거부, 풀리지 않는 값.
 #if ROCKS_WITH_EDITOR_DATA
 

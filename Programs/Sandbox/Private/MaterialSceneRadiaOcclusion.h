@@ -8,6 +8,7 @@
 
 // 장면 RG의 짧은 거리 AO(Docs/Design/Renderer 37.5n절 7)를 CPU 답과 견준다. 답은 같은 거리에서 같은
 // 규칙으로 수평선을 찾되, 깊이는 방에 쏜 광선에서 얻고 방향과 걸음을 촘촘히 나눈 평균이다.
+// 설정이 광선으로 찾게 하면(Docs/Design/RayScene 5.4절) 답도 표면에서 방에 쏜 광선으로 구한다.
 namespace sandbox {
 
 using RadiaOcclusionCheckFn = void (*)(bool, const char*) noexcept;

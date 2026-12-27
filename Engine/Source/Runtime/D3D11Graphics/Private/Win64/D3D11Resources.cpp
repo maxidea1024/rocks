@@ -234,6 +234,10 @@ Result<void> D3D11Device::CreateSwapChainView(SwapChainRecord& record) noexcept 
 Result<BufferHandle> D3D11Device::CreateBuffer(const BufferDesc& desc,
                                                Span<const uint8> initial) noexcept {
     auto valid = ValidateBufferDesc(desc);
+    if (valid && HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::Unsupported);
+    }
+
     if (!valid || initial.Size() != desc.size) {
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }

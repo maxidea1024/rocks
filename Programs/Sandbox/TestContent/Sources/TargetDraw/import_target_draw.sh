@@ -22,6 +22,9 @@ run asset-import /Game/TargetDraw/M_TargetAlphaComposite "$src/M_TargetAlphaComp
 run asset-import /Game/TargetDraw/M_TargetAlphaHoldout "$src/M_TargetAlphaHoldout.rmaterial" --asset-id=3b451a5a-6749-56e2-b7a6-98398dcf2f71
 run asset-import /Game/TargetDraw/M_TargetMasked "$src/M_TargetMasked.rmaterial" --asset-id=1c2e6586-45ba-50fa-ba61-0480365c319b
 run asset-import /Game/TargetDraw/M_TargetThin "$src/M_TargetThin.rmaterial" --asset-id=c6bd9286-ac80-540b-b517-41f7ee4da332
+run asset-import /Game/TargetDraw/M_TargetTransmittance "$src/M_TargetTransmittance.rmaterial" --asset-id=005c483a-7775-53bf-9b91-9d8fe6e5fd1d
+run asset-import /Game/TargetDraw/M_TargetColoredTransmittance "$src/M_TargetColoredTransmittance.rmaterial" --asset-id=591afe7b-fc8c-51d0-b10c-315ed678f5df
+run asset-import /Game/TargetDraw/M_TargetSlab "$src/M_TargetSlab.rmaterial" --asset-id=125d8b7e-a984-5746-9892-91c25f3b9589
 run asset-import /Game/TargetDraw/M_TargetBright "$src/M_TargetBright.rmaterial" --asset-id=b4a25155-bed6-57e4-973c-d11586bc2a63
 run asset-import /Game/TargetDraw/M_TargetBrightTranslucent "$src/M_TargetBrightTranslucent.rmaterial" --asset-id=6c66e2a9-c90d-5e2b-9cea-c4c9000449d0
 run asset-import /Game/TargetDraw/M_TargetBrightAdditive "$src/M_TargetBrightAdditive.rmaterial" --asset-id=2f746e1f-07d9-5b05-b11e-4ca98c6067e4

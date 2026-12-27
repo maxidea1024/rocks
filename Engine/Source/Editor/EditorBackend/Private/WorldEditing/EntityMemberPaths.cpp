@@ -11,7 +11,7 @@
 #include <World/SoftEntityId.h>
 
 // SoftEntityId 값 하나를 멤버 경로로 읽고 쓰기(Docs/Design/RocksStrata 18.6절 SetEntityReference,
-// 29장 ST6d13).
+// 29장 ST6d16).
 namespace rocks::editor {
 
 namespace {

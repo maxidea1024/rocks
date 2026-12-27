@@ -6,6 +6,7 @@
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageWriter.h>
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 
 // 애니메이션 컴포지션 쿠킹 시험이다(Docs/Design/AnimationComposition 4.3절 — ACM1): 쿠킹 클립과
@@ -78,6 +79,13 @@ TEST(AnimationCompositionCook_CookedPackage) {
     CookedFile recover(allocator);
     CookedFile curve(allocator);
     CookedFile composition(allocator);
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기에서만 쓰는 연결 방법은 쿠킹 결과에 남지 않는다.
+    scene.Value()->sections[1].linkMethod = AnimationLinkMethod::Proportional;
+    scene.Value()->sections[1].linkSlot = scene.N("UpperBody");
+    scene.Value()->events[0].linkMethod = AnimationLinkMethod::Relative;
+    scene.Value()->events[0].linkSlot = scene.N("UpperBody");
+#endif
     REQUIRE(fixture.Cook(fallback, scene.skeleton, SkeletonPackageId, skeleton));
     REQUIRE(fixture.Cook(clipCook, scene.swing, SwingPackageId, swing));
     REQUIRE(fixture.Cook(clipCook, scene.recover, RecoverPackageId, recover));
@@ -106,6 +114,14 @@ TEST(AnimationCompositionCook_CookedPackage) {
     CHECK(clip->source.frameCount == 0 && clip->playback.sampleCount == 16);
     CHECK(AnimationClipLength(*clip) == 0.5);
     CHECK(ValidateAnimationComposition(target, target.OwnerAccess(), *loaded));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(loaded->sections[1].name == scene.N("Loop") &&
+          loaded->sections[1].linkMethod == AnimationLinkMethod::Absolute &&
+          loaded->sections[1].linkSlot.IsNone());
+    CHECK(loaded->events[0].name == scene.N("Combo") &&
+          loaded->events[0].linkMethod == AnimationLinkMethod::Absolute &&
+          loaded->events[0].linkSlot.IsNone());
+#endif
 }
 
 // 실패: 규칙 위반은 그 위치, 비어 있는 스켈레톤은 MissingDependency, 다른 타입은 TypeMismatch다.
@@ -184,7 +200,7 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     AssetTypeHookTable table(fixture.env.allocator, fixture.env.types);
     Array<AssetTypeHookRegistration> tokens(fixture.env.allocator);
     REQUIRE(RegisterAnimationTypeHooks(nullptr, table, tokens));
-    CHECK(tokens.Size() == 4);
+    CHECK(tokens.Size() == 5);
     const TypeId type = GeneratedType<AnimationComposition>::Id();
     const AssetId id = asset_test::FixedId(CompositionPackageId);
     AssetDependencySink full(fixture.env.allocator);
@@ -232,7 +248,7 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     REQUIRE(table.CollectBuildDependencies(registry, access, scene.composition.object, type, id,
                                            partial));
     CHECK(partial.Dependencies().Size() == 2);
-    // 마지막 등록(컴포지션)만 겹쳐도 앞의 등록이 남지 않는다.
+    // 뒤의 등록(컴포지션)만 겹쳐도 앞의 등록이 남지 않는다.
     tokens.Clear();
     AssetTypeHooks marker;
     marker.buildDependencies = [](const AssetTypeHookContext&, AssetDependencySink&) noexcept {

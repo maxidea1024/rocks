@@ -1,3 +1,4 @@
+#include "../Private/Functions/MaterialCallGuard.h"
 #include "MaterialNodeAssetsTestBench.h"
 
 #include <Base/Compiler.h>
@@ -12,6 +13,7 @@
 namespace material_node_assets_tests_file {
 
 using namespace material_node_assets_test;
+using editor::MaterialCallGuard;
 
 namespace {
 
@@ -232,6 +234,81 @@ TEST(MaterialNodeAssets_AdjustFunctionRefuses) {
     CHECK(!bench.Change(nodes, "materialFunction", FixedId(LooseInstanceId)));
     CHECK(!bench.Change(nodes, "materialFunction", FixedId(ClashFunctionId)));
     CHECK(bench.mutator->Revision() == before && bench.EdgeCount() == 4);
+}
+
+// Layer Stack의 쓸 수 있는 함수를 바꾸면 입력도 같은 편집으로 바뀐다. 남은 입력의 연결은 그대로고,
+// 없어진 입력의 연결은 끊긴다. 새 입력은 종류와 이름 순에 들어간다.
+TEST(MaterialNodeAssets_AdjustLayerStackInputs) {
+    NodeAssetsBench bench;
+    REQUIRE(bench.ok);
+    const uint64 first[] = {FirstFunctionId};
+    const uint64 second[] = {SecondFunctionId};
+    const uint64 broken[] = {SecondFunctionId, BrokenFunctionId};
+    const StringView firstInputs[] = {"A", "B"};
+    const StringView secondInputs[] = {"A", "C"};
+    const StringView bothInputs[] = {"A", "B", "C"};
+    const Name value = bench.Intern("Result");
+    const Name a = bench.Intern("A (Vector3)");
+    const Name b = bench.Intern("B (Vector3)");
+    constexpr Guid stack{0x4e41, 16};
+    GraphCommandList list(bench.env.allocator);
+    REQUIRE(
+        bench.AddNode(list, stack, "Material.LayerStack",
+                      bench.StackRecord(first, {}, firstInputs)) &&
+        list.InsertEdge(NodeAssetsGraph, NodeAssetsBench::Edge(ConstantNode, value, stack, a)) &&
+        list.InsertEdge(NodeAssetsGraph, NodeAssetsBench::Edge(ConstantNode, value, stack, b)) &&
+        bench.Apply(list));
+    const usize edges = bench.EdgeCount();
+
+    // 혼합으로 하나 더 고르면 새 입력이 더해진다. 겹치는 A는 하나다.
+    REQUIRE(bench.ChangeRecord(stack, bench.StackRecord(first, second, firstInputs)));
+    CHECK(bench.HasStackInputs(bench.Stored(stack), bothInputs));
+    CHECK(bench.EdgeCount() == edges);
+
+    REQUIRE(bench.ChangeRecord(stack, bench.StackRecord(second, {}, bothInputs)));
+    CHECK(bench.HasStackInputs(bench.Stored(stack), secondInputs));
+    CHECK(bench.Has(ConstantNode, value, stack, a) && !bench.Has(ConstantNode, value, stack, b));
+    CHECK(bench.EdgeCount() == edges - 1);
+    const GraphReadView view = bench.mutator->View();
+    CHECK(view.FindNode(*view.FindGraph(NodeAssetsGraph), stack)->retainedPins.IsEmpty());
+
+    // 읽지 못하는 함수를 고르면 입력을 그대로 둔다. 무엇이 없어졌는지 알 수 없다.
+    REQUIRE(bench.ChangeRecord(stack, bench.StackRecord(broken, {}, secondInputs)));
+    CHECK(bench.HasStackInputs(bench.Stored(stack), secondInputs));
+    CHECK(bench.EdgeCount() == edges - 1);
+
+    // 모두 비우면 입력도 연결도 없다.
+    REQUIRE(bench.ChangeRecord(stack, bench.StackRecord({}, {}, secondInputs)));
+    CHECK(bench.HasStackInputs(bench.Stored(stack), {}));
+    CHECK(bench.EdgeCount() == edges - 2);
+}
+
+// 함수 창에서 그 함수에 닿는 함수를 Layer Stack의 쓸 수 있는 함수로 고를 수 없다.
+TEST(MaterialNodeAssets_LayerStackRefusesCycles) {
+    NodeAssetsBench bench;
+    REQUIRE(bench.ok);
+    MaterialCallGuard guard(bench.env.allocator,
+                            MaterialNodeAssets::Sources{.packages = *bench.set,
+                                                        .index = bench.project.index,
+                                                        .catalog = bench.catalog.Catalog(),
+                                                        .applied = &bench.applied,
+                                                        .edited = FixedId(SecondFunctionId)},
+                            bench.catalog.Registry());
+    bench.assets->SetCallGuard(&guard);
+    constexpr Guid stack{0x4e41, 16};
+    GraphCommandList list(bench.env.allocator);
+    REQUIRE(bench.AddNode(list, stack, "Material.LayerStack", bench.StackRecord({}, {}, {})) &&
+            bench.Apply(list));
+    // 부모가 고치는 함수인 인스턴스다.
+    const uint64 instance[] = {FunctionInstanceId};
+    const uint64 first[] = {FirstFunctionId};
+    const StringView firstInputs[] = {"A", "B"};
+    CHECK(bench.ChangeRecord(stack, bench.StackRecord(instance, {}, {})).Error() ==
+          ErrorCode::DependencyFailed);
+    CHECK(guard.TakeRefusal() && bench.HasStackInputs(bench.Stored(stack), {}));
+    CHECK(bench.ChangeRecord(stack, bench.StackRecord(first, {}, {})));
+    CHECK(!guard.TakeRefusal() && bench.HasStackInputs(bench.Stored(stack), firstInputs));
+    bench.assets->SetCallGuard(nullptr);
 }
 
 } // namespace material_node_assets_tests_file

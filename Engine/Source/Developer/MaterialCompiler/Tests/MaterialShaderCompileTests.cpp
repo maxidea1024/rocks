@@ -1065,6 +1065,17 @@ bool BuildLayeredSlab(GraphFixture& fixture, StringView, Guid&, bool&, const voi
     return true;
 }
 
+// 투과 색을 내는 Unlit 표면이다(LayeredSurface 10.3절).
+bool BuildUnlitTransmittance(GraphFixture& fixture, StringView, Guid&, bool&,
+                             const void*) noexcept {
+    ProbeSource probes(fixture, true);
+    const Guid unlit = fixture.Add("Material.SurfaceUnlit");
+    fixture.Connect(probes.Add(3), "Result", unlit, "EmissiveColor");
+    fixture.Connect(probes.Add(3), "Result", unlit, "TransmittanceColor");
+    fixture.Connect(unlit, "Result", OutputNodeId, "Surface");
+    return true;
+}
+
 // 출력 핀 하나뿐인 입자 노드다(핀 이름은 비었거나 Result다).
 constexpr StringView ParticleResultNodes[] = {
     "Material.ParticleDirection", "Material.ParticleMotionBlurFade", "Material.ParticleRadius",
@@ -1530,7 +1541,11 @@ TEST(MaterialShaders_CompileCorpus) {
         {"CurveAtlasRow", HandRecipe(&BuildCurveAtlasRow), Traits()},
         {"BentNormal", HandRecipe(&BuildBentNormal), Traits()},
         {"LayeredClosures", HandRecipe(&BuildLayeredClosures), Traits(), true},
-        {"LayeredSlab", HandRecipe(&BuildLayeredSlab), Traits(), true}};
+        {"LayeredSlab", HandRecipe(&BuildLayeredSlab), Traits(), true},
+        {"LayeredTranslucent", HandRecipe(&BuildLayeredClosures), Traits(BlendMode::Translucent),
+         true},
+        {"UnlitTransmittance", HandRecipe(&BuildUnlitTransmittance),
+         Traits(BlendMode::TranslucentColoredTransmittance)}};
     for (const HandItem& item : hand) {
         corpus.target = MaterialTranslationTarget{};
         if (item.layered) {
@@ -2011,8 +2026,9 @@ TEST(MaterialParticleSupply_Compile) {
 }
 
 // 머티리얼을 render target에 그리는 pass(BasePass/RenderTargetQuadPass.rsf)를 블렌드마다, 물체 행을
-// 읽는 머티리얼로 컴파일한다(Docs/Design/RenderTargetTexture 7.2·7.3절). 얇은 투명은 dual source
-// 블렌드가 있는 형식의 판과 없는 판이 다르다.
+// 읽는 머티리얼로 컴파일한다(Docs/Design/RenderTargetTexture 7.2·7.3절). 투과 색을 내는 표면과
+// closure를 내는 표면도 블렌드마다 본다. 얇은 투명과 색 투과는 dual source 블렌드가 있는 형식의
+// 판과 없는 판이 다르다.
 TEST(MaterialRenderTargetQuad_Compile) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -2021,36 +2037,83 @@ TEST(MaterialRenderTargetQuad_Compile) {
     const CorpusSources sources(curve);
     Corpus corpus(env, sources);
 
+    enum class QuadSurface : uint8 {
+        // 결과 노드의 핀이다.
+        Pins,
+        ThinTranslucent,
+        // 투과 색을 내는 Unlit 표면이다.
+        Transmittance,
+        Slab,
+        Closures
+    };
+
     struct QuadCase {
         const char* name;
         BlendMode blendMode;
-        bool thinTranslucent;
-        bool dualSource;
+        QuadSurface surface = QuadSurface::Pins;
+        bool dualSource = false;
     };
-    constexpr QuadCase Cases[] = {{"Opaque", BlendMode::Opaque, false, false},
-                                  {"Masked", BlendMode::Masked, false, false},
-                                  {"Translucent", BlendMode::Translucent, false, false},
-                                  {"Additive", BlendMode::Additive, false, false},
-                                  {"Modulate", BlendMode::Modulate, false, false},
-                                  {"AlphaComposite", BlendMode::AlphaComposite, false, false},
-                                  {"AlphaHoldout", BlendMode::AlphaHoldout, false, false},
-                                  {"ThinTranslucent", BlendMode::Translucent, true, false},
-                                  {"ThinTranslucentDual", BlendMode::Translucent, true, true}};
+    constexpr BlendMode Colored = BlendMode::TranslucentColoredTransmittance;
+    constexpr QuadCase Cases[] = {
+        {"Opaque", BlendMode::Opaque},
+        {"Masked", BlendMode::Masked},
+        {"Translucent", BlendMode::Translucent},
+        {"Additive", BlendMode::Additive},
+        {"Modulate", BlendMode::Modulate},
+        {"AlphaComposite", BlendMode::AlphaComposite},
+        {"AlphaHoldout", BlendMode::AlphaHoldout},
+        {"ThinTranslucent", BlendMode::Translucent, QuadSurface::ThinTranslucent},
+        {"ThinTranslucentDual", BlendMode::Translucent, QuadSurface::ThinTranslucent, true},
+        {"TransmittanceTranslucent", BlendMode::Translucent, QuadSurface::Transmittance},
+        {"TransmittanceAdditive", BlendMode::Additive, QuadSurface::Transmittance},
+        {"TransmittanceModulate", BlendMode::Modulate, QuadSurface::Transmittance},
+        {"TransmittanceAlphaComposite", BlendMode::AlphaComposite, QuadSurface::Transmittance},
+        {"TransmittanceColored", Colored, QuadSurface::Transmittance},
+        {"TransmittanceColoredDual", Colored, QuadSurface::Transmittance, true},
+        {"SlabOpaque", BlendMode::Opaque, QuadSurface::Slab},
+        {"SlabTranslucent", BlendMode::Translucent, QuadSurface::Slab},
+        {"ClosuresOpaque", BlendMode::Opaque, QuadSurface::Closures},
+        {"ClosuresMasked", BlendMode::Masked, QuadSurface::Closures},
+        {"ClosuresTranslucent", BlendMode::Translucent, QuadSurface::Closures},
+        {"ClosuresAdditive", BlendMode::Additive, QuadSurface::Closures},
+        {"ClosuresModulate", BlendMode::Modulate, QuadSurface::Closures},
+        {"ClosuresAlphaComposite", BlendMode::AlphaComposite, QuadSurface::Closures},
+        {"ClosuresAlphaHoldout", BlendMode::AlphaHoldout, QuadSurface::Closures},
+        {"ClosuresColored", Colored, QuadSurface::Closures},
+        {"ClosuresColoredDual", Colored, QuadSurface::Closures, true}};
     constexpr usize StageCount = 2;
     for (const QuadCase& item : Cases) {
         MaterialTraitsDesc traits = Traits(item.blendMode);
-        if (item.thinTranslucent) {
+        const bool thin = item.surface == QuadSurface::ThinTranslucent;
+        const bool layered =
+            item.surface == QuadSurface::Slab || item.surface == QuadSurface::Closures;
+        if (thin) {
             traits.translucency.lightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
         }
 
+        if (item.blendMode == BlendMode::AlphaHoldout) {
+            traits.translucency.pass = TranslucencyPass::BeforeDepthOfField;
+        }
+
+        corpus.target = MaterialTranslationTarget{};
         corpus.target.dualSourceBlending = item.dualSource;
+        if (layered) {
+            corpus.target.surfaceStorage = MaterialSurfaceStorage::Adaptive;
+            corpus.target.surfaceBytesPerPixel = 256;
+            corpus.target.surfaceClosuresPerPixel = 8;
+        }
+
         const bool opacity =
             item.blendMode != BlendMode::Opaque && item.blendMode != BlendMode::Masked;
         for (usize stage = 0; stage < StageCount; ++stage) {
-            const TargetQuadRecipeState state{stage != 0, opacity, item.thinTranslucent};
+            const TargetQuadRecipeState state{stage != 0, opacity, thin};
+            const HandRecipe recipe =
+                item.surface == QuadSurface::Transmittance ? HandRecipe(&BuildUnlitTransmittance)
+                : item.surface == QuadSurface::Slab        ? HandRecipe(&BuildLayeredSlab)
+                : item.surface == QuadSurface::Closures    ? HandRecipe(&BuildLayeredClosures)
+                                                           : HandRecipe(&BuildTargetQuad, &state);
             const CorpusOutcome outcome =
-                corpus.Add(HandRecipe(&BuildTargetQuad, &state), StringView(item.name), traits,
-                           state.vertex, nullptr);
+                corpus.Add(recipe, StringView(item.name), traits, state.vertex, nullptr);
             if (outcome != CorpusOutcome::Added) {
                 printf("    %s material failed: %.*s\n", item.name,
                        static_cast<int>(corpus.firstDiagnostic.View().ByteCount()),

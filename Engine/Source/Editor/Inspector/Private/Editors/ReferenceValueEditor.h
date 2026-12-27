@@ -30,7 +30,7 @@ namespace rocks::editor {
 // 비우기 선택지다(UE 메뉴 "Clear" — NoClear면 없다).
 inline constexpr StringView NoneReferenceOption = "None";
 
-// 값은 있지만 지금 풀리지 않는 참조의 항목이다(29장 ST6d13 — 로드되지 않은 레벨의 객체나 지운
+// 값은 있지만 지금 풀리지 않는 참조의 항목이다(29장 ST6d16 — 로드되지 않은 레벨의 객체나 지운
 // 객체). 골라도 쓰지 않는다.
 inline constexpr StringView MissingReferenceOption = "Not Loaded";
 

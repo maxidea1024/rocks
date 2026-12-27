@@ -1,6 +1,7 @@
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Diagnostics/Log.h>
 #include <World/Component.generated.h>
+#include <World/ComponentAssetBoundsSource.h>
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -73,6 +74,7 @@ Result<void> SkinnedMeshComponent::SetLeaderPoseComponent(ObjectHandle leader, b
     followerShouldTickPose_ = followerShouldTickPose;
     ApplyLeaderChange();
     if (top.IsNull() || followers_.IsEmpty()) {
+        OnLeaderPoseSettled();
         return Result<void>::Success();
     }
 
@@ -102,6 +104,7 @@ Result<void> SkinnedMeshComponent::SetLeaderPoseComponent(ObjectHandle leader, b
         }
     }
 
+    OnLeaderPoseSettled();
     return Result<void>::Success();
 }
 
@@ -405,6 +408,7 @@ void SkinnedMeshComponent::ReleaseLeaderLinks() noexcept {
 }
 
 bool SkinnedMeshComponent::TryLeaderBounds(const Transform& world,
+                                           ComponentAssetBoundsSource* source,
                                            ComponentBounds& out) const noexcept {
     // UE CalcMeshBound(:2249–2265): 자기 고정 bounds가 먼저(자기 메시), 그다음 leader 고정
     // bounds(leader 메시 bounds × 자기 변환), 그다음 useBoundsFromLeaderPoseComponent·균일
@@ -413,17 +417,24 @@ bool SkinnedMeshComponent::TryLeaderBounds(const Transform& world,
         return false;
     }
 
-    const bool useLeader =
-        loaded_ && useBoundsFromLeaderPoseComponent_ && IsUniformLeaderBoundsScale(world.scale);
+    ComponentBounds own;
+    const bool useLeader = useBoundsFromLeaderPoseComponent_ &&
+                           IsUniformLeaderBoundsScale(world.scale) && FindMeshBounds(source, own);
     auto bounds =
         GetWorld().With<SkinnedMeshComponent>(leader_, [&](SkinnedMeshComponent& leader) noexcept {
-            if (leader.loaded_ && leader.componentUseFixedSkeletonBounds_) {
-                out = TransformComponentBounds(leader.loaded_->bounds, world.ToMatrix());
+            ComponentBounds fixed;
+            // 쓰지 않을 때도 묻는다: 필요한 에셋을 모으는 source가 leader의 메시를 빠뜨리지 않는다.
+            const bool isKnown = leader.FindMeshBounds(source, fixed);
+            if (leader.componentUseFixedSkeletonBounds_ && isKnown) {
+                out = TransformComponentBounds(fixed, world.ToMatrix());
                 return true;
             }
 
             if (useLeader) {
-                out = leader.CalcBounds(world);
+                if (source == nullptr || !leader.TryBoundsFromAssets(world, *source, out)) {
+                    out = leader.CalcBounds(world);
+                }
+
                 return true;
             }
 

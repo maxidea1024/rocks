@@ -50,6 +50,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "ToonProfile";
     case MaterialAssetReferenceRole::PhysicalMaterial:
         return "PhysicalMaterial";
+    case MaterialAssetReferenceRole::SpecularProfile:
+        return "SpecularProfile";
     case MaterialAssetReferenceRole::Opaque:
         return "Opaque";
     }
@@ -279,6 +281,7 @@ void WriteFunctionOverrides(
             writer.WriteU32(mask);
             break;
         }
+
         case material::MaterialParameterType::Texture:
             if (const material::MaterialTextureFacts* facts =
                     desc.sources->FindTexture(entry.texture)) {
@@ -684,6 +687,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
             WriteFunctionOverrides(writer, desc, snapshot->overrides);
             break;
         }
+
         case MaterialAssetReferenceRole::Material: {
             const material::MaterialGraphSnapshot* snapshot = desc.sources->FindMaterial(asset);
             if (snapshot == nullptr || snapshot->document == nullptr) {
@@ -698,6 +702,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
             writer.WriteString(snapshot->name);
             break;
         }
+
         case MaterialAssetReferenceRole::ColorCurve: {
             const material::MaterialColorCurveSnapshot* curve = desc.sources->FindColorCurve(asset);
             if (curve == nullptr) {
@@ -708,6 +713,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
             WriteCurve(writer, *curve);
             break;
         }
+
         case MaterialAssetReferenceRole::CurveAtlas: {
             const material::MaterialCurveAtlasSnapshot* atlas = desc.sources->FindCurveAtlas(asset);
             if (atlas == nullptr) {
@@ -722,6 +728,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
 
             break;
         }
+
         case MaterialAssetReferenceRole::Collection: {
             const material::MaterialCollectionLayout* layout = desc.sources->FindCollection(asset);
             if (layout == nullptr) {
@@ -739,6 +746,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
 
             break;
         }
+
         case MaterialAssetReferenceRole::Aggregate: {
             // 표시 이름과 칸 정규 바이트다(중첩 aggregate는 모은 닫힘에 따로 든다 — 6.12절 개정
             // 88).
@@ -770,6 +778,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         // profile은 역할·AssetId만이다(번역은 asset id만 쓴다 — Renderer 32.6.5절).
         case MaterialAssetReferenceRole::SubsurfaceProfile:
         case MaterialAssetReferenceRole::ToonProfile:
+        case MaterialAssetReferenceRole::SpecularProfile:
         // 물리 재질과 모르는 에셋의 내용은 번역에 들지 않는다.
         case MaterialAssetReferenceRole::PhysicalMaterial:
         case MaterialAssetReferenceRole::Opaque:

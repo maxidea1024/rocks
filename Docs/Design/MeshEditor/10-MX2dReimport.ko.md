@@ -147,7 +147,7 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
 
 1. **단일 struct 안의 강한 참조 기록**(ObjectRuntime — RocksStrata 17.11절 ST4c3a의 넓히기).
    - `UndoReferenceShape::Struct`를 더한다. 최상위 필드가 강한 참조를 담은 struct 값 하나이고 멤버를 모두 복사할 수 있으면(`CanRecordStructElement`) 이 모양이다. weak 참조나 Registry 컨테이너를 담은 struct는 지금처럼 받지 않는다. 세부 규칙은 RocksStrata 17.11절 ST4c3a3이다.
-   - 그래서 `MaterialInstance`는 아직 기록하지 못한다(`layerStack`이 `StructRefArray`를 담은 struct다). `RecordObject`가 Unsupported로 거부하고 필드 이름을 로그에 남긴다. glTF·USD의 메시 임포트는 인스턴스를 만들지 않으므로 메시 재임포트는 막히지 않는다. 인스턴스를 만드는 것은 UnrealExchange의 머티리얼 인스턴스 임포터뿐이다. 레이어 스택 편집의 실행 취소를 넣을 때(머티리얼 에디터) 중첩 컨테이너까지 넓힌다.
+   - `StructRefArray`를 담은 struct는 받지 않는다. `RecordObject`가 Unsupported로 거부하고 필드 이름을 로그에 남긴다. 그런 배열은 최상위 필드로 둔다. `MaterialInstance`의 레이어 배열이 그렇다(MaterialSystem 개정 188). 그래서 인스턴스도 기록한다.
    - 기록은 struct 사본 하나다. 만들기·복사·handle 방문은 원소 struct 배열(ST4c3a2)의 함수를 같이 쓴다.
    - 적용은 멤버마다 한다. 값 멤버는 `RuntimeValueOps::swap`으로, bit 멤버는 읽고 써서 맞바꾼다. 강한 참조 멤버는 같은 게시 묶음의 간선 교체로 바꾸고 옛 handle을 기록에 넣는다. 같은 자리에 그대로 남는 대상은 죽어 있어도 받고, 새로 들어오는 대상만 생존과 형을 본다.
    - 참조자 찾기(`CollectStrongReferrers`)와 참조 교체·끊기도 이 모양을 받는다. 그래서 지금은 "끊을 수 없다"로 거부되던 삭제와 교체가 된다.
@@ -332,7 +332,7 @@ MXD17·MXD18의 구현 규칙이다. 나누어 만든다: a) 메시 파일 읽�
    7. 다른 편집이나 Transaction이 열려 있으면 하지 않고 창으로 알린다. 그 안에서 쓰면 기록이 바깥 것에 섞이고, 실패했을 때 바깥 편집까지 취소된다.
    - `SkeletalMesh::clothing`은 UE처럼 편집 필드(`Edit`, `FixedSize`)로 바꾼다. 편집 필드가 아니면 `EditFields`가 거절한다. Details에는 천 화면(MX4)이 올 때까지 숨긴다.
    - 창 host의 `AssetEditorWindow`에 `ShowError(제목, 글)`과 `Notify(알림, showLog)`를 더한다. 창은 대화상자와 알림 목록을 직접 알지 않는다.
-   - 적용하지 않은 빌드 설정은 9장의 규칙을 따른다: 새 LOD가 생겨 LOD 수가 바뀌면 버리고, 있는 LOD를 바꾸면 그 LOD의 것은 남긴다(빌드 설정을 지키므로 뜻이 같다). `DropStaleBuilds`가 이대로인지 시험으로 고정한다.
+   - 적용하지 않은 빌드 설정은 9장의 규칙을 따른다: 새 LOD가 생겨 LOD 수가 바뀌면 버리고, 있는 LOD를 바꾸면 그 LOD의 것은 남긴다(빌드 설정을 지키므로 뜻이 같다). `DropStaleSettings`가 이대로인지 시험으로 고정한다.
 6. **Details.**
 
    | 자리 | 글 | 켜짐 |

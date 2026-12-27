@@ -107,6 +107,8 @@ public:
         RetireConstantBuffer,
         SetConstantBuffer,
         SetConstantData,
+        // 가속 구조 빌드다. value는 StructureBuilds의 순번이다(하위 빌드는 하나마다 넣는다).
+        BuildAccelerationStructure,
         // present한 스왑체인 기록의 present다(EndFrame 바로 뒤). value는 스왑체인 slot 번호다.
         Present
     };
@@ -168,6 +170,22 @@ public:
         Full,
         Begin,
         End
+    };
+
+    // 기록한 가속 구조 빌드 하나다(Op::BuildAccelerationStructure). 규칙은 검사하지 않는다.
+    struct StructureBuild {
+        bool topLevel = false;
+        bool update = false;
+        graphics::BufferViewHandle destination;
+        graphics::BufferHandle scratch;
+        uint64 scratchOffset = 0;
+        // 하위 빌드의 구획 수와 삼각형 합이다.
+        uint32 geometryCount = 0;
+        uint32 triangleCount = 0;
+        // 상위 빌드의 인스턴스 수다.
+        uint32 instanceCount = 0;
+
+        bool operator==(const StructureBuild&) const noexcept = default;
     };
 
     // 기록한 명시 전이 하나다(Op::Transition). texture가 false면 버퍼다. index는 handle의 slot
@@ -262,6 +280,11 @@ public:
 
     Span<const BufferUpdateCall> BufferUpdates() const noexcept {
         return bufferUpdates_.View();
+    }
+
+    // 가속 구조 빌드 기록이다.
+    Span<const StructureBuild> StructureBuilds() const noexcept {
+        return structureBuilds_.View();
     }
 
     // 명시 전이 기록이다(GX5). 전이마다 하나다.
@@ -871,6 +894,8 @@ private:
     Result<void> CopyBuffer(graphics::BufferHandle destination, uint64 destinationOffset,
                             graphics::BufferHandle source, uint64 sourceOffset,
                             uint64 size) noexcept override;
+    Result<void> BuildBottomLevels(Span<const graphics::BottomLevelBuild> builds) noexcept override;
+    Result<void> BuildTopLevel(const graphics::TopLevelBuild& build) noexcept override;
     Result<void> CopyTexture(graphics::TextureHandle destination,
                              graphics::TextureHandle source) noexcept override;
     Result<void> ClearWritableBufferView(graphics::BufferViewHandle view,
@@ -937,6 +962,7 @@ private:
     Allocator& allocator_;
     SlotArray<TextureState> textures_;
     Array<TransitionCall> transitions_;
+    Array<StructureBuild> structureBuilds_;
     Array<BufferUpdateCall> bufferUpdates_;
     // 열린 분리 전이 짝과 그 전이다.
     graphics::SplitTransitionTracker splits_;

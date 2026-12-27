@@ -254,18 +254,17 @@ TEST(Renderer_RenderTargetDrawBlendTable) {
         {BlendMode::AlphaHoldout, {C, A}, {0.4 * (1.0 - A), 0.5 * (1.0 - A)}}};
     for (const Case& entry : cases) {
         const Color result =
-            Blend(render::RenderTargetDrawBlend(entry.mode, render::ThinTranslucentBlend::None),
+            Blend(render::RenderTargetDrawBlend(entry.mode, render::TransmittanceBlend::None),
                   entry.source, Target);
         CHECK(IsNear(result.rgb, entry.expected.rgb));
         CHECK(IsNear(result.alpha, entry.expected.alpha));
     }
 
-    // Thin Translucent는 블렌드 모드와 무관하다. T는 색이 있는 투과이고 t = 1 − mean(T)다.
+    // 투과를 합성하는 그리기는 블렌드 모드와 무관하다. T는 색이 있는 투과이고 t = 1 − mean(T)다.
     constexpr double Transmittance = 0.7;
     const Color thin{C, 1.0 - Transmittance};
-    for (const render::ThinTranslucentBlend way :
-         {render::ThinTranslucentBlend::DualSource,
-          render::ThinTranslucentBlend::GreyTransmittance}) {
+    for (const render::TransmittanceBlend way :
+         {render::TransmittanceBlend::DualSource, render::TransmittanceBlend::GreyTransmittance}) {
         const Color result = Blend(render::RenderTargetDrawBlend(BlendMode::Translucent, way), thin,
                                    Target, Transmittance);
         CHECK(IsNear(result.rgb, C + 0.4 * Transmittance));

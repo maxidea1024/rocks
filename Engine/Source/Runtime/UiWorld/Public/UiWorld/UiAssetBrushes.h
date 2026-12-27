@@ -9,8 +9,8 @@
 #include <Object/TypeRegistry.h>
 #include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiRender/LaneUiRenderer.h>
-#include <WorldIntegration/Materials/MaterialRenderCache.h>
 #include <World/Textures/RenderTargetRef.h>
+#include <WorldIntegration/Materials/MaterialRenderCache.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 namespace rocks::ui {
@@ -39,20 +39,20 @@ ROCKS_UIWORLD_API RuntimeRenderTargetId RuntimeRenderTargetOf(UiAssetKey key) no
 // - 텍스처: TextureRenderCache가 올린 장치 텍스처를 LaneUiRenderer::RegisterExternalTexture로
 //   잇는다(픽셀 복사 없음 — 형식·mip 그대로). 2D가 아니거나 정수 형식이면 InvalidArgument, CPU
 //   자리표시는 Unsupported로 Failed다.
-// - Ready인 텍스처도 따라간다(Docs/Design/RenderTargetTexture 6.1절). render target의
-//   크기를 바꾸거나 에셋을 다시 저장하면 같은 UI id에 새 장치 텍스처를 끼운다. id를 담은 요소와
-//   머티리얼은 그대로 두면 된다. 크기가 바뀌었으면 Revision을 올리고, 내용만 바뀌었으면 그 텍스처를
-//   그리는 창만 다시 그린다. 그릴 수 없는 모양이 되면 Failed로 바꾼다(그 텍스처를 칸으로 쓰는
-//   머티리얼도 같다).
 // - 머티리얼: MaterialRenderCache 기술(인스턴스 사슬·parameter 단위 텍스처 표)을 쓰고, 표 칸의
 //   텍스처는 같은 텍스처 기록(Image 키와 나눔)으로 잇는다. 모든 칸이 Ready일 때만 Ready이고,
 //   하나라도 Failed면 Failed다(원인은 그 텍스처 오류). 캐시가 요청하지 못한 칸도 Failed다. 칸
 //   텍스처도 2D만 받는다(UI 셰이더 — cube·배열·volume 칸은 InvalidArgument).
-// - 머티리얼을 다시 저장하면 새 판으로 다시 만든다(UI id가 바뀐다 — Revision을 올린다). 이미 만든
-//   동적 머티리얼은 옛 판으로 남는다.
-// - 실패는 한 번 Warning을 남기고 해석기가 다시 읽지 않는다. 캐시가 새 텍스처나 새 판을 내면(다시
-//   저장, render target의 모양 바꾸기) 다시 판정한다. 요청조차 못한 키는 마지막 lease가 풀릴
-//   때까지 실패로 남는다.
+// - 실패는 키마다 Warning 한 번이고, 마지막 lease가 풀릴 때까지 다시 읽지 않는다. 에셋이 새 판이
+//   되면 다시 판정한다.
+// - 새 판(Docs/Design/RocksStrata 49.3절 — 에디터에서 에셋을 다시 저장하거나 고칠 때): 두 캐시가
+//   보이는 판을 바꾸면 다음 Update가 따라간다. 텍스처는 UI id가 그대로고 handle만 바뀐다.
+//   머티리얼은 새 id로 다시 만든다(저장하지 않은 기본값이 바뀌어도 같다). 이미 만든 동적 인스턴스는
+//   만들 때의 머티리얼 판으로 남고, 그 칸 텍스처는 마지막 lease까지 산다. 장면 연결은 옛 판의
+//   놓기(ReleaseRetired)를 바꾼 프레임이 lane에서 끝난 뒤에 하고, 호스트는 프레임마다 그 앞에서
+//   Update를 부른다 — UI가 놓인 handle을 쓰지 않는다.
+// - render target(Docs/Design/RenderTargetTexture 6.1절): 크기나 형식을 바꾸면 새 판과 같은 길로
+//   따라간다. 내용만 바뀌면 Revision을 올리지 않고 그 텍스처를 그리는 창만 다시 그린다.
 //
 // 사용 예(게임 lane — 호스트 프레임마다 이 순서):
 //   assets.Pump();                                   // 에셋 Pump(엔진 EndFrame)
@@ -83,9 +83,9 @@ public:
         return revision_;
     }
 
-    // Loading 기록을 진행하고 Ready 텍스처의 바뀐 handle과 내용을 따라간다(캐시 Update 뒤 — 사용 예
-    // 순서). 상태나 크기가 바뀌었으면 Revision을 한 번 올린다. 아직 읽는 기록이 남았으면
-    // 참이다(호스트가 대기를 줄인다). Shutdown 뒤 거짓이다.
+    // Loading 기록을 진행하고 새 판이 된 기록을 다시 맞춘다(캐시 Update 뒤 — 사용 예 순서). 상태나
+    // id가 바뀌었으면 Revision을 한 번 올린다. 아직 읽는 기록이 남았으면 참이다(호스트가 대기를
+    // 줄인다). Shutdown 뒤 거짓이다.
     bool Update() noexcept;
 
     // 생존 표지를 먼저 놓고(남은 lease는 무동작) 모든 기록을 놓는다: UI id → 머티리얼이 잡은 텍스처
@@ -110,12 +110,11 @@ private:
 
     struct Record {
         explicit Record(Allocator& allocator) noexcept
-            : textureAssets(allocator), textureIds(allocator) {
+            : heldTextures(allocator), textureIds(allocator) {
         }
 
         // 텍스처 캐시에 묻는 이름이다(에셋이나 실행 중 render target — 텍스처만).
         RenderTargetRef source;
-
         UiAssetKind kind = UiAssetKind::Unknown;
         UiAssetStatus status = UiAssetStatus::Loading;
         ErrorCode error = ErrorCode::None;
@@ -125,29 +124,29 @@ private:
         uint32 dependents = 0;
         // 캐시 사용자를 잡았는지다(Release할 몫).
         bool cacheHeld = false;
-        // 머티리얼이 칸 텍스처 기록 사용을 잡았는지다.
-        bool texturesHeld = false;
         UiTextureId texture = NoUiTexture;
-        // UI 렌더러가 아는 handle과 내용 번호다. 캐시의 값과 다르면 바꿔 끼운다.
-        render::RenderHandle handle{};
-        uint64 contentRevision = 0;
         Vec2 size{};
         // 텍스처의 거리장 메타다(거리장이 아니면 spread 0).
         UiAssetDistanceField distanceField{};
+        // 마지막으로 판정한 캐시의 판이다(텍스처는 handle, 머티리얼은 MaterialRenderInfo::version).
+        // 캐시 값이 이것과 다르면 다시 판정한다.
+        render::RenderHandle seenHandle{};
+        // UI 렌더러에 알린 텍스처 내용의 번호다(TextureRenderInfo::contentRevision).
+        uint64 contentRevision = 0;
+        uint64 seenVersion = 0;
+        // 이번 Update에서 상태가 바뀐 텍스처다(이것을 쓰는 머티리얼을 다시 판정한다).
+        bool changed = false;
         UiMaterialId material = NoUiMaterial;
-        // 머티리얼을 만든 캐시의 판이다(MaterialRenderInfo::version — desc가 그 판을 빌린다).
-        uint64 version = 0;
-        // 머티리얼을 실패하게 한 칸 텍스처다(다른 까닭이면 null).
-        AssetId failedTexture;
-        // 머티리얼 칸마다 텍스처 에셋(null이면 없음)과 UI id다. desc.textures가 textureIds를
-        // 빌린다.
-        Array<AssetId> textureAssets;
+        // 사용을 잡은 칸 텍스처다(null 없음, 겹치지 않음). 새 판이 더 쓰지 않는 텍스처도 마지막
+        // lease까지 남긴다 — 앞 판으로 만든 동적 인스턴스가 쓴다.
+        Array<AssetId> heldTextures;
+        // 지금 보이는 판의 칸마다 UI id다(CreateDynamicMaterial이 쓴다).
         Array<UiTextureId> textureIds;
-        UiMaterialDesc desc;
     };
 
     Record* FindRecord(AssetId asset) const noexcept;
     // 새 기록을 만들어 캐시 사용을 잡는다(실패는 Failed 기록 — Warning).
+    // source는 텍스처 캐시에 묻는 이름이다(머티리얼이면 asset 그대로).
     Result<Record*> CreateRecord(AssetId asset, UiAssetKind kind,
                                  const RenderTargetRef& source) noexcept;
     // 머티리얼 칸 텍스처의 의존 사용을 하나 더한다(없으면 텍스처 기록을 만든다).
@@ -158,26 +157,18 @@ private:
     void ReleaseRecord(AssetId asset) noexcept;
     // 기록 자원만 놓는다(지우지 않는다 — Shutdown·ReleaseRecord 공용).
     void ReleaseResources(AssetId asset, Record& record) noexcept;
-    // 텍스처·머티리얼 Loading 기록을 진행한다. 바뀌었으면 참이다.
+    // 캐시의 보이는 판이 마지막으로 판정한 판과 다른지다(Loading이면 언제나 참).
+    bool NeedsTextureUpdate(const Record& record) const noexcept;
+    bool NeedsMaterialUpdate(AssetId asset, const Record& record) const noexcept;
+    // Ready 텍스처의 내용만 바뀌었으면 UI 렌더러에 알린다(render target에 다시 그렸을 때).
+    void FollowTextureContent(Record& record) noexcept;
+    // 기록을 캐시의 보이는 판에 맞춘다. 바뀌었으면 참이다. 아직 준비되지 않았으면 지금 보이는 것을
+    // 그대로 두고 거짓이다.
     bool UpdateTexture(AssetId asset, Record& record) noexcept;
-    // 정해진 텍스처가 캐시의 새 handle, 크기, 내용을 따라간다. 실패한 것은 새 handle이 오면 다시
-    // 판정한다. 상태나 크기가 바뀌었으면 참이다.
-    bool FollowTexture(AssetId asset, Record& record) noexcept;
-    // 머티리얼이 칸 텍스처의 실패와 회복, 다시 저장한 판을 따라간다. 상태가 바뀌었으면
-    // 참이다. replaced에는 놓을 옛 칸 텍스처를 붙인다.
-    bool FollowMaterial(AssetId asset, Record& record, Array<AssetId>& replaced) noexcept;
-    // UI 머티리얼을 놓고 Loading으로 되돌린다.
-    void RestartMaterial(Record& record) noexcept;
-    // Update의 세 단계다. 상태나 크기가 바뀌었으면 참이다. holds는 칸 텍스처를 잡을 머티리얼이다.
-    bool UpdateTextures() noexcept;
-    bool UpdateMaterials(Array<AssetId>& holds, Array<AssetId>& replaced) noexcept;
-    bool HoldTextures(Span<const AssetId> holds) noexcept;
-    // info를 UI 셰이더가 읽을 수 있는지 본다. 없으면 Failed로 바꾸고 거짓이다.
-    bool CheckDrawable(AssetId asset, Record& record, const TextureRenderInfo& info) noexcept;
-    // record의 handle, 크기, 거리장, 내용 번호를 info로 채운다.
-    static void CopyTextureInfo(const TextureRenderInfo& info, Record& record) noexcept;
-    bool UpdateMaterial(AssetId asset, Record& record, bool& holdTextures) noexcept;
-    // Failed로 바꾸고 Warning을 남긴다(texture는 원인 텍스처 — 없으면 null).
+    bool UpdateMaterial(AssetId asset, Record& record) noexcept;
+    // 칸 텍스처의 사용을 잡는다(이미 잡은 것은 건너뛴다). 실패하면 record를 Failed로 두고 거짓이다.
+    bool HoldTextures(AssetId asset, Record& record, Span<const AssetId> textures) noexcept;
+    // Failed로 바꾸고 UI id를 놓은 뒤 Warning을 남긴다(texture는 원인 텍스처 — 없으면 null).
     void Fail(AssetId asset, Record& record, ErrorCode error, const char* reason,
               AssetId texture = AssetId{}) noexcept;
 
@@ -188,6 +179,8 @@ private:
     MaterialRenderCache& materials_;
     LaneUiRenderer& renderer_;
     HashMap<AssetId, UniquePtr<Record>, AssetIdHash> records_;
+    // 이번 Update에서 다시 판정할 머티리얼이다(표를 순회하는 동안에는 칸 텍스처를 잡을 수 없다).
+    Array<AssetId> pendingMaterials_;
     uint64 revision_ = 1;
 };
 

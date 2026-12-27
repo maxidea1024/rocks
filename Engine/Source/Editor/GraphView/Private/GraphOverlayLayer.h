@@ -5,6 +5,8 @@
 #include <Core/Optional.h>
 #include <GraphView/GraphSliceLine.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/FontStyle.h>
+#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
 
@@ -20,6 +22,11 @@ inline constexpr float GraphSliceDashLength = 8.0f;
 inline constexpr float GraphSliceLineThickness = 2.0f;
 // 연결 drag 피드백 상자의 커서에서 떨어진 거리다(패널 px — UE DecoratorAdjust = 커서 크기).
 inline constexpr Vec2 GraphConnectFeedbackOffset{16.0f, 16.0f};
+// 모서리 글의 글꼴·색·가장자리에서 떨어진 거리다(UE Graph.CornerText — BoldCondensed 48 pt = 64 px,
+// 거리 10).
+inline constexpr ui::FontStyle GraphCornerTextFont{ui::Typeface::BoldCondensed, 64.0f};
+inline constexpr LinearColor GraphCornerTextColor{0.8f, 0.8f, 0.8f, 0.2f};
+inline constexpr float GraphCornerTextPadding = 10.0f;
 
 // 캔버스 맨 위 덧층이다(Docs/Design/NodeGraph 11.4절 NG5c GD-V23 — 연결선 층·노드 층 위). marquee
 // 사각형을 흰 1 px 점선으로 그린다(채움 없음 — UE MarqueeSelection). 포인터는 받지 않는다(캔버스가
@@ -54,6 +61,14 @@ public:
         return feedback_;
     }
 
+    // 오른쪽 아래의 글을 바꾼다(null이면 지운다). 오류: 자식 더하기 실패(글은
+    // 없는 채다).
+    Result<void> SetCorner(const SharedPtr<ui::TextLabel>& label) noexcept;
+
+    const SharedPtr<ui::TextLabel>& Corner() const noexcept {
+        return corner_;
+    }
+
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
@@ -62,10 +77,12 @@ private:
     // 피드백 상자를 재고 놓는다(Arrange가 실패하면 상자를 떼고 Warning 하나 — drag는 상자 없이
     // 계속한다).
     Result<void> PlaceFeedback(const ui::Geometry& geometry) noexcept;
+    Result<void> PlaceCorner(const ui::Geometry& geometry) noexcept;
 
     Optional<Box2<float>> marquee_;
     Optional<GraphSliceLine> slice_;
     SharedPtr<ui::Element> feedback_;
+    SharedPtr<ui::TextLabel> corner_;
     Vec2 feedbackCursor_{};
     bool feedbackLeft_ = false;
 };

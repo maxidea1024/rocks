@@ -13,7 +13,7 @@ class EditorLevelSession;
 class EditorWorldServices;
 class ShellSceneRendering;
 
-// 기능 모듈의 명령이 쓰는 셸 재료다(Docs/Design/RocksStrata 53.3절). 창을 띄우는 셸과 같은 재료로
+// 기능 모듈의 명령이 쓰는 셸 재료다(Docs/Design/RocksStrata 55.3절). 창을 띄우는 셸과 같은 재료로
 // 연 세션이고, 레벨은 아직 열려 있지 않다. 가리키는 것은 명령이 끝날 때까지 산다.
 //
 // 사용 예:

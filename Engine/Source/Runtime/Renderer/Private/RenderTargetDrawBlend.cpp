@@ -3,10 +3,10 @@
 namespace rocks::render {
 
 graphics::ColorTargetBlend RenderTargetDrawBlend(BlendMode mode,
-                                                 ThinTranslucentBlend thin) noexcept {
+                                                 TransmittanceBlend transmittance) noexcept {
     using graphics::BlendFactor;
     graphics::ColorTargetBlend blend;
-    if (thin == ThinTranslucentBlend::None &&
+    if (transmittance == TransmittanceBlend::None &&
         (mode == BlendMode::Opaque || mode == BlendMode::Masked)) {
         return blend;
     }
@@ -14,9 +14,9 @@ graphics::ColorTargetBlend RenderTargetDrawBlend(BlendMode mode,
     blend.enable = true;
     blend.sourceAlpha = BlendFactor::One;
     blend.destinationAlpha = BlendFactor::InverseSourceAlpha;
-    if (thin != ThinTranslucentBlend::None) {
+    if (transmittance != TransmittanceBlend::None) {
         blend.sourceColor = BlendFactor::One;
-        blend.destinationColor = thin == ThinTranslucentBlend::DualSource
+        blend.destinationColor = transmittance == TransmittanceBlend::DualSource
                                      ? BlendFactor::Source1Color
                                      : BlendFactor::InverseSourceAlpha;
         return blend;

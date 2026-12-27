@@ -150,6 +150,7 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     desc.renderCustomDepth = component.RendersCustomDepth();
     desc.customDepthStencilValue = static_cast<uint8>(component.CustomDepthStencilValue());
     desc.visibleInMainPass = component.IsVisible();
+    desc.visibleInRayTracing = component.IsVisibleInRayTracing();
     desc.maxDrawDistance = static_cast<double>(component.EffectiveMaxDrawDistance());
 
     // UE GetSectionCenterAndVectors: component 중심(높이 0)과 한 변의 world 벡터다.

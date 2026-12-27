@@ -18,7 +18,6 @@
 namespace rocks::level_package_map_tests_file {
 
 using namespace level_cell_cook_test;
-using rocks::test::config::ConfigFixture;
 using rocks::test::config::DevelopmentRules;
 
 namespace {
@@ -81,7 +80,7 @@ struct PackageMapScene {
     DescriptorScene source;
     CellCook cooked;
     engine_assets_test::DiskScene disk;
-    ConfigFixture settings;
+    engine_assets_test::AssetConfigFixture settings;
     WorldSubsystemType subsystems[1];
     SystemAllocator allocator;
     StringBuilder<64> path{allocator};

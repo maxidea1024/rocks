@@ -203,6 +203,12 @@ Result<VulkanDevice::UploadSpace> VulkanDevice::StageUpload(uint64 size) noexcep
                 return Result<UploadSpace>::Failure(flushed.Error());
             }
 
+            // 열린 기록 없이 ring에만 남은 할당이다(장치를 잃어 기록을 열지 못한 뒤 등). 제출할
+            // 것이 없어 더 비지 않으므로 전용 공간으로 간다.
+            if (flushed.Value() == 0) {
+                break;
+            }
+
             continue;
         }
 
@@ -415,7 +421,8 @@ Result<void> VulkanDevice::UpdateBuffer(BufferHandle handle, uint64 offset,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (data.Size() == 0 || offset > record->size || data.Size() > record->size - offset) {
+    if (data.Size() == 0 || !AllowsBufferTransfer(record->desc.usage) || offset > record->size ||
+        data.Size() > record->size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -634,7 +641,8 @@ Result<void> VulkanDevice::UploadBufferFromStaging(BufferHandle handle, uint64 d
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (size == 0 || destinationOffset > record->size || size > record->size - destinationOffset ||
+    if (size == 0 || !AllowsBufferTransfer(record->desc.usage) ||
+        destinationOffset > record->size || size > record->size - destinationOffset ||
         sourceOffset > memory.Value().size || size > memory.Value().size - sourceOffset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

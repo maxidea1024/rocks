@@ -2659,6 +2659,61 @@ TEST(ScriptReload_RemovesModule) {
     CHECK(!CapturedScriptLogs.Contains("still holds it"));
 }
 
+// 거부가 되풀이되는 모듈 제거: 객체가 남은 동안 같은 제거를 몇 번 해도 등록·host 묶음·기다리는
+// 기록이 늘지 않고 객체는 계속 돈다. 객체가 사라지면 바로 다음 제거가 끝난다.
+TEST(ScriptReload_RepeatedModuleRemovalRefusals) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, LibV1, MainV1);
+    Program gem(allocator, scene, LibV1, ExtraV1, GemManifest, "Extra.spark");
+    REQUIRE(first.built && gem.built);
+    Bench bench(allocator, scene);
+    REQUIRE(bench.Start(first));
+    const usize types = scene.types.Stats().registeredTypes;
+    const sparks::BytecodeModule* const program[] = {first.modules[0], first.modules[1],
+                                                     gem.modules[1]};
+    REQUIRE(Applied(ReloadList(bench, program), bench));
+    const ObjectHandle shiny = bench.Spawn(GemType);
+    REQUIRE(!shiny.IsNull());
+    const usize bindings = bench.runtime.Host().BindingCount();
+    const usize scriptClasses = bench.runtime.Host().ScriptClassCount();
+    const uint32 revision = bench.CurrentRevision(shiny);
+
+    int64 shine = bench.Field(shiny, ShineId);
+    REQUIRE(bench.Tick(shiny));
+    const int64 step = bench.Field(shiny, ShineId) - shine;
+    REQUIRE(step != 0);
+    shine += step;
+    for (uint32 round = 0; round < 32; ++round) {
+        CHECK(bench.Reload(first).Error() == ErrorCode::Unsupported);
+        CHECK(bench.ReasonHas("class Gem of removed module Extra has instances"));
+        CHECK(scene.types.Stats().registeredTypes == types + 2);
+        CHECK(scene.types.Stats().retiredTypes == 0);
+        CHECK(bench.runtime.ClassCount() == 2);
+        CHECK(bench.runtime.Host().BindingCount() == bindings);
+        CHECK(bench.runtime.Host().ScriptClassCount() == scriptClasses);
+        CHECK(bench.runtime.PendingReplacements() == 0);
+        CHECK(bench.runtime.RetiredModules() == 0);
+        CHECK(bench.runtime.RetiredClassRecords() == 0);
+        CHECK(bench.runtime.RetiredValueRecords() == 0);
+        CHECK(bench.CurrentRevision(shiny) == revision);
+        REQUIRE(bench.Tick(shiny));
+        shine += step;
+        CHECK(bench.Field(shiny, ShineId) == shine);
+        bench.runtime.NotifyFrameEnd();
+    }
+
+    REQUIRE(Destroy(bench, shiny));
+    auto removed = bench.Reload(first);
+    REQUIRE(Applied(removed, bench));
+    CHECK(removed.Value().removedModules == 1);
+    CHECK(removed.Value().removedClasses == 1);
+    CHECK(scene.types.Stats().registeredTypes == types);
+    CHECK(bench.runtime.ClassCount() == 1);
+    CHECK(bench.runtime.RetiredModules() == 0);
+}
+
 // 추가 되돌리기(32.26절 b6-D2): 함께 한 변경이 거부되면 더한 모듈의 등록·VM 모듈·host 묶음을
 // 되돌린다(같은 추가를 다시 할 수 있다). 같은 reload에서 등록이 바뀌는 모듈을 쓰는 추가는 거부다.
 TEST(ScriptReload_AddRollsBack) {

@@ -381,6 +381,9 @@ TEST(Terrain_CollisionMapNeedsItsGrassMap) {
     REQUIRE(other);
     resized.collision = Move(other.Value());
     REQUIRE(world.With<TerrainComponent>(added.Value(), [&](TerrainComponent& value) noexcept {
+        value.componentSizeQuads = MapQuads;
+        value.subsectionSizeQuads = MapQuads;
+        value.numSubsections = 1;
         REQUIRE(value.SetEditData(Move(data)));
         for (TerrainStoredGrassMap* bad : {&unpaired, &resized}) {
             CHECK(value.StoreGrassMap(Move(*bad), Array<TerrainNamedGrassType>(TerrainAllocator()))

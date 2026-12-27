@@ -52,6 +52,7 @@ constexpr uint64 BrokenMaterial = 0x62;
 constexpr uint64 OverrideInstance = 0x63;
 constexpr uint64 PostMaterial = 0x64;
 constexpr uint64 PostInstance = 0x65;
+constexpr Guid PostParameter{0x4d5243504f5354ull, 1};
 // SVT 시험의 에셋이다(같은 순서 규칙).
 constexpr uint64 VolumeA = 0x71;
 constexpr uint64 VolumeB = 0x72;
@@ -338,7 +339,6 @@ struct MaterialCacheRig {
             return false;
         }
 
-        const Guid parameterId{0x4d5243504f5354ull, 1};
         const ObjectHandle material =
             Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
         const ObjectHandle instance = Make<MaterialInstance>(
@@ -350,13 +350,14 @@ struct MaterialCacheRig {
                                      value.traits.postProcess.location =
                                          material::BlendableLocation::SceneColorBeforeBloom;
                                      material::MaterialParameterInfo parameter(allocator);
-                                     parameter.key.parameterId = parameterId;
+                                     parameter.key.parameterId = PostParameter;
+                                     parameter.defaultOwner = FixedId(PostMaterial);
                                      parameter.defaults[0] = base;
                                      return value.parameters.TryPushBack(Move(parameter)).IsOk();
                                  }) &&
             WithBorrow<MaterialInstance>(registry, instance, [&](MaterialInstance& value) {
                 material::ScalarParameterOverride scalar(allocator);
-                scalar.key.parameterId = parameterId;
+                scalar.key.parameterId = PostParameter;
                 scalar.value = own;
                 value.traitOverrides.blendableLocation =
                     material::BlendableLocation::SceneColorAfterDepthOfField;
@@ -843,6 +844,87 @@ TEST(WorldIntegration_MaterialRenderCachePostProcess) {
     for (const uint64 id : ids) {
         CHECK(rig.materials->Release(FixedId(id)));
     }
+}
+
+// 저장하지 않은 기본값은 다시 읽지 않고 desc의 값만 바꾼다. 인스턴스의 override는 그대로이고 그
+// 기반 값은 바뀐다. 다른 에셋이나 종류의 값, 같은 값은 아무것도 바꾸지 않는다.
+TEST(WorldIntegration_MaterialRenderCacheDraftDefaults) {
+    constexpr double Base = 0.25;
+    constexpr double Edited = 0.75;
+    constexpr float Own = 3.0f;
+    constexpr double SavedBase = 0.5;
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddPostMaterials(SavedBase, Own));
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready && rig.AddPostMaterials(Base, Own) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    const AssetId owner = FixedId(PostMaterial);
+    REQUIRE(cache.Acquire(owner) && cache.Acquire(FixedId(PostInstance)) && rig.RunFrame());
+    REQUIRE(rig.InfoOf(PostMaterial).state == MaterialRenderState::Ready);
+    REQUIRE(rig.InfoOf(PostInstance).state == MaterialRenderState::Ready);
+    const auto shown = [&rig](uint64 id) noexcept {
+        return rig.InfoOf(id).desc->parameters[0].defaults[0];
+    };
+    const auto base = [&rig](uint64 id) noexcept { return rig.InfoOf(id).baseValues[0].x; };
+    const auto draft = [&](double value) noexcept {
+        return MaterialDraftDefault{.owner = owner,
+                                    .parameterId = PostParameter,
+                                    .type = material::MaterialParameterType::Scalar,
+                                    .values = {value}};
+    };
+
+    const uint64 before = rig.InfoOf(PostMaterial).version;
+    const Span<const material::MaterialParameterInfo> sent =
+        rig.InfoOf(PostMaterial).desc->parameters;
+    MaterialDraftDefault edited = draft(Edited);
+    REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&edited, 1)));
+    CHECK(cache.HasDraftChanges() && shown(PostMaterial) == Base);
+    // 렌더 lane이 읽고 있을 수 있는 옛 배열은 놓을 때까지 옛 값이다. 인스턴스는 자기 값이라 배열이
+    // 그대로다.
+    CHECK(rig.PublishAll() == 1 && rig.changed.IsEmpty() && rig.refilled.Size() == 2);
+    CHECK(!cache.HasDraftChanges() && cache.RetiredCount() == 1);
+    CHECK(sent[0].defaults[0] == Base);
+    rig.ReleaseRetired();
+    CHECK(shown(PostMaterial) == Edited && base(PostMaterial) == Edited);
+    CHECK(shown(PostInstance) == static_cast<double>(Own) && base(PostInstance) == Edited);
+    CHECK(rig.InfoOf(PostMaterial).version != before);
+
+    REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&edited, 1)));
+    CHECK(!cache.HasDraftChanges());
+    // 다른 에셋의 값이다.
+    REQUIRE(cache.SetDraftDefaults(FixedId(RootMaterial),
+                                   Span<const MaterialDraftDefault>(&edited, 1)));
+    CHECK(cache.HasDraftChanges() && rig.PublishAll() == 0 && rig.refilled.IsEmpty());
+    // 종류가 다르면 저장된 값이다.
+    MaterialDraftDefault wrong = draft(Edited);
+    wrong.type = material::MaterialParameterType::Vector;
+    REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&wrong, 1)));
+    CHECK(rig.PublishAll() == 1 && rig.refilled.Size() == 2 && shown(PostMaterial) == Base);
+
+    // 새로 준비하는 판도 값을 쓴다. 놓은 뒤에 준비하는 판은 저장된 값을 쓴다.
+    REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&edited, 1)));
+    REQUIRE(cache.Release(owner) && cache.Acquire(owner) && rig.RunFrame());
+    CHECK(shown(PostMaterial) == Edited);
+    // 아직 보내지 않은 값은 놓아도 한 번은 보인다.
+    cache.ReleaseDraftDefaults(owner);
+    CHECK(rig.PublishAll() == 0 && base(PostInstance) == Edited);
+    REQUIRE(rig.Save(version, {PostMaterial, PostInstance}) && rig.RunFrame());
+    (void)cache.Update();
+    REQUIRE(rig.RunFrame());
+    CHECK(shown(PostMaterial) == Edited);
+    CHECK(rig.PublishAll() == 2 && shown(PostMaterial) == SavedBase &&
+          base(PostInstance) == SavedBase);
+    rig.ReleaseRetired();
+
+    // 비운 값은 저장된 기본값이다.
+    REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&edited, 1)));
+    CHECK(rig.PublishAll() == 1 && shown(PostMaterial) == Edited);
+    REQUIRE(cache.SetDraftDefaults(owner, {}));
+    cache.ReleaseDraftDefaults(owner);
+    CHECK(rig.PublishAll() == 1 && shown(PostMaterial) == SavedBase);
+    REQUIRE(cache.Release(owner) && cache.Release(FixedId(PostInstance)));
+    cache.Shutdown();
+    CHECK(cache.SetDraftDefaults(owner, {}).Error() == ErrorCode::ShuttingDown);
 }
 
 // SVT 머티리얼은 SVT를 기다리지 않고 Ready가 되며 정보에 SVT 표 칸마다 에셋 id가 실린다. desc는

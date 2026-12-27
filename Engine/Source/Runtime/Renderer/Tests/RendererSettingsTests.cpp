@@ -189,6 +189,30 @@ TEST(RendererSettings_ToonProfileResolutionDefaultAndOverride) {
     CHECK(render::ToonProfileResolutionSetting() == 256);
 }
 
+// specular profile atlas 폭은 기본 64이고 desc 기본값과 같다(LayeredSurface 12.3절).
+TEST(RendererSettings_SpecularProfileResolutionDefaultAndOverride) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::SpecularProfileResolutionSetting() ==
+              render::DefaultSpecularProfileResolution);
+        CHECK(render::RendererGpuDesc{}.specularProfileResolution ==
+              render::DefaultSpecularProfileResolution);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.material.specular_profile_resolution", "256"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::SpecularProfileResolutionSetting() == 256);
+}
+
 // Toon의 확산 합치기와 반사 계단은 기본 끔이다(ToonShading 6.2·6.3절).
 TEST(RendererSettings_ToonLightingOptionsDefaultAndOverride) {
     {

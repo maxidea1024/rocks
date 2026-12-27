@@ -64,7 +64,7 @@ struct SkeletalMeshClothJoin {
     ErrorCode notRun = ErrorCode::None;
 };
 
-class SkeletalMeshClothInstance {
+class ROCKS_WORLDINTEGRATION_API SkeletalMeshClothInstance {
 public:
     SkeletalMeshClothInstance(Allocator& allocator, SharedPtr<const SkinnedMeshShared> mesh,
                               float maxPhysicsDelta) noexcept;

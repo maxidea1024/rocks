@@ -199,7 +199,7 @@ TEST(TerrainTools_PatchBindingOrder) {
     CHECK(bindings.Problem(patch) == TerrainPatchProblem::None);
 
     // 가리키는 지형이 있으면 원점이 다른 지형 위여도 그 지형이다. 패치 layer가 없어 만든다.
-    const ObjectHandle named = bindings.Add(Vec3d(1.0e6 + 100.0, 100.0, 0.0));
+    const ObjectHandle named = bindings.Add(Vec3d(1.0e6 + 30.0, 30.0, 0.0));
     bindings.Assign(named, owner, Guid{});
     REQUIRE(bindings.Bind(named) == ErrorCode::None);
     CHECK(bindings.TerrainOf(named) == owner);
@@ -210,7 +210,7 @@ TEST(TerrainTools_PatchBindingOrder) {
     CHECK(order[OpsLayerCount] == bindings.LayerOf(named));
 
     // 패치 layer가 아닌 layer를 가리키면 그 지형의 첫 패치 layer로 간다. 더 만들지 않는다.
-    const ObjectHandle wrong = bindings.Add(Vec3d(1.0e6 + 100.0, 100.0, 0.0));
+    const ObjectHandle wrong = bindings.Add(Vec3d(1.0e6 + 30.0, 30.0, 0.0));
     bindings.Assign(wrong, owner, OpsLayerGuid(OpsUpper));
     REQUIRE(bindings.Bind(wrong) == ErrorCode::None);
     CHECK(bindings.LayerOf(wrong) == bindings.LayerOf(named));
@@ -218,7 +218,7 @@ TEST(TerrainTools_PatchBindingOrder) {
     CHECK(order.Size() == OpsLayerCount + 1);
 
     // 아무것도 가리키지 않으면 원점 아래의 지형, 없으면 첫 지형이다.
-    const ObjectHandle above = bindings.Add(Vec3d(1.0e6 + 100.0, 100.0, 5000.0));
+    const ObjectHandle above = bindings.Add(Vec3d(1.0e6 + 30.0, 30.0, 5000.0));
     REQUIRE(bindings.Bind(above) == ErrorCode::None);
     CHECK(bindings.TerrainOf(above) == other && bindings.LayerOf(above) == otherLayer);
     const ObjectHandle outside = bindings.Add(Vec3d(-1.0e6, 0.0, 0.0));

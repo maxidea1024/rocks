@@ -28,8 +28,8 @@ struct MaterialTranslationLinkInputs {
     AssetId rootAsset{};
     // 번역에 쓴 모은 참조다.
     const MaterialCookSources* sources = nullptr;
-    // 대표 에셋(변형·잎 인스턴스면 그 인스턴스)을 주인으로 푼 참조 번호 공간이다
-    // (ResolveMaterialReferenceTables).
+    // 대표 에셋(변형·잎 인스턴스면 그 인스턴스)을 주인으로 다시 만든 참조 번호 공간이다
+    // (CollectMaterialReferenceTables).
     const MaterialReferenceTables* references = nullptr;
     // Log에 적는 대표 에셋이다.
     AssetId asset{};

@@ -8,6 +8,7 @@
 #include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <World/Textures/RenderTargetRef.h>
+#include <WorldIntegration/Materials/SpecularProfileRenderData.h>
 #include <WorldIntegration/Materials/ToonProfileRenderData.h>
 
 // 머티리얼 렌더 캐시 항목의 상태·표시 값이다(Docs/Design/Renderer 23.7절 RS0b4b —
@@ -33,7 +34,8 @@ ROCKS_WORLDINTEGRATION_API const char* MaterialRenderStateName(MaterialRenderSta
 struct MaterialRenderInfo {
     MaterialRenderState state = MaterialRenderState::Loading;
     // 판마다 다른 번호다(0은 항목이 없음). desc를 옮겨 만든 것(에디터의 UI 머티리얼 미리보기)이
-    // 새 판인지 안다. 텍스처만 새 판이 되면 그대로다.
+    // 새 판인지 안다. 저장하지 않은 기본값이 바뀌어도 새 번호다. 텍스처만 새 판이 되면
+    // 그대로다.
     uint64 version = 0;
     ErrorCode error = ErrorCode::None;
     const render::RenderMaterialDesc* desc = nullptr;
@@ -65,6 +67,12 @@ struct MaterialRenderInfo {
     Span<const SharedPtr<ToonProfileRenderData>> toonProfiles;
     AssetId toonProfileOverride;
     const SharedPtr<ToonProfileRenderData>* toonProfileOverrideData = nullptr;
+    // 같은 규칙의 specular profile이다(Docs/Design/LayeredSurface 12.3절): desc는
+    // specularProfileCount만 채운다.
+    Span<const AssetId> specularProfileAssets;
+    Span<const SharedPtr<SpecularProfileRenderData>> specularProfiles;
+    AssetId specularProfileOverride;
+    const SharedPtr<SpecularProfileRenderData>* specularProfileOverrideData = nullptr;
     // 후처리 머티리얼(desc->postProcess가 있을 때)의 섞기 재료다(Docs/Design/Renderer 51.9.7절 —
     // PostProcessMaterialBlender). rootMaterial은 사슬 끝의 Material, isInstance는 이 에셋이
     // 인스턴스인가다. baseValues는 desc->parameters 순서의 기반 머티리얼 값이다(인스턴스 override를

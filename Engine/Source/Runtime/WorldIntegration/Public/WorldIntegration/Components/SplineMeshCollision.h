@@ -14,22 +14,27 @@
 // USplineMeshComponent::RecreateCollision). 컴포넌트와 쿠커가 같이 쓴다.
 namespace rocks {
 
+// 휜 충돌 형상이 가질 수 있는 가장 큰 자리와 크기다(cm, 메시 공간 — 1,000 km). 물리는 형상의
+// 부피와 관성을 float로 계산하므로(길이의 다섯제곱) 더 큰 형상은 무한대가 된다.
+inline constexpr double MaxBentCollisionCoordinate = 1.0e8;
+
 // elements를 휘어 out 끝에 같은 차례로 더한다. 구와 캡슐은 종류를 지키고 중심·축·크기만 바뀐다.
 // 상자와 원기둥은 꼭짓점의 convex가 되고 convex는 점마다 휜다. allowHulls가 거짓이면(실행 중 껍질을
-// 만들지 않는 구성) convex가 될 원소를, 점이 없는 convex와 휜 값이 유한하지 않은 원소는 언제나 빼고
-// skipped에 센다. 오류: 할당 실패(out에 일부가 남을 수 있다).
+// 만들지 않는 구성) convex가 될 원소를, 점이 없는 convex와 휜 값이 MaxBentCollisionCoordinate를
+// 넘는 원소는 언제나 빼고 skipped에 센다. 오류: 할당 실패(out에 일부가 남을 수 있다).
 ROCKS_WORLDINTEGRATION_API Result<void>
 BendCollisionElements(const SplineMeshCurve& curve, Span<const BodyShapeElement> elements,
                       bool allowHulls, Array<BodyShapeElement>& out, usize& skipped) noexcept;
 
 // 삼각형 메시의 정점을 휜 사본이다. 거울상이 되는 자리(IsMirroredAt)의 삼각형은 순서를 바꿔
-// 바깥이 앞면으로 남는다. 자리는 삼각형 중심으로 정한다. 오류: 할당 실패.
+// 바깥이 앞면으로 남는다. 자리는 삼각형 중심으로 정한다. 휜 정점이 하나라도
+// MaxBentCollisionCoordinate를 넘으면 빈 포인터다. 오류: 할당 실패.
 ROCKS_WORLDINTEGRATION_API Result<SharedPtr<TriangleMeshData>>
 BendTriangleMesh(const SplineMeshCurve& curve, const TriangleMeshData& mesh,
                  Allocator& allocator) noexcept;
 
 // 천 환경 형상을 휜 사본이다. 상자는 convex가 되어 원래 convex 뒤에 붙는다. 원기둥은 천 환경 충돌이
-// 쓰지 않아 그대로 옮긴다. 오류: 할당 실패.
+// 쓰지 않아 그대로 옮긴다. 휜 값이 MaxBentCollisionCoordinate를 넘는 형상은 뺀다. 오류: 할당 실패.
 ROCKS_WORLDINTEGRATION_API Result<SharedPtr<ClothEnvironmentGeometry>>
 BendClothEnvironment(const SplineMeshCurve& curve, const ClothEnvironmentGeometry& source,
                      Allocator& allocator) noexcept;

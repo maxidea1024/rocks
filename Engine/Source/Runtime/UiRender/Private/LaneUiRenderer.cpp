@@ -501,7 +501,7 @@ Result<void> LaneUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
     entry->handle = handle.Value();
     entry->desc = desc;
     // 머티리얼 칸 갱신(새 handle·크기)을 옛 handle Retire보다 먼저 낸다(41.11절 4항).
-    PostMaterialTextureUpdates(texture);
+    (void)PostMaterialTextureUpdates(texture);
     PostUploadSubmit();
     (void)lane_.Retire(old);
     // 새 타깃은 내용이 정해지지 않았다 — 그리는 창이 새 handle로 다시 제출한다(41.18절).
@@ -550,7 +550,7 @@ void LaneUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
         // 41.15절 b7b1 7항).
         FlushMaterialUpdatesUsing(texture);
         // 그래도 그 텍스처를 쓰는 머티리얼은 칸이 해제(Missing)가 된다 — Retire보다 먼저 낸다.
-        PostMaterialTextureUpdates(texture);
+        (void)PostMaterialTextureUpdates(texture);
         // 바깥 텍스처는 id만 치운다 — handle은 주인이 Retire한다(41.16절 5항).
         if (external) {
             return;
@@ -676,9 +676,8 @@ Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle
     return textures_.TryAdd({handle, desc, {}});
 }
 
-Result<void> LaneUiRenderer::ReplaceExternalTexture(UiTextureId texture,
-                                                    render::RenderHandle handle, uint32 width,
-                                                    uint32 height) noexcept {
+Result<void> LaneUiRenderer::UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle,
+                                                   uint32 width, uint32 height) noexcept {
     TextureEntry* entry = textures_.Find(texture);
     if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -699,7 +698,9 @@ Result<void> LaneUiRenderer::ReplaceExternalTexture(UiTextureId texture,
     entry->handle = handle;
     entry->desc.width = width;
     entry->desc.height = height;
-    PostMaterialTextureUpdates(texture);
+    // 머티리얼 칸 갱신을 주인이 옛 handle을 Retire하기 전에 낸다(ResizeRenderTarget과 같은 순서).
+    // 창은 머티리얼이 읽는 텍스처를 모르므로 보류 갱신처럼 다시 그리기를 요청한다.
+    materialTexturesReplaced_ = PostMaterialTextureUpdates(texture) || materialTexturesReplaced_;
     NoteTextureContentChanged(texture);
     return Result<void>::Success();
 }

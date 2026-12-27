@@ -9,6 +9,7 @@
 #pragma once
 
 #include "/Engine/Shared/SubsurfaceTileLayout.h"
+#include "/Engine/Private/Shading/SubsurfacePerPixel.rsh"
 #include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
 #include "/Engine/Private/Math/MathConstants.rsh"
 #include "/Engine/Shared/SubsurfaceBurleyLayout.h"
@@ -32,6 +33,23 @@ SubsurfaceBurleyParameters SubsurfaceBurleyParametersOf(uint row, float opacity)
                                      ((1.0 / SubsurfaceDiffuseMeanFreePathEncode) * opacity);
     parameters.worldUnitScale = SubsurfaceProfileTexel(SubsurfaceTintScaleColumn, row).a /
                                 SubsurfaceWorldUnitScaleEncode * SubsurfaceBurleyCmToMm;
+    return parameters;
+}
+
+// GBuffer D 한 texel의 Burley 입력이다. 화소별 산란이면 g·b·a의 거리를, 아니면 r의 atlas 행과 a의 opacity를 쓴다.
+// scatters는 산란 모델의 texel인가다(아니면 opacity 0 — 산란하지 않는다).
+SubsurfaceBurleyParameters SubsurfaceBurleyTexelParameters(float4 customData, bool scatters) {
+    SubsurfaceBurleyParameters parameters =
+        SubsurfaceBurleyParametersOf(SubsurfaceProfileRow(customData.r), scatters ? customData.a : 0.0);
+    if (SubsurfaceIsPerPixel(uint(customData.r * 255.0 + 0.5))) {
+        const float opacity = scatters ? 1.0 : 0.0;
+        parameters.surfaceAlbedo = SubsurfacePerPixelReferenceAlbedo;
+        parameters.diffuseMeanFreePath =
+            SubsurfacePerPixelDiffuseMeanFreePath(DecodeSubsurfaceScatterDistance(customData.gba)) * opacity;
+        parameters.worldUnitScale = 1.0;
+        parameters.surfaceOpacity = opacity;
+    }
+
     return parameters;
 }
 
@@ -80,10 +98,16 @@ uint SubsurfaceBurleyRow(uint number) {
     return number < height ? number : 0u;
 }
 
-// profile 번호의 구현이 Burley인가다(UE GetSubsurfaceProfileUseBurley).
+// profile 번호의 구현이 Burley인가다(UE GetSubsurfaceProfileUseBurley). 화소별 산란은 늘 Burley다.
 bool SubsurfaceProfileUsesBurley(uint number) {
     const float type = SubsurfaceProfileTexel(SubsurfaceBoundaryColorBleedColumn, SubsurfaceBurleyRow(number)).a;
-    return abs(type - float(SubsurfaceTypeBurley)) < SubsurfaceBurleyTypeTolerance;
+    return SubsurfaceIsPerPixel(number) || abs(type - float(SubsurfaceTypeBurley)) < SubsurfaceBurleyTypeTolerance;
+}
+
+// profile 번호의 경계 색이다. 화소별 산란은 흰색이다.
+float3 SubsurfaceBoundaryColorBleed(uint number) {
+    const float3 color = SubsurfaceProfileTexel(SubsurfaceBoundaryColorBleedColumn, SubsurfaceBurleyRow(number)).rgb;
+    return SubsurfaceIsPerPixel(number) ? float3(1.0, 1.0, 1.0) : color;
 }
 
 // UE R2Sequence다(float 식 — 번호가 2^15를 넘으면 2^-8 단위로 양자화된다, UE와 같은 근사 한계).

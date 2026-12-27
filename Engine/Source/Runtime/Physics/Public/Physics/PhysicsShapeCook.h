@@ -37,7 +37,8 @@ inline constexpr uint32 PhysicsLibraryPatch = 2;
 inline constexpr usize MaxCookedTriangleSlots = 32;
 
 // 판 2: 쿠킹 삼각형 메시가 삼각형 슬롯 재질 index를 싣는다(PhysicsModule 7.1.32절 PH7b2b).
-inline constexpr uint32 PhysicsCookSchema = 2;
+// 판 3: 쿠킹 삼각형 메시가 삼각형마다 원래 번호를 싣는다(4.5절 faceIndex).
+inline constexpr uint32 PhysicsCookSchema = 3;
 // 축 사상 판이다(축 A — Rocks X → 라이브러리 Z, Y → X, Z → Y, 어댑터 경계 2절).
 inline constexpr uint32 PhysicsCookAxisMapping = 1;
 // 단위 변환 판이다(cm → m — Core UnitConversion).
@@ -88,11 +89,11 @@ ROCKS_PHYSICS_API Result<void> CookTriangleMeshShape(Span<const Vec3d> vertices,
 
 // heightfield(PhysicsModule 12장 — 표본·칸 재질·구멍)를 만들어 out에 직렬화한다(12.5절 PH13d — 위
 // 쿠킹 함수와 같은 계약). 쿠킹 형상은 원소 공간 원점이다(쿠킹 원소는 center 0·회전 단위 — 지형은
-// body 자리로 둔다). out.materialSlots는 비운다(칸 번호가 곧 슬롯이다 — 복원이 256칸 테이블을 단다).
-// out.format의 margin은 settings 값이다(heightfield 비교는 margin을 보지 않는다). 오류(거부는
-// Warning을 남긴다 — 실행 중 heightfield와 같은 규칙): 표본 수 범위 밖·높이·칸 재질 배열 길이·
-// sampleScale·라이브러리 실패(InvalidArgument), 물리 라이브러리 프로세스 자원 참조 실패(정의
-// 불일치 InvalidArgument), 할당 실패(OutOfMemory).
+// body 자리로 둔다). out.materialSlots는 비운다(칸 번호가 곧 슬롯이다 — 복원이 256칸 테이블을
+// 단다). out.format의 margin은 settings 값이다(heightfield 비교는 margin을 보지 않는다).
+// 오류(거부는 Warning을 남긴다 — 실행 중 heightfield와 같은 규칙): 표본 수 범위 밖·높이·칸 재질
+// 배열 길이· sampleScale·라이브러리 실패(InvalidArgument), 물리 라이브러리 프로세스 자원 참조
+// 실패(정의 불일치 InvalidArgument), 할당 실패(OutOfMemory).
 //
 // 사용 예(지형 쿠커 — Terrain TN12):
 //   CookedShape cooked(allocator);

@@ -71,7 +71,7 @@ bool InstanceCullInRange(uint row) {
     const uint base = row * GpuSceneInstanceFloat4Count;
     const uint group = GpuSceneGroupLink(InstanceCullSceneData[base + GpuSceneBoundsExtentFloat4].w);
     bool inRange = true;
-    if (group != 0u && InstanceCull.projection.w > 0.5) {
+    if (group != 0u) {
         const float4 limits =
             InstanceCullGroups[(group - 1u) * InstanceGroupFloat4Count + InstanceGroupDistanceFloat4];
         const float4 center = float4(InstanceCullSceneData[base + GpuSceneBoundsCenterFloat4].xyz, 1.0);

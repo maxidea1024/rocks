@@ -1,0 +1,100 @@
+// Render target draw test (make_target_draw.py): unlit with a colored transmittance, TranslucentColoredTransmittance blend.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad",
+    "traits.blendMode": "TranslucentColoredTransmittance"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "73859e5d-d486-53c7-8f16-349bf909fb6f",
+    "graphs": [
+      {
+        "id": "73859e5d-d486-53c7-8f16-349bf909fb6f",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "2d67f83a-f9d6-55b6-ac8c-079afce43956",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "0242cd45-8039-5f94-9a96-c7c0c6d2da84",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "2ab449c0-204b-54af-ac75-849ee6730e5b",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.3,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "7da710d7-5d8c-528f-9003-cf543cbcc37b",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.9,
+                  "g": 0.6,
+                  "b": 0.3,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "2ab449c0-204b-54af-ac75-849ee6730e5b",
+              "Result"
+            ],
+            "to": [
+              "0242cd45-8039-5f94-9a96-c7c0c6d2da84",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "7da710d7-5d8c-528f-9003-cf543cbcc37b",
+              "Result"
+            ],
+            "to": [
+              "0242cd45-8039-5f94-9a96-c7c0c6d2da84",
+              "TransmittanceColor"
+            ]
+          },
+          {
+            "from": [
+              "0242cd45-8039-5f94-9a96-c7c0c6d2da84",
+              "Result"
+            ],
+            "to": [
+              "2d67f83a-f9d6-55b6-ac8c-079afce43956",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -389,11 +389,13 @@ TEST(OutlinerActions_AttachCandidates) {
     const ObjectHandle charlie = fixture.Spawn("Charlie");
     const ObjectHandle upper = fixture.Spawn("Bravo");
     const ObjectHandle lower = fixture.Spawn("bravo");
+    const ObjectHandle twin = fixture.Spawn("Bravo");
     const ObjectHandle alpha = fixture.Spawn("alpha");
     const ObjectHandle rootless = fixture.Spawn("Rootless", false);
     const ObjectHandle doomed = fixture.Spawn("Doomed");
     auto unnamed = world.SpawnActor<PointLight>();
     REQUIRE(!mover.IsNull() && !charlie.IsNull() && !upper.IsNull() && !lower.IsNull());
+    REQUIRE(!twin.IsNull());
     REQUIRE(!alpha.IsNull() && !rootless.IsNull() && !doomed.IsNull() && unnamed);
     REQUIRE(world.DestroyActor(doomed));
     auto sublevel = world.CreateLevel("AttachSubLevel");
@@ -406,22 +408,24 @@ TEST(OutlinerActions_AttachCandidates) {
     REQUIRE(elsewhere.IsSuccess());
     const ObjectHandle level = world.PersistentLevel();
 
-    // 자기·루트 없음·파괴 대기·다른 레벨은 빠지고, 이름 순(대소문자 무시)·같으면 handle 순이다.
+    // 자기·루트 없음·파괴 대기·다른 레벨은 빠지고, 화면 언어의 이름 순이다(글자가 같으면
+    // 소문자가 먼저). 이름이 같으면 handle 순이다.
     // label 없는 PointLight는 Outliner 행처럼 타입 이름으로 보인다.
     Array<editor::OutlinerAttachCandidate> out(fixture.allocator);
     const ObjectHandle one[] = {mover};
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, {}, out));
-    REQUIRE(out.Size() == 5);
+    REQUIRE(out.Size() == 6);
     CHECK(out[0].actor == alpha);
     CHECK(out[0].name.View() == "alpha");
     CHECK(out[0].type == ObjectTypeIdOf<Actor>());
-    const bool upperFirst = ObjectHandleLess(upper, lower);
-    CHECK(out[1].actor == (upperFirst ? upper : lower));
-    CHECK(out[2].actor == (upperFirst ? lower : upper));
-    CHECK(out[3].actor == charlie);
-    CHECK(out[4].actor == unnamed.Value());
-    CHECK(EqualsIgnoringAsciiCase(out[4].name.View(), "PointLight"));
-    CHECK(out[4].type == ObjectTypeIdOf<PointLight>());
+    const bool upperFirst = ObjectHandleLess(upper, twin);
+    CHECK(out[1].actor == lower);
+    CHECK(out[2].actor == (upperFirst ? upper : twin));
+    CHECK(out[3].actor == (upperFirst ? twin : upper));
+    CHECK(out[4].actor == charlie);
+    CHECK(out[5].actor == unnamed.Value());
+    CHECK(EqualsIgnoringAsciiCase(out[5].name.View(), "PointLight"));
+    CHECK(out[5].type == ObjectTypeIdOf<PointLight>());
 
     // 빈 level은 영구 Level이고, 하위 레벨을 대상으로 하면 그 레벨 Actor만이다.
     Array<editor::OutlinerAttachCandidate> other(fixture.allocator);
@@ -442,9 +446,10 @@ TEST(OutlinerActions_AttachCandidates) {
 
     // filter는 보이는 이름의 부분 문자열이다(ASCII 대소문자 무시). 맞는 것이 없으면 빈 목록이다.
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, "AV", out));
-    REQUIRE(out.Size() == 2);
+    REQUIRE(out.Size() == 3);
     CHECK(EqualsIgnoringAsciiCase(out[0].name.View(), "bravo"));
     CHECK(EqualsIgnoringAsciiCase(out[1].name.View(), "bravo"));
+    CHECK(EqualsIgnoringAsciiCase(out[2].name.View(), "bravo"));
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, "light", out));
     REQUIRE(out.Size() == 1);
     CHECK(out[0].actor == unnamed.Value());
@@ -454,7 +459,7 @@ TEST(OutlinerActions_AttachCandidates) {
     // 붙은 뒤에는 그 부모(이미 붙음)가 빠지고, 부모를 고르면 자손이 빠진다.
     REQUIRE(OutlinerActions::Attach(fixture.Target(), fixture.Revision(), one, alpha).IsSuccess());
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, {}, out));
-    REQUIRE(out.Size() == 4);
+    REQUIRE(out.Size() == 5);
     CHECK(out[0].actor != alpha);
     const ObjectHandle parent[] = {alpha};
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, parent, {}, out));
@@ -463,7 +468,7 @@ TEST(OutlinerActions_AttachCandidates) {
         CHECK(candidate.actor != alpha);
     }
 
-    CHECK(out.Size() == 4);
+    CHECK(out.Size() == 5);
 
     // 여럿을 고르면 모두에게 허용인 것만이다. 고른 것이 없으면 후보도 없다(먼저 비운다).
     const ObjectHandle two[] = {charlie, upper};
@@ -473,7 +478,7 @@ TEST(OutlinerActions_AttachCandidates) {
         CHECK(candidate.actor != upper);
     }
 
-    CHECK(out.Size() == 4);
+    CHECK(out.Size() == 5);
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, {}, {}, out));
     CHECK(out.IsEmpty());
 
