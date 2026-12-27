@@ -1,6 +1,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -112,14 +113,17 @@ public:
 struct Fixture {
     static constexpr uint32 MaxTokens = 4;
 
-    Fixture() noexcept : types(allocator), modules(types, allocator) {
+    // worldMemory가 있으면 World만 그것을 쓴다.
+    explicit Fixture(Allocator* worldMemory = nullptr) noexcept
+        : types(allocator), modules(types, allocator) {
         registered =
             RegisterWorldTypes(modules).IsOk() && Register<OrderActor>() && Register<OrderScene>();
         WorldDesc desc;
         desc.name = "Test";
         desc.context = {0x574f524c44ull, 7};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto created = UniquePtr<World>::TryMake(
+            allocator, worldMemory != nullptr ? *worldMemory : allocator, types, desc);
         if (created) {
             world = Move(created.Value());
         }
@@ -446,6 +450,68 @@ TEST(WorldTick_SkippedEdgesReturnWhenAnObjectIsDestroyed) {
 
     CHECK(world.AddTickPrerequisite({first}, {second}).Error() == ErrorCode::CycleDetected);
     REQUIRE(world.Shutdown());
+}
+
+// 다시 붙이는 도중에 기억한 간선이 새 부착보다 먼저 걸리면 부착의 순서를 잃는다.
+TEST(WorldTick_ReattachingWinsOverSkippedEdges) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto owner = world.SpawnActorDeferred<OrderActor>();
+    REQUIRE(owner);
+    REQUIRE(world.With<OrderActor>(owner.Value(),
+                                   [](OrderActor& value) noexcept { value.Configure('A'); }));
+    const ObjectHandle parent = fixture.AddScene(owner.Value(), 'p', -1);
+    const ObjectHandle middle = fixture.AddScene(owner.Value(), 'q', -2);
+    const ObjectHandle child = fixture.AddScene(owner.Value(), 'c', -3);
+    REQUIRE(fixture.Attach(middle, parent));
+    REQUIRE(fixture.Attach(child, parent));
+    // 부모가 자식을 따라간다. 부착과 순환하므로 기억만 한다.
+    REQUIRE(world.AddTickPrerequisite({parent}, {child}, TickEdgeSource::Framework));
+    REQUIRE(world.FinishSpawning(owner.Value()));
+    CHECK(fixture.Frame("pucuquAuplclqlAl"));
+
+    REQUIRE(fixture.Attach(child, middle));
+    CHECK(fixture.Frame("puqucuAuplqlclAl"));
+
+    // 붙은 것이 없어지면 기억한 것이 걸린다.
+    REQUIRE(fixture.Attach(child, {}));
+    CHECK(fixture.Frame("cupuquAuclplqlAl"));
+    REQUIRE(world.Shutdown());
+}
+
+// 다시 걸 때 메모리가 모자라면 다음에 건다.
+TEST(WorldTick_SkippedEdgesSurviveAllocationFailures) {
+    uint64 attempt = 0;
+    bool hasFailed = true;
+    while (hasFailed) {
+        ++attempt;
+        SystemAllocator system;
+        rocks::test::NFailAllocator failing(system);
+        Fixture fixture(&failing);
+        REQUIRE(fixture.registered);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        REQUIRE(world.BeginPlay());
+        const ObjectHandle first = fixture.Spawn('A');
+        const ObjectHandle second = fixture.Spawn('B');
+        REQUIRE(world.AddTickPrerequisite({first}, {second}));
+        REQUIRE(world.AddTickPrerequisite({second}, {first}, TickEdgeSource::Framework));
+        CHECK(fixture.Frame("BuAuAlBl"));
+        REQUIRE(world.RemoveTickPrerequisite({first}, {second}));
+
+        failing.FailOnAttempt(attempt);
+        (void)world.Tick(1.0 / 60.0);
+        hasFailed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        CHECK(fixture.Frame("AuBuAlBl"));
+        REQUIRE(world.Shutdown());
+    }
+
+    // 한 번도 실패하지 않으면 본 것이 없다.
+    CHECK(attempt > 1);
 }
 
 // 한 프레임 안에서 부착을 뒤집으면 부모가 먼저인 순서도 따라온다.

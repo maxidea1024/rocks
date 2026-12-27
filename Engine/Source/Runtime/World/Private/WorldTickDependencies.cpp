@@ -258,13 +258,6 @@ void World::PruneTickDeclarations(TickDeclarations& node) noexcept {
             (void)removed;
         }
     }
-
-    for (usize index = node.skipped.Size(); index > 0; --index) {
-        const TickDependency skipped = node.skipped[index - 1];
-        if (!IsTickPointAlive(skipped.point)) {
-            (void)ForgetSkippedTickEdge(node, skipped.point, skipped.sources);
-        }
-    }
 }
 
 Result<bool> World::TickDeclarationReaches(const TickPoint& from, const TickPoint& to) noexcept {
@@ -376,6 +369,12 @@ Result<void> World::AddTickPrerequisite(TickPoint dependent, TickPoint prerequis
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 사용자 간선은 이제 걸 수 있는 자동 간선보다 앞서지 않는다. 떼기만 한 뒤에 거꾸로 걸면
+    // 순환으로 거부해야 한다.
+    if (source == TickEdgeSource::User) {
+        RetrySkippedTickEdges();
+    }
+
     // 두 선언을 만든다(재배치될 수 있으므로 포인터는 둘 다 만든 뒤 다시 찾는다).
     for (const TickPoint& point : {dependent, prerequisite}) {
         auto added = tickDeclarations_.FindOrAddWith(TickPointKey(point), [this]() noexcept {
@@ -420,7 +419,7 @@ Result<void> World::AddTickPrerequisite(TickPoint dependent, TickPoint prerequis
 
     if (cycle.Value()) {
         if (source != TickEdgeSource::User) {
-            return SkipTickPrerequisite(*after, prerequisite, source);
+            return SkipTickPrerequisite(dependent, prerequisite, source);
         }
 
         WarnTickCycle(prerequisite, dependent, false);
@@ -459,81 +458,83 @@ Result<void> World::AddTickPrerequisite(TickPoint dependent, TickPoint prerequis
     return Result<void>::Success();
 }
 
-Result<void> World::SkipTickPrerequisite(TickDeclarations& after, const TickPoint& prerequisite,
+Result<void> World::SkipTickPrerequisite(const TickPoint& dependent, const TickPoint& prerequisite,
                                          TickEdgeSource source) noexcept {
     const uint8 bit = static_cast<uint8>(source);
-    for (TickDependency& known : after.skipped) {
-        if (known.point == prerequisite) {
+    for (SkippedTickEdge& known : skippedTickEdges_) {
+        if (known.dependent == dependent && known.prerequisite == prerequisite) {
             known.sources = static_cast<uint8>(known.sources | bit);
             return Result<void>::Success();
         }
     }
 
-    if (auto kept = after.skipped.TryPushBack(TickDependency{prerequisite, bit}); !kept) {
-        return kept;
+    auto kept = skippedTickEdges_.TryPushBack(SkippedTickEdge{dependent, prerequisite, bit});
+    if (kept) {
+        WarnTickCycle(prerequisite, dependent, true);
     }
 
-    ++skippedTickEdges_;
-    WarnTickCycle(prerequisite, after.self, true);
-    return Result<void>::Success();
+    return kept;
 }
 
-uint8 World::ForgetSkippedTickEdge(TickDeclarations& after, const TickPoint& prerequisite,
-                                   uint8 sources) noexcept {
-    for (usize index = 0; index < after.skipped.Size(); ++index) {
-        TickDependency& known = after.skipped[index];
-        if (!(known.point == prerequisite)) {
+bool World::ForgetSkippedTickEdge(const TickPoint& dependent, const TickPoint& prerequisite,
+                                  TickEdgeSource source) noexcept {
+    for (usize index = 0; index < skippedTickEdges_.Size(); ++index) {
+        SkippedTickEdge& known = skippedTickEdges_[index];
+        if (!(known.dependent == dependent) || !(known.prerequisite == prerequisite) ||
+            !HasSource(known.sources, source)) {
             continue;
         }
 
-        const uint8 forgotten = static_cast<uint8>(known.sources & sources);
-        known.sources = static_cast<uint8>(known.sources & ~sources);
+        known.sources = static_cast<uint8>(known.sources & ~static_cast<uint8>(source));
         if (known.sources == 0) {
-            (void)after.skipped.TryRemoveAt(index);
-            --skippedTickEdges_;
+            (void)skippedTickEdges_.TryRemoveAt(index);
         }
 
-        return forgotten;
+        return true;
     }
 
-    return 0;
+    return false;
 }
 
 void World::RetrySkippedTickEdges() noexcept {
-    if (skippedTickEdges_ == 0) {
+    if (!retriesSkippedTickEdges_) {
         return;
     }
 
-    // 거는 동안 선언의 표가 바뀌므로 먼저 모은다. 자리가 없으면 다음에 간선이 없어질 때 다시 본다.
-    struct Skipped {
-        TickPoint dependent;
-        TickDependency edge;
-    };
-
-    Array<Skipped> skipped(allocator_);
-    if (!skipped.TryReserve(skippedTickEdges_)) {
-        return;
-    }
-
-    tickDeclarations_.ForEach([&](const uint64&, TickDeclarations& node) noexcept {
-        for (const TickDependency& edge : node.skipped) {
-            (void)skipped.TryPushBack(Skipped{node.self, edge});
-        }
-    });
-    for (const Skipped& entry : skipped) {
-        const auto cycle = TickDeclarationReaches(entry.edge.point, entry.dependent);
-        if (!cycle || cycle.Value()) {
-            continue;
-        }
-
-        (void)ForgetSkippedTickEdge(*tickDeclarations_.Find(TickPointKey(entry.dependent)),
-                                    entry.edge.point, entry.edge.sources);
-        for (const TickEdgeSource source :
-             {TickEdgeSource::Attachment, TickEdgeSource::Framework}) {
-            if (HasSource(entry.edge.sources, source)) {
-                // 그 사이 파괴되거나 Tick을 그만둔 대상은 걸 것이 없다.
-                (void)AddTickPrerequisite(entry.dependent, entry.edge.point, source);
+    retriesSkippedTickEdges_ = false;
+    // 둘 가운데 하나만 걸 수 있으면 부착이 이긴다.
+    for (const TickEdgeSource source : {TickEdgeSource::Attachment, TickEdgeSource::Framework}) {
+        for (usize index = 0; index < skippedTickEdges_.Size();) {
+            const SkippedTickEdge edge = skippedTickEdges_[index];
+            const auto cycle = HasSource(edge.sources, source)
+                                   ? TickDeclarationReaches(edge.prerequisite, edge.dependent)
+                                   : Result<bool>::Success(true);
+            if (cycle && cycle.Value()) {
+                ++index;
+                continue;
             }
+
+            // 순환이 아니므로 이 호출은 skippedTickEdges_를 바꾸지 않는다.
+            const auto added = cycle
+                                   ? AddTickPrerequisite(edge.dependent, edge.prerequisite, source)
+                                   : Result<void>::Failure(cycle.Error());
+            if (!added && added.Error() == ErrorCode::OutOfMemory) {
+                // 다음 단계에서 다시 본다.
+                retriesSkippedTickEdges_ = true;
+                ++index;
+                continue;
+            }
+
+            if (!added && added.Error() == ErrorCode::InvalidArgument) {
+                // 지금은 그 hook을 받지 않는다. 다시 받을 수 있으므로 남긴다.
+                ++index;
+                continue;
+            }
+
+            // 걸렸거나, 대상이 없어졌다.
+            const usize count = skippedTickEdges_.Size();
+            (void)ForgetSkippedTickEdge(edge.dependent, edge.prerequisite, source);
+            index += skippedTickEdges_.Size() == count ? 1 : 0;
         }
     }
 }
@@ -544,25 +545,13 @@ Result<void> World::RemoveTickPrerequisite(TickPoint dependent, TickPoint prereq
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto removed = UnlinkTickPrerequisite(dependent, prerequisite, source);
-    if (removed) {
-        RetrySkippedTickEdges();
-    }
-
-    return removed;
-}
-
-Result<void> World::UnlinkTickPrerequisite(const TickPoint& dependent,
-                                           const TickPoint& prerequisite,
-                                           TickEdgeSource source) noexcept {
     TickDeclarations* after = tickDeclarations_.Find(TickPointKey(dependent));
     if (after == nullptr || !(after->self == dependent)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     const uint8 bit = static_cast<uint8>(source);
-    const bool wasSkipped = ForgetSkippedTickEdge(*after, prerequisite, bit) != 0;
-
+    const bool wasSkipped = ForgetSkippedTickEdge(dependent, prerequisite, source);
     for (usize index = 0; index < after->prerequisites.Size(); ++index) {
         TickDependency& existing = after->prerequisites[index];
         if (!(existing.point == prerequisite) || !HasSource(existing.sources, source)) {
@@ -576,6 +565,7 @@ Result<void> World::UnlinkTickPrerequisite(const TickPoint& dependent,
 
         auto removed = after->prerequisites.TryRemoveAt(index);
         (void)removed;
+        retriesSkippedTickEdges_ = true;
         if (TickDeclarations* before = tickDeclarations_.Find(TickPointKey(prerequisite));
             before != nullptr && before->self == prerequisite) {
             for (usize at = 0; at < before->dependents.Size(); ++at) {
@@ -603,6 +593,12 @@ Result<void> World::UnlinkTickPrerequisite(const TickPoint& dependent,
 
 void World::ApplyTickDeclarations(const TickPoint& self, TickHandle handle,
                                   const TickHandle* primary) noexcept {
+    // 받지 않던 hook을 다시 받는 것일 수 있다.
+    for (const SkippedTickEdge& edge : skippedTickEdges_) {
+        retriesSkippedTickEdges_ =
+            retriesSkippedTickEdges_ || edge.dependent == self || edge.prerequisite == self;
+    }
+
     TickDeclarations* node = tickDeclarations_.Find(TickPointKey(self));
     if (node == nullptr || !(node->self == self)) {
         return;
@@ -676,11 +672,17 @@ void World::ForgetTickDeclarations(ObjectHandle object) noexcept {
             }
         }
 
-        skippedTickEdges_ -= static_cast<uint32>(node->skipped.Size());
+        retriesSkippedTickEdges_ = retriesSkippedTickEdges_ || !node->prerequisites.IsEmpty() ||
+                                   !node->dependents.IsEmpty();
         tickDeclarations_.Erase(TickPointKey(point));
     }
 
-    RetrySkippedTickEdges();
+    for (usize index = skippedTickEdges_.Size(); index > 0; --index) {
+        const SkippedTickEdge& edge = skippedTickEdges_[index - 1];
+        if (edge.dependent.object == object || edge.prerequisite.object == object) {
+            (void)skippedTickEdges_.TryRemoveAt(index - 1);
+        }
+    }
 }
 
 void World::UpdateAttachmentTicks(ObjectHandle child, ObjectHandle oldParent,
