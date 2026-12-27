@@ -131,10 +131,10 @@ void InspectorSource::ReadTypeLocks() noexcept {
     }
 
     // 대상 하나라도 거부하면 잠근다(CanEditTargets와 같은 판정 — 대상을 행마다 다시 빌리지 않으려고
-    // 여기서 돈다).
-    ObjectRegistry& registry = Registry();
+    // 여기서 돈다). 대상이 없으면 문서도 없을 수 있다.
     for (uint32 group = 0; group <= groups_.Size(); ++group) {
         for (const ObjectHandle target : TargetsOf(group)) {
+            ObjectRegistry& registry = Registry();
             auto lease = registry.AcquireType(Access(), target);
             if (!lease || lease.Value().Ops().editHooks.canEdit == nullptr) {
                 continue;

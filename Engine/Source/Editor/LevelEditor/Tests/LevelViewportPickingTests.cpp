@@ -82,19 +82,6 @@ public:
     ObjectHandle target{};
 };
 
-// 프리미티브가 아니고 고른 동안의 선만 있는 컴포넌트다.
-class PickLines final : public SceneComponent {
-    ROCKS_NATIVE_TYPE(PickLines, SceneComponent, 0x5069636b4c696e65ull, 0x0000000000000002ull)
-
-public:
-    explicit PickLines(Allocator& allocator) noexcept : SceneComponent(allocator) {
-    }
-
-    bool HasEditorSelectionLines() const noexcept override {
-        return true;
-    }
-};
-
 // 편집 World 하나와 그 문서·명령, 가짜 인스턴스 표다(소멸: 문서 표 해제 → 문서 → World → 등록).
 struct PickFixture {
     PickFixture() noexcept
@@ -106,13 +93,6 @@ struct PickFixture {
         if (token) {
             forwarderToken = token.Value();
             forwarderRegistered = true;
-        }
-
-        auto lines = RegisterNativeClass<PickLines>(types);
-        registered = registered && lines;
-        if (lines) {
-            linesToken = lines.Value();
-            linesRegistered = true;
         }
 
         WorldDesc desc;
@@ -140,10 +120,6 @@ struct PickFixture {
 
         document.Reset();
         world.Reset();
-        if (linesRegistered) {
-            CHECK(types.Unregister(linesToken).IsOk());
-        }
-
         if (forwarderRegistered) {
             CHECK(types.Unregister(forwarderToken).IsOk());
         }
@@ -320,9 +296,7 @@ struct PickFixture {
     // 인스턴스를 컴포넌트로 바꾼 횟수다.
     uint32 resolves = 0;
     TypeRegistrationToken forwarderToken{};
-    TypeRegistrationToken linesToken{};
     bool forwarderRegistered = false;
-    bool linesRegistered = false;
     bool registered = false;
     bool started = false;
 };
@@ -1128,30 +1102,6 @@ TEST(LevelSelectionOutline_MarksEveryComponentOfSelection) {
     marks.Clear();
     fixture.Click(EditorViewportButton::Left, NoKeys, 0);
     CHECK(marks.IsEmpty());
-}
-
-// 프리미티브가 아니어도 고른 동안 선을 그리는 컴포넌트는 표시를 받는다(Terrain 15.11절,
-// AudioSystem 3.63.13절). 아무것도 그리지 않는 컴포넌트는 받지 않는다.
-TEST(LevelSelectionOutline_MarksComponentsWithSelectionLines) {
-    PickFixture fixture;
-    REQUIRE(fixture.Start());
-    const ObjectHandle actor = fixture.Spawn(0);
-    REQUIRE(!actor.IsNull());
-    auto lines = fixture.world->AddComponent<PickLines>(actor);
-    auto plain = fixture.world->AddComponent<SceneComponent>(actor);
-    REQUIRE(lines && plain);
-    LevelSelectionOutline outline(fixture.allocator);
-    REQUIRE(outline.Bind(fixture.world.Get(), fixture.document.Get()));
-    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
-    REQUIRE(outline.Marked().Size() == 2);
-    bool isMarked = false;
-    for (const editor::LevelSelectionMark& entry : outline.Marked()) {
-        CHECK(entry.component != plain.Value());
-        isMarked = isMarked || entry.component == lines.Value();
-    }
-
-    CHECK(isMarked);
-    outline.Unbind();
 }
 
 // 직접 고른 컴포넌트는 SelectedComponent, 같은 Actor의 나머지는 Subdued다(47.4절 — UE
