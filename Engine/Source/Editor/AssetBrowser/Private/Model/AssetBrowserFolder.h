@@ -38,7 +38,7 @@ struct AssetBrowserFolder {
     // 마운트 뿌리의 표시 이름이다(/Game "Content", /Engine "Engine" — UE와 같다, 22.5절 ST8a4 7).
     // 플러그인 뿌리와 뿌리가 아닌 폴더는 비어 있고 Name은 경로 마지막 구성 요소다.
     StringView rootLabel{};
-    // 자식 폴더 번호다(비교 키 byte 순).
+    // 자식 폴더 번호다(이름 순 — CompareNamesByNumberSuffix, 같으면 비교 키 순).
     Array<uint32> children;
     // 이름 짓는 중인 새 폴더 임시 항목인지다(디스크에 아직 없다 — Docs/Design/RocksStrata 36장
     // STD183, 다음 Rebuild가 지운다).

@@ -19,9 +19,9 @@ namespace rocks::editor {
 // FActorMode·FActorHierarchy). 열린 레벨의 Actor를 항목으로 모으고 OutlinerActions::ParentActor로
 // 트리를 만든다. 레벨 세션 세대·문서 revision이 바뀌면 Rebuild로 통째로 다시 만든다(키는 entityGuid
 // 해시라 다시 만들어도 같은 Actor는 같은 키다). 뿌리와 자식은 거르기에 든 것만 정렬 순서로 내준다:
-// 정렬은 Item Label(또는 Type 다음 Label) 대소문자 무시, 같은 값은 Spawn 순번 오름이다. 거르기는
-// 보일 이름 부분 일치(대소문자 무시)이고 맞는 항목의 조상도 든다(UE 텍스트 필터). 게임 스레드
-// 전용이다.
+// 정렬은 Item Label(또는 Type 다음 Label) 이름 순(CompareNamesNaturally — 대소문자 무시, 숫자는
+// 값), 같은 값은 Spawn 순번 오름이다. 거르기는 보일 이름 부분 일치(대소문자 무시)이고 맞는 항목의
+// 조상도 든다(UE 텍스트 필터). 게임 스레드 전용이다.
 //
 // Actor 폴더(46.5절 — UE FActorFolderTreeItem)도 항목이다. 폴더는 정렬 방향과 무관하게 Actor보다
 // 먼저이고 그 안에서 지금 열을 따른다. 부착 부모가 없는 Actor는 자기 폴더의 자식이다(없는 폴더면
