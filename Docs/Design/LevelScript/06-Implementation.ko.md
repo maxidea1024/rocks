@@ -128,6 +128,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4c1 | 새 파일의 내용(`LevelScriptSource` — 4.8절 "템플릿")과 기반 클래스 검사. 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
 | LS4c2 | 프로젝트 설정 `defaultLevelScriptClass`와 읽기(`ReadDefaultLevelScriptClass`). 없는 이름이나 레벨 스크립트가 아닌 클래스면 까닭을 보이고 멈춘다. 기본값으로 대신하지 않는다 | 끝(2026-12-28) |
 | LS4c | 레벨 스크립트 열기: 템플릿 파일 만들기, 컴파일된 클래스를 찾은 뒤 `SetLevelScriptRecorded`, 편집기로 열기. 기반이 Sparks에서 상속할 수 있는지(`LevelScriptBase::canDerive`)는 Sparks의 정보로 채운다 | LS4b, Sparks EI13b push |
+| LS4d1 | 요청 URI 짓기(`LevelScriptRequests` — 4.8절의 JSON과 percent 인코딩). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
 | LS4d | 참조 추가와 이벤트 추가: `vscode://rocks.sparks/levelScript/…` URI(4.8절). 서버·확장·편집 계산·프로그램 바뀜 알림은 Sparks 세션이 EI13b 묶음에 넣는다(형식 합의 2026-12-28) | LS4c, Sparks EI13b push |
 | LS4e | 창 self-test와 스냅숏 확인 | LS4d |
 
