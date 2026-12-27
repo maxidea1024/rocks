@@ -133,7 +133,10 @@ public:
     Vec3 LwcTile() const noexcept;
 
     // 실행 중 이미터 고정 경계를 둔다(UE SetEmitterFixedBounds — 8.19.4절 우선순위 1). 무효
-    // 경계를 주면 지운다. 값은 모든 Activate 모드에서 남는다(인스턴스를 지우면 없어진다).
+    // 경계를 주면 지운다. 값은 API 칸과 실행 칸에 함께 쓴다(Docs/Design/Plume/09-DataPorts/
+    // 09.12-Pu8fDataPorts.ko.md 9.12.4절). API 칸은 모든 Activate 모드에서 남고(인스턴스를 지우면
+    // 없어진다), 경계 계산이 읽는 실행 칸은 포트 VM 함수 SetFixedBounds가 다음 ReInit까지 덮을 수
+    // 있다(ReInit이 API 값으로 다시 채운다).
     //   const Vec3d extent(50.0, 50.0, 50.0);
     //   (void)instance->SetEmitterFixedBounds(0, PlumeBounds::FromMinMax(-extent, extent));
     // 오류: emitter가 범위 밖이거나 bounds가 IsWellFormed가 아니면 InvalidArgument.
@@ -175,6 +178,11 @@ public:
     // 이미터 수와 이미터 하나다(읽기 전용 — 상태는 묶음이 바꾼다). 전제: index < EmitterCount().
     usize EmitterCount() const noexcept;
     const PlumeEmitterInstance& Emitter(usize index) const noexcept;
+
+    // 지금 묶음의 시스템 이름이다(경고 글 — solo·다른 묶음으로 옮기면 새 묶음의 이름). 쥐지 말고
+    // 쓸 때마다 읽는다(옮긴 뒤 옛 묶음을 지우면 옛 글은 사라진다).
+    //   Log::Warning(LogPlume, "Plume system {System} ...", instance.SystemName());
+    StringView SystemName() const noexcept;
 
     // 나이·tick 수다(프레임 값을 모은 뒤 나이 += dt, tick 수 += 1 — 첫 프레임 값은 0·0).
     float Age() const noexcept;
@@ -261,9 +269,13 @@ private:
     Vec3d previousLocation_ = Vec3d::Zero();
     bool hasPreviousLocation_ = false;
     Vec3 lwcTile_ = Vec3::Zero();
-    bool tilePending_ = false;              // 활성화 뒤 첫 모으기에서 tile을 정한다(PUD147)
-    Array<PlumeBounds> emitterFixedBounds_; // 실행 중 이미터 고정 경계(이미터 slot 차례)
-    PlumeBounds systemFixedBounds_;         // 실행 중 시스템 고정 경계
+    bool tilePending_ = false; // 활성화 뒤 첫 모으기에서 tile을 정한다(PUD147)
+    // 이미터 고정 경계 두 칸(이미터 slot 차례 — 09.12-Pu8fDataPorts.ko.md 9.12.4절): API 칸
+    // (SetEmitterFixedBounds — 모든 Activate에서 남음)과 실행 칸(경계 계산·포트가 읽고 VM이 쓴다,
+    // BuildEmitters가 API 값으로 채움). 둘 다 AddInstance에서 한 번 크기를 정한다(주소 고정).
+    Array<PlumeBounds> emitterFixedBounds_;
+    Array<PlumeBounds> emitterRuntimeFixedBounds_;
+    PlumeBounds systemFixedBounds_; // 실행 중 시스템 고정 경계
     PlumeBounds localBounds_;
     PlumeEngineFrame frame_;
     PlumeEngineFrame previousFrame_;

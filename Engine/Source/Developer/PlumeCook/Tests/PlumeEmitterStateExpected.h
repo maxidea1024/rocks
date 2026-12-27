@@ -119,6 +119,10 @@ struct EmitterStateCall {
         static_cast<int32>(PlumeExecutionStateManagement::SleepAndLetParticlesFinish);
     float visibilityDelay = 1.0f;
     float spawnCountScale = 1.0f;
+    // bApplySpawnCountScaleByDistance와 그 참일 때 곱하는 커브 표본 SampleCurve(Spawn Count Scale
+    // By Distance, f)다(PU8e3b golden이 모듈 기본값 LUT로 준다).
+    bool applyByDistance = false;
+    float distanceScale = 1.0f;
 };
 
 // 한 프레임의 System. 값이다(System State 대신 시험이 준다).
@@ -272,7 +276,8 @@ inline bool EmitterScalability(const EmitterStateCall& call, const EmitterStateE
     }
 
     if (call.scalabilitySelf && call.distanceCulling) {
-        probe.spawnCountScale = call.scaleSpawnCount ? call.spawnCountScale * 1.0f : 1.0f;
+        const float distance = call.applyByDistance ? call.distanceScale : 1.0f;
+        probe.spawnCountScale = call.scaleSpawnCount ? call.spawnCountScale * distance : 1.0f;
     }
 
     probe.scalabilityState = state;

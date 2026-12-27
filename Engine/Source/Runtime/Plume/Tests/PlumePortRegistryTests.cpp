@@ -85,6 +85,8 @@ bool Rejected(PortScene& scene, PlumeCompilerTestLogs& logs, const PlumePortClas
 
 constexpr float TwoFloats[] = {1.0f, 2.0f};
 constexpr int32 BoolTwo[] = {2};
+// VM 참 표현(모든 비트)은 저장 값이 아니다 — 서술 기본값은 0·1이다(9.7.2절, PU8f1 회귀).
+constexpr int32 BoolVmTrue[] = {-1};
 constexpr int32 EnumUnknown[] = {99};
 constexpr float OneFloat[] = {1.0f};
 
@@ -312,8 +314,9 @@ TEST(Plume_PortRegistryRejects) {
                        "value does not match the argument type;"));
     }
 
-    {
-        const PlumePortArgument inputs[] = {{"flag", "bool", {}, {}, BoolTwo}};
+    for (const Span<const int32> badBool :
+         {Span<const int32>(BoolTwo), Span<const int32>(BoolVmTrue)}) {
+        const PlumePortArgument inputs[] = {{"flag", "bool", {}, {}, badBool}};
         DescCopy copy;
         copy.functions[3].inputs = inputs;
         CHECK(Rejected(scene, logs, copy.desc,
