@@ -98,12 +98,13 @@ public:
 // 시험 메시·편집 패키지·저장소다. withLod면 메시에 도우미 LOD(bone map {1})와 inverse bind
 // 참조를 넣는다.
 struct PerPolyRig {
-    PerPolyRig(Fixture& fixture, bool withLod) noexcept : assets(fixture) {
+    PerPolyRig(Fixture& fixture, bool withLod,
+               rocks::PackageKind kind = rocks::PackageKind::Editor) noexcept
+        : assets(fixture) {
         ready = assets.ready;
         rocks::ObjectRegistry& registry = assets.registry;
         auto made = rocks::NewPackage(registry, registry.OwnerAccess(),
-                                      rocks::asset_test::FixedId(PerPolyPackageId),
-                                      rocks::PackageKind::Editor);
+                                      rocks::asset_test::FixedId(PerPolyPackageId), kind);
         auto store =
             rocks::UniquePtr<PerPolyBulkStore>::TryMake(fixture.allocator, fixture.allocator);
         ready = ready && made.IsOk() && store.IsOk();
@@ -203,6 +204,22 @@ TEST(SkinnedMeshPerPoly_ReadSource) {
     CHECK(source.influenceBones[0] == 1 && source.influenceBones[1] == 1 &&
           source.influenceBones[2] == 0);
     CHECK(source.influenceWeights[0] == 200.0f / 255.0f && source.influenceWeights[2] == 0.0f);
+}
+
+// 쿠킹한 빈 메시(렌더 LOD 없음)는 미룬 이유가 없다 — 삼각형이 없을 뿐이고 알리지 않는다.
+TEST(SkinnedMeshPerPoly_CookedEmptyMesh) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    PerPolyRig rig(fixture, false, rocks::PackageKind::Cooked);
+    REQUIRE(rig.ready);
+    rig.SetPerPoly(true);
+    auto shared = rig.Read(fixture.allocator, rig.package);
+    REQUIRE(shared);
+    CHECK(HasNoSource(*shared, rocks::TriangleMeshDeferral::None));
+    // 패키지를 모르면 쿠킹했는지 알 수 없다.
+    shared = rig.Read(fixture.allocator, nullptr);
+    REQUIRE(shared);
+    CHECK(HasNoSource(*shared, rocks::TriangleMeshDeferral::NoRenderLods));
 }
 
 // 9.9.1절 미룸 이유: 렌더 LOD 없음, stream 없는 LOD(렌더 몫 실패보다 먼저), 렌더 몫을 버림

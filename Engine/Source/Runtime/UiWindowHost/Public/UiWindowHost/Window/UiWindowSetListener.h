@@ -24,6 +24,11 @@ public:
     virtual void OnWindowAdded(UiWindow&) noexcept {
     }
 
+    // Step의 맨 앞, 프레임 갱신 hook 바로 뒤에 불린다. 아직 창을 돌지 않으므로 창을 열거나 뺄 수
+    // 있다(Docs/Design/UiToolkit 33.16절). 모달 프레임과 크기 조절 중 그리기에는 부르지 않는다.
+    virtual void OnStepBegin() noexcept {
+    }
+
     // 창의 프레임마다 불린다(입력·배치·표면 기록·영역 지도 게시 뒤, 그리기 목록 갱신 전 — 크기
     // 조절 중 실시간 그리기도 포함). visible이 거짓이면 이번 프레임은 그리지 않는다(최소화·크기
     // 0·닫기 요청).

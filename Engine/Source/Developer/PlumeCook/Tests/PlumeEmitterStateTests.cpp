@@ -1,3 +1,4 @@
+#include "PlumeCurveModuleRig.h"
 #include "PlumeEmitterStateExpected.h"
 
 #include <Base/InitializerList.h>
@@ -295,6 +296,8 @@ void EstOverrides(BenchChain& update, const EstCase& test) noexcept {
                              base.visibilityDelay);
     BenchWriteFloatIfChanged(update, "EmitterState.Spawn Count Scale", call.spawnCountScale,
                              base.spawnCountScale);
+    BenchWriteBoolIfChanged(update, "EmitterState.bApplySpawnCountScaleByDistance",
+                            call.applyByDistance, base.applyByDistance);
 }
 
 // static 핀 아홉이다(defaultStatics면 저장 값 없음).
@@ -997,6 +1000,69 @@ TEST(PlumeCook_EmitterStateScaleSpawnCountCompiles) {
     REQUIRE(compiled.Value().portSources.Size() == 1);
     CHECK(compiled.Value().portSources[0].kind == PlumePortSourceKind::Object);
     CHECK(PlumeTypeRegistry::Name(compiled.Value().portSources[0].type) == "CurvePort");
+}
+
+// PU8e3b Emitter State `Scale Spawn Count`(06.12.24절 판독 7): Self ∧ 거리 판정 ∧ Scale Spawn
+// Count면 Transient.ScalabilityEmitterSpawnCountScale = Spawn Count Scale ×
+// (bApplySpawnCountScaleByDistance ? SampleCurve(Spawn Count Scale By Distance, f) : 1)이다.
+// 호스트는 소유자 LOD 거리를 0으로 주므로(엔진 프레임 기본값) f = (0 − Min) / (Max − Min)이고,
+// 경우마다 Min·Max로 f를 정한다(0.8·0.9 — 엔진 기본 커브는 약 0.75까지 1이라 그 뒤의 기운 구간,
+// 그리고 곱하지 않는 경우). 곱하는 경우는 표본이 1이 아님을 단언한다(곱하지 않는 경우와 구별).
+// 두 프레임 뒤 인스턴스 값 A.Scalability.DistanceFraction과 probe A.ProbeSpawnScale을 기대 함수
+// 값과 bit로 비교한다.
+TEST(PlumeCurveModule_EmitterStateScaleSpawnCount) {
+    struct Case {
+        float minDistance;
+        float maxDistance;
+        bool apply;
+    };
+
+    constexpr float spawnScale = 1.7f;
+    constexpr float noCurveScale = 1.0f;
+    // f = (0 − Min) / (Max − Min) = 0.9·0.8이다.
+    const Case cases[] = {
+        {-9000.0f, 1000.0f, true}, {-4000.0f, 1000.0f, true}, {-4000.0f, 1000.0f, false}};
+    ModuleBench bench;
+    REQUIRE(EstReady(bench));
+    for (const Case& item : cases) {
+        EmitterStateCall call = EstDistanceCall();
+        call.scaleSpawnCount = true;
+        call.useMinDistance = true;
+        call.minDistance = item.minDistance;
+        call.maxDistance = item.maxDistance;
+        call.applyByDistance = item.apply;
+        call.spawnCountScale = spawnScale;
+        const EstCase test = EstCaseOf(call);
+        EstStateEmitter es(bench, test);
+        pct::SystemDoc system = EstSystem(bench);
+        BenchCompile compiled(bench, system, es.Emitters());
+        CurveRig rig(bench, compiled.data);
+        PlumeCurveLut reference(bench.env.allocator);
+        REQUIRE(CurveRigPrepare<CurvePort>(bench, compiled, rig, PlumeEngineScriptEmitterStateId,
+                                           "CurvePort", reference));
+        REQUIRE(rig.Run());
+        EmitterStateEngine engine;
+        const float fraction =
+            VmDiv(engine.lodDistance - item.minDistance, item.maxDistance - item.minDistance);
+        call.distanceScale = PlumeSampleCurveLut(reference, CurveRigScalarComponents,
+                                                 CurveRigFirstComponent, fraction);
+        if (item.apply) {
+            CHECK(call.distanceScale != noCurveScale);
+        }
+
+        EmitterStateValues values;
+        EmitterStateProbe probe;
+        EmitterScalability(call, engine, values, probe);
+        CHECK(pct::FloatBits(rig.InstanceFloat(EstFractionName)) == pct::FloatBits(fraction));
+        CHECK(pct::FloatBits(values.distanceFraction) == pct::FloatBits(fraction));
+        const float actual = rig.InstanceFloat(EstSpawnScaleProbe);
+        if (pct::FloatBits(actual) != pct::FloatBits(probe.spawnCountScale)) {
+            fprintf(stderr, "emitter state spawn scale %.9g, expected %.9g\n", actual,
+                    probe.spawnCountScale);
+        }
+
+        CHECK(pct::FloatBits(actual) == pct::FloatBits(probe.spawnCountScale));
+    }
 }
 
 // 자산: 버전·노출·분류·설명·mask·의존(UE 그대로 — Emitter State는 제공 셋·필요 SystemState).

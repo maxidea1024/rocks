@@ -2,6 +2,7 @@
 
 #include <Animation/Skeleton.generated.h>
 #include <Animation/SkeletonMerge.h>
+#include <AnimationTools/CurveInfoImport.h>
 #include <AnimationTools/SkeletonMergeApply.h>
 #include <Base/Compiler.h>
 #include <Core/Text/NamePool.h>
@@ -19,6 +20,7 @@
 #include "MeshImportCommon.h"
 #include "SkeletalBoneRemap.h"
 #include "SkeletalMeshKeptLods.h"
+#include "SkeletalMeshKeptMorphs.h"
 
 // 스킨 메시 임포트 서비스다(Docs/Design/MeshAnimationAssets 6.7.3절 — MA5b3). 정적 메시 임포트와
 // 같은 단계는 MeshImportCommon.h다.
@@ -43,7 +45,8 @@ constexpr StringView SkeletonOutputKey = "Skeleton";
 struct InternedNames {
     explicit InternedNames(Allocator& allocator) noexcept
         : slots(allocator), imported(allocator), sockets(allocator), socketBones(allocator),
-          screens(allocator), removes(allocator), prioritizes(allocator), profiles(allocator) {
+          screens(allocator), removes(allocator), prioritizes(allocator), profiles(allocator),
+          curves(allocator) {
     }
 
     Array<Name> slots;
@@ -55,6 +58,7 @@ struct InternedNames {
     Array<Array<Name>> removes;
     Array<Array<Name>> prioritizes;
     Array<SkinWeightProfileInfo> profiles;
+    Array<SkeletonCurveInfo> curves;
 };
 
 // 열린 머티리얼 참조다(null id면 비움).
@@ -173,6 +177,31 @@ Result<void> InternList(AssetImportContext& context, NamePool& names, Span<const
     return Result<void>::Success();
 }
 
+// 커브 정보다. 이름이 비었거나 겹치면 InvalidSetting(detail = 커브)이다. 스켈레톤에 없는 연결 본은
+// 그대로 둔다.
+Result<void> InternCurves(AssetImportContext& context, NamePool& names,
+                          Span<const SkeletonImportCurve> source,
+                          Array<SkeletonCurveInfo>& out) noexcept {
+    usize failed = CurveInfoNoIndex;
+    if (auto made = InternCurveInfos(names, source, out, failed); !made) {
+        return failed == CurveInfoNoIndex ? context.Fail(AssetDiagnosticCode::None, made.Error())
+                                          : Invalid(context, failed, made.Error());
+    }
+
+    for (usize index = 0; index < out.Size(); ++index) {
+        bool usable = !out[index].name.IsNone();
+        for (usize previous = 0; previous < index && usable; ++previous) {
+            usable = out[previous].name != out[index].name;
+        }
+
+        if (!usable) {
+            return Invalid(context, index);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 이름 검증과 intern(6.7.3절 5 — 슬롯·소켓(본은 메시 본)·LOD 본 목록·프로필·프로파일 키).
 Result<void> InternNames(AssetImportContext& context, NamePool& names,
                          const SkeletalMeshImportSpec& spec, const BoneHierarchy& bones,
@@ -282,7 +311,12 @@ Result<void> InternNames(AssetImportContext& context, NamePool& names,
         }
     }
 
-    return InternProfiles(context, names, spec.minLodPerPlatform, minLod.perPlatform, 0);
+    if (auto made = InternProfiles(context, names, spec.minLodPerPlatform, minLod.perPlatform, 0);
+        !made) {
+        return made;
+    }
+
+    return InternCurves(context, names, spec.curves, out.curves);
 }
 
 Result<void> OpenSlots(AssetImportContext& context, const SkeletalMeshImportSpec& spec,
@@ -529,6 +563,28 @@ Result<void> ResolveSkeleton(AssetImportContext& context, const SkeletalMeshImpo
     return Result<void>::Success();
 }
 
+// skeleton의 가상 본 이름을 out에 더한다.
+Result<void> CollectVirtualBones(AssetImportContext& context, ObjectHandle skeleton,
+                                 Array<Name>& out) noexcept {
+    auto borrowed = context.Registry().Resolve<Skeleton>(context.Access(), skeleton);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    for (const VirtualBone& bone : value.Value()->virtualBones) {
+        if (auto added = out.TryPushBack(bone.name); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 기존 스켈레톤에 모자란 본을 더한다(UE MergeAllBonesToBoneTree — 함께 저장, A2f4). 병합 뒤
 // ValidateSkeleton으로 본다(병합은 본 계층만 보므로 가상 본·소켓과의 겹침은 여기서 잡는다 —
 // 위반이면 InvalidSkeletonData, 이미 열려 있던 스켈레톤이면 고친 값이 메모리에 dirty로 남는다: A2f4
@@ -657,6 +713,24 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         return resolved;
     }
 
+    // 남길 소켓의 부모가 될 수 있는 가상 본이다.
+    Array<Name> virtualBones(allocator);
+    if (keepSettings) {
+        if (auto collected = CollectVirtualBones(context, skeleton, virtualBones); !collected) {
+            return context.Fail(AssetDiagnosticCode::None, collected.Error());
+        }
+    }
+
+    // 파일로 따로 넣은 morph target을 새 원본으로 옮긴다(Docs/Design/MeshEditor 17.10절 MX9f3 4).
+    Array<KeptLodMorphs> keptMorphs(allocator);
+    if (keepSettings) {
+        if (auto kept =
+                KeepImportedMorphs(context, output, *names, spec.lods, allocator, keptMorphs);
+            !kept) {
+            return kept;
+        }
+    }
+
     // 3. 원본 → 출력 패키지 bulk.
     Array<SkeletalMeshSourceLod> lods(allocator);
     if (auto reserved = lods.TryReserve(spec.lods.Size()); !reserved) {
@@ -666,11 +740,20 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     for (usize index = 0; index < spec.lods.Size(); ++index) {
         const SkeletalMeshImportLod& source = spec.lods[index];
         SkeletalMeshSourceLod lod(allocator);
+        const MeshSource* lodSource = source.source;
+        const MeshSource* lodBaked = source.bakedSource;
+        for (KeptLodMorphs& kept : keptMorphs) {
+            if (kept.lod == index) {
+                (kept.baked ? lodBaked : lodSource) = &kept.source;
+                lod.morphFiles = Move(kept.files);
+            }
+        }
+
         lod.hasSource = source.source != nullptr;
         lod.hasBakedSource = source.bakedSource != nullptr;
         lod.importedWithBase = true;
         if (lod.hasSource) {
-            if (auto stored = mesh_import::StoreMesh(context, output, *names, *source.source,
+            if (auto stored = mesh_import::StoreMesh(context, output, *names, *lodSource,
                                                      lod.source, allocator);
                 !stored) {
                 return context.Fail(AssetDiagnosticCode::None, stored.Error(), index);
@@ -678,7 +761,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
 
         if (lod.hasBakedSource) {
-            if (auto stored = mesh_import::StoreMesh(context, output, *names, *source.bakedSource,
+            if (auto stored = mesh_import::StoreMesh(context, output, *names, *lodBaked,
                                                      lod.bakedSource, allocator);
                 !stored) {
                 return context.Fail(AssetDiagnosticCode::None, stored.Error(), index);
@@ -841,12 +924,19 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
     }
 
-    // 소켓: 보존이면 새 메시 본에 그 본이 있는 옛 소켓을 두고 명세의 새 이름만 더한다(BoneSocket에
-    // 임포트 표시가 없다 — UE SkeletalMeshImportUtils의 소켓 복원도 본이 남은 소켓만 되살린다).
+    // 소켓: 보존이면 부모가 새 메시의 본이나 스켈레톤의 가상 본인 옛 소켓을 두고 명세의 새 이름만
+    // 더한다(BoneSocket에 임포트 표시가 없다 — UE SkeletalMeshImportUtils의 소켓 복원도 본이 남은
+    // 소켓만 되살린다).
     Array<BoneSocket> sockets(allocator);
     for (usize index = 0; step && keepSettings && index < mesh.sockets.Size(); ++index) {
-        if (FindBoneIndex(bones, mesh.sockets[index].boneName) != NoParentBone) {
-            step = sockets.TryPushBack(mesh.sockets[index]);
+        const BoneSocket& old = mesh.sockets[index];
+        bool holds = FindBoneIndex(bones, old.boneName) != NoParentBone;
+        for (const Name& bone : virtualBones) {
+            holds = holds || bone == old.boneName;
+        }
+
+        if (holds) {
+            step = sockets.TryPushBack(old);
         }
     }
 
@@ -869,6 +959,11 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         socket.relativeScale = source.relativeScale;
         socket.forceAlwaysAnimated = source.forceAlwaysAnimated;
         step = sockets.TryPushBack(socket);
+    }
+
+    // 커브 정보: 보존이면 스켈레톤과 같은 규칙으로 합친다(6.7.3절 5).
+    if (step && keepSettings) {
+        step = MergeCurveInfos(mesh.curves, interned.curves);
     }
 
     if (step && keepSettings) {
@@ -922,6 +1017,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     mesh.sockets = Move(sockets);
     mesh.skinWeightProfiles = Move(interned.profiles);
     if (!keepSettings) {
+        mesh.curves = Move(interned.curves);
         mesh.positiveBoundsExtension = spec.positiveBoundsExtension;
         mesh.negativeBoundsExtension = spec.negativeBoundsExtension;
         minLod.defaultValue = spec.minLod;

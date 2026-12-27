@@ -1129,7 +1129,7 @@ internal static class InputValidation
     // clang-cl: /O1, /O2, /Od, /Og, /Os, /Ot, /Ox, /Ob0~3.
     private static readonly System.Text.RegularExpressions.Regex OptimizationLevel = new(
         "^(?:-O(?:[0-9]|s|z|g|fast)?|--optimize(?:=.*)?|/O(?:[12dgstx]|b[0-3]))$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     private static bool IsTool(string path, string name) =>
         Path.GetFileNameWithoutExtension(path).Equals(name, StringComparison.OrdinalIgnoreCase);

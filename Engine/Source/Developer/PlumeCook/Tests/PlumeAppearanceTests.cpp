@@ -1,3 +1,4 @@
+#include "PlumeCurveModuleRig.h"
 #include "PlumeUpdateExpected.h"
 
 #include <Base/InitializerList.h>
@@ -19,8 +20,8 @@
 // Size/ScaleSpriteSize·Orientation/SpriteRotationRate를 입자 갱신에 부르고 여러 프레임(BenchFrames)
 // 돌려, 프레임마다 행의 Particles.Color·SpriteSize·SpriteRotation과 Transient 배율(시험이
 // Particles. probe로 옮김)을 판독 식 차례로 계산한 값과 bit로 비교한다. 입자 생성은 행마다 다른
-// 값을 쓴다(Engine.ExecIndex Select). 커브 모드는 PU8e3부터 컴파일된다(값 golden은 PU8e3b
-// PlumeCurveModule_* — 포트 실행 객체가 필요해 호스트로 돈다).
+// 값을 쓴다(Engine.ExecIndex Select). 커브 모드는 PU8e3부터 컴파일되고, 값 golden(PU8e3b
+// PlumeCurveModule_*)은 포트 실행 객체가 필요해 호스트로 돈다(PlumeCurveModuleRig.h).
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -72,6 +73,15 @@ constexpr float ApColors[BenchRows * VmVector4] = {0.3f,  0.6f,  0.9f, 0.7f,  0.
                                                    0.85f, 0.35f, 1.2f, 0.05f, 0.5f,  1.0f};
 constexpr float ApSizes[BenchRows * VmVector2] = {12.5f, 30.0f, 7.3f, 9.1f, 100.0f, 3.3f};
 constexpr float ApRotations[BenchRows] = {10.0f, -45.5f, 270.25f};
+// 커브 경우의 행마다 색인(Particles.NormalizedAge)이다: 표본 격자에 맞지 않는 값과 범위 밖(LUT
+// 끝 Clamp).
+constexpr StringView ApAgeName = "Particles.NormalizedAge";
+constexpr float ApCurveAges[BenchRows] = {0.137f, 1.25f, 0.871f};
+// Scale Sprite Size 커브 배율 입력이다(호출 이름공간).
+constexpr StringView ApUniformCurveScaleName = "ScaleSpriteSize.Uniform Curve Scale";
+constexpr StringView ApNonUniformCurveScaleName = "ScaleSpriteSize.Non-Uniform Curve Scale";
+constexpr float ApUniformCurveScale = 1.37f;
+constexpr float ApNonUniformCurveScale[VmVector2] = {0.83f, 1.61f};
 
 VmVec4 ApSpawnColor(usize row) noexcept {
     VmVec4 out;
@@ -582,6 +592,104 @@ TEST(PlumeCook_AppearanceCurveCompiles) {
         REQUIRE(data.portSources.Size() == 1);
         CHECK(data.portSources[0].kind == PlumePortSourceKind::Object);
         CHECK(PlumeTypeRegistry::Name(data.portSources[0].type) == test.portClass);
+    }
+}
+
+// PU8e3b Scale Color 모드 2(RGBA Linear Color Curve — 06.12.21절): k' = SampleColorCurve(Linear
+// Color Curve, Particles.NormalizedAge) × k(흰색), 색 = 초기 색 × k'. 호스트 실행(사본 LUT = 모듈
+// 기본값을 다시 구운 참조)이고 프레임 0에 생긴 입자가 갱신을 한 번 지난 값이다. 모듈 기본 커브는
+// RGB가 모두 1이고 alpha만 변해 성분 차례가 바뀌어도 여기서는 드러나지 않는다. 성분 차례는 성분마다
+// 다른 무작위 커브로 PlumeCurvePort_Functions가 본다(이 시험은 VM 연결과 모듈 식을 본다).
+TEST(PlumeCurveModule_ScaleColorCurve) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    BenchFunctionEmitter function(bench);
+    CurveRigSpawn(function);
+    BenchWriteRows(function, ApColorName, "color", ApColors, VmVector4);
+    BenchWriteRows(function, ApAgeName, "float", ApCurveAges, 1);
+    const Guid call = function.Call(ApColorCalls[0], PlumeEngineScriptScaleColorId,
+                                    {{"Source", "parameterMap"}, {ApColorModePin, "int", true}},
+                                    {{"Dest", "parameterMap"}});
+    function.SetInt(call, ApColorModePin, ScaleColorCurve);
+    function.update.Then(call);
+    BenchFunctionCompile compiled(function, false);
+    CurveRig rig(bench, compiled.compiled.data);
+    PlumeCurveLut reference(bench.env.allocator);
+    REQUIRE(CurveRigPrepare<ColorCurvePort>(
+        bench, compiled.compiled, rig, PlumeEngineScriptScaleColorId, "ColorCurvePort", reference));
+    REQUIRE(rig.Run());
+    for (usize row = 0; row < BenchRows; ++row) {
+        const int32 particle = rig.FirstBatchRow(row);
+        REQUIRE(particle >= 0);
+        VmVec4 sample;
+        for (uint32 component = 0; component < VmVector4; ++component) {
+            sample.v[component] =
+                PlumeSampleCurveLut(reference, VmVector4, component, ApCurveAges[row]);
+        }
+
+        const VmVec4 factor = AppearanceMul(sample, AppearanceWhite);
+        const VmVec4 color = AppearanceMul(ApSpawnColor(row), factor);
+        CHECK(CurveRigSame(rig, ApColorName, particle, color.v, VmVector4));
+    }
+}
+
+// PU8e3b Scale Sprite Size Uniform Curve(모듈 기본 모드)·Non-Uniform Curve(06.12.21절): k' = k ×
+// (커브 표본 × 배율), 크기 = 초기 크기 × k'. 표본 색인은 Particles.NormalizedAge(Binding)다.
+// Non-Uniform 기본 커브는 x·y 성분이 같아 성분 차례는 PlumeCurvePort_Functions가 본다(위와 같음).
+TEST(PlumeCurveModule_ScaleSpriteSizeCurves) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    for (const bool uniform : {true, false}) {
+        BenchFunctionEmitter function(bench);
+        CurveRigSpawn(function);
+        BenchWriteRows(function, ApSizeName, "vec2", ApSizes, VmVector2);
+        BenchWriteRows(function, ApAgeName, "float", ApCurveAges, 1);
+        if (uniform) {
+            function.update.Write(ApUniformCurveScaleName, "float",
+                                  pct::FloatBytes({ApUniformCurveScale}));
+        } else {
+            function.update.Write(
+                ApNonUniformCurveScaleName, "vec2",
+                pct::FloatBytes({ApNonUniformCurveScale[0], ApNonUniformCurveScale[1]}));
+        }
+
+        const Guid call = function.Call(
+            ApSizeCalls[0], PlumeEngineScriptScaleSpriteSizeId,
+            {{"Source", "parameterMap"}, {ApSizeModePin, PlumeScaleSpriteSizeTypeName, true}},
+            {{"Dest", "parameterMap"}});
+        function.SetInt(call, ApSizeModePin,
+                        uniform ? SpriteSizeUniformCurve : SpriteSizeNonUniformCurve);
+        function.update.Then(call);
+        BenchFunctionCompile compiled(function, false);
+        CurveRig rig(bench, compiled.compiled.data);
+        PlumeCurveLut reference(bench.env.allocator);
+        const bool prepared =
+            uniform ? CurveRigPrepare<CurvePort>(bench, compiled.compiled, rig,
+                                                 PlumeEngineScriptScaleSpriteSizeId, "CurvePort",
+                                                 reference)
+                    : CurveRigPrepare<Vector2CurvePort>(bench, compiled.compiled, rig,
+                                                        PlumeEngineScriptScaleSpriteSizeId,
+                                                        "Vector2CurvePort", reference);
+        REQUIRE(prepared);
+        REQUIRE(rig.Run());
+        for (usize row = 0; row < BenchRows; ++row) {
+            const int32 particle = rig.FirstBatchRow(row);
+            REQUIRE(particle >= 0);
+            VmVec2 scaled;
+            for (uint32 component = 0; component < VmVector2; ++component) {
+                const float sample =
+                    uniform
+                        ? PlumeSampleCurveLut(reference, CurveRigScalarComponents,
+                                              CurveRigFirstComponent, ApCurveAges[row])
+                        : PlumeSampleCurveLut(reference, VmVector2, component, ApCurveAges[row]);
+                scaled.v[component] =
+                    sample * (uniform ? ApUniformCurveScale : ApNonUniformCurveScale[component]);
+            }
+
+            const VmVec2 factor = AppearanceMul(SpriteSizeUnit, scaled);
+            const VmVec2 size = AppearanceMul(ApSpawnSize(row), factor);
+            CHECK(CurveRigSame(rig, ApSizeName, particle, size.v, VmVector2));
+        }
     }
 }
 

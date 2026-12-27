@@ -26,6 +26,7 @@
 //   EditorPickPassInputs inputs;
 //   inputs.plan = &plan;
 //   inputs.hitProxyIds = ids;
+//   inputs.hitProxySections = sections;
 //   inputs.hitProxyDepth = depth;
 //   inputs.instanceIds = idsView;
 //   inputs.gpuRows = gpuScene.InstanceCount();
@@ -46,10 +47,11 @@ struct EditorPickShaders {
 
 struct EditorPickPassInputs {
     const EditorPickPlan* plan = nullptr;
-    // Ok 요청만: hit proxy 색(RGBA8Unorm)·깊이(출력 크기), GPU Scene 행 → (장면 행, generation)
-    // 버퍼의 R32Uint 읽기 view, GPU Scene 행 수, hit proxy 깊이 → view 거리 변환, 그 view에 그린
-    // 편집 요소 id 최대(49.8절 SP-RN2c — 0이면 요소 없음)다.
+    // Ok 요청만: hit proxy 색·섹션 색(RGBA8Unorm)·깊이(출력 크기), GPU Scene 행 → (장면 행,
+    // generation) 버퍼의 R32Uint 읽기 view, GPU Scene 행 수, hit proxy 깊이 → view 거리 변환, 그
+    // view에 그린 편집 요소 id 최대(49.8절 SP-RN2c — 0이면 요소 없음)다.
     GraphTexture hitProxyIds;
+    GraphTexture hitProxySections;
     GraphTexture hitProxyDepth;
     GraphBufferView instanceIds;
     uint32 gpuRows = 0;

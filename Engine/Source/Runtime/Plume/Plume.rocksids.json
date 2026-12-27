@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CurlNoisePort::seed",
+      "id": "29e313848d6f40d78e6a2589d1d25637",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CurvePort::curve",
       "id": "905ae91f0fcd43d5949b18a86387e36a",
       "aliases": [],
@@ -89,6 +96,13 @@
       "kind": "field",
       "name": "rocks::CurvePortBase::useLut",
       "id": "e03d3763104443d3a648b06992c6db23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EmitterPropertiesPort::emitterBinding",
+      "id": "f54c64dd856f41b2acd521d3163797d7",
       "aliases": [],
       "retired": false
     },
@@ -334,6 +348,20 @@
       "kind": "field",
       "name": "rocks::PlumeEmitter::versions",
       "id": "6141a1cf4d5e482892ac779c208b5722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterBinding::emitterName",
+      "id": "5b3e7d9f8aba4aad93e5273119ce4b0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterBinding::mode",
+      "id": "6af9483d53234222b86b2e5460aa7c2c",
       "aliases": [],
       "retired": false
     },
@@ -3062,6 +3090,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CurlNoisePort",
+      "id": "d16ba1422a674d048a8a23149842178d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CurvePort",
       "id": "aec236765168491b9372f9c5b0a45cf3",
       "aliases": [],
@@ -3071,6 +3106,13 @@
       "kind": "type",
       "name": "rocks::CurvePortBase",
       "id": "d7a676a000cb4e4292c12487f0088772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EmitterPropertiesPort",
+      "id": "c24b02a0ef494ea586588243ac5e9979",
       "aliases": [],
       "retired": false
     },
@@ -3183,6 +3225,20 @@
       "kind": "type",
       "name": "rocks::PlumeEmitter",
       "id": "2ee268beeff9435dab4718c1b0cdb93a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterBinding",
+      "id": "94900d30dd074489b185db8cd65d9262",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterBindingMode",
+      "id": "6df26467cc4e45ed94acaca2fd82424f",
       "aliases": [],
       "retired": false
     },

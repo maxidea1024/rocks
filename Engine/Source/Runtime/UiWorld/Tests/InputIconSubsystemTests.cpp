@@ -596,8 +596,8 @@ bool ActionIconBind(InputIconEngine& fixture, Guid action, Span<const char* cons
         }
 
         input::PlayerActionInput& input = pc.ActionInput();
-        bound =
-            input.AddContext(Move(bundle), 0) && input.ApplyPendingChanges(input::InputState{}, 0);
+        bound = input.AddContext(Move(bundle), 0) &&
+                input.ApplyPendingChanges(input::InputState{}, 0, nullptr);
         screens.Sync(controller, &pc);
     });
     return called && bound;

@@ -1,3 +1,5 @@
+using Rocks.Tooling.Common;
+
 namespace Rocks.MetaCompiler;
 
 internal sealed record SourceSite(string File, int Line);
@@ -725,10 +727,10 @@ internal static class EventRules
     public static bool MentionsWritten(string spelling) => WrittenMention.IsMatch(spelling);
 
     private static readonly System.Text.RegularExpressions.Regex CanonicalMention =
-        new(@"(?<![A-Za-z0-9_:])(?:::)?rocks::Event\s*<", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        new(@"(?<![A-Za-z0-9_:])(?:::)?rocks::Event\s*<", System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     private static readonly System.Text.RegularExpressions.Regex WrittenMention =
-        new(@"(?<![A-Za-z0-9_])Event\s*<", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        new(@"(?<![A-Za-z0-9_])Event\s*<", System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // 인자 이름 규칙이다: lowerCamel ASCII([a-z][A-Za-z0-9]*).
     public static bool IsParameterName(string name) =>

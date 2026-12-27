@@ -10,7 +10,7 @@
 
 namespace rocks::editor {
 
-void FindClothPaintSettings(const ClothPaintServices& services, config::ConfigContext* config,
+void FindClothPaintSettings(const MeshSettingsServices& services, config::ConfigContext* config,
                             ClothPaintPanelSetup& setup) noexcept {
     if (services.settings == nullptr || services.inspector == nullptr ||
         services.modules == nullptr || config == nullptr) {

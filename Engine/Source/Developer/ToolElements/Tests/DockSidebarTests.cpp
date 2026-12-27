@@ -469,11 +469,12 @@ TEST(ToolElements_DockSidebarKeepsTheOrderWithClosedTabs) {
     for (const auto& pair : pairs) {
         REQUIRE(bench.area->DockToSidebar(pair[0]));
         REQUIRE(bench.area->CloseTab(pair[1]));
-        // 닫힌 탭은 저장하지 않으므로 접은 탭의 순번은 0이다.
+        // 배치를 되살린 뒤에도 같다.
         Array<uint8> folded(allocator);
         REQUIRE(bench.area->SaveLayout(1, folded));
-        const StringView text(reinterpret_cast<const char*>(folded.Data()), folded.Size());
-        CHECK(text.Contains("\"index\": 0"));
+        REQUIRE(bench.area->RestoreLayout(1, folded.View()));
+        CHECK(bench.area->SidebarSide(pair[0]) != DockSidebarSide::None);
+        CHECK(!bench.area->IsOpen(pair[1]));
         REQUIRE(bench.area->OpenTab(pair[1]));
         REQUIRE(bench.area->UndockFromSidebar(pair[0]));
         REQUIRE(bench.Frames());
@@ -743,7 +744,7 @@ TEST(ToolElements_DockSidebarLayoutValidatesBeforeReplacing) {
         CHECK(bench.area->SidebarSide("World") == DockSidebarSide::None);
     }
 
-    CHECK(bench.Restore(R"({"formatVersion":3,"layoutVersion":1,"root":null})").Error() ==
+    CHECK(bench.Restore(R"({"formatVersion":4,"layoutVersion":1,"root":null})").Error() ==
           ErrorCode::Unsupported);
 
     // 등록하지 않은 접은 탭은 빼고 나머지를 되살린다.

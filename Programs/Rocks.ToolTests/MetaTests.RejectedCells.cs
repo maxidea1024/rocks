@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Rocks.MetaCompiler;
+using Rocks.Tooling.Common;
 
 namespace Rocks.ToolTests;
 
@@ -184,7 +185,7 @@ internal static partial class MetaTests
 
     // stderr의 "error RMCnnnn" 코드 집합이다.
     private static SortedSet<string> ErrorCodes(string stderr) =>
-        new(Regex.Matches(stderr, @"error (RMC\d{4})", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Select(match => match.Groups[1].Value),
+        new(Regex.Matches(stderr, @"error (RMC\d{4})", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout).Select(match => match.Groups[1].Value),
             StringComparer.Ordinal);
 
     // 칸 시험 하나가 한 묶음에서 확인하는 칸 수다. 칸마다 MetaCompiler와 Clang을 띄우므로 크면 그 시험 혼자 끝까지 남는다.

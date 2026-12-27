@@ -4,6 +4,10 @@
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 
+namespace rocks::ui {
+class Element;
+}
+
 namespace rocks::editor {
 
 class PanelRegistry;
@@ -11,6 +15,9 @@ class PanelRegistry;
 // 패널 검사가 화면을 파일로 남기는 함수다: 셸 프레임을 그린 뒤 주 창을 캡처해 self-test 출력
 // 폴더(Saved/RocksStrata)의 fileName(PPM)에 쓴다. 실패는 Error 로그와 거짓이다.
 using PanelSelfCheckCapture = Delegate<bool(StringView fileName)>;
+// PanelSelfCheckCapture와 같되 element가 놓인 창을 캡처한다.
+using PanelSelfCheckElementCapture =
+    Delegate<bool(const ui::Element& element, StringView fileName)>;
 // 패널 검사가 에셋 편집 창을 보는 함수다(36장 36.3절 20): id의 창이 열렸는지 답하거나, 그 창을
 // 닫고 셸 프레임을 그린다(닫으면 참). 셸 에셋 편집기 host(ShellAssetEditors)가 없으면 거짓이다.
 using PanelSelfCheckAssetEditor = Delegate<bool(AssetId asset)>;
@@ -41,6 +48,9 @@ struct PanelSelfCheckContext {
     // 활성 모달 창(패널이 연 대화상자)을 그려 캡처한다(36장 36.3절 23 — 열린 모달이 없으면 Error와
     // 거짓). 비어 있으면 캡처하지 않는다.
     PanelSelfCheckCapture captureModal{};
+    // 창 밖에 띄운 탭의 내용이 놓인 창을 캡처한다(MeshEditor 12.3절). 에셋 창 검사가 채운다. 비어
+    // 있으면 캡처하지 않는다.
+    PanelSelfCheckElementCapture captureElement{};
     // 셸 패널 등록부다(29장 ST6d3b — 검사가 다른 패널의 등록·열림을 본다). 셸 검사가 채우고
     // 검사 동안 산다.
     const PanelRegistry* panels = nullptr;

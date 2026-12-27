@@ -11,6 +11,7 @@
 #include <Core/Move.h>
 #include <GameplayInteractions/Ai/AiTaskUseSmartObject.h>
 #include <GameplayInteractions/Ai/UseSmartObjectSetup.h>
+#include <GameplayInteractions/Script/SmartObjectSystem.generated.h>
 #include <GameplayInteractions/Script/SmartObjectSystem.h>
 #include <GameplayInteractions/Script/SmartObjectUse.generated.h>
 #include <Object/ObjectRegistry.h>
@@ -93,10 +94,13 @@ struct SlotAtDistance {
     usize order = 0;
 };
 
-// index번을 순서를 지키며 뺀다. 늘리지 않으므로 실패하지 않는다.
-void Drop(Array<RootRef<SmartObjectUse>>& uses, usize index) noexcept {
-    static_cast<void>(uses.TryRemoveAt(index));
-}
+// 이 프레임에 본 쓰기의 상태다.
+enum class UseProgress : uint8 {
+    Running,
+    JustEnded,
+    // 앞의 프레임에 알렸지만 목록에서 빼지 못했다.
+    Reported
+};
 
 } // namespace
 
@@ -108,8 +112,19 @@ SmartObjectSystem::~SmartObjectSystem() noexcept = default;
 
 void SmartObjectSystem::OnReleased() noexcept {
     // World가 task와 자리를 정리한다. 기다리던 스크립트도 World가 취소한다.
-    uses_.Clear();
-    ended_.Clear();
+    World& world = *BoundWorld();
+    static_cast<void>(world.Objects().ClearReferences(world.Access(), Handle(), uses_));
+    static_cast<void>(world.Objects().ClearReferences(world.Access(), Handle(), ended_));
+}
+
+Result<void> SmartObjectSystem::Hold(ObjectHandle use) const noexcept {
+    World& world = *BoundWorld();
+    Result<void> held = Result<void>::Failure(ErrorCode::NotFound);
+    static_cast<void>(
+        world.With<SmartObjectSystem>(Handle(), [&](SmartObjectSystem& self) noexcept {
+            held = world.Objects().AddReference(world.Access(), self.Handle(), self.uses_, use);
+        }));
+    return held;
 }
 
 SmartObjectSubsystem* SmartObjectSystem::Objects() const noexcept {
@@ -563,7 +578,7 @@ SmartObjectSystem::StartUse(StringView function, ObjectHandle controller,
 
     const ObjectHandle use = made.Value().Handle();
     // 시작하는 동안 스크립트가 이 함수를 다시 부를 수 있으므로 먼저 목록에 넣는다.
-    if (auto added = uses_.TryPushBack(Move(made.Value())); !added) {
+    if (auto added = Hold(use); !added) {
         return fail(added.Error());
     }
 
@@ -574,43 +589,62 @@ SmartObjectSystem::StartUse(StringView function, ObjectHandle controller,
 }
 
 void SmartObjectSystem::OnFrame() const noexcept {
-    // 지난 프레임에 끝을 알린 것들이다.
-    ended_.Clear();
     World& world = *BoundWorld();
+    static_cast<void>(world.With<SmartObjectSystem>(
+        Handle(), [&](SmartObjectSystem& self) noexcept { self.FinishUses(world); }));
+}
+
+void SmartObjectSystem::FinishUses(World& world) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    // 지난 프레임에 끝을 알린 것들이다.
+    static_cast<void>(objects.ClearReferences(world.Access(), Handle(), ended_));
+    // 순서를 지키며 뺀다. 빼지 못한 것은 다음 프레임에 다시 본다.
+    const auto drop = [&](usize index) noexcept {
+        return objects.RemoveReferenceAt(world.Access(), Handle(), uses_, index).IsOk();
+    };
     // 알림을 받은 C++가 새로 시작한 것은 뒤에 붙고 다음 프레임에 본다.
     usize left = uses_.Size();
     for (usize index = 0; index < left;) {
-        const ObjectHandle handle = uses_[index].Handle();
-        const auto ended = world.With<SmartObjectUse>(handle, [](SmartObjectUse& use) noexcept {
+        const ObjectHandle handle = uses_[index];
+        const auto progress = world.With<SmartObjectUse>(handle, [](SmartObjectUse& use) noexcept {
+            if (use.finished_) {
+                return UseProgress::Reported;
+            }
+
             if (!use.task_ || !use.task_->IsFinished()) {
-                return false;
+                return UseProgress::Running;
             }
 
             use.succeeded_ = use.task_->WasSuccessful();
             use.abortReason_ = use.task_->AbortReason();
             use.finished_ = true;
             use.task_.Reset();
-            return true;
+            return UseProgress::JustEnded;
         });
-        if (!ended) {
-            // C++가 객체를 없앴다. 알릴 곳이 없다.
-            Drop(uses_, index);
-            --left;
-            continue;
-        }
-
-        if (!ended.Value()) {
+        if (progress && progress.Value() == UseProgress::Running) {
             ++index;
             continue;
         }
 
         // 스크립트가 알림을 받는 이 프레임 동안 붙잡는다. 자리를 얻지 못하면 바로 놓는다.
-        if (auto kept = ended_.TryPushBack(Move(uses_[index])); !kept) {
-            static_cast<void>(Fail("OnFrame", kept.Error()));
+        const bool ended = progress && progress.Value() == UseProgress::JustEnded;
+        if (ended) {
+            if (auto kept = objects.AddReference(world.Access(), Handle(), ended_, handle); !kept) {
+                static_cast<void>(Fail("OnFrame", kept.Error()));
+            }
         }
 
-        Drop(uses_, index);
-        --left;
+        if (drop(index)) {
+            --left;
+        } else {
+            ++index;
+        }
+
+        // C++가 없앤 객체는 알릴 곳이 없다.
+        if (!ended) {
+            continue;
+        }
+
         static_cast<void>(world.With<SmartObjectUse>(handle, [&](SmartObjectUse& use) noexcept {
             use.finished.Broadcast(EventContext{world.Objects(), world.Access(), handle});
         }));

@@ -142,7 +142,8 @@
 
 1. **정적 축소 묶음**(S 1385–1740행): Termination, Percent Triangles, Max Triangles Count, Percent Vertices, Max Vertices Count, Welding Threshold, Base LOD, Apply Changes. 비율은 0–100으로 보인다. Base LOD 상한은 원본이 있으면 그 LOD 번호, 없으면 하나 앞이다.
 2. **LOD 더하기**(SM 5946행 `SetNumSourceModels`): 새 LOD의 `baseLod`는 바로 앞의 직접 만든 LOD이고, 삼각형 비율은 `0.5^(번호 − baseLod)`다. 줄이면 9.8절 3처럼 섹션 정보를 지운다.
-3. **스킨 메시**: LOD 수를 모아 Apply Changes로 쓴다. 적용할 것이 없으면 단추 글이 "Regenerate"이고 LOD를 다시 만든다. LOD가 하나이고 적용할 것이 없으면 글은 "Apply Changes"이고 꺼진다.
+3. **섹션 정보**: 쿠킹은 줄인 LOD의 섹션이 표에 모두 있을 때만 그 항목을 쓰고, 아니면 기준 LOD의 값을 쓴다(MeshAnimationAssets 5.7.2절). 그래서 줄인 LOD의 섹션 하나를 고치면 빠진 섹션도 기준의 값으로 함께 채우고, Details는 기준의 값을 보인다. 이 단계 전에는 앞 LOD를 줄이는 정적 LOD에서 섹션 하나만 고친 값이 쿠킹에 쓰이지 않는다.
+4. **스킨 메시**: LOD 수를 모아 Apply Changes로 쓴다. 적용할 것이 없으면 단추 글이 "Regenerate"이고 LOD를 다시 만든다. LOD가 하나이고 적용할 것이 없으면 글은 "Apply Changes"이고 꺼진다.
 
 ### 9.10 UE와 다른 점
 
