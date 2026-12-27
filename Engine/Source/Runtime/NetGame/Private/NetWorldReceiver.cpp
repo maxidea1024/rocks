@@ -31,10 +31,11 @@ NetValueContext ContextOf(NetStatBlock* stats) noexcept {
 NetWorldReceiver::NetWorldReceiver(World& world) noexcept
     : world_(world), placedObjects_(world), prefabStore_(world), received_(NetAllocator()),
       baseParts_(NetAllocator()), omitted_(NetAllocator()), components_(NetAllocator()),
-      toRelease_(NetAllocator()), rerooted_(NetAllocator()), levels_(NetAllocator()),
-      memberTypes_(NetAllocator()), memberStarts_(NetAllocator()), members_(NetAllocator()),
-      toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()),
-      toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()), toldLoosened_(NetAllocator()),
+      toRelease_(NetAllocator()), rerooted_(NetAllocator()), rootless_(NetAllocator()),
+      releasedCompanions_(NetAllocator()), levels_(NetAllocator()), memberTypes_(NetAllocator()),
+      memberStarts_(NetAllocator()), members_(NetAllocator()), toldLocal_(NetAllocator()),
+      toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()),
+      toldUnplaced_(NetAllocator()), toldLoosened_(NetAllocator()),
       toldNotSpawned_(NetAllocator()) {
 }
 
@@ -298,8 +299,11 @@ Result<NetFinishResult> NetWorldReceiver::FinishSpawn(NetObjectId id, ObjectHand
     }
 
     if (ending) {
-        // 시작하지 않은 Actor라 Ending 알림이 오지 않는다.
-        WarnDestroyed(root);
+        // 시작하지 않은 Actor라 Ending 알림이 오지 않는다. 딸린 것은 이쪽이 없애도 된다.
+        if (!IsCompanion(root)) {
+            WarnDestroyed(root);
+        }
+
         return Finished::Success({});
     }
 
@@ -383,6 +387,15 @@ void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
 }
 
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
+    if (const Received* entry = received_.Find(actor); entry != nullptr && entry->companion) {
+        // 처음부터 이쪽의 것이다. 자리를 나르던 것만 없앤다.
+        const ObjectHandle transform = entry->transform;
+        (void)received_.Erase(actor);
+        (void)releasedCompanions_.Add(actor); // 없으면 이쪽이 더한 component에 잘못 경고할 뿐이다
+        (void)world_.DropNetObject(actor, transform);
+        return;
+    }
+
     world_.DropActorEntityLinks(actor, &KeepsEntityLink, this);
     if (untouched_) {
         untouched_->Forget(actor); // 이제 이쪽이 바꿔도 된다
@@ -471,7 +484,8 @@ void NetWorldReceiver::OnActor(void* context, World& world, const ActorNotice& n
         self.CheckLocal(notice.actor);
         break;
     case ActorNoticeKind::ComponentAdded:
-        if (!self.IsReleased(notice.actor) && self.IsLocalCopy(notice.actor, notice.object)) {
+        if (!self.IsReleased(notice.actor) && !self.IsCompanion(notice.actor) &&
+            self.IsLocalCopy(notice.actor, notice.object)) {
             self.WarnLocal(notice.object);
         }
 
@@ -487,10 +501,12 @@ void NetWorldReceiver::OnActor(void* context, World& world, const ActorNotice& n
             self.untouched_->Forget(notice.actor);
         }
 
-        if (playing && !self.Find(notice.actor).IsNull() && !self.IsInLeavingLevel(notice.actor)) {
+        if (playing && !self.Find(notice.actor).IsNull() && !self.IsCompanion(notice.actor) &&
+            !self.IsInLeavingLevel(notice.actor)) {
             self.WarnDestroyed(notice.actor);
         }
 
+        (void)self.releasedCompanions_.Erase(notice.actor);
         break;
     case ActorNoticeKind::ComponentRemoving:
         // 서버가 뺀 부분은 이미 표에 없다.
@@ -507,7 +523,8 @@ void NetWorldReceiver::OnActor(void* context, World& world, const ActorNotice& n
 
 bool NetWorldReceiver::IsReleased(ObjectHandle actor) const noexcept {
     // 번호를 아직 받지 않았거나 서버가 닫은 레벨의 것은 여전히 서버의 것이다.
-    return world_.IsActorReceived(actor) && !world_.IsActorHeldByServer(actor);
+    return (world_.IsActorReceived(actor) && !world_.IsActorHeldByServer(actor)) ||
+           releasedCompanions_.Contains(actor);
 }
 
 bool NetWorldReceiver::IsLocalCopy(ObjectHandle actor, ObjectHandle component) const noexcept {
@@ -530,7 +547,7 @@ bool NetWorldReceiver::IsLocalCopy(ObjectHandle actor, ObjectHandle component) c
 void NetWorldReceiver::CheckLocal(ObjectHandle actor) noexcept {
     // 레벨에 놓인 Actor는 서버에도 있다. 저장된 component를 가릴 수 있으면 더한 것만 본다.
     const bool fromLevel = world_.IsActorFromLevel(actor);
-    if (world_.HasActorAuthority(actor) || IsReleased(actor) ||
+    if (world_.HasActorAuthority(actor) || IsReleased(actor) || IsCompanion(actor) ||
         (fromLevel && !world_.IsActorPlacedInNetLevel(actor))) {
         return;
     }

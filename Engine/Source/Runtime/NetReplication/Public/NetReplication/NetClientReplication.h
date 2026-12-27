@@ -686,7 +686,7 @@ private:
     static constexpr usize WholeObject = MaxSize;
     void AttachWriteGuard() noexcept;
     // 끝낸 부분이면 이쪽 코드의 쓰기를 보기 시작한다.
-    void WatchPart(const Part& part) noexcept;
+    void WatchPart(const Slot& slot, const Part& part) noexcept;
     void UnwatchState(NetStateRef ref) noexcept;
     void UnwatchParts(const Slot& slot) noexcept;
     void UnwatchAll() noexcept;

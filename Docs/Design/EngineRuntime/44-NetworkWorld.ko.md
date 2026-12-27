@@ -349,7 +349,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | --- | --- |
 | `World::TrackComponentTransform(component, ComponentTransformTracking)` | `None`·`State`·`Own`·`WithParent`. `State`는 켜짐, 보임, 게임에서 숨김만 적는다. `Own`은 자기 배치와 용접도, `WithParent`는 부모에서 전해진 것도 적는다. 속도는 적지 않는다. Actor의 추적과 따로다 |
 | `World::TakeMovedComponents(out)`·`MarkComponentMoved`·`TakeComponentTeleport` | Actor의 셋과 같은 규칙이다. 항목은 component와 소유 Actor와 순간이동 여부다. 소유 Actor의 루트가 바뀌면 추적하는 component를 모두 적는다 |
-| `World::MarkAttachedMoved(component)` | 그 아래에 붙은 다른 Actor와 추적하는 component를 적는다. 사이에 다른 component를 두고 붙은 것도 든다. 가리킬 수 있는지가 바뀌었을 때 복제 계층이 부르고, 루트를 바꿀 때는 World가 옛 루트와 새 루트에 한다 |
+| `World::MarkAttachedMoved(component)` | 그 아래에 붙은 다른 Actor와 추적하는 component를 적는다. 사이에 다른 component를 두고 붙은 것도 든다. 가리킬 수 있는지가 바뀌었을 때 복제 계층이 부른다. 루트를 바꿀 때는 World가 옛 루트와 새 루트에 하고, 부모가 바뀐 component에도 한다(붙임, 뗌, 부모가 없어짐). 그 위에 있는 것이 달라졌는데 이미 다시 계산할 것으로 적힌 자손과 부모의 이동을 적지 않는 것(`Own`)에는 다른 표시가 닿지 않는다. 한 번도 추적하지 않은 World는 훑지 않는다 |
 | `World::SetComponentMovedByServer(component, bool)` | 이 component의 배치를 서버에서 받는다. 루트라서 서버가 옮기는 것(`SetActorMovedByServer`)과 따로 켜고 끈다. 둘 가운데 하나라도 있으면 `SceneComponent::IsMovedByServer()`가 참이다. 루트라서인지만 묻는 것은 `IsRootMovedByServer()`다 |
 | `World::HoldComponentStart(component)` | 아직 등록하지 않은 component를 소유 Actor의 `FinishSpawning`이 함께 시작하지 않게 한다. `FinishAddingComponent`가 푼다. 붙을 곳을 기다리는 component에 쓴다 |
 

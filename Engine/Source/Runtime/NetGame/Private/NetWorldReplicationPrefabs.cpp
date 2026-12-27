@@ -51,6 +51,7 @@ StringView NetWorldReplication::WhyPrefabRefused(ObjectHandle actor) const noexc
 
 void NetWorldReplication::RefusePrefab(ObjectHandle actor, StringView why) noexcept {
     (void)world_.MarkActorReplicationRefused(actor);
+    NoteCannotLead(actor);
     const PrefabActorOrigin* origin = world_.FindPrefabOrigin(actor);
     // 에셋이 없는 원형은 장부의 칸으로 가른다.
     const Guid prefab = origin != nullptr ? origin->instance->prefab.value : Guid{};

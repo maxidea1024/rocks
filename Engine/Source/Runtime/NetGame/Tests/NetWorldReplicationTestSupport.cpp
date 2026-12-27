@@ -35,6 +35,12 @@ GameLogCounter::GameLogCounter(Allocator& allocator) noexcept : logs_(allocator,
 
 Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     const bool ours = event.category == StringView("NetGame");
+    if (ours && event.level == LogLevel::Warning && !expectedText.IsEmpty() &&
+        event.message.Contains(expectedText, StringComparison::CaseSensitive)) {
+        ++expected;
+        return Result<void>::Success();
+    }
+
     warnings += ours && event.level == LogLevel::Warning;
     errors += ours && event.level == LogLevel::Error;
     const bool below = event.category == StringView("NetRepl");
@@ -128,7 +134,7 @@ ServerWorld::~ServerWorld() {
 }
 
 Result<void> ServerWorld::Open() noexcept {
-    auto made = UniquePtr<NetWorldReplication>::TryMake(NetAllocator(), *world, nullptr);
+    auto made = UniquePtr<NetWorldReplication>::TryMake(NetAllocator(), *world, &stats);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

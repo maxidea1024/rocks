@@ -25,8 +25,10 @@ void NetClientReplication::AttachWriteGuard() noexcept {
     }
 }
 
-void NetClientReplication::WatchPart(const Part& part) noexcept {
-    if (writeGuard_ && part.made && part.finished) {
+void NetClientReplication::WatchPart(const Slot& slot, const Part& part) noexcept {
+    // 딸린 것은 만든 뒤로 이쪽 게임의 것이다.
+    const bool companion = slot.origin && slot.origin->Get().companion;
+    if (writeGuard_ && !companion && part.made && part.finished) {
         writeGuard_->Watch(store_.Object(part.ref));
     }
 }

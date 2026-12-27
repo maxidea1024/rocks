@@ -86,6 +86,8 @@ public:
     }
 
 private:
+    class Places;
+
     struct Target {
         ObjectHandle actor{};
         NetObjectId object{};
@@ -103,8 +105,6 @@ private:
                            NetPlacement& next) noexcept;
     // 자리를 복제하지 않도록 저장된 component인지다.
     bool IsKeptInPlace(const Target& target) const noexcept;
-    // link가 붙은 socket의 자리다. space가 Component면 parent 기준이다.
-    Transform SocketOf(ObjectHandle link, ObjectHandle parent, TransformSpace space) const noexcept;
     // link가 붙은 socket의 이름을 정한다. 보낼 수 없으면 거짓이고 한 번 알린다. 오류: OutOfMemory.
     Result<bool> FindSocket(const Target& target, ObjectHandle link, Name& name) noexcept;
     void WarnUnnamed(ObjectHandle component, ObjectHandle parent) noexcept;

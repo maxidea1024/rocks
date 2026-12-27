@@ -8,6 +8,7 @@
 #include <Core/Assert.h>
 #include <Core/Containers/InlineArray.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -24,10 +25,12 @@ NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noex
       componentStates_(world, replication_, placementSource_),
       owners_(world, replication_, &placements_), players_(NetAllocator()),
       baseParts_(NetAllocator()), components_(NetAllocator()), removedParts_(NetAllocator()),
-      refused_(NetAllocator()), toldPrefabs_(NetAllocator()), toldOverridden_(NetAllocator()),
-      toldLoose_(NetAllocator()), toldEntityFields_(NetAllocator()), toldTypes_(NetAllocator()),
-      toldParts_(NetAllocator()), levels_(NetAllocator()), gone_(NetAllocator()),
-      kept_(NetAllocator()), fresh_(NetAllocator()) {
+      refused_(NetAllocator()), groups_(NetAllocator()), waiting_(NetAllocator()),
+      queued_(NetAllocator()), toldPrefabs_(NetAllocator()), toldCompanions_(NetAllocator()),
+      toldCreated_(NetAllocator()), toldOverridden_(NetAllocator()), toldLoose_(NetAllocator()),
+      toldEntityFields_(NetAllocator()), toldTypes_(NetAllocator()), toldParts_(NetAllocator()),
+      levels_(NetAllocator()), gone_(NetAllocator()), kept_(NetAllocator()),
+      fresh_(NetAllocator()) {
 }
 
 NetWorldReplication::~NetWorldReplication() noexcept {
@@ -137,7 +140,8 @@ void NetWorldReplication::SyncPlayer(uint32 connection, ObjectHandle controller,
         }
     }
 
-    const NetObjectId object = replication_.Find(pawn);
+    // 딸린 것은 두 쪽이 저마다 움직인다. 조종하는 연결이 없다.
+    const NetObjectId object = IsCompanion(pawn) ? NetObjectId{} : replication_.Find(pawn);
     if (link.pawn != object) {
         // 그사이 다른 연결이 조종하기 시작했으면 그대로 둔다.
         if (replication_.ControllerOf(link.pawn) == connection) {
@@ -151,18 +155,70 @@ void NetWorldReplication::SyncPlayer(uint32 connection, ObjectHandle controller,
     }
 }
 
-Result<void> NetWorldReplication::SetObjectGroup(ObjectHandle actor, NetGroupId group) noexcept {
-    const NetObjectId object = replication_.Find(actor);
-    if (object.IsNull()) {
+NetGroupId NetWorldReplication::GroupOf(ObjectHandle actor) const noexcept {
+    const NetGroupId* group = groups_.Find(actor);
+    return group != nullptr ? *group : NetGroupId{};
+}
+
+Result<void> NetWorldReplication::SetActorGroup(ObjectHandle actor, NetGroupId group) noexcept {
+    if (!world_.HasActor(actor) || world_.IsPendingDestroy(actor)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    auto set = replication_.SetObjectGroup(object, group);
-    if (set) {
-        placements_.MarkChanged(actor);
+    if (!group.IsNull() && !replication_.Groups().Contains(group)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return set;
+    const NetGroupId previous = GroupOf(actor);
+    if (!group.IsNull()) {
+        if (auto kept = groups_.InsertOrAssign(actor, group); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+    }
+
+    const NetObjectId object = replication_.Find(actor);
+    if (!object.IsNull() && !replication_.IsCompanion(object)) {
+        if (auto set = replication_.SetObjectGroup(object, group); !set) {
+            if (previous.IsNull()) {
+                (void)groups_.Erase(actor);
+            } else {
+                *groups_.Find(actor) = previous;
+            }
+
+            return set;
+        }
+    }
+
+    if (group.IsNull()) {
+        (void)groups_.Erase(actor);
+    }
+
+    if (!object.IsNull()) {
+        placements_.MarkChanged(actor); // 딸린 것은 다음 패스에 따른다
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NetWorldReplication::RemoveGroup(NetGroupId group) noexcept {
+    // 등록하지 않은 것도 등록할 때 이 그룹을 쓴다. 시작하기 전에 없어진 것은 알림이 오지 않으므로
+    // 여기서 지운다.
+    bool used = false;
+    (void)groups_.EraseIf([&](const ObjectHandle& actor, const NetGroupId& known) noexcept {
+        const bool lives = world_.HasActor(actor) && !world_.IsPendingDestroy(actor);
+        used = used || (lives && known == group);
+        return !lives;
+    });
+
+    if (used) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (placements_.CompanionCount() != 0) {
+        FollowAudiences();
+    }
+
+    return replication_.RemoveGroup(group);
 }
 
 void NetWorldReplication::Prepare() noexcept {
@@ -172,14 +228,20 @@ void NetWorldReplication::Prepare() noexcept {
         Sweep();
     }
 
+    AdvanceCompanions();
     owners_.Recheck();
 }
 
 void NetWorldReplication::Capture(uint32 serverTick) noexcept {
+    FollowAudiences();
     placements_.Update();
     componentStates_.Update();
     JudgePlaced();
     auto captured = replication_.BeginPass(serverTick, Context());
+    if (stats_ != nullptr) {
+        stats_->Set(StatReplCompanions, static_cast<double>(placements_.CompanionCount()));
+    }
+
     // 이어지는 실패는 처음 한 번만 남긴다.
     if (!captured && !captureFailed_) {
         Log::Error(LogNetGame, "Some replicated objects could not be read this tick: {Error}",
@@ -218,6 +280,9 @@ void NetWorldReplication::WhyNotReplicated(ObjectHandle actor,
         out.AppendFormat("it could not be registered: {}", ErrorCodeName(*error));
     } else if (!enabled.Value()) {
         out.Append("Replicates is off (Actor::SetReplicated)");
+        if (const StringView why = WhyNoCompanion(actor); !why.IsEmpty()) {
+            out.Append("; ").Append(why);
+        }
     } else if (IsInUnknownLevel(actor)) {
         out.Append("its level was loaded before the server opened");
     } else if (const StringView why = WhyPrefabRefused(actor);
@@ -276,14 +341,16 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
         break;
     case ActorNoticeKind::ComponentAdded:
     case ActorNoticeKind::ComponentReplicationChanged:
-        // 등록하지 않은 Actor의 것은 등록할 때 읽는다.
-        if (const NetObjectId object = self.replication_.Find(notice.actor); !object.IsNull()) {
+        // 등록하지 않은 Actor의 것은 등록할 때 읽는다. 딸린 것의 component는 보내지 않는다.
+        if (const NetObjectId object = self.replication_.Find(notice.actor);
+            !object.IsNull() && !self.replication_.IsCompanion(object)) {
             (void)self.SyncComponent(notice.actor, object, notice.object);
         }
 
         break;
     case ActorNoticeKind::SubobjectAdded:
-        if (const NetObjectId object = self.replication_.Find(notice.actor); !object.IsNull()) {
+        if (const NetObjectId object = self.replication_.Find(notice.actor);
+            !object.IsNull() && !self.replication_.IsCompanion(object)) {
             self.AddPart(notice.actor, object, notice.object);
         }
 
@@ -294,9 +361,10 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
         break;
     case ActorNoticeKind::ReplicationStopped:
         if (notice.keepOnClients) {
-            self.StopObject(notice.actor);
+            self.LeaveOnClients(notice.actor);
         } else if (self.replication_.Find(notice.actor).IsNull()) {
             self.NoteGone(notice.actor, false);
+            self.NoteCannotLead(notice.actor);
         } else {
             self.Unregister(notice.actor);
         }
@@ -312,12 +380,20 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
     }
 
     const NetObjectId object = replication_.Find(actor);
+    if (replication_.IsCompanion(object)) {
+        SyncCompanion(actor, object);
+        return;
+    }
+
     if (!world_.WantsActorReplication(actor)) {
         // 레벨에 놓인 것은 클라이언트의 레벨에도 있으므로 남긴다.
         if (!object.IsNull() && world_.IsActorPlacedInNetLevel(actor)) {
-            StopObject(actor);
+            LeaveOnClients(actor);
         } else if (!object.IsNull()) {
             Unregister(actor);
+        } else {
+            NoteCannotLead(actor);
+            QueueCompanion(actor);
         }
 
         return;
@@ -462,6 +538,8 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
     if (!owners_.TryTrack(actor, object)) {
         sweep_ = true;
     }
+
+    NotePrefabReplicated(actor);
 }
 
 NetObjectDesc NetWorldReplication::DescOf(ObjectHandle actor,
@@ -471,11 +549,13 @@ NetObjectDesc NetWorldReplication::DescOf(ObjectHandle actor,
     desc.subobjects = baseParts_.View();
     desc.filter = FilterOf(settings);
     desc.keepWhenOutOfScope = settings.keepWhenOutOfScope;
+    desc.group = GroupOf(actor);
     return desc;
 }
 
 void NetWorldReplication::RefuseActor(ObjectHandle actor, ErrorCode error) noexcept {
     (void)world_.MarkActorReplicationRefused(actor);
+    NoteCannotLead(actor);
     (void)refused_.InsertOrAssign(actor, error); // 없으면 까닭만 모른다
     auto type = world_.Objects().AcquireType(world_.Access(), actor);
     Log::Error(LogNetGame, "Actor #{Slot} of {Type} cannot be replicated: {Error}", actor.slot,
@@ -513,6 +593,25 @@ void NetWorldReplication::StopObject(ObjectHandle actor) noexcept {
     owners_.Untrack(actor);
 }
 
+void NetWorldReplication::LeaveOnClients(ObjectHandle actor) noexcept {
+    if (replication_.Find(actor).IsNull()) {
+        owners_.Untrack(actor);
+        NoteCannotLead(actor);
+        return;
+    }
+
+    if (placements_.CompanionCount() != 0 || !waiting_.IsEmpty()) {
+        ROCKS_ASSERT(stopping_.IsNull()); // 끝내는 동안 게임 코드를 부르지 않는다
+        stopping_ = actor;
+        // 같은 프레임에 붙은 것은 아직 앞의 필터다. 맞추지 않으면 붙은 값으로 나가지 않는다.
+        FollowAudiences();
+        StopCompanionsOf(actor);
+        stopping_ = {};
+    }
+
+    StopObject(actor);
+}
+
 void NetWorldReplication::Unregister(ObjectHandle actor) noexcept {
     EndObject(actor);
     owners_.Untrack(actor);
@@ -531,6 +630,7 @@ void NetWorldReplication::OnEnding(ObjectHandle actor) noexcept {
     }
 
     (void)refused_.Erase(actor);
+    (void)groups_.Erase(actor);
     owners_.OnEnding(actor);
 }
 
@@ -723,8 +823,8 @@ void NetWorldReplication::Sweep() noexcept {
 
 void NetWorldReplication::RestartPlacement(ObjectHandle actor) noexcept {
     const Span<const NetObjectPart> parts = replication_.Parts(replication_.Find(actor));
-    if (parts.Size() < 2) {
-        return; // 등록하지 않았다
+    if (parts.Size() < 2 || IsCompanion(actor)) {
+        return; // 등록하지 않았거나, 언제나 처음에만 보낸다
     }
 
     // 1번 부분은 언제나 NetTransform이다. 이미 시작한 것이면 바뀌는 것이 없다.

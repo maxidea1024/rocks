@@ -850,6 +850,11 @@ NetObjectOrigin NetServerReplication::OriginOf(NetObjectId id) const noexcept {
     return has ? slots_[id.Index()].origin->Get() : NetObjectOrigin{};
 }
 
+bool NetServerReplication::IsCompanion(NetObjectId id) const noexcept {
+    return IsRegistered(id) && slots_[id.Index()].origin &&
+           slots_[id.Index()].origin->Get().companion;
+}
+
 uint32 NetServerReplication::OwnerOf(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].owner : 0;
 }
@@ -867,6 +872,11 @@ bool NetServerReplication::InScope(const Slot& slot, uint32 connection) const no
     return slot.state == SlotState::Live && Reaches(slot, connection);
 }
 
+bool NetServerReplication::IsInStreamedLevel(NetObjectId id) const noexcept {
+    const uint32 level = IsRegistered(id) ? slots_[id.Index()].level : 0;
+    return level != 0 && !levels_->IsPersistent(level);
+}
+
 bool NetServerReplication::IsSeenWith(NetObjectId child, NetObjectId parent) const noexcept {
     if (!IsRegistered(child) || !IsRegistered(parent)) {
         return false;
@@ -875,7 +885,7 @@ bool NetServerReplication::IsSeenWith(NetObjectId child, NetObjectId parent) con
     const Slot& inner = slots_[child.Index()];
     const Slot& outer = slots_[parent.Index()];
     // 그 레벨을 올리지 않은 연결에는 부모가 없다.
-    if (outer.level != 0 && outer.level != inner.level && !levels_->IsPersistent(outer.level)) {
+    if (outer.level != inner.level && IsInStreamedLevel(parent)) {
         return false;
     }
 
@@ -1033,6 +1043,72 @@ Result<void> NetServerReplication::SetFilter(NetObjectId id, NetObjectFilter fil
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> NetServerReplication::SetAudience(NetObjectId id,
+                                               const NetObjectAudience& audience) noexcept {
+    using Changed = Result<bool>;
+    RequireNotSending();
+    Slot* slot = SlotOf(id);
+    if (slot == nullptr || (audience.owner != 0 && ConnectionOf(audience.owner) == nullptr) ||
+        (!audience.group.IsNull() && !groups_.Contains(audience.group))) {
+        return Changed::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 index = id.Index();
+    const NetGroupId group = slot->group;
+    const uint32 owner = slot->owner;
+    const bool keep = audience.keepWhenOutOfScope || slot->level != 0;
+    const bool regrouped = group != audience.group;
+    const bool rescoped = slot->filter != audience.filter || slot->keepWhenOutOfScope != keep;
+    if (!regrouped && !rescoped && owner == audience.owner) {
+        return Changed::Success(false);
+    }
+
+    if (regrouped && !audience.group.IsNull()) {
+        if (auto added = groups_.TryAddUser(audience.group, index); !added) {
+            return Changed::Failure(added.Error());
+        }
+    }
+
+    // 하나씩 바꾸며 범위를 다시 정하면 계속 받을 연결이 그사이에 나간다.
+    slot->filter = audience.filter;
+    slot->keepWhenOutOfScope = keep;
+    slot->owner = audience.owner;
+    slot->group = audience.group;
+    if (regrouped || rescoped) {
+        NoteTouch(index, NetTouch::Group);
+    }
+
+    if (regrouped && !group.IsNull() && !HasFieldGroup(*slot, group)) {
+        groups_.RemoveUser(group, index);
+    }
+
+    if (owner != audience.owner) {
+        NoteTouch(index, NetTouch::Owner);
+    }
+
+    for (uint32 number = 1; number <= connections_.Size(); ++number) {
+        if (connections_[number - 1]) {
+            const bool revealed =
+                owner != audience.owner && (number == owner || number == audience.owner);
+            Rescope(number, index, revealed);
+        }
+    }
+
+    return Changed::Success(true);
+}
+
+Result<bool> NetServerReplication::CopyAudience(NetObjectId id, NetObjectId leader) noexcept {
+    if (!IsRegistered(leader)) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Slot& from = slots_[leader.Index()];
+    return SetAudience(id, {.filter = from.filter,
+                            .keepWhenOutOfScope = from.keepWhenOutOfScope,
+                            .owner = from.owner,
+                            .group = from.group});
 }
 
 Result<void> NetServerReplication::SetObjectGroup(NetObjectId id, NetGroupId group) noexcept {

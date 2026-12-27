@@ -1,5 +1,6 @@
 #include "WorldPlacedNetActorTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <World/PrefabOrigins.h>
 
 // prefab으로 만든 Actor의 출처와 배치 번호 시험이다(Docs/Design/GameNetworking 6.59절): 원형의

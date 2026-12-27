@@ -119,6 +119,9 @@ void NetWorldReplication::RefuseLevel(PlacedLevel& entry, StringView why,
                    "({Error})",
                    level.Name(), why, ErrorCodeName(error));
     });
+    // 명단에 없는 것도 든다. 끈 채 놓였다가 그사이 켠 것이다.
+    ForEachActorIn(world_, entry.level,
+                   [this](ObjectHandle actor) noexcept { NoteCannotLead(actor); });
 }
 
 Result<void> NetWorldReplication::TryAddLevel(PlacedLevel& entry) noexcept {

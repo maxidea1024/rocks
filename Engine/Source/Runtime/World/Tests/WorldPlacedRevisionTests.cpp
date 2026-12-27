@@ -1,5 +1,7 @@
 #include "WorldPlacedNetActorTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 놓인 Actor와 component의 판 번호와 구성 값의 시험이다(Docs/Design/GameNetworking 6.58절).
 namespace rocks::world_placed_revision_tests_file {
 

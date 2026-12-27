@@ -24,6 +24,7 @@ class NetServerReplication;
 class NetSessionClient;
 class NetSessionServer;
 class NetWorldReceiver;
+struct NetGroupId;
 struct NetHostShared;
 
 // 게임 하나의 네트워크다(Docs/Design/GameNetworking 5.11절). GameInstance마다 하나이고 World를 넘어
@@ -145,6 +146,21 @@ public:
     //   const uint32 link = host.ReplicationLinkOf(player.ConnectionId());
     //   replication.SetGroupMember(red.Value(), link, true);
     NetServerReplication* ServerReplication() noexcept;
+    // actor를 이 그룹에 든 연결에만 보낸다. null이면 풀어 준다. 거기에 붙은, 스스로는 복제하지 않는
+    // prefab의 Actor도 따라간다. actor가 없어질 때까지 남으므로 만들자마자 정할 수 있고, 복제를
+    // 껐다 켜도 그대로다. NetServerReplication의 것을 바로 부르면 그렇지 않다. 오류:
+    // ServerReplication이 null이면 NotReady, 살아 있는 Actor가 아니면 NotFound, 없는 그룹이면
+    // InvalidArgument, OutOfMemory.
+    //
+    // 사용 예:
+    //   auto flag = world.SpawnActor<Flag>();
+    //   host.SetActorGroup(flag.Value(), red.Value()); // 빨간 편에게만 보인다
+    //   host.SetActorGroup(flag, {});
+    Result<void> SetActorGroup(ObjectHandle actor, NetGroupId group) noexcept;
+    // 그룹을 없앤다. 오류: ServerReplication이 null이면 NotReady, 없는 그룹이면 InvalidArgument,
+    // 쓰는 Actor나 필드가 남았거나, 붙은 것이 아직 풀리지 않았으면(메모리가 없거나 붙은 곳의 등록을
+    // 기다린다) Busy다. 다음 송신 뒤에 다시 부른다.
+    Result<void> RemoveGroup(NetGroupId group) noexcept;
     // 접속자(NetPlayer::ConnectionId)의 NetServerReplication 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
 

@@ -594,7 +594,7 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
     }
 
     for (usize part = 0; part < slot.baseParts; ++part) {
-        WatchPart(slot.parts[part]);
+        WatchPart(slot, slot.parts[part]);
     }
 
     return failed;
@@ -629,7 +629,7 @@ bool NetClientReplication::FinishParts(Reach reach, uint32 index, Slot& slot,
                                                  store_.Object(part.ref));
         if (done) {
             NoteStep("finished", NetObjectId(index, slot.generation), number);
-            WatchPart(part);
+            WatchPart(slot, part);
             started = started || !IsPartPlace(slot, number);
             continue;
         }

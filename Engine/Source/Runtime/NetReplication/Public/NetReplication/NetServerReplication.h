@@ -39,6 +39,15 @@ struct NetBasePart {
     TypeId type{};
 };
 
+// 객체 하나를 받을 연결을 정하는 것이다(NetServerReplication::SetAudience).
+struct NetObjectAudience {
+    NetObjectFilter filter = NetObjectFilter::Always;
+    bool keepWhenOutOfScope = false;
+    // 0이면 없다.
+    uint32 owner = 0;
+    NetGroupId group{};
+};
+
 struct NetObjectDesc {
     ObjectHandle root{};
     // 기본 subobject다. 받는 쪽이 같은 타입의 객체를 만들면 같은 순서로 생기는 것이어야 한다.
@@ -226,6 +235,9 @@ public:
     // 등록할 때 준 출처다. 없거나 옛 번호면 빈 값이다. 등록을 풀 때까지 유효하다.
     ROCKS_NETREPLICATION_API NetObjectOrigin OriginOf(NetObjectId id) const noexcept;
 
+    // 딸린 것(NetObjectOrigin::companion)인지다. 옛 번호면 거짓이다.
+    ROCKS_NETREPLICATION_API bool IsCompanion(NetObjectId id) const noexcept;
+
     // 소유 연결이다. 없거나 옛 번호면 0이다.
     ROCKS_NETREPLICATION_API uint32 OwnerOf(NetObjectId id) const noexcept;
 
@@ -245,6 +257,15 @@ public:
     // InvalidArgument.
     ROCKS_NETREPLICATION_API Result<void> SetFilter(NetObjectId id, NetObjectFilter filter,
                                                     bool keepWhenOutOfScope) noexcept;
+
+    // filter, keepWhenOutOfScope, 소유 연결, 그룹을 한꺼번에 바꾼다. 계속 받을 연결은 끊기지
+    // 않는다. 바뀐 것이 있으면 참이다. 오류: 옛 번호나 없는 연결·그룹이면 InvalidArgument,
+    // OutOfMemory. 실패하면 바뀌지 않는다.
+    ROCKS_NETREPLICATION_API Result<bool> SetAudience(NetObjectId id,
+                                                      const NetObjectAudience& audience) noexcept;
+    // leader의 것과 같게 한다. leader가 바뀌어도 따라가지 않으므로 다시 부른다. 오류: 옛 번호면
+    // InvalidArgument, SetAudience의 오류.
+    ROCKS_NETREPLICATION_API Result<bool> CopyAudience(NetObjectId id, NetObjectId leader) noexcept;
 
     // 복제 그룹을 만든다. 오류는 NetGroupSet::TryAdd와 같다.
     //
@@ -333,6 +354,9 @@ public:
     // 답하므로 연결 수와 무관하다. 어느 한쪽이라도 등록되지 않았으면 거짓이다. 부모가 어떤 연결은
     // 올리지 않는 레벨에 놓였으면, 같은 레벨에 놓인 자식만 참이다.
     ROCKS_NETREPLICATION_API bool IsSeenWith(NetObjectId child, NetObjectId parent) const noexcept;
+    // 주 Level이 아닌 Level에 놓인 객체인지다. 그 Level을 올리지 않은 연결에는 없다. 옛 번호면
+    // 거짓이다.
+    ROCKS_NETREPLICATION_API bool IsInStreamedLevel(NetObjectId id) const noexcept;
 
     // 이 연결에 객체의 상태를 처음부터 다시 보낸다(받는 쪽이 checksum 불일치를 알렸을 때). 연결이
     // 객체를 모르면 아무것도 하지 않는다.
@@ -396,6 +420,12 @@ public:
     // 등록된 루트의 수다.
     uint32 ObjectCount() const noexcept {
         return liveCount_;
+    }
+
+    // 하나를 더 등록할 번호가 남았는지다. 거짓이면 Register가 CapacityExceeded로 실패한다. 없앤
+    // 객체의 번호는 모든 연결이 그것을 안 뒤에 돌아온다.
+    bool HasFreeNumber() const noexcept {
+        return freeCount_ != 0 || slots_.Size() < maxObjects_;
     }
 
     // 파괴의 확인을 기다리느라 다시 쓰지 못하는 자리다. StopReplication으로 끝낸 자리는 먼저 끝낸

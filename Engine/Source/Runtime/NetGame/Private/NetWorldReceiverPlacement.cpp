@@ -92,6 +92,17 @@ double SpeedOf(const Vec3d& velocity) noexcept {
 
 } // namespace
 
+NetWorldReceiver::CompanionPlace
+NetWorldReceiver::CompanionPlace::Of(const NetPlacement& placement) noexcept {
+    return CompanionPlace{.follows = placement.follows,
+                          .mode = placement.mode,
+                          .target = placement.target,
+                          .declared = placement.declared,
+                          .parent = placement.parent.Handle(),
+                          .part = placement.part.Handle(),
+                          .socket = placement.socket};
+}
+
 bool NetWorldReceiver::ReadPlacement(const Received& entry, ReceivedState& out) const noexcept {
     auto read = world_.With<NetTransform>(entry.transform, [&](NetTransform& value) noexcept {
         out.placement = value.Placement();
@@ -167,7 +178,7 @@ NetWorldReceiver::FindDestination(NetObjectId id, usize part,
     }
 
     // 이쪽에 없는 component는 기다려도 오지 않는다. 부모의 루트로 대신한다.
-    to.component = RootOf(world_, parent);
+    to.component = LastingRootOf(world_, parent);
     if (own && starting && to.component.IsNull()) {
         to.ready = false; // 루트를 시작하며 만드는 Actor다
         return to;
@@ -193,6 +204,10 @@ bool NetWorldReceiver::FindWantedParent(ObjectHandle component,
             return false;
         }
 
+        if (IsCompanionSettled(*entry, state.placement)) {
+            return false; // 값이 다시 오지 않는다
+        }
+
         placement = state.placement;
     } else {
         ReceivedPart received;
@@ -204,7 +219,7 @@ bool NetWorldReceiver::FindWantedParent(ObjectHandle component,
         placement = received.placement;
     }
 
-    if (!placement.Follows() || placement.mode == NetPlacementMode::None) {
+    if ((!placement.Follows() && !entry->companion) || placement.mode == NetPlacementMode::None) {
         return false;
     }
 
@@ -288,7 +303,8 @@ NetPlacementAnswer NetWorldReceiver::AskAbove(ObjectHandle component, ObjectHand
 NetPlacementAnswer NetWorldReceiver::PlacementOf(NetObjectId id, ObjectHandle root) const noexcept {
     const Received* entry = received_.Find(root);
     ReceivedState state;
-    if (entry == nullptr || !ReadPlacement(*entry, state)) {
+    if (entry == nullptr || !ReadPlacement(*entry, state) ||
+        IsCompanionSettled(*entry, state.placement)) {
         return NetPlacementAnswer{};
     }
 
@@ -340,11 +356,16 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
     }
 
     const NetPlacement& placement = state.placement;
+    if (IsCompanionSettled(*entry, placement)) {
+        return true;
+    }
+
     const bool follows = placement.Follows();
     // 자리가 없으면 속도도 없다. 위치를 복제하지 않는, 레벨에 놓인 물체를 멈추지 않는다.
     const bool hasPlace = placement.mode != NetPlacementMode::None;
-    // 레벨에 놓인 것은 처음 자리를 정한 적이 없고, 저장된 대로 서버가 옮기는 것일 수 있다.
-    const bool settled = entry->placed || !entry->bound;
+    // 레벨에 놓인 것은 처음 자리를 정한 적이 없고, 저장된 대로 서버가 옮기는 것일 수 있다. 딸린
+    // 것은 붙이는 일이 남아 있다.
+    const bool settled = !entry->companion && (entry->placed || !entry->bound);
     if (!follows && settled && entry->follows == placement.follows) {
         // 이쪽이 옮기는 객체다. 처음 자리는 끝내기 전에 정했고 처음 속도만 준다.
         if (!entry->placed) {
@@ -364,11 +385,17 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
         (void)world_.SetActorMovedByServer(root, true);
     }
 
-    if (hasPlace && !MoveRoot(id, root, *entry, placement, speed)) {
+    bool moved = !hasPlace;
+    if (hasPlace && !MoveRoot(id, root, *entry, placement, speed, moved)) {
         return false;
     }
 
+    if (entry->companion && !moved) {
+        return true; // 놓았다고 적으면 루트가 생겨도 놓지 않는다
+    }
+
     entry->placed = true;
+    entry->companionPlace = CompanionPlace::Of(placement);
     entry->follows = placement.follows;
     entry->teleports = placement.teleports;
     if (!follows) {
@@ -383,10 +410,14 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
 }
 
 bool NetWorldReceiver::MoveRoot(NetObjectId id, ObjectHandle actor, Received& entry,
-                                const NetPlacement& placement, double speed) noexcept {
-    const ObjectHandle root = RootOf(world_, actor);
+                                const NetPlacement& placement, double speed, bool& moved) noexcept {
+    const ObjectHandle root = LastingRootOf(world_, actor);
     if (root.IsNull()) {
-        // 루트가 생기면 다시 온다(World::TakeRerootedActors).
+        // 루트가 생기면 다시 온다. 받은 것은 World::TakeRerootedActors가 알린다.
+        if (entry.companion && !NoteRootless(actor, actor)) {
+            return false;
+        }
+
         return FindDestination(id, 0, placement).ready;
     }
 
@@ -394,13 +425,15 @@ bool NetWorldReceiver::MoveRoot(NetObjectId id, ObjectHandle actor, Received& en
     MoveRequest request;
     request.named = actor;
     request.component = root;
-    request.restarts = !sameRoot || entry.teleports != placement.teleports;
+    // 딸린 것은 그사이 이쪽이 움직였다.
+    request.restarts = !sameRoot || entry.companion || entry.teleports != placement.teleports;
     request.reach = JumpDistance + JumpSeconds * math::Max(speed, entry.speed);
     if (!MoveTo(id, placement, request)) {
         return false;
     }
 
-    if (auto after = LocationOf(root); after && request.moved) {
+    moved = request.moved;
+    if (auto after = LocationOf(root); after && moved) {
         NoteSample(entry, root, request.parent, after.Value(), request.restarts);
     }
 
@@ -433,6 +466,10 @@ bool NetWorldReceiver::MoveTo(NetObjectId id, const NetPlacement& placement,
     if (to.lost) {
         ReportLostTarget(request.named, placement.parent.Handle());
         if (to.component.IsNull()) {
+            if (!NoteRootless(world_.GetOwningActor(component), placement.parent.Handle())) {
+                return false;
+            }
+
             DetachInPlace(world_, component);
             return true;
         }
@@ -499,7 +536,8 @@ bool NetWorldReceiver::Hold(NetObjectId id, ObjectHandle root) noexcept {
     SettleSavedParts(id, root);
     const Received* entry = received_.Find(root);
     ReceivedState state;
-    if (entry == nullptr || !ReadPlacement(*entry, state)) {
+    if (entry == nullptr || !ReadPlacement(*entry, state) ||
+        IsCompanionSettled(*entry, state.placement)) {
         return false;
     }
 
@@ -544,7 +582,31 @@ bool NetWorldReceiver::UseFinalPlace(NetObjectId, ObjectHandle root) noexcept {
     return entry->usesFinalPlace;
 }
 
+bool NetWorldReceiver::NoteRootless(ObjectHandle actor, ObjectHandle rootless) noexcept {
+    for (const RootlessPlace& entry : rootless_) {
+        if (entry.actor == actor && entry.rootless == rootless) {
+            return true;
+        }
+    }
+
+    return static_cast<bool>(rootless_.TryPushBack({.actor = actor, .rootless = rootless}));
+}
+
 void NetWorldReceiver::RequestRerooted() noexcept {
+    for (usize index = rootless_.Size(); index-- > 0;) {
+        const RootlessPlace entry = rootless_[index];
+        const NetObjectId id = Find(entry.actor);
+        const bool rooted = !LastingRootOf(world_, entry.rootless).IsNull();
+        if (rooted && !id.IsNull()) {
+            replication_->RequestPlace(id);
+            replication_->RequestPlaceParts(id);
+        }
+
+        if (rooted || id.IsNull() || !world_.HasActor(entry.rootless)) {
+            (void)rootless_.TryRemoveAtSwap(index);
+        }
+    }
+
     if (!world_.TakeRerootedActors(rerooted_)) {
         return; // 적힌 것은 World에 남아 있다
     }
@@ -595,7 +657,7 @@ void NetWorldReceiver::ReportLostTarget(ObjectHandle object, ObjectHandle parent
 
 void NetWorldReceiver::ReportLoosened(ObjectHandle loose, ObjectHandle moved) noexcept {
     const ObjectHandle actor = world_.GetOwningActor(loose);
-    if (Find(actor).IsNull()) {
+    if (Find(actor).IsNull() || IsCompanion(actor)) {
         return; // 이쪽의 것이다. 서버가 옮기면 따라간다
     }
 

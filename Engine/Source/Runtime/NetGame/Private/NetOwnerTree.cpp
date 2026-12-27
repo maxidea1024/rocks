@@ -230,7 +230,11 @@ void NetOwnerTree::Refresh(uint32 root) noexcept {
     uint32 index = root;
     while (true) {
         const NetObjectId object = nodes_[index].object;
-        if (!object.IsNull() && replication_.IsRegistered(object)) {
+        if (replication_.IsCompanion(object)) {
+            if (placements_ != nullptr) {
+                placements_->MarkChanged(nodes_[index].actor);
+            }
+        } else if (!object.IsNull() && replication_.IsRegistered(object)) {
             const uint32 connection = ConnectionOf(index);
             // 넘어가면 앞 소유자에게 계속 간다.
             if (replication_.OwnerOf(object) != connection) {

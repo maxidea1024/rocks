@@ -1,5 +1,6 @@
 #include "WorldPlacedNetActorTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <World/Private/LevelGraphTestAccess.h>
 
 // 레벨에 놓인 Actor의 명단이 다른 일과 겹칠 때의 시험이다(Docs/Design/EngineRuntime 44.16절, 게임

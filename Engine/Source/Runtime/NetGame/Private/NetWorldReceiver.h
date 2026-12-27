@@ -7,6 +7,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetGame/NetComponentState.h>
 #include <NetGame/NetTransform.h>
@@ -105,6 +106,27 @@ public:
     void WhyNotReplicated(ObjectHandle actor, StringBuilderBase& out) const noexcept;
 
 private:
+    // 이쪽에 루트가 없어 놓지 못한 것이다. 둘이 같으면 자기의 루트다.
+    struct RootlessPlace {
+        ObjectHandle actor{};
+        ObjectHandle rootless{};
+    };
+
+    // 딸린 것을 마지막으로 놓은 곳이다. 이쪽 객체로 적는다. 부모가 새로 생기면 번호가 같아도
+    // 다르다.
+    struct CompanionPlace {
+        uint8 follows = 0;
+        NetPlacementMode mode = NetPlacementMode::None;
+        NetPlacementTarget target = NetPlacementTarget::Root;
+        uint16 declared = 0;
+        ObjectHandle parent{};
+        ObjectHandle part{};
+        Name socket{};
+
+        static CompanionPlace Of(const NetPlacement& placement) noexcept;
+        friend bool operator==(const CompanionPlace&, const CompanionPlace&) noexcept = default;
+    };
+
     struct Received {
         // follows의 처음 값이다. 받은 값과 언제나 다르다.
         static constexpr uint8 NoFollows = 0xFF;
@@ -124,6 +146,7 @@ private:
         // 서버가 만들고 없애기만 하는 것이다(NetObjectOrigin::companion). 처음 자리에 놓은 뒤로는
         // 이쪽이 움직인다.
         bool companion = false;
+        CompanionPlace companionPlace;
         // Place를 마친 적이 있다.
         bool placed = false;
         // 붙을 곳이 오지 않아 서버가 끝낼 때의 월드 자리를 쓴다.
@@ -273,6 +296,17 @@ private:
     // 한 번 한다.
     void SettleSavedParts(NetObjectId id, ObjectHandle root) noexcept;
 
+    bool IsCompanion(ObjectHandle actor) const noexcept {
+        const Received* entry = received_.Find(actor);
+        return entry != nullptr && entry->companion;
+    }
+
+    // 딸린 것을 이미 placement대로 놓았는지다. 그 뒤로는 이쪽 게임이 옮기고 떼어도 그대로 둔다.
+    static bool IsCompanionSettled(const Received& entry, const NetPlacement& placement) noexcept {
+        return entry.companion && entry.placed &&
+               entry.companionPlace == CompanionPlace::Of(placement);
+    }
+
     // 이쪽이 없앤다. 게임이 없앤 것으로 알리지 않는다.
     void Discard(ObjectHandle actor) noexcept;
     void Release(ObjectHandle actor) noexcept;
@@ -293,8 +327,9 @@ private:
     // 끝내기 전에 처음 자리와, 서버가 옮기는지를 정한다.
     void PrepareSpawn(NetObjectId id, ObjectHandle root) noexcept;
     // 루트를 받은 자리로 옮긴다. speed는 옮기기 전의 빠르기다. 다음에 다시 해야 하면 거짓이다.
+    // moved는 받은 값대로 옮겼는지다. 참을 돌려주고도 거짓이면 이쪽에 루트가 아직 없다.
     bool MoveRoot(NetObjectId id, ObjectHandle actor, Received& entry,
-                  const NetPlacement& placement, double speed) noexcept;
+                  const NetPlacement& placement, double speed, bool& moved) noexcept;
     // MoveTo에 넘기는 것이다.
     struct MoveRequest {
         // 배치 부분의 번호다. 루트면 0이다.
@@ -348,6 +383,8 @@ private:
                     bool restarts) noexcept;
     // 루트가 바뀐 Actor를 다시 옮기게 한다.
     void RequestRerooted() noexcept;
+    // actor의 배치가 rootless에 루트가 생기기를 기다린다. 메모리가 없으면 거짓이다.
+    bool NoteRootless(ObjectHandle actor, ObjectHandle rootless) noexcept;
 
     StringView TypeNameOf(ObjectHandle object, TypeId& id) const noexcept;
     // object는 붙는 Actor나 component다.
@@ -384,6 +421,9 @@ private:
     Array<ObjectHandle> toRelease_;
     // RequestRerooted가 쓰는 자리다.
     Array<ObjectHandle> rerooted_;
+    Array<RootlessPlace> rootless_;
+    // 서버가 놓은 딸린 것이다. 없어질 때까지 있다. 받은 Actor는 World가 기억한다.
+    HashSet<ObjectHandle> releasedCompanions_;
     // NetComponentState::placement다.
     Guid partPlacementField_{};
     Array<ReceivedLevel> levels_;

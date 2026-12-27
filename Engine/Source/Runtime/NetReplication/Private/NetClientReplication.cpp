@@ -1,6 +1,7 @@
 #include "NetClientReferences.h"
 #include "NetClientWriteGuard.h"
 #include "NetCompareReferences.h"
+#include "NetCorruptRead.h"
 #include "NetFieldChange.h"
 #include "NetReplicationLog.h"
 #include "NetStateWire.h"
@@ -25,11 +26,6 @@ void Count(const NetValueContext& context, const NetStat& stat) noexcept {
     if (context.stats != nullptr) {
         context.stats->Add(stat);
     }
-}
-
-Result<void> Corrupt(NetBitReader& reader) noexcept {
-    reader.MarkFailed();
-    return Result<void>::Failure(ErrorCode::CorruptData);
 }
 
 } // namespace

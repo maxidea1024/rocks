@@ -1,4 +1,5 @@
 #include "NetClientReferences.h"
+#include "NetCorruptRead.h"
 #include "NetLevelWire.h"
 #include "NetReplicationLog.h"
 
@@ -18,11 +19,6 @@ namespace {
 constexpr uint64 MaxStepNs = 250'000'000;
 constexpr uint64 WaitLimitNs = 5'000'000'000;
 constexpr uint32 WaitLimitSeconds = 5;
-
-Result<void> Corrupt(NetBitReader& reader) noexcept {
-    reader.MarkFailed();
-    return Result<void>::Failure(ErrorCode::CorruptData);
-}
 
 } // namespace
 
@@ -746,7 +742,7 @@ Result<void> NetClientLevels::TryBind(Level& level, const Binding& binding) noex
         owner_->store_.SetObject(part.ref, parts[number]);
         part.made = true;
         part.finished = true;
-        owner_->WatchPart(part);
+        owner_->WatchPart(slot, part);
         // 이 객체를 기다리던 참조다.
         owner_->RewriteUsers(
             NetObjectReference{.object = binding.id, .part = static_cast<uint32>(number)});

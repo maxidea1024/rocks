@@ -39,7 +39,9 @@ uint8 AbsoluteFlags(const SceneComponent& component) noexcept {
 NetAttachment NetPlacementSource::Find(NetObjectId object, ObjectHandle component) const noexcept {
     const ObjectHandle owner = world_.GetOwningActor(component);
     const NetObjectId parent = replication_.Find(owner);
-    if (parent.IsNull() || !replication_.IsSeenWith(object, parent)) {
+    // 딸린 것은 만든 뒤로 두 쪽이 저마다 움직이므로 딸린 것만 거기에 붙는다(6.59절).
+    if (parent.IsNull() || !replication_.IsSeenWith(object, parent) ||
+        (replication_.IsCompanion(parent) && !replication_.IsCompanion(object))) {
         return NetAttachment{.parent = owner};
     }
 

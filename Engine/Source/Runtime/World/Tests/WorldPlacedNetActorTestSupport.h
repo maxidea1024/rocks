@@ -20,7 +20,6 @@
 #include <World/WorldSaveSource.h>
 #include <WorldTestFixtures/PlacedActorFixture.generated.h>
 #include <WorldTestFixtures/PrefabOverrideFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <stdio.h>
 
 // 레벨에 놓인 Actor의 명단 시험이 함께 쓰는 장면이다(WorldPlacedNetActorTests.cpp,
@@ -230,11 +229,13 @@ enum RosterMember : usize {
     MemberCount
 };
 
+// World와 WorldTestFixtures의 타입을 등록한다.
+bool RegisterRosterTypes(ModuleRegistration& modules) noexcept;
+
 struct RosterScene {
     RosterScene() noexcept
         : failing(allocator), types(allocator), modules(types, allocator), bytes(allocator) {
-        ready = RegisterWorldTypes(modules).IsOk() &&
-                generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk() && Author();
+        ready = RegisterRosterTypes(modules) && Author();
     }
 
     ~RosterScene() {

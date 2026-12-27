@@ -71,7 +71,8 @@ struct PrefabAuthor {
 
 // 두 World가 같은 prefab을 갖고 연결 하나로 이어진 것이다.
 struct PrefabLink : PrefabAuthor, PlacementLink {
-    explicit PrefabLink(bool playing = true) noexcept;
+    explicit PrefabLink(bool playing = true, const NetServerReplicationDesc& desc = {},
+                        Span<const WorldSubsystemType> subsystems = {}) noexcept;
 
     enum class Sides : uint8 {
         Both,

@@ -8,6 +8,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetStatBlock.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ModuleTypeRegistrations.h>
 #include <Object/ObjectRefs.h>
@@ -30,6 +31,9 @@ public:
 
     uint32 warnings = 0;
     uint32 errors = 0;
+    // 비어 있지 않으면 이 글이 든 NetGame의 경고는 expected로만 센다.
+    StringView expectedText;
+    uint32 expected = 0;
     // NetReplication이 남긴 오류다. 시작에 실패한 객체의 오류가 여기에 든다.
     uint32 replicationErrors = 0;
     // NetReplication의 경고와 Info다. 이쪽 코드의 쓰기, 오지 않는 참조, 적용 기록이 든다.
@@ -137,6 +141,7 @@ struct ServerWorld {
     // 클라이언트와 따로 갖는다. 이름은 글자로 건너간다.
     NamePool names{allocator};
     NetServerReplicationDesc desc;
+    NetStatBlock stats;
     UniquePtr<World> world;
     UniquePtr<NetWorldReplication> replication;
     // Send마다 하나씩 간다.

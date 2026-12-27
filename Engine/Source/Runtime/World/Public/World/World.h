@@ -902,6 +902,11 @@ public:
     //       Write(origin->instance->prefab, origin->root);
     //   }
     const PrefabActorOrigin* FindPrefabOrigin(ObjectHandle actor) const noexcept;
+    // actor를 스스로 복제하는 것으로 등록했다고 그 인스턴스에 적는다
+    // (PrefabInstanceOrigin::replicated). 처음이면 참이다. 출처가 없으면 거짓이다.
+    bool NotePrefabReplicated(ObjectHandle actor) noexcept;
+    // actor를 더는 함께 만든 것에 딸려 보내지 않는다(PrefabActorOrigin::companion).
+    void EndPrefabCompanion(ObjectHandle actor) noexcept;
     // actor의 component를 배치 번호로 가리키는지다. 명단이 있는 Level에 놓인 것과, prefab으로
     // 만들면서 번호를 받은 것(ActorAdoptOptions::prefabParts)이 참이다. 거짓이면 클래스가 선언한
     // subobject의 자리로 가리킨다.
@@ -1003,6 +1008,7 @@ public:
     // component 아래에 붙은 것 가운데 추적하는 다른 Actor와 추적하는 component(어느 Actor의
     // 것이든)를 움직인 것으로 적는다. 사이에 다른 component를 두고 붙은 것도 든다. 자리는
     // 그대로인데 붙은 곳을 가리키는 법이 바뀌었을 때(루트를 바꿈, 부분으로 더하거나 뺌) 부른다.
+    // component의 부모가 바뀌면 World가 부른다. 그 위의 Actor가 무엇인지 달라졌기 때문이다.
     // component 자신은 적지 않는다. 메모리가 없어도 잃지 않는다.
     void MarkAttachedMoved(ObjectHandle component) noexcept;
 
@@ -4502,6 +4508,8 @@ private:
     Array<ObjectHandle> movedComponents_;
     Array<ObjectHandle> rerootedActors_;
     bool movedActorsLost_ = false;
+    // Actor나 component를 추적한 적이 있다.
+    bool tracksPlacements_ = false;
     bool movedComponentsLost_ = false;
     bool rerootedActorsLost_ = false;
     // 서버에서 용접된 것으로 받은 primitive의 수다. 0이면 기다리는 자손을 찾지 않는다.

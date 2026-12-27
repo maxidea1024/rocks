@@ -83,7 +83,7 @@ struct NetPlacement {
 **이동 말고도 배치가 바뀌는 때.** 자기와, 자기에게 붙은 Actor들을 표시한다. 사이에 다른 component를 두고 붙은 것도 든다(`World::MarkAttachedMoved`). 가리킬 수 없는 component를 지나 위의 것을 가리키는 배치(6.35절)가 있기 때문이다.
 
 - Actor를 등록하거나 등록을 풀 때, 부분을 더하거나 뺄 때: 가리킬 수 있는지가 바뀐다.
-- 필터, 소유 연결, 그룹이 바뀔 때(`SetFilter`, 소유 트리의 `SetOwner`, `SetObjectGroup`): 받는 사람이 같은지가 바뀐다(6.30절).
+- 필터, 소유 연결, 그룹이 바뀔 때(`SetFilter`, 소유 트리의 `SetOwner`, `SetActorGroup`): 받는 사람이 같은지가 바뀐다(6.30절).
 - `replicateTransform`이 바뀔 때.
 - 부모가 루트를 바꿀 때: 옛 루트와 새 루트에 붙은 Actor. World가 표시한다.
 

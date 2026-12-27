@@ -75,6 +75,8 @@ struct PrefabInstanceOrigin {
     bool customFrame = false;
     bool layered = false;
     bool overridden = false;
+    // 스스로 복제하는 Actor를 등록한 적이 있다(World::NotePrefabReplicated).
+    bool replicated = false;
     // 함께 만든 Actor다. 없어진 것은 null이고 자리는 남는다.
     Array<ObjectHandle> actors;
     // 만들 때 override가 지운 루트 Actor의 번호다. 만든 뒤에 없앤 것은 넣지 않는다.
@@ -93,6 +95,7 @@ struct PrefabActorOrigin {
     // PrefabAdoptActor::componentCount다.
     uint32 componentCount = 0;
     // 복제를 끄고 ActorReplication::createOnClients를 켠 채 만들었고, 그 뒤로 복제를 켠 적이 없다.
+    // 복제가 World::EndPrefabCompanion으로 끄기도 한다.
     bool companion = false;
     // 원형에는 있지만 만들지 않은 component의 배치 번호다. 커지는 순서다.
     Array<uint16> removed;

@@ -104,8 +104,9 @@ void PrefabAuthor::Sort(Span<ObjectHandle> roots) noexcept {
     }
 }
 
-PrefabLink::PrefabLink(bool playing) noexcept
-    : PlacementLink(playing),
+PrefabLink::PrefabLink(bool playing, const NetServerReplicationDesc& desc,
+                       Span<const WorldSubsystemType> subsystems) noexcept
+    : PlacementLink(playing, subsystems, nullptr, desc),
       serverShelf(*server.world, server.types, server.names, server.objects),
       clientShelf(*client.world, client.types, client.names, client.objects) {
     client.receiver->SetPrefabSource(clientShelf);

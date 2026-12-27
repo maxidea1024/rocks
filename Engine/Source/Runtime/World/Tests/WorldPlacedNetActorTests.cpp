@@ -1,5 +1,7 @@
 #include "WorldPlacedNetActorTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 레벨에 놓인 Actor의 명단 시험이다(Docs/Design/EngineRuntime 44.16절, 게임 네트워킹 6.50절):
 // 무엇을 적는지, 두 World가 같은 것을 얻는지, Placed 알림의 때, 되돌림, 배치 펼치기, 저장, 재생성,
 // 다시 올리기의 부탁이다.

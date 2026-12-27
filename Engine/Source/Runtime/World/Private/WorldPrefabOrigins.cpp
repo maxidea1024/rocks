@@ -16,6 +16,23 @@ const PrefabActorOrigin* World::FindPrefabOrigin(ObjectHandle actor) const noexc
                                                                            : nullptr;
 }
 
+bool World::NotePrefabReplicated(ObjectHandle actor) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr || !record->prefab || !record->prefab->instance) {
+        return false;
+    }
+
+    const bool first = !record->prefab->instance->replicated;
+    record->prefab->instance->replicated = true;
+    return first;
+}
+
+void World::EndPrefabCompanion(ObjectHandle actor) noexcept {
+    if (ActorRecord* record = FindActorRecord(actor); record != nullptr && record->prefab) {
+        record->prefab->origin.companion = false;
+    }
+}
+
 bool World::UsesPlacedIndices(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     return record != nullptr && (record->prefabIndices || IsActorPlacedInNetLevel(actor));

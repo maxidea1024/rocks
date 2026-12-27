@@ -1,5 +1,6 @@
 #include "NetPlacedLinkTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>

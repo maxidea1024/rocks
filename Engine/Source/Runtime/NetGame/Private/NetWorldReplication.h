@@ -11,6 +11,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Containers/InlineArray.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetServerLevels.h>
@@ -60,10 +61,15 @@ public:
     // 메모리가 없어 못 적은 것은 다음에 다시 한다.
     void SyncPlayer(uint32 connection, ObjectHandle controller, ObjectHandle pawn) noexcept;
 
-    // 등록한 actor를 이 그룹에 든 연결에만 보낸다. 붙은 것의 배치도 다시 정하므로
-    // NetServerReplication의 것 대신 이것을 부른다. 오류: 등록한 Actor가 아니면 NotFound,
-    // NetServerReplication::SetObjectGroup의 오류.
-    Result<void> SetObjectGroup(ObjectHandle actor, NetGroupId group) noexcept;
+    // actor를 이 그룹에 든 연결에만 보낸다. 붙은 것의 배치도 다시 정하므로 NetServerReplication의
+    // 것 대신 이것을 부른다. 아직 등록하지 않았으면 등록할 때 쓴다. 딸린 것은 붙은 곳이 없을 때
+    // 쓴다. 오류: 살아 있는 Actor가 아니면 NotFound, 없는 그룹이면 InvalidArgument, OutOfMemory.
+    Result<void> SetActorGroup(ObjectHandle actor, NetGroupId group) noexcept;
+    // 그룹을 없앤다. 방금 푼 그룹을 딸린 것이 아직 따르고 있을 수 있으므로 NetServerReplication의
+    // 것 대신 이것을 부른다. 오류: NetServerReplication::RemoveGroup의 오류. 딸린 것을 맞출
+    // 메모리가 없었을 때와, 등록을 기다리는 것에 붙은 딸린 것이 앞의 그룹을 지키고 있을 때도
+    // Busy다.
+    Result<void> RemoveGroup(NetGroupId group) noexcept;
 
     // 못 한 등록과 알림이 오지 않는 소유 변경을 처리한다. Capture 앞에 부른다.
     void Prepare() noexcept;
@@ -204,13 +210,62 @@ private:
     // actor를 다시 등록하지 않게 한다. prefab마다, 까닭마다 한 번 알린다. why는 사라지지 않아야
     // 한다.
     void RefusePrefab(ObjectHandle actor, StringView why) noexcept;
-    // 클라이언트에 알릴 출처다. prefab으로 만든 것이 아니면 비어 있다. 다음에 부를 때까지
-    // 유효하다. 오류: OutOfMemory.
+    // 클라이언트에 알릴 출처다. prefab으로 만든 것이 아니면 비어 있다. companion은 정하지 않는다.
+    // 다음에 부를 때까지 유효하다. 오류: OutOfMemory.
     Result<NetObjectOrigin> OriginOf(ObjectHandle actor) noexcept;
     // 등록한 actor가 클라이언트에서 다르게 보일 까닭이 있으면 알린다. 기본 부분은 baseParts_다.
     void CheckPrefabActor(ObjectHandle actor) noexcept;
     // 레벨 인스턴스 안에 만든 actor가 SoftEntityId를 복제하는지 본다.
     void CheckEntityFields(ObjectHandle actor) noexcept;
+
+    // --- 딸린 Actor(NetWorldReplicationCompanions.cpp) ---
+
+    // 딸린 것으로 등록했는지다.
+    bool IsCompanion(ObjectHandle actor) const noexcept {
+        return replication_.IsCompanion(replication_.Find(actor));
+    }
+
+    // 딸린 것이 될 수 있는 actor를 줄에 넣는다. 될 수 없거나 아직 때가 아니면 아무 일도 하지
+    // 않는다.
+    void QueueCompanion(ObjectHandle actor) noexcept;
+    // 줄에 넣는다. 메모리가 없으면 다음 Prepare가 모두 다시 본다.
+    void Enqueue(ObjectHandle actor) noexcept;
+    // actor를 스스로 복제하는 것으로 등록했다. 함께 만든 것 가운데 딸린 것을 줄에 넣는다.
+    void NotePrefabReplicated(ObjectHandle actor) noexcept;
+    // 줄에 있는 것을 등록한다. 못 한 것은 남는다.
+    void AdvanceCompanions() noexcept;
+    // 등록했거나 등록할 일이 없어졌으면 참이다. 딸린 것에 붙었으면 그것을 먼저 등록한다.
+    bool TryAddCompanion(ObjectHandle actor) noexcept;
+    // 남은 번호가 없다. 한 번 알리고 이 패스의 나머지를 미룬다.
+    void NoteNumbersFull() noexcept;
+    Result<void> RegisterCompanion(ObjectHandle actor) noexcept;
+    // actor를 딸린 것에서 빼고 prefab마다, 까닭마다 한 번 알린다. why는 사라지지 않아야 한다.
+    void RefuseCompanion(ObjectHandle actor, StringView why) noexcept;
+    // 등록한 딸린 것을 World가 바라는 대로 맞춘다. 스스로 복제하기 시작했으면 바꿔 등록한다.
+    void SyncCompanion(ObjectHandle actor, NetObjectId object) noexcept;
+    // actor가 붙은 곳에서 위로 가며 처음 만나는, 스스로 복제하는 Actor다. 아직 등록되지 않은
+    // 것일 수 있다. 그런 것이 없으면 루트끼리 이어진 맨 위의 딸린 것(등록을 기다리는 것도
+    // 든다)이고, 그것도 없으면 null이다.
+    ObjectHandle LeaderOf(ObjectHandle actor) const noexcept;
+    // 딸린 것으로 등록되었거나 등록될 것인지다.
+    bool IsOrBecomesCompanion(ObjectHandle actor) const noexcept;
+    // 복제를 켰고 등록될 길이 있는지다. 끝내는 중인 것(stopping_)도 참이다.
+    bool CanReplicate(ObjectHandle actor) const noexcept;
+    // actor가 등록되지 않은 채 CanReplicate가 거짓이 되었다. 등록을 기다리던 딸린 것이 그 위의 것을
+    // 따르게 한다.
+    void NoteCannotLead(ObjectHandle actor) noexcept;
+    // 딸린 actor를 받는 연결을 붙은 곳의 것과 맞춘다. 바뀌었으면 참이다. 오류: OutOfMemory.
+    Result<bool> FollowAudience(ObjectHandle actor, NetObjectId object) noexcept;
+    // 움직인 딸린 것 모두를 맞춘다. 배치를 쓰기 앞에 부른다. 메모리가 없어 못 한 것은 표시가 남아
+    // 다음에 다시 한다.
+    void FollowAudiences() noexcept;
+    // actor를 클라이언트에 남기며 끝내기 앞이다. LeaderOf가 actor인 딸린 것을 가장 아래의 것부터
+    // 같은 방식으로 끝낸다.
+    void StopCompanionsOf(ObjectHandle actor) noexcept;
+    // component 아래의 것이다. component의 LeaderOf도 stopping_이어야 한다.
+    void StopCompanionsUnder(ObjectHandle component) noexcept;
+    // 등록하지 않은 actor가 딸린 것이 될 수 있으면 아직 아닌 까닭이고, 아니면 비어 있다.
+    StringView WhyNoCompanion(ObjectHandle actor) const noexcept;
 
     // --- Actor ---
 
@@ -222,10 +277,15 @@ private:
     void RefuseActor(ObjectHandle actor, ErrorCode error) noexcept;
     // baseParts_를 기본 부분으로 쓴다.
     NetObjectDesc DescOf(ObjectHandle actor, const ActorReplication& settings) noexcept;
+    // 정하지 않았으면 null이다.
+    NetGroupId GroupOf(ObjectHandle actor) const noexcept;
     void Unregister(ObjectHandle actor) noexcept;
     // 등록을 풀고 NetTransform과 상태 객체를 놓는다. 등록하지 않은 것이면 아무것도 하지 않는다.
     void EndObject(ObjectHandle actor) noexcept;
     void StopObject(ObjectHandle actor) noexcept;
+    // actor의 복제를 끝내고 클라이언트에 남긴다. 거기에 붙은 딸린 것도 함께 끝낸다. 등록한 적이
+    // 없으면 클라이언트에 남을 것도 없으므로 딸린 것은 그 위의 것을 따른다.
+    void LeaveOnClients(ObjectHandle actor) noexcept;
     void OnEnding(ObjectHandle actor) noexcept;
     // 모든 component를 SyncComponent로 맞추고 게임이 더한 객체 가운데 아직 없는 것을 더한다.
     // 클래스가 선언한 component의 상태 객체를 메모리가 없어 만들지 못했으면 거짓이다. 다음
@@ -272,8 +332,17 @@ private:
     Array<uint32> removedParts_;
     // 등록에 실패해 복제하지 않는 Actor와 그 오류다. Actor가 끝나거나 다시 해 볼 때까지다.
     HashMap<ObjectHandle, ErrorCode> refused_;
+    // SetActorGroup이 정한 것이다. 등록과 무관하게 Actor가 없어질 때까지 남는다.
+    HashMap<ObjectHandle, NetGroupId> groups_;
+    // 딸린 것으로 등록할 차례를 기다린다. queued_는 같은 것이다.
+    Array<ObjectHandle> waiting_;
+    HashSet<ObjectHandle> queued_;
+    // LeaveOnClients가 끝내는 중인 것이다. World에는 이미 복제를 멈춘 것으로 적혀 있다.
+    ObjectHandle stopping_;
     // 한 번 알린 것이다.
     Array<PrefabTold> toldPrefabs_;
+    Array<PrefabTold> toldCompanions_;
+    Array<Guid> toldCreated_;
     Array<Guid> toldOverridden_;
     Array<Guid> toldLoose_;
     Array<TypeId> toldEntityFields_;
@@ -299,6 +368,10 @@ private:
     bool toldPlaced_ = false;
     bool toldCustom_ = false;
     bool skipsUntouched_ = false;
+    // TryAddCompanion이 번호나 메모리가 없어 실패했다.
+    bool companionsFull_ = false;
+    // 딸린 것이 번호를 기다린다고 알렸다.
+    bool toldCompanionsWait_ = false;
     // 저장된 값을 담지 못한 적이 있다.
     bool lostKept_ = false;
 };
