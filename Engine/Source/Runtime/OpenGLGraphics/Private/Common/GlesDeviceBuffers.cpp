@@ -112,6 +112,7 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext, bool clipControl) noexcept
     features.indirectFirstInstance = false;
     features.multiDrawIndirect = false;
     features.textureCubeArray = true;
+    features.textureRegionCopyReinterpret = true;
     // 채널별 TEXTURE_SWIZZLE_R/G/B/A는 ES 3.0 core다. AnisotropicPoint는 LINEAR_MIPMAP_NEAREST에
     // 이방성(GL_EXT_texture_filter_anisotropic, 없으면 배율 1)을 더한다.
     features.textureViewSwizzle = true;

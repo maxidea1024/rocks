@@ -319,6 +319,8 @@ void MetalDevice::QueryCaps() noexcept {
     // 알리는 iOS 시뮬레이터 GPU에는 없다.
     features.textureCubeArray =
         [device supportsFamily:MTLGPUFamilyApple4] || [device supportsFamily:MTLGPUFamilyMac2];
+    // 블록 형식으로 바로 옮기는 blit은 없지만 버퍼를 거쳐 된다(CopyTextureRegion).
+    features.textureRegionCopyReinterpret = true;
     features.textureViewSwizzle = true;
     features.textureViewRanges = true;
     features.anisotropicPointFilter = true;

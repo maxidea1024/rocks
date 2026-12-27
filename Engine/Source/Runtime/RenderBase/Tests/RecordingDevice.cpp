@@ -15,12 +15,13 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       textureUses_(allocator), bufferUses_(allocator), heaps_(allocator),
       placedTextures_(allocator), placedBuffers_(allocator), buffers_(allocator),
       bufferStrides_(allocator), allocator_(allocator), textures_(allocator),
-      transitions_(allocator), structureBuilds_(allocator), bufferUpdates_(allocator),
-      splits_(allocator), pendingSplits_(allocator), pipelines_(allocator),
-      pipelineFormats_(allocator), boundPipelineFormats_(allocator), copyTargetFormats_(allocator),
-      drawDepthStates_(allocator), drawInputs_(allocator), passDepthTargets_(allocator),
-      swapChains_(allocator), shaders_(allocator), bufferViews_(allocator),
-      constantBuffers_(allocator), retired_(allocator), readbacks_(allocator),
+      transitions_(allocator), structureBuilds_(allocator), textureRegionCopies_(allocator),
+      bufferUpdates_(allocator), splits_(allocator), pendingSplits_(allocator),
+      pipelines_(allocator), pipelineFormats_(allocator), boundPipelineFormats_(allocator),
+      copyTargetFormats_(allocator), drawDepthStates_(allocator), drawInputs_(allocator),
+      passDepthTargets_(allocator), swapChains_(allocator), shaders_(allocator),
+      bufferViews_(allocator), constantBuffers_(allocator), retired_(allocator),
+      readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
@@ -1629,6 +1630,44 @@ Result<void> RecordingDevice::CopyTexture(TextureHandle destination,
     (void)destination;
     (void)source;
     return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> RecordingDevice::CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                                const TextureCopyRegion& region) noexcept {
+    const TextureState* to = textures_.Find(destination.slot);
+    const TextureState* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const auto describe = [](const TextureState& state) noexcept {
+        TextureDesc desc;
+        desc.dimension = state.dimension;
+        desc.width = state.width;
+        desc.height = state.height;
+        desc.arraySize = TextureArraySizeFromSlices(state.dimension, state.states.Slices());
+        desc.format = state.format;
+        desc.mipLevels = state.states.MipLevels();
+        desc.sampleCount = state.sampleCount;
+        return desc;
+    };
+    if (destination == source || to->view || from->view) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto layout = CheckTextureCopyRegion(Caps(), describe(*to), describe(*from), region);
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    if (auto pushed =
+            textureRegionCopies_.TryPushBack(TextureRegionCopy{destination, source, region});
+        !pushed) {
+        return pushed;
+    }
+
+    Record(Op::CopyTextureRegion, textureRegionCopies_.Size() - 1);
+    return Result<void>::Success();
 }
 
 Result<void> RecordingDevice::ClearWritableBufferView(BufferViewHandle view,

@@ -384,6 +384,49 @@ Result<void> VulkanDevice::CopyTexture(TextureHandle destination, TextureHandle 
     return Result<void>::Success();
 }
 
+Result<void> VulkanDevice::CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                             const TextureCopyRegion& region) noexcept {
+    platform::LockGuard lock(gate_);
+    if (!recording_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TextureRecord* to = textures_.Find(destination.slot);
+    TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const bool usable = destination != source && !to->isView && !from->isView &&
+                        !IsPassAttachment(destination.slot) && !IsPassAttachment(source.slot);
+    auto layout =
+        usable ? CheckTextureCopyRegion(Caps(), DescribeRecord(*to), DescribeRecord(*from), region)
+               : Result<TextureCopyLayout>::Failure(ErrorCode::InvalidArgument);
+    if (!layout) {
+        return FailCode(
+            "CopyTextureRegion", layout.Error(),
+            "texture region copy needs two distinct non-view 2D textures outside the current "
+            "pass, copyable formats and a region inside both mips");
+    }
+
+    SuspendRenderPass();
+    TrackTransition(*from, source.slot, {region.sourceMip, 1, region.sourceSlice, 1},
+                    ResourceAccess::CopySource, false);
+    TrackTransition(*to, destination.slot, {region.destinationMip, 1, region.destinationSlice, 1},
+                    ResourceAccess::CopyDestination, false);
+    // extent는 원본 texel이다. 대상이 블록 형식이면 texel 하나가 블록 하나를 덮는다(크기가 같은
+    // 형식 사이의 복사).
+    VkImageCopy copy = {};
+    copy.srcSubresource = {from->aspect, region.sourceMip, region.sourceSlice, 1};
+    copy.srcOffset = {region.sourceOffset.x, region.sourceOffset.y, 0};
+    copy.dstSubresource = {to->aspect, region.destinationMip, region.destinationSlice, 1};
+    copy.dstOffset = {region.destinationOffset.x, region.destinationOffset.y, 0};
+    copy.extent = {static_cast<uint32_t>(region.size.x), static_cast<uint32_t>(region.size.y), 1};
+    functions_.vkCmdCopyImage(frame_, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to->image,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    return Result<void>::Success();
+}
+
 Result<void> VulkanDevice::ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept {
     platform::LockGuard lock(gate_);
     if (!recording_) {

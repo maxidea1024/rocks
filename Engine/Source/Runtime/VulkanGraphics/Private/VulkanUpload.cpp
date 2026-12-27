@@ -462,16 +462,8 @@ Result<void> VulkanDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipL
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TextureDesc desc;
-    desc.dimension = record->dimension;
-    desc.width = record->width;
-    desc.height = record->height;
-    desc.depth = record->depth;
-    desc.arraySize = TextureArraySizeFromSlices(record->dimension, record->slices);
-    desc.format = record->format;
-    desc.mipLevels = record->mipLevels;
-    desc.sampleCount = record->sampleCount;
-    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    auto layout = CheckTextureRegion(DescribeRecord(*record), mipLevel, region, sourceRowPitch,
+                                     pixels.Size());
     if (!layout) {
         return Result<void>::Failure(layout.Error());
     }

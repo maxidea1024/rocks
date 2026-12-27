@@ -1320,6 +1320,103 @@ Result<void> MetalDevice::CopyTexture(TextureHandle destination, TextureHandle s
     return Result<void>::Success();
 }
 
+Result<void> MetalDevice::CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                            const TextureCopyRegion& region) noexcept {
+    platform::LockGuard lock(gate_);
+    if (!recording_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const auto attached = [this](TextureHandle handle) noexcept {
+        for (uint32 index = 0; index < target_.colorCount; ++index) {
+            if (target_.colors[index] == handle) {
+                return true;
+            }
+        }
+
+        return handle == target_.depth;
+    };
+    const bool usable = destination != source && !to->view && !from->view &&
+                        !attached(destination) && !attached(source);
+    auto layout =
+        usable ? CheckTextureCopyRegion(Caps(), DescribeRecord(*to), DescribeRecord(*from), region)
+               : Result<TextureCopyLayout>::Failure(ErrorCode::InvalidArgument);
+    if (!layout) {
+        auto failed =
+            Fail("texture region copy needs two distinct non-view 2D textures outside the current "
+                 "pass, copyable formats and a region inside both mips");
+        (void)failed;
+        return Result<void>::Failure(layout.Error());
+    }
+
+    const MTLOrigin sourceOrigin = MTLOriginMake(static_cast<NSUInteger>(region.sourceOffset.x),
+                                                 static_cast<NSUInteger>(region.sourceOffset.y), 0);
+    const MTLOrigin destinationOrigin =
+        MTLOriginMake(static_cast<NSUInteger>(region.destinationOffset.x),
+                      static_cast<NSUInteger>(region.destinationOffset.y), 0);
+    const MTLSize sourceSize = MTLSizeMake(static_cast<NSUInteger>(region.size.x),
+                                           static_cast<NSUInteger>(region.size.y), 1);
+    if (from->format == to->format) {
+        id<MTLBlitCommandEncoder> direct = BlitEncoder();
+        if (direct == nil) {
+            return Fail("MTLCommandBuffer blitCommandEncoder");
+        }
+
+        [direct copyFromTexture:from->texture.Get()
+                    sourceSlice:region.sourceSlice
+                    sourceLevel:region.sourceMip
+                   sourceOrigin:sourceOrigin
+                     sourceSize:sourceSize
+                      toTexture:to->texture.Get()
+               destinationSlice:region.destinationSlice
+               destinationLevel:region.destinationMip
+              destinationOrigin:destinationOrigin];
+        return Result<void>::Success();
+    }
+
+    // 형식이 다르면(sRGB 짝, 정수 texel → 압축 블록) GPU 버퍼를 거친다. 버퍼는 command buffer가
+    // 실행을 마칠 때까지 붙든다.
+    const TextureCopyLayout& shape = layout.Value();
+    const NSUInteger rowBytes = static_cast<NSUInteger>(shape.blockColumns) * shape.blockBytes;
+    const NSUInteger imageBytes = rowBytes * shape.blockRows;
+    auto between = ObjRef<id<MTLBuffer>>::Adopt(
+        [device_.Get() newBufferWithLength:imageBytes options:MTLResourceStorageModePrivate]);
+    if (!between) {
+        return Fail("newBufferWithLength (texture region copy)");
+    }
+
+    id<MTLBlitCommandEncoder> blit = BlitEncoder();
+    if (blit == nil) {
+        return Fail("MTLCommandBuffer blitCommandEncoder");
+    }
+
+    [blit copyFromTexture:from->texture.Get()
+                     sourceSlice:region.sourceSlice
+                     sourceLevel:region.sourceMip
+                    sourceOrigin:sourceOrigin
+                      sourceSize:sourceSize
+                        toBuffer:between.Get()
+               destinationOffset:0
+          destinationBytesPerRow:rowBytes
+        destinationBytesPerImage:imageBytes];
+    [blit copyFromBuffer:between.Get()
+               sourceOffset:0
+          sourceBytesPerRow:rowBytes
+        sourceBytesPerImage:imageBytes
+                 sourceSize:MTLSizeMake(shape.destinationWidth, shape.destinationHeight, 1)
+                  toTexture:to->texture.Get()
+           destinationSlice:region.destinationSlice
+           destinationLevel:region.destinationMip
+          destinationOrigin:destinationOrigin];
+    return Result<void>::Success();
+}
+
 // raw·R32 typed 쓰기 view를 한 값으로 채운다. blit fill은 byte 하나만 받으므로 네 byte가 같은
 // 값만 된다.
 Result<void> MetalDevice::ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept {

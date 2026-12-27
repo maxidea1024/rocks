@@ -750,6 +750,71 @@ Result<void> D3D12Device::CopyTexture(TextureHandle destination, TextureHandle s
     return Result<void>::Success();
 }
 
+Result<void> D3D12Device::CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                            const TextureCopyRegion& region) noexcept {
+    platform::LockGuard lock(gate_);
+    // compute 기록은 텍스처 복사를 받지 않는다(CopyTexture와 같다).
+    if (!recording_ || computeRecording_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TextureRecord* to = textures_.Find(destination.slot);
+    TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const auto attached = [this](TextureHandle handle) noexcept {
+        for (uint32 index = 0; index < target_.colorCount; ++index) {
+            if (target_.colors[index] == handle) {
+                return true;
+            }
+        }
+
+        return handle == target_.depth;
+    };
+    const bool usable = destination != source && !to->view && !from->view &&
+                        !attached(destination) && !attached(source);
+    auto layout =
+        usable ? CheckTextureCopyRegion(Caps(), DescribeRecord(*to), DescribeRecord(*from), region)
+               : Result<TextureCopyLayout>::Failure(ErrorCode::InvalidArgument);
+    if (!layout) {
+        return FailCode<void>(
+            layout.Error(),
+            "texture region copy needs two distinct non-view 2D textures outside the current "
+            "pass, copyable formats and a region inside both mips");
+    }
+
+    TrackTransition(*from, source.slot, {region.sourceMip, 1, region.sourceSlice, 1},
+                    D3D12_RESOURCE_STATE_COPY_SOURCE);
+    TrackTransition(*to, destination.slot, {region.destinationMip, 1, region.destinationSlice, 1},
+                    D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_TEXTURE_COPY_LOCATION target = {};
+    target.pResource = to->resource.Get();
+    target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    target.SubresourceIndex = d3d12::SubresourceIndex(
+        region.destinationMip, region.destinationSlice, 0, to->mipLevels, to->slices);
+    D3D12_TEXTURE_COPY_LOCATION origin = {};
+    origin.pResource = from->resource.Get();
+    origin.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    origin.SubresourceIndex = d3d12::SubresourceIndex(region.sourceMip, region.sourceSlice, 0,
+                                                      from->mipLevels, from->slices);
+    const uint32 blockWidth = GetPixelFormatInfo(from->format).blockWidth;
+    const uint32 blockHeight = GetPixelFormatInfo(from->format).blockHeight;
+    const auto left = static_cast<UINT>(region.sourceOffset.x);
+    const auto top = static_cast<UINT>(region.sourceOffset.y);
+    // 블록 압축 원본의 상자는 mip 끝에서도 블록 크기로 올린다.
+    const D3D12_BOX box = {left,
+                           top,
+                           0,
+                           left + layout.Value().blockColumns * blockWidth,
+                           top + layout.Value().blockRows * blockHeight,
+                           1};
+    list_->CopyTextureRegion(&target, static_cast<UINT>(region.destinationOffset.x),
+                             static_cast<UINT>(region.destinationOffset.y), 0, &origin, &box);
+    return Result<void>::Success();
+}
+
 Result<void> D3D12Device::ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept {
     platform::LockGuard lock(gate_);
     if (!recording_) {

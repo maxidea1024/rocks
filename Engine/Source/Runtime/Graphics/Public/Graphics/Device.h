@@ -20,8 +20,8 @@ namespace rocks::graphics {
 // SetWritableTexture·SetDrawConstants·SetConstantBuffer·SetConstantData·Dispatch·DispatchIndirect·ClearWritableBufferView·CopyBuffer·
 // 전이(IsComputeQueueAccess 상태 사이, 분리 전이 포함)·WriteTimestamp·PushMarker·PopMarker. 그 밖의
 // 호출(그리기·viewport·scissor·스텐실 기준·graphics 파이프라인·그 밖 상태의 전이)은 무시하고
-// IgnoredDraws를 올린다. 값을 돌려주는 CopyTexture·CopyPassTarget은 InvalidArgument다. 장치가
-// 메우는 암묵 전이도 compute 상태 사이만 낸다(아니면 그 묶기를 무시한다).
+// IgnoredDraws를 올린다. 값을 돌려주는 CopyTexture·CopyTextureRegion·CopyPassTarget은
+// InvalidArgument다. 장치가 메우는 암묵 전이도 compute 상태 사이만 낸다(아니면 그 묶기를 무시한다).
 class CommandContext {
 public:
     // 파이프라인을 묶는다. 이미 묶인 정점 버퍼는 새 파이프라인 배치의 stride로 다시 묶인다.
@@ -248,6 +248,20 @@ public:
     // 복사한다(resolve가 아니다 — UE RHICopyTexture와 같다). 실패: stale StaleHandle, 조건 위반
     // InvalidArgument.
     virtual Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept = 0;
+
+    // 텍스처의 사각형 하나를 다른 텍스처의 자리에 복사한다(UE RHICopyTexture의 영역 복사). 대상의
+    // 나머지 내용은 그대로다. 두 텍스처는 서로 다르고 view와 지금 패스의 attachment가 아니어야
+    // 한다. 형식은 같거나 sRGB 짝이거나, 원본의 정수 texel 하나가 대상의 압축 블록 하나와 같은
+    // byte여야 한다. 자세한 규칙은 CheckTextureCopyRegion이다. 실패: stale StaleHandle, 규칙 위반
+    // InvalidArgument, 장치가 texel과 블록 사이 복사를 못 함 Unsupported.
+    //
+    // 사용 예(compute shader가 만든 압축 블록을 BC 텍스처에 넣는다):
+    //   TextureCopyRegion region;
+    //   region.destinationOffset = tileOrigin;           // 대상 texel, 블록 크기의 배수
+    //   region.size = IntVec2(tileSize / 4, tileSize / 4);  // 원본 texel = 블록
+    //   commands.CopyTextureRegion(pool, blocks, region);
+    virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                           const TextureCopyRegion& region) noexcept = 0;
 
     // 쓰기 view 범위의 모든 32-bit word를 value로 채운다(UAV clear, D3D
     // ClearUnorderedAccessViewUint· Vulkan vkCmdFillBuffer와 같은 bit 그대로). raw view와

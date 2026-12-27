@@ -2,6 +2,7 @@
 
 #include <Core/Containers/SlotArray.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/DeviceCaps.h>
@@ -638,6 +639,62 @@ ROCKS_GRAPHICS_API void CopyTextureRegionRows(const TextureRegionLayout& layout,
                                               const uint8* source, uint64 sourceRowPitch,
                                               uint8* destination,
                                               uint64 destinationRowPitch) noexcept;
+
+// 텍스처에서 텍스처로 옮기는 사각형 하나다(CommandContext::CopyTextureRegion, UE
+// FRHICopyTextureInfo 대응). slice는 배열의 층이고 cube 계열은 cube × 6 + 면이다. 좌표와 크기는
+// texel이다. size는 원본 texel 수이고, 대상에서 덮는 크기는 CheckTextureCopyRegion이 정한다.
+//
+// 사용 예(128 × 128 정수 텍스처의 압축한 블록을 BC 풀의 512 × 512 타일 자리에 넣는다):
+//   TextureCopyRegion region;
+//   region.destinationOffset = IntVec2(tileX * 512, tileY * 512);
+//   region.size = IntVec2(128, 128);
+struct TextureCopyRegion {
+    uint32 sourceMip = 0;
+    uint32 sourceSlice = 0;
+    IntVec2 sourceOffset;
+    uint32 destinationMip = 0;
+    uint32 destinationSlice = 0;
+    IntVec2 destinationOffset;
+    IntVec2 size;
+
+    bool operator==(const TextureCopyRegion&) const noexcept = default;
+};
+
+// CheckTextureCopyRegion이 확인한 복사의 배치다.
+struct TextureCopyLayout {
+    // 옮기는 블록 열·행 수와 블록 하나의 byte다(비압축은 texel 하나가 블록이다). 원본과 대상이
+    // 같은 값이다.
+    uint32 blockColumns = 0;
+    uint32 blockRows = 0;
+    uint32 blockBytes = 0;
+    // 대상에서 덮는 크기다(texel).
+    uint32 destinationWidth = 0;
+    uint32 destinationHeight = 0;
+    // 원본의 정수 texel 하나가 대상의 압축 블록 하나가 되는 복사다.
+    bool reinterprets = false;
+};
+
+// 비압축 정수 형식 source의 texel 하나를 블록 압축 형식 destination의 블록 하나로 옮길 수 있는지다.
+// RG32Uint·RGBA16Uint는 8 byte 블록(BC1·BC4·ETC2 RGB·EAC R11 등), RGBA32Uint는 16 byte
+// 블록(BC3·BC5·BC7·ETC2 RGBA·EAC RG11·ASTC 등)이다. 장치가 되는지는
+// DeviceFeatures::textureRegionCopyReinterpret다.
+ROCKS_GRAPHICS_API bool IsBlockReinterpretCopy(PixelFormat destination,
+                                               PixelFormat source) noexcept;
+
+// 텍스처 사이 사각형 복사의 규칙이다(Docs/Design/VirtualTexture 4.1절 — 모든 backend가 같은 검사를
+// 쓴다). destination·source는 두 텍스처의 설정이다.
+// InvalidArgument:
+// - 3D, MSAA, 색·블록 압축이 아닌 형식(깊이, 비디오)
+// - 두 형식이 같지도, sRGB 짝도, IsBlockReinterpretCopy도 아님
+// - mip·slice가 범위 밖, 음수 위치, 빈 크기, 원본이나 대상의 mip을 넘는 사각형
+// - 블록 압축 형식의 위치가 블록 크기의 배수가 아님. 크기는 블록 크기의 배수이거나 원본과 대상 모두
+//   mip 끝에 닿아야 한다
+// - 정수 texel을 블록으로 옮기는데 대상 블록이 mip 안에 온전히 들어가지 않음(블록보다 작은 mip은
+//   대상이 될 수 없다)
+// Unsupported: 정수 texel을 블록으로 옮기는데 장치에 textureRegionCopyReinterpret가 없음
+ROCKS_GRAPHICS_API Result<TextureCopyLayout>
+CheckTextureCopyRegion(const DeviceCaps& caps, const TextureDesc& destination,
+                       const TextureDesc& source, const TextureCopyRegion& region) noexcept;
 
 // 장치와 무관한 텍스처 설정 규칙이다(backend가 생성 전에 부른다).
 // InvalidArgument:

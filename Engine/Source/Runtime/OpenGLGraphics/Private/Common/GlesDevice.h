@@ -157,6 +157,20 @@ struct TextureRecord {
     bool retirePending = false;
 };
 
+// 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
+inline TextureDesc DescribeRecord(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = TextureArraySizeFromSlices(record.dimension, record.slices);
+    desc.format = record.format;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
 // mip level 하나의 데이터 byte다(모든 slice·깊이 면, TextureMipBytes와 같은 값).
 inline uint64 MipBytes(const TextureRecord& record, uint32 level) noexcept {
     const uint32 depth =
@@ -474,6 +488,8 @@ private:
     Result<void> CopyBuffer(BufferHandle destination, uint64 destinationOffset, BufferHandle source,
                             uint64 sourceOffset, uint64 size) noexcept override;
     Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept override;
+    Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                   const TextureCopyRegion& region) noexcept override;
     Result<void> ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept override;
 
     // 그래픽 파이프라인의 고정 기능 상태를 GL 상태로 건다(SetPipeline).

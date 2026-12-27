@@ -97,6 +97,8 @@ SANDBOX_COMPUTE(TextureViewReduceCS, "TextureView.rsf", "ReduceCS")
 SANDBOX_PIXEL(TextureViewLevelPS, "TextureView.rsf", "LevelPS")
 SANDBOX_PIXEL(TextureViewLayerPS, "TextureView.rsf", "LayerPS")
 
+SANDBOX_PIXEL(TextureCopyRegionLevelPS, "TextureCopyRegion.rsf", "LevelPS")
+
 SANDBOX_VERTEX(VertexFloatVS, "Vertex.rsf", "FloatVS")
 SANDBOX_VERTEX(VertexIntVS, "Vertex.rsf", "IntVS")
 SANDBOX_VERTEX(VertexUintVS, "Vertex.rsf", "UintVS")

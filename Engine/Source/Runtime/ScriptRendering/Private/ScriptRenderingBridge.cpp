@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetManager.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/Color.h>
+#include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Memory.h>

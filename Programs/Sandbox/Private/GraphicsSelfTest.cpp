@@ -57,6 +57,7 @@
 #include "UploadSelfTest.h"
 #include "UtilityPassSelfTest.h"
 #include "FormatSelfTest.h"
+#include "TextureCopyRegionSelfTest.h"
 #include "TextureSelfTest.h"
 #include "MsaaSelfTest.h"
 #include "SliceAttachmentSelfTest.h"
@@ -967,6 +968,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunSliceAttachmentChecks(name, device, result.triangle.GetAllocator());
     // 용도 비트 묶음·cube Storage(텍스처 GX2 나머지 A부): 렌더 타깃 + UAV, cube 면 쓰기 view.
     failures += RunStorageTargetChecks(name, device, result.triangle.GetAllocator());
+    // 텍스처 사이 사각형 복사(VirtualTexture VT0a): 배열·cube·sRGB 짝·압축 블록, 정수 texel → 블록.
+    failures += RunTextureCopyRegionChecks(name, device, result.triangle.GetAllocator());
     // PS storage image 쓰기(Renderer 52.11절 TLV5b1, RenderBase 개정 93).
     failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
     // 64 bit storage image의 원자 최댓값(Polyte PYR1, ShaderSystem 개정 93).

@@ -383,9 +383,12 @@ uint64 TextureDataBytes(const TextureDesc& desc) noexcept {
     return total;
 }
 
-Result<TextureRegionLayout> CheckTextureRegion(const TextureDesc& desc, uint32 mipLevel,
-                                               const TextureRegion2D& region, uint64 sourceRowPitch,
-                                               uint64 pixelBytes) noexcept {
+namespace {
+
+// 이미지 한 장 안의 사각형이 복사할 수 있는 자리인지 보고 블록 배치를 낸다(원본 메모리는 보지
+// 않는다).
+Result<TextureRegionLayout> RegionBlocks(const TextureDesc& desc, uint32 mipLevel,
+                                         const TextureRegion2D& region) noexcept {
     const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
     // 색·블록 압축 형식만이다(깊이 형식은 깊이 타깃이고 비디오는 다중 plane이다).
     const bool colorLike =
@@ -420,6 +423,26 @@ Result<TextureRegionLayout> CheckTextureRegion(const TextureDesc& desc, uint32 m
     layout.blockRows = (region.height + blockHeight - 1) / blockHeight;
     layout.blockBytes = info.blockBytes;
     layout.rowBytes = uint64{layout.blockColumns} * info.blockBytes;
+    return Result<TextureRegionLayout>::Success(layout);
+}
+
+// 텍스처 사이 복사의 한쪽 사각형이다(위치는 음수가 아니다).
+TextureRegion2D CopySide(const IntVec2& offset, uint32 width, uint32 height,
+                         uint32 slice) noexcept {
+    return {static_cast<uint32>(offset.x), static_cast<uint32>(offset.y), width, height, slice};
+}
+
+} // namespace
+
+Result<TextureRegionLayout> CheckTextureRegion(const TextureDesc& desc, uint32 mipLevel,
+                                               const TextureRegion2D& region, uint64 sourceRowPitch,
+                                               uint64 pixelBytes) noexcept {
+    auto blocks = RegionBlocks(desc, mipLevel, region);
+    if (!blocks) {
+        return blocks;
+    }
+
+    const TextureRegionLayout& layout = blocks.Value();
     uint64 needed = 0;
     if (sourceRowPitch < layout.rowBytes ||
         !TryMultiply(sourceRowPitch, uint64{layout.blockRows - 1}, needed) ||
@@ -427,7 +450,63 @@ Result<TextureRegionLayout> CheckTextureRegion(const TextureDesc& desc, uint32 m
         return Result<TextureRegionLayout>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Result<TextureRegionLayout>::Success(layout);
+    return blocks;
+}
+
+bool IsBlockReinterpretCopy(PixelFormat destination, PixelFormat source) noexcept {
+    const PixelFormatInfo& block = GetPixelFormatInfo(destination);
+    const bool integerTexel = source == PixelFormat::RG32Uint ||
+                              source == PixelFormat::RGBA16Uint ||
+                              source == PixelFormat::RGBA32Uint;
+    return integerTexel && block.kind == PixelFormatKind::Compressed &&
+           block.blockBytes == GetPixelFormatInfo(source).blockBytes;
+}
+
+Result<TextureCopyLayout> CheckTextureCopyRegion(const DeviceCaps& caps,
+                                                 const TextureDesc& destination,
+                                                 const TextureDesc& source,
+                                                 const TextureCopyRegion& region) noexcept {
+    const bool reinterprets = IsBlockReinterpretCopy(destination.format, source.format);
+    const PixelFormatInfo& target = GetPixelFormatInfo(destination.format);
+    const bool sameLayout =
+        destination.format == source.format ||
+        (target.srgbPair != PixelFormat::Unknown && target.srgbPair == source.format);
+    const bool volume = destination.dimension == TextureDimension::Texture3D ||
+                        source.dimension == TextureDimension::Texture3D;
+    if (volume || (!sameLayout && !reinterprets) || region.size.x <= 0 || region.size.y <= 0 ||
+        region.sourceOffset.x < 0 || region.sourceOffset.y < 0 || region.destinationOffset.x < 0 ||
+        region.destinationOffset.y < 0) {
+        return Result<TextureCopyLayout>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto width = static_cast<uint32>(region.size.x);
+    const auto height = static_cast<uint32>(region.size.y);
+    auto from = RegionBlocks(source, region.sourceMip,
+                             CopySide(region.sourceOffset, width, height, region.sourceSlice));
+    if (!from) {
+        return Result<TextureCopyLayout>::Failure(from.Error());
+    }
+
+    // 원본 사각형이 mip 안이므로 곱은 넘치지 않는다.
+    TextureCopyLayout layout;
+    layout.blockColumns = from.Value().blockColumns;
+    layout.blockRows = from.Value().blockRows;
+    layout.blockBytes = from.Value().blockBytes;
+    layout.destinationWidth = reinterprets ? width * target.blockWidth : width;
+    layout.destinationHeight = reinterprets ? height * target.blockHeight : height;
+    layout.reinterprets = reinterprets;
+    auto to = RegionBlocks(destination, region.destinationMip,
+                           CopySide(region.destinationOffset, layout.destinationWidth,
+                                    layout.destinationHeight, region.destinationSlice));
+    if (!to) {
+        return Result<TextureCopyLayout>::Failure(to.Error());
+    }
+
+    if (reinterprets && !caps.features.textureRegionCopyReinterpret) {
+        return Result<TextureCopyLayout>::Failure(ErrorCode::Unsupported);
+    }
+
+    return Result<TextureCopyLayout>::Success(layout);
 }
 
 void CopyTextureRegionRows(const TextureRegionLayout& layout, const uint8* source,

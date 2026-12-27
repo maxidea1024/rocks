@@ -109,6 +109,8 @@ public:
         SetConstantData,
         // 가속 구조 빌드다. value는 StructureBuilds의 순번이다(하위 빌드는 하나마다 넣는다).
         BuildAccelerationStructure,
+        // 텍스처 일부 복사다. value는 TextureRegionCopies의 순번이다. 거부된 호출은 넣지 않는다.
+        CopyTextureRegion,
         // present한 스왑체인 기록의 present다(EndFrame 바로 뒤). value는 스왑체인 slot 번호다.
         Present
     };
@@ -280,6 +282,17 @@ public:
 
     Span<const BufferUpdateCall> BufferUpdates() const noexcept {
         return bufferUpdates_.View();
+    }
+
+    // CopyTextureRegion 호출 하나다.
+    struct TextureRegionCopy {
+        graphics::TextureHandle destination;
+        graphics::TextureHandle source;
+        graphics::TextureCopyRegion region;
+    };
+
+    Span<const TextureRegionCopy> TextureRegionCopies() const noexcept {
+        return textureRegionCopies_.View();
     }
 
     // 가속 구조 빌드 기록이다.
@@ -898,6 +911,9 @@ private:
     Result<void> BuildTopLevel(const graphics::TopLevelBuild& build) noexcept override;
     Result<void> CopyTexture(graphics::TextureHandle destination,
                              graphics::TextureHandle source) noexcept override;
+    Result<void> CopyTextureRegion(graphics::TextureHandle destination,
+                                   graphics::TextureHandle source,
+                                   const graphics::TextureCopyRegion& region) noexcept override;
     Result<void> ClearWritableBufferView(graphics::BufferViewHandle view,
                                          uint32 value) noexcept override;
     Result<void> SetDrawConstants(Span<const uint8> bytes) noexcept override;
@@ -963,6 +979,7 @@ private:
     SlotArray<TextureState> textures_;
     Array<TransitionCall> transitions_;
     Array<StructureBuild> structureBuilds_;
+    Array<TextureRegionCopy> textureRegionCopies_;
     Array<BufferUpdateCall> bufferUpdates_;
     // 열린 분리 전이 짝과 그 전이다.
     graphics::SplitTransitionTracker splits_;

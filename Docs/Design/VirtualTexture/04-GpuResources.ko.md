@@ -8,7 +8,7 @@
 
 ### 텍스처의 일부 복사(Graphics)
 
-지금은 `CommandContext::CopyTexture`가 텍스처 전체만 복사한다. 다음을 더한다.
+`CommandContext::CopyTexture`는 텍스처 전체만 복사한다. 사각형 하나를 옮기는 명령을 더했다(VT0a, 구현함).
 
 ```cpp
 struct TextureCopyRegion {
@@ -24,10 +24,14 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
                                        const TextureCopyRegion& region) noexcept = 0;
 ```
 
-- 두 형식이 같거나, **원본의 한 texel과 대상의 한 블록이 같은 byte**일 때 된다: `RG32Uint` 또는 `RGBA16Uint` ↔ BC1·BC4·ETC2 RGB·EAC R11, `RGBA32Uint` ↔ BC3·BC5·ETC2 RGBA·EAC RG11. 이때 대상의 위치는 블록의 배수이고, 덮는 크기는 원본 texel 수 × 블록 크기다.
-- D3D12는 `CopyTextureRegion`, D3D11은 `CopySubresourceRegion`, Vulkan은 `vkCmdCopyImage`, GLES는 `glCopyImageSubData`(3.2 또는 확장)를 쓴다. Metal은 블록 형식으로 바로 옮길 수 없어 버퍼를 거친다. GLES는 `RG32Uint`를 저장 이미지로 쓸 수 없어 64 bit 블록에 `RGBA16Uint`를 쓴다. backend마다의 규칙은 VT0에서 문서와 실제 장치로 확인한다.
-- 지원하지 않는 장치는 cap `textureRegionCopyReinterpret`가 거짓이다. 그런 장치에서는 풀을 압축하지 않는다.
-- 렌더 그래프에 같은 일을 하는 pass 도우미를 둔다. 원본은 읽기, 대상은 일부 쓰기로 선언한다. 대상의 나머지 내용은 남는다.
+- 두 형식이 같거나, sRGB 짝이거나, **원본의 정수 texel 하나와 대상의 압축 블록 하나가 같은 byte**일 때 된다: `RG32Uint` 또는 `RGBA16Uint` → 8 byte 블록(BC1·BC4·ETC2 RGB·EAC R11), `RGBA32Uint` → 16 byte 블록(BC2·BC3·BC5·BC6H·BC7·ETC2 RGBA·EAC RG11·ASTC). 이때 대상의 위치는 블록의 배수이고, 덮는 크기는 원본 texel 수 × 블록 크기다. 블록을 texel로 꺼내는 반대 방향은 쓰는 곳이 없어 받지 않는다.
+- 정수 texel을 옮기는 블록은 대상 mip 안에 온전히 들어가야 한다. 블록보다 작은 mip은 대상이 될 수 없다. 끝이 잘린 블록의 규칙이 backend마다 달라 넓은 쪽을 약속하지 않는다. 풀은 mip이 없고 타일이 블록의 배수라 걸리지 않는다.
+- 압축 형식끼리는 위치가 블록의 배수이고, 크기는 블록의 배수이거나 원본과 대상 모두 mip 끝에 닿아야 한다.
+- 3D, MSAA, 깊이, 같은 텍스처, view, 지금 패스의 attachment(다른 mip이어도)는 `InvalidArgument`다. 되돌린 handle은 `StaleHandle`이다. 규칙은 `CheckTextureCopyRegion` 하나이고 모든 backend가 부른다.
+- D3D12는 `CopyTextureRegion`, D3D11은 `CopySubresourceRegion`, Vulkan은 `vkCmdCopyImage`, GLES는 `glCopyImageSubData`를 쓴다. Metal은 형식이 다르면 버퍼를 거친다. GLES는 `RG32Uint`를 저장 이미지로 쓸 수 없어 64 bit 블록에 `RGBA16Uint`를 쓴다.
+- cap은 `DeviceFeatures::textureRegionCopyReinterpret`이고 지금은 다섯 backend 모두 참이다. 거짓인 장치에서 정수 texel → 블록은 `Unsupported`이고 풀을 압축하지 않는다.
+- 렌더 그래프의 도우미는 `AddCopyTextureRegionPass`(`RenderGraph/CopyTextureRegionPass.h`)다. 원본은 복사 읽기, 대상은 복사 쓰기로 선언하고, 대상의 나머지 내용은 남는다. 한 pass가 사각형 여럿을 옮긴다.
+- 시험: `TextureCopyRegion_*`(규칙), `CopyTextureRegionPass_*`(그래프), Sandbox `TextureCopyRegionSelfTest`(실제 장치, 10.2절).
 
 ### 머티리얼에 따라 필요한 셰이더 기능(ShaderCore)
 

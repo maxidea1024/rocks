@@ -798,6 +798,52 @@ Result<void> GlesDevice::CopyTexture(TextureHandle destination, TextureHandle so
     return Result<void>::Success();
 }
 
+Result<void> GlesDevice::CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                           const TextureCopyRegion& region) noexcept {
+    if (!recording_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    FlushPixelWrites();
+
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const auto attached = [this](TextureHandle handle) noexcept {
+        for (uint32 index = 0; index < pass_.colorCount; ++index) {
+            if (pass_.colors[index] == handle) {
+                return true;
+            }
+        }
+
+        return handle == pass_.depth;
+    };
+    const bool usable = destination != source && !to->isView && !from->isView &&
+                        !attached(destination) && !attached(source);
+    auto layout =
+        usable ? CheckTextureCopyRegion(Caps(), DescribeRecord(*to), DescribeRecord(*from), region)
+               : Result<TextureCopyLayout>::Failure(ErrorCode::InvalidArgument);
+    if (!layout) {
+        Diagnostic message;
+        message.Text(
+            "texture region copy needs two distinct non-view 2D textures outside the current "
+            "pass, copyable formats and a region inside both mips");
+        return Reject(message, layout.Error());
+    }
+
+    // 크기는 원본 texel이다. 대상이 블록 형식이면 texel 하나가 블록 하나가 된다. cube는 z가 면이다.
+    gl_.CopyImageSubData(from->texture, from->target, static_cast<GLint>(region.sourceMip),
+                         region.sourceOffset.x, region.sourceOffset.y,
+                         static_cast<GLint>(region.sourceSlice), to->texture, to->target,
+                         static_cast<GLint>(region.destinationMip), region.destinationOffset.x,
+                         region.destinationOffset.y, static_cast<GLint>(region.destinationSlice),
+                         region.size.x, region.size.y, 1);
+    return Result<void>::Success();
+}
+
 Result<void> GlesDevice::ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept {
     if (!recording_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

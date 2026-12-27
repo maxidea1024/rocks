@@ -688,13 +688,15 @@ uint32 RunCapsChecks(const char* name, Device& device) noexcept {
     Log::Info(LogGraphics,
               "{Backend} features: compute {Compute}, depth clamp {DepthClamp}, VS viewport/layer "
               "{Layer}, atomic64 {Atomic64}, indirect first instance {FirstInstance}, multi draw "
-              "indirect {MultiDraw}, cube array {CubeArray}, sRGB pair view {SrgbView}, VS stores "
-              "{VertexStores}, PS stores {PixelStores}, HDR output {Hdr}, binding tier {Tier}, "
+              "indirect {MultiDraw}, cube array {CubeArray}, texel to block copy {BlockCopy}, sRGB "
+              "pair view {SrgbView}, VS stores {VertexStores}, PS stores {PixelStores}, HDR output "
+              "{Hdr}, binding tier {Tier}, "
               "shader model {ShaderModel}, API version {Api}",
               name, features.computeShaders, features.depthClamp,
               features.vertexViewportLayerOutput, features.atomic64, features.indirectFirstInstance,
-              features.multiDrawIndirect, features.textureCubeArray, features.srgbPairView,
-              features.vertexStores, features.pixelStores, features.hdrOutput,
+              features.multiDrawIndirect, features.textureCubeArray,
+              features.textureRegionCopyReinterpret, features.srgbPairView, features.vertexStores,
+              features.pixelStores, features.hdrOutput,
               static_cast<uint32>(features.resourceBindingTier),
               static_cast<uint32>(features.shaderModel), device.Info().apiVersion);
     Log::Info(LogGraphics,
