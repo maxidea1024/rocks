@@ -4,6 +4,7 @@
 #include <Platform/PlatformMath.h>
 #include <stdio.h>
 
+#include "MaterialScenePathEnergy.h"
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathModels.h"
 #include "MaterialScenePathScatter.h"
@@ -148,6 +149,9 @@ LayerLook LookOf(PathTranslucencyMaterial material) noexcept {
     case PathTranslucencyMaterial::Subsurface:
     case PathTranslucencyMaterial::ProfileSkinDefault:
     case PathTranslucencyMaterial::LayerScatter:
+    case PathTranslucencyMaterial::RoughMetal:
+    case PathTranslucencyMaterial::White:
+    case PathTranslucencyMaterial::RoughGlass:
         break;
     }
 
@@ -323,6 +327,8 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = PathModelPlates(content);
     } else if (PathSceneScatters(content)) {
         boxes = PathScatterPlates(content);
+    } else if (PathSceneShowsEnergy(content)) {
+        boxes = PathEnergyPlates();
     }
 
     return boxes;

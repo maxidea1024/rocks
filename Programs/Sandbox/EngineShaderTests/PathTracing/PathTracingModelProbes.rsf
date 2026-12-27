@@ -4,6 +4,8 @@
 // 모델마다 기록 둘: 고른 방향의 평균 − 확률의 적분(전체, x, y, z), 고른 방향으로 구한 되비춘 빛 − 적분(rgb, 0). 모델의 순서:
 // 흐린 광택, 이방성, 아래 법선이 기운 clear coat, 두 lobe의 profile, Cloth, Eye, TwoSidedFoliage, fuzz와 위층, 머리카락.
 // 그 뒤의 기록 둘은 세부 기록을 왕복한 오차다: slab의 값들, 벡터들.
+// 마지막 셋은 되비추는 빛의 합 − 1이다(온 방향에 적분한 것, 고른 방향으로 구한 것, 0, 0). 에너지를 보존하면 0이다(12.6절):
+// 거친 흰 금속, 흰 확산에 유전체의 반사를 얹은 면, lobe가 둘인 흰 금속.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
@@ -55,12 +57,39 @@ float3 PreintegratedEnvBrdf(float3 specularColor, float roughness, float noV) {
     return EnvironmentBrdfApproxSpecular(specularColor, saturate(50.0 * specularColor.y), noV, roughness);
 }
 
+// 텍스처 대신 Raster 식을 직접 적분한다(SkyLight.cpp의 PreintegratedGfSample과 같은 식).
+float2 PreintegratedGfLookup(float noV, float roughness) {
+    static const uint TableSampleCount = 1024u;
+    const float alpha = roughness * roughness;
+    const float3 toViewer = float3(sqrt(1.0 - noV * noV), 0.0, noV);
+    float2 table = float2(0.0, 0.0);
+    [loop]
+    for (uint index = 0u; index < TableSampleCount; ++index) {
+        const float angle = TwoPi * (float(index) + 0.5) / float(TableSampleCount);
+        const float random = float(reversebits(index)) * 2.3283064365e-10 * Probe.parameters.x;
+        const float cosine = sqrt((1.0 - random) / (1.0 + (alpha * alpha - 1.0) * random));
+        const float sine = sqrt(saturate(1.0 - cosine * cosine));
+        const float3 halfway = float3(sine * cos(angle), sine * sin(angle), cosine);
+        const float VoH = saturate(dot(toViewer, halfway));
+        const float NoL = 2.0 * dot(toViewer, halfway) * cosine - noV;
+        if (NoL > 0.0) {
+            const float visibility = 0.5 / (NoL * (noV * (1.0 - alpha) + alpha) + noV * (NoL * (1.0 - alpha) + alpha));
+            const float grazing = 1.0 - VoH;
+            const float fresnel = grazing * grazing * grazing * grazing * grazing;
+            table += NoL * visibility * (4.0 * VoH / cosine) * float2(1.0 - fresnel, fresnel);
+        }
+    }
+
+    return table / float(TableSampleCount);
+}
+
 #include "/Engine/Private/PathTracing/PathTracingHair.rsh"
 #include "/Engine/Private/PathTracing/PathTracingModels.rsh"
 
 RWStructuredBuffer<uint4> ProbeRecords;
 
 static const uint ModelCount = 9u;
+static const uint ModelEnergyCount = 3u;
 static const uint ModelSampleCount = 16384u;
 static const uint ModelCosineCells = 128u;
 static const uint ModelAngleCells = 128u;
@@ -124,6 +153,19 @@ PathSurface ProbeModel(uint number, float one) {
         slab.transmittanceAbove = float3(0.9, 0.6, 0.4);
         slab.coverageAbove = 0.5;
         slab.weight = float3(1.5, 1.0, 0.5);
+    } else if (number == ModelCount) {
+        stored.roughness = 0.9 * one;
+        stored.diffuse = float3(0.0, 0.0, 0.0);
+        stored.f0 = float3(1.0, 1.0, 1.0);
+    } else if (number == ModelCount + 1u) {
+        stored.roughness = 0.5 * one;
+        stored.diffuse = float3(1.0, 1.0, 1.0);
+    } else if (number == ModelCount + 2u) {
+        slab.state |= LayeredStateHaze;
+        slab.hazeWeight = 0.4;
+        slab.hazeRoughness = 0.9;
+        stored.diffuse = float3(0.0, 0.0, 0.0);
+        stored.f0 = float3(1.0, 1.0, 1.0);
     } else {
         stored.shadingModel = ShadingModelHair;
         stored.normal = float3(0.0, 0.6, 0.8);
@@ -143,7 +185,7 @@ PathSurface ProbeModel(uint number, float one) {
         surface = MakePathHairSurface(stored, detail, view, stored.roughness);
     } else {
         surface = OrientPathSurface(stored, view, stored.roughness);
-        FillPathModel(surface, stored, detail, 0.0);
+        FillPathModel(surface, stored, detail, 0.0, true);
         surface.coverage = 1.0;
     }
 
@@ -172,8 +214,16 @@ PathDirection ProbeSampleModel(PathSurface surface, float2 random, float lobeRan
     return result;
 }
 
-void ProbeModelRecords(uint number, float one) {
-    const PathSurface surface = ProbeModel(number, one);
+struct ProbeModelSums {
+    // 고른 방향의 평균과, 확률을 적분한 값이다(전체, x, y, z).
+    float4 picked;
+    float4 density;
+    // 되비춘 빛을 고른 방향으로 구한 것과, 온 방향에 고르게 적분한 것이다.
+    float3 light;
+    float3 value;
+};
+
+ProbeModelSums ProbeSumsOf(PathSurface surface) {
     float4 picked = float4(0.0, 0.0, 0.0, 0.0);
     float3 light = float3(0.0, 0.0, 0.0);
     [loop]
@@ -202,8 +252,22 @@ void ProbeModelRecords(uint number, float one) {
 
     const float samples = 1.0 / float(ModelSampleCount);
     const float cells = 4.0 * Pi / float(ModelCosineCells * ModelAngleCells);
-    ProbeRecords[number * 2u] = asuint(picked * samples - density * cells);
-    ProbeRecords[number * 2u + 1u] = asuint(float4(light * samples - value * cells, 0.0));
+    ProbeModelSums sums;
+    sums.picked = picked * samples;
+    sums.density = density * cells;
+    sums.light = light * samples;
+    sums.value = value * cells;
+    return sums;
+}
+
+void ProbeModelRecords(uint number, float one) {
+    const ProbeModelSums sums = ProbeSumsOf(ProbeModel(number, one));
+    if (number < ModelCount) {
+        ProbeRecords[number * 2u] = asuint(sums.picked - sums.density);
+        ProbeRecords[number * 2u + 1u] = asuint(float4(sums.light - sums.value, 0.0));
+    } else {
+        ProbeRecords[ModelCount + 2u + number] = asuint(float4(sums.value.x - 1.0, sums.light.x - 1.0, 0.0, 0.0));
+    }
 }
 
 float LargestOf(float3 value) {
@@ -268,11 +332,11 @@ void ProbeDetailRecords(float one) {
         asuint(float4(max(halves, max(slopes.x, slopes.y) * 1024.0) > 1.0 ? 1.0 : 0.0, max(uv.x, uv.y), vectors));
 }
 
-[numthreads(10, 1, 1)]
+[numthreads(13, 1, 1)]
 void PathTracingModelProbe(uint3 thread : SV_DispatchThreadID) {
     const float one = Probe.parameters.x;
     [branch]
-    if (thread.x < ModelCount) {
+    if (thread.x < ModelCount + ModelEnergyCount) {
         ProbeModelRecords(thread.x, one);
     } else {
         ProbeDetailRecords(one);

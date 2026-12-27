@@ -13,6 +13,7 @@
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Math/SampleWarping.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
+#include "/Engine/Private/PathTracing/PathTracingEnergy.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSurfaceTypes.rsh"
 
 // GGX lobe 하나의 분포다. 이방성이 없으면 두 α가 같다.
@@ -111,8 +112,9 @@ float PathSpecularEstimate(PathSurface surface, float3 f0, float roughness) {
 }
 
 // Raster의 식이 읽는 값과 lobe의 비율을 채운다. OrientPathSurface를 거친 표면에 부른다. minimumRoughness는 지나온 경로의
-// 거칠기이고 모든 lobe의 아래 한계다.
-void FillPathModel(inout PathSurface surface, RaySurface stored, RaySurfaceDetail detail, float minimumRoughness) {
+// 거칠기이고 모든 lobe의 아래 한계다. conserves는 거친 반사가 잃는 빛을 돌려주는가다(12.6절).
+void FillPathModel(inout PathSurface surface, RaySurface stored, RaySurfaceDetail detail, float minimumRoughness,
+                   bool conserves) {
     const bool classic = PathModelIsClassic(stored.shadingModel);
     const float side = dot(stored.normal, surface.normal) < 0.0 ? -1.0 : 1.0;
     LayeredSlab slab = detail.slab;
@@ -153,15 +155,22 @@ void FillPathModel(inout PathSurface surface, RaySurface stored, RaySurfaceDetai
     surface.transmission = behind;
     surface.subsurface = PathSubsurfaceOf(stored.shadingModel, slab, surface.diffuse);
 
-    // lobe마다 되비추는 빛의 어림이다.
-    float specular = PathSpecularEstimate(surface, surface.f0, surface.roughness) * LayeredGlintMean(slab);
-    float second = 0.0;
+    // 반사 lobe 둘의 에너지와 무게다. 무게는 Raster 식이 lobe에 곱하는 것이다.
+    const float3 f90 = classic ? saturate(LayeredF90OcclusionScale * surface.f0.g).xxx : LayeredSlabF90(slab);
+    float firstRoughness = surface.roughness;
+    float firstNoV = surface.NoV;
+    float3 secondF0 = surface.f0;
+    float3 secondF90 = f90;
+    float2 lobeWeights = float2(1.0, 0.0);
     const uint model = surface.shading.shadingModel;
     if (model == ShadingModelClearCoat) {
         surface.baseNormal = detail.secondNormal * side;
         surface.shading.clearCoatBottomNormal = surface.baseNormal;
         surface.secondRoughness = max(slab.hazeRoughness, ClearCoatMinRoughness);
-        second = slab.hazeWeight * PathSpecularEstimate(surface, ClearCoatF0.xxx, surface.secondRoughness);
+        firstNoV = clamp(dot(surface.baseNormal, surface.toViewer), PathMinimumViewCosine * 0.5, 1.0);
+        secondF0 = ClearCoatF0.xxx;
+        secondF90 = float3(1.0, 1.0, 1.0);
+        lobeWeights.y = slab.hazeWeight;
     } else if (model == ShadingModelSubsurfaceProfile) {
         surface.profileLobes = SubsurfaceProfileDualSpecular(
             SubsurfaceProfileRow(surface.shading.subsurfaceProfile), surface.roughness, surface.shading.opacity);
@@ -170,30 +179,55 @@ void FillPathModel(inout PathSurface surface, RaySurface stored, RaySurfaceDetai
         surface.profileLobes.roughness1 = max(surface.profileLobes.roughness1, lowest);
         surface.roughness = surface.profileLobes.roughness0;
         surface.alpha = RoughnessToAlpha(surface.roughness);
+        firstRoughness = surface.roughness;
         surface.secondRoughness = surface.profileLobes.roughness1;
-        second = specular * surface.profileLobes.mix;
-        specular *= 1.0 - surface.profileLobes.mix;
+        lobeWeights = float2(1.0 - surface.profileLobes.mix, surface.profileLobes.mix);
     } else if (model == ShadingModelCloth) {
         surface.fuzz = slab.fuzzColor * slab.hazeWeight;
-        specular *= 1.0 - slab.hazeWeight;
+        lobeWeights.x = 1.0 - slab.hazeWeight;
     } else if (!classic && HasLayeredState(slab.state, LayeredStateHaze) && slab.hazeWeight > 0.0) {
         surface.secondRoughness = max(slab.hazeRoughness, MinimumGgxRoughness);
-        second = slab.hazeWeight * PathSpecularEstimate(surface, surface.f0, surface.secondRoughness);
-        specular *= 1.0 - slab.hazeWeight;
+        lobeWeights = float2(1.0 - slab.hazeWeight, slab.hazeWeight);
     }
 
     if (!classic && HasLayeredState(slab.state, LayeredStateFuzz)) {
         surface.fuzz = slab.fuzzColor * slab.fuzzAmount;
     }
 
+    const PathLobeEnergy first = PathLobeEnergyOf(surface.f0, f90, firstRoughness, firstNoV, conserves);
+    PathLobeEnergy other = first;
+    if (lobeWeights.y > 0.0) {
+        other = PathLobeEnergyOf(secondF0, secondF90, surface.secondRoughness, surface.NoV, conserves);
+    }
+
+    const bool coated = model == ShadingModelClearCoat;
+    if (coated) {
+        // 위층이 되비춘 만큼 바닥에 덜 닿는다.
+        lobeWeights.x = 1.0 - lobeWeights.y * other.albedo.x;
+    }
+
     const float fuzzRoughness = classic ? LayeredLegacyFuzzRoughness(surface.roughness) : slab.fuzzRoughness;
-    const float diffuse = Luminance(surface.diffuse) +
-                          Luminance(surface.fuzz) * LayeredFuzzAlbedo(fuzzRoughness, surface.NoV);
-    const float transmission = Luminance(surface.transmission);
+    const float3 fuzz = surface.fuzz * LayeredFuzzAlbedo(fuzzRoughness, surface.NoV);
+    const float3 reflected = first.albedo * lobeWeights.x + other.albedo * lobeWeights.y;
+    if (conserves) {
+        // Raster 식은 lobe를 더한 값을 준다. Cloth의 잔털도 거기 들어 있다.
+        const float3 kept = model == ShadingModelCloth ? fuzz : float3(0.0, 0.0, 0.0);
+        const float3 single = first.albedo / first.scale * lobeWeights.x + other.albedo / other.scale * lobeWeights.y;
+        surface.specularScale = (reflected + kept) / max(single + kept, 1.0e-6);
+        surface.diffuseKept = saturate(1.0 - Luminance(coated ? first.albedo : reflected));
+    }
+
+    // lobe마다 되비추는 빛의 어림이다.
+    const float glint = LayeredGlintMean(slab);
+    const float specular = Luminance(first.albedo) * lobeWeights.x * glint;
+    const float second = Luminance(other.albedo) * lobeWeights.y * glint;
+    const float diffuse = Luminance(surface.diffuse) * surface.diffuseKept + Luminance(fuzz);
+    const float transmission = Luminance(surface.transmission) * surface.diffuseKept;
     const float total = diffuse + specular + second + transmission;
     const float inverse = total > 0.0 ? 1.0 / total : 0.0;
     surface.diffuseShare = diffuse * inverse;
-    surface.subsurfaceShare = Luminance(surface.diffuse) * surface.subsurface.weight * inverse;
+    surface.subsurfaceShare =
+        Luminance(surface.diffuse) * surface.diffuseKept * surface.subsurface.weight * inverse;
     surface.specularShare = specular * inverse;
     surface.secondShare = second * inverse;
     surface.transmissionShare = transmission * inverse;
@@ -262,6 +296,9 @@ ForwardDirectLightingTerms EvaluatePathModelFront(PathSurface surface, float3 di
         terms = ForwardDefaultLitTerms(shading, N, V, area);
     }
 
+    // Eye의 확산에는 Raster 식이 이미 1 − Fresnel을 곱했다.
+    terms.diffuse *= shading.shadingModel == ShadingModelEye ? 1.0 : surface.diffuseKept;
+    terms.specular *= surface.specularScale;
     terms.transmission = float3(0.0, 0.0, 0.0);
     ApplyLayeredSlabCover(shading, N, V, area, terms.diffuse, terms.specular, terms.transmission);
     return terms;
@@ -291,7 +328,7 @@ PathScattering EvaluatePathModel(PathSurface surface, float3 direction) {
         result.pdf = PathModelFrontPdf(surface, direction);
     } else if (outside < 0.0 && NoL < 0.0) {
         float3 unused = float3(0.0, 0.0, 0.0);
-        result.diffuse = surface.transmission * (-NoL * InversePi);
+        result.diffuse = surface.transmission * (-NoL * InversePi * surface.diffuseKept);
         result.pdf = surface.transmissionShare * -NoL * InversePi;
         ApplyLayeredSlabCover(surface.shading, surface.normal, surface.toViewer,
                               PathUnitLight(surface.normal, direction), unused, unused, result.diffuse);

@@ -7,6 +7,7 @@
 #include "MaterialScenePathAdaptive.h"
 #include "MaterialScenePathDecals.h"
 #include "MaterialScenePathDenoiser.h"
+#include "MaterialScenePathEnergy.h"
 #include "MaterialScenePathLens.h"
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathModels.h"
@@ -300,7 +301,7 @@ uint32 BouncesOf(PathTracingSceneContent content) noexcept {
         // 자체발광만 본다.
         bounces = 0;
     } else if (content == PathTracingSceneContent::Glass ||
-               content == PathTracingSceneContent::Water) {
+               content == PathTracingSceneContent::Water || PathSceneShowsEnergy(content)) {
         bounces = PathSceneMediumBounces;
     }
 
@@ -403,6 +404,10 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "scattering plates lit from behind";
     case PathTracingSceneContent::LayeredScattering:
         return "layered scattering plates in an even sky";
+    case PathTracingSceneContent::KeptEnergy:
+        return "lossless rough plates in an even sky";
+    case PathTracingSceneContent::LostEnergy:
+        return "lossless rough plates without energy conservation";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -442,6 +447,8 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::Scattering:
     case PathTracingSceneContent::ScatteringFromBehind:
     case PathTracingSceneContent::LayeredScattering:
+    case PathTracingSceneContent::KeptEnergy:
+    case PathTracingSceneContent::LostEnergy:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -459,7 +466,8 @@ bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept {
            content == PathTracingSceneContent::DirectSpecular ||
            content == PathTracingSceneContent::Glass || content == PathTracingSceneContent::Water ||
            content == PathTracingSceneContent::Scattering ||
-           content == PathTracingSceneContent::LayeredScattering || PathTracingSceneHasSun(content);
+           content == PathTracingSceneContent::LayeredScattering || PathSceneShowsEnergy(content) ||
+           PathTracingSceneHasSun(content);
 }
 
 Vec3 PathTracingSceneSky() noexcept {
@@ -506,6 +514,8 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::Lens:
     case PathTracingSceneContent::Scattering:
     case PathTracingSceneContent::LayeredScattering:
+    case PathTracingSceneContent::KeptEnergy:
+    case PathTracingSceneContent::LostEnergy:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -595,6 +605,8 @@ render::RendererSystemSettings PathTracingSceneSettings(PathTracingSceneContent 
     // CPU 답에는 상한도, 튕긴 뒤에 표면을 거칠게 보는 어림도 없다.
     settings.pathTracing.maxPathIntensity = 0.0f;
     settings.pathTracing.approximateCaustics = false;
+    // 다른 답은 Raster의 식으로 구한다.
+    settings.pathTracing.energyConservation = content == PathTracingSceneContent::KeptEnergy;
     if (content == PathTracingSceneContent::ColoredShadows) {
         // 유리의 그림자는 이 어림으로만 빛이 지난다. 여기서는 튕긴 뒤의 표면이 빛을 내지 않는다.
         settings.pathTracing.approximateCaustics = true;
@@ -665,6 +677,10 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
     case PathTracingSceneContent::ScatteringFromBehind:
     case PathTracingSceneContent::LayeredScattering:
         CheckPathScattering(content, run, check);
+        break;
+    case PathTracingSceneContent::KeptEnergy:
+    case PathTracingSceneContent::LostEnergy:
+        CheckPathEnergy(content, run, check);
         break;
     case PathTracingSceneContent::AdaptiveStopped:
         break;

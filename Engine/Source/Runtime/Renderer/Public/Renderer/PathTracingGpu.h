@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -74,6 +75,9 @@ struct PathTracingInputs {
     uint32 skyCubeSize = 0;
     IntVec2 renderSize;
     PathTracingSettings settings;
+    // BuildPathGlassEnergy가 채운 테이블이다. PathTracingNeedsGlassEnergy가 참일 때만 읽는다. 이
+    // 호출 동안만 살아 있으면 된다.
+    Span<const uint32> glassEnergy;
     // 이번에 구하는 표본의 번호다. 0이 아니면 이력이 있어야 한다.
     uint32 sample = 0;
     GraphTexture historyColor;
@@ -131,6 +135,11 @@ ROCKS_RENDERER_API Result<void> OpenPathTracing(Allocator& allocator, ShaderSet&
 // 튕기지 않는 경로는 나온 빛을 비추지 못하므로 걷지 않는다.
 ROCKS_RENDERER_API bool PathTracingWalksBelowSurfaces(const PathTracingSettings& settings,
                                                       bool subsurfaces) noexcept;
+
+// 거친 유리의 테이블(PathTracingInputs::glassEnergy)이 있어야 하는가다. 유리나 물의 구획이 있고
+// 에너지 보존을 켰을 때다(12.6절).
+ROCKS_RENDERER_API bool PathTracingNeedsGlassEnergy(const PathTracingSettings& settings,
+                                                    const RaySceneBinding& scene) noexcept;
 
 // 표본 하나에서 광선을 쏘고 비추기를 되풀이하는 수다. translucents와 subsurfaces는 장면에 반투명한
 // 구획과 표면 아래로 빛이 드나드는 구획이 있는가다. 반투명하면 지나갈 여유를(10.13.2절), 걷는

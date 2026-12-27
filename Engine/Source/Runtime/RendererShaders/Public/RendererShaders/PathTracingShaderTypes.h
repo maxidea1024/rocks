@@ -39,6 +39,7 @@ inline constexpr char PathTracingLightsOutputName[] = "pathTracingLightsOutput";
 inline constexpr char PathTracingStartMediumName[] = "pathTracingStartMedium";
 inline constexpr char PathTracingStartMediumOutputName[] = "pathTracingStartMediumOutput";
 inline constexpr char PathTracingSkyTableName[] = "pathTracingSkyTable";
+inline constexpr char PathTracingGlassEnergyName[] = "pathTracingGlassEnergy";
 inline constexpr char PathTracingSkyTableOutputName[] = "pathTracingSkyTableOutput";
 inline constexpr char PathTracingColorOutputName[] = "pathTracingColorOutput";
 inline constexpr char PathTracingBackgroundOutputName[] = "pathTracingBackgroundOutput";

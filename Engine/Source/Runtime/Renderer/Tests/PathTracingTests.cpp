@@ -128,6 +128,9 @@ TEST(PathTracing_ResetRules) {
     frame.settings.subsurfaceGuidingRatio = 0.25f;
     CHECK(ResetsAfter(frame));
     frame = BaseFrame();
+    frame.settings.energyConservation = false;
+    CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
     frame.settings.decalRoughnessCutoff = 0.5f;
     CHECK(ResetsAfter(frame));
     frame = BaseFrame();
@@ -191,7 +194,10 @@ TEST(PathTracing_SystemSettingsOverrideTheView) {
     system.subsurfaceGuidingRatio = 0.25f;
     system.decalRoughnessCutoff = 0.75f;
     system.skyLightSampling = false;
+    CHECK(render::PathTracingSettingsOf(post, system).energyConservation);
+    system.energyConservation = false;
     render::PathTracingSettings settings = render::PathTracingSettingsOf(post, system);
+    CHECK(!settings.energyConservation);
     CHECK(settings.samplesPerPixel == 5 && settings.maxBounces == 0);
     CHECK(settings.filterWidth == 1.0f && settings.maxPathIntensity == 0.0f);
     CHECK(!settings.emissiveMaterials);
@@ -313,6 +319,7 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.subsurface_guiding_ratio", "1"},
                                           {"render.path_tracing.decal_roughness_cutoff", "0.5"},
                                           {"render.path_tracing.sky_light_sampling", "false"},
+                                          {"render.path_tracing.energy_conservation", "false"},
                                           {"render.path_tracing.adaptive_sampling", "true"},
                                           {"render.path_tracing.adaptive_error_threshold", "0.5"},
                                           {"render.path_tracing.denoiser", "0"}};
@@ -353,7 +360,7 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(settings.decalRoughnessCutoff == 0.5f && !settings.skyLightSampling);
     CHECK(settings.emissiveMaterials == 0 && settings.referenceDepthOfField == 1);
     CHECK(settings.adaptiveSampling && settings.adaptiveErrorThreshold == 0.5f);
-    CHECK(settings.denoiser == 0);
+    CHECK(settings.denoiser == 0 && !settings.energyConservation);
 }
 
 // 반투명한 구획이 있는 장면만 지나갈 여유를 더한다(10.13.2절).
@@ -386,6 +393,22 @@ TEST(PathTracing_SubsurfaceScenesTraceOnceMore) {
     settings.maxBounces = 0;
     CHECK(!render::PathTracingWalksBelowSurfaces(settings, true));
     CHECK(render::PathTracingTraceCount(settings, false, true) == 1);
+}
+
+// 유리의 에너지 테이블은 유리나 물이 있고 설정이 켜져 있을 때만 쓴다(12.6절).
+TEST(PathTracing_OnlyGlassScenesReadTheEnergyTable) {
+    render::PathTracingSettings settings;
+    render::RaySceneBinding scene;
+    CHECK(!render::PathTracingNeedsGlassEnergy(settings, scene));
+    scene.subsurfaces = true;
+    CHECK(!render::PathTracingNeedsGlassEnergy(settings, scene));
+    scene.translucents = true;
+    CHECK(render::PathTracingNeedsGlassEnergy(settings, scene));
+    scene.translucents = false;
+    scene.waters = true;
+    CHECK(render::PathTracingNeedsGlassEnergy(settings, scene));
+    settings.energyConservation = false;
+    CHECK(!render::PathTracingNeedsGlassEnergy(settings, scene));
 }
 
 // 하늘의 테이블은 한 변이 cube의 면의 두 배이고 1024칸에서 멈춘다(11.1.1절).

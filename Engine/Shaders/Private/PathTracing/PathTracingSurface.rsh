@@ -5,7 +5,7 @@
 // Shading/PreintegratedGf.rsh, Layered/LayeredSlabParameters.rsh를 include해야 한다.
 //
 // 사용 예:
-//   const PathSurface surface = MakePathSurface(raySurface, detail, behind, view, minimumRoughness, glass);
+//   const PathSurface surface = MakePathSurface(raySurface, detail, behind, view, minimumRoughness, glass, conserves);
 //   const PathScattering light = EvaluatePathSurface(surface, toLight);        // BRDF × cos와 이 방향을 고를 확률
 //   const PathDirection next = SamplePathSurface(surface, random, lobeRandom);
 #pragma once
@@ -14,6 +14,7 @@
 #include "/Engine/Private/Common/HenyeyGreenstein.rsh"
 #include "/Engine/Private/Math/SampleWarping.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
+#include "/Engine/Private/PathTracing/PathTracingEnergy.rsh"
 #include "/Engine/Private/PathTracing/PathTracingGlass.rsh"
 #include "/Engine/Private/PathTracing/PathTracingHair.rsh"
 #include "/Engine/Private/PathTracing/PathTracingModels.rsh"
@@ -61,6 +62,16 @@ PathSurface MakePathGlassSurface(RaySurface stored, RaySurfaceTransparency behin
     return surface;
 }
 
+// 거친 유리가 잃는 빛을 돌려준다(12.6절). MakePathSurface가 준 표면에 한 번 부른다. 유리가 아니면 그대로다.
+void ConservePathGlass(inout PathSurface surface, ByteAddressBuffer table) {
+    if (surface.model == PathModelSolidGlass) {
+        surface.specularScale = (1.0 / PathGlassAlbedo(table, surface.NoV, surface.roughness, surface.eta)).xxx;
+    } else if (surface.model == PathModelThinGlass) {
+        surface.specularScale = (1.0 / PathMirrorAlbedo(table, surface.NoV, surface.roughness)).xxx;
+        surface.transmittedScale = 1.0 / PathMirrorAlbedo(table, surface.NoV, surface.transmittedRoughness);
+    }
+}
+
 // 매질 안에서 흩어진 자리다. 법선이 없다.
 PathSurface MakePathMediumSurface(float3 toViewer, float phaseG) {
     PathSurface surface = (PathSurface)0;
@@ -93,9 +104,9 @@ PathSurface MakePathExitSurface(float3 geometryNormal, float3 normal) {
 }
 
 // 유리면서 glass가 참이면 유리의 표면이고, 아니면 보통 표면이다. 부르는 쪽이 behind.coverage(opacity)의 확률로 고른다.
-// minimumRoughness는 지나온 경로의 거칠기다.
+// minimumRoughness는 지나온 경로의 거칠기다. conserves는 보통 표면에만 걸린다. 유리는 ConservePathGlass를 따로 부른다.
 PathSurface MakePathSurface(RaySurface stored, RaySurfaceDetail detail, RaySurfaceTransparency behind, PathView view,
-                            float minimumRoughness, bool glass) {
+                            float minimumRoughness, bool glass, bool conserves) {
     const float roughness = max(stored.roughness, minimumRoughness);
     if (glass) {
         return MakePathGlassSurface(stored, behind, view, roughness, detail.slab.weight);
@@ -106,7 +117,7 @@ PathSurface MakePathSurface(RaySurface stored, RaySurfaceDetail detail, RaySurfa
     }
 
     PathSurface surface = OrientPathSurface(stored, view, roughness);
-    FillPathModel(surface, stored, detail, minimumRoughness);
+    FillPathModel(surface, stored, detail, minimumRoughness, conserves);
     // 유리의 opacity는 이미 고르는 확률이 되었으므로, 표면이 덮지 않은 만큼만 지나간다.
     if (behind.kind == RaySurfaceKindStraight) {
         surface.coverage = behind.coverage;
@@ -135,7 +146,7 @@ PathScattering EvaluatePathThinGlass(PathSurface surface, float3 direction) {
     const float pdf = SmithG1Ggx(alpha, surface.NoV) * PathGgxDistribution(alpha, surface.normal, halfway) /
                       (4.0 * surface.NoV);
     result.pdf = pdf * (through ? surface.transmissionShare : surface.specularShare);
-    result.specular = (through ? surface.transmission : surface.f0) *
+    result.specular = (through ? surface.transmission * surface.transmittedScale : surface.f0 * surface.specularScale) *
                       (pdf * PathMaskingRatio(alpha, surface.NoV, max(abs(NoL), 1.0e-6)) * surface.coverage);
     return result;
 }
@@ -152,7 +163,7 @@ PathScattering EvaluatePathGlassSurface(PathSurface surface, float3 direction) {
             result = EvaluatePathThinGlass(surface, direction);
         } else {
             const PathGlassScattering seen = EvaluatePathGlass(PathGlassOf(surface), direction);
-            result.specular = (seen.pdf * seen.weight).xxx;
+            result.specular = surface.specularScale * (seen.pdf * seen.weight);
             result.pdf = seen.pdf;
         }
 

@@ -40,6 +40,8 @@ struct alignas(16) PathTracingParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingStartMedium;
     // 하늘에서 방향을 고르는 테이블이다(PathTracing/PathTracingSkyTable.rsh).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingSkyTable;
+    // 거친 유리의 알베도다(PathTracing/PathTracingEnergy.rsh).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingGlassEnergy;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;

@@ -429,6 +429,7 @@ constexpr float ExpectedPathTracingGlass[][TableRecordWords] = {
     {0.3541224f, 0.3160603f, 0.2294788f, 0.0000000f},
     {0.6065307f, 0.3678794f, 0.0820850f, 0.0000000f},
     {0.6000000f, -0.3000000f, 0.7957747f, 0.0124340f},
+    {0.9540807f, 0.7492434f, 0.7619172f, 0.0000000f},
 };
 
 constexpr uint32 PathTracingGlassRecords =
@@ -440,19 +441,22 @@ constexpr TableGroup PathTracingGlassGroups[] = {
     {"rough sampling matches its density", 6, 5.0e-3f},
     {"thin slab", 10},
     {"medium distances", 12, 1.0e-3f},
-    {"phase function", PathTracingGlassRecords, 1.0e-3f},
+    {"phase function", 13, 1.0e-3f},
+    {"rough glass energy", PathTracingGlassRecords, 4.0e-3f},
 };
 
 // 경로 추적의 셰이딩 모델이다. 값은 모두 오차라 0이다: 모델마다 고른 방향의 평균과 확률의 적분의
-// 차, 그 방향으로 구한 빛과 적분의 차. 마지막 두 줄은 세부 기록을 왕복한 뒤 형식의 정밀도를 넘는
-// 오차다.
+// 차, 그 방향으로 구한 빛과 적분의 차. 다음 두 줄은 세부 기록을 왕복한 뒤 형식의 정밀도를 넘는
+// 오차다. 마지막 셋은 흰 표면이 되비추는 빛의 합에서 1을 뺀 것이다.
 constexpr uint32 PathTracingModelDensityRecords = 18;
-constexpr uint32 PathTracingModelRecords = PathTracingModelDensityRecords + 2;
+constexpr uint32 PathTracingModelDetailRecords = PathTracingModelDensityRecords + 2;
+constexpr uint32 PathTracingModelRecords = PathTracingModelDetailRecords + 3;
 constexpr float ExpectedPathTracingModels[PathTracingModelRecords][TableRecordWords] = {};
 
 constexpr TableGroup PathTracingModelGroups[] = {
     {"sampling matches its density", PathTracingModelDensityRecords, 2.0e-3f},
-    {"detail record round trip", PathTracingModelRecords, 1.0e-4f},
+    {"detail record round trip", PathTracingModelDetailRecords, 1.0e-4f},
+    {"white surfaces keep their energy", PathTracingModelRecords, 4.0e-3f},
 };
 
 // 경로 추적이 표면 아래를 걷는 계산이다. 걸음 하나의 식은 셰이더가 구한 답과의 차이이고, 걷기

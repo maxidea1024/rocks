@@ -57,6 +57,7 @@ struct PathTracingSettings {
     uint32 maxSubsurfaceBounces =
         static_cast<uint32>(PathTracingSystemSettings{}.maxSubsurfaceBounces);
     float subsurfaceGuidingRatio = PathTracingSystemSettings{}.subsurfaceGuidingRatio;
+    bool energyConservation = PathTracingSystemSettings{}.energyConservation;
     float decalRoughnessCutoff = PathTracingSystemSettings{}.decalRoughnessCutoff;
     bool skyLightSampling = PathTracingSystemSettings{}.skyLightSampling;
     // 적응 표본의 오차 문턱이다. 0이면 모든 픽셀을 고르게 쏜다(adaptiveSampling이 거짓이다).

@@ -151,6 +151,7 @@ view마다 이력을 둔다: RGBA32F(radiance의 평균과 덮인 비율)와 RGB
 | `max_transparent_layers` | 8 | 튕기지 않고 지나갈 수 있는 반투명 면의 여유(0–64, 10.13.2절) |
 | `max_subsurface_bounces` | 256 | 표면 아래에서 흩어지는 횟수의 상한(0–4096, 12.5절, `MaxSSSBounces`). 0이면 표면 아래의 산란을 확산으로 그린다 |
 | `subsurface_guiding_ratio` | 0.5 | 표면 아래에서 면 쪽으로 이끄는 걸음의 비율(0–1, `SSSGuidingRatio`). 답은 같고 잡음이 바뀐다 |
+| `energy_conservation` | true | 거친 반사와 유리가 잃는 빛을 돌려준다(12.6절). 끄면 Raster와 같은 식이다 |
 
 광선이 표면에서 뜨는 거리는 히트의 조명과 같은 식이다(8.4.3절). 설정이 바뀌면 누적을 다시 시작한다. −1인 설정은 view의 후처리 값(`PostSettings::pathTracing`)을 쓴다. 후처리의 항목은 11.2절에 있다.
 
@@ -336,7 +337,6 @@ UE `PathTracingMaterialHitShader.usf`의 굴절, `PathTracingSubstrateSolidGlass
 
 | 이름 | 내용 | 이유 |
 | --- | --- | --- |
-| 거친 유리의 에너지 | UE는 표(`GGXEnergyLookup`)로 거친 유리가 잃는 빛을 돌려준다. Rocks는 하지 않는다 | 불투명 표면의 반사와 함께 PT4d에서 한다(12.6절) |
 | 유리의 그림자 | 면 법선, 6 bit 값의 테이블 | 10.13.5절과 같다 |
 | 매질이 겹칠 때의 산란 | UE는 산란 계수를 방금 지난 표면의 소멸 계수로 자른다. Rocks는 합친 소멸 계수로 자른다 | 겹친 매질에서 산란이 줄어들지 않는다 |
 | 굴절해 빗나간 광선 | 하늘빛의 cube를 읽는다. UE는 하늘 머티리얼의 메시도 본다 | 10.13.1절과 같다 |

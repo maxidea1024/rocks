@@ -421,6 +421,10 @@ enum class TestMaterial : uint8 {
     PathWater,
     // 같은 장면의 데칼(10.15.5절)이다.
     DecalAlphaComposite,
+    // 같은 장면의 빛을 흡수하지 않는 거친 판(12.8절)이다.
+    PathRoughMetal,
+    PathWhite,
+    PathRoughGlass,
     Count
 };
 
@@ -582,7 +586,10 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PolyteMotion",
     "/Game/Materials/M_PathGlass",
     "/Game/Materials/M_PathWater",
-    "/Game/Materials/M_DecalAlphaComposite"};
+    "/Game/Materials/M_DecalAlphaComposite",
+    "/Game/Materials/M_PathRoughMetal",
+    "/Game/Materials/M_PathWhite",
+    "/Game/Materials/M_PathRoughGlass"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -623,7 +630,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
     {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1776,10 +1783,13 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
           specularProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 141, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 144, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -15425,6 +15435,12 @@ render::RenderMaterialId PathTranslucencyMaterialId(PathTranslucencyMaterial mat
         return MaterialIdOf(TestMaterial::ProfileSkinDefault);
     case PathTranslucencyMaterial::LayerScatter:
         return MaterialIdOf(TestMaterial::LayerScatter);
+    case PathTranslucencyMaterial::RoughMetal:
+        return MaterialIdOf(TestMaterial::PathRoughMetal);
+    case PathTranslucencyMaterial::White:
+        return MaterialIdOf(TestMaterial::PathWhite);
+    case PathTranslucencyMaterial::RoughGlass:
+        return MaterialIdOf(TestMaterial::PathRoughGlass);
     }
 
     return MaterialIdOf(TestMaterial::LitConstant);

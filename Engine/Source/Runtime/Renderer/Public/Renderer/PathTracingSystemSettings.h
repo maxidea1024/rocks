@@ -33,6 +33,9 @@ struct PathTracingSystemSettings {
     // 표면 아래에서 들어온 면 쪽으로 이끄는 걸음의 비율이다(0–1). 답은 같고 잡음과 걸음 수가
     // 바뀐다.
     float subsurfaceGuidingRatio = 0.5f;
+    // 거친 반사와 유리가 한 번의 산란으로 잃는 빛을 돌려준다(12.6절). 거짓이면 Raster와 같은
+    // 식이다.
+    bool energyConservation = true;
     // 경로의 거칠기가 이것 이상이면 데칼을 보지 않는다(10.15.1절). 0이면 데칼이 없고 1이면 언제나
     // 보인다.
     float decalRoughnessCutoff = 0.15f;

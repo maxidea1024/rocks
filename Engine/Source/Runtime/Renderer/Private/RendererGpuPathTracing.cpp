@@ -2,6 +2,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/PathTracingGlassEnergy.h>
 #include <Renderer/PathTracingGpu.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
@@ -254,6 +255,18 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     inputs.settings = state.Value().settings;
     inputs.renderSize = view.view.renderSize;
     inputs.skyCubeSize = renderer_->SkyLight().present ? buffers.skyCubeSize : 0u;
+    if (PathTracingNeedsGlassEnergy(inputs.settings, inputs.scene)) {
+        if (pathTracingGlassEnergy_.IsEmpty()) {
+            if (auto sized = pathTracingGlassEnergy_.TryResize(PathGlassEnergyTexels); !sized) {
+                return sized;
+            }
+
+            BuildPathGlassEnergy(pathTracingGlassEnergy_.View());
+        }
+
+        inputs.glassEnergy = pathTracingGlassEnergy_.View();
+    }
+
     inputs.sample = AdvancePathTracingAccumulation(accumulation, state.Value());
     PathTracingTargets image;
     KeptPathTracingBuffers kept;

@@ -77,6 +77,12 @@ constinit CVar<float> SubsurfaceGuidingRatioVar =
               "the noise, not the result (UE r.PathTracing.SSSGuidingRatio).")
         .Range(0.0f, 1.0f);
 
+constinit CVar<bool> EnergyConservationVar =
+    cvar::Var("render.path_tracing.energy_conservation", Defaults.energyConservation)
+        .Help("Return the light that rough reflections and rough glass lose between their "
+              "microfacets. Without it surfaces reflect the same light as in the raster renderer "
+              "(UE r.Material.EnergyConservation).");
+
 constinit CVar<float> DecalRoughnessCutoffVar =
     cvar::Var("render.path_tracing.decal_roughness_cutoff", Defaults.decalRoughnessCutoff)
         .Help("Decals are not evaluated behind a bounce that is at least this rough. 0 removes "
@@ -114,8 +120,8 @@ Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
         cvars::MaxPathIntensityVar, cvars::EmissiveMaterialsVar, cvars::ReferenceDepthOfFieldVar,
         cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar,
         cvars::MaxSubsurfaceBouncesVar, cvars::SubsurfaceGuidingRatioVar,
-        cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar, cvars::AdaptiveSamplingVar,
-        cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
+        cvars::EnergyConservationVar, cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar,
+        cvars::AdaptiveSamplingVar, cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
 }
 
 PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
@@ -132,6 +138,7 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.maxTransparentLayers = cvars::MaxTransparentLayersVar.Get();
     settings.maxSubsurfaceBounces = cvars::MaxSubsurfaceBouncesVar.Get();
     settings.subsurfaceGuidingRatio = cvars::SubsurfaceGuidingRatioVar.Get();
+    settings.energyConservation = cvars::EnergyConservationVar.Get();
     settings.decalRoughnessCutoff = cvars::DecalRoughnessCutoffVar.Get();
     settings.skyLightSampling = cvars::SkyLightSamplingVar.Get();
     settings.adaptiveSampling = cvars::AdaptiveSamplingVar.Get();

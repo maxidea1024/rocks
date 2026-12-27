@@ -274,6 +274,13 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingAdaptive = 4096u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingAdaptiveSamples = 8u;
 // 잡음 제거의 안내 그림도 쌓는다(11.5절).
 ROCKS_RAY_SCENE_CONSTANT PathTracingGuides = 8192u;
+// 거친 반사와 유리가 잃는 빛을 돌려준다(12.6절).
+ROCKS_RAY_SCENE_CONSTANT PathTracingConservesEnergy = 16384u;
+// 거친 유리의 알베도 테이블이다(12.6절, PathTracing/PathTracingEnergy.rsh). 축마다 이만큼이고, 굴절률의 층들 뒤에 반사만의 층이
+// 하나 있다. 굴절률의 축은 1부터 PathGlassEnergyMaxIor까지다.
+ROCKS_RAY_SCENE_CONSTANT PathGlassEnergySide = 16u;
+ROCKS_RAY_SCENE_CONSTANT PathGlassEnergyCells = 4352u;
+ROCKS_RAY_SCENE_FLOAT PathGlassEnergyMaxIor = 3.0f;
 // 하늘의 테이블을 만드는 CS가 할 일이다(11.1.1절): 잎을 잰다, 자식 넷을 더한다, 잎에서 평균을 뺀다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingSkyMeasure = 0u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingSkyGather = 1u;
@@ -294,6 +301,9 @@ ROCKS_SHADER_STATIC_ASSERT(RayHitPlaceLit == 1u << (2u * RayHitPlaceNormalBits),
                            "the flags of a hit place fill the bits above its normal");
 ROCKS_SHADER_STATIC_ASSERT((RayPathScatterMask << RayPathScatterShift) < (1u << RayPathBounceShift),
                            "the scatter kind of a path ends below its bounces");
+ROCKS_SHADER_STATIC_ASSERT(PathGlassEnergyCells ==
+                               PathGlassEnergySide * PathGlassEnergySide * (PathGlassEnergySide + 1u),
+                           "the glass energy table has one layer per ior and one for reflection alone");
 ROCKS_SHADER_STATIC_ASSERT(PathTracingScatteringParts ==
                                (PathTracingPartDiffuse | PathTracingPartSpecular | PathTracingPartVolume |
                                 PathTracingPartIndirectDiffuse | PathTracingPartIndirectSpecular |

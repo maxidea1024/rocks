@@ -36,6 +36,7 @@ PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
     settings.maxSubsurfaceBounces =
         system.maxSubsurfaceBounces > 0 ? static_cast<uint32>(system.maxSubsurfaceBounces) : 0u;
     settings.subsurfaceGuidingRatio = system.subsurfaceGuidingRatio;
+    settings.energyConservation = system.energyConservation;
     settings.decalRoughnessCutoff = system.decalRoughnessCutoff;
     settings.skyLightSampling = system.skyLightSampling;
     settings.adaptiveErrorThreshold =

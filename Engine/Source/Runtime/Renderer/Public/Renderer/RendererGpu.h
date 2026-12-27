@@ -4017,6 +4017,8 @@ private:
     bool rayTracedGiReported_ = false;
     // 경로 추적의 셰이더다(Docs/Design/RayScene 10장).
     PathTracingShaders pathTracing_;
+    // 유리가 있는 장면을 처음 경로 추적할 때 채운다. 장치에 매이지 않는다.
+    Array<uint32> pathTracingGlassEnergy_;
     // 플러그인이 낸 잡음 제거기(없으면 null)와, 실패를 알렸는가(한 번)다(11.5절).
     UniquePtr<PathTracingDenoiser> pathTracingDenoiser_;
     bool pathTracingDenoiserReported_ = false;

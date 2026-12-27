@@ -8,6 +8,7 @@
 // 빛을 더한 뒤 확률로 그대로 지나간다(10.13.2절). 유리와 물은 빛을 꺾고, 그 안의 매질은 빛을 줄이고 흩뿌린다(10.14절).
 // 표면 아래로 걷기를 고른 경로는 빛을 더하지 않고 들어간 자리의 매질을 적는다. 다음 추적에서 나간 자리를 흰 확산 표면으로
 // 비춘다(12.5절).
+// 거친 반사와 유리가 잃는 빛은 켰을 때만 돌려준다(12.6절).
 // view가 고른 몫만 더한다(11.2절): 산란하기 전의 히트에서는 직접광을 lobe마다 켜고 끄고, 처음 산란한 lobe의 간접광이
 // 꺼져 있으면 경로를 끝낸다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -334,7 +335,8 @@ RayPath EnterPathSubsurface(uint slot, RayPath path, RayHitRecord record, RayHit
     result.background = true;
     result.start = place.position - place.normal * PathWalkBiasAt(place.position, record.distanceAlong);
     result.direction = surface.normal;
-    result.weight = path.weight * surface.weight * cover * (surface.coverage * surface.subsurface.weight / chance);
+    result.weight = path.weight * surface.weight * cover *
+                    (surface.coverage * surface.diffuseKept * surface.subsurface.weight / chance);
     result.roughness = 1.0;
     result.width = record.coneWidth;
     return result;
@@ -377,7 +379,12 @@ PathHit LoadPathHit(uint slot, RayHitRecord record, RayHitPlace place, RayPath p
         const bool glass = hit.behind.kind != RaySurfaceKindStraight &&
                            PathTracingRandom(slot, PathRandomMedium).y >= hit.behind.coverage;
         hit.found = stored.found;
-        hit.surface = MakePathSurface(stored, detail, hit.behind, view, roughness, glass);
+        const bool conserves = PathTracingHas(PathTracingConservesEnergy);
+        hit.surface = MakePathSurface(stored, detail, hit.behind, view, roughness, glass, conserves);
+        if (glass && conserves) {
+            ConservePathGlass(hit.surface, pathTracingGlassEnergy);
+        }
+
         hit.emissive = place.lit ? stored.emissive * oneOverPreExposure : hit.emissive;
     }
 

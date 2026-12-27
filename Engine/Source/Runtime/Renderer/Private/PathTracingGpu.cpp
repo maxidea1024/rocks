@@ -15,6 +15,7 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LightProfileAtlasGpu.h>
+#include <Renderer/PathTracingGlassEnergy.h>
 #include <Renderer/RadiaHitLightingGpu.h>
 #include <Renderer/RectLightAtlasGpu.h>
 #include <Renderer/RendererGpu.h>
@@ -73,6 +74,7 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     names.bufferViews[8] = PathTracingLightsName;
     names.bufferViews[9] = PathTracingStartMediumName;
     names.bufferViews[10] = PathTracingSkyTableName;
+    names.bufferViews[11] = PathTracingGlassEnergyName;
     names.writableBuffers[0] = RayHitsOutputName;
     names.writableBuffers[1] = RayHitPlacesOutputName;
     names.writableBuffers[2] = RayPathsOutputName;
@@ -142,6 +144,8 @@ bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
     return inputs.renderSize.x > 0 && inputs.renderSize.y > 0 && inputs.bindings != nullptr &&
            !inputs.scene.scene.IsNull() && inputs.lighting != nullptr &&
            inputs.lighting->surfaces != nullptr && !inputs.skyCube.IsNull() &&
+           (!PathTracingNeedsGlassEnergy(inputs.settings, inputs.scene) ||
+            inputs.glassEnergy.Size() == PathGlassEnergyTexels) &&
            (inputs.sample == 0 || history);
 }
 
@@ -223,10 +227,22 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     // 0만 담은 매질은 매질이 없는 자리다.
     auto medium = ReadOrZeros(graph, views, targets.medium, "PathTracingNoStartMedium");
     auto skyTable = ReadOrZeros(graph, views, targets.skyTable, "PathTracingNoSkyTable");
-    if (!medium || !skyTable) {
-        return Out::Failure(!medium ? medium.Error() : skyTable.Error());
+    // 유리가 없는 장면의 셰이더는 테이블을 읽지 않는다. 빈 테이블은 0 하나로 올라간다.
+    const Span<const uint32> energy = PathTracingNeedsGlassEnergy(inputs.settings, inputs.scene)
+                                          ? inputs.glassEnergy
+                                          : Span<const uint32>();
+    auto glassEnergy = engine_compute::UploadRawBuffer(
+        graph,
+        Span<const uint8>(reinterpret_cast<const uint8*>(energy.Data()),
+                          energy.Size() * sizeof(uint32)),
+        "PathTracingGlassEnergy");
+    if (!medium || !skyTable || !glassEnergy) {
+        return Out::Failure(!medium     ? medium.Error()
+                            : !skyTable ? skyTable.Error()
+                                        : glassEnergy.Error());
     }
 
+    parameters->pathTracingGlassEnergy.view = glassEnergy.Value();
     parameters->pathTracingStartMedium.view = medium.Value();
     parameters->pathTracingSkyTable.view = skyTable.Value();
     auto made = views.Status();
@@ -436,7 +452,9 @@ uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 
            (inputs.settings.approximateCaustics ? PathTracingRoughens : 0u) |
            (inputs.sample != 0 ? PathTracingBlendsHistory : 0u) |
            (inputs.settings.adaptiveErrorThreshold > 0.0f ? PathTracingAdaptive : 0u) |
-           (inputs.guides ? PathTracingGuides : 0u) | PathTracingPartsOf(inputs.settings);
+           (inputs.guides ? PathTracingGuides : 0u) |
+           (inputs.settings.energyConservation ? PathTracingConservesEnergy : 0u) |
+           PathTracingPartsOf(inputs.settings);
 }
 
 // 띠 하나의 표본을 구해 이력에 섞는다(10.3절). shared는 표면이 빈 자원이다.
@@ -697,6 +715,11 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
 
 bool PathTracingWalksBelowSurfaces(const PathTracingSettings& settings, bool subsurfaces) noexcept {
     return subsurfaces && settings.maxSubsurfaceBounces != 0 && settings.maxBounces != 0;
+}
+
+bool PathTracingNeedsGlassEnergy(const PathTracingSettings& settings,
+                                 const RaySceneBinding& scene) noexcept {
+    return settings.energyConservation && (scene.translucents || scene.waters);
 }
 
 uint32 PathTracingTraceCount(const PathTracingSettings& settings, bool translucents,

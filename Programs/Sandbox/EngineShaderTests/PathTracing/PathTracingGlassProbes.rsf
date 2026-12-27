@@ -8,6 +8,7 @@
 // 6–9: 유리판의 되비춤과 투과 — 똑바로(꺾이지 않음), 비스듬히(n = 1.5)
 // 10–11: 매질을 50 cm 지날 때 산란한 몫과 그대로 지난 몫의 평균
 // 12: Henyey-Greenstein의 평균 코사인(g = 0.6, −0.3), g = 0.6의 앞과 뒤의 값
+// 13: 거친 면(α = 0.4, N·V = 0.7)이 내보내는 빛의 비율 — 유리로 들어갈 때, 나갈 때, 모두 되비출 때(12.6절)
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
@@ -69,6 +70,33 @@ float4 RoughGlassDifference(float NoV, float eta) {
            integral * (4.0 * Pi / float(GlassCosineCells * GlassAngleCells));
 }
 
+float ProbeGlassAlbedo(float NoV, float eta) {
+    const PathGlass glass = ProbeGlass(NoV, 0.4, eta);
+    float total = 0.0;
+    [loop]
+    for (uint index = 0u; index < GlassSampleCount; ++index) {
+        const PathGlassDirection next =
+            SamplePathGlass(glass, ProbeSample(index), frac(float(index) * 0.61803398875));
+        const bool leaves = next.direction.z * (next.refracted ? -1.0 : 1.0) > 0.0;
+        total += leaves ? EvaluatePathGlass(glass, next.direction).weight : 0.0;
+    }
+
+    return total / float(GlassSampleCount);
+}
+
+float ProbeMirrorAlbedo(float NoV) {
+    const PathGlass glass = ProbeGlass(NoV, 0.4, 1.5);
+    float total = 0.0;
+    [loop]
+    for (uint index = 0u; index < GlassSampleCount; ++index) {
+        const float3 halfway = SampleGgxVisibleNormal(glass.toViewer, glass.alpha.xx, ProbeSample(index));
+        const float NoL = ReflectDirection(-glass.toViewer, halfway).z;
+        total += NoL > 0.0 ? PathMaskingRatio(glass.alpha, NoV, NoL) : 0.0;
+    }
+
+    return total / float(GlassSampleCount);
+}
+
 void ProbeMedium(float one, out float3 scattered, out float3 passed) {
     PathMedium medium;
     medium.extinction = float3(0.01, 0.02, 0.05) * one;
@@ -101,7 +129,7 @@ float ProbePhaseMean(float g) {
     return total / float(GlassSampleCount);
 }
 
-[numthreads(5, 1, 1)]
+[numthreads(6, 1, 1)]
 void PathTracingGlassProbe(uint3 thread : SV_DispatchThreadID) {
     const float one = Probe.parameters.x;
     const float ior = 1.5 * one;
@@ -125,6 +153,9 @@ void PathTracingGlassProbe(uint3 thread : SV_DispatchThreadID) {
         ProbeRecords[7] = asuint(float4(straight.transmitted, 0.0));
         ProbeRecords[8] = asuint(float4(bent.reflected, 0.0));
         ProbeRecords[9] = asuint(float4(bent.transmitted, ThinSlabTransmittedRoughness(0.6 * one, ior)));
+    } else if (thread.x == 4u) {
+        ProbeRecords[13] = asuint(float4(ProbeGlassAlbedo(0.7 * one, ior), ProbeGlassAlbedo(0.7 * one, 1.0 / ior),
+                                         ProbeMirrorAlbedo(0.7 * one), 0.0));
     } else {
         float3 scattered;
         float3 passed;

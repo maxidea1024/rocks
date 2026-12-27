@@ -38,7 +38,11 @@ enum class PathTranslucencyMaterial : rocks::uint8 {
     LayerB,
     LayerMix,
     LayerCoat,
-    LayerSpecularProfile
+    LayerSpecularProfile,
+    // 빛을 흡수하지 않는 거친 판(MaterialScenePathEnergy.h)이다.
+    RoughMetal,
+    White,
+    RoughGlass
 };
 
 struct PathTranslucencyBox {

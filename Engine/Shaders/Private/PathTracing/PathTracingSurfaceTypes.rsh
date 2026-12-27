@@ -49,6 +49,11 @@ struct PathSurface {
     float3 transmission;
     // 유리판을 지난 빛의 거칠기다.
     float transmittedRoughness;
+    // 거친 면이 잃는 빛을 돌려주려고 반사(속이 찬 유리는 굴절도)와, 유리판을 지난 빛에 곱하는 값이다(12.6절).
+    float3 specularScale;
+    float transmittedScale;
+    // 확산과 비쳐 나오는 빛, 표면 아래를 걷는 빛에서 반사가 되비춘 몫을 빼고 남는 비율이다.
+    float diffuseKept;
     // 지나간 쪽 ÷ 온 쪽의 굴절률이다. 속이 찬 유리만 쓴다.
     float eta;
     // 매질의 위상 g다.
@@ -125,7 +130,7 @@ ForwardAreaLight PathUnitLight(float3 normal, float3 direction) {
     return area;
 }
 
-// 눈을 보는 법선과 방향을 채운다. 나머지는 0이다.
+// 눈을 보는 법선과 방향, 1인 배율들을 채운다. 나머지는 0이다.
 PathSurface OrientPathSurface(RaySurface stored, PathView view, float roughness) {
     PathSurface surface = (PathSurface)0;
     surface.geometryNormal = view.geometryNormal;
@@ -138,5 +143,8 @@ PathSurface OrientPathSurface(RaySurface stored, PathView view, float roughness)
     surface.alpha = RoughnessToAlpha(surface.roughness);
     surface.baseNormal = surface.normal;
     surface.weight = float3(1.0, 1.0, 1.0);
+    surface.specularScale = float3(1.0, 1.0, 1.0);
+    surface.transmittedScale = 1.0;
+    surface.diffuseKept = 1.0;
     return surface;
 }
