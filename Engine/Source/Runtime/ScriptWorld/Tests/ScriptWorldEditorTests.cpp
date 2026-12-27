@@ -428,7 +428,7 @@ TEST(ScriptWorld_EditorWorldRegistersWithoutRunning) {
     CHECK(service->Session() == &fixture.session);
     CHECK(fixture.session.BoundWorld() == fixture.world.Get());
     REQUIRE(fixture.session.Runtime() != nullptr);
-    CHECK(fixture.session.Runtime()->EditMode());
+    CHECK(fixture.session.Runtime()->CurrentEditMode() == ScriptEditMode::World);
     CHECK(fixture.MarkerRegistered());
     auto marker = fixture.world->SpawnActor(MarkerType);
     REQUIRE(marker);
@@ -446,6 +446,7 @@ TEST(ScriptWorld_EditorWorldRegistersWithoutRunning) {
     REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
     REQUIRE(fixture.world->Initialize());
     CHECK(fixture.session.BoundWorld() == fixture.world.Get());
+    CHECK(fixture.session.Runtime()->CurrentEditMode() == ScriptEditMode::World);
     auto again = fixture.world->SpawnActor(MarkerType);
     REQUIRE(again);
     CHECK(fixture.Read(again.Value(), WokeId) == 0);
