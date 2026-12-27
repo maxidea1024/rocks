@@ -4,7 +4,12 @@
 
 #include "InputActionAssets.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <InputActions/InputAction.generated.h>
 #include <InputActions/InputAction.h>
 #include <Object/NativeClass.h>
@@ -12,7 +17,7 @@
 
 namespace rocks::editor {
 
-Result<ObjectHandle> OpenInputAction(EditorPackageSet& packages, AssetId id) noexcept {
+Result<ObjectHandle> OpenAssetObject(EditorPackageSet& packages, AssetId id, TypeId type) noexcept {
     using Opened = Result<ObjectHandle>;
     auto package = packages.Open(id);
     if (!package) {
@@ -25,14 +30,28 @@ Result<ObjectHandle> OpenInputAction(EditorPackageSet& packages, AssetId id) noe
         return Opened::Failure(object.Error());
     }
 
-    const auto type = registry.AcquireType(packages.Access(), object.Value());
-    if (!type) {
-        return Opened::Failure(type.Error());
+    const auto actual = registry.AcquireType(packages.Access(), object.Value());
+    if (!actual) {
+        return Opened::Failure(actual.Error());
     }
 
-    return type.Value().IsA(ObjectTypeIdOf<input::InputAction>())
-               ? Opened::Success(object.Value())
-               : Opened::Failure(ErrorCode::TypeMismatch);
+    return actual.Value().IsA(type) ? Opened::Success(object.Value())
+                                    : Opened::Failure(ErrorCode::TypeMismatch);
+}
+
+Result<ObjectHandle> OpenInputAction(EditorPackageSet& packages, AssetId id) noexcept {
+    return OpenAssetObject(packages, id, ObjectTypeIdOf<input::InputAction>());
+}
+
+Text AssetNameText(EditorAssetSession& session, AssetId id) noexcept {
+    const auto entry = session.Service().Index().FindById(id);
+    if (!entry) {
+        return {};
+    }
+
+    SystemAllocator scratch;
+    const auto path = ParseLogicalPath(scratch, entry.Value()->path.View());
+    return Text::FromValue(path ? path.Value().Name() : entry.Value()->path.View());
 }
 
 } // namespace rocks::editor

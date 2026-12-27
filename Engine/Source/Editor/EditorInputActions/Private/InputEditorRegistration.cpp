@@ -5,6 +5,8 @@
 #include "InputEditorRegistration.h"
 
 #include "EditorInputActionsLog.h"
+#include "HapticPreview.h"
+#include "HapticPreviewMenu.h"
 #include "InputContextCreation.h"
 #include "InputContextLayout.h"
 #include "PlatformGamepadLink.h"
@@ -26,6 +28,8 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellFrameExtension.h>
+#include <EditorFramework/Shell/TryoutExtension.h>
 #include <InputActions/Haptics/HapticEffectAsset.generated.h>
 #include <InputActions/Haptics/HapticEffectAsset.h>
 #include <InputActions/InputAction.generated.h>
@@ -34,6 +38,8 @@
 #include <InputActions/InputContext.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
+#include <Platform/Clock.h>
+#include <PlatformWindow/Window.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -111,6 +117,7 @@ Result<void> InputEditorRegistration::Register(const Shell& shell,
 
 void InputEditorRegistration::Release() noexcept {
     menuOwner_.Reset();
+    // 종류의 미리듣기가 preview_를 부르므로 종류를 먼저 놓는다.
     for (AssetKindToken& kind : kinds_) {
         kind.Reset();
     }
@@ -118,6 +125,13 @@ void InputEditorRegistration::Release() noexcept {
     // 편집기를 놓으면 host가 그 창의 내용을 놓는다.
     for (ShellExtensionToken& editor : editors_) {
         editor.Reset();
+    }
+
+    tryout_.Reset();
+    frame_.Reset();
+    if (preview_) {
+        preview_->Detach();
+        preview_.Reset();
     }
 
     extensions_ = nullptr;
@@ -135,6 +149,10 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
         // 만들기 메뉴에서 Input 아래에 한 겹 더 둔다.
         bool isHaptic = false;
     };
+    if (auto preview = RegisterPreview(shell, lease); !preview) {
+        return preview;
+    }
+
     const KindRow rows[KindCount] = {
         {ObjectTypeIdOf<input::InputAction>(), Loc("AssetKind.InputAction", "Input Action"),
          ActionIcon, InputActionEditorName, Loc("InputEditor.ActionEditor", "Input Action Editor")},
@@ -170,6 +188,7 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
              .create = AssetCreator::CreateLambda(
                  [this](const AssetCreateArgs& args) noexcept { return CreateDefault(args); }),
              .createMenu = row.isHaptic ? Text(HapticsMenuText) : Text(),
+             .preview = row.isHaptic ? MakePreview() : AssetPreview{},
              .lease = lease});
         if (!kind) {
             return Result<void>::Failure(kind.Error());
@@ -181,6 +200,59 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
     return RegisterMenu(shell.menus, lease);
 }
 
+Result<void> InputEditorRegistration::RegisterPreview(const Shell& shell,
+                                                      const ModuleLease& lease) noexcept {
+    auto gamepads = SharedPtr<PlatformGamepadLink>::TryMake(allocator_, allocator_);
+    if (!gamepads) {
+        return Result<void>::Failure(gamepads.Error());
+    }
+
+    auto preview = SharedPtr<HapticPreview>::TryMake(allocator_, allocator_, gamepads.Value());
+    if (!preview) {
+        return Result<void>::Failure(preview.Error());
+    }
+
+    preview_ = Move(preview.Value());
+    preview_->Attach(shell.extensions, shell.notifications);
+    HapticPreview* target = preview_.Get();
+    auto frame = shell.extensions.RegisterFrameExtension(
+        {.owner = MenuOwnerName,
+         .update = Delegate<void()>::CreateLambda([target]() noexcept {
+             target->SetForeground(platform::IsApplicationForeground());
+             target->Tick(platform::MonotonicNanoseconds());
+         }),
+         .needsFrames = Delegate<bool()>::CreateLambda(
+             [target]() noexcept { return !target->Playing().IsNull(); }),
+         .detach = Delegate<void()>::CreateLambda([target]() noexcept { target->Stop(); }),
+         .lease = lease});
+    if (!frame) {
+        return Result<void>::Failure(frame.Error());
+    }
+
+    frame_ = Move(frame.Value());
+    auto tryout = shell.extensions.RegisterTryoutExtension(
+        {.owner = MenuOwnerName,
+         .started = Delegate<void(Engine&)>::CreateLambda(
+             [target](Engine&) noexcept { target->SetTryoutRunning(true); }),
+         .ending = Delegate<void(Engine&)>::CreateLambda(
+             [target](Engine&) noexcept { target->SetTryoutRunning(false); }),
+         .lease = lease});
+    if (!tryout) {
+        return Result<void>::Failure(tryout.Error());
+    }
+
+    tryout_ = Move(tryout.Value());
+    return Result<void>::Success();
+}
+
+AssetPreview InputEditorRegistration::MakePreview() noexcept {
+    HapticPreview* target = preview_.Get();
+    return {.toggle = Delegate<void(AssetId)>::CreateLambda(
+                [target](AssetId effect) noexcept { target->Toggle(effect); }),
+            .isPlaying = Delegate<bool(AssetId)>::CreateLambda(
+                [target](AssetId effect) noexcept { return target->IsPlaying(effect); })};
+}
+
 Result<void> InputEditorRegistration::RegisterMenu(MenuRegistry& menus,
                                                    const ModuleLease& lease) noexcept {
     auto owner = menus.CreateOwner(MenuOwnerName, lease);
@@ -189,6 +261,10 @@ Result<void> InputEditorRegistration::RegisterMenu(MenuRegistry& menus,
     }
 
     menuOwner_ = Move(owner.Value());
+    if (auto added = AddHapticPreviewMenus(menus, menuOwner_, *preview_); !added) {
+        return added;
+    }
+
     // 다른 형식이 섞인 선택은 이 메뉴를 열지 않는다(AssetKindRegistry::CommonKindType).
     return menus.AddDynamicSection(
         menuOwner_, ActionMenuName,

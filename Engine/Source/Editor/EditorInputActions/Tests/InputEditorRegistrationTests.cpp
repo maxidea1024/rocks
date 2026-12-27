@@ -195,11 +195,18 @@ TEST(InputEditorRegistration_RegistersKindsAndEditors) {
         CHECK(kind->create.IsBound() && !kind->open.IsBound());
         CHECK(shell.extensions.AssetEditorName(each.type) == each.editor);
         CHECK(shell.HasCreateSection(each.type) == each.createsContext);
+        // 미리 재생은 진동만 한다.
+        const bool isPlayable = each.type == ObjectTypeIdOf<input::HapticEffectAsset>();
+        CHECK(kind->preview.toggle.IsBound() == isPlayable);
+        CHECK(kind->preview.isPlaying.IsBound() == isPlayable);
     }
+
+    CHECK(shell.extensions.TryoutExtensionCount() == 1);
 
     CHECK(shell.registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
     shell.registration.Release();
     CHECK(!shell.registration.IsRegistered() && shell.kinds.Count() == 0);
+    CHECK(shell.extensions.TryoutExtensionCount() == 0);
     for (const Expected& each : expected) {
         CHECK(shell.extensions.AssetEditorName(each.type).IsEmpty());
     }
@@ -219,6 +226,7 @@ TEST(InputEditorRegistration_RollsBackOnKindClash) {
     REQUIRE(clash);
     CHECK(shell.registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
     CHECK(!shell.registration.IsRegistered() && shell.kinds.Count() == 1);
+    CHECK(shell.extensions.TryoutExtensionCount() == 0);
     for (const TypeId type :
          {ObjectTypeIdOf<input::InputAction>(), ObjectTypeIdOf<input::InputContext>(),
           ObjectTypeIdOf<input::HapticEffectAsset>()}) {

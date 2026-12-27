@@ -5,10 +5,10 @@
 #include "InputContextLayout.h"
 
 #include "EditorInputActionsLog.h"
+#include "InputActionAssets.h"
 #include "InputRuleText.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -303,18 +303,16 @@ Text InputContextLayout::ActionName(const Guid& action) const noexcept {
         return Text(NoActionText);
     }
 
-    const auto entry = args_.assets->Service().Index().FindById(AssetId{action});
-    if (entry) {
-        SystemAllocator scratch;
-        const auto path = ParseLogicalPath(scratch, entry.Value()->path.View());
-        return Text::FromValue(path ? path.Value().Name() : entry.Value()->path.View());
+    Text name = AssetNameText(*args_.assets, AssetId{action});
+    if (!name.IsEmpty()) {
+        return name;
     }
 
     return FindAction(action) != nullptr ? Text(EmbeddedActionText) : Text(MissingActionText);
 }
 
 Text InputContextLayout::ActionNote(const Guid& action) const noexcept {
-    if (AssetId{action}.IsNull() || args_.assets->Service().Index().FindById(AssetId{action})) {
+    if (AssetId{action}.IsNull() || !AssetNameText(*args_.assets, AssetId{action}).IsEmpty()) {
         return {};
     }
 

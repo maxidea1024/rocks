@@ -15,6 +15,7 @@
 #include <EditorFramework/Shell/AssetCreateArgs.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
+#include <EditorFramework/Shell/AssetPreview.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 #include <Localization/Text.h>
 #include <Meta/TypeSchema.h>
@@ -30,6 +31,7 @@ namespace rocks::editor {
 
 class AssetKindRegistry;
 class EditorNotifications;
+class HapticPreview;
 class InputContextLayout;
 class MenuFillContext;
 class MenuRegistry;
@@ -89,6 +91,9 @@ private:
     struct WindowContent;
 
     Result<void> RegisterAll(const Shell& shell, const ModuleLease& lease) noexcept;
+    // 진동 미리 재생과, 그것을 나아가게 하고 Tryout 동안 막는 셸 확장이다.
+    Result<void> RegisterPreview(const Shell& shell, const ModuleLease& lease) noexcept;
+    AssetPreview MakePreview() noexcept;
     Result<void> RegisterMenu(MenuRegistry& menus, const ModuleLease& lease) noexcept;
     Result<AssetEditorContent> Make(TypeId type, const AssetEditorArgs& args) noexcept;
     // 입력 컨텍스트 창의 매핑 배치다.
@@ -110,6 +115,9 @@ private:
     ShellExtensionToken editors_[KindCount];
     AssetKindToken kinds_[KindCount];
     MenuOwnerToken menuOwner_;
+    SharedPtr<HapticPreview> preview_;
+    ShellExtensionToken frame_;
+    ShellExtensionToken tryout_;
 };
 
 } // namespace rocks::editor
