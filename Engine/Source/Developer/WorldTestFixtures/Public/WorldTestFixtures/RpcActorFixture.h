@@ -50,11 +50,11 @@ public:
         }
     }
 
-    bool usesOnDestroy = false;
-    uint32 uses = 0;
-    uint32 tells = 0;
-    uint32 flashes = 0;
-    int32 lastAmount = 0;
+    ROCKS_NATIVE() bool usesOnDestroy = false;
+    ROCKS_NATIVE() uint32 uses = 0;
+    ROCKS_NATIVE() uint32 tells = 0;
+    ROCKS_NATIVE() uint32 flashes = 0;
+    ROCKS_NATIVE() int32 lastAmount = 0;
 };
 
 ROCKS_CLASS()
@@ -70,7 +70,7 @@ public:
     }
     ROCKS_RPC_SENDER(SendPress, RpcComponent::Press)
 
-    uint32 presses = 0;
+    ROCKS_NATIVE() uint32 presses = 0;
 };
 
 // Actor와 함께 복제하는 소유 객체다(6.23절).
@@ -88,7 +88,7 @@ public:
     }
     ROCKS_RPC_SENDER(SendDrop, RpcItem::Drop)
 
-    uint32 drops = 0;
+    ROCKS_NATIVE() uint32 drops = 0;
 };
 
 } // namespace rocks::world_fixture

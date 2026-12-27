@@ -10,8 +10,8 @@ using namespace reflection_fixture;
 
 struct Pair {
     explicit Pair(ReplicationTypes& types, NetObjectFilter filter = NetObjectFilter::OwnerOnly,
-                  bool keep = false) noexcept
-        : server(types), client(types), root(server.Make<ReplicatedWriter>()) {
+                  bool keep = false, const NetServerReplicationDesc& desc = {}) noexcept
+        : server(types, desc), client(types), root(server.Make<ReplicatedWriter>()) {
         auto added = server.replication.AddConnection(0);
         CHECK(added);
         connection = added ? added.Value() : 0;
@@ -174,7 +174,8 @@ TEST(NetRpcStream_PausedObjectsKeepTheStream) {
 
 TEST(NetRpcStream_ReusedNumbersContinue) {
     ReplicationTypes types;
-    Pair pair(types);
+    // 자리가 하나뿐이어야 쓰던 번호를 바로 다시 쓴다.
+    Pair pair(types, NetObjectFilter::OwnerOnly, false, {.maxObjects = 2});
     CHECK(Deliver(pair.server, pair.client, pair.connection) == 1);
     pair.server.replication.Unregister(pair.id);
     CHECK(Deliver(pair.server, pair.client, pair.connection) == 1);

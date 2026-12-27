@@ -576,9 +576,12 @@ TEST(NetRpc_ValidatorsSeeTheFrame) {
     auto lease = scene.types.Acquire(TypeIdOf<RpcModelChild>());
     REQUIRE(lease);
     const uint32 number = scene.Number("RequestAim");
-    FunctionCall call(allocator, FunctionHandle(Move(lease.Value().Clone().Value()),
-                                                lease.Value().NetRpcAt(number),
-                                                lease.Value().NetRpcOps(number)));
+    const auto open = [&](uint32 rpc) noexcept {
+        auto owner = lease.Value().Clone();
+        return FunctionHandle(Move(owner.Value()), lease.Value().NetRpcAt(rpc),
+                              lease.Value().NetRpcOps(rpc));
+    };
+    FunctionCall call(allocator, open(number));
     CHECK(call.Validate(scene.registry, scene.access, scene.root.Handle()).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(call.ArgumentSlot(0) == nullptr);
@@ -609,10 +612,7 @@ TEST(NetRpc_ValidatorsSeeTheFrame) {
     CHECK(call.Validate(scene.registry, scene.access, {}).Error() == ErrorCode::InvalidArgument);
 
     // 검증 함수가 없으면 참이다.
-    const uint32 plain = scene.Number("Boost");
-    FunctionCall boost(allocator, FunctionHandle(Move(lease.Value().Clone().Value()),
-                                                 lease.Value().NetRpcAt(plain),
-                                                 lease.Value().NetRpcOps(plain)));
+    FunctionCall boost(allocator, open(scene.Number("Boost")));
     REQUIRE(boost.Prepare());
     auto answer = boost.Validate(scene.registry, scene.access, scene.root.Handle());
     CHECK((answer && answer.Value()));

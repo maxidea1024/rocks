@@ -5,14 +5,15 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefs.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.h>
 
 // RPC 선언의 시험 대상이다(Docs/Design/GameNetworking 8.10–8.13절): 세 방향, 지정자와 매개변수의
 // 여러 형식, 검증 함수, RPC를 더하는 파생. 등록과 갈래(NetRpcTests), 인자의
-// schema(NetRpcSchemaTests), 실행 문맥(RpcContextTests)이 쓴다. 본문은 받은 것을 적어 두고 hook을
-// 부른다.
+// schema(NetRpcSchemaTests), 실행 문맥(RpcContextTests), 주고받기(NetClientRpcsTests,
+// NetServerRpcsTests)가 쓴다. 본문은 받은 것을 적어 두고 hook을 부른다.
 namespace rocks::reflection_fixture {
 
 ROCKS_CLASS()
@@ -63,19 +64,19 @@ public:
 
     ROCKS_PROPERTY(Replicated) int32 score = 0;
 
-    Vec3 aim{};
-    int32 lastPower = 0;
-    String text;
-    String title;
-    Array<int32> marks;
-    ReplicatedHit hit;
-    ReplicatedStance stance = ReplicatedStance::Stand;
-    ObjectHandle target;
-    uint32 calls = 0;
-    bool allowed = true;
-    bool failed = false;
-    Hook hook = nullptr;
-    void* hookUser = nullptr;
+    ROCKS_NATIVE() Vec3 aim {};
+    ROCKS_NATIVE() int32 lastPower = 0;
+    ROCKS_NATIVE() String text;
+    ROCKS_NATIVE() String title;
+    ROCKS_NATIVE() Array<int32> marks;
+    ROCKS_NATIVE() ReplicatedHit hit;
+    ROCKS_NATIVE() ReplicatedStance stance = ReplicatedStance::Stand;
+    ROCKS_NATIVE() ObjectHandle target;
+    ROCKS_NATIVE() uint32 calls = 0;
+    ROCKS_NATIVE() bool allowed = true;
+    ROCKS_NATIVE() bool failed = false;
+    ROCKS_NATIVE() Hook hook = nullptr;
+    ROCKS_NATIVE() void* hookUser = nullptr;
 
 protected:
     void Ran() noexcept {
@@ -101,6 +102,79 @@ private:
 
 public:
     ROCKS_RPC_SENDER(SendBoost, RpcModelChild::Boost)
+};
+
+// 서버로 가는 흐름의 시험 대상이다. 빈도에 걸리지 않게 한도가 넉넉하다. 받은 순서를 log에 적는다.
+ROCKS_CLASS()
+class RpcCommands final : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit RpcCommands(Allocator& allocator) noexcept
+        : log(allocator), blob(allocator), asset(allocator) {
+    }
+
+    using Hook = void (*)(RpcCommands& commands, int32 value, void* user) noexcept;
+
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10000)
+    void Step(int32 value) noexcept {
+        Ran(value);
+    }
+    ROCKS_RPC_SENDER(SendStep, RpcCommands::Step)
+
+    ROCKS_FUNCTION(Rpc = "Server", Unreliable, NetRateLimit = 10000)
+    void Wave(int32 value) noexcept {
+        Ran(value);
+    }
+    ROCKS_RPC_SENDER(SendWave, RpcCommands::Wave)
+
+    // 천천히만 돈다. 보내는 쪽의 한도도 같다.
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 2, NetBurst = 2)
+    void Slow(int32 value) noexcept {
+        Ran(value);
+    }
+    ROCKS_RPC_SENDER(SendSlow, RpcCommands::Slow)
+
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10000)
+    void Point(WeakObjectRef<Object> other, Name text, ClassRef<ReplicatedModel> type,
+               const SoftObjectRef<>& icon) noexcept {
+        target = other.Handle();
+        label = text;
+        kind = type;
+        failed = !asset.TryAssign(icon);
+        Ran(0);
+    }
+    ROCKS_RPC_SENDER(SendPoint, RpcCommands::Point)
+
+    // 한 패킷에 들어가지 않는 크기까지 받는다.
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10000)
+    void Upload(ROCKS_PARAMETER(NetMaxCount = 2048) const Array<uint8>& bytes) noexcept {
+        blob.Clear();
+        failed = !blob.TryAppend(bytes.View());
+        Ran(static_cast<int32>(bytes.Size()));
+    }
+    ROCKS_RPC_SENDER(SendUpload, RpcCommands::Upload)
+
+    ROCKS_PROPERTY(Replicated) int32 score = 0;
+
+    // 본문이 받은 값이다. 온 순서다.
+    ROCKS_NATIVE() Array<int32> log;
+    ROCKS_NATIVE() ObjectHandle target;
+    ROCKS_NATIVE() Name label;
+    ROCKS_NATIVE() ClassRef<ReplicatedModel> kind;
+    ROCKS_NATIVE() Array<uint8> blob;
+    ROCKS_NATIVE() SoftObjectRef<> asset;
+    ROCKS_NATIVE() bool failed = false;
+    ROCKS_NATIVE() Hook hook = nullptr;
+    ROCKS_NATIVE() void* hookUser = nullptr;
+
+private:
+    void Ran(int32 value) noexcept {
+        failed = !log.TryPushBack(value) || failed;
+        if (hook != nullptr) {
+            hook(*this, value, hookUser);
+        }
+    }
 };
 
 } // namespace rocks::reflection_fixture

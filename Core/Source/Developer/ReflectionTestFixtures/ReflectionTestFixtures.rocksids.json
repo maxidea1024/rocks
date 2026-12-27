@@ -5795,6 +5795,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::RpcCommands::score",
+      "id": "40f4d49fb1914a2d85bafaff8ddfdaf1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::RpcModel::score",
       "id": "63773ff4537c44349bfdc8b4f9439d01",
       "aliases": [],
@@ -7554,6 +7561,41 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ResultTarget::Touch",
       "id": "975cb4c42a02498689648fc5d32046ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Point",
+      "id": "6242d877647a4dffba60048721f9e2fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Slow",
+      "id": "fd3980f174b14988ae1f6188230832d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Step",
+      "id": "969de4e0b5ee4dbc8f1d74df7902e729",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Upload",
+      "id": "c8718ca5fba04af8ad6f463faf611eac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Wave",
+      "id": "3389865b416d4ec59e66466873666be5",
       "aliases": [],
       "retired": false
     },
@@ -9838,6 +9880,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ResultTarget",
       "id": "bff5416d979045bd966850ab26514042",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::RpcCommands",
+      "id": "3faff9b679ec43a191cb74b8f988296e",
       "aliases": [],
       "retired": false
     },

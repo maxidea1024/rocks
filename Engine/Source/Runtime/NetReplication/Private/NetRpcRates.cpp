@@ -41,7 +41,8 @@ bool NetRpcFlood::Add(uint64 nowNs, double amount, double limit) noexcept {
     }
 
     received_ += amount;
-    over_ = over_ || received_ > limit;
+    limit_ = limit;
+    over_ = received_ > limit;
     return over_ && overBefore_;
 }
 

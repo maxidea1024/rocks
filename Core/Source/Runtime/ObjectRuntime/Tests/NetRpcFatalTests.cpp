@@ -1,6 +1,6 @@
 #include <ReflectionTestFixtures/RpcFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Core/Optional.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Object/NetRpcSink.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
@@ -64,9 +64,9 @@ void Misuse(usize probe, int& result) noexcept {
     REQUIRE(GeneratedType<RpcModel>::Register(types));
     ObjectRegistry registry(allocator, types, {0x4e525046, 1});
     const ObjectAccessContext access = registry.OwnerAccess();
-    Optional<DroppingSink> sink;
-    sink.Emplace();
-    REQUIRE(registry.SetNetRpcSink(access, &*sink));
+    auto sink = UniquePtr<DroppingSink>::TryMake(allocator);
+    REQUIRE(sink);
+    REQUIRE(registry.SetNetRpcSink(access, sink.Value().Get()));
     {
         auto created = registry.NewObject<RpcModel>(access, TypeIdOf<RpcModel>(), {}, {});
         REQUIRE(created);
@@ -77,7 +77,7 @@ void Misuse(usize probe, int& result) noexcept {
             static_cast<RpcModel*>(user)->SendRequestAim(Vec3(1.0F, 0.0F, 0.0F), 1);
         };
         if (probe == 0) {
-            sink.Reset();
+            sink.Value().Reset();
         } else if (probe == 1) {
             platform::Thread thread;
             REQUIRE(thread.Start(send, &model) == platform::ThreadStatus::Success);

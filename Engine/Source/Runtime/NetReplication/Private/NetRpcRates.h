@@ -38,11 +38,13 @@ public:
     // 방금 더한 것을 되돌린다.
     void Undo(double amount) noexcept {
         received_ -= amount;
+        over_ = received_ > limit_;
     }
 
 private:
     uint64 startNs_ = 0;
     double received_ = 0.0;
+    double limit_ = 0.0; // 마지막에 준 한도다
     bool started_ = false;
     bool over_ = false;       // 이 구간이 넘었다
     bool overBefore_ = false; // 바로 앞 구간이 넘었다
