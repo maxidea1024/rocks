@@ -120,8 +120,9 @@ void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& fir
 
 graphics::RayInstanceFlags RayInstanceFlagsOf(const RayInstanceTraits& traits) noexcept {
     using Flags = graphics::RayInstanceFlags;
-    // 앞면은 늘 반시계다. 거울상 변환이어도 두 API가 물체 공간에서 정하므로 뒤집지 않는다(RYD18).
-    return Flags::FrontCounterClockwise |
+    // 앞면은 반시계다. 거울상 변환이어도 두 API가 물체 공간에서 정하므로 뒤집지 않는다. 정점을
+    // 물체 공간에서 거울상으로 놓은 것만 시계 방향이다(RYD18).
+    return (traits.mirrored ? Flags::None : Flags::FrontCounterClockwise) |
            (traits.twoSided ? Flags::DisableTriangleCull : Flags::None) |
            (traits.forceNonOpaque ? Flags::ForceNonOpaque : Flags::None);
 }

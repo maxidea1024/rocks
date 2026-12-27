@@ -20,6 +20,14 @@ namespace {
 
 inline constexpr LogCategory LogRuntimeMaterial{"WorldIntegration.Materials"};
 
+// 파라미터에 이 차원의 텍스처를 넣을 수 있는가다. 쿠킹한 셰이더가 읽지 않는 파라미터(None — 접힌
+// 분기, 다른 품질에서만 쓰는 텍스처)는 묶을 자리가 없으므로 무엇이든 받는다.
+bool RuntimeTextureFits(material::MaterialTextureKind kind,
+                        graphics::TextureDimension dimension) noexcept {
+    return kind == material::MaterialTextureKind::None ||
+           material::MaterialTextureFits(kind, dimension);
+}
+
 RuntimeMaterialParameter RuntimeParameterOf(const RuntimeMaterialValue& value) noexcept {
     return value.byKey ? RuntimeMaterialParameter(value.key) : RuntimeMaterialParameter(value.name);
 }
@@ -408,8 +416,7 @@ void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& 
                                               Cell& cell) noexcept {
     TextureRenderInfo info;
     if (resources_.FindTexture(cell.shown.asset, info) && !info.handle.IsNull() &&
-        info.state != TextureRenderState::Failed &&
-        material::MaterialTextureFits(cell.kind, info.dimension)) {
+        info.state != TextureRenderState::Failed && RuntimeTextureFits(cell.kind, info.dimension)) {
         cell.shownRef = render::RenderTextureRef{info.handle.slot};
         cell.shownExtent = MaterialTextureExtentOf(info);
         return;
@@ -431,6 +438,32 @@ void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& 
 bool RuntimeMaterialRenderCache::IsRebuildPending(RuntimeMaterialId id) const noexcept {
     const Entry* entry = FindEntry(id);
     return entry != nullptr && entry->rebuildPending;
+}
+
+Result<void> RuntimeMaterialRenderCache::CheckLatest(RuntimeMaterialId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    const AttachedStore* attached = StoreOf(id);
+    const RuntimeMaterialStore::Record* record =
+        attached != nullptr ? attached->store->Find(id) : nullptr;
+    if (entry == nullptr || record == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 부모의 새 판을 기다리는 동안 옛 배치(kept)로 보내는 사본은 최신이 아니다.
+    const Layout& layout = entry->layout;
+    if (!entry->current || !entry->opened || !layout.seen ||
+        layout.seenVersion != record->version || layout.dirty || layout.waiting ||
+        entry->rebuildPending) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    for (const Cell& cell : layout.cells) {
+        if (cell.hasWanted && cell.rejected) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool RuntimeMaterialRenderCache::HasPendingRefresh() const noexcept {
@@ -880,7 +913,7 @@ bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
     }
 
     // 없음(null)은 렌더러의 기본 텍스처라 차원을 보지 않는다.
-    if (!cell.wanted.IsNull() && !material::MaterialTextureFits(cell.kind, dimension)) {
+    if (!cell.wanted.IsNull() && !RuntimeTextureFits(cell.kind, dimension)) {
         cell.rejected = true;
         if (!layout.kept) {
             Log::Error(LogRuntimeMaterial,

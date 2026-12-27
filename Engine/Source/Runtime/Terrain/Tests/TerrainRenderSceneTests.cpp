@@ -2,6 +2,7 @@
 // (Docs/Design/Terrain 3.10.5절 TN4b): 늦은 연결, 떼고 다시 붙임, 부분 갱신, 파괴 뒤 제거.
 #include <AssetRuntime/DerivedAsset.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
+#include <WorldIntegration/WorldIntegrationSettings.h>
 
 #include "../../WorldIntegration/Tests/RenderSceneTestSupport.h"
 #include "TerrainRenderSendTestSupport.h"
@@ -26,7 +27,9 @@ struct SceneTerrain {
 
     bool Ready() noexcept {
         config::ConfigContext& context = settings.Context();
-        if (!terrain::RegisterTerrainConsoleSettings(context) || !context.Sync() ||
+        // 렌더 장면은 WorldIntegration 설정(render.force_lod 등)을 읽는다.
+        if (!RegisterWorldIntegrationSettings(context) ||
+            !terrain::RegisterTerrainConsoleSettings(context) || !context.Sync() ||
             !context.CompleteStartup() || !rig.StartConnection() || !fixture.Ready()) {
             return false;
         }

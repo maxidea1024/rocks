@@ -53,7 +53,7 @@ RayShadowNeighborhood GatherRayShadowNeighborhood(int2 pixel, RayShadowPoint cen
             continue;
         }
 
-        const float3 position = RayShadowPositionAt((float2(at) + 0.5) * invRenderSize, surface.depth, viewToClip,
+        const float3 position = TranslatedWorldAt((float2(at) + 0.5) * invRenderSize, surface.depth, viewToClip,
                                                     translatedWorldToView);
         const float weight = RayShadowNeighborWeight(center, MakeRayShadowPoint(surface, position), light,
                                                      float3(0.0, 0.0, 0.0), stored.z);
@@ -100,7 +100,7 @@ RayShadowSignal ReadRayShadowHistory(uint2 pixel, RayShadowSurface surface, floa
     precise const float3 cameraDelta =
         (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
     const RayShadowPoint reference = MakeRayShadowPoint(
-        surface, RayShadowPositionAt(past.uv, past.depth, prevViewToClip, prevTranslatedWorldToView));
+        surface, TranslatedWorldAt(past.uv, past.depth, prevViewToClip, prevTranslatedWorldToView));
     const float ownRadius = RayShadowPixelRadius(surface.depth);
     [loop] for (uint tap = 0u; tap < 4u; ++tap) {
         const uint2 bits = uint2(tap & 1u, tap >> 1u);
@@ -116,7 +116,7 @@ RayShadowSignal ReadRayShadowHistory(uint2 pixel, RayShadowSurface surface, floa
 
         const float2 texelUv = (float2(texel) + 0.5) / float2(size);
         const RayShadowPoint neighbor = MakeRayShadowPoint(
-            before, RayShadowPositionAt(texelUv, before.depth, prevViewToClip, prevTranslatedWorldToView));
+            before, TranslatedWorldAt(texelUv, before.depth, prevViewToClip, prevTranslatedWorldToView));
         const float tolerance = min(ownRadius, RayShadowPixelRadius(before.depth)) * RayShadowPixelReach *
                                 RayShadowHistoryForgiveness;
         const float across = bits.x != 0u ? fraction.x : 1.0 - fraction.x;
@@ -155,7 +155,7 @@ void RayShadowTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
         const RayShadowLight light =
             LoadRayShadowLight(control.x, RayShadowDenoiseRoot.rayShadowDenoiseKernel.z);
         const float2 uv = (float2(threadId.xy) + 0.5) * invRenderSize;
-        const float3 position = RayShadowPositionAt(uv, surface.depth, viewToClip, translatedWorldToView);
+        const float3 position = TranslatedWorldAt(uv, surface.depth, viewToClip, translatedWorldToView);
         const float4 own = rayShadowSignal.Load(int4(int2(threadId.xy), int(control.y), 0));
         const RayShadowNeighborhood around =
             GatherRayShadowNeighborhood(int2(threadId.xy), MakeRayShadowPoint(surface, position), light, own);

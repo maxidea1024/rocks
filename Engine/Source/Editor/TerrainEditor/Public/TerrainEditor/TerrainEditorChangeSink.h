@@ -83,6 +83,10 @@ public:
     // InvalidArgument).
     Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override;
 
+    // weight 평면 기록을 단계에 넣는다. 오류는 RecordChange와 같다(뺀 기록인데 removed가 null이면
+    // InvalidArgument).
+    Result<void> RecordWeightPlane(const TerrainWeightPlaneRecord& plane) noexcept override;
+
     // 기록부 예산 TransactionLimits::maxSnapshotBytes다.
     usize SnapshotBudgetBytes() const noexcept override;
 
@@ -97,24 +101,24 @@ public:
     Result<void> DestroySubobjects(World& world,
                                    Span<const ObjectHandle> objects) noexcept override;
 
-    // 범위·World 검사 뒤 editor::SpawnActorRecorded(준비 단계 SpawnPrepare가 prepare.Prepare를
+    // 범위·World 검사 뒤 editor::SpawnActorsRecorded(준비 단계 SpawnPrepare가 prepare.Prepare를
     // 부른다 — 5.7절 TN2d4d)다. 생성 단계 하나가 기록되어 undo가 Actor·component·하위 객체를 없애고
     // redo가 같은 handle로 되살린다. 그 뒤의 기록은 새 단계에 든다. 오류는 CreateSubobject와 같고
-    // 마지막은 SpawnActorRecorded의 오류다(prepare·FinishSpawning 실패면 Actor를 남기지 않고
+    // 마지막은 SpawnActorsRecorded의 오류다(prepare·FinishSpawning 실패면 Actor를 남기지 않고
     // 기록하지 않는다). prepare는 이 호출 동안만 쓴다.
-    Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
-                                    TerrainSpawnPrepare& prepare) noexcept override;
+    Result<void> SpawnActors(World& world, Span<const TerrainActorSpawn> spawns,
+                             Span<ObjectHandle> spawned) noexcept override;
 
     // 범위·World 검사 뒤 editor::DestroyActorsRecorded다(undo가 같은 handle로 되살린다). 오류는
     // CreateSubobject와 같고 마지막은 DestroyActorsRecorded의 오류다.
-    Result<void> DestroyActor(World& world, ObjectHandle actor) noexcept override;
+    Result<void> DestroyActors(World& world, Span<const ObjectHandle> actors) noexcept override;
 
-    // 범위·World 검사 뒤 editor::AddComponentRecorded(준비 단계 ComponentPrepare가
+    // 범위·World 검사 뒤 editor::AddComponentsRecorded(준비 단계 ComponentPrepare가
     // prepare.Prepare를 부른다 — 7.9.3절)다. undo가 component를 없애고 redo가 같은 handle로
     // 되살린다(prepare를 다시 부르지 않는다). 오류는 CreateSubobject와 같고 마지막은
-    // AddComponentRecorded의 오류다. prepare는 이 호출 동안만 쓴다.
-    Result<ObjectHandle> AddComponent(World& world, ObjectHandle actor, TypeId type,
-                                      TerrainComponentPrepare& prepare) noexcept override;
+    // AddComponentsRecorded의 오류다. prepare는 이 호출 동안만 쓴다.
+    Result<void> AddComponents(World& world, Span<const TerrainComponentAdd> adds,
+                               Span<ObjectHandle> added) noexcept override;
 
     // 범위·World 검사 뒤 editor::DestroyComponentsRecorded다(undo가 편집 소스까지 같은 handle로
     // 되살린다). 오류는 CreateSubobject와 같고 마지막은 DestroyComponentsRecorded의 오류다.
@@ -126,9 +130,16 @@ private:
     Result<void> CheckRecording(const char* what) const noexcept;
     // 범위 검사 뒤 구조 함수의 world가 sink의 World인지 본다.
     Result<void> CheckStructural(const World& world, const char* what) const noexcept;
-    // change·entry 중 하나를 고른 단계에 넣는다.
-    Result<void> Append(ObjectHandle component, const TerrainChangeRecord* change,
-                        const TerrainLayerEntryRecord* entry) noexcept;
+    // 넣을 기록이다. 하나만 null이 아니다.
+    struct Pending {
+        const TerrainChangeRecord* change = nullptr;
+        const TerrainLayerEntryRecord* entry = nullptr;
+        const TerrainWeightPlaneRecord* plane = nullptr;
+    };
+
+    static Result<void> AddTo(TerrainRectChangeStep& step, const Pending& record) noexcept;
+    // record를 고른 단계에 넣는다.
+    Result<void> Append(ObjectHandle component, const Pending& record) noexcept;
 
     editor::TransactionHistory& history_;
     World& world_;

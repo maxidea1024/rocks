@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <RenderData/RenderInstanceSlotFlag.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/RendererGpu.h>
 #include <stdio.h>
@@ -32,6 +33,20 @@ constexpr double SceneMoveStep = 4.0;
 constexpr float SceneFrameTime = 0.1f;
 // 한쪽만 velocity를 쓴 픽셀의 차이다.
 constexpr double MissingVelocity = 10.0;
+
+// 묶음 그림의 끝 거리와, 그 밖에 놓는 자리 1의 위치(cm)다. 화면 안의 빈 곳이라 버리지 않으면
+// 그림이 달라진다.
+constexpr float GroupEndDistance = 700.0f;
+constexpr double FarSlotAhead = 900.0;
+constexpr double FarSlotSide = 250.0;
+constexpr double FarSlotUp = 330.0;
+
+// 묶음 그림에서 자리 0의 변환이다. 배율이 고르므로 물체의 변환이 기울지 않는다.
+Mat4d PolyteSceneSlotLocal() noexcept {
+    return Mat4d::Scale(Vec3d::Splat(0.5)) *
+           MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.9)) *
+           Mat4d::Translation(Vec3d(30.0, -20.0, 10.0));
+}
 
 // 값 하나(또는 셋)의 견주는 방법이다.
 struct ValueRule {
@@ -302,6 +317,46 @@ render::RenderStaticLightingDesc PolyteSceneLighting(uint32 object) noexcept {
     lighting.invUniformPenumbraSize =
         Vec4(AtlasInvPenumbra, AtlasInvPenumbra, AtlasInvPenumbra, AtlasInvPenumbra);
     return lighting;
+}
+
+Mat4d PolyteSceneGroupTransform(PolyteSceneCase scene, uint32 object, uint32 phase) noexcept {
+    return PolyteSceneSlotLocal().TryInverse().Value() * PolyteSceneTransform(scene, object, phase);
+}
+
+PolyteSceneGroups::PolyteSceneGroups(PolyteSceneCase scene) noexcept {
+    for (uint32 slot = 0; slot < PolyteSceneGroupSlots; ++slot) {
+        slots[slot] = slot;
+        flags[slot] = static_cast<uint8>(render::RenderInstanceSlotReset);
+        generations[slot] = 1;
+    }
+
+    for (uint32 object = 0; object < PolyteSceneMaxInstances; ++object) {
+        const Mat4d toGroup = PolyteSceneGroupTransform(scene, object, 0).TryInverse().Value();
+        const Mat4d culled =
+            Mat4d::Translation(
+                Vec3d(FarSlotAhead, object == 0 ? -FarSlotSide : FarSlotSide, FarSlotUp)) *
+            toGroup;
+        const Mat4d places[PolyteSceneGroupSlots] = {PolyteSceneSlotLocal(), culled};
+        for (uint32 slot = 0; slot < PolyteSceneGroupSlots; ++slot) {
+            for (int column = 0; column < 3; ++column) {
+                for (int row = 0; row < 4; ++row) {
+                    locals[object][slot].columns[column][row] =
+                        static_cast<float>(places[slot].At(row, column));
+                }
+            }
+        }
+
+        render::RenderInstanceGroupUpdate& update = updates[object];
+        update.id = render::RenderInstanceId{SlotHandle{object, 1}};
+        update.values.slotCount = PolyteSceneGroupSlots;
+        update.values.fadeEndDistance = GroupEndDistance;
+        update.transformSlots = slots;
+        update.transforms = locals[object];
+        update.transformFlags = flags;
+        update.generations = generations;
+        update.randomSlots = slots;
+        update.randoms = randoms;
+    }
 }
 
 render::RenderLightDesc PolyteSceneLight(uint32 index, bool shadows) noexcept {

@@ -60,6 +60,35 @@ public:
     }
 };
 
+// 아이콘 없이 선만 있는 컴포넌트다. 가리는 선 하나와 가리지 않는 선 둘을 그린다.
+class IconlessLineComponent final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(IconlessLineComponent, SceneComponent, 0x7a41d3c86e5f4b09ull,
+                      0x9c6e10f2b8d7453aull)
+
+public:
+    static constexpr usize LineCount = 3;
+    static constexpr usize ForegroundCount = 2;
+
+    explicit IconlessLineComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+    bool HasEditorSelectionLines() const noexcept override {
+        return true;
+    }
+
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override {
+        const Vec3d start = WorldLocation();
+        lines.AddLine(start, start + Vec3d(1.0, 0.0, 0.0), Color::Red());
+        for (usize index = 0; index < ForegroundCount; ++index) {
+            lines.Add({.start = start,
+                       .end = start + Vec3d(0.0, 1.0, static_cast<double>(index)),
+                       .color = Color::Red(),
+                       .thickness = 3.0f,
+                       .isForeground = true});
+        }
+    }
+};
+
 // 라이트 바로 앞 카메라다.
 uint32 NearView(void*, World&, Span<render::ViewDesc> views) noexcept {
     views[0].cameraLocation = LightLocation - Vec3d(NearDistance, 0.0, 0.0);
@@ -116,6 +145,7 @@ struct EditorSpriteRig {
         count = 0;
         lineCount = 0;
         pickableLines = 0;
+        foregroundLines = 0;
         for (const render::RendererFramePacket& packet : frame.packets) {
             if (packet.scene != scene->SceneId()) {
                 continue;
@@ -129,6 +159,8 @@ struct EditorSpriteRig {
                 }
 
                 lineCount += set.lines.Size();
+                foregroundLines +=
+                    set.group == render::RenderDepthGroup::Foreground ? set.lines.Size() : 0;
                 for (const render::RenderSimpleLine& line : set.lines) {
                     pickableLines += line.hitProxy != 0 ? 1 : 0;
                 }
@@ -145,6 +177,7 @@ struct EditorSpriteRig {
     // 마지막 프레임의 에디터 World 선 수와, 그 가운데 고르기 id가 있는 선 수다.
     usize lineCount = 0;
     usize pickableLines = 0;
+    usize foregroundLines = 0;
 };
 
 TEST(EditorSprite_RenderSceneDrawsLightIcon) {
@@ -267,6 +300,38 @@ TEST(EditorSprite_RenderSceneDrawsSelectionLines) {
     sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::None);
     REQUIRE(sprites.Frame(count, sprite));
     CHECK(count == 1 && sprites.lineCount == 0);
+
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+    sprites.rig.secondWorld.Reset();
+    CHECK(sprites.rig.types.Unregister(token.Value()).IsOk());
+}
+
+// 아이콘이 없어도 HasEditorSelectionLines가 참이면 고른 동안 선을 그린다. 가리지 않는 선은 앞
+// 그룹에 간다. 아이콘은 생기지 않는다.
+TEST(EditorSprite_RenderSceneDrawsIconlessLines) {
+    EditorSpriteRig sprites;
+    auto token = RegisterNativeClass<IconlessLineComponent>(sprites.rig.types);
+    REQUIRE(token);
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    World& world = *sprites.rig.secondWorld;
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto component = world.AddComponent<IconlessLineComponent>(actor.Value());
+    REQUIRE(component);
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && sprites.lineCount == 0);
+
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::Selected);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && sprites.lineCount == IconlessLineComponent::LineCount);
+    CHECK(sprites.foregroundLines == IconlessLineComponent::ForegroundCount);
+    CHECK(sprites.pickableLines == 0);
+
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::None);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
 
     REQUIRE(sprites.scene->AttachConnection(nullptr));
     sprites.rig.secondWorld.Reset();

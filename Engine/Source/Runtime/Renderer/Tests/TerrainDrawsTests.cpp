@@ -1063,10 +1063,11 @@ TEST(Renderer_TerrainFrameIntegration) {
           edited.selectionBatches[0].pass == MeshPass::EditorSelection);
     uint32 terrainIds = 0;
     const Span<const uint32> ids = renderer.EditorPickInstanceIds();
-    for (usize at = 0; at + 1 < ids.Size(); at += 2) {
+    for (usize at = 0; at < ids.Size(); at += render::EditorPickInstanceIdWords) {
         if ((ids[at] & render::EditorPickTerrainMarker) != 0 && ids[at + 1] != 0) {
             ++terrainIds;
             CHECK((ids[at] & ~render::EditorPickTerrainMarker) < 2 && ids[at + 1] == 1);
+            CHECK(ids[at + 2] == 0 && ids[at + 3] == 0);
         }
     }
 

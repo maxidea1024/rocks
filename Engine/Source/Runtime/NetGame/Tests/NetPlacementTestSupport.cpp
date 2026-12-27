@@ -215,6 +215,11 @@ ObjectHandle PlacementLink::RemoteOf(ObjectHandle component) noexcept {
         return {};
     }
 
+    // 배치 번호를 쓰는 Actor의 component는 번호로 가리킨다.
+    if (const uint16 placed = Server().GetPlacedIndex(component); placed != 0) {
+        return Client().FindPlacedComponent(remote, placed);
+    }
+
     if (component == ArmOf(Server(), owner)) {
         return ArmOf(Client(), remote);
     }

@@ -337,6 +337,7 @@ bool PolyteMaterialClusterRun::AddPasses(const render::SceneGpuFrame& frame,
                                          const ClusterCase& drawn, Exported& out) noexcept {
     render::RenderGraph& graph = frame.graph;
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
+    auto noValues = UploadNoInstanceValues(graph);
     auto sections = render::UploadUintBuffer(graph, sections_.View(), "PolyteTestSections");
     graphics::TextureDesc depthDesc;
     depthDesc.width = static_cast<uint32>(PolyteTestScreen.x);
@@ -348,7 +349,7 @@ bool PolyteMaterialClusterRun::AddPasses(const render::SceneGpuFrame& frame,
     auto wall = MakePolyteTestHzb(graph, views_[0].current,
                                   static_cast<float>(PolyteTestNear / ClusterWallDistance));
     auto open = MakePolyteTestHzb(graph, views_[0].current, 0.0f);
-    if (!test_.Check(scene && sections && depth && target && wall && open,
+    if (!test_.Check(scene && noValues && sections && depth && target && wall && open,
                      "the test inputs are made")) {
         return false;
     }
@@ -358,6 +359,8 @@ bool PolyteMaterialClusterRun::AddPasses(const render::SceneGpuFrame& frame,
     views_[0].occlusion = drawn.twoStages;
     render::PolyteCullInputs inputs;
     inputs.scene = scene.Value();
+    inputs.instanceGroups = noValues.Value();
+    inputs.instanceCustomData = noValues.Value();
     inputs.meshes = renderer_.Binding();
     inputs.candidates = drawn.columns ? bothViews_.View() : candidates_.View();
     inputs.views = Span<const render::PolyteCullView>(views_, drawn.columns ? ClusterViews : 1u);

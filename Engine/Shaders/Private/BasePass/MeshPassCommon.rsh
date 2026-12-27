@@ -47,6 +47,7 @@
 #endif
 #include "/Engine/Private/Material/MaterialCommon.rsh"
 #include "/Engine/Private/Common/AlphaHoldout.rsh"
+#include "/Engine/Private/Scene/InstanceViewDistance.rsh"
 
 #define VERTEX_INPUT_POSITION_ONLY 0
 #define VERTEX_INPUT_MATERIAL_PASS 1
@@ -112,9 +113,10 @@ float4 MeshPassClipPosition(float3 translated) {
 }
 
 // 정점 입력이 정한 래스터 위치의 clip 위치다(구 불투명도 sprite만 표면 위치와 다르다 — 53.13절, UE
-// VertexFactoryGetRasterizedWorldPosition).
+// VertexFactoryGetRasterizedWorldPosition). 그리기 거리 밖의 인스턴스는 clip 공간 밖으로 보낸다(55.5절).
 float4 MeshPassRasterClipPosition(VertexInputIntermediates intermediates, float3 translated) {
-    return MeshPassClipPosition(VertexInputGetRasterPosition(intermediates, translated));
+    const float4 clipPosition = MeshPassClipPosition(VertexInputGetRasterPosition(intermediates, translated));
+    return InstanceClipInView(intermediates.instance, VertexInputDrawLimits(intermediates.instance), clipPosition);
 }
 
 // 머티리얼 VS의 픽셀 입력 전체다.

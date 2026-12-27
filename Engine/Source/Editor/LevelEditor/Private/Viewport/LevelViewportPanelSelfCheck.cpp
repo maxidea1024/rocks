@@ -199,6 +199,7 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
         passed = CheckPicking(context) && passed;
         passed = CheckAssetDrop(context) && passed;
         passed = CheckGizmoGuides(context) && passed;
+        passed = CheckModes(context) && passed;
         if (context.capture.IsBound() && toolBar_ && toolBar_->Current() != nullptr) {
             bool captured = true;
             const usize count = CaptureToolbarMenus(*toolBar_->Current(), context, 0, captured);

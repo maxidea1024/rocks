@@ -109,7 +109,7 @@ struct BlendPlayerScene {
         ClipEvent event;
         event.time = time;
         event.duration = duration;
-        return Clip(clip).events.TryPushBack(event).IsOk();
+        return Clip(clip).events.TryPushBack(Move(event)).IsOk();
     }
 
     // 마커는 시간 순서로 더한다.

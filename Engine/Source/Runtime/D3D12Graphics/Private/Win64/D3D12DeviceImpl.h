@@ -1380,9 +1380,12 @@ private:
     Result<PreparedBottomLevel> PrepareBottomLevel(const BottomLevelBuild& build) noexcept;
     // 지금 기록의 list를 가속 구조 명령을 받는 형으로 얻는다.
     Result<ComRef<ID3D12GraphicsCommandList4>> BuildList() noexcept;
-    // 앞서 기록한 빌드의 쓰기를 뒤의 빌드·추적이 보게 한다. 그런 빌드가 없으면 아무것도 하지
-    // 않는다.
-    void SyncAccelerationStructures() noexcept;
+    // 뒤의 추적이 앞서 기록한 빌드의 쓰기를 보게 한다. 그런 빌드가 없으면 아무것도 하지 않는다.
+    void SyncAccelerationStructuresForTrace() noexcept;
+    // 뒤의 빌드가 앞서 기록한 빌드의 쓰기를 보고, 앞서 기록한 추적이 읽는 저장소를 그 전에 덮지
+    // 않게 한다. 둘 다 없으면 아무것도 하지 않는다.
+    void SyncAccelerationStructuresForBuild() noexcept;
+    void AwaitAccelerationStructures() noexcept;
 
     // 버퍼 전이다. 기록 중 추적 상태(RequireBufferState)로 COMMON 암묵 승격·읽기 누적·barrier를
     // 고르고, UAV → UAV는 UAV barrier다(GX5).
@@ -1447,6 +1450,8 @@ private:
     Array<BuildMemoryRange> buildRanges_;
     // 마지막 barrier 뒤에 빌드를 기록했다. 기록이 바뀌어도 남긴다(barrier 하나가 더 나갈 뿐이다).
     bool buildsUnsynced_ = false;
+    // 마지막 barrier 뒤에 가속 구조를 읽는 그리기나 dispatch를 기록했다.
+    bool tracesUnsynced_ = false;
     ComRef<ID3D12CommandQueue> queue_;
     // graphics 프레임 기록 list다. list_는 지금 기록의 list(graphics 또는 compute)를 가리킨다.
     ComRef<ID3D12GraphicsCommandList> graphicsList_;

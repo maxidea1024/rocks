@@ -77,7 +77,7 @@ ROCKS_RAY_SCENE_CONSTANT RayOpacityGroupSize = 64u;
 // 히트 기록(RayTracing/RayHitRecord.rsh): 구획 테이블의 자리 | 앞면(맞지 않았으면 RayHitNone), GPU Scene 행, 삼각형,
 // 무게 둘, 방향, 거리, 광선의 폭이다.
 ROCKS_RAY_SCENE_CONSTANT RayHitRecordBytes = 32u;
-ROCKS_RAY_SCENE_CONSTANT RayHitNone = 4294967295u;
+ROCKS_RAY_SCENE_CONSTANT RayHitNone = ~0u;
 // 표면이 아니라 매질에서 산란했다(10.14.4절). 이 값부터는 맞은 삼각형이 없다.
 ROCKS_RAY_SCENE_CONSTANT RayHitMedium = 4294967294u;
 // RayHitMedium인 기록의 GPU Scene 행이 이것이면 매질이 아니라 행성의 땅이다(13.4절).

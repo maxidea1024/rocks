@@ -60,7 +60,7 @@ public:
     ~PlaceRig();
 
     // 만들고 등록한다. 번호는 1부터다.
-    uint32 Add(uint32 parent = 0, int32 value = 0) noexcept;
+    uint32 Add(uint32 parent = 0, int32 value = 0, const NetObjectOrigin& origin = {}) noexcept;
     // onLimb이면 부모의 부분 2에 붙인다.
     void Move(uint32 label, uint32 parent, int32 value, bool onLimb = false) noexcept;
     void MoveTo(uint32 label, const PlaceSpot& spot, bool onLimb = false) noexcept;

@@ -42,6 +42,8 @@ namespace {
 
 constexpr StringView SkeletonTreeCaptureName = "SkeletalMeshSkeletonTree.ppm";
 constexpr StringView BonePickerCaptureName = "SkeletalMeshVirtualBonePicker.ppm";
+constexpr StringView BoneReductionCaptureName = "SkeletalMeshBoneReductionMenu.ppm";
+constexpr StringView RemoveChildrenLabel = "Remove Children...";
 constexpr StringView RetargetingCaptureName = "SkeletalMeshRetargeting.ppm";
 constexpr StringView BlendProfileCaptureName = "SkeletalMeshBlendProfile.ppm";
 constexpr StringView BlendNameCaptureName = "SkeletalMeshBlendProfileName.ppm";
@@ -113,6 +115,31 @@ void CaptureBonePicker(const SkeletonTreePanel& panel, const PanelSelfCheckConte
     add.Close();
 }
 
+// 고른 본의 문맥 메뉴에서 LOD에서 자식을 빼는 하위 메뉴를 열어 찍는다.
+void CaptureBoneReductionMenu(const SkeletonTree& tree, const PanelSelfCheckContext& context,
+                              bool& passed) noexcept {
+    ui::MenuAnchor& anchor = *tree.ContextMenu();
+    if (!Expect(anchor.OpenAt(Vec2{40.0f, 20.0f}).IsOk() && context.drawFrames.Execute() &&
+                    anchor.IsOpen(),
+                "the context menu of the tree opens", passed)) {
+        return;
+    }
+
+    ui::MenuRow* const row = FindRow(anchor.MenuContent(), RemoveChildrenLabel);
+    if (Expect(row != nullptr, "the context menu removes bones from LODs", passed)) {
+        if (row->IsEnabled()) {
+            Expect(row->OpenSubMenuFocused(0).IsOk() && context.drawFrames.Execute() &&
+                       row->IsOpen() && context.capture.Execute(BoneReductionCaptureName),
+                   "the capture of the bone reduction menu is written", passed);
+        } else {
+            Log::Info(LogEditorMesh, "Skeleton self check: the mesh is read-only or has one bone; "
+                                     "the bone reduction menu is not captured");
+        }
+    }
+
+    anchor.Close();
+}
+
 // 지금 열린 Show 메뉴의 Bones 항목이다. 메뉴가 닫혀 있으면 null이다.
 ui::MenuRow* FindBonesRow(MeshEditorWindow& window) noexcept {
     ui::ToolBarComboButton* const show = FindViewportShowCombo(*window.Viewport());
@@ -175,6 +202,7 @@ bool CheckSkeletonTree(MeshEditorWindow& window, const PanelSelfCheckContext& co
            "the first bone is selected", passed);
     Expect(context.capture.Execute(SkeletonTreeCaptureName), "the capture is written", passed);
     CaptureBonePicker(*panel, context, passed);
+    CaptureBoneReductionMenu(*panel->Tree(), context, passed);
     state.Selection().Clear();
     return Expect(context.drawFrames.Execute(), "the tree draws without a selection", passed) &&
            passed;

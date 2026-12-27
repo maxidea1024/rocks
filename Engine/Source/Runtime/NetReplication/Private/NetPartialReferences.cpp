@@ -13,7 +13,7 @@ namespace {
 
 } // namespace
 
-NetObjectReference NetPartialReferences::FindObject(ObjectHandle) noexcept {
+Result<NetObjectReference> NetPartialReferences::FindObject(ObjectHandle, bool) noexcept {
     FailUnused();
 }
 
@@ -29,7 +29,11 @@ void NetPartialReferences::WriteObject(NetBitWriter&, const NetObjectReference&)
     FailUnused();
 }
 
-NetObjectReference NetPartialReferences::ReadObject(NetBitReader&) noexcept {
+Result<NetObjectReference> NetPartialReferences::ReadObject(NetBitReader&) noexcept {
+    FailUnused();
+}
+
+NetPlacedName NetPartialReferences::PlacedNameOf(const NetObjectReference&) noexcept {
     FailUnused();
 }
 

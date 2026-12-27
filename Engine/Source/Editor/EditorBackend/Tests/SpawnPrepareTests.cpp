@@ -37,12 +37,16 @@ using namespace rocks;
 
 namespace spawn_prepare_tests_file {
 
+using editor::ActorSpawn;
 using editor::AddComponentRecorded;
+using editor::AddComponentsRecorded;
+using editor::ComponentAdd;
 using editor::ComponentPrepare;
 using editor::NewSubobjectRecorded;
 using editor::ObjectRemapTable;
 using editor::RegistryEditing;
 using editor::SpawnActorRecorded;
+using editor::SpawnActorsRecorded;
 using editor::SpawnPrepare;
 using editor::StructuralStep;
 using editor::TransactionEvent;
@@ -542,8 +546,8 @@ public:
                           : 0u;
         outsideSpawns += event.level == LogLevel::Warning &&
                                  event.messageTemplate ==
-                                     StringView("Actor #{Slot} was spawned outside a transaction; "
-                                                "it cannot be undone")
+                                     StringView("{Count} actor(s) starting at #{Slot} were spawned "
+                                                "outside a transaction; they cannot be undone")
                              ? 1u
                              : 0u;
         outsideAdds += event.level == LogLevel::Warning &&
@@ -911,8 +915,14 @@ TEST(ComponentPrepare_RegistersAfterPrepareAndRoundTrips) {
             history, world, fixture.other, ComponentPrepare{&PrepareScene, &state});
         REQUIRE(added);
         component = added.Value();
+        Array<ObjectHandle> created(fixture.allocator);
+        REQUIRE(history.AppendCreated(created));
+        CHECK(created.Contains(component) && !created.Contains(fixture.other));
     }
 
+    Array<ObjectHandle> none(fixture.allocator);
+    REQUIRE(history.AppendCreated(none));
+    CHECK(none.IsEmpty());
     REQUIRE(history.UndoCount() == 1);
     CHECK(!history.IsPreparingSpawn());
     CHECK(component == state.component);
@@ -1042,6 +1052,137 @@ TEST(ComponentPrepare_NullFunctionAndNoTransaction) {
     CHECK(fixture.LocationOf(added.Value()) == PreparedLocation);
     CHECK(fixture.RootOf(fixture.other) == added.Value());
     history.RemoveListener(probe);
+}
+
+// 여럿을 만들어도 단계는 하나다. undo와 redo가 모두를 함께 없애고 같은 handle로 되살린다. 하나라도
+// 실패하면 앞에 만든 것도 없애고 기록하지 않는다(40.15절 8).
+TEST(SpawnPrepare_ManyActorsRecordOneStep) {
+    PrepareFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    PrepareState states[3];
+    const SpawnParams params;
+    Array<ActorSpawn> spawns(fixture.allocator);
+    for (PrepareState& state : states) {
+        state.fixture = &fixture;
+        REQUIRE(spawns.TryPushBack(ActorSpawn{ObjectTypeIdOf<PrepareHostActor>(), &params,
+                                              SpawnPrepare{&PrepareLayer, &state}}));
+    }
+
+    ObjectHandle spawned[3];
+    {
+        TransactionScope scope(history, "New Regions");
+        REQUIRE(SpawnActorsRecorded(history, world, spawns.View(), spawned));
+        // 이 Transaction이 만든 것은 Actor와 그 아래 객체까지 물을 수 있다.
+        Array<ObjectHandle> created(fixture.allocator);
+        REQUIRE(history.AppendCreated(created));
+        for (usize index = 0; index < 3; ++index) {
+            CHECK(created.Contains(spawned[index]));
+            CHECK(created.Contains(states[index].component));
+        }
+
+        REQUIRE(history.LastOpenStep() != nullptr);
+        CHECK(history.LastOpenStep()->Objects().Size() >= 3);
+    }
+
+    REQUIRE(history.UndoCount() == 1);
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = history.Undo();
+        REQUIRE(undone && undone.Value().structuralFailed == 0);
+        for (usize index = 0; index < 3; ++index) {
+            CHECK(!fixture.IsAlive(spawned[index]) && !fixture.IsAlive(states[index].layer));
+        }
+
+        auto redone = history.Redo();
+        REQUIRE(redone && redone.Value().structuralFailed == 0);
+        for (usize index = 0; index < 3; ++index) {
+            CHECK(fixture.IsAlive(spawned[index]));
+            CHECK(fixture.HasComponent(spawned[index], states[index].component));
+            CHECK(fixture.PayloadIs(states[index].layer, PreparedLevel, PreparedBytes));
+        }
+    }
+
+    PrepareState failing[2];
+    failing[0].fixture = &fixture;
+    failing[1].fixture = &fixture;
+    failing[1].fail = ErrorCode::Unsupported;
+    const ActorSpawn refused[] = {
+        {ObjectTypeIdOf<PrepareHostActor>(), &params, SpawnPrepare{&PrepareLayer, &failing[0]}},
+        {ObjectTypeIdOf<PrepareHostActor>(), &params, SpawnPrepare{&PrepareLayer, &failing[1]}}};
+    ObjectHandle none[2];
+    {
+        TransactionScope scope(history, "New Regions");
+        CHECK(PrepareErrorOf(SpawnActorsRecorded(history, world, refused, none)) ==
+              ErrorCode::Unsupported);
+        // 크기가 다르거나 비면 아무것도 하지 않는다.
+        CHECK(PrepareErrorOf(
+                  SpawnActorsRecorded(history, world, refused, Span<ObjectHandle>(none, 1))) ==
+              ErrorCode::InvalidArgument);
+        CHECK(PrepareErrorOf(SpawnActorsRecorded(history, world, {}, {})) ==
+              ErrorCode::InvalidArgument);
+    }
+
+    CHECK(history.UndoCount() == 1 && none[0].IsNull() && none[1].IsNull());
+    REQUIRE(fixture.SettleAndCollect());
+    CHECK(!failing[0].actor.IsNull() && !fixture.IsAlive(failing[0].actor));
+    CHECK(!fixture.IsAlive(failing[1].actor));
+}
+
+// Component 여럿도 같다. 루트가 없는 Actor는 받지 않는다.
+TEST(ComponentPrepare_ManyComponentsRecordOneStep) {
+    PrepareFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    PrepareSceneState states[2];
+    states[0].fixture = &fixture;
+    states[1].fixture = &fixture;
+    const ComponentAdd adds[] = {{fixture.other, ObjectTypeIdOf<PrepareHostComponent>(),
+                                  ComponentPrepare{&PrepareScene, &states[0]}},
+                                 {fixture.other, ObjectTypeIdOf<PrepareHostComponent>(),
+                                  ComponentPrepare{&PrepareScene, &states[1]}}};
+    const usize before = fixture.ComponentCount(fixture.other);
+    ObjectHandle added[2];
+    {
+        TransactionScope scope(history, "Add Tiles");
+        CHECK(PrepareErrorOf(AddComponentsRecorded(history, world, adds, added)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(fixture.ComponentCount(fixture.other) == before);
+        REQUIRE(AddComponentRecorded<SceneComponent>(history, world, fixture.other));
+    }
+
+    const usize undoBefore = history.UndoCount();
+    {
+        TransactionScope scope(history, "Add Tiles");
+        REQUIRE(AddComponentsRecorded(history, world, adds, added));
+    }
+
+    REQUIRE(history.UndoCount() == undoBefore + 1);
+    CHECK(added[0] != added[1] && fixture.ComponentCount(fixture.other) == before + 3);
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = history.Undo();
+        REQUIRE(undone && undone.Value().structuralFailed == 0);
+        CHECK(!fixture.IsAlive(added[0]) && !fixture.IsAlive(added[1]));
+        CHECK(fixture.ComponentCount(fixture.other) == before + 1);
+        auto redone = history.Redo();
+        REQUIRE(redone && redone.Value().structuralFailed == 0);
+        CHECK(fixture.IsRegistered(added[0]) && fixture.IsRegistered(added[1]));
+        CHECK(fixture.LocationOf(added[1]) == PreparedLocation);
+        CHECK(fixture.ComponentCount(fixture.other) == before + 3);
+    }
+
+    states[1].fail = ErrorCode::Unsupported;
+    ObjectHandle none[2];
+    {
+        TransactionScope scope(history, "Add Tiles");
+        CHECK(PrepareErrorOf(AddComponentsRecorded(history, world, adds, none)) ==
+              ErrorCode::Unsupported);
+    }
+
+    CHECK(history.UndoCount() == undoBefore + 1 && none[0].IsNull() && none[1].IsNull());
+    REQUIRE(fixture.SettleAndCollect());
+    CHECK(fixture.ComponentCount(fixture.other) == before + 3);
 }
 
 } // namespace spawn_prepare_tests_file

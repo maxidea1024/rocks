@@ -96,13 +96,35 @@ Result<LinearColor> TerrainLayerReading::ReadUsageColor(ObjectRegistry& registry
     return Result<LinearColor>::Success(pointer.Value()->layerUsageDebugColor);
 }
 
+Result<float> TerrainLayerReading::ReadHardness(ObjectRegistry& registry,
+                                                const ObjectAccessContext& access,
+                                                ObjectHandle layerInfo) noexcept {
+    auto info = registry.Resolve<TerrainLayerInfo>(access, layerInfo);
+    if (!info) {
+        return Result<float>::Failure(TerrainLayerClassError(info.Error()));
+    }
+
+    auto pointer = info.Value().Get();
+    if (!pointer) {
+        return Result<float>::Failure(pointer.Error());
+    }
+
+    const float hardness = pointer.Value()->hardness;
+    return hardness >= 0.0f && hardness <= 1.0f
+               ? Result<float>::Success(hardness)
+               : Result<float>::Failure(ErrorCode::InvalidArgument);
+}
+
 Result<void> TerrainLayerReading::ReadBodyMaterial(ObjectRegistry& registry,
                                                    const ObjectAccessContext& access,
                                                    ObjectHandle physicalMaterial,
                                                    BodyMaterial& out) noexcept {
     // ReadPhysicalBodyMaterial은 실패하면 out을 바꾸지 않는다.
     if (auto read = ReadPhysicalBodyMaterial(registry, access, physicalMaterial, out); !read) {
-        return Result<void>::Failure(TerrainLayerClassError(read.Error()));
+        // 물리 재질이지만 값이 물리의 범위 밖이면 InvalidArgument다. 다른 클래스와 가른다.
+        return Result<void>::Failure(read.Error() == ErrorCode::InvalidArgument
+                                         ? ErrorCode::CorruptData
+                                         : TerrainLayerClassError(read.Error()));
     }
 
     return Result<void>::Success();

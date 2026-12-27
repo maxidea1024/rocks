@@ -5,6 +5,8 @@
 #include "Projects/RecentProjects.h"
 #include "Rendering/EditorHdrOutput.h"
 #include "Rendering/EditorLaneProcessor.h"
+#include "Rendering/ShellDevice.h"
+#include "Rendering/ShellRenderLane.h"
 #include "Rendering/ShellSceneConnection.h"
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ProjectsWindow.h"
@@ -18,6 +20,8 @@
 #include "Shell/AutosaveRestoreWindow.h"
 #include "Shell/ShellAutosave.h"
 #include "Shell/ShellBoot.h"
+#include "Shell/ShellCommandletRun.h"
+#include "Shell/ShellPlugins.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
 #include "Shell/ShellSettingsSync.h"
@@ -84,7 +88,6 @@
 #include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
-#include <AssetDatabase/ToolPlugins.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
@@ -100,7 +103,6 @@
 #include <EditorBackend/Documents/EditorStartupSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
-#include <EditorBackend/ProjectBuild/SparksProgramFile.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
@@ -277,25 +279,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
-    // 프로젝트가 켠 플러그인이다(Docs/Design/ModularGameplay 6.1절): 태그·액션 원천, 편집 Sparks,
-    // Tryout과 모듈들이 이 목록 하나를 본다. 기술자가 깨졌으면 에셋을 열 때 이미 거절됐다.
-    ProjectPluginSet plugins;
-    if (auto resolved = ResolveToolPlugins(assets.Session().Layout(), plugins); !resolved) {
-        Log::Error(LogEditorFramework, "The plugins of the project could not be resolved: {Reason}",
-                   plugins.ErrorText());
+    // 기술자가 깨졌으면 에셋을 열 때 이미 거절됐다.
+    ShellPlugins shellPlugins;
+    if (auto opened = shellPlugins.Open(assets.Session().Layout(), args.modules->Services());
+        !opened) {
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
-    HostServices& hostServices = args.modules->Services();
-    if (auto registered = hostServices.Register(plugins); !registered) {
-        Log::Error(LogEditorFramework, "The plugin list could not be offered to modules ({Error})",
-                   ErrorCodeName(registered.Error()));
-        return ExitCode(ShellExit::ProjectOpenFailed);
-    }
-
-    ROCKS_ON_SCOPE_EXIT {
-        (void)hostServices.Unregister(plugins);
-    };
+    const ProjectPluginSet& plugins = shellPlugins.Set();
 
     // 에디터 에셋 소스다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
@@ -1162,7 +1153,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 편집 World 서비스의 프레임 처리다(40장 40.19절 3 — UE ULandscapeSubsystem::Tick의
         // TickLayers). Tryout 앞이라 Play를 시작하는 프레임에도 먼저 끝나고, Tryout 세션 중에는
         // 돌지 않는다(UE GEditor->PlayWorld == nullptr일 때만).
-        if (!frame->tryout->HasSession()) {
+        if (frame->tryout->HasSession()) {
+            frame->worldServices->Suspend();
+        } else {
             frame->worldServices->Tick();
         }
 
@@ -1541,21 +1534,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 에디터 에셋 소스를 시작한다(39.3절 4 ES4a — 알림 서비스가 붙은 뒤, 루프 전. Tryout Play는
     // 루프 안에서만 일어나 소스가 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
     // Sparks 클래스가 든 레벨과 prefab은 Tryout과 같은 프로그램으로 쿠킹한다(ScriptRuntime 54.6절).
-    StringBuilder<TryoutProgramFileBytes> sourceProgram(allocator);
-    if (!tryoutScripts.projectDirectory.IsEmpty()) {
-        if (auto named =
-                SparksProgramFile(tryoutScripts.projectDirectory, tryoutScripts.projectName,
-                                  tryoutScripts.configuration, sourceProgram);
-            !named) {
-            Log::Error(LogEditorFramework,
-                       "The Sparks program path for the editor asset source could not be made "
-                       "({Error}); assets with Sparks classes do not cook in the editor",
-                       ErrorCodeName(named.Error()));
-            sourceProgram.Clear();
-        }
-    }
-
-    assetSource.Start(args.settings, args.graphicsBackend, plugins, sourceProgram.View());
+    assetSource.Start(args.settings, args.graphicsBackend, plugins, tryoutScripts);
     // viewport 장면 재료는 소스 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
     // 루프 안에서 열린다).
     sceneConnection.Start(assetSource, levels.Session());
@@ -1573,6 +1552,35 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         assetRefresh.Start();
         unsavedEdits.Start();
     }
+
+    // 프레임 밖에서 장면을 한 걸음 진행할 때(저장 직전의 grass map) 할 에셋 일이다(55.3.1절).
+    // 저장하지 않은 편집본을 쓰거나 떼는 일은 여기서 하지 않는다: 저장하는 도중일 수 있다.
+    struct SceneContentTargets {
+        ShellAssetSource* source;
+        ShellSceneConnection* connection;
+        ShellAssetRefresh* refresh;
+        const ShellUnsavedEdits* edits;
+    } contentTargets{&assetSource, &sceneConnection, &assetRefresh, &unsavedEdits};
+    const SceneContentTargets* contentAssets = &contentTargets;
+    scenes.SetAssetUpdate(
+        ShellSceneRendering::AssetUpdate::CreateLambda([contentAssets]() noexcept {
+            contentAssets->refresh->Update();
+            contentAssets->source->Tick();
+            contentAssets->connection->PumpAssets();
+        }),
+        ShellSceneRendering::ContentQuery::CreateLambda([contentAssets]() noexcept {
+            const AssetManager* manager = contentAssets->connection->Manager();
+            if (contentAssets->refresh->IsPending() || contentAssets->edits->HasPendingWork()) {
+                return ShellSceneContent::Outdated;
+            }
+
+            return manager != nullptr && manager->PendingRefreshes() != 0
+                       ? ShellSceneContent::Updating
+                       : ShellSceneContent::Current;
+        }));
+    ROCKS_ON_SCOPE_EXIT {
+        scenes.SetAssetUpdate({}, {});
+    };
 
     unsavedEditsView.SetAssetRefresh(&assetRefresh);
     ROCKS_ON_SCOPE_EXIT {
@@ -1877,32 +1885,16 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     }
 
     Allocator& allocator = *args.allocator;
-    // 장치는 렌더 lane이 소유하고 UI는 LaneUiRenderer로만 그린다(UI 툴킷 18.5절). self-test는
-    // 소프트웨어 장치다.
-    // backend는 호스트가 고르고 그 모듈이 등록부에 장치 생성 함수를 넣었다(16.12절).
-    auto* backends = args.modules->Services().Find<graphics::GraphicsBackendRegistry>();
-    const graphics::GraphicsDeviceFactory create =
-        backends != nullptr ? backends->Factory(args.graphicsBackend) : nullptr;
-    if (create == nullptr) {
-        Log::Error(LogEditorFramework, "No device factory is registered for the {Backend} backend",
-                   StringView(graphics::BackendName(args.graphicsBackend)));
-        return ExitCode(ShellExit::DeviceFailed);
-    }
-
     // 장치 생성과 lane 시작 작업(셰이더 컴파일)이 시작 화면 Shaders 단계다(16.14절).
     EnterStartupStage(args, ShellStartupStage::Shaders);
-    // self-test는 늘 검증 계층을 켜고 그 오류를 실패로 본다(16.6절). 사람이 보는 실행은 인자로만
-    // 켠다(느리다 — UE -d3ddebug·-gpuvalidation).
-    auto created = create(allocator,
-                          {.enableValidation = args.selfTest || args.graphicsValidation,
-                           .enableGpuValidation = args.gpuValidation,
-                           .preferSoftware = headless},
-                          nullptr);
+    // 장치는 렌더 lane이 소유하고 UI는 LaneUiRenderer로만 그린다(UI 툴킷 18.5절). self-test는
+    // 소프트웨어 장치다. self-test는 늘 검증 계층을 켜고 그 오류를 실패로 본다(16.6절). 사람이 보는
+    // 실행은 인자로만 켠다(느리다 — UE -d3ddebug·-gpuvalidation).
+    auto created = CreateShellDevice(allocator, *args.modules, args.graphicsBackend,
+                                     {.enableValidation = args.selfTest || args.graphicsValidation,
+                                      .enableGpuValidation = args.gpuValidation,
+                                      .preferSoftware = headless});
     if (!created) {
-        Log::Error(LogEditorFramework,
-                   "The {Backend} graphics device could not be created ({Error})",
-                   StringView(graphics::BackendName(args.graphicsBackend)),
-                   ErrorCodeName(created.Error()));
         return ExitCode(ShellExit::DeviceFailed);
     }
 
@@ -1943,68 +1935,23 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     const bool headless = args.selfTest || args.snapshot;
     Allocator& allocator = *args.allocator;
 
-    // 에디터 lane 처리기는 UI와 장면 렌더러를 한 lane·한 handle 테이블에 연다(37장 STD190). 공유
-    // 상수 slot 테이블은 호스트가 서비스로 붙인 엔진 셰이더 호스트의 것이다.
-    const auto* shaderHost = args.modules->Services().Find<render::EngineShaderHost>();
-    if (shaderHost == nullptr) {
-        Log::Error(LogEditorFramework,
-                   "The shell found no engine shader host; the render lane cannot start");
-        return ExitCode(ShellExit::LaneFailed);
-    }
-
-    // 시작 렌더 설정(render.* 시작 CVar — Renderer 53.1절 FU1)과 연 프로젝트의 셰이더 설정이다.
-    render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
-    if (const auto* source = args.modules->Services().Find<AssetPrepareService>()) {
-        startup.project = render::ProjectShaderSettingsFrom(source->Manifest().shaderSettings);
-        startup.meshDistanceFieldsCooked =
-            render::MeshDistanceFieldsCooked(source->Manifest().shaderSettings);
-    }
-
-    EditorLaneProcessor processor(allocator, shaderHost->SharedConstantSlots(), startup);
-    render::RenderLane lane(allocator, device);
-    render::RenderLaneConfig config;
-    config.mode = render::RenderLaneMode::Thread;
-    config.processor = &processor;
-    config.pump = EditorLaneProcessor::Pump();
-    if (auto started = lane.Start(config); !started) {
-        Log::Error(LogEditorFramework, "The render lane could not start ({Error})",
-                   ErrorCodeName(started.Error()));
-        return ExitCode(ShellExit::LaneFailed);
-    }
-
-    // 렌더러 자원을 쓰는 객체(RunWindows 안)가 모두 부서진 뒤, 장치보다 먼저 lane을 닫는다.
-    ROCKS_ON_SCOPE_EXIT {
-        if (auto shut = lane.Shutdown(); !shut) {
-            // Busy의 원인(남은 handle·Retire·장치 회수 대기 또는 끝나지 않은 lane 작업)을 함께
-            // 남긴다.
-            const render::RenderLaneStats stats = lane.Stats();
-            Log::Error(LogEditorFramework,
-                       "The render lane did not shut down cleanly ({Error}): {Handles} live "
-                       "handles, {Retires} retires pending, {DeviceRetires} device retires "
-                       "pending, {Completed} of {Posted} tasks completed",
-                       ErrorCodeName(shut.Error()), stats.liveHandles, stats.retiresPending,
-                       stats.devicePendingRetires, stats.tasksCompleted, stats.tasksPosted);
-        }
-    };
-    ui::LaneUiRenderer renderer(allocator, lane, processor.Ui());
-    // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. lane 작업은 차례대로 돌므로 마커 하나를
-    // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
-    // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
-    // 셰이더 캐시가 빈 첫 실행은 엔진 셰이더를 모두 컴파일하느라 오래 걸린다. lane은 시작 작업이
-    // 끝나기 전의 대기를 실패로 보지 않는다(Docs/Design/RenderBase 5.2절).
-    const Result<void> flushed = renderer.Flush();
-
+    // 렌더러 자원을 쓰는 객체(RunWindows 안)가 모두 부서진 뒤, 장치보다 먼저 닫힌다.
+    ShellRenderLane renderLane(allocator, device);
+    const Result<void> started = renderLane.Start(*args.modules);
     EnterStartupStage(args, ShellStartupStage::FirstFrame);
-    if (!flushed || !lane.IsReady()) {
-        const ErrorCode error = !flushed ? flushed.Error() : lane.Failure();
-        Log::Error(LogEditorFramework, "The render lane did not start ({Error})",
-                   ErrorCodeName(error));
+    if (!started) {
         return ExitCode(ShellExit::LaneFailed);
     }
 
+    EditorLaneProcessor& processor = renderLane.Processor();
+    ui::LaneUiRenderer& renderer = renderLane.Ui();
     // 셸 장면 렌더 서비스다(37장 STD201): 패널·레벨·Tryout(RunWindows 안)보다 먼저 만들어 나중에,
-    // lane Shutdown 전에 부순다.
-    ShellSceneRendering scenes(allocator, lane, device, processor.Scenes(), renderer);
+    // lane Shutdown 전에 부순다. 기능 모듈은 확장 등록부에서 찾는다.
+    ShellSceneRendering scenes(allocator, renderLane.Lane(), device, processor.Scenes(), renderer);
+    extensions_.AttachScenes(&scenes);
+    ROCKS_ON_SCOPE_EXIT {
+        extensions_.AttachScenes(nullptr);
+    };
     if (args.settings != nullptr) {
         if (auto followed = scenes.Views().FollowSettings(*args.settings); !followed) {
             Log::Warning(LogEditorFramework,
@@ -2099,6 +2046,21 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
 
     // 지역·언어(에디터 UI 언어·게임 미리보기 언어 — Localization 8.4절 LZ3f3·LZ5e2·LZ5e5a2)다.
     return RegisterPreviewCultureSetting(context);
+}
+
+Result<void> EditorFrameworkModule::CollectCommandlets(Array<StringView>& out) const noexcept {
+    for (usize index = 0; index < extensions_.CommandletCount(); ++index) {
+        if (auto added = out.TryPushBack(extensions_.CommandletNameAt(index)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<int32> EditorFrameworkModule::RunCommandlet(const ShellCommandletArgs& args,
+                                                   CommandletOutput& output) noexcept {
+    return RunShellCommandlet(args, output, extensions_, notifications_, worldServices_);
 }
 
 Result<void> EditorFrameworkModule::Startup(ModuleStartContext&) noexcept {

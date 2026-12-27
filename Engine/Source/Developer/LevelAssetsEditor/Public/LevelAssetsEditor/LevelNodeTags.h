@@ -27,9 +27,13 @@ inline constexpr StringView LevelReservedTagPrefix = "Level.";
 
 // 노드 태그 수집 hook이다(LevelNodeTagsExtension의 확장 값).
 struct LevelNodeTagsHook {
-    // node(등록한 타입이나 그 하위 타입의 본문 노드 — registry는 World Registry)의 태그를 sink에
-    // 더한다. 값이 에셋이면 AddAsset을 쓴다. 순서·중복은 자유다(sink가 정렬하고 합친다). 오류는
-    // 그대로 저장의 오류가 된다.
+    // node(등록한 타입이나 그 하위 타입의 본문 노드)의 태그를 sink에 더한다. 값이 에셋이면
+    // AddAsset을 쓴다. 순서·중복은 자유다(sink가 정렬하고 합친다). 오류는 그대로 저장이나 쿠킹의
+    // 오류가 된다.
+    //
+    // 저장은 World Registry로, 스트리밍 레벨의 쿠킹은 본문을 해석한 임시 Registry로 부른다(World가
+    // 없다). 그래서 저장하는 필드와 registry만 읽는다. Component의 Actor는 GetOwner()가 아니라
+    // registry.GetOuter로 찾는다. 두 번이 같은 파생 에셋을 내야 셀이 그 에셋을 함께 읽는다.
     Result<void> (*collect)(ObjectRegistry& registry, const ObjectAccessContext& access,
                             ObjectHandle node, LevelNodeTagSink& sink) noexcept = nullptr;
 };
@@ -53,7 +57,7 @@ RegisterLevelNodeTags(AssetTypeHookTable& table, TypeId nodeType,
                       const LevelNodeTagsHook& hook) noexcept;
 
 // nodes(본문 인코딩이 낸 노드)마다 타입 사슬에서 가장 가까운 태그 hook을 불러 sink에 모은다. hook이
-// 없는 노드는 건너뛴다. 레벨 저장이 부른다.
+// 없는 노드는 건너뛴다. 레벨 저장과 스트리밍 레벨의 쿠킹이 부른다.
 //
 // 사용 예:
 //   LevelNodeTagSink tags(allocator);

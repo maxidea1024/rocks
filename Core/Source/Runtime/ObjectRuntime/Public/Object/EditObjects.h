@@ -228,8 +228,9 @@ public:
     InteractiveEdit& operator=(const InteractiveEdit&) = delete;
     ~InteractiveEdit();
 
-    // 오류는 EditObjects의 (0)–(2)와 같고, 강한 참조를 담은 항목·동반 필드는 시작 값을 둘 수 없어
-    // Unsupported다. 편집할 객체가 없으면(모두 같은 값) InvalidArgument다.
+    // 오류는 EditObjects의 (0)–(2)와 같고, 시작 값을 값 상자(CaptureUndoValue)로도 참조
+    // 기록(CaptureUndoReferences)으로도 둘 수 없는 항목·동반 필드(예: weak 참조와 강한 참조를 함께
+    // 담은 struct)는 Unsupported다. 편집할 객체가 없으면(모두 같은 값) InvalidArgument다.
     static Result<InteractiveEdit>
     Begin(ObjectRegistry& registry, const ObjectAccessContext& access, const EditRequest& request,
           EditDiffersFunction differs = nullptr, void* user = nullptr) noexcept;
@@ -243,11 +244,12 @@ public:
     // 마지막 값을 Committed로 쓰고 끝낸다.
     Result<EditOutcome> Commit(EditWriteFunction write, void* user) noexcept;
 
-    // 시작 값으로 되돌리고 끝낸다(할당하지 않는다). Update 안에서 부르면 Busy, Commit·Cancel 안이면
-    // 끝난 편집이라 InvalidArgument다. 객체 하나의
-    // 되쓰기는 원자다(ApplyUndo와 같은 되쓰기 — 모든 필드를 준비한 뒤 한 묶음 게시). 되쓰기에
-    // 실패한 객체는 쓰인 채로 OnAfterEdit(Committed)로 알리고 첫 오류를 돌려준다. Discard된 객체는
-    // 건너뛴다(cancelled — result StaleHandle·Destroyed).
+    // 시작 값으로 되돌리고 끝낸다(강한 참조 필드가 없으면 할당하지 않는다). Update 안에서 부르면
+    // Busy, Commit·Cancel 안이면 끝난 편집이라 InvalidArgument다. 객체 하나의 되쓰기는
+    // 원자다(ApplyUndo와 같은 되쓰기 — 모든 필드를 준비한 뒤 한 묶음 게시). 되쓰기에 실패한 객체는
+    // 쓰인 채로 OnAfterEdit(Committed)로 알리고 첫 오류를 돌려준다. Discard된 객체는
+    // 건너뛴다(cancelled — result StaleHandle·Destroyed). 강한 참조의 시작 대상은 이 편집이 살려
+    // 두지 않는다: 끄는 동안 다른 대상으로 바꾼 사이 회수됐으면 그 객체는 되쓰기 실패다.
     Result<void> Cancel() noexcept;
 
     bool IsActive() const noexcept;

@@ -122,6 +122,22 @@ void RemoveSurfaces(BakeScene& scene, const Renumbering& instances) noexcept {
     }
 }
 
+// 하늘 전용이던 모양이 빠져 비는 모양 번호를 메운다. 메시는 에셋, 모양, LOD 순서다.
+void NumberVariants(Array<BakeMesh>& meshes) noexcept {
+    uint32 before = 0;
+    for (usize index = 0; index < meshes.Size(); ++index) {
+        BakeMesh& mesh = meshes[index];
+        const uint32 original = mesh.variant;
+        const bool sameAsset = index > 0 && meshes[index - 1].asset == mesh.asset;
+        const uint32 last = sameAsset ? meshes[index - 1].variant : 0;
+        if (original != 0) {
+            mesh.variant = sameAsset && original == before ? last : last + 1;
+        }
+
+        before = original;
+    }
+}
+
 } // namespace
 
 } // namespace extract_sky_removal
@@ -188,6 +204,7 @@ Result<void> RemoveSkyOnly(ExtractState& state, BakeExtractResult& out) noexcept
     instances.Compact(out.instanceFingerprints);
     slots.Compact(scene.instanceMaterials);
     meshes.Compact(scene.meshes);
+    NumberVariants(scene.meshes);
     combos.Compact(scene.materialCombos);
     combos.Compact(scene.materialSurfaces);
     return Result<void>::Success();

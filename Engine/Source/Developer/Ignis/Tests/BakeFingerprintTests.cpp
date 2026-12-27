@@ -5,6 +5,7 @@
 #include "../Private/Fingerprint/BakeFingerprints.h"
 #include "AdoptLevelCopy.h"
 #include "IgnisMaterialExtractFixture.h"
+#include "IgnisSplineMeshFixture.h"
 
 #include <Texture/TextureLightProfile.generated.h>
 #include <Texture/TextureLightProfile.h>
@@ -639,6 +640,67 @@ TEST(BakeFingerprint_RemovedAndInstanced) {
     REQUIRE(kept != nullptr);
     CHECK(removed.instanceFingerprints[static_cast<usize>(kept - removed.scene.instances.Data())] ==
           floorBefore);
+}
+
+// 휘는 메시: 곡선을 정하는 값마다 항목 지문이 달라지고, 정점을 바꾸지 않는 값은 지문도 그대로다.
+TEST(BakeFingerprint_SplineMeshValues) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const ObjectHandle spline = SpawnSplineMesh(fixture, fixture.scene, RampSpline(), 1);
+    REQUIRE(!spline.IsNull());
+    ChangeChain chain(fixture);
+    REQUIRE(chain.ready);
+    BakeExtractResult first;
+    REQUIRE(ExtractPrints(fixture, fixture.scene, first));
+
+    const auto step = [&](const char* name, Expect expect, auto&& edit) noexcept {
+        chain.Step(name, expect,
+                   [&]() noexcept { return fixture.Edit<SplineMeshComponent>(spline, edit); });
+    };
+    using Spline = SplineMeshComponent;
+    step("end position", Expect::Item,
+         [](Spline& value) noexcept { return value.SetEndPosition(Vec3d(1200.0, 0.0, 0.0)); });
+    // 바뀐 컴포넌트 하나만 다르다.
+    REQUIRE(first.instanceFingerprints.Size() == chain.last.instanceFingerprints.Size());
+    CHECK(ChangedInstances(first, chain.last) == 1);
+    step("start tangent", Expect::Item,
+         [](Spline& value) noexcept { return value.SetStartTangent(Vec3d(900.0, 50.0, 0.0)); });
+    step("end scale", Expect::Item,
+         [](Spline& value) noexcept { return value.SetEndScale(Vec2d(1.5, 1.0)); });
+    step("start roll", Expect::Item,
+         [](Spline& value) noexcept { return value.SetStartRoll(0.25); });
+    step("end offset", Expect::Item,
+         [](Spline& value) noexcept { return value.SetEndOffset(Vec2d(0.0, 3.0)); });
+    step("up direction", Expect::Item,
+         [](Spline& value) noexcept { return value.SetSplineUpDir(Vec3d(0.0, 0.6, 0.8)); });
+    step("forward axis", Expect::Item,
+         [](Spline& value) noexcept { value.SetForwardAxis(SplineMeshAxis::Y); });
+    step("boundaries", Expect::Item,
+         [](Spline& value) noexcept { return value.SetSplineBoundaries(-0.25f, 0.25f); });
+    step("smoothing", Expect::Item,
+         [](Spline& value) noexcept { value.SetSmoothInterpRollScale(true); });
+    step("cluster bounds scale", Expect::Same, [](Spline& value) noexcept {
+        SplineMeshParams params = value.GetSpline();
+        params.polyteClusterBoundsScale = 2.0f;
+        return value.SetSpline(params);
+    });
+    step("no cooked collision", Expect::Same,
+         [](Spline& value) noexcept { value.SetNeverNeedsCookedCollisionData(true); });
+    step("everything back", Expect::Item, [](Spline& value) noexcept -> Result<void> {
+        value.SetForwardAxis(SplineMeshAxis::X);
+        value.SetSmoothInterpRollScale(false);
+        if (auto up = value.SetSplineUpDir(Vec3d::UnitZ()); !up) {
+            return up;
+        }
+
+        if (auto boundaries = value.SetSplineBoundaries(0.0f, 0.0f); !boundaries) {
+            return boundaries;
+        }
+
+        return value.SetSpline(RampSpline());
+    });
+    CHECK(SameItems(first, chain.last) && SameLevels(first, chain.last));
 }
 
 // Actor를 만든 순서와 World가 달라도 같다.

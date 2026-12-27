@@ -286,25 +286,41 @@ SurfaceKeys::MaterialDigest(uint32 combo, const bake_surface::BakeSurfacePlan& p
     return writer.Finish();
 }
 
-// LOD의 빌드 자료 전체다(공급이 읽는 배열).
+// LOD의 빌드 자료 전체다(공급이 읽는 배열). 휜 모양은 정점 대신 곧은 메시의 해시와 곡선 값이다:
+// 사인 값의 끝자리가 CPU마다 다를 수 있다(14.8.8절).
 Result<ContentHash> SurfaceKeys::MeshDigest(uint32 mesh, uint32 lod) noexcept {
     using namespace extract_surface_keys;
     constexpr uint32 MeshShift = 32;
+    // 메시를 휘는 식(SplineMeshCurve, ExtractBentMeshes.cpp)의 결과가 바뀌면 올린다.
+    constexpr uint32 BentMeshVersion = 1;
     const uint64 number = (static_cast<uint64>(mesh) << MeshShift) | lod;
     if (const ContentHash* found = meshes_.Find(number); found != nullptr) {
         return Result<ContentHash>::Success(*found);
     }
 
-    const StaticMeshBuildResult& built = state_.meshes[mesh].lods[lod];
+    const MeshAsset& asset = state_.meshes[mesh];
     NuggetKeyWriter writer;
-    WriteArray(writer, built.positions);
-    WriteArray(writer, built.normals);
-    WriteArray(writer, built.tangents);
-    WriteArray(writer, built.binormalSigns);
-    writer.WriteU32(built.texCoordChannels);
-    WriteArray(writer, built.texCoords);
-    WriteArray(writer, built.colors);
-    WriteArray(writer, built.indices);
+    if (asset.straightMesh != MeshAsset::NotBent) {
+        auto straight = MeshDigest(asset.straightMesh, lod);
+        if (!straight) {
+            return straight;
+        }
+
+        writer.WriteU32(BentMeshVersion);
+        writer.WriteDigest(straight.Value());
+        writer.WriteDigest(asset.curveHash);
+    } else {
+        const StaticMeshBuildResult& built = asset.lods[lod];
+        WriteArray(writer, built.positions);
+        WriteArray(writer, built.normals);
+        WriteArray(writer, built.tangents);
+        WriteArray(writer, built.binormalSigns);
+        writer.WriteU32(built.texCoordChannels);
+        WriteArray(writer, built.texCoords);
+        WriteArray(writer, built.colors);
+        WriteArray(writer, built.indices);
+    }
+
     auto digest = writer.Finish();
     if (digest) {
         if (auto kept = meshes_.InsertOrAssign(number, digest.Value()); !kept) {

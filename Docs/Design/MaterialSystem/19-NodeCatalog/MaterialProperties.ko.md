@@ -161,7 +161,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `bUsedWithGeometryCache` | 762 | GeometryCache 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithStaticLighting` | 770 | 조명 굽기 데이터(lightmap) 변형 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithMorphTargets` | 778 | morph 특성(MeshAnimationAssets MR4) | 구현(정점 입력 타입 있음 또는 MeshAnimationAssets MR4) |
-| `bUsedWithSplineMeshes` | 786 | SplineMesh 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
+| `bUsedWithSplineMeshes` | 786 | SplineMesh 정점 입력 | 완료(8.4절 "스플라인 메시 사용 대상", 개정 179) |
 | `bUsedWithInstancedStaticMeshes` | 794 | Instanced 정적 메시 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithGeometryCollections` | 802 | GeometryCollection 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithClothing` | 823 | Cloth 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |

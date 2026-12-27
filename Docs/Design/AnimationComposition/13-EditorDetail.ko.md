@@ -10,7 +10,7 @@
 |---|---|---|
 | ACM10a | 편집 계산(`AnimationCompositionDraft`), 연결 방법 필드, 재생 옵션 `autoBlendOut`(13.4·13.7절) | ACM6b |
 | ACM10b | `TrackLaneView`의 확장(13.5절) | UiToolkit UH7f |
-| ACM10c | 창과 배치, 새로 만들기, 타임라인, 섹션, 슬롯, 세그먼트, Details | ACM10a, ACM10b, [애니메이션 그래프](../AnimationGraph/21-EditorDetail.ko.md)의 AG9b(`EditorAnimation` 모듈) |
+| ACM10c | 창과 배치, 새로 만들기, 타임라인, 섹션, 슬롯, 세그먼트, Details | ACM10a, ACM10b, [애니메이션 그래프](../AnimationGraph/21-EditorDetail.ko.md)의 AG9b(`EditorAnimation`의 셸 등록) |
 | ACM10d | 미리 보기와 재생 조작, Composition Sections 패널 | ACM10c, AG9c(`AnimationPreview`) |
 | ACM10e | 이벤트, 커브, 타이밍 | ACM10d |
 | ACM10f | Slot Manager, 이름의 참조 확인 | ACM10c |

@@ -6,6 +6,7 @@
 #define VERTEX_INPUT_MATERIAL_PASS 0
 #include "/Engine/Generated/VertexInput.rsh"
 #include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
+#include "/Engine/Private/Shadow/ShadowInstanceClip.rsh"
 
 struct ShadowDepthPositionVaryings {
     precise float4 position : SV_Position;
@@ -14,9 +15,10 @@ struct ShadowDepthPositionVaryings {
 
 ShadowDepthPositionVaryings ShadowDepthPositionOnlyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(instanceId));
-    const float3 translated = GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input));
+    const float3 translated = GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input, instance));
     ShadowDepthPositionVaryings varyings;
-    varyings.position = ShadowDepthClipPosition(translated);
+    varyings.position =
+        ShadowDepthInstanceClip(instance, VertexInputDrawLimits(instance), ShadowDepthClipPosition(translated));
     varyings.translatedWorldPosition = translated;
     return varyings;
 }

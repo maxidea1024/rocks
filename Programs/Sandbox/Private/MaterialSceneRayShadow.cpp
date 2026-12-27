@@ -32,23 +32,27 @@ const Vec3d ObjectHalves[RayShadowSceneObjects] = {Vec3d(420.0, 420.0, 10.0),
 constexpr uint32 TiltedObject = 2;
 
 const Vec3d Camera(-430.0, -20.0, 330.0);
-constexpr double CameraPitch = -34.0;
+constexpr double CameraPitch = -32.0;
+constexpr double CameraYaw = 4.0;
+constexpr double CameraFovDegrees = 45.0;
 constexpr double LocalRadius = 1500.0;
 // 크기가 있는 광원이 픽셀마다 쏘는 광선 수다.
 constexpr uint32 SoftSamples = 64;
-constexpr float SunHalfAngleSine = 0.06f;
-constexpr float SphereRadius = 18.0f;
-constexpr float RectHalfWidth = 45.0f;
-constexpr float RectHalfHeight = 25.0f;
+// 반그림자의 반경이 화면에서 네 픽셀쯤이다. 더 좁으면 잡음 제거가 섞을 이웃과 이력이 없다.
+constexpr float SunHalfAngleSine = 0.25f;
+constexpr float SphereRadius = 80.0f;
+constexpr float RectHalfWidth = 110.0f;
+constexpr float RectHalfHeight = 80.0f;
 constexpr double SpotOuterDegrees = 42.0;
 constexpr double SpotInnerDegrees = 30.0;
-const Vec3d ToSun(-0.48, -0.36, 0.8);
-const Vec3d LocalPosition(-170.0, -190.0, 330.0);
-const Vec3d LocalTarget(40.0, 30.0, 20.0);
+// 두 빛 모두 화면의 왼쪽에서 와, 그림자가 물체 뒤에 숨지 않고 오른쪽 바닥에 진다.
+const Vec3d ToSun = Vec3d(0.1, -0.6, 0.8).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+const Vec3d LocalPosition(20.0, -330.0, 330.0);
+const Vec3d LocalTarget(20.0, 30.0, 20.0);
 
 // CPU의 설정이다. 크기가 있는 광원은 SoftGrid² 방향의 평균을 SoftStride 픽셀마다 구한다.
 constexpr uint32 SoftGrid = 12;
-constexpr int32 SoftStride = 5;
+constexpr int32 SoftStride = 2;
 // 시작 점을 이만큼(cm) 옮겨도 답이 같은 픽셀만 견준다. 그림자의 윤곽이 빠진다.
 constexpr double EdgeShift = 0.4;
 constexpr double StartLift = 0.1;
@@ -63,13 +67,14 @@ constexpr double SoftMeanTolerance = 0.03;
 constexpr double SoftBiasTolerance = 0.01;
 constexpr uint32 MinimumHardPixels = 2000;
 constexpr uint32 MinimumShadowPixels = 200;
-constexpr uint32 MinimumSoftPixels = 200;
-constexpr uint32 MinimumPenumbraPixels = 10;
+constexpr uint32 MinimumSoftPixels = 2000;
+constexpr uint32 MinimumPenumbraPixels = 300;
 // 그림자 맵의 화면과의 차이(빛의 평균에 대한 비율)다.
 constexpr double MappedMeanLimit = 0.1;
-// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다.
-constexpr double DenoisedShareLimit = 0.5;
-constexpr double DenoisedMeanLimit = 0.03;
+// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다. 스펙대로 따로 구현한 CPU
+// 모의실험의 값은 가장 큰 방향광이 0.0348(표준편차 0.0009), 비율은 0.31이다.
+constexpr double DenoisedShareLimit = 0.35;
+constexpr double DenoisedMeanLimit = 0.04;
 
 bool IsSoft(uint32 light) noexcept {
     return light >= 3;
@@ -369,7 +374,8 @@ render::RenderLightDesc RayShadowSceneLight(uint32 light, RayShadowScenePhase ph
 render::ViewDesc MakeRayShadowSceneView() noexcept {
     render::ViewDesc view = radia_test::MakeRadiaSceneView(RayShadowSceneSize);
     view.cameraLocation = Camera;
-    view.cameraRotation = Rotator<double>(CameraPitch, 0.0, 0.0);
+    view.cameraRotation = Rotator<double>(CameraPitch, CameraYaw, 0.0);
+    view.horizontalFov = math::DegreesToRadians(CameraFovDegrees);
     view.renderPath = render::RenderPath::Deferred;
     return view;
 }

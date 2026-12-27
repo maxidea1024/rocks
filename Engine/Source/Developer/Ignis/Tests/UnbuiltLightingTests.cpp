@@ -9,6 +9,8 @@
 #include <Ignis/UnbuiltLightingCounter.h>
 #include <Ignis/UnbuiltLightmapResolution.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.h>
 
 using namespace rocks;
 namespace unbuilt_lighting_tests_file {
@@ -338,6 +340,31 @@ TEST(UnbuiltLighting_SkipsPrimitivesWithoutLightmaps) {
     scene.counter.Request();
     REQUIRE(scene.Count());
     CHECK(scene.HasCount(PartCount - 3, 0));
+}
+
+// 스플라인으로 휘는 메시도 정적 메시처럼 센다(EngineRuntime 46.7절). 메시가 없으면 세지 않는다.
+TEST(UnbuiltLighting_CountsSplineMeshes) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Count());
+    World& world = scene.GetWorld();
+    SpawnParams params;
+    params.level = scene.level;
+    auto actor = world.SpawnActor<Actor>(params);
+    REQUIRE(static_cast<bool>(actor));
+    auto component = world.AddComponent<SplineMeshComponent>(actor.Value());
+    REQUIRE(static_cast<bool>(component));
+    scene.counter.Request();
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount, 1));
+    SoftObjectRef<StaticMesh> mesh(scene.fixture.env.allocator);
+    REQUIRE(mesh.TryAssign(scene.fixture.mesh, ""));
+    REQUIRE(world.With<SplineMeshComponent>(
+        component.Value(),
+        [&](SplineMeshComponent& value) noexcept { return value.SetStaticMesh(mesh); }));
+    scene.counter.Request();
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount + 1, 1));
 }
 
 // 월드 설정: 볼륨 강제는 메시만 빼고, 굽지 않는 World는 0이다.

@@ -14,16 +14,18 @@ namespace rocks::render {
 
 void Renderer::ClearViewTerrain(RenderViewResult& result) noexcept {
     result.visibleTerrain.Clear();
+    result.editorTerrain.Clear();
     result.terrainLods.Clear();
     result.terrainDraws.Clear();
     result.terrainBatchDraws.Clear();
     result.terrainCullRows.Clear();
     result.terrainWaiting = 0;
+    result.terrainPolyteRows = 0;
     result.terrainDisplaysWaiting = 0;
 }
 
 Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult& result,
-                                      bool editorView) noexcept {
+                                      bool editorView, bool usesPolyte) noexcept {
     ClearViewTerrain(result);
     const RenderTerrainTable& table = scene.Terrains();
     if (table.LiveCount() == 0) {
@@ -57,6 +59,15 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
         return visible;
     }
 
+    if (editorView) {
+        if (auto copied = result.editorTerrain.TryAppend(result.visibleTerrain.View()); !copied) {
+            return copied;
+        }
+    }
+
+    const usize visibleRows = result.visibleTerrain.Size();
+    terrainPolyte_.FilterTerrain(usesPolyte, result.visibleTerrain);
+    result.terrainPolyteRows = static_cast<uint32>(visibleRows - result.visibleTerrain.Size());
     const TerrainViewDrawMode mode = result.view.wireframe ? TerrainViewDrawMode::Wireframe
                                      : result.view.lightmapDensity
                                          ? TerrainViewDrawMode::LightmapDensity
@@ -129,7 +140,8 @@ Result<void> Renderer::BuildTerrainVoxelLods(const RenderScene& scene) noexcept 
 }
 
 Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowViewSetup& setup,
-                                        bool split, ShadowViewBatches& range) noexcept {
+                                        bool split, bool usesPolyte,
+                                        ShadowViewBatches& range) noexcept {
     range.terrainOffset = static_cast<uint32>(shadows_.terrainDraws.Size());
     range.terrainCount = 0;
     // 물체별 그림자에는 그 물체만 있다(53.3절). 지형은 아직 굽지 않은 정적 물체다(30.6.6절 RS7e2c).
@@ -162,9 +174,9 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
         range.terrainLodBlock = lodView;
     }
 
-    if (auto appended =
-            AppendTerrainShadowDraws(scene.Terrains(), materials_, setup, lodBlock, split,
-                                     shadows_.terrainDraws, shadows_.staticCasters);
+    if (auto appended = AppendTerrainShadowDraws(
+            scene.Terrains(), materials_, setup, lodBlock, split, shadows_.terrainDraws,
+            shadows_.staticCasters, usesPolyte ? &terrainPolyte_ : nullptr);
         !appended) {
         return appended;
     }

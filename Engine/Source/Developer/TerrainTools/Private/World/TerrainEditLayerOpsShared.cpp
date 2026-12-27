@@ -32,6 +32,7 @@
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/TerrainSettings.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
@@ -255,6 +256,7 @@ Result<TerrainLayerOpsFacts> TerrainLayerOpsReadFacts(World& world, ObjectHandle
         facts.visible = value.visible;
         facts.locked = value.locked;
         facts.editingTools = value.SupportsEditingTools();
+        facts.storesData = value.NeedsPersistentTextures();
         facts.collapsesTo = value.SupportsCollapsingTo();
         facts.collapsedAway = value.SupportsBeingCollapsedAway();
         facts.heightAlpha = value.SupportsAlphaForTargetType(TerrainToolTargetType::Heightmap);
@@ -298,6 +300,78 @@ Result<bool> TerrainLayerOpsRefuse(const TerrainLayerOpsStack& stack, const Guid
     return Result<bool>::Failure(ErrorCode::InvalidArgument);
 }
 
+// 도구가 layer를 고칠 수 없는 까닭을 알린다(UE CanEditLayer·CanEditTargetLayer 이유 글 — 5.5절
+// TN2d2b1 표).
+ErrorCode TerrainLayerOpsRefuseEdit(World& world, const TerrainLayerOpsStack& stack,
+                                    const Guid& layer, TerrainEditLayerRefusal refusal) noexcept {
+    switch (refusal) {
+    case TerrainEditLayerRefusal::Hidden:
+        return TerrainLayerOpsRefuse(stack, layer,
+                                     "Painting or sculpting in a hidden layer is not allowed.")
+            .Error();
+    case TerrainEditLayerRefusal::Locked:
+        return TerrainLayerOpsRefuse(
+                   stack, layer,
+                   "This layer is locked. You must unlock it before you can work on this layer.")
+            .Error();
+    case TerrainEditLayerRefusal::ReservedForSplines:
+        return TerrainLayerOpsRefuse(stack, layer, "This layer is reserved for terrain splines.")
+            .Error();
+    case TerrainEditLayerRefusal::NoLayerInfo:
+        return TerrainLayerOpsRefuse(
+                   stack, layer,
+                   "This layer has no layer info assigned yet. You must create or "
+                   "assign a layer info before you can paint this layer.")
+            .Error();
+    case TerrainEditLayerRefusal::EditingUnsupported: {
+        StringView typeName;
+        auto type = world.Objects().AcquireType(world.Access(), stack.layers[stack.target]);
+        if (type) {
+            typeName = TerrainLayerOpsTypeBaseName(type.Value());
+        } else {
+            Log::Error(LogTerrainTools,
+                       "Terrain {Terrain} edit layer {Layer} type cannot be read: {Error}",
+                       stack.terrainGuid, layer, ErrorCodeName(type.Error()));
+        }
+
+        Log::Warning(LogTerrainTools,
+                     "This layer's type ({Type}) doesn't support direct editing. (terrain "
+                     "{Terrain}, edit layer {Layer})",
+                     typeName, stack.terrainGuid, layer);
+        return ErrorCode::InvalidArgument;
+    }
+    default:
+        break;
+    }
+
+    // 도구 검사가 내지 않는 값이다(계약 위반 — 그래도 거부로 끝낸다).
+    Log::Error(LogTerrainTools, "Terrain {Terrain} edit layer {Layer} edit got refusal {Refusal}",
+               stack.terrainGuid, layer, static_cast<uint32>(refusal));
+    return ErrorCode::InvalidArgument;
+}
+
+Result<void> TerrainLayerOpsOpenPaintLayer(World& world, ObjectHandle terrain, const Guid& layer,
+                                           const AssetId& layerInfo,
+                                           TerrainLayerOpsStack& out) noexcept {
+    if (auto opened = TerrainLayerOpsOpen(world, terrain, layer, out); !opened) {
+        return opened;
+    }
+
+    auto refusal = TerrainLayerOpsToolRefusal(world, out.layers[out.target]);
+    if (!refusal) {
+        return Result<void>::Failure(refusal.Error());
+    }
+
+    TerrainEditLayerRefusal reason = refusal.Value();
+    if (reason == TerrainEditLayerRefusal::None && layerInfo.IsNull()) {
+        reason = TerrainEditLayerRefusal::NoLayerInfo;
+    }
+
+    return reason == TerrainEditLayerRefusal::None
+               ? Result<void>::Success()
+               : Result<void>::Failure(TerrainLayerOpsRefuseEdit(world, out, layer, reason));
+}
+
 StringView TerrainLayerOpsTypeBaseName(const TypeLease& type) noexcept {
     const TypeSchema& schema = type.Schema();
     Span<const char> base = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
@@ -330,6 +404,50 @@ Result<void> TerrainLayerOpsRequestMerge(World& world, const TerrainLayerOpsStac
     }
 
     return requested;
+}
+
+Result<void> TerrainLayerOpsRequestPatchMerge(World& world, const TerrainLayerOpsStack& stack,
+                                              StringView operation, const Guid& layer) noexcept {
+    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* const info =
+        subsystem != nullptr ? subsystem->FindInfo(stack.terrainGuid) : nullptr;
+    if (info == nullptr) {
+        return Result<void>::Failure(TerrainLayerOpsFailed(
+            stack.terrainGuid, operation, "find its components", ErrorCode::NotFound));
+    }
+
+    Array<ObjectHandle> components(TerrainAllocator());
+    ErrorCode failure = ErrorCode::None;
+    if (auto listed = info->ComponentsInRowMajorOrder(components); !listed) {
+        failure = listed.Error();
+    }
+
+    for (const ObjectHandle component : components) {
+        auto isApplied = world.With<TerrainComponent>(
+            component, [&](TerrainComponent& value) noexcept -> Result<bool> {
+                const TerrainComponentEditData* const data = value.EditData();
+                bool found = false;
+                for (usize index = 0; data != nullptr && index < data->merged.patches.Size();
+                     ++index) {
+                    found = found || data->merged.patches[index].layer == layer;
+                }
+
+                return Result<bool>::Success(found);
+            });
+        auto requested =
+            isApplied && isApplied.Value()
+                ? subsystem->RequestMerge(stack.terrainGuid, component,
+                                          TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap)
+                : Result<void>::Success();
+        if (!isApplied || !requested) {
+            failure = !isApplied ? isApplied.Error() : requested.Error();
+        }
+    }
+
+    return failure == ErrorCode::None
+               ? Result<void>::Success()
+               : Result<void>::Failure(TerrainLayerOpsFailed(stack.terrainGuid, operation,
+                                                             "request a merge", failure));
 }
 
 Result<bool> TerrainLayerOpsFinish(World& world, const TerrainLayerOpsStack& stack,
@@ -372,6 +490,25 @@ usize TerrainLayerOpsEntryBytes(const TerrainEditLayerData& entry) noexcept {
     }
 
     return bytes;
+}
+
+usize TerrainLayerOpsDataBytes(const TerrainComponentEditData& data) noexcept {
+    const TerrainMergedData& merged = data.merged;
+    usize bytes =
+        merged.heights.Size() * sizeof(uint16) + merged.normalX.Size() + merged.normalY.Size();
+    for (const TerrainMergedWeights& weights : merged.weights) {
+        bytes += weights.weights.Size();
+    }
+
+    for (const TerrainEditLayerData& layer : data.layers) {
+        bytes += TerrainLayerOpsEntryBytes(layer);
+    }
+
+    if (data.grass.map) {
+        bytes += data.grass.map->MemoryBytes();
+    }
+
+    return bytes + merged.patches.Size() * sizeof(TerrainAppliedPatch);
 }
 
 Result<void> TerrainLayerOpsRecordEntry(TerrainChangeSink& sink, const TerrainLayerOpsStack& stack,

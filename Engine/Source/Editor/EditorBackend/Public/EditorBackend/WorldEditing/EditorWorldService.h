@@ -21,8 +21,8 @@ class TransactionHistory;
 // 기록부로 불리고(실패하면 그 레벨 열기가 실패한다), ended는 그 World를 놓기 전 기록부·World가
 // 살아 있을 때 불린다(기록부 구독을 여기서 뗀다). 둘 다 필수다.
 //
-// 콜백(started·ended·saving·packagesChanged·tick) 안에서 EditorWorldServices::Add는 Busy, 토큰
-// 놓기·Tick·레벨 저장은 Fatal이고(OpenAsset·AssetPackages는 쓸 수 있다 — ended 안 제외), 레벨
+// 콜백(started·ended·saving·packagesChanged·tick·suspended) 안에서 EditorWorldServices::Add는 Busy,
+// 토큰 놓기·Tick·레벨 저장은 Fatal이고(OpenAsset·AssetPackages는 쓸 수 있다 — ended 안 제외), 레벨
 // 세션의 Open·Close·ClosePackage도 Fatal이다(목록을 도는 중이다). started가 불리는 동안 레벨 세션은
 // 열리는 중이다(IsOpen은 참이지만 LevelId·dirty·세대는 아직 열기 전 값) — 세션을 조회하지 말고
 // 인자인 World와 기록부만 쓴다.
@@ -67,6 +67,10 @@ struct EditorWorldService {
     // 프레임마다 불린다(모달 프레임·Tryout 세션 중 제외). 열린 Interactive 편집(끌기) 중에도
     // 불리므로 그때 무엇을 할지는 서비스가 정한다. 비면 부르지 않는다.
     void (*tick)(void* context, World& world) noexcept = nullptr;
+    // 선택 — tick이 한동안 오지 않는다(40.19절 3 — Tryout 세션이 시작됐다). 멈춘 뒤 한 번 불리고,
+    // 다음 tick이 다시 시작을 뜻한다. 남은 일이 있어도 진행 표시나 World의 프레임 요구를 여기서
+    // 거둔다. 한 번도 tick을 받지 않은 서비스에도 온다. 비면 부르지 않는다.
+    void (*suspended)(void* context, World& world) noexcept = nullptr;
     // 함수들에 넘기는 값이다(등록이 남은 동안 산다).
     void* context = nullptr;
     // 등록한 모듈의 코드 lease다(ModuleStartContext::Lease 사본 — 항목이 남은 동안 코드를 보존).

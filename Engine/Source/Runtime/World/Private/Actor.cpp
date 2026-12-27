@@ -161,7 +161,7 @@ void Actor::OnOwnerAssigned() noexcept {
 
 void Actor::OnReplicationAssigned() noexcept {
     if (world_ != nullptr) {
-        world_->NoticeAnnouncedActor(ActorNoticeKind::ReplicationChanged, Handle(), ObjectHandle{});
+        world_->OnActorReplicationAssigned(Handle(), replication_.enabled);
     }
 }
 
@@ -242,6 +242,10 @@ void Actor::OnHiddenAssigned() noexcept {
 
 void Actor::OnActorEnableCollisionAssigned() noexcept {
     DeferEditEffect(EditEffect::ActorCollision);
+}
+
+void Actor::OnNavigationValueAssigned() noexcept {
+    DeferEditEffect(EditEffect::Navigation);
 }
 
 void Actor::OnInitialLifeSpanAssigned() noexcept {

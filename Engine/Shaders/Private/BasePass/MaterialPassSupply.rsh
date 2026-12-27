@@ -15,7 +15,9 @@
 // MaterialPassTexCoords)를 읽는다(문맥 구조체는 생성 표가 정해 인스턴스 칸이 없다). 정점 단계는 정점
 // UV(21.5절 clamp), 픽셀 단계는 CustomizedUv 보간 값을 넣는다.
 //
-// RS0 단일 인스턴스 가정(21.6.1절): 항목 하나 = primitive 하나라 Instance·Local·Primitive 값이 같다.
+// 항목 하나가 primitive 하나면 Instance·Local·Primitive 값이 같다. 인스턴스 묶음(55.4절)은 다르다: Object·Local·
+// Primitive 값은 묶음 전체의 것이고 Instance 값은 항목의 것이다. 정점 입력이 MATERIAL_SUPPLY_INSTANCE_GROUP을 1로
+// 정의해야 묶음 값을 읽는다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -32,15 +34,42 @@
 #define MATERIAL_SUPPLY_PARTICLE_MESH 0
 #endif
 
-// 현재 그리는 물체와 단계별 UV다(pass가 Evaluate* 전에 채운다). 물체 bounds·방향·actor 위치는 이 값이다.
+#ifndef MATERIAL_SUPPLY_INSTANCE_GROUP
+#define MATERIAL_SUPPLY_INSTANCE_GROUP 0
+#endif
+
+#if MATERIAL_SUPPLY_INSTANCE_GROUP
+#include "/Engine/Private/Scene/InstanceGroupRead.rsh"
+#endif
+
+// 현재 그리는 항목과 단계별 UV다(pass가 Evaluate* 전에 채운다).
 static GpuSceneInstance MaterialPassInstance;
-// Local 공간과 Instance 공간(ISM 인스턴스)의 변환이다. mesh 입자만 물체와 다르다(Renderer 53.13c절 5.2): Instance
-// 공간은 입자이고, Local 공간은 정점 단계가 입자, 픽셀 단계가 물체다(UE MaterialTemplate.ush:1715–1728).
-#if MATERIAL_SUPPLY_PARTICLE_MESH
-static GpuSceneInstance MaterialPassLocalSpace;
+// 물체(primitive) 전체다: 물체 bounds·방향·actor 위치가 이 값이다. 인스턴스 묶음만 항목과 다르다.
+#if MATERIAL_SUPPLY_INSTANCE_GROUP
+static GpuSceneInstance MaterialPassObject;
+// 항목의 GPU Scene 행이다(custom data 위치).
+static uint MaterialPassInstanceRow;
+
+// MaterialPassInstance를 채운 뒤에 부른다.
+void MaterialPassSetInstanceGroup(uint row) {
+    MaterialPassInstanceRow = row;
+    MaterialPassObject = InstanceGroupObject(MaterialPassInstance);
+}
+#else
+#define MaterialPassObject MaterialPassInstance
+#endif
+// Instance 공간(인스턴스, mesh 입자는 입자)과 Local → World 변환이 쓰는 공간이다. World → Local은 단계와 상관없이
+// 물체(MaterialPassObject)를 쓴다. Local → World는 픽셀 단계가 물체, 정점 단계가 인스턴스나 입자다. 두 방향이 서로
+// 역이 아닌 것은 UE의 규칙이다(MaterialTemplate.ush:1616–1770, HLSLMaterialTranslator.cpp:11225 — 바꾸면 있는
+// 머티리얼이 달라진다). 정점 입력이 단계마다 MaterialPassLocalToWorldSpace를 채운다.
+#if MATERIAL_SUPPLY_INSTANCE_GROUP
+static GpuSceneInstance MaterialPassLocalToWorldSpace;
+#define MaterialPassInstanceSpace MaterialPassInstance
+#elif MATERIAL_SUPPLY_PARTICLE_MESH
+static GpuSceneInstance MaterialPassLocalToWorldSpace;
 static GpuSceneInstance MaterialPassInstanceSpace;
 #else
-#define MaterialPassLocalSpace MaterialPassInstance
+#define MaterialPassLocalToWorldSpace MaterialPassInstance
 #define MaterialPassInstanceSpace MaterialPassInstance
 #endif
 static float2 MaterialPassTexCoords[MATERIAL_MAX_TEXCOORDS];
@@ -204,6 +233,10 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
 #if !defined(MATERIAL_PASS_FOG_VOXELIZE)
 #define MATERIAL_PASS_FOG_VOXELIZE 0
 #endif
+// isFrontFace가 물체 공간의 앞뒤인가다. 광선 추적의 히트가 그렇다(RayMaterialCommon.rsh).
+#if !defined(MATERIAL_PASS_OBJECT_FACING)
+#define MATERIAL_PASS_OBJECT_FACING 0
+#endif
 #if !defined(MATERIAL_PASS_SHADOW_DEPTH)
 #define MATERIAL_PASS_SHADOW_DEPTH 0
 #endif
@@ -306,12 +339,12 @@ float4x4 MaterialPassPreviousWorldToLocalMatrix(GpuSceneInstance instance) {
 #define MaterialPassPreviousInstanceToWorld(c) MaterialPassPreviousLocalToWorldMatrix(MaterialPassInstanceSpace)
 #define MaterialPassInstanceToWorldDouble(c) MaterialPassInstanceToWorld(c)
 #define MaterialPassPreviousInstanceToWorldDouble(c) MaterialPassPreviousInstanceToWorld(c)
-#define MaterialPassLocalToWorldDouble(c) MaterialPassLocalToWorldMatrix(MaterialPassLocalSpace)
-#define MaterialPassPreviousLocalToWorldDouble(c) MaterialPassPreviousLocalToWorldMatrix(MaterialPassLocalSpace)
+#define MaterialPassLocalToWorldDouble(c) MaterialPassLocalToWorldMatrix(MaterialPassLocalToWorldSpace)
+#define MaterialPassPreviousLocalToWorldDouble(c) MaterialPassPreviousLocalToWorldMatrix(MaterialPassLocalToWorldSpace)
 #define MaterialPassWorldToInstance(c) MaterialPassWorldToLocalMatrix(MaterialPassInstanceSpace)
 #define MaterialPassWorldToInstanceDouble(c) MaterialPassWorldToInstance(c)
-#define MaterialPassWorldToLocal(c) MaterialPassWorldToLocalMatrix(MaterialPassLocalSpace)
-#define MaterialPassPreviousWorldToLocal(c) MaterialPassPreviousWorldToLocalMatrix(MaterialPassLocalSpace)
+#define MaterialPassWorldToLocal(c) MaterialPassWorldToLocalMatrix(MaterialPassObject)
+#define MaterialPassPreviousWorldToLocal(c) MaterialPassPreviousWorldToLocalMatrix(MaterialPassObject)
 #define MaterialPassWorldToLocalDouble(c) MaterialPassWorldToLocal(c)
 #define MaterialPassPreviousWorldToLocalDouble(c) MaterialPassPreviousWorldToLocal(c)
 
@@ -369,32 +402,32 @@ float3 MaterialPassPreviousWorldPositionToLocal(GpuSceneInstance instance, Mater
     return MaterialPassPreviousWorldVectorToLocal(instance, relative - GpuScenePreviousRelativeOrigin(instance));
 }
 
-#define MaterialPassTransformLocalPositionToWorld(c, a0) MaterialPassLocalPositionToWorld(MaterialPassLocalSpace, (a0))
+#define MaterialPassTransformLocalPositionToWorld(c, a0) MaterialPassLocalPositionToWorld(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassPreviousTransformLocalPositionToWorld(c, a0)                                             \
-    MaterialPassPreviousLocalPositionToWorld(MaterialPassLocalSpace, (a0))
-#define MaterialPassTransformLocalVectorToWorld(c, a0) MaterialPassLocalVectorToWorld(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousLocalPositionToWorld(MaterialPassLocalToWorldSpace, (a0))
+#define MaterialPassTransformLocalVectorToWorld(c, a0) MaterialPassLocalVectorToWorld(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassPreviousTransformLocalVectorToWorld(c, a0)                                               \
-    MaterialPassPreviousLocalVectorToWorld(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousLocalVectorToWorld(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassTransformLocalPositionToTranslatedWorld(c, a0)                                           \
-    GpuSceneTranslatedWorldPosition(MaterialPassLocalSpace, (a0))
+    GpuSceneTranslatedWorldPosition(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassPreviousTransformLocalPositionToTranslatedWorld(c, a0)                                   \
-    GpuScenePreviousTranslatedWorldPosition(MaterialPassLocalSpace, (a0))
+    GpuScenePreviousTranslatedWorldPosition(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassTransformTranslatedWorldPositionToLocal(c, a0)                                           \
-    MaterialPassTranslatedWorldPositionToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassTranslatedWorldPositionToLocal(MaterialPassObject, (a0))
 #define MaterialPassPreviousTransformTranslatedWorldPositionToLocal(c, a0)                                   \
-    MaterialPassPreviousTranslatedWorldPositionToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousTranslatedWorldPositionToLocal(MaterialPassObject, (a0))
 #define MaterialPassTransformTranslatedWorldVectorToLocal(c, a0)                                             \
-    MaterialPassWorldVectorToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassWorldVectorToLocal(MaterialPassObject, (a0))
 #define MaterialPassPreviousTransformTranslatedWorldVectorToLocal(c, a0)                                     \
-    MaterialPassPreviousWorldVectorToLocal(MaterialPassLocalSpace, (a0))
-#define MaterialPassTransformWorldPositionToLocal(c, a0) MaterialPassWorldPositionToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousWorldVectorToLocal(MaterialPassObject, (a0))
+#define MaterialPassTransformWorldPositionToLocal(c, a0) MaterialPassWorldPositionToLocal(MaterialPassObject, (a0))
 #define MaterialPassPreviousTransformWorldPositionToLocal(c, a0)                                             \
-    MaterialPassPreviousWorldPositionToLocal(MaterialPassLocalSpace, (a0))
-#define MaterialPassTransformWorldVectorToLocal(c, a0) MaterialPassWorldVectorToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousWorldPositionToLocal(MaterialPassObject, (a0))
+#define MaterialPassTransformWorldVectorToLocal(c, a0) MaterialPassWorldVectorToLocal(MaterialPassObject, (a0))
 #define MaterialPassPreviousTransformWorldVectorToLocal(c, a0)                                               \
-    MaterialPassPreviousWorldVectorToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousWorldVectorToLocal(MaterialPassObject, (a0))
 
-// 인스턴스 공간이다. mesh 입자가 아니면 local 공간과 같다(단일 인스턴스 — 21.6.1절).
+// 인스턴스 공간이다. mesh 입자와 인스턴스 묶음이 아니면 local 공간과 같다(21.6.1절).
 #define MaterialPassTransformInstancePositionToWorld(c, a0)                                                  \
     MaterialPassLocalPositionToWorld(MaterialPassInstanceSpace, (a0))
 #define MaterialPassPreviousTransformInstancePositionToWorld(c, a0)                                          \
@@ -423,29 +456,35 @@ float3 MaterialPassPreviousWorldPositionToLocal(GpuSceneInstance instance, Mater
     MaterialPassWorldVectorToLocal(MaterialPassInstanceSpace, (a0))
 
 // 양면 머티리얼의 법선 부호다(UE MaterialTemplate.ush:4713–4728 — facing × view culling 부호 × 물체 행렬식 부호).
+// 래스터는 화면에서 앞뒤를 정하므로 거울상의 부호를 곱한다. 광선의 앞뒤는 이미 물체 공간의 것이다(UE RAYHITGROUPSHADER).
 float MaterialPassTwoSidedSign(bool isFrontFace) {
-    return (isFrontFace ? 1.0 : -1.0) * ((viewFlags & VIEW_FLAG_MIRRORED) != 0u ? -1.0 : 1.0) *
+    const float facing = isFrontFace ? 1.0 : -1.0;
+#if MATERIAL_PASS_OBJECT_FACING
+    return facing;
+#else
+    return facing * ((viewFlags & VIEW_FLAG_MIRRORED) != 0u ? -1.0 : 1.0) *
            GpuSceneDeterminantSign(MaterialPassInstance);
+#endif
 }
 
 // world 경계(UE FBoxSphereBounds::TransformBy — BoxSphereBounds.h:517–537)다.
 float3 MaterialPassWorldBoundsExtent() {
-    const float3x3 localToWorld3x3 = GpuSceneLocalToWorldLinear(MaterialPassInstance);
-    const float3 extent = MaterialPassInstance.localBoundsExtent;
+    const float3x3 localToWorld3x3 = GpuSceneLocalToWorldLinear(MaterialPassObject);
+    const float3 extent = MaterialPassObject.localBoundsExtent;
     return abs(extent.x * localToWorld3x3[0]) + abs(extent.y * localToWorld3x3[1]) + abs(extent.z * localToWorld3x3[2]);
 }
 
 float MaterialPassWorldSphereRadius() {
-    const float3x3 localToWorld3x3 = GpuSceneLocalToWorldLinear(MaterialPassInstance);
+    const float3x3 localToWorld3x3 = GpuSceneLocalToWorldLinear(MaterialPassObject);
     const float3 squared = localToWorld3x3[0] * localToWorld3x3[0] + localToWorld3x3[1] * localToWorld3x3[1] + localToWorld3x3[2] * localToWorld3x3[2];
     const float maxScale = sqrt(max(max(squared.x, squared.y), squared.z));
-    return min(MaterialPassInstance.localSphereRadius * maxScale, length(MaterialPassWorldBoundsExtent()));
+    return min(MaterialPassObject.localSphereRadius * maxScale, length(MaterialPassWorldBoundsExtent()));
 }
 
 // world 경계 중심의 상대 world 위치(상위 기준)다.
 float3 MaterialPassRelativeBoundsCenter() {
-    return GpuSceneRelativePosition(MaterialPassInstance.localToRelative0, MaterialPassInstance.localToRelative1,
-                                    MaterialPassInstance.localToRelative2, MaterialPassInstance.localBoundsCenter);
+    return GpuSceneRelativePosition(MaterialPassObject.localToRelative0, MaterialPassObject.localToRelative1,
+                                    MaterialPassObject.localToRelative2, MaterialPassObject.localBoundsCenter);
 }
 
 #define MaterialPassObjectBounds(c) MaterialPassWorldBoundsExtent()
@@ -454,28 +493,47 @@ float3 MaterialPassRelativeBoundsCenter() {
 #if MATERIAL_PASS_DECAL
 #define MaterialPassObjectOrientation(c) decalOrientation.xyz
 #else
-#define MaterialPassObjectOrientation(c) normalize(GpuSceneLocalToWorldLinear(MaterialPassInstance)[2])
+#define MaterialPassObjectOrientation(c) normalize(GpuSceneLocalToWorldLinear(MaterialPassObject)[2])
 #endif
 
-// local 경계다. 정적 메시 단일 인스턴스는 Instance·Object·PreSkinned가 같다(UE 정적 메시).
-#define MaterialPassObjectLocalBoundsHalf(c) MaterialPassInstance.localBoundsExtent
-#define MaterialPassObjectLocalBoundsFull(c) (MaterialPassInstance.localBoundsExtent * 2.0)
-#define MaterialPassObjectLocalBoundsMin(c) (MaterialPassInstance.localBoundsCenter - MaterialPassInstance.localBoundsExtent)
-#define MaterialPassObjectLocalBoundsMax(c) (MaterialPassInstance.localBoundsCenter + MaterialPassInstance.localBoundsExtent)
-#define MaterialPassInstanceLocalBoundsHalf(c) MaterialPassObjectLocalBoundsHalf(c)
-#define MaterialPassInstanceLocalBoundsFull(c) MaterialPassObjectLocalBoundsFull(c)
-#define MaterialPassInstanceLocalBoundsMin(c) MaterialPassObjectLocalBoundsMin(c)
-#define MaterialPassInstanceLocalBoundsMax(c) MaterialPassObjectLocalBoundsMax(c)
-#define MaterialPassPreSkinnedLocalBoundsHalf(c) MaterialPassObjectLocalBoundsHalf(c)
-#define MaterialPassPreSkinnedLocalBoundsFull(c) MaterialPassObjectLocalBoundsFull(c)
-#define MaterialPassPreSkinnedLocalBoundsMin(c) MaterialPassObjectLocalBoundsMin(c)
-#define MaterialPassPreSkinnedLocalBoundsMax(c) MaterialPassObjectLocalBoundsMax(c)
+// local 경계다. Object는 물체 전체, Instance·PreSkinned는 메시 하나다. 인스턴스 묶음이 아닌 정적 메시는 셋이 같다.
+#define MaterialPassObjectLocalBoundsHalf(c) MaterialPassObject.localBoundsExtent
+#define MaterialPassObjectLocalBoundsFull(c) (MaterialPassObject.localBoundsExtent * 2.0)
+#define MaterialPassObjectLocalBoundsMin(c) (MaterialPassObject.localBoundsCenter - MaterialPassObject.localBoundsExtent)
+#define MaterialPassObjectLocalBoundsMax(c) (MaterialPassObject.localBoundsCenter + MaterialPassObject.localBoundsExtent)
+#define MaterialPassInstanceLocalBoundsHalf(c) MaterialPassInstance.localBoundsExtent
+#define MaterialPassInstanceLocalBoundsFull(c) (MaterialPassInstance.localBoundsExtent * 2.0)
+#define MaterialPassInstanceLocalBoundsMin(c)                                                                \
+    (MaterialPassInstance.localBoundsCenter - MaterialPassInstance.localBoundsExtent)
+#define MaterialPassInstanceLocalBoundsMax(c)                                                                \
+    (MaterialPassInstance.localBoundsCenter + MaterialPassInstance.localBoundsExtent)
+#define MaterialPassPreSkinnedLocalBoundsHalf(c) MaterialPassInstanceLocalBoundsHalf(c)
+#define MaterialPassPreSkinnedLocalBoundsFull(c) MaterialPassInstanceLocalBoundsFull(c)
+#define MaterialPassPreSkinnedLocalBoundsMin(c) MaterialPassInstanceLocalBoundsMin(c)
+#define MaterialPassPreSkinnedLocalBoundsMax(c) MaterialPassInstanceLocalBoundsMax(c)
 
-// 인스턴스 값(21.6.1절): random은 항목 칸, fade는 1(비 ISM), custom data는 없음(기본값 인자·0).
+// 인스턴스 값(21.6.1·55.4절)이다. 인스턴스 묶음이 아니면 fade는 1이고 custom data는 기본값 인자다.
 #define MaterialPassPerInstanceRandom(c) MaterialPassInstance.perInstanceRandom
+#if MATERIAL_SUPPLY_INSTANCE_GROUP
+float MaterialPassInstanceCustomData(uint index, float defaultValue) {
+    return InstanceGroupCustomData(MaterialPassInstance, MaterialPassInstanceRow, index, defaultValue);
+}
+
+// 성분마다 자기 번호를 본다(UE GetPerInstanceCustomData3Vector).
+float3 MaterialPassInstanceCustomData3(uint index, float3 defaultValue) {
+    return float3(MaterialPassInstanceCustomData(index, defaultValue.x),
+                  MaterialPassInstanceCustomData(index + 1u, defaultValue.y),
+                  MaterialPassInstanceCustomData(index + 2u, defaultValue.z));
+}
+
+#define MaterialPassPerInstanceFadeAmount(c) InstanceGroupFade(MaterialPassInstance)
+#define MaterialPassPerInstanceCustomData(c, a0, a1) MaterialPassInstanceCustomData((a0), (a1))
+#define MaterialPassPerInstanceCustomData3Vector(c, a0, a1) MaterialPassInstanceCustomData3((a0), (a1))
+#else
 #define MaterialPassPerInstanceFadeAmount(c) (1.0)
 #define MaterialPassPerInstanceCustomData(c, a0, a1) (a1)
 #define MaterialPassPerInstanceCustomData3Vector(c, a0, a1) (a1)
+#endif
 #define MaterialPassCustomPrimitiveData1(c, a0) (0.0)
 #define MaterialPassCustomPrimitiveData4(c, a0) float4(0.0, 0.0, 0.0, 0.0)
 
@@ -538,8 +596,8 @@ float3 MaterialPassRelativeBoundsCenter() {
 // ObjectWorldPosition = world bounds origin).
 #define MATERIAL_PASS_FILL_PRIMITIVE_FIELDS(inputs)                                                          \
     (inputs).objectPosition =                                                                                \
-        MaterialPassDoubleFromParts(MaterialPassInstance.positionHigh, MaterialPassRelativeBoundsCenter());  \
-    (inputs).objectTranslatedPosition = (MaterialPassInstance.positionHigh - cameraPositionHigh) +           \
+        MaterialPassDoubleFromParts(MaterialPassObject.positionHigh, MaterialPassRelativeBoundsCenter());    \
+    (inputs).objectTranslatedPosition = (MaterialPassObject.positionHigh - cameraPositionHigh) +             \
                                         (MaterialPassRelativeBoundsCenter() - cameraPositionLow);            \
     (inputs).actorPosition =                                                                                 \
         MaterialPassDoubleFromParts(MaterialPassInstance.positionHigh, MaterialPassInstance.actorOffset);    \

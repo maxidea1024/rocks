@@ -1,5 +1,6 @@
 #include "../../../../Shaders/Shared/GpuSceneLayout.h"
 #include "RendererTestMaterials.h"
+#include "SplineMeshBench.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/Matrix4.h>
@@ -66,6 +67,12 @@ RenderStaticLightingDesc Lighting(RenderLightmapAtlasId atlas) noexcept {
     lighting.shadowChannelMask = 0x5;
     lighting.invUniformPenumbraSize = Vec4(10.0f, 20.0f, 30.0f, 40.0f);
     return lighting;
+}
+
+// entry가 다음 행에 라이트맵을 가진 인스턴스인가다.
+bool HasLightmapFlag(const shader::ShaderFloat4* entry) noexcept {
+    const uint32 flags = static_cast<uint32>(entry[render::GpuSceneCurrentPositionFloat4].w);
+    return (flags & render::GpuSceneInstanceFlagLightmap) != 0;
 }
 
 bool SameFloat4(const shader::ShaderFloat4& left, const Vec4& right) noexcept {
@@ -293,8 +300,9 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
     const shader::ShaderFloat4* lit = bench.Uploaded(1);
     const shader::ShaderFloat4* row = bench.Uploaded(2);
     REQUIRE(plain != nullptr && lit != nullptr && row != nullptr);
-    CHECK(plain[render::GpuSceneBoundsExtentFloat4].w == 0.0f);
-    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w == 3.0f);
+    CHECK(!HasLightmapFlag(plain) && HasLightmapFlag(lit) && !HasLightmapFlag(row));
+    // 이 자리는 인스턴스 묶음과 스플라인 메시의 것이다.
+    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w == 0.0f);
 
     const RenderStaticLightingDesc expected = Lighting(Atlas(0));
     CHECK(row[render::GpuSceneLightmapHeaderFloat4].x == 5.0f);
@@ -327,10 +335,10 @@ TEST(GpuScene_LightmapRowTellsTheAtlasIndex) {
     CHECK(row[render::GpuSceneLightmapMeshFloat4].y == static_cast<float>(AtlasIndex));
 }
 
-// 라이트맵이 없는 인스턴스는 라이트맵 행 번호 자리에 채널, 굽지 않은 해상도, 물체의 texel 상태를
-// 음수로 함께 싣는다(Ignis 14.19.3·14.19.6절). 그런 인스턴스의 base pass 항목도 그 채널의 UV 쌍을
-// 갖고, 셰이더 갈래는 바꾸지 않는다.
-TEST(GpuScene_UnbuiltLightmapSharesTheRowValue) {
+// 라이트맵이 없는 인스턴스의 다음 행은 굽기 전 라이트맵 행이다: 굽지 않은 해상도, UV 채널, 물체의
+// texel 상태를 싣는다(Ignis 14.19.3·14.19.6절). 스플라인 메시도 같다. 그런 인스턴스의 base pass
+// 항목도 그 채널의 UV 쌍을 갖는다.
+TEST(GpuScene_UnbuiltLightmapHasItsOwnRow) {
     constexpr uint32 Resolution = 62;
     constexpr uint32 SecondPairChannel = 2;
     Bench bench;
@@ -347,27 +355,55 @@ TEST(GpuScene_UnbuiltLightmapSharesTheRowValue) {
     // 라이트맵이 있으면 굽지 않은 값은 쓰지 않는다.
     render::RenderInstanceDesc lit = bench.Desc(Atlas(0));
     lit.unbuiltLightmap = {Resolution, 0};
+    render::RenderInstanceDesc spline = unbuilt;
+    spline.kind = render::RenderInstanceKind::SplineMesh;
+    spline.splineMesh = renderer_test::BentSpline(100.0f);
+    spline.localBounds = renderer_test::BentBounds(100.0f);
     const RenderInstanceAdd adds[] = {
-        {Instance(0), unbuilt}, {Instance(1), largest}, {Instance(2), lit}};
+        {Instance(0), unbuilt}, {Instance(1), largest}, {Instance(2), lit}, {Instance(3), spline}};
     REQUIRE(bench.Add(adds));
-    REQUIRE(bench.scene.LiveCount() == 3);
-    const auto rowValue = [&bench](uint32 row) noexcept {
+    REQUIRE(bench.scene.LiveCount() == 4);
+    constexpr uint32 BothFlags =
+        render::GpuSceneInstanceFlagLightmap | render::GpuSceneInstanceFlagUnbuiltLightmap;
+    const auto flagsOf = [&bench](uint32 row) noexcept {
         const shader::ShaderFloat4* uploaded = bench.Uploaded(bench.gpu.GpuRowOf(row));
         CHECK(uploaded != nullptr);
-        return uploaded != nullptr ? uploaded[render::GpuSceneBoundsExtentFloat4].w : 0.0f;
+        return uploaded == nullptr
+                   ? 0u
+                   : static_cast<uint32>(uploaded[render::GpuSceneCurrentPositionFloat4].w) &
+                         BothFlags;
     };
-    CHECK(-rowValue(0) ==
-          static_cast<float>(LightmapTexCoord + Resolution * render::GpuSceneUnbuiltLightmapScale));
-    CHECK(-rowValue(1) ==
-          static_cast<float>(SecondPairChannel +
-                             render::RenderUnbuiltLightmapMaxResolution *
-                                 render::GpuSceneUnbuiltLightmapScale +
-                             static_cast<uint32>(render::RenderLightmapTexelMark::Unknown) *
-                                 render::GpuSceneUnbuiltLightmapMarkScale));
-    CHECK(rowValue(2) == static_cast<float>(bench.gpu.LightmapRowOf(2) + 1));
+    const auto isUnbuiltRow = [&bench](uint32 row, uint32 resolution, uint32 channel,
+                                       render::RenderLightmapTexelMark mark) noexcept {
+        const uint32 lightmapRow = bench.gpu.LightmapRowOf(row);
+        const shader::ShaderFloat4* uploaded = bench.Uploaded(lightmapRow);
+        if (lightmapRow != bench.gpu.GpuRowOf(row) + 1 || uploaded == nullptr) {
+            return false;
+        }
+
+        const shader::ShaderFloat4& coordinate = uploaded[render::GpuSceneLightmapCoordinateFloat4];
+        const shader::ShaderFloat4& mesh = uploaded[render::GpuSceneLightmapMeshFloat4];
+        const auto side = static_cast<float>(resolution);
+        return uploaded[render::GpuSceneLightmapHeaderFloat4].w ==
+                   static_cast<float>(render::GpuSceneInstanceFlagFree) &&
+               coordinate.x == side && coordinate.y == side && coordinate.z == 0.0f &&
+               coordinate.w == 0.0f && mesh.x == static_cast<float>(channel) &&
+               mesh.y == static_cast<float>(static_cast<uint32>(mark));
+    };
+    CHECK(flagsOf(0) == render::GpuSceneInstanceFlagUnbuiltLightmap);
+    CHECK(flagsOf(1) == render::GpuSceneInstanceFlagUnbuiltLightmap);
+    CHECK(flagsOf(2) == render::GpuSceneInstanceFlagLightmap);
+    CHECK(flagsOf(3) == render::GpuSceneInstanceFlagUnbuiltLightmap);
+    CHECK(isUnbuiltRow(0, Resolution, LightmapTexCoord, unbuilt.unbuiltLightmap.mark));
+    CHECK(isUnbuiltRow(1, render::RenderUnbuiltLightmapMaxResolution, SecondPairChannel,
+                       render::RenderLightmapTexelMark::Unknown));
+    CHECK(!isUnbuiltRow(2, Resolution, 0, lit.unbuiltLightmap.mark));
+    CHECK(isUnbuiltRow(3, Resolution, LightmapTexCoord, unbuilt.unbuiltLightmap.mark));
+    // 스플라인의 곡선 자리는 라이트맵 행과 따로다.
+    CHECK(bench.gpu.Groups().SplineElementOf(3) != render::NoSplineMeshElement);
 
     uint32 basePassItems = 0;
-    for (uint32 row = 0; row < 3; ++row) {
+    for (uint32 row = 0; row < 4; ++row) {
         for (const render::DrawItemKey& item : bench.scene.DrawItems(row)) {
             if (item.pass != render::MeshPass::BasePass) {
                 CHECK(item.lightmapTexCoordPair == 0);
@@ -380,7 +416,7 @@ TEST(GpuScene_UnbuiltLightmapSharesTheRowValue) {
         }
     }
 
-    CHECK(basePassItems == 3);
+    CHECK(basePassItems == 4);
 }
 
 // 행 머리 x는 그림자 채널 mask에 atlas 품질 bit를 더한 값이다. 셰이더가 복원 식을 이 bit로 고른다.
@@ -541,7 +577,7 @@ TEST(GpuScene_MovingALitInstanceKeepsItsLightmapRow) {
     changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
     REQUIRE(bench.Apply(changes));
     REQUIRE(bench.Uploaded(0) != nullptr);
-    CHECK(bench.Uploaded(0)[render::GpuSceneBoundsExtentFloat4].w == 2.0f);
+    CHECK(HasLightmapFlag(bench.Uploaded(0)));
     CHECK(bench.Uploaded(1) == nullptr);
 }
 
@@ -613,8 +649,8 @@ TEST(GpuScene_ResyncRestoresLightmapRows) {
     REQUIRE(bench.gpu.LightmapRowOf(1) != NoGpuSceneRow);
     const shader::ShaderFloat4* lit = bench.Uploaded(bench.gpu.GpuRowOf(1));
     REQUIRE(lit != nullptr);
-    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w ==
-          static_cast<float>(bench.gpu.LightmapRowOf(1) + 1));
+    CHECK(HasLightmapFlag(lit) && bench.gpu.LightmapRowOf(1) == bench.gpu.GpuRowOf(1) + 1);
+    CHECK(bench.Uploaded(bench.gpu.LightmapRowOf(1)) != nullptr);
 }
 
 } // namespace render_lightmap_tests_file

@@ -1,8 +1,10 @@
 #pragma once
 
+#include "InstanceGroupBench.h"
 #include "PolyteStreamingTestData.h"
 #include "RendererTestInstances.h"
 #include "RendererTestMaterials.h"
+#include "SplineMeshBench.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -42,13 +44,15 @@ struct PolyteSceneBench {
     static constexpr render::RenderMaterialId LitId{SlotHandle{9, 1}};
     static constexpr uint32 AtlasCount = 2;
     static constexpr uint32 FrameSlots = 2;
+    // 묶음 몇 개와 낱개 물체가 들어간다.
+    static constexpr uint32 GpuRows = 1024;
 
     using Options = renderer_test::TestMaterialOptions;
 
     PolyteSceneBench() noexcept
         : encoded(allocator), source(allocator, encoded), mesh(50.0), meshes(allocator),
           materials(allocator), scene(allocator, Scene),
-          gpu(allocator, render::GpuSceneDesc{64, FrameSlots}), polyte(allocator),
+          gpu(allocator, render::GpuSceneDesc{GpuRows, FrameSlots}), polyte(allocator),
           atlases(allocator) {
         BuildPolyteSphere(encoded);
         desc = encoded.Desc(&source);
@@ -139,6 +143,39 @@ struct PolyteSceneBench {
         render::SceneChangeList changes;
         changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
         return Apply(changes);
+    }
+
+    // 자리 slotCount개가 모두 찬 인스턴스 묶음을 더한다. 자리 s는 묶음의 원점 (200 × index, 0,
+    // 0)에서 (step × s, 0, 0)이다.
+    bool AddGroup(uint32 index, render::RenderMaterialId material, uint32 slotCount, double step,
+                  uint32 flags = renderer_test::PlainInstanceFlags, uint32 meshIndex = 0) noexcept {
+        render::RenderInstanceAdd add =
+            renderer_test::GroupAddOf(index, renderer_test::TranslationOf(200.0 * index), flags);
+        add.desc.mesh = renderer_test::BoxMeshId(meshIndex);
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        const render::RenderInstanceGroupUpdate update = renderer_test::AllSlots(
+            renderer_test::InstanceId(index), renderer_test::GroupValues(slotCount),
+            renderer_test::MakeLinePayload(allocator, slotCount, step));
+        return Apply(renderer_test::GroupChanges(update, &add));
+    }
+
+    // 스플라인 메시 하나를 더한다. atlas가 null이 아니면 라이트맵을 가진 인스턴스다.
+    bool AddSpline(uint32 index, render::RenderMaterialId material,
+                   uint32 flags = renderer_test::PlainInstanceFlags,
+                   render::RenderLightmapAtlasId atlas = {}) noexcept {
+        render::RenderInstanceAdd add =
+            renderer_test::SplineAddOf(index, renderer_test::TranslationOf(200.0 * index),
+                                       renderer_test::BentSpline(100.0f), flags);
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        add.desc.staticLighting.atlas = atlas;
+        render::SceneChangeList changes;
+        changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
+        return Apply(changes);
+    }
+
+    // 묶음 자리의 GPU Scene 행이다.
+    uint32 SlotRow(uint32 index, uint32 slot) const noexcept {
+        return gpu.GroupRowsOf(index).first + slot;
     }
 
     bool Assign(uint32 index, render::RenderMaterialId material) noexcept {

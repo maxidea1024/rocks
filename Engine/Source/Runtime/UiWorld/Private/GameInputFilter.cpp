@@ -9,6 +9,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Input/InputState.h>
+#include <Input/TextInputMarker.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/PlayerScreenUi.h>
 #include <UiWorld/PlayerTouchControls.h>
@@ -31,8 +32,14 @@ int32 GameInputPadOf(const input::InputEvent& event) noexcept {
 // 알린다(51.6절 개정 29·31 — capture·hover·팝업이 남지 않게). 이미 알린 앞 사건을 다시 알리면 뒤
 // 사건(누름)이 건 capture를 풀므로 events는 알리지 않은 나머지다. 할당하지 않는 반복이다. 플레이어
 // 표를 믿을 수 없으므로 null 플레이어로 알린다(viewport가 첫 플레이어 layer의 사용자를 쓴다).
-void GameInputNoteWindowEvents(GameViewportUi& viewport,
-                               Span<const input::InputEvent> events) noexcept {
+// IME 기록도 처리한다. 버리면 확정한 글자가 다음 IME 메시지까지 안 보인다. 가장 나중 번호 하나가 앞
+// 기록을 모두 맡는다(53.18절).
+void GameInputNoteLostEvents(GameViewportUi& viewport,
+                             Span<const input::InputEvent> events) noexcept {
+    if (const auto record = input::NewestTextInputRecord(events)) {
+        viewport.ProcessTextInput(*record);
+    }
+
     for (const input::InputEvent& event : events) {
         if (auto noted = viewport.NoteWindowEvent(ObjectHandle{}, event); !noted) {
             Log::Warning(LogGameInputFilter,
@@ -93,7 +100,7 @@ Result<void> GameInputFilter::RouteEvents(GameInstanceClient& client, GameViewpo
                                           Array<input::InputEvent>& toGame) noexcept {
     // 할당 실패가 UI 부작용 앞에서만 나도록 게임 몫 자리를 먼저 잡는다(한 사건은 많아야 하나다).
     if (auto reserved = toGame.TryReserve(toGame.Size() + events.Size()); !reserved) {
-        GameInputNoteWindowEvents(viewport, events);
+        GameInputNoteLostEvents(viewport, events);
         return reserved;
     }
 
@@ -101,7 +108,7 @@ Result<void> GameInputFilter::RouteEvents(GameInstanceClient& client, GameViewpo
     // 쓸 수 있다 — 51.6절 UG2a 7항).
     Players players;
     if (auto gathered = Gather(client, players); !gathered) {
-        GameInputNoteWindowEvents(viewport, events);
+        GameInputNoteLostEvents(viewport, events);
         return gathered;
     }
 
@@ -114,6 +121,20 @@ Result<void> GameInputFilter::RouteEvents(GameInstanceClient& client, GameViewpo
     // 바꿀 수 있으므로 UI로 보낸 뒤에는 다시 모은다.
     for (usize eventIndex = 0; eventIndex < events.Size(); ++eventIndex) {
         const input::InputEvent& event = events[eventIndex];
+        // IME 기록은 플레이어와 상관없이 지금 글자를 받는 편집 칸의 것이다. 게임에는 주지 않는다
+        // (53.18절).
+        if (event.type == input::InputEventType::TextInputMethod) {
+            viewport.ProcessTextInput(event.textInputRecord);
+            // 확정의 처리기가 플레이어를 지우거나 World를 바꿨을 수 있다.
+            if (auto gathered = Gather(client, players); !gathered) {
+                const usize next = eventIndex + 1;
+                GameInputNoteLostEvents(viewport, events.Slice(next, events.Size() - next));
+                return gathered;
+            }
+
+            continue;
+        }
+
         const int32 pad = GameInputPadOf(event);
         const Player* target = nullptr;
         for (uint32 index = 0; index < players.count; ++index) {
@@ -140,8 +161,8 @@ Result<void> GameInputFilter::RouteEvents(GameInstanceClient& client, GameViewpo
 
             if (auto gathered = Gather(client, players); !gathered) {
                 // 이 사건은 라우팅했지만 아직 알리지 않았다 — 이것부터 알린다.
-                GameInputNoteWindowEvents(viewport,
-                                          events.Slice(eventIndex, events.Size() - eventIndex));
+                GameInputNoteLostEvents(viewport,
+                                        events.Slice(eventIndex, events.Size() - eventIndex));
                 return gathered;
             }
         }

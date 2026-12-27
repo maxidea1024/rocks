@@ -1,10 +1,10 @@
-#include "../Editing/ElementInput.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"
 #include "CurveViewTrack.h"
 
+#include <ToolElements/Editing/ElementInput.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>

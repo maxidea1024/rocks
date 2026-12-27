@@ -156,12 +156,12 @@
 - 개정 95(2026-12-25): 7.2절 4항·12.1절 — `VULKAN_SM5`의 `storageBuffers`를 4에서 16으로 올렸다. Radia와 전역 거리장의 compute가 한 단계에서 구조화·raw 버퍼를 여덟까지 쓴다. 상한은 장치 요구이므로 `maxPerStageDescriptorStorageBuffers` ≥ 16인 장치가 필요하고, 데스크톱 Vulkan 장치는 모두 넘는다(개정 86의 storage image와 같은 판단). GLES와 Metal은 4 그대로다.
 - 개정 96(2026-12-26): 7.2절 1항 — 64비트 정수 이미지의 읽기 선언을 `Texture2D<uint2>`로 바꿨다(PixelFormat 개정 10).
 - 개정 97(2026-12-23, 처음 번호 93): 13절 생성물 — 모듈 규칙 `ShaderParameterModule`(생성 HLSL 가상 경로의 모듈 이름, MetaCompiler `--virtual-module`). SandboxSource는 Sandbox와 셰이더 폴더를 나눠 쓰는데 생성 경로가 `/Engine/Generated/SandboxSource/`라 include가 어긋나 self-test가 모든 장치에서 NOT RUN이었다. 시험 `Meta.ShaderParametersGenerateTablesAndHlsl`.
-- 개정 98(2026-12-26): 자원 모양 `AccelerationStructure`와 형식 기능 `ShaderFeatureRayQuery`를 [RayScene 3장](../RayScene/03-ShaderBinding.ko.md)에 정했다. `StorageBufferRead` 종류에 모양 하나를 더하고 layout 판은 그대로다.
-- 개정 99(2026-12-26): 7.2절 14항·11.1절·12.1절 — 개정 98을 구현했다(RayScene RT2). 기능 정의가 하나 늘어 셰이더 너겟 키가 모두 바뀐다.
-- 개정 100(2026-12-26): 7.2절 1항 — `ShaderImageR8`의 생성 HLSL 선언을 `RWTexture*<unorm float>`로 바꿨다. 전역 거리장의 합치기처럼 이 형식의 이미지를 읽기도 하는 셰이더는 D3D11에서 `float` 선언이면 디버그 계층 오류 2097372가 나고 읽은 값이 정해지지 않는다.
-- 개정 101(2026-12-26): 7.2절 14항 — 생성 HLSL이 가속 구조의 선언을 `#if ROCKS_FEATURE_RAY_QUERY`로 감싼다. 광선을 쏘는 CS와 쏘지 않는 CS가 파라미터 구조체 하나를 함께 쓴다(RayScene RT4b).
-- 개정 102(2026-12-26): 12.1절 — 대상 프로필 설정 `rayHitMaterials`와 형식 사실, 라이브러리 머리의 bit를 더했다(RayScene RT7b).
-- 개정 103(2026-12-25): 12.2.1절·7.2절 12항·16.1절 SSD34 — 셰이더 타입 표지 `WithoutDebugBuffer`(`ShaderTypeWithoutDebugBuffer`). 개발 전용이지만 진단 버퍼를 쓰지 않는 보기 pass(라이트맵 밀도, Ignis IG7g1)를 PS UAV가 없는 형식에서도 컴파일한다.
 - 개정 98(2026-12-26): 16.3절 SSD103, 10절 값 4 — 셰이더 명령 수 통계(`ShaderCompileJob::statistics`). 워커 메시지 버전 6. 통계를 켜지 않은 job의 키와 결과는 그대로다.
 - 개정 99(2026-12-26): 16.3절 SSD104 — 머티리얼 대표 셰이더의 명령 수를 묻고 받는 표와 공급자의 처리. 라이브러리 쿠킹의 job 만들기를 함께 쓰는 함수로 뺌.
 - 개정 100(2026-12-26): 16.3절 SSD103·SSD104 — 리뷰 반영: 요청의 렌더 경로와 정점 입력, 셰이더 수, 판정이 아닌 답은 다시 물음, 원문 다시 읽기의 차례, DXIL 수의 비율.
+- 개정 101(2026-12-26): 자원 모양 `AccelerationStructure`와 형식 기능 `ShaderFeatureRayQuery`를 [RayScene 3장](../RayScene/03-ShaderBinding.ko.md)에 정했다. `StorageBufferRead` 종류에 모양 하나를 더하고 layout 판은 그대로다.
+- 개정 102(2026-12-26): 7.2절 14항·11.1절·12.1절 — 개정 101을 구현했다(RayScene RT2). 기능 정의가 하나 늘어 셰이더 너겟 키가 모두 바뀐다.
+- 개정 103(2026-12-26): 7.2절 1항 — `ShaderImageR8`의 생성 HLSL 선언을 `RWTexture*<unorm float>`로 바꿨다. 전역 거리장의 합치기처럼 이 형식의 이미지를 읽기도 하는 셰이더는 D3D11에서 `float` 선언이면 디버그 계층 오류 2097372가 나고 읽은 값이 정해지지 않는다.
+- 개정 104(2026-12-26): 7.2절 14항 — 생성 HLSL이 가속 구조의 선언을 `#if ROCKS_FEATURE_RAY_QUERY`로 감싼다. 광선을 쏘는 CS와 쏘지 않는 CS가 파라미터 구조체 하나를 함께 쓴다(RayScene RT4b).
+- 개정 105(2026-12-26): 12.1절 — 대상 프로필 설정 `rayHitMaterials`와 형식 사실, 라이브러리 머리의 bit를 더했다(RayScene RT7b).
+- 개정 106(2026-12-25): 12.2.1절·7.2절 12항·16.1절 SSD34 — 셰이더 타입 표지 `WithoutDebugBuffer`(`ShaderTypeWithoutDebugBuffer`). 개발 전용이지만 진단 버퍼를 쓰지 않는 보기 pass(라이트맵 밀도, Ignis IG7g1)를 PS UAV가 없는 형식에서도 컴파일한다.

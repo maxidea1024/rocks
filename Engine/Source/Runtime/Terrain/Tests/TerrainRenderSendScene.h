@@ -14,6 +14,7 @@
 #include <TestSupport/Test.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Terrain/RenderTerrainScene.h>
+#include <World/Terrain/SceneTerrainGrassMap.h>
 #include <World/Terrain/SceneTerrainOverlay.h>
 
 namespace rocks::test::terrain_render_send {
@@ -27,6 +28,7 @@ enum class SendCall : uint8 {
     UpdateComponent,
     RemoveComponent,
     SetEditorDisplay,
+    SetPolyteMesh,
     // 머티리얼 접점(SendFakeMaterials)의 호출이다.
     CreateMaterial,
     ReleaseMaterial,
@@ -60,6 +62,7 @@ public:
         SceneMaterialRef baseMaterials[MaxItemMaterials]{};
         usize overlayCount = 0;
         SceneTerrainOverlay overlays[MaxItemMaterials]{};
+        ObjectHandle polyteMesh;
     };
 
     // 텍스처 하나와 지금까지 올린 내용이다(mip 0부터 꽉 찬 행).
@@ -68,6 +71,15 @@ public:
         IntVec2 size{};
         int32 mipCount = 0;
         Array<uint8> pixels{TerrainAllocator()};
+    };
+
+    // 취소하거나 결과를 받지 않은 grass map 요청이다.
+    struct GrassRequest {
+        uint32 number = 0;
+        SlotHandle component{};
+        SceneTerrainGrassMapRequest wanted;
+        bool isDone = false;
+        ErrorCode error = ErrorCode::None;
     };
 
     uint64 ConnectionSerial() const noexcept override {
@@ -84,6 +96,7 @@ public:
         connected = false;
         textureCount = 0;
         componentCount = 0;
+        grassRequests.Clear();
     }
 
     Result<SlotHandle> AddTexture(const render::TerrainTextureDesc& desc,
@@ -168,6 +181,8 @@ public:
         Item& item = components[componentCount++];
         item.baseCount = 0;
         item.overlayCount = 0;
+        // 연결을 다시 하면 자리를 다시 쓴다. 앞 component의 메시가 남으면 안 된다.
+        item.polyteMesh = ObjectHandle{};
         item.handle = SlotHandle{++lastIndex, 1};
         item.owner = owner;
         Store(item, desc, materials);
@@ -223,6 +238,23 @@ public:
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    Result<void> SetPolyteMesh(SlotHandle component, ObjectHandle mesh) noexcept override {
+        Record(SendCall::SetPolyteMesh);
+        if (failPolyteMesh) {
+            return Result<void>::Failure(polyteMeshError);
+        }
+
+        for (usize index = 0; index < componentCount; ++index) {
+            if (components[index].handle == component) {
+                components[index].polyteMesh = mesh;
+                return Result<void>::Success();
+            }
+        }
+
+        ++unknownHandles;
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
     void RemoveComponent(SlotHandle component) noexcept override {
         Record(SendCall::RemoveComponent);
         for (usize index = 0; index < componentCount; ++index) {
@@ -233,6 +265,76 @@ public:
         }
 
         ++unknownHandles;
+    }
+
+    Result<uint32> RequestGrassMap(SlotHandle component,
+                                   const SceneTerrainGrassMapRequest& wanted) noexcept override {
+        if (!connected || failGrassMap != ErrorCode::None) {
+            return Result<uint32>::Failure(connected ? failGrassMap : ErrorCode::NotFound);
+        }
+
+        bool isKnown = false;
+        for (usize index = 0; index < componentCount; ++index) {
+            isKnown = isKnown || components[index].handle == component;
+        }
+
+        if (!isKnown) {
+            ++unknownHandles;
+            return Result<uint32>::Failure(ErrorCode::StaleHandle);
+        }
+
+        CHECK(grassRequests.TryPushBack(GrassRequest{++lastGrassRequest, component, wanted}));
+        return Result<uint32>::Success(lastGrassRequest);
+    }
+
+    void CancelGrassMap(uint32 request) noexcept override {
+        for (usize index = 0; index < grassRequests.Size(); ++index) {
+            if (grassRequests[index].number == request) {
+                CHECK(grassRequests.TryRemoveAt(index, 1));
+                ++grassCancels;
+                return;
+            }
+        }
+    }
+
+    // 끝낸 요청의 결과를 낸다. 높이, weight, 물리 머티리얼 번호는 요청 번호로 채운다.
+    bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept override {
+        for (usize index = 0; index < grassRequests.Size(); ++index) {
+            const GrassRequest request = grassRequests[index];
+            if (!request.isDone) {
+                continue;
+            }
+
+            CHECK(grassRequests.TryRemoveAt(index, 1));
+            out.request = request.number;
+            out.error = request.error;
+            out.heights.Clear();
+            out.weights.Clear();
+            out.physicalMaterials.Clear();
+            if (request.error == ErrorCode::None) {
+                CHECK(out.heights.TryPushBack(static_cast<uint16>(request.number)));
+                CHECK(out.weights.TryResize(request.wanted.weightCount));
+                if (request.wanted.readsPhysicalMaterial) {
+                    CHECK(out.physicalMaterials.TryPushBack(static_cast<uint8>(request.number)));
+                }
+
+                for (uint8& weight : out.weights) {
+                    weight = static_cast<uint8>(request.number);
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    // 기다리는 grass map 요청을 모두 끝낸다.
+    void FinishGrassMaps(ErrorCode error = ErrorCode::None) noexcept {
+        for (GrassRequest& request : grassRequests) {
+            request.isDone = true;
+            request.error = error;
+        }
     }
 
     // 지금 연결에 있는 텍스처인지다.
@@ -287,7 +389,14 @@ public:
     bool failAddComponent = false;
     bool failUpdateComponent = false;
     bool failEditorDisplay = false;
+    bool failPolyteMesh = false;
+    ErrorCode polyteMeshError = ErrorCode::OutOfMemory;
     int32 failRegionMip = -1;
+    // None이 아니면 RequestGrassMap이 이 오류로 실패한다.
+    ErrorCode failGrassMap = ErrorCode::None;
+    Array<GrassRequest> grassRequests{TerrainAllocator()};
+    uint32 lastGrassRequest = 0;
+    uint32 grassCancels = 0;
     // UpdateTextureRegion이 올린 texel 수(모든 mip)와 잘못된 사각형의 수다.
     usize uploadedTexels = 0;
     uint32 badRegions = 0;

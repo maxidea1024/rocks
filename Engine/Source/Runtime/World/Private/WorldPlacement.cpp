@@ -26,6 +26,7 @@ Result<void> World::TrackActorTransform(ObjectHandle actor,
     }
 
     record->transformTracking = tracking;
+    tracksPlacements_ = tracksPlacements_ || tracking != ActorTransformTracking::None;
     if (tracking == ActorTransformTracking::None) {
         // 목록에 남은 항목은 꺼낼 때 버린다.
         record->moved = false;
@@ -56,6 +57,7 @@ Result<void> World::TrackComponentTransform(ObjectHandle component,
     }
 
     record->transformTracking = tracking;
+    tracksPlacements_ = tracksPlacements_ || tracking != ComponentTransformTracking::None;
     if (tracking == ComponentTransformTracking::None) {
         record->moved = false;
         record->teleported = false;
@@ -344,6 +346,11 @@ void World::OnActorRootChanged(ObjectHandle actor, ObjectHandle previous,
 }
 
 void World::MarkAttachedMoved(ObjectHandle component) noexcept {
+    // 붙이고 뗄 때마다 온다. 추적하지 않는 World는 아래를 훑지 않는다.
+    if (!tracksPlacements_) {
+        return;
+    }
+
     // 부착에는 고리가 없어 끝난다. 깊이는 SceneComponent::InvalidateWorld와 같다.
     const ObjectHandle owner = GetOwningActor(component);
     (void)With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {

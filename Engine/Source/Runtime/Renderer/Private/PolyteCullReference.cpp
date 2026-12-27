@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Platform/PlatformMath.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/InstanceGroupLayout.h>
 #include <Shared/PolyteCullLayout.h>
 #include <Shared/PolyteLayout.h>
 
@@ -136,7 +137,11 @@ private:
     Result<void> VisitCluster(uint32 place, PolyteCullAnswer answer) noexcept;
     Result<void> RequestPages(uint32 range, PolyteCullAnswer answer) noexcept;
     Projected ProjectSphere(const Vec3d& center, double radius) const noexcept;
-    BoxAnswer TestBox(const Box& box) const noexcept;
+    // 메시 local 상자를 휘어 본다. TestBentBox는 이미 휜 상자를 본다.
+    BoxAnswer TestBox(Box box) const noexcept;
+    BoxAnswer TestBentBox(const Box& box) const noexcept;
+    PolyteCullAnswer InRange(const shader::ShaderFloat4& limits,
+                             const Vec3d& boundsCenter) const noexcept;
     PolyteCullAnswer CoversPixel(const Vec3d& low, const Vec3d& high) const noexcept;
 
     const PolyteCullReferenceInputs& inputs_;
@@ -147,6 +152,7 @@ private:
     PolyteCullCandidate candidate_;
     const PolyteCullView* view_ = nullptr;
     Object object_;
+    SplineMeshReference bend_;
     bool always_ = false;
     bool ortho_ = false;
     double lodScale_ = 0.0;
@@ -169,7 +175,14 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
         pixels * double{inputs_.settings.streamingQuality} / inputs_.settings.maxPixelsPerEdge;
     hardwareScale_ = pixels / inputs_.settings.minPixelsPerEdgeHardware;
     const shader::ShaderFloat4* row = &inputs_.scene[entry];
+    auto bend = LoadBend(row, inputs_.instanceCustomData);
+    if (!bend) {
+        return Result<void>::Failure(bend.Error());
+    }
+
+    bend_ = bend.Value();
     object_ = LoadObject(row);
+    object_.smallestAxis = math::Max(object_.smallestAxis * bend_.ErrorScale(), MinAxisScale);
     const uint32 mesh = static_cast<uint32>(row[GpuSceneWorldOffsetFloat4].z);
     if (mesh == 0) {
         return Result<void>::Success();
@@ -180,13 +193,27 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
     }
 
     const shader::ShaderUint4& meshRow = inputs_.tables.meshes[mesh - 1];
-    const BoxAnswer root =
-        TestBox(Box{Load(row[GpuSceneBoundsCenterFloat4]), Load(row[GpuSceneBoundsExtentFloat4])});
-    if (meshRow.y == 0 || root.visible == PolyteCullAnswer::No) {
+    const Vec3d boundsCenter = Load(row[GpuSceneBoundsCenterFloat4]);
+    PolyteCullAnswer rootAnswer =
+        TestBentBox(Box{boundsCenter, Load(row[GpuSceneBoundsExtentFloat4])}).visible;
+    // 음수는 스플라인 메시의 값 자리다(Docs/Design/Renderer 56.3절). 묶음이 아니다.
+    const uint32 group = static_cast<uint32>(math::Max(row[GpuSceneBoundsExtentFloat4].w, 0.0f));
+    if (group != 0) {
+        const usize values = usize{group - 1} * InstanceGroupFloat4Count;
+        if (values + InstanceGroupFloat4Count > inputs_.instanceGroups.Size()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        rootAnswer =
+            Both(rootAnswer, InRange(inputs_.instanceGroups[values + InstanceGroupDistanceFloat4],
+                                     boundsCenter));
+    }
+
+    if (meshRow.y == 0 || rootAnswer == PolyteCullAnswer::No) {
         return Result<void>::Success();
     }
 
-    auto pushed = stack_.TryPushBack(Visit{meshRow.x, 1, root.visible});
+    auto pushed = stack_.TryPushBack(Visit{meshRow.x, 1, rootAnswer});
     while (pushed && !stack_.IsEmpty()) {
         const Visit visit = stack_.Last();
         (void)stack_.TryPopBack();
@@ -293,7 +320,8 @@ Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexc
     choice.view = candidate_.view;
     choice.cluster = place;
     choice.chosen = Both(answer, Both(fine, box.visible));
-    const double edge = object_.largestAxis * HalfOf(center[3] >> 16) * hardwareScale_;
+    const double edge =
+        object_.largestAxis * bend_.MaxStretch() * HalfOf(center[3] >> 16) * hardwareScale_;
     PolyteCullAnswer large = GreaterScaled(edge, projected.scale, inputs_.relativeTolerance);
     large = projected.uncertain ? PolyteCullAnswer::Maybe : large;
     choice.hardware = Either(box.crossesNear, large);
@@ -301,14 +329,43 @@ Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexc
                                                  : out_.TryPushBack(choice);
 }
 
-// PolyteCull.rsh PolyteProjectedScale이다.
+// PolyteInstanceCull.rsf PolyteInstanceInRange다.
+PolyteCullAnswer Selector::InRange(const shader::ShaderFloat4& limits,
+                                   const Vec3d& boundsCenter) const noexcept {
+    const double least = limits.z;
+    const double most = limits.w;
+    if (view_->cullCameraCount == 0 || (least <= 0.0 && most <= 0.0)) {
+        return PolyteCullAnswer::Yes;
+    }
+
+    const Vec3d center = Translate(object_.transform, view_->current, boundsCenter);
+    PolyteCullAnswer answer = PolyteCullAnswer::No;
+    for (uint32 index = 0; index < view_->cullCameraCount; ++index) {
+        const Vec3d camera = Load(view_->cullCameras[index]);
+        const Vec3d offset = center - camera;
+        const double distanceSquared = Dot(offset, offset);
+        // float 뺄셈의 오차는 두 값의 크기에 비례한다.
+        const double reach = center.Length() + camera.Length();
+        const double slack =
+            inputs_.relativeTolerance * (distanceSquared + 2.0 * offset.Length() * reach);
+        const PolyteCullAnswer farEnough =
+            least > 0.0 ? Opposite(Greater(least, distanceSquared, slack)) : PolyteCullAnswer::Yes;
+        const PolyteCullAnswer nearEnough =
+            most > 0.0 ? Opposite(Greater(distanceSquared, most, slack)) : PolyteCullAnswer::Yes;
+        answer = Either(answer, Both(farEnough, nearEnough));
+    }
+
+    return answer;
+}
+
+// PolyteCull.rsh PolyteProjectedScale이다. 받는 것은 휘기 전의 구다.
 Projected Selector::ProjectSphere(const Vec3d& local, double localRadius) const noexcept {
     if (ortho_) {
         return Projected{1.0, false};
     }
 
-    const Vec3d center = Translate(object_.transform, view_->current, local);
-    const double radius = localRadius * object_.largestAxis;
+    const Vec3d center = Translate(object_.transform, view_->current, bend_.DeformPoint(local));
+    const double radius = localRadius * bend_.MaxStretch() * object_.largestAxis;
     const double nearest = view_->nearPlane;
     const double distanceSquared = Dot(center, center);
     const double z = Dot(Load(view_->forward), center);
@@ -348,8 +405,13 @@ PolyteCullAnswer Selector::CoversPixel(const Vec3d& low, const Vec3d& high) cons
     return AnswerOf(both(inputs_.pixelTolerance), both(-inputs_.pixelTolerance));
 }
 
+BoxAnswer Selector::TestBox(Box box) const noexcept {
+    bend_.BendBox(box.center, box.extent);
+    return TestBentBox(box);
+}
+
 // PolyteCull.rsh TestPolyteBox다. 가림은 화면 전체가 같은 깊이다.
-BoxAnswer Selector::TestBox(const Box& box) const noexcept {
+BoxAnswer Selector::TestBentBox(const Box& box) const noexcept {
     if (always_) {
         return BoxAnswer{PolyteCullAnswer::Yes, PolyteCullAnswer::Yes};
     }

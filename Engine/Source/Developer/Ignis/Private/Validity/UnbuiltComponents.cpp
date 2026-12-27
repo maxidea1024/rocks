@@ -38,7 +38,8 @@ bool IsUnbuiltLight(const UnbuiltQuery& query, ObjectHandle component) noexcept 
 Result<void> ListLiveComponents(World& world, ObjectHandle actor,
                                 Array<ObjectHandle>& out) noexcept {
     out.Clear();
-    if (world.IsPendingDestroy(actor)) {
+    // 굽기가 건너뛰는 것(CollectActor)은 세지 않는다.
+    if (world.IsPendingDestroy(actor) || world.IsTransientActor(actor)) {
         return Result<void>::Success();
     }
 

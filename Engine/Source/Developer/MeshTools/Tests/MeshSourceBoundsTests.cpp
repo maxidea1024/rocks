@@ -260,6 +260,9 @@ TEST(MeshSourceBounds_SkeletalMeshSkipsEmptyLod) {
     REQUIRE(!mesh.IsNull() && scene.Edit<SkeletalMesh>(mesh, [&](SkeletalMesh& value) noexcept {
         SkeletalMeshSourceLod second(scene.allocator);
         second.hasSource = true;
+        // 기본 축소 설정은 LOD 0을 줄인다. 끄면 제 원본을 빌드한다.
+        second.reduction.percentTriangles = 1.0f;
+        second.reduction.percentVertices = 1.0f;
         return value.sourceLods.TryPushBack(SkeletalMeshSourceLod(scene.allocator)).IsOk() &&
                scene.StoreQuad(secondScale, second.source) &&
                value.sourceLods.TryPushBack(Move(second)).IsOk();

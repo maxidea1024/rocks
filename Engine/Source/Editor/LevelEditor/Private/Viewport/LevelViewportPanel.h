@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Modes/LevelEditCommands.h"
 #include "LevelNavigationDisplay.h"
 #include "LevelSelectionOutline.h"
 #include "LevelViewportAssetDrop.h"
@@ -20,6 +21,7 @@
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/Modes/EditorModeListener.h>
 #include <Localization/Loc.h>
 #include <UiCore/Element.h>
 
@@ -37,11 +39,13 @@ class ConfigContext;
 
 namespace rocks::ui {
 
+class Application;
 class CommandList;
 class Frame;
 class Overlay;
 class TextLabel;
 class TextShaper;
+class UiTimer;
 
 } // namespace rocks::ui
 
@@ -55,6 +59,7 @@ class LevelViewportKeys;
 class LevelViewportLegendView;
 class EditorLevelSession;
 class EditorWorldSource;
+class LevelModeCommands;
 class LevelViewportGizmo;
 class LevelViewportInteraction;
 class LevelViewportPreferences;
@@ -102,6 +107,11 @@ struct LevelViewportPanelArgs {
     config::ConfigContext* settings = nullptr;
     // 셸 에셋 세션이다(self-check가 엔진 큐브를 놓는다 — null이면 picking 검사를 건너뛴다).
     EditorAssetSession* assets = nullptr;
+    // 편집 모드다(null이면 모드가 없다 — 51장).
+    EditorModeManager* modes = nullptr;
+    // 모드를 켜는 명령이다(null이면 이 패널은 모드 단축키를 듣지 않는다). 주 창은 창 명령으로도
+    // 듣는다. 떼어 낸 창의 viewport와, 키를 이 viewport에 보내는 패널이 이것으로 듣는다.
+    const LevelModeCommands* modeCommands = nullptr;
     // 에셋 종류 등록부다(끌어 놓은 에셋으로 만들 Actor를 정한다 — 42.10절. null이면 어떤 에셋도
     // 놓을 수 없다).
     AssetKindRegistry* kinds = nullptr;
@@ -133,10 +143,14 @@ struct LevelViewportPanelArgs {
 //                                                       context.shaper, args);
 //   if (auto ready = panel.Value()->Initialize(); !ready) { return ...; }
 //
+// 편집 모드(51장 51.5절): 입력은 LevelViewportInteraction이 나눈다. 패널은 활성 모드의 표시를
+// 격자와 gizmo 사이에 그리고, 지금 viewport이면 모드가 바라는 동안 프레임마다 Tick을 부른다.
+//
 // 수명: 소멸 순서는 관찰자 해제 → view 토큰 → 툴바 → 요소(렌더 타깃)다(37.12절 5). 셸 UI 스레드
 // 전용이다.
 class LevelViewportPanel final : public ui::Element,
                                  private EditorWorldSourceListener,
+                                 private EditorModeListener,
                                  private SceneViewProvider,
                                  private TryoutViewportSlot {
     ROCKS_UI_ELEMENT(LevelViewportPanel, Element)
@@ -206,6 +220,16 @@ public:
     // 변환 gizmo다(Initialize 뒤 늘 있다 — 시험·툴바).
     LevelViewportGizmo* Gizmo() noexcept {
         return gizmo_.Get();
+    }
+
+    // gizmo를 끄는 중인지다.
+    bool IsDraggingGizmo() const noexcept;
+    // 지금 viewport가 바뀌었다(LevelViewportTracker — 모드 Tick은 지금 viewport만 돌린다).
+    void OnCurrentViewportChanged() noexcept;
+
+    // 모드 Tick의 타이머가 걸려 있는지다(시험).
+    bool IsTickingMode() const noexcept {
+        return static_cast<bool>(modeTimer_);
     }
 
     // gizmo 끌기 가이드 덧층이다(Initialize 뒤 늘 있다 — 시험·self-check).
@@ -283,6 +307,10 @@ private:
     bool CheckPicking(const PanelSelfCheckContext& context) noexcept;
     // gizmo를 끄는 도중의 가이드를 본다(42.8절 8 — CheckPicking과 같은 조건, 기록은 되돌린다).
     bool CheckGizmoGuides(const PanelSelfCheckContext& context) noexcept;
+    // 편집 모드의 단축키와 Modes 패널을 본다(51.9절 — CheckPicking과 같은 조건, Selection으로
+    // 되돌린다).
+    bool CheckModes(const PanelSelfCheckContext& context) noexcept;
+
     // 놓은 큐브 위에 에셋을 끌어 놓아 닿은 자리에 생기는지 본다(42.10절 8 — CheckPicking과 같은
     // 조건, 기록은 되돌린다).
     bool CheckAssetDrop(const PanelSelfCheckContext& context) noexcept;
@@ -295,6 +323,11 @@ private:
     void OnWorldChanged(EditorWorldSource& source) noexcept override;
     void OnFrameRequested(EditorWorldSource& source,
                           Span<const ObjectHandle> objects) noexcept override;
+    void OnActiveModeLeaving(EditorModeManager& modes, EditorMode* mode) noexcept override;
+    void OnActiveModeChanged(EditorModeManager& modes, StringView previous) noexcept override;
+    void OnUpdateRequested(EditorModeManager& modes) noexcept override;
+    void OnGizmoModeTaken(EditorModeManager& modes,
+                          const Optional<EditorViewportGizmoMode>& mode) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
     void OnSceneViewDrawn() noexcept override;
     void OnWorldFrameStarting() noexcept override;
@@ -305,6 +338,12 @@ private:
                                     Array<render::EditorPickRequest>& out) noexcept override;
     void OnEditorPickResult(const render::EditorPickResult& result) noexcept override;
     void OnEditorPickResultLost() noexcept override;
+
+    // 활성 모드의 표시를 낸다. 실패는 모드가 바뀔 때까지 한 번만 Error로 남기고 나머지를 그린다.
+    void DrawMode(SceneViewElements& out) noexcept;
+    // 지금 viewport이고 활성 모드가 바라면 Tick 타이머를 걸고, 아니면 놓는다.
+    void UpdateModeTimer() noexcept;
+    void TickMode(double seconds) noexcept;
 
     // viewport 클릭·사각형을 picking 대기열에 넣는다(42.9절 2·3 — 실패는 Warning).
     void RequestClickPick(const EditorViewportClick& click) noexcept;
@@ -330,14 +369,14 @@ private:
     void ConnectSelection() noexcept;
 
     Result<void> BuildCommands() noexcept;
-    // 셸 Generic 명령(Delete·Select All)의 목록을 만든다(47.6.1절 9). 셋이 없으면 Warning 뒤 목록이
+    // 셸 Generic 편집 명령과 Select All의 목록을 만든다(47.6.1절 9). 셋이 없으면 Warning 뒤 목록이
     // 없다.
     Result<void> BuildGenericCommands() noexcept;
+    // 모드를 켜는 단축키다(받았으면 참).
+    bool ProcessModeKey(const ui::KeyChord& chord, bool repeat) const noexcept;
     // LevelEditor 셋의 선택·보이기 명령 목록을 만든다(44.4.2절 5 — Escape·Ctrl+D 계열·H 계열,
     // Outliner와 같은 매핑). 셋이 없으면 Warning 뒤 목록이 없다.
     Result<void> BuildLevelCommands() noexcept;
-    void DeleteSelection() noexcept;
-    bool CanDeleteSelection() const noexcept;
     // 툴바를 짓는다(창에 붙은 뒤 Arrange가 한 번 부른다 — Application이 있어야 한다).
     void BuildToolBar() noexcept;
     // 열린 World에 view를 다시 건다(앞 토큰을 놓는다).
@@ -377,7 +416,9 @@ private:
     SharedPtr<ui::CommandList> commands_;
     // 넘겨 받는 키의 목록이다(같은 셋·바인딩, 동작은 commands_로 잇는다 — 37.17절 2).
     SharedPtr<ui::CommandList> forwardedCommands_;
-    // 셸 Generic 셋을 매핑한 목록이다(Delete·Select All).
+    // Generic 편집 명령을 모드에 먼저 묻는다(목록이 가리킨다).
+    LevelEditCommands edits_;
+    // 셸 Generic 셋을 매핑한 목록이다(편집 명령·Select All).
     SharedPtr<ui::CommandList> genericCommands_;
     // LevelEditor 셋을 매핑한 목록이다(선택·보이기).
     SharedPtr<ui::CommandList> levelCommands_;
@@ -413,6 +454,13 @@ private:
     SceneViewRegistration registration_;
     // 설정 Sync 알림 구독이다(args_.settings가 있을 때).
     DelegateHandle synced_{};
+    // 모드 Tick의 프레임 타이머와 그것을 건 Application이다(걸지 않았으면 null).
+    SharedPtr<ui::UiTimer> modeTimer_;
+    const ui::Application* modeTimerApp_ = nullptr;
+    // 타이머 실패와 모드 표시 실패를 알렸는지다(되풀이하지 않는다).
+    bool modeTimerFailed_ = false;
+    bool modeDrawFailed_ = false;
+    bool watchingModes_ = false;
     // 다시 구울 물체 수가 바뀐 알림 구독이다(args_.lighting이 있을 때).
     DelegateHandle unbuiltChanged_{};
     // texel 상태가 있는지 바뀐 알림 구독이다(args_.lightingViews가 있을 때).

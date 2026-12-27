@@ -20,6 +20,7 @@ enum class TerrainDisplayMaterial : uint8 {
     Mask,
     Contribution,
     Brush,
+    ImageBrush,
     Count,
 };
 

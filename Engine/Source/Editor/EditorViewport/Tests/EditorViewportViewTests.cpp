@@ -927,6 +927,24 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
 
 } // namespace
 
+// hook이 받은 누름의 사용자가 지금 누르고 있는 수정키다.
+TEST(EditorViewportView_HeldModifiersFollowKeys) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    KeyInteraction hook;
+    hook.takeLeft = true;
+    view.SetInteraction(&hook);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(!view.HeldModifiers().shift);
+    (void)bench.Key(input::Key::LeftShift, true);
+    CHECK(view.HeldModifiers().shift && !view.HeldModifiers().control);
+    (void)bench.Key(input::Key::LeftShift, false);
+    CHECK(!view.HeldModifiers().shift);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+    view.SetInteraction(nullptr);
+}
+
 TEST(EditorViewportView_KeyHookFirst) {
     ViewportBench bench(EditorViewportType::Perspective);
     REQUIRE(bench.ok);

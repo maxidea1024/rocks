@@ -39,6 +39,16 @@ struct RayDeformedGeometryRef {
     uint64 serial = 0;
 };
 
+// 움직이는 메시의 모양이다(4.7·4.10절).
+struct RayDeformShape {
+    // 모양의 해시다. 0이면 프레임마다 다르다.
+    uint64 stamp = 0;
+    // 머티리얼의 WPO를 평가한다. 거짓이면 정점 입력의 모양만 쓴다.
+    bool worldOffset = true;
+    // 정점을 물체 공간에서 거울상으로 놓아 앞면이 시계 방향이다(4.10절 — 스플라인 메시).
+    bool mirrored = false;
+};
+
 // 지형 BLAS의 모양과 정점을 쓰는 데 필요한 값이다(4.8절).
 struct RayTerrainGeometry {
     // subsection 한 변의 정점 수(그 LOD의 격자)다. 0이면 지형이 아니다.
@@ -78,6 +88,10 @@ struct RayGeometry {
     uint32 gpuRow = 0;
     // 정점을 마지막으로 쓴 프레임이다.
     uint64 updatedFrame = NoRayUpdateFrame;
+    // 정점에 머티리얼의 WPO를 더한다(지형은 terrain.material이 정한다).
+    bool worldOffset = true;
+    // 앞면이 시계 방향이다(RayDeformShape::mirrored).
+    bool mirrored = false;
     // 지형이면 그 값이다.
     RayTerrainGeometry terrain;
     // 요청한 모양의 해시와 BLAS가 담은 모양의 해시다. 0이면 프레임마다 다르다.
@@ -122,10 +136,11 @@ public:
     Result<uint32> Request(RenderMeshId id, const RenderMesh& mesh, uint64 frame) noexcept;
 
     // 움직이는 인스턴스의 칸을 준다. ref는 그 인스턴스가 앞서 받은 칸이고, 메시가 바뀌었으면 옛
-    // 칸을 바로 놓는다. 나머지는 Request와 같다.
+    // 칸을 바로 놓는다. shape의 해시가 빌드된 칸의 것과 같으면 갱신하지 않는다. 나머지는 Request와
+    // 같다.
     Result<uint32> RequestDeformed(RayDeformedGeometryRef& ref, RenderMeshId id,
-                                   const RenderMesh& mesh, uint32 row, uint32 gpuRow,
-                                   uint64 frame) noexcept;
+                                   const RenderMesh& mesh, uint32 row, uint32 gpuRow, uint64 frame,
+                                   const RayDeformShape& shape = {}) noexcept;
 
     // 지형 component의 칸을 준다(4.8절). 격자의 크기가 바뀌면(LOD) 옛 칸을 바로 놓는다. shape는
     // 모양의 해시이고, 빌드된 칸의 것과 같으면 갱신하지 않는다. 0이면 프레임마다 갱신한다.

@@ -11,6 +11,7 @@
 #include <TerrainTools/Edit/TerrainChangeRecord.h>
 #include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
 #include <TerrainTools/Edit/TerrainRecordDirection.h>
+#include <TerrainTools/Edit/TerrainWeightPlaneRecord.h>
 
 namespace rocks {
 
@@ -53,6 +54,21 @@ ROCKS_TERRAINTOOLS_API Result<void> TerrainSwapChangeRect(TerrainComponentEditDa
 ROCKS_TERRAINTOOLS_API Result<void>
 TerrainApplyLayerEntry(TerrainComponentEditData& data, const TerrainLayerEntryRecord& entry,
                        TerrainRecordDirection direction) noexcept;
+
+// weight 평면 기록 하나를 direction으로 적용한다(8.10.4절). Undo는 replacement의 평면을 layerInfo로
+// 되돌리거나 뺀 평면을 record.planeIndex에 다시 넣고, Redo는 거꾸로다. 이미 그 쪽이면 아무것도 하지
+// 않는다. record.component는 보지 않는다.
+//
+// 실패(아무것도 바꾸지 않는다): layer 항목이 없으면 NotFound, layerInfo가 null이거나 replacement와
+// 같거나, 뺀 기록인데 record.removed가 없거나 그 내용이 component와 맞지 않으면 InvalidArgument, 두
+// layer info의 평면이 함께 있거나 둘 다 없으면 CorruptData(기록이 순서를 벗어났거나 편집 소스가
+// 바뀌었다), 할당 실패 OutOfMemory.
+//
+// 사용 예:
+//   auto applied = TerrainApplyWeightPlane(data, record, TerrainRecordDirection::Undo);
+ROCKS_TERRAINTOOLS_API Result<void>
+TerrainApplyWeightPlane(TerrainComponentEditData& data, const TerrainWeightPlaneRecord& record,
+                        TerrainRecordDirection direction) noexcept;
 
 } // namespace rocks
 

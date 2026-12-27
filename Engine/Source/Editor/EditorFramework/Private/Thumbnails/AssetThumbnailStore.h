@@ -19,7 +19,7 @@ enum class AssetThumbnailRead : uint8 {
     Missing
 };
 
-// 만든 썸네일을 열쇠로 두고 찾는 곳이다(Docs/Design/RocksStrata 52.4절 8). 셸은
+// 만든 썸네일을 키로 두고 찾는 곳이다(Docs/Design/RocksStrata 52.4절 8). 셸은
 // AssetThumbnailDiskStore(파일)를 쓰고, 서비스 시험은 메모리 구현으로 순서를 직접 진행한다. 읽기와
 // 쓰기는 기다리지 않는다. UI 스레드 전용이다.
 //

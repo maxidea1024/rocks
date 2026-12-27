@@ -105,7 +105,8 @@ RadiaProbeConstants MakeRayTracedGiConstants(const RayTracedGiInputs& inputs) no
         shader::ShaderUint4{static_cast<uint32>(size.x), static_cast<uint32>(size.y),
                             math::Max(inputs.settings.downsample, uint32{1}), 0u};
     constants.probeTrace = shader::ShaderUint4{
-        0u, 0u, 0u, RadiaProbeSequenceOf(trace.settings.probe, trace.frameNumber)};
+        0u, 0u, RadiaProbeSequenceOf(trace.settings.probe, inputs.previousFrameNumber),
+        RadiaProbeSequenceOf(trace.settings.probe, trace.frameNumber)};
     constants.probeControl = shader::ShaderUint4{0u, radia_trace::FlagsOf(trace), 0u, 0u};
     constants.probeField =
         shader::ShaderFloat4{trace.settings.rayTracing.bias, trace.rayScene.radius,

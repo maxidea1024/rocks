@@ -8,8 +8,8 @@ static ParticleMeshRecord MaterialPassParticleRecord;
 static ParticleMeshParticle MaterialPassParticle;
 static uint MaterialPassParticleIndex;
 
-// 공급 상태를 채운다. MaterialPassInstance(물체)를 먼저 둬야 한다. Instance 공간은 입자이고, Local 공간은 부르는
-// 단계가 둔다(정점은 입자, 픽셀은 물체).
+// 공급 상태를 채운다. MaterialPassInstance(물체)를 먼저 둬야 한다. Instance 공간은 입자이고,
+// MaterialPassLocalToWorldSpace는 부르는 단계가 둔다(정점은 입자, 픽셀은 물체).
 void LoadMaterialPassParticle(uint particleIndex) {
     MaterialPassParticleRecord = LoadParticleMeshRecord();
     MaterialPassParticleIndex = particleIndex;

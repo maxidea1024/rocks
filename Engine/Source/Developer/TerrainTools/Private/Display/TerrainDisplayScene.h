@@ -90,6 +90,8 @@ private:
         uint64 connection = 0;
         // 편집 모드가 꺼져 있을 때를 반영한 보기 모드다.
         TerrainViewMode mode = TerrainViewMode::Normal;
+        // 보일 붓이다. 붓이 있는 지형은 inputs.brushTerrain이다.
+        TerrainDisplayBrush brush = TerrainDisplayBrush::None;
         // 앞 Update()와 견준 결과다: 모두 다시 정할지, 붓이 바뀌었는지.
         bool refresh = false;
         bool brushChanged = false;
@@ -101,12 +103,26 @@ private:
         InlineArray<SceneTerrainOverlay, TerrainDisplayComponent::MaxMaterials> overlays;
         InlineArray<RuntimeMaterialId, TerrainDisplayComponent::MaxMaterials> materials;
         InlineArray<TerrainDisplayTextureUse, TerrainDisplayComponent::MaxWeightmaps> weightmaps;
-        bool brushed = false;
-        bool usesBrushMaterial = false;
+        TerrainDisplayBrush brush = TerrainDisplayBrush::None;
+    };
+
+    // 원형 붓의 머티리얼 하나와, 그것을 보이는 component의 수다.
+    struct BrushMaterial {
+        RuntimeMaterialId id;
+        usize users = 0;
     };
 
     // 언제 다시 정하는지다(TerrainDisplayScene.cpp).
     void UpdateBrushMaterial(const Frame& frame) noexcept;
+    // 붓 머티리얼의 값을 정한다. 그림이 있으면 텍스처도 맞춘다.
+    Result<void> ApplyBrush(const Frame& frame, const TerrainBrushDisplay& brush,
+                            BrushMaterial& material) noexcept;
+    // 그 붓이 쓰는 머티리얼이다. 원형 붓이 아니면 null이다.
+    BrushMaterial* FindBrushMaterial(TerrainDisplayBrush brush) noexcept;
+    // 더는 보이지 않는 붓의 머티리얼과 렌더 텍스처를 놓는다.
+    void ReleaseUnusedBrushes(const Frame& frame) noexcept;
+    void ReleaseBrush(RenderTerrainScene* scene, RenderMaterialScene* materials,
+                      BrushMaterial& material) noexcept;
     // 색인에서 사라진 지형과 component의 표시를 걷고 새것의 자리를 만든다.
     void SyncTerrains(const Frame& frame, const TerrainWorldSubsystem& subsystem) noexcept;
     void ShowTerrain(const Frame& frame, TerrainState& terrain, const TerrainInfo& info) noexcept;
@@ -117,7 +133,7 @@ private:
     void PlaceBrush(const Frame& frame, TerrainState& terrain,
                     const TerrainInfo& info) const noexcept;
     bool IsUnderBrush(const Frame& frame, const TerrainState& terrain,
-                      const TerrainDisplayComponent& entry) const noexcept;
+                      const TerrainDisplayComponent& entry) noexcept;
     bool IsStale(const Frame& frame, const TerrainDisplayComponent& entry, const TerrainInfo& info,
                  bool selectionChanged) noexcept;
     void ShowAll(const Frame& frame, TerrainState& terrain, const TerrainInfo& info) noexcept;
@@ -165,8 +181,12 @@ private:
     TerrainDisplayMaterialCache materials_;
     TerrainDisplayPlanes planes_;
     // 원형 붓의 머티리얼이다. 붓이 움직이면 값만 바꾼다.
-    RuntimeMaterialId brushMaterial_;
-    usize brushMaterialUsers_ = 0;
+    BrushMaterial circleBrush_;
+    BrushMaterial imageBrush_;
+    // 마지막으로 보인 붓 그림과 그 텍스처다. 붓이 사라지면 렌더 텍스처만 놓는다: 포인터가 지형을
+    // 드나들 때마다 mip을 다시 만들지 않는다.
+    SharedPtr<const TerrainBrushImage> brushImage_;
+    TerrainDisplayTextureUse brushTexture_;
     // 붓 머티리얼의 값을 정하지 못했는지다. 입력이나 연결이 바뀌면 다시 한다.
     bool brushFailed_ = false;
     // 자리를 만들지 못한 지형과 그때의 상태 번호다(프레임마다 다시 하지 않는다).

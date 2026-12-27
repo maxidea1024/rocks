@@ -8,12 +8,22 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <EditorBackend/Transactions/StructuralStep.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Meta/TypeSchema.h>
 #include <Object/EditObjects.h>
+#include <Object/NativeEditData.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Components/TerrainComponent.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainMergeBatch.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TestSupport/Test.h>
@@ -65,6 +75,50 @@ public:
     ErrorCode reentry = ErrorCode::None;
     uint32 calls = 0;
     bool fail = false;
+};
+
+// 적용하면 병합만 예약하는 단계다. 값 사각형의 단계처럼 관찰자를 지나지 않는다.
+class MergeRequestStep final : public editor::StructuralStep {
+public:
+    explicit MergeRequestStep(TerrainWorldSubsystem& subsystem) noexcept : subsystem_(subsystem) {
+    }
+
+    Result<void> CheckApply() const noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> Apply(bool toRedoSide) noexcept override {
+        (void)toRedoSide;
+        return subsystem_.RequestFullMerge(OpsTerrainGuid(), MergeAllKinds);
+    }
+
+    usize AppendChanged(Array<ObjectHandle>& revived,
+                        Array<ObjectHandle>& removed) const noexcept override {
+        (void)revived;
+        (void)removed;
+        return 1;
+    }
+
+    bool Covers(ObjectHandle handle) const noexcept override {
+        (void)handle;
+        return false;
+    }
+
+    bool TouchesObjects() const noexcept override {
+        return false;
+    }
+
+    Result<bool> RemapObjects(const editor::ObjectRemapTable& table) noexcept override {
+        (void)table;
+        return Result<bool>::Success(false);
+    }
+
+    usize BoxCount() const noexcept override {
+        return 1;
+    }
+
+private:
+    TerrainWorldSubsystem& subsystem_;
 };
 
 // 편집 layer 없는 둘째 지형을 놓는다(component 하나, 만들기 예약은 비운다).
@@ -210,7 +264,8 @@ TEST(TerrainEditor_MergeAttach) {
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
     {
-        TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+        TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                                 TerrainTestSplineModulation(), TerrainTestSplineMeshes());
         CHECK(!merge.IsAttached());
         merge.Detach();
         REQUIRE(merge.Attach());
@@ -239,7 +294,8 @@ TEST(TerrainEditor_MergeAttach) {
     EditObservers* saved = registry.GetEditObservers();
     registry.SetEditObservers(nullptr);
     {
-        TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+        TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                                 TerrainTestSplineModulation(), TerrainTestSplineMeshes());
         auto attached = merge.Attach();
         CHECK(!attached);
         CHECK(!attached && attached.Error() == ErrorCode::NotFound);
@@ -261,7 +317,8 @@ TEST(TerrainEditor_MergeReservesEdits) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
 
     PropertyPathBuffer castShadow;
@@ -358,7 +415,8 @@ TEST(TerrainEditor_MergeReservesUndo) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
 
     MergeSendUndo(merge, scene.component);
@@ -411,7 +469,8 @@ TEST(TerrainEditor_MergeUndoRecorded) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     TerrainSettings settings(TerrainAllocator());
     TerrainEditorChangeSink sink(editor.History(), world);
@@ -478,6 +537,37 @@ TEST(TerrainEditor_MergeUndoRecorded) {
     CHECK(editor.EditorErrors() == 0);
 }
 
+// 단계만 예약하고 되돌린 필드가 없는 undo와 redo도 바로 병합한다.
+TEST(TerrainEditor_MergeUndoStepRequests) {
+    EditorScene editor(OpsLayerCount, true);
+    REQUIRE(editor.ready);
+    OpsScene& scene = editor.scene;
+    World& world = editor.GetWorld();
+    MergeCountingPaint paint;
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
+    REQUIRE(merge.Attach());
+    {
+        TransactionScope scope(editor.History(), "Request Only");
+        auto made = UniquePtr<MergeRequestStep>::TryMake(TerrainAllocator(), scene.Subsystem());
+        REQUIRE(made);
+        UniquePtr<editor::StructuralStep> step = Move(made.Value());
+        REQUIRE(editor.History().ReserveStructural());
+        REQUIRE(editor.History().RecordStructural(step));
+    }
+
+    uint32 calls = paint.calls;
+    REQUIRE(editor.History().Undo());
+    CHECK(paint.calls > calls);
+    CHECK(!scene.HasMerge());
+    calls = paint.calls;
+    REQUIRE(editor.History().Redo());
+    CHECK(paint.calls > calls);
+    CHECK(!scene.HasMerge());
+    CHECK(editor.EditorWarnings() == 0);
+    CHECK(editor.EditorErrors() == 0);
+}
+
 // ProcessPending: 예약이 없으면 0, 두 지형을 모두 처리, 한 지형이 실패해도 다른 지형을 처리하고 첫
 // 오류(실패한 예약은 되돌아온다), 처리 안에서 다시 부르면 Busy다.
 TEST(TerrainEditor_MergeProcessPending) {
@@ -486,7 +576,8 @@ TEST(TerrainEditor_MergeProcessPending) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     {
         auto scope = editor.History().BeginUnrecorded();
         REQUIRE(scope);
@@ -544,6 +635,58 @@ TEST(TerrainEditor_MergeProcessPending) {
     CHECK(editor.BackendWarnings() == warningsBefore);
 }
 
+// 레벨을 연 뒤에 등록된 지형: 남은 병합을 담은 편집 소스가 들어오면 편집 알림 없이도 다음 Tick이
+// 병합한다. 그 뒤의 Tick은 다시 하지 않는다.
+TEST(TerrainEditor_MergeRestoredAfterOpen) {
+    EditorScene editor(OpsLayerCount, true);
+    REQUIRE(editor.ready);
+    OpsScene& scene = editor.scene;
+    World& world = editor.GetWorld();
+    MergeCountingPaint paint;
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
+    REQUIRE(merge.Attach());
+    TerrainWorldSubsystem& subsystem = scene.Subsystem();
+    REQUIRE(subsystem.RequestFullMerge(OpsTerrainGuid(), MergeAllKinds));
+    {
+        auto scope = editor.History().BeginUnrecorded();
+        REQUIRE(scope);
+        REQUIRE(merge.ProcessPending());
+    }
+
+    merge.Tick();
+    CHECK(!merge.HasNewRequests() && !scene.HasMerge());
+
+    // 병합이 남은 채 저장한 byte를 만들고, 예약을 비운 다음 그 byte를 다시 읽는다.
+    const TerrainInfo* info = subsystem.FindInfo(OpsTerrainGuid());
+    REQUIRE(info != nullptr);
+    const ObjectHandle component = info->FindComponent(IntVec2{0, 0});
+    REQUIRE(subsystem.RequestMerge(OpsTerrainGuid(), component, TerrainMergeKind::Weightmap));
+    Array<uint8> bytes(scene.fixture.allocator);
+    auto written = world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+        NativeEditDataWriter writer(bytes, NativeEditDataPurpose::LevelSave);
+        return value.WriteNativeEditData(writer).IsOk();
+    });
+    REQUIRE(written && written.Value());
+    TerrainMergeBatch taken;
+    REQUIRE(subsystem.TakeMergeRequests(OpsTerrainGuid(), taken));
+    auto read = world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+        NativeEditDataReader reader(bytes.View(), NativeEditDataPurpose::LevelSave);
+        return value.ReadNativeEditData(reader).IsOk();
+    });
+    REQUIRE(read && read.Value());
+    REQUIRE(scene.HasMerge());
+
+    paint.calls = 0;
+    merge.Tick();
+    CHECK(!scene.HasMerge());
+    CHECK(paint.calls > 0);
+    paint.calls = 0;
+    merge.Tick();
+    CHECK(paint.calls == 0);
+    CHECK(editor.EditorErrors() == 0 && editor.EditorWarnings() == 0);
+}
+
 // 닫기 직전 처리: 위 layer를 숨긴 Transaction의 병합 쓰기(경계 상자)가 그 Transaction에 들어
 // undo·redo가 함께 되돌린다. undo·redo 뒤 처리는 되돌린 값과 같아 쓰지 않는다(기록부 Warning 0).
 TEST(TerrainEditor_MergeClosingRecords) {
@@ -552,7 +695,8 @@ TEST(TerrainEditor_MergeClosingRecords) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), MergeAllKinds));
     {
@@ -595,7 +739,8 @@ TEST(TerrainEditor_MergeClosingSkipsDuringDrag) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     PropertyPathBuffer visible;
     REQUIRE(MergeParsePath(world, ObjectTypeIdOf<TerrainStandardLayer>(), "visible", visible));
@@ -631,7 +776,8 @@ TEST(TerrainEditor_MergeAfterFailedClosing) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), MergeAllKinds));
     {

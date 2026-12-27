@@ -48,7 +48,7 @@ void AppendCombinationName(StringBuilderBase& text, StringView name) noexcept {
 
 Result<void> EncodeTerrainMaterialCombination(Allocator& allocator,
                                               Span<const TerrainCombinationLayer> layers,
-                                              bool maskHoles, String& out) noexcept {
+                                              TerrainCombinationKind kind, String& out) noexcept {
     Array<FoldedCombinationLayer> folded(allocator);
     if (auto reserved = folded.TryReserve(layers.Size()); !reserved) {
         return reserved;
@@ -74,9 +74,8 @@ Result<void> EncodeTerrainMaterialCombination(Allocator& allocator,
         return order != 0 ? order < 0 : left.weightmapIndex < right.weightmapIndex;
     });
     StringBuilder<> text(allocator);
-    if (maskHoles) {
-        text << TerrainCombinationHolesMarker;
-    }
+    const StringView marker = TerrainCombinationMarker(kind);
+    text << marker;
 
     for (usize index = 0; index < folded.Size(); ++index) {
         if (index > 0 && folded[index - 1].weightmapIndex == folded[index].weightmapIndex &&
@@ -84,7 +83,7 @@ Result<void> EncodeTerrainMaterialCombination(Allocator& allocator,
             continue;
         }
 
-        if (index > 0 || maskHoles) {
+        if (index > 0 || !marker.IsEmpty()) {
             text << StringView(",");
         }
 

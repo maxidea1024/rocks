@@ -122,7 +122,9 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
     Array<ShadowCandidate> objects(*allocator_);
     uint32 dropped = 0;
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
-        if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceCastShadow) == 0) {
+        // 지형은 물체별 그림자가 없다(지형 16.6절).
+        if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceCastShadow) == 0 ||
+            (scene.Flags(row) & RenderInstancePolyteOnly) != 0 || !scene.HasInstances(row)) {
             continue;
         }
 

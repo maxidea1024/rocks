@@ -324,8 +324,9 @@ StringView MeshNameForLog(NamePool& names, Name name, String& buffer) noexcept {
 }
 
 void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NamePool& names,
-                       uint32 lod, Span<const uint32> cloths) noexcept {
-    for (const uint32 cloth : cloths) {
+                       Span<const LostClothBinding> cloths) noexcept {
+    for (const LostClothBinding& binding : cloths) {
+        const uint32 cloth = binding.cloth;
         Name name;
         (void)target.Visit(
             false, MeshVisitor::CreateLambda([cloth, &name](const MeshView& view) noexcept {
@@ -335,13 +336,16 @@ void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NameP
 
                 return Result<bool>::Success(false);
             }));
-        String text(allocator);
-        Log::Warning(
-            LogEditorMesh,
-            "The clothing '{Cloth}' is no longer bound to LOD {Lod}: the new source has no "
-            "section it can use",
-            MeshNameForLog(names, name, text), lod);
+        WarnUnboundCloth(allocator, names, name, binding.lod);
     }
+}
+
+void WarnUnboundCloth(Allocator& allocator, NamePool& names, Name cloth, uint32 lod) noexcept {
+    String text(allocator);
+    Log::Warning(LogEditorMesh,
+                 "The clothing '{Cloth}' is no longer bound to LOD {Lod}: the LOD has no section "
+                 "it can use",
+                 MeshNameForLog(names, cloth, text), lod);
 }
 
 Result<void> CarryImportedMorphs(const MeshEditTarget& target, NamePool& names, uint32 lod,

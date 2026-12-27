@@ -239,6 +239,11 @@ public:
         : changed_(allocator_), context_(Move(context)) {
     }
 
+    // 다음 Acquire부터 context를 준다(알림 없이 — Application은 프레임마다 Acquire한다).
+    void Set(TextContextSnapshot context) noexcept {
+        context_ = Move(context);
+    }
+
     TextContextSnapshot Acquire() const noexcept override {
         return context_;
     }

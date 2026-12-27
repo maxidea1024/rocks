@@ -132,10 +132,10 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 `TerrainMaterialCombination`(모듈 TerrainMaterial)이 생성기 `TerrainMaterial`이다. 원본은 지형 머티리얼(`MaterialBase`)이고, 값은 어느 layer가 몇 번 weightmap에 있는지다.
 
-- **값.** `<번호>:<layer 이름>`을 쉼표로 잇는다. 예: `0:grass,1:rock`. 이름은 14.6.2절 키와 같은 규칙으로 소문자화하고, 이름 byte 순으로 둔다. 이름의 `%`, `,`, 제어 문자는 `%` 뒤 16진 두 자리로 적는다. 같은 이름이 다른 번호로 둘이면 번호 순으로 둘 다 적고(weight는 UE처럼 더해진다, 14.6.2절), 이름과 번호가 모두 같으면 하나로 줄인다. 구멍 마커 `holes`가 있으면 맨 앞 항목이다. 예: `holes,0:grass,1:hole`(14.7.1절). 빈 목록은 빈 글이다. 칠한 layer가 없는 지형도 지형 정점 입력을 가진 조합이 필요하다.
+- **값.** `<번호>:<layer 이름>`을 쉼표로 잇는다. 예: `0:grass,1:rock`. 이름은 14.6.2절 키와 같은 규칙으로 소문자화하고, 이름 byte 순으로 둔다. 이름의 `%`, `,`, 제어 문자는 `%` 뒤 16진 두 자리로 적는다. 같은 이름이 다른 번호로 둘이면 번호 순으로 둘 다 적고(weight는 UE처럼 더해진다, 14.6.2절), 이름과 번호가 모두 같으면 하나로 줄인다. 구멍 마커 `holes`가 있으면 맨 앞 항목이다. 예: `holes,0:grass,1:hole`(14.7.1절). 같은 자리에 `polyte`가 있으면 Polyte 메시의 조합이다([16.5절](16-PolyteTerrain.ko.md)). 둘은 함께 있지 않다. 빈 목록은 빈 글이다. 칠한 layer가 없는 지형도 지형 정점 입력을 가진 조합이 필요하다.
 - **항목.** 타입은 `MaterialInstance`다. 의존은 원본(Hard·Build)과, 목록이 비지 않으면 빈 weightmap 텍스처(Hard)다. 태그는 `Material.StaticVariant`다.
-- **만들기.** `parent`에 원본을 넣고 `staticLayerWeights`를 채운다. `traitOverrides`에는 정점 입력 `Terrain`을 더하고 메시 정점 입력 넷(`StaticMesh`, `SkinnedMesh`, `SkinnedMeshMorph`, `SkinnedMeshCloth`)을 뺀다. 그 뒤 `SyncMaterialInstanceReferences`를 부른다. 원본이 `MaterialBase`가 아니면 TypeMismatch다.
-- 메시 정점 입력의 이름은 `MeshVertexInputNames`(MaterialSchema) 한 곳에 둔다.
+- **만들기.** `parent`에 원본을 넣고 `staticLayerWeights`를 채운다. `traitOverrides`에는 정점 입력 `Terrain`을 더하고 메시와 입자의 정점 입력을 모두 뺀다. Polyte 조합(16.5절)은 `Polyte`를 더하고 `Terrain`까지 뺀다. 그 뒤 `SyncMaterialInstanceReferences`를 부른다. 원본이 `MaterialBase`가 아니면 TypeMismatch다.
+- 메시와 입자 정점 입력의 이름은 `MeshVertexInputNames`와 `PlumeVertexInputNames`(MaterialSchema) 한 곳에 둔다.
 - 부모가 자기 layer 목록을 가진 instance여도 조합의 목록이 통째로 대신한다. 다만 빈 목록은 "부모 목록을 쓴다"는 뜻이므로, 부모에 목록이 있는데 칠한 layer가 없는 지형에서는 부모의 목록이 쓰인다. UE에서 그런 부모를 만드는 화면은 없고 Rocks도 두지 않는다.
 - 지형 쪽 encoder `EncodeTerrainMaterialCombination(목록, 글)`은 Runtime `Terrain`에 둔다. 조합을 고르는 쪽(TN5e1)과 생성기가 같은 함수를 쓴다.
 
@@ -276,6 +276,13 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 **나누기.** TN5a1 라이브러리·스냅숏·읽는 쪽·쿠킹 pass → TN5a2 공개 문맥·lowering 테이블 → TN5a3 사용자 출력 → TN5a4 에디터 catalog와 저장 Warning. 리뷰는 TN5a 전체에 한 번이다.
 
+### 14.5.2 layer 미리보기 생성기(TN8d3)
+
+`TerrainLayerPreview`(모듈 TerrainMaterial)가 생성기 `TerrainLayerPreview`다. 칠 layer 하나의 썸네일이 쓴다(8.10.5절). 게임과 쿠킹은 쓰지 않는다: 어느 패키지도 이 레시피를 선언하지 않는다.
+
+- **값.** layer 이름 하나다. 소문자로 접은 글이고 escape하지 않는다. 빈 글이나 접지 않은 글은 InvalidArgument다. 쓰는 쪽은 `EncodeTerrainLayerPreview`로 만든다.
+- **항목과 만들기.** 14.5.1절과 같고 셋이 다르다. `staticLayerWeights`는 `{이름, FullLayerWeight}` 하나다. 정점 입력은 `StaticMesh`를 더하고 나머지 메시 정점 입력과 `Terrain`을 뺀다. 구멍은 뚫지 않는다.
+
 ### 14.6.2 TN5b 세부(2026-12-22, 개정 119)
 
 **정적 값.** `StaticLayerWeightOverride{ Name layerName; uint32 weightmapIndex }`(ROCKS_STRUCT, 모듈 MaterialSchema)를 두고 `MaterialInstance`에 `Array<StaticLayerWeightOverride> staticLayerWeights`를 더한다. 다른 정적 override처럼 `ParameterKey`를 갖지 않는다. 노드의 id가 아니라 layer 이름이 키이기 때문이다. 머티리얼 함수 instance에는 두지 않는다(UE도 머티리얼 instance에만 있다).
@@ -298,6 +305,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 맞는 항목이 없고 `MaterialTranslationInput::preview`가 참이며 `previewWeight`가 있으면 그 상수다. 그 밖은 "없음"이다. UE의 순서(목록 먼저, 미리보기 다음)와 같다.
 - 샘플은 텍스처 좌표 3(지형 정점 입력의 weightmap UV), sampler 종류 Masks, 공유 Clamp sampler, view mip bias 있음, 정점 문맥의 mip 0이다. sampler 종류와 텍스처 압축 설정의 대조(V10)는 하지 않는다. UE도 이 샘플은 검사하지 않고, 실제로 꽂히는 것은 런타임 weightmap이다.
 - 도달 판정 모드(`allStaticBranches`)에서 맞는 항목이 없으면 상수가 아닌 값(텍스처 좌표 3의 한 성분)이다. 다른 조합에서는 그 layer가 있을 수 있으므로 섞는 노드의 입력을 모두 닿는 것으로 본다. 상수를 주면 접기가 `lerp(Base, Layer, 1)`에서 Base를 지워 그쪽 입력을 놓친다. 이 판정은 IR을 셰이더로 쓰지 않으므로 값 자체에는 뜻이 없다. 미리보기 weight가 있어도 같다.
+- 번호가 `FullLayerWeight`(uint32의 가장 큰 값)인 항목은 텍스처를 읽지 않고 상수 1이다(TN8d3). 도달 판정 모드에서는 없는 layer와 같이 상수가 아닌 값이다.
 - 이름이 빈 노드는 오류다(InvalidProperty).
 - `preview`를 켜는 쪽은 머티리얼 에디터 미리보기(ME2)다. 쿠킹은 늘 거짓이다.
 
@@ -312,6 +320,8 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 기본값 | 빈 weightmap 텍스처 | (1, 0, 0, 0) |
 | `ParameterKey` | owner = `GeneratedMaterialParameterOwner`, scope = Global, 호출 경로 없음 | 같음 |
 | `parameterId` | 이름 byte의 BLAKE3 앞 128 bit | 같음 |
+
+Polyte 조합에는 벡터 `TerrainWeightmapUvScaleBias`가 하나 더 있다. 이름이 같은 정적 스위치를 켠 instance만 만들고, 기본값은 (1, 1, 0, 0)이다(16.5절).
 
 - `GeneratedMaterialParameterOwner`는 고정 AssetId 상수다. 이 id를 가진 에셋은 없다.
 - IR 정체(`IrParameter::id`, 파라미터 텍스처의 `IrTexture::id`)도 같은 Guid다. 함수 호출 경로를 섞지 않으므로 함수 여럿이 같은 layer를 써도 파라미터와 텍스처 slot은 하나다.
@@ -367,7 +377,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | `Terrain.GrassOutput` | `grassTypes[]`: `id`, `name`. 새 노드는 `Grass` 하나 |
 | `Terrain.PhysicalMaterialOutput` | `inputs[]`: `id`, `physicalMaterial` |
 
-- grass 에셋 필드는 TN11이 그 에셋과 함께 더한다. 지금 두면 가리킬 타입이 없는 참조가 저장된다.
+- grass 에셋 필드 `grassType`은 TN11a가 더했다(6.8.1절). 비면 원소마다 `InvalidProperty` Warning "Grass type not set."이다.
 - 물리 재질 에셋은 있으므로 참조 역할 `PhysicalMaterial`을 지금 더한다. 번역은 이 에셋의 내용을 읽지 않아 번역 키에는 역할과 AssetId만 들어간다. 쿠킹 입력을 모을 때 PhysicalMaterial이 아닌 에셋이면 Warning을 남긴다.
 
 **핀.** UE는 입력을 배열 원소 안에 두어 layer 이름을 바꾸거나 순서를 옮겨도 연결이 따라온다. Rocks의 연결은 핀 키를 가리키므로 원소의 `id`로 키를 만든다: `L_<id>`(layer), `H_<id>`(height), `G_<id>`(grass), `M_<id>`(물리 재질). 표시 이름은 UE와 같다("Layer Grass", "Height Grass", grass 이름).
@@ -417,7 +427,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | PhysicalMaterialOutput | `PhysicalMaterial` / `PHYSICAL_MATERIAL` | 1 | "Input missing" 오류 | 16 |
 
 - `outputChecks`가 최대 수(넘으면 `BudgetExceeded` 오류)와 물리 재질이 빈 원소("Physical material not set.")를 검사한다.
-- 두 출력을 읽는 pass는 TN11(grass)과 TN15(물리 재질)가 만든다. 그때까지 노드가 있으면 쿠킹 Warning이다: 출력이 계산되지만 아직 읽는 곳이 없다고 알린다. 소비자를 만드는 단계가 이 Warning을 지운다.
+- 두 출력은 grass map을 그리는 pass가 읽는다(6.8.2절과 [4.7절](04-MaterialCollision.ko.md)).
 
 **구현에서 정한 것(TN5c1, 개정 123).**
 
@@ -433,7 +443,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - `Layers`·`GrassTypes`·`Inputs` 배열은 원소의 일반 칸만 옮긴다. 원소 안의 입력(`LayerInput`, `HeightInput`, `Input`)은 덤프에 없고 연결 목록이 따로 옮긴다. 원소 `id`는 에셋 경로, 노드 이름, 원소 번호의 해시다. 다시 가져와도 같다.
 - 입력은 번호로 맞춘다. 두 쪽의 순서가 같고 이름은 겹칠 수 있다. 수가 다르면 손상된 묶음이다. 자세한 규칙은 UnrealExchange 8.7절 15번에 있다.
 - 구멍 layer의 UE 이름은 `__LANDSCAPE_VISIBILITY__`이고 Rocks는 `Hole`이다. VisibilityMask는 이름 속성이 없어 저절로 맞는다. 다른 노드의 layer 이름이 `__LANDSCAPE_VISIBILITY__`면 `Hole`로 바꾼다.
-- `GrassType`은 TN11까지 UnsupportedSetting 경고다.
+- `GrassType`은 `grassType` 참조로 옮긴다(TN11a). 에셋은 TN11f의 임포터가 함께 옮긴다([UnrealExchange 24장](../UnrealExchange/24-GrassType.ko.md)). 대상 에셋이 이번 임포트에 없으면 물리 재질과 같은 UnsupportedSetting 경고다.
 
 **나누기.** TN5c1 모듈, 노드, 이름, 올리는 자리, 에디터 표시 → TN5c2 Unreal 교환. 리뷰는 둘 다 끝나고 한 번이다.
 
@@ -461,7 +471,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - **구멍.** `terrainHoleMaterial`·`overrideHoleMaterial`을 더한다. 특수 엔진 머티리얼이라 Masked로 덮지 못하면 UE처럼 사용자에게 알린다.
 - **값 API.** `SetTerrainMaterialScalarParameterValue`·`…Vector…`·`…Texture…`가 그 proxy의 모든 component instance에 넣는다. 나중에 만들어지는 component에도 같은 값을 넣는다.
 - **태그.** 지형은 `TerrainMaterial` 태그 대신 쓰는 조합의 레시피를 낸다(TND-M6).
-- 물리 머티리얼 출력의 소비는 TN15, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록하고, 소비자가 없는 동안 쿠킹 Warning을 낸다.
+- 물리 머티리얼 출력의 소비는 TN15e, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록한다.
 
 ### 14.7.1 TN5e1 세부(2026-12-23, 개정 129, 리뷰 반영 130)
 
@@ -611,7 +621,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 ### 14.7.4 TN5f 세부(2026-12-23, 개정 133)
 
-셋으로 나눈다. 칠 layer 썸네일은 TN6으로 옮긴다. 썸네일을 보여 줄 화면(TargetLayers 패널)이 TN6에 생기고, 머티리얼 미리보기 그림을 만드는 기능은 아직 Strata에 없다(Strata 에셋 미리보기 단계의 몫). UE도 썸네일용 조합(`CreateLandscapeLayerThumbnailMIC`, `LandscapeUtils.cpp:524`)을 칠 도구 패널만 쓴다.
+셋으로 나눈다. 칠 layer 썸네일은 TN8로 옮긴다(7.9.7절). 썸네일을 보여 줄 화면(TargetLayers 패널)이 TN8에 생기고, 머티리얼 미리보기 그림을 만드는 기능은 아직 Strata에 없다(Strata 에셋 미리보기 단계의 몫). UE도 썸네일용 조합(`CreateLandscapeLayerThumbnailMIC`, `LandscapeUtils.cpp:524`)을 칠 도구 패널만 쓴다.
 
 | 단계 | 내용 |
 | --- | --- |
@@ -669,7 +679,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 단계 | 내용 | 자리 |
 | --- | --- | --- |
 | TN5g1 | 에디터 패키지에서 칠 layer와 충돌 값을 읽는 소스 | `TerrainTools` |
-| TN5g2 | 텍스처, layer info, 물리 재질, 산맥 머티리얼 에셋 | `Programs/Sandbox/TestContent` |
+| TN5g2 | 텍스처, layer info, 물리 재질, 산맥 머티리얼 에셋 | `Programs/Sandbox/TestContentTerrain`(12.1.1절) |
 | TN5g3 | 높이와 weight 만들기 | `Programs/Sandbox/EditorSource` |
 | TN5g4 | 장면 `--showcase terrain-mountain`과 그림 확인 | `Programs/Sandbox/EditorSource` |
 

@@ -525,6 +525,7 @@ TEST(BakeScene_RevisionFollowsContentOnly) {
         [](BakeScene& value) noexcept { value.settings.supportLowQualityLightmaps = true; }));
     CHECK(changed([](BakeScene& value) noexcept { value.origin.z = 0.25; }));
     CHECK(changed([](BakeScene& value) noexcept { value.meshes[1].uv0[0].x = 9.0f; }));
+    CHECK(changed([](BakeScene& value) noexcept { value.meshes[1].variant = 1; }));
     CHECK(changed([](BakeScene& value) noexcept { value.instances[0].diffuseBoost = 2.0f; }));
     CHECK(changed([](BakeScene& value) noexcept { value.instances[0].level = 1; }));
     CHECK(changed([](BakeScene& value) noexcept { value.instances[1].lightmapResolution = 9; }));
@@ -698,6 +699,12 @@ TEST(BakeScene_InvalidChunkContentIsCorruptData) {
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0,
                       Span<const uint8>(lightsPrevious)) == ErrorCode::CorruptData);
 
+    // Meshes는 schema 2다(CM6b3 — variant). 옛 판 1은 읽지 않는다.
+    CHECK(raw.Chunk(static_cast<uint32>(BakeSceneChunk::Meshes) - 1)[0] ==
+          BakeSceneMeshesSchemaVersion);
+    CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Meshes, 0, Span<const uint8>(lightsOld)) ==
+          ErrorCode::CorruptData);
+
     // MaterialCombos는 schema 2다(IG4a1 — variantHash·space). 옛 판 1은 읽지 않는다. 조합:
     // schema 4 · 개수 8 · material 16 · variantHash 32 · space @60(첫 조합).
     const uint32 combos = static_cast<uint32>(BakeSceneChunk::MaterialCombos) - 1;
@@ -839,6 +846,8 @@ TEST(BakeScene_WriteRejectsInvalidScene) {
         rejected([](BakeScene& value) noexcept { value.meshes[0].sections[1].triangleCount = 2; }));
     CHECK(rejected([](BakeScene& value) noexcept { (void)value.meshes[0].normals.TryPopBack(); }));
     CHECK(rejected([](BakeScene& value) noexcept { value.meshes[1].lod = 0; }));
+    // 모양 번호가 LOD보다 앞선다.
+    CHECK(rejected([](BakeScene& value) noexcept { value.meshes[0].variant = 1; }));
     CHECK(rejected(
         [](BakeScene& value) noexcept { value.materialCombos[1].material = Asset(1, 0); }));
     CHECK(rejected([](BakeScene& value) noexcept { value.lights[1].key = Key(3, 0); }));

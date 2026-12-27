@@ -1040,6 +1040,10 @@ void ScreenHost::ProcessNotices() noexcept {
         (void)sceneCaches_->HandleNotices(notices_.View());
     }
 
+    if (scenes_ != nullptr) {
+        scenes_->DeliverTerrainGrassMaps(notices_.View());
+    }
+
     for (const render::RenderNotice& notice : notices_) {
         if (notice.kind != render::RenderNoticeKind::ResourceReady &&
             notice.kind != render::RenderNoticeKind::ResourceFailed) {

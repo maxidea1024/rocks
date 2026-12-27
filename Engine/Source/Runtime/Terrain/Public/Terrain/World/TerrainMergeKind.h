@@ -30,6 +30,11 @@ enum class TerrainMergeKind : uint8 {
 // 알려진 마커 모두다(범위 검사용).
 inline constexpr uint8 TerrainMergeKindMask = 7;
 
+// bits가 알려진 마커만 담는지다. 0(None)도 참이다(저장된 값 검사).
+constexpr bool IsKnownTerrainMergeKind(uint16 bits) noexcept {
+    return (bits & ~static_cast<uint16>(TerrainMergeKindMask)) == 0;
+}
+
 constexpr TerrainMergeKind operator|(TerrainMergeKind left, TerrainMergeKind right) noexcept {
     return static_cast<TerrainMergeKind>(static_cast<uint8>(left) | static_cast<uint8>(right));
 }
