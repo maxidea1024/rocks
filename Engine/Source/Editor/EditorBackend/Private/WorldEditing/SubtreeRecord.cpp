@@ -189,6 +189,8 @@ StringView SubtreeRecord::RootNoun() const noexcept {
     switch (roots_) {
     case Roots::Actor:
         return "Actor";
+    case Roots::LevelScript:
+        return "Level script";
     case Roots::Component:
         return "Component";
     case Roots::Subobject:
@@ -240,7 +242,8 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noe
     auto state = world_.Objects().InspectLifecycle(world_.Access(), entry.root);
     bool pending = false;
     switch (roots_) {
-    case Roots::Actor: {
+    case Roots::Actor:
+    case Roots::LevelScript: {
         auto actorState = world_.GetActorState(entry.root);
         pending = !actorState || actorState.Value() == ActorState::PendingDestroy;
         break;
@@ -293,7 +296,7 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noe
             position = index;
         }
     };
-    if (roots_ == Roots::Actor) {
+    if (HasActorRoots()) {
         auto level = world_.GetActorLevel(root);
         if (!level) {
             return Result<void>::Failure(level.Error());
@@ -434,8 +437,7 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    entry.hiddenInEditor =
-        roots_ == Roots::Actor && world_.IsActorTemporarilyHiddenInEditor(entry.root);
+    entry.hiddenInEditor = HasActorRoots() && world_.IsActorTemporarilyHiddenInEditor(entry.root);
 #endif
 
     PinImports(entry, saved.Value().Externals());
@@ -565,6 +567,9 @@ Result<void> SubtreeRecord::Detach() noexcept {
         switch (roots_) {
         case Roots::Actor:
             destroyed = world_.DestroyActor(entry->root, entry->hold);
+            break;
+        case Roots::LevelScript:
+            destroyed = world_.DestroyLevelScript(entry->root, entry->hold);
             break;
         case Roots::Component:
             destroyed = world_.DestroyComponent(entry->root, entry->hold);
@@ -698,13 +703,12 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
                 restored = Result<void>::Failure(revived.Error());
             }
         } else {
-            auto revived = roots_ == Roots::Actor
-                               ? world_.RestoreActor(entry->owner, entry->snapshot.View(),
-                                                     entry->imports.View(), entry->hold,
-                                                     entry->position, loaded)
-                               : world_.RestoreComponent(entry->owner, entry->snapshot.View(),
-                                                         entry->imports.View(), entry->hold,
-                                                         entry->position, loaded);
+            const auto restore = roots_ == Roots::Actor         ? &World::RestoreActor
+                                 : roots_ == Roots::LevelScript ? &World::RestoreLevelScript
+                                                                : &World::RestoreComponent;
+            auto revived =
+                (world_.*restore)(entry->owner, entry->snapshot.View(), entry->imports.View(),
+                                  entry->hold, entry->position, loaded);
             if (!revived) {
                 restored = Result<void>::Failure(revived.Error());
             }

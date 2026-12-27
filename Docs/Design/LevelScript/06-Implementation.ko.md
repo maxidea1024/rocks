@@ -43,7 +43,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 2. 클래스: 등록됐고 `LevelScript` 파생이며 Abstract가 아니고 만들 수 있어야 한다. 아니면 Error 한 줄 뒤 `InvalidArgument`이고 아무것도 바뀌지 않는다.
 3. 새 것을 만든다: `SpawnActorPlaced`(영속 목록 끝 — UE `RegenerateLevelScriptActor`도 새로 spawn한다, `Level.cpp:5095-5141`) → PrimitiveComponent 검사(11.4절) → label `LevelScript` → `FinishSpawning`(편집 World라 게임 hook은 없다). 어느 단계든 실패하면 새 것을 지우고 그 오류다. 옛 것은 그대로다.
 4. 바꿔 단다: `levelScript_`를 새 handle로 대입하고(대입이 옛 간선을 끊는다) 레코드를 고친 뒤, 옛 것을 파괴 요청한다(`DestroyActorFor` — 간선은 이미 끊겼다). 파괴는 다음 정리 단계(Tick·`Settle`)가 한다.
-5. 같은 클래스를 다시 줘도 바꾼다(UE와 같다 — 값을 처음으로 돌린다). undo는 LS4가 정한다(지금 API는 기록을 남기지 않는다).
+5. 같은 클래스를 다시 줘도 바꾼다(UE와 같다 — 값을 처음으로 돌린다). 이 API는 기록을 남기지 않는다. 되돌릴 수 있는 바꾸기는 `SetLevelScriptRecorded`다(11.10절).
 
 ### 11.4 거부와 간선 끊기(LS1a)
 
@@ -51,7 +51,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 |---|---|---|
 | `SpawnActor`·`SpawnActorDeferred` | `LevelScript` 파생 클래스면 `InvalidArgument`(타입 `IsA` 한 번 — 만들기 전) | Error `LevelScriptSpawnRejected` |
 | `AdoptActors`(prefab spawn·붙여넣기·복제) | 묶음에 LevelScript Actor가 있으면 `InvalidArgument`(바꾸지 않는다) | Error `LevelScriptSpawnRejected` |
-| `RestoreActor`(구조 되살리기) | 되살린 Actor가 LevelScript면 `InvalidArgument`(삭제가 막혀 있으니 정상 경로에는 없다 — LS4 undo가 따로 정한다) | Error `LevelScriptSpawnRejected` |
+| `RestoreActor`(구조 되살리기) | 되살린 Actor가 LevelScript면 `InvalidArgument`(레벨 스크립트는 `RestoreLevelScript`가 되살린다 — 11.10절) | Error `LevelScriptSpawnRejected` |
 | `DestroyActor`(두 overload)·`RequestDestroy`·수명 만료·KillZ | 보호된 LevelScript(Level 레코드의 것, 생성 중 아님, Level이 파괴 대기 아님)면 `InvalidArgument`. 스크립트 진입 안이어도 요청 때 거부한다(지연 큐에 넣지 않는다) | Warning `LevelScriptDestroyRejected` — LevelScript instance마다 한 번 |
 | `AddComponent`(재생성 포함) | 대상이 LevelScript이고 타입이 `PrimitiveComponent` 파생이면 `InvalidArgument` | Error `LevelScriptCollider` |
 | `SetLevelScript`·편입·재생성 | 선언 subobject·저장 Component에 PrimitiveComponent가 있으면 그 경로의 실패(11.3·11.5·11.7절) | Error `LevelScriptCollider` |
@@ -123,12 +123,17 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | 단계 | 내용 | 기다리는 것 |
 |---|---|---|
 | LS4a | 이름 계산(`LevelScriptNames` — 4.8절 "생성 경로"의 구간 바꾸기, 예약 이름, 충돌 번호, 필드 이름). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-27) |
-| LS4b | Outliner "레벨 스크립트" 항목과 Details 편집, 명령 거부(4.1절), 레벨 스크립트 제거, `SetLevelScript`의 undo 기록 | Strata ME7–ME9 push |
+| LS4b | Outliner "레벨 스크립트" 항목과 Details 편집, 명령 거부(4.1절), 레벨 스크립트 제거 | Strata ME7–ME9 push |
+| LS4b1 | 되돌리기 기반: `World::DestroyLevelScript`·`RestoreLevelScript`, `SetLevelScriptRecorded`(아래). 화면을 모른다. LS4b보다 먼저 한다 | 끝(2026-12-27) |
 | LS4c | 레벨 스크립트 열기: 템플릿 파일 만들기, 컴파일 완료 통지 뒤 `SetLevelScript`, 편집기로 열기, 프로젝트 설정 `DefaultLevelScriptClass` | LS4b |
 | LS4d | 참조 추가와 이벤트 추가: LSP `sparks.levelScript.addReference`·`addEvent` | LS4c, Sparks 세션과 명령 형식 합의 |
 | LS4e | 창 self-test와 스냅숏 확인 | LS4d |
 
-- undo는 구조 기록이다. 옛 LevelScript를 붙잡는 World API가 필요하면 이 단계에서 World에 더한다.
+- **되돌리기(LS4b1)**: 바꾸기 하나는 구조 기록 둘이다 — 옛것을 없앤 기록과 새것을 만든 기록. 액터의 기록(`SubtreeRecord` — [RocksStrata 17장](../RocksStrata/17-StructuralChanges.ko.md))을 그대로 쓰고 루트 종류 `LevelScript`만 더한다. 그래서 undo·redo가 같은 handle, 이름, Level 안의 자리, 값, 다른 객체가 가리키던 weak 참조를 되살린다.
+  - `World::DestroyLevelScript(actor, hold)`: `DestroyActor(actor, hold)`와 같고 레벨 스크립트만 받는다. `levelScript` 간선을 끊고 파괴 대기에 넣는다. Level의 레벨 스크립트가 아닌 액터는 `InvalidArgument`다. 편집 World 전용이다. 실패하면 간선도 그대로다.
+  - `World::RestoreLevelScript(level, …)`: `RestoreActor`와 같고, 되살린 뒤 `levelScript`를 잇는다. Level에 이미 하나가 있으면 `AlreadyExists`, 되살린 것이 LevelScript가 아니면 `TypeMismatch`, PrimitiveComponent가 있으면 `InvalidArgument`(`LevelScriptCollider`)다. 실패하면 되살린 것을 지우고 Level에는 레벨 스크립트가 없다.
+  - `SetLevelScriptRecorded(history, world, level, scriptClass)`(EditorBackend): 옛것이 있으면 없애고 기록한 뒤 새것을 만들고 기록한다. `levelScript`는 `actors`와 같은 장부 간선이라 강한 참조 끊기에 넣지 않는다. 클래스는 아무것도 바꾸기 전에 검사한다(`World::CheckSetLevelScript`). 새것을 만들다가 실패하면 옛것을 없앤 기록이 Transaction에 남으므로, 다른 기록 진입점처럼 호출자가 Transaction을 취소해 되돌린다.
+  - 옛것을 가리키던 강한 참조는 끊어 기록한다(액터 삭제와 같다). 새것으로 옮기지 않는다. 클래스가 다르면 맞는 참조인지 알 수 없다.
 - 같은 패키지의 최상위 선언, 그리고 Sparks가 이미 쓰는 타입 이름(`World`, `Actor` 등)은 클래스 이름 충돌로 본다. LS4c가 `PickLevelScriptName`의 질문에 넣는다.
 
 ### 11.11 시험(LS1)
