@@ -628,8 +628,11 @@ TEST(EnginePlume_PortReentrantApply) {
     rig.EditPort<PlumeFixtureTickPort>(
         copy, [](PlumeFixtureTickPort& port) noexcept { port.failInit = true; });
 
+    // 처리기 안의 다시 맞춤은 표시만 하고, 표는 처리기가 끝난 뒤 바뀐다(PUD297). 처리기 안에서 본
+    // 표 값(적용 중인 옛 값)과 끝난 뒤 값이 달라야 하고, 처리기가 바꾼 실행 객체(failInit 거짓)가
+    // 남아 다시 초기화가 성공해야 한다.
     int32 finished = 0;
-    const PlumePortRuntime* handlerRuntime = nullptr;
+    const PlumePortRuntime* inHandler = nullptr;
     rig.On(component, [&](EffectComponent& effect) noexcept {
         REQUIRE(effect.systemFinished.TryAddLambda([&](WeakObjectRef<EffectComponent>) noexcept {
             if (++finished != 1) {
@@ -639,9 +642,11 @@ TEST(EnginePlume_PortReentrantApply) {
             rig.EditPort<PlumeFixtureTickPort>(
                 copy, [](PlumeFixtureTickPort& port) noexcept { port.failInit = false; });
             rig.On(component, [&](EffectComponent& self) noexcept {
+                REQUIRE(self.UserPorts().Size() == 1);
+                inHandler = self.UserPorts()[0];
                 CHECK(self.RefreshUserPort(LoadPortShortName));
                 REQUIRE(self.UserPorts().Size() == 1);
-                handlerRuntime = self.UserPorts()[0];
+                CHECK(self.UserPorts()[0] == inHandler);
             });
         }));
     });
@@ -653,10 +658,13 @@ TEST(EnginePlume_PortReentrantApply) {
     CHECK(finished == 1);
     CHECK(logs.Count(LogLevel::Error, LoadPortInitError) == errorsBefore + 1);
     CHECK(!rig.IsActive(component));
-    REQUIRE(handlerRuntime != nullptr);
+    REQUIRE(inHandler != nullptr);
+    const PlumePortRuntime* applied = nullptr;
     rig.On(component, [&](EffectComponent& effect) noexcept {
         REQUIRE(effect.UserPorts().Size() == 1);
-        CHECK(effect.UserPorts()[0] == handlerRuntime);
+        applied = effect.UserPorts()[0];
+        CHECK(applied != nullptr);
+        CHECK(applied != inHandler);
         effect.ReinitializeSystem();
     });
     REQUIRE(rig.Tick());
@@ -664,7 +672,7 @@ TEST(EnginePlume_PortReentrantApply) {
     CHECK(logs.Count(LogLevel::Error, LoadPortInitError) == errorsBefore + 1);
     rig.On(component, [&](EffectComponent& effect) noexcept {
         REQUIRE(effect.UserPorts().Size() == 1);
-        CHECK(effect.UserPorts()[0] == handlerRuntime);
+        CHECK(effect.UserPorts()[0] == applied);
     });
 }
 

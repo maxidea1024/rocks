@@ -6,6 +6,7 @@
 #include <Platform/Memory.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeInputNodeProperties.generated.h>
+#include <PlumeSchema/PlumePinNames.h>
 #include <PlumeSchema/PlumePinValue.generated.h>
 #include <PlumeSchema/PlumePortCalls.h>
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
@@ -232,16 +233,19 @@ TEST(PlumeArrayPort_Upgrade) {
     REQUIRE(FindEntry(results, intAtomic) != nullptr);
     CHECK(FindEntry(results, intAtomic)->result == PlumePortUpgradeResult::NoUpgrade);
 
-    // SetArrayElem: 새 서명 핀 [멤버, SkipSet, Index, Value], SkipSet은 서술 기본값(값 없음 —
-    // 거짓)이고 간선·사용자 값은 남는다.
+    // SetArrayElem: 새 서명 핀 [Source, 멤버, SkipSet, Index, Value](쓰기 함수라 exec 핀이
+    // 앞이다 — UE bRequiresExecPin), SkipSet은 서술 기본값(값 없음 — 거짓)이고 간선·사용자 값은
+    // 남는다.
+    constexpr usize SetArrayElemInputs = 5;
     PlumeCallNodeProperties properties(env.objects.ObjectAllocator());
     LoadCall(env, *doc.Find(setValue), properties);
-    REQUIRE(properties.inputs.Size() == 4);
-    CHECK(properties.inputs[0].name == env.Intern(ArrayMemberPin));
-    CHECK(properties.inputs[1].name == env.Intern("SkipSet"));
-    CHECK(properties.inputs[1].type == env.Intern("bool"));
-    CHECK(properties.inputs[2].name == env.Intern("Index"));
-    CHECK(properties.inputs[3].name == env.Intern("Value"));
+    REQUIRE(properties.inputs.Size() == SetArrayElemInputs);
+    CHECK(properties.inputs[0].name == env.Intern(PlumeSourcePinName));
+    CHECK(properties.inputs[1].name == env.Intern(ArrayMemberPin));
+    CHECK(properties.inputs[2].name == env.Intern("SkipSet"));
+    CHECK(properties.inputs[2].type == env.Intern("bool"));
+    CHECK(properties.inputs[3].name == env.Intern("Index"));
+    CHECK(properties.inputs[4].name == env.Intern("Value"));
     CHECK(HasEdge(doc, port, "Output", setValue, ArrayMemberPin));
     CHECK(HasEdge(doc, index, "Output", setValue, "Index"));
     const nodegraph::GraphNode* node = doc.Find(setValue);
