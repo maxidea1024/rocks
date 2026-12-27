@@ -1,0 +1,437 @@
+#include "../../RenderBase/Tests/RegistryShaderSet.h"
+#include "../../RenderGraph/Tests/GraphTestSupport.h"
+
+#include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderData/RenderVirtualTextureVolumeDesc.h>
+#include <RenderData/SceneChangeList.h>
+#include <RenderGraph/GraphPassAccesses.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/RenderVirtualTextureVolumeTable.h>
+#include <Renderer/RuntimeVirtualTextures.h>
+#include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualTextureGpu.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+
+#include "CapturedLogs.h"
+
+// 볼륨에서 런타임 가상 텍스처를 만들고 바꾸는 규칙의 시험이다(Docs/Design/VirtualTexture 5.5절).
+// 기록 장치로 돌고, 그리는 쪽은 받은 페이지를 적기만 한다.
+using namespace rocks;
+using namespace rocks::render;
+using renderer_test::CapturedLogs;
+
+namespace runtime_virtual_textures_tests_file {
+
+constexpr RenderSceneId FirstScene{1, 1, 0};
+constexpr RenderSceneId SecondScene{1, 1, 1};
+constexpr RenderVirtualTextureId Texture{AssetId{Guid{0x5254, 1}}};
+constexpr char CreateError[] =
+    "Runtime virtual texture {Asset} could not be created ({Columns} x {Rows} tiles of {TileSize} "
+    "texels): {Error}. It keeps {Locked} coarse pages in a pool of {Megabytes} MB. Materials that "
+    "read it see no page";
+
+TraceScopeName PaintName("RuntimeVirtualTexturesTests.Paint");
+
+// 타일 4 × 4개이고 가장 거친 level은 한 타일이다. 1 MB 풀에는 타일 49개가 든다.
+RenderVirtualTextureVolumeDesc VolumeDesc() noexcept {
+    RenderVirtualTextureVolumeDesc desc;
+    desc.texture = Texture;
+    desc.values.content = VirtualTextureContent::BaseColor;
+    desc.values.tileSize = VirtualTextureTileSize::Texels64;
+    desc.values.tileCountLog2 = 2;
+    desc.localToWorld.scale = Vec3d(1000.0, 1000.0, 500.0);
+    desc.order = 1;
+    return desc;
+}
+
+struct RecordingPainter final : public RuntimeVirtualTexturePainter {
+    bool Prepare(const RuntimeVirtualTextureSurface& surface,
+                 const VirtualTexturePage&) noexcept override {
+        lastAsked = surface.shape.localToWorld.translation;
+        return ready;
+    }
+
+    Result<void> Paint(const RuntimeVirtualTextureSurface& surface,
+                       const VirtualTextureProduceContext& context,
+                       Span<const VirtualTexturePageTarget> pages) noexcept override {
+        painted += pages.Size();
+        lastSurface = surface;
+        GraphPassAccesses accesses(context.graph);
+        for (const GraphTexture& layer : context.layers) {
+            accesses.Texture(layer, graphics::ResourceAccess::CopyDestination);
+        }
+
+        auto pass = context.graph.AddPass(PaintName, GraphPassKind::Copy, GraphPassFlags::None,
+                                          accesses, [](GraphPassContext&) noexcept {});
+        return pass ? Result<void>::Success() : Result<void>::Failure(pass.Error());
+    }
+
+    bool ready = true;
+    usize painted = 0;
+    Vec3d lastAsked;
+    RuntimeVirtualTextureSurface lastSurface;
+};
+
+struct Bench {
+    Bench() noexcept {
+        graphs.device.MutableCaps().limits.textureSize2D = 16384;
+        graphs.device.MutableCaps().limits.texelBufferElements = 1u << 27;
+        settings.textures.poolSizeMegabytes = 1;
+        opened = registered && shaders.ready && textures.Open(shaders.set).IsOk();
+    }
+
+    ~Bench() {
+        textures.Release(graphs.device, retired);
+    }
+
+    static bool Register(shader::ShaderTypeRegistry& registry) noexcept {
+        return registry.Register(EngineShaderTypes()) && registry.Register(RendererShaderTypes()) &&
+               registry.RegisterVertexInputTypes(RendererVertexInputTypes()) && registry.Freeze();
+    }
+
+    static bool Apply(RenderVirtualTextureVolumeTable& table,
+                      const SceneChangeList& changes) noexcept {
+        if (!table.Reserve(changes)) {
+            return false;
+        }
+
+        table.Apply(changes);
+        table.Choose(true);
+        return true;
+    }
+
+    static RenderVirtualTextureVolumeId VolumeId(uint32 index) noexcept {
+        return RenderVirtualTextureVolumeId{SlotHandle{index, 1}};
+    }
+
+    bool Add(const RenderVirtualTextureVolumeDesc& desc, uint32 index = 0) noexcept {
+        const RenderVirtualTextureVolumeAdd add{VolumeId(index), desc};
+        SceneChangeList changes;
+        changes.virtualTextureVolumeAdds = Span<const RenderVirtualTextureVolumeAdd>(&add, 1);
+        return Apply(volumes, changes);
+    }
+
+    bool Change(const RenderVirtualTextureVolumeDesc& desc, uint32 index = 0) noexcept {
+        const RenderVirtualTextureVolumeUpdate update{VolumeId(index), desc};
+        SceneChangeList changes;
+        changes.virtualTextureVolumeUpdates =
+            Span<const RenderVirtualTextureVolumeUpdate>(&update, 1);
+        return Apply(volumes, changes);
+    }
+
+    bool Remove(uint32 index = 0) noexcept {
+        const RenderVirtualTextureVolumeId id = VolumeId(index);
+        SceneChangeList changes;
+        changes.virtualTextureVolumeRemoves = Span<const RenderVirtualTextureVolumeId>(&id, 1);
+        return Apply(volumes, changes);
+    }
+
+    // 프레임 하나를 돈다. 그래프까지 성공했는지를 돌려준다.
+    bool Frame() noexcept {
+        RenderGraph graph(graphs.Next());
+        const SceneGpuFrame frame{graphs.device, graphs.handles, graph,       cache,
+                                  shaders.set,   retired,        graphs.frame};
+        textures.SetSettings(settings.textures);
+        textures.BeginFrame(frame);
+        runtimeTextures.Update(frame, scene, volumes, settings, textures);
+        textures.Update(scene, frame.number);
+        const bool succeeded = textures.AddPasses(frame).IsOk() && graph.Execute().IsOk();
+        textures.Complete(succeeded);
+        return succeeded;
+    }
+
+    bool Frames(uint32 count) noexcept {
+        for (uint32 index = 0; index < count; ++index) {
+            if (!Frame()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    VirtualTextureId Visible(RenderVirtualTextureId texture = Texture) const noexcept {
+        return runtimeTextures.Visible(scene, texture);
+    }
+
+    VirtualTextureId Preparing(RenderVirtualTextureId texture = Texture) const noexcept {
+        return runtimeTextures.Preparing(scene, texture);
+    }
+
+    testing::GraphBench graphs;
+    shader::ShaderTypeRegistry registry{graphs.allocator};
+    bool registered = Register(registry);
+    testing::RegistryShaderSet shaders{graphs.allocator, graphs.device, registry};
+    PipelineCache cache{graphs.allocator, graphs.device};
+    Array<RenderHandle> retired{graphs.allocator};
+    test::NFailAllocator memory{graphs.allocator};
+    RuntimeVirtualTextureSettings settings;
+    RenderVirtualTextureVolumeTable volumes{graphs.allocator};
+    RecordingPainter painter;
+    VirtualTextureGpu textures{memory};
+    RuntimeVirtualTextures runtimeTextures{memory, painter};
+    RenderSceneId scene = FirstScene;
+    bool opened = false;
+};
+
+} // namespace runtime_virtual_textures_tests_file
+
+using namespace runtime_virtual_textures_tests_file;
+
+TEST(RuntimeVirtualTextures_MakesTheTextureOfAVolume) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Frame());
+    CHECK(bench.Preparing().IsNull() && bench.Visible().IsNull());
+
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    desc.localToWorld.translation = Vec3d(10.0, 20.0, 30.0);
+    desc.localToWorld.scale.y = 500.0;
+    REQUIRE(bench.Add(desc) && bench.Frame());
+    const VirtualTextureId made = bench.Preparing();
+    CHECK(!made.IsNull() && bench.Visible().IsNull());
+    CHECK(bench.painter.painted == 1);
+    CHECK(bench.painter.lastSurface.texture == Texture &&
+          bench.painter.lastSurface.scene == FirstScene);
+    CHECK(bench.painter.lastSurface.shape.localToWorld.translation == Vec3d(10.0, 20.0, 30.0));
+    CHECK(bench.painter.lastSurface.shape.tiles == IntVec2(4, 2));
+    CHECK(bench.painter.lastSurface.shape.maxLevel == 2);
+
+    // 잠근 페이지가 그려진 다음 프레임부터 보인다.
+    REQUIRE(bench.Frame());
+    CHECK(bench.Visible() == made && bench.Preparing().IsNull());
+    REQUIRE(bench.Frames(3));
+    CHECK(bench.Visible() == made && bench.painter.painted == 1);
+}
+
+TEST(RuntimeVirtualTextures_KeepsTheOldTextureUntilTheNewOneIsReady) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(2));
+    const VirtualTextureId first = bench.Visible();
+    REQUIRE(!first.IsNull());
+
+    // 끄는 동안에는 프레임마다 바뀐다. 새것을 만들지 않는다.
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    for (uint32 step = 1; step <= 4; ++step) {
+        desc.localToWorld.translation.x = 10.0 * step;
+        REQUIRE(bench.Change(desc) && bench.Frame());
+        CHECK(bench.Visible() == first && bench.Preparing().IsNull());
+    }
+
+    // 멈춘 다음 프레임에 만든다. 그리지 못하는 동안에도 옛것이 보인다.
+    bench.painter.ready = false;
+    REQUIRE(bench.Frame());
+    const VirtualTextureId second = bench.Preparing();
+    CHECK(!second.IsNull() && bench.Visible() == first);
+    uint32 visited = 0;
+    bench.runtimeTextures.ForEach(FirstScene, Texture,
+                                  [&](VirtualTextureId id, const RuntimeVirtualTextureSurface&) {
+                                      CHECK(id == (visited == 0 ? first : second));
+                                      ++visited;
+                                  });
+    CHECK(visited == 2);
+    REQUIRE(bench.Frames(3));
+    CHECK(bench.Visible() == first && bench.Preparing() == second);
+
+    bench.painter.ready = true;
+    REQUIRE(bench.Frames(2));
+    CHECK(bench.Visible() == second && bench.Preparing().IsNull());
+    CHECK(!bench.textures.System().Contains(first));
+    CHECK(bench.painter.lastSurface.shape.localToWorld.translation.x == 40.0);
+}
+
+TEST(RuntimeVirtualTextures_ShowsAVolumeThatNeverStops) {
+    Bench bench;
+    CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    REQUIRE(bench.opened && bench.Add(desc));
+    // 첫 프레임부터 프레임마다 움직인다. 그리는 쪽이 늦어도 처음 만든 것을 버리지 않는다.
+    bench.painter.ready = false;
+    REQUIRE(bench.Frame());
+    const VirtualTextureId first = bench.Preparing();
+    REQUIRE(!first.IsNull());
+    for (uint32 step = 1; step <= 8; ++step) {
+        bench.painter.ready = step >= 3;
+        desc.localToWorld.translation.x = 10.0 * step;
+        REQUIRE(bench.Change(desc) && bench.Frame());
+        CHECK(step < 4 ? bench.Preparing() == first && bench.Visible().IsNull()
+                       : bench.Visible() == first && bench.Preparing().IsNull());
+    }
+
+    CHECK(captured.CountAll(LogLevel::Info) == 1);
+    REQUIRE(bench.Frames(2));
+    CHECK(!bench.Visible().IsNull() && bench.Visible() != first);
+    CHECK(bench.painter.lastSurface.shape.localToWorld.translation.x == 80.0);
+}
+
+TEST(RuntimeVirtualTextures_DropsWhatItPreparedWhenTheVolumeChangesAgain) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(2));
+    const VirtualTextureId first = bench.Visible();
+    bench.painter.ready = false;
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    desc.values.tileCountLog2 = 3;
+    REQUIRE(bench.Change(desc) && bench.Frames(2));
+    const VirtualTextureId second = bench.Preparing();
+    REQUIRE(!second.IsNull());
+
+    // 다른 값이 오고 멈추면 버리고 새로 만든다.
+    desc.values.tileCountLog2 = 1;
+    REQUIRE(bench.Change(desc) && bench.Frame());
+    CHECK(bench.Preparing() == second);
+    REQUIRE(bench.Frame());
+    const VirtualTextureId third = bench.Preparing();
+    CHECK(!third.IsNull() && third != second && bench.Visible() == first);
+    CHECK(!bench.textures.System().Contains(second));
+
+    // 처음 값으로 돌아오면 있던 것을 그대로 쓴다.
+    REQUIRE(bench.Change(VolumeDesc()) && bench.Frame());
+    CHECK(bench.Preparing().IsNull() && bench.Visible() == first);
+    CHECK(!bench.textures.System().Contains(third));
+}
+
+TEST(RuntimeVirtualTextures_KeepsTheTextureWhenThePictureIsTheSame) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(2));
+    const VirtualTextureId first = bench.Visible();
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    desc.hidePrimitives = true;
+    desc.scalabilityGroup = 1;
+    REQUIRE(bench.Change(desc) && bench.Frames(3));
+    CHECK(bench.Visible() == first && bench.Preparing().IsNull());
+
+    // 이 그룹의 타일 수를 줄이면 새로 만든다.
+    bench.settings.tileCountBias[1] = -1;
+    REQUIRE(bench.Frames(3));
+    CHECK(!bench.Visible().IsNull() && bench.Visible() != first);
+    CHECK(bench.painter.lastSurface.shape.tiles == IntVec2(2, 2));
+}
+
+TEST(RuntimeVirtualTextures_RemovesTheOldTextureFirstWhenBothDoNotFit) {
+    Bench bench;
+    CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    // 16페이지를 모두 잠근다. 타일 49개의 풀은 32개를 잠그지 못한다.
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    desc.values.removeLowMips = 2;
+    REQUIRE(bench.opened && bench.Add(desc) && bench.Frames(2));
+    const VirtualTextureId first = bench.Visible();
+    REQUIRE(!first.IsNull());
+    desc.localToWorld.translation.x = 100.0;
+    REQUIRE(bench.Change(desc) && bench.Frames(2));
+    CHECK(bench.Visible().IsNull() && !bench.Preparing().IsNull());
+    CHECK(!bench.textures.System().Contains(first));
+    REQUIRE(bench.Frame());
+    CHECK(!bench.Visible().IsNull());
+    CHECK(captured.CountAll(LogLevel::Error) == 0);
+}
+
+TEST(RuntimeVirtualTextures_ReportsAFailureOnceAndTriesAgainWithMoreRoom) {
+    Bench bench;
+    CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(2));
+    REQUIRE(!bench.Visible().IsNull());
+    // 64페이지를 잠글 자리가 없다. 옛것도 없앤다.
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    desc.values.tileCountLog2 = 3;
+    desc.values.removeLowMips = 3;
+    REQUIRE(bench.Change(desc) && bench.Frames(5));
+    CHECK(bench.Visible().IsNull() && bench.Preparing().IsNull());
+    CHECK(captured.Count(LogLevel::Error, CreateError) == 1);
+    // 자리만 옮기면 까닭이 같다.
+    for (uint32 step = 1; step <= 4; ++step) {
+        desc.localToWorld.translation.x = 10.0 * step;
+        REQUIRE(bench.Change(desc) && bench.Frame());
+    }
+
+    // 다른 가상 텍스처가 없어져도 자리가 모자라면 조용하다.
+    RenderVirtualTextureVolumeDesc other = VolumeDesc();
+    other.texture = RenderVirtualTextureId{AssetId{Guid{0x5254, 2}}};
+    REQUIRE(bench.Add(other, 1) && bench.Frames(2));
+    CHECK(!bench.Visible(other.texture).IsNull());
+    REQUIRE(bench.Remove(1) && bench.Frames(3));
+    CHECK(bench.Visible().IsNull() && bench.Preparing().IsNull());
+    CHECK(captured.CountAll(LogLevel::Error) == 1);
+
+    bench.settings.textures.poolSizeMegabytes = 4;
+    REQUIRE(bench.Frames(2));
+    CHECK(!bench.Visible().IsNull());
+
+    // 타일 수가 바뀐 실패는 다시 알린다.
+    desc.values.tileCountLog2 = 5;
+    desc.values.removeLowMips = 5;
+    REQUIRE(bench.Change(desc) && bench.Frames(4));
+    CHECK(bench.Visible().IsNull());
+    CHECK(captured.Count(LogLevel::Error, CreateError) == 2);
+}
+
+TEST(RuntimeVirtualTextures_RemovesWhatHasNoVolume) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(2));
+    const VirtualTextureId first = bench.Visible();
+    bench.settings.enabled = false;
+    REQUIRE(bench.Frame());
+    CHECK(bench.Visible().IsNull() && !bench.textures.System().Contains(first));
+    bench.settings.enabled = true;
+    REQUIRE(bench.Frames(2));
+    const VirtualTextureId second = bench.Visible();
+    CHECK(!second.IsNull());
+
+    REQUIRE(bench.Remove() && bench.Frame());
+    CHECK(bench.Visible().IsNull() && !bench.textures.System().Contains(second));
+}
+
+TEST(RuntimeVirtualTextures_FollowsTheChosenVolume) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(2));
+    RenderVirtualTextureVolumeDesc other = VolumeDesc();
+    other.localToWorld.translation.x = 500.0;
+    other.order = 2;
+    REQUIRE(bench.Add(other, 1) && bench.Frames(4));
+    CHECK(!bench.Visible().IsNull());
+    CHECK(bench.painter.lastSurface.shape.localToWorld.translation.x == 500.0);
+    REQUIRE(bench.Remove(1) && bench.Frames(4));
+    CHECK(!bench.Visible().IsNull());
+    CHECK(bench.painter.lastSurface.shape.localToWorld.translation.x == 0.0);
+}
+
+TEST(RuntimeVirtualTextures_ScenesDoNotShareTextures) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(2));
+    const VirtualTextureId first = bench.Visible();
+    bench.scene = SecondScene;
+    REQUIRE(bench.Frames(2));
+    const VirtualTextureId second = bench.Visible();
+    CHECK(!second.IsNull() && second != first);
+    CHECK(bench.runtimeTextures.Visible(FirstScene, Texture) == first);
+
+    bench.textures.RemoveScene(bench.graphs.device, SecondScene, bench.retired);
+    bench.runtimeTextures.RemoveScene(SecondScene);
+    CHECK(bench.Visible().IsNull());
+    CHECK(bench.runtimeTextures.Visible(FirstScene, Texture) == first);
+    REQUIRE(bench.Frames(2));
+    CHECK(!bench.Visible().IsNull());
+}
+
+TEST(RuntimeVirtualTextures_RecoversFromEveryAllocationFailure) {
+    for (uint64 failAt = 1; failAt < 200; ++failAt) {
+        Bench bench;
+        REQUIRE(bench.opened && bench.Add(VolumeDesc()));
+        bench.memory.FailOnAttempt(failAt);
+        (void)bench.Frame();
+        (void)bench.Frame();
+        const bool failed = bench.memory.Attempts() >= failAt;
+        bench.memory.DisableFailure();
+        REQUIRE(bench.Frames(4));
+        CHECK(!bench.Visible().IsNull() && bench.Preparing().IsNull());
+        if (!failed) {
+            return;
+        }
+    }
+
+    CHECK(false);
+}

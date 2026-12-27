@@ -39,12 +39,6 @@ float PagesPerUnit(uint32 pages, uint32 level) noexcept {
     return static_cast<float>(pages) / static_cast<float>(1u << level);
 }
 
-// 잠글 페이지는 풀의 일부까지만 받는다. 나머지는 움직이는 페이지의 자리다.
-bool LocksFit(uint64 locked, uint32 capacity) noexcept {
-    return static_cast<float>(locked) <=
-           static_cast<float>(capacity) * VirtualTexturePool::LockedUpperBound;
-}
-
 } // namespace
 
 VirtualTextureSystem::VirtualTextureSystem(Allocator& allocator) noexcept
@@ -129,6 +123,12 @@ uint32 VirtualTextureSystem::LockedPageCount(const VirtualTextureDesc& desc) noe
     return PagesAt(desc.columns, desc.maxLevel) * PagesAt(desc.rows, desc.maxLevel);
 }
 
+// 잠글 페이지는 풀의 일부까지만 받는다. 나머지는 움직이는 페이지의 자리다.
+bool VirtualTextureSystem::LocksFit(uint64 locked, uint32 capacity) noexcept {
+    return static_cast<float>(locked) <=
+           static_cast<float>(capacity) * VirtualTexturePool::LockedUpperBound;
+}
+
 bool VirtualTextureSystem::LockedPagesFit(const VirtualTextureDesc& desc) const noexcept {
     const VirtualTexturePool* pool = pools_.Find(desc.pool.slot);
     if (pool == nullptr) {
@@ -136,6 +136,21 @@ bool VirtualTextureSystem::LockedPagesFit(const VirtualTextureDesc& desc) const 
     }
 
     return LocksFit(LockedPagesOf(desc.pool) + LockedPageCount(desc), pool->Capacity());
+}
+
+bool VirtualTextureSystem::HasFreeSpace(const RenderSceneId& scene) const noexcept {
+    const SceneState* state = FindScene(scene);
+    if (state == nullptr) {
+        return true;
+    }
+
+    for (const VirtualTextureId& id : state->spaces) {
+        if (id.IsNull()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 uint64 VirtualTextureSystem::LockedPagesOf(VirtualTexturePoolId pool) const noexcept {

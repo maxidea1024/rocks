@@ -128,6 +128,29 @@ RuntimeVirtualTexturePriority(const RuntimeVirtualTextureValues& values) noexcep
     return VirtualTexturePriority::Normal;
 }
 
+const char* VirtualTextureContentName(VirtualTextureContent content) noexcept {
+    switch (content) {
+    case VirtualTextureContent::BaseColor:
+        return "BaseColor";
+    case VirtualTextureContent::Mask4:
+        return "Mask4";
+    case VirtualTextureContent::BaseColorNormalRoughness:
+        return "BaseColorNormalRoughness";
+    case VirtualTextureContent::BaseColorNormalSpecular:
+        return "BaseColorNormalSpecular";
+    case VirtualTextureContent::BaseColorNormalSpecularYCoCg:
+        return "BaseColorNormalSpecularYCoCg";
+    case VirtualTextureContent::BaseColorNormalSpecularMaskYCoCg:
+        return "BaseColorNormalSpecularMaskYCoCg";
+    case VirtualTextureContent::WorldHeight:
+        return "WorldHeight";
+    case VirtualTextureContent::Displacement:
+        return "Displacement";
+    }
+
+    return "Unknown";
+}
+
 uint32 RuntimeVirtualTextureLayerCount(VirtualTextureContent content) noexcept {
     switch (content) {
     case VirtualTextureContent::BaseColor:

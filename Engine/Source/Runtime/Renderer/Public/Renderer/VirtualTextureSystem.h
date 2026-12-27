@@ -12,6 +12,7 @@
 #include <Renderer/VirtualTexturePage.h>
 #include <Renderer/VirtualTexturePageMap.h>
 #include <Renderer/VirtualTexturePool.h>
+#include <Renderer/VirtualTextureSettings.h>
 
 namespace rocks::render {
 
@@ -40,15 +41,6 @@ struct VirtualTextureDesc {
 struct VirtualTextureRegion {
     Vec2 min{0.0f, 0.0f};
     Vec2 max{1.0f, 1.0f};
-};
-
-// 한 프레임에 만드는 양과 타일을 놓는 규칙이다(Docs/Design/VirtualTexture 3.7절).
-struct VirtualTextureBudget {
-    uint32 pages = 2;
-    uint32 lockedPages = 64;
-    uint32 continuousUpdates = 1;
-    uint32 pageFreeThreshold = 15;
-    uint32 dirtyKeepFrames = 8;
 };
 
 // 이 프레임에 그릴 타일 하나다. 생산자가 page의 내용을 pool의 tile에 놓는다.
@@ -127,7 +119,12 @@ public:
     // 잠글 페이지가 풀에 들어가는지다. 아니면 가상 텍스처가 끝내 준비되지 않으므로 Add가 받지
     // 않는다. 풀은 있어야 한다.
     static uint32 LockedPageCount(const VirtualTextureDesc& desc) noexcept;
+    // 타일이 capacity개인 풀이 페이지 locked개를 잠글 수 있는지다.
+    static bool LocksFit(uint64 locked, uint32 capacity) noexcept;
     bool LockedPagesFit(const VirtualTextureDesc& desc) const noexcept;
+
+    // 이 장면에 가상 텍스처를 하나 더할 공간이 남았는지다.
+    bool HasFreeSpace(const RenderSceneId& scene) const noexcept;
 
     // 가상 텍스처를 더한다. 가장 거친 페이지가 모두 그려질 때까지 IsReady가 거짓이다. 오류: 모양이
     // 맞지 않거나 잠글 페이지가 풀에 들어가지 않으면 InvalidArgument, 풀이 없으면 StaleHandle, 이

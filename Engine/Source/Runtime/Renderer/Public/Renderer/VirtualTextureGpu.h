@@ -16,6 +16,7 @@
 #include <Renderer/ReadbackRing.h>
 #include <Renderer/VirtualTextureProducer.h>
 #include <Renderer/VirtualTextureSampling.h>
+#include <Renderer/VirtualTextureSettings.h>
 #include <Renderer/VirtualTextureSystem.h>
 
 namespace rocks::graphics {
@@ -25,20 +26,6 @@ class Device;
 namespace rocks::render {
 
 struct SceneGpuFrame;
-
-// 가상 텍스처의 설정이다(Docs/Design/VirtualTexture 3.7절).
-struct VirtualTextureSettings {
-    // 피드백 칸 하나가 맡는 화면 타일의 한 변이다. 2의 거듭제곱으로 올리고 4–64로 자른다.
-    uint32 feedbackTileSize = 16;
-    // 풀 하나의 크기다. 모양이 다른 풀은 따로 센다.
-    uint32 poolSizeMegabytes = 64;
-    // 풀이 모자라 더하는 값에 더한다. 클수록 흐리다.
-    float mipBias = 0.0f;
-    // level을 고를 때 화면에서 길게 늘어난 픽셀을 짧은 쪽에 맞추는 상한이다. 클수록 비스듬한 면이
-    // 선명하다. 1이면 긴 쪽에 맞춘다. 1–16으로 자른다.
-    uint32 maxAnisotropy = 8;
-    VirtualTextureBudget budget;
-};
 
 // 셰이더에 묶을 것이다. ready가 거짓이면 나머지는 비었고, 부르는 쪽이 대체 자원과 0인 상수를
 // 묶는다.
@@ -109,6 +96,13 @@ public:
     Result<VirtualTextureId> Add(const graphics::Device& device,
                                  const VirtualTexturePoolLayout& layout,
                                  const VirtualTextureDesc& desc, uint64 frame) noexcept;
+
+    // 지금 있는 것을 그대로 둔 채 Add할 자리가 있는지 본다. 로그를 남기지 않는다. 성공이면 Add는
+    // 할당에만 실패할 수 있다. desc의 모양은 옳아야 한다. 오류: layout이 장치에 맞지 않거나 잠글
+    // 페이지가 풀에 들어가지 않으면 InvalidArgument, 장면의 공간이 모자라면 CapacityExceeded. 다른
+    // 것을 없애거나 풀을 키우면 풀릴 수 있다.
+    Result<void> CheckRoom(const graphics::Device& device, const VirtualTexturePoolLayout& layout,
+                           const VirtualTextureDesc& desc) const noexcept;
 
     // 없으면 아무것도 하지 않는다. AddPasses와 Complete 사이에는 부르지 않는다.
     void Remove(VirtualTextureId texture, Array<RenderHandle>& retired) noexcept;

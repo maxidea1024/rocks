@@ -1,0 +1,279 @@
+#include <Renderer/RuntimeVirtualTextures.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Graphics/Device.h>
+#include <GraphicsTypes/PixelFormat.h>
+#include <RenderData/RenderVirtualTextureVolumeDesc.h>
+#include <Renderer/RenderVirtualTextureVolumeTable.h>
+#include <Renderer/RendererLog.h>
+#include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualTextureGpu.h>
+
+// 볼륨에서 런타임 가상 텍스처를 만들고 바꾼다(Docs/Design/VirtualTexture 5.5절, UE
+// FRuntimeVirtualTextureSceneProxy).
+namespace rocks::render {
+
+namespace {
+
+bool SameTransform(const Transform& left, const Transform& right) noexcept {
+    return left.rotation == right.rotation && left.translation == right.translation &&
+           left.scale == right.scale;
+}
+
+// 만들 수 있는지를 정하는 값이 같은지다. 자리만 옮긴 것은 같다.
+bool SameRoom(const RuntimeVirtualTextureShape& left,
+              const RuntimeVirtualTextureShape& right) noexcept {
+    return left.layout == right.layout && left.tiles == right.tiles &&
+           left.maxLevel == right.maxLevel;
+}
+
+RuntimeVirtualTextureShape ShapeOf(const graphics::Device& device,
+                                   const RenderVirtualTextureVolumeDesc& volume,
+                                   const RuntimeVirtualTextureSettings& settings) noexcept {
+    RuntimeVirtualTextureShape shape;
+    shape.values = volume.values;
+    shape.localToWorld = volume.localToWorld;
+    shape.layout = ChooseRuntimeVirtualTextureLayout(device, volume.values);
+    shape.tiles = RuntimeVirtualTextureTiles(volume.values, volume.localToWorld.scale.x,
+                                             volume.localToWorld.scale.y,
+                                             settings.TileCountBias(volume.scalabilityGroup));
+    shape.maxLevel = RuntimeVirtualTextureMaxLevel(volume.values, shape.tiles);
+    return shape;
+}
+
+VirtualTextureDesc DescOf(const RenderSceneId& scene,
+                          const RuntimeVirtualTextureShape& shape) noexcept {
+    VirtualTextureDesc desc;
+    desc.scene = scene;
+    desc.columns = static_cast<uint32>(shape.tiles.x);
+    desc.rows = static_cast<uint32>(shape.tiles.y);
+    desc.maxLevel = shape.maxLevel;
+    desc.priority = static_cast<uint8>(RuntimeVirtualTexturePriority(shape.values));
+    desc.continuousUpdate = shape.values.continuousUpdate;
+    return desc;
+}
+
+void ReportCreated(RenderVirtualTextureId texture,
+                   const RuntimeVirtualTextureShape& shape) noexcept {
+    constexpr uint64 BytesPerMegabyte = 1024 * 1024;
+    const VirtualTexturePoolLayout& pool = shape.layout.pool;
+    Log::Info(LogRenderer,
+              "Runtime virtual texture {Asset}: {Content}, {Columns} x {Rows} tiles of {TileSize} "
+              "texels, {LayerCount} layers from {Format}, compression {Compression}, {Megabytes} "
+              "MB if every tile was in memory",
+              texture.asset, VirtualTextureContentName(shape.values.content), shape.tiles.x,
+              shape.tiles.y, pool.tileSize, pool.layerCount,
+              graphics::PixelFormatName(pool.layers[0]),
+              RuntimeVirtualTextureCompressionName(shape.layout.compression),
+              RuntimeVirtualTextureByteCount(pool, shape.tiles, shape.maxLevel) / BytesPerMegabyte);
+}
+
+} // namespace
+
+bool RuntimeVirtualTextureShape::operator==(
+    const RuntimeVirtualTextureShape& other) const noexcept {
+    return values == other.values && SameTransform(localToWorld, other.localToWorld) &&
+           layout == other.layout && tiles == other.tiles && maxLevel == other.maxLevel;
+}
+
+RuntimeVirtualTextures::RuntimeVirtualTextures(Allocator& allocator,
+                                               RuntimeVirtualTexturePainter& painter) noexcept
+    : allocator_(&allocator), painter_(&painter), entries_(allocator) {
+}
+
+const RuntimeVirtualTextures::Entry*
+RuntimeVirtualTextures::Find(const RenderSceneId& scene,
+                             RenderVirtualTextureId texture) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (entry.scene == scene && entry.texture == texture) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+RuntimeVirtualTextures::Entry*
+RuntimeVirtualTextures::Find(const RenderSceneId& scene, RenderVirtualTextureId texture) noexcept {
+    for (Entry& entry : entries_) {
+        if (entry.scene == scene && entry.texture == texture) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+VirtualTextureId RuntimeVirtualTextures::Visible(const RenderSceneId& scene,
+                                                 RenderVirtualTextureId texture) const noexcept {
+    const Entry* entry = Find(scene, texture);
+    return entry != nullptr && entry->visible ? entry->visible->id : VirtualTextureId{};
+}
+
+VirtualTextureId RuntimeVirtualTextures::Preparing(const RenderSceneId& scene,
+                                                   RenderVirtualTextureId texture) const noexcept {
+    const Entry* entry = Find(scene, texture);
+    return entry != nullptr && entry->preparing ? entry->preparing->id : VirtualTextureId{};
+}
+
+void RuntimeVirtualTextures::RemoveScene(const RenderSceneId& scene) noexcept {
+    for (usize index = entries_.Size(); index > 0; --index) {
+        if (entries_[index - 1].scene == scene) {
+            (void)entries_.TryRemoveAt(index - 1);
+        }
+    }
+}
+
+void RuntimeVirtualTextures::Drop(UniquePtr<Instance>& instance, VirtualTextureGpu& textures,
+                                  Array<RenderHandle>& retired) noexcept {
+    if (!instance) {
+        return;
+    }
+
+    textures.Remove(instance->id, retired);
+    instance.Reset();
+}
+
+void RuntimeVirtualTextures::DropUnused(const RenderSceneId& scene,
+                                        const RenderVirtualTextureVolumeTable& volumes,
+                                        bool enabled, VirtualTextureGpu& textures,
+                                        Array<RenderHandle>& retired) noexcept {
+    for (usize index = entries_.Size(); index > 0; --index) {
+        Entry& entry = entries_[index - 1];
+        if (!(entry.scene == scene) || (enabled && volumes.FindActive(entry.texture) != nullptr)) {
+            continue;
+        }
+
+        Drop(entry.preparing, textures, retired);
+        Drop(entry.visible, textures, retired);
+        (void)entries_.TryRemoveAt(index - 1);
+    }
+}
+
+Result<void> RuntimeVirtualTextures::Create(const SceneGpuFrame& frame, Entry& entry,
+                                            VirtualTextureGpu& textures) noexcept {
+    VirtualTextureDesc desc = DescOf(entry.scene, entry.wanted);
+    const VirtualTexturePoolLayout& pool = entry.wanted.layout.pool;
+    Result<void> room = textures.CheckRoom(frame.device, pool, desc);
+    if (!room && entry.visible) {
+        Drop(entry.visible, textures, frame.retired);
+        room = textures.CheckRoom(frame.device, pool, desc);
+    }
+
+    if (!room) {
+        return room;
+    }
+
+    const RuntimeVirtualTextureSurface surface{entry.texture, entry.scene, entry.wanted};
+    auto instance = UniquePtr<Instance>::TryMake(*allocator_, surface, *painter_);
+    if (!instance) {
+        return Result<void>::Failure(instance.Error());
+    }
+
+    desc.producer = instance.Value().Get();
+    auto added = textures.Add(frame.device, pool, desc, frame.number);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    instance.Value()->id = added.Value();
+    entry.preparing = Move(instance.Value());
+    return Result<void>::Success();
+}
+
+void RuntimeVirtualTextures::UpdateEntry(const SceneGpuFrame& frame, Entry& entry,
+                                         const RuntimeVirtualTextureShape& shape,
+                                         VirtualTextureGpu& textures) noexcept {
+    const bool still = entry.wanted == shape;
+    if (!SameRoom(entry.wanted, shape)) {
+        entry.reported = false;
+    }
+
+    entry.wanted = shape;
+    if (entry.visible && entry.visible->surface.shape == shape) {
+        // 바꾸다가 되돌아왔으면 준비하던 것은 쓸 데가 없다.
+        Drop(entry.preparing, textures, frame.retired);
+        return;
+    }
+
+    if (entry.preparing && textures.System().IsReady(entry.preparing->id)) {
+        // 볼륨이 그 사이 움직였어도 보인다. 옛것보다 지금 모양에 가깝고, 버리면 움직이는 볼륨은
+        // 끝내 보이지 않는다.
+        Drop(entry.visible, textures, frame.retired);
+        entry.visible = Move(entry.preparing);
+        if (entry.visible->surface.shape == shape) {
+            return;
+        }
+    }
+
+    // 끄는 동안에는 프레임마다 모양이 바뀐다. 멈출 때까지 보이던 것과 준비하던 것을 그대로 둔다.
+    if (!still && (entry.visible || entry.preparing)) {
+        return;
+    }
+
+    if (entry.preparing) {
+        if (entry.preparing->surface.shape == shape) {
+            return;
+        }
+
+        Drop(entry.preparing, textures, frame.retired);
+    }
+
+    const Result<void> created = Create(frame, entry, textures);
+    if (created) {
+        entry.reported = false;
+        ReportCreated(entry.texture, shape);
+        return;
+    }
+
+    // 자리가 나거나 할당에 성공할 때까지 프레임마다 다시 본다.
+    Drop(entry.visible, textures, frame.retired);
+    if (!entry.reported) {
+        entry.reported = true;
+        Log::Error(LogRenderer,
+                   "Runtime virtual texture {Asset} could not be created ({Columns} x {Rows} tiles "
+                   "of {TileSize} texels): {Error}. It keeps {Locked} coarse pages in a pool of "
+                   "{Megabytes} MB. Materials that read it see no page",
+                   entry.texture.asset, shape.tiles.x, shape.tiles.y, shape.layout.pool.tileSize,
+                   ErrorCodeName(created.Error()),
+                   VirtualTextureSystem::LockedPageCount(DescOf(entry.scene, shape)),
+                   textures.Settings().poolSizeMegabytes);
+    }
+}
+
+void RuntimeVirtualTextures::Update(const SceneGpuFrame& frame, const RenderSceneId& scene,
+                                    const RenderVirtualTextureVolumeTable& volumes,
+                                    const RuntimeVirtualTextureSettings& settings,
+                                    VirtualTextureGpu& textures) noexcept {
+    DropUnused(scene, volumes, settings.enabled, textures, frame.retired);
+    if (!settings.enabled) {
+        return;
+    }
+
+    for (const VirtualTextureVolumeChoice& choice : volumes.Choices()) {
+        const RenderVirtualTextureVolumeDesc& volume = volumes.Desc(choice.row);
+        const RuntimeVirtualTextureShape shape = ShapeOf(frame.device, volume, settings);
+        Entry* entry = Find(scene, choice.texture);
+        if (entry == nullptr) {
+            Entry created;
+            created.scene = scene;
+            created.texture = choice.texture;
+            created.wanted = shape;
+            if (auto added = entries_.TryPushBack(Move(created)); !added) {
+                // 다음 프레임에 다시 시도한다.
+                Log::Error(LogRenderer,
+                           "Runtime virtual texture {Asset} could not be listed: "
+                           "{Error}",
+                           choice.texture.asset, ErrorCodeName(added.Error()));
+                continue;
+            }
+
+            entry = &entries_[entries_.Size() - 1];
+        }
+
+        UpdateEntry(frame, *entry, shape, textures);
+    }
+}
+
+} // namespace rocks::render

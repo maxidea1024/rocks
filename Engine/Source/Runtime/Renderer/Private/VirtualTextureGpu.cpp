@@ -331,6 +331,31 @@ Result<VirtualTextureId> VirtualTextureGpu::Add(const graphics::Device& device,
     return added;
 }
 
+Result<void> VirtualTextureGpu::CheckRoom(const graphics::Device& device,
+                                          const VirtualTexturePoolLayout& layout,
+                                          const VirtualTextureDesc& desc) const noexcept {
+    using Out = Result<void>;
+    if (!system_.HasFreeSpace(desc.scene)) {
+        return Out::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (const PoolState& pool : pools_) {
+        if (pool.layout == layout) {
+            VirtualTextureDesc placed = desc;
+            placed.pool = pool.id;
+            return system_.LockedPagesFit(placed) ? Out::Success()
+                                                  : Out::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // Add가 만들 풀이다. 타일 0번은 쓰지 않는다.
+    const IntVec2 tiles = PoolTiles(device.Caps().limits, layout, settings_.poolSizeMegabytes);
+    const bool fits =
+        tiles.x != 0 && VirtualTextureSystem::LocksFit(VirtualTextureSystem::LockedPageCount(desc),
+                                                       static_cast<uint32>(tiles.x * tiles.y - 1));
+    return fits ? Out::Success() : Out::Failure(ErrorCode::InvalidArgument);
+}
+
 void VirtualTextureGpu::Remove(VirtualTextureId texture, Array<RenderHandle>& retired) noexcept {
     for (usize index = 0; index < textures_.Size(); ++index) {
         TextureState& state = textures_[index];

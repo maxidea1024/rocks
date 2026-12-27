@@ -92,16 +92,18 @@ CVar의 앞은 모두 `render.virtual_texture.`다.
 | --- | --- | --- |
 | `enabled` | true | 끄면 VTD14와 같은 상태다 |
 | `feedback_tile_size` | 16 | 피드백 한 칸이 맡는 화면 타일의 한 변. 2의 제곱으로 올리고 4–64로 자른다 |
-| `max_pages_per_frame` | 2, 에디터 32 | 프레임마다 만드는 타일 |
+| `max_pages_per_frame` | 2 | 프레임마다 만드는 타일 |
+| `max_pages_per_frame_in_editor` | 32 | 에디터의 화면에서 쓰는 위의 값. 고치는 동안 바로 보여야 하기 때문이다(UE의 `r.VT.MaxUploadsPerFrameInEditor`) |
 | `max_locked_pages_per_frame` | 64 | 프레임마다 만드는 잠글 타일 |
-| `max_continuous_updates_per_frame` | 1, 에디터 8 | 이어 고치기 |
+| `max_continuous_updates_per_frame` | 1 | 이어 고치기 |
+| `max_continuous_updates_per_frame_in_editor` | 8 | 에디터의 화면에서 쓰는 위의 값 |
 | `page_free_threshold` | 15 | 이 안에 쓴 타일은 빼지 않는다 |
 | `dirty_keep_mapped_frames` | 8 | 다시 그릴 타일을 옛 내용으로 두는 프레임 |
 | `pool_size_mb` | 64 | 풀 하나의 크기 |
 | `mip_bias` | 0 | 모든 가상 텍스처에 더하는 level |
 | `max_anisotropy` | 8 | level을 고를 때 비스듬한 면을 짧은 쪽 변화량에 맞추는 상한. 1–16으로 자른다. 1이면 긴 쪽에 맞춰 흐리다. 샘플러의 필터와 상관없이 쓴다(UE의 `r.VT.MaxAnisotropy`와 같은 뜻과 기본값) |
-| `anisotropic_filtering` | false | 켜면 풀의 샘플러가 비등방 필터를 쓴다. 상한은 `max_anisotropy`다(UE의 `r.VT.AnisotropicFiltering`) |
-| `tile_count_bias_0`–`_2` | 0 | 볼륨의 `scalabilityGroup`마다 줄일 타일 수(log2) |
+| `anisotropic_filtering` | false | VT5에서 더한다. 켜면 풀의 샘플러가 비등방 필터를 쓴다. 상한은 `max_anisotropy`다(UE의 `r.VT.AnisotropicFiltering`) |
+| `tile_count_bias_0`–`_2` | 0 | 볼륨의 `scalabilityGroup`마다 `tileCountLog2`에 더할 값. 음수면 줄어든다 |
 
 프레임마다의 수는 장면 하나의 몫이다. 한 프레임에 여러 장면을 그리면 장면마다 쓴다. `max_pages_per_frame`은 화면이 처음 나타날 때도 같다. 로딩 화면이 있는 게임은 미리 부르기로 채운다.
 

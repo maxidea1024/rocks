@@ -78,6 +78,9 @@ ROCKS_RENDERDATA_API uint32 RuntimeVirtualTextureMaxLevel(const RuntimeVirtualTe
 ROCKS_RENDERDATA_API VirtualTexturePriority
 RuntimeVirtualTexturePriority(const RuntimeVirtualTextureValues& values) noexcept;
 
+// 진단에 쓰는 이름이다("BaseColor" 등). 목록에 없는 종류면 "Unknown"이다.
+ROCKS_RENDERDATA_API const char* VirtualTextureContentName(VirtualTextureContent content) noexcept;
+
 // 종류의 layer 수(1–3)다. 목록에 없는 종류면 0이다.
 ROCKS_RENDERDATA_API uint32 RuntimeVirtualTextureLayerCount(VirtualTextureContent content) noexcept;
 
