@@ -154,7 +154,7 @@ EditorButtonOutcome CallEditorButton(ObjectRegistry& registry, const ObjectAcces
         return refused(prepared.Error());
     }
 
-    // C++ 함수의 쓰기는 볼 수 없으므로 대상 객체를 먼저 알린다(55장 13b-D8).
+    // 부르는 쪽이 대상 객체를 이미 빌려 두었을 수 있으므로 먼저 알린다(55장 13b-D8).
     if (auto noted = EditorScriptScope::NoteWrite(registry, object); !noted) {
         return refused(noted.Error());
     }

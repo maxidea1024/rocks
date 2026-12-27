@@ -51,6 +51,10 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         return Result<LevelAdoption>::Failure(ErrorCode::Busy);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Adopting a level"); !allowed) {
+        return Result<LevelAdoption>::Failure(allowed.Error());
+    }
+
     const ObjectHandle level = root.Handle();
     ObjectAccessScope scope(Access());
     auto unadopted =

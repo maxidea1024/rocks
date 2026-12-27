@@ -40,7 +40,7 @@ int32 PressesOf(ObjectRegistry& registry, ObjectHandle handle) noexcept {
     return target ? target.Value()->presses : -1;
 }
 
-// 알림을 세고, 알릴 때의 presses를 남기며, refuse가 None이 아니면 그 오류로 거부하는 관찰자다.
+// 알림을 세고, 마지막 확실한 쓰기의 객체와 그때의 presses를 남기며, 정한 오류로 거부하는 관찰자다.
 class RecordingObserver final : public EditorWriteObserver {
 public:
     explicit RecordingObserver(ObjectRegistry& registry) noexcept : registry_(registry) {
@@ -48,9 +48,21 @@ public:
 
     Result<void> OnBeforeWrite(ObjectHandle object,
                                EditorWriteCertainty certainty) noexcept override {
-        ++(certainty == EditorWriteCertainty::Writes ? writes : mayWrites);
+        // 여기서 빌리는 것은 다시 알려지지 않는다(다시 알려지면 끝나지 않는다).
+        const int32 presses = PressesOf(registry_, object);
+        if (certainty == EditorWriteCertainty::MayWrite) {
+            ++mayWrites;
+            if (object == watched && watchedPresses < 0) {
+                watchedPresses = presses;
+            }
+
+            return refuseBorrow == ErrorCode::None ? Result<void>::Success()
+                                                   : Result<void>::Failure(refuseBorrow);
+        }
+
+        ++writes;
         last = object;
-        pressesBefore = PressesOf(registry_, object);
+        pressesBefore = presses;
         return refuse == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(refuse);
     }
 
@@ -59,6 +71,10 @@ public:
     ObjectHandle last{};
     int32 pressesBefore = -1;
     ErrorCode refuse = ErrorCode::None;
+    ErrorCode refuseBorrow = ErrorCode::None;
+    // 처음 빌려질 때의 presses를 볼 객체다.
+    ObjectHandle watched{};
+    int32 watchedPresses = -1;
 
 private:
     ObjectRegistry& registry_;
@@ -151,18 +167,14 @@ TEST(EditorWriteObserver_ScopeDecidesWhoIsTold) {
 }
 
 // 처음 실패한 오류가 구간이 닫힐 때까지 남는다: 뒤의 알림은 관찰자에게 가지 않고 같은 오류이며,
-// 뒤의 거부가 그 오류를 바꾸지 않는다. MayWrite의 실패는 남지 않는다. 다음 구간은 깨끗하다.
+// 뒤의 거부가 그 오류를 바꾸지 않는다. MayWrite는 실패한 뒤에도 관찰자에게 간다(뒤에 바뀌는 객체도
+// 되돌려야 한다). 다음 구간은 깨끗하다.
 TEST(EditorWriteObserver_FirstFailureStays) {
     WriteBench bench;
     REQUIRE(bench.registered && !bench.Target().IsNull());
     RecordingObserver observer(bench.registry);
     {
         EditorScriptScope scope(bench.registry, observer);
-        observer.refuse = ErrorCode::NotFound;
-        EditorScriptScope::NoteMayWrite(bench.registry, bench.Target());
-        CHECK(observer.mayWrites == 1);
-        CHECK(EditorScriptScope::Failure(bench.registry) == ErrorCode::None);
-
         observer.refuse = ErrorCode::OutOfMemory;
         CHECK(EditorScriptScope::NoteWrite(bench.registry, bench.Target()).Error() ==
               ErrorCode::OutOfMemory);
@@ -171,7 +183,9 @@ TEST(EditorWriteObserver_FirstFailureStays) {
               ErrorCode::OutOfMemory);
         CHECK(EditorScriptScope::RefuseChange(bench.registry, ErrorCode::Unsupported).Error() ==
               ErrorCode::OutOfMemory);
+        observer.refuseBorrow = ErrorCode::NotFound;
         EditorScriptScope::NoteMayWrite(bench.registry, bench.Target());
+        observer.refuseBorrow = ErrorCode::None;
         CHECK(observer.writes == 1);
         CHECK(observer.mayWrites == 1);
         CHECK(EditorScriptScope::Failure(bench.registry) == ErrorCode::OutOfMemory);
@@ -239,6 +253,62 @@ TEST(EditorWriteObserver_RefusedChangeFailsTheCall) {
     }
 
     CHECK(bench.Press("Clear").Succeeded());
+}
+
+// 구간 안에서 빌리는 객체는 빌려주기 전에 알려진다: 함수가 스스로 알리지 않고 바꾼 다른 객체의 옛
+// 값도 관찰자가 본다. 구간 밖에서 빌리는 것과 빌릴 수 없는 객체는 알리지 않는다.
+TEST(EditorWriteObserver_BorrowedObjectsAreTold) {
+    WriteBench bench;
+    REQUIRE(bench.registered && !bench.Target().IsNull());
+    auto made =
+        bench.registry.NewObject<EditorButtonTarget>(bench.access, TypeIdOf<EditorButtonTarget>());
+    REQUIRE(made);
+
+    // Clear 버튼이 도는 동안 다른 객체의 presses를 바꾼다.
+    static ObjectHandle other;
+    other = made.Value().Handle();
+    REQUIRE(bench.HookClear([](void* context) noexcept {
+        auto& registry = *static_cast<ObjectRegistry*>(context);
+        auto borrow = registry.ResolveForWrite<EditorButtonTarget>(registry.OwnerAccess(), other);
+        auto target =
+            borrow ? borrow.Value().Get() : Result<EditorButtonTarget*>::Failure(borrow.Error());
+        if (target) {
+            target.Value()->presses += 5;
+        }
+    }));
+
+    RecordingObserver observer(bench.registry);
+    observer.watched = other;
+    CHECK(bench.Press("Clear").Succeeded());
+    CHECK(PressesOf(bench.registry, other) == 5);
+    CHECK(observer.mayWrites == 0);
+    {
+        EditorScriptScope scope(bench.registry, observer);
+        CHECK(!bench.registry.Resolve<EditorButtonTarget>(bench.access, ObjectHandle{}));
+        CHECK(observer.mayWrites == 0);
+        CHECK(bench.Press("Clear").Succeeded());
+        CHECK(observer.writes == 1);
+        CHECK(observer.last == bench.Target());
+        CHECK(observer.watchedPresses == 5);
+    }
+
+    CHECK(PressesOf(bench.registry, other) == 10);
+}
+
+// 빌리는 객체를 뜨지 못해도 함수는 끝까지 돌지만, 호출은 그 오류로 실패다(부르는 쪽이 되돌린다).
+TEST(EditorWriteObserver_FailedBorrowNoteFailsTheCall) {
+    WriteBench bench;
+    REQUIRE(bench.registered && !bench.Target().IsNull());
+    RecordingObserver observer(bench.registry);
+    {
+        EditorScriptScope scope(bench.registry, observer);
+        observer.refuseBorrow = ErrorCode::OutOfMemory;
+        const EditorButtonOutcome pressed = bench.Press("Rebuild");
+        CHECK(!pressed.finished && pressed.error == ErrorCode::OutOfMemory);
+        CHECK(observer.mayWrites > 0);
+    }
+
+    CHECK(bench.Press("Rebuild").Succeeded());
 }
 
 } // namespace editor_write_observer_tests_file

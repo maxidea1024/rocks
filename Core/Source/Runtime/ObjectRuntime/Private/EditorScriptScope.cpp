@@ -48,7 +48,13 @@ Result<void> EditorScriptScope::NoteWrite(ObjectRegistry& registry, ObjectHandle
         return Result<void>::Failure(registry.editorScriptFailure_);
     }
 
+    if (registry.tellingEditorWrite_) {
+        platform::Fatal("EditorWriteObserver changed an object while it was being told of a write");
+    }
+
+    registry.tellingEditorWrite_ = true;
     auto noted = registry.editorWriteObserver_->OnBeforeWrite(object, EditorWriteCertainty::Writes);
+    registry.tellingEditorWrite_ = false;
     if (!noted) {
         registry.editorScriptFailure_ = noted.Error();
     }
@@ -57,10 +63,17 @@ Result<void> EditorScriptScope::NoteWrite(ObjectRegistry& registry, ObjectHandle
 }
 
 void EditorScriptScope::NoteMayWrite(ObjectRegistry& registry, ObjectHandle object) noexcept {
-    if (registry.editorWriteObserver_ != nullptr &&
-        registry.editorScriptFailure_ == ErrorCode::None) {
-        static_cast<void>(
-            registry.editorWriteObserver_->OnBeforeWrite(object, EditorWriteCertainty::MayWrite));
+    // 관찰자가 앞 값을 뜨려고 빌리는 것은 다시 알리지 않는다.
+    if (registry.editorWriteObserver_ == nullptr || registry.tellingEditorWrite_) {
+        return;
+    }
+
+    registry.tellingEditorWrite_ = true;
+    auto noted =
+        registry.editorWriteObserver_->OnBeforeWrite(object, EditorWriteCertainty::MayWrite);
+    registry.tellingEditorWrite_ = false;
+    if (!noted && registry.editorScriptFailure_ == ErrorCode::None) {
+        registry.editorScriptFailure_ = noted.Error();
     }
 }
 

@@ -4052,7 +4052,7 @@ private:
     bool IsProtectedLevelScript(ObjectHandle actor) const noexcept;
     // 보호된 레벨 스크립트의 파괴 요청을 거부한다(instance마다 Warning 한 번 — InvalidArgument).
     Result<void> RejectLevelScriptDestroy(ObjectHandle actor) noexcept;
-    // 실행 취소로 기록하는 에디터 버튼 호출 안이면 객체 생성·파괴를 거부한다(Docs/Design/
+    // 실행 취소로 기록하는 에디터 버튼 호출 안이면 객체 생성·파괴·편입을 거부한다(Docs/Design/
     // ScriptRuntime/55-EI13.ko.md 13b-D10 — Error 로그 뒤 Unsupported, 그 호출 전체가 실패한다).
     // 필드 기록으로는 되돌릴 수 없다. request는 로그에 쓸 요청 이름이다.
     Result<void> CheckEditorButtonChange(StringView request) noexcept;

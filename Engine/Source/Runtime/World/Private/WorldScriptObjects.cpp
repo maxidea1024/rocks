@@ -26,8 +26,8 @@ Result<void> World::CheckEditorButtonChange(StringView request) noexcept {
 
     LogContextScope context("World", Name());
     Log::Error(LogWorld,
-               "{Request} was refused: code run by an editor button cannot create or destroy "
-               "objects because undo could not restore them",
+               "{Request} was refused: code run by an editor button cannot create, destroy or "
+               "adopt objects because undo could not restore them",
                request);
     return EditorScriptScope::RefuseChange(objects_, ErrorCode::Unsupported);
 }
@@ -48,6 +48,10 @@ Result<RootRef<Object>> World::CreateScriptObject(TypeId type, ObjectHandle oute
 }
 
 void World::DestroyScriptObject(ObjectHandle object) noexcept {
+    if (object.IsNull()) {
+        return;
+    }
+
     if (auto allowed = CheckEditorButtonChange("Destroying a script object"); !allowed) {
         return;
     }

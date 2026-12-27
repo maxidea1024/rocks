@@ -42,9 +42,9 @@ public:
     EditorScriptScope(const EditorScriptScope&) = delete;
     EditorScriptScope& operator=(const EditorScriptScope&) = delete;
 
-    // object의 값을 바꾸기 직전에 부른다(UE UObject::Modify 대응). 버튼 함수의 대상 객체와
-    // 스크립트가 부른 엔진 함수의 대상 객체는 엔진이 알린다. 그 밖의 객체를 바꾸는 C++ 함수가
-    // 스스로 부르며, 실패하면 바꾸지 않고 끝낸다. 관찰자가 없으면 아무것도 하지 않고 성공이다.
+    // object의 값을 바꾸기 직전에 부른다(UE UObject::Modify 대응). 구간 안에서 빌리는 객체는
+    // 엔진이 알리므로 부르지 않아도 기록된다. 기록할 수 없는 객체를 바꾸지 않고 곧바로 끝내려는
+    // C++ 함수가 부른다. 관찰자가 없으면 아무것도 하지 않고 성공이다.
     //
     // 오류: 관찰자가 돌려준 오류(기록할 수 없는 객체). 한 번 실패하면 구간이 끝날 때까지 같은
     // 오류이고 호출 전체가 실패로 끝난다.
@@ -58,15 +58,15 @@ public:
     //   }
     static Result<void> NoteWrite(ObjectRegistry& registry, ObjectHandle object) noexcept;
 
-    // object를 바꿀지 모르는 호출 앞에서 부른다(EditorWriteCertainty::MayWrite). 관찰자의 실패는
-    // 버린다.
+    // object가 바뀔지 모른다고 알린다(EditorWriteCertainty::MayWrite). Registry가 객체를 빌려줄 때
+    // 부르므로 보통은 직접 부르지 않는다. 관찰자의 실패는 Failure에 남아 호출 전체를 실패로 만든다.
     static void NoteMayWrite(ObjectRegistry& registry, ObjectHandle object) noexcept;
 
     // 관찰하는 구간이면 호출을 error로 실패시키고 그 오류를 돌려준다(되돌릴 수 없는 변경을 막는
     // 쪽이 부른다). 관찰자가 없으면 성공이고 아무것도 하지 않는다.
     static Result<void> RefuseChange(ObjectRegistry& registry, ErrorCode error) noexcept;
 
-    // 지금 구간에서 처음 실패한 NoteWrite·RefuseChange의 오류다. 없으면 None이다.
+    // 지금 구간에서 처음 실패한 알림이나 거부의 오류다. 없으면 None이다.
     static ErrorCode Failure(const ObjectRegistry& registry) noexcept;
 
 private:

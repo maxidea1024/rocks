@@ -18,8 +18,8 @@
 
 // Sparks 버튼이 바꾸는 객체의 알림(Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절 EI13b2a)
 // 시험이다: 자기 필드·엔진 필드·계산 속성 쓰기와 값을 바꿀 수 있는 엔진 함수 호출은 바꾸기 전에
-// 알리고, 바뀌지 않는 쓰기와 const 함수는 알리지 않는다. 뜨지 못한 객체의 쓰기는 EditRefused로
-// 끝나고 값이 그대로다.
+// 확실한 쓰기로 알리고, 바뀌지 않는 쓰기와 const 함수는 그렇게 알리지 않는다. 뜨지 못한 객체의
+// 쓰기는 EditRefused로 끝나고 값이 그대로다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -111,7 +111,7 @@ constexpr StringView WriteManifest = R"json({ "schema": 1, "entries": [
 { "kind": "function", "name": "Game/Main.Node.Unlink", "id": "00000000000000000000000000000558", "aliases": [], "retired": false }
 ] })json";
 
-// 알림을 세고, 알릴 때의 Count 필드 값을 남기며, refuse가 None이 아니면 거부하는 관찰자다.
+// 확실한 쓰기를 세고, 그때의 Count 필드 값을 남기며, 정한 오류로 거부하는 관찰자다.
 class WriteLog final : public EditorWriteObserver {
 public:
     explicit WriteLog(ButtonBench& bench) noexcept : bench_(bench) {
@@ -119,7 +119,12 @@ public:
 
     Result<void> OnBeforeWrite(ObjectHandle object,
                                EditorWriteCertainty certainty) noexcept override {
-        ++(certainty == EditorWriteCertainty::Writes ? writes : mayWrites);
+        if (certainty == EditorWriteCertainty::MayWrite) {
+            return refuseBorrow == ErrorCode::None ? Result<void>::Success()
+                                                   : Result<void>::Failure(refuseBorrow);
+        }
+
+        ++writes;
         last = object;
         countBefore = bench_.ReadInteger(object, WriteCountId);
         return refuse == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(refuse);
@@ -127,16 +132,15 @@ public:
 
     void Reset() noexcept {
         writes = 0;
-        mayWrites = 0;
         last = {};
         countBefore = -1;
     }
 
     uint32 writes = 0;
-    uint32 mayWrites = 0;
     ObjectHandle last{};
     int64 countBefore = -1;
     ErrorCode refuse = ErrorCode::None;
+    ErrorCode refuseBorrow = ErrorCode::None;
 
 private:
     ButtonBench& bench_;
@@ -172,8 +176,8 @@ int32 LevelOf(ButtonBench& bench, ObjectHandle object) noexcept {
 
 } // namespace
 
-// 바꾸는 쓰기마다 대상 객체를 바꾸기 전에 알린다. 같은 값 쓰기와 const 함수는 알리지 않고, 관찰하지
-// 않는 호출은 관찰자를 부르지 않는다.
+// 바꾸는 쓰기마다 대상 객체를 바꾸기 전에 알린다. 같은 값 쓰기와 const 함수는 확실한 쓰기가 아니고,
+// 관찰하지 않는 호출은 관찰자를 부르지 않는다.
 TEST(ScriptEditorWrite_NotesObjectsBeforeChange) {
     SystemAllocator allocator;
     ButtonStage stage(allocator);
@@ -188,9 +192,9 @@ TEST(ScriptEditorWrite_NotesObjectsBeforeChange) {
     WriteLog log(bench);
 
     CHECK(PressObserved(bench, log, panel.Handle(), SameId).Succeeded());
-    CHECK(log.writes == 0 && log.mayWrites == 0);
+    CHECK(log.writes == 0);
     CHECK(PressObserved(bench, log, panel.Handle(), LookId).Succeeded());
-    CHECK(log.writes == 0 && log.mayWrites == 0);
+    CHECK(log.writes == 0);
 
     CHECK(PressObserved(bench, log, panel.Handle(), OwnId).Succeeded());
     CHECK(log.writes == 2);
@@ -211,9 +215,9 @@ TEST(ScriptEditorWrite_NotesObjectsBeforeChange) {
     CHECK(LastValue(bench, panel.Handle()) == 5);
 }
 
-// 계산 속성은 setter를 부르기 전에 알린다. 엔진 함수에 넘긴 객체는 바뀔지 모르는 객체로 알리고(null
-// 인자는 알리지 않는다), 그 알림의 실패는 호출을 막지 않는다.
-TEST(ScriptEditorWrite_NotesSettersAndArguments) {
+// 계산 속성은 setter를 부르기 전에 알린다. 객체를 받는 엔진 함수는 대상만 확실한 쓰기로 알린다(null
+// 인자도 된다).
+TEST(ScriptEditorWrite_NotesSettersAndCallTargets) {
     SystemAllocator allocator;
     ButtonStage stage(allocator);
     REQUIRE(
@@ -234,10 +238,34 @@ TEST(ScriptEditorWrite_NotesSettersAndArguments) {
 
     CHECK(PressObserved(bench, log, node.Handle(), LinkId).Succeeded());
     CHECK(log.writes == 1);
-    CHECK(log.mayWrites == 1);
+    CHECK(log.last == node.Handle());
     CHECK(PressObserved(bench, log, node.Handle(), UnlinkId).Succeeded());
     CHECK(log.writes == 1);
-    CHECK(log.mayWrites == 0);
+}
+
+// 빌리는 객체를 뜨지 못하면 호출은 그 오류로 실패다. 다음 호출은 다시 된다.
+TEST(ScriptEditorWrite_FailedBorrowNoteFailsTheButton) {
+    SystemAllocator allocator;
+    ButtonStage stage(allocator);
+    REQUIRE(
+        stage.Prepare(&generated::ReflectionTestFixtures::RegisterModuleTypes, WriteSchemaText));
+    ButtonModule program(allocator, stage, WriteProgram, WriteManifest);
+    REQUIRE(program.module != nullptr);
+    ButtonBench bench(allocator, stage);
+    REQUIRE(bench.Start(program));
+    RootRef<ScriptOverrideBase> panel;
+    REQUIRE(bench.Make(WritePanelType, panel));
+    WriteLog log(bench);
+    log.refuseBorrow = ErrorCode::OutOfMemory;
+    const Guid buttons[] = {NativeId, CallId};
+    for (const Guid& button : buttons) {
+        const EditorButtonOutcome pressed = PressObserved(bench, log, panel.Handle(), button);
+        CHECK(!pressed.finished && pressed.error == ErrorCode::OutOfMemory);
+    }
+
+    log.refuseBorrow = ErrorCode::None;
+    CHECK(PressObserved(bench, log, panel.Handle(), CallId).Succeeded());
+    CHECK(LastValue(bench, panel.Handle()) == 8);
 }
 
 // 뜨지 못한 객체의 쓰기는 값을 바꾸지 않고 EditRefused fault로 끝나며, 버튼의 결과는 관찰자의

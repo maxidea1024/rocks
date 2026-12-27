@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 435(2026-12-27): EI13b2a 리뷰 반영(55.4절 13b-D6–D10) — 엔진 함수가 바꾸는 다른 객체가 빠지던 것을 고침. 관찰하는 구간에서 객체를 빌리는 순간을 `MayWrite`로 알리고, 실패는 남기되 알림은 계속하며, 함수 인자를 따로 알리던 것은 뺀다. 레벨 스크립트 바꾸기·Level 편입·Level 목록 옮기기도 거부한다.
 - 개정 434(2026-12-27): EI13b2를 둘로 나누고 EI13b2a 구현(55.4절 — `EditorWriteObserver`, `EditorScriptScope::NoteWrite`·`RefuseChange`, VM `OnFieldWriting`과 fault `EditRefused`, 기록하는 구간의 World 생성·파괴 거부).
 - 개정 433(2026-12-27): EI13b1 구현(55.4절 — bytecode 형식 26의 버튼 테이블, `TypeEditorMeta::buttons`와 등록 검사, `CollectEditorButtons`·`CallEditorButton`, C++ 지정자 `EditorButton`). 13b-D2의 자리를 `TypeEditorMeta`로 정정(Sparks 클래스도 그 블록을 갖는다).
 - 개정 432(2026-12-27): EI13b 설계(55.4절 — `@editorButton`·`ROCKS_FUNCTION(EditorButton)`, 버튼 정보의 자리, 쓰기 직전에 잡는 실행 취소 기록, 세 단계).

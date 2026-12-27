@@ -3019,19 +3019,12 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         }
     }
 
-    // 편집 호출: 값을 바꿀 수 있는 함수의 대상과 인자 객체를 부르기 전에 알린다(55장 13b-D6).
-    if (!HasFunctionFlag(schema.flags, FunctionFlags::Const) && registry_->ObservesEditorWrites()) {
-        if (!self.IsNull()) {
-            if (const sparks::VmFaultKind refused = NoteEditorWrite(self);
-                refused != sparks::VmFaultKind::None) {
-                return refused;
-            }
-        }
-
-        for (usize index = cursor.ref; index < call.Refs().Size(); ++index) {
-            if (IsAlive(call.Refs()[index])) {
-                EditorScriptScope::NoteMayWrite(*registry_, FromVm(call.Refs()[index]));
-            }
+    // 편집 호출: 값을 바꿀 수 있는 함수의 대상을 부르기 전에 알린다. 함수가 바꾸는 다른 객체는
+    // Registry가 빌려줄 때 알린다(55장 13b-D6).
+    if (!HasFunctionFlag(schema.flags, FunctionFlags::Const) && !self.IsNull()) {
+        if (const sparks::VmFaultKind refused = NoteEditorWrite(self);
+            refused != sparks::VmFaultKind::None) {
+            return refused;
         }
     }
 

@@ -8,6 +8,7 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/LevelScript.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/ScriptObjectHost.h>
 #include <World/World.h>
@@ -15,8 +16,8 @@
 
 // 실행 취소로 기록하는 에디터 버튼 호출 안의 구조 변경 거부 시험이다(Docs/Design/ScriptRuntime/
 // 55-EI13.ko.md 55.4절 13b-D10): 관찰하는 구간에서 World는 Actor·Component·Level·스크립트 객체의
-// 생성과 파괴를 Unsupported로 거부하고 Error를 남기며, 아무것도 바꾸지 않는다. 관찰자 없는 구간과
-// 구간 밖에서는 그대로 된다.
+// 생성·파괴·편입을 Unsupported로 거부하고 Error를 남기며, 아무것도 바꾸지 않는다. 관찰자 없는
+// 구간과 구간 밖에서는 그대로 된다.
 using namespace rocks;
 namespace world_editor_button_change_tests_file {
 
@@ -28,6 +29,37 @@ public:
     Result<void> OnBeforeWrite(ObjectHandle, EditorWriteCertainty) noexcept override {
         return Result<void>::Success();
     }
+};
+
+// 한 객체가 처음 알려질 때의 월드 위치를 남기는 관찰자다.
+class LocationObserver final : public EditorWriteObserver {
+public:
+    LocationObserver(World& world, ObjectHandle component) noexcept
+        : world_(world), component_(component) {
+    }
+
+    Result<void> OnBeforeWrite(ObjectHandle object, EditorWriteCertainty) noexcept override {
+        if (object != component_ || told) {
+            return Result<void>::Success();
+        }
+
+        told = true;
+        auto location = world_.With<SceneComponent>(
+            object, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
+        if (!location) {
+            return Result<void>::Failure(location.Error());
+        }
+
+        before = location.Value();
+        return Result<void>::Success();
+    }
+
+    bool told = false;
+    Vec3d before{};
+
+private:
+    World& world_;
+    ObjectHandle component_;
 };
 
 // 만들기·파괴 요청만 세는 스크립트 객체 host다.
@@ -77,8 +109,9 @@ class RefusalSink final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
         if (event.level == LogLevel::Error &&
-            event.message.Contains("code run by an editor button cannot create or destroy objects",
-                                   StringComparison::CaseSensitive)) {
+            event.message.Contains(
+                "code run by an editor button cannot create, destroy or adopt objects",
+                StringComparison::CaseSensitive)) {
             ++refusals;
         }
 
@@ -183,6 +216,8 @@ TEST(WorldEditorButtonChange_RefusedWhileObserved) {
     REQUIRE(component);
     auto level = world.CreateLevel("Side");
     REQUIRE(level);
+    auto script = world.SetLevelScript(level.Value(), ClassRef<LevelScript>::Of<LevelScript>());
+    REQUIRE(script);
     auto loose = fixture.MakeLooseActor();
     REQUIRE(loose);
     const ObjectHandle looseActor = loose.Value().Handle();
@@ -201,8 +236,16 @@ TEST(WorldEditorButtonChange_RefusedWhileObserved) {
         CHECK(world.DestroyLevel(level.Value()).Error() == ErrorCode::Unsupported);
         CHECK(world.CreateScriptObject(TypeIdOf<Actor>(), {}, {}).Error() ==
               ErrorCode::Unsupported);
+        world.DestroyScriptObject(ObjectHandle{});
+        CHECK(fixture.Refusals() == 8);
         world.DestroyScriptObject(looseActor);
         CHECK(fixture.Refusals() == 9);
+        CHECK(world.SetLevelScript(level.Value(), ClassRef<LevelScript>()).Error() ==
+              ErrorCode::Unsupported);
+        const ObjectHandle moved[] = {actor.Value()};
+        CHECK(world.MoveActorsToList(moved, ActorAdoptList::Placed).Error() ==
+              ErrorCode::Unsupported);
+        CHECK(fixture.Refusals() == 11);
 
         // 편입은 받은 객체를 소비하고 거부한다.
         RootRef<Object> held[1] = {Move(loose.Value())};
@@ -216,12 +259,15 @@ TEST(WorldEditorButtonChange_RefusedWhileObserved) {
         CHECK(world.AdoptActors(held, options).Error() == ErrorCode::Unsupported);
         CHECK(held[0].Handle().IsNull());
         CHECK(!world.HasActor(looseActor));
-        CHECK(fixture.Refusals() == 10);
+        auto state = world.Objects().InspectLifecycle(world.Access(), looseActor);
+        CHECK(!state || state.Value() != ObjectLifecycle::Alive);
+        CHECK(fixture.Refusals() == 12);
     }
 
     CHECK(fixture.host.creates == 0);
     CHECK(fixture.host.destroys == 0);
     CHECK(world.HasActor(actor.Value()));
+    CHECK(world.HasActor(script.Value()));
     CHECK(world.Objects().Resolve<SceneComponent>(world.Access(), component.Value()));
     CHECK(world.DestroyLevel(level.Value()));
 }
@@ -247,11 +293,45 @@ TEST(WorldEditorButtonChange_AllowedWithoutObserver) {
     REQUIRE(level);
     CHECK(world.DestroyLevel(level.Value()));
     CHECK(world.CreateScriptObject(TypeIdOf<Actor>(), {}, {}).Error() == ErrorCode::NotFound);
-    world.DestroyScriptObject(ObjectHandle{});
+    world.DestroyScriptObject(actor.Value());
     CHECK(fixture.host.creates == 1);
     CHECK(fixture.host.destroys == 1);
     CHECK(fixture.Refusals() == 0);
     CHECK(EditorScriptScope::Failure(world.Objects()) == ErrorCode::None);
+}
+
+// Actor의 위치를 바꾸면 값은 루트 컴포넌트에 있다: 함수가 따로 알리지 않아도 관찰자가 바뀌기 전의
+// 루트 컴포넌트를 받는다.
+TEST(WorldEditorButtonChange_ActorLocationTellsTheRootComponent) {
+    ChangeFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto root = world.AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(root);
+    const auto move = [&](const Vec3d& to) noexcept {
+        return world.With<Actor>(actor.Value(),
+                                 [&](Actor& value) noexcept { return value.SetActorLocation(to); });
+    };
+    REQUIRE(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(root.Value());
+    }));
+    REQUIRE(move(Vec3d(10.0, 0.0, 0.0)));
+
+    LocationObserver observer(world, root.Value());
+    {
+        EditorScriptScope scope(world.Objects(), observer);
+        CHECK(move(Vec3d(20.0, 0.0, 0.0)));
+        CHECK(EditorScriptScope::Failure(world.Objects()) == ErrorCode::None);
+    }
+
+    CHECK(observer.told);
+    CHECK(observer.before.x == 10.0);
+    auto after = world.With<Actor>(actor.Value(),
+                                   [](Actor& value) noexcept { return value.ActorLocation(); });
+    REQUIRE(after);
+    CHECK(after.Value().x == 20.0);
 }
 
 } // namespace world_editor_button_change_tests_file
