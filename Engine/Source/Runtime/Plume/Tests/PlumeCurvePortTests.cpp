@@ -31,6 +31,7 @@
 #include <Plume/PlumePortCopyTarget.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumePortRuntimeSource.h>
 #include <Plume/PlumeTypeId.h>
@@ -729,7 +730,7 @@ TEST(PlumeCurvePort_CopyAndRuntime) {
 
     REQUIRE(port.exposedName.TryAssign(OtherExposedName).IsOk());
     ObjectRegistry& registry = scene.Registry();
-    const PlumePortCopyTarget target{registry, registry.OwnerAccess(), ObjectHandle{}};
+    const PlumePortCopyTarget target{registry, registry.OwnerAccess(), ObjectHandle{}, nullptr};
     for (uint64 attempt = 1;; ++attempt) {
         CurvePort destination(failing);
         failing.FailOnAttempt(attempt);
@@ -792,6 +793,7 @@ TEST(PlumeCurvePort_Registration) {
         CHECK(desc->memberPinName == golden.memberPin);
         CHECK(desc->targets == PlumePortTargets::Cpu);
         CHECK(desc->instanceDataSize == 0);
+        CHECK(desc->runtime == PlumePortRuntimeFlags::RefreshInPlace); // 9.13.5절
         REQUIRE(desc->functions.Size() == 1);
         const PlumePortFunction& function = desc->functions[0];
         CHECK(function.name == golden.function);
