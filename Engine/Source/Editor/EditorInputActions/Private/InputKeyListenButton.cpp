@@ -113,6 +113,11 @@ void InputKeyListenButton::Listen(uint32 user, ui::FocusCause cause) noexcept {
     // 초점을 잃으면 그만두므로 먼저 초점을 가진다. 다른 듣기 단추는 이때 그만둔다.
     EndListening(State::Idle);
     auto ready = app->SetFocus(user, *this, cause);
+    if (ready && (app->GetFocus(user).Get() != this || !CanHear())) {
+        // 초점을 잃은 칸이 값을 쓰면서 이 단추를 끄거나 뗐다. 듣기를 끝낼 신호가 더 오지 않는다.
+        return;
+    }
+
     if (ready) {
         ready = Hook(*app);
     }
@@ -198,6 +203,11 @@ void InputKeyListenButton::EndListening(State next) noexcept {
     RefreshIcon();
 }
 
+bool InputKeyListenButton::CanHear() const noexcept {
+    const ui::Application* const app = ui::Application::Find(*this);
+    return app != nullptr && app->GetRoot() && IsInputPathActive(*app->GetRoot(), false);
+}
+
 void InputKeyListenButton::StopListening() noexcept {
     if (IsListening()) {
         EndListening(State::Idle);
@@ -218,11 +228,18 @@ void InputKeyListenButton::OnFocusLost(uint32 user) noexcept {
     }
 }
 
+void InputKeyListenButton::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept {
+    Button::OnFocusHolderEnabledChanged(user, enabled);
+    if (user == user_ && !enabled) {
+        StopListening();
+    }
+}
+
 // ---- 입력 ----
 
 bool InputKeyListenButton::Preview(const ui::InputPreview& input) noexcept {
-    if (ui::Application::Find(*this) == nullptr || !IsEnabled()) {
-        EndListening(State::Idle);
+    if (IsListening() && !CanHear()) {
+        StopListening();
         return false;
     }
 
@@ -233,8 +250,10 @@ bool InputKeyListenButton::Preview(const ui::InputPreview& input) noexcept {
     switch (state_) {
     case State::Idle:
         return false;
-    case State::AwaitingRelease:
-        return PreviewRelease(input);
+    case State::AwaitingButtonRelease:
+        return input.pointer != nullptr && PreviewButtonRelease(*input.pointer);
+    case State::AwaitingKeyRelease:
+        return input.key != nullptr && PreviewKeyRelease(*input.key);
     case State::Listening:
         break;
     }
@@ -248,7 +267,8 @@ bool InputKeyListenButton::Preview(const ui::InputPreview& input) noexcept {
 
 bool InputKeyListenButton::PreviewKey(const input::InputEvent& event) noexcept {
     if (const Optional<input::InputKey> key = listener_.HearKey(event); key.HasValue()) {
-        Finish(key.Value(), State::Idle);
+        awaitedKey_ = event.key;
+        Finish(key.Value(), State::AwaitingKeyRelease);
         return true;
     }
 
@@ -259,8 +279,9 @@ bool InputKeyListenButton::PreviewKey(const input::InputEvent& event) noexcept {
 bool InputKeyListenButton::PreviewPointer(const ui::PointerEvent& event) noexcept {
     const bool down = event.type == ui::PointerEventType::Down;
     if (event.source == ui::PointerSource::Touch) {
-        // 터치 키는 목록에서 고른다. 터치는 그만두기이고 닿은 요소로 그대로 간다.
-        if (down) {
+        // 터치 키는 목록에서 고른다. 터치는 그만두기이고 닿은 요소로 그대로 간다. 이 단추에 닿은
+        // 터치는 떼면서 단추를 누르므로 그때 그만둔다. 여기서 끝내면 그 뗌이 다시 시작한다.
+        if (down && !GetGeometry().Contains(event.position)) {
             StopListening();
         }
 
@@ -269,8 +290,8 @@ bool InputKeyListenButton::PreviewPointer(const ui::PointerEvent& event) noexcep
 
     if (down && event.button == input::MouseButton::Left &&
         GetGeometry().Contains(event.position)) {
-        awaited_ = event.button;
-        EndListening(State::AwaitingRelease);
+        awaitedButton_ = event.button;
+        EndListening(State::AwaitingButtonRelease);
         return true;
     }
 
@@ -279,21 +300,19 @@ bool InputKeyListenButton::PreviewPointer(const ui::PointerEvent& event) noexcep
         return false;
     }
 
-    awaited_ = event.button;
-    Finish(key.Value(), down ? State::AwaitingRelease : State::Idle);
+    awaitedButton_ = event.button;
+    Finish(key.Value(), down ? State::AwaitingButtonRelease : State::Idle);
     return true;
 }
 
-bool InputKeyListenButton::PreviewRelease(const ui::InputPreview& input) noexcept {
-    const ui::PointerEvent* const pointer = input.pointer;
-    if (pointer == nullptr || pointer->source != ui::PointerSource::Mouse ||
-        pointer->button != awaited_) {
+bool InputKeyListenButton::PreviewButtonRelease(const ui::PointerEvent& event) noexcept {
+    if (event.source != ui::PointerSource::Mouse || event.button != awaitedButton_) {
         return false;
     }
 
-    const bool up = pointer->type == ui::PointerEventType::Up;
-    if (up || pointer->type == ui::PointerEventType::Down ||
-        pointer->type == ui::PointerEventType::Cancel) {
+    const bool up = event.type == ui::PointerEventType::Up;
+    if (up || event.type == ui::PointerEventType::Down ||
+        event.type == ui::PointerEventType::Cancel) {
         // 새 누름이나 취소면 기다리던 뗌은 오지 않는다. 그 사건은 그대로 보낸다.
         EndListening(State::Idle);
     }
@@ -301,8 +320,22 @@ bool InputKeyListenButton::PreviewRelease(const ui::InputPreview& input) noexcep
     return up;
 }
 
+bool InputKeyListenButton::PreviewKeyRelease(const input::InputEvent& event) noexcept {
+    if (event.key != awaitedKey_) {
+        return false;
+    }
+
+    if (event.type == input::InputEventType::KeyDown && event.repeat) {
+        return true;
+    }
+
+    // 새 누름이면 기다리던 뗌은 오지 않는다(다른 창에서 뗐다). 그 누름은 그대로 보낸다.
+    EndListening(State::Idle);
+    return event.type == input::InputEventType::KeyUp;
+}
+
 void InputKeyListenButton::PollGamepads() noexcept {
-    if (!IsListening() || !IsEnabled()) {
+    if (!IsListening() || !CanHear()) {
         StopListening();
         return;
     }

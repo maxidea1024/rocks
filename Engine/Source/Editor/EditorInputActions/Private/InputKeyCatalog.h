@@ -42,8 +42,8 @@ class InputKeyCatalog final {
 public:
     explicit InputKeyCatalog(Allocator& allocator) noexcept;
 
-    // 이름을 context의 언어로 푼다. 언어가 바뀌면 다시 짓는다. 오류: 할당 실패, 이름을 푸는 오류
-    // (전에 지은 목록은 그대로다).
+    // 이름을 context의 언어로 푼다. 메뉴를 열 때마다 짓는다(연 채 언어가 바뀌면 다음에 열 때
+    // 반영된다). 오류: 할당 실패, 이름을 푸는 오류 (전에 지은 목록은 그대로다).
     Result<void> TryBuild(const TextContextSnapshot& context) noexcept;
 
     Span<const InputKeyEntry> Entries() const noexcept {

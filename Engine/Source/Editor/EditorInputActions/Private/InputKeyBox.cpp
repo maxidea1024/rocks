@@ -11,6 +11,7 @@
 #include <Localization/TextContext.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/UiHostServices.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -145,7 +146,7 @@ Result<void> InputKeyBox::ShowKey(StringView storedName) noexcept {
 
     const bool unknown = IsUnknownInputKeyName(storedName);
     const auto parsed = input::ParseInputKey(storedName);
-    // 비었거나 듣는 단추로만 쓰이는 아이콘은 키보드다.
+    // 빈 키의 분류에는 아이콘이 없다. 그때는 UE처럼 키보드 아이콘을 보인다.
     ui::VectorImageKey icon =
         InputKeyCategoryIcon(InputKeyCategoryOf(parsed ? parsed.Value() : input::InputKey{}));
     if (icon.IsNull()) {
@@ -228,6 +229,12 @@ Optional<input::InputKey> InputKeyBox::ShownKey() const noexcept {
 }
 
 void InputKeyBox::Choose(input::InputKey key) noexcept {
+    // 메뉴를 연 사이에 읽기 전용이 되었으면 쓰지 않는다(UE CanChangeKey).
+    const ui::Application* const app = ui::Application::Find(*this);
+    if (app == nullptr || !app->GetRoot() || !IsInputPathActive(*app->GetRoot(), false)) {
+        return;
+    }
+
     if (const Optional<input::InputKey> shown = ShownKey();
         shown.HasValue() && shown.Value() == key) {
         return;

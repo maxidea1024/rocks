@@ -62,7 +62,8 @@ public:
     // 오류: 두 번 AlreadyExists, 재료가 모자람 InvalidArgument, 할당·셰이핑의 오류.
     Result<void> Initialize(Args&& args) noexcept;
 
-    // 찾는 글로 거른다. 빈 글이면 모두 보인다. 오류: 할당 실패(전의 목록 그대로다).
+    // 찾는 글로 거른다. 빈 글이면 모두 보인다. 오류: 거르는 중의 할당 실패(전의 목록 그대로다),
+    // 거른 뒤 펼치거나 고르는 중의 할당 실패(목록은 새것이고 고른 줄이 없을 수 있다).
     Result<void> SetSearchText(StringView text) noexcept;
 
     // 시험이 보는 부품이다.

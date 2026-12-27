@@ -20,6 +20,7 @@ public:
     Result<void> Open() noexcept override;
     void Close() noexcept override;
     const input::InputState& Poll() noexcept override;
+    Result<void> SetMotors(uint32 index, const input::MotorValues& values) noexcept override;
 
 private:
     Allocator& allocator_;

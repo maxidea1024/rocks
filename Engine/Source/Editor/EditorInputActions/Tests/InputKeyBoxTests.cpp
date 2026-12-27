@@ -4,6 +4,7 @@
 #include "../Private/InputKeyListenButton.h"
 #include "../Private/InputKeyPicker.h"
 #include "../Private/InputKeyPickerRow.h"
+#include "FakeGamepadLink.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -26,6 +27,7 @@ using editor::InputKeyListenButton;
 using editor::InputKeyPicker;
 using input::InputEvent;
 using input::InputKey;
+using input_edit_test::FakeGamepadLink;
 using ui::PointerEventType;
 
 namespace input_key_box_tests_file {
@@ -36,42 +38,6 @@ constexpr Vec2 KeyBoxWindow{500, 700};
 constexpr float KeyBoxFontSize = 10.0f;
 constexpr uint32 KeyBoxUser = 0;
 constexpr double KeyBoxFrameSeconds = 0.02;
-
-// 시험이 상태를 정하는 패드다.
-class FakeGamepadLink final : public editor::InputGamepadLink {
-public:
-    Result<void> Open() noexcept override {
-        ++opens;
-        if (openError.HasValue()) {
-            return Result<void>::Failure(openError.Value());
-        }
-
-        CHECK(!open);
-        open = true;
-        state = input::InputState();
-        return Result<void>::Success();
-    }
-
-    void Close() noexcept override {
-        CHECK(open);
-        open = false;
-    }
-
-    const input::InputState& Poll() noexcept override {
-        CHECK(open);
-        InputEvent event;
-        event.type = input::InputEventType::GamepadState;
-        event.gamepad = pad;
-        state.BeginFrame(Span<const InputEvent>(&event, 1));
-        return state;
-    }
-
-    input::GamepadSnapshot pad{.connected = true};
-    input::InputState state;
-    Optional<ErrorCode> openError;
-    uint32 opens = 0;
-    bool open = false;
-};
 
 struct KeyBoxBench {
     SystemAllocator allocator;
@@ -105,7 +71,8 @@ struct KeyBoxBench {
         canvas = SharedPtr<ui::AnchorCanvas>::TryMake(allocator, allocator).Value();
         box = SharedPtr<InputKeyBox>::TryMake(allocator, allocator).Value();
         other = SharedPtr<ui::Button>::TryMake(allocator, allocator).Value();
-        pads = SharedPtr<FakeGamepadLink>::TryMake(allocator).Value();
+        pads = SharedPtr<FakeGamepadLink>::TryMake(allocator, allocator).Value();
+        pads->pads[0].connected = true;
         other->SetOnClicked(Delegate<void()>::CreateLambda([this]() noexcept { ++otherClicks; }));
         const bool built =
             shaper &&
@@ -148,6 +115,14 @@ struct KeyBoxBench {
         (void)Pointer(PointerEventType::Down, at, input::MouseButton::Left);
         (void)Pointer(PointerEventType::Up, at, input::MouseButton::Left);
         CHECK(Frame());
+    }
+
+    bool Touch(PointerEventType type, Vec2 at) noexcept {
+        ui::PointerEvent event{.type = type, .position = at};
+        event.userId = KeyBoxUser;
+        event.source = ui::PointerSource::Touch;
+        auto routed = app.RoutePointer(event);
+        return routed && routed.Value();
     }
 
     bool Key(const InputEvent& event) noexcept {
@@ -370,21 +345,114 @@ TEST(InputKeyBox_TouchStopsListeningAndGoesThrough) {
     CHECK(bench.otherClicks == 1);
 }
 
+// 듣는 단추 자체를 터치해도 그만둔다. 그 터치의 뗌이 다시 시작하지 않는다.
+TEST(InputKeyBox_TouchingTheListenButtonToggles) {
+    KeyBoxBench bench;
+    REQUIRE(bench.ready);
+    const Vec2 over = KeyBoxBench::Center(bench.Listen());
+    for (const bool listening : {true, false, true}) {
+        CHECK(bench.Touch(PointerEventType::Down, over));
+        CHECK(bench.Touch(PointerEventType::Up, over));
+        CHECK(bench.Frame());
+        CHECK(bench.Listen().IsListening() == listening && bench.pads->open == listening);
+    }
+
+    CHECK(bench.choices == 0);
+}
+
+// 칸이 읽기 전용이 되면 조상만 꺼진다. 듣던 것을 그만두고 다음 입력을 쓰지 않는다.
+TEST(InputKeyBox_DisabledBoxStopsListening) {
+    for (const bool framed : {false, true}) {
+        KeyBoxBench bench;
+        REQUIRE(bench.ready);
+        bench.StartListening();
+        bench.box->SetEnabled(false);
+        if (framed) {
+            CHECK(bench.Frame());
+            CHECK(!bench.Listen().IsListening() && !bench.pads->open);
+        }
+
+        (void)bench.Key(InputEvent::KeyDown(input::Key::W));
+        CHECK(bench.choices == 0 && !bench.Listen().IsListening() && !bench.pads->open);
+        CHECK(bench.Frame());
+        // 다시 켜도 스스로 듣지 않는다.
+        bench.box->SetEnabled(true);
+        CHECK(bench.Frame());
+        bench.Press(input::Key::W);
+        CHECK(bench.choices == 0);
+    }
+
+    // 패드만 누른 때도 같다.
+    KeyBoxBench bench;
+    REQUIRE(bench.ready);
+    bench.StartListening();
+    CHECK(bench.Frame());
+    bench.box->SetEnabled(false);
+    bench.pads->pads[0].buttons = 1u << static_cast<uint32>(input::GamepadButton::West);
+    CHECK(bench.Frame());
+    CHECK(bench.choices == 0 && !bench.pads->open);
+}
+
+TEST(InputKeyBox_DisabledBoxIgnoresItsOpenMenu) {
+    KeyBoxBench bench;
+    REQUIRE(bench.ready);
+    InputKeyPicker* const picker = bench.Open();
+    REQUIRE(picker != nullptr);
+    REQUIRE(picker->SetSearchText("escape"));
+    bench.box->SetEnabled(false);
+    bench.Press(input::Key::Enter);
+    CHECK(bench.choices == 0);
+}
+
+// 받은 키를 누르고 있어도 되풀이와 뗌이 다른 요소로 가지 않는다. 다음 누름은 그대로 간다.
+TEST(InputKeyBox_HeldKeyStaysSwallowed) {
+    KeyBoxBench bench;
+    REQUIRE(bench.ready);
+    bench.StartListening();
+    CHECK(bench.Key(InputEvent::KeyDown(input::Key::Tab)));
+    CHECK(bench.Chose(InputKey::FromKey(input::Key::Tab)));
+    CHECK(bench.Key(InputEvent::KeyDown(input::Key::Tab, true)));
+    CHECK(bench.Key(InputEvent::KeyDown(input::Key::Tab, true)));
+    CHECK(bench.app.GetFocus(KeyBoxUser).Get() == &bench.Listen());
+    CHECK(bench.Key(InputEvent::KeyUp(input::Key::Tab)));
+    bench.Press(input::Key::Tab);
+    CHECK(bench.app.GetFocus(KeyBoxUser).Get() != &bench.Listen() && bench.choices == 0);
+
+    // 뗌이 오지 않았어도 다음 누름은 막지 않는다.
+    bench.StartListening();
+    CHECK(bench.Key(InputEvent::KeyDown(input::Key::Tab)));
+    CHECK(bench.Chose(InputKey::FromKey(input::Key::Tab)));
+    bench.Press(input::Key::Tab);
+    CHECK(bench.app.GetFocus(KeyBoxUser).Get() != &bench.Listen() && bench.choices == 0);
+}
+
+// 접점은 한 번에 한 곳만 연다. 늦은 쪽은 패드 없이 듣고 먼저 연 쪽을 닫지 않는다.
+TEST(InputKeyBox_BusyGamepadsAreLeftAlone) {
+    KeyBoxBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.pads->Open());
+    bench.StartListening();
+    CHECK(bench.Frame());
+    bench.Press(input::Key::W);
+    CHECK(bench.Chose(InputKey::FromKey(input::Key::W)) && bench.pads->open);
+    bench.pads->Close();
+}
+
 TEST(InputKeyBox_HearsGamepadsWhileListening) {
     KeyBoxBench bench;
     REQUIRE(bench.ready);
     CHECK(bench.pads->opens == 0);
     bench.StartListening();
     CHECK(bench.Frame() && bench.choices == 0);
-    bench.pads->pad.buttons = 1u << static_cast<uint32>(input::GamepadButton::West);
+    bench.pads->pads[0].buttons = 1u << static_cast<uint32>(input::GamepadButton::West);
     CHECK(bench.Frame());
     CHECK(bench.Chose(InputKey::FromGamepadButton(input::GamepadButton::West)));
     CHECK(!bench.Listen().IsListening() && !bench.pads->open);
 
-    bench.pads->pad.buttons = 0;
+    bench.pads->pads[0].buttons = 0;
     bench.StartListening();
     CHECK(bench.Frame());
-    bench.pads->pad.axes[static_cast<uint32>(input::GamepadAxis::RightTrigger)] = 0.9f;
+    bench.pads->pads[0].axes[static_cast<uint32>(input::GamepadAxis::RightTrigger)] = 0.9f;
     CHECK(bench.Frame());
     CHECK(bench.Chose(InputKey::FromGamepadAxis(input::GamepadAxisKey::RightTrigger)));
     CHECK(bench.pads->opens == 2);
@@ -537,6 +605,28 @@ TEST(InputKeyBox_SearchKeysOpenACategory) {
     bench.Press(input::Key::Up);
     bench.Press(input::Key::Enter);
     CHECK(!picker->List()->IsExpanded(category.Value()) && bench.box->Combo()->IsOpen());
+}
+
+// 찾는 동안 고른 줄이 없어져도 아래는 분류가 아니라 키를 고른다.
+TEST(InputKeyBox_SearchDownSkipsTheFirstCategory) {
+    KeyBoxBench bench;
+    REQUIRE(bench.ready);
+    InputKeyPicker* const picker = bench.Open();
+    REQUIRE(picker != nullptr);
+    REQUIRE(picker->SetSearchText("mouse button"));
+    picker->List()->ClearSelection();
+    bench.Press(input::Key::Down);
+    REQUIRE(picker->SelectedKey().HasValue());
+    CHECK(picker->SelectedKey().Value() == InputKey::FromMouseButton(input::MouseButton::Left));
+
+    // 모두 접혀 고를 키가 없으면 분류에 머물지 않는다.
+    picker->List()->ClearSelection();
+    picker->List()->CollapseAll();
+    CHECK(bench.Frame());
+    bench.Press(input::Key::Down);
+    CHECK(!picker->List()->SelectedKey().HasValue());
+    bench.Press(input::Key::Enter);
+    CHECK(bench.choices == 0 && bench.box->Combo()->IsOpen());
 }
 
 // 목록이 초점을 가지면 목록의 키로 옮기고 Enter가 고른다.

@@ -17,7 +17,7 @@ PlatformGamepadLink::PlatformGamepadLink(Allocator& allocator) noexcept
 
 Result<void> PlatformGamepadLink::Open() noexcept {
     if (backend_) {
-        return Result<void>::Success();
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     auto backend = platform::GamepadBackend::Create(allocator_);
@@ -48,6 +48,12 @@ const input::InputState& PlatformGamepadLink::Poll() noexcept {
     }
 
     return state_;
+}
+
+Result<void> PlatformGamepadLink::SetMotors(uint32 index,
+                                            const input::MotorValues& values) noexcept {
+    return backend_ ? backend_->SetMotors(index, values)
+                    : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 } // namespace rocks::editor

@@ -27,8 +27,8 @@ constexpr LogCategory LogInputKeyPicker{"EditorInputActions.KeyPicker"};
 
 constexpr TextLiteral KeySearchHint = Loc("InputKeyBox.Search", "Search...");
 
-// UE SKeySelector 메뉴의 크기다.
-constexpr Vec2 KeyPickerSize{300.0f, 400.0f};
+// UE SKeySelector 메뉴의 목록 크기다. 찾기 칸과 여백은 이 밖이다.
+constexpr Vec2 KeyPickerListSize{300.0f, 400.0f};
 constexpr float KeyPickerPadding = 4.0f;
 constexpr float KeyPickerPartGap = 4.0f;
 
@@ -260,17 +260,17 @@ void InputKeyPicker::MoveSelection(bool down) noexcept {
     const Optional<uint64> before = tree_->SelectedKey();
     const auto at = before.HasValue() ? tree_->FindIndex(before.Value())
                                       : Result<uint32>::Failure(ErrorCode::NotFound);
-    // 고른 줄이 없으면 아래는 첫 줄이고 위는 아무 일도 없다.
-    if (!at) {
-        if (down) {
-            (void)tree_->SelectIndex(0);
-        }
-
+    // 고른 줄이 없으면 아래는 처음부터 찾고 위는 아무 일도 없다.
+    if (!at && !down) {
         return;
     }
 
-    for (uint32 index = at.Value(); down || index > 0;) {
-        index = down ? index + 1 : index - 1;
+    uint32 index = at ? at.Value() : 0;
+    for (bool first = !at; down || index > 0; first = false) {
+        if (!first) {
+            index = down ? index + 1 : index - 1;
+        }
+
         if (!tree_->SelectIndex(index)) {
             break;
         }
@@ -284,7 +284,11 @@ void InputKeyPicker::MoveSelection(bool down) noexcept {
     }
 
     // 끝이다. 건너뛰던 분류에 머물지 않는다.
-    (void)tree_->SelectIndex(at.Value());
+    if (at) {
+        (void)tree_->SelectIndex(at.Value());
+    } else {
+        tree_->ClearSelection();
+    }
 }
 
 ui::KeyReply InputKeyPicker::PreviewSearchKey(const ui::KeyEvent& key) noexcept {
@@ -416,7 +420,8 @@ Optional<input::InputKey> InputKeyPicker::SelectedKey() const noexcept {
 // ---- 배치 ----
 
 Vec2 InputKeyPicker::ComputeDesiredSize(float) const noexcept {
-    return KeyPickerSize;
+    const float search = searchBox_ ? searchBox_->GetDesiredSize().y + KeyPickerPartGap : 0.0f;
+    return KeyPickerListSize + Vec2{KeyPickerPadding * 2.0f, KeyPickerPadding * 2.0f + search};
 }
 
 Result<void> InputKeyPicker::Arrange(const ui::Geometry& geometry) noexcept {
