@@ -79,6 +79,10 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         return "terrain bounds have a negative size";
     }
 
+    if (desc.holeChannel > 3) {
+        return "terrain hole channel is not one of the four weightmap channels";
+    }
+
     const uint32 subsection = desc.subsectionSizeQuads;
     const bool powerOfTwoVerts = subsection != 0 && ((subsection + 1) & subsection) == 0;
     if (!powerOfTwoVerts || subsection < TerrainMinSubsectionSizeQuads ||

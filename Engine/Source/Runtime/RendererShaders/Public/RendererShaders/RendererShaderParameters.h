@@ -1133,8 +1133,8 @@ struct alignas(16) MeshPassParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitLists;
     // 경로가 걷는 볼륨의 자료, 이질 볼륨의 격자, 구름 맵, 적응 표본의 통계(Docs/Design/RayScene
-    // 13.9절)다. 이름과 뜻은 PathTracingParameters와 같고, 구름 머티리얼의 PathTracingCloud*Compute만
-    // 묶는다.
+    // 13.9절)다. 이름과 뜻은 PathTracingParameters와 같고, 구름 머티리얼의
+    // PathTracingCloud*Compute만 묶는다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingVolumes;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridTop;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridIndirection;
@@ -1797,10 +1797,11 @@ struct alignas(16) DistanceFieldSampleConstants {
     shader::ShaderUint4 sampleControl;
 };
 
-// 전역 거리장 갱신 CS들의 dispatch별 상수다(Renderer 37.5c절 3.3, 80 byte — 셰이더는
+// 전역 거리장 갱신 CS들의 dispatch별 상수다(Renderer 37.5c절 3.3, 96 byte — 셰이더는
 // GlobalDistanceFieldUpdateRoot.<멤버>): clipmap 중심의 상위 xyz와 반 크기, 하위 xyz와 넣는 객체의
 // 최소 반지름, page 표를 감싸 읽는 시작 xyz와 축마다 page 수, 이 층·움직이지 않는 층·읽는 표의
-// 시작(word)과 층, 객체 수·갱신 상자 수·칸 객체 목록의 크기·atlas의 page 수다.
+// 시작(word)과 층, 객체 수·갱신 상자 수·칸 객체 목록의 크기·atlas의 page 수, 이 pass가 보는 지형의
+// 수·시작·지형을 표시했는가(37.5s절)다.
 ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldUpdateRoot", RootConstants)
 struct alignas(16) GlobalDistanceFieldUpdateConstants {
     shader::ShaderFloat4 clipmapCenterHigh;
@@ -1808,6 +1809,7 @@ struct alignas(16) GlobalDistanceFieldUpdateConstants {
     shader::ShaderUint4 clipmapScroll;
     shader::ShaderUint4 pageTables;
     shader::ShaderUint4 counts;
+    shader::ShaderUint4 terrains;
 };
 
 // 전역 거리장에 넣을 객체를 고르는 CS의 자원이다(엔진 타입 GlobalDistanceFieldObjectsCompute):
@@ -1839,7 +1841,8 @@ struct alignas(16) GlobalDistanceFieldObjectGridParameters {
 };
 
 // page를 잡고 놓는 CS의 자원이다(엔진 타입 GlobalDistanceFieldPagesCompute): 앞의 넷은
-// DistanceField/DistanceFieldSceneCommon.rsh가 읽는 이름이고, page 목록·칸 객체 목록과, page 표·빈
+// DistanceField/DistanceFieldSceneCommon.rsh가 읽는 이름이고, page 목록·칸 객체 목록·지형이 가까운
+// page와, page 표·빈
 // page 목록·놓은 page 목록·합칠 page 목록·간접 인자 쓰기 view다.
 ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldPages")
 struct alignas(16) GlobalDistanceFieldPagesParameters {
@@ -1849,6 +1852,7 @@ struct alignas(16) GlobalDistanceFieldPagesParameters {
     GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldPages;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCellObjects;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldTerrainPages;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPageTableOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldReturnedOutput;

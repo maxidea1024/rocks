@@ -231,6 +231,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.distance_fields.global.objects_per_cell", "64"));
     REQUIRE(Assign(context, "render.distance_fields.global.mip_factor", "2"));
     REQUIRE(Assign(context, "render.distance_fields.global.recomposite_streamed", "false"));
+    REQUIRE(Assign(context, "render.distance_fields.global.terrain", "false"));
+    REQUIRE(Assign(context, "render.distance_fields.global.terrain_thickness", "6"));
     REQUIRE(Assign(context, "render.distance_fields.global.fast_camera", "true"));
     REQUIRE(Assign(context, "render.distance_fields.global.camera_offset_decay", "0.25"));
     REQUIRE(Assign(context, "render.distance_fields.global.covered_expand_scale", "2"));
@@ -465,6 +467,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     globalField.objectsPerCell = 64;
     globalField.mipFactor = 2;
     globalField.recompositeStreamed = false;
+    globalField.terrain = false;
+    globalField.terrainThickness = 6.0f;
     globalField.fastCamera = true;
     globalField.cameraOffsetDecay = 0.25f;
     globalField.coveredExpandScale = 2.0f;

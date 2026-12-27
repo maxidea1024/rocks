@@ -330,6 +330,12 @@ TEST(Renderer_TerrainTableRejects) {
     CHECK(RenderTerrainTable::ValidateDesc(shortBlocks) == nullptr);
     flatBlocks[1] = Vec2(2.0f, 1.0f);
     CHECK(RenderTerrainTable::ValidateDesc(shortBlocks) != nullptr);
+    // 구멍의 channel은 넷뿐이다.
+    TerrainRenderDesc holed = TerrainAt(0.0);
+    holed.holeChannel = 3;
+    CHECK(RenderTerrainTable::ValidateDesc(holed) == nullptr);
+    holed.holeChannel = 4;
+    CHECK(RenderTerrainTable::ValidateDesc(holed) != nullptr);
     const RenderTerrainAdd bad[] = {
         {Terrain(0, 2), TerrainAt(0.0)}, {Terrain(1, 0), TerrainAt(0.0)},
         {Terrain(2), noTexture},         {Terrain(3), outOfRange},

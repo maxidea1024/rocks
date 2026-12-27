@@ -14,6 +14,7 @@
 
 #include "DepthOfFieldShaderTypeDescs.h"
 #include "DistanceFieldTraceShaderTypeDescs.h"
+#include "GlobalDistanceFieldTerrainShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
 #include "BloomShaderTypeDescs.h"
 #include "ColorShaderTypeDescs.h"
@@ -3830,6 +3831,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &distance_field_trace::VisualizeGlobalComputeDesc,
     &distance_field_trace::VisualizeMeshComputeDesc,
     &distance_field_trace::VisualizeApplyPixelDesc,
+    // 지형을 전역 거리장에 합치는 CS다(37.5s절).
+    &global_field_terrain::PagesComputeDesc,
+    &global_field_terrain::CompositeComputeDesc,
+    &global_field_terrain::ObjectsComputeDesc,
     // 광선 추적 장면을 만들고 대조하고 그리는 CS, 히트의 표면 CS, 그림자의
     // CS다(Docs/Design/RayScene 4·7·8장).
     &ray_scene::TriangleBuildComputeDesc,
