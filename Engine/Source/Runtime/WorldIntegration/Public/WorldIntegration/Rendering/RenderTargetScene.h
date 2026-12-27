@@ -104,6 +104,9 @@ public:
     // - Upload는 Busy다. 그리기의 done을 기다렸다가 다시 부른다.
     // - Clear는 요청 뒤에 줄을 서고, 쓰기도 스스로 끝낸다(FinishWrite를 불러도 해가 없다). 줄이
     //   차면 CapacityExceeded다. 뒤에 실패하면 Error를 남긴다.
+    //
+    // 읽는 중인 에셋의 Clear도 NotReady가 아니라 줄에 서서 기다린다. 뒤에 부른 DrawMaterial보다
+    // 먼저 지운다. 그때 FinishWrite는 NotReady이고 부르지 않아도 된다.
     Result<RenderTargetWriteTarget> WriteTarget(const RenderTargetRef& target) noexcept;
     Result<void> Upload(const RenderTargetRef& target, uint32 mipLevel,
                         const graphics::TextureRegion2D& region, uint64 sourceRowPitch,

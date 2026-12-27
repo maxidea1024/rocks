@@ -38,8 +38,9 @@ inline constexpr uint32 ScriptRenderingMaxHolds = 1u << 16;
 //   가리지 않는다.
 // - `CreateMaterial(parent)`: 실행 중에 값을 바꾸는 머티리얼을 만든다(UE
 //   CreateDynamicMaterialInstance).
-// - `RenderTarget`: `Width`, `Height`, `Resize`, `Clear`, `Draw(material)`(UE
-//   DrawMaterialToRenderTarget).
+// - `RenderTarget`: `Width`, `Height`, `IsReady`, `Resize`, `Clear`, `Draw(material)`(UE
+//   DrawMaterialToRenderTarget). 연 에셋을 아직 읽는 중이면 `Clear`와 `Draw`는 기다리고 `Resize`는
+//   하지 못한다. `IsReady`가 읽었는지를 답한다.
 // - `DynamicMaterial`: `SetScalar`, `SetVector`, `SetTexture`, `SetRenderTarget`.
 //
 // 하지 못한 부름은 원인 Warning 한 줄이다. 만드는 함수는 null을 주고 나머지는 아무 일도 하지
@@ -116,6 +117,7 @@ private:
         CreateMaterial,
         Width,
         Height,
+        IsReady,
         Resize,
         Clear,
         Draw,

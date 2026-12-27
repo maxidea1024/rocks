@@ -216,20 +216,22 @@ Result<void> RenderTargetDrawing::Clear(const RenderTargetRef& target,
     }
 
     RequireClosedFrame();
-    auto opened = OpenTarget(target, true);
-    if (!opened) {
-        return Result<void>::Failure(opened.Error());
-    }
-
     if (auto used = targets_.AddUser(target); !used) {
         return used;
+    }
+
+    // 읽는 중인 대상은 받아 두고 기다린다.
+    auto opened = OpenTarget(target, true);
+    if (!opened && opened.Error() != ErrorCode::NotReady) {
+        (void)targets_.Release(target);
+        return Result<void>::Failure(opened.Error());
     }
 
     RenderTargetDrawQueue::Entry entry;
     entry.number = RenderTargetDrawQueue::NextNumber();
     entry.isClear = true;
     entry.target = target;
-    entry.targetVersion = opened.Value().version;
+    entry.targetVersion = opened ? opened.Value().version : 0;
     entry.color = color;
     auto added = queue_.Add(Move(entry));
     if (!added) {

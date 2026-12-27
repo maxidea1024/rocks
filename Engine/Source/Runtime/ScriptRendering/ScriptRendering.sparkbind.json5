@@ -12,6 +12,7 @@
             functions: [
                 { name: "Width", id: "0000000053524e440000005744544801", returns: "int", pure: true },
                 { name: "Height", id: "0000000053524e440000004847485401", returns: "int", pure: true },
+                { name: "IsReady", id: "0000000053524e440000004952445901", returns: "bool", pure: true },
                 {
                     name: "Resize", id: "0000000053524e440000005253495a01",
                     parameters: [

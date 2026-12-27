@@ -138,6 +138,12 @@ ScriptRenderingBridge::InfoOf(Function function) noexcept {
          "x>i64",
          "(): int"},
         {Owner::RenderTarget,
+         {0x53524e44ull, 0x4952445901ull},
+         "RenderTarget.IsReady",
+         "IsReady",
+         "x>b",
+         "(): bool"},
+        {Owner::RenderTarget,
          {0x53524e44ull, 0x5253495a01ull},
          "RenderTarget.Resize",
          "Resize",
@@ -476,6 +482,13 @@ sparks::VmFaultKind ScriptRenderingBridge::CallTarget(Function function,
         return sparks::VmFaultKind::None;
     }
 
+    if (function == Function::IsReady) {
+        // 모양을 알면 Resize도 된다. 실행 중에 만든 것은 늘 안다.
+        const bool ready = scene != nullptr && scene->RenderTargets().FindShape(hold->target);
+        call.Scalars()[0] = ready ? 1 : 0;
+        return sparks::VmFaultKind::None;
+    }
+
     if (scene == nullptr) {
         return sparks::VmFaultKind::None;
     }
@@ -494,6 +507,10 @@ sparks::VmFaultKind ScriptRenderingBridge::CallTarget(Function function,
                 next.sizeX = size.sizeX;
                 next.sizeY = size.sizeY;
                 resized = targets.Reshape(hold->target, next);
+                if (!resized) {
+                    // 장치가 못 만드는 크기도 모양으로 남는다. 하지 못했다고 알리므로 되돌린다.
+                    (void)targets.Reshape(hold->target, shape.Value());
+                }
             }
 
             if (!resized) {
@@ -505,7 +522,11 @@ sparks::VmFaultKind ScriptRenderingBridge::CallTarget(Function function,
         if (connected) {
             auto cleared = targets.Clear(hold->target, ColorAt(call.Scalars()));
             if (cleared) {
-                cleared = targets.FinishWrite(hold->target);
+                // 대상을 읽는 중이면 지우기가 줄에 서서 쓰기도 스스로 끝낸다.
+                auto finished = targets.FinishWrite(hold->target);
+                if (!finished && finished.Error() != ErrorCode::NotReady) {
+                    cleared = Move(finished);
+                }
             }
 
             if (!cleared) {

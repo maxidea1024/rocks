@@ -60,8 +60,8 @@ public:
     Result<uint64> Draw(const RenderTargetRef& target, const SceneMaterialRef& material,
                         RenderTargetDrawDone&& done) noexcept;
     void Cancel(uint64 number) noexcept;
-    // 지우기를 줄의 끝에 넣는다. 오류: 대상을 쓸 수 없는 까닭(WriteTarget), CapacityExceeded, 할당
-    // 실패.
+    // 지우기를 줄의 끝에 넣는다. 읽는 중인 대상은 기다린다. 오류: 대상을 쓸 수 없는
+    // 까닭(WriteTarget — NotReady는 아니다), CapacityExceeded, 할당 실패.
     Result<void> Clear(const RenderTargetRef& target, const LinearColor& color) noexcept;
     // 끝나지 않은 요청이 있는가다. 그동안 lane 작업으로 쓰면 순서가 어긋난다.
     bool IsBusy() const noexcept {

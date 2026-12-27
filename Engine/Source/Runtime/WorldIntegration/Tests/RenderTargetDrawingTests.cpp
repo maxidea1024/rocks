@@ -447,6 +447,36 @@ TEST(WorldIntegration_RenderTargetDrawWaitsForItsAsset) {
     CHECK(rig.textures.cache->UsersOf(asset) == 0);
 }
 
+// 읽는 중인 에셋을 지우고 그리면 지우기도 버리지 않고 기다려 먼저 나간다.
+TEST(WorldIntegration_RenderTargetClearWaitsForItsAsset) {
+    DrawRig rig;
+    REQUIRE(rig.Begin());
+    const AssetId asset = FixedId(TargetA);
+    const LinearColor blue(0.0f, 0.0f, 1.0f, 1.0f);
+    REQUIRE(rig.Targets().AddUser(asset));
+    REQUIRE(rig.Targets().Clear(asset, blue));
+    CHECK(rig.Targets().FinishWrite(asset).Error() == ErrorCode::NotReady);
+    CHECK((rig.Targets().Drawing().IsBusy() && rig.textures.cache->UsersOf(asset) == 2));
+    auto drawn = rig.Targets().DrawMaterial(asset, MaterialAsset);
+    REQUIRE(drawn);
+    CHECK(rig.Send() == 0);
+    REQUIRE(rig.textures.RunFrame());
+    REQUIRE(rig.Send() == 2);
+    const render::RenderTargetDrawRequest clear = rig.sent[0];
+    CHECK((clear.kind == render::RenderTargetDrawKind::Clear && clear.color == blue));
+    CHECK((rig.sent[1].kind == render::RenderTargetDrawKind::Material &&
+           rig.sent[1].number == drawn.Value()));
+    CHECK(clear.target.texture == rig.sent[1].target.texture);
+    const uint64 before = rig.textures.InfoOf(TargetA).contentRevision;
+    REQUIRE((rig.Answer(clear.number) && rig.Answer(drawn.Value())));
+    CHECK(rig.textures.InfoOf(TargetA).contentRevision == before + 2);
+    CHECK(rig.textures.cache->UsersOf(asset) == 1);
+    // 읽은 뒤에는 바로 지운다.
+    REQUIRE(rig.Targets().Clear(asset, blue));
+    CHECK(!rig.Targets().Drawing().IsBusy());
+    CHECK(rig.Targets().Release(asset));
+}
+
 // 준비되지 않은 머티리얼은 기다리고, 실패한 머티리얼은 DependencyFailed로 끝난다.
 TEST(WorldIntegration_RenderTargetDrawWaitsForItsMaterial) {
     DrawRig rig;

@@ -71,6 +71,7 @@ constexpr StringView RenderingSchema =
 { "name": "RenderTarget", "id": "0000000053524e440000005254475401", "kind": "object", "held": true, "functions": [
   { "name": "Width", "id": "0000000053524e440000005744544801", "returns": "int", "pure": true },
   { "name": "Height", "id": "0000000053524e440000004847485401", "returns": "int", "pure": true },
+  { "name": "IsReady", "id": "0000000053524e440000004952445901", "returns": "bool", "pure": true },
   { "name": "Resize", "id": "0000000053524e440000005253495a01", "parameters": [ { "name": "width", "type": "int" }, { "name": "height", "type": "int" } ] },
   { "name": "Clear", "id": "0000000053524e44000000434c455201", "parameters": [ { "name": "color", "type": "Color" } ] },
   { "name": "Draw", "id": "0000000053524e440000004452415701", "parameters": [ { "name": "material", "type": "DynamicMaterial?" } ] } ] },
@@ -88,15 +89,17 @@ constexpr StringView RenderingSchema =
   { "name": "GameStarted", "id": @{World.gameStarted} } ] }
 ] })";
 
-// Painter는 Enable에서 render target(Asset이 1이면 에셋을 연다)과 머티리얼을 얻고, Tick마다
-// Act가 가리키는 일을 한 번 한 뒤 크기를 적는다.
+// Painter는 Enable에서 render target(Open이 1이면 에셋을 연다)과 머티리얼을 얻고, Tick마다 Act가
+// 가리키는 일을 한 번 한 뒤 크기와 준비를 적는다. component는 붙으면서 바로 켜지므로 Open의 처음
+// 값은 아무것도 얻지 않는 -1이다. Open이 2면 에셋을 연 자리에서 바로 지우고 그린다.
 constexpr StringView RenderingProgram = R"(class Painter : ScriptableComponent {
     var Asked: int = 8;
     var Format: int = 6;
-    var Open: int = 0;
+    var Open: int = -1;
     var Act: int = 0;
     var Wide: int = -1;
     var High: int = -1;
+    var Ready: int = -1;
     var Target: RenderTarget? = null;
     var Paint: DynamicMaterial? = null;
     var NoTarget: RenderTarget? = null;
@@ -119,13 +122,18 @@ constexpr StringView RenderingProgram = R"(class Painter : ScriptableComponent {
     }
 
     on Enable() {
-        if (Open == 1) {
+        if (Open < 0) { return; }
+        if (Open >= 1) {
             Target = World.Rendering.OpenRenderTarget(Asset("/Game/P1"));
         } else {
             Target = World.Rendering.CreateRenderTarget(Asked, 4, FormatAt(Format));
         }
 
         Paint = World.Rendering.CreateMaterial(Asset("/Game/P2"));
+        if (Open == 2) {
+            Target?.Clear(Color(R: 0.0, G: 1.0, B: 0.0, A: 1.0));
+            Target?.Draw(Paint);
+        }
     }
 
     on Tick() {
@@ -148,9 +156,14 @@ constexpr StringView RenderingProgram = R"(class Painter : ScriptableComponent {
         if (Act == 11) { Paint = null; }
         if (Act == 12) { Paint?.SetRenderTarget("Weights", NoTarget); }
         if (Act == 13) { Paint?.SetScalar("", 1.0); }
+        if (Act == 14) { Target?.Resize(16384, 4); }
+        if (Act == 15) { Target?.Resize(16385, 4); }
+        if (Act == 16) { Target?.Resize(4294967304, 4); }
+        if (Act == 17) { Target?.Resize(-8, 4); }
         Act = 0;
         Wide = Target?.Width() ?? -1;
         High = Target?.Height() ?? -1;
+        Ready = (Target?.IsReady() ?? false) ? 1 : 0;
     }
 }
 )";
@@ -169,7 +182,11 @@ enum class Act : int64 {
     DropTarget,
     DropMaterial,
     SetNullTarget,
-    SetUnnamed
+    SetUnnamed,
+    ResizeToLimit,
+    ResizePastLimit,
+    ResizePast32Bits,
+    ResizeNegative
 };
 
 constexpr TypeId PainterType{0, 0xd01};
@@ -179,6 +196,14 @@ constexpr Guid PainterOpenId{0, 0xd13};
 constexpr Guid PainterActId{0, 0xd14};
 constexpr Guid PainterWideId{0, 0xd15};
 constexpr Guid PainterHighId{0, 0xd16};
+constexpr Guid PainterReadyId{0, 0xd1b};
+
+// Painter.Open의 값이다.
+enum class Source : int64 {
+    Create = 0,
+    OpenAsset,
+    OpenAssetAndDraw
+};
 
 constexpr StringView RenderingManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Painter", "id": "00000000000000000000000000000d01", "aliases": [], "retired": false },
@@ -191,7 +216,8 @@ constexpr StringView RenderingManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Painter.Target", "id": "00000000000000000000000000000d17", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Painter.Paint", "id": "00000000000000000000000000000d18", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Painter.NoTarget", "id": "00000000000000000000000000000d19", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Painter.NoPaint", "id": "00000000000000000000000000000d1a", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Painter.NoPaint", "id": "00000000000000000000000000000d1a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Painter.Ready", "id": "00000000000000000000000000000d1b", "aliases": [], "retired": false }
 ] })json";
 
 // 쿠킹 에셋 셋, 텍스처 캐시, 장면 연결, 스크립트 session과 게임 World 한 벌이다.
@@ -263,6 +289,7 @@ struct RenderingScene {
     }
 
     // World를 만들어 시작한다. connected가 거짓이면 렌더 연결을 붙이지 않는다(전용 서버).
+    // expectsRefusal이 참이면 bridge가 거절해 시작하지 못하는 것이 맞는 결과다.
     bool MakeWorld(bool connected = true) noexcept {
         subsystems[0] = ScriptWorldSubsystem::Type();
         for (usize index = 0; index < SceneRigSubsystemCount; ++index) {
@@ -284,9 +311,8 @@ struct RenderingScene {
 
         rig.world = Move(made.Value());
         if (connected) {
-            return (rig.connection || rig.StartConnection()) && rig.AttachWorld()
-                       ? true
-                       : FailWith("world", "connection");
+            const bool started = (rig.connection || rig.StartConnection()) && rig.AttachWorld();
+            return started || expectsRefusal ? started : FailWith("world", "connection");
         }
 
         if (!rig.world->Initialize()) {
@@ -312,7 +338,7 @@ struct RenderingScene {
     }
 
     // Painter를 가진 Actor를 만든다. 필드를 정한 뒤 켠다.
-    bool AddPainter(int64 asked, int64 format, bool opensAsset) noexcept {
+    bool AddPainter(int64 asked, int64 format, Source source) noexcept {
         auto spawned = rig.world->SpawnActor<Actor>();
         if (!spawned) {
             return false;
@@ -325,9 +351,9 @@ struct RenderingScene {
         }
 
         painter = added.Value();
-        // 붙이면서 켜졌으므로 끈 뒤 값을 정하고 다시 켠다.
+        // 붙이면서 켜졌으므로(아무것도 얻지 않았다) 끈 뒤 값을 정하고 다시 켠다.
         return Enable(false) && Write(PainterAskedId, asked) && Write(PainterFormatId, format) &&
-               Write(PainterOpenId, opensAsset ? 1 : 0) && Enable(true);
+               Write(PainterOpenId, static_cast<int64>(source)) && Enable(true);
     }
 
     bool Enable(bool enabled) noexcept {
@@ -417,6 +443,7 @@ struct RenderingScene {
     ObjectHandle actor;
     ObjectHandle painter;
     uint64 worldSerial = 0;
+    bool expectsRefusal = false;
     // 마지막 프레임에 실린 그리기 요청 수다.
     usize draws = 0;
 };
@@ -430,7 +457,7 @@ TEST(ScriptRendering_HoldsUsers) {
     RenderingScene scene;
     REQUIRE(scene.Prepare());
     REQUIRE(scene.MakeWorld());
-    REQUIRE(scene.AddPainter(8, 6, false));
+    REQUIRE(scene.AddPainter(8, 6, Source::Create));
     REQUIRE(scene.Tick());
     CHECK(scene.rendering->RenderTargetCount() == 1 && scene.rendering->MaterialCount() == 1);
     CHECK(scene.Targets().Count() == 1 && scene.rig.scene->RuntimeMaterials().Count() == 1);
@@ -463,7 +490,7 @@ TEST(ScriptRendering_EveryFormat) {
     RenderingScene scene;
     REQUIRE(scene.Prepare());
     REQUIRE(scene.MakeWorld());
-    REQUIRE(scene.AddPainter(8, 0, false));
+    REQUIRE(scene.AddPainter(8, 0, Source::Create));
     for (uint32 format = 0; format < FormatCount; ++format) {
         REQUIRE((scene.Enable(false) && scene.Write(PainterFormatId, format) &&
                  scene.Enable(true) && scene.Tick()));
@@ -491,8 +518,10 @@ TEST(ScriptRendering_ClearsAndDraws) {
     RenderingScene scene;
     REQUIRE(scene.Prepare());
     REQUIRE(scene.MakeWorld());
-    REQUIRE(scene.AddPainter(8, 6, false));
+    REQUIRE(scene.AddPainter(8, 6, Source::Create));
     REQUIRE((scene.Tick() && scene.Tick()));
+    // GPU 텍스처는 처음 쓸 때 생긴다.
+    REQUIRE(scene.Do(Act::Clear));
     TextureRenderInfo before;
     REQUIRE(scene.textures.cache->Find(scene.FirstTarget(), before));
     REQUIRE(scene.Do(Act::Clear));
@@ -522,7 +551,7 @@ TEST(ScriptRendering_MaterialValues) {
     RenderingScene scene;
     REQUIRE(scene.Prepare());
     REQUIRE(scene.MakeWorld());
-    REQUIRE(scene.AddPainter(8, 6, false));
+    REQUIRE(scene.AddPainter(8, 6, Source::Create));
     REQUIRE(scene.Tick());
     RenderMaterialScene* const materials = scene.rig.world->GetRenderMaterialScene();
     REQUIRE(materials != nullptr);
@@ -556,11 +585,12 @@ TEST(ScriptRendering_OpensAssets) {
     request.id = FixedId(TargetPackage);
     auto ticket = scene.textures.manager->RequestAsset(request);
     REQUIRE((ticket && scene.textures.Settle()));
-    REQUIRE(scene.AddPainter(8, 6, true));
+    REQUIRE(scene.AddPainter(8, 6, Source::OpenAsset));
     REQUIRE(scene.Tick());
     CHECK(scene.Targets().Count() == 0 && scene.rendering->RenderTargetCount() == 1);
     CHECK(scene.Read(PainterWideId) == AssetWidth && scene.Read(PainterHighId) == AssetHeight);
     REQUIRE((scene.Tick() && scene.Tick()));
+    CHECK(scene.Read(PainterReadyId) == 1);
     REQUIRE(scene.Do(Act::Resize));
     CHECK(scene.Read(PainterWideId) == 16 && scene.Read(PainterHighId) == 12);
 
@@ -576,13 +606,78 @@ TEST(ScriptRendering_OpensAssets) {
     CHECK(logs.Warnings() == 0);
 }
 
+// 연 자리에서 바로 지우고 그려도 에셋을 읽을 때까지 기다렸다가 부른 순서대로 나간다. 그때까지
+// Resize는 Warning이고, 준비됐는지는 IsReady가 답한다.
+TEST(ScriptRendering_WaitsForAssets) {
+    Logs logs;
+    RenderingScene scene;
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.MakeWorld());
+    REQUIRE(scene.AddPainter(8, 6, Source::OpenAssetAndDraw));
+    CHECK(scene.rendering->RenderTargetCount() == 1 && scene.rendering->Failures() == 0);
+    REQUIRE(scene.Write(PainterActId, static_cast<int64>(Act::Resize)));
+    RenderSceneFrame first;
+    REQUIRE(scene.rig.Frame(first));
+    for (const render::RendererFramePacket& packet : first.packets) {
+        CHECK(packet.targetDraws.requests.IsEmpty());
+    }
+
+    scene.rig.connection->Commit(true);
+    CHECK(scene.Read(PainterReadyId) == 0 && scene.rendering->Failures() == 1);
+    CHECK(logs.Contains("'RenderTarget.Resize' did nothing: the render target could not be "
+                        "resized (NotReady)"));
+
+    REQUIRE(scene.textures.RunFrame());
+    usize sent = 0;
+    for (uint32 frame = 0; frame < 6 && sent < 2; ++frame) {
+        REQUIRE(scene.Tick());
+        sent += scene.draws;
+    }
+
+    CHECK(sent == 2);
+    CHECK(scene.Read(PainterReadyId) == 1);
+    CHECK(scene.rendering->Failures() == 1 && scene.Faults() == 0);
+}
+
+// 장치가 못 만드는 크기로 바꾸면 앞 크기로 남는다. 64비트에서만 큰 값도 잘리지 않는다.
+TEST(ScriptRendering_ResizeLimits) {
+    for (const bool isUsed : {false, true}) {
+        Logs logs;
+        RenderingScene scene;
+        REQUIRE(scene.Prepare());
+        REQUIRE(scene.MakeWorld());
+        REQUIRE(scene.AddPainter(8, 6, Source::Create));
+        REQUIRE(scene.Tick());
+        if (isUsed) {
+            REQUIRE(scene.Do(Act::Clear));
+        }
+
+        uint64 failures = 0;
+        for (const Act act : {Act::ResizePastLimit, Act::ResizePast32Bits, Act::ResizeNegative}) {
+            REQUIRE(scene.Do(act));
+            CHECK(scene.rendering->Failures() == ++failures);
+            CHECK(scene.Read(PainterWideId) == 8 && scene.Read(PainterHighId) == 4);
+        }
+
+        scene.textures.device.MutableCaps().limits.textureSize2D = 1024;
+        REQUIRE(scene.Do(Act::ResizeToLimit));
+        CHECK(scene.rendering->Failures() == ++failures);
+        CHECK(scene.Read(PainterWideId) == 8 && scene.Read(PainterHighId) == 4);
+        // 그 뒤에도 쓸 수 있다.
+        REQUIRE(scene.Do(Act::Resize));
+        CHECK(scene.Read(PainterWideId) == 16 && scene.Read(PainterHighId) == 12);
+        REQUIRE(scene.Do(Act::Clear));
+        CHECK(scene.rendering->Failures() == failures && scene.Faults() == 0);
+    }
+}
+
 // 하지 못한 부름은 까닭마다 Warning이고 스크립트는 계속 돈다.
 TEST(ScriptRendering_ReportsFailures) {
     Logs logs;
     RenderingScene scene;
     REQUIRE(scene.Prepare());
     REQUIRE(scene.MakeWorld());
-    REQUIRE(scene.AddPainter(0, 6, false));
+    REQUIRE(scene.AddPainter(0, 6, Source::Create));
     REQUIRE(scene.Tick());
     CHECK(scene.rendering->Failures() == 1 && scene.rendering->RenderTargetCount() == 0);
     CHECK(logs.Contains("'World.Rendering.CreateRenderTarget' did nothing: the size 0 x 4 is "
@@ -629,7 +724,7 @@ TEST(ScriptRendering_WithoutConnection) {
         request.id = FixedId(TargetPackage);
         auto ticket = scene.textures.manager->RequestAsset(request);
         REQUIRE((ticket && scene.textures.Settle()));
-        REQUIRE(scene.AddPainter(8, 6, opensAsset));
+        REQUIRE(scene.AddPainter(8, 6, opensAsset ? Source::OpenAsset : Source::Create));
         REQUIRE(scene.Tick());
         const uint32 width = opensAsset ? AssetWidth : 8;
         CHECK(scene.Read(PainterWideId) == width);
@@ -652,7 +747,7 @@ TEST(ScriptRendering_NextWorld) {
     REQUIRE(scene.Prepare());
     for (uint32 turn = 0; turn < 2; ++turn) {
         REQUIRE(scene.MakeWorld());
-        REQUIRE(scene.AddPainter(8, 6, false));
+        REQUIRE(scene.AddPainter(8, 6, Source::Create));
         REQUIRE((scene.Tick() && scene.Do(Act::Clear)));
         CHECK(scene.rendering->RenderTargetCount() == 1 && scene.rendering->MaterialCount() == 1);
         CHECK(scene.Targets().Count() == 1);
@@ -664,14 +759,38 @@ TEST(ScriptRendering_NextWorld) {
     CHECK(logs.Warnings() == 0);
 }
 
-// 에셋 bridge가 먼저 있어야 하고, 한 bridge는 session 하나 전용이다.
-TEST(ScriptRendering_InstallRules) {
+// 에셋 bridge가 먼저 있어야 한다.
+TEST(ScriptRendering_NeedsTheAssetBridge) {
     Logs logs;
     RenderingScene scene;
     REQUIRE(scene.Prepare(false));
+    scene.expectsRefusal = true;
     CHECK(!scene.MakeWorld());
     CHECK(logs.Contains("needs the script asset bridge installed first"));
     CHECK(scene.rendering->Session() == nullptr);
+}
+
+// 한 bridge는 session 하나 전용이다. 다른 session이 넣으려 하면 거절하고 앞 session은 그대로 쓴다.
+TEST(ScriptRendering_ServesOneSession) {
+    Logs logs;
+    RenderingScene scene;
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.MakeWorld());
+    REQUIRE(scene.AddPainter(8, 6, Source::Create));
+    RegistryOptions options;
+    options.names = &scene.parent.names;
+    ObjectRegistry registry(scene.allocator, scene.rig.types, ContextId{0x53524e45ull, 1}, options);
+    ScriptSession other(scene.allocator);
+    REQUIRE(other.AddExtension(scene.rendering->Extension()));
+    StringBuilder<256> why(scene.allocator);
+    auto bound = other.BindRegistry(registry, registry.OwnerAccess(), ScriptRegistryContext{}, why);
+    CHECK((!bound && bound.Error() == ErrorCode::InvalidArgument));
+    CHECK(why.View().Find("already serves another script session") != StringView::NotFound);
+    CHECK(registry.Shutdown(registry.OwnerAccess()).IsOk());
+    CHECK(other.Close().IsOk());
+    CHECK(scene.rendering->Session() == &scene.session);
+    REQUIRE(scene.Tick());
+    CHECK(scene.rendering->RenderTargetCount() == 1 && scene.Read(PainterWideId) == 8);
 }
 
 } // namespace script_rendering_tests_file

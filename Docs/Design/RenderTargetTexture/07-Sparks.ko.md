@@ -32,6 +32,7 @@ Sparks 스크립트가 render target과 런타임 머티리얼을 만들고, 값
 | | `OpenRenderTarget(asset: RenderTargetTexture2D): RenderTarget?` | `RenderTargetScene::AddUser` |
 | | `CreateMaterial(parent: MaterialBase): DynamicMaterial?` | `RenderMaterialScene::CreateRuntimeMaterial` |
 | `RenderTarget` | `Width(): int`, `Height(): int` | `FindShape` |
+| | `IsReady(): bool` | `FindShape`가 답하는지 |
 | | `Resize(width: int, height: int)` | `Reshape` |
 | | `Clear(color: Color)` | `Clear`, 이어서 `FinishWrite` |
 | | `Draw(material: DynamicMaterial?)` | `DrawMaterial` |
@@ -44,6 +45,8 @@ Sparks 스크립트가 render target과 런타임 머티리얼을 만들고, 값
 - **유지 자원 인자.** 매개변수는 `?`를 붙여 선언한다. 유지 자원 필드는 늘 `T?`라서 `?`가 없으면 필드를 줄 수 없다. null을 받으면 Warning을 남기고 아무것도 하지 않는다. 인자는 부르는 동안만 빌린다. `SetRenderTarget`은 부른 뒤에도 대상을 쓰므로 C++의 머티리얼이 자기 몫의 사용자를 따로 더한다. 새로 만든 자원을 바로 인자로 줄 수는 없다(Sparks SD104).
 - **이름.** Sparks에는 `Name` 타입이 없어 `string`으로 받는다. C++은 `NamePool::TryIntern`으로 풀에 더한다. 머티리얼의 파라미터 이름은 머티리얼을 읽은 뒤에야 풀에 들어올 수 있어서, 풀에 없다는 것만으로 틀린 이름이라고 할 수 없다. 머티리얼에 없는 이름을 가리는 일은 C++의 파라미터 설정과 같다.
 - **에셋의 크기.** 연 에셋의 `Width`와 `Height`는 장면이 가진 모양이다. 렌더 캐시가 아직 읽지 않았거나 렌더 연결이 없으면 열 때 상주하던 에셋의 크기를 준다. 그것도 모르면 0이다.
+- **읽는 중인 에셋.** `OpenRenderTarget`은 에셋을 기다리지 않는다. 연 자리에서 바로 부른 `Clear`와 `Draw`는 줄에 서서 기다리고 부른 순서대로 나간다. `Resize`는 `NotReady` Warning이다. 읽었는지는 `IsReady()`가 답한다. 실행 중에 만든 것은 늘 참이고, 렌더 연결이 없는 World의 에셋은 늘 거짓이다.
+- **크기 바꾸기와 순서.** `Draw`를 부른 프레임에 `Resize`를 부르면 앞 그리기는 버려지고 C++이 Error를 남긴다(7장의 `StaleHandle`). 크기를 바꾼 뒤에 다시 그린다. 장치가 만들지 못하는 크기면 Warning을 남기고 앞 크기로 둔다.
 - **값의 번호.** host 값의 번호는 `세대 << 16 | 칸`이다. 끝난 값의 번호가 다른 값을 가리키지 않는다. 종류마다 동시에 65536개까지다. 넘으면 Warning을 남기고 null을 준다.
 - 렌더 연결이 없는 World(전용 서버)에서 만들기는 되고 `Clear`와 `Draw`, 에셋의 `Resize`는 아무것도 하지 않는다. 이때는 Warning을 남기지 않는다. 서버에서 정상인 상태다.
 - 같은 대상을 한 프레임에 여러 번 그리면 부른 순서대로 그린다.

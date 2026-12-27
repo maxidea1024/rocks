@@ -211,8 +211,15 @@ Result<void> RenderTargetScene::Clear(const RenderTargetRef& target,
         return usable;
     }
 
-    return drawing_.IsBusy() ? drawing_.Clear(target, color)
-                             : textures_->ClearRenderTarget(target, color);
+    if (!drawing_.IsBusy()) {
+        auto cleared = textures_->ClearRenderTarget(target, color);
+        if (cleared || cleared.Error() != ErrorCode::NotReady) {
+            return cleared;
+        }
+    }
+
+    // 앞선 요청이 있거나 대상을 아직 읽는 중이면 줄에 선다.
+    return drawing_.Clear(target, color);
 }
 
 Result<void> RenderTargetScene::FinishWrite(const RenderTargetRef& target,
