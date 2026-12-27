@@ -103,7 +103,7 @@ AnimationBlendGridView::AnimationBlendGridView(Allocator& allocator,
                                                SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), axes_(allocator),
       layout_(allocator), thin_(allocator), samples_(allocator), labels_(allocator),
-      tags_(allocator), scratch_(allocator) {
+      tags_(allocator), scratch_(allocator), dropMarks_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -129,6 +129,17 @@ Result<void> AnimationBlendGridView::Initialize(const Args& args) noexcept {
             !tip) {
             return tip;
         }
+
+        auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
+        if (!menu) {
+            return Result<void>::Failure(menu.Error());
+        }
+
+        if (auto added = TryAddChild(menu.Value()); !added) {
+            return added;
+        }
+
+        menu_ = menu.Value();
     }
 
     source_ = args.source;
@@ -154,7 +165,7 @@ void AnimationBlendGridView::SetSource(AnimationBlendGridSource* source) noexcep
     samples_.Clear();
     thin_.Clear();
     PlaceSamples();
-    dropMark_.Reset();
+    dropMarks_.Clear();
     SetHovered({});
     ChangeSelection({});
     ViewChanged();
@@ -238,11 +249,51 @@ void AnimationBlendGridView::SetOnDoubleClick(ClickHandler&& handler) noexcept {
     onDoubleClick_ = Move(handler);
 }
 
-void AnimationBlendGridView::SetDropMark(const Optional<AnimationBlendDropMark>& mark) noexcept {
-    if (!(mark == dropMark_)) {
-        dropMark_ = mark;
-        InvalidatePaint();
+void AnimationBlendGridView::SetOnKey(KeyHandler&& handler) noexcept {
+    onKey_ = Move(handler);
+}
+
+void AnimationBlendGridView::SetDropHandler(AnimationBlendGridDropHandler&& handler) noexcept {
+    dropHandler_ = Move(handler);
+}
+
+void AnimationBlendGridView::SetDropMarks(Span<const AnimationBlendDropMark> marks) noexcept {
+    bool isSame = marks.Size() == dropMarks_.Size();
+    for (usize i = 0; isSame && i < marks.Size(); ++i) {
+        isSame = marks[i] == dropMarks_[i];
     }
+
+    if (isSame) {
+        return;
+    }
+
+    dropMarks_.Clear();
+    if (auto added = dropMarks_.TryAppend(marks); !added) {
+        Log::Warning(LogEditorAnimation, "The drop positions could not be shown: {Error}",
+                     ErrorCodeName(added.Error()));
+    }
+
+    InvalidatePaint();
+}
+
+Span<const AnimationBlendDropMark> AnimationBlendGridView::DropMarks() const noexcept {
+    return dropMarks_.View();
+}
+
+void AnimationBlendGridView::SetMenuFactory(ui::MenuAnchor::MenuFactory&& factory) noexcept {
+    if (!menu_) {
+        return;
+    }
+
+    if (factory.IsBound()) {
+        menu_->SetMenuFactory(Move(factory));
+    } else {
+        menu_->DisconnectMenu();
+    }
+}
+
+ui::MenuAnchor* AnimationBlendGridView::Menu() const noexcept {
+    return menu_.Get();
 }
 
 void AnimationBlendGridView::ViewChanged() noexcept {
@@ -328,6 +379,11 @@ void AnimationBlendGridView::Sync() noexcept {
         return;
     }
 
+    // 지우기나 되돌리기로 번호가 밀리면 고른 번호가 다른 표본이 된다.
+    const Optional<ShownSample> chosen = IsSampleShown(selected_)
+                                             ? Optional<ShownSample>(samples_[*selected_])
+                                             : Optional<ShownSample>{};
+
     // 읽지 못해도 같은 번호를 다시 읽지 않는다. 프레임마다 같은 경고가 나온다.
     isRead_ = true;
     revision_ = revision;
@@ -341,7 +397,10 @@ void AnimationBlendGridView::Sync() noexcept {
     // 배치를 기다리지 않는다. 같은 사건에서 바로 표본을 찾거나 값을 구할 수 있다.
     PlaceSamples();
     UpdateWeights();
-    if (selected_ && !IsSampleShown(selected_)) {
+    const bool isKept =
+        IsSampleShown(selected_) && (!chosen || samples_[*selected_].clip == chosen->clip ||
+                                     samples_[*selected_].position == chosen->position);
+    if (selected_ && !isKept) {
         // 끌던 표본이 밖에서 없어졌으면 옮길 것이 없다. 점을 끌고 있었으면 그대로 둔다.
         if (gesture_ == Gesture::MoveSample || gesture_ == Gesture::PressSample) {
             EndGesture(false);
@@ -377,7 +436,9 @@ Result<void> AnimationBlendGridView::ReadSource() noexcept {
 
     for (usize i = 0; i < samples.Size(); ++i) {
         const bool isInvalid = !source_->SampleIssue(static_cast<uint32>(i)).IsEmpty();
-        (void)samples_.TryPushBack({.position = samples[i].position, .isInvalid = isInvalid});
+        (void)samples_.TryPushBack({.clip = source_->SampleClip(static_cast<uint32>(i)),
+                                    .position = samples[i].position,
+                                    .isInvalid = isInvalid});
     }
 
     // 나누는 함수는 배치가 맞는 값만 받는다.
@@ -508,7 +569,11 @@ Result<void> AnimationBlendGridView::Arrange(const ui::Geometry& geometry) noexc
         }
     }
 
-    return labels_.Arrange(geometry);
+    if (auto arranged = labels_.Arrange(geometry); !arranged || !menu_) {
+        return arranged;
+    }
+
+    return menu_->ArrangeIfNeeded(geometry.MakeChild({}, {}, {}, {}));
 }
 
 Result<void> AnimationBlendGridView::Rebuild() noexcept {

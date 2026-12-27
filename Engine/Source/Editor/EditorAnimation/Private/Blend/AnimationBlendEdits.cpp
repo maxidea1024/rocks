@@ -34,8 +34,6 @@ constexpr StringView PasteTitle = "Paste Sample";
 constexpr TextLiteral MissingClipText =
     Loc("AnimationBlendEditor.Edit.ClipNotFound",
         "The animation clip of the copied sample is not in this project.");
-constexpr TextLiteral ClosedClipText =
-    Loc("AnimationBlendEditor.Edit.ClipNotOpened", "The animation clip could not be opened.");
 constexpr TextLiteral BadTextText =
     Loc("AnimationBlendEditor.Edit.BadClipboard", "The clipboard does not contain a blend sample.");
 constexpr TextLiteral NewerTextText =
@@ -468,20 +466,31 @@ Result<void> AnimationBlendEdits::Write(StringView title, AnimationBlendDraft& d
                         Span<const ObjectHandle>(&blend, 1), write);
 }
 
-Result<void> AnimationBlendEdits::Edit(StringView title,
-                                       const AnimationBlendDraftEdit& edit) noexcept {
+Result<void> AnimationBlendEdits::BeginDraft(AnimationBlendDraft& out) noexcept {
     if (isEditing_) {
-        return Result<void>::Failure(Fail(title, ErrorCode::Busy));
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     if (!CanEdit()) {
-        return Result<void>::Failure(Fail(title, ErrorCode::PermissionDenied));
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
     }
 
     // 다른 곳에서 바꾼 값을 옛 값으로 덮지 않게 먼저 다시 읽는다.
     (void)Revision();
+    return CopyRead(out);
+}
+
+Result<void> AnimationBlendEdits::TryEdit(const AnimationBlendDraftEdit& edit) noexcept {
     AnimationBlendDraft draft(allocator_);
-    auto done = CopyRead(draft);
+    auto done = BeginDraft(draft);
+    done = done ? edit.Execute(draft) : Move(done);
+    return done ? draft.Finish() : Move(done);
+}
+
+Result<void> AnimationBlendEdits::Edit(StringView title,
+                                       const AnimationBlendDraftEdit& edit) noexcept {
+    AnimationBlendDraft draft(allocator_);
+    auto done = BeginDraft(draft);
     done = done ? edit.Execute(draft) : Move(done);
     done = done ? Write(title, draft) : Move(done);
     if (!done) {
@@ -515,6 +524,10 @@ Result<void> AnimationBlendEdits::CopySample(uint32 sample, String& out) const n
 }
 
 Result<ObjectHandle> AnimationBlendEdits::OpenClip(AssetId clip) noexcept {
+    if (args_.packages == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotReady);
+    }
+
     EditorPackageSet& packages = *args_.packages;
     auto package = packages.Open(clip);
     return package ? packages.Registry().FindChild(packages.Access(), package.Value(), StringView())
@@ -541,9 +554,10 @@ Result<uint32> AnimationBlendEdits::PasteSample(StringView text, Vec2 position) 
 
     const auto handle = OpenClip(copied.Value().clip);
     if (!handle) {
-        return Pasted::Failure(
-            Fail(PasteTitle, handle.Error(),
-                 Text(handle.Error() == ErrorCode::NotFound ? MissingClipText : ClosedClipText)));
+        return Pasted::Failure(Fail(PasteTitle, handle.Error(),
+                                    handle.Error() == ErrorCode::NotFound
+                                        ? Text(MissingClipText)
+                                        : AnimationBlendClipNotOpenedText()));
     }
 
     AnimationBlendDraftClip clip;

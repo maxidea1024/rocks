@@ -12,6 +12,7 @@
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -53,6 +54,25 @@ constexpr TextLiteral MoveSampleHint =
 constexpr TextLiteral MovePreviewHint =
     Loc("AnimationBlendEditor.Grid.MovePreviewHint", "Press Esc to cancel",
         {.note = "Status line of the blend grid while the preview point is dragged."});
+
+constexpr TextLiteral ViewOptionsText =
+    Loc("AnimationBlendEditor.Grid.ViewOptions", "View Options",
+        {.note = "Menu section with the display options of the blend grid."});
+
+// 보기 설정 하나의 단추와 메뉴 항목이다.
+struct OptionRow {
+    TextLiteral label;
+    TextLiteral toolTip;
+    ui::VectorImageKey icon;
+    bool AnimationBlendGridOptions::* option;
+};
+
+constexpr OptionRow OptionRows[] = {
+    {TrianglesLabel, TrianglesToolTip, icons::BlendTriangles,
+     &AnimationBlendGridOptions::showsTriangles},
+    {NamesLabel, NamesToolTip, icons::BlendNames, &AnimationBlendGridOptions::showsNames},
+    {StretchLabel, StretchToolTip, icons::BlendStretch, &AnimationBlendGridOptions::stretches},
+};
 
 // 부품 사이의 여백이다(UI 단위).
 constexpr float RowGap = 8.0f;
@@ -141,22 +161,17 @@ Result<SharedPtr<ui::Element>> AnimationBlendGrid::MakeToolRow() noexcept {
     ui::ToolBarBuilder bar(allocator_, shaper_, {}, ui::ToolBarKind::Slim);
     // 그림만 보인다. 글은 접근 이름과 넘침 메뉴에 쓴다.
     bar.SetLabelVisibility(false);
-    const auto add = [&](const TextLiteral& label, const TextLiteral& toolTip,
-                         ui::VectorImageKey icon, bool AnimationBlendGridOptions::* option,
-                         Delegate<bool()> isVisible) noexcept {
-        bar.AddToggle(Text(label), icon, Delegate<bool()>::CreateLambda([this, option]() noexcept {
-                          return Options().*option;
-                      }),
-                      Delegate<void(bool)>::CreateLambda(
-                          [this, option](bool value) noexcept { SetOption(option, value); }),
-                      Text(toolTip), Move(isVisible));
-    };
-    add(TrianglesLabel, TrianglesToolTip, icons::BlendTriangles,
-        &AnimationBlendGridOptions::showsTriangles,
-        Delegate<bool()>::CreateLambda([this]() noexcept { return HasTriangleOption(); }));
-    add(NamesLabel, NamesToolTip, icons::BlendNames, &AnimationBlendGridOptions::showsNames, {});
-    add(StretchLabel, StretchToolTip, icons::BlendStretch, &AnimationBlendGridOptions::stretches,
-        Delegate<bool()>::CreateLambda([this]() noexcept { return HasStretchOption(); }));
+    for (const OptionRow& row : OptionRows) {
+        const auto option = row.option;
+        bar.AddToggle(
+            Text(row.label), row.icon,
+            Delegate<bool()>::CreateLambda([this, option]() noexcept { return Options().*option; }),
+            Delegate<void(bool)>::CreateLambda(
+                [this, option](bool value) noexcept { SetOption(option, value); }),
+            Text(row.toolTip), Delegate<bool()>::CreateLambda([this, option]() noexcept {
+                return IsOptionVisible(option);
+            }));
+    }
 
     auto toolBar = bar.MakeToolBar();
     auto fields = SharedPtr<AnimationBlendGridFields>::TryMake(allocator_, allocator_, shaper_);
@@ -237,6 +252,31 @@ bool AnimationBlendGrid::HasTriangleOption() const noexcept {
 bool AnimationBlendGrid::HasStretchOption() const noexcept {
     const AnimationBlendGridSource* source = view_->Source();
     return source != nullptr && source->Axes().Size() == AnimationBlendGridAxes;
+}
+
+bool AnimationBlendGrid::IsOptionVisible(bool AnimationBlendGridOptions::* option) const noexcept {
+    return option == &AnimationBlendGridOptions::showsTriangles ? HasTriangleOption()
+           : option == &AnimationBlendGridOptions::stretches    ? HasStretchOption()
+                                                                : true;
+}
+
+void AnimationBlendGrid::AddViewOptions(ui::MenuBuilder& menu) noexcept {
+    using namespace animation_blend_grid;
+    menu.BeginSection(Text(ViewOptionsText));
+    for (const OptionRow& row : OptionRows) {
+        const auto option = row.option;
+        if (!IsOptionVisible(option)) {
+            continue;
+        }
+
+        menu.AddEntry(Text(row.label),
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [this, option]() noexcept { SetOption(option, !(Options().*option)); }),
+                       .isChecked = Delegate<bool()>::CreateLambda(
+                           [this, option]() noexcept { return Options().*option; }),
+                       .check = ui::MenuCheckKind::Check,
+                       .toolTip = Text(row.toolTip)});
+    }
 }
 
 void AnimationBlendGrid::SetOption(bool AnimationBlendGridOptions::* option, bool value) noexcept {

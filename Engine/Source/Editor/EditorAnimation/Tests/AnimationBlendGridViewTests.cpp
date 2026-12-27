@@ -490,9 +490,13 @@ TEST(EditorAnimation_BlendGridFindsDropValue) {
     CHECK(Near(snapped->x, 100) && Near(snapped->y, 90));
     CHECK(!view.FindValue({-1, 10}, false) && !view.FindValue({401, 10}, false));
     const usize plain = bench.PaintedBoxes();
-    view.SetDropMark(AnimationBlendDropMark{{130, 40}, true});
-    CHECK(bench.PaintedBoxes() > plain);
-    view.SetDropMark({});
+    const AnimationBlendDropMark marks[] = {{{130, 40}, true}, {{300, 90}, true}};
+    view.SetDropMarks(Span<const AnimationBlendDropMark>(marks, 1));
+    const usize one = bench.PaintedBoxes();
+    CHECK(one > plain);
+    view.SetDropMarks(Span<const AnimationBlendDropMark>(marks, 2));
+    CHECK(bench.PaintedBoxes() - one == one - plain && view.DropMarks().Size() == 2);
+    view.SetDropMarks({});
     CHECK(bench.PaintedBoxes() == plain);
 }
 

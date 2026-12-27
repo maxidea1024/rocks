@@ -348,14 +348,17 @@ Result<void> AnimationBlendGridView::PaintSamples(ui::PaintList& list, int32 lay
         }
     }
 
-    if (!dropMark_) {
-        return Result<void>::Success();
+    for (const AnimationBlendDropMark& mark : dropMarks_) {
+        const ThemeSlot color = mark.isAllowed ? ThemeSlot::AccentGreen : ThemeSlot::Error;
+        if (auto painted = PaintIcon(
+                list, geometry, transform_.ToLocal(mark.value, transform_.Area()),
+                icons::BlendSampleSize, icons::BlendSample, list.Theme().Get(color), layer);
+            !painted) {
+            return painted;
+        }
     }
 
-    return PaintIcon(
-        list, geometry, transform_.ToLocal(dropMark_->value, transform_.Area()),
-        icons::BlendSampleSize, icons::BlendSample,
-        list.Theme().Get(dropMark_->isAllowed ? ThemeSlot::AccentGreen : ThemeSlot::Error), layer);
+    return Result<void>::Success();
 }
 
 Result<void> AnimationBlendGridView::PaintAxes(ui::PaintList& list, int32 layer) const noexcept {

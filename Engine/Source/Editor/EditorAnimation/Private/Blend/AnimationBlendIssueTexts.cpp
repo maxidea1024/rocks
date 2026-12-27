@@ -88,11 +88,13 @@ constexpr TextLiteral EventModeText =
 
 constexpr TextLiteral NotClipText =
     Loc("AnimationBlendEditor.Edit.NotClip", "Only animation clips can be placed in the blend.");
+constexpr TextLiteral NotOpenedText =
+    Loc("AnimationBlendEditor.Edit.ClipNotOpened", "The animation clip could not be opened.");
 constexpr TextLiteral SamePositionText =
     Loc("AnimationBlendEditor.Edit.SamePosition", "Another sample is already at this position.");
 constexpr TextLiteral NoRoomText =
     Loc("AnimationBlendEditor.Edit.NoRoom",
-        "The blend cannot hold more samples, or the position is too far outside the axis range.");
+        "There is no room for another sample, or the position is too far outside the axis range.");
 constexpr TextLiteral AxisNotReadyText = Loc("AnimationBlendEditor.Edit.AxisNotReady",
                                              "Fix the range and the grid divisions of the axis "
                                              "first.");
@@ -102,6 +104,19 @@ constexpr TextLiteral BusyText =
     Loc("AnimationBlendEditor.Edit.Busy", "Finish the current edit first.");
 constexpr TextLiteral FailedText =
     Loc("AnimationBlendEditor.Edit.Failed", "The animation blend could not be changed.");
+
+// ---- 클립을 재지 못한 까닭 ----
+
+constexpr TextLiteral TooFewFramesText =
+    Loc("AnimationBlendEditor.Measure.TooFewFrames",
+        "The animation clip has a single frame, so its motion cannot be measured.");
+constexpr TextLiteral MissingBoneText =
+    Loc("AnimationBlendEditor.Measure.MissingBone",
+        "The bone or socket to analyze does not exist on the skeleton.");
+constexpr TextLiteral AnalysisSettingsText = Loc(
+    "AnimationBlendEditor.Measure.Settings", "The analysis settings of the axis are not valid.");
+constexpr TextLiteral MeasureFailedText =
+    Loc("AnimationBlendEditor.Measure.Failed", "The animation clip could not be analyzed.");
 
 Text WithIndex(const TextLiteral& text, const AnimationBlendDiagnostic& issue) noexcept {
     return text.Format({{"Index", issue.index}});
@@ -191,6 +206,10 @@ Text AnimationBlendClipProblemText(AnimationBlendClipProblem problem) noexcept {
     return Text(FailedText);
 }
 
+Text AnimationBlendClipNotOpenedText() noexcept {
+    return Text(animation_blend_issue_texts::NotOpenedText);
+}
+
 Text AnimationBlendEditErrorText(ErrorCode error) noexcept {
     using namespace animation_blend_issue_texts;
     switch (error) {
@@ -210,6 +229,22 @@ Text AnimationBlendEditErrorText(ErrorCode error) noexcept {
         return Text(BusyText);
     default:
         return Text(FailedText);
+    }
+}
+
+Text AnimationBlendMeasureErrorText(ErrorCode error) noexcept {
+    using namespace animation_blend_issue_texts;
+    switch (error) {
+    case ErrorCode::None:
+        return Text();
+    case ErrorCode::NotReady:
+        return Text(TooFewFramesText);
+    case ErrorCode::NotFound:
+        return Text(MissingBoneText);
+    case ErrorCode::InvalidArgument:
+        return Text(AnalysisSettingsText);
+    default:
+        return Text(MeasureFailedText);
     }
 }
 

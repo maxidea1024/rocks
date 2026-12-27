@@ -71,8 +71,9 @@ public:
         return issues_.View();
     }
 
-    // 표본의 클립이다. 없으면 null이다.
-    AssetId SampleClip(uint32 sample) const noexcept;
+    // 클립의 패키지를 열고 그 클립을 돌려준다. 이미 열려 있으면 그대로다. 오류: Release 뒤
+    // NotReady, 없는 에셋 NotFound, 여는 오류.
+    Result<ObjectHandle> OpenClip(AssetId clip) noexcept;
 
     // 블렌드에 놓을 clip의 값을 out에 읽는다. 놓을 수 없으면 그 까닭이고 out은 그대로다. clip은
     // packages의 열린 에셋이어야 한다.
@@ -88,6 +89,9 @@ public:
     //   (void)edits.Edit("Set Axis", AnimationBlendDraftEdit::CreateLambda(
     //       [&](AnimationBlendDraft& draft) noexcept { return draft.SetAxis(0, axis); }));
     Result<void> Edit(StringView title, const AnimationBlendDraftEdit& edit) noexcept;
+    // 초안의 사본에 edit를 해 보고 버린다. 에셋을 고치지 않고 알리지도 않는다. 끄는 동안 놓을 수
+    // 있는지 볼 때 쓴다. 오류는 Edit과 같고, 에셋에 쓰는 오류는 알 수 없다.
+    Result<void> TryEdit(const AnimationBlendDraftEdit& edit) noexcept;
     Result<void> RemoveSample(StringView title, uint32 sample) noexcept;
 
     // 표본을 클립보드에 둘 글로 쓴다. 앞 내용은 버린다. 오류: 없는 표본이나 클립 InvalidArgument,
@@ -113,6 +117,7 @@ public:
 
     bool HasPlacementIssue() const noexcept override;
     Text AxisName(uint32 axis) const noexcept override;
+    AssetId SampleClip(uint32 sample) const noexcept override;
     Text SampleName(uint32 sample) const noexcept override;
     Text SampleIssue(uint32 sample) const noexcept override;
     Optional<int32> SampleFrame(uint32 sample) const noexcept override;
@@ -138,8 +143,9 @@ private:
     // 다시 읽는다. 읽지 못하면 비우고 Warning을 남긴다. 옮기던 자리는 버린다.
     void Reload() noexcept;
     Result<void> CopyRead(AnimationBlendDraft& out) const noexcept;
+    // 지금 고칠 수 있으면 다시 읽고 out에 초안을 뜬다.
+    Result<void> BeginDraft(AnimationBlendDraft& out) noexcept;
     Result<AssetId> AssetOf(ObjectHandle object) const noexcept;
-    Result<ObjectHandle> OpenClip(AssetId clip) noexcept;
     // draft를 마무리해 에셋에 쓴다.
     Result<void> Write(StringView title, AnimationBlendDraft& draft) noexcept;
     ErrorCode Fail(StringView title, ErrorCode error, const Text& reason) noexcept;

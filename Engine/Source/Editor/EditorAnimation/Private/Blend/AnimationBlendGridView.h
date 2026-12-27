@@ -1,20 +1,24 @@
 #pragma once
 
 #include "AnimationBlendDropMark.h"
+#include "AnimationBlendGridDropHandler.h"
 #include "AnimationBlendGridHint.h"
 #include "AnimationBlendGridOptions.h"
 #include "AnimationBlendGridTransform.h"
 
 #include <AnimationRuntime/Blend/AnimationBlendLayout.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
+#include <Object/AssetId.h>
 #include <ToolElements/Editing/LabelPool.h>
 #include <ToolElements/Editing/PointerGrip.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
 
@@ -68,6 +72,8 @@ public:
     using PreviewHandler = Delegate<void(Vec2d)>;
     // sample은 누른 표본이다. 빈 곳이면 비어 있다.
     using ClickHandler = Delegate<void(const ui::PointerEvent&, const Optional<uint32>& sample)>;
+    // 누른 키를 처리했으면 참이다.
+    using KeyHandler = Delegate<bool(const ui::KeyEvent&)>;
 
     AnimationBlendGridView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
     ~AnimationBlendGridView() noexcept override;
@@ -101,14 +107,32 @@ public:
     // 왼쪽을 두 번 눌렀을 때다. 그 누름은 끌기를 시작하지 않는다.
     void SetOnDoubleClick(ClickHandler&& handler) noexcept;
 
-    // 끌어 온 클립을 놓을 자리를 그린다. 비우면 지운다(OnDragOver에서 부르고 나가거나 놓으면
+    // 화면이 포커스를 가졌을 때의 키다(단축키). 끄는 동안과 Esc는 화면이 먼저 받는다.
+    void SetOnKey(KeyHandler&& handler) noexcept;
+
+    // 끌어 온 것을 받을 처리기다. 읽기 전용이거나 소스가 없으면 부르지 않는다.
+    void SetDropHandler(AnimationBlendGridDropHandler&& handler) noexcept;
+    // 끌어 온 클립을 놓을 자리들을 그린다. 비우면 지운다(처리기의 over에서 부르고 leave에서
     // 지운다).
-    void SetDropMark(const Optional<AnimationBlendDropMark>& mark) noexcept;
+    void SetDropMarks(Span<const AnimationBlendDropMark> marks) noexcept;
+    Span<const AnimationBlendDropMark> DropMarks() const noexcept;
+
+    // 문맥 메뉴를 만드는 함수다. 비우면 열린 메뉴도 닫는다. 읽기 전용이면 아무 일도 없다.
+    void SetMenuFactory(ui::MenuAnchor::MenuFactory&& factory) noexcept;
+    // 창 좌표 지점에 메뉴를 연다. 오류: 읽기 전용 NotReady, MenuAnchor::OpenAt의 오류.
+    Result<void> OpenMenu(Vec2 position, uint32 user) noexcept;
+    // 메뉴를 여는 자리다(메뉴 문맥을 만들 때 쓴다). 읽기 전용이면 null이다.
+    ui::MenuAnchor* Menu() const noexcept;
+
     // 창 좌표 지점에서 AnimationBlendGrabDistance 안의 가장 가까운 표본이다. 없으면 비어 있다.
     Optional<uint32> FindSample(Vec2 position) const noexcept;
     // 창 좌표 지점의 축 값이다(범위로 자른다). snaps거나 축이 snapToGrid면 눈금에 붙인다. 화면
     // 밖이거나 쓸 수 있는 축이 없으면 비어 있다.
     Optional<Vec2d> FindValue(Vec2 position, bool snaps) const noexcept;
+
+    // 표본을 붙일 축 값이다: 마지막 포인터의 자리, 포인터가 온 적이 없거나 화면 밖이면 범위의
+    // 가운데. snapToGrid인 축은 눈금에 붙인다. 쓸 수 있는 축이 없으면 비어 있다.
+    Optional<Vec2d> PointerValue() const noexcept;
 
     // 소스가 바뀌었는지 지금 확인한다(보통은 프레임마다 스스로 한다).
     void Refresh() noexcept;
@@ -138,6 +162,9 @@ public:
     void OnMouseLeave(uint32 user) noexcept override;
     bool SupportsKeyboardFocus() const noexcept override;
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    void OnDragLeave(const ui::DragEvent& event) noexcept override;
+    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
+    bool OnDrop(const ui::DragEvent& event) noexcept override;
     ui::AccessibleRole GetAccessibleRole() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
 
@@ -162,6 +189,7 @@ private:
 
     // 표본 하나의 그릴 것이다.
     struct ShownSample {
+        AssetId clip{};
         // 축 값이다.
         Vec2 position{};
         // 요소 로컬이다.
@@ -241,6 +269,8 @@ private:
     void EndGesture(bool apply) noexcept;
     // 읽은 표본의 번호인지다.
     bool IsSampleShown(const Optional<uint32>& sample) const noexcept;
+    bool CanTakeDrop() const noexcept;
+    AnimationBlendDropSpot SpotOf(const ui::DragEvent& event) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -255,6 +285,10 @@ private:
     PreviewHandler onPreviewMoved_;
     ClickHandler onRightClick_;
     ClickHandler onDoubleClick_;
+    KeyHandler onKey_;
+    AnimationBlendGridDropHandler dropHandler_;
+    // 원점에 크기 0으로 두고 OpenAt으로 연다.
+    SharedPtr<ui::MenuAnchor> menu_;
     SharedPtr<ui::UiTimer> poll_;
 
     // 읽은 소스다. 그리기와 입력은 이것만 본다. 소스가 그사이 바뀌어도 어긋나지 않는다.
@@ -287,7 +321,7 @@ private:
     Optional<Vec2d> preview_;
     Optional<Vec2d> smoothed_;
     Optional<uint32> selected_;
-    Optional<AnimationBlendDropMark> dropMark_;
+    Array<AnimationBlendDropMark> dropMarks_;
     Hovered hovered_;
     // 포인터가 화면 위에 있는지와 그 사용자다.
     bool isOver_ = false;

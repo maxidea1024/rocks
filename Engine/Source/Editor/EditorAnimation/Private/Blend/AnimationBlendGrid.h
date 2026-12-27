@@ -9,6 +9,7 @@
 
 namespace rocks::ui {
 
+class MenuBuilder;
 class TextLabel;
 class TextShaper;
 
@@ -56,6 +57,10 @@ public:
     // AnimationBlendGridFields::SetOnMoveRefused와 같다. 읽기 전용이면 아무 일도 없다.
     void SetOnMoveRefused(AnimationBlendGridFields::RefusedHandler&& handler) noexcept;
 
+    // 메뉴에 "View Options" 묶음을 더한다. 보이는 단추와 같은 토글이다. 메뉴는 이 위젯이 사는
+    // 동안만 연다.
+    void AddViewOptions(ui::MenuBuilder& menu) noexcept;
+
     // Initialize가 성공한 뒤에만 부른다.
     AnimationBlendGridView& View() const noexcept;
     // 읽기 전용이면 null이다.
@@ -68,6 +73,7 @@ public:
 
 private:
     Result<SharedPtr<ui::Element>> MakeToolRow() noexcept;
+    bool IsOptionVisible(bool AnimationBlendGridOptions::* option) const noexcept;
     void SetOption(bool AnimationBlendGridOptions::* option, bool value) noexcept;
     void OnStateChanged() noexcept;
 

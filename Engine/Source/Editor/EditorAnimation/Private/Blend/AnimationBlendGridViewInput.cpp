@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Editing/ElementInput.h>
+#include <UiCore/DragEvent.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -118,6 +119,26 @@ Optional<Vec2d> AnimationBlendGridView::FindValue(Vec2 position, bool snaps) con
     }
 
     return PlacedValue(transform_.ToValue(*local), snaps);
+}
+
+Optional<Vec2d> AnimationBlendGridView::PointerValue() const noexcept {
+    if (isOver_ && pointerAt_) {
+        if (const Optional<Vec2d> value = FindValue(*pointerAt_, false)) {
+            return value;
+        }
+    }
+
+    Vec2d center;
+    bool hasUsable = false;
+    for (uint32 axis = 0; axis < math::Min<usize>(axes_.Size(), AnimationBlendGridAxes); ++axis) {
+        if (HasUsableAnimationBlendRange(axes_[axis])) {
+            hasUsable = true;
+            (axis == 0 ? center.x : center.y) = math::Lerp(
+                static_cast<double>(axes_[axis].min), static_cast<double>(axes_[axis].max), 0.5);
+        }
+    }
+
+    return hasUsable ? PlacedValue(center, false) : Optional<Vec2d>{};
 }
 
 void AnimationBlendGridView::SetHovered(const Hovered& hovered) noexcept {
@@ -429,7 +450,54 @@ ui::KeyReply AnimationBlendGridView::OnKeyEvent(const ui::KeyEvent& key) noexcep
         return ui::KeyReply::Handled();
     }
 
+    if (onKey_.IsBound() && onKey_.Execute(key)) {
+        return ui::KeyReply::Handled();
+    }
+
     return Element::OnKeyEvent(key);
+}
+
+// ---- 끌어 놓기와 메뉴 ----
+
+bool AnimationBlendGridView::CanTakeDrop() const noexcept {
+    return isInitialized_ && !readOnly_ && source_ != nullptr;
+}
+
+AnimationBlendDropSpot AnimationBlendGridView::SpotOf(const ui::DragEvent& event) const noexcept {
+    return {.sample = FindSample(event.pointer.position),
+            .value = FindValue(event.pointer.position, event.modifiers.shift)};
+}
+
+ui::DragOverReply AnimationBlendGridView::OnDragOver(const ui::DragEvent& event) noexcept {
+    if (!CanTakeDrop() || !dropHandler_.over.IsBound()) {
+        return Element::OnDragOver(event);
+    }
+
+    Sync();
+    return dropHandler_.over.Execute(SpotOf(event), event);
+}
+
+bool AnimationBlendGridView::OnDrop(const ui::DragEvent& event) noexcept {
+    if (!CanTakeDrop() || !dropHandler_.drop.IsBound()) {
+        return Element::OnDrop(event);
+    }
+
+    Sync();
+    return dropHandler_.drop.Execute(SpotOf(event), event);
+}
+
+void AnimationBlendGridView::OnDragLeave(const ui::DragEvent& event) noexcept {
+    dropHandler_.leave.ExecuteIfBound(event);
+    Element::OnDragLeave(event);
+}
+
+Result<void> AnimationBlendGridView::OpenMenu(Vec2 position, uint32 user) noexcept {
+    const Optional<Vec2> local = ui::LocalPoint(*this, position);
+    if (!menu_ || !local) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return menu_->OpenAt(*local, user, ui::FocusCause::Pointer);
 }
 
 } // namespace rocks::editor

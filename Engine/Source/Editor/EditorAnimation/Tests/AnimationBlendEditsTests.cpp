@@ -368,6 +368,44 @@ TEST(EditorAnimation_BlendEditsPasteOpensTheClip) {
     CHECK(bench.failures == 4 && bench.edits.Samples().Size() == 3);
 }
 
+// 손상된 파일은 열지 못한 것이고, 블렌드는 그대로다.
+TEST(EditorAnimation_BlendEditsPasteBrokenClipFile) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    StringBuilder jog(bench.env.allocator);
+    REQUIRE(WriteAnimationBlendSampleText({.clip = FixedId(JogId)}, jog) &&
+            bench.Packages().Close(FixedId(JogId)));
+    REQUIRE(bench.assets.WriteText(bench.assets.project.Root(), "Content/Jog.rasset", "broken"));
+    CHECK(!bench.edits.PasteSample(jog.View(), Vec2(500.0f, 0.0f)));
+    CHECK(bench.failures == 1 &&
+          ShowsAs(bench.lastFailure, "The animation clip could not be opened."));
+    CHECK(bench.edits.Samples().Size() == 2 && bench.StoredClips() == 2);
+}
+
+TEST(EditorAnimation_BlendEditsTryEditChangesNothing) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    AnimationBlendEdits& edits = bench.edits;
+    const usize records = bench.History().UndoCount();
+    const auto move = [](float x) noexcept {
+        return AnimationBlendDraftEdit::CreateLambda([x](AnimationBlendDraft& draft) noexcept {
+            const AnimationBlendSampleMove moved{.sample = 1, .position = Vec2(x, 0.0f)};
+            return draft.MoveSamples(Span<const AnimationBlendSampleMove>(&moved, 1));
+        });
+    };
+    CHECK(edits.TryEdit(move(450.0f)));
+    CHECK(edits.TryEdit(move(0.0f)).Error() == ErrorCode::AlreadyExists);
+    CHECK(edits.Samples()[1].position.x == 300.0f && bench.Stored(1) == 300.0f);
+    CHECK(bench.History().UndoCount() == records);
+    REQUIRE(edits.BeginEdit(MoveLabel));
+    CHECK(edits.TryEdit(move(450.0f)).Error() == ErrorCode::Busy);
+    edits.EndEdit(false);
+    bench.document->SetReadOnly(true);
+    CHECK(edits.TryEdit(move(450.0f)).Error() == ErrorCode::PermissionDenied);
+    // 해 본 것은 알리지 않는다.
+    CHECK(bench.failures == 0);
+}
+
 TEST(EditorAnimation_BlendEditsIssueOfRepeatedClip) {
     EditsBench bench;
     REQUIRE(bench.ready);

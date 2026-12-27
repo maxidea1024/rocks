@@ -86,6 +86,12 @@ public:
         return axis == 0 && !axes.IsEmpty() ? Text::FromValue("Speed") : Text();
     }
 
+    AssetId SampleClip(uint32 sample) const noexcept override {
+        AssetId clip;
+        clip.value = sample < samples.Size() ? Guid{1, samples[sample].clip} : Guid{};
+        return clip;
+    }
+
     Text SampleName(uint32 sample) const noexcept override {
         return sample < samples.Size() && sample != unnamed ? Text::FromValue("Walk") : Text();
     }

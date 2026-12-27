@@ -8,6 +8,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Localization/Text.h>
+#include <Object/AssetId.h>
 
 namespace rocks::editor {
 
@@ -29,11 +30,14 @@ public:
     // 그리지 않는다. 문제가 있는데 거짓이면 계약 위반이다(BuildAnimationBlendLayout의 assert).
     virtual bool HasPlacementIssue() const noexcept = 0;
 
-    // 아래 넷은 번호가 지금 축이나 표본의 수 이상이면 빈 값이다. 화면은 바뀐 것을 다시 읽기 전의
+    // 아래 다섯은 번호가 지금 축이나 표본의 수 이상이면 빈 값이다. 화면은 바뀐 것을 다시 읽기 전의
     // 번호로 물을 수 있다.
 
     // 축의 이름이다. 이름이 없으면 빈 Text다(화면이 "Horizontal"이나 "Vertical"로 보인다).
     virtual Text AxisName(uint32 axis) const noexcept = 0;
+    // 표본의 클립이다. 없으면 null이다. 화면은 같은 번호의 표본이 다른 표본으로 바뀐 것을 이것과
+    // 자리로 안다.
+    virtual AssetId SampleClip(uint32 sample) const noexcept = 0;
     // 표본의 클립 이름이다. 클립이 없으면 빈 Text다.
     virtual Text SampleName(uint32 sample) const noexcept = 0;
     // 표본이 무효인 까닭이다. 문제가 없으면 빈 Text다.
