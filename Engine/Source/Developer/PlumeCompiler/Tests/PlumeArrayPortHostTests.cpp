@@ -13,6 +13,7 @@
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumeResetMode.h>
+#include <Plume/PlumeSimUserParameter.h>
 #include <Plume/PlumeTypeId.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <Plume/PlumeUserPortChange.h>
@@ -304,6 +305,18 @@ struct ArrayRun {
         settings.randomSeed = RuntimeSystemSeed;
         settings.emitters = Span<const PlumeEmitterSimSettings>(&emitterSettings, 1);
         settings.ports = table.View();
+        // 값 User 선언(내장 타입)은 묶음 User 선언이어야 인스턴스 Users()가 안다(포트 선언은 User
+        // 근원이 맡는다).
+        for (const PlumeUserParameterDecl& user : users) {
+            if (user.type.value > PlumeTypes::BuiltinCount) {
+                continue;
+            }
+
+            Need(userValueCount < RuntimeMaxSources, "array port host has too many user values");
+            userValues[userValueCount++] = {env.Text(user.name), user.type, {}, {}};
+        }
+
+        settings.userParameters = Span<const PlumeSimUserParameter>(userValues, userValueCount);
         auto added = host.AddSystem(settings);
         Need(static_cast<bool>(added), "array port host batch failed");
         batch = added.Value();
@@ -380,6 +393,8 @@ struct ArrayRun {
     PlumeCompiledSystemData data;
     PlumeEmitterSimSettings emitterSettings;
     RuntimeTable table;
+    PlumeSimUserParameter userValues[RuntimeMaxSources];
+    usize userValueCount = 0;
     PlumeSimulationHost host;
     PlumeSystemBatch* batch = nullptr;
 };
