@@ -15,6 +15,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/MeshLodEditing.h>
@@ -29,8 +30,9 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
-// 정적 메시의 축소·Polyte 설정과 LOD 수를 모으고, 모은 것 전부를 적용한다(Docs/Design/MeshEditor
-// 18.3–18.7절 — UE FMeshReductionSettingsLayout·FNaniteSettingsLayout).
+// 축소·Polyte 설정과 LOD 수를 모으고, 정적 메시에 모은 것 전부를 적용한다(Docs/Design/MeshEditor
+// 18.3–18.7절 — UE FMeshReductionSettingsLayout·FNaniteSettingsLayout). 스킨 메시의 적용은
+// MeshDetailsSkeletalLods.cpp다.
 namespace rocks::editor {
 
 namespace {
@@ -101,14 +103,28 @@ using namespace mesh_details_staged_file;
 
 // ---- 모으기 ----
 
-const MeshSettingValues* MeshDetailsLayout::StoredSettings(const Shape& shape,
-                                                           uint32 target) const noexcept {
-    if (kind_ != MeshEditorKind::Static) {
-        return nullptr;
+MeshSettingGroup MeshDetailsLayout::GroupOf(uint32 target) const noexcept {
+    if (target == PolyteTarget) {
+        return MeshSettingGroup::Polyte;
     }
 
+    return kind_ == MeshEditorKind::Skeletal ? MeshSettingGroup::SkeletalReduction
+                                             : MeshSettingGroup::Reduction;
+}
+
+bool MeshDetailsLayout::HasApplyRow(uint32 target) const noexcept {
+    return GroupOf(target) != MeshSettingGroup::SkeletalReduction;
+}
+
+uint32 MeshDetailsLayout::MaxLods() const noexcept {
+    return kind_ == MeshEditorKind::Skeletal ? SkeletalMeshMaxLods : StaticMeshMaxLods;
+}
+
+const MeshSettingValues* MeshDetailsLayout::StoredSettings(const Shape& shape,
+                                                           uint32 target) const noexcept {
+    // 스킨 메시에는 Polyte 설정이 없다.
     if (target == PolyteTarget) {
-        return &shape.polyte;
+        return kind_ == MeshEditorKind::Static ? &shape.polyte : nullptr;
     }
 
     return target < shape.lods.Size() && shape.lods[target].showsReduction
@@ -181,8 +197,16 @@ bool MeshDetailsLayout::StageSettings(uint32 target, const MeshSettingValues& va
 }
 
 const MeshReductionSettings* MeshDetailsLayout::FindReduction(uint32 lod) const noexcept {
-    const MeshSettingValues* values = lod == PolyteTarget ? nullptr : FindSettings(lod);
+    const bool other = lod == PolyteTarget || kind_ != MeshEditorKind::Static;
+    const MeshSettingValues* values = other ? nullptr : FindSettings(lod);
     return values != nullptr ? &values->reduction : nullptr;
+}
+
+const SkeletalMeshReductionSettings*
+MeshDetailsLayout::FindSkeletalReduction(uint32 lod) const noexcept {
+    const bool other = lod == PolyteTarget || kind_ != MeshEditorKind::Skeletal;
+    const MeshSettingValues* values = other ? nullptr : FindSettings(lod);
+    return values != nullptr ? &values->skeletalReduction : nullptr;
 }
 
 bool MeshDetailsLayout::IsReductionStaged(uint32 lod) const noexcept {
@@ -192,8 +216,17 @@ bool MeshDetailsLayout::IsReductionStaged(uint32 lod) const noexcept {
 bool MeshDetailsLayout::StageReduction(uint32 lod, const MeshReductionSettings& value) noexcept {
     MeshSettingValues next;
     next.reduction = value;
-    // PolyteTarget은 LOD가 아니다. 없는 LOD로 거절된다.
-    return StageSettings(lod == PolyteTarget ? PolyteTarget + 1 : lod, next);
+    // 다른 종류의 메시와 PolyteTarget(LOD가 아니다)은 없는 LOD로 거절된다.
+    const bool other = lod == PolyteTarget || kind_ != MeshEditorKind::Static;
+    return StageSettings(other ? NoTarget : lod, next);
+}
+
+bool MeshDetailsLayout::StageSkeletalReduction(
+    uint32 lod, const SkeletalMeshReductionSettings& value) noexcept {
+    MeshSettingValues next;
+    next.skeletalReduction = value;
+    const bool other = lod == PolyteTarget || kind_ != MeshEditorKind::Skeletal;
+    return StageSettings(other ? NoTarget : lod, next);
 }
 
 const VirtualGeometrySettings* MeshDetailsLayout::FindPolyte() const noexcept {
@@ -225,14 +258,15 @@ bool MeshDetailsLayout::StageLodCount(uint32 count) noexcept {
     }
 
     const uint32 now = LodCount();
-    if (kind_ != MeshEditorKind::Static || now == 0 || !CanEdit()) {
+    const bool fixed = kind_ == MeshEditorKind::Skeletal && !reductionAvailable_;
+    if (fixed || now == 0 || !CanEdit()) {
         Warn("change the number of LODs", ErrorCode::InvalidArgument);
         return false;
     }
 
     stagedLodCount_.Reset();
     if (count != now) {
-        const uint32 next = math::Clamp(count, 1u, StaticMeshMaxLods);
+        const uint32 next = math::Clamp(count, 1u, MaxLods());
         if (next != now) {
             stagedLodCount_ = StagedCount{.base = now, .value = next};
         }
@@ -321,6 +355,10 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
 
     if (!IsApplyNeeded(scope)) {
         return true;
+    }
+
+    if (kind_ == MeshEditorKind::Skeletal) {
+        return ApplySkeletalChanges();
     }
 
     const bool lods = scope != ApplyScope::Polyte && IsApplyNeeded(ApplyScope::Lods);
@@ -422,14 +460,7 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
 
     // 문서 알림이 메시를 다시 읽지 못했어도 칸은 적용한 값을 보인다.
     if (lods) {
-        stagedBuilds_.Clear();
-        stagedLodCount_.Reset();
-        for (usize index = stagedSettings_.Size(); index-- > 0;) {
-            if (stagedSettings_[index].target != PolyteTarget) {
-                (void)stagedSettings_.TryRemoveAt(index);
-            }
-        }
-
+        ClearStagedLods();
         for (const StaticMeshLodChange& change : changes) {
             if (change.lod >= shape_.lods.Size()) {
                 continue;
@@ -458,6 +489,16 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
 
     SyncLodSettings();
     return true;
+}
+
+void MeshDetailsLayout::ClearStagedLods() noexcept {
+    stagedBuilds_.Clear();
+    stagedLodCount_.Reset();
+    for (usize index = stagedSettings_.Size(); index-- > 0;) {
+        if (stagedSettings_[index].target != PolyteTarget) {
+            (void)stagedSettings_.TryRemoveAt(index);
+        }
+    }
 }
 
 void MeshDetailsLayout::SyncApplyButtons() noexcept {
@@ -626,8 +667,7 @@ usize MeshDetailsLayout::SettingRowCount(uint32 target) const noexcept {
         return 0;
     }
 
-    // Apply Changes 행이다.
-    usize count = 1;
+    usize count = HasApplyRow(target) ? 1 : 0;
     for (const MeshSettingRow& row : MeshSettingRows(GroupOf(target))) {
         count += IsMeshSettingShown(row, *now) ? 1 : 0;
     }
@@ -723,6 +763,10 @@ Result<void> MeshDetailsLayout::AppendSettingRows(uint32 target,
         if (auto added = rows.TryPushBack(Move(notice)); !added) {
             return added;
         }
+    }
+
+    if (!HasApplyRow(target)) {
+        return Result<void>::Success();
     }
 
     return rows.TryPushBack(target == PolyteTarget ? MakeApplyRow(ApplyPlace::Polyte, 0)

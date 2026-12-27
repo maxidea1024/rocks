@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SkeletonBoneReduction.h"
 #include "SkeletonCommands.h"
 #include "SkeletonEditing.h"
 #include "SkeletonState.h"
@@ -34,6 +35,8 @@ public:
         SharedPtr<SkeletonViewOptions> options{};
         SharedPtr<SkeletonEditing> editing{};
         SharedPtr<SkeletonCommands> commands{};
+        // 없어도 된다(SkeletonTree::Args::reduction).
+        SharedPtr<SkeletonBoneReduction> reduction{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
     };

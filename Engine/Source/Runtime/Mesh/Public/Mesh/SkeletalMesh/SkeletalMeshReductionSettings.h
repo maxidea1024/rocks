@@ -102,7 +102,7 @@ struct SkeletalMeshReductionSettings {
     ROCKS_PROPERTY() float weldingThreshold = DefaultWeldingThreshold;
     ROCKS_PROPERTY() float normalsThreshold = DefaultNormalsThreshold;
     ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Max Bones Influence",
-                   Min = 1)
+                   Min = 1, Max = 8)
     int32 maxBonesPerVertex = DefaultMaxBonesPerVertex;
     ROCKS_PROPERTY(Edit, Category = "Reduction Settings") bool enforceBoneBoundaries = false;
     ROCKS_PROPERTY(Edit, Category = "Reduction Settings",

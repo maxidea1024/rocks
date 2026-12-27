@@ -7,6 +7,7 @@
 #include <Localization/Text.h>
 #include <Mesh/Common/MeshReductionSettings.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshReductionSettings.h>
 #include <UiFramework/Numeric/NumericKind.h>
 
 namespace rocks {
@@ -18,10 +19,12 @@ struct TypeSchema;
 
 namespace rocks::editor {
 
-// 정적 메시 Details가 모았다가 적용하는 설정 묶음의 종류다(Docs/Design/MeshEditor 18.3·18.7절).
+// 메시 Details가 모았다가 적용하는 설정 묶음의 종류다(Docs/Design/MeshEditor 18.3·18.7·19.5절).
 enum class MeshSettingGroup : uint8 {
-    // LOD 하나의 축소 설정이다.
+    // 정적 메시 LOD 하나의 축소 설정이다.
     Reduction,
+    // 스킨 메시 LOD 하나의 축소 설정이다.
+    SkeletalReduction,
     // 메시의 Polyte 설정이다.
     Polyte,
 };
@@ -29,6 +32,7 @@ enum class MeshSettingGroup : uint8 {
 // 묶음의 값이다. 종류에 맞는 쪽만 쓴다.
 struct MeshSettingValues {
     MeshReductionSettings reduction{};
+    SkeletalMeshReductionSettings skeletalReduction{};
     VirtualGeometrySettings polyte{};
 };
 
@@ -54,7 +58,7 @@ struct MeshSettingRow {
     StringView field;
     Kind kind = Kind::Check;
     ui::NumericKind number = ui::NumericKind::Float;
-    // 칸에 보이는 수 ÷ 저장 값이다(비율은 100).
+    // 칸에 보이는 수 ÷ 저장 값이다(정적 메시와 Polyte의 비율은 100).
     double scale = 1.0;
     double (*get)(const MeshSettingValues& values) noexcept = nullptr;
     void (*set)(MeshSettingValues& values, double value) noexcept = nullptr;

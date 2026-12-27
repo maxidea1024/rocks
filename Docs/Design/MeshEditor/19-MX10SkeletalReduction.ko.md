@@ -88,7 +88,7 @@
 2. **물음**은 Yes·No이고, 답하기 전에 문서가 바뀌었으면 Warning 뒤 하지 않는다(9.8절 2).
    - Remove this LOD: "Are you sure you want to remove LOD {Lod} from {Name}?", 제목 "Persona editor: Remove LOD {Lod}".
    - Remove Geometry: "Are you sure you want to remove all geometry from LOD {Lod} on {Name}?", 제목 "Remove geometry from LOD {Lod}".
-3. **LOD Settings 범주**(P 3480–3550행)는 LOD Import, Number of LODs, Apply Changes, 나머지 필드 행 차례다. Number of LODs의 툴팁은 "The number of LODs for this skeletal mesh. If auto mesh reduction is available, setting this number will determine the number of LOD levels to auto generate."다. 범위와 켜짐은 18.4절과 같다.
+3. **LOD Settings 범주**(P 3480–3550행)는 LOD Import, Number of LODs, Apply Changes, 나머지 필드 행 차례다. Number of LODs의 툴팁은 "The number of LODs for this skeletal mesh. If auto mesh reduction is available, setting this number will determine the number of LOD levels to auto generate."다. 범위와 켜짐은 18.4절과 같다. 축소기가 없으면 Number of LODs와 Apply Changes가 없다.
 4. **쓰기**는 `EditFields` 한 번이다. 필드는 `sourceLods`, `sectionInfo`, `clothing`이다. 적용의 제목은 "Apply Changes"다. 모은 값의 규칙은 18.5절과 같다.
 
 ## 19.7 섹션 행
@@ -101,11 +101,11 @@
 Skeleton 탭 문맥 메뉴에서 본을 골랐을 때 있는 묶음이다. 자리는 본 묶음 뒤, 가상 본 묶음 앞이다.
 
 1. **항목**: "Remove Selected...", "Remove Children..."(하위 메뉴는 "From LOD {n} and below", "From LOD {n} only"), 구분선, "Remove All Unused"다. n은 미리보기의 LOD다(Auto면 그리는 LOD).
-2. **쓰기**는 `bonesToRemove`에 이름을 더하는 `EditFields` 한 번이다. 이미 있는 이름은 더하지 않는다. 루트 본은 뺄 수 없으므로 더하지 않고, 루트만 골랐으면 항목이 꺼진다. 제목은 "Remove Bones From LOD"다.
+2. **쓰기**는 `bonesToRemove`에 이름을 더하는 `EditFields` 한 번이다. 이미 있는 이름은 더하지 않는다. 루트 본은 뺄 수 없으므로 더하지 않고, 루트만 골랐으면 항목이 꺼진다. 제목은 "Remove Bones From LOD"다. 메뉴를 열 때의 LOD에 쓴다.
    - Remove Children은 바로 아래 자식만 더한다. 그 아래는 본 제거가 함께 뺀다.
    - "and below"는 n과 그 뒤 LOD 모두에 더한다.
-3. **Remove All Unused**(BR 399행): LOD마다의 원본에서 영향이 있는 본과 그 조상을 뺀 나머지를 LOD 0부터 모두에 더한다. 가중치 프로필의 영향과 천이 쓰는 본도 쓰는 것으로 센다. 원본을 읽지 못한 LOD가 있으면 Warning을 남기고 하지 않는다.
-4. UE는 되돌릴 수 없다고 먼저 묻는다. Rocks는 실행 취소가 되므로 묻지 않는다.
+3. **Remove All Unused**(BR 399행): LOD마다의 원본에서 영향이 있는 본과 그 조상을 뺀 나머지를 LOD 0부터 모두에 더한다. 가중치 프로필의 영향과 천이 쓰는 본도 쓰는 것으로 센다. baked 원본도 본다. 원본을 읽지 못한 LOD가 있으면 Warning을 남기고 하지 않는다. 뺄 본이 없으면 알린다.
+4. UE는 되돌릴 수 없다고 먼저 묻는다. Rocks는 실행 취소가 되므로 묻지 않는다. UE는 소켓만 골라도 이 묶음을 보이지만, Rocks는 본을 골랐을 때만 보인다.
 5. 되돌리기는 LOD Info의 `bonesToRemove` 행이다.
 
 ## 19.9 UE와 다른 점
@@ -120,5 +120,5 @@ Skeleton 탭 문맥 메뉴에서 본을 골랐을 때 있는 묶음이다. 자�
 ## 19.10 시험
 
 - **MeshTools**(`SkeletalMeshLodEditing_*`): 설정 쓰기와 같은 값, 거부 뒤 그대로, 늘리기(두 경우와 표의 값마다), 줄이기(섹션 정보·`lodMap`), baked 지우기와 남기기, 기준 바꾸기와 묶음 옮기기(섹션 정보·맵·천, 짝 없는 섹션, 떼어진 천, 이름 없음). LOD 지우기: 원본 물려주기, 둘째 LOD의 기준, 줄인 LOD 지우기, baked LOD, 물려받을 LOD가 없을 때, 비율, 이어받던 섹션 값, 꺼 둔 섹션, 천. 형상 지우기: 기준과 비율, 앞 LOD를 줄이던 LOD, baked만 있는 LOD, 뒤 LOD, LOD 0 거부. 지운 뒤 쿠킹한 결과의 섹션이 지우기 전과 같음.
-- **EditorMesh**: 행 차례·이름·범위와 종료 기준마다 보이는 행, 모으기·적용·실행 취소, LOD 수, 단추 행의 차례와 켜짐, 두 물음(Yes·No·묻는 동안 바뀜), 닫기 물음, 이어받는 섹션 값과 쓰기, LOD 0 고치기, 읽기 전용. 본 메뉴의 항목과 쓰기, 쓰이지 않는 본.
-- **self-test**: 스킨 메시 창에서 펼친 Reduction Settings와 단추 행을 캡처해 직접 본다.
+- **EditorMesh**: 행 차례·이름·범위와 종료 기준마다 보이는 행, 모으기·적용·실행 취소, LOD 수, 단추 행의 차례와 켜짐, 두 물음(Yes·No·묻는 동안 바뀜), 닫기 물음, 이어받는 섹션 값과 쓰기, LOD 0 고치기, 읽기 전용. 본 메뉴의 항목·켜짐·쓰기·실행 취소, 쓰이지 않는 본(baked 원본, 뺄 본 없음, 읽지 못한 원본).
+- **self-test**: 스킨 메시 창에서 펼친 Reduction Settings와 단추 행(`SkeletalMeshReductionSettings.ppm`), Skeleton 탭의 본 빼기 메뉴(`SkeletalMeshBoneReductionMenu.ppm`)를 캡처해 직접 본다.

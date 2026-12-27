@@ -94,7 +94,7 @@ struct ClothLodFromSectionSettings {
 //   auto index = CreateClothFromSection(mesh, context, 0, 2, settings, &failure);
 //
 // 반환: 새 천 번호다.
-// 오류: LOD·섹션 번호 밖·원본 없는 LOD·빈 섹션·섹션이 이미 묶임(UE HasClothingData)
+// 오류: LOD·섹션 번호 밖·지을 원본이 없는 LOD·빈 섹션·섹션이 이미 묶임(UE HasClothingData)
 // ClothEditSection, 추출 오류(ExtractClothSection),
 // 이름 ClothEditName, 원본 로드·빌드 오류는 그 진단, 할당 실패, Registry 오류.
 ROCKS_MESHTOOLS_API Result<uint32>

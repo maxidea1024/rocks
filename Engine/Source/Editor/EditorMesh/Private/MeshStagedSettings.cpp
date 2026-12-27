@@ -9,11 +9,12 @@
 #include <Localization/Loc.h>
 #include <Mesh/Common/MeshReductionSettings.generated.h>
 #include <Mesh/Common/VirtualGeometrySettings.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshReductionSettings.generated.h>
 #include <Meta/TypeSchema.h>
 #include <Object/EditorDisplayText.h>
 
-// 축소·Polyte 설정 행의 테이블이다(Docs/Design/MeshEditor 18.3·18.7절 — UE FMeshReductionSettings
-// Layout, NaniteLayout.h).
+// 축소·Polyte 설정 행의 테이블이다(Docs/Design/MeshEditor 18.3·18.7·19.5절 — UE
+// FMeshReductionSettingsLayout, NaniteLayout.h, FSkeletalMeshReductionSettingsLayout).
 namespace rocks::editor {
 
 namespace {
@@ -22,6 +23,8 @@ namespace mesh_staged_settings {
 
 using Values = MeshSettingValues;
 using Reduction = MeshReductionSettings;
+using SkeletalReduction = SkeletalMeshReductionSettings;
+using SkeletalTermination = SkeletalMeshReductionTermination;
 using Polyte = VirtualGeometrySettings;
 using Kind = MeshSettingRow::Kind;
 
@@ -52,6 +55,16 @@ constexpr MeshSettingRow ReductionRow(StringView field, Kind kind) noexcept {
     row.kind = kind;
     row.get = &Get<&Values::reduction, Member>;
     row.set = &Set<&Values::reduction, Member>;
+    return row;
+}
+
+template <auto Member>
+constexpr MeshSettingRow SkeletalRow(StringView field, Kind kind) noexcept {
+    MeshSettingRow row;
+    row.field = field;
+    row.kind = kind;
+    row.get = &Get<&Values::skeletalReduction, Member>;
+    row.set = &Set<&Values::skeletalReduction, Member>;
     return row;
 }
 
@@ -209,6 +222,13 @@ bool UsesVertices(const Values& values) noexcept {
     return values.reduction.terminationCriterion != MeshReductionTermination::Triangles;
 }
 
+// 스킨 메시의 종료 기준이 first나 second인지다.
+template <SkeletalTermination First, SkeletalTermination Second = First>
+bool EndsBy(const Values& values) noexcept {
+    const SkeletalTermination now = values.skeletalReduction.terminationCriterion;
+    return now == First || now == Second;
+}
+
 bool HasTangents(const Values& values) noexcept {
     return values.polyte.explicitTangents;
 }
@@ -274,6 +294,44 @@ constexpr MeshSettingRow ReductionRows[] = {
     Number(ReductionRow<&Reduction::baseLod>("baseLod", Kind::Number), ui::NumericKind::Int32),
 };
 
+// 비율은 0–1로 보인다(UE 스킨 메시와 같다). 결과에 효과가 없는 volumeImportance와
+// improveTrianglesForCloth에는 행이 없다.
+constexpr MeshSettingRow SkeletalReductionRows[] = {
+    Choose(
+        SkeletalRow<&SkeletalReduction::terminationCriterion>("terminationCriterion", Kind::Choice),
+        &ListEnum<SkeletalTermination>),
+    When(SkeletalRow<&SkeletalReduction::percentTriangles>("percentTriangles", Kind::Number),
+         &EndsBy<SkeletalTermination::Triangles, SkeletalTermination::TrianglesOrVertices>),
+    When(SkeletalRow<&SkeletalReduction::percentVertices>("percentVertices", Kind::Number),
+         &EndsBy<SkeletalTermination::Vertices, SkeletalTermination::TrianglesOrVertices>),
+    When(Number(SkeletalRow<&SkeletalReduction::maxTriangles>("maxTriangles", Kind::Number),
+                ui::NumericKind::UInt32),
+         &EndsBy<SkeletalTermination::AbsoluteTriangles,
+                 SkeletalTermination::AbsoluteTrianglesOrVertices>),
+    When(Number(SkeletalRow<&SkeletalReduction::maxVertices>("maxVertices", Kind::Number),
+                ui::NumericKind::UInt32),
+         &EndsBy<SkeletalTermination::AbsoluteVertices,
+                 SkeletalTermination::AbsoluteTrianglesOrVertices>),
+    When(Number(SkeletalRow<&SkeletalReduction::maxTrianglesFromPercent>("maxTrianglesFromPercent",
+                                                                         Kind::Number),
+                ui::NumericKind::UInt32),
+         &EndsBy<SkeletalTermination::Triangles>),
+    When(Number(SkeletalRow<&SkeletalReduction::maxVerticesFromPercent>("maxVerticesFromPercent",
+                                                                        Kind::Number),
+                ui::NumericKind::UInt32),
+         &EndsBy<SkeletalTermination::Vertices>),
+    SkeletalRow<&SkeletalReduction::remapMorphTargets>("remapMorphTargets", Kind::Check),
+    Number(SkeletalRow<&SkeletalReduction::maxBonesPerVertex>("maxBonesPerVertex", Kind::Number),
+           ui::NumericKind::Int32),
+    SkeletalRow<&SkeletalReduction::enforceBoneBoundaries>("enforceBoneBoundaries", Kind::Check),
+    SkeletalRow<&SkeletalReduction::mergeCoincidentVertexBones>("mergeCoincidentVertexBones",
+                                                                Kind::Check),
+    SkeletalRow<&SkeletalReduction::lockEdges>("lockEdges", Kind::Check),
+    SkeletalRow<&SkeletalReduction::lockColorBoundaries>("lockColorBoundaries", Kind::Check),
+    Number(SkeletalRow<&SkeletalReduction::baseLod>("baseLod", Kind::Number),
+           ui::NumericKind::Int32),
+};
+
 constexpr MeshSettingRow PolyteRows[] = {
     PolyteRow<&Polyte::enabled>("enabled", Kind::Check),
     PolyteRow<&Polyte::explicitTangents>("explicitTangents", Kind::Check),
@@ -314,6 +372,8 @@ constexpr MeshSettingRow PolyteRows[] = {
 };
 
 static_assert(sizeof(ReductionRows) / sizeof(ReductionRows[0]) <= MeshSettingMaxRows);
+static_assert(sizeof(SkeletalReductionRows) / sizeof(SkeletalReductionRows[0]) <=
+              MeshSettingMaxRows);
 static_assert(sizeof(PolyteRows) / sizeof(PolyteRows[0]) <= MeshSettingMaxRows);
 
 // 비율 칸이 보이는 소수 자리다(10^4).
@@ -325,13 +385,29 @@ constexpr double ScaledRounding = 10000.0;
 
 Span<const MeshSettingRow> MeshSettingRows(MeshSettingGroup group) noexcept {
     using namespace mesh_staged_settings;
-    return group == MeshSettingGroup::Reduction ? Span<const MeshSettingRow>(ReductionRows)
-                                                : Span<const MeshSettingRow>(PolyteRows);
+    switch (group) {
+    case MeshSettingGroup::Reduction:
+        return ReductionRows;
+    case MeshSettingGroup::SkeletalReduction:
+        return SkeletalReductionRows;
+    case MeshSettingGroup::Polyte:
+        break;
+    }
+
+    return PolyteRows;
 }
 
 const TypeSchema& MeshSettingSchema(MeshSettingGroup group) noexcept {
-    return group == MeshSettingGroup::Reduction ? GeneratedType<MeshReductionSettings>::Schema()
-                                                : GeneratedType<VirtualGeometrySettings>::Schema();
+    switch (group) {
+    case MeshSettingGroup::Reduction:
+        return GeneratedType<MeshReductionSettings>::Schema();
+    case MeshSettingGroup::SkeletalReduction:
+        return GeneratedType<SkeletalMeshReductionSettings>::Schema();
+    case MeshSettingGroup::Polyte:
+        break;
+    }
+
+    return GeneratedType<VirtualGeometrySettings>::Schema();
 }
 
 const FieldSchema* FindMeshSettingField(MeshSettingGroup group,
@@ -396,9 +472,17 @@ Text PolytePositionPrecisionText(int32 precision) noexcept {
 
 bool AreMeshSettingsEqual(MeshSettingGroup group, const MeshSettingValues& left,
                           const MeshSettingValues& right) noexcept {
-    return group == MeshSettingGroup::Reduction
-               ? AreMeshReductionSettingsEqual(left.reduction, right.reduction)
-               : AreVirtualGeometrySettingsEqual(left.polyte, right.polyte);
+    switch (group) {
+    case MeshSettingGroup::Reduction:
+        return AreMeshReductionSettingsEqual(left.reduction, right.reduction);
+    case MeshSettingGroup::SkeletalReduction:
+        return AreSkeletalMeshReductionSettingsEqual(left.skeletalReduction,
+                                                     right.skeletalReduction);
+    case MeshSettingGroup::Polyte:
+        break;
+    }
+
+    return AreVirtualGeometrySettingsEqual(left.polyte, right.polyte);
 }
 
 } // namespace rocks::editor

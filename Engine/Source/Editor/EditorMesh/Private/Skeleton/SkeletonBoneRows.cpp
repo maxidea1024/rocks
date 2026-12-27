@@ -334,8 +334,9 @@ bool SkeletonBoneRows::Describe(uint64 key, ui::PropertyGridItem& out) const noe
     out.displayName = texts.name;
     const Optional<TransformTarget> target = TargetOf(key);
     if (!target.HasValue()) {
-        out.readOnly = true;
-        out.undetermined = row.Value() == SkeletonBoneRow::Name && !IsSingle();
+        // 읽기 전용 행의 칸은 꺼진다. 묶음을 고르는 단추는 늘 눌린다.
+        out.readOnly = row.Value() == SkeletonBoneRow::Name;
+        out.undetermined = out.readOnly && !IsSingle();
         out.valueWidth = row.Value() == SkeletonBoneRow::Name
                              ? ui::PropertyGridTextValueWidth
                              : ui::PropertyGridVectorValueWidth(ui::TransformComponentCount);

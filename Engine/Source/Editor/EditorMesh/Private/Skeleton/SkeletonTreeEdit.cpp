@@ -3,6 +3,7 @@
 #include "../EditorMeshLog.h"
 #include "SkeletonBlendHeader.h"
 #include "SkeletonBonePicker.h"
+#include "SkeletonBoneReduction.h"
 #include "SkeletonCommands.h"
 #include "SkeletonEditing.h"
 #include "SkeletonModel.h"
@@ -43,6 +44,31 @@ constexpr TextLiteral BoneActionsHeading =
     Loc("SkeletonTree.BoneActionsHeading", "Selected Bone Actions");
 constexpr TextLiteral RetargetHeading =
     Loc("SkeletonTree.RetargetHeading", "Bone Translation Retargeting");
+constexpr TextLiteral BoneReductionHeading =
+    Loc("SkeletonTree.BoneReductionHeading", "LOD Bone Reduction");
+constexpr TextLiteral RemoveSelectedText =
+    Loc("SkeletonTree.RemoveSelectedBones", "Remove Selected...");
+constexpr TextLiteral RemoveChildrenText =
+    Loc("SkeletonTree.RemoveChildBones", "Remove Children...");
+constexpr TextLiteral RemoveUnusedText = Loc("SkeletonTree.RemoveUnusedBones", "Remove All Unused");
+constexpr TextLiteral RemoveUnusedToolTip =
+    Loc("SkeletonTree.RemoveUnusedBonesToolTip",
+        "Remove all bones that have no vertices weighted against them from LOD 0 and below. Parent "
+        "bones, and parents of parents of needed bones will be kept.");
+constexpr TextLiteral FromLodAndBelowText =
+    Loc("SkeletonTree.FromLodAndBelow", "From LOD {Lod} and below");
+constexpr TextLiteral FromLodOnlyText = Loc("SkeletonTree.FromLodOnly", "From LOD {Lod} only");
+constexpr TextLiteral SelectedFromLodAndBelowToolTip =
+    Loc("SkeletonTree.SelectedFromLodAndBelowToolTip",
+        "Remove selected bones from current LOD {Lod} and all lower LODs");
+constexpr TextLiteral SelectedFromLodOnlyToolTip = Loc(
+    "SkeletonTree.SelectedFromLodOnlyToolTip", "Remove selected bones from current LOD {Lod} only");
+constexpr TextLiteral ChildrenFromLodAndBelowToolTip =
+    Loc("SkeletonTree.ChildrenFromLodAndBelowToolTip",
+        "Remove children of the selected bones from current LOD {Lod} and all lower LODs");
+constexpr TextLiteral ChildrenFromLodOnlyToolTip =
+    Loc("SkeletonTree.ChildrenFromLodOnlyToolTip",
+        "Remove children of the selected bones from current LOD {Lod} only");
 constexpr TextLiteral VirtualBoneActionsHeading =
     Loc("SkeletonTree.VirtualBoneActionsHeading", "Selected Virtual Bone Actions");
 constexpr TextLiteral RenameVirtualBoneText =
@@ -138,6 +164,10 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
         AddRetargetMenu(menu);
     }
 
+    if (joints != virtualBones && args_.reduction) {
+        AddBoneReductionMenu(menu);
+    }
+
     if (virtualBones == 1) {
         menu.BeginSection(Text(VirtualBoneActionsHeading));
         commands.AddTo(menu, GenericRenameCommand, Text(RenameVirtualBoneText));
@@ -218,6 +248,53 @@ void SkeletonTree::AddRetargetMenu(ui::MenuBuilder& menu) noexcept {
                            [this]() noexcept { return Editing().CanSetRetargetModeRecursive(); }),
                        .toolTip = Text(RetargetModeToolTip(mode))});
     }
+}
+
+void SkeletonTree::AddBoneReductionMenu(ui::MenuBuilder& menu) noexcept {
+    menu.BeginSection(Text(BoneReductionHeading));
+    AddBoneReductionSubMenu(menu, BoneReductionTarget::Selected);
+    AddBoneReductionSubMenu(menu, BoneReductionTarget::Children);
+    menu.AddSeparator();
+    menu.AddEntry(Text(RemoveUnusedText),
+                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                       // 편집의 알림이 창을 닫을 수 있어 쥔다. 실패는 스스로 알린다.
+                       const SharedPtr<SkeletonBoneReduction> reduction = args_.reduction;
+                       (void)reduction->RemoveUnused();
+                   }),
+                   .canExecute = Delegate<bool()>::CreateLambda(
+                       [this]() noexcept { return args_.reduction->CanEdit(); }),
+                   .toolTip = Text(RemoveUnusedToolTip)});
+}
+
+void SkeletonTree::AddBoneReductionSubMenu(ui::MenuBuilder& menu,
+                                           BoneReductionTarget target) noexcept {
+    // 메뉴가 열린 동안 미리보기의 LOD가 바뀌어도 글에 적힌 LOD에 쓴다.
+    const uint32 lod = args_.reduction->ShownLod();
+    const bool selected = target == BoneReductionTarget::Selected;
+    menu.AddSubMenu(
+        Text(selected ? RemoveSelectedText : RemoveChildrenText),
+        ui::MenuFill::CreateLambda([this, target, selected, lod](ui::MenuBuilder& sub) noexcept {
+            const auto add = [&](const TextLiteral& label, const TextLiteral& toolTip,
+                                 bool andBelow) noexcept {
+                sub.AddEntry(
+                    Text::Format(label, {{"Lod", lod}}),
+                    {.execute =
+                         Delegate<void()>::CreateLambda([this, target, lod, andBelow]() noexcept {
+                             const SharedPtr<SkeletonBoneReduction> reduction = args_.reduction;
+                             (void)reduction->Remove(target, lod, andBelow);
+                         }),
+                     .canExecute = Delegate<bool()>::CreateLambda(
+                         [this, target]() noexcept { return args_.reduction->CanRemove(target); }),
+                     .toolTip = Text::Format(toolTip, {{"Lod", lod}})});
+            };
+            add(FromLodAndBelowText,
+                selected ? SelectedFromLodAndBelowToolTip : ChildrenFromLodAndBelowToolTip, true);
+            add(FromLodOnlyText, selected ? SelectedFromLodOnlyToolTip : ChildrenFromLodOnlyToolTip,
+                false);
+            return Result<void>::Success();
+        }),
+        {.canExecute = Delegate<bool()>::CreateLambda(
+             [this, target]() noexcept { return args_.reduction->CanRemove(target); })});
 }
 
 void SkeletonTree::SetRetargetMode(Name bone, BoneTranslationRetarget mode) noexcept {
