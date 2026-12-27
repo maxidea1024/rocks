@@ -203,6 +203,24 @@ TEST(MaterialSurfaceBudget_ByteBudgetSimplifies) {
     CHECK(out.surfaceLayout.simplified);
 }
 
+// 접을 연산이 없는 slab 하나도 예산을 넘으면 기능을 끈다: 글린트 36(uint 9)이 20을 넘어 Simple
+// slab 8(uint 2)이 된다.
+TEST(MaterialSurfaceBudget_LoneSlabSimplifies) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    constexpr StringView GlintKeys[] = {"GlintValue"};
+    GraphFixture fixture(env);
+    fixture.Connect(BudgetFeatureSlab(fixture, GlintKeys), "Result", OutputNodeId, "Surface");
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(fixture, Traits(), out, Adaptive(20, RoomyClosures)));
+    REQUIRE(out.succeeded);
+    CHECK(out.surfaceLayout.closureCount == 1);
+    CHECK(out.surfaceLayout.uintPerPixel == 2);
+    CHECK(out.surfaceLayout.complexity == SurfaceComplexity::Simple);
+    CHECK(out.surfaceLayout.features == 0);
+    CHECK(out.surfaceLayout.simplified);
+}
+
 // Hair는 전용 부호화(머리 없음): 4 + 8 = 12(uint 3), Complex, 종류 Hair, 기능 Hair.
 TEST(MaterialSurfaceBudget_Hair) {
     TranslatorEnv env;

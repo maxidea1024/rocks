@@ -63,7 +63,6 @@ constexpr char OperatorProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredOper
 constexpr char ConversionProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredConversionProbes.rsf";
 constexpr char ClosureProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredClosureProbes.rsf";
 constexpr char GlassProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingGlassProbes.rsf";
-constexpr char ModelProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingModelProbes.rsf";
 constexpr char WalkProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingWalkProbes.rsf";
 constexpr char VolumeProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingVolumeProbes.rsf";
 constexpr char VoxelGridProbes[] =
@@ -77,7 +76,9 @@ constexpr char ComputeProbes[] = "/Plugin/EngineShaderTests/Common/ComputeProbes
 constexpr char UtilityProbes[] = "/Plugin/EngineShaderTests/Utility/UtilityProbes.rsf";
 
 // 시험 엔트리다(Sandbox EngineShaderTestTypes.inl과 같은 엔트리 — 이 시험은 레이아웃 표 대조를 하지
-// 않는다. 레이아웃 대조는 Sandbox 등록 타입이 장치 형식마다 한다).
+// 않는다. 레이아웃 대조는 Sandbox 등록 타입이 장치 형식마다 한다). RendererShaders의 상수를
+// include하는 probe(PathTracingModelProbe 등)는 이 모듈이 그 레이아웃을 모르므로 Sandbox만
+// 컴파일한다.
 constexpr TestEntry TestEntries[] = {
     {"/Plugin/EngineShaderTests/Common/IncludeClosure.rsf",
      "IncludeClosureVertex",
@@ -108,11 +109,6 @@ constexpr TestEntry TestEntries[] = {
     {ConversionProbes, "LayeredConversionProbe", ShaderStageCompute, {}},
     {ClosureProbes, "LayeredClosureProbe", ShaderStageCompute, {}},
     {GlassProbes, "PathTracingGlassProbe", ShaderStageCompute, {}},
-    {ModelProbes,
-     "PathTracingModelProbe",
-     ShaderStageCompute,
-     {},
-     static_cast<uint32>(ShaderFeatureCompute | ShaderFeatureRayQuery)},
     {WalkProbes,
      "PathTracingWalkProbe",
      ShaderStageCompute,
