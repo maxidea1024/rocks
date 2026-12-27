@@ -8,7 +8,8 @@ using Rocks.Build.Rules;
 // ModuleLoader: the commands start the asset type module. Task: the index scan worker scheduler. AssetCooker: asset-cook (cook flow,
 // settings and the nugget cache). LevelAssetsEditor (private): level-data-drop matches and drops level component data rows
 // (Docs/Design/LevelPackage section 7.3). LocalizationTools (private): asset-cook cooks the game texts into the cooked root
-// (Docs/Design/Localization section 7.6 "LZ5b2c implementation rules").
+// (Docs/Design/Localization section 7.6 "LZ5b2c implementation rules"). Ai, EnginePlume, ScriptWorld and WorldStreaming (private): the
+// types a level can contain, for the commands that open a level (StartLevelTypeModules, Docs/Design/Ignis section 14.16.5).
 public sealed class AssetCommandlets : EngineModuleRules
 {
     protected override string Group => "Developer";
@@ -17,5 +18,6 @@ public sealed class AssetCommandlets : EngineModuleRules
 
     protected override string[] PublicDependencies => ["AssetCooker", "AssetDatabase", "HostConfig", "ModuleLoader", "Projects", "Task"];
 
-    protected override string[] PrivateDependencies => ["LevelAssetsEditor", "LocalizationTools"];
+    protected override string[] PrivateDependencies =>
+        ["Ai", "EnginePlume", "LevelAssetsEditor", "LocalizationTools", "ScriptWorld", "WorldStreaming"];
 }

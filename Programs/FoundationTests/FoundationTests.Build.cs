@@ -512,9 +512,9 @@ public abstract class TestsModule : ModuleRules
         // The bake worker tests (section 14.10.12, IG5e) share the bake folder helper with the IgnisRunner tests. The publish tests (section 14.16.10,
         // IG7d2) save level assets and register the level asset hooks.
         // The bake-lighting tests build the Cornell box of the Ignis tests in a project on disk (Ignis/Tests, AssetCommandlets/Tests).
-        ["IgnisCommandlets"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Gameplay", "GraphicsTypes", "IgnisCore",
+        ["IgnisCommandlets"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "CoreTypeBindings", "Curves", "EnginePlume", "Gameplay", "GraphicsTypes", "IgnisCore",
             "LevelAssetsEditor", "Material", "MaterialSchema", "Mesh", "MeshSource", "MeshTools", "NodeGraph", "Prefab", "PrefabEditor", "ProductAssetHooks",
-            "StaticLighting", "StaticLightingTypes", "Texture", "World", "WorldIntegration"],
+            "StaticLighting", "StaticLightingTypes", "Texture", "World", "WorldIntegration", "WorldStreaming"],
         ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "D3D12Graphics", "Graphics", "GraphicsTypes",
             "IgnisRunner", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
             "WorldIntegration", "WorldTestFixtures"],
