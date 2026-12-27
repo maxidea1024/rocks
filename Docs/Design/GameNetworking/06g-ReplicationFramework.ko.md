@@ -38,7 +38,9 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | | `isSpectator`, `isBot`, `inactive` | — | `SetIsBot`은 게임 중에도 부를 수 있다 |
 | | `accountId` | `OwnerOnly` | 아래 |
 | `Controller` | `playerState`, `pawn` | — | 약한 참조. 복제되는 Controller는 PlayerController뿐이고 필터가 `OwnerOnly`라 소유 연결에만 간다 |
+| | `possessCount` | — | 16 bit. `Possess`가 성공할 때마다 하나 는다. 같은 Pawn을 놓았다 다시 조종한 것을 알린다(6.65절) |
 | `PlayerController` | `streamingOrigin` | — | 시작 자리(6.67절). UE의 `SpawnLocation` |
+| | `playerSerial` | — | 32 bit. 서버가 이 플레이어의 PlayerController로 이을 때마다 1부터 하나씩 는 번호를 적는다. 잇지 않은 것은 0이다(6.65절) |
 | `Pawn` | `playerState` | — | 약한 참조. 누구의 Pawn인지 모두가 안다 |
 
 - **`Pawn::controller`는 보내지 않는다.** 남의 Controller는 받는 쪽에 없고, 자기 것은 `Controller::pawn`이 알려 준다. UE는 양쪽을 다 보내 어느 쪽이 먼저 오는지에 따라 길이 갈린다(`Pawn.cpp` `OnRep_Controller`의 주석이 그 문제를 적는다). 한쪽만 보내면 이어지는 길이 하나다.
@@ -46,7 +48,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - **GameState의 PlayerState 목록은 보내지 않는다.** 받은 PlayerState가 스스로 들어간다. GameState가 나중에 오면 `OnFrameworkPostAwake`가 이미 있는 것을 모은다. 순서는 이쪽의 Spawn 순서라 서버와 다를 수 있다. 순서가 필요하면 `playerId`로 정렬한다.
 - **계정 ID는 본인에게만 보낸다.** UE의 `UniqueId`는 모두에게 간다. 계정 ID는 밖의 서비스에서 사람을 찾는 열쇠라, 필요한 게임이 스스로 필드를 두어 보내게 한다.
 - **간직하는 PlayerState**(엔진 런타임 44.12절)는 복제를 끄지 않는다. `inactive`를 받은 쪽이 GameState 목록에서 빼고, 거짓이 되면 다시 넣는다. 끄고 켜면 받는 쪽 객체가 없어졌다 새로 생겨 게임이 쥔 handle이 끊긴다. 많아도 16개다.
-- 지금 이 필드들은 `ROCKS_NATIVE` handle이다. 복제하려면 리플렉션 필드여야 하므로 `ROCKS_PROPERTY(Transient, ReadOnly, Replicated, …)`로 바꾸고 참조는 `WeakObjectRef`로 둔다. 저장과 prefab에는 들어가지 않는다. 재생성 때 옮기는 일(41장)이 리플렉션과 `RemapRegenerationHandles` 두 곳에서 겹치지 않게 뒤의 것에서 뺀다.
+- 지금 이 필드들은 `ROCKS_NATIVE` handle이다. 복제하려면 리플렉션 필드여야 하므로 `ROCKS_PROPERTY(Transient, ReadOnly, Replicated, …)`로 바꾸고 참조는 `WeakObjectRef`로 둔다. 저장과 prefab에는 들어가지 않는다. 재생성 때 옮기는 일(41장)이 리플렉션과 `RemapRegenerationHandles` 두 곳에서 겹치지 않게 뒤의 것에서 뺀다. `possessCount`는 재생성 때 옮기고, `playerSerial`은 옮기지 않고 새 번호를 적는다.
 
 ## 6.64 받는 쪽에서 하지 않는 일
 
@@ -56,7 +58,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | --- | --- | --- |
 | `Controller::OnFrameworkPostAwake` | PlayerState를 만들거나 `Reactivate`로 잇는다 | 둘 다 하지 않는다. PlayerController와 PlayerState가 한 묶음으로 오면 값이 먼저 쓰여 있으므로, `Reactivate`를 부르면 받은 `owner`와 `inactive`를 이쪽이 덮는다 |
 | `Controller::OnFrameworkEndPlay` | `Logout`, PlayerState 간직이나 파괴, `UnPossess` | 이쪽 연결만 푼다 |
-| `Controller::PawnPendingDestroy` | `UnPossess`, PlayerState가 없으면 자신을 파괴 | 이쪽 연결만 푼다 |
+| `Controller::PawnPendingDestroy` | `UnPossess`, PlayerState가 없으면 자신을 파괴 | `LinkReplicated`를 부른다(6.65절). 자신을 파괴하지 않는다 |
 | `PlayerController::OnFrameworkEndPlay` | `Player`가 없으면 Pawn을 파괴 | 파괴하지 않는다 |
 | `PlayerState::OnFrameworkPostAwake` | 번호를 매긴다 | 매기지 않는다(Director가 없다) |
 | `GameState::HandleBeginPlay` | `hasBegunPlay`를 세우고, 실패하면 되돌린다 | 그 필드를 쓰지 않는다 |
@@ -71,7 +73,13 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 `Controller::LinkReplicated()` 하나가 이쪽의 상태를 받은 값에 맞춘다. 일을 **잇기**와 **알리기**로 나누고 상태도 둘을 둔다(둘 다 복제하지 않는다).
 
 - `linkedPawn`: 연결과 Tick 간선을 이어 둔 Pawn.
-- `announcedPawn`: 게임에 조종한다고 알린 Pawn.
+- `announced`: 게임에 조종한다고 알린 Pawn과 그때의 `possessCount`.
+
+**고른 PlayerController.** 서버가 PlayerController를 재생성하면 옛것의 파괴와 새것의 생성이 다른 레코드라 둘이 함께 있는 때가 있다. 살아 있는 것 중 `playerSerial`이 가장 큰 것 하나만 고른다. 0은 고르지 않는다. 도착 순서나 "먼저 이은 것"으로 정하지 않으므로 둘 사이를 오가지 않고, 옛것이 에셋을 기다리다 늦게 생겨도 새것이 남는다.
+
+- 고르지 않은 PlayerController는 아무것도 잇지 않고 알리지 않는다. 늦게 온 `pawn` 알림도 무시한다.
+- 고른 것이 바뀌면 옛것의 연결과 알림을 먼저 끝까지 푼 뒤(아래의 놓기) 새것을 잇는다. 그래서 새것이 입력 컴포넌트를 다시 만들고, 그 Pawn에는 조종이 바뀐 것과 같은 hook이 온다. 옛 PlayerController의 입력 스택에 묶인 컴포넌트를 물려받지 않는다.
+- PlayerController가 아닌 Controller는 복제하지 않으므로 고를 일이 없다.
 
 **잇기.** 받은 `pawn`이 `linkedPawn`과 다르면 바로 한다. World가 시작하기 전에도 한다. 게임 코드를 부르지 않는다.
 
@@ -79,25 +87,20 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 2. 새 Pawn의 Controller를 자신으로 적고 Tick 간선을 건다.
 3. `linkedPawn`을 바꾼다.
 
-**알리기.** `announcedPawn`이 `linkedPawn`과 다르고 아래가 모두 맞을 때 한다. 옛 Pawn은 `announcedPawn`이다. 알리기 전에 지나간 Pawn에는 아무것도 부르지 않는다.
+**알리기.** `announced`가 (`linkedPawn`, 받은 `possessCount`)와 다르고, 고른 PlayerController가 `Player`와 이어졌을 때(6.66절) 한다. 뒤의 조건은 서버와 단독 실행의 hook 순서(`SetPlayer` → `OnReceivedPlayer` → `OnPlayerJoined` → Pawn)를 지킨다. 아니면 `OnSetupPlayerInput`이 클라이언트에서만 `Player`가 없는 채로 돈다. 알리기 전에 지나간 Pawn에는 아무것도 부르지 않는다.
 
-- Controller가 BeginPlay를 마쳤다.
-- `linkedPawn`이 null이거나 그 Pawn이 BeginPlay를 마쳤다.
-- PlayerController면 `Player`와 이어졌다(6.66절). 서버와 단독 실행의 hook 순서(`SetPlayer` → `OnReceivedPlayer` → `OnPlayerJoined` → Pawn)와 같게 하는 것이다. 아니면 `OnSetupPlayerInput`이 클라이언트에서만 `Player`가 없는 채로 돈다.
+순서는 서버의 `Possess`와 같다. 권한 쪽 hook(`OnPossess`·`OnPossessed`·`OnUnPossess`·`OnUnpossessed`)과 소유를 적는 일만 뺀다. 두 벌이 갈리지 않게 서버의 함수에서 공통 부분을 떼어 함께 쓴다.
 
-알릴 때 하는 일은 서버의 조종과 같다. 빠진 것이 없게 하나씩 적는다.
+1. **놓기**(알린 Pawn A가 있을 때). A가 살아 있고 그 Controller가 비었거나 자신이면 입력 컴포넌트를 없애고, A의 `OnControllerChanged(자신, null)`을 부르고, 쌓인 이동 입력을 버린다. view target을 자신으로 되돌린다. 자신의 `OnNewPawn(null)`과 `OnPossessedPawnChanged(A, null)`을 부른다. A가 이미 없으면 A에 하는 일만 빠진다.
+2. **잡기**(새 Pawn B가 있을 때). B의 `OnControllerChanged(null, 자신)` → `controlRotation`을 B의 회전으로 → B의 `Restart()`(움직임과 쌓인 입력을 버리고 `OnRestart`를 부른다) → `ControllerState`를 `Playing`으로, 이동·시점 입력 막기의 수를 0으로 → view target을 B로 → 입력 컴포넌트를 만들고 `OnSetupPlayerInput` → 자신의 `OnNewPawn(B)`와 `OnPossessedPawnChanged(A, B)`.
 
-1. `announcedPawn`을 바꾼다.
-2. 옛 Pawn이 살아 있으면: 입력 컴포넌트를 없애고, 쌓인 이동 입력을 버리고, view target이 그 Pawn이면 PlayerController로 되돌린다.
-3. 새 Pawn이 있으면: `controlRotation`을 그 회전으로, `ControllerState`를 `Playing`으로, 이동·시점 입력 막기의 수를 0으로 한다. 입력 컴포넌트와 view target을 정한다. 없으면 `ControllerState`를 서버와 같은 값으로 한다.
-4. 옛 Pawn과 새 Pawn의 `OnControllerChanged`, 새 Pawn의 `Restart()`(움직임과 쌓인 입력을 버리고 `OnRestart`를 부른다), Controller의 `OnNewPawn`·`OnPossessedPawnChanged`를 부른다.
-
-- **부르는 때.** Controller의 `pawn`이나 `playerState`가 바뀌었다는 `OnReplicated`, Controller나 이어 둔 Pawn이 BeginPlay를 마친 때, `Player`와 이은 때다. 언제 불러도 할 일이 없으면 아무 일도 없다. 한 묶음으로 온 새 Pawn은 알림이 BeginPlay보다 먼저이므로(6c장) 가운데 것이 꼭 필요하다.
-- **BeginPlay를 마친 때.** 지금 그런 자리가 없다. 프레임워크 hook `Actor::OnFrameworkPostStart`를 더한다. `OnStart`가 돌아온 바로 뒤에 한 번 부른다. 게임이 `OnStart`에서 자신을 없앴으면 부르지 않는다. BeginPlay가 오지 않는 Pawn(꺼 둔 것)은 켜질 때까지 알리지 않는다.
-- **hook 안의 변화.** hook마다 대상을 handle로 다시 찾는다. `announcedPawn`이나 `linkedPawn`이 1에서 적은 값과 달라졌으면 남은 hook을 부르지 않는다. 안에서 다시 불린 `LinkReplicated`는 잇기만 하고 표시를 남긴다. 바깥의 것이 끝난 뒤 다시 본다. 되풀이는 여덟 번까지이고 넘으면 Error를 남기고 다음 알림을 기다린다.
-- **살아 있지 않은 대상.** 파괴를 기다리거나 끝나는 중인 Pawn은 null로 본다. 클라이언트의 게임 코드가 받은 Pawn을 없앤 뒤 `playerState`가 바뀌면 필드에는 옛 handle이 남아 있다.
+- view target을 정하고 되돌리는 것은 모두 `autoManageActiveCameraTarget`이 참일 때만이다.
+- **BeginPlay를 기다리지 않는다.** 서버의 `RestartPlayer`도 Pawn을 만든 직후 조종하므로 `OnRestart`가 Pawn의 `OnStart`보다 먼저다. 클라이언트에서만 뒤로 미루면 `OnRestart`에서 정한 값을 `OnStart`가 읽는 게임이 클라이언트에서만 틀린다. `OnReplicated`는 한 묶음의 새 객체를 모두 끝낸 뒤에 오므로(6c장) `OnAwake`가 끝나지 않은 Pawn에 부르는 일은 없다. 처음 접속에서는 `PlayerStart`를 기다리므로 `OnStart`가 먼저일 수 있다. `OnRestart` 주석에 "접속 중에 잡은 첫 Pawn은 `OnStart` 뒤에 올 수 있다"를 적는다.
+- **부르는 때.** Controller의 `pawn`·`possessCount`·`playerSerial`이 바뀌었다는 `OnReplicated`, 고른 것이 바뀐 때, `Player`와 이은 때, 이어 둔 Pawn이 이쪽에서 파괴되는 때(`PawnPendingDestroy`)다. 언제 불러도 할 일이 없으면 아무 일도 없다. 마지막 것이 없으면 클라이언트의 게임 코드가 받은 Pawn을 없앴을 때 필드가 그대로라 놓기가 오지 않는다. 서버가 없앴거나 범위를 벗어난 것은 받은 참조가 null로 다시 쓰여 알림이 온다.
+- **hook 안의 변화.** hook마다 대상을 handle로 다시 찾는다. `announced`나 `linkedPawn`이 시작할 때 적은 값과 달라졌거나 자신이 고른 것이 아니게 됐으면 남은 hook을 부르지 않는다. 안에서 다시 불린 `LinkReplicated`는 잇기만 하고 표시를 남긴다. 바깥의 것이 끝난 뒤 다시 본다. 되풀이는 여덟 번까지이고 넘으면 Error를 남기고 다음 알림을 기다린다.
+- **살아 있지 않은 대상.** 파괴를 기다리거나 끝나는 중인 Pawn은 null로 본다. 이쪽이 없앤 뒤에도 필드에는 옛 handle이 남아 있다.
+- **같은 Pawn을 놓았다 다시 조종.** 두 송신 사이에 일어나면 `pawn`의 값은 그대로다. `possessCount`가 달라 놓기와 잡기가 한 번씩 온다. 그 사이에 여러 번 일어난 것은 하나로 보인다.
 - `Pawn`의 `playerState`는 Pawn이 스스로 `OnReplicated`에서 처리한다: PlayerState의 `pawn`(이쪽의 거꾸로 찾는 handle)을 자신으로 적는다. 옛 PlayerState의 것이 자신일 때만 비운다. 그래서 두 Pawn이 한 frame에 PlayerState를 주고받아도 알림의 순서와 상관없이 결과가 같다.
-- 권한 쪽 hook(`OnPossess`·`OnPossessed`·`OnUnPossess`·`OnUnpossessed`)은 부르지 않는다.
 - **역할.** 이 연결이 조종하는 Pawn은 `Controlling`, 아니면 `Observing`이다(6.14절). 역할은 소유에서 나오므로 `Controller::pawn`과 다른 frame에 바뀔 수 있다. 역할만 바뀌면 `OnRoleChanged`(6c장의 알림 7)만 부르고, 조종이 바뀌었다는 알림은 위에서만 한다. 둘을 하나로 묶으면 늦은 쪽을 기다리는 상태가 하나 더 생긴다.
 
 ## 6.66 클라이언트의 시작
@@ -107,20 +110,21 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 **World.** GameState를 받고 `hasBegunPlay`가 참이면 `RequestReplicatedBeginPlay()`를 부른다. 다음 `OnEngineTick`이 시작한다(44.6절).
 
 - 지금 Director가 없는 World의 `StartPlay`는 `DispatchBeginPlay`만 부르므로 `matchStarted`도 `OnGameStarted`도 오지 않는다. 받은 GameState가 있으면 그 `HandleBeginPlay`를 부르게 바꾼다. "이미 시작했다"는 검사는 받은 필드가 아니라 World의 상태로 한다.
-- World가 시작한 뒤에 새로 온 GameState(서버가 다시 만듦)는 BeginPlay를 마칠 때 스스로 `matchStarted`를 세우고 `OnGameStarted`를 한 번 부른다.
+- World가 시작한 뒤에 새로 온 GameState(서버가 다시 만듦)는 `OnReplicated`에서 `hasBegunPlay`가 참이면 `matchStarted`만 세운다. 붙은 GameStateComponent는 스스로 시작할 때 그 값을 보고 `OnGameStarted`를 한 번 받는다(지금 나중에 붙는 것이 쓰는 길이다). 거짓이었다가 나중에 참이 되면 이미 시작한 컴포넌트에 `NotifyGameStarted`로 알린다. 받았는지는 컴포넌트마다 적혀 있어 두 번 오지 않는다.
 
-**플레이어.** `PlayerStart`는 "시작해도 된다"는 **상태**다. 메시지는 PlayerController의 번호를 싣지 않고, 보낼 때 PlayerState가 있었는지 1 bit만 싣는다. 클라이언트 World에 있는 PlayerController는 언제나 이 연결의 것이기 때문이다(44.6절). 번호를 실으면 서버가 PlayerController를 재생성했을 때 죽은 번호를 기다린다.
+**플레이어.** `PlayerStart`는 "시작해도 된다"는 **상태**다. 메시지는 PlayerController의 번호를 싣지 않고, 보낼 때 PlayerState가 있었는지 1 bit만 싣는다. 어느 것이 이 플레이어의 것인지는 `playerSerial`이 알려 준다(6.65절). 번호를 실으면 서버가 PlayerController를 재생성했을 때 죽은 번호를 기다린다.
 
-이 상태인 동안 아래가 모두 맞고 받은 PlayerController가 `Player`와 이어져 있지 않으면 **잇는다**.
+이 상태인 동안 아래가 모두 맞고 고른 PlayerController가 `Player`와 이어져 있지 않으면 **잇는다**. `NetHost`가 frame마다 본다.
 
 - World가 `Playing`이다.
-- PlayerController가 BeginPlay를 마쳤다. bit가 서 있으면 그 `playerState`도 있다.
-- `PlayerStart`를 받은 때에 에셋을 기다리던 객체가 모두 끝났다(만들었거나 실패했거나 서버가 지웠다). 그 뒤에 온 것은 기다리지 않는다. 처음 이을 때만 본다.
+- 고른 PlayerController가 있다. BeginPlay를 마쳤는지는 보지 않는다. 서버에서도 `OnReceivedPlayer`가 `OnStart`보다 먼저다. 처음 접속에서는 `OnStart`가 먼저이므로, 주석에 "`OnStart`에서 `Player`를 찾지 말고 `OnReceivedPlayer`를 쓴다"를 적는다.
+- (처음 이을 때만) bit가 서 있으면 `playerState`가 있다. 서버가 그사이 null로 바꾼 것이면 기다리지 않는다. 번호는 왔는데 객체가 아직 없는 것만 기다린다.
+- (처음 이을 때만) `PlayerStart`를 받은 때에 에셋을 기다리던 객체가 모두 끝났다(만들었거나 실패했거나 서버가 지웠다). 그 뒤에 온 것은 기다리지 않는다.
 
 잇는 일은 서버의 `RunLogin`과 나누어 쓰는 `GameInstance` 함수 하나가 한다: `SetPlayer`(입력 원천·패드·설정), `Player`의 `playerController`·`playerState`, 참가 통지(`NotifyReceivedPlayer` → `GameInstanceSubsystem::OnPlayerJoined`), 조종 알리기(6.65절)의 순서다. 거꾸로 가는 handle이 비면 재생성과 로그아웃 정리가 동작하지 않는다.
 
 - 첫 LocalPlayer를 쓴다. 없으면 Error를 남기고 닫는다. 한 접속에 LocalPlayer 여럿은 다루지 않는다.
-- 참가 통지는 접속마다 한 번이다. 서버가 PlayerController를 다시 만들어 새것이 오면 다시 잇되 통지하지 않는다.
+- 참가 통지는 접속마다 한 번이다. 서버가 PlayerController를 다시 만들어 새것을 고르면 다시 잇되 통지하지 않는다. 그 `playerState`가 뒤에 오거나 바뀌면 `Player`의 것만 고친다.
 - 처음 이은 뒤 `World::RequestStreamingBlock`을 한 번 부르고 `NetHost`의 상태를 `Started`로 바꾼다. 게임은 이때 로딩 화면을 내린다. 세션의 `Playing`은 메시지를 받은 때라 이보다 이르다.
 
 **기다리는 시한.** `net.client.start_timeout_ms`(기본 30000, 0이면 없음)를 `PlayerStart`부터 센다.
@@ -139,7 +143,10 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - **`ready`는 Pawn을 기다리지 않는다.** Pawn을 만들지 못할 수도 있고(그래도 접속은 유지한다), 공간 셀에 놓인 Pawn을 조종하며 시작하면 셀과 Pawn이 서로를 기다린다.
 - 대신 PlayerController가 `streamingOrigin`(World 자리)을 싣는다. 서버가 시작 자리를 정할 때와 Pawn을 줄 때 쓴다. 스트리밍 소스는 view target의 눈 → Pawn의 눈 → `streamingOrigin`의 순서로 고른다. 지금은 Pawn이 없으면 소스를 아예 내지 않아(`PlayerController::AppendStreamingSources`), 관전자로 시작하면 둘레의 셀 없이 시작한다.
 - 게임이 시작 자리를 정하지 않으면(관전자, 자리 없음) 원점이 아니라 "정하지 않음"이다. 이때는 소스 없이 공간 밖 셀만으로 `ready`가 선다.
-- `ready`의 조건: PlayerController가 있고, 그 소스가 고른 셀을 모두 끝냈다. **읽지 못한 셀과 보고할 수 없는 레벨(key가 없음, 온전하지 않은 명단)은 끝난 것으로 친다.** 셀 하나 때문에 접속이 멈추지 않게 한다. 읽지 못한 것은 이미 Error로 남는다.
+- `ready`의 조건: 고른 PlayerController가 있고, 그 소스가 고른 셀과 그 안의 레벨 인스턴스를 모두 끝냈다. **읽지 못한 것과 보고할 수 없는 레벨(key가 없음, 온전하지 않은 명단)은 끝난 것으로 친다.** 하나 때문에 접속이 멈추지 않게 한다. 읽지 못한 것은 이미 Error로 남는다.
+- **물을 함수가 지금 없어 더한다.** NetGame은 WorldStreaming과 LevelAssets에 기대지 않으므로 World가 묻는다: `IWorldLoadSource::IsLoadSettled()`를 두 하위 시스템이 World에 등록하고, `World::IsLoadSettled()`는 모두 참이고 편입 중인 레벨이 없을 때 참이다. 등록한 것이 없으면 참이다.
+  - `WorldStreamingSubsystem`: 등록된 제공자의 소스를 **그 자리에서** 모아 셀을 새로 고르고, 바라는 상태에 닿지도 실패하지도 않은 셀이 없으면 참이다. 지난 판정의 선택을 보면 PlayerController가 온 frame에 공간 셀이 아직 골라지지 않아 너무 일찍 참이 된다. `IsAllStreamingCompleted`는 실패한 셀 하나로 영영 거짓이라 쓰지 않는다. 시작하는 중이면 거짓, 스트리밍하지 않는 맵과 시작에 실패한 맵(Error가 남는다)은 참이다.
+  - `LevelInstanceSubsystem`: 처리할 줄과 읽는 중인 항목이 없으면 참이다. 셀이 끝나도 그 안의 레벨 인스턴스는 따로 읽는다. 기다리지 않으면 안쪽 레벨의 바닥 없이 시작한다. 안쪽의 안쪽도 같은 줄에 들어온다.
 - 한 번 참이 되면 거짓으로 돌아가지 않는다. 서버는 처음 것만 본다.
 
 ## 6.68 서버의 초기 동기화
@@ -149,13 +156,28 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | 상태 | 들어가는 때 | 하는 일 |
 | --- | --- | --- |
 | `WaitingLevels` | 로그인 성공 | 처음 `ready`인 `LevelReport`를 기다린다. 복제는 이미 하고 있다 |
-| `Syncing` | 그 보고에 든 레벨이 모두 정해지고 첫 범위 계산이 끝났을 때 | 그때 범위에 있는 객체로 초기 집합을 찍고 확정을 기다린다 |
+| `Syncing` | 그 보고에 든 레벨이 모두 정해지고, 보낸 block이 모두 확정되고, 첫 범위 계산이 끝났을 때 | 그때 범위에 있는 객체로 초기 집합을 찍고 확정을 기다린다 |
 | `Started` | 초기 집합이 비었을 때 | `PlayerStart`를 보낸다 |
 
-- **레벨이 정해짐**은 block을 열었거나, 서버가 등록하지 않기로 했거나(서버에 없음, 온전하지 않은 명단, 겹친 key, 자리 부족 — 6.52절), 클라이언트가 그사이 내린 것이다. 서버가 편입하는 중이면 끝날 때까지 기다린다. 클라이언트에만 있는 셀 때문에 접속이 멈추지 않는다. 뒤에 더해지는 block은 찍을 때 이미 있던 것만 센다.
-- **찍을 때 아직 확정되지 않은 것만 센다.** `WaitingLevels`에서 이미 보내고 있으므로 PlayerController 같은 것은 벌써 확정됐다. 그런 객체에는 확정 사건이 다시 오지 않는다. 센 수가 0이면 그 자리에서 `Started`로 간다.
-- 집합에서 빠지는 사건: 생성 레코드의 확정, 범위를 벗어남, 등록이 풀림, **보낼 수 없게 됨**(메시지에도 들어가지 않는 객체 — 6b장의 `blocked`). 마지막 것은 타입 이름을 한 번 남긴다. 레벨에 놓인 객체는 block이 확정되고, 바뀐 값이 있으면 그 레코드도 확정돼야 빠진다. 전체 상태로 따라잡는 객체(6.11절)와 큰 레코드(3.7절)도 같다.
-- 세는 방법: 연결의 객체 레코드에 bit 하나(`initial`)와 연결에 남은 수 하나를 둔다. 위의 사건이 bit를 끄며 수를 줄인다. bit를 끄는 함수는 하나다. Debug 빌드는 `Started`로 갈 때 남은 bit가 없는지 훑는다.
+- **레벨이 정해짐.** `NetServerLevels`는 "아직 없음"만 알아 없는 것, 거절한 것, 편입하는 중인 것을 가리지 못한다. `NetWorldReplication`이 key로 답한다. **기본은 정해짐**이고 기다리는 것은 둘뿐이다.
+  - 등록하는 중: 그 key의 항목이 있고 아직 발행하지 않았으며, 거절하지도 자리가 모자라 미루지도 않은 것.
+  - 편입하는 중: World에 있고 편입이 끝나지 않은 레벨의 key가 같은 것. key는 편입을 시작할 때부터 읽을 수 있다(`World::GetLevelNetKey`).
+  - 클라이언트에만 있는 셀, 온전하지 않은 명단, 겹친 key, 자리 부족은 모두 기본에 든다.
+- 추가 block은 찍기 전에 확정을 기다린다(`NetServerLevels::IsSettled`). 보내기 전의 것은 레코드가 없어 셀 수 없기 때문이다. 찍은 뒤에 더해진 것은 기다리지 않는다.
+- **찍는 것.** 범위에 있고, 멈추지 않았고(`paused`), 막히지 않았고(`blocked`), 확정되지 않은 레코드다. **확정**은 `Present`이고 확인한 순번이 0이 아니거나 자리의 순번이 0인 것이다. 뒤의 것은 손대지 않은 레벨 객체다. 레코드가 가지 않으므로 이 조건이 없으면 끝없이 기다린다. `WaitingLevels`에서 이미 보내고 있으므로 PlayerController 같은 것은 벌써 확정됐고, 보낼 수 없는 객체는 벌써 막혀 있다. 둘 다 사건이 다시 오지 않는다. 센 수가 0이면 그 자리에서 `Started`로 간다.
+- **세는 방법.** 연결의 객체 레코드에 bit 하나(`initial`)와 연결에 남은 수 하나를 둔다. bit를 끄는 함수는 하나이고 아래가 모두 그것을 부른다.
+
+| 길 | 자리 |
+| --- | --- |
+| 생성·갱신 레코드의 확정 | 결말을 처리하는 곳(`ResolveItem`). 큰 레코드(3.7절)와 전체 상태(6.11절)도 같다 |
+| 보이는 변화가 없어 ACK 없이 확정 | `SettleNothing` |
+| 범위를 벗어남 | `Leave`: 보내기 전이면 `Forget`, `keepWhenOutOfScope`면 `paused`, 나머지는 파괴 |
+| 파괴를 시작함(등록이 풀림 포함) | `BeginDestroy` |
+| 레벨 block이 열림 | `OpenBinding`의 네 갈래: 끝났음, 파괴, `paused`, 손대지 않음 |
+| 보낼 수 없게 됨 | `SetBlocked`가 참으로 바뀔 때. 타입 이름을 한 번 남긴다 |
+| 클라이언트가 레벨을 내림 | `NetServerLevels::Close`가 레코드를 바로 비운다(`ClearRecord`) |
+
+- 상태를 바꾸는 가장 안쪽 함수(`ClearRecord`, `BeginDestroy`, `SetBlocked`, `paused`를 세우는 곳, 확정)가 끄게 해 새 길이 생겨도 빠지지 않게 한다. 막혔다가 풀린 것을 다시 세지는 않는다. Debug 빌드는 frame마다 bit의 수와 남은 수를 맞춰 보고, `Started`로 갈 때 남은 bit가 없는지 훑는다.
 - `PlayerStart`는 초기 집합의 ACK을 받은 뒤 나가므로, 클라이언트는 이미 그 상태를 받았다. 신뢰 메시지와 `State` frame의 순서에 기대지 않는다.
 - **보내기 전에 PlayerController를 본다.** 살아 있지 않으면 보내지 않고 `Kicked`로 닫는다. 게임이 로딩 중인 플레이어의 PlayerController를 없앤 것이다.
 - **시한.** `net.session.start_timeout_ms`(기본 120000) 안에 `Started`가 되지 못하면 `StartTimeout`으로 닫는다. 멈춘 클라이언트의 Pawn이 World에 계속 서 있지 않게 한다. 로그에 어느 상태였는지, 남은 객체 수와 타입 셋, 기다리던 레벨을 적는다. 0이면 없음이고 개발용이다. 배포 빌드의 서버는 0을 받지 않고 기본값을 쓴다.
@@ -166,7 +188,16 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 
 ## 6.69 접속 해시
 
-**schema 묶음 해시.** 타입의 안정 ID, schema 해시(6.2절), 클래스 기본값을 양자화한 상태의 해시를 안정 ID 순으로 이어 BLAKE3로 묶는다. 형식 번호(`SchemaHashVersion`)를 앞에 넣는다. 표의 순서가 곧 schema 번호이므로 번호까지 같다는 뜻이 된다. 기본값을 넣는 까닭은 레벨과 prefab이 기본값과 다른 것만 저장하고, 손대지 않은 객체는 보내지 않기 때문이다(6.55절). 코드의 기본값만 다른 두 빌드가 조용히 갈리는 것을 막는다.
+**schema 묶음 해시.** 타입의 안정 ID, schema 해시(6.2절), **기본값 지문**을 안정 ID 순으로 이어 BLAKE3로 묶는다. 형식 번호(`SchemaHashVersion`)를 앞에 넣는다. 표의 순서가 곧 schema 번호이므로 번호까지 같다는 뜻이 된다.
+
+기본값을 넣는 까닭은 레벨과 prefab이 기본값과 다른 것만 저장하고, 손대지 않은 객체는 보내지 않기 때문이다(6.55절). 코드의 기본값만 다른 두 빌드는 두 해시가 모두 같은 채 조용히 갈린다. 그래서 지문은 **저장이 실제로 빼는 기준**이어야 한다.
+
+- 타입의 기본값: `ClassDefaults`의 Cooked 지문.
+- 그 클래스가 선언한 subobject마다의 기본값: `AcquireSubobjectDefaults`의 항목별 Cooked 지문. 소유 클래스의 `InitSubobjectDefaults`가 바꾼 값이 여기에만 나타난다. 복제하지 않는 component도 넣는다. 그 자리와 보임은 서버의 상태로 견준다.
+- 기본값 레코드가 없는 타입은 그 까닭의 번호를 넣는다. 그런 타입은 저장이 모든 값을 쓰므로 콘텐츠 해시가 덮는다. 레코드를 만들다 실패한 것은 역할의 시작을 실패시킨다.
+- 복제 필드만 양자화해 넣지 않는다. 자리·보임처럼 필드가 아닌 상태와 `InitSubobjectDefaults`의 값이 빠진다. 대가는 콘텐츠 해시와 같다. 화면에만 쓰는 기본값을 고쳐도 양쪽을 함께 배포해야 한다.
+- Cooked 지문은 EditorOnly 값을 빼므로 에디터 빌드와 배포 빌드가 같고, World 없이 구한다.
+- 기본값을 실행할 때 `sin` 같은 함수로 계산하면 Windows와 Linux의 마지막 bit가 달라 해시가 갈릴 수 있다. 조용히 갈리는 대신 접속이 거절되고 진단이 타입 이름을 적는다. 상수로 적는다.
 
 - 서버와 클라이언트는 World를 열기 전에 이 값이 필요하다. `NetHost`가 역할을 시작할 때 등록된 타입으로 표를 만들어 해시와 (안정 ID, 해시) 목록만 남기고 **표는 버린다**. 표가 타입을 쥐면 모듈을 내릴 수 없다(6c장).
 - World를 열 때 만든 표의 해시를 다시 견준다. 그사이 모듈이 타입을 더했을 수 있다. 클라이언트에서 다르면 늘거나 준 타입을 적고 `SchemaMismatch`로 닫는다. 서버에서 다르면 새 해시로 바꾼다.
@@ -175,9 +206,13 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 
 **콘텐츠 해시.** 두 쪽이 같은 레벨과 prefab을 쿠킹했는지 본다. 입력은 에셋 ID 순으로 늘어놓은 레벨과 prefab마다의 (에셋 ID, **저장 내용의 해시**)다.
 
-- 저장 내용은 에셋 자신의 본문에서 EditorOnly 값을 뺀 것이다. 쿠킹 대상(클라이언트·서버)에 따라 빼거나 바꾸기 **전의** 것이다. 품은 prefab은 그 자신의 항목이 덮는다. 자리는 쿠킹 입력을 읽은 바로 뒤로 못 박고, 쿠킹 코드에서 확인한 뒤 구현한다.
+- **저장 내용**은 쿠커가 만든 Cooked 본문이다. 압축하기 전, 쿠킹 대상(클라이언트·서버)에 따라 빼거나 바꾸기 전의 것이다. 쿠킹 입력에서 구하면 EditorOnly 값이 들어 있어, 화면 밖에서만 쓰는 값을 고쳐도 달라진다.
+  - 레벨: `RecodeLevelBodyCooked`의 본문과 **모든 스트리밍 셀의 본문**. 셀을 빠뜨리면 스트리밍 레벨의 값 대부분이 빠진다. 안에 구워 넣은 레벨 인스턴스도 셀에 든다.
+  - prefab: 편 원형의 Cooked 본문. 품은 prefab은 그 자신의 항목이 덮는다.
+  - 넣지 않는 것: component 데이터, 조명, navigation. 프로필에 따라 달라지고 복제와 무관하다.
+- **에셋마다 적는다.** `CookedManifestEntry`에 `contentHash`를 더하고 manifest 형식 번호를 올린다. 바뀌지 않은 에셋은 쿠커가 돌지 않으므로, 이번에 계산한 것만 합치면 증분 쿠킹의 해시가 전체 쿠킹과 달라진다. 재사용(`Reuse`)과 부분 쿠킹의 병합(`CopyEntry`)이 이 값을 옮긴다. 전체 해시는 `Finish`가 합쳐진 항목으로 구한다. 레벨이나 prefab의 항목이 0이면 쿠킹을 실패시킨다. 필드를 옮기지 않은 길이 생기면 조용히 0이 되기 때문이다.
 - 명단이나 복제하는 필드만 골라 넣지 않는다. 견줄 목록이 6.55절과 하나라도 다르면 값이 조용히 갈리는데, 그 차이를 알려 줄 것이 없다. 대가는 화면에만 쓰는 값을 고쳐도 양쪽을 함께 배포해야 하는 것이다.
-- 쿠킹이 끝날 때 manifest에 적고, 실행 중에는 읽기만 한다. 에디터와 쿠킹하지 않은 실행에는 값이 없다(0).
+- 실행 중에는 manifest의 값을 읽기만 한다. 에디터와 쿠킹하지 않은 실행에는 값이 없다(0).
 - 두 값이 0이 아니고 같으면 받는다. 그 밖은 `ContentMismatch`다. `net.dev.skip_content_check`를 서버가 켜면 검사를 건너뛴다. 이 CVar는 배포 빌드에 없다.
 - 레벨을 올릴 때의 명단 해시 검사(6.52절)는 그대로 둔다. 접속 뒤에 받은 콘텐츠까지 이 해시가 덮지 못하기 때문이다.
 
@@ -191,25 +226,25 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - 목록은 접속마다 한 번이다. 두 번째 목록, 틀린 차례, 어긋난 전체 수는 위반이다. 모자란 채 2 s가 지나면 그냥 닫는다. 기다리는 연결은 `net.session.max_pending`에 센다. 승인받지 않은 상대가 일을 시킬 수 있는 길이므로 이 한도들이 필요하다.
 - 배포 빌드의 서버는 bit를 세우지 않고, 그 상태에서 온 `SchemaList`는 위반이다. 타입과 필드의 이름이 밖으로 나가지 않는다.
 - 앞 8 byte가 겹치는 타입이 둘 있으면 표를 만들 때 알린다. 진단이 틀릴 뿐 접속 판정과는 무관하다.
-- 콘텐츠 불일치는 두 해시만 적는다.
+- 콘텐츠 불일치는 두 쪽의 전체 해시, 항목 수, 에셋 ID만의 해시를 적는다. 한쪽만 부분 쿠킹해 목록이 다른 것과 내용이 다른 것을 가린다. 뒤의 둘도 접속 요청에 싣는다(개발 빌드만).
 
 ## 6.70 시험
 
 - 네 클래스의 기본값과 필터. 다른 연결에는 PlayerController가 없음. 계정 ID는 본인만 받음. 접속 뒤의 `SetIsBot`이 감.
 - 도착 순서 전부: PlayerController·PlayerState·Pawn·GameState의 순열마다, 한 묶음과 여러 묶음마다, World 시작 전과 뒤마다 이어진 결과와 hook의 수·순서가 같음. 받은 `owner`와 `inactive`가 그대로임.
-- hook 순서가 서버와 같음: `OnReceivedPlayer` → `OnPlayerJoined` → `OnControllerChanged` → `OnRestart`. `OnSetupPlayerInput`에서 `Player`가 있음.
-- 게임 중 리스폰: Pawn과 `pawn`이 한 묶음으로 와도 알리기가 BeginPlay 뒤 정확히 한 번. BeginPlay 전에 A→B→C면 A와 C만 알림. 꺼 둔 Pawn은 켜질 때.
-- 조종 바꾸기: 다른 Pawn으로, null로, 두 플레이어가 한 frame에 서로 바꿈, 옛 Pawn이 먼저 파괴됨, 새 Pawn이 범위 밖이었다가 들어옴, 새 Pawn의 에셋을 읽는 중, 역할이 먼저 바뀌거나 나중에 바뀜, 같은 Pawn을 놓았다 다시 조종(입력 컴포넌트가 다시 생김), 입력을 막은 채 리스폰.
+- hook 순서가 서버와 같음: 같은 게임 코드를 단독 실행과 클라이언트에서 돌려 부른 기록을 그대로 견줌(`OnReceivedPlayer` → `OnPlayerJoined` → `OnControllerChanged` → `OnRestart` → `OnSetupPlayerInput` → `OnNewPawn` → `OnPossessedPawnChanged`). A→B의 놓기 포함. `OnSetupPlayerInput`에서 `Player`가 있음.
+- 게임 중 리스폰: Pawn과 `pawn`이 한 묶음으로 와도, 어느 쪽이 먼저 와도 알리기가 정확히 한 번이고 `OnStart`보다 먼저. 알리기 전에 A→B→C면 A와 C만 알림.
+- 조종 바꾸기: 다른 Pawn으로, null로, 두 플레이어가 한 frame에 서로 바꿈, 옛 Pawn이 먼저 파괴됨, 새 Pawn이 범위 밖이었다가 들어옴, 새 Pawn의 에셋을 읽는 중, 역할이 먼저 바뀌거나 나중에 바뀜, 같은 Pawn을 놓았다 다시 조종(두 송신에 걸쳐·한 송신 안에서 각각 입력 컴포넌트가 다시 생김), `possessCount`가 되감김, 입력을 막은 채 리스폰, `autoManageActiveCameraTarget`이 꺼짐.
 - hook 안에서: Pawn이나 자신을 파괴함, 다시 불린 `LinkReplicated`, 여덟 번 한도.
-- 받는 쪽에서 PlayerState가 둘이 되지 않음. 받은 PlayerController·Pawn이 서버에서 없어질 때 이쪽이 다른 것을 파괴하지 않음. `Possess`·`UnPossess`가 거절됨. 남의 Pawn이 없어진 뒤 `PlayerState`의 `pawn`이 null. 자기 Pawn을 이쪽이 없앤 뒤의 `playerState` 알림.
+- 받는 쪽에서 PlayerState가 둘이 되지 않음. 받은 PlayerController·Pawn이 서버에서 없어질 때 이쪽이 다른 것을 파괴하지 않음. `Possess`·`UnPossess`가 거절됨. 남의 Pawn이 없어진 뒤 `PlayerState`의 `pawn`이 null. 자기 Pawn을 이쪽이 없애면 놓기가 바로 한 번 오고, 그 뒤의 `playerState` 알림에 되살아나지 않음.
 - 간직한 PlayerState: 목록에서 빠짐, 돌아오면 같은 객체로 다시 들어감.
-- 서버에서 재생성: 네 클래스마다. PlayerController는 클라이언트가 기다리는 중과 시작한 뒤 각각, 참가 통지는 한 번. 받는 쪽의 재생성은 NW15다.
-- 시작: `hasBegunPlay`가 먼저·`PlayerStart`가 먼저, `OnGameStarted`가 한 번, 시작 뒤에 온 GameState, 시작 실패가 받은 값을 덮지 않음, 에셋을 기다리는 객체가 끝남·실패함·서버가 지움, 시한(에셋만 남음·다른 것이 남음), 기다리는 동안 쫓겨남, LocalPlayer가 없음, `wantsPlayerState = false`.
+- 서버에서 재생성: 네 클래스마다. PlayerController는 클라이언트가 기다리는 중과 시작한 뒤 각각, 새것이 먼저·옛것의 파괴가 먼저·옛것이 에셋을 기다리다 늦게 생김의 셋 모두에서 새것으로 끝나고 오가지 않음, 참가 통지는 한 번. `playerSerial`이 0인 것은 고르지 않음. 받는 쪽의 재생성은 NW15다.
+- 시작: `hasBegunPlay`가 먼저·`PlayerStart`가 먼저, `OnGameStarted`가 한 번, 시작 뒤에 온 GameState(컴포넌트마다 `OnGameStarted`가 한 번), 기다리는 동안 서버가 PlayerState를 없앰, 시작 실패가 받은 값을 덮지 않음, 에셋을 기다리는 객체가 끝남·실패함·서버가 지움, 시한(에셋만 남음·다른 것이 남음), 기다리는 동안 쫓겨남, LocalPlayer가 없음, `wantsPlayerState = false`.
 - 만들지 못했을 때: GameState·PlayerController·자기 PlayerState는 닫힘(PlayerController보다 먼저 온 경우 포함). 남의 PlayerState와 Pawn은 닫지 않음.
-- `ready`: Pawn을 만들지 못함, 올리지 않은 셀에 놓인 Pawn을 조종하며 시작, Pawn 없이 시작해도 시작 자리 둘레의 셀이 올라옴, 시작 자리를 정하지 않음, 셀을 읽지 못함, 기다리는 것이 로그에 남음.
-- 초기 집합: 찍기 전에 모두 확정됨, 범위를 벗어나거나 등록이 풀림, 매 tick 새 객체가 생겨도 끝남, 손실 30%에서 끝남, 큰 레코드, 보낼 수 없는 객체, 서버에 없는 레벨·온전하지 않은 명단·겹친 key, 시한, 보고가 오지 않는 클라이언트, `Syncing` 중 게임이 PlayerController를 파괴함.
-- schema 해시: 타입을 더함·뺌·필드 형식을 바꿈·기본값만 바꿈은 달라지고 이름만 바꿈은 같음. 해시를 보낸 뒤 World를 열 때 타입이 늘어남(양쪽 각각).
-- 콘텐츠 해시: 레벨 객체의 값만·자리만·component 상태만 바꿔도 달라짐, EditorOnly 값만 바꾸면 같음, 쿠킹 대상이 달라도 같음, 0과 0, 검사 끄기.
+- `ready`: Pawn을 만들지 못함, 올리지 않은 셀에 놓인 Pawn을 조종하며 시작, Pawn 없이 시작해도 시작 자리 둘레의 셀이 올라옴, 시작 자리를 정하지 않음, 셀을 읽지 못함, 맵의 스트리밍 시작이 실패함, PlayerController가 온 frame에 참이 되지 않음, 셀 안의 레벨 인스턴스와 그 안쪽을 기다림, 그것을 읽지 못함, 기다리는 것이 로그에 남음.
+- 초기 집합: 찍기 전에 모두 확정됨, 범위를 벗어나거나 등록이 풀림, 매 tick 새 객체가 생겨도 끝남, 손실 30%에서 끝남, 큰 레코드, 보낼 수 없는 객체(찍기 전에 막힌 것·찍은 뒤에 막힌 것), 손대지 않은 레벨 객체, `Syncing` 중 셀을 내림·범위를 벗어나 멈춤, 서버에 없는 레벨·온전하지 않은 명단·겹친 key·자리 부족은 기다리지 않음, 서버가 편입하는 중인 레벨은 기다림, 시한, 보고가 오지 않는 클라이언트, `Syncing` 중 게임이 PlayerController를 파괴함.
+- schema 해시: 타입을 더함·뺌·필드 형식을 바꿈·기본값만 바꿈·`InitSubobjectDefaults`의 값만 바꿈(복제하지 않는 component의 자리 포함)은 달라지고 EditorOnly 기본값과 이름만 바꿈은 같음. 두 번 실행해도 같음. 해시를 보낸 뒤 World를 열 때 타입이 늘어남(양쪽 각각).
+- 콘텐츠 해시: 레벨 객체의 값만·자리만·component 상태만 바꿔도 달라짐, EditorOnly 값만 바꾸면 같음, 쿠킹 대상과 압축이 달라도 같음, 스트리밍 셀 안의 값만 바꿔도 달라짐, 증분·부분 쿠킹이 전체 쿠킹과 같음, 0인 항목은 쿠킹 실패, 0과 0, 검사 끄기.
 - 진단: 타입과 필드와 기본값, 두 번 보냄·모자람·차례 바뀜, 잘린 목록에서 거짓 "한쪽에만 있음"이 없음, 배포 설정에서 이름이 나가지 않음.
 - 끝단: 서버 하나와 클라이언트 둘이 접속해 서로의 Pawn과 PlayerState를 보고, 하나가 나갔다 들어옴.
 
@@ -221,7 +256,8 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | 5.2절 | 콘텐츠 해시는 레벨과 prefab의 저장 내용. 목록을 견주는 순서와 한도 | f4 |
 | 5.6절 | 이 장의 6.66–6.68절을 가리킨다. 로딩 화면은 `Started`에서 내린다 | f2·f3 |
 | 5.8절 | 사유 23 `StartTimeout`: 월드에 들어온 뒤 시한 안에 시작하지 못함 | f2 |
-| 엔진 런타임 17.8절 | 프레임워크 hook `OnFrameworkPostStart` | f1 |
+| 월드 스트리밍·레벨 인스턴스 | `IWorldLoadSource`와 `World::IsLoadSettled` | f2 |
+| 에셋 시스템의 manifest | 항목의 `contentHash`, 전체 콘텐츠 해시, 형식 번호 | f4 |
 | 엔진 런타임 44.6절 | 잇기와 알리기를 나눔, 부르는 hook의 목록, 시작 자리 | f1·f2 |
 | 6c장 타입 표 | World 밖에서는 해시만 구하고 표를 쥐지 않음 | f4 |
 | 41장 재생성 | `ROCKS_NATIVE`에서 리플렉션으로 옮긴 handle | f1 |
