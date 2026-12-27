@@ -176,6 +176,46 @@ TEST(FunctionCall_GeneratedTablesRegisterAndCall) {
         }
 
         {
+            // 형식 무관 Array 매개변수 칸(ScriptRuntime 27장 31.6절): 비우고 원소를 만든 뒤
+            // 원소마다 쓴다.
+            auto sumFunction = Find(types, "Sum");
+            REQUIRE(sumFunction);
+            FunctionCall sum(allocator, Move(sumFunction.Value()));
+            const RuntimeArrayView* view = nullptr;
+            void* array = nullptr;
+            CHECK(!sum.ArrayArgument(0, view, array)); // 준비 전
+            REQUIRE(sum.Prepare());
+            CHECK(!sum.ArrayArgument(1, view, array)); // enum 칸
+            CHECK(view == nullptr && array == nullptr);
+            CHECK(!sum.ArrayArgument(9, view, array)); // 범위 밖
+            REQUIRE(sum.ArrayArgument(0, view, array));
+            CHECK(view->size(array) == 0);
+            REQUIRE(view->reset(array, 3));
+            REQUIRE(view->size(array) == 3);
+            REQUIRE(view->writeElement != nullptr);
+            for (usize index = 0; index < 3; ++index) {
+                REQUIRE(view->writeElement(registry, access, view->elementAt(array, index),
+                                           IntValue(allocator, static_cast<int32>(index) + 5),
+                                           allocator));
+            }
+
+            FieldValue wrong(allocator);
+            wrong.kind = ValueKind::Utf8String;
+            CHECK(
+                !view->writeElement(registry, access, view->elementAt(array, 0), wrong, allocator));
+            REQUIRE(sum.Invoke(registry, access, self));
+            FieldValue result(allocator);
+            REQUIRE(sum.ReadResult(result));
+            CHECK(result.signedInteger == 18);
+
+            // 다시 채우면 옛 원소는 남지 않는다.
+            REQUIRE(view->reset(array, 1));
+            REQUIRE(sum.Invoke(registry, access, self));
+            REQUIRE(sum.ReadResult(result));
+            CHECK(result.signedInteger == 0);
+        }
+
+        {
             // static 함수는 대상 없이 부르고 접근 문맥을 확인한다.
             auto twiceFunction = Find(types, "Twice");
             REQUIRE(twiceFunction);

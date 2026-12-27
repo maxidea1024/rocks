@@ -11,6 +11,7 @@
 #include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <IgnisCommandlets/BakeLightingCommandlet.h>
+#include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <Platform/File.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabPlacement.generated.h>
@@ -255,6 +256,41 @@ Result<void> PlaceBlockPrefab(BakeScene& scene, EditSession& session) noexcept {
     return saved ? Result<void>::Success() : Result<void>::Failure(saved.Error());
 }
 
+// 저장된 레벨을 쿠킹하면 나올 셀을 본다(Docs/Design/Ignis 14.17.9절의 표). 셀 번호는 셀 표의
+// 순서(단계, x, y)라, 번호가 모두 맞으면 셀의 자리도 맞다.
+void CheckStreamingCells(BakeScene& scene, World& world, ObjectHandle level, EditSession& session,
+                         bool streaming) noexcept {
+    LevelStreamingOwners owners(scene.allocator);
+    REQUIRE(ListLevelStreamingOwners(scene.allocator, world, level, session.service->Packages(),
+                                     LevelStreamingRowSource::SavedLevel, owners));
+    if (!streaming) {
+        CHECK(owners.actors.IsEmpty());
+        return;
+    }
+
+    struct Expected {
+        uint64 role;
+        uint32 cell;
+    };
+
+    constexpr Expected Actors[] = {{static_cast<uint64>(CornellPart::ShortBlock), 0},
+                                   {static_cast<uint64>(CornellPart::TallBlock), 1},
+                                   {CornellLightRole, 2},
+                                   {static_cast<uint64>(CornellPart::Left), 3},
+                                   {static_cast<uint64>(CornellPart::Floor), 4},
+                                   {static_cast<uint64>(CornellPart::Ceiling), 4},
+                                   {static_cast<uint64>(CornellPart::Back), 4},
+                                   {static_cast<uint64>(CornellPart::Right), 4},
+                                   {CornellVolumeRole, 4}};
+    // PlayerStart와 WorldSettings는 항상 로드라 셀이 없다.
+    CHECK(owners.actors.Count() == Span<const Expected>(Actors).Size());
+    for (const Expected& expected : Actors) {
+        const uint32* cell = owners.actors.Find(
+            ignis_test::detail::CornellEntity(expected.role, CornellContentSeed));
+        CHECK((cell != nullptr && *cell == expected.cell));
+    }
+}
+
 } // namespace
 
 // 게시하지 않으면 프로젝트가 그대로이고, 구우면 같은 결과가 저장된다. 다시 구울 것이 없으면 쉰다.
@@ -345,6 +381,19 @@ TEST(BakeLightingCommand_BakesPlacedPrefabs) {
     CHECK(scene.Run({LevelArgument, "--no-progress"}) == 0);
     scene.PrintProblems();
     CHECK(scene.captured.out.View().Contains("/Game/Maps/CornellBox: 8 objects"));
+}
+
+// 스트리밍 레벨은 쿠킹할 셀대로 atlas를 나눈다. 명령의 World는 메시 bounds를 모르므로 저장된 행을
+// 써야 맞는다.
+TEST(BakeLightingCommand_GroupsAtlasesByCookedCells) {
+    BakeScene scene("BakeLightingCells");
+    REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));
+    CHECK(scene.Run({"--level=/Game/Maps/CornellBoxStreaming", "--no-progress"}) == 0);
+    scene.PrintProblems();
+    // 광원만 든 셀에는 라이트맵이 없다.
+    CHECK(
+        scene.captured.out.View().Contains("/Game/Maps/CornellBoxStreaming: 7 objects, 4 atlases"));
+    CHECK(scene.captured.out.View().Contains(", 4 streaming cells with lightmaps"));
 }
 
 // 종료 코드와 그 까닭이다. 실패는 프로젝트를 바꾸지 않는다.
@@ -454,10 +503,10 @@ TEST(CornellBoxContent_SavesLevels) {
     REQUIRE(ReadContentOption(scene.allocator, CompressVariable, compress));
     options.compressLightmaps = compress != 0;
     REQUIRE((scene.ready && scene.SaveContent(directory, options)));
-    for (const AssetId id : {CornellLevelId, CornellStationaryLevelId}) {
+    for (const AssetId id : {CornellLevelId, CornellStationaryLevelId, CornellStreamingLevelId}) {
         CHECK(WithSavedLevel(
             scene, directory, id,
-            [&](World& world, const LevelOpenResult& opened, EditSession&) noexcept {
+            [&](World& world, const LevelOpenResult& opened, EditSession& session) noexcept {
                 // 벽 다섯, 블록 둘, 광원, 볼륨, PlayerStart, WorldSettings다.
                 CHECK(opened.actors == 11);
                 const ObjectHandle light = world.FindActorByEntityId(
@@ -467,10 +516,12 @@ TEST(CornellBoxContent_SavesLevels) {
                 REQUIRE(component);
                 CHECK(world.With<SceneComponent>(
                     component.Value(), [&](SceneComponent& value) noexcept {
-                        CHECK(value.Mobility() == (id == CornellLevelId
-                                                       ? ComponentMobility::Static
-                                                       : ComponentMobility::Stationary));
+                        CHECK(value.Mobility() == (id == CornellStationaryLevelId
+                                                       ? ComponentMobility::Stationary
+                                                       : ComponentMobility::Static));
                     }));
+                CheckStreamingCells(scene, world, opened.level, session,
+                                    id == CornellStreamingLevelId);
             }));
     }
 }

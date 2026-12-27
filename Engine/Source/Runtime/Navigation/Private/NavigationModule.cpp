@@ -23,6 +23,7 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Navigation/Testing/NavTestSubsystem.h>
 
 namespace rocks {
 
@@ -46,7 +47,8 @@ public:
     // 이 모듈의 World Subsystem을 World catalog에 올린다(Docs/Design/EngineRuntime 40장
     // ERD135 — GameInstanceConfig::moduleSubsystems로 시작한 게임 World가 만든다).
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        static const WorldSubsystemType types[] = {NavigationWorldSubsystem::Type()};
+        static const WorldSubsystemType types[] = {NavigationWorldSubsystem::Type(),
+                                                   NavTestSubsystem::Type()};
         auto offered = offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Navigation",
                                     Span<const WorldSubsystemType>(types));
         if (!offered) {

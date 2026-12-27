@@ -634,8 +634,10 @@ private:
     static const BodyMaterial& PartMaterialAt(const BodyPart& part, const JPH::Shape& root,
                                               const JPH::SubShapeID& subShape) noexcept;
 
-    // 질의 hit에 맞은 표면의 물리 재질·표면 종류를 채운다(7.1.32절 PH7b3).
-    void FillHitMaterial(const QueryHitRecord& record, HitResult& hit) const noexcept;
+    // 질의가 고른 값을 hit에 더 채운다: 맞은 표면의 물리 재질·표면 종류(returnPhysicalMaterial —
+    // 7.1.32절 PH7b3)와 삼각형 번호(returnFaceIndex — 4.5절).
+    void FillHitDetails(const QueryHitRecord& record, const QueryParams& params,
+                        HitResult& hit) const noexcept;
 
     const BodyMaterial* ContactMaterial(const JPH::Body& body,
                                         const JPH::SubShapeID& subShape) const noexcept;
@@ -712,10 +714,10 @@ private:
                            const QueryHitRecord& record) const noexcept;
 
     // All이 모은 queryHits_를 자르고 정렬해 all 끝에 덧붙이고 비운다(4.5절). queryKind가 Line이면
-    // line hit로 바꾼다. material이면 hit 재질을 채운다(7.1.32절 PH7b3). 반환 값은 보고된 막는
+    // line hit로 바꾼다. params가 고른 값(재질·삼각형 번호)을 채운다. 반환 값은 보고된 막는
     // hit가 있는지다. 오류: all 할당 실패.
     Result<bool> FlushAllHits(const Vec3d& start, const Vec3d& end, CollisionShapeKind queryKind,
-                              bool material, Array<HitResult>& all) const noexcept;
+                              const QueryParams& params, Array<HitResult>& all) const noexcept;
 
     // 접점 쓰기가 step 밖인지 확인한다(3.2절 — step 안의 job thread가 응답 묶음 표·body를 읽는다,
     // 7.1.6절). step 안에서 부르면 Fatal이다.

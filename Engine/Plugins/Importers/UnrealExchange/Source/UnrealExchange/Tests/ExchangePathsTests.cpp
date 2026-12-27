@@ -274,8 +274,8 @@ TEST(UnrealExchange_MapPathFailures) {
         CHECK(outcome.failure == ExchangePathOutcome::Failure::InvalidRoot);
         CHECK(out.IsEmpty());
 
-        // 짧은 경로, 그리고 64 byte를 넘는 정리(builder가 자람)·예약 이름·결합 문자 root(검사에
-        // 할당이 든다)를 함께 쓰는 경로.
+        // 짧은 경로, 그리고 64 byte를 넘는 정리(builder가 자람)·예약 이름·결합 문자 root를 함께
+        // 쓰는 경로. 구성 요소의 정규화는 짧아서 할당하지 않는다.
         StringBuilder<16> longPath(allocator);
         REQUIRE(longPath.TryAppend("/Game/con/\xCC\x81"));
         for (uint32 index = 0; index < 25; ++index) {
@@ -309,7 +309,7 @@ TEST(UnrealExchange_MapPathFailures) {
             }
         }
 
-        CHECK(failures > 12);
+        CHECK(failures > 6);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

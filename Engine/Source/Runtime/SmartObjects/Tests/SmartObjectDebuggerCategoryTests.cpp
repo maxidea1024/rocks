@@ -131,7 +131,7 @@ TEST(SmartObjectDebugger_ListsCounts) {
 }
 
 TEST(SmartObjectDebugger_TellsWhenTheWorldHasNone) {
-    WorldScene scene(1, WorldKind::Editor);
+    WorldScene scene(1, WorldKind::Preview);
     REQUIRE(scene.Ready());
     SmartObjectPanel panel;
     panel.Collect(*scene.world, {});

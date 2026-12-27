@@ -535,6 +535,174 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavTestActor::actsAsInvoker",
+      "id": "397bdacf8c3b4d53a984322d0dd35363",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::agent",
+      "id": "5357813e16804525810f0776235536e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::cornerOffset",
+      "id": "05d705acac474d45abe100e2766f2ce6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::costDisplay",
+      "id": "87ffe66afa704c25b824f2e96b245040",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::costLimitFactor",
+      "id": "297fcce0e5bd4df6a49bf4cd357bab67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::dataReadyRadius",
+      "id": "c1f3ec3ffbb040d4a6aa235320ed5462",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::filter",
+      "id": "37d8b193fd4f42ad86192fa58de8aaf4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::invokerGenerationRadius",
+      "id": "88bce2206e954f898b93431af72c8e04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::invokerRemovalRadius",
+      "id": "ea336aee3ab44ea897a1866841b00aac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::minimumCostLimit",
+      "id": "51f216a7c2e641a6a8d017139a465832",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::otherActor",
+      "id": "1e54c6fda3c64b9e921aabf09250bb05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::queryExtent",
+      "id": "403dca4b41c549dcbb61f2f0ef517bac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::queryTarget",
+      "id": "891b287f999e43c0ac8338b8686a6fc9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::requireNavigableEndLocation",
+      "id": "ed821cd41eb64d1db7960a9c162e9616",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::runInGame",
+      "id": "db9bded7ac29426ea60bcefd8b4d94d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::searchStart",
+      "id": "dad59af40fa5434086d1f0bd599080bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::showBestPath",
+      "id": "5d64c148363c490e859692f21e5d142c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::showChanges",
+      "id": "2e9e40c015514d7b8b3bf6fa68dfd533",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::showDataReadyInRadius",
+      "id": "7c3b2542e888486ca497d7633065dcce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::showDataReadyToTarget",
+      "id": "f83e34dfb7a64676ad55063d799e6cc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::showDistanceToWall",
+      "id": "fc44b6ef0fc74fa884499723d33f850c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::showRaycastToTarget",
+      "id": "9a2b4a7f5c924bacb4cf80dcb4e9ed62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::showSearchedPolygons",
+      "id": "bca180829dae48778af9ed52b05c84e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavTestActor::stepToDraw",
+      "id": "3f5f313dabdf4bd685b05e6b4810c918",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationInvokerComponent::supportedAgents",
       "id": "e43082a1d27d4f4d8c90e9c6412b8ef3",
       "aliases": [],
@@ -723,6 +891,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::NavTestActor::base",
+      "id": "a89430b0d24d40de967b03e68b2f910b",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::NavAgentConfig",
       "id": "ccb1afef59344038b66093eb4b1f67fd",
@@ -852,6 +1027,20 @@
       "kind": "type",
       "name": "rocks::NavSplineSubdivisionLod",
       "id": "1f583b14243e45a9bc533b66cdfa446a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavTestActor",
+      "id": "94a4dc51d42b4d2281d6abe3c01d835a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavTestCostDisplay",
+      "id": "8b0a46afe9304498a9dd00a5649558e2",
       "aliases": [],
       "retired": false
     },
