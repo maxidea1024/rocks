@@ -6,15 +6,41 @@
 
 ```
 IkRig
-  previewMesh        편집기에서 볼 메시(편집 전용)
-  goals[]            이름, 본, 위치·회전 비율
-  solvers[]          차례대로. 종류마다 자기 설정(InstancedStruct)
+  goals[]            IkRigGoal: 이름, 본, 위치·회전 비율
+  solvers[]          IkSolverDefinition 하위 객체. 적은 차례대로 돈다
   excludedBones[]    전신 솔버가 풀지 않을 본
 ```
 
-- 목표의 이름은 서로 다르고, 한 솔버가 쓰는 목표와 본은 목록에 있어야 한다. 저장할 때와 쿠킹할 때 검사한다. 틀린 솔버는 어느 칸이 왜 틀렸는지 알린다.
+| 솔버 클래스 | 담는 설정 |
+|---|---|
+| `LimbIkSolverDefinition` | `LimbIkSettings`(3.2절) |
+| `StretchLimbIkSolverDefinition` | `StretchLimbIkSettings`(3.3절) |
+| `PoleIkSolverDefinition` | `PoleIkSettings`(3.4절) |
+| `BodyMoverIkSolverDefinition` | `BodyMoverIkSettings`(3.5절) |
+| `SetTransformIkSolverDefinition` | `SetTransformIkSettings`(3.6절) |
+| `FullBodyIkSolverDefinition` | `FullBodyIkSettings`(4.1절) |
+
+모두 `isEnabled`(참)가 있다. 에셋에서 실행까지는 네 층이다.
+
+| 층 | 만드는 때 | 담는 것 | 스레드 |
+|---|---|---|---|
+| `IkRig` | 편집, 로드 | 적은 값 | 에셋 스레드 |
+| `IkRigTemplate` | 에셋마다 한 번(`BuildIkRigTemplate`) | 목표, 켜진 솔버(연결 전), 뺀 본 | 불변 |
+| `IkRigBinding` | 메시마다 한 번(`BindIkRig`) | 뼈대, 목표의 본, 연결한 솔버, 쉬는 솔버의 까닭 | 불변 |
+| `IkRigRunner` | 캐릭터마다 | pose, 목표의 값, 솔버의 작업 메모리와 기억 | 한 번에 한 스레드 |
+
+```cpp
+auto made = BuildIkRigTemplate(assets, access, rig, allocator);            // 에셋마다
+auto binding = BindIkRig(made.Value(), hierarchyInput, allocator);         // 메시마다
+for (const IkRigBindIssue& issue : binding.Value()->Issues()) { ... }      // 쉬는 까닭. 한 번 로그로 낸다
+```
+
+- 검사(`ValidateIkRig`)는 잘못을 모두 모아 준다: 이름이나 본을 비운 목표, 이름이 겹친 목표, 빈 솔버 칸, 솔버가 필요한 칸을 비웠거나 목록에 없는 목표를 적은 것, 유한하지 않은 값. 항목마다 몇 번째 목표나 솔버의 어느 칸인지 들어 있다. 편집기는 그 칸에 표시한다.
+- `BuildIkRigTemplate`은 잘못을 경고로 알리고 틀린 솔버와 목표만 뺀다(IKD5). 에셋을 읽지 못하면 오류다.
+- 솔버 종류를 더하려면 `IkSolverDefinition`을 상속해 `CreateSolver`와 `Validate`를 만든다. `CreateSolver`가 준 솔버는 연결하지 않은 것이고, `IkSolver::CloneUnbound`로 메시마다 하나씩 복사해 연결한다.
+- 모르는 이름의 목표를 `SetGoal`에 주면 `NotFound`다. 부르는 쪽(IK4)이 이름마다 한 번 알린다.
+- 볼 메시(`previewMesh`)는 편집기를 만들 때(IK6) 더한다.
 - 뼈대를 복사해 담지 않는다. UE는 미리 보기 메시의 뼈대를 에셋에 담아 메시를 바꾸면 에셋이 바뀐다. Rocks는 이름만 담고 메시에 연결할 때 찾는다.
-- 솔버 종류는 다른 모듈이 더할 수 있다(`IkSolver`를 상속한 설정 struct).
 - 본 사슬(리타깃)은 리타깃 문서가 정한 뒤 필드를 더한다.
 
 ## 5.2 그래프 노드(IK4)
@@ -61,6 +87,8 @@ ikRig.ClearGoals();
 - 성질: 본의 길이가 지켜진다(늘이기 말고). 닿을 수 있는 목표에 닿는다. 목표가 본의 자리면 pose가 그대로다. 메시를 통째로 돌리고 옮겨도 결과가 함께 돌고 옮겨진다. 유한하지 않은 값이 나오지 않는다. 할당하지 않는다.
 - 이어 붙이기: 어떤 솔버 뒤에 어떤 솔버를 두어도 앞의 결과가 남는다(IKD3).
 - 뼈대: 본이 빠진 메시, 사이에 본이 더 있는 메시, 가상 본, 크기가 다른 본, 길이가 0인 본, 곧게 편 다리, 접힌 다리.
+- 에셋(IK3): 검사의 항목마다 틀린 에셋과 맞는 에셋. 저장하고 다시 읽은 값. 틀린 솔버를 뺀 나머지가 돈다. 연결 하나를 두 캐릭터가 두 스레드에서 함께 쓴다.
+- 필요한 본(IK3): 읽지 않아야 할 칸에 NaN을 넣어도 결과가 같고 그 칸이 바뀌지 않는다. 끝 본이 빠진 솔버만 쉰다. 본이 돌아오면 다시 돈다.
 - 그래프와 게임(IK4): 세기, LOD, 목표 셋의 차례, 순간 이동, 질의 평가, Sparks 예제.
 
 ## 5.6 측정(IK5)

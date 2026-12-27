@@ -12,9 +12,9 @@ IkPose(local) ─▶ 출력 pose. 노드의 세기만큼 입력과 섞는다
 ```cpp
 // 모듈 안의 모습이다. 그래프 노드가 이렇게 부른다.
 IkRigRunner runner(allocator);
-if (auto bound = runner.Bind(binding); !bound) { ... }        // 메시나 필요한 본이 바뀔 때만
-runner.SetGoal(goal);                                          // 이름이 같은 목표를 바꾼다
-runner.Solve(componentToWorld, pose.Local());                  // 할당하지 않는다
+if (auto bound = runner.Bind(binding); !bound) { ... }        // 에셋이나 메시가 바뀔 때만
+if (auto set = runner.SetGoal(goal); !set) { ... }             // 이름이 같은 목표를 바꾼다
+runner.Solve(componentToWorld, required, local);               // 할당하지 않는다
 ```
 
 ## 2.2 `IkPose`
@@ -23,11 +23,11 @@ runner.Solve(componentToWorld, pose.Local());                  // 할당하지 �
 
 | 함수 | 뜻 |
 |---|---|
-| `Load(local)` | 입력을 받아 component를 구한다 |
+| `Load(local, evaluated)` | 계산하는 본의 입력을 받아 component를 구한다. 나머지 칸은 읽지 않는다(2.5절) |
 | `MoveBone(bone, transform)` | 본 하나를 옮긴다. 자식이 모두 따라 움직인다 |
 | `MoveBoneOnly(bone, transform)` | 본 하나만 옮긴다. 자식은 component 공간에서 제자리에 있다 |
 | `MoveBones(bones, positions, rotations)` | 여러 본을 한꺼번에 옮긴다. 목록에 없는 자식이 따라 움직인다 |
-| `Store(local)` | local을 내보낸다 |
+| `Store(local)` | 계산하는 본의 local을 내보낸다. 나머지 칸은 그대로 둔다 |
 
 - 옮기는 함수는 끝났을 때 모든 본의 local과 component가 맞는다. 맞지 않는 중간 상태는 밖에서 볼 수 없다(IKD3).
 - 옮길 자리가 유한하지 않거나 float으로 담을 수 없으면 아무것도 바꾸지 않고 거짓을 준다(IKD7).
@@ -70,7 +70,12 @@ runner.Solve(componentToWorld, pose.Local());                  // 할당하지 �
 
 ## 2.5 LOD
 
-필요한 본(`RequiredBones`)이 줄면 사슬의 본이 계산되지 않을 수 있다. 그때 그 솔버는 쉰다. 나머지는 돈다. 필요한 본이 바뀌면 다시 연결한다. 연결 결과는 (에셋, 메시, 필요한 본)마다 하나를 함께 쓴다.
+필요한 본(`RequiredBones`)은 풀 때마다 준다. 필요한 본의 부모도 늘 필요한 본이다. 연결은 메시마다 하나이고 필요한 본이 바뀌어도 그대로 쓴다(IKD9).
+
+- 계산하지 않는 본의 칸에는 아무 값이나 있을 수 있다. 읽지도 쓰지도 않는다.
+- 본이 계산되지 않는 목표는 꺼진 목표와 같다. `sourceBone`이 계산되지 않으면 목표는 본의 자리에 머문다.
+- 사슬의 끝 본이나 옮길 본이 계산되지 않으면 그 솔버는 그 프레임에 쉰다. 나머지는 돈다. 전신 솔버는 남은 목표로 푼다.
+- 쉬는 동안 팔다리 솔버의 기억(2.6절)은 지우지 않는다. 가까워졌을 때 무릎이 같은 쪽으로 굽는다.
 
 노드에 `lodLimit`이 있다. 메시의 LOD가 이보다 크면 노드가 입력을 그대로 넘긴다(그래프의 다른 노드와 같다).
 
@@ -87,7 +92,7 @@ IkHierarchy ─┐
 매 프레임: Solve(목표, pose, work)
 ```
 
-- `Bind`는 메시에 없는 본, 조상이 아닌 시작 본, 짧은 사슬, 없는 목표, 움직일 수 없는 가상 본, 계산하지 않는 본(목표의 본도 같다), 사슬에 없는 본의 설정, 유한하지 않은 설정을 알린다. 풀 수 없으면 거짓을 준다. 까닭(`IkBindIssue`)과 이름을 함께 준다. 거짓이면 그 솔버는 쉰다(IKD5). 참이어도 빠진 목표나 본 설정이 있으면 까닭이 남는다. 여럿이면 마지막 것이다. 다시 연결하면 앞의 까닭은 지운다.
+- `Bind`는 메시에 없는 본, 조상이 아닌 시작 본, 짧은 사슬, 없는 목표, 움직일 수 없는 가상 본, 사슬에 없는 본의 설정, 유한하지 않은 설정을 알린다. 풀 수 없으면 거짓을 준다. 까닭(`IkBindIssue`)과 이름을 함께 준다. 거짓이면 그 솔버는 쉰다(IKD5). 참이어도 빠진 목표나 본 설정이 있으면 까닭이 남는다. 여럿이면 마지막 것이다. 다시 연결하면 앞의 까닭은 지운다.
 - 설정의 값은 `Bind`에서 표의 범위로 자른다.
 - `Solve`는 `IkSolveOutcome`을 준다: 바꾼 것이 없음, 바꿈, 버림(IKD7). 쓰는 목표가 꺼져 있으면 바꾼 것이 없다.
 - `Solve`는 상수 함수이고 할당하지 않는다. work가 다르면 여러 스레드가 같은 솔버를 함께 쓴다.

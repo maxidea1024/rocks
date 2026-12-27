@@ -22,8 +22,8 @@
 | `FIKRigGoal` | `IkGoal`(실행 중의 목표) |
 | `EIKRigGoalSpace` | `IkGoalSpace` |
 | `FIKRigSkeleton` | `IkPose` |
-| `FIKRigProcessor` | `IkRigBinding`(메시마다 공유), `IkRigRunner`(캐릭터마다) |
-| `FIKRigSolverBase` | `IkSolver` |
+| `FIKRigProcessor` | `IkRigTemplate`(에셋마다), `IkRigBinding`(메시마다), `IkRigRunner`(캐릭터마다) |
+| `FIKRigSolverBase` | `IkSolver`(풀이), `IkSolverDefinition`(에셋에 적은 설정) |
 | `FIKRigLimbSolver` | `LimbIkSolver` |
 | `FIKRigStretchLimbSolver` | `StretchLimbIkSolver` |
 | `FIKRigPoleSolver` | `PoleIkSolver` |
@@ -46,6 +46,9 @@
 | IKD6 | 매 프레임 할당하지 않는다 | 목표가 바뀌어도 자리는 연결할 때 정한 만큼이다 |
 | IKD7 | 결과가 유한하지 않으면 그 솔버의 결과를 버리고 입력을 그대로 쓰고 한 번 알린다 | 목표에 잘못된 값이 와도 캐릭터가 사라지지 않는다 |
 | IKD8 | 솔버의 값은 UE와 같은 이름의 뜻과 기본값을 쓴다 | UE에서 옮긴 rig가 같은 모습이어야 한다. 1.5절의 흠만 고친다 |
+| IKD9 | 연결은 메시마다 하나다. LOD로 줄어든 필요한 본은 pose를 읽을 때마다 받는다 | 그래프는 평가할 때마다 필요한 본을 준다. LOD마다 다시 연결하면 거리가 바뀔 때마다 할당하고 솔버의 기억이 끊긴다 |
+| IKD10 | 솔버 종류는 `IkSolverDefinition`을 상속한 클래스이고 에셋의 하위 객체로 저장한다 | 다른 모듈이 등록표 없이 솔버를 더한다. 편집기의 하위 객체 추가와 세부 패널을 그대로 쓴다. EQS의 시험과 SmartObject의 행동이 같은 방식이다. UE는 struct에 가상 함수를 두지만 Rocks의 struct는 가상 함수를 갖지 않는다 |
+| IKD11 | 에셋은 풀이에 쓰지 않는다. 불변 사본(`IkRigTemplate`)을 만들어 쓴다 | 에셋 객체는 한 스레드의 것이고 풀이는 여러 스레드에서 돈다. 편집기에서 에셋을 고치는 동안에도 앞의 사본으로 돈다 |
 
 ## 1.4 단계
 
@@ -53,7 +56,7 @@
 |---|---|---|
 | IK1 | 모듈 `IkRig`. `IkPose`, 목표와 섞기, 솔버 다섯(3장). World와 에셋 없이 시험한다 | — |
 | IK2 | 전신 솔버(4장) | IK1 |
-| IK3 | 에셋 `IkRig`, 검증, 쿠킹, `IkRigBinding`, `IkRigRunner` | IK2 |
+| IK3 | 에셋 `IkRig`, 검증, `IkRigTemplate`, `IkRigBinding`, `IkRigRunner` | IK2 |
 | IK4 | 그래프 노드, 목표 전달, `IkRigComponent`, Sparks, 디버그 표시 | IK3, 애니메이션 그래프 push |
 | IK5 | 성능 측정 | IK4 |
 | IK6 | 편집기: 목표를 끌어 바로 결과를 보고, 솔버와 본 설정을 고친다 | IK4, Strata의 에셋 미리 보기 |
