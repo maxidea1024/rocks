@@ -209,6 +209,14 @@ TEST(AnimationBudgetReducedWork_ReturningUnderPressureStaysReduced) {
     crowd[39].presence = AnimationBudgetPresence::OnScreen;
     crowd.Step();
     CHECK(crowd[39].reducedWork);
+
+    // 이번 프레임만 여유로워 보여도, 부드럽게 한 압박이 높으면 줄인 채로 둔다.
+    crowd[39].presence = AnimationBudgetPresence::OffScreen;
+    crowd.Step();
+    crowd[39].presence = AnimationBudgetPresence::OnScreen;
+    crowd.parameters.budgetMs = 100.0f;
+    crowd.Step();
+    CHECK(crowd.stats.pressure > 1.5f && crowd[39].reducedWork);
 }
 
 TEST(AnimationBudgetReducedWork_ACrowdReturningTogetherIsNotToggled) {
@@ -363,7 +371,11 @@ TEST(AnimationBudgetReducedWork_AllowingLaterForgetsTheEmergency) {
     // 줄여도 되게 바꾸면 급해서 줄인 것이 아니다. 급한 때가 끝나도 줄인 채로 있는다.
     crowd[19].priority.allowReducedWork = true;
     SetCosts(crowd, 0.1f);
-    crowd.Step(1000);
+    for (uint32 frame = 0; frame < 1000; ++frame) {
+        crowd.Step();
+        CHECK(crowd[19].reducedWork);
+    }
+
     CHECK(!crowd.stats.isEmergency && crowd.stats.pressure > 1.5f);
     CHECK(crowd.stats.reducedWork == 1 && crowd[19].reducedWork);
 
