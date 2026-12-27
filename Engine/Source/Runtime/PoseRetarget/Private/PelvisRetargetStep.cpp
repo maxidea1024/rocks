@@ -114,6 +114,7 @@ Result<bool> PelvisRetargetStep::Bind(RetargetBindContext& context) noexcept {
 
     heightRatio_ = hasHeightRatio_ ? target_.position.z / source_.position.z : 1.0;
     context.SetPelvisScale(ScaleOf(settings_) * heightRatio_);
+    context.SetPlacedPelvis(target_.index);
     return Result<bool>::Success(true);
 }
 

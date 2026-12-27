@@ -10,6 +10,8 @@ namespace {
 using SkeletonIssue = RetargetBindIssue::Kind;
 
 constexpr float MinimumSourceScale = 0.01f;
+// 넘으면 본의 자리가 float를 넘을 수 있다.
+constexpr float MaximumSourceScale = 10000.0f;
 
 Result<void> AddSkeletonIssue(Array<RetargetBindIssue>& issues, SkeletonIssue kind,
                               RetargetSide side, Name name) noexcept {
@@ -145,7 +147,8 @@ Result<void> RetargetSkeleton::ScalePose(const IkHierarchyInput& input,
                 .translation);
     }
 
-    made.factor = static_cast<double>(math::Max(scale.scale, MinimumSourceScale));
+    made.factor =
+        static_cast<double>(math::Clamp(scale.scale, MinimumSourceScale, MaximumSourceScale));
     for (usize bone = 0; bone < poseLocal_.Size(); ++bone) {
         // 부모에서 본까지의 거리를 모두 바꾸면 component 자리도 같은 만큼 바뀐다.
         const Vec3d local = Vec3d(poseLocal_[bone].translation);

@@ -22,6 +22,12 @@ constexpr float NotANumber = platform::PlatformMath::QuietNaN<float>();
 struct ScaleScene : BoneScene {
     explicit ScaleScene(uint64 seed) noexcept : BoneScene(seed) {
         source.reference[0].translation = Vec3(12, -7, 5);
+        // 기준 pose의 본에 크기가 있어도 같다.
+        if (seed % 2 != 0) {
+            source.reference[source.Find("spine_1")].scale = Vec3(1.3f, 1.3f, 1.3f);
+            source.reference[source.Find("thigh_l")].scale = Vec3(0.7f, 0.7f, 0.7f);
+        }
+
         TurnRetargetPoses();
         Rig(RetargetSide::Source).pose.pelvisOffset = Vec3(1, 2, -3);
         StretchChainStepSettings stretch(allocator);
@@ -177,13 +183,14 @@ TEST(RetargetSourceScale_ReportsWhatItCannotUse) {
     }
 }
 
-TEST(RetargetSourceScale_StaysAboveTheMinimum) {
-    for (const float listed : {0.0f, -2.0f, 0.005f}) {
+TEST(RetargetSourceScale_StaysInItsRange) {
+    for (const float listed : {0.0f, -2.0f, 0.005f, 1.0e37f}) {
         ScaleScene scene(1411);
         scene.retarget->sourceScale.scale = listed;
         REQUIRE(scene.BindBones());
         CHECK(scene.binding->Issues().IsEmpty());
-        CHECK(scene.binding->Source().PoseScale().factor == static_cast<double>(0.01f));
+        CHECK(scene.binding->Source().PoseScale().factor ==
+              (listed > 1.0f ? 10000.0 : static_cast<double>(0.01f)));
     }
 }
 

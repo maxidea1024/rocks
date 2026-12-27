@@ -23,6 +23,16 @@ bool IsUsedMap(Span<const RetargetCurveMap> maps, usize index) noexcept {
     return true;
 }
 
+bool HasCurve(Span<const RetargetCurve> curves, Name name) noexcept {
+    for (const RetargetCurve& curve : curves) {
+        if (curve.name == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 Result<void> MapRetargetCurves(const RetargetCurveOutput& output, Span<const RetargetCurve> source,
@@ -46,14 +56,12 @@ Result<void> MapRetargetCurves(const RetargetCurveOutput& output, Span<const Ret
         return Result<void>::Success();
     }
 
-    const usize mapped = out.Size();
-    for (const RetargetCurve& curve : source) {
-        bool isMapped = false;
-        for (usize index = 0; index < mapped; ++index) {
-            isMapped = isMapped || out[index].name == curve.name;
-        }
-
-        if (isMapped || !math::IsFinite(curve.value)) {
+    const usize mappedCount = out.Size();
+    for (usize index = 0; index < source.Size(); ++index) {
+        const RetargetCurve& curve = source[index];
+        // 이름이 같으면 앞의 것이다. 앞의 것이 유한하지 않아도 뒤의 것으로 바꾸지 않는다.
+        if (!math::IsFinite(curve.value) || HasCurve(source.Left(index), curve.name) ||
+            HasCurve(out.View().Left(mappedCount), curve.name)) {
             continue;
         }
 

@@ -1,6 +1,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <PoseRetarget/RetargetBindContext.h>
 #include <PoseRetarget/RetargetBinding.h>
 
@@ -146,6 +147,7 @@ Result<void> RetargetBinding::CheckSharedBones(Allocator& allocator) noexcept {
 
 Result<void> RetargetBinding::BindSteps(const IkHierarchyInput& targetMesh,
                                         Allocator& allocator) noexcept {
+    Optional<uint32> placedPelvis;
     for (const RetargetTemplate::Step& listed : retarget_->steps) {
         auto cloned = listed.step->CloneUnbound(allocator);
         if (!cloned) {
@@ -153,8 +155,8 @@ Result<void> RetargetBinding::BindSteps(const IkHierarchyInput& targetMesh,
         }
 
         ROCKS_ASSERT(cloned.Value().Get() != nullptr);
-        RetargetBindContext context({source_, target_, targetMesh, pairs_.View(), listed.index},
-                                    issues_);
+        RetargetBindContext context(
+            {source_, target_, targetMesh, pairs_.View(), listed.index, placedPelvis}, issues_);
         auto bound = cloned.Value()->Bind(context);
         if (!bound) {
             return Result<void>::Failure(bound.Error());
@@ -172,6 +174,8 @@ Result<void> RetargetBinding::BindSteps(const IkHierarchyInput& targetMesh,
         if (context.PelvisScale().HasValue()) {
             pelvisScale_ = context.PelvisScale().Value();
         }
+
+        placedPelvis = context.PlacedPelvis();
 
         if (auto added =
                 steps_.TryPushBack(Step{listed.index, listed.lodLimit, Move(cloned.Value())});

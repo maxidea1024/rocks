@@ -40,6 +40,9 @@ private:
         RetargetChainSettings settings;
         // 원본 사슬의 부모의 회전을 대상 사슬의 부모에서 본 것이다(리타깃 pose).
         Quatd parentOffset = Quatd::Identity();
+        // 사슬에 없으면서 사슬을 따라 움직이는 골반이다. 이미 놓였으므로 제자리에 둔다. 없으면
+        // −1이다.
+        int32 heldPelvis = -1;
         // 길이는 대상의 본 수다.
         Array<ChainRetargetLink> links;
     };

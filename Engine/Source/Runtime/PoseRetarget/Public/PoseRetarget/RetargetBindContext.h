@@ -27,11 +27,14 @@ public:
         Span<const RetargetChainPair> pairs;
         // 에셋의 step 목록에서의 번호다.
         uint32 step = 0;
+        // 앞의 step이 놓은 대상의 골반이다.
+        Optional<uint32> placedPelvis = {};
     };
 
     RetargetBindContext(const Input& input, Array<RetargetBindIssue>& issues) noexcept
         : source_(input.source), target_(input.target), targetMesh_(input.targetMesh),
-          pairs_(input.pairs), step_(input.step), issues_(issues), firstIssue_(issues.Size()) {
+          pairs_(input.pairs), step_(input.step), issues_(issues), firstIssue_(issues.Size()),
+          placedPelvis_(input.placedPelvis) {
     }
 
     const RetargetSkeleton& Source() const noexcept {
@@ -82,6 +85,16 @@ public:
         return pelvisScale_;
     }
 
+    // 이 step이 대상의 골반으로 놓는 본을 정한다. 뒤의 step은 그 조상을 옮겨도 이 본을 제자리에
+    // 둔다(3.2절). 여러 번 정하면 마지막 것이고, 쉬는 step이 정한 것은 쓰지 않는다.
+    void SetPlacedPelvis(uint32 bone) noexcept {
+        placedPelvis_ = bone;
+    }
+
+    const Optional<uint32>& PlacedPelvis() const noexcept {
+        return placedPelvis_;
+    }
+
     // 오류: Report가 적지 못했으면 OutOfMemory.
     Result<void> Finish() const noexcept {
         return isOutOfMemory_ ? Result<void>::Failure(ErrorCode::OutOfMemory)
@@ -98,6 +111,7 @@ private:
     // issues_에서 이 step의 첫 까닭의 자리다.
     usize firstIssue_;
     Optional<Vec3d> pelvisScale_;
+    Optional<uint32> placedPelvis_;
     bool isOutOfMemory_ = false;
 };
 

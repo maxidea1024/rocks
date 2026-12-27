@@ -499,4 +499,56 @@ TEST(ChainRetarget_AppliesSettingsByName) {
                                 Quatd::Identity(), NearAngle));
 }
 
+// 루트의 사슬을 돌려도 골반 step이 이미 놓은 골반은 제자리에 있고, 사슬에 없는 다른 본은 따라간다.
+TEST(ChainRetarget_KeepsThePlacedPelvis) {
+    enum class Pelvis {
+        Placed,
+        NotPlaced,
+        InTheChain,
+        LeftOut
+    };
+    using enum Pelvis;
+    for (const Pelvis kind : {Placed, NotPlaced, InTheChain, LeftOut}) {
+        RetargetScene scene;
+        for (TestSkeleton* const skeleton : {&scene.source, &scene.target}) {
+            FillBody(*skeleton, {});
+            (void)skeleton->Add("ik_root", 0, Vec3(10, 0, 0));
+        }
+
+        AddBodyChains(scene, {}, {});
+        for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+            scene.AddChain(side, "base", "root", kind == InTheChain ? "pelvis" : "root");
+        }
+
+        scene.Map("base", "base");
+        if (kind != NotPlaced) {
+            scene.AddPelvis();
+        }
+
+        scene.AddChains();
+        REQUIRE(scene.Bind());
+        const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 1.0);
+        scene.source.Turn(0, turn);
+        const Array<Transform3f> component = scene.source.PoseComponent();
+        RetargetInput input;
+        input.source = component.View();
+        for (uint32 bone = 0; bone < scene.target.Count(); ++bone) {
+            scene.local[bone] = scene.binding->Target().PoseLocal()[bone];
+        }
+
+        const uint16 root = 0;
+        const RetargetResult answer =
+            kind == LeftOut
+                ? scene.runner.Run(input, scene.local.View(), Span<const uint16>(&root, 1))
+                : scene.runner.Run(input, scene.local.View());
+        CHECK(answer.rejectedStep == RetargetResult::None);
+        scene.result = scene.target.ComponentOf(scene.local.View());
+        CHECK(ik_test::NearRotation(turn, scene.result[0].rotation, 1.0e-4));
+        // 골반을 놓았으면 원본의 자리다. 놓지 않았거나 사슬에 있으면 루트에 붙어 돈다. 같은 메시라
+        // 셋 다 원본과 같다.
+        const Array<Transform3d> wanted = scene.source.ComponentOf(scene.source.pose.View());
+        CHECK(NearPose(wanted.View(), scene.result.View(), 2.0e-3, 1.0e-4));
+    }
+}
+
 } // namespace rocks::chain_retarget_tests_file

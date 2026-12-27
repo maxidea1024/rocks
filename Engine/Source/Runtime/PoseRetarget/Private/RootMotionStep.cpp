@@ -3,6 +3,7 @@
 #include "RootMotionWork.h"
 
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <IkRig/IkMath.h>
 
 namespace rocks {
@@ -73,24 +74,37 @@ Result<void> RootMotionStep::FindHeldBones(const RetargetBindContext& context,
                                            int32 pelvis) noexcept {
     const IkHierarchy& hierarchy = context.Target().Hierarchy();
     const Span<const RetargetChainPair> pairs = context.ChainPairs();
-    const auto boneOf = [&](usize index) noexcept {
-        return index < pairs.Size()
-                   ? static_cast<int32>(context.Target().Chains()[pairs[index].target].Bones()[0])
-                   : pelvis;
+    const auto isCarried = [&](int32 bone) noexcept {
+        return bone >= 0 && static_cast<uint32>(bone) != root_.index &&
+               hierarchy.IsAncestorOrSelf(root_.index, static_cast<uint32>(bone));
     };
-    for (usize index = 0; index <= pairs.Size(); ++index) {
-        const int32 bone = boneOf(index);
-        if (bone < 0 || !hierarchy.IsAncestorOrSelf(root_.index, static_cast<uint32>(bone))) {
-            continue;
+    // 사슬마다 루트를 따라 움직이는 첫 본과, 골반 둘이다. 없으면 −1이다.
+    const usize count = pairs.Size() + 2;
+    const auto boneOf = [&](usize index) noexcept -> int32 {
+        if (index < pairs.Size()) {
+            for (const uint32 bone : context.Target().Chains()[pairs[index].target].Bones()) {
+                if (isCarried(static_cast<int32>(bone))) {
+                    return static_cast<int32>(bone);
+                }
+            }
+
+            return -1;
         }
 
-        // 조상도 옮긴 본이면 그 본을 따라 제자리에 있다. 루트가 옮긴 본이면 모두 루트를 따라간다.
-        bool isCovered = static_cast<uint32>(bone) == root_.index;
-        for (usize other = 0; other <= pairs.Size(); ++other) {
+        const Optional<uint32>& placed = context.PlacedPelvis();
+        const int32 placedPelvis = placed.HasValue() ? static_cast<int32>(placed.Value()) : -1;
+        const int32 bone = index == pairs.Size() ? pelvis : placedPelvis;
+        return isCarried(bone) ? bone : -1;
+    };
+    for (usize index = 0; index < count; ++index) {
+        const int32 bone = boneOf(index);
+        // 제자리에 둘 조상이 있으면 그 본을 따라 제자리에 있다.
+        bool isCovered = bone < 0;
+        for (usize other = 0; other < count && !isCovered; ++other) {
             const int32 above = boneOf(other);
-            isCovered = isCovered || (above >= 0 && (above != bone || other < index) &&
-                                      hierarchy.IsAncestorOrSelf(static_cast<uint32>(above),
-                                                                 static_cast<uint32>(bone)));
+            isCovered =
+                above >= 0 && (above != bone || other < index) &&
+                hierarchy.IsAncestorOrSelf(static_cast<uint32>(above), static_cast<uint32>(bone));
         }
 
         if (isCovered) {

@@ -258,6 +258,15 @@ Result<void> ChainRetargetStep::BindPair(const RetargetBindContext& context, Pai
     const Transform3d sourceParent = ReferenceOf(context.Source(), source.ParentBone());
     const Transform3d targetParent = ReferenceOf(context.Target(), target.ParentBone());
     pair.parentOffset = targetParent.rotation.Conjugate() * sourceParent.rotation;
+    if (context.PlacedPelvis().HasValue()) {
+        const uint32 pelvis = context.PlacedPelvis().Value();
+        bool isCarried = context.Target().Hierarchy().IsAncestorOrSelf(targetBones[0], pelvis);
+        for (const uint32 bone : targetBones) {
+            isCarried = isCarried && bone != pelvis;
+        }
+
+        pair.heldPelvis = isCarried ? static_cast<int32>(pelvis) : -1;
+    }
 
     const auto sourceAt = [&](uint32 link) noexcept {
         return WithoutScale(context.Source().PoseComponent(sourceBones[link]));
@@ -466,8 +475,17 @@ bool ChainRetargetStep::RunPair(const Pair& pair, RetargetFrame& frame,
         ++count;
     }
 
-    return pose.MoveBones(targetBones.Left(count), work.positions.View().Left(count),
-                          work.rotations.View().Left(count));
+    const auto moveChain = [&]() noexcept {
+        return pose.MoveBones(targetBones.Left(count), work.positions.View().Left(count),
+                              work.rotations.View().Left(count));
+    };
+    if (pair.heldPelvis < 0 || !pose.IsEvaluated(static_cast<uint32>(pair.heldPelvis))) {
+        return moveChain();
+    }
+
+    const uint32 pelvis = static_cast<uint32>(pair.heldPelvis);
+    const Transform3d placed = pose.Component(pelvis);
+    return moveChain() && pose.MoveBone(pelvis, placed);
 }
 
 } // namespace rocks

@@ -40,6 +40,13 @@ struct RootScene : BoneScene {
         Map("tail", "tail");
     }
 
+    // 양쪽의 rig에 사슬을 더하고 짝짓는다.
+    void AddMappedChain(StringView name, StringView start, StringView end) noexcept {
+        AddChain(RetargetSide::Source, name, start, end);
+        AddChain(RetargetSide::Target, name, start, end);
+        Map(name, name);
+    }
+
     bool BindRoot() noexcept {
         AddBoneStep(RootMotionStep::Make(settings, allocator));
         return BindBones();
@@ -115,8 +122,29 @@ TEST(RetargetRootMotion_PlacesTheRoot) {
             scene.TurnRetargetPoses();
         }
 
+        // 루트에 크기가 있어도 되고, 루트나 골반도 사슬이어도 된다. 두 사슬이 같은 본에서 시작해도
+        // 된다.
+        if (round % 7 < 3) {
+            scene.target.reference[0].scale = Vec3(1.5f, 0.8f, 1.2f);
+        }
+
+        const uint32 chains = round % 6;
+        if (chains == 1 || chains == 2) {
+            scene.AddMappedChain("root_only", "root", "root");
+        }
+
+        if (chains == 2 || chains == 3) {
+            scene.AddMappedChain("hip", "pelvis", "pelvis");
+            scene.AddMappedChain("hip_again", "pelvis", "pelvis");
+        }
+
+        if (chains == 4) {
+            scene.AddMappedChain("trunk", "root", "spine_0");
+        }
+
         REQUIRE(scene.BindRoot());
-        CHECK(scene.binding->Issues().IsEmpty());
+        // 본을 함께 쓰는 사슬은 알린다.
+        CHECK(scene.binding->Issues().IsEmpty() == (chains < 2 || chains == 5));
         CHECK(scene.binding->Steps().Size() == 4);
         scene.PoseRoot();
         CHECK(scene.RunBones().rejectedStep == RetargetResult::None);
@@ -137,30 +165,134 @@ TEST(RetargetRootMotion_PlacesTheRoot) {
     CHECK(scaled > 40);
 }
 
-// 같은 메시면 원본의 루트가 그대로 나온다.
-TEST(RetargetRootMotion_KeepsTheRootOfTheSameMesh) {
-    RetargetScene scene;
-    FillBody(scene.source, {});
-    FillBody(scene.target, {});
-    AddBodyChains(scene, {}, {});
-    scene.AddPelvis();
-    scene.AddChains();
-    auto step = RootMotionStep::Make({}, scene.allocator);
-    REQUIRE(step.IsOk());
-    scene.AddStep(Move(step.Value()));
-    REQUIRE(scene.Bind());
-    RandomStream random(1400);
-    PoseBody(scene.source, random, 0.8, 20.0);
-    scene.source.pose[0].translation = Vec3(50, -20, 10);
-    scene.source.Turn(0, ik_test::RandomRotation(random));
-    CHECK(scene.Run().rejectedStep == RetargetResult::None);
-    // 사슬에 없는 본은 옮기지 않으므로 루트와 골반만 견준다.
-    const Array<Transform3d> wanted = scene.source.ComponentOf(scene.source.pose.View());
-    for (const StringView bone : {"root", "pelvis"}) {
-        const uint32 index = scene.source.Find(bone);
-        CHECK(
-            ik_test::NearPoint(wanted[index].translation, scene.result[index].translation, 2.0e-3));
-        CHECK(ik_test::NearRotation(wanted[index].rotation, scene.result[index].rotation, 1.0e-4));
+// 같은 메시면 원본의 루트와 몸이 그대로 나온다. 루트에 사슬이 있거나, 골반을 step의 설정에만
+// 적어도 같다.
+TEST(RetargetRootMotion_KeepsTheSameMesh) {
+    for (const bool hasRootChain : {false, true}) {
+        for (const bool isPelvisInStep : {false, true}) {
+            RetargetScene scene;
+            FillBody(scene.source, {});
+            FillBody(scene.target, {});
+            AddBodyChains(scene, {}, {});
+            PelvisRetargetSettings pelvis;
+            for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+                if (hasRootChain) {
+                    scene.AddChain(side, "base", "root", "root");
+                }
+
+                if (isPelvisInStep) {
+                    scene.Rig(side).pelvisBone = {};
+                    pelvis.sourceBone = scene.Intern("pelvis");
+                    pelvis.targetBone = scene.Intern("pelvis");
+                }
+            }
+
+            if (hasRootChain) {
+                scene.Map("base", "base");
+            }
+
+            scene.AddPelvis(pelvis);
+            scene.AddChains();
+            auto step = RootMotionStep::Make({}, scene.allocator);
+            REQUIRE(step.IsOk());
+            scene.AddStep(Move(step.Value()));
+            REQUIRE(scene.Bind());
+            CHECK(scene.binding->Issues().IsEmpty());
+            RandomStream random(1400);
+            PoseBody(scene.source, random, 0.8, 20.0);
+            scene.source.pose[0].translation = Vec3(50, -20, 10);
+            scene.source.Turn(0, ik_test::RandomRotation(random));
+            CHECK(scene.Run().rejectedStep == RetargetResult::None);
+            // 목처럼 사슬에 없는 본은 옮기지 않으므로, 부모가 모두 사슬에 있는 본만 견준다.
+            const Array<Transform3d> wanted = scene.source.ComponentOf(scene.source.pose.View());
+            for (const StringView bone : {"root", "pelvis", "spine_2", "hand_l", "toe_r"}) {
+                const uint32 index = scene.source.Find(bone);
+                CHECK(ik_test::NearPoint(wanted[index].translation, scene.result[index].translation,
+                                         5.0e-3));
+                CHECK(ik_test::NearRotation(wanted[index].rotation, scene.result[index].rotation,
+                                            1.0e-4));
+            }
+        }
+    }
+}
+
+// 손으로 구한 값과 견준다. 대상의 키는 절반이고 골반은 루트에서 앞으로 10cm 나와 있다.
+TEST(RetargetRootMotion_MatchesValuesWorkedOutByHand) {
+    using enum RootMotionSource;
+    using enum RootHeightSource;
+    struct Case {
+        RootMotionSource motion;
+        RootHeightSource height;
+        bool turnsWithPelvis;
+        bool keepsPelvisOffset;
+        Vec3d position;
+        bool isTurned;
+    };
+    // 원본의 골반은 (120, 40, 100)으로 가고 왼쪽으로 90도 돈다. 대상의 골반은 (60, 20, 50)이다.
+    // 원본의 루트는 (30, −10, 6)만큼 가고 같이 돈다.
+    const Case cases[] = {
+        {CopySourceRoot, CopySource, false, true, Vec3d(16, -3, 4), true},
+        {CopySourceRoot, Ground, true, false, Vec3d(16, -3, 0), true},
+        {FollowTargetPelvis, CopySource, false, true, Vec3d(50, 20, 4), false},
+        {FollowTargetPelvis, CopySource, true, true, Vec3d(60, 10, 4), true},
+        {FollowTargetPelvis, Ground, true, false, Vec3d(60, 20, 0), true},
+        {FollowTargetPelvis, Ground, false, false, Vec3d(60, 20, 0), false},
+    };
+    const Quatd left = Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), math::HalfPi<double>);
+    for (const Case& one : cases) {
+        RetargetScene scene;
+        const Quatd tilt = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 0.3);
+        (void)scene.source.Add("root", -1, Vec3(5, 5, 0));
+        (void)scene.source.Add("pelvis", 0, Vec3(15, -5, 100));
+        // 루트의 축이 서로 달라도 돈 만큼만 돈다.
+        (void)scene.target.Add("root", -1, Vec3(1, 2, 1), Quat(tilt));
+        (void)scene.target.Add("pelvis", 0, Vec3(tilt.UnrotateVector(Vec3d(10, 0, 49))),
+                               Quat(tilt.Conjugate()));
+        for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+            scene.Rig(side).rootBone = scene.Intern("root");
+            scene.Rig(side).pelvisBone = scene.Intern("pelvis");
+        }
+
+        RootMotionStepSettings settings;
+        settings.motion = one.motion;
+        settings.height = one.height;
+        settings.turnsWithPelvis = one.turnsWithPelvis;
+        settings.keepsPelvisOffset = one.keepsPelvisOffset;
+        scene.AddPelvis();
+        auto step = RootMotionStep::Make(settings, scene.allocator);
+        REQUIRE(step.IsOk());
+        scene.AddStep(Move(step.Value()));
+        REQUIRE(scene.Bind());
+        const Transform3f posed[] = {
+            Transform3f(Quat(left), Vec3(35, -5, 6), Vec3::One()),
+            Transform3f(Quat(left), Vec3(120, 40, 100), Vec3::One()),
+        };
+        RetargetInput input;
+        input.source = posed;
+        CHECK(scene.Run(input).rejectedStep == RetargetResult::None);
+        CHECK(ik_test::NearPoint(one.position, scene.result[0].translation, 1.0e-3));
+        CHECK(ik_test::NearRotation(one.isTurned ? left * tilt : tilt, scene.result[0].rotation,
+                                    1.0e-4));
+        CHECK(ik_test::NearPoint(Vec3d(60, 20, 50), scene.result[1].translation, 1.0e-3));
+        CHECK(ik_test::NearRotation(left, scene.result[1].rotation, 1.0e-4));
+    }
+}
+
+// 정한 루트에 부모가 있고, 그 위에서 시작하는 사슬이 루트를 지나가도 몸은 제자리다.
+TEST(RetargetRootMotion_HoldsTheBodyBelowAChainThroughTheRoot) {
+    for (const bool goesPast : {false, true}) {
+        RootScene scene(1408);
+        scene.AddMappedChain("trunk", "root", goesPast ? "spine_0" : "pelvis");
+        scene.settings.sourceRoot = scene.Intern("pelvis");
+        scene.settings.targetRoot = scene.Intern("pelvis");
+        scene.settings.globalOffset = Vec3(3, 4, 5);
+        REQUIRE(scene.BindRoot());
+        scene.PoseRoot();
+        CHECK(scene.RunBones().rejectedStep == RetargetResult::None);
+        CHECK(!scene.IsStill("pelvis"));
+        for (const StringView still : {"root", "spine_0", "thigh_l", "hand_r", "head", "tail_0"}) {
+            CHECK(scene.IsStill(still));
+        }
     }
 }
 
@@ -198,18 +330,20 @@ TEST(RetargetRootMotion_HoldsTheChainsWithoutAPelvis) {
     CHECK(named.IsStill("ik_hand"));
 }
 
-// 루트가 사슬의 본이거나 골반이면 모든 자손이 루트를 따라간다.
-TEST(RetargetRootMotion_CarriesEverythingWhenTheRootIsRetargeted) {
+// 루트를 골반으로 적어도, 골반 step이 놓은 골반과 사슬은 제자리다.
+TEST(RetargetRootMotion_HoldsTheBodyWhenTheRootIsNamedAsThePelvis) {
     RootScene scene(1402);
     scene.settings.targetPelvis = scene.Intern("root");
     scene.settings.globalOffset = Vec3(0, 0, 10);
     REQUIRE(scene.BindRoot());
     scene.PoseRoot();
     CHECK(scene.RunBones().rejectedStep == RetargetResult::None);
-    for (const StringView bone : {"pelvis", "tail_0", "ik_root", "hand_l"}) {
-        CHECK(scene.FollowsParent(bone));
-        CHECK(!scene.IsStill(bone));
+    for (const StringView bone : {"pelvis", "tail_0", "hand_l"}) {
+        CHECK(scene.IsStill(bone));
     }
+
+    CHECK(scene.FollowsParent("ik_root"));
+    CHECK(!scene.IsStill("ik_root"));
 }
 
 TEST(RetargetRootMotion_SkipsBonesTheLodLeavesOut) {

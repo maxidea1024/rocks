@@ -95,6 +95,21 @@ TEST(RetargetCurveOutput_DoesNotFallBackToALaterMap) {
     CHECK(scene.out.IsEmpty());
 }
 
+// 원본에 같은 이름이 둘이면 앞의 것이다. 앞의 것을 쓸 수 없어도 뒤의 것으로 바꾸지 않는다.
+TEST(RetargetCurveOutput_TakesTheFirstOfARepeatedName) {
+    CurveScene scene;
+    scene.output.copiesSource = true;
+    scene.AddMap("smile", "mouth_up");
+    scene.AddMap("broken", "brow");
+    scene.source[1] = {scene.Intern("smile"), 7.0f};
+    scene.source[2] = scene.source[3];
+    scene.source[3] = {scene.Intern("broken"), 5.0f};
+    REQUIRE(MapRetargetCurves(scene.output, scene.source, scene.out));
+    CHECK(scene.ValueOf("mouth_up") == 1.0f);
+    CHECK(scene.ValueOf("smile") == 1.0f);
+    CHECK(scene.out.Size() == 2);
+}
+
 TEST(RetargetCurveOutput_ReusesTheMemory) {
     CurveScene scene;
     scene.output.copiesSource = true;

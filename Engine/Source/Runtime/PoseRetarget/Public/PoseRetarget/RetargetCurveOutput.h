@@ -27,11 +27,12 @@ struct RetargetCurveOutput {
 };
 
 // 이번 프레임의 원본 커브 source에서 대상에 넘길 것을 out에 담는다. out은 비우고 다시 채운다.
-// source에 없는 커브의 줄과 유한하지 않은 값은 넘기지 않는다. out이 이미 큰 만큼은 할당하지 않는다.
-// 오류: OutOfMemory. 그때 out은 일부만 담고 있다.
+// source에는 원본의 커브만 준다. RetargetInput::curves에는 대상의 커브도 섞여 있어 쓰면 안 된다.
+// 이름이 같은 커브가 둘이면 앞의 것이다. source에 없는 커브의 줄과 유한하지 않은 값은 넘기지
+// 않는다. out이 이미 큰 만큼은 할당하지 않는다. 오류: OutOfMemory. 그때 out은 일부만 담고 있다.
 //
 //   Array<RetargetCurve> curves(allocator);            // 캐릭터마다 두고 다시 쓴다
-//   if (MapRetargetCurves(retarget.curves, input.curves, curves)) { ... }
+//   if (MapRetargetCurves(retarget.curves, sourceCurves, curves)) { ... }
 ROCKS_POSERETARGET_API Result<void> MapRetargetCurves(const RetargetCurveOutput& output,
                                                       Span<const RetargetCurve> source,
                                                       Array<RetargetCurve>& out) noexcept;

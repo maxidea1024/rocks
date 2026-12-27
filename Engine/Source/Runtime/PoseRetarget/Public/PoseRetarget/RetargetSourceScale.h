@@ -12,8 +12,9 @@ ROCKS_STRUCT()
 struct RetargetSourceScale {
     ROCKS_GENERATED_BODY()
 
-    // 원본의 본의 자리에 곱한다(0.01 이상).
-    ROCKS_PROPERTY(Edit, Category = "Source Scale", Min = 0.01) float scale = 1.0f;
+    // 원본의 본의 자리에 곱한다(0.01–10000).
+    ROCKS_PROPERTY(Edit, Category = "Source Scale", Min = 0.01, Max = 10000.0)
+    float scale = 1.0f;
     ROCKS_PROPERTY(Edit, Category = "Source Scale")
     RetargetScalePivot pivot = RetargetScalePivot::Origin;
     // 비우면 rig의 루트다.
