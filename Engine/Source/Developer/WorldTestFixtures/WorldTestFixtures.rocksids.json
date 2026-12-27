@@ -2033,13 +2033,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::world_fixture::ReplicaDefaultsActor::part",
-      "id": "8c8a9421be3b4e1393af2310d418fb34",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::world_fixture::ReplicaDefaultsPart::boost",
       "id": "85a3ba1d62f24fe3b1f9aa47eb50df13",
       "aliases": [],
@@ -2821,6 +2814,13 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::PlacedCrate::box",
       "id": "7e77a0aea6dc49f3b491130b5065b4e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::ReplicaDefaultsActor::part",
+      "id": "8c8a9421be3b4e1393af2310d418fb34",
       "aliases": [],
       "retired": false
     },
