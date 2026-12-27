@@ -108,7 +108,8 @@ public:
     }
 
     Result<ObjectHandle> Login(ObjectHandle player) noexcept override {
-        return SpawnPlayerController(player, rules->controllerType);
+        playerControllerType = rules->controllerType;
+        return GameDirector::Login(player);
     }
 
     void OnPlayerStarted(ObjectHandle controller) noexcept override {

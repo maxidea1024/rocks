@@ -601,7 +601,9 @@ TEST(NetPossession_HooksMayDestroyEitherSide) {
             CHECK((aim.hook == nullptr && !game.link.client.IsLive(aim.target)));
             if (pawnDies) {
                 CHECK(game.Mine() == mine);
-                CHECK(PhaseOf(game.Client(), mine) == ControllerState::Inactive);
+                // 서버도 이미 놓은 Pawn이 없어진 것으로는 상태를 바꾸지 않는다.
+                CHECK(PhaseOf(game.Client(), mine) ==
+                      (taking ? ControllerState::Inactive : ControllerState::Playing));
             } else {
                 REQUIRE(game.link.client.IsLive(body));
                 CHECK((game.Mine().IsNull() && ControllerOf(game.Client(), body).IsNull()));
