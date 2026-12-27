@@ -322,7 +322,7 @@ public:
     // 스킨 메시 LOD lod가 가진 형상을 지울지 묻고 Yes면 지운다(그 뒤 다른 LOD를 줄여 만든다). 지울
     // 형상이 없거나 축소기가 없으면 Warning이다. 그 밖의 규칙은 RemoveLod와 같다.
     void RemoveLodGeometry(uint32 lod) noexcept;
-    // 빈 원본을 가진 LOD를 끝에 더한다(self-test — LOD를 가져오는 화면은 MX2d다).
+    // 빈 원본을 가진 LOD를 끝에 더한다(self-test가 쓴다).
     bool AddSourceLod() noexcept;
     // 화면 크기 자동 계산을 켜거나 끈다(끄면 쿠킹 결과의 값을 각 LOD에 옮긴다). 줄인 LOD가 있는데
     // 결과가 아직 없으면 Warning과 알림 뒤 그대로다.

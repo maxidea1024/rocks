@@ -201,6 +201,22 @@ TEST(MeshDetailsSkeletalLods_ReductionRows) {
     }
 }
 
+// 빈 원본을 가진 LOD를 끝에 더한다. 거래 하나라 한 번 되돌리면 원래 LOD 수다.
+TEST(MeshDetailsSkeletalLods_AddSourceLod) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    SkeletalLods details(scene);
+    REQUIRE(details.ready);
+    const usize lods = details.LodsInMesh();
+    const usize records = details.History().UndoCount();
+    REQUIRE(details.layout->AddSourceLod());
+    CHECK(details.LodsInMesh() == lods + 1 && details.HasSource(lods));
+    CHECK(details.layout->LodCount() == lods + 1);
+    CHECK(details.History().UndoCount() == records + 1);
+    REQUIRE(details.Undo());
+    CHECK(details.LodsInMesh() == lods && details.layout->LodCount() == lods);
+}
+
 // 칸의 범위: 비율 0–1, 본 수 1–8, 절대 수는 4부터, Base LOD는 원본이 있으면 자기까지다.
 TEST(MeshDetailsSkeletalLods_NumberRanges) {
     Scene scene;
