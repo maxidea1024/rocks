@@ -15,6 +15,7 @@ class TypeLease;
 struct RuntimeTypeOps;
 struct RuntimeFieldOps;
 struct RuntimeEventOps;
+struct RuntimeFunctionOps;
 struct RuntimeStructOps;
 struct RuntimeStructFieldOps;
 
@@ -351,6 +352,16 @@ public:
     //   }
     const FunctionSchema& NetRpcAt(uint32 number) const& noexcept;
     const FunctionSchema& NetRpcAt(uint32 number) const&& = delete;
+
+    // 그 함수의 연산이다. NetRpcAt과 같은 규칙이다. 둘과 이 lease의 Clone으로 FunctionHandle을
+    // 만들어 부른다.
+    const RuntimeFunctionOps& NetRpcOps(uint32 number) const& noexcept;
+    const RuntimeFunctionOps& NetRpcOps(uint32 number) const&& = delete;
+
+    // 이 타입이 등록된 곳에서 다른 값 타입(struct·enum·interface)을 연다. 함수의 매개변수처럼 이
+    // 타입의 서술에 ID로만 적힌 타입을 찾을 때 쓴다. 오류: 빈 lease면 InvalidArgument, 나머지는
+    // TypeRegistry::AcquireValueType과 같다.
+    Result<TypeLease> AcquireValueType(TypeId type, TypeKind kind) const noexcept;
 
     // Class·Struct lease에서 필드 ID의 스키마 위치다(필드 ID 정렬 색인의 이진 탐색 — 상속 필드도
     // 파생 스키마의 같은 ID로 찾는다). 없으면 NoField다(Enum lease는 필드가 없어 항상 NoField). 빈

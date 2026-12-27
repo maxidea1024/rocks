@@ -339,6 +339,11 @@ TEST(InterfaceFunction_RegistrationRejections) {
         CHECK(reject(ManualFunction(ActId, static_cast<uint32>(FunctionFlags::ScriptOverridable) |
                                                static_cast<uint32>(FunctionFlags::ScriptAbstract)),
                      ops[0]) == ErrorCode::InvalidArgument);
+        // interface의 함수는 RPC가 될 수 없다(Docs/Design/GameNetworking 8.10절).
+        const FunctionNetMeta net{.target = RpcTarget::Server, .reliable = true};
+        FunctionSchema rpc = ManualFunction(ActId);
+        rpc.net = &net;
+        CHECK(reject(rpc, ops[0]) == ErrorCode::InvalidArgument);
         {
             const FunctionSchema functions[] = {ManualFunction(ActId)};
             CHECK(types

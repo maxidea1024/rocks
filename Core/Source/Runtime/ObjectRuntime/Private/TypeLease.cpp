@@ -339,6 +339,26 @@ const FunctionSchema& TypeLease::NetRpcAt(uint32 number) const& noexcept {
     return *record->netRpcs[number];
 }
 
+const RuntimeFunctionOps& TypeLease::NetRpcOps(uint32 number) const& noexcept {
+    const FunctionSchema* wanted = &NetRpcAt(number);
+    for (const auto* record = static_cast<TypeRegistry::Record*>(record_); record != nullptr;
+         record = record->base) {
+        const Span<const FunctionSchema> functions = record->schema.functions;
+        for (usize index = 0; index < functions.Size(); ++index) {
+            if (&functions[index] == wanted) {
+                return record->ops.functions[index];
+            }
+        }
+    }
+
+    platform::Fatal("TypeLease::NetRpcOps found no type that declares the RPC");
+}
+
+Result<TypeLease> TypeLease::AcquireValueType(TypeId type, TypeKind kind) const noexcept {
+    return owner_ != nullptr ? owner_->AcquireValueType(type, kind)
+                             : Result<TypeLease>::Failure(ErrorCode::InvalidArgument);
+}
+
 const RuntimeEventOps* TypeLease::EventOps(usize schemaIndex) const& noexcept {
     const auto* record = static_cast<TypeRegistry::Record*>(record_);
     if (!record || record->kind != TypeKind::Class || schemaIndex >= record->schema.fields.Size()) {

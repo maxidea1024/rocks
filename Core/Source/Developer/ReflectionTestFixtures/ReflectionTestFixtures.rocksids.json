@@ -5795,6 +5795,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::RpcModel::score",
+      "id": "63773ff4537c44349bfdc8b4f9439d01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::SceneFixture::relative",
       "id": "3df48c7fcbdc4a1ab6cd18440b28898b",
       "aliases": [],
@@ -7547,6 +7554,34 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ResultTarget::Touch",
       "id": "975cb4c42a02498689648fc5d32046ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcModel::PlayHit",
+      "id": "e3103303e14344d99af459c9b74c6d9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcModel::RequestAim",
+      "id": "b48e5cfe478745a3be7a711505d627fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcModel::ShowText",
+      "id": "7680840b57af470e8a387e32c8166f3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcModelChild::Boost",
+      "id": "c5176a8afb784c1abf1f50afc673259e",
       "aliases": [],
       "retired": false
     },
@@ -9803,6 +9838,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ResultTarget",
       "id": "bff5416d979045bd966850ab26514042",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::RpcModel",
+      "id": "7157d5af48dc4a40a3ba07e0289bb920",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::RpcModelChild",
+      "id": "eedb6d97e9794c75af59b608c2437d2f",
       "aliases": [],
       "retired": false
     },

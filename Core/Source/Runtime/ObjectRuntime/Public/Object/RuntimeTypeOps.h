@@ -933,6 +933,9 @@ struct RuntimeParameterOps {
                                 Allocator& valueAllocator) noexcept = nullptr;
     // 칸이 Array<E>(Registry 배열 아님)일 때의 보기다(31.4절 i3-D1). 그 밖은 null이다.
     const RuntimeArrayView* array = nullptr;
+    // 칸이 컨테이너일 때 원소를 읽고 바꾸는 연산이다(RuntimeFieldOps::container와 같다 — RPC의
+    // 인자를 싣는다, Docs/Design/GameNetworking 8.13절). 컨테이너가 아니면 null이다.
+    const RuntimeContainerOps* container = nullptr;
 };
 
 namespace detail {

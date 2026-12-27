@@ -3,6 +3,7 @@
 #include <Base/PlacementNew.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/GeneratedType.h>
+#include <Object/ContainerValueOps.h>
 #include <Object/GeneratedFieldAccess.h>
 #include <Object/NameField.h>
 #include <Object/ObjectRegistry.h>
@@ -541,6 +542,7 @@ template <class T>
 RuntimeParameterOps ParameterOpsOf() noexcept {
     RuntimeParameterOps ops;
     ops.value = &ValueOpsOf<T>();
+    ops.container = ContainerOpsOf<T>();
     if constexpr (!IsAggregateParameter<T>()) {
         ops.write = &WriteParameter<T>;
         ops.read = &ReadParameter<T>;
