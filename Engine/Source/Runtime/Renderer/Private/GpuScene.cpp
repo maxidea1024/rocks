@@ -140,6 +140,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     }
 
     const RenderLocalBounds& bounds = scene.LocalBounds(sceneRow);
+    const uint32 sceneFlags = scene.Flags(sceneRow);
 
     // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
     const uint32 flags =
@@ -150,7 +151,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
              : 0u) |
         (scene.EvaluatesWorldOffset(sceneRow) ? 0u : GpuSceneInstanceFlagWorldOffsetOff) |
         (scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Masked &&
-                 (scene.Flags(sceneRow) & RenderInstancePolyteForceMasked) == 0
+                 (sceneFlags & RenderInstancePolyteForceMasked) == 0
              ? GpuSceneInstanceFlagPolyteMasked
              : 0u);
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(currentHigh, static_cast<float>(flags));
