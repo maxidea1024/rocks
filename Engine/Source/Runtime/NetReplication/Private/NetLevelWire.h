@@ -1,5 +1,7 @@
 #pragma once
 
+#include "NetGuidWire.h"
+
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <NetBase/NetBitReader.h>
@@ -39,9 +41,6 @@ ROCKS_NETREPLICATION_API void WriteLevelHeader(NetBitWriter& writer, uint8 kind,
 
 // 종류를 읽은 뒤의 월드 번호다. 위 4 bit가 0이 아니면 reader가 실패한다.
 uint8 ReadLevelEpoch(NetBitReader& reader) noexcept;
-
-ROCKS_NETREPLICATION_API void WriteGuid(NetBitWriter& writer, const Guid& value) noexcept;
-Guid ReadGuid(NetBitReader& reader) noexcept;
 
 ROCKS_NETREPLICATION_API void WriteLevelReportItem(NetBitWriter& writer,
                                                    const NetLevelReportItem& item) noexcept;

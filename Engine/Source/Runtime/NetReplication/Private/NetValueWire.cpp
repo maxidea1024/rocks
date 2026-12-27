@@ -1,3 +1,4 @@
+#include "NetGuidWire.h"
 #include "NetRealCell.h"
 #include "NetScalarCell.h"
 #include "NetTextCell.h"
@@ -55,11 +56,6 @@ Result<void> Keep(Result<T> value, Sink&& store) noexcept {
 
     store(value.Value());
     return Result<void>::Success();
-}
-
-void WriteGuid(NetBitWriter& writer, const Guid& id) noexcept {
-    writer.WriteBits(id.high, NetMaxFieldBits);
-    writer.WriteBits(id.low, NetMaxFieldBits);
 }
 
 } // namespace

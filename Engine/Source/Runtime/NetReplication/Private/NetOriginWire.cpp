@@ -1,21 +1,16 @@
 #include "NetOriginWire.h"
 
+#include "NetGuidWire.h"
+
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
 
 namespace rocks::net {
 namespace net_origin_wire {
 
-void WriteGuid(NetBitWriter& writer, const Guid& id) noexcept {
-    writer.WriteBits(id.high, NetMaxFieldBits);
-    writer.WriteBits(id.low, NetMaxFieldBits);
-}
-
 // 빈 것은 앞의 bit로 온다.
-Guid ReadGuid(NetBitReader& reader) noexcept {
-    Guid id;
-    id.high = reader.ReadBits(NetMaxFieldBits);
-    id.low = reader.ReadBits(NetMaxFieldBits);
+Guid ReadFilledGuid(NetBitReader& reader) noexcept {
+    const Guid id = ReadGuid(reader);
     if (id == Guid{}) {
         reader.MarkFailed();
     }
@@ -150,10 +145,10 @@ void WriteOriginPlace(NetBitWriter& writer, const NetObjectOrigin& origin) noexc
     writer.WriteBool(origin.companion);
     writer.WriteBool(origin.instance != Guid{});
     if (origin.instance != Guid{}) {
-        net_origin_wire::WriteGuid(writer, origin.instance);
+        WriteGuid(writer, origin.instance);
         writer.WriteBool(origin.levelInstance != Guid{});
         if (origin.levelInstance != Guid{}) {
-            net_origin_wire::WriteGuid(writer, origin.levelInstance);
+            WriteGuid(writer, origin.levelInstance);
         }
 
         net_origin_wire::WriteRemoved(writer, origin.removedRoots);
@@ -180,9 +175,9 @@ Result<UniquePtr<NetKeptOrigin>> ReadOriginPlace(NetBitReader& reader,
     origin.companion = reader.ReadBool();
     Array<uint32> removedRoots(NetAllocator());
     if (reader.ReadBool()) {
-        origin.instance = net_origin_wire::ReadGuid(reader);
+        origin.instance = net_origin_wire::ReadFilledGuid(reader);
         if (reader.ReadBool()) {
-            origin.levelInstance = net_origin_wire::ReadGuid(reader);
+            origin.levelInstance = net_origin_wire::ReadFilledGuid(reader);
         }
 
         if (auto read = net_origin_wire::ReadRemoved(reader, 0, NetObjectOrigin::MaxRoots - 1,

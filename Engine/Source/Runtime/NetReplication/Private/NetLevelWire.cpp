@@ -6,8 +6,6 @@
 namespace rocks::net {
 namespace {
 
-constexpr uint32 GuidHalfBits = 64;
-
 template <usize Count>
 void WriteNumbers(NetBitWriter& writer, const double (&values)[Count]) noexcept {
     for (const double value : values) {
@@ -39,18 +37,6 @@ uint8 ReadLevelEpoch(NetBitReader& reader) noexcept {
     }
 
     return epoch;
-}
-
-void WriteGuid(NetBitWriter& writer, const Guid& value) noexcept {
-    writer.WriteBits(value.high, GuidHalfBits);
-    writer.WriteBits(value.low, GuidHalfBits);
-}
-
-Guid ReadGuid(NetBitReader& reader) noexcept {
-    Guid value;
-    value.high = reader.ReadBits(GuidHalfBits);
-    value.low = reader.ReadBits(GuidHalfBits);
-    return value;
 }
 
 void WriteLevelReportItem(NetBitWriter& writer, const NetLevelReportItem& item) noexcept {
