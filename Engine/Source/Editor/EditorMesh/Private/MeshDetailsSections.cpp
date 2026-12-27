@@ -1207,14 +1207,15 @@ void MeshDetailsLayout::SyncSection(uint32 lod, uint32 section) noexcept {
 // ---- 쓰기 ----
 
 bool MeshDetailsLayout::HasSectionLod(const MeshView& view, uint32 lod) noexcept {
-    return view.staticMesh == nullptr || lod < view.staticMesh->sourceLods.Size();
+    return lod < (view.staticMesh != nullptr ? view.staticMesh->sourceLods.Size()
+                                             : view.skeletalMesh->sourceLods.Size());
 }
 
 MeshSectionInfo MeshDetailsLayout::ReadSectionInfo(const MeshView& view, uint32 lod,
                                                    uint32 section) noexcept {
     return view.staticMesh != nullptr
                ? StaticMeshSectionInfoForEdit(*view.staticMesh, lod, section)
-               : SectionInfoForEdit(view.skeletalMesh->sectionInfo.View(), lod, section);
+               : SkeletalMeshSectionInfoForEdit(*view.skeletalMesh, lod, section);
 }
 
 Result<bool> MeshDetailsLayout::WriteSectionInfo(const MeshView& view, uint32 lod, uint32 section,
@@ -1223,27 +1224,34 @@ Result<bool> MeshDetailsLayout::WriteSectionInfo(const MeshView& view, uint32 lo
         return SetStaticMeshSectionInfo(*view.staticMesh, lod, section, info);
     }
 
-    Array<MeshSectionInfoEntry>& table = view.skeletalMesh->sectionInfo;
+    SkeletalMesh& mesh = *view.skeletalMesh;
     if (lod != 0) {
-        return SetSectionInfo(table, lod, section, info);
+        return SetSkeletalMeshSectionInfo(mesh, lod, section, info);
     }
 
-    // 쓰기 전 값을 기억했다가 되쓴다(자기 항목이 있거나 값이 같으면 아무 일도 없다).
-    Array<MeshSectionInfo> kept(allocator_);
-    for (uint32 other = 1; other < LodCount(); ++other) {
-        if (auto added = kept.TryPushBack(SectionInfoForEdit(table.View(), other, section));
-            !added) {
+    // 쓰기 전 값을 기억했다가 되쓴다(자기 항목이 있거나 값이 같으면 아무 일도 없다). 앞 LOD에서
+    // 이어받는 LOD는 기준 LOD를 따라간다.
+    Array<Optional<MeshSectionInfo>> kept(allocator_);
+    for (uint32 other = 1; other < mesh.sourceLods.Size(); ++other) {
+        Optional<MeshSectionInfo> own;
+        if (section < SectionCount(other) && SkeletalMeshSectionLod(mesh, other) == other) {
+            own = SkeletalMeshSectionInfoForEdit(mesh, other, section);
+        }
+
+        if (auto added = kept.TryPushBack(own); !added) {
             return Result<bool>::Failure(added.Error());
         }
     }
 
-    auto written = SetSectionInfo(table, lod, section, info);
-    for (uint32 other = 1; written && other < LodCount(); ++other) {
-        if (section >= SectionCount(other)) {
+    auto written = SetSkeletalMeshSectionInfo(mesh, lod, section, info);
+    for (uint32 other = 1; written && other <= kept.Size(); ++other) {
+        const Optional<MeshSectionInfo>& own = kept[other - 1];
+        if (!own.HasValue()) {
             continue;
         }
 
-        if (auto restored = SetSectionInfo(table, other, section, kept[other - 1]); !restored) {
+        if (auto restored = SetSkeletalMeshSectionInfo(mesh, other, section, own.Value());
+            !restored) {
             return restored;
         }
     }

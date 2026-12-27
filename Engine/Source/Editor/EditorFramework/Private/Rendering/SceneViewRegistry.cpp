@@ -211,12 +211,26 @@ uint32 SceneViewRegistry::ViewSource(void* user, World& world,
     auto* registry = static_cast<SceneViewRegistry*>(user);
     // 연결이 부르는 World는 렌더 장면 subsystem을 가진다(없거나 장면 id가 아직 비었으면 바뀜
     // 마커가 닿지 않을 뿐이다 — 빈 id는 관리용 장면이라 적지 않는다).
-    if (const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
-        scene != nullptr && scene->SceneId() != render::RenderSceneId{}) {
+    auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+    if (scene != nullptr && scene->SceneId() != render::RenderSceneId{}) {
         registry->NoteScene(world, scene->SceneId());
     }
 
-    return registry->FillViews(world, out);
+    const uint32 filled = registry->FillViews(world, out);
+    if (scene != nullptr) {
+        registry->KeepUndrawnViews(world, *scene);
+    }
+
+    return filled;
+}
+
+void SceneViewRegistry::KeepUndrawnViews(const World& world, RenderSceneSubsystem& scene) noexcept {
+    for (const SlotHandle slot : order_) {
+        if (entries_[slot].world == &world && !IsDrawnThisFrame(slot)) {
+            // 그린 적이 없는 view는 장면이 몰라 아무 일도 없다.
+            scene.KeepLodView(render::ViewId{slot});
+        }
+    }
 }
 
 Result<void> SceneViewRegistry::DrawViewElements(const render::ViewDesc& view,

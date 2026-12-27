@@ -63,7 +63,13 @@ public:
         return minimumLod_;
     }
 
-    // 지금 그리는 LOD다. 자동은 그릴 수 있는 가장 낮은 LOD다.
+    // 자동일 때 화면 크기로 고른 LOD다(처음 0). 미리보기가 프레임마다 준다. 섹션 강조·격리는
+    // 남긴다: 카메라를 멀리하는 동안 다른 LOD를 그리면 보이지 않다가 돌아오면 다시 보인다.
+    void SetAutoLod(uint32 lod) noexcept {
+        autoLod_ = lod;
+    }
+
+    // 지금 그리는 LOD다. 자동은 SetAutoLod가 준 LOD다.
     uint32 DrawnLod() const noexcept {
         return DrawnLodOf(lod_, minimumLod_);
     }
@@ -122,9 +128,9 @@ private:
         bool operator==(const Marks&) const noexcept = default;
     };
 
-    static uint32 DrawnLodOf(int32 lod, uint32 minimum) noexcept {
-        return lod == AutoLod || static_cast<uint32>(lod) < minimum ? minimum
-                                                                    : static_cast<uint32>(lod);
+    uint32 DrawnLodOf(int32 lod, uint32 minimum) const noexcept {
+        const uint32 chosen = lod == AutoLod ? autoLod_ : static_cast<uint32>(lod);
+        return chosen < minimum ? minimum : chosen;
     }
 
     // 그리는 LOD가 drawn이 되면 남을 표시다(다른 LOD의 섹션 값을 지운다).
@@ -136,6 +142,7 @@ private:
 
     int32 lod_ = AutoLod;
     uint32 minimumLod_ = 0;
+    uint32 autoLod_ = 0;
     Marks marks_{};
     MulticastDelegate<void()> changed_;
 };
