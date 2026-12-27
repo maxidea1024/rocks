@@ -103,7 +103,7 @@ Result<void> CurveView::RebuildLabels() noexcept {
         return shaped;
     }
 
-    const TimeFormat format = timeScale_ ? timeScale_->Format() : TimeFormat{};
+    const TimeFormat format = timeScale_ ? timeScale_->Format() : timeFormat_;
     auto step = MeasureTimeTickStep(format, space_.Time(), static_cast<double>(size.x), *shaper_,
                                     fontSize_, *probe_, scratch_);
     shaped = step ? BuildTimeTicks(space_.Time(), step.Value(), timeTicks_)

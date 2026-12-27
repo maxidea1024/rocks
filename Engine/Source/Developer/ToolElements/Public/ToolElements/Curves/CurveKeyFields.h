@@ -30,8 +30,16 @@ public:
     CurveKeyFields(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept;
     ~CurveKeyFields() noexcept override;
 
+    // 칸 이름이다. 비우면 "Time"과 "Value"다. 가로가 시간이 아닌 곡선에 쓴다.
+    struct Labels {
+        Optional<Text> time{};
+        Optional<Text> value{};
+    };
+
     // 칸을 만들고 view를 듣기 시작한다. 한 번만 부른다(AlreadyExists). 오류: view나 셰이퍼가
     // 비었거나 글꼴 크기가 양수가 아니면 InvalidArgument, 할당 실패.
+    Result<void> Initialize(const SharedPtr<CurveView>& view, float fontSize,
+                            const Labels& labels) noexcept;
     Result<void> Initialize(const SharedPtr<CurveView>& view, float fontSize) noexcept;
 
     // 숫자 칸이다. Initialize 전에는 null이다.

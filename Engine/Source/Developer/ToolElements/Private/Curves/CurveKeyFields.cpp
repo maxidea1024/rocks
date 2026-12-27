@@ -90,6 +90,11 @@ Result<SharedPtr<NumericEntryBox>> CurveKeyFields::MakeBox(const Text& label,
 }
 
 Result<void> CurveKeyFields::Initialize(const SharedPtr<CurveView>& view, float fontSize) noexcept {
+    return Initialize(view, fontSize, {});
+}
+
+Result<void> CurveKeyFields::Initialize(const SharedPtr<CurveView>& view, float fontSize,
+                                        const Labels& labels) noexcept {
     if (view_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -98,8 +103,10 @@ Result<void> CurveKeyFields::Initialize(const SharedPtr<CurveView>& view, float 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto time = MakeBox(CurveFieldTimeText, fontSize);
-    auto value = MakeBox(CurveFieldValueText, fontSize);
+    const Text timeText(CurveFieldTimeText);
+    const Text valueText(CurveFieldValueText);
+    auto time = MakeBox(labels.time ? *labels.time : timeText, fontSize);
+    auto value = MakeBox(labels.value ? *labels.value : valueText, fontSize);
     if (!time || !value) {
         return Result<void>::Failure(time ? value.Error() : time.Error());
     }
