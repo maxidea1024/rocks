@@ -715,7 +715,9 @@ Result<void> XYChart::Rebuild() noexcept {
     }
 
     empty_->SetVisibility(hasData ? Visibility::Collapsed : Visibility::HitTestInvisible);
+    // 요약은 판독 글자와 x 범위를 옮겨 적으므로 둘이 정해진 뒤에 만든다.
     UpdateReadout();
+    UpdateSummary();
     viewDirty_ = false;
     return rebuilt;
 }
