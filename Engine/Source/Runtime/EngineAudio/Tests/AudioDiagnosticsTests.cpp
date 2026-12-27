@@ -41,6 +41,7 @@ constexpr const char* CapturePath = "AudioDiagnosticsCapture.wav";
 constexpr const char* AbandonedPath = "AudioDiagnosticsAbandoned.wav";
 constexpr const char* CommandPath = "AudioDiagnosticsCommand.wav";
 constexpr const char* StoppedPath = "AudioDiagnosticsStopped.wav";
+constexpr const char* MissingFolderPath = "AudioDiagnosticsMissingFolder/Capture.wav";
 constexpr float LongCaptureSeconds = 1.0f;
 constexpr uint32 PartialFrames = 3;
 // trace 기록 배치(AudioTrace.cpp와 같다 — 3.49.2절)다.
@@ -238,9 +239,11 @@ TEST(EngineAudio_DiagnosticsCaptureWritesWav) {
     CHECK(audio.StartOutputCapture(CaptureSeconds, StringView()).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(!audio.IsOutputCaptureActive());
+    CHECK(audio.LastOutputCaptureResult().Error() == ErrorCode::NotReady);
 
     REQUIRE(audio.StartOutputCapture(CaptureSeconds, CapturePath));
     CHECK(audio.IsOutputCaptureActive());
+    CHECK(audio.LastOutputCaptureResult().Error() == ErrorCode::NotReady);
     CHECK(audio.StartOutputCapture(CaptureSeconds, CapturePath).Error() == ErrorCode::Busy);
     REQUIRE(RunUntilCaptureWritten(fixture));
 
@@ -255,7 +258,14 @@ TEST(EngineAudio_DiagnosticsCaptureWritesWav) {
     REQUIRE(audio.StartOutputCapture(CaptureSeconds, CapturePath));
     REQUIRE(RunUntilCaptureWritten(fixture));
     CHECK(FileExistsAt(CapturePath, fixture.allocator));
+    CHECK(audio.LastOutputCaptureResult().IsOk());
     DeleteIfPresent(CapturePath, fixture.allocator);
+
+    // 없는 폴더에는 쓰지 못한다: 캡처는 끝나고 결과가 실패다.
+    REQUIRE(audio.StartOutputCapture(CaptureSeconds, MissingFolderPath));
+    REQUIRE(RunUntilCaptureWritten(fixture));
+    CHECK(!audio.LastOutputCaptureResult());
+    CHECK(!FileExistsAt(MissingFolderPath, fixture.allocator));
 }
 
 // 중단: 그때까지 쓴 만큼(0보다 많고 요청보다 적은 frame 단위)만 파일로 쓴다. 다시 불러도 같고,

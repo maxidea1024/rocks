@@ -157,12 +157,14 @@ public:
 // SkeletonScene의 Body 메시 창에 시험 자세를 읽는 도구를 건 시험대다. 관절은 root (0, 0), spine
 // (100, 0), hand (200, 0), 가상 본 "VB hand" (200, 50)이다. 카메라는 위에서 똑바로 내려다보는
 // 직교이고 한 픽셀이 1 cm다. rig가 있으면 보기 옵션이 그 설정을 고친다. menus가 있으면 viewport에
-// 툴바가 있다.
+// 툴바가 있다. 고른 본의 gizmo는 boneGizmo일 때만 있다: 없으면 그린 선이 모두 본과 소켓의 선이고,
+// 고른 본 위의 클릭도 고르기로 간다.
 struct ViewBench {
     explicit ViewBench(PaintRig* rig = nullptr, editor::ClothValueTool* paint = nullptr,
-                       bool canEditMesh = true, editor::MenuRegistry* menus = nullptr) noexcept
+                       bool canEditMesh = true, editor::MenuRegistry* menus = nullptr,
+                       bool boneGizmo = false) noexcept
         : pose(assets.scene.allocator), out(assets.scene.allocator), paint_(paint),
-          canEditMesh_(canEditMesh) {
+          canEditMesh_(canEditMesh), boneGizmo_(boneGizmo) {
         Scene& scene = assets.scene;
         if (!assets.ready || !worlds.registered || !FillJoints() || !MakeOptions(rig)) {
             return;
@@ -238,6 +240,8 @@ struct ViewBench {
                 .state = Window().Skeleton()->State(),
                 .editing = Window().Skeleton()->Editing(),
                 .options = options,
+                .bones = boneGizmo_ ? Window().Skeleton()->BonePose()
+                                    : SharedPtr<editor::SkeletonBonePose>(),
                 .source = source ? UniquePtr<editor::SkeletonPoseSource>(Move(source.Value()))
                                  : UniquePtr<editor::SkeletonPoseSource>(),
                 .preview = &screen->State(),
@@ -398,6 +402,7 @@ struct ViewBench {
 private:
     editor::ClothValueTool* paint_ = nullptr;
     bool canEditMesh_ = true;
+    bool boneGizmo_ = false;
 };
 
 } // namespace skeletal_mesh_view_test

@@ -2,6 +2,15 @@
 
 namespace rocks::graphics::d3d12 {
 
+namespace {
+
+// Present가 이만큼 막히면 로그에 남긴다. 처음 몇 번은 모두, 그 뒤로는 드문드문 남긴다.
+constexpr uint64 SlowPresentNanoseconds = 250'000'000;
+constexpr uint64 SlowPresentReports = 8;
+constexpr uint64 SlowPresentEvery = 60;
+
+} // namespace
+
 Result<CommandContext*> D3D12Device::BeginFrame(const SwapChainPassDesc& desc) noexcept {
     const SwapChainHandle handle = desc.swapChain;
     auto owner = ownership_.Check();
@@ -137,7 +146,9 @@ Result<GpuFencePoint> D3D12Device::EndFrame() noexcept {
         SwapChainRecord* record = swapChains_.Find(presentTarget_.slot);
         if (record != nullptr) {
             record->frameOpen = false;
+            const uint64 start = platform::MonotonicNanoseconds();
             const HRESULT presented = record->swapChain->Present(record->vsync ? 1 : 0, 0);
+            ReportSlowPresent(*record, platform::MonotonicNanoseconds() - start);
             if (FAILED(presented)) {
                 // Fail이 장치 제거를 판정해 손실 전이 때 한 번 Error로 남긴다.
                 outcome = Fail("IDXGISwapChain::Present", presented);
@@ -171,6 +182,32 @@ Result<GpuFencePoint> D3D12Device::EndFrame() noexcept {
     }
 
     return Result<GpuFencePoint>::Success(timeline_.Point(value));
+}
+
+// 표시가 오래 막히면 남긴다. 화면이 표시를 받아 주지 않으면(잠긴 화면, 해상도 전환) 프레임마다
+// 막힌다.
+void D3D12Device::ReportSlowPresent(const SwapChainRecord& record, uint64 elapsed) noexcept {
+    if (elapsed < SlowPresentNanoseconds) {
+        return;
+    }
+
+    ++slowPresents_;
+    if (slowPresents_ > SlowPresentReports && slowPresents_ % SlowPresentEvery != 0) {
+        return;
+    }
+
+    DXGI_QUERY_VIDEO_MEMORY_INFO memory = {};
+    ComRef<IDXGIAdapter3> adapter;
+    if (SUCCEEDED(
+            factory_->EnumAdapterByLuid(device_->GetAdapterLuid(), IID_PPV_ARGS(adapter.Out())))) {
+        (void)adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory);
+    }
+
+    Log::Warning(LogGraphicsD3D12,
+                 "Present was blocked for {Elapsed} ms ({Count} so far): {Width}x{Height}, vsync "
+                 "{Vsync}, video memory {Used} of {Budget} MiB",
+                 elapsed / 1'000'000u, slowPresents_, record.width, record.height, record.vsync,
+                 memory.CurrentUsage >> 20, memory.Budget >> 20);
 }
 
 // 묶인 정점 버퍼 하나를 지금 파이프라인의 stride로 IA에 건다.
@@ -276,6 +313,8 @@ void D3D12Device::ResetBindings() noexcept {
     for (CbvTableCache& cache : cbvTableCache_) {
         cache.valid = false;
     }
+
+    samplerTables_.Clear();
 
     onlineExhaustedLogged_ = false;
     bufferStates_.Clear();

@@ -135,7 +135,7 @@ Result<void> SkeletalMeshComponent::SetClothGeometryScale(float scale) noexcept 
         return component_checks::Invalid();
     }
 
-    StoreOnly(clothRecreateWaits_, &SkeletalMeshComponent::AssignClothGeometryScale, scale);
+    StoreOnly(&SkeletalMeshComponent::AssignClothGeometryScale, scale);
     return Result<void>::Success();
 }
 

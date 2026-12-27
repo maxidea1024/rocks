@@ -7,6 +7,7 @@
 #include <UiFramework/Controls/ProgressBar.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -42,8 +43,6 @@ constexpr TextLiteral HullPrecisionText =
 constexpr TextLiteral HullPrecisionToolTip =
     Loc("MeshEditor.ConvexDecomposition.HullPrecisionToolTip",
         "Number of voxels to use when generating collision.");
-constexpr TextLiteral ApplyText = Loc("MeshEditor.ConvexDecomposition.Apply", "Apply");
-constexpr TextLiteral CancelText = Loc("MeshEditor.ConvexDecomposition.Cancel", "Cancel");
 constexpr TextLiteral DefaultsText = Loc("MeshEditor.ConvexDecomposition.Defaults", "Defaults");
 
 // 줄의 이름 1 : 값 3과 여백이다(UE Padding(4, 8, 0, 8)).
@@ -203,12 +202,12 @@ Result<void> ConvexDecompositionPanel::AddButtons() noexcept {
     }
 
     ConvexDecompositionPanel* self = this;
-    auto apply =
-        AddButton(*row.Value(), Text(ApplyText), Delegate<void()>::CreateLambda([self]() noexcept {
-            self->args_.onApply.Execute(self->Settings());
-        }));
+    auto apply = AddButton(*row.Value(), Text(ui::CommonText::Apply),
+                           Delegate<void()>::CreateLambda([self]() noexcept {
+                               self->args_.onApply.Execute(self->Settings());
+                           }));
     auto cancel = AddButton(
-        *row.Value(), Text(CancelText),
+        *row.Value(), Text(ui::CommonText::Cancel),
         Delegate<void()>::CreateLambda([self]() noexcept { self->args_.onCancel.Execute(); }));
     auto defaults =
         AddButton(*row.Value(), Text(DefaultsText),

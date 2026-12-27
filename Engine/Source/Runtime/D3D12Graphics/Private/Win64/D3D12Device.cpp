@@ -18,7 +18,8 @@ D3D12Device::D3D12Device(Allocator& allocator) noexcept
       readbacks_(allocator), ring_(allocator), timestamps_(allocator), touchedTextures_(allocator),
       bufferViews_(allocator), cpuUavs_(allocator), bufferStates_(allocator), splits_(allocator),
       rootSignatures_(allocator), constantBuffers_(allocator), constantPages_(allocator),
-      graphicsRings_(allocator), computeRings_(allocator), shaders_(allocator) {
+      graphicsRings_(allocator), computeRings_(allocator), samplerTables_(allocator),
+      shaders_(allocator) {
 }
 
 D3D12Device::~D3D12Device() {

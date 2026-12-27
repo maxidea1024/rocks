@@ -39,17 +39,14 @@ Result<void> Component::SetEnabled(bool enabled) noexcept {
     // WorldEditing.ko.md 3.1절 2·3항).
     // setter가 대입 뒤 통지에서 실패해도(Busy) 값이 쓰였으면 전환을 하고 그 오류를 돌려준다. 쓰이지
     // 않았으면 편집이 미뤄 둔 전환을 지우지 않는다.
-    const bool held = HoldEditEffect(EditEffect::Enabled);
+    HoldEditEffect(EditEffect::Enabled);
     auto assigned = AssignEnabled(enabled);
     if (!assigned && enabled_ != enabled) {
-        if (!held) {
-            ReleaseEditEffect(EditEffect::Enabled);
-        }
-
+        ReleaseEditEffect(EditEffect::Enabled);
         return assigned;
     }
 
-    ReleaseEditEffect(EditEffect::Enabled);
+    (void)TakeEditEffect(EditEffect::Enabled);
     if (world_ == nullptr) {
         return assigned;
     }
@@ -62,13 +59,17 @@ Result<void> Component::SetEnabled(bool enabled) noexcept {
     return applied;
 }
 
-void Component::DeferEditEffect(EditEffect effect) noexcept {
-    if (world_ == nullptr || (pendingEditEffects_ & EditEffectBit(effect)) != 0) {
-        return;
+bool Component::DeferEditEffect(EditEffect effect) noexcept {
+    if (ConsumeEditEffectHold(effect)) {
+        return false;
     }
 
-    pendingEditEffects_ |= EditEffectBit(effect);
-    world_->QueueEditEffect(Handle());
+    if (world_ != nullptr && (pendingEditEffects_ & EditEffectBit(effect)) == 0) {
+        pendingEditEffects_ |= EditEffectBit(effect);
+        world_->QueueEditEffect(Handle());
+    }
+
+    return true;
 }
 
 #if ROCKS_WITH_EDITOR_DATA

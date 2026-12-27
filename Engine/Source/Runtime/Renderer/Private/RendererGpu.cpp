@@ -9500,23 +9500,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         Array<uint32> voxelIndices(*allocator_);
+        Array<uint32> voxelRows(*allocator_);
         Array<InstanceBatch> voxelBatches(*allocator_);
         Array<uint32> voxelRanges(*allocator_);
-        if (auto built = BuildVoxelMaterialBatches(*renderScene, *gpuScene, voxelState,
-                                                   voxelIndices, voxelBatches, voxelRanges);
+        if (auto built =
+                BuildVoxelMaterialBatches(*renderScene, *gpuScene, voxelState, voxelIndices,
+                                          voxelRows, voxelBatches, voxelRanges);
             !built) {
             return built;
         }
 
         const uint32 updateCount = static_cast<uint32>(voxelState.updates.Size());
+        // 갱신 수는 프레임마다 다르다. 대상 높이를 2의 거듭제곱 개로 올려 텍스처를 다시 쓴다.
+        const uint32 sliceWidth = VoxelSliceTileSize * VoxelBrickSize;
+        const uint32 sliceHeight = VoxelSliceTileSize * VoxelSliceRowsPerUpdate *
+                                   math::Min(RoundUpToPowerOfTwo(updateCount),
+                                             device.Caps().limits.textureSize2D /
+                                                 (VoxelSliceTileSize * VoxelSliceRowsPerUpdate));
         GraphTexture slices[VoxelMaterialAtlasCount];
         static constexpr const char* SliceNames[VoxelMaterialAtlasCount] = {
             "VoxelSliceBaseColor", "VoxelSliceNormal", "VoxelSliceEmissive"};
         GraphPassAccesses sliceAccesses(graph);
         for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
             graphics::TextureDesc sliceDesc;
-            sliceDesc.width = VoxelBrickSize * VoxelBrickSize;
-            sliceDesc.height = VoxelBrickSize * VoxelSliceRowsPerUpdate * updateCount;
+            sliceDesc.width = sliceWidth;
+            sliceDesc.height = sliceHeight;
             sliceDesc.format = VoxelSliceFormat;
             sliceDesc.usage = graphics::TextureUsage::RenderTarget;
             auto slice = graph.CreateTexture(sliceDesc, SliceNames[index]);
@@ -9531,6 +9539,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         MeshPassParameters* voxelParameters = parameters;
         Array<DrawBatch> sliceDraws(*allocator_);
+        VoxelSlicePlan slicePlan(*allocator_);
+        Array<const DrawBatch*> batchDraws(*allocator_);
         if (!voxelBatches.IsEmpty()) {
             // 지형 묶음만 있으면 instance 목록이 비지만 모든 메시 pass 셰이더가 이 view를 묶는다.
             // 빈 버퍼는 만들 수 없어 읽지 않는 원소 하나를 둔다.
@@ -9560,35 +9570,86 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(voxelIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
             for (uint32 update = 0; update < updateCount; ++update) {
-                const uint32 begin = voxelRanges[update * 2];
-                const uint32 end = voxelRanges[update * 2 + 1];
+                const uint32 begin = voxelRanges[update * 3];
+                const uint32 terrainBegin = voxelRanges[update * 3 + 1];
+                const uint32 end = voxelRanges[update * 3 + 2];
                 if (begin == end) {
                     continue;
                 }
 
                 auto updateDraws = recordMaterialDraws(
-                    MeshPass::VoxelMaterial, voxelBatches.View().Slice(begin, end - begin),
+                    MeshPass::VoxelMaterial, voxelBatches.View().Slice(begin, terrainBegin - begin),
                     sliceAccesses);
-                if (!updateDraws) {
-                    return Result<void>::Failure(updateDraws.Error());
+                // 지형 묶음은 인스턴스 자리가 없어 따로 기록한다(slice마다 그대로 그린다).
+                auto terrainDraws = recordMaterialDraws(
+                    MeshPass::VoxelMaterial,
+                    voxelBatches.View().Slice(terrainBegin, end - terrainBegin), sliceAccesses);
+                if (!updateDraws || !terrainDraws) {
+                    return Result<void>::Failure(!updateDraws ? updateDraws.Error()
+                                                              : terrainDraws.Error());
                 }
 
+                // 겹치는 삼각형 묶음만 slice마다 고른다(36.7.2절 VC8b).
                 const VoxelPageUpdate& page = voxelState.updates[update];
+                const Span<const InstanceBatch> updateBatches =
+                    voxelBatches.View().Slice(begin, terrainBegin - begin);
+                if (auto planned =
+                        BuildVoxelSlicePlan(*renderScene, renderer_->Meshes(), voxelState.settings,
+                                            page, updateBatches, voxelRows.View(), slicePlan);
+                    !planned) {
+                    return planned;
+                }
+
+                auto sliceRanges =
+                    graph.Arena().TryNewArray<RenderMeshSection>(slicePlan.ranges.Size());
+                if (!sliceRanges) {
+                    return Result<void>::Failure(sliceRanges.Error());
+                }
+
+                for (usize range = 0; range < slicePlan.ranges.Size(); ++range) {
+                    sliceRanges.Value()[range] = slicePlan.ranges[range];
+                }
+
+                // 그릴 수 없는 묶음은 updateDraws에 없다. 둘은 같은 순서이고 인스턴스 자리로 짝을
+                // 찾는다.
+                batchDraws.Clear();
+                usize nextDraw = 0;
+                for (const InstanceBatch& batch : updateBatches) {
+                    const bool drawn = nextDraw < updateDraws.Value().Size() &&
+                                       updateDraws.Value()[nextDraw].instanceOffset == batch.offset;
+                    if (auto pushed = batchDraws.TryPushBack(drawn ? &updateDraws.Value()[nextDraw]
+                                                                   : nullptr);
+                        !pushed) {
+                        return pushed;
+                    }
+
+                    nextDraw += drawn ? 1u : 0u;
+                }
+
                 for (uint32 axis = 0; axis < VoxelMaterialAxisCount; ++axis) {
                     for (uint32 slice = 0; slice < VoxelBrickSize; ++slice) {
+                        bool drawsTile = terrainDraws.Value().Size() != 0;
+                        for (const VoxelSliceDraw& draw : slicePlan.Tile(axis, slice)) {
+                            drawsTile = drawsTile || batchDraws[draw.batch] != nullptr;
+                        }
+
+                        if (!drawsTile) {
+                            continue;
+                        }
+
                         auto block = VoxelMaterialConstantBlock(buffers, voxelBlockIndex++);
                         auto tileBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
-                        const int32 tileX = static_cast<int32>(slice * VoxelBrickSize);
+                        const int32 tileX = static_cast<int32>(slice * VoxelSliceTileSize);
                         const int32 tileY = static_cast<int32>(
-                            (update * VoxelSliceRowsPerUpdate + axis) * VoxelBrickSize);
+                            (update * VoxelSliceRowsPerUpdate + axis) * VoxelSliceTileSize);
                         auto tileViewport = graph.Arena().TryNew<graphics::Viewport>(
                             graphics::Viewport{static_cast<float>(tileX), static_cast<float>(tileY),
-                                               static_cast<float>(VoxelBrickSize),
-                                               static_cast<float>(VoxelBrickSize), 0.0f, 1.0f});
+                                               static_cast<float>(VoxelSliceTileSize),
+                                               static_cast<float>(VoxelSliceTileSize), 0.0f, 1.0f});
                         auto tileScissor =
                             graph.Arena().TryNew<graphics::ScissorRect>(graphics::ScissorRect{
                                 static_cast<uint32>(tileX), static_cast<uint32>(tileY),
-                                VoxelBrickSize, VoxelBrickSize});
+                                VoxelSliceTileSize, VoxelSliceTileSize});
                         if (!block || !tileBindings || !tileViewport || !tileScissor) {
                             return Result<void>::Failure(!block ? block.Error()
                                                                 : ErrorCode::OutOfMemory);
@@ -9614,11 +9675,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             return Result<void>::Failure(ErrorCode::InvalidArgument);
                         }
 
-                        for (DrawBatch draw : updateDraws.Value()) {
+                        const auto addTileDraw = [&](DrawBatch draw) noexcept {
                             draw.viewport = tileViewport.Value();
                             draw.scissor = tileScissor.Value();
                             draw.bindings = tileBindings.Value();
-                            if (auto pushed = sliceDraws.TryPushBack(draw); !pushed) {
+                            return sliceDraws.TryPushBack(draw);
+                        };
+                        for (const VoxelSliceDraw& planned : slicePlan.Tile(axis, slice)) {
+                            if (batchDraws[planned.batch] == nullptr) {
+                                continue;
+                            }
+
+                            DrawBatch draw = *batchDraws[planned.batch];
+                            draw.instanceOffset += planned.instance;
+                            draw.instanceCount = planned.instanceCount;
+                            draw.sections = sliceRanges.Value().Data() + planned.firstRange;
+                            draw.sectionCount = planned.rangeCount;
+                            if (auto pushed = addTileDraw(draw); !pushed) {
+                                return pushed;
+                            }
+                        }
+
+                        for (const DrawBatch& draw : terrainDraws.Value()) {
+                            if (auto pushed = addTileDraw(draw); !pushed) {
                                 return pushed;
                             }
                         }
@@ -9637,8 +9716,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         SharedConstantBindings slicePassBindings(*slots_);
-        const uint32 sliceWidth = VoxelBrickSize * VoxelBrickSize;
-        const uint32 sliceHeight = VoxelBrickSize * VoxelSliceRowsPerUpdate * updateCount;
         const MeshPassRecord sliceRecord{
             Span<const DrawBatch>(combinedSlices.Value().Data(), sliceDraws.Size()),
             slicePassBindings,
@@ -13063,8 +13140,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
                         graph, cache, buffers, view, false, prepass, bindings, depth.Value(),
-                        GraphTexture{}, GraphTexture{}, aoWhite, forwardIndirectOcclusion,
-                        viewIrradiance, viewSpecular, viewTranslucencyVolume, retired);
+                        GraphTexture{}, GraphTexture{}, output.velocity, aoWhite,
+                        forwardIndirectOcclusion, viewIrradiance, viewSpecular,
+                        viewTranslucencyVolume, retired);
                     !added) {
                     return added;
                 }
@@ -13291,8 +13369,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
                         graph, cache, buffers, view, true, prepass, bindings, depth.Value(),
-                        output.gbufferA, output.gbufferB, aoWhite, screenAo, viewIrradiance,
-                        viewSpecular, viewTranslucencyVolume, retired);
+                        output.gbufferA, output.gbufferB, output.velocity, aoWhite, screenAo,
+                        viewIrradiance, viewSpecular, viewTranslucencyVolume, retired);
                     !added) {
                     return added;
                 }
@@ -15379,7 +15457,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // GBuffer B가 없는 view는 합성이 모든 픽셀을 물 픽셀로 본다(44.5f절 VC6j 개정 515 —
                 // UE ForwardShadingEnable).
                 reconstructInputs.forwardShading = !deferred || output.gbufferB.IsNull();
-                reconstructInputs.clipToPrevClip = view.clipToPrevClip;
+                const double cloudHistorySeconds =
+                    cloudHistory != nullptr
+                        ? static_cast<double>(view.view.time) - cloudHistory->time
+                        : 0.0;
+                reconstructInputs.clipToPrevClip = VolumetricCloudClipToPrevClip(
+                    view.clipToPrevClip, view.view.clipToTranslatedWorldNoJitter,
+                    view.view.translatedWorldToClipNoJitter,
+                    view.volumetricCloudWindVelocity * cloudHistorySeconds);
                 reconstructInputs.clipToTranslatedWorld = view.view.clipToTranslatedWorldNoJitter;
                 VolumetricCloudConstants cloudConstants = view.volumetricCloudConstants;
                 ApplyVolumetricCloudRenderTarget(cloudConstants, cloudTarget,
@@ -15760,7 +15845,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                                    view.view.preExposure,
                                                                    exportedSecondary.Value(),
                                                                    exportSecondary,
-                                                                   cloudTarget.mode};
+                                                                   cloudTarget.mode,
+                                                                   view.view.time};
                         if (auto pushed = buffers.latestVolumetricCloud.TryPushBack(exported);
                             !pushed) {
                             // 위에서 자리를 확보했다.

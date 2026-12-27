@@ -959,6 +959,13 @@ constinit CVar<float> VolumetricCloudShadowViewRaySampleMaxCountVar =
               "r.VolumetricCloud.Shadow.ViewRaySampleMaxCount).")
         .Range(0.0f, 65536.0f);
 
+// 가려진 구름 표본의 그림자 표본을 합치는 몫(Renderer 44.5g절 14항 — UE에 없음)이다.
+constinit CVar<float> VolumetricCloudShadowOccludedSampleReductionVar =
+    cvar::Var("render.volumetric_cloud.shadow.occluded_sample_reduction", 0.0f)
+        .Help("How strongly cloud volume shadow ray samples are merged in pairs, then in fours, "
+              "where the cloud in front already hides the lit sample. 0 always takes every sample.")
+        .Range(0.0f, 1.0f);
+
 // 반사·sky capture view의 구름 그림자 표본 수 최대(Renderer 44.5f절 VC6c2 — UE
 // r.VolumetricCloud.Shadow.ReflectionRaySampleMaxCount 기본값)다.
 constinit CVar<float> VolumetricCloudShadowReflectionRaySampleMaxCountVar =
@@ -1863,8 +1870,9 @@ constinit CVar<float> VoxelGiInjectionMultiplierVar =
         .Range(0.0f, 32.0f);
 
 constinit CVar<float> VoxelGiEmissiveMultiplierVar =
-    cvar::Var("render.voxel_gi.emissive_multiplier", 4.0f)
-        .Help("Emissive light injected into the voxels (e_svoTI_EmissiveMultiplier).")
+    cvar::Var("render.voxel_gi.emissive_multiplier", 1.0f)
+        .Help("Scale of the emissive light injected into the voxels; 1 lights the surroundings "
+              "with the luminance that the material shows.")
         .Range(0.0f, 32.0f);
 
 constinit CVar<float> VoxelGiSkyColorMultiplierVar =
@@ -1898,6 +1906,13 @@ constinit CVar<int32> VoxelGiTemporalFilterVar =
     cvar::Var("render.voxel_gi.temporal_filter", 1)
         .Help("Rotate the voxel cone kernel every frame and blend the screen voxel lighting with "
               "the reprojected history (CRYENGINE e_svoTI_TemporalFilteringBase).")
+        .Range(0, 1);
+
+// 반 해상도 화면 추적(Renderer 36.7.6절 VC8d)이다.
+constinit CVar<int32> VoxelGiHalfResolutionVar =
+    cvar::Var("render.voxel_gi.half_resolution", 1)
+        .Help("Trace the screen voxel lighting at half width and height and upsample it with depth "
+              "and normals (CRYENGINE e_svoTI_ResScaleBase 2); 0 traces every pixel.")
         .Range(0, 1);
 
 // 시간 분할 재조명(Renderer 36.6b절 BW5b)이다. 0이면 바뀐 단계 전체를 그 프레임에 다시 주입한다.
@@ -2079,6 +2094,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VoxelGiSsaoAmountVar,
         renderer_settings_detail::VoxelGiTranslucencyVolumeVar,
         renderer_settings_detail::VoxelGiTemporalFilterVar,
+        renderer_settings_detail::VoxelGiHalfResolutionVar,
         renderer_settings_detail::VoxelGiRelightBudgetVar,
         renderer_settings_detail::VoxelGiDirectionalVar,
         renderer_settings_detail::VoxelGiSunShadowMapVar,
@@ -2142,6 +2158,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudShadowOccludedSampleReductionVar,
         renderer_settings_detail::VolumetricCloudShadowReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
         renderer_settings_detail::VolumetricCloudAerialPerspectiveSamplingVar,
@@ -2516,6 +2533,7 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.stepSizeOnZeroConservativeDensity =
         static_cast<uint32>(VolumetricCloudStepSizeOnZeroConservativeDensityVar.Get());
     settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
+    settings.shadowOccludedSampleReduction = VolumetricCloudShadowOccludedSampleReductionVar.Get();
     settings.shadowReflectionRaySampleMaxCount =
         VolumetricCloudShadowReflectionRaySampleMaxCountVar.Get();
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
@@ -2597,6 +2615,7 @@ VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
     settings.ssaoAmount = VoxelGiSsaoAmountVar.Get();
     settings.translucencyVolume = VoxelGiTranslucencyVolumeVar.Get() != 0;
     settings.temporalFilter = VoxelGiTemporalFilterVar.Get() != 0;
+    settings.halfResolution = VoxelGiHalfResolutionVar.Get() != 0;
     settings.relightBudget = static_cast<uint32>(VoxelGiRelightBudgetVar.Get());
     settings.directional = VoxelGiDirectionalVar.Get() != 0;
     settings.sunShadowMap = VoxelGiSunShadowMapVar.Get() != 0;

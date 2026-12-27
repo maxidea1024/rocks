@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Platform/Sync.h>
+#include <Task/WorkerScheduler.h>
 
 // Jolt.h가 Jolt의 모든 헤더보다 먼저 와야 한다(Core.h의 설정).
 // clang-format off
@@ -12,8 +13,6 @@
 // clang-format on
 
 namespace rocks {
-
-class WorkerScheduler;
 
 namespace physics {
 
@@ -34,7 +33,9 @@ namespace physics {
 //   Jolt는 모든 실행 thread의 FP 상태가 같아야 한다(어댑터 경계 10.4절 — 다르면 broadphase bounds가
 //   어긋난다). 장면 step도 같은 환경에서 돈다(JoltPhysicsScene::Step).
 // - Jolt WaitForJobs가 끝나도 제출한 Task가 아직 Release하지 않았을 수 있으므로 남은 Task 수를
-//   세고, 소멸자는 그 수가 0이 될 때까지 기다린다(조건 변수 — sleep 없음).
+//   세고, step 뒤와 소멸자에서 0으로 만든다. worker가 아직 꺼내지 않은 Task는 회수한다. 그 job은
+//   barrier를 기다리던 thread가 이미 실행했다. 회수하지 않으면 worker가 다른 시스템의 긴 작업을
+//   하는 동안 step이 그 작업을 기다린다. 도는 Task만 조건 변수로 기다린다.
 //
 // 스레드: CreateJob·QueueJob은 Jolt가 여러 thread에서 부른다. 생성·파괴는 장면 소유 thread다.
 class TaskJobSystem final : public JPH::JobSystemWithBarrier {
@@ -64,8 +65,8 @@ public:
     // 제출해 아직 Release하지 않은 Task 수다(시험·진단).
     uint32 OutstandingTasks() const noexcept;
 
-    // 남은 Task가 모두 끝날 때까지 기다리고 미룬 job 목록을 비운다(step 뒤·장면 파괴 전 — 소멸자도
-    // 부른다). step 밖에서만 부른다.
+    // 꺼내지 않은 Task를 회수하고 도는 Task가 끝날 때까지 기다린 뒤 미룬 job 목록을 비운다(step
+    // 뒤·장면 파괴 전 — 소멸자도 부른다). step 밖에서만 부른다.
     void WaitForOutstandingTasks() noexcept;
 
 protected:
@@ -77,6 +78,8 @@ protected:
 
 private:
     void TaskFinished() noexcept;
+    // 제출한 Task 가운데 worker가 꺼내지 않은 것을 회수하고 목록을 비운다.
+    void RevokePendingTasks() noexcept;
 
     // 미룬 job을 하나씩 꺼내 실행하고 참조를 놓는다(이미 실행된 job은 Execute가 아무것도 하지
     // 않는다). job 실행 밖(권한 범위 밖)에서만 부른다.
@@ -91,6 +94,8 @@ private:
     platform::ConditionVariable outstandingIdle_;
     // outstandingMutex_가 보호한다.
     uint32 outstanding_ = 0;
+    // 지난 회수 뒤에 제출한 Task다. outstandingMutex_가 보호한다.
+    Array<WorkerTaskHandle> submitted_;
     // 미룬 job(참조를 하나씩 쥔다)이다. maxJobs만큼 미리 잡는다(살아 있는 job 수보다 많을 수 없다).
     Array<Job*> deferred_;
     uint64 deferredTotal_ = 0;

@@ -380,13 +380,14 @@ DecalFadeParameters ComputeDecalFadeParameters(const RenderDecalDesc& decal) noe
     if (decal.fadeDuration > 0.0f) {
         fade.invFadeDuration = 1.0f / decal.fadeDuration;
         fade.fadeStartDelayNormalized =
-            (decal.spawnTime + decal.fadeStartDelay + decal.fadeDuration) * fade.invFadeDuration;
+            (decal.fadeOutSpawnTime + decal.fadeStartDelay + decal.fadeDuration) *
+            fade.invFadeDuration;
     }
 
     if (decal.fadeInDuration > 0.0f) {
         fade.invFadeInDuration = 1.0f / decal.fadeInDuration;
         fade.fadeInStartDelayNormalized =
-            (decal.spawnTime + decal.fadeInStartDelay) * -fade.invFadeInDuration;
+            (decal.fadeInSpawnTime + decal.fadeInStartDelay) * -fade.invFadeInDuration;
     }
 
     return fade;
@@ -558,6 +559,12 @@ Result<void> BuildViewDecals(const RenderDecalTable& decals, const RenderMateria
         }
 
         const RenderDecalDesc& desc = decals.Desc(row);
+        // 머티리얼을 정하지 않은 decal은 그리지 않는다(계약 위반이 아니다 —
+        // RenderDecalDesc::material).
+        if (desc.material.IsNull()) {
+            continue;
+        }
+
         const DecalVisibility visibility = ComputeDecalVisibility(desc, view, culling);
         if (!visibility.visible) {
             continue;
@@ -567,8 +574,7 @@ Result<void> BuildViewDecals(const RenderDecalTable& decals, const RenderMateria
         const auto skip = [&](DecalSkipReason reason) noexcept {
             return skipped.TryPushBack(DecalSkip{id, reason});
         };
-        const RenderMaterial* material =
-            desc.material.IsNull() ? nullptr : materials.Find(desc.material);
+        const RenderMaterial* material = materials.Find(desc.material);
         if (material == nullptr) {
             if (auto pushed = skip(DecalSkipReason::MissingMaterial); !pushed) {
                 return pushed;

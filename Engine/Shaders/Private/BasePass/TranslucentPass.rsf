@@ -424,22 +424,40 @@ float4 HeterogeneousVolumeOverTranslucentFog(float4 fog, float2 svPosition, floa
 #if MATERIAL_CLOUD_FOGGING
 // 안개(rgb 노출 배율 곱하기 전, a 투과율) 위에 자기 앞 구름을 덮는다(44.5f절 VC6h2 — UE
 // GetCloudLuminanceTransmittanceOverFog, VolumetricCloudCommon.ush:76–117). viewUv는 view 안 UV,
-// distanceCm는 카메라 → 표면 거리다. 앞 깊이는 Gather 넷의 최소다(bilinear 재투영 꼬리를 피한다 —
-// UE). 구름 버퍼에는 이미 안개·AP가 들어 있어 다른 안개는 구름 아래에 둔다(UE 근사).
+// distanceCm는 카메라 → 표면 거리다. 구름 버퍼에는 이미 안개·AP가 들어 있어 다른 안개는 구름 아래에 둔다(UE 근사). 덮는
+// 거리는 구름이 실제로 추적된 구간(앞 깊이 → 추적 깊이)을 넘지 않는다: 바로 뒤에 불투명 물체가 있는 유리는 그 물체와 같은
+// 양을 받는다. 둘레 텍셀 넷을 저마다의 깊이로 덮은 뒤 bilinear로 섞는다(UE는 앞 깊이 최소와 bilinear 색 하나 — 불투명
+// 물체의 윤곽에서 가까운 깊이가 뒤 하늘의 구름색과 짝지어져 띠가 생긴다).
 float4 CloudOverTranslucentFog(float4 fog, float2 viewUv, float distanceCm) {
-    const float2 uv = min(viewUv, cloudOnTranslucent.zw);
-    const float4 front = cloudOnTranslucentDepth.Gather(cloudOnTranslucentDepthSampler, uv);
+    uint width = 0u;
+    uint height = 0u;
+    cloudOnTranslucentColor.GetDimensions(width, height);
+    const int2 size = int2(width, height);
+    const float2 position = min(viewUv, cloudOnTranslucent.zw) * float2(size) - 0.5;
+    const float2 base = floor(position);
+    const float2 upper = position - base;
     // cm → km(1e-5)다.
-    const float insideKm = distanceCm * 0.00001 - min(min(front.x, front.y), min(front.z, front.w));
-    float4 result = fog;
-    if (insideKm > 0.0) {
-        float4 cloud = cloudOnTranslucentColor.Sample(cloudOnTranslucentColorSampler, uv);
-        cloud.rgb /= preExposure;
-        const float4 over = lerp(float4(0.0, 0.0, 0.0, 1.0), cloud, saturate(insideKm / cloudOnTranslucent.y));
-        result = float4(over.rgb + fog.rgb * over.a, over.a * fog.a);
+    const float distanceKm = distanceCm * 0.00001;
+    float4 over = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll] for (uint corner = 0u; corner < 4u; ++corner) {
+        const int2 offset = int2(int(corner & 1u), int(corner >> 1u));
+        const float2 side = lerp(1.0 - upper, upper, float2(offset));
+        const int3 texel = int3(clamp(int2(base) + offset, int2(0, 0), size - int2(1, 1)), 0);
+        // r 앞 깊이, g 추적 깊이(km)다.
+        const float2 depth = cloudOnTranslucentDepth.Load(texel).xy;
+        const float insideKm = distanceKm - depth.x;
+        float4 layer = float4(0.0, 0.0, 0.0, 1.0);
+        if (insideKm > 0.0) {
+            float4 cloud = cloudOnTranslucentColor.Load(texel);
+            cloud.rgb /= preExposure;
+            const float spanKm = max(depth.y, distanceKm) - depth.x;
+            layer = lerp(layer, cloud, saturate(insideKm / min(cloudOnTranslucent.y, spanKm)));
+        }
+
+        over += layer * (side.x * side.y);
     }
 
-    return result;
+    return float4(over.rgb + fog.rgb * over.a, over.a * fog.a);
 }
 #endif
 

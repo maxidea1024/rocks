@@ -120,7 +120,7 @@ struct WorldScene {
     static constexpr double SlotSpacing = 100.0;
     static constexpr int32 BehaviorMarker = 7;
 
-    static constexpr usize MaxExtraSubsystems = 2;
+    static constexpr usize MaxExtraSubsystems = 3;
 
     // World를 만들지 않으면 Ready가 거짓이다. extras는 SmartObjectSubsystem 말고 더 둘 것이다.
     // settings는 World보다 오래 살아야 한다.

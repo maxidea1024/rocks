@@ -34,23 +34,11 @@ uint32 FindInput(Span<const LodInput> inputs, uint32 lod) noexcept {
     return MeshNoIndex;
 }
 
-// 생성 LOD lod가 줄일 원본 LOD 번호다(자기 자신일 수 있다). 원본 없는 LOD 0이면 MeshNoIndex다.
-uint32 ReductionBaseOf(const StaticMeshSourceLod& source, uint32 lod) noexcept {
-    if (!source.hasSource && lod == 0) {
-        return MeshNoIndex;
-    }
-
-    // UE FStaticMeshBuilder::Build — 원본이 없으면 제 LOD를 기준으로 할 수 없다.
-    const uint32 last = source.hasSource ? lod : lod - 1;
-    return static_cast<uint32>(
-        math::Clamp(source.reduction.baseLod, int32{0}, static_cast<int32>(last)));
-}
-
 // 생성 LOD input이 무엇을 줄일지 정한다. 줄일 기준이 없으면 거짓이다.
 bool ChooseReductionBase(const StaticMesh& mesh, Span<const LodInput> inputs,
                          LodInput& input) noexcept {
     const StaticMeshSourceLod& lod = mesh.sourceLods[input.sourceLod];
-    const uint32 wanted = ReductionBaseOf(lod, input.sourceLod);
+    const uint32 wanted = FindReductionBase(mesh, input.sourceLod);
     if (wanted == MeshNoIndex) {
         return false;
     }
@@ -72,18 +60,46 @@ bool ChooseReductionBase(const StaticMesh& mesh, Span<const LodInput> inputs,
         input.build = base.build;
     }
 
-    // 이 LOD의 섹션을 하나도 정하지 않은 메시(임포트 직후)는 기준 LOD의 섹션 정보를 이어받는다.
-    const uint32 groups = InputData(mesh, input).polygonGroupCount;
-    if (!HasAllSections(mesh.sectionInfo.View(), input.sectionLod, groups)) {
-        input.sectionLod = base.sectionLod;
-    }
-
+    input.sectionLod = FindSectionLod(mesh, input.sourceLod);
     return true;
 }
 
 } // namespace static_mesh_lod_inputs
 
 } // namespace
+
+uint32 FindReductionBase(const StaticMesh& mesh, uint32 lod) noexcept {
+    const StaticMeshSourceLod& source = mesh.sourceLods[lod];
+    if (!source.hasSource && lod == 0) {
+        return MeshNoIndex;
+    }
+
+    // UE FStaticMeshBuilder::Build — 원본이 없으면 제 LOD를 기준으로 할 수 없다.
+    const uint32 last = source.hasSource ? lod : lod - 1;
+    return static_cast<uint32>(
+        math::Clamp(source.reduction.baseLod, int32{0}, static_cast<int32>(last)));
+}
+
+uint32 FindSectionLod(const StaticMesh& mesh, uint32 lod) noexcept {
+    const StaticMeshSourceLod& source = mesh.sourceLods[lod];
+    if (!IsStaticMeshLodGenerated(source) || source.hasBakedSource) {
+        return lod;
+    }
+
+    const uint32 base = FindReductionBase(mesh, lod);
+    if (base == MeshNoIndex || base == lod) {
+        return lod;
+    }
+
+    const LodData data = FindLodData(mesh, base);
+    if (!data.IsCooked() ||
+        static_mesh_lod_inputs::HasAllSections(mesh.sectionInfo.View(), lod,
+                                               LodDataSource(mesh, data).polygonGroupCount)) {
+        return lod;
+    }
+
+    return FindSectionLod(mesh, base);
+}
 
 bool IsReductionBase(Span<const LodInput> inputs, usize index) noexcept {
     for (usize later = index + 1; later < inputs.Size(); ++later) {
@@ -106,7 +122,7 @@ LodData FindLodData(const StaticMesh& mesh, uint32 lod) noexcept {
     }
 
     // 기준은 자기 자신이거나 앞 LOD라 끝난다.
-    const uint32 base = static_mesh_lod_inputs::ReductionBaseOf(source, lod);
+    const uint32 base = FindReductionBase(mesh, lod);
     if (base == MeshNoIndex) {
         return LodData{};
     }

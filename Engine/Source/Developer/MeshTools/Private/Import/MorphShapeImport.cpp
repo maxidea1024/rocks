@@ -2,6 +2,8 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <MeshSource/MeshSource.h>
@@ -77,6 +79,52 @@ Result<void> PairCorners(const MeshSource& from, const MeshSource& to,
     return Result<void>::Success();
 }
 
+// 세 코너의 법선이 그 삼각형의 면 법선과 같은지다. 넓이가 없으면 값이 없다. 왼손 좌표에서 앞면이
+// 반시계라 외적 순서가 반대다(glTF 리더와 같다).
+Optional<bool> HasFaceNormals(const MeshSource& mesh, uint32 normal,
+                              Span<const uint32> corners) noexcept {
+    constexpr float tolerance = 1.0e-3f;
+    const Span<const uint32> vertices = mesh.CornerVertices();
+    const Span<const Vec3> points = mesh.Positions();
+    const Vec3d origin(points[vertices[corners[0]]]);
+    const Vec3d toSecond = Vec3d(points[vertices[corners[1]]]) - origin;
+    const Vec3d toThird = Vec3d(points[vertices[corners[2]]]) - origin;
+    const auto unit = Cross(toThird, toSecond).TryNormalize();
+    if (!unit) {
+        return {};
+    }
+
+    const Vec3 facing(unit.Value());
+    for (const uint32 corner : corners) {
+        if ((mesh.GetVec3(normal, 0, corner) - facing).LengthSquared() > tolerance * tolerance) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// shape에서 평면 법선인 삼각형이 base에서도 모두 평면 법선인지다. 리더는 삼각형에만 평면 법선을
+// 만들므로 다른 다각형은 보지 않는다. 두 원본의 다각형은 맞는다(CompareMorphShape).
+bool KeepsFlatFaces(const MeshSource& shape, uint32 shapeNormal, const MeshSource& base,
+                    uint32 baseNormal) noexcept {
+    constexpr usize sides = 3;
+    const auto polygons = static_cast<uint32>(base.PolygonCornerEnds().Size());
+    for (uint32 polygon = 0; polygon < polygons; ++polygon) {
+        const Span<const uint32> corners = shape.PolygonCorners(polygon);
+        if (corners.Size() != sides ||
+            !HasFaceNormals(shape, shapeNormal, corners).ValueOr(false)) {
+            continue;
+        }
+
+        if (!HasFaceNormals(base, baseNormal, base.PolygonCorners(polygon)).ValueOr(true)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 } // namespace morph_shape_import_file
@@ -106,7 +154,7 @@ MorphShapeIssue CompareMorphShape(const MeshSource& shape, const MeshSource& bas
     return same ? MorphShapeIssue::None : MorphShapeIssue::Topology;
 }
 
-Result<void> WriteMorphShape(const MeshSource& shape, StringView name, bool normals,
+Result<void> WriteMorphShape(const MeshSource& shape, StringView name, MorphShapeNormals normals,
                              MeshSource& base, MorphShapeIssue* issue) noexcept {
     const MorphShapeIssue found = CompareMorphShape(shape, base);
     if (issue != nullptr) {
@@ -138,7 +186,10 @@ Result<void> WriteMorphShape(const MeshSource& shape, StringView name, bool norm
 
     const uint32 shapeNormal = shape.FindAttribute(MeshElement::Corner, MeshAttributeName::Normal);
     const uint32 baseNormal = base.FindAttribute(MeshElement::Corner, MeshAttributeName::Normal);
-    if (!normals || shapeNormal == MeshNoAttribute || baseNormal == MeshNoAttribute) {
+    if (normals == MorphShapeNormals::Ignore || shapeNormal == MeshNoAttribute ||
+        baseNormal == MeshNoAttribute ||
+        (normals == MorphShapeNormals::Generated &&
+         !KeepsFlatFaces(shape, shapeNormal, base, baseNormal))) {
         return Result<void>::Success();
     }
 

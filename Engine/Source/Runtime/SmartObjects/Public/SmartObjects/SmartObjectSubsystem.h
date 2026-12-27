@@ -35,6 +35,7 @@
 
 namespace rocks {
 
+class LineBatcher;
 class SmartObjectCollectionComponent;
 class SmartObjectComponent;
 struct SmartObjectCollectionEntry;
@@ -42,9 +43,14 @@ struct SmartObjectRuntime;
 struct SmartObjectSlotRuntime;
 struct SmartObjectWorldState;
 
+namespace detail {
+class SmartObjectDrawSource;
+} // namespace detail
+
 // World 하나의 Smart Object를 모두 가진 곳이다(UE USmartObjectSubsystem — Docs/Design/SmartObject
 // 4장). 자리를 찾고, 예약하고, 점유하고, 비운다. SmartObjectComponent가 자기 객체를 등록하고,
-// 컴포넌트 없이 Create로 만들 수도 있다. Game·Tryout World에만 있다.
+// 컴포넌트 없이 Create로 만들 수도 있다. Game·Tryout World에서 돌고, 편집 World에서는
+// StartInEditor를 부를 때만 돈다.
 //
 // 쓰는 순서는 찾기 → ClaimSlot(가는 동안 남이 쓰지 못한다) → OccupySlot(도착) → ReleaseSlot이다.
 //
@@ -64,8 +70,8 @@ struct SmartObjectWorldState;
 // predicate, 선택 조건 안에서 고치는 함수를 부르면 Error 뒤 Busy다. 돌려준 handle은 언제든 옛것이
 // 될 수 있으며, 옛 handle로 부르면 StaleHandle이다.
 //
-// 시작 전(OnWorldBeginPlay 앞)과 CVar smart_object.enabled를 끈 World에서 Create·예약은
-// NotReady이고 찾기는 빈 결과다. World가 끝나는 동안은 ShuttingDown이다.
+// 시작 전(OnWorldBeginPlay 앞, 돌리지 않는 편집 World)과 CVar smart_object.enabled를 끈 World에서
+// Create·예약은 NotReady이고 찾기는 빈 결과다. World가 끝나는 동안은 ShuttingDown이다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 class ROCKS_SMARTOBJECTS_API SmartObjectSubsystem final : public WorldSubsystem {
@@ -84,15 +90,41 @@ public:
     static WorldSubsystemType Type() noexcept;
 
     Result<void> Initialize(World& world) noexcept override;
+    void PostInitialize(World& world) noexcept override;
     void OnWorldBeginPlay(World& world) noexcept override;
     void OnWorldEndPlay(World& world) noexcept override;
+    void PreDeinitialize(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
     bool IsTickable() const noexcept override {
         return true;
     }
 
+    bool TickInEditor() const noexcept override {
+        return true;
+    }
+
     // 밀린 이동을 색인에 반영하고 색인을 정리한다.
     void OnTick(World& world, const TickContext& context) noexcept override;
+
+    // --- 편집 World에서 돌리기(8.5절) ---
+
+    // 편집 World에서 시작한다. 모아 둔 모음과 컴포넌트를 등록한다. 레벨에 저장하는 값은 바뀌지
+    // 않는다. 돌고 있으면 그대로 성공이다. 오류: WrongContext(편집 World가 아니다), NotReady(CVar가
+    // 꺼졌다), ShuttingDown(멈추는 중), 고치기 금지 구간이면 Busy.
+    //
+    // 사용 예(찾기를 시험하는 편집 도구):
+    //   if (auto started = objects.StartInEditor(); !started) { return started; }
+    //   (void)objects.FindSmartObjects(box, filter, user, slots);
+    //   (void)objects.StopInEditor();
+    Result<void> StartInEditor() noexcept;
+    // 객체를 모두 없애고, 남은 컴포넌트를 다음 시작 때 등록하게 다시 모은다. 돌지 않으면 아무 일도
+    // 없다. 오류: WrongContext, 고치기 금지 구간이면 Busy.
+    Result<void> StopInEditor() noexcept;
+    // 객체를 만들고 예약할 수 있는 때인지다.
+    bool IsRunning() const noexcept;
+    // 객체가 생기거나 없어지거나 옮겨질 때마다 오르는 번호다. 앞에서 읽은 값과 다르면 다시 찾는다.
+    // 밀린 이동은 이 subsystem의 Tick이 반영한다.
+    uint64 LayoutSerial() const noexcept;
 
     // --- 등록(4.3절) ---
 
@@ -138,6 +170,11 @@ public:
     // 묶이기 전에 파괴되는 component를 기다리던 모음의 객체를 없앤다(7.4절). 없으면 아무
     // 일도 없다. 컴포넌트가 스스로 부른다. 오류: 고치기 금지 구간이면 Busy, 고정 id를 만들지 못함.
     Result<void> DestroyUnbound(const SmartObjectComponent& component) noexcept;
+
+    // 이 subsystem의 World다. Initialize 전과 Deinitialize 뒤에는 nullptr이다.
+    World* GetWorld() const noexcept {
+        return world_;
+    }
 
     // 정의의 실행 사본을 만들 때 쓸 태그 사전이다. World에 사전이 없으면 빈 사전이다.
     const tags::TagDictionary& Dictionary() const noexcept;
@@ -385,6 +422,12 @@ public:
     usize CollectionEntryCount() const noexcept;
     // 객체와 묶인 컴포넌트의 수다. 시작을 기다리는 컴포넌트는 세지 않는다.
     usize RegisteredComponentCount() const noexcept;
+    // 등록한 컴포넌트를 모두 풀고 기억한다. 푼 수를 준다(UE DebugUnregisterAllSmartObjects). 오류:
+    // 돌지 않으면 NotReady, 할당 실패, 고치기 금지 구간이면 Busy.
+    Result<usize> UnregisterAllComponents() noexcept;
+    // 위에서 푼 컴포넌트를 등록한 순서로 다시 등록하고 그 수를 준다. 그사이 없어졌거나 스스로
+    // 등록한 것은 뺀다. 오류는 위와 같다.
+    Result<usize> RegisterReleasedComponents() noexcept;
 
     // --- 선택 조건을 만드는 쪽(4.10절) ---
 
@@ -464,6 +507,12 @@ private:
                                      ObjectHandle component) noexcept;
     Result<void> RegisterNow(SmartObjectComponent& component) noexcept;
     void RegisterPending() noexcept;
+    // 모아 둔 것을 등록하고 콘솔 명령을 받는다.
+    void Start() noexcept;
+    // 객체를 모두 없앤다. canStartAgain이면 컴포넌트를 다시 모은다.
+    void Stop(bool canStartAgain) noexcept;
+    // CVar smart_object.draw를 켰으면 객체의 상자를 그린다.
+    static void DrawBounds(World& world, ObjectHandle, LineBatcher& out) noexcept;
 
     // 시작하면서 모아 둔 모음을 등록 순서로 만든다.
     void AddPendingCollections() noexcept;
@@ -543,6 +592,7 @@ private:
     Allocator& allocator_;
     World* world_ = nullptr;
     UniquePtr<SmartObjectWorldState> state_;
+    UniquePtr<detail::SmartObjectDrawSource> drawSource_;
     mutable uint32 readDepth_ = 0;
 };
 

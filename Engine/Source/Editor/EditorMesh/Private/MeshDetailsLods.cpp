@@ -378,9 +378,9 @@ MeshDetailsLayout::MakeLodCheck(Allocator& allocator, bool checked, const Text& 
 usize MeshDetailsLayout::LodSettingRows(uint32 lod) const noexcept {
     const LodState& state = shape_.lods[lod];
     // 정적 메시는 Screen Size와, 원본이 있으면 빌드 묶음의 설정 행·Apply Changes(LOD 1부터는 Source
-    // Import Filename도), LOD 1부터 Remove LOD다.
+    // Import Filename도), 축소 묶음의 보이는 행, LOD 1부터 Remove LOD다.
     if (kind_ == MeshEditorKind::Static) {
-        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0) +
+        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0) + SettingRowCount(lod) +
                (lod > 0 ? 1 + (state.hasSource ? 1 : 0) : 0);
     }
 
@@ -437,6 +437,10 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
 
         if (added && shape_.lods[lod].showsBuild) {
             added = AddBuildGroup(layout, category, lod);
+        }
+
+        if (added && shape_.lods[lod].showsReduction) {
+            added = AddReductionGroup(layout, category, lod);
         }
 
         // LOD 0은 지우지 못한다(UE는 행이 없다).
