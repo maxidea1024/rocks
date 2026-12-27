@@ -16,7 +16,7 @@ namespace rocks {
 // 하나를 연결해 두고 캐릭터가 함께 쓴다. 캐릭터마다 다른 것은 work에 있다.
 //
 //   IkBindReport report;
-//   auto bound = solver.Bind(context, report);     // 메시나 LOD가 바뀔 때만
+//   auto bound = solver.Bind(context, report);     // 메시가 바뀔 때만
 //   if (!bound) { ... }                            // 메모리가 모자란다
 //   if (!bound.Value()) { ... }                    // report의 까닭으로 쉰다
 //   auto work = solver.CreateWork(allocator);      // 캐릭터마다
@@ -36,9 +36,9 @@ public:
     // Bind가 참을 준 뒤에 부른다. 다시 연결하면 work도 다시 만든다. 오류: OutOfMemory.
     virtual Result<UniquePtr<IkSolverWork>> CreateWork(Allocator& allocator) const noexcept = 0;
 
-    // pose를 고친다. 할당하지 않는다. pose는 연결한 hierarchy로 준비한 것이어야 하고, work는 이
-    // 솔버의 CreateWork가 만든 것이어야 한다. work와 pose가 다르면 여러 스레드에서 함께 불러도
-    // 된다.
+    // pose를 고친다. 솔버가 옮길 본을 이번 pose가 계산하지 않으면 아무것도 하지 않는다. 할당하지
+    // 않는다. pose는 연결한 hierarchy로 준비한 것이어야 하고, work는 이 솔버의 CreateWork가 만든
+    // 것이어야 한다. work와 pose가 다르면 여러 스레드에서 함께 불러도 된다.
     virtual IkSolveOutcome Solve(const IkSolveInput& input, IkPose& pose,
                                  IkSolverWork& work) const noexcept = 0;
 };

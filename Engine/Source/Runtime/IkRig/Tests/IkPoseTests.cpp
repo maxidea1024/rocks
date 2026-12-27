@@ -95,6 +95,68 @@ TEST(IkHierarchy_SupportsSeveralRoots) {
     CHECK(rig.Position(3) == Vec3d(6.0, 0.0, 0.0));
 }
 
+TEST(IkPose_IgnoresBonesThatAreNotEvaluated) {
+    // 팔(3, 5, 7)과 발(6)을 계산하지 않는다. 그 칸의 값은 읽지도 쓰지도 않는다.
+    BranchedRig rig;
+    REQUIRE(rig.Finish());
+    BranchedRig whole;
+    REQUIRE(whole.Finish());
+    const float broken = platform::PlatformMath::QuietNaN<float>();
+    for (const uint32 bone : {3u, 5u, 6u, 7u}) {
+        rig.evaluated[bone] = false;
+        rig.local[bone].translation = Vec3::Splat(broken);
+    }
+
+    rig.Reload();
+    REQUIRE(rig.ready);
+    RandomStream random(31);
+    const auto moved = [&random](const TestRig& from, uint32 bone) noexcept {
+        Transform3d component = from.pose.Component(bone);
+        component.translation += Vec3d(3.0, -2.0, 5.0);
+        component.rotation = RandomRotation(random) * component.rotation;
+        return component;
+    };
+    const Transform3d spine = moved(whole, 1);
+    const Transform3d root = moved(whole, 0);
+    const uint32 legs[] = {0, 2};
+    const Vec3d positions[] = {Vec3d(1.0, 2.0, 9.0), Vec3d(7.0, 2.0, -20.0)};
+    const Quatd rotations[] = {spine.rotation, root.rotation};
+    for (TestRig* each : {static_cast<TestRig*>(&rig), static_cast<TestRig*>(&whole)}) {
+        CHECK(each->pose.MoveBone(1, spine));
+        CHECK(each->pose.MoveBoneOnly(0, root));
+        CHECK(each->pose.MoveBones(legs, positions, rotations));
+        CHECK(each->IsConsistent());
+    }
+
+    for (const uint32 bone : {0u, 1u, 2u, 4u}) {
+        CHECK(rig.pose.IsEvaluated(bone));
+        CHECK(rig.Position(bone) == whole.Position(bone));
+        CHECK(rig.Rotation(bone) == whole.Rotation(bone));
+    }
+
+    Transform3f stored[8];
+    for (Transform3f& transform : stored) {
+        transform.translation = Vec3::Splat(77.0f);
+    }
+
+    rig.pose.Store(stored);
+    for (uint32 bone = 0; bone < 8; ++bone) {
+        CHECK(rig.pose.IsEvaluated(bone) == rig.evaluated[bone]);
+        CHECK((stored[bone].translation == Vec3::Splat(77.0f)) == !rig.evaluated[bone]);
+    }
+
+    // 목표의 본이 없으면 꺼진 목표다. 가져올 본이 없으면 본의 자리에 머문다.
+    IkGoal goal;
+    goal.position = Vec3d(50.0, 0.0, 0.0);
+    CHECK(!ResolveIkGoal(goal, 5, -1, Transform3d::Identity(), rig.pose).isEnabled);
+    goal.sourceBone = rig.Intern("hand");
+    const IkResolvedGoal stays = ResolveIkGoal(goal, 4, 5, Transform3d::Identity(), rig.pose);
+    CHECK(stays.isEnabled && stays.position == rig.Position(4));
+    // 모두 다시 받으면 모두 계산한다.
+    rig.pose.Load(whole.local.View());
+    CHECK(rig.pose.IsEvaluated(7) && rig.Position(7).IsFinite());
+}
+
 TEST(IkHierarchy_RejectsWrongInput) {
     BranchedRig rig;
     REQUIRE(rig.Finish());
@@ -117,9 +179,6 @@ TEST(IkHierarchy_RejectsWrongInput) {
     CHECK(isRejected(wrong));
     wrong = input;
     wrong.rawBoneCount = 9;
-    CHECK(isRejected(wrong));
-    wrong = input;
-    wrong.evaluated = rig.evaluated.View().Left(2);
     CHECK(isRejected(wrong));
     // 부모가 뒤에 있거나 자기 자신이거나 −1보다 작다.
     for (const int32 parent : {6, 3, -2}) {
@@ -158,7 +217,7 @@ TEST(IkHierarchy_KeepsTheOldContentWithoutMemory) {
         CHECK(hierarchy.BoneCount() == 0);
     }
 
-    CHECK(failures == 7);
+    CHECK(failures == 6);
     CHECK(hierarchy.BoneCount() == 8);
 }
 

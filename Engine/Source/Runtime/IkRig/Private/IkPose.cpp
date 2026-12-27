@@ -24,12 +24,18 @@ bool HasZeroIkScale(const Vec3d& scale) noexcept {
 
 } // namespace
 
-IkPose::IkPose(Allocator& allocator) noexcept : local_(allocator), component_(allocator) {
+IkPose::IkPose(Allocator& allocator) noexcept
+    : evaluated_(allocator), local_(allocator), component_(allocator) {
 }
 
 Result<void> IkPose::Prepare(const IkHierarchy& hierarchy) noexcept {
     const uint32 count = hierarchy.BoneCount();
+    // 자리를 모두 얻은 뒤에 바꾼다.
     if (auto reserved = local_.TryEnsureCapacity(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = evaluated_.TryEnsureCapacity(count); !reserved) {
         return reserved;
     }
 
@@ -41,6 +47,10 @@ Result<void> IkPose::Prepare(const IkHierarchy& hierarchy) noexcept {
         return sized;
     }
 
+    if (auto sized = evaluated_.TryResize(count); !sized) {
+        return sized;
+    }
+
     hierarchy_ = &hierarchy;
     return Result<void>::Success();
 }
@@ -48,19 +58,40 @@ Result<void> IkPose::Prepare(const IkHierarchy& hierarchy) noexcept {
 void IkPose::Load(Span<const Transform3f> local) noexcept {
     ROCKS_ASSERT(hierarchy_ != nullptr && local.Size() == local_.Size());
     for (uint32 bone = 0; bone < local_.Size(); ++bone) {
-        local_[bone] = local[bone].ToTransform3d();
-        UpdateComponent(bone);
+        LoadBone(bone, local[bone]);
     }
+}
+
+void IkPose::Load(Span<const Transform3f> local, Span<const uint16> evaluated) noexcept {
+    ROCKS_ASSERT(hierarchy_ != nullptr && local.Size() == local_.Size());
+    for (bool& isEvaluated : evaluated_) {
+        isEvaluated = false;
+    }
+
+    for (const uint16 bone : evaluated) {
+        LoadBone(bone, local[bone]);
+    }
+}
+
+void IkPose::LoadBone(uint32 bone, const Transform3f& local) noexcept {
+    const int32 parent = hierarchy_->ParentIndex(bone);
+    ROCKS_ASSERT(parent < 0 || evaluated_[static_cast<usize>(parent)]);
+    evaluated_[bone] = true;
+    local_[bone] = local.ToTransform3d();
+    UpdateComponent(bone);
 }
 
 void IkPose::Store(Span<Transform3f> local) const noexcept {
     ROCKS_ASSERT(local.Size() == local_.Size());
     for (usize bone = 0; bone < local_.Size(); ++bone) {
-        local[bone] = local_[bone].RoundToTransform3f();
+        if (evaluated_[bone]) {
+            local[bone] = local_[bone].RoundToTransform3f();
+        }
     }
 }
 
 bool IkPose::MoveBone(uint32 bone, const Transform3d& component) noexcept {
+    ROCKS_ASSERT(evaluated_[bone]);
     if (!IsStorableIkTransform(component)) {
         return false;
     }
@@ -68,13 +99,16 @@ bool IkPose::MoveBone(uint32 bone, const Transform3d& component) noexcept {
     component_[bone] = component;
     UpdateLocal(bone);
     for (const uint32 below : hierarchy_->Descendants(bone)) {
-        UpdateComponent(below);
+        if (evaluated_[below]) {
+            UpdateComponent(below);
+        }
     }
 
     return true;
 }
 
 bool IkPose::MoveBoneOnly(uint32 bone, const Transform3d& component) noexcept {
+    ROCKS_ASSERT(evaluated_[bone]);
     // 크기에 0이 있으면 자식을 제자리에 둘 수 없다.
     if (HasZeroIkScale(component.scale)) {
         return MoveBone(bone, component);
@@ -88,7 +122,7 @@ bool IkPose::MoveBoneOnly(uint32 bone, const Transform3d& component) noexcept {
     UpdateLocal(bone);
     // 바로 아래의 자식만 부모가 바뀌었다. 그 아래는 부모와 함께 제자리다.
     for (const uint32 below : hierarchy_->Descendants(bone)) {
-        if (hierarchy_->ParentIndex(below) == static_cast<int32>(bone)) {
+        if (evaluated_[below] && hierarchy_->ParentIndex(below) == static_cast<int32>(bone)) {
             UpdateLocal(below);
         }
     }
@@ -107,6 +141,7 @@ bool IkPose::MoveBones(Span<const uint32> bones, Span<const Vec3d> positions,
     }
 
     const auto place = [&](usize index) noexcept {
+        ROCKS_ASSERT(evaluated_[bones[index]]);
         Transform3d& component = component_[bones[index]];
         component.translation = positions[index];
         component.rotation = rotations[index];
@@ -119,7 +154,7 @@ bool IkPose::MoveBones(Span<const uint32> bones, Span<const Vec3d> positions,
         if (next < bones.Size() && below == bones[next]) {
             place(next);
             ++next;
-        } else {
+        } else if (evaluated_[below]) {
             UpdateComponent(below);
         }
     }

@@ -49,7 +49,7 @@ Result<UniquePtr<IkSolverWork>> PoleIkSolver::CreateWork(Allocator& allocator) c
 IkSolveOutcome PoleIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
                                    IkSolverWork& work) const noexcept {
     const IkResolvedGoal& goal = input.goals[goal_];
-    if (!goal.isEnabled || settings_.alpha <= 0.0f) {
+    if (!goal.isEnabled || settings_.alpha <= 0.0f || !pose.IsEvaluated(chain_.View().Last())) {
         return IkSolveOutcome::Unchanged;
     }
 

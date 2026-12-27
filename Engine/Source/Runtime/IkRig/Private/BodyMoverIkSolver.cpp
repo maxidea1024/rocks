@@ -96,6 +96,10 @@ Result<UniquePtr<IkSolverWork>> BodyMoverIkSolver::CreateWork(Allocator& allocat
 
 IkSolveOutcome BodyMoverIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
                                         IkSolverWork& work) const noexcept {
+    if (!pose.IsEvaluated(body_)) {
+        return IkSolveOutcome::Unchanged;
+    }
+
     BodyMoverIkWork& points = static_cast<BodyMoverIkWork&>(work);
     points.from.Clear();
     points.to.Clear();

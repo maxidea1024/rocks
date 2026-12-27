@@ -40,7 +40,8 @@ IkSolveOutcome SetTransformIkSolver::Solve(const IkSolveInput& input, IkPose& po
     const IkResolvedGoal& goal = input.goals[goal_];
     const double positionAlpha = static_cast<double>(settings_.positionAlpha * settings_.alpha);
     const double rotationAlpha = static_cast<double>(settings_.rotationAlpha * settings_.alpha);
-    if (!goal.isEnabled || (positionAlpha <= 0.0 && rotationAlpha <= 0.0)) {
+    if (!goal.isEnabled || !pose.IsEvaluated(bone_) ||
+        (positionAlpha <= 0.0 && rotationAlpha <= 0.0)) {
         return IkSolveOutcome::Unchanged;
     }
 

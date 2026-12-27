@@ -34,9 +34,9 @@ constexpr SolverKind AllSolverKinds[] = {SolverKind::Limb,         SolverKind::S
                                          SolverKind::Pole,         SolverKind::BodyMover,
                                          SolverKind::SetTransform, SolverKind::FullBody};
 
-// 두 다리와 가상 본, 계산하지 않는 본이 있는 뼈대다.
+// 두 다리와 가상 본이 있는 뼈대다.
 //   0 pelvis ─ 1 thigh ─ 2 calf ─ 3 foot
-//            └ 4 other ─ 5 otherFoot ─ 6 culled
+//            └ 4 other ─ 5 otherFoot ─ 6 otherToe
 //   7 가상 본(foot 아래)
 struct SolverRig : TestRig {
     SolverRig() noexcept {
@@ -46,12 +46,11 @@ struct SolverRig : TestRig {
         Add("foot", 2, Vec3(0.0f, -10.0f, -50.0f));
         Add("other", 0, Vec3(-10.0f, 0.0f, 0.0f));
         Add("otherFoot", 4, Vec3(0.0f, 0.0f, -100.0f));
-        Add("culled", 5, Vec3(0.0f, 5.0f, 0.0f));
+        Add("otherToe", 5, Vec3(0.0f, 5.0f, 0.0f));
         Add("virtual", 3, Vec3(0.0f, 5.0f, 0.0f));
         rawBoneCount = 7;
-        evaluated[6] = false;
         AddGoal("goal", 3);
-        AddGoal("culledGoal", 6);
+        AddGoal("otherGoal", 5);
         Finish();
     }
 
@@ -144,11 +143,6 @@ TEST(IkSolver_ReportsWhyItCannotBind) {
         CHECK(rig.FailsWith(kind, "thigh", "foot", "none", IkBindIssue::MissingGoal, "none"));
         CHECK(rig.FailsWith(kind, "thigh", "foot", "", IkBindIssue::MissingGoal, ""));
         CHECK(rig.FailsWith(kind, "virtual", "foot", "goal", IkBindIssue::VirtualBone, "virtual"));
-        CHECK(
-            rig.FailsWith(kind, "culled", "foot", "goal", IkBindIssue::BoneNotEvaluated, "culled"));
-        // 계산하지 않는 본의 목표는 견줄 pose가 없다.
-        CHECK(rig.FailsWith(kind, "thigh", "foot", "culledGoal", IkBindIssue::BoneNotEvaluated,
-                            "culledGoal"));
         // 앞에서 남긴 까닭은 연결하면 지워진다.
         auto again = usable->Bind(rig.Context(), rig.report);
         CHECK(again && again.Value() && rig.report.issue == IkBindIssue::None);
@@ -162,8 +156,6 @@ TEST(IkSolver_ReportsWhyItCannotBind) {
         CHECK(rig.FailsWith(kind, "foot", "thigh", "goal", IkBindIssue::NotAnAncestor, "foot"));
         CHECK(rig.FailsWith(kind, "foot", "foot", "goal", IkBindIssue::ChainTooShort, "foot"));
         CHECK(rig.FailsWith(kind, "calf", "virtual", "goal", IkBindIssue::VirtualBone, "virtual"));
-        CHECK(rig.FailsWith(kind, "other", "culled", "goal", IkBindIssue::BoneNotEvaluated,
-                            "culled"));
         if (kind != SolverKind::StretchLimb) {
             CHECK(rig.FailsWith(kind, "calf", "foot", "goal", IkBindIssue::ChainTooShort, "foot"));
         }
@@ -254,6 +246,45 @@ TEST(IkSolver_BindsAgainToAnotherSkeleton) {
         CHECK(shifted.Run(*solver) == IkSolveOutcome::Changed);
         for (uint32 bone = 0; bone < 8; ++bone) {
             CHECK(NearPoint(shifted.Position(bone + 1), rig.Position(bone), 1.0e-9));
+        }
+    }
+}
+
+TEST(IkSolver_RestsWhileItsBonesAreNotEvaluated) {
+    // 멀어져서 발(3, 7)을 계산하지 않는 동안 쉬고, 돌아오면 다시 연결하지 않아도 앞과 같이 푼다.
+    for (const SolverKind kind : AllSolverKinds) {
+        SolverRig rig;
+        REQUIRE(rig.ready);
+        // 목표의 본은 늘 계산한다. 솔버가 자기 본을 보고 쉬어야 한다. 전신 솔버는 목표의 본만 푼다.
+        const char* const goal = kind == SolverKind::FullBody ? "goal" : "otherGoal";
+        UniquePtr<IkSolver> solver =
+            rig.Make(kind, HasChain(kind) || kind == SolverKind::FullBody ? "thigh" : "foot",
+                     "foot", goal, rig.allocator);
+        REQUIRE(solver);
+        REQUIRE(rig.Bind(*solver));
+        auto work = solver->CreateWork(rig.allocator);
+        REQUIRE(work);
+        Vec3d first[8];
+        for (int32 frame = 0; frame < 3; ++frame) {
+            const bool isNear = frame != 1;
+            for (const uint32 bone : {3u, 7u}) {
+                rig.evaluated[bone] = isNear;
+                rig.local[bone].translation.x =
+                    isNear ? 0.0f : platform::PlatformMath::QuietNaN<float>();
+            }
+
+            rig.Reload();
+            for (IkResolvedGoal& each : rig.goals) {
+                each.position += Vec3d(6.0, 9.0, 20.0);
+            }
+
+            CHECK(solver->Solve({rig.goals.View()}, rig.pose, *work.Value()) ==
+                  (isNear ? IkSolveOutcome::Changed : IkSolveOutcome::Unchanged));
+            CHECK(rig.IsConsistent());
+            for (uint32 bone = 0; bone < 8 && isNear; ++bone) {
+                first[bone] = frame == 0 ? rig.Position(bone) : first[bone];
+                CHECK(NearPoint(rig.Position(bone), first[bone], 1.0e-9));
+            }
         }
     }
 }

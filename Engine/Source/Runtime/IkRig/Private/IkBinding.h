@@ -10,7 +10,7 @@
 // 솔버들이 연결할 때 함께 쓰는 찾기다. 찾지 못하면 report에 까닭을 적는다.
 namespace rocks::ik_detail {
 
-// 솔버가 움직일 본의 번호다. 없거나, 가상 본이거나, 이번 LOD에서 계산하지 않으면 −1이다.
+// 솔버가 움직일 본의 번호다. 없거나 가상 본이면 −1이다.
 int32 FindMovableBone(const IkBindContext& context, Name name, IkBindReport& report) noexcept;
 
 // context.goals의 번호다. 없으면 −1이다.

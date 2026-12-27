@@ -16,8 +16,6 @@ struct IkHierarchyInput {
     Span<const Transform3f> referenceLocal;
     // 이 번호부터는 가상 본이다. 가상 본이 없으면 본 수와 같다.
     uint32 rawBoneCount = 0;
-    // 본마다 이번 LOD에서 계산하는지다. 비어 있으면 모두 계산한다.
-    Span<const bool> evaluated;
 };
 
 } // namespace rocks

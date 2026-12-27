@@ -49,13 +49,17 @@ bool IsValidIkGoal(const IkGoal& goal) noexcept {
 
 IkResolvedGoal ResolveIkGoal(const IkGoal& goal, uint32 bone, int32 sourceBone,
                              const Transform3d& componentToWorld, const IkPose& pose) noexcept {
-    const Transform3d& input = pose.Component(bone);
     IkResolvedGoal resolved;
+    if (!pose.IsEvaluated(bone)) {
+        return resolved;
+    }
+
+    const Transform3d& input = pose.Component(bone);
     resolved.isEnabled = goal.isEnabled;
     resolved.position = input.translation;
     resolved.rotation = input.rotation;
     Transform3d target = input;
-    if (sourceBone >= 0) {
+    if (sourceBone >= 0 && pose.IsEvaluated(static_cast<uint32>(sourceBone))) {
         target = pose.Component(static_cast<uint32>(sourceBone));
     } else if (goal.sourceBone == Name{}) {
         target.translation = GoalComponentPosition(goal, input, componentToWorld);

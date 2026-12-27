@@ -49,7 +49,7 @@ public:
     // local을 바꾼 뒤 pose를 다시 담고 목표를 본의 자리로 되돌린다.
     void Reload() noexcept;
 
-    // 목표를 본의 자리로 되돌린다.
+    // 목표를 본의 자리로 되돌린다. 계산하지 않는 본의 목표는 끈다.
     void ResetGoals() noexcept;
 
     // 연결하고 한 번 돌린다. 연결하지 못하면 ready를 거짓으로 만든다.
@@ -79,9 +79,11 @@ public:
     Array<int32> parents;
     Array<Transform3f> local;
     uint32 rawBoneCount = 0;
+    // 거짓인 본은 pose가 계산하지 않는다. Finish 뒤에는 Reload가 반영한다.
     Array<bool> evaluated;
     Array<IkGoalBone> goalBones;
     Array<IkResolvedGoal> goals;
+    Array<uint16> evaluatedBones;
     IkHierarchy hierarchy;
     IkPose pose;
     IkBindReport report;

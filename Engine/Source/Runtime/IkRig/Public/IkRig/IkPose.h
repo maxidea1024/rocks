@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Quaternion.h>
@@ -18,7 +19,7 @@ namespace rocks {
 //
 //   IkPose pose(allocator);
 //   if (auto prepared = pose.Prepare(hierarchy); !prepared) { ... }   // 메시가 바뀔 때만
-//   pose.Load(local);
+//   pose.Load(local, required.Evaluate());
 //   ... 솔버들 ...
 //   pose.Store(local);
 class ROCKS_IKRIG_API IkPose {
@@ -36,17 +37,29 @@ public:
         return *hierarchy_;
     }
 
-    // 입력 pose를 받는다. local의 길이는 본 수와 같아야 한다.
+    // 입력 pose를 받는다. local의 길이는 본 수와 같아야 한다. 모든 본을 계산한다.
     void Load(Span<const Transform3f> local) noexcept;
 
-    // 결과를 내보낸다. local의 길이는 본 수와 같아야 한다. 움직이지 않은 본은 받은 값 그대로다.
+    // evaluated의 본만 받는다. 나머지 칸은 읽지 않는다. evaluated는 오름차순이고 부모를 모두
+    // 포함해야 한다(RequiredBones::Evaluate). 다음 Load까지 나머지 본은 없는 것과 같다.
+    void Load(Span<const Transform3f> local, Span<const uint16> evaluated) noexcept;
+
+    // 결과를 내보낸다. local의 길이는 본 수와 같아야 한다. 계산하지 않는 본의 칸은 쓰지 않는다.
+    // 움직이지 않은 본은 받은 값 그대로다.
     void Store(Span<Transform3f> local) const noexcept;
 
+    // 마지막 Load가 계산하기로 한 본인지다. 아래의 함수들은 이런 본에만 쓴다.
+    bool IsEvaluated(uint32 bone) const noexcept {
+        return evaluated_[bone];
+    }
+
     const Transform3d& Local(uint32 bone) const noexcept {
+        ROCKS_ASSERT(evaluated_[bone]);
         return local_[bone];
     }
 
     const Transform3d& Component(uint32 bone) const noexcept {
+        ROCKS_ASSERT(evaluated_[bone]);
         return component_[bone];
     }
 
@@ -74,7 +87,11 @@ private:
     // local에 맞게 component를 다시 구한다.
     void UpdateComponent(uint32 bone) noexcept;
 
+    // 본 하나를 받는다. 부모를 먼저 받았어야 한다.
+    void LoadBone(uint32 bone, const Transform3f& local) noexcept;
+
     const IkHierarchy* hierarchy_ = nullptr;
+    Array<bool> evaluated_;
     Array<Transform3d> local_;
     Array<Transform3d> component_;
 };

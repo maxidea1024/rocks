@@ -13,15 +13,14 @@ bool IsFiniteIkTransform(const Transform3f& transform) noexcept {
 } // namespace
 
 IkHierarchy::IkHierarchy(Allocator& allocator) noexcept
-    : names_(allocator), parents_(allocator), evaluated_(allocator), referenceComponent_(allocator),
-      order_(allocator), place_(allocator), branchSize_(allocator) {
+    : names_(allocator), parents_(allocator), referenceComponent_(allocator), order_(allocator),
+      place_(allocator), branchSize_(allocator) {
 }
 
 Result<void> IkHierarchy::Build(const IkHierarchyInput& input) noexcept {
     const usize count = input.parents.Size();
     if (input.names.Size() != count || input.referenceLocal.Size() != count ||
-        input.rawBoneCount > count ||
-        (!input.evaluated.IsEmpty() && input.evaluated.Size() != count)) {
+        input.rawBoneCount > count) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -43,10 +42,6 @@ Result<void> IkHierarchy::Build(const IkHierarchyInput& input) noexcept {
         return copied;
     }
 
-    if (auto sized = next.evaluated_.TryResize(count); !sized) {
-        return sized;
-    }
-
     if (auto sized = next.referenceComponent_.TryResize(count); !sized) {
         return sized;
     }
@@ -66,7 +61,6 @@ Result<void> IkHierarchy::Build(const IkHierarchyInput& input) noexcept {
     for (usize bone = 0; bone < count; ++bone) {
         const int32 parent = input.parents[bone];
         const Transform3d local = input.referenceLocal[bone].ToTransform3d();
-        next.evaluated_[bone] = input.evaluated.IsEmpty() || input.evaluated[bone];
         next.referenceComponent_[bone] =
             parent < 0 ? local
                        : Transform3d::MultiplyDiscardShear(

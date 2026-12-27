@@ -17,8 +17,6 @@ enum class IkBindIssue : uint8 {
     MissingGoal,
     // 가상 본은 솔버가 움직이지 못한다.
     VirtualBone,
-    // 이번 LOD에서 계산하지 않는 본이다.
-    BoneNotEvaluated,
     // 솔버의 사슬에 없는 본에 적은 설정이다. 그 설정만 쓰지 않는다.
     BoneNotInChain,
     // 설정에 유한하지 않은 값이 있다.

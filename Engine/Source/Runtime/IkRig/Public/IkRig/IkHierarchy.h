@@ -11,8 +11,8 @@
 
 namespace rocks {
 
-// IK 풀이가 보는 뼈대의 모양이다(Docs/Design/IkRig 2.2절). 메시와 LOD마다 하나를 만들어 여러
-// IkPose와 솔버가 함께 쓴다. 만든 뒤에는 바꾸지 않으므로 여러 스레드가 함께 읽어도 된다.
+// IK 풀이가 보는 뼈대의 모양이다(Docs/Design/IkRig 2.2절). 메시마다 하나를 만들어 여러 IkPose와
+// 솔버가 함께 쓴다. 만든 뒤에는 바꾸지 않으므로 여러 스레드가 함께 읽어도 된다.
 //
 //   IkHierarchy hierarchy(allocator);
 //   if (auto built = hierarchy.Build(input); !built) { ... }
@@ -47,11 +47,6 @@ public:
         return bone >= rawBoneCount_;
     }
 
-    // 이번 LOD에서 계산하는 본인지다.
-    bool IsEvaluated(uint32 bone) const noexcept {
-        return evaluated_[bone];
-    }
-
     // ancestor가 bone의 조상이거나 같은 본이면 참이다.
     bool IsAncestorOrSelf(uint32 ancestor, uint32 bone) const noexcept;
 
@@ -66,7 +61,6 @@ public:
 private:
     Array<Name> names_;
     Array<int32> parents_;
-    Array<bool> evaluated_;
     Array<Transform3d> referenceComponent_;
     // 가지를 따라 늘어놓은 본(깊이 우선)과, 본마다의 자리와 가지의 본 수(자기 포함)다.
     Array<uint32> order_;

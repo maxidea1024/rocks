@@ -396,18 +396,26 @@ TEST(FullBodyIk_DisabledGoalsAreAbsent) {
 }
 
 TEST(FullBodyIk_SkipsBonesItMayNotMove) {
-    // 뺀 본과 계산하지 않는 본, 가상 본은 부모를 따라간다. local이 그대로다.
+    // 뺀 본은 부모를 따라간다. local이 그대로다. 계산하지 않는 팔의 목표는 없는 것과 같다.
     RandomStream random(91);
     for (const bool isExcluded : {false, true}) {
         BodyRig rig(random);
         rig.AddBodyGoal(BodyBone::LeftHand);
         rig.AddBodyGoal(BodyBone::RightFoot);
+        rig.AddBodyGoal(BodyBone::RightHand);
         bool excluded[BodyBone::Count] = {};
-        // 계산하지 않는 본의 자식은 계산하지 않으므로 끝에서만 시험한다.
         excluded[BodyBone::LeftUpperArm] = isExcluded;
         excluded[BodyBone::Chest] = isExcluded;
-        rig.evaluated[BodyBone::LeftFinger] = false;
         REQUIRE(rig.Finish());
+
+        for (const uint32 bone : {uint32{BodyBone::LeftFinger}, uint32{BodyBone::RightUpperArm},
+                                  uint32{BodyBone::RightLowerArm}, uint32{BodyBone::RightHand}}) {
+            rig.evaluated[bone] = false;
+            rig.local[bone].translation = Vec3::Splat(platform::PlatformMath::QuietNaN<float>());
+        }
+
+        rig.Reload();
+        REQUIRE(rig.ready && !rig.goals[2].isEnabled);
         rig.settings.iterations = 80;
         rig.goals[0].position += Vec3d(10.0, 4.0, 6.0);
         FullBodyIkSettings copied(rig.allocator);
@@ -422,7 +430,8 @@ TEST(FullBodyIk_SkipsBonesItMayNotMove) {
         CHECK(solver.Solve({rig.goals.View()}, rig.pose, *work.Value()) == IkSolveOutcome::Changed);
         CHECK(rig.Missed(0) < 1.0);
         CHECK(rig.IsConsistent(1.0e-3));
-        CheckLengths(rig, 1.0e-3);
+        CHECK(math::Abs(rig.BoneLength(BodyBone::LeftLowerArm) -
+                        Vec3d(rig.local[BodyBone::LeftLowerArm].translation).Length()) < 1.0e-3);
         Transform3f stored[BodyBone::Count];
         rig.pose.Store(stored);
         for (const uint32 bone : {uint32{BodyBone::LeftUpperArm}, uint32{BodyBone::Chest}}) {

@@ -95,7 +95,7 @@ Result<UniquePtr<IkSolverWork>> LimbIkSolver::CreateWork(Allocator& allocator) c
 IkSolveOutcome LimbIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
                                    IkSolverWork& work) const noexcept {
     const IkResolvedGoal& goal = input.goals[goal_];
-    if (!goal.isEnabled) {
+    if (!goal.isEnabled || !pose.IsEvaluated(chain_.View().Last())) {
         return IkSolveOutcome::Unchanged;
     }
 

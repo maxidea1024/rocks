@@ -16,7 +16,8 @@ ROCKS_IKRIG_API bool IsValidIkGoal(const IkGoal& goal) noexcept;
 // pose로 부른다. bone은 목표의 본이고 sourceBone은 goal.sourceBone의 번호다(−1이면 없다).
 //
 // goal은 IsValidIkGoal이어야 한다. 이름만 있고 본을 찾지 못한 sourceBone이나, 크기가 0이라 world를
-// 되돌릴 수 없는 메시에서는 목표가 본의 자리에 머문다.
+// 되돌릴 수 없는 메시에서는 목표가 본의 자리에 머문다. 계산하지 않는 sourceBone도 같다. bone을
+// 계산하지 않으면 꺼진 목표다.
 ROCKS_IKRIG_API IkResolvedGoal ResolveIkGoal(const IkGoal& goal, uint32 bone, int32 sourceBone,
                                              const Transform3d& componentToWorld,
                                              const IkPose& pose) noexcept;

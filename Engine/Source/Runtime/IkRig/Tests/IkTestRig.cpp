@@ -6,8 +6,8 @@ namespace rocks::ik_test {
 
 TestRig::TestRig() noexcept
     : names(allocator), boneNames(allocator), parents(allocator), local(allocator),
-      evaluated(allocator), goalBones(allocator), goals(allocator), hierarchy(allocator),
-      pose(allocator) {
+      evaluated(allocator), goalBones(allocator), goals(allocator), evaluatedBones(allocator),
+      hierarchy(allocator), pose(allocator) {
     ready = names.Initialize(NamePoolConfig{}).IsOk();
 }
 
@@ -39,7 +39,6 @@ bool TestRig::Finish() noexcept {
     input.parents = parents.View();
     input.referenceLocal = local.View();
     input.rawBoneCount = rawBoneCount;
-    input.evaluated = evaluated.View();
     ready = ready && hierarchy.Build(input).IsOk() && pose.Prepare(hierarchy).IsOk();
     if (ready) {
         Reload();
@@ -49,12 +48,23 @@ bool TestRig::Finish() noexcept {
 }
 
 void TestRig::Reload() noexcept {
-    pose.Load(local.View());
+    evaluatedBones.Clear();
+    for (usize bone = 0; bone < evaluated.Size(); ++bone) {
+        ready = ready &&
+                (!evaluated[bone] || evaluatedBones.TryPushBack(static_cast<uint16>(bone)).IsOk());
+    }
+
+    pose.Load(local.View(), evaluatedBones.View());
     ResetGoals();
 }
 
 void TestRig::ResetGoals() noexcept {
     for (usize goal = 0; goal < goals.Size(); ++goal) {
+        goals[goal] = {};
+        if (!pose.IsEvaluated(goalBones[goal].bone)) {
+            continue;
+        }
+
         const Transform3d& bone = pose.Component(goalBones[goal].bone);
         goals[goal] = {bone.translation, bone.rotation, true};
     }
@@ -83,6 +93,10 @@ IkSolveOutcome TestRig::Run(IkSolver& solver) noexcept {
 
 bool TestRig::IsConsistent(double tolerance) const noexcept {
     for (uint32 bone = 0; bone < hierarchy.BoneCount(); ++bone) {
+        if (!pose.IsEvaluated(bone)) {
+            continue;
+        }
+
         const int32 parent = hierarchy.ParentIndex(bone);
         const Transform3d expected =
             parent < 0 ? pose.Local(bone)

@@ -55,7 +55,7 @@ Vec3 ClampUnit(const Vec3& value) noexcept {
 
 // 전신 솔버가 움직일 수 있는 본인지 본다. 아니면 부모를 따라간다.
 bool CanHaveBody(const IkBindContext& context, uint32 bone) noexcept {
-    return !context.hierarchy.IsVirtual(bone) && context.hierarchy.IsEvaluated(bone) &&
+    return !context.hierarchy.IsVirtual(bone) &&
            (context.excluded.IsEmpty() || !context.excluded[bone]);
 }
 
@@ -364,12 +364,16 @@ void FullBodyIkSolver::ReadPose(const IkPose& pose, FullBodyIkWork& work) const 
     };
     for (usize index = 0; index < joints_.Size(); ++index) {
         FullBodyIkBody& body = work.bodies[index];
+        if (!body.isUsed) {
+            continue;
+        }
+
         const Transform3d& bone = pose.Component(joints_[index].bone);
         body.inputRotation = ik_detail::Renormalize(bone.rotation);
         body.rotation = body.inputRotation;
         body.inputBonePosition = bone.translation;
         body.position += bone.translation;
-        if (body.isUsed && index > 0) {
+        if (index > 0) {
             const usize parent = static_cast<usize>(joints_[index].parent);
             body.length = Distance(bone.translation, work.bodies[parent].inputBonePosition);
             addChild(parent, bone.translation, body.length);
@@ -407,6 +411,10 @@ void FullBodyIkSolver::ReadPose(const IkPose& pose, FullBodyIkWork& work) const 
 
     for (usize index = 0; index < joints_.Size(); ++index) {
         FullBodyIkBody& body = work.bodies[index];
+        if (!body.isUsed) {
+            continue;
+        }
+
         body.position /= static_cast<double>(body.childCount) + 1.0;
         body.boneOffset = body.inputRotation.UnrotateVector(body.inputBonePosition - body.position);
         body.inverseMass =
