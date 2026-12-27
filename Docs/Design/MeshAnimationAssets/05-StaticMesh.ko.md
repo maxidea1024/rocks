@@ -291,7 +291,7 @@ TargetProfiles 모듈의 리플렉션 struct다(`TargetProfiles/MeshLodGroup.h`)
 
 #### 5.8.4 편집기(MA10b)
 
-- LOD Settings 범주의 LOD Group은 콤보다([MeshEditor 9.4절](../MeshEditor/09-MX2cApplyChanges.ko.md)). 항목은 None과 테이블의 그룹(이름 차례)이다. 메시의 그룹이 테이블에 없으면 그 이름을 그대로 보인다.
+- LOD Settings 범주의 LOD Group은 콤보다([MeshEditor 9.4절](../MeshEditor/09-MX2cApplyChanges.ko.md)). 항목은 None과 테이블의 그룹(이름 차례)이다. 메시의 그룹이 테이블에 없으면 그 이름을 그대로 보인다. 글은 그룹 이름 그대로다(UE). `displayName`은 임포트 설정 창이 쓴다. 테이블은 창마다 처음 필요할 때 한 번 읽는다(`ShellHostProfile::ReadProfile`).
 - 그룹을 고르면 "Changing LOD group will overwrite the current settings with the defaults from LOD group '{Group}'. Do you wish to continue?"를 묻는다(Yes/No). None은 묻지 않고 이름만 지운다.
 - 모아 둔 LOD 설정은 덮어쓰는 것이므로 버린다.
 - LOD Import로 그룹의 `lodCount`보다 앞 LOD를 바꾸면 그룹을 떼는지 묻는다(OK/Cancel). 이미 있는 LOD일 때만이다. UE 문구는 "clear all existing LODs"라고 하지만 실제로는 이름만 지우므로, Rocks 문구는 하는 일만 적는다.
@@ -300,4 +300,4 @@ TargetProfiles 모듈의 리플렉션 struct다(`TargetProfiles/MeshLodGroup.h`)
 
 #### 5.8.5 시험
 
-`TargetProfile_MeshLodGroups`(엔진 테이블, 키별 병합, 범위 거부), `StaticMeshLodGroup_*`(찾기, 기본값, 보정, 고르기), `StaticMeshCookLodGroup_*`(LOD 0 배수, 손으로 만든 LOD, baked, 연쇄, 화면 크기, 스트리밍 수, 너겟 키, 모르는 이름, 다른 메시의 LOD, 굽기 LOD와 같음, Polyte 메시의 LOD 0), `CookConfig_Hashes`(프로파일 설정 hash), `IgnisValidity_LodGroup`과 `ShellLightingValidity_HostProfile*`(호스트 프로파일을 읽지 못함, 다시 읽기), `MeshDetails_LodGroup*`(항목, 물음, 실행 취소, None, LOD Import 물음).
+`TargetProfile_MeshLodGroups`(엔진 테이블, 키별 병합, 범위 거부), `StaticMeshLodGroup_*`(찾기, 기본값, 보정, 고르기), `StaticMeshCookLodGroup_*`(LOD 0 배수, 손으로 만든 LOD, baked, 연쇄, 화면 크기, 스트리밍 수, 너겟 키, 모르는 이름, 다른 메시의 LOD, 굽기 LOD와 같음, Polyte 메시의 LOD 0), `CookConfig_Hashes`(프로파일 설정 hash), `IgnisValidity_LodGroup`과 `ShellLightingValidity_HostProfile*`(호스트 프로파일을 읽지 못함, 다시 읽기), `MeshDetailsLodGroup_*`(항목, 물음, 실행 취소, None, 거절, 읽지 못한 프로파일), `MeshLodImportFlow_LodGroupQuestion`(LOD Import 물음).

@@ -7,6 +7,7 @@
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
@@ -373,6 +374,13 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
                                    .preview = &previewState_});
         !started) {
         return started;
+    }
+
+    if (editor.hostProfile != nullptr) {
+        layout.Value()->SetProfileReader(MeshDetailsLayout::ProfileReader::CreateLambda(
+            [host = editor.hostProfile](TargetProfile& profile) noexcept {
+                return host->ReadProfile(profile);
+            }));
     }
 
     released_ = false;

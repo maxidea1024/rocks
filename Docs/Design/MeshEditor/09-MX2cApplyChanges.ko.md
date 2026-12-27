@@ -48,7 +48,7 @@
 
 | 차례 | tag | 행 | 켜짐 |
 |---|---|---|---|
-| 1 | `LODGroup` | 경로 행 `lodGroup` | 문서가 읽기 전용이 아닐 때 |
+| 1 | `LODGroup` | 사용자 정의 행: None과 호스트 프로파일의 그룹을 고르는 콤보(MA10b). 필드의 되돌리기와 붙여넣기는 이름만 써서 기본값이 빠지므로 필드를 잇지 않는다 | 문서가 읽기 전용이 아닐 때 |
 | 2 | `MinLOD` | 경로 행 `minLod` | LOD가 둘 이상 |
 | 3 | `NumStreamedLODs` | 경로 행 `numStreamedLods` | LOD가 둘 이상 |
 | 4 | `NumberOfLODs` | "Number of LODs" 숫자 칸(1–`StaticMeshMaxLods`) | LOD가 있을 때(18.4절) |

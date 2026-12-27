@@ -33,6 +33,7 @@
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <TargetProfiles/TargetProfile.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
 
 namespace rocks::editor {
@@ -185,6 +186,9 @@ void MeshDetailsLayout::Release() noexcept {
     applyButton_ = {};
     autoScreenSizeCheck_ = {};
     lodCountBox_ = {};
+    lodGroupCombo_ = {};
+    lodImportCombo_ = {};
+    profileReader_ = {};
     reductionWidgets_.Clear();
     polyteWidgets_ = SettingWidgets{};
     headerWidgets_.Clear();
@@ -568,11 +572,12 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     struct SourceMesh {
         int32 collisionLod = 0;
         bool autoScreenSize = false;
+        Name lodGroup;
         VirtualGeometrySettings polyte{};
         Array<ClothState> cloths;
     };
 
-    SourceMesh whole{.cloths = Array<ClothState>(allocator_)};
+    SourceMesh whole{.lodGroup = {}, .cloths = Array<ClothState>(allocator_)};
     Array<SourceLod> lods(allocator_);
     Array<MeshSectionInfoEntry> table(allocator_);
     Array<SourceSlot> sourceSlots(allocator_);
@@ -597,6 +602,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                 if constexpr (requires { mesh.lodForCollision; }) {
                     whole.collisionLod = mesh.lodForCollision;
                     whole.autoScreenSize = mesh.autoComputeLodScreenSize;
+                    whole.lodGroup = mesh.lodGroup;
                     whole.polyte = mesh.virtualGeometry;
                 }
 
@@ -708,6 +714,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     out.usageKnown = true;
     out.collisionLod = whole.collisionLod;
     out.autoScreenSize = whole.autoScreenSize;
+    out.lodGroup = whole.lodGroup;
     out.polyte.polyte = whole.polyte;
     out.cloths = Move(whole.cloths);
     out.used.Clear();

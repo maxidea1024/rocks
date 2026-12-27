@@ -321,6 +321,7 @@ void MeshDetailsLayout::SyncLodSettings() noexcept {
         shownLodCount_ = count;
     }
 
+    SyncLodGroup();
     for (uint32 lod = 0; lod < LodCount(); ++lod) {
         SyncBuild(lod);
         SyncSettings(lod);
@@ -378,10 +379,18 @@ Result<void> MeshDetailsLayout::AddLodSettingsCategory(InspectorLayoutBuilder& l
         uint32 minLods;
     };
     constexpr FieldRow Fields[] = {
-        {"LODGroup", "lodGroup", 0},
         {"MinLOD", "minLod", MinLodsToChoose},
         {"NumStreamedLODs", "numStreamedLods", MinLodsToChoose},
     };
+    if (auto added = layout.AddCustomRow(LodSettingsCategory, MakeLodGroupRow()); !added) {
+        return added;
+    }
+
+    // LOD Import는 LOD Group 바로 아래다(UE).
+    if (auto added = layout.AddCustomRow(LodSettingsCategory, MakeLodImportRow()); !added) {
+        return added;
+    }
+
     for (const FieldRow& field : Fields) {
         InspectorCustomRow row;
         row.tag = field.tag;
@@ -389,13 +398,6 @@ Result<void> MeshDetailsLayout::AddLodSettingsCategory(InspectorLayoutBuilder& l
         row.enabled = editable(field.minLods);
         if (auto added = layout.AddCustomRow(LodSettingsCategory, Move(row)); !added) {
             return added;
-        }
-
-        // LOD Import는 LOD Group 바로 아래다(UE).
-        if (field.field == "lodGroup") {
-            if (auto added = layout.AddCustomRow(LodSettingsCategory, MakeLodImportRow()); !added) {
-                return added;
-            }
         }
     }
 

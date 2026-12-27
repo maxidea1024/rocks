@@ -18,6 +18,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -39,6 +40,8 @@ struct LostClothBinding;
 struct MeshSourceData;
 struct SectionSlot;
 struct SkeletalLodGroupNames;
+struct MeshLodGroup;
+struct TargetProfile;
 template <class S>
 class StructRefArray;
 
@@ -58,6 +61,7 @@ class TextComboBox;
 class TextLabel;
 class VectorInputBox;
 class WrapStack;
+enum class AppMessageType : uint8;
 enum class AppReturnType : uint8;
 enum class CheckState : uint8;
 
@@ -114,6 +118,11 @@ public:
     using CloseHook = Delegate<void(const Text& message, CloseAnswer&&)>;
     // LOD 지우기를 묻는 hook이다(시험 — 비었으면 MessageDialog YesNo).
     using RemoveLodHook = Delegate<void(const Text& message, ConfirmReply&&)>;
+    // LOD 그룹의 두 물음(바꾸기 YesNo, LOD Import OkCancel)을 묻는 hook이다(시험 — 비었으면
+    // MessageDialog).
+    using LodGroupHook = Delegate<void(const Text& message, ConfirmReply&&)>;
+    // 호스트 프로파일을 읽는 함수다. LOD 그룹 테이블을 얻는다.
+    using ProfileReader = Delegate<Result<void>(TargetProfile& profile)>;
 
     struct StartArgs {
         MeshEditorKind kind = MeshEditorKind::Static;
@@ -156,6 +165,16 @@ public:
 
     void SetRemoveLodHook(RemoveLodHook&& hook) noexcept {
         removeLodHook_ = Move(hook);
+    }
+
+    void SetLodGroupHook(LodGroupHook&& hook) noexcept {
+        lodGroupHook_ = Move(hook);
+    }
+
+    // LOD 그룹이 처음 필요할 때 한 번 부르고 결과를 창이 닫힐 때까지 쓴다. Start 뒤, 세부를 짓기
+    // 전에 준다. 주지 않으면 LOD Group 콤보에 None과 메시의 지금 그룹만 있다. Release가 놓는다.
+    void SetProfileReader(ProfileReader&& reader) noexcept {
+        profileReader_ = Move(reader);
     }
 
     // ---- 행이 부르는 동작(시험도 부른다 — 8.3절 6 표) ----
@@ -327,6 +346,10 @@ public:
     // 화면 크기 자동 계산을 켜거나 끈다(끄면 쿠킹 결과의 값을 각 LOD에 옮긴다). 줄인 LOD가 있는데
     // 결과가 아직 없으면 Warning과 알림 뒤 그대로다.
     void SetAutoScreenSize(bool automatic) noexcept;
+    // 정적 메시의 LOD 그룹을 name으로 바꾼다(빈 글 = None). 그룹이면 기본값이 LOD 설정을 덮으므로
+    // 먼저 묻고, 모아 둔 LOD 설정을 버린다. None은 묻지 않고 이름만 지운다. 답하기 전에 메시가
+    // 바뀌었으면 Warning 뒤 그대로다. 테이블에 없는 이름은 Warning이다.
+    void ChooseLodGroup(StringView name) noexcept;
     // 문서를 고칠 수 있는지다(읽기 전용이 아니다).
     bool CanEdit() const noexcept;
 
@@ -475,6 +498,8 @@ private:
         int32 collisionLod = 0;
         // 화면 크기를 자동으로 정하는지다(정적 메시).
         bool autoScreenSize = false;
+        // LOD 그룹 이름이다(정적 메시).
+        Name lodGroup;
         // 정적 메시의 Polyte 설정이다.
         MeshSettingValues polyte{};
         Array<bool> used;
@@ -800,6 +825,33 @@ private:
                                uint32 lod) noexcept;
     // Number of LODs 행이다.
     InspectorCustomRow MakeLodCountRow() noexcept;
+
+    // ---- LOD 그룹(MeshDetailsLodGroup.cpp — MeshAnimationAssets 5.8.4절) ----
+
+    InspectorCustomRow MakeLodGroupRow() noexcept;
+    Result<SharedPtr<ui::Element>> MakeLodGroupCombo(Allocator& allocator) noexcept;
+    // 호스트 프로파일이다. 읽지 못했거나 읽는 함수가 없으면 null이다.
+    const TargetProfile* HostProfile() noexcept;
+    // 메시의 그룹 이름을 out에 쓴다(None은 빈 글).
+    Result<void> ReadLodGroup(String& out) const noexcept;
+    // 콤보의 항목이다: None(빈 글)과 이름 차례의 그룹. options는 프로파일과 current를 가리킨다.
+    Result<void> ListLodGroups(StringView current, Array<StringView>& options) noexcept;
+    static int32 IndexOfLodGroup(Span<const StringView> options, StringView name) noexcept;
+    // 살아 있는 콤보를 메시의 그룹에 맞춘다.
+    void SyncLodGroup() noexcept;
+    // 테이블의 그룹이다. 없으면 action의 Warning 뒤 null이다.
+    const MeshLodGroup* FindLodGroup(Name name, StringView action) noexcept;
+    // 물음을 연다. 열지 못했거나 다른 물음이 열려 있으면 거짓이고 reply는 불리지 않는다.
+    bool AskLodGroup(const SharedPtr<ui::Element>& from, ui::AppMessageType type, Text&& message,
+                     ConfirmReply&& reply, StringView action) noexcept;
+    void AnswerLodGroup(uint64 revision, bool accepted) noexcept;
+    // 그룹을 쓴다(실행 취소 하나). None이면 이름만 쓴다.
+    bool WriteLodGroup(Name name) noexcept;
+    // 그룹이 만드는 LOD를 임포트로 바꾸려는 것이면 그룹을 뗄지 묻고 참이다. 거짓이면 물을 것이
+    // 없으니 바로 임포트한다.
+    bool AskImportOverLodGroup(uint32 generation, uint32 lod, MeshLodImportMode mode) noexcept;
+    void AnswerImportOverLodGroup(uint32 generation, uint32 lod, MeshLodImportMode mode,
+                                  uint64 revision, bool accepted) noexcept;
     // Apply Changes 단추의 자리다.
     enum class ApplyPlace : uint8 {
         LodSettings,
@@ -874,6 +926,7 @@ private:
     bool CanImportLods() const noexcept;
     // 메뉴·단추가 부른다. generation이 지금 행 구성이 아니면 아무것도 하지 않는다.
     void ImportLod(uint32 generation, uint32 lod, MeshLodImportMode mode) noexcept;
+    void StartLodImport(uint32 lod, MeshLodImportMode mode) noexcept;
     InspectorCustomRow MakeLodImportRow() noexcept;
     Result<SharedPtr<ui::Element>> MakeLodImportCombo(Allocator& allocator) noexcept;
     Result<SharedPtr<ui::Element>> MakeLodImportMenu(ui::ComboButton& combo) noexcept;
@@ -1015,6 +1068,8 @@ private:
     Array<BuildWidgets> buildWidgets_;
     WeakPtr<ui::Button> applyButton_;
     WeakPtr<ui::CheckBox> autoScreenSizeCheck_;
+    WeakPtr<ui::TextComboBox> lodGroupCombo_;
+    WeakPtr<ui::ComboButton> lodImportCombo_;
     WeakPtr<ui::NumericEntryBox> lodCountBox_;
     // LOD마다 축소 묶음 요소다(Customize가 모양대로 잡는다).
     Array<SettingWidgets> reductionWidgets_;
@@ -1045,6 +1100,13 @@ private:
     ConfirmHook confirmDelete_{};
     CloseHook closeHook_{};
     RemoveLodHook removeLodHook_{};
+    LodGroupHook lodGroupHook_{};
+    ProfileReader profileReader_{};
+    // 읽은 호스트 프로파일이다. 읽기는 한 번만 해 본다.
+    UniquePtr<TargetProfile> profile_;
+    bool profileAsked_ = false;
+    // 바꾸기를 묻고 있는 그룹이다.
+    Name askedLodGroup_;
     // 닫기 물음이 열린 동안 답할 곳이다.
     CloseReply closeReply_{};
     // 열린 물음이다(슬롯·LOD 지우기와 닫기 — 답할 때까지 쥔다).
