@@ -1522,6 +1522,16 @@ private:
     // 뒤 계약 위반, 할당 실패는 call.Fail이다.
     sparks::VmFaultKind WriteArrayResult(sparks::VmHostCall& call, const Binding& binding,
                                          const FunctionCall& invocation) noexcept;
+    // VM 배열 value(null은 빈 배열)를 값 Array 매개변수 index의 칸에 원소마다 쓴다(27장 31.6절).
+    // 모양이 다르거나 원소를 바꿀 수 없으면 원인 로그 뒤 계약 위반, 할당 실패는 call.Fail이다.
+    sparks::VmFaultKind SetArrayArgument(sparks::VmHostCall& call, const Binding& binding,
+                                         FunctionCall& invocation, usize index,
+                                         const sparks::VmBuffer* value) noexcept;
+    // value(null은 빈 컨테이너)의 종류·원소 배치·문자열과 struct 원소의 모양이 엔진 컨테이너와
+    // 같은지다. kind는 Array·Map·Set, key는 Map만 보고, layout은 element가 엔진 struct일 때의
+    // 배치다.
+    bool ContainerShapeMatches(ValueKind kind, const ValueType& key, const ValueType& element,
+                               usize layout, const sparks::VmBuffer* value) noexcept;
     // 원소 형식 element의 빈 VM 배열을 결과 버퍼 칸에 쓴다(건너뛴 호출의 0 값 — i3-D3).
     sparks::VmFaultKind WriteEmptyArray(sparks::VmHostCall& call,
                                         const ValueType& element) noexcept;

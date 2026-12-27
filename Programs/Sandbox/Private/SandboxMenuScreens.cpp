@@ -281,9 +281,15 @@ Result<void> BuildMenuTree(ObjectRegistry& objects, ObjectHandle treeHandle,
                 return Result<void>::Failure(content.Error());
             }
 
-            if (auto set =
-                    content.Value().Get().Value()->SetContent(objects, size.Value().Handle());
-                !set) {
+            // 단추는 높이를 정한 상자로 꽉 채운다. 기본 배치면 여백만큼 커져 판 높이
+            // (MenuPanelSlot)와 어긋난다.
+            ui::ContentWidget& host = *content.Value().Get().Value();
+            if (items[index].type == GeneratedType<ui::ButtonWidget>::Id()) {
+                auto filled = host.AddAlignedChild(objects, size.Value().Handle(), {});
+                if (!filled) {
+                    return Result<void>::Failure(filled.Error());
+                }
+            } else if (auto set = host.SetContent(objects, size.Value().Handle()); !set) {
                 return set;
             }
         }

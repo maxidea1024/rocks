@@ -22,8 +22,9 @@ namespace rocks {
 //
 // 쿠킹 형상 규칙은 body 경로와 같다(PhysicsModule 7.1.30절): 형식이 settings 값과 맞으면 복원하고,
 // 다르면 Warning(부를 때마다) 뒤 개발 구성은 점·삼각형 원천으로 만들고 Release·원천 없음은
-// 거부한다. Release는 점으로 hull을 만들지 않는다. 쿠킹 형상이 없는 삼각형 메시는 Release에서도
-// 원천 삼각형을 낸다(Jolt 형상을 만들지 않으므로 — body 경로는 거부한다).
+// 거부한다. Release가 점으로 hull을 만드는 것은 RuntimeConvex(runtimeSource) 원소뿐이다. 쿠킹
+// 형상이 없는 삼각형 메시는 Release에서도 원천 삼각형을 낸다(Jolt 형상을 만들지 않으므로 — body
+// 경로는 거부한다).
 //
 // 오류(Warning을 남긴다): 다른 원소 종류·점 부족·비유한 값·hull 실패·index가 uint32를 넘음·쿠킹
 // 원소의 center·rotation(InvalidArgument), 쿠킹 형상

@@ -985,6 +985,15 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     return 1;
 }
 
+bool ScreenHost::IsSceneLoading(World& world) const noexcept {
+    const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+    if (scene == nullptr || scenes_ == nullptr || sceneCaches_ == nullptr || cache_ == nullptr) {
+        return true;
+    }
+
+    return scene->PendingLoads() != 0 || SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_);
+}
+
 bool ScreenHost::SceneContentStarting(World& world) noexcept {
     const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
     if (scene == nullptr || sceneCaches_ == nullptr) {

@@ -13,6 +13,7 @@
 #include "SandboxGame.h"
 #include "SandboxLevelMap.h"
 #include "SandboxShaders.h"
+#include "StreamingCellsCapture.h"
 #include "SandboxGameHud.h"
 #include "SkyCarrierViewport.h"
 #include "SandboxInventory.h"
@@ -347,6 +348,9 @@ public:
         // 정해진다.
         uint64 captureAfterSceneReady = 0;
         uint64 sceneReadyDeadline = 0;
+        // 장면이 준비된 뒤 스트리밍 셀을 내리거나 다시 올린다(`--streaming-cells`). 그때부터 K를
+        // 센다.
+        StreamingCellsView streamingCells = StreamingCellsView::None;
         // 준비 프레임에 대화 견본을 여는지다(SandboxGameHud::OpenConversation).
         bool conversationWhenReady = false;
         // 월드 패널 견본의 컴포넌트다(`--world-panel` — null이면 없음). 맵을 채울 때 정해진다.
@@ -368,7 +372,8 @@ public:
     };
 
     HostLoopBridge(Allocator& allocator, input::InputQueue& queue, const Options& options) noexcept
-        : queue_(queue), options_(options), toGame_(allocator) {
+        : queue_(queue), options_(options), streamingCells_(allocator, options.streamingCells),
+          toGame_(allocator) {
         if (options_.window != nullptr) {
             platform::SetAppLifecycleWake(&platform::WakeMessageWait);
             // 실패하면 ms 단위로 잔다.
@@ -443,6 +448,11 @@ public:
     // 장면 준비 캡처가 계획한 프레임(R + K + 1)에 종료를 요청했는가와 준비된 프레임 R이다.
     bool SceneReadyExitRequested() const noexcept {
         return sceneReadyExitRequested_;
+    }
+
+    // 스트리밍 셀을 움직이지 못했는가다(원인은 Error로 남아 있다).
+    bool StreamingCellsFailed() const noexcept {
+        return streamingCellsFailed_;
     }
 
     uint64 SceneReadyFrame() const noexcept {
@@ -921,8 +931,8 @@ private:
 
     // 장면 내용이 준비됐는지 본다(명시 gate — Docs/Design/Renderer 29.9절). 준비될 때까지 World
     // 시간을 멈춘다. 지난 프레임이 내용을 처음 그렸으면 그 프레임이 R이고 capture를 R + K, 종료를 R
-    // + K + 1로 정한다. SubmitFrame 앞에서 부르므로 준비는 한 프레임 뒤에 안다(K ≥ 1). 상한까지
-    // 준비되지 않으면 Error다.
+    // + K + 1로 정한다(스트리밍 셀을 움직이면 그 뒤부터 센다). SubmitFrame 앞에서 부르므로 준비는
+    // 한 프레임 뒤에 안다(K ≥ 1). 상한까지 준비되지 않으면 Error다.
     void UpdateSceneReadyCapture(Engine& engine) noexcept {
         if (options_.captureAfterSceneReady == 0 || sceneReadyExitRequested_) {
             return;
@@ -936,7 +946,6 @@ private:
 
             if (ready) {
                 sceneReadyFrame_ = pumped_ - 1;
-                options_.captureAtFrame = sceneReadyFrame_ + options_.captureAfterSceneReady;
                 Log::Info(LogSandboxHost, "The scene content is ready at frame {Frame}",
                           sceneReadyFrame_);
             } else if (pumped_ == options_.sceneReadyDeadline) {
@@ -945,9 +954,43 @@ private:
             }
         }
 
-        if (sceneReadyFrame_ != 0 && pumped_ == options_.captureAtFrame + 1) {
+        if (sceneReadyFrame_ != 0 && options_.captureAtFrame == 0) {
+            ScheduleSceneCapture(engine);
+        }
+
+        if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame + 1) {
             sceneReadyExitRequested_ = true;
             engine.RequestExit();
+        }
+    }
+
+    // 스트리밍 셀이 찍을 상태에 이르렀으면(건드리지 않으면 바로) 지난 프레임에서 K를 세어 capture
+    // 프레임을 정한다. 셀을 움직이지 못하면 찍지 않고 끝낸다. 원인은 streamingCells_가 Error로
+    // 남긴다.
+    void ScheduleSceneCapture(Engine& engine) noexcept {
+        if (streamingCellsFailed_) {
+            return;
+        }
+
+        bool isLoading = false;
+        if (options_.streamingCells != StreamingCellsView::None) {
+            (void)options_.client->WithInstance([&](GameInstance& instance) noexcept {
+                World* world = instance.CurrentWorld();
+                isLoading = world == nullptr || screen_->IsSceneLoading(*world);
+            });
+        }
+
+        auto reached = streamingCells_.Update(*options_.client, isLoading);
+        if (!reached) {
+            streamingCellsFailed_ = true;
+            engine.RequestExit();
+            return;
+        }
+
+        if (reached.Value()) {
+            options_.captureAtFrame = pumped_ - 1 + options_.captureAfterSceneReady;
+        } else if (pumped_ == options_.sceneReadyDeadline) {
+            streamingCells_.ReportUnfinished();
         }
     }
 
@@ -1188,6 +1231,8 @@ private:
     // 장면 준비 캡처의 준비 프레임(R)이다. 0이면 아직 아니다.
     uint64 sceneReadyFrame_ = 0;
     bool sceneReadyExitRequested_ = false;
+    StreamingCellsCapture streamingCells_;
+    bool streamingCellsFailed_ = false;
     input::InputState input_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
     SandboxGameHud* hud_ = nullptr;
@@ -1721,6 +1766,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterSceneReady = options.captureAfterSceneReady;
         hookOptions.sceneReadyDeadline = options.frames;
+        hookOptions.streamingCells = options.streamingCells;
     }
 
 #if SANDBOX_EDITOR_SOURCE
@@ -2331,7 +2377,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     // 장면 준비 캡처의 결과다(준비되지 않은 원인은 hook이 Error로 남긴다).
     if (sceneReadyCapture && !bridge.SceneReadyExitRequested()) {
-        if (bridge.SceneReadyFrame() != 0) {
+        if (bridge.SceneReadyFrame() != 0 && !bridge.StreamingCellsFailed()) {
             Log::Error(LogSandboxHost,
                        "The scene content was ready at frame {Ready} but the run ended before the "
                        "capture frame",
@@ -2381,6 +2427,8 @@ struct ChildRun {
     bool unsupported = false;
     bool exited = false;
     uint32 code = 0;
+    // stderr가 버퍼보다 길어 뒤가 잘렸다. 뒤에 나오는 줄은 stderrText에 없을 수 있다.
+    bool isTruncated = false;
     StringView stderrText;
 };
 
@@ -2430,6 +2478,7 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
     child.exited =
         result.status && !result.timedOut && result.exit.kind == platform::ProcessExitKind::Exited;
     child.code = result.exit.code;
+    child.isTruncated = result.errorTruncated;
     child.stderrText = StringView(errorText, result.errorBytes);
     if (result.timedOut) {
         printf("  [INFO] engine host: a child run was stopped after %u ms (it did not finish)\n",
@@ -3696,6 +3745,156 @@ uint32 CheckWorldScreen() noexcept {
     }
 
     return failures != 0 ? 1u : 0u;
+}
+
+// 스트리밍 Cornell box 화면 시험의 값이다(Docs/Design/Ignis 14.17.9절).
+// 자동 노출이 다시 가라앉을 만큼 기다린다.
+constexpr uint32 StreamedCornellFrame = 240;
+// 어느 채널이든 이보다 밝으면 상자 화소다. 상자 밖은 늘 검다.
+constexpr uint8 StreamedCornellDark = 8;
+constexpr double StreamedCornellMinBoxRatio = 0.3;
+constexpr double StreamedCornellMaxEmptyRatio = 0.001;
+
+// 검지 않은 화소의 수다.
+usize CountBoxPixels(const raster::RasterImage& image) noexcept {
+    usize count = 0;
+    const usize pixels = static_cast<usize>(image.width) * image.height;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        const uint8* color = image.pixels.Data() + pixel * 4;
+        count += color[0] > StreamedCornellDark || color[1] > StreamedCornellDark ||
+                         color[2] > StreamedCornellDark
+                     ? 1u
+                     : 0u;
+    }
+
+    return count;
+}
+
+// 스트리밍한 구운 레벨의 화면이 스트리밍하지 않은 같은 레벨과 같은지, 셀을 모두 내렸다가 다시
+// 올려도 같은지 본다. 빛이 모두 라이트맵에서 오므로 셀이 자기 조명을 잃으면 그 물체가 검게 나온다.
+// TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
+uint32 CheckStreamedCornellBox() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: streamed Cornell box (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+        return 2;
+    }
+
+    struct Shot {
+        const char* name;
+        const char* level;
+        // `--streaming-cells`의 값이다. null이면 주지 않는다.
+        const char* cells;
+        // 견줄 화면이다. 자기 번호면 견주지 않는다.
+        usize compareTo;
+        // 자식 stderr에 있어야 하는 줄이다.
+        const char* logs[2];
+    };
+
+    constexpr const char* Unloading =
+        "[Info][Sandbox.StreamingCells] Unloading 5 of 5 streaming cells";
+    constexpr const char* Unloaded = "[Info][Sandbox.StreamingCells] Unloaded 5 streaming cells";
+    constexpr const char* Reloaded = "[Info][Sandbox.StreamingCells] Reloaded 5 streaming cells";
+    constexpr const char* StreamedLevel = "/Game/Maps/CornellBoxStreaming";
+    constexpr Shot Shots[] = {{"whole", "/Game/Maps/CornellBox", nullptr, 0, {nullptr, nullptr}},
+                              {"streamed", StreamedLevel, nullptr, 0, {nullptr, nullptr}},
+                              {"unloaded", StreamedLevel, "unloaded", 2, {Unloading, Unloaded}},
+                              {"reloaded", StreamedLevel, "reloaded", 1, {Unloaded, Reloaded}}};
+    constexpr usize ShotCount = sizeof(Shots) / sizeof(Shots[0]);
+    constexpr usize UnloadedShot = 2;
+    String assignment(allocator);
+    char frames[24];
+    char captureFrames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    FixedStringBuilder captureFramesText{Span<char>(captureFrames)};
+    Array<raster::DecodeResult> images(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View()) ||
+        !framesText.TryAppendFormat("{}", WorldScreenFrameLimit) ||
+        !captureFramesText.TryAppendFormat("{}", StreamedCornellFrame) ||
+        !images.TryReserve(ShotCount)) {
+        return 1;
+    }
+
+    for (const Shot& shot : Shots) {
+        String capture(allocator);
+        if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../StreamedCornell-") ||
+            !capture.TryAppend(StringView(shot.name)) || !capture.TryAppend(".png") ||
+            !images.TryEmplaceBack(allocator)) {
+            return 1;
+        }
+
+        const platform::ProcessArgument arguments[] = {
+            {"--engine", 8},
+            {"--window", 8},
+            {"--fixed-frame-delta", 19},
+            {"--no-splash", 11},
+            {"--ignore-input", 14},
+            {"--frames", 8},
+            {frames, framesText.ByteCount()},
+            {"--graphics=d3d12", 16},
+            {"--map", 5},
+            {shot.level, StringView(shot.level).ByteCount()},
+            {"--capture", 9},
+            {capture.CStr(), capture.View().ByteCount()},
+            {"--capture-after-scene-ready", 27},
+            {captureFrames, captureFramesText.ByteCount()},
+            {assignment.CStr(), assignment.View().ByteCount()},
+            {"--streaming-cells", 17},
+            {shot.cells, shot.cells != nullptr ? StringView(shot.cells).ByteCount() : 0}};
+        const usize argumentCount =
+            sizeof(arguments) / sizeof(arguments[0]) - (shot.cells != nullptr ? 0 : 2);
+        static char errorText[SelfTestOutputBytes];
+        const ChildRun child =
+            RunChild(Span<const platform::ProcessArgument>(arguments, argumentCount), errorText,
+                     sizeof(errorText));
+        const usize index = images.Size() - 1;
+        const raster::RasterImage& image = images[index].image;
+        bool passed = child.exited && child.code == 0 &&
+                      LoadPng(allocator, capture.CStr(), images[index]) && image.width != 0;
+        for (const char* log : shot.logs) {
+            passed = passed &&
+                     (log == nullptr ||
+                      child.stderrText.Contains(StringView(log), StringComparison::CaseSensitive));
+        }
+
+        if (!passed) {
+            printf("  [FAIL] engine host: streamed Cornell box %s capture (exit %u%s)\n%.*s\n",
+                   shot.name, child.code, child.isTruncated ? ", log truncated" : "",
+                   static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+            return 1;
+        }
+
+        const double pixels = static_cast<double>(image.width) * image.height;
+        const double box = static_cast<double>(CountBoxPixels(image)) / pixels;
+        if (index == UnloadedShot) {
+            passed = box <= StreamedCornellMaxEmptyRatio;
+            printf("  [%s] engine host: streamed Cornell box is empty without its cells (%.4f%% "
+                   "lit pixels)\n",
+                   passed ? "PASS" : "FAIL", box * 100.0);
+        } else if (shot.compareTo == index) {
+            passed = box >= StreamedCornellMinBoxRatio;
+            printf("  [%s] engine host: Cornell box fills %.2f%% of the screen\n",
+                   passed ? "PASS" : "FAIL", box * 100.0);
+        } else {
+            // 상자 화소만 센다. 화면 전체로 나누면 늘 검은 절반이 차이를 가린다.
+            const raster::RasterImage& expected = images[shot.compareTo].image;
+            const double expectedBox = static_cast<double>(CountBoxPixels(expected)) / pixels;
+            const double ratio = MismatchRatio(image, expected) / expectedBox;
+            passed = ratio <= WorldScreenMaxMismatchRatio;
+            printf("  [%s] engine host: streamed Cornell box %s matches %s (%.4f%% differing box "
+                   "pixels)\n",
+                   passed ? "PASS" : "FAIL", shot.name, Shots[shot.compareTo].name, ratio * 100.0);
+        }
+
+        // 뒤의 화면은 앞의 화면을 기준으로 삼는다.
+        if (!passed) {
+            return 1;
+        }
+    }
+
+    return 0;
 }
 
 // 머티리얼 쇼케이스 화면 시험(Docs/Design/MaterialSystem 20.6·20.24절)의 프레임 수다(쇼케이스
@@ -5384,6 +5583,7 @@ uint32 RunEngineHostSelfTest() noexcept {
            : shaderStep == 2 ? "NOT RUN"
                              : "FAIL");
     const uint32 worldScreen = CheckWorldScreen();
+    const uint32 streamedCornell = CheckStreamedCornellBox();
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
@@ -5393,8 +5593,8 @@ uint32 RunEngineHostSelfTest() noexcept {
            (tunnel == 1 ? 1u : 0u) + (hdri == 1 ? 1u : 0u) + (passed ? 0u : 1u) +
            (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
-           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
-           (levelMap == 1 ? 1u : 0u);
+           (worldScreen == 1 ? 1u : 0u) + (streamedCornell == 1 ? 1u : 0u) +
+           (windowLifecycle == 1 ? 1u : 0u) + (levelMap == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

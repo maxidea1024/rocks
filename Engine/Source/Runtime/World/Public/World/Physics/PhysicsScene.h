@@ -150,7 +150,8 @@ public:
 
     // deformable 삼각형 메시 원소(BodyShapeElement::deformable)의 정점을 바꾼다(PhysicsModule
     // 9.9.1절 PH9e2b1 — UE UpdateTriMeshVertices, 스킨 메시 per-poly 충돌의 자세 갱신). body는 부분
-    // 하나(weld 없음)·원소 하나여야 하고, vertices는 원소 공간(원소 center·rotation 전) cm이고 수가
+    // 하나(weld 없음)이고 deformable 원소가 정확히 하나여야 한다. 다른 원소는 그대로다(DynamicMesh
+    // 2.3절 — 절차 메시의 볼록 원소). vertices는 원소 공간(원소 center·rotation 전) cm이고 수가
     // 원소 정점 수와 같다. 삼각형 집합은 그대로이고 이 자세에서 퇴화한 삼각형만 형상에서 빠진다.
     // 깨우지 않고, 질량·질량 중심을 다시 계산하지 않고, Warning을 남기지 않는다. vertices는 호출
     // 동안만 읽는다.

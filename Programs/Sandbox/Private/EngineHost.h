@@ -4,6 +4,7 @@
 #include "SandboxShowcase.h"
 #include "SandboxSky.h"
 #include "ScreenHost.h"
+#include "StreamingCellsView.h"
 
 #include <Base/Guid.h>
 #include <Core/Math/Transform.h>
@@ -186,6 +187,11 @@ struct EngineHostOptions {
     // 바꾸지 않는다. capturePath·창·frames가 있어야 하고 다른 캡처 프레임과 같이 쓰지 않는다(Main이
     // 확인한다). frames는 상한이다 — 그 전에 준비되지 않거나 capture 전에 끝나면 실행 실패(1)다.
     rocks::uint64 captureAfterSceneReady = 0;
+    // None이 아니면 장면이 준비된 뒤 스트리밍 셀을 내리거나 내렸다가 다시 올리고, 그때부터 K 프레임
+    // 뒤에 capture한다(`--streaming-cells unloaded|reloaded` — Docs/Design/Ignis 14.17.9절).
+    // captureAfterSceneReady가 있어야 한다(Main이 확인한다). 셀을 내리거나 올리지 못하면 실행
+    // 실패(1)다.
+    StreamingCellsView streamingCells = StreamingCellsView::None;
     // 시험용 패드 주입이다(앞 padInjectionCount개 — frame이 2 이상씩 오른다. captureAfterHudReady가
     // 있어야 한다 — Main이 확인한다).
     EnginePadInjection padInjections[MaxEnginePadInjections] = {};

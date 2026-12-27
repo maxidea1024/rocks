@@ -122,6 +122,7 @@ bounds 규칙:
 2. 그런 Component가 없으면 root Component 위치의 크기 0 상자다.
 3. root Component도 없거나 위치가 유한하지 않으면 `spatiallyLoaded`를 거짓으로 적는다(위치가 없다). 펼친 Actor가 없는 배치(원형을 못 찾음)나 펼친 Actor가 모두 EditorOnly인 배치도 같다. 저장마다 한 줄로 모아 알린다(Actor 수와 첫 Actor, 배치 수). 스트리밍을 켠 레벨은 Warning, 끈 레벨은 Info다.
 4. 다른 Transform으로 편입한 레벨(편집 중인 레벨 인스턴스)은 Component의 월드 Transform에서 레벨 Transform을 뺀 값으로 `CalcBounds`를 부른다(회전한 월드 상자를 다시 돌려 넓어지지 않게).
+5. bounds가 에셋에서 오는데 그 값이 아직 없는 Component(메시 정보가 오기 전)는 저장이 그 에셋을 직접 읽어 계산한다(WSD21, 2.5.1절). 로더가 없거나 아직 읽는 중이라고 점으로 적지 않는다. 저장은 프레임을 돌리며 로드를 기다리지 않는다.
 
 `Standalone` 레벨 인스턴스의 `LevelInstanceActor`는 편집 World에서 안쪽 레벨이 다른 Level이라 자기 root 위치의 점만 가진다. `Embedded` 인스턴스는 쿠킹이 안쪽 행으로 바꾸므로(3.8절) 이 점을 쓰지 않는다. `Standalone` 인스턴스는 쿠킹이 이 행의 bounds를 안쪽 레벨 행 bounds의 합(인스턴스 Transform 적용)으로 바꾼다(3.10절).
 
@@ -132,6 +133,26 @@ bounds 규칙:
 레벨 사본 저장(자동 저장·Tryout)은 사본에만 새 표를 쓴다. 레벨 복제는 행의 `entity`·`references`를 본문과 같은 유도로 바꾸고(`Actor`는 `DuplicatedEntityDomain`, `Placement`는 `DuplicatedPlacementDomain`) 다시 정렬한다. 층을 함께 복제한 묶음이면 `worldLayers`도 사본 id로 바꾼다.
 
 쿠킹은 표를 본문과 대조한다(3.1절). 표가 본문과 다르면(빠진 Actor·배치, 남는 행, 클래스나 참조 다름) 쿠킹은 `CorruptData`로 실패하고 "레벨을 다시 저장하라"는 진단을 낸다. 표를 쿠킹이 다시 계산하지 않는다(조용한 대체 금지 — 쿠킹 World에는 등록된 Component가 없다).
+
+### 2.5.1 아직 읽지 않은 메시의 bounds
+
+메시 정보가 오지 않은 Component는 `Bounds()`의 크기가 0이라 규칙 1에서 빠지고, 행은 root 위치의 점이 된다. 로드가 끝나기 전의 저장·자동 저장·Tryout 사본과, 에셋 로더가 없는 World(명령·도구)의 저장에서 생긴다. 쿠킹은 이 행으로 셀을 정하므로 큰 메시가 작은 셀에 들고 늦게 올라온다. UE는 `AActor::GetStreamingBounds`가 `UStaticMeshComponent::CalcBounds`를 거쳐 메모리에 있는 `UStaticMesh::GetBounds`를 읽으므로 이 상태가 없다.
+
+| 이름 | 모듈 | 하는 일 |
+| --- | --- | --- |
+| `ComponentAssetBoundsSource` | World | 인터페이스. `Find(AssetId, ComponentBounds&)`가 에셋의 지역 bounds를 준다. 모르면 거짓이다 |
+| `SceneComponent::CalcBoundsWith(world, source)` | World | virtual, 기본은 `CalcBounds(world)`. `CalcBounds`와 같은 식이되, 로드 사본이 없는 메시의 지역 bounds를 source에 묻는다 |
+| `AssetBoundsExtension` | AssetRuntime | 에셋 타입 확장(`AssetTypeHooks::extension`). 열린 편집용 대표 에셋에서 지역 bounds 상자를 구하는 함수다. `MeshTools`가 StaticMesh와 SkeletalMesh에 등록한다 |
+
+- StaticMesh·InstancedStaticMesh·Skinned/SkeletalMesh Component가 `CalcBoundsWith`를 재정의하고 `CalcBounds`와 식을 나눠 갖는다. 같은 지역 bounds를 든 메시 정보를 넣은 뒤의 `CalcBounds`와 bit까지 같다.
+- 편집용 패키지의 메시는 `renderData`가 비어 있다(쿠킹이 채운다). 그래서 확장은 원본 LOD 0(쿠킹이 고르는 원본과 같다)의 `Position` 속성만 읽어, 빌드 크기(`buildScale`)를 곱하고 `positiveBoundsExtension`·`negativeBoundsExtension`을 더한 상자를 낸다. 메시를 빌드하지 않는다.
+- 이 상자는 LOD 0을 줄이지 않는 메시에서 쿠킹한 메시의 상자와 같다. LOD 0을 줄이는 메시는 줄이기 전 모양의 상자라 조금 다를 수 있다. 저장할 때 메시 정보가 이미 있으면 쿠킹한 상자를 쓰므로, 이런 메시만 저장 시점에 따라 행이 조금 다르다. 저장마다 모든 메시의 원본을 읽지 않으려고 받아들인다.
+- 로드 사본이 있는 Component는 사본을 쓴다. source에 묻지 않는다.
+- leader를 따르는 skinned는 leader의 `CalcBoundsWith`를 부른다. leader의 메시도 같은 길로 풀린다.
+- 저장은 표를 두 번까지 만든다. 첫 번째 source는 답하지 않고 물어 온 id를 모은다(정렬, 중복 없음). 모인 것이 없으면 그 결과가 표다.
+- 모인 것이 있으면 World 객체를 빌린 범위를 나와 에셋마다 한 번 `EditorPackageSet::Open`하고 확장으로 읽는다. 그 값을 든 source로 표를 다시 만든다. 새로 연 패키지는 `CloseTemporary`로 닫는다. 이미 열린 패키지는 저장하지 않은 편집까지 든 그 객체를 읽는다(편집 World가 보여 줄 크기와 같다).
+- 읽지 못한 에셋(색인에 없음, 손상, 확장 없는 타입, 원본 없는 메시)의 Component는 규칙 1처럼 빠진다. 저장마다 Warning 한 줄로 모아 알린다(에셋 수와 첫 에셋). 저장은 막지 않는다. 메시를 고르지 않은 Component는 알리지 않는다. 할당 실패는 저장 오류다.
+- 다른 Transform으로 편입한 레벨의 shear 갈래(규칙 4)는 월드 상자를 옮긴다. 그 월드 상자도 `CalcBoundsWith`로 구한다.
 
 ## 2.6 스트리밍 소스
 

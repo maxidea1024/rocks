@@ -170,8 +170,12 @@ Result<void> AppendConvex(const BodyShapeElement& element, const physics::BodySh
     }
 
     if constexpr (!physics::RuntimeShapeBuilding) {
-        physics::WarnConvexRejected("runtime hull building is disabled in Release builds", count);
-        return Result<void>::Failure(ErrorCode::Unsupported);
+        // 실행 중에 만든 볼록체는 body도 점으로 만든다(JoltBodyBuild의 convex와 같은 규칙).
+        if (!element.runtimeSource) {
+            physics::WarnConvexRejected("runtime hull building is disabled in Release builds",
+                                        count);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
     }
 
     if (!element.convex) {

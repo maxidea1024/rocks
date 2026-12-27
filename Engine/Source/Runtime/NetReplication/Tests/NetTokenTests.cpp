@@ -173,8 +173,14 @@ TEST(NetToken_AllocationFailuresCanBeReadAgain) {
     CHECK(peer.tokens.Find(700, NetTokenKind::Asset) != nullptr);
 
     // 이름의 정규화를 보다가 실패한 것은 상대의 잘못이 아니다.
+    // 짧은 글자의 판정은 할당하지 않는다.
+    StringBuilder<> longName(system);
+    for (uint32 index = 0; index < 400; ++index) {
+        longName.Append("x\xcc\x81");
+    }
+
     Bits text;
-    text.Form(NetTokenForm::Literal).Text("x\xcc\x81");
+    text.Form(NetTokenForm::Literal).Text(longName.View());
     failing.FailFromAttempt(1);
     CHECK(peer.Read(text, NetTokenKind::Name) == ErrorCode::OutOfMemory);
     CHECK(failing.Attempts() != 0);

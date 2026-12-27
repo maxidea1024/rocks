@@ -250,8 +250,9 @@ void CookedSelfTestShaders::Prepare(const char* project) noexcept {
     AssetDiagnostic failure;
     auto manifest = ReadCookedManifest(allocator_, bytes.View(), &failure);
     if (!manifest) {
-        snprintf(reason_, sizeof(reason_), "the engine cooked manifest is invalid (%s)",
-                 AssetDiagnosticName(failure.code));
+        snprintf(reason_, sizeof(reason_), "the cooked manifest is invalid (%s), cook again: %.*s",
+                 AssetDiagnosticName(failure.code), static_cast<int>(path.View().ByteCount()),
+                 path.View().Data());
         return;
     }
 

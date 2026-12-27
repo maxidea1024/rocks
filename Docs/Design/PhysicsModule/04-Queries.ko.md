@@ -49,7 +49,7 @@ struct QueryFilter {
 | `traceTag`·`ownerTag` | 빈 | 디버그 표시·통계용 이름 |
 | `traceComplex` | 거짓 | 참이면 complex(삼각형) 형상과 판정 |
 | `findInitialOverlaps` | 참 | shape trace 시작점 겹침을 hit로 돌려준다 |
-| `returnFaceIndex` | 거짓 | complex hit의 삼각형 번호 |
+| `returnFaceIndex` | 거짓 | 삼각형 형상 hit의 삼각형 번호를 채운다 |
 | `returnPhysicalMaterial` | 거짓 | hit의 물리 재질·표면 종류(7.1.32절 PH7b3 — 삼각형이면 슬롯 재질) |
 | `ignoreBlocks`·`ignoreTouches` | 거짓 | 막음·겹침 hit를 버린다 |
 | `overlapPerBody` | 거짓 | Rocks 선택. 참이면 overlap이 articulated body를 컴포넌트마다 합치지 않고 body마다 낸다(UE `FOverlapKey` 단위 — 9.8절, ClothSimulation 13.4.9절). `item`은 그대로 multiBodyOverlap일 때만 body 번호다 |
@@ -98,7 +98,7 @@ UE와 같은 규칙이다(`CH/Private/Chaos/CollisionFilterData.cpp:434–513`, 
 | `traceStart`·`traceEnd` | 시작·시도한 끝 |
 | `penetrationDepth` | 시작 겹침의 MTD 깊이(`normal` 방향, cm). MTD를 못 구하면 법선 +Z·깊이 0(UE `CollisionConversions.cpp:617–628`) |
 | `blockingHit`·`startPenetrating` | 막음 여부·시작 겹침 여부. `IsValidBlockingHit` = 막음 && !시작 겹침 |
-| `faceIndex` | complex hit 삼각형 번호(`returnFaceIndex`) |
+| `faceIndex` | 맞은 삼각형의 번호(`returnFaceIndex`일 때만). 삼각형 메시는 원소의 삼각형 번호이고, 형상을 만들며 퇴화·중복 삼각형이 빠지거나 메시가 나뉘어도 바뀌지 않는다(Jolt 삼각형마다 원래 번호를 싣는다 — 삼각형마다 4 byte, UE face remap 테이블과 같은 몫). heightfield는 칸 번호 × 2 + 칸 안 삼각형이다(UE와 같다). 다른 형상은 −1 |
 | `component`·`actor` | 맞은 컴포넌트·Actor(약한 참조). weld 자식은 원래 자식 컴포넌트 |
 | `item`·`myItem` | 번호 body(뼈 body 9.4절·인스턴스 body 13.2절)면 그 `bodyIndex`(UE `Item` — physics asset body 번호·인스턴스 번호), 아니면 −1 |
 | `boneName`·`myBoneName` | 뼈 body의 뼈 이름(인스턴스 body·컴포넌트 body는 None) |

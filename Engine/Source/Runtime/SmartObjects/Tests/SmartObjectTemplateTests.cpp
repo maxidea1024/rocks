@@ -1,5 +1,8 @@
 #include "SmartObjectTestSupport.h"
 
+#include <Base/Compiler.h>
+#include <Core/Math/Color.h>
+#include <Platform/PlatformMath.h>
 #include <SmartObjects/SmartObjectSlotEntrance.generated.h>
 #include <SmartObjects/SmartObjectSlotEntrance.h>
 #include <SmartObjects/SmartObjectSlotLink.generated.h>
@@ -72,6 +75,44 @@ TEST(SmartObjectTemplate_CopiesSlots) {
     CHECK(output.LocalBounds().max == Vec3d(140.0, 40.0, 90.0));
     CHECK(logs.Total() == 0);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 그릴 수 없는 크기는 알리고 기본값으로 그린다. 정의의 잘못은 아니다.
+TEST(SmartObjectTemplate_CopiesTheEditorMark) {
+    ConditionLogs logs;
+    DefinitionScene scene;
+    REQUIRE(scene.Ready());
+    REQUIRE(!MakeOneSlot(scene).IsNull());
+    constexpr float DrawnSize = 25.0f;
+    const float sizes[] = {DrawnSize, 0.0f, -1.0f, platform::PlatformMath::Infinity<float>(),
+                           platform::PlatformMath::QuietNaN<float>()};
+    constexpr usize SizeCount = sizeof(sizes) / sizeof(sizes[0]);
+    for (usize index = 0; index < SizeCount; ++index) {
+        auto* const slot =
+            scene.Get<SmartObjectSlotDefinition>(scene.Slot(static_cast<uint64>(index) + 2));
+        REQUIRE(slot != nullptr);
+        slot->debugColor = Color::Red();
+        slot->debugShape = SmartObjectSlotShape::Rectangle;
+        slot->debugSize = sizes[index];
+    }
+
+    const auto made = scene.Build();
+    REQUIRE(made && made.Value()->Slots().Size() == SizeCount + 1);
+    const Span<const SmartObjectTemplate::Slot> slots = made.Value()->Slots();
+    CHECK(slots[0].mark.color == Color::Yellow() &&
+          slots[0].mark.shape == SmartObjectSlotShape::Circle &&
+          slots[0].mark.size == SmartObjectSlotDefinition::DefaultDebugSize);
+    for (usize index = 1; index < slots.Size(); ++index) {
+        CHECK(slots[index].mark.color == Color::Red() &&
+              slots[index].mark.shape == SmartObjectSlotShape::Rectangle);
+        CHECK(slots[index].mark.size ==
+              (index == 1 ? DrawnSize : SmartObjectSlotDefinition::DefaultDebugSize));
+    }
+
+    CHECK(logs.Total() == SizeCount - 1);
+    CHECK(scene.Issues().IsEmpty());
+}
+#endif
 
 // 자유 값에 섞인 입구·연결·충돌을 적힌 순서대로 모은다.
 TEST(SmartObjectTemplate_ListsEngineSlotData) {
