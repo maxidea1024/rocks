@@ -877,6 +877,11 @@ public:
     Result<void> WriteOverrideResult(const ScriptOverridePlan& plan,
                                      const sparks::VmSyncResult& synced, void* frame) noexcept;
 
+    // 값이 없는 스크립트 함수의 동기 결과(returned.call이 Returned)를 엔진 오류로 옮긴다: 돌려준
+    // 것이 없거나 `Result<void>` 성공이면 None, 실패면 그 Error의 ErrorCode다. 실패: 그런 모양이
+    // 아니거나 범위 밖 Error 코드면 CorruptData다.
+    static Result<ErrorCode> VoidOutcome(const sparks::VmSyncResult& synced) noexcept;
+
     // Sparks 이벤트 `EMIT`의 인자 창(call — OnScriptEventEmitted의 창)을 발행 frame에 쓴다(13장
     // 17.6–17.7절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
     // parameters 배치로 construct된 칸이고 ops는 그 값 연산이다. event는 원인 로그의 이름이다.

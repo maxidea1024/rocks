@@ -423,6 +423,21 @@ constexpr ErrorCase ScriptErrorCodes[] = {
     {ErrorCode::DependencyFailed, sparks::VmScriptError::Failed},
 };
 
+// Sparks `Result`의 코드(0은 성공)를 엔진 오류로 옮긴다. 대응이 없는 코드는 CorruptData다.
+Result<ErrorCode> ErrorOfResultCode(uint64 code) noexcept {
+    if (code == 0) {
+        return Result<ErrorCode>::Success(ErrorCode::None);
+    }
+
+    for (const ErrorCase& entry : ScriptErrorCodes) {
+        if (sparks::VmErrorResultCode(entry.script) == code) {
+            return Result<ErrorCode>::Success(entry.code);
+        }
+    }
+
+    return Result<ErrorCode>::Failure(ErrorCode::CorruptData);
+}
+
 // 값 형식이 수학 미러면 그 테이블 항목이다(12절 EI2f4).
 const script_math::MathMirror* MirrorOf(const ValueType& type) noexcept {
     return type.kind == ValueKind::Struct ? script_math::FindMathMirror(type.type) : nullptr;
@@ -2323,6 +2338,16 @@ Result<void> ScriptHost::PlanShape(const FunctionSchema& function, const Runtime
     return Out::Success();
 }
 
+Result<ErrorCode> ScriptHost::VoidOutcome(const sparks::VmSyncResult& synced) noexcept {
+    if (synced.slots == 0) {
+        return Result<ErrorCode>::Success(ErrorCode::None);
+    }
+
+    return synced.slots == 1 && synced.bank == ScalarBank
+               ? ErrorOfResultCode(synced.values[0])
+               : Result<ErrorCode>::Failure(ErrorCode::CorruptData);
+}
+
 Result<void> ScriptHost::WriteOverrideResult(const ScriptOverridePlan& plan,
                                              const sparks::VmSyncResult& synced,
                                              void* frame) noexcept {
@@ -2370,18 +2395,16 @@ Result<void> ScriptHost::WriteOverrideResult(const ScriptOverridePlan& plan,
         }
 
         auto* error = reinterpret_cast<ErrorCode*>(bytes + plan.functionOps->errorOffset);
-        if (code != 0) {
-            for (const ErrorCase& entry : ScriptErrorCodes) {
-                if (sparks::VmErrorResultCode(entry.script) == code) {
-                    *error = entry.code;
-                    return Out::Success();
-                }
-            }
-
-            return Out::Failure(ErrorCode::CorruptData);
+        auto converted = ErrorOfResultCode(code);
+        if (!converted) {
+            return Out::Failure(converted.Error());
         }
 
-        *error = ErrorCode::None;
+        *error = converted.Value();
+        if (code != 0) {
+            return Out::Success();
+        }
+
         if (result.kind == ValueKind::Opaque) {
             return slots.IsEmpty() ? Out::Success() : Out::Failure(ErrorCode::CorruptData);
         }

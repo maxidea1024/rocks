@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/ScriptValueNames.h>
 
@@ -1155,6 +1156,72 @@ ExternalInvokeOutcome ScriptRuntime::RunOverride(detail::ScriptClassRecord& reco
 
     return ExternalInvokeOutcome{true, ErrorCode::None};
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+EditorButtonOutcome ScriptRuntime::PressEditorButton(detail::ScriptClassRecord& record,
+                                                     ObjectHandle handle,
+                                                     const Guid& function) noexcept {
+    const auto refused = [](ErrorCode error) noexcept { return EditorButtonOutcome{false, error}; };
+    // 버튼은 에디터가 누른다. 스크립트가 도는 중(중첩)이면 그 실행이 끝난 뒤의 일이다.
+    if (session_.Running() || syncNesting != 0) {
+        return refused(ErrorCode::Busy);
+    }
+
+    const bool editorCall = editMode_ == ScriptEditMode::World && host_.Bound() &&
+                            host_.Registry().InEditorScriptScope();
+    if (EditMode() && !editorCall) {
+        return refused(ErrorCode::WrongContext);
+    }
+
+    for (const detail::ScriptClassRecord* frozen : ending_) {
+        if (frozen == &record) {
+            return refused(ErrorCode::Busy);
+        }
+    }
+
+    auto encoded = host_.ToVm(handle);
+    if (!encoded) {
+        return refused(encoded.Error());
+    }
+
+    const uint32 instance = session_.Find(encoded.Value());
+    if (instance == sparks::NoBytecodeIndex || instances_.Find(encoded.Value()) == nullptr) {
+        return refused(ErrorCode::NotReady);
+    }
+
+    const StringView member = detail::FindScriptButton(record, function);
+    uint32 body = sparks::NoBytecodeIndex;
+    const detail::ScriptClassRecord* target =
+        member.IsEmpty() ? nullptr : detail::FindScriptMethod(record, member, body);
+    if (target == nullptr) {
+        return refused(ErrorCode::NotFound);
+    }
+
+    ScriptLifecycleEntry boundary(*this);
+    auto synced = [&]() noexcept {
+        SyncNestingScope nesting;
+        return session_.CallSync(instance, *target->module, body, Span<const uint64>(),
+                                 Span<const uint64>(), Span<sparks::VmBuffer* const>());
+    }();
+    if (!synced) {
+        Log::Error(LogScriptLifecycle,
+                   "Sparks editor button {Class}.{Function} could not be called ({Error})",
+                   record.name.View(), member, ErrorCodeName(synced.Error()));
+        return refused(synced.Error());
+    }
+
+    // fault의 원인은 session fault 로그에 있다.
+    sparks::VmSyncResult& returned = synced.Value();
+    if (returned.call.skipped || returned.call.outcome != sparks::VmOutcome::Returned) {
+        session_.ReleaseSyncResult(returned);
+        return refused(ErrorCode::DependencyFailed);
+    }
+
+    const auto outcome = ScriptHost::VoidOutcome(returned);
+    session_.ReleaseSyncResult(returned);
+    return outcome ? EditorButtonOutcome{true, outcome.Value()} : refused(outcome.Error());
+}
+#endif
 
 Result<void> ScriptRuntime::RunSnippet(UniquePtr<sparks::BytecodeModule> code, uint64 instructions,
                                        ScriptSnippetOutcome& out,
