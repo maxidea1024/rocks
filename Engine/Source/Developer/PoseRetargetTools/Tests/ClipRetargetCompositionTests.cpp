@@ -101,7 +101,7 @@ void FillSettings(ClipRetargetBatchScene& scene, AnimationComposition& compositi
     composition.syncSlot = section.linkSlot;
     scene.ready = scene.ready && composition.eventTracks.TryPushBack(name("First")).IsOk() &&
                   composition.eventTracks.TryPushBack(name("Second")).IsOk() &&
-                  composition.events.TryPushBack(event).IsOk() &&
+                  composition.events.TryPushBack(Move(event)).IsOk() &&
                   composition.sections.TryPushBack(section).IsOk() &&
                   composition.curves.TryPushBack(Move(curve)).IsOk();
 }
