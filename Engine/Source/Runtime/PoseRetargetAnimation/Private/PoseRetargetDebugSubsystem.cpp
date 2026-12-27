@@ -257,9 +257,9 @@ void PoseRetargetDebugSubsystem::AddMeshes(ObjectHandle actor,
                 component, [&](const SkeletalMeshComponent& mesh) noexcept {
                     isShown = giver == nullptr || giver->GivesTo(mesh);
                 });
-            // 컴포넌트 둘이 한 메시를 그리려 할 수 있다.
-            for (const ObjectHandle known : meshes_) {
-                isShown = isShown && known != component;
+            // 컴포넌트 둘이 한 메시를 그리려 할 수 있다. 모두 그릴 때는 메시마다 한 번만 온다.
+            for (usize index = 0; isShown && giver != nullptr && index < meshes_.Size(); ++index) {
+                isShown = meshes_[index] != component;
             }
 
             if (isShown) {

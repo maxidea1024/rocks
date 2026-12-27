@@ -176,7 +176,8 @@ RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
 
 Result<void> RetargetRunner::Describe(RetargetRunInfo& out) const noexcept {
     out.Clear();
-    if (!hasRun_) {
+    // 옮겨 간 러너는 연결이 없다.
+    if (!hasRun_ || binding_.Get() == nullptr) {
         return Result<void>::Success();
     }
 

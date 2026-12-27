@@ -27,7 +27,9 @@ constexpr StringView Schema =
 { "name": "Component", "id": @{Component}, "kind": "object" },
 { "name": "SceneComponent", "id": @{SceneComponent}, "kind": "object", "base": "Component" },
 { "name": "SkeletalMeshComponent", "id": @{SkeletalMeshComponent}, "kind": "object", "base": "SceneComponent" },
+{ "name": "PoseRetarget", "id": @{PoseRetarget}, "kind": "asset" },
 { "name": "PoseRetargetComponent", "id": @{PoseRetargetComponent}, "kind": "object", "base": "Component", "functions": [
+  { "name": "SetRetarget", "id": @{PoseRetargetComponent:SetRetarget}, "parameters": [{"name": "retarget", "type": "Soft<PoseRetarget>?"}], "returns": "Result<void>" },
   { "name": "SetSourceMesh", "id": @{PoseRetargetComponent:SetSourceMesh}, "parameters": [{"name": "mesh", "type": "SkeletalMeshComponent?"}] },
   { "name": "SetTargetMesh", "id": @{PoseRetargetComponent:SetTargetMesh}, "parameters": [{"name": "mesh", "type": "SkeletalMeshComponent?"}] },
   { "name": "SetGround", "id": @{PoseRetargetComponent:SetGround}, "parameters": [{"name": "ground", "type": "SceneComponent?"}] },
@@ -47,6 +49,7 @@ constexpr StringView Text =
     R"spark(class Giver : Actor {
     var Target: PoseRetargetComponent? = null;
     var Mesh: SkeletalMeshComponent? = null;
+    var Given: Soft<PoseRetarget>? = null;
     var Checks: int32 = 0;
     // 처음 틀린 확인의 번호다. 0이면 모두 맞았다.
     var Failed: int32 = 0;
@@ -73,6 +76,7 @@ constexpr StringView Text =
         Expect(retarget.SetProfiles(["Armed"]).Error != null);
         Expect(retarget.ResetProfiles().Error != null);
         Expect(!retarget.IsRetargetLoadPending());
+        Expect(retarget.SetRetarget(Given).Error == null);
         retarget.SetSourceMesh(Mesh);
         retarget.SetTargetMesh(Mesh);
         retarget.SetGround(Mesh);
@@ -86,6 +90,10 @@ class Releaser : Actor {
     on Start() {
         let retarget = Target ?? return;
         retarget.ClearGameValues();
+        if (retarget.SetRetarget(null).Error != null) {
+            return;
+        }
+
         retarget.SetSourceMesh(null);
         retarget.SetTargetMesh(null);
         retarget.SetGround(null);
@@ -94,8 +102,11 @@ class Releaser : Actor {
 }
 )spark";
 
-constexpr StringView Names[] = {"Giver",        "Giver.Target", "Giver.Mesh",     "Giver.Checks",
-                                "Giver.Failed", "Releaser",     "Releaser.Target"};
+constexpr StringView Names[] = {"Giver",        "Giver.Target", "Giver.Mesh", "Giver.Given",
+                                "Giver.Checks", "Giver.Failed", "Releaser",   "Releaser.Target"};
+
+// 스크립트가 줄 에셋이다. World가 에셋을 읽지 않으므로 없는 것이어도 된다.
+constexpr AssetId GivenAsset{Guid{0x5052474956454eull, 1}};
 
 constexpr NamedProgram RetargetProgram{Text, Names};
 
@@ -127,7 +138,8 @@ struct ScriptedRetarget {
         const auto made = world->SpawnActorDeferred(program.ClassId(className));
         const bool isStarted =
             made && SetReference(made.Value(), className, ".Target", retarget) &&
-            (className != "Giver" || SetReference(made.Value(), className, ".Mesh", mesh)) &&
+            (className != "Giver" ||
+             (SetReference(made.Value(), className, ".Mesh", mesh) && SetAsset(made.Value()))) &&
             world->FinishSpawning(made.Value());
         CHECK(isStarted);
         for (int frame = 0; frame < StartFrames; ++frame) {
@@ -202,6 +214,14 @@ private:
         return true;
     }
 
+    bool SetAsset(ObjectHandle giver) noexcept {
+        FieldValue value(allocator);
+        value.kind = ValueKind::SoftObjectReference;
+        value.guid = GivenAsset.value;
+        return test::script_runtime::SetFieldValue(world->Objects(), world->Access(), giver,
+                                                   program.IdOf("Giver.Given"), value);
+    }
+
     bool SetReference(ObjectHandle actor, StringView className, StringView field,
                       ObjectHandle target) noexcept {
         StringBuilder<64> name(allocator);
@@ -224,7 +244,7 @@ TEST(PoseRetargetScript_GivesAndClearsValues) {
     REQUIRE(scene.ready);
     const ObjectHandle giver = scene.Start("Giver");
     CHECK(scene.FieldIs(giver, "Giver.Failed", 0));
-    CHECK(scene.FieldIs(giver, "Giver.Checks", 11));
+    CHECK(scene.FieldIs(giver, "Giver.Checks", 12));
     const auto nameOf = [&](StringView text) noexcept {
         const auto found = scene.names.TryFind(text);
         return found ? found.Value() : Name{};
@@ -246,7 +266,7 @@ TEST(PoseRetargetScript_GivesAndClearsValues) {
             CHECK(is(2, RetargetGameValue::Vector(nameOf("Aim"), Vec3d(1.0, 2.0, 3.0))));
             CHECK(is(3, RetargetGameValue::Rotation(nameOf("Lean"), Quatd(0.0, 0.0, 1.0, 0.0))));
             CHECK(c.sourceMesh.Handle() == scene.mesh && c.targetMesh.Handle() == scene.mesh);
-            CHECK(c.drawsRetarget);
+            CHECK(c.drawsRetarget && c.GetRetarget().asset == GivenAsset);
         }));
     // 지우려고 찾은 이름은 pool에 넣지 않는다.
     CHECK(!scene.names.TryFind("NeverHeard"));
@@ -256,6 +276,7 @@ TEST(PoseRetargetScript_GivesAndClearsValues) {
         scene.retarget, [&](PoseRetargetComponent& c) noexcept {
             CHECK(c.GameValues().IsEmpty() && c.sourceMesh.Handle().IsNull());
             CHECK(c.targetMesh.Handle().IsNull() && !c.drawsRetarget);
+            CHECK(c.GetRetarget().asset.IsNull());
         }));
 }
 

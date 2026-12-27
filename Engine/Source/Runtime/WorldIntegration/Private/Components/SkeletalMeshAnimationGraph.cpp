@@ -605,13 +605,14 @@ void SkeletalMeshComponent::WaitForAnimationInputs(
 
         const auto linked =
             world.AddTickPrerequisite(self, TickPoint{added}, TickEdgeSource::Framework);
-        // Tick하지 않는 컴포넌트는 기다릴 것이 없다. Tick을 켜면 그때 건다.
-        if (!linked && linked.Error() == ErrorCode::InvalidArgument) {
+        if (linked) {
+            (void)linkedInputs.Add(added);
             continue;
         }
 
-        (void)linkedInputs.Add(added);
-        if (!linked) {
+        // 걸지 못한 것은 다음 평가에서 다시 건다. Tick하지 않는 컴포넌트는 기다릴 것이 없고, Tick을
+        // 켜면 그때 걸린다.
+        if (linked.Error() != ErrorCode::InvalidArgument) {
             Log::Warning(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
                          "Skinned mesh {Mesh} could not wait for component #{Component} that its "
                          "animation graph reads: {Error}",

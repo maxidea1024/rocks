@@ -8,6 +8,53 @@ namespace pose_retarget_component_tests {
 
 using namespace pose_retarget_world_test;
 
+// waits를 모두 기다리게 하는 컴포넌트다.
+class CrowdedComponent final : public PoseRetargetComponent {
+    ROCKS_NATIVE_TYPE(CrowdedComponent, PoseRetargetComponent, 0x6d1f0c8ae2b94735ull,
+                      0x8b47d3e95a106cf2ull)
+
+public:
+    explicit CrowdedComponent(Allocator& allocator) noexcept
+        : PoseRetargetComponent(allocator), waits(allocator) {
+    }
+
+    void ProvideTickPrerequisites(const SkeletalMeshComponent&,
+                                  AnimationTickPrerequisites& out) noexcept override {
+        for (const ObjectHandle wait : waits) {
+            (void)out.Add(wait);
+        }
+    }
+
+    Array<ObjectHandle> waits;
+};
+
+struct CrowdedScene : GivenScene {
+    CrowdedScene() noexcept {
+        auto registeredType = RegisterNativeClass<CrowdedComponent>(types);
+        ready = ready && registeredType && world->DestroyComponent(retarget);
+        if (registeredType) {
+            token = registeredType.Value();
+        }
+
+        const auto added = ready ? world->AddComponent<CrowdedComponent>(OwnerOf(target))
+                                 : Result<ObjectHandle>::Failure(ErrorCode::NotReady);
+        ready = added.IsOk();
+        crowded = added ? added.Value() : ObjectHandle{};
+        if (ready) {
+            SetSource(crowded, body);
+        }
+    }
+
+    ~CrowdedScene() {
+        CHECK(world->Shutdown());
+        world.Reset();
+        CHECK(types.Unregister(token));
+    }
+
+    TypeRegistrationToken token;
+    ObjectHandle crowded;
+};
+
 // --- 메시 ---
 
 TEST(PoseRetargetComponent_FollowsAnotherActorInTheSameFrame) {
@@ -194,6 +241,61 @@ TEST(PoseRetargetComponent_SourcesCanBeAttachedToTheTarget) {
     REQUIRE(scene.Attach(scene.body, scene.target));
     scene.Frame(2);
     CHECK(scene.Waits(scene.body, scene.target) && !scene.WaitsFor(scene.body));
+}
+
+// 사이에 낀 컴포넌트를 떼도 원본이던 메시를 놓아준다. 그 메시를 대상에 붙이면 순서가 뒤집힌다.
+TEST(PoseRetargetComponent_DetachingAMiddleComponentLetsGo) {
+    GivenScene scene(TargetOptions{});
+    REQUIRE(scene.ready);
+    scene.SetSource(scene.retarget, {});
+    const auto middle = scene.world->AddComponent<SceneComponent>(scene.OwnerOf(scene.target));
+    REQUIRE((middle && scene.Attach(middle.Value(), scene.body) &&
+             scene.Attach(scene.target, middle.Value())));
+    scene.Frame(2);
+    CHECK(scene.WaitsFor(scene.body));
+
+    REQUIRE(scene.With<SceneComponent>(middle.Value(),
+                                       [](SceneComponent& c) noexcept { return c.Detach(); }));
+    REQUIRE(scene.Attach(scene.body, scene.target));
+    scene.Frame(2);
+    CHECK(!scene.WaitsFor(scene.body) && scene.Waits(scene.body, scene.target));
+    CHECK(scene.IsReferencePose());
+}
+
+// 너무 많으면 앞의 것만 기다리고 한 번 알린다.
+TEST(PoseRetargetComponent_WaitsForTheFirstEight) {
+    test::script_world::Logs logs;
+    CrowdedScene scene;
+    REQUIRE(scene.ready);
+    constexpr usize Most = AnimationTickPrerequisites::MaxComponents;
+    Array<ObjectHandle> meshes(scene.allocator);
+    for (usize index = 0; index < Most + 2; ++index) {
+        REQUIRE(meshes.TryPushBack(scene.AddMesh(scene.AddActor())));
+    }
+
+    const auto wait = [&](Span<const ObjectHandle> waits) noexcept {
+        CHECK(scene.world->With<CrowdedComponent>(scene.crowded, [&](CrowdedComponent& c) noexcept {
+            c.waits.Clear();
+            CHECK(c.waits.TryAppend(waits));
+        }));
+        scene.Frame(2);
+    };
+    const auto before = logs.Warnings();
+    wait(meshes.View().Slice(0, Most));
+    CHECK(logs.Warnings() == before);
+    wait(meshes.View());
+    CHECK(logs.Warnings() == before + 1 && logs.Contains("waits for only 8 of the components"));
+    for (usize index = 0; index < meshes.Size(); ++index) {
+        CHECK(scene.WaitsFor(meshes[index]) == (index < Most));
+    }
+
+    // 앞의 것이 빠지면 뒤의 것이 들어온다.
+    const auto beforeLast = logs.Warnings();
+    wait(meshes.View().Slice(2, Most));
+    CHECK(logs.Warnings() == beforeLast);
+    for (usize index = 0; index < meshes.Size(); ++index) {
+        CHECK(scene.WaitsFor(meshes[index]) == (index >= 2));
+    }
 }
 
 // 그래프를 멈추면 원본을 기다리지 않는다.
