@@ -1,150 +1,9 @@
-#include "../Private/PoseRetargetAnimationSettings.h"
-#include "RetargetNodeTestScene.h"
-
-#include <IkRigAnimation/Tests/IkRigComponentTestScene.h>
-#include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
+#include "RetargetWorldTestScene.h"
 
 // World에서 다른 메시에 붙은 메시가 그 자세를 옮겨 받는지 본다(Docs/Design/PoseRetarget 5.3·5.6절).
 namespace pose_retarget_node_world_tests {
 
-using namespace ik_rig_component_test;
-using pose_retarget_node_test::FollowLog;
-using pose_retarget_node_test::FollowStep;
-
-constexpr AssetId TargetGraphAsset{Guid{0x5052544700000000ull, 1}};
-
-struct TargetOptions {
-    // 대상의 그래프를 후처리로 재생한다. 그러면 본 그래프는 없다.
-    bool isPostProcess = false;
-};
-
-// 원본은 IK 목표로 arm을 마음대로 움직이는 메시(ComponentScene)이고, 대상은 그 자세를
-// FollowStep으로 받는 메시다. 대상을 먼저 만들므로 순서를 정하지 않으면 한 프레임 늦는다.
-struct WorldScene : ComponentScene {
-    explicit WorldScene(const TargetOptions& chosen = {}) noexcept : log(allocator) {
-        ready = ready && RegisterPoseRetargetAnimationSettings(*settings.context) &&
-                settings.context->Sync() &&
-                nodes.Register(PoseRetargetAnimationNodeType(), ModuleLease()).IsOk();
-        targetGraph = ready ? MakeTargetGraph(chosen) : SharedPtr<const AnimationGraphShared>();
-        ready = ready && targetGraph;
-        target = ready ? AddTarget(chosen) : ObjectHandle{};
-        body = ready ? AddMesh(AddActor()) : ObjectHandle{};
-        rig = ready ? AddRig(OwnerOf(body)) : ObjectHandle{};
-        ready = ready && !target.IsNull() && !body.IsNull() && !rig.IsNull();
-    }
-
-    ObjectHandle OwnerOf(ObjectHandle component) noexcept {
-        ObjectHandle owner;
-        CHECK(With<SkeletalMeshComponent>(component, [&](SkeletalMeshComponent& c) noexcept {
-            owner = c.GetOwner();
-            return true;
-        }));
-        return owner;
-    }
-
-    bool Attach(ObjectHandle child, ObjectHandle parent) noexcept {
-        return With<SceneComponent>(child,
-                                    [&](SceneComponent& c) noexcept { return c.AttachTo(parent); });
-    }
-
-    // 원본의 arm을 place에 두고 한 프레임 돈다.
-    void MoveSource(const Vec3d& place) noexcept {
-        CHECK(SetGoal(rig, GoalAt("hand", place)));
-        Frame();
-    }
-
-    bool Follows(const Vec3d& place) noexcept {
-        return IsNear(Arm(target), place + FollowStep::Shift);
-    }
-
-    bool IsReferencePose() noexcept {
-        return IsNear(Arm(target), ReferenceArm);
-    }
-
-    // 후처리로 재생하면 본 그래프는 없다.
-    ObjectHandle AddTarget(const TargetOptions& chosen) noexcept {
-        const ObjectHandle owner = AddActor();
-        const auto added = world->AddComponent<SkeletalMeshComponent>(owner);
-        SoftObjectRef<SkinnedAsset> mesh(allocator);
-        SoftObjectRef<AnimationGraph> reference(allocator);
-        const auto loaded = assets.ReadWithLods(allocator, 1, 0, mesh_fixture::SkeletonAsset);
-        const bool isMade =
-            added && loaded && mesh.TryAssign(mesh_fixture::VillainAsset, {}) &&
-            reference.TryAssign(TargetGraphAsset, {}) &&
-            With<SkeletalMeshComponent>(
-                added.Value(),
-                [&](SkeletalMeshComponent& c) noexcept {
-                    if (!c.SetSkinnedAsset(mesh) ||
-                        !c.ApplyLoadedSkinnedMesh(mesh_fixture::VillainAsset, loaded)) {
-                        return false;
-                    }
-
-                    return chosen.isPostProcess
-                               ? c.SetPostProcessGraph(reference) &&
-                                     c.ApplyLoadedPostProcessGraph(TargetGraphAsset, targetGraph)
-                               : c.SetAnimationGraph(reference) &&
-                                     c.ApplyLoadedAnimationGraph(TargetGraphAsset, targetGraph);
-                }) &&
-            With<Actor>(owner,
-                        [&](Actor& a) noexcept { return a.SetRootComponent(added.Value()); });
-        CHECK(isMade);
-        return isMade ? added.Value() : ObjectHandle{};
-    }
-
-    // 출력 <- Pose Retarget(부모 메시)이다.
-    // 후처리면 입력 자세와 섞되 리타깃만 보인다.
-    SharedPtr<const AnimationGraphShared> MakeTargetGraph(const TargetOptions& chosen) noexcept {
-        auto made = SharedPtr<AnimationGraphShared>::TryMake(allocator, allocator);
-        auto retarget = SharedPtr<RetargetTemplate>::TryMake(allocator, allocator);
-        auto step = FollowStep::Make(log, allocator);
-        if (!made || !retarget || !step ||
-            !retarget.Value()->steps.TryPushBack({.step = Move(step.Value())})) {
-            return {};
-        }
-
-        auto asset = SharedPtr<PoseRetargetNodeAsset>::TryMake(
-            allocator, SharedPtr<const RetargetTemplate>(Move(retarget.Value())),
-            Array<PoseRetargetNodeAsset::GameValue>(allocator));
-        AnimationGraphShared& data = *made.Value();
-        data.skeleton = mesh_fixture::SkeletonAsset;
-        TableBuilder t(allocator);
-        if (!asset ||
-            !data.nodeAssets.TryPushBack(
-                SharedPtr<const AnimationNodeAsset>(Move(asset.Value()))) ||
-            !t.tables.references.TryPushBack(
-                AnimationReference{AnimationReferenceKind::NodeAsset, NodeAssetGuid(0)})) {
-            return {};
-        }
-
-        (void)t.Pose(AnimationOutputNodeKey, {1});
-        if (chosen.isPostProcess) {
-            (void)t.Pose(AnimationTwoWayBlendNodeKey, {3, 2}, {t.Constant(0.0f)});
-            AddInputPose(t);
-        }
-
-        (void)t.Pose(PoseRetargetNodeKey, {});
-        t.Properties<AnimationPoseRetargetProperties>([](NodePropertyWriter& writer) noexcept {
-            return writer.WriteGuid("retarget", NodeAssetGuid(0));
-        });
-        auto program = LinkAnimationProgram(t.tables, nodes, assets.names, allocator);
-        CHECK(program);
-        if (!program) {
-            return {};
-        }
-
-        data.program = Move(program.Value());
-        return SharedPtr<const AnimationGraphShared>(Move(made.Value()));
-    }
-
-    FollowLog log;
-    SharedPtr<const AnimationGraphShared> targetGraph;
-    ObjectHandle target;
-    // 원본의 메시와 그것을 움직이는 목표다.
-    ObjectHandle body;
-    ObjectHandle rig;
-};
-
-constexpr Vec3d Places[] = {Vec3d(12.0, 5.0, 7.0), Vec3d(-3.0, 8.0, 2.0), Vec3d(4.0, 0.0, -6.0)};
+using namespace pose_retarget_world_test;
 
 // 원본의 자세를 같은 프레임에 받는다. 사이에 Tick하지 않는 컴포넌트가 있어도 같다.
 TEST(PoseRetargetWorld_FollowsInTheSameFrame) {
@@ -276,6 +135,37 @@ TEST(PoseRetargetWorld_GivesTheMotionOfTheTarget) {
     CHECK(IsNear(scene.log.motion.translation, Vec3d(-20.0, 0.0, 0.0)));
     scene.Frame();
     CHECK(IsNear(scene.log.motion.translation, Vec3d::Zero()));
+}
+
+// 부착 관계를 뒤집어도 자식이 부모를 기다린다. 앞의 순서가 남으면 새 순서와 순환한다.
+TEST(PoseRetargetWorld_ReversedAttachmentsKeepTheOrder) {
+    test::script_world::Logs logs;
+    WorldScene scene;
+    REQUIRE((scene.ready && scene.Attach(scene.target, scene.body)));
+    scene.Frame(2);
+    const auto before = logs.Warnings();
+    REQUIRE(scene.With<SceneComponent>(
+        scene.target, [](SceneComponent& c) noexcept { return c.Detach().IsOk(); }));
+    REQUIRE(scene.Attach(scene.body, scene.target));
+    scene.Frame();
+    CHECK(logs.Warnings() == before + 1);
+    CHECK(logs.Contains("not attached to a skeletal mesh"));
+    // 부착의 순서와 같은 방향이라 순환하지 않는다.
+    CHECK(scene.world->AddTickPrerequisite({scene.body}, {scene.target}));
+}
+
+// 자세를 읽는 그래프를 멈추면 부모를 기다리지 않는다.
+TEST(PoseRetargetWorld_StoppedGraphsWaitForNothing) {
+    WorldScene scene;
+    REQUIRE((scene.ready && scene.Attach(scene.target, scene.body)));
+    scene.Frame(2);
+    REQUIRE(scene.With<SkeletalMeshComponent>(scene.target, [&](SkeletalMeshComponent& c) noexcept {
+        return c.SetAnimationGraph(SoftObjectRef<AnimationGraph>(scene.allocator));
+    }));
+    scene.Frame();
+    REQUIRE(scene.With<SceneComponent>(
+        scene.target, [](SceneComponent& c) noexcept { return c.Detach().IsOk(); }));
+    CHECK(scene.world->AddTickPrerequisite({scene.body}, {scene.target}));
 }
 
 } // namespace pose_retarget_node_world_tests

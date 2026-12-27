@@ -308,9 +308,12 @@ TEST(RetargetIk_TurnsTheWholeIkOff) {
     CHECK(scene.reach.forgets == 1);
     CHECK(probe.forgets == 1);
 
-    // 지난 시간이 없으면 솔버의 기억을 바꾸지 않는다.
-    input.isIkEnabled = true;
+    // 지난 시간이 없으면 솔버의 기억을 바꾸지도 지우지도 않는다.
     input.deltaSeconds = 0.0;
+    (void)scene.Run(input);
+    CHECK(scene.reach.forgets == 1);
+    CHECK(probe.forgets == 1);
+    input.isIkEnabled = true;
     (void)scene.Run(input);
     CHECK(scene.reach.solves == 2);
     CHECK(!scene.reach.updatesMemory);
@@ -331,6 +334,7 @@ TEST(RetargetIk_RestsGoalStepsAboveTheirLod) {
     const Array<Transform3f> component = scene.source.PoseComponent();
     RetargetInput input;
     input.source = component.View();
+    input.deltaSeconds = 0.1;
     for (const uint32 lod : {0u, 1u, 2u, 3u}) {
         input.lod = lod;
         (void)scene.Run(input);
@@ -343,6 +347,11 @@ TEST(RetargetIk_RestsGoalStepsAboveTheirLod) {
     CHECK(always.runs == 4);
     CHECK(always.boneMoves == 4);
     CHECK(always.forgets == 0);
+
+    // 시간이 가지 않은 프레임에 쉬면 기억을 남긴다.
+    input.deltaSeconds = 0.0;
+    (void)scene.Run(input);
+    CHECK(low.runs == 2 && low.forgets == 2);
 }
 
 // 쉬는 목표 step은 빠지고, 까닭에는 목록에서의 번호가 남는다.

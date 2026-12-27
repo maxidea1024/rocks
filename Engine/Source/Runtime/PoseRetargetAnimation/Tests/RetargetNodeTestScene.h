@@ -174,7 +174,8 @@ struct RetargetNodeScene : PlayScene {
         }
 
         auto asset = SharedPtr<PoseRetargetNodeAsset>::TryMake(
-            Memory(), SharedPtr<const RetargetTemplate>(Move(made.Value())), Move(known));
+            Memory(), ObjectHandle{}, SharedPtr<const RetargetTemplate>(Move(made.Value())),
+            Move(known));
         return asset &&
                nodeAssets.TryPushBack(SharedPtr<const AnimationNodeAsset>(Move(asset.Value())));
     }

@@ -14,6 +14,7 @@
 
 namespace rocks {
 
+class NamePool;
 class PoseSkeleton;
 
 // 대상 메시 하나와 원본 메시들의 연결이다(Docs/Design/PoseRetarget 5.3절). 같은 그래프와 메시를
@@ -29,12 +30,13 @@ public:
         : allocator_(allocator), sources_(allocator) {
     }
 
-    // retarget을 source와 target에 연결한 것이다. 둘은 비어 있지 않아야 한다. target은 언제나 같은
-    // 메시여야 한다. 새로 만들면 쓰지 못하는 사슬과 step을 로그로 알린다. 오류:
-    // RetargetBindingSet::Find와 같다.
+    // retarget을 source와 target에 연결한 것이다. source가 비어 있으면 target이 원본이기도 하다
+    // (자기 자세를 고칠 때). target은 언제나 같은 메시여야 한다. 새로 만들면 쓰지 못하는 사슬과
+    // step을 로그로 알리고, 본 이름은 names에서 찾는다. 오류: RetargetBindingSet::Find와 같다.
     Result<SharedPtr<const RetargetBinding>> Find(const SharedPtr<const RetargetTemplate>& retarget,
                                                   const SharedPtr<const SkinnedMeshShared>& source,
-                                                  const PoseSkeleton& target) noexcept;
+                                                  const PoseSkeleton& target,
+                                                  NamePool& names) noexcept;
 
 private:
     struct Source {

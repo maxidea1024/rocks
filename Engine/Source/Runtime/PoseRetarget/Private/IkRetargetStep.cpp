@@ -264,7 +264,10 @@ bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
     const bool isMoved = MoveGoalBones(frame, own);
     if (!frame.isIkEnabled) {
         // 쉬는 동안의 움직임을 보지 못했으므로, 다시 풀 때는 새로 시작한다.
-        own.Forget();
+        if (frame.deltaSeconds > 0.0) {
+            own.Forget();
+        }
+
         return isMoved;
     }
 

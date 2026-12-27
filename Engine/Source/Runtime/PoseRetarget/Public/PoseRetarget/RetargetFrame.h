@@ -18,7 +18,8 @@ struct RetargetFrame {
     // 대상의 pose다. 앞 step들의 결과다.
     IkPose& target;
     RetargetPelvisMotion pelvis = {};
-    // 앞 프레임에서 지난 시간이다(초). 0이면 기억을 바꾸지 않는다.
+    // 앞 프레임에서 지난 시간이다(초). 0이면 기억을 바꾸지도 지우지도 않는다. 자세를 물어보기만
+    // 하는 때일 수 있다.
     double deltaSeconds = 0.0;
     // RetargetInput의 것이다. componentMotion은 유한하고 크기가 1이다.
     Span<const RetargetCurve> curves = {};

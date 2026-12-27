@@ -13,11 +13,10 @@ namespace rocks {
 
 namespace {
 
-void WarnIssues(const RetargetBinding& binding, NamePool* names) noexcept {
+void WarnIssues(const RetargetBinding& binding, NamePool& names) noexcept {
     const StringView retarget = binding.Template().name.View();
     for (const RetargetBindIssue& issue : binding.Issues()) {
-        auto name = names != nullptr ? names->Acquire(issue.name)
-                                     : Result<NameLease>::Failure(ErrorCode::NotFound);
+        const auto name = names.Acquire(issue.name);
         const StringView text = name ? name.Value().View() : StringView("?");
         const char* const problem = DescribeRetargetBindIssue(issue.kind);
         if (issue.step == RetargetBindIssue::NoStep) {
@@ -36,7 +35,7 @@ void WarnIssues(const RetargetBinding& binding, NamePool* names) noexcept {
 Result<SharedPtr<const RetargetBinding>>
 RetargetMeshBindings::Find(const SharedPtr<const RetargetTemplate>& retarget,
                            const SharedPtr<const SkinnedMeshShared>& source,
-                           const PoseSkeleton& target) noexcept {
+                           const PoseSkeleton& target, NamePool& names) noexcept {
     using Found = Result<SharedPtr<const RetargetBinding>>;
     platform::LockGuard guard(lock_);
     auto opened = Open(source);
@@ -45,7 +44,7 @@ RetargetMeshBindings::Find(const SharedPtr<const RetargetTemplate>& retarget,
     }
 
     SkeletonHierarchy sourceBones(allocator_);
-    if (auto filled = sourceBones.Fill(source->bones); !filled) {
+    if (auto filled = sourceBones.Fill(source ? source->bones : target); !filled) {
         return Found::Failure(filled.Error());
     }
 
@@ -60,7 +59,7 @@ RetargetMeshBindings::Find(const SharedPtr<const RetargetTemplate>& retarget,
         retarget, {.source = sourceBones.Input(), .target = targetBones.Input(), .siblings = {}});
     // 상한까지 찬 뒤에 만든 것은 같은 메시 짝의 다른 프로필이라 이미 알린 것이 대부분이다.
     if (found && bindings.KeptCount() != before) {
-        WarnIssues(*found.Value(), source->names);
+        WarnIssues(*found.Value(), names);
     }
 
     return found;

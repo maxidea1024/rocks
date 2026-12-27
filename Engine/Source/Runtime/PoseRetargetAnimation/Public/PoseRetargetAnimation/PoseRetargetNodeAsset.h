@@ -27,10 +27,15 @@ public:
         RetargetGameValueKind kind = RetargetGameValueKind::Number;
     };
 
-    // retarget은 비어 있지 않아야 한다.
-    PoseRetargetNodeAsset(SharedPtr<const RetargetTemplate> retarget,
+    // source는 사본을 만든 에셋 객체다. retarget은 비어 있지 않아야 한다.
+    PoseRetargetNodeAsset(ObjectHandle source, SharedPtr<const RetargetTemplate> retarget,
                           Array<GameValue> gameValues) noexcept
-        : retarget_(Move(retarget)), gameValues_(Move(gameValues)) {
+        : source_(source), retarget_(Move(retarget)), gameValues_(Move(gameValues)) {
+    }
+
+    // 같은 에셋의 사본인지 비교하는 데만 쓴다. 에셋은 이미 내려갔을 수 있다.
+    ObjectHandle Source() const noexcept {
+        return source_;
     }
 
     const SharedPtr<const RetargetTemplate>& Retarget() const noexcept {
@@ -42,6 +47,7 @@ public:
     }
 
 private:
+    ObjectHandle source_;
     SharedPtr<const RetargetTemplate> retarget_;
     Array<GameValue> gameValues_;
 };

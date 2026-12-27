@@ -146,14 +146,14 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
         return Result<void>::Success();
     }
 
-    // 단일 클립의 커브는 쓰지 않는다.
-    constexpr bool UsesBaseCurves = false;
+    // 단일 클립의 커브는 후처리 그래프가 자세에 쓸 때만 구한다.
+    const bool usesBaseCurves = PoseReadsCurves();
     constexpr bool IsQuery = true;
     auto evaluated = playsGraph
                          ? EvaluateAnimationGraph(*mesh, query.required, IsQuery,
                                                   query.local.View(), query.curves)
                          : EvaluateLocalPose(*mesh, query.required, query.local.View(),
-                                             query.component.View(), query.curves, UsesBaseCurves);
+                                             query.component.View(), query.curves, usesBaseCurves);
     if (evaluated && runsPostProcess) {
         evaluated = QueryPostProcess(*mesh, query.required, query.local.View(), query.curves);
     }

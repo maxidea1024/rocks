@@ -21,7 +21,7 @@ RetargetInput input;                      // 매 프레임
 input.source = sourceComponentPose;       // 원본 메시의 component 공간 변환. 원본의 본 차례
 input.sourceEvaluated = sourceBones;      // 값이 있는 본(오름차순). 비면 모두 있다
 input.lod = 0;                            // 대상 메시의 LOD
-input.deltaSeconds = 0.016;               // 발 고정과 필터가 쓴다. 0이면 기억을 바꾸지 않는다
+input.deltaSeconds = 0.016;               // 발 고정과 필터가 쓴다. 0이면 기억을 바꾸지도 지우지도 않는다
 input.curves = curves;                    // 원본의 커브. 발 고정이 쓴다(2.8절)
 input.componentMotion = motion;           // 메시가 지난 프레임에서 움직인 것(2.8절)
 runner.Run(input, targetLocal, required);

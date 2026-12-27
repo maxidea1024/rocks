@@ -5,6 +5,7 @@
 
 #include <AnimationGraph/AnimationBindContext.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
+#include <AnimationGraph/AnimationGraphBinding.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
@@ -16,8 +17,10 @@
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <IkRigAnimation/SkeletonHierarchy.h>
 #include <Meta/GeneratedType.h>
+#include <Object/ObjectHandle.h>
 #include <PoseRetarget/PoseRetarget.generated.h>
 #include <PoseRetarget/PoseRetarget.h>
 #include <PoseRetarget/RetargetBindIssue.h>
@@ -31,6 +34,7 @@
 #include <PoseRetargetAnimation/AnimationPoseRetargetProperties.generated.h>
 #include <PoseRetargetAnimation/AnimationPoseRetargetProperties.h>
 #include <PoseRetargetAnimation/PoseRetargetAnimationModule.h>
+#include <PoseRetargetAnimation/PoseRetargetInput.h>
 #include <PoseRetargetAnimation/PoseRetargetNodeAsset.h>
 #include <PoseRetargetAnimation/PoseRetargetNodeKeys.h>
 #include <WorldIntegration/Components/ParentMeshPoseInput.h>
@@ -49,11 +53,17 @@ constexpr AnimationNodeAssetField AssetFields[] = {
     {"retarget", &GeneratedType<PoseRetarget>::Id, &ReadPoseRetargetNodeAsset},
 };
 
+// 평가에 쓰는 에셋의 사본이다. 노드의 것이거나 컴포넌트가 준 것이다.
+struct RetargetChoice {
+    const SharedPtr<const RetargetTemplate>& made;
+    // 사본을 만든 에셋이다.
+    ObjectHandle asset;
+};
+
 // 같은 그래프와 메시를 쓰는 캐릭터가 함께 쓰는 연결이다.
 class Shared {
 public:
-    explicit Shared(Allocator& allocator) noexcept
-        : allocator_(allocator), usesValue_(allocator), bindings_(allocator) {
+    explicit Shared(Allocator& allocator) noexcept : allocator_(allocator), bindings_(allocator) {
     }
 
     // 메시에 없는 본과 쉬는 step은 경고로 남기고 연결을 이어 간다.
@@ -65,15 +75,19 @@ public:
         }
 
         retarget_ = asset->Retarget();
-        if (auto matched = MatchValues(context, settings, *asset); !matched) {
-            return matched;
+        asset_ = asset->Source();
+        if (auto checked = CheckValues(context, settings, *asset); !checked) {
+            return checked;
         }
 
         return settings.TakesInputPose() ? BindToItself(context) : Result<void>::Success();
     }
 
-    const RetargetTemplate& Retarget() const noexcept {
-        return *retarget_;
+    // 컴포넌트가 준 것이 있으면 그것이고, 없으면 노드의 것이다.
+    RetargetChoice Choose(const PoseRetargetInput* given) const noexcept {
+        return given != nullptr && given->retarget
+                   ? RetargetChoice{given->retarget, given->retargetAsset}
+                   : RetargetChoice{retarget_, asset_};
     }
 
     // 입력 자세를 옮길 때의 연결이다. 원본과 대상이 같은 메시다.
@@ -81,28 +95,26 @@ public:
         return ownBinding_;
     }
 
-    // 설정의 index번째 게임 값을 에셋이 받는지다.
-    bool UsesValue(usize index) const noexcept {
-        return usesValue_[index];
-    }
-
-    // source의 자세를 bones로 옮기는 연결이다. 처음 만난 메시면 만든다.
+    // source의 자세를 bones로 옮기는 연결이다. source가 비어 있으면 bones의 자세를 고친다. 처음
+    // 만난 짝이면 만든다.
     Result<SharedPtr<const RetargetBinding>>
-    FindBinding(const SharedPtr<const SkinnedMeshShared>& source,
-                const PoseSkeleton& bones) const noexcept {
-        return bindings_.Find(retarget_, source, bones);
+    FindBinding(const SharedPtr<const RetargetTemplate>& retarget,
+                const SharedPtr<const SkinnedMeshShared>& source, const PoseSkeleton& bones,
+                NamePool& names) const noexcept {
+        if (!source && ownBinding_ && retarget.Get() == retarget_.Get()) {
+            return Result<SharedPtr<const RetargetBinding>>::Success(ownBinding_);
+        }
+
+        return bindings_.Find(retarget, source, bones, names);
     }
 
 private:
-    Result<void> MatchValues(AnimationBindContext& context,
+    // 에셋이 받지 않는 핀을 알린다. 그 값은 러너가 쓰지 않는다. 컴포넌트가 다른 에셋을 주면 쓰일 수
+    // 있으므로 핀은 그대로 읽는다.
+    Result<void> CheckValues(AnimationBindContext& context,
                              const PoseRetargetNodeSettings& settings,
                              const PoseRetargetNodeAsset& asset) noexcept {
-        if (auto sized = usesValue_.TryResize(settings.values.Size()); !sized) {
-            return sized;
-        }
-
-        for (usize index = 0; index < settings.values.Size(); ++index) {
-            const RetargetValuePinSettings& pin = settings.values[index];
+        for (const RetargetValuePinSettings& pin : settings.values) {
             const char* problem = "the retarget has no game value of this name";
             for (const PoseRetargetNodeAsset::GameValue& value : asset.GameValues()) {
                 if (value.name == pin.name) {
@@ -113,7 +125,6 @@ private:
                 }
             }
 
-            usesValue_[index] = problem == nullptr;
             if (problem == nullptr) {
                 continue;
             }
@@ -156,8 +167,8 @@ private:
 
     Allocator& allocator_;
     SharedPtr<const RetargetTemplate> retarget_;
+    ObjectHandle asset_;
     SharedPtr<const RetargetBinding> ownBinding_;
-    Array<bool> usesValue_;
     // 평가하는 스레드들이 함께 채운다. 안에서 잠근다.
     mutable RetargetMeshBindings bindings_;
 };
@@ -196,13 +207,13 @@ public:
     using Shared = pose_retarget_node::Shared;
 
     explicit Node(Allocator& allocator) noexcept
-        : runner_(allocator), inputComponent_(allocator), values_(allocator), curves_(allocator),
-          outputCurves_(allocator) {
+        : runner_(allocator), inputComponent_(allocator), pinValues_(allocator), values_(allocator),
+          curves_(allocator), outputCurves_(allocator) {
     }
 
     Result<void> Create(const AnimationGraphBinding&, const Settings& settings,
                         const Shared& shared) noexcept {
-        if (auto reserved = values_.TryReserve(settings.values.Size()); !reserved) {
+        if (auto reserved = pinValues_.TryReserve(settings.values.Size()); !reserved) {
             return reserved;
         }
 
@@ -215,17 +226,22 @@ public:
             return sized;
         }
 
-        return runner_.Bind(shared.OwnBinding());
+        const RetargetChoice own = shared.Choose(nullptr);
+        retarget_ = own.made;
+        asset_ = own.asset;
+        auto bound = runner_.Bind(shared.OwnBinding());
+        isConnected_ = bound.IsOk();
+        return bound;
     }
 
     void Reset() noexcept {
         ForgetMotion();
         pendingSeconds_ = 0.0;
-        values_.Clear();
+        pinValues_.Clear();
     }
 
     Result<void> Update(AnimationUpdateContext& context, const Settings& settings,
-                        const Shared& shared) noexcept {
+                        const Shared&) noexcept {
         if (settings.TakesInputPose()) {
             context.UpdatePose(0, 1.0f);
         }
@@ -240,12 +256,10 @@ public:
         lod_ = context.Lod();
         uint32 input = 0;
         isGrounded_ = !settings.groundedPin || context.Value(input++).AsBool();
-        values_.Clear();
-        for (usize index = 0; index < settings.values.Size(); ++index, ++input) {
-            if (shared.UsesValue(index)) {
-                // Create에서 자리를 잡았다.
-                (void)values_.TryPushBack(ReadValuePin(context, settings.values[index], input));
-            }
+        pinValues_.Clear();
+        for (const RetargetValuePinSettings& pin : settings.values) {
+            // Create에서 자리를 잡았다.
+            (void)pinValues_.TryPushBack(ReadValuePin(context, pin, input++));
         }
 
         return Result<void>::Success();
@@ -260,10 +274,11 @@ public:
 
         AnimationPoseBuffer& result = *output.Value();
         const Span<const uint16> bones = context.Required().Evaluate();
+        const auto* const given = context.Options().inputs.Find<PoseRetargetInput>();
         SourcePose source;
         if (IsRunning(settings)) {
-            source = settings.TakesInputPose() ? InputSource(context, result)
-                                               : MeshSource(context, settings, shared);
+            source = settings.TakesInputPose() ? InputSource(context, shared, given, result)
+                                               : MeshSource(context, settings, shared, given);
         }
 
         if (source.component.IsEmpty()) {
@@ -274,6 +289,7 @@ public:
             // 다시 옮길 때 그동안 움직인 만큼 발이 끌려가지 않게 한다.
             if (!context.Options().isQuery) {
                 ForgetMotion();
+                pendingSeconds_ = 0.0;
             }
 
             return Result<void>::Success();
@@ -283,34 +299,17 @@ public:
             return copied;
         }
 
-        Run(context, settings, source, result.Local());
-        return context.Options().evaluatesCurves ? WriteCurves(shared, result.Curves())
+        const auto values = CollectValues(given);
+        if (!values) {
+            return Result<void>::Failure(values.Error());
+        }
+
+        Run(context, settings, source, values.Value(), given, result.Local());
+        return context.Options().evaluatesCurves ? WriteCurves(result.Curves())
                                                  : Result<void>::Success();
     }
 
 private:
-    enum class Problem : uint8 {
-        None,
-        NoParentMesh,
-        NoGivenMesh,
-        NotConnected,
-    };
-
-    static const char* Describe(Problem problem) noexcept {
-        switch (problem) {
-        case Problem::None:
-            break;
-        case Problem::NoParentMesh:
-            return "the mesh is not attached to a skeletal mesh";
-        case Problem::NoGivenMesh:
-            return "no component gave the source mesh";
-        case Problem::NotConnected:
-            return "the retarget does not fit the source mesh";
-        }
-
-        return "";
-    }
-
     bool IsRunning(const Settings& settings) const noexcept {
         return IsPoseRetargetEnabled() && !IsPastLod(settings.maxLod);
     }
@@ -321,72 +320,132 @@ private:
 
     void ForgetMotion() noexcept {
         runner_.Forget();
-        hasPreviousMesh_ = false;
+        hasPrevious_ = false;
     }
 
-    // 까닭이 바뀔 때만 알린다. 질의는 화면의 것과 같은 까닭이라 알리지 않는다.
-    void Report(const AnimationEvaluateContext& context, const Shared& shared,
-                Problem problem) noexcept {
-        if (context.Options().isQuery || problem == reported_) {
+    // 노드마다 한 번 알린다. 그래프를 시작하며 평가할 때는 아직 붙이거나 정하기 전일 수 있으므로,
+    // 시간이 흐른 뒤에 본다. 원본은 노드의 설정이 정하므로 까닭은 하나뿐이다.
+    void ReportNoSource(const AnimationEvaluateContext& context, const RetargetChoice& retarget,
+                        RetargetSourceMode mode) noexcept {
+        if (context.Options().isQuery || reportedNoSource_ || !(pendingSeconds_ > 0.0)) {
             return;
         }
 
-        reported_ = problem;
-        if (problem != Problem::None) {
-            Log::Warning(LogPoseRetargetAnimation,
-                         "The pose retarget node with {Retarget} shows the reference pose: "
-                         "{Problem}",
-                         shared.Retarget().name.View(), Describe(problem));
-        }
+        reportedNoSource_ = true;
+        Log::Warning(LogPoseRetargetAnimation,
+                     "The pose retarget node with {Retarget} does not run: {Problem}",
+                     retarget.made->name.View(),
+                     mode == RetargetSourceMode::GivenMesh
+                         ? "no component gives it a source mesh"
+                         : "the mesh is not attached to a skeletal mesh");
     }
 
-    SourcePose InputSource(const AnimationEvaluateContext& context,
+    SourcePose InputSource(const AnimationEvaluateContext& context, const Shared& shared,
+                           const PoseRetargetInput* given,
                            const AnimationPoseBuffer& input) noexcept {
+        if (!Connect(context, shared, shared.Choose(given), {})) {
+            return {};
+        }
+
         const Span<const uint16> bones = context.Required().Evaluate();
         FillComponentSpace(context.Bones(), input.Local(), bones, inputComponent_.View());
         return {.component = inputComponent_.View(), .evaluated = bones, .curves = &input.Curves()};
     }
 
     SourcePose MeshSource(const AnimationEvaluateContext& context, const Settings& settings,
-                          const Shared& shared) noexcept {
+                          const Shared& shared, const PoseRetargetInput* given) noexcept {
+        const RetargetChoice retarget = shared.Choose(given);
+        const SkeletalMeshPoseView* pose = nullptr;
         if (settings.sourceMode == RetargetSourceMode::GivenMesh) {
-            Report(context, shared, Problem::NoGivenMesh);
-            return {};
+            pose = given != nullptr && given->hasSource ? &given->source : nullptr;
+        } else if (const auto* const parent =
+                       context.Options().inputs.Find<ParentMeshPoseInput>()) {
+            pose = &parent->pose;
         }
 
-        const auto* const parent = context.Options().inputs.Find<ParentMeshPoseInput>();
-        if (parent == nullptr) {
-            Report(context, shared, Problem::NoParentMesh);
+        if (pose == nullptr) {
+            ReportNoSource(context, retarget, settings.sourceMode);
             return {};
         }
 
         // 메시를 읽는 중인 것은 잘못이 아니다.
-        const SkeletalMeshPoseView& pose = parent->pose;
-        if (!pose.IsReady() || pose.component.IsEmpty()) {
+        if (!pose->IsReady() || pose->component.IsEmpty() ||
+            !Connect(context, shared, retarget, pose->mesh)) {
             return {};
         }
 
-        if (!Connect(context, shared, pose.mesh)) {
-            Report(context, shared, Problem::NotConnected);
-            return {};
-        }
-
-        Report(context, shared, Problem::None);
-        return {.component = pose.component, .evaluated = pose.evaluated, .curves = pose.curves};
+        return {.component = pose->component, .evaluated = pose->evaluated, .curves = pose->curves};
     }
 
-    // 원본의 메시가 바뀔 때만 다시 연결한다. 실패한 메시는 다시 시도하지 않는다.
+    // 원본의 메시나 에셋이 바뀔 때만 다시 연결한다. mesh가 비어 있으면 자기 자세를 고치는 것이다.
+    // 실패한 짝은 다시 시도하지 않는다.
     bool Connect(const AnimationEvaluateContext& context, const Shared& shared,
+                 const RetargetChoice& retarget,
                  const SharedPtr<const SkinnedMeshShared>& mesh) noexcept {
-        if (mesh.Get() == sourceMesh_.Get()) {
+        const bool keepsMesh = mesh.Get() == sourceMesh_.Get();
+        if (keepsMesh && retarget.made.Get() == retarget_.Get()) {
             return isConnected_;
         }
 
-        auto binding = shared.FindBinding(mesh, context.Bones());
-        isConnected_ = binding && runner_.Bind(binding.Value());
+        // 프로필만 바뀌었으면 고정한 발과 필터를 잇는다.
+        const bool continues =
+            isConnected_ && keepsMesh && retarget.asset == asset_ && !asset_.IsNull();
+        const auto connected = Bind(context, shared, retarget, mesh, continues);
+        isConnected_ = connected.IsOk();
+        hasPrevious_ = hasPrevious_ && continues;
         sourceMesh_ = mesh;
-        hasPreviousMesh_ = false;
+        retarget_ = retarget.made;
+        asset_ = retarget.asset;
+        if (!connected) {
+            Log::Warning(LogPoseRetargetAnimation,
+                         "The pose retarget node with {Retarget} does not run: it could not be "
+                         "connected to the source mesh ({Error})",
+                         retarget_->name.View(), ErrorCodeName(connected.Error()));
+        }
+
         return isConnected_;
+    }
+
+    Result<void> Bind(const AnimationEvaluateContext& context, const Shared& shared,
+                      const RetargetChoice& retarget,
+                      const SharedPtr<const SkinnedMeshShared>& mesh, bool continues) noexcept {
+        NamePool& names = context.Binding().Data().program->Names();
+        // 본은 이름으로 짝지으므로 두 메시의 이름이 같은 곳에 있어야 한다.
+        if (mesh && mesh->names != nullptr && mesh->names != &names) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        auto binding = shared.FindBinding(retarget.made, mesh, context.Bones(), names);
+        if (!binding) {
+            return Result<void>::Failure(binding.Error());
+        }
+
+        return continues ? runner_.SwitchProfiles(Move(binding.Value()))
+                         : runner_.Bind(Move(binding.Value()));
+    }
+
+    // 컴포넌트의 값이 앞이다. 이름이 같으면 러너가 앞의 것을 쓴다.
+    Result<Span<const RetargetGameValue>> CollectValues(const PoseRetargetInput* given) noexcept {
+        using Collected = Result<Span<const RetargetGameValue>>;
+        if (given == nullptr || given->gameValues.IsEmpty()) {
+            return Collected::Success(pinValues_.View());
+        }
+
+        if (pinValues_.IsEmpty()) {
+            return Collected::Success(given->gameValues);
+        }
+
+        values_.Clear();
+        const Span<const RetargetGameValue> lists[] = {given->gameValues, pinValues_.View()};
+        for (const Span<const RetargetGameValue>& list : lists) {
+            for (const RetargetGameValue& value : list) {
+                if (auto added = values_.TryPushBack(value); !added) {
+                    return Collected::Failure(added.Error());
+                }
+            }
+        }
+
+        return Collected::Success(values_.View());
     }
 
     Result<void> CopyCurves(const SourcePose& source) noexcept {
@@ -406,18 +465,19 @@ private:
     }
 
     void Run(AnimationEvaluateContext& context, const Settings& settings, const SourcePose& source,
+             Span<const RetargetGameValue> values, const PoseRetargetInput* given,
              Span<Transform3f> pose) noexcept {
         RetargetInput input;
         input.source = source.component;
         input.sourceEvaluated = source.evaluated;
         input.curves = curves_.View();
-        input.gameValues = values_.View();
+        input.gameValues = values;
         input.lod = lod_ > 0 ? static_cast<uint32>(lod_) : 0;
         input.isIkEnabled = !IsPastLod(settings.ikMaxLod);
         // 물어보기만 하면 시간이 흐르지 않아 기억이 바뀌지 않는다.
         if (!context.Options().isQuery) {
             input.deltaSeconds = pendingSeconds_;
-            input.componentMotion = TakeMotion(context.Options());
+            input.componentMotion = TakeMotion(context.Options(), given);
         }
 
         const RetargetResult result = runner_.Run(input, pose, context.Required().Evaluate());
@@ -427,18 +487,30 @@ private:
         }
     }
 
-    // 앞 평가부터 메시가 움직인 만큼이다. 시간이 흐르지 않은 평가의 것은 다음으로 미룬다.
-    Transform3d TakeMotion(const AnimationGraphEvaluation& options) noexcept {
+    // 앞 평가부터 메시가 발판 위에서 움직인 만큼이다. 시간이 흐르지 않은 평가의 것은 다음으로
+    // 미룬다.
+    Transform3d TakeMotion(const AnimationGraphEvaluation& options,
+                           const PoseRetargetInput* given) noexcept {
         if (!(pendingSeconds_ > 0.0)) {
             return Transform3d::Identity();
         }
 
         pendingSeconds_ = 0.0;
         const Transform3d mesh = options.componentToWorld.ToTransform3d();
-        const bool continues = hasPreviousMesh_;
-        const Transform3d previous = previousMesh_;
+        const bool continues = hasPrevious_;
+        // 발판을 따라왔다면 앞 평가의 메시가 지금 있을 자리다.
+        Transform3d previous = previousMesh_;
+        const ObjectHandle ground = given != nullptr ? given->ground : ObjectHandle{};
+        const Transform3d groundToWorld =
+            ground.IsNull() ? Transform3d::Identity() : given->groundToWorld;
+        if (continues && !ground.IsNull() && ground == ground_) {
+            previous = CarryWithGround(previous, previousGround_, groundToWorld);
+        }
+
         previousMesh_ = mesh;
-        hasPreviousMesh_ = true;
+        ground_ = ground;
+        previousGround_ = groundToWorld;
+        hasPrevious_ = true;
         if (!continues) {
             return Transform3d::Identity();
         }
@@ -454,9 +526,18 @@ private:
         return isGrounded_ ? previous.RelativeToDiscardShear(mesh) : Transform3d::Identity();
     }
 
+    // from에 있던 발판이 to로 가면 그 위의 mesh가 가는 자리다. 발판의 크기는 보지 않는다.
+    static Transform3d CarryWithGround(const Transform3d& mesh, const Transform3d& from,
+                                       const Transform3d& to) noexcept {
+        const Quatd turned = to.rotation * from.rotation.Conjugate();
+        return Transform3d(
+            turned * mesh.rotation,
+            turned.RotateVector(mesh.translation - from.translation) + to.translation, mesh.scale);
+    }
+
     // 에셋이 넘기라는 원본의 커브를 결과에 더한다. 입력 자세의 커브는 남는다.
-    Result<void> WriteCurves(const Shared& shared, CurveSet& out) noexcept {
-        auto mapped = MapRetargetCurves(shared.Retarget().curves, curves_.View(), outputCurves_);
+    Result<void> WriteCurves(CurveSet& out) noexcept {
+        auto mapped = MapRetargetCurves(retarget_->curves, curves_.View(), outputCurves_);
         if (!mapped) {
             return mapped;
         }
@@ -471,22 +552,29 @@ private:
     }
 
     RetargetRunner runner_;
-    // 마지막으로 연결한 원본의 메시다. 붙들어 두므로 주소로 비교한다. 입력 자세를 옮길 때는 비어
-    // 있다.
+    // 마지막으로 연결한 원본의 메시와 에셋의 사본이다. 붙들어 두므로 주소로 비교한다. 입력 자세를
+    // 옮길 때는 메시가 비어 있다.
     SharedPtr<const SkinnedMeshShared> sourceMesh_;
+    SharedPtr<const RetargetTemplate> retarget_;
+    ObjectHandle asset_;
     // 입력 자세의 component 변환이다.
     Array<Transform3f> inputComponent_;
     // 마지막 갱신에서 읽은 핀의 값이다.
+    Array<RetargetGameValue> pinValues_;
+    // 컴포넌트의 값과 핀의 값을 이은 것이다.
     Array<RetargetGameValue> values_;
     Array<RetargetCurve> curves_;
     Array<RetargetCurve> outputCurves_;
+    // 앞 평가의 메시와 발판의 자리다.
     Transform3d previousMesh_ = Transform3d::Identity();
+    Transform3d previousGround_ = Transform3d::Identity();
+    ObjectHandle ground_;
     // 마지막 평가 뒤에 갱신한 시간이다.
     double pendingSeconds_ = 0.0;
     int32 lod_ = 0;
-    Problem reported_ = Problem::None;
+    bool reportedNoSource_ = false;
     bool isConnected_ = false;
-    bool hasPreviousMesh_ = false;
+    bool hasPrevious_ = false;
     bool isGrounded_ = true;
 };
 
@@ -502,6 +590,7 @@ constexpr AnimationNodeType MakeType() noexcept {
     type.assetFields = AssetFields;
     type.usesInputs = true;
     type.needsEveryBone = true;
+    type.readsCurves = true;
     return type;
 }
 

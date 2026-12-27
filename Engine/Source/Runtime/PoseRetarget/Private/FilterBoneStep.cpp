@@ -111,7 +111,10 @@ bool FilterBoneStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
     for (usize index = 0; index < bones_.Size(); ++index) {
         const uint32 bone = bones_[index];
         if (!pose.IsEvaluated(bone)) {
-            filters[index].Forget();
+            if (frame.deltaSeconds > 0.0) {
+                filters[index].Forget();
+            }
+
             continue;
         }
 

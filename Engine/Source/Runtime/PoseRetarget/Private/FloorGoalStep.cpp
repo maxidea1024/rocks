@@ -270,7 +270,10 @@ bool FloorGoalStep::Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
         const FloorGoalSettings& settings = FloorDriven::RowOf(work, toe.chain, entry.settings);
         if (!settings.isEnabled || !goals[entry.chain->GoalIndex()].isEnabled ||
             !pose.IsEvaluated(toe.bone)) {
-            angles[index].Forget();
+            if (frame.deltaSeconds > 0.0) {
+                angles[index].Forget();
+            }
+
             continue;
         }
 

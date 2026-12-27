@@ -18,20 +18,20 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ParentMeshPoseInput)
 
 namespace rocks {
 
-namespace {
+void IAnimationInputSource::ProvideTickPrerequisites(const SkeletalMeshComponent&,
+                                                     AnimationTickPrerequisites&) noexcept {
+}
 
-// 붙어 있는 가장 가까운 스켈레탈 메시의 자세를 out에 담는다. 없으면 거짓이다.
-bool FindParentMeshPose(const SkeletalMeshComponent& mesh, ParentMeshPoseInput& out) noexcept {
+ObjectHandle FindParentMesh(const SkeletalMeshComponent& mesh) noexcept {
+    if (!mesh.HasWorld()) {
+        return {};
+    }
+
     World& world = mesh.GetWorld();
     ObjectHandle parent = mesh.Parent();
     while (!parent.IsNull()) {
-        const auto found = world.With<SkeletalMeshComponent>(
-            parent, [&](SkeletalMeshComponent& component) noexcept {
-                out.mesh = parent;
-                out.pose = component.PoseView();
-            });
-        if (found) {
-            return true;
+        if (world.With<SkeletalMeshComponent>(parent, [](SkeletalMeshComponent&) noexcept {})) {
+            return parent;
         }
 
         ObjectHandle next;
@@ -40,10 +40,8 @@ bool FindParentMeshPose(const SkeletalMeshComponent& mesh, ParentMeshPoseInput& 
         parent = next;
     }
 
-    return false;
+    return {};
 }
-
-} // namespace
 
 bool CollectAnimationInputs(const SkeletalMeshComponent& mesh,
                             const AnimationGraphInstance& instance, AnimationInputStorage& storage,
@@ -52,11 +50,16 @@ bool CollectAnimationInputs(const SkeletalMeshComponent& mesh,
         return false;
     }
 
-    if (FindParentMeshPose(mesh, storage.parentMesh)) {
+    World& world = mesh.GetWorld();
+    storage.parentMesh.mesh = FindParentMesh(mesh);
+    if (world.With<SkeletalMeshComponent>(storage.parentMesh.mesh,
+                                          [&](const SkeletalMeshComponent& parent) noexcept {
+                                              storage.parentMesh.pose = parent.PoseView();
+                                          })) {
         (void)out.Add(storage.parentMesh);
+        (void)storage.waits.Add(storage.parentMesh.mesh);
     }
 
-    World& world = mesh.GetWorld();
     (void)world.With<Actor>(mesh.GetOwner(), [&](Actor& owner) noexcept {
         ObjectAccessScope scope(world.Access());
         for (const ObjectHandle component : owner.Components()) {
@@ -73,6 +76,7 @@ bool CollectAnimationInputs(const SkeletalMeshComponent& mesh,
             auto source = ObjectCast<IAnimationInputSource>(borrow.Value());
             if (source && source.Value() != nullptr) {
                 source.Value()->ProvideAnimationInputs(mesh, out);
+                source.Value()->ProvideTickPrerequisites(mesh, storage.waits);
             }
         }
     });

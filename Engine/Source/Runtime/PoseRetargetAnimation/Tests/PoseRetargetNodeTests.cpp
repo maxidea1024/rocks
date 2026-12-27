@@ -98,11 +98,12 @@ TEST(PoseRetargetNode_WithoutASourceIsTheReferencePose) {
     CHECK(logs.Warnings() == before + 1);
     CHECK(logs.Contains("HeroToGoblin"));
 
-    // 다시 붙으면 따르고, 또 떨어지면 다시 알린다.
+    // 다시 붙으면 따르고, 또 떨어져도 다시 알리지 않는다. 붙었다 떨어지기를 되풀이하는 캐릭터의
+    // 로그가 넘치기 때문이다.
     REQUIRE(scene.Step());
     CHECK(scene.FollowsSource());
     REQUIRE((scene.Update(Frame) && scene.Evaluate()));
-    CHECK(scene.IsReferencePose() && logs.Warnings() == before + 2);
+    CHECK(scene.IsReferencePose() && logs.Warnings() == before + 1);
 }
 
 // 준 메시를 기다리는 노드는 부모 메시를 말없이 따르지 않는다.
@@ -303,10 +304,11 @@ TEST(PoseRetargetNode_WarnsAboutPinsTheRetargetDoesNotKnow) {
           warnings[0].name == scene.N("Sped") && warnings[0].index == RetargetNodeScene::Node);
     CHECK(warnings[1].name == scene.N("Crouched"));
     CHECK(StringView(warnings[0].problem) != StringView(warnings[1].problem));
-    // 나머지 핀은 자기 값을 그대로 받는다.
+    // 핀의 값은 모두 넘긴다. 컴포넌트가 준 다른 에셋은 알 수도 있고, 모르는 것은 러너가 쓰지
+    // 않는다.
     REQUIRE(scene.Step());
-    REQUIRE(scene.log.values.Size() == 1);
-    CHECK(scene.log.values[0].name == scene.N("Speed") && scene.log.values[0].components[0] == 3.0);
+    REQUIRE((scene.log.values.Size() == 3 && scene.log.Value(scene.N("Speed")) != nullptr));
+    CHECK(scene.log.Value(scene.N("Speed"))->components[0] == 3.0);
 }
 
 // --- LOD ---

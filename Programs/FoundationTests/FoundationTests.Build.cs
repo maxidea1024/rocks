@@ -196,10 +196,10 @@ public abstract class TestsModule : ModuleRules
         ["PoseRetarget"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
         // The pose retarget node tests (Docs/Design/PoseRetarget section 5.3) play graphs with the scenes of the AnimationGraph tests, compile a graph
         // that uses a retarget asset, turn the node off through the config test support and attach meshes with the component scene of IkRigAnimation.
-        ["PoseRetargetAnimation"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AnimationGraphTools", "AnimationTools", "AssetRuntime",
-            "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "IkRig", "IkRigAnimation", "ObjectSerialization", "Physics",
-            "PoseRetarget", "ReflectionTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "WorldIntegration",
-            "WorldTestFixtures"],
+        ["PoseRetargetAnimation"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "Ai", "AnimationGraphTools", "AnimationTools", "AssetRuntime",
+            "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "IkRig", "IkRigAnimation",
+            "ObjectSerialization", "Physics", "PoseRetarget", "ReflectionTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
+            "SparksTestHost", "WorldIntegration", "WorldTestFixtures"],
         ["PoseRetargetTools"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ContentHashing", "Curves"],
         // The gameplay interaction tests (Docs/Design/SmartObject section 6.6) run trees of the StateTree test scene on slots of the smart object
         // test world. The AI and behavior tree task tests move an agent on a navigation mesh with the scenes of the Ai and GameplayStateTree tests.

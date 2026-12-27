@@ -22,7 +22,7 @@ namespace rocks {
 // BuildRetargetTemplate으로 만든 사본을 쓴다.
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS(DisplayName = "Pose Retarget")
+ROCKS_CLASS(ScriptType, DisplayName = "Pose Retarget")
 class ROCKS_POSERETARGET_API PoseRetarget final : public Asset {
     ROCKS_GENERATED_BODY()
 

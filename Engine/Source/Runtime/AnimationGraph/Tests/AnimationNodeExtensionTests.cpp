@@ -87,7 +87,7 @@ TEST(AnimationNodeExtension_OneReadPerAssetType) {
     CHECK(env.nodes.Register(SecondOffsetType(OtherReadField), ModuleLease()));
 }
 
-TEST(AnimationNodeExtension_OnlyPoseNodesUseInputsAndEveryBone) {
+TEST(AnimationNodeExtension_OnlyPoseNodesUseInputsBonesAndCurves) {
     GraphTestEnv env;
     REQUIRE(env.ready);
     const RegisteredAnimationNode* const add = env.nodes.Find("Animation.Add.Float");
@@ -99,6 +99,10 @@ TEST(AnimationNodeExtension_OnlyPoseNodesUseInputsAndEveryBone) {
     CHECK(!registered && registered.Error() == ErrorCode::InvalidArgument);
     value.usesInputs = false;
     value.needsEveryBone = true;
+    registered = env.nodes.Register(value, ModuleLease());
+    CHECK(!registered && registered.Error() == ErrorCode::InvalidArgument);
+    value.needsEveryBone = false;
+    value.readsCurves = true;
     registered = env.nodes.Register(value, ModuleLease());
     CHECK(!registered && registered.Error() == ErrorCode::InvalidArgument);
     CHECK(env.nodes.Register(InputOffsetType(), ModuleLease()));

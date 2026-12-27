@@ -66,14 +66,19 @@ public:
     // mesh의 그래프를 평가하기 직전에 부른다. out에 넣은 포인터는 평가가 끝날 때까지 살아 있어야 한다.
     virtual void ProvideAnimationInputs(const SkeletalMeshComponent& mesh,
                                         AnimationNodeInputs& out) noexcept = 0;
+    // 준 값이 다른 컴포넌트의 이번 프레임 상태이면 그 컴포넌트를 넣는다. 기본은 아무것도 넣지 않는다.
+    virtual void ProvideTickPrerequisites(const SkeletalMeshComponent& mesh,
+                                          AnimationTickPrerequisites& out) noexcept;
 };
 ```
 
 - 같은 타입을 두 컴포넌트가 주면 컴포넌트를 더한 순서로 앞의 것을 쓰고, `Add`가 거짓을 돌려준다. 컴포넌트가 한 번 알린다.
 - 평가할 때마다 찾으므로 중간에 더하거나 지운 컴포넌트도 바로 듣는다. UE의 IK 노드는 처음 한 번만 찾아, 나중에 더한 컴포넌트를 모른다.
+- 메시는 `ProvideTickPrerequisites`로 받은 컴포넌트와 붙은 부모 메시의 Tick을 자기 Tick의 선행으로 건다(`TickEdgeSource::Framework`). 다음 평가에서 목록에 없는 것은 푼다. 컴포넌트가 사라져도 따로 풀 것이 없다(AGD93). 처음 넣은 프레임에는 이미 정한 순서대로 돌므로 앞 프레임의 값일 수 있다.
 - 후처리 그래프도 자기 인스턴스의 `UsesInputs()`를 보고 같은 방법으로 받는다. 평가마다 따로 모으므로, 두 그래프가 모두 쓰면 컴포넌트는 한 프레임에 두 번 불린다. 본 자리의 질의도 따로 부른다. 컴포넌트는 그때마다 같은 값을 준다.
 - 질의 평가도 `componentToWorld`를 받는다. world 공간의 값을 쓰는 노드가 화면과 같은 자리를 답한다. 붙은 부모와 순간 이동 거리는 상태를 바꾸는 평가에만 있다.
 - 다른 본의 값으로 어떤 본을 옮기는 노드(IK, 리타깃)는 서술의 `needsEveryBone`을 참으로 둔다. `EvaluateAnimationBones`는 보통 물은 본과 조상만 계산하지만, 그래프나 후처리 그래프에 그런 노드가 있으면(`AnimationGraphInstance::NeedsEveryBone()`) LOD에서 빠진 본까지 모두 계산한다(AGD92).
+- 커브에 따라 자세를 바꾸는 노드는 `readsCurves`를 참으로 둔다. 질의는 보통 커브를 구하지 않지만, 그런 노드가 있으면 두 그래프의 커브와 단일 클립의 커브를 구해 화면과 같은 답을 낸다.
 - 부르는 동안 컴포넌트를 더하거나 지우지 않고, 그 메시의 자세를 묻지 않는다.
 
 ## 22.3 함께 쓰는 노드 도우미

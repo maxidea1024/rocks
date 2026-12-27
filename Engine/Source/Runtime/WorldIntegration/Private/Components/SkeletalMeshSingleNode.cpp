@@ -144,6 +144,10 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
 #if ROCKS_WITH_EDITOR_DATA
     ReleasePreviewBaseLoad();
 #endif
+    if (!tearingDown) {
+        WaitForAnimationInputs({});
+    }
+
     ForgetInertialPose();
     if (animationCompositions_) {
         animationCompositions_->Reset(*this, tearingDown);

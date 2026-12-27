@@ -50,8 +50,8 @@ ReadPoseRetargetNodeAsset(ObjectRegistry& registry, const ObjectAccessContext& a
         return Read::Failure(read.Error());
     }
 
-    auto made =
-        SharedPtr<PoseRetargetNodeAsset>::TryMake(allocator, Move(retarget.Value()), Move(values));
+    auto made = SharedPtr<PoseRetargetNodeAsset>::TryMake(allocator, asset, Move(retarget.Value()),
+                                                          Move(values));
     return made ? Read::Success(SharedPtr<const AnimationNodeAsset>(Move(made.Value())))
                 : Read::Failure(made.Error());
 }

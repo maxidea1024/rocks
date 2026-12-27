@@ -663,6 +663,36 @@ TEST(RetargetPlant_ForgetsWhileTheGoalIsOff) {
 }
 
 // 커브의 이름이 같으면 앞의 것이다. 없거나 유한하지 않으면 고정하지 않는다.
+// 시간이 가지 않은 프레임에 목표가 쉬어도 고정한 자리는 남는다. 본 하나만 물을 때가 그렇다.
+TEST(RetargetPlant_KeepsThePlantWhenTimeStands) {
+    for (uint32 kind = 0; kind < 3; ++kind) {
+        PlantScene scene(606);
+        REQUIRE(scene.BindPlant(0));
+        scene.PoseSource();
+        (void)scene.Step(Still);
+        scene.PoseSource();
+        (void)scene.Step(Still);
+        const Vec3d planted = scene.Foot();
+        CHECK(Distance(scene.PlainGoal(), planted) > 1.0);
+        Array<uint16> evaluated(scene.allocator);
+        for (uint32 bone = 0; bone < scene.target.Count(); ++bone) {
+            if (kind != 0 || bone != scene.target.Find("toe_l")) {
+                REQUIRE(evaluated.TryPushBack(static_cast<uint16>(bone)));
+            }
+        }
+
+        const Array<Transform3f> component = scene.source.PoseComponent();
+        RetargetInput input;
+        input.source = component.View();
+        input.curves = {&scene.curve, 1};
+        input.lod = kind == 1 ? 1 : 0;
+        input.isIkEnabled = kind != 2;
+        (void)scene.runner.Run(input, scene.local.View(), evaluated.View());
+        (void)scene.Step(Still);
+        CHECK(ik_test::NearPoint(planted, scene.Foot(), 1.0e-3));
+    }
+}
+
 TEST(RetargetPlant_ReadsTheFirstCurve) {
     PlantScene scene(607);
     const Name name = scene.Intern("speed_l");

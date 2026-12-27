@@ -5,6 +5,7 @@
 namespace rocks {
 
 class AnimationNodeInputs;
+class AnimationTickPrerequisites;
 class SkeletalMeshComponent;
 
 // 같은 Actor의 스켈레탈 메시가 재생하는 애니메이션 그래프에 값을 주는 컴포넌트다
@@ -30,6 +31,17 @@ public:
     // Actor에 컴포넌트를 더하거나 지우지 않고, mesh의 자세를 묻지 않는다.
     virtual void ProvideAnimationInputs(const SkeletalMeshComponent& mesh,
                                         AnimationNodeInputs& out) noexcept = 0;
+
+    // 준 값이 다른 컴포넌트의 이번 프레임 상태이면 그 컴포넌트를 out에 넣는다. mesh가 그 Tick 뒤에
+    // 돈다. ProvideAnimationInputs와 같은 때에 부른다. 메시가 걸고 푸는 일을 하므로, 더는 기다리지
+    // 않으려면 넣지 않기만 하면 된다. 처음 넣은 프레임에는 순서가 아직 바뀌지 않는다.
+    //
+    //   void MyGoals::ProvideTickPrerequisites(const SkeletalMeshComponent&,
+    //                                          AnimationTickPrerequisites& out) noexcept {
+    //       (void)out.Add(weapon_.Handle());   // 무기를 옮긴 뒤에 손을 뻗는다
+    //   }
+    virtual void ProvideTickPrerequisites(const SkeletalMeshComponent& mesh,
+                                          AnimationTickPrerequisites& out) noexcept;
 
 protected:
     ~IAnimationInputSource() = default;

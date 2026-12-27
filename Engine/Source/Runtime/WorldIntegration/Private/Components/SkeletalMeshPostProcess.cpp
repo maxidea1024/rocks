@@ -556,7 +556,7 @@ void SkeletalMeshComponent::ApplyPostProcess(const SkinnedMeshShared& mesh) noex
         options.input.curves = &post.inputCurves;
         AnimationInputStorage storage;
         if (CollectAnimationInputs(*this, post.playback.Instance(), storage, options.inputs)) {
-            WaitForParentMesh(storage.parentMesh.mesh);
+            WaitForAnimationInputs(storage.waits);
         }
 
         applied = post.playback.Evaluate(clipRequired_, options, clipLocal_.View(), clipCurves_);
@@ -574,10 +574,11 @@ Result<void> SkeletalMeshComponent::QueryPostProcess(const SkinnedMeshShared& me
                                                      const RequiredBones& required,
                                                      Span<Transform3f> local,
                                                      CurveSet& curves) noexcept {
-    // 평가가 끝난 뒤에야 local에 쓰므로 입력과 출력이 같은 배열이어도 된다. 커브는 쓰지 않는다.
+    // 평가가 끝난 뒤에야 local과 curves에 쓰므로 입력과 출력이 같은 것이어도 된다.
     constexpr bool IsQuery = true;
     AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, IsQuery);
     options.input.local = local;
+    options.input.curves = &curves;
     AnimationInputStorage storage;
     (void)CollectAnimationInputs(*this, postProcess_->playback.Instance(), storage, options.inputs);
     return postProcess_->playback.Evaluate(required, options, local, curves);

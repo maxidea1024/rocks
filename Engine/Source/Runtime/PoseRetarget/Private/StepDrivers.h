@@ -47,8 +47,8 @@ Result<UniquePtr<RetargetStepWork>> CreateStepWork(const Entry& entry,
     return work;
 }
 
-// 이번 프레임에 step을 돌리는지다. 돌리면 이어진 칸에 이번 값을 쓴다. 쉬면 기억을 지운다. 쉬는
-// 동안의 움직임을 보지 못했으므로, 다시 돌 때는 새로 시작한다.
+// 이번 프레임에 step을 돌리는지다. 돌리면 이어진 칸에 이번 값을 쓴다. 시간이 흐르는 프레임에 쉬면
+// 기억을 지운다. 쉬는 동안의 움직임을 보지 못했으므로, 다시 돌 때는 새로 시작한다.
 template <class Entry>
 bool PrepareStepWork(const Entry& entry, RetargetFrame& frame, RetargetStepWork& work) noexcept {
     const RetargetStepDrivers* const drivers = entry.drivers.Get();
@@ -60,7 +60,10 @@ bool PrepareStepWork(const Entry& entry, RetargetFrame& frame, RetargetStepWork&
     }
 
     if (!isEnabled) {
-        work.Forget();
+        if (frame.deltaSeconds > 0.0) {
+            work.Forget();
+        }
+
         return false;
     }
 

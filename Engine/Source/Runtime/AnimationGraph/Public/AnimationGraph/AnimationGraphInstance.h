@@ -41,6 +41,7 @@ class AnimationSyncGroups;
 class AnimationTransitionStack;
 struct AnimationFoundState;
 struct AnimationGraphTrace;
+struct AnimationNodeType;
 struct AnimationPoseRecord;
 struct AnimationTransitionRequestOptions;
 struct AnimationUnitTotals;
@@ -195,6 +196,10 @@ public:
     // 있는지다. 보는 범위는 UsesInputs와 같다.
     bool NeedsEveryBone() const noexcept;
 
+    // 커브에 따라 자세를 바꾸는 노드(AnimationNodeType::readsCurves)가 있는지다. 보는 범위는
+    // UsesInputs와 같다.
+    bool ReadsCurves() const noexcept;
+
     // 이 그래프나 부르는 그래프에 slot의 컴포지션을 보이는 노드가 있는지다.
     bool ShowsSlot(Name slot) const noexcept;
 
@@ -291,6 +296,9 @@ public:
     }
 
 private:
+    // 부르는 그래프와 지금 끼운 레이어까지, flag가 참인 노드가 있는지다.
+    bool HasNodeWith(bool AnimationNodeType::* flag) const noexcept;
+
     friend class AnimationEvaluateContext;
     friend class AnimationGraphUnit;
     friend class AnimationStateMachineContext;

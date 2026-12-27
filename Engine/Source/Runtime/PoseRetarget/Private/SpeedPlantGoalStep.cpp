@@ -131,7 +131,10 @@ void SpeedPlantGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) c
         RetargetGoal& goal = frame.goals[entry.chain->GoalIndex()];
         PlantedGoal& memory = memories[index];
         if (!goal.isEnabled) {
-            memory.Forget();
+            if (frame.deltaSeconds > 0.0) {
+                memory.Forget();
+            }
+
             continue;
         }
 
