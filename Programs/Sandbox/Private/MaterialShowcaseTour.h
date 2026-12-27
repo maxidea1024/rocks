@@ -1,8 +1,8 @@
 #pragma once
 
+#include "ShowcaseTourCamera.h"
+
 #include <Core/Result.h>
-#include <Core/Math/Rotator.h>
-#include <Core/Math/Vector3.h>
 
 namespace rocks {
 class SplineComponent;
@@ -15,8 +15,8 @@ namespace sandbox {
 namespace showcase_tour {
 
 // 카메라가 넘지 않는 속도(초당 cm — 경로 시험 한계: 0.05초에 20 cm)와 레일의 순항 속도다. 카메라는
-// 레일 위 SeatHeight라 언덕 꼭대기·기울인 반원에서 레일보다 빨리 움직인다(약 1.09배 — 380이면 한계를
-// 넘었다, 20.24절).
+// 레일 위 SeatHeight라 언덕 꼭대기·기울인 반원에서 레일보다 빨리 움직인다(약 1.09배 — 380이면
+// 한계를 넘었다, 20.24절).
 inline constexpr double MaxSpeed = 400.0;
 inline constexpr double CruiseSpeed = 360.0;
 static_assert(CruiseSpeed <= MaxSpeed, "the coaster cruises below the tested speed limit");
@@ -36,13 +36,6 @@ inline constexpr double PassReach = 400.0;
 inline constexpr double SeamTolerance = 1.0;
 
 } // namespace showcase_tour
-
-// 탑승 카메라의 한 시점 자세다(위치 cm, 회전 도 — UE 좌표, 수평 시야 도).
-struct MaterialShowcaseTourPose {
-    rocks::Vec3d location;
-    rocks::Rotator<double> rotation;
-    double fieldOfView = showcase_tour::FieldOfView;
-};
 
 // 한 바퀴의 속도 계획이다(궤도 거리 cm — 0이 역 정차점). 정차 → launchEnd(터널 출구)까지
 // smootherstep 가속 → 순항 → brakeStart(터널 안쪽 끝)부터 length(다시 정차점)까지 감속이다.
@@ -68,7 +61,7 @@ double MaterialShowcaseRideDistanceAt(const MaterialShowcaseRide& ride, double s
 // 궤도 거리 distance의 카메라 자세다: 레일 + SeatHeight(궤도 up 방향)에서 진행 방향(기울임 roll
 // 포함)을 본다. 오류: 궤도 회전을 Rotator로 바꿀 수 없음(InvalidArgument — 단위 quaternion이
 // 아님).
-rocks::Result<MaterialShowcaseTourPose>
-MaterialShowcaseRidePoseAt(const rocks::SplineComponent& track, double distance) noexcept;
+rocks::Result<ShowcaseTourPose> MaterialShowcaseRidePoseAt(const rocks::SplineComponent& track,
+                                                           double distance) noexcept;
 
 } // namespace sandbox

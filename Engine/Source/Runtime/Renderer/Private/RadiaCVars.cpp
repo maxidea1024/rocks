@@ -68,7 +68,7 @@ constinit CVar<float> TerrainMarginVar =
     cvar::Var("render.radia.surface_cache.terrain_margin", Defaults.terrainMargin)
         .Help("Centimeters added around the box of a terrain component to make its card. A change "
               "captures every card again (UE "
-              "r.LumenScene.SurfaceCache.HeightfieldCaptureMargin).")
+              "r.Lumen.SurfaceCache.HeightfieldCaptureMargin).")
         .Range(0.0f, 10000.0f);
 
 constinit CVar<int32> RemovesPerFrameVar =

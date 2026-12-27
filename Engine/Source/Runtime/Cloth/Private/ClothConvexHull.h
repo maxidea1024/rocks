@@ -26,13 +26,15 @@ struct ClothConvexHull {
 // 점의 convex hull을 만든다(UE TConvexHull3::Solve, bSaveTriangleNeighbors 참). 점이 한 평면·한
 // 직선·한 점에 있으면(차원 < 3) 거짓이고 hull은 빈다. 할당 실패만 오류다. hull은 이전 내용을
 // 버린다. 예: 정육면체 꼭짓점 8개 → 삼각형 12개.
-Result<bool> SolveClothConvexHull(Span<const Vec3> points, ClothConvexHull& hull) noexcept;
+ROCKS_CLOTH_API Result<bool> SolveClothConvexHull(Span<const Vec3> points,
+                                                  ClothConvexHull& hull) noexcept;
 
 // 정확히 같은 평면인 이웃 삼각형을 다각형 면으로 묶는다(UE TConvexHull3::GetFaces). 면마다 테두리
 // 정점 번호(faceVertices — 삼각형과 같은 감김)와 float 법선(faceNormals)을 끝에 붙인다. hull은
 // SolveClothConvexHull이 참을 돌려준 결과이고 points는 그때 넘긴 점이다. 할당 실패만 오류다.
-Result<void> GetClothConvexHullFaces(const ClothConvexHull& hull, Span<const Vec3> points,
-                                     Array<Array<int32>>& faceVertices,
-                                     Array<Vec3>& faceNormals) noexcept;
+ROCKS_CLOTH_API Result<void> GetClothConvexHullFaces(const ClothConvexHull& hull,
+                                                     Span<const Vec3> points,
+                                                     Array<Array<int32>>& faceVertices,
+                                                     Array<Vec3>& faceNormals) noexcept;
 
 } // namespace rocks::cloth_convex

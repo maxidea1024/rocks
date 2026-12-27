@@ -503,8 +503,8 @@ TEST(SmartObjectLifetime_EndDestroysTheRest) {
     CHECK(objects.Create(scene.Shape(), Transform{}).Error() == ErrorCode::ShuttingDown);
 }
 
-TEST(SmartObjectLifetime_EditorWorldHasNone) {
-    WorldScene scene(1, WorldKind::Editor);
+TEST(SmartObjectLifetime_PreviewWorldHasNone) {
+    WorldScene scene(1, WorldKind::Preview);
     REQUIRE(scene.Ready());
     CHECK(scene.world->GetSubsystem<SmartObjectSubsystem>() == nullptr);
     ObjectHandle seat;

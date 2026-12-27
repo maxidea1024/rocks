@@ -16,11 +16,11 @@ inline constexpr uint32 StaticMeshRenderStreamSlots = 8;
 // 렌더 메시가 받는 UV 쌍 수다(location 3–6).
 inline constexpr uint32 StaticMeshRenderTexCoordPairs = 4;
 
-// MakeStaticMeshRenderDesc의 결과다. desc의 span은 이 객체의 streams·sections를 가리키므로 옮기거나
-// 복사하지 않는다(필요하면 다시 만든다).
+// MakeStaticMeshRenderDesc의 결과다. desc의 span은 이 객체의 streams·sections·clusters를 가리키므로
+// 옮기거나 복사하지 않는다(필요하면 다시 만든다).
 struct StaticMeshRenderStreams {
     explicit StaticMeshRenderStreams(Allocator& allocator) noexcept
-        : sections(allocator), sectionMaterialIndices(allocator) {
+        : sections(allocator), clusters(allocator), sectionMaterialIndices(allocator) {
     }
 
     StaticMeshRenderStreams(const StaticMeshRenderStreams&) = delete;
@@ -28,6 +28,8 @@ struct StaticMeshRenderStreams {
 
     render::RenderVertexStreamDesc streams[StaticMeshRenderStreamSlots];
     Array<render::RenderMeshSection> sections;
+    // 삼각형 묶음이다(MakeStaticMeshRenderClusters가 채운다 — Renderer 36.7.2절 VC8b).
+    Array<render::RenderMeshCluster> clusters;
     // section마다 메시 머티리얼 slot 번호다(LOD section materialIndex — 송신기가 인스턴스 section
     // 머티리얼을 고른다).
     Array<uint32> sectionMaterialIndices;
@@ -51,5 +53,16 @@ struct StaticMeshRenderStreams {
 ROCKS_WORLDINTEGRATION_API Result<void>
 MakeStaticMeshRenderDesc(const StaticMeshRenderLod& lod, render::RenderBufferRef bulk,
                          const MeshBounds& bounds, StaticMeshRenderStreams& out) noexcept;
+
+// lod 덩어리(bytes = lod.data 전체)의 삼각형 묶음 상자를 out.clusters로 읽고 out.desc.clusters로
+// 둔다. MakeStaticMeshRenderDesc 뒤에 부른다(그 함수는 묶음을 비운다). 묶음이 없는 LOD면 비운 채
+// 성공이다. 오류: InvalidArgument(구간이 bytes 밖이거나 크기가 상자 배수가 아님), 할당 실패. 묶음
+// 수와 상자 값은 렌더러가 메시를 넣을 때 검사한다(ValidateRenderMeshDesc).
+//
+// 사용 예:
+//   if (auto made = MakeStaticMeshRenderClusters(lod, bytes, streams); !made) { return made; }
+ROCKS_WORLDINTEGRATION_API Result<void>
+MakeStaticMeshRenderClusters(const StaticMeshRenderLod& lod, Span<const uint8> bytes,
+                             StaticMeshRenderStreams& out) noexcept;
 
 } // namespace rocks

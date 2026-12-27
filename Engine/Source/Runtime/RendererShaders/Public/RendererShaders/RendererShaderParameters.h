@@ -3082,7 +3082,8 @@ struct alignas(16) VoxelInjectConstants {
     shader::ShaderFloat4 trace;
     // atlas 안 brick 원점 texel(xyz)과 단계(w)다.
     shader::ShaderUint4 brick;
-    // 페이지 최소 모서리(translated world xyz)다.
+    // 페이지 최소 모서리(translated world xyz)와 닿는 광원 목록의 광원 테이블 안 자리(float4
+    // 번호)다.
     shader::ShaderFloat4 pageMin;
 };
 
@@ -3164,6 +3165,8 @@ struct alignas(16) VoxelAmbientOcclusionParameters {
     // 6방향 radiance·opacity(36.6d절 BW5d — 단계 홀짝 텍스처 둘, 끄면 radiance 자리를 묶는다)다.
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectionalOdd;
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectionalEven;
+    // 장면 velocity다(36.8절 — 스스로 움직인 표면의 history 자리, 없으면 흰 1×1).
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelSceneVelocity;
 };
 
 // VoxelConeTracing 6방향 축소 CS 상수다(Renderer 36.6d절 BW5d — 루트 상수 48 byte).

@@ -61,7 +61,9 @@ Mobility: UE 안개 setter는 보지 않는다 — Rocks도 막지 않는다.
 
 ### 27.4 DecalComponent
 
-UE `C/DecalComponent.cpp:233–512`. 필드: `sortOrder` 0, `fadeScreenSize` 0.01, `fadeStartDelay`·`fadeDuration`·`fadeInDuration`·`fadeInStartDelay` 0(초), `destroyOwnerAfterFade` 참, `decalSize` (128, 256, 256) cm(반 크기), `decalColor` 흰색(LinearColor).
+UE `C/DecalComponent.cpp:233–512`. 필드: `sortOrder` 0, `fadeScreenSize` 0.01, `fadeStartDelay`·`fadeDuration`·`fadeInDuration`·`fadeInStartDelay` 0(초), `destroyOwnerAfterFade` 참, `decalSize` (128, 256, 256) cm(반 크기), `decalColor` 흰색(LinearColor), `material` 비어 있음(UE `DecalMaterial` — DeferredDecal 영역 머티리얼의 에셋 참조, `VolumetricCloudComponent`와 같은 `SoftObjectRef<Object>`).
+
+- 렌더 연결(ERD195): Render 시스템 상태가 보이는 decal을 `RenderLightScene`에 넣는다(지역 안개·이종 볼륨과 같은 길). 값이 바뀌면 Render 상태를 다시 만들고, 변환만 바뀌면 값을 다시 보낸다. 읽기와 전달은 Renderer 30.5절 "게임 lane 연결"이다. fade 시작 시각은 Render 상태를 만든 게임 시각이다(UE `InitializationWorldTimeSeconds`). `SetFadeOut`·`SetFadeIn`은 Render 상태를 다시 만들지 않고 그 방향의 시작 시각만 지금으로 바꾼다.
 
 - bounds(`TryLocalBounds`): 지역 (0, decalSize, |decalSize|)를 월드로(UE `:472` — `TransformedSphere` 규칙).
 - 수명(**끝까지 동작**): `OnStart`(UE `BeginPlay`)가 `SetLifeSpan(fadeStartDelay + fadeDuration)`을 부른다. `SetLifeSpan(seconds)`: > 0이면 그 시간 뒤 컴포넌트를 파괴하고, `destroyOwnerAfterFade`이고 fade 시간이 있으면 소유 Actor도 파괴한다(UE `LifeSpanCallback` — `:285`). 0 이하면 취소다. UE는 World 타이머를 쓴다. Rocks는 World 타이머가 없어 이 컴포넌트의 OnTick(PrePhysics)이 남은 시간을 세고, 수명이 없으면 Tick을 끈다. `SetFadeOut(start, duration, destroyOwner)`(UE `:318` — cvar `r.Decal.FadeDurationScale`은 Rocks에 없어 1)·`SetFadeIn(start, duration)`.
@@ -107,7 +109,7 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 
 | UE | 사유 |
 |---|---|
-| Fog `InscatteringColorCubemap`, Decal `DecalMaterial`, 반사 `PostProcessMaterial`, 후처리 `WeightedBlendables`(후처리 텍스처·커브는 2026-12-22 `PostProcessAssets`로 들어왔다 — Renderer 51.9.3절) | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
+| Fog `InscatteringColorCubemap`, 반사 `PostProcessMaterial`, 후처리 `WeightedBlendables`(후처리 텍스처·커브는 2026-12-22 `PostProcessAssets`로 들어왔다 — Renderer 51.9.3절) | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
 | 후처리의 나머지 묶음(색 보정 Shadows·Midtones·Highlights, Local exposure, Lumen·레이 트레이싱, Path tracing, Bloom convolution 세부, 렌즈·DOF 세부, Mobile 전용 등 — UE `bOverride_*` 206개 중 위 목록 밖) | 각 렌더 기능(RS6 후처리)과 함께. 들인 묶음은 Forward+·Deferred 1차 후처리 범위다 |
 | `r.DefaultFeature.*` cvar로 정하는 기준값(LensFlare 기본 0 등) | CVar 체계에 렌더 기본 기능 cvar가 생길 때(RS6) |
 | `APostProcessVolume`(brush 볼륨) | 볼륨 Actor(brush) 체계 |
@@ -123,6 +125,7 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 |---|---|---|---|
 | ERD51 | 설정 구조체 | 대기·안개·후처리는 리플렉션 구조체 하나 + `SetSettings` 전체 검증 | 필드가 많다, UE도 구조체(`FPostProcessSettings`) |
 | ERD52 | decal 수명 | 컴포넌트 OnTick이 남은 시간을 센다 | World 타이머 없음, 결정적 |
+| ERD195 | decal 렌더 연결 | 머티리얼은 World의 `SoftObjectRef<Object>` 속성, 장면 등록은 `RenderLightScene` | 구름·이종 볼륨과 같은 길이라 새 접점이 없다. 머티리얼 대기·제거 규칙도 그대로 쓴다 |
 | ERD53 | 후처리 혼합 | 덮어쓰기 함수는 D5, 볼륨 모으기·가중은 28장(CR17 — 물리 없는 형상 거리), view 위치 공급은 RS6 | bounded 판정을 영역 형상이 물리 없이 정확히 한다 |
 
 시험 `World/Tests/WorldEnvironmentComponentTests.cpp`(`Environment_` 접두): 기본값(UE 값) 전부, `SetSettings` 범위 거부·값 유지, 대기 Static 거부·안개 허용, 행성 중심 세 모드, 안개 보임·높이, decal bounds·수명(파괴 시점·소유 Actor 파괴·취소·fade in/out), 후처리 덮어쓰기(Lerp·SET·플래그 꺼짐·weight clamp), 반사 캡처 반경(Sphere·Box·Plane)·Static, Actor root(회전·scale)·켜고 끄기, 리플렉션·저장 왕복.

@@ -33,10 +33,12 @@ class RenderTerrainTable;
 //       return updated;
 //   }
 //
-//   clipmap.Update(camera, meshBounds, tracker.Pages());
+//   if (auto updated = clipmap.Update(camera, occupants, tracker.Pages()); !updated) {
+//       return updated;
+//   }
+//
 //   for (const TerrainVoxelChange& change : tracker.Changes()) {
-//       clipmap.MarkDirty(change.dirtyLevels, change.bounds.min, change.bounds.max);
-//       clipmap.MarkStale(change.staleLevels, change.bounds.min, change.bounds.max);
+//       // dirtyLevels | staleLevels의 단계마다 clipmap.MarkDirty(VoxelLayer::Static, 단계, …)
 //   }
 class ROCKS_RENDERER_API TerrainVoxelTracker {
 public:

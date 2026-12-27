@@ -36,7 +36,7 @@ double VoxelSceneDepthAt(const rocks::Array<rocks::uint8>& depth, rocks::usize p
     return value;
 }
 
-// 셰이더 VoxelSvPositionToTranslatedWorld와 같은 식(double)이다.
+// 셰이더 ScreenToTranslatedWorld와 같은 식(double)이다.
 rocks::Vec3d VoxelSceneTranslated(const rocks::render::RenderView& view, double svX, double svY,
                                   double deviceZ) noexcept {
     const double ndcX =
@@ -53,7 +53,7 @@ double VoxelSceneSmallerDelta(double left, double mid, double right) noexcept {
     return rocks::math::Abs(a) < rocks::math::Abs(b) ? a : b;
 }
 
-// 셰이더 VoxelReconstructNormal과 같은 깊이 재구성 법선(정규화 안 함)이다.
+// 셰이더 ReconstructNormalFromDepth과 같은 깊이 재구성 법선(정규화 안 함)이다.
 rocks::Vec3d VoxelSceneDepthNormal(const rocks::render::RenderView& view,
                                    const rocks::Array<rocks::uint8>& depth, rocks::IntVec2 size,
                                    rocks::int32 x, rocks::int32 y) noexcept {
@@ -555,11 +555,13 @@ void CheckVoxelIrradiance(const char* label, const ShadingModelSceneReadback& ru
     check(visible >= VoxelSceneMinIrradiancePixels, "scene V irradiance reaches enough pixels");
 }
 
+} // namespace
+
 // bounce 전파(36.4c절 VC5)를 대조한다: 마지막 radiance R₁이 CPU 참조(BounceVoxelRadianceReference —
 // readback R₀·재질)와 허용 안이고, R₀보다 작지 않으며 더해진 voxel이 충분하다.
-void CheckVoxelBounce(const char* label, const ShadingModelSceneReadback& run,
-                      const VoxelSceneViewReadback& voxel, ShadingModelSceneCheck check) noexcept {
-    const rocks::render::VoxelConeTracingSettings& settings = run.voxelSettings;
+void CheckVoxelBounce(const char* label, const rocks::render::VoxelConeTracingSettings& settings,
+                      const VoxelSceneViewReadback& voxel, rocks::uint32 minAdded,
+                      ShadingModelSceneCheck check) noexcept {
     const rocks::usize resolution = settings.brickPoolResolution;
     const rocks::usize texels = resolution * resolution * resolution;
     const bool ready =
@@ -668,11 +670,8 @@ void CheckVoxelBounce(const char* label, const ShadingModelSceneReadback& run,
     check(compared > 0 && mismatches <= static_cast<rocks::uint32>(
                                             compared * VoxelSceneRadianceMismatchFraction),
           "scene V voxel bounce matches the CPU propagation reference");
-    check(dimmer == 0 && added >= VoxelSceneMinLitVoxels,
-          "scene V voxel bounce only adds indirect radiance");
+    check(dimmer == 0 && added >= minAdded, "scene V voxel bounce only adds indirect radiance");
 }
-
-} // namespace
 
 void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback& reflections,
                              const ShadingModelSceneReadback* diffuseOnly,
@@ -1538,7 +1537,8 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
     CheckVoxelMaterialAtlases(label, run, run.voxel[VoxelSceneDeferredPath], check);
     CheckVoxelRadiance(label, run, run.voxel[VoxelSceneDeferredPath], check);
     if (run.voxelSettings.bounces >= 2) {
-        CheckVoxelBounce(label, run, run.voxel[VoxelSceneDeferredPath], check);
+        CheckVoxelBounce(label, run.voxelSettings, run.voxel[VoxelSceneDeferredPath],
+                         VoxelSceneMinLitVoxels, check);
     }
     CheckVoxelIrradiance(label, run, VoxelSceneForwardPath, check);
     CheckVoxelIrradiance(label, run, VoxelSceneDeferredPath, check);
@@ -1580,6 +1580,176 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
     printf("    %s scene V paths: same-normal pixels %u, differ %u (diagnostic)\n", label, agreed,
            differ);
     check(agreed > 0, "scene V Forward+ and Deferred views share surfaces");
+}
+
+namespace {
+
+// 반 해상도 키우기(36.7.6절 VC8d)의 상수(셰이더 VoxelUpsample*)와 허용이다: 접평면 거리 허용(카메라
+// 거리 비), 가장 작은 가중 합, 가시도 허용, 허용 밖 픽셀 비율 상한(가중 경계 반올림).
+constexpr double VoxelScenePlaneTolerance = 0.02;
+constexpr double VoxelSceneMinUpsampleWeight = 0.001;
+constexpr double VoxelSceneHalfVisibilityTolerance = 0.02;
+constexpr double VoxelSceneHalfMismatchFraction = 0.01;
+constexpr rocks::uint32 VoxelSceneMinHalfChanged = 64;
+
+// 셰이더 VoxelAmbientOcclusionUpsampleCompute와 같은 식으로 픽셀 (x, y — view 사각형 기준)의
+// irradiance(rgb)와 V를 만든다. 추적한 texel 값은 화면 해상도 run의 대표 픽셀 값이다(시간 필터를
+// 꺼 대표 자리는 (0, 0)).
+void VoxelSceneUpsampleReference(const ShadingModelSceneReadback& full, rocks::uint32 path,
+                                 rocks::int32 x, rocks::int32 y, double (&out)[4]) noexcept {
+    const VoxelSceneViewReadback& voxel = full.voxel[path];
+    const rocks::render::RenderView& view = voxel.view;
+    const rocks::IntVec2 origin = view.viewRectMin;
+    const auto pixelOf = [&](rocks::int32 px, rocks::int32 py) noexcept {
+        return static_cast<rocks::usize>(origin.y + py) * full.size.x + (origin.x + px);
+    };
+    const auto normalAt = [&](rocks::int32 px, rocks::int32 py) noexcept {
+        return path == VoxelSceneDeferredPath
+                   ? VoxelSceneGBufferNormal(voxel.directGBufferA, pixelOf(px, py))
+                   : VoxelSceneDepthNormal(view, voxel.directDepth, full.size, origin.x + px,
+                                           origin.y + py);
+    };
+    const auto positionAt = [&](rocks::int32 px, rocks::int32 py, double z) noexcept {
+        return VoxelSceneTranslated(view, origin.x + px + 0.5, origin.y + py + 0.5, z);
+    };
+    out[0] = out[1] = out[2] = 0.0;
+    out[3] = 1.0;
+    const double deviceZ = VoxelSceneDepthAt(voxel.directDepth, pixelOf(x, y));
+    if (!(deviceZ > 0.0)) {
+        return;
+    }
+
+    const rocks::Vec3d position = positionAt(x, y, deviceZ);
+    const rocks::Vec3d raw = normalAt(x, y);
+    const double rawLength = raw.Length();
+    const rocks::Vec3d normal =
+        rawLength > 0.0 ? raw * (1.0 / rawLength) : position * (-1.0 / position.Length());
+    const double tolerance = VoxelScenePlaneTolerance * position.Length();
+    const rocks::IntVec2 half = rocks::render::VoxelHalfTraceSize(view.renderSize);
+    const double gridX = (x + 0.5) * 0.5 - 0.5;
+    const double gridY = (y + 0.5) * 0.5 - 0.5;
+    const rocks::int32 baseX = x > 0 ? (x - 1) / 2 : -1;
+    const rocks::int32 baseY = y > 0 ? (y - 1) / 2 : -1;
+    double sum[4] = {};
+    double total = 0.0;
+    double nearest = -1.0;
+    rocks::usize nearestPixel = 0;
+    for (rocks::int32 corner = 0; corner < 4; ++corner) {
+        const rocks::int32 bitX = corner & 1;
+        const rocks::int32 bitY = corner >> 1;
+        const rocks::int32 texelX =
+            rocks::math::Min(rocks::math::Max(baseX + bitX, 0), half.x - 1) * 2;
+        const rocks::int32 texelY =
+            rocks::math::Min(rocks::math::Max(baseY + bitY, 0), half.y - 1) * 2;
+        const rocks::usize traced = pixelOf(texelX, texelY);
+        const double texelZ = VoxelSceneDepthAt(voxel.directDepth, traced);
+        if (!(texelZ > 0.0)) {
+            continue;
+        }
+
+        const double plane =
+            rocks::math::Abs(Dot(positionAt(texelX, texelY, texelZ) - position, normal));
+        if (nearest < 0.0 || plane < nearest) {
+            nearest = plane;
+            nearestPixel = traced;
+        }
+
+        const double fractionX = gridX - baseX;
+        const double fractionY = gridY - baseY;
+        double weight = (bitX != 0 ? fractionX : 1.0 - fractionX) *
+                        (bitY != 0 ? fractionY : 1.0 - fractionY) *
+                        rocks::math::Max(1.0 - plane / tolerance, 0.0);
+        if (path == VoxelSceneDeferredPath) {
+            const rocks::Vec3d other = normalAt(texelX, texelY);
+            const double facing = rocks::math::Max(
+                Dot(normal, other) / rocks::math::Max(other.Length(), 1.0e-4), 0.0);
+            const double limited = rocks::math::Min(facing, 1.0);
+            weight *= limited * limited * limited * limited;
+        }
+
+        for (rocks::usize channel = 0; channel < 4; ++channel) {
+            sum[channel] += weight * VoxelSceneHalfAt(voxel.irradiance, traced * 4 + channel);
+        }
+
+        total += weight;
+    }
+
+    for (rocks::usize channel = 0; channel < 4; ++channel) {
+        if (total > VoxelSceneMinUpsampleWeight) {
+            out[channel] = sum[channel] / total;
+        } else if (nearest >= 0.0) {
+            out[channel] = VoxelSceneHalfAt(voxel.irradiance, nearestPixel * 4 + channel);
+        }
+    }
+}
+
+} // namespace
+
+void CheckVoxelHalfResolutionScene(const char* label, const ShadingModelSceneReadback& half,
+                                   const ShadingModelSceneReadback& full,
+                                   ShadingModelSceneCheck check) noexcept {
+    for (rocks::uint32 path = 0; path < 2; ++path) {
+        const VoxelSceneViewReadback& traced = half.voxel[path];
+        const VoxelSceneViewReadback& reference = full.voxel[path];
+        const rocks::usize pixels = static_cast<rocks::usize>(full.size.x) * full.size.y;
+        const bool ready = traced.irradiance.Size() == pixels * 8 &&
+                           reference.irradiance.Size() == pixels * 8 &&
+                           reference.directDepth.Size() == pixels * sizeof(float) &&
+                           (path != VoxelSceneDeferredPath ||
+                            reference.directGBufferA.Size() == pixels * sizeof(rocks::uint32));
+        check(ready, "scene V half-resolution frame reads back");
+        if (!ready) {
+            continue;
+        }
+
+        const rocks::render::RenderView& view = reference.view;
+        double brightest = 0.0;
+        for (rocks::usize index = 0; index < pixels; ++index) {
+            for (rocks::usize channel = 0; channel < 3; ++channel) {
+                brightest = rocks::math::Max(
+                    brightest, VoxelSceneHalfAt(reference.irradiance, index * 4 + channel));
+            }
+        }
+
+        rocks::uint32 compared = 0;
+        rocks::uint32 mismatches = 0;
+        rocks::uint32 changed = 0;
+        for (rocks::int32 y = 0; y < view.renderSize.y; ++y) {
+            for (rocks::int32 x = 0; x < view.renderSize.x; ++x) {
+                const rocks::usize pixel =
+                    static_cast<rocks::usize>(view.viewRectMin.y + y) * full.size.x +
+                    (view.viewRectMin.x + x);
+                double expected[4];
+                VoxelSceneUpsampleReference(full, path, x, y, expected);
+                bool same = true;
+                bool differs = false;
+                for (rocks::usize channel = 0; channel < 4; ++channel) {
+                    const double gpu = VoxelSceneHalfAt(traced.irradiance, pixel * 4 + channel);
+                    const double tolerance =
+                        channel == 3 ? VoxelSceneHalfVisibilityTolerance
+                                     : VoxelSceneIrradianceAbsoluteFraction * brightest +
+                                           VoxelSceneIrradianceRelative *
+                                               rocks::math::Abs(expected[channel]);
+                    same = same && rocks::math::Abs(gpu - expected[channel]) <= tolerance;
+                    differs = differs ||
+                              gpu != VoxelSceneHalfAt(reference.irradiance, pixel * 4 + channel);
+                }
+
+                ++compared;
+                mismatches += same ? 0u : 1u;
+                changed += differs ? 1u : 0u;
+            }
+        }
+
+        printf("    %s scene V %s half resolution: compared %u, mismatches %u, changed %u\n", label,
+               path == VoxelSceneDeferredPath ? "Deferred" : "Forward+", compared, mismatches,
+               changed);
+        check(compared > 0 && mismatches <= static_cast<rocks::uint32>(
+                                                compared * VoxelSceneHalfMismatchFraction),
+              "scene V half-resolution irradiance matches the upsample reference");
+        check(changed >= VoxelSceneMinHalfChanged,
+              "scene V half-resolution tracing changes interpolated pixels");
+    }
 }
 
 } // namespace sandbox

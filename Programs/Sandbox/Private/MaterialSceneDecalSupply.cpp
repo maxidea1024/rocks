@@ -248,6 +248,9 @@ void CheckRefraction(const DecalFrameReadback& frame, const Array<uint8>& distor
     render::DistortionView view;
     view.renderWidth = RenderSize.x;
     view.renderHeight = RenderSize.y;
+    // 렌더 배율이 1이라 출력 크기도 같다.
+    view.outputWidth = RenderSize.x;
+    view.outputHeight = RenderSize.y;
     view.bufferWidth = BufferSize.x;
     view.bufferHeight = BufferSize.y;
     view.viewToClip00 = frame.view.viewToClip.m[0];

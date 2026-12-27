@@ -125,6 +125,10 @@ inline constexpr Guid SkeletalMeshRemoveMeshSocketCommand{SkeletalMeshEditorComm
 inline constexpr Guid SkeletalMeshPromoteSocketCommand{SkeletalMeshEditorCommandDomain, 30};
 // Anim Curves 탭의 "Find Curve Uses"다(MeshEditor 17.12절 MX9h3 6).
 inline constexpr Guid SkeletalMeshFindCurveUsesCommand{SkeletalMeshEditorCommandDomain, 31};
+// 미리보기의 본에 더한 자세를 뺀다(17.13절 6 — UE FSkeletonTreeCommands).
+inline constexpr Guid SkeletalMeshResetBoneTransformsCommand{SkeletalMeshEditorCommandDomain, 32};
+inline constexpr Guid SkeletalMeshResetAllBoneTransformsCommand{SkeletalMeshEditorCommandDomain,
+                                                                33};
 
 // 툴바와 그 Mesh 묶음, 재임포트 펼침 메뉴와 그 묶음이다(UE "Mesh"·"Reimport").
 inline constexpr StringView StaticMeshEditorToolBarName = "AssetEditor.StaticMeshEditor.ToolBar";

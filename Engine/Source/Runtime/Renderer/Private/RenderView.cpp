@@ -753,10 +753,10 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.prevFieldOfView = FieldOfView(previous);
     out.firstPersonFieldOfView = out.fieldOfView;
     out.prevFirstPersonFieldOfView = out.prevFieldOfView;
-    // render ÷ 출력 크기다(UE ResolutionFractionAndInv의 비율 — 29.8·29.9절).
+    // render ÷ 출력 크기와 그 역수다(UE ResolutionFractionAndInv — 29.8·29.9절).
     out.resolutionFraction = {
         static_cast<float>(current.renderSize.x) / static_cast<float>(current.outputSize.x),
-        static_cast<float>(current.renderSize.y) / static_cast<float>(current.outputSize.y)};
+        static_cast<float>(current.outputSize.x) / static_cast<float>(current.renderSize.x)};
 
     out.time = current.time;
     out.prevTime = previous.time;

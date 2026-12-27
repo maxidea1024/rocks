@@ -225,10 +225,10 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
         return set;
     }
 
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialLooping, looping);
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlaying, playing);
-    StoreOnly(initialPositionWaits_, &SkeletalMeshComponent::AssignInitialPosition, position);
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlayRate, rate);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialLooping, looping);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPlaying, playing);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPosition, position);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPlayRate, rate);
     // UE: SetAnimationMode(AnimationSingleNode) 뒤 TickAnimation(0)·RefreshBoneTransforms.
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
     RefreshBoneTransforms();

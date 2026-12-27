@@ -561,7 +561,6 @@ void RunVisualization(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> 
     const render::RenderMaterialAdd materialAdd = bench.MaterialAdd();
     bench.changes.materialAdds = Span<const render::RenderMaterialAdd>(&materialAdd, 1);
     bench.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
-    bench.changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
     SetFieldLayout(bench.settings.distanceFields.global);
     bench.settings.distanceFields.keepScene = true;
     bench.settings.distanceFields.visualizeMonochrome = true;
@@ -573,6 +572,14 @@ void RunVisualization(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> 
 
     Array<uint8> plain(allocator);
     Array<uint8> image(allocator);
+    // 메시가 객체보다 먼저 온다. 올릴 brick이 없는 첫 프레임에도 전역 거리장이 atlas를 읽는다.
+    bench.view.distanceFieldVisualization = render::DistanceFieldVisualization::Global;
+    if (!bench.DrawImage("a mesh without objects", image)) {
+        return;
+    }
+
+    bench.view.distanceFieldVisualization = render::DistanceFieldVisualization::None;
+    bench.changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
     // mip이 모두 올라올 때까지 그린다.
     if (!bench.Render(render::RenderMeshDistanceFieldMips + 1) ||
         !bench.DrawImage("no visualization", plain)) {

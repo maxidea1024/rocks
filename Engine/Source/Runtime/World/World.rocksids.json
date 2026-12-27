@@ -703,6 +703,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DecalComponent::material_",
+      "id": "5b5c0bdf33e9455684ab41beeab49469",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DecalComponent::sortOrder_",
       "id": "d7e9d398541d4f10970fe7ea98f744b9",
       "aliases": [],
@@ -7656,6 +7663,13 @@
       "kind": "field",
       "name": "rocks::VolumetricCloudComponent::visibleInRealTimeSkyCaptures_",
       "id": "cb7970f5f1fb49e8b59dcaf129507755",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::windVelocity_",
+      "id": "e436e7ce282b47c1af921b04606fb5e1",
       "aliases": [],
       "retired": false
     },

@@ -92,6 +92,10 @@ ROCKS_SHADER_TYPE_NAME(VoxelizeTerrainOpacityComputeType, "VoxelizeTerrainOpacit
 // 형식): 픽셀마다 cone 여섯을 추적해 화면 AO를 쓴다. 파라미터 View·VoxelAmbientOcclusionPass·
 // VoxelAmbientOcclusionResources, group 8×8.
 ROCKS_SHADER_TYPE_NAME(VoxelAmbientOcclusionComputeType, "VoxelAmbientOcclusionCompute");
+// 반 해상도 추적 결과를 깊이·법선을 보아 화면 크기로 키우는 CS(36.7.6절 VC8d — 같은
+// 원문·파라미터)다.
+ROCKS_SHADER_TYPE_NAME(VoxelAmbientOcclusionUpsampleComputeType,
+                       "VoxelAmbientOcclusionUpsampleCompute");
 // VoxelConeTracing 재질 voxel화(36.4b절 VC4a, 원문
 // /Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf): 머티리얼 타입 VS·PS(불투명·마스크 Surface
 // 머티리얼과 엔진 기본 머티리얼 — 파라미터 메시 pass 넷 + VoxelMaterial, 묶음 필수 pass 아님)와
@@ -198,6 +202,7 @@ ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftDownsampleOcclusionPixelType,
                        "LightShaftDownsampleOcclusionPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftDownsampleBloomPixelType, "LightShaftDownsampleBloomPixel");
+ROCKS_SHADER_TYPE_NAME(LightShaftPrefilterPixelType, "LightShaftPrefilterPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftBlurPixelType, "LightShaftBlurPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftFinishOcclusionPixelType, "LightShaftFinishOcclusionPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftApplyPixelType, "LightShaftApplyPixel");

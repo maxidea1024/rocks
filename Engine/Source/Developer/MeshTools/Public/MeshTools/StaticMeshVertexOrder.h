@@ -7,10 +7,11 @@
 namespace rocks {
 
 // 순서 규칙의 버전이다(결과 bit가 바뀌면 올린다 — 쿠킹 키가 쓴다).
-inline constexpr uint32 StaticMeshVertexOrderVersion = 1;
+inline constexpr uint32 StaticMeshVertexOrderVersion = 2;
 
-// 섹션마다 삼각형 순서를 GPU 정점 cache에 맞추고, 정점을 처음 쓰이는 순서로 다시 놓는다. 쓰이지
-// 않는 정점은 뺀다. 섹션의 삼각형 집합·감는 방향·머티리얼과 정점의 값은 그대로다.
+// 섹션마다 삼각형 순서를 GPU 정점 cache에 맞추고, 그 순서를 지키면서 가까운 삼각형끼리 묶음으로
+// 모은 뒤(OrderStaticMeshClusters — Docs/Design/Renderer 36.7.2절), 정점을 처음 쓰이는 순서로 다시
+// 놓는다. 쓰이지 않는 정점은 뺀다. 섹션의 삼각형 집합·감는 방향·머티리얼과 정점의 값은 그대로다.
 //
 // 쿠킹이 패킹 바로 앞에서 부른다. 뒤 LOD를 줄이는 바탕으로는 순서를 바꾸기 전 결과를 쓴다. 그래야
 // 굽기 LOD(BuildStaticMeshBakeLods)와 축소 결과가 같다.

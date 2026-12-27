@@ -20,11 +20,13 @@ struct JointSpec {
     Name name{};
     int32 parent = NoParentBone;
     Vec3 place{};
+    // 메시 공간의 회전이다.
+    Quat rotation{};
     bool evaluated = true;
     bool isVirtual = false;
 };
 
-// specs의 관절을 pose에 넣는다. 회전은 항등이고 배율은 1이다.
+// specs의 관절을 pose에 넣는다. 배율은 1이다.
 inline bool FillPose(Span<const JointSpec> specs, editor::SkeletonPoseKey key,
                      editor::SkeletonPose& pose) noexcept {
     Allocator& allocator = pose.GetAllocator();
@@ -36,7 +38,7 @@ inline bool FillPose(Span<const JointSpec> specs, editor::SkeletonPoseKey key,
         if (!joints.TryPushBack({.ref = {.kind = kind, .name = spec.name},
                                  .parent = spec.parent,
                                  .evaluated = spec.evaluated}) ||
-            !places.TryPushBack(Transform3f({}, spec.place, Vec3::One()))) {
+            !places.TryPushBack(Transform3f(spec.rotation, spec.place, Vec3::One()))) {
             return false;
         }
     }
