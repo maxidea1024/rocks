@@ -2,7 +2,6 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/MeshFileImport.h"
 #include "MeshDetailsTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -115,7 +114,8 @@ TEST(MeshDetailsSections_ReducedLodInheritsValues) {
         StaticMeshSourceLod authored(scene.allocator);
         authored.hasSource = true;
         authored.reduction.baseLod = 1;
-        added = editor::CopyMeshSourceRefs(mesh.sourceLods[0].source, authored.source).IsOk() &&
+        added = detail::TryCopyValue(authored.source, mesh.sourceLods[0].source, scene.allocator)
+                    .IsOk() &&
                 mesh.sourceLods.TryPushBack(Move(authored)).IsOk();
         StaticMeshSourceLod reduced(scene.allocator);
         reduced.reduction.baseLod = 1;
