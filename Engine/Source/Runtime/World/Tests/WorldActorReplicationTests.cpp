@@ -11,6 +11,7 @@
 #include <World/World.h>
 #include <WorldTestFixtures/CheatFixture.generated.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
+#include <WorldTestFixtures/RpcActorFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // Actor의 복제 설정, 끝내기, 함께 복제할 객체의 목록과 그 알림 시험이다(Docs/Design/GameNetworking
@@ -20,6 +21,7 @@ namespace rocks::test::world_actor_replication_tests_file {
 using world_fixture::ReplicatedActor;
 using world_fixture::ReplicatedComponent;
 using world_fixture::ReplicatedItem;
+using world_fixture::RpcItem;
 
 namespace {
 
@@ -370,7 +372,7 @@ TEST(WorldActorReplication_OnlyOwnedReplicatedObjectsCanBeAdded) {
     CHECK(refused(foreign.Handle()) == ErrorCode::InvalidArgument);
     RootRef<Object> loose = fixture.Item(ObjectHandle{}, "Loose");
     CHECK(refused(loose.Handle()) == ErrorCode::InvalidArgument);
-    // 복제 필드가 없는 객체다.
+    // 복제 필드도 RPC도 없는 객체다.
     auto plain = world.Objects().NewObject<Object>(
         world.Access(), ObjectTypeIdOf<world_fixture::ConsoleProbe>(), actor, "Plain");
     REQUIRE(plain);
@@ -383,6 +385,19 @@ TEST(WorldActorReplication_OnlyOwnedReplicatedObjectsCanBeAdded) {
     CHECK(refused(goneHandle) != ErrorCode::None);
     CHECK(world.ReplicatedSubobjects(actor).IsEmpty());
     CHECK(fixture.notices.Are({}));
+}
+
+// RPC는 두 쪽이 함께 가진 객체라야 닿으므로, 복제 필드가 없어도 함께 복제할 수 있다.
+TEST(WorldActorReplication_ObjectsWithOnlyRpcsCanBeAdded) {
+    ReplicationWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Start(true);
+    auto callable = world.Objects().NewObject<Object>(world.Access(), ObjectTypeIdOf<RpcItem>(),
+                                                      actor, "Callable");
+    REQUIRE(callable);
+    CHECK(fixture.Add(actor, callable.Value().Handle()));
+    CHECK(world.ReplicatedSubobjects(actor).Size() == 1);
 }
 
 // 게임이 빼지 않고 버린 객체는 다음에 더할 때 목록에서 없어진다.

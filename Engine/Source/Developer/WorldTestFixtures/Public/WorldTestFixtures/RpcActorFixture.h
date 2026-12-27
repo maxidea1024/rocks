@@ -1,0 +1,87 @@
+#pragma once
+
+#include <Core/Memory/Allocator.h>
+#include <Meta/Annotations.h>
+#include <Object/Object.h>
+#include <Object/ObjectRefs.h>
+#include <World/Actor.h>
+#include <World/SceneComponent.h>
+
+// 자기 복제 필드는 없고 RPC만 있는 타입들이다(Docs/Design/GameNetworking 8.13절 — RPC만 있어도 복제
+// 클래스다). 본문은 받은 것을 적어 두고 hook을 부른다.
+namespace rocks::world_fixture {
+
+// 본문이 끝나기 전에 불린다. object는 RPC를 받은 객체다. 시험이 끝나면 null로 돌려놓는다.
+using RpcHook = void (*)(Object& object, void* user) noexcept;
+ROCKS_WORLDTESTFIXTURES_API void SetRpcHook(RpcHook hook, void* user) noexcept;
+ROCKS_WORLDTESTFIXTURES_API void CallRpcHook(Object& object) noexcept;
+
+ROCKS_CLASS()
+class RpcActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit RpcActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    ROCKS_FUNCTION(Rpc = "Server", Reliable) void Use(int32 amount) noexcept {
+        ++uses;
+        lastAmount = amount;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendUse, RpcActor::Use)
+
+    ROCKS_FUNCTION(Rpc = "OwnerClient", Reliable) void Tell(int32 amount) noexcept {
+        ++tells;
+        lastAmount = amount;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendTell, RpcActor::Tell)
+
+    ROCKS_FUNCTION(Rpc = "AllClients", Unreliable) void Flash() noexcept {
+        ++flashes;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendFlash, RpcActor::Flash)
+
+    uint32 uses = 0;
+    uint32 tells = 0;
+    uint32 flashes = 0;
+    int32 lastAmount = 0;
+};
+
+ROCKS_CLASS()
+class RpcComponent final : public SceneComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using SceneComponent::SceneComponent;
+
+    ROCKS_FUNCTION(Rpc = "Server", Reliable) void Press() noexcept {
+        ++presses;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendPress, RpcComponent::Press)
+
+    uint32 presses = 0;
+};
+
+// Actor와 함께 복제하는 소유 객체다(6.23절).
+ROCKS_CLASS()
+class RpcItem final : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit RpcItem(Allocator&) noexcept {
+    }
+
+    ROCKS_FUNCTION(Rpc = "Server", Reliable) void Drop() noexcept {
+        ++drops;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendDrop, RpcItem::Drop)
+
+    uint32 drops = 0;
+};
+
+} // namespace rocks::world_fixture
