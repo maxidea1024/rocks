@@ -13,8 +13,12 @@ enum class ProjectToolCommand : uint8 {
     // `sparks` — Sparks 단계만(편집기 저장 compile — ScriptRuntime 33장 e2-D9).
     Sparks,
     // `new-project` — 템플릿으로 새 프로젝트를 만든다(Docs/Design/RocksStrata 43.4.3절 6). 인자는
-    // `--sdk <SDK> --template <폴더> --name <이름> --destination <위치>`다.
+    // `--sdk <SDK> --template <폴더> --name <이름> --destination <위치> --projectfiles off`다.
+    // Visual Studio 프로젝트 파일은 ProjectFiles가 따로 만든다(만들기가 끝난 때를 알 수 있게).
     NewProject,
+    // `projectfiles` — 게임 프로젝트의 Visual Studio 프로젝트 파일을 만든다(Windows만). 인자는
+    // `--sdk <SDK> --project <폴더>`다.
+    ProjectFiles,
 };
 
 } // namespace rocks::editor

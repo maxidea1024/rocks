@@ -230,12 +230,12 @@ UE 기준은 `SProjectDialog`(`GameProjectGeneration/Private/SProjectDialog.cpp`
    - `templateName`, `description`, 선택 칸 `displayName`(없으면 `templateName`), `category`(없으면 "Games" — UE `DefaultCategoryName`), `sortKey`(없으면 폴더 이름). 선택 칸은 [프로젝트 파일](../ProjectFiles.ko.md) 11.2절에 더하고 `Rocks.Build.Cli`의 읽기도 받는다.
    - 그림은 `Media/<templateName>.svg`(타일)와 `Media/<templateName>_Preview.svg`(미리 보기)다(UE `Media/<이름>.png`·`_Preview.png`). 없으면 Rocks 로고와 빈 칸이다. `Media`는 `ignore`에 넣어 새 프로젝트로 복사하지 않는다.
    - 읽지 못한 템플릿은 Warning을 남기고 뺀다. 하나도 없으면 전체 오류 "No project templates were found"를 보이고 Create를 끈다.
-   - 분류는 템플릿이 쓴 이름의 모음이다(이름 순). 분류 그림은 에디터 아이콘 `Projects/Category<이름>`이고 없으면 `Projects/CategoryDefault`다(UE `CustomTemplate_2x`).
+   - 분류는 템플릿이 쓴 이름의 모음이다(이름 순). 대소문자만 다른 이름은 한 분류다. 분류 그림은 에디터 아이콘 `Projects/Category<이름>`이고 없으면 `Projects/CategoryDefault`다(UE `CustomTemplate_2x`).
 4. **이름과 위치 검사(`CheckNewProject` — EditorBackend).** 글자가 바뀔 때와 1초마다 본다(UE active timer 1.0). 아래 순서로 첫 문제 하나를 알린다.
 
    | 문제 | 문구 |
    |---|---|
-   | 위치가 빔·절대 경로 아님·쓸 수 없는 글자 | The folder path is invalid |
+   | 위치가 빔·절대 경로 아님·쓸 수 없는 폴더 이름(Windows는 빈칸이나 점으로 끝나는 이름도) | The folder path is invalid |
    | 이름이 빔 | You must specify a project name. |
    | 이름에 빈칸 | Project names may not contain a space. |
    | 첫 글자가 대문자 영문이 아님 | Project names must begin with an uppercase letter. |
@@ -245,17 +245,22 @@ UE 기준은 `SProjectDialog`(`GameProjectGeneration/Private/SProjectDialog.cpp`
    | 템플릿 이름을 담음 | Project names may not contain the template name {Template}. |
    | 경로가 너무 긺 | A project's path must not be longer than {Max} characters. |
    | 엔진 폴더 안 | Project cannot be saved under the Engine folder. Please choose a different directory. |
+   | 설치 SDK 안 | Project cannot be saved under the Rocks SDK folder. Please choose a different directory. |
    | 폴더가 있고 비어 있지 않음 | Project cannot be saved in a folder with existing files. Please choose a different directory/project name. |
 
+   위치는 앞뒤 빈칸을 뺀 글이다. 칸에는 플랫폼의 구분자(Windows `\`)로 보이고(UE `MakePlatformFilename`), 만들 때 '.'과 '..'을 풀어 `/` 구분으로 쓴다. Windows는 이름 끝의 빈칸과 점을 없앤 폴더를 만들어 검사한 폴더와 달라지므로 거부한다.
+
    이름 규칙은 `new-project` 명령의 규칙([프로젝트 파일](../ProjectFiles.ko.md) 11.3절)이다. SDK 모듈 이름과 겹치는지는 명령이 마지막에 보고 실패 창에 까닭을 보인다.
-5. **처음 값(STD389).** 위치는 앞서 만든 위치 가운데 아직 있는 첫 폴더다(UE `CreatedProjectPaths`). 없으면 `<문서 폴더>/Rocks Projects`다(UE `<문서>/Unreal Projects`). 폴더가 없으면 만들 때 생긴다. 창을 열기만 해서는 만들지 않는다(차이표). 문서 폴더는 `platform::StandardDirectory::Documents`를 새로 둔다(Windows `FOLDERID_Documents`, macOS·Linux `~/Documents`). 이름은 `MyProject`이고 쓸 수 없으면 2부터 999까지 뒤에 붙인다.
+5. **처음 값(STD389).** 위치는 앞서 만든 위치 가운데 아직 있는 첫 폴더다(UE `CreatedProjectPaths`). 없으면 `<문서 폴더>/Rocks Projects`다(UE `<문서>/Unreal Projects`). 폴더가 없으면 만들 때 생긴다. 창을 열기만 해서는 만들지 않는다(차이표). 문서 폴더는 `platform::StandardDirectory::Documents`를 새로 둔다(Windows `FOLDERID_Documents`, macOS `~/Documents`). `GetStandardDirectory`가 없는 플랫폼(Linux)에서는 위치 칸이 빈 채로 열린다. 폴더 단추의 대화상자는 위치에서 위로 올라가며 처음 있는 폴더에서 연다. 이름은 `MyProject`이고 쓸 수 없으면 2부터 999까지 뒤에 붙인다.
    - 만든 위치는 `<UserData>/RocksStrata/CreatedProjectPaths.json`에 최근 순으로 최대 10개를 둔다. 파일 읽기·쓰기 규칙은 최근 목록과 같다(STD125).
 6. **만들기(`NewProjectJob`, STD390).** 도구를 자식 프로세스로 차례로 돌린다. 실행 기반은 다시 빌드(STD124)와 같은 `ProjectRebuild`다.
-   1. `new-project --sdk <SDK> --template <폴더> --name <이름> --destination <위치>`. 상태 글은 "Creating project..."다. 성공하면 최근 목록과 만든 위치에 넣는다.
-   2. `game`으로 Editor 타깃을 지금 도는 Strata의 구성으로 빌드한다. 상태 글은 "Building {Name}..."와 마지막 출력 줄이다(UE 설치 엔진 `BuildCodeProject`).
-   3. 성공하면 STD119로 연다.
-   - 도는 동안 입력 칸·목록·Create가 꺼지고 Cancel과 창 닫기는 취소다. 취소한 도구가 끝난 뒤 창을 닫는다. 만들기를 취소하면 명령이 만든 폴더를 지운다. 빌드를 취소하면 프로젝트는 남고 최근 목록에서 열 수 있다.
-   - 실패하면 "Create Project" 창(UE `SOutputLogDialog`)에 까닭과 도구 출력 전체(뒤에서부터 최대 64 KiB, 고르고 복사할 수 있는 읽기 전용 칸, 800×400)를 보인다. UE 창은 글에 맞춰 커지지만 이 창은 크기가 고정이다. 빌드가 실패한 프로젝트는 최근 목록에 남는다.
+   1. `new-project --sdk <SDK> --template <폴더> --name <이름> --destination <위치> --projectfiles off`. 상태 글은 "Creating project..."다. 성공하면 최근 목록과 만든 위치에 넣는다.
+   2. Windows에서는 `projectfiles --sdk <SDK> --project <폴더>`로 Visual Studio 프로젝트 파일을 만든다. 상태 글은 "Generating project files..."다. 만들기와 나눈 까닭은 이 단계가 실패하거나 취소돼도 프로젝트가 온전하기 때문이다. 한 명령이면 만든 프로젝트가 폴더에만 남고 목록에는 없게 된다.
+   3. `game`으로 Editor 타깃을 지금 도는 Strata의 구성으로 빌드한다. 상태 글은 "Building {Name}..."와 마지막 출력 줄이다(UE 설치 엔진 `BuildCodeProject`).
+   4. 성공하면 STD119로 연다.
+   - 도는 동안 입력 칸·목록·Create가 꺼지고 Cancel과 창 닫기는 취소다. 취소한 도구가 끝난 뒤 창을 닫는다. 만들기를 취소하면 명령이 만든 파일과 폴더를 지운다. 뒤 단계를 취소하면 프로젝트는 남고 최근 목록에서 열 수 있다. 도구가 취소를 보기 전에 일을 마쳐도 취소이고, 다음 단계로 가거나 프로젝트를 바꾸지 않는다.
+   - 만드는 중에 에디터를 끝내면 도구를 취소하고 최대 5초 기다린다. 그사이 다 만든 프로젝트는 최근 목록에 넣는다. 도구가 그래도 돌면 폴더 경로를 Warning에 남기고 끝낸다.
+   - 실패하면 "Create Project" 창(UE `SOutputLogDialog`)에 까닭과 도구 출력 전체(뒤에서부터 최대 64 KiB, 고르고 복사할 수 있는 읽기 전용 칸, 800×400)를 보인다. UE 창은 글에 맞춰 커지지만 이 창은 크기가 고정이다. 프로젝트 파일 만들기나 빌드가 실패한 프로젝트는 최근 목록에 남는다.
 7. **만들 수 없는 실행.** 명령은 설치 SDK의 것이다. 엔진 저장소에서 빌드한 Strata는 SDK가 없으므로 전체 오류 "Creating a project needs an installed Rocks SDK. This editor was started from the engine source."를 보이고 Create를 끈다. 창·템플릿·검사는 그대로 쓴다. UE는 C++ 템플릿에 컴파일러가 없을 때 같은 자리에 오류를 보인다.
 8. **부르는 곳.** 홈 화면 "New Project"(주 단추를 켠다), File › "New Project..."(Open Project... 앞 — UE 순서)다. 언제나 켜져 있다.
 9. **UE에서 뺀 것(차이표).** BLUEPRINT/C++ 고르기(Rocks 템플릿은 모두 C++ 모듈과 Sparks를 함께 쓴다), Target Platform·Quality Preset·Variant(그 설정이 Rocks에 없다), 플러그인 템플릿, IDE 설치 안내다.
@@ -310,4 +315,4 @@ UE 기준은 `SProjectDialog`(`GameProjectGeneration/Private/SProjectDialog.cpp`
 | 4 | 2026-12-20 | ST7f1 구현 반영: 타일 파일 `HomeTiles`·`HomeTile`·`HomeTileSource`, 이름 줄바꿈은 칸 안 폭, 툴팁은 공용 모양(제목 이름 + Description·Path·Engine 줄 — 11장 차이표), `--home-test` 확인은 RunShell(장치 전), 캡처 도우미 `ShellCapture` 이동, self-test에 문맥 메뉴·꺼진 Show in Explorer·툴팁 검사 |
 | 5 | 2026-12-22 | 43.4.2 ST7f2 세부: 파일 다루기는 Projects 모듈, Launch 결정 순서, `--run=`도 건너뜀(접두 견주기), 설정 객체 `StartupProject`와 공용 콤보, 첫 화면 뒤 표지 지우기, 자동 로드 프로젝트의 다시 띄우기 인자 |
 | 6 | 2026-12-22 | ST7f2 리뷰 반영: 파일을 읽지 못한 실행도 표지를 지움, 지금 프로젝트 알리기와 쓰기를 나눔(게임 모듈 실패 때 사람이 고르면 씀), 되돌리기 실패도 알림, 파일 규칙은 Projects 모듈 |
-| 7 | 2026-12-27 | 43.4.3 ST7f3 세부: 창 모드(STD388), UE 배치 수치, 템플릿 찾기와 `Template.json` 선택 칸, 이름·위치 검사 문구, 만든 위치 기억(STD389), 만들기 → 빌드 → 열기(STD390), 소스에서 띄운 Strata의 안내 |
+| 7 | 2026-12-27 | 43.4.3 ST7f3 세부: 창 모드(STD388), UE 배치 수치, 템플릿 찾기와 `Template.json` 선택 칸, 이름·위치 검사 문구, 만든 위치 기억(STD389), 만들기 → 프로젝트 파일 → 빌드 → 열기(STD390), 소스에서 띄운 Strata의 안내 |

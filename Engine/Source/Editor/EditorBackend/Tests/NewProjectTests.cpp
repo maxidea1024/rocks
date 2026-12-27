@@ -2,6 +2,7 @@
 #include <cstring>
 
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/ProjectBuild/NewProjectCheck.h>
 #include <EditorBackend/ProjectBuild/ProjectTemplate.h>
@@ -84,7 +85,9 @@ TEST(ProjectTemplates_ReadsTheFoldersBesideTheEngine) {
     REQUIRE(temp.made);
     REQUIRE(temp.MakeFolder("Engine") && temp.MakeFolder("Templates/Game/Alpha/Media") &&
             temp.MakeFolder("Templates/Game/Beta") && temp.MakeFolder("Templates/Game/Broken") &&
-            temp.MakeFolder("Templates/Game/Empty") && temp.MakeFolder("Templates/Game/Wrong"));
+            temp.MakeFolder("Templates/Game/Empty") && temp.MakeFolder("Templates/Game/Wrong") &&
+            temp.MakeFolder("Templates/Game/NoName") && temp.MakeFolder("Templates/Game/NoGroup") &&
+            temp.MakeFolder("Templates/Game/NoOrder"));
     REQUIRE(temp.Write("Templates/Game/Alpha/Template.json",
                        R"({"fileVersion": 1, "templateName": "AlphaTemplate",
                            "description": "First", "sortKey": "9"})"));
@@ -96,6 +99,16 @@ TEST(ProjectTemplates_ReadsTheFoldersBesideTheEngine) {
     REQUIRE(temp.Write("Templates/Game/Broken/Template.json", "{"));
     REQUIRE(temp.Write("Templates/Game/Wrong/Template.json",
                        R"({"fileVersion": 2, "templateName": "WrongTemplate"})"));
+    // 적은 선택 칸은 비지 않아야 한다.
+    REQUIRE(temp.Write("Templates/Game/NoName/Template.json",
+                       R"({"fileVersion": 1, "templateName": "NoNameTemplate",
+                           "displayName": ""})"));
+    REQUIRE(temp.Write("Templates/Game/NoGroup/Template.json",
+                       R"({"fileVersion": 1, "templateName": "NoGroupTemplate",
+                           "category": ""})"));
+    REQUIRE(temp.Write("Templates/Game/NoOrder/Template.json",
+                       R"({"fileVersion": 1, "templateName": "NoOrderTemplate",
+                           "sortKey": ""})"));
 
     SystemAllocator allocator;
     Array<ProjectTemplate> templates(allocator);
@@ -183,7 +196,15 @@ TEST(NewProjectCheck_LocationRules) {
 #if ROCKS_PLATFORM_WINDOWS
     CHECK(problem("C:/Ga|mes", "MyProject") == NewProjectProblem::BadLocation);
     CHECK(problem("C:Games", "MyProject") == NewProjectProblem::BadLocation);
+    // Windows가 끝의 빈칸과 점을 없애므로 다른 폴더가 된다.
+    CHECK(problem(temp.At("Games "), "MyProject") == NewProjectProblem::BadLocation);
+    CHECK(problem(temp.At("Games./Inner"), "MyProject") == NewProjectProblem::BadLocation);
+    CHECK(problem("//server", "MyProject") == NewProjectProblem::BadLocation);
 #endif
+    // 정규화하면 풀리는 자리는 쓴다. 뿌리 위로 가는 자리는 없다.
+    CHECK(problem(temp.At("Games/./Empty/.."), "MyProject") == NewProjectProblem::None);
+    CHECK(problem(Path::HostStyle() == PathStyle::Windows ? "C:/.." : "/..", "MyProject") ==
+          NewProjectProblem::BadLocation);
 
     // 없는 폴더는 만들 때 생긴다. 빈 폴더도 쓴다.
     CHECK(problem(temp.At("Later/Games"), "MyProject") == NewProjectProblem::None);
@@ -200,6 +221,19 @@ TEST(NewProjectCheck_LocationRules) {
     CHECK(ProblemOf({.location = temp.root.View(),
                      .name = "EngineGame",
                      .engineDirectory = engine.View()}) == NewProjectProblem::None);
+
+    // SDK 안에서는 만든 프로젝트를 빌드할 수 없다. 엔진 폴더의 까닭이 먼저다.
+    CHECK(ProblemOf({.location = temp.At("Games"),
+                     .name = "MyProject",
+                     .engineDirectory = engine.View(),
+                     .sdkRoot = temp.root.View()}) == NewProjectProblem::UnderSdk);
+    CHECK(ProblemOf({.location = temp.At("Engine/Tools"),
+                     .name = "MyProject",
+                     .engineDirectory = engine.View(),
+                     .sdkRoot = temp.root.View()}) == NewProjectProblem::UnderEngine);
+    CHECK(
+        ProblemOf({.location = temp.At("Games"), .name = "MyProject", .sdkRoot = engine.View()}) ==
+        NewProjectProblem::None);
 
     StringBuilder<> deep(temp.allocator);
     REQUIRE(deep.TryAppend(temp.root.View()));

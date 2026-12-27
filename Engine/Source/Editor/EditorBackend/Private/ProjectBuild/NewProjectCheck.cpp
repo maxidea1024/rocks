@@ -47,12 +47,13 @@ bool IsUpperLetter(char value) noexcept {
     return value >= 'A' && value <= 'Z';
 }
 
-bool IsDigit(char value) noexcept {
+bool IsProjectNameDigit(char value) noexcept {
     return value >= '0' && value <= '9';
 }
 
 bool IsProjectNameByte(char value) noexcept {
-    return IsUpperLetter(value) || (value >= 'a' && value <= 'z') || IsDigit(value) || value == '_';
+    return IsUpperLetter(value) || (value >= 'a' && value <= 'z') || IsProjectNameDigit(value) ||
+           value == '_';
 }
 
 bool IsListedName(StringView name, Span<const StringView> names) noexcept {
@@ -68,7 +69,7 @@ bool IsListedName(StringView name, Span<const StringView> names) noexcept {
 bool IsReservedProjectName(StringView name) noexcept {
     for (const StringView device : NumberedDeviceProjectNames) {
         if (name.ByteCount() == device.ByteCount() + 1 && name.StartsWith(device) &&
-            IsDigit(name.Data()[device.ByteCount()])) {
+            IsProjectNameDigit(name.Data()[device.ByteCount()])) {
             return true;
         }
     }
@@ -109,17 +110,29 @@ NewProjectProblem CheckProjectName(StringView name, StringView templateName) noe
                : NewProjectProblem::None;
 }
 
-// 루트 뒤에 폴더 이름으로 쓸 수 없는 글자가 있는지다.
-bool HasBadFolderCharacter(StringView location) noexcept {
-    const auto root = Path::RootPart(location);
-    if (!root) {
+// 폴더 하나의 이름으로 쓸 수 없는지다. Windows는 끝의 빈칸과 점을 없앤 폴더를 만들어, 검사한
+// 폴더와 만든 폴더가 달라진다.
+bool IsBadFolderName(StringView name) noexcept {
+    constexpr StringView Forbidden = ROCKS_PLATFORM_WINDOWS ? "<>:\"|?*" : "";
+    for (usize index = 0; index < name.ByteCount(); ++index) {
+        const char value = name.Data()[index];
+        if (static_cast<uint8>(value) < 0x20 || Forbidden.Contains(StringView(&value, 1))) {
+            return true;
+        }
+    }
+
+    return ROCKS_PLATFORM_WINDOWS && name != "." && name != ".." &&
+           (name.EndsWith(" ") || name.EndsWith("."));
+}
+
+bool HasBadFolderName(StringView location) noexcept {
+    const auto folders = Path::Components(location);
+    if (!folders) {
         return true;
     }
 
-    constexpr StringView Forbidden = ROCKS_PLATFORM_WINDOWS ? "<>:\"|?*" : "";
-    for (usize index = root.Value().ByteCount(); index < location.ByteCount(); ++index) {
-        const char value = location.Data()[index];
-        if (static_cast<uint8>(value) < 0x20 || Forbidden.Contains(StringView(&value, 1))) {
+    for (const StringView folder : folders.Value()) {
+        if (IsBadFolderName(folder)) {
             return true;
         }
     }
@@ -147,6 +160,24 @@ bool IsInsideFolder(StringView path, StringView folder) noexcept {
     return isSame &&
            (path.ByteCount() == folder.ByteCount() || path.Data()[folder.ByteCount()] == '/' ||
             path.Data()[folder.ByteCount()] == '\\');
+}
+
+// path(정규화한 경로)가 folder 안이면 problem, 아니거나 folder가 비면 None이다.
+Result<NewProjectProblem> CheckOutsideFolder(Allocator& allocator, StringView path,
+                                             StringView folder,
+                                             NewProjectProblem problem) noexcept {
+    using Outcome = Result<NewProjectProblem>;
+    if (folder.IsEmpty()) {
+        return Outcome::Success(NewProjectProblem::None);
+    }
+
+    const auto normalized = Path::Normalize(allocator, folder);
+    if (!normalized) {
+        return Outcome::Failure(normalized.Error());
+    }
+
+    return Outcome::Success(
+        IsInsideFolder(path, normalized.Value().View()) ? problem : NewProjectProblem::None);
 }
 
 // path가 폴더도 파일도 아니면 참이다(빈 폴더도 참).
@@ -187,7 +218,7 @@ bool IsUnusableLocation(StringView location) noexcept {
 Result<NewProjectProblem> CheckNewProject(Allocator& allocator,
                                           const NewProjectPlace& place) noexcept {
     using Outcome = Result<NewProjectProblem>;
-    if (!IsAbsoluteFolder(place.location) || HasBadFolderCharacter(place.location) ||
+    if (!IsAbsoluteFolder(place.location) || HasBadFolderName(place.location) ||
         IsUnusableLocation(place.location)) {
         return Outcome::Success(NewProjectProblem::BadLocation);
     }
@@ -211,15 +242,14 @@ Result<NewProjectProblem> CheckNewProject(Allocator& allocator,
         return Outcome::Success(NewProjectProblem::PathTooLong);
     }
 
-    if (!place.engineDirectory.IsEmpty()) {
-        const auto engine = Path::Normalize(allocator, place.engineDirectory);
-        if (!engine) {
-            return Outcome::Failure(engine.Error());
-        }
+    auto outside =
+        CheckOutsideFolder(allocator, path, place.engineDirectory, NewProjectProblem::UnderEngine);
+    if (outside && outside.Value() == NewProjectProblem::None) {
+        outside = CheckOutsideFolder(allocator, path, place.sdkRoot, NewProjectProblem::UnderSdk);
+    }
 
-        if (IsInsideFolder(path, engine.Value().View())) {
-            return Outcome::Success(NewProjectProblem::UnderEngine);
-        }
+    if (!outside || outside.Value() != NewProjectProblem::None) {
+        return outside;
     }
 
     return Outcome::Success(IsFreeFolder(path) ? NewProjectProblem::None

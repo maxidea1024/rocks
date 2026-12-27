@@ -40,6 +40,16 @@ Result<void> ReadTemplateText(const JsonValue& root, StringView key, StringView 
                             : Result<void>::Failure(ErrorCode::CorruptData);
 }
 
+// 선택 칸이다. 적었으면 비지 않아야 한다(`new-project`와 같은 규칙).
+Result<void> ReadOptionalTemplateText(const JsonValue& root, StringView key, StringView fallback,
+                                      String& out) noexcept {
+    if (auto read = ReadTemplateText(root, key, fallback, out); !read) {
+        return read;
+    }
+
+    return out.IsEmpty() ? Result<void>::Failure(ErrorCode::CorruptData) : Result<void>::Success();
+}
+
 // 그림 파일이 있으면 out에 경로를 담는다. 없으면 비운다.
 Result<void> FindTemplatePicture(const ProjectTemplate& from, StringView suffix,
                                  String& out) noexcept {
@@ -110,17 +120,17 @@ Result<void> ReadProjectTemplate(Allocator& allocator, StringView folder, Projec
     }
 
     if (read) {
-        read = ReadTemplateText(root, TemplateDisplayNameKey, out.templateName.View(),
-                                out.displayName);
+        read = ReadOptionalTemplateText(root, TemplateDisplayNameKey, out.templateName.View(),
+                                        out.displayName);
     }
 
     if (read) {
-        read = ReadTemplateText(root, TemplateCategoryKey, DefaultProjectTemplateCategory,
-                                out.category);
+        read = ReadOptionalTemplateText(root, TemplateCategoryKey, DefaultProjectTemplateCategory,
+                                        out.category);
     }
 
     if (read) {
-        read = ReadTemplateText(root, TemplateSortKey, folder, out.sortKey);
+        read = ReadOptionalTemplateText(root, TemplateSortKey, folder, out.sortKey);
     }
 
     if (read) {

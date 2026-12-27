@@ -41,6 +41,8 @@ struct NewProjectViewArgs {
     // 템플릿이 없고, 문서 폴더가 비면 처음 위치가 빌 수 있다.
     StringView engineDirectory{};
     StringView documentsDirectory{};
+    // 설치 SDK의 뿌리다. 비었으면 위치가 그 안인지 보지 않는다.
+    StringView sdkRoot{};
     // 설치 SDK의 빌드 도구가 있는지다. 없으면 만들 수 없다는 오류를 보인다.
     bool hasBuildTool = false;
     Delegate<void()> onCreate{};
@@ -79,9 +81,11 @@ public:
     // 이름과 위치를 다시 본다(그사이 폴더가 생기거나 없어졌을 수 있다). 창이 1초마다 부른다.
     void Validate() noexcept;
 
-    // 위치 칸을 바꾼다(폴더 대화상자의 결과). 오류: Initialize 전 NotReady, 셰이핑 오류.
+    // 위치 칸을 바꾼다(폴더 대화상자의 결과). 칸에는 플랫폼의 구분자로 보인다. 오류: Initialize 전
+    // NotReady, 틀린 UTF-8 등 경로가 아닌 글 InvalidArgument, 할당·셰이핑 오류.
     Result<void> SetLocation(StringView location) noexcept;
     Result<void> SetName(StringView name) noexcept;
+    // 칸의 위치다. 앞뒤 빈칸은 뺀다.
     StringView Location() const noexcept;
     StringView Name() const noexcept;
     // 고른 템플릿이다(없으면 null). 다시 찾기 전까지 산다.
@@ -179,6 +183,7 @@ private:
                                        StringView path) noexcept;
     bool HasImage(ui::VectorImageKey key) const noexcept;
     Result<void> ChooseFirstPlace(StringView documentsDirectory) noexcept;
+    Result<void> ShowLocation(StringView location) noexcept;
 
     // 화면 구획이다.
     Result<SharedPtr<ui::Element>> BuildTemplateArea() noexcept;
@@ -205,6 +210,7 @@ private:
     const CreatedProjectPaths& created_;
     ui::VectorImageAtlas& images_;
     String engineDirectory_;
+    String sdkRoot_;
     Array<ProjectTemplate> templates_;
     Array<Pictures> pictures_;
     // 분류 이름(이름 순)과, 고른 분류에 보이는 templates_ 자리다.

@@ -36,9 +36,9 @@ public:
     static constexpr usize MaxLineBytes = 4096;
     static constexpr usize MaxStructuredLineBytes = 64 * 1024;
     static constexpr usize LastLineCapacity = 8;
-    // 명령이 늘 넘기는 인자 수(정상 취소 신호 `--cancel-signal stdin` 포함 — 32.122절 M1)와,
-    // 구조 출력(`--format json`)·은퇴(`--retire-ids <목록>`) 쌍 둘을 더한 인자 칸 수다(32.119절
-    // c1-D1).
+    // `game`·`sparks`가 늘 넘기는 인자 수(정상 취소 신호 `--cancel-signal stdin` 포함 — 32.122절
+    // M1)와, 구조 출력(`--format json`)·은퇴(`--retire-ids <목록>`) 쌍 둘을 더한 인자 칸
+    // 수다(32.119절 c1-D1). `new-project`(13개)와 `projectfiles`(7개)도 이 칸에 든다.
     static constexpr usize CommandArgumentCount = 11;
     static constexpr usize OptionalArgumentCount = 4;
     static constexpr usize ArgumentCapacity = CommandArgumentCount + OptionalArgumentCount;

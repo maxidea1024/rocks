@@ -41,6 +41,7 @@ public:
     platform::FileStatus Start(StringView, Span<const StringView> arguments) noexcept override {
         ++starts;
         creates = !arguments.IsEmpty() && arguments[0] == "new-project";
+        generates = !arguments.IsEmpty() && arguments[0] == "projectfiles";
         exited = false;
         output = {};
         return {};
@@ -86,8 +87,9 @@ public:
 
     usize starts = 0;
     usize stops = 0;
-    // 마지막으로 시작한 명령이 `new-project`인지다.
+    // 마지막으로 시작한 명령이 `new-project`인지, `projectfiles`인지다.
     bool creates = false;
+    bool generates = false;
     bool exited = false;
     uint32 code = 0;
     StringView output{};
@@ -250,9 +252,17 @@ bool CheckNewProjectCreate(Allocator& allocator, ui::UiWindowSet& windows,
                       tool.creates && view->IsBusy(),
                   "Create starts the new project command");
     tool.Finish(0);
-    checks.Expect(DrawShellFrames(windows) && tool.starts == 2 && !tool.creates &&
-                      projects.NewProject()->IsRunning(),
-                  "the created project is built next");
+    bool drawn = DrawShellFrames(windows);
+    const bool generated = tool.generates;
+    if (generated) {
+        // 프로젝트 파일을 만드는 단계는 Windows에만 있다.
+        tool.Finish(0);
+        drawn = DrawShellFrames(windows) && drawn;
+    }
+
+    checks.Expect(drawn && tool.starts == (generated ? 3u : 2u) && !tool.creates &&
+                      !tool.generates && projects.NewProject()->IsRunning(),
+                  "the created project gets its project files and is built next");
     const RecentProjects& recent = projects.Args().recent;
     const CreatedProjectPaths& created = projects.Args().created;
     checks.Expect(recent.Count() >= 1 &&
@@ -280,7 +290,8 @@ bool CheckNewProjectCreate(Allocator& allocator, ui::UiWindowSet& windows,
     }
 
     // 도는 동안의 Escape는 취소이고, 도구가 끝난 뒤 창이 닫힌다.
-    checks.Expect(ClickMiddle(window, *view->CreateButton()) && tool.starts == 3 &&
+    const usize startsBefore = tool.starts;
+    checks.Expect(ClickMiddle(window, *view->CreateButton()) && tool.starts == startsBefore + 1 &&
                       PressEscape(window) && tool.stops == 1 && DrawShellFrames(windows) &&
                       projects.Window() == &window && projects.IsOpen(),
                   "Escape cancels the running command and keeps the window until it ends");

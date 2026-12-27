@@ -24,8 +24,8 @@ struct ProjectRebuildRequest {
     // 폴더를 보지 않는다.
     StringView projectDirectory{};
     StringView projectName;
-    // 빌드 구성 이름(Debug·Development·Release — 지금 도는 Strata의 구성)이다. NewProject는 보지
-    // 않는다.
+    // 빌드 구성 이름(Debug·Development·Release — 지금 도는 Strata의 구성)이다. NewProject와
+    // ProjectFiles는 보지 않는다.
     StringView configuration{};
     // 도는 명령이다(기본 다시 빌드).
     ProjectToolCommand command = ProjectToolCommand::Game;

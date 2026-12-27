@@ -9,6 +9,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileRead.h>
+#include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
@@ -44,7 +45,7 @@ namespace {
 // 구분선은 창 위와 아래 구획에 닿는다(UE 음수 여백).
 constexpr float SideMargin = 16.0f;
 constexpr float TopMargin = 8.0f;
-constexpr float SectionGap = 12.0f;
+constexpr float NewProjectSectionGap = 12.0f;
 constexpr float CategoryTop = 4.0f;
 constexpr float CategoryListRadius = 4.0f;
 constexpr float CategoryGap = 11.0f;
@@ -124,12 +125,15 @@ constexpr TextLiteral PathTooLongText = Loc(
 constexpr TextLiteral UnderEngineText =
     Loc("Shell.NewProject.UnderEngine", "Project cannot be saved under the Engine folder. Please "
                                         "choose a different directory.");
+constexpr TextLiteral UnderSdkText =
+    Loc("Shell.NewProject.UnderSdk", "Project cannot be saved under the Rocks SDK folder. Please "
+                                     "choose a different directory.");
 constexpr TextLiteral FolderNotEmptyText =
     Loc("Shell.NewProject.FolderNotEmpty",
         "Project cannot be saved in a folder with existing files. Please choose a different "
         "directory/project name.");
 
-bool FolderExists(StringView path) noexcept {
+bool ProjectFolderExists(StringView path) noexcept {
     bool exists = false;
     return platform::PhysicalFileSystem().DirectoryExists(path.Data(), path.ByteCount(), exists) &&
            exists;
@@ -141,8 +145,8 @@ NewProjectView::NewProjectView(Allocator& allocator, SharedPtr<ui::TextShaper> s
                                const CreatedProjectPaths& created,
                                ui::VectorImageAtlas& images) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), created_(created),
-      images_(images), engineDirectory_(allocator), templates_(allocator), pictures_(allocator),
-      categories_(allocator), shown_(allocator) {
+      images_(images), engineDirectory_(allocator), sdkRoot_(allocator), templates_(allocator),
+      pictures_(allocator), categories_(allocator), shown_(allocator) {
 }
 
 NewProjectView::~NewProjectView() noexcept = default;
@@ -161,6 +165,10 @@ Result<void> NewProjectView::Initialize(NewProjectViewArgs&& args) noexcept {
     onBrowse_ = Move(args.onBrowse);
     hasBuildTool_ = args.hasBuildTool;
     if (auto kept = engineDirectory_.TryAssign(args.engineDirectory); !kept) {
+        return kept;
+    }
+
+    if (auto kept = sdkRoot_.TryAssign(args.sdkRoot); !kept) {
         return kept;
     }
 
@@ -252,14 +260,15 @@ Result<void> NewProjectView::CollectTemplates() noexcept {
             return Result<void>::Failure(added.Error());
         }
 
-        // 이름 순으로 한 번씩 넣는다.
+        // 이름 순으로 한 번씩 넣는다. 대소문자만 다른 이름은 한 분류이고 먼저 온 철자를 보인다.
         usize at = 0;
         while (at < categories_.Size() &&
                CompareIgnoringAsciiCase(categories_[at].View(), entry.category.View()) < 0) {
             ++at;
         }
 
-        if (at < categories_.Size() && categories_[at].View() == entry.category.View()) {
+        if (at < categories_.Size() &&
+            EqualsIgnoringAsciiCase(categories_[at].View(), entry.category.View())) {
             continue;
         }
 
@@ -326,7 +335,7 @@ Result<void> NewProjectView::ChooseFirstPlace(StringView documentsDirectory) noe
     String location(allocator_);
     Result<void> chosen = Result<void>::Success();
     for (usize index = 0; index < created_.Count() && location.IsEmpty(); ++index) {
-        if (FolderExists(created_.At(index))) {
+        if (ProjectFolderExists(created_.At(index))) {
             chosen = location.TryAssign(created_.At(index));
         }
     }
@@ -345,12 +354,13 @@ Result<void> NewProjectView::ChooseFirstPlace(StringView documentsDirectory) noe
             allocator_,
             {.location = location.View(),
              .templateName = selected != nullptr ? selected->templateName.View() : StringView(),
-             .engineDirectory = engineDirectory_.View()},
+             .engineDirectory = engineDirectory_.View(),
+             .sdkRoot = sdkRoot_.View()},
             name);
     }
 
     if (chosen) {
-        chosen = locationBox_->Editor().SetText(location.View());
+        chosen = ShowLocation(location.View());
     }
 
     if (chosen) {
@@ -555,7 +565,7 @@ Result<SharedPtr<ui::Element>> NewProjectView::BuildTemplateArea() noexcept {
     if (built) {
         built = row.Value()->TryAddSlot(
             categories.Value(),
-            {.after = CategoryGap, .crossBefore = CategoryTop, .crossAfter = SectionGap});
+            {.after = CategoryGap, .crossBefore = CategoryTop, .crossAfter = NewProjectSectionGap});
     }
 
     if (built) {
@@ -569,8 +579,8 @@ Result<SharedPtr<ui::Element>> NewProjectView::BuildTemplateArea() noexcept {
     }
 
     if (built) {
-        built = row.Value()->TryAddSlot(details.Value(),
-                                        {.crossBefore = TopMargin, .crossAfter = SectionGap});
+        built = row.Value()->TryAddSlot(
+            details.Value(), {.crossBefore = TopMargin, .crossAfter = NewProjectSectionGap});
     }
 
     return built ? Result<SharedPtr<ui::Element>>::Success(row.Value())
@@ -852,7 +862,8 @@ void NewProjectView::OnCategoryChanged() noexcept {
     category_ = index;
     shown_.Clear();
     for (usize entry = 0; entry < templates_.Size(); ++entry) {
-        if (templates_[entry].category.View() != categories_[category_].View()) {
+        if (!EqualsIgnoringAsciiCase(templates_[entry].category.View(),
+                                     categories_[category_].View())) {
             continue;
         }
 
@@ -922,7 +933,8 @@ NewProjectPlace NewProjectView::Place() const noexcept {
     return {.location = Location(),
             .name = Name(),
             .templateName = selected != nullptr ? selected->templateName.View() : StringView(),
-            .engineDirectory = engineDirectory_.View()};
+            .engineDirectory = engineDirectory_.View(),
+            .sdkRoot = sdkRoot_.View()};
 }
 
 void NewProjectView::ClearCallbacks() noexcept {
@@ -991,6 +1003,8 @@ Text NewProjectView::ProblemText(NewProjectProblem problem) const noexcept {
         return PathTooLongText.Format({{"Max", static_cast<int64>(MaxProjectPathLength)}});
     case NewProjectProblem::UnderEngine:
         return UnderEngineText;
+    case NewProjectProblem::UnderSdk:
+        return UnderSdkText;
     case NewProjectProblem::FolderNotEmpty:
         return FolderNotEmptyText;
     }
@@ -1017,9 +1031,16 @@ Result<void> NewProjectView::SetLocation(StringView location) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto set = locationBox_->Editor().SetText(location);
+    auto set = ShowLocation(location);
     Check(true);
     return set;
+}
+
+Result<void> NewProjectView::ShowLocation(StringView location) noexcept {
+    // UE도 MakePlatformFilename으로 바꿔 보인다.
+    auto shown = Path::MakePlatformFilename(allocator_, location);
+    return shown ? locationBox_->Editor().SetText(shown.Value().View())
+                 : Result<void>::Failure(shown.Error());
 }
 
 Result<void> NewProjectView::SetName(StringView name) noexcept {
@@ -1033,7 +1054,7 @@ Result<void> NewProjectView::SetName(StringView name) noexcept {
 }
 
 StringView NewProjectView::Location() const noexcept {
-    return locationBox_ ? locationBox_->Editor().GetText() : StringView();
+    return locationBox_ ? locationBox_->Editor().GetText().TrimAscii() : StringView();
 }
 
 StringView NewProjectView::Name() const noexcept {

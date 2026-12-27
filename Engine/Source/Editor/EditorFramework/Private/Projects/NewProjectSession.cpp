@@ -13,6 +13,7 @@
 #include <Core/Text/Path.h>
 #include <DesktopDialogs/OpenDirectoryDialog.h>
 #include <Localization/Loc.h>
+#include <Platform/File.h>
 #include <Platform/Path.h>
 #include <Projects/EngineDirectory.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
@@ -32,12 +33,37 @@ constexpr TextLiteral NewProjectBrowseTitleText =
     Loc("Shell.NewProject.BrowseTitle", "Choose a Project Location");
 constexpr TextLiteral NewProjectCreatingText =
     Loc("Shell.NewProject.Creating", "Creating project...");
+constexpr TextLiteral NewProjectGeneratingText =
+    Loc("Shell.NewProject.Generating", "Generating project files...");
 constexpr TextLiteral NewProjectBuildingText =
     Loc("Shell.NewProject.Building", "Building {Name}...");
 constexpr TextLiteral NewProjectBuildingLineText =
     Loc("Shell.NewProject.BuildingLine", "Building {Name}... {Line}");
 constexpr TextLiteral NewProjectCancellingText =
     Loc("Shell.NewProject.Cancelling", "Cancelling...");
+
+// location과 그 위 폴더 가운데 있는 첫 폴더다(없는 폴더로는 폴더 대화상자가 열리지 않는다). 없으면
+// 빈 글이고, 대화상자가 처음 자리를 고른다. location을 빌린다.
+StringView NearestExistingProjectFolder(StringView location) noexcept {
+    StringView folder = location;
+    while (!folder.IsEmpty()) {
+        bool exists = false;
+        if (platform::PhysicalFileSystem().DirectoryExists(folder.Data(), folder.ByteCount(),
+                                                           exists) &&
+            exists) {
+            return folder;
+        }
+
+        const auto parent = Path::Parent(folder);
+        if (!parent || parent.Value().ByteCount() >= folder.ByteCount()) {
+            break;
+        }
+
+        folder = parent.Value();
+    }
+
+    return {};
+}
 
 } // namespace
 
@@ -55,6 +81,9 @@ NewProjectSession::~NewProjectSession() noexcept {
     if (view_) {
         view_->ClearCallbacks();
     }
+
+    // 돌던 만들기를 끝낸다. 그사이 다 만든 프로젝트를 최근 목록에 넣으므로 다른 멤버보다 먼저다.
+    job_.Reset();
 }
 
 Result<void> NewProjectSession::Initialize(NewProjectSessionArgs&& args) noexcept {
@@ -114,6 +143,7 @@ Result<void> NewProjectSession::Initialize(NewProjectSessionArgs&& args) noexcep
     if (auto ready = view.Value()->Initialize(
             {.engineDirectory = StringView(engine, engineBytes ? engineBytes.Value() : 0),
              .documentsDirectory = StringView(documents, documentsBytes),
+             .sdkRoot = sdkRoot_,
              .hasBuildTool = !tool_.IsEmpty(),
              .onCreate = Delegate<void()>::CreateLambda([self]() noexcept { self->Create(); }),
              .onCancel = Delegate<void()>::CreateLambda([self]() noexcept {
@@ -165,8 +195,8 @@ void NewProjectSession::Create() noexcept {
         return;
     }
 
-    // 고친 글자의 구분자를 기술자 경로 규칙('/')으로 바꾼다.
-    auto location = Path::NormalizeFilename(allocator_, view_->Location());
+    // 기술자 경로 규칙('/' 구분, '.'·'..' 없음)으로 바꾼다.
+    auto location = Path::Normalize(allocator_, view_->Location());
     if (!location) {
         Log::Warning(LogEditorFramework, "The project location '{Path}' is not usable ({Error})",
                      view_->Location(), ErrorCodeName(location.Error()));
@@ -198,7 +228,7 @@ void NewProjectSession::Create() noexcept {
     if (!started) {
         Log::Error(LogEditorFramework, "The project tool could not be started ({Error})",
                    ErrorCodeName(started.Error()));
-        Fail();
+        Fail(ErrorCodeName(started.Error()));
         return;
     }
 
@@ -229,9 +259,10 @@ void NewProjectSession::ShowProgress() noexcept {
         return;
     }
 
-    if (state == NewProjectJobState::Creating) {
+    if (state != NewProjectJobState::Building) {
         if (shownState_ != state) {
-            view_->SetStatus(NewProjectCreatingText);
+            view_->SetStatus(state == NewProjectJobState::Creating ? NewProjectCreatingText
+                                                                   : NewProjectGeneratingText);
         }
 
         shownState_ = state;
@@ -283,15 +314,15 @@ void NewProjectSession::Finish() noexcept {
         onClose_.ExecuteIfBound();
         return;
     default:
-        Fail();
+        Fail({});
         return;
     }
 }
 
-void NewProjectSession::Fail() noexcept {
+void NewProjectSession::Fail(StringView fallbackReason) noexcept {
     pollTimer_.Reset();
     view_->SetBusy(false);
-    const StringView reason = job_->FailureText();
+    const StringView reason = job_->FailureText().IsEmpty() ? fallbackReason : job_->FailureText();
     auto shown = OpenNewProjectFailure(allocator_, shaper_, *view_, reason, job_->Output());
     if (!shown) {
         Log::Error(LogEditorFramework,
@@ -337,7 +368,7 @@ void NewProjectSession::ShowBrowseDialog(const ui::SystemModalOwner& owner) noex
             allocator_,
             {.parent = {.window = owner.window, .instance = owner.instance},
              .title = title.View(),
-             .initialDirectory = view_->Location()},
+             .initialDirectory = NearestExistingProjectFolder(view_->Location())},
             directory);
         if (chosen && !chosen.Value()) {
             return;

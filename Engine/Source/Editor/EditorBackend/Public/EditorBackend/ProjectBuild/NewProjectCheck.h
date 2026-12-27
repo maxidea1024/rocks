@@ -17,7 +17,8 @@ inline constexpr usize MaxProjectPathLength = 200;
 // 새 프로젝트를 만들 수 없는 까닭이다(Docs/Design/RocksStrata 43.4.3절 4). 앞의 것이 먼저다.
 enum class NewProjectProblem : uint8 {
     None,
-    // 위치가 비었거나 절대 경로가 아니거나 쓸 수 없는 글자가 있다.
+    // 위치가 비었거나 절대 경로가 아니거나 쓸 수 없는 폴더 이름이 있다(Windows는 빈칸이나 점으로
+    // 끝나는 이름도).
     BadLocation,
     NameMissing,
     NameHasSpace,
@@ -32,6 +33,7 @@ enum class NewProjectProblem : uint8 {
     NameHasTemplate,
     PathTooLong,
     UnderEngine,
+    UnderSdk,
     // 폴더에 파일이 있거나 같은 이름의 파일이 있다.
     FolderNotEmpty,
 };
@@ -45,6 +47,9 @@ struct NewProjectPlace {
     StringView templateName{};
     // 엔진 폴더(FindEngineDirectory)다. 비면 보지 않는다.
     StringView engineDirectory{};
+    // 설치 SDK의 뿌리(FindSdkBuildTool)다. 비면 보지 않는다. SDK 안의 프로젝트는 만든 뒤 빌드할 수
+    // 없다.
+    StringView sdkRoot{};
 };
 
 // place에 프로젝트를 만들 수 있는지 본다. 첫 까닭 하나를 준다. 이름이 SDK의 모듈과 겹치는지는

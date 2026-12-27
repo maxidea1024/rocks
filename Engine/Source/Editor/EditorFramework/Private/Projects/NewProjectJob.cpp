@@ -14,6 +14,10 @@ namespace {
 // 출력이 상한을 이만큼 넘으면 앞을 버린다(줄마다 옮기지 않게).
 constexpr usize OutputSlackBytes = 16 * 1024;
 
+// 프로젝트 파일을 만드는 단계가 있는지다(`projectfiles`는 Windows에서만 돈다 —
+// ProjectFiles 10.4절).
+constexpr bool GeneratesProjectFiles = ROCKS_PLATFORM_WINDOWS;
+
 } // namespace
 
 NewProjectJob::NewProjectJob(Allocator& allocator, ProjectBuildProcess& process) noexcept
@@ -27,15 +31,20 @@ NewProjectJob::~NewProjectJob() noexcept {
         return;
     }
 
-    // 부수는 중에는 화면 쪽 콜백을 부르지 않는다. 도구가 제 뒤를 치울 시간을 준다(만들던 폴더를
-    // 지운다). 그래도 돌면 process 소멸이 끝낸다.
+    // 도구가 제 뒤를 치울 시간을 준다(만들던 폴더를 지운다). 취소보다 빨리 만들었으면 onCreated가
+    // 그 프로젝트를 남긴다. 그래도 돌면 process 소멸이 끝낸다.
     Log::Warning(LogEditorFramework,
                  "Creating the project {Name} is stopped because its window "
                  "closes",
                  name_.View());
-    onCreated_ = {};
     Cancel();
     rebuild_.WaitToFinish(*this, ShutdownWaitMilliseconds);
+    if (rebuild_.State() == ProjectRebuildState::Running) {
+        Log::Warning(LogEditorFramework,
+                     "The project tool did not stop in {Milliseconds} ms and is ended; the folder "
+                     "{Path} may be incomplete",
+                     ShutdownWaitMilliseconds, projectDirectory_.View());
+    }
 }
 
 void NewProjectJob::SetOnCreated(Delegate<void(StringView)>&& callback) noexcept {
@@ -47,6 +56,12 @@ Result<void> NewProjectJob::Start(const NewProjectJobRequest& request) noexcept 
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+    output_.Clear();
+    failure_.Clear();
+    state_ = NewProjectJobState::Idle;
+    cancelRequested_ = false;
+    created_ = false;
+    stepDone_ = false;
     if (request.tool.IsEmpty() || request.sdkRoot.IsEmpty() ||
         request.templateDirectory.IsEmpty() || request.name.IsEmpty() ||
         request.location.IsEmpty() || request.configuration.IsEmpty()) {
@@ -87,10 +102,6 @@ Result<void> NewProjectJob::Start(const NewProjectJobRequest& request) noexcept 
         return kept;
     }
 
-    output_.Clear();
-    failure_.Clear();
-    cancelRequested_ = false;
-    created_ = false;
     const ProjectRebuildRequest create{.tool = tool_.View(),
                                        .sdkRoot = sdkRoot_.View(),
                                        .projectName = name_.View(),
@@ -114,12 +125,20 @@ void NewProjectJob::Tick() noexcept {
 
     rebuild_.Pump(*this);
     // 끝을 알리는 콜백 안에서는 다음 도구를 시작할 수 없어 여기서 한다.
-    if (state_ == NewProjectJobState::Creating && created_) {
-        if (cancelRequested_) {
-            state_ = NewProjectJobState::Cancelled;
-        } else {
-            StartBuild();
-        }
+    if (!stepDone_) {
+        return;
+    }
+
+    stepDone_ = false;
+    // 도구가 취소를 보기 전에 일을 마쳤다. 사용자가 그만두라고 했으므로 이어 가지 않는다.
+    if (cancelRequested_) {
+        state_ = NewProjectJobState::Cancelled;
+    } else if (GeneratesProjectFiles && state_ == NewProjectJobState::Creating) {
+        StartStep(ProjectToolCommand::ProjectFiles, NewProjectJobState::GeneratingFiles);
+    } else if (state_ != NewProjectJobState::Building) {
+        StartStep(ProjectToolCommand::Game, NewProjectJobState::Building);
+    } else {
+        state_ = NewProjectJobState::Succeeded;
     }
 }
 
@@ -132,19 +151,20 @@ void NewProjectJob::Cancel() noexcept {
     rebuild_.Cancel();
 }
 
-void NewProjectJob::StartBuild() noexcept {
-    const ProjectRebuildRequest build{.tool = tool_.View(),
-                                      .sdkRoot = sdkRoot_.View(),
-                                      .projectDirectory = projectDirectory_.View(),
-                                      .projectName = name_.View(),
-                                      .configuration = configuration_.View()};
-    if (auto started = rebuild_.Start(build); !started) {
+void NewProjectJob::StartStep(ProjectToolCommand command, NewProjectJobState state) noexcept {
+    const ProjectRebuildRequest step{.tool = tool_.View(),
+                                     .sdkRoot = sdkRoot_.View(),
+                                     .projectDirectory = projectDirectory_.View(),
+                                     .projectName = name_.View(),
+                                     .configuration = configuration_.View(),
+                                     .command = command};
+    if (auto started = rebuild_.Start(step); !started) {
         Fail(rebuild_.FailureText().IsEmpty() ? ErrorCodeName(started.Error())
                                               : rebuild_.FailureText());
         return;
     }
 
-    state_ = NewProjectJobState::Building;
+    state_ = state;
 }
 
 void NewProjectJob::Fail(StringView reason) noexcept {
@@ -180,16 +200,13 @@ void NewProjectJob::OnOutputLine(StringView line, bool) noexcept {
 }
 
 void NewProjectJob::OnFinished(const ProjectRebuild& rebuild) noexcept {
-    const bool creating = state_ == NewProjectJobState::Creating;
-    if (rebuild.State() == ProjectRebuildState::Succeeded && creating) {
-        created_ = true;
-        Log::Info(LogEditorFramework, "The project {Path} was created", descriptor_.View());
-        onCreated_.ExecuteIfBound(descriptor_.View());
-        return;
-    }
-
     if (rebuild.State() == ProjectRebuildState::Succeeded) {
-        state_ = NewProjectJobState::Succeeded;
+        stepDone_ = true;
+        if (state_ == NewProjectJobState::Creating) {
+            created_ = true;
+            Log::Info(LogEditorFramework, "The project {Path} was created", descriptor_.View());
+            onCreated_.ExecuteIfBound(descriptor_.View());
+        }
     } else if (rebuild.State() == ProjectRebuildState::Cancelled) {
         state_ = NewProjectJobState::Cancelled;
     } else {

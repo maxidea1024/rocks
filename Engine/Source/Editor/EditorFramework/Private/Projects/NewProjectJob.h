@@ -25,13 +25,15 @@ struct NewProjectJobRequest {
 };
 
 // 새 프로젝트를 만들고 그 Editor 타깃을 빌드한다(Docs/Design/RocksStrata 43.4.3절 6 STD390 — UE
-// SProjectDialog::CreateAndOpenProject·BuildCodeProject). SDK 빌드 도구를 `new-project`, `game`
-// 순서로 자식 프로세스로 돌린다. 어느 호출도 기다리지 않는다. 셸이 프레임마다 Tick을 부른다.
+// SProjectDialog::CreateAndOpenProject·BuildCodeProject). SDK 빌드 도구를 `new-project`,
+// `projectfiles`(Windows만), `game` 순서로 자식 프로세스로 돌린다. 어느 호출도 기다리지 않는다.
+// 셸이 프레임마다 Tick을 부른다.
 //
-// - 만들기가 끝나면 onCreated를 한 번 부른다(최근 목록과 만든 위치에 넣을 자리). 뒤 빌드가
+// - 만들기가 끝나면 onCreated를 한 번 부른다(최근 목록과 만든 위치에 넣을 자리). 뒤 단계가
 //   실패하거나 취소돼도 프로젝트는 남는다.
 // - Cancel은 도구에 정상 취소를 알린다. 만드는 중이면 명령이 만든 폴더를 지운다. 도구가 끝나면
-//   Cancelled다. 취소보다 빨리 끝난 만들기는 프로젝트를 남기고(onCreated) 빌드하지 않는다.
+//   Cancelled다. 취소를 알린 뒤에는 도구가 일을 마쳤어도 Cancelled이고 다음 단계로 가지 않는다.
+//   만들기를 마쳤으면 프로젝트는 남는다(onCreated).
 //
 // 크기: ProjectRebuild를 품어 약 120 KiB다. 힙에 둔다.
 //
@@ -42,7 +44,8 @@ struct NewProjectJobRequest {
 //   ... 프레임마다: job->Tick(); if (!job->IsRunning()) { job->State()를 본다 }
 //
 // 수명: process는 이 객체보다 오래 산다. 도는 채로 부수면 취소하고 도구가 끝나기를 잠깐 기다린다.
-// 스레드: UI 스레드 전용이다.
+// 그사이 만들기가 끝나면 그때도 onCreated를 부르므로, 콜백이 쓰는 것은 이 객체보다 오래 살아야
+// 한다. 스레드: UI 스레드 전용이다.
 class NewProjectJob final : private ProjectRebuildListener {
 public:
     // 실패 창에 보일 도구 출력의 상한이다(뒤에서부터).
@@ -59,11 +62,11 @@ public:
     // 만든 프로젝트의 기술자 경로를 받는 콜백이다(Tick 안에서 부른다).
     void SetOnCreated(Delegate<void(StringView)>&& callback) noexcept;
 
-    // 만들기를 시작한다. 오류: 도는 중 Busy, 빈 칸 InvalidArgument, 할당 실패(모두 상태 그대로),
-    // 도구를 시작하지 못함(상태 Failed와 FailureText).
+    // 만들기를 시작한다. 앞 결과(출력, 까닭)는 버린다. 오류: 도는 중 Busy(상태 그대로), 빈 칸
+    // InvalidArgument와 할당 실패(상태 Idle), 도구를 시작하지 못함(상태 Failed와 FailureText).
     Result<void> Start(const NewProjectJobRequest& request) noexcept;
 
-    // 도구의 출력과 끝을 읽고, 만들기가 끝났으면 빌드를 시작한다. 도는 중이 아니면 할 일이 없다.
+    // 도구의 출력과 끝을 읽고, 단계가 끝났으면 다음 단계를 시작한다. 도는 중이 아니면 할 일이 없다.
     void Tick() noexcept;
 
     // 정상 취소를 알린다(여러 번 불러도 된다). 도는 중이 아니면 할 일이 없다.
@@ -74,7 +77,9 @@ public:
     }
 
     bool IsRunning() const noexcept {
-        return state_ == NewProjectJobState::Creating || state_ == NewProjectJobState::Building;
+        return state_ == NewProjectJobState::Creating ||
+               state_ == NewProjectJobState::GeneratingFiles ||
+               state_ == NewProjectJobState::Building;
     }
 
     bool IsCancelRequested() const noexcept {
@@ -107,7 +112,8 @@ public:
 private:
     void OnOutputLine(StringView line, bool truncated) noexcept override;
     void OnFinished(const ProjectRebuild& rebuild) noexcept override;
-    void StartBuild() noexcept;
+    // 만든 프로젝트에 command를 돌리고 state로 간다.
+    void StartStep(ProjectToolCommand command, NewProjectJobState state) noexcept;
     void Fail(StringView reason) noexcept;
 
     ProjectRebuild rebuild_;
@@ -123,6 +129,8 @@ private:
     NewProjectJobState state_ = NewProjectJobState::Idle;
     bool cancelRequested_ = false;
     bool created_ = false;
+    // 단계의 도구가 성공으로 끝났다. 다음 단계는 Tick이 시작한다.
+    bool stepDone_ = false;
 };
 
 } // namespace rocks::editor

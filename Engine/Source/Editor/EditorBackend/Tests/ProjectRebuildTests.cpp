@@ -219,10 +219,40 @@ TEST(ProjectRebuild_NewProjectArguments) {
                                    "MyProject",
                                    "--destination",
                                    "D:/Games",
+                                   "--projectfiles",
+                                   "off",
                                    "--cancel-signal",
                                    "stdin"};
-    REQUIRE(process.argumentCount == ProjectRebuild::CommandArgumentCount);
-    for (usize index = 0; index < ProjectRebuild::CommandArgumentCount; ++index) {
+    constexpr usize ExpectedCount = sizeof(expected) / sizeof(expected[0]);
+    REQUIRE(process.argumentCount == ExpectedCount);
+    for (usize index = 0; index < ExpectedCount; ++index) {
+        CHECK(process.argumentViews[index] == expected[index]);
+    }
+}
+
+TEST(ProjectRebuild_GeneratesTheProjectFiles) {
+    FakeBuildProcess process;
+    ProjectRebuild rebuild(process);
+    const ProjectRebuildRequest request{
+        .tool = "C:/Sdk/Tools/Rocks.Build.Cli/Rocks.Build.Cli.exe",
+        .sdkRoot = "C:/Sdk",
+        .projectDirectory = "D:/Games/MyProject",
+        .projectName = "MyProject",
+        .command = ProjectToolCommand::ProjectFiles,
+    };
+    ProjectRebuildRequest incomplete = request;
+    incomplete.projectDirectory = {};
+    CHECK(rebuild.Start(incomplete).Error() == ErrorCode::InvalidArgument);
+    incomplete = request;
+    incomplete.structuredOutput = true;
+    CHECK(rebuild.Start(incomplete).Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(rebuild.Start(request));
+    const StringView expected[] = {"projectfiles",       "--sdk",           "C:/Sdk", "--project",
+                                   "D:/Games/MyProject", "--cancel-signal", "stdin"};
+    constexpr usize ExpectedCount = sizeof(expected) / sizeof(expected[0]);
+    REQUIRE(process.argumentCount == ExpectedCount);
+    for (usize index = 0; index < ExpectedCount; ++index) {
         CHECK(process.argumentViews[index] == expected[index]);
     }
 }

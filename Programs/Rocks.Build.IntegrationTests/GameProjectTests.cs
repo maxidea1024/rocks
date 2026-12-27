@@ -677,6 +677,35 @@ internal static class GameProjectTests
             }
         }
 
+        // 실패한 new-project는 제가 만든 것만 지운다: 있던 파일은 덮지 않고, 그사이 들어온 파일과 그 폴더는 남긴다.
+        string createdRoot = Path.Combine(templateRoot, "created");
+        Directory.CreateDirectory(createdRoot);
+        string existing = Path.Combine(createdRoot, "existing.txt");
+        File.WriteAllText(existing, "kept");
+        var created = new CreatedEntries();
+        created.CreateDirectory(Path.Combine(createdRoot, "a", "b"));
+        created.CreateDirectory(Path.Combine(createdRoot, "c"));
+        using (FileStream made = created.CreateFile(Path.Combine(createdRoot, "a", "b", "made.json")))
+        {
+            made.WriteByte(1);
+        }
+
+        File.WriteAllText(Path.Combine(createdRoot, "a", "b", "made.json." + new string('0', 32) + ".tmp"), "left by a stopped tool");
+        string foreign = Path.Combine(createdRoot, "c", "foreign.txt");
+        File.WriteAllText(foreign, "kept");
+        try
+        {
+            using FileStream taken = created.CreateFile(existing);
+            throw new InvalidOperationException("an existing file must not be opened as a new one");
+        }
+        catch (IOException)
+        {
+        }
+
+        created.Remove();
+        Require(File.ReadAllText(existing) == "kept" && File.ReadAllText(foreign) == "kept" && !Directory.Exists(Path.Combine(createdRoot, "a")),
+            "a failed new-project removes only what it created");
+
         // 게임 프로젝트 파일의 구성은 SDK 구성 ∩ IDE 구성이다(구성 순서, Coverage는 빠진다).
         Require(GameProjectFiles.Configurations(["Release", "Coverage", "Asan", "Development"])
             .SequenceEqual([NativeConfiguration.Development, NativeConfiguration.Release, NativeConfiguration.Asan]) &&

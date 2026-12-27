@@ -62,7 +62,8 @@ struct NewProjectSessionArgs {
 //   ... 프레임마다: session->Tick();
 //
 // 수명: 인자로 받은 참조는 이 객체보다 오래 산다. 창에서 뺄 때 이 객체도 놓는다(소멸자가 본체의
-// 콜백을 끊고, 돌던 도구를 취소하고 잠깐 기다린다). UI 스레드 전용이다.
+// 콜백을 끊고, 돌던 도구를 취소하고 잠깐 기다린다 — 그사이 다 만든 프로젝트는 최근 목록에 넣는다).
+// UI 스레드 전용이다.
 class NewProjectSession final : public EnableSharedFromThis<NewProjectSession> {
 public:
     NewProjectSession(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
@@ -108,7 +109,8 @@ private:
     void KeepCreated(StringView descriptor) noexcept;
     void ShowProgress() noexcept;
     void Finish() noexcept;
-    void Fail() noexcept;
+    // 실패 창을 연다. 작업에 까닭이 없으면 fallbackReason을 보인다.
+    void Fail(StringView fallbackReason) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
