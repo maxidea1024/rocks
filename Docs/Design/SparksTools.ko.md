@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 37(2026-12-28): 10.6절 — 네트워크 경로의 URI(`file://서버/공유/…`)를 받고 같은 모양으로 돌려준다(Game Play 요청). 앞서는 `\\서버\공유`에 둔 프로젝트에서 서버가 파일을 알아보지 못했다.
 - 개정 36(2026-12-28): 레벨 스크립트 편집 요청(`sparks/levelScript/*`)과 공개 함수 `EditLevelScript`, 확장의 주소 처리기 — [SparksLevelScriptCommands](SparksLevelScriptCommands.ko.md)가 정한다. 빠른 수정과 함께 쓰는 원문 편집 도우미를 `SourceEdits`로 옮겼다.
 - 개정 35(2026-12-27): 10.4·12.3절 — 디스크에서 바뀐 파일 알림(`workspace/didChangeWatchedFiles`)이 분석을 다시 돌린다. 확장이 작업 공간의 Sparks 파일과 schema 폴더를 감시해 보낸다(schema를 다시 만들어도 편집 전까지 옛 진단이 남던 것).
 - 개정 34(2026-12-22): 7.5절 — `build`·`dump`의 `--strip server|client`와 프로그램 목록의 `strip`(SL 14.7절 EI7c).
@@ -296,7 +297,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 ### 10.6 위치 변환
 
 - LSP 위치는 0부터 센 줄과 UTF-16 code unit 열이다(T11). 줄은 SL 8.1 줄(LF 기준 — CR은 줄 끝)과 같다. 열: 줄 처음부터 그 byte 위치까지 code point마다 U+10000 미만은 1, 이상은 2, 잘못된 UTF-8 byte는 1(U+FFFD — SL 8.1 표시와 같은 대체). BOM은 1줄 0열 앞(BOM 안 위치는 0:0).
-- `file` URI ↔ 경로: `file://` + (Windows `/c:/…`·`/c%3A/…`의 드라이브 글자 앞 `/` 제거) + percent decoding(UTF-8), 경로 → URI는 segment마다 RFC 3986 unreserved 밖을 `%XX`(대문자 — Core `TryPercentEncode`)로, 드라이브 글자는 소문자, 드라이브 `:`도 `%3A`(VS Code가 보내는 모양 `file:///c%3A/…`와 같게). authority는 비었거나 `localhost`(RFC 8089)만 받는다. 잘못된 percent·UTF-8 아님·다른 authority·query·fragment·percent로 쓴 경로 구분자(`%2F`·`%5C`)는 그 URI를 무시한다(진단 없음). 경로 비교 key는 `/` 구분·끝 `/` 없음·드라이브 소문자다(대소문자는 그 밖에 그대로 — 파일 체계가 돌려준 철자를 쓴다).
+- `file` URI ↔ 경로: `file://` + (Windows `/c:/…`·`/c%3A/…`의 드라이브 글자 앞 `/` 제거) + percent decoding(UTF-8), 경로 → URI는 segment마다 RFC 3986 unreserved 밖을 `%XX`(대문자 — Core `TryPercentEncode`)로, 드라이브 글자는 소문자, 드라이브 `:`도 `%3A`(VS Code가 보내는 모양 `file:///c%3A/…`와 같게). authority가 비었거나 `localhost`(RFC 8089)면 이 기기의 경로이고, 서버 이름이면 네트워크 경로 `//서버/공유/…`다(`\\서버\공유` — VS Code와 같은 모양, `wsl$`는 `file://wsl%24/…`). 서버 이름은 대소문자를 가리지 않으므로 소문자로 둔다. 장치 경로(`//./…`, `//?/…`)와 userinfo·포트·IPv6 표기·공유 이름 없는 URI는 받지 않는다. 잘못된 percent·UTF-8 아님·query·fragment·percent로 쓴 경로 구분자(`%2F`·`%5C`)는 그 URI를 무시한다(진단 없음). 경로 비교 key는 `/` 구분·끝 `/` 없음·드라이브와 서버 이름 소문자다(대소문자는 그 밖에 그대로 — 파일 체계가 돌려준 철자를 쓴다).
 
 ### 10.7 의미 강조(T12)
 

@@ -311,10 +311,11 @@ struct LspRun {
 };
 
 inline LspRun LspRunScript(Allocator& allocator, Span<const StringView> arguments,
-                           StringView script, usize chunk = LspTestWholeChunk) noexcept {
+                           StringView script, usize chunk = LspTestWholeChunk,
+                           platform::FileSystem& files = platform::PhysicalFileSystem()) noexcept {
     LspScriptChannel channel(allocator, script, chunk);
     LspRun run(allocator);
-    run.code = RunLanguageServer(allocator, platform::PhysicalFileSystem(), arguments, channel);
+    run.code = RunLanguageServer(allocator, files, arguments, channel);
     CHECK(run.output.TryAssign(channel.output.View()));
     CHECK(run.log.TryAssign(channel.log.View()));
     return run;
