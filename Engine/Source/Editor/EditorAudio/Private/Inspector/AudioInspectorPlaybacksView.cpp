@@ -180,7 +180,7 @@ Result<void> AudioInspectorPlaybacksView::Initialize() noexcept {
     }
 
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    auto menu = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
+    auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
     if (!stack || !menu) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
