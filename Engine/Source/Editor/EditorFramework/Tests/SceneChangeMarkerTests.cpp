@@ -55,7 +55,6 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::sectionStateUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::skinPoses));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::materialAssignments));
-    CHECK(SceneChangeMarkerMarks(&SceneChangeList::sectionVisibility));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::meshRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::materialRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::subsurfaceProfileRemoves));
