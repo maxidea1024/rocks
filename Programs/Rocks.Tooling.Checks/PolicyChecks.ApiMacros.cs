@@ -184,6 +184,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
         // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWindowOrder.h",
+        // 시험이 본 집합과 영향의 양자화를 page 없이 직접 본다(Docs/Design/Polyte 8.3절).
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteBoneSet.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteInfluenceCode.h",
         // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
         // (Plume PU5g·PU4 — 공유 라이브러리 빌드에서도 시험이 링크되게, BD27).
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeInterpolatedSpawnLink.h",

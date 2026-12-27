@@ -50,7 +50,12 @@ bool ValidInput(const PolyteDagInput& input) noexcept {
         source.normals.Size() != vertices || source.texCoordChannels > PolyteMaxTexCoords ||
         source.texCoords.Size() != vertices * source.texCoordChannels ||
         (!source.colors.IsEmpty() && source.colors.Size() != vertices) ||
-        input.indices.Size() % 3 != 0 || input.indices.Size() >= NoOwner ||
+        source.influencesPerVertex > PolyteMaxInfluences ||
+        source.bones.Size() != vertices * source.influencesPerVertex ||
+        source.boneWeights.Size() != source.bones.Size() ||
+        (source.influencesPerVertex != 0) != (source.boneCount != 0) ||
+        source.boneCount > PolyteMaxBones || input.indices.Size() % 3 != 0 ||
+        input.indices.Size() >= NoOwner ||
         input.triangleSections.Size() * 3 != input.indices.Size() ||
         (input.explicitTangents &&
          (source.tangents.Size() != vertices || source.binormalSigns.Size() != vertices))) {
@@ -59,6 +64,22 @@ bool ValidInput(const PolyteDagInput& input) noexcept {
 
     for (const uint32 index : input.indices) {
         if (index >= vertices) {
+            return false;
+        }
+    }
+
+    for (usize first = 0; first < source.boneWeights.Size(); first += source.influencesPerVertex) {
+        uint32 total = 0;
+        for (uint32 index = 0; index < source.influencesPerVertex; ++index) {
+            const uint32 weight = source.boneWeights[first + index];
+            if (weight != 0 && source.bones[first + index] >= source.boneCount) {
+                return false;
+            }
+
+            total += weight;
+        }
+
+        if (total == 0) {
             return false;
         }
     }
@@ -74,6 +95,7 @@ PolyteVertexFormat ChooseFormat(const PolyteDagInput& input) noexcept {
     format.tangents = input.explicitTangents;
     format.colors = !input.vertices.colors.IsEmpty();
     format.texCoordChannels = input.vertices.texCoordChannels;
+    format.influences = input.vertices.influencesPerVertex;
     return format;
 }
 
@@ -82,7 +104,7 @@ Result<void> GatherAttributes(const PolyteDagInput& input, const PolyteVertexFor
                               Array<float>& out) noexcept {
     const PolyteSourceVertices& source = input.vertices;
     const usize vertices = source.positions.Size();
-    const usize stride = format.AttributeCount();
+    const usize stride = format.Stride();
     auto items = out.TryAppendUninitialized(vertices * stride);
     if (!items) {
         return Result<void>::Failure(items.Error());
@@ -114,6 +136,15 @@ Result<void> GatherAttributes(const PolyteDagInput& input, const PolyteVertexFor
             const Vec2& uv = source.texCoords[channel * vertices + vertex];
             values[format.UvAt(channel)] = uv.x;
             values[format.UvAt(channel) + 1] = uv.y;
+        }
+
+        // 쓰지 않는 칸은 본 번호도 0이다. 그래야 같은 영향이 같은 값이다.
+        for (uint32 influence = 0; influence < format.influences; ++influence) {
+            const usize place = vertex * format.influences + influence;
+            const uint16 weight = source.boneWeights[place];
+            const uint32 at = format.InfluenceAt(influence);
+            values[at] = weight != 0 ? static_cast<float>(source.bones[place]) : 0.0f;
+            values[at + 1] = static_cast<float>(weight);
         }
     }
 
@@ -174,6 +205,7 @@ private:
     Result<void> BuildLeaves() noexcept {
         Array<float> attributes(scratch_);
         dag_.set.format = ChooseFormat(input_);
+        dag_.boneCount = input_.vertices.boneCount;
         if (auto gathered = GatherAttributes(input_, dag_.set.format, attributes); !gathered) {
             return gathered;
         }

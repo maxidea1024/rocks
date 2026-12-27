@@ -164,7 +164,8 @@ void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint3
         CHECK(visit.depth <= mesh.y);
         const uint32* words = gpu.hierarchy.Data() + usize{visit.node} * layout::PolyteNodeWords;
         for (uint32 slot = 0; slot < layout::PolyteNodeChildren; ++slot) {
-            const uint32 info = words[layout::PolyteNodeChildInfo + slot * 2 + 1];
+            const uint32 info =
+                words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords + 1];
             const uint32 reference = words[layout::PolyteNodeBoxExtent + slot * 4 + 3];
             const float parentError = platform::PlatformMath::HalfToFloat(
                 static_cast<uint16>(words[layout::PolyteNodeBoxCenter + slot * 4 + 3] >> 16));

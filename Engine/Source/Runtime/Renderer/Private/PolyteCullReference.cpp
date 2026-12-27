@@ -209,7 +209,8 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
     const uint32* sphere = words + layout::PolyteNodeLodSphere + usize{slot} * 4;
     const uint32* center = words + layout::PolyteNodeBoxCenter + usize{slot} * 4;
     const uint32* extent = words + layout::PolyteNodeBoxExtent + usize{slot} * 4;
-    const uint32 info = words[layout::PolyteNodeChildInfo + slot * 2 + 1];
+    const uint32 info =
+        words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords + 1];
     const bool interior = (info & layout::PolyteNodeInterior) != 0;
     const bool loaded = interior || extent[3] != layout::PolyteNodeNotLoaded;
     if (info == 0 || (!loaded && requests_ == nullptr)) {
@@ -236,7 +237,8 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
     }
 
     if (requests_ != nullptr) {
-        return RequestPages(words[layout::PolyteNodeChildInfo + slot * 2], answer);
+        return RequestPages(
+            words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords], answer);
     }
 
     const uint32 count = info & layout::PolyteNodeClusterCountMask;

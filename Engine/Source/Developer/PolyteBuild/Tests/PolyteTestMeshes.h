@@ -26,6 +26,22 @@ struct TestMesh {
     Array<uint16> sections;
 };
 
+// 위치로 정한 본의 영향이다: 같은 자리의 정점은 같은 영향을 가진다. 본은 z를 따라 늘어서 있고
+// 정점마다 가까운 influences개가 움직인다. 가중치의 합은 65535다.
+struct TestSkin {
+    explicit TestSkin(Allocator& allocator) noexcept : bones(allocator), weights(allocator) {
+    }
+
+    void Fill(const TestMesh& mesh, uint32 influenceCount, uint32 bonesInMesh);
+
+    PolyteDagInput InputOf(const TestMesh& mesh) const noexcept;
+
+    Array<uint16> bones;
+    Array<uint16> weights;
+    uint32 influences = 0;
+    uint32 boneCount = 0;
+};
+
 // 반지름 100 cm 구다. 경도 이음매와 극에서 정점이 나뉜다. 섹션은 경도로 sectionCount개다.
 void MakeSphere(TestMesh& mesh, uint32 rings, uint32 slices, uint32 sectionCount = 1);
 

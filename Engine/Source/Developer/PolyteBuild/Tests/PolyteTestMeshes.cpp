@@ -55,6 +55,37 @@ float Angle(uint32 index, uint32 count) {
 
 } // namespace
 
+void TestSkin::Fill(const TestMesh& mesh, uint32 influenceCount, uint32 bonesInMesh) {
+    influences = influenceCount;
+    boneCount = bonesInMesh;
+    const auto highest = static_cast<float>(boneCount - 1);
+    const uint32 lastFirst = boneCount > influences ? boneCount - influences : 0u;
+    for (const Vec3& position : mesh.positions) {
+        const float along =
+            math::Min(math::Max((position.z + 100.0f) / 200.0f * highest, 0.0f), highest);
+        const uint32 first = math::Min(static_cast<uint32>(along), lastFirst);
+        const float share = 0.3f + 0.4f * (along - math::Floor(along));
+        uint32 left = 65535;
+        for (uint32 index = 0; index < influences; ++index) {
+            const bool last = index + 1 == influences || first + index + 1 >= boneCount;
+            const uint32 weight =
+                last ? left : static_cast<uint32>(static_cast<float>(left) * share);
+            CHECK(bones.TryPushBack(static_cast<uint16>(math::Min(first + index, boneCount - 1))));
+            CHECK(weights.TryPushBack(static_cast<uint16>(weight)));
+            left -= weight;
+        }
+    }
+}
+
+PolyteDagInput TestSkin::InputOf(const TestMesh& mesh) const noexcept {
+    PolyteDagInput input = mesh.Input();
+    input.vertices.influencesPerVertex = influences;
+    input.vertices.boneCount = boneCount;
+    input.vertices.bones = bones.View();
+    input.vertices.boneWeights = weights.View();
+    return input;
+}
+
 PolyteDagInput TestMesh::Input() const noexcept {
     PolyteDagInput input;
     input.vertices.positions = positions.View();

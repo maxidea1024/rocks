@@ -113,7 +113,7 @@ bool ChooseFallback(const VirtualGeometrySettings& settings, const PolyteDag& da
 Result<void> CopyFallback(const PolyteFallbackMesh& fallback, const StaticMeshBuildResult& mesh,
                           StaticMeshBuildResult& out) noexcept {
     const PolyteVertexFormat& format = fallback.format;
-    const usize stride = format.AttributeCount();
+    const usize stride = format.Stride();
     const usize vertices = fallback.positions.Size();
     out.texCoordChannels = format.texCoordChannels;
     if (!out.positions.TryAppend(fallback.positions.View()) || !out.normals.TryReserve(vertices) ||
