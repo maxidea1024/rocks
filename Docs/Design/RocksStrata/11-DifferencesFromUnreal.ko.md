@@ -20,6 +20,7 @@
 | 홈 타일 그림자·기본 그림 | `ProjectTile.DropShadow` 그림, 기본 그림 `UnrealDefaultThumbnailRounded` 래스터 | 그림자 자리만 비운다. 기본 그림은 `#474747` 칸 가운데 Rocks 로고 SVG 64×64(43.4.1절 6) | 그림자 그림이 없다. 벡터 로고라 크기를 정한다 |
 | 홈 타일 없는 경로 | 없는 프로젝트는 나열하지 않는다 | 흐리게 나열하고 열지 않는다(Remove from List로 정리 — STD261) | 최근 목록 규칙(STD125) |
 | 홈 타일 툴팁 | 검정 바탕·GroupBorder 두 칸(이름 / Description·Path·Engine·플랫폼 아이콘) | 공용 툴팁 모양(제목 이름, 설명 Description·Path·Engine 줄), 플랫폼 줄 없음(43.4.1절 6) | 모든 툴팁은 한 모양(UI 통일), 기술자에 대상 플랫폼이 없다 |
+| Home 탭에서 이미 연 프로젝트 열기 | 에디터를 다시 띄운다 | 다시 띄우지 않고 레벨 탭으로 간다(43.4.4절 3) | 열려 있는 프로젝트로 돌아가려는 조작이다 |
 | 새 판 프로젝트 열기 | 메시지 대화상자 | Warning과 실패 알림(43.4.1절 5) | 홈 창 흐름을 막지 않는다 |
 | 새 프로젝트 창의 모드 | 열린 창을 앞으로 가져오기만 한다. New Project를 눌러도 Open Project 창이 남는다 | 다른 모드로 열면 창을 닫고 새 모드로 연다(STD388) | 누른 메뉴와 다른 창이 남지 않게 한다 |
 | 새 프로젝트의 고를 것 | BLUEPRINT/C++, Target Platform, Quality Preset, Variant | 없음 | 템플릿이 모두 C++ 모듈과 Sparks를 함께 쓰고, 나머지 설정은 Rocks에 없다 |

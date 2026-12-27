@@ -1,6 +1,6 @@
 ## 43. 홈 패널(ST7f 상세 설계)
 
-상태: 개정 7(2026-12-27 — 43.4.3 ST7f3 세부). 개정 6(2026-12-22 — ST7f2 리뷰 반영). 개정 5(2026-12-22 — 43.4.2 ST7f2 세부: 자동 로드 파일·설정 객체·콤보·첫 화면). 개정 4(2026-12-20 — ST7f1 구현 반영: 타일 파일 이름, 툴팁은 공용 모양, `--home-test` 확인은 셸, 캡처 도우미 이동). 개정 3(2026-12-19 — 43.4.1 ST7f1 세부: 셸 시작 분기, 홈 창, 홈 화면 수치(UE 값), 타일, 프로젝트 바꾸기, 시험. 개정 2 리뷰 반영, 개정 1 초안). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 8(2026-12-27 — 43.4.4 ST7f4 세부). 개정 7(2026-12-27 — 43.4.3 ST7f3 세부). 개정 6(2026-12-22 — ST7f2 리뷰 반영). 개정 5(2026-12-22 — 43.4.2 ST7f2 세부: 자동 로드 파일·설정 객체·콤보·첫 화면). 개정 4(2026-12-20 — ST7f1 구현 반영: 타일 파일 이름, 툴팁은 공용 모양, `--home-test` 확인은 셸, 캡처 도우미 이동). 개정 3(2026-12-19 — 43.4.1 ST7f1 세부: 셸 시작 분기, 홈 창, 홈 화면 수치(UE 값), 타일, 프로젝트 바꾸기, 시험. 개정 2 리뷰 반영, 개정 1 초안). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19)가 범위를 정했다: "언리얼은 홈 패널이 먼저 뜬다. 최근 프로젝트를 열지 홈 패널을 열지 설정할 수 있다. 지금은 밑에 에디터가 뜨고 위에서 프로젝트를 고르면 에디터가 다시 열려 부자연스럽다."
 
@@ -80,7 +80,11 @@ Rocks 코드(`feature/rocks-strata` 2026-12-19):
 | STD388 | **Project Browser 창은 하나이고 모드가 둘이다.** 다른 모드로 열면 지금 창을 닫고 새 모드로 연다(43.4.3 1) | UE처럼 열린 창을 앞으로만 가져오기 — New Project를 눌렀는데 Open Project 창이 남는다. 창 둘 — UE는 하나다 | 권장안 |
 | STD389 | **만든 위치는 셸 사용자 파일이 기억한다**(`CreatedProjectPaths.json`, 43.4.3 5) | Editor Preferences 사용자 층(UE `UEditorSettings`) — 홈 창은 프로젝트별 사용자 층이 없다 | 권장안 |
 | STD390 | **만들기는 만들기 → 빌드 → 열기를 창 안에서 비동기로 한다**(43.4.3 6) | UE처럼 UI를 막는 진행 창 — 처음 빌드는 몇 분이 걸려 취소와 진행 줄이 필요하다. 만들고 바로 열기 — 열자마자 모듈이 없다는 다시 빌드 창(STD124)이 뜬다 | 권장안 |
-| STD266 | **프로젝트를 연 주 창에도 Home 탭을 둔다(UE `FixLayoutLoadingPrimaryArea`).** 주 영역의 0번 메이저 탭이고 LevelEditor 앞이다. 잠겨 있어 닫거나 옮기지 못하고 아이콘만 보인다. 내용은 홈 화면과 같다(왼쪽 열·Recent Projects·Load on Startup). 배치 저장(20장)에 고정 탭으로 들어간다 | 홈 창에만 두기 — 프로젝트를 연 뒤 다른 최근 프로젝트로 가는 길이 메뉴뿐이다 | 권장안 |
+| STD266 | **프로젝트를 연 주 창에도 Home 탭을 둔다(UE `FixLayoutLoadingPrimaryArea`).** 주 영역의 0번 메이저 탭이고 LevelEditor 앞이다. 잠겨 있어 닫거나 옮기지 못하고 아이콘만 보인다. 내용은 홈 화면과 같다(왼쪽 열·Recent Projects·Load on Startup). 배치 파일에는 적지 않는다(43.4.4 1). 세부는 STD392–STD394다 | 홈 창에만 두기 — 프로젝트를 연 뒤 다른 최근 프로젝트로 가는 길이 메뉴뿐이다 | 권장안 |
+
+| STD392 | **주 창 내용은 메이저 탭 줄이 담는다.** 탭 둘(Home, 레벨)이 고정된 도킹 영역(`DockTabMode::Fixed`)이다. 툴바·패널·상태 표시줄은 레벨 탭의 내용이 된다(43.4.4 1) | Home을 패널 영역의 탭으로 — 툴바와 상태 표시줄이 Home 위아래에 남는다. 자체 단추 줄 — 도킹 탭의 모양·키보드·접근성을 한 벌 더 만든다 | 권장안 |
+| STD393 | **시작은 언제나 레벨 탭이다**(43.4.4 2) | 마지막에 보던 탭 — 프로젝트를 연 사람이 처음 할 일은 레벨 편집이다. UE도 레벨 탭이 앞에 온다 | 권장안 |
+| STD394 | **단축키 목록에 범위 요소를 줄 수 있다.** `Application::AddWindowCommands(목록, 범위)`의 목록은 범위 요소가 창의 트리에 있을 때만 키를 받는다(43.4.4 4) | 탭을 바꿀 때마다 목록을 떼고 다시 달기 — 단 순서가 바뀌어 같은 키의 우선이 달라진다. 명령마다 켜짐 조건 — 빠뜨리기 쉽다 | 권장안 |
 
 ### 43.3 구조
 
@@ -266,6 +270,39 @@ UE 기준은 `SProjectDialog`(`GameProjectGeneration/Private/SProjectDialog.cpp`
 9. **UE에서 뺀 것(차이표).** BLUEPRINT/C++ 고르기(Rocks 템플릿은 모두 C++ 모듈과 Sparks를 함께 쓴다), Target Platform·Quality Preset·Variant(그 설정이 Rocks에 없다), 플러그인 템플릿, IDE 설치 안내다.
 10. **self-test.** 홈 창과 주 창에서 New Project를 열어 템플릿 하나 이상, 기본 이름, 이름 규칙 문구, SDK 없는 실행의 오류와 꺼진 Create를 보고 `NewProjectWindow.ppm`을 쓴다. 만드는 중과 실패 창은 주 창에서만 가짜 도구로 `NewProjectBusy.ppm`·`NewProjectFailed.ppm`을 쓴다. 창 모드 바꾸기도 본다.
 
+#### 43.4.4 ST7f4 주 창 Home 탭
+
+UE 기준은 `FTabManager`의 `FixLayoutLoadingPrimaryArea`(`Runtime/Slate/Private/Framework/Docking/TabManager.cpp`)와 `FMainFrameModule::SpawnHomeScreenWindow`(`Editor/MainFrame/Private/MainFrameModule.cpp` 1237행)다. STD266의 세부다.
+
+1. **메이저 탭 줄(`Private/Shell/ShellMajorTabs`, STD392).** 제목 막대 바로 아래에 탭 줄 하나가 있다.
+   - 0번은 Home이다. 아이콘만 보이고 닫지 못한다. 폭은 32다(UE `MaxTabSizeNoNameCantCloseWidth`). 이름 "Home"은 툴팁과 접근 이름으로 보인다.
+   - 1번은 레벨이다. 아이콘은 레벨 에셋 아이콘이고, 이름은 열린 레벨의 파일 이름이다. 저장하지 않은 편집이 있으면 끝에 `*`가 붙는다(UE `SLevelEditor::GetTabTitle`·`GetTabSuffix`). 열린 레벨이 없으면 "Level Editor"다. 닫지 못한다. UE의 레벨 탭도 주 창에서는 닫기 단추가 없다.
+   - 두 탭은 끌지 못하고 순서가 바뀌지 않는다. 그래서 배치 파일(20장)에 적지 않고 `ShellLayoutVersion`도 그대로다.
+   - 레벨 탭 내용은 지금의 툴바·독 영역·서랍·상태 표시줄이다. 앞에 있는 탭의 내용만 트리에 있다.
+   - 알림 목록은 탭 줄 위 층이라 두 탭에서 모두 보인다. Home이 앞이면 상태 표시줄 높이만큼 띄우지 않는다.
+2. **시작(STD393).** 사람 실행과 사람 없는 실행 모두 레벨 탭으로 시작한다. Home 화면은 처음 앞에 올 때 만든다. 만들지 못하면 Error를 남기고 레벨 탭으로 돌아온다.
+3. **Home 내용.** 홈 창과 같은 `HomeView`다. 다른 점은 넷이다.
+   - 알림 목록을 갖지 않는다. 주 창의 목록을 쓴다.
+   - 타일을 열면 `ShellProjectSwitch`가 저장 물음을 거친다(홈 창은 물음이 없다).
+   - 이미 연 프로젝트의 타일을 열면 다시 띄우지 않고 레벨 탭으로 간다. UE는 같은 프로젝트를 다시 띄운다(11장 차이표).
+   - 타일은 Home이 앞에 있을 때만 갱신한다. 앞에 올 때마다 목록을 다시 읽는다.
+4. **메뉴와 단축키(STD394).**
+   - Home이 앞이면 메뉴 막대는 `Shell.HomeMenu`다. UE `HomeScreen.MainMenu`와 같이 File(New Project..., Open Project..., Recent Projects, Exit), Edit(Editor Preferences..., Project Settings...), Help다. 레벨 탭으로 가면 `Shell.MainMenu`로 돌아온다.
+   - File·Edit 메뉴는 레벨 항목이 없는 새 메뉴고, 프로젝트·설정 묶음은 같은 등록 함수로 두 메뉴에 단다. Help는 같은 메뉴를 쓴다.
+   - 앞에 없는 막대는 가속키(Alt+글자, F10)를 놓는다. `ShellMenuBar::SetShown`이 막대를 빼고 넣는다. 다시 보일 때 등록부에서 새로 짓는다.
+   - 레벨·Tryout·Sparks·패널·서랍의 창 단축키는 레벨 탭 내용이 범위다. Home에서 Ctrl+S나 Alt+P를 눌러도 레벨에 닿지 않는다. Element Tree(Ctrl+Shift+W)는 두 탭에서 모두 된다.
+5. **레벨 탭이 앞으로 오는 때.** 레벨 쪽에 무언가를 보이는 동작은 레벨 탭을 먼저 앞으로 낸다(UE `FGlobalTabmanager::DrawAttentionToTabManager`).
+   - 주 창 배치에 패널을 여는 모든 길(`PanelRegistry`), 서랍 열기, 에셋 창의 "Browse to Asset", 레벨 열기, Tryout 시작이다.
+   - 떠 있는 창에 있는 패널을 앞으로 낼 때는 탭을 바꾸지 않는다.
+   - Tryout이 도는 동안 Home으로 가면 게임은 계속 돈다. 게임 화면은 그리지 않는다.
+6. **보이지 않는 레벨 화면.** Home이 앞이면 레벨 viewport의 장면 프레임을 보내지 않는다. 다른 탭에 가린 viewport와 같은 규칙이다.
+7. **툴킷(`ToolElements`).**
+   - `DockManager::SetTabStyle(StyleName)`: 영역의 탭 모양을 고른다. 기본은 "Docking.Tab"이고 메이저 줄은 "Docking.MajorTab"이다. 탭 머리·탭 줄 높이·간격·바탕이 모두 이 스타일을 따른다.
+   - `DockManager::SetTabNameHidden(id, hidden)`: 아이콘만 보인다(UE `FTabSpawnerEntry::IsTabNameHidden`). 폭은 닫을 수 없으면 32, 있으면 53이다. 셰이퍼가 있으면 이름을 툴팁으로 보인다.
+   - "Docking.MajorTab"(UE `StarshipCoreStyle` 1902–1923행): 앞 탭 Panel(위 반경 4), 올린 탭 Panel 80%, 그 밖은 바탕 없음, 탭 줄·내용 바탕 Background, 여백 (4, 4, 10, 4), 간격 2, 최대 210×50이다. 글자는 Foreground이고 앞 탭·올린 탭은 White다.
+   - 탭 줄의 탭 사이는 비어 있고, 줄 바탕은 제목 막대와 같은 색이라 이어져 보인다(UE는 제목 막대 안에 탭을 그린다).
+8. **self-test.** 레벨 탭으로 시작하는지, Home 탭을 눌러 홈 화면·메뉴 넷·꺼진 단축키를 보고 `HomeTab.ppm`을 쓴다. Output Log를 열면 레벨 탭으로 돌아오는지, 돌아온 뒤 viewport가 다시 그려지는지, 레벨을 고치면 탭 이름에 `*`가 붙는지 본다.
+
 ### 43.5 시험
 
 - self-test: 사람 없는 실행에서 홈 창 경로를 강제하는 인자 `--home-test`로 홈 창을 연다.
@@ -285,7 +322,9 @@ UE 기준은 `SProjectDialog`(`GameProjectGeneration/Private/SProjectDialog.cpp`
   - STD119의 "엔진 전용 시작도 그대로"를 STD259로 고친다.
   - STD126: 엔진 전용 사람 실행이 Open Project 창을 여는 문장을 지우고, owner가 홈 창일 수 있음과 만들기 모드(STD265)를 더한다. File › Open Project...는 그대로다.
   - 30.7절: 새 프로젝트 UI 후속을 STD265로 옮긴다.
-- 20장 배치: 고정 Home 탭(STD266).
+- 20장 배치: 고정 메이저 탭은 배치 파일에 적지 않는다(43.4.4 1). 바꿀 것이 없다.
+- 11장 차이표: Home 탭에서 지금 프로젝트를 여는 동작(43.4.4 3).
+- UI 툴킷 33장(도킹): `SetTabStyle`·`SetTabNameHidden`, 9장: 창 명령의 범위(STD394).
 - 11장 차이표: 홈 화면 웹 구획을 뺀 행을 더한다.
 - Launch(`Core/Source/Runtime/Launch`): `ApplicationDescription::autoLoadProjectFile`·`autoLoadSkipArguments`(STD263).
 - 09장 ST7 행에 ST7f를 더한다.
@@ -302,7 +341,7 @@ UE 기준은 `SProjectDialog`(`GameProjectGeneration/Private/SProjectDialog.cpp`
 | ST7f1 | 홈 창(STD259·STD260·STD261): 셸 시작 분기, 홈 화면 View, 타일 조작, My Projects·See all projects → Project Browser 창(owner 홈 창), 고르기 → 다시 띄우기. 22·30장 개정 | 인자 없이 실행하면 홈 창만 뜨고, 타일을 두 번 눌러 그 프로젝트로 다시 뜬다. self-test 캡처와 실제 실행 캡처를 UE와 비교한다 |
 | ST7f2 | 시작 시 로드(STD262·STD263): 콤보, Editor Preferences 사용자 정의 행, 파일 쓰기, Launch 자동 로드, `.InProgress` | Most Recent Project로 바꾸고 인자 없이 실행하면 그 프로젝트로 바로 뜬다. 실패 표지가 남으면 홈으로 간다 |
 | ST7f3 | New Project(STD265·STD388–STD390): Project Browser 만들기 모드, File › New Project... — 코드 끝(2026-12-27, 빌드 전) | 홈 창에서 템플릿·이름·위치를 골라 만들고 그 프로젝트로 뜬다 |
-| ST7f4 | 주 창 Home 탭(STD266) | 프로젝트를 연 주 창의 0번 잠긴 탭이 홈 화면이고, 타일로 다른 프로젝트로 바꾼다 |
+| ST7f4 | 주 창 Home 탭(STD266·STD392–STD394) | 프로젝트를 연 주 창의 0번 잠긴 탭이 홈 화면이고, 타일로 다른 프로젝트로 바꾼다 |
 | ST7f5 | 프로젝트 썸네일(STD264) | 닫을 때 캡처가 생기고 다음 홈 화면 타일에 보인다 |
 
 ### 43.9 개정 이력
@@ -316,3 +355,4 @@ UE 기준은 `SProjectDialog`(`GameProjectGeneration/Private/SProjectDialog.cpp`
 | 5 | 2026-12-22 | 43.4.2 ST7f2 세부: 파일 다루기는 Projects 모듈, Launch 결정 순서, `--run=`도 건너뜀(접두 견주기), 설정 객체 `StartupProject`와 공용 콤보, 첫 화면 뒤 표지 지우기, 자동 로드 프로젝트의 다시 띄우기 인자 |
 | 6 | 2026-12-22 | ST7f2 리뷰 반영: 파일을 읽지 못한 실행도 표지를 지움, 지금 프로젝트 알리기와 쓰기를 나눔(게임 모듈 실패 때 사람이 고르면 씀), 되돌리기 실패도 알림, 파일 규칙은 Projects 모듈 |
 | 7 | 2026-12-27 | 43.4.3 ST7f3 세부: 창 모드(STD388), UE 배치 수치, 템플릿 찾기와 `Template.json` 선택 칸, 이름·위치 검사 문구, 만든 위치 기억(STD389), 만들기 → 프로젝트 파일 → 빌드 → 열기(STD390), 소스에서 띄운 Strata의 안내 |
+| 8 | 2026-12-27 | 43.4.4 ST7f4 세부: 메이저 탭 줄(STD392), 레벨 탭으로 시작(STD393), Home 메뉴, 창 단축키의 범위(STD394), 레벨 탭을 앞으로 내는 동작, 탭 스타일과 이름 숨김 |
