@@ -985,7 +985,9 @@ TEST(PlumeArrayPort_Rows) {
         REQUIRE(RunCall(minimum.Value(), names::AtomicMin, InitialCount, minInputs, outputs));
         CHECK((previous[0] == 5 && current[0] == 2));
         REQUIRE(RunCall(maximum.Value(), names::AtomicMax, InitialCount, minInputs, outputs));
-        CHECK((previous[0] == 2 && current[0] == 9));
+        // 행 차례다: 0행 max(2, 2), 2행 max(2, 9).
+        CHECK((previous[0] == 2 && current[0] == 2));
+        CHECK((previous[2] == 2 && current[2] == 9));
         CHECK(rig.Values()[1] == 9);
         CHECK(rig.runtime.RuntimeValues()[1] == 5);
     }

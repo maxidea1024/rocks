@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Text/Name.h>
@@ -11,6 +12,7 @@
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
 #include <SmartObjects/SmartObjectBehaviorDefinition.h>
+#include <SmartObjects/SmartObjectSlotShape.h>
 #include <Tags/Tag.h>
 #include <Tags/TagQuery.h>
 #include <WorldConditions/WorldConditionQuery.h>
@@ -24,6 +26,8 @@ class ROCKS_SMARTOBJECTS_API SmartObjectSlotDefinition final : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
+    static constexpr float DefaultDebugSize = 40.0f;
+
     explicit SmartObjectSlotDefinition(Allocator& allocator) noexcept
         : userTagFilter(allocator), activityTags(allocator), runtimeTags(allocator),
           selectionConditions(allocator), behaviors(allocator), definitionData(allocator) {
@@ -34,6 +38,14 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 편집기에 보이는 이름이다.
     ROCKS_PROPERTY(Edit, EditorOnly, Category = "Slot") Name name;
+    // 레벨 에디터가 자리를 그리는 색과 모양과 크기(cm)다(8.2절). 크기는 원의 반지름이고, 사각형이면
+    // 변의 절반이다.
+    ROCKS_PROPERTY(Edit, EditorOnly, Category = "Debug") Color debugColor = Color::Yellow();
+    ROCKS_PROPERTY(Edit, EditorOnly, Category = "Debug")
+    SmartObjectSlotShape debugShape = SmartObjectSlotShape::Circle;
+    ROCKS_PROPERTY(Edit, EditorOnly, Category = "Debug", Min = 1, Units = "Centimeters",
+                   Help = "Radius of the circle, or half of the side of the rectangle.")
+    float debugSize = DefaultDebugSize;
 #endif
     // 객체 기준 위치(cm)와 방향이다.
     ROCKS_PROPERTY(Edit, Category = "Slot") Vec3d offset;

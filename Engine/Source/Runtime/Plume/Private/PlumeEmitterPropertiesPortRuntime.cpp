@@ -21,7 +21,7 @@ namespace rocks {
 
 namespace {
 
-namespace properties_names = plume_emitter_properties_port;
+namespace emitter_properties_names = plume_emitter_properties_port;
 
 // VM bool 표현이다(5장 — 참 = 모든 비트, 거짓 = 0).
 constexpr int32 VmTrue = -1;
@@ -137,10 +137,13 @@ struct FunctionShape {
 };
 
 constexpr FunctionShape Functions[] = {
-    {properties_names::GetLocalSpace, 0, properties_names::LocalSpaceOutputs, &GetLocalSpaceRows},
-    {properties_names::GetBounds, 0, properties_names::BoundsOutputs, &GetBoundsRows},
-    {properties_names::GetFixedBounds, 0, properties_names::BoundsOutputs, &GetFixedBoundsRows},
-    {properties_names::SetFixedBounds, properties_names::SetFixedBoundsInputs, 0,
+    {emitter_properties_names::GetLocalSpace, 0, emitter_properties_names::LocalSpaceOutputs,
+     &GetLocalSpaceRows},
+    {emitter_properties_names::GetBounds, 0, emitter_properties_names::BoundsOutputs,
+     &GetBoundsRows},
+    {emitter_properties_names::GetFixedBounds, 0, emitter_properties_names::BoundsOutputs,
+     &GetFixedBoundsRows},
+    {emitter_properties_names::SetFixedBounds, emitter_properties_names::SetFixedBoundsInputs, 0,
      &SetFixedBoundsRows},
 };
 
@@ -161,8 +164,8 @@ Result<void> PlumeEmitterPropertiesPortRuntime::InitInstance(
         Log::Warning(LogPlume,
                      "Plume port {Class} of system {System} could not resolve emitter binding "
                      "{Mode} {Name}; its functions return defaults",
-                     properties_names::Type, context.instance->SystemName(), ModeName(mode_),
-                     emitterName_.View());
+                     emitter_properties_names::Type, context.instance->SystemName(),
+                     ModeName(mode_), emitterName_.View());
     } else {
         const usize slot = static_cast<usize>(state.slot);
         // 풀이는 compiled 이미터 slot이고, 묶음은 인스턴스마다 같은 수의 이미터와 실행 칸을 만든다.

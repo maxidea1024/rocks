@@ -54,11 +54,9 @@ Result<void> SmartObjectComponent::SetDefinitionAsset(
     // Apply가 definitionEdited_를 켰으면 값은 바뀌었다. 다시 로드는 미루지 않고 여기서 한다.
     const bool pending = definitionEdited_;
     definitionEdited_ = false;
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     auto assigned = AssignDefinitionAsset(asset);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     if (!assigned) {
         if (!definitionEdited_) {
@@ -80,11 +78,9 @@ Result<void> SmartObjectComponent::SetDefinitionParameters(
     }
 
     parametersAssigned_ = false;
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     auto assigned = AssignDefinitionParameters(parameters);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     if (!assigned) {
         if (!parametersAssigned_) {
@@ -119,6 +115,11 @@ SmartObjectComponent::SetDefinition(SharedPtr<const SmartObjectTemplate> definit
         return cleared;
     }
 
+    // 비우는 통지를 들은 쪽이 에셋을 골랐다. 나중에 쓴 필드를 따른다.
+    if (!definitionAsset_.IsNull()) {
+        return Result<void>::Success();
+    }
+
     definition_ = Move(definition);
     if (active_) {
         RegisterSmartObject();
@@ -136,6 +137,9 @@ void SmartObjectComponent::OnParametersAssigned() noexcept {
     parametersAssigned_ = true;
     if (!definitionAsset_.IsNull()) {
         OnDefinitionAssigned();
+    } else {
+        // 할 일이 없다. 통지 안에서 정의를 고르는 편집이 이 붙듦을 가져가지 않게 푼다.
+        ReleaseEditEffect(EditEffect::Rebuild);
     }
 }
 
@@ -189,7 +193,7 @@ bool SmartObjectComponent::IsLoadPending() const noexcept {
 }
 
 void SmartObjectComponent::RequestDefinition() noexcept {
-    // 편집 World에서는 정의를 쓰지 않는다.
+    // 정의를 쓸 subsystem이 없는 World다(미리보기).
     if (definitionAsset_.IsNull() || Subsystem() == nullptr) {
         return;
     }
@@ -331,6 +335,15 @@ void SmartObjectComponent::UseNextDefinition() noexcept {
     }
 }
 
+void SmartObjectComponent::UseEditedDefinition() noexcept {
+    if (definitionEdited_) {
+        ReloadDefinition();
+        return;
+    }
+
+    UseNextDefinition();
+}
+
 // --- 등록 ---
 
 Transform SmartObjectComponent::SmartObjectTransform() const noexcept {
@@ -372,6 +385,12 @@ Result<void> SmartObjectComponent::OnRegister() noexcept {
 }
 
 void SmartObjectComponent::OnUnregister() noexcept {
+    // 편집 World의 컴포넌트는 깨어나지 않아 OnDestroy가 오지 않는다.
+    if (GetWorld().Kind() == WorldKind::Editor && GetWorld().IsPendingDestroy(Handle()) &&
+        GetEndReason() == EndPlayReason::Destroyed) {
+        DestroySmartObject();
+    }
+
     // 아래 event를 받은 쪽이 다시 등록하지 못하게 먼저 내린다.
     active_ = false;
     if (SmartObjectSubsystem* const objects = Subsystem()) {
@@ -391,21 +410,28 @@ void SmartObjectComponent::OnUnregister() noexcept {
 void SmartObjectComponent::OnDestroy(EndPlayReason reason) noexcept {
     // 레벨을 내리는 것은 OnUnregister가 푼다. 파괴한 것은 모음에 든 객체라도 없앤다(4.9절).
     if (reason == EndPlayReason::Destroyed) {
-        // OnUnregister보다 먼저 온다. 아래 event를 받은 쪽이 다시 등록하지 못하게 한다.
-        active_ = false;
-        if (SmartObjectSubsystem* const objects = Subsystem()) {
-            // 정의를 기다리다 파괴되면 아직 묶이지 않았다.
-            const auto destroyed =
-                object_.IsSet() ? objects->Destroy(object_) : objects->DestroyUnbound(*this);
-            if (!destroyed && destroyed.Error() != ErrorCode::StaleHandle) {
-                Log::Error(LogSmartObjects,
-                           "The smart object of the destroyed actor {Owner} remains: {Error}",
-                           GetWorld().GetEntityId(GetOwner()), ErrorCodeName(destroyed.Error()));
-            }
-        }
+        DestroySmartObject();
     }
 
     SceneComponent::OnDestroy(reason);
+}
+
+void SmartObjectComponent::DestroySmartObject() noexcept {
+    // 아래 event를 받은 쪽이 다시 등록하지 못하게 먼저 내린다.
+    active_ = false;
+    SmartObjectSubsystem* const objects = Subsystem();
+    if (objects == nullptr) {
+        return;
+    }
+
+    // 정의를 기다리다 파괴되면 아직 묶이지 않았다.
+    const auto destroyed =
+        object_.IsSet() ? objects->Destroy(object_) : objects->DestroyUnbound(*this);
+    if (!destroyed && destroyed.Error() != ErrorCode::StaleHandle) {
+        Log::Error(LogSmartObjects,
+                   "The smart object of the destroyed actor {Owner} remains: {Error}",
+                   GetWorld().GetEntityId(GetOwner()), ErrorCodeName(destroyed.Error()));
+    }
 }
 
 void SmartObjectComponent::OnTransformUpdated() noexcept {

@@ -9,7 +9,7 @@ namespace rocks {
 
 namespace {
 
-namespace names = plume_renderer_info_port;
+namespace sprite_info_names = plume_renderer_info_port;
 
 // VM bool 표현이다(5장 — 참 = 모든 비트, 거짓 = 0).
 constexpr int32 SpriteInfoVmTrue = -1;
@@ -71,11 +71,11 @@ struct SpriteInfoFunctionShape {
 };
 
 constexpr SpriteInfoFunctionShape SpriteInfoFunctions[] = {
-    {names::IsValid, names::ScalarOutputs, &SpriteInfoIsValidRows},
-    {names::GetSourceMode, names::ScalarOutputs, &SpriteInfoSourceModeRows},
-    {names::GetAlignment, names::ScalarOutputs, &SpriteInfoAlignmentRows},
-    {names::GetFacingMode, names::ScalarOutputs, &SpriteInfoFacingRows},
-    {names::GetSubUVDetails, names::SubUvOutputs, &SpriteInfoSubUvRows},
+    {sprite_info_names::IsValid, sprite_info_names::ScalarOutputs, &SpriteInfoIsValidRows},
+    {sprite_info_names::GetSourceMode, sprite_info_names::ScalarOutputs, &SpriteInfoSourceModeRows},
+    {sprite_info_names::GetAlignment, sprite_info_names::ScalarOutputs, &SpriteInfoAlignmentRows},
+    {sprite_info_names::GetFacingMode, sprite_info_names::ScalarOutputs, &SpriteInfoFacingRows},
+    {sprite_info_names::GetSubUVDetails, sprite_info_names::SubUvOutputs, &SpriteInfoSubUvRows},
 };
 
 } // namespace
@@ -88,8 +88,8 @@ PlumeSpriteRendererInfoRuntime::PlumeSpriteRendererInfoRuntime(
 Result<PlumeVmBoundExternal> PlumeSpriteRendererInfoRuntime::Bind(const PlumePortBindInfo& info,
                                                                   void* data) const noexcept {
     (void)data;
-    if (info.functionVersion != names::SpriteFunctionVersion || !info.specifiers.IsEmpty() ||
-        info.inputCount != 0) {
+    if (info.functionVersion != sprite_info_names::SpriteFunctionVersion ||
+        !info.specifiers.IsEmpty() || info.inputCount != 0) {
         return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
     }
 

@@ -84,7 +84,8 @@ Result<void> ImportStaticMeshLod(StaticMesh& mesh, const MeshLodImportContext& c
     }
 
     Array<MeshSectionInfoEntry> sections(allocator);
-    if (auto built = mesh_import::RebuildLodSections(mesh.sectionInfo.View(), lod,
+    const uint32 valueLod = lod < count ? StaticMeshSectionLod(mesh, lod) : lod;
+    if (auto built = mesh_import::RebuildLodSections(mesh.sectionInfo.View(), lod, valueLod,
                                                      previousOf.View(), slots.View(), sections);
         !built) {
         return built;
@@ -127,8 +128,7 @@ Result<void> ImportStaticMeshLod(StaticMesh& mesh, const MeshLodImportContext& c
     }
 
     // 손으로 정하는 화면 크기가 앞 LOD보다 작지 않으면(앞 LOD가 0) 규칙대로 벌린다.
-    const StaticMeshLodBuildChange change{.lod = lod, .build = target.build};
-    auto sized = ApplyStaticMeshLodSettings(mesh, Span<const StaticMeshLodBuildChange>(&change, 1));
+    auto sized = ApplyStaticMeshLodSettings(mesh, StaticMeshLodSettingsEdit{});
     return sized ? Result<void>::Success() : Result<void>::Failure(sized.Error());
 }
 

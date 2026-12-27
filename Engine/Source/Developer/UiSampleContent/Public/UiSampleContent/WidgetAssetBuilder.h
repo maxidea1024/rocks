@@ -7,6 +7,7 @@
 #include <Localization/Text.h>
 #include <Object/ClassRef.h>
 #include <Object/ObjectRegistry.h>
+#include <UiCore/SlotPlacement.h>
 #include <UiCore/StackLayout.h>
 #include <UiWidget/Core/UserWidget.h>
 
@@ -86,6 +87,11 @@ public:
                              const ui::StackSlot* layout = nullptr) noexcept {
         return AddWidget(parent, GeneratedType<T>::Id(), name, layout);
     }
+
+    // 단추·테두리·오버레이처럼 여백과 두 축 정렬을 쓰는 칸에 붙인 child의 배치를 바꾼다. 부르지
+    // 않으면 그 패널의 기본 배치다(Docs/Design/UiToolkit 53.17절). 오류: 붙이지 않은 child나 그런
+    // 칸이 아니면 Resolve 오류, 잘못된 값이면 InvalidArgument.
+    Result<void> Place(ObjectHandle child, const ui::SlotPlacement& placement) noexcept;
 
     // handle의 T에 apply(T&)를 부른다(apply는 Result<void>를 돌려준다).
     template <class T, class Apply>

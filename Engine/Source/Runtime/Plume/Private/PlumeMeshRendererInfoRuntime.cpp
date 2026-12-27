@@ -10,7 +10,7 @@ namespace rocks {
 
 namespace {
 
-namespace names = plume_renderer_info_port;
+namespace mesh_info_names = plume_renderer_info_port;
 
 // VM bool 표현이다(5장 — 참 = 모든 비트, 거짓 = 0).
 constexpr int32 MeshInfoVmTrue = -1;
@@ -87,10 +87,10 @@ struct MeshInfoFunctionShape {
 };
 
 constexpr MeshInfoFunctionShape MeshInfoFunctions[] = {
-    {names::GetNumMeshes, 0, names::ScalarOutputs, &MeshInfoNumMeshesRows},
-    {names::GetMeshLocalBounds, names::BoundsInputs, names::BoundsOutputs,
-     &MeshInfoLocalBoundsRows},
-    {names::GetSubUVDetails, 0, names::SubUvOutputs, &MeshInfoSubUvRows},
+    {mesh_info_names::GetNumMeshes, 0, mesh_info_names::ScalarOutputs, &MeshInfoNumMeshesRows},
+    {mesh_info_names::GetMeshLocalBounds, mesh_info_names::BoundsInputs,
+     mesh_info_names::BoundsOutputs, &MeshInfoLocalBoundsRows},
+    {mesh_info_names::GetSubUVDetails, 0, mesh_info_names::SubUvOutputs, &MeshInfoSubUvRows},
 };
 
 } // namespace
@@ -105,7 +105,8 @@ PlumeMeshRendererInfoRuntime::PlumeMeshRendererInfoRuntime(
 Result<PlumeVmBoundExternal> PlumeMeshRendererInfoRuntime::Bind(const PlumePortBindInfo& info,
                                                                 void* data) const noexcept {
     (void)data;
-    if (info.functionVersion != names::MeshFunctionVersion || !info.specifiers.IsEmpty()) {
+    if (info.functionVersion != mesh_info_names::MeshFunctionVersion ||
+        !info.specifiers.IsEmpty()) {
         return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
     }
 
