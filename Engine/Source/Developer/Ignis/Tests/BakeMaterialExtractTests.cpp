@@ -525,11 +525,11 @@ TEST(BakeMaterialExtract_OperationTable) {
           BakeMaterialStatus::Contract);
 }
 
-// 문맥 값 규칙: 247개 모두 규칙이 있고(계약 위반 없음) 묶음별 개수·예외가 14.9.3절 테이블과 같다.
+// 문맥 값 규칙: 248개 모두 규칙이 있고(계약 위반 없음) 묶음별 개수·예외가 14.9.3절 테이블과 같다.
 TEST(BakeMaterialExtract_ContextRules) {
     using bake_material::BakeMaterialStatus;
     const Span<const material::MaterialContextValue> values = material::MaterialContextValues();
-    CHECK(values.Size() == 247);
+    CHECK(values.Size() == 248);
     usize unsupported = 0;
     for (uint32 index = 0; index < values.Size(); ++index) {
         const bake_material::BakeContextRule rule = bake_material::ContextRule(index);
