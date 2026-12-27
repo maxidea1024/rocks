@@ -109,7 +109,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 
 | 키 | 명령 | 값 |
 |---|---|---|
-| `uri` | 둘 다 | 레벨 스크립트 파일의 file URI. 네트워크 경로(`\\server\share`)면 서버 이름이 host 자리에 온다(`file://server/share/…` — VS Code와 같은 모양). 지금 서버(`LspPathFromUri`)는 host가 있는 URI를 거부하므로 네트워크 경로의 프로젝트는 서버가 이를 받을 때부터 된다 |
+| `uri` | 둘 다 | 레벨 스크립트 파일의 file URI. 네트워크 경로(`\\server\share`)면 서버 이름이 host 자리에 온다(`file://server/share/…` — VS Code와 같은 모양). 서버는 EI13b부터 이 모양을 받는다 |
 | `class` | 둘 다 | LevelScript 파생 클래스 이름 |
 | `name` | addReference | 필드 이름. 에디터가 컴파일된 클래스를 보고 정한다 |
 | `type` | addReference | 타입 이름 |

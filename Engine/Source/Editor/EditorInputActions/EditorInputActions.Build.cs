@@ -20,6 +20,8 @@ public sealed class EditorInputActions : EngineModuleRules
     // InputActions: the edited data. CurveAssets: the curve asset slot constant. ObjectRuntime: the object handles of the context actions.
     // Input and UiCore: the key and button display names. Localization: the text. ToolElements: the text comparison and the highlight of the
     // key search. UiFramework and TextLayout: the controls of the key box. PlatformWindow: the gamepads it listens to and the clipboard of the
-    // search box. PlatformBase: the failure of an invalid category.
-    protected override string[] PrivateDependencies => ["InputActions", "CurveAssets", "ObjectRuntime", "Input", "UiCore", "UiFramework", "TextLayout", "Localization", "ToolElements", "PlatformWindow", "PlatformBase"];
+    // search box. PlatformBase: the failure of an invalid category. ModuleLoader, EditorShellApi: the module entry finding the shell.
+    // EditorFramework, EditorBackend: the asset kinds, windows, menus and notifications of the shell and its asset session. AssetDatabase,
+    // AssetRuntime: opening the selected actions and filling the new input context (stage IA6c2).
+    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "AssetDatabase", "AssetRuntime", "InputActions", "CurveAssets", "ObjectRuntime", "Input", "UiCore", "UiFramework", "TextLayout", "Localization", "ToolElements", "PlatformWindow", "PlatformBase"];
 }
