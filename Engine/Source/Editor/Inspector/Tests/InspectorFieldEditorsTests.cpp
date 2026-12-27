@@ -8,6 +8,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SelectionCause.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <WorldTestFixtures/InspectorOptionsFixture.generated.h>
 #include <WorldTestFixtures/InspectorOptionsFixture.h>
@@ -66,10 +67,12 @@ Result<void> PrefixLabel(StringView value, String& out) noexcept {
 
 // 지금 머리 글자 앞붙이다.
 StringView headerPrefix = "";
+// 머리 글자 labeler만 실패할 값이다(그 머리는 항목 글자 — 빈 뷰면 없음).
+StringView unnamedHeader;
 
 // 빈 값이면 "Current", 아니면 앞붙이와 값이다.
 Result<void> HeaderLabel(StringView value, String& out) noexcept {
-    if (value == UnnamedOption) {
+    if (value == UnnamedOption || (!value.IsEmpty() && value == unnamedHeader)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -318,6 +321,12 @@ TEST(InspectorFieldEditors_HeaderLabels) {
     CHECK(HasOptions(*quality, Span<const StringView>(labeled)));
     CHECK(ShownHeader(*quality) == "H: Low");
     headerPrefix = "";
+    // 머리 글자 labeler만 실패하면 값이 아니라 항목 글자다.
+    unnamedHeader = "Low";
+    source.ReadValues();
+    source.SyncCells(nullptr);
+    CHECK(ShownHeader(*quality) == "Quality: Low");
+    unnamedHeader = StringView();
     CHECK(setup.editors.UnregisterOwner(TestOwner) == 1u);
 }
 
@@ -346,9 +355,13 @@ TEST(InspectorFieldEditors_LanguageChangeRelabels) {
     REQUIRE(view.Value()->Initialize({.editors = &editors}).IsOk());
     REQUIRE(view.Value()->SetTargets(fixture.Targets(one)).IsOk());
 
+    // 보기는 부모 아래에 있어야 다음 프레임 일을 건다(에디터에서는 패널이다).
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(overlay.IsOk());
+    REQUIRE(overlay.Value()->TryAddChild(view.Value()).IsOk());
     ui::Application app(fixture.allocator);
     app.SetTextContextProvider(&provider);
-    app.SetRoot(view.Value());
+    app.SetRoot(overlay.Value());
     const auto frame = [&app]() noexcept {
         return app.UpdatePaintCache(ui::Geometry::Root(LanguageTestViewSize, {}), 1).IsOk();
     };

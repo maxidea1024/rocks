@@ -42,6 +42,21 @@ bool MatchesComboSearch(StringView name, StringView query) noexcept {
     return true;
 }
 
+// 검색에 낱말이 하나라도 있는가다(공백뿐이면 빈 검색과 같다).
+bool HasComboSearchWord(StringView query) noexcept {
+    usize at = 0;
+    while (at < query.ByteCount()) {
+        const usize space = detail::FilterSpaceLength(query, at);
+        if (space == 0) {
+            return true;
+        }
+
+        at += space;
+    }
+
+    return false;
+}
+
 } // namespace
 
 SearchableComboBox::SearchableComboBox(Allocator& allocator, SharedPtr<TextShaper> shaper,
@@ -328,10 +343,11 @@ void SearchableComboBox::ApplyFilter(StringView text) noexcept {
         return;
     }
 
-    // 글자가 있으면 이름이 맞는 첫 항목을 강조한다(UE: Enter는 FilteredOptionsSource[0]). 비우면
-    // (펼침) 선택 항목 강조를 둔다.
-    combo_->RefreshOptionFilter(!text.IsEmpty());
-    if (text.IsEmpty() || items_.pinned == 0) {
+    // 낱말이 있으면 이름이 맞는 첫 항목을 강조한다(UE: Enter는 FilteredOptionsSource[0]). 없으면
+    // (펼침·공백뿐) 선택 항목 강조를 둔다.
+    const bool searching = HasComboSearchWord(filter_.View());
+    combo_->RefreshOptionFilter(searching);
+    if (!searching || items_.pinned == 0) {
         return;
     }
 

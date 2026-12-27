@@ -152,6 +152,10 @@ TEST(ToolElements_SearchableComboBoxHeadersAndPinnedOptions) {
 
     REQUIRE(list.OpenFocused(0));
     REQUIRE(app.UpdatePaintCache(area, 1));
+    // 공백뿐인 검색은 빈 검색이다(선택 강조 그대로 — 고정 항목으로 옮기지 않는다).
+    REQUIRE(TypeComboSearch(app, " "));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(list.IsOptionVisible(2) && list.HighlightedIndex() == 1);
     REQUIRE(TypeComboSearch(app, "eng"));
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(list.IsOptionVisible(0) && !list.IsOptionVisible(1) && list.IsOptionVisible(2));

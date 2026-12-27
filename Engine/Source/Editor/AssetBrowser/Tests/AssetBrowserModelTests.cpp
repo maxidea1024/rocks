@@ -12,7 +12,7 @@
 
 // Asset Browser 화면 모델 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a3·
 // ST8a4): 디스크 임시 프로젝트 세션(EditorAssetSessionTestSupport의 장면)에서 모델을 만든다. 마운트
-// 뿌리 순서(게임 위)·뿌리 이름, 대소문자만 다른 같은 폴더가 한 폴더, 자식 정렬(비교 키 순), 두 키
+// 뿌리 순서(게임 위)·뿌리 이름, 대소문자만 다른 같은 폴더가 한 폴더, 자식 정렬(이름 순), 두 키
 // 공간(폴더·에셋 — 0·All 아님·서로 다름·역조회), 폴더 목록(하위 폴더 먼저 + 바로 아래 에셋), 검색
 // (대소문자 무시·아래 전부·에셋만), 형식 필터(이름 OR), 정렬(Name 내림은 묶음마다 역순·Path),
 // Show Engine Content, 조상·경로, 모르는 번호 거부, 형식 등록부 이름·Type 정렬·같은 이름 2차
@@ -113,7 +113,7 @@ TEST(AssetBrowserModel_BuildsFolders) {
     CHECK(model.FindFolderByPath("/Game/Missing") == AssetBrowserNoFolder);
     CHECK(model.FindFolderByPath("/Engine") == model.RootAt(1));
 
-    // 자식은 비교 키 순이다.
+    // 자식은 이름 순이다.
     const AssetBrowserFolder* game = model.Folder(model.RootAt(0));
     REQUIRE(game != nullptr && game->children.Size() == 3);
     CHECK(model.Folder(game->children[0])->Name() == "Alpha" && game->children[1] == props &&
@@ -225,7 +225,7 @@ TEST(AssetBrowserModel_CollectQueries) {
     REQUIRE(shown.Size() == 3);
     CHECK(shown[0] == ascending[0] && shown[1] == ascending[2] && shown[2] == ascending[1]);
 
-    // Path 정렬: 아래 전부를 경로 순으로(Props/A, props/B, Props/Sub/E — 비교 키 순).
+    // Path 정렬: 아래 전부를 경로 순으로(Props/A, props/B, Props/Sub/E).
     REQUIRE(model.Collect(
         {.folder = props, .search = "", .types = unknown, .sort = AssetBrowserSortColumn::Path},
         shown));

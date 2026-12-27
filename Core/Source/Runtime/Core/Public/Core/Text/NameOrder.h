@@ -82,8 +82,12 @@ constexpr int CompareNamesByNumberSuffix(StringView left, StringView right) noex
         return compared;
     }
 
+    if (leftDigits == 0 && rightDigits == 0) {
+        return 0;
+    }
+
     if (leftDigits == 0 || rightDigits == 0) {
-        return leftDigits == rightDigits ? 0 : (leftDigits == 0 ? -1 : 1);
+        return leftDigits == 0 ? -1 : 1;
     }
 
     return detail::CompareNameNumbers(

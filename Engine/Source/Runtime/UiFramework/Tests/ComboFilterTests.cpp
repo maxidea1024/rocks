@@ -163,6 +163,11 @@ TEST(UiFramework_ComboBoxOptionFilterMovesAndAcceptsVisibleRows) {
     REQUIRE(bench.Key(input::Key::Down));
     REQUIRE(bench.Key(input::Key::Enter));
     CHECK(combo.SelectedIndex() == 2 && bench.chosen == 2 && !combo.IsOpen());
+    // 닫은 목록에는 강조를 두지 않는다(고를 것도 없다).
+    combo.SetHighlighted(4);
+    CHECK(combo.HighlightedIndex() == -1);
+    CHECK(combo.SelectHighlighted(SelectionCause::Key).Error() == ErrorCode::NotFound);
+    CHECK(combo.SelectedIndex() == 2);
 }
 
 TEST(UiFramework_ComboBoxWithHeaderFocusesHeaderWhenClicked) {

@@ -26,7 +26,7 @@ namespace {
 struct OptionsEdit {
     explicit OptionsEdit(Allocator& allocator) noexcept
         : shown(allocator), listed(allocator), options(allocator), labels(allocator),
-          views(allocator) {
+          headers(allocator), views(allocator), headerViews(allocator) {
     }
 
     FieldHandle handle;
@@ -248,8 +248,8 @@ struct OptionsEdit {
             labelWarned = true;
             Log::Warning(LogInspector,
                          "The Inspector could not name the option \"{Text}\" of {Field} "
-                         "({Error}); the option shows its value",
-                         value, FieldName(), ErrorCodeName(made.Error()));
+                         "({Error}); it shows \"{Shown}\"",
+                         value, FieldName(), ErrorCodeName(made.Error()), fallback);
         }
 
         out.Clear();

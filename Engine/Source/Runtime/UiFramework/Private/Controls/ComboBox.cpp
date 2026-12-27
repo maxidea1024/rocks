@@ -446,7 +446,7 @@ void ComboBox::MoveHighlight(int32 step) noexcept {
 }
 
 void ComboBox::SetHighlighted(int32 index) noexcept {
-    const bool shown = index >= 0 && static_cast<usize>(index) < rows_.Size() &&
+    const bool shown = IsOpen() && index >= 0 && static_cast<usize>(index) < rows_.Size() &&
                        IsOptionVisible(static_cast<usize>(index));
     Highlight(shown ? index : -1);
 }

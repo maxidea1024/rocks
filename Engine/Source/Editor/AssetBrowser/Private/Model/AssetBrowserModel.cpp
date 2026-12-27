@@ -66,8 +66,9 @@ StringView ToView(Span<const char> text) noexcept {
     return StringView(text.Data(), text.Size());
 }
 
-// 배치의 마운트를 보이는 뿌리 순서로 모은다: `/Game`, 플러그인(이름 순), `/Engine`(UE Content
-// Browser처럼 프로젝트 콘텐츠가 맨 위, 엔진이 맨 아래 — AssetSystem 4.8절 9). 오류: 할당 실패.
+// 배치의 마운트를 보이는 뿌리 순서로 모은다: `/Game`, 플러그인(이름 순 — 끝의 숫자는 값),
+// `/Engine`(UE Content Browser처럼 프로젝트 콘텐츠가 맨 위, 엔진이 맨 아래 — AssetSystem 4.8절 9).
+// 오류: 할당 실패.
 Result<void> ListBrowserMounts(const ProjectLayout& layout, Array<AssetMount>& out) noexcept {
     if (auto reserved = out.TryReserve(layout.MountCount()); !reserved) {
         return reserved;
@@ -79,7 +80,10 @@ Result<void> ListBrowserMounts(const ProjectLayout& layout, Array<AssetMount>& o
     }
 
     algo::Sort(out.View(), [&layout](AssetMount left, AssetMount right) noexcept {
-        return KeyLess(layout.MountKey(left), layout.MountKey(right));
+        const StringView a = layout.MountKey(left);
+        const StringView b = layout.MountKey(right);
+        const int compared = CompareNamesByNumberSuffix(a, b);
+        return compared != 0 ? compared < 0 : KeyLess(a, b);
     });
     if (layout.HasMount(AssetMount::Game)) {
         if (auto inserted = out.TryInsert(AssetMount::Game, 0); !inserted) {
@@ -404,7 +408,7 @@ Result<uint32> AssetBrowserModel::AddPendingFolder(uint32 parent, StringView nam
     }
 
     folders_[added.Value()]->pending = true;
-    // 형제 사이 자리는 비교 키 순이다(트리·자산 보기가 다른 폴더와 같은 차례로 보인다).
+    // 형제 사이 자리는 이름 순이다(트리·자산 보기가 다른 폴더와 같은 차례로 보인다).
     SortChildren();
     return added;
 }
