@@ -4,6 +4,7 @@
 
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 

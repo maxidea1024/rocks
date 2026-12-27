@@ -2,6 +2,7 @@
 
 #include "../Private/Blend/AnimationBlendSampleText.h"
 
+#include <Base/InitializerList.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 
 // 표본의 명령과 메뉴의 시험이다(Docs/Design/AnimationBlend 10.5.2, 10.5.5, 10.10절).

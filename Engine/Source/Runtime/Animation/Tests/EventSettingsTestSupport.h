@@ -3,7 +3,6 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/ClipSource.h>
 #include <AnimationTestFixtures/AimEventSettings.generated.h>
-#include <AnimationTestFixtures/AnimationTestFixtures.module.generated.h>
 #include <Object/ModuleRegistration.h>
 
 // 이벤트의 설정 시험이 함께 쓰는 값이다(Docs/Design/AnimationComposition 8.8절, ACM12c).
@@ -16,9 +15,8 @@ inline constexpr StringView AimNote =
     "The left hand reaches the door handle at the end of this window";
 inline constexpr float AimStrength = 0.75f;
 
-inline bool RegisterSettings(ModuleRegistration& modules) noexcept {
-    return generated::AnimationTestFixtures::RegisterModuleTypes(modules).IsOk();
-}
+// 시험용 설정 타입을 등록한다.
+bool RegisterSettings(ModuleRegistration& modules) noexcept;
 
 // event에 설정을 싣는다. 값은 allocator로 만든다.
 inline bool AddAim(TypeRegistry& types, Allocator& allocator, ClipEvent& event,

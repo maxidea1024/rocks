@@ -1,5 +1,7 @@
 #include "AnimationBlendGridTestBench.h"
 
+#include <Base/InitializerList.h>
+
 // 격자 화면의 고르기, 끌기, 가중이다(Docs/Design/AnimationBlend 10.5절).
 
 namespace rocks::editor {
