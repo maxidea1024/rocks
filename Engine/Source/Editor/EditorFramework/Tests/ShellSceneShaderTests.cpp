@@ -1,11 +1,14 @@
 #include "TexturePreviewTestBench.h"
 
 #include <Base/InitializerList.h>
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ShaderSet.h>
+#include <Renderer/RendererSettings.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <TestSupport/Test.h>
 
@@ -45,6 +48,10 @@ using namespace shell_scene_shader_tests_file;
 
 // 그릴 World가 없어도 새 라이브러리마다 프레임이 하나 나간다. 렌더 lane은 그 프레임에서 채택한다.
 TEST(ShellSceneRenderingSendsNewShaders) {
+    // 프레임을 보낼 때 렌더러 설정 CVar를 읽는다(제품에서는 셸 스레드에 늘 묶여 있다).
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    REQUIRE(render::RegisterRendererSettings(settings.Context()));
+    REQUIRE(settings.Context().Sync() && settings.Context().CompleteStartup());
     SystemAllocator allocator;
     render::EngineShaderHost host(allocator);
     RevisionProvider provider;
