@@ -884,15 +884,7 @@ const ComponentBounds& SceneComponent::Bounds() const noexcept {
             return bounds_;
         }
 
-        auto world = TryWorldTransform();
-        Transform at = Transform::Identity();
-        if (world) {
-            at = world.Value();
-        } else {
-            at.translation = WorldLocation();
-        }
-
-        bounds_ = CalcBounds(at);
+        bounds_ = CalcBounds(BoundsTransform());
         boundsDirty_ = false;
     }
 
@@ -903,6 +895,33 @@ ComponentBounds SceneComponent::CalcBounds(const Transform& world) const noexcep
     ComponentBounds bounds;
     bounds.origin = world.translation;
     return bounds;
+}
+
+bool SceneComponent::TryBoundsFromAssets(const Transform&, ComponentAssetBoundsSource&,
+                                         ComponentBounds&) const noexcept {
+    return false;
+}
+
+bool SceneComponent::TryWorldBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                              ComponentBounds& bounds) const noexcept {
+    ComponentBounds local;
+    if (TryLocalBoundsFromAssets(source, local)) {
+        bounds = TransformComponentBounds(local, WorldMatrix(), LocalBoundsSphereRule());
+        return true;
+    }
+
+    return TryBoundsFromAssets(BoundsTransform(), source, bounds);
+}
+
+Transform SceneComponent::BoundsTransform() const noexcept {
+    auto world = TryWorldTransform();
+    if (world) {
+        return world.Value();
+    }
+
+    Transform at = Transform::Identity();
+    at.translation = WorldLocation();
+    return at;
 }
 
 Vec3d SceneComponent::WorldScale3D() const noexcept {

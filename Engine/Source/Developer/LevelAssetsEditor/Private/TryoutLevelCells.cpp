@@ -295,6 +295,19 @@ Result<void> EncodeStreaming(Allocator& allocator, World& edit, ObjectHandle lev
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 나누지 않을 레벨은 행을 만들려고 메시를 읽지 않는다.
+    bool isStreaming = false;
+    if (auto read = edit.With<WorldSettings>(
+            edit.LevelWorldSettings(level),
+            [&](WorldSettings& settings) noexcept { isStreaming = settings.streaming.enabled; });
+        !read) {
+        return read;
+    }
+
+    if (!isStreaming) {
+        return Result<void>::Success();
+    }
+
     // 이미 열려 있던 패키지다(id 순). 층과 안쪽 레벨을 읽으려고 연 것만 끝에서 닫는다.
     Array<AssetId> opened(allocator);
     if (auto reserved = opened.TryReserve(packages.Count()); !reserved) {
@@ -306,10 +319,11 @@ Result<void> EncodeStreaming(Allocator& allocator, World& edit, ObjectHandle lev
     }
 
     level_detail::LevelStreamingDraft draft(allocator);
-    auto drafted =
-        source == LevelStreamingRowSource::SavedLevel
-            ? level_detail::ReadSavedLevelStreaming(packages, body.level, draft)
-            : level_detail::DraftLevelStreaming(allocator, edit, level, body.level, &hooks, draft);
+    auto drafted = source == LevelStreamingRowSource::SavedLevel
+                       ? level_detail::ReadSavedLevelStreaming(packages, body.level, draft)
+                       : level_detail::DraftLevelStreaming(allocator, edit, level, body.level,
+                                                           packages, &hooks, draft);
+    // 저장본이 스트리밍하지 않는다. 저장된 행을 읽을 때는 패키지를 열지 않으므로 닫을 것이 없다.
     if (drafted && !draft.enabled) {
         return Result<void>::Success();
     }
