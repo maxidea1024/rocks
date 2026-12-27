@@ -1,5 +1,6 @@
 #include "GraphToolsTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>

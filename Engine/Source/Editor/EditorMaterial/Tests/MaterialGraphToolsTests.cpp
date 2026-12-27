@@ -5,6 +5,7 @@
 #include "MaterialGraphToolsTestBench.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
 #include <GraphView/GraphCanvas.h>
 #include <MaterialSchema/MaterialGraphTypes.h>

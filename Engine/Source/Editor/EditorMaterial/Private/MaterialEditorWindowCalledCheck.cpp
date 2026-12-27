@@ -20,6 +20,7 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphViewModel.h>
+#include <Localization/Loc.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <NodeGraph/NodePropertyWriter.h>
@@ -34,7 +35,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView CalledCheckPath = "/Game/SelfTest/MF_SelfTestCalled";
-constexpr StringView CalledCheckName = "MF_SelfTestCalled";
+constexpr TextLiteral CalledCheckName = Invariant("MF_SelfTestCalled");
 constexpr StringView CalledCheckCapture = "MaterialCalledParameters.ppm";
 constexpr StringView CalledCheckScalar = "Inner Roughness";
 constexpr StringView CalledCheckVector = "Inner Tint";
@@ -111,7 +112,7 @@ bool MaterialEditorWindow::SelfCheckCalledParameters(
     canvas_->ClearSelection();
     const Optional<Vec2> spot = EmptyGraphPoint();
     if (!expect(made.IsOk() && drag && spot.HasValue() &&
-                    drag.Value()->Initialize({&item, 1}, Text::FromValue(CalledCheckName)),
+                    drag.Value()->Initialize({&item, 1}, Text(CalledCheckName)),
                 "a function with parameters can be dragged")) {
         return false;
     }

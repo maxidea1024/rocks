@@ -5,6 +5,7 @@
 #include <AssetCooker/CookProject.h>
 #include <AssetCooker/CookRootLock.h>
 #include <AssetRuntime/CookedManifest.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 #include <MaterialCook/MaterialFunctionCookProcessor.h>
