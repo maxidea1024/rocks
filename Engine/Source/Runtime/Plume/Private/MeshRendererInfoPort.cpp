@@ -15,7 +15,7 @@ namespace rocks {
 
 namespace {
 
-constexpr uint32 Axes = 3;
+constexpr uint32 MeshPortAxes = 3;
 
 // 경계를 얻지 못한 메시를 경고한다. warned가 있으면 메시마다 한 번이다(9.14.3절 — 렌더러 경계
 // 경고와 목록을 함께 쓰지 않는다). 오류: 목록에 더하다 할당 실패.
@@ -51,10 +51,12 @@ Result<void> WarnMissingMesh(const PlumePortRuntimeSource& source, ObjectHandle 
 // 원소 하나의 경계다(확장 경계 × scale — double 곱 뒤 float, 음수 scale의 뒤집힌 min·max는
 // 그대로 — UE, PUD304).
 PlumeMeshRendererInfoBounds ScaledBounds(const Box<double>& box, const Vec3d& scale) noexcept {
-    const double low[Axes] = {box.min.x * scale.x, box.min.y * scale.y, box.min.z * scale.z};
-    const double high[Axes] = {box.max.x * scale.x, box.max.y * scale.y, box.max.z * scale.z};
+    const double low[MeshPortAxes] = {box.min.x * scale.x, box.min.y * scale.y,
+                                      box.min.z * scale.z};
+    const double high[MeshPortAxes] = {box.max.x * scale.x, box.max.y * scale.y,
+                                       box.max.z * scale.z};
     PlumeMeshRendererInfoBounds bounds;
-    for (uint32 axis = 0; axis < Axes; ++axis) {
+    for (uint32 axis = 0; axis < MeshPortAxes; ++axis) {
         bounds.min[axis] = static_cast<float>(low[axis]);
         bounds.max[axis] = static_cast<float>(high[axis]);
     }

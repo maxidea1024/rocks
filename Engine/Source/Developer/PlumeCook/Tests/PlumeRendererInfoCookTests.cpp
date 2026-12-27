@@ -580,7 +580,8 @@ TEST(PlumeSystemCook_RendererInfoAllowed) {
     }
 
     usize imports[2] = {};
-    for (const bool pointed : {true, false}) {
+    const bool pointedCases[] = {true, false};
+    for (const bool pointed : pointedCases) {
         InfoCookScene scene;
         REQUIRE(scene.ready);
         SystemCookShape shape;

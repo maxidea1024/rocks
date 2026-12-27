@@ -13,28 +13,29 @@ namespace {
 namespace names = plume_renderer_info_port;
 
 // VM bool 표현이다(5장 — 참 = 모든 비트, 거짓 = 0).
-constexpr int32 VmTrue = -1;
-constexpr int32 VmFalse = 0;
-constexpr uint32 Axes = 3;
+constexpr int32 MeshInfoVmTrue = -1;
+constexpr int32 MeshInfoVmFalse = 0;
+constexpr uint32 MeshInfoAxes = 3;
 // GetMeshLocalBounds 출력 차례: OutMinBounds xyz, OutMaxBounds xyz, OutSize xyz.
 // GetNumMeshes 출력과 GetMeshLocalBounds 입력 자리다.
-constexpr uint32 CountOutput = 0;
-constexpr uint32 IndexInput = 0;
-constexpr uint32 MinOutput = 0;
-constexpr uint32 MaxOutput = 3;
-constexpr uint32 SizeOutput = 6;
+constexpr uint32 MeshInfoCountOutput = 0;
+constexpr uint32 MeshInfoIndexInput = 0;
+constexpr uint32 MeshInfoMinOutput = 0;
+constexpr uint32 MeshInfoMaxOutput = 3;
+constexpr uint32 MeshInfoSizeOutput = 6;
 // GetSubUVDetails 출력 차례: BlendEnabled, SubImageSize xy.
-constexpr uint32 BlendOutput = 0;
-constexpr uint32 SubImageOutput = 1;
+constexpr uint32 MeshInfoBlendOutput = 0;
+constexpr uint32 MeshInfoSubImageOutput = 1;
 
-const PlumeMeshRendererInfoRuntime& RuntimeOf(const PlumeVmExternalContext& context) noexcept {
+const PlumeMeshRendererInfoRuntime&
+MeshInfoRuntimeOf(const PlumeVmExternalContext& context) noexcept {
     return *static_cast<const PlumeMeshRendererInfoRuntime*>(context.UserData());
 }
 
-ErrorCode NumMeshesRows(const PlumeVmExternalContext& context) noexcept {
-    const int32 count = static_cast<int32>(RuntimeOf(context).Bounds().Size());
+ErrorCode MeshInfoNumMeshesRows(const PlumeVmExternalContext& context) noexcept {
+    const int32 count = static_cast<int32>(MeshInfoRuntimeOf(context).Bounds().Size());
     for (int32 row = 0; row < context.RowCount(); ++row) {
-        context.SetOutputInt(CountOutput, row, count);
+        context.SetOutputInt(MeshInfoCountOutput, row, count);
     }
 
     return ErrorCode::None;
@@ -42,51 +43,54 @@ ErrorCode NumMeshesRows(const PlumeVmExternalContext& context) noexcept {
 
 // MeshIndex를 [0, N − 1]로 clamp한 원소의 최소·최대·크기다. 원소가 없으면 모두 0이다(UE는 이때
 // 입력을 넘기지 않는다 — 출력은 같다).
-ErrorCode LocalBoundsRows(const PlumeVmExternalContext& context) noexcept {
-    const Array<PlumeMeshRendererInfoBounds>& bounds = RuntimeOf(context).Bounds();
+ErrorCode MeshInfoLocalBoundsRows(const PlumeVmExternalContext& context) noexcept {
+    const Array<PlumeMeshRendererInfoBounds>& bounds = MeshInfoRuntimeOf(context).Bounds();
     const PlumeMeshRendererInfoBounds empty{};
     const int32 last = static_cast<int32>(bounds.Size()) - 1;
     for (int32 row = 0; row < context.RowCount(); ++row) {
         const PlumeMeshRendererInfoBounds* entry = &empty;
         if (last >= 0) {
-            const int32 index = context.InputInt(IndexInput, row);
+            const int32 index = context.InputInt(MeshInfoIndexInput, row);
             const int32 clamped = index < 0 ? 0 : (index > last ? last : index);
             entry = &bounds[static_cast<usize>(clamped)];
         }
 
-        for (uint32 axis = 0; axis < Axes; ++axis) {
-            context.SetOutputFloat(MinOutput + axis, row, entry->min[axis]);
-            context.SetOutputFloat(MaxOutput + axis, row, entry->max[axis]);
-            context.SetOutputFloat(SizeOutput + axis, row, entry->max[axis] - entry->min[axis]);
+        for (uint32 axis = 0; axis < MeshInfoAxes; ++axis) {
+            context.SetOutputFloat(MeshInfoMinOutput + axis, row, entry->min[axis]);
+            context.SetOutputFloat(MeshInfoMaxOutput + axis, row, entry->max[axis]);
+            context.SetOutputFloat(MeshInfoSizeOutput + axis, row,
+                                   entry->max[axis] - entry->min[axis]);
         }
     }
 
     return ErrorCode::None;
 }
 
-ErrorCode SubUvRows(const PlumeVmExternalContext& context) noexcept {
-    const PlumeMeshRendererInfoRuntime& runtime = RuntimeOf(context);
+ErrorCode MeshInfoSubUvRows(const PlumeVmExternalContext& context) noexcept {
+    const PlumeMeshRendererInfoRuntime& runtime = MeshInfoRuntimeOf(context);
     const float* size = runtime.SubImageSize();
     for (int32 row = 0; row < context.RowCount(); ++row) {
-        context.SetOutputInt(BlendOutput, row, runtime.SubImageBlend() ? VmTrue : VmFalse);
-        context.SetOutputFloat(SubImageOutput, row, size[0]);
-        context.SetOutputFloat(SubImageOutput + 1, row, size[1]);
+        context.SetOutputInt(MeshInfoBlendOutput, row,
+                             runtime.SubImageBlend() ? MeshInfoVmTrue : MeshInfoVmFalse);
+        context.SetOutputFloat(MeshInfoSubImageOutput, row, size[0]);
+        context.SetOutputFloat(MeshInfoSubImageOutput + 1, row, size[1]);
     }
 
     return ErrorCode::None;
 }
 
-struct FunctionShape {
+struct MeshInfoFunctionShape {
     StringView name;
     uint32 inputs;
     uint32 outputs;
     PlumeVmExternalFunction function;
 };
 
-constexpr FunctionShape Functions[] = {
-    {names::GetNumMeshes, 0, names::ScalarOutputs, &NumMeshesRows},
-    {names::GetMeshLocalBounds, names::BoundsInputs, names::BoundsOutputs, &LocalBoundsRows},
-    {names::GetSubUVDetails, 0, names::SubUvOutputs, &SubUvRows},
+constexpr MeshInfoFunctionShape MeshInfoFunctions[] = {
+    {names::GetNumMeshes, 0, names::ScalarOutputs, &MeshInfoNumMeshesRows},
+    {names::GetMeshLocalBounds, names::BoundsInputs, names::BoundsOutputs,
+     &MeshInfoLocalBoundsRows},
+    {names::GetSubUVDetails, 0, names::SubUvOutputs, &MeshInfoSubUvRows},
 };
 
 } // namespace
@@ -105,7 +109,7 @@ Result<PlumeVmBoundExternal> PlumeMeshRendererInfoRuntime::Bind(const PlumePortB
         return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
     }
 
-    for (const FunctionShape& shape : Functions) {
+    for (const MeshInfoFunctionShape& shape : MeshInfoFunctions) {
         if (info.function == shape.name && info.inputCount == shape.inputs &&
             info.outputCount == shape.outputs) {
             return Result<PlumeVmBoundExternal>::Success(PlumeVmBoundExternal{

@@ -12,67 +12,70 @@ namespace {
 namespace names = plume_renderer_info_port;
 
 // VM bool 표현이다(5장 — 참 = 모든 비트, 거짓 = 0).
-constexpr int32 VmTrue = -1;
-constexpr int32 VmFalse = 0;
+constexpr int32 SpriteInfoVmTrue = -1;
+constexpr int32 SpriteInfoVmFalse = 0;
 // GetSubUVDetails 출력 차례: BlendEnabled, SubImageSize xy.
-constexpr uint32 BlendOutput = 0;
-constexpr uint32 SizeOutput = 1;
+constexpr uint32 SpriteInfoBlendOutput = 0;
+constexpr uint32 SpriteInfoSizeOutput = 1;
 // 값 하나를 내는 함수(IsValid·GetSourceMode·GetAlignment·GetFacingMode)의 출력 자리다.
-constexpr uint32 ValueOutput = 0;
+constexpr uint32 SpriteInfoValueOutput = 0;
 
-const PlumeSpriteRendererInfoValues& ValuesOf(const PlumeVmExternalContext& context) noexcept {
+const PlumeSpriteRendererInfoValues&
+SpriteInfoValuesOf(const PlumeVmExternalContext& context) noexcept {
     return static_cast<const PlumeSpriteRendererInfoRuntime*>(context.UserData())->Values();
 }
 
-void WriteIntRows(const PlumeVmExternalContext& context, int32 value) noexcept {
+void SpriteInfoWriteIntRows(const PlumeVmExternalContext& context, int32 value) noexcept {
     for (int32 row = 0; row < context.RowCount(); ++row) {
-        context.SetOutputInt(ValueOutput, row, value);
+        context.SetOutputInt(SpriteInfoValueOutput, row, value);
     }
 }
 
-ErrorCode IsValidRows(const PlumeVmExternalContext& context) noexcept {
-    WriteIntRows(context, ValuesOf(context).valid ? VmTrue : VmFalse);
+ErrorCode SpriteInfoIsValidRows(const PlumeVmExternalContext& context) noexcept {
+    SpriteInfoWriteIntRows(context, SpriteInfoValuesOf(context).valid ? SpriteInfoVmTrue
+                                                                      : SpriteInfoVmFalse);
     return ErrorCode::None;
 }
 
-ErrorCode SourceModeRows(const PlumeVmExternalContext& context) noexcept {
-    WriteIntRows(context, ValuesOf(context).sourceMode);
+ErrorCode SpriteInfoSourceModeRows(const PlumeVmExternalContext& context) noexcept {
+    SpriteInfoWriteIntRows(context, SpriteInfoValuesOf(context).sourceMode);
     return ErrorCode::None;
 }
 
-ErrorCode AlignmentRows(const PlumeVmExternalContext& context) noexcept {
-    WriteIntRows(context, ValuesOf(context).alignment);
+ErrorCode SpriteInfoAlignmentRows(const PlumeVmExternalContext& context) noexcept {
+    SpriteInfoWriteIntRows(context, SpriteInfoValuesOf(context).alignment);
     return ErrorCode::None;
 }
 
-ErrorCode FacingRows(const PlumeVmExternalContext& context) noexcept {
-    WriteIntRows(context, ValuesOf(context).facing);
+ErrorCode SpriteInfoFacingRows(const PlumeVmExternalContext& context) noexcept {
+    SpriteInfoWriteIntRows(context, SpriteInfoValuesOf(context).facing);
     return ErrorCode::None;
 }
 
-ErrorCode SubUvRows(const PlumeVmExternalContext& context) noexcept {
-    const PlumeSpriteRendererInfoValues& values = ValuesOf(context);
+ErrorCode SpriteInfoSubUvRows(const PlumeVmExternalContext& context) noexcept {
+    const PlumeSpriteRendererInfoValues& values = SpriteInfoValuesOf(context);
     for (int32 row = 0; row < context.RowCount(); ++row) {
-        context.SetOutputInt(BlendOutput, row, values.subImageBlend ? VmTrue : VmFalse);
-        context.SetOutputFloat(SizeOutput, row, values.subImageSize[0]);
-        context.SetOutputFloat(SizeOutput + 1, row, values.subImageSize[1]);
+        context.SetOutputInt(SpriteInfoBlendOutput, row,
+                             values.subImageBlend ? SpriteInfoVmTrue : SpriteInfoVmFalse);
+        context.SetOutputFloat(SpriteInfoSizeOutput, row, values.subImageSize[0]);
+        context.SetOutputFloat(SpriteInfoSizeOutput + 1, row, values.subImageSize[1]);
     }
 
     return ErrorCode::None;
 }
 
-struct FunctionShape {
+struct SpriteInfoFunctionShape {
     StringView name;
     uint32 outputs;
     PlumeVmExternalFunction function;
 };
 
-constexpr FunctionShape Functions[] = {
-    {names::IsValid, names::ScalarOutputs, &IsValidRows},
-    {names::GetSourceMode, names::ScalarOutputs, &SourceModeRows},
-    {names::GetAlignment, names::ScalarOutputs, &AlignmentRows},
-    {names::GetFacingMode, names::ScalarOutputs, &FacingRows},
-    {names::GetSubUVDetails, names::SubUvOutputs, &SubUvRows},
+constexpr SpriteInfoFunctionShape SpriteInfoFunctions[] = {
+    {names::IsValid, names::ScalarOutputs, &SpriteInfoIsValidRows},
+    {names::GetSourceMode, names::ScalarOutputs, &SpriteInfoSourceModeRows},
+    {names::GetAlignment, names::ScalarOutputs, &SpriteInfoAlignmentRows},
+    {names::GetFacingMode, names::ScalarOutputs, &SpriteInfoFacingRows},
+    {names::GetSubUVDetails, names::SubUvOutputs, &SpriteInfoSubUvRows},
 };
 
 } // namespace
@@ -90,7 +93,7 @@ Result<PlumeVmBoundExternal> PlumeSpriteRendererInfoRuntime::Bind(const PlumePor
         return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
     }
 
-    for (const FunctionShape& shape : Functions) {
+    for (const SpriteInfoFunctionShape& shape : SpriteInfoFunctions) {
         if (info.function == shape.name && info.outputCount == shape.outputs) {
             return Result<PlumeVmBoundExternal>::Success(PlumeVmBoundExternal{
                 shape.function, const_cast<PlumeSpriteRendererInfoRuntime*>(this)});
