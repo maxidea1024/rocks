@@ -9,6 +9,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Rendering/SceneViewTarget.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Rendering/ShellTexturePreview.h>
 #include <GraphicsTypes/PixelFormat.h>
@@ -62,12 +63,6 @@ constexpr TextLiteral InfoSkippedText =
 // 자식 자리의 평행 이동이다.
 constexpr ui::AffineTransform2D PanelOffset(float x, float y) noexcept {
     return {1, 0, 0, 1, x, y};
-}
-
-// 배치 변환의 배율이다(물리 픽셀 ÷ 논리 단위 — UI 배치 변환은 균등 배율이다).
-float LayoutScaleOf(const ui::Geometry& geometry) noexcept {
-    const ui::AffineTransform2D& layout = geometry.layout;
-    return math::Sqrt(layout.m00 * layout.m00 + layout.m10 * layout.m10);
 }
 
 // 경계선을 그리면 맞춤이 그 자리를 남긴다(UE CalculateTextureDimensions).
@@ -575,7 +570,7 @@ Result<void> TexturePreviewPanel::Arrange(const ui::Geometry& geometry) noexcept
 
     const IntVec2 before = pixelSize_;
     const float scaleBefore = dpiScale_;
-    dpiScale_ = LayoutScaleOf(geometry);
+    dpiScale_ = SceneViewLayoutScale(geometry);
     pixelSize_ =
         IntVec2{PixelsOf(geometry.size.x, dpiScale_), PixelsOf(geometry.size.y, dpiScale_)};
     if (!(pixelSize_ == before) || dpiScale_ != scaleBefore) {

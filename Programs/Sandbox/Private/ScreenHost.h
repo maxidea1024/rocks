@@ -140,16 +140,6 @@ inline constexpr double ScreenNearPlane = 10.0;
 // 카메라 결과와 화면 크기로 view를 만든다. 실패: 크기 0·FOV 범위 밖 InvalidArgument.
 Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32 height) noexcept;
 
-// 첫 LocalPlayer의 CameraDirector 결과를 읽는다. 없으면 false다. fade가 null이 아니면 켜져 있는
-// 카메라 fade를 화면 fade로 담는다(꺼져 있으면 그대로 둔다). postLayers가 null이 아니면 카메라 쪽
-// 후처리 층을 순서대로 담는다(앞의 내용은 지운다 — 층은 World가 다음에 진행할 때까지만 유효하다).
-// 층을 담을 메모리가 없으면 비운 채로 두고 Error를 남긴다. lodDistanceFactor가 null이 아니면
-// 거리 배율(CameraDirector::LodDistanceFactor)을 담는다.
-bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
-                      render::ViewFade* fade = nullptr,
-                      Array<PostProcessLayer>* postLayers = nullptr,
-                      double* lodDistanceFactor = nullptr) noexcept;
-
 // Sandbox 장면 항목 하나다(월드 cm, 회전 없음).
 struct SceneObject {
     render::BuiltinMesh mesh = render::BuiltinMesh::Cube;
@@ -216,7 +206,8 @@ public:
     // 엔진 실행은 RendererStartupSettingsFromCVars, 설정이 없는 화면 시험은 기본값을 준다).
     ScreenHost(Allocator& allocator, graphics::Device& device, const render::EngineShaderHost& host,
                const render::RendererStartupSettings& startup,
-               const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
+               const render::TemporalUpscalerRegistry* upscalers = nullptr,
+               const render::PathTracingDenoiserRegistry* denoisers = nullptr) noexcept;
     // 시작했으면 Shutdown을 부른다(종료 hook이 이미 닫았으면 아무 일도 하지 않는다).
     ~ScreenHost() noexcept;
     ScreenHost(const ScreenHost&) = delete;
@@ -485,6 +476,11 @@ public:
     // 것인지다(없으면 0). 렌더 lane이 뒤따라오므로 FramesSubmitted보다 작을 수 있다.
     uint64 LastCompleteTerrainFrame() const noexcept {
         return renderer_.LastCompleteTerrainFrame();
+    }
+
+    // 그중 지형이 하나라도 보인 마지막 프레임이 몇 번째로 넘긴 것인지다(없으면 0).
+    uint64 LastDrawnTerrainFrame() const noexcept {
+        return renderer_.LastDrawnTerrainFrame();
     }
 
 private:

@@ -143,6 +143,12 @@ private:
                (format_.features & ShaderFeaturePixelStorage) != 0;
     }
 
+    // 가속 구조 읽기가 열렸는가(job 요구 기능과 형식 기능 둘 다 — Docs/Design/RayScene 3장).
+    bool RayQueryAllowed() const noexcept {
+        return (reflection_.requiredFeatures & ShaderFeatureRayQuery) != 0 &&
+               (format_.features & ShaderFeatureRayQuery) != 0;
+    }
+
     // VS layer·viewport 출력이 열렸는가(job 요구 기능과 형식 기능 둘 다 — 16.1절 SSD35).
     bool LayerOutputAllowed() const noexcept {
         return (reflection_.requiredFeatures & ShaderFeatureVertexViewportLayerOutput) != 0 &&
@@ -718,6 +724,13 @@ private:
                 return FailNamed("parameter layout", resource.name,
                                  "the C++ table marks root constants but the shader declares a "
                                  "constant buffer");
+            }
+
+            if (resource.shape == ShaderResourceShape::AccelerationStructure &&
+                !RayQueryAllowed()) {
+                return FailNamed("resource", resource.name,
+                                 "acceleration structures need rayQuery in both the shader type's "
+                                 "required features and the format's features (ShaderSystem 7.2)");
             }
 
             ShaderBindingResource binding;

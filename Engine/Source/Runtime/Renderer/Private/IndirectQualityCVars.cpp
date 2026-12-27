@@ -22,6 +22,10 @@ extern cvar::CVar<int32> RadiosityProbeSpacingVar;
 extern cvar::CVar<int32> RadiosityProbeResolutionVar;
 } // namespace radia_cvars_detail
 
+namespace ray_traced_gi_cvars_detail {
+extern cvar::CVar<bool> EnabledVar;
+} // namespace ray_traced_gi_cvars_detail
+
 namespace radia_probe_cvars_detail {
 extern cvar::CVar<int32> DownsampleVar;
 extern cvar::CVar<int32> TraceResolutionVar;
@@ -70,14 +74,17 @@ namespace world_probe = radia_world_probe_cvars_detail;
 namespace occlusion = radia_occlusion_cvars_detail;
 namespace translucency = radia_translucency_cvars_detail;
 namespace reflection = radia_reflection_cvars_detail;
+namespace ray_traced = ray_traced_gi_cvars_detail;
 namespace system = renderer_system_cvars_detail;
 
 constinit cvar::CVarGroup GlobalIlluminationGroup =
     cvar::Group("quality.global_illumination", DefaultIndirectQualityLevel)
-        .Help("Global illumination scalability: 0 low (no Radia), 1 medium, 2 high, 3 epic, 4 "
+        .Help("Global illumination scalability: 0 low (no Radia or ray traced global "
+              "illumination), 1 medium, 2 high, 3 epic, 4 "
               "cinematic (UE GlobalIlluminationQuality)")
-        .Level(0, {{scene::EnabledVar, false}})
+        .Level(0, {{scene::EnabledVar, false}, {ray_traced::EnabledVar, false}})
         .Level(1, {{scene::EnabledVar, true},
+                   {ray_traced::EnabledVar, true},
                    {scene::AtlasSizeVar, 2048},
                    {scene::TexelDensityScaleVar, 50.0f},
                    {scene::MinResolutionVar, 2},
@@ -103,6 +110,7 @@ constinit cvar::CVarGroup GlobalIlluminationGroup =
                    {translucency::ProbeResolutionVar, 8},
                    {translucency::ProbeTraceBudgetVar, 30}})
         .Level(2, {{scene::EnabledVar, true},
+                   {ray_traced::EnabledVar, true},
                    {scene::AtlasSizeVar, 3584},
                    {scene::TexelDensityScaleVar, 100.0f},
                    {scene::MinResolutionVar, 4},
@@ -128,6 +136,7 @@ constinit cvar::CVarGroup GlobalIlluminationGroup =
                    {translucency::ProbeResolutionVar, 8},
                    {translucency::ProbeTraceBudgetVar, 70}})
         .Level(3, {{scene::EnabledVar, true},
+                   {ray_traced::EnabledVar, true},
                    {scene::AtlasSizeVar, 4096},
                    {scene::TexelDensityScaleVar, 100.0f},
                    {scene::MinResolutionVar, 2},
@@ -153,6 +162,7 @@ constinit cvar::CVarGroup GlobalIlluminationGroup =
                    {translucency::ProbeResolutionVar, 8},
                    {translucency::ProbeTraceBudgetVar, 100}})
         .Level(4, {{scene::EnabledVar, true},
+                   {ray_traced::EnabledVar, true},
                    {scene::AtlasSizeVar, 4096},
                    {scene::TexelDensityScaleVar, 100.0f},
                    {scene::MinResolutionVar, 2},

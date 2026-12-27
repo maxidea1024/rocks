@@ -69,7 +69,7 @@ TEST(NetPlacementWriter_EveryTargetIsNamed) {
     server.Send();
     CHECK(Is(server, child, NetPlacementMode::Attached, parent, NetPlacementTarget::Declared));
     CHECK(
-        (PlacementOf(server, child).declared == 1 && PlacementOf(server, child).socket == Name{}));
+        (PlacementOf(server, child).declared == 2 && PlacementOf(server, child).socket == Name{}));
 
     // 실행 중에 만든, 복제하지 않는 component다.
     auto plain = world.AddComponent<SceneComponent>(parent);
@@ -107,11 +107,11 @@ TEST(NetPlacementWriter_ParentsMayChangeTheirRoot) {
     server.Frame();
     server.Send();
     CHECK((Is(server, child, NetPlacementMode::Attached, parent) &&
-           PlacementOf(server, child).declared == 0));
+           PlacementOf(server, child).declared == 1));
     setRoot(parent, ArmOf(world, parent));
     server.Send();
     CHECK((Is(server, child, NetPlacementMode::Attached, parent) &&
-           PlacementOf(server, child).declared == 0));
+           PlacementOf(server, child).declared == 1));
 
     // 실행 중에 만든, 복제하지 않는 루트다.
     const ObjectHandle late = server.Spawn(ObjectTypeIdOf<Actor>(), true);
@@ -256,7 +256,7 @@ TEST(NetPlacementWriter_PartsMayComeAndGo) {
     server.Frame();
     server.Send();
     CHECK(Is(server, child, NetPlacementMode::Attached, parent));
-    CHECK(PlacementOf(server, child).declared == 0);
+    CHECK(PlacementOf(server, child).declared == 1);
 }
 
 // 자식을 받는 연결이 모두 부모도 받을 때만 붙은 채로 보낸다.
@@ -306,13 +306,13 @@ TEST(NetPlacementWriter_ReceiversMustSeeTheParent) {
     CHECK(Is(server, child, NetPlacementMode::Attached, parent));
     auto group = server.Server().AddGroup("Team");
     REQUIRE(group);
-    REQUIRE(server.replication->SetObjectGroup(parent, group.Value()));
+    REQUIRE(server.replication->SetActorGroup(parent, group.Value()));
     send();
     CHECK(Is(server, child, NetPlacementMode::World));
-    REQUIRE(server.replication->SetObjectGroup(child, group.Value()));
+    REQUIRE(server.replication->SetActorGroup(child, group.Value()));
     send();
     CHECK(Is(server, child, NetPlacementMode::Attached, parent));
-    CHECK(server.replication->SetObjectGroup(first, group.Value()).Error() == ErrorCode::NotFound);
+    CHECK(server.replication->SetActorGroup({}, group.Value()).Error() == ErrorCode::NotFound);
 }
 
 // 켜고 끌 때마다 횟수가 오르고, 꺼진 동안에는 언제나 월드 값이다. 순간이동은 따로 센다.

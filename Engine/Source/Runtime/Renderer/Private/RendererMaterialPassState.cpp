@@ -70,8 +70,10 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         state.blend[0] = TranslucentBlendFor(
             material != nullptr ? material->traits.blendMode : BlendMode::Translucent,
             material != nullptr
-                ? ThinTranslucentBlendOf(material->traits.shadingModels, desc.dualSourceBlending)
-                : ThinTranslucentBlend::None,
+                ? TransmittanceBlendOf(material->traits.blendMode, material->traits.shadingModels,
+                                       material->traits.composesTransmittance,
+                                       desc.dualSourceBlending)
+                : TransmittanceBlend::None,
             desc.translucentBlend);
         state.depthStencil = desc.withoutDepth ? graphics::DepthStencilState{}
                              : desc.responsiveStencil

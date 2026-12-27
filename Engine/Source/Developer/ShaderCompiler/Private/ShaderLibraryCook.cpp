@@ -1,5 +1,7 @@
 #include <ShaderCompiler/ShaderLibraryCook.h>
 
+#include "ShaderLibraryJobs.h"
+
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
@@ -19,23 +21,12 @@ namespace rocks::shader {
 namespace library_cook_detail {
 
 constexpr LogCategory LogShaderLibraryBuild{"ShaderCompiler"};
-// 정의 값 문자열 byte 수(NUL 포함 — int32 최솟값 "-2147483648"보다 넉넉하다)다.
-constexpr usize DefineValueBytes = 16;
 // 파일 이름에 넣는 파일 SHA-256 hex 자리 수다.
 constexpr usize FileShaPrefixHex = 16;
 // 임시 파일 접미 버퍼 byte 수(".<pid>.tmp" NUL 포함)다.
 constexpr usize TemporarySuffixBytes = 32;
 // 묶음 id 16 hex와 NUL의 byte 수다.
 constexpr usize BundleIdHexBytes = 2 * sizeof(uint64) + 1;
-
-// job 하나가 가리키는 정의 저장소다. 자기 배열을 가리키므로 만든 뒤 옮기지 않는다(Array를 미리
-// 예약).
-struct JobStorage {
-    ShaderDefine defines[MaxShaderPermutationDimensions] = {};
-    char values[MaxShaderPermutationDimensions][DefineValueBytes] = {};
-    usize defineCount = 0;
-    ContentHash signature{};
-};
 
 // 항목 하나의 값 목록이다.
 struct EntryValues {
@@ -76,36 +67,8 @@ ErrorCode OutcomeError(ShaderLibraryCookOutcome outcome, ErrorCode writeError) n
     return ErrorCode::InvalidArgument;
 }
 
-// 조합의 정의를 storage에 채운다(차원 선언 순서 — SC10이 이름순으로 조립한다).
-Result<void> FillDefines(const ShaderLibraryCombination& plan, JobStorage& storage) noexcept {
-    const ShaderPermutationDomain& domain = plan.type->permutation;
-    const usize dimensions = domain.dimensions.Size();
-    uint32 valueIds[MaxShaderPermutationDimensions] = {};
-    if (auto decoded =
-            DecodeShaderPermutation(domain, plan.permutationId, Span<uint32>(valueIds, dimensions));
-        !decoded) {
-        return decoded;
-    }
-
-    for (usize index = 0; index < dimensions; ++index) {
-        const ShaderPermutationDimension& dimension = domain.dimensions[index];
-        const Result<int32> value = ShaderPermutationDefineValue(dimension, valueIds[index]);
-        if (!value) {
-            return Fail(value.Error());
-        }
-
-        (void)snprintf(storage.values[index], DefineValueBytes, "%d",
-                       static_cast<int>(value.Value()));
-        storage.defines[index] =
-            ShaderDefine{dimension.defineName, StringView(storage.values[index])};
-    }
-
-    storage.defineCount = dimensions;
-    storage.signature = ShaderParameterLayoutSignature(plan.type->parameterLayouts);
-    return Result<void>::Success();
-}
-
-// 결과 값을 라이브러리 값 목록으로 옮긴다(값 id 오름차순, 3 DebugSymbols는 넣지 않는다).
+// 결과 값을 라이브러리 값 목록으로 옮긴다(값 id 오름차순, 3 DebugSymbols와 4 Statistics는 넣지
+// 않는다).
 void CollectValues(const ShaderJobValues& values, EntryValues& out) noexcept {
     constexpr ShaderNuggetValue Kept[] = {ShaderNuggetValue::Code, ShaderNuggetValue::BindingLayout,
                                           ShaderNuggetValue::GlesCopyTable};
@@ -397,6 +360,8 @@ ContentHash LibraryCookKey(const ShaderLibraryCookDesc& desc, const ShaderFormat
     writer.U8(static_cast<uint8>(format.definition.renderPaths));
     // 정적 조명은 프로필 셰이더 설정이 정한다(Renderer 30.6.4절 RS7e1).
     writer.U8(format.definition.staticLighting ? 1 : 0);
+    // 히트에서 평가하는 머티리얼 셰이더도 그렇다(RayScene 8.3.4절).
+    writer.U8(format.definition.rayHitMaterials ? 1 : 0);
     writer.Digest(typeSet);
     writer.U32(static_cast<uint32>(entries.Size()));
     for (const ShaderLibraryBuildEntry& entry : entries) {
@@ -768,50 +733,26 @@ Result<void> RunLibraries(const ShaderLibraryCookDesc& desc, ShaderLibraryCookRe
         }
 
         // job과 그 정의 저장소다(저장소는 예약한 뒤 옮기지 않는다).
-        Array<JobStorage> storage(allocator);
+        Array<ShaderLibraryJobStorage> storage(allocator);
         Array<ShaderCompileJob> jobs(allocator);
         Array<ShaderCompileJobResult> results(allocator);
         if (!storage.TryReserve(plans.Size()) || !jobs.TryReserve(plans.Size())) {
             return Fail(ErrorCode::OutOfMemory);
         }
 
-        const ShaderCompileOptions defaults = DefaultShaderCompileOptions(snapshot->definition);
         for (usize planIndex = 0; planIndex < plans.Size(); ++planIndex) {
-            const ShaderLibraryCombination& plan = plans[planIndex];
-            (void)storage.TryPushBack(JobStorage{});
-            JobStorage& defines = storage[storage.Size() - 1];
-            if (auto filled = FillDefines(plan, defines); !filled) {
-                return filled;
+            (void)storage.TryPushBack(ShaderLibraryJobStorage{});
+            const usize bundle = planBundles[planIndex];
+            auto job = MakeShaderLibraryJob(
+                plans[planIndex], *snapshot, *desc.registry,
+                bundle != IndexNone ? bundles[bundle].first->materialSource : StringView(),
+                storage[storage.Size() - 1]);
+            if (!job) {
+                return Fail(job.Error());
             }
 
-            ShaderCompileJob job;
-            job.format = snapshot;
-            job.entryPath = plan.type->sourcePath;
-            job.entryPoint = plan.type->entryPoint;
-            job.stage = plan.type->stage;
-            job.defines = Span<const ShaderDefine>(defines.defines, defines.defineCount);
-            job.options = defaults;
-            job.options.debugSymbols = desc.debugSymbols;
-            if (plan.type->hlsl2021 != ShaderHlsl2021::FormatDefault) {
-                job.options.hlsl2021 = plan.type->hlsl2021 == ShaderHlsl2021::On;
-            }
-
-            job.parameterLayouts = plan.type->parameterLayouts;
-            job.requiredFeatures = ShaderLibraryCombinationFeatures(plan);
-            job.developmentOnly = plan.developmentOnly;
-            if (plan.vertexInputType != NoVertexInputType) {
-                const ShaderVertexInputType* input =
-                    desc.registry->FindVertexInputType(plan.vertexInputType);
-                job.vertexInputSource = input != nullptr ? input->sourcePath : StringView();
-            }
-
-            // 머티리얼 job: 생성 원문을 잇고 경고를 오류로 다루지 않는다(16.4절 SSD79).
-            if (planBundles[planIndex] != IndexNone) {
-                job.materialSource = bundles[planBundles[planIndex]].first->materialSource;
-                job.options.warningsAsErrors = false;
-            }
-
-            (void)jobs.TryPushBack(job);
+            job.Value().options.debugSymbols = desc.debugSymbols;
+            (void)jobs.TryPushBack(job.Value());
         }
 
         line.jobs = static_cast<uint32>(jobs.Size());

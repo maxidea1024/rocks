@@ -22,12 +22,23 @@ public:
     }
 
     Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
-        if (const EditorPackageInfo* opened = packages_.Find(id)) {
+        // 채우지 않은 파생 패키지는 Open이 채운다.
+        const EditorPackageInfo* opened = packages_.Find(id);
+        if (opened != nullptr && !opened->unfilled) {
             return Result<ObjectHandle>::Success(opened->package);
         }
 
         ++opens_;
         return packages_.Open(id, nullptr, failure);
+    }
+
+    Result<ObjectHandle> OpenForReference(AssetId id, AssetDiagnostic* failure) noexcept override {
+        if (const EditorPackageInfo* opened = packages_.Find(id)) {
+            return Result<ObjectHandle>::Success(opened->package);
+        }
+
+        ++opens_;
+        return packages_.OpenForReference(id, nullptr, failure);
     }
 
     PackageBulkSource* BulkSource(AssetId id) noexcept override {

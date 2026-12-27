@@ -5,12 +5,13 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/PostSettings.h>
+#include <RenderData/ViewDesc.h>
+#include <Renderer/PathTracingSystemSettings.h>
 
 // PathTracing 렌더 모드의 누적 상태와 리셋 규칙이다(Docs/Design/Renderer 35.2절 RS11b — UE
 // FSceneViewState::PathTracingInvalidate(R/PathTracing.cpp:3960–3985), 대화형 리셋
-// (R/SceneVisibility.cpp:5505–5535), FPathTracingConfig::IsDifferent(R/PathTracing.cpp:808–848)). path tracer(하드웨어 RT 또는 compute
-// fallback — 계획 14.3절)가 생기기 전까지 렌더러는 PathTracing view를 그리지 않지만(Unsupported),
-// 누적·리셋 규칙은 그 tracer가 그대로 쓴다.
+// (R/SceneVisibility.cpp:5505–5535), FPathTracingConfig::IsDifferent(R/PathTracing.cpp:808–848)).
+// 그림을 그리는 쪽은 PathTracingGpu.h다(Docs/Design/RayScene 10장).
 //
 // 사용 예(view마다 프레임 하나):
 //   render::PathTracingFrame frame = ...;  // 장면 무효화 값·카메라·투영·사각형·설정
@@ -18,18 +19,78 @@
 //   if (sample < frame.settings.samplesPerPixel) { /* 표본 sample을 누적한다 */ }
 namespace rocks::render {
 
+struct RenderView;
+
 // 대화형 리셋의 카메라 문턱(UE IsLargeCameraMovement 0.18° — 수치 정밀도로 늘 리셋되지 않는 최소
 // 각, 0.001 cm — 카메라 감속 꼬리를 무시)이다.
 inline constexpr double PathTracingCameraRotationDegrees = 0.18;
 inline constexpr double PathTracingCameraTranslation = 0.001;
 
-// 누적을 다시 시작하게 하는 설정이다(UE FPathTracingConfig의 Rocks 부분 — 표본 수·bounce).
-struct PathTracingSettings {
-    uint32 samplesPerPixel = PostSettings::DefaultPathTracingSamplesPerPixel;
-    uint32 maxBounces = PostSettings::DefaultPathTracingMaxBounces;
+// 카메라 광선을 쏘는 얇은 렌즈다(RayScene 11.3절 — UE CreatePathState). 길이는 cm다. 반지름이 0이면
+// 한 점에서 쏜다.
+struct PathTracingLens {
+    // 가로와 세로 반지름이다.
+    float radius[2] = {};
+    float focusDistance = 0.0f;
+    // Petzval의 변형이다(DepthOfFieldPetzvalModel의 같은 이름).
+    float petzvalStrength = 0.0f;
+    float petzvalFalloff = 1.0f;
+    float petzvalBoxExtents[2] = {};
+    float petzvalBoxRadius = 0.0f;
+
+    bool operator==(const PathTracingLens&) const noexcept = default;
 };
 
-ROCKS_RENDERER_API PathTracingSettings PathTracingSettingsOf(const PostSettings& post) noexcept;
+// view 하나가 쓰는 설정이고, 바뀌면 누적을 다시 시작한다(UE FPathTracingConfig).
+struct PathTracingSettings {
+    uint32 samplesPerPixel = PostPathTracingSettings{}.samplesPerPixel;
+    uint32 maxBounces = PostPathTracingSettings{}.maxBounces;
+    float maxPathIntensity = PostPathTracingSettings{}.maxPathIntensity;
+    bool emissiveMaterials = PostPathTracingSettings{}.emissiveMaterials;
+    PostPathTracingParts parts;
+    PathTracingLens lens;
+    // PathTracingSystemSettings의 같은 이름이다.
+    float filterWidth = PathTracingSystemSettings{}.filterWidth;
+    bool approximateCaustics = PathTracingSystemSettings{}.approximateCaustics;
+    uint32 maxTransparentLayers =
+        static_cast<uint32>(PathTracingSystemSettings{}.maxTransparentLayers);
+    uint32 maxSubsurfaceBounces =
+        static_cast<uint32>(PathTracingSystemSettings{}.maxSubsurfaceBounces);
+    float subsurfaceGuidingRatio = PathTracingSystemSettings{}.subsurfaceGuidingRatio;
+    bool energyConservation = PathTracingSystemSettings{}.energyConservation;
+    float decalRoughnessCutoff = PathTracingSystemSettings{}.decalRoughnessCutoff;
+    bool skyLightSampling = PathTracingSystemSettings{}.skyLightSampling;
+    // 대기를 경로 안에서 적분한다(RayScene 13.1절).
+    bool referenceAtmosphere = PostPathTracingSettings{}.referenceAtmosphere;
+    bool atmosphereGround = PathTracingSystemSettings{}.atmosphereGround;
+    bool analyticTransmittance = PathTracingSystemSettings{}.analyticTransmittance;
+    uint32 maxVolumeSteps = static_cast<uint32>(PathTracingSystemSettings{}.maxVolumeSteps);
+    float fogDensityClamp = PathTracingSystemSettings{}.fogDensityClamp;
+    // 적응 표본의 오차 문턱이다. 0이면 모든 픽셀을 고르게 쏜다(adaptiveSampling이 거짓이다).
+    float adaptiveErrorThreshold = 0.0f;
+
+    bool operator==(const PathTracingSettings&) const noexcept = default;
+};
+
+// view의 후처리 설정에 시스템 설정을 얹는다. 시스템의 값 가운데 음수인 것은 view의 것을 쓴다.
+// 렌즈는 비워 둔다(PathTracingLensOf).
+ROCKS_RENDERER_API PathTracingSettings PathTracingSettingsOf(
+    const PostSettings& post, const PathTracingSystemSettings& system = {}) noexcept;
+
+// 다 쌓은 그림의 잡음을 없애는가다(RayScene 11.5절). 바꿔도 누적은 이어진다.
+ROCKS_RENDERER_API bool
+PathTracingDenoiserEnabled(const PostSettings& post,
+                           const PathTracingSystemSettings& system = {}) noexcept;
+
+// 경로 추적 view의 렌즈다. ReferenceDepthOfFieldEnabled(PostDepthOfField.h)가 거짓이면 기본값이다.
+ROCKS_RENDERER_API PathTracingLens PathTracingLensOf(const RenderView& view) noexcept;
+
+// 경로 추적 view를 나머지 pass가 볼 모양으로 바꾼다(RayScene 10.1절): 화면에서 어림하는 간접광,
+// 반사, AO, anti-aliasing, motion blur, 표면 산란을 끄고 보기 모드를 Lit으로 한다. 렌즈에서 쏘는
+// 피사계 심도와 참조 대기의 켬과 끔은 시스템 설정까지 본 값으로 정한다. renderMode와 크기, 경로는
+// 그대로다.
+ROCKS_RENDERER_API ViewDesc
+PathTracingViewOf(const ViewDesc& view, const PathTracingSystemSettings& system = {}) noexcept;
 
 // 한 프레임의 입력이다: 장면 무효화 값(Renderer::PathTracingInvalidation), 카메라
 // 위치·회전(translated world → view — 이동 없는 회전 행렬), jitter 없는 투영, view 사각형, 설정,
@@ -42,6 +103,9 @@ struct PathTracingFrame {
     IntVec2 viewRectMin;
     IntVec2 renderSize;
     PathTracingSettings settings;
+    // 광선이 보는 것의 지문이다(RayScene 10.7절). 요청보다 늦게 준비되는 BLAS와 머티리얼이 들어오면
+    // 바뀐다.
+    uint64 contents = 0;
     bool cut = false;
     bool forceReset = false;
 };
@@ -53,8 +117,8 @@ struct PathTracingAccumulation {
     PathTracingFrame last;
 };
 
-// 누적을 버려야 하는가다: 처음, 장면 무효화 값이 다름, 큰 카메라 이동(각 0.18° 또는 0.001 cm 넘음),
-// 투영 다름, view 사각형 다름, 설정 다름, cut, 강제 리셋.
+// 누적을 버려야 하는가다: 처음, 장면 무효화 값이나 지문이 다름, 큰 카메라 이동(각 0.18° 또는
+// 0.001 cm 넘음), 투영 다름, view 사각형 다름, 설정 다름, cut, 강제 리셋.
 ROCKS_RENDERER_API bool PathTracingShouldReset(const PathTracingAccumulation& accumulation,
                                                const PathTracingFrame& frame) noexcept;
 

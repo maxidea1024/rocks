@@ -67,7 +67,7 @@
 ### 2.4 수집 입력(NV2)
 
 - 내비 관여(UE `UPrimitiveComponent::IsNavigationRelevant` — `E/Private/Components/PrimitiveComponent.cpp:3672–3687`): `canEverAffectNavigation`이 참이고, 질의 충돌이 켜져 있고, Pawn 또는 Vehicle 채널 응답이 Block이다. 기본값(UE): Primitive 거짓, MeshComponent·ShapeComponent·Brush 참, SkinnedMesh 거짓.
-- 형상: 그 Primitive의 `BuildBodyGeometry` 원소(상자·구·캡슐·실린더·convex·삼각형 메시 — 정적 메시도 같은 가상 함수)를 월드 삼각형으로 낸다(UE `ExportRigidBodySetup` — `RecastNavMeshGenerator.cpp:1008–1021`). 원소별 모양·고르기 규칙은 4.6절 NV2d다.
+- 형상: 그 Primitive의 `BuildBodyGeometry` 원소(상자·구·캡슐·실린더·convex·삼각형 메시 — 정적 메시도 같은 가상 함수)를 월드 삼각형으로 낸다(UE `ExportRigidBodySetup` — `RecastNavMeshGenerator.cpp:1008–1021`). 원소별 모양·고르기 규칙은 4.6절 NV2d다. heightfield 원소는 삼각형으로 펴지 않고 표본을 공유한다(10장 NV10a).
 - `dynamicObstacle`(ShapeComponent)이 참이면 형상 대신 area modifier로 낸다(2.6절, 원소 규칙은 4.8절 NV3c). `NavModifierVolume`도 modifier를 낸다.
 - 경계: `NavMeshBoundsVolume` 상자 목록(합 상자가 아니다 — 경계 사이 빈 곳에는 tile을 짓지 않는다, UE `InclusionBounds`). 경계가 없으면 navmesh를 짓지 않는다(UE와 같다).
 - 수집은 게임 스레드에서 원소를 월드 삼각형으로 복사하고(형상 사본 `NavGeometry`), rasterize부터는 worker에서 한다(EIP 19절 — 빌드가 World 객체를 직접 읽지 않는다).

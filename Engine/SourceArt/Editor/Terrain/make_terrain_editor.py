@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """지형 편집 표시 머티리얼을 만든다(Docs/Design/Terrain 7.8.3절 — 붓, 선택, mask, 보기 모드).
 
-이 폴더에 머티리얼 소스(M_Terrain*.rmaterial)와 임포트 명령(import_terrain_editor.sh)을 쓴다.
-출력은 byte까지 늘 같다(id는 이름에서 uuid5로 정한다). 에셋 id는
+이 폴더에 머티리얼 소스(M_Terrain*.rmaterial), 기본 붓 텍스처(T_TerrainBrush.png — 8.9.4절), 임포트
+명령(import_terrain_editor.sh)을 쓴다. 출력은 byte까지 늘 같다(id는 이름에서 uuid5로 정한다. PNG의
+압축은 zlib 판에 따라 다를 수 있다). 에셋 id는
 TerrainTools/Display/TerrainDisplayMaterials.h의 값과 같아야 한다(--ids가 그 글을 찍는다).
 
 사용: python Engine/SourceArt/Editor/Terrain/make_terrain_editor.py [--ids]
       bash Engine/SourceArt/Editor/Terrain/import_terrain_editor.sh
 """
+import math
 import os
+import struct
 import sys
 import uuid
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", "..", "..", ".."))
@@ -39,6 +43,17 @@ BRUSH_REFUSED_COLOR = (1.0, 0.05, 0.02)
 # 붓 바깥 원의 반 너비(pixel)다.
 RING_HALF_WIDTH = 1.0
 SMALLEST_LENGTH = 1.0e-4
+# 되풀이하는 붓 그림의 ImageClip이다. 어떤 UV도 이 밖에 있지 않다.
+NO_CLIP = 1.0e9
+
+BRUSH_TEXTURE = "T_TerrainBrush"
+BRUSH_TEXTURE_SIDE = 256
+BRUSH_NOISE_CELLS = 4
+BRUSH_NOISE_OCTAVES = 6
+# 그림 가운데에서 가장자리까지를 1로 셀 때 흐려지기 시작하는 곳과 0이 되는 곳이다. 가장자리가 0이라
+# 한 번 찍어도 각진 자국이 남지 않고, 되풀이해도 이음매가 보이지 않는다.
+BRUSH_FADE_START = 0.3
+BRUSH_FADE_END = 0.98
 
 
 def editor_id(*parts):
@@ -163,9 +178,12 @@ def contribution(g):
     return "where the edited layer changes the terrain (layer contribution view mode).", OVERLAY
 
 
-def brush(g):
+def circle_brush(g):
+    """원형 붓의 값이다. (정점, 가운데, 바깥 반경, 가운데에서 떨어진 거리, 값)을 돌려준다."""
     radius = g.max_(g.scalar_param("Radius", 1.0), SMALLEST_LENGTH)
-    distance = g.distance(g.terrain_vertex(), g.mask(g.vector4("Center")["RGB"], "rg"))
+    vertex = g.terrain_vertex()
+    center = g.mask(g.vector4("Center")["RGB"], "rg")
+    distance = g.distance(vertex, center)
     fade = g.mul(radius, g.saturate(g.scalar_param("Falloff", 0.5)))
     # 안쪽 원에서 0, 바깥 원에서 1이다. 감쇠가 없으면 바깥 원에서 바로 0이 1이 된다.
     t = g.saturate(g.div(g.sub(distance, g.sub(radius, fade)), g.max_(fade, SMALLEST_LENGTH)))
@@ -181,13 +199,46 @@ def brush(g):
     for number, value in enumerate(shapes):
         part = g.mul(value, g.chosen(shape, number))
         amount = part if amount is None else g.add_(amount, part)
+    return vertex, center, radius, distance, amount
+
+
+def show_brush(g, radius, distance, amount):
+    """붓의 값과 바깥 원 한 줄이다. 칠할 수 없으면 빨간색이다."""
     pixel = g.max_(g.add_(g.abs_(g.ddx(distance)), g.abs_(g.ddy(distance))), SMALLEST_LENGTH)
     ring = g.one_minus(g.smoothstep(RING_HALF_WIDTH, RING_HALF_WIDTH + 1.0,
                                     g.div(g.abs_(g.sub(distance, radius)), pixel)))
     color = g.lerp(BRUSH_REFUSED_COLOR, BRUSH_COLOR, g.scalar_param("CanPaint", 1.0))
     g.unlit(color, g.max_(g.mul(amount, BRUSH_OPACITY), g.mul(ring, BRUSH_RING_OPACITY)))
+
+
+def brush(g):
+    _, _, radius, distance, amount = circle_brush(g)
+    show_brush(g, radius, distance, amount)
     return ("the circle brush: its strength (Shape 0 linear, 1 smooth, 2 spherical, 3 tip) and "
             "its outer circle, in terrain vertex units."), OVERLAY
+
+
+def image_brush(g):
+    vertex, center, radius, distance, amount = circle_brush(g)
+    offset = g.sub(vertex, center)
+    axes = g.vector4("ImageAxes", (1.0, 0.0, 0.0, 1.0))["RGBA"]
+    uv = g.add_(g.mask(g.vector4("ImageCenter")["RGB"], "rg"),
+                g.add_(g.mul(g.mask(axes, "rg"), g.mask(offset, "r")),
+                       g.mul(g.mask(axes, "ba"), g.mask(offset, "g"))))
+    clip = g.vector4("ImageClip", (-NO_CLIP, -NO_CLIP, NO_CLIP, NO_CLIP))["RGBA"]
+    inside = g.mul(g.step(g.mask(clip, "rg"), uv), g.step(uv, g.mask(clip, "ba")))
+    value = {"texture": {"assetId": EMPTY_WEIGHTMAP_ID, "expectedClass": "Texture2D"},
+             "samplerType": "LinearColor", "samplerSource": "WrapWorldGroupSettings",
+             "parameterName": "BrushImage",
+             "parameterId": g.make_id(g.name, "param", "BrushImage")}
+    image = g.add("Material.TextureSampleParameter2D", "TextureSampleParameter2DProperties", value)
+    g.link(uv, image, "Coordinates")
+    covered = g.mul(g.mask(inside, "r"), g.mask(inside, "g"))
+    amount = g.mul(amount, g.mul(covered, g.mask(image["RGBA"], "r")))
+    show_brush(g, radius, distance, amount)
+    return ("the alpha and pattern brushes: the circle brush times an image (red). The image "
+            "coordinates are ImageCenter at Center, plus ImageAxes (U and V per vertex in X, then "
+            "in Y); outside ImageClip (smallest U and V, largest U and V) the image is 0."), OVERLAY
 
 
 MATERIALS = (
@@ -200,7 +251,63 @@ MATERIALS = (
     ("M_TerrainMask", region_mask),
     ("M_TerrainContribution", contribution),
     ("M_TerrainBrush", brush),
+    ("M_TerrainImageBrush", image_brush),
 )
+
+
+def lattice(octave, x, y):
+    """격자 점의 값(0–1)이다. 정수 셈이라 어디서나 같다."""
+    bits = (octave * 0x9E3779B1 + x * 0x85EBCA77 + y * 0xC2B2AE3D) & 0xFFFFFFFF
+    for shift, factor in ((15, 0x2C1B3C6D), (12, 0x297A2D39)):
+        bits = ((bits ^ (bits >> shift)) * factor) & 0xFFFFFFFF
+    return (bits ^ (bits >> 15)) / 0xFFFFFFFF
+
+
+def fade(t):
+    return t * t * (3.0 - 2.0 * t)
+
+
+def brush_texture():
+    """기본 붓 그림이다: 이음매 없는 잡음을 가장자리로 갈수록 0이 되게 한 회색 그림."""
+    side = BRUSH_TEXTURE_SIDE
+    noise = [[0.0] * side for _ in range(side)]
+    for octave in range(BRUSH_NOISE_OCTAVES):
+        cells = BRUSH_NOISE_CELLS << octave
+        points = [[lattice(octave, x, y) for x in range(cells)] for y in range(cells)]
+        step = side // cells
+        for y in range(side):
+            low, high = points[y // step], points[(y // step + 1) % cells]
+            along_y = fade((y % step) / step)
+            for x in range(side):
+                left, right, along_x = x // step, (x // step + 1) % cells, fade((x % step) / step)
+                top = low[left] + (low[right] - low[left]) * along_x
+                bottom = high[left] + (high[right] - high[left]) * along_x
+                noise[y][x] += (top + (bottom - top) * along_y) * 0.5 ** octave
+    lowest, highest = min(map(min, noise)), max(map(max, noise))
+    half = side / 2.0
+    rows = []
+    for y in range(side):
+        row = []
+        for x in range(side):
+            away = math.sqrt((x + 0.5 - half) ** 2 + (y + 0.5 - half) ** 2) / half
+            window = min(max((BRUSH_FADE_END - away) / (BRUSH_FADE_END - BRUSH_FADE_START), 0.0),
+                         1.0)
+            value = (noise[y][x] - lowest) / (highest - lowest) * fade(window)
+            row.append(int(value * 255.0 + 0.5))
+        rows.append(row)
+    return rows
+
+
+def write_png(path, rows):
+    data = b"".join(b"\0" + bytes(value for value in row for _ in range(3)) for row in rows)
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    header = struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 2, 0, 0, 0)
+    with open(path, "wb") as file:
+        file.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                   + chunk(b"IDAT", zlib.compress(data, 9)) + chunk(b"IEND", b""))
 
 
 def import_script():
@@ -220,11 +327,14 @@ def import_script():
     for name, _ in MATERIALS:
         lines.append(f'run asset-import {ENGINE_ROOT}/{name} "$src/{name}.rmaterial" '
                      f"--asset-id={editor_id('asset', name)}")
+    lines.append(f'run asset-import {ENGINE_ROOT}/{BRUSH_TEXTURE} "$src/{BRUSH_TEXTURE}.png" '
+                 "--compressionSettings=Grayscale --srgb=false "
+                 f"--asset-id={editor_id('asset', BRUSH_TEXTURE)}")
     return "\n".join(lines) + "\n"
 
 
 def print_ids():
-    for name, _ in MATERIALS:
+    for name in [name for name, _ in MATERIALS] + [BRUSH_TEXTURE]:
         digits = editor_id("asset", name).replace("-", "")
         print(f"{name} Guid{{0x{digits[:16]}ull, 0x{digits[16:]}ull}}")
 
@@ -241,6 +351,7 @@ def main():
                    g.document("Terrain editor display (Docs/Design/Terrain 7.8.3), generated by "
                               "make_terrain_editor.py: " + comment,
                               {"usage.vertexInputs": "Terrain", **properties}))
+    write_png(os.path.join(HERE, BRUSH_TEXTURE + ".png"), brush_texture())
     write_text(os.path.join(HERE, "import_terrain_editor.sh"), import_script())
 
 

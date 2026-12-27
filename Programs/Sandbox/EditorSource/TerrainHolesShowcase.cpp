@@ -13,6 +13,8 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringView.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -54,6 +56,8 @@ constexpr double HolesFloorScale = 80.0;
 // 정해지지 않으므로 Pawn의 pitch 한계만큼만 숙인다.
 constexpr double HolesCameraHeight = 2400.0;
 constexpr double HolesCameraPitch = -89.9;
+// 저장한 레벨에서 이 시점을 고르는 태그다.
+constexpr StringView HolesViewTag = "Overview";
 
 // 지형의 긴 변(X)을 화면의 가로에 맞춘다. 똑바로 아래를 볼 때 yaw 0이면 화면의 가로가 Y다.
 constexpr double HolesCameraYaw = 90.0;
@@ -187,6 +191,18 @@ Result<void> TerrainHolesShowcase::Populate(World& world) noexcept {
     eye.rotation = Rotator<double>(HolesCameraPitch, HolesCameraYaw, 0.0).ToQuaternion();
     if (auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(eye)); !start) {
         return Result<void>::Failure(start.Error());
+    } else {
+        // 저장한 레벨을 여는 게임이 태그로 시점을 고른다(`--view-tag` — Terrain 16.11절).
+        auto tag = world.Objects().Names()->TryIntern(HolesViewTag);
+        if (!tag) {
+            return Result<void>::Failure(tag.Error());
+        }
+
+        auto tagged = world.With<Actor>(
+            start.Value(), [&tag](Actor& value) noexcept { return value.AddTag(tag.Value()); });
+        if (!tagged) {
+            return tagged;
+        }
     }
 
     if (auto sun = SpawnShowcaseSun(world, Rotator<double>(HolesSunPitch, 0.0, 0.0)); !sun) {
@@ -231,6 +247,10 @@ Result<void> TerrainHolesShowcase::Populate(World& world) noexcept {
     Log::Info(LogTerrainHoles, "Terrain holes showcase: {X}x{Y} quads over a floor",
               HolesQuadCountX, HolesQuadCountY);
     return WatchMaterials(world);
+}
+
+Result<void> TerrainHolesShowcase::Complete(World& world) noexcept {
+    return Enter(world, Stage::Holes);
 }
 
 bool TerrainHolesShowcase::Update(const SourceShowcaseFrame& frame) noexcept {

@@ -1,0 +1,344 @@
+// 경로 추적의 셰이딩 모델 probe다(Docs/Design/RayScene 12.8절). BRDF의 값은 Raster의 식이므로 여기서는 방향을 고르는 분포만
+// 본다. 고른 방향으로 구한 값과, 온 방향에 고르게 적분한 값이 같아야 한다. 답(Sandbox LayeredTableSelfTest.cpp)은 모두 0이다.
+//
+// 모델마다 기록 둘: 고른 방향의 평균 − 확률의 적분(전체, x, y, z), 고른 방향으로 구한 되비춘 빛 − 적분(rgb, 0). 모델의 순서:
+// 흐린 광택, 이방성, 아래 법선이 기운 clear coat, 두 lobe의 profile, Cloth, Eye, TwoSidedFoliage, fuzz와 위층, 머리카락.
+// 그 뒤의 기록 둘은 세부 기록을 왕복한 오차다: slab의 값들, 벡터들.
+// 마지막 셋은 되비추는 빛의 합 − 1이다(온 방향에 적분한 것, 고른 방향으로 구한 것, 0, 0). 에너지를 보존하면 0이다(12.6절):
+// 거친 흰 금속, 흰 확산에 유전체의 반사를 얹은 면, lobe가 둘인 흰 금속.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+// 보기 모드와 view의 flag는 기본값이다. 묶을 상수가 없다.
+#define viewFlags 0u
+#define viewMode 0u
+
+// profile atlas의 자리에 값 하나를 두는 텍스처 대신이다.
+struct ProbeProfileAtlas {
+    void GetDimensions(out uint width, out uint height) {
+        width = 64u;
+        height = 1u;
+    }
+
+    float4 Load(int3 texel) {
+        return float4(0.4, 0.7, 0.3, 0.5) * Probe.parameters.x;
+    }
+};
+
+static ProbeProfileAtlas ProbeAtlas;
+
+Texture2D<float4> ProbeUnusedTexture;
+Texture2DArray<float4> ProbeUnusedSlices;
+SamplerState ProbeUnusedSampler;
+StructuredBuffer<float4> ProbeUnusedLights;
+StructuredBuffer<uint> ProbeUnusedGrid;
+
+#define DIRECT_LIGHTING_LIGHT_DATA ProbeUnusedLights
+#define DIRECT_LIGHTING_LIGHT_GRID ProbeUnusedGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS ProbeUnusedTexture
+#define DIRECT_LIGHTING_SHADOW_SAMPLER ProbeUnusedSampler
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS ProbeUnusedSlices
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER ProbeUnusedSampler
+#define DIRECT_LIGHTING_RECT_ATLAS ProbeUnusedTexture
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER ProbeUnusedSampler
+#define SUBSURFACE_PROFILE_ATLAS ProbeAtlas
+#define LAYERED_SURFACE_GLINT 0
+#define LAYERED_SURFACE_SPECULAR_PROFILE 0
+#define LAYERED_SLAB_SHADING 1
+#define CLEAR_COAT_BOTTOM_NORMAL 1
+#define IRIS_NORMAL 1
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#include "/Engine/Private/Layered/LayeredSlabParameters.rsh"
+#include "/Engine/Private/Shading/EnvironmentBrdf.rsh"
+
+// lobe를 고르는 비율에만 쓰는 어림이다. 표 대신 근사식을 쓴다.
+float3 PreintegratedEnvBrdf(float3 specularColor, float roughness, float noV) {
+    return EnvironmentBrdfApproxSpecular(specularColor, saturate(50.0 * specularColor.y), noV, roughness);
+}
+
+// 텍스처 대신 Raster 식을 직접 적분한다(SkyLight.cpp의 PreintegratedGfSample과 같은 식).
+float2 PreintegratedGfLookup(float noV, float roughness) {
+    static const uint TableSampleCount = 1024u;
+    const float alpha = roughness * roughness;
+    const float3 toViewer = float3(sqrt(1.0 - noV * noV), 0.0, noV);
+    float2 table = float2(0.0, 0.0);
+    [loop]
+    for (uint index = 0u; index < TableSampleCount; ++index) {
+        const float angle = TwoPi * (float(index) + 0.5) / float(TableSampleCount);
+        const float random = float(reversebits(index)) * 2.3283064365e-10 * Probe.parameters.x;
+        const float cosine = sqrt((1.0 - random) / (1.0 + (alpha * alpha - 1.0) * random));
+        const float sine = sqrt(saturate(1.0 - cosine * cosine));
+        const float3 halfway = float3(sine * cos(angle), sine * sin(angle), cosine);
+        const float VoH = saturate(dot(toViewer, halfway));
+        const float NoL = 2.0 * dot(toViewer, halfway) * cosine - noV;
+        if (NoL > 0.0) {
+            const float visibility = 0.5 / (NoL * (noV * (1.0 - alpha) + alpha) + noV * (NoL * (1.0 - alpha) + alpha));
+            const float grazing = 1.0 - VoH;
+            const float fresnel = grazing * grazing * grazing * grazing * grazing;
+            table += NoL * visibility * (4.0 * VoH / cosine) * float2(1.0 - fresnel, fresnel);
+        }
+    }
+
+    return table / float(TableSampleCount);
+}
+
+#include "/Engine/Private/PathTracing/PathTracingHair.rsh"
+#include "/Engine/Private/PathTracing/PathTracingModels.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ModelCount = 9u;
+static const uint ModelEnergyCount = 3u;
+static const uint ModelSampleCount = 16384u;
+static const uint ModelCosineCells = 128u;
+static const uint ModelAngleCells = 128u;
+
+float2 ProbeSample(uint index) {
+    // 되풀이의 처음 몇 번을 FXC가 상수로 풀지 않게 한다.
+    return float2((float(index) + 0.5) / float(ModelSampleCount), float(reversebits(index)) * 2.3283064365e-10) *
+           Probe.parameters.x;
+}
+
+PathSurface ProbeModel(uint number, float one) {
+    const float3 up = float3(0.0, 0.0, one);
+    RaySurface stored = (RaySurface)0;
+    stored.found = true;
+    stored.shadingModel = ShadingModelDefaultLit;
+    stored.roughness = 0.45 * one;
+    stored.diffuse = float3(0.5, 0.3, 0.2) * one;
+    stored.f0 = float3(0.04, 0.04, 0.04) * one;
+    stored.normal = up;
+    stored.geometryNormal = up;
+    RaySurfaceDetail detail = DefaultRaySurfaceDetail(up);
+    LayeredSlab slab = detail.slab;
+    if (number == 0u) {
+        slab.state |= LayeredStateHaze;
+        slab.hazeWeight = 0.4;
+        slab.hazeRoughness = 0.8;
+        stored.f0 = float3(0.9, 0.6, 0.3);
+    } else if (number == 1u) {
+        slab.state |= LayeredStateAnisotropy;
+        slab.anisotropy = 0.6;
+        detail.tangent = float3(0.6, 0.8, 0.0);
+        stored.f0 = float3(0.9, 0.6, 0.3);
+        stored.diffuse = float3(0.0, 0.0, 0.0);
+    } else if (number == 2u) {
+        slab.state |= LayeredStateHaze;
+        slab.simpleClearCoat = true;
+        slab.hazeWeight = 0.7;
+        slab.hazeRoughness = 0.5;
+        detail.secondNormal = float3(0.28, 0.0, 0.96);
+    } else if (number == 3u) {
+        slab.state = WithLayeredScatterKind(slab.state, LayeredScatterProfile);
+        slab.scatterRadius = 1.0;
+    } else if (number == 4u) {
+        stored.shadingModel = ShadingModelCloth;
+        slab.hazeWeight = 0.5;
+        slab.fuzzColor = float3(0.8, 0.6, 0.4);
+    } else if (number == 5u) {
+        stored.shadingModel = ShadingModelEye;
+        slab.hazeWeight = 0.5;
+        detail.tangent = up;
+        detail.secondNormal = float3(-0.28, 0.0, 0.96);
+    } else if (number == 6u) {
+        stored.shadingModel = ShadingModelTwoSidedFoliage;
+        stored.subsurface = float3(0.3, 0.5, 0.1);
+        slab.state = WithLayeredScatterKind(slab.state, LayeredScatterTwoSidedWrap);
+    } else if (number == 7u) {
+        slab.state |= LayeredStateFuzz | LayeredStateTransmittanceAbove;
+        slab.fuzzColor = float3(0.7, 0.6, 0.5);
+        slab.fuzzAmount = 0.6;
+        slab.fuzzRoughness = 0.5;
+        slab.transmittanceAbove = float3(0.9, 0.6, 0.4);
+        slab.coverageAbove = 0.5;
+        slab.weight = float3(1.5, 1.0, 0.5);
+    } else if (number == ModelCount) {
+        stored.roughness = 0.9 * one;
+        stored.diffuse = float3(0.0, 0.0, 0.0);
+        stored.f0 = float3(1.0, 1.0, 1.0);
+    } else if (number == ModelCount + 1u) {
+        stored.roughness = 0.5 * one;
+        stored.diffuse = float3(1.0, 1.0, 1.0);
+    } else if (number == ModelCount + 2u) {
+        slab.state |= LayeredStateHaze;
+        slab.hazeWeight = 0.4;
+        slab.hazeRoughness = 0.9;
+        stored.diffuse = float3(0.0, 0.0, 0.0);
+        stored.f0 = float3(1.0, 1.0, 1.0);
+    } else {
+        stored.shadingModel = ShadingModelHair;
+        stored.normal = float3(0.0, 0.6, 0.8);
+        stored.roughness = 0.7;
+        slab.hazeRoughness = 0.6;
+        slab.fuzzColor = float3(0.6, 0.35, 0.2);
+        slab.fuzzAmount = 0.5;
+    }
+
+    detail.slab = slab;
+    PathView view;
+    view.geometryNormal = up;
+    view.toViewer = float3(0.6, 0.0, 0.8);
+    view.frontFace = true;
+    PathSurface surface;
+    if (stored.shadingModel == ShadingModelHair) {
+        surface = MakePathHairSurface(stored, detail, view, stored.roughness);
+    } else {
+        surface = OrientPathSurface(stored, view, stored.roughness);
+        FillPathModel(surface, stored, detail, 0.0, true);
+        surface.coverage = 1.0;
+    }
+
+    return surface;
+}
+
+PathScattering ProbeEvaluate(PathSurface surface, float3 direction) {
+    PathScattering result;
+    if (surface.model == PathModelHair) {
+        result = EvaluatePathHair(surface, direction);
+    } else {
+        result = EvaluatePathModel(surface, direction);
+    }
+
+    return result;
+}
+
+PathDirection ProbeSampleModel(PathSurface surface, float2 random, float lobeRandom) {
+    PathDirection result;
+    if (surface.model == PathModelHair) {
+        result = SamplePathHair(surface, random, lobeRandom);
+    } else {
+        result = SamplePathModel(surface, random, lobeRandom);
+    }
+
+    return result;
+}
+
+struct ProbeModelSums {
+    // 고른 방향의 평균과, 확률을 적분한 값이다(전체, x, y, z).
+    float4 picked;
+    float4 density;
+    // 되비춘 빛을 고른 방향으로 구한 것과, 온 방향에 고르게 적분한 것이다.
+    float3 light;
+    float3 value;
+};
+
+ProbeModelSums ProbeSumsOf(PathSurface surface) {
+    float4 picked = float4(0.0, 0.0, 0.0, 0.0);
+    float3 light = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint index = 0u; index < ModelSampleCount; ++index) {
+        const PathDirection next =
+            ProbeSampleModel(surface, ProbeSample(index), frac(float(index) * 0.61803398875));
+        if (next.valid) {
+            const PathScattering seen = ProbeEvaluate(surface, next.direction);
+            picked += float4(1.0, next.direction);
+            light += seen.pdf > 0.0 ? (seen.diffuse + seen.specular) / seen.pdf : float3(0.0, 0.0, 0.0);
+        }
+    }
+
+    float4 density = float4(0.0, 0.0, 0.0, 0.0);
+    float3 value = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint cell = 0u; cell < ModelCosineCells * ModelAngleCells; ++cell) {
+        const float z = 1.0 - 2.0 * (float(cell / ModelAngleCells) + 0.5) / float(ModelCosineCells);
+        const float angle = TwoPi * (float(cell % ModelAngleCells) + 0.5) / float(ModelAngleCells);
+        const float across = sqrt(1.0 - z * z);
+        const float3 direction = float3(across * cos(angle), across * sin(angle), z);
+        const PathScattering seen = ProbeEvaluate(surface, direction);
+        density += seen.pdf * float4(1.0, direction);
+        value += seen.diffuse + seen.specular;
+    }
+
+    const float samples = 1.0 / float(ModelSampleCount);
+    const float cells = 4.0 * Pi / float(ModelCosineCells * ModelAngleCells);
+    ProbeModelSums sums;
+    sums.picked = picked * samples;
+    sums.density = density * cells;
+    sums.light = light * samples;
+    sums.value = value * cells;
+    return sums;
+}
+
+void ProbeModelRecords(uint number, float one) {
+    const ProbeModelSums sums = ProbeSumsOf(ProbeModel(number, one));
+    if (number < ModelCount) {
+        ProbeRecords[number * 2u] = asuint(sums.picked - sums.density);
+        ProbeRecords[number * 2u + 1u] = asuint(float4(sums.light - sums.value, 0.0));
+    } else {
+        ProbeRecords[ModelCount + 2u + number] = asuint(float4(sums.value.x - 1.0, sums.light.x - 1.0, 0.0, 0.0));
+    }
+}
+
+float LargestOf(float3 value) {
+    return max(abs(value.x), max(abs(value.y), abs(value.z)));
+}
+
+// 값마다 형식이 줄 수 있는 오차로 나눈 것 가운데 가장 큰 것을 모은다. 1을 넘으면 형식보다 나쁘다.
+void ProbeDetailRecords(float one) {
+    RaySurfaceDetail source = DefaultRaySurfaceDetail(normalize(float3(0.3, -0.5, 0.7) * one));
+    source.tangent = normalize(float3(-0.8, 0.1, 0.4) * one);
+    LayeredSlab slab = source.slab;
+    slab.state = 0x5A5A5u;
+    slab.simpleClearCoat = true;
+    slab.coverageAbove = 0.37 * one;
+    slab.f90 = float3(0.9, 0.5, 0.2);
+    slab.hazeRoughness = 0.31;
+    slab.hazeWeight = 0.77;
+    slab.fuzzColor = float3(0.1, 0.6, 0.8);
+    slab.fuzzAmount = 0.4;
+    slab.fuzzRoughness = 0.9;
+    slab.specularProfile = 7.0 / 255.0;
+    slab.scatterProfile = 201u;
+    slab.transmittanceAbove = float3(0.8, 0.3, 0.05);
+    slab.meanFreePath = float3(12.5, 0.25, 0.01);
+    slab.phaseAnisotropy = -0.4;
+    slab.weight = float3(3.5, 0.5, 0.02);
+    slab.scatterRadius = 0.6;
+    slab.anisotropy = -0.7;
+    slab.glintDensity = 0.3;
+    slab.glintUv = float2(3.25, 61.5);
+    slab.glintUvDx = float2(0.01, -0.02);
+    slab.glintUvDy = float2(-0.03, 0.04);
+    source.slab = slab;
+    const RaySurfaceDetail back = UnpackRaySurfaceDetail(PackRaySurfaceDetail(source));
+    const LayeredSlab read = back.slab;
+    const bool same = read.state == slab.state && read.simpleClearCoat && read.scatterProfile == slab.scatterProfile;
+    const float narrow = max(max(abs(read.fuzzAmount - slab.fuzzAmount), abs(read.fuzzRoughness - slab.fuzzRoughness)),
+                             max(abs(read.specularProfile - slab.specularProfile),
+                                 max(abs(read.scatterRadius - slab.scatterRadius),
+                                     abs(read.anisotropy - slab.anisotropy) * 0.5))) *
+                         255.0;
+    const float wide = max(abs(read.coverageAbove - slab.coverageAbove) * 4095.0,
+                           max(abs(read.hazeRoughness - slab.hazeRoughness), abs(read.hazeWeight - slab.hazeWeight)) *
+                               65535.0);
+    const float colors = max(LargestOf(sqrt(read.f90) - sqrt(slab.f90)),
+                             max(LargestOf(sqrt(read.fuzzColor) - sqrt(slab.fuzzColor)),
+                                 LargestOf(sqrt(read.transmittanceAbove) - sqrt(slab.transmittanceAbove)))) *
+                         1023.0;
+    // half의 상대 오차다.
+    const float halves = max(LargestOf(read.meanFreePath / slab.meanFreePath - 1.0),
+                             max(LargestOf(read.weight / slab.weight - 1.0),
+                                 max(abs(read.phaseAnisotropy / slab.phaseAnisotropy - 1.0),
+                                     abs(read.glintDensity / slab.glintDensity - 1.0)))) *
+                         1024.0;
+    ProbeRecords[ModelCount * 2u] =
+        asuint(float4(same ? 0.0 : 1.0, max(narrow - 0.51, 0.0), max(wide - 0.55, 0.0), max(colors - 0.51, 0.0)));
+    const float2 uv = abs(read.glintUv - slab.glintUv);
+    const float2 slopes = max(abs(read.glintUvDx / slab.glintUvDx - 1.0), abs(read.glintUvDy / slab.glintUvDy - 1.0));
+    const float2 vectors = float2(LargestOf(back.tangent - source.tangent),
+                                  LargestOf(back.secondNormal - source.secondNormal));
+    ProbeRecords[ModelCount * 2u + 1u] =
+        asuint(float4(max(halves, max(slopes.x, slopes.y) * 1024.0) > 1.0 ? 1.0 : 0.0, max(uv.x, uv.y), vectors));
+}
+
+[numthreads(13, 1, 1)]
+void PathTracingModelProbe(uint3 thread : SV_DispatchThreadID) {
+    const float one = Probe.parameters.x;
+    [branch]
+    if (thread.x < ModelCount + ModelEnergyCount) {
+        ProbeModelRecords(thread.x, one);
+    } else {
+        ProbeDetailRecords(one);
+    }
+}

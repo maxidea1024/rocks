@@ -142,6 +142,14 @@ public:
     //   renderer.ReleaseTexture(id.Value());   // 그 뒤 주인이 handle을 Retire한다
     Result<UiTextureId> RegisterExternalTexture(render::RenderHandle handle, uint32 width,
                                                 uint32 height) noexcept;
+    // 바깥 텍스처 id가 가리키는 handle과 논리 크기를 바꾼다(에셋이 다시 저장되어 새 판의 장치
+    // 텍스처로 옮길 때). id는 그대로라 그것을 담은 brush와 머티리얼(동적 인스턴스 포함)이 새
+    // 텍스처를 따라간다. 이 텍스처를 그리는 창은 목록이 같아도 다음 프레임에 다시 제출한다. 옛
+    // handle은 주인이 이 호출 뒤에 Retire한다. handle과 크기가 그대로면 무동작이다.
+    // 오류: 모르는 id는 NotFound, 바깥 텍스처가 아니면 InvalidArgument, 그 밖은
+    // RegisterExternalTexture의 handle 오류와 같다. 실패하면 옛 텍스처가 남는다.
+    Result<void> UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle,
+                                       uint32 width, uint32 height) noexcept;
 
     // buffer를 frame arena로 복사한 packet을 만든다(처리기가 프레임을 직접 잡는 경우 — Sandbox).
     // buffer의 장면 packet은 arena로 옮겨진다.
@@ -214,9 +222,12 @@ private:
     // 텍스처 id들을 렌더 lane 칸 값으로 바꾼다(없음·해제·살아 있음).
     Result<void> MakeTextureInputs(Span<const UiTextureId> ids,
                                    Array<UiMaterialTextureInput>& inputs) const noexcept;
+    // 바깥 텍스처로 쓸 수 있는 handle과 크기인지다(RegisterExternalTexture의 오류).
+    Result<void> CheckExternalTexture(render::RenderHandle handle, uint32 width,
+                                      uint32 height) const noexcept;
     // texture를 쓰는 머티리얼마다 텍스처 칸 갱신 작업을 낸다(크기 변경·해제 — 같은 호출에서
-    // 텍스처 Retire보다 먼저 부른다).
-    void PostMaterialTextureUpdates(UiTextureId texture) noexcept;
+    // 텍스처 Retire보다 먼저 부른다). 쓰는 머티리얼이 있으면 참이다.
+    bool PostMaterialTextureUpdates(UiTextureId texture) noexcept;
     // 보류 갱신 하나를 렌더 lane에 보낸다(FlushMaterialUpdates의 한 칸 — 실패하면 보류로 남는다).
     void FlushMaterialEntry(usize index) noexcept;
     // 마지막으로 보낸 텍스처 목록에 texture가 있는 머티리얼의 보류 갱신만 먼저 보낸다(해제 직전 —
@@ -241,6 +252,8 @@ private:
     // 보류 갱신이 있는 머티리얼 수와 그중 재시도 중인 수다.
     usize pendingMaterials_ = 0;
     usize retryingMaterials_ = 0;
+    // 머티리얼이 읽는 바깥 텍스처가 바뀌었다. 다음 프레임 기록까지 다시 그리기를 요청한다.
+    bool materialTexturesReplaced_ = false;
     // 렌더러 생존 표지다(첫 CreateMaterial 때 만든다 — 41.12절 6항).
     SharedPtr<UiRendererLifetime> lifetime_;
     // 요청했고 아직 가져가지 않은 화면 읽기 번호다(모르는 번호 NotFound와 대기 중 NotReady를

@@ -122,6 +122,10 @@ void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
     if ((effects & EditEffectBit(EditEffect::Geometry)) != 0) {
         OnGeometryEdited();
     }
+
+    if ((effects & EditEffectBit(EditEffect::Render)) != 0) {
+        MarkRenderStateDirtyIfPresent();
+    }
 }
 
 void SceneComponent::NotifyVisibilityChanged() noexcept {
@@ -772,13 +776,16 @@ Optional<Color> SceneComponent::DisplayedEditorArrowColor() const noexcept {
 void SceneComponent::AppendEditorSelectionLines(ShapeLineList&) const noexcept {
 }
 
+bool SceneComponent::ShowsEditorSelectionLines() const noexcept {
+    return HasEditorSelectionLines() || !DisplayedEditorSprite().IsNull();
+}
+
 bool SceneComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     if (kind != SystemStateKind::EditorSprite) {
         return Component::WantsSystemState(kind);
     }
 
-    return HasWorld() && GetWorld().Kind() == WorldKind::Editor &&
-           !DisplayedEditorSprite().IsNull();
+    return HasWorld() && GetWorld().Kind() == WorldKind::Editor && ShowsEditorSelectionLines();
 }
 
 Result<void> SceneComponent::CreateSystemState(SystemStateKind kind) noexcept {
@@ -1222,6 +1229,8 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
     // 부모가 바뀌면 이미 dirty였더라도 새 부모 기준으로 다시 계산하도록 자손까지 표시한다.
     worldDirty_ = false;
     MarkDirty();
+    // 이미 dirty인 자손과 부모의 이동을 따로 적지 않는 것에는 위의 표시가 닿지 않는다.
+    world.MarkAttachedMoved(self);
     return Result<void>::Success();
 }
 
@@ -1387,6 +1396,7 @@ void SceneComponent::DetachForDestroy() noexcept {
             component.MarkDirty();
         });
         (void)orphaned;
+        world.MarkAttachedMoved(child);
     }
 
     // 루트가 되어 월드 Transform이 바뀌었다(23.3절 통지).

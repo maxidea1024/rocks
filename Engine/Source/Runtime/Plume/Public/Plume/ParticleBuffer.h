@@ -59,6 +59,10 @@ public:
 
     // 영속 ID → 이 버퍼의 행 번호 표다(죽은 ID는 −1). 영속 ID를 안 쓰면 비어 있다.
     Span<const int32> IdToIndex() const noexcept;
+    // 이 버퍼를 쓴 프레임의 시뮬레이션이 새로 만든 입자 수다(UE NumSpawnedInstances — Docs/Design/
+    // Plume/09-DataPorts/09.16-Pu8f5ParticleRead.ko.md 9.16.3절). 0 ≤ 값 ≤ InstanceCount()다. 같은
+    // 프레임 이벤트 처리기 버퍼는 주 패스 값을 이어받고, 빈 버퍼(ResetBuffers)는 0이다.
+    int32 SpawnedCount() const noexcept;
 
     // 열 블록이 잡은 byte 수다(통계).
     usize AllocatedBytes() const noexcept;
@@ -103,6 +107,7 @@ private:
     Block blocks_[ComponentKindCount];
     int32 instanceCount_ = 0;
     int32 allocatedCount_ = 0;
+    int32 spawnedCount_ = 0;
     Array<float*> floatColumns_;
     Array<int32*> int32Columns_;
     Array<uint16*> halfColumns_;

@@ -4,9 +4,12 @@
 #include <Collision/BodySettings.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Collision/CollisionTypes.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/Event.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/MovementOverlap.h>
@@ -37,6 +40,7 @@ struct BodyKinematics;
 struct CollisionShape;
 
 class Actor;
+class RenderVisualizerLines;
 
 // 그리거나 충돌하는 Component의 기반이다(UE UPrimitiveComponent —
 // Docs/Design/EngineRuntime 24.3절). 데이터만 있다: 렌더 proxy(RS1)·충돌(CR16) 연결 전에는 아무것도
@@ -59,6 +63,8 @@ class ROCKS_WORLD_API PrimitiveComponent : public SceneComponent {
 public:
     // custom depth stencil 값 상한(UE SetCustomDepthStencilValue clamp 255)이다.
     static constexpr int32 MaxCustomDepthStencilValue = 255;
+    // custom primitive data의 float 수 상한(UE NumCustomPrimitiveDataFloats)이다.
+    static constexpr usize MaxCustomPrimitiveDataFloats = 36;
     // 클래스 기본 충돌 profile(UE PrimitiveComponent.cpp:361)이다.
     static constexpr const char* PrimitiveCollisionProfileName = "BlockAll";
 
@@ -68,7 +74,8 @@ public:
           componentContactEnded(allocator), componentWake(allocator), componentSleep(allocator),
           componentPhysicsStateChanged(allocator), componentPointerPressed(allocator),
           componentPointerReleased(allocator), componentPointerEntered(allocator),
-          componentPointerLeft(allocator), collisionProfileName_(allocator),
+          componentPointerLeft(allocator), customPrimitiveData_(allocator),
+          customPrimitiveDataOverride_(allocator), collisionProfileName_(allocator),
           bodySettings_(allocator), moveIgnoreActors_(allocator), moveIgnoreComponents_(allocator),
           overlappingComponents_(allocator), scopedOverlaps_(allocator), scopedHits_(allocator),
           moveHits_(allocator), moveOverlaps_(allocator) {
@@ -298,6 +305,16 @@ public:
         ChangeField(&PrimitiveComponent::AssignVisibleInRealTimeSkyCaptures, visible);
     }
 
+    // 광선 추적 장면에 있는지다(UE bVisibleInRayTracing). 끄면 광선 추적 반사와 그림자, 간접광,
+    // 경로 추적에 보이지 않는다.
+    bool IsVisibleInRayTracing() const noexcept {
+        return visibleInRayTracing_;
+    }
+
+    void SetVisibleInRayTracing(bool visible) noexcept {
+        ChangeField(&PrimitiveComponent::AssignVisibleInRayTracing, visible);
+    }
+
     bool IsVisibleInSceneCaptureOnly() const noexcept {
         return visibleInSceneCaptureOnly_;
     }
@@ -356,6 +373,16 @@ public:
         ChangeField(&PrimitiveComponent::AssignUseAsOccluder, occluder);
     }
 
+    // 에디터 viewport에서 골라지는지다(UE bSelectable, 기본 참). 거짓이면 picking이 이 컴포넌트를
+    // 지나쳐 뒤에 있는 것을 고른다.
+    bool IsSelectable() const noexcept {
+        return selectable_;
+    }
+
+    void SetSelectable(bool selectable) noexcept {
+        ChangeField(&PrimitiveComponent::AssignSelectable, selectable);
+    }
+
     // --- custom depth·반투명 정렬·채널 ---
 
     bool RendersCustomDepth() const noexcept {
@@ -379,6 +406,47 @@ public:
 
     // 오류: 범위 밖 enum.
     Result<void> SetCustomDepthStencilWriteMask(RendererStencilMask mask) noexcept;
+
+    // --- custom primitive data (24.3.11절) ---
+
+    // 머티리얼이 번호로 읽는 값이다(UE CustomPrimitiveData): Scalar·Vector Parameter가 "Use Custom
+    // Primitive Data"를 켜면 파라미터 대신 이 값을 읽는다. 같은 머티리얼을 쓰는 컴포넌트마다 색이나
+    // 수를 다르게 줄 때 쓴다(머티리얼 인스턴스를 만들지 않는다). 모자란 번호는 0이다. 실행 중에
+    // 정한 값이 있으면 그 값, 없으면 저장한 기본값이다. 다음 setter까지 유효하다.
+    //
+    // 사용 예(머티리얼의 Tint가 번호 0–3을 읽는다):
+    //   const float tint[] = {1.0f, 0.2f, 0.1f, 1.0f};
+    //   if (auto set = mesh.SetCustomPrimitiveData(0, Span<const float>(tint, 4)); !set) {
+    //       return set;
+    //   }
+    Span<const float> CustomPrimitiveData() const noexcept {
+        return (hasCustomPrimitiveDataOverride_ ? customPrimitiveDataOverride_
+                                                : customPrimitiveData_)
+            .View()
+            .Left(MaxCustomPrimitiveDataFloats);
+    }
+
+    // 저장하는 기본값이다(UE GetDefaultCustomPrimitiveData).
+    Span<const float> DefaultCustomPrimitiveData() const noexcept {
+        return customPrimitiveData_.View().Left(MaxCustomPrimitiveDataFloats);
+    }
+
+    // index번부터 values를 실행 중 값으로 넣는다(UE SetCustomPrimitiveDataFloatArray — 저장하지
+    // 않는다). 처음 부르면 기본값에서 시작한다. 오류: 상한을 넘는 번호와 비유한 값은
+    // InvalidArgument이고 값을 바꾸지 않는다. 할당 실패.
+    Result<void> SetCustomPrimitiveData(usize index, Span<const float> values) noexcept;
+
+    // 값 하나를 넣는다(UE SetCustomPrimitiveDataFloat).
+    Result<void> SetCustomPrimitiveDataFloat(usize index, float value) noexcept {
+        return SetCustomPrimitiveData(index, Span<const float>(&value, 1));
+    }
+
+    // 저장하는 기본값을 넣는다(UE SetDefaultCustomPrimitiveDataFloatArray). 값이 바뀌면 실행 중
+    // 값을 버린다. 오류는 SetCustomPrimitiveData와 같다.
+    Result<void> SetDefaultCustomPrimitiveData(usize index, Span<const float> values) noexcept;
+
+    // 실행 중 값을 버리고 기본값으로 돌아간다(UE ResetCustomPrimitiveData).
+    void ResetCustomPrimitiveData() noexcept;
 
     int32 TranslucencySortPriority() const noexcept {
         return translucencySortPriority_;
@@ -503,6 +571,22 @@ public:
         }
     }
 
+    // 표면 아래에 navmesh가 생기지 않게 채울지다(UE bFillCollisionUnderneathForNavmesh —
+    // Docs/Design/Navigation 11.3절). 지형처럼 속이 찬 것으로 볼 표면에 켠다. 기본 거짓. 뚫린
+    // 자리는 NavModifierVolume의 maskFillCollisionUnderneath로 뺀다.
+    bool FillsCollisionUnderneathForNavigation() const noexcept {
+        return fillCollisionUnderneathForNavigation_;
+    }
+
+    // 바뀌면 navigation system에 DataChanged를 알린다.
+    void SetFillCollisionUnderneathForNavigation(bool fill) noexcept {
+        if (fillCollisionUnderneathForNavigation_ != fill) {
+            ChangeFieldNow(EditEffect::Navigation,
+                           &PrimitiveComponent::AssignFillCollisionUnderneathForNavigation, fill);
+            NotifyNavigationDataChanged();
+        }
+    }
+
     // navigation system이 이 Primitive에 붙인 표지다(2.5절 NV4 — UE bNavigationRelevant의 등록 뒤
     // 값). 0이면 따라가지 않고, 0이 아니면 이동마다 NavElementChange::Moved를 받는다. 값의 뜻은
     // navigation system이 정한다(Rocks Navigation은 요소 종류 — 해제·값 바뀜 때 이전 종류를 본다).
@@ -541,6 +625,18 @@ public:
     // 거짓이다.
     virtual bool IsNavigationObstacle() const noexcept {
         return false;
+    }
+
+    // 화면에 그릴 시각화 선과 점을 out에 담는다(Docs/Design/Renderer 39.5e절 RS13d2d — UE proxy의
+    // GetDynamicMeshElements에서 PDI로 그리는 몫). RenderVisualizerKind::Lines로 렌더 장면에 들어간
+    // 컴포넌트만 보이는 프레임마다 불린다. 기본은 아무것도 담지 않는다. 오류: 할당 실패(그 프레임의
+    // 시각화 전체가 실패한다).
+    virtual Result<void> CollectVisualizerLines(RenderVisualizerLines& out) const noexcept;
+
+    // CollectVisualizerLines가 담는 그림(RenderVisualizerLines::AddSprite)의 텍스처다. 컴포넌트마다
+    // 하나다. 렌더 장면이 그 컴포넌트가 있는 동안 텍스처를 잡아 둔다. 기본은 null(그림 없음)이다.
+    virtual AssetId VisualizerSprite() const noexcept {
+        return {};
     }
 
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
@@ -616,6 +712,12 @@ public:
     // (Box·Sphere·Capsule)이 원소를 더한다. 기본은 형상 없음(원소 0개 — body를 만들지 않는다).
     // 오류: 할당 실패(geometry는 더하던 중일 수 있다).
     virtual Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept;
+
+    // navmesh에 넣을 형상을 geometry 끝에 더한다(UE DoCustomNavigableGeometryExport —
+    // Docs/Design/Navigation 11.2절). 기본은 BuildBodyGeometry다. 물리 body를 쿠킹한 byte로 만드는
+    // 파생이 샘플을 따로 낼 때 재정의한다. heightfield 원소의 샘플은 여러 스레드가 함께 읽으므로
+    // 넘긴 뒤 바꾸지 않는다. 오류: BuildBodyGeometry와 같다.
+    virtual Result<void> BuildNavigationGeometry(BodyGeometry& geometry) const noexcept;
 
     // 형상 크기가 0인지다(UE IsZeroExtent — 기본 거짓, Box·Sphere·Capsule이 재정의). 컴포넌트
     // sweep이 line trace로 바뀐다(UE ComponentSweepMultiByChannel).
@@ -1482,6 +1584,13 @@ protected:
     bool visibleInRealTimeSkyCaptures_ = true;
     ROCKS_SETTER(AssignVisibleInRealTimeSkyCaptures, visibleInRealTimeSkyCaptures_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "visibleInRayTracing", Edit, Advanced, Category = "Rendering",
+                   Help = "Visible in ray tracing effects. Turning it off removes the primitive "
+                          "from ray traced reflections, shadows and indirect lighting and from "
+                          "path tracing.")
+    bool visibleInRayTracing_ = true;
+    ROCKS_SETTER(AssignVisibleInRayTracing, visibleInRayTracing_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
                    Name = "visibleInSceneCaptureOnly", Edit, Advanced, Category = "Rendering",
                    Help = "Visible only in scene captures.")
     bool visibleInSceneCaptureOnly_ = false;
@@ -1516,6 +1625,9 @@ protected:
                    Help = "Use the primitive to occlude others.")
     bool useAsOccluder_ = false;
     ROCKS_SETTER(AssignUseAsOccluder, useAsOccluder_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "selectable")
+    bool selectable_ = true;
+    ROCKS_SETTER(AssignSelectable, selectable_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
                    Name = "renderCustomDepth", Edit, Advanced, Category = "Rendering",
                    DisplayName = "Render CustomDepth Pass",
@@ -1534,6 +1646,17 @@ protected:
                    EnableIf = "renderCustomDepth", Help = "Stencil bits written with custom depth.")
     RendererStencilMask customDepthStencilWriteMask_ = RendererStencilMask::Default;
     ROCKS_SETTER(AssignCustomDepthStencilWriteMask, customDepthStencilWriteMask_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCustomPrimitiveDataAssigned",
+                   Name = "customPrimitiveData", Edit, Advanced, Category = "Rendering",
+                   MaxElements = 36, DisplayName = "Custom Primitive Data Defaults",
+                   Help = "Values that material parameters using custom primitive data read by "
+                          "index.")
+    Array<float> customPrimitiveData_;
+    ROCKS_SETTER(AssignCustomPrimitiveData, customPrimitiveData_)
+    // 실행 중에 정한 값이다(hasCustomPrimitiveDataOverride_가 참일 때만 뜻이 있다 — 저장하지
+    // 않는다).
+    ROCKS_NATIVE() Array<float> customPrimitiveDataOverride_;
+    ROCKS_NATIVE() bool hasCustomPrimitiveDataOverride_ = false;
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
                    Name = "translucencySortPriority", Edit, Advanced, Category = "Rendering",
                    Help = "Sort order among translucent primitives. Higher values draw later.")
@@ -1593,6 +1716,12 @@ protected:
                    Help = "Whether the primitive can ever affect navigation mesh generation.")
     bool canEverAffectNavigation_ = false;
     ROCKS_SETTER(AssignCanEverAffectNavigation, canEverAffectNavigation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnNavigationFieldAssigned",
+                   Name = "fillCollisionUnderneathForNavigation", Edit, Category = "Navigation",
+                   Help = "Prevent the navigation mesh from being generated under the surface of "
+                          "the primitive.")
+    bool fillCollisionUnderneathForNavigation_ = false;
+    ROCKS_SETTER(AssignFillCollisionUnderneathForNavigation, fillCollisionUnderneathForNavigation_)
 
 protected:
     // SetCollisionProfileName이 성공한 뒤 부른다(파생이 profile에 딸린 자기 상태를 고친다 — UE
@@ -1600,6 +1729,13 @@ protected:
     // 30.3절). 기본은 아무것도 하지 않는다.
     virtual void OnCollisionProfileNameSet() noexcept {
     }
+
+    // customPrimitiveData 편집과 실행 취소의 Apply다. 실행 중 값을 버리고 Render 다시 보내기를
+    // 미룬다(EngineRuntime 24.3.10절).
+    void OnCustomPrimitiveDataAssigned() noexcept;
+
+    // 실행 중 값을 버린다. Render 다시 보내기는 부르는 쪽이 표시한다.
+    void DropCustomPrimitiveDataOverride() noexcept;
 
     // 등록 때 이름을 해석한다: profile 값이면 body에 옮기고, 표에 없으면 경고를 한 번 남긴다
     // (CollisionProfileMissing — CollisionData 9절 CD2). 파생이 재정의하면 이것을 먼저 부른다.

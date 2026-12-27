@@ -1,6 +1,6 @@
 ## 37. 레벨 viewport(ST9b 상세 설계)
 
-상태: 개정 29(2026-12-26 — Realtime이 꺼진 viewport도 후처리와 설정이 바뀌면 다시 그림, 37.13절 4 STD358). 개정 28(2026-12-26 — lane 시작을 되풀이해 기다리던 셸 코드를 지움, 37.10절 1). 개정 27(2026-12-24 — 셰이더 캐시가 빈 첫 실행에서 렌더 lane 시작을 상한 없이 기다림, 37.10절 1). 개정 26(2026-12-22 — 툴바 항목과 보기 명령 묶기를 `EditorViewport` 공용으로 옮김, 37.12절 6). 개정 25(2026-12-22 — Inspector 컴포넌트 트리의 키 전달과 맞추기 요청, viewport Delete, 37.17절 5). 개정 24(2026-12-22 — 레벨을 닫으면 viewport가 옛 그림 대신 배경만 그림, 37.13절 4 STD299). 개정 23(2026-12-22 — 종료 때 기본 머티리얼까지 렌더러에서 빼고 lane을 기다림, 37.13절 5). 개정 21(2026-12-19 — 편집 World 시계가 프레임마다 실제 시간만큼 흐른다(UE `LEVELTICK_TimeOnly`의 시간 진행), 자동 노출 적응이 아주 느리던 것을 고침, 37.18절 STD278). 개정 20(2026-12-19 — Outliner에 키보드 초점이 있어도 선택에 쓰는 viewport 키(F·Q·W·E·R·Space·Ctrl+`)가 지금 viewport로 간다, 입력 상자는 글자 키를 삼킨다, 37.17절 STD276). 개정 19(2026-12-19 — 레벨을 연 직후 Cube가 하얗게 날아가던 것을 고침: 레벨 내용이 처음 준비된 프레임에 cut, 37.16절 STD236. 37.15절 2 읽는 때·4 시험 이름을 구현에 맞춤). 개정 18(2026-12-19 — 가운데 끌기 반전 설정·Outliner 더블클릭 포커스·원근 Frame Selected 여백, 37.15절 STD233–STD235). 개정 17(2026-12-19 — orbit pitch 부호를 UE대로 바로잡음: 위로 끌면 올려다본다, 37.11절). 개정 16(2026-12-19 — 배치한 Cube가 보이지 않던 것을 고침: 편집 World 프레임 끝 갱신, 37.14절 4b STD232. 격자 jitter 결정 번호를 STD231로 바로잡음 — STD227은 36장 기본 도형 원본). 개정 15(2026-12-19 — Lit에서 격자가 일렁이는 것을 고침: 합성 선 jitter 제거·깊이 de-jitter, 37.14절 4a STD231). 개정 14(2026-12-18 — 바닥 격자·축 표시·Show 메뉴를 앞당김, 37.14절). 개정 13(2026-12-18 — 그려진 장면 프레임이 타깃 내용 바뀜을 알려 창이 다시 제출, UI 툴킷 41.18절). 개정 12(2026-12-18 — 첫 배치에서 지은 툴바를 배치 전에 잼, 37.12절 6). 개정 11(2026-12-18 — ST9b4 세부 37.13절: 셸 viewport 장면 재료·STD214 마무리·loader 바깥 계약 키·프레임·바뀜 마커·다시 그리기·종료 순서·서비스 API·의존·시험, ST9b3 리뷰 반영). 개정 10(2026-12-18 — ST9b3 구현 세부 37.12절 11: 의존·셸 자리 패널 제거·툴바 공개·패널 재료·툴바 짓는 때·아이콘·배치 위치 거부·파괴 대기 제외). 개정 9(2026-12-18 — ST9b2 리뷰 반영 37.11절: 직교 끌기 확대 식·Ctrl 끌기·orbit 수정키·pitch 한계·직교 휠 칸마다·키 놓기·Tick 깨우기·커서 잠금 시점·유한 값 거부·의존). 개정 8(2026-12-18 — ST9b3 세부 37.12절: 서비스 view 등록부·공급자, 레벨 viewport 패널·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·배치 위치·Frame Selected bounds. 편집 World subsystem은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신). 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
+상태: 개정 31(2026-12-27 — 보기 모드와 표시 항목을 화면마다 쥐는 공용 부품, Show 메뉴의 Use Defaults와 Post Processing, 37.20절). 개정 30(2026-12-26 — 디버그 글자와 Show 메뉴의 Navigation, 37.19절). 개정 29(2026-12-26 — Realtime이 꺼진 viewport도 후처리와 설정이 바뀌면 다시 그림, 37.13절 4 STD358). 개정 28(2026-12-26 — lane 시작을 되풀이해 기다리던 셸 코드를 지움, 37.10절 1). 개정 27(2026-12-24 — 셰이더 캐시가 빈 첫 실행에서 렌더 lane 시작을 상한 없이 기다림, 37.10절 1). 개정 26(2026-12-22 — 툴바 항목과 보기 명령 묶기를 `EditorViewport` 공용으로 옮김, 37.12절 6). 개정 25(2026-12-22 — Inspector 컴포넌트 트리의 키 전달과 맞추기 요청, viewport Delete, 37.17절 5). 개정 24(2026-12-22 — 레벨을 닫으면 viewport가 옛 그림 대신 배경만 그림, 37.13절 4 STD299). 개정 23(2026-12-22 — 종료 때 기본 머티리얼까지 렌더러에서 빼고 lane을 기다림, 37.13절 5). 개정 21(2026-12-19 — 편집 World 시계가 프레임마다 실제 시간만큼 흐른다(UE `LEVELTICK_TimeOnly`의 시간 진행), 자동 노출 적응이 아주 느리던 것을 고침, 37.18절 STD278). 개정 20(2026-12-19 — Outliner에 키보드 초점이 있어도 선택에 쓰는 viewport 키(F·Q·W·E·R·Space·Ctrl+`)가 지금 viewport로 간다, 입력 상자는 글자 키를 삼킨다, 37.17절 STD276). 개정 19(2026-12-19 — 레벨을 연 직후 Cube가 하얗게 날아가던 것을 고침: 레벨 내용이 처음 준비된 프레임에 cut, 37.16절 STD236. 37.15절 2 읽는 때·4 시험 이름을 구현에 맞춤). 개정 18(2026-12-19 — 가운데 끌기 반전 설정·Outliner 더블클릭 포커스·원근 Frame Selected 여백, 37.15절 STD233–STD235). 개정 17(2026-12-19 — orbit pitch 부호를 UE대로 바로잡음: 위로 끌면 올려다본다, 37.11절). 개정 16(2026-12-19 — 배치한 Cube가 보이지 않던 것을 고침: 편집 World 프레임 끝 갱신, 37.14절 4b STD232. 격자 jitter 결정 번호를 STD231로 바로잡음 — STD227은 36장 기본 도형 원본). 개정 15(2026-12-19 — Lit에서 격자가 일렁이는 것을 고침: 합성 선 jitter 제거·깊이 de-jitter, 37.14절 4a STD231). 개정 14(2026-12-18 — 바닥 격자·축 표시·Show 메뉴를 앞당김, 37.14절). 개정 13(2026-12-18 — 그려진 장면 프레임이 타깃 내용 바뀜을 알려 창이 다시 제출, UI 툴킷 41.18절). 개정 12(2026-12-18 — 첫 배치에서 지은 툴바를 배치 전에 잼, 37.12절 6). 개정 11(2026-12-18 — ST9b4 세부 37.13절: 셸 viewport 장면 재료·STD214 마무리·loader 바깥 계약 키·프레임·바뀜 마커·다시 그리기·종료 순서·서비스 API·의존·시험, ST9b3 리뷰 반영). 개정 10(2026-12-18 — ST9b3 구현 세부 37.12절 11: 의존·셸 자리 패널 제거·툴바 공개·패널 재료·툴바 짓는 때·아이콘·배치 위치 거부·파괴 대기 제외). 개정 9(2026-12-18 — ST9b2 리뷰 반영 37.11절: 직교 끌기 확대 식·Ctrl 끌기·orbit 수정키·pitch 한계·직교 휠 칸마다·키 놓기·Tick 깨우기·커서 잠금 시점·유한 값 거부·의존). 개정 8(2026-12-18 — ST9b3 세부 37.12절: 서비스 view 등록부·공급자, 레벨 viewport 패널·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·배치 위치·Frame Selected bounds. 편집 World subsystem은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신). 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
 
 이 장은 셸 가운데의 레벨 viewport 자리("The level viewport will appear here.", 20장 STD157)를 실제 장면 화면으로 바꾼다. 범위는 다음과 같다.
 
@@ -49,7 +49,7 @@ picking·gizmo·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다 — [42장
 - `RenderSceneSubsystem::AttachConnection`은 늦게 붙여도 이미 있는 프리미티브를 다시 넣지 않는다. `WorldDesc::outerSubsystems`에 `RenderSceneEngineSubsystem`이 있으면 Initialize가 자동으로 붙인다(Engine 밖 World도 이 길을 쓸 수 있다).
 - 렌더 장면 연결(`RenderSceneConnection`)은 `Start`에서 `/Engine` 기본 머티리얼을 요청하고 Ready 전에는 packet을 만들지 않는다. 자원 캐시(`RenderSceneCaches`)는 `AssetManager&`와 호스트 `TextureRenderCache`를 받는다.
 - 에디터에는 에디터 패키지를 읽는 `AssetManager`가 없다(SP-AS5 — 런타임 세션, PF8a 시험 → PF8b → PF8c → SP-GM1 뒤, 2026-12-14 회신). 그래서 **SP-AS5 전에는 편집 World의 어떤 장면도 렌더러에 가지 않는다**(하늘도 없음).
-- 렌더러 view에는 편집 보기 모드(Unlit·Wireframe·Lighting Only 등)가 없다. `renderMode`(Raster·PathTracing)와 `renderPath`(Forward+·Deferred), `editorView` 마커만 있다. PathTracing view는 그리지 않고 Error만 낸다.
+- 렌더러 view에는 편집 보기 모드(Unlit·Wireframe·Lighting Only 등)가 없다. `renderMode`(Raster·PathTracing)와 `renderPath`(Forward+·Deferred), `editorView` 마커만 있다. PathTracing view는 광선을 추적할 수 있는 장치와 쿠킹에서만 그리고, 아니면 Error만 낸다(RayScene 10.1절).
 - RS14c 시험은 Inline lane, lane이 직접 만든 텍스처, UI 프레임 없음이었다. 셸의 Thread lane + UI 렌더 타깃 + 같은 프레임 UI 읽기는 ST9b1이 처음 시험한다.
 - Renderer·RendererShaders·WorldIntegration은 RocksStrata 호스트 폐포 밖이라 onRequest 행으로 `Load(EditorFramework)` 때 시작한다(16장 테이블). Freeze 전이라 셰이더 타입 등록은 된다.
 
@@ -132,7 +132,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 ### 37.7 UE와 다른 점
 
 1. 보기 모드는 렌더러 `RenderViewMode` 여섯(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — SP-RN6, 개정 8)이다. UE의 최적화·버퍼 시각화 보기 모드와 Lit Wireframe은 렌더러에 대응이 생길 때 넣는다. Path Tracing은 렌더러가 그리게 될 때 넣는다. Dynamic Channels는 대응 기능이 생길 때 넣는다. Performance and Scalability에는 Realtime만 있다. Show 하위 메뉴는 첫 항목과 함께 넣는다(ST9c).
-2. 편집 World 시계는 프레임마다 실제 프레임 시간만큼 흐른다(개정 21, 37.18절 STD278 — UE `LEVELTICK_TimeOnly`의 시간 진행). UE가 Realtime viewport에서 하는 `LEVELTICK_ViewportsOnly`의 Actor Tick(`ShouldTickIfViewportsOnly`)은 아직 없다 — viewport 전용 Tick이 생기면 맞춘다. 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기)은 Tick 없이 매 프레임 한다(37.14절 4b STD232). `EditorLevelSessionConfig::timeStep` 주석("편집 World는 viewport가 Tick한다, ST9b")을 이 결정에 맞게 고친다(ST9b3).
+2. 편집 World 시계는 프레임마다 실제 프레임 시간만큼 흐른다(개정 21, 37.18절 STD278 — UE `LEVELTICK_TimeOnly`의 시간 진행). UE가 Realtime viewport에서 하는 `LEVELTICK_ViewportsOnly`의 Actor Tick(`ShouldTickIfViewportsOnly`)은 아직 없다 — viewport 전용 Tick이 생기면 맞춘다. 화면을 맞추는 World subsystem만 `TickInEditor`로 돈다([엔진 런타임 16.9절](../EngineRuntime/16-Subsystems.ko.md) ERD202). 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기·파괴 정리)은 Tick 없이 매 프레임 한다(37.14절 4b STD232). `EditorLevelSessionConfig::timeStep` 주석("편집 World는 viewport가 Tick한다, ST9b")을 이 결정에 맞게 고친다(ST9b3).
 3. SP-AS5 전에는 장면이 없다(STD193).
 4. Realtime 설정은 ini 대신 편집기 설정(Settings)에 남는다(31장 규칙).
 5. 첫 판에서 뺀 것: Camera 메뉴의 Frame and Clip·near·far 평면, Settings의 Mouse Sensitivity·반전·제스처·Advanced Settings, viewport 카메라 위치의 레벨별 저장(UE는 viewport·레벨마다 저장한다), Realtime 밖의 viewport별 저장(UE `FLevelEditorViewportInstanceSettings`의 보기 종류·원근·직교 보기 모드·화각·카메라 속도 — 개정 8). 배치 분할(ST9c 이후)과 함께 다시 본다.
@@ -150,7 +150,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 | SP-AS5 | 에디터 에셋 소스 `EditorAssetSource`(35장 STD177 — AssetSystem 22장 개정 4: 셸은 소스 하나를 공유하고 `AssetManager`는 Engine마다 따로다. 셸 viewport의 `AssetManager`는 `CreateEngineAssetManager`로 만든다). 소스는 프로세스 안 cook-on-the-fly라 텍스처 mip·메시 버퍼가 온다 | 런타임 세션(AS5a–AS5f) | ST9b4 |
 | SP-AS6 | 개발 머티리얼 셰이더 공급(SP-AS5 소스가 주지 않음 — 그 전에는 렌더러가 머티리얼마다 엔진 기본 머티리얼로 그린다, Renderer RS0b) | 머티리얼 세션 | ST9b4 머티리얼 |
 | SP-RN6 | 편집 보기 모드(Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — UE `EViewModeIndex`)를 `ViewDesc`에 — 끝(`ViewDesc::viewMode`·`RenderViewMode`) | 렌더 세션 | ST9b3 View Modes |
-| SP-RN7 | Tryout Engine의 `RenderSceneEngineSubsystem`에 셸 공유 연결을 붙이는 hook(기본 맵 열기 전 — `Engine::Initialize` 안 `OnEngineReady` 전) | 런타임 세션 | ST10e |
+| SP-RN7 | 끝(`EngineLoopHooks::OnSubsystemsReady` — [53장](53-TryoutViewport.ko.md) STD381). Tryout Engine의 `RenderSceneEngineSubsystem`에 셸 공유 연결을 붙이는 hook(기본 맵 열기 전 — `Engine::Initialize` 안 `OnEngineReady` 전) | 런타임 세션 | ST10e |
 
 ### 37.9 개정 이력
 
@@ -165,6 +165,8 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 | 19 | 2026-12-19 | 37.16절: view가 World에 걸린 뒤 렌더 캐시 로드·업로드가 처음 다 끝난 프레임의 view에 cut(STD236 — UE는 맵을 동기로 읽어 첫 프레임에 내용이 있다, 사용자 보고 "큐브가 맨처음에 매우 밝게 빛나"). 37.15절 2 설정 읽는 때(시작·Sync 알림)·없을 때 Warning 한 번, 4 시험 이름을 구현에 맞춤 |
 | 20 | 2026-12-19 | 37.17절: Outliner가 처리하지 않은 키 중 선택에 쓰는 viewport 명령(Frame Selected — UE 레벨 에디터 범위, 선택·변환 모드(Q·W·E·R)·순환·좌표계 — 사용자 요청으로 UE보다 넓힘)을 지금 viewport가 받는다(STD276 — 사용자 보고 "더블클릭으로 포커스한 뒤 W·E·R이 viewport를 눌러야만 된다"). `EditableText`가 글자를 만드는 누름을 삼킨다(UE `HandleKeyDown` — 입력 상자에서 치는 글자가 명령을 부르지 않게) |
 | 21 | 2026-12-19 | 37.18절: 편집 World 시계를 프레임마다 실제 프레임 시간만큼 진행한다(STD278 — 사용자 보고 "뷰를 조작하지 않아도 어두워지는데 매우 느리게 어두워진다"). 원인: 편집 World가 Tick하지 않아 `LastStep` delta가 0이고, view delta가 최소 프레임 시간(0.0005초)으로 올라가 노출 적응이 실제의 약 1/33로 흘렀다. `World::UpdateEditorFrame(realDeltaSeconds)`, `EditorLevelSession::UpdateWorldFrame(realDeltaSeconds)`, 셸 장면 hook이 단조 시계로 잰다. 37.7절 2 갱신 |
+| 31 | 2026-12-27 | 37.20절: 보기 모드와 표시 항목을 화면마다 쥐는 공용 부품 `EditorViewportDisplay`, Show 메뉴의 Use Defaults와 Post Processing. Tryout 게임 화면의 툴바도 같은 부품을 쓴다(53.5절) |
+| 30 | 2026-12-26 | 37.19절: 편집 World의 디버그 글자(STD377), Show 메뉴의 Navigation(STD378). 공급자에 `OnWorldFrameStarting`, viewport에 `SetOnCameraChanged`, 투영에 `ViewProjection()`, 툴바 대상에 추가 표시 명령 |
 | 29 | 2026-12-26 | 37.13절 4 STD358: 후처리 볼륨이나 설정이 바뀌면 Realtime이 꺼진 viewport도 다시 그림(원격 접속에서 머티리얼 미리보기의 후처리 끄기가 보이지 않아 찾음) |
 | 28 | 2026-12-24 | 37.10절 1: 셰이더 묶음 교체를 장면 프레임도 받음 — UI 프레임만 받아, 창이 바뀌지 않는 동안 숨은 타깃만 그리는 썸네일이 새로 컴파일한 머티리얼 묶음을 끝내 받지 못했다 |
 | 28 | 2026-12-26 | 37.10절 1: lane이 시작 대기를 실패로 보지 않으므로 셸의 되풀이 대기를 지움 |
@@ -268,7 +270,7 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
    - 입력: 카메라, view id, 물리 크기, 출력 handle, `frameIndex`, `cut`, `editorView`. 크기가 0이거나 handle이 비었으면 거짓(view 없음 — STD198).
    - 채움: 위치·회전, 투영, 수평 화각(라디안), `renderSize`·`bufferSize`·`outputTargetSize` = 크기, `outputTarget` = handle slot. 직교는 `orthoWidth` = 확대 ÷ 7500 × 폭이고, 렌더러가 음수 near를 받지 않으므로 카메라를 앞의 반대로 1048576 cm 물리고 near 0·far 2097152 cm로 둔다(카메라 앞뒤가 다 보인다 — UE 직교 near가 음수인 것과 같은 꼴).
    - 렌더러 설정(`FillEditorViewSettings`)과 시간 칸은 부르는 쪽이 채운다(시험은 설정 없이 돈다 — 편집 World 시계는 37.7절 2).
-   - 물리 크기 `EditorViewportPixelSize(배치 크기, 배율)`: 축마다 크기 × 배율을 반올림(0.5 올림)한다. 배율은 요소 배치 변환의 축 길이다(창 DPI·배치 배율이 들어 있다). 음수·유한하지 않으면 0이다.
+   - 물리 크기 `SceneViewPixelSize(배치 크기, 배율)`: 축마다 크기 × 배율을 반올림(0.5 올림)한다. 배율은 요소 배치 변환의 축 길이다(창 DPI·배치 배율이 들어 있다). 음수·유한하지 않으면 0이다.
 5. **Frame Selected 틀 `FrameEditorViewportBox`**(같은 헤더 — EVC `FocusViewportOnBox`, 바로 옮김).
    - 반경 = max(bounds 반 크기 길이, 10 cm — `MinimumFocusRadius`).
    - 원근: 폭 ÷ 높이가 1보다 크면 반경 × 그 비. 거리 = 반경 ÷ tan(화각 ÷ 2). LookAt = 중심, 위치 = 중심 − 앞 × 거리. 회전은 그대로다.
@@ -465,7 +467,7 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
    - 조작: `EditorViewportNavigation::SetInvertMiddleMousePan(bool)`·`InvertMiddleMousePan()`. 원근 가운데 끌기(orbit 아님)의 이동이 × −1이다. 직교·orbit 평행 이동·왼쪽+오른쪽 평행 이동은 그대로다(UE와 같다).
    - 레벨 viewport 패널은 config 문맥이 있으면 시작할 때와 Sync 알림(`OnSynced`)마다 값(`FindSettings`)을 읽어 조작에 넣는다(설정 값은 Sync에서만 바뀐다 — 프레임마다 읽지 않는다). 패널이 부서질 때 알림을 뗀다. config 문맥이 없으면(셸 밖 시험) 읽지 않고 기본 끔이다. 문맥에 struct가 등록되지 않았으면 Warning 한 번 뒤 끔이다(조용히 기본으로 가지 않는다).
 3. **Outliner 더블클릭 포커스(STD234).**
-   - `EditorLevelSession::RequestFrameSelection()`(개정 25 — 앞의 `LevelViewportTracker::FrameSelectionInAll()`을 대신한다): 레벨 viewport 패널마다 지금 선택의 상자(37.12절 8)에 맞춘다. 패널이 없으면 아무 일도 없다.
+   - `EditorWorldSource::RequestFrameSelection()`(개정 25 — 앞의 `LevelViewportTracker::FrameSelectionInAll()`을 대신한다): 레벨 viewport 패널마다 지금 선택의 상자(37.12절 8)에 맞춘다. 패널이 없으면 아무 일도 없다.
    - `OutlinerView::SetViewports(LevelViewportTracker*)`(LevelEditor 모듈이 패널을 만들 때 넣는다 — 모듈 수명). Actor 줄(World 줄이 아니고 모델 항목인 키) 더블클릭은 `RequestFrameSelection()`이다(첫 누름이 이미 그 줄을 골랐다 — UE도 고른 Actor들로 맞춘다). tracker가 없으면 Warning 없이 아무 일도 없다(셸 밖 시험 — 패널 없음과 같다).
 4. **원근 Frame Selected 여백(STD235 — UE와 다름).**
    - UE `FocusViewportOnBox`는 bounds 구(반경 = |extent|)가 viewport 높이에 꼭 맞는 거리(반경 × 가로세로비(>1일 때) / tan(가로 화각/2))로 간다. 여백이 없어 넓은 viewport에서 100 cm Cube 앞면이 높이의 약 74%를 채운다(Rocks도 같았다 — 2026-12-19 캡처, 가로세로비 2.64). 사용자 보고("너무 가까이 포커싱됨. 답답함")로 Rocks는 그 거리에 `EditorViewportFocusPadding` = 1.5를 곱한다(구 지름이 짧은 축의 약 2/3 — 같은 Cube 앞면이 약 45%).
@@ -508,6 +510,9 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
      - 판정: `RenderSceneConnection::IsWaitingForMaterialShaders`. 쓰이는 머티리얼 가운데 자원은 Ready이고 묶음이 기다림인 것이 있으면 참이다. 실패한 묶음은 기다림이 아니다.
      - `ShellSceneRendering::IsContentLoading`이 이 판정을 함께 본다. 그래서 내용 대기 cut은 제 머티리얼이 처음 그려지는 프레임에 켜지고, self-test 캡처도 그때까지 기다린다.
      - 컴파일이 끝난 것은 packet의 바뀜이 아니다. 기다리는 동안과 끝난 첫 프레임에 모든 view 공급자에 `NotifyContentChanged`를 보내 다시 그린다. Realtime이 꺼진 viewport도 제 머티리얼로 바뀐다. `ShellSceneConnection::HasPendingWork`도 참이라 유휴 대기가 짧다.
+     - STD391 그릴 장면이 없어도 새 셰이더를 채택하게 한다(2026-12-27). 렌더 lane은 장면이나 UI 프레임을 받을 때만 새 묶음을 채택한다. 머티리얼 편집기에 평면 미리보기만 보이고 레벨 viewport가 가려져 있으면 보낼 장면이 없고 창도 바뀌지 않아, 그 미리보기가 새 묶음을 끝없이 기다렸다.
+       - `RenderSceneConnection::ShaderLibraryRevision`이 공급자의 라이브러리 순번을 돌려준다. `ShellSceneRendering`은 마지막으로 보낸 프레임의 순번과 다르면 실을 것이 없어도 프레임을 하나 보낸다. 순번마다 한 번이라 STD202의 건너뛰기는 그대로다.
+       - EditorTests `ShellSceneRenderingSendsNewShaders`: World도 view도 없는 연결에서 순번이 오를 때마다 프레임이 정확히 하나 나가는지 본다.
      - 다시 저장한 머티리얼의 새 판이 묶음을 기다리는 동안에도 참이다(2026-12-26). 새 판을 기다리는 동안에는 옛 판을 그리므로 장면의 바뀜이 없다. 그러나 렌더 lane은 프레임을 받을 때만 새 묶음을 채택한다. 프레임을 보내지 않으면 화면에 다른 움직임이 있을 때까지 새 판이 나타나지 않는다.
 5. **시험.**
    - EngineTests: 묶음 상태(기다림·실패·모름·게시)마다 `IsWaitingForMaterialShaders`를 본다.
@@ -551,10 +556,48 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
 1. **원인.** 편집 World는 Tick하지 않아(37.7절 2) 시계가 멈춰 있고 `World::LastStep().unscaledDeltaSeconds`가 0이다. 장면 연결이 view delta를 `ClampGameFrameSeconds(LastStep delta) × timeScale`로 채운다(RenderSceneConnection). 그래서 0이 최소 프레임 시간(WorldSettings `minUndilatedFrameTime` 기본 0.0005초)으로 올라간다. 자동 노출 적응(UE `ComputeEyeAdaptation`과 같은 식)이 프레임마다 0.0005초씩만 흘러, 60 fps에서 실제의 약 1/33 속도였다. 빈 레벨에서 스스로 빛나는 Cube(M_DefaultSurface — 렌더가 DefaultLit으로 바꿀 예정)를 놓으면 노출이 아주 천천히 내려가는 것이 보였다. 머티리얼 시간 노드도 같은 까닭으로 멈춰 있었다.
 2. **UE 확인(5.8).** `UEditorEngine::Tick`이 편집 World를 매 프레임 `World()->Tick(TickType, DeltaSeconds)`로 돌린다. Realtime viewport가 있으면 `LEVELTICK_ViewportsOnly`, 없으면 `LEVELTICK_TimeOnly`다(EditorEngine.cpp 1958–1966). 두 종류 모두 World 시간(`TimeSeconds`·`RealTimeSeconds`·`DeltaTimeSeconds`)을 진행한다. view의 시간은 그 World 시간이다.
 3. **STD278 — 편집 World 시계를 프레임마다 진행한다.**
-   - `World::UpdateEditorFrame(double realDeltaSeconds)`: Tick 밖 프레임 끝 갱신 앞에 WorldSettings 값 다시 읽기(Tick과 같은 순서 — 시간 범위가 먼저 선다) → `clock_.Advance(realDeltaSeconds)` → `lastStep_`를 그 계획으로 둔다. Tick 함수·고정 스텝·물리·파괴 정리는 하지 않는다(UE `LEVELTICK_TimeOnly`). 고정 스텝 수는 계획에 남지만 아무도 돌리지 않는다. 그 뒤 지금처럼 미룬 편집 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기다. 음수·비유한 delta는 시계가 InvalidArgument로 거부하고 프레임 끝 갱신도 하지 않는다(오류를 돌려준다).
+   - `World::UpdateEditorFrame(double realDeltaSeconds)`: Tick 밖 프레임 끝 갱신 앞에 WorldSettings 값 다시 읽기(Tick과 같은 순서 — 시간 범위가 먼저 선다) → `clock_.Advance(realDeltaSeconds)` → `lastStep_`를 그 계획으로 둔다. Tick 함수·고정 스텝·물리는 하지 않는다(UE `LEVELTICK_TimeOnly`). 파괴 정리는 2026-12-25부터 한다(엔진 런타임 16.9절). 고정 스텝 수는 계획에 남지만 아무도 돌리지 않는다. 그 뒤 지금처럼 미룬 편집 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기다. 음수·비유한 delta는 시계가 InvalidArgument로 거부하고 프레임 끝 갱신도 하지 않는다(오류를 돌려준다).
    - `EditorLevelSession::UpdateWorldFrame(double realDeltaSeconds)`: 그대로 넘긴다.
    - 셸 장면 hook(`EditorFrameworkModule` `SetPreDrawUpdate`): 단조 시계(`platform::MonotonicNanoseconds`)로 앞 hook과의 사이를 재서 넘긴다. 첫 hook은 0이다. 긴 멈춤(유휴·모달) 뒤의 큰 delta는 게임 프레임 시간 최대(`maxUndilatedFrameTime` 기본 0.4초)가 view delta를 자른다(UE `FixupDeltaSeconds`와 같은 자리).
    - Realtime 여부와 관계없이 진행한다(UE도 TimeOnly로 진행한다). Realtime이 꺼진 viewport는 그리지 않을 뿐이다.
 4. **시험.**
    - EngineTests(World): `UpdateEditorFrame(0.125)` 두 번 뒤 `Clock().UnscaledTimeSeconds()`가 0.25, `LastStep().unscaledDeltaSeconds`가 0.125, Tick 함수가 불리지 않는다. 음수 delta는 InvalidArgument이고 시계가 그대로다.
    - 화면: 빈 레벨에 Cube를 놓고 입력 없이 0.7초·3초·6초 뒤 캡처해 노출이 몇 초 안에 자리 잡는지 본다(UE 기본 속도 — 어두워짐 SpeedDown 1, 밝아짐 SpeedUp 3).
+
+### 37.19 디버그 글자와 Navigation 표시(개정 30)
+
+편집 World도 `DrawDebugString`과 navmesh 글자를 모은다(EngineRuntime 45장, Navigation 9장). 그런데 레벨 viewport에는 글자를 그리는 쪽이 없었고, navmesh 표시는 콘솔로만 켤 수 있었다.
+
+1. **UE 확인(5.8).**
+   - 디버그 글자: `DrawDebugString`은 `AHUD`가 그리므로 게임 화면에만 보인다. 편집 viewport의 글자(navmesh 번호 등)는 `UDebugDrawService`가 viewport의 Canvas에 그린다.
+   - Navigation: show flag `Navigation`이고 메뉴의 글은 "Navigation"이다. "Show Navigation"은 단축키 목록에 나오는 명령 이름이다. 메뉴 항목에는 툴팁이 없다. 기본 단축키는 P다(`EditorShowFlags.cpp:67`). Show 메뉴의 Common Show Flags에 있다.
+2. **STD377 — 레벨 viewport가 편집 World의 디버그 글자를 모두 보인다.** Rocks는 두 가지 글자를 `DebugTextSubsystem` 하나로 모으므로 나누지 않는다. `DrawDebugString`이 편집 화면에도 보이는 것은 UE와 다르다(11장 차이표). 편집 중 스크립트와 컴포넌트가 낸 글자를 볼 수 있다.
+   - `LevelViewportDebugTexts`가 UiWorld의 `DebugTextLayer`를 들고 있다. 패널은 이 Element를 viewport와 같은 자리에 놓는다. 장면 위, gizmo 가이드와 안내 글 아래다. 포인터는 받지 않는다.
+   - 한 차례 안에서 창의 배치와 그리기 기록이 먼저 끝나고, 그다음 World를 갱신하고 장면을 그린다. 그래서 장면을 그린 뒤에 글자를 옮기면 다음 프레임에 보인다. 글자는 창을 배치할 때 그때의 카메라와 물리 픽셀 크기로 놓는다. 입력과 프레임 타이머가 배치보다 앞이므로 장면과 같은 카메라다.
+   - 다시 놓는 때는 둘이다. 카메라가 바뀌었을 때(`EditorViewportView::SetOnCameraChanged`)와 장면을 그렸을 때(`OnSceneViewDrawn`)다. 뒤의 것은 다음 배치에서 놓는다. 그 World 프레임에서 새로 나온 글자는 한 프레임 뒤에 보인다.
+   - 행렬은 `EditorViewportProjection::ViewProjection()`이다. `WorldToPixel`과 같은 자리를 낸다.
+   - 글자 크기는 모니터 배율을 따른다(`textScale` = 논리 픽셀당 물리 픽셀).
+   - 보인 것으로 세는 일(`DebugTextSubsystem::NoteShown`)은 모든 창의 배치가 끝나고 World 프레임을 갱신하기 직전이다. 공급자에 `OnWorldFrameStarting`을 더하고 셸이 부른다. 갱신 뒤에 세면 그 갱신에서 새로 나온 글자까지 보인 것이 되어 한 번도 보이지 않고 사라진다. 한 프레임에 여러 번 세어도 결과가 같다.
+   - Realtime이 꺼진 viewport의 글자는 장면을 다시 그릴 때만 바뀐다(UE와 같다). 레벨이 바뀌면 글자를 지운다. 같은 오류가 이어지면 처음 한 번만 Warning이다.
+3. **STD378 — Show 메뉴의 Navigation은 CVar `navigation.draw`를 뒤집는다.** navmesh 표시는 World가 아니라 설정 문맥의 값이다(ND73). 그래서 모든 레벨 viewport가 함께 바뀐다. UE는 viewport마다 따로다(11장 차이표).
+   - 명령은 셋 "LevelEditor"의 `LevelEditorToggleNavigationCommand`다. 글과 단축키 P는 UE와 같다. 툴팁 "Show Navigation"은 Grid의 "Show Grid"처럼 Rocks가 더한 것이다. "EditorViewport" 셋의 P는 에셋 미리보기의 후처리 전환이고 레벨 viewport는 그 명령을 묶지 않으므로 겹치지 않는다. Outliner에는 묶지 않는다.
+   - `LevelNavigationDisplay`가 셸 설정 문맥에 콘솔 입력으로 넣는다. 값은 다음 Sync에 들고 저장하지 않는다. 변수가 없는 빌드에서는 항목이 꺼진다.
+   - 값이 바뀌면 Sync 알림에서 다시 그린다. 콘솔에서 바꿔도 같다.
+   - 툴바 대상(`EditorViewportToolbarTarget`)에 `showCommands`·`showFlags`를 더한다. Show 메뉴가 Grid 뒤에 체크 항목으로 넣는다. 에셋 미리보기에는 없다.
+4. **시험.**
+   - EditorTests: 등록부의 World 프레임 알림, 카메라 바뀜 알림, 투영 행렬과 픽셀(원근·직교 보기 종류마다), 글자 자리·배율·카메라 뒤·세는 때·지우기(`LevelViewportDebugTexts`), 변수 뒤집기(`LevelNavigationDisplay`), 툴바 대상과 꺼진 항목(`LevelViewportPanel`).
+   - self-check: Navigation 명령이 셸 문맥에서 변수를 찾는다. Show 메뉴 캡처로 항목을 본다.
+
+### 37.20 화면마다의 보기 모드와 표시 항목(개정 31)
+
+Tryout 게임 화면도 보기 모드와 표시 항목을 고른다([53.5d절](53-TryoutViewport.ko.md)). 카메라가 있는 편집 viewport와 카메라가 없는 게임 화면이 같은 메뉴를 쓰도록 표시 값만 떼어 낸다.
+
+1. **`EditorViewportDisplay`**(EditorViewport public)는 보기 모드, 시각화, 표시 항목을 읽고 바꾸는 인터페이스다. `EditorViewportView`와 `EditorViewportDisplayState`(값만 쥔다)가 구현한다. 보기 모드와 시각화는 한쪽을 고르면 다른 쪽이 꺼진다. 이 규칙은 `EditorViewportDisplayMode` 한 곳에 있다.
+2. **`EditorViewportShowFlags`**는 끌 수 있는 후처리 효과 아홉이다: Color Grading, Depth of Field, Eye Adaptation, Grain, Lens Distortion, Lens Flares, Motion Blur, Scene Color Fringe, Vignette. 끈 효과만 `ViewDesc`의 자기 칸을 끈다. 켠 항목은 공급자가 이미 끈 칸을 켜지 않는다.
+   - 편집 화면의 처음 값은 Motion Blur만 꺼짐이다(UE 에디터 기본값과 같다). 게임 화면은 모두 켜짐이다.
+3. **Show 메뉴**의 차례는 UE와 같다: `Use Defaults`, `Common Show Flags`(Grid, Navigation), `All Show Flags`의 `Post Processing` 하위 메뉴.
+   - `Use Defaults`는 메뉴에 있는 모든 항목을 처음 값으로 돌린다. 레벨 viewport에서는 Grid를 켜고 Navigation을 끈다. 누른 뒤 Sync 전에 다시 눌러도 결과가 같다(`LevelNavigationDisplay::SetShown`).
+   - 에셋 미리보기에는 `Use Defaults`가 없다(UE도 레벨 viewport의 명령이다). 편집기가 앞에 넣은 묶음(`SetShowMenu`)이 맨 위에 온다.
+4. 묶는 함수: 명령은 `MapEditorViewportDisplayCommands`, 툴바 콤보는 `AppendEditorViewportDisplayCombos`다.
+5. 값은 저장하지 않는다. UE는 viewport 배치와 함께 저장한다. 배치를 저장할 때 함께 넣는다.
+6. **시험**(EditorTests): 항목마다 view의 자기 칸 하나만 끔, 켠 항목이 꺼진 칸을 켜지 않음, 보기 모드와 시각화가 서로를 끔, 바뀔 때만 알림, 처음으로 돌리기(`EditorViewportDisplay`), Navigation 끄기(`LevelNavigationDisplay`).

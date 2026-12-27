@@ -4,6 +4,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
@@ -89,6 +90,11 @@ TerrainProxy::SetMaterialParameter(const TerrainMaterialParameterValue& value) n
                 target.SyncMaterialParameters(materialParameterRevision_);
             }
         });
+    }
+
+    if (auto* subsystem = sameValue ? nullptr : world.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->ProxyMaterialParameterChanged(Handle(), value, sameKind, previous,
+                                                 materialParameterRevision_);
     }
 
     return Result<void>::Success();

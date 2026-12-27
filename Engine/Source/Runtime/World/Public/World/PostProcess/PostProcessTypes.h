@@ -61,6 +61,22 @@ enum class DynamicGlobalIlluminationMethod : uint8 {
     RayTraced ROCKS_ENUMERATOR(DisplayName = "Ray Traced")
 };
 
+// Radia의 하드웨어 광선이 맞은 자리의 조명 방식이다(UE ELumenRayLightingModeOverride —
+// Docs/Design/RayScene 8.4.8절). 순서는 렌더러의 RadiaRayLightingMode와 같다.
+ROCKS_ENUM()
+enum class RadiaRayLightingMode : uint8 {
+    Default ROCKS_ENUMERATOR(DisplayName = "Project Default"),
+    SurfaceCache ROCKS_ENUMERATOR(DisplayName = "Surface Cache",
+                                  Help = "Fastest. Surfaces look as detailed as their surface "
+                                         "cache."),
+    HitLightingForReflections
+    ROCKS_ENUMERATOR(DisplayName = "Hit Lighting for Reflections",
+                     Help = "Evaluate materials and lights where reflection rays hit."),
+    HitLighting ROCKS_ENUMERATOR(DisplayName = "Hit Lighting",
+                                 Help = "Evaluate materials and lights where the rays of the "
+                                        "global illumination and the reflections hit. Slowest.")
+};
+
 // 반사 방식이다(UE EReflectionMethod). None이면 반사 캡처와 하늘만 쓴다.
 ROCKS_ENUM()
 enum class ReflectionMethod : uint8 {

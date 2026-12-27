@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Merge/TerrainMergeHeightAlpha.h"
+#include "../Patch/TerrainPatchInputs.h"
 #include "TerrainEditDataInternal.h"
 
 #include <Core/Assert.h>
@@ -14,8 +15,8 @@ namespace rocks {
 
 namespace {
 
-// component의 edit layer 데이터다. Create가 모든 묶음 layer의 데이터가 있음을 확인했고, 묶음이
-// 바뀌면 다시 만든다는 계약이므로 없으면 계약 위반이다.
+// component의 edit layer 데이터다. Create가 데이터를 저장하는 layer의 데이터가 있음을 확인했고,
+// 묶음이 바뀌면 다시 만든다는 계약이므로 없으면 계약 위반이다.
 const TerrainEditLayerData& ReadLayerData(const TerrainEditComponent& component,
                                           const Guid& layerGuid) noexcept {
     const TerrainEditLayerData* layer = component.data->FindLayer(layerGuid);
@@ -66,8 +67,8 @@ Result<TerrainEditAccess> TerrainEditData::ReadHeights(const Guid& layerGuid,
                                                        const TerrainVertexRect& rect,
                                                        Span<uint16> out) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
-    if (FindLayerState(layerGuid) == nullptr) {
-        return ReadResult::Failure(ErrorCode::InvalidArgument);
+    if (const ErrorCode refused = CheckStoredLayer(layerGuid); refused != ErrorCode::None) {
+        return ReadResult::Failure(refused);
     }
 
     if (auto valid = ValidateRect(rect, out.Size()); !valid) {
@@ -84,8 +85,8 @@ Result<TerrainEditAccess> TerrainEditData::ReadHeightAlpha(const Guid& layerGuid
                                                            const TerrainVertexRect& rect,
                                                            Span<uint16> out) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
-    if (FindLayerState(layerGuid) == nullptr) {
-        return ReadResult::Failure(ErrorCode::InvalidArgument);
+    if (const ErrorCode refused = CheckStoredLayer(layerGuid); refused != ErrorCode::None) {
+        return ReadResult::Failure(refused);
     }
 
     if (auto valid = ValidateRect(rect, out.Size()); !valid) {
@@ -103,8 +104,12 @@ Result<TerrainEditAccess> TerrainEditData::ReadWeights(const Guid& layerGuid,
                                                        const TerrainVertexRect& rect,
                                                        Span<uint8> out) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
-    if (FindLayerState(layerGuid) == nullptr || layerInfo.IsNull()) {
+    if (layerInfo.IsNull()) {
         return ReadResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (const ErrorCode refused = CheckStoredLayer(layerGuid); refused != ErrorCode::None) {
+        return ReadResult::Failure(refused);
     }
 
     if (auto valid = ValidateRect(rect, out.Size()); !valid) {
@@ -150,9 +155,10 @@ Result<TerrainEditAccess> TerrainEditData::ReadMergedWeights(const AssetId& laye
     }));
 }
 
-Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layerGuid,
-                                                               const TerrainVertexRect& rect,
-                                                               Span<uint16> out) const noexcept {
+Result<TerrainEditAccess>
+TerrainEditData::ReadCombinedHeights(const Guid& layerGuid, const TerrainVertexRect& rect,
+                                     Span<uint16> out,
+                                     const TerrainPatchSet* patches) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
     usize selected = layers_.Size();
     for (usize index = 0; index < layers_.Size(); ++index) {
@@ -175,12 +181,9 @@ Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layer
         static_cast<usize>(componentSizeQuads_ + 1) * static_cast<usize>(componentSizeQuads_ + 1);
     Array<uint16> zeroAlpha(TerrainAllocator());
     Array<TerrainHeightMergeLayer> mergeLayers(TerrainAllocator());
+    TerrainPatchInputs patchInputs(patches);
     Array<uint16> combined(TerrainAllocator());
     Array<int32> touched(TerrainAllocator());
-    if (auto resized = mergeLayers.TryResize(selected + 1); !resized) {
-        return ReadResult::Failure(resized.Error());
-    }
-
     bool outOfMemory = false;
     ForEachTouched(rect, TouchOrder::RowMajor,
                    [&](int32 componentIndex, const LocalRect&) noexcept {
@@ -198,21 +201,37 @@ Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layer
 
     for (usize slot = 0; slot < touched.Size(); ++slot) {
         const TerrainEditComponent& component = components_[static_cast<usize>(touched[slot])];
+        mergeLayers.Clear();
+        // sectionBase는 칸 키의 배수다(Create가 확인했다).
+        patchInputs.Begin(IntVec2(component.sectionBase.x / componentSizeQuads_,
+                                  component.sectionBase.y / componentSizeQuads_),
+                          vertexCount);
         for (usize index = 0; index <= selected; ++index) {
             const TerrainEditLayerState& state = layers_[index];
+            if (!state.storesData) {
+                if (auto added = patchInputs.AddHeights(state, mergeLayers); !added) {
+                    return ReadResult::Failure(added.Error());
+                }
+
+                continue;
+            }
+
             const TerrainEditLayerData& data = ReadLayerData(component, state.layerGuid);
-            TerrainHeightMergeLayer& layer = mergeLayers[index];
             auto alpha = terrain_merge_height_alpha::HeightAlphaInput(
                 state.heightBlendMode, data.heightAlpha.View(), vertexCount, zeroAlpha);
             if (!alpha) {
                 return ReadResult::Failure(alpha.Error());
             }
 
+            TerrainHeightMergeLayer layer;
             layer.heights = data.heights.View();
             layer.heightAlpha = alpha.Value();
             layer.blendMode = state.heightBlendMode;
             layer.alpha = state.heightAlpha;
             layer.visible = state.visible;
+            if (auto added = mergeLayers.TryPushBack(layer); !added) {
+                return ReadResult::Failure(added.Error());
+            }
         }
 
         const Span<uint16> output = combined.View().Mid(slot * vertexCount, vertexCount);

@@ -1,11 +1,11 @@
-#include "../Editing/ElementInput.h"
-#include "../Editing/LabelPool.h"
 #include "TimeNavigation.h"
 #include "TimePixels.h"
 #include "TrackItemDrag.h"
 #include "TrackLaneMetrics.h"
 #include "TrackSnap.h"
 
+#include <ToolElements/Editing/ElementInput.h>
+#include <ToolElements/Editing/LabelPool.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Curves/CurveIcons.h>
@@ -25,9 +25,9 @@ namespace {
 constexpr LogCategory LogTrackInput{"ToolElements.Time"};
 // 키 그림 밖으로 이만큼까지 잡힌다.
 constexpr float KeyHitMargin = 2;
-// 막대 끝 손잡이는 막대 폭의 이 비율을 넘지 않는다.
 // 붙었다고 보는 거리(픽셀)다.
 constexpr double SnappedTolerance = 0.5;
+// 막대 끝 손잡이는 막대 폭의 이 비율을 넘지 않는다.
 constexpr float GripFraction = 0.25f;
 // 프레임이 없을 때 한 칸 옮기기가 보이는 폭에서 차지하는 비율이다.
 constexpr double NudgeFraction = 0.01;

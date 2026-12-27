@@ -3,7 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <World/Physics/ConvexHullPoints.h>
-#include <WorldIntegration/Physics/SimpleShapeElements.h>
+#include <WorldIntegration/Physics/SimpleCollisionShapes.h>
 
 // 단순 충돌 원소 읽기다(Docs/Design/PhysicsModule 7.1.26·7.1.30·9.3절).
 namespace rocks {
@@ -51,17 +51,6 @@ namespace {
     BodyShapeElement element = BodyShapeElement::Convex(Move(points.Value()));
     element.cooked = Move(shape);
     return out.TryPushBack(WithShapeFlags(element, convex));
-}
-
-template <class Shape>
-Result<void> AppendShapes(const Array<Shape>& shapes, Array<BodyShapeElement>& out) noexcept {
-    for (const Shape& shape : shapes) {
-        if (auto added = out.TryPushBack(MakeBodyShapeElement(shape)); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
 }
 
 } // namespace
@@ -149,30 +138,12 @@ Result<void> ReadSimpleCollisionElements(const SimpleCollision& collision,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const usize elements = collision.spheres.Size() + collision.boxes.Size() +
-                           collision.capsules.Size() + collision.taperedCapsules.Size() +
-                           collision.cylinders.Size() + convexes;
-    if (auto reserved = out.TryReserve(out.Size() + elements); !reserved) {
+    const usize primitives = collision.ElementCount() - collision.convexes.Size();
+    if (auto reserved = out.TryReserve(out.Size() + primitives + convexes); !reserved) {
         return reserved;
     }
 
-    if (auto added = AppendShapes(collision.spheres, out); !added) {
-        return added;
-    }
-
-    if (auto added = AppendShapes(collision.boxes, out); !added) {
-        return added;
-    }
-
-    if (auto added = AppendShapes(collision.capsules, out); !added) {
-        return added;
-    }
-
-    if (auto added = AppendShapes(collision.taperedCapsules, out); !added) {
-        return added;
-    }
-
-    if (auto added = AppendShapes(collision.cylinders, out); !added) {
+    if (auto added = AppendPrimitiveCollisionShapes(collision, out); !added) {
         return added;
     }
 

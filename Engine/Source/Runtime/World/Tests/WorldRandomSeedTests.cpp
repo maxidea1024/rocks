@@ -174,6 +174,31 @@ TEST(WorldRandomSeed_RespawnedActorsFollowTheirOwnOrder) {
     CHECK(first.world->RandomSeedOf(one) != first.world->RandomSeedOf(spawned));
 }
 
+// 저장하지 않는 Actor(SpawnParams::transient)는 만드는 때가 카메라와 화면에 달려 있다. 게임 중
+// Spawn 순번을 밀지 않아야 다른 Actor의 난수가 실행마다 같다.
+TEST(WorldRandomSeed_TransientActorsDoNotShiftSpawnedActors) {
+    Fixture first(uint64{7});
+    Fixture second(uint64{7});
+    REQUIRE(first.registered && second.registered);
+    SpawnParams transient;
+    transient.transient = true;
+    REQUIRE(first.world->SpawnActor<SeedActor>(transient));
+    const ObjectHandle spawned = first.Spawn();
+    REQUIRE(first.world->SpawnActor<SeedActor>(transient));
+    const ObjectHandle next = first.Spawn();
+    const ObjectHandle otherSpawned = second.Spawn();
+    const ObjectHandle otherNext = second.Spawn();
+    REQUIRE(!spawned.IsNull() && !next.IsNull() && !otherSpawned.IsNull() && !otherNext.IsNull());
+    CHECK(first.world->RandomSeedOf(spawned) == second.world->RandomSeedOf(otherSpawned));
+    CHECK(first.world->RandomSeedOf(next) == second.world->RandomSeedOf(otherNext));
+
+    // 이어받을 영속 ID가 없다.
+    transient.entityGuid = PlacedA;
+    auto named = first.world->SpawnActor<SeedActor>(transient);
+    REQUIRE(!named);
+    CHECK(named.Error() == ErrorCode::InvalidArgument);
+}
+
 // seed 값 자체를 고정한다. 해시나 섞는 순서가 바뀌면 남겨 둔 World seed로 같은 실행을 되풀이하지
 // 못하므로, 이 값이 달라지는 변경은 의도한 것이어야 한다.
 TEST(WorldRandomSeed_ValuesStayTheSame) {

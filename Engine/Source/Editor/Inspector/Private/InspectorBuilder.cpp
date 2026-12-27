@@ -716,6 +716,16 @@ Optional<bool> InspectorBuilder::ShowAdvancedOf(StringView top) const noexcept {
     return {};
 }
 
+bool InspectorBuilder::IsInitiallyCollapsed(StringView top) const noexcept {
+    for (const Source& source : sources_) {
+        if (source.layout != nullptr && source.layout->IsInitiallyCollapsed(top)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<const TypeSchema*> InspectorBuilder::CategoryOf(const FieldSchema& field,
                                                        String& out) noexcept {
     const StringView text = FieldCategorySource(field);
@@ -1113,6 +1123,7 @@ Result<void> InspectorBuilder::FillCategory(uint32 category, StringView top,
     InspectorNode& node = table_.nodes[category];
     node.nameText = Move(headingText);
     node.showAdvanced = ShowAdvancedOf(top);
+    node.initiallyCollapsed = IsInitiallyCollapsed(top);
     if (auto named = node.displayName.TryAssign(top); !named) {
         return named;
     }
@@ -1229,7 +1240,7 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
 
     const usize firstCustom = table_.nodes[parent].children.Size();
     if (layoutRows) {
-        if (auto added = AddCustoms(top, parent); !added) {
+        if (auto added = AddCustoms(top, parent, false); !added) {
             return added;
         }
     }
@@ -1268,12 +1279,23 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
         }
     }
 
+    const usize fieldEnd = table_.nodes[parent].children.Size();
+    if (layoutRows) {
+        if (auto added = AddCustoms(top, parent, true); !added) {
+            return added;
+        }
+    }
+
     // 사용자 정의 tag가 같은 범주 필드 행 persistId와 겹치면 알린다(29장 ST6d4 — FindKey·펼침
-    // 기억이 앞의 사용자 정의 행으로 간다).
+    // 기억이 앞의 행으로 간다).
     const InspectorNode& heading = table_.nodes[parent];
-    for (usize custom = firstCustom; custom < customEnd; ++custom) {
+    for (usize custom = firstCustom; custom < heading.children.Size(); ++custom) {
+        if (custom >= customEnd && custom < fieldEnd) {
+            continue;
+        }
+
         const InspectorNode& row = table_.nodes[heading.children[custom]];
-        for (usize field = customEnd; field < heading.children.Size(); ++field) {
+        for (usize field = customEnd; field < fieldEnd; ++field) {
             if (table_.nodes[heading.children[field]].persistId.View() == row.persistId.View()) {
                 Log::Warning(LogInspector,
                              "The Inspector custom row {Row} has the persist id of a field row",
@@ -1286,45 +1308,53 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
     return Result<void>::Success();
 }
 
-Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent) noexcept {
+Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent,
+                                          bool afterFields) noexcept {
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
         if (custom.source != currentSource_ || custom.parent != InspectorNoCustom ||
-            !CustomVisible(index) || custom.category != top) {
+            !CustomVisible(index) || custom.category != top ||
+            custom.row->afterFields != afterFields) {
             continue;
         }
 
-        auto added = AddCustomNode(index, parent, top, StringView());
-        if (!added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        if (added.Value() == InspectorNoNode) {
-            return Result<void>::Success();
-        }
-
-        if (!custom.group) {
-            continue;
-        }
-
-        for (uint32 child = index + 1; child < customs_.Size() && customs_[child].parent == index;
-             ++child) {
-            if (!CustomVisible(child)) {
-                continue;
-            }
-
-            auto made = AddCustomNode(child, added.Value(), top, custom.tag);
-            if (!made) {
-                return Result<void>::Failure(made.Error());
-            }
-
-            if (made.Value() == InspectorNoNode) {
-                return Result<void>::Success();
-            }
+        auto added = AddCustomTree(index, parent, top, StringView());
+        if (!added || !added.Value()) {
+            return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> InspectorBuilder::AddCustomTree(uint32 custom, uint32 parent, StringView top,
+                                             StringView groupTag) noexcept {
+    auto added = AddCustomNode(custom, parent, top, groupTag);
+    if (!added) {
+        return Result<bool>::Failure(added.Error());
+    }
+
+    if (added.Value() == InspectorNoNode) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!customs_[custom].group) {
+        return Result<bool>::Success(true);
+    }
+
+    // 묶음의 자식은 늘 뒤 번호다. 묶음 수가 InspectorMaxCustomGroups로 막혀 있어 깊이도 그 안이다.
+    for (uint32 child = custom + 1; child < customs_.Size(); ++child) {
+        if (customs_[child].parent != custom || !CustomVisible(child)) {
+            continue;
+        }
+
+        auto made = AddCustomTree(child, added.Value(), top, customs_[custom].tag);
+        if (!made || !made.Value()) {
+            return made;
+        }
+    }
+
+    return Result<bool>::Success(true);
 }
 
 Result<uint32> InspectorBuilder::AddCustomNode(uint32 custom, uint32 parent, StringView top,
@@ -1500,11 +1530,14 @@ private:
 };
 
 Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
-    // 경로는 행을 기록한 작성기의 타입에서 푼다(컴포넌트 배치의 행이면 그 컴포넌트).
+    // 경로는 제 대상의 타입에서, 없으면 행을 기록한 작성기의 타입에서 푼다(컴포넌트 배치의 행이면
+    // 그 컴포넌트).
     const Source& source = sources_[customs_[custom].source];
-    const TypeLease& base = *source.type;
+    const bool ownTargets = customs_[custom].type != nullptr;
+    const TypeLease& base = ownTargets ? *customs_[custom].type : *source.type;
+    const uint32 group = ownTargets ? customs_[custom].targets : source.group;
     PropertyPathBuffer path;
-    PathContents contents(*this, source.group);
+    PathContents contents(*this, group);
     if (auto parsed =
             ParsePropertyPath(base, customs_[custom].field, path, nullptr, nullptr, &contents);
         !parsed) {
@@ -1523,7 +1556,7 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
 
     PathRow row;
     Frame& frame = row.frame;
-    frame.group = source.group;
+    frame.group = group;
     StructView view;
     for (uint32 step = 0; step < path.count; ++step) {
         const PathStep& at = path.steps[step];
@@ -1545,8 +1578,9 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
         if (step == 0) {
             const RuntimeFieldOps* ops = base.FieldOps(index);
             frame.topSetter = ops != nullptr && ops->setter != nullptr;
-            frame.fieldClass =
-                source.layout != nullptr ? source.layout->FieldClassOf(tool) : TypeId{};
+            frame.fieldClass = !ownTargets && source.layout != nullptr
+                                   ? source.layout->FieldClassOf(tool)
+                                   : TypeId{};
         }
 
         StructView inner = step == 0 ? base.FieldStruct(index) : view.FieldStruct(index);
@@ -1578,6 +1612,7 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
         const bool member = instanced || (at.selector == PathSelector::None &&
                                           field.value.kind == ValueKind::Struct);
         if (instanced) {
+            frame.insideInstanced = true;
             inner = contents.At(step);
         }
 
@@ -1678,6 +1713,13 @@ Result<uint32> InspectorBuilder::AddPathNode(uint32 custom, uint32 parent, Strin
     node.advanced = record.advanced;
     if (record.name.IsValid()) {
         node.nameText = record.name.Clone();
+    }
+
+    const Span<const Text> childNames = customs_[custom].childNames;
+    for (usize index = 0; index < childNames.Size() && index < node.children.Size(); ++index) {
+        if (childNames[index].IsValid()) {
+            table_.nodes[node.children[index]].nameText = childNames[index].Clone();
+        }
     }
 
     return Result<uint32>::Success(static_cast<uint32>(first));
@@ -1923,6 +1965,22 @@ Result<void> InspectorBuilder::StorePath(InspectorNode& node, const Frame& frame
     return Result<void>::Success();
 }
 
+SharedPtr<InspectorFieldOptions>
+InspectorBuilder::LayoutOptionsOf(const Frame& frame) const noexcept {
+    const InspectorLayoutBuilder* const layout = sources_[currentSource_].layout;
+    if (layout == nullptr || frame.insideInstanced) {
+        return {};
+    }
+
+    for (uint32 step = 0; step < frame.depth; ++step) {
+        if (frame.steps[step].selector != PathSelector::None) {
+            return {};
+        }
+    }
+
+    return layout->FieldOptionsOf(Span<const StringView>(frame.tools, frame.depth));
+}
+
 Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& field,
                                              const TypeSchema& owner, const Frame& frame,
                                              bool topLevel) noexcept {
@@ -1932,7 +1990,18 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
     }
 
     node.field = &field;
-    node.toggle = InlineToggleOf(field, owner, node.toggleWhenTrue);
+    if (const InspectorLayoutBuilder* layout = sources_[currentSource_].layout;
+        layout != nullptr && frame.depth == 1) {
+        const StringView tool = BuilderTextView(EffectiveToolName(field));
+        node.layoutToggle = layout->FieldToggleOf(tool);
+        if (const Text* note = layout->FieldNoteOf(tool)) {
+            node.layoutNote = note->Clone();
+        }
+    }
+
+    node.layoutOptions = LayoutOptionsOf(frame);
+    // 배치의 체크 상자가 있으면 필드 자신의 토글 상자를 대신한다(29장 ST6d14).
+    node.toggle = node.layoutToggle ? nullptr : InlineToggleOf(field, owner, node.toggleWhenTrue);
     node.value = field.value;
     node.internalName = BuilderTextView(EffectiveToolName(field));
     node.advanced = topLevel && HasFlag(field.editor->flags, FieldEditFlags::Advanced);
@@ -2139,7 +2208,11 @@ Result<void> InspectorBuilder::AddInstanced(uint32 index, Frame& frame) noexcept
         return kept;
     }
 
-    return AddMembers(view, index, frame);
+    const bool wasInside = frame.insideInstanced;
+    frame.insideInstanced = true;
+    auto added = AddMembers(view, index, frame);
+    frame.insideInstanced = wasInside;
+    return added;
 }
 
 Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView elementStruct,

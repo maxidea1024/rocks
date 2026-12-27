@@ -392,8 +392,7 @@ struct AssetManager::Impl final : public AssetEntrySink {
     void FreePrimary(uint32 index) noexcept;
     void EndPrimary(uint32 index, ErrorCode reason) noexcept;
     void ReleasePrimary(uint32 index) noexcept;
-    Result<PrimaryAssetLease> TakePrimaryResult(uint32 index,
-                                                AssetDiagnostic& diagnostic) noexcept;
+    Result<PrimaryAssetLease> TakePrimaryResult(uint32 index, AssetDiagnostic& diagnostic) noexcept;
     uint32 DeliverPrimary() noexcept;
     bool ScopeOpen(uint32 scope) const noexcept;
 

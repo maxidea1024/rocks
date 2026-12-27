@@ -1,17 +1,20 @@
 #include "RadiaRadiosityPasses.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RadiaRadiosityLayout.h>
 #include <Renderer/SkyLightGpu.h>
 #include <RendererShaders/RadiaLightingShaderParameters.h>
 #include <RendererShaders/RadiaLightingShaderParameters.shaderparams.h>
 #include <RendererShaders/RadiaShaderTypes.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RadiaLightingLayout.h>
 
 #include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
+#include "RadiaRayBindings.h"
 
 namespace rocks::render::radia_lighting {
 
@@ -19,6 +22,7 @@ namespace {
 
 TraceScopeName RadiosityTilesPassName("Renderer.RadiaRadiosityTiles");
 TraceScopeName RadiosityTracePassName("Renderer.RadiaRadiosityTrace");
+TraceScopeName RadiosityRayTracePassName("Renderer.RadiaRadiosityRayTrace");
 TraceScopeName RadiosityFilterPassName("Renderer.RadiaRadiosityFilter");
 TraceScopeName RadiosityProbesPassName("Renderer.RadiaRadiosityProbes");
 TraceScopeName RadiosityIntegratePassName("Renderer.RadiaRadiosityIntegrate");
@@ -93,7 +97,7 @@ Result<void> CreateRadiosityBuffers(RenderGraph& graph, const Targets& targets, 
     return Result<void>::Success();
 }
 
-// CS 다섯이 함께 쓰는 자원이다. CS마다 자원 지도가 자기가 쓰는 것만 고른다.
+// CS들이 함께 쓰는 자원이다. CS마다 자원 지도가 자기가 쓰는 것만 고른다.
 Result<RadiaRadiosityParameters*>
 FillRadiosityParameters(const SceneGpuFrame& frame, const RadiaLightingInputs& inputs,
                         const Targets& targets, const RadiosityBuffers& buffers,
@@ -123,6 +127,7 @@ FillRadiosityParameters(const SceneGpuFrame& frame, const RadiaLightingInputs& i
     parameters->radiaSurfaceNormal.view = views.Read(inputs.surface.normal);
     FillGlobalDistanceFieldBinding(field, *parameters);
     parameters->globalDistanceFieldPageObjects.view = field.pageObjects;
+    radia_trace::FillRaySceneBinding(inputs.views[viewIndex].rays, *parameters);
     parameters->radiaSkyCube.texture = inputs.skyCube;
     parameters->radiaSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
     parameters->radiosityRays.view = views.Read(targets.rays);
@@ -175,12 +180,24 @@ RadiaRadiosityConstants RadiosityConstants(const RadiaLightingInputs& inputs,
     return constants;
 }
 
+// 광선 추적은 상수의 일부를 다르게 쓴다(Radia/RadiaRadiosityRayTrace.rsf).
+RadiaRadiosityConstants RadiosityRayConstants(const RadiaLightingInputs& inputs, usize viewIndex,
+                                              const RadiaRadiosityConstants& traced) noexcept {
+    const RadiaRayTracingSettings& settings = inputs.settings.rayTracing;
+    RadiaRadiosityConstants constants = traced;
+    constants.radiosityTrace.x = settings.bias;
+    constants.radiosityHistory.y = platform::BitCast<uint32>(settings.normalBias);
+    constants.radiosityHistory.z = platform::BitCast<uint32>(inputs.views[viewIndex].rays.radius);
+    return constants;
+}
+
 // view마다의 광선이다.
 Result<void> AddRadiosityTracePasses(const SceneGpuFrame& frame,
                                      const RadiaLightingShaders& shaders,
                                      const RadiaLightingInputs& inputs, const Targets& targets,
                                      const RadiosityBuffers& buffers, GraphBufferView viewTable,
-                                     RadiaRadiosityConstants constants) noexcept {
+                                     const RadiaRadiosityConstants& shared) noexcept {
+    const RadiaRayTracingSettings& settings = inputs.settings.rayTracing;
     for (uint32 index = 0; index < inputs.views.Size(); ++index) {
         auto parameters =
             FillRadiosityParameters(frame, inputs, targets, buffers, viewTable, index);
@@ -188,15 +205,21 @@ Result<void> AddRadiosityTracePasses(const SceneGpuFrame& frame,
             return Result<void>::Failure(parameters.Error());
         }
 
+        const bool rays = radia_trace::TracesRays(settings, inputs.views[index].rays,
+                                                  shaders.radiosityRayTrace, settings.radiosity);
+        const PostShaderPass& pass = rays ? shaders.radiosityRayTrace : shaders.radiosityTrace;
+        RadiaRadiosityConstants constants =
+            rays ? RadiosityRayConstants(inputs, index, shared) : shared;
         constants.radiosityControl.y = index;
         const engine_compute::IndirectGroups groups{buffers.viewArguments,
                                                     uint64{index} * RadiaLightingArgumentsBytes +
                                                         RadiaLightingArgumentsPerElement};
         if (auto added = engine_compute::AddSharedDispatch(
-                frame.graph, frame.cache, frame.shaders, shaders.radiosityTrace.entry,
-                *shaders.radiosityTrace.map, RadiosityNames(), parameters.Value(), constants,
-                *inputs.bindings, shaders.radiosityTraceSlots, ComputeGroupCount{},
-                RadiosityTracePassName, groups);
+                frame.graph, frame.cache, frame.shaders, pass.entry, *pass.map, RadiosityNames(),
+                parameters.Value(), constants, *inputs.bindings,
+                rays ? shaders.radiosityRayTraceSlots : shaders.radiosityTraceSlots,
+                ComputeGroupCount{}, rays ? RadiosityRayTracePassName : RadiosityTracePassName,
+                groups);
             !added) {
             return added;
         }
@@ -222,6 +245,9 @@ graphics::PipelineBindingNames RadiosityNames() noexcept {
     names.bufferViews[10] = GlobalDistanceFieldClipmapsName;
     names.bufferViews[11] = GlobalDistanceFieldPageTableName;
     names.bufferViews[12] = GlobalDistanceFieldPageObjectsName;
+    names.bufferViews[13] = RaySceneName;
+    names.bufferViews[14] = RayGeometriesName;
+    names.bufferViews[15] = RayTrianglesName;
     names.writableBuffers[0] = RadiosityStateName;
     names.writableBuffers[1] = RadiosityViewTilesName;
     names.writableTextures[2] = RadiosityRaysTargetName;

@@ -61,8 +61,8 @@ public:
                                              Span<const Guid> folders) noexcept;
 
     // Move To 선택기의 폴더를 out에 쓴다: 경로에 filter가 들어 있고(ASCII 대소문자 무시, 빈
-    // filter는 전부) moved와 그 하위 폴더가 아닌 것이며 경로 순(대소문자 무시)이다. 오류: 할당
-    // 실패(out은 비어 있다).
+    // filter는 전부) moved와 그 하위 폴더가 아닌 것이며 경로 순(대소문자 무시, 숫자는 값)이다.
+    // 오류: 할당 실패(out은 비어 있다).
     static Result<void> MoveCandidates(Allocator& allocator, const ActorFolderTree& tree,
                                        Span<const Guid> moved, StringView filter,
                                        Array<OutlinerFolderCandidate>& out) noexcept;

@@ -134,7 +134,8 @@ TEST(SkeletonRetargetColumn_ContextMenu) {
                    "Virtual Bone|Recursively Set Translation Retargeting Skeleton|Recursively Set "
                    "Translation Retargeting Animation|Recursively Set Translation Retargeting "
                    "AnimationScaled|Recursively Set Translation Retargeting "
-                   "AnimationRelative|Recursively Set Translation Retargeting OrientAndScale"));
+                   "AnimationRelative|Recursively Set Translation Retargeting OrientAndScale|"
+                   "Remove Selected...|Remove Children...|Remove All Unused"));
     REQUIRE(bench.RunMenu(Recursive));
     constexpr Mode changed[] = {Mode::Animation, Mode::Animation, Mode::Skeleton, Mode::Skeleton};
     CHECK(bench.assets.HasModes(changed) && bench.CellShows("hand", "Skeleton") &&

@@ -262,6 +262,17 @@ TEST(RenderBase_BuiltinResourcesCreateFallbackAndResolve) {
     CHECK(blueNoise.Value().dimension == graphics::TextureDimension::Texture2D &&
           blueNoise.Value().format == graphics::PixelFormat::R8Unorm && blueNoise.Value().sampled &&
           !blueNoise.Value().comparison);
+    // 머티리얼 자리의 기본값 셋(Renderer 21.13.1절)은 그 종류의 차원이다.
+    auto whiteCube = device.GetTextureViewInfo(pack.Texture(BuiltinTexture::WhiteCube));
+    auto blackArray = device.GetTextureViewInfo(pack.Texture(BuiltinTexture::Black2DArray));
+    auto blackVolume = device.GetTextureViewInfo(pack.Texture(BuiltinTexture::Black3D));
+    REQUIRE(whiteCube && blackArray && blackVolume);
+    CHECK(whiteCube.Value().dimension == graphics::TextureDimension::TextureCube &&
+          whiteCube.Value().sampled);
+    CHECK(blackArray.Value().dimension == graphics::TextureDimension::Texture2DArray &&
+          blackArray.Value().sampled);
+    CHECK(blackVolume.Value().dimension == graphics::TextureDimension::Texture3D &&
+          blackVolume.Value().sampled);
 
     using Shape = shader::ShaderResourceShape;
     using Component = shader::ShaderComponentType;

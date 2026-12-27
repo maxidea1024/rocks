@@ -335,6 +335,48 @@ TEST(EditorViewport_ViewFlightKeys) {
     CHECK(!view.Navigation().IsKeyDown(input::Key::A));
 }
 
+// 카메라 바뀜 알림이다(37.19절 — 겹친 요소가 같은 프레임의 배치에서 따라간다): 입력, 프레임 타이머,
+// 화각, 보기 종류마다 한 번이고, 카메라가 그대로면 알리지 않는다.
+TEST(EditorViewport_ViewReportsCameraChanges) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    uint32 count = 0;
+    uint64 seen = 0;
+    view.SetOnCameraChanged(
+        EditorViewportView::ViewChangedHandler::CreateLambda([&count, &seen, &view]() noexcept {
+            ++count;
+            seen = view.Navigation().Revision();
+        }));
+
+    // 그리기만 하거나 다른 표시를 바꾸면 알리지 않는다.
+    REQUIRE(bench.Frame(0.1));
+    view.RequestRedraw();
+    view.SetGridVisible(!view.IsGridVisible());
+    CHECK(count == 0);
+
+    REQUIRE(view.SetFieldOfView(60.0));
+    CHECK(count == 1);
+    CHECK(seen == view.Navigation().Revision());
+
+    // 비행은 프레임 타이머가 카메라를 옮긴다.
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    REQUIRE(bench.Key(input::Key::W, true));
+    const uint32 before = count;
+    REQUIRE(bench.Frame(0.1));
+    CHECK(count == before + 1);
+    CHECK(seen == view.Navigation().Revision());
+    REQUIRE(bench.Key(input::Key::W, false));
+    (void)bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right);
+
+    const uint32 flown = count;
+    view.SetViewportType(EditorViewportType::Top);
+    CHECK(count == flown + 1);
+    view.SetOnCameraChanged({});
+    view.SetViewportType(EditorViewportType::Perspective);
+    CHECK(count == flown + 1);
+}
+
 TEST(EditorViewport_ViewIgnoresKeysWithoutFlight) {
     ViewportBench bench(EditorViewportType::Perspective);
     REQUIRE(bench.ok);
@@ -442,6 +484,28 @@ TEST(EditorViewport_ViewVisualization) {
     REQUIRE(view.SetVisualization({}));
     CHECK(view.Visualization().IsNone() && changes == 7);
     CHECK(view.ViewMode() == render::RenderViewMode::Lit);
+}
+
+// 포인터 아래 픽셀을 보이는 시각화만 포인터가 다른 픽셀로 갈 때 다시 그린다.
+TEST(EditorViewport_PropertiesFollowThePointer) {
+    using editor::EditorViewportVisualization;
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    const auto move = [&](Vec2 position) noexcept {
+        (void)bench.Pointer(ui::PointerEventType::Move, position, input::MouseButton::Left);
+        return view.RedrawChanges();
+    };
+    const uint64 before = view.RedrawChanges();
+    CHECK(move(Vec2(10.0f, 10.0f)) == before);
+    REQUIRE(view.SetVisualization(
+        EditorViewportVisualization::Of(render::LayeredVisualization::Properties)));
+    CHECK(view.RedrawChanges() == before + 1);
+    CHECK(move(Vec2(20.0f, 10.0f)) == before + 2);
+    CHECK(move(Vec2(20.25f, 10.25f)) == before + 2);
+    REQUIRE(view.SetVisualization(
+        EditorViewportVisualization::Of(render::LayeredVisualization::ClosureCount)));
+    CHECK(move(Vec2(40.0f, 40.0f)) == before + 3);
 }
 
 TEST(EditorViewport_ViewFrameAndFov) {
@@ -837,6 +901,24 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
 };
 
 } // namespace
+
+// hook이 받은 누름의 사용자가 지금 누르고 있는 수정키다.
+TEST(EditorViewportView_HeldModifiersFollowKeys) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    KeyInteraction hook;
+    hook.takeLeft = true;
+    view.SetInteraction(&hook);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(!view.HeldModifiers().shift);
+    (void)bench.Key(input::Key::LeftShift, true);
+    CHECK(view.HeldModifiers().shift && !view.HeldModifiers().control);
+    (void)bench.Key(input::Key::LeftShift, false);
+    CHECK(!view.HeldModifiers().shift);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+    view.SetInteraction(nullptr);
+}
 
 TEST(EditorViewportView_KeyHookFirst) {
     ViewportBench bench(EditorViewportType::Perspective);

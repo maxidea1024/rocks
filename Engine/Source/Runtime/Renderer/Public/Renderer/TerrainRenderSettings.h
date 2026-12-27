@@ -21,6 +21,9 @@ struct TerrainRenderSettings {
     // view LOD 블록 계산을 행 범위로 나눠 worker에 맡기는가다(terrain.async_lod_computation — UE
     // r.LandscapeUseAsyncTasksForLODComputation).
     bool asyncLodComputation = true;
+    // Polyte 메시가 있는 지형 묶음을 그 메시로 그리는가다(terrain.render_polyte — UE
+    // landscape.RenderNanite, 지형 16.6절).
+    bool renderPolyte = true;
 };
 
 } // namespace rocks::render

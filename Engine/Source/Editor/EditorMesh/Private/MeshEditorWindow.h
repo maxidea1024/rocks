@@ -277,6 +277,9 @@ private:
     // 축소 묶음과 Polyte Settings 범주를 찍는다. 모은 Polyte 설정은 되돌린다.
     bool SelfCheckStagedSettings(const PanelSelfCheckContext& context,
                                  InspectorView& view) noexcept;
+    // 스킨 메시 LOD 1의 축소 묶음과 LOD 단추 행을 찍고, 모으기와 되돌리기를 본다(LOD 1이 있어야
+    // 한다).
+    bool SelfCheckSkeletalLods(const PanelSelfCheckContext& context) noexcept;
     // 형상을 따로 읽은 것으로 적는다(그 뒤 재임포트 펼침은 원본 셋을 보인다 — 11.4절 3).
     bool SelfCheckContentSources() noexcept;
     // 스킨 메시의 내용 임포트를 만든다.

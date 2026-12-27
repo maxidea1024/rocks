@@ -163,7 +163,8 @@ void VoxelClipmap::ReturnUnusedBrick(Page& page) noexcept {
 }
 
 Result<void> VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelOccupant> occupants,
-                                  Span<const uint8> windowPages) noexcept {
+                                  Span<const uint8> windowPages, Span<const uint32> staticCounts,
+                                  Span<const uint32> movableCounts) noexcept {
     changedLevels_ = 0;
     if (!configured_) {
         return Result<void>::Success();
@@ -175,12 +176,15 @@ Result<void> VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelOccupant>
     for (Page& page : pages_) {
         page.firstRow = NoRow;
         page.windowPage = false;
+        page.groupPage = false;
     }
 
     const int32 n = static_cast<int32>(settings_.pagesPerAxis);
     const usize total = PageTableTexelCount();
     const bool hasWindowPages = windowPages.Size() == total;
+    const Span<const uint32> groupCounts[VoxelLayerCount] = {staticCounts, movableCounts};
     usize windowPage = 0;
+    usize groupPages[VoxelLayerCount] = {};
     bool outOfMemory = false;
     for (uint32 level = 0; level < settings_.levels; ++level) {
         const IntVec3 nextOrigin = VoxelWindowOriginAt(settings_, level, camera);
@@ -218,9 +222,11 @@ Result<void> VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelOccupant>
         }
 
         for (uint32 layer = 0; layer < VoxelLayerCount; ++layer) {
+            const bool hasGroups = groupCounts[layer].Size() == total;
             EachPage(window, [&](const IntVec3& world) noexcept {
                 Page& page = pages_[layer * total + SlotOf(level, world)];
-                const bool occupied = page.firstRow != NoRow || page.windowPage;
+                page.groupPage = hasGroups && groupCounts[layer][groupPages[layer]++] != 0;
+                const bool occupied = page.firstRow != NoRow || page.windowPage || page.groupPage;
                 if (page.live && page.page == world && page.occupied == occupied) {
                     return;
                 }
@@ -231,10 +237,12 @@ Result<void> VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelOccupant>
                 ReleaseBrick(page, level);
                 const uint32 firstRow = page.firstRow;
                 const bool inWindowPages = page.windowPage;
+                const bool inGroupPages = page.groupPage;
                 page = Page{};
                 page.page = world;
                 page.firstRow = firstRow;
                 page.windowPage = inWindowPages;
+                page.groupPage = inGroupPages;
                 page.live = true;
                 page.occupied = occupied;
                 MarkPage(page);
@@ -259,6 +267,27 @@ void VoxelClipmap::MarkDirty(VoxelLayer layer, uint32 level, const Vec3d& min,
     EachPage(RangeOf(min, max, VoxelPageSizeOfLevel(settings_, level), origins_[level],
                      static_cast<int32>(settings_.pagesPerAxis)),
              [&](const IntVec3& page) noexcept { MarkPage(pages_[base + SlotOf(level, page)]); });
+}
+
+void VoxelClipmap::MarkPages(VoxelLayer layer, Span<const uint8> marks) noexcept {
+    const usize total = PageTableTexelCount();
+    if (!configured_ || marks.Size() != total) {
+        return;
+    }
+
+    const int32 n = static_cast<int32>(settings_.pagesPerAxis);
+    const usize base = static_cast<usize>(layer) * total;
+    usize next = 0;
+    for (uint32 level = 0; level < settings_.levels; ++level) {
+        const IntVec3 origin = origins_[level];
+        const PageRange window{origin,
+                               IntVec3(origin.x + n - 1, origin.y + n - 1, origin.z + n - 1)};
+        EachPage(window, [&](const IntVec3& page) noexcept {
+            if (marks[next++] != 0) {
+                MarkPage(pages_[base + SlotOf(level, page)]);
+            }
+        });
+    }
 }
 
 uint32 VoxelClipmap::PageCount(const VoxelBounds& bounds) const noexcept {
@@ -477,6 +506,11 @@ Result<void> VoxelClipmap::TakeUpdates(const VoxelUpdateBudget& budget, VoxelPag
 bool VoxelClipmap::InWindowPages(const VoxelPageUpdate& page) const noexcept {
     const Page* entry = Find(page.layer, page.level, page.page);
     return entry != nullptr && entry->windowPage;
+}
+
+bool VoxelClipmap::InGroupPages(const VoxelPageUpdate& page) const noexcept {
+    const Page* entry = Find(page.layer, page.level, page.page);
+    return entry != nullptr && entry->groupPage;
 }
 
 IntVec3 VoxelClipmap::WindowOrigin(uint32 level) const noexcept {

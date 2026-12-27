@@ -2,6 +2,7 @@
 #include "MaterialParameterValues.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/Texture/AntialiasedTextureMaskProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/AntialiasedTextureMaskProperties.h>
 #include <MaterialSchema/Nodes/Texture/ParticleSubUvProperties.generated.h>
@@ -380,6 +381,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Flags(MaterialNodeFlags::Parameter)
         .Features(ToMask(MaterialContextFeature::Particle)),
     MaterialNode("Material.TextureProperty")
+        .Title(&TexturePropertyTitle)
         .Properties(&GeneratedType<TexturePropertyProperties>::Schema)
         .Pins(TexturePropertyPins)
         .Menu("Texture Property", "Texture", "Texture", "Texture Property."),
@@ -426,6 +428,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Menu("Particle SubUV", "Texture", "Texture Particles ParticleSubUV", "Particle SubUV.")
         .Features(ToMask(MaterialContextFeature::Particle)),
     MaterialNode("Material.SceneTexture")
+        .Title(&SceneTextureTitle)
         .Properties(&GeneratedType<SceneTextureProperties>::Schema)
         .Pins(SceneTexturePins)
         .Menu("Scene Texture", "Texture", "Texture", "Scene Texture.")
@@ -437,6 +440,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Menu("Scene Color", "Texture", "Texture", "Scene Color.")
         .Features(ToMask(MaterialContextFeature::Scene)),
     MaterialNode("Material.UserSceneTexture")
+        .Title(&UserSceneTextureTitle)
         .Properties(&GeneratedType<UserSceneTextureProperties>::Schema)
         .Pins(UserSceneTexturePins)
         .Menu("User Scene Texture", "Texture", "Texture", "User Scene Texture.")
@@ -479,6 +483,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Flags(MaterialNodeFlags::Parameter)
         .LoweringVersion(2),
     MaterialNode("Material.PathTracingBufferTexture")
+        .Title(&PathTracingBufferTextureTitle)
         .Properties(&GeneratedType<PathTracingBufferTextureProperties>::Schema)
         .Pins(PathTracingBufferTexturePins)
         .Menu("Path Tracing Buffer Texture", "Texture", "PathTracing",

@@ -1,4 +1,7 @@
 #include "LevelEditorLog.h"
+#include "Modes/EditorModesTab.h"
+#include "Modes/LevelEditorModes.h"
+#include "Modes/LevelModeCommands.h"
 #include "Outliner/OutlinerMenus.h"
 #include "Outliner/OutlinerView.h"
 #include "Placement/PlacementMenus.h"
@@ -15,6 +18,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Panels/PanelIcons.h>
@@ -24,6 +28,7 @@
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
 #include <LevelEditor/LevelEditorIds.h>
+#include <LevelEditor/LevelEditorModuleApi.h>
 #include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <LevelEditor/LevelViewportUserSettings.generated.h>
 #include <LevelEditor/OutlinerUserSettings.generated.h>
@@ -52,15 +57,17 @@ constexpr float OutlinerShare = 0.2f;
 
 Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
                                                  ShellExtensions* extensions,
-                                                 LevelViewportTracker* viewports) noexcept {
+                                                 LevelViewportTracker* viewports,
+                                                 EditorModeManager* modes) noexcept {
     if (context.levels == nullptr || !context.shaper) {
         Log::Error(LogLevelEditor,
                    "The Outliner panel needs the shell level session and text shaper");
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
-    auto panel = SharedPtr<OutlinerView>::TryMake(context.allocator, context.allocator,
-                                                  *context.levels, context.shaper, context.assets);
+    auto panel =
+        SharedPtr<OutlinerView>::TryMake(context.allocator, context.allocator, *context.levels,
+                                         *context.levels, context.shaper, context.assets);
     if (!panel) {
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }
@@ -71,6 +78,8 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
     panel.Value()->SetExtensions(extensions);
     // Actor 줄 더블클릭이 레벨 viewport들을 그 Actor에 맞춘다(37.15절 3).
     panel.Value()->SetViewports(viewports);
+    // 편집 명령(Delete 등)은 활성 편집 모드가 먼저 답한다(51장 STD336).
+    panel.Value()->SetModes(modes);
     // 셸 안(Outliner는 레벨 세션이 있어야 선다)인데 창 명령 목록이 없으면 빈 화면 단추가 빠진다.
     if (!context.mainFrameCommands) {
         Log::Warning(LogLevelEditor,
@@ -102,6 +111,9 @@ constexpr TextLiteral LevelViewportName = Loc("LevelEditor.Panel.Viewport", "Vie
 struct LevelViewportServices {
     LevelViewportTracker* tracker = nullptr;
     LevelViewportPreferences* preferences = nullptr;
+    EditorModeManager* modes = nullptr;
+    const LevelModeCommands* modeCommands = nullptr;
+    PlacementMenus* placement = nullptr;
 };
 
 Result<SharedPtr<ui::Element>>
@@ -117,13 +129,17 @@ MakeLevelViewportPanel(const PanelContext& context,
                                       .commands = context.commands,
                                       .menus = context.menus,
                                       .tryout = context.tryout,
+                                      .tryoutViewports = context.tryoutViewports,
                                       .lighting = context.lighting,
                                       .tracker = services.tracker,
                                       .preferences = services.preferences,
                                       .keys = context.levelKeys,
                                       .settings = context.settings,
                                       .assets = context.assets,
-                                      .kinds = context.kinds};
+                                      .modes = services.modes,
+                                      .modeCommands = services.modeCommands,
+                                      .kinds = context.kinds,
+                                      .placement = services.placement};
     auto panel = SharedPtr<LevelViewportPanel>::TryMake(context.allocator, context.allocator,
                                                         *context.levels, context.shaper, args);
     if (!panel) {
@@ -159,7 +175,7 @@ bool CheckOutlinerPanel(ui::Element& content, const PanelSelfCheckContext& conte
     return ui::StaticElementCast<OutlinerView>(content).SelfCheck(context);
 }
 
-class LevelEditorModule final : public ModuleImplementation {
+class LevelEditorModule final : public LevelEditorModuleApi {
 public:
     // 배치 사용자 설정(Editor branch Placement 절 — 36.3절 15)을 등록한다(HostSettings가 모듈 표
     // 순서로 부른다).
@@ -182,6 +198,10 @@ public:
         return registered;
     }
 
+    EditorModeManager& Modes() noexcept override {
+        return modes_.Manager();
+    }
+
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         auto* shell = context.Loader().Find<EditorShell>(EditorShell::ModuleName);
         if (shell == nullptr) {
@@ -200,8 +220,77 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // 편집 모드를 셸에 잇는다(51장 STD330 — 실패는 LevelEditorModes가 알린다). 패널이 그
+        // 관리자를 듣는다.
+        if (auto started = modes_.Start(shell->Extensions(), shell->Notifications()); !started) {
+            return started;
+        }
+
+        auto registered = RegisterParts(*shell, *settings, context);
+        if (registered) {
+            registered = StartModeParts(*shell, context);
+            if (!registered) {
+                ReleaseParts();
+            }
+        }
+
+        if (!registered) {
+            modes_.Stop();
+        }
+
+        return registered;
+    }
+
+    void Shutdown() noexcept override {
+        modesTab_.Stop();
+        ReleaseParts();
+        modes_.Stop();
+    }
+
+private:
+    // 모드 명령, 콤보, Modes 패널을 올린다(51.6·51.7절). viewport 패널 확장이 먼저 있어야 한다(그
+    // 왼쪽에 붙는다). 실패하면 올린 것을 모두 놓는다.
+    Result<void> StartModeParts(EditorShell& shell, ModuleStartContext& context) noexcept {
+        auto started = modeCommands_.Start({.modes = &modes_.Manager(),
+                                            .commands = &shell.Commands(),
+                                            .extensions = &shell.Extensions(),
+                                            .menus = &shell.Menus(),
+                                            .lease = context.Lease()});
+        if (!started) {
+            Log::Error(LogLevelEditor, "The editor mode commands could not be registered ({Error})",
+                       ErrorCodeName(started.Error()));
+            return started;
+        }
+
+        started = modesTab_.Start({.modes = &modes_.Manager(),
+                                   .extensions = &shell.Extensions(),
+                                   .tracker = &viewportTracker_,
+                                   .lease = context.Lease()});
+        if (!started) {
+            Log::Error(LogLevelEditor, "The Modes panel could not be registered ({Error})",
+                       ErrorCodeName(started.Error()));
+        }
+
+        return started;
+    }
+
+    // RegisterParts와 모드 명령을 놓는다. 패널을 먼저 닫아 패널이 쓰는 명령·메뉴·tool bar 확장이
+    // 그 뒤에 빠진다.
+    void ReleaseParts() noexcept {
+        thumbnailToken_.Reset();
+        viewportToken_.Reset();
+        token_.Reset();
+        modeCommands_.Stop();
+        menus_.Reset();
+        placement_.SetViewports(nullptr);
+        commandsToken_.Reset();
+    }
+
+    // 명령, 패널, 메뉴를 셸에 올린다. 실패하면 올린 것을 모두 놓는다.
+    Result<void> RegisterParts(EditorShell& shell, SettingsEditorModuleApi& settings,
+                               ModuleStartContext& context) noexcept {
         // 명령 셋을 먼저 올린다(Outliner가 열 때 범위 목록을 만든다 — 36장 36.3절 18).
-        if (auto commands = RegisterCommands(*shell, context); !commands) {
+        if (auto commands = RegisterCommands(shell, context); !commands) {
             return commands;
         }
 
@@ -209,7 +298,7 @@ public:
         // 열린다: 처음 열리는 viewport가 독 영역 가운데를 채우고 Outliner가 오른쪽 가장자리에
         // 붙는다).
         const LevelViewportServices* services = &viewportServices_;
-        auto viewport = shell->Extensions().RegisterPanel(
+        auto viewport = shell.Extensions().RegisterPanel(
             {.panel = {.id = ShellViewportPanelId,
                        .displayName = LevelViewportName,
                        .owner = LevelEditorModuleName,
@@ -227,15 +316,17 @@ public:
             return Result<void>::Failure(viewport.Error());
         }
 
-        ShellExtensions* extensions = &shell->Extensions();
+        ShellExtensions* extensions = &shell.Extensions();
         LevelViewportTracker* viewports = &viewportTracker_;
-        auto token = shell->Extensions().RegisterPanel(
+        EditorModeManager* modes = &modes_.Manager();
+        auto token = shell.Extensions().RegisterPanel(
             {.panel = {.id = OutlinerPanelId,
                        .displayName = OutlinerName,
                        .owner = LevelEditorModuleName,
                        .makeContent = PanelContentFactory::CreateLambda(
-                           [extensions, viewports](const PanelContext& panelContext) noexcept {
-                               return MakeOutlinerPanel(panelContext, extensions, viewports);
+                           [extensions, viewports,
+                            modes](const PanelContext& panelContext) noexcept {
+                               return MakeOutlinerPanel(panelContext, extensions, viewports, modes);
                            }),
                        .icon = panel_icons::Outliner},
              .placement = {.side = ui::DockSide::Right, .share = OutlinerShare, .edge = true},
@@ -249,7 +340,7 @@ public:
             return Result<void>::Failure(token.Error());
         }
 
-        auto menus = RegisterOutlinerMenus(shell->Menus(), context.Lease());
+        auto menus = RegisterOutlinerMenus(shell.Menus(), context.Lease());
         if (!menus) {
             Log::Error(LogLevelEditor,
                        "The Outliner context menu could not be registered ({Error})",
@@ -262,7 +353,7 @@ public:
 
         // 배치 메뉴(Add 메뉴 Place Actors·Recent, Outliner Place Actor — 36장 36.3절 17)는 같은
         // 소유자로 더한다(모듈이 내려가면 함께 빠진다).
-        Result<void> added = placement_.Register(shell->Menus(), menus.Value());
+        Result<void> added = placement_.Register(shell.Menus(), menus.Value());
         if (!added) {
             Log::Error(LogLevelEditor, "The placement menus could not be registered ({Error})",
                        ErrorCodeName(added.Error()));
@@ -270,7 +361,7 @@ public:
 
         // 주 메뉴 Select(36.3절 18)도 같은 소유자다.
         if (added) {
-            added = selectMenu_.Register(shell->Menus(), menus.Value(), shell->Commands());
+            added = selectMenu_.Register(shell.Menus(), menus.Value(), shell.Commands());
             if (!added) {
                 Log::Error(LogLevelEditor, "The Select menu could not be registered ({Error})",
                            ErrorCodeName(added.Error()));
@@ -280,7 +371,7 @@ public:
         // 주 툴바 Sparks 콤보와 Project Settings·World Override 절(41장 41.6절 1·3)도 같은
         // 소유자다.
         if (added) {
-            added = worldOverride_.Register(shell->Menus(), menus.Value(), *settings);
+            added = worldOverride_.Register(shell.Menus(), menus.Value(), settings);
             if (!added) {
                 Log::Error(LogLevelEditor,
                            "The Sparks tool bar menu could not be registered ({Error})",
@@ -290,7 +381,7 @@ public:
 
         // 레벨 viewport 툴바(37.12절 6)도 같은 소유자다.
         if (added) {
-            added = viewportToolbar_.Register(shell->Menus(), menus.Value());
+            added = viewportToolbar_.Register(shell.Menus(), menus.Value());
             if (!added) {
                 Log::Error(LogLevelEditor,
                            "The level viewport tool bar could not be registered ({Error})",
@@ -299,7 +390,7 @@ public:
         }
 
         if (added) {
-            added = RegisterThumbnail(shell->Extensions(), context.Lease());
+            added = RegisterThumbnail(shell.Extensions(), context.Lease());
         }
 
         if (!added) {
@@ -319,17 +410,6 @@ public:
         return Result<void>::Success();
     }
 
-    void Shutdown() noexcept override {
-        thumbnailToken_.Reset();
-        // 등록의 역순 — 패널을 먼저 닫아 패널이 쓰는 메뉴·tool bar 확장이 그 뒤에 빠진다.
-        viewportToken_.Reset();
-        token_.Reset();
-        menus_.Reset();
-        placement_.SetViewports(nullptr);
-        commandsToken_.Reset();
-    }
-
-private:
     // 레벨 썸네일을 등록한다(52.4절 16 — 저장할 때 지금 viewport의 모습을 찍어 둔다).
     Result<void> RegisterThumbnail(ShellExtensions& extensions, const ModuleLease& lease) noexcept {
         const TypeId types[] = {ObjectTypeIdOf<LevelAsset>()};
@@ -386,6 +466,9 @@ private:
     }
 
     SystemAllocator allocator_;
+    // 편집 모드다. 패널과 다른 모듈의 등록 토큰보다 오래 산다.
+    LevelEditorModes modes_{allocator_};
+    LevelModeCommands modeCommands_{allocator_};
     // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
     ui::CommandSet commandSet_{allocator_};
     // 배치 메뉴·Select 메뉴·Sparks 콤보다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤
@@ -399,7 +482,11 @@ private:
     LevelViewportTracker viewportTracker_{allocator_};
     LevelViewportPreferences viewportPreferences_{allocator_};
     LevelViewportServices viewportServices_{.tracker = &viewportTracker_,
-                                            .preferences = &viewportPreferences_};
+                                            .preferences = &viewportPreferences_,
+                                            .modes = &modes_.Manager(),
+                                            .modeCommands = &modeCommands_,
+                                            .placement = &placement_};
+    EditorModesTab modesTab_;
     ShellExtensionToken viewportToken_;
     ShellExtensionToken token_;
     ShellExtensionToken thumbnailToken_;

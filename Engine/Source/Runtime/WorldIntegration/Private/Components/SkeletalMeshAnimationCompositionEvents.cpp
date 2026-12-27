@@ -201,6 +201,7 @@ void SkeletalMeshAnimationCompositions::Fire(SkeletalMeshComponent& owner,
     value.reachedEnd = event.reachedEnd;
     value.immediate = event.immediate;
     value.composition = event.handle;
+    value.settings = event.event->settings.IsEmpty() ? nullptr : &event.event->settings;
     World& world = owner.GetWorld();
     const EventContext context{world.Objects(), world.Access(), owner.Handle()};
     owner.clipEvent.Broadcast(context, WeakObjectRef<SkeletalMeshComponent>(owner.Handle()), value);

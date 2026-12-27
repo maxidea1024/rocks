@@ -4,7 +4,10 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportDisplay.h>
 #include <EditorViewport/EditorViewportNavigation.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/EditorViewportVisualization.h>
@@ -73,6 +76,12 @@ constexpr TextLiteral EditorViewportVisualizationHeading =
     Loc("EditorViewport.Toolbar.VisualizationHeading", "Visualization");
 constexpr TextLiteral EditorViewportCommonShowFlagsHeading =
     Loc("EditorViewport.Toolbar.CommonShowFlagsHeading", "Common Show Flags");
+constexpr TextLiteral EditorViewportAllShowFlagsHeading =
+    Loc("EditorViewport.Toolbar.AllShowFlagsHeading", "All Show Flags");
+constexpr TextLiteral EditorViewportPostProcessingLabel =
+    Loc("EditorViewport.Toolbar.PostProcessingShowFlags", "Post Processing");
+constexpr TextLiteral EditorViewportPostProcessingToolTip =
+    Loc("EditorViewport.Toolbar.PostProcessingShowFlagsToolTip", "Post process show flags");
 constexpr TextLiteral EditorViewportViewportHeading =
     Loc("EditorViewport.Toolbar.ViewportHeading", "Viewport");
 
@@ -133,11 +142,16 @@ Result<SharedPtr<ui::SpinBox>> MakeViewportSpin(Allocator& allocator,
 }
 
 // 쓰는 쪽 목록의 명령 항목이다(목록이 없거나 동작을 넣지 않은 명령은 빠진다).
+void AddDisplayCommand(ui::MenuBuilder& menu, const ui::CommandList* commands, Guid id,
+                       ui::MenuCheckKind check) noexcept {
+    if (commands != nullptr && commands->IsMapped(id)) {
+        menu.AddCommand(id, *commands, check);
+    }
+}
+
 void AddViewportCommand(ui::MenuBuilder& menu, const EditorViewportToolbarTarget& target, Guid id,
                         ui::MenuCheckKind check) noexcept {
-    if (target.commands != nullptr && target.commands->IsMapped(id)) {
-        menu.AddCommand(id, *target.commands, check);
-    }
+    AddDisplayCommand(menu, target.commands, id, check);
 }
 
 // Camera 메뉴의 Exposure 묶음이다(렌더러 51.4.6절 PP1f5 — UE PopulateCameraMenu Auto Exposure).
@@ -246,9 +260,9 @@ Result<void> FillCamera(ui::MenuBuilder& menu, Allocator& allocator,
 }
 
 // 기능 하나의 시각화 하위 메뉴다(Docs/Design/Polyte 6.5.4절).
-Result<void> FillVisualizations(ui::MenuBuilder& menu, EditorViewportView& view,
+Result<void> FillVisualizations(ui::MenuBuilder& menu, EditorViewportDisplay& display,
                                 const EditorViewportVisualizationMenu& shown) noexcept {
-    EditorViewportView* target = &view;
+    EditorViewportDisplay* target = &display;
     for (const EditorViewportVisualizationItem& item : shown.items) {
         const EditorViewportVisualization visualization = item.visualization;
         ui::MenuAction action;
@@ -269,15 +283,17 @@ Result<void> FillVisualizations(ui::MenuBuilder& menu, EditorViewportView& view,
     return Result<void>::Success();
 }
 
-Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,
-                           const EditorViewportToolbarTarget& target) noexcept {
+// extension이 있으면 그 viewModesMenu에 등록된 항목을 뒤에 붙인다.
+Result<void> FillViewModes(ui::MenuBuilder& menu, EditorViewportDisplay& display,
+                           const ui::CommandList* commands,
+                           const EditorViewportToolbarTarget* extension) noexcept {
     menu.BeginSection(Text(EditorViewportViewModeHeading));
     for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
-        AddViewportCommand(menu, target, command.id, ui::MenuCheckKind::Radio);
+        AddDisplayCommand(menu, commands, command.id, ui::MenuCheckKind::Radio);
     }
 
     menu.BeginSection(Text(EditorViewportVisualizationHeading));
-    EditorViewportView* view = target.view;
+    EditorViewportDisplay* view = &display;
     for (const EditorViewportVisualizationMenu& shown : EditorViewportVisualizationMenus()) {
         const EditorViewportVisualizationMenu* kind = &shown;
         ui::MenuAction action;
@@ -292,19 +308,58 @@ Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,
                         Move(action));
     }
 
-    return Result<void>::Success();
+    if (extension == nullptr || extension->menus == nullptr || extension->viewModesMenu.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return extension->menus->Fill(extension->viewModesMenu, menu, MenuFillContext{});
 }
 
 // View Modes 콤보의 글이다(UE GetViewModesSubmenuLabel — 시각화면 그 이름이다).
-Text ViewModeLabelOf(const EditorViewportView& view) noexcept {
+Text ViewModeLabelOf(const EditorViewportDisplay& view) noexcept {
     const EditorViewportVisualizationItem* const item =
         FindEditorViewportVisualization(view.Visualization());
     return Text(item != nullptr ? item->name
                                 : EditorViewportViewModeCommandOf(view.ViewMode()).name);
 }
 
+// Show > Post Processing이다(37.20절 — UE FShowFlagMenuCommands의 PostProcess 묶음).
+Result<void> FillPostProcessing(ui::MenuBuilder& menu, EditorViewportDisplay& display) noexcept {
+    EditorViewportDisplay* target = &display;
+    for (const EditorViewportShowFlagItem& item : EditorViewportPostProcessShowFlags()) {
+        const EditorViewportShowFlag flag = item.flag;
+        ui::MenuAction action;
+        action.execute = Delegate<void()>::CreateLambda([target, flag]() noexcept {
+            EditorViewportShowFlags flags = target->ShowFlags();
+            flags.Set(flag, !flags.IsShown(flag));
+            target->SetShowFlags(flags);
+        });
+        action.isChecked = Delegate<bool()>::CreateLambda(
+            [target, flag]() noexcept { return target->ShowFlags().IsShown(flag); });
+        action.check = ui::MenuCheckKind::Check;
+        menu.AddEntry(Text(item.name), Move(action));
+    }
+
+    return Result<void>::Success();
+}
+
+void AddAllShowFlags(ui::MenuBuilder& menu, EditorViewportDisplay& display) noexcept {
+    EditorViewportDisplay* target = &display;
+    menu.BeginSection(Text(EditorViewportAllShowFlagsHeading));
+    ui::MenuAction action;
+    action.toolTip = Text(EditorViewportPostProcessingToolTip);
+    menu.AddSubMenu(Text(EditorViewportPostProcessingLabel),
+                    ui::MenuFill::CreateLambda([target](ui::MenuBuilder& sub) noexcept {
+                        return FillPostProcessing(sub, *target);
+                    }),
+                    Move(action));
+}
+
 Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
                       const EditorViewportToolbarTarget& target) noexcept {
+    AddViewportCommand(menu, target, EditorViewportUseDefaultShowFlagsCommand,
+                       ui::MenuCheckKind::None);
+
     if (target.showMenu != nullptr && target.showMenu->IsBound()) {
         if (auto filled = target.showMenu->Execute(menu); !filled) {
             return filled;
@@ -314,6 +369,13 @@ Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
     // 다른 show flag는 렌더러에 생길 때 더한다(37.14절 5).
     menu.BeginSection(Text(EditorViewportCommonShowFlagsHeading));
     AddViewportCommand(menu, target, EditorViewportToggleGridCommand, ui::MenuCheckKind::Check);
+    for (const Guid id : target.showFlags) {
+        if (target.showCommands != nullptr && target.showCommands->IsMapped(id)) {
+            menu.AddCommand(id, *target.showCommands, ui::MenuCheckKind::Check);
+        }
+    }
+
+    AddAllShowFlags(menu, *target.view);
     return Result<void>::Success();
 }
 
@@ -352,6 +414,25 @@ Result<void> FillSettings(ui::MenuBuilder& menu, Allocator& allocator,
 using ViewportMenuFill = Result<void> (*)(ui::MenuBuilder&, Allocator&,
                                           const EditorViewportToolbarTarget&) noexcept;
 
+// View Modes와 Show 콤보다. 콤보 글과 아이콘은 두 툴바가 같다.
+void AddViewModesCombo(ui::ToolBarBuilder& bar, EditorViewportDisplay& display,
+                       const ui::CommandList* commands,
+                       const EditorViewportToolbarTarget* extension) noexcept {
+    EditorViewportDisplay* target = &display;
+    bar.AddComboButton(
+        ViewModeLabelOf(display), EditorViewportViewModeIcon,
+        ui::MenuFill::CreateLambda([target, commands, extension](ui::MenuBuilder& menu) noexcept {
+            return FillViewModes(menu, *target, commands, extension);
+        }),
+        Text(EditorViewportViewModesToolTip));
+}
+
+void AddShowCombo(ui::ToolBarBuilder& bar, ui::MenuFill fill) noexcept {
+    bar.AddSeparator();
+    bar.AddIconComboButton(Text(EditorViewportShowMenuLabel), EditorViewportShowIcon, Move(fill),
+                           Text(EditorViewportShowToolTip));
+}
+
 // allocator·target을 쥐고 fill을 부르는 콤보 메뉴 채우기를 만든다.
 ui::MenuFill MakeViewportMenu(Allocator& allocator, const EditorViewportToolbarTarget& target,
                               ViewportMenuFill fill) noexcept {
@@ -386,18 +467,26 @@ Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& 
     // 콤보 글은 지금 값이다(UE GetCameraSubmenuLabelFromViewportType·GetViewModesSubmenuLabel —
     // 바뀌면 쓰는 쪽이 툴바를 다시 짓는다). Show·Performance and Scalability·Settings는
     // 아이콘만이고 넘침 메뉴에서 이름이 보인다(UE CreateShowSubmenu LabelOverride 빈 글).
-    const EditorViewportView& viewport = *target.view;
+    EditorViewportView& viewport = *target.view;
     bar.AddComboButton(Text(EditorViewportTypeCommandOf(viewport.ViewportType()).label),
                        EditorViewportCameraIcon, MakeViewportMenu(allocator, target, &FillCamera),
                        Text(EditorViewportCameraToolTip));
-    bar.AddComboButton(ViewModeLabelOf(viewport), EditorViewportViewModeIcon,
-                       MakeViewportMenu(allocator, target, &FillViewModes),
-                       Text(EditorViewportViewModesToolTip));
-    bar.AddSeparator();
-    bar.AddIconComboButton(Text(EditorViewportShowMenuLabel), EditorViewportShowIcon,
-                           MakeViewportMenu(allocator, target, &FillShow),
-                           Text(EditorViewportShowToolTip));
+    AddViewModesCombo(bar, viewport, target.commands, &target);
+    AddShowCombo(bar, MakeViewportMenu(allocator, target, &FillShow));
     return Result<void>::Success();
+}
+
+void AppendEditorViewportDisplayCombos(ui::ToolBarBuilder& bar, EditorViewportDisplay& display,
+                                       const ui::CommandList& commands) noexcept {
+    AddViewModesCombo(bar, display, &commands, nullptr);
+    EditorViewportDisplay* target = &display;
+    const ui::CommandList* list = &commands;
+    AddShowCombo(bar, ui::MenuFill::CreateLambda([target, list](ui::MenuBuilder& menu) noexcept {
+                     AddDisplayCommand(menu, list, EditorViewportUseDefaultShowFlagsCommand,
+                                       ui::MenuCheckKind::None);
+                     AddAllShowFlags(menu, *target);
+                     return Result<void>::Success();
+                 }));
 }
 
 Result<void>

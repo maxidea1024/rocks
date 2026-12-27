@@ -85,22 +85,35 @@ struct ROCKS_TERRAINTOOLS_API TerrainMerge {
                                                  Span<const TerrainWeightMergeLayer> editLayers,
                                                  usize vertexCount, Span<uint8> output) noexcept;
 
+    // MergeWeights에서 마지막 단계인 FinalWeightBlending 정규화만 뺀 값이다(15.9절): editLayers
+    // 뒤에 edit layer가 더 섞일 때 그것들이 받는 앞 값이다. 이 값을 AlphaBlend, alpha 1로 넣은 edit
+    // layer는 editLayers를 대신한다(8 bit 반올림만큼 다르다). 정규화한 값을 넣으면 위에서 더 섞은
+    // 뒤의 비가 달라진다. 입력·출력 배치·검사·오류·작업 공간은 MergeWeights와 같다.
+    //
+    // 사용 예(패치에 땅을 담기):
+    //   auto merged = TerrainMerge::MergeUnfinishedWeights(blends.View(), below.View(),
+    //                                                      vertexCount, output.View());
+    static Result<void> MergeUnfinishedWeights(Span<const TerrainPaintLayerBlend> paintLayers,
+                                               Span<const TerrainWeightMergeLayer> editLayers,
+                                               usize vertexCount, Span<uint8> output) noexcept;
+
     // 정점 하나의 법선을 구한다(UE GenerateNormalsPS — LandscapeEditLayersHeightmaps.usf:165–238):
     // 둘레 여섯 삼각형(N0–N5) 가운데 세 표본이 모두 있는 것의 단위 법선을 N0부터 더해 정규화한다.
     // 위치는 지형 전체 정점 좌표의 texel 중심 X·Y((originX + x + 0.5) · scaleX, …)와
     // 높이 (h − 32768) · scaleZ / 128이다(UE ExtractSampleInfo — 원점은 Rocks가 지형에 고정한다).
-    // 계산은 32 bit float다. 쓸 삼각형이 하나도 없으면 (0, 0, 1)이다(한 변이 정점 하나인 격자,
-    // 둘레 표본이 모두 없는 정점).
-    // 전제(검사하지 않는다 — ComputeNormals가 검사한다): 격자 평면 길이가 width × height,
-    // scale을 float로 바꾼 값이 유한하고 X·Y가 0보다 큼, x·y가 격자 안, 그 정점의 표본이 있음,
-    // originX + width − 1·originY + height − 1이 int32 안.
+    // scale은 크기만 쓴다: 결과는 늘 Z가 0 이상인 local 법선이고, 음수 scale은 그릴 때 local →
+    // world 축이 뒤집는다. 계산은 32 bit float다. 쓸 삼각형이 하나도 없으면 (0, 0, 1)이다(한 변이
+    // 정점 하나인 격자, 둘레 표본이 모두 없는 정점). 전제(검사하지 않는다 — ComputeNormals가
+    // 검사한다): 격자 평면 길이가 width × height, scale을 float로 바꾼 값이 유한하고 X·Y가 0이
+    // 아님, x·y가 격자 안, 그 정점의 표본이 있음, originX + width − 1·originY + height − 1이 int32
+    // 안.
     static Vec3 ComputeNormal(const TerrainNormalGrid& grid, int32 x, int32 y) noexcept;
 
     // 격자 안 사각형 [x0, x0 + width) × [y0, y0 + height)의 정점 법선을 X·Y byte로 쓴다(5.3절 4 —
     // (n + 1) / 2를 floor(v · 255 + 0.5)로, render target unorm 쓰기). 출력은 사각형 크기의 행 우선
     // 평면이다. 표본이 없는 정점은 기본 법선 byte 127·127을 쓴다. 실패: 격자 평면 길이가 width ×
     // height와 다름·사각형이 격자 밖·출력 길이가 다름·scale을 float로 바꾼 값이 유한하지 않거나
-    // X·Y가 0 이하·원점에 (격자 크기 − 1)을 더하면 int32를 넘음은 InvalidArgument.
+    // X·Y가 0임·원점에 (격자 크기 − 1)을 더하면 int32를 넘음은 InvalidArgument.
     static Result<void> ComputeNormals(const TerrainNormalGrid& grid, int32 x0, int32 y0,
                                        int32 width, int32 height, Span<uint8> normalX,
                                        Span<uint8> normalY) noexcept;

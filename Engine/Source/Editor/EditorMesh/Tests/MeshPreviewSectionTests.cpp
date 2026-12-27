@@ -288,8 +288,11 @@ TEST(MeshPreview_FocusFramesSection) {
     bench.State().HighlightSection({.lod = 0, .section = 1});
     CHECK(focus());
     CHECK(lookAt() == Vec3d(50.0, 0.0, 50.0));
-    // LOD 2에는 원본이 없다.
+    // LOD 2는 원본이 없는 줄인 LOD라 줄일 LOD 0의 섹션이다. 없는 섹션이면 카메라는 그대로다.
     bench.State().HighlightSection({.lod = 2, .section = 0});
+    CHECK(focus());
+    CHECK(lookAt() == Vec3d(50.0, 50.0, 0.0));
+    bench.State().HighlightSection({.lod = 2, .section = 7});
     const uint64 camera = bench.Viewport().View().Navigation().Revision();
     CHECK(focus());
     CHECK(bench.Viewport().View().Navigation().Revision() == camera);
@@ -315,7 +318,9 @@ TEST(MeshSectionBounds_ReadsSourceSections) {
     CHECK(upright.Value().min == Vec3d(0.0, 0.0, 0.0) &&
           upright.Value().max == Vec3d(100.0, 0.0, 100.0));
     CHECK(!bounds.Find({.lod = 0, .section = 2}).HasValue());
-    CHECK(!bounds.Find({.lod = 2, .section = 0}).HasValue());
+    // LOD 2는 원본이 없는 줄인 LOD라 줄일 LOD 0의 섹션이다.
+    const Optional<Box<double>> reduced = bounds.Find({.lod = 2, .section = 1});
+    CHECK(reduced.HasValue() && reduced.Value().max == Vec3d(100.0, 0.0, 100.0));
     CHECK(!bounds.Find({.lod = 9, .section = 0}).HasValue());
     CHECK(bounds.Find({.lod = 1, .section = 1}).HasValue());
 
@@ -325,6 +330,7 @@ TEST(MeshSectionBounds_ReadsSourceSections) {
     REQUIRE(scene.EditBody(
         fields, [](SkeletalMesh& mesh) noexcept { mesh.sourceLods[0].hasSource = false; }));
     CHECK(!bounds.Find({.lod = 0, .section = 0}).HasValue());
+    CHECK(!bounds.Find({.lod = 2, .section = 0}).HasValue());
     // 되돌리면 다시 읽는다.
     REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
     const Optional<Box<double>> restored = bounds.Find({.lod = 0, .section = 0});

@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <World/Materials/SceneMaterialRef.h>
+#include <World/Terrain/SceneTerrainGrassMap.h>
 #include <World/Terrain/SceneTerrainOverlay.h>
 
 namespace rocks::render {
@@ -107,8 +108,46 @@ public:
                                           Span<const SceneMaterialRef> baseMaterials,
                                           Span<const SceneTerrainOverlay> overlays) noexcept = 0;
 
+    // component가 든 묶음을 Polyte로 그릴 메시 component다(Terrain 16.7절 —
+    // RenderInstancePolyteOnly 인스턴스를 만드는 정적 메시). null이면 heightmap으로만 그린다.
+    // 묶음의 모든 component에 같은 메시를 준다. Polyte를 그리는 view에서는 메시가, 다른 view에서는
+    // heightmap이 보인다.
+    //
+    // 메시가 아직 렌더 장면에 없으면 있을 때까지 heightmap이다. 메시 component를 지우거나 그 렌더
+    // 상태를 없애도 바로 heightmap으로 돌아온다. UpdateComponent는 이 값을 바꾸지 않는다. 오류:
+    // 모르는 handle StaleHandle, 할당 실패(앞 메시 그대로).
+    virtual Result<void> SetPolyteMesh(SlotHandle component, ObjectHandle mesh) noexcept = 0;
+
     // component를 뺀다(편집 표시도 사라진다). 모르는 handle은 무동작이다.
     virtual void RemoveComponent(SlotHandle component) noexcept = 0;
+
+    // --- grass map(Docs/Design/Renderer 55.7절 TNR10 — 지형 에디터) ---
+    // component의 LOD 0 머티리얼을 정점마다 그려 GrassWeight 출력, 물리 머티리얼 번호와 WPO까지
+    // 더한 높이를 읽어 달라고 한다. 0이 아닌 번호를 주고, 취소하지 않으면 TakeGrassMap에 결과가 꼭
+    // 하나 나온다. 화면 밖이거나 view가 없어도 그린다.
+    //
+    // 결과는 부른 때의 값, 텍스처와 머티리얼로 그린 것이다. 그것이 아직 렌더러에 없거나 다음
+    // packet 전에 바뀌면 기다리지 않고 NotReady로 끝난다. 다시 저장한 머티리얼의 새 판을 아직
+    // 준비하고 있어도 그렇다.
+    //
+    // 오류: 렌더 연결이 없으면 NotFound, 모르는 handle StaleHandle, weightCount가
+    // render::TerrainGrassMapMaxWeights를 넘으면 InvalidArgument, 할당 실패.
+    //
+    // 사용 예(프레임마다):
+    //   auto request = scene->RequestGrassMap(component, {.weightCount = 2});
+    //   ...
+    //   SceneTerrainGrassMap map(allocator);
+    //   while (scene->TakeGrassMap(map)) {
+    //       if (map.error == ErrorCode::None) { /* map.heights, map.weights */ }
+    //   }
+    virtual Result<uint32> RequestGrassMap(SlotHandle component,
+                                           const SceneTerrainGrassMapRequest& wanted) noexcept = 0;
+
+    // 요청을 버린다. 그 결과는 나오지 않는다. 모르는 번호면 무동작이다.
+    virtual void CancelGrassMap(uint32 request) noexcept = 0;
+
+    // 끝난 결과 하나를 out에 옮기고 참을 준다. 없으면 거짓이다.
+    virtual bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept = 0;
 };
 
 } // namespace rocks

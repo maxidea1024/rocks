@@ -22,6 +22,7 @@
 //   auto processor = table.Find(entry.type);   // 가장 가까운 등록 처리기, 없으면 기본 처리기
 namespace rocks {
 
+class CookProcessorTable;
 class WorkerScheduler;
 
 // 쿠킹 대상의 의존 패키지를 여는 길이다(Docs/Design/MaterialSystem 16절 MAS7 — 머티리얼 번역이
@@ -39,11 +40,24 @@ public:
     // 색인에 없음 NotFound 등), 할당 실패.
     virtual Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept = 0;
 
+    // 쿠킹 패키지에 객체 참조만 적을 id를 연다(EditorPackageSet::OpenForReference). 파생 에셋이면
+    // 빈 대표 에셋일 수 있으므로 내용을 읽을 때는 Open을 쓴다. 기본 구현은 Open이다.
+    virtual Result<ObjectHandle> OpenForReference(AssetId id, AssetDiagnostic* failure) noexcept {
+        return Open(id, failure);
+    }
+
     // 열린 id 패키지의 bulk 저장소다(Open 뒤 — 의존 에셋의 원본 bulk를 읽는다, AssetSystem 12.18
     // TP4 텍스처 합성). 열리지 않았거나 저장소가 없으면 null이다(기본 구현).
     virtual PackageBulkSource* BulkSource(AssetId id) noexcept {
         (void)id;
         return nullptr;
+    }
+
+    // 참조를 handle로 따라갈 때(머티리얼 인스턴스의 부모처럼 Open을 거치지 않는 길) asset 대신 읽을
+    // 객체다. 기본 구현은 asset 그대로다. 에디터는 적용하지 않은 편집이 있는 에셋이면 적용한 판을
+    // 준다(Docs/Design/MaterialEditor 15.1절 MED118). asset은 null이 아니다.
+    virtual Result<ObjectHandle> Substitute(ObjectHandle asset) noexcept {
+        return Result<ObjectHandle>::Success(asset);
     }
 
 protected:
@@ -99,11 +113,15 @@ struct CookContext {
     // Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절. 실행기가 채운다, AssetId 순·중복 없음). 기본
     // 쓰기(WriteCookedPackage)가 쿠킹 패키지의 Hard 의존에 더한다.
     Span<const PackageDependencyEntry> residentDependencies{};
-    // 이 대상이 저장 태그로 선언한 파생 에셋의 id다(id 순 — Docs/Design/AssetSystem 24.5절). 선언을
-    // 받는 타입의 처리기는 dependencies->Open으로 열어 그 대표 에셋을 쿠킹 패키지의 참조 필드에
-    // 넣는다. 하나라도 쿠킹 패키지의 Hard 의존이 되지 않으면 실행기가 MissingDependency로
-    // 실패시킨다.
+    // 이 대상이 저장 태그로 선언한 파생 에셋 가운데 이 프로파일에서 쿠킹하는 것의 id다(id 순 —
+    // Docs/Design/AssetSystem 24.5절). 선언을 받는 타입의 처리기는 dependencies->OpenForReference로
+    // 열어 그 대표 에셋을 쿠킹 패키지의 참조 필드에 넣는다. 패키지의 일부와 함께 읽는 것은 Soft
+    // 참조로 적고 그 부분을 읽는 코드가 먼저 로드한다 (스트리밍 레벨의 셀). 하나라도 쿠킹 패키지의
+    // Hard나 Soft 의존이 되지 않으면 실행기가 MissingDependency로 실패시킨다.
     Span<const AssetId> derivedAssets{};
+    // 이 실행의 처리기 테이블이다(없으면 null). 다른 에셋의 선언도 싣는 처리기(안쪽 레벨을 굽는
+    // 레벨)가 CookDerivedEdges로 거를 때 쓴다.
+    const CookProcessorTable* processors = nullptr;
     // 쓰기의 Soft 참조 값 검사다(Docs/Design/LevelPackage 4.3절 — 레벨 패키지 안 객체 경로 거부,
     // 실행기가 색인과 hook 테이블로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가
     // writer 옵션으로 넘긴다.
@@ -192,6 +210,21 @@ public:
         (void)entry;
         (void)profile;
         (void)dependency;
+        return CookDependencyRule::Default;
+    }
+
+    // entry가 Build로 의존하는 target을 어떻게 쓰는지 답한다(Docs/Design/AssetSystem 10.2절 "Build
+    // 간선" — 예: 머티리얼 함수는 Through, 그 함수가 읽는 텍스처는 Follow). 내용을 펼쳐 넣는 에셋의
+    // 참조가 이 처리기의 쿠킹 패키지에 Hard로 들어갈 수 있을 때 답한다. Default와 Skip은 따라가지
+    // 않는다. Follow는 대상으로 한다(진단은 Hard와 같다). Through는 거쳐 간다(쿠킹에서 빠지는
+    // EditorOnly 타입·NeverCook 에셋도 거쳐 간다). target은 색인의 항목이다(없는 의존은 묻지
+    // 않는다). 그 밖의 계약은 ClassifyCookDependency와 같다. 기본은 Default다.
+    virtual CookDependencyRule
+    ClassifyBuildDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                            const AssetIndexEntry& target) const noexcept {
+        (void)entry;
+        (void)profile;
+        (void)target;
         return CookDependencyRule::Default;
     }
 
@@ -308,11 +341,25 @@ public:
         return index < entries_.Size() ? *entries_[index].processor : *fallback_;
     }
 
+    // 이 프로파일에서 생성기의 파생 에셋을 쿠킹하는지 답한다. 같은 프로파일이면 같은 답이어야 하고,
+    // 여러 스레드가 함께 부른다.
+    using DerivedCookFilter = bool (*)(const TargetProfile& profile) noexcept;
+
     // 파생 에셋 생성기를 등록한다(빌림 — 테이블보다 오래 산다. Docs/Design/AssetSystem 24.3절).
-    // 오류: 이름 규칙 위반 InvalidArgument, 같은 이름 AlreadyExists, 할당 실패.
-    Result<void> AddDerivedGenerator(const DerivedAssetGenerator& generator) noexcept {
-        return derivedGenerators_.Add(generator);
-    }
+    // isCooked가 거짓을 답하는 프로파일은 이 생성기의 선언을 없는 것으로 본다(24.5절 — null이면 늘
+    // 쿠킹한다). 오류: 이름 규칙 위반 InvalidArgument, 같은 이름 AlreadyExists, 할당 실패(어느 쪽도
+    // 테이블은 그대로다).
+    //
+    // 사용 예:
+    //   table.AddDerivedGenerator(polyteMesh, [](const TargetProfile& profile) noexcept {
+    //       return profile.polyte;
+    //   });
+    Result<void> AddDerivedGenerator(const DerivedAssetGenerator& generator,
+                                     DerivedCookFilter isCooked = nullptr) noexcept;
+
+    // 생성기 이름 generator의 파생 에셋을 profile에서 쿠킹하는지다. 등록하지 않은 이름과 거르개가
+    // 없는 생성기는 참이다. 색인의 간선에는 CookDerivedEdges를 쓴다.
+    bool CooksDerived(StringView generator, const TargetProfile& profile) const noexcept;
 
     // 등록한 파생 에셋 생성기다(색인 풀기 ResolveDerivedAssets와 패키지 집합의 설정에 준다).
     const DerivedAssetGeneratorTable& DerivedGenerators() const noexcept {
@@ -368,7 +415,14 @@ private:
     const ScriptClassCookSource* scriptClasses_ = nullptr;
     const CookSettings* settings_ = nullptr;
     Array<Entry> entries_;
+    // 거르개가 있는 생성기다.
+    struct DerivedFilter {
+        const DerivedAssetGenerator* generator = nullptr;
+        DerivedCookFilter isCooked = nullptr;
+    };
+
     DerivedAssetGeneratorTable derivedGenerators_;
+    Array<DerivedFilter> derivedFilters_;
 };
 
 } // namespace rocks

@@ -11,13 +11,12 @@
 #include <Core/Move.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <D3D12Graphics/D3D12Device.h>
-#include <Gameplay/Camera/CameraDirector.generated.h>
+#include <Gameplay/Camera/PlayerCamera.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
-#include <Gameplay/PlayerController.generated.h>
 #include <MetalGraphics/MetalDevice.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/TemporalUpscalerSelection.h>
@@ -409,71 +408,6 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
     return Result<ScreenView>::Success(view);
 }
 
-bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::ViewFade* fade,
-                      Array<PostProcessLayer>* postLayers, double* lodDistanceFactor) noexcept {
-    if (postLayers != nullptr) {
-        postLayers->Clear();
-    }
-
-    auto found = client.WithInstance([&camera, fade, postLayers,
-                                      lodDistanceFactor](GameInstance& instance) noexcept -> bool {
-        World* world = instance.CurrentWorld();
-        if (world == nullptr || instance.LocalPlayerCount() == 0) {
-            return false;
-        }
-
-        ObjectHandle controller;
-        (void)instance.WithLocalPlayer(instance.LocalPlayerAt(0),
-                                       [&controller](LocalPlayer& player) noexcept {
-                                           controller = player.PlayerControllerHandle();
-                                       });
-        auto director =
-            world->With<PlayerController>(controller, [](PlayerController& player) noexcept {
-                return player.CameraDirectorHandle();
-            });
-        if (!director) {
-            return false;
-        }
-
-        auto view = world->With<CameraDirector>(
-            director.Value(),
-            [fade, postLayers, lodDistanceFactor](CameraDirector& value) noexcept {
-                if (lodDistanceFactor != nullptr) {
-                    *lodDistanceFactor = value.LodDistanceFactor();
-                }
-
-                // UE ULocalPlayer::CalcSceneViewInitOptions와 같다. 화면용 시점(디버그 카메라)에는
-                // 게임 카메라의 fade가 없다(Docs/Design/EngineRuntime 37.6절).
-                if (fade != nullptr && value.FadeEnabled() && !value.HasOutputOverride()) {
-                    const LinearColor& color = value.FadeColor();
-                    fade->overlayColor[0] = color.r;
-                    fade->overlayColor[1] = color.g;
-                    fade->overlayColor[2] = color.b;
-                    fade->overlayColor[3] =
-                        static_cast<float>(math::Clamp(value.FadeAmount(), 0.0, 1.0));
-                }
-
-                if (postLayers != nullptr) {
-                    if (auto collected = value.CollectPostProcessLayers(*postLayers); !collected) {
-                        Log::Error(LogSandboxScreen,
-                                   "Camera post process layers could not be collected ({Error}); "
-                                   "the scene draws without them",
-                                   ErrorCodeName(collected.Error()));
-                    }
-                }
-
-                return value.OutputView();
-            });
-        if (!view) {
-            return false;
-        }
-
-        camera = view.Value();
-        return true;
-    });
-    return found && found.Value();
-}
-
 Span<const SceneObject> SandboxScene() noexcept {
     return Span<const SceneObject>(Scene);
 }
@@ -529,10 +463,11 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
 ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
                        const render::EngineShaderHost& host,
                        const render::RendererStartupSettings& startup,
-                       const render::TemporalUpscalerRegistry* upscalers) noexcept
-    : device_(device), renderer_(allocator, host, startup, upscalers), lane_(allocator, device),
-      ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), scenePostLayers_(allocator),
-      inspectors_(allocator), notices_(allocator) {
+                       const render::TemporalUpscalerRegistry* upscalers,
+                       const render::PathTracingDenoiserRegistry* denoisers) noexcept
+    : device_(device), renderer_(allocator, host, startup, upscalers, denoisers),
+      lane_(allocator, device), ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator),
+      scenePostLayers_(allocator), inspectors_(allocator), notices_(allocator) {
     for (uint32& entry : engineEntries_) {
         entry = NoInspectorEntry;
     }
@@ -631,8 +566,21 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     sceneLodDistanceFactor_ = 1.0;
     scenePostLayers_.Clear();
     if (client != nullptr) {
-        (void)FindPlayerCamera(*client, camera, &sceneFade_, &scenePostLayers_,
-                               &sceneLodDistanceFactor_);
+        PlayerCamera player;
+        player.view = camera;
+        if (auto found = FindPlayerCamera(*client, player, &scenePostLayers_); !found) {
+            Log::Error(LogSandboxScreen,
+                       "Camera post process layers could not be collected ({Error}); the scene "
+                       "draws without them",
+                       ErrorCodeName(found.Error()));
+        }
+
+        camera = player.view;
+        sceneLodDistanceFactor_ = player.lodDistanceFactor;
+        sceneFade_.overlayColor[0] = player.fade.r;
+        sceneFade_.overlayColor[1] = player.fade.g;
+        sceneFade_.overlayColor[2] = player.fade.b;
+        sceneFade_.overlayColor[3] = player.fade.a;
     }
 
     auto view = MakeScreenView(camera, width_, height_);
@@ -1089,6 +1037,10 @@ void ScreenHost::ProcessNotices() noexcept {
 
     if (sceneCaches_ != nullptr) {
         (void)sceneCaches_->HandleNotices(notices_.View());
+    }
+
+    if (scenes_ != nullptr) {
+        scenes_->DeliverTerrainGrassMaps(notices_.View());
     }
 
     for (const render::RenderNotice& notice : notices_) {

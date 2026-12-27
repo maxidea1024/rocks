@@ -32,12 +32,16 @@ struct RadiaReflectionShaders {
     RadiaProbeShaderPass screenTrace;
     RadiaProbeShaderPass compact;
     RadiaProbeShaderPass fieldTrace;
+    // 하드웨어 광선 추적이다(RadiaProbeShaders::rayTrace와 같다).
+    RadiaRayTracePasses rayTrace;
     RadiaProbeShaderPass resolve;
     RadiaProbeShaderPass temporal;
     RadiaProbeShaderPass spatial;
+    // 화면 probe가 없는 view의 선형 깊이다(RayScene 9.2.4절).
+    RadiaProbeShaderPass sceneDepth;
 
     bool IsOpen() const noexcept {
-        return spatial.shader.map != nullptr;
+        return sceneDepth.shader.map != nullptr;
     }
 };
 
@@ -59,7 +63,8 @@ struct RadiaReflectionSurface {
 
 struct RadiaReflectionInputs {
     // 화면의 표면과 거리장, surface cache, 지난 장면이다. gbufferA와 gbufferB가 있어야 하고, clear
-    // coat 픽셀이 있으면 gbufferD도 있어야 한다. pass를 넣는 동안만 읽는다.
+    // coat 픽셀이 있으면 gbufferD도 있어야 한다. 하드웨어 광선을 쏘면 거리장은 없어도 된다. pass를
+    // 넣는 동안만 읽는다.
     const RadiaProbeInputs* trace = nullptr;
     // 장면 버퍼의 크기다. 반사 층이 이 크기다.
     IntVec2 bufferSize{0, 0};
@@ -99,5 +104,13 @@ ROCKS_RENDERER_API Result<RadiaReflectionTargets>
 AddRadiaReflectionPasses(const SceneGpuFrame& frame, const RadiaReflectionShaders& shaders,
                          const RadiaLightingShaders& lighting,
                          const RadiaReflectionInputs& inputs) noexcept;
+
+// 다음 프레임의 반사가 previousDepth로 읽는 선형 깊이(cm, 하늘은 0, R32Float)를 view 사각형 크기로
+// 쓴다. inputs는 sceneDepth와 renderSize, bindings만 본다. 확산 간접광을 Radia가 구하는 view는
+// RadiaProbeTargets::sceneDepth를 쓴다. 오류: 열지 않은 셰이더면 InvalidArgument, 그 밖에는
+// 할당·파이프라인·그래프 오류다.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddRadiaSceneDepthPass(const SceneGpuFrame& frame, const RadiaReflectionShaders& shaders,
+                       const RadiaProbeInputs& inputs) noexcept;
 
 } // namespace rocks::render

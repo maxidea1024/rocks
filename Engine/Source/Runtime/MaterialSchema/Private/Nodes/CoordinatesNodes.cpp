@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialNodeTitles.h"
 
 #include <MaterialSchema/Nodes/Coordinates/LocalPositionProperties.generated.h>
 #include <MaterialSchema/Nodes/Coordinates/LocalPositionProperties.h>
@@ -90,16 +91,19 @@ constexpr MaterialPinDefinition XrPassthroughCameraUvPins[] = {
 
 constexpr MaterialNodeDefinition CoordinatesDefinitions[] = {
     MaterialNode("Material.TextureCoordinate")
+        .Title(&TextureCoordinateTitle)
         .Properties(&GeneratedType<TextureCoordinateProperties>::Schema)
         .Pins(TextureCoordinatePins)
         .Menu("Texture Coordinate", "Coordinates", "Coordinates", "Texture Coordinate.")
         .Features(ToMask(MaterialContextFeature::Vertex)),
     MaterialNode("Material.WorldPosition")
+        .Title(&WorldPositionTitle)
         .Properties(&GeneratedType<WorldPositionProperties>::Schema)
         .Pins(WorldPositionPins)
         .Menu("World Position", "Coordinates", "Coordinates", "World Position.")
         .Features(ToMask(MaterialContextFeature::Vertex)),
     MaterialNode("Material.LocalPosition")
+        .Title(&LocalPositionTitle)
         .Properties(&GeneratedType<LocalPositionProperties>::Schema)
         .Pins(LocalPositionPins)
         .Menu("Local Position", "Coordinates", "Coordinates", "Local Position.")

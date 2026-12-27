@@ -407,7 +407,8 @@ void NetClientReplication::ReopenCycle(NetObjectId blocker) noexcept {
     }
 
     // 옮기기를 포기한 것에 다시 표시하면 놓는 되풀이가 끝나지 않는다(PlaceForced).
-    if (!other->placePending && !other->placeTried && !other->unplaced && HasPlacement(*other)) {
+    if (!other->placePending && !other->placeTried && !other->unplaced &&
+        HasReceivedPlace(*other)) {
         MarkPlace(blocker.Index(), *other);
     }
 

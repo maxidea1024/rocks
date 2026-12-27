@@ -274,6 +274,9 @@ TEST(ShaderJobKey_EveryInputChangesTheKey) {
     // 경고 오류(16.4절 SSD79 — 같은 원문이라도 머티리얼 job(false)과 엔진 job(true)의 키가 다르다).
     CHECK(changes([](KeyCase& c) noexcept { c.options.warningsAsErrors = false; },
                   [](KeyCase& c) noexcept { c.options.warningsAsErrors = true; }));
+    // 명령 수 통계(16.3절 SSD103 — 켠 job만 키가 다르다. 끈 job의 키는 이 행이 없던 때와 같다).
+    CHECK(changes([](KeyCase& c) noexcept { c.input.statistics = true; },
+                  [](KeyCase& c) noexcept { c.input.statistics = false; }));
     // 형식 정의(byte SHA, id).
     CHECK(changes([](KeyCase& c) noexcept { c.format.hash = Digest(0x01); },
                   [](KeyCase& c) noexcept {

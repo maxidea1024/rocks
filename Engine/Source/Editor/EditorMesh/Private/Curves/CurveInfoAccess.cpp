@@ -1,10 +1,9 @@
 #include "CurveInfoAccess.h"
 
-#include "../ObjectValue.h"
-
 #include <Animation/Skeleton.generated.h>
 #include <Core/Move.h>
 #include <Core/Text/NameText.h>
+#include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>

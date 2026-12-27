@@ -70,6 +70,8 @@ inline constexpr StringView ShellSettingsToolBarName = "Shell.MainToolBar.Settin
 inline constexpr StringView ShellToolBarSettingsMenuName = "Shell.MainToolBar.Settings.Menu";
 // 주 툴바 묶음 이름이다(UE "File"·"Content"·"Play"·"ProjectSettings"·"ProjectSettingsSection").
 inline constexpr StringView ShellToolBarFileSection = "File";
+// 편집 모드 콤보 자리다(51장 51.6절 — LevelEditor가 채운다. File 다음, Content 앞).
+inline constexpr StringView ShellToolBarModesSection = "EditorModes";
 inline constexpr StringView ShellToolBarContentSection = "Content";
 inline constexpr StringView ShellToolBarPlaySection = "Play";
 inline constexpr StringView ShellToolBarSettingsSection = "ProjectSettings";
@@ -78,6 +80,8 @@ inline constexpr StringView ShellToolBarSettingsMenuSection = "ProjectSettingsSe
 // LevelEditor가 Add 뒤에 단다(Docs/Design/RocksStrata 41장 41.6절 1 — 셸 self-test가 이 이름으로
 // 찾는다).
 inline constexpr StringView ShellToolBarAddContentEntry = "AddContent";
+// Modes 묶음의 편집 모드 콤보다(LevelEditor가 단다).
+inline constexpr StringView ShellToolBarModesEntry = "EditorModes";
 // Play 묶음 끝 Play Options 콤보와 그 메뉴·묶음·항목 이름이다(Docs/Design/RocksStrata 44.4.1 4 —
 // UE "PIECombo"·"LevelEditorPlayModes"·"LevelEditorPlayTip"). 기능 모듈은 이 메뉴에 묶음을 더한다.
 inline constexpr StringView ShellToolBarPlayOptionsEntry = "PlayOptions";
@@ -85,7 +89,14 @@ inline constexpr StringView ShellPlayOptionsMenuName = "Shell.MainToolBar.PlayOp
 inline constexpr StringView ShellPlayOptionsModesSection = "Modes";
 inline constexpr StringView ShellPlayOptionsTipSection = "Tip";
 inline constexpr StringView ShellPlayOptionsSelectedViewportEntry = "SelectedViewport";
+inline constexpr StringView ShellPlayOptionsNewWindowEntry = "NewWindow";
 inline constexpr StringView ShellToolBarSparksEntry = "OpenSparks";
+// Tryout 동안 레벨 viewport 툴바의 Settings 콤보가 여는 메뉴와 첫 묶음이다(Docs/Design/RocksStrata
+// 53.5d절 — UE CreatePIESettingsSubmenu). LevelEditor가 등록하고 기능 모듈이 묶음을 더한다(음량 —
+// EditorAudio, Advanced Settings — SettingsEditor). 채우기 문맥에는 LevelEditorMenuContext가 있다.
+inline constexpr StringView ShellTryoutViewportSettingsMenuName =
+    "LevelEditor.TryoutViewportToolbar.Settings";
+inline constexpr StringView ShellTryoutViewportSettingsSection = "Settings";
 
 // 주 툴바 Add 콤보가 여는 메뉴와 셸 묶음·항목 이름이다(Docs/Design/RocksStrata 36장 36.3절 16 — UE
 // LevelEditor.LevelEditorToolBar.AddQuickMenu·"Content"). 기능 모듈은 이 메뉴에 묶음을 더한다(배치

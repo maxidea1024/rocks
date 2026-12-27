@@ -1,6 +1,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/VoxelClipmap.h>
+#include <Renderer/VoxelPageCounts.h>
 #include <TestSupport/Test.h>
 
 // VoxelConeTracing clipmap 페이지 상태와 갱신 순서 시험이다(Docs/Design/Renderer 36.2절 VC1·36.6c절
@@ -106,6 +107,82 @@ TEST(VoxelClipmap_WindowPagesOccupyStaticLayer) {
 
     REQUIRE(clipmap.Update(Vec3d(170.0, 0.0, 0.0), {}, Span<const uint8>(pages, 64)));
     CHECK(!clipmap.IsOccupied(Static, 0, IntVec3(0, 0, 0)) && clipmap.FreeBrickCount() == 512);
+}
+
+// 인스턴스 묶음(55.5절)은 층마다 페이지의 수로 점유하고, 표시(MarkPages)는 점유 페이지만 dirty로
+// 둔다. 다른 까닭으로 점유한 페이지는 묶음이 나가도 남는다.
+TEST(VoxelClipmap_GroupCountsOccupyTheirLayer) {
+    SystemAllocator allocator;
+    const render::VoxelConeTracingSettings settings = SmallSettings();
+    render::VoxelClipmap clipmap(allocator);
+    render::VoxelPageCounts counts(allocator);
+    REQUIRE(clipmap.Configure(settings) && counts.Configure(settings));
+    const double page = render::VoxelPageSizeOfLevel(settings, 0);
+    const auto cell = [&](double x) noexcept {
+        return render::VoxelBounds{Vec3d(x * page + 1.0, 1.0, 1.0),
+                                   Vec3d(x * page + 2.0, 2.0, 2.0)};
+    };
+    const Vec3d camera(1.0, 1.0, 1.0);
+    const IntVec3 first(0, 0, 0);
+    const IntVec3 second(1, 0, 0);
+    counts.MoveWindow(camera);
+    REQUIRE(counts.NeedsRefill());
+    // Refill을 기다리는 동안 Add는 표시만 남긴다.
+    counts.Add(cell(0.0));
+    counts.Add(cell(1.0));
+    counts.Refill(cell(0.0));
+    counts.Refill(cell(1.0));
+    counts.FinishRefill();
+    REQUIRE(clipmap.Update(camera, {}, {}, {}, counts.Counts()));
+    clipmap.MarkPages(Dynamic, counts.Marks());
+    CHECK(clipmap.IsOccupied(Dynamic, 0, first) && clipmap.IsOccupied(Dynamic, 0, second));
+    CHECK(clipmap.IsOccupied(Dynamic, 1, first));
+    CHECK(!clipmap.IsOccupied(Dynamic, 0, IntVec3(0, 1, 0)) &&
+          !clipmap.IsOccupied(Static, 0, first));
+    Array<render::VoxelPageUpdate> updates(allocator);
+    REQUIRE(Take(clipmap, 8, updates) && updates.Size() == 3);
+    for (const render::VoxelPageUpdate& update : updates) {
+        CHECK(update.layer == Dynamic && clipmap.InGroupPages(update));
+        render::VoxelPageUpdate still = update;
+        still.layer = Static;
+        CHECK(!clipmap.InGroupPages(still));
+    }
+
+    // 같은 페이지에 상자 하나가 더 들어왔다 나가면 그 페이지만 다시 만든다. 재질만 바뀐 페이지도
+    // 다시 만든다.
+    counts.MoveWindow(camera);
+    CHECK(!counts.NeedsRefill());
+    counts.Add(cell(0.25));
+    counts.Remove(cell(0.25));
+    REQUIRE(clipmap.Update(camera, {}, {}, {}, counts.Counts()));
+    clipmap.MarkPages(Dynamic, counts.Marks());
+    CHECK(clipmap.IsDirty(Dynamic, 0, first) && !clipmap.IsDirty(Dynamic, 0, second));
+    CHECK(clipmap.IsDirty(Dynamic, 1, first));
+    REQUIRE(Take(clipmap, 8, updates) && updates.Size() == 2);
+    counts.MoveWindow(camera);
+    counts.MarkStale(cell(1.0));
+    REQUIRE(clipmap.Update(camera, {}, {}, {}, counts.Counts()));
+    // 크기가 다른 표시는 없는 것으로 본다.
+    clipmap.MarkPages(Dynamic, counts.Marks().Slice(0, 3));
+    CHECK(!clipmap.IsDirty(Dynamic, 0, second));
+    clipmap.MarkPages(Dynamic, counts.Marks());
+    CHECK(!clipmap.IsDirty(Dynamic, 0, first) && clipmap.IsDirty(Dynamic, 0, second));
+    REQUIRE(Take(clipmap, 8, updates) && updates.Size() == 2);
+
+    // 묶음이 나가도 낱개 행이 있는 페이지는 남는다. 비점유 페이지는 표시해도 고르지 않는다.
+    counts.MoveWindow(camera);
+    counts.Remove(cell(0.0));
+    counts.Remove(cell(1.0));
+    const render::VoxelOccupant box = SmallBox(4, Dynamic);
+    REQUIRE(clipmap.Update(camera, Span<const render::VoxelOccupant>(&box, 1), {}, {},
+                           counts.Counts()));
+    clipmap.MarkPages(Dynamic, counts.Marks());
+    CHECK(clipmap.IsOccupied(Dynamic, 0, first) && !clipmap.IsOccupied(Dynamic, 0, second));
+    REQUIRE(Take(clipmap, 8, updates));
+    REQUIRE(updates.Size() == 2);
+    for (const render::VoxelPageUpdate& update : updates) {
+        CHECK(update.page == first && !clipmap.InGroupPages(update));
+    }
 }
 
 // 점유 상자와 겹친 창 안 페이지만 점유·dirty다. 아직 만들지 않은 페이지는 먼 단계부터, 같은 단계는

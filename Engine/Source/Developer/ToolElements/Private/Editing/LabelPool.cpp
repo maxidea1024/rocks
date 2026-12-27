@@ -1,5 +1,4 @@
-#include "LabelPool.h"
-
+#include <ToolElements/Editing/LabelPool.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 

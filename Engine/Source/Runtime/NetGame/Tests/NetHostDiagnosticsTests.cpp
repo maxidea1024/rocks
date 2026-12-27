@@ -1,9 +1,9 @@
+#include "NetHostTextTestSupport.h"
 #include "NetWorldSessionTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <NetReplication/NetReplicationStats.h>
-#include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
@@ -18,30 +18,6 @@ using world_fixture::ReplicatedPairActor;
 
 namespace {
 
-// 작업 디렉터리 아래의 폴더다. 소멸할 때 지운다. 시각은 이름에만 쓴다.
-struct Folder {
-    Folder() noexcept {
-        FixedStringBuilder text{Span<char>(path)};
-        CHECK(text.TryAppendFormat("rocks-netstates-{}", platform::MonotonicNanoseconds()));
-        length = text.ByteCount();
-    }
-
-    ~Folder() noexcept {
-        (void)platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), path, length);
-    }
-
-    StringView View() const noexcept {
-        return StringView(path, length);
-    }
-
-    char path[96]{};
-    usize length = 0;
-};
-
-bool Has(StringView text, StringView part) noexcept {
-    return text.Contains(part, StringComparison::CaseSensitive);
-}
-
 StringView AfterThreeLines(StringView text) noexcept {
     StringView line;
     for (uint32 at = 0; at < 3; ++at) {
@@ -54,16 +30,7 @@ StringView AfterThreeLines(StringView text) noexcept {
 // "wrote <경로>\n"의 파일을 읽는다.
 void ReadWritten(StringView answer, StringBuilderBase& out) noexcept {
     REQUIRE((answer.StartsWith("wrote ") && answer.EndsWith("\n")));
-    char path[256]{};
-    FixedStringBuilder name{Span<char>(path)};
-    REQUIRE(name.TryAppend(answer.SliceBytes(6, answer.ByteCount() - 7)));
-    platform::File file;
-    uint64 size = 0;
-    REQUIRE((file.Open(path, platform::FileOpenMode::ReadExisting) && file.Size(size)));
-    Array<char> bytes(NetAllocator());
-    REQUIRE(bytes.TryResize(static_cast<usize>(size)));
-    REQUIRE(file.ReadExact(bytes.Data(), bytes.Size()).status);
-    CHECK(out.TryAppend(StringView(bytes.Data(), bytes.Size())));
+    ReadWholeFile(answer.SliceBytes(6, answer.ByteCount() - 7), out);
 }
 
 struct Answer {

@@ -72,4 +72,7 @@ enum class BackplateToolBarKind : uint8 {
 ToolBarStyle MakeBackplateToolBarStyle(const StyleMetrics& metrics,
                                        BackplateToolBarKind kind) noexcept;
 
+// 편집 모드 콤보 칸 스타일이다(EditorModesToolBarStyleName).
+ToolBarStyle MakeEditorModesToolBarStyle(const StyleMetrics& metrics) noexcept;
+
 } // namespace rocks::ui::detail

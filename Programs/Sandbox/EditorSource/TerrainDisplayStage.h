@@ -23,6 +23,9 @@ enum class TerrainDisplayStage : rocks::uint8 {
     Brush,
     // 감쇠가 없고 칠할 수 없는 자리의 원형 붓이다.
     BrushHard,
+    // 그림을 한 번 찍는 붓(Alpha)과 되풀이해 깐 붓(Pattern)이다.
+    BrushAlpha,
+    BrushPattern,
     ComponentBrush,
     // 표시를 켠 채 게임 view로 본 지형이다. Plain과 같아야 한다.
     GameView,

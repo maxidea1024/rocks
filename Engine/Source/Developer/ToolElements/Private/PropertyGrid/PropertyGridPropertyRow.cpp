@@ -19,6 +19,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/Splitter.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -34,8 +35,14 @@ constexpr usize NameSlot = 0;
 constexpr usize ValueSlot = 1;
 // 배열 머리 버튼 아이콘·원소 메뉴 화살표 크기다(UE PropertyWindow 버튼 12).
 constexpr Vec2 RowIconSize{12, 12};
+// 이름 아래 경고의 표지와 글 사이다.
+constexpr float NameWarningGap = 4;
 // 비활성 이름·값의 흐림이다(UE 비활성 전경 — 편집 조건 끔·enabled 거짓).
 constexpr float DisabledOpacity = 0.45f;
+
+bool HasGridText(const PropertyGridText& text) noexcept {
+    return text.text.IsValid() && !text.text.IsEmpty();
+}
 
 SplitterStyle GridSplitterStyle() noexcept {
     // 손잡이 두께 1·판정 5, 보통·올림 모두 Recessed(색이 바뀌지 않는다 — UE DetailsView.Splitter).
@@ -239,8 +246,10 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
 
     // 속성 이름은 원본의 Text다(메타데이터 표시 이름 — 언어를 바꾸면 다시 푼다, Docs/Design/
     // Localization 6.2절 "LZ5a3 구현 규칙").
-    auto label = MakeGridLabel(allocator, grid.SharedShaper(), item.displayName.text,
-                               Typeface::Regular, ColorRef::FromTheme(ThemeSlot::Foreground));
+    auto label =
+        MakeGridLabel(allocator, grid.SharedShaper(), item.displayName.text, Typeface::Regular,
+                      item.subduedName ? ColorRef{ColorSource::SubduedForeground}
+                                       : ColorRef::FromTheme(ThemeSlot::Foreground));
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }
@@ -248,7 +257,71 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
     // 넘치면 끝을 "…"로 줄인다(35.3절 — 이름 칸 폭은 분할선이 정한다).
     label.Value()->SetEllipsisMarker(grid.EllipsisMarker());
     name_ = label.Value();
-    return Result<SharedPtr<Element>>::Success(label.Value());
+    if (!HasGridText(item.nameNote) && !HasGridText(item.nameWarning)) {
+        return Result<SharedPtr<Element>>::Success(label.Value());
+    }
+
+    auto lines = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    if (!lines) {
+        return Result<SharedPtr<Element>>::Failure(lines.Error());
+    }
+
+    auto built = lines.Value()->TryAddSlot(label.Value(), {});
+    if (built && HasGridText(item.nameNote)) {
+        auto note = MakeGridLabel(allocator, grid.SharedShaper(), item.nameNote.text,
+                                  Typeface::Regular, ColorRef{ColorSource::SubduedForeground});
+        if (!note) {
+            return Result<SharedPtr<Element>>::Failure(note.Error());
+        }
+
+        note.Value()->SetEllipsisMarker(grid.EllipsisMarker());
+        built = lines.Value()->TryAddSlot(note.Value(), {});
+    }
+
+    if (built && HasGridText(item.nameWarning)) {
+        auto warning = MakeNameWarning(grid, item);
+        if (!warning) {
+            return warning;
+        }
+
+        built = lines.Value()->TryAddSlot(warning.Value(), {});
+    }
+
+    return built ? Result<SharedPtr<Element>>::Success(lines.Value())
+                 : Result<SharedPtr<Element>>::Failure(built.Error());
+}
+
+Result<SharedPtr<Element>>
+PropertyGridPropertyRow::MakeNameWarning(PropertyGrid& grid,
+                                         const PropertyGridItem& item) noexcept {
+    Allocator& allocator = grid.GridAllocator();
+    const ThemeSlot color = item.nameWarningIsError ? ThemeSlot::Error : ThemeSlot::Warning;
+    auto label = MakeGridLabel(allocator, grid.SharedShaper(), item.nameWarning.text,
+                               Typeface::Regular, ColorRef::FromTheme(color));
+    auto icon = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto line = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    if (!label || !icon || !line) {
+        return Result<SharedPtr<Element>>::Failure(!label  ? label.Error()
+                                                   : !icon ? icon.Error()
+                                                           : line.Error());
+    }
+
+    label.Value()->SetEllipsisMarker(grid.EllipsisMarker());
+    icon.Value()->SetDesiredSize(RowIconSize);
+    auto built = icon.Value()->SetStyleBrush(StyleBrush::Svg(
+        item.nameWarningIsError ? icons::Error : icons::Warning, RowIconSize, color));
+    if (built) {
+        built = line.Value()->TryAddSlot(icon.Value(), {.alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = line.Value()->TryAddSlot(label.Value(), {.rule = StackSizeRule::Fill,
+                                                         .before = NameWarningGap,
+                                                         .alignment = StackAlignment::Center});
+    }
+
+    return built ? Result<SharedPtr<Element>>::Success(line.Value())
+                 : Result<SharedPtr<Element>>::Failure(built.Error());
 }
 
 Result<SharedPtr<Element>>
@@ -593,6 +666,14 @@ Result<void> PropertyGridPropertyRow::AddLead(PropertyGrid& grid, const Property
             // 섞임에서 누르면 켜짐이다(CheckBox가 미정 → Checked로 바꾼다 — 35.12절).
             source->OnEditConditionChanged(key, state == CheckState::Checked);
         }));
+    if (data.editConditionToolTip != nullptr && !data.editConditionToolTip->IsEmpty()) {
+        built = SetTextToolTip(*editCondition_, allocator, grid.SharedShaper(),
+                               *data.editConditionToolTip);
+        if (!built) {
+            return built;
+        }
+    }
+
     return target.TryAddSlot(editCondition_, {.before = grid.Spacing().expanderPadding,
                                               .alignment = StackAlignment::Center});
 }
@@ -738,21 +819,22 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
     const bool conditionOn = condition != CheckState::Unchecked;
     const bool active = data.enabled && conditionOn;
     const bool editable = active && !data.readOnly;
+    const bool toggleable = !data.readOnly || data.editConditionWhenReadOnly;
     if (editCondition_) {
         // SetState는 OnChanged를 부르지 않는다(사용자 조작만 알린다).
         if (auto state = editCondition_->SetState(condition); !state) {
             return state;
         }
 
-        editCondition_->SetEnabled(data.enabled && !data.readOnly);
+        editCondition_->SetEnabled(data.enabled && toggleable);
     }
 
     if (reset_) {
         // 읽기 전용 행도 자리는 두되 보이지 않는다(UE 1157–1161행 — 자리 유지 모드라 다르지 않으면
         // 단추가 빈 아이콘·비활성이다). 다를 때도 편집할 수 없으면 끈다.
-        const bool differs = !data.readOnly && (data.differsFromDefault || data.customResetVisible);
+        const bool differs = toggleable && (data.differsFromDefault || data.customResetVisible);
         reset_->SetDiffers(differs);
-        reset_->SetEnabled(differs && editable);
+        reset_->SetEnabled(differs && active);
     }
 
     // 이름·값은 편집 조건이 꺼졌거나 비활성이면 흐리게(UE 436–453·548–557행) — 체크 상자만 남는다.

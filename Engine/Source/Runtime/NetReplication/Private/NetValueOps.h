@@ -105,7 +105,7 @@ private:
     RuntimeReferenceOwner& Owner() noexcept;
     Result<NetStateBlock*> AllocateBlock(uint32 count, usize size) noexcept;
     void FreeBlock(NetStateBlock* block) noexcept;
-    Result<void> NoteTarget(uint64 key, bool missing) noexcept;
+    Result<void> NoteTarget(const NetReferenceTarget& target) noexcept;
     Result<void> StoreBytes(Span<const uint8> bytes, uint8* cell) noexcept;
 
     Result<void> QuantizeText(const NetValueNode& node, const void* value, uint8* cell) noexcept;

@@ -58,6 +58,7 @@ EditorWorldServices::Add(const EditorWorldService& service) noexcept {
     entry.saving = service.saving;
     entry.packagesChanged = service.packagesChanged;
     entry.tick = service.tick;
+    entry.suspended = service.suspended;
     entry.context = service.context;
     entry.lease = service.lease;
     if (world_ != nullptr) {
@@ -99,6 +100,7 @@ Result<void> EditorWorldServices::StartWorld(World& world, TransactionHistory& h
     }
 
     world_ = &world;
+    suspended_ = false;
     history_ = &history;
     assets_ = &assets;
     for (usize at = 0; at < entries_.Size(); ++at) {
@@ -225,6 +227,7 @@ void EditorWorldServices::Tick() noexcept {
         Log::Fatal(LogEditorBackend, "EditorWorldServices::Tick was called from a service");
     }
 
+    suspended_ = false;
     if (world_ == nullptr) {
         return;
     }
@@ -237,6 +240,30 @@ void EditorWorldServices::Tick() noexcept {
 
         calling_ = true;
         entry.tick(entry.context, *world_);
+        calling_ = false;
+    }
+
+    FlushPackages();
+}
+
+void EditorWorldServices::Suspend() noexcept {
+    if (calling_) {
+        Log::Fatal(LogEditorBackend, "EditorWorldServices::Suspend was called from a service");
+    }
+
+    if (world_ == nullptr || suspended_) {
+        return;
+    }
+
+    suspended_ = true;
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        Entry& entry = entries_[at];
+        if (!entry.running || entry.suspended == nullptr) {
+            continue;
+        }
+
+        calling_ = true;
+        entry.suspended(entry.context, *world_);
         calling_ = false;
     }
 

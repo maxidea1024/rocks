@@ -41,6 +41,7 @@ Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view
                 const uint32 index = static_cast<uint32>(row);
                 visible[row] =
                     scene.IsRowAlive(index) && (scene.Flags(index) & hiddenFlags) == 0 &&
+                            scene.HasInstances(index) &&
                             IsInstanceVisible(scene.WorldBounds(index), scene.Flags(index),
                                               scene.DrawDistance(index), view)
                         ? 1

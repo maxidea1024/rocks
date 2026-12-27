@@ -76,7 +76,7 @@ AI9의 GD4b다([게임플레이 디버거](../GameplayDebugger/01-Structure.ko.m
 - 기록의 차례로 2048개까지 그린다. 끝난 질의는 점수가 높은 것부터이고, 끝나기 전의 단계는 생성기가 낸 차례다(하나를 고르는 질의가 마지막 필터를 돌린 단계는 점수 차례). 넘으면 Warning을 기록마다 한 번 남긴다.
 - `drawOnlyWhenSelected`(기본 참)면 편집 World에서 고른 동안만 그린다. 고른 상태는 `RenderSceneSubsystem::GetEditorSelection`이 안다. 편집기는 그릴 것이 있는 component에만 표시하므로, 주인 Actor의 component 가운데 하나라도 표시가 있으면 고른 것이다. `PrimitiveComponent`가 없는 Actor에 붙였으면 `drawOnlyWhenSelected`를 꺼야 보인다. 다른 World에는 고르기가 없으므로 늘 그린다.
 - 숨긴 component와 Actor는 그리지 않는다.
-- 글자는 게임 화면에는 바로 나온다. 레벨 뷰포트에는 Strata가 `DebugTextSubsystem`의 글자를 그릴 때부터 나온다.
+- 글자는 게임 화면과 레벨 뷰포트에 나온다(RocksStrata 37.19절).
 - 디버그 그리기가 빠지는 빌드(`ROCKS_DEBUG_DRAWING`이 0)에서는 공급자로 등록하지 않는다.
 
 채운 공은 `LineBatcher::DrawSolidSphere`로 그린다. 정이십면체라 공 하나에 삼각형이 20개다. `DrawSphere`의 선은 한 공에 512개라 2048개면 batcher의 상한에 닿는다. 게임플레이 디버거의 점(`GameplayDebuggerShapeKind::Point`)도 이것으로 바꾼다.
@@ -99,7 +99,7 @@ AI9의 GD4b다([게임플레이 디버거](../GameplayDebugger/01-Structure.ko.m
 6. 끌기가 끝난 것을 사건이 아니라 변환이 멈춘 것으로 안다(16.2.2절).
 7. `bShouldBeVisibleInGame`이 없다. 아이콘은 편집기에서만 그린다.
 8. 게임 World에서는 고르지 않아도 그린다.
-9. 레벨 뷰포트가 쉬고 있으면 옮기기를 끝낸 뒤 다음 편집 프레임이 올 때 돈다. World는 다음 프레임이 필요하다고 알리지 않는다. 편집기가 프레임을 더 그리게 하는 일은 GD8(Strata)에서 한다.
+9. 레벨 뷰포트가 쉬고 있어도 결과가 바로 보인다. 옮기기가 끝난 것을 확인할 때, 질의가 덜 끝났을 때, 그린 것이 바뀌었을 때 `WantsEditorFrame()`(EngineRuntime 16장 ERD250)으로 프레임을 더 청한다.
 10. 고른 것을 그리기 표시로 안다. `PrimitiveComponent`가 없는 Actor를 고른 것은 모른다(16.2.2절). 편집기의 선택 목록을 World에 알리는 길이 생기면(GD8) 그것을 본다.
 11. show flag 없이 그린다. UE는 `GameplayDebug` show flag가 켜진 화면에만 그린다. 끄려면 component를 숨긴다.
 12. 도는 가운데도 끝난 단계를 그린다. UE는 질의가 끝났을 때만 그림을 바꾼다.

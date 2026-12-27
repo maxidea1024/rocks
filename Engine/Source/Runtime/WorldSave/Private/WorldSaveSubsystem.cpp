@@ -5,6 +5,7 @@
 #include "PendingWorldRestore.h"
 #include "SavedWorldFormat.h"
 #include "SpawnedActorKeeper.h"
+#include "WorldSaveClientGuard.h"
 #include "WorldSaveLog.h"
 
 #include <WorldSave/WorldSaveEngineSubsystem.h>
@@ -25,8 +26,8 @@ struct WorldSaveSubsystem::State {
     SpawnedActorKeeper spawned;
     // 게임이 파괴를 요청했지만 아직 World에 있는 Actor를 지운 것으로 적는다. 담기 전에 부른다.
     Result<void> SettleDestroys(World& world) noexcept;
-    // 게임이 파괴한 레벨의 Actor다. 여러 번 불러도 같다.
-    void AddRemoved(const Guid& entity) noexcept;
+    // 게임이 파괴한 레벨의 Actor다. 여러 번 불러도 같다. onClients는 SavedWorld::removed의 값이다.
+    void AddRemoved(const Guid& entity, bool onClients) noexcept;
 
     // 불러온 저장이다. 주 레벨이 올라오면 놓는다.
     UniquePtr<PendingWorldRestore> pending;
@@ -44,17 +45,22 @@ Result<void> WorldSaveSubsystem::State::SettleDestroys(World& world) noexcept {
 
     for (const ObjectHandle actor : leaving) {
         if (world.IsActorFromLevel(actor)) {
-            AddRemoved(world.GetEntityId(actor));
+            AddRemoved(world.GetEntityId(actor), world.TellsClientsOfDestroy(actor));
         }
     }
 
     return spawned.SetLeaving(leaving.View());
 }
 
-void WorldSaveSubsystem::State::AddRemoved(const Guid& entity) noexcept {
+void WorldSaveSubsystem::State::AddRemoved(const Guid& entity, bool onClients) noexcept {
     tracker.Forget(entity);
     saved.actors.Erase(entity);
-    if (auto added = saved.removed.Add(entity); !added) {
+    if (bool* known = saved.removed.Find(entity); known != nullptr) {
+        *known = *known || onClients;
+        return;
+    }
+
+    if (auto added = saved.removed.Insert(entity, onClients); !added) {
         Log::Error(LogWorldSave,
                    "The destruction of actor {Entity} could not be kept, so it comes back with its "
                    "level: {Error}",
@@ -80,8 +86,15 @@ WorldSubsystemType WorldSaveSubsystem::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
-    type.shouldCreate = &WorldSubsystemGameOnly;
+    // 클라이언트의 상태는 서버가 보낸다.
+    type.shouldCreate = [](const void* owner) noexcept {
+        return WorldSubsystemGameOnly(owner) && static_cast<const World*>(owner)->HasAuthority();
+    };
     return type;
+}
+
+WorldSubsystemType WorldSaveSubsystem::ClientGuardType() noexcept {
+    return WorldSaveClientGuard::Type();
 }
 
 Result<void> WorldSaveSubsystem::Initialize(World& world) noexcept {
@@ -244,8 +257,9 @@ SavedActorArrival WorldSaveSubsystem::OnActorArriving(World& world, ObjectHandle
         return arrival;
     }
 
-    if (state_->saved.removed.Contains(entity)) {
+    if (const bool* onClients = state_->saved.removed.Find(entity); onClients != nullptr) {
         arrival.removed = true;
+        arrival.replicated = *onClients;
         return arrival;
     }
 
@@ -256,6 +270,7 @@ SavedActorArrival WorldSaveSubsystem::OnActorArriving(World& world, ObjectHandle
     }
 
     if (const SavedActor* values = state_->saved.actors.Find(entity); values != nullptr) {
+        arrival.restored = true;
         NotifyRestoredObjects(world, actor, *values);
     }
 
@@ -285,9 +300,10 @@ void WorldSaveSubsystem::OnPrefabSpawned(World& world,
     }
 }
 
-void WorldSaveSubsystem::OnActorDestroyed(World&, ObjectHandle, const Guid& entity) noexcept {
+void WorldSaveSubsystem::OnActorDestroyed(World&, ObjectHandle, const Guid& entity,
+                                          bool onClients) noexcept {
     if (state_) {
-        state_->AddRemoved(entity);
+        state_->AddRemoved(entity, onClients);
     }
 }
 

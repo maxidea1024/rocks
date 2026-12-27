@@ -168,19 +168,23 @@ Result<BakeInstanceOwner> OwnerOf(World& world, ObjectHandle actor) noexcept {
 // 넣지 않는다). Movable이면 하늘에만 보일 수 있는 후보다.
 Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
                          ObjectHandle component, bool instanced) noexcept {
+    // 인스턴스 지문에 드는 값은 편집기의 판정과 같은 함수로 읽는다(14.9.10절).
+    InstanceValues values;
+    if (auto read = ReadInstanceValues(state.world, component, values); !read) {
+        return read;
+    }
+
+    const AssetId mesh = values.mesh;
     MeshComponent snapshot(state.allocator);
-    AssetId mesh;
+    snapshot.world = values.world;
+    snapshot.overridesResolution = values.overridesResolution;
+    snapshot.overriddenResolution = values.overriddenResolution;
+    snapshot.bend = values.bend;
     bool visible = false;
     bool castsRealTimeShadow = false;
     ComponentMobility mobility = ComponentMobility::Static;
     auto read = state.world.With<StaticMeshComponent>(
         component, [&](StaticMeshComponent& value) noexcept -> Result<void> {
-            // 인스턴스 지문에 드는 값은 편집기의 판정과 같은 함수로 읽는다(14.9.10절).
-            const InstanceValues values = ReadInstanceValues(value);
-            mesh = values.mesh;
-            snapshot.world = values.world;
-            snapshot.overridesResolution = values.overridesResolution;
-            snapshot.overriddenResolution = values.overriddenResolution;
             visible = value.GetVisibleFlag();
             mobility = value.Mobility();
             snapshot.lightmapType = value.LightmapType();
@@ -595,10 +599,11 @@ Result<void> CollectPortal(ExtractState& state, ObjectHandle component) noexcept
     return state.portals.TryPushBack(Move(record));
 }
 
-// Terrain 컴포넌트다(14.8.4절 IG3e2 전): 굽기 집합 Level의 보이는 컴포넌트마다 Info IGN010(detail
-// 2)만 낸다. 조합 머티리얼 instance가 생기기 전에는 가림에도 넣지 않는다(RQ-IG9).
-Result<void> CollectTerrain(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
-                            ObjectHandle component) noexcept {
+// 아직 굽지 않는 종류의 컴포넌트다(지형 — 14.8.4절 IG3e2 전): 굽기 집합 Level의 보이는 컴포넌트마다
+// Info IGN010만 낸다. target은 그 detail이다. 가림에도 넣지 않는다(지형은 조합 머티리얼 instance가
+// 없다).
+Result<void> CollectNotBaked(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
+                             ObjectHandle component, uint64 target) noexcept {
     if (!scope.inBuildSet || state.world.IsActorHiddenInGame(actor)) {
         return Result<void>::Success();
     }
@@ -619,7 +624,7 @@ Result<void> CollectTerrain(ExtractState& state, const LevelScope& scope, Object
     }
 
     return AddDiagnostic(state, IgnisDiagnosticCode::TargetNotBakedYet,
-                         IgnisDiagnosticSeverity::Info, component, key.Value(), TerrainTarget);
+                         IgnisDiagnosticSeverity::Info, component, key.Value(), target);
 }
 
 // 컴포넌트 하나를 종류에 따라 모은다(파생 먼저).
@@ -631,7 +636,7 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
     }
 
     if (IsA<TerrainComponent>(world, component)) {
-        return CollectTerrain(state, scope, actor, component);
+        return CollectNotBaked(state, scope, actor, component, TerrainTarget);
     }
 
     // ISM은 정적 메시의 파생이다(인스턴스마다 가림 인스턴스 — 14.8.4절 IG3e1).
@@ -639,6 +644,7 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
         return CollectMesh(state, scope, actor, component, true);
     }
 
+    // 스플라인으로 휘는 메시도 여기다. 휘는 일은 메시 단계가 한다(ExtractBentMeshes.cpp).
     if (IsA<StaticMeshComponent>(world, component)) {
         return CollectMesh(state, scope, actor, component, false);
     }
@@ -704,7 +710,10 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
 
 Result<void> CollectActor(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
                           Array<ObjectHandle>& components) noexcept {
-    if (actor.IsNull() || state.world.IsPendingDestroy(actor)) {
+    // 저장하지 않는 Actor(지형의 grass)는 굽지 않는다. 카메라가 온 길에 따라 있고 없어서, 넣으면
+    // 같은 레벨의 결과가 구울 때마다 달라진다.
+    if (actor.IsNull() || state.world.IsPendingDestroy(actor) ||
+        state.world.IsTransientActor(actor)) {
         return Result<void>::Success();
     }
 

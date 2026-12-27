@@ -11,6 +11,7 @@
 
 namespace rocks {
 
+class PlumePortDeferredCalls;
 class PlumePortRuntime;
 struct PlumeCompiledSystemData;
 
@@ -45,6 +46,10 @@ struct PlumeCompiledSystemData;
 //   09.10-Pu8dPortRuntime.ko.md 9.10.3절). Object 근원은 실행 객체, User 근원 자리는
 //   null이다(인스턴스 userPorts가 준다). 수가 portSources와 다르거나, Object 자리가 null이거나 User
 //   자리가 null이 아니면 InvalidArgument다. 근원 타입이 포트 등록표에 없으면 CorruptData다.
+// - deferredCalls: 호스트 없이 만든 묶음(시험·도구)의 미룬 호출 보관함(Docs/Design/Plume/
+//   09-DataPorts/09.15-Pu8f4ExportPort.ko.md 9.15.5절 — 묶음보다 오래 살아야 한다). null이면 묶음이
+//   자기 보관함을 쓴다(PlumeSystemBatch::DeferredCalls). 호스트 AddSystem에 주면 InvalidArgument다
+//   (호스트 묶음은 호스트 보관함을 쓴다).
 //
 // 사용 예:
 //   const PlumeEmitterSimSettings emitters[] = {PlumeEmitterSimSettings{}};
@@ -71,6 +76,7 @@ struct PlumeSystemSimSettings {
     float warmupTickDelta = 0.0f;
     uint32 tickGroup = 0;
     Span<const PlumePortRuntime* const> ports;
+    PlumePortDeferredCalls* deferredCalls = nullptr;
 };
 
 } // namespace rocks

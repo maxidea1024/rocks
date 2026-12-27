@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -18,6 +19,14 @@ class FileSystem;
 } // namespace rocks::platform
 
 namespace rocks::editor {
+
+// 사용자 설정에 쓸 값 하나다.
+struct UserSettingValue {
+    // `<Branch>.<Section>.<필드>`다.
+    StringView target;
+    // 명령행 값 표기다.
+    StringView value;
+};
 
 // 에디터 도구가 자기 사용자 설정을 바꾸는 공용 길이다. 필드 하나를 사용자 층에 쓰고 Sync한 뒤
 // 저장하며, 거부 이유와 실패를 부르는 쪽의 로그 분류로 남긴다. 설정 문맥이 없는 실행(시험)은 붙이지
@@ -57,6 +66,15 @@ public:
     // 폴더가 없으면 메모리 값만 두고 성공이다(Info 한 번). 오류(Error를 남긴다): 붙지 않음
     // NotReady, 층 입력·Sync·저장의 오류.
     Result<void> Write(StringView target, StringView value) noexcept;
+
+    // 여러 값을 쓰고 Sync와 저장을 한 번만 한다(예: 창의 크기와 자리). 오류는 위와 같다. 층 입력이
+    // 거부되면 거기서 멈추고, 앞에 쓴 값은 메모리에 남는다.
+    //
+    // 사용 예:
+    //   const UserSettingValue values[] = {{"Editor.Tryout.newWindowWidth", width},
+    //                                      {"Editor.Tryout.newWindowHeight", height}};
+    //   (void)writer.Write(values);
+    Result<void> Write(Span<const UserSettingValue> values) noexcept;
 
 private:
     const LogCategory& category_;

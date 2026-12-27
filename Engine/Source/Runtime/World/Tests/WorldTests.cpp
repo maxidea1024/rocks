@@ -4,6 +4,7 @@
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Level.generated.h>
 #include <World/Private/WorldInternal.h>
@@ -1641,7 +1642,7 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         // 상속 필드 수다(Actor 16·Component 4·SceneComponent 17 — 태그 31.4절·Actor 이벤트 셋
-        // PhysicsModule 7.1.14절·영속 Entity ID WorldEditing 2.1절·Actor 표지 셋
+        // PhysicsModule 7.1.14절·영속 Entity ID WorldEditing 2.1절·Actor 마커 셋
         // WorldSettings 3.4.1절 포함).
         {NativeTypeIdOf<LoggingComponent>(), ObjectTypeIdOf<Component>(),
          4 + ComponentEditorFields},
@@ -2043,6 +2044,66 @@ TEST(WorldEdit_UpdateEditorFrameAdvancesClockWithoutTicks) {
     CHECK(world.Clock().UnscaledTimeSeconds() == FrameSeconds * 2.0);
     CHECK(world.LastStep().unscaledDeltaSeconds == FrameSeconds);
     REQUIRE(world.Shutdown());
+}
+
+// 17.3절 ERD236: 편집 World에서도 저장하지 않는 Actor는 Level의 실행 중 생성 목록에 든다.
+TEST(WorldEdit_TransientActorsStayOutOfTheSavedList) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const auto counts = [&](usize& saved, usize& spawned) noexcept {
+        return world
+            .With<Level>(world.PersistentLevel(),
+                         [&](Level& level) noexcept {
+                             saved = level.Actors().Size();
+                             spawned = level.SpawnedActors().Size();
+                         })
+            .IsOk();
+    };
+    usize savedBefore = 0;
+    usize spawnedBefore = 0;
+    REQUIRE(counts(savedBefore, spawnedBefore));
+    SpawnParams params;
+    params.transient = true;
+    auto actor = world.SpawnActor<Actor>(params);
+    REQUIRE(actor);
+    usize saved = 0;
+    usize spawned = 0;
+    REQUIRE(counts(saved, spawned));
+    CHECK(saved == savedBefore && spawned == spawnedBefore + 1);
+    auto origin = world.Objects().GetOrigin(world.Access(), actor.Value());
+    REQUIRE(origin);
+    CHECK(origin.Value() == ObjectOrigin::Runtime);
+    auto ordinary = world.SpawnActor<Actor>();
+    REQUIRE(ordinary);
+    CHECK(world.IsTransientActor(actor.Value()) && !world.IsTransientActor(ordinary.Value()));
+    REQUIRE(world.DestroyActor(ordinary.Value()));
+    REQUIRE(world.DestroyActor(actor.Value()));
+    REQUIRE(world.Settle());
+    CHECK(!world.IsTransientActor(actor.Value()));
+    REQUIRE(counts(saved, spawned));
+    CHECK(saved == savedBefore && spawned == spawnedBefore);
+    REQUIRE(world.Shutdown());
+}
+
+// 43.12절 ERD235: 렌더 연결이 넣은 카메라 위치가 다음에 넣을 때까지 남는다. 유한하지 않은 위치는
+// 거리 계산을 망치므로 빠진다.
+TEST(World_ViewLocationsKeepTheLastFrame) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    CHECK(world.ViewLocations().IsEmpty());
+    const Vec3d first[] = {
+        Vec3d(1.0, 2.0, 3.0),
+        Vec3d(platform::PlatformMath::QuietNaN<double>(), 0.0, 0.0),
+        Vec3d(4.0, 5.0, 6.0),
+    };
+    REQUIRE(world.SetViewLocations(first));
+    REQUIRE(world.ViewLocations().Size() == 2);
+    CHECK(world.ViewLocations()[0] == first[0] && world.ViewLocations()[1] == first[2]);
+    REQUIRE(world.SetViewLocations(Span<const Vec3d>(first, 1)));
+    CHECK(world.ViewLocations().Size() == 1);
 }
 
 } // namespace world_tests_file

@@ -318,6 +318,73 @@ TEST(RenderMaterial_TerrainOnlyShaders) {
           StringView("NoMeshShaders"));
 }
 
+// Polyte 셰이더만 가진 머티리얼(지형의 Polyte 조합)은 RenderInstancePolyteOnly 행만 그린다. 보통
+// 행은 엔진 기본 머티리얼로 바꾼다. 플래그가 바뀌면 다시 고른다.
+TEST(RenderMaterial_PolyteOnlyShaders) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial fallback(bench.allocator, fallbackOptions);
+    renderer_test::TestMaterialOptions combinationOptions;
+    combinationOptions.shaderSet = 0x5C;
+    renderer_test::TestMaterial combination(bench.allocator, combinationOptions);
+    renderer_test::TestMaterialOptions engineOptions;
+    engineOptions.shaderSet = 0x5D;
+    engineOptions.engineDefaultMaterial = true;
+    renderer_test::TestMaterial engine(bench.allocator, engineOptions);
+    REQUIRE(bench.AddMaterial(Material(0), fallback));
+    REQUIRE(bench.AddMaterial(Material(1), combination));
+    REQUIRE(bench.AddMaterial(Material(2), engine));
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    bench.context.polyteOnlyBundle = bench.materials.Find(Material(1))->bundleId;
+    REQUIRE(bench.context.polyteOnlyBundle != 0);
+    bench.materials.SetContext(&bench.context.context);
+    const render::RenderMaterial* const material = bench.materials.Find(Material(1));
+    CHECK(material->verdict == RenderMaterialVerdict::Draw && material->polyteShaders);
+    CHECK(!material->meshReady && !material->terrainReady);
+
+    const RenderMaterialId sections[] = {Material(1), Material(1)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)},
+                                {Instance(1), InstanceWith(sections)}};
+    adds[1].desc.flags |= render::RenderInstancePolyteOnly;
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NoMeshShaders);
+    CHECK(bench.scene.SectionStates(1)[0].choice == render::SectionMaterialChoice::Own);
+
+    const uint32 plain = adds[0].desc.flags;
+    const render::RenderInstanceFlagsUpdate swap[] = {
+        {Instance(0), plain | render::RenderInstancePolyteOnly}, {Instance(1), plain}};
+    SceneChangeList changes;
+    changes.flagUpdates = swap;
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::Own);
+    CHECK(bench.scene.SectionStates(1)[0].choice == render::SectionMaterialChoice::EngineDefault);
+
+    // Polyte 셰이더가 없으면 그 행도 기본 머티리얼이고, 셰이더가 하나도 없는 묶음은 불완전이다.
+    bench.context.polyteShaders = false;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(material->reason == RenderMaterialReason::Incomplete && !material->polyteShaders);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    bench.context.polyteOnlyBundle = 0;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(material->meshReady && !material->polyteShaders);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NoPolyteShaders);
+    CHECK(StringView(render::RenderMaterialReasonName(RenderMaterialReason::NoPolyteShaders)) ==
+          StringView("NoPolyteShaders"));
+
+    // 엔진 기본 머티리얼은 메시의 대체라 Polyte 셰이더만으로는 불완전이다.
+    bench.context.polyteShaders = true;
+    CHECK(bench.materials.Find(Material(2))->verdict == RenderMaterialVerdict::Draw);
+    bench.context.polyteOnlyBundle = bench.materials.Find(Material(2))->bundleId;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(bench.materials.Find(Material(2))->reason == RenderMaterialReason::Incomplete);
+}
+
 // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부 MDS7): 묶음이 완결이면 공급자 상태와 무관하게
 // Draw다. 불완전이면 공급자가 Pending·Ready일 때 Compiling, Failed일 때 CompileFailed, Unknown일 때
 // 지금 규칙 Incomplete다(모두 Skip — section은 엔진 기본 머티리얼).
@@ -1121,6 +1188,22 @@ TEST(RenderMaterial_ViewDecalList) {
     // AO를 쓰지 않으니 AO stage는 비었다.
     REQUIRE(
         render::SortStageDecals(list.View(), render::DecalRenderStage::AmbientOcclusion, order));
+    CHECK(order.IsEmpty());
+
+    // 광선은 카메라 뒤도 본다(Docs/Design/RayScene 10.15.2절). 거르지 않으면 5가 더해지고 차례의
+    // 규칙은 같다.
+    REQUIRE(render::BuildViewDecals(decals, bench.materials, view.Value(),
+                                    render::DecalPath::DBuffer, false, list, skipped,
+                                    render::DecalCulling::None));
+    REQUIRE(list.Size() == 4 && skipped.Size() == 4);
+    CHECK(list[2].id.slot.index == 5 && list[3].id.slot.index == 7);
+    constexpr uint8 Seen = render::DecalStageBit(render::DecalRenderStage::BeforeBasePass) |
+                           render::DecalStageBit(render::DecalRenderStage::Emissive);
+    REQUIRE(render::SortDecals(list.View(), Seen, order));
+    REQUIRE(order.Size() == 4);
+    CHECK(order[0] == 2 && order[1] == 1 && order[2] == 3 && order[3] == 0);
+    REQUIRE(render::SortDecals(
+        list.View(), render::DecalStageBit(render::DecalRenderStage::AmbientOcclusion), order));
     CHECK(order.IsEmpty());
 }
 

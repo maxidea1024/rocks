@@ -1,6 +1,7 @@
 #include "EditorAssetSourceImpl.h"
 #include "EditorSlotGeneration.h"
 
+#include <AssetCooker/CookDerivedEdges.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
@@ -96,7 +97,7 @@ private:
 
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
             const CookDependencyReach reach = CookDependencyFollowed(
-                classifier.Value(), &impl_.profile, entry, dependency, false);
+                classifier.Value(), &impl_.profile, entry, dependency, false, impl_.config.index);
             if (reach == CookDependencyReach::None) {
                 continue;
             }
@@ -108,14 +109,12 @@ private:
         }
 
         // 선언한 파생 에셋은 Hard 의존과 같다(24.5절). 풀리지 않은 것은 쿠킹 진단이 답한다.
-        for (const DerivedAssetEdge& edge : impl_.config.index->DerivedAssetsOf(entry.id)) {
-            if (edge.problem != DerivedAssetProblem::None) {
-                continue;
-            }
-
-            if (auto visited = Visit(edge.derived, true); !visited) {
-                return visited;
-            }
+        const CookDerivedEdges declared(*impl_.config.index, impl_.config.processors,
+                                        &impl_.profile);
+        if (auto visited = declared.ForEach(
+                entry.id, [&](AssetId derived) noexcept { return Visit(derived, true); });
+            !visited) {
+            return visited;
         }
 
         return classifier.Value() != nullptr ? FollowAdded(*classifier.Value(), entry)

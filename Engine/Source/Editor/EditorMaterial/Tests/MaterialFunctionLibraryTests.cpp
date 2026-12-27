@@ -121,6 +121,29 @@ TEST(MaterialFunctionLibrary_RefreshReportsChanges) {
     CHECK(bench.Refresh() && bench.library->ItemCount() == 0);
 }
 
+// 함수 창에서는 고치는 함수와, 저장된 판에서 그것을 부르는 함수가 빠진다. 거쳐서 부르는 것도 같다.
+TEST(MaterialFunctionLibrary_LeavesOutCallersOfTheEditedFunction) {
+    LibraryBench bench;
+    REQUIRE(bench.ok);
+    const auto plain = [](MaterialFunction&) noexcept {};
+    REQUIRE(bench.Add("/Game/MF_Edited", BlendId, FunctionInputType::Scalar, true, plain));
+    REQUIRE(bench.Add("/Game/MF_Caller", PlainId, FunctionInputType::Scalar, true, plain));
+    REQUIRE(bench.Add("/Game/MF_Outer", SampleId, FunctionInputType::Scalar, true, plain));
+    REQUIRE(bench.Add("/Game/MF_Free", HiddenId, FunctionInputType::Scalar, true, plain));
+    REQUIRE(bench.AddCall(PlainId, BlendId) && bench.AddCall(SampleId, PlainId));
+
+    editor::MaterialFunctionLibrary library(bench.env.allocator, bench.project.index,
+                                            FixedId(BlendId));
+    REQUIRE(library.Refresh());
+    Array<GraphActionEntry> entries(bench.env.allocator);
+    REQUIRE(library.AppendAll(bench.callType, entries));
+    REQUIRE(entries.Size() == 1);
+    CHECK(entries[0].displayName == "MF_Free");
+
+    // 머티리얼 창에는 모두 나온다.
+    CHECK(bench.Refresh() && bench.library->ItemCount() == 4);
+}
+
 } // namespace material_function_library_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

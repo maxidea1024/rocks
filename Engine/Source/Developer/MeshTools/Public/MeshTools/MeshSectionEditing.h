@@ -51,7 +51,7 @@ ROCKS_MESHTOOLS_API MeshSectionChoice ChooseSectionInfo(Span<const MeshSectionIn
                                                         uint32 lod, uint32 section) noexcept;
 
 // 원본 LOD lod의 섹션이 읽는 원본 자료다(쿠킹 입력 고르기와 같다 — 생성 LOD에 baked가 있으면
-// bakedSource, 정적 메시의 앞 LOD를 줄이는 LOD면 그 기준의 자료, 아니면 source). 쿠킹에서 빠지는
+// bakedSource, 앞 LOD를 줄이는 LOD면 그 기준의 자료, 아니면 source). 쿠킹에서 빠지는
 // LOD면 null이다. 섹션 수는 그 자료의 polygonGroupCount다. 반환 포인터는 mesh가 살아 있고 그 LOD가
 // 바뀌지 않는 동안 유효하다.
 //
@@ -116,7 +116,7 @@ ROCKS_MESHTOOLS_API Result<bool> SetSectionInfo(Array<MeshSectionInfoEntry>& tab
                                                 uint32 section,
                                                 const MeshSectionInfo& value) noexcept;
 
-// 정적 메시 원본 LOD lod의 섹션 값을 읽을 LOD 번호다(쿠킹과 같다). 앞 LOD를 줄여 만드는 LOD는 자기
+// 원본 LOD lod의 섹션 값을 읽을 LOD 번호다(쿠킹과 같다). 앞 LOD를 줄여 만드는 LOD는 자기
 // 섹션이 표에 모두 있을 때만 자기 값을 쓰고, 아니면 줄이는 기준 LOD의 값을 이어받는다. 다른 LOD는
 // 늘 자기 번호다. ChooseSectionInfo·ResolveSectionSlots의 lod로 준다.
 //
@@ -126,13 +126,17 @@ ROCKS_MESHTOOLS_API Result<bool> SetSectionInfo(Array<MeshSectionInfoEntry>& tab
 //
 // 계약: lod < mesh.sourceLods.Size().
 ROCKS_MESHTOOLS_API uint32 StaticMeshSectionLod(const StaticMesh& mesh, uint32 lod) noexcept;
+ROCKS_MESHTOOLS_API uint32 SkeletalMeshSectionLod(const SkeletalMesh& mesh, uint32 lod) noexcept;
 
-// 정적 메시 섹션 하나의 편집 시작 값이다(이어받는 LOD면 이어받은 값 — SectionInfoForEdit의 뜻).
+// 섹션 하나의 편집 시작 값이다(이어받는 LOD면 이어받은 값 — SectionInfoForEdit의 뜻).
 // 계약: lod < mesh.sourceLods.Size().
 ROCKS_MESHTOOLS_API MeshSectionInfo StaticMeshSectionInfoForEdit(const StaticMesh& mesh, uint32 lod,
                                                                  uint32 section) noexcept;
+ROCKS_MESHTOOLS_API MeshSectionInfo SkeletalMeshSectionInfoForEdit(const SkeletalMesh& mesh,
+                                                                   uint32 lod,
+                                                                   uint32 section) noexcept;
 
-// 정적 메시의 섹션 정보를 value로 쓴다. 이어받던 LOD면 그 LOD의 모든 섹션을 이어받던 값으로 채운 뒤
+// 메시의 섹션 정보를 value로 쓴다. 이어받던 LOD면 그 LOD의 모든 섹션을 이어받던 값으로 채운 뒤
 // 이 섹션을 바꾼다 — 하나만 적으면 쿠킹이 쓰지 않는다. 지금 값과 같으면 아무것도 하지 않고
 // 거짓이다.
 //
@@ -141,10 +145,14 @@ ROCKS_MESHTOOLS_API MeshSectionInfo StaticMeshSectionInfoForEdit(const StaticMes
 //   info.castShadow = false;
 //   auto changed = SetStaticMeshSectionInfo(mesh, lod, section, info);
 //
-// 오류: 할당 실패 OutOfMemory(표 그대로), 없는 LOD면 InvalidArgument.
+// 넣을 자리를 미리 잡았으면(표의 Size() + 그 LOD의 섹션 수 + 1) 할당하지 않는다. 오류: 할당 실패
+// OutOfMemory(표 그대로), 없는 LOD면 InvalidArgument.
 ROCKS_MESHTOOLS_API Result<bool> SetStaticMeshSectionInfo(StaticMesh& mesh, uint32 lod,
                                                           uint32 section,
                                                           const MeshSectionInfo& value) noexcept;
+ROCKS_MESHTOOLS_API Result<bool> SetSkeletalMeshSectionInfo(SkeletalMesh& mesh, uint32 lod,
+                                                            uint32 section,
+                                                            const MeshSectionInfo& value) noexcept;
 
 // 머티리얼 슬롯 removed를 지운 뒤(슬롯 배열에서 지우는 것은 호출자 몫) 섹션이 지우기 전과 같은
 // 슬롯을 쓰도록 번호를 고친다(UE PersonaMeshDetails OnDeleteButtonClicked의 번호 고침). resolved는

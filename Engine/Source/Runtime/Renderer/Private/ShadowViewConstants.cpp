@@ -1,6 +1,8 @@
 #include <Renderer/ShadowViewConstants.h>
 
 #include <Core/Math/Vector4.h>
+#include <Renderer/InstanceVisibility.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
 
@@ -30,6 +32,21 @@ void MakeShadowViewConstants(const ShadowViewSetup& setup, const RenderView& con
     out.renderSize = {tile, tile};
     out.invRenderSize = {1.0f / tile, 1.0f / tile};
     out.viewRectMin = {static_cast<float>(setup.atlasX), static_cast<float>(setup.atlasY)};
+}
+
+void WriteShadowCullCameras(Span<const RenderViewResult> cameras, const Vec3d& origin,
+                            shader::ShaderFloat4 (&out)[MaxShadowCullCameras],
+                            float& count) noexcept {
+    count = static_cast<float>(cameras.Size());
+    for (usize index = 0; index < MaxShadowCullCameras; ++index) {
+        Vec3d offset;
+        if (index < cameras.Size()) {
+            offset = cameras[index].view.cameraLocation - origin;
+        }
+
+        out[index] = {static_cast<float>(offset.x), static_cast<float>(offset.y),
+                      static_cast<float>(offset.z), 0.0f};
+    }
 }
 
 } // namespace rocks::render

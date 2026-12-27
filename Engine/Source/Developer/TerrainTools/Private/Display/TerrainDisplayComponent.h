@@ -14,6 +14,8 @@
 #include <TerrainTools/Display/TerrainDisplayMaterials.h>
 #include <World/Materials/SceneMaterialRef.h>
 
+#include "TerrainDisplayBrush.h"
+
 namespace rocks::terrain {
 
 // 표시가 쓰고 있는 렌더 텍스처 하나다(TerrainRenderTexture::Acquire와 Release의 짝).
@@ -41,9 +43,8 @@ struct TerrainDisplayComponent {
     // 배치와 텍스처 목록은 만든 뒤 바뀌지 않으므로, 쥐고 있는 동안 같은 포인터면 같은 값이다.
     SharedPtr<const TerrainWeightmaps> weightmapsSeen;
 
-    // 지금 표시가 붓을 보이는지, 그리고 원형 붓의 머티리얼을 쓰는지다.
-    bool brushed = false;
-    bool usesBrushMaterial = false;
+    // 지금 표시가 보이는 붓이다.
+    TerrainDisplayBrush brush = TerrainDisplayBrush::None;
     // 지금 표시가 쓰는 나누어 쓰는 머티리얼과 weightmap 텍스처다.
     InlineArray<RuntimeMaterialId, MaxMaterials> materials;
     InlineArray<TerrainDisplayTextureUse, MaxWeightmaps> weightmaps;

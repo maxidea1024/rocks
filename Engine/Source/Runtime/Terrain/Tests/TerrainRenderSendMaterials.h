@@ -136,7 +136,7 @@ public:
                                     RuntimeMaterialMissing missing) noexcept override {
         CHECK(missing == expectedMissing);
         Material* material = Edit(id);
-        if (material == nullptr || material->textureCount == MaxValues) {
+        if (material == nullptr) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
@@ -148,8 +148,7 @@ public:
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        material->textures[material->textureCount++] = TextureValue{parameter, texture};
-        return Result<void>::Success();
+        return Put(material->textures, material->textureCount, TextureValue{parameter, texture});
     }
 
     Result<void> SetScalar(RuntimeMaterialId id, Name parameter, float value,

@@ -207,6 +207,12 @@ LevelPlacementMember World::GetPlacementMember(ObjectHandle actor) noexcept {
     return LevelPlacementMember{};
 }
 
+usize World::PlacementCount(ObjectHandle level) noexcept {
+    usize count = 0;
+    (void)With<Level>(level, [&](Level& owner) noexcept { count = owner.placements_.Size(); });
+    return count;
+}
+
 Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
     if (placementHookDepth_ != 0) {
         return Result<uint32>::Failure(ErrorCode::Busy);
@@ -215,6 +221,13 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
     if (auto checked = CheckPlacementLevel(level); !checked) {
         return Result<uint32>::Failure(checked.Error());
     }
+
+    const uint32 batches = RosterBatchCount(level);
+    ErrorCode firstError = ErrorCode::None;
+    const auto fail = [&](ErrorCode error, usize placements) noexcept {
+        NoteRosterPlacements(level, batches, placements, error);
+        return Result<uint32>::Failure(error);
+    };
 
     // 원소 타입을 먼저 읽는다(hook이 Level을 빌리고 World 구조를 바꾼다 — 배치 기록은 hook 동안
     // 바뀌지 않는다).
@@ -231,7 +244,7 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
         return Result<void>::Success();
     });
     if (!read) {
-        return Result<uint32>::Failure(read.Error());
+        return fail(read.Error(), PlacementCount(level));
     }
 
     if (types.IsEmpty()) {
@@ -246,7 +259,7 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
     Array<uint8> handled(allocator_);
     Array<uint32> elements(allocator_);
     if (!handled.TryResize(types.Size()) || !elements.TryReserve(types.Size())) {
-        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        return fail(ErrorCode::OutOfMemory, types.Size());
     }
 
     LogContextScope context("World", Name());
@@ -287,6 +300,7 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
                            "Level slot {Level} placements of type {Type} could not be expanded "
                            "({Count} placements): {Error}",
                            level.slot, entry.type, elements.Size(), spawned.Error());
+                firstError = firstError == ErrorCode::None ? spawned.Error() : firstError;
                 failed += elements.Size();
                 unkept += entry.hooks.sync != nullptr ? elements.Size() : 0;
                 continue;
@@ -309,6 +323,14 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
     // 마지막 펼치기의 결과로 덮는다(Level이 hook 동안 사라졌으면 기록도 없다).
     if (LevelRecord* record = FindLevelRecord(level); record != nullptr) {
         record->unkeptPlacements = static_cast<uint32>(unkept);
+    }
+
+    // 묶인 hook이 없는 타입도 명단에서 빠진다. hook은 하나하나의 까닭을 알리지 않는다.
+    const bool allHandled = !handled.Contains(uint8{0});
+    if (failed != 0 || !allHandled) {
+        NoteRosterPlacements(level, batches, types.Size(),
+                             firstError != ErrorCode::None ? firstError
+                                                           : ErrorCode::DependencyFailed);
     }
 
     // 묶인 hook이 없는 타입(빈 원소 포함)은 타입마다 경고 하나로 알리고 실패로 센다.

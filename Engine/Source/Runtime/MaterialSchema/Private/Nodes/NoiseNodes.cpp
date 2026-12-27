@@ -1,5 +1,6 @@
 #include "MaterialBuiltinNodes.h"
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 
 #include <MaterialSchema/Nodes/Noise/NoiseProperties.generated.h>
 #include <MaterialSchema/Nodes/Noise/NoiseProperties.h>
@@ -49,11 +50,13 @@ constexpr MaterialPinDefinition TemporalSobolPins[] = {
 
 constexpr MaterialNodeDefinition NoiseDefinitions[] = {
     MaterialNode("Material.Noise")
+        .Title(&NoiseTitle)
         .Properties(&GeneratedType<NoiseProperties>::Schema)
         .Pins(NoisePins)
         .DynamicPins(&PositionDisplayNames<NoiseProperties>)
         .Menu("Noise", "Noise", "Utility", "Noise."),
     MaterialNode("Material.VectorNoise")
+        .Title(&VectorNoiseTitle)
         .Properties(&GeneratedType<VectorNoiseProperties>::Schema)
         .Pins(VectorNoisePins)
         .DynamicPins(&PositionDisplayNames<VectorNoiseProperties>)

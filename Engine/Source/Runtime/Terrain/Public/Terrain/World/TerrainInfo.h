@@ -69,6 +69,11 @@ public:
         return regions_[index].proxy;
     }
 
+    // 등록된 proxy 모두다(등록 순 — 주인·두 번째 주인·region). 등록과 해제가 무효로 한다.
+    Span<const ObjectHandle> Proxies() const noexcept {
+        return proxies_.View();
+    }
+
     // proxy가 이 색인에 등록돼 있는지다(주인·두 번째 주인·region 모두).
     bool IsRegistered(ObjectHandle proxy) const noexcept;
 
@@ -121,6 +126,11 @@ public:
     // 사용 예(같은 배치 묶음인지):
     //   const bool sameBatch = info->ComponentProxy(left) == info->ComponentProxy(right);
     ObjectHandle ComponentProxy(IntVec2 key) const noexcept;
+
+    // component의 렌더 값(필드, 자리, 렌더 자료, Render 상태)이 마지막으로 바뀐 번호다. 칸 테이블에
+    // 들어올 때도 새 번호다. World 안에서 겹치지 않는다. 칸 테이블에 없으면 0이다. component의
+    // 그리기 값을 옮겨 쓰는 쪽(TerrainPolyteSystem)이 다시 옮길지 정할 때 쓴다.
+    uint64 RenderRevision(ObjectHandle component) const noexcept;
 
     usize ComponentCount() const noexcept {
         return components_.Count();
@@ -183,11 +193,21 @@ public:
         return componentsRevision_;
     }
 
+    // 칠 layer 사용 테이블의 내용이 바뀔 때마다 오르는 번호다.
+    uint64 LayersRevision() const noexcept {
+        return layersRevision_;
+    }
+
     // component의 편집 소스(edit layer 값)가 마지막으로 바뀐 번호다. TerrainWorldSubsystem의
     // RequestMerge와 RequestFullMerge가 올린다(편집 소스를 바꾼 쪽은 늘 병합을 예약한다). 병합이
     // 끝났는지와는 관계없다. 바뀐 적이 없으면 0이다. edit layer 값을 그대로 보이는 표시가 다시
     // 만들지 정하는 데 쓴다(7.8.4절).
     uint64 EditRevision(ObjectHandle component) const noexcept;
+
+    // component의 병합 결과나 편집 소스가 마지막으로 바뀐 번호다. 칸 테이블에 들어올 때도 새
+    // 번호다. 번호는 World 안에서 겹치지 않아, 같은 번호면 병합 결과도 같다. 칸 테이블에 없으면
+    // 0이다. 병합 결과에서 계산한 값을 다시 구할지 정할 때 쓴다(grass map의 생성 키 — 6.8.2절).
+    uint64 MergedRevision(ObjectHandle component) const noexcept;
 #endif
 
 private:
@@ -201,6 +221,10 @@ private:
     struct ComponentEntry {
         ObjectHandle component{};
         ObjectHandle proxy{};
+        // MergedRevision이다. 충돌 칸 테이블과 에디터 데이터가 없는 빌드는 쓰지 않는다.
+        uint64 mergedRevision = 0;
+        // RenderRevision이다. 충돌 칸 테이블은 쓰지 않는다.
+        uint64 renderRevision = 0;
     };
 
     static uint64 PackKey(IntVec2 key) noexcept;
@@ -230,6 +254,8 @@ private:
     // 충돌 칸 테이블과 그 역방향 테이블이다(4.6절 1 — 범위·질의 묶음과 관계없다).
     HashMap<uint64, ComponentEntry> collisionComponents_{TerrainAllocator()};
     HashMap<ObjectHandle, uint64> collisionKeys_{TerrainAllocator()};
+    // 지형의 world 변환을 읽지 못했다고 이미 알렸다(TerrainWorldSubsystem::FrameOf). 읽으면 내린다.
+    bool frameFailureReported_ = false;
     bool hasBounds_ = false;
     IntVec2 boundsMin_{};
     IntVec2 boundsMax_{};
@@ -239,9 +265,14 @@ private:
     // 병합 예약 테이블이다(component → 종류, 지형 전체 종류 — 2.7절 TN2c2a).
     HashMap<ObjectHandle, TerrainMergeKind> mergeRequests_{TerrainAllocator()};
     TerrainMergeKind fullMerge_ = TerrainMergeKind::None;
+    // spline layer를 다시 만들라는 마지막 요청의 번호다(8.12.3절). 요청이 없으면 0이다.
+    uint64 splineRequest_ = 0;
+    // spline 메시를 다시 맞추라는 마지막 요청의 번호다(8.13.6절). 요청이 없으면 0이다.
+    uint64 splineMeshRequest_ = 0;
     TerrainSelection selection_{TerrainAllocator()};
     uint64 serial_ = 0;
     uint64 componentsRevision_ = 0;
+    uint64 layersRevision_ = 0;
     // 편집 번호다: 마지막 번호, 지형 전체에 적용되는 번호, component마다의 번호(7.8.4절).
     uint64 editRevision_ = 0;
     uint64 fullEditRevision_ = 0;

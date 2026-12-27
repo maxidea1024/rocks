@@ -180,11 +180,13 @@ enum class IrOp : uint8 {
     SparseVolumeCombine = 102,
     // toon profile 행 / 255다(ToonShading 4.2절). 즉시값 [0]·[1]은 profile asset id(null이면 기본
     // 행) 다. 형·빈도·접기 규칙은 SubsurfaceProfile과 같다.
-    ToonProfile = 103
+    ToonProfile = 103,
+    // specular profile 행 / 255다(LayeredSurface 12.3절). 규칙은 ToonProfile과 같다.
+    SpecularProfile = 104
 };
 
 // 연산 수다(마지막 값 + 1).
-inline constexpr uint32 IrOpCount = 104;
+inline constexpr uint32 IrOpCount = 105;
 
 // sparse volume texture 속성 수(A·B)다.
 inline constexpr uint32 IrSparseVolumeAttributes = 2;

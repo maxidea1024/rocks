@@ -112,7 +112,7 @@ CommandResult EditCommands::EditFields(const CommandHeader& header,
         steps[index] = PathStep{.fieldId = fields[index]};
         const PropertyPath path{.steps = Span<const PathStep>(&steps[index], 1)};
         if (!CheckField(*document, registry, access, allocator_, targets, path,
-                        ToEditOrigin(header.origin), result)) {
+                        ToEditOrigin(header.origin), result, fields)) {
             return result;
         }
 

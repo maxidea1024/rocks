@@ -64,6 +64,19 @@ Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexce
     return FinishFingerprint(writer);
 }
 
+Result<ContentHash> BentMeshShapeKey(const ContentHash& shapeKey,
+                                     const ContentHash& bend) noexcept {
+    if (bend == ContentHash{}) {
+        return Result<ContentHash>::Success(shapeKey);
+    }
+
+    NuggetKeyWriter writer;
+    writer.WriteString("Rocks.IgnisBentMesh");
+    writer.WriteDigest(shapeKey);
+    writer.WriteDigest(bend);
+    return writer.Finish();
+}
+
 Result<uint64> LightFingerprint(const LightValues& values) noexcept {
     const BakeLight& light = values.light;
     const bool isStatic = light.mobility == BakeLightMobility::Static;

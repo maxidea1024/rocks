@@ -1,5 +1,6 @@
 #include "AnimationInternal.h"
 #include <Base/Compiler.h>
+#include <Core/Move.h>
 
 // 클립 설정·이벤트·동기 마커·커브 검증과 정렬, 클립 진단 이름이다
 // (Docs/Design/MeshAnimationAssets 7.1·7.3·7.5절, UE FAnimNotifyEvent::operator<·
@@ -28,9 +29,9 @@ template <class T, class Before>
 void StableSort(Array<T>& values, Before&& before) noexcept {
     for (usize at = 1; at < values.Size(); ++at) {
         for (usize back = at; back > 0 && before(values[back], values[back - 1]); --back) {
-            const T moved = values[back];
-            values[back] = values[back - 1];
-            values[back - 1] = moved;
+            T moved = Move(values[back]);
+            values[back] = Move(values[back - 1]);
+            values[back - 1] = Move(moved);
         }
     }
 }

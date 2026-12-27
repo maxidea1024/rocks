@@ -6,6 +6,7 @@
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <ToolElements/Private/PropertyGrid/PropertyGridPropertyRow.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
@@ -100,6 +101,30 @@ Result<void> WriteGridClipboard(StringView text) noexcept {
 StringView GridClipboard() noexcept {
     return StringView(gridClipboard, gridClipboardLength);
 }
+
+// 끌기를 세는 범주 머리 내용이다.
+class GridDropFrame final : public Frame {
+public:
+    using Frame::Frame;
+
+    DragOverReply OnDragOver(const DragEvent&) noexcept override {
+        ++overs;
+        return DragOverReply::Accept;
+    }
+
+    void OnDragLeave(const DragEvent&) noexcept override {
+        ++leaves;
+    }
+
+    bool OnDrop(const DragEvent&) noexcept override {
+        ++drops;
+        return true;
+    }
+
+    uint32 overs = 0;
+    uint32 leaves = 0;
+    uint32 drops = 0;
+};
 
 // 코드 포인트마다 폭 7인 클러스터 하나다(굵기·크기는 무시 — 격자 이름 칸은 run 하나다).
 class GridTestShaper final : public TextShaper {
@@ -287,6 +312,10 @@ public:
 
             out.editConditionToggle =
                 notesMixed ? CheckState::Indeterminate : ToCheckState(notesEnabled);
+            out.editConditionToolTip = &notesToggleToolTip;
+            out.readOnly = notesReadOnly;
+            out.editConditionWhenReadOnly = notesToggleWhenReadOnly;
+            out.customResetVisible = notesResetVisible;
             return true;
         case VisibleKey:
             out.displayName = Loc("Test.PropertyGrid.Visible", "Visible");
@@ -303,6 +332,12 @@ public:
             return true;
         case CastShadowKey:
             out.displayName = Loc("Test.PropertyGrid.CastShadow", "Cast Shadow");
+            out.subduedName = notedRows;
+            out.nameNote = notedRows ? PropertyGridText(Text::FromValue("R: Near\nG: Far"))
+                                     : PropertyGridText();
+            out.nameWarning = warnedRows ? PropertyGridText(Text::FromValue("Needs a light"))
+                                         : PropertyGridText();
+            out.nameWarningIsError = brokenRows;
             out.filterText = "shadow lighting";
             return true;
         case MassKey:
@@ -346,7 +381,8 @@ public:
 
     Result<SharedPtr<Element>> MakeNameElement(const PropertyGridItem& item,
                                                Allocator& allocator) noexcept override {
-        if (item.key != CastShadowKey) {
+        // 글을 다는 시험은 격자가 만든 이름을 본다.
+        if (item.key != CastShadowKey || notedRows) {
             return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
         }
 
@@ -382,7 +418,7 @@ public:
             return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
         }
 
-        auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto frame = SharedPtr<GridDropFrame>::TryMake(allocator, allocator);
         if (!frame) {
             return Result<SharedPtr<Element>>::Failure(frame.Error());
         }
@@ -512,11 +548,15 @@ public:
     Element* nameExtension = nullptr;
     // 머리 내용을 줄 범주(0이면 없음)와 만든 내용이다.
     uint64 headerCategory = 0;
-    Element* categoryHeader = nullptr;
+    GridDropFrame* categoryHeader = nullptr;
     Element* wholeRow = nullptr;
     bool notesEnabled = false;
     // 여러 대상의 편집 조건 값이 갈린 섞임이다(35.12절).
     bool notesMixed = false;
+    bool notesReadOnly = false;
+    bool notesToggleWhenReadOnly = false;
+    bool notesResetVisible = false;
+    Text notesToggleToolTip{};
     bool rotationDiffers = true;
     bool tagsReadOnly = false;
     // 고정 길이 배열이다(35.14 — 단추·원소 메뉴 없음).
@@ -538,6 +578,11 @@ public:
     bool emptyLighting = false;
     // Notes 행과 Lighting 범주의 표시 이름을 비워 둔다(기본 PropertyGridText — 빈 이름 행).
     bool unnamedRows = false;
+    // Cast Shadow의 이름을 흐리게 하고 아래에 글을 단다.
+    bool notedRows = false;
+    // Cast Shadow의 이름 아래에 경고(또는 오류)를 단다.
+    bool warnedRows = false;
+    bool brokenRows = false;
 
 private:
     void Record(Array<uint64>& list, uint64 key) noexcept {
@@ -603,6 +648,21 @@ const TextLabel* FindGridLabel(Element& root, StringView text) noexcept {
     return nullptr;
 }
 
+// 같은 부모에서 element 바로 앞에 있는 자식이다. 없으면 null이다.
+const Element* FindElementBefore(Element& root, const Element& element) noexcept {
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        if (root.ChildAt(i) == &element) {
+            return i == 0 ? nullptr : root.ChildAt(i - 1);
+        }
+
+        if (const Element* found = FindElementBefore(*root.ChildAt(i), element)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
 struct GridBench {
     explicit GridBench(Allocator& allocator) noexcept
         : allocator(allocator), app(allocator), source(allocator) {
@@ -617,6 +677,7 @@ struct GridBench {
     SharedPtr<PropertyGrid> grid;
     Vec2 window = PropertyGridTestWindow;
     bool showFilterArea = true;
+    SharedPtr<PropertyGridCustomFilter> customFilter;
     float ratio = -1;
     uint32 ratioNotices = 0;
 
@@ -637,6 +698,7 @@ struct GridBench {
         auto initialized =
             grid->Initialize({.source = &source,
                               .viewId = "Sample",
+                              .customFilter = customFilter,
                               .onValueRatioChanged =
                                   Delegate<void(float)>::CreateLambda([this](float value) noexcept {
                                       ratio = value;
@@ -971,6 +1033,42 @@ TEST(ToolElements_PropertyGridCategoryClickTogglesExpansion) {
     bench.app.Shutdown();
 }
 
+// 두 번 누른 행의 키로 알린다(한 번은 아님, 고급 펼침 행은 아님). 빈 콜백으로 떼면 알리지 않는다.
+TEST(ToolElements_PropertyGridItemDoubleClick) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    uint64 last = 0;
+    uint32 count = 0;
+    grid.SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda([&](uint64 key) noexcept {
+        last = key;
+        ++count;
+    }));
+    const auto doubleClick = [&](uint64 key) noexcept {
+        const Vec2 at = bench.RowCenter(key);
+        for (uint8 clicks = 1; clicks <= 2; ++clicks) {
+            (void)bench.app.RoutePointer({.type = PointerEventType::Down,
+                                          .position = at,
+                                          .button = input::MouseButton::Left,
+                                          .clickCount = clicks});
+            bench.Route(PointerEventType::Up, at, input::MouseButton::Left);
+        }
+    };
+    bench.Click(bench.RowCenter(VisibleKey));
+    CHECK(count == 0);
+    doubleClick(VisibleKey);
+    CHECK(count == 1 && last == VisibleKey);
+
+    doubleClick(TransformKey | PropertyGridAdvancedKeyBit);
+    CHECK(count == 1);
+
+    grid.SetOnItemDoubleClicked({});
+    doubleClick(VisibleKey);
+    CHECK(count == 1);
+    bench.app.Shutdown();
+}
+
 // 범주 머리 내용은 화살표 뒤 폭을 이름과 반씩 나누고(UE FillWidth(1) 둘), 내용이 없는 범주는 이름이
 // 전체를 쓴다. 내용 위를 눌러도 펼침이 바뀐다.
 TEST(ToolElements_PropertyGridCategoryHeaderContent) {
@@ -994,6 +1092,26 @@ TEST(ToolElements_PropertyGridCategoryHeaderContent) {
     bench.ClickElement(*bench.source.categoryHeader);
     bench.Frame(0);
     CHECK(!bench.grid->IsExpanded(RenderingKey));
+    bench.app.Shutdown();
+}
+
+// 끌기는 줄 어디에 놓아도 머리 내용이 받는다. 머리 내용이 없는 줄은 받지 않는다.
+TEST(ToolElements_PropertyGridCategoryHeaderTakesDrops) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.headerCategory = RenderingKey;
+    REQUIRE(bench.Make());
+    Element* row = bench.grid->RowElement(RenderingKey);
+    Element* plainRow = bench.grid->RowElement(TransformKey);
+    REQUIRE(row && plainRow && bench.source.categoryHeader);
+    const GridDropFrame& header = *bench.source.categoryHeader;
+    const DragEvent event{};
+    CHECK(row->OnDragOver(event) == DragOverReply::Accept && header.overs == 1);
+    CHECK(row->OnDrop(event) && header.drops == 1);
+    row->OnDragLeave(event);
+    CHECK(header.leaves == 1);
+    CHECK(plainRow->OnDragOver(event) == DragOverReply::Unhandled && !plainRow->OnDrop(event));
+    CHECK(header.overs == 1 && header.drops == 1);
     bench.app.Shutdown();
 }
 
@@ -1105,6 +1223,34 @@ TEST(ToolElements_PropertyGridShowOnlyModifiedKeepsChangedRows) {
     REQUIRE(grid.SetViewOptions({}));
     bench.Frame(0);
     CHECK(grid.IsItemVisible(LocationKey) && grid.IsItemVisible(RenderingKey));
+    bench.app.Shutdown();
+}
+
+// 준 거르기는 보기 메뉴의 Show Only Modified 다음에 있다. 고르면 준 쪽을 부르고 체크가 따라간다.
+TEST(ToolElements_PropertyGridCustomFilter) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bool isActive = false;
+    auto filter = SharedPtr<PropertyGridCustomFilter>::TryMake(
+        allocator,
+        PropertyGridCustomFilter{
+            .label = Text::FromValue("Show Only Loud Rows"),
+            .isActive = Delegate<bool()>::CreateLambda([&]() noexcept { return isActive; }),
+            .toggle = Delegate<void()>::CreateLambda([&]() noexcept { isActive = !isActive; })});
+    REQUIRE(filter);
+    bench.customFilter = filter.Value();
+    REQUIRE(bench.Make());
+    bench.ClickElement(*bench.grid->ViewOptionsButton());
+    bench.Frame(0);
+    MenuRow* row = bench.MenuEntry("Show Only Loud Rows");
+    REQUIRE(row && bench.MenuEntry("Show Only Modified Properties"));
+    const auto top = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({0, 0}).y;
+    };
+    CHECK(top(*row) > top(*bench.MenuEntry("Show Only Modified Properties")));
+    CHECK(top(*row) < top(*bench.MenuEntry("Show All Advanced Details")));
+    row->Invoke();
+    CHECK(isActive && bench.grid->ViewOptions() == PropertyGridViewOptions{});
     bench.app.Shutdown();
 }
 
@@ -1257,6 +1403,39 @@ TEST(ToolElements_PropertyGridEditConditionIndeterminate) {
     CHECK(bench.source.editConditionChanges == 1 && bench.source.notesEnabled);
     REQUIRE(bench.grid->UpdateItemStates());
     CHECK(notes->EditCondition()->GetState() == CheckState::Checked);
+    bench.app.Shutdown();
+}
+
+// 읽기 전용 행의 체크 상자와 되돌리기는 꺼지고, 원본이 허락하면 켜진다(값 칸은 계속 잠긴다).
+// 체크 상자의 툴팁은 원본이 줄 때만 있다(35.18절).
+TEST(ToolElements_PropertyGridEditConditionWhenReadOnly) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.notesEnabled = true;
+    bench.source.notesReadOnly = true;
+    bench.source.notesResetVisible = true;
+    REQUIRE(bench.Make());
+    PropertyGridPropertyRow* notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes && notes->EditCondition() && notes->ValueElement() && notes->ResetButton());
+    CHECK(!notes->EditCondition()->HasToolTip());
+    CHECK(!notes->EditCondition()->IsEnabled());
+    CHECK(!notes->ResetButton()->Differs() && !notes->ResetButton()->IsEnabled());
+
+    bench.source.notesToggleWhenReadOnly = true;
+    REQUIRE(bench.grid->UpdateItemStates());
+    CHECK(notes->EditCondition()->IsEnabled());
+    CHECK(notes->ResetButton()->Differs() && notes->ResetButton()->IsEnabled());
+    CHECK(!notes->ValueElement()->IsEnabled());
+    CHECK(notes->NameLabel()->GetRenderOpacity() == 1.0f);
+    bench.ClickElement(*notes->EditCondition());
+    CHECK(bench.source.editConditionChanges == 1 && !bench.source.notesEnabled);
+
+    bench.source.notesToggleToolTip = Text::FromValue("Overrides the note");
+    REQUIRE(bench.grid->Refresh());
+    bench.Frame(0);
+    notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes && notes->EditCondition());
+    CHECK(notes->EditCondition()->HasToolTip());
     bench.app.Shutdown();
 }
 
@@ -1934,6 +2113,65 @@ TEST(ToolElements_PropertyGridSearchFollowsTheHostLanguage) {
     REQUIRE(name);
     CHECK(GridLabelHighlighted(*name));
     bench.app.Shutdown();
+}
+
+// 흐린 이름과 이름 아래 글이다(RocksStrata 29장 ST6d13). 글은 검색하지 않는다.
+TEST(ToolElements_PropertyGridNameNotes) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.notedRows = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.Frame(0);
+    Element* shadow = grid.RowElement(CastShadowKey);
+    Element* visible = grid.RowElement(VisibleKey);
+    REQUIRE(shadow && visible);
+    const TextLabel* name = FindGridLabel(*shadow, "Cast Shadow");
+    const TextLabel* note = FindGridLabel(*shadow, "R: Near\nG: Far");
+    const TextLabel* plain = FindGridLabel(*visible, "Visible");
+    REQUIRE(name && note && plain);
+    CHECK(name->GetColor() == ColorRef{ColorSource::SubduedForeground});
+    CHECK(note->GetColor() == ColorRef{ColorSource::SubduedForeground});
+    CHECK(plain->GetColor() == ColorRef::FromTheme(ThemeSlot::Foreground));
+    CHECK(note->GetGeometry().render.Apply({}).y > name->GetGeometry().render.Apply({}).y);
+
+    REQUIRE(grid.SetSearchText("near"));
+    bench.Frame(0);
+    CHECK(!grid.IsItemVisible(CastShadowKey));
+    bench.app.Shutdown();
+}
+
+// 이름 아래의 경고 줄이다(RocksStrata 29장 ST6d13). 이름 아래 글의 다음이고 아이콘이 앞에 있다.
+// 오류면 색이 다르다. 검색하지 않는다.
+TEST(ToolElements_PropertyGridNameWarnings) {
+    SystemAllocator allocator;
+    constexpr bool Kinds[] = {false, true};
+    for (const bool isError : Kinds) {
+        GridBench bench(allocator);
+        bench.source.notedRows = true;
+        bench.source.warnedRows = true;
+        bench.source.brokenRows = isError;
+        REQUIRE(bench.Make());
+        PropertyGrid& grid = *bench.grid;
+        bench.Frame(0);
+        Element* shadow = grid.RowElement(CastShadowKey);
+        REQUIRE(shadow);
+        const TextLabel* note = FindGridLabel(*shadow, "R: Near\nG: Far");
+        const TextLabel* warning = FindGridLabel(*shadow, "Needs a light");
+        REQUIRE(note && warning);
+        CHECK(warning->GetColor() ==
+              ColorRef::FromTheme(isError ? ThemeSlot::Error : ThemeSlot::Warning));
+        CHECK(warning->GetGeometry().render.Apply({}).y > note->GetGeometry().render.Apply({}).y);
+        const Element* icon = FindElementBefore(*shadow, *warning);
+        REQUIRE(icon);
+        CHECK(icon->GetGeometry().render.Apply({}).x + icon->GetGeometry().size.x <=
+              warning->GetGeometry().render.Apply({}).x);
+
+        REQUIRE(grid.SetSearchText("needs"));
+        bench.Frame(0);
+        CHECK(!grid.IsItemVisible(CastShadowKey));
+        bench.app.Shutdown();
+    }
 }
 
 // 원본이 이름을 비운 행(기본 PropertyGridText — 무효 Text)도 빈 이름 label로 지어진다(Docs/Design/

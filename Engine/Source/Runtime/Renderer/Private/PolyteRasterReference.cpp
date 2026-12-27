@@ -214,8 +214,14 @@ Result<void> Walker::DrawCluster(uint32 place, const Visit& visit) noexcept {
 
     const shader::ShaderFloat4* entry = &inputs_.scene[entryPlace];
     const polyte_reference::Transform transform = polyte_reference::LoadTransform(entry);
-    const bool flipped = (static_cast<uint32>(entry[GpuSceneCurrentPositionFloat4].w) &
-                          GpuSceneInstanceFlagNegativeDeterminant) != 0;
+    auto bend = polyte_reference::LoadBend(entry, inputs_.instanceCustomData);
+    if (!bend) {
+        return Result<void>::Failure(bend.Error());
+    }
+
+    const bool negative = (static_cast<uint32>(entry[GpuSceneCurrentPositionFloat4].w) &
+                           GpuSceneInstanceFlagNegativeDeterminant) != 0;
+    const bool flipped = negative != bend.Value().IsMirrored();
     const uint32 table = static_cast<uint32>(entry[GpuSceneWorldOffsetFloat4].w);
     const PolyteCullCamera& camera = inputs_.view->current;
     const PolytePageCluster cluster = view.Cluster(number);
@@ -237,7 +243,8 @@ Result<void> Walker::DrawCluster(uint32 place, const Visit& visit) noexcept {
             view.Triangle(cluster, index, vertices);
             ClipPosition corners[3];
             for (uint32 corner = 0; corner < 3; ++corner) {
-                const Vec3d local(view.Position(cluster, vertices[corner]));
+                const Vec3d local =
+                    bend.Value().DeformPoint(Vec3d(view.Position(cluster, vertices[corner])));
                 corners[corner] = polyte_reference::ToClip(
                     camera, polyte_reference::Translate(transform, camera, local));
             }

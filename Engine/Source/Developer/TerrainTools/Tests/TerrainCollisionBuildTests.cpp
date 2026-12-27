@@ -10,9 +10,13 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 #include <Terrain/Components/TerrainCollisionData.h>
+#include <Terrain/Edit/TerrainCollisionMap.h>
+#include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <TerrainTools/Collision/TerrainCollisionBuild.h>
 #include <TerrainTools/RenderData/TerrainRenderData.h>
@@ -420,6 +424,38 @@ TerrainCollisionBuildInput MakeInput(const TerrainComponentTexels& texels,
     input.cachedLocalBox =
         Box<double>(Vector3<double>(0.0, 0.0, -5.0), Vector3<double>(7.0, 7.0, 9.0));
     return input;
+}
+
+// 정점마다 offset(x, y)만큼 옮기고 물리 머티리얼 number(x, y)를 쓰는 충돌 map이다. materials가
+// 비어 있으면 번호가 없다. 만들지 못하면 null이다.
+template <class Offset, class Number>
+SharedPtr<const TerrainCollisionMap> MakeCollisionMap(int32 quads, const Offset& offset,
+                                                      const Number& number,
+                                                      Span<const AssetId> materials) noexcept {
+    Array<int16> offsets(TerrainAllocator());
+    Array<uint8> numbers(TerrainAllocator());
+    Array<AssetId> list(TerrainAllocator());
+    bool ok = list.TryAppend(materials).IsOk();
+    for (int32 y = 0; y <= quads; ++y) {
+        for (int32 x = 0; x <= quads; ++x) {
+            ok = ok && offsets.TryPushBack(static_cast<int16>(offset(x, y)));
+            if (materials.Size() != 0) {
+                ok = ok && numbers.TryPushBack(static_cast<uint8>(number(x, y)));
+            }
+        }
+    }
+
+    if (!ok) {
+        return {};
+    }
+
+    auto map = TerrainCollisionMap::TryCreate(quads, Move(offsets), Move(numbers), Move(list));
+    return map ? Move(map.Value()) : SharedPtr<const TerrainCollisionMap>{};
+}
+
+// 0 이상 numerator ÷ denominator의 반올림이다(반은 올린다).
+int32 RoundedRatio(int32 numerator, int32 denominator) noexcept {
+    return (numerator * 2 + denominator) / (denominator * 2);
 }
 
 } // namespace
@@ -1021,6 +1057,241 @@ TEST(TerrainTools_CollisionBuildInputErrors) {
               data.simpleCollisionSizeQuads == 0);
         CHECK(data.cellMaterials.Size() == data.ComplexCellCount());
         CHECK(data.Validate());
+    }
+}
+
+// 칸 재질의 순서는 구멍, 머티리얼 출력 번호, 칠 layer다(4.7.4절). 번호 0과 빈 id는 지형의 기본
+// 재질이고 칠 layer로 돌아가지 않는다.
+TEST(TerrainTools_CollisionOutputNumbersBeatLayers) {
+    SystemAllocator allocator;
+    const TerrainComponentTexels texels = MakeTexels(7, 1);
+    Array<uint16> heights(allocator);
+    Array<uint8> chain(allocator);
+    REQUIRE(BuildHeightChain(texels, 21, heights, chain));
+    Array<uint8> painted(allocator);
+    Array<uint8> hole(allocator);
+    REQUIRE(painted.TryResize(texels.VertexCount()) && hole.TryResize(texels.VertexCount()));
+    for (uint8& weight : painted) {
+        weight = 255;
+    }
+
+    hole[3] = 255;
+    TableCollisionSource source;
+    source.AddLayer(LayerA, 0.0f, MaterialA);
+    source.AddMaterial(MaterialA, 0.1);
+    source.AddMaterial(MaterialC, 0.3);
+    source.AddMaterial(ProxyDefault, 0.9);
+    const TerrainCollisionLayerWeights layers[] = {{LayerA, painted.View()},
+                                                   {EngineTerrainHoleLayerId, hole.View()}};
+    const AssetId outputs[] = {MaterialC, AssetId{}, MaterialC};
+    // 첫 줄은 0, 1, 2, 3, 0, 1, 2이고(정점 3은 구멍이다) 나머지는 0이다.
+    const auto map = MakeCollisionMap(
+        7, [](int32, int32) noexcept { return 0; },
+        [](int32 x, int32 y) noexcept { return y == 0 ? x % 4 : 0; }, Span<const AssetId>(outputs));
+    REQUIRE(map);
+    TerrainCollisionBuildInput input = MakeInput(texels, chain);
+    input.layers = Span<const TerrainCollisionLayerWeights>(layers);
+    input.defaultPhysicalMaterial = ProxyDefault;
+    input.map = map.Get();
+    TerrainCollisionData data(allocator);
+    REQUIRE(TerrainCollisionBuild::Build(input, source, data));
+    REQUIRE(data.Validate());
+    CHECK(data.mapHash == map->Hash());
+    CHECK(SameValues(data.heights.View(), heights.View()));
+    REQUIRE(data.outputMaterials.Size() == 3 && data.outputNumbers.Size() == data.heights.Size());
+    CHECK(data.outputMaterials[0] == MaterialC && data.outputMaterials[1].IsNull());
+    CHECK(data.outputNumbers[2] == 2 && data.outputNumbers[8] == 0);
+    CHECK(data.simpleOutputNumbers.IsEmpty());
+
+    const auto materialOf = [&](usize cell) noexcept {
+        const uint8 index = data.cellMaterials[cell];
+        return index == HeightfieldHoleMaterial ? LayerB : data.materials[index].source;
+    };
+    const AssetId expected[] = {ProxyDefault, MaterialC, ProxyDefault, LayerB,
+                                ProxyDefault, MaterialC, ProxyDefault};
+    for (usize cell = 0; cell < 7; ++cell) {
+        CHECK(materialOf(cell) == expected[cell]);
+    }
+
+    // 칠 layer의 재질은 어느 칸에도 없다.
+    REQUIRE(data.materials.Size() == 2);
+    CHECK(data.materials[0].source == ProxyDefault && data.materials[1].friction == 0.3);
+
+    // 저장한 번호로 다시 정해도 같고, 기본 재질을 바꾸면 따른다.
+    REQUIRE(TerrainCollisionBuild::RebuildMaterials(data, MaterialA, source));
+    CHECK(materialOf(0) == MaterialA && materialOf(1) == MaterialC && materialOf(2) == MaterialA);
+    CHECK(materialOf(3) == LayerB);
+
+    // 같은 out에 map 없이 다시 만들면 번호가 남지 않고 칠 layer로 돌아간다.
+    input.map = nullptr;
+    REQUIRE(TerrainCollisionBuild::Build(input, source, data));
+    CHECK(data.outputMaterials.IsEmpty() && data.outputNumbers.IsEmpty());
+    CHECK(data.mapHash == ContentHash{});
+    CHECK(materialOf(1) == MaterialA && materialOf(3) == LayerB);
+}
+
+// 형상의 mip마다 옮긴 높이는 정점의 자리에서 bilinear로, 번호는 가장 가까운 component 정점에서
+// 읽는다. subsection이 둘이면 component 전체에 걸친 자리다.
+TEST(TerrainTools_CollisionMapFollowsMips) {
+    SystemAllocator allocator;
+    struct Layout {
+        int32 subsectionQuads = 0;
+        int32 subsections = 0;
+    };
+
+    // 차이는 x와 y에 선형이라 bilinear로 읽은 값이 그 자리의 참값과 같다.
+    constexpr int32 StepX = 60;
+    constexpr int32 StepY = 25;
+    const AssetId outputs[] = {MaterialA, MaterialC};
+    for (const Layout layout : {Layout{15, 1}, Layout{15, 2}, Layout{7, 2}}) {
+        const TerrainComponentTexels texels =
+            MakeTexels(layout.subsectionQuads, layout.subsections);
+        const int32 quads = layout.subsectionQuads * layout.subsections;
+        Array<uint16> heights(allocator);
+        Array<uint8> chain(allocator);
+        REQUIRE(BuildHeightChain(texels, 33, heights, chain));
+        const auto map = MakeCollisionMap(
+            quads, [](int32 x, int32 y) noexcept { return x * StepX + y * StepY; },
+            [](int32 x, int32 y) noexcept { return (x + y * 2) % 3; },
+            Span<const AssetId>(outputs));
+        REQUIRE(map);
+        const int32 simpleMip = TerrainCollisionBuild::MaxMipLevel(texels);
+        for (int32 mip = 0; mip <= simpleMip; ++mip) {
+            TableCollisionSource source;
+            source.AddMaterial(MaterialA, 0.1);
+            source.AddMaterial(MaterialC, 0.3);
+            TerrainCollisionBuildInput input = MakeInput(texels, chain);
+            input.collisionMipLevel = mip;
+            input.simpleCollisionMipLevel = simpleMip;
+            TerrainCollisionData plain(allocator);
+            TerrainCollisionData moved(allocator);
+            REQUIRE(TerrainCollisionBuild::Build(input, source, plain));
+            input.map = map.Get();
+            REQUIRE(TerrainCollisionBuild::Build(input, source, moved));
+            CHECK((moved.simpleCollisionSizeQuads > 0) == (mip < simpleMip));
+
+            const auto follows = [&](int32 size, const Array<uint16>& before,
+                                     const Array<uint16>& after,
+                                     const Array<uint8>& numbers) noexcept {
+                const int32 side = size + 1;
+                bool same = before.Size() == after.Size() && after.Size() == numbers.Size() &&
+                            after.Size() == static_cast<usize>(side * side);
+                for (int32 y = 0; same && y < side; ++y) {
+                    for (int32 x = 0; same && x < side; ++x) {
+                        const usize vertex = static_cast<usize>(y * side + x);
+                        const int32 offset = RoundedRatio((x * StepX + y * StepY) * quads, size);
+                        const int32 expected =
+                            math::Min(static_cast<int32>(before[vertex]) + offset, 65535);
+                        const int32 mapX = RoundedRatio(x * quads, size);
+                        const int32 mapY = RoundedRatio(y * quads, size);
+                        same =
+                            after[vertex] == expected && numbers[vertex] == (mapX + mapY * 2) % 3;
+                    }
+                }
+
+                return same;
+            };
+            CHECK(follows(moved.collisionSizeQuads, plain.heights, moved.heights,
+                          moved.outputNumbers));
+            if (moved.simpleCollisionSizeQuads > 0) {
+                CHECK(follows(moved.simpleCollisionSizeQuads, plain.simpleHeights,
+                              moved.simpleHeights, moved.simpleOutputNumbers));
+            }
+        }
+    }
+}
+
+// 옮긴 높이는 0–65535에서 자르고, 상자는 옮긴 높이까지 넓어진다. 좁아지지 않는다.
+TEST(TerrainTools_CollisionMapClampsAndGrowsTheBox) {
+    SystemAllocator allocator;
+    const TerrainComponentTexels texels = MakeTexels(7, 1);
+    Array<uint16> heights(allocator);
+    Array<uint8> normals(allocator);
+    Array<uint8> chain(allocator);
+    REQUIRE(heights.TryResize(texels.VertexCount()) && normals.TryResize(texels.VertexCount()) &&
+            chain.TryResize(texels.MipChainByteSize()));
+    for (uint16& height : heights) {
+        height = HeightfieldZeroHeight;
+    }
+
+    heights[1] = 10;
+    heights[2] = 65530;
+    REQUIRE(TerrainRenderData::BuildHeightmapMips(texels, heights.View(), normals.View(),
+                                                  normals.View(), chain.View()));
+    const auto map = MakeCollisionMap(
+        7,
+        [](int32 x, int32 y) noexcept {
+            const int32 row[] = {1280, -11, 6, 0, -2560, 0, 0, 0};
+            return y == 0 ? row[x] : 0;
+        },
+        [](int32, int32) noexcept { return 0; }, Span<const AssetId>());
+    REQUIRE(map);
+    TableCollisionSource source;
+    TerrainCollisionBuildInput input = MakeInput(texels, chain);
+    input.cachedLocalBox =
+        Box<double>(Vector3<double>(0.0, 0.0, -300.0), Vector3<double>(7.0, 7.0, 9.0));
+    input.map = map.Get();
+    TerrainCollisionData data(allocator);
+    REQUIRE(TerrainCollisionBuild::Build(input, source, data));
+    CHECK(data.heights[0] == HeightfieldZeroHeight + 1280);
+    CHECK(data.heights[1] == 0);
+    CHECK(data.heights[2] == 65535);
+    CHECK(data.heights[4] == HeightfieldZeroHeight - 2560);
+    CHECK(data.outputMaterials.IsEmpty() && data.outputNumbers.IsEmpty());
+    CHECK(data.cachedLocalBox.min == input.cachedLocalBox.min);
+    CHECK(data.cachedLocalBox.max.x == 7.0 && data.cachedLocalBox.max.y == 7.0);
+    // (65535 − 32768) ÷ 128이다.
+    CHECK(data.cachedLocalBox.max.z == 255.9921875);
+
+    // 크기가 다른 map은 받지 않는다.
+    const auto other = MakeCollisionMap(
+        15, [](int32, int32) noexcept { return 1; }, [](int32, int32) noexcept { return 0; },
+        Span<const AssetId>());
+    REQUIRE(other);
+    input.map = other.Get();
+    CHECK(TerrainCollisionBuild::Build(input, source, data).Error() == ErrorCode::InvalidArgument);
+}
+
+// 이웃한 두 component가 나눠 갖는 가장자리는 어느 mip에서도 같은 만큼 움직인다.
+TEST(TerrainTools_CollisionMapKeepsBordersTogether) {
+    SystemAllocator allocator;
+    const TerrainComponentTexels texels = MakeTexels(31, 1);
+    Array<uint16> heights(allocator);
+    Array<uint8> normals(allocator);
+    Array<uint8> chain(allocator);
+    REQUIRE(heights.TryResize(texels.VertexCount()) && normals.TryResize(texels.VertexCount()) &&
+            chain.TryResize(texels.MipChainByteSize()));
+    for (uint16& height : heights) {
+        height = HeightfieldZeroHeight;
+    }
+
+    REQUIRE(TerrainRenderData::BuildHeightmapMips(texels, heights.View(), normals.View(),
+                                                  normals.View(), chain.View()));
+    // 선형이 아니라 옆 정점을 조금이라도 섞으면 값이 달라진다.
+    const auto wave = [](int32 x, int32 y) noexcept { return (x * 977 + y * 613) % 1999 - 999; };
+    const auto none = [](int32, int32) noexcept { return 0; };
+    const auto left = MakeCollisionMap(31, wave, none, Span<const AssetId>());
+    const auto right = MakeCollisionMap(
+        31, [&](int32 x, int32 y) noexcept { return wave(x + 31, y); }, none,
+        Span<const AssetId>());
+    REQUIRE(left && right);
+    for (int32 mip = 0; mip <= TerrainCollisionBuild::MaxMipLevel(texels); ++mip) {
+        TableCollisionSource source;
+        TerrainCollisionBuildInput input = MakeInput(texels, chain);
+        input.collisionMipLevel = mip;
+        TerrainCollisionData leftData(allocator);
+        TerrainCollisionData rightData(allocator);
+        input.map = left.Get();
+        REQUIRE(TerrainCollisionBuild::Build(input, source, leftData));
+        input.map = right.Get();
+        REQUIRE(TerrainCollisionBuild::Build(input, source, rightData));
+        const usize side = static_cast<usize>(leftData.collisionSizeQuads) + 1;
+        bool same = true;
+        for (usize y = 0; y < side; ++y) {
+            same = same && leftData.heights[y * side + side - 1] == rightData.heights[y * side];
+        }
+
+        CHECK(same);
     }
 }
 

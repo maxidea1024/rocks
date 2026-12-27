@@ -21,6 +21,10 @@ float RadiaMaxTraceDistanceOf(const RadiaSettings& settings,
                        RadiaLongestTrace);
 }
 
+float RadiaColorBoostOf(const PostRadiaSettings& view) noexcept {
+    return math::Clamp(view.diffuseColorBoost, 1.0f, RadiaMaxColorBoost);
+}
+
 RadiaSceneQuality RadiaSceneQualityOf(const RadiaSettings& settings,
                                       Span<const PostRadiaSettings> views) noexcept {
     RadiaSceneQuality out;
@@ -31,7 +35,7 @@ RadiaSceneQuality RadiaSceneQualityOf(const RadiaSettings& settings,
     const PostRadiaSettings& first = views[0];
     out.lightingQuality = math::Max(first.sceneLightingQuality, 0.0f);
     out.maxTraceDistance = RadiaMaxTraceDistanceOf(settings, first);
-    out.diffuseColorBoost = math::Clamp(first.diffuseColorBoost, 1.0f, RadiaMaxColorBoost);
+    out.diffuseColorBoost = RadiaColorBoostOf(first);
     out.updateSpeed = RadiaMinLightingSpeed;
     for (const PostRadiaSettings& view : views) {
         out.updateSpeed = math::Max(
@@ -42,9 +46,9 @@ RadiaSceneQuality RadiaSceneQualityOf(const RadiaSettings& settings,
 }
 
 bool WantsRadiaFrontLayer(const RadiaSettings& settings, const PostRadiaSettings& view,
-                          ReflectionMethod reflection) noexcept {
-    return reflection == ReflectionMethod::Radia && settings.translucency.enabled &&
-           settings.reflection.frontLayerAllowed &&
+                          const IndirectLightingResolution& methods) noexcept {
+    return methods.gi == DynamicGiMethod::Radia && TracesReflections(methods.reflection) &&
+           settings.translucency.enabled && settings.reflection.frontLayerAllowed &&
            (settings.reflection.frontLayer || view.reflectionFrontLayer);
 }
 

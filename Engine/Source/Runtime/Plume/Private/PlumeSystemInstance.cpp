@@ -139,6 +139,10 @@ Vec3 PlumeSystemInstance::LwcTile() const noexcept {
     return lwcTile_;
 }
 
+AssetId PlumeSystemInstance::SystemAsset() const noexcept {
+    return systemAsset_;
+}
+
 Result<void> PlumeSystemInstance::SetEmitterFixedBounds(int32 emitter,
                                                         const PlumeBounds& bounds) noexcept {
     if (emitter < 0 || static_cast<usize>(emitter) >= emitterFixedBounds_.Size() ||

@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Collision/BodyMaterial.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/SlotArray.h>
 #include <Core/Math/Color.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <Material/Material.h>
@@ -99,6 +100,12 @@ public:
     //   (void)mesh.TruncateOverrideMaterials(0);
     Result<void> TruncateOverrideMaterials(usize count) noexcept;
 
+    // 렌더 장면에 프리미티브가 있는지다. 숨었거나 메시나 렌더 장면이 없으면 Render 상태가 있어도
+    // 거짓이다.
+    bool HasRenderPrimitive() const noexcept {
+        return renderPrimitiveGeneration_ != 0;
+    }
+
     // --- 실행 중 만든 메시(Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
 
     // 이 컴포넌트가 그리는 실행 중 메시다(없으면 null). 파생이 재정의하고, 메시가 바뀌면 render
@@ -168,8 +175,15 @@ public:
 
     // 슬롯 slot을 그리는 머티리얼이다(UE GetMaterial): 런타임 머티리얼, 비어 있지 않은 override,
     // 메시 슬롯 머티리얼 순이고 모두 없으면 null(엔진 기본 머티리얼)이다. 렌더 장면이 이 값을
-    // 그린다. 제 런타임 머티리얼을 만드는 파생은 건 것이 없을 때 그것을 준다.
+    // 그린다. 머티리얼을 스스로 만들어 갖는 컴포넌트(지형의 Polyte 메시, 월드 위젯)가 재정의한다.
+    // 재정의한 값이 바뀌면 MarkRenderStateDirtyIfPresent를 부른다.
     virtual SceneMaterialRef RenderMaterial(uint32 slot) const noexcept;
+
+    // 렌더 등록이 싣는 Actor 자리다(머티리얼의 Actor Position 노드). 다른 Actor의 표면을 대신
+    // 그리는 컴포넌트가 그 Actor의 자리로 재정의한다.
+    virtual Vec3d ActorLocationForSceneProxy() const noexcept {
+        return WorldLocation();
+    }
 
     // --- 편집 Wireframe 색(Renderer 42.5c절 RN6c) ---
 
@@ -189,6 +203,12 @@ public:
     // 앞면과 같다. 답이 바뀌면 render state를 다시 만든다.
     virtual bool DrawsBackFaces() const noexcept {
         return false;
+    }
+
+    // RenderSceneSubsystem의 프리미티브 자리다(RenderPrimitiveId::slot). 렌더 장면에 없으면
+    // null이다.
+    SlotHandle RenderPrimitiveSlot() const noexcept {
+        return SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_};
     }
 
     // --- 거리장 그림자(Renderer 37.5i절 RD4b) ---
@@ -295,6 +315,8 @@ protected:
     void DestroyRenderPrimitive() noexcept;
     // 프리미티브가 있으면 변환 마커를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;
+    // 프리미티브가 있으면 곡선을 다시 보내게 한다(RenderSceneSubsystem::MarkSplineMeshDirty).
+    void MarkRenderPrimitiveSplineMeshDirty() noexcept;
     // 프리미티브의 변환을 다음 packet에 보낸다. 재정의하면 이것을 먼저 부른다.
     void OnTransformUpdated() noexcept override;
     // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty).

@@ -32,7 +32,9 @@ void Check(bool condition, const char* what) noexcept {
 constexpr IntVec2 RenderSize(160, 96);
 constexpr IntVec2 BokehSize(8, 8);
 // 8 bit 표본 가중과 half로 더하는 오차다(가장 밝은 값에 대한 비율).
-constexpr double Tolerance = 0.012;
+// 대상이 R11G11B10Float라 밝은 값 하나의 간격이 1.2%다. 섞을 때 버림을 하는 장치(WARP)는 한 간격
+// 넘게 어둡다.
+constexpr double Tolerance = 0.02;
 
 struct Case {
     const char* label;

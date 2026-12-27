@@ -251,6 +251,54 @@ public:
     bool lastReadOnly = false;
 };
 
+// 보는 World가 바뀌는 차례를 적는다. 패널처럼 문서를 구독하고 놓을 때 푼다.
+class SourceRecorder final : public editor::EditorWorldSourceListener,
+                             private editor::DocumentListener {
+public:
+    void OnWorldReleasing(editor::EditorWorldSource& source) noexcept override {
+        ++releases;
+        releasedAlive = source.IsOpen() && source.GetWorld() != nullptr && document != nullptr &&
+                        source.Document() == document;
+        if (document != nullptr) {
+            document->RemoveListener(*this);
+            document = nullptr;
+        }
+    }
+
+    void OnWorldChanged(editor::EditorWorldSource& source) noexcept override {
+        ++changes;
+        // 앞 문서는 이미 놓았다.
+        changedAfterRelease = document == nullptr;
+        generation = source.Generation();
+        document = source.Document();
+        if (document != nullptr && !document->AddListener(*this)) {
+            document = nullptr;
+        }
+    }
+
+    void OnFrameRequested(editor::EditorWorldSource& source,
+                          Span<const ObjectHandle> objects) noexcept override {
+        ++frames;
+        framedAlive = source.IsOpen();
+        framed = objects.Size();
+    }
+
+    void OnRevisionChanged(const editor::EditDocument&, uint64) noexcept override {
+        ++revisions;
+    }
+
+    int32 releases = 0;
+    int32 changes = 0;
+    int32 frames = 0;
+    int32 revisions = 0;
+    usize framed = 0;
+    uint64 generation = 0;
+    bool releasedAlive = false;
+    bool changedAfterRelease = false;
+    bool framedAlive = false;
+    editor::WorldDocument* document = nullptr;
+};
+
 } // namespace
 
 // 열기는 세대를 올리고 관찰자에게 알리며 문서를 표에 등록한다. 같은 레벨 다시 열기는 아무것도
@@ -307,6 +355,52 @@ TEST(EditorLevelSession_OpensAndCloses) {
     levels.RemoveListener(listener);
     REQUIRE(levels.Open(FixedId(MainLevelId)));
     CHECK(listener.calls == 4 && levels.Generation() == 5);
+}
+
+// 54장 STD370: 패널은 어느 World인지 모른 채 EditorWorldSource로 듣는다. 놓기 알림에서는 앞 문서와
+// World가 살아 있고, 바뀜 알림은 그 뒤다. 맞추기 요청은 열린 것이 있을 때만 간다.
+TEST(EditorLevelSession_TellsWorldSourceListeners) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+    editor::EditorWorldSource& source = levels;
+    SourceRecorder recorder;
+    REQUIRE(source.AddListener(recorder));
+    CHECK(source.AddListener(recorder).Error() == ErrorCode::InvalidArgument);
+    source.RequestFrame({});
+    source.RequestFrameSelection();
+    CHECK(recorder.frames == 0);
+
+    // 열 때는 놓을 것이 없다.
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(recorder.releases == 0 && recorder.changes == 1 && recorder.generation == 1);
+    CHECK(source.IsOpen() && source.Document() == levels.Document());
+    CHECK(source.GetWorld() == levels.GetWorld() && source.Level() == levels.Level());
+    CHECK(source.Types() == levels.Types() && recorder.document == levels.Document());
+    source.RequestFrameSelection();
+    CHECK(recorder.frames == 1 && recorder.framedAlive && recorder.framed == 0);
+    const ObjectHandle level[] = {levels.Level()};
+    source.RequestFrame(level);
+    CHECK(recorder.frames == 2 && recorder.framed == 1);
+
+    // 다른 레벨: 앞 문서를 놓은 뒤 빈 상태와 새 레벨을 차례로 알린다.
+    REQUIRE(levels.Open(FixedId(OtherLevelId)));
+    CHECK(recorder.releases == 1 && recorder.releasedAlive);
+    CHECK(recorder.changes == 3 && recorder.changedAfterRelease && recorder.generation == 3);
+    CHECK(recorder.document == levels.Document());
+
+    REQUIRE(levels.Close());
+    CHECK(recorder.releases == 2 && recorder.releasedAlive);
+    CHECK(recorder.changes == 4 && recorder.document == nullptr);
+
+    // 세션이 부서질 때는 놓기만 온다.
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(recorder.changes == 5);
+    scene.levels.Reset();
+    CHECK(recorder.releases == 3 && recorder.releasedAlive && recorder.changes == 5);
+    CHECK(recorder.document == nullptr);
 }
 
 // 편집이 레벨 패키지를 dirty로 둔다. dirty면 다른 레벨 열기·닫기가 Busy이고 열린 레벨은 그대로다.

@@ -17,7 +17,8 @@ constexpr StringView PresetOptions[] = {"Default", "Cinematic", "Mobile"};
 constexpr StringView SuggestionWords[] = {"Stat FPS", "Stat Unit", "Stat GPU", "Show Collision",
                                           "Show Bounds"};
 constexpr StringView HistoryWords[] = {"Stat FPS", "Show Bounds"};
-constexpr StringView NoticeText = "Unsaved changes will be lost when the editor closes.";
+constexpr TextLiteral NoticeText =
+    Loc("Gallery.EditorBasics.Notice", "Unsaved changes will be lost when the editor closes.");
 constexpr Vec2 ExpandableBodySize{220, 48};
 constexpr Vec2 SuggestionBoxSize{220, 22};
 
@@ -254,7 +255,7 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
 
             if (ready) {
                 ready = notice.Value()->Initialize(
-                    {.kind = NoticeKind::Warning, .message = NoticeText, .autoWrap = false});
+                    {.kind = NoticeKind::Warning, .message = Text(NoticeText), .autoWrap = false});
             }
 
             if (status.Take(ready, "error display")) {

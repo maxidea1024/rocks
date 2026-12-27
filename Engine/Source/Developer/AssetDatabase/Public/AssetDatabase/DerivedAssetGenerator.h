@@ -36,7 +36,9 @@ public:
                                   DerivedAssetDescription& out) const noexcept = 0;
 
     // context.asset을 채운다. 패키지 집합의 소유 스레드에서 부른다. 오류: 원본의 타입이 맞지 않음
-    // TypeMismatch 등 생성기가 정한 오류. 실패하면 새 패키지는 버려진다.
+    // TypeMismatch 등 생성기가 정한 오류. 실패하면 새 패키지는 버려진다. 다만 참조가 남아 있을 수
+    // 있는 패키지(EditorPackageSet::OpenForReference로 먼저 연 것)는 남고, 다시 열 때 같은 에셋을
+    // 받는다. 그래서 쓰는 필드는 있던 값에 더하지 말고 통째로 바꾼다.
     virtual Result<void> Build(const DerivedAssetBuildContext& context) const noexcept = 0;
 };
 

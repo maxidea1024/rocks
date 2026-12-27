@@ -95,7 +95,7 @@ TEST(VoxelConeTracing_SettingsAndSizes) {
 }
 
 // 분리축 판정: 상자를 지나는 삼각형은 겹치고, 평면이 상자 밖이거나 모서리 축으로 떨어진 삼각형은
-// 겹치지 않으며, 면에 닿는 삼각형은 겹침이지만 경계 표지가 선다.
+// 겹치지 않으며, 면에 닿는 삼각형은 겹침이지만 경계 마커가 선다.
 TEST(VoxelConeTracing_TriangleBoxOverlap) {
     const Vec3d center(0.5, 0.5, 0.5);
     render::VoxelOverlap overlap = render::VoxelTriangleOverlapsBox(
@@ -1016,7 +1016,7 @@ TEST(VoxelConeTracing_LoweringOrder) {
     post.dynamicGlobalIlluminationMethod = DynamicGiMethod::RayTraced;
     resolved = render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred, caps);
     CHECK(resolved.gi == DynamicGiMethod::VoxelConeTracing &&
-          resolved.giLowering == IndirectLightingLowering::NoRayScene);
+          resolved.giLowering == IndirectLightingLowering::NotImplemented);
     post.dynamicGlobalIlluminationMethod = DynamicGiMethod::VoxelConeTracing;
     resolved = render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred, caps);
     CHECK(resolved.gi == DynamicGiMethod::VoxelConeTracing &&

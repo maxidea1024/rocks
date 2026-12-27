@@ -214,6 +214,7 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     keyRequest.types = config.types;
     keyRequest.processors = config.processors;
     keyRequest.targets = &targets;
+    keyRequest.profile = &impl.profile;
     keyRequest.profileSettings = impl.header.profileSettings;
     keyRequest.projectGeneration = config.nuggets->ProjectGeneration();
     keyRequest.cookerVersion = impl.header.cookerVersion;
@@ -555,6 +556,14 @@ void PerformEditorJob(EditorAssetSource::Impl& impl) noexcept {
     // 소스 집합은 쿠킹 밖에서 패키지를 열지 않는다 — 빈 목록이면 이번에 연 것 전부다.
     const Result<void> closed = impl.packages->CloseOpened(Span<const AssetId>());
     job.closeError = closed ? ErrorCode::None : closed.Error();
+    // 이 집합은 만든 스레드에서만 회수할 수 있다. 일마다 원본을 다시 열므로 끝날 때마다 거둔다
+    // (AssetSystem 7.1절 30). 실패하면 다음 일이 다시 거둔다.
+    if (auto reclaimed = impl.packages->ReclaimAll(); !reclaimed) {
+        Log::Warning(detail::LogEditorAssetSource,
+                     "The memory of the packages read for {Root} could not be reclaimed ({Error})",
+                     job.root, ErrorCodeName(reclaimed.Error()));
+    }
+
     job.finished = detail::EditorSourceNow(impl);
 }
 

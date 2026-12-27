@@ -1,6 +1,6 @@
 ## 24. 레벨 열기·저장과 Outliner(ST9a 상세 설계)
 
-ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 10(2026-12-20 — 끌기 시작 때 고르지 않은 행 고르기, 놓아 부착한 뒤 새 부모 펼치기·옮긴 항목 보이기 — UE와 같다). 개정 8(2026-12-12 — ST9a 교차검증 반영: 숨은 선택 유지·오른쪽 누름 Select 하나·범위 취소 실패 Error·Mobility 부착 판정·label 필드 이름 상수, 낡은 서술 정정, UE와 같은 주의). 개정 7(2026-12-09 — ST9a5 self-test 세부 12, UiDemo 견본 삭제). 개정 6(ST9a4b 화면 세부). 개정 5(ST9a4 세부 11, 단계 ST9a4a·ST9a4b). 개정 4(ST9a3 세부 10). 개정 3(ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`).
+ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 13(2026-12-25 — 편집 World의 작업 스레드). 개정 12(2026-12-25 — Actor가 정하는 숨김). 개정 11(2026-12-25 — Actor가 정하는 Outliner 부모). 개정 10(2026-12-20 — 끌기 시작 때 고르지 않은 행 고르기, 놓아 부착한 뒤 새 부모 펼치기·옮긴 항목 보이기 — UE와 같다). 개정 8(2026-12-12 — ST9a 교차검증 반영: 숨은 선택 유지·오른쪽 누름 Select 하나·범위 취소 실패 Error·Mobility 부착 판정·label 필드 이름 상수, 낡은 서술 정정, UE와 같은 주의). 개정 7(2026-12-09 — ST9a5 self-test 세부 12, UiDemo 견본 삭제). 개정 6(ST9a4b 화면 세부). 개정 5(ST9a4 세부 11, 단계 ST9a4a·ST9a4b). 개정 4(ST9a3 세부 10). 개정 3(ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`).
 
 ### 24.1 확인한 사실
 
@@ -40,7 +40,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | STD61 | **열린 레벨 패키지 닫기.** 레벨 세션이 `AssetPackageCloser`를 겸한다(셸이 세션에 건다 — 에셋 문서 닫기가 생기면 셸 closer가 둘을 나눈다): 닫는 id가 열린 레벨이면 dirty·discard 거짓은 Busy(삭제 거부 — 22장 열린 패키지 규칙), 아니면 레벨을 닫는다(문서 → World 순, 관찰자 알림). 다른 id는 집합 상태로 닫는다(지금 셸 동작과 같다) | 열린 레벨 삭제를 막기만 함 | 확정(권장안) |
 | STD62 | **에셋 여는 쪽 등록부 `AssetOpenRegistry`(EditorFramework 공개, `EditorShell::AssetOpeners()`).** (33장 STD146이 종류 등록부 `AssetKindRegistry`·`EditorShell::AssetKinds()`로 대체했다 — ST8d1, 2026-12-12.) 기능 모듈이 대표 에셋 타입(`TypeId` — 색인 항목 `type`)마다 여는 함수 `Delegate<Result<void>(AssetId)>`를 등록한다(토큰). Asset Browser 두 번 누르기는 폴더면 그 폴더, 에셋이면 그 타입의 여는 함수를 부른다(없으면 Info "no editor" — ST8d 종류별 동작의 최소판, UE `UAssetDefinition::OpenAssets`). `LevelAsset`은 셸(`ShellLevels`)이 등록한다(개정 3 — 레벨 세션을 셸이 소유하므로 레벨 열기는 셸 일이다, UE `UEditorEngine` 맵 열기. LevelEditor 모듈은 Outliner만 둔다) | Asset Browser가 레벨 세션을 직접 앎(모듈 방향 위반 — 기능 모듈끼리 의존) | 확정(권장안) |
 | STD63 | **Outliner = 새 기능 모듈 `Engine/Source/Editor/LevelEditor`.** 패널 id `Outliner`, 기본 배치는(20.9절 STD157로 바뀜 — 지금은 독 영역 오른쪽 가장자리) 주 영역(Tool Parts) 오른쪽(`DockSide::Right`, 몫 0.22 — UE 기본 오른쪽 위). 기본 배치가 바뀌므로 셸 배치 판을 올린다(20장 STD32). 레벨이 없으면 안내 글 "No level is open"이다. 견본처럼 위 줄(검색 상자), 열 머리(Item Label·Type — 보이기 눈은 viewport 뒤), 트리, 바닥 줄(`{Count} actors` · 고르면 `({Selected} selected)`)이다 | Strata 셸에 고정 패널(확장 아님) | 확정(권장안) |
-| STD64 | **모델은 레벨 세션 세대·문서 revision이 바뀌면 통째로 다시 만든다.** 항목 키는 Actor `entityGuid`의 해시(UE 항목 id = 객체 — 다시 만들어도 펼침·선택·스크롤이 이어진다, 22장 키 되찾기와 같다). 자식은 루트 부착 자식 Actor, 정렬은 Item Label 대소문자 무시 오름(열 머리로 Label·Type 오름·내림). 검색은 label 부분 일치(대소문자 무시) — 맞는 항목의 조상은 보인다(UE 텍스트 필터). 다시 만들기는 문서 revision 관찰(`DocumentListener`)과 레벨 바뀜 알림에서 한 번 미뤄 배치 앞에 한다(같은 프레임 여러 변경을 합친다) | 변경마다 부분 갱신(변경 통지가 구조·값을 다 주지 않는다 — 후속 측정 뒤) | 확정(권장안) |
+| STD64 | **모델은 레벨 세션 세대·문서 revision이 바뀌면 통째로 다시 만든다.** 항목 키는 Actor `entityGuid`의 해시(UE 항목 id = 객체 — 다시 만들어도 펼침·선택·스크롤이 이어진다, 22장 키 되찾기와 같다). 자식은 루트 부착 자식 Actor, 정렬은 Item Label 이름 순 오름(대소문자 무시, 숫자는 값, `_`는 건너뜀 — Localization 5.11절 "이름 순서", 열 머리로 Label·Type 오름·내림). 검색은 label 부분 일치(대소문자 무시) — 맞는 항목의 조상은 보인다(UE 텍스트 필터). 다시 만들기는 문서 revision 관찰(`DocumentListener`)과 레벨 바뀜 알림에서 한 번 미뤄 배치 앞에 한다(같은 프레임 여러 변경을 합친다) | 변경마다 부분 갱신(변경 통지가 구조·값을 다 주지 않는다 — 후속 측정 뒤) | 확정(권장안) |
 | STD65 | **고르기는 문서 선택 집합과 같다.** 트리 선택이 바뀌면 `EditCommands::Select(Replace, 고른 Actor들)`(18장 — 선택도 되돌린다, UE 선택 Transaction과 같다), 선택 집합 관찰(`SelectionListener`)이 트리를 맞춘다(되부름 막는 표지). 명령이 거부되면 트리를 집합으로 되돌린다(Warning) | 트리 선택만(viewport·Inspector와 어긋남) | 확정(권장안) |
 | STD66 | **동작.** 이름 바꾸기(F2·문맥 메뉴 — 줄 이름 편집, 확정하면 `BeginTransaction("Rename Actor")` + `SetProperty(label)` + `End` — 빈 이름·`MaxLabelBytes` 넘음은 편집 중 오류 글, UE `FActorEditorUtils::ValidateActorLabel`(`ActorEditorUtils.cpp` 130행 — UE 문구는 "Actor names cannot be empty"·"Names must be less than {0} characters long.")), 지우기(Delete·메뉴 — 고른 Actor를 `DestroyObjects` 한 번), 부모 바꾸기(행 끌기 — Actor 행에 놓으면 `Attach actors` 범위 안 child마다 `Attach(child 루트, parent 루트)`, 빈 자리면 `Detach actors` 범위 안 `Detach` — 자기·자손·루트 없음·같은 부모는 거부 표시, 끌기 장식 "N actors"), 문맥 메뉴(Rename·Delete·구분선·Undo·Redo). 모든 동작은 문서 revision을 `expectedRevision`으로 보낸다(그 사이 바뀌면 Conflict — 다시 만들기 뒤 사용자가 다시 한다) | 화면이 World를 직접 바꿈(18장 위반) | 확정(권장안) |
 | STD67 | **저장·되돌리기·물음.** File 메뉴 "Save Current Level"(Ctrl+S, 레벨 없거나 깨끗하면 꺼짐) → `EditorLevelSession::Save`(실패는 오류 대화상자 — 진단 코드 이름). Edit 메뉴 Undo·Redo(Ctrl+Z·Ctrl+Y)는 레벨 문서 `EditCommands::Undo`·`Redo`(레벨 없으면 꺼짐 — 메뉴 글은 다음 기록 이름 "Undo Rename Actor"). Asset Browser 안 초점의 Ctrl+Z는 지금처럼 에셋 조작 기록이다(초점 요소가 먼저 받는다). 창 제목은 `Rocks Strata - <레벨 이름>`이고 dirty면 끝에 `*`다. dirty인 레벨에서 다른 레벨을 열거나 창을 닫으면 "Save changes to '<레벨>'?" Save·Don't Save·Cancel 물음이다(UE `SaveDirtyPackages`). 닫기는 `ClearCloseRequest`로 되돌린 뒤 물음 결과로 다시 요청한다 | 물음 없이 닫기(자동 저장만 믿음) | 확정(권장안) |
@@ -66,7 +66,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 
 ### 24.5 세부
 
-1. **Outliner 항목.** 열린 레벨(`World::ForEachActor` 중 `Actor::GetLevel() == 세션 level`)의 파괴 대기 아닌 Actor다. 부모 = 루트 부착 부모의 소유 Actor(같은 레벨 안이 아니면 뿌리). 순환은 없다(부착 규칙). 표시: label(비면 타입 도구 이름 — 기울임 없음), Type 열 = 타입 표시 이름(`TypeRegistry` — 없으면 도구 이름).
+1. **Outliner 항목.** 열린 레벨(`World::ForEachActor` 중 `Actor::GetLevel() == 세션 level`)의 파괴 대기 아닌 Actor다. 부모 = `Actor::OutlinerParent`가 주는 Actor, 없으면 루트 부착 부모의 소유 Actor(같은 레벨 안이 아니면 뿌리 — 세부 13). 순환은 없다(부착 규칙). 표시: label(비면 타입 도구 이름 — 기울임 없음), Type 열 = 타입 표시 이름(`TypeRegistry` — 없으면 도구 이름).
 2. **키 되찾기.** 다시 만들 때 펼침(키 집합)·선택(선택 집합이 기준)·스크롤 위치를 유지한다. 새로 생긴 Actor가 명령 결과(`created`)면 보이게 한다(UE 새 항목 스크롤).
 3. **이름 검사.** 빈 이름 "The name cannot be empty", 256 byte 넘음 "The name is too long". 같은 이름은 허용한다(UE label은 유일하지 않다 — 생성 명령만 겹치지 않게 짓는다).
 4. **끌기 판정.** 끄는 Actor들(고른 것 — 누른 행이 선택에 없으면 끌기 시작 때 그것만 고른다), 놓을 곳 Actor 행: 대상이 끄는 것 자신·그 자손이거나 루트 SceneComponent가 없으면 거부(장식 금지 표시 — 이유 글 "Cannot attach to itself"·"Cannot attach to a child"·"The actor has no root component"), 이미 그 부모면 거부("Already attached"). 빈 자리: 끄는 것 중 부착된 것이 있을 때만 받는다("Detach"). 판정은 `CheckAttachActor`·`CheckDetachActor`(EditorBackend `WorldEditing/ActorAttachCheck.h` — 결과 `ActorAttachCheck{Allowed, NotActor, Self, Descendant, NoRootComponent, AlreadyAttached, NotAttached}`, World를 바꾸지 않는 순수 조회 — 시험한다)와 부모 Actor 조회 `AttachParentActor`다.
@@ -91,7 +91,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 10. **ST9a3 구현 세부.**
    - 모델 `OutlinerModel`(LevelEditor private `Outliner/`): `Rebuild(world, level)`이 `ForEachActor` 중 파괴 대기 아니고 `GetLevel() == level`인 Actor를 항목으로 모은다(label·타입 이름 `toolName`, 없으면 `name`·Spawn 순번). 키 = `HashCombine(MixHash(guid.high), MixHash(guid.low))`(guid가 비면 handle 해시)에서 0·이미 쓴 키를 비킨 값, 부모 = `AttachParentActor`가 같은 레벨 항목일 때만. 뿌리·자식 목록은 거르기·정렬을 할 때마다 다시 만든다(같은 값은 Spawn 순번 오름 — 방향과 무관). 바닥 줄 수 `CountActors{total, shown}`.
    - 본체 `OutlinerView`: 위 줄 검색 상자("Search..."), 열 머리 Item Label(늘어남)·Type(고정 120), 트리(행 22, 여러 개 고르기, 계층 선), 바닥 줄(UE `ActorBrowsingMode` 문구 — "{Count} actors"·"({Selected} selected)"·"No matching actors ({Total} total)"·"Showing {Shown} of {Total} actors"). 레벨이 없으면 위 묶음을 접고 가운데 안내 글이다.
-   - 다시 만들기: `EditorLevelSessionListener::OnLevelChanged`(문서 다시 구독 — 앞 문서는 이미 부서져 풀지 않는다)와 `DocumentListener::OnRevisionChanged`가 표지를 켜고 프레임 타이머 하나를 건다(같은 프레임 여러 변경을 합친다). 화면 트리에 붙지 않았으면(탭 숨김) 바로 다시 만든다. 레벨이 바뀌면 모두 펼치고 선택·스크롤을 비우며, 검색 중이면 모두 펼친다. 키가 안정이라 그 밖의 펼침·선택은 트리가 잇는다.
+   - 다시 만들기: `EditorWorldSourceListener::OnWorldChanged`(문서 다시 구독 — 앞 문서의 구독은 `OnWorldReleasing`에서 푼다, 54장 STD370)와 `DocumentListener::OnRevisionChanged`가 마커를 켜고 프레임 타이머 하나를 건다(같은 프레임 여러 변경을 합친다). 화면 트리에 붙지 않았으면(탭 숨김) 바로 다시 만든다. 레벨이 바뀌면 모두 펼치고 선택·스크롤을 비우며, 검색 중이면 모두 펼친다. 키가 안정이라 그 밖의 펼침·선택은 트리가 잇는다.
    - 셸 수명: 패널 내용은 독 영역이 쥐므로 `ShellLevels`를 독 영역(`BuildShellContent`)보다 먼저 만들어 나중에 부순다(Outliner가 소멸자에서 구독을 푼다). 셸 배치 판 4(STD32 — Outliner 기본 배치).
    - self-check: 레벨이 없으면 안내 글만 보이고 항목이 없는지, 모델 뿌리가 모두 트리에 있는지, 바닥 줄 전체 수가 항목 수와 같은지(레벨 열린 검사는 ST9a5 STD70).
 
@@ -104,6 +104,21 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - self-test `OutlinerView::CheckLevelFlow`(LevelEditor private `Outliner/OutlinerViewSelfTest.cpp`): 패널 self-check가 `scratchProject`일 때 부른다(아니면 Info 로그 뒤 건너뜀). 레벨 없는 상태에서 시작해 `EditorAssetSession::CreateLevel` → 세션 `Open` → 빈 목록 → Spawn 둘 → `OutlinerActions::Attach`·부모 펼침 → `CommitRename`(Enter) → 트리 고르기 → 문서 선택, 문서 선택 → 트리 → `DeleteSelection` → `Step(true)`(메뉴 Undo 경로) → 저장 → 닫기·다시 열기(label로 찾아 부착 확인) → 닫기(셸 self-test가 레벨 없는 상태를 다시 본다). 레벨 모듈은 `LevelEditorModule`이 패널에 `EditorAssetSession`을 넘긴다.
    - Actor 형식: 셸 World 형식 등록에는 WorldIntegration 형식(`StaticMeshActor` 등)이 없다 — 형식을 늘리지 않고 빈 `Actor` + SceneComponent로 루트를 둔다(UE 에디터에서 빈 Actor에 Component를 더하면 루트가 되는 것과 같다 — 17장 17.11절 c3 개정 20 `RootRecord`). Spawn은 `SpawnParams::level = 세션 Level()`이다(null이면 영구 Level이라 Outliner에 없다).
    - UiDemo 견본 삭제: `Programs/UiDemo/Private/Gallery/Outliner/`·`SampleNames`·`Content/Icons/UiDemo/Outliner/`, 갤러리 탭·접근자·행 불투명도 상수, self-test 190–193·204·255·283(UiToolkit 16.8절·26.11절 기록). Layout 탭의 "Outliner" 자리 표시는 도킹 견본이라 남는다.
+
+13. **Actor가 정하는 부모(개정 11 — UE `AActor::GetSceneOutlinerParent`).** 부착하지 않았지만 다른 Actor의 일부인 Actor가 그 아래에 보이게 한다. 처음 쓰는 곳은 지형의 region이다([Terrain 9.8.5절](../Terrain/09-Regions.ko.md)).
+   - World: `virtual ObjectHandle Actor::OutlinerParent() const noexcept`(에디터 데이터 빌드). 기본은 null이고, null이면 부착 부모를 쓴다. 읽는 쪽은 `OutlinerActions::ParentActor(world, actor)` 하나다. 준 Actor가 이미 없으면 부착 부모를 쓴다.
+   - 쓰는 곳: 모델의 계층, 자식 고르기(Select 메뉴와 Outliner 메뉴 — UE도 트리의 자식을 고른다).
+   - 끌기: 그 부모에 놓으면 이미 붙어 있는 것처럼 거절한다(`AlreadyAttached`). 빈 자리에 놓으면 부착이 없으므로 거절하고 까닭은 "{Name} always stays under {Parent}"다. UE는 둘 다 받고 아무 일도 하지 않는다. 다른 Actor에 붙이는 것은 보통 규칙이고, 붙여도 Outliner의 자리는 그대로다(UE).
+   - 두 Actor가 서로를 부모로 두면(지형을 자기 region에 부착) 트리에 뿌리가 없어진다. 그때는 `OutlinerParent`를 준 쪽이 부착 부모로 돌아간다. UE에는 이 처리가 없다. 고리는 모델만 푼다. 자식 고르기와 놓기의 판정은 이 드문 경우에 `OutlinerParent`를 그대로 따른다.
+   - Actor 폴더(46.5절)와 함께: Actor가 정한 부모도 부착 부모처럼 폴더보다 먼저다. 그런 Actor를 폴더나 맨 위로 옮겨도 보이는 자리가 그대로이므로, 붙어 있지 않으면 놓기를 거절하고 "always stays under"로 알린다. UE는 받고 폴더 값만 바꾼다.
+   - 시험: 부모가 트리에 보임, null이면 부착 부모, 부모가 다른 레벨이거나 지워졌으면 뿌리, 고리, 자식 고르기, 놓기의 거절.
+14. **보이지 않는 Actor(개정 12 — UE `AActor::IsListedInSceneOutliner`).** 사용자가 놓지 않은 Actor는 Outliner에 나오지 않고 어떤 길로도 선택되지 않는다. 앞에서는 WorldSettings 형만 검사했다.
+   - World: `virtual bool Actor::IsListedInOutliner() const noexcept`(에디터 데이터 빌드, 기본 참). `WorldSettings`와 지형의 grass Actor([Terrain 6.8.4절](../Terrain/06-Grass.ko.md))가 거짓이다.
+   - 판정은 `EditorBackend`의 `IsListedInEditor(world, object)` 하나다. Component는 소유 Actor를 따른다. 쓰는 곳: `OutlinerActions::IsHiddenActor`(행, 선택 명령, 부착 후보), `WorldDocument::IsSelectable`, Inspector의 객체 후보.
+   - 삭제와 만들기의 거부 문구는 WorldSettings의 것이라 `IsWorldSettingsActor`를 그대로 쓴다. 다른 보이지 않는 Actor는 선택되지 않으므로 편집 명령이 닿지 않는다.
+   - 시험: 행 없음, Select All 제외, 선택 관문, Component의 판정, 빈 handle.
+
+15. **편집 World의 작업 스레드(개정 13).** `ShellLevels`가 `WorkerScheduler` 하나를 만들어 `EditorLevelSessionConfig::scheduler`로 넘긴다. GC 마킹, navmesh, 지형 grass 배치가 쓴다. 수는 게임 World와 같다(논리 프로세서 − 1, 많아도 `EngineConfig::MaxAutoGcWorkers`). 시작하지 못하면 Warning을 남기고 UI 스레드에서 일한다. 창 없는 명령은 만들지 않는다.
 
 ### 24.6 시험
 
@@ -152,3 +167,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 8 | 2026-12-12 | 교차검증 반영: `ListView::IsSelectionPruning`으로 접기·검색이 문서 선택을 지우지 않음(펼치면 다시 보임), 오른쪽 누름 `SelectOnlyRow` Select 하나, 범위 취소 실패 Error 뒤 닫기, `ActorAttachCheck::MobilityMismatch`·거부 글, `Actor::LabelFieldName` 하나로·없으면 Error, Outliner 형 이름 실패 Warning, self-test 접기·선택 기록 수 검사, 낡은 서술(AssetOpenRegistry·RequestExit·New Level 자리·Open Level 후속·UE ValidateActorLabel·CanAttach 이름·expectedRevision) 정정, 24.7절 주의 |
 | 10 | 2026-12-20 | 끌기 시작 때 고르지 않은 행 고르기(UE 누름 선택), 놓아 부착한 뒤 새 부모 펼치기·옮긴 첫 Actor 보이기(UE Moved 처리) — self-test(41장 World 줄 검사 끝)에 접힌 부모에 놓기 검사 |
 | 9 | 2026-12-12 | 선택 알림 까닭(UI 세션): `ListView::IsSelectionPruning`을 지우고 트리 선택 알림의 `SelectionCause`로 바꿈 — Direct면 문서 선택 명령을 보내지 않는다(UE와 같다), 오른쪽 누름 `SelectOnlyRow`는 Pointer |
+| 11 | 2026-12-25 | 세부 13: `Actor::OutlinerParent`로 부착이 아닌 부모를 보임(Terrain TN12b3의 region) |
+| 12 | 2026-12-25 | 세부 14: `Actor::IsListedInOutliner`와 공용 판정 `IsListedInEditor`(Terrain TN11c의 grass Actor) |
+| 13 | 2026-12-25 | 세부 15: 편집 World의 작업 스레드(Terrain TN11c 리뷰) |
+| 14 | 2026-12-25 | 세부 13: Actor가 정한 부모와 Actor 폴더의 순서, 놓기의 거절(지형 세션, 46장 병합) |

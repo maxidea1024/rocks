@@ -1,5 +1,4 @@
-#include "../Editing/EditPaint.h"
-
+#include <ToolElements/Editing/EditPaint.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Curves/CurvePreview.h>

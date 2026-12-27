@@ -29,6 +29,14 @@ Result<void> FieldHandle::PathMetas(Array<const FieldEditorMeta*>& out) const no
                               : Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Optional<InspectorSliderRange> FieldHandle::RowSliderRange() const noexcept {
+    return source_ != nullptr ? source_->RowSliderRange(key_) : Optional<InspectorSliderRange>{};
+}
+
+bool FieldHandle::RowAcceptsAsset(AssetId asset) const noexcept {
+    return source_ == nullptr || source_->RowAcceptsAsset(key_, asset);
+}
+
 ValueType FieldHandle::Type() const noexcept {
     return source_ != nullptr ? source_->TypeOf(key_) : ValueType{};
 }
@@ -117,6 +125,34 @@ Result<void> FieldHandle::ValueOptions(Array<String>& out) const noexcept {
     }
 
     return source_->ValueOptions(key_, out);
+}
+
+Result<InspectorReferenceValue> FieldHandle::ReadReference() const noexcept {
+    if (source_ == nullptr) {
+        return Result<InspectorReferenceValue>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ReadReference(key_);
+}
+
+Result<CommandResult> FieldHandle::SetReference(ObjectHandle object) const noexcept {
+    return source_ != nullptr ? source_->WriteReference(key_, object) : NoSource();
+}
+
+bool FieldHandle::OffersSuggestions() const noexcept {
+    return source_ != nullptr && source_->SuggestionsOf(key_) != nullptr;
+}
+
+Result<void> FieldHandle::Suggestions(Array<String>& out) const noexcept {
+    out.Clear();
+    const FieldSchema* field = Field();
+    if (field == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const FieldSuggestions* suggestions = source_->SuggestionsOf(key_);
+    return suggestions != nullptr ? suggestions->List(field->id, out)
+                                  : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 Result<void> FieldHandle::ObjectChoices(Array<InspectorObjectChoice>& out) const noexcept {

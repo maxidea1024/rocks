@@ -64,8 +64,8 @@ uint32 SectionLodOf(const StaticMesh& mesh, uint32 lod) noexcept {
     return StaticMeshSectionLod(mesh, lod);
 }
 
-uint32 SectionLodOf(const SkeletalMesh&, uint32 lod) noexcept {
-    return lod;
+uint32 SectionLodOf(const SkeletalMesh& mesh, uint32 lod) noexcept {
+    return SkeletalMeshSectionLod(mesh, lod);
 }
 
 } // namespace
@@ -101,8 +101,8 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
         const LodState& left = lods[index];
         const LodState& right = other.lods[index];
         if (left.generated != right.generated || left.hasSource != right.hasSource ||
-            left.hasData != right.hasData || left.showsReduction != right.showsReduction ||
-            left.showsBuild != right.showsBuild ||
+            left.hasGeometry != right.hasGeometry || left.hasData != right.hasData ||
+            left.showsReduction != right.showsReduction || left.showsBuild != right.showsBuild ||
             left.importRoot.View() != right.importRoot.View() ||
             left.importPath.View() != right.importPath.View() ||
             left.sections.Size() != right.sections.Size()) {
@@ -336,7 +336,7 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
             return added;
         }
     } else {
-        if (auto added = AddSkeletalLodImport(layout, rowsLeft); !added) {
+        if (auto added = AddSkeletalLodSettings(layout, rowsLeft); !added) {
             return added;
         }
 
@@ -490,8 +490,9 @@ MeshDetailsLayout::GroupNames(uint32 lod, const MeshSourceData& data) noexcept {
         return NamesResult::Success(&names);
     }
 
-    MeshSource source(allocator_);
-    if (auto loaded = target_.LoadSource(data, source); !loaded) {
+    names.loaded = false;
+    names.names.Clear();
+    if (auto loaded = LoadGroupNames(data, names.names); !loaded) {
         if (loaded.Error() == ErrorCode::OutOfMemory || loaded.Error() == ErrorCode::NotReady) {
             return NamesResult::Failure(loaded.Error());
         }
@@ -508,25 +509,33 @@ MeshDetailsLayout::GroupNames(uint32 lod, const MeshSourceData& data) noexcept {
         return NamesResult::Success(&names);
     }
 
-    ++sourceLoads_;
-    Array<StringView> views(allocator_);
-    if (auto read = ReadGroupSlotNames(source, views); !read) {
-        return NamesResult::Failure(read.Error());
-    }
-
-    names.loaded = false;
-    names.names.Clear();
-    for (const StringView view : views) {
-        String copy(allocator_);
-        if (!copy.TryAssign(view) || !names.names.TryPushBack(Move(copy))) {
-            return NamesResult::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
     names.key = key.Value();
     names.readable = true;
     names.loaded = true;
     return NamesResult::Success(&names);
+}
+
+Result<void> MeshDetailsLayout::LoadGroupNames(const MeshSourceData& data,
+                                               Array<String>& out) noexcept {
+    MeshSource source(allocator_);
+    if (auto loaded = target_.LoadSource(data, source); !loaded) {
+        return loaded;
+    }
+
+    ++sourceLoads_;
+    Array<StringView> views(allocator_);
+    if (auto read = ReadGroupSlotNames(source, views); !read) {
+        return read;
+    }
+
+    for (const StringView view : views) {
+        String copy(allocator_);
+        if (!copy.TryAssign(view) || !out.TryPushBack(Move(copy))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> MeshDetailsLayout::ReadShape(Shape& out,
@@ -534,16 +543,17 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     // 메시 값을 먼저 복사해 읽는다(원본 열기는 Borrow 밖 — Package 읽기가 같은 Registry를 쓴다).
     struct SourceLod {
         const MeshSourceData* data = nullptr;
-        // 섹션 값을 읽을 LOD다(줄인 정적 메시 LOD는 기준 LOD — 18.6절 1).
+        // 섹션 값을 읽을 LOD다(앞 LOD를 줄인 LOD는 기준 LOD — 18.6절 1·19.7절).
         uint32 sectionLod = 0;
         Array<int32> map;
         Array<SkeletalMeshClothBinding> clothBindings;
         bool generated = false;
         bool hasSource = false;
+        bool hasGeometry = false;
         bool showsReduction = false;
         bool showsBuild = false;
         MeshBuildSettings build{};
-        MeshReductionSettings reduction{};
+        MeshSettingValues settings{};
         String importRoot;
         String importPath;
     };
@@ -623,6 +633,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                                     .clothBindings = Array<SkeletalMeshClothBinding>(allocator_),
                                     .generated = IsLodGenerated(mesh, lod),
                                     .hasSource = mesh.sourceLods[lod].hasSource,
+                                    .hasGeometry = mesh.sourceLods[lod].hasSource ||
+                                                   mesh.sourceLods[lod].hasBakedSource,
                                     .importRoot = String(allocator_),
                                     .importPath = String(allocator_)};
                     const MeshLodImportFile& file = mesh.sourceLods[lod].importFile;
@@ -640,6 +652,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                         entry.showsReduction =
                             reductionAvailable_ && (entry.hasSource || !inlineReduced);
                         entry.showsBuild = entry.hasSource && (!entry.generated || inlineReduced);
+                        entry.settings.skeletalReduction = mesh.sourceLods[lod].reduction;
                         if (!entry.map.TryAppend(mesh.sourceLods[lod].lodMaterialMap.View())) {
                             return Result<bool>::Failure(ErrorCode::OutOfMemory);
                         }
@@ -654,7 +667,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                         entry.build = mesh.sourceLods[lod].build;
                         // 줄일 것이 있는 LOD다(18.3절 1).
                         entry.showsReduction = reductionAvailable_ && (lod > 0 || entry.hasSource);
-                        entry.reduction = mesh.sourceLods[lod].reduction;
+                        entry.settings.reduction = mesh.sourceLods[lod].reduction;
                     }
 
                     if (!lods.TryPushBack(Move(entry))) {
@@ -728,10 +741,11 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         LodState& state = *emplaced.Value();
         state.generated = lods[lod].generated;
         state.hasSource = lods[lod].hasSource;
+        state.hasGeometry = lods[lod].hasGeometry;
         state.showsReduction = lods[lod].showsReduction;
         state.showsBuild = lods[lod].showsBuild;
         state.build = lods[lod].build;
-        state.settings.reduction = lods[lod].reduction;
+        state.settings = lods[lod].settings;
         state.importRoot = Move(lods[lod].importRoot);
         state.importPath = Move(lods[lod].importPath);
         if (lods[lod].data != nullptr) {

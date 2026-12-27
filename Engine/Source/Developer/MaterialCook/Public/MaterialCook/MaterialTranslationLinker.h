@@ -69,7 +69,9 @@ private:
     Result<void> LinkTextures(const MaterialTranslationLinkSource& source) noexcept;
     Result<void> LinkCollections(const MaterialTranslationLinkSource& source) noexcept;
     Result<void> LinkProfiles(const MaterialTranslationLinkSource& source) noexcept;
+    // profile이 노드마다 따로인 두 종류(toon·specular)다. null은 기본 행 표지가 된다.
     Result<void> LinkToonProfiles(const MaterialTranslationLinkSource& source) noexcept;
+    Result<void> LinkSpecularProfiles(const MaterialTranslationLinkSource& source) noexcept;
     // 출처 identity의 표 번호다(없으면 NoMaterialReference).
     uint32 ParameterIndex(const MaterialTranslationLinkSource& source,
                           Guid identity) const noexcept;
@@ -85,6 +87,7 @@ private:
     Array<uint32> collectionLinks_;
     Array<uint32> profileLinks_;
     Array<uint32> toonProfileLinks_;
+    Array<uint32> specularProfileLinks_;
 };
 
 } // namespace rocks

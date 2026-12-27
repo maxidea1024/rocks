@@ -112,7 +112,7 @@ struct NameScene {
             event.name = Base().Intern("Step");
             ClipSyncMarker marker;
             marker.name = Base().Intern("Foot_L");
-            return clip.events.TryPushBack(event).IsOk() &&
+            return clip.events.TryPushBack(Move(event)).IsOk() &&
                    clip.syncMarkers.TryPushBack(marker).IsOk() &&
                    Link(wave, clip.skeleton, morphs.assets.skeleton);
         });
