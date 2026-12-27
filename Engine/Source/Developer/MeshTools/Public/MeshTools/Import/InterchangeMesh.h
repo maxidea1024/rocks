@@ -49,6 +49,8 @@ struct ROCKS_MESHTOOLS_API InterchangeMesh {
 
     bool discardedAttributes = false;
     bool missingTangents = false;
+    // 파일에 법선이 없는 부분이 있어 리더가 평면 법선을 만들었다.
+    bool generatedNormals = false;
     MeshSource source;
     HashMap<uint64, uint32> edges;
     Result<void> Triangle(uint32 a, uint32 b, uint32 c, uint32 group = 0) noexcept;

@@ -33,7 +33,7 @@ UE 5.8 소스와 같은 결과를 낸다. 2026-12-22에 이전 규칙(Y 위 `(-z
 | 탄젠트 | xyz는 축 변환, w 부호는 그대로 `BinormalSign`에 둔다 | `ConvertTangent` |
 | glTF 노멀 맵 | Texture2D의 `flipGreenChannel`을 켠다(glTF는 +Y 위, 엔진은 +Y 아래). USD는 UE도 뒤집지 않으므로 그대로 둔다 | `InterchangeGltfTranslator.cpp` `SetCustombFlipGreenChannel(true)` |
 | COLOR_0 | 메시 빌드가 색 스트림을 sRGB로 인코딩하므로 읽을 때 RGB에 sRGB decode를 적용해 상쇄한다. 셰이더가 읽는 값은 파일의 선형 값과 같다. 스트림이 8비트라 8비트로 반올림한 뒤 decode한다. 알파는 그대로다 | `GLTFMeshFactory.cpp` `SRGBToLinear` |
-| 법선 없는 primitive | 그 primitive만 삼각형마다 평면 법선을 만들고 탄젠트는 무시한다. 다른 primitive의 법선은 보존한다 | `GenerateFlatNormals`, `bIgnoreTangents` |
+| 법선 없는 primitive | 그 primitive만 삼각형마다 평면 법선을 만들고 탄젠트는 무시한다. 다른 primitive의 법선은 보존한다. 만든 사실은 `InterchangeMesh::generatedNormals`에 남긴다(morph target 임포트가 본다 — MeshEditor 17.10절) | `GenerateFlatNormals`, `bIgnoreTangents` |
 | 정적 메시의 노드 변환 | 메시를 참조하는 노드의 전역 변환을 정점에 굽는다. 법선·탄젠트는 역전치 행렬로 옮긴다(탄젠트는 노드 행렬로 옮기는 편이 비균등 배율에서 정확하지만 UE의 glTF 경로와 같게 둔다). 거울 변환이면 면 순서와 `BinormalSign`을 뒤집는다 | `bBakeMeshes = true`, `GLTFMeshFactory.cpp` `ImportPrimitive`의 `TotalMatrixForNormal`·`bIsMirrored` |
 | 노드 선택 | 장면(`scenes`)이 직접 또는 조상을 통해 참조하는 노드만 본다. 그런 노드가 없으면 변환을 굽지 않는다. 배율 0처럼 역행렬이 없는 변환은 법선·탄젠트를 그대로 두고 위치만 옮긴다 | `InterchangeGltfTranslator.cpp`의 `GltfScene.Nodes` 순회, `FMatrix::Inverse`의 항등 대체 |
 | 스킨 메시의 노드 변환 | 루트 관절의 부모 전역 변환을 정점, 루트 본의 바인드, 클립의 루트 트랙에 모두 적용한다. 회전·배율을 가진 상위 노드(armature) 아래의 캐릭터가 장면에 놓인 크기와 방향으로 들어온다. 정점의 법선·면 방향 규칙은 정적 메시와 같다 | `InterchangeMeshHelper.cpp` `CalculateCompleteSceneNodeTransform`, `InterchangeSkeletonHelper.cpp`·`InterchangeAnimSequenceFactory.cpp`의 `bBakeMeshes` |

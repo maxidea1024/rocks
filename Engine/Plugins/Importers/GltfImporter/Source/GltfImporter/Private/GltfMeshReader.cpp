@@ -273,6 +273,7 @@ Result<void> AppendPrimitive(const cgltf_primitive& primitive, InterchangeMesh& 
     const bool flat = normal == nullptr;
     if (flat) {
         tangent = nullptr;
+        mesh.generatedNormals = true;
     }
 
     mesh.missingTangents |= tangent == nullptr;

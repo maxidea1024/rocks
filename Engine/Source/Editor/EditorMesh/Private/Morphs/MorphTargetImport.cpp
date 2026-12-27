@@ -463,8 +463,10 @@ Result<usize> MorphTargetImport::Perform(StringView name, StringView path, Text&
     }
 
     MorphShapeIssue issue = MorphShapeIssue::None;
-    if (auto written = WriteMorphShape(file.mesh.source, name, base.normals, source, &issue);
-        !written) {
+    const MorphShapeNormals normals = !base.normals                ? MorphShapeNormals::Ignore
+                                      : file.mesh.generatedNormals ? MorphShapeNormals::Generated
+                                                                   : MorphShapeNormals::Authored;
+    if (auto written = WriteMorphShape(file.mesh.source, name, normals, source, &issue); !written) {
         if (issue == MorphShapeIssue::None) {
             return failed(written.Error());
         }

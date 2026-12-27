@@ -157,7 +157,7 @@ TEST(GltfGeometry_MatchesUnrealAxesTangentSignAndColor) {
 
     const Vec4 color = source.GetVec4(Corner(source, MeshAttributeName::Color), 0, 0);
     CHECK(LinearColor(color.x, color.y, color.z, color.w).ToSRGB() == Color(128, 255, 0, 255));
-    CHECK(!mesh.missingTangents);
+    CHECK(!mesh.missingTangents && !mesh.generatedNormals);
     CHECK(!mesh.discardedAttributes);
 }
 
@@ -202,7 +202,7 @@ TEST(GltfGeometry_MissingNormalsBecomeFlatPerPrimitive) {
     }
 
     CHECK(FacesMatchNormals(source));
-    CHECK(mesh.missingTangents);
+    CHECK(mesh.missingTangents && mesh.generatedNormals);
 }
 
 // 부모 이동과 거울 배율이 정점에 구워지고, 면·법선·종법선 부호가 서로 맞게 뒤집힌다.
