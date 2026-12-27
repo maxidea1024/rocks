@@ -6,6 +6,7 @@
 #include <Base/InitializerList.h>
 #include <Gameplay/Private/ReceivedPlayTestAccess.h>
 #include <World/Streaming/StreamingSource.h>
+#include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
 // 접속한 게임이 플레이어를 시작하는 시험이다(Docs/Design/GameNetworking 6.66·6.67절).
 namespace rocks::net::test::net_client_start_tests_file {

@@ -322,6 +322,9 @@ void GameDirector::PostLogin(ObjectHandle playerController) noexcept {
     HandleStartingNewPlayer(playerController);
 }
 
+void GameDirector::OnPlayerStarted(ObjectHandle) noexcept {
+}
+
 void GameDirector::HandleStartingNewPlayer(ObjectHandle playerController) noexcept {
     RestartPlayer(playerController);
 }

@@ -110,6 +110,8 @@ struct NetReplicationSettings {
 
 // net.client.start_timeout_ms의 기본값이다.
 inline constexpr uint32 NetDefaultStartTimeoutMs = 30'000;
+// net.session.start_timeout_ms의 기본값이다.
+inline constexpr uint32 NetDefaultServerStartTimeoutMs = 120'000;
 
 // 게임이 정하는 값이다. 비워 두면 개발에 맞는 기본값으로 돈다.
 struct NetHostDesc {
@@ -134,6 +136,10 @@ struct NetHostDesc {
     // 그것 없이 시작한다. 0이면 끝내지 않는다. 설정 문맥이 없는 엔진에서만 쓰고, 있으면
     // net.client.start_timeout_ms다.
     uint32 startTimeoutMs = NetDefaultStartTimeoutMs;
+    // 서버의 월드에 들어온 사람이 이만큼(ms) 안에 레벨을 읽고 처음 상태를 다 받지 못하면
+    // 내보낸다. 0이면 내보내지 않는다. 배포 빌드는 0을 기본값으로 본다. 설정 문맥이 없는
+    // 엔진에서만 쓰고, 있으면 net.session.start_timeout_ms다.
+    uint32 serverStartTimeoutMs = NetDefaultServerStartTimeoutMs;
     // net.dump_state가 파일을 쓰는 폴더다. TryConfigure가 복사한다.
     StringView stateDirectory = "Saved/NetStates";
     // NetHost보다 오래 산다.

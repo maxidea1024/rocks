@@ -114,6 +114,7 @@
 | `ApproveJoin(const PlayerJoinInfo&, StringBuilderBase& reason) → Result<void>` | 정원·승인 토큰 검사 뒤 | 허용. 실패하면 `reason`이 거절 문구로 간다 | `PreLogin` |
 | `Login(player) → Result<ObjectHandle>` | LocalPlayer는 `OpenWorld`에서, 원격은 클라이언트가 월드를 다 읽었을 때 | 지금과 같은 흐름. 코드의 서명은 이미 handle(`Login(ObjectHandle)`)이라 받는 대상만 `LocalPlayer`에서 `Player`로 넓힌다 | `Login` |
 | `PostLogin(controller)` | `SetPlayer` 뒤 | 지금과 같다 | `PostLogin` |
+| `OnPlayerStarted(controller)` | 원격은 레벨을 읽고 처음 상태를 다 받았을 때([게임 네트워킹](../GameNetworking/06g-ReplicationFramework.ko.md) 6.68절), LocalPlayer는 `PostLogin` 바로 뒤 | 아무것도 하지 않음 | 없음 |
 | `OnPlayerDisconnected(controller)` | 연결이 끊겨 재접속을 기다리기 시작할 때 | Pawn을 그대로 두고 입력은 없음 | 없음(UE는 바로 `Logout`) |
 | `OnPlayerReconnected(controller)` | 같은 플레이어가 새 연결로 돌아왔을 때 | 아무것도 하지 않음 | 없음 |
 | `Logout(controller)` | 정상 종료, 또는 재접속 시간이 지났을 때 | 지금과 같다 | `Logout` |

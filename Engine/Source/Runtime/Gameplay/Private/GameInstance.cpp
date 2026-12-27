@@ -330,6 +330,29 @@ Result<void> GameInstance::LoginPlayer(ObjectHandle player) noexcept {
     return logged && left ? Result<void>::Failure(ErrorCode::Cancelled) : Move(logged);
 }
 
+Result<void> GameInstance::NotifyPlayerStarted(ObjectHandle player) noexcept {
+    auto controller =
+        WithPlayer(player, [](Player& value) noexcept { return value.playerController_; });
+    if (!controller) {
+        return Result<void>::Failure(controller.Error());
+    }
+
+    World* const world = currentWorld_;
+    auto* gameplay = world != nullptr ? world->GetSubsystem<GameplayWorldSubsystem>() : nullptr;
+    if (gameplay == nullptr || !world->HasAuthority() ||
+        !IsLoggedIn(*world, player, controller.Value())) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    ++loginDepth_;
+    auto told = world->With<GameDirector>(
+        gameplay->Director(), [started = controller.Value()](GameDirector& value) noexcept {
+            value.OnPlayerStarted(started);
+        });
+    --loginDepth_;
+    return told ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotReady);
+}
+
 Result<void> GameInstance::LogoutPlayer(ObjectHandle player) noexcept {
     // 끊어도 NetHost가 다시 잇는다. 접속은 세션이 끝낸다.
     if (currentWorld_ != nullptr && !currentWorld_->HasAuthority()) {
@@ -586,8 +609,15 @@ Result<void> GameInstance::RunLogin(World& world, ObjectHandle director, ObjectH
         return Result<void>::Failure(ErrorCode::Cancelled);
     }
 
-    return world.With<GameDirector>(
+    auto entered = world.With<GameDirector>(
         director, [created](GameDirector& value) noexcept { value.PostLogin(created); });
+    // 이 기기의 플레이어는 기다릴 것이 없다.
+    if (entered && local && IsLoggedIn(world, player, created)) {
+        (void)world.With<GameDirector>(
+            director, [created](GameDirector& value) noexcept { value.OnPlayerStarted(created); });
+    }
+
+    return entered;
 }
 
 Result<void> GameInstance::AttachPlayer(World& world, ObjectHandle player,

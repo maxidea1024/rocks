@@ -329,6 +329,12 @@ public:
     // 밖은 Login의 오류(만든 것은 파괴하고 이으려던 PlayerState는 다시 간직한다).
     Result<void> LoginPlayer(ObjectHandle player) noexcept;
 
+    // LoginPlayer로 들어온 접속자가 처음 상태를 다 받았다고 GameDirector::OnPlayerStarted에 알린다.
+    // NetHost가 로그인마다 한 번 부른다. LocalPlayer는 로그인이 스스로 알린다. hook 안의
+    // OpenWorld는 다음 OnEngineTick으로 미룬다. 오류: 현재 World에 로그인해 있지 않으면 NotReady,
+    // 없는 player는 StaleHandle.
+    Result<void> NotifyPlayerStarted(ObjectHandle player) noexcept;
+
     // player의 연결을 끊고 GameDirector::Logout을 부르고 PlayerState를 간직한 뒤 PlayerController와
     // Pawn을 파괴한다(파괴는 프레임 끝이다). 이 player의 로그인 hook 안이면 로그인이 끝날 때
     // 내보낸다. PlayerController가 없으면 아무것도 하지 않는다. 오류: 없는 player는 StaleHandle,
@@ -509,7 +515,7 @@ private:
     ROCKS_NATIVE() bool opening_ = false;
     // 여는 World의 모드가 정해졌다.
     ROCKS_NATIVE() bool modeFixed_ = false;
-    // 돌고 있는 LoginPlayer 수다.
+    // 돌고 있는 로그인·시작 알림의 수다. 0이 아니면 OpenWorld를 미룬다.
     ROCKS_NATIVE() uint32 loginDepth_ = 0;
 };
 

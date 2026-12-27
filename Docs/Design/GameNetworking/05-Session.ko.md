@@ -95,7 +95,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 ## 5.6 초기 동기화
 
 - 범위에 처음 드는 연결은 받을 것이 많다. 예산 안에서 우선순위대로 여러 tick에 걸쳐 보낸다(6.13절). 그동안 연결 상태는 "초기 동기화"다.
-- 서버는 그 연결의 `LevelReport` 가운데 `ready`가 처음 참인 것(PlayerController를 받은 클라이언트가 공간 셀까지 올렸다는 보고 — 6.51절)을 처리하고 그 레벨의 block을 연 뒤 처음 계산한 범위를 그 연결의 **초기 집합**으로 찍어 둔다. `WorldReady` 시점에는 공간 셀의 레벨 배치 객체가 아직 범위에 없다. 초기 집합의 객체가 모두 확정됐거나 그 사이에 범위를 벗어났을 때 `PlayerStart`를 보낸다. 그 뒤에 범위에 든 객체는 기다리지 않는다(객체가 계속 생기는 전투 중에 들어와도 조건이 끝난다). 클라이언트는 `PlayerStart`를 받고 플레이어를 이은 뒤(`Started` — 6.66절) 로딩 화면을 내린다.
+- 서버는 그 연결의 `LevelReport` 가운데 `ready`가 처음 참인 것(PlayerController를 받은 클라이언트가 공간 셀까지 올렸다는 보고 — 6.51절)을 처리하고 그 레벨의 번호를 모두 보낸 뒤, 그때의 범위를 그 연결의 **초기 집합**으로 찍어 둔다(6.68절). `WorldReady` 시점에는 공간 셀의 레벨 배치 객체가 아직 범위에 없다. 초기 집합의 객체가 모두 확정됐거나 그 사이에 범위를 벗어났을 때 `PlayerStart`를 보낸다. 그 뒤에 범위에 든 객체는 기다리지 않는다(객체가 계속 생기는 전투 중에 들어와도 조건이 끝난다). 클라이언트는 `PlayerStart`를 받고 플레이어를 이은 뒤(`Started` — 6.66절) 로딩 화면을 내린다.
 - 걸린 시간·byte·객체 수는 연결마다 기록한다(`net.session.initial_sync.*`).
 
 ## 5.7 재접속
@@ -132,7 +132,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 | 20 | `Superseded` | 같은 계정의 새 연결이 대체 |
 | 21 | `InternalError` | 서버 쪽 오류 |
 | 22 | `JoinTimeout` | 참가 요청이 시한 안에 오지 않음, 또는 요청을 기다리는 연결이 많아 밀려남 |
-| 23 | `StartTimeout` | 클라이언트가 `PlayerStart`를 받고도 시한(`net.client.start_timeout_ms`) 안에 플레이어를 시작하지 못함(6.66절) |
+| 23 | `StartTimeout` | 클라이언트가 `PlayerStart`를 받고도 시한(`net.client.start_timeout_ms`) 안에 플레이어를 시작하지 못했거나, 서버의 시한(`net.session.start_timeout_ms`) 안에 레벨을 알리고 처음 상태를 다 받지 못함(6.66·6.68절) |
 
 ## 5.9 세션 찾기와 서버 정보
 

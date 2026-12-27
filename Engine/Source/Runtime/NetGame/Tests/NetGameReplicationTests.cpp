@@ -250,10 +250,10 @@ TEST(NetGame_LoginsSurviveFailedAllocations) {
         table.extra = &peer;
         table.Connect(peer);
         REQUIRE(table.RunUntil([&]() noexcept { return peer.accepted == 1; }, 10 * Second));
-        // WorldReady가 가는 중이다. 다음 몇 frame 가운데 하나가 로그인시킨다. frame마다 attempt번째
-        // 할당이 실패한다.
+        // WorldReady가 가는 중이다. 다음 몇 frame 가운데 하나가 로그인시키고, 그 뒤의 하나가
+        // 시작시킨다. frame마다 attempt번째 할당이 실패한다.
         reached = false;
-        for (uint32 frame = 0; frame < 6; ++frame) {
+        for (uint32 frame = 0; frame < 12; ++frame) {
             failing.FailOnAttempt(attempt);
             CHECK(table.engine->RunFrame().IsOk());
             reached = reached || failing.Attempts() >= attempt;

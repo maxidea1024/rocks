@@ -164,15 +164,18 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | 상태 | 들어가는 때 | 하는 일 |
 | --- | --- | --- |
 | `WaitingLevels` | 로그인 성공 | 처음 `ready`인 `LevelReport`를 기다린다. 복제는 이미 하고 있다 |
-| `Syncing` | 그 보고에 든 레벨이 모두 정해지고, 보낸 block이 모두 확정되고, 첫 범위 계산이 끝났을 때 | 그때 범위에 있는 객체로 초기 집합을 찍고 확정을 기다린다 |
-| `Started` | 초기 집합이 비었을 때 | `PlayerStart`를 보낸다 |
+| `Syncing` | 송신에서 메시지를 보낸 뒤, 그 보고에 든 레벨이 모두 정해지고 아직 보내지 않은 번호가 없을 때 | 그때 범위에 있는 객체로 초기 집합을 찍고 확정을 기다린다 |
+| `Started` | 수신에서 결말을 받은 뒤 초기 집합이 비었을 때 | `PlayerStart`를 보내고 `GameDirector::OnPlayerStarted`를 부른다 |
 
-- **레벨이 정해짐.** `NetServerLevels`는 "아직 없음"만 알아 없는 것, 거절한 것, 편입하는 중인 것을 가리지 못한다. `NetWorldReplication`이 key로 답한다. **기본은 정해짐**이고 기다리는 것은 둘뿐이다.
+상태는 `NetServerStart`가 접속자마다 하나씩 들고, 세는 일은 `NetServerReplication`(`BeginInitialSync`·`InitialSyncOf`)이 한다.
+
+- **레벨이 정해짐.** `NetServerLevels`는 "아직 없음"만 알아 없는 것, 거절한 것, 편입하는 중인 것을 가리지 못한다. `NetWorldReplication::IsRegisteringLevelOf(연결)`이 key로 답한다. **기본은 정해짐**이고 기다리는 것은 둘뿐이다.
   - 등록하는 중: 그 key의 항목이 있고 아직 발행하지 않았으며, 거절하지도 자리가 모자라 미루지도 않은 것.
-  - 편입하는 중: World에 있고 편입이 끝나지 않은 레벨의 key가 같은 것. key는 편입을 시작할 때부터 읽을 수 있다(`World::GetLevelNetKey`).
+  - 레벨을 다시 훑어야 하는 동안: 항목을 만들다 메모리가 모자랐다. 무엇이 빠졌는지 모르므로 모두 기다린다.
+  - 편입은 한 호출 안에서 끝나므로 편입하는 중은 볼 수 없다. 서버가 아직 올리지 않은 레벨은 없는 것과 같다.
   - 클라이언트에만 있는 셀, 온전하지 않은 명단, 겹친 key, 자리 부족은 모두 기본에 든다.
-- 추가 block은 찍기 전에 확정을 기다린다(`NetServerLevels::IsSettled`). 보내기 전의 것은 레코드가 없어 셀 수 없기 때문이다. 찍은 뒤에 더해진 것은 기다리지 않는다.
-- **찍는 것.** 범위에 있고, 멈추지 않았고(`paused`), 막히지 않았고(`blocked`), 확정되지 않은 레코드다. **확정**은 `Present`이고 확인한 순번이 0이 아니거나 자리의 순번이 0인 것이다. 뒤의 것은 손대지 않은 레벨 객체다. 레코드가 가지 않으므로 이 조건이 없으면 끝없이 기다린다. `WaitingLevels`에서 이미 보내고 있으므로 PlayerController 같은 것은 벌써 확정됐고, 보낼 수 없는 객체는 벌써 막혀 있다. 둘 다 사건이 다시 오지 않는다. 센 수가 0이면 그 자리에서 `Started`로 간다.
+- 보내지 않은 번호(block과 그 추가)는 찍기 전에 내보낸다(`NetServerLevels::HasUnsent`). 보내기 전의 것은 레코드가 없어 셀 수 없기 때문이다. **보낸 것의 도착은 기다리지 않고** 레코드를 초기 집합에 넣어 센다(`Binding`). 도착까지 기다렸다 찍으면, 놓인 물건이 계속 부서지는 서버에서는 보낼 것이 끊이지 않아 영영 찍지 못한다. 찍은 뒤에 더해진 것은 기다리지 않는다.
+- **찍는 것.** 범위에 있고, 멈추지 않았고(`paused`), 막히지 않았고(`blocked`), 확정되지 않은 레코드다. 번호의 도착을 기다리는 것(`Binding`)은 끝난 것이 아니면 든다. **확정**은 `Present`이고 확인한 순번이 0이 아니거나 자리의 순번이 0인 것이다. 뒤의 것은 손대지 않은 레벨 객체다. 레코드가 가지 않으므로 이 조건이 없으면 끝없이 기다린다. `WaitingLevels`에서 이미 보내고 있으므로 PlayerController 같은 것은 벌써 확정됐고, 보낼 수 없는 객체는 벌써 막혀 있다. 둘 다 사건이 다시 오지 않는다. 센 수가 0이면 다음 수신에서 `Started`로 간다. 게임 코드가 도는 자리를 수신 하나로 둔다.
 - **세는 방법.** 연결의 객체 레코드에 bit 하나(`initial`)와 연결에 남은 수 하나를 둔다. bit를 끄는 함수는 하나이고 아래가 모두 그것을 부른다.
 
 | 길 | 자리 |
@@ -185,14 +188,15 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | 보낼 수 없게 됨 | `SetBlocked`가 참으로 바뀔 때. 타입 이름을 한 번 남긴다 |
 | 클라이언트가 레벨을 내림 | `NetServerLevels::Close`가 레코드를 바로 비운다(`ClearRecord`) |
 
-- 상태를 바꾸는 가장 안쪽 함수(`ClearRecord`, `BeginDestroy`, `SetBlocked`, `paused`를 세우는 곳, 확정)가 끄게 해 새 길이 생겨도 빠지지 않게 한다. 막혔다가 풀린 것을 다시 세지는 않는다. Debug 빌드는 frame마다 bit의 수와 남은 수를 맞춰 보고, `Started`로 갈 때 남은 bit가 없는지 훑는다.
-- `PlayerStart`는 초기 집합의 ACK을 받은 뒤 나가므로, 클라이언트는 이미 그 상태를 받았다. 신뢰 메시지와 `State` frame의 순서에 기대지 않는다.
-- **보내기 전에 PlayerController를 본다.** 살아 있지 않으면 보내지 않고 `Kicked`로 닫는다. 게임이 로딩 중인 플레이어의 PlayerController를 없앤 것이다.
+- 상태를 바꾸는 가장 안쪽 함수(`ClearRecord`, `BeginDestroy`, `SetBlocked`, `paused`를 세우는 곳, 확정)가 끄게 해 새 길이 생겨도 빠지지 않게 한다. 막혔다가 풀린 것을 다시 세지는 않는다. Debug 빌드는 남은 수를 읽을 때마다(기다리는 접속자마다 frame에 한 번) bit의 수와 맞춰 보고, bit가 선 레코드가 아직 기다릴 것인지도 본다.
+- `PlayerStart`는 초기 집합의 ACK을 받은 뒤 나가므로, 클라이언트는 이미 그 상태를 받았다. 신뢰 메시지와 `State` frame의 순서에 기대지 않는다. 6.66절의 "`PlayerStart`를 받은 때 에셋을 기다리던 객체"가 바닥까지 담는 것은 이 순서 덕분이다. 어기면 아무것도 기다리지 않고 시작한다.
+- **기다리는 동안 수신마다 PlayerController를 본다.** 살아 있지 않으면 Warning을 남기고 `Kicked`로 닫는다. 게임이 로딩 중인 플레이어의 PlayerController를 없앤 것이다. 보내기 직전에만 보면 늦다. 클라이언트는 PlayerController 없이 `ready`를 보내지 못하므로(6.67절) 두 쪽이 시한까지 까닭 모르게 멈춘다. `Started` 뒤에 없어진 것은 게임의 일이라 닫지 않는다.
+- `PlayerStart`를 보내다 메모리가 모자라면 다음 수신에 다시 한다. 이미 닫기로 한 연결이면 그 까닭대로 닫히게 둔다. 그 밖의 실패는 `InternalError`로 닫는다. `hasPlayerState`는 보낼 때 PlayerState가 World에 있는지다.
 - **시한.** `net.session.start_timeout_ms`(기본 120000) 안에 `Started`가 되지 못하면 `StartTimeout`으로 닫는다. 멈춘 클라이언트의 Pawn이 World에 계속 서 있지 않게 한다. 로그에 어느 상태였는지, 남은 객체 수와 타입 셋, 기다리던 레벨을 적는다. 0이면 없음이고 개발용이다. 배포 빌드의 서버는 0을 받지 않고 기본값을 쓴다.
-- **Pawn은 언제 생기는가.** `PostLogin`이 `WorldReady`에서 만든다(UE와 같다). 로딩 중인 플레이어를 보호하는 일은 게임이 정한다. 그 판단에 쓰게 `GameDirector::OnPlayerStarted(controller)`를 `Started`가 될 때 부른다. 주석에 "상대가 시한까지 이 때를 늦출 수 있다"를 적는다.
+- **Pawn은 언제 생기는가.** `PostLogin`이 `WorldReady`에서 만든다(UE와 같다). 로딩 중인 플레이어를 보호하는 일은 게임이 정한다. 그 판단에 쓰게 `GameDirector::OnPlayerStarted(controller)`를 `Started`가 될 때 부른다. 주석에 "상대가 시한까지 이 때를 늦출 수 있다"를 적는다. 로그인마다 한 번이고, 그 전에 나간 사람에는 부르지 않는다. 이 기기의 플레이어는 기다릴 것이 없으므로 `PostLogin` 바로 뒤다. `NetHost`는 `GameInstance::NotifyPlayerStarted`로 알리고, hook 안의 `OpenWorld`는 로그인처럼 다음 `OnEngineTick`으로 미룬다. hook이 자기나 남을 내보내도 된다.
 - **`Started` 전의 입력과 RPC는 받지 않는다.** 늦추는 동안 무적으로 움직이는 것을 막는다. NW7과 NW11이 이 규칙을 쓴다.
 - 월드 전환(NW16)은 새 World마다 처음부터 다시 한다.
-- 통계: `net.session.initial_sync.levels_ms`(첫 상태), `sync_ms`(둘째), `bytes`, `objects`, `blocked`, `timeouts`. 접속마다 끝날 때 한 번 더한다. `net.player`가 진행 중인 연결의 값을 보인다.
+- 통계: `net.session.initial_sync.levels_ms`(첫 상태), `sync_ms`(둘째), `bytes`, `objects`, `blocked`, `timeouts`. 앞의 넷은 시작할 때 접속마다 한 번 재고, `blocked`는 그때 보낼 수 없던 객체의 수를, `timeouts`는 시한을 넘긴 사람의 수를 더한다. `bytes`는 로그인부터 그 연결에 보낸 모든 것이다. 시작하면 같은 값을 Info 한 줄로 남긴다. `net.player`는 기다리는 접속자마다 얼마나, 무엇을 기다리는지 한 줄 적는다.
 
 ## 6.69 접속 해시
 

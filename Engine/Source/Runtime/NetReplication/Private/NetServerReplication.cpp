@@ -1545,6 +1545,7 @@ void NetServerReplication::ClearRecord(Connection& connection, uint32 index) noe
     record.paused = false;
     record.large = false;
     SetBlocked(connection, record, false);
+    EndInitial(connection, record);
 }
 
 void NetServerReplication::ReleaseKnown(uint32 index) noexcept {
@@ -1617,7 +1618,7 @@ void NetServerReplication::Leave(uint32 connection, uint32 index) noexcept {
 
     const Slot& slot = slots_[index];
     if (slot.state == SlotState::Live && slot.keepWhenOutOfScope) {
-        record.paused = true;
+        Pause(target, record);
         SetBlocked(target, record, false); // 돌아오면 다시 해 본다
         Refresh(target, index);
         return;
@@ -1636,6 +1637,7 @@ void NetServerReplication::BeginDestroy(Connection& connection, uint32 index, ui
     record.paused = false;
     record.large = false;
     SetBlocked(connection, record, false);
+    EndInitial(connection, record);
     SetPending(connection, index, CanSend(record, index));
 }
 
@@ -1660,7 +1662,12 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
         // 회차를 두면 이 자리를 쓰던 옛 레코드의 결말이 확정 순번을 올려 전체 상태가 빠진다.
         NextEpoch(record);
         record.state = NetRecordState::Present;
-        record.paused = !reaches;
+        if (!reaches) {
+            Pause(connection, record);
+        } else if (!NeedsInitial(record, slot)) {
+            EndInitial(connection, record); // 손대지 않은 객체에는 레코드가 가지 않는다
+        }
+
         Refresh(connection, index);
     }
 }
@@ -1718,6 +1725,16 @@ void NetServerReplication::SetBlocked(Connection& connection, Record& record, bo
         record.blocked = on;
         connection.blocked = on ? connection.blocked + 1 : connection.blocked - 1;
     }
+
+    if (on && record.initial) {
+        ++connection.initial.blocked;
+        EndInitial(connection, record);
+    }
+}
+
+void NetServerReplication::Pause(Connection& connection, Record& record) noexcept {
+    record.paused = true;
+    EndInitial(connection, record);
 }
 
 NetRecordState NetServerReplication::RecordState(uint32 connection, NetObjectId id) const noexcept {

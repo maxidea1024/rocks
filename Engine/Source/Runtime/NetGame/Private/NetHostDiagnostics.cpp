@@ -418,6 +418,10 @@ Result<void> NetHost::DescribePlayers(uint32 connectionId, StringBuilderBase& ou
         }
 
         out.AppendFormat("connection {}\n", connection);
+        if (auto written = server_->DescribeStart(connection, out); !written) {
+            return written;
+        }
+
         if (auto written =
                 DescribeNetPlayer(*world_, server_->ControllerOf(connection), numbers, out);
             !written) {

@@ -19,6 +19,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Input/InputSettings.h>
+#include <NetBase/NetBitWriter.h>
 #include <NetDiagnostics/NetDiagnostics.h>
 #include <NetGame/NetGameSettings.h>
 #include <NetGame/NetGameStats.h>
@@ -63,7 +64,13 @@ struct Rules {
     bool failLogin = false;
     bool kickInPostLogin = false;
     void (*onPostLogin)(World& world, ObjectHandle controller) noexcept = nullptr;
+    void (*onPlayerStarted)(World& world, ObjectHandle controller) noexcept = nullptr;
+    // 비지 않으면 이 클래스의 PlayerController로 로그인시킨다.
+    TypeId controllerType;
     uint32 logins = 0;
+    // OnPlayerStarted를 부른 수와 마지막 것이다.
+    uint32 starts = 0;
+    ObjectHandle startedController;
     uint32 logouts = 0;
     // 그 가운데 서버의 복제가 살아 있을 때 불린 수다.
     uint32 replicatingLogouts = 0;
@@ -98,6 +105,18 @@ public:
     Result<void> InitNewPlayer(ObjectHandle controller) noexcept override {
         return rules->failLogin ? Result<void>::Failure(ErrorCode::DependencyFailed)
                                 : GameDirector::InitNewPlayer(controller);
+    }
+
+    Result<ObjectHandle> Login(ObjectHandle player) noexcept override {
+        return SpawnPlayerController(player, rules->controllerType);
+    }
+
+    void OnPlayerStarted(ObjectHandle controller) noexcept override {
+        ++rules->starts;
+        rules->startedController = controller;
+        if (rules->onPlayerStarted != nullptr) {
+            rules->onPlayerStarted(GetWorld(), controller);
+        }
     }
 
     void PostLogin(ObjectHandle controller) noexcept override {
@@ -190,6 +209,22 @@ struct PeerClient final : public NetSessionClientHandler {
 
         CHECK(worldName.TryAssign(message.worldName));
         CHECK(session.TryReportWorldReady());
+        if (reportsReady) {
+            ReportReady();
+        }
+    }
+
+    // 올린 레벨이 없고 더 올릴 것도 없다고 알린다. 서버는 이것을 받아야 시작시킨다. state의 World가
+    // 레벨을 올리면 그것은 뒤에 따로 알린다.
+    void ReportReady() noexcept {
+        uint8 bytes[8]{};
+        NetBitWriter writer{Span<uint8>(bytes)};
+        writer.WriteBits(NetLevelReportMessageKind, 8);
+        writer.WriteBits(worldNumber & NetWorldEpochMask, 8);
+        writer.WriteBool(true);
+        writer.WriteBits(0, 16); // 레벨의 수
+        writer.AlignToByte();
+        CHECK(session.Connection()->TrySendMessage(writer.View()));
     }
 
     void OnPlayerStart(const NetPlayerStart& start) noexcept override {
@@ -235,6 +270,8 @@ struct PeerClient final : public NetSessionClientHandler {
     uint32 messages = 0;
     uint32 refused = 0;
     uint8 stateChecks = 0;
+    // 거짓이면 시험이 ReportReady를 부르거나 state의 World가 알린다.
+    bool reportsReady = true;
     // 받지 못한 것으로 한다. 서버는 그 패킷을 잃은 것으로 안다.
     bool refusesFrames = false;
     bool connected = false;

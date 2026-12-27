@@ -26,6 +26,7 @@
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetSession/NetSessionSettings.h>
+#include <NetTransport/NetTransportStats.h>
 #include <World/World.h>
 #include <math.h>
 
@@ -284,7 +285,74 @@ void NetServerHost::Receive(GameInstance& game) noexcept {
     RemoveLeftPlayers(game);
     if (!received) {
         HandleSocketFailure(received.Error());
+        return;
     }
+
+    StartPlayers(game);
+}
+
+void NetServerHost::StartPlayers(GameInstance& game) noexcept {
+    const uint32 timeoutMs = shared_.ServerStartTimeoutMs();
+    // 게임 코드가 World를 없앨 수 있다. 그러면 복제도 접속자의 목록도 빈다.
+    for (usize index = 0; replication_ && index < players_.Size(); ++index) {
+        Entry& entry = players_[index];
+        NetSessionPlayer* player = entry.link != 0 && !entry.left && entry.start.IsWaiting()
+                                       ? session_.FindPlayer(entry.connectionId)
+                                       : nullptr;
+        if (player == nullptr || player->Connection().State() != NetConnectionState::Open ||
+            TryStart(game, entry, *player)) {
+            continue;
+        }
+
+        if (entry.start.IsLate(session_.Endpoint().NowNs(), timeoutMs)) {
+            StringBuilder<256> text(NetAllocator());
+            (void)entry.start.DescribeWait(*replication_, entry.link, text);
+            Log::Warning(LogNetGame,
+                         "Player {Player} did not start within {Timeout} ms and is removed; it was "
+                         "waiting for {What}",
+                         player->Id(), timeoutMs, text.View());
+            session_.Endpoint().Stats().Host().Add(StatInitialSyncTimeouts);
+            player->Connection().Close(NetCloseReason::StartTimeout);
+        }
+    }
+}
+
+bool NetServerHost::TryStart(GameInstance& game, Entry& entry, NetSessionPlayer& player) noexcept {
+    const ObjectHandle controller = ControllerOf(entry);
+    const auto state = world_->With<PlayerController>(
+        controller, [](PlayerController& value) noexcept { return value.PlayerStateHandle(); });
+    if (!state || world_->IsDestroyRequested(controller)) {
+        // 상대는 PlayerController 없이 레벨을 읽지 못하므로, 두면 시한까지 까닭 모르게 기다린다.
+        Log::Warning(LogNetGame,
+                     "Player {Player} lost its player controller before it started and is removed",
+                     player.Id());
+        player.Connection().Close(NetCloseReason::Kicked);
+        return true;
+    }
+
+    if (!entry.start.IsSynced(*replication_, entry.link)) {
+        return false;
+    }
+
+    auto started = session_.TryStartPlayer(player, world_->HasActor(state.Value()));
+    if (!started) {
+        // 메모리가 모자라면 다음에 다시 하고, 닫기로 한 연결(NotReady)이면 그 까닭대로 닫히게 둔다.
+        if (started.Error() == ErrorCode::OutOfMemory || started.Error() == ErrorCode::NotReady) {
+            return false;
+        }
+
+        Log::Warning(LogNetGame, "Player {Player} could not be started: {Error}", player.Id(),
+                     ErrorCodeName(started.Error()));
+        player.Connection().Close(NetCloseReason::InternalError);
+        return true;
+    }
+
+    entry.start.Finish(*replication_, entry.link, player.Id(), session_.Endpoint().NowNs(),
+                       player.Connection().Stats().Total(StatPacketSentBytes),
+                       session_.Endpoint().Stats().Host());
+    // 그사이 게임이 내보냈으면 부를 것이 없다.
+    (void)game.NotifyPlayerStarted(entry.player.Handle());
+    return true;
 }
 
 void NetServerHost::RecordTickStats() noexcept {
@@ -338,7 +406,7 @@ void NetServerHost::Replicate() noexcept {
     replication_->Replication().AdvanceTraffic(session_.Endpoint().NowNs());
     replication_->Replication().ReportMissingTargets(session_.Endpoint().NowNs());
     const NetServerLevels& levels = replication_->Replication().Levels();
-    for (const Entry& entry : players_) {
+    for (Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
         if (player != nullptr) {
@@ -348,6 +416,8 @@ void NetServerHost::Replicate() noexcept {
                 WriteRoster(mismatch->key);
                 // 다른 내용의 레벨로는 이어 갈 수 없다. 까닭은 등록한 쪽이 남겼다.
                 player->Connection().Close(NetCloseReason::ContentMismatch);
+            } else {
+                entry.start.Advance(*replication_, entry.link, session_.Endpoint().NowNs());
             }
         }
     }
@@ -421,6 +491,19 @@ Result<void> NetServerHost::ListConnectionIds(Array<uint32>& ids) const noexcept
     }
 
     return Result<void>::Success();
+}
+
+Result<void> NetServerHost::DescribeStart(uint32 connectionId, StringBuilderBase& out) noexcept {
+    for (const Entry& entry : players_) {
+        if (entry.connectionId == connectionId && entry.link != 0 && entry.start.IsWaiting()) {
+            out.AppendFormat("  not started for {} ms; waits for ",
+                             entry.start.WaitedMs(session_.Endpoint().NowNs()));
+            (void)entry.start.DescribeWait(*replication_, entry.link, out);
+            out.Append("\n");
+        }
+    }
+
+    return out.Status();
 }
 
 uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
@@ -513,23 +596,16 @@ void NetServerHost::DescribeServer(NetServerStatus& status) noexcept {
 }
 
 void NetServerHost::OnPlayerReady(NetSessionPlayer& player) noexcept {
-    auto started = LoginPlayer(player);
-    if (started) {
-        // 처음 상태를 다 보내기를 기다리는 것은 NW6f3이 한다.
-        const auto state = world_->With<PlayerController>(
-            ControllerOf(player.Id()),
-            [](PlayerController& value) noexcept { return value.PlayerStateHandle(); });
-        started = session_.TryStartPlayer(player, state && !state.Value().IsNull());
-    }
-
-    if (started || player.Connection().State() != NetConnectionState::Open) {
+    // 시작은 처음 상태를 다 받은 뒤다(StartPlayers).
+    auto entered = LoginPlayer(player);
+    if (entered || player.Connection().State() != NetConnectionState::Open) {
         return;
     }
 
     // hook이 로그아웃시켰으면 실패가 아니라 게임의 결정이다.
-    const bool refused = started.Error() == ErrorCode::Cancelled;
+    const bool refused = entered.Error() == ErrorCode::Cancelled;
     Log::Warning(LogNetGame, "Player {Player} could not enter the world: {Error}", player.Id(),
-                 ErrorCodeName(started.Error()));
+                 ErrorCodeName(entered.Error()));
     player.Connection().Close(refused ? NetCloseReason::Kicked : NetCloseReason::InternalError);
 }
 
@@ -581,9 +657,11 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
     }
 
     // hook이 만든 것이 첫 송신부터 제 연결의 것이 되게 한다.
-    for (const Entry& known : players_) {
+    for (Entry& known : players_) {
         if (known.player.Handle() == handle) {
             SyncPlayer(known);
+            known.start.Begin(session_.Endpoint().NowNs(),
+                              player.Connection().Stats().Total(StatPacketSentBytes));
         }
     }
 

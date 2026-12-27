@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NetServerStart.h"
 #include "NetWorldReplication.h"
 
 #include <Core/Containers/Array.h>
@@ -74,6 +75,8 @@ public:
     // 복제 연결 번호 - 1의 자리마다 세션 연결의 번호를 채운다. 없는 자리는 0이다. 오류:
     // OutOfMemory.
     Result<void> ListConnectionIds(Array<uint32>& ids) const noexcept;
+    // 이 접속자가 아직 시작하지 않았으면 무엇을 기다리는지 한 줄 쓴다(net.player). 오류: out의 것.
+    Result<void> DescribeStart(uint32 connectionId, StringBuilderBase& out) noexcept;
 
 private:
     struct Entry {
@@ -82,6 +85,7 @@ private:
         uint32 connectionId = 0;
         // 복제의 연결 번호다. 0이면 아직 없다.
         uint32 link = 0;
+        NetServerStart start;
         // 연결이 닫혔다. 로그아웃은 다음에 객체를 파괴할 수 있을 때 한다.
         bool left = false;
     };
@@ -99,6 +103,11 @@ private:
     Result<void> TryListen(World& world, const MapDesc& map) noexcept;
     Result<void> TryOpenReplication(World& world) noexcept;
     Result<void> LoginPlayer(NetSessionPlayer& player) noexcept;
+    // 처음 상태를 다 받은 접속자를 시작시키고, 시한을 넘겼거나 PlayerController를 잃은 접속자를
+    // 내보낸다(6.68절). 게임 코드가 돈다.
+    void StartPlayers(GameInstance& game) noexcept;
+    // 참이면 이 접속자를 더 볼 것이 없고, entry는 게임 코드가 없앴을 수 있다.
+    bool TryStart(GameInstance& game, Entry& entry, NetSessionPlayer& player) noexcept;
     // World의 바뀐 상태를 읽어 보낼 수 있게 한다.
     void Replicate() noexcept;
     // 상대의 것과 다른 레벨의 명단을 파일로 남긴다(6.57절). 서버가 도는 동안 레벨 하나에 한 번,

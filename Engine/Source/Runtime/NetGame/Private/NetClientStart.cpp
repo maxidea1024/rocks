@@ -1,28 +1,18 @@
 #include "NetClientStart.h"
 
 #include "NetGameLog.h"
+#include "NetStartTime.h"
 #include "NetWorldReceiver.h"
 
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <NetBase/NetTime.h>
 #include <World/World.h>
 
 namespace rocks::net {
 namespace {
 
-constexpr uint64 NsPerMs = 1'000'000;
 constexpr uint32 MaxNamedObjects = 3;
-
-double MsBetween(uint64 fromNs, uint64 toNs) noexcept {
-    return fromNs != 0 && toNs > fromNs
-               ? static_cast<double>(toNs - fromNs) / static_cast<double>(NsPerMs)
-               : 0.0;
-}
-
-// 시각 0은 "아직"이다.
-uint64 KeepNonZero(uint64 nowNs) noexcept {
-    return nowNs != 0 ? nowNs : 1;
-}
 
 StringView TypeNameOf(const NetClientReplication& replication, NetObjectId id) noexcept {
     const NetStateRef ref = replication.StateOf(id);
@@ -65,7 +55,7 @@ NetStartResult NetClientStart::Update(GameInstance& game, World& world,
     }
 
     DropFinishedAssets(receiver);
-    const bool late = timeoutMs != 0 && nowNs >= allowedNs_ + timeoutMs * NsPerMs;
+    const bool late = timeoutMs != 0 && nowNs >= allowedNs_ + NetMsToNs(timeoutMs);
     const NetStartResult keepWaiting = late ? NetStartResult::TimedOut : NetStartResult::Waiting;
     if (IsBlocked(world, receiver)) {
         return keepWaiting;

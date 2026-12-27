@@ -35,6 +35,13 @@ uint32 NetHostShared::StartTimeoutMs() const noexcept {
     return settings != nullptr ? NetStartTimeoutSetting() : desc.startTimeoutMs;
 }
 
+uint32 NetHostShared::ServerStartTimeoutMs() const noexcept {
+    const uint32 wanted =
+        settings != nullptr ? NetServerStartTimeoutSetting() : desc.serverStartTimeoutMs;
+    // 멈춘 클라이언트가 자리와 Pawn을 끝없이 쥐게 두지 않는다.
+    return wanted == 0 && ROCKS_BUILD_RELEASE != 0 ? NetDefaultServerStartTimeoutMs : wanted;
+}
+
 Result<void> NetHostShared::TryWriteStateFile(StringView kind, StringView content,
                                               String& path) noexcept {
     const DateTime now = DateTime::UtcNow();

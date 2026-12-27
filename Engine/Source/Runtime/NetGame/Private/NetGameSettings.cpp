@@ -38,6 +38,13 @@ constinit CVar<int32> StartTimeoutVar =
               "server when anything else is missing. 0 waits forever.")
         .Range(0, 3'600'000)
         .Clamp();
+constinit CVar<int32> ServerStartTimeoutVar =
+    cvar::Var("net.session.start_timeout_ms", static_cast<int32>(NetDefaultServerStartTimeoutMs))
+        .Help("Milliseconds a server waits for a player that entered the world to load its levels "
+              "and to receive the first state. A player that takes longer is removed. 0 waits "
+              "forever and is meant for development; release servers use the default instead.")
+        .Range(0, 3'600'000)
+        .Clamp();
 constinit CVar<int32> OverlayVar =
     cvar::Var("net.overlay", 0)
         .Help("Network information on the screen: 0 off, 1 one line, 2 connections, 3 details.")
@@ -130,9 +137,9 @@ constinit CVar<bool> FieldStatsVar =
 Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     auto registered = context.Register(
         ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar, ServerNameVar, PlayerNameVar,
-        ConnectVar, StartTimeoutVar, OverlayVar, MaxObjectsVar, MaxGroupsVar, MaxTokensVar,
-        SkipUntouchedVar, MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar, ChecksumVar,
-        VerifyDirtyVar, WarnClientWriteVar, LogApplyVar, FieldStatsVar);
+        ConnectVar, StartTimeoutVar, ServerStartTimeoutVar, OverlayVar, MaxObjectsVar, MaxGroupsVar,
+        MaxTokensVar, SkipUntouchedVar, MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar,
+        ChecksumVar, VerifyDirtyVar, WarnClientWriteVar, LogApplyVar, FieldStatsVar);
     if (!registered) {
         return registered;
     }
@@ -162,6 +169,10 @@ StringView NetConnectSetting() noexcept {
 
 uint32 NetStartTimeoutSetting() noexcept {
     return static_cast<uint32>(StartTimeoutVar.Get());
+}
+
+uint32 NetServerStartTimeoutSetting() noexcept {
+    return static_cast<uint32>(ServerStartTimeoutVar.Get());
 }
 
 uint32 NetOverlaySetting() noexcept {
