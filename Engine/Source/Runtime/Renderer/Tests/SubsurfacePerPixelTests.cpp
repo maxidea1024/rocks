@@ -26,11 +26,13 @@ bool Near(double actual, double expected, double tolerance = Tolerance) noexcept
 
 TEST(SubsurfacePerPixel_DistanceFromMeanFreePath) {
     // S₂(0.8) = 1.05, S₂(0) = 1.85 + 7 · 0.512 = 5.434, S₂(1) = 0.85 + 7 · 0.008 = 0.906.
+    // 배율 0.6은 셰이더와 나누는 float 상수라 상대 오차가 4.0e-8쯤 있다.
+    constexpr double DistanceTolerance = 1.0e-5;
     const Vec3d distance =
         render::SubsurfaceScatterDistance(Vec3d(1.0, 1.0, 2.0), Vec3d(0.8, 0.0, 1.0));
-    CHECK(Near(distance.x, 10.0 / (0.6 * 1.05), 1.0e-6));
-    CHECK(Near(distance.y, 10.0 / (0.6 * 5.434), 1.0e-6));
-    CHECK(Near(distance.z, 20.0 / (0.6 * 0.906), 1.0e-6));
+    CHECK(Near(distance.x, 10.0 / (0.6 * 1.05), DistanceTolerance));
+    CHECK(Near(distance.y, 10.0 / (0.6 * 5.434), DistanceTolerance));
+    CHECK(Near(distance.z, 20.0 / (0.6 * 0.906), DistanceTolerance));
 }
 
 TEST(SubsurfacePerPixel_CodeRoundTrip) {
@@ -74,7 +76,9 @@ TEST(SubsurfacePerPixel_KernelIntegratesTheProfile) {
         for (uint32 index = 0; index < count; ++index) {
             const Vec4d sample = render::SubsurfacePerPixelKernel(distance, index, count);
             total = total + Vec3d(sample.x, sample.y, sample.z);
-            CHECK(sample.x > 0.0 && sample.y > 0.0 && sample.z > 0.0);
+            // 반지름은 가장 긴 거리(y)로 정한다. 짧은 거리는 바깥 구간의 몫이 배정밀도의 끝자리보다
+            // 작아 0이 된다.
+            CHECK(sample.x >= 0.0 && sample.y > 0.0 && sample.z >= 0.0);
             CHECK(sample.w > previousPosition);
             previousPosition = sample.w;
         }
@@ -167,9 +171,10 @@ TEST(SubsurfacePerPixel_SeparableBlursByDistance) {
     settings.halfRes = false;
     settings.sssScaleX = render::SubsurfaceScaleX(1.0, 1.0);
     settings.kernel = render::SubsurfaceKernelForSampleSet(2);
-    // 경계 바로 바깥 화소다.
+    // 경계 바로 바깥 화소다. 한 화소가 3.1 cm이고, UE와 같은 분리형 배율로 거리 8 mm의 커널은 표본
+    // 여섯째(가중 0.11)가 0.75 화소, 일곱째부터 한 화소를 넘는다. 손 계산은 (0.19, 0.06, 0.02)다.
     const Vec4d outside = render::SubsurfaceSeparablePixel(image, view, atlas, settings, false,
-                                                           IntVec2(Width / 2 + 1, 0), nullptr);
+                                                           IntVec2(Width / 2, 0), nullptr);
     CHECK(outside.x > outside.y + 0.01);
     CHECK(outside.y >= outside.z);
     CHECK(outside.x > 0.05 && outside.x < 0.5);
