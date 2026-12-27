@@ -79,6 +79,11 @@ public:
     // controller의 PlayerState를 서버가 알렸지만 그 객체가 아직 이쪽에 없는지다.
     bool IsPlayerStateMissing(ObjectHandle controller) const noexcept;
 
+    // 레벨에 저장된 객체의 이름이다. RPC 인자가 쓴다.
+    NetPlacedDirectory& Placed() noexcept {
+        return placedObjects_;
+    }
+
     // NetClientReplication의 같은 이름 함수다.
     void SetApplyLog(bool on) noexcept {
         replication_->SetApplyLog(on);

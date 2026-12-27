@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NetClientCalls.h"
 #include "NetClientJob.h"
 #include "NetClientStart.h"
 #include "NetSchemaDigest.h"
@@ -57,8 +58,9 @@ public:
     // 전에 ReleaseReceiver를 부른다. 접속을 청한 뒤 복제하는 타입이 바뀌었으면 닫고 NotReady다. 그
     // 밖의 오류: GameClock::SetPolicy, NetWorldReceiver::TryOpen, NetSchemaDigest::TryBuild의 것.
     Result<UniquePtr<NetWorldReceiver>> AttachWorld(World& world) noexcept;
-    // World가 끝나기 시작한다. 그 뒤에 온 상태는 읽지 않는다.
+    // World가 끝나기 시작한다. 그 뒤에 온 상태는 읽지 않고 RPC도 보내지 않는다.
     void ReleaseReceiver() noexcept {
+        calls_.Reset();
         receiver_ = nullptr;
     }
 
@@ -116,6 +118,8 @@ private:
     void OnSchemaDiff(const NetSchemaDiff& diff) noexcept override;
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
+    void OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
                               Span<const uint8> message) noexcept override;
     void OnServerFound(uint32 query, const NetFoundServer& server) noexcept override;
@@ -153,6 +157,8 @@ private:
     Result<void> TryOpenSessionWorld(GameInstance& game, const char*& failure) noexcept;
     void ReturnToStandalone(GameInstance& game) noexcept;
     void CloseSession(NetCloseReason reason, StringView text) noexcept;
+    // 보낼 RPC를 고른다. 신뢰 RPC를 지킬 수 없게 됐으면 닫는다.
+    void PrepareCalls() noexcept;
 
     // 세션 없이 끝낸다.
     void Fail(ErrorCode error, StringView text) noexcept;
@@ -181,6 +187,8 @@ private:
     World* world_ = nullptr;
     // World가 끝나기 시작할 때까지다.
     NetWorldReceiver* receiver_ = nullptr;
+    // 붙은 World에서 부른 RPC다. 세션과 받는 쪽보다 먼저 없앤다.
+    UniquePtr<NetClientCalls> calls_;
     NetClientStart start_;
     NetTick tick_{1};
     // 세션이 살아 있는 동안의 마지막 수신 단계다. 닫힌 뒤에는 기다림을 세지 않는다.

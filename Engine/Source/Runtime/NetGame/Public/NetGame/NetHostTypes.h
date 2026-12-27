@@ -6,6 +6,7 @@
 #include <Crypto/Channel.h>
 #include <NetBase/NetAddress.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetRpc.h>
 #include <NetSession/NetAuthProvider.h>
 #include <NetSession/NetServerStatus.h>
 #include <NetSession/NetSessionMessages.h>
@@ -106,6 +107,9 @@ struct NetReplicationSettings {
     uint32 maxNewNames = 16'384;
     // 서버가 쓴 prefab을 클라이언트가 이만큼(ms) 읽고 있으면 경고한다.
     uint32 assetWaitWarnMs = 5000;
+    // RPC의 빈도와 대기의 한도다(net.rpc.*). 서버와 클라이언트가 저마다 제 값을 쓰고, 도는 동안
+    // 바꿔도 된다.
+    NetRpcSettings rpc{};
 };
 
 // net.client.start_timeout_ms의 기본값이다.

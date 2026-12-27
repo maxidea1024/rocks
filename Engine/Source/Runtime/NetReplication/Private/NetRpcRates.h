@@ -78,8 +78,8 @@ public:
 
 private:
     struct Entry {
-        NetRpcBucket bucket;
-        NetRpcFlood flood;
+        NetRpcBucket bucket{};
+        NetRpcFlood flood{};
         // 0이면 settings_의 기본값이다.
         double rate = 0.0;
         uint32 burst = 0;

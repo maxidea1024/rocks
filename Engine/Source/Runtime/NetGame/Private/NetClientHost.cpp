@@ -287,6 +287,8 @@ Result<void> NetClientHost::TryStartSession(NetSharedSecret secret) noexcept {
 
 void NetClientHost::ReleaseSession() noexcept {
     if (session_) {
+        // 통계가 세션의 것이다. World는 남을 수 있고, 거기서 부른 RPC는 Registry가 버린다.
+        calls_.Reset();
         shared_.diagnostics.Remove(session_->Endpoint());
         session_.Reset();
     }
@@ -425,10 +427,27 @@ void NetClientHost::Receive() noexcept {
 
 void NetClientHost::Send() noexcept {
     if (session_ && !sessionClosed_) {
+        PrepareCalls();
         if (auto sent = session_->Send(tick_); !sent) {
             HandleSocketFailure(sent.Error());
         }
     }
+}
+
+void NetClientHost::PrepareCalls() noexcept {
+    if (!calls_ || closing_) {
+        return;
+    }
+
+    if (const NetCloseReason failure = calls_->Failure(); failure != NetCloseReason::None) {
+        // 까닭은 그것이 난 자리에서 남겼다.
+        CloseSession(failure, failure == NetCloseReason::ReliableOverflow
+                                  ? "Too many reliable RPCs wait for the server"
+                                  : "This game has no memory for a reliable RPC");
+        return;
+    }
+
+    calls_->BeginPass(shared_.Replication().rpc);
 }
 
 void NetClientHost::HandleSocketFailure(ErrorCode error) noexcept {
@@ -441,6 +460,9 @@ void NetClientHost::HandleSocketFailure(ErrorCode error) noexcept {
         (void)end_.text.TryAssign(closing_ ? closeText_.View()
                                            : StringView("The network connection failed"));
         sessionClosed_ = true;
+        if (calls_) {
+            calls_->Close();
+        }
     }
 }
 
@@ -452,6 +474,19 @@ void NetClientHost::OnJoinAccepted(const NetJoinAccepted&) noexcept {
 void NetClientHost::OnPlayerStart(const NetPlayerStart& start) noexcept {
     // World는 받은 GameState가 시작한다. 여기서는 플레이어를 시작해도 된다는 것만 적는다.
     start_.Allow(start, session_->Endpoint().NowNs());
+    if (calls_) {
+        calls_->SetStarted();
+    }
+}
+
+bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept {
+    return calls_ && calls_->WriteFrames(packet);
+}
+
+void NetClientHost::OnPacketFate(NetConnection&, const NetPacketFate& fate) noexcept {
+    if (calls_) {
+        calls_->OnPacketFate(fate);
+    }
 }
 
 NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
@@ -604,6 +639,10 @@ void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
     }
 
     sessionClosed_ = true;
+    if (calls_) {
+        calls_->Close();
+    }
+
     // 응답이 없던 주소면 다음 주소로 간다. 답이 있었으면 다른 주소도 같은 서버다.
     retries_ = end.beforeJoin && end.reason == NetCloseReason::Timeout && !handshakeDone_ &&
                end.handshakeReject == NetRejectReason::None && !closing_ &&
@@ -724,9 +763,24 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
         return Attached::Failure(same.Error());
     }
 
+    auto calls = UniquePtr<NetClientCalls>::TryMake(
+        NetAllocator(), world, *receiver.Value(), *session_, tick_,
+        NetClientRpcsDesc{.settings = settings.rpc,
+                          .worldEpoch = desc.worldEpoch,
+                          .firstPacket = session_->Connection()->NextPacketNumber(),
+                          .placed = &receiver.Value()->Placed()});
+    if (!calls) {
+        return Attached::Failure(calls.Error());
+    }
+
+    if (auto listening = calls.Value()->TryAttach(); !listening) {
+        return Attached::Failure(listening.Error());
+    }
+
     shared_.diagnostics.SetTickRate(accepted.tickRate);
     world_ = &world;
     receiver_ = receiver.Value().Get();
+    calls_ = Move(calls.Value());
     return receiver;
 }
 
@@ -759,7 +813,7 @@ void NetClientHost::DetachWorld(GameInstance& game, World& world) noexcept {
     }
 
     world_ = nullptr;
-    receiver_ = nullptr;
+    ReleaseReceiver();
     if (openingWorld_ || leftByGame_) {
         return;
     }
@@ -801,6 +855,10 @@ void NetClientHost::CloseSession(NetCloseReason reason, StringView text) noexcep
         closing_ = true;
         closeReason_ = reason;
         (void)closeText_.TryAssign(text);
+        if (calls_) {
+            calls_->Close();
+        }
+
         session_->Disconnect(reason, text);
     }
 }

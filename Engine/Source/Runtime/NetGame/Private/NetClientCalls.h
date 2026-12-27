@@ -1,0 +1,80 @@
+#pragma once
+
+#include "NetRpcDropLog.h"
+
+#include <Core/Result.h>
+#include <NetBase/NetTick.h>
+#include <NetReplication/NetClientRpcs.h>
+#include <NetTransport/NetProtocol.h>
+#include <Object/NetRpcSink.h>
+
+namespace rocks {
+class World;
+} // namespace rocks
+
+namespace rocks::net {
+
+class NetSessionClient;
+class NetWorldReceiver;
+
+// 클라이언트 World에서 부른 RPC를 받아 서버로 보낸다(Docs/Design/GameNetworking 8.11·8.16절).
+// NetClientHost가 World를 붙일 때 만들고, 세션이나 World가 없어지기 전에 없앤다.
+//
+// 사용 예:
+//   auto calls = UniquePtr<NetClientCalls>::TryMake(NetAllocator(), world, receiver, session, tick,
+//   desc); if (auto attached = calls.Value()->TryAttach(); !attached) { return attached; }
+//   ...
+//   calls->SetStarted();            // PlayerStart를 받으면
+//   calls->BeginPass(settings);     // 송신 단계마다, 세션의 송신 앞에
+//   if (calls->Failure() != NetCloseReason::None) { /* 그 까닭으로 닫는다 */ }
+class NetClientCalls final : public NetRpcSink {
+public:
+    // 모두 이것보다 오래 산다. tick은 이쪽의 지금 tick이다.
+    NetClientCalls(World& world, NetWorldReceiver& receiver, NetSessionClient& session,
+                   const NetTick& tick, const NetClientRpcsDesc& desc) noexcept;
+    ~NetClientCalls();
+
+    // World의 Registry에 건다. 오류: ObjectRegistry::SetNetRpcSink의 것.
+    Result<void> TryAttach() noexcept;
+
+    void SetStarted() noexcept {
+        rpcs_.SetStarted();
+    }
+
+    void BeginPass(const NetRpcSettings& settings) noexcept;
+    bool WriteFrames(NetPacketWriter& packet) noexcept;
+    void OnPacketFate(const NetPacketFate& fate) noexcept;
+
+    // 접속이 닫히기 시작했다. 쌓인 것을 버리고 더 받지 않는다.
+    void Close() noexcept;
+
+    // 신뢰 RPC를 지킬 수 없게 됐으면 접속을 닫을 까닭이다. 아니면 None이다.
+    NetCloseReason Failure() const noexcept;
+
+    const NetClientRpcs& Rpcs() const noexcept {
+        return rpcs_;
+    }
+
+    RpcRoute Route(ObjectHandle object, uint32 rpc) noexcept override;
+    void Submit(ObjectHandle object, uint32 rpc,
+                Span<const void* const> arguments) noexcept override;
+    void Fail(ObjectHandle object, uint32 rpc, ErrorCode error) noexcept override;
+    uint64 ServerTick() const noexcept override;
+
+private:
+    NetStatBlock& Stats() noexcept;
+    void Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop) noexcept;
+    // 소유한 객체의 OwnerClient RPC는 이쪽에서 바로 돈다.
+    NetRpcDrop CheckLocal(ObjectHandle object) const noexcept;
+
+    World& world_;
+    NetWorldReceiver& receiver_;
+    NetSessionClient& session_;
+    const NetTick& tick_;
+    NetClientRpcs rpcs_;
+    NetRpcDropLog log_;
+    // 메모리가 없어 신뢰 RPC를 넣지 못했다.
+    bool lostReliable_ = false;
+};
+
+} // namespace rocks::net

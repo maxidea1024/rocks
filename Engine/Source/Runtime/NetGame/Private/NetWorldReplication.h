@@ -107,6 +107,11 @@ public:
         return replication_;
     }
 
+    // 레벨에 저장된 객체의 이름이다. RPC 인자가 쓴다.
+    NetPlacedDirectory& Placed() noexcept {
+        return placed_;
+    }
+
     const NetReplicatedTypes& Types() const noexcept {
         return types_;
     }

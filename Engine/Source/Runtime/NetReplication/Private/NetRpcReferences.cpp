@@ -191,7 +191,7 @@ Result<NetObjectReference> NetRpcReceivedReferences::ReadObject(NetBitReader& re
             return Read::Success(NetObjectReference{});
         }
 
-        const auto resolved = Resolve(token.Value().token.Placed());
+        auto resolved = Resolve(token.Value().token.Placed());
         if (!resolved) {
             return resolved;
         }
@@ -264,7 +264,7 @@ Result<TypeId> NetRpcReceivedReferences::ReadClass(NetBitReader& reader) noexcep
 }
 
 Result<void> NetRpcReceivedReferences::CheckClass(TypeId type, TypeId base) noexcept {
-    const auto checked = CheckClassTarget(*registry_, access_, type, base);
+    auto checked = CheckClassTarget(*registry_, access_, type, base);
     if (checked || IsTransient(checked.Error())) {
         return checked;
     }

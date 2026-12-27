@@ -189,6 +189,7 @@ private:
     void Tick(GameInstance& game) noexcept;
 
     static Result<void> RunReceive(World& world, const TickContext& context, void* user) noexcept;
+    static Result<void> RunStepBegin(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunSend(World& world, const TickContext& context, void* user) noexcept;
 
     void FinishClient(GameInstance& game) noexcept;

@@ -647,6 +647,12 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
 
             for (uint32 step = 0; step < lastStep_.fixedSteps; ++step) {
                 fixed.fixedStepIndex = lastStep_.firstFixedStepIndex + step;
+                // 네트워크가 스텝을 시작한다(44.2절 ERD171): 받은 요청을 스크립트보다 먼저 돌린다.
+                auto begun = RunEngineStage(EngineStage::NetStepBegin, phase, fixed);
+                if (!begun && outcome) {
+                    outcome = Move(begun);
+                }
+
                 // 그 스텝의 사용자 Fixed hook 앞 스크립트 고정 재개(15.4절 ERD102).
                 auto resumed = RunEngineStage(EngineStage::ScriptFixedResume, phase, fixed);
                 if (!resumed && outcome) {

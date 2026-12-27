@@ -441,8 +441,9 @@ TEST(WorldScriptStage_RunInDocumentedOrder) {
     REQUIRE(world.Shutdown());
 }
 
-// 네트워크 자리 둘(44.2절 ERD171): 수신은 입력보다도 앞, 송신은 레벨 편입 뒤 맨 끝이다. 고정 스텝
-// 수와 무관하게 프레임에 한 번이고 pause 중과 BeginPlay 전에도 돈다. 수신이 실패해도 뒤 자리는
+// 네트워크 자리 셋(44.2절 ERD171): 수신은 입력보다도 앞, 송신은 레벨 편입 뒤 맨 끝이다. 둘은 고정
+// 스텝 수와 무관하게 프레임에 한 번이고 pause 중과 BeginPlay 전에도 돈다. 스텝 시작(N)은 고정
+// 스텝마다 스크립트의 고정 재개보다도 앞이고, 스텝이 없으면 돌지 않는다. 수신이 실패해도 뒤 자리는
 // 돌고 프레임 결과는 그 실패다. 수신에서 Spawn한 Actor는 같은 프레임에 시작한다.
 TEST(WorldScriptStage_NetworkStagesFrameTheTick) {
     Fixture fixture;
@@ -460,6 +461,19 @@ TEST(WorldScriptStage_NetworkStagesFrameTheTick) {
     char send = 'O';
     REQUIRE(world.SetEngineStage(EngineStage::LevelStreaming, record, &streaming));
     REQUIRE(world.SetEngineStage(EngineStage::NetSend, record, &send));
+    struct StepSeen {
+        TickContext context;
+        bool fails = false;
+    } step;
+    REQUIRE(world.SetEngineStage(
+        EngineStage::NetStepBegin,
+        [](World&, const TickContext& context, void* user) noexcept {
+            auto& seen = *static_cast<StepSeen*>(user);
+            seen.context = context;
+            Record('N', seen.fails ? 'x' : Mark(context));
+            return seen.fails ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
+        },
+        &step));
     TickPhase receivePhase = TickPhase::Physics;
     REQUIRE(world.SetEngineStage(
         EngineStage::NetReceive,
@@ -483,17 +497,19 @@ TEST(WorldScriptStage_NetworkStagesFrameTheTick) {
     // BeginPlay 전.
     ResetLog();
     REQUIRE(world.Tick(Frame));
-    CHECK(LogIs("T!I!X!P!R!E!L!O!"));
+    CHECK(LogIs("T!I!N!X!P!R!E!L!O!"));
     CHECK(receivePhase == TickPhase::PrePhysics);
+    CHECK(step.context.phase == TickPhase::Physics && step.context.deltaSeconds == Frame);
 
     REQUIRE(world.BeginPlay());
     control.spawnOnInput = 'A';
     ResetLog();
     REQUIRE(world.Tick(Frame));
-    CHECK(LogIs("T!I!AsAuX!P!R!AlE!L!O!"));
+    CHECK(LogIs("T!I!AsAuN!X!P!R!AlE!L!O!"));
     ResetLog();
     REQUIRE(world.Tick(3.0 * Frame));
-    CHECK(LogIs("T!I!AuX!X!X!P!R!AlE!L!O!"));
+    CHECK(LogIs("T!I!AuN!X!N!X!N!X!P!R!AlE!L!O!"));
+    CHECK(step.context.fixedStepIndex == 4 && step.context.fixedStepCount == 3);
     ResetLog();
     REQUIRE(world.Tick(Frame * 0.25));
     CHECK(LogIs("T!I!AuP!R!AlE!L!O!"));
@@ -508,13 +524,21 @@ TEST(WorldScriptStage_NetworkStagesFrameTheTick) {
     control.failInput = true;
     ResetLog();
     CHECK(world.Tick(Frame).Error() == ErrorCode::NotReady);
-    CHECK(LogIs("TxIxAuX!P!R!AlE!L!O!"));
+    CHECK(LogIs("TxIxAuN!X!P!R!AlE!L!O!"));
     control.failInput = false;
+
+    // 스텝 시작이 실패해도 그 스텝은 그대로 돈다.
+    step.fails = true;
+    ResetLog();
+    CHECK(world.Tick(Frame).Error() == ErrorCode::Busy);
+    CHECK(LogIs("T!I!AuNxX!P!R!AlE!L!O!"));
+    step.fails = false;
 
     String text(fixture.allocator);
     REQUIRE(world.DumpTickGraph(text));
     CHECK(Has(text, "[engine stage NetReceive before script input registered]"));
     CHECK(Has(text, "[engine stage NetSend after level streaming registered]"));
+    CHECK(Has(text, "[engine stage NetStepBegin first in each fixed step registered]"));
     REQUIRE(world.Shutdown());
 }
 

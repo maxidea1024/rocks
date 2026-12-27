@@ -44,7 +44,7 @@ enum class NetViolation : uint8 {
     UnknownFrame = 1,     // 모르는 종류
     InvalidAck = 2,       // 보내지 않은 번호를 받았다고 한다
     ProtocolMismatch = 3, // Open frame의 프로토콜 번호나 receiverIndex가 틀리다
-    ClientRejected = 4,   // NetConnectionClient가 거절했다. 둘째 값은 frame 종류
+    ClientRejected = 4,   // 위 계층이 거절했다. 둘째 값은 frame 종류
     InvalidMessage = 5,   // 신뢰 메시지의 규칙을 어겼다
 };
 
@@ -155,6 +155,14 @@ public:
     // 기다린다. 메시지를 보낼 수 없는 연결(열리지 않았거나 닫는 중)이면 둘 다 0이다.
     //   if (writer.View().Size() > connection.MessageRoom().now) { return; } // 다음 송신에 다시
     NetMessageRoom MessageRoom() const noexcept;
+
+    // 위 계층이 받은 frame의 일부가 규칙에 어긋났음을 센다. 나머지는 쓸 수 있을 때 Rejected 대신
+    // 부른다. Rejected는 패킷을 ACK하지 않으므로 상대가 같은 신뢰 항목을 다시 보내고 또 위반이
+    // 된다. 한도를 넘으면 ProtocolViolation으로 닫는다. detail은 frame 종류다. 콜백 안에서 불러도
+    // 된다.
+    void ReportClientViolation(uint32 detail) noexcept {
+        ReportViolation(NetViolation::ClientRejected, detail);
+    }
 
     // 다음에 보낼 패킷의 번호다. NetPacketFate::number가 이보다 작으면 지금보다 전에 보낸 것이다.
     uint64 NextPacketNumber() const noexcept {

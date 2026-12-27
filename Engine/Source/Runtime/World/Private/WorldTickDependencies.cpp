@@ -107,6 +107,8 @@ const char* EngineStageName(EngineStage stage) noexcept {
         return "NetReceive";
     case EngineStage::NetSend:
         return "NetSend";
+    case EngineStage::NetStepBegin:
+        return "NetStepBegin";
     case EngineStage::Count:
         break;
     }
@@ -776,7 +778,8 @@ Result<void> World::RunEngineStage(EngineStage stage, TickPhase phase,
     context.frameIndex = frame.frameIndex;
     context.paused = frame.paused;
     // 고정 스텝마다의 자리는 그 스텝 번호를 받는다(사용자 Fixed hook과 같다 — 15.4절).
-    if (stage == EngineStage::PhysicsSimulate || stage == EngineStage::ScriptFixedResume) {
+    if (stage == EngineStage::PhysicsSimulate || stage == EngineStage::ScriptFixedResume ||
+        stage == EngineStage::NetStepBegin) {
         context.fixedStepIndex = frame.fixedStepIndex;
         context.fixedStepCount = frame.fixedStepCount;
     }
@@ -821,7 +824,8 @@ bool StageRunsAtStart(EngineStage stage) noexcept {
     return stage == EngineStage::Timers || stage == EngineStage::TickableSubsystems ||
            stage == EngineStage::CameraUpdate || stage == EngineStage::ScriptInput ||
            stage == EngineStage::ScriptFixedResume || stage == EngineStage::ScriptResume ||
-           stage == EngineStage::CrowdUpdate || stage == EngineStage::NetReceive;
+           stage == EngineStage::CrowdUpdate || stage == EngineStage::NetReceive ||
+           stage == EngineStage::NetStepBegin;
 }
 
 // 덤프에 쓰는 자리 설명이다(15.4절).
@@ -843,6 +847,8 @@ const char* StagePlace(EngineStage stage, bool atStart) noexcept {
         return "before script input";
     case EngineStage::NetSend:
         return "after level streaming";
+    case EngineStage::NetStepBegin:
+        return "first in each fixed step";
     default:
         return atStart ? "at start" : "at end";
     }
@@ -863,6 +869,7 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
     case EngineStage::ScriptInput:
     case EngineStage::CrowdUpdate:
         return phase == TickPhase::PrePhysics;
+    case EngineStage::NetStepBegin:
     case EngineStage::ScriptFixedResume:
         return phase == TickPhase::Physics;
     case EngineStage::ScriptResume:

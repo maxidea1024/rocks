@@ -10,6 +10,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetClientRpcs.h>
+#include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetRpcStats.h>
 #include <NetReplication/NetStateText.h>
 

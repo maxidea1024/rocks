@@ -102,6 +102,45 @@ constinit CVar<int32> AssetWaitWarnVar =
               "still loading.")
         .Range(0, 3'600'000)
         .Clamp();
+constinit CVar<double> RpcRateVar =
+    cvar::Var("net.rpc.default_rate", Defaults.rpc.defaultRate)
+        .Help("Calls per second of a Server RPC that does not say its own NetRateLimit. A client "
+              "drops the calls beyond it; a server delays the reliable ones and drops the others.")
+        .Range(0.1, 100'000.0)
+        .Clamp();
+constinit CVar<int32> RpcBurstVar =
+    cvar::Var("net.rpc.default_burst", static_cast<int32>(Defaults.rpc.defaultBurst))
+        .Help("Calls of such an RPC that may come at once.")
+        .Range(1, 1'000'000)
+        .Clamp();
+constinit CVar<double> RpcMaxPerSecondVar =
+    cvar::Var("net.rpc.max_per_second", Defaults.rpc.maxPerSecond)
+        .Help("RPC calls per second that one client may send. Twice as many may come at once.")
+        .Range(1.0, 1'000'000.0)
+        .Clamp();
+constinit CVar<double> RpcMaxBytesVar =
+    cvar::Var("net.rpc.max_bytes_per_second", Defaults.rpc.maxBytesPerSecond)
+        .Help("Bytes of RPC calls per second that one client may send. Twice as many may come at "
+              "once.")
+        .Range(64.0, 100'000'000.0)
+        .Clamp();
+constinit CVar<double> RpcFloodFactorVar =
+    cvar::Var("net.rpc.flood_factor", Defaults.rpc.floodFactor)
+        .Help("A server removes a client that sends this many times more RPC calls than a limit "
+              "allows, two seconds in a row.")
+        .Range(1.0, 1000.0)
+        .Clamp();
+constinit CVar<int32> RpcMaxPendingBytesVar =
+    cvar::Var("net.rpc.max_pending_bytes", static_cast<int32>(Defaults.rpc.maxPendingBytes))
+        .Help("Bytes of reliable RPC calls that may wait for the other side. A connection that "
+              "needs more is closed.")
+        .Range(1024, 64 * 1024 * 1024)
+        .Clamp();
+constinit CVar<int32> RpcUnreliableLifeVar =
+    cvar::Var("net.rpc.unreliable_life", static_cast<int32>(Defaults.rpc.unreliableLife))
+        .Help("Send passes that an unreliable RPC call waits for room before it is dropped.")
+        .Range(1, 1000)
+        .Clamp();
 constinit CVar<bool> RecordGuardsVar =
     cvar::Var("net.debug.record_guards", false)
         .Help("Mark the length of every replicated record so that a serializer that reads less or "
@@ -147,6 +186,12 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
         ConnectVar, StartTimeoutVar, ServerStartTimeoutVar, OverlayVar, MaxObjectsVar, MaxGroupsVar,
         MaxTokensVar, SkipUntouchedVar, MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar,
         ChecksumVar, VerifyDirtyVar, WarnClientWriteVar, LogApplyVar, FieldStatsVar);
+    if (registered) {
+        registered =
+            context.Register(RpcRateVar, RpcBurstVar, RpcMaxPerSecondVar, RpcMaxBytesVar,
+                             RpcFloodFactorVar, RpcMaxPendingBytesVar, RpcUnreliableLifeVar);
+    }
+
     if (!registered) {
         return registered;
     }
@@ -219,6 +264,13 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.skipUntouched = SkipUntouchedVar.Get();
     settings.maxNewNames = static_cast<uint32>(MaxNewNamesVar.Get());
     settings.assetWaitWarnMs = static_cast<uint32>(AssetWaitWarnVar.Get());
+    settings.rpc.defaultRate = RpcRateVar.Get();
+    settings.rpc.defaultBurst = static_cast<uint32>(RpcBurstVar.Get());
+    settings.rpc.maxPerSecond = RpcMaxPerSecondVar.Get();
+    settings.rpc.maxBytesPerSecond = RpcMaxBytesVar.Get();
+    settings.rpc.floodFactor = RpcFloodFactorVar.Get();
+    settings.rpc.maxPendingBytes = static_cast<uint32>(RpcMaxPendingBytesVar.Get());
+    settings.rpc.unreliableLife = static_cast<uint32>(RpcUnreliableLifeVar.Get());
     return settings;
 }
 
