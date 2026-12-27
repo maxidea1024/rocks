@@ -490,6 +490,43 @@ TEST(UiWorld_StillMouseFollowsMovingWorldWidgets) {
     CHECK(!bench.IsHovered(panel));
 }
 
+// 왼쪽 위젯 단추의 왼쪽 자리와 끌기 문턱을 넘는 이동이다(둘 다 단추 안).
+constexpr float TouchHoverLeft = 21;
+constexpr float TouchHoverSlide = 8;
+
+// 손가락의 hover는 그 손가락이 가리키는 위젯에만 있다(Docs/Design/UiToolkit 20.18절).
+TEST(UiWorld_TouchHoverMovesBetweenWorldWidgets) {
+    HardwareBench bench;
+    REQUIRE(bench.ready);
+    InteractionBench::Panel left, right;
+    REQUIRE(bench.MakeHardwarePanel(25, left) && bench.MakeHardwarePanel(-25, right));
+    // Precise 단추는 문턱을 넘어 움직이면 누름을 놓는다. 그 뒤 이동은 손가락 아래 위젯으로 간다.
+    REQUIRE(bench.Edit<ButtonWidget>(left.button, [](ButtonWidget& button) noexcept {
+        return button.SetInputMethods(ButtonClickMethod::DownAndUp, ButtonClickMethod::Precise,
+                                      ButtonPressMethod::DownAndUp);
+    }));
+    (void)bench.Send(input::InputEvent::TouchBegan(0, TouchHoverLeft, 40));
+    CHECK(bench.IsHovered(left) && !bench.IsHovered(right));
+    (void)bench.Send(input::InputEvent::TouchMoved(0, TouchHoverLeft + TouchHoverSlide, 40));
+    CHECK(bench.IsHovered(left));
+    (void)bench.Send(input::InputEvent::TouchMoved(0, 75, 40));
+    CHECK(!bench.IsHovered(left) && bench.IsHovered(right));
+    (void)bench.Send(input::InputEvent::TouchEnded(0, 75, 40));
+    CHECK(!bench.IsHovered(left) && !bench.IsHovered(right) && left.clicks == 0);
+
+    // 잡고 있는 동안 가리킬 수 없게 된 위젯이 누름을 놓으면 뗌이 오지 않는다. hover도 남지 않는다.
+    (void)bench.Send(input::InputEvent::TouchBegan(0, TouchHoverLeft, 40));
+    REQUIRE(bench.IsHovered(left));
+    REQUIRE(
+        bench.Edit<WorldWidgetComponent>(left.component, [](WorldWidgetComponent& widget) noexcept {
+            widget.SetReceiveHardwareInput(false);
+            return Result<void>::Success();
+        }));
+    (void)bench.Send(input::InputEvent::TouchMoved(0, TouchHoverLeft + TouchHoverSlide, 40));
+    (void)bench.Send(input::InputEvent::TouchEnded(0, TouchHoverLeft + TouchHoverSlide, 40));
+    CHECK(!bench.IsHovered(left));
+}
+
 TEST(UiWorld_TouchesAndPlayersPressWorldWidgetsApart) {
     HardwareBench bench;
     REQUIRE(bench.ready);
