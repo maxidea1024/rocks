@@ -449,8 +449,15 @@ TEST(FullBodyIk_ClampsItsSettings) {
          [](BodyRig& rig) noexcept { rig.settings.pullChainAlpha = 1.0f; }},
         {[](BodyRig& rig) noexcept { rig.settings.pullChainAlpha = -1.0f; },
          [](BodyRig& rig) noexcept { rig.settings.pullChainAlpha = 0.0f; }},
-        {[](BodyRig& rig) noexcept { rig.settings.maxAngle = 400.0f; },
-         [](BodyRig& rig) noexcept { rig.settings.maxAngle = 45.0f; }},
+        // 가벼운 막대는 한 번에 크게 돈다.
+        {[](BodyRig& rig) noexcept {
+             rig.settings.massMultiplier = 0.02f;
+             rig.settings.maxAngle = 400.0f;
+         },
+         [](BodyRig& rig) noexcept {
+             rig.settings.massMultiplier = 0.02f;
+             rig.settings.maxAngle = 45.0f;
+         }},
         {[](BodyRig& rig) noexcept { rig.settings.overRelaxation = 0.1f; },
          [](BodyRig& rig) noexcept { rig.settings.overRelaxation = 1.0f; }},
         {[](BodyRig& rig) noexcept { rig.settings.overRelaxation = 9.0f; },
@@ -490,6 +497,19 @@ TEST(FullBodyIk_ClampsItsSettings) {
              elbow.limitX = {FullBodyIkLimitMode::Limited, 0.0f, 0.0f};
              elbow.limitY = {FullBodyIkLimitMode::Limited, -180.0f, 10.0f};
              elbow.limitZ = {FullBodyIkLimitMode::Limited, -10.0f, 180.0f};
+         }},
+        // 범위는 언제나 0도를 품는다.
+        {[](BodyRig& rig) noexcept {
+             rig.BoneSettings(BodyBone::LeftLowerArm).limitX = {FullBodyIkLimitMode::Limited, 30.0f,
+                                                                60.0f};
+             rig.BoneSettings(BodyBone::RightLowerArm).limitX = {FullBodyIkLimitMode::Limited,
+                                                                 -60.0f, -30.0f};
+         },
+         [](BodyRig& rig) noexcept {
+             rig.BoneSettings(BodyBone::LeftLowerArm).limitX = {FullBodyIkLimitMode::Limited, 0.0f,
+                                                                60.0f};
+             rig.BoneSettings(BodyBone::RightLowerArm).limitX = {FullBodyIkLimitMode::Limited,
+                                                                 -60.0f, 0.0f};
          }},
     };
     for (const Pair& pair : pairs) {
@@ -742,6 +762,11 @@ TEST(FullBodyIk_ReportsWhatItSkips) {
               bone.limitY.maximum = platform::PlatformMath::Infinity<float>();
               CHECK(settings.bones.TryPushBack(bone));
           }) == IkBindIssue::InvalidSetting);
+    CHECK(reportOf([&rig](FullBodyIkSettings& settings) noexcept {
+              FullBodyIkBone bone;
+              bone.bone = rig.boneNames[BodyBone::LeftLowerArm];
+              CHECK(settings.bones.TryPushBack(bone));
+          }) == IkBindIssue::None);
     // 목표의 끝 본과 사슬 밖의 본에는 관절이 없다.
     for (const uint32 unused : {uint32{BodyBone::LeftHand}, uint32{BodyBone::Head}}) {
         CHECK(reportOf([&rig, unused](FullBodyIkSettings& settings) noexcept {
