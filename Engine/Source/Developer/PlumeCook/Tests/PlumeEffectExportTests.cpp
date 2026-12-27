@@ -441,6 +441,38 @@ TEST(PlumeExport_WorldObjectErrors) {
     handler.Reset();
 }
 
+// SetWorldObject 할당 실패는 OutOfMemory이고(Warning 한 줄) 목록을 그대로 둔다: 새 이름은 값이 없고
+// 모으지 않으며, 할당이 돌아오면 같은 호출이 성공한다(9.15.11절).
+TEST(PlumeExport_WorldObjectOutOfMemory) {
+    CookLoadRig rig;
+    REQUIRE(rig.StartAssets(false, false, false, true) && rig.StartWorld());
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    RootRef<PlumeFixtureExportHandler> handler = NewHandler(rig);
+    const ObjectHandle component = rig.Spawn(ExportSystem());
+    Settle(rig);
+    REQUIRE(rig.IsActive(component));
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        rig.allocator.failing = true;
+        const ErrorCode failed = effect.SetWorldObject(HandlerName, handler.Handle()).Error();
+        rig.allocator.failing = false;
+        CHECK(failed == ErrorCode::OutOfMemory);
+        CHECK(effect.GetWorldObject(HandlerName).Value().IsNull());
+    });
+    CHECK(logs.Count(LogLevel::Warning, NotSetWarning) == 1);
+    Frames(rig, SteadyFrames);
+    CHECK(Read(rig, handler.Handle()).calls == 0);
+
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        REQUIRE(effect.SetWorldObject(HandlerName, handler.Handle()).IsOk());
+        CHECK(effect.GetWorldObject(HandlerName).Value() == handler.Handle());
+    });
+    REQUIRE(rig.Tick());
+    CHECK(Read(rig, handler.Handle()).calls == 1);
+    Discard(rig, handler.Handle());
+    handler.Reset();
+}
+
 // 지워진 handler를 가리킨 채 효과가 돌면 handler마다 경고 한 번이다. interface 없는 World 객체(효과
 // 컴포넌트 자신)도 handler마다 경고 한 번이다.
 TEST(PlumeExport_WorldBadHandlers) {

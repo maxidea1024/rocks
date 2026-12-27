@@ -10,6 +10,8 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -284,6 +286,28 @@ inline void FillFloatDefaults(FloatArrayPort& port) noexcept {
         Need(port.values.TryPushBack(value).IsOk(), "array port default value failed");
     }
 }
+
+// 시험이 켜는 동안 모든 할당을 OutOfMemory로 돌려주는 allocator다(그 밖에는 SystemAllocator에
+// 맡긴다). 할당 실패 시험이 한 호출 둘레에서만 켠다.
+class CookLoadAllocator final : public Allocator {
+public:
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        if (failing) {
+            return Result<void*>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return inner_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner_.Deallocate(address);
+    }
+
+    bool failing = false;
+
+private:
+    SystemAllocator inner_;
+};
 
 // 쿠킹 시스템 매니페스트·로더·AssetManager·World다. 파괴 순서: World(loader가 항목을 놓는다) →
 // AssetManager Shutdown → AssetManager.
@@ -589,7 +613,7 @@ struct CookLoadRig {
         return false;
     }
 
-    SystemAllocator allocator;
+    CookLoadAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
     TypeRegistrationToken actorToken{};
