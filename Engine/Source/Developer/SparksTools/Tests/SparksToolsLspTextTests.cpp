@@ -1,8 +1,9 @@
 #include "../Private/LspText.h"
 #include "SparksToolsLspTestSupport.h"
 
-// `file` URI와 경로의 변환 시험이다(Docs/Design/SparksTools.ko.md 10.6절): 드라이브 경로, 네트워크
-// 경로(`//서버/공유/…`), 받지 않는 URI, 네트워크 폴더를 작업 공간으로 연 서버.
+// `file` URI와 경로의 변환 시험이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.6절):
+// 드라이브 경로, 네트워크 경로(`//서버/공유/…`), 받지 않는 URI, 네트워크 폴더를 작업 공간으로 연
+// 서버.
 using namespace rocks;
 namespace sparks_tools_lsp_text_tests_file {
 

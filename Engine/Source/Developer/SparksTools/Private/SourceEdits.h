@@ -6,9 +6,10 @@
 #include <Core/Text/StringView.h>
 #include <SparksCompiler/Compilation.h>
 
-// `.spark` 원문에 줄을 넣는 편집의 공용 계산이다(빠른 수정 — Docs/Design/SparksTools.ko.md 11.7절,
-// 레벨 스크립트 편집 — Docs/Design/SparksLevelScriptCommands.ko.md). 위치는 원문의 byte 위치이고
-// contentBegin은 BOM 뒤 첫 자리(SourceFile::ContentBegin)다.
+// `.spark` 원문에 줄을 넣는 편집의 공용 계산이다(빠른 수정 —
+// Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.7절, 레벨 스크립트 편집 —
+// Docs/Design/SparksLevelScriptCommands.ko.md). 위치는 원문의 byte 위치이고 contentBegin은 BOM 뒤
+// 첫 자리(SourceFile::ContentBegin)다.
 namespace rocks::sparks::tools::detail {
 
 // offset이 있는 줄의 시작이다.

@@ -2,8 +2,8 @@
 #include "LspServer.h"
 #include "SourceEdits.h"
 
-// 빠른 수정 편집 생성기다(Docs/Design/SparksTools.ko.md 11.7절 표 Q1–Q10). 진단 문구를 해석하지
-// 않고 진단의 코드·위치와 그 컴파일의 구문 트리·심볼·타입으로 편집을 만든다.
+// 빠른 수정 편집 생성기다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.7절 표 Q1–Q10). 진단
+// 문구를 해석하지 않고 진단의 코드·위치와 그 컴파일의 구문 트리·심볼·타입으로 편집을 만든다.
 namespace rocks::sparks::tools::detail {
 
 namespace {

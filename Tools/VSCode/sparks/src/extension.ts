@@ -1,4 +1,4 @@
-// Sparks VS Code 확장 진입점(Docs/Design/SparksTools.ko.md 12절): 언어 등록·문법은 manifest가, 서버 수명은
+// Sparks VS Code 확장 진입점(Docs/Design/SparksTools/08-VSCodeExtension.ko.md 12절): 언어 등록·문법은 manifest가, 서버 수명은
 // ServerController가 맡고, 디버거는 debugging.ts다.
 
 import * as vscode from "vscode";

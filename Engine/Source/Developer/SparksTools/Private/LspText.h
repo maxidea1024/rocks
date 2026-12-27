@@ -5,7 +5,7 @@
 #include <Core/Text/StringView.h>
 #include <SparksCompiler/Source.h>
 
-// 언어 서버의 위치·URI 변환이다(Docs/Design/SparksTools.ko.md 10.6절).
+// 언어 서버의 위치·URI 변환이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.6절).
 namespace rocks::sparks::tools::detail {
 
 // LSP 위치(0부터 센 줄, UTF-16 code unit 열)다.
@@ -22,9 +22,9 @@ uint32 LspUtf16Units(StringView bytes) noexcept;
 // BOM 뒤부터 센다.
 LspPosition LspPositionOf(const SourceFile& file, uint32 offset) noexcept;
 
-// LspPositionOf의 역이다(Docs/Design/SparksTools.ko.md 11.2절): 줄이 줄 수 이상이면 원문 끝, 열이
-// 줄 끝을 넘으면 줄 끝(LF 앞, CRLF면 CR 앞 — 외톨이 CR은 줄 안의 글자), 서로게이트 쌍 가운데면 그
-// 글자의 시작. 1줄은 BOM 뒤부터 센다.
+// LspPositionOf의 역이다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.2절): 줄이 줄 수
+// 이상이면 원문 끝, 열이 줄 끝을 넘으면 줄 끝(LF 앞, CRLF면 CR 앞 — 외톨이 CR은 줄 안의 글자),
+// 서로게이트 쌍 가운데면 그 글자의 시작. 1줄은 BOM 뒤부터 센다.
 uint32 LspOffsetOf(const SourceFile& file, LspPosition position) noexcept;
 
 // `file` URI를 경로(`/` 구분, Windows 드라이브 `c:/…`, 네트워크 경로 `//서버/공유/…`)로 바꿔 path에

@@ -13,7 +13,7 @@
 #include "Workspace.h"
 
 // 언어 서버의 수명·문서 저장소·분석·진단 발행·요청
-// 분기다(Docs/Design/SparksTools.ko.md 10.3–10.5절).
+// 분기다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.3–10.5절).
 namespace rocks::sparks::tools {
 
 namespace {

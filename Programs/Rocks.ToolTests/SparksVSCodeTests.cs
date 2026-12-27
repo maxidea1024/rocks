@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Rocks.ToolTests;
 
-// Sparks VS Code 확장(Docs/Design/SparksTools.ko.md 12절 LC8g)의 패키징 검사: manifest 필드, 정확한 의존 판과 lock 파일, 문법의
+// Sparks VS Code 확장(Docs/Design/SparksTools/08-VSCodeExtension.ko.md 12절 LC8g)의 패키징 검사: manifest 필드, 정확한 의존 판과 lock 파일, 문법의
 // include·정규식, 빌드 산출물 무시. 문법 키워드와 컴파일러 키워드의 대조는 C++ 시험(SparksToolsVSCodeTests)이 한다.
 internal static class SparksVSCodeTests
 {

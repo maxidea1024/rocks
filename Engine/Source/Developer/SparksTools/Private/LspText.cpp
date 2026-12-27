@@ -3,7 +3,7 @@
 #include <Platform/Path.h>
 #include "LspText.h"
 
-// 언어 서버의 위치·URI 변환이다(Docs/Design/SparksTools.ko.md 10.6절).
+// 언어 서버의 위치·URI 변환이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.6절).
 namespace rocks::sparks::tools::detail {
 
 namespace {

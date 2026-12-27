@@ -1,4 +1,4 @@
-// 언어 서버 수명(Docs/Design/SparksTools.ko.md 12.3절·12.3.1절): 원본 찾기 → 칸 복사 → 실행, 원본이 바뀌면 새 칸으로 교체.
+// 언어 서버 수명(Docs/Design/SparksTools/08-VSCodeExtension.ko.md 12.3절·12.3.1절): 원본 찾기 → 칸 복사 → 실행, 원본이 바뀌면 새 칸으로 교체.
 // 시작·교체·다시 시작은 한 줄로 이어 실행한다(동시에 둘이 돌지 않게).
 
 import * as path from "path";

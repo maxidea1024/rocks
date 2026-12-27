@@ -1,6 +1,6 @@
 # Sparks VS Code 확장
 
-Sparks(`.spark`) 언어 등록·문법 강조와 언어 서버 `sparks-lsp`(진단·의미 강조·자동완성·hover·정의 이동·빠른 수정·서식)·디버거 연결이다. 저장소 안 개발용이며 마켓에 올리지 않는다. 설계는 [Docs/Design/SparksTools.ko.md](../../../Docs/Design/SparksTools.ko.md) 12절.
+Sparks(`.spark`) 언어 등록·문법 강조와 언어 서버 `sparks-lsp`(진단·의미 강조·자동완성·hover·정의 이동·빠른 수정·서식)·디버거 연결이다. 저장소 안 개발용이며 마켓에 올리지 않는다. 설계는 [Docs/Design/SparksTools/08-VSCodeExtension.ko.md](../../../Docs/Design/SparksTools/08-VSCodeExtension.ko.md) 12절.
 
 ## 준비
 
