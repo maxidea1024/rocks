@@ -4,8 +4,8 @@
 
 // 검사가 끝난 타입 표만 읽는 타입 판정이다(Docs/Design/SparksLanguage 3.3절 "비교", 3.8절 원소
 // 조건). 타입 검사(TypeChecker)와 공개 질의(Compilation::MemberAvailable — 자동완성, Docs/Design/
-// SparksTools.ko.md 11.6절)가 같은 판정을 쓰도록 둘이 함께 부른다. 타입을 새로 만들지 않으므로
-// 결과 표만 있으면 된다.
+// SparksTools/07-EditorFeatures.ko.md 11.6절)가 같은 판정을 쓰도록 둘이 함께 부른다. 타입을 새로
+// 만들지 않으므로 결과 표만 있으면 된다.
 
 namespace rocks::sparks::detail {
 

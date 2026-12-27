@@ -629,6 +629,10 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
             out_.cvars[at].classIndex = index;
         }
 
+        if (!AppendEditorButtons(node, index)) {
+            return NoBytecodeIndex;
+        }
+
         emitted[position] = index;
         return index;
     };
@@ -684,6 +688,33 @@ bool BytecodeEncoder::AddEditRange(uint32 symbol, uint32 module, uint32 declarat
     if (auto pushed = table.TryPushBack(range); !pushed) {
         Fail(pushed.Error());
         return false;
+    }
+
+    return true;
+}
+
+bool BytecodeEncoder::AppendEditorButtons(uint32 node, uint32 index) noexcept {
+    const SyntaxTree& tree = c_.trees_[module_];
+    const uint32 members = tree.Child(node, 4);
+    for (const uint32 member : members == NoNode ? Span<const uint32>() : tree.Children(members)) {
+        if (tree.Node(member).kind != SyntaxKind::Function ||
+            !checker_.HasAttribute(module_, member, "editorButton")) {
+            continue;
+        }
+
+        const uint32 method = c_.NodeSymbol(module_, tree.Child(member, 2));
+        const uint32* body = method == NoSymbol ? nullptr : functionIndex_.Find(uint64(method));
+        if (body == nullptr) {
+            return Fail(ErrorCode::InvalidArgument); // 검사를 통과한 메서드다(계약 위반)
+        }
+
+        BytecodeEditorButton button;
+        button.classIndex = index;
+        button.function = *body;
+        button.id = method < c_.symbolIds_.Size() ? c_.symbolIds_[method] : BytecodeStableId{};
+        if (auto pushed = out_.editorButtons.TryPushBack(button); !pushed) {
+            return Fail(pushed.Error());
+        }
     }
 
     return true;

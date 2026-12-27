@@ -974,6 +974,29 @@ internal static partial class SchemaValidator
                     {
                         ValidateCheat(model, function);
                     }
+
+                    // 세부 패널 버튼(ScriptRuntime 55장 13b-D1)은 고른 객체마다 인자 없이 부르는 클래스 멤버 함수다.
+                    if (function.Spec.Button is not null && (model.IsInterface || function.IsStatic || function.Parameters.Count != 0 || function.Result is not null))
+                    {
+                        throw new MetadataException($"{function.Owner}::{function.Name}: EditorButton needs a non-static class member function without parameters " +
+                            "that returns void or Result<void>", "RMC2719",
+                            "The details panel calls the function on each selected object; declare it as ROCKS_FUNCTION(EditorButton) void Name() noexcept " +
+                            "(on the class, not on an interface).").At(function.Site);
+                    }
+                }
+
+                FunctionModel[] buttons = [.. model.Functions.Where(function => function.Spec.Button is not null)];
+                if (buttons.Length > FunctionRules.MaxEditorButtons)
+                {
+                    throw new MetadataException($"{model.Name}: a class declares at most {FunctionRules.MaxEditorButtons} EditorButton functions", "RMC2719",
+                        "Move some buttons to another class.").At(buttons[FunctionRules.MaxEditorButtons].Site);
+                }
+
+                HashSet<string> buttonNames = new(StringComparer.Ordinal);
+                if (buttons.FirstOrDefault(function => !buttonNames.Add(function.ButtonName)) is { } repeated)
+                {
+                    throw new MetadataException($"{repeated.Owner}::{repeated.Name}: another EditorButton function of the class is also named '{repeated.ButtonName}'",
+                        "RMC2719", "Give one of the functions a different Name or ScriptName.").At(repeated.Site);
                 }
 
                 // 함수 이름(실효 도구 이름)은 클래스와 기반 체인(import 포함 — descriptor)의 함수 사이에서 대소문자 무시로 유일하다(FD2). 필드와는

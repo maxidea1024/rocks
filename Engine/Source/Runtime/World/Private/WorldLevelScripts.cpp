@@ -277,6 +277,10 @@ Result<void> World::CheckSetLevelScript(ObjectHandle level,
         return Out::Failure(ErrorCode::Destroyed);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Setting the level script"); !allowed) {
+        return Out::Failure(allowed.Error());
+    }
+
     const TypeId type = scriptClass.Id();
     if (type == TypeId{}) {
         return Out::Success();
@@ -376,6 +380,10 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 }
 
 Result<void> World::DestroyLevelScript(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
+    if (auto allowed = CheckEditorButtonChange("Destroying a level script"); !allowed) {
+        return allowed;
+    }
+
     if (!CanMutate()) {
         return Result<void>::Failure(state_ == WorldState::Created ? ErrorCode::InvalidArgument
                                                                    : ErrorCode::ShuttingDown);

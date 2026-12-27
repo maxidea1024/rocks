@@ -1,7 +1,7 @@
 #include <Core/Text/StringBuilder.h>
 #include "LspFraming.h"
 
-// 언어 서버의 Content-Length 틀이다(Docs/Design/SparksTools.ko.md 10.2절).
+// 언어 서버의 Content-Length 틀이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.2절).
 namespace rocks::sparks::tools::detail {
 
 namespace {

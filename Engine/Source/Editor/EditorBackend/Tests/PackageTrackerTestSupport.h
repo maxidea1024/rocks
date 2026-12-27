@@ -48,6 +48,13 @@ public:
         }
     }
 
+    // 고칠 수 없는 패키지로 둔다(읽기 전용 파일이나 plugin).
+    void SetReadOnly(AssetId package, bool readOnly) noexcept {
+        if (Entry* entry = Find(package)) {
+            entry->state.readOnly = readOnly;
+        }
+    }
+
     // 닫는다(State가 거짓, SetDirty는 무시).
     void Close(AssetId package) noexcept {
         if (Entry* entry = Find(package)) {

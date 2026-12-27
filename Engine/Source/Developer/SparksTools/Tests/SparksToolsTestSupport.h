@@ -10,8 +10,8 @@
 #include <SparksTools/SparksCommand.h>
 #include <TestSupport/Test.h>
 
-// `sparks` 명령 시험의 공용 준비다(Docs/Design/SparksTools.ko.md 5절·7.3절): 출력 버퍼, 임시 폴더,
-// 경로 표기.
+// `sparks` 명령 시험의 공용 준비다(Docs/Design/SparksTools/02-StagesStructure.ko.md 5절·7.3절):
+// 출력 버퍼, 임시 폴더, 경로 표기.
 namespace rocks::test::sparks_tools {
 
 using namespace rocks::sparks::tools;

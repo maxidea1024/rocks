@@ -2,9 +2,9 @@
 
 #include <SparksCompiler/Lexer.h>
 
-// 언어 서버 자동완성 시험이다(Docs/Design/SparksTools.ko.md 11.6절·11.8절 — LC8f2): 자리마다 후보
-// golden(이름·종류·순위·detail), core 숨김, Unity 별칭, 주석·문자열·선언 이름, `base.`(재정의한
-// 함수 하나 — 개정 32), prefix fuzz(토큰 경계마다 — 결정적), 할당 실패.
+// 언어 서버 자동완성 시험이다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.6절·11.8절 —
+// LC8f2): 자리마다 후보 golden(이름·종류·순위·detail), core 숨김, Unity 별칭, 주석·문자열·선언
+// 이름, `base.`(재정의한 함수 하나 — 개정 32), prefix fuzz(토큰 경계마다 — 결정적), 할당 실패.
 using namespace rocks;
 namespace sparks_tools_lsp_completion_tests_file {
 

@@ -1,8 +1,8 @@
 #include "SparksToolsLspTestSupport.h"
 
-// 언어 서버 빠른 수정 시험이다(Docs/Design/SparksTools.ko.md 11.7절·11.8절 — LC8f3): 코드마다 편집
-// golden(title·범위·새 글자), 편집을 적용한 원문을 다시 분석하면 그 코드 진단이 없다, CRLF 문서,
-// 범위 밖 진단·`context.only`·열지 않은 문서·위치 인자, 할당 실패.
+// 언어 서버 빠른 수정 시험이다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.7절·11.8절 —
+// LC8f3): 코드마다 편집 golden(title·범위·새 글자), 편집을 적용한 원문을 다시 분석하면 그 코드
+// 진단이 없다, CRLF 문서, 범위 밖 진단·`context.only`·열지 않은 문서·위치 인자, 할당 실패.
 using namespace rocks;
 namespace sparks_tools_lsp_code_action_tests_file {
 
