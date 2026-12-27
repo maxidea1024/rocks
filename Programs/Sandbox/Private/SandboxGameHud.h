@@ -13,6 +13,7 @@
 #include <UiFramework/Text/TextShaper.h>
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWindowHost/Services/WindowAccessibility.h>
+#include <UiWindowHost/Services/WindowTextInput.h>
 #include <UiWorld/GameViewportUi.h>
 
 namespace rocks {
@@ -196,6 +197,10 @@ private:
     void UpdateConversation() noexcept;
     // 화면 판독기와 UI 자동화 도구를 잇는다(Docs/Design/UiToolkit 53.14.5절).
     void AttachAccessibility() noexcept;
+    // HUD의 편집 칸을 창의 IME에 잇는다(Docs/Design/UiToolkit 53.18절). 오류: 할당 실패.
+    Result<void> AttachTextInput() noexcept;
+    // IME 연결을 끊는다. 만들던 글자를 확정하므로 Widget을 놓기 전에 부른다.
+    void DetachTextInput() noexcept;
     void UpdateAccessibility() noexcept;
 
     // 띄운 동안 창 기록을 다시 만든 프레임 수와 그때 옮겨 쓴 캐시 판 수다.
@@ -206,6 +211,7 @@ private:
     SandboxViewportHost host_;
     GameViewportUi viewport_;
     SharedPtr<ui::WindowAccessibility> accessibility_;
+    SharedPtr<ui::WindowTextInput> textInput_;
     screen::ScreenHost* screen_ = nullptr;
     GameViewportUiSubsystem* subsystem_ = nullptr;
     GameInstanceClient* client_ = nullptr;

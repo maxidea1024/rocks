@@ -222,6 +222,13 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
     client_ = &client;
     engine_ = &engine;
     player_ = owner.player;
+    if (auto attached = AttachTextInput(); !attached) {
+        Log::Error(LogSandboxHud, "The game HUD text input could not be prepared: {Error}",
+                   ErrorCodeName(attached.Error()));
+        Hide();
+        return Result<bool>::Failure(attached.Error());
+    }
+
     if (auto pushed = PushActionScreen(engine); !pushed) {
         Log::Error(LogSandboxHud, "The game HUD action screen could not be shown: {Error}",
                    ErrorCodeName(pushed.Error()));
@@ -276,6 +283,7 @@ void SandboxGameHud::Hide() noexcept {
         accessibility_ = {};
     }
 
+    DetachTextInput();
     viewport_.DetachRenderer();
 
     // 화면 동작 mapping은 플레이어 화면 입력에 남으므로 뗀다 — 남으면 같은 플레이어로 다시 Show할
@@ -634,6 +642,26 @@ void SandboxGameHud::AttachAccessibility() noexcept {
     if (auto user = viewport_.PlayerUser(player_)) {
         accessibility_->SetUser(user.Value());
     }
+}
+
+Result<void> SandboxGameHud::AttachTextInput() noexcept {
+    auto made = SharedPtr<ui::WindowTextInput>::TryMake(allocator_, window_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    textInput_ = Move(made.Value());
+    return viewport_.App().SetTextInputService(textInput_);
+}
+
+void SandboxGameHud::DetachTextInput() noexcept {
+    if (!textInput_) {
+        return;
+    }
+
+    (void)viewport_.App().SetTextInputService({});
+    textInput_->Detach();
+    textInput_ = {};
 }
 
 void SandboxGameHud::UpdateAccessibility() noexcept {

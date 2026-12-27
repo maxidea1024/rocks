@@ -28,6 +28,9 @@ class World;
 // 장치 → 플레이어: 키보드·마우스·터치·창 사건은 첫 LocalPlayer, 패드 i는 ControllerId가 i인
 // LocalPlayer다. 맞는 플레이어·PlayerScreenUi·layer가 없으면 그대로 게임에 준다.
 //
+// IME 기록 마커는 플레이어를 고르기 전에 지금 글자를 받는 편집 칸에 처리하고 게임에는 주지 않는다.
+// 거르기가 실패해 버리는 프레임에서도 처리한다(Docs/Design/UiToolkit 53.18절).
+//
 // 화면 터치 조작: 끝에 플레이어마다 PlayerTouchControls의 값을 받아 그 ControllerId의 가상 패드
 // 상태(VirtualGamepad)와 키 사건으로 toGame에 더한다(Docs/Design/TouchInput.ko.md 5.3절). 메뉴가
 // 게임 입력을 막는 플레이어의 값은 보내지 않는다. 지난 프레임에 보낸 값을 기억해, 플레이어가
