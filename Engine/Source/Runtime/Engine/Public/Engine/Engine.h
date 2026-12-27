@@ -142,6 +142,20 @@ using EngineSubsystemType = SubsystemType<EngineSubsystem>;
 //   Result<void> StopExecutors(Engine&) noexcept override { return renderLane.Stop(); }
 class EngineLoopHooks {
 public:
+    // 시작: Engine Subsystem이 모두 초기화된 뒤, client를 시작하기 전에 한 번 부른다
+    // (Docs/Design/EngineRuntime 16장 ERD251). 호스트가 만든 재료를 Subsystem에 붙이는 자리다.
+    // World는 아직 없다. 실패하면 초기화가 HostSetup 단계의 그 오류로 끝나고, 다른 hook은 불리지
+    // 않는다. 붙인 것은 부른 쪽이 거둔다.
+    //
+    // 사용 예(렌더 장면 연결 — 기본 맵이 열릴 때 World가 이 연결을 찾는다):
+    //   Result<void> OnSubsystemsReady(Engine& engine) noexcept override {
+    //       engine.GetSubsystem<RenderSceneEngineSubsystem>()->Attach(&connection);
+    //       return Result<void>::Success();
+    //   }
+    virtual Result<void> OnSubsystemsReady(Engine&) noexcept {
+        return Result<void>::Success();
+    }
+
     // 1단계: 프레임의 첫 단계다. 창 메시지·입력을 펌프한다. 종료가 필요하면
     // engine.RequestExit()를 호출한다.
     virtual void PumpEvents(Engine&) noexcept {

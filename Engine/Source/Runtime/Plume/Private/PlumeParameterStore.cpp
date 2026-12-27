@@ -36,9 +36,9 @@ bool IsUserRedirect(StringView candidate, StringView name) noexcept {
 
 PlumeParameterStore::PlumeParameterStore(PlumeParameterStoreOptions options) noexcept
     : options_(options), parameters_(detail::PlumeAllocator()), values_(detail::PlumeAllocator()),
-      objects_(detail::PlumeAllocator()), ports_(detail::PlumeAllocator()),
-      positions_(detail::PlumeAllocator()), bindings_(detail::PlumeAllocator()),
-      sources_(detail::PlumeAllocator()) {
+      objects_(detail::PlumeAllocator()), objectSpaces_(detail::PlumeAllocator()),
+      ports_(detail::PlumeAllocator()), positions_(detail::PlumeAllocator()),
+      bindings_(detail::PlumeAllocator()), sources_(detail::PlumeAllocator()) {
 }
 
 PlumeParameterStore::~PlumeParameterStore() noexcept {
@@ -80,6 +80,13 @@ Result<int32> PlumeParameterStore::AddParameter(StringView name, PlumeTypeId typ
         if (auto reserved = slots->TryEnsureCapacity(slots->Size() + 1); !reserved) {
             return Result<int32>::Failure(reserved.Error());
         }
+
+        if (slots == &objects_) {
+            if (auto reserved = objectSpaces_.TryEnsureCapacity(objectSpaces_.Size() + 1);
+                !reserved) {
+                return Result<int32>::Failure(reserved.Error());
+            }
+        }
     } else {
         const uint32 offset = AlignValueOffset(valueBytes_, layout->valueAlignment);
         const uint32 end = offset + layout->valueBytes;
@@ -108,6 +115,9 @@ Result<int32> PlumeParameterStore::AddParameter(StringView name, PlumeTypeId typ
     if (slots != nullptr) {
         parameter.slot = static_cast<int32>(slots->Size());
         (void)slots->TryPushBack(ObjectHandle{});
+        if (slots == &objects_) {
+            (void)objectSpaces_.TryPushBack(PlumeObjectSpace::Asset);
+        }
     } else if (position) {
         parameter.slot = static_cast<int32>(positions_.Size());
         (void)positions_.TryPushBack(Vec3d{});
@@ -180,6 +190,15 @@ ObjectHandle PlumeParameterStore::ObjectAt(int32 index) const noexcept {
     }
 
     return objects_[static_cast<usize>(parameter.slot)];
+}
+
+PlumeObjectSpace PlumeParameterStore::ObjectSpaceAt(int32 index) const noexcept {
+    const Parameter& parameter = parameters_[static_cast<usize>(index)];
+    if (parameter.typeClass != PlumeTypeClass::Object) {
+        return PlumeObjectSpace::Asset;
+    }
+
+    return objectSpaces_[static_cast<usize>(parameter.slot)];
 }
 
 Result<void> PlumeParameterStore::SetValueAt(int32 index, Span<const uint8> bytes) noexcept {
@@ -261,13 +280,26 @@ Result<void> PlumeParameterStore::SetDouble(StringView name, double value) noexc
     return WriteValue(name, PlumeTypes::Double, &value, sizeof(value));
 }
 
-Result<void> PlumeParameterStore::SetObject(StringView name, ObjectHandle value) noexcept {
+Result<void> PlumeParameterStore::SetObject(StringView name, ObjectHandle value,
+                                            PlumeObjectSpace space) noexcept {
     auto index = LookupClass(name, PlumeTypeClass::Object, "SetObject");
     if (!index) {
         return Result<void>::Failure(index.Error());
     }
 
-    objects_[static_cast<usize>(parameters_[static_cast<usize>(index.Value())].slot)] = value;
+    const Parameter& parameter = parameters_[static_cast<usize>(index.Value())];
+    if (space == PlumeObjectSpace::World && parameter.type != PlumeTypes::Object) {
+        // World 값은 object 타입에만 들어간다(렌더러가 읽는 메시·머티리얼 타입은 에셋 값만 —
+        // PUD315).
+        Log::Warning(LogPlume,
+                     "SetObject: parameter {Name} is {Actual} and cannot hold a World object", name,
+                     PlumeTypeRegistry::Name(parameter.type));
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const usize slot = static_cast<usize>(parameter.slot);
+    objects_[slot] = value;
+    objectSpaces_[slot] = space;
     objectsDirty_ = true;
     return Result<void>::Success();
 }
@@ -411,6 +443,16 @@ Result<ObjectHandle> PlumeParameterStore::GetObject(StringView name) const noexc
 
     return Result<ObjectHandle>::Success(
         objects_[static_cast<usize>(parameters_[static_cast<usize>(index.Value())].slot)]);
+}
+
+Result<PlumeObjectSpace> PlumeParameterStore::GetObjectSpace(StringView name) const noexcept {
+    auto index = LookupClass(name, PlumeTypeClass::Object, "GetObjectSpace");
+    if (!index) {
+        return Result<PlumeObjectSpace>::Failure(index.Error());
+    }
+
+    return Result<PlumeObjectSpace>::Success(
+        objectSpaces_[static_cast<usize>(parameters_[static_cast<usize>(index.Value())].slot)]);
 }
 
 Result<ObjectHandle> PlumeParameterStore::GetPort(StringView name) const noexcept {
@@ -649,6 +691,7 @@ Result<void> PlumeParameterStore::Relayout(int32 removedIndex) noexcept {
 
     if (removedClass == PlumeTypeClass::Object) {
         (void)objects_.TryRemoveAt(static_cast<usize>(removedSlot));
+        (void)objectSpaces_.TryRemoveAt(static_cast<usize>(removedSlot));
     } else if (removedClass == PlumeTypeClass::DataPort) {
         (void)ports_.TryRemoveAt(static_cast<usize>(removedSlot));
     } else if (removedPosition) {
@@ -765,6 +808,8 @@ void PlumeParameterStore::CopyAll(const Binding& binding) noexcept {
     for (const SlotCopy& copy : binding.objects) {
         destination.objects_[static_cast<usize>(copy.destination)] =
             objects_[static_cast<usize>(copy.source)];
+        destination.objectSpaces_[static_cast<usize>(copy.destination)] =
+            objectSpaces_[static_cast<usize>(copy.source)];
     }
 
     for (const SlotCopy& copy : binding.ports) {
@@ -801,6 +846,8 @@ void PlumeParameterStore::CopyDirty(const Binding& binding) noexcept {
         for (const SlotCopy& copy : binding.objects) {
             destination.objects_[static_cast<usize>(copy.destination)] =
                 objects_[static_cast<usize>(copy.source)];
+            destination.objectSpaces_[static_cast<usize>(copy.destination)] =
+                objectSpaces_[static_cast<usize>(copy.source)];
         }
 
         destination.objectsDirty_ = true;

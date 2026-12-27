@@ -34,7 +34,7 @@ constexpr StringView FindCommentText = "Roughness Group";
 constexpr StringView FindParamName = "Base Tint";
 constexpr StringView FindInsideWord = "hidden";
 
-// ParamA에 이름을 주고, 접은 그래프 노드 안에 FindInsideWord가 있다고 답한다.
+// ParamA에 찾는 글을 주고, 접은 그래프 노드 안에 FindInsideWord가 있다고 답한다.
 class NameSource final : public GraphFindSource {
 public:
     Result<void> Describe(const GraphReadView&, const Graph&, const GraphNode& node,
@@ -43,8 +43,8 @@ public:
             return Result<void>::Success();
         }
 
-        if (auto named = out.name.TryAssign(FindParamName); !named) {
-            return named;
+        if (auto added = out.text.Add(FindParamName); !added) {
+            return added;
         }
 
         return out.text.Add("T_Wood");
@@ -214,6 +214,25 @@ TEST(GraphView_FindNodesAndPins) {
     CHECK(bench.Count() == 0 && bench.results->ShowsNoResults());
 }
 
+// 노드에 제 제목이 있으면 종류의 이름을 뒤에 붙이고, 제목·설명 줄·종류의 이름으로 모두 찾는다.
+TEST(GraphView_FindTypeNames) {
+    FindBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.Search("add"));
+    CHECK(bench.results->Items()[0].typeName.IsEmpty());
+    CHECK(ShowsText(*bench.results->Tree()->ChildAt(0), "Add"));
+
+    bench.bench.env.schema.nodeTitle = "Gloss";
+    bench.bench.env.schema.nodeDetails = "Param (0.5)";
+    REQUIRE(bench.Search("add"));
+    REQUIRE(bench.Count() == 3);
+    CHECK(ShowsText(*bench.results->Tree()->ChildAt(0), "Gloss - Add"));
+    REQUIRE(bench.Search("gloss"));
+    CHECK(bench.Count() > 3);
+    REQUIRE(bench.Search("\"param (0.5)\" add"));
+    CHECK(bench.Count() == 3);
+}
+
 // 숨긴 말풍선의 글도 찾고, 줄에는 한 줄로 보인다. 값만 바꾸면 줄이 그대로다.
 TEST(GraphView_FindBubble) {
     FindBench bench;
@@ -317,7 +336,7 @@ TEST(GraphView_FindPrunesRemovedItems) {
     CHECK(!bench.results->ShowsNoResults());
 }
 
-// 호스트가 준 이름은 제목 앞에 보이고, 함께 준 글로도 찾는다. 다른 그래프 안에서 맞으면 그렇다고
+// 호스트가 준 글로도 찾는다. 다른 그래프 안에서 맞으면 그렇다고
 // 적는다. 노드가 스스로 맞으면 안을 묻지 않는다.
 TEST(GraphView_FindSourceWords) {
     FindBench bench;
@@ -327,7 +346,6 @@ TEST(GraphView_FindSourceWords) {
     REQUIRE(bench.Search("\"base tint\""));
     REQUIRE(bench.Count() == 1);
     REQUIRE(bench.ItemIs(0, SampleParamA));
-    CHECK(bench.results->Items()[0].name.View() == FindParamName);
     CHECK(!bench.results->Items()[0].inside);
     REQUIRE(bench.Search("t_wood"));
     CHECK(bench.Count() == 1 && bench.ItemIs(0, SampleParamA));

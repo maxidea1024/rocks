@@ -107,6 +107,15 @@ Result<void> ShellAssetBrowsing::ImportInto(StringView folder) noexcept {
     return target->ImportInto(folder);
 }
 
+Result<void> ShellAssetBrowsing::BeginCreate(AssetInlineCreateArgs&& args) noexcept {
+    AssetBrowsingProvider* target = RevealPrimary();
+    if (target == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return target->BeginCreate(Move(args));
+}
+
 AssetBrowsingProvider* ShellAssetBrowsing::RevealPrimary() noexcept {
     if (entries_.IsEmpty() && fallback_.IsBound()) {
         // 대체 보이기가 브라우저를 열면 그 보기가 provider로 걸린다.

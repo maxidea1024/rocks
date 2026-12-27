@@ -192,6 +192,7 @@ struct SystemDoc {
         request.updateOutput = update;
         request.emitters = emitters;
         request.trimAttributes = trim;
+        request.ignoreParticleReadsForTrim = ignoreParticleReads;
         request.compressAttributes = compress;
         request.optimize = optimize;
         request.scripts = scripts;
@@ -223,6 +224,8 @@ struct SystemDoc {
     Guid updateMap;
     // 요청 trimAttributes다(PU4e2b).
     bool trim = false;
+    // 요청 ignoreParticleReadsForTrim이다(PU8f4 — 09.15.6절).
+    bool ignoreParticleReads = false;
     // 요청 compressAttributes다(PU4e2b2).
     bool compress = false;
     // 요청 optimize다.

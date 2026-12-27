@@ -55,5 +55,8 @@ inline constexpr Guid LevelEditorHideSelectedHierarchyCommand{LevelEditorCommand
 inline constexpr Guid LevelEditorShowSelectedHierarchyCommand{LevelEditorCommandDomain, 15};
 inline constexpr Guid LevelEditorShowOnlySelectedCommand{LevelEditorCommandDomain, 16};
 inline constexpr Guid LevelEditorShowAllCommand{LevelEditorCommandDomain, 17};
+// 레벨 viewport의 navmesh 표시를 뒤집는다(Docs/Design/RocksStrata 37.19절 — UE show flag
+// Navigation).
+inline constexpr Guid LevelEditorToggleNavigationCommand{LevelEditorCommandDomain, 18};
 
 } // namespace rocks::editor

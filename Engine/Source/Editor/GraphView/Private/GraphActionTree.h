@@ -2,6 +2,8 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Math/Color.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
@@ -94,6 +96,15 @@ public:
         keyText_ = Move(source);
     }
 
+    // 이름 앞 색 칸의 색을 주는 쪽이다(없으면 칸이 없다). 행을 묶을 때 부른다.
+    void SetSwatchSource(
+        Delegate<Optional<LinearColor>(const nodegraph::GraphActionEntry&)>&& source) noexcept {
+        swatch_ = Move(source);
+    }
+
+    // 항목의 색이다(분류·모르는 키·색이 없는 항목이면 비었다).
+    Optional<LinearColor> KeySwatch(uint64 key) const noexcept;
+
     // 항목의 키 글자다(분류·모르는 키·키가 없는 항목이면 빈 Text).
     Text KeyShortcut(uint64 key) const noexcept;
 
@@ -151,6 +162,7 @@ private:
     float rowHeight_ = 0;
     float rowGap_ = 0;
     GraphActionKeyText keyText_;
+    Delegate<Optional<LinearColor>(const nodegraph::GraphActionEntry&)> swatch_;
 };
 
 } // namespace rocks::editor

@@ -46,6 +46,16 @@ void EqsTestSubsystem::PreDeinitialize(World& world) noexcept {
     runs_.Clear();
 }
 
+bool EqsTestSubsystem::WantsEditorFrame() const noexcept {
+    for (const UniquePtr<detail::EqsTestRun>& run : runs_) {
+        if (!run->IsClosed() && run->NeedsFrame()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void EqsTestSubsystem::OnTick(World& world, const TickContext& context) noexcept {
     (void)context;
     ticking_ = true;

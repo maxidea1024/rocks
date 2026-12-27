@@ -91,7 +91,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 10. **ST9a3 구현 세부.**
    - 모델 `OutlinerModel`(LevelEditor private `Outliner/`): `Rebuild(world, level)`이 `ForEachActor` 중 파괴 대기 아니고 `GetLevel() == level`인 Actor를 항목으로 모은다(label·타입 이름 `toolName`, 없으면 `name`·Spawn 순번). 키 = `HashCombine(MixHash(guid.high), MixHash(guid.low))`(guid가 비면 handle 해시)에서 0·이미 쓴 키를 비킨 값, 부모 = `AttachParentActor`가 같은 레벨 항목일 때만. 뿌리·자식 목록은 거르기·정렬을 할 때마다 다시 만든다(같은 값은 Spawn 순번 오름 — 방향과 무관). 바닥 줄 수 `CountActors{total, shown}`.
    - 본체 `OutlinerView`: 위 줄 검색 상자("Search..."), 열 머리 Item Label(늘어남)·Type(고정 120), 트리(행 22, 여러 개 고르기, 계층 선), 바닥 줄(UE `ActorBrowsingMode` 문구 — "{Count} actors"·"({Selected} selected)"·"No matching actors ({Total} total)"·"Showing {Shown} of {Total} actors"). 레벨이 없으면 위 묶음을 접고 가운데 안내 글이다.
-   - 다시 만들기: `EditorLevelSessionListener::OnLevelChanged`(문서 다시 구독 — 앞 문서는 이미 부서져 풀지 않는다)와 `DocumentListener::OnRevisionChanged`가 표지를 켜고 프레임 타이머 하나를 건다(같은 프레임 여러 변경을 합친다). 화면 트리에 붙지 않았으면(탭 숨김) 바로 다시 만든다. 레벨이 바뀌면 모두 펼치고 선택·스크롤을 비우며, 검색 중이면 모두 펼친다. 키가 안정이라 그 밖의 펼침·선택은 트리가 잇는다.
+   - 다시 만들기: `EditorWorldSourceListener::OnWorldChanged`(문서 다시 구독 — 앞 문서의 구독은 `OnWorldReleasing`에서 푼다, 54장 STD370)와 `DocumentListener::OnRevisionChanged`가 마커를 켜고 프레임 타이머 하나를 건다(같은 프레임 여러 변경을 합친다). 화면 트리에 붙지 않았으면(탭 숨김) 바로 다시 만든다. 레벨이 바뀌면 모두 펼치고 선택·스크롤을 비우며, 검색 중이면 모두 펼친다. 키가 안정이라 그 밖의 펼침·선택은 트리가 잇는다.
    - 셸 수명: 패널 내용은 독 영역이 쥐므로 `ShellLevels`를 독 영역(`BuildShellContent`)보다 먼저 만들어 나중에 부순다(Outliner가 소멸자에서 구독을 푼다). 셸 배치 판 4(STD32 — Outliner 기본 배치).
    - self-check: 레벨이 없으면 안내 글만 보이고 항목이 없는지, 모델 뿌리가 모두 트리에 있는지, 바닥 줄 전체 수가 항목 수와 같은지(레벨 열린 검사는 ST9a5 STD70).
 

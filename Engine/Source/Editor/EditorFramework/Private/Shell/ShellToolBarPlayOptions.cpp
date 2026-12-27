@@ -1,6 +1,8 @@
 #include "ShellToolBar.h"
 #include "ShellTryout.h"
 
+#include <Base/InitializerList.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuSectionFill.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 
@@ -18,16 +20,11 @@ namespace rocks::editor {
 namespace {
 
 // Play Options 콤보·메뉴 글자다(Docs/Design/RocksStrata 44.4.1 4 — UE DebuggerCommands.cpp
-// PIEComboLabel·PIEComboToolTip·PlayButtonModesSection·PlayInViewport·PlayInTip).
+// PIEComboLabel·PIEComboToolTip·PlayButtonModesSection·PlayInTip).
 constexpr TextLiteral PlayOptionsText = Loc("Shell.ToolBar.PlayOptions", "Play Options");
 constexpr TextLiteral PlayOptionsToolTip =
     Loc("Shell.ToolBar.PlayOptionsToolTip", "Change Play Mode and Play Settings");
 constexpr TextLiteral PlayModesHeadingText = Loc("Shell.ToolBar.PlayModes", "Modes");
-constexpr TextLiteral PlaySelectedViewportText =
-    Loc("Shell.ToolBar.PlaySelectedViewport", "Selected Viewport");
-constexpr TextLiteral PlaySelectedViewportToolTip =
-    Loc("Shell.ToolBar.PlaySelectedViewportToolTip",
-        "Play this level in the active level editor viewport");
 constexpr TextLiteral PlayTipText =
     Loc("Shell.ToolBar.PlayTip", "Launching a game (preview or on device) with a different mode "
                                  "will change your default 'Play' mode in the toolbar");
@@ -40,28 +37,33 @@ constexpr Vec4 PlayTipPadding{16.0f, 3.0f, 16.0f, 3.0f};
 
 Result<void> ShellToolBar::RegisterPlayOptionsEntries() noexcept {
     auto added = registry_.RegisterMenu(owner_, ShellPlayOptionsMenuName);
-    // Modes: 지금 모드는 Selected Viewport 하나다(늘 체크 — UE PlayInViewport, 44.4.1 4). 누르면
-    // 바로 Play한다(UE PlayInViewport_Clicked).
+    // Modes: 고르면 그 방식을 기억하고 바로 Play한다. 마지막 방식에 체크가 선다(44.4.1 4, 53.5c절 —
+    // 글과 툴팁은 Strata.PlayWorld 명령).
     if (added) {
         added = registry_.AddSection(
             owner_, ShellPlayOptionsMenuName,
             {.name = ShellPlayOptionsModesSection, .heading = Text(PlayModesHeadingText)});
     }
 
-    if (added) {
-        added = registry_.AddEntry(
-            owner_, ShellPlayOptionsMenuName, ShellPlayOptionsModesSection,
-            {.kind = MenuEntryKind::Action,
-             .name = ShellPlayOptionsSelectedViewportEntry,
-             .label = PlaySelectedViewportText,
-             .action = {.execute = Delegate<void()>::CreateLambda(
-                            [this]() noexcept { tryout_.RequestPlay(); }),
-                        .canExecute = Delegate<bool()>::CreateLambda(
-                            [this]() noexcept { return tryout_.CanPlay(); }),
-                        .isChecked = Delegate<bool()>::CreateLambda([]() noexcept { return true; }),
-                        .check = ui::MenuCheckKind::Check,
-                        .icon = ui::icons::Play,
-                        .toolTip = PlaySelectedViewportToolTip}});
+    struct ModeEntry {
+        StringView name;
+        ui::VectorImageKey icon;
+        Guid command;
+    };
+
+    for (const ModeEntry& entry : {ModeEntry{ShellPlayOptionsSelectedViewportEntry, ui::icons::Play,
+                                             PlayWorldPlayInViewportCommand},
+                                   ModeEntry{ShellPlayOptionsNewWindowEntry,
+                                             ui::VectorImageKey::FromPath("Toolbar/PlayNewWindow"),
+                                             PlayWorldPlayInNewWindowCommand}}) {
+        if (added) {
+            added = registry_.AddEntry(
+                owner_, ShellPlayOptionsMenuName, ShellPlayOptionsModesSection,
+                {.kind = MenuEntryKind::Command,
+                 .name = entry.name,
+                 .action = {.check = ui::MenuCheckKind::Check, .icon = entry.icon},
+                 .command = entry.command});
+        }
     }
 
     // Tip: 구분선 + 흐린 안내 글이다(UE "LevelEditorPlayTip" — 위젯이라 동적 묶음이 짓는다).

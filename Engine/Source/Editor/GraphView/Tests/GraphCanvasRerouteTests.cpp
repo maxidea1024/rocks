@@ -3,6 +3,8 @@
 #include "GraphViewTestIconProbe.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Delegate.h>
+#include <Core/Move.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <GraphView/GraphPinPresenter.h>
@@ -575,6 +577,25 @@ TEST(GraphView_ReroutePress) {
         CHECK(canvas.FindNodeElement(SecondReroute) != nullptr);
         CHECK(reroute.HasEdge(reroute.SecondToDefaults()));
         CHECK(!reroute.bench.model->CanUndo());
+
+        // 지우기 전에 묻는 처리기도 이 길을 본다.
+        Delegate<void()> answer;
+        Guid asked{};
+        canvas.SetOnConfirmDelete(GraphCanvas::ConfirmDeleteHandler::CreateLambda(
+            [&answer, &asked](Span<const Guid> doomed, Delegate<void()>&& proceed) noexcept {
+                asked = doomed[0];
+                answer = Move(proceed);
+                return true;
+            }));
+        REQUIRE(reroute.Key(input::Key::LeftAlt, true));
+        REQUIRE(reroute.Click(dot));
+        REQUIRE(reroute.Key(input::Key::LeftAlt, false));
+        CHECK(asked == SecondReroute && canvas.FindNodeElement(SecondReroute) != nullptr);
+        REQUIRE(answer.IsBound());
+        answer.Execute();
+        REQUIRE(reroute.bench.Paint());
+        CHECK(canvas.FindNodeElement(SecondReroute) == nullptr);
+        canvas.SetOnConfirmDelete({});
     }
 
     RerouteBench closed(true);

@@ -3,18 +3,19 @@
 #include "DiagnosticText.h"
 #include "ExpandedGuid.h"
 #include "FunctionNodeNames.h"
+#include "MergeCollapsedGraphs.h"
 #include "ReadFunctionSignature.h"
 
 #include <Base/NumericLimits.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallInput.generated.h>
-#include <MaterialSchema/Nodes/Functions/FunctionCallOutput.generated.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <NodeGraph/GraphClone.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
@@ -40,11 +41,15 @@ constexpr uint32 ExpandedByteBits = 8;
 // Recursive 호출이 가리키는 snapshot이 없다(머티리얼 자신을 참조).
 constexpr uint32 NoCallSnapshot = NumericLimits<uint32>::Max();
 
-// 구조체 배열 field 원소마다의 id다(FunctionCall inputs·outputs).
-template <typename Element>
-Result<void> ReadCallIds(nodegraph::NodePropertyReader& reader, StringView field,
-                         Array<Guid>& out) noexcept {
-    auto list = reader.OpenStructArray(field, GeneratedType<Element>::Schema());
+// 호출 노드에 적힌 함수 입력 하나의 사본이다.
+struct CallInput {
+    Guid id;
+    Name name;
+};
+
+Result<void> ReadCallInputs(nodegraph::NodePropertyReader& reader, NamePool& names,
+                            Array<CallInput>& out) noexcept {
+    auto list = reader.OpenStructArray("inputs", GeneratedType<FunctionCallInput>::Schema());
     if (!list) {
         return Result<void>::Failure(list.Error());
     }
@@ -60,7 +65,17 @@ Result<void> ReadCallIds(nodegraph::NodePropertyReader& reader, StringView field
             return Result<void>::Failure(id.Error());
         }
 
-        if (auto added = out.TryPushBack(id.Value()); !added) {
+        auto text = element.Value().ReadText("inputName");
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        auto name = names.TryIntern(text.Value());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        if (auto added = out.TryPushBack(CallInput{id.Value(), name.Value()}); !added) {
             return added;
         }
     }
@@ -171,13 +186,21 @@ Result<bool> Translator::FindFunctionOverride(Guid node, Guid parameterId,
                     }
                 }
 
+                usize calls = shared ? 0 : inner.Size();
+                const MaterialFunctionParameterOverride* entry =
+                    FindMaterialFunctionParameterOverride(snapshot.overrides, parameterId,
+                                                          relative.View(), type);
+                if (entry == nullptr && calls != 0 && IsStaticParameterType(type)) {
+                    entry = FindMaterialFunctionParameterOverride(snapshot.overrides, parameterId,
+                                                                  Span<const Guid>(), type);
+                    calls = 0;
+                }
+
                 // 바깥으로 오르며 덮어 쓰므로 마지막(가장 바깥) 일치가 남는다.
-                if (const MaterialFunctionParameterOverride* entry =
-                        FindMaterialFunctionParameterOverride(snapshot.overrides, parameterId,
-                                                              relative.View(), type)) {
+                if (entry != nullptr) {
                     out.entry = entry;
                     out.function = snapshot.asset;
-                    out.calls = shared ? 0 : static_cast<uint32>(inner.Size());
+                    out.calls = static_cast<uint32>(calls);
                     found = true;
                 }
             }
@@ -219,24 +242,37 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
                                                StringView name, bool shared,
                                                const FunctionOverrideHit& override) noexcept {
     IrParameterOrigin origin(allocator_);
-    origin.identity = identity;
-    origin.parameterId = parameterId;
-    if (override.entry != nullptr) {
-        origin.overrideFunction = override.function;
-        origin.overrideCalls = override.calls;
+    if (auto described =
+            DescribeParameterOrigin(node, identity, parameterId, name, shared, override, origin);
+        !described) {
+        return described;
     }
 
-    if (auto assigned = origin.name.TryAssign(name); !assigned) {
+    return builder_.AddParameterOrigin(Move(origin));
+}
+
+Result<void> Translator::DescribeParameterOrigin(Guid node, Guid identity, Guid parameterId,
+                                                 StringView name, bool shared,
+                                                 const FunctionOverrideHit& override,
+                                                 IrParameterOrigin& out) const noexcept {
+    out.identity = identity;
+    out.parameterId = parameterId;
+    if (override.entry != nullptr) {
+        out.overrideFunction = override.function;
+        out.overrideCalls = override.calls;
+    }
+
+    if (auto assigned = out.name.TryAssign(name); !assigned) {
         return assigned;
     }
 
     const ExpandedOrigin* own = origins_.Find(node);
-    origin.owner = own != nullptr ? snapshots_[own->snapshot]->asset : Guid{};
+    out.owner = own != nullptr ? snapshots_[own->snapshot]->asset : Guid{};
     // 레이어 scope 파라미터의 소유는 기반 함수다(12.10절 MS7a 6항 — 레이어 자리의 F를 FI(F)로
     // 바꿔도 머티리얼 인스턴스 override 키가 남는다, UE는 (이름, 레이어 index)로 찾는다).
     const Guid baseOwner = own != nullptr && !(snapshots_[own->snapshot]->baseAsset == Guid{})
                                ? snapshots_[own->snapshot]->baseAsset
-                               : origin.owner;
+                               : out.owner;
     if (!shared) {
         // 원본 id다(사본이면 그 원본, 주 그래프 노드면 그대로).
         const auto original = [&](Guid at) noexcept {
@@ -253,11 +289,11 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
                     // 가장 안쪽 레이어 합성 호출이 scope다(합성 id는 경로에 넣지 않는다).
                     if (!layered) {
                         layered = true;
-                        origin.layer = layer->layer;
-                        origin.scope = layer->blend ? ParameterScopeKind::LayerBlend
-                                                    : ParameterScopeKind::Layer;
+                        out.layer = layer->layer;
+                        out.scope = layer->blend ? ParameterScopeKind::LayerBlend
+                                                 : ParameterScopeKind::Layer;
                     }
-                } else if (auto pushed = origin.callPath.TryPushBack(original(call)); !pushed) {
+                } else if (auto pushed = out.callPath.TryPushBack(original(call)); !pushed) {
                     return pushed;
                 }
 
@@ -266,7 +302,7 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
             }
 
             if (const Guid* owner = syntheticOwners_.Find(at)) {
-                if (auto pushed = origin.callPath.TryPushBack(original(*owner)); !pushed) {
+                if (auto pushed = out.callPath.TryPushBack(original(*owner)); !pushed) {
                     return pushed;
                 }
 
@@ -278,22 +314,22 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
         }
 
         // 안 → 바깥으로 모았으니 뒤집는다.
-        const usize count = origin.callPath.Size();
+        const usize count = out.callPath.Size();
         for (usize index = 0; index < count / 2; ++index) {
-            const Guid swap = origin.callPath[index];
-            origin.callPath[index] = origin.callPath[count - 1 - index];
-            origin.callPath[count - 1 - index] = swap;
+            const Guid swap = out.callPath[index];
+            out.callPath[index] = out.callPath[count - 1 - index];
+            out.callPath[count - 1 - index] = swap;
         }
 
         if (!layered) {
-            origin.scope = origin.callPath.IsEmpty() ? ParameterScopeKind::Global
-                                                     : ParameterScopeKind::FunctionCall;
+            out.scope = out.callPath.IsEmpty() ? ParameterScopeKind::Global
+                                               : ParameterScopeKind::FunctionCall;
         } else {
-            origin.owner = baseOwner;
+            out.owner = baseOwner;
         }
     }
 
-    return builder_.AddParameterOrigin(Move(origin));
+    return Result<void>::Success();
 }
 
 Guid Translator::CopiedNodeId(Guid consumer, Guid original) const noexcept {
@@ -343,7 +379,8 @@ Result<void> Translator::ExpandFunctions() noexcept {
     };
 
     const auto expandable = [&](const nodegraph::GraphNode& node) noexcept {
-        return node.enableState != nodegraph::NodeEnableState::Disabled &&
+        return (use_ == GraphUse::List ||
+                node.enableState != nodegraph::NodeEnableState::Disabled) &&
                (is(node.type, functionCallType_) || is(node.type, materialSampleType_) ||
                 is(node.type, attributeLayersType_) || is(node.type, layerStackType_));
     };
@@ -379,7 +416,8 @@ Result<void> Translator::ExpandFunctions() noexcept {
                 if (auto reported =
                         ReportAt(nodegraph::GraphDiagnosticSeverity::Error,
                                  MaterialDiagnosticCode::LayerStackRule, node.id, Name(),
-                                 "Materials can contain only one Material Attribute Layers node.");
+                                 "Materials can contain only one Material Attribute Layers node.",
+                                 MaterialInnerSite{});
                     !reported) {
                     return reported;
                 }
@@ -408,8 +446,7 @@ Result<void> Translator::ExpandCall(usize index, bool sample) noexcept {
     const Guid callId = expanded_.nodes[index].id;
     // 속성을 먼저 읽는다(사본을 붙이면 노드 배열이 옮겨진다).
     Guid asset;
-    Array<Guid> inputIds(scratch);
-    Array<Guid> outputIds(scratch);
+    Array<CallInput> inputs(scratch);
     const MaterialNodeDefinition* definition = input_.catalog.Find(expanded_.nodes[index].type);
     if (definition == nullptr || definition->propertiesSchema == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -432,11 +469,7 @@ Result<void> Translator::ExpandCall(usize index, bool sample) noexcept {
     }
 
     if (read && !sample) {
-        read = ReadCallIds<FunctionCallInput>(reader.Value(), "inputs", inputIds);
-    }
-
-    if (read && !sample) {
-        read = ReadCallIds<FunctionCallOutput>(reader.Value(), "outputs", outputIds);
+        read = ReadCallInputs(reader.Value(), input_.names, inputs);
     }
 
     if (!read) {
@@ -452,8 +485,58 @@ Result<void> Translator::ExpandCall(usize index, bool sample) noexcept {
     }
 
     const ExpandedOrigin* parent = origins_.Find(callId);
-    return ExpandAsset(callId, asset, sample, parent != nullptr && parent->sampled, inputIds.View(),
-                       outputIds.View(), nullptr);
+    FunctionSignature signature(scratch);
+    if (auto expanded =
+            ExpandAsset(callId, asset, sample, parent != nullptr && parent->sampled, &signature);
+        !expanded) {
+        return expanded;
+    }
+
+    const CallInfo* call = calls_.Find(callId);
+    if (sample || use_ != GraphUse::Translate || call == nullptr ||
+        call->status != CallStatus::Expanded) {
+        return Result<void>::Success();
+    }
+
+    // 함수의 지금 입출력이 기준이다. 없어진 입력에 남은 연결만 알린다. 없어진 출력은 누가 읽을 때
+    // 진단한다(LowerCallOutput).
+    Array<Name> keys(scratch);
+    for (const FunctionSignaturePin& pin : signature.inputs) {
+        auto key = MaterialGuidPinKey(input_.names, MaterialFunctionCallPinPrefix, pin.id);
+        if (!key) {
+            return Result<void>::Failure(key.Error());
+        }
+
+        if (auto added = keys.TryPushBack(key.Value()); !added) {
+            return added;
+        }
+    }
+
+    for (const nodegraph::GraphEdge& edge : expanded_.edges) {
+        if (!(edge.toNode == callId) || keys.Contains(edge.toPin)) {
+            continue;
+        }
+
+        // 이름은 호출의 사본에만 남아 있다. 에디터가 사본을 다시 썼으면 이름이 없다.
+        StaleCallInput stale;
+        stale.call = callId;
+        for (const CallInput& input : inputs) {
+            auto key = MaterialGuidPinKey(input_.names, MaterialFunctionCallPinPrefix, input.id);
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            if (key.Value() == edge.toPin) {
+                stale.name = input.name;
+            }
+        }
+
+        if (auto added = staleInputs_.TryPushBack(stale); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Translator::AddDependency(MaterialDependencyRole role, Guid asset) noexcept {
@@ -483,13 +566,16 @@ Translator::FlattenedSnapshotGraph(const nodegraph::GraphDocument& document,
     // 함수 그래프 노드의 진단은 호출 노드 위치로 올라가므로 원래 그래프는 기록하지 않는다.
     Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
     nodegraph::FlattenProblem problem;
-    auto flat = nodegraph::FlattenCollapsedGraphs(document, main, input_.names, *made.Value(),
-                                                  owners, problem);
+    auto flat = use_ == GraphUse::List
+                    ? MergeCollapsedGraphs(document, main, input_.names, *made.Value())
+                    : nodegraph::FlattenCollapsedGraphs(document, main, input_.names, *made.Value(),
+                                                        owners, problem);
     if (!flat) {
         return Result<const nodegraph::Graph*>::Failure(flat.Error());
     }
 
     if (problem.kind != nodegraph::FlattenProblemKind::None) {
+        hasFlattenProblem_ = true;
         if (auto reported = ReportFlattenProblem(problem); !reported) {
             return Result<const nodegraph::Graph*>::Failure(reported.Error());
         }
@@ -790,7 +876,6 @@ Result<bool> Translator::OutputIsAttributes(const nodegraph::GraphDocument* docu
 }
 
 Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool parentSampled,
-                                     Span<const Guid> inputIds, Span<const Guid> outputIds,
                                      FunctionSignature* signature) noexcept {
     SystemAllocator scratch;
     FunctionSignature local(scratch);
@@ -849,8 +934,10 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
     }
 
     info.snapshot = snapshotIndex;
-    if (expanded_.nodes.Size() + source->nodes.Size() > MaxExpandedMaterialNodes ||
-        expanded_.edges.Size() + source->edges.Size() > nodegraph::MaxGraphEdges) {
+    const bool isListing = use_ == GraphUse::List;
+    const usize maxNodes = isListing ? MaxListedMaterialNodes : MaxExpandedMaterialNodes;
+    if (expanded_.nodes.Size() + source->nodes.Size() > maxNodes ||
+        (!isListing && expanded_.edges.Size() + source->edges.Size() > nodegraph::MaxGraphEdges)) {
         return store(CallStatus::TooLarge);
     }
 
@@ -865,43 +952,21 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
             }
         }
 
-        if (sampledOutput == source->nodes.Size()) {
+        if (!isListing && sampledOutput == source->nodes.Size()) {
             return store(CallStatus::MissingSurface);
         }
-    } else if (auto read =
-                   ReadSignature(snapshot.Value()->document, *source, pins, 0,
-                                 snapshot.Value()->usage == MaterialFunctionUsage::Layer ||
-                                     snapshot.Value()->usage == MaterialFunctionUsage::LayerBlend);
+    } else if (auto read = ReadSignature(
+                   snapshot.Value()->document, *source, pins, 0,
+                   !isListing && (snapshot.Value()->usage == MaterialFunctionUsage::Layer ||
+                                  snapshot.Value()->usage == MaterialFunctionUsage::LayerBlend));
                !read) {
         return read;
     }
 
-    const auto declared = [](Span<const FunctionSignaturePin> list, Guid id) noexcept {
-        for (const FunctionSignaturePin& item : list) {
-            if (item.id == id) {
-                return true;
-            }
-        }
-
-        return false;
-    };
-
-    for (usize at = 0; at < inputIds.Size(); ++at) {
-        if (!declared(pins.inputs.View(), inputIds[at])) {
-            info.index = static_cast<uint32>(at);
-            return store(CallStatus::UnsetInput);
-        }
-    }
-
-    for (usize at = 0; at < outputIds.Size(); ++at) {
-        if (!declared(pins.outputs.View(), outputIds[at])) {
-            info.index = static_cast<uint32>(at);
-            return store(CallStatus::UnsetOutput);
-        }
-    }
-
-    // 함수 용도 검사다(UE UMaterialFunction::ValidateFunctionUsage — 6.12절 MS2e3).
-    if (!sample) {
+    // 함수 용도 검사다(UE UMaterialFunction::ValidateFunctionUsage — 6.12절 MS2e3). 용도가 틀린
+    // 호출은 번역할 때 진단한다. 파라미터를 모을 때는 그대로 펼친다.
+    const bool isChecked = use_ == GraphUse::Translate;
+    if (!sample && isChecked) {
         const MaterialFunctionUsage usage = snapshot.Value()->usage;
         info.attributeInputs = static_cast<uint32>(pins.AttributeInputs());
         info.attributeOutputs = static_cast<uint32>(pins.AttributeOutputs());
@@ -939,6 +1004,10 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
         if (auto added = expanded_.nodes.TryPushBack(Move(copy)); !added) {
             return added;
         }
+    }
+
+    if (isListing) {
+        return store(CallStatus::Expanded);
     }
 
     for (const nodegraph::GraphEdge& original : source->edges) {
@@ -1047,6 +1116,10 @@ Result<IrValueId> Translator::LowerCallOutput(const nodegraph::GraphNode& node, 
         return Result<IrValueId>::Success(NoIrValue);
     }
 
+    if (auto reported = ReportStaleInputs(node, call->snapshot); !reported) {
+        return Result<IrValueId>::Failure(reported.Error());
+    }
+
     const PinKey* target = callOutputs_.Find(PinKey{node.id, pin});
     if (target == nullptr) {
         // 함수에 그 출력이 없다(UE "Invalid function (%s) output" — ME:15797–15800, 호출 쪽 경로).
@@ -1111,7 +1184,8 @@ Result<IrValueId> Translator::LowerCallOutput(const nodegraph::GraphNode& node, 
         // 함수 출력 연결 없음은 UE가 PushFunction 뒤에 낸다(ME:14267 — 경로에 그 함수 이름까지).
         if (auto reported = ReportInFunction(
                 nodegraph::GraphDiagnosticSeverity::Error, MaterialDiagnosticCode::MissingInput,
-                node.id, Name(), message.View(), call->sample ? NoInnerFunction : call->snapshot);
+                node.id, Name(), message.View(), call->sample ? NoInnerFunction : call->snapshot,
+                output->id);
             !reported) {
             return Result<IrValueId>::Failure(reported.Error());
         }
@@ -1121,6 +1195,41 @@ Result<IrValueId> Translator::LowerCallOutput(const nodegraph::GraphNode& node, 
 
     bool inner = false;
     return LowerConnection(*output, target->pin, inner);
+}
+
+Result<void> Translator::ReportStaleInputs(const nodegraph::GraphNode& node,
+                                           uint32 snapshot) noexcept {
+    for (StaleCallInput& stale : staleInputs_) {
+        if (!(stale.call == node.id) || stale.reported) {
+            continue;
+        }
+
+        stale.reported = true;
+        SystemAllocator scratch;
+        String message(scratch);
+        auto lease = input_.names.Acquire(stale.name);
+        const StringView inputName = lease ? lease.Value().View() : StringView();
+        const bool isNamed = !stale.name.IsNone() && !inputName.IsEmpty();
+        const StringView parts[] = {
+            "Function (", snapshot < snapshots_.Size() ? snapshots_[snapshot]->name : "",
+            isNamed ? StringView(") no longer has the input '")
+                    : StringView(") no longer has a connected input."),
+            isNamed ? inputName : StringView(), isNamed ? StringView("'.") : StringView()};
+        for (const StringView part : parts) {
+            if (auto appended = message.TryAppend(part); !appended) {
+                return appended;
+            }
+        }
+
+        if (auto reported =
+                Report(nodegraph::GraphDiagnosticSeverity::Warning,
+                       MaterialDiagnosticCode::InvalidProperty, node.id, Name(), message.View());
+            !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Translator::ReportCallError(const nodegraph::GraphNode& node) noexcept {
@@ -1180,18 +1289,6 @@ Result<void> Translator::ReportCallError(const nodegraph::GraphNode& node) noexc
         code = MaterialDiagnosticCode::BudgetExceeded;
         built = message.TryAssign("Material function expansion is too large");
         break;
-    case CallStatus::UnsetInput:
-    case CallStatus::UnsetOutput: {
-        // UE MaterialFunctionCall::Compile 문구다(ME:15774–15824).
-        code = MaterialDiagnosticCode::InvalidProperty;
-        const DiagnosticTextPart parts[] = {
-            DiagnosticWord("Function ("), DiagnosticWord(name),
-            DiagnosticWord(call->status == CallStatus::UnsetInput ? ") call input with index "
-                                                                  : ") call output with index "),
-            DiagnosticNumber(call->index), DiagnosticWord(" is unset.")};
-        built = AppendDiagnosticText(message, parts);
-        break;
-    }
     }
 
     if (!built) {

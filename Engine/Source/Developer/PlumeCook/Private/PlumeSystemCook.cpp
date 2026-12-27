@@ -703,15 +703,18 @@ Result<void> SystemCookCollectLods(const CookContext& context, ObjectHandle asse
 // 포트 이미터 의존(9.10.8절)을 compiled에서 모은다. merge면 slot에 없는 이름을 Warning으로 알리고,
 // 요청 이미터마다 판 의존 → 포트 의존(근원 차례) 차례로 중복 없이 dependencies에 담으며, 판 의존에
 // 없는 포트 의존이 있었으면 changed가 참이다. merge가 아니면(다시 컴파일 뒤 확인) dependencies에
-// 없는 포트 의존이 있으면 changed가 참이다. 오류: 모으기 오류, compiled slot id가 요청에 없음
-// CorruptData, OutOfMemory.
+// 없는 포트 의존이 있으면 changed가 참이다. 속성 읽기(9.16.6절)도 같다: reads는 요청 이미터
+// 차례이고, merge면 요청 칸 attributesReadByPorts로 채운 뒤 모은 읽기를 더한다. 요청에 없던 읽기가
+// 있으면 changed가 참이다(요청이 다듬기를 보고 ignoreParticleReadsForTrim이 거짓일 때만 — 아니면
+// 결과가 같다). 오류: 모으기 오류, compiled slot id가 요청에 없음 CorruptData, OutOfMemory.
 Result<void> SystemCookPortDependencies(CookContext& context, Allocator& allocator,
                                         ObjectHandle asset, const PlumeCompiledSystemData& compiled,
                                         Span<const PlumeCookResolvedVersion> versions,
                                         const PlumeSystemCompileInputs& inputs,
-                                        Array<Array<Guid>>& dependencies, bool merge,
-                                        bool& changed) noexcept {
+                                        Array<Array<Guid>>& dependencies, Array<bool>& reads,
+                                        bool merge, bool& changed) noexcept {
     changed = false;
+    const bool readsMatter = inputs.trimAttributes && !inputs.ignoreParticleReadsForTrim;
     const SystemCookOwners owners(*context.registry, context.access, asset, versions);
     PlumePortEmitterDependencies found(allocator);
     if (auto collected = PlumeCollectPortEmitterDependencies(*context.registry, context.access,
@@ -730,16 +733,20 @@ Result<void> SystemCookPortDependencies(CookContext& context, Allocator& allocat
         }
 
         dependencies.Clear();
+        reads.Clear();
         for (const PlumeSystemCompileEmitter& emitter : inputs.emitters) {
             auto added = dependencies.TryEmplaceBack(allocator);
-            if (!added || !added.Value()->TryAppend(emitter.emitterDependencies)) {
+            if (!added || !added.Value()->TryAppend(emitter.emitterDependencies) ||
+                !reads.TryPushBack(emitter.attributesReadByPorts)) {
                 return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
             }
         }
     }
 
     for (usize slot = 0; slot < found.emitters.Size(); ++slot) {
-        if (found.emitters[slot].IsEmpty()) {
+        const bool read =
+            readsMatter && slot < found.attributeReads.Size() && found.attributeReads[slot];
+        if (found.emitters[slot].IsEmpty() && !read) {
             continue;
         }
 
@@ -765,6 +772,13 @@ Result<void> SystemCookPortDependencies(CookContext& context, Allocator& allocat
             changed = true;
             if (merge && !dependencies[request].TryPushBack(dependency)) {
                 return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
+            }
+        }
+
+        if (read && !reads[request]) {
+            changed = true;
+            if (merge) {
+                reads[request] = true;
             }
         }
     }
@@ -823,9 +837,11 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
         return Result<void>::Failure(compiled.Error());
     }
 
-    // 1–4) 첫 컴파일이 성공하면 포트 이미터 의존을 모아 판 의존에 없는 것이 있으면 한 번 다시
-    // 컴파일한다(9.10.8절). 의존 배열은 다시 컴파일이 끝날 때까지 산다(요청이 가리킨다).
+    // 1–4) 첫 컴파일이 성공하면 포트 이미터 의존과 속성 읽기를 모아 요청에 없는 것이 있으면 한 번
+    // 다시 컴파일한다(9.10.8절·9.16.6절). 의존 배열은 다시 컴파일이 끝날 때까지 산다(요청이
+    // 가리킨다).
     Array<Array<Guid>> dependencies(allocator);
+    Array<bool> reads(allocator);
     if (compiled.Value().succeeded) {
         PlumeCompiledSystemData first;
         if (auto read = ReadPlumeCompiledSystemData(compiled.Value().format.View(), first); !read) {
@@ -835,7 +851,7 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
         bool added = false;
         if (auto merged = SystemCookPortDependencies(context, allocator, asset, first,
                                                      resolver.ResolvedVersions(), inputs,
-                                                     dependencies, true, added);
+                                                     dependencies, reads, true, added);
             !merged) {
             return merged;
         }
@@ -843,6 +859,7 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
         if (added) {
             for (usize index = 0; index < inputs.emitters.Size(); ++index) {
                 inputs.emitters[index].emitterDependencies = dependencies[index].View();
+                inputs.emitters[index].attributesReadByPorts = reads[index];
             }
 
             compiled = compileOnce();
@@ -857,19 +874,19 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
                     return SystemCookFail(context, AssetDiagnosticCode::None, read.Error());
                 }
 
-                // 근원·객체가 같으니 의존이 늘지 않는다. 늘면 내부 불일치다.
+                // 근원·객체가 같으니 의존·읽기가 늘지 않는다. 늘면 내부 불일치다.
                 bool grew = false;
                 if (auto checked = SystemCookPortDependencies(context, allocator, asset, second,
                                                               resolver.ResolvedVersions(), inputs,
-                                                              dependencies, false, grew);
+                                                              dependencies, reads, false, grew);
                     !checked) {
                     return checked;
                 }
 
                 if (grew) {
                     Log::Error(LogPlumeCook,
-                               "Plume system {Asset} gained emitter dependencies on its second "
-                               "compile",
+                               "Plume system {Asset} gained emitter dependencies or attribute "
+                               "reads on its second compile",
                                id);
                     return SystemCookFail(context, AssetDiagnosticCode::None,
                                           ErrorCode::CorruptData);

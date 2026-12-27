@@ -7,10 +7,12 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <EditorFramework/Shell/AppliedEditsHold.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetPreviewWriter.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 
@@ -21,12 +23,27 @@ class ShellAppliedEdits;
 
 // 적용하기 전에 보일 머티리얼의 오류다.
 struct MaterialApplyErrors {
-    explicit MaterialApplyErrors(Allocator& allocator) noexcept : lines(allocator) {
+    explicit MaterialApplyErrors(Allocator& allocator) noexcept
+        : lines(allocator), instanceLines(allocator) {
     }
 
     usize count = 0;
     // 앞의 몇 개다(MaterialApplyErrorLines까지).
     Array<String> lines;
+    // 셰이더를 따로 갖는 파생 인스턴스에만 있는 오류다(MED117). 줄은 따로 센 앞의 몇 개다.
+    usize instanceCount = 0;
+    Array<String> instanceLines;
+    // 상한을 넘어 보지 못한 인스턴스 수다.
+    usize uncheckedInstances = 0;
+};
+
+// 적용하는 에셋이다. 함수와 함수 인스턴스는 그대로 그릴 수 없어, 미리보기 에셋이 없으면 보일 것이
+// 없다.
+enum class MaterialApplySubject : uint8 {
+    Material,
+    Function,
+    // 늘 바로 보인다(UE에도 Live Update가 없다).
+    FunctionInstance
 };
 
 // 물음에 보이는 오류 줄 수의 상한이다.
@@ -59,16 +76,26 @@ public:
     struct Args {
         // 없으면(셸 밖) 저장된 머티리얼을 보이고 적용할 것이 없다.
         ShellAppliedEdits* edits = nullptr;
+        // 창이 고치는 머티리얼이나 함수나 함수 인스턴스다.
         AssetId material{};
+        MaterialApplySubject subject = MaterialApplySubject::Material;
+        // 미리보기 에셋을 쓰는 이다(비면 material의 사본이다).
+        AssetPreviewWriter writer{};
+        // 미리보기 에셋의 부모로 함께 쓸 에셋이다(함수 인스턴스의 바탕 — 비면 없다).
+        AssetPreviewBase base{};
         // 엔진이 실패한 머티리얼 대신 그리는 머티리얼이다. 오류가 있으면 적용·저장하지 않는다.
         bool isEngineFallback = false;
         MaterialEditorPreferences* preferences = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         // 물음 창을 띄울 창의 요소다.
         WeakPtr<ui::Element> anchor{};
-        // 그래프를 지금 진단하고 오류를 준다. 실패하면 물음 없이 적용한다(까닭은 부르는 쪽이
+        // 그래프를 지금 진단하고 파생 인스턴스의 오류와 함께 준다. 다시 묻지 않기로 했으면 부르지
+        // 않는다. 실패하면 물음 없이 적용한다(까닭은 부르는 쪽이
         // 남긴다).
         ReadErrors readErrors{};
+        // 적용하거나 저장할 수 없는 그래프면 그 까닭이다(함수가 자기를 다시 부른다). 오류보다 먼저
+        // 본다. 실패하면 적용하지 않는다.
+        Delegate<Result<Optional<Text>>()> readRefusal{};
         // 물음에 쓰는 머티리얼 이름이다.
         Delegate<Result<void>(String&)> readName{};
     };
@@ -90,8 +117,18 @@ public:
         return started_;
     }
 
-    // 미리보기가 보일 에셋이다: 미리보기 에셋, 없으면 머티리얼.
+    // 미리보기가 보일 에셋이다: 미리보기 에셋, 없으면 머티리얼. 함수나 함수 인스턴스면 null이다.
     AssetId ShownAsset() const noexcept;
+    // 미리보기 에셋이 있는가다. 없으면 노드 하나를 보일 수 없다.
+    bool HasPreview() const noexcept {
+        return hold_.HasPreview();
+    }
+
+    // 미리보기 에셋이 없는 까닭이다(있거나 모르면 None).
+    UnshownEditsReason WhyNoPreview() const noexcept {
+        return hold_.WhyNoPreview();
+    }
+
     bool HasUnapplied() const noexcept;
 
     // Live Update의 Preview Material이다. 끄면 미리보기와 진단이 멈추고, 켜면 바로 맞춘다. 다음에
@@ -113,6 +150,11 @@ public:
     // 두었어도 새로 고른 노드는 지금 그래프로 보인다. 거짓이면 노드로 바꾸지 못했고 앞에 보이던
     // 대로다(까닭을 물음 창으로 알린다). 멈추기는 늘 참이다.
     bool SetViewedNode(Guid node) noexcept;
+    // 미리보기를 만드는 데 쓴 다른 에셋이 바뀌었다(AppliedEditsHold::RenewPreview).
+    void RenewPreview() noexcept {
+        hold_.RenewPreview();
+    }
+
     // 바뀐 미리보기 에셋이 아직 화면에 가지 않았는가다(AppliedEditsHold::IsUpdating).
     bool IsUpdating() const noexcept {
         return hold_.IsUpdating();
@@ -159,11 +201,13 @@ private:
     AppliedEditsHold hold_;
     AssetCopyUse use_{};
     AssetId material_{};
+    MaterialApplySubject subject_ = MaterialApplySubject::Material;
     bool isEngineFallback_ = false;
     MaterialEditorPreferences* preferences_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     WeakPtr<ui::Element> anchor_;
     ReadErrors readErrors_;
+    Delegate<Result<Optional<Text>>()> readRefusal_;
     Delegate<Result<void>(String&)> readName_;
     QuestionHook hook_;
     MaterialApplyQuestion question_;
@@ -172,5 +216,13 @@ private:
     bool isLive_ = true;
     bool started_ = false;
 };
+
+// 창을 닫거나 저장하기 전에 flow가 묻게 content에 잇는다(12.4절). content는 flow를 약하게 잡는다.
+//
+// 사용 예(창 공장):
+//   AssetEditorContent content{ ... };
+//   ConnectApplying(window->Applying(), content);
+void ConnectApplying(const SharedPtr<MaterialApplyFlow>& flow,
+                     AssetEditorContent& content) noexcept;
 
 } // namespace rocks::editor

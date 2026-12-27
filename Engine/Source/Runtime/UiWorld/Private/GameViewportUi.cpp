@@ -1143,6 +1143,11 @@ bool GameViewportUi::CaptureSeesCursor() const noexcept {
     return first != nullptr && first->showCursor;
 }
 
+bool GameViewportUi::IsPlayerCursorHidden() const noexcept {
+    const auto* first = FirstControllerPlayer();
+    return first != nullptr && !first->showCursor;
+}
+
 bool GameViewportUi::ViewportHasFocus() const noexcept {
     // UE FSceneViewport::HasFocus(SceneViewport.cpp 111–114행): 첫 Slate 사용자의 focus가 viewport
     // Widget이다. Rocks에서는 창 focus가 있고 첫 플레이어 UI 사용자에게 UI focus가 없음이다.

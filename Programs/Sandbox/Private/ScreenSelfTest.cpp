@@ -10,6 +10,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Engine/Engine.h>
+#include <Gameplay/Camera/PlayerCamera.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
@@ -487,9 +488,10 @@ public:
     }
 
     void EndFrame(Engine& engine) noexcept override {
-        CameraView camera;
-        if (screen::FindPlayerCamera(client_, camera) && engine.Time().frameIndex < MaxRecorded) {
-            views[engine.Time().frameIndex] = camera;
+        PlayerCamera camera;
+        const Result<bool> found = FindPlayerCamera(client_, camera);
+        if (found && found.Value() && engine.Time().frameIndex < MaxRecorded) {
+            views[engine.Time().frameIndex] = camera.view;
             recorded[engine.Time().frameIndex] = true;
         }
     }

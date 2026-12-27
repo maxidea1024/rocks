@@ -124,10 +124,72 @@ Result<void> InspectorSource::TakeCustoms(Span<InspectorLayoutBuilder* const> la
                                                    .group = custom.group,
                                                    .initiallyCollapsed = custom.initiallyCollapsed,
                                                    .shown = shown,
-                                                   .row = &custom.row});
+                                                   .row = &custom.row,
+                                                   .childNames = custom.childNames.View()});
+    }
+
+    return ResolveRowTargets(out);
+}
+
+Result<void> InspectorSource::ResolveRowTargets(Array<InspectorBuildCustom>& customs) noexcept {
+    const Span<const InspectorLayoutBuilder::Custom> records = Customs();
+    for (usize index = 0; index < customs.Size() && index < records.Size(); ++index) {
+        const InspectorLayoutBuilder::Custom& record = records[index];
+        if (record.objects.IsEmpty() || !customs[index].shown) {
+            continue;
+        }
+
+        TargetGroup group{.objects = Array<ObjectHandle>(allocator_), .type = TypeLease{}};
+        auto filled = FillGroup(record.objects.View(), record.tag.View(), group);
+        if (!filled) {
+            return Result<void>::Failure(filled.Error());
+        }
+
+        if (!filled.Value()) {
+            customs[index].shown = false;
+            continue;
+        }
+
+        if (auto kept = groups_.TryPushBack(Move(group)); !kept) {
+            return kept;
+        }
+
+        customs[index].targets = static_cast<uint32>(groups_.Size());
+    }
+
+    // 묶음이 다 모인 뒤에 가리킨다(배열이 자라면 옮겨진다).
+    for (InspectorBuildCustom& custom : customs) {
+        custom.type = custom.targets != 0 ? &groups_[custom.targets - 1].type : nullptr;
     }
 
     return Result<void>::Success();
+}
+
+bool InspectorSource::TakesDoubleClicks() const noexcept {
+    for (const InspectorLayoutBuilder::Custom& custom : Customs()) {
+        if (custom.row.onDoubleClicked.IsBound()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void InspectorSource::DoubleClick(uint64 key) noexcept {
+    const CustomCall call(*this);
+    const InspectorNode* node = table_.Find(key);
+    while (node != nullptr) {
+        // 경로 행은 필드 마디라 pathCustom이 기록을 가리킨다.
+        const uint32 custom =
+            node->pathCustom != InspectorNoCustom ? node->pathCustom : node->custom;
+        if (custom != InspectorNoCustom && custom < Customs().Size() &&
+            Customs()[custom].row.onDoubleClicked.IsBound()) {
+            Customs()[custom].row.onDoubleClicked.Execute();
+            return;
+        }
+
+        node = node->parent != InspectorNoNode ? &table_.nodes[node->parent] : nullptr;
+    }
 }
 
 bool InspectorSource::CustomShown(uint32 custom) const noexcept {
@@ -264,12 +326,43 @@ const InspectorLayoutBuilder::Custom* InspectorSource::CustomOf(uint64 key) cons
     return &Customs()[node->custom];
 }
 
+Optional<InspectorSliderRange> InspectorSource::RowSliderRange(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->pathCustom == InspectorNoCustom ||
+        node->pathCustom >= Customs().Size()) {
+        return {};
+    }
+
+    return Customs()[node->pathCustom].row.slider;
+}
+
+bool InspectorSource::RowAcceptsAsset(uint64 key, AssetId asset) const noexcept {
+    const CustomCall call(*this);
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->pathCustom == InspectorNoCustom ||
+        node->pathCustom >= Customs().Size()) {
+        return true;
+    }
+
+    const Delegate<bool(AssetId)>& accepts = Customs()[node->pathCustom].row.acceptsAsset;
+    return !accepts.IsBound() || accepts.Execute(asset);
+}
+
+Delegate<bool(AssetId)> InspectorSource::RowAssetGate(uint64 key) const noexcept {
+    return Delegate<bool(AssetId)>::CreateLambda(
+        [this, key](AssetId asset) noexcept { return RowAcceptsAsset(key, asset); });
+}
+
 void InspectorSource::DescribeCustom(const InspectorNode& node,
                                      ui::PropertyGridItem& out) const noexcept {
     if (node.pathCustom != InspectorNoCustom && node.pathCustom < Customs().Size()) {
         // 필드 경로 행은 필드 행 그대로고 검색 글·값 칸 폭만 배치를 따른다(29장 ST6d7). 이름을 바꾼
         // 행은 필드 표시 이름으로도 찾는다.
         const InspectorCustomRow& field = Customs()[node.pathCustom].row;
+        out.subduedName = field.subdued;
+        out.nameNote = field.nameNote.Clone();
+        out.nameWarning = field.nameWarning.Clone();
+        out.nameWarningIsError = field.nameWarningIsError;
         out.filterText = field.filterText.SourcePattern();
         if (out.filterText.IsEmpty() && field.name.IsValid()) {
             out.filterText = node.displayName.View();
@@ -281,6 +374,11 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
 
         if (field.valueWidth) {
             out.valueWidth = field.valueWidth;
+        }
+
+        if (field.hidesToggle && out.editConditionToggle) {
+            out.enabled = out.enabled && !node.conditionOff;
+            out.editConditionToggle.Reset();
         }
 
         return;
@@ -304,6 +402,10 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
 
     out.valueWidth = row.valueWidth;
     out.toolTip = row.toolTip.Clone();
+    out.subduedName = row.subdued;
+    out.nameNote = row.nameNote.Clone();
+    out.nameWarning = row.nameWarning.Clone();
+    out.nameWarningIsError = row.nameWarningIsError;
     // 되돌리기 화살표는 reset이 있고 resetVisible(비면 참)일 때다(29장 ST6d5 — UE
     // OverrideResetToDefault).
     out.customResetVisible = false;
@@ -451,7 +553,8 @@ void InspectorSource::CustomMenuItems(uint64 key, ui::MenuBuilder& menu) noexcep
                       {.execute = Delegate<void()>::CreateLambda(
                            [this, key, index]() noexcept { RunMenuItem(key, index); }),
                        .canExecute = Delegate<bool()>::CreateLambda(
-                           [this, key, index]() noexcept { return CanRunMenuItem(key, index); })});
+                           [this, key, index]() noexcept { return CanRunMenuItem(key, index); }),
+                       .toolTip = custom->menuItems[index].toolTip.Clone()});
     }
 }
 

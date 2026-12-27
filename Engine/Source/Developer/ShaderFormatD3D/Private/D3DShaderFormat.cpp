@@ -52,9 +52,10 @@ ShaderWorkerJobStatus D3DJobStatus(ShaderToolOutcome outcome) noexcept {
 }
 
 // 리플렉션을 공용 규칙으로 정규화해 값 0(Code)·값 1(BindingLayout)을 둔다(16.1절 SSD33).
+// statistics는 명령 수다(16.3절 SSD103).
 void Succeed(D3DCodeKind kind, const ShaderFormatDefinition& format, const ShaderWorkerJob& job,
              const ShaderToolSet& tools, ShaderWorkerJobResult& result, Array<uint8>& code,
-             const Array<SpirvSamplerUse>* pairs = nullptr) noexcept {
+             ShaderStatistics& statistics, const Array<SpirvSamplerUse>* pairs = nullptr) noexcept {
     ShaderParameterLayoutSet layouts(result.values.GetAllocator());
     if (!DecodeShaderJobLayouts(job, layouts, result)) {
         return;
@@ -72,9 +73,9 @@ void Succeed(D3DCodeKind kind, const ShaderFormatDefinition& format, const Shade
 
     Array<uint8> binding(result.values.GetAllocator());
     String diagnostics(result.values.GetAllocator());
-    const ShaderToolOutcome normalized =
-        BuildD3DBindingLayout(kind, tools, format, job.stage, job.requiredFeatures, layouts.View(),
-                              uses.View(), pairs != nullptr, code.View(), binding, diagnostics);
+    const ShaderToolOutcome normalized = BuildD3DBindingLayout(
+        kind, tools, format, job.stage, job.requiredFeatures, layouts.View(), uses.View(),
+        pairs != nullptr, code.View(), binding, statistics, diagnostics);
     if (normalized != ShaderToolOutcome::Success) {
         FailShaderJob(result, D3DJobStatus(normalized), "shader binding rules", diagnostics.View());
         return;
@@ -147,10 +148,15 @@ void CompileDxil(const ShaderFormatDefinition& format, const ShaderWorkerJob& jo
         return;
     }
 
-    Succeed(D3DCodeKind::Dxil, format, job, tools, result, compiled.object);
+    ShaderStatistics statistics;
+    Succeed(D3DCodeKind::Dxil, format, job, tools, result, compiled.object, statistics);
     if (job.options.debugSymbols) {
         AddShaderJobDebugSymbols(result, ShaderDebugSymbolKind::Pdb, compiled.pdbName.View(),
                                  compiled.pdb.View());
+    }
+
+    if (job.statistics) {
+        AddShaderJobStatistics(result, statistics);
     }
 
     AddShaderJobWarnings(result, "DXC", compiled.diagnostics.View());
@@ -294,10 +300,15 @@ void CompileDxbc(const ShaderFormatDefinition& format, const ShaderWorkerJob& jo
     // 디버그 심볼(16.3절 SSD73): 값 0은 디버그 정보를 뗀 DXBC, 값 3은 FXC PDB다. 경고는 값 뒤에
     // 진단으로 둔다(SSD79).
     const auto succeed = [&](const Array<SpirvSamplerUse>* pairs, StringView warnings) noexcept {
-        Succeed(D3DCodeKind::Dxbc, format, job, tools, result, object, pairs);
+        ShaderStatistics statistics;
+        Succeed(D3DCodeKind::Dxbc, format, job, tools, result, object, statistics, pairs);
         if (job.options.debugSymbols) {
             AddShaderJobDebugSymbols(result, ShaderDebugSymbolKind::Pdb, symbols.name.View(),
                                      symbols.pdb.View());
+        }
+
+        if (job.statistics) {
+            AddShaderJobStatistics(result, statistics);
         }
 
         if (result.status == ShaderWorkerJobStatus::Success && !warnings.IsEmpty() &&

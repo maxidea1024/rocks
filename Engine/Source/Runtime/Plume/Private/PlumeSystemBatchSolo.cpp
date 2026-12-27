@@ -54,6 +54,7 @@ Result<UniquePtr<PlumeSystemBatch>> PlumeSystemBatch::CreateSolo(PlumeSystemBatc
     solo.tickGroup_ = home.tickGroup_;
     solo.warmupTickDelta_ = home.warmupTickDelta_;
     solo.host_ = home.host_;
+    solo.externalDeferred_ = home.externalDeferred_;
     solo.hostRandom_ = home.hostRandom_;
     if (auto named = solo.name_.TryAssign(home.name_.View()); !named) {
         return BatchResult::Failure(named.Error());
@@ -272,7 +273,7 @@ PlumeSystemBatch::ApplyInstanceSettings(PlumeSystemInstance& instance,
         }
 
         if (typeClass == PlumeTypeClass::Object) {
-            if (auto set = users.SetObject(user.name, user.object); !set) {
+            if (auto set = users.SetObject(user.name, user.object, user.space); !set) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 

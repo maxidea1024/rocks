@@ -5,6 +5,7 @@
 #include <Localization/Loc.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -35,7 +36,7 @@ ButtonStyle ToggleButtonStyle(const CheckBoxStyle& toggle, const ButtonStyle& bu
 
 ToolBarButton::ToolBarButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Button(allocator), allocator_(allocator), shaper_(Move(shaper)), checked_(*this, false),
-      label_(*this) {
+      label_(*this), icon_(*this) {
 }
 
 Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
@@ -51,6 +52,7 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
 
     const ToolBarStyle& style = *args.style;
     SharedPtr<TextLabel> label;
+    SharedPtr<Frame> icon;
     auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
                                        .icon = args.block->icon,
@@ -58,7 +60,8 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
                                        .overlayColor = args.block->overlayColor,
                                        .label = args.block->label.Clone(),
                                        .showLabel = args.showLabel,
-                                       .madeLabel = &label});
+                                       .madeLabel = &label,
+                                       .madeIcon = &icon});
     if (!content) {
         return Result<void>::Failure(content.Error());
     }
@@ -105,6 +108,12 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
         label_.Bind(Move(label), shaper_, style.label.font.size,
                     Delegate<Text()>::CreateLambda(
                         [block]() noexcept { return block->liveLabel.Execute(); }));
+    }
+
+    if (block->liveIcon.IsBound()) {
+        icon_.Bind(Move(icon), Vec2{style.iconSize, style.iconSize}, block->icon,
+                   Delegate<VectorImageKey()>::CreateLambda(
+                       [block]() noexcept { return block->ShownIcon(); }));
     }
 
     // 툴팁은 보일 때 만든다(바인딩이 실행 중에 바뀐다). 설명도 명령도 없으면 툴팁이 없다(UE와

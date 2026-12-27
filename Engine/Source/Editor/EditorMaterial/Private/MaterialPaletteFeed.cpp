@@ -5,9 +5,13 @@
 #include "MaterialPaletteFeed.h"
 
 #include "EditorMaterialLog.h"
+#include "GraphTools/MaterialConvertEntries.h"
+#include "GraphTools/MaterialOperatorEdit.h"
 #include "MaterialFunctionLibrary.h"
+#include "MaterialNodeFavorites.h"
 #include "MaterialNodeKeys.h"
 #include "MaterialPalette.h"
+#include "Reroutes/MaterialRerouteEntries.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -16,6 +20,7 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphCommentAction.h>
 #include <GraphView/GraphPalette.h>
+#include <GraphView/GraphViewModel.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
@@ -25,7 +30,16 @@
 
 namespace rocks::editor {
 
-MaterialPaletteFeed::MaterialPaletteFeed(Allocator& allocator) noexcept : allocator_(allocator) {
+namespace {
+
+// 분류 이름은 노드 등록부의 것과 같은 영어 글이다(UE "Favorites").
+constexpr StringView MaterialFavoritesCategory = "Favorites";
+constexpr StringView MaterialReroutesCategory = "Named Reroutes";
+
+} // namespace
+
+MaterialPaletteFeed::MaterialPaletteFeed(Allocator& allocator) noexcept
+    : allocator_(allocator), expressions_(allocator), converts_(allocator) {
 }
 
 MaterialPaletteFeed::~MaterialPaletteFeed() noexcept {
@@ -40,8 +54,7 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
 
     const NamePool& names = sources.registry.Names();
     auto call = names.TryFind(material::MaterialFunctionCallNodeTypeName);
-    auto domain = names.TryFind(material::MaterialDomainName);
-    if (!call || !domain) {
+    if (!call) {
         Log::Error(LogEditorMaterial,
                    "The material node registry has no {Type} node type; the material editor does "
                    "not open",
@@ -49,10 +62,23 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 머티리얼과 함수는 쓸 수 있는 노드가 다르다.
+    Name domain;
+    {
+        auto read = canvas.Model() ? canvas.Model()->Read()
+                                   : Result<GraphViewRead>::Failure(ErrorCode::InvalidArgument);
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        domain = read.Value().Document().domain;
+    }
+
     auto palette = SharedPtr<MaterialPalette>::TryMake(allocator_, allocator_, shaper);
-    auto functions =
-        UniquePtr<MaterialFunctionLibrary>::TryMake(allocator_, allocator_, sources.index);
-    if (!palette || !functions) {
+    auto functions = UniquePtr<MaterialFunctionLibrary>::TryMake(
+        allocator_, allocator_, sources.index, sources.editedFunction);
+    auto reroutes = UniquePtr<MaterialRerouteEntries>::TryMake(allocator_, allocator_);
+    if (!palette || !functions || !reroutes) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -66,8 +92,16 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
 
     functionCallType_ = call.Value();
     functions_ = Move(functions.Value());
+    reroutes_ = Move(reroutes.Value());
     palette_ = Move(palette.Value());
-    auto started = ShowExpressions(sources, domain.Value());
+    registry_ = &sources.registry;
+    nodes_ = &sources.nodes;
+    favorites_ = sources.favorites;
+    auto started = CollectExpressions(sources, domain);
+    if (started) {
+        started = ShowExpressions();
+    }
+
     if (started) {
         started = ShowFunctions();
     }
@@ -100,7 +134,7 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
     canvas.SetMenuEntrySource(GraphCanvas::MenuEntrySource::CreateLambda(
         [this](const nodegraph::GraphMenuQuery& query,
                Array<nodegraph::GraphActionEntry>& entries) noexcept {
-            return AppendMenuFunctions(query, entries);
+            return AppendMenuEntries(query, entries);
         }));
     return Result<void>::Success();
 }
@@ -125,7 +159,22 @@ void MaterialPaletteFeed::Stop() noexcept {
         (void)palette_->SetFunctions({});
     }
 
+    expressions_.Clear();
+    converts_.Clear();
+    favorites_ = nullptr;
     keys_.Reset();
+}
+
+void MaterialPaletteFeed::Update() noexcept {
+    if (favorites_ == nullptr || favoritesRevision_ == favorites_->Revision()) {
+        return;
+    }
+
+    // 실패해도 프레임마다 다시 하지 않는다.
+    if (auto shown = ShowExpressions(); !shown) {
+        Log::Warning(LogEditorMaterial, "The favorite nodes could not be listed ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
 }
 
 Result<void> MaterialPaletteFeed::ConnectKeys(const Sources& sources,
@@ -159,7 +208,7 @@ Result<void> MaterialPaletteFeed::ConnectKeys(const Sources& sources,
     return Result<void>::Success();
 }
 
-Result<void> MaterialPaletteFeed::ShowExpressions(const Sources& sources, Name domain) noexcept {
+Result<void> MaterialPaletteFeed::CollectExpressions(const Sources& sources, Name domain) noexcept {
     Array<nodegraph::GraphActionEntry> listed(allocator_);
     if (auto collected =
             nodegraph::CollectNodeTypeActions(sources.registry, domain, allocator_, listed);
@@ -169,7 +218,6 @@ Result<void> MaterialPaletteFeed::ShowExpressions(const Sources& sources, Name d
 
     // 결과 노드는 늘 하나 있으므로 목록에서 뺀다(UE는 식이 아니라 목록에 없다). 주석은 식 목록에
     // 든다(UE GetPaletteActions).
-    Array<nodegraph::GraphActionEntry> expressions(allocator_);
     for (const nodegraph::GraphActionEntry& entry : listed) {
         const material::MaterialNodeDefinition* definition = sources.nodes.Find(entry.nodeType);
         if (definition != nullptr &&
@@ -178,21 +226,85 @@ Result<void> MaterialPaletteFeed::ShowExpressions(const Sources& sources, Name d
             continue;
         }
 
-        if (auto added = expressions.TryPushBack(entry); !added) {
+        if (auto added = expressions_.TryPushBack(entry); !added) {
             return added;
+        }
+
+        if (definition != nullptr && definition->type == MaterialConvertNodeType) {
+            if (auto added = AppendMaterialConvertEntries(entry, converts_); !added) {
+                return added;
+            }
         }
     }
 
-    if (auto added = expressions.TryPushBack(MakeCommentAction(false)); !added) {
+    if (auto added = expressions_.TryAppend(converts_.View()); !added) {
         return added;
     }
 
-    return palette_->SetExpressions(expressions.View());
+    return expressions_.TryPushBack(MakeCommentAction(false));
+}
+
+Result<void> MaterialPaletteFeed::ShowExpressions() noexcept {
+    favoritesRevision_ = favorites_ != nullptr ? favorites_->Revision() : 0;
+    Array<nodegraph::GraphActionEntry> entries(allocator_);
+    if (auto copied = entries.TryAppend(expressions_.View()); !copied) {
+        return copied;
+    }
+
+    if (auto added = AppendFavorites(entries); !added) {
+        return added;
+    }
+
+    return palette_->SetExpressions(entries.View());
 }
 
 Result<void>
-MaterialPaletteFeed::AppendMenuFunctions(const nodegraph::GraphMenuQuery& query,
-                                         Array<nodegraph::GraphActionEntry>& entries) noexcept {
+MaterialPaletteFeed::AppendFavorites(Array<nodegraph::GraphActionEntry>& entries) const noexcept {
+    if (favorites_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const usize own = entries.Size();
+    for (const String& favorite : favorites_->Types()) {
+        // 지금 없는 종류는 건너뛴다(이름은 설정에 남는다).
+        const auto type = registry_->Names().TryFind(favorite.View());
+        for (usize index = 0; type && index < own; ++index) {
+            nodegraph::GraphActionEntry entry = entries[index];
+            if (entry.kind != nodegraph::GraphActionKind::NodeType ||
+                entry.nodeType != type.Value() || !(entry.hostItem == Guid{})) {
+                continue;
+            }
+
+            entry.category = MaterialFavoritesCategory;
+            entry.order = static_cast<uint32>(entries.Size());
+            if (auto added = entries.TryPushBack(entry); !added) {
+                return added;
+            }
+
+            break;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+MaterialPaletteFeed::AppendMenuEntries(const nodegraph::GraphMenuQuery& query,
+                                       Array<nodegraph::GraphActionEntry>& entries) noexcept {
+    if (auto added = AppendFavorites(entries); !added) {
+        return added;
+    }
+
+    if (auto added =
+            AppendConnectableConvertEntries(allocator_, *nodes_, query, converts_.View(), entries);
+        !added) {
+        return added;
+    }
+
+    if (auto added = AppendReroutes(query, entries); !added) {
+        return added;
+    }
+
     if (query.fromPins.IsEmpty()) {
         return functions_->AppendAll(functionCallType_, entries);
     }
@@ -224,6 +336,22 @@ MaterialPaletteFeed::AppendMenuFunctions(const nodegraph::GraphMenuQuery& query,
 
     // 정의에서 사라진 핀(고아)과는 새로 이을 수 없다.
     return Result<void>::Success();
+}
+
+Result<void>
+MaterialPaletteFeed::AppendReroutes(const nodegraph::GraphMenuQuery& query,
+                                    Array<nodegraph::GraphActionEntry>& entries) noexcept {
+    if (query.view == nullptr || (!query.fromPins.IsEmpty() &&
+                                  query.fromPins[0].direction != nodegraph::PinDirection::Input)) {
+        return Result<void>::Success();
+    }
+
+    // 앞 메뉴는 닫혔다(캔버스가 새 메뉴의 항목을 모으기 전에 닫는다).
+    if (auto collected = reroutes_->Collect(*query.view); !collected) {
+        return collected;
+    }
+
+    return reroutes_->AppendTo(MaterialReroutesCategory, entries);
 }
 
 void MaterialPaletteFeed::RefreshFunctions() noexcept {
