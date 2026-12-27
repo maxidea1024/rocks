@@ -22,5 +22,7 @@ public sealed class Navigation : EngineModuleRules
     // that finds the elements of a dirty tile. ContentHashing: the build fingerprint of level navigation data (NavBuildFingerprint).
     // ModuleLoader: the module object offers its World subsystem in the World subsystem catalog (Docs/Design/EngineRuntime
     // chapter 40 ERD135). GameplayDebugger: the navmesh category (Docs/Design/GameplayDebugger section 4.5).
-    protected override string[] PrivateDependencies => ["Recast", "Task", "Physics", "SpatialIndex", "ContentHashing", "ModuleLoader", "GameplayDebugger"];
+    // WorldIntegration: the level editor selection, which shows the link definitions of the selected actors (Docs/Design/Navigation
+    // section 10.5).
+    protected override string[] PrivateDependencies => ["Recast", "Task", "Physics", "SpatialIndex", "ContentHashing", "ModuleLoader", "GameplayDebugger", "WorldIntegration"];
 }

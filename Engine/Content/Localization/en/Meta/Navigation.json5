@@ -16,6 +16,14 @@
       "source": "Maximum number of saved navmesh tiles of streaming cells attached or removed per tick (0 attaches and removes a whole cell at once).",
       "context": "rocks::NavigationSettings::maxStreamedTilesPerTick Help"
     },
+    "05c90820-ea57-ba90-e47b-34bbd92c861a": {
+      "source": "Half size of the box that is searched for the navmesh around this actor and around both ends of the path.",
+      "context": "rocks::NavTestActor::queryExtent Help"
+    },
+    "0616e56d-9ee0-5b32-819a-eddbc2371222": {
+      "source": "Data Ready Radius",
+      "context": "rocks::NavTestActor::dataReadyRadius DisplayName"
+    },
     "063ba974-31ca-777b-22eb-3b0b3e9f4307": {
       "source": "Repeat interval of the state broadcast; 0 broadcasts once.",
       "context": "rocks::NavLinkCustomComponent::broadcastInterval Help"
@@ -36,6 +44,10 @@
       "source": "Stroke Height",
       "context": "rocks::SplineNavModifierComponent::strokeHeight DisplayName"
     },
+    "0ac67f5f-5bc7-ca11-8ead-2ebee0aa540b": {
+      "source": "Show Data Ready in Radius",
+      "context": "rocks::NavTestActor::showDataReadyInRadius DisplayName"
+    },
     "0cf4b899-2e18-e931-f944-4728c2df5f3d": {
       "source": "Seconds between path visibility optimizations of an agent.",
       "context": "rocks::NavCrowdSettings::pathOptimizationInterval Help"
@@ -48,6 +60,14 @@
       "source": "Supported Agents",
       "context": "rocks::NavLink::supportedAgents DisplayName"
     },
+    "10aeadb6-5888-c38f-52e9-558a2de63dba": {
+      "source": "Size of the agent. It picks the navmesh to query.",
+      "context": "rocks::NavTestActor::agent Help"
+    },
+    "11705538-ed5b-58c2-ca38-343dc01082f2": {
+      "source": "Filter for the path, the raycast and the closest wall.",
+      "context": "rocks::NavTestActor::filter Help"
+    },
     "138a93fd-437b-8944-ecc8-008e24102f6c": {
       "source": "Custom Nav Link",
       "context": "rocks::NavLinkCustomComponent DisplayName"
@@ -59,6 +79,10 @@
     "155dc2ec-db18-325a-4622-3f5d7a9fafad": {
       "source": "Navigation area of the link; empty is Default.",
       "context": "rocks::NavLink::area Help"
+    },
+    "1697445d-c08d-3bbb-8efc-400b4d665329": {
+      "source": "Radius around this actor, or around the line to the target, in which the navigation data must be ready.",
+      "context": "rocks::NavTestActor::dataReadyRadius Help"
     },
     "16b7dea1-ca78-6932-fd73-d10ba10e35b4": {
       "source": "Max Agents",
@@ -80,13 +104,25 @@
       "source": "Skip Agent Height Check when Picking Nav Data",
       "context": "rocks::NavigationSettings::skipAgentHeightCheckWhenPickingNavData DisplayName"
     },
+    "1ec05b56-d3b5-c76f-c72a-bb204478a15f": {
+      "source": "Fail when the end is not on the navmesh. Otherwise the path goes as close as it can.",
+      "context": "rocks::NavTestActor::requireNavigableEndLocation Help"
+    },
     "20499473-8de2-d55f-e779-09424618459a": {
       "source": "Box half size.",
       "context": "rocks::NavLinkCustomComponent::obstacleExtent Help"
     },
+    "20b07f3f-7396-71fc-bf3b-c66ed65390e3": {
+      "source": "Tiles within this radius are built.",
+      "context": "rocks::NavTestActor::invokerGenerationRadius Help"
+    },
     "21f73ab8-5557-efe6-b8a5-dc588530ca2e": {
       "source": "Notify when Disabled",
       "context": "rocks::NavLinkCustomComponent::notifyWhenDisabled DisplayName"
+    },
+    "224b9b24-b8e3-1203-1151-db3aeb6d8ff5": {
+      "source": "Find a path from this actor to its partner.",
+      "context": "rocks::NavTestActor::searchStart Help"
     },
     "22851ded-e338-dd29-33ed-bc2ac78750bb": {
       "source": "Bit i selects supported agent i of the navigation settings.",
@@ -95,6 +131,14 @@
     "22cc89e1-c1e7-9ff3-cb38-942a3f553d90": {
       "source": "Medium",
       "context": "rocks::NavSplineSubdivisionLod::Medium DisplayName"
+    },
+    "25af2a07-2f42-460d-3d30-fb285d6e02a7": {
+      "source": "Filter",
+      "context": "rocks::NavTestActor::filter DisplayName"
+    },
+    "2612e0e4-7700-a311-a9c8-387df82a2653": {
+      "source": "Minimum Cost Limit",
+      "context": "rocks::NavTestActor::minimumCostLimit DisplayName"
     },
     "262aa52f-50f1-f374-1ede-1dee3bd8c95b": {
       "source": "Path Optimization Interval",
@@ -120,9 +164,25 @@
       "source": "Notify when Enabled",
       "context": "rocks::NavLinkCustomComponent::notifyWhenEnabled DisplayName"
     },
+    "30a19a48-7369-3283-e7ae-e7bfe6a62856": {
+      "source": "Also run and draw the queries while the game is running.",
+      "context": "rocks::NavTestActor::runInGame Help"
+    },
     "310f917c-8831-658e-80e2-27813642255a": {
       "source": "Navigation area while the link is disabled; empty is Null.",
       "context": "rocks::NavLinkCustomComponent::disabledArea Help"
+    },
+    "3344c18d-1534-7129-2124-10ee68e9d19b": {
+      "source": "Tiles outside this radius are removed.",
+      "context": "rocks::NavTestActor::invokerRemovalRadius Help"
+    },
+    "33862f27-2af8-5b6b-b9ad-16c41b093f85": {
+      "source": "Navigation Test",
+      "context": "Category Navigation Test"
+    },
+    "37ae452f-3e10-8904-8720-620cbf09f2e4": {
+      "source": "Invoker Removal Radius",
+      "context": "rocks::NavTestActor::invokerRemovalRadius DisplayName"
     },
     "38a2da01-e785-eb0b-65ad-12c58ed6b29b": {
       "source": "Navigation Invoker",
@@ -131,6 +191,10 @@
     "39adb0e5-cd9d-eb77-cbaa-d55c0e3dfb08": {
       "source": "Navigation",
       "context": "rocks::NavigationSettings DisplayName"
+    },
+    "3a4104c5-2652-e4be-d538-2705180fdcfb": {
+      "source": "Show whether the navigation data on the way to the target is ready.",
+      "context": "rocks::NavTestActor::showDataReadyToTarget Help"
     },
     "3a59cbe2-55e6-efdd-64c3-f8816d8d90fb": {
       "source": "Navigation area painted around the owner; empty is Null (a hole).",
@@ -172,9 +236,17 @@
       "source": "Smart Link Comp",
       "context": "rocks::NavLinkProxy::smartLinkComp DisplayName"
     },
+    "42a911b7-d8f8-c871-c06a-b1e9f0940ac3": {
+      "source": "Cost Limit Factor",
+      "context": "rocks::NavTestActor::costLimitFactor DisplayName"
+    },
     "43a530cc-7cba-3375-29b8-1aca15c1b0bf": {
       "source": "Left to Right",
       "context": "rocks::NavLinkDirection::LeftToRight DisplayName"
+    },
+    "4484ed73-4079-0ba6-50b2-e1224283ac21": {
+      "source": "Invoker Generation Radius",
+      "context": "rocks::NavTestActor::invokerGenerationRadius DisplayName"
     },
     "44c229e1-ffcc-4c24-ecbf-68609c5b65d6": {
       "source": "Max Slope",
@@ -192,6 +264,14 @@
       "source": "Whether the smart link affects the navmesh.",
       "context": "rocks::NavLinkProxy::smartLinkIsRelevant Help"
     },
+    "4a10e197-bc93-0028-5685-42410b39d9f6": {
+      "source": "Fill the polygons of the open and closed sets.",
+      "context": "rocks::NavTestActor::showSearchedPolygons Help"
+    },
+    "4b9f5945-507c-2a56-fe93-f48addacdf87": {
+      "source": "Show Raycast to Target",
+      "context": "rocks::NavTestActor::showRaycastToTarget DisplayName"
+    },
     "4c59b88d-bbcf-350c-2937-ea7254b4ae7c": {
       "source": "Layers",
       "context": "rocks::NavRegionPartitioning::Layers DisplayName"
@@ -199,6 +279,14 @@
     "4d622df7-a5fd-2fec-951c-5c9e1b6bc4c3": {
       "source": "Supported Agents",
       "context": "rocks::NavigationSettings::supportedAgents DisplayName"
+    },
+    "4d66b79f-b76d-e8d9-b62c-c957fae85c77": {
+      "source": "Agent",
+      "context": "rocks::NavTestActor::agent DisplayName"
+    },
+    "4dd85df3-b3c2-aeba-f297-3d710cb2b9ac": {
+      "source": "Base",
+      "context": "rocks::NavTestActor::base DisplayName"
     },
     "4ecd6338-20d5-46ec-fee5-c6e0fd6dc7a4": {
       "source": "Nav Spline Subdivision Lod",
@@ -228,6 +316,10 @@
       "source": "Enabled Area",
       "context": "rocks::NavLinkCustomComponent::enabledArea DisplayName"
     },
+    "56b2b3ca-fd49-7a6a-e629-715a1578255b": {
+      "source": "Show Data Ready to Target",
+      "context": "rocks::NavTestActor::showDataReadyToTarget DisplayName"
+    },
     "56d66d59-a0fb-f0bd-2b4f-6116e65c3eea": {
       "source": "Tile Size",
       "context": "rocks::NavMeshGenerationSettings::tileSize DisplayName"
@@ -243,6 +335,18 @@
     "57c2eede-a7c8-e9bf-cbba-829c71fd1660": {
       "source": "Start point in the component space.",
       "context": "rocks::NavLinkCustomComponent::linkRelativeStart Help"
+    },
+    "57d04937-fc77-8bcd-44a1-7b935126bc1b": {
+      "source": "Search Start",
+      "context": "rocks::NavTestActor::searchStart DisplayName"
+    },
+    "59015b52-a198-aa01-68d6-7dd5b7cb014f": {
+      "source": "Total",
+      "context": "rocks::NavTestCostDisplay::Total DisplayName"
+    },
+    "5a3068f4-9e55-6a8f-f3a5-fb806b31db7e": {
+      "source": "Navigation Test",
+      "context": "rocks::NavTestActor DisplayName"
     },
     "5e070f6e-6448-e30d-b9ac-a5558bea49cd": {
       "source": "On Smart Link Reached",
@@ -276,9 +380,25 @@
       "source": "Nav Agent Config",
       "context": "rocks::NavAgentConfig DisplayName"
     },
+    "67160f8f-7525-3aba-9e01-ac1a9ff8dac6": {
+      "source": "Run in Game",
+      "context": "rocks::NavTestActor::runInGame DisplayName"
+    },
+    "691f1671-4a0e-516f-8352-94a8e02acb8f": {
+      "source": "Move the path this far away from the corners it turns around. 0 keeps the shortest path.",
+      "context": "rocks::NavTestActor::cornerOffset Help"
+    },
     "6b1dc2a0-44f1-d76f-f425-582aab2fc453": {
       "source": "Obstacle Area",
       "context": "rocks::NavLinkCustomComponent::obstacleArea DisplayName"
+    },
+    "6d7f7987-a704-2548-b40f-8522befccfb7": {
+      "source": "Draw a line to the closest navmesh wall.",
+      "context": "rocks::NavTestActor::showDistanceToWall Help"
+    },
+    "6eeacc45-cb75-ba3b-6f5e-7c52d629b7fc": {
+      "source": "Lowest cost limit that Cost Limit Factor can give.",
+      "context": "rocks::NavTestActor::minimumCostLimit Help"
     },
     "70f2e996-f13e-14af-1d01-9bfedc7d034b": {
       "source": "Link Enabled",
@@ -356,6 +476,10 @@
       "source": "Maximum number of agents in the crowd.",
       "context": "rocks::NavCrowdSettings::maxAgents Help"
     },
+    "7cb03ef6-611e-3f85-7104-abe68a1b83d7": {
+      "source": "Step to Draw",
+      "context": "rocks::NavTestActor::stepToDraw DisplayName"
+    },
     "8019da82-cbe3-fd73-45b8-8e29d472ca18": {
       "source": "Builds navmesh tiles only around navigation invokers while the game runs (needs a runtime generation mode other than Static).",
       "context": "rocks::NavigationSettings::generateOnlyAroundInvokers Help"
@@ -363,6 +487,18 @@
     "81916bc5-ef54-96be-ae35-e4275d37132e": {
       "source": "Largest agent radius in cm.",
       "context": "rocks::NavCrowdSettings::maxAgentRadius Help"
+    },
+    "82394f81-aaf8-e7b9-264b-fb7253117be1": {
+      "source": "Require Navigable End Location",
+      "context": "rocks::NavTestActor::requireNavigableEndLocation DisplayName"
+    },
+    "84476a24-cfc0-6541-5b45-2db2aacc4419": {
+      "source": "Draw a navmesh raycast to the target.",
+      "context": "rocks::NavTestActor::showRaycastToTarget Help"
+    },
+    "84e14db9-9929-475a-1cae-be4b3fc4da5d": {
+      "source": "Show Best Path",
+      "context": "rocks::NavTestActor::showBestPath DisplayName"
     },
     "853fbee0-1879-8537-95b8-9e8b8d38c040": {
       "source": "Both Ways",
@@ -388,9 +524,21 @@
       "source": "Low",
       "context": "rocks::NavSplineSubdivisionLod::Low DisplayName"
     },
+    "89f98783-4fe2-a1f3-ffd6-1d9251277f8a": {
+      "source": "Query Target",
+      "context": "rocks::NavTestActor::queryTarget DisplayName"
+    },
+    "8a5da493-8b35-aee8-e329-f62353d2e4f2": {
+      "source": "Path",
+      "context": "Category Path"
+    },
     "8a762a2e-a827-62a6-beef-86d47d7ee05e": {
       "source": "Expands the painted volume downward by the agent height.",
       "context": "rocks::NavModifierComponent::includeAgentHeight Help"
+    },
+    "8a84deea-931d-410a-0662-37c2e7fc262a": {
+      "source": "Show whether the navigation data within Data Ready Radius is ready.",
+      "context": "rocks::NavTestActor::showDataReadyInRadius Help"
     },
     "8b2aa9b4-f06e-7a84-ab00-02a2bfa0ba9d": {
       "source": "Merge Region Size",
@@ -411,6 +559,10 @@
     "9050662b-c5b3-3b35-a833-6ef3f845c762": {
       "source": "Active Tiles Update Interval",
       "context": "rocks::NavigationSettings::activeTilesUpdateInterval DisplayName"
+    },
+    "928d05a2-8111-d55f-cd34-09cd0491f313": {
+      "source": "Invoker",
+      "context": "Category Invoker"
     },
     "92923644-2069-0e96-7f44-8720f0dc1dc5": {
       "source": "Vertical Deviation from Ground Compensation",
@@ -448,6 +600,10 @@
       "source": "Downward projection length of the end point; 0 keeps it.",
       "context": "rocks::NavLink::maxFallDownLength Help"
     },
+    "9c0c6ca0-e041-5765-f9da-7771530faef2": {
+      "source": "Cost limit as a multiple of the estimated cost to the end. 0 means no limit.",
+      "context": "rocks::NavTestActor::costLimitFactor Help"
+    },
     "9d864113-0b71-a86f-cf26-8d9a054ce183": {
       "source": "Box half extent used when the owner has no collision elements.",
       "context": "rocks::NavModifierComponent::failsafeExtent Help"
@@ -455,6 +611,10 @@
     "9d9ddfef-2e69-b870-699c-2fd6d23b54d6": {
       "source": "Heuristic Scale",
       "context": "rocks::NavMeshGenerationSettings::heuristicScale DisplayName"
+    },
+    "9fc17d75-9b22-09ec-13b5-d8258bf3c06d": {
+      "source": "Target of the two queries below.",
+      "context": "rocks::NavTestActor::queryTarget Help"
     },
     "9fe7ae86-c5e7-779c-cbf1-30a666762aa7": {
       "source": "Max Avoided Walls",
@@ -480,6 +640,10 @@
       "source": "Nav Region Partitioning",
       "context": "rocks::NavRegionPartitioning DisplayName"
     },
+    "a7d2c7ff-aef0-8d3a-5ef2-198f6407f36e": {
+      "source": "Cost written at each node.",
+      "context": "rocks::NavTestActor::costDisplay Help"
+    },
     "a9890595-22ce-8e3d-e961-2475163c5ffc": {
       "source": "Obstacle",
       "context": "Category Obstacle"
@@ -488,6 +652,10 @@
       "source": "Agent name used by preferredAgent.",
       "context": "rocks::NavAgentConfig::name Help"
     },
+    "aa829051-16cb-6614-9b78-cf6edbd15199": {
+      "source": "Highlight the nodes that this step added or changed.",
+      "context": "rocks::NavTestActor::showChanges Help"
+    },
     "ac9b9120-f911-34b5-bf1c-a7982bcd0430": {
       "source": "Min Region Area",
       "context": "rocks::NavMeshGenerationSettings::minRegionArea DisplayName"
@@ -495,6 +663,10 @@
     "acdc54c5-a666-fa4d-0bf0-934e84fb56d5": {
       "source": "Link Component",
       "context": "rocks::NavLinkProxy::linkComponent DisplayName"
+    },
+    "ad88e938-d8cf-e61f-62c1-be9f7582d126": {
+      "source": "Step of the path search to draw. -1 draws the path instead.",
+      "context": "rocks::NavTestActor::stepToDraw Help"
     },
     "ae463e76-25a3-743f-2ca6-011fc5f60bc4": {
       "source": "Stroke Width",
@@ -516,6 +688,14 @@
       "source": "Partitioning",
       "context": "rocks::NavMeshGenerationSettings::partitioning DisplayName"
     },
+    "b2038bd9-82f5-a4ba-59fd-88d42e570914": {
+      "source": "Build the navmesh around this actor when the project builds it only around invokers.",
+      "context": "rocks::NavTestActor::actsAsInvoker Help"
+    },
+    "b2823a9d-4e7e-523f-b82d-8bd39b19577a": {
+      "source": "Show Changes",
+      "context": "rocks::NavTestActor::showChanges DisplayName"
+    },
     "b2b0ad48-7a78-7e4f-2f79-ed1e7c0a5086": {
       "source": "Links",
       "context": "rocks::NavLinkComponent::links DisplayName"
@@ -535,6 +715,10 @@
     "b5fc8314-9d51-a919-642f-bab14bb116eb": {
       "source": "Attached Spline",
       "context": "rocks::SplineNavModifierComponent::attachedSpline DisplayName"
+    },
+    "b7ada83c-0db2-a14c-6d66-19cb2bdcd547": {
+      "source": "Show Distance to Wall",
+      "context": "rocks::NavTestActor::showDistanceToWall DisplayName"
     },
     "b7eafd4a-5fd2-9e53-496d-97390d6d04af": {
       "source": "Only this area is replaced when set; empty paints everything.",
@@ -560,6 +744,10 @@
       "source": "Nav Agent Settings",
       "context": "rocks::NavAgentSettings DisplayName"
     },
+    "beaad02f-c3a7-ca61-7eb8-5a37a5e37eab": {
+      "source": "Corner Offset",
+      "context": "rocks::NavTestActor::cornerOffset DisplayName"
+    },
     "bec13d98-d0c0-2b79-dff4-d30256063188": {
       "source": "Disabled Area",
       "context": "rocks::NavLinkCustomComponent::disabledArea DisplayName"
@@ -571,6 +759,10 @@
     "bf358c5e-8efe-bdc1-da9b-ff899e92b299": {
       "source": "Enabled",
       "context": "rocks::NavCrowdSettings::enabled DisplayName"
+    },
+    "c283e592-1c17-aa28-8a97-225ef62d3f1c": {
+      "source": "Acts as Invoker",
+      "context": "rocks::NavTestActor::actsAsInvoker DisplayName"
     },
     "c3160804-eee0-eaaf-c99a-2cfa60dfdb02": {
       "source": "Spline Nav Modifier",
@@ -632,6 +824,10 @@
       "source": "Broadcast Radius",
       "context": "rocks::NavLinkCustomComponent::broadcastRadius DisplayName"
     },
+    "d4468af1-8c78-2024-0684-e666103ffeb2": {
+      "source": "Draw the way to the best node in red.",
+      "context": "rocks::NavTestActor::showBestPath Help"
+    },
     "d4b046f1-02b1-2679-536f-322a0846e9d4": {
       "source": "Max Simplification Error",
       "context": "rocks::NavMeshGenerationSettings::maxSimplificationError DisplayName"
@@ -644,6 +840,14 @@
       "source": "Crowd",
       "context": "rocks::NavigationSettings::crowd DisplayName"
     },
+    "d5cd4ab9-c62e-57df-3cd0-0421b52fd949": {
+      "source": "Search Steps",
+      "context": "Category Search Steps"
+    },
+    "d7592cca-b596-80c5-4629-d2de6a172d65": {
+      "source": "Navigation test actor at the other end of the path. When empty, a test actor that refers to this one, or any free one, is used.",
+      "context": "rocks::NavTestActor::otherActor Help"
+    },
     "d9dcd19f-d6df-3b93-d306-39e3ed3ebe8d": {
       "source": "Watershed",
       "context": "rocks::NavRegionPartitioning::Watershed DisplayName"
@@ -651,6 +855,10 @@
     "da6afdb5-0c62-80c2-73d8-faf029672088": {
       "source": "Warns about runtime dirty areas larger than this size in cm (0 turns the warning off).",
       "context": "rocks::NavigationSettings::dirtyAreaWarningSizeThreshold Help"
+    },
+    "dc3579f1-08e1-6a67-aa79-7a83ef164cb0": {
+      "source": "Heuristic",
+      "context": "rocks::NavTestCostDisplay::Heuristic DisplayName"
     },
     "ddf3ef18-d844-6909-549f-49c0ab093e9d": {
       "source": "Bounds Component",
@@ -680,6 +888,10 @@
       "source": "Sample angles in radians from the desired velocity direction.",
       "context": "rocks::NavCrowdSamplingPattern::angles Help"
     },
+    "e67bebc1-61b1-dc42-26af-52049af0b751": {
+      "source": "Other Actor",
+      "context": "rocks::NavTestActor::otherActor DisplayName"
+    },
     "e709117e-19bf-8ab4-0dd2-5567aa00b82c": {
       "source": "Max Agent Radius",
       "context": "rocks::NavCrowdSettings::maxAgentRadius DisplayName"
@@ -708,6 +920,10 @@
       "source": "Right to Left",
       "context": "rocks::NavLinkDirection::RightToLeft DisplayName"
     },
+    "f1e02dbe-dc0c-6294-39b2-2e0b76e59840": {
+      "source": "Query Extent",
+      "context": "rocks::NavTestActor::queryExtent DisplayName"
+    },
     "f2210e85-7666-7842-8bd6-3ae543b39c77": {
       "source": "Runtime Generation",
       "context": "rocks::NavigationSettings::runtimeGeneration DisplayName"
@@ -720,6 +936,10 @@
       "source": "Name",
       "context": "rocks::NavAgentConfig::name DisplayName"
     },
+    "f4aee11d-2b08-65c9-7421-2008c02d8f0b": {
+      "source": "Nav Test Cost Display",
+      "context": "rocks::NavTestCostDisplay DisplayName"
+    },
     "f58fddff-6972-95ad-0be4-efaad3f13319": {
       "source": "Generate Only Around Invokers",
       "context": "rocks::NavigationSettings::generateOnlyAroundInvokers DisplayName"
@@ -727,6 +947,10 @@
     "f5cdb509-9f3a-9d5a-3d3a-b4c185c0f84d": {
       "source": "Auxiliary Id",
       "context": "rocks::NavLinkCustomComponent::auxiliaryId DisplayName"
+    },
+    "f8d3ea7c-6800-ed60-8ea8-39897e2205fd": {
+      "source": "Cost Display",
+      "context": "rocks::NavTestActor::costDisplay DisplayName"
     },
     "f95afe00-bc65-6a0d-0e4d-a654641e87a9": {
       "source": "Avoidance Configs",
@@ -744,6 +968,10 @@
       "source": "High",
       "context": "rocks::NavSplineSubdivisionLod::High DisplayName"
     },
+    "fba3d39b-2066-bc39-f367-050f0ae1b332": {
+      "source": "Travelled",
+      "context": "rocks::NavTestCostDisplay::Travelled DisplayName"
+    },
     "fc87474f-bed3-5178-1c0c-97d642f01f21": {
       "source": "Create Box Obstacle",
       "context": "rocks::NavLinkCustomComponent::createBoxObstacle DisplayName"
@@ -755,6 +983,10 @@
     "fd980cf1-05f7-bdf0-696c-6ff4ca3ea935": {
       "source": "Nav Link",
       "context": "rocks::NavLink DisplayName"
+    },
+    "ff2f65e6-f65d-7d7c-675f-941cc9dfbb57": {
+      "source": "Show Searched Polygons",
+      "context": "rocks::NavTestActor::showSearchedPolygons DisplayName"
     },
     "ffd373ae-c45d-3a18-6562-b0b7509c9619": {
       "source": "Agent",

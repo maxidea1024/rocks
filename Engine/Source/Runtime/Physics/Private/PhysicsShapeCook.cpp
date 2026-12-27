@@ -15,7 +15,9 @@
 // clang-format off
 #include <Jolt/Core/StreamIn.h>
 #include <Jolt/Core/StreamOut.h>
+#include <Jolt/Core/UnorderedSet.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 // clang-format on
@@ -416,6 +418,11 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
         distinct.empty() ? 1
                          : (distinct.size() + MaxMeshShapeMaterials - 1) / MaxMeshShapeMaterials;
     JPH::Array<JPH::IndexedTriangleList> grouped(groups);
+    // 삼각형마다 원래 번호를 싣는다(HitResult::faceIndex — 형상을 만들 때 순서가 바뀐다). 번호가
+    // 다르면 Jolt가 중복 삼각형을 알아보지 못하므로 여기서 먼저 뺀다(처음 것을 남긴다).
+    JPH::UnorderedSet<JPH::IndexedTriangle> seen;
+    seen.reserve(static_cast<JPH::UnorderedSet<JPH::IndexedTriangle>::size_type>(triangleCount));
+    usize duplicates = 0;
     for (usize triangle = 0; triangle < triangleCount; ++triangle) {
         const usize first = triangle * TriangleMeshIndicesPerTriangle;
         const uint32 a = indices[first];
@@ -426,8 +433,13 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
         }
 
         const uint32 material = slots.IsEmpty() ? 0 : compactOf[slots[triangle]];
-        grouped[material / MaxMeshShapeMaterials].push_back(
-            JPH::IndexedTriangle(a, b, c, material % MaxMeshShapeMaterials));
+        if (!seen.insert(JPH::IndexedTriangle(a, b, c, material).GetLowestIndexFirst()).second) {
+            ++duplicates;
+            continue;
+        }
+
+        grouped[material / MaxMeshShapeMaterials].push_back(JPH::IndexedTriangle(
+            a, b, c, material % MaxMeshShapeMaterials, static_cast<uint32>(triangle)));
     }
 
     if (groups > 1 && warn) {
@@ -441,7 +453,7 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
 
     JPH::Array<JPH::Ref<JPH::MeshShapeSettings>> meshes;
     meshes.reserve(groups);
-    usize given = 0;
+    usize given = duplicates;
     usize kept = 0;
     for (usize group = 0; group < groups; ++group) {
         JPH::PhysicsMaterialList materials;
@@ -454,6 +466,7 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
         given += grouped[group].size();
         JPH::Ref<JPH::MeshShapeSettings> settings =
             new JPH::MeshShapeSettings(vertices, Move(grouped[group]), Move(materials));
+        settings->mPerTriangleUserData = true;
         kept += settings->mIndexedTriangles.size();
         // 모두 빠진 메시는 넣지 않는다(Jolt는 빈 메시를 거부한다 — 다른 메시는 쓸 수 있다).
         if (!settings->mIndexedTriangles.empty()) {
@@ -491,6 +504,39 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
     }
 
     return MeshResult::Success(created.Get());
+}
+
+int32 FaceIndexAt(const JPH::Shape& root, const JPH::SubShapeID& subShape) noexcept {
+    JPH::SubShapeID remainder;
+    const JPH::Shape* leaf = root.GetLeafShape(subShape, remainder);
+    if (leaf == nullptr) {
+        return NoHitFaceIndex;
+    }
+
+    if (leaf->GetSubType() == JPH::EShapeSubType::Mesh) {
+        return static_cast<int32>(
+            static_cast<const JPH::MeshShape*>(leaf)->GetTriangleUserData(remainder));
+    }
+
+    if (leaf->GetSubType() != JPH::EShapeSubType::HeightField) {
+        return NoHitFaceIndex;
+    }
+
+    // Jolt는 표본 수를 블록 배수로 올리고 늘린 표본을 충돌 없음으로 둔다(12.3절). 칸 번호는 원래
+    // 표본 수로 센다.
+    const auto* field = static_cast<const JPH::HeightFieldShape*>(leaf);
+    uint32 samples = field->GetSampleCount();
+    while (samples > HeightfieldMinSampleCount && field->IsNoCollision(samples - 1, 0)) {
+        --samples;
+    }
+
+    // Jolt 격자 x = Rocks Y, y = Rocks X다.
+    JPH::uint row = 0;
+    JPH::uint column = 0;
+    JPH::uint triangle = 0;
+    field->GetSubShapeCoordinates(remainder, row, column, triangle);
+    return static_cast<int32>((row * (samples - 1) + column) * HeightfieldTrianglesPerCell +
+                              triangle);
 }
 
 bool TriangleSlotAt(const JPH::Shape& root, const JPH::SubShapeID& subShape,

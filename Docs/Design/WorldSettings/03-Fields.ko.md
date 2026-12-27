@@ -154,7 +154,7 @@ KillZ 처리(`FellOutOfWorld`·`OutsideWorldBounds`·Pawn `TurnOff`)는 Actor �
 - flush의 Actor 분기를 더한다(지금은 Actor의 `Visibility` bit가 `With<SceneComponent>`에서 걸러져 아무 일도 하지 않는다):
   - `Visibility` → Actor의 모든 SceneComponent에 가시성 효과(Render 상태 dirty·`OnVisibilityChanged` — 컴포넌트마다 한 번).
   - `ActorCollision` → 모든 컴포넌트에 `OnActorEnableCollisionChanged()`, 그다음 overlap 갱신 한 번. UE는 root `UpdateOverlaps()`이다. Rocks Actor는 root를 자동으로 정하지 않으므로, 시작 처리의 초기 겹침과 같이 이 Actor 안에서 맨 위인 SceneComponent(부모가 없거나 다른 Actor 것)마다 한다.
-- 실행 중 API는 기존 규칙대로 setter 전에 `HoldEditEffect`, setter 뒤 `ReleaseEditEffect`, 그다음 효과를 바로 한다.
+- 실행 중 API는 기존 규칙대로 setter 전에 `HoldEditEffect`, setter 뒤 `TakeEditEffect`(값이 쓰이지 않았으면 `ReleaseEditEffect`), 그다음 효과를 바로 한다.
 
 **Actor 장부 사본**:
 - `TryResolveCollision`은 질의·overlap 후보마다 불리는 자주 쓰는 길이다. 그래서 매번 Actor를 빌리지 않는다.

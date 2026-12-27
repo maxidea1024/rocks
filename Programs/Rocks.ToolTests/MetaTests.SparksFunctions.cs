@@ -132,6 +132,8 @@ internal static partial class MetaTests
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::WeakObjectRef<Thing>> TryAct() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::Optional<rocks::int32>> TryAct() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::Guid key) noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(const rocks::OrderedMap<rocks::String, rocks::int32>& scores) noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(const rocks::OrderedSet<rocks::int32>& marks) noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Guid Act() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::ClassRef<Plain> type) noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::OrderedMap<rocks::String, rocks::int32> Act() noexcept;"),

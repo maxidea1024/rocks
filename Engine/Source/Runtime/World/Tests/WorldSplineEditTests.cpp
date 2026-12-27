@@ -147,6 +147,25 @@ TEST(SplineEdit_ClosedLoopFollowsTheEdit) {
     CHECK(NearLength(rig, DefaultLength));
 }
 
+// 설정 API가 낸 통지 안의 편집도 접선, 길이, 세 곡선의 점을 맞춘다.
+TEST(SplineEdit_KeepsAnEditMadeInsideANotification) {
+    ComponentEditRig rig;
+    REQUIRE(rig.ready && rig.Add<SplineComponent>());
+    {
+        NotifiedEdit nested(rig, "closedLoop", [&]() noexcept { return DuplicateLastPoint(rig); });
+        REQUIRE(rig.Of<SplineComponent>([](SplineComponent& spline) noexcept {
+            spline.SetClosedLoop(true, false);
+            return true;
+        }));
+        CHECK(nested.Edited());
+    }
+
+    CHECK(rig.world->DeferredEditEffectCount() == 1);
+    REQUIRE(rig.Frame());
+    CHECK(rig.Of<SplineComponent>(
+        [](const SplineComponent& spline) noexcept { return CurvesMatch(spline, 3); }));
+}
+
 // body를 다시 만들 일이 밀려 있어도 스플라인 편집은 바로 모양을 바꾼다.
 TEST(SplineEdit_WorksWhileABodyEditIsPending) {
     ComponentEditRig rig;

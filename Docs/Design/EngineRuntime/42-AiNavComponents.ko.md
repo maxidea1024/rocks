@@ -14,7 +14,7 @@
 | CM16a2a | `NavRelevantComponent`·`NavModifierComponent`(42.4.1·42.4.2절), Navigation 2.7절(비Primitive 요소·`includeAgentHeight`), World `SceneComponent::transformUpdated` | NV4 dynamic 갱신 |
 | CM16a2b | `SplineNavModifierComponent`(42.4.3절), Core `CubicBezierTessellate`, World `SplineComponent` 값 바뀜 통지 | CM16a2a, CM5 `SplineComponent` |
 | CM16b | `CrowdFollowingComponent`(42.5절 — 상세는 착수 전에) | NV crowd(`NavCrowdManager`·World `INavCrowdAgent`), CR39 경로 추종 |
-| CM16c | 디버그 그리기 `NavMeshDrawComponent`·`NavLinkDrawComponent`·`NavTestDrawComponent`·`GameplayDebugDrawComponent`·`EqsDrawComponent` | CR23(렌더 RS13) — 막힘 |
+| CM16c | 디버그 그리기. navmesh([내비게이션 9장](../Navigation/09-DebugDrawing.ko.md) NV8), 게임플레이 디버거([GameplayDebugger](../GameplayDebugger/README.ko.md)), `EqsDrawComponent`([AI 런타임](../AiRuntime/README.ko.md) 16장), 시험용 Actor와 링크 정의([내비게이션 10장](../Navigation/10-TestActorLinkDrawing.ko.md) NV10)를 구현했다 | CR23(렌더 RS13 — 끝) |
 
 이미 있는 컴포넌트는 CM16에서 확인만 한다(42.2절).
 

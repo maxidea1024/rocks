@@ -11,6 +11,8 @@ inline constexpr uint32 HeightfieldMinSampleCount = 2;
 // heightfield 한 변의 최대 표본 수다(Docs/Design/PhysicsModule 12.2절 — 물리 라이브러리 블록 수
 // 2^14와 하위 형상 ID bit가 정한다. 지형 component는 256 이하다).
 inline constexpr uint32 HeightfieldMaxSampleCount = 4096;
+// 칸 하나의 삼각형 수다.
+inline constexpr uint32 HeightfieldTrianglesPerCell = 2;
 // 구멍 칸의 재질 번호다(UE Chaos heightfield와 같은 값 — 그 칸의 두 삼각형이 모든 질의에서 빠진다).
 inline constexpr uint8 HeightfieldHoleMaterial = 255;
 // 높이 표본의 0 높이 값이다(UE uint16 heightfield — 높이 = (h − 32768) × sampleScale.z).
