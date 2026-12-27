@@ -20,10 +20,10 @@ public:
     Vec2 MinimumCellSize() const noexcept;
 
     // 같은 WidgetTree에 만든 자식을 지정한 위치에 붙인다. 성공하면 해당 자식의 슬롯 핸들을
-    // 반환한다.
+    // 반환한다. 정렬의 기본은 칸 왼쪽 위에 제 크기다. 칸을 꽉 채우려면 두 축을 Fill로 준다.
     Result<ObjectHandle> AddAt(ObjectRegistry& objects, ObjectHandle child, const IntVec2& layout,
-                               StackAlignment horizontal = StackAlignment::Fill,
-                               StackAlignment vertical = StackAlignment::Fill) noexcept;
+                               StackAlignment horizontal = StackAlignment::Start,
+                               StackAlignment vertical = StackAlignment::Start) noexcept;
 
 protected:
     TypeId SlotType() const noexcept override;

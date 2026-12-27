@@ -330,7 +330,10 @@ private:
     ROCKS_NATIVE() bool treeReloadWaits_ = false;
     // stateTree_를 쓰고 알리는 중이다. 다시 바꾸기는 거부하고 시작은 미룬다.
     ROCKS_NATIVE() bool writingTree_ = false;
+    // 마지막 쓰기가 필드를 바꿨다. setter는 쓴 뒤 알리다가 실패할 수 있다.
+    ROCKS_NATIVE() bool treeWritten_ = false;
     ROCKS_NATIVE() bool overridesEdited_ = false;
+    ROCKS_NATIVE() bool overridesWritten_ = false;
     ROCKS_NATIVE() Array<SharedPtr<const StateTreeTemplate>> linkedTrees_;
     // stateTree_의 에셋이 다시 저장돼 다음 시작이 쓸 tree와, 그것이 부르는 에셋들이다. 없으면
     // 비었다.

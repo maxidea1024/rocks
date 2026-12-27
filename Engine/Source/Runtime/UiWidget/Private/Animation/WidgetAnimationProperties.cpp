@@ -1,5 +1,4 @@
 #include "WidgetAnimationProperties.h"
-#include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Controls/ImageWidget.generated.h>
 #include <UiWidget/Core/AlignedWidgetSlot.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
@@ -49,7 +48,7 @@ struct AnimationPropertyEntry {
     WidgetAnimationProperty property;
 };
 
-// 테이블 이름이다(UE 속성 이름 — slot Padding, Button·Border Padding, ColorAndOpacity·BrushColor
+// 테이블 이름이다(UE 속성 이름 — slot Padding, Border Padding, ColorAndOpacity·BrushColor
 // → tint).
 constexpr StringView AnimationPaddingName = "padding";
 constexpr StringView AnimationTintName = "tint";
@@ -89,20 +88,6 @@ Result<WidgetAnimationProperty> FindWidgetAnimationProperty(const TypeLease& own
                   objects, handle, [&objects, value](GridWidgetSlot& target) noexcept {
                       return target.SetPadding(objects, value);
                   });
-          }}},
-        {GeneratedType<ButtonWidget>::Id(),
-         false,
-         AnimationPaddingName,
-         {Kind::Margin,
-          [](ObjectRegistry& objects, ObjectHandle handle) noexcept {
-              return ReadAnimationProperty<ButtonWidget>(
-                  objects, handle,
-                  [](const ButtonWidget& value) noexcept { return value.Padding(); });
-          },
-          [](ObjectRegistry& objects, ObjectHandle handle, Vec4 value) noexcept {
-              return WriteAnimationProperty<ButtonWidget>(
-                  objects, handle,
-                  [value](ButtonWidget& target) noexcept { return target.SetPadding(value); });
           }}},
         {GeneratedType<BorderWidget>::Id(),
          false,

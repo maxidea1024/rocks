@@ -1,5 +1,8 @@
 #pragma once
 
+#include <AnimationRuntime/AnimationBoneCurve.h>
+#include <AnimationRuntime/AnimationBoneMask.h>
+#include <AnimationRuntime/Composition/AnimationSlotGroups.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/SkeletonBoneTable.h>
 #include <Collision/BodyMaterial.h>
@@ -9,7 +12,6 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
 #include <Mesh/SkeletalMesh/SkinnedMorphTarget.h>
 #include <World/SceneComponent.h>
-#include <WorldIntegration/Components/SkinnedMeshLinkedCurve.h>
 #include <WorldIntegration/Components/SkinnedMeshCloth.h>
 #include <WorldIntegration/Components/TriangleMeshDeferral.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
@@ -57,9 +59,10 @@ struct SkinnedMeshLodInfo {
 // 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 읽어도 된다.
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
-        : bones(allocator), skeletonBones(allocator), linkedCurves(allocator),
-          renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
-          inverseBindMatrices(allocator), slotBodyMaterials(allocator), cloth(allocator) {
+        : bones(allocator), skeletonBones(allocator), linkedCurves(allocator), boneMasks(allocator),
+          slotGroups(allocator), renderSlotMaterials(allocator), morphCurves(allocator),
+          lods(allocator), inverseBindMatrices(allocator), slotBodyMaterials(allocator),
+          cloth(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -72,7 +75,11 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 메시 스켈레톤의 본 표다(가지 마스크를 만든다 — Docs/Design/AnimationRuntime 7.9.2절).
     SkeletonBoneTable skeletonBones;
     // 본에 연결한 스켈레톤 커브다. 메시에 없는 본은 뺀다.
-    Array<SkinnedMeshLinkedCurve> linkedCurves;
+    Array<AnimationBoneCurve> linkedCurves;
+    // 메시 스켈레톤의 블렌드 마스크다(BlendMask 방식의 프로필). 다른 방식은 bones에 있다.
+    Array<AnimationBoneMask> boneMasks;
+    // 메시 스켈레톤의 애니메이션 슬롯과 그 그룹이다. names가 없으면 비어 있다.
+    Array<AnimationSlotGroupMember> slotGroups;
     // 메시 지역 공간의 확장 bounds다(UE USkinnedAsset::GetBounds, cm).
     ComponentBounds bounds;
     // 메시 최소 LOD(플랫폼 기본값 — UE GetMinLodIdx)다.
@@ -95,6 +102,10 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 메시를 읽은 Registry의 이름 pool이다(없으면 null). 본·소켓 이름 원문 질의가 TryFind로 쓴다
     // (38.6절 — 그 pool이 사본보다 오래 산다).
     NamePool* names = nullptr;
+    // 메시의 후처리 애니메이션 그래프와 그것이 도는 마지막 LOD다(Docs/Design/AnimationGraph
+    // 19.9절). 메시에 없으면 null이다. 자료는 컴포넌트가 로드한다.
+    AssetId postProcessGraph;
+    int32 postProcessMaxLod = -1;
     // 메시 physics asset의 로드 사본이다(PhysicsModule 9.3·9.5절 — 메시 로드 통지가 같은 에셋
     // 범위에서 읽는다). 메시에 없거나 읽지 못하면 null이다(읽기 실패는 Warning — 메시는 그대로
     // 쓴다).

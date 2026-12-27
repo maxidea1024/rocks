@@ -2,7 +2,6 @@
 
 #include "../AiLog.h"
 #include "EnvQueryParamSource.h"
-#include "EqsEditorSelection.h"
 
 #include <Ai/Blackboard/BlackboardComponent.generated.h>
 #include <Ai/Blackboard/BlackboardComponent.h>
@@ -27,6 +26,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/EditorActorSelection.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::detail {
@@ -183,7 +183,8 @@ void EqsTestRun::ReadSelection(World& world, bool rerunOnSelectionChange) noexce
 
     selectionSerial_ = serial;
     // 이 Pawn을 고른 것은 결과를 보려는 것이라 다시 돌지 않는다(UE).
-    startNeeded_ = startNeeded_ || (rerunOnSelectionChange && !IsSelectedInEditor(world, pawn_));
+    startNeeded_ =
+        startNeeded_ || (rerunOnSelectionChange && !IsActorSelectedInEditor(world, pawn_));
 }
 
 void EqsTestRun::RequestQuery(World& world, ComponentAssetReadyFn ready) noexcept {

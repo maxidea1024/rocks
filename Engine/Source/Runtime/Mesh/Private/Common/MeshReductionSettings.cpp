@@ -1,3 +1,5 @@
+#include "SameBits.h"
+
 #include <Mesh/Common/MeshReductionSettings.h>
 
 // 메시 축소 활성 판정이다(Docs/Design/MeshAnimationAssets 5.5.1절 5 — UE 기본 축소기
@@ -20,6 +22,31 @@ bool IsMeshReductionActive(const MeshReductionSettings& settings, uint32 vertexC
     }
 
     return false;
+}
+
+bool AreMeshReductionSettingsEqual(const MeshReductionSettings& left,
+                                   const MeshReductionSettings& right) noexcept {
+    using mesh_settings::SameBits;
+    return SameBits(left.percentTriangles, right.percentTriangles) &&
+           left.maxTriangles == right.maxTriangles &&
+           SameBits(left.percentVertices, right.percentVertices) &&
+           left.maxVertices == right.maxVertices &&
+           SameBits(left.maxDeviation, right.maxDeviation) &&
+           SameBits(left.pixelError, right.pixelError) &&
+           SameBits(left.weldingThreshold, right.weldingThreshold) &&
+           SameBits(left.hardAngleThreshold, right.hardAngleThreshold) &&
+           left.baseLod == right.baseLod &&
+           left.silhouetteImportance == right.silhouetteImportance &&
+           left.textureImportance == right.textureImportance &&
+           left.shadingImportance == right.shadingImportance &&
+           left.recalculateNormals == right.recalculateNormals &&
+           left.generateUniqueLightmapUVs == right.generateUniqueLightmapUVs &&
+           left.keepSymmetry == right.keepSymmetry &&
+           left.visibilityAided == right.visibilityAided &&
+           left.cullOccluded == right.cullOccluded &&
+           left.terminationCriterion == right.terminationCriterion &&
+           left.visibilityAggressiveness == right.visibilityAggressiveness &&
+           left.vertexColorImportance == right.vertexColorImportance;
 }
 
 } // namespace rocks

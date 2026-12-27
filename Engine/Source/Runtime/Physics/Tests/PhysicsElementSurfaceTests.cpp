@@ -1,6 +1,7 @@
 // 충돌 원소 표면 꺼내기 시험이다(Docs/Design/Navigation 4.6절 NV2b·4.7절): 원점에서 벗어난 convex
 // 점의 hull(질량 중심 보정 — 정점이 입력 점과 같다), center·rotation 한 번 적용, 바깥 감김, 쿠킹
 // convex·쿠킹 삼각형 메시가 원천과 같은 표면, 다른 종류 거부.
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Memory/SharedPtr.h>
@@ -268,6 +269,26 @@ TEST(PhysicsElementSurface_MeshPlacement) {
     for (usize i = 0; i < quad->indices.Size(); ++i) {
         CHECK(surface.indices[1 + i] == base + quad->indices[i]);
     }
+}
+
+TEST(PhysicsElementSurface_RuntimeConvexInEveryBuild) {
+    // 실행 중에 만든 볼록체는 쿠킹 형상이 없어도 Release까지 표면이 나온다(navmesh 수집이 쓴다).
+    SharedPtr<ConvexHullPoints> cube = OffsetCube();
+    REQUIRE(cube);
+    Surface surface;
+    const PhysicsSettings settings;
+    REQUIRE(ExtractBodyElementSurface(BodyShapeElement::RuntimeConvex(cube), settings,
+                                      surface.vertices, surface.indices));
+    CHECK(surface.indices.Size() == BoxHullTriangles * 3);
+
+    Surface plain;
+    Result<void> extracted = ExtractBodyElementSurface(BodyShapeElement::Convex(cube), settings,
+                                                       plain.vertices, plain.indices);
+#if ROCKS_BUILD_RELEASE
+    CHECK(!extracted && extracted.Error() == ErrorCode::Unsupported);
+#else
+    CHECK(extracted.IsOk());
+#endif
 }
 
 TEST(PhysicsElementSurface_CookedRules) {

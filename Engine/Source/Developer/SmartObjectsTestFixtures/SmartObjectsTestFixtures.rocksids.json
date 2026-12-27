@@ -157,6 +157,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::smart_object_fixture::TestRecordingObjectTest",
+      "id": "5f94b71515ca42aeb0e8e1f9cd6bab6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::smart_object_fixture::TestSitBehavior",
       "id": "cadee61ad1d44651969be82f50bf8404",
       "aliases": [],

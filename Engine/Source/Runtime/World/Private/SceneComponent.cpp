@@ -63,17 +63,14 @@ Result<void> SceneComponent::SetRelativeTransform(const Transform& transform) no
     // 끝낸다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
     // setter가 대입 뒤 통지에서 실패해도(Busy) 값이 쓰였으면 전파하고 그 오류를 돌려준다. 쓰이지
     // 않았으면 편집이 미뤄 둔 전파를 지우지 않는다.
-    const bool held = HoldEditEffect(EditEffect::Transform);
+    HoldEditEffect(EditEffect::Transform);
     auto assigned = AssignRelativeTransform(transform);
     if (!assigned && !detail::ValueSame<Transform>::Same(relative_, transform)) {
-        if (!held) {
-            ReleaseEditEffect(EditEffect::Transform);
-        }
-
+        ReleaseEditEffect(EditEffect::Transform);
         return assigned;
     }
 
-    ReleaseEditEffect(EditEffect::Transform);
+    (void)TakeEditEffect(EditEffect::Transform);
     // 이동마다 지나므로 가상 호출을 피한다(변환 비트는 이 클래스 몫이다).
     SceneComponent::ApplyEditEffects(EditEffectBit(EditEffect::Transform));
     return assigned;
@@ -706,24 +703,25 @@ Result<void> SceneComponent::SetAbsolute(bool location, bool rotation, bool scal
     }
 
     // 생성 setter를 지나고 전파를 바로 한다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
-    (void)HoldEditEffect(EditEffect::AbsoluteFlags);
-    // 미뤄 둔 상대 변환 전파도 이 전파가 함께 끝낸다.
-    const bool transformHeld = HoldEditEffect(EditEffect::Transform);
+    HoldEditEffect(EditEffect::AbsoluteFlags);
     auto assigned = AssignAbsoluteLocation(location);
     if (assigned) {
+        HoldEditEffect(EditEffect::AbsoluteFlags);
         assigned = AssignAbsoluteRotation(rotation);
     }
 
     if (assigned) {
+        HoldEditEffect(EditEffect::AbsoluteFlags);
         assigned = AssignAbsoluteScale(scale);
     }
 
-    ReleaseEditEffect(EditEffect::AbsoluteFlags);
-    ReleaseEditEffect(EditEffect::Transform);
+    (void)TakeEditEffect(EditEffect::AbsoluteFlags);
+    // 미뤄 둔 상대 변환 전파도 이 전파가 함께 끝낸다.
+    const bool transformPending = TakeEditEffect(EditEffect::Transform);
     // 일부만 바뀌었거나 통지에서 실패했어도 지금 값으로 전파한다(같은 값이어도 전파 — 지금 동작).
     ApplyEditEffects(
         static_cast<uint16>(EditEffectBit(EditEffect::AbsoluteFlags) |
-                            (transformHeld ? EditEffectBit(EditEffect::Transform) : 0u)));
+                            (transformPending ? EditEffectBit(EditEffect::Transform) : 0u)));
     return assigned;
 }
 
@@ -841,9 +839,9 @@ void SceneComponent::SetHiddenInGame(bool hidden, bool propagateToChildren) noex
 void SceneComponent::ApplyVisibility(bool visible, bool hidden, bool setVisible,
                                      bool propagate) noexcept {
     // 생성 setter를 지나고 효과를 바로 한다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
-    // 값이 쓰였으면(통지 실패 포함) 바뀌었거나 편집이 미뤄 둔 효과를 지금 하고 비트를 끈다.
+    // 값이 쓰였으면(통지 실패 포함) 바뀌었거나 편집이 미뤄 둔 효과를 지금 한다.
     const bool changed = setVisible ? visible_ != visible : hiddenInGame_ != hidden;
-    const bool held = HoldEditEffect(EditEffect::Visibility);
+    HoldEditEffect(EditEffect::Visibility);
     auto assigned = setVisible ? AssignVisible(visible) : AssignHiddenInGame(hidden);
     const bool written = setVisible ? visible_ == visible : hiddenInGame_ == hidden;
     if (!assigned) {
@@ -852,11 +850,11 @@ void SceneComponent::ApplyVisibility(bool visible, bool hidden, bool setVisible,
     }
 
     if (written) {
-        ReleaseEditEffect(EditEffect::Visibility);
-        if (changed || held) {
+        const bool pending = TakeEditEffect(EditEffect::Visibility);
+        if (changed || pending) {
             NotifyVisibilityChanged();
         }
-    } else if (!held) {
+    } else {
         ReleaseEditEffect(EditEffect::Visibility);
     }
 

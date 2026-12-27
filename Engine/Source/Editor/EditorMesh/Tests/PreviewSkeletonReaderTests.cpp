@@ -5,7 +5,13 @@
 #include "../Private/Preview/MeshPreview.h"
 #include "../Private/Preview/MeshPreviewState.h"
 #include "../Private/Skeleton/MeshSkeletonTools.h"
+#include "../Private/Skeleton/PreviewBonePoseWriter.h"
 #include "../Private/Skeleton/PreviewSkeletonReader.h"
+#include "../Private/Skeleton/SkeletonBoneDetailsPanel.h"
+#include "../Private/Skeleton/SkeletonBonePose.h"
+#include "../Private/Skeleton/SkeletonBoneRow.h"
+#include "../Private/Skeleton/SkeletonBoneRows.h"
+#include "../Private/Skeleton/SkeletonDetailsTab.h"
 #include "../Private/Skeleton/SkeletonPose.h"
 #include "../Private/Skeleton/SkeletonState.h"
 #include "MeshPreviewSectionTestSupport.h"
@@ -17,10 +23,11 @@
 #include <Core/Text/NamePool.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshRenderData.h>
 #include <TestSupport/Test.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 
-// 미리보기 컴포넌트의 자세를 읽는 함수의 시험이다(Docs/Design/MeshEditor 17.5절 2): 이름, 가상 본,
-// 지금 LOD가 평가하는 본, 메시가 바뀐 때.
+// 미리보기 컴포넌트의 자세를 읽고 본의 자세를 옮기는 시험이다(Docs/Design/MeshEditor 17.5절 2,
+// 17.13절 2): 이름, 가상 본, 지금 LOD가 평가하는 본, 메시가 바뀐 때, 칠하는 동안.
 namespace preview_skeleton_reader_tests_file {
 
 using namespace mesh_preview_section_test;
@@ -99,6 +106,32 @@ SharedPtr<const SkinnedMeshShared> MakeLoaded(Allocator& allocator, NamePool& po
     shared.names = &pool;
     shared.generation = generation;
     return SharedPtr<const SkinnedMeshShared>(Move(made.Value()));
+}
+
+// 미리보기의 스킨 메시 컴포넌트로 fn을 부른다. 없으면 거짓이다.
+template <class Fn>
+bool WithComponent(World& world, Fn&& fn) noexcept {
+    bool called = false;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        const auto component =
+            world.With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& value) noexcept {
+                return value.SkeletalMeshComponentHandle();
+            });
+        called = called ||
+                 (component && world.With<SkeletalMeshComponent>(
+                                   component.Value(), [&fn](SkeletalMeshComponent& value) noexcept {
+                                       fn(value);
+                                       return Result<void>::Success();
+                                   }));
+    });
+    return called;
+}
+
+// 본을 Y로 옮기는 자세다.
+PreviewBoneOffset MovedBy(Name bone, double y) noexcept {
+    Transform offset;
+    offset.translation.y = y;
+    return {.bone = bone, .offset = offset};
 }
 
 } // namespace
@@ -195,6 +228,155 @@ TEST(MeshPreview_NotifiesTheShownLod) {
         show(2);
         CHECK(heard == 2u && !state.Model().Items()[spine].required);
         state.OnModelChanged().Clear();
+    }
+
+    CHECK(pool.Shutdown());
+}
+
+// 창의 본 자세는 World가 멈춰 있어도 다음 프레임에 보인다. 메시에 없는 본은 건너뛰고, 메시가
+// 바뀌면 다시 넣는다. 기준 자리와 기준 자세는 그대로다.
+TEST(MeshPreview_ShowsTheBonePose) {
+    SkeletonScene assets;
+    REQUIRE(assets.ready);
+    Scene& scene = assets.scene;
+    NamePool pool(scene.allocator);
+    REQUIRE(pool.Initialize(NamePoolConfig{}));
+    for (const StringView text : {"first", "second", "third"}) {
+        REQUIRE(pool.TryIntern(text));
+    }
+
+    {
+        PreviewWorlds worlds;
+        REQUIRE(worlds.registered);
+        PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
+        REQUIRE(bench.window && bench.window->Preview()->HasScene());
+        const PreviewSkeletonReader reader(*bench.window->Preview(), *scene.Registry().Names());
+        editor::SkeletonBonePose& bones = *bench.window->Skeleton()->BonePose();
+        SkeletonPose pose(scene.allocator);
+
+        // 메시를 읽기 전에 정한 자세도 남아 있다.
+        const PreviewBoneOffset changes[] = {MovedBy(scene.Intern("spine"), 5.0),
+                                             MovedBy(scene.Intern("tail"), 7.0)};
+        REQUIRE(bones.Set("Move", changes));
+        worlds.Frame();
+        for (const uint64 generation : {uint64{1}, uint64{2}}) {
+            const auto loaded = MakeLoaded(scene.allocator, pool, generation);
+            REQUIRE(loaded && GiveSkinnedMesh(*worlds.last, loaded));
+            worlds.Frame();
+            REQUIRE(reader.Read(pose) && pose.Joints().Size() == 4u);
+            CHECK(pose.Transforms()[1].translation.Equals(Vec3d(10.0, 5.0, 0.0), 0.01) &&
+                  pose.Bases()[1].translation.Equals(Vec3d(10.0, 0.0, 0.0), 0.01) &&
+                  pose.References()[1].translation.Equals(Vec3d(10.0, 0.0, 0.0), 0.01) &&
+                  pose.Bases()[0].translation.Equals(pose.Transforms()[0].translation, 0.01));
+            CHECK(WithComponent(*worlds.last, [&](const SkeletalMeshComponent& value) noexcept {
+                CHECK(value.PreviewBoneOffsets().Size() == 1u);
+            }));
+        }
+
+        // 부모를 옮기면 자식의 기준 자리도 따라간다.
+        const PreviewBoneOffset root = MovedBy(scene.Intern("root"), 100.0);
+        REQUIRE(bones.Set("Move", {&root, 1}));
+        worlds.Frame();
+        REQUIRE(reader.Read(pose));
+        CHECK(pose.Transforms()[1].translation.Equals(Vec3d(10.0, 105.0, 0.0), 0.01) &&
+              pose.Bases()[1].translation.Equals(Vec3d(10.0, 100.0, 0.0), 0.01) &&
+              pose.Bases()[0].translation.Equals(Vec3d(), 0.01));
+        REQUIRE(bones.ResetAll());
+        worlds.Frame();
+        REQUIRE(reader.Read(pose));
+        CHECK(pose.Transforms()[1].translation.Equals(Vec3d(10.0, 0.0, 0.0), 0.01));
+    }
+
+    CHECK(pool.Shutdown());
+}
+
+// 그리는 메시가 생기거나 없어지면 고른 본의 Details도 따라간다. 없어진 메시의 값이 남지 않는다.
+TEST(MeshPreview_DetailsFollowTheMesh) {
+    SkeletonScene assets;
+    REQUIRE(assets.ready);
+    Scene& scene = assets.scene;
+    NamePool pool(scene.allocator);
+    REQUIRE(pool.Initialize(NamePoolConfig{}));
+    {
+        PreviewWorlds worlds;
+        REQUIRE(worlds.registered);
+        PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
+        REQUIRE(bench.window && bench.window->Preview()->HasScene());
+        editor::MeshSkeletonTools& tools = *bench.window->Skeleton();
+        REQUIRE(tools.DetailsTab()->Content() &&
+                tools.State()->Selection().SelectOne(
+                    {.kind = editor::SkeletonItemKind::Bone, .name = scene.Intern("spine")}));
+        const editor::SkeletonBoneRows& rows = *tools.DetailsTab()->BonePanel()->Rows();
+        const auto shown = [&]() noexcept {
+            worlds.Frame();
+            worlds.Frame();
+            ui::PropertyGridItem item;
+            CHECK(rows.Describe(
+                editor::SkeletonBoneRows::KeyOf(editor::SkeletonBoneRow::BoneLocation), item));
+            return item.enabled;
+        };
+        CHECK(!shown());
+        const auto loaded = MakeLoaded(scene.allocator, pool, 1);
+        REQUIRE(loaded && GiveSkinnedMesh(*worlds.last, loaded));
+        CHECK(shown());
+        REQUIRE(WithComponent(*worlds.last, [](SkeletalMeshComponent& value) noexcept {
+            value.ClearLoadedSkinnedMesh();
+        }));
+        CHECK(!shown());
+    }
+
+    CHECK(pool.Shutdown());
+}
+
+// 바뀐 것이 없으면 다시 넣지 않는다. 멈춘 동안에는 자세를 빼고, 풀리면 돌아온다. 컴포넌트가 자세를
+// 잃었으면 다시 넣는다.
+TEST(PreviewBonePoseWriter_WritesOnlyChanges) {
+    SkeletonScene assets;
+    REQUIRE(assets.ready);
+    Scene& scene = assets.scene;
+    NamePool pool(scene.allocator);
+    REQUIRE(pool.Initialize(NamePoolConfig{}));
+    {
+        PreviewWorlds worlds;
+        REQUIRE(worlds.registered);
+        SectionBench bench(scene, MeshEditorKind::Skeletal, worlds);
+        REQUIRE(bench.ready);
+        auto made = SharedPtr<editor::SkeletonBonePose>::TryMake(scene.allocator, scene.allocator);
+        REQUIRE(made && made.Value()->Start({.document = scene.bodyDoc}));
+        bool paused = false;
+        editor::PreviewBonePoseWriter writer(
+            scene.allocator, made.Value(), *scene.Registry().Names(),
+            Delegate<bool()>::CreateLambda([&paused]() noexcept { return paused; }));
+        // 쓴 결과와 컴포넌트가 가진 수다.
+        usize held = 0;
+        const auto write = [&]() noexcept {
+            bool wrote = false;
+            CHECK(WithComponent(*worlds.last, [&](SkeletalMeshComponent& value) noexcept {
+                const auto written = writer.Write(value);
+                CHECK(written.IsOk());
+                wrote = written && written.Value();
+                held = value.PreviewBoneOffsets().Size();
+            }));
+            return wrote;
+        };
+        const PreviewBoneOffset change = MovedBy(scene.Intern("spine"), 5.0);
+        REQUIRE(made.Value()->Set("Move", {&change, 1}));
+        CHECK(!write() && held == 0u);
+        const auto loaded = MakeLoaded(scene.allocator, pool, 1);
+        REQUIRE(loaded && GiveSkinnedMesh(*worlds.last, loaded));
+        CHECK(write() && held == 1u && !write());
+
+        paused = true;
+        CHECK(write() && held == 0u && !write());
+        paused = false;
+        CHECK(write() && held == 1u && !write());
+        REQUIRE(WithComponent(*worlds.last, [](SkeletalMeshComponent& value) noexcept {
+            value.ClearPreviewBoneOffsets();
+        }));
+        CHECK(write() && held == 1u && !write());
+        REQUIRE(made.Value()->ResetAll());
+        CHECK(write() && held == 0u && !write());
+        made.Value()->Release();
     }
 
     CHECK(pool.Shutdown());

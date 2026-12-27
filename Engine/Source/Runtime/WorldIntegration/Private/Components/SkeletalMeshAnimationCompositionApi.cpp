@@ -268,9 +268,16 @@ void SkeletalMeshComponent::OnSlotLayersAssigned() noexcept {
 }
 
 void SkeletalMeshComponent::OnSkinnedMeshSettled() noexcept {
+    // 같은 자료로 다시 시작하는 그래프의 구간 이벤트가 앞의 것과 이어지지 않게 먼저 끝낸다.
+    EndStoppedGraphEvents();
     if (animationCompositions_) {
         animationCompositions_->OnMeshSettled(*this);
     }
+
+    StartAnimationGraph();
+    EndStoppedPostProcessEvents();
+    ReportUnusedPostProcessParameters();
+    RefreshPostProcess();
 }
 
 void SkeletalMeshComponent::OnSkinnedMeshLoadFailed() noexcept {

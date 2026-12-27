@@ -27,6 +27,7 @@
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
 
 // SkeletalMeshComponent 천이다(Docs/Design/ClothSimulation 13.3절 — CX7b1b1·CX7b1b2a): 천 칸
@@ -75,8 +76,6 @@ bool ClothLeaderBonesMissingFor(const SkeletalMeshComponent& follower) noexcept 
 }
 
 } // namespace
-
-SkeletalMeshComponent::~SkeletalMeshComponent() noexcept = default;
 
 bool SkeletalMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     if (!SkinnedMeshComponent::TryLocalBounds(local)) {
@@ -135,7 +134,7 @@ Result<void> SkeletalMeshComponent::SetClothGeometryScale(float scale) noexcept 
         return component_checks::Invalid();
     }
 
-    StoreOnly(clothRecreateWaits_, &SkeletalMeshComponent::AssignClothGeometryScale, scale);
+    StoreOnly(&SkeletalMeshComponent::AssignClothGeometryScale, scale);
     return Result<void>::Success();
 }
 

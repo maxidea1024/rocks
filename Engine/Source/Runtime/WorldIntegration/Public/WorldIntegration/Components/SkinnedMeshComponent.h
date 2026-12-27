@@ -678,6 +678,11 @@ protected:
     virtual void OnLeaderPoseChanged() noexcept {
     }
 
+    // SetLeaderPoseComponent가 할 일을 다 마친 뒤 부른다. OnLeaderPoseChanged와 달리 게임 코드를
+    // 불러도 된다. 처리기가 leader를 다시 바꾸거나 등록을 해제해도 그 상태가 남는다. 기본은 무동작.
+    virtual void OnLeaderPoseSettled() noexcept {
+    }
+
     // 참이면 Tick이 pose 평가 뒤 skinning을 하지 않고 대기로 둔다(UE PostAnimEvaluation이 물리
     // 섞기 때 FinalizeBoneTransform을 미루는 것 — PhysicsModule 9.5절 PH9d2). 미룬 쪽이
     // RefreshPendingSkinning으로 끝낸다. 기본은 거짓이다.

@@ -102,6 +102,17 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/SmartObjects/Private/SmartObjectsSettingsRegistration.h",
         // 시험이 게임플레이 디버거의 Smart Object 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
         "Engine/Source/Runtime/SmartObjects/Private/Debugger/SmartObjectDebuggerCategories.h",
+        // 시험이 게임플레이 디버거의 Animation 항목을 모듈 로드 없이 만든다(AnimationGraph 20.5절).
+        "Engine/Source/Runtime/AnimationDebug/Private/AnimationDebuggerCategories.h",
+        // 시험이 IO 스레드의 요청 순서와 실패를 시험용 저장소로 직접 돌린다(SaveGame SV2 — EngineModular 링크).
+        "Engine/Source/Runtime/SaveGame/Private/SaveRequest.h",
+        "Engine/Source/Runtime/SaveGame/Private/SaveRequestQueue.h",
+        // 시험이 저장 필드의 Record와 World 상태의 형식을 직접 쓰고 읽는다(SaveGame SV5 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldSave/Private/SavedFields.h",
+        "Engine/Source/Runtime/WorldSave/Private/SavedWorldFormat.h",
+        // 시험이 천 인스턴스와 천 로드 사본을 컴포넌트 없이 직접 만든다(EngineModular 링크).
+        "Engine/Source/Runtime/WorldIntegration/Private/Components/SkeletalMeshClothInstance.h",
+        "Engine/Source/Runtime/WorldIntegration/Private/Components/SkinnedMeshClothRead.h",
         "Engine/Source/Runtime/ModularGameplay/Private/ActorExtensionCommands.h",
         // 시험이 설정과 콘솔 명령을 직접 등록한다(ModularGameplay MG6c — EngineModular 링크).
         "Engine/Source/Runtime/GameFeatures/Private/GameFeatureSettings.h",
@@ -151,6 +162,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisRunner/Private/BakeDenoiser.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeFinisher.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
+        // 시험이 천 매핑의 삼각형 격자와 Polyte 짓기를 직접 돌린다(EngineModular 링크).
+        "Engine/Source/Developer/MeshTools/Private/Clothing/ClothTriangleGrid.h",
+        "Engine/Source/Developer/MeshTools/Private/StaticMeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
         // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
@@ -183,6 +197,12 @@ public static partial class PolicyChecks
         // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
         "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",
         "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
+        // 시험이 천 솔버의 단계와 볼록 껍질 셈을 하나씩 직접 부른다(Cloth — EngineModular 링크).
+        "Engine/Source/Runtime/Cloth/Private/ClothCollisionCcd.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothConvexBuilder.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothConvexHull.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothExactOrient.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothSolverInternal.h",
         // 시험이 월드 위젯 면의 정점을 직접 본다(UiToolkit 53.11.7절 UH6e3).
         "Engine/Source/Runtime/UiWorld/Private/WidgetSurfaceShape.h",
         // 시험이 부채꼴 소스의 선과 상태별 셀 계수를 직접 본다(WorldStreaming 4.13절).

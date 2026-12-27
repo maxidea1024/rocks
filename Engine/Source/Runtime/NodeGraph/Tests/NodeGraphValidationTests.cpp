@@ -423,7 +423,9 @@ TEST(NodeGraph_ValidateGI12DocumentHeader) {
     domainRole.document.graphs[1].role = GraphRole::DomainDefined;
     const Checked domainDefined = Run(env, domainRole);
     CHECK(!domainDefined.violations.Has(GraphInvariant::DocumentHeader, GraphSubject::Graph));
-    CHECK(domainDefined.violations.Has(GraphInvariant::BoundaryInterface, GraphSubject::Graph));
+    // 도메인 하위 그래프는 주인을 가질 수 있지만(GI17) 경계 노드는 둘 수 없다.
+    CHECK(!domainDefined.violations.Has(GraphInvariant::BoundaryInterface, GraphSubject::Graph));
+    CHECK(domainDefined.violations.Has(GraphInvariant::BoundaryInterface, GraphSubject::Node));
 
     Sample badRole(env);
     badRole.document.graphs[1].role = static_cast<GraphRole>(9);

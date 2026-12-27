@@ -13,7 +13,7 @@ namespace rocks {
 // 줄에 선 요청 하나다. 게임 스레드가 만들고, IO 스레드가 Run을 한 번 부르고, 게임 스레드가
 // Deliver로 결과를 전한다. IO 스레드는 Finish를 끝낸 뒤 이 객체를 만지지 않는다. 그 전까지 만지는
 // 것은 저장소에 넘길 입력과 결과 칸뿐이고, 콜백과 Registry는 게임 스레드만 만진다.
-class SaveRequest {
+class ROCKS_SAVEGAME_API SaveRequest {
 public:
     SaveRequest() noexcept = default;
     virtual ~SaveRequest() = default;
@@ -114,7 +114,7 @@ private:
     Function<void(Result<T>&&)> callback_;
 };
 
-class SaveWriteRequest final : public SaveRequestOf<SaveWriteOutcome> {
+class ROCKS_SAVEGAME_API SaveWriteRequest final : public SaveRequestOf<SaveWriteOutcome> {
 public:
     SaveWriteRequest(const SaveSlotKey& slot, const SaveDescription& description,
                      Array<uint8>&& content, SaveWrittenCallback&& callback) noexcept;
@@ -132,7 +132,7 @@ private:
     Result<SaveWriteOutcome> outcome_;
 };
 
-class SaveReadRequest final : public SaveRequestOf<LoadedSave> {
+class ROCKS_SAVEGAME_API SaveReadRequest final : public SaveRequestOf<LoadedSave> {
 public:
     SaveReadRequest(Allocator& allocator, ObjectRegistry& registry, const SaveSlotKey& slot,
                     const SaveDataLoadOptions& options, SaveLoadedCallback&& callback) noexcept;
@@ -152,7 +152,7 @@ private:
     Result<SaveReadOutcome> outcome_;
 };
 
-class SaveExistsRequest final : public SaveRequestOf<bool> {
+class ROCKS_SAVEGAME_API SaveExistsRequest final : public SaveRequestOf<bool> {
 public:
     SaveExistsRequest(const SaveSlotKey& slot, SaveFoundCallback&& callback) noexcept;
 
@@ -165,7 +165,7 @@ private:
     Result<bool> outcome_;
 };
 
-class SaveDeleteRequest final : public SaveRequestOf<bool> {
+class ROCKS_SAVEGAME_API SaveDeleteRequest final : public SaveRequestOf<bool> {
 public:
     SaveDeleteRequest(const SaveSlotKey& slot, SaveFoundCallback&& callback) noexcept;
     bool MustComplete() const noexcept override;

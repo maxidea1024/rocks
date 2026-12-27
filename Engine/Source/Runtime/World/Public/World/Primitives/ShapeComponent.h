@@ -128,17 +128,14 @@ protected:
     // 부르는 쪽이 한다.
     template <class Assign, class Written>
     Result<void> ChangeShapeSize(Assign&& assign, Written&& written) noexcept {
-        const bool held = HoldEditEffect(EditEffect::Geometry);
+        HoldEditEffect(EditEffect::Geometry);
         Result<void> assigned = assign();
         if (!assigned && !written()) {
-            if (!held) {
-                ReleaseEditEffect(EditEffect::Geometry);
-            }
-
+            ReleaseEditEffect(EditEffect::Geometry);
             return assigned;
         }
 
-        ReleaseEditEffect(EditEffect::Geometry);
+        (void)TakeEditEffect(EditEffect::Geometry);
         ApplyShapeSize();
         return assigned;
     }

@@ -230,12 +230,9 @@ Result<void> World::WriteTickSetting(ObjectHandle object, TickSettingField field
             break;
         }
 
-        const bool held = value.HoldEditEffect(EditEffect::Ticks);
+        value.HoldEditEffect(EditEffect::Ticks);
         auto assigned = value.AssignTickSettings(stored);
-        if (!held) {
-            value.ReleaseEditEffect(EditEffect::Ticks);
-        }
-
+        value.ReleaseEditEffect(EditEffect::Ticks);
         return assigned;
     };
     if (FindActorRecord(object) != nullptr) {

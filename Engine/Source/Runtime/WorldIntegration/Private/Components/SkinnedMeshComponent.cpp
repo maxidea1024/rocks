@@ -1,3 +1,5 @@
+#include <Animation/AnimationGraphBase.generated.h>
+#include <Animation/AnimationGraphBase.h>
 #include <Base/Compiler.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
@@ -65,6 +67,27 @@ Result<void> ReadSkinnedSlotMaterials(ObjectRegistry* registry, const SkeletalMe
     }
 
     return Result<void>::Success();
+}
+
+// 메시가 가리키는 후처리 그래프의 에셋 id다. 메시에 없거나 풀 수 없으면 null이다. 풀 수 없으면
+// Warning을 낸다.
+AssetId ReadPostProcessGraph(ObjectRegistry* registry, const SkeletalMesh& mesh) noexcept {
+    const ObjectHandle handle = mesh.postProcessGraph.Handle();
+    if (registry == nullptr || handle.IsNull()) {
+        return AssetId{};
+    }
+
+    auto resolved = registry->Resolve<AnimationGraphBase>(registry->OwnerAccess(), handle);
+    auto graph =
+        resolved ? resolved.Value().Get() : Result<AnimationGraphBase*>::Failure(resolved.Error());
+    if (!graph) {
+        Log::Warning(LogSkinnedMeshLoad,
+                     "Skinned mesh {Mesh} post process animation graph is not used: {Error}",
+                     mesh.Id(), ErrorCodeName(graph.Error()));
+        return AssetId{};
+    }
+
+    return graph.Value()->Id();
 }
 
 // 슬롯 머티리얼마다 물리 재질 값을 읽는다(PhysicsModule 9.9.12절 PH9e13a — 정적 메시 슬롯 재질과
@@ -281,10 +304,36 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
                 continue;
             }
 
-            const SkinnedMeshLinkedCurve linked{curve.name, static_cast<uint16>(bone)};
+            const AnimationBoneCurve linked{curve.name, static_cast<uint16>(bone)};
             if (auto added = out.linkedCurves.TryPushBack(linked); !added) {
                 return added;
             }
+        }
+    }
+
+    for (const BoneBlendProfile& profile : skeleton.blendProfiles) {
+        if (profile.mode != BoneBlendProfileMode::BlendMask) {
+            continue;
+        }
+
+        AnimationBoneMask mask(out.boneMasks.GetAllocator());
+        mask.name = profile.name;
+        for (const BoneBlendScale& bone : profile.bones) {
+            if (auto added = mask.entries.TryPushBack({bone.boneName, bone.scale}); !added) {
+                return added;
+            }
+        }
+
+        if (auto added = out.boneMasks.TryPushBack(Move(mask)); !added) {
+            return added;
+        }
+    }
+
+    // 기본 그룹의 이름을 pool에 넣어야 한다.
+    if (registry != nullptr && registry->Names() != nullptr) {
+        if (auto read = ReadAnimationSlotGroups(skeleton, *registry->Names(), out.slotGroups);
+            !read) {
+            return read;
         }
     }
 
@@ -331,6 +380,8 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         return cloth;
     }
 
+    out.postProcessGraph = ReadPostProcessGraph(registry, mesh);
+    out.postProcessMaxLod = mesh.postProcessMaxLod;
     return FinishSkinnedMeshShared(mesh, skeleton.Id(), package, registry, out);
 }
 
@@ -481,11 +532,9 @@ SkinnedMeshComponent::SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) 
         return ready;
     }
 
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     auto assigned = AssignSkinnedAsset(asset);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     if (meshReloadWaits_) {
         RestartMeshLoad();
@@ -804,8 +853,8 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
             } else if (parentLod >= 0) {
                 next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
             } else if (desiredLodFromRender_ != NoRenderLod) {
-                next = ClampLodIndex(
-                    desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get(), 0, maxLod);
+                next = ClampLodIndex(desiredLodFromRender_ + skinned_mesh_settings::LodBias(), 0,
+                                     maxLod);
             } else {
                 next = ClampLodIndex(old, minLod, maxLod);
             }
@@ -852,7 +901,7 @@ int32 SkinnedMeshComponent::DesiredSyncLod() const noexcept {
         return -1;
     }
 
-    return desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get();
+    return desiredLodFromRender_ + skinned_mesh_settings::LodBias();
 }
 
 void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {

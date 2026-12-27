@@ -164,7 +164,9 @@ void SplineComponent::UpdateSpline() noexcept {
 }
 
 void SplineComponent::OnSplineFieldAssigned() noexcept {
+    // 한 번만 건너뛴다. 그 뒤의 통지 안에서 한 편집은 아래를 모두 한다.
     if (writingSetting_) {
+        writingSetting_ = false;
         return;
     }
 

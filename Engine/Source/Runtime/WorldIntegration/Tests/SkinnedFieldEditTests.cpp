@@ -310,6 +310,42 @@ TEST(SkinnedFieldEdit_StartClipPlaysAfterTheFlush) {
     CHECK(rig.Clip() == ClipAsset);
 }
 
+// 저장 값만 바꾸는 API의 통지 안에서 한 편집은 다시 맞춘다.
+TEST(SkinnedFieldEdit_KeepsAnEditMadeInsideANotification) {
+    using Mesh = SkeletalMeshComponent;
+    SkinnedEditRig rig;
+    REQUIRE(rig.ready && rig.PlaySingleNode());
+    const auto changeLooping = [](Mesh& c) noexcept {
+        c.SetInitialLooping(!c.InitialLooping());
+        return true;
+    };
+    {
+        NotifiedEdit nested(rig.target, "initialLooping",
+                            [&]() noexcept { return rig.target.Edit("initialPosition", 0.5f); });
+        REQUIRE(rig.target.Of<Mesh>(changeLooping));
+        CHECK(nested.Edited());
+    }
+
+    const bool looping = rig.target.Of<Mesh>([](const Mesh& c) noexcept { return c.IsLooping(); });
+    rig.Flush();
+    CHECK(rig.Position() == 0.5f);
+    // 저장 값만 바꾼 반복은 재생에 들어가지 않는다.
+    CHECK(rig.target.Of<Mesh>([](const Mesh& c) noexcept { return c.IsLooping(); }) == looping);
+
+    // 같은 표지를 쓰는 필드의 편집이다. 시작 값을 다시 맞춘다.
+    const bool playing =
+        rig.target.Of<Mesh>([](const Mesh& c) noexcept { return c.InitialPlaying(); });
+    {
+        NotifiedEdit nested(rig.target, "initialLooping",
+                            [&]() noexcept { return rig.target.Edit("initialPlaying", !playing); });
+        REQUIRE(rig.target.Of<Mesh>(changeLooping));
+        CHECK(nested.Edited());
+    }
+
+    rig.Flush();
+    CHECK(rig.target.Of<Mesh>([](const Mesh& c) noexcept { return c.IsPlaying(); }) != playing);
+}
+
 TEST(SkinnedFieldEdit_StartPositionMovesThePose) {
     SkinnedEditRig rig;
     REQUIRE(rig.ready && rig.PlaySingleNode());
@@ -383,7 +419,7 @@ TEST(SkinnedFieldEdit_EndedHandlerKeepsItsMode) {
                               const SkeletalMeshClipEvent& event) noexcept {
                 if (event.phase == ClipEventPhase::Ended) {
                     ++ended;
-                    c.SetAnimationMode(AnimationMode::AnimationBlueprint);
+                    c.SetAnimationMode(AnimationMode::AnimationGraph);
                 }
             })
             .IsOk();
@@ -430,8 +466,7 @@ TEST(SkinnedFieldEdit_AnimationModeSwitchesAfterTheFlush) {
     SkinnedEditRig rig;
     REQUIRE(rig.ready && rig.PlaySingleNode());
     EditRecorder recorder(rig.target);
-    REQUIRE(recorder.ready &&
-            rig.target.EditEnum("animationMode", AnimationMode::AnimationBlueprint));
+    REQUIRE(recorder.ready && rig.target.EditEnum("animationMode", AnimationMode::AnimationGraph));
     CHECK(rig.IsActive());
     rig.Flush();
     CHECK(!rig.IsActive());

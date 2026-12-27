@@ -3,7 +3,7 @@
 #include <Animation/Composition/AnimationCompositionSection.h>
 #include <Animation/Composition/AnimationCompositionValidation.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBlendData.h>
-#include <AnimationRuntime/Composition/AnimationCompositionClip.h>
+#include <AnimationRuntime/SharedAnimationClip.h>
 #include <AnimationRuntime/Composition/AnimationCompositionStretchMarker.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTrack.h>
 
@@ -20,7 +20,8 @@ namespace rocks {
 struct AnimationCompositionData {
     explicit AnimationCompositionData(Allocator& allocator) noexcept
         : clips(allocator), tracks(allocator), sections(allocator), events(allocator),
-          curves(allocator), stretchMarkers(allocator), blendIn(allocator), blendOut(allocator) {
+          curves(allocator), stretchMarkers(allocator), syncMarkers(allocator), blendIn(allocator),
+          blendOut(allocator) {
     }
 
     // 스켈레톤의 대표 에셋 id다. 메시의 스켈레톤과 같아야 재생할 수 있다.
@@ -28,7 +29,7 @@ struct AnimationCompositionData {
     // 모든 트랙의 슬롯이 속한 슬롯 그룹이다.
     Name slotGroup;
     // 에셋의 clips가 같은 순서로 있고, 거기에 없는 가산 기준 클립이 뒤에 붙는다.
-    Array<AnimationCompositionClip> clips;
+    Array<SharedAnimationClip> clips;
     // 첫 트랙이 root motion을 낸다.
     Array<AnimationCompositionTrack> tracks;
     Array<AnimationCompositionSection> sections;
@@ -37,6 +38,10 @@ struct AnimationCompositionData {
     Array<ClipCurve> curves;
     // 시간 늘이기 커브를 구운 것이다(5.5절). 쓰지 않으면 비어 있다.
     Array<AnimationCompositionStretchMarker> stretchMarkers;
+    // 블렌드 아웃하는 동안 이끌 동기 그룹과, 맞출 트랙의 클립에서 뽑은 마커다(AnimationGraph
+    // 18.9절). 마커의 시간은 타임라인 기준이고 시간 순서다. syncGroup이 비었으면 마커도 없다.
+    Name syncGroup;
+    Array<ClipSyncMarker> syncMarkers;
     AnimationCompositionBlendData blendIn;
     AnimationCompositionBlendData blendOut;
     float blendOutTriggerTime = -1.0f;

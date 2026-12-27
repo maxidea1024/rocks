@@ -3,10 +3,13 @@
 #include "../Curves/CurveInfoEdits.h"
 #include "../Curves/CurveInfoState.h"
 #include "../MeshSettingsServices.h"
+#include "PreviewBonePoseWriter.h"
+#include "SkeletonBonePose.h"
 #include "SkeletonCommands.h"
 #include "SkeletonDetailsTab.h"
 #include "SkeletonEditing.h"
 #include "SkeletonItemRef.h"
+#include "SkeletonPoseSource.h"
 #include "SkeletonState.h"
 #include "SkeletonTreeTab.h"
 #include "SkeletonViewOptions.h"
@@ -14,8 +17,10 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
@@ -27,6 +32,7 @@
 namespace rocks {
 
 class EditorPackageSet;
+class SkeletalMeshComponent;
 struct SkinnedMeshShared;
 
 namespace config {
@@ -49,9 +55,9 @@ class AssetEditorWindow;
 class EditDocument;
 class EditorCommands;
 
-// 스킨 메시 창의 스켈레톤 도구 묶음이다(Docs/Design/MeshEditor 17.3·17.4·17.7·17.8절): 상태,
-// 보기 옵션, 소켓 편집과 그 명령, Skeleton Tree 탭, Details 탭. 창이 하나를 갖는다. UI 스레드
-// 전용이다.
+// 스킨 메시 창의 스켈레톤 도구 묶음이다(Docs/Design/MeshEditor 17.3·17.4·17.7·17.8·17.13절):
+// 상태, 보기 옵션, 본 자세, 소켓 편집과 그 명령, Skeleton Tree 탭, Details 탭. 창이 하나를 갖는다.
+// UI 스레드 전용이다.
 //
 // 사용 예:
 //   auto tools = UniquePtr<MeshSkeletonTools>::TryMake(allocator, allocator);
@@ -72,6 +78,10 @@ public:
         EditorPackageSet* packages = nullptr;
         const EditorCommands* commands = nullptr;
         AssetEditorWindow* window = nullptr;
+        // 미리보기의 자세를 읽는다. 없으면 Details가 본의 값을 보이지 않는다.
+        SharedPtr<SkeletonPoseSource> poseSource{};
+        // 참을 돌려주는 동안 미리보기에 본 자세를 넣지 않는다(천을 칠하는 동안).
+        Delegate<bool()> posePaused{};
         // Details 탭이 소켓과 함께 보일 커브다. 없어도 된다.
         SharedPtr<CurveInfoState> curves{};
         SharedPtr<CurveInfoEdits> curveEdits{};
@@ -89,7 +99,7 @@ public:
     MeshSkeletonTools& operator=(const MeshSkeletonTools&) = delete;
 
     // 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists, 상태·탭의 오류.
-    Result<void> Start(const StartArgs& args) noexcept;
+    Result<void> Start(StartArgs&& args) noexcept;
     // 창의 독 영역이다. 소켓의 이름을 바꿀 때 탭을 여는 데 쓴다.
     void SetDocks(const SharedPtr<ui::DockManager>& docks) noexcept;
     // 탭 내용, 명령, 편집, 상태 차례로 놓는다.
@@ -99,6 +109,10 @@ public:
     // 다른 pool의 것일 수 있어 글로 바꿔 찾고, 편집기가 모르는 이름은 뺀다. 실패는 Warning으로
     // 남긴다.
     void ShowLod(const SkinnedMeshShared& mesh, uint32 lod) noexcept;
+    // 본 자세를 미리보기의 component에 넣는다(PreviewBonePoseWriter::Write). 프레임마다 부른다.
+    Result<bool> WritePose(SkeletalMeshComponent& component) noexcept;
+    // 미리보기가 새 자세를 그린다. World를 읽는다.
+    void ShowPose() noexcept;
 
     const SharedPtr<SkeletonState>& State() const noexcept {
         return state_;
@@ -107,6 +121,11 @@ public:
     // 탭과 viewport가 함께 쓰는 보기 옵션이다.
     const SharedPtr<SkeletonViewOptions>& Options() const noexcept {
         return options_;
+    }
+
+    // 미리보기의 본에 더한 자세다.
+    const SharedPtr<SkeletonBonePose>& BonePose() const noexcept {
+        return bones_;
     }
 
     const SharedPtr<SkeletonEditing>& Editing() const noexcept {
@@ -140,6 +159,8 @@ private:
     // 탭의 요소도 함께 쥔다.
     SharedPtr<SkeletonState> state_;
     SharedPtr<SkeletonViewOptions> options_;
+    SharedPtr<SkeletonBonePose> bones_;
+    UniquePtr<PreviewBonePoseWriter> writer_;
     SharedPtr<SkeletonEditing> editing_;
     SharedPtr<SkeletonCommands> commands_;
     SharedPtr<SkeletonTreeTab> tab_;
