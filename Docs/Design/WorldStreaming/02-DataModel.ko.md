@@ -152,7 +152,7 @@ bounds 규칙:
 - 로드 사본이 있는 Component는 사본을 쓴다. source에 묻지 않는다.
 - leader를 따르는 skinned는 자기 메시가 있어도 leader가 메시를 기다리면 묻는다. leader의 메시도 같은 source로 풀린다.
 - 저장은 먼저 레벨의 Component를 훑어 기다리는 에셋의 id만 모은다(정렬, 중복 없음). 이때 source는 답하지 않는다. EditorOnly Component에는 묻지 않는다(행에 들지 않는다).
-- 모인 것이 있으면 World 객체를 빌린 범위를 나와 에셋마다 한 번 `EditorPackageSet::Open`하고 확장으로 읽는다. 그 값을 든 source로 표를 한 번 만든다. 새로 연 패키지는 에셋 16개마다 `CloseTemporary`로 닫는다(큰 레벨의 메시 원본을 한꺼번에 들고 있지 않는다). 이미 열린 패키지는 저장하지 않은 편집까지 든 그 객체를 읽는다(편집 World가 보여 줄 크기와 같다).
+- 모인 것이 있으면 World 객체를 빌린 범위를 나와 에셋마다 한 번 `EditorPackageSet::Open`하고 확장으로 읽는다. 그 값을 든 source로 표를 한 번 만든다. 새로 연 패키지는 에셋 16개마다 `CloseTemporary`로 닫는다(큰 레벨의 메시 원본을 한꺼번에 들고 있지 않는다). 저장은 그 뒤 의존 테이블을 만들며 레벨이 직접 쓰는 메시를 다시 열어 둔다(LevelPackage 2.4절). 이미 열린 패키지는 저장하지 않은 편집까지 든 그 객체를 읽는다(편집 World가 보여 줄 크기와 같다).
 - 읽지 못한 에셋(색인에 없음, 손상, 확장 없는 타입, 원본 없는 메시)의 Component는 규칙 1처럼 빠진다. 저장마다 Warning 한 줄로 모아 알린다(에셋 수와 첫 에셋). 저장은 막지 않는다. 메시를 고르지 않은 Component는 알리지 않는다. 할당 실패는 저장 오류다.
 - 다른 Transform으로 편입한 레벨의 shear 갈래(규칙 4)는 월드 상자를 옮긴다. 그 월드 상자는 `TryWorldBoundsFromAssets`로 구한다. 이때 지역 bounds가 있는 Component는 월드 행렬 그대로 옮겨 회전과 크기를 잃지 않고, 없는 Component(인스턴스, leader를 따르는 skinned)는 `Bounds`처럼 위치만 쓴다.
 - Tryout은 스트리밍을 켜지 않은 레벨의 메시를 읽지 않는다(행을 만들지 않는다).

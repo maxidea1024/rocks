@@ -317,7 +317,9 @@ Transform Placed() noexcept {
 } // namespace
 
 // 메시 정보가 없이 저장한 행 = 같은 크기의 메시 정보를 넣고 저장한 행이다. 같은 메시를 쓰는 셋은
-// 에셋을 한 번만 읽고, 읽으려고 연 패키지는 닫는다.
+// 에셋을 한 번만 읽는다. 저장 뒤 메시 패키지는 열려 있다: 의존 테이블이 레벨이 쓰는 에셋을
+// 객체 참조로 잡는다. 크기를 읽는 단계가 패키지를 닫는지는 LevelStreaming_OwnersReadMeshBounds가
+// 본다.
 TEST(LevelStreaming_UnloadedMeshBoundsMatchLoaded) {
     BoundsScene scene("streaming-mesh-bounds");
     REQUIRE(scene.ready);
@@ -331,7 +333,6 @@ TEST(LevelStreaming_UnloadedMeshBoundsMatchLoaded) {
     const ObjectHandle instanced = author.Instanced(CrateMesh, Placed(), instances);
     REQUIRE(author.Save());
     CHECK(meshBoundsReads == 1);
-    CHECK(scene.Packages().Find(FixedId(CrateMesh)) == nullptr);
 
     const ObjectHandle components[] = {plain, scaled, instanced};
     RowBox unloaded[3];
@@ -401,7 +402,6 @@ TEST(LevelStreaming_UnreadableMeshBoundsWarnOnce) {
     RowBox row;
     REQUIRE(scene.RowOf(author, crate, row));
     CHECK(!(row.min == row.max));
-    CHECK(scene.Packages().Find(FixedId(PlainMesh)) == nullptr);
 }
 
 // 스킨 메시와, leader의 bounds나 고정 bounds를 쓰는 follower도 메시를 읽고 저장한 행과 같다.
@@ -689,7 +689,7 @@ TEST(LevelStreaming_OwnersReadMeshBounds) {
     }
 }
 
-// 자동 저장·Tryout이 쓰는 사본 저장도 크기를 읽고, 읽으려고 연 패키지를 닫는다.
+// 자동 저장·Tryout이 쓰는 사본 저장도 크기를 읽는다.
 TEST(LevelStreaming_SaveCopyReadsMeshBounds) {
     BoundsScene scene("streaming-mesh-copy");
     REQUIRE(scene.ready);
@@ -704,7 +704,6 @@ TEST(LevelStreaming_SaveCopyReadsMeshBounds) {
     REQUIRE(SaveLevelCopy(owner.env.allocator, *owner.set, author.GetWorld(), author.side.level,
                           FixedId(LevelId), copy.View()));
     CHECK(meshBoundsReads == 1);
-    CHECK(scene.Packages().Find(FixedId(CrateMesh)) == nullptr);
 }
 
 } // namespace level_streaming_mesh_bounds_tests_file
