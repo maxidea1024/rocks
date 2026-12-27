@@ -28,7 +28,7 @@ UE `ULandscapeGrassType`(RT/Landscape/Classes/LandscapeGrassType.h)을 Rocks `Te
 
 ### 24.3 의존
 
-1. **없는 대상.** grass 종류는 비워 둘 수 있는 대상이다: 머티리얼의 칸을 비우고 `MissingUnrealDependency`만 낸다(그 칸은 아무것도 놓지 않는다). grass 종류가 가리키는 메시도 비워 둘 수 있다. 메시가 없는 variety는 UE와 Rocks 모두 아무것도 놓지 않으며, 메시 하나가 없다고 지형 머티리얼까지 실패하면 안 된다. 정적 메시는 다른 곳(complex collision 등)에서는 비울 수 없으므로 판정은 참조하는 쪽도 본다(`IsExchangeReplaceableDependency(owner, target)`).
+1. **없는 대상.** grass 종류는 비워 둘 수 있는 대상이다: 머티리얼의 칸을 비우고 `MissingUnrealDependency`만 낸다(그 칸은 아무것도 놓지 않는다). grass 종류가 가리키는 메시도 비워 둘 수 있다. 메시가 없는 variety는 UE와 Rocks 모두 아무것도 놓지 않으며, 메시 하나가 없다고 지형 머티리얼까지 실패하면 안 된다. 정적 메시는 다른 곳(complex collision 등)에서는 비울 수 없으므로 판정은 참조하는 쪽도 본다(`IsExchangeReplaceableTarget(owner, target)`).
 2. **순환.** 지형 머티리얼 → grass 종류 → 메시 → 그 지형 머티리얼이면 10.5절 8번대로 모두 `UnsupportedCycle`이다. Rocks에서는 Soft라 순환이어도 되지만, 임포트가 새 AssetId를 하나씩 만드는 동안에는 이을 수 없다. 다중 에셋 저장(UXR11)이 명령에 이어지면 풀린다.
 
 ### 24.4 시험

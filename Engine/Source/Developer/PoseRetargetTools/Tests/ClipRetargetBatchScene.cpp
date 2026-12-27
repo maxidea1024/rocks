@@ -2,6 +2,7 @@
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/ClipSource.h>
+#include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Skeleton.generated.h>
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
@@ -30,6 +31,16 @@ constexpr StringView TargetSkeletonName = "DwarfSkeleton";
 constexpr StringView RetargetName = "HumanToDwarf";
 
 } // namespace
+
+const ClipRetargetItem* FindItem(const ClipRetargetPlan& plan, AssetId source) noexcept {
+    for (const ClipRetargetItem& item : plan.items) {
+        if (item.source == source) {
+            return &item;
+        }
+    }
+
+    return nullptr;
+}
 
 ClipRetargetBatchScene::ClipRetargetBatchScene(const char* tag, bool hasEveryStep) noexcept
     : bulk(assets.env.allocator), entries(assets.env.allocator), root(tag),
@@ -204,10 +215,39 @@ void ClipRetargetBatchScene::StoreKeys(AnimationClip& clip, uint32 keys) noexcep
     ready = ready && StoreClipSource(source, bulk, assets.body.names, clip.source).IsOk();
 }
 
-void ClipRetargetBatchScene::SetSkeleton(StringView clip, ObjectHandle skeleton) noexcept {
-    const ObjectHandle owner = Find(clip).asset;
-    ready = ready && asset_test::WithBorrow<AnimationClip>(
-                         assets.registry, owner, [&](AnimationClip& value) noexcept {
+AnimationComposition*
+ClipRetargetBatchScene::AddComposition(StringView name, Span<const StringView> clips) noexcept {
+    const ObjectHandle asset = AddAsset("Anims", name, GeneratedType<AnimationComposition>::Id());
+    if (!ready) {
+        return nullptr;
+    }
+
+    SetSkeleton(name, Find(SourceSkeletonName).asset);
+    auto* const composition = asset_test::Pointer<AnimationComposition>(assets.registry, asset);
+    ready = ready && InitializeAnimationComposition(*composition, assets.body.names).IsOk();
+    for (const StringView clip : clips) {
+        const ObjectHandle used = Find(clip).asset;
+        auto index = AddAnimationCompositionClip(assets.registry, assets.access, asset, used);
+        ready = ready && index.IsOk();
+        if (!ready) {
+            return nullptr;
+        }
+
+        const ClipSourceData& source =
+            asset_test::Pointer<AnimationClip>(assets.registry, used)->source;
+        AnimationCompositionSegment segment;
+        segment.clip = index.Value();
+        segment.clipEndTime = static_cast<float>(source.frameCount * source.frameRate.AsInterval());
+        ready = composition->slotTracks[0].segments.TryPushBack(segment).IsOk();
+    }
+
+    return composition;
+}
+
+void ClipRetargetBatchScene::SetSkeleton(StringView name, ObjectHandle skeleton) noexcept {
+    const ObjectHandle owner = Find(name).asset;
+    ready = ready && asset_test::WithBorrow<AnimationAsset>(
+                         assets.registry, owner, [&](AnimationAsset& value) noexcept {
                              return assets.registry
                                  .SetReference(assets.access, owner, value.skeleton, skeleton)
                                  .IsOk();
@@ -232,8 +272,9 @@ void ClipRetargetBatchScene::AddOther(StringView name) noexcept {
     (void)AddAsset("Anims", name, asset_test::TestAssetType());
 }
 
-void ClipRetargetBatchScene::Write() noexcept {
+void ClipRetargetBatchScene::Write(EngineVersion version) noexcept {
     PackageWriteOptions options = asset_test::EditorOptions();
+    options.engineVersion = version;
     options.bulkSource = &bulk;
     ready = ready && assets.ready;
     for (Entry& entry : entries) {

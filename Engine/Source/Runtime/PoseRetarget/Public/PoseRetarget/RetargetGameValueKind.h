@@ -17,4 +17,6 @@ enum class RetargetGameValueKind : uint8 {
     Rotation,
 };
 
+inline constexpr uint32 RetargetGameValueKindCount = 4;
+
 } // namespace rocks

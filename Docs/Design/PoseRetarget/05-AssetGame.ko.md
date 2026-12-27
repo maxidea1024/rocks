@@ -16,6 +16,7 @@ PoseRetarget
   chainMap[]                대상 사슬 → 원본 사슬
   steps[]                   RetargetStepDefinition 하위 객체. 적은 차례대로 돈다
   sourceScale, curves       4.4절
+  sourcePreviewMesh, targetPreviewMesh   편집기가 보일 메시(편집기 전용). 비우면 rig의 것(RTD50)
   profiles[]                5.2절
 ```
 
@@ -339,20 +340,92 @@ runner.Run(input, targetLocal);
 
 ## 5.3 그래프 노드(RTG5)
 
+모듈은 `PoseRetargetAnimation`이다. `PoseRetarget`과 `AnimationGraph`, `WorldIntegration`을 잇는다. `IkRigAnimation`과 같은 모양이다.
+
+### 노드(RTG5a)
+
 | 속성 | 기본 | 뜻 |
 |---|---|---|
-| `retarget` | — | 에셋 |
-| `sourceMode` | 부모 메시 | 부모 메시, 정한 메시, 입력 pose |
-| `sourceMesh` | — | "정한 메시"일 때 |
-| `profiles[]` | 없음 | 켤 프로필 |
-| `gameValues[]` | 없음 | 에셋의 `gameValues[]`마다 핀 하나. 잇지 않은 핀의 값은 주지 않는다 |
-| `lodLimit`, `ikLodLimit` | −1, −1 | 뒤의 것은 IK만 끈다(`RetargetInput::isIkEnabled` — 4.1절) |
+| `retarget` | — | 에셋. 고르지 않으면 컴파일 오류다 |
+| `sourceMode` | `ParentMesh` | `ParentMesh`는 붙은 부모 메시, `GivenMesh`는 컴포넌트가 정한 메시(RTG5b), `InputPose`는 입력 핀의 pose |
+| `gameValues[]` | 없음 | 핀으로 줄 게임 값의 이름과 종류. 종류가 에셋과 다르거나 에셋에 없으면 연결할 때 경고하고 그 핀을 쓰지 않는다 |
+| `groundedPin` | 거짓 | 참이면 `Grounded` 핀이 생긴다. 거짓이면 언제나 땅에 있는 것이다 |
+| `maxLod`, `ikMaxLod` | −1, −1 | 앞의 것보다 먼 LOD에서는 옮기지 않는다. 뒤의 것은 IK만 끈다(`RetargetInput::isIkEnabled` — 4.1절) |
 
-- 원본 메시의 pose는 그 메시가 이번 프레임의 평가를 끝낸 뒤에 읽는다. 대상이 원본을 먼저 끝나야 할 것으로 잡는다. UE는 그 순서를 사용자가 맞추게 해서 한 프레임 늦는 일이 흔하다. 어떻게 잡을지는 AnimationComposition 세션의 그래프가 들어온 뒤 정한다.
-- 원본의 pose는 원본의 버퍼에서 복사한다. 두 메시의 평가가 다른 스레드에서 겹치지 않게 한다.
-- "입력 pose"는 원본과 대상이 같은 메시다. 자기 애니메이션의 보폭이나 골반을 고칠 때 쓴다.
-- 준비되지 않았으면(원본이 없거나 에셋을 읽는 중) 대상의 기준 pose를 내고 까닭을 한 번 알린다. UE와 같다.
-- 원본의 커브는 언제나 `RetargetInput::curves`에 넣는다(대상의 것 뒤에 — 2.8절). 대상의 그래프로 내보내는 것은 `RetargetCurveOutput`(4.4절)이 정한다. 그 함수에는 합치기 전의 원본 커브만 준다.
+- 게임 값의 핀은 `Value.이름`이고 종류마다 `Float`, `Bool`, `Vec3`이다. 회전은 `Vec3`이고 각도(도)다(X가 roll, Y가 pitch, Z가 yaw — IK Rig 노드와 같다). 에셋에는 있으나 `gameValues[]`에 적지 않은 값은 주지 않은 값이다(5.2절).
+- `InputPose`는 원본과 대상이 같은 메시다. 자기 애니메이션의 보폭이나 골반을 고칠 때 쓴다. 이때만 입력 핀이 있고, 원본의 커브는 입력 pose의 커브다.
+- 노드는 에셋에서 `isActiveByDefault`인 프로필을 켠다. 실행 자료는 에셋마다 하나이므로 노드마다 다른 프로필을 고르는 칸은 두지 않는다. 다른 프로필을 켜려면 컴포넌트를 쓴다(RTG5b).
+
+**원본의 pose.**
+
+- `SkeletalMeshComponent::PoseView()`가 메시의 사본, component 공간의 pose, 값이 있는 본, 커브를 한 번에 준다. 화면에 보이는 pose다. 다른 메시를 따라가는 메시(leader pose)이면 받아 온 pose와 leader의 커브다.
+- 부모 메시는 스킨 메시 컴포넌트가 스스로 준다. `UsesInputs()`인 그래프를 평가하기 직전에 부착 부모를 거슬러 올라가 처음 만나는 `SkeletalMeshComponent`의 `PoseView`를 `ParentMeshPoseInput`(`WorldIntegration`)으로 넣는다. 컴포넌트를 더할 필요가 없다. 매번 찾으므로 붙이는 메시를 바꾸면 바로 듣는다. UE는 한 번 찾은 뒤 바뀐 부모를 모른다.
+- 원본의 pose는 이번 프레임의 것이다. 대상 메시의 Tick에 원본 메시의 Tick을 선행으로 건다(`TickEdgeSource::Framework`). 부착 관계의 선행만으로는 모자란다. 사이에 낀 컴포넌트가 Tick하지 않으면 끊기기 때문이다. 컴포넌트의 값을 쓰는 그래프를 처음 평가할 때 걸므로 첫 프레임에는 앞 프레임의 것일 수 있다. 순환이 되면 World가 경고하고 걸지 않으며, 그때는 앞 프레임의 pose를 쓴다. UE는 순서를 사용자에게 맡겨서 한 프레임 늦는 일이 흔하다.
+- 평가는 게임 스레드의 Tick 안에서 끝난다. 그래서 pose를 복사하지 않고 원본의 버퍼를 바로 읽는다. 러너가 읽으면서 배정밀도로 옮겨 담는 것이 유일한 복사다.
+- 순환 때문에 걸지 못한 선행은 World가 기억했다가 막던 것이 없어지면 건다([EngineRuntime 15.3절](../EngineRuntime/15-TickDependencies.ko.md) ERD254). 떼거나 값을 읽는 그래프를 멈추면 푼다. 본 자리의 질의는 순서를 바꾸지 않는다.
+- 다른 메시를 따라가는 원본은 leader가 이번 LOD에서 계산한 본만 값이 있다고 답한다.
+- 질의도 원본이 마지막으로 계산한 pose를 읽는다. 원본이 보이지 않아 pose를 계산하지 않으면 화면의 대상도 질의의 답도 멈춘다. 보이지 않는 몸에 보이는 메시를 붙일 때는 몸의 `visibilityBasedPoseTick`을 기본값 `AlwaysTickPoseAndRefreshBones`로 둔다. UE도 같다.
+- 물리와 섞인 pose를 받으려면 대상 메시의 Tick을 `PostPhysics`로 늦춘다. 보통은 원본의 애니메이션 pose다.
+
+**연결.** 원본의 뼈대는 평가할 때 처음 안다. 대상 메시와 그래프의 공유 자료(`Shared`)가 원본 메시의 사본마다 `RetargetBinding` 하나를 만들어 두고 캐릭터들이 나눠 쓴다. 갖고 있는 수는 `RetargetBindingSet`과 같다. 새 원본을 처음 만난 프레임에만 만들고 할당한다. 원본 메시의 사본을 함께 쥐므로 주소가 다시 쓰여도 헷갈리지 않는다. 만들다가 실패하면 그 원본은 다시 시도하지 않고 한 번 알린다.
+
+**시간과 움직임.**
+
+- `deltaSeconds`는 갱신할 때마다 더해 두었다가 평가할 때 준다. 여러 번 갱신하고 한 번 평가해도 맞다.
+- `componentMotion`은 노드가 앞 평가의 `componentToWorld`에서 구한다. `Grounded`가 거짓이거나, 처음이거나, 오래 쉬었다 다시 도는 노드이거나, 순간 이동 거리(`teleportDistance`)보다 멀리 갔으면 움직이지 않은 것이다. 뒤의 셋은 러너의 기억도 지운다.
+- 질의 평가(`isQuery`)는 시간을 0으로 두어 기억을 바꾸지 않는다. 시간이 0이면 쉬는 step도 기억을 지우지 않는다(2.8절). 사슬과 IK가 다른 본을 읽으므로 본 몇 개만 물어도 모든 본을 계산한다([AnimationGraph 22.2절](../AnimationGraph/22-ExtensionDetail.ko.md)의 `needsEveryBone`).
+
+**커브.** 목록의 앞은 대상 그래프의 커브, 뒤는 원본의 커브다(2.8절). 대상 그래프의 커브는 `InputPose`에서는 입력 pose의 것이고, 다른 방식에서는 없다. 대상의 커브로 내보내는 것은 `RetargetCurveOutput`(4.4절)이 정하고, 그 함수에는 원본의 커브만 준다. `InputPose`에서는 입력의 커브를 그대로 두고 그 위에 쓴다. 커브가 발 고정을 켜고 끄므로 질의에서도 커브를 구한다(서술의 `readsCurves`). 대상 메시의 `allowAnimCurveEvaluation`을 끄면 화면과 질의 모두 대상 그래프의 커브(`InputPose`의 입력)가 없는 것이다. 원본의 커브는 원본 메시의 설정을 따른다.
+
+**쓸 수 없을 때.** 원본 메시가 없거나, 아직 읽는 중이거나, 연결하지 못했거나, `maxLod`보다 멀면 대상의 기준 pose를 낸다. `InputPose`에서는 입력 pose를 그대로 낸다. 원본 메시가 없는 것은 노드마다 한 번, 연결하지 못한 것은 원본과 에셋의 짝마다 한 번 경고한다. 그래프를 시작하며 평가할 때는 아직 붙이기 전일 수 있으므로 시간이 흐른 뒤에 알린다. 쉬는 동안의 시간은 버린다. 메시를 읽는 중인 것은 잘못이 아니므로 알리지 않는다. UE는 `InputPose`에서도 기준 pose를 내서, 먼 LOD의 캐릭터가 팔을 벌리고 선다.
+
+### 컴포넌트(RTG5b)
+
+`PoseRetargetComponent`는 원본을 정하거나, 실행 중에 에셋과 프로필을 바꾸거나, 그래프를 거치지 않고 게임 값을 줄 때 더한다. 부모 메시에서 옮기기만 하는 캐릭터에는 필요 없다. UE에서는 노드의 핀 `SourceMeshComponent`, `IKRetargeterAsset`, `CustomRetargetProfile`에 해당한다.
+
+```cpp
+retarget.SetSourceMesh(bodyMesh);                       // 다른 Actor의 메시여도 된다
+retarget.SetRetarget(assets.heroToGoblin);              // 노드의 에셋 대신 쓴다. 비우면 노드의 것
+(void)retarget.SetProfiles(crouchedProfiles);           // SetRetarget으로 준 에셋에만 쓴다
+(void)retarget.SetGameValue(RetargetGameValue::Number(names.aim, 0.5));
+retarget.SetGround(elevator);                           // 타고 있는 발판. 비우면 땅
+```
+
+- 목표 메시는 `IkRigComponent`와 같은 규칙이다(`targetMesh`, 하나만 듣는다).
+- 원본 메시는 약한 참조다. 없어지면 원본이 없는 것이다. 원본인 메시에는 아무것도 주지 않는다. 같은 Actor의 두 메시 가운데 하나를 원본으로 정하면 나머지 하나만 옮겨 받는다.
+- 컴포넌트가 준 원본은 노드가 `GivenMesh`일 때만 쓴다. `ParentMesh`인 노드가 말없이 다른 메시를 따라가지 않게 한다. 에셋, 프로필, 게임 값, 발판은 어느 방식에서나 쓴다.
+- 에셋(`retarget`)은 soft 참조이고 `ComponentAssetLoader`가 읽는다. 이미 올라와 있으면 그 자리에서 쓴다. 새 에셋을 읽는 동안에는 쓰던 것을 그대로 쓰고, 읽지 못하면 경고하고 노드의 것을 쓴다. 비우면 바로 노드의 것으로 돌아간다. 편집기에서 다시 저장하면 새 판으로 바꾼다.
+- 프로필마다의 실행 사본은 같은 에셋을 준 컴포넌트들이 나눠 쓴다(`RetargetVariants`를 `ComponentAssetShared`로 둔다). 같은 겉모습 수백이 한 벌을 만든다. 사본은 프로필의 조합이 바뀔 때만 찾는다.
+- `SetProfiles`는 적은 프로필만 켠다. `ResetProfiles`는 `isActiveByDefault`인 것으로 되돌린다. 에셋을 주지 않았으면 `NotReady`다. 에셋을 읽는 중이면 적어 두었다가 읽은 뒤에 켠다. 에셋을 바꾸면 적어 둔 것을 버린다. 저장하지 않는다. 늘 켜 둘 프로필은 에셋에 적는다.
+- 노드는 같은 에셋의 다른 사본으로 바뀌면 `RetargetRunner::SwitchProfiles`로 기억을 잇는다. 노드의 에셋과 컴포넌트의 에셋이 같을 때도 고정한 발과 필터를 잇는다. 이때 IK 솔버의 기억은 새로 시작한다. 두 실행 사본의 rig가 다르기 때문이다. 다른 에셋이면 모두 처음부터 시작한다.
+- 같은 이름의 게임 값은 컴포넌트가 준 것이 핀을 이긴다. IK 목표와 같다. 값은 지울 때까지 남고 저장하지 않는다.
+- 발판(`SceneComponent`)을 주면 고정한 발이 발판과 함께 간다. 컴포넌트는 발판의 지금 자리만 주고, 움직인 만큼은 노드가 앞 평가의 자리에서 잰다. 그래서 여러 번 갱신하고 한 번 평가하거나, 메시마다 평가하는 때가 달라도 맞다. 발판을 바꾼 프레임에는 발판이 움직이지 않은 것이다. 순간 이동은 발판을 따라간 것을 빼고 잰다. 발판의 크기는 보지 않는다.
+- 원본 메시와 발판의 Tick은 대상 메시의 선행으로 건다. 컴포넌트가 `IAnimationInputSource::ProvideTickPrerequisites`로 알리고 메시가 건다([AnimationGraph 22.2절](../AnimationGraph/22-ExtensionDetail.ko.md)). 원본을 정해 두었으면 노드가 `GivenMesh`가 아니어도 건다. 다른 컴포넌트가 먼저 주어서 쓰이지 않는 컴포넌트의 것은 걸지 않는다.
+- 컴포넌트를 꺼도 값은 계속 준다. 메시 하나는 이 컴포넌트 하나만 듣는다. 둘 다 `IkRigComponent`와 같다.
+- Sparks에는 `SetSourceMesh`, `SetTargetMesh`, `SetRetarget`, `SetProfiles`, `ResetProfiles`, `SetGameNumber`, `SetGameBool`, `SetGameVector`, `SetGameRotation`, `ClearGameValue`, `ClearGameValues`, `SetGround`, `SetDrawsRetarget`을 내놓는다. `Name`은 문자열로 받는다.
+
+### 디버그 표시(RTG5c)
+
+콘솔 변수 `animation.pose_retarget.draw`를 켜면 World의 모든 캐릭터를, 컴포넌트의 `drawsRetarget`을 켜면 그 컴포넌트가 값을 주는 메시만 그린다. 앞의 것은 컴포넌트가 없는 캐릭터도 보인다. 콘솔 변수 `animation.pose_retarget.enabled`를 끄면 기준 pose(또는 입력 pose)를 낸다.
+
+| 보이는 것 | 모양 |
+|---|---|
+| 원본의 뼈대 | 회색 선. 대상의 자리에 겹친다. 크기는 원본의 것이다(`sourceScale`은 듣는다) |
+| 대상의 뼈대 | 노란 선. 이번 LOD가 계산한 본만 |
+| 짝지은 사슬 | 사슬의 가운데 본에 대상 사슬의 이름 |
+| IK 목표 | 상자와 축, 목표의 이름. 켜진 목표는 하늘색, 꺼진 목표는 회색, 고정한 발은 빨강 |
+| 글자(머리 위) | 에셋, 켠 프로필, 찾지 못한 커브와 게임 값, 계산이 유한하지 않은 step, 쉬는 step과 까닭, 옮기지 않으면 그 까닭 |
+
+- **pose와 목표는 그리려고 따로 적지 않는다.** 그릴 때 러너의 마지막 상태를 읽는다(RTD48). 노드와 러너가 평가마다 적는 것은 쉬는 까닭과 마지막 결과뿐이다. 그래서 꺼 둔 동안 드는 비용이 거의 없고, World가 멈춰도 보이고, 켜는 순간의 pose부터 보인다. 본 자리의 질의도 같은 러너를 쓰므로, 질의가 마지막에 돌았으면 그 pose와 목표가 보일 수 있다.
+- `RetargetRunner`가 `SourcePose()`, `TargetPose()`, `Describe(RetargetRunInfo&)`를 준다. `RetargetRunInfo`에는 마지막 `Run`의 결과, 이번에 쉰 step과 까닭(LOD, 이은 값이 끔, IK를 끔), IK 목표가 있다. 연결한 뒤 아직 돌지 않았으면 비어 있다.
+- step은 `RetargetStep::Describe`, 목표 step은 `RetargetGoalStep::Describe`로 자기 것을 더한다. 기본은 아무것도 더하지 않는다. IK step이 목표와 쉬는 목표 step을, 발 고정 step이 고정한 목표를 적는다. IK를 푼 프레임의 목표만 준다.
+- 메시 짝 때문에 늘 쉬는 step은 `RetargetBinding::Issues()`에서 읽는다. 에셋에서 꺼 둔 step은 적지 않는다.
+- 켠 프로필의 이름은 실행 사본(`RetargetTemplate::profiles`)에 있다. 켠 차례다.
+- 노드의 상태는 [AnimationGraph 22.6절](../AnimationGraph/22-ExtensionDetail.ko.md)의 길로 읽는다. 불린 그래프와 레이어, 후처리 그래프의 노드도 보인다. 마지막 갱신에 돌지 않은 노드는 보이지 않는다.
+- 그리는 것은 World Subsystem `PoseRetargetDebugSubsystem`이다. 디버그 그리기가 있는 빌드에서만 생긴다. 컴포넌트는 등록할 때 자기를 알리고, 켰는지는 그릴 때 본다.
+- 메시에 가려지지 않게 그린다(`DebugDepthGroup::Foreground`).
+
+UE는 리타깃 편집기에서만 그린다(`FIKRetargetProcessor::DebugDrawAllOps`). 게임에서는 볼 수 없다.
 
 ## 5.4 클립 만들기(RTG6)
 
@@ -377,8 +450,30 @@ UE `IK Retargeter Editor`의 구성을 따른다: 두 메시를 나란히 두는
 - 기준 pose에 크기가 있는 뼈대, 원본에 움직이는 크기가 있는 pose.
 - 연결 하나를 두 캐릭터가 두 스레드에서 함께 쓴다.
 - 이은 값: 정의가 적은 모든 칸에서, 커브로 준 값과 `value`에 글자로 적은 값의 결과가 bit까지 같다. 세기가 0인 채로 연결한 뒤에 올려도 같다. 리플렉션으로 모든 수와 참·거짓 칸을 돌며, 이을 수 있는지가 표와 같은지 본다. 값을 프레임마다 바꾸거나 주지 않아도, 같은 값을 적은 프로필을 오가는 것과 같다. `isEnabled`를 이어 끈 것과 LOD로 쉰 것이 같다(모든 step).
+- 그래프 노드: 부모 메시와 준 메시의 결과가 `RetargetRunner`를 바로 부른 것과 bit까지 같다. 원본 메시를 나중에 만들어도, 사이에 Tick하지 않는 컴포넌트가 끼어도 이번 프레임의 pose를 받는다. 부모를 바꾸기, 원본의 메시를 바꾸기, 원본을 없애기, 읽는 중, LOD, 두 캐릭터가 연결 하나를 나눠 쓰기, 갱신 여러 번에 평가 한 번, 질의가 기억을 바꾸지 않음, 순간 이동, 후처리 그래프, 매 프레임 할당하지 않음.
+- 컴포넌트: 다른 Actor의 메시도 같은 프레임에 따른다. 원본을 바꾸거나 비우거나 없애기, 대상을 고르기, 둘이 주기, 서로를 따르기(World가 순환을 한 번 알린다), 그래프를 멈추면 기다리지 않음, 사이에 낀 컴포넌트를 떼기, 기다릴 것이 여덟보다 많을 때, 발판과 함께 가기와 발판 바꾸기, 게임 값의 우선순위. 에셋은 쿠킹한 패키지를 손으로 돌리는 로더로 읽는다: 읽는 중, 이미 있는 것, 나눠 쓰기, 읽기 전후의 프로필, 읽기 실패, 새 판, World에서 빠지기. Sparks 함수는 스크립트로 부른다.
+- 디버그 표시: 끄면 선과 글자가 없다. 콘솔 변수로는 컴포넌트가 없는 메시도, 컴포넌트로는 그 메시만 보인다. 두 뼈대의 선이 러너의 pose와 같은 자리에 있다. 메시를 돌리고 옮기면 함께 간다. 목표의 자리와 색(꺼짐, 고정), 쉬는 step의 까닭마다, 찾지 못한 커브와 게임 값, 프로필, 원본이 없을 때의 까닭, World가 멈춘 동안, 후처리 그래프, 메시와 컴포넌트를 없앤 뒤.
+- 시간이 가지 않은 평가(본 하나를 물을 때)는 step의 기억을 지우지 않고, step은 화면과 같은 커브를 본다.
 - 프로필 바꾸기: 값이 같은 두 조합 사이를 프레임마다 오가도, 바꾸지 않은 것과 결과가 bit까지 같다(모든 step). 한 발의 고정만 끄면 다른 발의 결과가 그대로다.
 
 ## 5.7 측정(RTG7)
 
-본 70개인 메시끼리 사슬 열둘과 다리 IK 둘로 1명과 100명을 잰다. 표에 적을 것: 골반과 사슬, IK, 원본 pose 복사, 연결 한 번의 시간과 메모리.
+[IkRig 5.6절](../IkRig/05-AssetGame.ko.md)의 `PoseBench`가 같은 뼈대와 같은 방법으로 잰다(RTD49). 대상은 원본과 본의 짜임이 같고 팔다리의 길이가 다르다.
+
+- **사슬 열둘.** 척추, 목과 머리, 팔 둘, 다리 둘, 엄지와 검지와 중지 여섯이다.
+- **옮길 것.** step이 없는 리타깃(pose를 읽고 쓰는 시간), 골반과 사슬, 골반과 사슬과 두 다리의 IK(목표 둘, 팔다리 솔버 둘)를 따로 잰다. 앞의 것을 빼면 step의 값이다.
+- **원본 pose 복사.** 노드가 원본 메시의 pose를 자기 배열에 담는 값이다. 본 70개의 변환을 복사해 잰다.
+- **연결.** 연결 한 번의 시간과, 연결과 러너가 쓰는 메모리다. 연결은 메시 짝마다 하나이고 러너는 캐릭터마다 하나다.
+
+첫 측정(2026-12-28)이다. 재는 조건은 IK와 같다. 시간은 한 명에 드는 가장 작은 값(마이크로초)이다.
+
+| 옮길 것 | 1명 | 100명 | 연결 한 번 | 연결의 메모리 | 러너의 메모리 |
+|---|---|---|---|---|---|
+| step 없음 | 2.2 | 2.2 | 24 | 31KB | 17KB |
+| 골반과 사슬 열둘 | 9.5 | 8.9 | 49 | 47KB | 18KB |
+| 두 다리의 IK도 | 9.3 | 9.9 | 35 | 58KB | 21KB |
+
+- 골반과 사슬 열둘이 약 7이고 두 다리의 IK는 1 아래다. 원본 pose의 복사는 0.1이라 줄일 것이 없다.
+- 100명을 모두 옮겨도 한 스레드에서 1ms다. 연결은 메시 짝마다 한 번이므로 읽는 프레임에 묻힌다.
+- 연결 시간의 줄 사이 차이는 다른 빌드 때문에 생긴 흔들림이다. 자릿수만 본다.
+- **UE와 견주기(2026-12-28).** golden의 리타기터([교환 12.3절](../UnrealExchange/12-Tests.ko.md))로 UE 5.8이 골반과 사슬을 옮기는 데 5.4–5.8이 든다. 그 뼈대는 본이 25개이고 사슬이 적다. Rocks의 9.5는 본 70개와 사슬 열둘의 값이므로 본 하나에 드는 시간은 Rocks가 적다. UE는 IK op을 켜면 솔버가 하나도 돌지 않아도 약 4.5가 더 든다. Rocks는 두 다리의 IK까지 풀고도 1 아래다.

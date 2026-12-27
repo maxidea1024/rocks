@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <PoseRetarget/RetargetChainMap.h>
 #include <PoseRetarget/RetargetCurveOutput.h>
@@ -33,7 +34,7 @@ struct RetargetTemplate {
 
     explicit RetargetTemplate(Allocator& allocator) noexcept
         : name(allocator), source(allocator), target(allocator), chainMap(allocator),
-          steps(allocator), curves(allocator) {
+          steps(allocator), curves(allocator), profiles(allocator) {
     }
 
     RetargetTemplate(const RetargetTemplate&) = delete;
@@ -51,6 +52,8 @@ struct RetargetTemplate {
     RetargetSourceScale sourceScale;
     // 부르는 쪽이 MapRetargetCurves에 준다. pose를 옮기는 데는 쓰지 않는다.
     RetargetCurveOutput curves;
+    // 켠 프로필의 이름이다. 켠 차례다. 디버그 표시가 보인다.
+    Array<Name> profiles;
 };
 
 } // namespace rocks

@@ -1,5 +1,36 @@
 #include "IkBinding.h"
 
+namespace rocks {
+
+const char* DescribeIkBindIssue(IkBindIssue issue) noexcept {
+    switch (issue) {
+    case IkBindIssue::None:
+        return "no problem";
+    case IkBindIssue::MissingBone:
+        return "the bone is not in the mesh";
+    case IkBindIssue::NotAnAncestor:
+        return "the start bone is not above the end bone";
+    case IkBindIssue::ChainTooShort:
+        return "the chain has too few bones";
+    case IkBindIssue::MissingGoal:
+        return "the goal is not in the IK rig";
+    case IkBindIssue::VirtualBone:
+        return "a virtual bone can't be moved";
+    case IkBindIssue::ExcludedBone:
+        return "the bone is excluded";
+    case IkBindIssue::BoneNotInChain:
+        return "the bone is not in the chain";
+    case IkBindIssue::InvalidSetting:
+        return "a setting is not finite";
+    case IkBindIssue::GoalWithoutBone:
+        return "the bone of the goal is not in the mesh";
+    }
+
+    return "unknown problem";
+}
+
+} // namespace rocks
+
 namespace rocks::ik_detail {
 
 int32 FindMovableBone(const IkBindContext& context, Name name, IkBindReport& report) noexcept {

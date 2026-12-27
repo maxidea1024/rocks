@@ -239,7 +239,8 @@ AnimationProgramLinker::FindPoseAssets(const AnimationNodeType& type,
 
     Array<uint32> found(allocator_);
     for (const AnimationReference& reference : used) {
-        if (reference.kind == AnimationReferenceKind::Curve) {
+        if (reference.kind == AnimationReferenceKind::Curve ||
+            reference.kind == AnimationReferenceKind::NodeAsset) {
             continue;
         }
 

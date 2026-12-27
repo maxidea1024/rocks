@@ -10,6 +10,7 @@
 #include <PoseRetarget/RetargetDrivenSettings.h>
 #include <PoseRetarget/RetargetFrame.h>
 #include <PoseRetarget/RetargetLodLimit.h>
+#include <PoseRetarget/RetargetRunInfo.h>
 #include <PoseRetarget/RetargetStepDrivers.h>
 #include <PoseRetarget/RetargetStepWork.h>
 
@@ -47,8 +48,8 @@ Result<UniquePtr<RetargetStepWork>> CreateStepWork(const Entry& entry,
     return work;
 }
 
-// 이번 프레임에 step을 돌리는지다. 돌리면 이어진 칸에 이번 값을 쓴다. 쉬면 기억을 지운다. 쉬는
-// 동안의 움직임을 보지 못했으므로, 다시 돌 때는 새로 시작한다.
+// 이번 프레임에 step을 돌리는지다. 돌리면 이어진 칸에 이번 값을 쓴다. 시간이 흐르는 프레임에 쉬면
+// 기억을 지운다. 쉬는 동안의 움직임을 보지 못했으므로, 다시 돌 때는 새로 시작한다.
 template <class Entry>
 bool PrepareStepWork(const Entry& entry, RetargetFrame& frame, RetargetStepWork& work) noexcept {
     const RetargetStepDrivers* const drivers = entry.drivers.Get();
@@ -60,7 +61,10 @@ bool PrepareStepWork(const Entry& entry, RetargetFrame& frame, RetargetStepWork&
     }
 
     if (!isEnabled) {
-        work.Forget();
+        if (frame.deltaSeconds > 0.0) {
+            work.Forget();
+        }
+
         return false;
     }
 
@@ -69,6 +73,12 @@ bool PrepareStepWork(const Entry& entry, RetargetFrame& frame, RetargetStepWork&
     }
 
     return true;
+}
+
+// PrepareStepWork가 거짓을 준 까닭이다.
+constexpr RetargetRunInfo::RestReason RestReasonOf(uint32 lod, int32 lodLimit) noexcept {
+    return IsPastLodLimit(lod, lodLimit) ? RetargetRunInfo::RestReason::PastLod
+                                         : RetargetRunInfo::RestReason::TurnedOff;
 }
 
 } // namespace rocks::retarget_detail

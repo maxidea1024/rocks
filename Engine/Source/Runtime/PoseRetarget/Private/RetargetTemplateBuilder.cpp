@@ -175,6 +175,12 @@ Result<void> RetargetTemplateBuilder::Fill(const PoseRetarget& retarget, Span<co
         return restored;
     }
 
+    for (const uint32 profile : profiles.Active()) {
+        if (auto added = output_->profiles.TryPushBack(retarget.profiles[profile].name); !added) {
+            return added;
+        }
+    }
+
     if (auto filled = FillRig(retarget.sourceRig.Handle(), retarget.sourcePoses,
                               profiles.PoseName(RetargetSide::Source), output_->source);
         !filled) {

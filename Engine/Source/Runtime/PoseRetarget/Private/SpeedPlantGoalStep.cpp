@@ -131,7 +131,10 @@ void SpeedPlantGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) c
         RetargetGoal& goal = frame.goals[entry.chain->GoalIndex()];
         PlantedGoal& memory = memories[index];
         if (!goal.isEnabled) {
-            memory.Forget();
+            if (frame.deltaSeconds > 0.0) {
+                memory.Forget();
+            }
+
             continue;
         }
 
@@ -157,6 +160,15 @@ void SpeedPlantGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) c
                                  memory.Weight() * static_cast<double>(step.alpha) *
                                      static_cast<double>(alpha));
         }
+    }
+}
+
+void SpeedPlantGoalStep::Describe(const RetargetStepWork& work,
+                                  Span<RetargetRunInfo::Goal> goals) const noexcept {
+    const Array<PlantedGoal>& memories = static_cast<const SpeedPlantGoalWork&>(work).goals;
+    for (usize index = 0; index < chains_.Size(); ++index) {
+        RetargetRunInfo::Goal& goal = goals[chains_[index].chain->GoalIndex()];
+        goal.isPlanted = goal.isPlanted || (goal.isEnabled && memories[index].IsPlanted());
     }
 }
 

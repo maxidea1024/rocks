@@ -12,6 +12,7 @@
 #include <PoseRetarget/RetargetBinding.h>
 #include <PoseRetarget/RetargetInput.h>
 #include <PoseRetarget/RetargetResult.h>
+#include <PoseRetarget/RetargetRunInfo.h>
 #include <PoseRetarget/RetargetStepWork.h>
 
 namespace rocks {
@@ -62,6 +63,25 @@ public:
     RetargetResult Run(const RetargetInput& input, Span<Transform3f> targetLocal,
                        Span<const uint16> evaluated) noexcept;
 
+    // 마지막 Run에서 한 일을 out에 채운다. 앞에 든 것은 지운다. 연결을 바꾼 뒤로 돌지 않았으면
+    // hasRun이 거짓이다. 러너를 바꾸지 않는다. 오류: OutOfMemory(out은 그때까지 채운 것이다).
+    //
+    //   if (runner.Describe(info_) && info_.hasRun) {
+    //       for (const RetargetRunInfo::Goal& goal : info_.goals) { ... }
+    //   }
+    Result<void> Describe(RetargetRunInfo& out) const noexcept;
+
+    // 마지막 Run이 읽은 원본의 pose다. 본마다의 component 변환이고 크기는 1이다. 원본의 크기
+    // 설정(RetargetSourceScale)을 준 것이다. 연결을 바꾸면 다시 돌 때까지 값이 없다.
+    Span<const Transform3d> SourcePose() const noexcept {
+        return source_.View();
+    }
+
+    // 마지막 Run이 만든 대상의 pose다. 계산한 본(IsEvaluated)에만 값이 있다. 연결한 뒤에만 부른다.
+    const IkPose& TargetPose() const noexcept {
+        return target_;
+    }
+
 private:
     Result<void> Connect(SharedPtr<const RetargetBinding> binding, bool keepsMemory) noexcept;
     RetargetResult RunLoaded(const RetargetInput& input, Span<Transform3f> targetLocal) noexcept;
@@ -73,6 +93,11 @@ private:
     IkPose target_;
     // 연결의 Steps와 같은 차례다.
     Array<UniquePtr<RetargetStepWork>> works_;
+    // 마지막 Run의 것이다. hasRun_이 거짓이면 뜻이 없다.
+    Array<bool> isRunning_;
+    RetargetResult lastResult_;
+    uint32 lastLod_ = 0;
+    bool hasRun_ = false;
 };
 
 } // namespace rocks

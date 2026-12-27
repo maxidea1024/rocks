@@ -202,6 +202,10 @@ TEST(RetargetRunner_RestsStepsAboveTheirLod) {
     CHECK(every.pelvis.scale == Vec3d::One());
     CHECK(every.pelvis.correction == Vec3d::Zero());
 
+    // 시간이 가지 않은 프레임은 자세를 묻는 것일 뿐이라 기억을 남긴다.
+    input.deltaSeconds = 0.0;
+    (void)scene.Run(input);
+    CHECK(first.forgets == 3 && second.forgets == 2);
     scene.runner.Forget();
     CHECK(every.forgets == 1);
     CHECK(first.forgets == 4);

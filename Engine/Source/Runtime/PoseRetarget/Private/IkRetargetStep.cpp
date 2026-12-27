@@ -261,10 +261,15 @@ bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
             retarget_detail::PrepareStepWork(steps_[index], frame, *own.stepWorks[index]);
     }
 
+    own.lod = frame.lod;
+    own.isSolved = frame.isIkEnabled;
     const bool isMoved = MoveGoalBones(frame, own);
     if (!frame.isIkEnabled) {
         // 쉬는 동안의 움직임을 보지 못했으므로, 다시 풀 때는 새로 시작한다.
-        own.Forget();
+        if (frame.deltaSeconds > 0.0) {
+            own.Forget();
+        }
+
         return isMoved;
     }
 
@@ -298,6 +303,65 @@ bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
 
     const bool isSolved = Solve(frame, own);
     return FinishGoalSteps(frame, own) && isSolved && isMoved;
+}
+
+Result<void> IkRetargetStep::Describe(const RetargetStepWork& work, uint32 index,
+                                      RetargetRunInfo& out) const noexcept {
+    const IkRetargetWork& own = static_cast<const IkRetargetWork&>(work);
+    if (!own.isSolved) {
+        auto added =
+            out.resting.TryPushBack({.step = index, .reason = RetargetRunInfo::RestReason::IkOff});
+        if (!added) {
+            return added;
+        }
+    }
+
+    for (usize step = 0; step < steps_.Size(); ++step) {
+        if (own.isRunning[step]) {
+            continue;
+        }
+
+        auto added = out.resting.TryPushBack(
+            {.step = index,
+             .goalStep = steps_[step].index,
+             .reason = retarget_detail::RestReasonOf(own.lod, steps_[step].lodLimit)});
+        if (!added) {
+            return added;
+        }
+    }
+
+    if (!own.isSolved) {
+        return Result<void>::Success();
+    }
+
+    const usize first = out.goals.Size();
+    const Span<const IkGoalBone> bones = binding_->GoalBones();
+    for (usize goal = 0; goal < bones.Size(); ++goal) {
+        const RetargetGoal& made = own.goals[goal];
+        auto added = out.goals.TryPushBack({.name = bones[goal].goal,
+                                            .chain = Name{},
+                                            .bone = bones[goal].bone,
+                                            .step = index,
+                                            .position = made.position,
+                                            .rotation = made.rotation,
+                                            .isEnabled = made.isEnabled});
+        if (!added) {
+            return added;
+        }
+    }
+
+    const Span<RetargetRunInfo::Goal> goals = out.goals.View().Slice(first, bones.Size());
+    for (const RetargetGoalChain& chain : chains_) {
+        goals[chain.GoalIndex()].chain = chain.Target().ChainName();
+    }
+
+    for (usize step = 0; step < steps_.Size(); ++step) {
+        if (own.isRunning[step]) {
+            steps_[step].step->Describe(*own.stepWorks[step], goals);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 const void* IkRetargetStep::MemoryKind() const noexcept {

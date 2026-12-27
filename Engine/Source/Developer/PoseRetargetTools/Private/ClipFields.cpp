@@ -85,7 +85,7 @@ Result<void> ClipFields::Copy(const AnimationClip& clip,
     }
 
     if (step) {
-        step = events.TryAppend(clip.events.View());
+        step = CopyClipEvents(clip.events.View(), events);
     }
 
     if (step) {

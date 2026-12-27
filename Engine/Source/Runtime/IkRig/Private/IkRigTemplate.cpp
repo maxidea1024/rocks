@@ -238,9 +238,9 @@ Result<void> CheckRig(ObjectRegistry& assets, const ObjectAccessContext& access,
     return CheckChains(rig, out);
 }
 
-// 잘못이 있는 칸이다. 예: goals[3], solvers[1].settings.bones[2].bone, excludedBones[0],
-// chains[2].startBone.
-void AppendIssuePlace(const IkRigIssue& issue, StringBuilderBase& out) noexcept {
+} // namespace
+
+void AppendIkRigIssuePlace(const IkRigIssue& issue, StringBuilderBase& out) noexcept {
     if (issue.goal != IkRigIssue::None) {
         out.AppendFormat("goals[{}]", issue.goal);
         return;
@@ -271,8 +271,6 @@ void AppendIssuePlace(const IkRigIssue& issue, StringBuilderBase& out) noexcept 
         out.AppendFormat(".{}", itemField);
     }
 }
-
-} // namespace
 
 const char* DescribeIkRigIssue(IkRigIssue::Kind kind) noexcept {
     switch (kind) {
@@ -449,7 +447,7 @@ private:
 
         for (const IkRigIssue& issue : issues) {
             StringBuilder<IssuePlaceBytes> place(allocator_);
-            AppendIssuePlace(issue, place);
+            AppendIkRigIssuePlace(issue, place);
             Log::Warning(LogIkRig, "IK Rig ({Asset}): {Problem} ({Place})", output_->AssetName(),
                          DescribeIkRigIssue(issue.kind), place.View());
         }

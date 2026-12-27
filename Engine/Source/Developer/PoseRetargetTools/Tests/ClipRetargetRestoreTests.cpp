@@ -22,7 +22,6 @@ namespace clip_retarget_restore_tests_file {
 
 using namespace clip_retarget_test;
 
-constexpr float OldRate = 3.0f;
 constexpr uint64 CancelStride = 211;
 constexpr StringView WalkDwarf = "/Game/Anims/Walk_Dwarf";
 constexpr StringView DwarfSkeleton = "/Game/Bodies/DwarfSkeleton";

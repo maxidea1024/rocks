@@ -19,7 +19,6 @@ namespace clip_retarget_base_tests_file {
 
 using namespace clip_retarget_test;
 
-constexpr float OldRate = 3.0f;
 constexpr uint64 CancelStride = 211;
 
 // Aim이 Lean을, Lean이 Idle을 기준으로 삼는다. existing의 클립은 대상 뼈대를 쓴다.
@@ -42,16 +41,6 @@ bool FillBases(ClipRetargetBatchScene& scene, std::initializer_list<StringView> 
     scene.SetBase("Lean", "Idle");
     scene.Write();
     return scene.ready;
-}
-
-const ClipRetargetItem* FindItem(const ClipRetargetPlan& plan, AssetId source) noexcept {
-    for (const ClipRetargetItem& item : plan.items) {
-        if (item.source == source) {
-            return &item;
-        }
-    }
-
-    return nullptr;
 }
 
 ObjectHandle BaseOf(ClipRetargetProject& project, StringView path) noexcept {

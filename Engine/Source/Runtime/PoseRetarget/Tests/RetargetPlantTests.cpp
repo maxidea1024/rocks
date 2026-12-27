@@ -9,6 +9,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <PoseRetarget/RetargetCurve.h>
+#include <PoseRetarget/RetargetRunInfo.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -662,7 +663,70 @@ TEST(RetargetPlant_ForgetsWhileTheGoalIsOff) {
     }
 }
 
+// 디버그 표시에는 지금 땅에 붙든 목표만 고정한 것이다.
+TEST(RetargetPlant_TellsWhichGoalsArePlanted) {
+    PlantScene scene(616);
+    REQUIRE(scene.BindPlant(0));
+    RetargetRunInfo info(scene.allocator);
+    const auto planted = [&]() noexcept {
+        CHECK(scene.runner.Describe(info));
+        uint32 count = 0;
+        for (const RetargetRunInfo::Goal& goal : info.goals) {
+            count += goal.isPlanted ? 1 : 0;
+            CHECK((!goal.isPlanted || goal.chain == scene.Intern("leg_l")));
+        }
+
+        return count;
+    };
+    scene.PoseSource();
+    (void)scene.Step(Still);
+    CHECK(planted() == 1);
+    (void)scene.Step(Moving);
+    CHECK(planted() == 0);
+    (void)scene.Step(Still);
+    CHECK(planted() == 1);
+    // 시간이 가지 않은 프레임도 그대로다.
+    (void)scene.Step(Moving, 0.0);
+    CHECK(planted() == 1);
+    scene.lod = 1;
+    (void)scene.Step(Still);
+    CHECK(planted() == 0);
+    REQUIRE(info.resting.Size() == 1);
+    CHECK(info.resting[0].goalStep == 0);
+    CHECK(info.resting[0].reason == RetargetRunInfo::RestReason::PastLod);
+}
+
 // 커브의 이름이 같으면 앞의 것이다. 없거나 유한하지 않으면 고정하지 않는다.
+// 시간이 가지 않은 프레임에 목표가 쉬어도 고정한 자리는 남는다. 본 하나만 물을 때가 그렇다.
+TEST(RetargetPlant_KeepsThePlantWhenTimeStands) {
+    for (uint32 kind = 0; kind < 3; ++kind) {
+        PlantScene scene(606);
+        REQUIRE(scene.BindPlant(0));
+        scene.PoseSource();
+        (void)scene.Step(Still);
+        scene.PoseSource();
+        (void)scene.Step(Still);
+        const Vec3d planted = scene.Foot();
+        CHECK(Distance(scene.PlainGoal(), planted) > 1.0);
+        Array<uint16> evaluated(scene.allocator);
+        for (uint32 bone = 0; bone < scene.target.Count(); ++bone) {
+            if (kind != 0 || bone != scene.target.Find("toe_l")) {
+                REQUIRE(evaluated.TryPushBack(static_cast<uint16>(bone)));
+            }
+        }
+
+        const Array<Transform3f> component = scene.source.PoseComponent();
+        RetargetInput input;
+        input.source = component.View();
+        input.curves = {&scene.curve, 1};
+        input.lod = kind == 1 ? 1 : 0;
+        input.isIkEnabled = kind != 2;
+        (void)scene.runner.Run(input, scene.local.View(), evaluated.View());
+        (void)scene.Step(Still);
+        CHECK(ik_test::NearPoint(planted, scene.Foot(), 1.0e-3));
+    }
+}
+
 TEST(RetargetPlant_ReadsTheFirstCurve) {
     PlantScene scene(607);
     const Name name = scene.Intern("speed_l");

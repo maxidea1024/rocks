@@ -78,6 +78,11 @@ Result<void> IkRigBinding::BindSolvers(Allocator& allocator) noexcept {
             return Result<void>::Failure(bound.Error());
         }
 
+        // 솔버는 메시에 있는 목표만 본다.
+        if (report.issue == IkBindIssue::MissingGoal && rig_->FindGoal(report.name) >= 0) {
+            report.issue = IkBindIssue::GoalWithoutBone;
+        }
+
         if (!bound.Value() || report.issue != IkBindIssue::None) {
             if (auto added = issues_.TryPushBack(
                     IkRigBindIssue{report.issue, report.name, source.index, !bound.Value()});

@@ -4,11 +4,12 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <PoseRetarget/RetargetDrivenSettings.h>
 #include <PoseRetarget/RetargetFrame.h>
 #include <PoseRetarget/RetargetGoal.h>
 #include <PoseRetarget/RetargetGoalBindContext.h>
 #include <PoseRetarget/RetargetGoalFrame.h>
-#include <PoseRetarget/RetargetDrivenSettings.h>
+#include <PoseRetarget/RetargetRunInfo.h>
 #include <PoseRetarget/RetargetStepWork.h>
 
 namespace rocks {
@@ -52,6 +53,11 @@ public:
     // 할당하지 않는다. 옮기지 못한 본이 있으면 거짓이다.
     virtual bool Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
                         RetargetStepWork& work) const noexcept;
+
+    // 마지막 Run에서 목표에 한 일을 goals에 적는다. goals는 RetargetGoalFrame::goals와 같은 차례다.
+    // 그 프레임에 돈 step만 부른다. 보일 것이 없는 step은 고치지 않는다.
+    virtual void Describe(const RetargetStepWork& work,
+                          Span<RetargetRunInfo::Goal> goals) const noexcept;
 
     // 앞 프레임의 기억을 work에 두는 step의 종류다. 프로필을 바꿀 때 종류가 같은 step끼리만
     // CarryMemory를 부른다. 기억이 없으면 nullptr이다.

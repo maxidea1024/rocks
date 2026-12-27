@@ -2,10 +2,14 @@
 
 #include "AssetAccess.h"
 #include "ClipTarget.h"
+#include "CompositionClips.h"
 #include "LoadedClip.h"
 #include "OpenedPackages.h"
+#include "PlanOrder.h"
 #include "PlanRig.h"
 #include "RetargetSourcePose.h"
+#include "SkeletonEdit.h"
+#include "SkeletonSlots.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -13,7 +17,6 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Base/InitializerList.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 
 namespace rocks::clip_retarget {
@@ -30,6 +33,11 @@ Result<void> NoteFailure(ClipRetargetItem& item, ClipRetargetIssue issue,
     item.issue = issue;
     item.diagnostic.error = error;
     return Result<void>::Success();
+}
+
+// 끝에 /가 붙어도 같은 폴더다.
+StringView TrimFolder(StringView folder) noexcept {
+    return folder.EndsWith("/") ? StringView(folder.Data(), folder.ByteCount() - 1) : folder;
 }
 
 } // namespace
@@ -64,7 +72,7 @@ Result<void> ClipRetargetPlanner::Run(ClipRetargetPlan& out, AssetDiagnostic* fa
         step = AddItem(request_->assets[index], false);
     }
 
-    // 읽는 동안 기준 클립의 줄이 뒤에 는다.
+    // 읽는 동안 그 에셋이 쓰는 클립의 줄이 뒤에 는다.
     for (usize index = 0; step && index < plan_.items.Size(); ++index) {
         step = ReadItem(index);
     }
@@ -73,6 +81,11 @@ Result<void> ClipRetargetPlanner::Run(ClipRetargetPlan& out, AssetDiagnostic* fa
     for (usize index = 0; step && index < plan_.items.Size(); ++index) {
         String key(*allocator_);
         step = PlaceTarget(plan_.items[index], key);
+        // 만들지 않을 줄은 자리를 다투지 않는다.
+        if (plan_.items[index].issue != ClipRetargetIssue::None) {
+            key.Clear();
+        }
+
         if (step) {
             step = keys.TryPushBack(Move(key));
         }
@@ -83,7 +96,11 @@ Result<void> ClipRetargetPlanner::Run(ClipRetargetPlan& out, AssetDiagnostic* fa
     }
 
     if (step) {
-        step = SortByBase();
+        step = OrderPlanItems(plan_.items, *allocator_);
+    }
+
+    if (step) {
+        step = CollectNewSlots(failure);
     }
 
     if (step) {
@@ -149,11 +166,6 @@ Result<void> ClipRetargetPlanner::AddItem(AssetId source, bool isAdded) noexcept
     return plan_.items.TryPushBack(Move(item));
 }
 
-ClipRetargetItem* ClipRetargetPlanner::FindItem(AssetId source) noexcept {
-    const usize* const row = rows_.Find(source);
-    return row != nullptr ? &plan_.items[*row] : nullptr;
-}
-
 Result<void> ClipRetargetPlanner::ReadItem(usize index) noexcept {
     ClipRetargetItem& item = plan_.items[index];
     if (auto entry = service_->Index().FindById(item.source); entry) {
@@ -161,9 +173,15 @@ Result<void> ClipRetargetPlanner::ReadItem(usize index) noexcept {
             return named;
         }
 
-        if (entry.Value()->type != GeneratedType<AnimationClip>::Id()) {
+        if (entry.Value()->type != RetargetAssetType(ClipRetargetKind::Clip) &&
+            entry.Value()->type != RetargetAssetType(ClipRetargetKind::Composition)) {
             item.issue = ClipRetargetIssue::UnsupportedType;
             return Result<void>::Success();
+        }
+
+        // 열지 못해도 무엇이었는지는 안다.
+        if (entry.Value()->type == RetargetAssetType(ClipRetargetKind::Composition)) {
+            item.kind = ClipRetargetKind::Composition;
         }
     } else if (const EditorPackageInfo* info = service_->Packages().Find(item.source);
                info != nullptr) {
@@ -183,27 +201,32 @@ Result<void> ClipRetargetPlanner::ReadItem(usize index) noexcept {
         return begun;
     }
 
-    return ReadClip(index);
-}
-
-Result<void> ClipRetargetPlanner::ReadClip(usize index) noexcept {
-    EditorPackageSet& set = service_->Packages();
-    ClipRetargetItem& item = plan_.items[index];
-    auto asset = OpenAsset(set, item.source, GeneratedType<AnimationClip>::Id(), &item.diagnostic);
+    TypeId type;
+    auto asset = OpenAnyAsset(service_->Packages(), item.source, type, &item.diagnostic);
     if (!asset) {
-        return NoteFailure(item,
-                           asset.Error() == ErrorCode::TypeMismatch
-                               ? ClipRetargetIssue::UnsupportedType
-                               : ClipRetargetIssue::Unreadable,
-                           asset.Error());
+        return NoteFailure(item, ClipRetargetIssue::Unreadable, asset.Error());
     }
 
+    if (type == RetargetAssetType(ClipRetargetKind::Clip)) {
+        return ReadClip(index, asset.Value());
+    }
+
+    if (type == RetargetAssetType(ClipRetargetKind::Composition)) {
+        return ReadComposition(index, asset.Value());
+    }
+
+    item.issue = ClipRetargetIssue::UnsupportedType;
+    return Result<void>::Success();
+}
+
+Result<void> ClipRetargetPlanner::ReadClip(usize index, ObjectHandle asset) noexcept {
+    EditorPackageSet& set = service_->Packages();
+    ClipRetargetItem& item = plan_.items[index];
     ObjectHandle skeleton;
-    auto read =
-        ReadAsset<AnimationClip>(set, asset.Value(), [&](const AnimationClip& clip) noexcept {
-            skeleton = clip.skeleton.Handle();
-            return Result<void>::Success();
-        });
+    auto read = ReadAsset<AnimationClip>(set, asset, [&](const AnimationClip& clip) noexcept {
+        skeleton = clip.skeleton.Handle();
+        return Result<void>::Success();
+    });
     if (!read) {
         return NoteFailure(item, ClipRetargetIssue::Unreadable, read.Error());
     }
@@ -214,7 +237,7 @@ Result<void> ClipRetargetPlanner::ReadClip(usize index) noexcept {
     }
 
     bool isMissing = false;
-    auto base = ReadBaseClip(set, asset.Value(), isMissing);
+    auto base = ReadBaseClip(set, asset, isMissing);
     if (!base) {
         return NoteFailure(item, ClipRetargetIssue::Unreadable, base.Error());
     }
@@ -227,6 +250,65 @@ Result<void> ClipRetargetPlanner::ReadClip(usize index) noexcept {
     // AddItem이 줄의 배열을 늘리므로 item은 그 앞에서만 쓴다.
     item.baseClip = base.Value();
     return item.baseClip.IsNull() ? Result<void>::Success() : AddItem(base.Value(), true);
+}
+
+Result<void> ClipRetargetPlanner::ReadComposition(usize index, ObjectHandle asset) noexcept {
+    ClipRetargetItem& item = plan_.items[index];
+    item.kind = ClipRetargetKind::Composition;
+    CompositionClips clips(*allocator_);
+    if (auto read = ReadCompositionClips(service_->Packages(), asset, clips); !read) {
+        return NoteFailure(item, ClipRetargetIssue::Unreadable, read.Error());
+    }
+
+    if (clips.skeleton != assets_.sourceSkeleton) {
+        item.issue = ClipRetargetIssue::OtherSkeleton;
+        return Result<void>::Success();
+    }
+
+    item.issue = FindCopyIssue(service_->Packages(), item.source, item.diagnostic);
+    if (item.issue != ClipRetargetIssue::None) {
+        return Result<void>::Success();
+    }
+
+    if (clips.isMissing) {
+        item.issue = ClipRetargetIssue::DependencyFailed;
+        return Result<void>::Success();
+    }
+
+    // AddItem이 줄의 배열을 늘리므로 item은 그 앞에서만 쓴다.
+    auto step = item.clips.TryAppend(clips.ids.View());
+    for (usize clip = 0; step && clip < clips.ids.Size(); ++clip) {
+        step = AddItem(clips.ids[clip], true);
+    }
+
+    return step;
+}
+
+Result<void> ClipRetargetPlanner::CollectNewSlots(AssetDiagnostic* failure) noexcept {
+    EditorPackageSet& set = service_->Packages();
+    for (ClipRetargetItem& item : plan_.items) {
+        if (item.kind != ClipRetargetKind::Composition || item.issue != ClipRetargetIssue::None) {
+            continue;
+        }
+
+        OpenedPackages opened(set, *allocator_);
+        if (auto begun = opened.Begin(); !begun) {
+            return begun;
+        }
+
+        auto asset = OpenAsset(set, item.source, RetargetAssetType(item.kind), &item.diagnostic);
+        auto found = asset ? FindMissingSlots(set, assets_, asset.Value(), plan_.newSlots)
+                           : Result<void>::Failure(asset.Error());
+        if (!found) {
+            if (auto noted = NoteFailure(item, ClipRetargetIssue::Unreadable, found.Error());
+                !noted) {
+                return noted;
+            }
+        }
+    }
+
+    return plan_.newSlots.IsEmpty() ? Result<void>::Success()
+                                    : CheckSkeletonWritable(set, assets_.targetSkeletonId, failure);
 }
 
 Result<void> ClipRetargetPlanner::PlaceTarget(ClipRetargetItem& item, String& key) noexcept {
@@ -250,7 +332,7 @@ Result<void> ClipRetargetPlanner::PlaceTarget(ClipRetargetItem& item, String& ke
     }
 
     const StringView folder =
-        request_->folder.IsEmpty() ? source.Value().Directory() : request_->folder;
+        request_->folder.IsEmpty() ? source.Value().Directory() : TrimFolder(request_->folder);
     const StringView parts[] = {folder, "/", request_->prefix, name.View(), request_->suffix};
     for (const StringView part : parts) {
         if (auto added = item.targetPath.TryAppend(part); !added) {
@@ -277,30 +359,36 @@ Result<void> ClipRetargetPlanner::PlaceTarget(ClipRetargetItem& item, String& ke
         return step;
     }
 
-    auto target =
-        CheckClipTarget(*service_, path.Value(), request_->overwrites, assets_.targetSkeleton);
+    auto target = CheckClipTarget(*service_, path.Value(), item.kind, request_->overwrites,
+                                  assets_.targetSkeleton);
     if (!target) {
         return NoteFailure(item, ClipRetargetIssue::PathTaken, target.Error());
     }
 
     item.issue = target.Value().issue;
     item.diagnostic = target.Value().diagnostic;
-    if (rows_.Contains(target.Value().existing)) {
+    if (IsMovedSource(target.Value().existing)) {
         item.issue = ClipRetargetIssue::IsSource;
     } else if (item.issue == ClipRetargetIssue::None) {
         item.target = target.Value().existing;
         item.overwrites = !item.target.IsNull();
     } else if (item.isAdded && (item.issue == ClipRetargetIssue::AlreadyExists ||
                                 item.issue == ClipRetargetIssue::Imported)) {
-        return ReuseBase(item, target.Value().existing);
+        return ReuseClip(item, target.Value().existing);
     }
 
     return Result<void>::Success();
 }
 
-Result<void> ClipRetargetPlanner::ReuseBase(ClipRetargetItem& item, AssetId existing) noexcept {
-    auto uses =
-        UsesSkeleton(service_->Packages(), existing, assets_.targetSkeleton, &item.diagnostic);
+bool ClipRetargetPlanner::IsMovedSource(AssetId asset) const noexcept {
+    // 폴더를 다시 옮기면 앞서 만든 에셋도 줄에 있다. 뼈대가 다르므로 옮기지 않는다.
+    const usize* const row = asset.IsNull() ? nullptr : rows_.Find(asset);
+    return row != nullptr && plan_.items[*row].issue != ClipRetargetIssue::OtherSkeleton;
+}
+
+Result<void> ClipRetargetPlanner::ReuseClip(ClipRetargetItem& item, AssetId existing) noexcept {
+    auto uses = UsesSkeleton(service_->Packages(), existing, ClipRetargetKind::Clip,
+                             assets_.targetSkeleton, &item.diagnostic);
     if (!uses) {
         return NoteFailure(item, ClipRetargetIssue::Unreadable, uses.Error());
     }
@@ -339,76 +427,6 @@ Result<void> ClipRetargetPlanner::MarkSameTargets(Span<const String> keys) noexc
         }
     }
 
-    return Result<void>::Success();
-}
-
-Result<void> ClipRetargetPlanner::SortByBase() noexcept {
-    // 기준 클립을 따라 올라간 걸음의 수가 작은 줄이 앞이다. 걸음이 줄의 수를 넘으면 서로 가리킨다.
-    const usize count = plan_.items.Size();
-    Array<usize> depths(*allocator_);
-    if (auto sized = depths.TryResize(count); !sized) {
-        return sized;
-    }
-
-    // 고른 줄과, 만들 줄이 기준으로 쓰는 줄만 남긴다.
-    Array<bool> isNeeded(*allocator_);
-    if (auto sized = isNeeded.TryResize(count); !sized) {
-        return sized;
-    }
-
-    usize deepest = 0;
-    for (usize index = 0; index < count; ++index) {
-        ClipRetargetItem& item = plan_.items[index];
-        const ClipRetargetItem* at = &item;
-        const bool isMade = !item.isAdded && item.issue == ClipRetargetIssue::None;
-        isNeeded[index] = isNeeded[index] || !item.isAdded;
-        usize depth = 0;
-        bool returns = false;
-        while (depth <= count && !at->baseClip.IsNull() && !(at->baseClip == at->source)) {
-            at = FindItem(at->baseClip);
-            returns = returns || at == &item;
-            if (isMade) {
-                isNeeded[*rows_.Find(at->source)] = true;
-            }
-
-            ++depth;
-        }
-
-        const bool isEndless = depth > count;
-        if (isEndless && item.issue == ClipRetargetIssue::None) {
-            item.issue =
-                returns ? ClipRetargetIssue::BaseClipCycle : ClipRetargetIssue::DependencyFailed;
-        }
-
-        depths[index] = isEndless ? 0 : depth;
-        deepest = math::Max(deepest, depths[index]);
-    }
-
-    Array<ClipRetargetItem> sorted(*allocator_);
-    if (auto reserved = sorted.TryReserve(count); !reserved) {
-        return reserved;
-    }
-
-    for (usize depth = 0; depth <= deepest; ++depth) {
-        for (usize index = 0; index < count; ++index) {
-            if (depths[index] != depth || !isNeeded[index]) {
-                continue;
-            }
-
-            ClipRetargetItem& item = plan_.items[index];
-            const usize* const base = rows_.Find(item.baseClip);
-            // 깊이가 작은 기준 클립은 이미 옮겨졌고 rows_가 새 자리를 가리킨다.
-            if (depth != 0 && item.issue == ClipRetargetIssue::None && base != nullptr &&
-                sorted[*base].issue != ClipRetargetIssue::None) {
-                item.issue = ClipRetargetIssue::DependencyFailed;
-            }
-
-            *rows_.Find(item.source) = sorted.Size();
-            (void)sorted.TryPushBack(Move(item));
-        }
-    }
-
-    plan_.items = Move(sorted);
     return Result<void>::Success();
 }
 

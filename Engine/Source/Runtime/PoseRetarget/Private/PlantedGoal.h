@@ -22,6 +22,11 @@ public:
         return isStarted_;
     }
 
+    // 지금 땅의 한자리에 붙들고 있는지다.
+    bool IsPlanted() const noexcept {
+        return isStarted_ && isPlanted_;
+    }
+
     // 이번 프레임에서 보는 것이다.
     struct Input {
         // 목표의 자리와 회전이다.

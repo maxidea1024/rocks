@@ -249,6 +249,34 @@ TEST(RetargetProfile_ActivatesTheDefaultsInOrder) {
     CHECK(scene.ready);
 }
 
+// 사본은 켠 프로필의 이름을 켠 차례로 갖는다.
+TEST(RetargetProfile_TheTemplateNamesItsProfiles) {
+    using Order = OrderScene;
+    Order scene;
+    REQUIRE(scene.ready);
+    const auto names = [&](const SharedPtr<const RetargetTemplate>& made,
+                           std::initializer_list<StringView> wanted) noexcept {
+        if (made.Get() == nullptr || made->profiles.Size() != wanted.size()) {
+            return false;
+        }
+
+        usize index = 0;
+        for (const StringView name : wanted) {
+            if (made->profiles[index++] != scene.Intern(name)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    CHECK(names(scene.BuildWith({}), {}));
+    CHECK(names(scene.BuildWith({"Other", "Top"}), {"Other", "Base", "Middle", "Top"}));
+    CHECK(names(scene.BuildWith({"Top", "Base"}), {"Base", "Middle", "Top"}));
+    scene.Profile(Order::Other).isActiveByDefault = true;
+    CHECK(names(scene.Build(), {"Other"}));
+    CHECK(scene.ready);
+}
+
 // 켠 프로필이 하나도 값을 적지 않은 step은 에셋의 값 그대로이고, 이름이 겹친 step은 모두 바뀐다.
 TEST(RetargetProfile_ChangesTheStepsOfTheName) {
     RetargetProfileScene scene;

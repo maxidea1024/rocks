@@ -332,6 +332,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::IkRig::previewMesh",
+      "id": "0a4087f4a95a4f01b2f83513204f5518",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::IkRig::rootBone",
       "id": "c45a1696069e405cbc6c541284fdda38",
       "aliases": [],
@@ -768,6 +775,13 @@
       "kind": "type",
       "name": "rocks::IkAxis",
       "id": "38cb5e5602724077b714bac8dd30dead",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkGoalSpace",
+      "id": "363069f15e8b43e3960df650341db99e",
       "aliases": [],
       "retired": false
     },

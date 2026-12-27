@@ -24,7 +24,6 @@ namespace clip_retarget_run_tests_file {
 using namespace clip_retarget_test;
 
 constexpr StringView SkeletonFile = "Content/Bodies/DwarfSkeleton.rasset";
-constexpr float OldRate = 3.0f;
 // 쓰기와 할당이 많으므로 띄엄띄엄 실패시킨다. 간격은 반복되는 묶음과 맞물리지 않는 소수다.
 constexpr uint32 WriteStride = 17;
 constexpr uint64 AllocationStride = 307;

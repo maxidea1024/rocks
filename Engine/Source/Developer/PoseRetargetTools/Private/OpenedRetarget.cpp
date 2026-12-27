@@ -43,6 +43,13 @@ Result<void> FindSkeleton(EditorPackageSet& set, ObjectHandle mesh, AssetId mesh
     return read;
 }
 
+Result<void> ReadSkeletonId(EditorPackageSet& set, ObjectHandle skeleton, AssetId& out) noexcept {
+    return ReadAsset<Skeleton>(set, skeleton, [&](const Skeleton& value) noexcept {
+        out = value.Id();
+        return Result<void>::Success();
+    });
+}
+
 } // namespace
 
 Result<void> OpenedRetarget::Open(EditorPackageSet& set, AssetId retargetId, AssetId sourceMeshId,
@@ -67,10 +74,11 @@ Result<void> OpenedRetarget::Open(EditorPackageSet& set, AssetId retargetId, Ass
     }
 
     if (step) {
-        step = ReadAsset<Skeleton>(set, targetSkeleton, [&](const Skeleton& value) noexcept {
-            targetSkeletonId = value.Id();
-            return Result<void>::Success();
-        });
+        step = ReadSkeletonId(set, sourceSkeleton, sourceSkeletonId);
+    }
+
+    if (step) {
+        step = ReadSkeletonId(set, targetSkeleton, targetSkeletonId);
     }
 
     return step;

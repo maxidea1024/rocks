@@ -4,8 +4,9 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <PoseRetarget/RetargetBindContext.h>
-#include <PoseRetarget/RetargetFrame.h>
 #include <PoseRetarget/RetargetDrivenSettings.h>
+#include <PoseRetarget/RetargetFrame.h>
+#include <PoseRetarget/RetargetRunInfo.h>
 #include <PoseRetarget/RetargetStepWork.h>
 
 namespace rocks {
@@ -47,6 +48,11 @@ public:
     // step의 CreateWork가 만든 것이어야 한다. work와 frame이 다르면 여러 스레드에서 함께 불러도
     // 된다. 결과가 유한하지 않아 옮기지 못한 본이 있으면 거짓이다.
     virtual bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept = 0;
+
+    // 마지막 Run에서 한 일을 out의 배열 끝에 더한다. 그 프레임에 돈 step만 부른다. index는 에셋의
+    // step 목록에서의 번호다. 보일 것이 없는 step은 고치지 않는다. 오류: OutOfMemory.
+    virtual Result<void> Describe(const RetargetStepWork& work, uint32 index,
+                                  RetargetRunInfo& out) const noexcept;
 
     // 앞 프레임의 기억을 work에 두는 step의 종류다. 프로필을 바꿀 때 종류가 같은 step끼리만
     // CarryMemory를 부른다. 기억이 없으면 nullptr이다.

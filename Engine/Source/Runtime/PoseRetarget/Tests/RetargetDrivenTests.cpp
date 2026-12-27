@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <IkRig/IkRig.generated.h>
 #include <Platform/PlatformMath.h>
 #include <Platform/Thread.h>
@@ -17,6 +18,7 @@
 #include <PoseRetarget/PoseRetargetBuild.h>
 #include <PoseRetarget/RetargetDrivenCopy.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
+#include <PoseRetarget/RetargetRunInfo.h>
 #include <PoseRetarget/RetargetRunner.h>
 #include <PoseRetarget/RetargetStepDefinition.generated.h>
 #include <PoseRetarget/RetargetStepDrivers.h>
@@ -327,6 +329,33 @@ TEST(RetargetDriven_FallsBackTogether) {
     CHECK(Near(scene.Run(runner, curves).moved, Vec3d(0, 0, 10)));
     curves[1].value = 4.0f;
     CHECK(Near(scene.Run(runner, curves).moved, Vec3d(4, 0, 3)));
+    CHECK(scene.ready);
+}
+
+// 디버그 표시는 LOD로 쉰 것과 이은 값이 끈 것을 가른다. 둘 다면 LOD다.
+TEST(RetargetDriven_TellsWhyTheStepRests) {
+    using Reason = RetargetRunInfo::RestReason;
+    LiftScene scene;
+    REQUIRE(scene.ready);
+    scene.Drive(LiftScene::Driven, "Lift", "", "isEnabled", "on", "");
+    scene.lift->lodLimit = 1;
+    RetargetRunner runner(scene.env.allocator);
+    const Bound bound = scene.BindWith({"Driven"});
+    REQUIRE((bound.Get() != nullptr && runner.Bind(bound)));
+    RetargetRunInfo info(scene.env.allocator);
+    const auto rests = [&](float value, uint32 lod) noexcept {
+        const RetargetCurve on = scene.Curve("on", value);
+        (void)scene.Run(runner, {&on, 1}, {}, lod);
+        CHECK(runner.Describe(info));
+        CHECK((info.hasRun && info.goals.IsEmpty()));
+        return info.resting.Size() == 1 ? Optional<Reason>(info.resting[0].reason)
+                                        : Optional<Reason>();
+    };
+    CHECK(!rests(1.0f, 0));
+    CHECK(rests(0.0f, 0) == Reason::TurnedOff);
+    CHECK(rests(1.0f, 2) == Reason::PastLod);
+    CHECK(rests(0.0f, 2) == Reason::PastLod);
+    CHECK(!rests(1.0f, 1));
     CHECK(scene.ready);
 }
 

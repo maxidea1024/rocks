@@ -11,4 +11,9 @@ RetargetStep::CreateDrivenSettings(Allocator&) const noexcept {
     return Result<UniquePtr<RetargetDrivenSettings>>::Success({});
 }
 
+Result<void> RetargetStep::Describe(const RetargetStepWork&, uint32,
+                                    RetargetRunInfo&) const noexcept {
+    return Result<void>::Success();
+}
+
 } // namespace rocks

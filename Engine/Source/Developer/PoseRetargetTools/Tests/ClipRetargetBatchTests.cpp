@@ -112,7 +112,7 @@ void FillSettings(ClipRetargetBatchScene& scene, AnimationClip& clip) noexcept {
     clip.additive.basePose = AdditiveBasePose::LocalFrame;
     clip.additive.basePoseFrame = 2;
     clip.targetFrameRate.defaultRate = FrameRate::TryCreate(60, 1).Value();
-    scene.ready = scene.ready && clip.events.TryPushBack(event).IsOk() &&
+    scene.ready = scene.ready && clip.events.TryPushBack(Move(event)).IsOk() &&
                   clip.syncMarkers.TryPushBack(marker).IsOk() &&
                   clip.eventTracks.TryPushBack(scene.assets.Intern("First")).IsOk() &&
                   clip.eventTracks.TryPushBack(scene.assets.Intern("Second")).IsOk() &&

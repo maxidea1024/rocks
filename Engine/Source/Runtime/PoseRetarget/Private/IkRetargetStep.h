@@ -48,6 +48,8 @@ public:
     Result<UniquePtr<RetargetDrivenSettings>>
     CreateDrivenSettings(Allocator& allocator) const noexcept override;
     bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
+    Result<void> Describe(const RetargetStepWork& work, uint32 index,
+                          RetargetRunInfo& out) const noexcept override;
     const void* MemoryKind() const noexcept override;
     void CarryMemory(const RetargetStep& before, RetargetStepWork& beforeWork,
                      RetargetStepWork& work) const noexcept override;

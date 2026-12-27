@@ -120,6 +120,13 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",
         "Engine/Source/Developer/LevelMeshBatchingCommandlets/Private/LevelMeshBatchArguments.h",
+        // 시험이 Pose Retarget 노드의 CVar를 직접 등록한다(PoseRetarget 5.3절 — EngineModular 링크).
+        "Engine/Source/Runtime/PoseRetargetAnimation/Private/PoseRetargetAnimationSettings.h",
+        // 시험이 IK Rig 노드의 CVar를 직접 등록한다(IkRig 5.2절 — EngineModular 링크).
+        "Engine/Source/Runtime/IkRigAnimation/Private/IkRigAnimationSettings.h",
+        // 시험이 클립 리타깃 명령의 인수와 게임 값 읽기를 직접 돌린다(PoseRetarget 6.5절 — EngineModular 링크).
+        "Engine/Source/Developer/PoseRetargetCommandlets/Private/ClipRetargetArguments.h",
+        "Engine/Source/Developer/PoseRetargetCommandlets/Private/RetargetGameValueText.h",
         // 시험이 게임플레이 디버거의 navmesh 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
         "Engine/Source/Runtime/Navigation/Private/Debugger/NavigationDebuggerCategories.h",
         // 시험이 새 정의의 기본 정책 설정을 직접 등록한다(Smart Object SMO2 — EngineModular 링크).

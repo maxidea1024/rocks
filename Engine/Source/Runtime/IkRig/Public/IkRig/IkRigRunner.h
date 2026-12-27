@@ -9,6 +9,7 @@
 #include <Core/Text/Name.h>
 #include <IkRig/IkGoal.h>
 #include <IkRig/IkPose.h>
+#include <IkRig/IkResolvedGoal.h>
 #include <IkRig/IkRigBinding.h>
 #include <IkRig/IkRigSolveInput.h>
 #include <IkRig/IkRigSolveResult.h>
@@ -74,6 +75,16 @@ public:
     // evaluated의 본만 푼다. 나머지 칸은 읽지도 쓰지도 않는다. evaluated는 IkPose::Load와 같다.
     IkRigSolveResult Solve(const IkRigSolveInput& input, Span<Transform3f> local,
                            Span<const uint16> evaluated) noexcept;
+
+    // 마지막 Solve에서 솔버가 본 목표와 푼 뒤의 자세다. 목표의 순서는 Binding()->GoalBones()와
+    // 같다. 디버그 표시가 쓴다. 다음 Solve까지 유효하다.
+    Span<const IkResolvedGoal> ResolvedGoals() const noexcept {
+        return state_.ResolvedGoals();
+    }
+
+    const IkPose& SolvedPose() const noexcept {
+        return pose_;
+    }
 
 private:
     IkRigSolveResult SolveLoaded(const IkRigSolveInput& input, Span<Transform3f> local) noexcept;
