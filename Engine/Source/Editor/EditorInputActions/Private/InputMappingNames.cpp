@@ -11,6 +11,8 @@ namespace {
 
 constexpr TextLiteral MappingNameInUseText =
     Loc("InputMappingName.InUse", "Name is already in use by ''{Asset}''");
+constexpr TextLiteral MappingNameSharedText =
+    Loc("InputMappingName.Shared", "Several mappings cannot share one name");
 constexpr TextLiteral MappingNameTooLongText =
     Loc("InputMappingName.TooLong", "Names must be at most {MaxLength} bytes long");
 
@@ -107,9 +109,9 @@ InputMappingNameVerdict InputMappingNames::Check(StringView name,
         return {.problem = InputMappingNameProblem::InUse, .user = other->place.object};
     }
 
-    return edited.Size() > 1 ? InputMappingNameVerdict{.problem = InputMappingNameProblem::InUse,
-                                                       .user = edited[0].object}
-                             : InputMappingNameVerdict{};
+    return edited.Size() > 1
+               ? InputMappingNameVerdict{.problem = InputMappingNameProblem::Shared, .user = {}}
+               : InputMappingNameVerdict{};
 }
 
 Text InputMappingNameProblemText(InputMappingNameProblem problem, const Text& assetName) noexcept {
@@ -121,6 +123,8 @@ Text InputMappingNameProblemText(InputMappingNameProblem problem, const Text& as
                             {{"MaxLength", static_cast<uint64>(MaxMappingNameBytes)}});
     case InputMappingNameProblem::InUse:
         return Text::Format(MappingNameInUseText, {{"Asset", assetName}});
+    case InputMappingNameProblem::Shared:
+        return Text(MappingNameSharedText);
     }
 
     return {};

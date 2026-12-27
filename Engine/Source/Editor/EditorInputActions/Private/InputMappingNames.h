@@ -34,7 +34,9 @@ struct InputMappingPlace {
 enum class InputMappingNameProblem : uint8 {
     None,
     TooLong,
-    InUse
+    InUse,
+    // 고른 매핑이 여럿이라 이름 하나를 나눠 갖게 된다.
+    Shared
 };
 
 struct InputMappingNameVerdict {
@@ -66,7 +68,7 @@ public:
     Result<void> TryAddContext(ObjectHandle context, const input::InputContextData& data) noexcept;
 
     // edited 자리들의 이름을 name으로 바꿔도 되는지다. 모두 이미 그 이름이면 된다. 빈 이름도
-    // 된다(저장할 때 데이터 검증이 막는다). 자리가 둘 이상이면 같은 이름을 나눠 가지므로 InUse다.
+    // 된다(저장할 때 데이터 검증이 막는다). 자리가 둘 이상이면 같은 이름을 나눠 가지므로 Shared다.
     // checkUses가 거짓이면 길이만 본다. 대소문자는 가린다(저장된 키를 찾는 비교와 같다).
     InputMappingNameVerdict Check(StringView name, Span<const InputMappingPlace> edited,
                                   bool checkUses) const noexcept;

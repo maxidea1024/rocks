@@ -129,7 +129,7 @@ Mapping Profile Overrides
 - "다른 곳"은 편집 집합에 열린 `InputAction`·`InputContext` 객체다. UE도 메모리에 있는 설정 객체만 본다(`FindMappingByName`). 빈 이름은 검사하지 않는다. 저장 때 검증이 막는다(2.7절).
 - 검사는 `InputMappingNames`(UI 없는 계산)가 한다. 이름 칸을 열 때 편집 집합의 이름을 모으고, 입력하는 동안 묻는다.
   - 같은 컨텍스트의 다른 바인딩과 프로필 바인딩도 다른 곳이다. `Override`가 아니라서 지금 쓰지 않는 설정의 이름도 센다. 다시 켜면 겹친다(UE도 메모리의 설정 객체를 모두 본다).
-  - 바꾸지 않은 이름은 이미 겹쳐 있어도 막지 않는다. 고른 매핑이 여럿이면 새 이름 하나를 나눠 가질 수 없으므로 거부한다.
+  - 바꾸지 않은 이름은 이미 겹쳐 있어도 막지 않는다. 고른 매핑이 여럿이면 새 이름 하나를 나눠 가질 수 없으므로 거부한다("Several mappings cannot share one name"). 고르지 않은 곳이 그 이름을 쓰면 그 에셋을 알린다.
   - 대소문자를 가린다. 저장된 키를 찾는 비교(`InputUserSettings`)와 같다. UE의 이름은 가리지 않는다.
 - UE의 끄기 CVar 둘은 `input.editor.validate_mapping_names`(기본 켬) 하나로 둔다.
 

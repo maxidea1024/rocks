@@ -19,6 +19,10 @@ constexpr TextLiteral BaseNotOpenText =
     Loc("LevelEditor.LevelScript.BaseNotOpen",
         "The default level script class {Base} cannot be derived from. Declare it as an open "
         "class.");
+constexpr TextLiteral BaseNotExtensibleText =
+    Loc("LevelEditor.LevelScript.BaseNotExtensible",
+        "The default level script class {Base} cannot be extended in Sparks. Choose a class that "
+        "Sparks can see and derive from, and that has no abstract functions.");
 constexpr TextLiteral BaseNotDependencyText =
     Loc("LevelEditor.LevelScript.BaseNotDependency",
         "The default level script class {Base} is in the package {BasePackage}. Add {BasePackage} "
@@ -47,14 +51,15 @@ using namespace level_script_source_file;
 LevelScriptBaseProblem CheckLevelScriptBase(const LevelScriptTarget& target,
                                             const LevelScriptBase& base) noexcept {
     if (!IsSparksClass(base)) {
-        return LevelScriptBaseProblem::None;
+        return base.canDerive ? LevelScriptBaseProblem::None
+                              : LevelScriptBaseProblem::NotExtensible;
     }
 
     if (!target.fullProfile) {
         return LevelScriptBaseProblem::CorePackage;
     }
 
-    if (!base.open) {
+    if (!base.canDerive) {
         return LevelScriptBaseProblem::NotOpen;
     }
 
@@ -82,6 +87,8 @@ Text LevelScriptBaseProblemText(LevelScriptBaseProblem problem, const LevelScrip
         return Text::Format(BaseInCorePackageText, {{"Base", baseName}, {"Package", package}});
     case LevelScriptBaseProblem::NotOpen:
         return Text::Format(BaseNotOpenText, {{"Base", baseName}});
+    case LevelScriptBaseProblem::NotExtensible:
+        return Text::Format(BaseNotExtensibleText, {{"Base", baseName}});
     case LevelScriptBaseProblem::NotDependency:
         return Text::Format(BaseNotDependencyText,
                             {{"Base", baseName},

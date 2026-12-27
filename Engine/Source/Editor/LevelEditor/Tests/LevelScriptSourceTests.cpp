@@ -23,7 +23,7 @@ constexpr uint32 MaxSourceAttempts = 64;
 constexpr StringView DependencyNames[] = {"Weapons", "Combat"};
 
 constexpr LevelScriptBase EngineBase{
-    .className = "LevelScript", .packageName = {}, .modulePath = {}, .open = false};
+    .className = "LevelScript", .packageName = {}, .modulePath = {}, .canDerive = true};
 
 LevelScriptTarget MakeTarget(bool fullProfile) noexcept {
     return {.className = "Stage01",
@@ -36,7 +36,7 @@ LevelScriptBase MakeSparksBase(StringView package) noexcept {
     return {.className = "StageBase",
             .packageName = package,
             .modulePath = "Stages.StageBase",
-            .open = true};
+            .canDerive = true};
 }
 
 } // namespace
@@ -69,8 +69,12 @@ TEST(LevelScriptTemplate_CoreRejectsSparksBase) {
     const LevelScriptTarget core = MakeTarget(false);
     const LevelScriptTarget full = MakeTarget(true);
     LevelScriptBase closed = MakeSparksBase("Game");
-    closed.open = false;
+    closed.canDerive = false;
+    LevelScriptBase locked = EngineBase;
+    locked.canDerive = false;
     CHECK(CheckLevelScriptBase(core, EngineBase) == LevelScriptBaseProblem::None);
+    CHECK(CheckLevelScriptBase(core, locked) == LevelScriptBaseProblem::NotExtensible);
+    CHECK(CheckLevelScriptBase(full, locked) == LevelScriptBaseProblem::NotExtensible);
     CHECK(CheckLevelScriptBase(core, MakeSparksBase("Game")) ==
           LevelScriptBaseProblem::CorePackage);
     CHECK(CheckLevelScriptBase(full, MakeSparksBase("Game")) == LevelScriptBaseProblem::None);
@@ -84,6 +88,7 @@ TEST(LevelScriptTemplate_CoreRejectsSparksBase) {
     REQUIRE(text.TryAssign("Old"));
     CHECK(MakeLevelScriptSource(core, MakeSparksBase("Game"), text).Error() ==
           ErrorCode::InvalidArgument);
+    CHECK(MakeLevelScriptSource(core, locked, text).Error() == ErrorCode::InvalidArgument);
     CHECK(MakeLevelScriptSource(full, closed, text).Error() == ErrorCode::InvalidArgument);
     CHECK(MakeLevelScriptSource(full, MakeSparksBase("Props"), text).Error() ==
           ErrorCode::InvalidArgument);
@@ -119,6 +124,9 @@ TEST(LevelScriptTemplate_SaysWhyTheBaseIsRejected) {
     CHECK(shows(LevelScriptBaseProblem::NotOpen,
                 "The default level script class StageBase cannot be derived from. Declare it as an "
                 "open class."));
+    CHECK(shows(LevelScriptBaseProblem::NotExtensible,
+                "The default level script class StageBase cannot be extended in Sparks. Choose a "
+                "class that Sparks can see and derive from, and that has no abstract functions."));
     CHECK(
         shows(LevelScriptBaseProblem::NotDependency,
               "The default level script class StageBase is in the package Props. Add Props to the "

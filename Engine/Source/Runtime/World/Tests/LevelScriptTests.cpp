@@ -26,6 +26,8 @@
 #include <World/Private/LevelGraphTestAccess.h>
 #include <WorldTestFixtures/LevelScriptFixture.generated.h>
 #include <WorldTestFixtures/LevelScriptFixture.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>
@@ -44,6 +46,7 @@ using world_fixture::AbstractLevelScript;
 using world_fixture::ColliderLevelScript;
 using world_fixture::LevelScriptTrace;
 using world_fixture::LinkedLevelScript;
+using world_fixture::PlacedMount;
 using world_fixture::PlainLevelScript;
 using world_fixture::TraceActor;
 using world_fixture::TraceLevelScript;
@@ -645,6 +648,54 @@ TEST(LevelScript_DestroyAndRestoreRefusals) {
     CHECK(restored.Value() == script.Value() && world.GetLevelScript(level) == script.Value());
     saved.hold.Release();
     actor.hold.Release();
+    REQUIRE(world.Shutdown());
+}
+
+// 되살리는 동안 등록 hook이 레벨 스크립트의 파괴를 요청하면 되살리기는 실패하고 Level에는 레벨
+// 스크립트가 없다. 회수한 뒤 다시 되살리면 된다.
+TEST(LevelScript_RestoreFailsWhenRegistrationDestroysIt) {
+    struct Destroyer {
+        World* world = nullptr;
+        ObjectHandle actor{};
+        bool requested = false;
+    };
+    ScriptFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto script = world.SetLevelScript(level, ScriptClass<PlainLevelScript>());
+    REQUIRE(script);
+    REQUIRE(world.AddComponent<PlacedMount>(script.Value()));
+    const auto position = static_cast<uint32>(fixture.ActorCount(level) - 1);
+    ScriptSnapshot saved(fixture.allocator);
+    REQUIRE(saved.Take(world, script.Value()));
+    REQUIRE(world.DestroyLevelScript(script.Value(), saved.hold));
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    const usize count = fixture.ActorCount(level);
+
+    Destroyer destroyer{&world, script.Value(), false};
+    PlacedMount::SetRegisterHook(
+        [](PlacedMount&, void* user) noexcept {
+            auto& state = *static_cast<Destroyer*>(user);
+            state.requested = state.world->DestroyActor(state.actor).IsOk();
+        },
+        &destroyer);
+    auto failed = saved.Restore(world, level, position);
+    PlacedMount::SetRegisterHook(nullptr, nullptr);
+    CHECK(destroyer.requested);
+    CHECK(!failed);
+    CHECK(world.GetLevelScript(level).IsNull() && fixture.Field(level).IsNull());
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    CHECK(fixture.ActorCount(level) == count);
+
+    auto restored = saved.Restore(world, level, position);
+    REQUIRE(restored);
+    CHECK(restored.Value() == script.Value() && world.GetLevelScript(level) == script.Value());
+    CHECK(world.GetActorState(script.Value()).Value() == ActorState::Initialized);
+    saved.hold.Release();
     REQUIRE(world.Shutdown());
 }
 

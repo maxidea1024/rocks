@@ -17,8 +17,10 @@ struct LevelScriptBase {
     // Sparks 클래스면 그 패키지 이름과 패키지 안 import 경로다(예: "Combat", "Stages.StageBase").
     StringView packageName;
     StringView modulePath;
-    // Sparks 클래스가 `open class`인지다. C++ 클래스에는 쓰지 않는다.
-    bool open = false;
+    // Sparks에서 상속할 수 있는지다. Sparks 클래스는 `open class`면 참이다. C++ 클래스는 Sparks에
+    // 노출되고 상속을 막지 않았으며(NotScriptExtensible) 구현하지 않은 추상 함수가 없으면 참이다.
+    // 그렇지 않은 기반으로 만든 파일은 컴파일되지 않는다.
+    bool canDerive = false;
 };
 
 // 새 파일이 들어갈 자리다.
@@ -37,6 +39,7 @@ enum class LevelScriptBaseProblem : uint8 {
     None,
     CorePackage,
     NotOpen,
+    NotExtensible,
     NotDependency,
 };
 

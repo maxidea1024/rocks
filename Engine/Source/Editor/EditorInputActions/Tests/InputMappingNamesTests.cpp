@@ -112,8 +112,14 @@ TEST(InputMappingNames_SeveralPlacesCannotShareANewName) {
     REQUIRE(bench.Collect(names));
     const InputMappingPlace places[] = {{.object = JumpAction}, {.object = NewAction}};
     const auto shared = names.Check("Crouch", places, true);
-    CHECK(shared.problem == InputMappingNameProblem::InUse && shared.user == JumpAction);
-    CHECK(names.Check("Jump", places, true).problem == InputMappingNameProblem::InUse);
+    CHECK(shared.problem == InputMappingNameProblem::Shared && shared.user.IsNull());
+    // 고른 것 가운데 하나만 쓰던 이름도 나눠 갖지 못한다. 고른 차례와 상관없다.
+    const InputMappingPlace reversed[] = {places[1], places[0]};
+    CHECK(names.Check("Jump", places, true).problem == InputMappingNameProblem::Shared);
+    CHECK(names.Check("Jump", reversed, true).problem == InputMappingNameProblem::Shared);
+    // 고르지 않은 곳이 쓰는 이름이면 그곳을 알린다.
+    const auto taken = names.Check("Forward", places, true);
+    CHECK(taken.problem == InputMappingNameProblem::InUse && taken.user == WalkContext);
     CHECK(names.Check("", places, true).problem == InputMappingNameProblem::None);
     CHECK(names.Check("Crouch", places, false).problem == InputMappingNameProblem::None);
 }
@@ -143,6 +149,7 @@ TEST(InputMappingNames_SaysWhy) {
         return shown && shown.Value().value.View() == expected;
     };
     CHECK(shows(InputMappingNameProblem::InUse, "Name is already in use by 'IA_Jump'"));
+    CHECK(shows(InputMappingNameProblem::Shared, "Several mappings cannot share one name"));
     CHECK(shows(InputMappingNameProblem::TooLong, "Names must be at most 1,023 bytes long"));
 }
 

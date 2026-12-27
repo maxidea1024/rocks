@@ -313,7 +313,7 @@ TEST(LevelScriptEdit_UnrecordedScriptDoesNotBlockUndo) {
     CHECK(!bench.world->HasActor(spawned));
 }
 
-// 레벨의 패키지가 dirty가 된다. 기록 없이 하다가 실패해도 알림이 다음 변경에 섞이지 않는다.
+// 레벨의 패키지가 dirty가 된다.
 TEST(LevelScriptEdit_MarksTheLevelPackage) {
     ScriptEditBench bench;
     REQUIRE(bench.ready);
@@ -326,6 +326,44 @@ TEST(LevelScriptEdit_MarksTheLevelPackage) {
     REQUIRE(bench.History().Undo());
     CHECK(!tracker.Dirty(package));
     bench.History().SetPackageTracker(nullptr);
+}
+
+// 기록 없이 바꾸다가 실패해도 표시한 패키지를 바로 알린다. 다음 변경의 알림에 섞이지 않는다.
+TEST(LevelScriptEdit_FailedUnrecordedChangeReportsItsPackage) {
+    struct UnrecordedLog final : editor::TransactionListener {
+        void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override {
+            if (event.kind == editor::TransactionEventKind::Unrecorded) {
+                ++events;
+                packages = event.packages.Size();
+                last = event.packages.IsEmpty() ? AssetId{} : event.packages[0];
+            }
+        }
+
+        uint32 events = 0;
+        usize packages = 0;
+        AssetId last{};
+    };
+    ScriptEditBench bench;
+    REQUIRE(bench.ready);
+    auto script = bench.Set<PlainLevelScript>();
+    REQUIRE(script);
+    editor::package_tracker_test::TestPackageTracker tracker;
+    const AssetId package = editor::package_tracker_test::TestPackageId(1);
+    REQUIRE(tracker.Open(package) && tracker.Assign(script.Value(), package));
+    bench.History().SetPackageTracker(&tracker);
+    UnrecordedLog log;
+    REQUIRE(bench.History().AddListener(log));
+    auto set = SetLevelScriptRecorded(bench.History(), *bench.world, bench.level,
+                                      ClassRef<LevelScript>::Of<ColliderLevelScript>());
+    CHECK(!set && set.Error() == ErrorCode::InvalidArgument);
+    CHECK(log.events == 1 && log.packages == 1 && log.last == package);
+    CHECK(tracker.Dirty(package));
+    // 패키지를 표시하지 않은 다음 변경에는 아무것도 실리지 않는다.
+    bench.History().NoteUnrecorded();
+    CHECK(log.events == 2 && log.packages == 0);
+    bench.History().RemoveListener(log);
+    bench.History().SetPackageTracker(nullptr);
+    REQUIRE(bench.world->Settle());
 }
 
 TEST(LevelScriptEdit_RefusalsChangeNothing) {
