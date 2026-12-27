@@ -66,8 +66,21 @@ public:
         return refuse == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(refuse);
     }
 
+    Result<void> OnCreated(ObjectHandle object) noexcept override {
+        ++creates;
+        created = object;
+        // 만들어진 객체는 공개된 뒤에 알려지므로 여기서 이미 빌릴 수 있다.
+        createdPresses = PressesOf(registry_, object);
+        return refuseCreate == ErrorCode::None ? Result<void>::Success()
+                                               : Result<void>::Failure(refuseCreate);
+    }
+
     uint32 writes = 0;
     uint32 mayWrites = 0;
+    uint32 creates = 0;
+    ObjectHandle created{};
+    int32 createdPresses = -1;
+    ErrorCode refuseCreate = ErrorCode::None;
     ObjectHandle last{};
     int32 pressesBefore = -1;
     ErrorCode refuse = ErrorCode::None;
@@ -309,6 +322,63 @@ TEST(EditorWriteObserver_FailedBorrowNoteFailsTheCall) {
     }
 
     CHECK(bench.Press("Rebuild").Succeeded());
+}
+
+// 구간 안에서 만든 객체는 공개된 뒤 한 번 알려진다(누군가 빌리기 전이라 MayWrite보다 먼저다). 구간
+// 밖에서 만든 객체는 알리지 않는다.
+TEST(EditorWriteObserver_CreatedObjectsAreTold) {
+    WriteBench bench;
+    REQUIRE(bench.registered && !bench.Target().IsNull());
+    RecordingObserver observer(bench.registry);
+    RootRef<EditorButtonTarget> made;
+    const auto create = [&]() noexcept {
+        auto created = bench.registry.NewObject<EditorButtonTarget>(bench.access,
+                                                                    TypeIdOf<EditorButtonTarget>());
+        if (created) {
+            made = Move(created.Value());
+        }
+
+        return created.IsOk();
+    };
+    {
+        EditorScriptScope scope(bench.registry, observer);
+        REQUIRE(create());
+        CHECK(observer.creates == 1);
+        CHECK(observer.created == made.Handle());
+        CHECK(observer.createdPresses == 0);
+        CHECK(observer.mayWrites == 0 && observer.writes == 0);
+        CHECK(EditorScriptScope::Failure(bench.registry) == ErrorCode::None);
+    }
+
+    REQUIRE(create());
+    CHECK(observer.creates == 1);
+}
+
+// 만들어진 객체를 적지 못한 오류는 객체를 남긴 채 호출을 실패로 만든다.
+TEST(EditorWriteObserver_FailedCreateNoteFailsTheCall) {
+    WriteBench bench;
+    REQUIRE(bench.registered && !bench.Target().IsNull());
+    static RootRef<EditorButtonTarget> made;
+    REQUIRE(bench.HookClear([](void* context) noexcept {
+        auto& registry = *static_cast<ObjectRegistry*>(context);
+        auto created = registry.NewObject<EditorButtonTarget>(registry.OwnerAccess(),
+                                                              TypeIdOf<EditorButtonTarget>());
+        if (created) {
+            made = Move(created.Value());
+        }
+    }));
+
+    RecordingObserver observer(bench.registry);
+    observer.refuseCreate = ErrorCode::OutOfMemory;
+    {
+        EditorScriptScope scope(bench.registry, observer);
+        const EditorButtonOutcome pressed = bench.Press("Clear");
+        CHECK(!pressed.finished && pressed.error == ErrorCode::OutOfMemory);
+        CHECK(observer.creates == 1);
+    }
+
+    CHECK(PressesOf(bench.registry, made.Handle()) == 0);
+    made = RootRef<EditorButtonTarget>{};
 }
 
 } // namespace editor_write_observer_tests_file

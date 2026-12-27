@@ -62,6 +62,10 @@ public:
     // 부르므로 보통은 직접 부르지 않는다. 관찰자의 실패는 Failure에 남아 호출 전체를 실패로 만든다.
     static void NoteMayWrite(ObjectRegistry& registry, ObjectHandle object) noexcept;
 
+    // object를 방금 만들었다고 알린다(EditorWriteObserver::OnCreated). Registry가 생성을 공개할 때
+    // 부르므로 직접 부르지 않는다. 관찰자의 실패는 Failure에 남아 호출 전체를 실패로 만든다.
+    static void NoteCreated(ObjectRegistry& registry, ObjectHandle object) noexcept;
+
     // 관찰하는 구간이면 호출을 error로 실패시키고 그 오류를 돌려준다(되돌릴 수 없는 변경을 막는
     // 쪽이 부른다). 관찰자가 없으면 성공이고 아무것도 하지 않는다.
     static Result<void> RefuseChange(ObjectRegistry& registry, ErrorCode error) noexcept;

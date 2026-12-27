@@ -77,6 +77,23 @@ void EditorScriptScope::NoteMayWrite(ObjectRegistry& registry, ObjectHandle obje
     }
 }
 
+void EditorScriptScope::NoteCreated(ObjectRegistry& registry, ObjectHandle object) noexcept {
+    if (registry.editorWriteObserver_ == nullptr) {
+        return;
+    }
+
+    if (registry.tellingEditorWrite_) {
+        platform::Fatal("EditorWriteObserver created an object while it was being told of a write");
+    }
+
+    registry.tellingEditorWrite_ = true;
+    auto noted = registry.editorWriteObserver_->OnCreated(object);
+    registry.tellingEditorWrite_ = false;
+    if (!noted && registry.editorScriptFailure_ == ErrorCode::None) {
+        registry.editorScriptFailure_ = noted.Error();
+    }
+}
+
 Result<void> EditorScriptScope::RefuseChange(ObjectRegistry& registry, ErrorCode error) noexcept {
     if (registry.editorWriteObserver_ == nullptr) {
         return Result<void>::Success();

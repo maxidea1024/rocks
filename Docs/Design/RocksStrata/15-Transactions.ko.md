@@ -147,6 +147,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 9 | RM1a 리뷰 반영(15.13절): 열린 편집이 있으면 구간 열기 Busy, 지금 없는(hold) 대상은 다시 묶지 않음 |
 | 8 | RM1 설계 교차검증 반영(15.13절): 다시 묶기는 값 형 레코드가 같을 때만(배치가 바뀐 값은 버림 — 변환은 RM2), 값 상자 안 weak 교체, ended는 값 대상 빼기·참조 null·루트만 비우기, 있음 고정 놓고 다시 잡기, `StructuralStep::RemapObjects` 순수 가상, 셸 순서에 `NotifyFrameEnd`, 입력 검사(to 중복·to가 from에), `HoldBusy` 뺌(모달 프레임은 셸 일을 돌리지 않음), Prune 미루기 대신 문서 Bump 미루기, handle 자리 목록 |
 | 11 | 객체를 떠 두고 되쓰기 `CaptureObject`·`RestoreObject`(15.14절 — 머티리얼 편집기 ME6a) |
+| 13 | 뜬 값의 뒤늦은 기록과 직접 되쓰기 `CaptureForRecord`·`RecordCaptured`·`RevertCaptured`(15.15절 — 에디터 버튼) |
 
 ### 15.11 UE와 다른 점(요약)
 
@@ -232,3 +233,13 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
 4. **실패.** 되쓰지 못하면 객체·기록부(redo 목록 포함)·dirty·사본이 모두 그대로다. 사본은 성공했을 때만 빈다.
 5. **reload.** 사본은 `RemapObjects`의 대상이 아니다. 뜬 객체가 바뀌었으면 되쓰기가 오류로 끝난다. 지금 쓰는 쪽(머티리얼·머티리얼 함수)은 Sparks 형이 아니라 바뀌지 않는다.
 6. **시험(EditorTests `ObjectCapture_`).** 여러 번 고친 뒤 되쓰기와 undo·redo 왕복, 뜬 때의 dirty와 그 뒤 저장, 거부(빈 사본·열린 Transaction·기록할 수 없는 필드·끝난 객체 — redo 목록이 남음), 할당 실패마다 그대로인지.
+
+### 15.15 떠 둔 값으로 뒤늦게 기록하기(개정 13 — 에디터 버튼)
+
+에디터 버튼의 함수는 무엇을 바꿀지 미리 말하지 않는다. 그래서 바뀔지 모르는 객체를 먼저 떠 두고, 함수가 끝난 뒤 달라진 필드만 기록한다. 부르는 명령은 `EditCommands::PressButton`이고 규칙의 까닭은 [ScriptRuntime 55장](../ScriptRuntime/55-EI13.ko.md) 55.4절에 있다.
+
+1. **`CaptureForRecord(object, ObjectCapture&)`.** 15.14절 1과 같은 내용을 뜬다. 열린 편집·적용·추적기 콜백 안에서도 뜬다. 추적기가 있는데 패키지가 없는 객체면 사본을 비우고 성공한다.
+2. **`ObjectCapture::DropField(field)`.** 바뀌지 않은 필드를 버린다. 남은 필드가 없으면 사본이 빈다.
+3. **`RecordCaptured(id, captures)`.** 빈 것을 뺀 사본들을 "되돌릴 쪽" 값 단계 하나로 묶어 열린 Transaction의 맨 앞에 넣는다. 참조는 15.4절 규칙으로 다시 고정하고, 패키지는 뜬 때의 저장 상태로 적은 뒤 dirty로 둔다. 이미 적힌 패키지는 그대로 둔다. 관찰자는 부르지 않는다. 열린 Transaction의 번호가 id와 다르면 `InvalidArgument`, 확보한 구조 단계 자리가 남았으면 Busy다. 실패하면 기록부와 사본이 그대로다.
+4. **`RevertCaptured(captures, title)`.** 사본들을 기록 없이 객체에 되쓴다. 목록에 없는 Transaction 하나를 되돌리는 방향으로 적용하므로 통지와 dirty는 실행 취소와 같다. 적용을 시작하지 못하면 객체와 사본이 그대로다.
+5. **시험(EditorTests `PressButton_`·`RecordCaptured_`·`RevertCaptured_`·`PressSparksButton_`).** 직접 쓴 값과 함수 안의 편집이 섞인 기록의 undo·redo 왕복, 참조 대상의 고정, 만들거나 없앤 객체, 패키지의 앞 상태, 실패의 되돌리기, 거부, 할당 실패마다 값과 기록이 어긋나지 않는지, 실제 편집 World의 Sparks 버튼.

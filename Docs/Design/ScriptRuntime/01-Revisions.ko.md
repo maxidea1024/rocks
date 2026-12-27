@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 437(2026-12-27): EI13b2b 구현(55.4절 b2b-D1–D9) — `PressButton`, `CaptureForRecord`·`RecordCaptured`·`RevertCaptured`, 관찰자 `OnCreated`. 실패는 취소한 뒤 뜬 값을 직접 되쓰는 것으로 바꾸고(b2b-D8), 함수가 Transaction이나 편집을 닫거나 열어 두는 경우를 정함(b2b-D9).
 - 개정 436(2026-12-27): EI13b2b 상세 설계(55.4절 b2b-D1–D7) — 누르기의 순서, 뜬 값을 Transaction 맨 앞의 값 단계로 넣는 규칙, 저장 코드로 바뀐 필드를 찾는 방법, 읽기 전용 패키지와 저장하지 않는 객체의 갈래.
 - 개정 435(2026-12-27): EI13b2a 리뷰 반영(55.4절 13b-D6–D10) — 엔진 함수가 바꾸는 다른 객체가 빠지던 것을 고침. 관찰하는 구간에서 객체를 빌리는 순간을 `MayWrite`로 알리고, 실패는 남기되 알림은 계속하며, 함수 인자를 따로 알리던 것은 뺀다. 레벨 스크립트 바꾸기·Level 편입·Level 목록 옮기기도 거부한다.
 - 개정 434(2026-12-27): EI13b2를 둘로 나누고 EI13b2a 구현(55.4절 — `EditorWriteObserver`, `EditorScriptScope::NoteWrite`·`RefuseChange`, VM `OnFieldWriting`과 fault `EditRefused`, 기록하는 구간의 World 생성·파괴 거부).

@@ -40,6 +40,15 @@ public:
     virtual Result<void> OnBeforeWrite(ObjectHandle object,
                                        EditorWriteCertainty certainty) noexcept = 0;
 
+    // object가 구간 안에서 새로 만들어졌다(방금 공개되어 아직 아무도 빌리지 않았다). 앞 값이 없는
+    // 객체이므로 뒤의 OnBeforeWrite에서 뜨지 않게 적어 둔다. World의 객체 생성은 구간에서
+    // 거부되므로 오는 것은 World 밖의 객체(에셋의 하위 객체 등)다. 실패를 돌려주면 호출 전체가
+    // 실패로 끝나고 객체는 그대로 남는다.
+    virtual Result<void> OnCreated(ObjectHandle object) noexcept {
+        (void)object;
+        return Result<void>::Success();
+    }
+
 protected:
     ~EditorWriteObserver() noexcept = default;
 };

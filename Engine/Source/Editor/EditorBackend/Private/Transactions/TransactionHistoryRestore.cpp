@@ -45,43 +45,27 @@ Result<void> PinCaptured(Allocator& allocator, ObjectRegistry& registry,
     return Result<void>::Success();
 }
 
-} // namespace
-
-Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
-                                               ObjectCapture& capture) noexcept {
-    if (Reentered() || registry_.IsApplyingUndo() || openEditCount_ != 0) {
-        return Result<void>::Failure(ErrorCode::Busy);
-    }
-
-    if (auto entered = registry_.CheckEditEntry(access_); !entered) {
-        return entered;
-    }
-
-    auto lease = registry_.AcquireType(access_, object);
+// object의 저장되는 최상위 필드를 target.fields 뒤에 뜬다. 기록할 수 없는 필드는 Error 로그를
+// 남긴다.
+Result<void> CaptureFields(Allocator& allocator, ObjectRegistry& registry,
+                           const ObjectAccessContext& access, ObjectHandle object,
+                           TransactionTarget& target) noexcept {
+    auto lease = registry.AcquireType(access, object);
     if (!lease) {
         return Result<void>::Failure(lease.Error());
     }
 
-    auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
-    if (!made) {
-        return Result<void>::Failure(made.Error());
-    }
-
-    TransactionTarget& target = *made.Value();
-    target.object = object;
-    // 상자는 다시 할 쪽 값이다. 되쓰기는 이 기록을 다시 하기 방향으로 적용한다.
-    target.redoSide = true;
     for (const FieldSchema& field : lease.Value().Schema().fields) {
         if (!detail::IsCapturedField(field)) {
             continue;
         }
 
-        TransactionField captured(allocator_);
+        TransactionField captured(allocator);
         captured.confirmed = true;
         Result<void> kept =
-            detail::CaptureField(allocator_, registry_, access_, object, field.id, captured);
+            detail::CaptureField(allocator, registry, access, object, field.id, captured);
         if (kept) {
-            kept = PinCaptured(allocator_, registry_, access_, captured);
+            kept = PinCaptured(allocator, registry, access, captured);
         }
 
         if (!kept) {
@@ -97,6 +81,38 @@ Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
         }
     }
 
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
+                                               ObjectCapture& capture) noexcept {
+    if (Reentered() || registry_.IsApplyingUndo() || openEditCount_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto entered = registry_.CheckEditEntry(access_); !entered) {
+        return entered;
+    }
+
+    return CaptureInto(object, capture);
+}
+
+Result<void> TransactionHistory::CaptureInto(ObjectHandle object, ObjectCapture& capture) noexcept {
+    auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    TransactionTarget& target = *made.Value();
+    target.object = object;
+    // 상자는 다시 할 쪽 값이다. 되쓰기는 이 기록을 다시 하기 방향으로 적용한다.
+    target.redoSide = true;
+    if (auto kept = CaptureFields(allocator_, registry_, access_, object, target); !kept) {
+        return kept;
+    }
+
     TransactionPackage package;
     PackageDirtyState state;
     const bool known = tracker_ != nullptr && TrackerPackageOf(object, package.package) &&
@@ -106,6 +122,7 @@ Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
     capture.target_ = Move(made.Value());
     capture.package_ = package;
     capture.hasPackage_ = known;
+    capture.readOnly_ = known && state.readOnly;
     return Result<void>::Success();
 }
 
