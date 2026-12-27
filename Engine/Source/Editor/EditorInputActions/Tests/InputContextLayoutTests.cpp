@@ -14,6 +14,7 @@
 #include <Inspector/InspectorView.h>
 #include <Localization/TextContext.h>
 #include <Object/PropertyPath.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
@@ -64,7 +65,7 @@ void Click(ui::Button& button) noexcept {
 struct LayoutScene : EditingScene {
     explicit LayoutScene(AssetEnv& testEnv, bool isReadOnly = false) noexcept
         : EditingScene(testEnv), editors(testEnv.allocator), events(testEnv.allocator),
-          notice(testEnv.allocator) {
+          layoutMemory(testEnv.allocator), notice(testEnv.allocator) {
         if (!ready) {
             return;
         }
@@ -226,6 +227,8 @@ struct LayoutScene : EditingScene {
     SharedPtr<ui::TextShaper> shaper;
     editor::InspectorValueEditors editors;
     editor::ShellAssetEvents events;
+    // 배치가 쓰는 메모리다.
+    test::NFailAllocator layoutMemory;
     SharedPtr<editor::InputContextLayout> layout;
     SharedPtr<editor::InspectorView> view;
     SharedPtr<ui::Element> row;
@@ -236,7 +239,7 @@ private:
     bool Show() noexcept {
         Allocator& allocator = env.allocator;
         auto text = SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
-        auto made = SharedPtr<editor::InputContextLayout>::TryMake(allocator, allocator);
+        auto made = SharedPtr<editor::InputContextLayout>::TryMake(allocator, layoutMemory);
         if (!text || !made || !editor::RegisterDefaultValueEditors(editors)) {
             return false;
         }
@@ -378,8 +381,109 @@ TEST(InputContextLayout_TellsFailedChange) {
     CHECK(scene.notices == 1 && scene.notice.View().StartsWith("The input context could not"));
 }
 
-// 키를 바꾸면 줄의 이름과 칸이 새 키다. 다시 짓기 전에 만든 줄은 더는 고치지 않는다.
-TEST(InputContextLayout_ChangesKeyAndDropsStaleRows) {
+// 키를 바꾸면 줄을 둔 채 이름과 칸이 새 키다. 되돌려도 같다.
+TEST(InputContextLayout_ChangesKeyInPlace) {
+    AssetEnv env;
+    LayoutScene scene(env);
+    REQUIRE(scene.ready);
+    auto* box = scene.FindIn<editor::InputKeyBox>({List, List, "Jump", "None"});
+    REQUIRE(box != nullptr);
+    scene.layout->ChangeKey(BaseInputMappings, 0, input::InputKey::FromKey(input::Key::Space));
+    CHECK(scene.Bindings()[0].key.View() == "SpaceBar");
+    CHECK(scene.Lists({List, List, "Jump"}, {"Space Bar"}));
+    CHECK(scene.Lists({List, List, "Fire"}, {"None"}));
+    CHECK(box->Label()->GetText() == "Space Bar");
+
+    REQUIRE(scene.Undo());
+    CHECK(scene.Lists({List, List, "Jump"}, {"None"}));
+    CHECK(box->Label()->GetText() == "None");
+
+    // 줄도 그대로라 그 단추가 듣는다.
+    auto* mapping = scene.FindIn<editor::InputMappingRow>({List, List, "Jump", "None"});
+    REQUIRE(mapping != nullptr);
+    scene.layout->ChangeKey(BaseInputMappings, 0, input::InputKey::FromKey(input::Key::F));
+    Click(*mapping->RemoveButton());
+    CHECK(scene.BindingsAre({scene.fire}));
+}
+
+// 프로필의 이름을 바꾸어도 줄은 그대로다. 글상자를 떠나며 확정한 이름이 누르던 단추를 없애지
+// 않는다.
+TEST(InputContextLayout_RenamesProfileInPlace) {
+    AssetEnv env;
+    LayoutScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Press({List, Profiles}, 0));
+    auto* title = scene.FindIn<ui::TextLabel>({List, Profiles, "Unnamed Profile"});
+    REQUIRE(title != nullptr && title->GetText() == "Unnamed Profile");
+    const SharedPtr<ui::Element> header = scene.row;
+    auto* add = scene.FindIn<ui::Button>({List, Profiles, "Unnamed Profile", List});
+    REQUIRE(add != nullptr);
+    CHECK(scene.EditObject<input::InputContext>(
+        *scene.target.document, scene.target.context, "data",
+        [](input::InputContext& context) noexcept {
+            return context.data.profileOverrides[0].profile.TryAssign("Lefty");
+        }));
+    CHECK(scene.Lists({List, Profiles}, {"Lefty"}));
+    CHECK(title->GetText() == "Lefty");
+    Click(*add);
+    CHECK(scene.Context()->data.profileOverrides[0].bindings.Size() == 1);
+}
+
+// 액션을 바꾸면 접어 둔 묶음도 새 이름으로 펼쳐진다.
+TEST(InputContextLayout_ChangedActionIsExpanded) {
+    AssetEnv env;
+    LayoutScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.view->Grid()->SetExpanded(scene.Find({List, List, "Fire"}), false));
+    scene.layout->ChangeAction(BaseInputMappings, scene.jump, AssetId{scene.fire});
+    CHECK(scene.IsExpanded({List, List, "Fire"}));
+}
+
+// 액션의 규칙이 많아도 매핑은 보인다. 요약은 앞의 것만 적는다.
+TEST(InputContextLayout_ShortensLongActionRules) {
+    AssetEnv env;
+    LayoutScene scene(env);
+    REQUIRE(scene.ready);
+    constexpr uint32 Rules = 200;
+    const auto document = scene.editing.OpenDocument(AssetId{scene.jump});
+    REQUIRE(document);
+    CHECK(scene.EditObject<input::InputAction>(
+        *document.Value(), scene.Context()->actions[0], "settings",
+        [](input::InputAction& action) noexcept {
+            Result<void> added = Result<void>::Success();
+            for (uint32 count = 0; added && count < Rules; ++count) {
+                input::InputModifier modifier(action.settings.modifiers.GetAllocator());
+                modifier.kind = input::InputModifierKind::Negate;
+                added = action.settings.modifiers.TryPushBack(Move(modifier));
+            }
+
+            return added;
+        }));
+    auto* label =
+        scene.FindIn<ui::TextLabel>({List, List, "Jump", "None", "Action Modifiers"}, 0, true);
+    REQUIRE(label != nullptr);
+    CHECK(StringView(label->GetText()).EndsWith("Negate, and 192 more"));
+}
+
+// 메모리가 모자라 매핑을 짓지 못해도 숨긴 필드 행이 나오지 않는다. 다음 편집에서 다시 짓는다.
+TEST(InputContextLayout_FailureKeepsFieldsHidden) {
+    AssetEnv env;
+    LayoutScene scene(env);
+    REQUIRE(scene.ready);
+    scene.layoutMemory.FailFromAttempt(1);
+    REQUIRE(editor::AddInputMapping(scene.target, BaseInputMappings, scene.aim));
+    CHECK(scene.Find({List, List}) == 0);
+    CHECK(scene.Lists({"Registration"}, {"Registration Tracking Mode"}));
+    // 남은 맨 위 줄은 등록 방식의 범주뿐이다.
+    CHECK(scene.CountOf(0) == 1);
+
+    scene.layoutMemory.DisableFailure();
+    REQUIRE(editor::AddInputMapping(scene.target, BaseInputMappings, scene.aim));
+    CHECK(scene.Lists({List, List}, {"Jump", "Fire", "Aim"}));
+}
+
+// 다시 짓기 전에 만든 줄은 더는 고치지 않는다.
+TEST(InputContextLayout_DropsStaleRows) {
     AssetEnv env;
     LayoutScene scene(env);
     REQUIRE(scene.ready);
@@ -387,16 +491,9 @@ TEST(InputContextLayout_ChangesKeyAndDropsStaleRows) {
     auto* stale = scene.FindIn<editor::InputMappingRow>({List, List, "Jump", "None"});
     REQUIRE(stale != nullptr);
     const SharedPtr<ui::Element> kept = scene.row;
-    scene.layout->ChangeKey(BaseInputMappings, 0, input::InputKey::FromKey(input::Key::Space));
-    CHECK(scene.Bindings()[0].key.View() == "SpaceBar");
-    CHECK(scene.Lists({List, List, "Jump"}, {"Space Bar"}));
-
+    scene.layout->AddMapping(BaseInputMappings, scene.jump);
     Click(*stale->RemoveButton());
-    CHECK(scene.BindingsAre({scene.jump, scene.fire}));
-
-    scene.layout->ChangeKey(BaseInputMappings, 0, {});
-    CHECK(scene.Bindings()[0].key.IsEmpty());
-    CHECK(scene.Lists({List, List, "Jump"}, {"None"}));
+    CHECK(scene.BindingsAre({scene.jump, scene.fire, scene.jump}));
 }
 
 // 펼친 매핑은 트리거, 모디파이어, 액션의 것(있는 것만), 설정 차례다.

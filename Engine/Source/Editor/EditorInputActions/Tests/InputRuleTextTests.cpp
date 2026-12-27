@@ -70,6 +70,19 @@ TEST(InputRuleText_SummarizesModifiers) {
     CHECK(Shows(editor::SummarizeInputModifiers(list), "Negate, 200"));
 }
 
+// 여덟 개까지는 모두 적고, 넘으면 나머지는 수만 적는다.
+TEST(InputRuleText_CountsTheRest) {
+    InputTrigger list[9];
+    for (InputTrigger& trigger : list) {
+        trigger.type = InputTriggerType::Down;
+    }
+
+    CHECK(Shows(editor::SummarizeInputTriggers(Span<const InputTrigger>(list, 8)),
+                "Down, Down, Down, Down, Down, Down, Down, Down"));
+    CHECK(Shows(editor::SummarizeInputTriggers(list),
+                "Down, Down, Down, Down, Down, Down, Down, Down, and 1 more"));
+}
+
 } // namespace input_rule_text_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

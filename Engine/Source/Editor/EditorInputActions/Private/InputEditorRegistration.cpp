@@ -77,8 +77,8 @@ constexpr TextLiteral CreateFailedText =
 
 // 창 하나의 내용이다. 배치는 보기가 빌리므로 보기를 놓은 뒤에 놓는다.
 struct InputEditorRegistration::WindowContent {
-    AssetDetailsContent details;
     SharedPtr<InputContextLayout> layout;
+    AssetDetailsContent details;
 
     void Release() noexcept {
         details.release.ExecuteIfBound();

@@ -15,7 +15,11 @@ namespace rocks::editor {
 
 namespace {
 
+// 요약에 적는 규칙 수다. 나머지는 수만 적는다.
+constexpr usize MaxListedRules = 8;
+
 constexpr TextLiteral ListText = Loc("InputEditor.Rule.List", "{List}, {Item}");
+constexpr TextLiteral MoreText = Loc("InputEditor.Rule.More", "{List}, and {Count} more");
 constexpr TextLiteral SecondsText = Loc("InputEditor.Rule.Seconds", "{Name} ({Seconds} s)");
 constexpr TextLiteral TapsText = Loc("InputEditor.Rule.Taps", "{Name} ({Count} taps, {Seconds} s)");
 
@@ -73,8 +77,10 @@ Result<Text> DescribeModifier(const input::InputModifier& modifier) noexcept {
 
 template <class Item, class Describe>
 Result<Text> Join(Span<const Item> items, const Describe& describe) noexcept {
+    // 한 겹씩 싸므로 글 풀기의 깊이 상한을 넘지 않게 앞의 것만 적는다. 한 줄에 다 보이지도 않는다.
+    const usize shown = items.Size() < MaxListedRules ? items.Size() : MaxListedRules;
     Text list;
-    for (usize index = 0; index < items.Size(); ++index) {
+    for (usize index = 0; index < shown; ++index) {
         auto item = describe(items[index]);
         if (!item) {
             return item;
@@ -84,7 +90,10 @@ Result<Text> Join(Span<const Item> items, const Describe& describe) noexcept {
                           : Text::Format(Text(ListText), {{"List", list}, {"Item", item.Value()}});
     }
 
-    return Result<Text>::Success(Move(list));
+    return Result<Text>::Success(
+        shown == items.Size()
+            ? Move(list)
+            : Text::Format(Text(MoreText), {{"List", list}, {"Count", items.Size() - shown}}));
 }
 
 } // namespace

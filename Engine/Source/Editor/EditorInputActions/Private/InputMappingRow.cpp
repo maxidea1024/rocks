@@ -146,7 +146,7 @@ ui::PointerReply InputMappingRow::OnDragDetected(const ui::PointerEvent&) noexce
         return {};
     }
 
-    drag.Value()->SetLabel(args_.label.Clone());
+    drag.Value()->SetLabel(args_.label.IsBound() ? args_.label.Execute() : Text());
     return {.handled = true, .beginDrag = drag.Value()};
 }
 

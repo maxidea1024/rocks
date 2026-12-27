@@ -28,8 +28,8 @@ struct InputMappingRowArgs {
     // 줄이 든 화면을 가리는 값이다(InputMappingDragOperation::Owner).
     const void* owner = nullptr;
     InputMappingRowPlace place{};
-    // 끄는 동안 커서 옆에 보일 이름이다.
-    Text label{};
+    // 끄는 동안 커서 옆에 보일 이름이다. 끌기 시작할 때 묻는다.
+    Delegate<Text()> label{};
     bool isReadOnly = false;
     // 손잡이와 단추 사이를 채우는 칸이다(액션 고르기나 키). 필수다.
     SharedPtr<ui::Element> content{};

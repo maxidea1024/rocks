@@ -133,62 +133,74 @@ struct InputContextLayout::Build {
 };
 
 Result<void> InputContextLayout::Customize(InspectorLayoutBuilder& layout) noexcept {
-    const input::InputContext* context = Context();
-    if (context == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
+    // 이 뒤로는 실패를 돌려주지 않는다. 실패한 배치의 기록은 버려져 숨긴 필드가 다시 나오고,
+    // 거기서는 매핑을 actions와 어긋나게 고칠 수 있다.
     if (auto hidden = layout.HideField("data"); !hidden) {
         return hidden;
     }
 
     refresh_ = layout.RefreshRequest();
     rowUi_ = layout.RowUi();
-    if (auto updated = UpdateShown(); !updated) {
-        return Result<void>::Failure(updated.Error());
-    }
-
     places_.Clear();
     Build build{
         .layout = layout, .weak = WeakFromThis(), .reveal = reveal_ ? reveal_.Value() : Reveal{}};
     reveal_.Reset();
-    Result<void> built =
-        layout.EditCategory(MappingsCategory, InspectorCategoryPriority::Important, MappingsText);
-    if (built) {
-        built = AddMappingList(build, BaseInputMappings, BaseListTag, {},
-                               context->data.bindings.View());
-    }
-
-    if (built) {
-        built = AddProfiles(build, context->data.profileOverrides.View());
-    }
-
-    if (built && build.hidden > 0) {
-        built = AddNoteRow(build, Text::Format(Text(OverflowText), {{"Count", build.hidden}}));
-    }
-
-    if (!built) {
-        // 배치가 실패를 돌려주면 숨긴 필드가 다시 나와 actions와 어긋나게 고칠 수 있다.
+    if (auto built = AddMappings(build); !built) {
         Log::Error(LogEditorInputActions, "The input mappings could not be shown ({Error})",
                    ErrorCodeName(built.Error()));
-        built = AddNoteRow(
-            build, Text::Format(Text(FailedText),
-                                {{"Error", Text::FromValue(ErrorCodeName(built.Error()))}}));
-    }
-
-    if (built) {
-        built = layout.EditCategory(RegistrationCategory, InspectorCategoryPriority::Default,
-                                    RegistrationText);
-    }
-
-    if (!built) {
-        return built;
+        // 이것도 실패하면 범주가 빈 채로 남는다. 까닭은 위의 로그에 있다.
+        (void)AddNoteRow(build,
+                         Text::Format(Text(FailedText),
+                                      {{"Error", Text::FromValue(ErrorCodeName(built.Error()))}}));
     }
 
     InspectorCustomRow tracking;
     tracking.tag = "RegistrationTracking";
     tracking.field = "data.registrationTracking";
-    return layout.AddCustomRow(RegistrationCategory, Move(tracking));
+    Result<void> added = layout.EditCategory(RegistrationCategory,
+                                             InspectorCategoryPriority::Default, RegistrationText);
+    if (added) {
+        added = layout.AddCustomRow(RegistrationCategory, Move(tracking));
+    }
+
+    if (!added) {
+        Log::Error(LogEditorInputActions,
+                   "The registration of the input context could not be shown ({Error})",
+                   ErrorCodeName(added.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InputContextLayout::AddMappings(Build& build) noexcept {
+    if (auto named = build.layout.EditCategory(MappingsCategory,
+                                               InspectorCategoryPriority::Important, MappingsText);
+        !named) {
+        return named;
+    }
+
+    if (auto updated = UpdateShown(); !updated) {
+        return Result<void>::Failure(updated.Error());
+    }
+
+    const input::InputContext* context = Context();
+    if (context == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto added = AddMappingList(build, BaseInputMappings, BaseListTag, {},
+                                    context->data.bindings.View());
+        !added) {
+        return added;
+    }
+
+    if (auto added = AddProfiles(build, context->data.profileOverrides.View()); !added) {
+        return added;
+    }
+
+    return build.hidden > 0
+               ? AddNoteRow(build, Text::Format(Text(OverflowText), {{"Count", build.hidden}}))
+               : Result<void>::Success();
 }
 
 Result<void> InputContextLayout::AddMappingList(Build& build, uint32 list, StringView tag,
@@ -367,6 +379,14 @@ Result<void> InputContextLayout::AddMappingGroup(Build& build, const InputMappin
     group.tag = tag.View();
     group.parent = parent;
     group.name = StoredInputKeyDisplayName(binding.key.View());
+    // 키를 바꾸어도 다시 짓지 않으므로 검색은 지금 이름을 묻는다.
+    group.currentName = Delegate<Text()>::CreateLambda(
+        [weak = build.weak, number = build_, list = place.list, index = place.index]() noexcept {
+            const SharedPtr<InputContextLayout> self = weak.Lock();
+            return self && self->build_ == number
+                       ? StoredInputKeyDisplayName(self->StoredKey(list, index))
+                       : Text();
+        });
     group.initiallyCollapsed = true;
     group.rows = Span<InspectorCustomRow>(rows, count);
     group.makeWholeRow = InspectorRowFactory::CreateLambda(
@@ -426,6 +446,11 @@ InputContextLayout::AddProfiles(Build& build,
         group.tag = tag.View();
         group.parent = ProfilesTag;
         group.name = ProfileName(profile);
+        group.currentName = Delegate<Text()>::CreateLambda(
+            [weak = build.weak, number = build_, profile]() noexcept {
+                const SharedPtr<InputContextLayout> self = weak.Lock();
+                return self && self->build_ == number ? self->ProfileName(profile) : Text();
+            });
         group.expandOnBuild = build.reveal.list && build.reveal.list.Value() == profile;
         group.rows = Span<InspectorCustomRow>(&name, 1);
         group.makeWholeRow = header(Header::Profile, profile);
@@ -498,7 +523,10 @@ ElementResult InputContextLayout::MakeRow(Allocator& allocator, uint64 build, ui
                 }
             })};
     if (place.isGroup) {
-        args.label = ActionName(place.action);
+        args.label = Delegate<Text()>::CreateLambda([weak, action = place.action]() noexcept {
+            const SharedPtr<InputContextLayout> self = weak.Lock();
+            return self ? self->ActionName(action) : Text();
+        });
         args.add = act([](InputContextLayout& self, const InputMappingRowPlace& at) noexcept {
             self.AddMapping(at.list, at.action);
         });
@@ -508,10 +536,11 @@ ElementResult InputContextLayout::MakeRow(Allocator& allocator, uint64 build, ui
         });
         args.removeToolTip = Text(RemoveActionToolTipText);
     } else {
-        const Array<input::InputBinding>* mappings = Mappings(place.list);
-        args.label = StoredInputKeyDisplayName(mappings != nullptr && place.index < mappings->Size()
-                                                   ? (*mappings)[place.index].key.View()
-                                                   : StringView());
+        args.label = Delegate<Text()>::CreateLambda(
+            [weak, list = place.list, index = place.index]() noexcept {
+                const SharedPtr<InputContextLayout> self = weak.Lock();
+                return self ? StoredInputKeyDisplayName(self->StoredKey(list, index)) : Text();
+            });
         args.remove = act([](InputContextLayout& self, const InputMappingRowPlace& at) noexcept {
             self.RemoveMapping(at.list, at.index);
         });
@@ -577,11 +606,6 @@ ElementResult InputContextLayout::MakeActionContent(Allocator& allocator,
 
 ElementResult InputContextLayout::MakeKeyContent(Allocator& allocator,
                                                  const InputMappingRowPlace& place) noexcept {
-    const Array<input::InputBinding>* mappings = Mappings(place.list);
-    if (mappings == nullptr || place.index >= mappings->Size()) {
-        return MakeBlank(allocator);
-    }
-
     auto box = SharedPtr<InputKeyBox>::TryMake(allocator, allocator);
     if (!box) {
         return ElementResult::Failure(box.Error());
@@ -601,7 +625,11 @@ ElementResult InputContextLayout::MakeKeyContent(Allocator& allocator,
                                          }
                                      })});
     if (ready) {
-        ready = box.Value()->ShowKey((*mappings)[place.index].key.View());
+        ready = box.Value()->ShowKey(StoredKey(place.list, place.index));
+    }
+
+    if (ready) {
+        ready = AddLiveCell({.key = box.Value(), .list = place.list, .index = place.index});
     }
 
     if (!ready) {
@@ -633,6 +661,12 @@ ElementResult InputContextLayout::MakeHeader(Allocator& allocator, uint64 build,
     if (auto cut = ui::EnableEllipsis(*label.Value(), allocator, rowUi_.shaper, rowUi_.fontSize);
         !cut) {
         return ElementResult::Failure(cut.Error());
+    }
+
+    if (header == Header::Profile) {
+        if (auto kept = AddLiveCell({.name = label.Value(), .list = list}); !kept) {
+            return ElementResult::Failure(kept.Error());
+        }
     }
 
     Result<void> added =

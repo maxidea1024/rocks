@@ -6,6 +6,7 @@
 
 #include "EditorInputActionsLog.h"
 #include "InputActionAssets.h"
+#include "InputKeyBox.h"
 #include "InputRuleText.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -23,6 +24,8 @@
 #include <Localization/TextContext.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
 
@@ -73,7 +76,7 @@ Result<void> AppendText(StringBuilderBase& out, const Text& text) noexcept {
 } // namespace
 
 InputContextLayout::InputContextLayout(Allocator& allocator) noexcept
-    : allocator_(allocator), places_(allocator), shown_(allocator) {
+    : allocator_(allocator), places_(allocator), cells_(allocator), shown_(allocator) {
 }
 
 InputContextLayout::~InputContextLayout() noexcept {
@@ -138,17 +141,37 @@ void InputContextLayout::OnRevisionChanged(const EditDocument&, uint64) noexcept
 void InputContextLayout::OnBeforeEdit(const EditBatch&) noexcept {
 }
 
-void InputContextLayout::OnAfterEdit(const EditBatch&) noexcept {
-    // 액션은 다른 문서의 객체라 이 문서의 revision이 오르지 않는다.
-    Sync();
+void InputContextLayout::OnAfterEdit(const EditBatch& batch) noexcept {
+    SyncAfter(batch);
 }
 
-void InputContextLayout::OnEditCancelled(const EditBatch&) noexcept {
-    Sync();
+void InputContextLayout::OnEditCancelled(const EditBatch& batch) noexcept {
+    SyncAfter(batch);
 }
 
-void InputContextLayout::OnUndoApplied(const EditBatch&) noexcept {
-    Sync();
+void InputContextLayout::OnUndoApplied(const EditBatch& batch) noexcept {
+    SyncAfter(batch);
+}
+
+void InputContextLayout::SyncAfter(const EditBatch& batch) noexcept {
+    // 액션은 다른 문서의 객체라 이 문서의 revision이 오르지 않는다. 그 밖의 문서는 이 화면과
+    // 상관없다(값을 끄는 동안에는 편집이 프레임마다 온다).
+    const input::InputContext* context = Context();
+    if (context == nullptr) {
+        return;
+    }
+
+    for (const ObjectHandle object : batch.objects) {
+        bool isShown = object == args_.context;
+        for (usize index = 0; !isShown && index < context->actions.Size(); ++index) {
+            isShown = context->actions[index] == object;
+        }
+
+        if (isShown) {
+            Sync();
+            return;
+        }
+    }
 }
 
 void InputContextLayout::Sync() noexcept {
@@ -165,7 +188,46 @@ void InputContextLayout::Sync() noexcept {
 
     if (!changed || changed.Value()) {
         refresh_.Request();
+        return;
     }
+
+    if (auto updated = UpdateLiveCells(); !updated) {
+        Log::Warning(LogEditorInputActions, "The input mapping rows could not be updated ({Error})",
+                     ErrorCodeName(updated.Error()));
+        refresh_.Request();
+    }
+}
+
+Result<void> InputContextLayout::AddLiveCell(LiveCell&& cell) noexcept {
+    // 스크롤로 다시 만든 줄의 앞 칸은 사라졌다.
+    for (usize index = cells_.Size(); index > 0; --index) {
+        const LiveCell& old = cells_[index - 1];
+        if (!old.key.Lock() && !old.name.Lock()) {
+            if (auto removed = cells_.TryRemoveAt(index - 1); !removed) {
+                return removed;
+            }
+        }
+    }
+
+    return cells_.TryPushBack(Move(cell));
+}
+
+Result<void> InputContextLayout::UpdateLiveCells() noexcept {
+    for (const LiveCell& cell : cells_) {
+        Result<void> updated = Result<void>::Success();
+        if (const SharedPtr<InputKeyBox> key = cell.key.Lock()) {
+            updated = key->ShowKey(StoredKey(cell.list, cell.index));
+        } else if (const SharedPtr<ui::TextLabel> name = cell.name.Lock()) {
+            updated =
+                ui::BindPlainLabel(*name, rowUi_.shaper, ProfileName(cell.list), rowUi_.fontSize);
+        }
+
+        if (!updated) {
+            return updated;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<bool> InputContextLayout::UpdateShown() noexcept {
@@ -173,6 +235,7 @@ Result<bool> InputContextLayout::UpdateShown() noexcept {
     if (auto described = DescribeShown(shown); !described) {
         // 무엇이 바뀌었는지 모르므로 앞의 줄을 쓰지 않는다.
         ++build_;
+        cells_.Clear();
         shown_.Clear();
         return Result<bool>::Failure(described.Error());
     }
@@ -183,6 +246,7 @@ Result<bool> InputContextLayout::UpdateShown() noexcept {
 
     shown_ = Move(shown);
     ++build_;
+    cells_.Clear();
     return Result<bool>::Success(true);
 }
 
@@ -200,10 +264,6 @@ Result<void> InputContextLayout::DescribeShown(String& out) const noexcept {
 
     for (const input::InputProfileBindings& profile : context->data.profileOverrides) {
         if (described) {
-            described = AppendValue(text, profile.profile.View());
-        }
-
-        if (described) {
             described = DescribeMappings(text, profile.bindings.View());
         }
     }
@@ -218,10 +278,6 @@ InputContextLayout::DescribeMappings(StringBuilderBase& out,
     for (const input::InputBinding& binding : bindings) {
         if (described) {
             described = out.TryAppendFormat("{};", binding.action);
-        }
-
-        if (described) {
-            described = AppendValue(out, binding.key.View());
         }
 
         if (described) {
@@ -330,6 +386,12 @@ Text InputContextLayout::ProfileName(uint32 profile) const noexcept {
     return Text::FromValue(context->data.profileOverrides[profile].profile.View());
 }
 
+StringView InputContextLayout::StoredKey(uint32 list, uint32 index) const noexcept {
+    const Array<input::InputBinding>* mappings = Mappings(list);
+    return mappings != nullptr && index < mappings->Size() ? (*mappings)[index].key.View()
+                                                           : StringView();
+}
+
 bool InputContextLayout::CanEdit() const noexcept {
     return isStarted_ && !args_.document->IsReadOnly();
 }
@@ -393,7 +455,9 @@ void InputContextLayout::ClearMappings(uint32 list) noexcept {
 
 void InputContextLayout::ChangeAction(uint32 list, const Guid& action, AssetId chosen) noexcept {
     bool isCombined = false;
-    const bool isChanged = Apply({}, [&](const InputContextEditTarget& target) noexcept {
+    // 묶음의 이름표가 액션이라 바꾸면 새 묶음이다. 합쳐진 묶음이 접혀 있었어도 결과가 보이게 편다.
+    const Reveal reveal{.list = list, .action = chosen.value};
+    const bool isChanged = Apply(reveal, [&](const InputContextEditTarget& target) noexcept {
         const Result<bool> set = SetInputMappingAction(target, list, action, chosen);
         isCombined = set && set.Value();
         return set ? Result<void>::Success() : Result<void>::Failure(set.Error());

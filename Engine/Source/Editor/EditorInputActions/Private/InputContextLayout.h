@@ -39,12 +39,14 @@ struct InputProfileBindings;
 namespace rocks::ui {
 
 class Element;
+class TextLabel;
 
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
 class EditorAssetSession;
+class InputKeyBox;
 class ShellAssetEvents;
 
 // 배치의 재료다. 포인터는 Release까지 산다.
@@ -66,8 +68,10 @@ struct InputContextLayoutArgs {
 // 지우기), 그 아래에 매핑 줄(키·지우기), 펼치면 트리거·모디파이어·설정이다. 프로필의 매핑도 같은
 // 모양이다. 편집은 모두 InputContextEditing이 한다.
 //
-// 문서나 매핑의 액션이 바뀌면 보이는 것을 견주어, 달라졌을 때만 보기를 다시 짓게 한다. 다시 짓기
-// 전의 줄이 부른 동작은 번호가 다른 매핑을 가리킬 수 있으므로 버린다.
+// 문서나 매핑의 액션이 바뀌면 줄의 구성을 견주어, 달라졌을 때만 보기를 다시 짓게 한다. 다시 짓기
+// 전의 줄이 부른 동작은 번호가 다른 매핑을 가리킬 수 있으므로 버린다. 키와 프로필 이름은 구성이
+// 아니라서 줄을 둔 채 글만 고친다. 글상자를 떠나며 확정한 이름이 누르던 단추를 없애거나, 듣기가
+// 삼키던 키의 뗌이 다른 곳으로 가지 않는다.
 //
 // 수명: SharedPtr로 만든다(줄이 약하게 잡는다). 세부 내용을 놓은(release) 뒤 Release를 부른다. UI
 // 스레드 전용이다.
@@ -134,16 +138,29 @@ private:
     void OnEditCancelled(const EditBatch& batch) noexcept override;
     void OnUndoApplied(const EditBatch& batch) noexcept override;
 
-    // 보이는 것이 바뀌었으면 다시 짓게 한다.
+    // 줄 안의 값만 바뀌어도 고칠 칸이다. 키 칸이거나 프로필의 이름이다.
+    struct LiveCell {
+        WeakPtr<InputKeyBox> key{};
+        WeakPtr<ui::TextLabel> name{};
+        uint32 list = 0;
+        uint32 index = 0;
+    };
+
+    // batch가 이 컨텍스트나 그 액션을 고쳤으면 맞춘다.
+    void SyncAfter(const EditBatch& batch) noexcept;
+    // 줄의 구성이 바뀌었으면 다시 짓게 하고, 아니면 줄 안의 글을 맞춘다.
     void Sync() noexcept;
-    // 보이는 것을 다시 적는다. 바뀌었으면 build_를 올리고 참이다.
+    Result<void> AddLiveCell(LiveCell&& cell) noexcept;
+    Result<void> UpdateLiveCells() noexcept;
+    // 줄의 구성을 다시 적는다. 바뀌었으면 build_를 올리고 참이다.
     Result<bool> UpdateShown() noexcept;
-    // 줄의 구성과 줄에 든 글을 정하는 값을 적는다.
+    // 줄의 구성과, 줄을 다시 만들어야 바뀌는 글을 정하는 값을 적는다.
     Result<void> DescribeShown(String& out) const noexcept;
     Result<void> DescribeMappings(StringBuilderBase& out,
                                   Span<const input::InputBinding> bindings) const noexcept;
 
     Result<void> Customize(InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddMappings(Build& build) noexcept;
     Result<void> AddMappingList(Build& build, uint32 list, StringView tag, StringView parent,
                                 Span<const input::InputBinding> bindings) noexcept;
     Result<void> AddActionGroup(Build& build, const InputMappingRowPlace& place, StringView parent,
@@ -179,6 +196,8 @@ private:
     // 고르기 칸이 액션을 보이지 못하는 까닭이다. 보일 수 있으면 빈 글이다.
     Text ActionNote(const Guid& action) const noexcept;
     Text ProfileName(uint32 profile) const noexcept;
+    // 매핑에 적힌 키 이름이다. 없는 매핑이면 빈 글이다.
+    StringView StoredKey(uint32 list, uint32 index) const noexcept;
     bool CanEdit() const noexcept;
     bool CanAddMapping(uint32 list) const noexcept;
     InputContextEditTarget Target() const noexcept;
@@ -195,9 +214,11 @@ private:
     InspectorRowUi rowUi_{};
     // 줄의 자리다. 줄은 build_와 번호로 가리킨다.
     Array<InputMappingRowPlace> places_;
+    // 화면에 있는 칸이다. 사라진 것은 다음에 더할 때 뺀다.
+    Array<LiveCell> cells_;
     String shown_;
     Optional<Reveal> reveal_{};
-    // 보이는 것이 바뀔 때마다 오른다.
+    // 줄의 구성이 바뀔 때마다 오른다.
     uint64 build_ = 1;
     uint64 assetSubscription_ = 0;
     bool isStarted_ = false;
