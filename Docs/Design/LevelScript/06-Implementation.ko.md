@@ -129,7 +129,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4c2 | 프로젝트 설정 `defaultLevelScriptClass`와 읽기(`ReadDefaultLevelScriptClass`). 없는 이름이나 레벨 스크립트가 아닌 클래스면 까닭을 보이고 멈춘다. 기본값으로 대신하지 않는다 | 끝(2026-12-28) |
 | LS4c3 | 작업 공간 조회(SparksTools `LevelScriptWorkspace`): 패키지 목록, 클래스의 파일, 경로의 상태, 새 파일을 임시로 컴파일한 검사. 화면을 모른다 | 끝(2026-12-28) |
 | LS4c4 | 자리와 내용 정하기(`LevelScriptFilePlan`)와 파일 쓰기. 패키지 폴더 찾기(EditorBackend `FindSparksPackageFolders`). 화면을 모른다 | 끝(2026-12-28) |
-| LS4c5 | 셸 접점(EditorFramework `SparksProject`): 패키지·schema 폴더, 프로그램 변화 알림, 저장 컴파일 상태 | Sparks EI13b push |
+| LS4c5 | 셸 접점(EditorFramework `SparksProject`): 패키지·schema 폴더, 프로그램 변화 알림, 저장 컴파일 상태 | 끝(2026-12-28, 병합 전 — Sparks EI13b push 뒤) |
 | LS4c | 레벨 스크립트 열기 명령과 화면: Outliner 두 번 누르기와 메뉴, 이름·패키지 창, 기다리기, 외부 편집기로 열기 | LS4b, LS4c4, LS4c5 |
 | LS4d1 | 요청 URI 짓기(`LevelScriptRequests` — 4.8절의 JSON과 percent 인코딩). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
 | LS4d | 참조 추가와 이벤트 추가: `vscode://rocks.sparks/levelScript/…` URI(4.8절). 서버·확장·편집 계산·프로그램 바뀜 알림은 Sparks 세션이 EI13b 묶음에 넣는다(형식 합의 2026-12-28) | LS4c, Sparks EI13b push |
@@ -164,6 +164,10 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - 프로젝트에 패키지가 하나도 없으면 이름 창이 새 패키지 `Scripts/`를 함께 만든다고 알리고, 확인하면 `SparksPackage.json5`(이름은 프로젝트 이름을 4.8절 규칙으로 바꾼 것, profile core)를 쓴다. 플러그인에 패키지가 없으면 프로젝트의 패키지를 후보로 삼지 않고 까닭을 보인다. 플러그인의 콘텐츠가 프로젝트를 참조하게 되기 때문이다.
   - 폴더 찾기는 빌드 도구(`SparksCompileRunner.PackageRoots`)와 같은 규칙이다. 빼는 폴더는 `IsSparksExcludedPath`가 정하고, 패키지 안으로는 내려가지 않으며, 링크를 만나면 오류다. 빌드 도구가 거부할 프로젝트에 파일을 만들지 않는다.
 - **파일 쓰기(LS4c4)**: `CreateNew`로 만든다. 검사한 뒤에 다른 프로그램이 같은 파일을 만들었으면 덮어쓰지 않고 까닭을 보인다. 만든 폴더와 파일은 되돌리기에 넣지 않는다. undo는 Level의 레벨 스크립트만 되돌린다(4.8절 "파일은 지우지 않는다"와 같은 뜻이다).
+- **셸 접점(LS4c5)**: `SparksProject`는 셸이 구현하고 `PanelContext`와 `LevelEditorMenuContext`로 준다. 편집기 명령은 셸의 저장 컴파일과 session 소유자를 직접 알지 않는다.
+  - 폴더: 저장 컴파일이 도구에 넘기는 것과 같은 폴더를 답한다(`FindSparksSchemaFolders` — SDK의 엔진 schema, 게임 출력의 schema, 있으면 리터럴 사전). 폴더가 없으면 찾지 못한 까닭을 답한다. 그 프로젝트는 저장 컴파일도 실패하므로 파일을 만들지 않는다.
+  - 알림: `ShellSparksEditScripts`의 알림은 받는 쪽이 하나다. `SparksProject`가 그 하나가 되어 여러 명령에 나눈다. 더한 명령은 셸이 끝나기 전에 뗀다(`ShellFrameExtension::detach`).
+  - 상태: 저장 컴파일이 꺼진 까닭은 "Compile Sparks Scripts" 항목의 툴팁과 같은 글이다.
 - **열기 명령(LS4c)**: 한 번에 하나만 기다린다.
   1. Level에 레벨 스크립트가 있으면 그 클래스의 파일을 연다. C++ 클래스면 열 수 있는 Sparks 파일이 없다고 알린다.
   2. 없으면 계획을 세우고, 필요하면 이름 창을 거쳐 파일을 만든 뒤 바로 외부 편집기로 연다. 컴파일을 기다리는 동안에도 사용자가 코드를 쓸 수 있다.

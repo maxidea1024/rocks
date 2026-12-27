@@ -1,0 +1,138 @@
+#include "../../EditorBackend/Tests/FakeProjectBuildProcess.h"
+#include "../../EditorBackend/Tests/SparksScanTestProject.h"
+#include "../Private/Shell/ShellOuterSubsystems.h"
+#include "../Private/Shell/ShellSparksEditScripts.h"
+#include "../Private/Shell/ShellSparksProject.h"
+#include "../Private/Shell/ShellSparksSave.h"
+
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorBackend/ProjectBuild/SparksProgramFile.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Shell/SparksProjectFolders.h>
+#include <Localization/TextContext.h>
+#include <TestSupport/Test.h>
+
+// 셸의 SparksProject 시험이다(Docs/Design/LevelScript 11.10절 LS4c5): 저장 컴파일을 달기 전과 뗀
+// 뒤의 꺼짐과 까닭, 폴더 찾기, 찾지 못한 까닭. 프로그램 변화를 나누는 것은
+// ShellSparksEditScriptsTests가 진짜 session으로 본다.
+namespace shell_sparks_project_tests_file {
+
+using namespace rocks;
+using namespace rocks::editor;
+using project_build_test::FakeBuildProcess;
+using sparks_scan_test::SparksScanProject;
+
+namespace {
+
+constexpr int64 SparksFileTicks = 638000000000000000;
+constexpr StringView SparksTool = "Sdk/Tools/Rocks.Build.Cli/Rocks.Build.Cli.exe";
+
+struct SparksProjectScene {
+    explicit SparksProjectScene(const char* tag) noexcept
+        : project(tag), outer(allocator), editScripts(allocator, outer, notifications),
+          sdk(allocator),
+          scripts{
+              .projectDirectory = project.Root(), .projectName = "Cave", .configuration = "Debug"},
+          save(allocator, process, scripts, SparksTool, "Sdk"),
+          sparks(allocator, scripts, editScripts) {
+        process.resetOnStart = true;
+        process.exitOnStop = true;
+        REQUIRE(project.made);
+        sdk.AppendFormat("{}/Sdk", project.Root());
+        REQUIRE(sdk.Status());
+    }
+
+    bool WriteGameSchema() const noexcept {
+        StringBuilder<128> file(allocator);
+        file.AppendFormat("out/{}-caveeditor-debug/Metadata/Cave.sparkbind.json",
+                          SparksHostPlatformName);
+        return file.Status() && project.Write(file.CString(), SparksFileTicks);
+    }
+
+    bool SaysWhyOff(StringView expected) const noexcept {
+        auto text = ResolveText(sparks.CompileOffReason(), TextContextSnapshot::Source());
+        return text && text.Value().value.View() == expected;
+    }
+
+    mutable SystemAllocator allocator;
+    SparksScanProject project;
+    ShellOuterSubsystems outer;
+    EditorNotifications notifications;
+    ShellSparksEditScripts editScripts;
+    FakeBuildProcess process;
+    StringBuilder<256> sdk;
+    ShellTryoutScripts scripts;
+    ShellSparksSave save;
+    ShellSparksProject sparks;
+};
+
+} // namespace
+
+TEST(ShellSparksProject_AnswersWhileTheSaveCompileRuns) {
+    SparksProjectScene scene("sparks-project");
+    platform::FileSystem& files = platform::PhysicalFileSystem();
+    SparksProjectFolders folders(scene.allocator);
+    String problem(scene.allocator);
+    CHECK(scene.sparks.Name() == "Cave");
+
+    // 달기 전에는 꺼져 있다.
+    CHECK(!scene.sparks.IsCompileEnabled());
+    CHECK(scene.SaysWhyOff("Sparks scripts are not compiled in this session"));
+    CHECK(scene.sparks.FindFolders(files, folders, problem).Error() == ErrorCode::NotReady);
+
+    REQUIRE(scene.save.Start(SparksSaveMode::Manual));
+    scene.sparks.Connect(&scene.save, scene.sdk.View());
+    CHECK(scene.sparks.IsCompileEnabled());
+    CHECK(scene.sparks.CompileOffReason().IsEmpty());
+
+    auto noSdk = scene.sparks.FindFolders(files, folders, problem);
+    REQUIRE(noSdk);
+    CHECK(!noSdk.Value());
+    CHECK(!problem.IsEmpty());
+
+    REQUIRE(scene.project.Write(
+        "Sdk/Configurations/Debug/Editor/Sparks/Schema/World.sparkbind.json", SparksFileTicks));
+    REQUIRE(scene.WriteGameSchema());
+    auto noPackage = scene.sparks.FindFolders(files, folders, problem);
+    REQUIRE(noPackage);
+    CHECK(noPackage.Value());
+    CHECK(folders.packages.IsEmpty());
+    CHECK(folders.schemas.Size() == 2);
+
+    // SDK 안의 패키지는 프로젝트의 것이 아니다.
+    REQUIRE(scene.project.Write("Sdk/Templates/SparksPackage.json5", SparksFileTicks));
+    REQUIRE(scene.project.Write("Scripts/SparksPackage.json5", SparksFileTicks));
+    REQUIRE(scene.sparks.FindFolders(files, folders, problem));
+    CHECK(folders.packages.Size() == 1);
+
+    // 빌드 도구가 거부할 프로젝트면 schema도 주지 않는다.
+    REQUIRE(scene.project.Write("SparksPackage.json5", SparksFileTicks));
+    auto refused = scene.sparks.FindFolders(files, folders, problem);
+    REQUIRE(refused);
+    CHECK(!refused.Value());
+    CHECK(folders.packages.IsEmpty());
+    CHECK(folders.schemas.IsEmpty());
+    CHECK(problem.View().Contains("Sparks package", StringComparison::CaseSensitive));
+
+    scene.sparks.Connect(nullptr, {});
+    CHECK(!scene.sparks.IsCompileEnabled());
+}
+
+TEST(ShellSparksProject_SaysWhyTheSaveCompileIsOff) {
+    SparksProjectScene scene("sparks-project-off");
+    REQUIRE(scene.save.Start(SparksSaveMode::Off));
+    scene.sparks.Connect(&scene.save, scene.sdk.View());
+    CHECK(!scene.sparks.IsCompileEnabled());
+    CHECK(scene.SaysWhyOff("Sparks scripts are not compiled in this session"));
+
+    ShellSparksSave noTool(scene.allocator, scene.process, scene.scripts, {}, {});
+    REQUIRE(noTool.Start(SparksSaveMode::Watched));
+    scene.sparks.Connect(&noTool, {});
+    CHECK(!scene.sparks.IsCompileEnabled());
+    CHECK(
+        scene.SaysWhyOff("The SDK build tool was not found, so Sparks scripts cannot be compiled"));
+    scene.sparks.Connect(nullptr, {});
+}
+
+} // namespace shell_sparks_project_tests_file

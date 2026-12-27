@@ -58,6 +58,7 @@
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellSparksCommands.h"
 #include "Shell/ShellSparksMessageLog.h"
+#include "Shell/ShellSparksProject.h"
 #include "Shell/ShellSparksRetire.h"
 #include "Shell/ShellSparksSave.h"
 #include "Shell/ShellStatusBarToolBar.h"
@@ -625,6 +626,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                      ErrorCodeName(set.Error()));
     }
 
+    // 원문을 만들고 그 클래스를 기다리는 명령이 쓰는 Sparks 재료다(LevelScript 11.10절 LS4c5 — 패널
+    // 재료라 등록부보다 먼저 만들어 나중에 부순다). 저장 compile은 뒤에서 단다.
+    ShellSparksProject sparksProject(allocator, tryoutScripts, sparksEditScripts);
+
     // Message Log listing 등록부다(ScriptRuntime 32.126절 d3-D2 — 패널 재료라 등록부보다 먼저
     // 만들어 나중에 부순다).
     MessageLogRegistry messageLogs(allocator);
@@ -648,6 +653,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .settings = args.settings,
                                        .modules = args.modules,
                                        .sourceCode = &sourceCode,
+                                       .sparks = &sparksProject,
                                        .messageLogs = &messageLogs,
                                        .scenes = &scenes,
                                        .startupProject = &startup,
@@ -777,6 +783,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                    ErrorCodeName(started.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    sparksProject.Connect(&sparksSave, sparksTool.SdkRoot());
+    ROCKS_ON_SCOPE_EXIT {
+        sparksProject.Connect(nullptr, {});
+    };
 
     // 은퇴 결과 알림과 Retire ID 흐름이다(37-EI6f4d.ko.md 32.127절 d4-D5). 은퇴 부품은 listing보다
     // 먼저 만들어 나중에 부순다(listing 행 메뉴가 가리킨다).
@@ -1262,7 +1273,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                             .tryout = &tryout,
                                             .assets = &assets.Session(),
                                             .browsing = &assetBrowsing,
-                                            .kinds = &kinds};
+                                            .kinds = &kinds,
+                                            .sparks = &sparksProject,
+                                            .sourceCode = &sourceCode,
+                                            .notifications = &notifications};
     ShellMenuBar menuBar(allocator, menus, makeLabel);
     // 막대 메뉴의 명령 항목(Save Current Level)이 찾을 창 단위 목록이다(26장 STD89).
     Result<void> menuCommands = menuBar.AddCommands(*levels.MainFrameCommands());
@@ -1648,13 +1662,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 주 툴바다(20.11절 STD164 — 독 영역 위 고정 줄, 등록부 메뉴 Shell.MainToolBar·Settings). 창
     // 집합보다 나중에 만들어 먼저 부순다(다시 짓기 예약이 주 창 Application을 쓴다).
     ShellToolBar toolBar(allocator, menus, levels, tryout, assetBrowsing, shaper.Value(),
-                         {.levels = &levels.Session(),
-                          .types = &assets.Types(),
-                          .settings = args.settings,
-                          .tryout = &tryout,
-                          .assets = &assets.Session(),
-                          .browsing = &assetBrowsing,
-                          .kinds = &kinds});
+                         levelMenuContext);
     // 스크립트가 멈춰 있는 동안 누를 수 있는 Resume·Stop이 이 툴바에 있다.
     sparksDebug.SetToolBar(&toolBar);
     ROCKS_ON_SCOPE_EXIT {

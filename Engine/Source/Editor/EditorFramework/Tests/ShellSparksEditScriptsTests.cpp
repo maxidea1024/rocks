@@ -1,3 +1,4 @@
+#include "../Private/Shell/ShellSparksProject.h"
 #include "ShellSparksEditBench.h"
 
 #include <Base/Compiler.h>
@@ -392,6 +393,44 @@ TEST(ShellSparksEditScripts_ReloadWithoutLevel) {
     REQUIRE(!marker.IsNull());
     CHECK(bench.Read(marker, EditAddedId) == 5);
     CHECK(logs.Warnings() == 0);
+}
+
+// 셸의 SparksProject는 한 알림을 여러 명령에 나누고, 없어지면 session 소유자에서 떨어진다
+// (Docs/Design/LevelScript 11.10절 LS4c5).
+TEST(ShellSparksEditScripts_ProjectSharesProgramChanges) {
+    Logs logs;
+    EditBench bench("project");
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.Start();
+    REQUIRE(bench.Open());
+    usize applied = 0;
+    usize all = 0;
+    {
+        ShellSparksProject project(bench.env.allocator, {}, bench.edit);
+        auto first = project.OnProgramChanged().TryAddLambda(
+            [&applied](SparksProgramChange change) noexcept {
+                applied += change == SparksProgramChange::Applied ? 1 : 0;
+            });
+        auto second = project.OnProgramChanged().TryAddLambda(
+            [&all](SparksProgramChange) noexcept { ++all; });
+        REQUIRE(first);
+        REQUIRE(second);
+        REQUIRE(bench.Write(bench.addedModule));
+        bench.SaveCompiled();
+        CHECK(applied == 1);
+        CHECK(all == 1);
+
+        CHECK(project.OnProgramChanged().Remove(second.Value()));
+        bench.edit.OnCompileFinished(ProjectRebuildState::Failed, bench.scene.levels.Get());
+        bench.Tick();
+        CHECK(applied == 1);
+        CHECK(all == 1);
+    }
+
+    bench.edit.OnCompileFinished(ProjectRebuildState::Failed, bench.scene.levels.Get());
+    bench.Tick();
+    CHECK(all == 1);
 }
 
 // 받은 알림을 차례로 모은다. transactions는 받은 자리에서 Transaction을 연 수다.

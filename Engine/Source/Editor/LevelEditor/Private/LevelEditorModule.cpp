@@ -94,7 +94,10 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
                                    .tryout = context.tryout,
                                    .assets = context.assets,
                                    .browsing = context.assetBrowsing,
-                                   .kinds = context.kinds});
+                                   .kinds = context.kinds,
+                                   .sparks = context.sparks,
+                                   .sourceCode = context.sourceCode,
+                                   .notifications = context.notifications});
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogLevelEditor, "The Outliner panel could not be built ({Error})",
                    ErrorCodeName(ready.Error()));

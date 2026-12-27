@@ -1,0 +1,53 @@
+#pragma once
+
+#include <Core/Delegate.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <EditorFramework/Shell/SparksProgramChange.h>
+#include <Localization/Text.h>
+
+namespace rocks::platform {
+
+class FileSystem;
+
+} // namespace rocks::platform
+
+namespace rocks::editor {
+
+struct SparksProjectFolders;
+
+// 연 프로젝트의 Sparks 원문과 저장 컴파일이다(Docs/Design/LevelScript 11.10절 LS4c5). 원문을 만들고
+// 그 클래스가 생기기를 기다리는 편집기 명령이 쓴다. 셸이 구현해 PanelContext::sparks와
+// LevelEditorMenuContext::sparks로 준다. 셸 수명 동안 살고 UI 스레드 전용이다.
+//
+// 사용 예:
+//   if (!project.IsCompileEnabled()) { ShowProblem(project.CompileOffReason()); return; }
+//   changed_ = project.OnProgramChanged().TryAddRaw(this, &MyCommand::ProgramChanged).Value();
+//   ... 파일을 쓴다. 저장 컴파일이 돌고 ProgramChanged(SparksProgramChange::Applied)가 온다 ...
+class SparksProject {
+public:
+    virtual ~SparksProject() = default;
+
+    // 프로젝트 이름(기술자 파일 이름)이다. 프로젝트가 없으면 비어 있다.
+    virtual StringView Name() const noexcept = 0;
+
+    // 원문을 저장하면 컴파일해 편집 World에 적용하는지다. 거짓이면 새로 쓴 원문의 클래스가 생기지
+    // 않는다.
+    virtual bool IsCompileEnabled() const noexcept = 0;
+
+    // 컴파일하지 않는 까닭이다(IsCompileEnabled가 참이면 빈 글).
+    virtual Text CompileOffReason() const noexcept = 0;
+
+    // 패키지와 schema 폴더를 찾는다. 값 false는 찾지 못함이고 까닭이 problem에 있다(영어 한 문장).
+    // 패키지가 하나도 없는 것은 실패가 아니다. 오류: 컴파일이 꺼져 있음 NotReady, 폴더 읽기 실패,
+    // 할당 실패. true가 아니면 out은 비어 있다.
+    virtual Result<bool> FindFolders(platform::FileSystem& files, SparksProjectFolders& out,
+                                     String& problem) const noexcept = 0;
+
+    // 편집 World의 프로그램에 일이 생긴 뒤 불리는 알림이다. 셸 프레임 갱신 안이고, 받은 자리에서
+    // Transaction을 열어도 된다. 더한 쪽이 셸이 끝나기 전에 뗀다(ShellFrameExtension::detach).
+    virtual MulticastDelegate<void(SparksProgramChange)>& OnProgramChanged() noexcept = 0;
+};
+
+} // namespace rocks::editor
