@@ -2572,6 +2572,10 @@
       "source": "Treat the impulse strength as a velocity change.",
       "context": "rocks::RadialForceComponent::impulseVelocityChange_ Help"
     },
+    "4f505bf2-b2e0-756f-9642-9ec29103261e": {
+      "source": "Create on Clients",
+      "context": "rocks::ActorReplication::createOnClients DisplayName"
+    },
     "4f71095b-ceea-014c-def1-abb733976f9a": {
       "source": "Playing",
       "context": "rocks::HeterogeneousVolumeComponent::playing_ DisplayName"
@@ -2723,6 +2727,10 @@
     "547890ee-10d7-67cf-6596-0f7dc5df2cd0": {
       "source": "Advance the animation every frame.",
       "context": "rocks::HeterogeneousVolumeComponent::playing_ Help"
+    },
+    "54935215-364f-3784-9df4-daaa8c9009bf": {
+      "source": "Creates the actor on clients even though it does not replicate, when it was spawned from the same prefab as an actor that does.",
+      "context": "rocks::ActorReplication::createOnClients Help"
     },
     "54c1c586-312c-9296-83af-51245927cd27": {
       "source": "Default Lens Preset Name",

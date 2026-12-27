@@ -54,7 +54,7 @@ bool NetClientReplication::IsPlacementPartLost(NetObjectId id, usize part,
     bool lost = false;
     uses_.VisitTargets(ref, [&](uint32 at, const NetReferenceTarget& target) noexcept {
         const NetObjectId object = ObjectOf(target);
-        const auto number = static_cast<uint32>(target.key >> 32);
+        const uint32 number = NetReferenceTarget::PartOf(target.key);
         const Slot* owner = SlotAt(object.Index());
         if (at < range.first || at >= range.first + range.count || number == 0 ||
             owner == nullptr || owner->generation != object.Generation() || owner->discarded ||
@@ -84,14 +84,18 @@ bool NetClientReplication::IsPlacementPartLost(NetObjectId id, usize part,
 void NetClientReplication::RequestPlace(NetObjectId id) noexcept {
     const Working working(*this);
     Slot* slot = FindSlot(id);
-    if (failure_ == ErrorCode::None && slot != nullptr && slot->finished && HasPlacement(*slot) &&
-        !slot->finalPlace && !IsEnding(*slot)) {
+    if (failure_ == ErrorCode::None && slot != nullptr && slot->finished &&
+        HasReceivedPlace(*slot) && !slot->finalPlace && !IsEnding(*slot)) {
         MarkPlace(id.Index(), *slot);
     }
 }
 
 bool NetClientReplication::HasPlacement(const Slot& slot) const noexcept {
     return slot.placement != 0 && slot.parts[slot.placement].made;
+}
+
+bool NetClientReplication::HasReceivedPlace(const Slot& slot) const noexcept {
+    return HasPlacement(slot) && store_.Revision(slot.parts[slot.placement].ref) != 0;
 }
 
 bool NetClientReplication::IsPlacementWritten(const Slot& slot) const noexcept {
@@ -148,7 +152,7 @@ void NetClientReplication::FindMissing(uint32 index, const Slot& slot, usize par
     const NetObjectId self(index, slot.generation);
     uses_.VisitTargets(slot.parts[part].ref,
                        [&](uint32, const NetReferenceTarget& target) noexcept {
-                           if (target.missing && ObjectOf(target) != self) {
+                           if (target.missing && !target.placed && ObjectOf(target) != self) {
                                answer.blocker = ObjectOf(target);
                            }
                        });
@@ -461,7 +465,7 @@ void NetClientReplication::ReleaseOverdue(uint64 nowNs, const NetValueContext& c
     for (const uint32 index : queue_) {
         Slot& slot = *FindSlot(index);
         slot.forced = slot.detaching && IsParentWait(slot.waitReason) &&
-                      nowNs - slot.waitingSinceNs >= WaitLimitNs;
+                      nowNs - slot.waitCountedFromNs >= WaitLimitNs;
         any = any || slot.forced;
     }
 

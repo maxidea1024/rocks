@@ -163,6 +163,8 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     batch.instanceGuid = options.levelInstanceGuid;
     batch.clustered = options.clustered;
     batch.fromLevel = true;
+    batch.levelBody = true;
+    batch.skippedObjects = static_cast<uint32>(levelNulls);
     if (auto collected = CollectActorBatch(batch, actors.View()); !collected) {
         return Result<LevelAdoption>::Failure(collected.Error());
     }
@@ -271,16 +273,20 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         navigationSystem_->OnLevelAdopting(level, options.navigationData);
     }
 
-    // 레벨 listener도 같은 자리다(Docs/Design/Ignis 14.6.6절 — 조명 등록부가 자료를 올린다).
+    // --- 5. Actor 정리·부착 재구성(29.2절 3·5) ---
+    // Placed는 레벨 listener보다 앞이다. 네트워킹이 여기서 저장된 값을 담아 두고 나중에 견준다.
+    // listener가 바꾼 뒤에 담으면 바뀐 것을 찾지 못해 클라이언트에 보내지 않는다(Docs/Design/
+    // GameNetworking 6.55절).
+    RebuildActorBatchGraph(batch);
+    AnnouncePlacedNetActors(batch);
+
+    // 레벨 listener도 Actor 시작 앞이다(Docs/Design/Ignis 14.6.6절 — 조명 등록부가 자료를 올린다).
     // 알린 Level만 Removing을 받는다.
     if (LevelRecord* announced = FindLevelRecord(level); announced != nullptr) {
         announced->announced = true;
     }
 
     NotifyLevelListeners(level, LevelChange::Adopted);
-
-    // --- 5. Actor 정리·부착 재구성(29.2절 3·5) ---
-    RebuildActorBatchGraph(batch);
     ReceiveSavedActorState(batch);
 
     // 그래프를 고친 뒤 WorldSettings를 다른 Actor보다 먼저 FinishSpawning하고 알린 뒤 나머지를
@@ -352,6 +358,7 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
             if (component.IsNull()) {
                 entry.hasNull = true;
                 ++batch.droppedEntries;
+                ++batch.skippedObjects;
                 continue;
             }
 
@@ -658,6 +665,10 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
             entry.component = component.handle;
             entry.actor = actor.handle;
             entry.netClass = HasOwnNetFields(component.handle, false);
+            // prefab의 것은 RecordPrefabActors가 원형의 번호를 준다.
+            entry.placedIndex = batch.prefab == nullptr && index < NumericLimits<uint16>::Max()
+                                    ? static_cast<uint16>(index + 1)
+                                    : uint16{0};
             auto inserted = componentRecords_.Insert(component.handle.slot, entry);
             if (!inserted || inserted.Value() != InsertOutcome::Inserted) {
                 return rollback(inserted ? ErrorCode::InvalidArgument : inserted.Error());
@@ -683,6 +694,22 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         }
     }
 
+    if (auto linked = AddActorEntityLinks(batch); !linked) {
+        return rollback(linked.Error());
+    }
+
+    if (auto reserved = ReserveStandIns(batch); !reserved) {
+        return rollback(reserved.Error());
+    }
+
+    if (auto noted = RecordPrefabActors(batch); !noted) {
+        return rollback(noted.Error());
+    }
+
+    if (auto listed = RecordPlacedNetActors(batch); !listed) {
+        return rollback(listed.Error());
+    }
+
     // 광원이 몇 개든 묶음마다 한 번이다.
     if (batch.hasLight) {
         ++lightRevision_;
@@ -692,6 +719,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
 }
 
 void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
+    ForgetPlacedNetActors(batch);
     for (const detail::BatchComponent& component : batch.components) {
         const ComponentRecord* entry = componentRecords_.Find(component.handle.slot);
         if (entry != nullptr && entry->component == component.handle) {
@@ -708,6 +736,7 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
 
     LevelRecord* levelRecord = FindLevelRecord(batch.level);
     for (const detail::BatchActor& actor : batch.actors) {
+        entityLinks_.RemoveOf(actor.handle);
         if (const ObjectHandle* indexed = entityIndex_.Find(actor.entityId);
             indexed != nullptr && *indexed == actor.handle) {
             entityIndex_.Erase(actor.entityId);
@@ -738,8 +767,17 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
 
 uint32 World::FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFailed) noexcept {
     RebuildActorBatchGraph(batch);
+    AnnouncePlacedNetActors(batch);
     ReceiveSavedActorState(batch);
-    return FinishActorBatchLifetimes(batch, groupFailed);
+    const uint32 failed = FinishActorBatchLifetimes(batch, groupFailed);
+    // 레벨이 준 것을 기다리던 자리는 뒤의 AdoptEntityLinks가 한꺼번에 채운다.
+    if (!batch.levelBody && !batch.fromLevel) {
+        for (const detail::BatchActor& actor : batch.actors) {
+            FillEntityLinksToActor(actor.handle);
+        }
+    }
+
+    return failed;
 }
 
 void World::ApplyLevelTransformToBatch(detail::ActorBatch& batch,
@@ -860,7 +898,7 @@ uint32 World::FinishActorBatchLifetimes(detail::ActorBatch& batch,
             continue;
         }
 
-        if (!FinishSpawning(actor.handle)) {
+        if (!StartSpawnedActor(actor.handle)) {
             ++failed;
         }
     }

@@ -1,8 +1,10 @@
 #include "NetClientHost.h"
 
+#include "NetConnectionSender.h"
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
+#include "NetRosterText.h"
 #include "NetWorldReceiver.h"
 
 #include <Core/Move.h>
@@ -320,7 +322,9 @@ void NetClientHost::UpdateSession(GameInstance& game) noexcept {
 
 void NetClientHost::Receive() noexcept {
     if (receiver_ != nullptr) {
-        receiver_->SetApplyLog(shared_.Replication().logApply);
+        const NetReplicationSettings settings = shared_.Replication();
+        receiver_->SetApplyLog(settings.logApply);
+        receiver_->SetAssetWaitWarn(settings.assetWaitWarnMs);
     }
 
     if (session_ && !sessionClosed_) {
@@ -378,7 +382,9 @@ NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
 }
 
 NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
-    if (message.IsEmpty() || message[0] != NetLargeRecordMessageKind) {
+    const uint8 kind = message.IsEmpty() ? uint8{0} : message[0];
+    if (kind != NetLargeRecordMessageKind && kind != NetLevelBlockMessageKind &&
+        kind != NetLevelClosedMessageKind && kind != NetLevelReloadMessageKind) {
         return NetFrameOutcome::Rejected;
     }
 
@@ -408,7 +414,11 @@ void NetClientHost::SettleReceiver() noexcept {
         return;
     }
 
-    receiver_->Settle(Stats(), platform::MonotonicNanoseconds());
+    if ((!closing_ && !sessionClosed_) || settledNs_ == 0) {
+        settledNs_ = platform::MonotonicNanoseconds();
+    }
+
+    receiver_->Settle(Stats(), settledNs_);
     if (closing_ || sessionClosed_) {
         return;
     }
@@ -420,10 +430,23 @@ void NetClientHost::SettleReceiver() noexcept {
         CloseSession(NetCloseReason::ProtocolViolation,
                      "The replicated state of the server cannot be read");
     } else if (receiver_->Replication().HasTypeMismatch()) {
+        WriteRosters();
         CloseSession(NetCloseReason::ContentMismatch,
                      "The content of this game differs from the server");
     } else {
         RequestMismatched();
+        ReportLevels();
+    }
+}
+
+void NetClientHost::ReportLevels() noexcept {
+    // WorldReady보다 먼저 가면 서버가 거절한다.
+    const NetSessionClientState state = session_->State();
+    NetConnection* connection = session_->Connection();
+    if (connection != nullptr &&
+        (state == NetSessionClientState::Syncing || state == NetSessionClientState::Playing)) {
+        NetConnectionSender sender(*connection);
+        receiver_->SendLevelReports(sender);
     }
 }
 
@@ -446,7 +469,38 @@ void NetClientHost::RequestMismatched() noexcept {
     }
 }
 
+void NetClientHost::WriteRosters() noexcept {
+    // 접속 앞에서 내용이 달라 거절된 것이면 World가 없다.
+    if (world_ == nullptr || receiver_ == nullptr || wroteRosters_) {
+        return;
+    }
+
+    wroteRosters_ = true;
+    StringBuilder<> text(NetAllocator());
+    String path(NetAllocator());
+    auto written = DescribeNetRosters(*world_, text);
+    written =
+        written ? shared_.TryWriteStateFile("client-levels", text.View(), path) : Move(written);
+    if (written) {
+        Log::Error(LogNetGame,
+                   "The content of this game differs from the server. {Skipped} saved objects were "
+                   "skipped here because their type is unknown. Wrote the placed actors to "
+                   "{Path}. If the log of the server names such a file too, compare the two",
+                   CountSkippedObjects(*world_), path.View());
+    } else {
+        Log::Error(LogNetGame,
+                   "The content of this game differs from the server. {Skipped} saved objects were "
+                   "skipped here because their type is unknown. The placed actors could not be "
+                   "written: {Error}",
+                   CountSkippedObjects(*world_), ErrorCodeName(written.Error()));
+    }
+}
+
 void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
+    if (end.reason == NetCloseReason::ContentMismatch) {
+        WriteRosters();
+    }
+
     sessionClosed_ = true;
     // 응답이 없던 주소면 다음 주소로 간다. 답이 있었으면 다른 주소도 같은 서버다.
     retries_ = end.beforeJoin && end.reason == NetCloseReason::Timeout && !handshakeDone_ &&
@@ -542,6 +596,7 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     NetClientReplicationDesc desc;
     desc.maxNewNames = settings.maxNewNames;
     desc.warnClientWrites = settings.warnClientWrites;
+    desc.verifyPlaced = settings.verifyDirty != 0;
     // 이쪽의 설정이 아니라 서버가 싣는 대로 읽는다.
     desc.recordGuards = (accepted.stateChecks & NetCheckRecordGuards) != 0;
     desc.checksum = (accepted.stateChecks & NetCheckStateSums) != 0;

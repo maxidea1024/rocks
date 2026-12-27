@@ -121,6 +121,8 @@ public:
 
 const char* ObserverText(ActorNoticeKind kind) noexcept {
     switch (kind) {
+    case ActorNoticeKind::Placed:
+        return "placed";
     case ActorNoticeKind::Starting:
         return "starting";
     case ActorNoticeKind::Started:

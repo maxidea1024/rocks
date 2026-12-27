@@ -312,13 +312,14 @@ struct ExpandScene {
     }
 
     // roots 본문의 평범한 해석 입력이다(asset·키를 담는다). guids는 Actor 아닌 더한 노드의
-    // NodeGuid다(비면 저장이 정한다).
-    UniquePtr<PrefabArchetypeInput> PlainInput(Span<const ObjectHandle> roots, AssetId asset,
-                                               const PrefabNodeGuids& guids = {}) noexcept {
+    // NodeGuid다(비면 저장이 정한다). nested는 본문이 가리켜도 되는 중첩 노드다.
+    UniquePtr<PrefabArchetypeInput>
+    PlainInput(Span<const ObjectHandle> roots, AssetId asset, const PrefabNodeGuids& guids = {},
+               const PrefabNestedTargets* nested = nullptr) noexcept {
         auto made = UniquePtr<PrefabArchetypeInput>::TryMake(allocator, allocator);
         PrefabBodyEncodeResult encoded(allocator);
         if (!made || !EncodePrefabBody(allocator, source->Objects(), types, source->Access(), roots,
-                                       guids, encoded)) {
+                                       guids, encoded, nullptr, {}, nested)) {
             CHECK(false);
             return {};
         }

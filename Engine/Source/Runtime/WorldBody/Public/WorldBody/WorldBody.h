@@ -373,6 +373,11 @@ struct WorldBodyLoadOptions {
     Result<void> (*afterApply)(ConstructionContext&, Span<const ObjectHandle> nodes,
                                void* user) noexcept = nullptr;
     void* afterApplyUser = nullptr;
+    // 만들지 않은 노드나 null import를 가리켜 비운 참조마다 부른다(graph
+    // ObjectGraphLoadOptions::droppedReference에 그대로 넘긴다).
+    Result<void> (*droppedReference)(const GraphDroppedReference& dropped,
+                                     void* user) noexcept = nullptr;
+    void* droppedReferenceUser = nullptr;
 };
 
 // CommitWorldBody가 Commit 전에 부르는 콜백이다(LP 6.9절 — 클러스터 가입). null이면 부르지 않는다.

@@ -47,6 +47,7 @@ Result<void> ReadGraphNodeTable(Allocator& allocator, Span<const uint8> bytes,
         entry.kind = node.kind;
         entry.subobject = node.subobjectId;
         entry.record = node.source;
+        entry.name = node.name;
         (void)out.TryPushBack(entry);
     }
 

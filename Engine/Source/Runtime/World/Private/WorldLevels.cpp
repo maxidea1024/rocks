@@ -155,6 +155,7 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
 
     ObjectAccessScope scope(Access());
     record->pendingDestroy = true;
+    ++placedRevision_;
     const bool announced = record->announced;
     // 주 Level이면 요청 때 주 표시를 지운다(Docs/Design/WorldSettings 2.4절 — 유효 WorldSettings가
     // persistent Level의 것으로 돌아간다. 알림은 아래 파괴 요청을 마친 뒤). 지우기는 레벨 listener
@@ -406,6 +407,8 @@ Result<void> World::NotifyLevelAdoptionFinished(ObjectHandle level) noexcept {
     }
 
     record->adoptionFinished = true;
+    ++placedRevision_;
+    SortPlacedNetActors(*record);
     NotifyLevelListeners(level, LevelChange::AdoptionFinished);
     return Result<void>::Success();
 }
