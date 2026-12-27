@@ -123,7 +123,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | 단계 | 내용 | 기다리는 것 |
 |---|---|---|
 | LS4a | 이름 계산(`LevelScriptNames` — 4.8절 "생성 경로"의 구간 바꾸기, 예약 이름, 충돌 번호, 필드 이름). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-27) |
-| LS4b | Outliner "레벨 스크립트" 항목과 Details 편집, 명령 거부(4.1절), 레벨 스크립트 제거 | Strata ME7–ME9 push |
+| LS4b | Outliner "레벨 스크립트" 항목과 Details 편집, 명령 거부(4.1절), 레벨 스크립트 제거(아래) | 구현 끝(2026-12-28), 엔진 빌드와 화면 확인은 묶음 끝에 |
 | LS4b1 | 되돌리기 기반: `World::DestroyLevelScript`·`RestoreLevelScript`, `SetLevelScriptRecorded`(아래). 화면을 모른다. LS4b보다 먼저 한다 | 끝(2026-12-27) |
 | LS4c1 | 새 파일의 내용(`LevelScriptSource` — 4.8절 "템플릿")과 기반 클래스 검사. 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
 | LS4c2 | 프로젝트 설정 `defaultLevelScriptClass`와 읽기(`ReadDefaultLevelScriptClass`). 없는 이름이나 레벨 스크립트가 아닌 클래스면 까닭을 보이고 멈춘다. 기본값으로 대신하지 않는다 | 끝(2026-12-28) |
@@ -138,6 +138,17 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - `SetLevelScriptRecorded(history, world, level, scriptClass)`(EditorBackend): 옛것이 있으면 없애고 기록한 뒤 새것을 만들고 기록한다. `levelScript`는 `actors`와 같은 장부 간선이라 강한 참조 끊기에 넣지 않는다. 클래스는 아무것도 바꾸기 전에 검사한다(`World::CheckSetLevelScript`). 새것을 만들다가 실패하면 옛것을 없앤 기록이 Transaction에 남으므로, 다른 기록 진입점처럼 호출자가 Transaction을 취소해 되돌린다.
   - 기록 밖에서 다른 레벨 스크립트가 생긴 뒤의 undo·redo는 되살리기를 Warning과 함께 건너뛴다. Level에는 하나뿐이다. 오류로 두면 실행 취소가 그 자리에서 늘 멈춘다. 편집기는 늘 `SetLevelScriptRecorded`를 Transaction 안에서 부른다(LS4c의 컴파일 완료 뒤 만들기도 같다).
   - 옛것을 가리키던 강한 참조는 끊어 기록한다(액터 삭제와 같다). 새것으로 옮기지 않는다. 클래스가 다르면 맞는 참조인지 알 수 없다.
+- **Outliner 항목(LS4b)**: Level에 레벨 스크립트가 있을 때만 World 줄 바로 아래 첫 줄에 "Level Script" 항목 하나를 둔다. 정렬 열과 방향에 관계없이 폴더와 Actor보다 먼저다. Type 열은 클래스 이름이고 아이콘은 `ClassIcons/LevelScript`다. 검색은 보이는 이름으로 거른다. 바닥 줄의 Actor 수와 고른 수에는 넣지 않는다.
+  - 고르면 문서 선택에 레벨 스크립트 Actor가 들어가 Details가 그 값을 편집한다. Ctrl로 다른 Actor와 함께 고를 수 있다. 뷰포트 기즈모의 대상에서는 뺀다. Component를 더하면 root가 생길 수 있어 root가 없다는 것만으로는 막히지 않는다. 그 root에 붙은 Actor는 레벨 스크립트와 함께 골라도 옮길 수 있다.
+  - 눈 칸, 이름 바꾸기, 끌기, 폴더로 옮기기, 붙이기, 붙일 부모 후보, 전체 선택·뒤집기, 참조 에셋 메뉴에서 빠진다. 다른 것을 이 줄에 놓으면 까닭을 보이고 거부한다. 고른 것에 레벨 스크립트가 들어 있으면 Delete는 꺼진다. 섞인 선택에서 나머지만 지우면 무엇이 지워졌는지 알기 어렵다. 판정은 문서의 선택으로 한다. 그 줄이 검색에 빠져 있어도 같고, 폴더를 함께 골랐어도 폴더만 지우지 않는다. 레벨 스크립트의 Component를 골랐으면 뷰포트의 Delete처럼 그 Component를 지운다. 트리에서 Ctrl+A를 누르면 레벨 스크립트는 빼고 고른다. 두 번 누르기는 LS4c의 "열기"가 맡고, 그때까지 아무 일도 하지 않는다(뷰포트를 맞추지 않는다).
+  - 문맥 메뉴의 "Remove Level Script"가 제거다. 한 번의 undo로 되돌아온다. Tryout World처럼 바꿀 수 없는 곳에서는 꺼진다.
+  - Details의 객체 참조 후보에서 레벨 스크립트와 그 Component를 뺀다. "Use Selected"도 이들을 건너뛴다. UE의 액터 선택기도 편집할 수 없는 Actor를 보이지 않는다. Component 더하기 목록에서는 PrimitiveComponent를 뺀다(LD18 — World가 거부한다).
+- **명령(LS4b)**: `WorldCommands::SetLevelScript(header, level, scriptClass, select)`가 `SetLevelScriptRecorded`를 Transaction 하나로 부른다. 범위 이름은 "Set Level Script", 클래스가 비면 "Remove Level Script"다.
+  - 옛것과 그 Component를 선택에서 먼저 뺀다. 옛것을 고르고 있었거나 `select`가 참이면 새것을 고른다.
+  - 실패하면 `DestroyObjects`와 같은 규칙으로 되돌린다: 바깥 Transaction이 없으면 취소하고, 있으면 선택만 되돌리고 바깥이 취소한다.
+  - 레벨 스크립트가 없는데 지우라고 하면 기록 없이 성공이다.
+  - `SpawnActor`와 `DestroyObjects`는 WorldSettings처럼 레벨 스크립트를 Warning과 함께 거부한다. 하나라도 들어 있으면 `DestroyObjects`는 아무것도 지우지 않는다. `ActorFolders`의 만들기·옮기기도 대상에 레벨 스크립트가 있으면 `InvalidTarget`이다.
+- 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1))는 참조를 만드는 LS4d에서 함께 넣는다.
 - 같은 패키지의 최상위 선언, 그리고 Sparks가 이미 쓰는 타입 이름(`World`, `Actor` 등)은 클래스 이름 충돌로 본다. LS4c가 `PickLevelScriptName`의 질문에 넣는다. 기반이 Sparks 클래스면 그 모듈의 최상위 선언도 넣는다. import가 그 이름을 모두 도입해 겹치면 컴파일되지 않는다(SL 3.4절). 기반에서 물려받는 멤버 이름도 넣는다(`Enabled`, `Components`, 기반의 `fn Intro` 등). 클래스 이름이 물려받은 멤버와 같으면 S0310이다.
 - **새 파일의 내용(LS4c1)**: 기반이 C++ 클래스면 import 줄이 없다. Sparks 클래스면 `import <경로>;` 줄과 빈 줄을 앞에 두고, 다른 패키지면 경로 앞에 패키지 이름을 붙인다. 쓸 수 없는 기반은 파일을 만들기 전에 까닭을 보이고 멈춘다: Sparks에서 상속할 수 없는 C++ 클래스(노출되지 않음, `NotScriptExtensible`, 구현하지 않은 추상 함수가 있음), 대상 패키지가 core(4.8절), `open class`가 아님, 기반의 패키지가 대상 manifest의 `dependencies`에 없음. manifest를 대신 고치지 않는다.
 

@@ -8,7 +8,10 @@ namespace rocks::editor {
 enum class OutlinerItemKind : uint8 {
     Actor,
     // Actor 폴더다(Docs/Design/RocksStrata 46장 — UE FActorFolderTreeItem).
-    Folder
+    Folder,
+    // Level의 레벨 스크립트다(Docs/Design/LevelScript 11.10절). Level에 있을 때만 하나이고 늘 맨
+    // 위다.
+    LevelScript
 };
 
 } // namespace rocks::editor

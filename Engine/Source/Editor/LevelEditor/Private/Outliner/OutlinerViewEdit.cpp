@@ -66,6 +66,24 @@ bool OutlinerView::SelectedActors(Array<ObjectHandle>& out) const noexcept {
     return true;
 }
 
+bool OutlinerView::SelectedObjects(Array<ObjectHandle>& out) const noexcept {
+    out.Clear();
+    if (!tree_) {
+        return true;
+    }
+
+    for (const uint64 key : tree_->SelectedKeys()) {
+        const uint32 index = model_.FindByKey(key);
+        if ((model_.IsActor(index) || model_.IsLevelScript(index)) &&
+            !out.TryPushBack(model_.Item(index).actor)) {
+            Log::Warning(LogLevelEditor, "The Outliner selection could not be listed");
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool OutlinerView::DocumentSelectionKeys(Array<uint64>& out) const noexcept {
     out.Clear();
     if (document_ == nullptr || !tree_) {
@@ -110,9 +128,14 @@ void OutlinerView::OnTreeSelectionChanged(ui::SelectionCause cause) noexcept {
         return;
     }
 
+    if (cause == ui::SelectionCause::Key && tree_->IsEveryItemSelected()) {
+        // 트리의 Ctrl+A다. 레벨의 전체 선택처럼 레벨 스크립트를 뺀다(LevelScript 11.10절).
+        DeselectLevelScript();
+    }
+
     RememberOwnSelection();
     Array<ObjectHandle> actors(allocator_);
-    if (!SelectedActors(actors)) {
+    if (!SelectedObjects(actors)) {
         SyncTreeSelection();
         return;
     }
@@ -411,7 +434,9 @@ void OutlinerView::BeginRename(uint32 user, bool deferred) noexcept {
     }
 
     const uint64 key = tree_->SelectedKeys()[0];
-    if (model_.FindByKey(key) == OutlinerNoItem) {
+    // World 줄과 레벨 스크립트는 이름을 바꿀 수 없다.
+    const uint32 index = model_.FindByKey(key);
+    if (index == OutlinerNoItem || model_.IsLevelScript(index)) {
         return;
     }
 
@@ -469,22 +494,27 @@ Result<void> OutlinerView::BuildCommands() noexcept {
         GenericRenameCommand,
         {.execute = Delegate<void()>::CreateLambda(
              [self]() noexcept { self->BeginRename(self->CommandUser(), true); }),
-         // 고른 것이 Actor나 폴더 하나일 때다(World 줄은 이름이 없다 — 41.4절 2).
+         // 고른 것이 Actor나 폴더 하나일 때다(World 줄과 레벨 스크립트는 이름을 바꿀 수 없다
+         // — 41.4절 2).
          .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
              return self->worldSource_.IsOpen() && self->tree_ &&
-                    self->tree_->SelectedKeys().Size() == 1 &&
+                    self->tree_->SelectedKeys().Size() == 1 && !self->HasSelectedLevelScript() &&
                     self->model_.FindByKey(self->tree_->SelectedKeys()[0]) != OutlinerNoItem;
          })});
     if (mapped) {
-        // 지울 것을 골랐을 때다(World 줄만이면 꺼짐 — 41.4절 3).
-        mapped = list.Value()->Map(
-            GenericDeleteCommand,
-            {.execute =
-                 Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
-             .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                 return self->worldSource_.IsOpen() &&
-                        (self->HasSelectedFolder() || LevelSelection::CanDelete(self->Target()));
-             })});
+        // 지울 것을 골랐을 때다(World 줄만이면 꺼짐 — 41.4절 3). 레벨 스크립트가 섞이면 끈다:
+        // 나머지만 지우지 않는다(LevelScript 11.10절).
+        mapped = list.Value()->Map(GenericDeleteCommand,
+                                   {.execute = Delegate<void()>::CreateLambda(
+                                        [self]() noexcept { self->DeleteSelection(); }),
+                                    .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                        // 검색에 빠진 줄도 문서에서는 골라져 있어 트리 대신 문서의
+                                        // 선택을 본다.
+                                        return self->worldSource_.IsOpen() &&
+                                               (LevelSelection::CanDelete(self->Target()) ||
+                                                (self->HasSelectedFolder() &&
+                                                 !LevelSelection::HasLevelScript(self->Target())));
+                                    })});
     }
 
     // Ctrl+A다(트리 밖에 초점이 있을 때도 — 트리 초점이면 목록이 먼저 받는다).

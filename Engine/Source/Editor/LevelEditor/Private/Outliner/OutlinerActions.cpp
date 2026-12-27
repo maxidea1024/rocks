@@ -15,6 +15,8 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
+#include <World/LevelScript.generated.h>
+#include <World/LevelScript.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -453,7 +455,8 @@ bool OutlinerActions::IsLevelActor(World& world, ObjectHandle level, ObjectHandl
 }
 
 bool OutlinerActions::IsHiddenActor(World& world, ObjectHandle actor) noexcept {
-    return static_cast<bool>(world.Resolve<WorldSettings>(actor));
+    return static_cast<bool>(world.Resolve<WorldSettings>(actor)) ||
+           static_cast<bool>(world.Resolve<LevelScript>(actor));
 }
 
 Result<void> OutlinerActions::AttachCandidates(Allocator& allocator, World& world,

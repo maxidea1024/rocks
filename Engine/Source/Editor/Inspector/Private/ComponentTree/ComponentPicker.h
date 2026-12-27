@@ -60,9 +60,11 @@ public:
                     ui::Platform platform) noexcept;
     ~ComponentPicker() noexcept override;
 
-    // types의 목록을 모으고 부품을 만든다. 오류: 두 번 부르면 AlreadyExists, 빈 shaper·묶이지 않은
-    // onPicked InvalidArgument, 목록 모으기·부품·할당 오류.
-    Result<void> Initialize(TypeRegistry& types, PickedHandler&& onPicked) noexcept;
+    // types의 목록을 모으고 부품을 만든다. excluded가 있으면 그 타입과 파생을 목록에서 뺀다. 오류:
+    // 두 번 부르면 AlreadyExists, 빈 shaper·묶이지 않은 onPicked InvalidArgument, 목록
+    // 모으기·부품·할당 오류.
+    Result<void> Initialize(TypeRegistry& types, PickedHandler&& onPicked,
+                            TypeId excluded = TypeId{}) noexcept;
 
     // 검색 글을 바꾼다(검색 상자 글과 같은 길).
     void SetFilter(StringView text) noexcept;

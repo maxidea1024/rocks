@@ -117,9 +117,10 @@ public:
     // 거른다. 게임 스레드 전용이다.
     static bool IsLevelActor(World& world, ObjectHandle level, ObjectHandle actor) noexcept;
 
-    // 아웃라이너에 보이지 않고 레벨 선택 명령이 고르지 않는 Actor인지다: WorldSettings 형(파생
-    // 포함 — UE ActorEditorUtils::IsActorDisplayable, Docs/Design/WorldSettings 5.3절). 풀 수
-    // 없는 handle은 거짓이다. 게임 스레드 전용이다.
+    // 아웃라이너의 Actor 줄에 보이지 않고 레벨 선택 명령이 고르지 않는 Actor인지다: WorldSettings
+    // 형(파생 포함 — UE ActorEditorUtils::IsActorDisplayable, Docs/Design/WorldSettings 5.3절)과
+    // 레벨 스크립트(제 항목이 따로 있다 — Docs/Design/LevelScript 11.10절). 풀 수 없는 handle은
+    // 거짓이다. 게임 스레드 전용이다.
     static bool IsHiddenActor(World& world, ObjectHandle actor) noexcept;
 
     // Attach To 선택기 후보를 out에 쓴다(36.3절 19 — UE FillActorMenu의 IsAttachableActor).

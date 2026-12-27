@@ -38,7 +38,8 @@ ComponentPicker::ComponentPicker(Allocator& allocator, SharedPtr<ui::TextShaper>
 
 ComponentPicker::~ComponentPicker() noexcept = default;
 
-Result<void> ComponentPicker::Initialize(TypeRegistry& types, PickedHandler&& onPicked) noexcept {
+Result<void> ComponentPicker::Initialize(TypeRegistry& types, PickedHandler&& onPicked,
+                                         TypeId excluded) noexcept {
     if (stack_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -49,6 +50,12 @@ Result<void> ComponentPicker::Initialize(TypeRegistry& types, PickedHandler&& on
 
     if (auto collected = ComponentCatalog::Collect(types, entries_); !collected) {
         return collected;
+    }
+
+    if (excluded != TypeId{}) {
+        if (auto filtered = ComponentCatalog::Exclude(types, excluded, entries_); !filtered) {
+            return filtered;
+        }
     }
 
     if (auto built = BuildParts(); !built) {

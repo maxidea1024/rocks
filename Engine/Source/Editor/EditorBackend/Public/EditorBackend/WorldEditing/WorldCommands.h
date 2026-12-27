@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocuments.h>
+#include <Object/ClassRef.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
 
@@ -34,7 +35,8 @@ public:
 
     // type Actor를 Spawn한다(SpawnActorRecorded — 범위 "Spawn Actor"). 결과의 created가 새 Actor다.
     // select면 같은 Transaction에서 선택을 새 Actor로 바꾼다(선택 단계가 생성 단계 뒤). 선택이
-    // 실패하면 생성은 남고 Failed다.
+    // 실패하면 생성은 남고 Failed다. Level의 WorldSettings와 레벨 스크립트 타입은 InvalidValue로
+    // 거부한다(Warning — 레벨 스크립트는 SetLevelScript가 만든다).
     CommandResult SpawnActor(const CommandHeader& header, TypeId type,
                              const SpawnParams& params = {}, bool select = false) noexcept;
 
@@ -46,12 +48,31 @@ public:
     // Actor·Component를 지운다(18.6절 DestroyObjects — 범위 "Delete"). 중복은 처음 것만 쓴다.
     // 지울 Actor의 Component는 검사 없이 목록에서 뺀다(Actor와 그 루트를 함께 줘도 된다). 그
     // 밖에 Actor도 Component도 아니거나 루트·선언 subobject Component면 InvalidTarget(그 색인)이다.
-    // 지울 객체와 그 Inner를 선택에서 빼고 기록한 뒤 Actor, Component 순으로 지운다. 삭제가
-    // 실패하면 깊이 0에서 연 범위는 Cancel하고(선택까지 되돌린다), 중첩된 범위면 선택을 앞 목록으로
-    // 되돌리고 End한다 — 앞서 성공한 Actor 삭제는 바깥 묶음에 남는다. 실패 결과의 selection은
-    // 비어 있다.
+    // WorldSettings나 레벨 스크립트가 하나라도 있으면 아무것도 지우지 않고
+    // InvalidTarget이다(Warning — 레벨 스크립트는 SetLevelScript가 지운다). 지울 객체와 그 Inner를
+    // 선택에서 빼고 기록한 뒤 Actor, Component 순으로 지운다. 삭제가 실패하면 깊이 0에서 연 범위는
+    // Cancel하고(선택까지 되돌린다), 중첩된 범위면 선택을 앞 목록으로 되돌리고 End한다 — 앞서
+    // 성공한 Actor 삭제는 바깥 묶음에 남는다. 실패 결과의 selection은 비어 있다.
     CommandResult DestroyObjects(const CommandHeader& header,
                                  Span<const ObjectHandle> objects) noexcept;
+
+    // level의 레벨 스크립트를 scriptClass로 바꾼다(Docs/Design/LevelScript 11.10절 —
+    // SetLevelScriptRecorded, 범위 "Set Level Script"). scriptClass가 비면 지운다(범위 "Remove
+    // Level Script", 없었으면 기록 없이 성공). 결과의 created가 새 레벨 스크립트다. 옛것과 그
+    // Component는 선택에서 빠지고, 옛것을 고르고 있었거나 select면 새것을 고른다.
+    //
+    // 거부(아무것도 바꾸지 않는다): 만들 수 없는 클래스 InvalidValue, level이 이 World의 살아 있는
+    // Level이 아니면 InvalidTarget·StaleTarget, World 처리 중이면 Busy. 지우기나 만들기의
+    // 실패는 Failed이고 DestroyObjects와 같이 되돌린다(중첩된 범위면 바깥이 취소한다). 새것을
+    // 고르지 못하면 바뀐 것은 남고 Failed다(SpawnActor와 같다).
+    //
+    // 사용 예:
+    //   const auto script = ClassRef<LevelScript>::Of<ArenaScript>();
+    //   (void)commands.SetLevelScript(header, level, script, true);
+    //   (void)commands.SetLevelScript(header, level, {});   // 지우기
+    CommandResult SetLevelScript(const CommandHeader& header, ObjectHandle level,
+                                 const ClassRef<LevelScript>& scriptClass,
+                                 bool select = false) noexcept;
 
     // child를 parent의 socket에 붙인다(AttachRecorded — 범위 "Attach"). 둘 중 SceneComponent가
     // 아니면 InvalidTarget(child 0·parent 1)이다.

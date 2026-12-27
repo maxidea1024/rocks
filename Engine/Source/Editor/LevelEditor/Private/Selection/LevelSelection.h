@@ -39,7 +39,7 @@ public:
     // CanSelectAllActorsOfClass).
     static bool NeedsSelection(LevelSelectionKind kind) noexcept;
     // kind 명령이 켜지는지다(36.3절 18 — 주 메뉴와 Outliner 명령이 같이 쓴다). document가 없으면
-    // 거짓이고, NeedsSelection이면 고른 것이 있어야 한다. Tryout 중에도 같다.
+    // 거짓이고, NeedsSelection이면 레벨 스크립트 말고 고른 것이 있어야 한다. Tryout 중에도 같다.
     static bool CanApply(const WorldDocument* document, LevelSelectionKind kind) noexcept;
 
     // world의 level Actor로 kind의 새 선택을 out에 쓴다(먼저 비운다). 지금 선택(selected)을 남기는
@@ -58,9 +58,12 @@ public:
     static CommandResult Apply(const OutlinerEditTarget& target, LevelSelectionKind kind) noexcept;
 
     // 고른 것을 지울 수 있는지다(47.6.1절 9 — Outliner와 viewport의 Delete가 같이 쓴다): 컴포넌트를
-    // 골랐으면 그 가운데 지울 수 있는 것이 있어야 하고, 아니면 Actor를 골랐으면 된다. 대상이
-    // 유효하지 않거나 선택을 읽지 못하면 거짓이다.
+    // 골랐으면 그 가운데 지울 수 있는 것이 있어야 하고, 아니면 Actor를 골랐으면 된다(레벨
+    // 스크립트가 섞이면 거짓 — HasLevelScript). 대상이 유효하지 않거나 선택을 읽지 못하면 거짓이다.
     static bool CanDelete(const OutlinerEditTarget& target) noexcept;
+    // Actor로 지울 선택에 레벨 스크립트가 있는지다. 있으면 Delete가 전체를 거부한다. 컴포넌트를
+    // 골랐으면 컴포넌트를 지우므로 거짓이다. 대상이 유효하지 않거나 선택을 읽지 못해도 거짓이다.
+    static bool HasLevelScript(const OutlinerEditTarget& target) noexcept;
     // 고른 컴포넌트를(ComponentActions::Delete), 컴포넌트를 고르지 않았으면 고른 Actor를
     // 지운다(UE — 정규화한 대상). 지울 수 없는 컴포넌트뿐이면 Rejected·NoTargets이고 Actor는
     // 그대로다. 대상이 유효하지 않으면 Rejected·UnknownDocument, 선택을 읽지 못하면 Failed다.

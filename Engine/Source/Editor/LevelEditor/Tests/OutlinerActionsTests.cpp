@@ -8,6 +8,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <Object/ClassRef.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
@@ -15,6 +16,7 @@
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/LevelScript.generated.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -379,6 +381,41 @@ TEST(OutlinerActions_AttachAndDetachAreOneStep) {
     REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
     CHECK(fixture.ParentOf(first).IsNull());
     CHECK(fixture.ParentOf(second).IsNull());
+}
+
+// 레벨 스크립트는 Actor 명령의 대상이 아니다: 레벨 Actor 판정, 붙일 부모 후보(루트가 생겨도), 이름
+// 바꾸기, 지우기.
+TEST(OutlinerActions_LevelScriptIsNotALevelActor) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle level = world.PersistentLevel();
+    const ObjectHandle mover = fixture.Spawn("Mover");
+    auto made = world.SetLevelScript(level, ClassRef<LevelScript>::Of<LevelScript>());
+    REQUIRE(!mover.IsNull() && made);
+    const ObjectHandle script = made.Value();
+    auto root = world.AddComponent<SceneComponent>(script);
+    REQUIRE(root);
+    REQUIRE(world.With<Actor>(
+        script, [&](Actor& value) noexcept { return value.SetRootComponent(root.Value()); }));
+    CHECK(OutlinerActions::IsHiddenActor(world, script));
+    CHECK(!OutlinerActions::IsLevelActor(world, level, script));
+    CHECK(OutlinerActions::IsLevelActor(world, level, mover));
+
+    Array<editor::OutlinerAttachCandidate> out(fixture.allocator);
+    const ObjectHandle one[] = {mover};
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, {}, out));
+    CHECK(out.IsEmpty());
+
+    const ObjectHandle scripts[] = {script};
+    CHECK(!OutlinerActions::Rename(fixture.Target(), fixture.Revision(), script, "Renamed")
+               .IsSuccess());
+    CHECK(fixture.Label(script).View() == "LevelScript");
+    CHECK(!OutlinerActions::Delete(fixture.Target(), fixture.Revision(), scripts).IsSuccess());
+    CHECK(world.GetLevelScript(level) == script);
+    // 고르는 것은 된다(Details가 값을 편집한다).
+    REQUIRE(OutlinerActions::Select(fixture.Target(), scripts).IsSuccess());
+    CHECK(fixture.document->Selection().Contains(script));
 }
 
 // Attach To 후보다(36장 36.3절 19 — UE IsAttachableActor: CanParentActors·이미 붙음 제외).

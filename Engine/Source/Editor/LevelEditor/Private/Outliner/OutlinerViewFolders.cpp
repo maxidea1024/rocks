@@ -260,6 +260,7 @@ void OutlinerView::FillHierarchySection(ui::MenuBuilder& menu) noexcept {
     }
 
     FillWorldSection(menu);
+    FillLevelScriptSection(menu);
     OutlinerView* self = this;
     menu.AddEntry(Text(CreateFolderText), {.execute = Delegate<void()>::CreateLambda(
                                                [self]() noexcept { self->CreateFolder(); }),

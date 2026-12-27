@@ -6,11 +6,13 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/TextCollator.h>
+#include <Object/ClassRef.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <World/LevelScript.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
@@ -249,6 +251,43 @@ TEST(InspectorObjectRef_ChoicesSkipWorldSettings) {
     REQUIRE(source.Handle(source.FindKey(PartRow)).ObjectChoices(choices).IsOk());
     CHECK(!NameOf(choices, scene.door).IsEmpty());
     CHECK(NameOf(choices, settingsPart.Value()).IsEmpty() && NameOf(choices, settings).IsEmpty());
+}
+
+// 후보: 레벨 스크립트와 그 Component도 없다(Docs/Design/LevelScript 11.10절).
+TEST(InspectorObjectRef_ChoicesSkipLevelScript) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    auto script = fixture.world->SetLevelScript(fixture.world->PersistentLevel(),
+                                                ClassRef<LevelScript>::Of<LevelScript>());
+    REQUIRE(script);
+    auto part = fixture.world->AddComponent<SceneComponent>(script.Value());
+    REQUIRE(part);
+
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle targets[] = {scene.door};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    Array<InspectorObjectChoice> choices(fixture.allocator);
+    REQUIRE(source.Handle(source.FindKey(TargetRow)).ObjectChoices(choices).IsOk());
+    CHECK(NameOf(choices, script.Value()).IsEmpty() && !NameOf(choices, scene.doorActor).IsEmpty());
+    REQUIRE(source.Handle(source.FindKey(PartRow)).ObjectChoices(choices).IsOk());
+    CHECK(NameOf(choices, part.Value()).IsEmpty() && !NameOf(choices, scene.door).IsEmpty());
+
+    // Use Selected도 레벨 스크립트와 그 Component를 건너뛰고 다음 것을 고른다.
+    const auto select = [&](Span<const ObjectHandle> objects) noexcept {
+        editor::CommandHeader header;
+        header.document = fixture.document->Id();
+        return fixture.commands.Select(header, {SelectionMode::Replace, objects}).IsSuccess();
+    };
+    const auto target = source.Handle(source.FindKey(TargetRow));
+    const ObjectHandle scriptFirst[] = {script.Value(), part.Value(), scene.doorActor};
+    REQUIRE(select(scriptFirst));
+    auto picked = target.SelectedObject();
+    CHECK(picked && picked.Value() == scene.doorActor);
+    const ObjectHandle onlyScript[] = {script.Value(), part.Value()};
+    REQUIRE(select(onlyScript));
+    CHECK(target.SelectedObject().Error() == ErrorCode::NotFound);
 }
 
 // 값 칸: "None" + 후보이고 고름은 지금 값이다. 코드 고름은 쓰지 않고 사용자 고름은 "Edit {Name}"

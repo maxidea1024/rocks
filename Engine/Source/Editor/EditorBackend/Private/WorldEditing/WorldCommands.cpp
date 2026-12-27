@@ -11,6 +11,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <EditorBackend/WorldEditing/LevelScriptActorCheck.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
@@ -19,6 +20,7 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
+#include <World/LevelScript.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -31,6 +33,8 @@ namespace {
 constexpr StringView SpawnActorTitle = "Spawn Actor";
 constexpr StringView AddComponentTitle = "Add Component";
 constexpr StringView DeleteTitle = "Delete";
+constexpr StringView SetLevelScriptTitle = "Set Level Script";
+constexpr StringView RemoveLevelScriptTitle = "Remove Level Script";
 constexpr StringView AttachTitle = "Attach";
 constexpr StringView DetachTitle = "Detach";
 #if ROCKS_WITH_EDITOR_DATA
@@ -129,6 +133,12 @@ constexpr char UnspawnableWorldSettingsText[] =
 constexpr char NoWorldSettingsComponentsText[] =
     "Can't add components to a level's world settings.";
 
+// 레벨 스크립트 거부 Warning 원문이다(LevelScript 11.10절).
+constexpr char UndeletableLevelScriptText[] =
+    "A level script can't be deleted as an actor; use Remove Level Script.";
+constexpr char UnspawnableLevelScriptText[] =
+    "A level script belongs to its level and can't be spawned as an actor.";
+
 #if ROCKS_WITH_EDITOR_DATA
 // actors(모두 hidden의 반대)를 바꾸고 단계 하나로 기록한다. 실패하면 바꾼 것을 되돌린다.
 Result<void> RecordActorsHidden(Allocator& allocator, WorldDocument& document,
@@ -216,6 +226,72 @@ SettingsTargetCheck CheckSettingsTarget(World& world, ObjectHandle actor, uint32
     return SettingsTargetCheck::NotSettings;
 }
 
+// 지울 Actor가 지울 수 있는 것인지다. WorldSettings와 레벨 스크립트는 InvalidTarget과 Warning이다.
+bool CheckDeletableActor(World& world, ObjectHandle actor, uint32 index,
+                         CommandResult& result) noexcept {
+    const SettingsTargetCheck check = CheckSettingsTarget(world, actor, index, result);
+    if (check == SettingsTargetCheck::Settings) {
+        Log::Warning(LogEditorBackend, UndeletableWorldSettingsText);
+    }
+
+    if (check != SettingsTargetCheck::NotSettings) {
+        return false;
+    }
+
+    auto script = IsLevelScriptActor(world, actor);
+    if (!script) {
+        Fail(result, script.Error());
+        return false;
+    }
+
+    if (script.Value()) {
+        Log::Warning(LogEditorBackend, UndeletableLevelScriptText);
+        Reject(result, CommandIssue::InvalidTarget, index, ErrorCode::InvalidArgument);
+        return false;
+    }
+
+    return true;
+}
+
+// 선택에서 지울 것을 뺀 뒤 실패한 명령을 되돌린다. 깊이 0에서 연 범위(topLevel)면 취소해 선택까지
+// 되돌리고 참이다(범위가 닫혔다). 중첩된 범위이거나 취소가 실패하면 선택을 앞 목록 previous로
+// 되돌리고(지워진 객체는 건너뛴다) 거짓이다 — 부르는 쪽이 범위를 닫는다. 삭제 기록이 없으면 같은
+// 선택 단계에 합쳐지고, 있으면 새 선택 단계다. 앞서 성공한 삭제는 범위에 남는다("쓴 것은 남는다").
+bool RevertRemoval(WorldDocument& document, uint64 scope, bool topLevel, bool deselected,
+                   Span<const ObjectHandle> previous, CommandResult& result) noexcept {
+    // 실패면 선택 결과를 싣지 않는다(여기서 선택을 되돌린다).
+    result.selection = SelectionOutcome{};
+    if (topLevel) {
+        auto canceled = document.History().Cancel(scope);
+        if (canceled) {
+            return true;
+        }
+
+        Log::Error(LogEditorBackend,
+                   "A failed command could not cancel its transaction ({Error}); what was "
+                   "deleted stays recorded for undo",
+                   ErrorCodeName(canceled.Error()));
+    }
+
+    if (deselected) {
+        if (auto restored = document.Selection().Apply({SelectionMode::Replace, previous});
+            !restored) {
+            Log::Warning(LogEditorBackend,
+                         "A failed command could not restore the selection ({Error})",
+                         ErrorCodeName(restored.Error()));
+        }
+    }
+
+    return false;
+}
+
+// 레벨 스크립트를 바꾸기 전 검사(World::CheckSetLevelScript)가 거부한 이유다. creates면 클래스를
+// 준 것이다.
+CommandIssue LevelScriptIssue(ErrorCode error, bool creates) noexcept {
+    return creates && error == ErrorCode::InvalidArgument ? CommandIssue::InvalidValue
+                                                          : TargetLookupIssue(error);
+}
+
 // 소유 Actor를 지우지 않는 Component가 지울 수 있는 것인지다. 루트·선언 subobject면
 // InvalidTarget이다 (17장 삭제 규칙 — 선택을 바꾸기 전에 거른다).
 bool CheckDeletableComponent(World& world, ObjectHandle component, ObjectHandle owner, uint32 index,
@@ -261,6 +337,14 @@ CommandResult WorldCommands::SpawnActor(const CommandHeader& header, TypeId type
     auto settingsType = history.Registry().Types().IsA(type, ObjectTypeIdOf<WorldSettings>());
     if (settingsType && settingsType.Value()) {
         Log::Warning(LogEditorBackend, UnspawnableWorldSettingsText);
+        Reject(result, CommandIssue::InvalidValue, NoTargetIndex, ErrorCode::InvalidArgument);
+        return result;
+    }
+
+    // 레벨 스크립트는 SetLevelScript만 만든다(World도 거부한다 — LevelScript 11.4절).
+    auto scriptType = history.Registry().Types().IsA(type, ObjectTypeIdOf<LevelScript>());
+    if (scriptType && scriptType.Value()) {
+        Log::Warning(LogEditorBackend, UnspawnableLevelScriptText);
         Reject(result, CommandIssue::InvalidValue, NoTargetIndex, ErrorCode::InvalidArgument);
         return result;
     }
@@ -384,17 +468,10 @@ CommandResult WorldCommands::DestroyObjects(const CommandHeader& header,
         }
 
         const bool actor = world.HasActor(object);
-        // Level의 WorldSettings는 지우지 않는다 — 일부만 지워지지 않게 쓰기 전에 전체를 본다(41장
-        // 41.5절 2, UE CanDeleteSelectedActor).
-        if (actor) {
-            const SettingsTargetCheck check = CheckSettingsTarget(world, object, index, result);
-            if (check == SettingsTargetCheck::Settings) {
-                Log::Warning(LogEditorBackend, UndeletableWorldSettingsText);
-            }
-
-            if (check != SettingsTargetCheck::NotSettings) {
-                return result;
-            }
+        // Level의 WorldSettings와 레벨 스크립트는 지우지 않는다 — 일부만 지워지지 않게 쓰기 전에
+        // 전체를 본다(41장 41.5절 2, UE CanDeleteSelectedActor).
+        if (actor && !CheckDeletableActor(world, object, index, result)) {
+            return result;
         }
 
         Result<void> pushed = actor ? actors.TryPushBack(object) : others.TryPushBack(index);
@@ -486,35 +563,98 @@ CommandResult WorldCommands::DestroyObjects(const CommandHeader& header,
 
     if (!destroyed) {
         Fail(result, destroyed.Error());
-        // 실패면 선택 결과를 싣지 않는다(아래에서 선택을 되돌린다).
-        result.selection = SelectionOutcome{};
-        if (topLevel) {
-            // 깊이 0에서 연 범위다 — 선택까지 함께 되돌린다.
-            auto canceled = history.Cancel(begun.Value());
-            if (canceled) {
-                result.revision = document->Revision();
-                return result;
-            }
-
-            Log::Error(LogEditorBackend,
-                       "A failed delete could not cancel its transaction ({Error}); what was "
-                       "deleted stays recorded for undo",
-                       ErrorCodeName(canceled.Error()));
+        if (RevertRemoval(*document, begun.Value(), topLevel, deselected.IsOk(), previous.View(),
+                          result)) {
+            result.revision = document->Revision();
+            return result;
         }
+    }
 
-        if (deselected) {
-            // 중첩된 범위이거나 Cancel이 실패했다 — 선택을 앞 목록으로 되돌린다(지워진 객체는
-            // 건너뛴다). 삭제 기록이 없으면 같은 선택 단계에 합쳐지고, Actor 삭제 뒤 Component
-            // 삭제가 실패했으면 새 선택 단계다 — 앞서 성공한 삭제는 범위에 남는다("쓴 것은
-            // 남는다").
-            if (auto restored =
-                    document->Selection().Apply({SelectionMode::Replace, previous.View()});
-                !restored) {
-                Log::Warning(LogEditorBackend,
-                             "A failed delete could not restore the selection ({Error})",
-                             ErrorCodeName(restored.Error()));
-            }
+    CloseScope(history, begun.Value());
+    result.revision = document->Revision();
+    return result;
+}
+
+CommandResult WorldCommands::SetLevelScript(const CommandHeader& header, ObjectHandle level,
+                                            const ClassRef<LevelScript>& scriptClass,
+                                            bool select) noexcept {
+    CommandResult result = StartResult(header);
+    WorldDocument* document = nullptr;
+    if (!CheckWorldDocument(documents_, header, document, result)) {
+        return result;
+    }
+
+    TransactionHistory& history = document->History();
+    World& world = document->GetWorld();
+    const ObjectHandle targets[] = {level};
+    if (!CheckTargets(*document, history.Registry(), history.Access(), targets, result) ||
+        !CheckStructuralEntry(*document, result)) {
+        return result;
+    }
+
+    // 거부할 것은 범위를 열기 전에 모두 거부한다.
+    const bool creates = scriptClass.Id() != TypeId{};
+    if (auto allowed = world.CheckSetLevelScript(level, scriptClass); !allowed) {
+        Reject(result, LevelScriptIssue(allowed.Error(), creates), creates ? NoTargetIndex : 0,
+               allowed.Error());
+        return result;
+    }
+
+    if (CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    result.revision = document->Revision();
+    const ObjectHandle previousScript = world.GetLevelScript(level);
+    if (previousScript.IsNull() && !creates) {
+        return result;
+    }
+
+    // 선택에서 뺄 옛것의 부분 트리와 앞 선택이다(DestroyObjects와 같다).
+    Array<ObjectHandle> removed(allocator_);
+    Array<ObjectHandle> previous(allocator_);
+    Result<void> prepared = previous.TryAppend(document->Selection().Elements());
+    if (prepared && !previousScript.IsNull()) {
+        prepared = world.CollectSubtree(previousScript, removed);
+    }
+
+    if (!prepared) {
+        Fail(result, prepared.Error());
+        return result;
+    }
+
+    const bool wasSelected = previous.Contains(previousScript);
+    const bool topLevel = history.Depth() == 0;
+    auto begun = history.Begin(creates ? SetLevelScriptTitle : RemoveLevelScriptTitle);
+    if (!begun) {
+        Fail(result, begun.Error());
+        return result;
+    }
+
+    auto deselected = document->Selection().Apply({SelectionMode::Remove, removed.View()});
+    if (deselected) {
+        result.selection = deselected.Value();
+    } else {
+        Fail(result, deselected.Error());
+    }
+
+    if (result.IsSuccess()) {
+        auto made = SetLevelScriptRecorded(history, world, level, scriptClass);
+        if (!made) {
+            Fail(result, made.Error());
+        } else {
+            result.created = made.Value();
         }
+    }
+
+    if (!result.IsSuccess() && RevertRemoval(*document, begun.Value(), topLevel, deselected.IsOk(),
+                                             previous.View(), result)) {
+        result.revision = document->Revision();
+        return result;
+    }
+
+    if (result.IsSuccess() && creates && (select || wasSelected)) {
+        SelectCreated(*document, result.created, result);
     }
 
     CloseScope(history, begun.Value());

@@ -36,6 +36,7 @@ constexpr ClassIconEntry ClassIconTable[] = {
     {"Volume", "ClassIcons/Volume"},
     {"AmbientSound", "ClassIcons/AudioComponent"},
     {"AudioVolume", "ClassIcons/AudioVolume"},
+    {"LevelScript", "ClassIcons/LevelScript"},
     {"StaticMeshActor", "ClassIcons/StaticMeshActor"},
     {"SkeletalMeshActor", "ClassIcons/SkeletalMeshActor"},
     // 컴포넌트다(47.4.1절 2). 같은 일을 하는 Actor가 있으면 그 그림을 같이 쓴다.

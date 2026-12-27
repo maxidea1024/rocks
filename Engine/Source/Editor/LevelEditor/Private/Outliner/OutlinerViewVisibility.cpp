@@ -36,7 +36,9 @@ bool OutlinerView::IsRowVisible(uint64 key) const noexcept {
 
 bool OutlinerView::HasRowEye(uint64 key) const noexcept {
     const uint32 index = model_.FindByKey(key);
-    return !model_.IsFolder(index) || model_.Item(index).containsActors;
+    // 레벨 스크립트는 보일 것이 없다(LevelScript 11.10절).
+    return !model_.IsLevelScript(index) &&
+           (!model_.IsFolder(index) || model_.Item(index).containsActors);
 }
 
 Result<void> OutlinerView::AppendRowActors(uint64 key, Array<ObjectHandle>& out) const noexcept {
@@ -157,7 +159,8 @@ void OutlinerView::PaintVisibility(Vec2 window) noexcept {
         }
 
         previous = key;
-        if (IsRowVisible(key) == paint_->visible) {
+        // 눈이 없는 줄(빈 폴더, 레벨 스크립트)에는 숨길 것이 없다.
+        if (!HasRowEye(key) || IsRowVisible(key) == paint_->visible) {
             continue;
         }
 

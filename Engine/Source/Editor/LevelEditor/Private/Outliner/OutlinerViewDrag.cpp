@@ -48,6 +48,9 @@ constexpr TextLiteral DropIntoItselfText =
 constexpr TextLiteral DropFolderOnActorText =
     Loc("Outliner.Drop.FolderOnActor", "Cannot attach folders to actors");
 
+constexpr TextLiteral DropOnLevelScriptText =
+    Loc("Outliner.Drop.OnLevelScript", "Cannot attach to the level script");
+
 // 부착 거부의 이유 글이다(없으면 빈 Optional — 지워진 Actor 등).
 Optional<Text> OutlinerAttachReason(ActorAttachCheck check) noexcept {
     switch (check) {
@@ -70,7 +73,9 @@ Optional<Text> OutlinerAttachReason(ActorAttachCheck check) noexcept {
 
 ui::PointerReply OutlinerView::BeginRowDrag(uint64 key, const ui::PointerEvent&) noexcept {
     const uint32 pressed = model_.FindByKey(key);
-    if (!tree_ || pressed == OutlinerNoItem || worldSource_.Document() == nullptr) {
+    // 레벨 스크립트는 옮길 곳이 없다(LevelScript 11.10절).
+    if (!tree_ || pressed == OutlinerNoItem || model_.IsLevelScript(pressed) ||
+        worldSource_.Document() == nullptr) {
         return {};
     }
 
@@ -139,6 +144,11 @@ ui::DragOverReply OutlinerView::DragOverRow(uint64 key, const ui::DragEvent& eve
     World* world = worldSource_.GetWorld();
     if (world == nullptr || index == OutlinerNoItem) {
         operation->SetVerdict(ui::DragOverReply::Reject);
+        return ui::DragOverReply::Reject;
+    }
+
+    if (model_.IsLevelScript(index)) {
+        operation->SetVerdict(ui::DragOverReply::Reject, Text(DropOnLevelScriptText));
         return ui::DragOverReply::Reject;
     }
 

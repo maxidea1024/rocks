@@ -740,7 +740,8 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     Array<uint64> wanted(allocator_);
     usize treeActorKeys = 0;
     for (const uint64 key : tree_->SelectedKeys()) {
-        treeActorKeys += model_.IsActor(model_.FindByKey(key)) ? 1u : 0u;
+        const uint32 index = model_.FindByKey(key);
+        treeActorKeys += model_.IsActor(index) || model_.IsLevelScript(index) ? 1u : 0u;
     }
 
     bool same = DocumentSelectionKeys(wanted) && wanted.Size() == treeActorKeys;

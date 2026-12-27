@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <Localization/TextContext.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
@@ -26,6 +27,21 @@ uint64 GuidKeySeed(const Guid& guid) noexcept {
 uint64 KeySeed(const Actor& actor, ObjectHandle handle) noexcept {
     const Guid guid = actor.GetEntityGuid();
     return guid == Guid{} ? Hash<ObjectHandle>{}(handle) : GuidKeySeed(guid);
+}
+
+// 형제 사이의 종류 차례다(정렬 방향과 무관하다): 레벨 스크립트, 폴더(UE FFolderTreeItem 정렬
+// 우선순위), Actor.
+uint32 KindRank(OutlinerItemKind kind) noexcept {
+    switch (kind) {
+    case OutlinerItemKind::LevelScript:
+        return 0;
+    case OutlinerItemKind::Folder:
+        return 1;
+    case OutlinerItemKind::Actor:
+        return 2;
+    }
+
+    return 2;
 }
 
 } // namespace
@@ -87,7 +103,8 @@ Result<void> OutlinerModel::AddFolder(const LevelFolder& folder) noexcept {
     return items_.TryPushBack(Move(item));
 }
 
-Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept {
+Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor,
+                                     OutlinerItemKind kind) noexcept {
     auto borrowed = world.Resolve<Actor>(actor);
     if (!borrowed) {
         return Result<void>::Success();
@@ -100,6 +117,7 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept 
 
     const Actor& object = *resolved.Value();
     OutlinerItem item(allocator_);
+    item.kind = kind;
     item.key = UniqueKey(KeySeed(object, actor));
     item.actor = actor;
     auto order = world.GetSpawnOrder(actor);
@@ -121,12 +139,23 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept 
                      ErrorCodeName(lease.Error()));
     }
 
-    const StringView label = object.Label();
-    item.hidden = object.IsTemporarilyHiddenInEditor();
-    item.folder = object.FolderId();
-    item.labelEmpty = label.IsEmpty();
-    if (auto named = item.label.TryAssign(item.labelEmpty ? item.type.View() : label); !named) {
-        return named;
+    if (kind == OutlinerItemKind::LevelScript) {
+        auto label = ResolveText(Text(OutlinerLevelScriptLabelText), CurrentTextContext());
+        if (!label) {
+            return Result<void>::Failure(label.Error());
+        }
+
+        if (auto named = item.label.TryAssign(label.Value().value.View()); !named) {
+            return named;
+        }
+    } else {
+        const StringView label = object.Label();
+        item.hidden = object.IsTemporarilyHiddenInEditor();
+        item.folder = object.FolderId();
+        item.labelEmpty = label.IsEmpty();
+        if (auto named = item.label.TryAssign(item.labelEmpty ? item.type.View() : label); !named) {
+            return named;
+        }
     }
 
     const auto index = static_cast<uint32>(items_.Size());
@@ -168,8 +197,12 @@ Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
             return;
         }
 
-        failure = AddActor(world, actor);
+        failure = AddActor(world, actor, OutlinerItemKind::Actor);
     });
+    if (const ObjectHandle script = world.GetLevelScript(level); failure && !script.IsNull()) {
+        failure = AddActor(world, script, OutlinerItemKind::LevelScript);
+    }
+
     if (!failure) {
         Clear();
         return failure;
@@ -202,11 +235,17 @@ void OutlinerModel::LinkParents(World& world) noexcept {
             continue;
         }
 
+        // 레벨 스크립트는 늘 뿌리다(Component를 더해 붙였어도).
+        if (item.kind == OutlinerItemKind::LevelScript) {
+            continue;
+        }
+
         // 부착 부모는 같은 레벨 항목일 때만 잇는다(24.5절 세부 1). 아니면 자기 폴더다(부착이 먼저 —
         // STD291, 없는 폴더면 뿌리).
         const ObjectHandle parent = AttachParentActor(world, item.actor);
         item.parent = parent.IsNull() ? OutlinerNoItem : FindByActor(parent);
-        if (item.parent == OutlinerNoItem) {
+        // 레벨 스크립트에 붙은 Actor는 부모가 없는 것으로 보인다(그 줄은 자식을 갖지 않는다).
+        if (item.parent == OutlinerNoItem || IsLevelScript(item.parent)) {
             item.parent = FindByFolder(item.folder);
         }
     }
@@ -254,6 +293,20 @@ bool OutlinerModel::IsFolder(uint32 index) const noexcept {
     return index < items_.Size() && items_[index].kind == OutlinerItemKind::Folder;
 }
 
+bool OutlinerModel::IsLevelScript(uint32 index) const noexcept {
+    return index < items_.Size() && items_[index].kind == OutlinerItemKind::LevelScript;
+}
+
+uint32 OutlinerModel::FindLevelScript() const noexcept {
+    for (uint32 index = 0; index < items_.Size(); ++index) {
+        if (IsLevelScript(index)) {
+            return index;
+        }
+    }
+
+    return OutlinerNoItem;
+}
+
 uint32 OutlinerModel::RootCount() const noexcept {
     return static_cast<uint32>(roots_.Size());
 }
@@ -277,9 +330,8 @@ uint32 OutlinerModel::ChildAt(uint32 parent, uint32 index) const noexcept {
 bool OutlinerModel::Precedes(uint32 a, uint32 b) const noexcept {
     const OutlinerItem& left = items_[a];
     const OutlinerItem& right = items_[b];
-    // 폴더는 방향과 무관하게 먼저다(UE FFolderTreeItem 정렬 우선순위).
     if (left.kind != right.kind) {
-        return left.kind == OutlinerItemKind::Folder;
+        return KindRank(left.kind) < KindRank(right.kind);
     }
 
     // 보임이 다르면 방향이 정하고, 같으면 방향과 무관하게 이름 오름이다.
@@ -459,7 +511,8 @@ bool OutlinerModel::IsWorldVisible() const noexcept {
     bool counted = false;
     for (const uint32 root : roots_) {
         const OutlinerItem& item = items_[root];
-        if (item.kind == OutlinerItemKind::Folder && !item.containsActors) {
+        if (item.kind == OutlinerItemKind::LevelScript ||
+            (item.kind == OutlinerItemKind::Folder && !item.containsActors)) {
             continue;
         }
 
