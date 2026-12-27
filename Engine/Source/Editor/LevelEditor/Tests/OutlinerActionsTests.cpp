@@ -388,13 +388,13 @@ TEST(OutlinerActions_AttachCandidates) {
     World& world = *fixture.world;
     const ObjectHandle mover = fixture.Spawn("Mover");
     const ObjectHandle charlie = fixture.Spawn("Charlie");
-    const ObjectHandle upper = fixture.Spawn("Bravo");
-    const ObjectHandle lower = fixture.Spawn("bravo");
+    const ObjectHandle bravo = fixture.Spawn("bravo");
+    const ObjectHandle otherBravo = fixture.Spawn("bravo");
     const ObjectHandle alpha = fixture.Spawn("alpha");
     const ObjectHandle rootless = fixture.Spawn("Rootless", false);
     const ObjectHandle doomed = fixture.Spawn("Doomed");
     auto unnamed = world.SpawnActor<PointLight>();
-    REQUIRE(!mover.IsNull() && !charlie.IsNull() && !upper.IsNull() && !lower.IsNull());
+    REQUIRE(!mover.IsNull() && !charlie.IsNull() && !bravo.IsNull() && !otherBravo.IsNull());
     REQUIRE(!alpha.IsNull() && !rootless.IsNull() && !doomed.IsNull() && unnamed);
     REQUIRE(world.DestroyActor(doomed));
     auto sublevel = world.CreateLevel("AttachSubLevel");
@@ -407,7 +407,8 @@ TEST(OutlinerActions_AttachCandidates) {
     REQUIRE(elsewhere.IsSuccess());
     const ObjectHandle level = world.PersistentLevel();
 
-    // 자기·루트 없음·파괴 대기·다른 레벨은 빠지고, 이름 순(대소문자 무시)·같으면 handle 순이다.
+    // 자기·루트 없음·파괴 대기·다른 레벨은 빠지고, 이름 순(화면 언어의 순서 — 대소문자보다
+    // 글자가 먼저)·같으면 handle 순이다.
     // label 없는 PointLight는 Outliner 행처럼 타입 이름으로 보인다.
     Array<editor::OutlinerAttachCandidate> out(fixture.allocator);
     const ObjectHandle one[] = {mover};
@@ -416,9 +417,9 @@ TEST(OutlinerActions_AttachCandidates) {
     CHECK(out[0].actor == alpha);
     CHECK(out[0].name.View() == "alpha");
     CHECK(out[0].type == ObjectTypeIdOf<Actor>());
-    const bool upperFirst = ObjectHandleLess(upper, lower);
-    CHECK(out[1].actor == (upperFirst ? upper : lower));
-    CHECK(out[2].actor == (upperFirst ? lower : upper));
+    const bool inOrder = ObjectHandleLess(bravo, otherBravo);
+    CHECK(out[1].actor == (inOrder ? bravo : otherBravo));
+    CHECK(out[2].actor == (inOrder ? otherBravo : bravo));
     CHECK(out[3].actor == charlie);
     CHECK(out[4].actor == unnamed.Value());
     CHECK(EqualsIgnoringAsciiCase(out[4].name.View(), "PointLight"));
@@ -467,11 +468,11 @@ TEST(OutlinerActions_AttachCandidates) {
     CHECK(out.Size() == 4);
 
     // 여럿을 고르면 모두에게 허용인 것만이다. 고른 것이 없으면 후보도 없다(먼저 비운다).
-    const ObjectHandle two[] = {charlie, upper};
+    const ObjectHandle two[] = {charlie, bravo};
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, two, {}, out));
     for (const auto& candidate : out) {
         CHECK(candidate.actor != charlie);
-        CHECK(candidate.actor != upper);
+        CHECK(candidate.actor != bravo);
     }
 
     CHECK(out.Size() == 4);
