@@ -64,7 +64,7 @@ public:
     }
 
     // desc가 렌더러 계약에 맞는지 본다(맞으면 null, 아니면 이유 문자열 — 영어 상수): 행렬·값이
-    // 유한하고, fade 크기·시간이 음수가 아니다.
+    // 유한하고, fade 지속 시간이 음수가 아니다(음수 지연은 이미 그만큼 지난 fade다).
     static const char* ValidateDesc(const RenderDecalDesc& desc) noexcept;
 
 private:

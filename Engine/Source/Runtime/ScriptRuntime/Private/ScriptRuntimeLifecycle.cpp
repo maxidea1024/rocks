@@ -195,7 +195,7 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
     // 편집 모드(35-EI6f.ko.md 32.104절 f3-D10): 생성 초기화만 돌고 수명 hook은 없다. Destroy는
     // hook 없이 뗀다 — `$init`은 멈추지 않으므로(필드 초기값은 상수식·component 생성뿐 — SL
     // 3.11절 S0510) Disable이 취소할 정지 실행이 없고 ForgetInstance로 정리가 끝난다(32.106절).
-    if (editMode_) {
+    if (EditMode()) {
         if (call.hook == ExternalLifecycleHook::Awake && call.fresh) {
             return initializeFresh();
         }
@@ -1034,8 +1034,11 @@ ExternalInvokeOutcome ScriptRuntime::RunOverride(detail::ScriptClassRecord& reco
         return refused(ErrorCode::CapacityExceeded);
     }
 
-    // 3행: 편집 모드의 멈춘 VM(e10-D15 — 편집 장면 객체는 C++ 구현이다).
-    if (editMode_ && !session_.Running()) {
+    // 3행: 편집 모드의 멈춘 VM(e10-D15 — 편집 장면 객체는 C++ 구현이다). 레벨 편집 World는 에디터가
+    // 연 구간(EditorScriptScope) 안의 호출을 받는다(55장 13a-D1).
+    const bool editorCall = editMode_ == ScriptEditMode::World && host_.Bound() &&
+                            host_.Registry().InEditorScriptScope();
+    if (EditMode() && !editorCall && !session_.Running()) {
         return refused(ErrorCode::WrongContext);
     }
 
@@ -1162,9 +1165,9 @@ Result<void> ScriptRuntime::RunSnippet(UniquePtr<sparks::BytecodeModule> code, u
     out.faultModule.Clear();
     out.faultLine = 0;
     out.steps = 0;
-    if (editMode_ || InEntry()) {
-        reason.Append(editMode_ ? "script code does not run in an edited world"
-                                : "script code is already running");
+    if (EditMode() || InEntry()) {
+        reason.Append(EditMode() ? "script code does not run in an edited world"
+                                 : "script code is already running");
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 

@@ -16,7 +16,7 @@ struct ObjectAccessContext;
 //
 // 사용 예:
 //   const PlumePortCopySource source{assets, assets.OwnerAccess(), systemPort};
-//   const PlumePortCopyTarget target{world.Objects(), world.Access(), copy};
+//   const PlumePortCopyTarget target{world.Objects(), world.Access(), copy, nullptr};
 //   if (auto copied = PlumeCopyPort(source, target); !copied) {
 //       return copied;
 //   }

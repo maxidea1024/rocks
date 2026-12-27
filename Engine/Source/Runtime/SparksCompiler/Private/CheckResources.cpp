@@ -106,6 +106,35 @@ void TypeChecker::CheckResources(uint32 module) noexcept {
         const uint32 symbol = c.NodeSymbol(module, tree.Child(call, 0));
         return symbol != NoSymbol && (c.symbols_[symbol].flags & SymbolFlags::Variadic) != 0;
     };
+    auto isBorrowedArgument = [&](uint32 argument) noexcept {
+        // 유지 자원 타입으로 선언한 엔진 함수 매개변수의 인자다(SD104 — 부르는 동안만 빌린다).
+        // 매개변수를 보므로 기반 타입(`Object?`)이나 타입 매개변수로 받는 자리는 여기에 들지
+        // 않는다.
+        const uint32 list = parent[argument];
+        const uint32 call = list == NoNode ? NoNode : parent[list];
+        if (call == NoNode || tree.Node(call).kind != SyntaxKind::Call) {
+            return false;
+        }
+
+        const uint32 symbol = c.NodeSymbol(module, tree.Child(call, 0));
+        if (symbol == NoSymbol || c.symbols_[symbol].kind != SymbolKind::EngineFunction ||
+            c.symbols_[symbol].signature == NoSignature) {
+            return false;
+        }
+
+        const Signature& signature = c.signatures_[c.symbols_[symbol].signature];
+        uint32 index = 0;
+        for (const uint32 child : tree.Children(list)) {
+            if (child == argument) {
+                return index < signature.parameterCount &&
+                       IsHeldType(c.signatureParameters_[signature.firstParameter + index]);
+            }
+
+            ++index;
+        }
+
+        return false;
+    };
     auto isAwaitOperand = [&](uint32 up) noexcept {
         const SyntaxNode& entry = tree.Node(up);
         return entry.kind == SyntaxKind::Await ||
@@ -314,7 +343,8 @@ void TypeChecker::CheckResources(uint32 module) noexcept {
         }
 
         if (receiver || nullTest || isAwaitOperand(up) ||
-            (upEntry.kind == SyntaxKind::Argument && isWaitArgument(up))) {
+            (upEntry.kind == SyntaxKind::Argument &&
+             (isWaitArgument(up) || isBorrowedArgument(up)))) {
             continue;
         }
 
@@ -414,6 +444,38 @@ void TypeChecker::CheckAcquireReturns() noexcept {
                        acquire
                            ? StringView("Return a type marked 'held: true', or remove 'acquire'.")
                            : StringView("Add 'acquire' to 'effects'."));
+    }
+}
+
+void TypeChecker::CheckHeldParameters() noexcept {
+    // 빌려 주는 것은 호출이 끝날 때까지다. 기다리는 함수는 그 사이 담은 변수가 끝날 수 있다(SD104).
+    const Compilation& c = compilation_;
+    for (uint32 id = 0; id < c.symbols_.Size() && binder_.error_ == ErrorCode::None; ++id) {
+        const Symbol& entry = c.symbols_[id];
+        if (entry.kind != SymbolKind::EngineFunction || entry.signature == NoSignature) {
+            continue;
+        }
+
+        const auto& schema = c.schemas_[entry.index];
+        const SchemaFunction& function = schema.schema.Functions()[entry.item];
+        if (!function.isAsync) {
+            continue;
+        }
+
+        const Signature& signature = c.signatures_[entry.signature];
+        for (uint32 index = 0; index < signature.parameterCount; ++index) {
+            if (!IsHeldType(c.signatureParameters_[signature.firstParameter + index])) {
+                continue;
+            }
+
+            binder_.Report(DiagnosticCode::InvalidBindingSchema, schema.source, function.span,
+                           "An async function cannot take a held resource.",
+                           "The variable that holds the resource could end while the function "
+                           "waits.",
+                           "Make the function a member of the held type, or start the work without "
+                           "waiting.");
+            break;
+        }
     }
 }
 

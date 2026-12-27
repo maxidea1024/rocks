@@ -22,7 +22,9 @@ enum class MeshColorFormat : uint8 {
 // built를 쿠킹 LOD 배치로 바꾼다: 위치 Float3 → tangent 기저(Byte4Snorm,
 // useHighPrecisionTangentBasis면 Short4Snorm — 정점마다 (tangent xyz, 1), (법선 xyz, 쌍법선 부호))
 // → UV 채널 쌍(Half4·Float4, useFullPrecisionUVs면 Float, 홀수 마지막은 Half2·Float2) → 색(8비트
-// sRGB, 원본에 색이 없거나 모두 흰색이면 없음) → index(정점 수 ≤ MeshIndex16MaxVertices면 16비트).
+// sRGB, 원본에 색이 없거나 모두 흰색이면 없음) → index(정점 수 ≤ MeshIndex16MaxVertices면 16비트)
+// → 섹션마다 앞에서부터 MeshClusterTriangles개씩 묶은 삼각형 상자(묶음이 좁게 모이려면 먼저
+// OrderStaticMeshClusters를 부른다).
 // 각 시작은 16 byte 정렬이고 사이는 0이다. sections는 섹션 번호마다의 유효 섹션 정보(짧으면
 // 나머지는 MeshSectionInfo 기본값 — materialIndex는 늘 built의 값을 쓴다)이고 쿠킹 섹션의 플래그
 // 다섯을 채운다.

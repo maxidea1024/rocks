@@ -41,6 +41,13 @@ struct ScriptLifecycleEntry;
 inline constexpr uint32 ScriptMaxSpawnsPerFragment = 1024;
 inline constexpr uint32 ScriptMaxSpawnsPerStage = 8192;
 
+// runtime이 게임을 돌리지 않는 자리에 묶였는지다(ScriptRuntime::SetEditMode).
+enum class ScriptEditMode : uint8 {
+    None,    // 게임·Tryout World — 스크립트가 돈다
+    World,   // 레벨 편집 World — EditorScriptScope 안의 재정의 호출만 돈다
+    Detached // 쿠킹·복제·prefab 펼치기의 임시 Registry — 등록과 생성 초기화만 한다
+};
+
 // 한 스레드의 동기 스크립트 진입(C++ 가상 함수의 Sparks 재정의 호출) 깊이 상한이다(Docs/Design/
 // ScriptRuntime/44-EI10d.ko.md 33.10절 d-D9 — VM의 VmMaxNestedEntries와 같은 값, 다른 session으로
 // 가는 진입도 센다). 넘는 호출은 C++ 구현으로 간다(CapacityExceeded — Error 로그 한 번).
@@ -231,7 +238,8 @@ public:
     //   if (!scope) { return sparks::VmFaultKind::BudgetExceeded; }  // 상한(원인 Error 로그)
     //   auto actor = world.SpawnActor(type);
     //   static_cast<void>(runtime.EndSpawnScope(scope.Value()));
-    // 오류: 실행 중이 아니면(host 호출 밖) WrongContext, 깊이(sparks::VmMaxSpawnNesting)·생성 수
+    // 오류: 실행 중이 아니면(host 호출 밖) WrongContext, 편집 모드면 WrongContext(원인 Error 로그 —
+    // 레벨 구성은 에디터의 편집 기록을 거친다), 깊이(sparks::VmMaxSpawnNesting)·생성 수
     // 상한을 넘으면 CapacityExceeded(원인 Error 로그).
     Result<uint64> BeginSpawnScope() noexcept;
 
@@ -777,12 +785,22 @@ public:
     // (ScriptSession)이 runtime을 만들 때와 다시 묶을 때 World 종류로 정한다(32.106절). 클래스의
     // hook 표지(Tick 계열 포함)는 바꾸지 않는다 — 형은 다시 묶기(travel)를 넘어 남으므로 모드마다
     // 줄일 수 없고, 편집 World의 진입은 Done만 돌려준다.
-    void SetEditMode(bool editing) noexcept {
-        editMode_ = editing;
+    //
+    // 켜져 있으면 VM 밖에서 온 재정의 호출은 C++ 구현이 돈다. 레벨 편집 World(World)는 에디터가
+    // EditorScriptScope를 연 동안만 받고, 임시 Registry(Detached)는 받지 않는다(55장 55.3절).
+    // 스크립트의 spawn은 거부하고, session의 시계를 멈춘다(VmSession::SetClockStopped).
+    void SetEditMode(ScriptEditMode mode) noexcept {
+        editMode_ = mode;
+        session_.SetClockStopped(EditMode());
+    }
+
+    // SetEditMode로 정한 값이다.
+    ScriptEditMode CurrentEditMode() const noexcept {
+        return editMode_;
     }
 
     bool EditMode() const noexcept {
-        return editMode_;
+        return editMode_ != ScriptEditMode::None;
     }
 
     // R3 reload의 재생성 처리기다(30장 32.40절 c4-D4·32.42절 c4b-D4 — ScriptRegeneration.h).
@@ -1245,7 +1263,7 @@ private:
     // 열린 spawn 범위 수와 생성 수(조각 — 조각 끝에 0, 단계 — 단계를 열 때 0)다(29.18절 b-D6).
     uint32 spawnScopes_ = 0;
     // 편집 모드다(SetEditMode — f3-D10).
-    bool editMode_ = false;
+    ScriptEditMode editMode_ = ScriptEditMode::None;
     uint32 fragmentSpawns_ = 0;
     uint32 stageSpawns_ = 0;
     struct StageKey {

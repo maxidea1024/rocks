@@ -41,7 +41,7 @@ ROCKS_PLUME_API Result<void> PlumeCopyPort(ObjectRegistry& registry,
 //
 // 사용 예:
 //   const PlumePortCopySource from{assets, assets.OwnerAccess(), systemPort};
-//   const PlumePortCopyTarget to{world.Objects(), world.Access(), copy};
+//   const PlumePortCopyTarget to{world.Objects(), world.Access(), copy, nullptr};
 //   if (auto copied = PlumeCopyPort(from, to); !copied) {
 //       return copied;
 //   }

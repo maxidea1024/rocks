@@ -15,8 +15,8 @@ struct RadiaProbeSettings {
     // (AdaptiveProbeAllocationFraction).
     bool adaptive = true;
     float adaptiveFraction = 0.5f;
-    // 기여가 큰 쪽으로 광선을 모은다(ImportanceSample). 평균이 1인 확률이 minTracePdf보다 작은 칸은
-    // 쏘지 않는다(ImportanceSample.MinPDFToTrace).
+    // 기여가 큰 쪽으로 광선을 모은다(ImportanceSample). 확률(표면이 받는 비율 × 지난 밝기 ÷ 평균
+    // 밝기)이 minTracePdf보다 작은 칸은 쏘지 않는다(ImportanceSample.MinPDFToTrace).
     bool importanceSampling = true;
     float minTracePdf = 0.1f;
     // 광선을 먼저 화면의 깊이로 추적한다(ScreenTraces). 걸음 수의 상한과, 물체의 두께·지난 깊이와의

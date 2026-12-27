@@ -502,6 +502,16 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "Port parameter {Name} is part of a binding cycle",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::PortUserParameterNotAllowed:
+        return Loc("Plume.Compile.PortUserParameterNotAllowed",
+                   "User parameter {Name} has a port type that cannot be a user parameter",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortNamespaceNotAllowed:
+        return Loc("Plume.Compile.PortNamespaceNotAllowed",
+                   "Port parameter {Name} has a port type that cannot be in the System namespace",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
     return Optional<TextLiteral>();

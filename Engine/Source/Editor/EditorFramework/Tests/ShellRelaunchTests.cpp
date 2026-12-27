@@ -1,6 +1,7 @@
 #include "../Private/Shell/ShellProjectSwitch.h"
 #include "../Private/Shell/ShellRelaunch.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Path.h>
 #include <TestSupport/Test.h>
