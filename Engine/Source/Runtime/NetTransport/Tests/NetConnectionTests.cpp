@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetTestFixtures/NetConnectionBed.h>
@@ -221,6 +222,42 @@ TEST(NetConnection_SurvivesABadNetwork) {
     CHECK(server->Stats().Total(StatPacketDuplicate) > 0);
     CHECK(server->Stats().Total(StatConnViolations) == 0);
     CHECK(server->Rtt().SmoothedNs() > 400 * Millisecond);
+}
+
+// 열린 뒤에 지연이 손실 시한보다 길어진다(회선이 바뀌거나 대기열이 찼다). 모두 손실로 보는 것은
+// 잠깐이고 곧 새 지연에 맞춘다.
+TEST(NetConnection_AdaptsWhenTheDelayGrows) {
+    for (const float delayMs : {60.0F, 150.0F, 400.0F}) {
+        Pair pair;
+        REQUIRE(pair.Open());
+        pair.bed.Run(3 * TicksPerSecond);
+        NetSimulationConditions conditions;
+        conditions.delayMs = delayMs;
+        pair.bed.Client(0).Simulator()->SetConditions(conditions);
+        pair.client.sendRemaining = 6 * TicksPerSecond;
+        pair.server.sendRemaining = 6 * TicksPerSecond;
+        // 표본 몇 개면 된다. 그 뒤에는 잃은 것이 없다.
+        pair.bed.Run(3 * TicksPerSecond);
+        const uint32 clientLost = pair.client.lost;
+        const uint32 serverLost = pair.server.lost;
+        pair.bed.Run(5 * TicksPerSecond);
+        CHECK((pair.client.written == 6 * TicksPerSecond &&
+               pair.client.delivered + pair.client.lost == pair.client.written));
+        CHECK((pair.client.lost == clientLost && pair.server.lost == serverLost));
+        // 왕복 하나와 표본 몇 개가 오는 동안 보낸 것까지다.
+        const uint32 round = static_cast<uint32>(delayMs * 2.0F * TicksPerSecond / 1000.0F);
+        CHECK((clientLost <= round + 15 && serverLost <= round + 15));
+        const uint64 rtt = pair.bed.ClientConnection(0)->Rtt().SmoothedNs();
+        CHECK(rtt > static_cast<uint64>(delayMs * 1.8F) * Millisecond);
+        // 두 쪽이 자기 tick에만 받고 보내므로 방향마다 tick 두 개까지 더 걸린다.
+        CHECK(rtt < static_cast<uint64>(delayMs * 2.0F + 70.0F) * Millisecond);
+
+        // 다시 짧아져도 잃지 않는다.
+        pair.bed.Client(0).Simulator()->SetConditions({});
+        pair.client.sendRemaining = TicksPerSecond;
+        pair.bed.Run(3 * TicksPerSecond);
+        CHECK((pair.client.lost <= clientLost + round && pair.client.closed == 0));
+    }
 }
 
 TEST(NetConnection_SameSeedGivesTheSameResult) {

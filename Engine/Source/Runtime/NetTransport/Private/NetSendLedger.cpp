@@ -131,16 +131,20 @@ void NetSendLedger::Confirm(uint64 number, NetAckResult& result, NetPacketFateSi
         return;
     }
 
+    if (slot->state == SlotState::Delivered) {
+        return;
+    }
+
+    if (slot->packet.hasAck) {
+        result.hasConfirmedAck = true;
+        result.confirmedAck = slot->packet.ackLargest;
+    }
+
     if (slot->state == SlotState::Lost) {
         // 손실로 보고 내용을 다시 보냈다. 한 번만 센다.
         slot->state = SlotState::Delivered;
-        ++result.unknownCount;
-    } else if (slot->state == SlotState::InFlight) {
-        if (slot->packet.hasAck) {
-            result.hasConfirmedAck = true;
-            result.confirmedAck = slot->packet.ackLargest;
-        }
-
+        result.unknownCount += slot->packet.eliciting ? 1 : 0;
+    } else {
         Resolve(*slot, true, sink);
     }
 }
@@ -166,7 +170,7 @@ NetAckResult NetSendLedger::ProcessAck(const NetAckFrame& frame, uint64 nextNumb
     }
 
     const Slot* newest = Find(largest);
-    if (newest != nullptr && newest->state == SlotState::InFlight && newest->packet.eliciting) {
+    if (newest != nullptr && newest->state != SlotState::Delivered && newest->packet.eliciting) {
         result.hasRttSample = true;
         result.largestSentNs = newest->packet.sentNs;
     }
