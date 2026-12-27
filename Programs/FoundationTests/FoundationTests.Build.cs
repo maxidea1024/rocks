@@ -691,7 +691,8 @@ public abstract class TestsModule : ModuleRules
         // them in a world with the script runtime and script world test support.
         // The sparse volume texture test imports OpenVDB files into an editor package, cooks it and streams it through the render cache
         // (Docs/Design/Renderer section 48.11; TextureTools and AssetDatabase test headers, VdbCodec test file writer).
-        ["WorldIntegration"] = ["AssetDatabase", "AssetTestFixtures", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec"]
+        // The spline mesh tests compare the component values with the renderer formulas and the navigation export (Docs/Design/Renderer chapter 56).
+        ["WorldIntegration"] = ["AssetDatabase", "AssetTestFixtures", "Navigation", "Physics", "Renderer", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec"]
     };
 
     // Modules whose private headers (test access headers) the tests of a module include (Docs/Design/BuildTargets section 3.5 BS1b). Each entry is
@@ -742,6 +743,7 @@ public abstract class TestsModule : ModuleRules
         ["WorldIntegration"] = ["AssetRuntime"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
         ["Terrain"] = ["AssetRuntime"],
+        ["TerrainTools"] = ["AssetRuntime"],
         ["StaticLightingCook"] = ["AssetRuntime"],
         ["GameFeatures"] = ["AssetRuntime"],
         ["GameFeaturesCook"] = ["AssetRuntime"],
