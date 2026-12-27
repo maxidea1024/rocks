@@ -74,6 +74,7 @@ class NetRpcSink {
     virtual RpcRoute Route(ObjectHandle object, uint32 rpc) noexcept = 0;
     virtual void Submit(ObjectHandle object, uint32 rpc, Span<const void* const> arguments) noexcept = 0;
     virtual void Fail(ObjectHandle object, uint32 rpc, ErrorCode error) noexcept = 0; // 인자를 만들지 못했다
+    virtual uint64 ServerTick() const noexcept = 0; // 로컬로 도는 호출의 문맥에 적을 지금 tick
 };
 ```
 
@@ -93,7 +94,7 @@ class NetRpcSink {
 - 끝나는 객체: 서버의 `OwnerClient`·`AllClients`는 `OnDestroy`가 끝날 때까지 받는다(8.15절의 "파괴와 함께"). 마지막 말을 부르기 가장 자연스러운 자리다. 지금은 `Ending` 알림에서 등록을 푸는데 `Ending`은 `OnDisable`·`OnDestroy`보다 앞이다. World에 끝 hook이 모두 돈 뒤의 알림 `ActorNoticeKind::Ended`를 더하고 보통 파괴의 등록 해제와 소유 트리의 정리를 거기로 옮긴다. 그사이에는 송신이 없으므로 끝나는 동안 쓴 값이 새로 나가지는 않는다. `Ended`의 자리는 Actor의 `OnDestroy` 뒤, component를 놓고 기록을 지우기 앞이다. 중간에 Actor의 기록이 없어져 일찍 돌아가는 길에서도 `Ending`을 알렸으면 꼭 알린다. 빠지면 등록이 샌다.
 - 재생성 처리와 "없어졌다고 알릴지"의 판정(`NoteGone`)은 `Ending`에 남는다. 재생성은 그때의 값을 담아 보내므로 늦추면 끝 hook이 쓴 값이 나가고, 판정은 끝 hook이 복제를 끄기 전의 상태로 해야 한다.
 - 레벨을 내릴 때는 레벨의 등록을 Actor의 파괴보다 먼저 푼다. 이때 `OnDestroy`에서 부른 것은 버리고 세기만 한다(`with_level`). 클라이언트도 그 레벨을 내린다. 소유자가 먼저 없어진 객체의 `OwnerClient`는 `no_owner`다. 언리얼도 소유자가 없으면 보내지 않는다. 마지막 말은 소유자의 RPC로 한다.
--  component를 하나만 없앨 때는 지금처럼 `ComponentRemoving`이다. 그 component의 `OnDestroy`에서 부른 것은 버리고 경고한다. Actor가 남아 있으므로 Actor의 RPC로 부르면 된다. 클라이언트의 `Server`는 파괴를 요청한 뒤로 버린다.
+- component를 하나만 없앨 때는 지금처럼 `ComponentRemoving`이다. 그 component의 `OnDestroy`에서 부른 것은 버리고 경고한다. Actor가 남아 있으므로 Actor의 RPC로 부르면 된다. 클라이언트의 `Server`는 파괴를 요청한 뒤로 버린다.
 - 클라이언트의 연결이 닫혔거나 닫는 중이면 World와 받는 쪽이 아직 있어도 버린다(`disconnected`). 흐름에 쌓지 않는다.
 - 다른 스레드에서 부르면 Fatal이다. 복제 필드를 쓰는 것과 같은 규칙이다.
 - 버릴 때의 경고는 (RPC, 까닭)마다 처음 한 번과 그 뒤 10 s에 한 번이고 그사이의 수를 적는다. 출시 빌드도 센다.
@@ -107,7 +108,7 @@ class NetRpcSink {
 | `Caller()` | 보낸 접속자의 `Player`. 클라이언트에서 도는 RPC면 null | `Server` RPC면 그 객체의 소유 플레이어(없으면 null) |
 | `ConnectionId()` | `net.conn`에 보이는 번호(`NetPlayer::ConnectionId`) | 0 |
 | `IsFromNetwork()` | 참 | 거짓 |
-| `ServerTick()` | 서버가 받은 tick(pause면 멈춘 tick) | 지금 tick |
+| `ServerTick()` | 서버가 받은 tick(pause면 멈춘 tick) | 그 끝의 지금 tick(`NetRpcSink::ServerTick`). 세션이 없으면(단독 실행) 0 = 없음 |
 
 - `RpcContext::Current()`는 도는 RPC가 없으면 null이다. 겹쳐 부르면 가장 안쪽의 것이고 본문이 끝나면 바깥 것으로 돌아온다. 네트워크로 온 본문이 다른 `Send…`를 불러 바로 돌면, 안쪽에서는 `IsFromNetwork()`가 거짓이다.
 - RPC 함수를 직접 부르면 보통의 C++ 호출이라 문맥이 바뀌지 않는다.
@@ -128,7 +129,7 @@ class NetRpcSink {
 
 **회차.** 객체는 같은 번호와 generation으로 범위를 드나들 수 있다(6.6절). 서버는 파괴의 도착을 기다리지 않고 다시 만들기를 보내므로, 받는 쪽이 객체를 새로 만들었는지 있던 것에 이어 썼는지 서버가 모른다. 순번을 0에서 시작하면 뒤의 경우에 새 RPC가 "이미 받은 것"으로 버려지고, 이어 가면 앞의 경우에 끝없이 기다린다. 그래서 흐름에 회차(8 bit)를 둔다.
 
-- 서버가 연결마다의 객체 기록에 갖는다. 기록은 지금 16 byte이고 `epochsUsed`(16까지)와 `state`에 남는 bit가 있으므로 자리를 다시 나눠 크기를 지킨다. 만들기를 시작할 때와 레벨의 번호가 이어질 때 흐름을 처음으로 돌리고(순번 0) 회차를 1 올린다. 지금 회차를 실은 레코드를 한 번도 보내지 않았으면 회차만 그대로 둔다. 이것은 따로 둔 bit로 안다. `everSent`는 다시 만들기를 시작할 때 꺼지지 않으므로 쓸 수 없다. 범위의 끝을 드나드는 것만으로 한 바퀴 돌지 않게 한다. 소유가 바뀌어 처음부터 다시 보낼 때는 올리지 않는다.
+- 서버가 연결마다의 객체 기록에 갖는다. 기록은 지금 16 byte이고 `epochsUsed`(16까지)와 `state`에 남는 bit가 있으므로 자리를 다시 나눠 크기를 지킨다. 만들기를 시작할 때와 레벨의 번호가 이어질 때 흐름을 처음으로 돌리고(순번 0) 회차를 1 올린다. 지금 회차를 실은 레코드를 한 번도 보내지 않았으면 회차만 그대로 둔다. 범위의 끝을 드나드는 것만으로 한 바퀴 돌지 않게 하기 위해서다. 보냈는지는 따로 둔 bit로 안다. `everSent`는 다시 만들기를 시작할 때 꺼지지 않으므로 쓸 수 없다. 소유가 바뀌어 처음부터 다시 보낼 때는 올리지 않는다.
 - 생성 레코드와, 역할을 싣는 갱신 레코드(확정될 때까지 매번 실린다), RPC가 붙은 파괴 레코드가 싣는다. 받는 쪽은 회차가 갖고 있던 것과 다르면 두 방향의 흐름을 모두 처음으로 돌린다. 이미 차례가 되어 대기열에 든 것은 그대로 돈다. 도착을 확인해 준 것이다. 앞이 비어 붙잡고 있던 것과, 보내고 확정되지 않은 것은 버린다(`stale_epoch`).
 - 클라이언트 → 서버의 RPC와 큰 인자의 메시지는 회차를 싣는다. 지금 회차와 다르면 옛 객체의 것이므로 버리고 `stale_epoch`로 센다.
 
