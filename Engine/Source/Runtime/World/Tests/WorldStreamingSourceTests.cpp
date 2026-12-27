@@ -44,6 +44,16 @@ public:
         return owner;
     }
 
+    bool IsPlayerView() const noexcept override {
+        return player;
+    }
+
+    bool ReplacesPlayerViews() const noexcept override {
+        return replacesPlayers;
+    }
+
+    bool player = false;
+    bool replacesPlayers = false;
     ObjectHandle owner;
     ErrorCode failure = ErrorCode::None;
     // 있으면 모으는 중에 목록을 바꿔 보고 오류를 적는다.
@@ -116,6 +126,39 @@ TEST(WorldStreamingSource_CollectsInOrder) {
     CHECK(sources.Size() == 3 && sources[2].location.x == 2.0);
     CHECK(first.calls == 1 && second.calls == 2);
     REQUIRE(world.RemoveStreamingSourceProvider(second));
+}
+
+// 플레이어를 대신하는 제공자가 있는 동안 플레이어 제공자만 부르지 않는다(WSD22). 등록 순서는
+// 상관없고 모을 때마다 다시 묻는다.
+TEST(WorldStreamingSource_ReplacesPlayerViews) {
+    SourceFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    PointProvider player(1.0);
+    player.player = true;
+    PointProvider component(2.0);
+    PointProvider editor(3.0);
+    REQUIRE(world.AddStreamingSourceProvider(player));
+    REQUIRE(world.AddStreamingSourceProvider(component));
+    REQUIRE(world.AddStreamingSourceProvider(editor));
+    Array<StreamingSource> sources(fixture.allocator);
+    REQUIRE(world.CollectStreamingSources(sources));
+    CHECK(sources.Size() == 3);
+
+    editor.replacesPlayers = true;
+    sources.Clear();
+    REQUIRE(world.CollectStreamingSources(sources));
+    REQUIRE(sources.Size() == 2);
+    CHECK(sources[0].location.x == 2.0 && sources[1].location.x == 3.0);
+    CHECK(player.calls == 1);
+
+    editor.replacesPlayers = false;
+    sources.Clear();
+    REQUIRE(world.CollectStreamingSources(sources));
+    CHECK(sources.Size() == 3 && player.calls == 2);
+    REQUIRE(world.RemoveStreamingSourceProvider(player));
+    REQUIRE(world.RemoveStreamingSourceProvider(component));
+    REQUIRE(world.RemoveStreamingSourceProvider(editor));
 }
 
 TEST(WorldStreamingSource_RefusesChangesWhileCollecting) {

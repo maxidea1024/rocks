@@ -1061,6 +1061,10 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
         LogContextScope scope("World", world->Name());
         const char* stage = "Initialize";
         initialized = world->Initialize();
+        if (initialized && config_.hooks != nullptr) {
+            config_.hooks->OnWorldCreated(*this, *world);
+        }
+
         if (initialized && desc.beginPlay) {
             stage = "BeginPlay";
             initialized = world->BeginPlay();

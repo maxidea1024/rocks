@@ -169,6 +169,20 @@ public:
     virtual void EndFrame(Engine&) noexcept {
     }
 
+    // world를 만든 직후다(Docs/Design/EngineRuntime 16.11절 ERD254 — UE
+    // FWorldDelegates::OnPostWorldInitialization의 자리). World Subsystem이 모두 초기화되었고
+    // BeginPlay를 부르기 전이며 Actor와 플레이어는 아직 없다. 맵을 옮겨 만드는 World에도 온다.
+    // 호스트가 World마다 등록할 것을 여기서 등록한다. 초기화에 실패한 World에는 오지 않는다. 온 뒤
+    // BeginPlay가 실패하면 OnWorldEnding 없이 사라진다. world는 아직 엔진의 목록에 없으므로 이
+    // 안에서 DestroyWorld를 부르지 않는다.
+    //
+    // 사용 예(편집기 카메라 둘레의 셀을 읽는다):
+    //   void OnWorldCreated(Engine&, World& world) noexcept override {
+    //       (void)world.AddStreamingSourceProvider(cameraSource_);
+    //   }
+    virtual void OnWorldCreated(Engine&, World&) noexcept {
+    }
+
     // world를 끝내기 직전이다(Docs/Design/EngineRuntime 16.10절 ERD252 — UE
     // FWorldDelegates::OnWorldBeginTearDown의 자리). World와 Actor가 모두 살아 있고 EndPlay를
     // 부르기 전이다. World 객체를 쥔 호스트 쪽 재료(편집 문서, 화면)를 여기서 놓는다. 쥔 채 두면

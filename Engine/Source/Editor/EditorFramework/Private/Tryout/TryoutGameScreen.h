@@ -5,6 +5,7 @@
 #include "TryoutGameView.h"
 #include "TryoutMouseHint.h"
 #include "TryoutMouseLabel.h"
+#include "TryoutStreamingView.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -39,6 +40,8 @@ struct TryoutGameScreenArgs {
     // 게임 World를 보이는 에디터 패널의 소스다(null이면 없다 — 시험). World가 끝나기 전에 놓게
     // 한다.
     TryoutWorldSource* worlds = nullptr;
+    // StartEjected로 시작할 게임이다(54.6절 Simulate). 처음부터 편집 카메라 둘레의 셀을 읽는다.
+    bool startsEjected = false;
     TryoutGameInputArgs input{};
     TryoutGameUiArgs ui{};
     // 셰이퍼가 없으면 안내 글을 두지 않는다.
@@ -71,6 +74,8 @@ public:
     void PumpEvents(Engine& engine) noexcept override;
     // 게임 UI를 World보다 먼저 뗀다.
     void BeginShutdown(Engine& engine) noexcept override;
+    // 놓은 화면의 카메라를 World의 스트리밍 소스로 등록한다(STD397).
+    void OnWorldCreated(Engine& engine, World& world) noexcept override;
     // 에디터 패널이 끝나는 World를 놓게 한다(54.3절).
     void OnWorldEnding(Engine& engine, World& world) noexcept override;
 
@@ -105,7 +110,7 @@ public:
     // 계속 돌고 플레이어와 폰은 그대로다. 세션 밖에서 부른다. 오류: CanEject가 거짓이면 NotReady.
     Result<void> Eject() noexcept;
     // 처음부터 놓은 화면으로 시작한다(54.6절 Simulate): Eject와 같지만 카메라가 편집 카메라 자리에
-    // 남는다. 오류는 Eject와 같다.
+    // 남는다. 실패하면 플레이어 둘레의 셀을 읽는다. 오류는 Eject와 같다.
     Result<void> StartEjected() noexcept;
     // 놓은 화면이 지금 보는 자리다(TryoutViewports::EjectedViewPoint).
     Optional<TryoutViewPoint> EjectedViewPoint() const noexcept;
@@ -180,6 +185,7 @@ private:
     SharedPtr<TryoutMouseLabel> toolBarHint_;
     TryoutGameInput input_;
     TryoutGameUi ui_;
+    TryoutStreamingView streamingView_;
     SceneViewRegistration registration_;
     // view를 건 World다. 맵을 옮기면 새 World가 같은 주소를 쓸 수 있어 문맥 id도 함께 본다.
     World* world_ = nullptr;

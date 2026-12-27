@@ -238,7 +238,7 @@ public:
     void RequestPossessEject() noexcept;
     // 지금 놓거나 잡을 수 있는지다(레벨 viewport에서 돌고 스크립트가 멈춰 있지 않음).
     bool CanPossessEject() const noexcept;
-    // 놓은 조종을 지금 다시 잡을 수 있는지다. 이때는 Play 명령도 다시 잡는다(54.5절 8).
+    // 놓은 조종을 지금 다시 잡을 수 있는지다. 이때는 Play 명령도 다시 잡는다(54.5절 9).
     bool CanPossess() const noexcept {
         return CanPossessEject() && IsEjected();
     }

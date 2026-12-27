@@ -84,6 +84,10 @@ public:
         return Handle();
     }
 
+    bool IsPlayerView() const noexcept override {
+        return true;
+    }
+
     // 카메라가 갱신된 적이 있으면 카메라 시점, 아니면 보는 대상(없으면 조종 Pawn)의 눈 시점이다.
     bool PlayerViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept override;
 

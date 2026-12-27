@@ -25,7 +25,8 @@ TryoutGameScreen::TryoutGameScreen(Allocator& allocator, const TryoutGameScreenA
     : allocator_(allocator), args_(args),
       views_(args.views != nullptr ? args.views
                                    : (args.scenes != nullptr ? &args.scenes->Views() : nullptr)),
-      input_(allocator, args.input), ui_(args.ui), postLayers_(allocator) {
+      input_(allocator, args.input), ui_(args.ui),
+      streamingView_(args.viewports, args.startsEjected), postLayers_(allocator) {
 }
 
 TryoutGameScreen::~TryoutGameScreen() noexcept {
@@ -68,6 +69,15 @@ void TryoutGameScreen::BeginShutdown(Engine&) noexcept {
 
     ui_.Detach();
     input_.Detach();
+}
+
+void TryoutGameScreen::OnWorldCreated(Engine&, World& world) noexcept {
+    // 등록은 World와 함께 없어진다.
+    if (auto added = world.AddStreamingSourceProvider(streamingView_); !added) {
+        Log::Warning(LogEditorFramework,
+                     "The Tryout World '{World}' cannot stream around the ejected view ({Error})",
+                     world.Name(), ErrorCodeName(added.Error()));
+    }
 }
 
 void TryoutGameScreen::OnWorldEnding(Engine&, World& world) noexcept {
@@ -200,7 +210,9 @@ Result<void> TryoutGameScreen::Eject() noexcept {
 }
 
 Result<void> TryoutGameScreen::StartEjected() noexcept {
-    return EjectAt({});
+    auto ejected = EjectAt({});
+    streamingView_.FinishStart();
+    return ejected;
 }
 
 Result<void> TryoutGameScreen::EjectAt(const Optional<TryoutViewPoint>& point) noexcept {

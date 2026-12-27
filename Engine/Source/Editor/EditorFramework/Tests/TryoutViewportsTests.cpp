@@ -56,8 +56,7 @@ public:
     }
 
     editor::TryoutViewPoint EjectedViewPoint() const noexcept override {
-        CHECK(ejected);
-        return {.location = Vec3d(7.0, 8.0, 9.0)};
+        return {.location = viewed};
     }
 
     void AdjustTryoutView(render::ViewDesc& view) noexcept override {
@@ -75,6 +74,8 @@ public:
     bool ejects = true;
     bool ejected = false;
     Optional<editor::TryoutViewPoint> point;
+    // 편집 카메라의 자리다.
+    Vec3d viewed{7.0, 8.0, 9.0};
 };
 
 SharedPtr<ui::Element> MakeView(Allocator& allocator) noexcept {
@@ -232,6 +233,35 @@ TEST(TryoutViewports_EjectsAndPossesses) {
         CHECK(slot.shown == view && !slot.ejected);
         viewports.Hide();
         viewports.Remove(slot);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 놓은 화면으로 시작할 자리다(54.6절): 화면을 보이기 전에는 지금 자리, 보인 뒤에는 그 자리의 편집
+// 카메라다.
+TEST(TryoutViewports_KnowsWhereAnEjectedStartLooks) {
+    SystemAllocator allocator;
+    {
+        TryoutViewports viewports(allocator);
+        CHECK(!viewports.StartingViewPoint().HasValue());
+        RecordingSlot first;
+        RecordingSlot second;
+        second.viewed = Vec3d(1.0, 2.0, 3.0);
+        REQUIRE(viewports.Add(first));
+        REQUIRE(viewports.Add(second));
+        REQUIRE(viewports.StartingViewPoint().HasValue());
+        CHECK(viewports.StartingViewPoint()->location == first.viewed);
+        viewports.SetCurrent(second);
+        CHECK(viewports.StartingViewPoint()->location == second.viewed);
+        viewports.Show(MakeView(allocator));
+        viewports.SetCurrent(first);
+        CHECK(viewports.StartingViewPoint()->location == second.viewed);
+        CHECK(!viewports.EjectedViewPoint().HasValue());
+        viewports.Hide();
+        CHECK(viewports.StartingViewPoint()->location == first.viewed);
+        viewports.Remove(first);
+        viewports.Remove(second);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

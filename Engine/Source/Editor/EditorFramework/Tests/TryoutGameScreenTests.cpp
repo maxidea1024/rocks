@@ -2,6 +2,7 @@
 #include "../Private/Tryout/TryoutGameScreen.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <Gameplay/Controller.generated.h>
@@ -12,6 +13,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <TestSupport/Test.h>
+#include <World/Streaming/StreamingSource.h>
 #include <World/World.h>
 
 // Tryout 게임 화면 시험이다(Docs/Design/RocksStrata 53.3절): 세션의 게임 World에 view를 걸고
@@ -39,6 +41,40 @@ World* CurrentWorldOf(TryoutSession& session) noexcept {
     (void)session.Client()->WithInstance(
         [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
     return world;
+}
+
+// 지금 게임 World가 모으는 스트리밍 소스가 누구의 것인지다.
+struct StreamedViews {
+    int ejected = 0;
+    int players = 0;
+};
+
+StreamedViews StreamedViewsOf(Allocator& allocator, TryoutSession& session) noexcept {
+    StreamedViews views;
+    World* const world = CurrentWorldOf(session);
+    CHECK(world != nullptr);
+    Array<StreamingSource> sources(allocator);
+    if (world == nullptr || !world->CollectStreamingSources(sources)) {
+        CHECK(false);
+        return views;
+    }
+
+    for (const StreamingSource& source : sources) {
+        if (!source.owner.IsNull()) {
+            ++views.players;
+            continue;
+        }
+
+        ++views.ejected;
+        // 자리의 카메라다(EjectingSlot::EjectedViewPoint).
+        CHECK(source.location == Vec3d(1.0, 2.0, 3.0));
+        const Vec3d forward = source.rotation.RotateVector(Vec3d(1.0, 0.0, 0.0));
+        CHECK(Dot(forward, Rotator<double>(0.0, 45.0, 0.0).Vector()) > 0.9999);
+        CHECK(source.targetState == StreamingSourceTargetState::Activated);
+        CHECK(!source.blockOnSlowLoading);
+    }
+
+    return views;
 }
 
 // 게임이 받은 첫 플레이어의 시점이다(없으면 빈 값).
@@ -329,6 +365,108 @@ TEST(TryoutGameScreen_StartsEjectedWithASpectator) {
     }
 
     viewports.Remove(slot);
+}
+
+// 놓은 동안에는 그 카메라 둘레의 셀을 읽고, 잡은 동안에는 플레이어 둘레의 셀을 읽는다(STD397). 놓은
+// 채 맵을 옮겨도 이어진다.
+TEST(TryoutGameScreen_StreamsAroundTheEjectedView) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    SceneViewRegistry views(env.allocator);
+    TryoutViewports viewports(env.allocator);
+    EjectingSlot slot;
+    REQUIRE(viewports.Add(slot));
+    {
+        TryoutGameScreen screen(env.allocator, {.views = &views, .viewports = &viewports});
+        TryoutSession session(env.allocator);
+        TryoutStartArgs args = SessionArgs(GameScreenSessionId + 4);
+        args.hooks = &screen;
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(scene.Copy(body));
+        REQUIRE(session.Start(Move(args), Move(body)));
+        REQUIRE(screen.Open(*session.Client()));
+        REQUIRE(session.Step());
+        screen.Update(*session.Client());
+        StreamedViews seen = StreamedViewsOf(env.allocator, session);
+        CHECK(seen.ejected == 0 && seen.players == 1);
+
+        REQUIRE(screen.Eject());
+        seen = StreamedViewsOf(env.allocator, session);
+        CHECK(seen.ejected == 1 && seen.players == 0);
+        World* const before = CurrentWorldOf(session);
+        const ContextId beforeContext = before->Access().context;
+        auto opened = session.Client()->WithInstance([](GameInstance& instance) noexcept {
+            MapDesc next;
+            next.name = "Next";
+            return instance.OpenWorld(next);
+        });
+        REQUIRE(opened);
+        REQUIRE(session.Step());
+        REQUIRE(CurrentWorldOf(session) != nullptr);
+        CHECK(CurrentWorldOf(session)->Access().context != beforeContext);
+        seen = StreamedViewsOf(env.allocator, session);
+        CHECK(seen.ejected == 1 && seen.players == 0);
+
+        screen.Possess();
+        seen = StreamedViewsOf(env.allocator, session);
+        CHECK(seen.ejected == 0 && seen.players == 1);
+        screen.Close();
+        session.RequestStop();
+        REQUIRE(session.Step());
+    }
+
+    viewports.Remove(slot);
+}
+
+// Simulate는 화면을 놓기 전, 시작할 때부터 편집 카메라 둘레의 셀을 읽는다(54.6절 7). 놓지 못하면
+// 플레이어의 소스로 돌아간다. 구경하는 플레이어는 폰이 없어 낼 것이 없다.
+TEST(TryoutGameScreen_StreamsAroundTheEditorCameraFromTheStart) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    for (const bool opens : {true, false}) {
+        SceneViewRegistry views(env.allocator);
+        TryoutViewports viewports(env.allocator);
+        EjectingSlot slot;
+        REQUIRE(viewports.Add(slot));
+        {
+            TryoutGameScreen screen(
+                env.allocator, {.views = &views, .viewports = &viewports, .startsEjected = true});
+            TryoutSession session(env.allocator);
+            TryoutStartArgs args = SessionArgs(GameScreenSessionId + (opens ? 5 : 6));
+            args.hooks = &screen;
+            args.game.defaultMap.options = "?SpectatorOnly=1";
+            TryoutLevelBody body(env.allocator);
+            REQUIRE(scene.Copy(body));
+            REQUIRE(session.Start(Move(args), Move(body)));
+            StreamedViews seen = StreamedViewsOf(env.allocator, session);
+            CHECK(seen.ejected == 1 && seen.players == 0);
+            if (opens) {
+                REQUIRE(screen.Open(*session.Client()));
+            }
+
+            REQUIRE(session.Step());
+            screen.Update(*session.Client());
+            // 화면을 열지 않았으면 놓을 수 없다.
+            CHECK(screen.StartEjected().IsOk() == opens);
+            seen = StreamedViewsOf(env.allocator, session);
+            CHECK(seen.ejected == (opens ? 1 : 0) && seen.players == 0);
+            screen.Close();
+            session.RequestStop();
+            REQUIRE(session.Step());
+        }
+
+        viewports.Remove(slot);
+    }
 }
 
 } // namespace tryout_game_screen_tests_file

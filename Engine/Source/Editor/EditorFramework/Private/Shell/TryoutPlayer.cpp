@@ -152,6 +152,7 @@ Result<void> TryoutPlayer::MakeGame(const TryoutPlayerStart& start) noexcept {
 Result<void> TryoutPlayer::MakeScreen(TryoutPlayerStart& start) noexcept {
     TryoutGameScreenArgs& args = start.screen;
     args.worlds = &world_;
+    args.startsEjected = start.simulate;
     args.input = {.session = this, .commands = start.commands, .pollGamepads = true};
     if (start.newWindow != nullptr) {
         const Result<void> opened =

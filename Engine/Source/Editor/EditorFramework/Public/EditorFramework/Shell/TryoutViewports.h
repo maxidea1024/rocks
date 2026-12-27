@@ -53,7 +53,8 @@ public:
     virtual void EjectTryoutView(const Optional<TryoutViewPoint>&) noexcept {
     }
 
-    // 조종을 놓은 화면이 지금 보는 자리다(직교 보기면 회전은 0이다). 놓은 동안에만 부른다.
+    // 편집 화면의 카메라가 지금 보는 자리다(직교 보기면 회전은 0이다). 조종을 놓은 동안, 그리고
+    // Simulate가 화면을 놓기 전에 부른다.
     virtual TryoutViewPoint EjectedViewPoint() const noexcept {
         return {};
     }
@@ -128,6 +129,10 @@ public:
 
     // 조종을 놓은 화면이 지금 보는 자리다. 놓지 않았거나 화면을 보이는 자리가 없으면 비어 있다.
     Optional<TryoutViewPoint> EjectedViewPoint() const noexcept;
+
+    // 처음부터 놓은 화면으로 시작하면 보게 될 자리다(54.6절 Simulate — 지금 자리의 편집 카메라).
+    // 자리가 없으면 비어 있다.
+    Optional<TryoutViewPoint> StartingViewPoint() const noexcept;
 
     // 화면을 보이는 자리의 표시 값을 view에 넣는다(AdjustTryoutView). 보이지 않으면 무동작이다.
     void AdjustView(render::ViewDesc& view) const noexcept;

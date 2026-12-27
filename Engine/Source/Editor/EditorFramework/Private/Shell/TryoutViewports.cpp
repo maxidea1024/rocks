@@ -139,6 +139,12 @@ Optional<TryoutViewPoint> TryoutViewports::EjectedViewPoint() const noexcept {
     return shownIn_->EjectedViewPoint();
 }
 
+Optional<TryoutViewPoint> TryoutViewports::StartingViewPoint() const noexcept {
+    const TryoutViewportSlot* const slot = shownIn_ != nullptr ? shownIn_ : current_;
+    return slot != nullptr ? Optional<TryoutViewPoint>(slot->EjectedViewPoint())
+                           : Optional<TryoutViewPoint>();
+}
+
 void TryoutViewports::AdjustView(render::ViewDesc& view) const noexcept {
     if (shownIn_ != nullptr && !ejected_) {
         shownIn_->AdjustTryoutView(view);

@@ -1111,7 +1111,7 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
         mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, *worldSource_);
     }
 
-    // 창의 Undo는 Outliner가 보는 World로 간다. 이 화면이 다른 World를 보일 수 있다(54.5절 9).
+    // 창의 Undo는 Outliner가 보는 World로 간다. 이 화면이 다른 World를 보일 수 있다(54.5절 10).
     if (mapped) {
         mapped = MapLevelHistoryCommands(*list.Value(), *worldSource_);
     }

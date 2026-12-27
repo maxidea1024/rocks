@@ -180,6 +180,15 @@ public:
         Step("end");
     }
 
+    void OnWorldCreated(Engine& engine, World& world) noexcept override {
+        ++creations;
+        createdWorld = &world;
+        CHECK(world.State() == WorldState::Initialized);
+        for (usize index = 0; index < engine.WorldCount(); ++index) {
+            CHECK(engine.WorldAt(index) != &world);
+        }
+    }
+
     void OnWorldEnding(Engine& engine, World& world) noexcept override {
         ++endings;
         endingWorld = &world;
@@ -211,6 +220,8 @@ public:
     uint32 setups = 0;
     bool recordSetup = false;
     bool failSetup = false;
+    uint32 creations = 0;
+    const World* createdWorld = nullptr;
     uint32 endings = 0;
     const World* endingWorld = nullptr;
     bool endingPlaying = false;
@@ -1310,6 +1321,47 @@ public:
 };
 
 } // namespace
+
+// World를 만든 직후의 알림(16.11절 ERD254): 초기화한 뒤 BeginPlay 전에 World마다 한 번 온다.
+// 초기화하지 못한 World에는 오지 않는다.
+TEST(Engine_WorldCreatedComesBeforeBeginPlay) {
+    ResetSteps();
+    SystemAllocator allocator;
+    {
+        RecordingHooks hooks;
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.hooks = &hooks;
+        config.fixedFrameDeltaSeconds = 1.0 / 60.0;
+        config.registerTypes = &RegisterGameTypes;
+        Engine engine(allocator);
+        REQUIRE(engine.Initialize(config));
+        CHECK(hooks.creations == 0);
+        auto played = engine.CreateWorld(NamedWorld("Played"));
+        REQUIRE(played);
+        CHECK(hooks.creations == 1 && hooks.createdWorld == played.Value());
+        CHECK(played.Value()->State() == WorldState::Playing);
+
+        WorldCreateDesc waiting = NamedWorld("Waiting");
+        waiting.beginPlay = false;
+        auto waited = engine.CreateWorld(waiting);
+        REQUIRE(waited);
+        CHECK(hooks.creations == 2 && hooks.createdWorld == waited.Value());
+        CHECK(waited.Value()->State() == WorldState::Initialized);
+
+        const WorldSubsystemType failing[] = {
+            MakeSubsystemType<WorldSubsystem, FailingWorldSubsystem>("Failing")};
+        WorldCreateDesc broken = NamedWorld("Broken");
+        broken.subsystems = Span<const WorldSubsystemType>(failing);
+        CHECK(engine.CreateWorld(broken).Error() == ErrorCode::DependencyFailed);
+        CHECK(hooks.creations == 2);
+        REQUIRE(engine.RunFrame());
+        CHECK(hooks.creations == 2);
+        REQUIRE(engine.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
 
 TEST(EngineLog_EachInitializationStageFailureIsLoggedOnceWithItsStage) {
     ManualLogs logs;
