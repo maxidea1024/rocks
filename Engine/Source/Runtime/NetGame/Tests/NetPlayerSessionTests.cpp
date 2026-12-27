@@ -1,3 +1,4 @@
+#include "NetHostTextTestSupport.h"
 #include "NetPlayerTestSupport.h"
 #include "NetWorldSessionTestSupport.h"
 
@@ -161,11 +162,10 @@ ObjectHandle Regenerate(Lobby& lobby, ObjectHandle actor) noexcept {
 void BeginHere(PeerWorld& view) noexcept {
     const ObjectHandle mine = GameplayOf(view).ReceivedPlayerController();
     REQUIRE(!mine.IsNull());
-    CHECK(
-        view.client.world->With<PlayerController>(mine, [mine](PlayerController& value) noexcept {
-            value.SetPlayer(mine, nullptr, 0);
-            ReceivedPlayTestAccess::Begin(value);
-        }));
+    CHECK(view.client.world->With<PlayerController>(mine, [mine](PlayerController& value) noexcept {
+        value.SetPlayer(mine, nullptr, 0);
+        ReceivedPlayTestAccess::Begin(value);
+    }));
 }
 
 struct Facts {
@@ -218,7 +218,8 @@ TEST(NetPlayerSession_PlayersSeeEachOther) {
             CHECK((seen.name.View() == truth.name.View() && !seen.name.IsEmpty()));
             CHECK(!truth.account.IsEmpty());
             CHECK(seen.account.View() == (other == index ? truth.account.View() : StringView()));
-            const ObjectHandle body = lobby.Remote(view, PawnOf(lobby.Server(), controllers[other]));
+            const ObjectHandle body =
+                lobby.Remote(view, PawnOf(lobby.Server(), controllers[other]));
             REQUIRE(!body.IsNull());
             CHECK(PawnStateOf(here, body) == lobby.Remote(view, there));
         }
@@ -314,11 +315,10 @@ TEST(NetPlayerSession_ServerRegenerationsAreFollowed) {
             const Facts seen = FactsOf(here, lobby.Remote(view, StateOf(lobby.Server(), now)));
             CHECK((seen.id == before.id && seen.name.View() == before.name.View()));
             CHECK(seen.account.View() == before.account.View());
-            CHECK(Read<GameState>(here, GameplayOf(view).GameStateHandle(),
-                                  [](GameState& value) noexcept {
-                                      return value.HasBegunPlay() &&
-                                             value.PlayerStates().Size() == 1;
-                                  }));
+            CHECK(Read<GameState>(
+                here, GameplayOf(view).GameStateHandle(), [](GameState& value) noexcept {
+                    return value.HasBegunPlay() && value.PlayerStates().Size() == 1;
+                }));
             if (begun && target == 0) {
                 // f2에서는 NetHost가 새것을 잇는다.
                 BeginHere(view);
@@ -393,6 +393,84 @@ TEST(NetPlayerSession_TheMatchStartsOncePerGameState) {
     REQUIRE(game.Settle());
     game.Step();
     CHECK((started(here, game.Remote(third)) && calls(here, counter) == 1));
+}
+
+// 서버의 net.player는 접속자마다 넷을 적는다. 계정은 적지 않는다.
+TEST(NetPlayerSession_TheServerDescribesItsPlayers) {
+    PeerWorld views[] = {PeerWorld(PlayerSubsystems()), PeerWorld(PlayerSubsystems())};
+    Lobby lobby;
+    lobby.Join(0, 0, views[0]);
+    lobby.Join(1, 1, views[1]);
+    uint32 connections[2] = {};
+    for (uint32 index = 0; index < 2; ++index) {
+        lobby.table.WithNetPlayer(
+            index, [&](NetPlayer& player) noexcept { connections[index] = player.ConnectionId(); });
+    }
+
+    NetHost& host = lobby.table.Host();
+    StringBuilder<1024> text(NetAllocator());
+    REQUIRE(host.DescribePlayers(0, text));
+    CHECK((Has(text.View(), "\"One\", id ") && Has(text.View(), "\"Two\", id ")));
+    CHECK((Has(text.View(), ", number 1\n") && Has(text.View(), ", possessed 1 times\n")));
+    CHECK(Has(text.View(), ", 2 players, the server has begun play, started here\n"));
+    CHECK((!Has(text.View(), "acct-") && !Has(text.View(), "none")));
+
+    text.Clear();
+    REQUIRE(host.DescribePlayers(connections[1], text));
+    CHECK((!Has(text.View(), "\"One\"") && Has(text.View(), "\"Two\", id ")));
+    text.Clear();
+    REQUIRE(host.DescribePlayers(9999, text));
+    CHECK(Has(text.View(), "connection 9999 does not receive this world"));
+}
+
+// 클라이언트의 net.player는 어느 단계에서 멈췄는지 보인다.
+TEST(NetPlayerSession_TheClientDescribesItsPlayer) {
+    Joined game;
+    StringBuilder<1024> text(NetAllocator());
+    const auto describe = [&](uint32 connection = 0) noexcept {
+        text.Clear();
+        CHECK(game.table.Host().DescribePlayers(connection, text));
+        return text.View();
+    };
+    REQUIRE(game.table.Start());
+    CHECK(Has(describe(), "no replicated world is open"));
+    REQUIRE(game.table.Host().TryConnect(game.table.connect));
+    REQUIRE(game.RunUntil([&]() noexcept {
+        return game.table.Host().State() == NetHostState::Playing && game.world.link != 0;
+    }));
+    REQUIRE(game.Settle());
+    CHECK(Has(describe(), "this player\n  controller none\ngame state none\n"));
+    CHECK(Has(describe(3), "only the server knows about connections"));
+
+    World& there = *game.world.server.world;
+    auto controller = there.SpawnActor<PlayedController>();
+    auto pawn = there.SpawnActor<PlayedPawn>();
+    REQUIRE((controller && pawn));
+    CHECK(there.With<PlayerController>(controller.Value(), [&](PlayerController& value) noexcept {
+        value.SetRemotePlayer(controller.Value());
+        ReceivedPlayTestAccess::SetSerial(value, 4);
+        CHECK(value.Possess(pawn.Value()));
+    }));
+    const auto sync = [&]() noexcept {
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            game.Step();
+            game.world.server.replication->SyncPlayer(game.world.link, controller.Value(),
+                                                      pawn.Value());
+        }
+
+        CHECK(game.Settle());
+        game.Step();
+    };
+    sync();
+    const ObjectHandle body = game.Remote(pawn.Value());
+    REQUIRE((!body.IsNull() && !game.Remote(controller.Value()).IsNull()));
+    CHECK((Has(describe(), ", number 4\n") && Has(describe(), ", possessed 1 times\n")));
+    CHECK(Has(describe(), "  the player has not started here; the game knows no pawn\n"));
+    CHECK(!Has(describe(), "linked to"));
+
+    REQUIRE(game.table.Current()->DestroyActor(body));
+    game.Step();
+    CHECK(Has(describe(), "  linked to none, not to the pawn the server named\n"));
 }
 
 } // namespace rocks::net::test::net_player_session_tests_file

@@ -18,8 +18,8 @@ namespace {
 constexpr const char* TakeCalls[] = {"pawn.controller", "pawn.restart", "pawn.input",
                                      "controller.new", "controller.changed"};
 constexpr const char* ReleaseCalls[] = {"pawn.controller", "controller.new", "controller.changed"};
-constexpr const char* MoveCalls[] = {"pawn.controller", "controller.new", "controller.changed",
-                                     "pawn.controller", "pawn.restart",   "pawn.input",
+constexpr const char* MoveCalls[] = {"pawn.controller", "controller.new",    "controller.changed",
+                                     "pawn.controller", "pawn.restart",      "pawn.input",
                                      "controller.new",  "controller.changed"};
 // 같은 Pawn을 다시 잡으면 조종하는 Pawn이 바뀌었다는 알림은 놓을 때만 온다.
 constexpr const char* AgainCalls[] = {"pawn.controller", "controller.new", "controller.changed",
@@ -146,8 +146,8 @@ TEST(NetPossession_LinksInEveryArrivalOrder) {
                 }
 
                 CHECK(log.Is(TakeCalls));
-                REQUIRE((game.Server().DestroyActor(pawn) &&
-                         game.Server().DestroyActor(controller)));
+                REQUIRE(
+                    (game.Server().DestroyActor(pawn) && game.Server().DestroyActor(controller)));
                 game.Settle();
                 CHECK(game.Mine().IsNull());
             } while (NextOrder(order));
@@ -368,8 +368,8 @@ TEST(NetPossession_TheGameDestroysItsPawnHere) {
     PlayLog log(game.Client());
     REQUIRE(game.Client().DestroyActor(game.Remote(first)));
     REQUIRE(game.link.Step());
-    CHECK((log.Is(ReleaseCalls) && ControllerState::Inactive ==
-                                       PhaseOf(game.Client(), game.Mine())));
+    CHECK(
+        (log.Is(ReleaseCalls) && ControllerState::Inactive == PhaseOf(game.Client(), game.Mine())));
 
     // 다시 잡았다고 와도 이쪽에는 없는 Pawn이다.
     log.Clear();
@@ -592,7 +592,8 @@ TEST(NetPossession_HooksMayDestroyTheController) {
         CHECK((aim.hook == nullptr && log.Count("pawn.controller") == 2));
         const ObjectHandle body = game.Remote(pawn);
         REQUIRE(game.link.client.IsLive(body));
-        CHECK((ControllerOf(game.Client(), body).IsNull() && InputOf(game.Client(), body).IsNull()));
+        CHECK(
+            (ControllerOf(game.Client(), body).IsNull() && InputOf(game.Client(), body).IsNull()));
         CHECK(game.Mine().IsNull());
     }
 }

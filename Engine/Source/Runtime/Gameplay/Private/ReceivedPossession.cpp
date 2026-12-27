@@ -51,6 +51,10 @@ void PlayerController::SetPlayerSerial(uint32 serial) noexcept {
     ROCKS_NET_DIRTY(playerSerial_);
 }
 
+PlayerController::PossessionView PlayerController::ViewPossession() const noexcept {
+    return {playerSerial_, possessCount_, linkedPawn_, announcedPawn_, playerReady_ && HasPlayer()};
+}
+
 void PlayerController::BeginReplicatedPlay() noexcept {
     playerReady_ = true;
     LinkReplicated({});

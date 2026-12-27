@@ -378,15 +378,29 @@ void NetServerHost::WriteRoster(const Guid& key) noexcept {
     }
 }
 
+ObjectHandle NetServerHost::ControllerOf(const Entry& entry) const noexcept {
+    auto controller = rocks::detail::WithEngineObject<NetPlayer>(
+        shared_.engine->Objects(), entry.player.Handle(),
+        [](NetPlayer& player) noexcept { return player.PlayerControllerHandle(); });
+    return controller ? controller.Value() : ObjectHandle{};
+}
+
+ObjectHandle NetServerHost::ControllerOf(uint32 connectionId) const noexcept {
+    for (const Entry& entry : players_) {
+        if (entry.connectionId == connectionId) {
+            return ControllerOf(entry);
+        }
+    }
+
+    return {};
+}
+
 void NetServerHost::SyncPlayer(const Entry& entry) noexcept {
     if (entry.link == 0) {
         return;
     }
 
-    auto controller = rocks::detail::WithEngineObject<NetPlayer>(
-        shared_.engine->Objects(), entry.player.Handle(),
-        [](NetPlayer& player) noexcept { return player.PlayerControllerHandle(); });
-    const ObjectHandle owner = controller ? controller.Value() : ObjectHandle{};
+    const ObjectHandle owner = ControllerOf(entry);
     auto pawn = world_->With<PlayerController>(
         owner, [](PlayerController& value) noexcept { return value.PawnHandle(); });
     replication_->SyncPlayer(entry.link, owner, pawn ? pawn.Value() : ObjectHandle{});

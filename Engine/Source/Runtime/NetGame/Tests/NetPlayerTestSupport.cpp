@@ -152,9 +152,8 @@ ObjectHandle PlayerLink::LoginOther() noexcept {
     CHECK(made);
     const ObjectHandle spawned = made ? made.Value() : ObjectHandle{};
     // 접속한 사람 대신 자신을 적는다. 비어 있지만 않으면 된다.
-    CHECK(Server().With<PlayerController>(spawned, [spawned](PlayerController& value) noexcept {
-        value.SetRemotePlayer(spawned);
-    }));
+    CHECK(Server().With<PlayerController>(
+        spawned, [spawned](PlayerController& value) noexcept { value.SetRemotePlayer(spawned); }));
     return spawned;
 }
 

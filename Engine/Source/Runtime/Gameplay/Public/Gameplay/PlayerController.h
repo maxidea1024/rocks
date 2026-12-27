@@ -415,6 +415,21 @@ public:
         return isGameUiHidden_;
     }
 
+    // 받은 조종이 어디까지 이어졌는지다(net.player — Docs/Design/GameNetworking 6.65절). 서버에서는
+    // 번호와 횟수만 뜻이 있다.
+    struct PossessionView {
+        // 이 플레이어의 몇 번째 PlayerController인지(잇지 않았으면 0)와 조종한 횟수다.
+        uint32 serial = 0;
+        uint16 possessCount = 0;
+        // 연결해 둔 Pawn과, 게임에 조종한다고 알린 Pawn이다.
+        ObjectHandle linkedPawn;
+        ObjectHandle announcedPawn;
+        // 이쪽 사람과 이어져 조종을 알리는 중이다.
+        bool isPlaying = false;
+    };
+
+    PossessionView ViewPossession() const noexcept;
+
     // Player 연결을 끊는다(LocalPlayer 제거, 접속한 사람의 퇴장). 끊긴 PlayerController는 파괴될 때
     // Pawn도 지운다(UE PawnLeavingGame).
     void ClearPlayer() noexcept {

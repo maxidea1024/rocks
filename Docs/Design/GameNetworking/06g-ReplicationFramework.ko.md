@@ -103,6 +103,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - **같은 Pawn을 놓았다 다시 조종.** 두 송신 사이에 일어나면 `pawn`의 값은 그대로다. `possessCount`가 달라 놓기와 잡기가 한 번씩 온다. 그 사이에 여러 번 일어난 것은 하나로 보인다.
 - `Pawn`의 `playerState`는 Pawn이 스스로 `OnReplicated`에서 처리한다: PlayerState의 `pawn`(이쪽의 거꾸로 찾는 handle)을 자신으로 적는다. 옛 PlayerState의 것이 자신일 때만 비운다. 그래서 두 Pawn이 한 frame에 PlayerState를 주고받아도 알림의 순서와 상관없이 결과가 같다.
 - **역할.** 이 연결이 조종하는 Pawn은 `Controlling`, 아니면 `Observing`이다(6.14절). 역할은 소유에서 나오므로 `Controller::pawn`과 다른 frame에 바뀔 수 있다. 역할만 바뀌면 `OnRoleChanged`(6c장의 알림 7)만 부르고, 조종이 바뀌었다는 알림은 위에서만 한다. 둘을 하나로 묶으면 늦은 쪽을 기다리는 상태가 하나 더 생긴다.
+- **진단.** `net.player [연결]`이 PlayerController·PlayerState·Pawn을 한 줄씩, GameState를 한 줄로 적는다: 번호(`#n.g`)와 클래스, `playerSerial`, 이름과 `playerId`, 관전·봇·나감, `possessCount`, 서버의 시작과 이쪽의 시작. 서버는 접속자마다 적는다. 클라이언트는 자기 것을 적고, 받은 Pawn과 이어 둔 Pawn이 다른 것(이쪽에서 없앤 Pawn), 아직 `Player`와 잇지 않은 것, 이어 두었지만 게임에 알리지 않은 것을 그 아래에 적는다. 두 쪽의 글을 나란히 보면 어느 단계에서 멈췄는지 보인다. 계정 ID는 적지 않는다.
 
 ## 6.66 클라이언트의 시작
 

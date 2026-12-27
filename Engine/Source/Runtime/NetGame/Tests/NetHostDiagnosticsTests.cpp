@@ -415,7 +415,8 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
         CHECK(context.Sync());
         return console->text.View();
     };
-    for (const StringView line : {"net.object 1", "net.schemas", "net.top", "net.dump_state"}) {
+    for (const StringView line :
+         {"net.object 1", "net.schemas", "net.top", "net.dump_state", "net.player"}) {
         CHECK(Has(run(line), "no game is running"));
     }
 
@@ -445,6 +446,10 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
     CHECK(run("net.dump_state x").StartsWith("usage: net.dump_state"));
     CHECK(run("net.dump_state 99999999999").StartsWith("usage: net.dump_state"));
     CHECK(Has(run("net.dump_state 77"), "connection 77 does not receive"));
+    CHECK(run("net.player").StartsWith("game state #"));
+    CHECK(run("net.player x").StartsWith("usage: net.player"));
+    CHECK(run("net.player 99999999999").StartsWith("usage: net.player"));
+    CHECK(Has(run("net.player 77"), "connection 77 does not receive"));
 }
 
 } // namespace rocks::net::test::net_host_diagnostics_tests_file
