@@ -288,6 +288,33 @@ TEST(MeshPreviewState_MinimumLod) {
     state.OnChanged().Remove(handle.Value());
 }
 
+// 자동이 고른 LOD가 바뀌어도 섹션 표시를 남긴다. 그 LOD의 섹션을 누르면 자동 그대로이고, 다른 LOD의
+// 섹션을 강조하면 그 LOD로 고정한다.
+TEST(MeshPreviewState_AutoLod) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    uint32 changes = 0;
+    auto handle = state.OnChanged().TryAddLambda([&changes]() noexcept { ++changes; });
+    REQUIRE(handle);
+    const MeshSectionRef base{0, 1};
+    const MeshSectionRef distant{2, 1};
+    state.HighlightSection(base);
+    state.SetAutoLod(2);
+    CHECK(state.DrawnLod() == 2u && state.HighlightedSection() == base && changes == 1u);
+    state.PickSection(distant);
+    CHECK(state.Lod() == MeshPreviewState::AutoLod && state.HighlightedSection() == distant);
+    state.HighlightSection(base);
+    CHECK(state.Lod() == 0 && state.DrawnLod() == 0u && state.HighlightedSection() == base);
+
+    // 자동으로 돌아가면 마지막으로 고른 LOD를 그린다. 최소 LOD보다 낮지 않다.
+    state.SetLod(MeshPreviewState::AutoLod);
+    CHECK(state.DrawnLod() == 2u && !state.HighlightedSection().HasValue());
+    state.SetAutoLod(0);
+    state.SetMinimumLod(1);
+    CHECK(state.DrawnLod() == 1u);
+    state.OnChanged().Remove(handle.Value());
+}
+
 // viewport에서 누른 섹션의 강조는 슬롯 강조만 지우고 슬롯 격리와 같은 섹션의 격리는 남긴다.
 TEST(MeshPreviewState_PickKeepsIsolation) {
     SystemAllocator allocator;
@@ -364,9 +391,9 @@ TEST(MeshPreview_ShowsMeshAndFollowsLod) {
     CHECK(worlds.made == 2u);
 }
 
-// 스킨 메시가 그리는 LOD는 고른 LOD를 따르고, 자동으로 돌아오면 LOD 0이다(앞 LOD에 머물지 않는다).
+// 스킨 메시가 그리는 LOD는 고른 LOD를 따르고, 자동으로 돌아오면 화면 크기로 고른 LOD다.
 // skinning 결과도 그 LOD의 것이다.
-TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
+TEST(MeshPreview_SkeletalAutoFollowsScreenSize) {
     constexpr uint32 LodCount = 3;
     Scene scene;
     REQUIRE(scene.ready);
@@ -384,6 +411,11 @@ TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
         return drawn.HasValue() && drawn.Value() == expected;
     };
     CHECK(shows(MeshPreviewState::AutoLod, 0));
+    REQUIRE(SelectSkinnedLod(*worlds.last, 1));
+    CHECK(shows(MeshPreviewState::AutoLod, 1));
+    // 고정한 동안에는 화면 크기를 따르지 않는다.
+    CHECK(shows(2, 2));
+    REQUIRE(SelectSkinnedLod(*worlds.last, 0));
     CHECK(shows(2, 2));
     CHECK(shows(MeshPreviewState::AutoLod, 0));
     CHECK(shows(1, 1));
@@ -442,6 +474,7 @@ TEST(MeshPreview_HidesPaintedClothSections) {
     PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
     REQUIRE(bench.window && bench.window->Preview()->HasScene());
     REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 2));
+    REQUIRE(SelectSkinnedLod(*worlds.last, 0));
     auto* const render = worlds.last->GetSubsystem<RenderSceneSubsystem>();
     REQUIRE(render != nullptr);
     ObjectHandle component;

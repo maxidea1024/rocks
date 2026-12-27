@@ -63,6 +63,9 @@ constexpr rocks::AssetId OtherClipAsset{rocks::Guid{0x434c495000000000ull, 2}};
 constexpr rocks::AssetId ThirdClipAsset{rocks::Guid{0x434c495000000000ull, 3}};
 constexpr rocks::AssetId SkeletonAsset{rocks::Guid{0x534b454c00000000ull, 1}};
 constexpr rocks::AssetId OtherSkeletonAsset{rocks::Guid{0x534b454c00000000ull, 2}};
+// ReadWithLods가 주는 LOD 화면 크기 문턱이다. LOD 0이 1이고 LOD마다 절반이다.
+constexpr float FirstLodScreenSize = 1.0f;
+constexpr float LodHysteresis = 0.05f;
 constexpr int32 TooManyLods = static_cast<int32>(rocks::SkeletalMeshMaxLods);
 
 template <typename T>
@@ -303,7 +306,14 @@ struct SkinnedAssets {
 
         rocks::SkinnedMeshShared& shared = *made.Value();
         shared.skeleton = skeletonId;
+        float screenSize = FirstLodScreenSize;
         for (uint32 lod = 0; lod < lodCount; ++lod) {
+            if (!shared.lodThresholds.TryPushBack(
+                    rocks::SkinnedMeshLodThreshold{screenSize, LodHysteresis})) {
+                return {};
+            }
+
+            screenSize *= 0.5f;
             rocks::SkinnedMeshLodInfo info(allocator);
             const uint16 bones[] = {0, 1};
             if (!info.boneMap.TryAppend(rocks::Span<const uint16>(bones, 2)) ||

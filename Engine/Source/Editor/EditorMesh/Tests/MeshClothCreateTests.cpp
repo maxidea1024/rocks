@@ -196,13 +196,13 @@ TEST(MeshClothCreate_Cloth) {
     CHECK(!bench.Removed(0, 1));
 }
 
-// 만들지 못하면 메시도 기록도 그대로이고 알림 하나가 뜬다: 원본 없는 LOD, 없는 섹션, 빈 이름.
+// 만들지 못하면 메시도 기록도 그대로이고 알림 하나가 뜬다: 없는 LOD, 없는 섹션, 빈 이름.
 TEST(MeshClothCreate_FailureLeavesMesh) {
     EditBench bench(false);
     REQUIRE(bench.ready);
     const usize before = bench.UndoCount();
     const ClothEditing::NewCloth refused[] = {
-        {.lod = 2, .section = 0, .name = "Skirt", .removeFromMesh = true},
+        {.lod = 3, .section = 0, .name = "Skirt", .removeFromMesh = true},
         {.lod = 0, .section = 9, .name = "Skirt", .removeFromMesh = true},
         {.lod = 0, .section = 0, .name = "", .removeFromMesh = true},
     };

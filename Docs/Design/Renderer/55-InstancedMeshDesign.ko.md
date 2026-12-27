@@ -233,7 +233,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 
 ### 55.6 LOD
 
-지금 렌더러는 화면 크기로 정적 메시 LOD를 고르지 않는다. 컴포넌트가 정한 LOD 하나를 모든 인스턴스에 쓴다. 자동 LOD 단계가 생기면 chunk 판정이 chunk마다 LOD를 고르고, `instanceLodDistanceScale`은 그 화면 크기에 1 ÷ 배율로 곱한다. 그 전에는 두 필드를 읽지 않는다. grass의 `minLod`는 컴포넌트가 고르는 LOD의 하한으로 동작한다.
+정적 메시는 렌더 장면이 화면 크기로 LOD를 고른다([EngineRuntime 30.9절](../EngineRuntime/30-MeshComponents.ko.md)). 인스턴스 묶음은 그 선택에 들지 않고 컴포넌트가 정한 LOD 하나를 모든 인스턴스에 쓴다. 다음 단계에서 chunk 판정이 chunk마다 LOD를 고르고, `instanceLodDistanceScale`은 그 화면 크기에 1 ÷ 배율로 곱한다. 그 전에는 두 필드를 읽지 않는다. grass의 `minLod`는 컴포넌트가 고르는 LOD의 하한으로 동작한다.
 
 ### 55.7 grass map 그리기(TNR10)
 

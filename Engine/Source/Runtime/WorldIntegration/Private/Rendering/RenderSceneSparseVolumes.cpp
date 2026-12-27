@@ -29,19 +29,19 @@ float StreamingRequestMipBias() noexcept {
 } // namespace
 
 Result<void> RenderSceneSubsystem::SetStreamingViews(Span<const render::ViewDesc> views) noexcept {
+    // LOD의 목록은 SVT의 목록이 실패해도 바꾼다.
+    Result<void> selected = SetLodViews(views);
     streamingViews_.Clear();
     if (auto reserved = streamingViews_.TryReserve(views.Size()); !reserved) {
         return reserved;
     }
 
     for (const render::ViewDesc& view : views) {
-        if (auto pushed = streamingViews_.TryPushBack(SparseVolumeStreamingViewOf(view)); !pushed) {
-            streamingViews_.Clear();
-            return pushed;
-        }
+        // 용량을 앞에서 잡았다.
+        (void)streamingViews_.TryPushBack(SparseVolumeStreamingViewOf(view));
     }
 
-    return Result<void>::Success();
+    return selected;
 }
 
 void RenderSceneSubsystem::UseVolumeTexture(Light& light, AssetId wanted) noexcept {

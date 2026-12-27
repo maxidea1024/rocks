@@ -650,7 +650,7 @@ TEST(MeshLodEditing_RemoveLodRatioLimits) {
 // 축소기는 정적 메시에만 있다.
 TEST(MeshLodEditing_ReductionAvailable) {
     CHECK(IsStaticMeshReductionAvailable());
-    CHECK(!IsSkeletalMeshReductionAvailable());
+    CHECK(IsSkeletalMeshReductionAvailable());
 }
 
 } // namespace mesh_lod_editing_tests_file

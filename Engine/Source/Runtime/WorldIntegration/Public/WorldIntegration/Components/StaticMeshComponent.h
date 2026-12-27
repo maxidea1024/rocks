@@ -135,9 +135,23 @@ public:
     // 0 = 자동, n ≥ 1 = LOD n − 1 고정. 오류: 음수. minLod도 같다.
     Result<void> SetForcedLodModel(int32 model) noexcept;
 
-    // 렌더 장면이 그릴 LOD다(MeshEditor 13.3절 MXR17). 고정 값이 있으면 그 LOD를 로드 사본의 LOD
-    // 수로 자른 값, 자동이거나 사본이 없으면 0이다(화면 크기로 고르는 자동 선택은 RS1 후속).
+    // 렌더 장면이 그릴 LOD다(Docs/Design/EngineRuntime 30.9.3절). 설정 render.force_lod, 고정 LOD,
+    // 렌더 장면이 화면 크기로 고른 LOD의 차례로 보고 [ComputeMinLod(), 마지막 LOD]로 자른다. 로드
+    // 사본이 없으면 0이다.
     int32 RenderLod() const noexcept;
+
+    // 그릴 수 있는 가장 자세한 LOD다(UE ClampedMinLOD). overrideMinLod면 자기 minLod, 아니면 메시의
+    // 값을 정점이 있는 첫 LOD와 마지막 LOD 사이로 자른다. 로드 사본이 없으면 0이다.
+    int32 ComputeMinLod() const noexcept;
+
+    // 렌더 장면이 화면 크기로 LOD를 골라 주어야 하는지다. LOD를 고정했거나, LOD가 하나거나, Polyte
+    // 메시면 아니다.
+    bool SelectsLodByScreenSize() const noexcept;
+
+    // 렌더 장면이 화면 크기로 고른 LOD다(기본 0). 부른 쪽이 렌더 장면에 LOD를 다시 보게 한다.
+    void SetDesiredLodFromRender(int32 lod) noexcept {
+        desiredLodFromRender_ = lod;
+    }
 
     int32 MinLod() const noexcept {
         return minLod_;
@@ -483,14 +497,13 @@ private:
                    Help = "LOD to draw plus one. Zero picks the LOD by screen size.")
     int32 forcedLodModel_ = 0;
     ROCKS_SETTER(AssignForcedLodModel, forcedLodModel_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "minLod", Edit,
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderPrimitiveLodDirty", Name = "minLod", Edit,
                    Advanced, Category = "LOD", Min = 0, EnableIf = "overrideMinLod",
                    DisplayName = "Min LOD")
     int32 minLod_ = 0;
     ROCKS_SETTER(AssignMinLod, minLod_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
-                   Name = "overrideMinLod", Edit, Advanced, Category = "LOD",
-                   DisplayName = "Override Min LOD")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderPrimitiveLodDirty", Name = "overrideMinLod",
+                   Edit, Advanced, Category = "LOD", DisplayName = "Override Min LOD")
     bool overrideMinLod_ = false;
     ROCKS_SETTER(AssignOverrideMinLod, overrideMinLod_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
@@ -633,6 +646,8 @@ private:
     // 로드 사본(저장하지 않는다 — 30.3절).
     ROCKS_NATIVE() bool loadedMeshInfo_ = false;
     ROCKS_NATIVE() StaticMeshLoadInfo loadedMesh_;
+    // 렌더 장면이 화면 크기로 고른 LOD다(30.9.3절).
+    ROCKS_NATIVE() int32 desiredLodFromRender_ = 0;
 };
 
 } // namespace rocks

@@ -22,9 +22,9 @@ UE `DistanceFieldReplacementMesh`(:3024)는 객체 참조라 빌드 설정 struc
 
 필드는 UE `FMeshReductionSettings`(MeshReductionSettings.h:40-110)와 같은 이름 집합을 갖는다: `percentTriangles`, `maxTriangles`, `percentVertices`, `maxVertices`, `maxDeviation`, `pixelError`, `weldingThreshold`, `hardAngleThreshold`, `baseLod`, 중요도 넷(`silhouetteImportance`·`textureImportance`·`shadingImportance`·`vertexColorImportance`), `recalculateNormals`, `generateUniqueLightmapUVs`, `keepSymmetry`, `visibilityAided`, `cullOccluded`, `terminationCriterion`, `visibilityAggressiveness`.
 
-정적 메시 쿠킹은 이 가운데 UE 기본 축소기가 읽는 것을 쓴다(5.7절): `percentTriangles`·`maxTriangles`·`percentVertices`·`maxVertices`·`terminationCriterion`·`weldingThreshold`·`baseLod`, 그리고 자동 화면 크기의 `pixelError`. 나머지는 UE에서도 Simplygon 같은 다른 축소기만 읽으므로 **보존**만 한다. 스킨 메시는 아직 모두 보존이다.
+정적 메시 쿠킹은 이 가운데 UE 기본 축소기가 읽는 것을 쓴다(5.7절): `percentTriangles`·`maxTriangles`·`percentVertices`·`maxVertices`·`terminationCriterion`·`weldingThreshold`·`baseLod`, 그리고 자동 화면 크기의 `pixelError`. 나머지는 UE에서도 Simplygon 같은 다른 축소기만 읽으므로 **보존**만 한다. 스킨 메시 축소기가 읽는 설정은 6.8.1절이다.
 
-생성 LOD 판정: UE는 `!IsMeshDescriptionValid(i) || IsReductionActive(i)`다(E/Private/StaticMesh.cpp:9772-9773). UE의 "축소 활성"은 축소 모듈이 있어야 하고, LOD 그룹이 덮어쓴 설정과 캐시된 정점·삼각형 수로 판정한다(StaticMesh.cpp:3532-3550). Rocks는 UE 기본 축소기의 판정식을 그대로 쓴다(5.5.1절 5·6 — LOD 그룹 덮어쓰기는 메시 LOD 그룹 표가 생길 때). 생성 LOD는 임포터가 준 결과 메시(`bakedSource`, 5.1절)가 있으면 그것을 쓴다. 없으면 정적 메시는 기준 LOD를 줄여 만든다(5.7절). 스킨 메시는 축소기가 생길 때까지 원본을 축소 없이 빌드하고 `UnsupportedSetting` 경고를 내며, 원본도 없으면 그 LOD를 뺀다(6.7절).
+생성 LOD 판정: UE는 `!IsMeshDescriptionValid(i) || IsReductionActive(i)`다(E/Private/StaticMesh.cpp:9772-9773). UE의 "축소 활성"은 축소 모듈이 있어야 하고, LOD 그룹이 덮어쓴 설정과 캐시된 정점·삼각형 수로 판정한다(StaticMesh.cpp:3532-3550). Rocks는 UE 기본 축소기의 판정식을 그대로 쓴다(5.5.1절 5·6 — LOD 그룹 덮어쓰기는 메시 LOD 그룹 표가 생길 때). 생성 LOD는 임포터가 준 결과 메시(`bakedSource`, 5.1절)가 있으면 그것을 쓴다. 없으면 정적 메시는 기준 LOD를 줄여 만든다(5.7절). 스킨 메시도 같다(6.8.3절).
 
 ### 4.3 머티리얼 슬롯 `MeshMaterialSlot`
 
@@ -54,7 +54,7 @@ struct MeshMaterialSlot {                                            // 참조 s
 
 스킨 메시 섹션 값 셋(개정 36 — MeshEditor MX2b2a, UE `FSkelMeshSourceSectionUserData`)도 둔다. 정적 메시에는 없는 값이라 정적 메시 Details는 보이지 않는다.
 
-- `generateUpToLodIndex`(int32, 기본 -1): 축소로 만드는 LOD가 이 섹션을 쓰는 마지막 LOD 번호다. -1은 제한 없음이다. 스킨 메시 축소기가 읽는다(축소기가 생길 때). LOD 0 대체로 물려받지 않는다(-1). 쿠킹 결과를 바꾸지 않으므로 쿠킹 섹션·쿠킹 키에 넣지 않는다.
+- `generateUpToLodIndex`(int32, 기본 -1): 축소로 만드는 LOD가 이 섹션을 쓰는 마지막 LOD 번호다. -1은 제한 없음이다. 스킨 메시 축소기가 읽는다(6.8.3절 3). LOD 0 대체로 물려받지 않는다(-1). 쿠킹 섹션에는 넣지 않고, 이 섹션을 줄이는 LOD의 쿠킹 키에만 넣는다.
 - `recomputeTangent`(기본 거짓)·`recomputeTangentsVertexMaskChannel`(`SkinVertexColorChannel` — Red 0, Green 1, Blue 2, None 3, 기본 None): skinning 뒤 접선을 다시 구할지와 섞는 정점 색 채널이다. LOD 0 대체로 물려받는다. 쿠킹 섹션과 쿠킹 키에 넣는다(**보존** — 소비자는 렌더 skin cache, MeshEditor MXR11). 쿠킹 섹션 항목은 채널 1 byte에 담는다: 0 = 끔, 1 = 마스크 없음, 2–4 = Red·Green·Blue(UE 콤보 순서). 그 밖의 값은 CorruptData다. `recomputeTangent`가 거짓이면 채널은 쿠킹에 쓰이지 않으므로 쿠킹 섹션은 None이고 쿠킹 키도 채널로 바뀌지 않는다. 너겟 머리 형식을 하나 올린다(정적·스킨 모두 — TestContent 재쿠킹).
 
 ### 4.5 소켓 `MeshSocket`
