@@ -45,6 +45,8 @@ constexpr usize EditRangeBytes = 1 + 1 + 1 + 4 + 8 + 8;
 constexpr usize ClassNativeBytes = 1 + 3 + 16 + 16 + 4 + 4 + 4;
 // 형식 23: 클래스 interface 표의 TypeId.
 constexpr usize ClassInterfaceBytes = 16;
+// 형식 26: 클래스, 함수, FunctionId.
+constexpr usize EditorButtonBytes = 4 + 4 + 16;
 constexpr usize ClassNativePadding = 3;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2 + 4 * 2;
@@ -408,6 +410,14 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
         for (const BytecodeStableId& id : module.classInterfaces) {
             writer.WriteU64LE(id.high);
             writer.WriteU64LE(id.low);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.editorButtons.Size()));
+        for (const BytecodeEditorButton& button : module.editorButtons) {
+            writer.WriteU32LE(button.classIndex);
+            writer.WriteU32LE(button.function);
+            writer.WriteU64LE(button.id.high);
+            writer.WriteU64LE(button.id.low);
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -941,6 +951,17 @@ private:
         for (BytecodeStableId& id : out_.classInterfaces) {
             id.high = reader.ReadU64LE();
             id.low = reader.ReadU64LE();
+        }
+
+        if (!Count(reader, EditorButtonBytes, count) || !Resize(out_.editorButtons, count)) {
+            return Failure();
+        }
+
+        for (BytecodeEditorButton& button : out_.editorButtons) {
+            button.classIndex = reader.ReadU32LE();
+            button.function = reader.ReadU32LE();
+            button.id.high = reader.ReadU64LE();
+            button.id.low = reader.ReadU64LE();
         }
 
         return Result<void>::Success();
@@ -1668,6 +1689,30 @@ public:
             }
         }
 
+        // `@editorButton` 함수 표(형식 26 — ScriptRuntime 55장 55.4절): 클래스 번호, 함수 번호
+        // 오름차순(중복 없음)이고 같은 FunctionId가 둘일 수 없다(발급 대기 0 제외).
+        for (usize at = 0; at < module_.editorButtons.Size(); ++at) {
+            const BytecodeEditorButton& button = module_.editorButtons[at];
+            for (usize before = 0; before < at; ++before) {
+                const BytecodeEditorButton& other = module_.editorButtons[before];
+                if (!button.id.IsZero() && other.id.high == button.id.high &&
+                    other.id.low == button.id.low) {
+                    return Reject(BytecodeLoadError::BadTable);
+                }
+            }
+
+            const BytecodeEditorButton* last = at > 0 ? &module_.editorButtons[at - 1] : nullptr;
+            if (last != nullptr &&
+                (last->classIndex > button.classIndex ||
+                 (last->classIndex == button.classIndex && last->function >= button.function))) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            if (!ValidEditorButton(button)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+        }
+
         return BytecodeRejection{};
     }
 
@@ -1697,33 +1742,8 @@ private:
             if (native.kind != BytecodeClassNativeKind::Interface) {
                 return false;
             }
-        } else {
-            if (native.body >= module_.functions.Size()) {
-                return false;
-            }
-
-            const StringView className = module_.String(owner.name);
-            const StringView function = module_.String(module_.functions[native.body].name);
-            if (function.ByteCount() <= className.ByteCount() + 1 ||
-                StringView(function.Data(), className.ByteCount()) != className ||
-                function.Data()[className.ByteCount()] != '.' || native.body == owner.initializer) {
-                return false;
-            }
-
-            // 메서드만이다: 같은 접두를 가진 hook·handler 본문은 받지 않는다(범위는 부르는 쪽이
-            // 먼저 봤다).
-            for (uint32 hook = owner.firstHook; hook < owner.firstHook + owner.hookCount; ++hook) {
-                if (module_.hooks[hook].function == native.body) {
-                    return false;
-                }
-            }
-
-            for (uint32 handler = owner.firstHandler;
-                 handler < owner.firstHandler + owner.handlerCount; ++handler) {
-                if (module_.handlers[handler].function == native.body) {
-                    return false;
-                }
-            }
+        } else if (!IsMethodOf(owner, native.body)) {
+            return false;
         }
 
         for (uint32 before = owner.firstNative; before < at; ++before) {
@@ -1734,6 +1754,55 @@ private:
         }
 
         return true;
+    }
+
+    // function이 owner의 메서드(이름 `<클래스>.`로 시작)인지다. 같은 접두를 가진 초기화·hook·
+    // handler 본문은 메서드가 아니다. owner의 hook·handler 범위는 부르는 쪽이 먼저 봤다.
+    bool IsMethodOf(const BytecodeClass& owner, uint32 function) const noexcept {
+        if (function >= module_.functions.Size() || function == owner.initializer) {
+            return false;
+        }
+
+        const StringView className = module_.String(owner.name);
+        const StringView name = module_.String(module_.functions[function].name);
+        if (name.ByteCount() <= className.ByteCount() + 1 ||
+            StringView(name.Data(), className.ByteCount()) != className ||
+            name.Data()[className.ByteCount()] != '.') {
+            return false;
+        }
+
+        for (uint32 hook = owner.firstHook; hook < owner.firstHook + owner.hookCount; ++hook) {
+            if (module_.hooks[hook].function == function) {
+                return false;
+            }
+        }
+
+        for (uint32 handler = owner.firstHandler; handler < owner.firstHandler + owner.handlerCount;
+             ++handler) {
+            if (module_.handlers[handler].function == function) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // `@editorButton` 항목 하나의 규칙이다(순서와 ID 중복은 부르는 쪽이 본다). 돌려주는 값의 모양은
+    // 없음이거나 `Result<void>`(Scalar 1 slot)다.
+    bool ValidEditorButton(const BytecodeEditorButton& button) const noexcept {
+        if (button.classIndex >= module_.classes.Size() ||
+            !IsMethodOf(module_.classes[button.classIndex], button.function)) {
+            return false;
+        }
+
+        const BytecodeFunction& function = module_.functions[button.function];
+        const bool returns = function.returnSlots == 0 ||
+                             (function.returnSlots == 1 &&
+                              function.returnBank == static_cast<uint8>(BytecodeBank::Scalar));
+        return returns && function.awaitCount == 0 &&
+               function.parameters[static_cast<uint32>(BytecodeBank::Scalar)] == 0 &&
+               function.parameters[static_cast<uint32>(BytecodeBank::Ref)] == 1 &&
+               function.parameters[static_cast<uint32>(BytecodeBank::Buf)] == 0;
     }
 
     // `@edit` 범위 항목 하나의 규칙이다(순서는 부르는 쪽이 본다).
