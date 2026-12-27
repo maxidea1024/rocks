@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 12(2026-12-27 — ST10d4 리뷰 반영). 개정 11(2026-12-27 — ST10d4 구현). 개정 10(2026-12-27 — ST10d3 리뷰 반영). 개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 13(2026-12-28 — 놓은 화면 둘레의 셀을 읽음). 개정 12(2026-12-27 — ST10d4 리뷰 반영). 개정 11(2026-12-27 — ST10d4 구현). 개정 10(2026-12-27 — ST10d3 리뷰 반영). 개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -20,6 +20,7 @@ UE 5.8(`Engine/Source/` 아래):
 | Possess는 undo 기록을 비운다 | 같은 파일 2068행 |
 | Simulate로 시작하면 플레이어는 폰 없이 관전한다. Possess할 때 자동 조종 폰이 있으면 그것을, 없으면 새 폰을 준다. PlayerStart가 없으면 카메라 자리에 놓는다 | `Runtime/Engine/Private/GameModeBase.cpp` 1421행 `SpawnPlayerFromSimulate`, `PlayLevel.cpp` 2882행 |
 | Keep Simulation Changes(K)는 고른 Play Actor의 편집 가능한 속성을 같은 편집 Actor에 옮긴다. undo 하나이고, 옮긴 수를 알림으로 보인다. 새로 생긴 Actor와 붙이기는 옮기지 않는다 | `Editor/LevelEditor/Private/LevelEditorActions.cpp` 2720–2823행 |
+| Simulate하거나 Eject한 동안 월드 스트리밍은 편집 카메라 둘레의 셀을 읽는다. PlayerController가 내는 소스는 쓰지 않고, 컴포넌트 등 다른 소스는 그대로 쓴다. 이 소스 때문에 게임이 셀을 기다리지는 않는다 | `Runtime/Engine/Private/WorldPartition/WorldPartitionSubsystem.cpp` 1016–1045행, `WorldPartition.cpp` 1502행 `IsSimulating` |
 | 툴바의 Simulate와 Possess/Eject는 한 칸을 나눠 쓴다. 새 창에서 돌면 켜지지 않는다 | `Editor/UnrealEd/Private/Kismet2/DebuggerCommands.cpp` 653–679행, 1916행 |
 
 Rocks에서 확인한 사실:
@@ -42,6 +43,7 @@ Rocks에서 확인한 사실:
 | STD375 | 놓은 화면은 레벨 viewport의 편집 화면이다. 카메라(보기 종류, 시야각, 확대 포함)만 Tryout용으로 따로 두고 끝나면 편집 카메라로 돌아간다. 보기 모드·Show·격자·노출은 화면의 것이라 놓은 동안 바꾼 대로 남는다 | 보기 모드·Show·기즈모·격자를 다시 만들지 않는다. UE도 이 값들은 되돌리지 않는다. Tryout이 편집 카메라를 옮기지 않는 규칙(53장 STD379)을 지킨다 |
 | STD376 | 바뀐 것 가져오기는 값을 Entity Guid로 짝지은 편집 Actor에 undo 하나로 쓴다. 읽기 전용이거나 편집 화면에 나오지 않는 필드는 옮기지 않는다 | UE와 같다. 핸들은 두 Registry 사이에서 뜻이 없다 |
 | STD382 | 스크립트가 중단점에 멈춰 있는 동안 고르기를 열지 않는다. 눌리는 것은 Resume과 Stop뿐이다 | 그때 UI는 게임 프레임 가운데에서 그린다. 명령과 편집을 받지 않는 것이 멈춘 창의 규칙이다(SparksDebugger 7절 DB-D18). 멈춘 객체의 값은 붙은 디버거가 보인다. 셸 안에 디버거 화면을 만들 때 다시 본다 |
+| STD397 | 놓은 화면의 카메라가 스트리밍 소스다. 그동안 플레이어 소스는 쓰지 않는다. 소스는 World를 만들 때 붙인다 | UE와 같다. 붙이지 않으면 Simulate의 플레이어는 폰이 없어 공간 셀이 하나도 들어오지 않고, 놓은 화면으로 멀리 가도 빈 곳만 보인다. World를 만든 뒤에 붙이면 `BeginPlay` 앞의 기다리기가 이 소스를 보지 못한다 |
 
 ### 54.3 구조
 
@@ -68,6 +70,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 - 놓기와 잡기는 게임 화면을 거는 자리(`TryoutViewports`)를 지난다. 자리는 놓을 수 있는지(`CanEjectTryoutView`) 답하고, 놓으면(`EjectTryoutView`) 편집 화면을 돌려놓는다. 잡기는 같은 게임 화면을 다시 거는 것이다. 놓은 화면의 탭이 닫히면 다음 viewport가 놓은 채로 잇는다.
 - 명령은 표시만 하고 셸 프레임 끝에서 바꾼다. 게임 Tick 도중에 화면 트리를 고치지 않는다(STD179와 같은 까닭).
 - Tryout 문서에는 문(`EditDocumentGate`)이 달린다. 값 명령은 문을 지나 세션 안에서 돈다. 명령이 부르는 게임 코드(`PostEditChange`)가 게임의 언어와 설정을 본다. 세션이 바쁘면 명령은 Busy로 거부된다. 끝내기를 요청한 뒤에도 World가 살아 있는 동안은 받는다. 놓은 화면에서 끌던 기록을 닫아야 하기 때문이다. 놓은 화면의 디버그 글자도 이 문 안에서 만든다. 스크립트가 멈춰 있으면 앞 글자를 둔다. 구조 명령과 그래프 명령은 문이 있는 문서를 받지 않는다(STD373).
+- `TryoutStreamingView`(게임 화면이 쥔다)는 놓은 화면의 카메라를 스트리밍 소스로 낸다(STD397). `EngineLoopHooks::OnWorldCreated`(EngineRuntime 16.11절)에서 새 World마다 등록하므로 맵을 옮겨도 이어진다. 놓지 않은 동안에는 아무것도 내지 않는다. 놓은 동안은 플레이어 제공자를 대신한다(WorldStreaming 2.6.2절).
 
 ### 54.4 Outliner와 Inspector
 
@@ -92,8 +95,9 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 5. 놓으면 Play 전에 골랐던 Actor와 짝이 되는 Actor를 고른다. 잡으면 선택을 비운다.
 6. 다시 잡거나 끝내면 카메라와 Realtime이 놓기 전 값으로 돌아온다. 놓은 채 끝나도 같다. 끌던 기즈모는 지금 값으로 끝나고, 누르고 있던 키와 단추는 놓인 것으로 친다. 놓은 동안 켜진 Realtime은 저장하지 않고, 그동안 Realtime 단추는 꺼진다.
 7. 놓은 동안에도 레벨 섬네일은 편집 카메라로 찍는다.
-8. 놓은 동안에는 `Play`(Alt+P)와 `Selected Viewport`도 다시 잡는다(UE와 같다). `New Editor Window`는 세션을 끝낸다.
-9. 놓은 화면에서는 편집 화면과 같이 Actor를 고르고 기즈모로 옮긴다. 기록은 게임 World의 것이다. 끌 수 있는 것은 Mobility가 Movable인 것뿐이다(UE `CanMoveElement`). 다른 것은 골라도 기즈모가 없다. 게임이 고른 Actor에 컴포넌트를 더하거나 부모를 바꾸면 외곽선과 기즈모가 다음 프레임에 따라간다. 끄는 동안 게임이 지웠거나 움직일 수 없게 한 것은 빠지고 남은 것은 계속 끌린다. 이 화면이 초점이면 Undo와 Redo는 이 화면이 보이는 World로 간다. Outliner를 편집 World에 고정했어도 그렇다.
+8. 놓은 동안에는 보던 카메라 둘레의 셀을 읽는다. 플레이어 둘레의 셀은 이 카메라에서 멀면 내려간다(UE와 같다). 잡으면 플레이어 둘레로 돌아온다.
+9. 놓은 동안에는 `Play`(Alt+P)와 `Selected Viewport`도 다시 잡는다(UE와 같다). `New Editor Window`는 세션을 끝낸다.
+10. 놓은 화면에서는 편집 화면과 같이 Actor를 고르고 기즈모로 옮긴다. 기록은 게임 World의 것이다. 끌 수 있는 것은 Mobility가 Movable인 것뿐이다(UE `CanMoveElement`). 다른 것은 골라도 기즈모가 없다. 게임이 고른 Actor에 컴포넌트를 더하거나 부모를 바꾸면 외곽선과 기즈모가 다음 프레임에 따라간다. 끄는 동안 게임이 지웠거나 움직일 수 없게 한 것은 빠지고 남은 것은 계속 끌린다. 이 화면이 초점이면 Undo와 Redo는 이 화면이 보이는 World로 간다. Outliner를 편집 World에 고정했어도 그렇다.
 
 ### 54.6 Simulate
 
@@ -103,6 +107,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 4. 도는 도중의 Alt+S는 조종 놓기와 같다. 이미 놓았거나 새 창에서 돌거나 스크립트가 멈춰 있으면 꺼진다.
 5. 처음 잡을 때 `GameInstance::JoinSpectator`가 폰을 준다(EngineRuntime 19.9절). PlayerStart가 있으면 거기서, 없으면 놓은 화면이 보던 자리에서 시작한다. 두 번째부터는 같은 폰을 다시 잡는다.
 6. Sparks 변경으로 다시 시작하면 앞 세션과 같은 방식(Simulate)으로 시작한다.
+7. 스트리밍 레벨이면 편집 카메라 둘레의 셀을 읽고 시작한다. 화면을 놓는 것은 첫 프레임 뒤지만, 시작할 때부터 편집 카메라를 소스로 낸다. 놓지 못해 플레이어를 바로 들이면 그때부터 플레이어 소스를 쓴다.
 
 ### 54.7 바뀐 것 가져오기
 
@@ -124,6 +129,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | ST10d3 | 놓은 화면의 고르기와 기즈모 | EditorTests: 클릭 결과로 고름, 옮김과 undo, Movable이 아닌 것, 게임이 부모를 바꿈. self-test: 도는 큐브를 실제 포인터로 고르고 끎 |
 | ST10d4 | 바뀐 것 가져오기 | EditorTests: 값·변환·참조, 짝 없음, 읽기 전용, undo 하나, 알림 글 |
 | ST10d5 | 플레이어 여럿. 상세 설계는 [55장](55-TryoutPlayers.ko.md)이다 | 55.5절 |
+| ST10d6 | 놓은 화면 둘레의 셀(STD397) | EngineTests: 만든 World의 알림, 플레이어 제공자를 대신함. EditorTests: 놓은 카메라의 소스, 시작 전부터 냄, 맵을 옮겨도 이어짐, 잡으면 플레이어 소스, 시작할 때 그 둘레의 셀을 기다림 |
 
 ### 54.9 한계와 UE와 다른 점
 
@@ -151,8 +157,9 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 5 | 2026-12-27 | ST10d1b 리뷰 반영: 끝나기 전 알림을 플레이어가 나가기 앞으로 옮김, Undo와 Redo가 보는 World에 감, 편집 이름과 폴더를 게임 World로 옮김, 접힌 줄을 게임이 도는 동안에도 지킴, 게임이 바꾼 이름과 루트를 따라감 |
 | 6 | 2026-12-27 | ST10d2a 리뷰 반영: 놓은 화면에서 끌던 기즈모와 누른 키를 잡기 전에 끝냄, 게임 World가 없는 동안 편집 World를 보이지 않음(`TryoutOnly`), 디버그 글자를 문 안에서 만듦 |
 | 7 | 2026-12-27 | ST10d2b 구현: Simulate(Alt+S), 툴바와 메뉴 자리, 처음 잡을 때 폰을 줌(EngineRuntime 19.9절). 자동 조종 폰은 뒤로 미룸 |
-| 8 | 2026-12-27 | ST10d2b 리뷰 반영: 놓은 동안의 `Play`는 다시 잡음(54.5절 8), 플레이어를 들이는 동안 게임이 연 맵은 다음 프레임으로 미룸(`GameInstance::JoinSpectator`), 구경은 맵을 여는 동안 들어온 플레이어만 |
-| 9 | 2026-12-27 | ST10d3 구현: 놓은 화면의 고르기와 기즈모(54.5절 9), Movable이 아닌 것은 끌 수 없음, 멈춘 동안의 고르기는 열지 않음(STD382) |
+| 8 | 2026-12-27 | ST10d2b 리뷰 반영: 놓은 동안의 `Play`는 다시 잡음(54.5절 9), 플레이어를 들이는 동안 게임이 연 맵은 다음 프레임으로 미룸(`GameInstance::JoinSpectator`), 구경은 맵을 여는 동안 들어온 플레이어만 |
+| 9 | 2026-12-27 | ST10d3 구현: 놓은 화면의 고르기와 기즈모(54.5절 10), Movable이 아닌 것은 끌 수 없음, 멈춘 동안의 고르기는 열지 않음(STD382) |
 | 10 | 2026-12-27 | ST10d3 리뷰 반영: 화면의 Undo와 Redo가 그 화면의 World로 감, 끄는 동안 사라진 대상만 뺌, 게임이 바꾼 Mobility와 부모를 프레임마다 따라감 |
 | 11 | 2026-12-27 | ST10d4 구현: `KeepSimulationChanges`(EditorBackend), 명령 K, Outliner의 `Preview` 묶음, 결과 알림. 부모가 다르면 월드 자리를 옮김 |
 | 12 | 2026-12-27 | ST10d4 리뷰 반영: 월드 자리를 도구 이름으로 찾음(전에는 옮기지 못했다), 미룬 변환 전파를 끝내고 부모부터 맞춤, 읽기 전용과 게임 프레임 가운데에서는 꺼짐, 파괴를 기다리는 짝은 없는 것으로 봄 |
+| 13 | 2026-12-28 | 놓은 화면 둘레의 셀을 읽음(STD397, 54.5절 8, 54.6절 7). Networking 세션이 Simulate에서 공간 셀이 들어오지 않는 것을 찾음 |

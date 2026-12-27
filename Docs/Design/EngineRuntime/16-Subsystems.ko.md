@@ -149,3 +149,17 @@ Engine Subsystem 가운데에는 호스트가 만든 재료를 붙여야 일하�
 | ERD252 | World를 끝내기 직전의 알림을 `EngineLoopHooks`에 둔다 | 게임 Subsystem이 아니라 호스트가 쥔 것을 놓는 자리다. UE의 `FWorldDelegates::OnWorldBeginTearDown`과 같은 때다 |
 
 시험: `Engine_WorldEndingComesOnceBeforeEndPlay`(살아 있는 Actor, 다시 시도할 때 한 번, 미룬 World, 엔진 끝), `PlayerSession_HostHearsTheEndingBeforePlayersLeave`(맵 이동과 엔진 끝에서 Logout보다 먼저).
+
+### 16.11 World를 만든 직후(RocksStrata ST10d6, 2026-12-28)
+
+호스트가 게임 World마다 무엇을 등록해야 할 때가 있다. 편집기는 조종을 놓은 화면의 카메라를 스트리밍 소스로 등록한다. `BeginPlay` 앞에서 셀을 기다리므로(WorldStreaming 4.7.3절) 그보다 먼저여야 하고, 게임이 맵을 옮겨 만드는 World에도 등록해야 한다.
+
+- `EngineLoopHooks::OnWorldCreated(Engine&, World&)`를 `CreateWorld`가 World를 초기화한 뒤, `BeginPlay`를 부르기 전에 부른다. World마다 한 번이다. 기본 구현은 아무 일도 하지 않는다.
+- World Subsystem은 모두 초기화되었고 Actor와 플레이어는 아직 없다. World는 아직 엔진의 목록에 없으므로 `DestroyWorld`를 부르지 않는다.
+- 초기화에 실패한 World에는 오지 않는다. 온 뒤에 `BeginPlay`가 실패하면 `OnWorldEnding` 없이 사라진다. World에 등록만 한 것은 World와 함께 없어지므로 거두지 않아도 된다.
+
+| 결정 | 내용 | 이유 |
+| --- | --- | --- |
+| ERD254 | World를 만든 직후의 알림을 `EngineLoopHooks`에 둔다 | `OnWorldEnding`과 짝이다. UE의 `FWorldDelegates::OnPostWorldInitialization`과 같은 때다. `GameInstanceSubsystem::OnWorldOpening`은 게임이 고른 목록에서 만들어 호스트의 객체를 넘길 길이 없다 |
+
+시험: `Engine_WorldCreatedComesBeforeBeginPlay`(시작하기 전, World마다 한 번, 초기화 실패).
