@@ -84,6 +84,10 @@ public:
     bool IsResizing() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    // 가로 분할 막대를 폭 width에 놓을 때의 크기다. 배치와 같은 규칙으로 나눈 칸 폭에서 자식을 다시
+    // 재므로, 칸 안에서 줄을 바꾸는 글이 있으면 그만큼 높아진다. 세로 분할 막대는 원하는 크기
+    // 그대로다. 실제로 놓을 폭으로만 부른다(TextLabel::MeasureForWidth와 같다).
+    Vec2 MeasureForWidth(float width) noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
     // 손잡이 위 누름은 미리보기(루트부터)에서 받는다 — 판정 두께가 손잡이보다 넓어 이웃 칸(머리 칸

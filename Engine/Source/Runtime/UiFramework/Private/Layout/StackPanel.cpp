@@ -308,7 +308,8 @@ Vec2 StackPanel::MeasureForWidth(float width) noexcept {
             if (slots_[i].rule == StackSizeRule::Fill) {
                 weights += slots_[i].weight;
             } else {
-                fixed += child->SlotDesiredSize().x;
+                fixed +=
+                    math::Clamp(child->SlotDesiredSize().x, slots_[i].minSize, slots_[i].maxSize);
             }
         }
 

@@ -47,7 +47,53 @@ struct SplitterBench {
     SharedPtr<Splitter> splitter;
 };
 
+// 넓이가 일정한 부품이다. 폭이 좁으면 그만큼 높다.
+class AreaPane final : public Element {
+public:
+    AreaPane(Allocator& allocator, float area) noexcept : Element(allocator), area_(area) {
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return {area_, 1.0f};
+    }
+
+    Vec2 MeasureForWidth(float width) noexcept override {
+        return {width, area_ / width};
+    }
+
+private:
+    float area_ = 0.0f;
+};
+
 } // namespace
+
+// 폭에 맞춘 높이는 칸마다 배치될 폭에서 잰 높이 중 가장 큰 것이다. 접힌 칸은 재지 않는다.
+TEST(UiFramework_SplitterMeasuresSlotsAtTheirWidths) {
+    SystemAllocator allocator;
+    SplitterBench bench(allocator);
+    auto made = SharedPtr<Splitter>::TryMake(allocator, allocator);
+    auto narrow = SharedPtr<AreaPane>::TryMake(allocator, allocator, 1000.0f);
+    auto wide = SharedPtr<AreaPane>::TryMake(allocator, allocator, 1000.0f);
+    REQUIRE(made && narrow && wide);
+    bench.splitter = made.Value();
+    Splitter& split = *bench.splitter;
+    REQUIRE(split.AddSlot(narrow.Value(), {.value = 1}));
+    REQUIRE(split.AddSlot(wide.Value(), {.value = 3}));
+    REQUIRE(bench.Layout(405));
+    // 손잡이 5를 뺀 400을 100과 300으로 나눈다.
+    CHECK(SplitterNear(split.MeasureForWidth(405).y, 10.0f));
+    CHECK(SplitterNear(split.MeasureForWidth(205).y, 20.0f));
+    narrow.Value()->SetVisibility(Visibility::Collapsed);
+    REQUIRE(bench.Layout(405));
+    CHECK(SplitterNear(split.MeasureForWidth(500).y, 2.0f));
+
+    // 세로 막대는 폭으로 재지 않는다.
+    narrow.Value()->SetVisibility(Visibility::Visible);
+    split.SetOrientation(StackDirection::Vertical);
+    REQUIRE(bench.Layout(405));
+    CHECK(split.MeasureForWidth(205) == split.GetDesiredSize());
+    bench.app.SetRoot({});
+}
 
 TEST(UiFramework_SplitterLaysOutFractionsContentAndCollapsedSlots) {
     SystemAllocator allocator;
