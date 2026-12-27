@@ -180,6 +180,14 @@ bool DepthMapValid(const StaticShadowDepthMap& map) noexcept {
 
 } // namespace lighting_tables
 
+bool VolumeLayerBytes(const IntVec3& dimensions, graphics::PixelFormat format,
+                      uint64& bytes) noexcept {
+    uint64 texels = 0;
+    return lighting_tables::VolumeTexelCount(dimensions, texels) &&
+           lighting_tables::LevelLightingMultiply(
+               texels, graphics::GetPixelFormatInfo(format).blockBytes, bytes);
+}
+
 bool LightingTablesValid(usize atlases, Span<const LightmapInstanceEntry> instances,
                          Span<const LightBakeLightEntry> lights,
                          Span<const VolumeLightmapEntry> volumes) noexcept {

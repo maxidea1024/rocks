@@ -83,9 +83,9 @@ struct LevelEmbedCookState {
 
 // LevelRecodeCells::embed다(user = LevelEmbedCookState*). level(Strip하고 배치를 고친 임시
 // Registry의 바깥 Level)에서 Embedded 레벨 인스턴스 Actor를 빼고 안쪽 레벨을 그 자리에 합친다(중첩
-// 포함). streaming의 스트리밍 행, components의 행, entities도 합친 레벨의 것이 된다. 스트리밍을
-// 켜지 않은 레벨은 그대로이고, 저장한 행이 없는 레벨 인스턴스가 있으면 Warning만 남긴다(그 레벨이
-// 쿠킹 대상에서 빠질 수 있다).
+// 포함). streaming의 스트리밍 행, components의 행, entities도 합친 레벨의 것이 되고, 합친
+// 인스턴스를 streaming의 embeddedInstances에 더한다. 스트리밍을 켜지 않은 레벨은 그대로이고, 저장한
+// 행이 없는 레벨 인스턴스가 있으면 Warning만 남긴다(그 레벨이 쿠킹 대상에서 빠질 수 있다).
 //
 // 오류(진단은 문제가 있는 레벨의 문맥 — Error 로그): 스트리밍 행이나 레벨 인스턴스 행이 본문과 다름
 // CorruptData(StreamingDescriptorsStale), 자기를 담는 레벨 InvalidArgument(UnsupportedCycle),

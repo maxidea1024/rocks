@@ -167,7 +167,7 @@ Result<void> LevelNavigationCook::PlaceSplit(const LevelStreamingSplitState& sta
     usize largest = 0;
     usize largestBytes = 0;
     for (usize index = 0; index < cells.Size(); ++index) {
-        auto data = state.navigation.CellData(state.partition.cells[index]);
+        auto data = state.navigation.CellData(state.NavigationRegions(index));
         if (!data) {
             return Result<void>::Failure(data.Error());
         }
