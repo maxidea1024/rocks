@@ -1,7 +1,8 @@
 #pragma once
 
-#include "../Editing/EditPaint.h"
 #include "TimePixels.h"
+
+#include <ToolElements/Editing/EditPaint.h>
 
 namespace rocks::ui {
 

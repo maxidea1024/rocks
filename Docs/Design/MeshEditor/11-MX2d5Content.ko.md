@@ -54,7 +54,7 @@ MeshTools에 둔다. 화면과 파일은 모른다.
    - 삼각형이 쓰지 않는 `geometry` 정점은 본 0에 가중치 1이다. 두 메시는 `ValidateMeshSource`를 통과한 것이라 비유한 자리는 없다.
    - 가까운 정점을 찾지 못해 본 0에 붙인 정점 수를 돌려준다. 삼각형이 쓰지 않는 정점은 세지 않는다. 0이 아니면 부르는 쪽이 Warning을 낸다. UE는 알리지 않는다.
    - `rig`에 삼각형이나 가중치가 없으면 InvalidArgument다.
-2. **`PrepareSkeletalGeometry(previous, source)` → `ImportSkeletalGeometry(mesh, context, input, unbound)`**(`Import/SkeletalContentImport.h`): 앞 함수는 새 형상의 가중치를 지우고 옛 LOD 0의 것을 옮긴다. 뒤 함수는 LOD 0의 원본을 바꾼다. 슬롯·섹션 정보·천 바인딩·`lodMaterialMap` 규칙은 `ImportSkeletalMeshLod`와 같고, 그 몸통을 함께 쓴다. 다른 점은 셋이다.
+2. **`PrepareSkeletalGeometry(previous, source)` → `ImportSkeletalGeometry(mesh, context, input, lost)`**(`Import/SkeletalContentImport.h`): 앞 함수는 새 형상의 가중치를 지우고 옛 LOD 0의 것을 옮긴다. 뒤 함수는 LOD 0의 원본을 바꾼다. 슬롯·섹션 정보·천 바인딩·`lodMaterialMap` 규칙은 `ImportSkeletalMeshLod`와 같고, 그 몸통을 함께 쓴다. 다른 점은 셋이다.
    - 축소 설정·빌드 설정·화면 크기를 지킨다.
    - `importedWithBase`는 참으로 두고 `importFile`은 비워 둔다. `contentSources.geometry`에 파일을, `last`에 `Geometry`를 적는다.
    - 본·소켓·스켈레톤·프로필 목록은 그대로다. 파일의 소켓은 읽지 않는다(리더가 소켓을 주지 않는다).

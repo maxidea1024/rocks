@@ -7,9 +7,10 @@
 
 // 스킨 메시 축소 설정이다(Docs/Design/MeshAnimationAssets 6.7.1절 4, UE
 // FSkeletalMeshOptimizationSettings — E/Public/SkeletalMeshReductionSettings.h). 정적 메시 축소
-// 설정과 필드·기본값이 다른 별도 struct다. 축소기가 생길 때까지 모든 필드가 보존이다(저장·임포트만
-// 한다). 특징 중요도는 정적과 같은 MeshFeatureImportance다(UE SkeletalMeshOptimizationImportance와
-// 값 순서가 같다 — Off·Lowest·Low·Normal·High·Highest).
+// 설정과 필드·기본값이 다른 별도 struct다. 기본값은 절반으로 줄이는 설정이다. 쿠킹은 Edit 필드를
+// 쓴다(6.8.1절 — volumeImportance·improveTrianglesForCloth는 효과가 없다, 6.8.4절 2). 나머지는
+// 보존이다(저장·임포트만 한다). 특징 중요도는 정적과 같은 MeshFeatureImportance다(UE
+// SkeletalMeshOptimizationImportance와 값 순서가 같다 — Off·Lowest·Low·Normal·High·Highest).
 namespace rocks {
 
 // 축소 종료 기준이다(UE SkeletalMeshTerminationCriterion — 값 순서가 같다).
@@ -58,12 +59,14 @@ struct SkeletalMeshReductionSettings {
     SkeletalMeshReductionTermination terminationCriterion =
         SkeletalMeshReductionTermination::Triangles;
     ROCKS_PROPERTY(
-        Edit, Category = "Reduction Settings", DisplayName = "Percent of Triangles",
+        Edit, Category = "Reduction Settings", DisplayName = "Percent of Triangles", Min = 0,
+        Max = 1,
         ShowIf = "terminationCriterion == SkeletalMeshReductionTermination::Triangles || "
                  "terminationCriterion == SkeletalMeshReductionTermination::TrianglesOrVertices")
     float percentTriangles = DefaultPercent;
     ROCKS_PROPERTY(
-        Edit, Category = "Reduction Settings", DisplayName = "Percent of Vertices",
+        Edit, Category = "Reduction Settings", DisplayName = "Percent of Vertices", Min = 0,
+        Max = 1,
         ShowIf = "terminationCriterion == SkeletalMeshReductionTermination::Vertices || "
                  "terminationCriterion == SkeletalMeshReductionTermination::TrianglesOrVertices")
     float percentVertices = DefaultPercent;
@@ -99,7 +102,7 @@ struct SkeletalMeshReductionSettings {
     ROCKS_PROPERTY() float weldingThreshold = DefaultWeldingThreshold;
     ROCKS_PROPERTY() float normalsThreshold = DefaultNormalsThreshold;
     ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Max Bones Influence",
-                   Min = 1)
+                   Min = 1, Max = 8)
     int32 maxBonesPerVertex = DefaultMaxBonesPerVertex;
     ROCKS_PROPERTY(Edit, Category = "Reduction Settings") bool enforceBoneBoundaries = false;
     ROCKS_PROPERTY(Edit, Category = "Reduction Settings",
@@ -128,5 +131,14 @@ struct SkeletalMeshReductionSettings {
 ROCKS_MESH_API bool IsSkeletalMeshReductionActive(const SkeletalMeshReductionSettings& settings,
                                                   uint32 vertexCount,
                                                   uint32 triangleCount) noexcept;
+
+// 두 설정의 모든 필드가 같은지다(실수는 비트 비교 — AreMeshReductionSettingsEqual과 같은 규칙).
+// 필드를 더하면 여기도 더한다.
+//
+// 사용 예:
+//   if (!AreSkeletalMeshReductionSettingsEqual(edited, stored)) { stage(edited); }
+ROCKS_MESH_API bool
+AreSkeletalMeshReductionSettingsEqual(const SkeletalMeshReductionSettings& left,
+                                      const SkeletalMeshReductionSettings& right) noexcept;
 
 } // namespace rocks

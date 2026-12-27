@@ -24,6 +24,7 @@
 | LZ16 | 앱 묶음의 문구(6.6절): 빌드 규칙 `Loc`, text-sync의 `.Build.cs` 읽기, Android 문자열 자원·iOS `InfoPlist.strings` | 10장 앱 묶음 문구 행 |
 | LZ17 | 문구의 JSON 표기(4.9절 "LZ17 구현 규칙"): Localization `TextJson.h`, ReflectionText가 그것을 씀 | 10장 문구 JSON 행 |
 | LZ18 | Strata 번역 패널(7.10절 — UE Localization Dashboard·Translation Editor·Translation Picker): LZ18a 화면 없는 작업 모델, LZ18b 패널(b1 셸의 저장하지 않은 일 확장, b2 편집 상태, b3 화면), LZ18c 화면 문구에서 패널로(`Ctrl+Alt+Shift+K`), LZ18d 화면 캡처 문맥 | 10장 번역 패널 행 |
+| LZ19 | 작은 보완(2026-12-27): LZ19a 이름 순서(5.11절 — Core `NameOrder.h`, 에셋 브라우저·Outliner), LZ19b 콤보 머리 글자와 고정 항목(8.4절), LZ19c 언어만 바뀐 때의 Inspector 다시 읽기 시험과 저장소의 실제 원문 파일로 묶음 문구를 읽는 시험 | 10장 LZ19 세 행 |
 
 LZ1b 측정(2026-12-04, Release, `Programs/TextBench`): intern한 리터럴 변환 약 10 ns·할당 0, 600개를 돌아가며 약 12 ns, 처음 보는 리터럴의 첫 변환 약 0.9 µs(리터럴마다 한 번), `Text::FromValue` 약 100 ns·할당 2, `Loc(...).Format({{"Count", n}})` 약 185 ns·할당 5, 그 해석까지 약 315 ns·할당 7, 보통 노드 `Clone` 약 35 ns. 컴파일 시간은 4.5절(`Loc` 1만 개 0.55초, 기준 0.14초).
 
@@ -218,3 +219,5 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 
 - 시간대 이름(`PST` — 5.9절의 크기 근거로 넣지 않음. 필요한 화면이 생기면)
 - 오른쪽에서 왼쪽 언어의 컨트롤 그리기·팝업·스크롤 반전(UiToolkit 9장 RTL 컨트롤 — 방향 알림은 LZ14)
+- 스크립트 선언의 편집 메타데이터(`@edit` 도움말·범주) 번역: Sparks가 도움말과 범주를 bytecode에 싣게 되면(ScriptRuntime 32장 "후속 기록"). 지금 싣는 것은 범위뿐이라 번역할 글이 없다
+- GraphView enum 핀 콤보의 표시 이름(`GraphPinEnumEntry::name`을 `Text`로): enum 핀을 주는 schema가 생기면. 지금은 하나도 없다

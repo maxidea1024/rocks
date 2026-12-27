@@ -1,9 +1,9 @@
-#include "../Private/Editing/LabelPool.h"
 #include "CurveViewTestBench.h"
 
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <Platform/PlatformMath.h>
+#include <ToolElements/Editing/LabelPool.h>
 #include <ToolElements/Time/TimeTicks.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Text/TextLabel.h>

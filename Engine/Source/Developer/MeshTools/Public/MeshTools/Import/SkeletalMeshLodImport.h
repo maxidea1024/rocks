@@ -3,6 +3,7 @@
 #include <AnimationTools/SkeletonImport.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
+#include <MeshTools/Clothing/ClothingEditing.h>
 #include <MeshTools/Import/MeshLodImport.h>
 
 // 스킨 메시 LOD 하나를 파일에서 읽은 원본으로 만들거나 바꾸는 함수들이다(Docs/Design/MeshEditor
@@ -58,13 +59,13 @@ PrepareSkeletalLodSource(const SkeletalMesh& mesh, Span<const SkeletonImportBone
 // - 축소 설정은 늘 "줄이지 않음"이고 기준은 자기 번호다(UE — 정적 메시와 다르다).
 // - 있는 LOD의 화면 크기·hysteresis·뺄 본 목록은 그대로다. lodMaterialMap은 섹션과 같은 규칙으로
 //   옮긴다.
-// - 천 바인딩은 떼었다가 이름이 같은 묶음에 다시 붙인다. 붙이지 못한 천 번호는 unbound에
-//   더한다(천 에셋은 그대로다).
+// - 천 바인딩은 떼었다가 이름이 같은 묶음에 다시 붙인다. 붙이지 못한 천은 lost에 더한다
+//   (이 LOD를 줄여 만드는 LOD의 천도 그렇다).
 //
 // 오류: ImportStaticMeshLod와 같다.
 ROCKS_MESHTOOLS_API Result<void> ImportSkeletalMeshLod(SkeletalMesh& mesh,
                                                        const MeshLodImportContext& context,
                                                        uint32 lod, MeshLodImportInput&& input,
-                                                       Array<uint32>& unbound) noexcept;
+                                                       Array<LostClothBinding>& lost) noexcept;
 
 } // namespace rocks

@@ -1,5 +1,6 @@
 #include "CompositionDraftTestSupport.h"
 
+#include <Animation/ClipSource.h>
 #include <Base/Compiler.h>
 #include <Core/Math/RandomStream.h>
 
@@ -15,6 +16,17 @@ using Link = AnimationLinkMethod;
 
 namespace {
 
+// 초안의 첫 이벤트의 사본이다. 없으면 시험이 실패하고 빈 값이다.
+ClipEvent FirstEvent(const AnimationCompositionDraft& draft) noexcept {
+    // 설정이 없는 이벤트라 돌려준 값이 할당기에 기대지 않는다.
+    SystemAllocator allocator;
+    const Span<const ClipEvent> events = draft.Events().Events();
+    auto copy = events.IsEmpty() ? Result<ClipEvent>::Failure(ErrorCode::NotFound)
+                                 : CloneClipEvent(events[0], allocator);
+    CHECK(copy);
+    return copy ? Move(copy.Value()) : ClipEvent{};
+}
+
 // 이벤트 하나를 가진 장면을 고친 뒤 그 이벤트를 돌려준다.
 template <class Edit>
 ClipEvent EventAfter(float time, float duration, Link method, Edit&& edit) noexcept {
@@ -23,7 +35,7 @@ ClipEvent EventAfter(float time, float duration, Link method, Edit&& edit) noexc
     CHECK(scene.ready && scene.AddEvent(time, duration, method) && scene.Read(draft));
     CHECK(edit(draft));
     CHECK(draft.Finish());
-    return draft.Events().Events().IsEmpty() ? ClipEvent{} : draft.Events().Events()[0];
+    return FirstEvent(draft);
 }
 
 bool InsertFront(AnimationCompositionDraft& draft) noexcept {
@@ -135,7 +147,7 @@ TEST(AnimationCompositionDraft_KeepsLinksWhenUnknown) {
         CHECK(scene.ready && scene.AddEvent(time, duration, Link::Relative));
         scene.clips[unknown].length = 0.0;
         CHECK(scene.Read(draft) && edit(draft) && draft.Finish());
-        return draft.Events().Events()[0];
+        return FirstEvent(draft);
     };
 
     CHECK(run(0, 1.25f, 0.0f, InsertFront).time == 1.25f);

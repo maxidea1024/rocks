@@ -149,11 +149,13 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
         const Entry* entry = Find(mesh.asset);
-        if (entry == nullptr || !meshReady || (mesh.lod == waitingLod && !waitingLodFailed)) {
+        const bool waits =
+            mesh.lod == waitingLod && (waitingAsset.IsNull() || mesh.asset == waitingAsset);
+        if (entry == nullptr || !meshReady || (waits && !waitingLodFailed && !waitingLodEmpty)) {
             return entry != nullptr;
         }
 
-        if (meshEmpty) {
+        if (meshEmpty || (waits && waitingLodEmpty)) {
             out.state = MeshRenderState::Empty;
             return true;
         }
@@ -161,7 +163,7 @@ struct FakeResources final : public RenderSceneResources {
         // 장치 버퍼를 만들지 못한 메시도 기술은 있다(MeshRenderCache와 같다).
         out.state = meshFailed ? MeshRenderState::Failed : MeshRenderState::Ready;
         // 실패한 LOD는 기술도 없다.
-        if (mesh.lod == waitingLod) {
+        if (waits) {
             out.state = MeshRenderState::Failed;
             return true;
         }
@@ -431,9 +433,12 @@ struct FakeResources final : public RenderSceneResources {
     static constexpr usize MaxSections = 4;
     uint32 sectionSlots[MaxSections] = {0, 1};
     usize sectionCount = 1;
-    // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패다).
+    // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패, waitingLodEmpty면 데이터가 없다).
     uint32 waitingLod = NumericLimits<uint32>::Max();
     bool waitingLodFailed = false;
+    bool waitingLodEmpty = false;
+    // null이 아니면 이 메시의 waitingLod만 기다린다.
+    AssetId waitingAsset{};
     // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
     uint32 twoSectionLod = NumericLimits<uint32>::Max();
     uint32 lightmapTexCoordIndex = 0;
@@ -516,7 +521,7 @@ struct SceneRig {
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = WorldKind::Game;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto created = UniquePtr<World>::TryMake(allocator, worldGate, types, desc);
         if (created) {
             world = Move(created.Value());
         }
@@ -657,6 +662,8 @@ struct SceneRig {
     WorldSubsystemType subsystems[SceneRigSubsystemCount];
     // 연결의 allocator다(null이면 allocator — StartConnection 전에 정한다).
     Allocator* connectionAllocator = nullptr;
+    // 첫 World와 그 장면의 할당을 실패시킨다(평소에는 그대로 통과한다).
+    NFailAllocator worldGate{allocator};
     UniquePtr<RenderSceneConnection> connection;
     UniquePtr<World> world;
     RenderSceneSubsystem* scene = nullptr;

@@ -1,6 +1,4 @@
 #include "../Charts/PowerOfTen.h"
-#include "../Editing/EditPaint.h"
-#include "../Editing/LabelPool.h"
 #include "../Time/TimePaint.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
@@ -8,6 +6,8 @@
 #include "CurveKeyInsertion.h"
 #include "CurveViewTrack.h"
 
+#include <ToolElements/Editing/EditPaint.h>
+#include <ToolElements/Editing/LabelPool.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>

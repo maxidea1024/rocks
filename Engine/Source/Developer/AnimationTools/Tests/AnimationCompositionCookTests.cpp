@@ -1,4 +1,5 @@
 #include <Animation/Tests/CompositionTestSupport.h>
+#include <Animation/Tests/EventSettingsTestSupport.h>
 
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
@@ -72,6 +73,9 @@ TEST(AnimationCompositionCook_CookedPackage) {
     REQUIRE(fixture.ready);
     CompositionScene& scene = fixture.scene;
     Allocator& allocator = fixture.env.allocator;
+    REQUIRE(event_settings_test::RegisterSettings(fixture.env.modules) &&
+            event_settings_test::AddAim(fixture.env.types, fixture.env.source->ObjectAllocator(),
+                                        scene.Value()->events[1], scene.N("Door")));
     DefaultCookProcessor fallback;
     AnimationClipCookProcessor clipCook;
     CookedFile skeleton(allocator);
@@ -114,6 +118,9 @@ TEST(AnimationCompositionCook_CookedPackage) {
     CHECK(clip->source.frameCount == 0 && clip->playback.sampleCount == 16);
     CHECK(AnimationClipLength(*clip) == 0.5);
     CHECK(ValidateAnimationComposition(target, target.OwnerAccess(), *loaded));
+    REQUIRE(loaded->events.Size() == 2);
+    CHECK(loaded->events[0].settings.IsEmpty() &&
+          event_settings_test::HasAim(loaded->events[1].settings, scene.N("Door")));
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(loaded->sections[1].name == scene.N("Loop") &&
           loaded->sections[1].linkMethod == AnimationLinkMethod::Absolute &&
@@ -175,7 +182,7 @@ TEST(AnimationCompositionCook_TagsNames) {
     event.name = Intern(names, "Hit");
     ClipCurve curve(registry.ObjectAllocator());
     curve.name = Intern(names, "Smile");
-    REQUIRE(value.events.TryPushBack(event) && value.curves.TryPushBack(Move(curve)));
+    REQUIRE(value.events.TryPushBack(Move(event)) && value.curves.TryPushBack(Move(curve)));
     value.timeStretchCurve = Intern(names, "Stretch");
     AssetTagSink sink(fixture.env.allocator);
     REQUIRE(table.CollectTags(registry, registry.OwnerAccess(), fixture.scene.composition.object,

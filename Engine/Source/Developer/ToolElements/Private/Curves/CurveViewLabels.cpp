@@ -1,5 +1,4 @@
 #include "../Charts/PowerOfTen.h"
-#include "../Editing/LabelPool.h"
 #include "../Time/TimeTickLayout.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
@@ -7,6 +6,7 @@
 #include "CurveKeyInsertion.h"
 #include "CurveViewTrack.h"
 
+#include <ToolElements/Editing/LabelPool.h>
 #include <ToolElements/Charts/ChartTicks.h>
 #include <ToolElements/Curves/CurveGridLines.h>
 #include <ToolElements/Time/TimeScale.h>

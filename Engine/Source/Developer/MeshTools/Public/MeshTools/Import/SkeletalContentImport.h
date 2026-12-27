@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <MeshTools/Clothing/ClothingEditing.h>
 #include <MeshTools/Import/MeshLodImport.h>
 
 // 스킨 메시의 형상만 다른 파일의 것으로 바꾸는 함수들이다(Docs/Design/MeshEditor 11.3절 2, UE
@@ -32,6 +33,6 @@ ROCKS_MESHTOOLS_API Result<uint32> PrepareSkeletalGeometry(const MeshSource& pre
 ROCKS_MESHTOOLS_API Result<void> ImportSkeletalGeometry(SkeletalMesh& mesh,
                                                         const MeshLodImportContext& context,
                                                         MeshLodImportInput&& input,
-                                                        Array<uint32>& unbound) noexcept;
+                                                        Array<LostClothBinding>& lost) noexcept;
 
 } // namespace rocks
