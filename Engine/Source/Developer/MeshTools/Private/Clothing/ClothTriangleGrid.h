@@ -18,7 +18,7 @@
 // 스레드: 질의가 표지 배열을 바꾸므로 한 스레드에서 쓴다.
 namespace rocks {
 
-class ClothTriangleGrid {
+class ROCKS_MESHTOOLS_API ClothTriangleGrid {
 public:
     // 칸 항목 예산(삼각형마다)이다. 넘으면 칸을 굵게 다시 나눈다(8.12절).
     static constexpr uint64 EntriesPerTriangle = 64;

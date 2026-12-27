@@ -110,11 +110,28 @@ public:
     using SkinnedLodShown = Delegate<void(const SkinnedMeshShared& mesh, uint32 lod)>;
     void SetSkinnedLodShown(SkinnedLodShown&& shown) noexcept;
 
+    // 그리는 정적 메시가 바뀔 때마다 부르는 함수다(걸고 난 첫 프레임에도, 쿠킹이 끝나 새 결과를
+    // 그릴 때도 부른다). 정적 메시만 부른다. 부르는 동안만 mesh를 읽고, World를 바꾸지 않는다.
+    // 부르는 대상이 부서지기 전에 비운다.
+    using StaticMeshShown = Delegate<void(const PreviewStaticMesh& mesh)>;
+    void SetStaticMeshShown(StaticMeshShown&& shown) noexcept;
+
     // 프레임마다 미리보기 컴포넌트의 morph 가중치를 맞추는 함수다. 바뀐 가중치는 World가 멈춰
     // 있어도 그려진다. 비우면 마지막 값이 남는다. 스킨 메시만 부르고, 메시가 로드된 뒤에만 부른다.
     // 부르는 대상이 부서지기 전에 비운다.
     using MorphWeights = Delegate<Result<void>(SkeletalMeshComponent&)>;
     void SetMorphWeights(MorphWeights&& weights) noexcept;
+
+    // 프레임마다 미리보기 컴포넌트에 본 자세를 넣는 함수다(17.13절 2). 넣은 것이 바뀌었으면 참을
+    // 돌려준다. 그러면 World가 멈춰 있어도 새 자세를 그린다. 비우면 마지막 값이 남는다. 스킨 메시만
+    // 부르고, 메시가 로드된 뒤에만 부른다. 부르는 대상이 부서지기 전에 비운다.
+    using BonePose = Delegate<Result<bool>(SkeletalMeshComponent&)>;
+    void SetBonePose(BonePose&& pose) noexcept;
+
+    // 그리는 자세가 바뀔 때마다 부르는 함수다: 메시, LOD, BonePose가 넣은 자세. 부르는 동안
+    // VisitSkeletalMesh로 읽어도 된다. 스킨 메시만 부른다. 부르는 대상이 부서지기 전에 비운다.
+    using SkeletalPoseShown = Delegate<void()>;
+    void SetSkeletalPoseShown(SkeletalPoseShown&& shown) noexcept;
 
     // 클릭의 답을 섹션보다 먼저 받는 함수다. 참이면 섹션을 고르지 않고 섹션 메뉴도 열지 않는다.
     // 스킨 메시만 부른다(본과 소켓 — 17.5절 7). 부르는 대상이 부서지기 전에 비운다.
@@ -178,6 +195,12 @@ private:
     Result<void> UpdateSkeletal(World& world, int32 forcedLodModel) noexcept;
     // component가 그리는 메시와 LOD가 앞에 알린 것과 다르면 알린다.
     void NotifySkinnedLod(const SkeletalMeshComponent& component) noexcept;
+    // 본 자세를 넣는다. 자세가 바뀌었으면 참이다. 실패는 한 번 로그로 남긴다.
+    bool WriteBonePose(SkeletalMeshComponent& component) noexcept;
+    // component가 그리는 메시와 LOD가 앞에 본 것과 다르면 참이다.
+    bool TakePoseMesh(const SkeletalMeshComponent& component) noexcept;
+    // 그리는 정적 메시가 앞에 알린 것과 다르면 알린다.
+    void NotifyStaticMesh() noexcept;
     // World를 돌릴지와 천을 멈출지를 지금 viewport와 칠하기에 맞춘다(스킨 메시).
     Result<void> UpdateCloth(World& world) noexcept;
     // 창 상태의 강조·격리와 숨길 섹션을 모아, 바뀌었으면 렌더 장면에 준다.
@@ -212,13 +235,24 @@ private:
     SectionBounds sectionBounds_{};
     SectionMenu sectionMenu_{};
     SkinnedLodShown skinnedLodShown_{};
+    StaticMeshShown staticMeshShown_{};
     MorphWeights morphWeights_{};
     bool morphFailureReported_ = false;
+    BonePose bonePose_{};
+    bool poseFailureReported_ = false;
+    // 바뀐 자세를 아직 정점에 반영하지 못했다. 실패하면 다음 프레임에 다시 한다.
+    bool poseNotSkinned_ = false;
+    SkeletalPoseShown skeletalPoseShown_{};
+    // skeletalPoseShown_에 마지막으로 알린 메시와 LOD다.
+    uint64 poseGeneration_ = 0;
+    int32 poseLod_ = -1;
     ElementPick elementPick_{};
     ElementFocus elementFocus_{};
     // skinnedLodShown_에 마지막으로 알린 메시(SkinnedMeshShared::generation)와 LOD다.
     uint64 shownGeneration_ = 0;
     int32 shownLod_ = -1;
+    // staticMeshShown_에 마지막으로 알린 메시다.
+    ObjectHandle shownStaticMesh_{};
     // 숨길 섹션을 물을 때 쓰는 임시 배열이다.
     Array<uint32> nextHidden_;
     bool failureShown_ = false;

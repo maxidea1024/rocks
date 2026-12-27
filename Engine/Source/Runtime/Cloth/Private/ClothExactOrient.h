@@ -10,6 +10,7 @@ namespace rocks::cloth_convex {
 // 1이면 d가 삼각형 (a, b, c)의 "보이는" 쪽이고(UE hull의 IsVisible), 0이면 네 점이 정확히 같은
 // 평면이다. 입력은 float라 넘침·아래넘침이 없다.
 // 예: ClothOrient3Sign(Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, 1)) == −1.
-int32 ClothOrient3Sign(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d) noexcept;
+ROCKS_CLOTH_API int32 ClothOrient3Sign(const Vec3& a, const Vec3& b, const Vec3& c,
+                                       const Vec3& d) noexcept;
 
 } // namespace rocks::cloth_convex

@@ -166,6 +166,43 @@ TEST(StaticMeshOverlay_Lines) {
     CHECK(bench.overlay->Lines().IsEmpty() && bench.Label(0) == nullptr);
 }
 
+// Polyte 메시면 LOD 줄과 최소 LOD 경고 대신 Polyte 줄이 놓이고, 수는 Polyte와 대체 메시로 나뉜다.
+TEST(StaticMeshOverlay_PolyteLines) {
+    OverlayBench bench;
+    REQUIRE(bench.ready);
+    StaticMeshStats stats;
+    stats.violatedMinimumLod = Optional<int32>(2);
+    stats.screenSize = 0.5;
+    stats.triangleCount = 120;
+    stats.vertexCount = 80;
+    stats.uvChannels = 1;
+    stats.size = IntVec3(10, 20, 30);
+    stats.polyte = Optional<editor::MeshDrawPolyte>(
+        editor::MeshDrawPolyte{.triangleCount = 1234567,
+                               .clusterCount = 9876,
+                               .positionPrecision = 4,
+                               .normalBits = 8,
+                               .residentBytes = 512ull * 1024,
+                               .streamedBytes = 3ull * 1024 * 1024});
+    bench.overlay->SetStats(Optional<StaticMeshStats>(stats));
+    const StringView expected[] = {
+        "Polyte Enabled",
+        "Position Precision: 1/16cm (0.0625cm)",
+        "Normal Precision: 8 bits",
+        "GPU Memory: Always allocated 0.500 MB. Streaming 3.000 MB. Total 3.500 MB.",
+        "Current Screen Size: 0.500",
+        "Polyte Triangles: 1,234,567",
+        "Polyte Clusters: 9,876",
+        "Fallback Triangles: 120",
+        "Fallback Vertices: 80",
+        "UV Channels: 1",
+        "Approx Size: 10x20x30"};
+    REQUIRE(bench.overlay->Lines().Size() >= 11u);
+    for (usize index = 0; index < 11; ++index) {
+        CHECK(Reads(bench.overlay->Lines()[index], expected[index]));
+    }
+}
+
 // 그리지 못하는 보기의 이름이다. Show 메뉴의 글과 같다.
 TEST(StaticMeshOverlay_LayerNames) {
     const StringView names[] = {"Sockets",        "Simple Collision", "Complex Collision",

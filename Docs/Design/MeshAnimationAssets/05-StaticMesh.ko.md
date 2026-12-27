@@ -218,7 +218,7 @@ UE와 다른 점(이름 있는 차이):
 - 기준은 정점 순서를 바꾸기 전, UV를 half로 낮추기 전 결과다. 쿠킹(`StaticMeshCookProcessor`)과 굽기 LOD(`BuildStaticMeshBakeLods`)가 같은 결과를 낸다.
 - 다른 메시의 LOD를 쓰는 곳(complex 충돌 메시, 거리장 대체 메시)은 그 LOD까지의 기준을 차례로 만든다.
 - 굽기 모양 키(Ignis 14.9.10절)는 줄이는 LOD가 있을 때만 축소 정보를 더한다. 축소가 없는 메시의 키는 바뀌지 않아 이미 구운 라이트맵이 남는다.
-- 편집기의 축소 묶음은 메시 편집기 MX2c4가 만든다. 그때까지 `IsMeshReductionAvailable()`은 거짓이다.
+- 섹션 값을 읽을 LOD는 `StaticMeshSectionLod`가 정한다. 메시 편집기도 같은 함수를 쓴다([메시 편집기 18장](../MeshEditor/18-MX2c4Reduction.ko.md)).
 
 #### 5.7.3 정점 순서 — `OptimizeStaticMeshOrder`
 

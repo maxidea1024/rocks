@@ -853,8 +853,8 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
             } else if (parentLod >= 0) {
                 next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
             } else if (desiredLodFromRender_ != NoRenderLod) {
-                next = ClampLodIndex(
-                    desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get(), 0, maxLod);
+                next = ClampLodIndex(desiredLodFromRender_ + skinned_mesh_settings::LodBias(), 0,
+                                     maxLod);
             } else {
                 next = ClampLodIndex(old, minLod, maxLod);
             }
@@ -901,7 +901,7 @@ int32 SkinnedMeshComponent::DesiredSyncLod() const noexcept {
         return -1;
     }
 
-    return desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get();
+    return desiredLodFromRender_ + skinned_mesh_settings::LodBias();
 }
 
 void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {

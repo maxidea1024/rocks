@@ -96,6 +96,7 @@ Result<void> SkeletalMeshViewTool::Start(StartArgs&& args) noexcept {
     guide_ = Move(guide.Value());
     gizmo_.Start({.editing = args_.editing.Get(),
                   .state = args_.state.Get(),
+                  .bones = args_.bones.Get(),
                   .pose = &pose_,
                   .viewport = args_.viewport,
                   .guide = guide_.Get()});
@@ -117,8 +118,7 @@ Result<void> SkeletalMeshViewTool::Start(StartArgs&& args) noexcept {
     }
 
     if (ready) {
-        auto heard =
-            args_.state->OnAssetsRead().TryAddRaw(&gizmo_, &SkeletonSocketGizmo::OnAssetsRead);
+        auto heard = args_.state->OnAssetsRead().TryAddRaw(&gizmo_, &SkeletonGizmo::OnAssetsRead);
         if (heard) {
             assetsRead_ = heard.Value();
         } else {
@@ -140,6 +140,15 @@ Result<void> SkeletalMeshViewTool::Start(StartArgs&& args) noexcept {
         auto heard = args_.state->OnPreviewChanged().TryAddRaw(this, &SkeletalMeshViewTool::Redraw);
         if (heard) {
             previewChanged_ = heard.Value();
+        } else {
+            ready = Result<void>::Failure(heard.Error());
+        }
+    }
+
+    if (ready && args_.bones) {
+        auto heard = args_.bones->OnChanged().TryAddRaw(this, &SkeletalMeshViewTool::Redraw);
+        if (heard) {
+            bonesChanged_ = heard.Value();
         } else {
             ready = Result<void>::Failure(heard.Error());
         }
@@ -167,10 +176,15 @@ void SkeletalMeshViewTool::Release() noexcept {
     gizmo_.Release();
     args_.viewport->SetTool(nullptr);
     (void)args_.viewport->SetOverlay({});
+    if (args_.bones) {
+        (void)args_.bones->OnChanged().Remove(bonesChanged_);
+    }
+
     (void)args_.state->OnPreviewChanged().Remove(previewChanged_);
     (void)args_.state->Selection().OnChanged().Remove(selectionChanged_);
     (void)args_.state->OnAssetsRead().Remove(assetsRead_);
     (void)args_.state->OnModelChanged().Remove(modelChanged_);
+    bonesChanged_ = {};
     previewChanged_ = {};
     selectionChanged_ = {};
     assetsRead_ = {};

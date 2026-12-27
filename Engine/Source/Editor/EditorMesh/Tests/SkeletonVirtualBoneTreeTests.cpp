@@ -134,11 +134,12 @@ TEST(SkeletonVirtualBoneTree_ContextMenu) {
     CHECK(bench.IsRenaming(OnVirtual, "VB hand"));
     bench.Press(input::Key::Escape);
 
-    // 본과 함께 고르면 Copy·Add만 남고, 이름 바꾸기는 꺼진다.
+    // 본과 함께 고르면 Copy·Reset·Add만 남고, 이름 바꾸기는 꺼진다.
     bench.ClickHeld(*bench.Bone("tail"), input::Key::LeftControl);
     bench.OpenMenu(*bench.Bone("tail"));
     CHECK(bench.MenuItems().View() ==
-          StringView("Delete|Copy Bone Names|Add Virtual Bone|Rename Virtual Bone"));
+          StringView("Delete|Copy Bone Names|Reset Bone Transforms|Add Virtual Bone|Rename Virtual "
+                     "Bone"));
     CHECK(!bench.IsMenuEnabled("Rename Virtual Bone"));
     REQUIRE(bench.RunMenu("Delete"));
     CHECK(bench.assets.Find(bench.State(), OnVirtual, "VB hand") == NoSkeletonItem &&
