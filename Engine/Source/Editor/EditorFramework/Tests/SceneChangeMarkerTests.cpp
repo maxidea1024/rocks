@@ -81,6 +81,9 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::virtualTextureVolumeRemoves));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::virtualTextureVolumeAdds));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::virtualTextureVolumeUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::sparseVolumeTextureAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::sparseVolumeTextureRemoves));
 }

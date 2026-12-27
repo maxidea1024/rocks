@@ -1,0 +1,184 @@
+#pragma once
+
+#include <AssetRuntime/PerPlatformBool.h>
+#include <Base/Types.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Meta/Annotations.h>
+#include <Object/AssetId.h>
+#include <Object/SoftObjectRef.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/RuntimeVirtualTextureValues.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
+#include <World/SceneComponent.h>
+
+namespace rocks {
+
+class RenderSceneSubsystem;
+struct ComponentAssetReady;
+
+namespace render {
+struct RenderVirtualTextureVolumeDesc;
+} // namespace render
+
+// 런타임 가상 텍스처를 세계의 어디에 펼치는지 정한다(Docs/Design/VirtualTexture 5.2절, UE
+// URuntimeVirtualTextureComponent). 로컬 [0, 1]³ 상자를 변환으로 늘린 것이 덮을 범위다. 로컬 X가 U,
+// Y가 V, Z가 그릴 깊이다. 원점이 상자의 구석이다.
+//
+// 같은 에셋을 가리키는 볼륨이 여럿이면 가장 늦게 등록한 것을 쓴다. 게임, 에디터, Tryout World에서만
+// 장면에 넣는다. 보이기 설정(visible)은 보지 않는다.
+//
+// 사용 예(원점에서 200 m × 200 m를 덮고 높이 100 m를 담는다):
+//   auto volume = world.AddComponent<VirtualTextureVolumeComponent>(actor);
+//   world.With<VirtualTextureVolumeComponent>(volume.Value(), [&](auto& component) noexcept {
+//       (void)component.SetRelativeScale(Vec3d(20000.0, 20000.0, 10000.0));
+//       return component.SetVirtualTexture(terrainColor);
+//   });
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS(DisplayName = "Virtual Texture Volume", Category = "Rendering")
+class ROCKS_WORLDINTEGRATION_API VirtualTextureVolumeComponent : public SceneComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    // scalabilityGroup의 상한이다.
+    static constexpr uint32 MaxScalabilityGroup = 2;
+
+    explicit VirtualTextureVolumeComponent(Allocator& allocator) noexcept;
+
+    const SoftObjectRef<RuntimeVirtualTexture>& VirtualTexture() const noexcept {
+        return virtualTexture_;
+    }
+
+    // 담을 가상 텍스처를 바꾼다. 새로 등록한 것으로 친다. null이면 장면에서 뺀다. 오류: 잘못된
+    // 참조, 복사 할당 실패.
+    Result<void> SetVirtualTexture(const SoftObjectRef<RuntimeVirtualTexture>& texture) noexcept;
+
+    bool HidesPrimitives() const noexcept {
+        return hidePrimitives_;
+    }
+
+    // 켜면 이 가상 텍스처에 그리는 물체 가운데 그것을 읽는 면이 대신하는 것을 주 화면에서 뺀다.
+    void SetHidePrimitives(bool hide) noexcept {
+        ChangeField(&VirtualTextureVolumeComponent::AssignHidePrimitives, hide);
+    }
+
+    // 게임과 Tryout에서도 만드는지다(쿠킹한 레벨은 대상 플랫폼의 값이다).
+    bool IsEnabledInGame() const noexcept {
+        return enableInGame_.defaultValue;
+    }
+
+    const PerPlatformBool& EnableInGame() const noexcept {
+        return enableInGame_;
+    }
+
+    // 오류: 복사 할당 실패.
+    Result<void> SetEnableInGame(const PerPlatformBool& enable) noexcept {
+        return AssignEnableInGame(enable);
+    }
+
+    bool IsScalabilityEnabled() const noexcept {
+        return enableScalability_;
+    }
+
+    void SetScalabilityEnabled(bool enabled) noexcept {
+        ChangeField(&VirtualTextureVolumeComponent::AssignEnableScalability, enabled);
+    }
+
+    uint32 ScalabilityGroup() const noexcept {
+        return scalabilityGroup_;
+    }
+
+    // 타일 수를 줄이는 CVar의 번호다. 오류: MaxScalabilityGroup보다 크면 InvalidArgument.
+    Result<void> SetScalabilityGroup(uint32 group) noexcept;
+
+    bool IsEnabledForPolyteOnly() const noexcept {
+        return enableForPolyteOnly_;
+    }
+
+    void SetEnableForPolyteOnly(bool polyteOnly) noexcept {
+        ChangeField(&VirtualTextureVolumeComponent::AssignEnableForPolyteOnly, polyteOnly);
+    }
+
+    // 로드한 에셋의 값을 넣는다. ComponentAssetLoader의 통지가 부르고, 도구와 시험은 직접 불러도
+    // 된다. 지금 가리키는 에셋의 것이 아니면 무동작이다. 오류: 만들 수 없는 값이면
+    // InvalidArgument(전의 값을 그대로 쓴다).
+    Result<void> ApplyLoadedTexture(AssetId asset,
+                                    const RuntimeVirtualTextureValues& values) noexcept;
+
+    // 렌더 장면의 볼륨이다. 넣지 않았으면 null이다.
+    render::RenderVirtualTextureVolumeId VolumeId() const noexcept {
+        return volume_;
+    }
+
+protected:
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    void OnTransformUpdated() noexcept override;
+    void OnUnregister() noexcept override;
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+private:
+    static void OnTextureReady(const ComponentAssetReady& ready) noexcept;
+
+    RenderSceneSubsystem* RenderScene() const noexcept;
+    // 이 World에서 장면에 넣을 볼륨인지다.
+    bool IsWanted() const noexcept;
+    render::RenderVirtualTextureVolumeDesc VolumeDesc() const noexcept;
+    void RequestTexture() noexcept;
+    // 로드한 것과 등록 순서를 잊는다.
+    void ForgetTexture() noexcept;
+    Result<void> AddToScene() noexcept;
+    // 값이 바뀌었다. 장면에 있으면 새 값을 보낸다.
+    void SendVolume() noexcept;
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "virtualTexture", Edit, Category = "Virtual Texture",
+                   Help = "The runtime virtual texture that covers this volume.")
+    SoftObjectRef<RuntimeVirtualTexture> virtualTexture_;
+    ROCKS_SETTER(AssignVirtualTexture, virtualTexture_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "SendVolume", Name = "hidePrimitives", Edit,
+                   Category = "Virtual Texture",
+                   Help =
+                       "Leave out of the main passes the primitives that are only needed in this "
+                       "virtual texture.")
+    bool hidePrimitives_ = false;
+    ROCKS_SETTER(AssignHidePrimitives, hidePrimitives_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "enableInGame",
+                   Edit, Category = "Virtual Texture",
+                   Help = "Create the virtual texture in the game. The editor viewport always "
+                          "creates it.")
+    PerPlatformBool enableInGame_;
+    ROCKS_SETTER(AssignEnableInGame, enableInGame_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "SendVolume", Name = "enableScalability", Edit,
+                   Category = "Virtual Texture", InlineToggle)
+    bool enableScalability_ = false;
+    ROCKS_SETTER(AssignEnableScalability, enableScalability_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "SendVolume", Name = "scalabilityGroup", Edit,
+                   Category = "Virtual Texture", Max = 2, EnableIf = "enableScalability",
+                   Help =
+                       "Which render.virtual_texture.tile_count_bias console variable lowers the "
+                       "tile count of this volume.")
+    uint32 scalabilityGroup_ = 0;
+    ROCKS_SETTER(AssignScalabilityGroup, scalabilityGroup_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "SendVolume", Name = "enableForPolyteOnly", Edit,
+                   Category = "Virtual Texture", Advanced,
+                   Help = "Create the virtual texture only while Polyte is in use.")
+    bool enableForPolyteOnly_ = false;
+    ROCKS_SETTER(AssignEnableForPolyteOnly, enableForPolyteOnly_)
+
+    // 요청한(또는 요청할) 에셋이다. 등록 순서와 values_가 이 에셋의 것이다.
+    ROCKS_NATIVE() AssetId loadedAsset_;
+    ROCKS_NATIVE() bool requested_ = false;
+    ROCKS_NATIVE() Optional<RuntimeVirtualTextureValues> values_;
+    // World 안의 등록 순서다. 장면에 넣을 볼륨이 아니면 0이다.
+    ROCKS_NATIVE() uint64 order_ = 0;
+    ROCKS_NATIVE() render::RenderVirtualTextureVolumeId volume_;
+};
+
+} // namespace rocks

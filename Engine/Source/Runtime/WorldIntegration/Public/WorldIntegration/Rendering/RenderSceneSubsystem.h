@@ -26,6 +26,7 @@
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
 #include <WorldIntegration/Rendering/TerrainPolyteLinks.h>
+#include <WorldIntegration/Rendering/VirtualTextureVolumeSender.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Materials/RuntimeMaterialScene.h>
@@ -167,6 +168,12 @@ public:
 
     const RenderTargetScene& RenderTargets() const noexcept {
         return renderTargets_;
+    }
+
+    // 이 World의 가상 텍스처 볼륨을 렌더러로 보내는 곳이다(Docs/Design/VirtualTexture 5.3절).
+    // VirtualTextureVolumeComponent가 부른다. 볼륨은 연결이 있을 때만 넣는다.
+    VirtualTextureVolumeSender& VirtualTextureVolumes() noexcept {
+        return virtualTextureVolumes_;
     }
 
     // --- 후처리 에셋(51.9.3절 PP6a2·51.9.7절 PP6d) ---
@@ -1113,6 +1120,7 @@ private:
     TerrainEditorDisplaySender terrainEditorDisplays_;
     TerrainPolyteLinks terrainPolyteLinks_;
     TerrainGrassMapQueue terrainGrassMaps_;
+    VirtualTextureVolumeSender virtualTextureVolumes_;
     // 삽입 텍스처의 내용이 바뀔 때마다 오른다(머티리얼이 어느 것을 읽는지는 모른다).
     uint64 terrainTextureSerial_ = 0;
     // decal 제거다(Renderer 30.5절 RS7d — id는 광원 id 공간에서 받는다, 렌더러 테이블은 따로).
