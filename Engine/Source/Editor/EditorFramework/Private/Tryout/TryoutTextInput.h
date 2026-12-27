@@ -17,8 +17,9 @@ class TryoutGameView;
 // 게임 UI의 Application에 서비스로 넣는다. 게임이 켠 문맥을 감싸 창의 서비스에 넘기며, 글자 자리를
 // 게임 화면 픽셀에서 창 좌표로 옮긴다.
 //
-// 게임의 편집 칸은 화면이 셸 초점을 잃어도 게임 UI의 초점을 쥐고 있다. 그래서 창과는 화면이 초점을
-// 가진 동안만 잇는다(Connect·Disconnect).
+// 게임은 화면이 셸 초점을 갖기 전에도 편집 칸에 초점을 줄 수 있고, 화면이 초점을 잃은 뒤에도 미룬
+// FocusLost를 거를 때까지는 편집 칸이 게임 UI의 초점을 쥐고 있다. 그래서 창과는 화면이 초점을 가진
+// 동안만 잇는다(Connect·Disconnect).
 //
 // 사용 예(TryoutGameInput):
 //   (void)viewport.App().SetTextInputService(text);   // 게임 화면 UI를 만들 때

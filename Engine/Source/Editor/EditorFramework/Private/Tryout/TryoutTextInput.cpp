@@ -29,8 +29,6 @@ void TryoutTextInput::Disconnect(Ending ending) noexcept {
 
     if (ending == Ending::Commit) {
         Detach();
-        // 확정의 처리기가 화면의 초점을 되찾았으면 다시 잇는다.
-        TryConnect();
         return;
     }
 

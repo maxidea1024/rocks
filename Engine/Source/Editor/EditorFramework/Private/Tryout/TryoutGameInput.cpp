@@ -91,8 +91,8 @@ Result<void> TryoutGameInput::Attach(Engine& engine) noexcept {
 
 void TryoutGameInput::Detach() noexcept {
     if (text_) {
-        // 끝나는 게임의 처리기를 부르지 않는다. 게임의 편집 칸이 text_를 더 오래 쥐어도 창에는 닿지
-        // 않는다.
+        // 창과만 끊는다. 만들던 글자는 게임 UI를 지울 때 편집 칸이 초점을 잃으며 확정한다. 편집
+        // 칸이 text_를 더 오래 쥐어도 창에는 닿지 않는다.
         text_->Disconnect(TryoutTextInput::Ending::Hold);
         text_->SetView({});
     }
@@ -385,11 +385,6 @@ Result<void> TryoutGameInput::FilterThroughUi(Span<const input::InputEvent> even
         if (auto routed = filter_.Route(*client_, *ui_, events.Slice(from, to - from), toGame_);
             !routed) {
             return routed;
-        }
-
-        if (lost) {
-            // 뒤의 키가 미리보기 위에 들어가지 않게 한다.
-            CommitHeldText();
         }
 
         // 거르기가 게임 UI의 초점을 껐다. 그 사이 되찾았으면 뒤의 누름이 잡을 수 있게 다시 켠다.

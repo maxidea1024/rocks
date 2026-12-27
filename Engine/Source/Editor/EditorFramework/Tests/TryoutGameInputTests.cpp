@@ -784,7 +784,10 @@ TEST(TryoutGameInput_TextFollowsTheFocusOfTheView) {
     CHECK(!rig.editor->IsComposing() && rig.editor->GetText() == "x");
     CHECK(rig.window->deactivations == 1 && rig.window->active == nullptr);
 
+    // 잃은 초점은 게임의 편집 칸도 놓는다. 되찾은 화면에서 게임이 다시 주면 잇는다.
     REQUIRE(rig.FocusView());
+    CHECK(rig.window->activations == 1 && rig.window->active == nullptr);
+    REQUIRE(rig.FocusEditor());
     CHECK(rig.window->activations == 2);
     REQUIRE(rig.app.ProcessTextInput(CommitRecord));
     CHECK(rig.editor->GetText() == "xk");
@@ -881,12 +884,13 @@ TEST(TryoutGameInput_TextCommitWaitsForABusySession) {
     REQUIRE(rig.LeaveView());
     CHECK(rig.window->active == nullptr && rig.window->deactivations == 1);
     CHECK(changes == 0 && rig.editor->IsComposing());
-    // 그사이 되찾은 초점은 확정한 뒤에 잇는다.
+    // 그사이 되찾은 초점은 확정하기 전에 잇지 않는다.
     REQUIRE(rig.FocusView());
     CHECK(rig.window->active == nullptr && rig.window->activations == 1);
     host.busy = false;
     REQUIRE(rig.Frame());
     CHECK(changes == 1 && !rig.editor->IsComposing() && rig.editor->GetText() == "x");
+    REQUIRE(rig.FocusEditor());
     CHECK(rig.window->active != nullptr && rig.window->activations == 2);
 
     // 되찾지 않으면 확정만 한다.
@@ -921,6 +925,30 @@ TEST(TryoutGameInput_TextHandlerMayReleaseTheEditor) {
     CHECK(rig.window->activations == 1);
 }
 
+// 바쁜 동안 창의 서비스가 바뀌면 다음 게임 프레임에 확정하고 새 서비스와 잇는다. 편집 칸은 초점을
+// 그대로 쥔다.
+TEST(TryoutGameInput_TextReconnectWaitsForABusySession) {
+    SessionProbe host;
+    TextRig rig({.session = &host});
+    REQUIRE(rig.StartText());
+    host.engine = rig.session.GetEngine();
+    REQUIRE(rig.FocusView());
+    REQUIRE(rig.app.ProcessTextInput(ComposeRecord));
+    auto next = SharedPtr<WindowTextProbe>::TryMake(rig.env.allocator);
+    REQUIRE(next);
+    REQUIRE(rig.app.SetTextInputService(next.Value()));
+
+    host.busy = true;
+    rig.Input().Sync();
+    CHECK(rig.window->active == nullptr && next.Value()->active == nullptr);
+    CHECK(rig.editor->IsComposing());
+    REQUIRE(rig.Frame());
+    CHECK(!rig.editor->IsComposing() && rig.editor->GetText() == "x");
+    CHECK(next.Value()->active != nullptr && next.Value()->activations == 1);
+    host.busy = false;
+    rig.RemoveEditor();
+}
+
 // 화면이 다른 창으로 옮겨 가면 그 창과 잇고, 닫으면 끊는다.
 TEST(TryoutGameInput_TextFollowsTheWindowOfTheView) {
     TextRig rig;
@@ -949,6 +977,7 @@ TEST(TryoutGameInput_TextFollowsTheWindowOfTheView) {
     REQUIRE(rig.Frame());
     CHECK(third.Value()->active == nullptr);
     REQUIRE(other.SetFocus(0, *rig.view));
+    REQUIRE(rig.FocusEditor());
     CHECK(third.Value()->active != nullptr);
     REQUIRE(other.ProcessTextInput(ComposeRecord));
 
