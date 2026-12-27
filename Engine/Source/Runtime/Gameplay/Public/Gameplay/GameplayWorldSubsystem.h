@@ -121,6 +121,12 @@ public:
     Result<void> RefreshInputContext(World& world, AssetManager& assets, AssetId asset,
                                      bool forceImmediately = false) noexcept;
 
+    // 서버에서 받은 이 연결의 PlayerController다(클라이언트 — 아직 오지 않았으면 null). 재생성
+    // 동안 둘이 함께 있으면 새것이다.
+    ObjectHandle ReceivedPlayerController() const noexcept {
+        return receivedController_;
+    }
+
     // 이 World의 GameState다(없으면 null).
     ObjectHandle GameStateHandle() const noexcept {
         return gameState_;
@@ -131,7 +137,12 @@ private:
     friend class GameDirector;
     friend class GameInstance;
     friend class GameState;
+    friend class PlayerController;
     friend class PlayerState;
+
+    // 받은 것 중 번호가 가장 큰 PlayerController를 고르고, 바뀌었으면 옛것의 연결을 푼다. 한번 고른
+    // 번호보다 작은 것으로 돌아가지 않는다.
+    void ChooseReceivedController() noexcept;
 
     // 엔진 단계 CameraUpdate 콜백이다.
     static Result<void> UpdateCameras(World& world, const TickContext& context,
@@ -143,6 +154,8 @@ private:
     detail::GameStateRecord regeneratedGameState_;
     ObjectHandle director_;
     ObjectHandle gameState_;
+    ObjectHandle receivedController_;
+    uint32 receivedSerial_ = 0;
     // Initialize부터 Deinitialize까지 이 Subsystem이 붙은 World다.
     World* world_ = nullptr;
     // 클라이언트의 게임 World라 서버의 시작을 기다린다.

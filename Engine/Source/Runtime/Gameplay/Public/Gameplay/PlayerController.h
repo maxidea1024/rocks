@@ -425,6 +425,7 @@ public:
         actionInput_.SetUserSettings(nullptr);
         // 플레이어가 없으면 진동을 내지 않는다(효과는 남는다 — UE Player == nullptr).
         motorOutput_ = {};
+        playerReady_ = false;
     }
 
 protected:
@@ -439,8 +440,10 @@ protected:
     virtual void OnControllerTick(const TickContext&) noexcept {
     }
 
-    Result<void> OnPossess(ObjectHandle pawn) noexcept override;
-    void OnUnPossess() noexcept override;
+    void BeginControl(ObjectHandle pawn) noexcept override;
+    void EndControl() noexcept override;
+    void LinkReplicated(ObjectHandle ending) noexcept final;
+    void ReleaseReplicated() noexcept final;
 
     bool HasPlayer() const noexcept override {
         return !player_.IsNull();
@@ -450,6 +453,30 @@ private:
     friend class ControllerComponent;
     friend class GameDirector;
     friend class GameInstance;
+    friend class GameplayWorldSubsystem;
+
+    // --- 받은 조종(클라이언트 — Docs/Design/GameNetworking 6.65절) ---
+
+    // 한 번에 되풀이하는 상한이다. hook이 조종을 계속 바꾸는 경우를 끊는다.
+    static constexpr uint32 MaxPossessionRounds = 8;
+
+    void OnPlayerSerialReplicated() noexcept {
+        LinkReplicated({});
+    }
+
+    // 서버가 이 플레이어의 몇 번째 PlayerController인지 적는다(1부터).
+    void SetPlayerSerial(uint32 serial) noexcept;
+    // Player와 잇고 참가를 알린 뒤 GameInstance가 부른다. 이때부터 조종을 게임에 알린다.
+    void BeginReplicatedPlay() noexcept;
+    // 이어야 할 Pawn이다. 끝나는 중이거나 없으면 null이다.
+    ObjectHandle ReceivedPawn() const noexcept;
+    // 연결과 Tick 간선을 받은 값에 맞춘다. 게임 코드를 부르지 않는다.
+    void LinkReceivedPawn() noexcept;
+    // 잇고 알린다. hook 안에서 다시 불리면 잇기만 하고, 알리기는 바깥의 것이 잇는다.
+    void SyncPossession() noexcept;
+    void AnnouncePossession() noexcept;
+    void AnnounceRelease() noexcept;
+    void AnnounceControl(ObjectHandle previous, ObjectHandle pawn) noexcept;
 
     // 붙은 ControllerComponent를 기억한다(등록·해제 때 컴포넌트가 부른다 —
     // Docs/Design/ModularGameplay 2.3절). 오류: 할당 실패.
@@ -578,6 +605,23 @@ private:
     // 접속한 사람의 PlayerController다(SpawnPlayerController가 켜고 연결이 끊겨도
     // 그대로다).
     ROCKS_NATIVE() bool remote_ = false;
+    // 한 플레이어의 PlayerController가 재생성되는 동안 둘이 함께 있을 수 있다. 받는 쪽은 가장 큰
+    // 것을 쓴다. 플레이어와 잇지 않은 것은 0이다.
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, OnReplicated = "OnPlayerSerialReplicated",
+                   Name = "playerSerial")
+    uint32 playerSerial_ = 0;
+    // 이어 둔 Pawn과, 게임에 조종한다고 알린 Pawn이다.
+    ROCKS_NATIVE() ObjectHandle linkedPawn_;
+    ROCKS_NATIVE() ObjectHandle announcedPawn_;
+    // 지금 끝나는 중이라고 Pawn이 알려 왔다.
+    ROCKS_NATIVE() ObjectHandle endingPawn_;
+    ROCKS_NATIVE() uint16 announcedCount_ = 0;
+    // announcedPawn_이 바뀔 때마다 는다. hook 뒤에 달라졌으면 남은 hook을 부르지 않는다.
+    ROCKS_NATIVE() uint32 announceTicket_ = 0;
+    ROCKS_NATIVE() bool playerReady_ = false;
+    ROCKS_NATIVE() bool releasing_ = false;
+    ROCKS_NATIVE() bool syncingPossession_ = false;
+    ROCKS_NATIVE() bool resyncPossession_ = false;
     ROCKS_NATIVE() ObjectHandle cameraDirector_;
     // 이번 Tick에 모은 시점 입력이다(UE RotationInput).
     ROCKS_NATIVE() Rotator<double> rotationInput_;

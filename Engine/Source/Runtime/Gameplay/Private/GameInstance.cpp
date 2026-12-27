@@ -551,7 +551,7 @@ Result<void> GameInstance::RunLogin(World& world, ObjectHandle director, ObjectH
     });
     if (linked && !playerState.IsNull()) {
         linked = world.With<PlayerState>(playerState, [&](PlayerState& value) noexcept {
-            if (auto copied = value.accountId_.TryAssign(accountId.View()); !copied) {
+            if (auto copied = value.SetAccountId(accountId.View()); !copied) {
                 return copied;
             }
 
@@ -561,10 +561,14 @@ Result<void> GameInstance::RunLogin(World& world, ObjectHandle director, ObjectH
     }
 
     if (linked) {
+        uint32 serial = 0;
         linked = WithPlayer(player, [&](Player& value) noexcept {
             value.playerController_ = controller.Value();
             value.playerState_ = playerState;
+            serial = ++value.controllerSerial_;
         });
+        (void)world.With<PlayerController>(
+            created, [serial](PlayerController& value) noexcept { value.SetPlayerSerial(serial); });
     }
 
     if (!linked) {
@@ -940,6 +944,7 @@ Result<uint32> GameInstance::RemapPlayer(ObjectHandle player, ActorRegenerationR
     ObjectHandle controller;
     ObjectHandle playerState;
     bool local = false;
+    uint32 serial = 0;
     uint32 controllerMoved = 0;
     auto moved = WithPlayer(player, [&](Player& value) noexcept {
         controllerMoved = RemapRegenerationHandle(value.playerController_, remap, user);
@@ -947,6 +952,7 @@ Result<uint32> GameInstance::RemapPlayer(ObjectHandle player, ActorRegenerationR
         controller = value.playerController_;
         playerState = value.playerState_;
         local = value.IsLocal();
+        serial = controllerMoved != 0 ? ++value.controllerSerial_ : 0;
         return controllerMoved + stateMoved;
     });
     if (!moved || controllerMoved == 0) {
@@ -978,8 +984,9 @@ Result<uint32> GameInstance::RemapPlayer(ObjectHandle player, ActorRegenerationR
                 value.SetRemotePlayer(player);
             }
 
+            value.SetPlayerSerial(serial);
             if (world->HasActor(playerState)) {
-                value.playerState_ = playerState;
+                value.SetPlayerState(playerState);
             }
         });
     }
