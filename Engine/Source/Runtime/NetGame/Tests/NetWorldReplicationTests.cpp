@@ -13,6 +13,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
+#include <WorldTestFixtures/RpcActorFixture.generated.h>
 
 // World의 Actor를 복제에 등록하고 푸는 규칙의 시험이다(Docs/Design/GameNetworking 6.23절).
 namespace rocks::net::test::net_world_replication_tests_file {
@@ -627,6 +628,10 @@ TEST(NetWorldReplication_OpeningFailsWithoutMemory) {
     CHECK(types.Contains(ObjectTypeIdOf<Actor>()));
     CHECK(types.Contains(ObjectTypeIdOf<ReplicatedComponent>()));
     CHECK(types.Contains(ObjectTypeIdOf<world_fixture::ReplicatedItem>()));
+    // RPC만 있는 클래스다.
+    CHECK(types.Contains(ObjectTypeIdOf<world_fixture::RpcActor>()));
+    CHECK(types.Contains(ObjectTypeIdOf<world_fixture::RpcComponent>()));
+    CHECK(types.Contains(ObjectTypeIdOf<world_fixture::RpcItem>()));
     CHECK(!types.Contains(ObjectTypeIdOf<SceneComponent>()));
     CHECK(!types.Contains(ObjectTypeIdOf<Component>()));
     // 없앤 뒤에는 World의 알림을 받지 않는다.

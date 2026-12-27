@@ -66,12 +66,24 @@ NetSchemaDiff MakeDiff() noexcept {
     diff.changed = 2;
     CHECK(diff.fields.TryPushBack(NetSchemaDiffField{"health", 0x11223344}));
     CHECK(diff.fields.TryPushBack(NetSchemaDiffField{"armor", 7}));
+    CHECK(diff.fields.TryPushBack(NetSchemaDiffField{"RequestFire", 8}));
+    CHECK(diff.fields.TryPushBack(NetSchemaDiffField{"Burst", 9}));
     const NetSchemaDiffType types[] = {
         {.difference = NetSchemaDifference::ServerOnly, .id = 0x0102030405060708, .name = "Door"},
         {.difference = NetSchemaDifference::ClientOnly, .id = 9, .name = ""},
-        {.id = 10, .name = "Player", .hasFields = true, .firstField = 0, .fieldCount = 2},
-        // 필드를 싣지 않은 것과 필드가 없는 것은 다르다.
-        {.id = 11, .name = "Barrel", .hasFields = true, .firstField = 2, .fieldCount = 0}};
+        {.id = 10,
+         .name = "Player",
+         .hasFields = true,
+         .firstField = 0,
+         .fieldCount = 2,
+         .rpcCount = 1},
+        // 필드를 싣지 않은 것과 필드가 없는 것은 다르다. 이것은 RPC만 있다.
+        {.id = 11,
+         .name = "Barrel",
+         .hasFields = true,
+         .firstField = 3,
+         .fieldCount = 0,
+         .rpcCount = 1}};
     CHECK(diff.types.TryAppend(Span<const NetSchemaDiffType>(types)));
     return diff;
 }
@@ -320,12 +332,19 @@ TEST(NetSchemaExchange_AnswersRoundTrip) {
         const NetSchemaDiffType& to = read.types[index];
         CHECK(to.difference == from.difference && to.id == from.id && to.name == from.name);
         CHECK(to.hasFields == from.hasFields && to.fieldCount == from.fieldCount);
+        CHECK(to.rpcCount == from.rpcCount);
     }
 
     const Span<const NetSchemaDiffField> fields = read.FieldsOf(read.types[2]);
     REQUIRE(fields.Size() == 2);
     CHECK(fields[0].name == StringView("health") && fields[0].hash == 0x11223344);
     CHECK(fields[1].name == StringView("armor") && fields[1].hash == 7);
+    const Span<const NetSchemaDiffField> rpcs = read.RpcsOf(read.types[2]);
+    REQUIRE(rpcs.Size() == 1);
+    CHECK(rpcs[0].name == StringView("RequestFire") && rpcs[0].hash == 8);
+    const Span<const NetSchemaDiffField> alone = read.RpcsOf(read.types[3]);
+    REQUIRE((alone.Size() == 1 && read.FieldsOf(read.types[3]).IsEmpty()));
+    CHECK(alone[0].name == StringView("Burst") && alone[0].hash == 9);
 
     // 다른 것이 없어도 답은 있다.
     const Answer nothing{NetSchemaDiff{}};
@@ -345,7 +364,7 @@ TEST(NetSchemaExchange_LongAnswersKeepTheNames) {
     CHECK(NetShortSchemaName("health") == StringView("health"));
     CHECK(NetShortSchemaName("a\nb") == StringView("?"));
 
-    // 필드가 많은 타입 여덟이다. 필드는 든 만큼만 가고 이름은 모두 간다.
+    // 필드와 RPC가 많은 타입 여덟이다. 그것은 든 만큼만 가고 이름은 모두 간다.
     NetSchemaDiff wide;
     wide.changed = 8;
     for (uint32 index = 0; index < 200; ++index) {
@@ -353,15 +372,20 @@ TEST(NetSchemaExchange_LongAnswersKeepTheNames) {
     }
 
     for (uint32 index = 0; index < 8; ++index) {
-        REQUIRE(wide.types.TryPushBack(NetSchemaDiffType{
-            .id = index, .name = "Wide", .hasFields = true, .firstField = 0, .fieldCount = 200}));
+        REQUIRE(wide.types.TryPushBack(NetSchemaDiffType{.id = index,
+                                                         .name = "Wide",
+                                                         .hasFields = true,
+                                                         .firstField = 0,
+                                                         .fieldCount = 120,
+                                                         .rpcCount = 80}));
     }
 
     const Answer some(wide);
     REQUIRE(some.read.types.Size() == 8);
     uint32 detailed = 0;
     for (const NetSchemaDiffType& type : some.read.types) {
-        CHECK(type.name == StringView("Wide") && (!type.hasFields || type.fieldCount == 200));
+        CHECK(type.name == StringView("Wide") &&
+              (!type.hasFields || (type.fieldCount == 120 && type.rpcCount == 80)));
         detailed += type.hasFields;
     }
 
