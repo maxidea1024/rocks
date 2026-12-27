@@ -21,6 +21,8 @@ struct LayeredVisualizeRow {
     const char* text = nullptr;
     rocks::uint32 count = 0;
     rocks::Vec3d values;
+    // 표의 자릿수보다 더 봐주는 만큼이다.
+    double slack = 0.0;
 };
 
 // 손으로 묶은 화소 하나와 그 화소가 보여야 하는 값이다.

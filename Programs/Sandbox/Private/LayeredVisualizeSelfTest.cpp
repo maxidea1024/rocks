@@ -572,7 +572,7 @@ private:
             CheckCell(drawn, cell,
                       row.text != nullptr
                           ? IsText(cell, row.text)
-                          : AreNumbers(cell, row.count, row.values, NumberTolerance),
+                          : AreNumbers(cell, row.count, row.values, NumberTolerance + row.slack),
                       name, row.closure);
         }
 

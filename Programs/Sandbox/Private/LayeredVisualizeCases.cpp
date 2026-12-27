@@ -105,10 +105,11 @@ public:
         AddRow(row, line);
     }
 
-    void Numbers(uint32 row, uint32 count, const Vec3d& values) noexcept {
+    void Numbers(uint32 row, uint32 count, const Vec3d& values, double slack = 0.0) noexcept {
         LayeredVisualizeRow line;
         line.count = count;
         line.values = values;
+        line.slack = slack;
         AddRow(row, line);
     }
 
@@ -453,6 +454,8 @@ LayeredVisualizeCase MakeLayeredVisualizeCase(uint32 index) noexcept {
 
 LayeredVisualizeCase MakeGBufferVisualizeCase(uint32 index) noexcept {
     using namespace layered_visualize_cases;
+    // GPU는 sRGB 텍셀을 풀 때 8 bit 값의 반 단계까지 어긋날 수 있다. 0.7 근처에서 이만큼이다.
+    constexpr double DecodedColorSlack = 0.004;
     constexpr ShadingModel Models[] = {ShadingModel::Unlit, ShadingModel::DefaultLit,
                                        ShadingModel::Hair, ShadingModel::Cloth};
     const ShadingModel model = Models[index % 4];
@@ -491,14 +494,14 @@ LayeredVisualizeCase MakeGBufferVisualizeCase(uint32 index) noexcept {
         diffuse = base * (1.0 - metallic);
         f0 = base * metallic + Vec3d(dielectric, dielectric, dielectric) * (1.0 - metallic);
         f0 = f0 * (model == ShadingModel::Cloth ? 1.0 - stored.customData0 : 1.0);
-        writer.Numbers(LayeredVisualizeRowF0, 3, f0);
+        writer.Numbers(LayeredVisualizeRowF0, 3, f0, DecodedColorSlack);
     }
 
     if (model == ShadingModel::Cloth) {
         writer.Numbers(LayeredVisualizeRowFuzzColor, 3, Widen(stored.subsurfaceColor));
     }
 
-    writer.Numbers(LayeredVisualizeRowDiffuse, 3, diffuse);
+    writer.Numbers(LayeredVisualizeRowDiffuse, 3, diffuse, DecodedColorSlack);
     writer.Numbers(LayeredVisualizeRowModelValues, 3,
                    Vec3d(metallic, stored.specular, static_cast<double>(model)));
     drawn.bytes = 16;
