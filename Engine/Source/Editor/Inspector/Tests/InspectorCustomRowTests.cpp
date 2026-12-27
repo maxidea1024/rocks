@@ -137,6 +137,7 @@ struct LayoutState {
         whole.tag = "Whole";
         whole.name = Text::FromValue("Whole");
         whole.makeWholeRow = InspectorRowFactory::CreateStatic(&MakeBlank);
+        whole.editsTargets = true;
         if (auto added = layout.AddCustomRow("LOD0", Move(whole)); !added) {
             return added;
         }
