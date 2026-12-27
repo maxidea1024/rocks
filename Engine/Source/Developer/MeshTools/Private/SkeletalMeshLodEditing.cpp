@@ -1,5 +1,6 @@
 #include <MeshTools/SkeletalMeshLodEditing.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -23,7 +24,7 @@ using Termination = SkeletalMeshReductionTermination;
 
 // 앞 LOD를 처음 줄이는 LOD의 비율이다(UE BaseEngine.ini의 LOD 1).
 constexpr float FirstReducedPercent = 0.25f;
-constexpr uint32 NoMaximum = 0xffffffffu;
+constexpr uint32 NoMaximum = NumericLimits<uint32>::Max();
 
 // 편집기가 여는 축소 설정이 다른지다(19.5절의 행). 나머지 필드는 쿠킹 결과를 바꾸지 않는다.
 bool ReducesDifferently(const SkeletalMeshReductionSettings& left,
