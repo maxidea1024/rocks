@@ -29,6 +29,9 @@ struct TestLiftSettings {
     ROCKS_PROPERTY(Edit, Category = "Lift") Name poseName;
     ROCKS_PROPERTY(Edit, Category = "Lift") bool needsPose = false;
     ROCKS_PROPERTY(Edit, Category = "Lift") TestLiftRange range;
+    // step의 이름이 아니다.
+    ROCKS_PROPERTY(Edit, Category = "Lift") Name name;
+    ROCKS_PROPERTY(ReadOnly, Edit, Category = "Lift") int32 fixed = 7;
 };
 
 } // namespace rocks::pose_retarget_fixture

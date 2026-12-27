@@ -10,6 +10,7 @@
 #include <PoseRetarget/PoseRetarget.generated.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
 #include <PoseRetarget/RetargetStepDefinition.generated.h>
+#include <PoseRetarget/StrideWarpGoalStepDefinition.generated.h>
 #include <PoseRetargetTestFixtures/TestLiftGoalStepDefinition.generated.h>
 #include <PoseRetargetTestFixtures/TestLiftGoalStepDefinition.h>
 #include <PoseRetargetTestFixtures/TestLiftStepDefinition.generated.h>
@@ -84,6 +85,19 @@ TEST(RetargetProfileCheck_FindsWrongNames) {
                          {Kind::RecursiveProfile, "profiles[5].parent"},
                          {Kind::UnknownProfile, "profiles[6].parent"},
                          {Kind::EmptyProfileName, "profiles[8].name"}})));
+    CHECK(scene.ready);
+}
+
+// 모든 프로필이 한 고리에 있으면 고리의 길이가 프로필의 수와 같다.
+TEST(RetargetProfileCheck_FindsALoopOfAllProfiles) {
+    RetargetProfileScene scene;
+    (void)scene.AddProfile("A", "B");
+    (void)scene.AddProfile("B", "C");
+    (void)scene.AddProfile("C", "A");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::RecursiveProfile, "profiles[0].parent"},
+                         {Kind::RecursiveProfile, "profiles[1].parent"},
+                         {Kind::RecursiveProfile, "profiles[2].parent"}})));
     CHECK(scene.ready);
 }
 
@@ -174,6 +188,68 @@ TEST(RetargetProfileCheck_FindsWrongOverrides) {
         CHECK(one.kind == Fine ? Finds(scene, {}) : Finds(scene, {{one.kind, path.View()}}));
     }
 
+    CHECK(scene.ready);
+}
+
+// 열쇠와 이름이 같아도 다른 자리의 칸은 바꿀 수 있고, 읽기 전용 칸은 바꿀 수 없다.
+TEST(RetargetProfileCheck_LocksOnlyTheKeys) {
+    RetargetProfileScene scene;
+    auto* const lift = scene.AddStep<TestLiftStepDefinition>();
+    REQUIRE(scene.ready);
+    lift->name = scene.Intern("Lift");
+    lift->bone = scene.Intern("head");
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "Lift", "", "settings.name", "Other");
+    scene.Override(profile, "Lift", "", "settings.range.chain", "spine");
+    REQUIRE(scene.ready);
+    CHECK(Finds(scene, {}));
+    scene.Override(profile, "Lift", "", "settings.fixed", "1");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::LockedField, "profiles[0].overrides[2].field"}})));
+    CHECK(scene.ready);
+}
+
+// 이름이 없는 step이 있어도 이름을 적지 않은 값은 아무 step도 부르지 않는다.
+TEST(RetargetProfileCheck_FindsNoStepWithoutAName) {
+    RetargetProfileScene scene;
+    auto* const ik = scene.AddStep<IkRetargetStepDefinition>();
+    REQUIRE(scene.ready);
+    (void)scene.AddGoalStep<TestLiftGoalStepDefinition>(0);
+    REQUIRE(scene.ready);
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "", "", "lodLimit", "1");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::UnknownStep, "profiles[0].overrides[0].step"}})));
+
+    // 사본을 만들 수 없는 step이어도 사본을 만들려 하지 않는다.
+    REQUIRE(scene.registry.Discard(scene.access, ik->goalSteps.View()[0]));
+    CHECK((Finds(scene, {{Kind::UnreadableStep, "", None, 0, 0},
+                         {Kind::UnknownStep, "profiles[0].overrides[0].step"}})));
+    CHECK(scene.ready);
+}
+
+// 같은 칸의 다른 잘못과, 다른 칸의 같은 잘못은 새 잘못이다.
+TEST(RetargetProfileCheck_TellsProblemsApart) {
+    RetargetProfileScene scene;
+    auto* const lift = scene.AddStep<TestLiftStepDefinition>();
+    REQUIRE(scene.ready);
+    lift->name = scene.Intern("Lift");
+    lift->bone = scene.Intern("head");
+    lift->height = platform::PlatformMath::QuietNaN<float>();
+    (void)scene.AddStep<IkRetargetStepDefinition>();
+    auto* const stride = scene.AddGoalStep<StrideWarpGoalStepDefinition>(1);
+    REQUIRE(scene.ready);
+    stride->name = scene.Intern("Stride");
+    stride->settings.directionSource = StrideDirectionSource::Chain;
+    const uint32 kind = scene.AddProfile("Kind");
+    const uint32 place = scene.AddProfile("Place");
+    scene.Override(kind, "Stride", "", "settings.directionChain", "tail");
+    scene.Override(place, "Lift", "", "settings.offset.x", "nan");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::InvalidSetting, "height", None, 0},
+                         {Kind::MissingChain, "settings.directionChain", None, 1, 0},
+                         {Kind::UnknownChain, "settings.directionChain", kind, 1, 0},
+                         {Kind::InvalidSetting, "settings.offset", place, 0}})));
     CHECK(scene.ready);
 }
 

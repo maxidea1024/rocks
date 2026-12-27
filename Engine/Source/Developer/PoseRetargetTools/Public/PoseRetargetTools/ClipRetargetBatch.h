@@ -41,6 +41,9 @@ PlanClipRetarget(AssetService& service, const ClipRetargetRequest& request, Allo
 // 오류(failure 진단): 빈 context InvalidArgument, 리타깃을 만들거나 메시에 연결하지 못함, 대상
 // 뼈대를 저장하지 못함, OutOfMemory, 취소 Cancelled. 이때는 이번에 새로 만든 에셋을 모두 지운다.
 // 덮어쓴 에셋과 뼈대에 더한 pose는 남는다. 줄의 state가 무엇이 남았는지 알려 준다.
+//
+// 실행하느라 연 패키지는 끝날 때 닫는다. 닫을 메모리가 모자라면 Error 로그를 남기고 열어 둔다.
+// 파일과 줄의 state는 그래도 맞고, EditorPackageSet::CloseTemporary로 다시 닫을 수 있다.
 ROCKS_POSERETARGETTOOLS_API Result<void>
 RunClipRetarget(const ClipRetargetContext& context, ClipRetargetPlan& plan, Allocator& allocator,
                 AssetDiagnostic* failure = nullptr) noexcept;

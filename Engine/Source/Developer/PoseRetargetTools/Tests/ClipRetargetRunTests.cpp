@@ -6,6 +6,7 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Skeleton.generated.h>
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/CancelToken.h>
 #include <IkRig/IkRig.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -26,6 +27,8 @@ constexpr float OldRate = 3.0f;
 // 쓰기와 할당이 많으므로 띄엄띄엄 실패시킨다. 간격은 반복되는 묶음과 맞물리지 않는 소수다.
 constexpr uint32 WriteStride = 17;
 constexpr uint64 AllocationStride = 307;
+// 실행의 끝에서 패키지를 닫는 할당을 모두 덮는다.
+constexpr uint64 ClosingAllocations = 40;
 
 // 새로 만드는 가산 클립과 그 기준 클립, 덮어쓰는 클립, pose를 더해야 하는 뼈대가 있다.
 class RunScene {
@@ -56,6 +59,13 @@ public:
     void Check(ClipRetargetProject& project, const ClipRetargetPlan& plan) noexcept {
         Array<AssetId> open(scene.Memory());
         REQUIRE(project.service->Packages().CollectOpen(open));
+        if (isShortOfMemory && !open.IsEmpty()) {
+            // 닫을 메모리가 없던 것이다. 버릴 편집이 있으면 CloseTemporary가 실패한다.
+            ++unclosed;
+            REQUIRE(project.service->Packages().CloseTemporary({}));
+            open.Clear();
+        }
+
         CHECK(open.IsEmpty());
         CHECK(!editor_set_test::HasTemporary(project.files));
         project.files.faults = {};
@@ -87,6 +97,10 @@ public:
     ClipRetargetBatchScene scene;
     AssetId clips[2];
     ClipRetargetRequest request;
+    // 할당을 실패시키는 시험인지다.
+    bool isShortOfMemory = false;
+    // 패키지를 닫지 못하고 끝난 실행의 수다.
+    usize unclosed = 0;
 };
 
 usize CountWritten(const ClipRetargetPlan& plan) noexcept {
@@ -273,6 +287,7 @@ TEST(ClipRetargetRun_LeavesWholeFilesWithoutMemory) {
     using namespace clip_retarget_run_tests_file;
     RunScene run("clip-run-memory");
     REQUIRE(run.scene.ready);
+    run.isShortOfMemory = true;
     bool isDone = false;
     for (uint64 attempt = 1; !isDone; attempt += AllocationStride) {
         NFailAllocator failing(run.scene.Memory());
@@ -288,6 +303,33 @@ TEST(ClipRetargetRun_LeavesWholeFilesWithoutMemory) {
         CHECK(!isDone || (ran && CountWritten(plan) == 3));
         run.Check(project, plan);
     }
+}
+
+// 다 만든 뒤 패키지를 닫을 메모리가 모자라면 열어 두고, 만든 것은 그대로 성공이다.
+TEST(ClipRetargetRun_KeepsTheClipsWhenItCannotClose) {
+    using namespace clip_retarget_run_tests_file;
+    RunScene run("clip-run-close");
+    REQUIRE(run.scene.ready);
+    run.isShortOfMemory = true;
+    uint64 total = 0;
+    for (uint64 back = 0; back <= ClosingAllocations; ++back) {
+        NFailAllocator failing(run.scene.Memory());
+        ClipRetargetProject project(run.scene, &failing);
+        REQUIRE(project.ready);
+        ClipRetargetPlan plan(run.scene.Memory());
+        REQUIRE(PlanClipRetarget(*project.service, run.request, run.scene.Memory(), plan));
+        // 처음에는 실패 없이 끝까지 센다.
+        REQUIRE(total == 0 || total > ClosingAllocations);
+        failing.FailOnAttempt(total == 0 ? NumericLimits<uint64>::Max() : total + 1 - back);
+        const auto ran = RunClipRetarget(project.Context(), plan, failing);
+        total = total == 0 ? failing.Attempts() : total;
+        failing.DisableFailure();
+        const usize before = run.unclosed;
+        run.Check(project, plan);
+        CHECK(run.unclosed == before || (ran && CountWritten(plan) == 3));
+    }
+
+    CHECK(run.unclosed != 0);
 }
 
 // 취소하면 새로 만든 것을 지운다. 덮어쓴 것과 뼈대에 더한 pose는 온전히 남는다.

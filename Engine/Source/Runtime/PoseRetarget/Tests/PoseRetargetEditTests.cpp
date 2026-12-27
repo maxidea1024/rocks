@@ -824,6 +824,34 @@ TEST(PoseRetargetEdit_RenameReplacesStaleRows) {
     CHECK(toes[1].bone == scene.Intern("new"));
 }
 
+// 사슬을 짝의 목록에서만 쓰거나 프로필에서만 써도, 전에 지운 사슬이 다른 프로필에 남긴 값을
+// 지운다. 대소문자만 바꾸면 지울 값이 없다.
+TEST(PoseRetargetEdit_RenameRemovesStaleOverrides) {
+    for (const bool isMapped : {true, false}) {
+        EditScene scene;
+        REQUIRE(scene.ready);
+        const uint32 used = scene.AddProfile("Near");
+        const uint32 stale = scene.AddProfile("Far");
+        if (isMapped) {
+            scene.SetMap({{"arm", "head"}});
+        } else {
+            scene.Override(used, "Chains", "arm", "rotationAlpha", "0.5");
+        }
+
+        scene.Override(stale, "Chains", "left", "rotationAlpha", "0.1");
+        scene.Override(stale, "Chains", "leg", "rotationAlpha", "0.1");
+        REQUIRE(scene.ready);
+        CHECK(scene.Rename(RetargetSide::Target, "arm", "left") == ErrorCode::None);
+        CHECK((scene.HasRows(scene.Profile(stale).overrides, {"leg"})));
+        CHECK(scene.Profile(used).overrides.Size() == (isMapped ? 0u : 1u));
+        scene.Override(stale, "Chains", "left", "rotationAlpha", "0.2");
+        REQUIRE(scene.ready);
+        CHECK(scene.Rename(RetargetSide::Target, "left", "LEFT") == ErrorCode::None);
+        REQUIRE((scene.HasRows(scene.Profile(stale).overrides, {"leg", "left"})));
+        CHECK(IsSameNameText(scene.Profile(stale).overrides[1].chain, scene.Intern("LEFT")));
+    }
+}
+
 // 이름을 맞바꾸는 세 번의 이름 바꾸기에서 아무 줄도 잃지 않는다.
 TEST(PoseRetargetEdit_SwapsTwoNames) {
     EditScene scene;
@@ -899,6 +927,17 @@ TEST(PoseRetargetEdit_RenamesOneOfTheStepsOfTheSameName) {
     const ObjectHandle floor = steps.ik->goalSteps.View()[All::Floor];
     CHECK(scene.RenameStep(floor, "Floor") == ErrorCode::None);
     CHECK(changes[0].step == scene.Intern("Floor") && changes[1].step == Name{});
+}
+
+// 이름이 없는 step이 하나뿐이어도 빈 이름을 적은 값은 그 step의 것이 아니다.
+TEST(PoseRetargetEdit_NamingAStepTakesNoValues) {
+    EditScene scene;
+    (void)scene.AddStep<ChainRetargetStepDefinition>();
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "", "", "lodLimit", "1");
+    REQUIRE(scene.ready);
+    CHECK(scene.RenameStep(scene.StepHandle(0), "Chains") == ErrorCode::None);
+    CHECK(scene.Changes(profile, {""}));
 }
 
 // 전에 지운 step이 남긴 값은 어느 프로필에 있어도, 이름이 없던 step에도 되살아나지 않는다.

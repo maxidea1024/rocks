@@ -17,6 +17,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftRange::chain",
+      "id": "516bc8f3ebf24164878889523884a4c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::pose_retarget_fixture::TestLiftRange::maximum",
       "id": "7eea4511db684cd39c23fdba623e92c8",
       "aliases": [],
@@ -33,6 +40,20 @@
       "kind": "field",
       "name": "rocks::pose_retarget_fixture::TestLiftSettings::count",
       "id": "a57fe49067bd4db8bf51055c9395865c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::fixed",
+      "id": "9ea417c7224a4eaea85a86af879e76c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::name",
+      "id": "3fd168cc3dc84335bc8632c25ede17fc",
       "aliases": [],
       "retired": false
     },

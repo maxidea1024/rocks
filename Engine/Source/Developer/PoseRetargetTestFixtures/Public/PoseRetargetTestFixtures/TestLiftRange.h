@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 
 namespace rocks::pose_retarget_fixture {
@@ -12,6 +13,8 @@ struct TestLiftRange {
 
     ROCKS_PROPERTY(Edit, Category = "Range") float minimum = 0.0f;
     ROCKS_PROPERTY(Edit, Category = "Range") float maximum = 1.0f;
+    // 목록의 줄이 아니라서 줄을 찾는 열쇠가 아니다.
+    ROCKS_PROPERTY(Edit, Category = "Range") Name chain;
 
     static Result<void> Validate(const TestLiftRange& value) noexcept {
         return value.minimum <= value.maximum ? Result<void>::Success()
