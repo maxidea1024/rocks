@@ -18,6 +18,7 @@
 //                              (SkinnedMeshCloth — 38.5e절 RS12e).
 //   STATIC_MESH_POLYTE         1이면 픽셀 셰이더가 page에서 푼 정점을 넣는다(Polyte — Docs/Design/Polyte 6.2.3절).
 //                              instance 번호는 GPU Scene 행 그대로다.
+//   VERTEX_INPUT_DIRECT_INSTANCE  1이면 CS가 정점과 GPU Scene 행을 넣는다(RayTracing/RayVertexDeform.rsf).
 #pragma once
 
 #ifndef STATIC_MESH_SKINNED
@@ -42,6 +43,10 @@
 
 #ifndef STATIC_MESH_POLYTE
 #define STATIC_MESH_POLYTE 0
+#endif
+
+#ifndef VERTEX_INPUT_DIRECT_INSTANCE
+#define VERTEX_INPUT_DIRECT_INSTANCE 0
 #endif
 
 #if STATIC_MESH_MORPH && !STATIC_MESH_SKINNED
@@ -115,7 +120,7 @@ struct VertexInputAttributes {
 // 그리기 instance의 GPU Scene 행이다(Renderer 45.2.9절 — 정점 입력 계약: 메시는 instance 번호 목록,
 // 지형은 레코드에서 읽는다).
 uint GetVertexInputInstanceIndex(uint instanceId) {
-#if STATIC_MESH_POLYTE
+#if STATIC_MESH_POLYTE || VERTEX_INPUT_DIRECT_INSTANCE
     return instanceId;
 #else
     return GpuSceneInstanceIndex(instanceId);

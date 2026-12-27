@@ -39,6 +39,8 @@ struct EditorViewportViewInput {
     EditorViewportExposure exposure{};
     // 장면 대신 보일 시각화다(Docs/Design/Polyte 6.5.4절).
     EditorViewportVisualization visualization{};
+    // 포인터가 있는 출력 픽셀이다. 밖이면 (−1, −1)이다. 포인터를 따르는 시각화만 읽는다.
+    IntVec2 pointerPixel{-1, -1};
 };
 
 // 카메라와 입력으로 view의 카메라·크기·출력 칸을 채운다(Docs/Design/RocksStrata 37.11절 4). 렌더러

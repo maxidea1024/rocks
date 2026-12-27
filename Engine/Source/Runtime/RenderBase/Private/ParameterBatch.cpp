@@ -42,6 +42,8 @@ bool BufferViewFits(const ResourcePlacement& placement,
                (placement.structureStride == 0 || view.stride == placement.structureStride);
     case ShaderResourceShape::RawBuffer:
         return view.kind == graphics::BufferViewKind::Raw;
+    case ShaderResourceShape::AccelerationStructure:
+        return view.kind == graphics::BufferViewKind::AccelerationStructure;
     default:
         break;
     }

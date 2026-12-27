@@ -1,0 +1,64 @@
+// 히트에서 튕긴 반사 광선을 쏜다(엔진 셰이더 타입 RadiaRayBounceTraceCompute — Docs/Design/RayScene 8.4.7절). 비추는
+// CS(RadiaRayHitLighting.rsf)가 적은 경로를 읽어 맞은 자리를 적고, 빗나가면 하늘을 더한다. thread 하나가 광선 하나이고, 첫 광선을
+// 추적한 pass와 같은 간접 인자로 부른다. 맞은 자리의 버퍼는 튕길 때마다 덮어쓴다. 확산 간접광(9.3.2절)은 화면에서 떠나는 첫 광선도
+// 이 CS로 쏜다.
+//
+// 자원과 root 상수는 RadiaRayHitLighting.rsf와 같은 구조체다. 여기서는 hitLightingControl.w의 RayPathDiffuse |
+// RayPathPrimary | RayPathSkyOnly, hitLightingScale.zw(광선의 길이, 장면을 담은 구의 반지름), hitLightingBounce.w(화면에서 떠나는
+// 광선이 맞기 시작하는 거리)만 읽는다. 셋 다 cm다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaRayHitLightingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaRayHitLightingConstants.rsh"
+
+// 맞은 자리를 적기만 한다.
+#define RADIA_RAY_STAGE 1
+#include "/Engine/Private/Radia/RadiaRayHitStages.rsh"
+#include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+
+bool RadiaBounceHas(uint flag) {
+    return (RadiaRayHitLightingRoot.hitLightingControl.w & flag) != 0u;
+}
+
+RadiaSurfaceRay RadiaBounceRay(RayPath path) {
+    const bool primary = RadiaBounceHas(RayPathPrimary);
+    const float4 scale = RadiaRayHitLightingRoot.hitLightingScale;
+    RadiaSurfaceRay ray;
+    ray.start = path.start;
+    ray.direction = path.direction;
+    // 시작이 이미 표면에서 떠 있다. 화면의 표면은 보간한 법선과 깊이의 오차 때문에 조금 더 띄운다.
+    ray.begin = primary ? RadiaRayHitLightingRoot.hitLightingBounce.w : 0.0;
+    ray.ending = RadiaRayEnd(path.start, path.direction, scale.z, scale.w);
+    ray.minLitDistance = 0.0;
+    ray.mask = RadiaBounceHas(RayPathDiffuse) ? RayMaskOpaque : RayMaskOpaqueReflection;
+    // 하늘이 보이는지만 보는 광선은 아무 데나 맞으면 끝이다. 화면에서 떠나는 광선은 맞은 거리를 쓴다.
+    ray.rayFlags =
+        RadiaBounceHas(RayPathSkyOnly) && !primary ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE;
+    ray.leavesSurface = primary;
+    ray.cardOffset = float3(0.0, 0.0, 0.0);
+    ray.atlasSize = float(RadiaRayHitLightingRoot.hitLightingControl.z);
+    ray.finest = true;
+    return ray;
+}
+
+[numthreads(64, 1, 1)]
+void RadiaRayBounceTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (RadiaRayHitFits(slot)) {
+        const RayPath path = LoadRayPath(rayPaths, slot);
+        if (path.alive) {
+            const RadiaSurfaceRay ray = RadiaBounceRay(path);
+            const RaySceneHit hit = FindRadiaSurfaceHit(ray);
+            RecordRadiaRayHit(slot, ray, hit, path.width + path.spread * hit.distanceAlong, false);
+            if (!hit.found) {
+                RayHitLight light = LoadRayHitLight(rayHitLightsOutput, slot);
+                light.radiance += path.weight * RadiaSkyRadiance(path.direction, 0.0) * preExposure;
+                StoreRayHitLight(rayHitLightsOutput, slot, light);
+            }
+        } else {
+            RecordNoRadiaRayHit(slot);
+        }
+    }
+}

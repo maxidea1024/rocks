@@ -54,6 +54,12 @@ enum class ResourceAccess : uint32 {
     // subresource가 이 상태이고 원본은 RenderTarget 그대로다(RenderBase 8절 RG1 남은 것 설계 2).
     ResolveDestination = 1u << 14,
 
+    // --- 가속 구조(BufferUsage::AccelerationStructure 버퍼에만 쓴다) ---
+    // ray query가 읽거나 TLAS 빌드가 BLAS를 읽는다. 다른 접근과 함께 켜지 않는다.
+    AccelerationStructureRead = 1u << 15,
+    // 빌드가 쓴다(갱신은 읽기도 한다). 쓰기 → 쓰기도 전이가 있어야 순서가 선다.
+    AccelerationStructureWrite = 1u << 16,
+
     // 이전 내용이 필요 없다(내용 버림). 전이의 after로 쓰면 장치는 내용을 보존하지 않아도 된다.
     // transient aliasing(RG5)의 해제 상태다. 지금 backend는 아무것도 하지 않는다.
     Discard = 1u << 13
@@ -86,16 +92,17 @@ inline constexpr ResourceAccess DepthAccessMask =
 // 쓰기 상태와 함께 켤 수 없는 읽기 전용 비트다.
 inline constexpr ResourceAccess ReadOnlyExclusiveAccessMask =
     ResourceAccess::VertexOrIndex | ResourceAccess::Constant | ResourceAccess::IndirectArgs |
-    SrvAccessMask | ResourceAccess::CopySource | ResourceAccess::Present;
+    SrvAccessMask | ResourceAccess::CopySource | ResourceAccess::Present |
+    ResourceAccess::AccelerationStructureRead;
 // 모든 읽기 전용 비트다(깊이 읽기는 깊이 쓰기와 함께 켤 수 있다).
 inline constexpr ResourceAccess ReadOnlyAccessMask =
     ReadOnlyExclusiveAccessMask | ResourceAccess::DepthRead;
 // 읽을 수 있는 모든 비트다(UAV 포함).
 inline constexpr ResourceAccess ReadableAccessMask = ReadOnlyAccessMask | UavAccessMask;
 // 읽기 상태와 함께 켤 수 없는 쓰기 전용 비트다.
-inline constexpr ResourceAccess WriteOnlyExclusiveAccessMask = ResourceAccess::RenderTarget |
-                                                               ResourceAccess::CopyDestination |
-                                                               ResourceAccess::ResolveDestination;
+inline constexpr ResourceAccess WriteOnlyExclusiveAccessMask =
+    ResourceAccess::RenderTarget | ResourceAccess::CopyDestination |
+    ResourceAccess::ResolveDestination | ResourceAccess::AccelerationStructureWrite;
 // 모든 쓰기 전용 비트다.
 inline constexpr ResourceAccess WriteOnlyAccessMask =
     WriteOnlyExclusiveAccessMask | ResourceAccess::DepthWrite;
@@ -110,7 +117,11 @@ inline constexpr ResourceAccess AllAccessMask =
 // graphics stage를 받지 않는다(UE D3D12LegacyBarriers.cpp의 같은 제약).
 inline constexpr ResourceAccess ComputeQueueAccessMask =
     ResourceAccess::Constant | ResourceAccess::IndirectArgs | ResourceAccess::SrvCompute |
-    ResourceAccess::UavCompute | ResourceAccess::CopySource | ResourceAccess::CopyDestination;
+    ResourceAccess::UavCompute | ResourceAccess::CopySource | ResourceAccess::CopyDestination |
+    ResourceAccess::AccelerationStructureRead | ResourceAccess::AccelerationStructureWrite;
+// 가속 구조 버퍼에만, 그 버퍼는 이 접근만 쓴다.
+inline constexpr ResourceAccess AccelerationStructureAccessMask =
+    ResourceAccess::AccelerationStructureRead | ResourceAccess::AccelerationStructureWrite;
 
 // mask의 비트가 하나라도 켜져 있는지다.
 constexpr bool HasAnyAccess(ResourceAccess value, ResourceAccess mask) noexcept {
@@ -139,6 +150,7 @@ constexpr bool IsReadOnlyAccess(ResourceAccess value) noexcept {
 // - Unknown·정의 밖 비트는 성립하지 않는다. Discard는 혼자일 때만 성립한다.
 // - 쓰기와 함께 켤 수 없는 읽기(ReadOnlyExclusive)와 쓰기 비트, 읽기와 함께 켤 수 없는
 //   쓰기(WriteOnlyExclusive)와 읽기 비트는 함께 켜지 않는다.
+// - 가속 구조 접근은 하나만 켠다.
 // - UAV는 UAV끼리만, 깊이 읽기·쓰기는 깊이끼리만 함께 켠다.
 constexpr bool CanCombineAccess(ResourceAccess value) noexcept {
     if (value == ResourceAccess::Unknown || HasAnyAccess(value, ~AllAccessMask)) {
@@ -147,6 +159,11 @@ constexpr bool CanCombineAccess(ResourceAccess value) noexcept {
 
     if (HasAnyAccess(value, ResourceAccess::Discard)) {
         return value == ResourceAccess::Discard;
+    }
+
+    if (HasAnyAccess(value, AccelerationStructureAccessMask) &&
+        HasAnyAccess(value, ~AccelerationStructureAccessMask)) {
+        return false;
     }
 
     if (HasAnyAccess(value, ReadOnlyExclusiveAccessMask) && IsWritableAccess(value)) {
@@ -284,6 +301,14 @@ constexpr bool SubresourceRangesOverlap(const SubresourceRange& left,
     };
     return overlaps(left.firstMip, left.mipCount, right.firstMip, right.mipCount) &&
            overlaps(left.firstSlice, left.sliceCount, right.firstSlice, right.sliceCount);
+}
+
+// 버퍼 용도가 그 접근을 받는가다(backend가 버퍼 전이를 낮추기 전에 본다). 가속 구조 버퍼와
+// 접근은 서로만 짝이 된다. Discard는 모두 받는다.
+constexpr bool IsBufferAccessAllowed(BufferUsage usage, ResourceAccess access) noexcept {
+    return access == ResourceAccess::Discard ||
+           HasAnyBufferUsage(usage, BufferUsage::AccelerationStructure) ==
+               HasAnyAccess(access, AccelerationStructureAccessMask);
 }
 
 // 전이 하나다(CommandContext::Transition). texture와 buffer 가운데 하나만 null이 아니다.

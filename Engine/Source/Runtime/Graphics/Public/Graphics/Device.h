@@ -2,6 +2,7 @@
 
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Graphics/AccelerationStructure.h>
 #include <Graphics/ConstantBuffer.h>
 #include <Graphics/DeviceCaps.h>
 #include <Graphics/DeviceTypes.h>
@@ -255,6 +256,36 @@ public:
     // InvalidArgument, 구조화 view·그 밖의 typed 형식 Unsupported.
     virtual Result<void> ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept = 0;
 
+    // --- 광선 추적 가속 구조(Docs/Design/RayScene 2장, DeviceFeatures::rayQuery) ---
+    //
+    // graphics와 async compute 기록 모두에서 되고, attachment가 있는 패스 안에서도 된다(Vulkan은
+    // render pass를 닫고 다시 연다). 빌드 앞에 저장소는 AccelerationStructureWrite, 정점·index·
+    // 인스턴스 버퍼는 SrvCompute, scratch는 UavCompute로, 읽기 앞에 저장소는
+    // AccelerationStructureRead로 전이한다(렌더 그래프 밖 기록은 장치가 메운다).
+
+    // BLAS 여럿을 빌드하거나 갱신한다. 한 호출 안의 빌드는 순서가 없으므로 저장소와 scratch
+    // 구간이 서로 겹치면 안 된다. 실패하면 아무것도 기록하지 않는다. 빈 목록은 성공이다.
+    //
+    // 사용 예(두 메시를 scratch 한 버퍼로):
+    //   builds[1].scratchOffset = firstSizes.buildScratchBytes;  // 이미 256의 배수다
+    //   if (auto built = commands.BuildBottomLevels(builds); !built) { return built; }
+    //
+    // 실패: 기록 중 아님·규칙 위반(ValidateBottomLevelBuild 등)·저장소나 scratch가 작음·처음
+    // 빌드와 다른 갱신(BottomLevelSignature) InvalidArgument, stale StaleHandle, 기능 없음
+    // Unsupported.
+    virtual Result<void> BuildBottomLevels(Span<const BottomLevelBuild> builds) noexcept {
+        (void)builds;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // TLAS를 빌드한다. 인스턴스가 가리키는 BLAS의 빌드는 이 명령 앞에 끝나 있어야 한다(그 저장소의
+    // AccelerationStructureWrite → AccelerationStructureRead 전이). 실패는 BuildBottomLevels와
+    // 같다.
+    virtual Result<void> BuildTopLevel(const TopLevelBuild& build) noexcept {
+        (void)build;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // 지금까지 그린 패스 대상(스왑체인 백버퍼 또는 BeginPass의 색 attachment 0)을 destination
     // RenderTarget에 그대로 복사한다. 복사 결과는 이미지 위쪽이 첫 행인 배치라 ReadPixels로 읽으면
     // offscreen 패스와 같은 배치다. 창 출력 확인(시험)·화면 캡처용이며, 복사 뒤에도 같은 패스에
@@ -501,9 +532,10 @@ public:
     // DependencyFailed.
     virtual Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept = 0;
 
-    // 버퍼를 만들고 initial을 복사한다(BufferDesc·BufferUsage). 실패: 설정 규칙 위반
-    // (ValidateBufferDesc)·initial 크기가 desc.size와 다름 InvalidArgument, 크기가
-    // DeviceLimits::bufferBytes를 넘으면 Unsupported, API 실패 DependencyFailed.
+    // 버퍼를 만들고 initial을 복사한다(BufferDesc·BufferUsage). 가속 구조 저장소만 initial이 비어
+    // 있다. 실패: 설정 규칙 위반(ValidateBufferDesc)·initial 크기가 desc.size와 다름
+    // InvalidArgument, 크기가 DeviceLimits::bufferBytes를 넘거나 rayQuery 없는 장치의 가속 구조
+    // 저장소면 Unsupported, API 실패 DependencyFailed.
     virtual Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                               Span<const uint8> initial) noexcept = 0;
 
@@ -526,6 +558,33 @@ public:
     // 않는다).
     virtual Result<BufferViewHandle> CreateBufferView(BufferHandle buffer,
                                                       const BufferViewDesc& desc) noexcept = 0;
+
+    // --- 광선 추적 가속 구조(DeviceFeatures::rayQuery — Graphics/AccelerationStructure.h) ---
+
+    // 빌드가 쓸 저장소와 scratch의 크기다. 버퍼 내용은 읽지 않고 구획의 수와 형식만 본다. 스레드
+    // 안전. 실패: 규칙 위반 InvalidArgument, 기능 없음 Unsupported.
+    virtual Result<AccelerationStructureSizes>
+    QueryBottomLevelSizes(Span<const RayTriangleGeometry> geometry,
+                          AccelerationStructureBuildFlags flags) noexcept {
+        (void)geometry;
+        (void)flags;
+        return Result<AccelerationStructureSizes>::Failure(ErrorCode::Unsupported);
+    }
+
+    virtual Result<AccelerationStructureSizes>
+    QueryTopLevelSizes(uint32 instanceCount, AccelerationStructureBuildFlags flags) noexcept {
+        (void)instanceCount;
+        (void)flags;
+        return Result<AccelerationStructureSizes>::Failure(ErrorCode::Unsupported);
+    }
+
+    // RayInstance::blasAddress에 적을 BLAS 주소다(0이 아니다). view가 사는 동안 바뀌지 않는다.
+    // 스레드 안전. 실패: stale StaleHandle, 가속 구조 view가 아니거나 Top InvalidArgument, 기능
+    // 없음 Unsupported.
+    virtual Result<uint64> GetAccelerationStructureAddress(BufferViewHandle view) noexcept {
+        (void)view;
+        return Result<uint64>::Failure(ErrorCode::Unsupported);
+    }
 
     // 상수 버퍼를 만들고 contents를 복사한다(RenderBase 9.11절 1항, UE RHICreateUniformBuffer).
     // contents는 셰이더 cbuffer와 같은 배치(ShaderSystem 7.2절 5항)이고 크기는

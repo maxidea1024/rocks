@@ -5,8 +5,11 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/RadiaSceneQuality.h>
+#include <Renderer/SceneGpuFrame.h>
 #include <Renderer/SkyLightGpu.h>
+#include <RendererShaders/RadiaProbeShaderParameters.shaderparams.h>
 #include <RendererShaders/RadiaShaderTypes.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RadiaProbeLayout.h>
 #include <Shared/RadiaWorldProbeLayout.h>
@@ -14,6 +17,7 @@
 #include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
 #include "PostPassHelpers.h"
+#include "RadiaHitLightingPasses.h"
 
 namespace rocks::render::radia_trace {
 
@@ -29,11 +33,54 @@ constexpr float RadiaProbeMinFullLeakDistance = 0.1f;
 // half가 담는 가장 큰 값이다.
 constexpr float RadiaProbeMaxLeak = 65504.0f;
 
+// 거리장의 값이던 칸에 광선의 값을 담는다(Radia/RadiaRayTrace.rsh).
+RadiaProbeConstants RayTraceConstants(const RadiaProbeInputs& inputs,
+                                      const RadiaProbeConstants& traced) noexcept {
+    const RadiaRayTracingSettings& settings = inputs.settings.rayTracing;
+    RadiaProbeConstants constants = traced;
+    constants.probeField.x = settings.bias;
+    constants.probeField.y = inputs.rayScene.radius;
+    constants.probeScale.w = settings.pullback;
+    constants.probeFeedback.w =
+        (traced.probeFeedback.w & 0xffffu) |
+        (uint32{platform::PlatformMath::FloatToHalf(settings.normalBias)} << 16u);
+    return constants;
+}
+
 bool HasTracedScene(const RadiaProbeHistory& previous) noexcept {
     return !previous.sceneColor.IsNull() && !previous.sceneDepth.IsNull();
 }
 
 } // namespace
+
+RayStageNames RayNames() noexcept {
+    RayStageNames stages;
+    graphics::PipelineBindingNames& names = stages.trace;
+    names.bufferViews[0] = RadiaWorldProbeTableName;
+    names.bufferViews[1] = RadiaWorldProbeCellsName;
+    names.bufferViews[2] = RadiaRemainingCountsName;
+    names.bufferViews[3] = RadiaRemainingRaysName;
+    names.bufferViews[4] = RaySceneName;
+    names.bufferViews[5] = RayGeometriesName;
+    names.bufferViews[6] = RayTrianglesName;
+    names.bufferViews[7] = RayGpuSceneInstancesName;
+    names.bufferViews[8] = RadiaProbePixelsName;
+    names.bufferViews[9] = RadiaCardsName;
+    names.bufferViews[10] = RadiaMeshCardsName;
+    names.bufferViews[11] = RadiaPagesName;
+    names.bufferViews[12] = RadiaCardPagesName;
+    names.bufferViews[13] = RadiaInstancesName;
+    names.writableTextures[0] = RadiaProbeRadianceTargetName;
+    names.writableTextures[1] = RadiaProbeHitsTargetName;
+    names.writableTextures[2] = RadiaFeedbackTargetName;
+    stages.record = RecordNames(names);
+    stages.resolve = names;
+    // 추적이 끝난 단계는 장면 대신 적힌 히트를 읽는다.
+    stages.resolve.bufferViews[4] = RayHitsName;
+    stages.resolve.bufferViews[5] = RayHitPlacesName;
+    stages.resolve.bufferViews[6] = RayHitLightsName;
+    return stages;
+}
 
 graphics::PipelineBindingNames FieldNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -109,6 +156,8 @@ void FillInputs(const RadiaProbeInputs& inputs, const RadiaWorldProbeBinding& wo
     out.distanceFieldObjectRows.view = inputs.meshFields.gpuRowObjects;
     FillGlobalDistanceFieldBinding(inputs.globalField, out);
     out.globalDistanceFieldPageObjects.view = inputs.globalField.pageObjects;
+    FillRaySceneBinding(inputs.rayScene, out);
+    out.gpuSceneInstances.view = inputs.rayScene.gpuSceneInstances;
     out.radiaCards.view = inputs.scene.cards;
     out.radiaMeshCards.view = inputs.scene.meshCards;
     out.radiaPages.view = inputs.scene.pages;
@@ -177,6 +226,56 @@ RadiaProbeConstants MakeConstants(const RadiaProbeInputs& inputs) noexcept {
         inputs.settings.feedback.levelBias, inputs.previous.sceneColorScale, sky.fullDistance,
         math::Max(RadiaProbeMeshTraceEnd, probe.meshTraceDistance)};
     return constants;
+}
+
+bool ProbesTraceRays(const RadiaProbeInputs& inputs, const RadiaRayTracePasses& passes,
+                     bool feature) noexcept {
+    return TracesRays(inputs.settings.rayTracing, inputs.rayScene, passes.trace.shader, feature) &&
+           !inputs.rayScene.gpuSceneInstances.IsNull();
+}
+
+Result<void> AddRayTracePasses(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
+                               const RadiaProbeParameters& parameters,
+                               const RadiaProbeConstants& constants,
+                               const RayTraceRequest& request) noexcept {
+    const RayStageNames names = RayNames();
+    const RadiaProbeConstants values = RayTraceConstants(inputs, constants);
+    const engine_compute::IndirectGroups groups{request.arguments, 0};
+    radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants> recorder(
+        frame, &parameters, values, *inputs.bindings);
+    if (!ShadesHits(frame, inputs, request.passes, request.shadesHits, request.rays)) {
+        recorder.Add(request.passes.trace, names.trace, request.trace, ComputeGroupCount{}, groups);
+        return recorder.Status();
+    }
+
+    auto streams = CreateHitStreams(frame.graph, request.rays);
+    auto* const staged = frame.graph.AllocateParameters<RadiaProbeParameters>();
+    if (!streams || staged == nullptr) {
+        return Result<void>::Failure(!streams ? streams.Error() : ErrorCode::OutOfMemory);
+    }
+
+    *staged = parameters;
+    radia_lighting::GraphViews views(frame.graph);
+    FillHitStreams(streams.Value(), views, *staged);
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
+    recorder.SetParameters(staged);
+    recorder.Add(request.passes.record, names.record, request.record, ComputeGroupCount{}, groups);
+    if (auto added = recorder.Status(); !added) {
+        return added;
+    }
+
+    if (auto lit = AddHitLighting(frame, inputs, streams.Value(), request.rays,
+                                  RayHitGroups{groups.buffer, groups.offset}, request.paths);
+        !lit) {
+        return lit;
+    }
+
+    recorder.Add(request.passes.resolve, names.resolve, request.resolve, ComputeGroupCount{},
+                 groups);
+    return recorder.Status();
 }
 
 } // namespace rocks::render::radia_trace

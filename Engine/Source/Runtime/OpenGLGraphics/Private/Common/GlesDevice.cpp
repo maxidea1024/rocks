@@ -459,6 +459,10 @@ Result<BufferHandle> GlesDevice::CreateBuffer(const BufferDesc& desc,
     }
 
     auto valid = ValidateBufferDesc(desc);
+    if (valid && HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::Unsupported);
+    }
+
     if (!valid || initial.Size() != desc.size) {
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }

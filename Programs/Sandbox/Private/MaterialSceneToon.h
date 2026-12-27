@@ -85,10 +85,20 @@ struct ToonSceneImages {
     rocks::Array<rocks::uint8> frames[ToonSceneFrameCount];
 };
 
-// images는 ToonSceneRun 순서다. layeredDrawn이 거짓이면 다층 저장은 보지 않는다. ramp는
-// BuildToonSceneRamp의 결과다.
+// 그 장치가 그릴 수 있는 저장이다. gbuffer가 거짓이면(렌더 타깃이 다섯보다 적어 GBuffer D가 없는
+// 형식 — Renderer 결정 RN4) Deferred는 Toon을 그리지 않으므로 Forward+만 그린다.
+struct ToonSceneStorages {
+    bool gbuffer = false;
+    bool layered = false;
+};
+
+// 그 실행을 그리는가다.
+bool ToonSceneRunDrawn(ToonSceneRun run, const ToonSceneStorages& storages) noexcept;
+
+// images는 ToonSceneRun 순서다. 그리지 않은 실행은 보지 않는다. GBuffer 실행이 없으면 Forward+를
+// CPU 식과 직접 견준다. ramp는 BuildToonSceneRamp의 결과다.
 void CheckToonScene(rocks::Span<const rocks::render::RenderToonRampSample> ramp,
-                    const ToonSceneImages* const (&images)[ToonSceneRunCount], bool layeredDrawn,
-                    ToonSceneCheck check) noexcept;
+                    const ToonSceneImages* const (&images)[ToonSceneRunCount],
+                    const ToonSceneStorages& storages, ToonSceneCheck check) noexcept;
 
 } // namespace sandbox

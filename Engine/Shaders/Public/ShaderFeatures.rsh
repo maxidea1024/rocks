@@ -15,6 +15,8 @@
 //   기능이라 쓰는 셰이더 타입이 요구 기능에 적는다(SS 7.2절 13항 개정 88).
 // - ROCKS_FEATURE_ADAPTIVE_SURFACE: 다층 표면 화소 데이터(D3D12·D3D11·Vulkan 데스크톱 형식 1). 장치
 //   능력이 아니라 플랫폼 결정이다(LayeredSurface 8.4절).
+// - ROCKS_FEATURE_RAY_QUERY: 셰이더 안 광선 추적(D3D12·Vulkan 데스크톱 형식 1). 런타임 확인 기능이라 쓰는
+//   셰이더 타입이 요구 기능에 적는다(RayScene 3장).
 //
 // 이 파일은 정의를 만들지 않고 빠진 것을 컴파일 오류로 막는다(Rocks는 정의되지 않은 기능 매크로를
 // 0으로 보지 않는다 — UE Definitions.usf와 다른 점, 4.1절). 형식 차이는 이 매크로와 Platform.rsh
@@ -31,7 +33,8 @@
 #if !defined(ROCKS_FEATURE_COMPUTE) || !defined(ROCKS_FEATURE_WAVE_OPERATIONS) ||                  \
     !defined(ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT) || !defined(ROCKS_FEATURE_TYPED_UAV_LOAD) || \
     !defined(ROCKS_FEATURE_DEBUG_PIXEL_UAV) || !defined(ROCKS_FEATURE_SAMPLE_RATE_SHADING) ||      \
-    !defined(ROCKS_FEATURE_PIXEL_STORAGE) || !defined(ROCKS_FEATURE_ADAPTIVE_SURFACE)
+    !defined(ROCKS_FEATURE_PIXEL_STORAGE) || !defined(ROCKS_FEATURE_ADAPTIVE_SURFACE) ||            \
+    !defined(ROCKS_FEATURE_RAY_QUERY)
 #error "every ROCKS_FEATURE_* must be defined by the shader compiler (ShaderSystem SC10)"
 #endif
 
@@ -41,6 +44,7 @@
     (ROCKS_FEATURE_DEBUG_PIXEL_UAV != 0 && ROCKS_FEATURE_DEBUG_PIXEL_UAV != 1) ||                  \
     (ROCKS_FEATURE_SAMPLE_RATE_SHADING != 0 && ROCKS_FEATURE_SAMPLE_RATE_SHADING != 1) ||          \
     (ROCKS_FEATURE_PIXEL_STORAGE != 0 && ROCKS_FEATURE_PIXEL_STORAGE != 1) ||                      \
-    (ROCKS_FEATURE_ADAPTIVE_SURFACE != 0 && ROCKS_FEATURE_ADAPTIVE_SURFACE != 1)
+    (ROCKS_FEATURE_ADAPTIVE_SURFACE != 0 && ROCKS_FEATURE_ADAPTIVE_SURFACE != 1) ||                \
+    (ROCKS_FEATURE_RAY_QUERY != 0 && ROCKS_FEATURE_RAY_QUERY != 1)
 #error "ROCKS_FEATURE_* must be 0 or 1"
 #endif

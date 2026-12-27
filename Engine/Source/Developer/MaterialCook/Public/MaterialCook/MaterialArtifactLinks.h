@@ -25,6 +25,10 @@ struct MaterialArtifactLinks {
     // layerToonProfiles)다. 노드에 profile이 없으면
     // DefaultToonProfileReference다(ToonShading 4.2절).
     Span<const uint32> toonProfiles{};
+    // 값 SpecularProfile 단계(단계 순)마다 artifact 주인의 specular profile 번호(루트
+    // specularProfiles ++ 사슬 layerSpecularProfiles)다. 노드에 profile이 없으면
+    // DefaultSpecularProfileReference다(LayeredSurface 12.3절).
+    Span<const uint32> specularProfiles{};
 };
 
 } // namespace rocks

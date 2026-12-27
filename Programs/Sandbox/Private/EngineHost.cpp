@@ -1903,6 +1903,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             modules.Services().Find<graphics::VulkanExtensionRequests>();
         const render::TemporalUpscalerRegistry* upscalers =
             modules.Services().Find<render::TemporalUpscalerRegistry>();
+        const render::PathTracingDenoiserRegistry* denoisers =
+            modules.Services().Find<render::PathTracingDenoiserRegistry>();
         auto create = [&]() noexcept {
             return source != nullptr && deviceBackend == screen::ScreenBackend::Auto
                        ? screen::CreateScreenDeviceInOrder(allocator, source->Backends(),
@@ -1928,8 +1930,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                     render::MeshDistanceFieldsCooked(engineAssets->Manifest().shaderSettings);
             }
 
-            auto host = UniquePtr<screen::ScreenHost>::TryMake(allocator, allocator, *device,
-                                                               shaders::Host(), startup, upscalers);
+            auto host = UniquePtr<screen::ScreenHost>::TryMake(
+                allocator, allocator, *device, shaders::Host(), startup, upscalers, denoisers);
             // 창 화면에는 상태 패널(UI overlay)을 켠다(Docs/Design/RenderBase 18.5절 9항 — F1).
             if (host && !capturing) {
                 host.Value()->EnableOverlay();
@@ -3120,8 +3122,10 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
             // 찾는다.
             graphics::VulkanExtensionRequests vulkanExtensions;
             render::TemporalUpscalerRegistry temporalUpscalers;
+            render::PathTracingDenoiserRegistry pathTracingDenoisers;
             RegisterHostService(services, vulkanExtensions);
             RegisterHostService(services, temporalUpscalers);
+            RegisterHostService(services, pathTracingDenoisers);
 
             // 엔진 셰이더 호스트(Docs/Design/RenderBase 9.12절): Sandbox 타입·원문 디렉터리를 넣고
             // 등록부와 함께 서비스로 올린다. 모듈이 Startup에서 엔진 셰이더 타입·공급자를 넣는다.
@@ -3153,6 +3157,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
             }
 
             modules.ShutdownGroup(ModuleGroup::Host);
+            (void)services.Unregister(pathTracingDenoisers);
             (void)services.Unregister(temporalUpscalers);
             (void)services.Unregister(vulkanExtensions);
             shaders::DetachHost(modules);
@@ -3314,7 +3319,8 @@ double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage&
 // TAA의 같은 비율 캡처와 다르고 두 경로가 같다.
 // (마) 카메라 시퀀스(29.9절 RS6d3 — --camera-path): rotate·fast는 정지와 다르고 두 경로가 같으며,
 // cut 뒤 화면은 cut-reference와 같다(cut 잔상 0).
-// 쿠킹이 없으면 NOT RUN(2), Vulkan 장치가 없으면 그 backend만 NOT RUN이다. 실패 수(0·1)를 돌려준다.
+// 쿠킹이 없으면 NOT RUN(2), Vulkan 장치를 만들지 못하면 그 backend만 NOT RUN이다(만든 뒤의 실패는
+// 실패로 센다). 실패 수(0·1)를 돌려준다.
 uint32 CheckWorldScreen() noexcept {
     SystemAllocator allocator;
     String root(allocator);
@@ -3612,7 +3618,10 @@ uint32 CheckWorldScreen() noexcept {
         const bool wasCaptured =
             child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
         if (!wasCaptured) {
-            if (backend.optional) {
+            // 장치를 만들기까지 했으면 backend가 없는 것이 아니라 도는 중에 실패한 것이다(장치 손실
+            // 등) — 감추지 않고 실패로 센다.
+            if (backend.optional && !child.stderrText.Contains("Created Vulkan device on",
+                                                               StringComparison::CaseSensitive)) {
                 printf("  [NOT RUN] engine host: world screen %s (the backend did not run)\n",
                        backend.name);
                 continue;

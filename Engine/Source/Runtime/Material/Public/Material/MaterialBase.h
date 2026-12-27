@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Material/MaterialLightBakeSettings.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.h>
 #include <MaterialSchema/MaterialAssetReference.h>
@@ -41,8 +42,9 @@ public:
     // (ResolveMaterialReferenceTables). 인스턴스는 비워 두고 레이어 override가 더한 profile은
     // MaterialInstance::layerSubsurfaceProfiles에 둔다.
     ROCKS_PROPERTY() ObjectRefArray<SubsurfaceProfile> subsurfaceProfiles;
-    // TODO(MPQ-SpecularProfile): specular profile 에셋이 생기면 대상 클래스를 검사한다.
-    ROCKS_PROPERTY() Array<material::MaterialAssetReference> specularProfiles;
+    // subsurfaceProfiles와 같은 규칙의 specular profile 목록이다(LayeredSurface 12.3절). 인스턴스의
+    // 레이어 몫은 MaterialInstance::layerSpecularProfiles에 둔다.
+    ROCKS_PROPERTY() ObjectRefArray<SpecularProfile> specularProfiles;
     // subsurfaceProfiles와 같은 규칙의 toon profile 목록이다(ToonShading 4.2절). 인스턴스의 레이어
     // 몫은 MaterialInstance::layerToonProfiles에 둔다.
     ROCKS_PROPERTY() ObjectRefArray<ToonProfile> toonProfiles;

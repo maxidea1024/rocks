@@ -1,13 +1,74 @@
 #include <Renderer/RendererGpu.h>
 
 #include <Core/Containers/Array.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Result.h>
 #include <Graphics/Device.h>
+#include <MaterialSchema/MaterialTextureKind.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/RendererLog.h>
 
 #include "RendererMaterialDraw.h"
 
 namespace rocks::render {
+
+RenderHandle
+RendererGpu::DefaultMaterialTexture(material::MaterialTextureKind kind) const noexcept {
+    switch (kind) {
+    case material::MaterialTextureKind::Texture2D:
+    case material::MaterialTextureKind::External:
+        return systemTextures_.white2D;
+    case material::MaterialTextureKind::TextureCube:
+        return systemTextures_.whiteCube;
+    case material::MaterialTextureKind::Texture2DArray:
+        return systemTextures_.black2DArray;
+    case material::MaterialTextureKind::TextureCubeArray:
+        return systemTextures_.blackCubeArray;
+    case material::MaterialTextureKind::Texture3D:
+        return systemTextures_.black3D;
+    case material::MaterialTextureKind::None:
+    case material::MaterialTextureKind::SparseVolumeTexture:
+        break;
+    }
+
+    return RenderHandle{};
+}
+
+Result<GraphTexture> RendererGpu::ImportMaterialTexture(graphics::Device& device,
+                                                        const RenderHandleTable& handles,
+                                                        RenderGraph& graph,
+                                                        Array<ImportedTexture>& importedTextures,
+                                                        const MaterialGpu& material, usize slot,
+                                                        RenderHandle handle) const noexcept {
+    const material::MaterialTextureKind kind = material.textureKinds[slot];
+    if (!handle.IsNull()) {
+        auto found =
+            ImportTextureForMaterial(device, handles, graph, importedTextures, handle, kind);
+        if (!found) {
+            return Result<GraphTexture>::Failure(found.Error());
+        }
+
+        if (found.Value().rejected == nullptr) {
+            return Result<GraphTexture>::Success(found.Value().texture);
+        }
+
+        if (!material.textureMismatchReported) {
+            material.textureMismatchReported = true;
+            Log::Error(LogRenderer,
+                       "Material {Index}.{Generation} cannot read the texture of slot {Slot} "
+                       "(texture kind {Kind}): {Reason}; the default texture of the kind is used",
+                       material.id.slot.index, material.id.slot.generation, slot,
+                       static_cast<uint32>(kind), found.Value().rejected);
+        }
+    }
+
+    const RenderHandle fallback = DefaultMaterialTexture(kind);
+    if (fallback.IsNull()) {
+        return Result<GraphTexture>::Failure(ErrorCode::Unsupported);
+    }
+
+    return ImportTextureOnce(device, handles, graph, importedTextures, fallback);
+}
 
 Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
@@ -23,6 +84,8 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
+    const graphics::ResourceAccess access = shaders.compute ? graphics::ResourceAccess::SrvCompute
+                                                            : graphics::ResourceAccess::SrvGraphics;
     uint32 textureCount = 0;
     for (usize slot = 0; slot < material.textures.Size(); ++slot) {
         // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
@@ -30,8 +93,8 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
             continue;
         }
 
-        auto texture =
-            ImportTextureOnce(device, handles, graph, importedTextures, material.textures[slot]);
+        auto texture = ImportMaterialTexture(device, handles, graph, importedTextures, material,
+                                             slot, material.textures[slot]);
         if (!texture) {
             return Out::Failure(texture.Error());
         }
@@ -42,7 +105,7 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
         }
 
         if (!seen) {
-            accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.Texture(texture.Value(), access);
             if (auto pushed = declared.TryPushBack(texture.Value()); !pushed) {
                 return Out::Failure(pushed.Error());
             }
@@ -51,22 +114,22 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
             const uint32 bindSlot = shaders.textureSlots[slot * MaterialStageCount + stage];
             if (bindSlot != NoMaterialBindingSlot) {
-                textures.Value()[textureCount++] =
-                    MaterialTextureBinding{MaterialStages[stage], bindSlot, texture.Value()};
+                textures.Value()[textureCount++] = MaterialTextureBinding{
+                    MaterialBindStage(shaders.compute, stage), bindSlot, texture.Value()};
             }
         }
     }
 
     uint32 sparseVolumeCount = 0;
     if (auto appended = AppendMaterialSparseVolumeBindings(
-            graph, accesses, graphics::ResourceAccess::SrvGraphics, material, shaders, 0,
-            textures.Value().Data(), textureCount, sparseVolumes.Value().Data(), sparseVolumeCount,
-            &declared);
+            graph, accesses, access, material, shaders, 0, textures.Value().Data(), textureCount,
+            sparseVolumes.Value().Data(), sparseVolumeCount, &declared);
         !appended) {
         return Out::Failure(appended.Error());
     }
 
     MaterialDraw& bound = *draw.Value();
+    bound.compute = shaders.compute;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
     bound.constants = material.constants;

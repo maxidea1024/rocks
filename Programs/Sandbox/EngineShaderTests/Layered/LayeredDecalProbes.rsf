@@ -25,6 +25,8 @@
 #define MATERIAL_LAYERED_TOP_MASK 1u
 #define MATERIAL_LAYERED_BOTTOM_MASK 2u
 #define MATERIAL_LAYERED_OPERATORS 1
+#define MATERIAL_LAYERED_GLINT 0u
+#define MATERIAL_LAYERED_SPECULAR_PROFILE 0u
 
 #include "/Engine/Private/Layered/LayeredDecals.rsh"
 

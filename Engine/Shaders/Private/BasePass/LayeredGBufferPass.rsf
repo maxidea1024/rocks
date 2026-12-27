@@ -22,6 +22,7 @@
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Shared/DecalDefinitions.h"
 #include "/Engine/Shared/LayeredSurfaceLayout.h"
+#include "/Engine/Shared/ViewFlagDefinitions.h"
 
 // closure를 낸 머티리얼은 번역기가 센 단어 수다. 아니면 단일 slab은 전용 배치면 3단어, fuzz만 넷째 단어를
 // 쓴다(8.6절 표).
@@ -91,15 +92,15 @@ LayeredPixelData EvaluateLayeredPixel(MaterialInputs inputs, uint2 pixel, bool h
     }
 #endif
     frame.mirror = viewMode == ViewModeReflections;
-    frame.flags = flags;
-    frame.noise = noise;
-    LayeredClosurePixel layered = LayeredPixelFromClosures(closures, frame);
+    LayeredClosurePixel layered = LayeredPixelFromClosures(closures, frame, flags, noise,
+                                                           (viewFlags & VIEW_FLAG_LAYERED_ROUGH_REFRACTION) != 0u);
     color = viewMode == ViewModeLightingOnly ? float3(0.0, 0.0, 0.0) : layered.emissive;
     color += ViewModeUnlit() ? layered.diffuse + ViewModeUnlitSpecularScale * layered.f0 : float3(0.0, 0.0, 0.0);
     // holdout은 화소 데이터가 없는 화소다.
     if (holdout) {
         layered.data.words = BeginLayeredWords();
         layered.data.topLayer = 0u;
+        layered.data.scatter = uint2(0u, 0u);
     }
 
     return layered.data;

@@ -185,6 +185,22 @@ constexpr char Wide64Source[] =
     "    InterlockedMax(Values[id.xy], Written.Load(int3(id.xy, 0)));\n"
     "}\n";
 
+// 광선 추적 장면을 읽는 원문이다(Docs/Design/RayScene 3장). 버퍼와 섞어 slot 순서도 본다.
+constexpr char TraceSource[] =
+    "ByteAddressBuffer Rays;\n"
+    "RaytracingAccelerationStructure RayScene;\n"
+    "RWByteAddressBuffer Hits;\n"
+    "[numthreads(1, 1, 1)] void TraceCS(uint3 id : SV_DispatchThreadID) {\n"
+    "    RayDesc ray;\n"
+    "    ray.Origin = asfloat(Rays.Load3(id.x * 32)); ray.TMin = 0.0;\n"
+    "    ray.Direction = asfloat(Rays.Load3(id.x * 32 + 16)); ray.TMax = 1000.0;\n"
+    "    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;\n"
+    "    query.TraceRayInline(RayScene, RAY_FLAG_NONE, 0xff, ray);\n"
+    "    query.Proceed();\n"
+    "    Hits.Store(id.x * 4, query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1u : 0u);\n"
+    "}\n";
+
+constexpr char TraceEntry[] = "/Project/Trace.rsf";
 constexpr char BindEntry[] = "/Project/Bind.rsf";
 constexpr char Wide64Entry[] = "/Project/Wide64.rsf";
 constexpr char PixelStorageEntry[] = "/Project/PixelStorage.rsf";
@@ -255,6 +271,7 @@ struct BindingCase {
         SHADER_MANAGER_TEST_REQUIRE(
             test.fixture.Write("Project/Shaders/PixelStorage.rsf", PixelStorageSource));
         SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Wide64.rsf", Wide64Source));
+        SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Trace.rsf", TraceSource));
         SHADER_MANAGER_TEST_REQUIRE(
             LoadShaderFormatSnapshot(ShaderFormatDirectory, "D3D11_SM5", d3d11));
         SHADER_MANAGER_TEST_REQUIRE(
@@ -827,6 +844,49 @@ TEST(ShaderBindingRules_WorkerWide64Images) {
         CHECK(written->kind == ShaderResourceKind::SampledTexture &&
               written->component == expected);
     }
+}
+
+// 가속 구조(Docs/Design/RayScene 3장): D3D12와 Vulkan이 컴파일하고 읽는 버퍼 자리에 놓인다. 요구
+// 기능이 없으면 오류이고, FXC 형식은 컴파일하지 못한다.
+TEST(ShaderBindingRules_WorkerAccelerationStructures) {
+    BindingCase binding;
+    const char* skip = nullptr;
+    if (!binding.Make("bindingtrace", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderBindingRules_WorkerAccelerationStructures: %s\n", skip);
+        }
+
+        return;
+    }
+
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    const ShaderFormatSnapshot* const formats[] = {&binding.test.d3d12, &binding.test.vulkan,
+                                                   &binding.test.d3d12, &binding.d3d11};
+    for (usize index = 0; index < 4; ++index) {
+        ShaderCompileJob job =
+            binding.Job(*formats[index], TraceEntry, "TraceCS", ShaderStageCompute);
+        job.requiredFeatures = index == 2 ? 0u : static_cast<uint32>(ShaderFeatureRayQuery);
+        REQUIRE(jobs.TryPushBack(job));
+    }
+
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    REQUIRE(Compile(binding, "TraceWork", jobs.View(), results));
+    PrintFailures(results, 2);
+    ShaderBindingLayout layout(TestAllocator());
+    for (const usize index : {0u, 1u}) {
+        REQUIRE(ReadLayout(results[index], layout));
+        const ShaderBindingResource* scene = Named(layout, "RayScene");
+        const ShaderBindingResource* rays = Named(layout, "Rays");
+        REQUIRE(scene != nullptr && rays != nullptr);
+        CHECK(scene->kind == ShaderResourceKind::StorageBufferRead &&
+              scene->shape == ShaderResourceShape::AccelerationStructure &&
+              scene->component == ShaderComponentType::None && scene->structureStride == 0);
+        CHECK(rays->kind == ShaderResourceKind::StorageBufferRead &&
+              rays->shape == ShaderResourceShape::RawBuffer && rays->slot != scene->slot);
+    }
+
+    CHECK(Failed(results[2], "rayQuery"));
+    CHECK(results[3].status == ShaderCompileStatus::CompileError);
 }
 
 TEST(ShaderBindingRules_WorkerGlesEmulatesConstantBuffers) {

@@ -463,10 +463,11 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
 ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
                        const render::EngineShaderHost& host,
                        const render::RendererStartupSettings& startup,
-                       const render::TemporalUpscalerRegistry* upscalers) noexcept
-    : device_(device), renderer_(allocator, host, startup, upscalers), lane_(allocator, device),
-      ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), scenePostLayers_(allocator),
-      inspectors_(allocator), notices_(allocator) {
+                       const render::TemporalUpscalerRegistry* upscalers,
+                       const render::PathTracingDenoiserRegistry* denoisers) noexcept
+    : device_(device), renderer_(allocator, host, startup, upscalers, denoisers),
+      lane_(allocator, device), ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator),
+      scenePostLayers_(allocator), inspectors_(allocator), notices_(allocator) {
     for (uint32& entry : engineEntries_) {
         entry = NoInspectorEntry;
     }

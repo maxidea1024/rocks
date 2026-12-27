@@ -1183,6 +1183,9 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetPerPixelAtmosphereTransmittance(true);
             (void)value.SetShadowDistanceFadeoutFraction(0.3f);
             (void)value.SetAffectTranslucentLighting(false);
+            (void)value.SetCastRayTracedShadows(RayTracedShadowMode::Enabled);
+            (void)value.SetRayTracedShadowSamples(4);
+            (void)value.SetShadowSourceAngleFactor(2.0f);
         }));
     REQUIRE(rig.world->With<PointLightComponent>(
         hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(false); }));
@@ -1248,6 +1251,12 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
     // 반투명 조명 볼륨 주입(Renderer 52.6절 TLV2)은 값 그대로다(기본 참).
     CHECK(!sunDesc->affectTranslucentLighting && spotDesc->affectTranslucentLighting);
+    // 광선 추적 그림자(Docs/Design/RayScene 7장)도 그대로다. sourceRadius에는 배율이 없다(위에서
+    // 봤다).
+    CHECK(sunDesc->rayShadow == render::RenderRayShadowMode::Enabled &&
+          sunDesc->rayShadowSamples == 4 && sunDesc->shadowSourceAngleFactor == 2.0f);
+    CHECK(spotDesc->rayShadow == render::RenderRayShadowMode::UseProjectSetting &&
+          spotDesc->rayShadowSamples == 1 && spotDesc->shadowSourceAngleFactor == 1.0f);
     rig.connection->Commit(true);
 
     REQUIRE(rig.world->With<PointLightComponent>(

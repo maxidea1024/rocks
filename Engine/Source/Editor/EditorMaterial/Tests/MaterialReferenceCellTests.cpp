@@ -84,10 +84,9 @@ TEST(MaterialReferenceCell_Types) {
 
     // 편집할 수 있는 참조 필드(배열 원소 포함) 가운데 형식이 없는 것은 대상 에셋이 아직 없는
     // 것뿐이다. 다른 이름이 나오면 그 칸은 이유 없이 잠긴 것이다.
-    const StringView waiting[] = {"enumeration",       "font",
-                                  "specularProfile",   "tag",
-                                  "textureCollection", "textureCollectionObject",
-                                  "virtualTexture"};
+    const StringView waiting[] = {
+        "enumeration",   "font", "tag", "textureCollection", "textureCollectionObject",
+        "virtualTexture"};
     const TypeId reference = GeneratedType<material::MaterialAssetReference>::Id();
     usize typed = 0;
     for (const Span<const material::MaterialNodeDefinition> group :

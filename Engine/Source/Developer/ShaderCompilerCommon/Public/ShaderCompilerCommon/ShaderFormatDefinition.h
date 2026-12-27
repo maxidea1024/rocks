@@ -174,6 +174,9 @@ struct ROCKS_SHADERCOMPILERCOMMON_API ShaderFormatDefinition {
     // 구운 조명을 읽는 퍼뮤테이션을 컴파일하는가(Renderer 30.6.4절 RS7e1)다. renderPaths처럼 쿠커가
     // 프로필 셰이더 설정(allowStaticLighting)으로 넣는다.
     bool staticLighting = false;
+    // 광선이 맞은 자리에서 머티리얼을 평가하는 셰이더를 컴파일하는가(RayScene 8.3.4절)다. 쿠커가
+    // 프로필 셰이더 설정(rayHitMaterials)으로 넣는다.
+    bool rayHitMaterials = false;
     ShaderFormatProducer producers[MaxShaderFormatProducers] = {};
     usize producerCount = 0;
     // 파일 byte의 SHA-256(job 키 3항).

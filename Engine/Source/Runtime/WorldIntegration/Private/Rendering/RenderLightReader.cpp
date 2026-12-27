@@ -76,6 +76,19 @@ render::RenderLightMobility ToRenderMobility(ComponentMobility mobility) noexcep
     return render::RenderLightMobility::Movable;
 }
 
+render::RenderRayShadowMode ToRenderRayShadow(RayTracedShadowMode mode) noexcept {
+    switch (mode) {
+    case RayTracedShadowMode::Disabled:
+        return render::RenderRayShadowMode::Disabled;
+    case RayTracedShadowMode::Enabled:
+        return render::RenderRayShadowMode::Enabled;
+    case RayTracedShadowMode::UseProjectSetting:
+        break;
+    }
+
+    return render::RenderRayShadowMode::UseProjectSetting;
+}
+
 // −X축(광원이 비추는 방향의 반대)과 그에 수직인 Z축이다(UE −GetDirection·광원 Z축, scale 제외).
 void FillFrame(const LightComponent& light, render::RenderLightDesc& desc) noexcept {
     const Vec3d forward = light.Direction();
@@ -134,6 +147,10 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.contactShadowLengthInWorldSpace = light.ContactShadowLengthInWorldSpace();
     desc.contactShadowCastingIntensity = light.ContactShadowCastingIntensity();
     desc.contactShadowNonCastingIntensity = light.ContactShadowNonCastingIntensity();
+    // 광선 추적 그림자(Docs/Design/RayScene 7장)다. 저장된 값이 범위 밖이어도 광원을 잃지 않는다.
+    desc.rayShadow = ToRenderRayShadow(light.CastRayTracedShadows());
+    desc.rayShadowSamples = static_cast<uint32>(
+        math::Clamp(light.RayTracedShadowSamples(), 1, LightComponent::MaxRayTracedShadowSamples));
     // 광선 축 bloom(Renderer 40.5g절 LS1 — tint는 sRGB → 선형, UE FLinearColor(FColor))이다.
     desc.lightShaftBloom = light.IsLightShaftBloomEnabled();
     desc.bloomScale = light.BloomScale();
@@ -461,6 +478,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                 math::Max(math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceAngle())), 0.0f);
             read.light.softSourceRadius = math::Max(
                 math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceSoftAngle())), 0.0f);
+            read.light.shadowSourceAngleFactor = math::Max(sun.ShadowSourceAngleFactor(), 0.0f);
             read.light.forwardShadingPriority = sun.ForwardShadingPriority();
             // UE ComputeWholeSceneDynamicShadowRadius(DirectionalLightComponent.cpp:198–208):
             // Movable이면 Movable 거리, 아니면 Stationary 거리(기본 0 — CSM 없음).

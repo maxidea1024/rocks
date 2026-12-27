@@ -31,6 +31,9 @@ struct MaterialConstantInputs {
     // profile 표 행이다(ToonShading 4.2절 — override가 있으면 모든 칸이 override 행). 규칙은
     // subsurfaceProfileRows와 같다.
     Span<const uint32> toonProfileRows = {};
+    // artifact 주인 specular profile 번호(MaterialReferenceTables::specularProfiles 순)마다 렌더러
+    // specular profile 표 행이다(LayeredSurface 12.3절). 규칙은 toonProfileRows와 같다.
+    Span<const uint32> specularProfileRows = {};
 };
 
 } // namespace rocks::material

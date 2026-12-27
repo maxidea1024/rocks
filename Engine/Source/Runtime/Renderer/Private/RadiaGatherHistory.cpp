@@ -3,34 +3,44 @@
 #include <Renderer/Renderer.h>
 
 #include "OwnedBuffer.h"
+#include "ViewHistory.h"
 
 namespace rocks::render {
 
 namespace {
 
-constexpr usize RadiaGatherHistoryTextures = 10;
+constexpr usize RadiaViewHistoryTextures = 12;
+constexpr usize RadiaClosureHistoryTextures = 3;
+constexpr usize RadiaGatherHistoryTextures =
+    RadiaViewHistoryTextures + RadiaClosureHistoryTextures * RadiaClosureHistoryCount;
 constexpr char RadiaGatherHistoryLabel[] = "Radia gather history";
 
-bool IsReadyTexture(const RenderHandleTable& handles, RenderHandle texture) noexcept {
-    const auto state = handles.State(texture);
-    return state && state.Value() == RenderResourceState::Ready;
+// 만들지 않은 것은 null이다.
+bool IsReadyOrNull(const RenderHandleTable& handles, RenderHandle texture) noexcept {
+    return texture.IsNull() || IsReadyResource(handles, texture);
 }
 
 bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& history) noexcept {
-    // 앞의 넷은 늘 있고, 반사와 반투명 볼륨은 만든 view만 있다.
-    const RenderHandle required[] = {history.probePosition, history.probeRadiance, history.gather,
-                                     history.sceneDepth};
-    for (const RenderHandle texture : required) {
-        if (!IsReadyTexture(handles, texture)) {
+    // 깊이는 늘 있고, 나머지는 만든 view만 있다.
+    if (!IsReadyResource(handles, history.sceneDepth)) {
+        return false;
+    }
+
+    const RenderHandle optional[] = {
+        history.probePosition,      history.probeRadiance,      history.gather,
+        history.reflection,         history.reflectionFrames,   history.frontLayerReflection,
+        history.frontLayerFrames,   history.frontLayerDepth,    history.translucency,
+        history.rayTracedGiSamples, history.rayTracedGiRadiance};
+    for (const RenderHandle texture : optional) {
+        if (!IsReadyOrNull(handles, texture)) {
             return false;
         }
     }
 
-    const RenderHandle optional[] = {history.reflection,           history.reflectionFrames,
-                                     history.frontLayerReflection, history.frontLayerFrames,
-                                     history.frontLayerDepth,      history.translucency};
-    for (const RenderHandle texture : optional) {
-        if (!texture.IsNull() && !IsReadyTexture(handles, texture)) {
+    for (const RadiaClosureHistory& closure : history.closures) {
+        if (!IsReadyOrNull(handles, closure.gather) ||
+            !IsReadyOrNull(handles, closure.reflection) ||
+            !IsReadyOrNull(handles, closure.reflectionFrames)) {
             return false;
         }
     }
@@ -38,24 +48,22 @@ bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& 
     return true;
 }
 
-bool ContinuesView(Span<const RenderViewResult> views, ViewId view) noexcept {
-    for (const RenderViewResult& result : views) {
-        if (result.view.id == view) {
-            return !result.historyReset;
-        }
-    }
-
-    return false;
-}
-
 void HandBackHistory(RadiaGatherHistory& history, Array<RenderHandle>& retired) noexcept {
-    RenderHandle* textures[RadiaGatherHistoryTextures] = {
-        &history.probePosition,        &history.probeRadiance,    &history.gather,
-        &history.sceneDepth,           &history.reflection,       &history.reflectionFrames,
-        &history.frontLayerReflection, &history.frontLayerFrames, &history.frontLayerDepth,
-        &history.translucency};
+    RenderHandle* textures[RadiaViewHistoryTextures] = {
+        &history.probePosition,        &history.probeRadiance,      &history.gather,
+        &history.sceneDepth,           &history.reflection,         &history.reflectionFrames,
+        &history.frontLayerReflection, &history.frontLayerFrames,   &history.frontLayerDepth,
+        &history.translucency,         &history.rayTracedGiSamples, &history.rayTracedGiRadiance};
     for (RenderHandle* texture : textures) {
         HandBackResource(*texture, retired, RadiaGatherHistoryLabel);
+    }
+
+    for (RadiaClosureHistory& closure : history.closures) {
+        RenderHandle* handles[RadiaClosureHistoryTextures] = {&closure.gather, &closure.reflection,
+                                                              &closure.reflectionFrames};
+        for (RenderHandle* texture : handles) {
+            HandBackResource(*texture, retired, RadiaGatherHistoryLabel);
+        }
     }
 }
 

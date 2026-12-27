@@ -68,20 +68,24 @@ enum ShaderFeatureBits : uint32 {
     // 다층 표면 화소 데이터(Docs/Design/LayeredSurface 8.4절 LSD13, UE bSupportsAdaptiveGBuffer).
     // 장치 능력이 아니라 플랫폼 결정이다: 켠 형식만 렌더 경로 DeferredLayered를 쿠킹한다. 화소
     // 저장 이미지는 pixelStorage가 따로 요구한다.
-    ShaderFeatureAdaptiveSurface = 1u << 7
+    ShaderFeatureAdaptiveSurface = 1u << 7,
+    // RayQuery와 RaytracingAccelerationStructure(SM 6.5 inline ray tracing — Docs/Design/RayScene
+    // 3장). 런타임 확인 기능이다: 형식이 컴파일할 수 있어도 장치가 광선 추적을 못 할 수 있다. 장치
+    // 쪽 값은 DeviceCaps의 rayQuery다.
+    ShaderFeatureRayQuery = 1u << 8
 };
 
 // 모든 기능 비트다(SC10이 기능마다 ROCKS_FEATURE_<이름>을 정의한다 — 어휘를 더하면 이 값도 바꾼다).
 inline constexpr uint32 AllShaderFeatures =
     ShaderFeatureCompute | ShaderFeatureWaveOperations | ShaderFeatureVertexViewportLayerOutput |
     ShaderFeatureTypedUavLoad | ShaderFeatureDebugPixelUav | ShaderFeatureSampleRateShading |
-    ShaderFeaturePixelStorage | ShaderFeatureAdaptiveSurface;
+    ShaderFeaturePixelStorage | ShaderFeatureAdaptiveSurface | ShaderFeatureRayQuery;
 
 // 런타임 확인 기능 비트 묶음이다. 나머지 기능은 장치 보장 기능이다. 셰이더 라이브러리 항목은
 // 요구 기능 가운데 이 비트만 담는다(12.2절).
 inline constexpr uint32 RuntimeCheckedShaderFeatures =
     ShaderFeatureVertexViewportLayerOutput | ShaderFeatureDebugPixelUav |
-    ShaderFeatureSampleRateShading | ShaderFeaturePixelStorage;
+    ShaderFeatureSampleRateShading | ShaderFeaturePixelStorage | ShaderFeatureRayQuery;
 
 // feature 비트 하나가 런타임 확인 기능인가.
 constexpr bool IsRuntimeCheckedShaderFeature(uint32 feature) noexcept {

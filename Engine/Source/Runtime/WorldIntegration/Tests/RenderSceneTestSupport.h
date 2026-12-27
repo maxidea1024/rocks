@@ -104,6 +104,12 @@ struct FakeResources final : public RenderSceneResources {
         usize toonCount = 0;
         AssetId toonOverride{};
         SharedPtr<ToonProfileRenderData> toonOverrideData;
+        // 같은 규칙의 specular profile 칸·값과 override다(Docs/Design/LayeredSurface 12.3절).
+        AssetId specularProfiles[MaxProfileSlots] = {};
+        SharedPtr<SpecularProfileRenderData> specularData[MaxProfileSlots];
+        usize specularCount = 0;
+        AssetId specularOverride{};
+        SharedPtr<SpecularProfileRenderData> specularOverrideData;
         // null이 아니면 Ready일 때 이 정보를 그대로 준다(후처리 머티리얼 — Renderer 51.9.7절).
         const MaterialRenderInfo* materialInfo = nullptr;
         // Ready 머티리얼의 SVT 표 칸이다(MaterialSystem 6.14절 8항).
@@ -228,6 +234,13 @@ struct FakeResources final : public RenderSceneResources {
         out.toonProfileOverride = ready ? entry->toonOverride : AssetId{};
         out.toonProfileOverrideData =
             ready && !entry->toonOverride.IsNull() ? &entry->toonOverrideData : nullptr;
+        out.specularProfileAssets =
+            Span<const AssetId>(entry->specularProfiles, ready ? entry->specularCount : 0);
+        out.specularProfiles = Span<const SharedPtr<SpecularProfileRenderData>>(
+            entry->specularData, ready ? entry->specularCount : 0);
+        out.specularProfileOverride = ready ? entry->specularOverride : AssetId{};
+        out.specularProfileOverrideData =
+            ready && !entry->specularOverride.IsNull() ? &entry->specularOverrideData : nullptr;
         out.sparseVolumeTextureAssets =
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
