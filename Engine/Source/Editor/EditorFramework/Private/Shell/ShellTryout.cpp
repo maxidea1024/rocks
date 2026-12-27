@@ -307,7 +307,8 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
     return Result<void>::Success();
 }
 
-Result<void> ShellTryout::AttachCommands(ui::Application& app) noexcept {
+Result<void> ShellTryout::AttachCommands(ui::Application& app,
+                                         const SharedPtr<ui::Element>& scope) noexcept {
     if (!commands_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -321,7 +322,7 @@ Result<void> ShellTryout::AttachCommands(ui::Application& app) noexcept {
         return Result<void>::Failure(weak.Error());
     }
 
-    if (auto added = app.AddWindowCommands(commands_); !added) {
+    if (auto added = app.AddWindowCommands(commands_, scope); !added) {
         return added;
     }
 
@@ -722,6 +723,9 @@ void ShellTryout::StartSession() noexcept {
         Log::Info(LogEditorFramework, "Play is ignored: the level closed before Tryout started");
         return;
     }
+
+    // 게임 화면은 레벨 탭에 있다(43.4.4절 5).
+    levels_.RevealLevel();
 
     TryoutLevelBody body(allocator_);
     Result<void> ready = CopyLevel(body);

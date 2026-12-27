@@ -3,6 +3,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/Brush.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
@@ -23,6 +24,8 @@ constexpr float HomeTileShadowSpace = 5.0f;
 constexpr float HomeThumbnailSize = 102.0f;
 constexpr uint32 HomeThumbnailRgba = 0x474747FF;
 constexpr Vec2 HomeDefaultPictureSize{64, 64};
+// 없는 경로의 그림 불투명도다(기본 그림의 White25와 같다).
+constexpr float HomeMissingPictureOpacity = 0.25f;
 // 둥근 모서리 반경(UE ProjectBrowser.ProjectTile 4)과 테두리 두께다.
 constexpr float HomeTileRadius = 4.0f;
 constexpr float HomeTileOutlineWidth = 1.0f;
@@ -98,6 +101,7 @@ Result<void> HomeTile::Bind(ui::TableItem item, const Content& content) noexcept
     item_ = item;
     missing_ = content.missing;
     picture_ = content.picture;
+    image_ = content.image;
     ApplyTextColors();
     Result<void> bound = name_->BindText(content.name, shaper_, HomeTileFont);
     if (bound) {
@@ -191,7 +195,17 @@ Result<void> HomeTile::OnPaint(ui::PaintList& list, int32 layer) const noexcept 
     auto painted = list.TryAddBrush(
         place({HomeThumbnailSize, HomeThumbnailSize}, HomeTilePadding, HomeTilePadding),
         thumbnail.Resolve(list.Theme(), list.ColorContext()), tint, layer);
-    if (painted) {
+    if (painted && image_ != ui::NoUiTexture) {
+        // 프로젝트 썸네일은 칸을 채운다(UE DrawAs RoundedBox, CornerRadii 4·4·0·0).
+        ui::Brush image = ui::Brush::RoundedBox(LinearColor{1, 1, 1, 1},
+                                                Vec4{HomeTileRadius, HomeTileRadius, 0, 0},
+                                                LinearColor{0, 0, 0, 0}, 0.0f);
+        image.resource = image_;
+        const LinearColor shade{1, 1, 1, missing_ ? HomeMissingPictureOpacity : 1.0f};
+        painted = list.TryAddBrush(
+            place({HomeThumbnailSize, HomeThumbnailSize}, HomeTilePadding, HomeTilePadding), image,
+            shade, layer);
+    } else if (painted) {
         // 주어진 그림은 자기 색 그대로, 로고는 글자 색이다.
         const bool ownPicture = !picture_.IsNull();
         const ui::ThemeSlot tone = ownPicture ? ui::ThemeSlot::White : ui::ThemeSlot::Foreground;

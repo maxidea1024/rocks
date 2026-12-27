@@ -76,14 +76,16 @@ Result<SharedPtr<ui::Frame>> MakePaddedFrame(Allocator& allocator, Vec4 padding)
 
 HomeView::HomeView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, RecentProjects& recent,
                    ShellProjectSwitch& projects, EditorNotifications& notifications,
-                   StartupProject& startup) noexcept
+                   StartupProject& startup, ui::UiRenderer& renderer) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), recent_(recent),
-      projects_(projects), editorNotifications_(notifications), startup_(startup) {
+      projects_(projects), editorNotifications_(notifications), startup_(startup),
+      renderer_(renderer) {
 }
 
 HomeView::~HomeView() noexcept = default;
 
-Result<void> HomeView::Initialize(Delegate<void(ProjectsWindowMode)>&& onBrowse) noexcept {
+Result<void> HomeView::Initialize(Delegate<void(ProjectsWindowMode)>&& onBrowse,
+                                  HomeNotificationPlace place) noexcept {
     if (initialized_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -96,16 +98,23 @@ Result<void> HomeView::Initialize(Delegate<void(ProjectsWindowMode)>&& onBrowse)
     auto root = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
     auto background = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
-                                 .writeClipboardText = &platform::WriteClipboardText};
-    auto notifications =
-        SharedPtr<ui::NotificationList>::TryMake(allocator_, allocator_, shaper_, clipboard);
-    if (!root || !background || !row || !notifications) {
+    if (!root || !background || !row) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     root_ = root.Value();
-    notifications_ = notifications.Value();
+    if (place == HomeNotificationPlace::Own) {
+        const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                     .writeClipboardText = &platform::WriteClipboardText};
+        auto notifications =
+            SharedPtr<ui::NotificationList>::TryMake(allocator_, allocator_, shaper_, clipboard);
+        if (!notifications) {
+            return Result<void>::Failure(notifications.Error());
+        }
+
+        notifications_ = notifications.Value();
+    }
+
     auto left = BuildLeftColumn();
     if (!left) {
         return Result<void>::Failure(left.Error());
@@ -135,7 +144,7 @@ Result<void> HomeView::Initialize(Delegate<void(ProjectsWindowMode)>&& onBrowse)
         built = root_->TryAddSlot(background.Value(), HomeContentLayer);
     }
 
-    if (built) {
+    if (built && notifications_) {
         built = root_->TryAddSlot(notifications_, HomeNotificationLayer);
     }
 
@@ -378,7 +387,7 @@ Result<SharedPtr<ui::Element>> HomeView::BuildRecentSection() noexcept {
     auto panel = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto listBox = SharedPtr<ui::SizeBox>::TryMake(allocator_, allocator_);
     auto tiles = SharedPtr<HomeTiles>::TryMake(allocator_, allocator_, shaper_, recent_, projects_,
-                                               editorNotifications_);
+                                               editorNotifications_, renderer_);
     auto listPadding = MakePaddedFrame(allocator_, {HomeTileListPadding, HomeTileListPadding,
                                                     HomeTileListPadding, HomeTileListPadding});
     auto headerSpacer = MakePaddedFrame(allocator_, {});
@@ -496,6 +505,12 @@ Result<SharedPtr<ui::Element>> HomeView::BuildRecentSection() noexcept {
 void HomeView::Update() noexcept {
     if (tiles_) {
         tiles_->Update();
+    }
+}
+
+void HomeView::Refresh() noexcept {
+    if (tiles_) {
+        tiles_->Refresh();
     }
 }
 

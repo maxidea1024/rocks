@@ -152,23 +152,15 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
                                    .configuration = args.buildConfiguration,
                                    .hidden = headless});
     auto view = SharedPtr<HomeView>::TryMake(allocator, allocator, labelShaper, recent,
-                                             projectSwitch, notifications, startup);
+                                             projectSwitch, notifications, startup, renderer);
     if (!view) {
         Log::Error(LogEditorFramework, "The home view could not be made ({Error})",
                    ErrorCodeName(view.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    ProjectsWindow* browser = &projectsWindow;
-    if (auto initialized =
-            view.Value()->Initialize(Delegate<void(ProjectsWindowMode)>::CreateLambda(
-                [browser](ProjectsWindowMode mode) noexcept {
-                    if (auto opened = browser->Open(mode); !opened) {
-                        Log::Warning(LogEditorFramework,
-                                     "The project window could not be opened ({Error})",
-                                     ErrorCodeName(opened.Error()));
-                    }
-                }));
+    if (auto initialized = view.Value()->Initialize(
+            Delegate<void(ProjectsWindowMode)>::CreateRaw(&projectsWindow, &ProjectsWindow::Show));
         !initialized) {
         Log::Error(LogEditorFramework, "The home view could not be built ({Error})",
                    ErrorCodeName(initialized.Error()));

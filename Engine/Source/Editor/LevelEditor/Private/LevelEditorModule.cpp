@@ -317,7 +317,13 @@ public:
             added = RegisterThumbnail(shell->Extensions(), context.Lease());
         }
 
+        if (added) {
+            added = RegisterActiveViewport(shell->Extensions(), context.Lease());
+        }
+
         if (!added) {
+            activeViewportToken_.Reset();
+            thumbnailToken_.Reset();
             // 패널(창 목록 등록)을 먼저 놓아 열린 패널이 메뉴 확장보다 먼저 닫히게 한다.
             viewport.Value().Reset();
             token.Value().Reset();
@@ -335,6 +341,7 @@ public:
     }
 
     void Shutdown() noexcept override {
+        activeViewportToken_.Reset();
         thumbnailToken_.Reset();
         // 등록의 역순 — 패널을 먼저 닫아 패널이 쓰는 메뉴·tool bar 확장이 그 뒤에 빠진다.
         viewportToken_.Reset();
@@ -363,6 +370,28 @@ private:
         }
 
         thumbnailToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
+    // 지금 viewport의 렌더 타깃을 셸에 알린다(43.4.5절 6 — 끝낼 때 프로젝트 썸네일을 찍는다).
+    Result<void> RegisterActiveViewport(ShellExtensions& extensions,
+                                        const ModuleLease& lease) noexcept {
+        auto token = extensions.RegisterActiveViewport(
+            {.owner = LevelEditorModuleName,
+             .renderTarget = Delegate<ui::UiTextureId()>::CreateLambda(
+                 [viewports = &viewportTracker_]() noexcept {
+                     const LevelViewportPanel* const panel = viewports->Current();
+                     return panel != nullptr ? panel->Viewport().RenderTarget() : ui::NoUiTexture;
+                 }),
+             .lease = lease});
+        if (!token) {
+            Log::Error(LogLevelEditor,
+                       "The active level viewport could not be registered ({Error})",
+                       ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        activeViewportToken_ = Move(token.Value());
         return Result<void>::Success();
     }
 
@@ -419,6 +448,7 @@ private:
     ShellExtensionToken viewportToken_;
     ShellExtensionToken token_;
     ShellExtensionToken thumbnailToken_;
+    ShellExtensionToken activeViewportToken_;
     MenuOwnerToken menus_;
     CommandSetToken commandsToken_;
 };

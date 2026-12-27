@@ -31,9 +31,14 @@ class ShellExtensions;
 
 // 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92·28장 STD100·20.10절 STD158·20.11절
 // STD164): 위 주 툴바 줄, 주 독 영역(그 위에 서랍 층을 겹친다), 아래 한 줄 상태 표시줄(서랍 단추
-// 줄 + 상태 글 + 상태 표시줄 도구 막대 + 진행 영역)을 세로로 쌓고 그 위에 알림 목록을 겹친
-// 루트(Overlay).
+// 줄 + 상태 글 + 상태 표시줄 도구 막대 + 진행 영역)을 세로로 쌓은 것이 레벨 탭 내용(level)이다.
+// 루트(Overlay)는 메이저 탭 줄(43.4.4절) 위에 알림 목록을 겹친다. 탭은 ShellMajorTabs가 단다 — 그
+// 전에는 level이 루트에 붙어 있지 않다.
 struct ShellContent {
+    // 창 맨 위 메이저 탭 줄이다(비어 있다 — ShellMajorTabs가 Home과 레벨 탭을 단다).
+    SharedPtr<ui::DockManager> majorTabs;
+    // 레벨 탭 내용이다. 레벨 편집기 창 명령의 범위이기도 하다.
+    SharedPtr<ui::Element> level;
     // 주 툴바 줄 자리다(비어 있다 — ShellToolBar::Build가 툴바 줄을 넣는다).
     SharedPtr<ui::Overlay> toolBar;
     SharedPtr<ui::DockManager> area;
@@ -53,6 +58,9 @@ struct ShellContent {
     ProgressWindowStyle progressWindowStyle;
     // 주 창 알림 목록이다(27장 STD92 — root Overlay 맨 위, 입력을 받지 않는다).
     SharedPtr<ui::NotificationList> notifications;
+    // 알림 목록을 담은 틀과, 레벨 탭이 앞일 때 상태 표시줄을 덮지 않게 띄우는 아래 여백이다.
+    SharedPtr<ui::Frame> notificationArea;
+    float notificationInset = 0.0f;
     SharedPtr<ui::Element> root;
 };
 

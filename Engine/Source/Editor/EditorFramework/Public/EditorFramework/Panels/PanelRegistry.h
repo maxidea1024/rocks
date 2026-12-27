@@ -143,6 +143,12 @@ public:
         windowHost_ = host;
     }
 
+    // 주 독 영역에 패널을 열거나 앞으로 낼 때 먼저 부르는 함수다: 독 영역이 든 탭을 앞으로 낸다(셸
+    // — 43.4.4절 5). 떠 있는 창의 패널에는 부르지 않는다. 비우면 뗀다.
+    void SetAreaRevealer(Delegate<void()>&& revealer) noexcept {
+        areaRevealer_ = Move(revealer);
+    }
+
     // 패널의 닫힌 자리를 정한다(기본 배치 선언 — UE ClosedTab, 20.12절 STD168): Open이 relativeTo
     // 옆 side(몫 share)에 되살린다. 오류: 모르는 id NotFound, 그 밖은 DockManager::SetClosedPlace의
     // 오류(창 밖으로 띄운 패널은 NotFound).
@@ -241,6 +247,7 @@ private:
     PanelLabelFactory makeLabel_;
     PanelServices services_;
     PanelWindowHost* windowHost_ = nullptr;
+    Delegate<void()> areaRevealer_;
     Array<UniquePtr<Entry>> entries_;
     // 독 영역에 spawner를 올린 id다(독 영역에는 등록 해제가 없어 빼지 않는다 — 같은 id를 다시
     // 등록하면 있는 spawner를 그대로 쓴다). spawner 중계가 이 문자열을 가리킨다.

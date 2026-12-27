@@ -220,7 +220,8 @@ Result<void> ShellLevels::RegisterKind(AssetKindRegistry& kinds) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> ShellLevels::AttachCommands(ui::Application& app) noexcept {
+Result<void> ShellLevels::AttachCommands(ui::Application& app,
+                                         const SharedPtr<ui::Element>& scope) noexcept {
     if (!mainFrameCommands_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -234,11 +235,11 @@ Result<void> ShellLevels::AttachCommands(ui::Application& app) noexcept {
         return Result<void>::Failure(weak.Error());
     }
 
-    if (auto added = app.AddWindowCommands(mainFrameCommands_); !added) {
+    if (auto added = app.AddWindowCommands(mainFrameCommands_, scope); !added) {
         return added;
     }
 
-    if (auto added = app.AddWindowCommands(genericCommands_); !added) {
+    if (auto added = app.AddWindowCommands(genericCommands_, scope); !added) {
         app.RemoveWindowCommands(*mainFrameCommands_);
         return added;
     }
@@ -283,6 +284,16 @@ void ShellLevels::Tick() noexcept {
     titled_ = true;
     titleGeneration_ = session_.Generation();
     titleDirty_ = dirty;
+    if (titleHandler_.IsBound()) {
+        String level(allocator_);
+        if (auto named = LevelName(level); !named) {
+            Log::Warning(LogEditorFramework, "The level name could not be built ({Error})",
+                         ErrorCodeName(named.Error()));
+        } else {
+            titleHandler_.Execute(level.View(), dirty);
+        }
+    }
+
     if (title.View() == title_.View()) {
         return;
     }
@@ -298,6 +309,7 @@ void ShellLevels::Tick() noexcept {
 
 Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
     if (session_.IsOpen() && session_.LevelId() == id) {
+        RevealLevel();
         return Result<void>::Success();
     }
 
@@ -329,6 +341,8 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
         return opened;
     }
 
+    RevealLevel();
+
     return Result<void>::Success();
 }
 
@@ -341,7 +355,12 @@ Result<void> ShellLevels::OpenLevelQuiet(AssetId id, AssetDiagnostic* failure) n
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    return OpenSession(id, failure);
+    auto opened = OpenSession(id, failure);
+    if (opened) {
+        RevealLevel();
+    }
+
+    return opened;
 }
 
 Result<void> ShellLevels::OpenSession(AssetId id, AssetDiagnostic* failure) noexcept {

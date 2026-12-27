@@ -129,6 +129,8 @@ public:
 
     // 열린 창의 목록을 다시 읽는다(최근 목록을 바꾼 뒤).
     void Refresh() noexcept;
+    // mode로 연다(이미 열려 있으면 앞으로 가져온다). 실패는 Warning으로 남긴다(단추·메뉴 동작).
+    void Show(ProjectsWindowMode mode) noexcept;
 
     void OnStepBegin() noexcept override;
     bool ShouldCloseWindow(ui::UiWindow& window) noexcept override;

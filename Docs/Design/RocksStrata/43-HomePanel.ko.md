@@ -1,6 +1,6 @@
 ## 43. 홈 패널(ST7f 상세 설계)
 
-상태: 개정 8(2026-12-27 — 43.4.4 ST7f4 세부). 개정 7(2026-12-27 — 43.4.3 ST7f3 세부). 개정 6(2026-12-22 — ST7f2 리뷰 반영). 개정 5(2026-12-22 — 43.4.2 ST7f2 세부: 자동 로드 파일·설정 객체·콤보·첫 화면). 개정 4(2026-12-20 — ST7f1 구현 반영: 타일 파일 이름, 툴팁은 공용 모양, `--home-test` 확인은 셸, 캡처 도우미 이동). 개정 3(2026-12-19 — 43.4.1 ST7f1 세부: 셸 시작 분기, 홈 창, 홈 화면 수치(UE 값), 타일, 프로젝트 바꾸기, 시험. 개정 2 리뷰 반영, 개정 1 초안). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 10(2026-12-27 — 43.4.5 ST7f5 세부). 개정 9(2026-12-27 — ST7f4 구현 반영). 개정 8(2026-12-27 — 43.4.4 ST7f4 세부). 개정 7(2026-12-27 — 43.4.3 ST7f3 세부). 개정 6(2026-12-22 — ST7f2 리뷰 반영). 개정 5(2026-12-22 — 43.4.2 ST7f2 세부: 자동 로드 파일·설정 객체·콤보·첫 화면). 개정 4(2026-12-20 — ST7f1 구현 반영: 타일 파일 이름, 툴팁은 공용 모양, `--home-test` 확인은 셸, 캡처 도우미 이동). 개정 3(2026-12-19 — 43.4.1 ST7f1 세부: 셸 시작 분기, 홈 창, 홈 화면 수치(UE 값), 타일, 프로젝트 바꾸기, 시험. 개정 2 리뷰 반영, 개정 1 초안). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19)가 범위를 정했다: "언리얼은 홈 패널이 먼저 뜬다. 최근 프로젝트를 열지 홈 패널을 열지 설정할 수 있다. 지금은 밑에 에디터가 뜨고 위에서 프로젝트를 고르면 에디터가 다시 열려 부자연스럽다."
 
@@ -84,7 +84,7 @@ Rocks 코드(`feature/rocks-strata` 2026-12-19):
 
 | STD392 | **주 창 내용은 메이저 탭 줄이 담는다.** 탭 둘(Home, 레벨)이 고정된 도킹 영역(`DockTabMode::Fixed`)이다. 툴바·패널·상태 표시줄은 레벨 탭의 내용이 된다(43.4.4 1) | Home을 패널 영역의 탭으로 — 툴바와 상태 표시줄이 Home 위아래에 남는다. 자체 단추 줄 — 도킹 탭의 모양·키보드·접근성을 한 벌 더 만든다 | 권장안 |
 | STD393 | **시작은 언제나 레벨 탭이다**(43.4.4 2) | 마지막에 보던 탭 — 프로젝트를 연 사람이 처음 할 일은 레벨 편집이다. UE도 레벨 탭이 앞에 온다 | 권장안 |
-| STD394 | **단축키 목록에 범위 요소를 줄 수 있다.** `Application::AddWindowCommands(목록, 범위)`의 목록은 범위 요소가 창의 트리에 있을 때만 키를 받는다(43.4.4 4) | 탭을 바꿀 때마다 목록을 떼고 다시 달기 — 단 순서가 바뀌어 같은 키의 우선이 달라진다. 명령마다 켜짐 조건 — 빠뜨리기 쉽다 | 권장안 |
+| STD394 | **단축키 목록에 범위 요소를 줄 수 있다.** `Application::AddWindowCommands(목록, 범위)`의 목록은 범위 요소가 창에 보일 때만 키를 받는다(앞에 없는 탭 안이거나 접었거나 숨겼으면 받지 않는다 — 43.4.4 4) | 탭을 바꿀 때마다 목록을 떼고 다시 달기 — 단 순서가 바뀌어 같은 키의 우선이 달라진다. 명령마다 켜짐 조건 — 빠뜨리기 쉽다 | 권장안 |
 
 ### 43.3 구조
 
@@ -279,6 +279,7 @@ UE 기준은 `FTabManager`의 `FixLayoutLoadingPrimaryArea`(`Runtime/Slate/Priva
    - 1번은 레벨이다. 아이콘은 레벨 에셋 아이콘이고, 이름은 열린 레벨의 파일 이름이다. 저장하지 않은 편집이 있으면 끝에 `*`가 붙는다(UE `SLevelEditor::GetTabTitle`·`GetTabSuffix`). 열린 레벨이 없으면 "Level Editor"다. 닫지 못한다. UE의 레벨 탭도 주 창에서는 닫기 단추가 없다.
    - 두 탭은 끌지 못하고 순서가 바뀌지 않는다. 그래서 배치 파일(20장)에 적지 않고 `ShellLayoutVersion`도 그대로다.
    - 레벨 탭 내용은 지금의 툴바·독 영역·서랍·상태 표시줄이다. 앞에 있는 탭의 내용만 트리에 있다.
+   - 탭을 바꾸면 내용은 바로 바뀌고, 메뉴 막대·알림 자리·키 초점·Home 화면 만들기는 다음 프레임 맨 앞에서 맞춘다(`ShellMajorTabs::Tick`). 메뉴 항목이 탭을 바꿔도 처리 중인 막대가 사라지지 않는다. 레벨 탭으로 돌아오면 거기서 마지막으로 쓰던 요소가 키 초점을 되받는다.
    - 알림 목록은 탭 줄 위 층이라 두 탭에서 모두 보인다. Home이 앞이면 상태 표시줄 높이만큼 띄우지 않는다.
 2. **시작(STD393).** 사람 실행과 사람 없는 실행 모두 레벨 탭으로 시작한다. Home 화면은 처음 앞에 올 때 만든다. 만들지 못하면 Error를 남기고 레벨 탭으로 돌아온다.
 3. **Home 내용.** 홈 창과 같은 `HomeView`다. 다른 점은 넷이다.
@@ -292,16 +293,43 @@ UE 기준은 `FTabManager`의 `FixLayoutLoadingPrimaryArea`(`Runtime/Slate/Priva
    - 앞에 없는 막대는 가속키(Alt+글자, F10)를 놓는다. `ShellMenuBar::SetShown`이 막대를 빼고 넣는다. 다시 보일 때 등록부에서 새로 짓는다.
    - 레벨·Tryout·Sparks·패널·서랍의 창 단축키는 레벨 탭 내용이 범위다. Home에서 Ctrl+S나 Alt+P를 눌러도 레벨에 닿지 않는다. Element Tree(Ctrl+Shift+W)는 두 탭에서 모두 된다.
 5. **레벨 탭이 앞으로 오는 때.** 레벨 쪽에 무언가를 보이는 동작은 레벨 탭을 먼저 앞으로 낸다(UE `FGlobalTabmanager::DrawAttentionToTabManager`).
-   - 주 창 배치에 패널을 여는 모든 길(`PanelRegistry`), 서랍 열기, 에셋 창의 "Browse to Asset", 레벨 열기, Tryout 시작이다.
+   - 주 창 배치에 패널을 여는 모든 길(`PanelRegistry`), Reset Layout, 서랍 열기, 에셋 창의 "Browse to Asset", 레벨 열기, Tryout 시작이다.
    - 떠 있는 창에 있는 패널을 앞으로 낼 때는 탭을 바꾸지 않는다.
    - Tryout이 도는 동안 Home으로 가면 게임은 계속 돈다. 게임 화면은 그리지 않는다.
 6. **보이지 않는 레벨 화면.** Home이 앞이면 레벨 viewport의 장면 프레임을 보내지 않는다. 다른 탭에 가린 viewport와 같은 규칙이다.
 7. **툴킷(`ToolElements`).**
-   - `DockManager::SetTabStyle(StyleName)`: 영역의 탭 모양을 고른다. 기본은 "Docking.Tab"이고 메이저 줄은 "Docking.MajorTab"이다. 탭 머리·탭 줄 높이·간격·바탕이 모두 이 스타일을 따른다.
+   - `DockTabLook`(`DockManager` 생성자 인자): 영역의 탭 모양을 고른다. 기본 `Panel`은 "Docking.Tab"이고 `Major`는 "Docking.MajorTab"이다. 탭 머리·탭 줄 높이·간격·바탕이 모두 이 스타일을 따른다(UiToolkit 33.26절).
    - `DockManager::SetTabNameHidden(id, hidden)`: 아이콘만 보인다(UE `FTabSpawnerEntry::IsTabNameHidden`). 폭은 닫을 수 없으면 32, 있으면 53이다. 셰이퍼가 있으면 이름을 툴팁으로 보인다.
    - "Docking.MajorTab"(UE `StarshipCoreStyle` 1902–1923행): 앞 탭 Panel(위 반경 4), 올린 탭 Panel 80%, 그 밖은 바탕 없음, 탭 줄·내용 바탕 Background, 여백 (4, 4, 10, 4), 간격 2, 최대 210×50이다. 글자는 Foreground이고 앞 탭·올린 탭은 White다.
    - 탭 줄의 탭 사이는 비어 있고, 줄 바탕은 제목 막대와 같은 색이라 이어져 보인다(UE는 제목 막대 안에 탭을 그린다).
-8. **self-test.** 레벨 탭으로 시작하는지, Home 탭을 눌러 홈 화면·메뉴 넷·꺼진 단축키를 보고 `HomeTab.ppm`을 쓴다. Output Log를 열면 레벨 탭으로 돌아오는지, 돌아온 뒤 viewport가 다시 그려지는지, 레벨을 고치면 탭 이름에 `*`가 붙는지 본다.
+8. **self-test.** 레벨 탭으로 시작하는지, Home 탭을 눌러 홈 화면·메뉴 셋·꺼진 단축키(Ctrl+N)를 보고 `HomeTab.ppm`을 쓴다(`RunHomeTabSelfTest`). Output Log를 열면 레벨 탭으로 돌아오는지, 단축키가 다시 듣는지 보고 `HomeTabLevel.ppm`을 쓴다. 레벨을 고치면 탭 이름에 `*`가 붙는지는 새 레벨을 만든 검사 안에서 본다(`RunLevelTabTitleSelfTest`). 가려진 viewport가 프레임을 보내지 않는 것은 단위 시험(`EditorViewportViewTests`)이 본다.
+9. **단위 시험.** `ShellMajorTabsTests`(시작 탭, Home 한 번 만들기, 만들기 실패, 알림 자리, 초점, 탭 이름, 메뉴 막대), `ShellMenuBar_HiddenBarRebuildsWhenShown`, `ShellExtensionsTests`의 창 명령 범위, `PanelRegistry_OpeningAPanelRevealsItsArea`, `ToolElements_DockWindowSkipsHiddenAreas`.
+
+#### 43.4.5 ST7f5 프로젝트 썸네일
+
+UE 기준은 `GetThumbnailForProject`(`SProjectBrowser.cpp` 730행), `FMainFrameHandler::ShutDownEditor`(`MainFrameHandler.cpp` 159행), `UThumbnailManager::CaptureProjectThumbnail`(`ThumbnailManager.cpp` 325행)이다. STD264의 세부다.
+
+1. **그림 파일.** 기술자 옆의 `<이름>.png`가 먼저고, 없으면 `Saved/AutoScreenshot.png`다. 둘 다 없으면 지금의 기본 그림(Rocks 로고)이다. `<이름>`은 기술자 파일 이름에서 확장자를 뺀 것이다.
+2. **찍기.** 셸 루프가 정상으로 끝난 뒤, 패널을 정리하기 전에 한 번 찍는다(닫기와 다른 프로젝트로 바꾸기 모두).
+   - 대상은 지금 레벨 viewport(마지막으로 누른 것, 없으면 먼저 열린 것)의 렌더 타깃이다. 화면을 새로 그리지 않고 마지막에 그린 화소를 읽는다. Home 탭이 앞이어도 마지막 그림이 있다.
+   - `<이름>.png`가 있으면 찍지 않는다(UE와 같다).
+   - 열린 프로젝트나 레벨이 없거나 viewport가 아직 그린 적이 없으면 찍지 않고 앞의 파일을 둔다. UE는 늘 레벨이 열려 있어 이 경우가 없다.
+   - 사람 없는 실행(self-test·snapshot)은 루프를 돌지 않으므로 찍지 않는다. self-test는 같은 함수를 self-test 프로젝트로 직접 부른다.
+   - 실패하면 Warning을 남기고 정상으로 끝낸다.
+3. **화소.** 짧은 변을 한 변으로 하는 가운데 정사각형을 잘라, 192보다 크면 192×192로 줄인다. 알파는 모두 불투명으로 한다. 줄이기는 선형 색에서 넓이 평균을 낸다. 파일은 임시 파일에 쓰고 바꿔치기한다.
+4. **줄이기는 공용이다.** `RasterCodec`에 `ShrinkRgba8`을 둔다(`RasterCodec/RasterResize.h`). 원본의 사각형 하나를 더 작은 그림으로 줄인다. 키우지는 않는다.
+5. **보이기(`Private/Home/HomePictures`).** 타일을 다시 묶을 때 파일을 읽어 UI 텍스처로 올린다.
+   - 수정 시각과 크기가 같은 파일은 다시 읽지 않는다. 목록에서 빠진 프로젝트의 텍스처는 놓는다.
+   - 읽은 그림도 가운데 정사각형으로 잘라 192 이하로 줄인다. UE는 정사각형이 아닌 그림을 늘려 보인다. Rocks는 찌그러뜨리지 않고 자른다(11장 차이표).
+   - 깨졌거나 너무 큰 파일(64 MiB 또는 한 변 8192 초과)은 Warning을 한 번 남기고 기본 그림을 보인다.
+   - 그림은 그림 칸 전체(102×102)를 채우고 위 모서리만 둥글다(반경 4 — UE `OutlineSettings.CornerRadii`). 경로가 없는 타일은 흐리게 보인다.
+   - 홈 창과 주 창 Home 탭이 같은 코드를 쓴다. 타일은 Home이 앞에 올 때마다 다시 묶이므로 바뀐 그림도 그때 보인다.
+6. **viewport 연결.** `EditorFramework`는 레벨 viewport 패널을 모른다. `ShellExtensions::RegisterActiveViewport`에 LevelEditor가 지금 viewport의 렌더 타깃을 돌려주는 함수를 등록한다.
+7. **시험.**
+   - `RasterResizeTests`: 넓이 평균(정수 배·정수 아닌 배), 선형 색 평균, 투명 화소의 색이 섞이지 않음, 부분 사각형, 잘못된 인자.
+   - `ProjectPictureTests`: 가운데 자르기, 192 이하는 그대로, 불투명 알파, 파일 고르기 순서, 쓰고 읽기, 깨진 파일.
+   - `HomePicturesTests`: 같은 파일은 다시 올리지 않음, 바뀐 파일, 빠진 프로젝트의 텍스처를 놓음, 깨진 파일.
+   - self-test: 새 레벨이 열린 채 찍기 함수를 불러 `Saved/AutoScreenshot.png`가 생기는지 보고, Home 탭 타일에 그 그림이 보이는지 `HomeTabPicture.ppm`에 캡처한다.
 
 ### 43.5 시험
 
@@ -324,7 +352,7 @@ UE 기준은 `FTabManager`의 `FixLayoutLoadingPrimaryArea`(`Runtime/Slate/Priva
   - 30.7절: 새 프로젝트 UI 후속을 STD265로 옮긴다.
 - 20장 배치: 고정 메이저 탭은 배치 파일에 적지 않는다(43.4.4 1). 바꿀 것이 없다.
 - 11장 차이표: Home 탭에서 지금 프로젝트를 여는 동작(43.4.4 3).
-- UI 툴킷 33장(도킹): `SetTabStyle`·`SetTabNameHidden`, 9장: 창 명령의 범위(STD394).
+- UI 툴킷 33장(도킹): `DockTabLook`·`SetTabNameHidden`·창 명령의 범위(STD394 — 33.26절).
 - 11장 차이표: 홈 화면 웹 구획을 뺀 행을 더한다.
 - Launch(`Core/Source/Runtime/Launch`): `ApplicationDescription::autoLoadProjectFile`·`autoLoadSkipArguments`(STD263).
 - 09장 ST7 행에 ST7f를 더한다.
@@ -341,8 +369,8 @@ UE 기준은 `FTabManager`의 `FixLayoutLoadingPrimaryArea`(`Runtime/Slate/Priva
 | ST7f1 | 홈 창(STD259·STD260·STD261): 셸 시작 분기, 홈 화면 View, 타일 조작, My Projects·See all projects → Project Browser 창(owner 홈 창), 고르기 → 다시 띄우기. 22·30장 개정 | 인자 없이 실행하면 홈 창만 뜨고, 타일을 두 번 눌러 그 프로젝트로 다시 뜬다. self-test 캡처와 실제 실행 캡처를 UE와 비교한다 |
 | ST7f2 | 시작 시 로드(STD262·STD263): 콤보, Editor Preferences 사용자 정의 행, 파일 쓰기, Launch 자동 로드, `.InProgress` | Most Recent Project로 바꾸고 인자 없이 실행하면 그 프로젝트로 바로 뜬다. 실패 표지가 남으면 홈으로 간다 |
 | ST7f3 | New Project(STD265·STD388–STD390): Project Browser 만들기 모드, File › New Project... — 코드 끝(2026-12-27, 빌드 전) | 홈 창에서 템플릿·이름·위치를 골라 만들고 그 프로젝트로 뜬다 |
-| ST7f4 | 주 창 Home 탭(STD266·STD392–STD394) | 프로젝트를 연 주 창의 0번 잠긴 탭이 홈 화면이고, 타일로 다른 프로젝트로 바꾼다 |
-| ST7f5 | 프로젝트 썸네일(STD264) | 닫을 때 캡처가 생기고 다음 홈 화면 타일에 보인다 |
+| ST7f4 | 주 창 Home 탭(STD266·STD392–STD394) — 코드 끝(2026-12-27, 빌드 전) | 프로젝트를 연 주 창의 0번 잠긴 탭이 홈 화면이고, 타일로 다른 프로젝트로 바꾼다 |
+| ST7f5 | 프로젝트 썸네일(STD264) — 코드 끝(2026-12-27, 빌드 전) | 닫을 때 캡처가 생기고 다음 홈 화면 타일에 보인다 |
 
 ### 43.9 개정 이력
 
@@ -356,3 +384,5 @@ UE 기준은 `FTabManager`의 `FixLayoutLoadingPrimaryArea`(`Runtime/Slate/Priva
 | 6 | 2026-12-22 | ST7f2 리뷰 반영: 파일을 읽지 못한 실행도 표지를 지움, 지금 프로젝트 알리기와 쓰기를 나눔(게임 모듈 실패 때 사람이 고르면 씀), 되돌리기 실패도 알림, 파일 규칙은 Projects 모듈 |
 | 7 | 2026-12-27 | 43.4.3 ST7f3 세부: 창 모드(STD388), UE 배치 수치, 템플릿 찾기와 `Template.json` 선택 칸, 이름·위치 검사 문구, 만든 위치 기억(STD389), 만들기 → 프로젝트 파일 → 빌드 → 열기(STD390), 소스에서 띄운 Strata의 안내 |
 | 8 | 2026-12-27 | 43.4.4 ST7f4 세부: 메이저 탭 줄(STD392), 레벨 탭으로 시작(STD393), Home 메뉴, 창 단축키의 범위(STD394), 레벨 탭을 앞으로 내는 동작, 탭 스타일과 이름 숨김 |
+| 9 | 2026-12-27 | ST7f4 구현 반영: 탭 모양은 `DockManager` 생성자 인자 `DockTabLook`, 메뉴·알림·초점은 다음 프레임에 맞춤, self-test와 단위 시험 목록 |
+| 10 | 2026-12-27 | 43.4.5 ST7f5 세부: 끝낼 때 지금 레벨 viewport의 마지막 화소를 찍음, 공용 `ShrinkRgba8`, 타일 그림 읽기 `HomePictures`, viewport 연결 `RegisterActiveViewport` |

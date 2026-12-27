@@ -164,7 +164,8 @@ public:
 
     // 명령 목록을 app의 창 단위 명령으로 붙인다(주 메뉴 조립 때). 두 번 부르면 AlreadyExists,
     // Initialize 전이면 NotReady, 그 밖은 Application 오류다.
-    Result<void> AttachCommands(ui::Application& app) noexcept;
+    // 단축키는 scope(레벨 탭 내용)가 보일 때만 듣는다(Docs/Design/RocksStrata 43.4.4절 STD394).
+    Result<void> AttachCommands(ui::Application& app, const SharedPtr<ui::Element>& scope) noexcept;
 
     // Play다: 다음 Tick에 열린 레벨로, 마지막으로 고른 방식대로 세션을 시작한다(UE RepeatLastPlay).
     // CanPlay가 거짓이면 Info를 남기고 무시한다. simulate면 방식과 상관없이 레벨 viewport에서

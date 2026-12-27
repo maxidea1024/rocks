@@ -35,6 +35,7 @@
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestAssetRefresh.h"
 #include "ShellSelfTestTryout.h"
+#include "ShellSelfTestHome.h"
 #include "ShellSelfTestLighting.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
@@ -3581,7 +3582,8 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                          ShellLevels& levels, PanelRegistry& panels, ShellExtensions& extensions,
                          ShellTryout& tryout, ShellSceneRendering& scenes,
                          AssetThumbnailService* thumbnails, const config::ConfigContext* settings,
-                         const NamePool& names, const auto& expect) noexcept {
+                         const NamePool& names, RecentProjects& recent, ShellMajorTabs& majorTabs,
+                         const auto& expect) noexcept {
     const bool opened =
         !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
     ui::UiWindow* modal = opened ? windows.ActiveModalWindow() : nullptr;
@@ -3601,6 +3603,8 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     expect(windows.ActiveModalWindow() == nullptr, "the New Level dialog is closed after OK");
     if (World* world = levels.Session().GetWorld(); world != nullptr) {
         CheckEditorWorldSubsystems(*world, settings, names, expect);
+        expect(RunLevelTabTitleSelfTest(allocator, windows, levels, majorTabs),
+               "the level tab name checks pass");
         CheckLightingValidity(windows, *world, expect);
         // 레벨 viewport 패널 검사를 레벨이 열린 채 다시 부른다(42.9절 6 — picking).
         const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
@@ -3623,6 +3627,9 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                    RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes,
                                          ViewportPanelCheck::CreateLambda(checkViewport)),
                "the Tryout game view checks pass");
+        expect(RunProjectPictureSelfTest(allocator, windows, primary, levels, extensions, scenes,
+                                         recent, majorTabs),
+               "the project thumbnail checks pass");
         // 이 검사는 viewport 패널을 닫았다 연다. 배치는 그대로여야 한다(UiToolkit 33.19절 1).
         Array<uint8> layoutBefore(allocator);
         Array<uint8> layoutAfter(allocator);
@@ -4463,7 +4470,7 @@ int32 RunShellSelfTest(
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting) noexcept {
+    const ShellLightingParts& lighting, const ShellHomeParts& home) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -4498,6 +4505,8 @@ int32 RunShellSelfTest(
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     expect(RunSidebarSelfTest(allocator, windows, primary, content, panels, layout),
            "the sidebar checks pass");
+    expect(RunHomeTabSelfTest(allocator, windows, primary, content, panels, levels, home),
+           "the Home tab checks pass");
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
     CheckStatusBarToolBar(statusToolBar, menus, allocator, expect);
     CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
@@ -4574,7 +4583,7 @@ int32 RunShellSelfTest(
                "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, tryout, scenes,
                             assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
-                            settings, assets.Names(), expect);
+                            settings, assets.Names(), recent, home.majorTabs, expect);
         // 저장한 에셋이 화면에 다시 보이는지다(49.7절 AP3a4 — /Game에 쓰므로 self-test 프로젝트만).
         expect(assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
                    RunAssetRefreshSelfTest(allocator, windows, assets, kinds, *assetEditors,

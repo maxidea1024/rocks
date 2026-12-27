@@ -64,6 +64,12 @@ public:
     }
     void DetachWindow() noexcept;
 
+    // SwitchTo에 지금 연 프로젝트를 주었을 때 부를 함수다(주 창 — 레벨 탭을 앞으로 낸다, 43.4.4절
+    // 3). 비우면 뗀다.
+    void SetCurrentProjectAction(Delegate<void()>&& action) noexcept {
+        currentProjectAction_ = Move(action);
+    }
+
     // 다시 띄울 수 있는가(실행 파일 경로가 있다).
     bool CanSwitch() const noexcept {
         return !executablePath_.IsEmpty();
@@ -76,7 +82,8 @@ public:
         return currentDescriptor_;
     }
 
-    // path 프로젝트로 바꾼다. 기술자 파일이 없으면 Warning과 알림, 지금 프로젝트면 Info만 남긴다.
+    // path 프로젝트로 바꾼다. 기술자 파일이 없으면 Warning과 알림, 지금 프로젝트면 Info를 남기고
+    // SetCurrentProjectAction의 함수를 부른다.
     // 그 밖에는 저장 물음 뒤 분리 실행하고, 성공하면 나가기 확인을 켜고 셸 닫기를 요청한다. 실행
     // 실패는 Error와 알림이고 셸은 그대로다. 물음이 열린 동안 다시 부르면 물음이 무시한다(Info).
     void SwitchTo(StringView path) noexcept;
@@ -121,6 +128,7 @@ private:
     Span<const StringView> launchArguments_;
     StringView currentDescriptor_;
     ui::UiWindow* primary_ = nullptr;
+    Delegate<void()> currentProjectAction_;
     TextContextProvider* textProvider_ = nullptr;
     // 물음 답을 기다리는 바꿀 경로다.
     String pending_;

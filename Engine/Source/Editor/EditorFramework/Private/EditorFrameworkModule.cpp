@@ -1,6 +1,7 @@
 #include "EditorFrameworkModule.h"
 
 #include "Home/HomeShell.h"
+#include "Home/HomeView.h"
 #include "Console/ShellConsole.h"
 #include "Projects/CreatedProjectPaths.h"
 #include "Projects/RecentProjects.h"
@@ -36,6 +37,7 @@
 #include "Shell/ShellLightingResults.h"
 #include "Shell/ShellLightingSettingsNotice.h"
 #include "Shell/ShellLightingValidity.h"
+#include "Shell/ShellMajorTabs.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
 #include "Shell/ShellOuterSubsystems.h"
@@ -43,9 +45,11 @@
 #include "Shell/ShellPanelWindows.h"
 #include "Shell/ShellPreviewText.h"
 #include "Shell/ShellProgress.h"
+#include "Shell/ShellProjectScreenshot.h"
 #include "Shell/ShellProjectSwitch.h"
 #include "Shell/ShellRelaunch.h"
 #include "Shell/ShellSelfTest.h"
+#include "Shell/ShellSelfTestHome.h"
 #include "Shell/ShellSelfTestLighting.h"
 #include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellPackageReclaim.h"
@@ -883,6 +887,77 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                    .executablePath = headless ? StringView() : args.executablePath,
                                    .configuration = args.buildConfiguration,
                                    .hidden = headless});
+    // 주 창의 Home·레벨 탭이다(43.4.4절). Home 화면이 프로젝트 창을 열므로 그 뒤에 만들고, 창
+    // 집합보다 나중에 부순다.
+    struct HomeParts {
+        Allocator& allocator;
+        SharedPtr<ui::TextShaper> shaper;
+        RecentProjects& recent;
+        ShellProjectSwitch& projects;
+        EditorNotifications& notifications;
+        StartupProject& startup;
+        ProjectsWindow& window;
+        ui::UiRenderer& renderer;
+    };
+    HomeParts homeParts{.allocator = allocator,
+                        .shaper = shaper.Value(),
+                        .recent = recent,
+                        .projects = projectSwitch,
+                        .notifications = notifications,
+                        .startup = startup,
+                        .window = projectsWindow,
+                        .renderer = renderer};
+    Delegate<void()> reloadProjects;
+    if (recentLoaded) {
+        // 다른 에디터가 바꾼 목록도 보인다. 열린 프로젝트 창은 새 목록으로 다시 묶는다.
+        reloadProjects = Delegate<void()>::CreateLambda([&homeParts]() noexcept {
+            (void)LoadRecentProjects(homeParts.allocator, homeParts.recent);
+            homeParts.window.Refresh();
+        });
+    }
+
+    ShellMajorTabs majorTabs(allocator, content.Value(), shaper.Value());
+    if (auto initialized = majorTabs.Initialize(
+            ShellMajorTabs::HomeFactory::CreateLambda(
+                [&homeParts]() noexcept -> Result<SharedPtr<HomeView>> {
+                    auto view = SharedPtr<HomeView>::TryMake(
+                        homeParts.allocator, homeParts.allocator, homeParts.shaper,
+                        homeParts.recent, homeParts.projects, homeParts.notifications,
+                        homeParts.startup, homeParts.renderer);
+                    if (!view) {
+                        return view;
+                    }
+
+                    auto built =
+                        view.Value()->Initialize(Delegate<void(ProjectsWindowMode)>::CreateRaw(
+                                                     &homeParts.window, &ProjectsWindow::Show),
+                                                 HomeNotificationPlace::Window);
+                    return built ? Move(view) : Result<SharedPtr<HomeView>>::Failure(built.Error());
+                }),
+            Move(reloadProjects));
+        !initialized) {
+        Log::Error(LogEditorFramework, "The main window tabs could not be built ({Error})",
+                   ErrorCodeName(initialized.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 레벨 쪽에 무언가를 보이는 동작은 레벨 탭을 먼저 앞으로 낸다(43.4.4절 5).
+    const auto showLevel = [&majorTabs]() noexcept {
+        return Delegate<void()>::CreateRaw(&majorTabs, &ShellMajorTabs::ShowLevel);
+    };
+    panels.SetAreaRevealer(showLevel());
+    layout.SetAreaRevealer(showLevel());
+    levels.SetLevelRevealer(showLevel());
+    levels.SetTitleHandler(
+        ShellLevels::TitleHandler::CreateRaw(&majorTabs, &ShellMajorTabs::SetLevelTitle));
+    projectSwitch.SetCurrentProjectAction(showLevel());
+    ROCKS_ON_SCOPE_EXIT {
+        panels.SetAreaRevealer({});
+        layout.SetAreaRevealer({});
+        levels.SetLevelRevealer({});
+        levels.SetTitleHandler({});
+        projectSwitch.SetCurrentProjectAction({});
+    };
     ShellMenus shellMenus(menus, panels, layout, levels, fileNotices, recent, projectSwitch,
                           projectsWindow);
     if (auto registered = shellMenus.Register(); !registered) {
@@ -1083,6 +1158,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellThumbnails* thumbnails;
         ShellPackageReclaim* packageReclaim;
         ShellExtensions* extensions;
+        ShellMajorTabs* majorTabs;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
@@ -1112,7 +1188,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .worldServices = &worldServices,
                               .thumbnails = &thumbnails,
                               .packageReclaim = &packageReclaim,
-                              .extensions = &extensions};
+                              .extensions = &extensions,
+                              .majorTabs = &majorTabs};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
@@ -1177,6 +1254,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
 
         frame->startup->Tick();
+        // 앞 탭에 딸린 메뉴 막대·초점과 Home 화면이다(43.4.4절).
+        frame->majorTabs->Tick();
 
         if (frame->autosave != nullptr) {
             // 바쁨은 모달 창·진행 창·열린 메뉴다(32장 STD142). 열린 메뉴는 창 트리를 돌므로
@@ -1270,6 +1349,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                             .browsing = &assetBrowsing,
                                             .kinds = &kinds};
     ShellMenuBar menuBar(allocator, menus, makeLabel);
+    // Home 탭이 앞일 때의 막대다(43.4.4절 STD394 — 명령 항목이 없어 명령 목록을 받지 않는다).
+    ShellMenuBar homeMenuBar(allocator, menus, makeLabel);
     // 막대 메뉴의 명령 항목(Save Current Level)이 찾을 창 단위 목록이다(26장 STD89).
     Result<void> menuCommands = menuBar.AddCommands(*levels.MainFrameCommands());
     if (menuCommands) {
@@ -1299,23 +1380,30 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     struct MenuParts {
         ShellMenus& menus;
         ShellMenuBar& bar;
+        ShellMenuBar& homeBar;
         ShellLevels& levels;
         ShellTryout& tryout;
         ShellSparksCommands& sparksCommands;
         ShellElementTree& elementTree;
+        ShellMajorTabs& majorTabs;
+        // 레벨 탭 내용이다(레벨 단축키의 범위).
+        SharedPtr<ui::Element> level;
     };
     MenuParts menuParts{.menus = shellMenus,
                         .bar = menuBar,
+                        .homeBar = homeMenuBar,
                         .levels = levels,
                         .tryout = tryout,
                         .sparksCommands = sparksCommands,
-                        .elementTree = elementTree};
+                        .elementTree = elementTree,
+                        .majorTabs = majorTabs,
+                        .level = content.Value().level};
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
         [&menuParts](ui::Application& app,
                      platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
             MenuParts& parts = menuParts;
             parts.menus.AttachWindow(owner);
-            auto built = parts.bar.Build(app, ShellMainMenuName);
+            auto built = parts.majorTabs.BuildMenuBars(app, parts.bar, parts.homeBar);
             if (!built) {
                 Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
                            ErrorCodeName(built.Error()));
@@ -1323,14 +1411,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             }
 
             // 레벨 명령(Ctrl+S·Ctrl+Z·Ctrl+Y)은 주 창의 창 단위 명령이다.
-            if (auto attached = parts.levels.AttachCommands(app); !attached) {
+            if (auto attached = parts.levels.AttachCommands(app, parts.level); !attached) {
                 Log::Error(LogEditorFramework, "The level commands could not be attached ({Error})",
                            ErrorCodeName(attached.Error()));
                 return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
             }
 
             // Tryout Play(Alt+P)·Stop(Esc)도 주 창의 창 단위 명령이다(35.13절 1).
-            if (auto attached = parts.tryout.AttachCommands(app); !attached) {
+            if (auto attached = parts.tryout.AttachCommands(app, parts.level); !attached) {
                 Log::Error(LogEditorFramework,
                            "The Tryout commands could not be attached ({Error})",
                            ErrorCodeName(attached.Error()));
@@ -1339,7 +1427,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
             // Compile Sparks Scripts(Ctrl+Alt+F11)도 주 창의 창 단위
             // 명령이다(ScriptRuntime 32.121절 c2-D4).
-            if (auto attached = parts.sparksCommands.AttachCommands(app); !attached) {
+            if (auto attached = parts.sparksCommands.AttachCommands(app, parts.level); !attached) {
                 Log::Error(LogEditorFramework,
                            "The Sparks commands could not be attached ({Error})",
                            ErrorCodeName(attached.Error()));
@@ -1389,6 +1477,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    majorTabs.SetApplication(&primary.Value()->App());
+    ROCKS_ON_SCOPE_EXIT {
+        majorTabs.ReleaseMenuBars();
+        majorTabs.SetApplication(nullptr);
+    };
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
     saveContent.AttachWindow(content.Value().root);
     unsavedWork.AttachWindow(content.Value().root);
@@ -1674,7 +1767,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     if (auto attached = drawers.AttachCommands(primary.Value()->App(), shellCommands.MainFrame(),
-                                               commands.Bindings());
+                                               commands.Bindings(), content.Value().level);
         !attached) {
         Log::Error(LogEditorFramework, "The drawer commands could not be attached ({Error})",
                    ErrorCodeName(attached.Error()));
@@ -1683,8 +1776,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 확장 서랍은
     // 상태 표시줄에 단다. 등록부·서랍보다 먼저 끊는다.
+    drawers.SetAreaRevealer(showLevel());
     extensions.Attach(panels, &drawers);
-    extensions.AttachWindowCommands(primary.Value()->App());
+    extensions.AttachWindowCommands(primary.Value()->App(), content.Value().level);
     // 편집기 모듈이 Shutdown에서 자기 그래프 세션을 닫을 기반이다(MaterialEditor 5.8절 ME1c 세부 8
     // — 확장 Detach가 비운다, 셸 그래프 편집 기반이 부서지기 전).
     extensions.AttachGraphEditing(assetEditing.Graphs());
@@ -1736,7 +1830,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             {.menus = &menus,
              .bake = &lightBake,
              .results = &lightingResults,
-             .unbuilt = &unbuiltLighting});
+             .unbuilt = &unbuiltLighting},
+            {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar});
     }
 
     if (args.snapshot) {
@@ -1778,6 +1873,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::Error(LogEditorFramework, "The shell loop stopped ({Error})",
                    ErrorCodeName(ran.Error()));
         return ExitCode(ShellExit::LoopFailed);
+    }
+
+    // 다음 홈 화면의 타일 그림이다(43.4.5절 2 — 패널이 아직 살아 있다).
+    if (auto saved = SaveProjectScreenshot(allocator, currentDescriptor.View(),
+                                           {.files = platform::PhysicalFileSystem(),
+                                            .levels = levels,
+                                            .extensions = extensions,
+                                            .scenes = scenes,
+                                            .renderer = renderer});
+        !saved) {
+        Log::Warning(LogEditorFramework, "The project thumbnail could not be saved ({Error})",
+                     ErrorCodeName(saved.Error()));
     }
 
     // 정상 끝이다(32장 32.3 — 테이블을 restoreEnabled: false로, 비정상 끝은 복구 켜짐으로 남긴다).

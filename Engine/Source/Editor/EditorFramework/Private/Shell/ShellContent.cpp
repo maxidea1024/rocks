@@ -274,7 +274,15 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     }
 
     notificationArea.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
-    added = overlay.Value()->TryAddSlot(stack.Value(), ShellContentLayer);
+    // 제목 막대 아래 메이저 탭 줄이다(43.4.4절 — 끌기와 배치 저장이 없다).
+    auto majorTabs = SharedPtr<ui::DockManager>::TryMake(
+        allocator, allocator, ui::DockTabMode::Fixed, ui::DockTabLook::Major);
+    if (!majorTabs) {
+        return Result<ShellContent>::Failure(majorTabs.Error());
+    }
+
+    majorTabs.Value()->SetTextShaper(area.Value()->GetTextShaper());
+    added = overlay.Value()->TryAddSlot(majorTabs.Value(), ShellContentLayer);
     if (added) {
         added = overlay.Value()->TryAddSlot(notificationArea.Value(), ShellNotificationLayer);
     }
@@ -283,11 +291,15 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(added.Error());
     }
 
+    content.majorTabs = majorTabs.Value();
+    content.level = stack.Value();
     content.toolBar = toolBar.Value();
     content.area = area.Value();
     content.drawers = drawers.Value();
     content.statusBar = status.Value().root;
     content.notifications = notifications.Value();
+    content.notificationArea = notificationArea.Value();
+    content.notificationInset = statusHeight.Value();
     content.root = overlay.Value();
     return Result<ShellContent>::Success(Move(content));
 }

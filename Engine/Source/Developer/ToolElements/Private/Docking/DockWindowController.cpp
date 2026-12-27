@@ -326,7 +326,10 @@ SharedPtr<DockManager> DockWindowController::FindArea(Entry& source, Vec2 point,
 
         const Vec2 position(static_cast<float>(local.Value().x),
                             static_cast<float>(local.Value().y));
-        if (other->area->GetGeometry().Contains(position)) {
+        // 앞에 없는 문서 탭 안의 영역은 자리만 남아 있다. 보이지 않는 곳에는 놓지 못한다.
+        const SharedPtr<Element>& root = other->window->App().GetRoot();
+        if (root && other->area->IsInputPathActive(*root, false, false) &&
+            other->area->GetGeometry().Contains(position)) {
             clientPoint = position;
             return other->area;
         }

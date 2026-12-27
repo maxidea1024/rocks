@@ -774,7 +774,8 @@ PointerReply DockManager::OnPreviewPointerDown(const PointerEvent& event) noexce
         const usize tab = !textShaper_  ? MaxSize
                           : overSidebar ? SidebarTabAt(event.position)
                                         : TabAtHeader(local);
-        if (tab == MaxSize) {
+        // 메이저 탭은 숨길 탭 줄이 없어 메뉴에 쓸 항목이 없다(33.26절).
+        if (tab == MaxSize || (look_ == DockTabLook::Major && !overSidebar)) {
             return {};
         }
 

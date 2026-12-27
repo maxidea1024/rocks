@@ -3,6 +3,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
+#include <UiCore/Rendering/UiTexture.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
@@ -35,6 +36,9 @@ public:
         bool missing = false;
         // 그림 칸의 그림이다(색 있는 SVG — 새 프로젝트 창의 템플릿). 비면 Rocks 로고다.
         ui::VectorImageKey picture{};
+        // 그림 칸 전체를 채우는 그림이다(정사각형 — 프로젝트 썸네일, 43.4.5절). 있으면 picture를
+        // 쓰지 않는다. 타일을 그리는 동안 텍스처가 산다.
+        ui::UiTextureId image = ui::NoUiTexture;
     };
 
     HomeTile(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
@@ -63,6 +67,11 @@ public:
         return name_.Get();
     }
 
+    // 그림 칸을 채운 그림이다(없으면 NoUiTexture — self-test).
+    ui::UiTextureId Image() const noexcept {
+        return image_;
+    }
+
     ui::TextLabel* VersionLabel() const noexcept {
         return version_.Get();
     }
@@ -88,6 +97,7 @@ private:
     bool selected_ = false;
     bool missing_ = false;
     ui::VectorImageKey picture_{};
+    ui::UiTextureId image_ = ui::NoUiTexture;
     bool initialized_ = false;
 };
 

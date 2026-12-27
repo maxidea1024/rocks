@@ -429,6 +429,31 @@ TEST(ToolElements_DockWindowDropsStayInsideTheHome) {
     CHECK(bench.Floating(home) == 0 && bench.WindowCount() == 2);
 }
 
+// 가려진 영역(앞에 없는 문서 탭 안)에는 놓이지 않는다.
+TEST(ToolElements_DockWindowSkipsHiddenAreas) {
+    WindowBench bench;
+    DockHome& home = bench.second;
+    bench.Drag(*home.window, *home.area, "Outliner", EmptyDesktop);
+    REQUIRE(bench.Floating(home) == 1);
+    REQUIRE(bench.windows.Step());
+    home.area->SetVisibility(Visibility::Hidden);
+    UiWindow* floating = bench.docks->FloatingWindow(*home.window, 0);
+    DockManager* area = bench.docks->FindTabArea(*home.window, "Outliner");
+    REQUIRE(floating != nullptr && area != nullptr);
+    const IntVec2 overHome{SecondHome.x + 300, SecondHome.y + 200};
+    bench.Drag(*floating, *area, "Outliner", overHome);
+    CHECK(!home.area->IsOpen("Outliner"));
+    CHECK(bench.docks->IsTabOpen(*home.window, "Outliner"));
+
+    home.area->SetVisibility(Visibility::Visible);
+    REQUIRE(bench.windows.Step());
+    floating = bench.docks->FloatingWindow(*home.window, 0);
+    area = bench.docks->FindTabArea(*home.window, "Outliner");
+    REQUIRE(floating != nullptr && area != nullptr);
+    bench.Drag(*floating, *area, "Outliner", overHome);
+    CHECK(home.area->IsOpen("Outliner"));
+}
+
 // 집 창이 빠지면 떠난 창이 먼저 빠진다. 제어를 먼저 부수어도 떠난 창이 owner보다 오래 남지 않는다.
 TEST(ToolElements_DockWindowHomeTakesItsWindows) {
     WindowBench bench;

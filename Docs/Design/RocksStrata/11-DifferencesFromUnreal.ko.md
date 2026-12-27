@@ -18,6 +18,7 @@
 | Show 메뉴의 Navigation | viewport마다 따로 켜는 show flag다 | 셸 설정의 CVar `navigation.draw` 하나라 모든 레벨 viewport가 함께 바뀐다(37.19절 STD378) |
 | 홈 화면 웹 구획 | News·Getting Started·Sample Projects·Resources & Community·소셜 링크와 구획 체크 행 | 없다. 오른쪽 아래는 빈 바탕, 오른쪽은 늘 Recent Projects(43장 STD260) | Epic 웹 콘텐츠이고 Rocks에는 웹 보기·사이트가 없다 |
 | 홈 타일 그림자·기본 그림 | `ProjectTile.DropShadow` 그림, 기본 그림 `UnrealDefaultThumbnailRounded` 래스터 | 그림자 자리만 비운다. 기본 그림은 `#474747` 칸 가운데 Rocks 로고 SVG 64×64(43.4.1절 6) | 그림자 그림이 없다. 벡터 로고라 크기를 정한다 |
+| 홈 타일 정사각형이 아닌 그림 | 칸에 맞춰 늘린다(가로세로 비율이 깨진다) | 가운데 정사각형을 잘라 보인다(43.4.5절 5) | 찌그러진 그림을 보이지 않는다 |
 | 홈 타일 없는 경로 | 없는 프로젝트는 나열하지 않는다 | 흐리게 나열하고 열지 않는다(Remove from List로 정리 — STD261) | 최근 목록 규칙(STD125) |
 | 홈 타일 툴팁 | 검정 바탕·GroupBorder 두 칸(이름 / Description·Path·Engine·플랫폼 아이콘) | 공용 툴팁 모양(제목 이름, 설명 Description·Path·Engine 줄), 플랫폼 줄 없음(43.4.1절 6) | 모든 툴팁은 한 모양(UI 통일), 기술자에 대상 플랫폼이 없다 |
 | Home 탭에서 이미 연 프로젝트 열기 | 에디터를 다시 띄운다 | 다시 띄우지 않고 레벨 탭으로 간다(43.4.4절 3) | 열려 있는 프로젝트로 돌아가려는 조작이다 |

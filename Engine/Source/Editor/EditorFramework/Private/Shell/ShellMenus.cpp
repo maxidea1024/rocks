@@ -54,12 +54,7 @@ constexpr TextLiteral FileNoRecentProjectsText =
 // 프로젝트 창을 mode로 여는 메뉴 동작이다(늘 켜짐, 이미 열려 있으면 앞으로 가져온다).
 Delegate<void()> MakeOpenProjects(ProjectsWindow& window, ProjectsWindowMode mode) noexcept {
     ProjectsWindow* projects = &window;
-    return Delegate<void()>::CreateLambda([projects, mode]() noexcept {
-        if (auto opened = projects->Open(mode); !opened) {
-            Log::Warning(LogEditorFramework, "The project window could not be opened ({Error})",
-                         ErrorCodeName(opened.Error()));
-        }
-    });
+    return Delegate<void()>::CreateLambda([projects, mode]() noexcept { projects->Show(mode); });
 }
 
 } // namespace
@@ -140,6 +135,10 @@ Result<void> ShellMenus::Register() noexcept {
         registered = RegisterHelp();
     }
 
+    if (registered) {
+        registered = RegisterHome();
+    }
+
     if (!registered) {
         owner_.Reset();
     }
@@ -170,18 +169,59 @@ Result<void> ShellMenus::RegisterFile() noexcept {
     }
 
     if (added) {
-        added = RegisterProjectEntries();
+        added = RegisterRecentProjects();
     }
 
     if (added) {
-        added = registry_.AddSection(
-            owner_, ShellFileMenuName,
-            {.name = ShellExitSection, .insert = {.position = MenuInsertPosition::Last}});
+        added = RegisterProjectEntries(ShellFileMenuName);
     }
 
+    return added ? RegisterExit(ShellFileMenuName) : Move(added);
+}
+
+Result<void> ShellMenus::RegisterHome() noexcept {
+    auto registered =
+        registry_.RegisterMenu(owner_, ShellHomeMenuName, {.kind = MenuKind::MenuBar});
+    const struct {
+        StringView name;
+        StringView menu;
+        TextLiteral label;
+    } bar[] = {
+        {"File", ShellHomeFileMenuName, MenuFileText},
+        {"Edit", ShellHomeEditMenuName, MenuEditText},
+        {ShellHelpBarEntry, ShellHelpMenuName, MenuHelpText},
+    };
+    for (const auto& item : bar) {
+        if (registered && item.menu != ShellHelpMenuName) {
+            registered = registry_.RegisterMenu(owner_, item.menu);
+        }
+
+        if (registered) {
+            registered = registry_.AddEntry(owner_, ShellHomeMenuName, {},
+                                            {.kind = MenuEntryKind::SubMenu,
+                                             .name = item.name,
+                                             .label = item.label,
+                                             .subMenu = item.menu});
+        }
+    }
+
+    if (registered) {
+        registered = RegisterProjectEntries(ShellHomeFileMenuName);
+    }
+
+    if (registered) {
+        registered = RegisterExit(ShellHomeFileMenuName);
+    }
+
+    return registered ? RegisterConfiguration(ShellHomeEditMenuName) : Move(registered);
+}
+
+Result<void> ShellMenus::RegisterExit(StringView menu) noexcept {
+    auto added = registry_.AddSection(
+        owner_, menu, {.name = ShellExitSection, .insert = {.position = MenuInsertPosition::Last}});
     if (added) {
         const ShellMenus* self = this;
-        added = registry_.AddEntry(owner_, ShellFileMenuName, ShellExitSection,
+        added = registry_.AddEntry(owner_, menu, ShellExitSection,
                                    {.kind = MenuEntryKind::Action,
                                     .name = ShellExitEntry,
                                     .label = FileExitText,
@@ -194,17 +234,15 @@ Result<void> ShellMenus::RegisterFile() noexcept {
     return added;
 }
 
-Result<void> ShellMenus::RegisterProjectEntries() noexcept {
+Result<void> ShellMenus::RegisterProjectEntries(StringView menu) noexcept {
     // File 맨 앞 프로젝트 묶음이다(UE File › New Project·Open Project·Recent Projects). 앞의 둘은
     // 프로젝트 창을 연다(30장 STD126 개정 17, 43.4.3절 8). Recent Projects는 열 때마다 채우는 하위
     // 메뉴다: 최근 순 전부, 없는 경로·지금 프로젝트는 꺼진다. 비면 꺼진 한 줄이다.
-    ShellProjectSwitch* projects = &projects_;
-    RecentProjects* recent = &recent_;
     auto added = registry_.AddSection(
-        owner_, ShellFileMenuName,
+        owner_, menu,
         {.name = ShellFileProjectSection, .insert = {.position = MenuInsertPosition::First}});
     if (added) {
-        added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileProjectSection,
+        added = registry_.AddEntry(owner_, menu, ShellFileProjectSection,
                                    {.kind = MenuEntryKind::Action,
                                     .name = ShellNewProjectEntry,
                                     .label = FileNewProjectText,
@@ -215,7 +253,7 @@ Result<void> ShellMenus::RegisterProjectEntries() noexcept {
 
     if (added) {
         added =
-            registry_.AddEntry(owner_, ShellFileMenuName, ShellFileProjectSection,
+            registry_.AddEntry(owner_, menu, ShellFileProjectSection,
                                {.kind = MenuEntryKind::Action,
                                 .name = ShellOpenProjectEntry,
                                 .label = FileOpenProjectText,
@@ -225,17 +263,20 @@ Result<void> ShellMenus::RegisterProjectEntries() noexcept {
     }
 
     if (added) {
-        added = registry_.RegisterMenu(owner_, ShellRecentProjectsMenuName);
-    }
-
-    if (added) {
-        added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileProjectSection,
+        added = registry_.AddEntry(owner_, menu, ShellFileProjectSection,
                                    {.kind = MenuEntryKind::SubMenu,
                                     .name = ShellRecentProjectsEntry,
                                     .label = FileRecentProjectsText,
                                     .subMenu = ShellRecentProjectsMenuName});
     }
 
+    return added;
+}
+
+Result<void> ShellMenus::RegisterRecentProjects() noexcept {
+    ShellProjectSwitch* projects = &projects_;
+    RecentProjects* recent = &recent_;
+    auto added = registry_.RegisterMenu(owner_, ShellRecentProjectsMenuName);
     if (added) {
         added = registry_.AddDynamicSection(
             owner_, ShellRecentProjectsMenuName, {.name = ShellRecentProjectsSection},
@@ -288,16 +329,16 @@ Result<void> ShellMenus::RegisterEdit() noexcept {
                  levels->AddEditEntries(menu);
                  return Result<void>::Success();
              })});
-    // Configuration: 설정 화면 모듈이 Editor Preferences...·Project Settings...를 더한다(UE Edit
-    // "Configuration" 묶음 — 31장 세부 13).
-    if (added) {
-        added = registry_.AddSection(owner_, ShellEditMenuName,
-                                     {.name = ShellEditConfigurationSection,
-                                      .heading = EditConfigurationText,
-                                      .insert = {.position = MenuInsertPosition::Last}});
-    }
+    return added ? RegisterConfiguration(ShellEditMenuName) : Move(added);
+}
 
-    return added;
+Result<void> ShellMenus::RegisterConfiguration(StringView menu) noexcept {
+    // 설정 화면 모듈이 Editor Preferences...·Project Settings...를 더한다(UE Edit "Configuration"
+    // 묶음 — 31장 세부 13).
+    return registry_.AddSection(owner_, menu,
+                                {.name = ShellEditConfigurationSection,
+                                 .heading = EditConfigurationText,
+                                 .insert = {.position = MenuInsertPosition::Last}});
 }
 
 Result<void> ShellMenus::RegisterWindow() noexcept {

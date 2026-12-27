@@ -246,6 +246,13 @@ void ProjectsWindow::Close() noexcept {
     }
 }
 
+void ProjectsWindow::Show(ProjectsWindowMode mode) noexcept {
+    if (auto opened = Open(mode); !opened) {
+        Log::Warning(LogEditorFramework, "The project window could not be opened ({Error})",
+                     ErrorCodeName(opened.Error()));
+    }
+}
+
 void ProjectsWindow::Refresh() noexcept {
     if (view_) {
         view_->Refresh();

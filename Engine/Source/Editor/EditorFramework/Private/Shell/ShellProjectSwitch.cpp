@@ -112,17 +112,19 @@ Result<void> ShellProjectSwitch::MakeDescriptorPath(Allocator& allocator, String
 }
 
 void ShellProjectSwitch::SwitchTo(StringView path) noexcept {
+    // 이미 연 프로젝트는 다시 띄우지 않으므로 실행 파일 경로가 없어도 된다.
+    if (IsCurrent(path)) {
+        Log::Info(LogEditorFramework, "The project {Path} is already open", path);
+        currentProjectAction_.ExecuteIfBound();
+        return;
+    }
+
     if (!CanSwitch()) {
         Log::Warning(LogEditorFramework,
                      "Rocks Strata cannot switch to {Path}: it was started without its "
                      "executable path",
                      path);
         Notify(SwitchOffText, path);
-        return;
-    }
-
-    if (IsCurrent(path)) {
-        Log::Info(LogEditorFramework, "The project {Path} is already open", path);
         return;
     }
 
