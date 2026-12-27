@@ -343,15 +343,17 @@ TEST(MeshPolyteBuild_DisplacesTheSections) {
     REQUIRE(bumpy.Build(mapSettings, Move(bumpyTexels)));
     VirtualGeometrySettings settings = Settings();
     settings.fallbackPercentTriangles = 1.0f;
-    settings.trimRelativeError = 0.2f;
+    settings.trimRelativeError = 0.02f;
 
-    // 슬롯 3은 왼쪽 섹션이다. 고른 높이는 두 섹션의 경계에서만 삼각형을 늘릴 수 있다.
+    // 슬롯 3은 왼쪽 섹션이다. 고른 높이는 삼각형을 늘리지 않는다.
     const PolyteHeightMap* const left[] = {nullptr, nullptr, nullptr, &flat};
     MeshPolyteBuild built(allocator);
     REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, built,
                                   Span<const PolyteHeightMap* const>(left, 4)));
     REQUIRE(built.displaced && built.hasFallback && !built.displacementTruncated);
     REQUIRE(built.issue == PolyteCookIssue::None && built.fallback.sections.Size() == 3);
+    CHECK(built.leafTriangles == Cells * Cells * 2 &&
+          built.fallback.indices.Size() / 3 == Cells * Cells * 2);
     CHECK(built.fallback.tangents.Size() == built.fallback.positions.Size());
     CHECK(built.displacedBounds.boxMax.z == built.fallback.bounds.boxMax.z);
     const MeshBuildSection& right = built.fallback.sections[1];

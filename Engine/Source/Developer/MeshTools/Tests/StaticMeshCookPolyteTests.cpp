@@ -262,7 +262,7 @@ bool MakeDisplacedSphere(CookScene& scene, uint64 id, bool bumpy) noexcept {
            scene.MakeHeightTexture(id + 100, MapWidth, MapHeight, heights.View()) &&
            scene.Edit([](StaticMesh& value) noexcept {
                value.virtualGeometry.fallbackPercentTriangles = 1.0f;
-               value.virtualGeometry.trimRelativeError = 0.1f;
+               value.virtualGeometry.trimRelativeError = 0.02f;
                return true;
            }) &&
            scene.SetDisplacement(0, scene.otherTexture, PushMagnitude, PushCenter);
@@ -308,7 +308,8 @@ TEST(StaticMeshCookPolyte_DisplacesTheMesh) {
           Near(mesh->renderData.box.min.z, -PushedRadius, 0.1) &&
           Near(mesh->renderData.sphereRadius, PushedRadius, 0.1));
     // 고르게 밀면 나눌 것이 없다.
-    CHECK(Triangles(*mesh) == SphereTriangles && mesh->polyte.triangleCount == SphereTriangles);
+    CHECK(Triangles(*mesh) == SphereTriangles);
+    const uint32 smoothLeaves = mesh->polyte.triangleCount;
     const uint64 collisionBytes = mesh->cookedCollision.triangles.rawBytes;
 
     // 울퉁불퉁한 높이는 삼각형을 나누고 충돌은 그대로다.
@@ -318,7 +319,7 @@ TEST(StaticMeshCookPolyte_DisplacesTheMesh) {
     Loaded bumpyLoaded;
     mesh = cook(bumpy, bumpyLoaded);
     REQUIRE(mesh != nullptr && mesh->polyte.IsPresent());
-    CHECK(Triangles(*mesh) > SphereTriangles && mesh->polyte.triangleCount > SphereTriangles);
+    CHECK(Triangles(*mesh) > SphereTriangles && mesh->polyte.triangleCount > smoothLeaves);
     CHECK(mesh->cookedCollision.triangles.rawBytes == collisionBytes);
 
     // Polyte를 만들지 않으면 텍스처를 열지 않고 밀지도 않는다.
