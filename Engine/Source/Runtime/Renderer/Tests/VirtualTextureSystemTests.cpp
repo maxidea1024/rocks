@@ -1010,7 +1010,7 @@ TEST(VirtualTextureSystemRefusedResetPoolChangesNothing) {
     REQUIRE(!test.targets.IsEmpty());
     CHECK(test.system.ResetPool(test.pool, 8, 8).Error() == ErrorCode::Busy);
     test.system.Complete(SceneA, true);
-    test.failing.FailOnAttempt(test.failing.Attempts() + 1);
+    test.failing.FailOnAttempt(1);
     CHECK(test.system.ResetPool(test.pool, 9, 9).Error() == ErrorCode::OutOfMemory);
     test.failing.DisableFailure();
     CHECK(test.system.IsReady(id));
