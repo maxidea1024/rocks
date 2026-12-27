@@ -454,6 +454,8 @@ private:
     friend class GameDirector;
     friend class GameInstance;
     friend class GameplayWorldSubsystem;
+    // 시험이 서버의 번호와 받은 값을 바로 쓴다(Private/ReceivedPlayTestAccess.h — Tests/ 전용).
+    friend struct detail::ReceivedPlayTestAccess;
 
     // --- 받은 조종(클라이언트 — Docs/Design/GameNetworking 6.65절) ---
 

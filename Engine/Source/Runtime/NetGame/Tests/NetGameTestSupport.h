@@ -44,6 +44,11 @@ namespace rocks::test {
 ModuleLoader& ProcessModules() noexcept;
 } // namespace rocks::test
 
+namespace rocks::net::test::player {
+// NetPlayerTestSupport가 정의한다.
+Result<void> RegisterPlayerTypes(TypeRegistry& types) noexcept;
+} // namespace rocks::net::test::player
+
 // GameInstance와 세션을 잇는 시험의 도구다(Docs/Design/GameNetworking 5.11절). 엔진 하나와 엔진
 // 없는 상대 세션을 메모리 망으로 잇는다. 시각은 Step으로만 흐른다.
 namespace rocks::net::test::net_game {
@@ -145,8 +150,11 @@ inline Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
         return Result<void>::Failure(game.Error());
     }
 
-    auto director = RegisterNativeClass<NetTestDirector>(types);
-    return director ? Result<void>::Success() : Result<void>::Failure(director.Error());
+    if (auto director = RegisterNativeClass<NetTestDirector>(types); !director) {
+        return Result<void>::Failure(director.Error());
+    }
+
+    return player::RegisterPlayerTypes(types);
 }
 
 inline Result<void> FailPopulate(World&, PreparedLevel*, void*) noexcept {

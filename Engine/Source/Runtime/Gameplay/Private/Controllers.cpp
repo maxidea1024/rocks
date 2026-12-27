@@ -909,7 +909,8 @@ void Pawn::OnFrameworkEndPlay(EndPlayReason) noexcept {
 }
 
 void Pawn::OutsideWorldBounds() noexcept {
-    // UE APawn::OutsideWorldBounds(Pawn.cpp:1058–1077 — 권한 판정은 네트워크 단계).
+    // UE APawn::OutsideWorldBounds(Pawn.cpp:1058–1077). 받은 Pawn에는 불리지 않는다
+    // (CheckStillInWorld가 거른다).
     if (processingOutsideWorldBounds_) {
         return;
     }

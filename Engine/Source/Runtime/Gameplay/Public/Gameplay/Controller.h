@@ -8,6 +8,10 @@
 
 namespace rocks {
 
+namespace detail {
+struct ReceivedPlayTestAccess;
+} // namespace detail
+
 class Pawn;
 class PlayerState;
 
@@ -282,6 +286,8 @@ private:
     friend class GameDirector;
     friend class GameInstance;
     friend class PlayerController;
+    // 시험이 서버의 번호와 받은 값을 바로 쓴다(Private/ReceivedPlayTestAccess.h — Tests/ 전용).
+    friend struct detail::ReceivedPlayTestAccess;
 
     void OnPossessionReplicated() noexcept {
         LinkReplicated({});

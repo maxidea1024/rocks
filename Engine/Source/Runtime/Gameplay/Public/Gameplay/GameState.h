@@ -8,6 +8,10 @@
 
 namespace rocks {
 
+namespace detail {
+struct ReceivedPlayTestAccess;
+} // namespace detail
+
 class GameDirector;
 class GameplayWorldSubsystem;
 
@@ -80,6 +84,8 @@ protected:
 
 private:
     friend class GameDirector;
+    // 시험이 서버의 번호와 받은 값을 바로 쓴다(Private/ReceivedPlayTestAccess.h — Tests/ 전용).
+    friend struct detail::ReceivedPlayTestAccess;
 
     // 붙은 GameStateComponent에 OnGameStarted를 부른다(Docs/Design/ModularGameplay 2.3절).
     void NotifyGameStarted() noexcept;
@@ -180,6 +186,8 @@ private:
     friend class GameDirector;
     friend class GameInstance;
     friend class Pawn;
+    // 시험이 서버의 번호와 받은 값을 바로 쓴다(Private/ReceivedPlayTestAccess.h — Tests/ 전용).
+    friend struct detail::ReceivedPlayTestAccess;
 
     Result<void> SetAccountId(StringView accountId) noexcept;
     void SetInactive(bool inactive) noexcept;

@@ -160,8 +160,9 @@ bool ClientWorld::HasAuthority(ObjectHandle actor) noexcept {
     return authority && authority.Value();
 }
 
-OtherClient::OtherClient(ServerWorld& server, Span<const WorldSubsystemType> subsystems) noexcept
-    : server(server), client(true, subsystems), connection(server.Connect()) {
+OtherClient::OtherClient(ServerWorld& server, Span<const WorldSubsystemType> subsystems,
+                         WorldTypes set) noexcept
+    : server(server), client(true, subsystems, set), connection(server.Connect()) {
 }
 
 void OtherClient::Receive() noexcept {
@@ -202,8 +203,8 @@ void OtherClient::Receive() noexcept {
 }
 
 WorldLink::WorldLink(bool playing, Span<const WorldSubsystemType> subsystems, WorldSaveSource* save,
-                     const NetServerReplicationDesc& desc) noexcept
-    : server(desc, true, subsystems, WorldTypes::Fixtures, save), client(playing, subsystems) {
+                     const NetServerReplicationDesc& desc, WorldTypes set) noexcept
+    : server(desc, true, subsystems, set, save), client(playing, subsystems, set) {
     connection = server.Connect();
 }
 
