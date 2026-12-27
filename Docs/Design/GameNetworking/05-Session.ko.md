@@ -10,15 +10,17 @@
 
 | 메시지 | 방향 | 내용 |
 | --- | --- | --- |
-| `JoinRequest` | 클라 → 서버 | 빌드 ID, schema 묶음 해시, 콘텐츠 manifest 해시, 승인 토큰, 재접속 토큰(있으면), 플레이어 이름과 옵션(게임이 정한 key·value), 원하는 `rate`, 플랫폼 |
-| `JoinRejected` | 서버 → 클라 | 사유 코드(5.8절), 문구, 불일치 상세(개발 빌드) |
+| `JoinRequest` | 클라 → 서버 | 빌드 ID, schema 묶음 해시, 콘텐츠 manifest 해시, 콘텐츠 요약(에셋 수 4 byte와 에셋 ID의 해시 8 byte — 개발 빌드만, 아니면 0), 승인 토큰, 재접속 토큰(있으면), 플레이어 이름과 옵션(게임이 정한 key·value), 원하는 `rate`, 플랫폼 |
+| `JoinRejected` | 서버 → 클라 | 사유 코드(5.8절), 문구, 불일치 상세(개발 빌드), 타입의 목록을 보내면 어느 것이 다른지 답한다는 표시 1 byte(0·1 — `SchemaMismatch`에만, 개발 빌드) |
+| `SchemaList` | 클라 → 서버 | 이쪽이 복제하는 타입의 목록(6.69절). 위의 표시를 받은 뒤에만 |
+| `SchemaDiff` | 서버 → 클라 | 다른 타입과 그 필드(6.69절) |
 | `JoinAccepted` | 서버 → 클라 | 연결의 플레이어 ID, tick rate, 지금 서버 tick, 송신 주기, 승인된 `rate`, 로드할 월드(레벨 패키지 이름·옵션)와 월드 번호, 재접속 토큰, 재접속으로 이어 붙었는지(5.7절), 레코드에 더 싣는 검증(`stateChecks` — 6.38절) |
 | `WorldReady` | 클라 → 서버 | 로드한 월드 ID. 주 Level과 공간 밖 셀까지 로드한 뒤에 보낸다. 공간 셀은 스트리밍 소스인 PlayerController가 생긴 뒤에야 고를 수 있으므로 그 뒤의 `LevelReport`로 보고한다(6.51절) |
 | `PlayerStart` | 서버 → 클라 | 월드 번호와 보낼 때 PlayerState가 있었는지 1 byte(0·1). 초기 동기화가 끝났다는 표시(6.13절). PlayerController의 번호는 싣지 않는다(6.66절) |
 | `TravelBegin` | 서버 → 클라 | 새 월드, 월드 번호(전환마다 1 오른다) |
 | `TravelReady` | 클라 → 서버 | 월드 번호 |
 
-- 첫 byte가 종류다: 1 `JoinRequest`, 2 `JoinRejected`, 3 `JoinAccepted`, 4 `WorldReady`, 5 `PlayerStart`, 6 `TravelBegin`, 7 `TravelReady`. 16 이상은 위 계층(복제·셀 보고·큰 상태)의 것이고 참가한 연결(`WorldReady` 뒤)에서만 오간다. 나머지는 `NetBitWriter`로 쓴다. 모르는 종류, 잘리거나 남는 내용, 방향이나 순서가 틀린 메시지는 위반이고 연결을 닫는다. 클라이언트의 위 계층 frame은 `WorldReady`가 도착한 것을 확인한 뒤부터 나간다. frame은 신뢰 메시지를 앞지를 수 있어, 먼저 닿으면 서버가 위반으로 센다.
+- 첫 byte가 종류다: 1 `JoinRequest`, 2 `JoinRejected`, 3 `JoinAccepted`, 4 `WorldReady`, 5 `PlayerStart`, 6 `TravelBegin`, 7 `TravelReady`, 8 `SchemaList`, 9 `SchemaDiff`. 16 이상은 위 계층(복제·셀 보고·큰 상태)의 것이고 참가한 연결(`WorldReady` 뒤)에서만 오간다. 나머지는 `NetBitWriter`로 쓴다. 모르는 종류, 잘리거나 남는 내용, 방향이나 순서가 틀린 메시지는 위반이고 연결을 닫는다. 클라이언트의 위 계층 frame은 `WorldReady`가 도착한 것을 확인한 뒤부터 나간다. frame은 신뢰 메시지를 앞지를 수 있어, 먼저 닿으면 서버가 위반으로 센다.
 - 길이 상한: 빌드 ID 64, 이름 64, 승인 토큰 1,024, 옵션 16개(key 32, value 256, 합계 1,536), 월드 이름 256, 월드 옵션 1,024, 거절 문구 512, 거절 상세 1,024 byte. `JoinRequest`는 어떤 값으로도 참가 전 상한(4 KiB)을 넘지 않는다.
 - 프로토콜 번호는 싣지 않는다. handshake의 version 칸과 `Open` frame이 이미 본다(3.3절).
 - 정상 종료를 미리 알리는 메시지는 두지 않는다. `Close` frame이 사유와 함께 세 번 나가므로 같은 일을 두 번 하는 셈이다. 상대가 `Close`를 보냈으면 정상 종료다. 세 번을 모두 잃으면 timeout으로 닫히고 재접속을 기다리는 시간만 헛돈다.
@@ -36,7 +38,7 @@
 
 서버는 `JoinRequest`를 아래 순서로 본다. 하나라도 실패하면 `JoinRejected`를 보내고 그것이 도착한 뒤 닫는다(`CloseAfterMessages`).
 
-1. **프로토콜 번호.** 정확히 같아야 한다. handshake에서 이미 봤다(3.3절). wire 형식(3–9장)이 바뀌면 올린다. **빌드 ID는 검증하지 않는다.** 로그와 캡처에 남길 뿐이다. 서버만 고친 빌드나 플랫폼별 빌드가 서로 붙을 수 있어야 하고, 붙어도 되는지는 아래 두 해시가 정한다.
+1. **프로토콜 번호.** 정확히 같아야 한다. handshake에서 이미 봤다(3.3절). wire 형식(3–9장, 접속 메시지 포함)이 바뀌면 올린다(NWD100). **빌드 ID는 검증하지 않는다.** 로그와 캡처에 남길 뿐이다. 서버만 고친 빌드나 플랫폼별 빌드가 서로 붙을 수 있어야 하고, 붙어도 되는지는 아래 두 해시가 정한다.
 2. **schema 묶음 해시.** 모든 복제 schema와 RPC 서명의 해시(6.2절)를 안정 타입 ID 순으로 모아 BLAKE3로 묶은 값이다(타입 이름을 바꿔도 값이 같다). 다르면 `SchemaMismatch`다. 개발 빌드는 클라이언트가 이어서 schema별 해시 목록을 보내고 서버가 다른 schema 이름을 돌려준다(어느 타입의 어느 필드가 다른지 양쪽 로그에 남는다). 배포 빌드는 이름을 보내지 않는다.
 3. **콘텐츠 manifest 해시.** 쿠킹한 레벨과 prefab의 저장 내용의 해시다(6.69절). 쿠킹 대상(클라이언트·서버)이 달라도 같다. 다르거나 어느 쪽이든 값이 없으면 `ContentMismatch`. 개발 빌드는 서버가 `net.dev.skip_content_check 1`로 건너뛸 수 있다(쿠킹하지 않은 콘텐츠로 시험할 때).
 4. **정원.** 접속 수가 정원(`net.session.max_players`)에 닿았으면 `ServerFull`이다. 외부 호출이 드는 다음 단계보다 먼저 본다. 승인을 기다리는 연결도 센다(여럿이 함께 기다리다 정원을 넘지 않는다).

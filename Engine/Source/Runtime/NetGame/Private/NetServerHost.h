@@ -93,6 +93,8 @@ private:
 
     Result<void> ApproveJoin(NetSessionPlayer& player, StringBuilderBase& reason) noexcept override;
     void DescribeServer(NetServerStatus& status) noexcept override;
+    Result<void> DescribeSchemaDiff(NetSessionPlayer& player, const NetSchemaList& theirs,
+                                    NetSchemaDiff& diff) noexcept override;
     void OnPlayerReady(NetSessionPlayer& player) noexcept override;
     void OnPlayerLeft(NetSessionPlayer& player) noexcept override;
     bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override;

@@ -76,6 +76,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
         "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
         "Engine/Source/Runtime/NetGame/Private/NetRosterText.h",
+        "Engine/Source/Runtime/NetGame/Private/NetSchemaCompare.h",
+        "Engine/Source/Runtime/NetGame/Private/NetSchemaDigest.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).

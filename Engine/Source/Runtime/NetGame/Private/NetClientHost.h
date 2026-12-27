@@ -112,6 +112,8 @@ private:
     void OnJoinAccepted(const NetJoinAccepted& accepted) noexcept override;
     void OnPlayerStart(const NetPlayerStart& start) noexcept override;
     void OnSessionClosed(const NetSessionEnd& end) noexcept override;
+    bool ListSchemaTypes(Array<NetSchemaListType>& types) noexcept override;
+    void OnSchemaDiff(const NetSchemaDiff& diff) noexcept override;
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,

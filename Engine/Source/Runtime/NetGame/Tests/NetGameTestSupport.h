@@ -236,6 +236,17 @@ struct PeerClient final : public NetSessionClientHandler {
         ++closed;
         reason = end.reason;
         CHECK(text.TryAssign(end.text));
+        CHECK(detail.TryAssign(end.detail));
+    }
+
+    bool ListSchemaTypes(Array<NetSchemaListType>& types) noexcept override {
+        return state != nullptr && state->ListSchemaTypes(types);
+    }
+
+    void OnSchemaDiff(const NetSchemaDiff& diff) noexcept override {
+        if (state != nullptr) {
+            state->OnSchemaDiff(diff);
+        }
     }
 
     // 엔진이 없으므로 state가 없으면 받은 상태를 읽지 않고 받았다고만 한다.
@@ -259,6 +270,7 @@ struct PeerClient final : public NetSessionClientHandler {
 
     String worldName{NetAllocator()};
     String text{NetAllocator()};
+    String detail{NetAllocator()};
     NetCloseReason reason = NetCloseReason::None;
     uint32 accepted = 0;
     uint32 started = 0;
@@ -293,6 +305,12 @@ struct PeerServer final : public NetSessionServerHandler {
 
         CHECK(reason.TryAppend(refusal));
         return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    Result<void> DescribeSchemaDiff(NetSessionPlayer& player, const NetSchemaList& theirs,
+                                    NetSchemaDiff& diff) noexcept override {
+        return state != nullptr ? state->DescribeSchemaDiff(player, theirs, diff)
+                                : Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     void OnPlayerReady(NetSessionPlayer& player) noexcept override {
@@ -620,6 +638,7 @@ struct Table {
         desc.tickRate = tickRate;
         desc.stateChecks = stateChecks;
         desc.contentHash = servedContent;
+        desc.describeMismatch = describesMismatch;
         desc.auth = &server.openAuth;
         REQUIRE(server.session.TryInitialize(Move(desc), server));
         server.running = true;
@@ -664,6 +683,8 @@ struct Table {
     bool peersAreUncooked = false;
     // 상대 서버의 콘텐츠다.
     NetSessionHash servedContent = CookedContent();
+    // 상대 서버가 어느 타입이 다른지 답한다. server.state가 답을 만든다.
+    bool describesMismatch = false;
     // Serve가 채운다.
     NetConnectDesc connect;
     NetTick tick{1};

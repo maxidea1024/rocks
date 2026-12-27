@@ -172,7 +172,6 @@ struct DelayedAuth final : public NetAuthProvider {
     bool hasContext = false;
 };
 
-// 서버 하나와 접속하는 쪽 최대 넷이다. 시험은 desc를 고치고 Start한다.
 // 서버와 접속하는 쪽이 같이 쿠킹한 콘텐츠의 해시다.
 NetSessionHash CookedContent() noexcept {
     NetSessionHash hash;
@@ -216,6 +215,7 @@ private:
     LogInstallScope installed_{logs_};
 };
 
+// 서버 하나와 접속하는 쪽 최대 넷이다. 시험은 desc를 고치고 Start한다.
 struct Table {
     Table() noexcept {
         desc.server.contentHash = CookedContent();
@@ -484,6 +484,36 @@ TEST(NetSession_RejectsContentItCannotMatch) {
     desc.request.contentHash.bytes[NetSessionHashBytes - 1] = 1;
     table.Join(0, Move(desc));
     table.CheckRejected(0, NetCloseReason::ContentMismatch);
+}
+
+// 두 쪽이 요약을 실었으면 한쪽만 덜 쿠킹한 것과 내용이 다른 것을 가린다. 모르면 추측하지 않는다.
+TEST(NetSession_SaysHowTheContentDiffers) {
+    struct Case {
+        NetContentSummary client;
+        const char* detail;
+    };
+    const Case cases[] = {
+        {{12, 7},
+         "server c000000000000000 of 12 assets, client d000000000000000 of 12 assets; the "
+         "assets are the same but the data of some differs"},
+        {{11, 7},
+         "server c000000000000000 of 12 assets, client d000000000000000 of 11 assets; the "
+         "two sides did not cook the same assets"},
+        {{12, 8},
+         "server c000000000000000 of 12 assets, client d000000000000000 of 12 assets; the "
+         "two sides did not cook the same assets"},
+        {{}, "server c000000000000000 of 12 assets, client d000000000000000"}};
+    for (const Case& each : cases) {
+        Table table;
+        table.desc.server.content = {12, 7};
+        table.Start();
+        NetSessionClientDesc desc;
+        desc.request.contentHash.bytes[0] = 0xD0;
+        desc.request.content = each.client;
+        table.Join(0, Move(desc));
+        table.CheckRejected(0, NetCloseReason::ContentMismatch);
+        CHECK(table.clients[0].detail == StringView(each.detail));
+    }
 }
 
 // 검사를 끈 서버는 모두 받되, 다른 상대마다 경고를 남긴다. 타입의 검사는 끄지 않는다.
@@ -902,6 +932,11 @@ TEST(NetSession_MessagesOutOfOrderAreViolations) {
     auto request = TryWriteJoinRequest(NetJoinRequest{}, Span<uint8>(buffer));
     REQUIRE(request);
     CheckForbidden(false, Span<const uint8>(buffer, request.Value()));
+    // 거절당하지 않은 접속자의 타입 목록이다.
+    auto list = TryWriteSchemaListPart({}, 0, Span<uint8>(buffer));
+    REQUIRE(list);
+    CheckForbidden(false, Span<const uint8>(buffer, list.Value()));
+    CheckForbidden(true, Span<const uint8>(buffer, list.Value()));
 
     // 다른 월드를 로드했다는 말과 서버만 보내는 메시지도 받지 않는다.
     ready = TryWriteWorldReady(2, Span<uint8>(buffer));

@@ -3,6 +3,7 @@
 #include "NetGameLog.h"
 
 #include <Base/Compiler.h>
+#include <ContentHashing/Blake3Hasher.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Time/DateTime.h>
@@ -47,6 +48,39 @@ NetSessionHash NetHostShared::ContentHash() const noexcept {
     }
 
     return hash;
+}
+
+NetContentSummary NetHostShared::ContentSummary() const noexcept {
+    NetContentSummary summary;
+    const auto* assets = engine->GetSubsystem<EngineAssetsSubsystem>();
+    if (ROCKS_BUILD_RELEASE != 0 || !(desc.contentHash == NetSessionHash{}) || assets == nullptr ||
+        assets->Manifest().contentHash == rocks::ContentHash{}) {
+        return summary;
+    }
+
+    Blake3Hasher hasher;
+    for (const CookedManifestEntry& entry : assets->Manifest().entries) {
+        if (entry.contentHash == rocks::ContentHash{}) {
+            continue;
+        }
+
+        ++summary.assetCount;
+        uint8 bytes[2 * sizeof(uint64)];
+        for (usize index = 0; index < sizeof(uint64); ++index) {
+            bytes[index] = static_cast<uint8>(entry.asset.value.high >> (index * 8));
+            bytes[sizeof(uint64) + index] =
+                static_cast<uint8>(entry.asset.value.low >> (index * 8));
+        }
+
+        hasher.Update(Span<const uint8>(bytes));
+    }
+
+    const rocks::ContentHash hash = hasher.Finish();
+    for (usize index = 0; index < sizeof(uint64); ++index) {
+        summary.assetsHash |= uint64{hash.bytes[index]} << (index * 8);
+    }
+
+    return summary;
 }
 
 NetReplicationSettings NetHostShared::Replication() const noexcept {

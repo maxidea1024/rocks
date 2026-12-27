@@ -3,6 +3,7 @@
 #include "NetGameLog.h"
 #include "NetReplicatedTypes.h"
 
+#include <Base/Compiler.h>
 #include <ContentHashing/Blake3Hasher.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -320,6 +321,13 @@ Result<void> NetSchemaDigest::TryBuild(ObjectRegistry& objects,
         }
 
         bundle.Update(Span<const uint8>(hash.Value().bytes));
+        if (ROCKS_BUILD_RELEASE == 0 && number > 0 &&
+            types_[number - 1].type.high == types_[number].type.high) {
+            Log::Warning(LogNetGame,
+                         "{First} and {Second} have stable IDs that start with the same 8 bytes. A "
+                         "refused client may be told the wrong one of them",
+                         NetTypeName(table.At(number - 1)->Type()), NetTypeName(type.Type()));
+        }
     }
 
     const ContentHash whole = bundle.Finish();

@@ -84,7 +84,16 @@ TEST(NetContentHash_ServerComparesTheCookedManifest) {
     CHECK(table.Host().ServerSession()->ContentHash() == game.cooked);
     NetSessionClientDesc desc;
     desc.request.contentHash = game.Other();
+    desc.request.content = {.assetCount = 1, .assetsHash = 5};
     CHECK(IsRefused(table, table.Join(0, Move(desc))));
+    // 까닭은 개발 빌드만 말한다.
+    const StringView detail = table.peers[0].detail.View();
+    CHECK(detail.IsEmpty() == (ROCKS_BUILD_RELEASE != 0));
+    if (ROCKS_BUILD_RELEASE == 0) {
+        CHECK(Has(detail, " of 1 assets"));
+        CHECK(Has(detail, "did not cook the same assets"));
+    }
+
     PeerClient& same = table.Join(1);
     CHECK(table.RunUntil([&]() noexcept { return same.started == 1; }));
 }

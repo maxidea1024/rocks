@@ -19,6 +19,8 @@ enum class NetSessionMessageKind : uint8 {
     PlayerStart = 5,
     TravelBegin = 6,
     TravelReady = 7,
+    SchemaList = 8, // NetSchemaExchange.h
+    SchemaDiff = 9,
 };
 
 // 이 값부터는 위 계층(복제, 셀 보고)의 종류다.
@@ -53,6 +55,18 @@ struct NetSessionHash {
     uint8 bytes[NetSessionHashBytes] = {};
 
     friend bool operator==(const NetSessionHash&, const NetSessionHash&) noexcept = default;
+};
+
+// 콘텐츠 해시가 다를 때 까닭을 좁히는 값이다. 개발 빌드만 싣는다.
+struct NetContentSummary {
+    // 콘텐츠 해시에 든 레벨과 prefab의 수와, 그 에셋 ID만의 해시다.
+    uint32 assetCount = 0;
+    uint64 assetsHash = 0;
+
+    // 에셋이 하나도 없는 콘텐츠도 해시는 0이 아니다.
+    bool IsKnown() const noexcept {
+        return assetsHash != 0;
+    }
 };
 
 enum class NetPlatform : uint8 {
@@ -107,6 +121,7 @@ struct NetJoinRequest {
     StringView playerName;
     NetSessionHash schemaHash;
     NetSessionHash contentHash;
+    NetContentSummary content;
     Span<const uint8> token;
     // 비었거나 NetResumeTokenBytes다.
     Span<const uint8> resumeToken;
@@ -122,6 +137,9 @@ struct NetJoinRejected {
     StringView text;
     // 개발용 설명이다. 배포 빌드의 서버는 비운다.
     StringView detail;
+    // 타입의 목록(NetSchemaExchange.h)을 보내면 어느 것이 다른지 답하고 닫는다. SchemaMismatch에만
+    // 쓴다.
+    bool asksForTypes = false;
 };
 
 struct NetJoinAccepted {

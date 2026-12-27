@@ -5,7 +5,9 @@
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
 #include "NetRosterText.h"
+#include "NetSchemaCompare.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -149,10 +151,12 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     }
 
     // World를 바꾸는 사이 모듈이 타입을 더했을 수 있으므로 이 World가 쓰는 표로 구한다.
-    if (auto hashed = schema_.TryBuild(world.Objects(), made.Value()->Types().Table()); !hashed) {
+    NetSchemaDigest schema;
+    if (auto hashed = schema.TryBuild(world.Objects(), made.Value()->Types().Table()); !hashed) {
         return hashed;
     }
 
+    schema_ = Move(schema);
     session_.SetSchemaHash(schema_.Hash());
     replication_ = Move(made.Value());
     return Result<void>::Success();
@@ -208,6 +212,7 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
     desc.endpoint.socket.port = host.port >= 0                ? static_cast<uint16>(host.port)
                                 : shared_.settings != nullptr ? NetServerPortSetting()
                                                               : NetDefaultGamePort;
+    desc.describeMismatch = ROCKS_BUILD_RELEASE == 0;
     desc.tickRate = tickRate.Value();
     const NetReplicationSettings settings = shared_.Replication();
     recordGuards_ = settings.recordGuards;
@@ -215,6 +220,7 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
     desc.stateChecks = static_cast<uint8>((recordGuards_ ? NetCheckRecordGuards : 0) |
                                           (checksumInterval_ != 0 ? NetCheckStateSums : 0));
     desc.contentHash = shared_.ContentHash();
+    desc.content = shared_.ContentSummary();
     desc.skipContentCheck = shared_.SkipsContentCheck();
     const bool comparesContent = !(desc.contentHash == NetSessionHash{});
     const bool skipsContentCheck = desc.skipContentCheck;
@@ -609,6 +615,25 @@ Result<void> NetServerHost::ApproveJoin(NetSessionPlayer& player,
     return world_->With<GameDirector>(gameplay->Director(), [&](GameDirector& director) noexcept {
         return director.ApproveJoin(info.Value(), reason);
     });
+}
+
+Result<void> NetServerHost::DescribeSchemaDiff(NetSessionPlayer& player,
+                                               const NetSchemaList& theirs,
+                                               NetSchemaDiff& diff) noexcept {
+    // World를 열지 못한 동안은 표가 없다. 그래도 어느 타입인지는 안다.
+    const NetSchemaTable* table = replication_ ? &replication_->Types().Table() : nullptr;
+    TypeRegistry& types = shared_.engine->Types();
+    if (auto compared = CompareSchemas(schema_, table, types, theirs, diff); !compared) {
+        return compared;
+    }
+
+    StringBuilder<> text(NetAllocator());
+    (void)net::DescribeSchemaDiff(diff, types, nullptr, nullptr, text);
+    ForEachLine(text.View(), [&](StringView line) noexcept {
+        Log::Info(LogNetGame, "The replicated types of player {Conn} differ: {Line}", player.Id(),
+                  line);
+    });
+    return Result<void>::Success();
 }
 
 void NetServerHost::DescribeServer(NetServerStatus& status) noexcept {

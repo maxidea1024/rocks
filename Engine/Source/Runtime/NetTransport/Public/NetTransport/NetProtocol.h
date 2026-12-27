@@ -3,12 +3,12 @@
 #include <Base/Types.h>
 #include <Crypto/Channel.h>
 
-// 전송 계층의 wire 상수다(Docs/Design/GameNetworking 3.2·3.5·5.8절). 값을 바꾸면
-// NetProtocolVersion을 올린다.
+// 전송 계층의 wire 상수다(Docs/Design/GameNetworking 3.2·3.5·5.8절).
 namespace rocks::net {
 
-// handshake의 version 칸과 Open frame에 싣는다. 다르면 붙지 않는다.
-inline constexpr uint32 NetProtocolVersion = 1;
+// handshake의 version 칸과 Open frame에 싣는다. 다르면 붙지 않는다. 이 파일의 값, 접속
+// 메시지(NetSession)와 복제 frame(NetReplication)의 형식 가운데 무엇이든 바꾸면 올린다.
+inline constexpr uint32 NetProtocolVersion = 2;
 
 // 직접 경로의 UDP payload 상한이다. IPv6 최소 MTU 안이라 조각나지 않는다.
 inline constexpr usize NetMaxDatagramBytes = 1200;

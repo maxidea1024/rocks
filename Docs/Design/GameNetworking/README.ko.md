@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-28 · 개정 99 · 상태: **구현 중(NW1–NW5·NW6a–NW6d 끝, NW6e 구현 중)**
+기준일: 2026-12-28 · 개정 100 · 상태: **구현 중(NW1–NW5·NW6a–NW6d 끝, NW6e 구현 중)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -182,3 +182,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 97 | 2026-12-28 | NW6f3을 구현하며 정한 것(6.68절, 5·10장): 보낸 번호의 도착은 기다리지 않고 센다, 레벨이 정해졌는지 보는 `IsRegisteringLevelOf`, PlayerController는 기다리는 동안 수신마다 본다, `PlayerStart`를 보내지 못할 때, `OnPlayerStarted`를 부르는 때와 `NotifyPlayerStarted`, 통계의 뜻 |
 | 98 | 2026-12-28 | NW6f4를 셋(schema 해시, 콘텐츠 해시, 불일치 진단)으로 나누고 첫째를 구현하며 정한 것(6.69절): `NetSchemaDigest`, 서버는 World를 열 때마다 `SetSchemaHash`, 클라이언트는 `TryConnect`에서 구하고 World를 열 때 다시 견줌, `NetHostDesc::schemaHash`를 없앰, 복제 필드의 처음 값(`Transient` 포함)을 해시에 더함, `EditorOnly` 클래스를 표에서 뺌, schema 해시가 덮지 않는 것. 콘텐츠 해시에 레벨과 prefab의 기본값 지문 표를 더함 |
 | 99 | 2026-12-28 | NW6f4의 첫째 리뷰 반영과 둘째(콘텐츠 해시)를 구현하며 정한 것(6.69·6.70절, 5.2·5.11절): 해시는 신원 확인이 끝났을 때 다시 견줌, 거절한 hook이 준 값도 해시에 듦, World를 열지 못한 서버는 계속 들음. `HasContentHash`와 `InvalidContentHash`로 빠뜨린 해시를 쿠킹·게시·읽기에서 드러냄, 레벨과 prefab의 해시가 보는 칸과 보지 않는 칸, `cookedRevision` 때문에 생기는 거짓 불일치, 실행 중에 값을 읽는 길, `net.dev.skip_content_check`의 뜻과 경고 |
+| 100 | 2026-12-28 | NW6f4의 셋째(불일치 진단)를 정함(6.69·6.70절, 5.1·5.2절): `asksForTypes`, `SchemaList`·`SchemaDiff`의 형식과 상한, 필드의 해시, 콘텐츠 요약, 프로토콜 번호 2와 그것을 올리는 규칙(NWD100) |

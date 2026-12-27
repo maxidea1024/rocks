@@ -4,9 +4,12 @@
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
+#include "NetReplicatedTypes.h"
 #include "NetRosterText.h"
+#include "NetSchemaCompare.h"
 #include "NetWorldReceiver.h"
 
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <Gameplay/GameInstance.h>
@@ -54,6 +57,7 @@ Result<void> NetClientHost::TryStart(const NetConnectDesc& desc) noexcept {
     request.playerName = desc.playerName;
     request.schemaHash = schema_.Hash();
     request.contentHash = shared_.ContentHash();
+    request.content = shared_.ContentSummary();
     request.token = desc.token;
     request.options = desc.options;
     request.rate = desc.rate;
@@ -576,6 +580,24 @@ void NetClientHost::WriteRosters() noexcept {
     }
 }
 
+bool NetClientHost::ListSchemaTypes(Array<NetSchemaListType>& types) noexcept {
+    // 배포한 게임은 제 타입을 밖에 알리지 않는다.
+    return ROCKS_BUILD_RELEASE == 0 && net::ListSchemaTypes(schema_, types);
+}
+
+void NetClientHost::OnSchemaDiff(const NetSchemaDiff& diff) noexcept {
+    // 필드를 읽으려고 표를 한 번 만든다. 접속하는 동안 쥐지 않으므로 여기에는 없다.
+    NetReplicatedTypes replicated;
+    TypeRegistry& types = shared_.engine->Types();
+    const bool built = static_cast<bool>(replicated.TryBuild(types));
+    StringBuilder<> text(NetAllocator());
+    (void)DescribeSchemaDiff(diff, types, &schema_, built ? &replicated.Table() : nullptr, text);
+    ForEachLine(text.View(), [](StringView line) noexcept {
+        Log::Error(LogNetGame, "The replicated types of this game differ from the server: {Line}",
+                   line);
+    });
+}
+
 void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
     if (end.reason == NetCloseReason::ContentMismatch) {
         WriteRosters();
@@ -823,6 +845,7 @@ NetHostState NetClientHost::State() const noexcept {
         return NetHostState::Syncing;
     case NetSessionClientState::Playing:
         return start_.HasStarted() ? NetHostState::Started : NetHostState::Playing;
+    case NetSessionClientState::Rejected:
     case NetSessionClientState::Closed:
         break;
     }

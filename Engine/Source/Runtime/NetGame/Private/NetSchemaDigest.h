@@ -30,7 +30,7 @@ struct NetTypeHash {
 //   NetSchemaDigest digest;
 //   if (auto made = digest.TryBuild(engine.Objects()); !made) { return made; }
 //   request.schemaHash = digest.Hash();
-class NetSchemaDigest {
+class ROCKS_NETGAME_API NetSchemaDigest {
 public:
     // 지금 등록된 타입으로 표를 만들어 구하고 표는 버린다. World가 없을 때 쓴다. 오류:
     // NetReplicatedTypes::TryBuild와 아래 함수의 것.
