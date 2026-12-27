@@ -10,7 +10,7 @@ namespace rocks {
 
 namespace {
 
-// 소유 사슬을 따라가는 걸음의 상한이다. 받는 순서에 따라 사슬이 잠시 고리일 수
+// 거슬러 올라가는 소유자 수의 상한이다. 받는 순서에 따라 사슬이 잠시 고리일 수
 // 있다(Docs/Design/GameNetworking 6.22절). NetOwnerTree::MaxChain과 같다.
 constexpr uint32 MaxOwnerSteps = 64;
 
@@ -48,7 +48,7 @@ ObjectHandle RpcContext::Caller() const noexcept {
     }
 
     ObjectHandle actor = ActorHolding(*world, call_->object);
-    for (uint32 step = 0; step < MaxOwnerSteps && !actor.IsNull(); ++step) {
+    for (uint32 step = 0; step <= MaxOwnerSteps && !actor.IsNull(); ++step) {
         auto player = world->With<PlayerController>(
             actor, [](PlayerController& controller) noexcept { return controller.PlayerHandle(); });
         if (player) {
