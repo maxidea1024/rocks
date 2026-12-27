@@ -440,6 +440,10 @@
       "source": "Override Bloom Gaussian Intensity",
       "context": "rocks::PostProcessSettings::overrideBloomGaussianIntensity DisplayName"
     },
+    "0e07cdd3-2600-84fc-48cd-f32c9ed51288": {
+      "source": "Velocity, in centimeters per second, at which the material moves the clouds. It does not move them: it lets the frames accumulated over time follow the clouds. Leave it at zero when the material has no wind.",
+      "context": "rocks::VolumetricCloudComponent::windVelocity_ Help"
+    },
     "0e1fa248-c5f7-abf4-aaf2-2d867cbb7472": {
       "source": "Whether the component is rendered.",
       "context": "rocks::SceneComponent::visible_ Help"
@@ -1520,6 +1524,10 @@
       "source": "Linear and angular break thresholds of the constraint.",
       "context": "rocks::PhysicsConstraintComponent::constraintBreak_ Help"
     },
+    "2de3cebf-3568-4429-b0ac-4c205863adf1": {
+      "source": "Wind Velocity",
+      "context": "rocks::VolumetricCloudComponent::windVelocity_ DisplayName"
+    },
     "2de7bf05-c646-2192-7b8c-c07fc059cdbc": {
       "source": "Pull the grabbed body with a linear drive instead of locking it.",
       "context": "rocks::PhysicsHandleComponent::softLinearConstraint_ Help"
@@ -2564,6 +2572,10 @@
       "source": "Treat the impulse strength as a velocity change.",
       "context": "rocks::RadialForceComponent::impulseVelocityChange_ Help"
     },
+    "4f505bf2-b2e0-756f-9642-9ec29103261e": {
+      "source": "Create on Clients",
+      "context": "rocks::ActorReplication::createOnClients DisplayName"
+    },
     "4f71095b-ceea-014c-def1-abb733976f9a": {
       "source": "Playing",
       "context": "rocks::HeterogeneousVolumeComponent::playing_ DisplayName"
@@ -2715,6 +2727,10 @@
     "547890ee-10d7-67cf-6596-0f7dc5df2cd0": {
       "source": "Advance the animation every frame.",
       "context": "rocks::HeterogeneousVolumeComponent::playing_ Help"
+    },
+    "54935215-364f-3784-9df4-daaa8c9009bf": {
+      "source": "Creates the actor on clients even though it does not replicate, when it was spawned from the same prefab as an actor that does.",
+      "context": "rocks::ActorReplication::createOnClients Help"
     },
     "54c1c586-312c-9296-83af-51245927cd27": {
       "source": "Default Lens Preset Name",
@@ -4972,6 +4988,10 @@
       "source": "Level Expanded Reference Step",
       "context": "rocks::LevelExpandedReferenceStep DisplayName"
     },
+    "9bc61444-b0a7-2982-5b6d-a2f95aa1a6e0": {
+      "source": "Material",
+      "context": "rocks::DecalComponent::material_ DisplayName"
+    },
     "9bc99532-fb2e-67fd-fcc4-ea46891af958": {
       "source": "Cast shadows into baked lighting.",
       "context": "rocks::PrimitiveComponent::castStaticShadow_ Help"
@@ -5419,6 +5439,10 @@
     "a8cf5a31-824d-6be4-ea5a-c30e988b4c1e": {
       "source": "Highest scene brightness adapted to, in EV100.",
       "context": "rocks::PostProcessSettings::autoExposureMaxBrightness Help"
+    },
+    "a8eb9112-943b-ba8b-5365-d91410e0d451": {
+      "source": "Deferred decal material projected onto surfaces inside the box.",
+      "context": "rocks::DecalComponent::material_ Help"
     },
     "a8f37c5b-3168-6f82-1a18-466a0b28106d": {
       "source": "Screen Space",
