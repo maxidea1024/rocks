@@ -13,11 +13,11 @@
 | AB8a | 편집 계산(`AnimationBlendDraft`), 문제 모으기, 편집기 전용 필드와 임포트(10.3절) | AB7 |
 | AB8b | 클립 분석(10.4절) | AB8a |
 | AB8c | 가산 블렌드의 미리 보기 바탕, 섞인 길이와 바퀴 수(10.7절) | AB6 |
-| AB8d | 격자 화면(10.5절) | AB8a, AG9b(`EditorAnimation` 모듈) |
+| AB8d | `EditorAnimation` 모듈, 격자 화면(10.5절) | AB8a |
 | AB8e | 창과 배치, 새로 만들기, Details, 끌어 놓기, 저장(10.2·10.6절) | AB8d |
 | AB8f | 미리 보기와 재생 조작(10.7절), 그래프 노드 안의 작은 그림 | AB8c, AB8e, AG9c(`AnimationPreview`) |
 
-AB8a부터 AB8c까지는 지금 트렁크에서 만들고 시험할 수 있다. 나머지는 Strata의 묶음이 트렁크에 들어온 뒤에 한다.
+AB8a부터 AB8d까지는 지금 트렁크에서 만들고 시험할 수 있다. AB8d는 셸에 등록할 것이 없는 위젯이라 모듈의 뼈대만 있으면 된다. 나머지 가운데 `GraphView`와 편집 적용의 공용 코드를 고치는 부분은 Strata의 묶음이 트렁크에 들어온 뒤에 한다.
 
 ## 10.2 새로 만들기와 창의 배치
 
@@ -210,7 +210,7 @@ Result<void> BuildClipAnalysisPlayback(const ClipSource& source, const Skeleton&
 
 | 때 | 동작 |
 |---|---|
-| 클립을 끌어 놓음 | 분석이 있는 축은 잰 값에, 없는 축은 놓은 자리에 둔다(10.5.3절) |
+| 클립을 끌어 놓음 | 분석이 있는 축은 잰 값에, 없는 축은 놓은 자리에 둔다(10.5.4절) |
 | Details의 "Analyze {N} Samples" | `includeInAnalyzeAll`인 표본을 모두 잰 값으로 한꺼번에 옮긴다. N은 그 표본의 수다. 옮긴 뒤 같은 위치가 되는 표본이 있으면 그 가운데 앞 번호만 옮기고 나머지는 제자리에 두며 그 수를 알린다. 제자리에 둔 것과 겹치게 된 표본도 제자리에 둔다. 바뀌는 것이 없으면 실행 취소 단계를 만들지 않는다. 두 번 눌러도 결과가 같다. UE는 하나씩 옮기므로 앞 표본이 뒤 표본의 옛 자리에 막힌다 |
 | 표본의 Details | 축마다 잰 값과 "Set"(그 축만), "Move"(모두), "Duplicate"(잰 값에 같은 표본을 하나 더). 겹치면 꺼지고 까닭을 보인다 |
 
@@ -233,10 +233,10 @@ Result<void> BuildClipAnalysisPlayback(const ClipSource& source, const Skeleton&
 ```
 
 - 아이콘 단추 셋: Show Triangulation(처음에 켜짐), Show Sample Names(꺼짐), Stretch Grid to Fit(켜짐. 끄면 격자 전체를 정사각형으로 그린다). `useGrid`면 삼각형 단추가, 축이 하나면 삼각형과 맞춤 단추가 없다(UE와 같다). 상태는 창이 기억한다.
-- 단추 옆에 고른 표본의 축 값 칸이 있다. 고르지 않았거나 끄는 동안에는 없다.
+- 단추 옆에 고른 표본의 축 값 칸이 있다. 고르지 않았거나 끄는 동안에는 없다. 끄는 동안에는 끄는 표본이나 점의 바로 위에 축마다의 값이 보인다.
 - 축에는 이름, 화살표, 양 끝의 값이 있다. 이름이 비면 "None"이 아니라 "Horizontal"과 "Vertical"이다.
 - 축이 하나면 가로선 하나에 표본이 놓인다. 화면의 높이는 그대로다.
-- 비어 있으면 "Drag and drop animations from the Asset Browser to place samples"가 보인다. 아래쪽에는 늘 "Hold Ctrl to move the preview point"가 흐리게 있다.
+- 비어 있으면 "Drag and drop animations from the Asset Browser to place samples"가 보인다. 아래쪽에는 상태 줄이 있다(10.5.2절).
 
 | 그림 | 뜻 |
 |---|---|
@@ -244,11 +244,11 @@ Result<void> BuildClipAnalysisPlayback(const ClipSource& source, const Skeleton&
 | 큰 점(21 px), 초록 | 미리 보기의 입력 |
 | 흐린 큰 점 | 완화한 뒤의 입력. 완화가 없거나 같은 자리면 그리지 않는다 |
 | 옅은 선 | 눈금 |
-| 진한 선 | 삼각형의 변. `useGrid`면 없다 |
+| 진한 선 | 삼각형의 변. 표본이 한 직선 위에 있으면 이웃한 표본을 잇는 선. `useGrid`면 없다 |
 | 붉은 삼각형 | 너무 얇거나 작은 삼각형. 입력이 조금만 바뀌어도 자세가 크게 바뀐다. 기준은 UE와 같다 |
 | 표본 뒤의 붉은 원 | `useGrid`에서 그 표본의 자리에 가도 가중이 낮은 표본. 낮을수록 진하다 |
 | 표본 뒤의 채운 원의 크기 | 미리 보기 입력에서 표본의 가중 |
-| 칠한 삼각형 | `Alt`를 누르는 동안 미리 보기 입력이 든 삼각형 |
+| 칠한 삼각형 | `Alt`를 누르는 동안 미리 보기 입력이 든 삼각형. 두 표본 사이면 그 선, `useGrid`면 입력이 든 격자 칸 |
 
 표본과 점은 SVG다. 그라데이션을 쓰지 않는다. 삼각형은 재생이 쓰는 `BuildAnimationBlendLayout`의 결과를 그대로 그린다. 화면이 따로 나누지 않으므로 보이는 것과 재생이 어긋날 수 없다.
 
@@ -271,10 +271,60 @@ Result<void> BuildClipAnalysisPlayback(const ClipSource& source, const Skeleton&
 | 빈 곳의 오른쪽 메뉴 | Paste, View Options(단추 셋과 같은 것) |
 
 - 툴팁: 번호와 이름, 축마다의 값, 한 장이면 그 프레임. 무효인 표본은 까닭이 먼저 나온다. 이름 표시에도 번호가 붙는다. `useGrid`에서 표본의 자리에 가도 가중이 1이 되지 않으면 그 값을 알린다: "Self weight is zero", "Self weight is low: 0.08", "Self weight: 0.85"(UE와 같다).
-- 화면의 아래쪽 상태 줄에 지금 할 수 있는 조작을 한 줄로 알린다.
+- 화면의 아래쪽 상태 줄에 지금 할 수 있는 조작을 한 줄로 알린다. 보통은 "Hold Ctrl to move the preview point, and Alt to show weight details", 표본 위에서는 "Drag to move the sample, with Shift to snap to the grid", 끄는 동안에는 "Hold Shift to snap to the grid. Press Esc to cancel"이다.
+- `Ctrl`은 누르는 순간이 아니라 누른 채 움직일 때 점을 옮긴다. 누르는 순간 옮기면 `Ctrl+C`를 칠 때마다 점이 뛴다.
+- 표본과 미리 보기 점이 겹치면 표본을 잡는다. 점은 `Ctrl`로 옮길 수 있다.
 - 읽기 전용이면 그림은 그대로이고 단추와 안내가 없으며 아무것도 고를 수 없다.
 
-### 10.5.3 끌어 놓기
+### 10.5.3 코드
+
+`Engine/Source/Editor/EditorAnimation/Private/Blend/`에 둔다. 좌표 계산은 요소 없이 시험할 수 있게 따로 둔다.
+
+| 클래스 | 하는 일 |
+|---|---|
+| `AnimationBlendGridSource` | 화면이 읽고 고치는 자료의 인터페이스. 에셋은 AB8e의 편집기가 잇는다 |
+| `AnimationBlendGridTransform` | 축 값과 화면 자리의 변환, 눈금에 붙이기 |
+| `AnimationBlendGridView` | 그리기, 고르기, 끌기 |
+| `AnimationBlendGridFields` | 고른 표본의 축 값 칸 |
+| `AnimationBlendGrid` | 단추 셋, 축 값 칸, 화면, 상태 줄을 묶은 위젯 |
+
+```cpp
+class AnimationBlendGridSource {
+public:
+    // 아래 값 가운데 하나라도 바뀌면 달라진다. 화면이 프레임마다 확인한다.
+    virtual uint64 Revision() noexcept = 0;
+    virtual Span<const AnimationBlendAxis> Axes() const noexcept = 0;
+    virtual Span<const AnimationBlendSample> Samples() const noexcept = 0;
+    virtual bool UsesGrid() const noexcept = 0;
+    virtual AnimationBlendDiagonal Diagonal() const noexcept = 0;
+    // 배치에 관한 문제가 있으면 참이다. 참인 동안 화면은 삼각형과 가중을 그리지 않는다.
+    virtual bool HasPlacementIssue() const noexcept = 0;
+    virtual Text AxisName(uint32 axis) const noexcept = 0;
+    virtual Text SampleName(uint32 sample) const noexcept = 0;
+    // 무효인 까닭이다. 문제가 없으면 비어 있다.
+    virtual Text SampleIssue(uint32 sample) const noexcept = 0;
+    // 한 장의 프레임 번호다. 한 장이 아니면 비어 있다.
+    virtual Optional<int32> SampleFrame(uint32 sample) const noexcept = 0;
+
+    virtual void BeginEdit(const Text& label) noexcept = 0;
+    virtual Result<void> MoveSample(const AnimationBlendSampleMove& move) noexcept = 0;
+    virtual void EndEdit(bool apply) noexcept = 0;
+};
+```
+
+- **편집 묶음은 소스가 연다.** `MoveSample`은 늘 `BeginEdit` 때의 값에서 옮긴다. 앞의 움직임에 이어서 옮기지 않으므로 끄는 동안의 자리가 쌓이지 않는다. 실패하면 소스는 앞의 자리 그대로다. 그래서 다른 표본 위를 지날 때 마지막으로 옮길 수 있던 자리에 머문다. `EndEdit(false)`는 소스를 `BeginEdit` 때로 되돌린다. 화면이 처음 자리를 다시 넣어 되돌리지 않는다. 처음 자리가 범위 밖이면 다시 넣을 때 축이 넓어지기 때문이다.
+- 제자리에 놓으면 `EndEdit(false)`다. 실행 취소에 빈 단계가 남지 않는다.
+- 쓸 수 없는 범위(`AxisRange`)의 축은 그 축의 자리를 가운데로 그리고, 끌어도 그 축은 옮기지 않는다.
+- 끌 때는 누른 자리와 표본의 가운데의 차이를 지킨다. 표본이 포인터로 뛰지 않는다.
+- 끄는 동안 소스가 밖에서 바뀌어 그 표본이 없어지면 끌기를 끝낸다.
+- 가중은 표본마다 자기 자리에 보인다. 재생은 같은 한 장을 쓰는 표본들을 하나로 합치지만(4장), 합쳐서 보이면 점이 있는 표본이 아니라 다른 표본의 원이 커진다. 화면은 자기 배치의 `mergedSamples`를 저마다의 번호로 바꾼 뒤 가중을 구한다.
+- 눈금의 간격이 4 px보다 좁으면 몇 칸마다 하나만 그린다. 붙는 자리는 그대로다.
+- 축의 이름과 화살표는 양 끝의 값 사이에 들어갈 때만 그린다.
+- 입력, 그리기, 글자 도우미(`ElementInput.h`, `EditPaint.h`, `LabelPool`)는 `ToolElements`의 것을 쓴다. `Private`에 있던 셋을 공개 헤더로 옮긴다([UiToolkit 53.12.3절](../UiToolkit/53-Ut6Completion/53.12-Uh7Design.ko.md)).
+
+메뉴와 단축키, 끌어 놓기는 AB8e가 더한다. 화면은 오른쪽 클릭과 두 번 누르기를 알리고, 자리 찾기(`FindSample`, `FindValue`)와 놓을 자리 표시(`SetDropMark`)를 준다.
+
+### 10.5.4 끌어 놓기
 
 | 놓는 자리 | 동작 | 끄는 동안의 안내 |
 |---|---|---|
