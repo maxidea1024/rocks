@@ -37,8 +37,8 @@ enum class InputEventType : uint8 {
     TouchEnded,
     // 창이 입력 포커스를 잃음. 눌려 있던 키·버튼을 모두 놓은 것으로 처리한다.
     FocusLost,
-    // IME 처리 기록 표지다(textInputRecord — Docs/Design/UiToolkit 19.2절). IME 문자열은 이벤트가
-    // 아니라 활성 텍스트 입력 문맥으로 간다. 표지는 키·문자 이벤트와의 순서를 지킨다(UI 입력
+    // IME 처리 기록 마커다(textInputRecord — Docs/Design/UiToolkit 19.2절). IME 문자열은 이벤트가
+    // 아니라 활성 텍스트 입력 문맥으로 간다. 마커는 키·문자 이벤트와의 순서를 지킨다(UI 입력
     // adapter가 이 자리에서 창의 기록을 처리한다).
     TextInputMethod,
     MouseLeave,
@@ -269,7 +269,10 @@ public:
     // 이벤트를 추가한다. 가득 찼으면 버리고 false를 반환한다.
     bool Push(const InputEvent& event) noexcept;
 
-    // 보관한 이벤트와 직전 전달 이후의 유실 건수를 대상 큐에 넘긴다.
+    // 보관한 이벤트와 직전 전달 이후의 유실 건수를 대상 큐에 넘긴다. 대상이 차면 남은 이벤트를
+    // 버리고 대상의 DroppedCount를 늘린다. 넣지 못한 IME 마커(TextInputMethod)만은 가장 나중 번호
+    // 하나를 이 큐에 남겨 다음 호출에서 넘긴다. 버리면 확정한 글자가 다음 IME 메시지까지 들어가지
+    // 않는다. 남긴 마커는 유실로 세지 않는다.
     void DrainTo(InputQueue& target) noexcept;
 
     Span<const InputEvent> Events() const noexcept {

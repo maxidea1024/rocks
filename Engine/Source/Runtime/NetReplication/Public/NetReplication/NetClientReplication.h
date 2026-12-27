@@ -3,9 +3,11 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetBase/NetBitReader.h>
+#include <NetReplication/NetClientLevels.h>
 #include <NetReplication/NetComparedValue.h>
 #include <NetReplication/NetObjectHost.h>
 #include <NetReplication/NetObjectReference.h>
+#include <NetReplication/NetPlacedDirectory.h>
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetRole.h>
 #include <NetReplication/NetSchemaTable.h>
@@ -50,6 +52,12 @@ struct NetClientReplicationDesc {
     // net.repl.client_writes에 센다(개발 도구 — net.debug.warn_client_write). 이 복제가 Registry의
     // NetDirtySink가 된다. 이미 다른 것이 걸려 있으면 알리고 경고 없이 돈다.
     bool warnClientWrites = false;
+    // 있으면 레벨에 저장된 이름으로 온 참조를 이것으로 찾는다. 없으면 모두 null이다. 복제보다 오래
+    // 살아야 한다.
+    NetPlacedDirectory* placed = nullptr;
+    // 이름으로 찾은 객체를 적용할 때마다 모두 다시 물어, 판 번호 없이 바뀐 것을 오류로 남긴다(개발
+    // 도구 — net.debug.verify_dirty).
+    bool verifyPlaced = false;
 };
 
 // 받는 쪽의 복제다(Docs/Design/GameNetworking 6.19·7.11절). State frame을 읽어 상태를 저장소에
@@ -103,8 +111,10 @@ public:
     ROCKS_NETREPLICATION_API Result<void> ReadState(NetBitReader& reader,
                                                     const NetValueContext& context) noexcept;
 
-    // NetLargeRecordMessageKind 메시지 하나를 읽고 객체에 쓴다. message는 종류까지다. 오류와 다른
-    // 월드의 처리는 ReadState와 같다. OutOfMemory면 같은 메시지를 다음에 다시 넣는다.
+    // NetLargeRecordMessageKind와 레벨의 메시지(NetLevelBlockMessageKind,
+    // NetLevelClosedMessageKind, NetLevelReloadMessageKind) 하나를 읽고 객체에 쓴다. message는
+    // 종류까지다. 오류와 다른 월드의 처리는 ReadState와 같다. OutOfMemory면 같은 메시지를 다음에
+    // 다시 넣는다.
     ROCKS_NETREPLICATION_API Result<void> ReadMessage(Span<const uint8> message,
                                                       const NetValueContext& context) noexcept;
 
@@ -116,8 +126,8 @@ public:
                                                 uint64 nowNs) noexcept;
 
     // 이 객체를 받은 자리로 다시 옮기게 한다. 이쪽 코드가 루트를 바꾼 때처럼 받은 배치를 잃었을 때
-    // 부른다. 다음 적용(ApplyPending)에서 한다. 배치 부분이 없거나 끝나지 않은 객체면 아무 일도
-    // 하지 않는다.
+    // 부른다. 다음 적용(ApplyPending)에서 한다. 배치를 받은 적이 없거나 끝나지 않은 객체면 아무
+    // 일도 하지 않는다.
     ROCKS_NETREPLICATION_API void RequestPlace(NetObjectId id) noexcept;
 
     // 받은 자리로 옮길 것이 남았는지다. 이번 적용에서 기다리지 않기로 한 객체면 거짓이다.
@@ -147,14 +157,29 @@ public:
     ROCKS_NETREPLICATION_API bool IsPlacementPartLost(NetObjectId id, usize part = 0,
                                                       Guid field = {}) const noexcept;
 
-    // 받은 객체를 모두 없애고 처음으로 돌아간다(재접속). 월드를 바꿀 때에는 새로 만든다. 권한 쪽이
-    // 남기라고 했지만 아직 놓지 못한 객체는 없애지 않고, 한 번 더 써 보고 알린 뒤 놓는다. 다 쓰지
-    // 못했으면 오류를 남기고 net.repl.detached_unfinished에 더한다. 실패 상태였으면 쓰지도 알리지도
-    // 않고 지금 값으로 놓는다.
+    // 받은 객체를 모두 없애고 처음으로 돌아간다(재접속). 레벨에 놓인 객체는 없애지 않고 번호만
+    // 푼다. 올린 레벨의 기록도 지우므로 다시 더한다(NetClientLevels::TryAdd). 월드를 바꿀 때에는
+    // 새로 만든다. 권한 쪽이 남기라고 했지만 아직 놓지 못한 객체는 없애지 않고, 한 번 더 써 보고
+    // 알린 뒤 놓는다. 다 쓰지 못했으면 오류를 남기고 net.repl.detached_unfinished에 더한다. 실패
+    // 상태였으면 쓰지도 게임에 알리지도 않고 지금 값으로 놓으며, 아직 시작하지 않은 것은 남기지
+    // 않고 같은 오류로 남긴다.
     ROCKS_NETREPLICATION_API void Clear(const NetValueContext& context) noexcept;
+
+    // 레벨에 놓인 객체를 다룬다.
+    NetClientLevels& Levels() noexcept {
+        return levels_;
+    }
+
+    const NetClientLevels& Levels() const noexcept {
+        return levels_;
+    }
 
     // 이 번호의 루트다. 없거나 만들지 못했거나 이미 놓았으면(NetObjectHost::Detach) null이다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(NetObjectId id) const noexcept;
+
+    // 레벨에 놓인 객체이고 아직 받은 값이 없는지다. 권한 쪽에서 저장된 그대로이거나, 처음 상태가
+    // 오는 중이다.
+    ROCKS_NETREPLICATION_API bool IsAsPlaced(NetObjectId id) const noexcept;
 
     // 참조가 가리키는 루트나 부분이다. 없거나 만들지 못했으면 null이다. 놓은 객체도 권한 쪽이 그
     // 번호를 다시 쓸 때까지 돌려준다. 그사이 게임이 없앤 객체일 수 있다.
@@ -162,6 +187,9 @@ public:
 
     // 이 프로세스에서 맡은 역할이다. 없는 객체면 None이다.
     ROCKS_NETREPLICATION_API NetRole RoleOf(NetObjectId id) const noexcept;
+
+    // 권한 쪽이 알린 출처다. 없으면 빈 값이다. 객체를 놓거나 없앨 때까지 유효하다.
+    ROCKS_NETREPLICATION_API NetObjectOrigin OriginOf(NetObjectId id) const noexcept;
 
     // 이 연결이 소유하는지다. 없는 객체면 거짓이다.
     ROCKS_NETREPLICATION_API bool IsOwned(NetObjectId id) const noexcept;
@@ -181,9 +209,28 @@ public:
     // 자리면 IsValid()가 거짓이다.
     ROCKS_NETREPLICATION_API NetStateRef StateOf(NetObjectId id, usize part = 0) const noexcept;
 
+    // id의 루트나 부분인 object에서, path의 값을 권한 쪽에서 받은 적이 있는지다. 경로가 복제하지
+    // 않는 멤버를 지나면 거짓이다. 참이면 그 자리는 권한 쪽이 정한다. 레벨이 저장한 참조를 늦게
+    // 채우는 쪽이 받은 값을 덮지 않는지 볼 때 쓴다(World::SetEntityLinkFilter).
+    ROCKS_NETREPLICATION_API bool HasReceived(NetObjectId id, ObjectHandle object,
+                                              Span<const PathStep> path) const noexcept;
+
+    // HasReceived와 같은 자리의 필드가, 레벨에 저장된 Entity entity(또는 그 component)를 가리키는
+    // 값을 받고 그 대상이 아직 이쪽에 없어 null인지다. 필드 단위로 답한다: 다른 원소가 기다려도
+    // 참이다.
+    ROCKS_NETREPLICATION_API bool IsWaitingFor(NetObjectId id, ObjectHandle object,
+                                               Span<const PathStep> path,
+                                               const Guid& entity) const noexcept;
+
     // 받은 참조 가운데 대상이 아직 이쪽에 없어 null로 둔 것의 수다.
     usize UnresolvedReferences() const noexcept {
         return uses_.MissingCount();
+    }
+
+    // 그 가운데 복제하지 않는 레벨의 객체를 저장된 이름으로 가리킨 것의 수다. 그 레벨이 아직 없거나
+    // 이쪽이 먼저 없앴다.
+    usize UnresolvedPlacedReferences() const noexcept {
+        return uses_.MissingPlacedCount();
     }
 
     uint32 ObjectCount() const noexcept {
@@ -217,8 +264,8 @@ public:
         logApply_ = on;
     }
 
-    // 이 객체의 번호와 부분이다(NetObjectReference::part). 놓은 객체도 찾는다. 없으면 null이다.
-    // 모든 자리를 훑으므로 진단에만 쓴다.
+    // 이 객체의 번호와 부분이다(NetObjectReference::part). 놓은 객체도 찾는다. 놓았다가 다른 번호로
+    // 다시 이은 객체면 지금의 번호다. 없으면 null이다. 모든 자리를 훑으므로 진단에만 쓴다.
     ROCKS_NETREPLICATION_API NetObjectReference FindReference(ObjectHandle object) const noexcept;
 
     // 이 자리의 객체의 번호다. 놓은 객체도 권한 쪽이 그 번호를 다시 쓸 때까지 준다. 빈 자리면
@@ -232,10 +279,16 @@ public:
                                                          const NetObjectTextOptions& options,
                                                          StringBuilderBase& out) const noexcept;
 
+    // prefab을 다 읽기를 기다려 아직 만들지 못한 객체의 수다(NetObjectHost::Spawn의 NotReady). 모든
+    // 대기 객체를 훑으므로 진단에만 쓴다.
+    ROCKS_NETREPLICATION_API usize CountWaitingFor(const Guid& prefab) const noexcept;
+
     // 받은 상태를 모두 쓴다. NetServerReplication::DescribeState와 짝이다. 오류: out의 것.
     ROCKS_NETREPLICATION_API Result<void> DescribeState(StringBuilderBase& out) const noexcept;
 
 private:
+    friend class NetClientLevels;
+
     struct Part {
         NetStateRef ref{}; // 빠진 기본 subobject면 비어 있다
         uint32 serial = 0; // 실행 중에 더한 것의 번호. 기본은 0
@@ -276,12 +329,14 @@ private:
     enum class WaitReason : uint8 {
         None,
         Create, // 만들지 못했다
+        Asset,  // 만들 에셋을 읽는 중이다
+        Entity, // 같은 신원의 앞 객체가 아직 있다
         Write,  // 쓰지 못했다
         Place,  // 옮길 수 있는데 옮기지 못했다
         Parent, // 붙을 부모를 기다린다
         Cycle,  // 붙을 부모가 이쪽에서는 자기 아래에 있다
     };
-    static constexpr usize WaitReasonCount = 6;
+    static constexpr usize WaitReasonCount = 8;
 
     static constexpr bool IsParentWait(WaitReason reason) noexcept {
         return reason == WaitReason::Parent || reason == WaitReason::Cycle;
@@ -332,6 +387,10 @@ private:
         bool waitsForNext = false;
         // 끝이 이쪽에서 버린 객체다.
         bool discarded = false;
+        // 끝의 하나가 에셋을 읽는 중이다.
+        bool loading = false;
+        // 지나온 것 가운데 에셋을 가장 늦게까지 읽은 때다(Slot::loadedAtNs).
+        uint64 loadedAtNs = 0;
         NetObjectId last{}; // 마지막에 본 것이다
     };
 
@@ -357,6 +416,14 @@ private:
         bool starting = false; // 이번에 끝내기로 정했다(FinishQueued)
         // 만들거나 끝내지 못했다. 레코드는 상태에만 쌓는다.
         bool discarded = false;
+        // 버린 까닭이다. discarded일 때에만 본다.
+        ErrorCode discardError = ErrorCode::None;
+        // 만들 에셋을 읽는 중이다(NetObjectHost::Spawn의 NotReady).
+        bool waitingAsset = false;
+        // 같은 신원의 앞 객체가 없어지기를 기다린다(NetObjectHost::Spawn의 AlreadyExists).
+        bool waitingEntity = false;
+        // 에셋을 읽고 있던 마지막 시각이다. 이것을 기다리는 객체의 기한은 이때부터다(NoteWaits).
+        uint64 loadedAtNs = 0;
         // 합이 달랐고 전체 상태를 기다린다.
         bool mismatched = false;
         // 합이 달라 전체를 받았고, 그 뒤로 같다고 확인한 적이 없다.
@@ -370,6 +437,13 @@ private:
         bool kept = false;
         // ForceRelease가 놓는 중이다.
         bool forced = false;
+        // 레벨에 놓인 객체인데 이쪽에 이미 없다. 오는 레코드를 읽어서 버리려고 부분의 타입만
+        // 갖는다. 나머지는 없는 객체로 다룬다(FindSlot).
+        bool stale = false;
+        // 레벨에 놓인 객체면 그 레벨의 번호다(NetClientLevels).
+        uint32 level = 0;
+        // 이 메시지가 번호를 준 것이다(frame_). 한 번호를 두 번 주면 틀린 것이다.
+        uint32 claimedIn = 0;
         // 배치 부분의 번호다. 없으면 0이다.
         uint16 placement = 0;
         // 끝낸 객체이고, 받은 자리로 옮길 것이 남았다. 표시가 있으면 언제나 대기열에 있다.
@@ -399,6 +473,8 @@ private:
         WaitReason waitReason = WaitReason::None;
         bool waitTold = false;
         uint64 waitingSinceNs = 0;
+        // 기한을 세기 시작한 때다. 기다리는 대상이 에셋을 읽은 시간은 뺀다(IsWaitOverdue).
+        uint64 waitCountedFromNs = 0;
         // PlacementOf의 답과, 그것을 물은 때의 progress_다. Ready가 아니고 그 뒤로 바뀐 것이 없으면
         // 다시 묻지 않는다.
         NetPlacementAnswer answer{};
@@ -418,15 +494,15 @@ private:
         uint32 detachedIn = 0;
         // 아직 알리지 않은 것이다. 없으면 null이다.
         UniquePtr<NetFieldChanges> changes;
+        // 없으면 클래스로 만든다.
+        UniquePtr<NetKeptOrigin> origin;
     };
 
     // 바꾸는 함수가 도는 동안 쥔다. 겹치면 Fatal이다.
     class Working {
     public:
         explicit Working(NetClientReplication& owner) noexcept;
-        ~Working() {
-            owner_.working_ = false;
-        }
+        ~Working();
 
         Working(const Working&) = delete;
         Working& operator=(const Working&) = delete;
@@ -463,6 +539,14 @@ private:
     // 레코드에 실린 구성이다(NetStateWire.h의 structure).
     struct Structure;
 
+    // 출처가 없으면 빈 값이다.
+    static NetObjectOrigin OriginOf(const UniquePtr<NetKeptOrigin>& kept) noexcept {
+        return kept ? kept->Get() : NetObjectOrigin{};
+    }
+
+    // 이 부분들로 된 객체의 출처일 수 있는지다. schemas는 기본 부분의 것이다.
+    bool IsOriginSound(const NetObjectOrigin& origin, Span<const uint32> schemas) const noexcept;
+
     static constexpr uint32 PageSlots = 256;
     static constexpr uint32 EverySlot = 0xFFFF'FFFF;
 
@@ -496,6 +580,8 @@ private:
     NetValueContext ForComparing() const noexcept;
     // 빈 자리와 놓은 객체의 자리도 준다. 잡지 않은 자리면 null이다.
     const Slot* SlotAt(uint32 index) const noexcept;
+    // 버리는 번호면 그것이다. 아니면 null이다.
+    Slot* FindStale(uint32 index) noexcept;
     // 복제 중인 객체가 없으면 null이다.
     const Slot* FindSlot(uint32 index) const noexcept;
     Slot* FindSlot(uint32 index) noexcept;
@@ -515,8 +601,11 @@ private:
                             const NetValueContext& context) noexcept;
     Result<void> ReadCreate(NetBitReader& reader, uint32 index,
                             const NetValueContext& context) noexcept;
-    Result<void> ReadUpdate(NetBitReader& reader, uint32 index,
+    Result<void> ReadUpdate(NetBitReader& reader, uint32 index, Slot& slot,
                             const NetValueContext& context) noexcept;
+    // 이쪽에 없는 레벨 객체의 레코드다. 값은 버리고 구성과 토큰만 따라간다.
+    Result<void> ReadStale(NetBitReader& reader, uint32 index, Slot& slot, bool create,
+                           const NetValueContext& context) noexcept;
     Result<void> ReadStructure(NetBitReader& reader, uint32 baseParts,
                                Structure& structure) const noexcept;
     Result<void> ApplyStructure(NetBitReader& reader, uint32 index, Slot& slot,
@@ -533,6 +622,9 @@ private:
     Result<void> CloseRead(Result<void> read, const NetValueContext& context) noexcept;
     void Remove(uint32 index, Slot& slot, NetDestroyReason reason) noexcept;
     void Drop(uint32 index, Slot& slot) noexcept;
+    // 레벨에 놓인 객체를 그대로 두고 번호에서 푼다. keepTypes면 오는 레코드를 읽어서 버릴 수 있게
+    // 부분의 타입을 남긴다.
+    void Loosen(uint32 index, Slot& slot, bool keepTypes) noexcept;
     void RemovePart(uint32 index, Slot& slot, const Part& part, uint32 number) noexcept;
     void DropState(NetStateRef ref) noexcept;
     void ResetSlot(uint32 index, Slot& slot) noexcept;
@@ -547,6 +639,8 @@ private:
 
     // 읽은 것을 객체에 옮기고 알린다. reach가 All이 아니면 그 객체만 한다.
     void ApplyGroup(Reach reach, const NetValueContext& context) noexcept;
+    // 저장된 이름으로 찾은 객체가 달라졌으면 그것을 가리키는 필드를 다시 쓰게 한다.
+    void RefreshPlaced(const NetValueContext& context) noexcept;
     void TellRemovals() noexcept;
     void SpawnQueued(Reach reach, const NetValueContext& context) noexcept;
     void SpawnObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
@@ -582,6 +676,7 @@ private:
     void ReleaseUnapplied(const NetValueContext& context) noexcept;
     // 다 쓰지 못하고 놓는 객체를 세고 알린다.
     void ReportUnfinished(uint32 index, const Slot& slot, const NetValueContext& context) noexcept;
+    void ReportNotCreated(uint32 index, const Slot& slot, ErrorCode error) const noexcept;
     bool IsWaiting(const Slot& slot) const noexcept;
     // 만들기·쓰기·끝내기·옮기기 가운데 남은 것이 있는지다. 있으면 대기열에 남고, 놓지 않는다.
     bool HasWork(const Slot& slot) const noexcept;
@@ -591,7 +686,7 @@ private:
     static constexpr usize WholeObject = MaxSize;
     void AttachWriteGuard() noexcept;
     // 끝낸 부분이면 이쪽 코드의 쓰기를 보기 시작한다.
-    void WatchPart(const Part& part) noexcept;
+    void WatchPart(const Slot& slot, const Part& part) noexcept;
     void UnwatchState(NetStateRef ref) noexcept;
     void UnwatchParts(const Slot& slot) noexcept;
     void UnwatchAll() noexcept;
@@ -630,6 +725,8 @@ private:
     void TryHold(uint32 index, Slot& slot) noexcept;
     void MarkPlace(uint32 index, Slot& slot) noexcept;
     bool HasPlacement(const Slot& slot) const noexcept;
+    // 레벨에 놓인 객체는 첫 레코드가 올 때까지 배치를 받은 적이 없다.
+    bool HasReceivedPlace(const Slot& slot) const noexcept;
 
     // 배치 부분이다(NetClientReplicationPartPlace.cpp, 6.35절).
     bool IsPartPlace(const Slot& slot, usize number) const noexcept;
@@ -691,6 +788,8 @@ private:
     // 한다. 후보가 없으면 거짓이다.
     bool ChooseFromCycles(WaitFrom from) noexcept;
     WaitReason ReasonOf(uint32 index, Slot& slot) noexcept;
+    // 부모를 기다리는 객체의 기다림이, 에셋을 읽는 중인 객체에서 끝나는지다.
+    bool IsWaitOverdue(uint32 index, Slot& slot, uint64 nowNs) noexcept;
     // 이만큼 이어서 기다린 객체를 알리고, 떼어 낼 객체면 놓는다.
     static constexpr uint64 WaitLimitNs = 5'000'000'000;
     static constexpr uint32 WaitLimitSeconds = 5;
@@ -701,6 +800,8 @@ private:
     // 글이다(NetClientReplicationText.cpp).
     void DescribeWait(const Slot& slot, uint64 nowNs, StringBuilderBase& out) const noexcept;
     void DescribePart(const Slot& slot, usize number, StringBuilderBase& out) const noexcept;
+    // 레벨에 놓인 뒤 아직 아무 값도 오지 않았다.
+    bool IsAsPlaced(const Slot& slot) const noexcept;
 
     // 오래 기다린 객체를 놓는다(NetClientReplicationPlace.cpp).
 
@@ -754,6 +855,7 @@ private:
     ObjectAccessContext access_;
     NetObjectHost* host_;
     const NetSchemaTable* table_;
+    NetPlacedDirectory* placed_;
     NetStateStore store_;
     NetReferenceIndex uses_;
     // 지금 쓰는 필드의 대상이다.
@@ -805,6 +907,7 @@ private:
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;
     bool checksum_ = false;
+    bool verifyPlaced_ = false;
     bool logApply_ = false;
     // 불일치 목록이 찼다고 이미 알렸다.
     bool mismatchesFull_ = false;
@@ -817,6 +920,7 @@ private:
     bool typeMismatch_ = false;
     // 마지막 WritePart가 객체에 쓴 필드다(적용 기록).
     NetFieldMask wrote_{};
+    NetClientLevels levels_;
     // warnClientWrites이고 걸었을 때만 있다. 감시하는 객체는 언제나 상태가 있고 끝낸 것이다.
     UniquePtr<NetClientWriteGuard> writeGuard_;
 };

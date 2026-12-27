@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <NetReplication/NetObjectId.h>
+#include <NetReplication/NetObjectOrigin.h>
 #include <NetReplication/NetRole.h>
 #include <NetReplication/NetSchema.h>
 #include <Object/ObjectHandle.h>
@@ -22,6 +24,8 @@ struct NetSpawnRequest {
     bool owned = false;
     // Controlling이나 Observing이다.
     NetRole role = NetRole::Observing;
+    // 비지 않았으면 type이 아니라 이 prefab의 이 자리에서 만든다. 부르는 동안만 유효하다.
+    NetObjectOrigin origin{};
 };
 
 // 받은 객체가 게임에서 어디까지 왔는지다. 통지마다 바로 앞에서 묻는다.
@@ -91,6 +95,18 @@ struct NetPartsPlaced {
     bool failed = false;
 };
 
+// 레벨에 놓인 객체 하나다. 명단의 자리나 ID로 가리킨다.
+struct NetPlacedObject {
+    static constexpr uint32 NotInRoster = 0xFFFF'FFFF;
+
+    uint32 level = 0; // NetClientLevels::TryAdd가 준 번호다
+    uint32 member = NotInRoster;
+    Guid entity{}; // member가 NotInRoster일 때만 있다
+    // 권한 쪽에서 저장된 그대로다. Bind에만 있다. 그런 객체가 이쪽에서 저장된 것과 다르면 이쪽의
+    // 게임 코드가 바꾼 것이고, 권한 쪽은 아무것도 보내지 않는다.
+    bool asSaved = false;
+};
+
 // 받는 쪽에서 복제 객체를 만들고 없앤다(Docs/Design/GameNetworking 6.17·6.19절). 게임에서는
 // World가, 시험에서는 Registry가 한다. 부르는 동안 NetClientReplication의 바꾸는 함수를 부르지
 // 않는다. 읽는 함수는 불러도 된다.
@@ -104,6 +120,15 @@ public:
     // parts의 크기는 상대가 알린 수이고 같은 수를 채워야 한다. 아직 시작하지 않는다. 처음 상태를 쓴
     // 뒤 FinishSpawn이 온다. 실패하면 만든 것을 되돌린다. OutOfMemory나 Busy면 나중에
     // 다시 부르고(대개 다음 수신 단계), 다른 오류면 그 객체를 다시 시도하지 않는다.
+    //
+    // 출처의 에셋을 아직 읽는 중이면 NotReady다. 기한 없이 다시 부르고 오래 걸려도 알리지 않는다.
+    // 출처가 없는데 NotReady면 다른 오류와 같다. 그 에셋을 쓸 수 없으면 NotFound, 에셋은 읽었지만
+    // 만들지 못하면 DependencyFailed다. 둘은 객체마다 오류로 알리지 않으므로 구현이 에셋마다 한 번
+    // 알리고, 다른 실패에는 쓰지 않는다.
+    // 에셋은 있지만 권한 쪽의 것과 구조가 다르면 TypeMismatch다.
+    //
+    // 출처에 인스턴스가 있는데 그 신원을 받은 객체가 아직 쓰고 있으면 AlreadyExists다. 권한 쪽에는
+    // 이미 없는 것이므로 그 파괴가 올 때까지 다시 부른다. 인스턴스가 없으면 다른 오류와 같다.
     virtual Result<void> Spawn(const NetSpawnRequest& request,
                                Span<ObjectHandle> parts) noexcept = 0;
 
@@ -116,7 +141,8 @@ public:
     // 오며, 그때는 할 일이 없으므로 빈 결과로 성공한다.
     virtual Result<NetFinishResult> FinishSpawn(NetObjectId id, ObjectHandle root) noexcept = 0;
 
-    // FinishSpawn이 오지 않은 객체에도 올 수 있다. subobject도 함께 없앤다.
+    // FinishSpawn이 오지 않은 객체에도 올 수 있다. subobject도 함께 없앤다. 번호를 받기 전에 끝난
+    // 레벨의 객체면 id가 null이다(Detach도 그렇다).
     virtual void Destroy(NetObjectId id, ObjectHandle root, NetDestroyReason reason) noexcept = 0;
 
     // 권한 쪽이 실행 중에 더한 subobject를 만든다. 루트의 FinishSpawn 앞에 올 수도 있다. 오류의
@@ -137,6 +163,28 @@ public:
     // 이제 이 객체의 상태가 오지 않는다. 객체는 남기고 이쪽이 관리한다(UE TornOff). 마지막 값의
     // 통지가 끝난 뒤에 온다.
     virtual void Detach(NetObjectId id, ObjectHandle root) noexcept = 0;
+
+    // 아래 셋은 레벨에 놓인 객체에만 온다(NetClientReplication::Levels). 그 객체는 이쪽이 이미 갖고
+    // 있으므로 Spawn과 FinishSpawn이 오지 않는다. 그 뒤의 함수는 다른 객체와 같다.
+
+    // 레벨에 놓인 객체의 루트다. 이쪽에서 이미 없어졌거나 그런 레벨이 없으면 null이다.
+    virtual ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept = 0;
+
+    // 레벨에 놓인 객체를 번호에 잇고, 루트를 앞에, 기본 subobject를 권한 쪽 등록과 같은 순서로
+    // parts에 채운다. 이쪽에서 이미 없어진 subobject는 null로 둔다. 게임 코드를 부르지 않는다.
+    // 끊었던(Detach) 것이면 다시 받는 객체가 된다. 역할은 Observing이고 소유하지 않은 것으로 둔다.
+    // 다르면 SetRole이 온다. partsHash는 ID로 가리킬 때만 있다.
+    //
+    // 오류: 객체가 없으면 NotFound이고 번호만 버린다. 구성이 다르면 TypeMismatch이고 연결을 닫게
+    // 된다. 이미 다른 번호에 이어졌으면 AlreadyExists이고 상대의 위반이다. OutOfMemory나 Busy면
+    // 나중에 다시 부른다. 실패하면 아무것도 바꾸지 않는다.
+    virtual Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
+                              Span<ObjectHandle> parts) noexcept = 0;
+
+    // Bind한 객체를 그대로 두고 번호만 푼다. 레벨을 내렸거나, 권한 쪽이 그 레벨을 닫았거나, 받는
+    // 쪽을 비운 때다. 객체는 이미 없을 수 있다. 상태는 더 오지 않지만 여전히 권한 쪽의 것이다.
+    // 게임 코드를 부르지 않는다.
+    virtual void Unbind(NetObjectId id, ObjectHandle root) noexcept = 0;
 
     // 소유나 조종이 바뀌었다. 저장한 값만 바꾸고 게임 코드를 부르지 않는다. 처음 값은 Spawn에 있다.
     // FinishSpawn 앞에도 온다.
@@ -196,6 +244,11 @@ public:
     // 않았으면(PartPlacementOf) 지금 월드 자리에 두고 뗀다. 하나라도 뗐으면 참이다.
     virtual bool HoldParts(NetObjectId id, ObjectHandle root,
                            const NetFieldMask& parts) noexcept = 0;
+
+    // object의 field(FieldSchema::id)가 바뀐 것이 게임이 아니라 host가 레벨에 저장된 참조를 채운
+    // 것인지다. 한 번 답하면 잊는다. 그 통지를 받은 게임이 같은 필드를 다시 쓴 것은 게임의 쓰기다.
+    // 이쪽 코드의 쓰기를 알릴 때(NetClientReplicationDesc::warnClientWrites) 가린다.
+    virtual bool TakeSavedReference(ObjectHandle object, const Guid& field) noexcept = 0;
 
     // part는 root의 부분이거나 root다. 부분은 자기가 시작했는지로 답한다.
     virtual NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept = 0;

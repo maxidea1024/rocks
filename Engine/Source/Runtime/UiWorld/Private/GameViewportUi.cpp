@@ -547,8 +547,20 @@ Result<InputRoute> GameViewportUi::RouteInput(ObjectHandle player,
     return routed;
 }
 
+void GameViewportUi::ProcessTextInput(uint32 record) noexcept {
+    (void)app_.ProcessTextInput(record);
+    // 확정의 처리기가 UI focus를 바꿨을 수 있다.
+    SyncWindow();
+}
+
 Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
                                               const input::InputEvent& event) noexcept {
+    // IME 기록은 활성 문맥의 것이다. 키처럼 초점·월드 위젯·라우터를 거치면 글자를 잃는다.
+    if (event.type == input::InputEventType::TextInputMethod) {
+        ProcessTextInput(event.textInputRecord);
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
     const auto* entry = FindPlayer(player);
     if (entry == nullptr) {
         return Result<InputRoute>::Failure(ErrorCode::NotFound);

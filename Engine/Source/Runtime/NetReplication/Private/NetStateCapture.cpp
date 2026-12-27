@@ -145,9 +145,17 @@ void NetStateCapture::Discard(NetStateRef ref) noexcept {
 }
 
 void NetStateCapture::MarkUsers(ObjectHandle object) noexcept {
-    uses_.VisitUsers(NetReferenceTarget::KeyOf(object), [&](const NetReferenceUser& user) noexcept {
-        store_->MarkDirty(user.state, NetTypeSchema::FieldRange{.first = user.field, .count = 1});
-    });
+    uses_.VisitUsers(NetReferenceTarget::KeyOf(object),
+                     [&](const NetReferenceUser& user) noexcept { MarkUser(user); });
+}
+
+void NetStateCapture::MarkUser(const NetReferenceUser& user) noexcept {
+    store_->MarkDirty(user.state, NetTypeSchema::FieldRange{.first = user.field, .count = 1});
+}
+
+ObjectHandle NetStateCapture::TargetOf(uint64 target) const noexcept {
+    return ObjectHandle{registry_->HandleDomain(), static_cast<uint32>(target),
+                        static_cast<uint32>(target >> 32)};
 }
 
 Result<bool> NetStateCapture::QuantizeField(NetStateRef ref, const Object& object, usize field,

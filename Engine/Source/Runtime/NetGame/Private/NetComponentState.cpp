@@ -10,10 +10,10 @@ NetComponentState::NetComponentState(Allocator&) noexcept {
 
 NetComponentState::~NetComponentState() noexcept = default;
 
-void NetComponentState::SetTarget(ObjectHandle component, uint32 declaredIndex) noexcept {
+void NetComponentState::SetTarget(ObjectHandle component, uint32 number) noexcept {
     target = component;
-    declared = static_cast<uint16>(declaredIndex);
-    part = WeakObjectRef<Component>(declaredIndex == NotDeclared ? component : ObjectHandle{});
+    declared = static_cast<uint16>(number);
+    part = WeakObjectRef<Component>(number == NotDeclared ? component : ObjectHandle{});
     ROCKS_NET_DIRTY(declared);
     ROCKS_NET_DIRTY(part);
 }

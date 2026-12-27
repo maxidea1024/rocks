@@ -165,6 +165,7 @@ Result<void> NetSchemaBuilder::Fail(ErrorCode error, const char* reason) noexcep
 
 Result<void> NetSchemaBuilder::Build(const NetSchemaSource& source) noexcept {
     schema_.type_ = source.type;
+    numberedObjects_ = source.numberedObjects;
     if (auto named = schema_.name_.TryAssign(source.name); !named) {
         return named;
     }
@@ -442,6 +443,7 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
         return Result<void>::Success();
     case NetValueForm::Object:
         node.hasObjects = true;
+        node.numberedObjects = numberedObjects_;
         SetCell<NetObjectReference>(node, NetMaxReferenceBits);
         return Result<void>::Success();
     case NetValueForm::String:

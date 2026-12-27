@@ -2181,6 +2181,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         if (made) {
             made.Value()->SetAssetResolver(uiBrushes.Get());
             made.Value()->SetTextShaper(fonts ? fonts->Shaper() : SharedPtr<ui::TextShaper>{});
+            made.Value()->SetTextInputEnabled(!options.ignoreInput);
             made.Value()->RequireInventory(options.inventory);
             made.Value()->RequireConversation(options.conversation);
         }

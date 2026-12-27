@@ -6,6 +6,7 @@
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetBitWriter.h>
 #include <NetReplication/NetObjectReference.h>
+#include <NetReplication/NetPlacedDirectory.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -30,8 +31,11 @@ class NetReferenceCodec {
 public:
     virtual ~NetReferenceCodec() = default;
 
-    // 필드에 든 object를 가리킬 번호다. 상대가 볼 수 있는 객체가 아니면 null이다.
-    virtual NetObjectReference FindObject(ObjectHandle object) noexcept = 0;
+    // 필드에 든 object를 가리킬 값이다. 상대가 볼 수 있는 객체가 아니면 null이다. 번호가 없는
+    // 객체를 레벨에 저장된 이름으로 가리키는 것은 allowPlaced가 참일 때뿐이다. 오류: OutOfMemory.
+    // null로 쓰지 말고 다음에 다시 묻는다.
+    virtual Result<NetObjectReference> FindObject(ObjectHandle object,
+                                                  bool allowPlaced) noexcept = 0;
     // 번호가 가리키는 이쪽의 객체다. 아직 없거나 게임이 이미 없앴으면 null이다. expected(필드가
     // 받는 타입. 비면 아무 객체나)를 만족하지 않으면 TypeMismatch다. 다른 오류(Busy, OutOfMemory)는
     // 지금 알 수 없다는 뜻이다. null로 쓰지 말고 다음에 다시 묻는다.
@@ -43,7 +47,9 @@ public:
 
     virtual void WriteObject(NetBitWriter& writer,
                              const NetObjectReference& reference) noexcept = 0;
-    virtual NetObjectReference ReadObject(NetBitReader& reader) noexcept = 0;
+    virtual Result<NetObjectReference> ReadObject(NetBitReader& reader) noexcept = 0;
+    // 상태에 든 배치 참조의 이름이다. 두 쪽이 같다.
+    virtual NetPlacedName PlacedNameOf(const NetObjectReference& reference) noexcept = 0;
 
     // 보낼 수 있는 이름인지다. 아니면 그 이유다.
     virtual Result<void> CheckName(Name name) noexcept = 0;

@@ -354,6 +354,28 @@ public:
     //   const Guid entity = archetype.AddressEntity(address.instancePath.View(), address.node);
     Guid AddressEntity(Span<const Guid> path, const Guid& node) const noexcept;
 
+    // 노드 k가 속한 루트 Actor가 Roots()에서 몇 번째인지다. 루트 자신도 답한다. k는 NodeCount()
+    // 미만이어야 한다(계약 위반은 fatal).
+    uint32 NodeRoot(uint32 node) const noexcept;
+
+    // Roots()[root]가 가진 component의 노드 번호다. 노드 순서이고, 자리에 1을 더한 것이 배치
+    // 번호다(World::GetPlacedIndex). 클래스가 이제 선언하지 않는 subobject 노드는 들지 않는다.
+    // root는 Roots() 수 미만이어야 한다(계약 위반은 fatal).
+    //
+    // 사용 예:
+    //   const Span<const uint32> components = archetype.RootComponents(0);
+    //   for (usize index = 0; index < components.Size(); ++index) {
+    //       /* nodes[components[index]]의 배치 번호는 index + 1이다 */
+    //   }
+    Span<const uint32> RootComponents(uint32 root) const noexcept;
+
+    // 원형 구조의 해시다: 노드마다의 타입과 소유 노드, 루트 Actor의 차례. 값과 NodeGuid는 들지
+    // 않는다. 서버와 클라이언트의 prefab이 같은 모양인지 견준다(Docs/Design/GameNetworking 6.59절).
+    // 편집기 구성과 쿠킹한 구성은 노드가 달라 값도 다를 수 있다.
+    uint32 NetLayout() const noexcept {
+        return netLayout_;
+    }
+
     // Roots()[root]의 경로 번호다(앵커 합성이 쓴다 — P6-D5). root는 Roots() 수 미만이어야 한다.
     uint32 RootAnchorPath(uint32 root) const noexcept;
 
@@ -461,6 +483,12 @@ public:
     uint32 NextPathAliasTo(uint32 alias) const noexcept;
 
 private:
+    // NodeRoot, RootComponents, NetLayout을 채운다(PrefabArchetypeNet.cpp). table은 원형
+    // NodeTable이다. 오류: 노드의 Outer가 그 노드보다 뒤에 있음 InvalidArgument(Error 로그), 미등록
+    // 타입 NotFound, 할당 실패.
+    Result<void> BuildNetTables(Allocator& allocator, TypeRegistry& types,
+                                Span<const GraphNodeTableEntry> table) noexcept;
+
     // 정상 색인과 노드 별칭만 본다(FindNode의 한 바퀴).
     Result<uint32> FindNodeDirect(Span<const Guid> path, const Guid& node) const noexcept;
 
@@ -500,6 +528,12 @@ private:
     HashSet<Guid> pathAliasHeads_;
     usize pathAliasLongest_ = 0;
     Array<uint32> roots_;
+    // 노드마다 루트의 차례다(NodeRoot).
+    Array<uint32> nodeRoots_;
+    // 루트 순서로 이은 component 노드다. 루트 k의 것은 [rootComponentStarts_[k], 다음 값)이다.
+    Array<uint32> rootComponents_;
+    Array<uint32> rootComponentStarts_;
+    uint32 netLayout_ = 0;
     Array<PrefabArchetypeIssue> issues_;
     Array<PrefabLayeredNested> layered_;
     SharedPtr<const PrefabArchetype> layeredBase_;
