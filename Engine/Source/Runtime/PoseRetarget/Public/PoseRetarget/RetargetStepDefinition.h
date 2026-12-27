@@ -62,7 +62,8 @@ public:
     virtual Result<UniquePtr<RetargetStep>>
     CreateStep(RetargetStepCreateContext& context) const noexcept = 0;
 
-    // 잘못 적은 칸을 context에 알린다. 켜진 step만 부른다. 목표 step은 부르는 쪽이 따로 검사한다.
+    // 잘못 적은 칸을 context에 알린다. 꺼져 있고 매 프레임 켜질 수도 없는 step은 부르지 않는다.
+    // 목표 step은 부르는 쪽이 따로 검사한다.
     virtual void Validate(RetargetValidateContext& context) const noexcept = 0;
 
     // 사슬을 적는 칸을 모두 edit에 준다. 편집기가 목록을 채우고 사슬의 이름을 바꿀 때 부른다

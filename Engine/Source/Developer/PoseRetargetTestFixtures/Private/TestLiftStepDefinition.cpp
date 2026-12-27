@@ -29,7 +29,7 @@ struct LiftValues {
 class DrivenLift final : public RetargetDrivenSettings {
 public:
     DrivenLift(const LiftValues& values, Allocator& allocator) noexcept
-        : RetargetDrivenSettings(allocator), values_(values) {
+        : RetargetDrivenSettings(allocator), first_(values), values_(values) {
     }
 
     const LiftValues& Values() const noexcept {
@@ -65,11 +65,16 @@ protected:
                    : RetargetDrivenPlace{};
     }
 
+    void Restore() noexcept override {
+        values_ = first_;
+    }
+
     bool Prepare() noexcept override {
         return TestLiftRange::Validate(values_.range).IsOk();
     }
 
 private:
+    LiftValues first_;
     LiftValues values_;
 };
 

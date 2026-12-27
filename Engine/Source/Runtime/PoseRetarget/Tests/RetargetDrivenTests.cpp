@@ -1,19 +1,29 @@
 #include "RetargetProfileScene.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <IkRig/IkRig.generated.h>
 #include <Platform/PlatformMath.h>
+#include <Platform/Thread.h>
 #include <PoseRetarget/ChainRetargetStepDefinition.generated.h>
 #include <PoseRetarget/FilterBoneStepDefinition.generated.h>
+#include <PoseRetarget/FloorGoalStepDefinition.generated.h>
 #include <PoseRetarget/IkRetargetStepDefinition.generated.h>
+#include <PoseRetarget/OffsetGoalSettings.generated.h>
+#include <PoseRetarget/PelvisRetargetSettings.generated.h>
 #include <PoseRetarget/PelvisRetargetStepDefinition.generated.h>
 #include <PoseRetarget/PoseRetarget.generated.h>
 #include <PoseRetarget/PoseRetargetBuild.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
 #include <PoseRetarget/RetargetRunner.h>
 #include <PoseRetarget/RetargetStepDefinition.generated.h>
+#include <PoseRetarget/RetargetStepDrivers.h>
+#include <PoseRetarget/RetargetStepWork.h>
+#include <PoseRetarget/RootMotionStepDefinition.generated.h>
 #include <PoseRetarget/SpeedPlantGoalStepDefinition.generated.h>
+#include <PoseRetarget/StretchChainStepDefinition.generated.h>
 #include <PoseRetargetTestFixtures/TestLiftGoalStepDefinition.generated.h>
 #include <PoseRetargetTestFixtures/TestLiftGoalStepDefinition.h>
 #include <PoseRetargetTestFixtures/TestLiftStepDefinition.generated.h>
@@ -110,6 +120,43 @@ bool IsHeight(const Lifted& lifted, double height) noexcept {
 }
 
 constexpr float NotANumber = platform::PlatformMath::QuietNaN<float>();
+
+// 최소를 올리면 최대도 오르는 설정이다. 한 칸이 다른 칸을 바꾸므로 앞 프레임의 값이 남기 쉽다.
+class DrivenRange final : public RetargetDrivenSettings {
+public:
+    explicit DrivenRange(Allocator& allocator) noexcept : RetargetDrivenSettings(allocator) {
+    }
+
+    float minimum = 1.0f;
+    float maximum = 2.0f;
+
+protected:
+    RetargetDrivenPlace Find(Name chain, StringView field) noexcept override {
+        return chain == Name{} && field == "minimum" ? RetargetDrivenPlace::Of(minimum)
+                                                     : RetargetDrivenPlace{};
+    }
+
+    void Restore() noexcept override {
+        minimum = 1.0f;
+        maximum = 2.0f;
+    }
+
+    bool Prepare() noexcept override {
+        maximum = math::Max(maximum, minimum);
+        return minimum >= 0.0f;
+    }
+};
+
+// 높이를 올리면 옆으로도 옮기는 설정이다.
+bool PrepareOffset(OffsetGoalSettings& settings) noexcept {
+    settings.globalOffset.x = math::Max(settings.globalOffset.x, settings.globalOffset.z);
+    return true;
+}
+
+bool PreparePelvisOffset(PelvisRetargetSettings& settings) noexcept {
+    settings.globalOffset.x = math::Max(settings.globalOffset.x, settings.globalOffset.z);
+    return settings.globalOffset.z >= 0.0f;
+}
 
 } // namespace retarget_driven_tests_file
 
@@ -413,10 +460,14 @@ TEST(RetargetDriven_KeepsTheMemoryAtZeroAlpha) {
         StringView chain;
         StringView field;
         bool keeps;
+        // 세기가 0인 동안 기억이 보는 자세도 바뀐다. 기억이 남는지만 본다.
+        bool changesInput = false;
     } cases[] = {
-        {"Filter", "", "settings.alpha", true}, {"Plant", "", "settings.alpha", true},
-        {"Plant", "leg_l", "alpha", true},      {"Filter", "", "isEnabled", false},
-        {"Plant", "", "isEnabled", false},
+        {"Filter", "", "settings.alpha", true},  {"Plant", "", "settings.alpha", true},
+        {"Plant", "leg_l", "alpha", true},       {"Filter", "", "isEnabled", false},
+        {"Plant", "", "isEnabled", false},       {"Floor", "", "settings.alpha", true, true},
+        {"Floor", "leg_r", "alpha", true, true}, {"Floor", "leg_r", "toeAlpha", true},
+        {"Floor", "leg_r", "isEnabled", false},  {"Floor", "", "isEnabled", false},
     };
     constexpr uint32 OffStart = 3;
     constexpr uint32 OffEnd = 6;
@@ -429,7 +480,15 @@ TEST(RetargetDriven_KeepsTheMemoryAtZeroAlpha) {
         // 기억이 있는 step은 하나만 켠다.
         steps.filter->isEnabled = one.step == "Filter";
         steps.plant->isEnabled = one.step == "Plant";
-        steps.floor->isEnabled = false;
+        steps.floor->isEnabled = one.step == "Floor";
+        // 리타깃 pose에서 발가락 끝이 바닥 아래라 늘 굽힌다.
+        for (FloorToeSettings& toe : steps.floor->settings.toes) {
+            toe.vertical = -5.0f;
+        }
+
+        // 뒤의 줄은 앞의 줄이 굽힌 발가락을 본다. 하나만 남긴다.
+        REQUIRE(steps.floor->settings.toes.TryRemoveAt(1, 1));
+
         // 프레임마다 자세가 크게 바뀌어도 발이 풀리지 않게 한다.
         steps.plant->settings.unplantDistance = 1000.0f;
         steps.plant->settings.unplantAngle = 180.0f;
@@ -472,7 +531,7 @@ TEST(RetargetDriven_KeepsTheMemoryAtZeroAlpha) {
             run(faded, isOff ? 0.0f : 1.0f, 1);
             if (frame >= OffEnd) {
                 run(fresh, 1.0f, 2);
-                CHECK(SamePoses(poses[0], poses[1]) == one.keeps);
+                CHECK(one.changesInput || SamePoses(poses[0], poses[1]) == one.keeps);
                 CHECK(SamePoses(poses[1], poses[2]) != one.keeps);
             } else {
                 CHECK(SamePoses(poses[0], poses[1]) != isOff);
@@ -481,6 +540,352 @@ TEST(RetargetDriven_KeepsTheMemoryAtZeroAlpha) {
 
         CHECK(scene.ready);
     }
+}
+
+// 앞 프레임에 범위를 맞추며 바뀐 다른 칸이 남지 않는다.
+TEST(RetargetDriven_RestoresTheFieldsThatOthersChanged) {
+    LiftScene scene;
+    REQUIRE(scene.ready);
+    using Copy = RetargetDrivenCopy<PelvisRetargetSettings, OffsetGoalSettings>;
+    Array<RetargetDrivenField> fields(scene.env.allocator);
+    Array<RetargetDrivenField> rangeFields(scene.env.allocator);
+    const Name chains[] = {Name{}, scene.Intern("leg_l")};
+    for (const Name chain : chains) {
+        RetargetDrivenField field(scene.env.allocator);
+        field.chain = chain;
+        REQUIRE(
+            field.field.TryAssign(chain == Name{} ? "settings.globalOffset.z" : "globalOffset.z"));
+        field.source.curve = scene.Intern("lift");
+        REQUIRE(fields.TryPushBack(Move(field)));
+    }
+
+    RetargetDrivenField field(scene.env.allocator);
+    REQUIRE(field.field.TryAssign("minimum"));
+    field.source.curve = scene.Intern("lift");
+    REQUIRE(rangeFields.TryPushBack(Move(field)));
+    DrivenRange range(scene.env.allocator);
+    REQUIRE(range.Connect(rangeFields.View()));
+    Array<OffsetGoalSettings> rows(scene.env.allocator);
+    REQUIRE(rows.TryResize(1));
+    rows[0].chain = chains[1];
+    rows[0].globalOffset = Vec3(2, 0, 1);
+    PelvisRetargetSettings step;
+    step.globalOffset = Vec3(3, 0, 1);
+    auto made = Copy::Make(step, PreparePelvisOffset, rows, PrepareOffset, scene.env.allocator);
+    REQUIRE(made);
+    REQUIRE(made.Value()->Connect(fields.View()));
+    RetargetDrivenSettings& driven = *made.Value();
+    RetargetStepWork work;
+    work.SetDrivenSettings(Move(made.Value()));
+    const struct {
+        // 음수면 쓸 수 없는 설정이라 모두 처음 값이다.
+        float given;
+        float height;
+        bool isGiven = true;
+    } frames[] = {{9, 9}, {4, 4}, {0, 1, false}, {9, 9}, {-3, 1}, {2.5f, 2.5f}, {0, 0}};
+    for (const auto& frame : frames) {
+        const RetargetCurve curve = scene.Curve("lift", frame.given);
+        const Span<const RetargetCurve> curves = {&curve, frame.isGiven ? 1u : 0u};
+        Name missing;
+        range.Update(curves, {}, missing);
+        driven.Update(curves, {}, missing);
+        CHECK(range.minimum == frame.height);
+        CHECK(range.maximum == math::Max(2.0f, frame.height));
+        CHECK(Copy::StepOf(work, step).globalOffset ==
+              Vec3(math::Max(3.0f, frame.height), 0, frame.height));
+        CHECK(Copy::RowOf(work, 0, rows[0]).globalOffset ==
+              Vec3(math::Max(2.0f, frame.height), 0, frame.height));
+    }
+
+    CHECK(scene.ready);
+}
+
+// 벡터, 회전, 구조체의 경로로 물으면 그 안의 칸을 모두 본다. 이름의 앞만 같은 칸은 아니다.
+TEST(RetargetDriven_FindsFieldsInsideAField) {
+    SystemAllocator memory;
+    RetargetStepDrivers drivers(memory);
+    RetargetProfileScene scene;
+    const Name leg = scene.Intern("leg_l");
+    const struct {
+        Name chain;
+        StringView field;
+    } listed[] = {{Name{}, "settings.offset.x"}, {leg, "alphaScale"}};
+    for (const auto& one : listed) {
+        RetargetDrivenField field(memory);
+        field.chain = one.chain;
+        REQUIRE(field.field.TryAssign(one.field));
+        REQUIRE(drivers.fields.TryPushBack(Move(field)));
+    }
+
+    CHECK(drivers.HasField({}, "settings.offset.x"));
+    CHECK(drivers.HasField({}, "settings.offset"));
+    CHECK(drivers.HasField({}, "settings"));
+    CHECK(!drivers.HasField({}, "settings.offset.y"));
+    CHECK(!drivers.HasField({}, "settings.off"));
+    CHECK(!drivers.HasField({}, "Settings.offset"));
+    CHECK(!drivers.HasField({}, "alphaScale"));
+    CHECK(drivers.HasField(leg, "alphaScale"));
+    CHECK(!drivers.HasField(leg, "alpha"));
+    CHECK(!drivers.HasField(leg, "settings.offset"));
+    CHECK(drivers.HasRow(leg));
+    CHECK(!drivers.HasRow({}));
+}
+
+// 종류가 쓰지 않는 칸은 보지 않는다.
+TEST(RetargetDriven_LooksOnlyAtTheComponentsOfTheKind) {
+    constexpr double Broken = static_cast<double>(NotANumber);
+    const struct {
+        Kind kind;
+        usize count;
+    } kinds[] = {{Kind::Number, 1}, {Kind::Bool, 1}, {Kind::Vector, 3}, {Kind::Rotation, 4}};
+    for (const auto& one : kinds) {
+        for (usize index = 0; index < RetargetGameValue::MaxComponents; ++index) {
+            RetargetGameValue value{{}, one.kind, {1, 1, 1, 1}};
+            CHECK(value.IsUsable());
+            value.components[index] = Broken;
+            CHECK(value.IsUsable() == (index >= one.count));
+        }
+    }
+
+    CHECK(!RetargetGameValue::Rotation({}, Quatd(0, 0, 0, 0)).IsUsable());
+    CHECK(RetargetGameValue::Vector({}, Vec3d::Zero()).IsUsable());
+}
+
+// 이은 값으로 끈 step은 LOD로 쉬는 것과 같다. 골반을 꺼도 전체 비율은 남는다.
+TEST(RetargetDriven_TurningOffIsTheSameAsLodRest) {
+    constexpr StringView Steps[] = {"Pelvis", "Chains", "Stretch",  "Pole",   "IK",    "Pin",
+                                    "Copy",   "Filter", "Additive", "Root",   "Goal",  "Blend",
+                                    "Offset", "Scale",  "Weapon",   "Stride", "Plant", "Floor"};
+    for (const StringView step : Steps) {
+        RetargetProfileScene scene;
+        const All steps(scene);
+        REQUIRE(steps.ready);
+        scene.NameSteps(steps);
+        // 전체 비율을 쓰는 사슬이다.
+        RetargetChainSettings& spine = steps.chains->settings.chains[0];
+        spine.translationMode = RetargetTranslationMode::GloballyScaled;
+        spine.translationAlpha = 1.0f;
+        scene.Drive(scene.AddProfile("Driven"), step, "", "isEnabled", "on", "");
+        scene.Override(scene.AddProfile("Rests"), step, "", "lodLimit", "0");
+        REQUIRE(scene.ready);
+        const Bound driven = scene.BindTo(scene.BuildWith({"Driven"}));
+        const Bound rests = scene.BindTo(scene.BuildWith({"Rests"}));
+        REQUIRE(driven.Get() != nullptr && rests.Get() != nullptr);
+        const RetargetCurve curves[] = {{scene.Intern("on"), 0.0f}, {scene.Intern("on"), 1.0f}};
+        RetargetProfileScene::Frame off[4];
+        RetargetProfileScene::Frame rested[4];
+        for (usize index = 0; index < 4; ++index) {
+            const bool isOff = index == 1 || index == 2;
+            off[index] = {driven, {&curves[isOff ? 0 : 1], 1}, {}, 0};
+            rested[index] = {rests, {}, {}, isOff ? 1u : 0u};
+        }
+
+        CHECK(SamePoses(scene.PlayFrames(off), scene.PlayFrames(rested)));
+        CHECK(scene.ready);
+    }
+}
+
+// 짝이 없는 사슬도 원본에 맞추지 않는 프레임에는 늘인다. 맞추는 프레임에는 글자로 적은 것과 같이
+// 줄 전체가 쉰다.
+TEST(RetargetDriven_StretchesUnmappedChains) {
+    RetargetProfileScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    Array<RetargetChainMap>& map = scene.Retarget().chainMap;
+    for (usize index = map.Size(); index > 0; --index) {
+        if (map[index - 1].targetChain == scene.Intern("spine")) {
+            REQUIRE(map.TryRemoveAt(index - 1, 1));
+        }
+    }
+
+    steps.stretch->settings.chains[0].chain = scene.Intern("spine");
+    steps.stretch->settings.chains[0].matchSourceLength = 0.0f;
+    steps.stretch->settings.chains[0].lengthScale = 1.5f;
+    scene.Override(scene.AddProfile("Matched"), "Stretch", "spine", "matchSourceLength", "0.5");
+    scene.Drive(scene.AddProfile("Driven"), "Stretch", "spine", "matchSourceLength", "match", "");
+    REQUIRE(scene.ready);
+    const auto unmapped = [&](StringView profile) noexcept {
+        const Bound bound = scene.BindTo(scene.BuildWith({profile}, false));
+        usize count = 0;
+        for (const RetargetBindIssue& issue : bound->Issues()) {
+            count +=
+                issue.kind == RetargetBindIssue::Kind::UnmappedChain && issue.step == All::Stretch
+                    ? 1u
+                    : 0u;
+        }
+
+        return count;
+    };
+    CHECK(unmapped("Matched") == 1);
+    CHECK(unmapped("Driven") == 1);
+    const RetargetCurve none{scene.Intern("match"), 0.0f};
+    const RetargetCurve half{scene.Intern("match"), 0.5f};
+    const auto driven = scene.BuildWith({"Driven"}, false);
+    const Array<Transform3f> scaled = scene.Play(scene.BuildWith({}, false));
+    const Array<Transform3f> matched = scene.Play(scene.BuildWith({"Matched"}, false));
+    CHECK(!SamePoses(scaled, matched));
+    CHECK(SamePoses(scaled, scene.Play(driven, {&none, 1})));
+    CHECK(SamePoses(matched, scene.Play(driven, {&half, 1})));
+    CHECK(SamePoses(scaled, scene.Play(driven)));
+    CHECK(scene.ready);
+}
+
+// 연결 하나를 함께 쓰는 두 캐릭터를 두 스레드에서 돌려도, 따로 돌린 것과 같다.
+TEST(RetargetDriven_SharesTheBindingBetweenThreads) {
+    constexpr usize FrameCount = 64;
+    constexpr usize ThreadCount = 2;
+    RetargetProfileScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    const uint32 profile = scene.AddProfile("Driven");
+    scene.Drive(profile, "Pelvis", "", "settings.globalOffset.x", "value", "");
+    scene.Drive(profile, "Offset", "leg_r", "globalOffset.z", "value", "");
+    scene.Drive(profile, "Filter", "", "isEnabled", "value", "");
+    REQUIRE(scene.ready);
+    const Bound bound = scene.BindTo(scene.BuildWith({"Driven"}));
+    REQUIRE(bound.Get() != nullptr);
+    RandomStream random(52);
+    PoseBody(scene.body.source, random, 0.4, 10.0);
+    const Array<Transform3f> component = scene.body.source.PoseComponent();
+    const usize bones = scene.body.target.Count();
+
+    struct Character {
+        explicit Character(Allocator& allocator) noexcept : runner(allocator), poses(allocator) {
+        }
+
+        static void Entry(void* context) noexcept {
+            static_cast<Character*>(context)->Play();
+        }
+
+        void Play() noexcept {
+            const usize count = poses.Size() / FrameCount;
+            for (usize frame = 0; frame < FrameCount; ++frame) {
+                const RetargetCurve curve{name, scale * static_cast<float>(frame % 5)};
+                RetargetInput input;
+                input.source = source;
+                input.deltaSeconds = 1.0 / 30.0;
+                input.curves = {&curve, 1};
+                isGood = runner.Run(input, poses.View().Slice(frame * count, count)).rejectedStep ==
+                             RetargetResult::None &&
+                         isGood;
+            }
+        }
+
+        RetargetRunner runner;
+        Array<Transform3f> poses;
+        Span<const Transform3f> source;
+        Name name;
+        float scale = 0.0f;
+        bool isGood = true;
+    };
+
+    Character together[ThreadCount] = {Character(scene.env.allocator),
+                                       Character(scene.env.allocator)};
+    Character alone[ThreadCount] = {Character(scene.env.allocator), Character(scene.env.allocator)};
+    platform::Thread threads[ThreadCount];
+    for (usize index = 0; index < ThreadCount; ++index) {
+        for (Character* const character : {&together[index], &alone[index]}) {
+            REQUIRE(character->runner.Bind(bound));
+            REQUIRE(character->poses.TryResize(bones * FrameCount));
+            character->source = component.View();
+            character->name = scene.Intern("value");
+            character->scale = index == 0 ? 1.0f : 3.0f;
+        }
+
+        alone[index].Play();
+    }
+
+    for (usize index = 0; index < ThreadCount; ++index) {
+        REQUIRE(threads[index].Start(&Character::Entry, &together[index]) ==
+                platform::ThreadStatus::Success);
+    }
+
+    for (platform::Thread& thread : threads) {
+        REQUIRE(thread.Join() == platform::ThreadStatus::Success);
+    }
+
+    for (usize index = 0; index < ThreadCount; ++index) {
+        CHECK(together[index].isGood && alone[index].isGood);
+        CHECK(SamePoses(together[index].poses, alone[index].poses));
+    }
+
+    CHECK(!SamePoses(together[0].poses, together[1].poses));
+    CHECK(scene.ready);
+}
+
+// 모든 step의 사본을 만들다 메모리가 모자라도 알린다. 돌리는 동안에는 할당하지 않는다.
+TEST(RetargetDriven_CopiesEveryStepWithoutLeaks) {
+    const struct {
+        StringView step;
+        StringView chain;
+        StringView field;
+    } fields[] = {
+        {"Pelvis", "", "settings.rotationAlpha"},
+        {"Chains", "spine", "rotationAlpha"},
+        {"Stretch", "spine", "lengthScale"},
+        {"Pole", "arm_l", "alpha"},
+        {"IK", "arm_r", "positionAlpha"},
+        {"Pin", "", "settings.globalOffset.x"},
+        {"Filter", "", "settings.alpha"},
+        {"Additive", "", "settings.alpha"},
+        {"Root", "", "settings.globalOffset.x"},
+        {"Goal", "arm_l", "blendToSource"},
+        {"Blend", "arm_l", "blendToSource"},
+        {"Offset", "leg_r", "alpha"},
+        {"Scale", "leg_l", "scaleVertical"},
+        {"Weapon", "", "settings.alpha"},
+        {"Stride", "", "settings.alpha"},
+        {"Plant", "leg_l", "alpha"},
+        {"Floor", "leg_r", "alpha"},
+    };
+    RetargetProfileScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    const uint32 profile = scene.AddProfile("Driven");
+    for (const auto& one : fields) {
+        scene.Drive(profile, one.step, one.chain, one.field, "value", "");
+    }
+
+    REQUIRE(scene.ready);
+    CHECK(scene.Issues().IsEmpty());
+    const Bound bound = scene.BindTo(scene.BuildWith({"Driven"}));
+    REQUIRE(bound.Get() != nullptr);
+    test::NFailAllocator failing(scene.env.allocator);
+    {
+        RetargetRunner counted(failing);
+        REQUIRE(counted.Bind(bound));
+    }
+
+    const uint64 attempts = failing.Attempts();
+    for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        RetargetRunner runner(failing);
+        auto done = runner.Bind(bound);
+        CHECK(!done && done.Error() == ErrorCode::OutOfMemory);
+    }
+
+    failing.DisableFailure();
+    RetargetRunner runner(failing);
+    REQUIRE(runner.Bind(bound));
+    Array<Transform3f> local(scene.env.allocator);
+    REQUIRE(local.TryResize(scene.body.target.Count()));
+    const Array<Transform3f> component = scene.body.source.PoseComponent();
+    const RetargetCurve curve{scene.Intern("value"), 0.5f};
+    RetargetInput input;
+    input.source = component.View();
+    input.deltaSeconds = 1.0 / 30.0;
+    failing.FailFromAttempt(1);
+    for (const usize count : {usize{1}, usize{0}}) {
+        input.curves = {&curve, count};
+        CHECK(runner.Run(input, local.View()).rejectedStep == RetargetResult::None);
+    }
+
+    CHECK(failing.Attempts() == 0);
+    failing.DisableFailure();
+    CHECK(scene.ready);
 }
 
 // 메모리가 모자라면 앞의 연결이 남는다. 돌리는 동안에는 할당하지 않는다.

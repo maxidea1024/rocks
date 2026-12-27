@@ -94,45 +94,51 @@ void RetargetProfileScene::NameSteps(const AllRetargetSteps& steps) noexcept {
 Array<Transform3f> RetargetProfileScene::Play(const SharedPtr<const RetargetTemplate>& made,
                                               Span<const RetargetCurve> curves,
                                               Span<const RetargetGameValue> gameValues) noexcept {
-    constexpr uint32 FrameCount = 6;
+    constexpr usize FrameCount = 6;
+    Frame listed[FrameCount];
+    listed[0] = {made.Get() != nullptr ? BindTo(made) : SharedPtr<const RetargetBinding>(), curves,
+                 gameValues, 0};
+    for (Frame& frame : listed) {
+        frame = listed[0];
+    }
+
+    return PlayFrames(listed);
+}
+
+Array<Transform3f> RetargetProfileScene::PlayFrames(Span<const Frame> listed) noexcept {
+    constexpr usize MaxCurves = 5;
     Array<Transform3f> frames(env.allocator);
-    const auto binding = made.Get() != nullptr ? BindTo(made) : SharedPtr<const RetargetBinding>();
     RetargetRunner runner(env.allocator);
     const usize bones = body.target.Count();
-    if (binding.Get() == nullptr || !runner.Bind(binding) ||
-        !frames.TryResize(bones * FrameCount)) {
-        ready = false;
-        return Array<Transform3f>(env.allocator);
-    }
-
+    ready = ready && frames.TryResize(bones * listed.Size()).IsOk();
     RandomStream random(77);
-    constexpr usize MaxCurves = 5;
-    RetargetCurve given[MaxCurves] = {{Intern("speed_l"), 0.0f}};
-    if (curves.Size() >= MaxCurves) {
-        ready = false;
-        return Array<Transform3f>(env.allocator);
-    }
+    for (usize index = 0; ready && index < listed.Size(); ++index) {
+        const Frame& frame = listed[index];
+        ready = frame.binding.Get() != nullptr && frame.curves.Size() < MaxCurves &&
+                runner.SwitchProfiles(frame.binding).IsOk();
+        if (!ready) {
+            break;
+        }
 
-    for (usize index = 0; index < curves.Size(); ++index) {
-        given[index + 1] = curves[index];
-    }
+        RetargetCurve given[MaxCurves] = {{Intern("speed_l"), index % 4 < 2 ? 0.0f : 100.0f}};
+        for (usize curve = 0; curve < frame.curves.Size(); ++curve) {
+            given[curve + 1] = frame.curves[curve];
+        }
 
-    for (uint32 frame = 0; frame < FrameCount; ++frame) {
         body.source.ResetPose();
         PoseBody(body.source, random, 0.4, 10.0);
         const Array<Transform3f> component = body.source.PoseComponent();
-        given[0].value = frame % 4 < 2 ? 0.0f : 100.0f;
         RetargetInput input;
         input.source = component.View();
         input.deltaSeconds = 1.0 / 30.0;
-        input.curves = {given, curves.Size() + 1};
-        input.gameValues = gameValues;
-        ready =
-            ready && runner.Run(input, frames.View().Slice(frame * bones, bones)).rejectedStep ==
-                         RetargetResult::None;
+        input.curves = {given, frame.curves.Size() + 1};
+        input.gameValues = frame.gameValues;
+        input.lod = frame.lod;
+        ready = runner.Run(input, frames.View().Slice(index * bones, bones)).rejectedStep ==
+                RetargetResult::None;
     }
 
-    return frames;
+    return ready ? Move(frames) : Array<Transform3f>(env.allocator);
 }
 
 bool SamePoses(const Array<Transform3f>& left, const Array<Transform3f>& right) noexcept {

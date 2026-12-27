@@ -13,7 +13,7 @@ namespace {
 class DrivenHeight final : public RetargetDrivenSettings {
 public:
     DrivenHeight(float height, Allocator& allocator) noexcept
-        : RetargetDrivenSettings(allocator), height_(height) {
+        : RetargetDrivenSettings(allocator), first_(height), height_(height) {
     }
 
     float Height() const noexcept {
@@ -26,11 +26,16 @@ protected:
                                                     : RetargetDrivenPlace{};
     }
 
+    void Restore() noexcept override {
+        height_ = first_;
+    }
+
     bool Prepare() noexcept override {
         return true;
     }
 
 private:
+    float first_;
     float height_;
 };
 

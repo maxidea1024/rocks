@@ -2,8 +2,10 @@
 
 #include <Base/TypeTraits.h>
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Meta/GeneratedType.h>
 
@@ -40,6 +42,7 @@ struct ROCKS_POSERETARGET_API RetargetDrivenPlace {
     double Read() const noexcept;
 
     // 0.5보다 큰 값은 참이고, 정수는 반올림한다. 칸에 들어가지 않는 값이면 쓰지 않고 거짓을 준다.
+    // Read가 준 값은 언제나 들어간다.
     bool Write(double value) const noexcept;
 
     Kind kind = Kind::None;
@@ -90,6 +93,39 @@ struct DrivenPlaceVisitor {
     }
 };
 
+// 안에 든 칸을 모두 담는다.
+struct DrivenPlaceCollector {
+    Array<RetargetDrivenPlace>& places;
+    // 메모리가 모자라 담지 못한 것이 있다.
+    bool isOutOfMemory = false;
+
+    template <class Value>
+    void Field(StringView name, const Value& value) noexcept {
+        (void)name;
+        // DrivenPlaceVisitor와 같다.
+        Value& field = const_cast<Value&>(value);
+        if constexpr (IsSameV<Value, bool> || IsSameV<Value, int32> || IsSameV<Value, float> ||
+                      IsSameV<Value, double>) {
+            Add(RetargetDrivenPlace::Of(field));
+        } else if constexpr (IsSameV<Value, Vec3> || IsSameV<Value, Vec3d>) {
+            Add(RetargetDrivenPlace::Of(field.x));
+            Add(RetargetDrivenPlace::Of(field.y));
+            Add(RetargetDrivenPlace::Of(field.z));
+        } else if constexpr (IsSameV<Value, Quatd>) {
+            Add(RetargetDrivenPlace::Of(field.x));
+            Add(RetargetDrivenPlace::Of(field.y));
+            Add(RetargetDrivenPlace::Of(field.z));
+            Add(RetargetDrivenPlace::Of(field.w));
+        } else if constexpr (ReflectedDeclarationV<Value>) {
+            GeneratedType<Value>::VisitFields(field, *this);
+        }
+    }
+
+    void Add(RetargetDrivenPlace place) noexcept {
+        isOutOfMemory = isOutOfMemory || !places.TryPushBack(place);
+    }
+};
+
 } // namespace retarget_detail
 
 // settings에서 path의 칸이 놓인 곳이다. 예: alpha, localOffset.z. 목록의 항목에는 닿지 않는다.
@@ -102,6 +138,16 @@ RetargetDrivenPlace FindRetargetDrivenPlace(Settings& settings, StringView path)
     retarget_detail::DrivenPlaceVisitor visitor{head, rest, {}};
     GeneratedType<Settings>::VisitFields(settings, visitor);
     return visitor.found;
+}
+
+// FindRetargetDrivenPlace가 찾을 수 있는 칸을 모두 places에 더한다. 오류: OutOfMemory.
+template <class Settings>
+Result<void> CollectRetargetDrivenPlaces(Settings& settings,
+                                         Array<RetargetDrivenPlace>& places) noexcept {
+    retarget_detail::DrivenPlaceCollector collector{places};
+    GeneratedType<Settings>::VisitFields(settings, collector);
+    return collector.isOutOfMemory ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                                   : Result<void>::Success();
 }
 
 } // namespace rocks

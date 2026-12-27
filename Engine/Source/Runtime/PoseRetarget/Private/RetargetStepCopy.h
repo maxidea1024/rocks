@@ -106,8 +106,9 @@ private:
     Result<bool> IsDrivable(const Place& place, const reflection_text::TextPath& found) noexcept;
     Result<void> AddDrivers(const RetargetOverride& change, const Place& place,
                             RetargetGameValueKind kind) noexcept;
-    // 앞에서 이은 것을 지운다. component는 place의 칸 뒤에 붙는 성분이다. 예: .x.
-    Result<void> RemoveDriver(const Place& place, StringView component) noexcept;
+    // 앞에서 이 칸에 이은 것을 지운다. 벡터는 성분마다 지운다. 회전은 한 값이라, 한 성분만 다시
+    // 적어도 모두 지운다.
+    Result<void> RemoveDrivers(const Place& place) noexcept;
     // index번째 줄의 사슬이다. 없는 줄이면 비어 있다.
     Result<Optional<Name>> RowChain(usize index) noexcept;
     // 줄의 수다. 사슬의 목록이 없는 step이면 0이다.

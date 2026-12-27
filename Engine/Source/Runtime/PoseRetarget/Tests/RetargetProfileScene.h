@@ -9,6 +9,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
+#include <PoseRetarget/RetargetBinding.h>
 #include <PoseRetarget/RetargetBuildOptions.h>
 #include <PoseRetarget/RetargetCurve.h>
 #include <PoseRetarget/RetargetGameValue.h>
@@ -65,6 +66,17 @@ public:
     Array<Transform3f> Play(const SharedPtr<const RetargetTemplate>& made,
                             Span<const RetargetCurve> curves = {},
                             Span<const RetargetGameValue> gameValues = {}) noexcept;
+
+    // 한 프레임에 쓸 연결과 값이다.
+    struct Frame {
+        SharedPtr<const RetargetBinding> binding;
+        Span<const RetargetCurve> curves = {};
+        Span<const RetargetGameValue> gameValues = {};
+        uint32 lod = 0;
+    };
+
+    // Play와 같은 pose로 listed의 프레임을 차례로 돌린다. 연결은 SwitchProfiles로 바꾼다.
+    Array<Transform3f> PlayFrames(Span<const Frame> listed) noexcept;
 };
 
 // 모든 본의 값이 bit까지 같은지다. 비어 있으면 거짓이다.

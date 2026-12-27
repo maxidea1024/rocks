@@ -34,7 +34,7 @@ bool RetargetDrivenPlace::Write(double value) const noexcept {
         return math::TryRoundToInt32(value, *static_cast<int32*>(address));
     case Kind::Float32: {
         const double largest = static_cast<double>(NumericLimits<float>::Max());
-        if (!(value >= -largest && value <= largest)) {
+        if (math::IsFinite(value) && math::Abs(value) > largest) {
             return false;
         }
 

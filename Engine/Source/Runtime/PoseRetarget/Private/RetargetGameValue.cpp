@@ -3,6 +3,24 @@
 
 namespace rocks {
 
+namespace {
+
+usize ComponentCount(RetargetGameValueKind kind) noexcept {
+    switch (kind) {
+    case RetargetGameValueKind::Vector:
+        return 3;
+    case RetargetGameValueKind::Rotation:
+        return RetargetGameValue::MaxComponents;
+    case RetargetGameValueKind::Number:
+    case RetargetGameValueKind::Bool:
+        break;
+    }
+
+    return 1;
+}
+
+} // namespace
+
 RetargetGameValue RetargetGameValue::Number(Name name, double value) noexcept {
     return {name, RetargetGameValueKind::Number, {value}};
 }
@@ -20,8 +38,8 @@ RetargetGameValue RetargetGameValue::Rotation(Name name, const Quatd& value) noe
 }
 
 bool RetargetGameValue::IsUsable() const noexcept {
-    for (const double component : components) {
-        if (!math::IsFinite(component)) {
+    for (usize index = 0; index < ComponentCount(kind); ++index) {
+        if (!math::IsFinite(components[index])) {
             return false;
         }
     }

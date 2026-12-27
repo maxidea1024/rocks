@@ -289,6 +289,17 @@ TEST(PoseRetargetEdit_MapsChainsOfSimilarNames) {
                          {"RightArmTwist", "RightArm"}})));
 }
 
+// 대소문자를 가리면 leftarm이 더 비슷하다.
+TEST(PoseRetargetEdit_ComparesSimilarNamesWithoutCase) {
+    EditScene scene;
+    scene.SetChains(RetargetSide::Source, {"leftarm", "LEFTLEG_IK"});
+    scene.SetChains(RetargetSide::Target, {"leftleg"});
+    scene.SetMap({});
+    REQUIRE(scene.ready);
+    CHECK(scene.Map(Match::SimilarName, MapRows::All) == ErrorCode::None);
+    CHECK((scene.HasMap({{"leftleg", "LEFTLEG_IK"}})));
+}
+
 TEST(PoseRetargetEdit_TakesTheFirstOfEquallySimilarNames) {
     EditScene scene;
     scene.SetChains(RetargetSide::Source, {"arm_b", "arm_c", "arm_d"});

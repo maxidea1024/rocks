@@ -161,14 +161,24 @@ TEST(RetargetSwitch_KeepsTheMemoryOfEachStep) {
         Floor,
         KeptCount
     };
-    for (uint32 kept = 0; kept < KeptCount; ++kept) {
+    // 매 프레임 바뀌는 칸이 있어도 같다.
+    constexpr uint32 RunCount = KeptCount * 2;
+    for (uint32 run = 0; run < RunCount; ++run) {
+        const uint32 kept = run % KeptCount;
         SwitchScene scene;
         REQUIRE(scene.ready);
         scene.steps.filter->isEnabled = kept == Filter;
         scene.steps.plant->isEnabled = kept == Plant;
         scene.steps.floor->isEnabled = kept == Floor;
-        (void)scene.AddProfile("A");
-        (void)scene.AddProfile("B");
+        for (const StringView name : {"A", "B"}) {
+            const uint32 profile = scene.AddProfile(name);
+            if (run >= KeptCount) {
+                constexpr StringView Steps[] = {"Filter", "Plant", "Floor"};
+                scene.Drive(profile, Steps[kept], "", "settings.alpha", "alpha", "", "0.8");
+            }
+        }
+
+        REQUIRE(scene.ready);
         const Bound cycle[] = {scene.Find({"A"}), scene.Find({"B"})};
         REQUIRE(cycle[0].Get() != nullptr && cycle[1].Get() != nullptr);
         const Array<Transform3f> steady = scene.PlayCycle(cycle, Change::Never);

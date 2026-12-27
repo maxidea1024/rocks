@@ -1,3 +1,4 @@
+#include "RetargetFieldPath.h"
 #include "RetargetStepCopy.h"
 
 #include <Core/Containers/Array.h>
@@ -29,6 +30,8 @@ constexpr StringView ChainRowsPath = "settings.chains";
 constexpr StringView EnabledField = "isEnabled";
 // settings, chains[i], chain이다.
 constexpr usize ChainNameSteps = 3;
+// 회전의 성분이 경로에 붙는 길이다. 예: .x.
+constexpr usize ComponentBytes = 2;
 // 사본의 이름과 칸의 경로가 넉넉히 들어가는 크기다.
 constexpr usize CopyNameBytes = 32;
 constexpr usize OverridePathBytes = 128;
@@ -240,7 +243,7 @@ Result<RetargetStepCopy::Problem> RetargetStepCopy::Apply(const RetargetOverride
         return Applied::Success(Problem::None);
     }
 
-    auto done = isDriven ? AddDrivers(change, place, kind) : RemoveDriver(place, {});
+    auto done = isDriven ? AddDrivers(change, place, kind) : RemoveDrivers(place);
     return done ? Applied::Success(Problem::None) : Applied::Failure(done.Error());
 }
 
@@ -416,6 +419,10 @@ Result<void> RetargetStepCopy::AddDrivers(const RetargetOverride& change, const 
         return Result<void>::Success();
     }
 
+    if (auto removed = RemoveDrivers(place); !removed) {
+        return removed;
+    }
+
     constexpr StringView Components[] = {".x", ".y", ".z", ".w"};
     static_assert(sizeof(Components) / sizeof(Components[0]) == RetargetGameValue::MaxComponents);
     const usize count = kind == RetargetGameValueKind::Vector     ? 3
@@ -423,10 +430,6 @@ Result<void> RetargetStepCopy::AddDrivers(const RetargetOverride& change, const 
                                                                   : 1;
     for (usize component = 0; component < count; ++component) {
         const StringView part = count > 1 ? Components[component] : StringView();
-        if (auto removed = RemoveDriver(place, part); !removed) {
-            return removed;
-        }
-
         StringBuilder<OverridePathBytes> field(allocator_);
         field.Append(place.field.View());
         field.Append(part);
@@ -450,20 +453,27 @@ Result<void> RetargetStepCopy::AddDrivers(const RetargetOverride& change, const 
     return Result<void>::Success();
 }
 
-Result<void> RetargetStepCopy::RemoveDriver(const Place& place, StringView component) noexcept {
+Result<void> RetargetStepCopy::RemoveDrivers(const Place& place) noexcept {
     if (!place.isRow && place.field.View() == EnabledField) {
         drivers_.enabled = {};
         return Result<void>::Success();
     }
 
-    for (usize index = 0; index < drivers_.fields.Size(); ++index) {
-        const RetargetDrivenField& driven = drivers_.fields[index];
-        const StringView field = driven.field.View();
-        const usize owner = place.field.View().ByteCount();
-        if (driven.chain == place.chain &&
-            field.StartsWith(place.field.View(), StringComparison::CaseSensitive) &&
-            field.SliceBytes(owner, field.ByteCount() - owner) == component) {
-            return drivers_.fields.TryRemoveAt(index, 1);
+    for (usize index = drivers_.fields.Size(); index > 0; --index) {
+        const RetargetDrivenField& driven = drivers_.fields[index - 1];
+        StringView field = driven.field.View();
+        bool isSame = retarget_detail::IsInField(field, place.field.View());
+        if (driven.source.kind == RetargetGameValueKind::Rotation) {
+            field = field.SliceBytes(0, field.ByteCount() - ComponentBytes);
+            isSame = isSame || retarget_detail::IsInField(place.field.View(), field);
+        }
+
+        if (driven.chain != place.chain || !isSame) {
+            continue;
+        }
+
+        if (auto removed = drivers_.fields.TryRemoveAt(index - 1, 1); !removed) {
+            return removed;
         }
     }
 

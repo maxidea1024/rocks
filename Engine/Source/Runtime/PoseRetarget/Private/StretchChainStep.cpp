@@ -54,8 +54,8 @@ Result<bool> StretchChainStep::Bind(RetargetBindContext& context) noexcept {
     if (auto bound = BindStepChains(
             context, settings_.chains, PrepareStretch,
             [&](const StretchChainSettings& settings) noexcept {
-                return settings.matchSourceLength > 0.0f ||
-                       context.IsDriven(settings.chain, "matchSourceLength");
+                return settings.matchSourceLength > 0.0f &&
+                       !context.IsDriven(settings.chain, "matchSourceLength");
             },
             chains_);
         !bound) {
@@ -68,6 +68,14 @@ Result<bool> StretchChainStep::Bind(RetargetBindContext& context) noexcept {
             if (auto removed = chains_.TryRemoveAt(index - 1, 1); !removed) {
                 return Result<bool>::Failure(removed.Error());
             }
+
+            continue;
+        }
+
+        // 원본에 맞추지 않는 프레임에는 짝이 없어도 늘인다.
+        if (chains_[index - 1].source == nullptr &&
+            context.IsDriven(settings.chain, "matchSourceLength")) {
+            context.Report(RetargetBindIssue::Kind::UnmappedChain, settings.chain);
         }
     }
 
@@ -114,7 +122,8 @@ bool StretchChainStep::Run(RetargetFrame& frame, RetargetStepWork& work) const n
     for (usize index = 0; index < chains_.Size(); ++index) {
         const StepChainBinding<StretchChainSettings>& entry = chains_[index];
         const StretchChainSettings& settings = StretchDriven::RowOf(work, index, entry.settings);
-        if (!StretchesChain(settings)) {
+        if (!StretchesChain(settings) ||
+            (settings.matchSourceLength > 0.0f && entry.source == nullptr)) {
             continue;
         }
 

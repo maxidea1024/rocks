@@ -21,7 +21,8 @@ struct ROCKS_POSERETARGET_API RetargetStepDrivers {
 
     // chain의 줄에 이어진 칸이 있는지다.
     bool HasRow(Name chain) const noexcept;
-    // 경로는 RetargetDrivenField의 것과 같다.
+    // 경로는 RetargetDrivenField의 것과 같다. 벡터, 회전, 구조체의 경로면 그 안의 칸이 하나라도
+    // 이어졌는지다.
     bool HasField(Name chain, StringView field) const noexcept;
 
     // 설정의 칸이다. 자리마다 하나다.

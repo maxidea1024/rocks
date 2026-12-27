@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/InitializerList.h>
 #include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -31,7 +32,8 @@ namespace rocks {
 template <class Step, class Row = RetargetNoSettings>
 class RetargetDrivenCopy final : public RetargetDrivenSettings {
 public:
-    // 값을 범위에 맞춘다. 쓸 수 없으면 거짓이다(RetargetDrivenSettings::Prepare).
+    // 값을 범위에 맞춘다. 쓸 수 없으면 거짓이다(RetargetDrivenSettings::Prepare). 배열의 항목은
+    // 다시 맞춰도 바뀌지 않아야 한다.
     using PrepareStep = bool (*)(Step& settings) noexcept;
     using PrepareRow = bool (*)(Row& settings) noexcept;
 
@@ -66,16 +68,23 @@ public:
         }
 
         for (const Entry& entry : entries) {
-            if (auto added = copy.rows_.TryPushBack(SettingsOf(entry)); !added) {
-                return Made::Failure(added.Error());
+            for (Array<Row>* const rows : {&copy.rows_, &copy.firstRows_}) {
+                if (auto added = rows->TryPushBack(SettingsOf(entry)); !added) {
+                    return Made::Failure(added.Error());
+                }
             }
+        }
+
+        if (auto kept = copy.KeepStep(); !kept) {
+            return Made::Failure(kept.Error());
         }
 
         return Made::Success(Move(made.Value()));
     }
 
     explicit RetargetDrivenCopy(Allocator& allocator) noexcept
-        : RetargetDrivenSettings(allocator), step_(MakeStep(allocator)), rows_(allocator) {
+        : RetargetDrivenSettings(allocator), step_(MakeStep(allocator)), rows_(allocator),
+          stepPlaces_(allocator), firstStep_(allocator), firstRows_(allocator) {
     }
 
     // work에 사본이 있으면 그 설정이고, 없으면 shared다. work는 같은 step의 것이어야 한다.
@@ -114,6 +123,16 @@ protected:
         return {};
     }
 
+    void Restore() noexcept override {
+        for (usize index = 0; index < stepPlaces_.Size(); ++index) {
+            (void)stepPlaces_[index].Write(firstStep_[index]);
+        }
+
+        for (usize index = 0; index < rows_.Size(); ++index) {
+            rows_[index] = firstRows_[index];
+        }
+    }
+
     bool Prepare() noexcept override {
         if (prepareStep_ != nullptr && !prepareStep_(step_)) {
             return false;
@@ -138,6 +157,24 @@ private:
         }
     }
 
+    // step_의 처음 값을 적어 둔다. 설정에는 배열이 있어 통째로 되돌리면 할당한다. 배열의 항목은
+    // 이을 수 없고, Prepare가 이미 맞춘 항목은 바뀌지 않는다.
+    Result<void> KeepStep() noexcept {
+        if constexpr (!IsSameV<Step, RetargetNoSettings>) {
+            if (auto collected = CollectRetargetDrivenPlaces(step_, stepPlaces_); !collected) {
+                return collected;
+            }
+        }
+
+        for (const RetargetDrivenPlace& place : stepPlaces_) {
+            if (auto added = firstStep_.TryPushBack(place.Read()); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     template <class Entry>
     static const Row& SettingsOf(const Entry& entry) noexcept {
         if constexpr (IsSameV<Entry, Row>) {
@@ -153,6 +190,10 @@ private:
 
     Step step_;
     Array<Row> rows_;
+    // step_의 모든 수와 참·거짓이 놓인 곳과, 그 처음 값이다.
+    Array<RetargetDrivenPlace> stepPlaces_;
+    Array<double> firstStep_;
+    Array<Row> firstRows_;
     PrepareStep prepareStep_ = nullptr;
     PrepareRow prepareRow_ = nullptr;
 };

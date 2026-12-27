@@ -53,7 +53,8 @@ public:
         return drivers_ != nullptr && drivers_->HasRow(chain);
     }
 
-    // 그 칸이 바뀌는지다. chain이 비었으면 field는 정의에서 시작한다. 예: settings.alpha.
+    // 그 칸이 바뀌는지다. chain이 비었으면 field는 정의에서 시작한다. 예: settings.alpha. 벡터와
+    // 회전은 성분이 하나라도 바뀌면 참이다.
     bool IsDriven(Name chain, StringView field) const noexcept {
         return drivers_ != nullptr && drivers_->HasField(chain, field);
     }

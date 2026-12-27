@@ -1,6 +1,7 @@
 #include "RetargetProfileScene.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <IkRig/IkRig.generated.h>
 #include <PoseRetarget/AdditivePoseSettings.generated.h>
@@ -36,6 +37,7 @@
 #include <PoseRetarget/PinBoneSettings.generated.h>
 #include <PoseRetarget/PinBoneStepDefinition.generated.h>
 #include <PoseRetarget/PoseRetarget.generated.h>
+#include <PoseRetarget/RetargetBindingSet.h>
 #include <PoseRetarget/RetargetChainSettings.generated.h>
 #include <PoseRetarget/RetargetDrivenFieldList.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
@@ -494,7 +496,11 @@ public:
         UpGame,
         UpCurve,
         DownGame,
-        DownCurve
+        DownCurve,
+        // 앞의 것 뒤에 한 성분만 글자로 다시 적는다. 벡터와 회전에만 있다.
+        MixedBefore,
+        MixedAfter,
+        MixedGame,
     };
 
     explicit SweepScene(const SweepCase& one) noexcept : steps(*this), swept(one) {
@@ -551,6 +557,16 @@ public:
         for (const uint32 profile : {UpCurve, DownCurve}) {
             DriveByCurves(profile);
         }
+
+        if (ComponentsOf(one.kind) > 1) {
+            AddMixed("MixedBefore", "Before");
+            AddMixed("MixedAfter", "After");
+            AddMixed("MixedGame", "UpGame");
+        }
+    }
+
+    void AddMixed(StringView name, StringView parent) noexcept {
+        Override(AddProfile(name, parent), swept.step, swept.chain, FieldOf(0), "0.3");
     }
 
     // 글자로는 성분마다 적는다.
@@ -592,11 +608,46 @@ public:
         return Play(BuildWith({profile}), given);
     }
 
+    // 프레임마다 After의 값, Before의 값을 주거나 아무것도 주지 않는다. profile은 Before에 이은
+    // 것이다.
+    Array<Transform3f> PlayChangingValue(StringView profile) noexcept {
+        const RetargetGameValue values[] = {GameValueOf(gameValue, swept.kind, swept.after),
+                                            GameValueOf(gameValue, swept.kind, swept.before)};
+        Frame frames[ChangeCount];
+        const auto bound = BindTo(BuildWith({profile}));
+        for (usize index = 0; index < ChangeCount; ++index) {
+            frames[index].binding = bound;
+            if (index % 3 < 2) {
+                frames[index].gameValues = {&values[index % 3], 1};
+            }
+        }
+
+        return PlayFrames(frames);
+    }
+
+    // 같은 차례로 글자로 적은 프로필을 바꾼다.
+    Array<Transform3f> PlayChangingProfile(StringView before, StringView after) noexcept {
+        RetargetBindingSet bindings(env.allocator);
+        Frame frames[ChangeCount];
+        for (usize index = 0; index < ChangeCount; ++index) {
+            auto bound = bindings.Find(BuildWith({index % 3 == 0 ? after : before}),
+                                       {body.source.Input(), body.target.Input()});
+            ready = ready && bound.IsOk();
+            if (ready) {
+                frames[index].binding = Move(bound.Value());
+            }
+        }
+
+        return PlayFrames(frames);
+    }
+
     All steps;
     const SweepCase& swept;
     Name gameValue;
 
 private:
+    static constexpr usize ChangeCount = 8;
+
     StringView FieldOf(usize component) noexcept {
         constexpr StringView Names[] = {".x", ".y", ".z", ".w"};
         field_.Clear();
@@ -746,6 +797,29 @@ TEST(RetargetDriven_MatchesTheSameValueAsText) {
         CHECK(isGiven);
         CHECK(isKept);
         CHECK(isCurved);
+        CHECK(scene.ready);
+    }
+}
+
+// 값이 프레임마다 바뀌어도 앞 프레임의 값이 남지 않는다. 같은 값을 글자로 적은 두 프로필을 오가는
+// 것과 bit까지 같다. 한 성분만 다른 줄이 적었어도 같다.
+TEST(RetargetDriven_KeepsNothingOfTheLastValue) {
+    for (const SweepCase& one : SweepCases) {
+        SweepScene scene(one);
+        REQUIRE(scene.ready);
+        // 세기를 0으로 적은 프로필은 쉬면서 기억을 버리지만, 0을 준 값은 버리지 않는다
+        // (RetargetDriven_KeepsTheMemoryAtZeroAlpha).
+        const bool keepsMore =
+            (one.step == "Filter" && one.field == "settings.alpha") ||
+            ((one.step == "Plant" || one.step == "Floor") &&
+             (one.field == "settings.alpha" || one.field == "alpha" || one.field == "toeAlpha"));
+        CHECK(SamePoses(scene.PlayChangingValue("UpGame"),
+                        scene.PlayChangingProfile("Before", "After")) != keepsMore);
+        // 회전은 한 값이다. 한 성분만 다시 적어도 회전 전체의 이음이 사라진다.
+        const StringView after = one.kind == Kind::Rotation ? "MixedBefore" : "MixedAfter";
+        CHECK(ComponentsOf(one.kind) == 1 ||
+              SamePoses(scene.PlayChangingValue("MixedGame"),
+                        scene.PlayChangingProfile("MixedBefore", after)));
         CHECK(scene.ready);
     }
 }
