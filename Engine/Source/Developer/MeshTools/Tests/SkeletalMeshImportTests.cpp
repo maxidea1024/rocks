@@ -710,7 +710,7 @@ TEST(SkeletalMeshImport_ReimportCarriesMorphs) {
     MeshSource shape(scene.allocator);
     REQUIRE(edited.CopyFrom(scene.source) && shape.CopyFrom(scene.source));
     shape.Positions()[2].z += 3.0f;
-    REQUIRE(WriteMorphShape(shape, "Smile", false, edited));
+    REQUIRE(WriteMorphShape(shape, "Smile", MorphShapeNormals::Ignore, edited));
     const Name smile = scene.Intern("Smile");
     {
         SkeletalMeshSourceLod& target = scene.Mesh()->sourceLods[0];

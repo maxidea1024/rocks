@@ -16,8 +16,11 @@ inline constexpr Guid ControlMixEditorActivateCommand{ControlMixEditorCommandDom
 inline constexpr Guid ControlMixEditorDeactivateCommand{ControlMixEditorCommandDomain, 2};
 inline constexpr Guid ControlMixEditorDeactivateAllCommand{ControlMixEditorCommandDomain, 3};
 inline constexpr Guid ControlMixEditorSoloCommand{ControlMixEditorCommandDomain, 4};
+inline constexpr Guid ControlMixEditorSaveProfileCommand{ControlMixEditorCommandDomain, 5};
+inline constexpr Guid ControlMixEditorLoadProfileCommand{ControlMixEditorCommandDomain, 6};
 
 inline constexpr StringView ControlMixEditorToolBarName = "AssetEditor.ControlMixEditor.ToolBar";
 inline constexpr StringView ControlMixEditorMixSection = "Mix";
+inline constexpr StringView ControlMixEditorProfileSection = "Profile";
 
 } // namespace rocks::editor

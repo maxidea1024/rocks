@@ -4,6 +4,14 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 191 | 2026-12-26 | 6.8절: 번역 규칙 버전 4. Convert의 적지 않은 기본값 알파(1)와 LayerStack 입력 핀의 이름이 바뀌어 같은 그래프의 번역이 달라짐 |
+| 190 | 2026-12-26 | 12.8절(MaterialEditor MED116): 쿠킹한 파라미터 표의 항목에 기본값을 정한 에셋(`MaterialParameterInfo::defaultOwner`)을 더함. `ResolveMaterialInstanceParameters`가 저장하지 않은 기본값(`MaterialDraftDefault`)을 받음 |
+| 189 | 2026-12-26 | 19.13.3절·6.12절(MaterialEditor ME9g): LayerStack의 입력 핀은 키와 표시 이름이 "이름 (종류)"다(UE `GetInputName`). 이름이 같고 종류가 다른 입력을 함께 가질 수 있다. 연결하지 않은 입력의 문구도 이 이름을 쓴다 |
+| 188 | 2026-12-26 | 4.6.1절: `MaterialLayerStack` struct를 없애고 레이어 배열과 지운 부모 레이어의 id를 `MaterialInstance`의 최상위 필드(`layers`·`deletedParentLayerIds`)로 둠. undo가 강한 참조를 담은 배열을 최상위 필드에서만 기록하기 때문(MaterialEditor ME9f2) |
+| 187 | 2026-12-26 | 12.9절 MS6c 11항(MaterialEditor ME9e1): 함수 인스턴스의 static override는 `callPath`가 비면 안쪽 함수의 모든 호출에 걸린다. 번역 규칙 버전 3. 노드 보기(`AssetCopyUse::previewNode`)를 static 변형 인스턴스의 쿠킹에도 적용한다. 닿는 파라미터는 주 그래프에 있는 함수 출력 노드에서도 시작한다 |
+| 186 | 2026-12-26 | 12.8절: 부모를 따라가는 곳이 `CookDependencyOpener::Substitute`를 거친다(MaterialEditor MED118 — 편집기는 적용한 판을 읽는다). 참조 표를 넣다가 실패하면 모두 되돌린다. 뒤처진 저장된 표가 쿠킹 대상을 늘리는 한계를 적었다 |
+| 185 | 2026-12-26 | 6.12절 FunctionCall 오류(MaterialEditor MED110): 함수에서 없어진 입력은 이어졌을 때만 경고하고 연결을 버린다, 없어진 출력은 읽을 때만 오류다. 전에는 쓰지 않는 입력 하나를 지워도 부르는 머티리얼이 모두 쿠킹에 실패했다 |
+| 184 | 2026-12-26 | 12.8절 "참조 표를 다시 만드는 쿠킹"(MaterialEditor ME9d1): 쿠킹이 참조 표를 늘 그래프에서 다시 만든다. 함수에 텍스처를 더해도 부르는 머티리얼을 다시 저장하지 않는다. 함수의 Build 의존에 텍스처·컬렉션·profile·SVT를 적고, 쿠킹 대상이 함수를 거쳐 그것들에 닿는다 |
 | 183 | 2026-12-26 | 6.14절 11항 추가: `.vdb` 원본에서 화면 픽셀까지 보는 SVT 장면 자체 시험(MS12d) 설계. 181·182는 렌더 브랜치의 specular profile과 색 투과 몫 |
 | 180 | 2026-12-26 | 6.9절 "입자 공급 함수": 공급 헤더를 렌더러의 것 하나로 합치고 컴파일 시험을 렌더러의 실제 pass와 정점 입력 넷으로 옮김(Renderer FU13 후속). 16절 MRD20 반영. 원본 필드 `MaterialTraitsDesc::usesDistortion` 삭제(개정 172의 후속 — 파생 값 `MaterialShaderTraits::usesDistortion`은 그대로). 5.6.1절 "오류 모으기": 한 핀의 오류가 다른 핀의 오류를 가리지 않는다. 178·179는 Renderer와 Terrain 몫 |
 | 178 | 2026-12-23 | 6장: 맞춤 UV로 넘기는 채널 수는 픽셀 결과에서 닿는 TexCoord만 세어 정한다. 내리는 동안 읽은 것을 모두 세면 `BreakAttributes`가 모든 출력을 내리므로 쓰지 않는 UV까지 여덟 채널을 보간했다. 번역 너겟 값 6. 렌더러의 171과 번호가 겹쳐 178로 옮겼다. |

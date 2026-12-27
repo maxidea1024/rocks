@@ -65,6 +65,10 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::PhysicsAsset, "PhysicsAsset"},
     {ExchangeClass::CurveFloat, "CurveFloat"},
     {ExchangeClass::AnimMontage, "AnimMontage"},
+    {ExchangeClass::BlendSpace, "BlendSpace"},
+    {ExchangeClass::BlendSpace1D, "BlendSpace1D"},
+    {ExchangeClass::AimOffsetBlendSpace, "AimOffsetBlendSpace"},
+    {ExchangeClass::AimOffsetBlendSpace1D, "AimOffsetBlendSpace1D"},
 };
 
 constexpr ExchangeBlobLayout ExchangeBlobLayouts[] = {
@@ -1234,7 +1238,10 @@ bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept {
 }
 
 bool IsExchangeReferenceTarget(ExchangeClass type) noexcept {
-    return type != ExchangeClass::Unsupported && type != ExchangeClass::AnimMontage;
+    return type != ExchangeClass::Unsupported && type != ExchangeClass::AnimMontage &&
+           type != ExchangeClass::BlendSpace && type != ExchangeClass::BlendSpace1D &&
+           type != ExchangeClass::AimOffsetBlendSpace &&
+           type != ExchangeClass::AimOffsetBlendSpace1D;
 }
 
 ExchangeBundle::ExchangeBundle(Allocator& allocator) noexcept

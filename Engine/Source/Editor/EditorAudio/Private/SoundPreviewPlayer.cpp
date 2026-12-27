@@ -4,6 +4,7 @@
 
 #include "SoundPreviewPlayer.h"
 
+#include "EditorAssetName.h"
 #include "EditorAudioLog.h"
 #include "Inspector/AudioInspectorText.h"
 
@@ -471,14 +472,9 @@ void SoundPreviewPlayer::CloseSession() noexcept {
 Text SoundPreviewPlayer::NameOf(AssetId asset) const noexcept {
     EditorAssetSession* session = extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
     if (session != nullptr && session->IsOpen()) {
-        const AssetIndex* index = session->Packages().Index();
-        auto entry = index != nullptr
-                         ? index->FindById(asset)
-                         : Result<const AssetIndexEntry*>::Failure(ErrorCode::NotFound);
-        if (entry) {
-            const StringView path = entry.Value()->path.View();
-            auto parsed = ParseLogicalPath(allocator_, path);
-            return Text::FromValue(parsed ? parsed.Value().Name() : path);
+        String name(allocator_);
+        if (ReadAssetName(session->Packages(), asset, name) && !name.IsEmpty()) {
+            return Text::FromValue(name.View());
         }
     }
 

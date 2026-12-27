@@ -27,7 +27,6 @@ namespace {
 constexpr TextLiteral TitleText = Loc("MorphTargets.Rename.Title", "Rename Morph target");
 constexpr TextLiteral CurrentNameText = Loc("MorphTargets.Rename.CurrentName", "Current Name:");
 constexpr TextLiteral NewNameText = Loc("MorphTargets.Rename.NewName", "New Name:");
-constexpr TextLiteral RenameButtonText = Loc("MorphTargets.Rename.Button", "Rename");
 
 // UE SRenameMorphTargetDialog의 폭과 칸 여백이다.
 constexpr float DialogWidth = 320.0f;
@@ -141,7 +140,7 @@ Result<void> MorphTargetRenameDialog::Show(Args&& args) noexcept {
     }
 
     ui::CustomDialogButton buttons[] = {
-        {.text = Text(RenameButtonText),
+        {.text = Text(ui::CommonText::Rename),
          .role = ui::CustomDialogButtonRole::Confirm,
          .primary = true},
         {.text = Text(ui::CommonText::Cancel), .role = ui::CustomDialogButtonRole::Cancel}};

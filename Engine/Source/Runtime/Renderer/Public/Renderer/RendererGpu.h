@@ -1262,6 +1262,8 @@ public:
         uint32 injectedLevels = 0;
         // 시간 분할 재조명(36.6b절 BW5b)의 대기 brick 수와 마지막 프레임에 주입한 brick 수다.
         uint32 relightPending = 0;
+        // 대기 표가 빈 뒤 모든 brick을 다시 주입할 횟수다(전파가 있을 때 — 36.7.7절).
+        uint32 relightRounds = 0;
         uint32 injectedBricks = 0;
         // 6방향 텍스처(36.6d절 BW5d — 홀수·짝수 단계, 끄면 null)다.
         RenderHandle directionalOdd;
@@ -1596,7 +1598,8 @@ private:
 
     // view 하나의 export한 볼륨 구름 재구성 결과다(44.5c절 VC3 — UE VolumetricReconstructRT
     // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율, min/max 갈래(44.5g절 VC8c)면 closest
-    // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2). historyReset이면 버리고, 방식·크기나
+    // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2), 만든 view의 시간
+    // (초 — 바람 재투영). historyReset이면 버리고, 방식·크기나
     // min/max 갈래가 바뀌면 쓰지 않는다(깊이 형식·순환이 다르다).
     struct VolumetricCloudHistoryEntry {
         ViewId view;
@@ -1608,6 +1611,7 @@ private:
         RenderHandle secondary;
         bool minMax = false;
         uint32 mode = 0;
+        float time = 0.0f;
     };
 
     // view·맵 칸 하나(대기 광원 0·1, VolumetricCloudSkyAoSlot은 sky AO)의 export한 구름 맵이다
@@ -2052,15 +2056,14 @@ private:
     // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
     // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
     // 셰이더 없음은 Error 한 번이다.
-    Result<void> AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache,
-                                          SceneBuffers& buffers, const RenderViewResult& view,
-                                          bool deferred, bool prepass,
-                                          const SharedConstantBindings& bindings,
-                                          GraphTexture depth, GraphTexture gbufferA,
-                                          GraphTexture gbufferB, GraphTexture white,
-                                          GraphTexture& screen, GraphTexture& irradiance,
-                                          GraphTexture& specular, GraphTexture& translucencyVolume,
-                                          Array<RenderHandle>& retired) noexcept;
+    Result<void>
+    AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers,
+                             const RenderViewResult& view, bool deferred, bool prepass,
+                             const SharedConstantBindings& bindings, GraphTexture depth,
+                             GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture velocity,
+                             GraphTexture white, GraphTexture& screen, GraphTexture& irradiance,
+                             GraphTexture& specular, GraphTexture& translucencyVolume,
+                             Array<RenderHandle>& retired) noexcept;
     // view 상태의 페이지 테이블 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance
     // atlas export·직전 것 retire). brick이 없으면 아무것도 하지 않는다. shadowAtlas는 이번 프레임
     // 장면 그림자 atlas(또는 1×1 대체)다 — voxel 전용 태양 그림자(36.6e절 BW5e)가 읽는다.
@@ -3847,11 +3850,13 @@ private:
                                           GraphTexture& importedHistory) noexcept;
     Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
-    // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
-    // 올린다)이다.
+    // ranges는 갱신마다 batches 안 자리 셋(시작, 지형 묶음의 시작, 끝)이다. indices는 메시 묶음의
+    // 인스턴스 목록(그래프 버퍼로 올린다)이고 batchRows는 나란한 장면 행이다. 지형 묶음(45.2.12절
+    // TNR1d3c)은 인스턴스 목록을 쓰지 않는다.
     Result<void> BuildVoxelMaterialBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                            const VoxelConeTracingViewState& state,
-                                           Array<uint32>& indices, Array<InstanceBatch>& batches,
+                                           Array<uint32>& indices, Array<uint32>& batchRows,
+                                           Array<InstanceBatch>& batches,
                                            Array<uint32>& ranges) noexcept;
     Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;

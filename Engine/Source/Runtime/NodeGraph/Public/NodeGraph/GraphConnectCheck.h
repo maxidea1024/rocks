@@ -21,8 +21,8 @@ enum class ConnectBlock : uint8 {
     EdgeExists,
     // 재경유 노드 사슬에 순환이 생긴다.
     RerouteCycle,
-    // 변환 판정의 변환 노드 종류를 쓸 수 없다(등록 안 됨·속성 struct 있음·첫 입력 또는 출력 핀
-    // 없음·핀 수집 실패).
+    // 변환 판정의 변환 노드 종류를 쓸 수 없다(등록 안 됨·새 속성을 만들 수 없음·이 그래프에 둘
+    // 수 없음·첫 입력 또는 출력 핀 없음·핀 수집 실패).
     ConversionInvalid,
     // 변환 노드 종류가 SinglePerDocument인데 문서에 이미 있다.
     SinglePerDocument,

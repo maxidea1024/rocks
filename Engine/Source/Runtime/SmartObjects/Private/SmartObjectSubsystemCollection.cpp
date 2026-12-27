@@ -67,7 +67,8 @@ void SmartObjectSubsystem::AddPendingCollections() noexcept {
             }
         }
 
-        if (next.IsNull()) {
+        // 앞 모음의 event를 받은 쪽이 편집 World를 멈췄으면 그만둔다.
+        if (next.IsNull() || !IsRunning()) {
             return;
         }
 

@@ -10,7 +10,9 @@
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <LevelEditor/LevelEditorIds.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiFramework/Application/Commands.h>
@@ -96,6 +98,14 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
                        sections[1] == LevelViewportToolbarRightSection,
                    "the level viewport tool bar sections are Left then Right");
         }
+
+        // Tryout 툴바의 Settings 메뉴에 묶음을 더하는 모듈이 있다(53.5d절).
+        expect(args_.menus->IsRegistered(LevelViewportTryoutToolbarMenuName),
+               "the Tryout viewport tool bar menu is registered");
+        outline.Clear();
+        expect(args_.menus->Outline(ShellTryoutViewportSettingsMenuName, outline).IsOk() &&
+                   !outline.IsEmpty(),
+               "the Tryout viewport settings menu has sections");
     }
 
     // 명령: 셋 "EditorViewport"로 지은 목록이 보기 종류·보기 모드를 바꾼다(되돌린다).
@@ -157,6 +167,12 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
                    viewport_->IsGridVisible() == grid,
                "the Grid command toggles the grid back");
     }
+
+    // Show > Navigation: 셸 설정 문맥에 navmesh 표시 변수가 있다(37.19절 STD378 — 이름이 바뀌거나
+    // Navigation 모듈이 빠지면 항목이 꺼진 채 남는다). 값은 다음 Sync에 바뀌므로 뒤집지 않는다.
+    expect(levelCommands_ && levelCommands_->IsEnabled(LevelEditorToggleNavigationCommand) &&
+               toolbarTarget_.showCommands == levelCommands_.Get(),
+           "the Navigation command finds the navigation display variable");
 
     // 격자: 보이고 크기가 있으면 장면 프레임에 실을 선이 있다(37.14절 2 — 지금 카메라로 짓는다).
     if (viewport_->IsGridVisible() && viewport_->PixelSize().x > 0 &&

@@ -59,13 +59,15 @@ TEST(WorldIntegration_RenderSceneVolumetricCloud) {
     rig.connection->Commit(true);
 
     // 값이 바뀌면 다시 보낸다(거부되면 다음 packet에 다시).
-    REQUIRE(rig.world->With<VolumetricCloudComponent>(first,
-                                                      [](VolumetricCloudComponent& value) noexcept {
-                                                          return value.SetLayerHeight(4.0f).IsOk();
-                                                      }));
+    REQUIRE(rig.world->With<VolumetricCloudComponent>(
+        first, [](VolumetricCloudComponent& value) noexcept {
+            return value.SetLayerHeight(4.0f).IsOk() &&
+                   value.SetWindVelocity(Vec3d(-9000.0, 0.0, 0.0)).IsOk();
+        }));
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.volumetricCloudChanged);
     CHECK(frame.packets[0].changes.volumetricCloud.layerHeightKm == 4.0f);
+    CHECK(frame.packets[0].changes.volumetricCloud.windVelocity == Vec3d(-9000.0, 0.0, 0.0));
     rig.connection->Commit(false);
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.volumetricCloudChanged);

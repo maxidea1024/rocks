@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
@@ -43,6 +44,7 @@ struct GraphDetailsArgs {
     using FallbackNode = Delegate<GraphDetailsNode()>;
     // 거절 알림의 까닭이다. 빈 글이면 명령 결과의 이름을 쓴다.
     using RejectReason = Delegate<Text(const CommandResult& result)>;
+    using RejectedHandler = Delegate<void(const CommandResult& result)>;
 
     GraphEditing* graphs = nullptr;
     GraphCommands* commands = nullptr;
@@ -63,6 +65,8 @@ struct GraphDetailsArgs {
     FallbackNode fallback{};
     GraphNodeEditing::PropertyChangeHandler propertyChange{};
     RejectReason rejectReason{};
+    // 거절을 창이 스스로 알릴 때 쓴다(있으면 window와 rejectReason을 쓰지 않는다).
+    RejectedHandler rejected{};
 };
 
 // 그래프 편집기 창의 Details 탭이 고른 노드를 따라가게 한다(Docs/Design/NodeGraph 11.4.13절 — UE
@@ -98,6 +102,15 @@ public:
     // 그래프 선택이나 fallback이 고르는 노드가 바뀌었다. 다음 프레임에 따라간다.
     void OnSelectionChanged() noexcept;
 
+    // 그래프에서 고르지 않은 노드를 보인다(예: 파라미터 목록에서 고른 노드). 그래프 선택이
+    // 바뀌거나 그 노드가 사라지면 선택으로 돌아간다. 다음 프레임에 바꾼다. 부른 탭이 같은 묶음에
+    // 있을 수 있으므로 Details 탭은 앞으로 가져오지 않고 깜빡이기만 한다.
+    void ShowNode(const GraphNodePlace& place) noexcept;
+
+    // ShowNode로 보인 노드가 문서에 남아 있는지 본다. 사라졌으면 다음 프레임에 선택으로 돌아간다.
+    // 문서가 바뀔 때마다 부른다. 문서를 다른 쪽이 잡아 읽지 못했으면 거짓이다.
+    bool DropMissingNode() noexcept;
+
     // 미룬 일을 지금 한다(프레임이 없는 시험과 self-test).
     void Flush() noexcept;
 
@@ -117,6 +130,8 @@ private:
     // 대상 바꾸기의 오류.
     Result<void> ShowSelection() noexcept;
     Result<void> ShowAsset() noexcept;
+    // ShowNode의 노드를 보인다. 그 노드가 사라졌으면 거짓이다. 오류는 ShowSelection과 같다.
+    Result<bool> ShowPlacedNode() noexcept;
     // 대리 객체를 세부 내용의 대상으로 준다.
     Result<void> ShowTargets() noexcept;
     // 종류가 바뀐 노드의 행을 다시 짓는다.
@@ -130,6 +145,8 @@ private:
     String tab_;
     UniquePtr<GraphNodeEditing> nodes_;
     SharedPtr<ui::UiTimer> timer_;
+    // ShowNode로 받은 노드다(없으면 선택을 따라간다).
+    Optional<GraphNodePlace> placed_;
     // 세부 내용이 행을 지은 때의 GraphNodeEditing::TypeRevision이다.
     uint32 shownTypes_ = 0;
     bool selectionPending_ = false;

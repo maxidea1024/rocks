@@ -1159,7 +1159,7 @@ void ShellAssetEditors::OnAssetEditorReleasing(Span<const TypeId> types) noexcep
     const StringView name = types.IsEmpty() ? StringView() : extensions_.AssetEditorName(types[0]);
     for (UniquePtr<EditorMenus>& menus : editorMenus_) {
         if (menus->name.View() == name) {
-            menus->layout.Reset();
+            menus->layouts.Clear();
         }
     }
 }

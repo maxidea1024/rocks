@@ -5,6 +5,7 @@
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
+#include <Inspector/InspectorViewState.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
@@ -389,6 +390,7 @@ struct MenuState {
     ErrorCode emptyExecute = ErrorCode::None;
     ErrorCode tooMany = ErrorCode::None;
     ErrorCode groupChildEmptyLabel = ErrorCode::None;
+    ErrorCode groupEmptyLabel = ErrorCode::None;
     bool itemsKeptOnFailure = false;
 
     Result<SharedPtr<ui::Element>> OldHeader(Allocator& allocator) noexcept {
@@ -491,6 +493,11 @@ struct MenuState {
         group.name = Text::FromValue("BrokenGroup");
         group.rows = children;
         groupChildEmptyLabel = errorOf(layout.AddCustomGroup("LOD0", Move(group)));
+        InspectorCustomGroup itemless;
+        itemless.tag = "BrokenItems";
+        itemless.name = Text::FromValue("BrokenItems");
+        itemless.menuItems = nameless;
+        groupEmptyLabel = errorOf(layout.AddCustomGroup("LOD0", Move(itemless)));
         CHECK(layout.Customs().Size() == recorded);
     }
 
@@ -541,6 +548,8 @@ struct MenuState {
         group.paste = Delegate<void()>::CreateRaw(this, &MenuState::Paste);
         group.canPaste = Delegate<bool()>::CreateRaw(this, &MenuState::GroupAllowed);
         group.rows = children;
+        InspectorRowMenuItem groupItems[] = {Item("Group Action")};
+        group.menuItems = groupItems;
         if (auto added = layout.AddCustomGroup("LOD0", Move(group)); !added) {
             return added;
         }
@@ -871,6 +880,7 @@ TEST(InspectorCustomRow_CategoryHeaderAndRules) {
     CHECK(state.emptyLabel == ErrorCode::InvalidArgument);
     CHECK(state.emptyExecute == ErrorCode::InvalidArgument);
     CHECK(state.groupChildEmptyLabel == ErrorCode::InvalidArgument);
+    CHECK(state.groupEmptyLabel == ErrorCode::InvalidArgument);
     CHECK(state.tooMany == ErrorCode::CapacityExceeded);
     CHECK(state.itemsKeptOnFailure);
 
@@ -1053,6 +1063,17 @@ TEST(InspectorCustomRow_RowMenuItems) {
     REQUIRE(frame());
     CHECK(FindMenuRow(*overlay.Value(), "Child Action") != nullptr);
     CHECK(FindMenuRow(*overlay.Value(), "First Action") == nullptr);
+
+    // 묶음 머리 행도 자기 항목을 가진다(29장 ST6d12).
+    const uint64 group = view.FindField("InspectorProbeComponent/LOD0/Sections").Key();
+    REQUIRE(grid.OpenRowMenu(group).IsOk());
+    REQUIRE(frame());
+    ui::MenuRow* groupAction = FindMenuRow(*overlay.Value(), "Group Action");
+    REQUIRE(groupAction != nullptr);
+    CHECK(groupAction->IsEnabled());
+    const uint32 before = state.firsts;
+    groupAction->Invoke();
+    CHECK(state.firsts == before + 1);
     app.Shutdown();
 }
 
@@ -1102,6 +1123,97 @@ TEST(InspectorCustomRow_ViewRefreshRequest) {
     CHECK(!state.refresh.IsLive());
     state.refresh.Request();
     CHECK(state.customizeCalls == 2u);
+}
+
+// 필드 행 뒤의 줄, 처음에 접힌 범주, 흐린 이름과 이름 아래 글(ST6d13). 펼침 기억은 처음 접힘보다
+// 앞선다.
+TEST(InspectorCustomRow_TrailingRowsAndNames) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    const InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<InspectorProbeComponent>::Id(),
+         .customize = CustomizeDelegate::CreateLambda([](InspectorLayoutBuilder& layout) noexcept {
+             InspectorCustomRow trailing = BlankRow("Trail");
+             trailing.afterFields = true;
+             trailing.subdued = true;
+             trailing.nameNote = Text::FromValue("R: Roughness");
+             trailing.nameWarning = Text::FromValue("Turn off sRGB");
+             trailing.nameWarningIsError = true;
+             Result<void> built = layout.AddCustomRow("Rendering", Move(trailing));
+             if (built) {
+                 InspectorCustomRow children[] = {BlankRow("Inner")};
+                 InspectorCustomGroup group;
+                 group.tag = "Last";
+                 group.name = Text::FromValue("Last");
+                 group.rows = children;
+                 group.afterFields = true;
+                 built = layout.AddCustomGroup("Rendering", Move(group));
+             }
+
+             if (built) {
+                 built = layout.AddCustomRow("Rendering", BlankRow("Lead"));
+             }
+
+             // 자리는 맨 위 묶음이 정한다.
+             InspectorCustomRow child = BlankRow("Child");
+             child.afterFields = true;
+             InspectorCustomRow wrongRows[] = {Move(child)};
+             InspectorCustomGroup wrong;
+             wrong.tag = "Wrong";
+             wrong.name = Text::FromValue("Wrong");
+             wrong.rows = wrongRows;
+             CHECK(layout.AddCustomGroup("Rendering", Move(wrong)).Error() ==
+                   ErrorCode::InvalidArgument);
+             InspectorCustomGroup nested;
+             nested.tag = "Nested";
+             nested.parent = "Last";
+             nested.name = Text::FromValue("Nested");
+             nested.afterFields = true;
+             CHECK(layout.AddCustomGroup("Rendering", Move(nested)).Error() ==
+                   ErrorCode::InvalidArgument);
+             CHECK(layout.SetInitiallyCollapsed("").Error() == ErrorCode::InvalidArgument);
+             if (built) {
+                 built = layout.SetInitiallyCollapsed("Rendering");
+             }
+
+             return built;
+         })}};
+    editor::InspectorViewState state(fixture.allocator);
+    InspectorSource source(fixture.allocator);
+    source.SetViewState(&state);
+    source.SetInstanceLayouts(instances);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 rendering = source.FindKey("InspectorProbeComponent/Rendering");
+    REQUIRE(rendering != 0);
+    const usize count = source.ChildCount(rendering);
+    REQUIRE(count > 3u);
+    CHECK(Describe(source, source.ChildKey(rendering, 0)).persistId ==
+          StringView("InspectorProbeComponent/Rendering/Lead"));
+    const ui::PropertyGridItem field = Describe(source, source.ChildKey(rendering, 1));
+    CHECK(field.persistId == StringView("InspectorProbeComponent/Rendering/brightness"));
+    CHECK(!field.subduedName);
+    CHECK(!field.nameNote.text.IsValid());
+    CHECK(!field.nameWarning.text.IsValid() && !field.nameWarningIsError);
+    const ui::PropertyGridItem trail = Describe(source, source.ChildKey(rendering, count - 2));
+    CHECK(trail.persistId == StringView("InspectorProbeComponent/Rendering/Trail"));
+    CHECK(trail.subduedName);
+    CHECK(trail.nameNote.text.SourcePattern() == StringView("R: Roughness"));
+    CHECK(trail.nameWarning.text.SourcePattern() == StringView("Turn off sRGB"));
+    CHECK(trail.nameWarningIsError);
+    const uint64 last = source.ChildKey(rendering, count - 1);
+    CHECK(Describe(source, last).persistId == StringView("InspectorProbeComponent/Rendering/Last"));
+    CHECK(source.ChildCount(last) == 1u);
+
+    const ui::PropertyGridItem category = Describe(source, rendering);
+    CHECK(!source.InitialExpansion(category, false, true));
+    const uint64 other = source.FindKey("InspectorProbeComponent/Behavior");
+    REQUIRE(other != 0);
+    CHECK(source.InitialExpansion(Describe(source, other), false, true));
+    REQUIRE(state.SetExpansion(category.persistId, true).IsOk());
+    CHECK(source.InitialExpansion(category, false, true));
 }
 
 } // namespace inspector_custom_row_tests_file

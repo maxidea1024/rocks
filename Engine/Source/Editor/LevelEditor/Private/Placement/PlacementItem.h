@@ -3,6 +3,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <Meta/TypeSchema.h>
+#include <Object/AssetId.h>
 #include <UiCore/VectorImageKey.h>
 
 namespace rocks::editor {
@@ -28,6 +29,9 @@ struct PlacementItem {
     // 놓을 에셋의 논리 경로다(36.3절 24 STD230 — 기본 도형 `/Engine/BasicShapes/Cube`, 비면 타입
     // 항목). 있으면 type(StaticMeshActor)의 루트 메시로 쓰고, label 바탕·Recent 이름은 이 경로다.
     StringView asset{};
+    // 놓을 에셋의 id다(36.3절 25 — Recent의 에셋 항목. null이면 타입 항목이나 기본 도형이다).
+    // displayName은 그 에셋의 지금 이름이고, 놓을 Actor와 필드는 누를 때 다시 찾는다.
+    AssetId assetId{};
 };
 
 } // namespace rocks::editor

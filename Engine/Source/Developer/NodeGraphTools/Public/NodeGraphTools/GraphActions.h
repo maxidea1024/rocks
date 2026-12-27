@@ -76,7 +76,8 @@ inline constexpr float GraphActionSnap = 16.0f;
 // 문서 도메인의 등록 종류와 공통 재경유 가운데 menu.displayName이 비지 않은 것(하위 그래프 경계·
 // 접기 종류, 문서에 이미 있는 SinglePerDocument 종류는 뺀다 — fromPins가 있으면 첫 핀과 이을 수
 // 있는 핀이 있는 종류만 — 기준은 자동 잇기가 받는 판정과 같다), 그리고 schema CollectMenuActions의
-// 도메인 항목. 시험 노드는 schema WriteNewNodeProperties(ids null)로 속성을 채운다. 시험 노드
+// 도메인 항목. 시험 노드는 schema WriteNewNodeProperties(ids null)로 속성을 채우고 끈 핀이
+// 있으면 FitNewNodeToPin으로 그 핀에 맞춘다. 시험 노드
 // 판정의 할당 밖 실패(속성 hook·동적 핀 함수 실패 등)는 그 종류를 빼고 Warning 하나로 모아 남긴다.
 //
 // 인자: query.view는 이 호출 동안만 읽는다. scratch는 핀 목록·판정 임시 할당과 out 저장에 쓴다.
@@ -106,7 +107,9 @@ enum class GraphActionBlock : uint8 {
     // 문서에 하나만 둘 수 있는 종류가 이미 있다.
     AlreadyPlaced,
     // query의 첫 핀과 이을 수 있는 핀이 없다.
-    NoConnection
+    NoConnection,
+    // 호스트 항목이 이 문서를 다시 부른다(prepareNode가 DependencyFailed를 돌려줬다).
+    CircularDependency
 };
 
 // entry를 query의 자리에 놓을 수 있는지 본다(끌어 놓기 — 11.4.13절 GD-V105). 끈 핀이 있으면

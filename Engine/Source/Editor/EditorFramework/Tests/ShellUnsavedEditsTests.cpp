@@ -1,6 +1,7 @@
 #include "ShellUnsavedEditsTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 
 // 저장하지 않은 에셋 변경 보이기의 시험이다(Docs/Design/RocksStrata 50.6절): 상태마다 하는 일,
 // 고치는 도중과 앞의 것을 기다리는 동안의 합치기, 실패 뒤 다시, 사본 파일 지우기.
@@ -11,6 +12,7 @@ namespace shell_unsaved_edits_tests_file {
 using namespace rocks;
 using namespace rocks::shell_unsaved_edits_test;
 using editor::AssetShownState;
+using editor::UnshownEditsReason;
 
 bool CopyPath(StringView path, String& out) noexcept {
     return out.TryAssign(path).IsOk();
@@ -179,6 +181,55 @@ TEST(ShellUnsavedEdits_WaitsAndMerges) {
     CHECK(rig.host.useCalls == 3);
     REQUIRE(rig.host.refreshed.Size() == 1);
     CHECK(rig.host.refreshed[0] == FixedId(HeroEditId));
+}
+
+// 정한 에셋은 끄는 도중에도 쓴다. 그 사본은 맞추지 않고 쓰고, 끝나면 맞춰서 한 번 더 쓴다. 앞의
+// 것을 기다리는 규칙은 같다. 취소하면 도중이라도 저장된 모습으로 돌아간다.
+TEST(ShellUnsavedEdits_ShowsChosenAssetsWhileEditing) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    REQUIRE(edits.SetShownWhileEditing(FixedId(HeroEditId), true));
+    REQUIRE(edits.SetShownWhileEditing(FixedId(HeroEditId), true));
+    rig.host.isEditing = true;
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    REQUIRE(rig.Edit(OtherEditId, 5));
+    CHECK(edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.useCalls == 1 && rig.host.prepareCalls == 0);
+    CHECK(!rig.host.PathOf(HeroEditId).IsEmpty() && rig.host.PathOf(OtherEditId).IsEmpty());
+    CHECK(!edits.HasPendingWork());
+
+    rig.host.isUpdating = true;
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    edits.Tick();
+    CHECK(rig.host.useCalls == 1);
+    rig.host.isUpdating = false;
+    edits.Tick();
+    CHECK(rig.host.useCalls == 2 && rig.host.prepareCalls == 0);
+
+    // 끝나면 둘 다 쓴다. 정한 에셋은 값이 그대로여도 맞춰서 쓴다.
+    rig.host.isEditing = false;
+    CHECK(edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.useCalls == 4 && rig.host.prepareCalls == 2);
+    edits.Tick();
+    CHECK(rig.host.useCalls == 4 && !edits.HasPendingWork());
+
+    rig.host.isEditing = true;
+    REQUIRE(rig.Edit(HeroEditId, 7));
+    edits.Tick();
+    CHECK(rig.host.useCalls == 5);
+    REQUIRE(rig.Packages().SetDirty(FixedId(HeroEditId), false));
+    edits.Tick();
+    CHECK(rig.host.PathOf(HeroEditId).IsEmpty());
+
+    REQUIRE(edits.SetShownWhileEditing(FixedId(HeroEditId), false));
+    REQUIRE(rig.Edit(HeroEditId, 8));
+    edits.Tick();
+    CHECK(rig.host.useCalls == 5 && !edits.HasPendingWork());
 }
 
 // 저장하면 ForgetSaved가 편집본을 떼고 따로 알리지 않는다. 알림이 오지 않은 저장(내용이 같다)과
@@ -350,6 +401,9 @@ TEST(ShellUnsavedEdits_SkipsUnshowable) {
     REQUIRE(rig.Packages().Find(FixedId(NewEditId))->dirty);
     REQUIRE(rig.Edit(OtherEditId, 5));
     REQUIRE(rig.Packages().MarkWriteProtected(FixedId(OtherEditId)));
+    CHECK(edits.WhyUnshown(FixedId(NewEditId)) == UnshownEditsReason::NoFile);
+    CHECK(edits.WhyUnshown(FixedId(OtherEditId)) == UnshownEditsReason::ReadOnly);
+    CHECK(edits.WhyUnshown(FixedId(HeroEditId)) == UnshownEditsReason::None);
     CHECK(!edits.HasPendingWork());
     edits.Tick();
     CHECK(rig.host.useCalls == 0 && rig.host.refreshCalls == 0 && rig.CopyCount() == 0);
@@ -357,6 +411,7 @@ TEST(ShellUnsavedEdits_SkipsUnshowable) {
     // 처음 저장한 다음부터는 보인다.
     REQUIRE(rig.Save(NewEditId));
     REQUIRE(rig.Edit(NewEditId, 6));
+    CHECK(edits.WhyUnshown(FixedId(NewEditId)) == UnshownEditsReason::None);
     edits.Tick();
     CHECK(rig.host.useCalls == 1 && !rig.host.PathOf(NewEditId).IsEmpty());
 }
@@ -411,6 +466,244 @@ TEST(ShellUnsavedEdits_HeldAssetWaitsForApply) {
     CHECK(rig.host.copies.IsEmpty() && !edits.HasPreview(hero));
     edits.Tick();
     CHECK(rig.CopyCount() == 0);
+}
+
+// 미리보기를 쓰는 이를 주면 사본 대신 그것이 쓴 파일을 보인다. 쓰지 못하면 앞의 미리보기가 남고,
+// 레벨에 보이는 적용한 상태는 언제나 에셋의 사본이다.
+TEST(ShellUnsavedEdits_HeldPreviewWriter) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    const AssetId hero = FixedId(HeroEditId);
+    const AssetId preview = FixedId(PreviewEditId);
+    struct Calls {
+        uint32 count = 0;
+        ErrorCode error = ErrorCode::None;
+        AssetId asset{};
+        AssetId preview{};
+    };
+
+    Calls calls;
+    auto writer =
+        editor::AssetPreviewWriter::CreateLambda([&calls](EditorPackageSet& packages, AssetId asset,
+                                                          AssetId made, StringView path) noexcept {
+            ++calls.count;
+            calls.asset = asset;
+            calls.preview = made;
+            return calls.error == ErrorCode::None ? packages.WriteAliasCopy(asset, made, path)
+                                                  : Result<void>::Failure(calls.error);
+        });
+    edits.Start();
+    REQUIRE(edits.Hold(hero, preview, true, Move(writer)));
+    CHECK(calls.count == 1 && calls.asset == hero && calls.preview == preview);
+    CHECK(edits.HasPreview(hero) && rig.host.previewCalls == 1);
+    String shown(rig.env.allocator);
+    REQUIRE(CopyPath(rig.host.PathOf(PreviewEditId), shown));
+    CHECK(rig.FileExists(shown.View()));
+
+    calls.error = ErrorCode::NotReady;
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(calls.count == 2 && rig.host.previewCalls == 1);
+    CHECK(rig.host.PathOf(PreviewEditId) == shown.View() && rig.FileExists(shown.View()));
+
+    calls.error = ErrorCode::None;
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    edits.Tick();
+    CHECK(calls.count == 3 && rig.host.previewCalls == 2);
+    CHECK(!(rig.host.PathOf(PreviewEditId) == shown.View()));
+
+    REQUIRE(edits.ShowApplied(hero));
+    CHECK(calls.count == 3 && rig.host.useCalls == 1);
+    edits.Release(hero);
+    CHECK(calls.count == 3 && rig.host.PathOf(PreviewEditId).IsEmpty());
+}
+
+// 바탕이 있는 미리보기다: 바탕을 먼저 쓰고, 고칠 때는 미리보기만 쓴다. 보는 방식은 둘에 같이
+// 넘긴다. 만드는 데 쓴 에셋이 바뀌면 둘 다 다시 쓴다.
+struct BasedPreview {
+    explicit BasedPreview(EditsScene& scene) noexcept : order(scene.env.allocator) {
+    }
+
+    editor::AssetPreviewWriter Writer() noexcept {
+        return editor::AssetPreviewWriter::CreateLambda([this](EditorPackageSet& packages,
+                                                               AssetId asset, AssetId made,
+                                                               StringView path) noexcept {
+            CHECK(order.TryPushBack(made));
+            const bool isBase = made == FixedId(PreviewBaseEditId);
+            const ErrorCode error = isBase ? baseError : ErrorCode::None;
+            return error == ErrorCode::None ? packages.WriteAliasCopy(asset, made, path)
+                                            : Result<void>::Failure(error);
+        });
+    }
+
+    editor::AssetPreviewBase Base() noexcept {
+        return {.asset = FixedId(PreviewBaseEditId), .writer = Writer()};
+    }
+
+    // 쓴 순서다.
+    Array<AssetId> order;
+    ErrorCode baseError = ErrorCode::None;
+};
+
+TEST(ShellUnsavedEdits_HeldPreviewBase) {
+    constexpr Guid Node{0x4e, 1};
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    BasedPreview based(rig);
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    const AssetId preview = FixedId(PreviewEditId);
+    const AssetId base = FixedId(PreviewBaseEditId);
+    CHECK(edits.Hold(hero, preview, true, based.Writer(), {.asset = base, .writer = {}}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(edits.Hold(hero, preview, true, based.Writer(), {.asset = {}, .writer = based.Writer()})
+              .Error() == ErrorCode::InvalidArgument);
+    REQUIRE(edits.Hold(hero, preview, true, based.Writer(), based.Base()));
+    REQUIRE(based.order.Size() == 2);
+    CHECK(based.order[0] == base && based.order[1] == preview);
+    edits.Tick();
+    CHECK(rig.host.refreshed.Contains(base) && rig.host.refreshed.Contains(preview));
+    String basePath(rig.env.allocator);
+    REQUIRE(basePath.TryAssign(rig.host.PathOf(PreviewBaseEditId)));
+
+    // 고치면 미리보기만 쓴다.
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    REQUIRE(based.order.Size() == 3);
+    CHECK(based.order[2] == preview);
+    CHECK(rig.host.PathOf(PreviewBaseEditId) == basePath.View());
+
+    // 보는 방식은 둘에 넘긴다.
+    REQUIRE(edits.SetUse(hero, {.previewNode = Node}));
+    CHECK(rig.host.UseOf(PreviewEditId).previewNode == Node);
+    CHECK(rig.host.UseOf(PreviewBaseEditId).previewNode == Node);
+    CHECK(based.order.Size() == 3);
+    edits.Tick();
+
+    // 미리보기에 넘기지 못한 노드는 바탕에도 남지 않는다.
+    rig.host.refusedPreview = preview;
+    CHECK(edits.SetUse(hero, {.previewNode = Guid{0x4e, 2}}).Error() == ErrorCode::IoError);
+    CHECK(rig.host.UseOf(PreviewEditId).previewNode == Node);
+    CHECK(rig.host.UseOf(PreviewBaseEditId).previewNode == Node);
+    rig.host.refusedPreview = {};
+    edits.Tick();
+
+    // 다른 에셋이 바뀌면 고친 것이 없고 꺼 두었어도 둘 다 쓴다.
+    edits.SetLive(hero, false);
+    const usize before = based.order.Size();
+    edits.RenewPreview(hero);
+    CHECK(edits.HasPendingWork() && edits.IsUpdating());
+    edits.Tick();
+    REQUIRE(based.order.Size() == before + 2);
+    CHECK(based.order[before] == base && based.order[before + 1] == preview);
+    CHECK(!(rig.host.PathOf(PreviewBaseEditId) == basePath.View()));
+    edits.Tick();
+    CHECK(based.order.Size() == before + 2 && !edits.HasPendingWork());
+
+    edits.Release(hero);
+    CHECK(rig.host.PathOf(PreviewEditId).IsEmpty());
+    CHECK(rig.host.PathOf(PreviewBaseEditId).IsEmpty());
+}
+
+// 바탕을 쓰지 못하면 미리보기도 앞의 것 그대로다. 다음 변경이 둘 다 다시 쓴다.
+TEST(ShellUnsavedEdits_FailedPreviewBase) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    BasedPreview based(rig);
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true, based.Writer(), based.Base()));
+    edits.Tick();
+    String shown(rig.env.allocator);
+    REQUIRE(shown.TryAssign(rig.host.PathOf(PreviewEditId)));
+    based.baseError = ErrorCode::NotReady;
+    edits.RenewPreview(hero);
+    edits.Tick();
+    CHECK(based.order.Size() == 3 && rig.host.PathOf(PreviewEditId) == shown.View());
+    CHECK(!edits.HasPendingWork() && !edits.IsUpdating());
+
+    based.baseError = ErrorCode::None;
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    REQUIRE(based.order.Size() == 5);
+    CHECK(based.order[3] == FixedId(PreviewBaseEditId));
+    CHECK(!(rig.host.PathOf(PreviewEditId) == shown.View()));
+}
+
+// 끄는 도중에도 보이기로 한 에셋을 붙잡았으면 미리보기만 따라간다. 레벨은 적용한 상태 그대로다.
+// 끝나면 맞춰서 한 번 더 쓴다.
+TEST(ShellUnsavedEdits_HeldPreviewFollowsTheDrag) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true));
+    REQUIRE(edits.SetShownWhileEditing(hero, true));
+    edits.Tick();
+    REQUIRE(rig.host.previewCalls == 1);
+    // 처음 모습도 맞춰서 썼다(만들고 저장한 에셋이라 연 뒤로 바뀌었다).
+    const uint32 prepared = rig.host.prepareCalls;
+    rig.host.isEditing = true;
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    CHECK(edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 2 && rig.host.useCalls == 0);
+    CHECK(rig.host.prepareCalls == prepared);
+    CHECK(!edits.HasPendingWork());
+
+    // 앞의 모습이 나오기 전에는 다음 것을 쓰지 않는다.
+    rig.host.isUpdating = true;
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 2);
+    rig.host.isUpdating = false;
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 3);
+
+    rig.host.isEditing = false;
+    CHECK(edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 4 && rig.host.useCalls == 0);
+    CHECK(rig.host.prepareCalls == prepared + 1);
+    CHECK(!edits.HasPendingWork() && edits.HasUnapplied(hero));
+}
+
+// 쓰기 보호한 에셋은 사본을 만들지 않지만, 따로 쓰는 미리보기는 만든다. 저장할 수 없는 다른
+// 까닭이면 그것도 만들지 않는다.
+TEST(ShellUnsavedEdits_WriterShowsProtectedAssets) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    const AssetId preview = FixedId(PreviewEditId);
+    REQUIRE(rig.Packages().MarkWriteProtected(hero));
+    REQUIRE(edits.Hold(hero, preview, true));
+    CHECK(!edits.HasPreview(hero));
+    CHECK(edits.WhyNoPreview(hero) == UnshownEditsReason::ReadOnly);
+    edits.Release(hero);
+    CHECK(edits.WhyNoPreview(hero) == UnshownEditsReason::None);
+
+    uint32 count = 0;
+    REQUIRE(edits.Hold(
+        hero, preview, true,
+        editor::AssetPreviewWriter::CreateLambda([&count](EditorPackageSet& packages, AssetId asset,
+                                                          AssetId made, StringView path) noexcept {
+            ++count;
+            return packages.WriteAliasCopy(asset, made, path);
+        })));
+    CHECK(count == 1 && edits.HasPreview(hero));
+    CHECK(edits.WhyNoPreview(hero) == UnshownEditsReason::None);
+    edits.Release(hero);
 }
 
 // 따라가기를 끄면 미리보기는 그대로고, 켜거나 적용하면 지금 상태로 맞는다. 붙잡기를 풀면 적용하지
@@ -710,7 +1003,10 @@ TEST(ShellUnsavedEdits_RefusesToApplyBrokenReferences) {
     edits.Start();
     REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true));
     CHECK(!edits.HasPreview(hero));
+    // 고친 것이 없으면 저장된 판이 곧 지금 판이다.
+    CHECK(edits.WhyUnshown(hero) == UnshownEditsReason::None);
     REQUIRE(rig.Packages().MarkDirty(hero));
+    CHECK(edits.WhyUnshown(hero) == UnshownEditsReason::MissingReference);
     CHECK(edits.ShowApplied(hero).Error() == ErrorCode::DependencyFailed);
     CHECK(edits.HasUnapplied(hero) && rig.host.copies.IsEmpty());
 }

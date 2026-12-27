@@ -6,7 +6,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorFramework/Rendering/EditorViewSettings.h>
-#include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorViewport/EditorViewportAxisIndicator.h>
 #include <EditorViewport/EditorViewportViewFill.h>
 #include <UiCore/PaintList.h>
@@ -27,13 +26,6 @@ constexpr float MarqueeDashLength = 12.0f;
 constexpr float MarqueeDashGap = 6.0f;
 constexpr LinearColor MarqueeColor{1.0f, 1.0f, 1.0f, 1.0f};
 
-// 배치 변환의 축 길이다(창 DPI·배치 배율 — 물리 픽셀 ÷ 논리 단위). UI 배치 변환은 균등 배율이라
-// x축 하나로 잰다(축마다 다른 배율의 render transform은 viewport 크기에 넣지 않는다).
-float LayoutScaleOf(const ui::Geometry& geometry) noexcept {
-    const ui::AffineTransform2D& layout = geometry.layout;
-    return math::Sqrt(layout.m00 * layout.m00 + layout.m10 * layout.m10);
-}
-
 Optional<EditorViewportButton> ViewportButtonOf(input::MouseButton button) noexcept {
     switch (button) {
     case input::MouseButton::Left:
@@ -51,15 +43,11 @@ Optional<EditorViewportButton> ViewportButtonOf(input::MouseButton button) noexc
 
 EditorViewportView::EditorViewportView(Allocator& allocator, ShellSceneRendering* scenes,
                                        EditorViewportType type) noexcept
-    : Element(allocator), scenes_(scenes), realtime_(type == EditorViewportType::Perspective) {
+    : Element(allocator), target_(scenes), realtime_(type == EditorViewportType::Perspective) {
     navigation_.SetViewportType(type);
 }
 
-EditorViewportView::~EditorViewportView() noexcept {
-    if (scenes_ != nullptr && !target_.IsNull()) {
-        scenes_->ReleaseRenderTarget(target_);
-    }
-}
+EditorViewportView::~EditorViewportView() noexcept = default;
 
 void EditorViewportView::SetRealtime(bool realtime) noexcept {
     if (realtime_ == realtime) {
@@ -122,55 +110,56 @@ void EditorViewportView::SetViewportType(EditorViewportType type) noexcept {
 }
 
 render::RenderViewMode EditorViewportView::ViewMode() const noexcept {
-    return navigation_.Camera().IsPerspective() ? perspectiveViewMode_ : orthoViewMode_;
+    return DisplayMode().viewMode;
 }
 
 Result<void> EditorViewportView::SetViewMode(render::RenderViewMode mode) noexcept {
-    if (static_cast<uint8>(mode) > render::LastRenderViewMode) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    const auto changed = DisplayMode().SetViewMode(mode);
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
     }
 
-    render::RenderViewMode& current =
-        navigation_.Camera().IsPerspective() ? perspectiveViewMode_ : orthoViewMode_;
-    EditorViewportVisualization& visualization =
-        navigation_.Camera().IsPerspective() ? perspectiveVisualization_ : orthoVisualization_;
-    if (current == mode && visualization.IsNone()) {
-        return Result<void>::Success();
+    if (changed.Value()) {
+        MarkChanged();
+        onViewChanged_.ExecuteIfBound();
     }
 
-    current = mode;
-    visualization = {};
-    MarkChanged();
-    onViewChanged_.ExecuteIfBound();
     return Result<void>::Success();
 }
 
 const EditorViewportVisualization& EditorViewportView::Visualization() const noexcept {
-    return navigation_.Camera().IsPerspective() ? perspectiveVisualization_ : orthoVisualization_;
+    return DisplayMode().visualization;
 }
 
 Result<void>
 EditorViewportView::SetVisualization(const EditorViewportVisualization& visualization) noexcept {
-    const bool none = visualization == EditorViewportVisualization{};
-    if (!none && FindEditorViewportVisualization(visualization) == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    const auto changed = DisplayMode().SetVisualization(visualization);
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
     }
 
-    const bool perspective = navigation_.Camera().IsPerspective();
-    EditorViewportVisualization& current =
-        perspective ? perspectiveVisualization_ : orthoVisualization_;
-    if (current == visualization) {
-        return Result<void>::Success();
+    if (changed.Value()) {
+        MarkChanged();
+        onViewChanged_.ExecuteIfBound();
     }
 
-    current = visualization;
-    if (!none) {
-        (perspective ? perspectiveViewMode_ : orthoViewMode_) = render::RenderViewMode::Lit;
+    return Result<void>::Success();
+}
+
+void EditorViewportView::SetShowFlags(const EditorViewportShowFlags& flags) noexcept {
+    if (showFlags_ == flags) {
+        return;
     }
 
+    showFlags_ = flags;
     MarkChanged();
     onViewChanged_.ExecuteIfBound();
-    return Result<void>::Success();
+}
+
+void EditorViewportView::UseDefaultShowFlags() noexcept {
+    SetShowFlags(EditorViewportShowFlags::EditorDefaults());
+    SetGridVisible(true);
+    SetVolumeLightmapSamplesVisible(false);
 }
 
 Result<void> EditorViewportView::SetExposure(const EditorViewportExposure& exposure) noexcept {
@@ -218,25 +207,31 @@ void EditorViewportView::SetOnViewChanged(ViewChangedHandler&& handler) noexcept
     onViewChanged_ = Move(handler);
 }
 
+void EditorViewportView::SetOnCameraChanged(ViewChangedHandler&& handler) noexcept {
+    onCameraChanged_ = Move(handler);
+    notifiedCamera_ = navigation_.Revision();
+}
+
 bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                   bool editorView) noexcept {
-    if (scenes_ == nullptr || target_.IsNull() || pixelSize_.x <= 0 || pixelSize_.y <= 0 ||
-        !(targetSize_ == pixelSize_) || !NeedsRedraw()) {
+    if (!NeedsRedraw()) {
         return false;
     }
 
     // 리사이즈하면 handle이 바뀌므로 채울 때마다 다시 읽는다(STD200).
-    const render::RenderHandle handle = scenes_->RenderTargetHandle(target_);
+    const render::RenderHandle handle = target_.Handle(pixelSize_);
     if (handle.IsNull()) {
         return false;
     }
 
     FillEditorViewSettings(view);
-    // 편집 view는 motion blur를 그리지 않고 Tryout 게임 view는 그린다(Docs/Design/Renderer 51.6.2절
-    // PP3 — UE 에디터 show flag 초기값). 게임 view는 늘 이어서 갱신된다.
+    // 게임 view는 늘 이어서 갱신된다(Docs/Design/Renderer 51.6.2절 PP3).
     view.realtimeUpdate = realtime_ || !editorView;
-    view.motionBlur = !editorView;
     view.showVolumeLightmapSamples = volumeLightmapSamplesVisible_ && editorView;
+    if (editorView) {
+        ApplyEditorViewportShowFlags(showFlags_, view);
+    }
+
     const EditorViewportViewInput input{.id = id,
                                         .size = pixelSize_,
                                         .target = handle,
@@ -262,10 +257,7 @@ void EditorViewportView::NotifySceneFrame() noexcept {
     ++drawnSceneFrames_;
     sceneImage_ = true;
     // 이미지 PaintBox는 그대로라 창이 다시 제출하도록 타깃 내용이 바뀐 것을 알린다(41.18절).
-    if (scenes_ != nullptr && !target_.IsNull()) {
-        scenes_->NoteTargetDrawn(target_);
-    }
-
+    target_.NoteDrawn();
     InvalidatePaint();
 }
 
@@ -292,9 +284,13 @@ Result<void> EditorViewportView::Arrange(const ui::Geometry& geometry) noexcept 
         return arranged;
     }
 
-    dpiScale_ = LayoutScaleOf(geometry);
-    pixelSize_ = EditorViewportPixelSize(geometry.size, dpiScale_);
-    EnsureTarget();
+    dpiScale_ = SceneViewLayoutScale(geometry);
+    pixelSize_ = SceneViewPixelSize(geometry.size, dpiScale_);
+    // 접힌 패널(크기 0)은 타깃을 그대로 두고 view를 내지 않는다(STD198).
+    if (target_.Fit(pixelSize_)) {
+        MarkChanged();
+    }
+
     UpdateTimer();
     return Result<void>::Success();
 }
@@ -307,12 +303,12 @@ Result<void> EditorViewportView::OnPaint(ui::PaintList& list, int32 layer) const
 
     // 이번 배치 크기의 타깃만 그린다(리사이즈 실패로 크기가 다르면 늘이지 않는다 — STD198 1:1).
     // 지금 World의 장면이 없으면 배경만이다(STD299). 사각형은 이미지가 없어도 커서를 따른다.
-    if (!sceneImage_ || target_.IsNull() || !(targetSize_ == pixelSize_)) {
+    if (!sceneImage_ || !target_.Fits(pixelSize_)) {
         return PaintMarquee(list, layer);
     }
 
     ui::PaintBox image{GetGeometry(), ViewportImageTint, layer};
-    image.resource = target_;
+    image.resource = target_.Texture();
     if (auto painted = list.TryAddBox(image); !painted) {
         return painted;
     }
@@ -931,42 +927,6 @@ EditorViewportModifiers EditorViewportView::ModifiersOf(uint32 user) const noexc
                                    app->IsAltDown(user)};
 }
 
-void EditorViewportView::EnsureTarget() noexcept {
-    // 접힌 패널(크기 0)은 타깃을 그대로 두고 view를 내지 않는다(STD198).
-    if (scenes_ == nullptr || pixelSize_.x <= 0 || pixelSize_.y <= 0) {
-        return;
-    }
-
-    const uint32 width = static_cast<uint32>(pixelSize_.x);
-    const uint32 height = static_cast<uint32>(pixelSize_.y);
-    if (target_.IsNull()) {
-        auto created = scenes_->CreateRenderTarget(width, height);
-        if (!created) {
-            ReportTargetFailure(created.Error(), false);
-            return;
-        }
-
-        target_ = created.Value();
-        targetSize_ = pixelSize_;
-        reportedFailure_ = ErrorCode::None;
-        MarkChanged();
-        return;
-    }
-
-    if (targetSize_ == pixelSize_) {
-        return;
-    }
-
-    if (auto resized = scenes_->ResizeRenderTarget(target_, width, height); !resized) {
-        ReportTargetFailure(resized.Error(), true);
-        return;
-    }
-
-    targetSize_ = pixelSize_;
-    reportedFailure_ = ErrorCode::None;
-    MarkChanged();
-}
-
 void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {
     if (keepsDrawing_ != keeps) {
         keepsDrawing_ = keeps;
@@ -977,16 +937,7 @@ void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {
 void EditorViewportView::MarkChanged() noexcept {
     redraw_.MarkChanged();
     InvalidatePaint();
-}
-
-void EditorViewportView::ReportTargetFailure(ErrorCode error, bool resize) noexcept {
-    if (reportedFailure_ == error) {
-        return;
-    }
-
-    reportedFailure_ = error;
-    Log::Error(LogEditorViewport, "The viewport render target could not be {Action} ({Error})",
-               StringView(resize ? "resized" : "created"), ErrorCodeName(error));
+    NotifyCamera();
 }
 
 void EditorViewportView::UpdateTimer() noexcept {
@@ -1031,8 +982,16 @@ void EditorViewportView::OnFrame(double delta) noexcept {
         InvalidatePaint();
     }
 
+    NotifyCamera();
     // 콜백 안에서 자기 타이머를 놓아도 된다(Application은 약한 참조로 든다).
     UpdateTimer();
+}
+
+void EditorViewportView::NotifyCamera() noexcept {
+    if (navigation_.Revision() != notifiedCamera_) {
+        notifiedCamera_ = navigation_.Revision();
+        onCameraChanged_.ExecuteIfBound();
+    }
 }
 
 void EditorViewportView::AfterInput(uint64 revision) noexcept {
@@ -1040,6 +999,7 @@ void EditorViewportView::AfterInput(uint64 revision) noexcept {
         InvalidatePaint();
     }
 
+    NotifyCamera();
     UpdateTimer();
 }
 

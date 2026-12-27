@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialNodeTitles.h"
 
 #include <MaterialSchema/Nodes/Decals/DecalBufferTextureProperties.generated.h>
 #include <MaterialSchema/Nodes/Decals/DecalBufferTextureProperties.h>
@@ -45,6 +46,7 @@ constexpr MaterialPinDefinition DecalMipmapLevelPins[] = {
 
 constexpr MaterialNodeDefinition DecalsDefinitions[] = {
     MaterialNode("Material.DecalBufferTexture")
+        .Title(&DecalBufferTextureTitle)
         .Properties(&GeneratedType<DecalBufferTextureProperties>::Schema)
         .Pins(DecalBufferTexturePins)
         .Menu("Decal Buffer Texture", "Decals", "Decals DBufferTexture", "Decal Buffer Texture.")

@@ -48,6 +48,7 @@
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSelfTestLighting.h"
 #include "Shell/ShellFolderSaving.h"
+#include "Shell/ShellPackageReclaim.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDebug.h"
@@ -76,6 +77,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Rendering/ShellTexturePreview.h>
 #include <EditorFramework/Shell/LevelViewportKeys.h>
+#include <EditorFramework/Shell/TryoutViewports.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellHostProfile.h>
@@ -382,6 +384,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             : ShellTryoutScripts{.projectDirectory = projectDirectory,
                                  .projectName = args.projectName,
                                  .configuration = args.buildConfiguration};
+    // 게임 화면을 끼울 자리다(53.2절 STD380 — 패널과 Tryout이 함께 쓰므로 둘보다 먼저 만든다).
+    TryoutViewports tryoutViewports(allocator);
+
     // Sparks 디버거 채널이다(SparksDebugger 5.3절 — Tryout 세션이 묶이므로 먼저 만들어 나중에
     // 부순다). 사람 없는 실행은 열지 않는다.
     ShellSparksDebug sparksDebug(allocator, notifications, args.settings);
@@ -393,6 +398,22 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        assets.Session().Layout(), plugins, &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
+    tryout.SetScreen(&scenes, &tryoutViewports);
+    // 게임 글자는 셸과 셰이퍼, 글꼴을 나눠 쓴다(53.5a절).
+    tryout.SetGameUi(
+        {.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper, .font = &font},
+        &sceneConnection);
+    if (auto named =
+            tryout.SetWindowNames(args.projectName, graphics::BackendName(args.graphicsBackend));
+        !named) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 사람 없는 실행은 사용자 설정 파일을 쓰지 않는다(STD36).
+    if (!headless && args.settings != nullptr) {
+        tryout.AttachPreferences(*args.settings, platform::PhysicalFileSystem());
+    }
+
     // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
     extensions.AttachTryout(&tryout);
     ROCKS_ON_SCOPE_EXIT {
@@ -644,6 +665,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .scenes = &scenes,
                                        .startupProject = &startup,
                                        .levelKeys = &levelKeys,
+                                       .tryoutViewports = &tryoutViewports,
                                        .thumbnails = &thumbnails.Service(),
                                        .renderer = &renderer});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
@@ -897,6 +919,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 닫은 에셋의 메모리를 프레임마다 나누어 돌려준다(AssetSystem 7.1절 30).
+    ShellPackageReclaim packageReclaim(assets.Session());
+
     // 창 제목·창 단추 툴팁도 같은 레이블 factory로 묶는다(언어 전환을 따른다).
     // Tryout 세션이 있으면 유휴 대기를 짧게 한다(35.13절 9 — 그리는 것이 없어도 셸 프레임마다
     // RunFrame이 돈다, STD180). 대상이 많아 delegate 안에 직접 담지 않는다 — 창 집합보다 먼저
@@ -916,6 +941,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const SourceCodeAccess* sourceCode;
         const ShellUnsavedEdits* unsavedEdits;
         const ShellThumbnails* thumbnails;
+        const ShellPackageReclaim* packageReclaim;
         const ShellExtensions* extensions;
     };
     BackgroundTargets backgroundTargets{.settings = &settingsSync,
@@ -932,6 +958,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .sourceCode = &sourceCode,
                                         .unsavedEdits = &unsavedEdits,
                                         .thumbnails = &thumbnails,
+                                        .packageReclaim = &packageReclaim,
                                         .extensions = &extensions};
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
@@ -943,6 +970,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     };
     // 사람 없는 실행은 패널 창·대화상자도 화면에 띄우지 않는다(16.6절).
     windows.SetWindowsHidden(headless);
+    // Tryout의 게임 UI는 그 화면이 든 창의 배치 뒤에 그린다(53.5a절).
+    if (auto attached = tryout.SetWindows(&windows); !attached) {
+        Log::Error(LogEditorFramework, "The Tryout game UI will not be drawn ({Error})",
+                   ErrorCodeName(attached.Error()));
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)tryout.SetWindows(nullptr);
+    };
     // 끌기와 열린 메뉴를 보고 썸네일 만들기를 미룬다(52장 STD343).
     thumbnails.SetWindows(&windows);
     ROCKS_ON_SCOPE_EXIT {
@@ -1008,6 +1044,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return progressPending || background->tryout->NeedsFrames() ||
                background->unsavedEdits->HasPendingWork() ||
                background->thumbnails->HasPendingWork() ||
+               background->packageReclaim->HasPendingWork() ||
                background->assetSource->HasPendingWork() ||
                background->lightingValidity->HasPendingWork() ||
                background->lightBake->IsBuilding() ||
@@ -1053,6 +1090,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         SourceCodeAccess* sourceCode;
         EditorWorldServices* worldServices;
         ShellThumbnails* thumbnails;
+        ShellPackageReclaim* packageReclaim;
         ShellExtensions* extensions;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
@@ -1083,6 +1121,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .sourceCode = &sourceCode,
                               .worldServices = &worldServices,
                               .thumbnails = &thumbnails,
+                              .packageReclaim = &packageReclaim,
                               .extensions = &extensions};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
@@ -1159,6 +1198,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               (frame->autosave->IsDue(now) && frame->windows->AnyMenusOpen());
             frame->autosave->Tick(now, busy);
         }
+
+        // 이 프레임의 다른 일이 에셋을 모두 놓은 뒤에 거둔다(AssetSystem 7.1절 30).
+        frame->packageReclaim->Tick(seconds);
     }));
     // 막는 작업의 모달 프레임(진행 보고 UI 펌프)은 진행 창 여닫기만 한다 — 위 프레임 일(창 Tick·
     // 소스 감시·자동 저장)이 막는 작업 안에서 재진입하지 않게(28장 28.5절 6).
@@ -1202,6 +1244,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                 ? 0.0
                 : static_cast<double>(now - preDraw->lastFrame) * NanosecondsToSeconds;
         preDraw->lastFrame = now;
+        preDraw->sceneRendering->BeginWorldFrame();
         preDraw->levelSession->UpdateWorldFrame(frameSeconds);
         preDraw->lightingValidity->UpdateWorld(preDraw->levelSession->GetWorld());
         preDraw->unbuiltLighting->Update(preDraw->lightingValidity->Provider());

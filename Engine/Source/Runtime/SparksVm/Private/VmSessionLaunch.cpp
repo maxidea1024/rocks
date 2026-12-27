@@ -8,6 +8,11 @@ namespace rocks::sparks {
 VmFaultKind VmSession::QueueLaunch(const VmLinkedModule& module, uint32 function, uint32 instance,
                                    Span<const uint64> scalars, Span<const uint64> refs,
                                    Span<VmBuffer* const> buffers, ErrorCode& error) noexcept {
+    // 시계가 멈춘 session은 떼어 낸 실행을 잇지 못한다(SetClockStopped).
+    if (clockStopped_) {
+        return VmFaultKind::ClockStopped;
+    }
+
     // 한 진입 안의 폭주는 프로그램 오류다(dl-D4).
     if (pendingLaunches_ >= VmMaxPendingLaunches) {
         return VmFaultKind::BudgetExceeded;

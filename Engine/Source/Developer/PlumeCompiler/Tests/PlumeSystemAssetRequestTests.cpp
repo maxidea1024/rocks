@@ -358,6 +358,8 @@ TEST(PlumeCompiler_SystemAssetRequestCookOptions) {
             cook.trimAttributes = edit;
             cook.bakeLiveConstantsOnCook = onCook;
             cook.trimAttributesOnCook = onCook;
+            // 입자 읽기 무시는 편집·쿠킹 칸이 하나다(UE bIgnoreParticleReadsForAttributeTrim).
+            cook.ignoreParticleReadsForTrim = onCook;
             cook.compressAttributes = edit != onCook;
             for (const bool forCook : {false, true}) {
                 PlumeCompilerTestLogs logs;
@@ -368,6 +370,7 @@ TEST(PlumeCompiler_SystemAssetRequestCookOptions) {
                 const bool chosen = forCook ? onCook : edit;
                 CHECK(inputs.rapidIteration == !chosen);
                 CHECK(inputs.trimAttributes == chosen);
+                CHECK(inputs.ignoreParticleReadsForTrim == onCook);
                 CHECK(inputs.compressAttributes == (edit != onCook));
                 CHECK(inputs.optimize);
             }

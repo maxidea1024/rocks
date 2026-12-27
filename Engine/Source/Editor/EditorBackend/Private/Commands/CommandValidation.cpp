@@ -22,6 +22,23 @@ CommandIssue TargetErrorIssue(ErrorCode error) noexcept {
     }
 }
 
+// program이 fields 가운데 하나를 읽는가다.
+bool ReadsAnyField(const EditConditionProgram& program, Span<const Guid> fields) noexcept {
+    for (const EditConditionOp& op : program.ops) {
+        if (op.code != EditConditionOpCode::LoadField) {
+            continue;
+        }
+
+        for (const Guid& field : fields) {
+            if (op.field == field) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 CommandResult StartResult(const CommandHeader& header) noexcept {
@@ -158,7 +175,7 @@ bool CheckRevision(const CommandHeader& header, const EditDocument& document,
 bool CheckField(const EditDocument& document, ObjectRegistry& registry,
                 const ObjectAccessContext& access, Allocator& allocator,
                 Span<const ObjectHandle> targets, PropertyPath path, EditOrigin origin,
-                CommandResult& result) noexcept {
+                CommandResult& result, Span<const Guid> editedTogether) noexcept {
     // 노출·ReadOnly는 대상마다 자기 스키마로 본다(파생 타입이 섞여도 같은 필드 ID는 같은 선언이다).
     PathFieldChain first;
     for (uint32 index = 0; index < targets.Size(); ++index) {
@@ -173,7 +190,11 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
             const FieldEditorMeta* meta = chain.fields[step]->editor;
             const bool readOnly =
                 HasFlag(chain.effectiveFlags[step], FieldFlags::ReadOnly) && !chain.topSetter;
-            if (meta == nullptr || meta->exposure != EditExposure::Edit || readOnly) {
+            const EditExposure exposure = meta != nullptr ? meta->exposure : EditExposure::None;
+            // 함수 편집은 화면에 내놓지 않은 필드도 고친다(코드가 필드를 이름으로 고른다).
+            const bool isExposed = exposure == EditExposure::Edit ||
+                                   (exposure == EditExposure::None && !editedTogether.IsEmpty());
+            if (!isExposed || readOnly) {
                 Reject(result, CommandIssue::NotEditable, index);
                 return false;
             }
@@ -198,7 +219,8 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
     for (uint32 index = 0; index < targets.Size(); ++index) {
         const EditScope scope = document.TargetScope(targets[index]);
         for (usize step = 0; step < first.count; ++step) {
-            if (!AllowsEditScope(first.fields[step]->editor->scope, scope)) {
+            const FieldEditorMeta* meta = first.fields[step]->editor;
+            if (meta != nullptr && !AllowsEditScope(meta->scope, scope)) {
                 Reject(result, CommandIssue::WrongScope, index);
                 return false;
             }
@@ -209,8 +231,12 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
     // 편집할 수 있다 — EditorMetadata 3.4절, UE EditConditionContext).
     Array<EditConditionOwner> owners(allocator);
     for (usize step = 0; step < first.count; ++step) {
+        if (first.fields[step]->editor == nullptr) {
+            continue;
+        }
+
         const EditConditionProgram& program = first.fields[step]->editor->enableIf;
-        if (program.ops.IsEmpty()) {
+        if (program.ops.IsEmpty() || (step == 0 && ReadsAnyField(program, editedTogether))) {
             continue;
         }
 

@@ -332,6 +332,10 @@ bool EditorControlMixes::IsActive(AssetId mix) const noexcept {
            (tryout != nullptr && tryout->IsControlMixActive(key));
 }
 
+Text EditorControlMixes::NameOf(AssetId mix) const noexcept {
+    return player_->NameOf(mix);
+}
+
 void EditorControlMixes::Tick() noexcept {
     EditorAssetSession* session = Session();
     if (session == nullptr) {

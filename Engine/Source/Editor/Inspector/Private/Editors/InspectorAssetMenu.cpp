@@ -237,12 +237,15 @@ private:
     // context와 expected가 살아 있는 동안 쓴다.
     InspectorAssetTarget TargetFor(const InspectorAssetContext& context,
                                    const Result<TypeLease>& expected) const noexcept {
-        return InspectorAssetTarget{.context = context,
-                                    .types = Types(),
-                                    .meta = filters_,
-                                    .expected = expected,
-                                    .name = assetMember_,
-                                    .allocator = GetAllocator()};
+        return InspectorAssetTarget{
+            .context = context,
+            .types = Types(),
+            .meta = filters_,
+            .expected = expected,
+            .name = assetMember_,
+            .allocator = GetAllocator(),
+            .accepts = Delegate<bool(AssetId)>::CreateLambda(
+                [row = handle_](AssetId asset) noexcept { return row.RowAcceptsAsset(asset); })};
     }
 
     // asset 대표 형식의 도구 이름이다(값이 든 Registry의 Name).

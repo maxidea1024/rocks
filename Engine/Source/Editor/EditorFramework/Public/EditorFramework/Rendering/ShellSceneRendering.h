@@ -19,6 +19,7 @@
 namespace rocks {
 
 class MaterialRenderCache;
+struct MaterialDraftDefault;
 class RenderSceneCaches;
 class RenderSceneConnection;
 class TextureRenderCache;
@@ -131,6 +132,8 @@ public:
     // 실패는 원인 Error 뒤 그 프레임을 버린다(대기한 시험 프레임도 버린다). 같은 오류가 이어지면
     // 처음 한 번만 남긴다.
     void Frame() noexcept;
+    // World 프레임을 갱신하기 직전에 프레임마다 부른다(37.19절 STD377 — view 공급자에게 알린다).
+    void BeginWorldFrame() noexcept;
 
     // 붙은 연결을 멈추고(RenderSceneConnection::Stop) 남은 일(사라진 World의 장면 제거·기본
     // 머티리얼까지 모든 자원 제거)을 보낸 뒤 렌더 lane이 끝낼 때까지 기다린다(37.13절 5). 재료가
@@ -223,11 +226,22 @@ public:
     Result<void> AcquireMaterial(AssetId material) noexcept;
     // 사용을 그친다. 연결이 이미 없으면(셸 종료) 무동작이다.
     void ReleaseMaterial(AssetId material) noexcept;
+    // owner(머티리얼이나 함수)의 아직 적용하지 않은 수 기본값을 모든 장면과 미리보기에 보인다
+    // (MaterialRenderCache::SetDraftDefaults). 오류: 연결이 없음 NotReady, 캐시의 오류.
+    Result<void> SetDraftDefaults(AssetId owner, Span<const MaterialDraftDefault> drafts) noexcept;
+    // 값을 더 주지 않는다(MaterialRenderCache::ReleaseDraftDefaults). 연결이 이미 없으면
+    // 무동작이다.
+    void ReleaseDraftDefaults(AssetId owner) noexcept;
 
     // 장면이 쓰는 메시·머티리얼·텍스처의 로드나 업로드, 머티리얼 셰이더 컴파일이 남았는가다(연결이
     // 없으면 거짓). 컴파일이 실패한 머티리얼은 기다리지 않는다.
     // self-test가 다 갖춘 그림을 기다리는 gate다.
     bool IsContentLoading() const noexcept;
+
+    // 셸 UI 렌더러다(재료가 쿠킹 텍스처와 머티리얼을 UI에 잇는다).
+    ui::LaneUiRenderer& UiRenderer() const noexcept {
+        return ui_;
+    }
 
     // 셸 렌더 lane과 그 장치다(재료가 캐시·연결을 만든다).
     render::RenderLane& Lane() const noexcept {
@@ -250,7 +264,8 @@ private:
     bool HasConnectionWork() const noexcept;
     // 연결 일·시험 일을 한 프레임으로 보내고 결과를 남긴다(Frame·StopConnection 공통).
     void SendFrame() noexcept;
-    Result<void> SubmitPending(bool connectionWork) noexcept;
+    // hasNewShaders면 실을 것이 없어도 빈 프레임을 보낸다(렌더 lane이 새 셰이더를 채택할 자리다).
+    Result<void> SubmitPending(bool connectionWork, bool hasNewShaders) noexcept;
     // 연결 packet 만들기 오류를 남긴다(같은 오류가 이어지면 처음 한 번).
     void ReportConnectionError(ErrorCode error) noexcept;
     // 시험 packet을 arena에 만든다(packets 뒤에 붙인다).
@@ -327,6 +342,8 @@ private:
     bool testRemovePending_ = false;
     // 앞 프레임에 머티리얼 셰이더 묶음을 기다렸는가다(기다림이 끝난 프레임에 한 번 더 그린다).
     bool shadersWaiting_ = false;
+    // 마지막으로 보낸 프레임이 채택하게 한 셰이더 라이브러리의 순번이다(37.16절 STD391).
+    uint64 sentShaderRevision_ = 0;
     // 시험 장면이 렌더러에 들어가 있다(보낸 뒤·빼기 전).
     bool testSceneLive_ = false;
     uint64 framesSubmitted_ = 0;

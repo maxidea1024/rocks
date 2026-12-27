@@ -410,6 +410,14 @@ bool LevelViewportPanel::CheckAssetDrop(const PanelSelfCheckContext& context) no
         }
 
         expect(dropPreview_.Entities().IsEmpty(), "the preview is removed after the drop");
+        if (dropped && args_.placement != nullptr) {
+            // 기본 도형은 메뉴와 같은 경로 항목, 그 밖의 에셋은 id 항목이다.
+            Array<PlacementItem> recent(allocator_);
+            expect(args_.placement->RecentItems(PlacementContext(), recent) && !recent.IsEmpty() &&
+                       (recent[0].assetId == asset.id || recent[0].asset == assetPath),
+                   "the dropped asset is the first recently placed item");
+        }
+
         return expect(dropped && selection.Count() == 1 && !selection.Contains(cube),
                       "the dropped asset makes a selected actor");
     };

@@ -20,4 +20,7 @@ bool AreSmartObjectsEnabled() noexcept;
 // Docs/Design/GameplayDebugger 4.4절).
 double SmartObjectDebuggerDistance() noexcept;
 
+// 등록한 객체의 상자를 그리는지다(CVar smart_object.draw — 8.4절).
+bool AreSmartObjectsDrawn() noexcept;
+
 } // namespace rocks

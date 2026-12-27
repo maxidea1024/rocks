@@ -5,6 +5,7 @@
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
+#include <Material/MaterialDraftDefault.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
@@ -65,7 +66,27 @@ Result<void> CopyParameter(const material::MaterialParameterInfo& source,
     }
 
     target.texture = source.texture;
+    target.defaultOwner = source.defaultOwner;
     return Result<void>::Success();
+}
+
+// 표의 기본값을 저장하지 않은 값으로 바꾼다.
+void ReplaceDefaults(Span<const MaterialDraftDefault> drafts,
+                     Array<material::MaterialParameterInfo>& parameters) noexcept {
+    if (drafts.IsEmpty()) {
+        return;
+    }
+
+    for (material::MaterialParameterInfo& parameter : parameters) {
+        const MaterialDraftDefault* draft = FindMaterialDraftDefault(drafts, parameter);
+        if (draft == nullptr) {
+            continue;
+        }
+
+        for (usize component = 0; component < material::MaterialParameterComponents; ++component) {
+            parameter.defaults[component] = draft->values[component];
+        }
+    }
 }
 
 // 인스턴스 하나의 override를 표에 적용한다(먼 쪽부터 부르므로 가까운 인스턴스가 이긴다 — 한
@@ -424,7 +445,8 @@ Result<void> WarnUnusedStatics(ObjectRegistry& registry, const ObjectAccessConte
 
 Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
     ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,
-    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures) noexcept {
+    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures,
+    Span<const MaterialDraftDefault> drafts) noexcept {
     using ResolutionResult = Result<MaterialInstanceResolution>;
     InstanceChain chain;
     if (auto walked = WalkChain(registry, access, material, chain); !walked) {
@@ -484,6 +506,7 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
         return ResolutionResult::Failure(warned.Error());
     }
 
+    ReplaceDefaults(drafts, parameters);
     if (auto applied = ApplyChain(registry, access, chain, parameters, textures); !applied) {
         return ResolutionResult::Failure(applied.Error());
     }

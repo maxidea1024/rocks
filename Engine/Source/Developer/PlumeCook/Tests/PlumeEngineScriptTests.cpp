@@ -38,25 +38,29 @@ constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // SampleCurve 2·GetSubUVDetails 4, 06.12.22절 PU4f4b + Random Range Float 1 — Get Random Info,
 // Spawn Rate 1 — Random Range Float, Spawn Burst Instantaneous 1 — Calculate Random Range Float,
 // 06.12.23절 PU4f5b + Emitter State 10 — Emitter Change State 9, 포트 호출 SampleCurve 1,
-// 06.12.24절 PU4f5c + System State 5 — System Change State 5, 06.12.25절 PU4f5d).
-constexpr usize EngineScriptCallNodes = 199;
+// 06.12.24절 PU4f5c + System State 5 — System Change State 5, 06.12.25절 PU4f5d + Export Particle
+// Data To Blueprint 2 — Set Bool By Timer, 포트 호출 ExportParticleData 1, 09.15절 PU8f4).
+constexpr usize EngineScriptCallNodes = 201;
 // 데이터 포트 함수 호출(스크립트 없이 함수 이름·포트 타입 — 06.12.17절 PU4f2d3·06.12.19절)의
-// 함수·포트 타입 쌍과 쌍마다의 호출 수다(포트 타입은 엔진 포트 class 이름, 대응 class가 아직 없는
-// 렌더러 정보는 dataPort — 09.11절 개정 154). Initialize Particle 메시 수 2, Shape Location Lathe
-// 곡선 2와 Scale Sprite Size Uniform Curve 1과 SubUV Animation Curve·재생 배율 커브 2와 Emitter
-// State 생성 수 배율 커브 1, Scale Color 커브 1, Scale Sprite Size Non-Uniform Curve 1, SubUV
-// Animation 렌더러 정보 4(Sprite·Mesh 각 2 — 둘 다 dataPort라 한 쌍)다.
+// 함수·포트 타입 쌍과 쌍마다의 호출 수다(포트 타입은 엔진 포트 class 이름 — 렌더러 정보는 PU8f3부터
+// SpriteRendererInfoPort·MeshRendererInfoPort, 09.14.8절). Initialize Particle 메시 수 2, Shape
+// Location Lathe 곡선 2와 Scale Sprite Size Uniform Curve 1과 SubUV Animation Curve·재생 배율 커브
+// 2와 Emitter State 생성 수 배율 커브 1, Scale Color 커브 1, Scale Sprite Size Non-Uniform Curve 1,
+// SubUV Animation 렌더러 정보 4(Sprite·Mesh 각 2 — 두 쌍), Export Particle Data To Blueprint의
+// Export 1(09.15절)이다.
 struct EngineScriptPort {
     StringView function;
     StringView portType;
     usize calls;
 };
 
-constexpr EngineScriptPort EngineScriptPorts[] = {{"GetNumMeshes", "dataPort", 2},
+constexpr EngineScriptPort EngineScriptPorts[] = {{"GetNumMeshes", "MeshRendererInfoPort", 2},
                                                   {"SampleCurve", "CurvePort", 6},
                                                   {"SampleColorCurve", "ColorCurvePort", 1},
                                                   {"SampleVector2DCurve", "Vector2CurvePort", 1},
-                                                  {"GetSubUVDetails", "dataPort", 4}};
+                                                  {"GetSubUVDetails", "SpriteRendererInfoPort", 2},
+                                                  {"GetSubUVDetails", "MeshRendererInfoPort", 2},
+                                                  {"ExportParticleData", "ExportPort", 1}};
 constexpr usize EngineScriptPortCount = sizeof(EngineScriptPorts) / sizeof(EngineScriptPorts[0]);
 
 // ids에 id가 이미 있는가(없으면 더한다).
@@ -188,8 +192,8 @@ TEST(PlumeCook_EngineScriptSources) {
     // Rotation Vector의 셋(PU4f3b), Particle State의 SaturateFloat 하나(PU4f3c), Solve Forces and
     // Velocity의 여섯(PU4f3d), Scale Color의 하나와 Scale Sprite Size의 둘(포트 호출 — PU4f4a),
     // SubUV Animation의 아홉(스크립트 셋·포트 여섯 — PU4f4b), Random Range Float·Spawn Rate·Spawn
-    // Burst Instantaneous 각 하나(PU4f5b)다. 부르는 스크립트가 들어오면 이
-    // 수가 는다.
+    // Burst Instantaneous 각 하나(PU4f5b), Export Particle Data To Blueprint의 둘(포트 호출 하나 —
+    // PU8f4)이다. 부르는 스크립트가 들어오면 이 수가 는다.
     CHECK(calls == EngineScriptCallNodes);
     for (usize port = 0; port < EngineScriptPortCount; ++port) {
         CHECK(portCalls[port] == EngineScriptPorts[port].calls);

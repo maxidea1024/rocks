@@ -100,6 +100,7 @@ namespace RocksAnimMontageExtractorPrivate
 
 			Writer.Key(TEXT("metadataCount"));
 			Writer.Int(Section->MetaData.Num());
+			FRocksAnimationDataWriter::WriteLink(Montage, *Section, Writer);
 			Writer.EndObject();
 		}
 
@@ -165,6 +166,19 @@ void FRocksAnimMontageExtractor::Extract(UAnimMontage& Montage, FRocksAssetBody&
 	{
 		OutBody.Diagnostics.Add({TEXT("SegmentClipRateZero"), RocksExport::SeverityWarning,
 			FString::Printf(TEXT("%d segments use a clip whose RateScale is zero; Unreal Engine plays them at normal speed, but Rocks rejects a zero rate, so set the RateScale of the clip"), Zero.Clips)});
+	}
+
+	// Rocks의 구간 이벤트는 연결 슬롯이 하나다. UE 편집기에는 끝의 슬롯을 따로 고치는 화면이 없어 드물다.
+	int32 ForeignEnds = 0;
+	for (const FAnimNotifyEvent& Event : Montage.Notifies)
+	{
+		ForeignEnds += Event.NotifyStateClass != nullptr && Event.EndLink.GetSlotIndex() != Event.GetSlotIndex() ? 1 : 0;
+	}
+
+	if (ForeignEnds > 0)
+	{
+		OutBody.Diagnostics.Add({TEXT("EventEndLinkSlot"), RocksExport::SeverityWarning,
+			FString::Printf(TEXT("%d events link their end to a different slot than their start; the exported events link both to the slot of the start"), ForeignEnds)});
 	}
 
 	if (Model != nullptr && Model->GetTransformCurves().Num() > 0)

@@ -42,6 +42,7 @@
 머티리얼 캐시의 추가 규칙:
 
 - 텍스처 표가 가리키는 텍스처가 `PublishNext`로 바뀌면, 머티리얼은 새로 로드하지 않고 desc의 텍스처 칸만 새 handle로 다시 채운다. `refilledMaterials`로 알린다.
+- 편집기가 아직 적용하지 않은 수 기본값(`SetDraftDefaults`)도 새 판 없이 desc의 값만 바꾸고 `refilledMaterials`로 알린다([MaterialEditor 15.9절](../MaterialEditor/15-InstancesAndFunctions.ko.md) MED116).
 - 바뀐 텍스처의 차원이 다르면(2D → 배열) 그 칸을 비우고 Warning을 남긴다. 옛 셰이더는 옛 차원으로 읽는다. 머티리얼의 새 판이 오면 새 handle로 그린다.
 - 텍스처를 저장하면 AssetManager가 그 텍스처를 가리키는 머티리얼도 지난 판으로 만든다(22.9절 EPS13). 텍스처가 먼저 바뀌어 위 규칙으로 보이고, 머티리얼은 그다음에 바뀐다.
 - `Next` 머티리얼은 쓰는 텍스처가 새 판을 준비하는 동안(`TextureRenderInfo::refreshing`) Ready가 되지 않는다. 새 셰이더가 옛 차원의 텍스처를 읽는 프레임이 없다. 처음 보이는 머티리얼은 기다리지 않고 그 칸을 비워 두었다가 텍스처가 바뀔 때 채운다. 연결이 첫 머티리얼을 기다리므로 여기서 막으면 화면 전체가 멈춘다. 비워 둔 칸은 그 텍스처의 새 판이 실패해도 채운다(옛 텍스처를 쓴다).
@@ -67,7 +68,7 @@
 렌더러:
 
 - `SceneChangeList::materialReplaces`(`RenderMaterialAdd`와 같은 꼴)는 `materialAdds` 다음, `materialUpdates` 앞에 적용한다.
-- `RenderMaterialTable::Replace(id, desc)`: 없는 id `StaleHandle`, 나머지 검증은 `Add`와 같다. 실패하면 행이 그대로다. 렌더러 전체의 추가·교체 단계는 실패한 교체의 내용을 `DropContent(id)`로 비운다. 보내는 쪽은 packet이 수락된 뒤 옛 텍스처를 놓으므로, 옛 내용을 남기면 사라진 텍스처를 가리킨다. 성공하면 revision을 1 올리고 바뀐 목록에 넣어, 장면·지형이 section 판정을 다시 한다.
+- `RenderMaterialTable::Replace(id, desc)`: 없는 id `StaleHandle`, 나머지 검증은 `Add`와 같다. 실패하면 행이 그대로다. 렌더러 전체의 추가·교체 단계는 실패한 교체의 내용을 `DropContent(id)`로 비운다. 보내는 쪽은 packet이 수락된 뒤 옛 텍스처를 놓으므로, 옛 내용을 남기면 사라진 텍스처를 가리킨다. 비운 행은 다음 교체까지 값 갱신을 조용히 넘긴다. 실패한 값 갱신도 같은 까닭으로 파라미터 표만 `DropParameters(id)`로 비우고, 다음 갱신이 되살린다. 성공하면 revision을 1 올리고 바뀐 목록에 넣어, 장면·지형이 section 판정을 다시 한다.
 - 머티리얼 revision을 기억하는 자리는 둘이고 모두 새 판을 본다. GPU 자원(`RendererGpu::PrepareMaterial`)은 쓸 때마다 행의 revision과 비교하므로 decal·광원 함수·구름·이종 볼륨·안개 voxel화도 다시 만든다. 그림자 캐시는 렌더러 전체의 `MaterialRevision()`으로 버린다. 지형은 머티리얼을 프레임마다 고르고 기억한 값은 로그에만 쓴다.
 
 ### 49.5 메시와 컴포넌트

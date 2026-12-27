@@ -229,8 +229,21 @@ Result<void> MaterialFlatToolBar::Build(Allocator& allocator,
         allocator, [shaper](Allocator& memory) noexcept -> Result<SharedPtr<ui::Element>> {
             auto label =
                 ui::MakePlainLabel(memory, shaper, Text(FlatSizeLabel), ui::NormalFontSize);
-            return label ? Result<SharedPtr<ui::Element>>::Success(label.Value())
-                         : Result<SharedPtr<ui::Element>>::Failure(label.Error());
+            auto cell = SharedPtr<ui::Frame>::TryMake(memory, memory);
+            if (!label || !cell) {
+                return Result<SharedPtr<ui::Element>>::Failure(!label ? label.Error()
+                                                                      : cell.Error());
+            }
+
+            // 툴바는 부품에 줄 높이를 다 준다. 글은 숫자 칸과 나란하게 가운데에 놓는다.
+            Result<void> built = cell.Value()->SetStyleBrush(ui::StyleBrush::None());
+            cell.Value()->SetContentAlignment(ui::StackAlignment::Fill, ui::StackAlignment::Center);
+            if (built) {
+                built = cell.Value()->TryAddChild(label.Value());
+            }
+
+            return built ? Result<SharedPtr<ui::Element>>::Success(cell.Value())
+                         : Result<SharedPtr<ui::Element>>::Failure(built.Error());
         });
     if (!title) {
         return Result<void>::Failure(title.Error());

@@ -4,6 +4,8 @@
 #include <Collision/BodySettings.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Collision/CollisionTypes.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
@@ -59,6 +61,8 @@ class ROCKS_WORLD_API PrimitiveComponent : public SceneComponent {
 public:
     // custom depth stencil 값 상한(UE SetCustomDepthStencilValue clamp 255)이다.
     static constexpr int32 MaxCustomDepthStencilValue = 255;
+    // custom primitive data의 float 수 상한(UE NumCustomPrimitiveDataFloats)이다.
+    static constexpr usize MaxCustomPrimitiveDataFloats = 36;
     // 클래스 기본 충돌 profile(UE PrimitiveComponent.cpp:361)이다.
     static constexpr const char* PrimitiveCollisionProfileName = "BlockAll";
 
@@ -68,7 +72,8 @@ public:
           componentContactEnded(allocator), componentWake(allocator), componentSleep(allocator),
           componentPhysicsStateChanged(allocator), componentPointerPressed(allocator),
           componentPointerReleased(allocator), componentPointerEntered(allocator),
-          componentPointerLeft(allocator), collisionProfileName_(allocator),
+          componentPointerLeft(allocator), customPrimitiveData_(allocator),
+          customPrimitiveDataOverride_(allocator), collisionProfileName_(allocator),
           bodySettings_(allocator), moveIgnoreActors_(allocator), moveIgnoreComponents_(allocator),
           overlappingComponents_(allocator), scopedOverlaps_(allocator), scopedHits_(allocator),
           moveHits_(allocator), moveOverlaps_(allocator) {
@@ -379,6 +384,47 @@ public:
 
     // 오류: 범위 밖 enum.
     Result<void> SetCustomDepthStencilWriteMask(RendererStencilMask mask) noexcept;
+
+    // --- custom primitive data (24.3.11절) ---
+
+    // 머티리얼이 번호로 읽는 값이다(UE CustomPrimitiveData): Scalar·Vector Parameter가 "Use Custom
+    // Primitive Data"를 켜면 파라미터 대신 이 값을 읽는다. 같은 머티리얼을 쓰는 컴포넌트마다 색이나
+    // 수를 다르게 줄 때 쓴다(머티리얼 인스턴스를 만들지 않는다). 모자란 번호는 0이다. 실행 중에
+    // 정한 값이 있으면 그 값, 없으면 저장한 기본값이다. 다음 setter까지 유효하다.
+    //
+    // 사용 예(머티리얼의 Tint가 번호 0–3을 읽는다):
+    //   const float tint[] = {1.0f, 0.2f, 0.1f, 1.0f};
+    //   if (auto set = mesh.SetCustomPrimitiveData(0, Span<const float>(tint, 4)); !set) {
+    //       return set;
+    //   }
+    Span<const float> CustomPrimitiveData() const noexcept {
+        return (hasCustomPrimitiveDataOverride_ ? customPrimitiveDataOverride_
+                                                : customPrimitiveData_)
+            .View()
+            .Left(MaxCustomPrimitiveDataFloats);
+    }
+
+    // 저장하는 기본값이다(UE GetDefaultCustomPrimitiveData).
+    Span<const float> DefaultCustomPrimitiveData() const noexcept {
+        return customPrimitiveData_.View().Left(MaxCustomPrimitiveDataFloats);
+    }
+
+    // index번부터 values를 실행 중 값으로 넣는다(UE SetCustomPrimitiveDataFloatArray — 저장하지
+    // 않는다). 처음 부르면 기본값에서 시작한다. 오류: 상한을 넘는 번호와 비유한 값은
+    // InvalidArgument이고 값을 바꾸지 않는다. 할당 실패.
+    Result<void> SetCustomPrimitiveData(usize index, Span<const float> values) noexcept;
+
+    // 값 하나를 넣는다(UE SetCustomPrimitiveDataFloat).
+    Result<void> SetCustomPrimitiveDataFloat(usize index, float value) noexcept {
+        return SetCustomPrimitiveData(index, Span<const float>(&value, 1));
+    }
+
+    // 저장하는 기본값을 넣는다(UE SetDefaultCustomPrimitiveDataFloatArray). 값이 바뀌면 실행 중
+    // 값을 버린다. 오류는 SetCustomPrimitiveData와 같다.
+    Result<void> SetDefaultCustomPrimitiveData(usize index, Span<const float> values) noexcept;
+
+    // 실행 중 값을 버리고 기본값으로 돌아간다(UE ResetCustomPrimitiveData).
+    void ResetCustomPrimitiveData() noexcept;
 
     int32 TranslucencySortPriority() const noexcept {
         return translucencySortPriority_;
@@ -1534,6 +1580,17 @@ protected:
                    EnableIf = "renderCustomDepth", Help = "Stencil bits written with custom depth.")
     RendererStencilMask customDepthStencilWriteMask_ = RendererStencilMask::Default;
     ROCKS_SETTER(AssignCustomDepthStencilWriteMask, customDepthStencilWriteMask_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCustomPrimitiveDataAssigned",
+                   Name = "customPrimitiveData", Edit, Advanced, Category = "Rendering",
+                   MaxElements = 36, DisplayName = "Custom Primitive Data Defaults",
+                   Help = "Values that material parameters using custom primitive data read by "
+                          "index.")
+    Array<float> customPrimitiveData_;
+    ROCKS_SETTER(AssignCustomPrimitiveData, customPrimitiveData_)
+    // 실행 중에 정한 값이다(hasCustomPrimitiveDataOverride_가 참일 때만 뜻이 있다 — 저장하지
+    // 않는다).
+    ROCKS_NATIVE() Array<float> customPrimitiveDataOverride_;
+    ROCKS_NATIVE() bool hasCustomPrimitiveDataOverride_ = false;
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
                    Name = "translucencySortPriority", Edit, Advanced, Category = "Rendering",
                    Help = "Sort order among translucent primitives. Higher values draw later.")
@@ -1600,6 +1657,13 @@ protected:
     // 30.3절). 기본은 아무것도 하지 않는다.
     virtual void OnCollisionProfileNameSet() noexcept {
     }
+
+    // customPrimitiveData 편집과 실행 취소의 Apply다. 실행 중 값을 버리고 Render 다시 보내기를
+    // 미룬다(EngineRuntime 24.3.10절).
+    void OnCustomPrimitiveDataAssigned() noexcept;
+
+    // 실행 중 값을 버린다. Render 다시 보내기는 부르는 쪽이 표시한다.
+    void DropCustomPrimitiveDataOverride() noexcept;
 
     // 등록 때 이름을 해석한다: profile 값이면 body에 옮기고, 표에 없으면 경고를 한 번 남긴다
     // (CollisionProfileMissing — CollisionData 9절 CD2). 파생이 재정의하면 이것을 먼저 부른다.
@@ -1700,8 +1764,17 @@ protected:
     // 형상으로 다시 weld한다(7.1.23절). body가
     // 있으면 BuildBodyGeometry의 새 값으로 형상을 바꾼다. 실패하면 이전 형상을 두고 Warning
     // BodyShapeUpdateFailed다. 그다음 overlap을 갱신한다(UE 형상 setter의 bUpdateOverlaps —
-    // 7.1.11절).
-    void UpdateBodyGeometry() noexcept;
+    // 7.1.11절). 이전 형상을 둔 채 끝났으면 false다.
+    bool UpdateBodyGeometry() noexcept;
+
+    // UpdateBodyGeometry와 같되, 원소가 생기거나 모두 없어지는 변경까지 맞춘다: 물리 상태가 새로
+    // 필요하면 만들고(weld할 자손도 다시 합친다) 필요 없어지면 지운다. 등록 전이면 아무것도 하지
+    // 않는다. body를 만들지 못했거나 이전 형상을 두었으면 false다(원인은 Warning으로 남는다).
+    //
+    // 사용 예(실행 중에 원소 수가 바뀌는 파생):
+    //   convexes_.Clear();
+    //   (void)RefreshBodyGeometry();
+    bool RefreshBodyGeometry() noexcept;
 
     // bodySettings.simulatePhysics 값만 바꾼다(떼기·body 변경 없음 — SetSimulatePhysics를
     // 재정의하는 파생이 쓴다, PhysicsModule 9.5절 PH9d2).

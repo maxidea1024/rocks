@@ -60,7 +60,7 @@
 - 빈 Record(속성 struct가 없는 종류)는 키를 쓰지 않는다.
 - 텍스트 형식은 바이트 일치를 약속하지 않는다(마이그레이션·리플렉션 텍스트 정규화). 현재 버전 Record는 `SaveStructRecord`가 결정적이므로 텍스트 왕복이 같은 바이트다(시험한다).
 
-**조각 형식(`rocks.graph-fragment`, formatVersion 1).** 최상위 키는 이 순서로 쓴다: `format`, `formatVersion`, `domain`, `sourceAsset`(있을 때), `sourceGraph`, `nodes`, `edges`, `externalEdges`, `comments`.
+**조각 형식(`rocks.graph-fragment`, formatVersion 1).** 최상위 키는 이 순서로 쓴다: `format`, `formatVersion`, `domain`, `sourceAsset`(있을 때), `sourceGraph`, `nodes`, `edges`, `externalEdges`, `comments`. 고른 노드가 하위 그래프를 가지면 끝에 `graphs`가 온다(10.2절). 항목은 아래 문서 형식의 그래프와 같은 키(`ownerNode`, `inputs`, `outputs` 포함)를 쓰고, 노드는 조각의 노드 형식이다. 비어 있으면 키를 쓰지 않는다.
 - 노드: `id`, `type`, `typeVersion`, `properties`(레코드 값, 비면 없음), `enableState`(`Disabled`일 때만, 값은 enum 이름), `inputDefaults`(핀 이름 → 레코드 값 객체, 정규 순서, 비면 없음), `retainedPins`(배열 — `key`, `direction`, `lastType`(0이 아니면), `value`(있으면)), `layout`(`x`·`y`는 늘, `width`·`height`·`collapsed`·`bodyLive`·`showAdvanced`·`bubble`·`bubbleVisible`은 기본값이 아닐 때만).
 - 간선: `{"from": ["<NodeId>", "<핀>"], "to": ["<NodeId>", "<핀>"], "order": n}`(`order`는 0이 아닐 때만). `edges`는 조각 노드끼리, `externalEdges`는 조각 노드와 밖 노드 사이 간선(원래 끝 그대로)이다.
 - 주석: `id`, `x`, `y`, `width`, `height`, `text`, `color`(`[r, g, b, a]`), `fontSize`.
@@ -93,10 +93,18 @@
 
 **schema 추가(NG2c).** `CanPasteNode(view, node) -> PasteDecision{Allow, Deny}`(기본 Allow), `AllowExternalEdgeReconnect()`(기본 거짓).
 
+**GD-V147 붙인 노드 고치기(개정 76).** 붙여넣기는 새 id를 준 노드를 문서에 넣기 전에 `GraphSchema::AdjustPastedNodes(view, ids, source, allocator, nodes)`에 한 번 보인다(UE `PostCopyNode`). 겹치면 안 되는 이름과 식별자를 새로 주고, 함께 붙인 노드를 가리키는 필드를 새 id로 옮기는 자리다.
+- 노드를 하나씩이 아니라 함께 보인다. 붙는 노드끼리도 이름이 겹치거나 서로를 가리킬 수 있기 때문이다. `ids`는 옛 id → 새 id 표이고 `nodes`와 순서가 같다. 하위 그래프 안에서 함께 붙는 노드도 들어 있다(10.2절).
+- 속성 안의 노드 id를 옮기는 `RemapNodeReferences`(10.2절) 다음에 부른다. 노드 id만 바꾸는 도메인은 그 함수를 쓰고, 이름이나 식별자까지 함께 정하는 도메인은 이 함수를 쓴다.
+- 고칠 수 있는 것은 속성 바이트뿐이다. 속성을 읽지 못한 노드는 그대로 둔다.
+- 실패하면 붙여넣기 전체가 실패한다. 기본 구현은 아무것도 고치지 않는다.
+- 새 식별자는 붙여넣기의 발급기에서 받는다. 그래서 같은 seed면 결과도 같다.
+- 시험: `GraphPaste_AdjustsPastedNodes`, `GraphSubgraphPaste_AdjustsInnerNodes`
+
 **구현(NG2c)에서 정한 점.**
 - `InsertNode`는 노드 안 입력 기본값·고아 핀 목록을 `CompareNames` 삽입 정렬로 정규 순서에 맞추고, 같은 키가 있으면 새 사유 `NodeDataInvalid`다. 크기 상한은 속성·입력 기본값·고아 핀 값 모두에 건다. 고아 핀 방향이 정의되지 않은 값이어도 `NodeDataInvalid`다.
 - `InsertEdge`는 NG1 `ConnectResolved`(schema 판정 끔)를 쓴다. 고아 핀·알 수 없는 종류 끝은 상한·순번 없는 서술로 두고(방향은 본다 — 알 수 없는 종류는 방향도 모른다), 출력 끝이 그런 끝이면 주어진 순번을 둔다.
-- 붙여넣기(`NodeGraphTools/GraphPaste.h`): 진단 코드 `GraphPasteCode`(UnresolvedProperties·TypeVersion·PropertiesSchema·CannotDuplicate·SinglePerDocument·PasteDenied·ExternalEdgeDropped·EdgeDropped, 심각도 Warning), 결과 `GraphPasteResult{commands, diagnostics, nodes, comments}`(옛 id → 새 id). 같은 문서 판정은 대상 AssetId가 0이 아니고 조각의 sourceAsset과 같을 때다. 바깥 간선 판정의 간선 수(`ConnectQuery`)는 붙여넣기 뒤 수(기존 + 조각 + 앞서 고른 바깥 간선)다. 조각 간선은 원래 순번의 안정 정렬 순으로 `InsertEdge`한다.
+- 붙여넣기(`NodeGraphTools/GraphPaste.h`): 진단 코드 `GraphPasteCode`(UnresolvedProperties·TypeVersion·PropertiesSchema·CannotDuplicate·SinglePerDocument·PasteDenied·ExternalEdgeDropped·EdgeDropped·NodeData, 개정 43의 SubgraphInvalid·MissingEnd·NodeNotAllowed, 심각도 Warning), 결과 `GraphPasteResult{commands, diagnostics, nodes, comments, graphs, subgraphNodes}`(옛 id → 새 id). 같은 문서 판정은 대상 AssetId가 0이 아니고 조각의 sourceAsset과 같을 때다. 바깥 간선 판정의 간선 수(`ConnectQuery`)는 붙여넣기 뒤 수(기존 + 조각 + 앞서 고른 바깥 간선)다. 조각 간선은 원래 순번의 안정 정렬 순으로 `InsertEdge`한다.
 - 복사(`CopyGraphFragment`)는 등록표를 받아 `CanDuplicate` 거짓 노드를 뺀다. 같은 id가 두 번이면 InvalidArgument다.
 - 리뷰 1회 반영(필수 2·권장 5·참고 다수).
   - `InsertNode`: 재경유 노드의 고아 핀(GI13)·None 키(GI11)를 `NodeDataInvalid`로 거부한다. 목록 끝에 그 목록이 넣은 노드의 값 없는 고아 핀에 간선이 없으면 `NodeDataInvalid`다(GI7 — 붙여넣기 밖 호출자도 지킨다). 낡은 Name 토큰도 `NodeDataInvalid`다.

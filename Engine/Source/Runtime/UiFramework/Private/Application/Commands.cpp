@@ -757,6 +757,16 @@ bool CommandList::HasLiveLabel(Guid id) const noexcept {
     return action && action->label.IsBound();
 }
 
+VectorImageKey CommandList::IconOf(Guid id) const noexcept {
+    auto action = Action(id);
+    return action && action->icon ? action->icon.Execute() : VectorImageKey{};
+}
+
+bool CommandList::HasLiveIcon(Guid id) const noexcept {
+    auto action = Action(id);
+    return action && action->icon.IsBound();
+}
+
 const CommandSet& CommandList::Definitions() const noexcept {
     return commands_;
 }

@@ -327,7 +327,7 @@ UE `FText::ToUpper`·`ToLower`와 `ETextTransformPolicy`의 자리다. UE처럼 
 - **저장**(4.9절): 조합 문구다. 이력 표지 14 대문자·15 소문자, 내용은 원본 노드 하나다. 뿌리와 인자 자리에 온다. 원본 자리에는 1–5와 14·15가 온다(숫자 인자 6–13은 Text가 아니다). 원문이 빈 1은 원본이 될 수 없다(CorruptData — 빈 문구는 바꾼 문구가 되지 않는다).
 - **TextLabel**: `TextTransformPolicy`가 ASCII 대신 풀 때 쓴 문맥의 규칙으로 바꾼다(9.2b절 LZ2b3의 남은 일). 메뉴 묶음 제목과 컴포넌트 고르기 제목이 이것을 쓴다.
 - **쓰지 않는 곳**: 화면에 보일 글자가 아닌 것(파일 이름·식별자 비교)은 지금처럼 `ToUpperAscii`·caseless 키를 쓴다. 언어에 따라 결과가 달라지면 안 된다.
-- **Sparks**: `Text` 메서드 노출은 Sparks 세션이 `Text.Find`와 함께 정한다(지금 스크립트의 `Text`에는 메서드가 없다).
+- **Sparks**: 스크립트 `Text`의 `ToUpper()`·`ToLower()`가 이것을 부른다([ScriptRuntime](../ScriptRuntime/19-EI5b.ko.md) 23.15절).
 
 ### 5.11 언어별 정렬 비교
 

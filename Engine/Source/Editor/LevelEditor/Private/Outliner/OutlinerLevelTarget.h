@@ -2,23 +2,24 @@
 
 #include "OutlinerActions.h"
 
-#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldSource.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
 
 namespace rocks::editor {
 
-// 셸 레벨 세션의 Outliner 동작 대상이다(Docs/Design/RocksStrata 36.3절
+// 보는 World(source)의 Outliner 동작 대상이다(Docs/Design/RocksStrata 36.3절
 // 17 — Outliner와 배치 메뉴 공용). 열린 레벨이 없으면 IsValid가 거짓이다(동작은 Rejected·
-// UnknownDocument). allocator는 명령 값(이름 글)을 담고, 새 Actor는 세션의 편집 레벨에 둔다.
+// UnknownDocument). allocator는 명령 값(이름 글)을 담고, 새 Actor는 source의 Level에 둔다.
 inline OutlinerEditTarget MakeOutlinerLevelTarget(Allocator& allocator,
-                                                  EditorLevelSession& session) noexcept {
-    WorldDocument* document = session.Document();
+                                                  EditorWorldSource& source) noexcept {
+    WorldDocument* document = source.Document();
     return OutlinerEditTarget{.allocator = &allocator,
-                              .world = session.GetWorld(),
+                              .world = source.GetWorld(),
                               .document = document,
-                              .commands = document != nullptr ? &session.Commands() : nullptr,
+                              .commands = document != nullptr ? &source.Commands() : nullptr,
                               .structure =
-                                  document != nullptr ? &session.StructureCommands() : nullptr,
-                              .level = session.Level()};
+                                  document != nullptr ? &source.StructureCommands() : nullptr,
+                              .level = source.Level()};
 }
 
 } // namespace rocks::editor

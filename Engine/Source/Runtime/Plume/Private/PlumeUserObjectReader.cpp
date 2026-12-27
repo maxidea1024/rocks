@@ -26,17 +26,19 @@ const PlumeSimUserParameter* UserObjectFind(Span<const PlumeSimUserParameter> us
 } // namespace
 
 PlumeUserObjectReader::PlumeUserObjectReader(Allocator& allocator) noexcept
-    : names_(allocator), types_(allocator) {
+    : names_(allocator), types_(allocator), spaces_(allocator) {
 }
 
-Result<void> PlumeUserObjectReader::Build(Span<const PlumeUserObjectBinding> bindings,
-                                          Span<const PlumeSimUserParameter> users,
-                                          StringView label) noexcept {
+template <class Find>
+Result<void> PlumeUserObjectReader::BuildWith(Span<const PlumeUserObjectBinding> bindings,
+                                              StringView label, Find&& find) noexcept {
     names_.Clear();
     types_.Clear();
+    spaces_.Clear();
     auto fail = [this](ErrorCode error) noexcept {
         names_.Clear();
         types_.Clear();
+        spaces_.Clear();
         return Result<void>::Failure(error);
     };
 
@@ -48,8 +50,13 @@ Result<void> PlumeUserObjectReader::Build(Span<const PlumeUserObjectBinding> bin
         return fail(reserved.Error());
     }
 
+    if (auto reserved = spaces_.TryReserve(bindings.Size()); !reserved) {
+        return fail(reserved.Error());
+    }
+
     for (const PlumeUserObjectBinding& binding : bindings) {
         (void)types_.TryPushBack(binding.type);
+        (void)spaces_.TryPushBack(binding.space);
         auto added = names_.TryEmplaceBack(names_.GetAllocator());
         if (!added) {
             return fail(added.Error());
@@ -59,8 +66,9 @@ Result<void> PlumeUserObjectReader::Build(Span<const PlumeUserObjectBinding> bin
             continue;
         }
 
-        const PlumeSimUserParameter* user = UserObjectFind(users, binding.name);
-        if (user == nullptr || user->type != binding.type) {
+        StringView userName;
+        PlumeTypeId userType{};
+        if (!find(binding.name, userName, userType) || userType != binding.type) {
             Log::Warning(LogPlume,
                          "Plume user parameter {Name} of type {Type} used by {Label} is not "
                          "exposed by the system; the binding is ignored",
@@ -68,12 +76,47 @@ Result<void> PlumeUserObjectReader::Build(Span<const PlumeUserObjectBinding> bin
             continue;
         }
 
-        if (auto assigned = added.Value()->TryAssign(user->name); !assigned) {
+        if (auto assigned = added.Value()->TryAssign(userName); !assigned) {
             return fail(assigned.Error());
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> PlumeUserObjectReader::Build(Span<const PlumeUserObjectBinding> bindings,
+                                          Span<const PlumeSimUserParameter> users,
+                                          StringView label) noexcept {
+    return BuildWith(
+        bindings, label,
+        [users](StringView name, StringView& userName, PlumeTypeId& userType) noexcept {
+            const PlumeSimUserParameter* user = UserObjectFind(users, name);
+            if (user == nullptr) {
+                return false;
+            }
+
+            userName = user->name;
+            userType = user->type;
+            return true;
+        });
+}
+
+Result<void> PlumeUserObjectReader::Build(Span<const PlumeUserObjectBinding> bindings,
+                                          const PlumeParameterStore& users,
+                                          StringView label) noexcept {
+    return BuildWith(
+        bindings, label,
+        [&users](StringView name, StringView& userName, PlumeTypeId& userType) noexcept {
+            for (int32 index = 0; index < users.Count(); ++index) {
+                if (EqualsIgnoringAsciiCase(users.NameAt(index), name)) {
+                    userName = users.NameAt(index);
+                    userType = users.TypeAt(index);
+                    return true;
+                }
+            }
+
+            return false;
+        });
 }
 
 void PlumeUserObjectReader::ResolveUsers(const PlumeParameterStore& users,
@@ -97,17 +140,32 @@ void PlumeUserObjectReader::ResolveUsers(const PlumeParameterStore& users,
 
 ObjectHandle PlumeUserObjectReader::Read(const PlumeParameterStore* users,
                                          Span<const int32> indices, usize element) const noexcept {
+    return ReadValue(users, indices, element).handle;
+}
+
+PlumeUserObjectValue PlumeUserObjectReader::ReadValue(const PlumeParameterStore* users,
+                                                      Span<const int32> indices,
+                                                      usize element) const noexcept {
     if (indices.Size() != types_.Size() || element >= types_.Size()) {
         platform::Fatal("Plume user object read is outside the binding count");
     }
 
+    PlumeUserObjectValue value;
     const int32 index = indices[element];
     if (users == nullptr || index < 0 || index >= users->Count() ||
         users->TypeAt(index) != types_[element]) {
-        return ObjectHandle{};
+        return value;
     }
 
-    return users->ObjectAt(index);
+    const ObjectHandle stored = users->ObjectAt(index);
+    if (users->ObjectSpaceAt(index) != spaces_[element]) {
+        value.wrongSpace = !stored.IsNull();
+        value.stored = stored;
+        return value;
+    }
+
+    value.handle = stored;
+    return value;
 }
 
 StringView PlumeUserObjectReader::NameAt(usize element) const noexcept {

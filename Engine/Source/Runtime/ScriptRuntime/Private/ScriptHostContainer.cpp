@@ -551,53 +551,161 @@ sparks::VmFaultKind ScriptHost::GetContainerField(sparks::VmHostCall& call, cons
                                            : sparks::VmFaultKind::ContractViolation;
 }
 
+bool ScriptHost::ContainerShapeMatches(ValueKind kind, const ValueType& key,
+                                       const ValueType& element, usize layout,
+                                       const sparks::VmBuffer* value) noexcept {
+    if (value == nullptr) {
+        return true; // 빈 컨테이너
+    }
+
+    if (value->kind != ContainerKindOf(kind)) {
+        return false;
+    }
+
+    if (value->count == 0) {
+        return true;
+    }
+
+    const bool map = kind == ValueKind::Map;
+    uint8 valueBank = 0;
+    uint8 valueSlots = 0;
+    uint8 keyBank = 0;
+    uint8 keySlots = 0;
+    ElementShape(element, valueBank, valueSlots);
+    if (map) {
+        ElementShape(key, keyBank, keySlots);
+    }
+
+    // VM의 Set은 원소를 key 자리에 둔다(LC5b2 — NewContainer도 Set 표지의 값 자리를 key로 옮긴다).
+    const bool layoutMatches =
+        kind == ValueKind::Set
+            ? value->keyBank == valueBank && value->keySlots == valueSlots && value->valueSlots == 0
+            : value->valueBank == valueBank && value->valueSlots == valueSlots &&
+                  value->keyBank == keyBank && value->keySlots == keySlots;
+    if (!layoutMatches) {
+        return false;
+    }
+
+    // 버퍼를 가리키는 원소만 안을 본다(큰 수·수학 배열은 여기서 끝난다).
+    const ElementKind kinds[] = {map ? ElementKindOf(key) : ElementKind::None,
+                                 ElementKindOf(element)};
+    const usize offsets[] = {0, keySlots};
+    for (usize part = 0; part < 2; ++part) {
+        if (kinds[part] != ElementKind::String && kinds[part] != ElementKind::Struct) {
+            continue;
+        }
+
+        for (uint32 index = 0; index < value->count; ++index) {
+            const sparks::VmBuffer* child =
+                BufferOf(sparks::VmContainerElement(value, index)[offsets[part]]);
+            const bool shaped =
+                kinds[part] == ElementKind::String
+                    ? child == nullptr || child->kind == sparks::VmBufferKind::String
+                    : StructShapeMatches(child, layout);
+            if (!shaped) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+sparks::VmFaultKind ScriptHost::SetArrayArgument(sparks::VmHostCall& call, const Binding& binding,
+                                                 FunctionCall& invocation, usize index,
+                                                 const sparks::VmBuffer* value) noexcept {
+    const ValueType& type = invocation.Function().Schema().parameters[index].element;
+    const RuntimeArrayView* view = nullptr;
+    void* array = nullptr;
+    if (!invocation.ArrayArgument(index, view, array)) {
+        return Fault(call, binding, "set an argument", ErrorCode::TypeMismatch);
+    }
+
+    const ElementKind kind = ElementKindOf(type);
+    usize layout = 0;
+    TypeLease structType;
+    if (kind == ElementKind::Struct) {
+        auto found = StructLayoutIndex(type.type);
+        if (!found) {
+            return Fault(call, binding, "lay out an array argument element", found.Error());
+        }
+
+        auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Struct);
+        if (!lease) {
+            return Fault(call, binding, "acquire an array argument element type", lease.Error());
+        }
+
+        layout = found.Value();
+        structType = Move(lease.Value());
+    }
+
+    if (!ContainerShapeMatches(ValueKind::Array, ValueType{}, type, layout, value)) {
+        return Fault(call, binding, "convert a script container value", ErrorCode::TypeMismatch);
+    }
+
+    const uint32 count = value == nullptr ? 0 : value->count;
+    if (auto made = view->reset(array, count); !made) {
+        return Fault(call, binding, "set an argument", made.Error());
+    }
+
+    const script_math::MathMirror* mirror =
+        kind == ElementKind::Math ? script_math::FindMathMirror(type.type) : nullptr;
+    FieldValue element(*allocator_);
+    for (uint32 at = 0; at < count; ++at) {
+        const uint64* slots = sparks::VmContainerElement(value, at);
+        void* target = view->elementAt(array, at);
+        Result<void> written = Result<void>::Success();
+        if (kind == ElementKind::Struct) {
+            // reset이 만든 기본값 원소에 대응 멤버만 쓴다(숨은 멤버는 기본값 — SetStructArgument와
+            // 같다).
+            PathStep steps[MaxPropertyPathSteps];
+            written = WriteStructMembers(
+                PathTarget::Value(structType, structType.Struct(), target, *allocator_), steps, 0,
+                layout, *BufferOf(slots[0]));
+        } else if (mirror != nullptr) {
+            double values[script_math::MaxMathSlots] = {};
+            if (script_math::ValuesFromSlots(*mirror, slots, values)) {
+                mirror->toBox(values, target);
+            } else {
+                written = Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+        } else if (view->writeElement != nullptr) {
+            written = ElementValue(type, slots, element);
+            if (written) {
+                written = view->writeElement(*registry_, access_, target, element, *allocator_);
+            }
+        } else {
+            written = Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (!written) {
+            if (written.Error() != ErrorCode::OutOfMemory) {
+                Log::Error(LogScriptHostContainer,
+                           "Element {Element} of array argument {Argument} of engine function "
+                           "'{Member}' could not be converted ({Error})",
+                           at, index, binding.name, ErrorCodeName(written.Error()));
+            }
+
+            return Fault(call, binding, "set an argument", written.Error());
+        }
+    }
+
+    return sparks::VmFaultKind::None;
+}
+
 sparks::VmFaultKind ScriptHost::SetContainerField(sparks::VmHostCall& call, const Binding& binding,
                                                   const PathTarget& target) noexcept {
     if (call.Buffers().Size() == 0) {
         return Fault(call, binding, "read the script value window", ErrorCode::InvalidArgument);
     }
 
-    // 모양 대조: null은 빈 컨테이너, 아니면 종류와 (원소가 있으면) 원소 배치가 같아야 한다.
     const sparks::VmBuffer* value = call.Buffers()[0];
-    const bool map = binding.value.kind == ValueKind::Map;
-    uint8 valueBank = 0;
-    uint8 valueSlots = 0;
-    uint8 keyBank = 0;
-    uint8 keySlots = 0;
-    ElementShape(binding.element, valueBank, valueSlots);
-    if (map) {
-        ElementShape(binding.key, keyBank, keySlots);
-    }
-
-    // VM의 Set은 원소를 key 자리에 둔다(LC5b2 — NewContainer도 Set 표지의 값 자리를 key로 옮긴다).
-    const bool set = binding.value.kind == ValueKind::Set;
-    const bool layoutMatches = set ? value != nullptr && value->keyBank == valueBank &&
-                                         value->keySlots == valueSlots && value->valueSlots == 0
-                                   : value != nullptr && value->valueBank == valueBank &&
-                                         value->valueSlots == valueSlots &&
-                                         value->keyBank == (map ? keyBank : 0) &&
-                                         value->keySlots == (map ? keySlots : 0);
-    bool shaped = value == nullptr || (value->kind == ContainerKindOf(binding.value.kind) &&
-                                       (value->count == 0 || layoutMatches));
-    const uint32 count = value == nullptr ? 0 : value->count;
-    for (uint32 index = 0; shaped && index < count; ++index) {
-        const uint64* slots = sparks::VmContainerElement(value, index);
-        const ElementKind kinds[] = {map ? ElementKindOf(binding.key) : ElementKind::None,
-                                     ElementKindOf(binding.element)};
-        const uint64* places[] = {slots, slots + (map ? keySlots : 0)};
-        for (usize part = 0; shaped && part < 2; ++part) {
-            const sparks::VmBuffer* child = BufferOf(places[part][0]);
-            if (kinds[part] == ElementKind::String) {
-                shaped = child == nullptr || child->kind == sparks::VmBufferKind::String;
-            } else if (kinds[part] == ElementKind::Struct) {
-                shaped = StructShapeMatches(child, binding.structLayout);
-            }
-        }
-    }
-
-    if (!shaped) {
+    if (!ContainerShapeMatches(binding.value.kind, binding.key, binding.element,
+                               binding.structLayout, value)) {
         return Fault(call, binding, "convert a script container value", ErrorCode::TypeMismatch);
     }
+
+    const uint32 count = value == nullptr ? 0 : value->count;
 
     // 원소 수가 필드 상한을 넘으면 상자를 분리하기 전에 거부한다(B33 경고·값 유지 — 엔진의 데이터
     // 상한, 12절 EI2f6).

@@ -206,6 +206,11 @@ TEST(EditorViewport_ViewVolumeLightmapSamples) {
     view.SetOnShowOptionChanged({});
     view.SetVolumeLightmapSamplesVisible(false);
     CHECK(told == 1);
+
+    // Use Defaults는 이 표시도 끈다(UE — 모든 show flag를 되돌린다).
+    view.SetVolumeLightmapSamplesVisible(true);
+    view.UseDefaultShowFlags();
+    CHECK(!view.IsVolumeLightmapSamplesVisible());
 }
 
 TEST(EditorViewport_ViewArrangeAndRealtime) {
@@ -353,6 +358,48 @@ TEST(EditorViewport_ViewFlightKeys) {
     view.OnFocusLost(0);
     CHECK(!view.Navigation().AnyButtonDown());
     CHECK(!view.Navigation().IsKeyDown(input::Key::A));
+}
+
+// 카메라 바뀜 알림이다(37.19절 — 겹친 요소가 같은 프레임의 배치에서 따라간다): 입력, 프레임 타이머,
+// 화각, 보기 종류마다 한 번이고, 카메라가 그대로면 알리지 않는다.
+TEST(EditorViewport_ViewReportsCameraChanges) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    uint32 count = 0;
+    uint64 seen = 0;
+    view.SetOnCameraChanged(
+        EditorViewportView::ViewChangedHandler::CreateLambda([&count, &seen, &view]() noexcept {
+            ++count;
+            seen = view.Navigation().Revision();
+        }));
+
+    // 그리기만 하거나 다른 표시를 바꾸면 알리지 않는다.
+    REQUIRE(bench.Frame(0.1));
+    view.RequestRedraw();
+    view.SetGridVisible(!view.IsGridVisible());
+    CHECK(count == 0);
+
+    REQUIRE(view.SetFieldOfView(60.0));
+    CHECK(count == 1);
+    CHECK(seen == view.Navigation().Revision());
+
+    // 비행은 프레임 타이머가 카메라를 옮긴다.
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    REQUIRE(bench.Key(input::Key::W, true));
+    const uint32 before = count;
+    REQUIRE(bench.Frame(0.1));
+    CHECK(count == before + 1);
+    CHECK(seen == view.Navigation().Revision());
+    REQUIRE(bench.Key(input::Key::W, false));
+    (void)bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right);
+
+    const uint32 flown = count;
+    view.SetViewportType(EditorViewportType::Top);
+    CHECK(count == flown + 1);
+    view.SetOnCameraChanged({});
+    view.SetViewportType(EditorViewportType::Perspective);
+    CHECK(count == flown + 1);
 }
 
 TEST(EditorViewport_ViewIgnoresKeysWithoutFlight) {

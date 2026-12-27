@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportDisplay.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -12,9 +13,9 @@ namespace rocks::editor {
 namespace {
 
 // group의 보기 모드를 넣는다.
-Result<void> MapViewModes(ui::CommandList& list, EditorViewportView& view,
+Result<void> MapViewModes(ui::CommandList& list, EditorViewportDisplay& display,
                           EditorViewportViewModeGroup group) noexcept {
-    EditorViewportView* target = &view;
+    EditorViewportDisplay* target = &display;
     for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
         if (command.group != group) {
             continue;
@@ -42,6 +43,18 @@ Result<void> MapViewModes(ui::CommandList& list, EditorViewportView& view,
 
 } // namespace
 
+Result<void> MapEditorViewportDisplayCommands(ui::CommandList& list,
+                                              EditorViewportDisplay& display) noexcept {
+    if (auto mapped = MapViewModes(list, display, EditorViewportViewModeGroup::Common); !mapped) {
+        return mapped;
+    }
+
+    EditorViewportDisplay* target = &display;
+    return list.Map(EditorViewportUseDefaultShowFlagsCommand,
+                    {.execute = Delegate<void()>::CreateLambda(
+                         [target]() noexcept { target->UseDefaultShowFlags(); })});
+}
+
 Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
                                            EditorViewportView& view) noexcept {
     EditorViewportView* target = &view;
@@ -58,7 +71,7 @@ Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
         }
     }
 
-    if (auto mapped = MapViewModes(list, view, EditorViewportViewModeGroup::Common); !mapped) {
+    if (auto mapped = MapEditorViewportDisplayCommands(list, view); !mapped) {
         return mapped;
     }
 

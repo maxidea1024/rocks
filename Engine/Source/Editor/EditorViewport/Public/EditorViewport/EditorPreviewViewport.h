@@ -11,6 +11,7 @@
 #include <EditorFramework/DragDrop/EditorDropHint.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorViewport/EditorPreviewAlert.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <Localization/Text.h>
@@ -38,6 +39,7 @@ class EditorPreviewViewportTool;
 class EditorViewportModuleApi;
 class EditorViewportView;
 class MenuRegistry;
+class PreviewAlertStrip;
 class SceneViewRegistry;
 class ShellMenuToolBar;
 class ShellSceneRendering;
@@ -242,7 +244,8 @@ public:
         return framePending_;
     }
 
-    // 장면을 보일 수 없는 까닭을 보인다(예: 대상 로드 실패). 빈 글이면 지운다.
+    // 장면을 보일 수 없는 까닭을 보인다(예: 대상 로드 실패). 빈 글이면 지운다. 한 줄에 들어가지
+    // 않으면 줄을 나눈다(아래 두 글도 같다).
     void SetProblem(Text&& problem) noexcept;
 
     // 장면은 보이지만 알릴 것이 있을 때 왼쪽 아래에 보이는 글이다(예: 마지막 변경을 보이지 못해
@@ -254,6 +257,9 @@ public:
     // 툴바 아래에 가로로 긴 띠를 두고 글을 가운데에 쓴다(예: 머티리얼 대신 보이는 노드의 이름). 이
     // 화면이 무엇을 보이는지 알리는 글이라 안내 글이 있어도 남는다. 빈 글이면 지운다.
     void SetBanner(Text&& text) noexcept;
+    // 띠 아래에 고칠 것을 알리는 경고 띠를 둔다(예: 머티리얼 인스턴스의 셰이더 오류). SetBanner의
+    // 글처럼 안내 글이 있어도 남는다. message가 비면 지운다.
+    void SetAlert(EditorPreviewAlert&& alert) noexcept;
     // 장면은 그려지지만 보여 줄 것(머티리얼 셰이더 등)이 아직 준비 중인가다. 참이면 앞 그림이
     // 있어도 "Preparing preview..."를 보인다. 기본은 거짓이다.
     void SetPreparing(bool preparing) noexcept;
@@ -281,6 +287,7 @@ public:
     bool IsNoticeShown() const noexcept;
     bool IsCornerTextShown() const noexcept;
     bool IsBannerShown() const noexcept;
+    bool IsAlertShown() const noexcept;
 
     // 다음 프레임에 툴바를 다시 짓는다(에셋 편집기가 더한 묶음의 글·아이콘·켜짐이 바뀐 뒤 —
     // 머티리얼 미리보기의 도형 아이콘, 메시 미리보기의 LOD). 아직 툴바가 없으면 무동작이다(지을 때
@@ -418,10 +425,15 @@ private:
         bool hasText = false;
     };
 
-    Result<void> BuildCornerBox(CornerBox& corner) noexcept;
+    Result<void> BuildCornerBox(CornerBox& corner, text::TextAlignment alignment) noexcept;
+    // 폭 available 안에서 줄을 나눈 글 상자의 크기다.
+    Vec2 CornerSize(const CornerBox& corner, float available) const noexcept;
     void SetCorner(CornerBox& corner, Text&& text) noexcept;
     void UpdateCornerVisibility(CornerBox& corner) noexcept;
     Result<void> BuildBanner() noexcept;
+    Result<void> BuildAlert() noexcept;
+    // 보이는 띠들을 툴바 아래에 차례로 놓고 그 아래 끝을 준다.
+    Result<float> ArrangeStrips(const ui::Geometry& geometry, float top) noexcept;
     // 보이는 두 상자를 top 아래에 놓는다.
     Result<void> ArrangeCorners(const ui::Geometry& geometry, float top) noexcept;
 
@@ -443,13 +455,15 @@ private:
     SharedPtr<ui::Element> replacement_{};
     SharedPtr<ui::Element> replacementBar_{};
     bool isReplaced_ = false;
-    SharedPtr<ui::TextLabel> hint_{};
+    // 가운데의 안내 글이다. 밝은 그림 위에서도 읽히게 모서리 글과 같은 판에 놓는다.
+    CornerBox hint_{};
     // 그림의 왼쪽 위에 놓인 크기 없는 anchor다.
     SharedPtr<ui::MenuAnchor> contextMenu_{};
     CornerBox notice_{};
     CornerBox cornerText_{};
     SharedPtr<ui::Frame> banner_{};
     SharedPtr<ui::TextLabel> bannerLabel_{};
+    UniquePtr<PreviewAlertStrip> alert_;
     SharedPtr<ui::CommandList> commands_{};
     ui::MenuFill showMenu_{};
     EditorViewportToolbarTarget toolbarTarget_{};

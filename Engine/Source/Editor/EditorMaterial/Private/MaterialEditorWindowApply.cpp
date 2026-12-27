@@ -5,22 +5,27 @@
 #include "MaterialEditorWindow.h"
 
 #include "Apply/MaterialApplyFlow.h"
+#include "Apply/MaterialDraftValues.h"
+#include "Apply/MaterialInstanceApplyErrors.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionPreviewWriter.h"
 #include "MaterialDiagnosis.h"
+#include "NodeTitles/MaterialAssetTitles.h"
 #include "Preview/MaterialPreview.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphSessionModel.h>
 #include <Material/EngineMaterialIds.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -47,30 +52,95 @@ Result<void> MaterialEditorWindow::BuildApply(const MaterialEditorWindowArgs& ar
     return apply_->Start(
         {.edits = args.editor->appliedEdits,
          .material = asset_,
+         .subject =
+             IsFunctionWindow() ? MaterialApplySubject::Function : MaterialApplySubject::Material,
+         .writer = IsFunctionWindow() ? MakeMaterialFunctionPreviewWriter(args.editor->appliedEdits)
+                                      : AssetPreviewWriter(),
          .isEngineFallback = asset_ == EngineDefaultSurfaceMaterialId,
          .preferences = args.preferences,
          .shaper = args.editor->details.shaper,
          .anchor = WeakPtr<ui::Element>(SharedPtr<ui::Element>(canvas_)),
          .readErrors = MaterialApplyFlow::ReadErrors::CreateLambda(
              [this](MaterialApplyErrors& out) noexcept { return ReadApplyErrors(out); }),
+         .readRefusal = callGuard_ ? Delegate<Result<Optional<Text>>()>::CreateLambda(
+                                         [this]() noexcept { return ReadCallRefusal(); })
+                                   : Delegate<Result<Optional<Text>>()>(),
          .readName = Delegate<Result<void>(String&)>::CreateLambda(
              [this](String& out) noexcept { return ReadAssetName(out); })});
 }
 
-Result<void> MaterialEditorWindow::ReadAssetName(String& out) const noexcept {
-    // 색인 경로가 먼저다(이름 바꾸기를 따라간다). 저장하지 않은 새 에셋은 패키지가 만든 경로를
-    // 쥔다.
-    StringView text;
-    if (auto entry = assets_->Service().Index().FindById(asset_); entry) {
-        text = entry.Value()->path.View();
-    } else if (const EditorPackageInfo* package = assets_->Packages().Find(asset_)) {
-        text = package->logicalPath.View();
-    } else {
-        return Result<void>::Failure(ErrorCode::NotFound);
+Result<void> MaterialEditorWindow::BuildDraftValues(const MaterialEditorWindowArgs& args) noexcept {
+    // 붙잡지 못한 창의 편집은 저절로 레벨에 간다.
+    if (args.editor->appliedEdits == nullptr) {
+        return Result<void>::Success();
     }
 
-    const auto path = ParseLogicalPath(allocator_, text);
-    return path ? out.TryAssign(path.Value().Name()) : Result<void>::Failure(path.Error());
+    auto values = UniquePtr<MaterialDraftValues>::TryMake(allocator_, allocator_);
+    if (!values) {
+        return Result<void>::Failure(values.Error());
+    }
+
+    draftValues_ = Move(values.Value());
+    draftValues_->Start(asset_, *nodeCatalog_, MakeShellDraftTarget(args.editor->preview.scenes),
+                        document_->Revision());
+    return Result<void>::Success();
+}
+
+bool MaterialEditorWindow::DraftValuesNeedFrames() const noexcept {
+    // 값을 끄는 동안에는 그 프레임이 이어진다.
+    return draftValues_ && draftValues_->HasWork(document_->Revision(), false);
+}
+
+void MaterialEditorWindow::UpdateDraftValues() noexcept {
+    const bool isDragging = document_->OpenDrags() != 0;
+    if (!draftValues_ || !draftValues_->HasWork(document_->Revision(), isDragging)) {
+        return;
+    }
+
+    if (auto read = model_->Read()) {
+        draftValues_->Update(read.Value().View(), document_->Revision(), isDragging);
+    } else if (read.Error() != ErrorCode::Busy) {
+        // 문서를 읽지 못하는 까닭은 창이 이미 알렸다. 프레임마다 다시 읽지 않는다.
+        draftValues_->Skip(document_->Revision());
+    }
+}
+
+void MaterialEditorWindow::ReleaseDraftValues() noexcept {
+    if (!draftValues_) {
+        return;
+    }
+
+    auto read = model_ ? model_->Read() : Result<GraphViewRead>::Failure(ErrorCode::NotFound);
+    if (read) {
+        const nodegraph::GraphReadView view = read.Value().View();
+        draftValues_->Stop(&view);
+    } else {
+        draftValues_->Stop(nullptr);
+    }
+
+    draftValues_.Reset();
+}
+
+Result<void> MaterialEditorWindow::ReadAssetPath(String& out) const noexcept {
+    // 색인 경로가 먼저다(이름 바꾸기를 따라간다). 저장하지 않은 새 에셋은 패키지가 만든 경로를
+    // 쥔다.
+    if (auto entry = assets_->Service().Index().FindById(asset_); entry) {
+        return out.TryAssign(entry.Value()->path.View());
+    }
+
+    const EditorPackageInfo* package = assets_->Packages().Find(asset_);
+    return package != nullptr ? out.TryAssign(package->logicalPath.View())
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> MaterialEditorWindow::ReadAssetName(String& out) const noexcept {
+    const auto named = ReadMaterialAssetName(allocator_, assets_->Service().Index(),
+                                             assets_->Packages(), asset_, out);
+    if (!named) {
+        return Result<void>::Failure(named.Error());
+    }
+
+    return named.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
 }
 
 Result<void> MaterialEditorWindow::ReadApplyErrors(MaterialApplyErrors& out) noexcept {
@@ -108,6 +178,28 @@ Result<void> MaterialEditorWindow::ReadApplyErrors(MaterialApplyErrors& out) noe
         if (!written) {
             return written;
         }
+    }
+
+    // 함수는 인스턴스가 아니라 쓰는 머티리얼이 셰이더를 만든다(UE도 묻지 않는다).
+    if (IsFunctionWindow()) {
+        return Result<void>::Success();
+    }
+
+    const auto instances = ReadMaterialInstanceApplyErrors(allocator_,
+                                                           {.packages = assets_->Packages(),
+                                                            .index = assets_->Service().Index(),
+                                                            .catalog = diagnosis_->Catalog(),
+                                                            .asset = asset_,
+                                                            .material = material_,
+                                                            .target = diagnosis_->Target(),
+                                                            .titles = titles_.Get(),
+                                                            .applied = diagnosis_->Applied()},
+                                                           diagnosis_->Diagnostics(), out);
+    if (!instances) {
+        // 머티리얼 자신의 오류는 그대로 묻는다.
+        Log::Error(LogEditorMaterial,
+                   "The instances of the material could not be checked before applying ({Error})",
+                   ErrorCodeName(instances.Error()));
     }
 
     return Result<void>::Success();

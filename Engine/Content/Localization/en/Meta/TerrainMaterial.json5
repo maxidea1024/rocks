@@ -152,10 +152,6 @@
       "source": "Terrain Coord Mapping Type",
       "context": "rocks::TerrainCoordMappingType DisplayName"
     },
-    "a5d1a00c-f40f-9947-7233-299cee7f071b": {
-      "source": "Layer",
-      "context": "Category Layer"
-    },
     "b49e7d85-ba09-f2e8-989a-35cd732b8ca3": {
       "source": "Parameter Name",
       "context": "rocks::TerrainLayerSwitchProperties::parameterName DisplayName"

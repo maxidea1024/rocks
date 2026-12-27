@@ -56,6 +56,10 @@
       "source": "Radius Scale",
       "context": "rocks::PlumeLightRendererProperties::radiusScale DisplayName"
     },
+    "04b7b9c8-585d-da38-c1f1-f7fdbfc62af9": {
+      "source": "Emitter Name",
+      "context": "rocks::PlumeEmitterBinding::emitterName DisplayName"
+    },
     "054dd65d-7218-d5cd-82d7-14798792a2bd": {
       "source": "Plume Numeric Output Type Selection",
       "context": "rocks::PlumeNumericOutputTypeSelection DisplayName"
@@ -232,6 +236,10 @@
       "source": "Plume Lwc Tile Update Mode",
       "context": "rocks::PlumeLwcTileUpdateMode DisplayName"
     },
+    "174523d8-c946-eef8-3155-7c7e5a87c071": {
+      "source": "Emitter Binding",
+      "context": "rocks::EmitterPropertiesPort::emitterBinding DisplayName"
+    },
     "174e7326-5e1c-daa1-14ef-c6aa06f85126": {
       "source": "Face Camera",
       "context": "rocks::PlumeSpriteFacing::FaceCamera DisplayName"
@@ -331,6 +339,10 @@
     "20c200bf-5039-a345-b6ca-b4b3e0b0426c": {
       "source": "Locked",
       "context": "rocks::PlumeRibbonUvEdgeMode::Locked DisplayName"
+    },
+    "212fede2-968f-098c-365a-8b4a16990d15": {
+      "source": "Curl Noise Port",
+      "context": "rocks::CurlNoisePort DisplayName"
     },
     "21ac9916-06af-dfe1-abb8-5b45b7e0a58f": {
       "source": "World",
@@ -980,6 +992,10 @@
       "source": "Enabled Binding",
       "context": "rocks::PlumeRendererProperties::enabledBinding DisplayName"
     },
+    "611a3cfb-8539-1f9d-2778-b57a66f4bf93": {
+      "source": "Seed",
+      "context": "rocks::CurlNoisePort::seed DisplayName"
+    },
     "61242c0a-8f0a-05e9-d212-f13ef7a872de": {
       "source": "Velocity Aligned",
       "context": "rocks::PlumeSpriteAlignment::VelocityAligned DisplayName"
@@ -1316,6 +1332,10 @@
       "source": "Default Value",
       "context": "rocks::PlumeLibraryParameter::defaultValue DisplayName"
     },
+    "7b13c1e1-07d1-4949-09c4-4b0c4d48ba94": {
+      "source": "Self",
+      "context": "rocks::PlumeEmitterBindingMode::Self DisplayName"
+    },
     "7b6ad308-54ec-aa68-c865-ea6fa1607e4b": {
       "source": "Event Handlers",
       "context": "rocks::PlumeEmitterVersion::eventHandlers DisplayName"
@@ -1331,6 +1351,10 @@
     "7d021cf0-dc70-7021-f0ac-9062376af101": {
       "source": "Pivot Offset Binding",
       "context": "rocks::PlumeSpriteRendererProperties::pivotOffsetBinding DisplayName"
+    },
+    "7d817842-ffb3-ee87-441a-6bf04cca36ca": {
+      "source": "Plume Emitter Binding Mode",
+      "context": "rocks::PlumeEmitterBindingMode DisplayName"
     },
     "7e105991-8bb0-7e1e-f19a-fc84c3aa650a": {
       "source": "Source Hash",
@@ -2252,6 +2276,10 @@
       "source": "Max Camera Distance",
       "context": "rocks::PlumeSpriteRendererProperties::maxCameraDistance DisplayName"
     },
+    "ce952be8-f1d3-1425-4e5e-9f3df80ab9b2": {
+      "source": "Other",
+      "context": "rocks::PlumeEmitterBindingMode::Other DisplayName"
+    },
     "ceb32971-e6a2-6eb6-077e-9eec5a8f7b97": {
       "source": "Default",
       "context": "rocks::PlumeSortPrecision::Default DisplayName"
@@ -2492,6 +2520,10 @@
       "source": "Plume Material Scalar Parameter",
       "context": "rocks::PlumeMaterialScalarParameter DisplayName"
     },
+    "e5343de4-c72f-07eb-e654-1b0956d2ffe9": {
+      "source": "Mode",
+      "context": "rocks::PlumeEmitterBinding::mode DisplayName"
+    },
     "e58cbd78-8ed2-8f92-ef1f-e153764c36b0": {
       "source": "Name",
       "context": "rocks::PlumeChannelVariable::name DisplayName"
@@ -2696,6 +2728,10 @@
       "source": "Local Space",
       "context": "rocks::PlumeEmitterVersion::localSpace DisplayName"
     },
+    "f6858abc-32be-d372-0149-75b262e5c5f8": {
+      "source": "Emitter Properties Port",
+      "context": "rocks::EmitterPropertiesPort DisplayName"
+    },
     "f6f3476f-0bf3-6c17-1c71-8cffb1cc1440": {
       "source": "Diffuse Scale",
       "context": "rocks::PlumeLightRendererProperties::diffuseScale DisplayName"
@@ -2711,6 +2747,10 @@
     "fa5e927a-23ea-aa31-63d9-8ae0000eb965": {
       "source": "Analytic",
       "context": "rocks::PlumeEmitterMode::Analytic DisplayName"
+    },
+    "fa665dd6-5c8f-8f99-f9c4-719d811a60d8": {
+      "source": "Plume Emitter Binding",
+      "context": "rocks::PlumeEmitterBinding DisplayName"
     },
     "fa9dfa3e-1b1d-877e-a8c7-15ec1b7945ee": {
       "source": "Num Flipbook Frames",

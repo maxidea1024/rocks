@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <RenderData/EditorPicking.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
+#include <World/PostProcess/PostProcessVolumeBlending.h>
 
 namespace rocks::editor {
 
@@ -28,8 +30,20 @@ public:
     // 거짓이면 이번 프레임에 이 공급자의 view가 없다(크기 0·렌더 타깃 없음 — STD198).
     virtual bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept = 0;
 
+    // 채운 view의 카메라 후처리 층이다(53.4절 — 게임 카메라). 등록부가 World의 볼륨 뒤에 섞는다.
+    // FillSceneView가 참인 직후에 읽고 쥐지 않는다. 기본은 없다(편집 카메라).
+    virtual Span<const PostProcessLayer> CameraPostProcessLayers() const noexcept {
+        return {};
+    }
+
     // 이 공급자의 view를 실은 장면 프레임이 받아들여진 뒤 부른다(STD197 — 요소가 다시 그린다).
     virtual void OnSceneViewDrawn() noexcept = 0;
+
+    // 모든 창의 배치와 그리기 기록이 끝나고 World 프레임을 갱신하기 직전에 프레임마다
+    // 부른다(37.19절 STD377 — 이번에 보인 것을 World의 다음 시각 전에 적는다). 기본은 아무 일도
+    // 없다. 안에서 등록 토큰을 놓지 않는다.
+    virtual void OnWorldFrameStarting() noexcept {
+    }
 
     // 이 공급자 World의 장면이 바뀐 프레임이 받아들여진 뒤 부른다(37.13절 4 바뀜 마커 — 메시·
     // 머티리얼 Ready, 변환·광원 변경 등). Realtime이 꺼진 viewport가 다시 그리기를 요청한다. 안에서

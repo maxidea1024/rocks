@@ -584,6 +584,29 @@ public:
                                 Array<EditorWarning>* warnings = nullptr,
                                 AssetDiagnostic* failure = nullptr) noexcept;
 
+    // 열린 패키지 id에서 만든 다른 에셋을 alias의 패키지로 absolutePath에 쓴다(편집기 미리 보기 —
+    // Docs/Design/MaterialEditor 15.6절: 머티리얼 함수를 보이는 임시 머티리얼). 비운 type 객체
+    // 하나를 가진 패키지를 만들어 fill로 채우고 쓴 다음 버린다. 열린 패키지 목록에는 들지 않는다.
+    // fill은 다른 패키지를 열 수 있지만 만들거나 저장할 수는 없다. 태그와 의존은 채운 객체에서
+    // 모으고 쓰기는 WriteCopy와 같다. id 패키지는 열려 있고 사본을 쓸 수 있는 상태여야 할 뿐 내용은
+    // 보지 않는다.
+    //
+    // 오류: fill이 null이거나 type이 비었거나 alias가 null·id와 같음·이미 열림 InvalidArgument,
+    // fill의 오류, 나머지는 WriteCopy와 같다.
+    //
+    // 사용 예:
+    //   auto fill = [](ObjectRegistry& registry, const ObjectAccessContext& access,
+    //                  ObjectHandle made, void* user) noexcept -> Result<void> { ... };
+    //   (void)set.WriteDerivedCopy(function, preview, TypeIdOf<Material>(), fill, &source,
+    //                              path.View());
+    Result<void> WriteDerivedCopy(AssetId id, AssetId alias, TypeId type,
+                                  Result<void> (*fill)(ObjectRegistry& registry,
+                                                       const ObjectAccessContext& access,
+                                                       ObjectHandle made, void* user) noexcept,
+                                  void* user, StringView absolutePath,
+                                  Array<EditorWarning>* warnings = nullptr,
+                                  AssetDiagnostic* failure = nullptr) noexcept;
+
     // 사본 파일 copyPath(WriteCopy가 쓴 것)의 내용으로 id 패키지를 연다(19.9절 7 — 자동 저장 복구).
     // original은 자동 저장 때의 원래 파일 지문이다(null = 그때 새 패키지). 색인에 id가 있고 그 파일
     // 지문이 *original과 같으면 그 파일에 이어 연다(파일 이름·마운트·지문은 원래 파일). original이
@@ -879,6 +902,36 @@ public:
     //   auto closed = set.CloseTemporary(before.View());
     Result<void> CloseTemporary(Span<const AssetId> before) noexcept;
 
+    // 닫거나 버린 패키지의 객체가 아직 메모리에 남았는가다(7.1절 30 — 닫기는 객체를 조회에서 빼기만
+    // 하고 메모리는 Reclaim이 돌려준다).
+    bool NeedsReclaim() const noexcept;
+    // 시작한 회수가 끝나지 않았는가다.
+    bool IsReclaiming() const noexcept;
+    // 닫은 패키지의 객체를 budget만큼 회수한다. 끝날 때까지 여러 번 부른다. 열린 패키지는 그대로다.
+    // 할 일이 없거나 Initialize 전이면 아무것도 하지 않는다. 회수한 객체의 handle은 StaleHandle이
+    // 된다. 도중에 닫은 패키지는 다음 회수의 몫이다. 오류: 다른 스레드 WrongThread, 객체를 빌렸거나
+    // 만드는 중이면 Busy(나중에 다시 부른다), 할당·추적 실패(NeedsReclaim이
+    // 참으로 남는다. 다시 부르면 이어 하거나 처음부터 한다).
+    //
+    // 사용 예(프레임마다):
+    //   if (set.NeedsReclaim()) { auto stepped = set.Reclaim(); }
+    Result<void> Reclaim(GcBudget budget = {}) noexcept;
+    // 닫은 패키지의 객체를 한 번에 모두 회수한다(열린 화면이 없는 작업 — 준비 스레드의 쿠킹).
+    // 오류는 Reclaim과 같고, 그때까지 회수한 것은 그대로다.
+    Result<void> ReclaimAll() noexcept;
+
+    // 이 집합의 Registry에 직접 만든 임시 패키지(집합이 열지 않은 것)를 버린다. 객체는 다음
+    // Reclaim이 회수한다. 오류: 이 집합이 연 패키지면 InvalidArgument, ObjectRegistry::Discard의
+    // 오류(그때는 그대로 살아 있으므로 루트를 놓지 않는다).
+    //
+    // 사용 예:
+    //   ConstructionContext transaction(set.Registry(), set.Access());
+    //   auto package = NewPackage(transaction, id, PackageKind::Editor);
+    //   auto root = transaction.Commit();
+    //   ...
+    //   auto dropped = set.DiscardTemporary(package.Value());
+    Result<void> DiscardTemporary(ObjectHandle package) noexcept;
+
     // 공개 닫기(Close·CloseOpened)가 닫기 전에 묻고 닫은 뒤 알릴 guard를 건다(null이면 뗀다 —
     // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절, AssetEditing이 건다). guard가 실패를
     // 돌려주면 그 닫기는 아무것도 닫지 않고 그 오류다(진단 None). 한 호출 안에서 연 패키지의
@@ -1105,6 +1158,13 @@ private:
                                  Span<const uint8> importRecord,
                                  Span<const PackageAssetRemap> remap, SavePlan& plan,
                                  AssetDiagnostic& diagnostic) noexcept;
+    // 사본을 쓸 수 있는 상태인지 보고 열린 패키지의 자리를 준다(사본 쓰기 공용).
+    Result<usize> FindCopySource(AssetId id, StringView absolutePath,
+                                 AssetDiagnostic* failure) const noexcept;
+    // info의 패키지를 사본으로 쓴다(alias가 null이면 자기 id — 사본 쓰기 공용).
+    Result<void> WriteCopyFile(const EditorPackageInfo& info, AssetId alias,
+                               StringView absolutePath, Array<EditorWarning>* warnings,
+                               AssetDiagnostic* failure) noexcept;
     // WriteCopy·WriteAliasCopy의 본문이다(alias가 null이면 같은 id 사본).
     Result<void> WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,
                              EditorCopyFields* fields, Array<EditorWarning>* warnings,
@@ -1136,6 +1196,8 @@ private:
     // 모든 패키지 저장소가 함께 쓰는 저장하지 않은 bulk의 메모리 상한과 임시 파일이다(7.1절 28).
     UniquePtr<UnsavedBulkSpill> spill_;
     UniquePtr<ObjectRegistry> registry_;
+    // 지난 회수를 시작한 뒤에 닫거나 버린 패키지가 있는가다(7.1절 30).
+    bool closedSinceReclaim_ = false;
     // 열린 패키지 정보(id 순)와 그 RootRef(같은 순서)다.
     Array<EditorPackageInfo> open_;
     Array<RootRef<Object>> roots_;

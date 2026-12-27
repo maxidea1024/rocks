@@ -408,8 +408,11 @@ Result<void> ConfigureSoundGraphRandomizer(const nodegraph::GraphReadView& view,
 
     auto soundsRecord = writer.Save(sounds);
     auto randomRecord = writer.Save(SoundArrayRandomProperties{});
-    if (!soundsRecord || !randomRecord) {
-        return Result<void>::Failure(!soundsRecord ? soundsRecord.Error() : randomRecord.Error());
+    auto playerRecord = writer.Save(SoundClipPlayerProperties{});
+    if (!soundsRecord || !randomRecord || !playerRecord) {
+        return Result<void>::Failure(!soundsRecord   ? soundsRecord.Error()
+                                     : !randomRecord ? randomRecord.Error()
+                                                     : playerRecord.Error());
     }
 
     auto input = writer.Add("Sound.Input.ClipArray", soundsRecord.Value().View(), RandomizerSoundsX,
@@ -419,7 +422,8 @@ Result<void> ConfigureSoundGraphRandomizer(const nodegraph::GraphReadView& view,
               : Result<Guid>::Failure(input.Error());
     auto pitch = random ? writer.Add("Sound.Random.Float", {}, RandomizerPitchX, RandomizerPitchY)
                         : Result<Guid>::Failure(random.Error());
-    auto player = pitch ? writer.Add(typeName("Sound.ClipPlayer."), {}, RandomizerPlayerX, 0.0f)
+    auto player = pitch ? writer.Add(typeName("Sound.ClipPlayer."), playerRecord.Value().View(),
+                                     RandomizerPlayerX, 0.0f)
                         : Result<Guid>::Failure(pitch.Error());
     if (!player) {
         return Result<void>::Failure(player.Error());

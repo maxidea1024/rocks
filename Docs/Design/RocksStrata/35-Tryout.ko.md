@@ -102,7 +102,7 @@ Rocks:
 | SP-GM1 | 게임 시작 설명: 프로젝트 설정의 Director·GameInstance 타입·기본 맵과 게임 모듈의 Subsystem 목록에서 `GameInstanceConfig`를 만드는 공용 함수 | 런타임 세션 | ST10b2 |
 | SP-AS5 | 에디터 에셋 원천 `EditorAssetSource`(프로세스 안 cook-on-the-fly — 셸 하나, `AssetManager`는 Engine마다 — STD177, AssetSystem 22장 개정 4) | 런타임 세션(AS5a–AS5f) | ST10b2 에셋 |
 | SP-AS6 | 개발 머티리얼 셰이더 공급(원천이 머티리얼 셰이더를 주지 않음) | 머티리얼 세션 | Tryout·viewport 머티리얼 |
-| SP-IN1 | 세션별 입력 소비 scope(`InputConsumerScope` — 22.6절) | 입력 세션 | ST10 입력(ST9b 뒤) |
+| SP-IN1 | 세션별 입력 소비 scope. 세션마다 `input::InputState`를 하나 두어 해결한다(53.1절 — 새 형식 없음) | Strata | ST10e2 |
 | SP-RN1 | 장면을 render target에 그리는 경로 | 렌더 세션 | Tryout 화면(ST9b 뒤) |
 | SP-RN5 | 렌더 캐시를 `SessionId`/`WorldEpoch` 영역으로 나눔(전체 계획 22.6절 PI03·PI05 — `TryoutSession`의 SessionId가 그 값) | 렌더 세션 | ST10d |
 
@@ -123,9 +123,9 @@ Rocks:
 | ST10b2 | `TryoutSession`: Engine·GameInstance 수명, 시작·끝·실패 정리 — 끝(35.12절, 게임 시작 설명은 SP-GM1 전까지 호출자가 만든다). 두 Engine 동시 존재 때 프로세스 전역 상태 점검은 런타임 세션이 PF7g 뒤 회신(ST10d 전 필요) | EditorTests PI06 |
 | ST10b3 | 셸 `ShellTryout`: 명령·툴바·알림·셸 동작(35.5절 6) — 끝(35.13절 8) | self-test |
 | ST10c | Pause·Resume·Toggle·Skip(ST10b3 뒤 — 셸 명령이 있어야 self-test가 된다) | EditorTests PI02, self-test |
-| ST10d | 여러 세션·Apply Simulation Changes·Outliner Tryout World 보기, 입력 scope(SP-IN1), 렌더 세션 영역(SP-RN5) | PI03·PI04·PI05 |
+| ST10d | 상세 설계와 단계는 [54장](54-TryoutWorldViews.ko.md)이다. Outliner Tryout World 보기·조종 놓기·Simulate·바뀐 것 가져오기·여러 세션(렌더 세션 영역 SP-RN5) | PI03·PI04·PI05 |
 | ST10f | 게임 시작 설명 연결(SP-GM1 — `BuildGameStartConfig`, 35.15절) | self-test |
-| ST10e | Tryout 게임 viewport(개정 10 — 맡는 쪽을 적음): Strata가 한다. 레벨 편집 viewport(ST9b)를 Tryout 동안 Tryout World 보기로 바꿔 그 자리에서 보이고(UE 기본 Play In "Selected Viewport" — Level Editor viewport 안, 새 창 보기는 후속), 게임 입력은 그 viewport 초점일 때만 세션에 준다(SP-IN1, Shift+F1 마우스 풀기 — UE). 장면을 render target에 그리는 경로는 렌더 세션 몫(SP-RN1 — 화면 마일스톤 진행 중)이고 세션별 렌더 캐시 영역은 SP-RN5다. 선행: ST9b(SP-RN1), SP-IN1 | self-test 캡처 |
+| ST10e | 상세 설계와 단계는 [53장](53-TryoutViewport.ko.md)이다. Tryout 게임 viewport(개정 10 — 맡는 쪽을 적음): Strata가 한다. 레벨 편집 viewport(ST9b)를 Tryout 동안 Tryout World 보기로 바꿔 그 자리에서 보이고(UE 기본 Play In "Selected Viewport" — Level Editor viewport 안, 새 창 보기는 후속), 게임 입력은 그 viewport 초점일 때만 세션에 준다(SP-IN1, Shift+F1 마우스 풀기 — UE). 장면을 render target에 그리는 경로는 렌더 세션 몫(SP-RN1 — 화면 마일스톤 진행 중)이고 세션별 렌더 캐시 영역은 SP-RN5다. 선행: ST9b(SP-RN1), SP-IN1 | self-test 캡처 |
 
 ### 35.10 ST10b1 구현 기록(개정 3)
 
@@ -203,3 +203,4 @@ Rocks:
 | 15 | 2026-12-15 | ES4b 리뷰 반영: 35.13절 7 묶음은 `cvar::ContextLaneBinding`(셸 Sync 없앰)·셸 문맥 없음+boot 칸 Error, 35.6절 Tryout 묶음 아래 셸 코드 한계 |
 | 16 | 2026-12-16 | 런타임 디버그 pause 분리(506e80f72) 반영: 35.1절 사실, 대응표 `World::SetDebugPaused`, 35.5절 5 Pause는 디버그 pause(게임 pause는 Resume 뒤에도 남음), 35.6절 pause 하나 주의 지움 |
 | 17 | 2026-12-24 | 35.5절 7: Tryout Engine에 `EngineAssets`와 함께 `GameFeatureSubsystem`(ModularGameplay 6.7절) |
+| 18 | 2026-12-26 | ST10e의 상세 설계를 53장으로 옮기고 SP-IN1의 해결 방법을 적음 |

@@ -108,8 +108,6 @@ bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& sett
                                static_cast<double>(settings.bloomSizeScale);
         plan.blurred = settings.bloomSizes[stage] > PostBloomMinStageSize;
         plan.radius = BloomBlurRadius(size.x, percent);
-        plan.fast = plan.radius >= PostBloomFastBlurRadius;
-        plan.horizontalSize = plan.fast ? BloomDownscaledExtent(size, IntVec2(2, 1)) : size;
         for (uint32 channel = 0; channel < 3; ++channel) {
             plan.tint[channel] =
                 static_cast<float>(settings.bloomTints[stage][channel] * tintScale);

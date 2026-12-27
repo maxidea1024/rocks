@@ -3,6 +3,7 @@
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/FrameArena.h>
@@ -68,6 +69,12 @@ constexpr float TaaQuantizationError = 1.0f / 1024.0f;
 constexpr float TaaRand16Scale = 1.0f / 65536.0f;
 constexpr uint32 TaaMantissaMask = 0x007FFFFFu;
 constexpr uint32 TaaQuantizationPeriod = 8;
+// 해 원반 장면(29.9절 해 원반 안정)이다.
+constexpr float TaaSunRadius = 3.0f;
+constexpr float TaaSunLuminance = 60000.0f;
+constexpr float TaaSkyLuminance = 0.5f;
+constexpr uint32 TaaSunFrameCount = 16;
+constexpr float TaaSunPixelTolerance = 0.1f;
 constexpr int32 TaaOffsets[9][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {0, 0},
                                     {1, 0},   {-1, 1}, {0, 1},  {1, 1}};
 
@@ -365,6 +372,9 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
         }
     }
 
+    // 하늘은 HDR 가중 없이 섞는다(29.9절 해 원반 안정).
+    const float weightExposure = posZ > 0.0f ? exposure : 0.0f;
+
     // 재투영이다.
     const Mat4d& matrix = history ? in.clipToPrevClip : Mat4d::Identity();
     const float position[4] = {screenX, screenY, posZ, 1.0f};
@@ -498,7 +508,7 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
         for (uint32 tap = 0; tap < 9; ++tap) {
             const float spatial = TaaKernel(u2, static_cast<float>(TaaOffsets[tap][0]) - dkoX,
                                             static_cast<float>(TaaOffsets[tap][1]) - dkoY);
-            const float weight = spatial * TaaHdrWeight(neighbors[tap][0], exposure);
+            const float weight = spatial * TaaHdrWeight(neighbors[tap][0], weightExposure);
             for (uint32 channel = 0; channel < 3; ++channel) {
                 filteredSum[channel] += weight * neighbors[tap][channel];
             }
@@ -516,7 +526,7 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
             const float dy = static_cast<float>(TaaOffsets[tap][1]) - in.jitter.y;
             const float spatial = static_cast<float>(platform::PlatformMath::Exp(
                 -render::TemporalMainGaussianScale * static_cast<double>(dx * dx + dy * dy)));
-            const float weight = spatial * TaaHdrWeight(neighbors[tap][0], exposure);
+            const float weight = spatial * TaaHdrWeight(neighbors[tap][0], weightExposure);
             for (uint32 channel = 0; channel < 3; ++channel) {
                 filteredSum[channel] += weight * neighbors[tap][channel];
             }
@@ -553,8 +563,8 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
         historyAlpha = filteredAlpha;
     }
 
-    const float historyWeight = TaaHdrWeight(historyColor[0], exposure);
-    const float filterWeight = TaaHdrWeight(filtered[0], exposure);
+    const float historyWeight = TaaHdrWeight(historyColor[0], weightExposure);
+    const float filterWeight = TaaHdrWeight(filtered[0], weightExposure);
     float blendA = (1.0f - blendFinal) * historyWeight;
     float blendB = blendFinal * filterWeight;
     const float rcpBlend = 1.0f / (blendA + blendB);
@@ -1025,6 +1035,39 @@ void BuildTaaDepth(TaaImage& depth, int32 width, int32 height, int32 rectOffset)
     }
 }
 
+// 하늘의 해: jitter만큼 옮겨 찍은 반경 3픽셀 원반(60000)과 하늘 0.5, 깊이는 모두 0(먼 평면)이다.
+void BuildTaaSun(TaaImage& scene, TaaImage& depth, IntVec2 size, Vec2 jitter) noexcept {
+    (void)scene.Reset(size.x, size.y);
+    (void)depth.Reset(size.x, size.y);
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            const float dx =
+                static_cast<float>(x) + 0.5f - jitter.x - static_cast<float>(size.x) * 0.5f;
+            const float dy =
+                static_cast<float>(y) + 0.5f - jitter.y - static_cast<float>(size.y) * 0.5f;
+            const float value =
+                dx * dx + dy * dy < TaaSunRadius * TaaSunRadius ? TaaSunLuminance : TaaSkyLuminance;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                scene.Set(x, y, channel, TaaRoundHalf(value));
+            }
+
+            scene.Set(x, y, 3, TaaRoundHalf(1.0f));
+        }
+    }
+}
+
+// 녹색 합 ÷ 해 휘도(픽셀 수)다.
+float TaaSunPixels(const TaaImage& image) noexcept {
+    float sum = 0.0f;
+    for (int32 y = 0; y < image.height; ++y) {
+        for (int32 x = 0; x < image.width; ++x) {
+            sum += image.At(x, y, 1);
+        }
+    }
+
+    return sum / TaaSunLuminance;
+}
+
 // velocity: 사각형(x0..x1, y0..y1)만 (vx, vy), 나머지는 표지다.
 void BuildTaaVelocity(TaaImage& velocity, int32 width, int32 height, int32 x0, int32 x1, int32 y0,
                       int32 y1, float vx, float vy) noexcept {
@@ -1259,6 +1302,47 @@ uint32 RunTemporalAAChecks(const char* name, graphics::Device& device,
         frame.preExposure = 2.0f;
         frame.reset = false;
         StepTaa(rig, chain, frame, "(e) the pre-exposure change corrects the history");
+
+        // (l) 하늘의 해 원반(MainUpsampling·Main): CPU와 같고, 두 jitter 주기 동안 총 밝기가 원반
+        // 넓이 근처다(HDR 가중이 남으면 1/3로 줄고 주기마다 출렁인다).
+        const bool sunUpsampling[] = {true, false};
+        for (const bool upsampling : sunUpsampling) {
+            TaaImage sun(allocator);
+            TaaImage sky(allocator);
+            TaaChain sunChain(allocator);
+            bool steady = true;
+            for (uint32 step = 0; step < TaaSunFrameCount; ++step) {
+                frame = base;
+                frame.upsampling = upsampling;
+                frame.jitter = upsampling ? TaaJitter(step, Size, Size) : TaaMainJitter(step);
+                BuildTaaSun(sun, sky, Size, frame.jitter);
+                frame.scene = &sun;
+                frame.depth = &sky;
+                frame.velocity = step == 0 ? nullptr : &still;
+                frame.hasExposure = true;
+                frame.exposure = 0.3f;
+                frame.frameIndex = step;
+                frame.reset = step == 0;
+                const bool ok =
+                    StepTaa(rig, sunChain, frame,
+                            upsampling ? "(l) MainUpsampling of the sun disk equals the CPU TAA"
+                                       : "(l) Main of the sun disk equals the CPU TAA");
+                const float pixels = ok ? TaaSunPixels(sunChain.image) : 0.0f;
+                const float area = math::Pi<float> * TaaSunRadius * TaaSunRadius;
+                const float error = TaaAbsF(pixels / area - 1.0f);
+                if (step >= render::TemporalAABaseSampleCount && !(error < TaaSunPixelTolerance)) {
+                    printf("    frame %u keeps %.2f of %.2f sun pixels\n", step,
+                           static_cast<double>(pixels), static_cast<double>(area));
+                    steady = false;
+                }
+            }
+
+            TaaCheck(steady,
+                     upsampling
+                         ? "(l) MainUpsampling keeps the sun luminance over the jitter period"
+                         : "(l) Main keeps the sun luminance over the jitter period");
+            rig.Retire(sunChain.handle);
+        }
 
         // (f) cut 잔상 0: 정상 history와 쓰레기 history(NaN·65504)로 같은 cut 프레임.
         {

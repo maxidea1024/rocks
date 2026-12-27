@@ -14,6 +14,7 @@
 namespace rocks::editor {
 
 class AssetDocument;
+class FieldSuggestions;
 class WorldDocument;
 
 // 필드 편집 위치 wanted(FieldEditorMeta::scope)가 대상 위치 target(EditDocument::TargetScope)에서
@@ -127,6 +128,11 @@ public:
     // Tick·hook 안이면 Busy다. 기본은 통과다.
     virtual Result<void> CheckSelectionEntry() const noexcept {
         return Result<void>::Success();
+    }
+
+    // 글 필드에 제안할 값이다(없으면 null). 문서보다 오래 산다. 기본은 null이다.
+    virtual const FieldSuggestions* Suggestions() const noexcept {
+        return nullptr;
     }
 
     // 기록부 통지의 패키지 목록(TransactionEvent::packages)이 이 문서

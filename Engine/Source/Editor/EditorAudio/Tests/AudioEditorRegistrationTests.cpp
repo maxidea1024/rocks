@@ -179,6 +179,8 @@ TEST(EditorAudio_RegistersKindsWithPreview) {
           editor::ControlAdEnvelopeEditorName);
     CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlMix>()) ==
           editor::ControlMixEditorName);
+    CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlPatch>()) ==
+          editor::ControlPatchEditorName);
     shell.Run();
     CHECK(shell.kinds.Count() == KindCount);
     for (const Expected& each : expected) {

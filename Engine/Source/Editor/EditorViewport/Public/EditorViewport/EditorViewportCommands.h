@@ -185,6 +185,11 @@ inline constexpr TextLiteral EditorViewportVolumeLightmapSamplesLabelText =
 inline constexpr TextLiteral EditorViewportVolumeLightmapSamplesDescriptionText =
     Loc("EditorViewport.Commands.ToggleVolumeLightmapSamplesToolTip",
         "Shows the samples of the built volumetric lightmap as spheres");
+// 표시 항목을 기본값으로 돌리는 글과 툴팁이다(UE UseDefaultShowFlags — 단축키 없음).
+inline constexpr TextLiteral EditorViewportUseDefaultShowFlagsLabelText =
+    Loc("EditorViewport.Commands.UseDefaultShowFlags", "Use Defaults");
+inline constexpr TextLiteral EditorViewportUseDefaultShowFlagsDescriptionText =
+    Loc("EditorViewport.Commands.UseDefaultShowFlagsToolTip", "Resets all show flags to default");
 // 노출 토글 글·툴팁이다(UE ToggleInGameExposure — 단축키 없음).
 inline constexpr TextLiteral EditorViewportGameExposureLabelText =
     Loc("EditorViewport.Commands.ToggleInGameExposure", "Game Settings");
@@ -291,11 +296,12 @@ inline constexpr EditorViewportGizmoSpaceCommand EditorViewportGizmoSpaceCommand
      EditorViewportGizmoSpace::Parent},
 };
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 아홉 + Realtime + Frame Selected + Grid + 볼륨 표본 + 노출 +
-// gizmo 모드 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기 바닥·배경·후처리·프로필 둘).
-inline constexpr uint32 EditorViewportCommandCount = 35;
+// 명령 수다(보기 종류 일곱 + 보기 모드 아홉 + Realtime + Frame Selected + Grid + 표시 항목 되돌리기
+// + 볼륨 표본 + 노출 + gizmo 모드 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기
+// 바닥·배경·후처리와 앞뒤 프로필).
+inline constexpr uint32 EditorViewportCommandCount = 36;
 
-// set에 명령 전부를 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
+// set에 위의 명령을 모두 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.
 //
 // 사용 예:

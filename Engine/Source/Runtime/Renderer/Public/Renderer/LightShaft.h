@@ -80,10 +80,14 @@ struct LightShaftParameters {
 // direction이다.
 ROCKS_RENDERER_API Vec3d LightShaftToLight(const RenderLightDesc& light) noexcept;
 
-// 광원 위치(카메라 + 광원 쪽 × WORLD_MAX)를 view의 translated world → clip(jitter 포함 — UE
-// View.WorldToScreen)으로 투영해 흐림 원점을 구한다. downsampleFactor는 [1, 8]로 자른다.
-ROCKS_RENDERER_API LightShaftParameters ComputeLightShaftParameters(
-    const RenderView& view, const RenderLightDesc& light, uint32 downsampleFactor) noexcept;
+// 광원 위치(카메라 + 광원 쪽 × WORLD_MAX)를 view의 translated world → clip으로 투영해 흐림 원점을
+// 구한다. downsampleFactor는 [1, 8]로 자른다. temporal은 광선 축 TAA(LS1c)를 거치는가다: TAA 결과는
+// jitter가 빠진 자리에 있으므로 원점도 jitter 없는 행렬로 구한다. 아니면 jitter 포함이다(UE
+// View.WorldToScreen). 둘이 어긋나면 방사 흐림이 어긋남을 키워 해 둘레 빛무리가 프레임마다 튄다.
+ROCKS_RENDERER_API LightShaftParameters ComputeLightShaftParameters(const RenderView& view,
+                                                                    const RenderLightDesc& light,
+                                                                    uint32 downsampleFactor,
+                                                                    bool temporal = false) noexcept;
 
 // CPU 참조 영상이다(행 우선, texel rgb — 가림 pass는 x만 쓰고 yz는 1이다).
 struct LightShaftImage {
@@ -98,9 +102,10 @@ struct LightShaftImage {
 ROCKS_RENDERER_API Vec3d SampleLightShaftImage(const LightShaftImage& image,
                                                const Vec2d& uv) noexcept;
 
-// 다운샘플(가림 — UE DownsampleLightShaftsPixelMain OCCLUSION_TERM)이다. sceneDepth는 view
-// 사각형의 view 깊이(cm, 행 우선 sceneSize)다. 출력 x = max(saturate(깊이 × 역범위), edge)다.
-// 오류: 크기 불일치·할당 실패.
+// 다운샘플(가림 — UE DownsampleLightShaftsPixelMain OCCLUSION_TERM)이다. 두 다운샘플 모두 texel
+// 중심 ±1/4 texel의 장면 texel 넷을 평균한다(UE는 점 표본 하나라 장면 반 픽셀 치우친다).
+// sceneDepth는 view 사각형의 view 깊이(cm, 행 우선 sceneSize)다. 출력 x = max(평균 saturate(깊이 ×
+// 역범위), edge)다. 오류: 크기 불일치·할당 실패.
 ROCKS_RENDERER_API Result<void>
 LightShaftDownsampleOcclusion(const LightShaftParameters& parameters, Span<const double> sceneDepth,
                               IntVec2 sceneSize, LightShaftImage& out) noexcept;
@@ -111,6 +116,14 @@ ROCKS_RENDERER_API Result<void> LightShaftDownsampleBloom(const LightShaftParame
                                                           Span<const double> sceneDepth,
                                                           IntVec2 sceneSize,
                                                           LightShaftImage& out) noexcept;
+
+// bloom 미리 흐림 한 축이다(vertical이면 세로 — 다운샘플 뒤 가로·세로로 한 번씩, 40.5g절, UE에는
+// 없다): 표준 편차 2 texel, 반지름 6 texel Gaussian(합 1)이고 가장자리는 늘인다. 방사 흐림은 광원
+// 근처를 12배쯤 키우므로, 이것이 없으면 작고 밝은 해의 texel 하나하나가 화면에서 네모 격자로
+// 보인다. 오류: 할당 실패. 예: LightShaftPrefilter(low, false, wide); LightShaftPrefilter(wide,
+// true, smooth);
+ROCKS_RENDERER_API Result<void> LightShaftPrefilter(const LightShaftImage& source, bool vertical,
+                                                    LightShaftImage& out) noexcept;
 
 // 방사 흐림 pass 하나다(UE BlurLightShaftsMain — 12 표본 평균, 벡터 = (원점 − uv) ×
 // min(첫 pass 거리 × (0.4·12)^pass, 1)). 오류: 할당 실패.

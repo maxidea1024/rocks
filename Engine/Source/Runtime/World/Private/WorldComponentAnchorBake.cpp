@@ -108,14 +108,11 @@ Result<Transform> World::BakeComponentAnchor(ObjectHandle component,
             // × 구운 relative)을 본다. 표는 쓰기 뒤에 지운다(실패하면 표지만 되돌린다 — 다시 넣는
             // 할당이 없다).
             scene.anchored_ = false;
-            const bool held = scene.HoldEditEffect(EditEffect::Transform);
+            scene.HoldEditEffect(EditEffect::Transform);
             auto assigned = scene.AssignRelativeTransform(baked);
             if (!assigned && !detail::ValueSame<Transform>::Same(scene.relative_, baked)) {
                 scene.anchored_ = true;
-                if (!held) {
-                    scene.ReleaseEditEffect(EditEffect::Transform);
-                }
-
+                scene.ReleaseEditEffect(EditEffect::Transform);
                 return assigned;
             }
 
@@ -126,7 +123,7 @@ Result<Transform> World::BakeComponentAnchor(ObjectHandle component,
                 EraseComponentAnchor(component.slot);
             }
 
-            scene.ReleaseEditEffect(EditEffect::Transform);
+            (void)scene.TakeEditEffect(EditEffect::Transform);
             scene.ApplyEditEffects(EditEffectBit(EditEffect::Transform));
             if (reanchored) {
                 Log::Error(LogComponentAnchorBake,
@@ -184,19 +181,16 @@ Result<void> World::RestoreComponentAnchor(ObjectHandle component, const Transfo
         With<SceneComponent>(component, [&](SceneComponent& scene) noexcept -> Result<void> {
             ran = true;
             scene.anchored_ = true;
-            const bool held = scene.HoldEditEffect(EditEffect::Transform);
+            scene.HoldEditEffect(EditEffect::Transform);
             auto assigned = scene.AssignRelativeTransform(relative);
             if (!assigned && !detail::ValueSame<Transform>::Same(scene.relative_, relative)) {
                 scene.anchored_ = false;
                 EraseComponentAnchor(component.slot);
-                if (!held) {
-                    scene.ReleaseEditEffect(EditEffect::Transform);
-                }
-
+                scene.ReleaseEditEffect(EditEffect::Transform);
                 return assigned;
             }
 
-            scene.ReleaseEditEffect(EditEffect::Transform);
+            (void)scene.TakeEditEffect(EditEffect::Transform);
             scene.ApplyEditEffects(EditEffectBit(EditEffect::Transform));
             if (!assigned) {
                 WarnAnchorNotifyFailed("restore", component, assigned.Error());
