@@ -398,6 +398,12 @@ TEST(TryoutGameScreen_StreamsAroundTheEjectedView) {
         REQUIRE(screen.Eject());
         seen = StreamedViewsOf(env.allocator, session);
         CHECK(seen.ejected == 1 && seen.players == 0);
+        // 놓은 화면의 탭이 닫혀도 마지막에 보던 자리로 셀을 붙든다.
+        viewports.Remove(slot);
+        CHECK(!viewports.IsShown());
+        seen = StreamedViewsOf(env.allocator, session);
+        CHECK(seen.ejected == 1 && seen.players == 0);
+        REQUIRE(viewports.Add(slot));
         World* const before = CurrentWorldOf(session);
         const ContextId beforeContext = before->Access().context;
         auto opened = session.Client()->WithInstance([](GameInstance& instance) noexcept {

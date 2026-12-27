@@ -287,12 +287,16 @@ TEST(TryoutViewports_EjectedViewMovesWithItsSlot) {
         CHECK(first.hides == 1 && viewports.IsShownIn(second) && second.ejected);
         CHECK(second.point.HasValue() && second.point.Value().location == point.location);
 
-        // 자리가 없는 동안에도 놓은 상태는 남는다.
+        // 자리가 없는 동안에도 놓은 상태와 마지막에 보던 자리는 남는다.
+        second.viewed = Vec3d(7.0, 8.0, 9.0);
         viewports.Remove(second);
+        second.viewed = {};
         CHECK(!viewports.IsShown() && viewports.IsEjected());
-        CHECK(!viewports.EjectedViewPoint().HasValue());
+        REQUIRE(viewports.EjectedViewPoint().HasValue());
+        CHECK(viewports.EjectedViewPoint()->location == Vec3d(7.0, 8.0, 9.0));
         REQUIRE(viewports.Add(fixed));
         CHECK(fixed.shown == view && !viewports.IsEjected());
+        CHECK(!viewports.EjectedViewPoint().HasValue());
         viewports.Remove(fixed);
 
         // 다시 붙이지 못하면 편집 화면으로 돌리고 다음 누름에 다시 해 본다.

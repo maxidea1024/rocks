@@ -12,7 +12,10 @@
 #include <Core/Move.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/TryoutViewports.h>
 #include <Engine/Engine.h>
+#include <Gameplay/GameInstance.generated.h>
+#include <Gameplay/GameInstanceClient.h>
 #include <Localization/Loc.h>
 #include <Projects/ProjectPluginSet.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
@@ -23,6 +26,7 @@
 #include <UiWindowHost/Window/UiWindowSetListener.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
+#include <World/Streaming/StreamingSource.h>
 #include <World/World.h>
 
 // Tryout 플레이어 여럿의 시험이다(Docs/Design/RocksStrata 55.4절): 플레이어마다 Engine과 World가
@@ -109,6 +113,28 @@ struct PlayersLevel {
     bool ready = false;
 };
 
+// 정한 자리를 보는 편집 화면이다.
+class EditorCameraSlot final : public editor::TryoutViewportSlot {
+public:
+    Result<void> ShowTryoutView(const SharedPtr<ui::Element>&,
+                                const SharedPtr<ui::Element>&) noexcept override {
+        return Result<void>::Success();
+    }
+
+    void HideTryoutView() noexcept override {
+    }
+
+    bool CanEjectTryoutView() const noexcept override {
+        return true;
+    }
+
+    editor::TryoutViewPoint EjectedViewPoint() const noexcept override {
+        return {.location = Location};
+    }
+
+    static constexpr Vec3d Location{100.0, 200.0, 300.0};
+};
+
 struct PlayersRig {
     PlayersRig() noexcept
         : placed(env), level(env.allocator, {}), layout(env.allocator), extensions(env.allocator),
@@ -147,6 +173,8 @@ struct PlayersRig {
         start.first.mapName = PlayersLevelName;
         start.first.fixedFrameDeltaSeconds = SessionFrameSeconds;
         start.first.play = play;
+        start.first.simulate = simulate;
+        start.first.screen.viewports = viewports;
         start.first.newWindow = firstInWindow ? windows : nullptr;
         start.windows = windows;
         start.count = count;
@@ -188,6 +216,9 @@ struct PlayersRig {
     editor::ShellExtensionToken token;
     TryoutActivity activity;
     editor::TryoutPlaySettings play;
+    // 주 플레이어의 자리다.
+    editor::TryoutViewports* viewports = nullptr;
+    bool simulate = false;
     TryoutPlayers players;
     uint32 started = 0;
     uint32 ended = 0;
@@ -236,6 +267,51 @@ TEST(TryoutPlayers_RunsAGameForEach) {
     // 수는 범위로 맞춘다.
     REQUIRE(rig.Start(0));
     CHECK(rig.players.Count() == 1);
+}
+
+// 편집 카메라 자리의 스트리밍 소스 수다.
+usize CountCameraSources(Allocator& allocator, TryoutPlayer& player) noexcept {
+    World* world = nullptr;
+    (void)player.Session()->Client()->WithInstance(
+        [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
+    Array<StreamingSource> sources(allocator);
+    if (world == nullptr || !world->CollectStreamingSources(sources)) {
+        CHECK(false);
+        return 0;
+    }
+
+    usize count = 0;
+    for (const StreamingSource& source : sources) {
+        count += source.location == EditorCameraSlot::Location ? 1 : 0;
+    }
+
+    return count;
+}
+
+// Simulate는 첫 프레임이 돌기 전부터 편집 카메라 둘레의 셀을 읽는다(54.6절 7). 여느 시작은 읽지
+// 않는다.
+TEST(TryoutPlayers_SimulateStreamsAroundTheEditorCamera) {
+    PlayersRig rig;
+    REQUIRE(rig.ready);
+    editor::TryoutViewports viewports(rig.env.allocator);
+    EditorCameraSlot slot;
+    REQUIRE(viewports.Add(slot));
+    rig.viewports = &viewports;
+    for (const bool simulate : {true, false}) {
+        rig.simulate = simulate;
+        REQUIRE(rig.Start(1));
+        CHECK(CountCameraSources(rig.env.allocator, rig.players.Primary()) == (simulate ? 1 : 0));
+        rig.Tick();
+        if (simulate) {
+            rig.players.Primary().StartEjected();
+            CHECK(viewports.IsEjected());
+        }
+
+        CHECK(CountCameraSources(rig.env.allocator, rig.players.Primary()) == (simulate ? 1 : 0));
+        rig.players.Finish();
+    }
+
+    viewports.Remove(slot);
 }
 
 usize CountActors(World& world) noexcept {

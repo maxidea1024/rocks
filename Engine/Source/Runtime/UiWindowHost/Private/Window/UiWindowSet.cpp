@@ -1579,6 +1579,12 @@ Result<bool> UiWindowSet::Step() noexcept {
 
         UiWindow& window = *windows_[handle];
         const bool requested = window.window_->IsCloseRequested();
+        // 이번 차례에 열린 모달이 막은 창이다. Update와 같이 요청을 지운다.
+        if (requested && IsInputBlocked(window)) {
+            window.window_->ClearCloseRequest();
+            continue;
+        }
+
         bool closing = requested;
         for (usize index = 0; !closing && index < listeners_.Size(); ++index) {
             closing = listeners_[index]->ShouldCloseWindow(window);

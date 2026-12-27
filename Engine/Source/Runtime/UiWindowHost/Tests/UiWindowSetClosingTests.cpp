@@ -89,6 +89,10 @@ public:
         askedByOs = closeRequested;
         drawCalls = renderer_.Statistics().drawCalls;
         targetsDrawn = renderer_.Statistics().targetsDrawn;
+        if (asks.IsBound()) {
+            opened = asks.Execute(window);
+        }
+
         return refuses ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
     }
 
@@ -99,6 +103,9 @@ public:
     const UiWindow* target = nullptr;
     bool closes = false;
     bool refuses = false;
+    // 닫기를 물을 때 물음 창을 연다.
+    Delegate<bool(UiWindow&)> asks;
+    bool opened = false;
     uint32 asked = 0;
     uint32 removed = 0;
     bool askedTarget = false;
@@ -185,6 +192,40 @@ TEST(UiWindowHost_RefusedCloseKeepsTheWindow) {
     REQUIRE(bench.windows.Step());
     CHECK(bench.listener.asked == 1);
     CHECK(bench.renderer.Statistics().targetsDrawn == targetsDrawn + 3);
+}
+
+// 앞 창의 물음 창이 뜨면 같은 차례에 닫기를 요청한 뒤 창은 묻지 않고 남는다.
+TEST(UiWindowHost_QuestionKeepsTheOtherClosingWindow) {
+    ClosingBench bench;
+    REQUIRE(bench.Build());
+    FakeClosingWindow* third = nullptr;
+    REQUIRE(bench.AddWindow(third) != nullptr);
+    bench.windows.SetWindowsHidden(true);
+    bench.windows.SetWindowFactory(UiWindowSet::WindowFactory::CreateLambda(
+        [&bench](const platform::WindowDesc&) noexcept -> Result<UniquePtr<platform::Window>> {
+            auto made = UniquePtr<FakeClosingWindow>::TryMake(bench.allocator);
+            if (!made) {
+                return Result<UniquePtr<platform::Window>>::Failure(made.Error());
+            }
+
+            return Result<UniquePtr<platform::Window>>::Success(
+                UniquePtr<platform::Window>(Move(made.Value())));
+        }));
+    bench.listener.refuses = true;
+    bench.listener.asks =
+        Delegate<bool(UiWindow&)>::CreateLambda([&bench](UiWindow& window) noexcept {
+            auto content = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+            return content && bench.windows
+                                  .AddModalWindow({.title = Invariant("Save?"), .size = {100, 80}},
+                                                  content.Value(), window)
+                                  .IsOk();
+        });
+    bench.second->closeRequested = true;
+    third->closeRequested = true;
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.listener.opened && bench.windows.ActiveModalWindow() != nullptr);
+    CHECK(bench.listener.asked == 1 && bench.listener.askedTarget);
+    CHECK(!bench.second->closeRequested && !third->closeRequested);
 }
 
 } // namespace window_closing_tests_file

@@ -62,6 +62,10 @@ void TryoutViewports::Remove(TryoutViewportSlot& slot) noexcept {
         }
 
         if (shownIn_ == &slot) {
+            if (ejected_) {
+                lastEjectedView_ = slot.EjectedViewPoint();
+            }
+
             shownIn_ = nullptr;
             slot.HideTryoutView();
         }
@@ -98,6 +102,7 @@ void TryoutViewports::Hide() noexcept {
     view_.Reset();
     toolBarHint_.Reset();
     ejectPoint_.Reset();
+    lastEjectedView_.Reset();
     ejected_ = false;
 }
 
@@ -108,6 +113,7 @@ Result<void> TryoutViewports::Eject(const Optional<TryoutViewPoint>& point) noex
 
     ejected_ = true;
     ejectPoint_ = point;
+    lastEjectedView_.Reset();
     shownIn_->EjectTryoutView(point);
     return Result<void>::Success();
 }
@@ -119,6 +125,7 @@ void TryoutViewports::Possess() noexcept {
 
     ejected_ = false;
     ejectPoint_.Reset();
+    lastEjectedView_.Reset();
     TryoutViewportSlot* const slot = shownIn_;
     if (slot == nullptr) {
         return;
@@ -132,11 +139,12 @@ void TryoutViewports::Possess() noexcept {
 }
 
 Optional<TryoutViewPoint> TryoutViewports::EjectedViewPoint() const noexcept {
-    if (!ejected_ || shownIn_ == nullptr) {
+    if (!ejected_) {
         return {};
     }
 
-    return shownIn_->EjectedViewPoint();
+    return shownIn_ != nullptr ? Optional<TryoutViewPoint>(shownIn_->EjectedViewPoint())
+                               : lastEjectedView_;
 }
 
 Optional<TryoutViewPoint> TryoutViewports::StartingViewPoint() const noexcept {

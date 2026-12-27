@@ -127,7 +127,8 @@ public:
         return ejected_;
     }
 
-    // 조종을 놓은 화면이 지금 보는 자리다. 놓지 않았거나 화면을 보이는 자리가 없으면 비어 있다.
+    // 조종을 놓은 화면이 지금 보는 자리다. 화면을 보이던 자리가 닫혔고 이을 자리가 없으면 그 자리가
+    // 마지막에 보던 곳이다(54.5절 8). 놓지 않았으면 비어 있다.
     Optional<TryoutViewPoint> EjectedViewPoint() const noexcept;
 
     // 처음부터 놓은 화면으로 시작하면 보게 될 자리다(54.6절 Simulate — 지금 자리의 편집 카메라).
@@ -163,6 +164,8 @@ private:
     SharedPtr<ui::Element> view_;
     SharedPtr<ui::Element> toolBarHint_;
     Optional<TryoutViewPoint> ejectPoint_;
+    // 놓은 화면의 자리가 닫힐 때 보던 곳이다.
+    Optional<TryoutViewPoint> lastEjectedView_;
     bool ejected_ = false;
 };
 
