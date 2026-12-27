@@ -289,6 +289,11 @@ void EditorViewportView::RequestRedraw() noexcept {
 }
 
 bool EditorViewportView::NeedsRedraw() const noexcept {
+    const ui::Application* app = ui::Application::Find(*this);
+    if (app != nullptr && app->GetRoot() && !IsInputPathActive(*app->GetRoot(), false, false)) {
+        return false;
+    }
+
     return redraw_.Needs(IsRealtime(), navigation_.Revision());
 }
 

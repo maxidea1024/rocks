@@ -98,6 +98,61 @@ TEST(UiFramework_CommandsBubbleBeforeGlobalAndIsolatePlayerModifiers) {
     REQUIRE(!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F4)).Value());
 }
 
+// 범위를 준 창 단위 목록은 그 요소가 보일 때만 키를 받는다(Docs/Design/RocksStrata 43장 STD394):
+// 숨은 동안과 요소가 사라진 뒤에는 다음 목록이 받는다. 범위 없는 목록은 언제나 받는다.
+TEST(UiFramework_WindowCommandsFollowTheirScope) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    BindingManager bindings(allocator);
+    constexpr Guid id{1, 2};
+    REQUIRE(set.Add(id, Invariant("Save"), {}, {{.key = input::Key::F4}, {}}));
+    auto scoped = SharedPtr<CommandList>::TryMake(allocator, allocator, set, bindings);
+    auto whole = SharedPtr<CommandList>::TryMake(allocator, allocator, set, bindings);
+    auto root = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto middle = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto level = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(scoped && whole && root && middle && level);
+    int scopedCalls = 0;
+    int wholeCalls = 0;
+    REQUIRE(scoped.Value()->Map(
+        id, {.execute = Delegate<void()>::CreateLambda([&]() noexcept { ++scopedCalls; })}));
+    REQUIRE(whole.Value()->Map(
+        id, {.execute = Delegate<void()>::CreateLambda([&]() noexcept { ++wholeCalls; })}));
+    REQUIRE(middle.Value()->TryAddChild(level.Value()));
+    REQUIRE(root.Value()->TryAddChild(middle.Value()));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    REQUIRE(app.AddWindowCommands(scoped.Value(), level.Value()));
+    CHECK(app.AddWindowCommands(scoped.Value()).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(app.AddWindowCommands(whole.Value()));
+    const auto press = [&app]() noexcept {
+        const auto handled = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F4));
+        return handled && handled.Value();
+    };
+
+    CHECK(press());
+    CHECK(scopedCalls == 1 && wholeCalls == 0);
+    // 비활성은 키 범위를 끊지 않는다.
+    level.Value()->SetEnabled(false);
+    CHECK(press());
+    CHECK(scopedCalls == 2 && wholeCalls == 0);
+    middle.Value()->SetVisibility(Visibility::Hidden);
+    CHECK(press());
+    CHECK(scopedCalls == 2 && wholeCalls == 1);
+    middle.Value()->SetVisibility(Visibility::Visible);
+    CHECK(press());
+    CHECK(scopedCalls == 3 && wholeCalls == 1);
+    REQUIRE(middle.Value()->RemoveChild(*level.Value()));
+    CHECK(press());
+    CHECK(scopedCalls == 3 && wholeCalls == 2);
+    level.Value() = SharedPtr<Frame>{};
+    CHECK(press());
+    CHECK(scopedCalls == 3 && wholeCalls == 3);
+    app.RemoveWindowCommands(*scoped.Value());
+    app.RemoveWindowCommands(*whole.Value());
+    CHECK(!press());
+}
+
 // 초점 Element가 키를 처리하면 같은 키에 묶인 전역 명령은 돌지 않는다(Docs/Design/UiToolkit 50.1절
 // UV9 — UE SlateApplication.cpp 5047행 bubble OnKeyDown 뒤 5071행 미처리 키만 전역 처리기). caret을
 // 글자 앞에 둔 EditableText가 Delete로 한 글자를 지우면 전역 Delete 명령은 부르지 않고, 키를

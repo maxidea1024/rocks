@@ -658,6 +658,15 @@ TEST(EditorViewport_ViewRedrawMarks) {
     CHECK(view.NeedsRedraw());
     view.SetRealtime(true);
     CHECK(view.RedrawChanges() == changes + 1);
+
+    // 보이지 않는 동안은 그리지 않고, 다시 보이면 그린다(43.4.4절 6).
+    view.SetVisibility(ui::Visibility::Hidden);
+    CHECK(!view.NeedsRedraw());
+    view.SetRealtime(false);
+    view.RequestRedraw();
+    CHECK(!view.NeedsRedraw());
+    view.SetVisibility(ui::Visibility::Visible);
+    CHECK(view.NeedsRedraw());
 }
 
 // 끌기 문턱(42.9절 1·2 — UE DragDistanceThreshold 2): 문턱 안 움직임은 카메라를 움직이지 않고

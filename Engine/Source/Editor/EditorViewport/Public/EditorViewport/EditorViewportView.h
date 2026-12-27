@@ -246,7 +246,8 @@ public:
 
     // 장면이 바뀌었다 — Realtime이 꺼져 있어도 다음 장면 프레임에 다시 그린다(37.13절 4 바뀜 마커).
     void RequestRedraw() noexcept;
-    // 다음 장면 프레임에 view를 낼 일이 있는가다(Realtime이거나 그린 뒤 바뀜이 있다).
+    // 다음 장면 프레임에 view를 낼 일이 있는가다(Realtime이거나 그린 뒤 바뀜이 있다). 창에 보이지
+    // 않는 동안(뒤에 있는 탭 안)은 거짓이고 바뀜은 남아, 다시 보이면 그린다(43.4.4절 6).
     bool NeedsRedraw() const noexcept;
     // 다시 그리기 바뀜 수다(시험·진단 — 크기·보기 종류·보기 모드·Frame·Realtime·RequestRedraw가
     // 하나씩 센다, 카메라는 조작 revision이 따로 센다).

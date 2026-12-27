@@ -573,7 +573,8 @@ DockWindowController::OpenAreaWindow(Entry& source, StringView id,
     // 탭은 할당자가 같은 영역 사이에서만 옮겨진다. 집 영역은 편집기 모듈이 자기 할당자로 만들어 이
     // 제어의 것과 다를 수 있다(Docs/Design/UiToolkit 33.24절 1).
     Allocator& areaAllocator = source.area->GetAllocator();
-    auto area = SharedPtr<DockManager>::TryMake(areaAllocator, areaAllocator);
+    auto area = SharedPtr<DockManager>::TryMake(areaAllocator, areaAllocator, DockTabMode::Dockable,
+                                                source.area->GetTabLook());
     if (!area) {
         return Opened::Failure(area.Error());
     }
