@@ -1285,7 +1285,6 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                                                     .mesh = mesh_},
                                                    context),
                              "the morph target previewer shows the morph targets", passed);
-        // morph 검사가 LOD 1을 만든다.
         passed = SelfCheckSkeletalLods(context) && passed;
         MeshEditorSelfExpect(curves_ && skeleton_ && document_ != nullptr &&
                                  CheckCurveInfos({.docks = *docks_,
@@ -1538,9 +1537,22 @@ bool MeshEditorWindow::SelfCheckStagedSettings(const PanelSelfCheckContext& cont
 bool MeshEditorWindow::SelfCheckSkeletalLods(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     auto* view = ui::ElementCast<InspectorView>(details_.element.Get());
-    if (!MeshEditorSelfExpect(layout_ && view != nullptr && context.drawFrames.IsBound() &&
-                                  docks_->ActivateTab(MeshEditorTabsOf(kind_).details).IsOk() &&
-                                  layout_->LodCount() > 1,
+    if (!MeshEditorSelfExpect(document_ != nullptr && layout_ && view != nullptr &&
+                                  context.drawFrames.IsBound() &&
+                                  docks_->ActivateTab(MeshEditorTabsOf(kind_).details).IsOk(),
+                              "the LOD check has the details view", passed)) {
+        return false;
+    }
+
+    // 새 메시는 비어 있다. LOD 1까지 빈 원본을 더하고 끝나면 되돌린다.
+    TransactionHistory& history = document_->History();
+    const usize records = history.UndoCount();
+    bool added = true;
+    for (uint32 lod = layout_->LodCount(); added && lod < 2; ++lod) {
+        added = layout_->AddSourceLod() && context.drawFrames.Execute();
+    }
+
+    if (!MeshEditorSelfExpect(added && layout_->LodCount() > 1,
                               "the skeletal mesh details show the LODs", passed)) {
         return false;
     }
@@ -1567,7 +1579,13 @@ bool MeshEditorWindow::SelfCheckSkeletalLods(const PanelSelfCheckContext& contex
     }
 
     layout_->SelectLod(MeshDetailsLayout::AutoLod);
-    MeshEditorSelfExpect(context.drawFrames.Execute(), "LOD 0 is shown again", passed);
+    bool undone = true;
+    while (undone && history.UndoCount() > records) {
+        undone = history.Undo().IsOk();
+    }
+
+    MeshEditorSelfExpect(undone && context.drawFrames.Execute(), "the added LODs are undone",
+                         passed);
     return passed;
 }
 

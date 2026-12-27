@@ -14,6 +14,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <Mesh/MeshBuildSettings.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/MeshLodEditing.h>
@@ -235,21 +238,23 @@ bool MeshDetailsLayout::StageBuild(uint32 lod, const MeshBuildSettings& value) n
 }
 
 bool MeshDetailsLayout::AddSourceLod() noexcept {
-    if (!started_ || kind_ != MeshEditorKind::Static) {
+    if (!started_) {
         return false;
     }
 
+    const auto add = [](auto lod, auto& lods) noexcept -> Result<bool> {
+        lod.hasSource = true;
+        auto added = lods.TryPushBack(Move(lod));
+        return added ? Result<bool>::Success(true) : Result<bool>::Failure(added.Error());
+    };
     const StringView fields[] = {"sourceLods"};
-    return Edit(fields, "Add Source LOD",
-                MeshVisitor::CreateLambda([this](const MeshView& view) noexcept -> Result<bool> {
-                    StaticMeshSourceLod lod(allocator_);
-                    lod.hasSource = true;
-                    if (auto added = view.staticMesh->sourceLods.TryPushBack(Move(lod)); !added) {
-                        return Result<bool>::Failure(added.Error());
-                    }
-
-                    return Result<bool>::Success(true);
-                }));
+    return Edit(
+        fields, "Add Source LOD",
+        MeshVisitor::CreateLambda([this, add](const MeshView& view) noexcept -> Result<bool> {
+            return view.staticMesh != nullptr
+                       ? add(StaticMeshSourceLod(allocator_), view.staticMesh->sourceLods)
+                       : add(SkeletalMeshSourceLod(allocator_), view.skeletalMesh->sourceLods);
+        }));
 }
 
 // ---- 값 맞추기 ----
