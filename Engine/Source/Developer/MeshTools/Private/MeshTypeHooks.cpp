@@ -11,6 +11,7 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/MorphTargetEditing.h>
+#include <MeshTools/SkeletalMeshBakePose.h>
 #include <Object/ObjectRegistry.h>
 
 // 메시 에셋 정점 입력 태그 hook이다(Docs/Design/MeshAnimationAssets 5.6절 MA8, MaterialSystem
@@ -160,11 +161,11 @@ Result<void> SkeletalMeshTags(const AssetTypeHookContext& context, AssetTagSink&
                          : Result<void>::Success();
 }
 
-// 다른 메시(EditorOnly 참조)의 패키지를 Build 의존으로 더한다. 비었거나 같은 패키지(자기 참조 포함
-// — 쿠킹은 이 패키지 bulk로 읽는다)면 없다. 같은 패키지는 바깥 끝 객체로 판정한다(복제 사본의
-// context.asset은 사본 id다).
-Result<void> AddMeshBuildDependency(const AssetTypeHookContext& context, ObjectHandle other,
-                                    AssetDependencySink& sink) noexcept {
+// 다른 에셋(메시의 EditorOnly 참조, 스켈레톤)의 패키지를 Build 의존으로 더한다. 비었거나 같은
+// 패키지(자기 참조 포함 — 쿠킹은 이 패키지 bulk로 읽는다)면 없다. 같은 패키지는 바깥 끝 객체로
+// 판정한다(복제 사본의 context.asset은 사본 id다).
+Result<void> AddObjectBuildDependency(const AssetTypeHookContext& context, ObjectHandle other,
+                                      AssetDependencySink& sink) noexcept {
     if (other.IsNull()) {
         return Result<void>::Success();
     }
@@ -218,11 +219,55 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
         replacement = mesh.distanceFieldReplacementMesh.Handle();
     }
 
-    if (auto added = AddMeshBuildDependency(context, complex, sink); !added) {
+    if (auto added = AddObjectBuildDependency(context, complex, sink); !added) {
         return added;
     }
 
-    return AddMeshBuildDependency(context, replacement, sink);
+    return AddObjectBuildDependency(context, replacement, sink);
+}
+
+// 본을 빼면서 굽는 클립과, 그 클립을 메시 본으로 푸는 데 쓰는 스켈레톤이다(Docs/Design/
+// MeshAnimationAssets 6.8.7절 5). 굽는 LOD가 없는 메시는 스켈레톤이 바뀌어도 다시 쿠킹하지 않는다.
+Result<void> SkeletalMeshBuildDependencies(const AssetTypeHookContext& context,
+                                           AssetDependencySink& sink) noexcept {
+    if (auto base = context.CallBaseBuildDependencies(sink); !base) {
+        return base;
+    }
+
+    ObjectHandle skeleton;
+    {
+        auto borrowed = context.registry.Resolve<SkeletalMesh>(context.access, context.object);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        const SkeletalMesh& mesh = *value.Value();
+        for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+            if (!SkeletalMeshLodBakesPose(mesh, lod)) {
+                continue;
+            }
+
+            skeleton = mesh.skeleton.Handle();
+            const SkeletalMeshSourceLod& source = mesh.sourceLods[lod];
+            const AssetId clips[] = {source.bakePoseOverride.asset, source.bakePose.asset};
+            for (const AssetId clip : clips) {
+                if (clip.IsNull() || clip == context.asset) {
+                    continue;
+                }
+
+                if (auto added = sink.Add(clip); !added) {
+                    return added;
+                }
+            }
+        }
+    }
+
+    return AddObjectBuildDependency(context, skeleton, sink);
 }
 
 } // namespace
@@ -242,6 +287,7 @@ Result<void> RegisterMeshTypeHooks(void* state, AssetTypeHookTable& table,
     staticBounds.extensionKind = AssetBoundsExtension;
     AssetTypeHooks skeletalHooks;
     skeletalHooks.tags = &SkeletalMeshTags;
+    skeletalHooks.buildDependencies = &SkeletalMeshBuildDependencies;
     AssetTypeHooks skeletalBounds;
     skeletalBounds.extension = &mesh_source_bounds::SkeletalMeshBoundsHook;
     skeletalBounds.extensionKind = AssetBoundsExtension;

@@ -776,6 +776,9 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         lod.bonesToRemove = Move(interned.removes[index]);
         lod.bonesToPrioritize = Move(interned.prioritizes[index]);
         if (!lod.lodMaterialMap.TryAppend(source.lodMaterialMap) ||
+            !lod.sectionsToPrioritize.TryAppend(source.sectionsToPrioritize) ||
+            !lod.bakePose.TryAssign(source.bakePose, {}) ||
+            !lod.bakePoseOverride.TryAssign(source.bakePoseOverride, {}) ||
             (!keepSettings && !lod.clothBindings.TryAppend(source.clothBindings))) {
             return OutOfMemory(context);
         }
@@ -855,6 +858,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         lod.lodMaterialMap.Clear();
         lod.bonesToRemove.Clear();
         lod.bonesToPrioritize.Clear();
+        lod.sectionsToPrioritize.Clear();
         if (step) {
             step = lod.lodMaterialMap.TryAppend(old.lodMaterialMap.View());
         }
@@ -869,6 +873,18 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
 
         if (step) {
             step = lod.bonesToPrioritize.TryAppend(old.bonesToPrioritize.View());
+        }
+
+        if (step) {
+            step = lod.sectionsToPrioritize.TryAppend(old.sectionsToPrioritize.View());
+        }
+
+        if (step) {
+            step = lod.bakePose.TryAssign(old.bakePose);
+        }
+
+        if (step) {
+            step = lod.bakePoseOverride.TryAssign(old.bakePoseOverride);
         }
 
         // 옛 천 바인딩(같은 원본 LOD 번호 — UE RestoreClothingFromBackup).

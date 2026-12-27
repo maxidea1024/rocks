@@ -1,6 +1,8 @@
+#include <Animation/Skeleton.generated.h>
 #include <AnimationTools/AnimationNameEditing.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
@@ -239,6 +241,92 @@ TEST(MeshTypeHooks_StaticMeshComplexCollisionDependency) {
 
     REQUIRE(collect(count, first));
     CHECK(count == 0);
+}
+
+// 스킨 메시는 본을 빼며 pose를 굽는 LOD가 있을 때만 클립과 스켈레톤에 Build 의존을 건다
+// (MeshAnimationAssets 6.8.7절 5). 자기 패키지와 같은 클립은 한 번이다.
+TEST(MeshTypeHooks_SkeletalMeshBakePoseDependencies) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    constexpr uint64 MeshSeed = 50;
+    constexpr uint64 SkeletonSeed = 51;
+    constexpr uint64 ClipSeed = 52;
+    constexpr uint64 OtherSeed = 53;
+    const ObjectHandle mesh = scene.Make<SkeletalMesh>(MeshSeed);
+    const ObjectHandle skeleton = scene.Make<Skeleton>(SkeletonSeed);
+    REQUIRE(!mesh.IsNull() && !skeleton.IsNull());
+    const StringView plain[] = {"Position"};
+    REQUIRE(scene.AddLod(mesh, plain, {}) && scene.AddLod(mesh, plain, {}));
+    const auto edit = [&](auto&& fn) noexcept {
+        auto borrowed = scene.registry->ResolveForWrite<SkeletalMesh>(scene.Access(), mesh);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value && fn(*value.Value());
+    };
+    const auto depends = [&](Span<const uint64> seeds) noexcept {
+        AssetDependencySink sink(scene.allocator);
+        if (!scene.table.CollectBuildDependencies(*scene.registry, scene.Access(), mesh,
+                                                  TypeIdOf<SkeletalMesh>(), MeshId(MeshSeed),
+                                                  sink) ||
+            sink.Dependencies().Size() != seeds.Size()) {
+            return false;
+        }
+
+        for (const uint64 seed : seeds) {
+            bool found = false;
+            for (const auto& dependency : sink.Dependencies()) {
+                found = found || dependency.asset == MeshId(seed);
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    REQUIRE(edit([&](SkeletalMesh& value) noexcept {
+        for (const int32 parent : {NoParentBone, 0}) {
+            BoneInfo bone(scene.allocator);
+            bone.name = scene.names.TryIntern(parent == 0 ? "tip" : "root").Value();
+            bone.parentIndex = parent;
+            if (!value.bones.bones.TryPushBack(Move(bone)) ||
+                !value.bones.referencePose.TryPushBack(Transform())) {
+                return false;
+            }
+        }
+
+        return scene.registry->SetReference(scene.Access(), mesh, value.skeleton, skeleton)
+                   .IsOk() &&
+               value.sourceLods[1].bakePose.TryAssign(MeshId(ClipSeed), "").IsOk();
+    }));
+    // 뺄 본이 없으면 클립이 있어도 의존이 없다.
+    CHECK(depends({}));
+    REQUIRE(edit([](SkeletalMesh& value) noexcept {
+        return value.sourceLods[1].bonesToRemove.TryPushBack(value.bones.bones[1].name).IsOk();
+    }));
+    const uint64 one[] = {SkeletonSeed, ClipSeed};
+    CHECK(depends(one));
+    REQUIRE(edit([](SkeletalMesh& value) noexcept {
+        return value.sourceLods[1].bakePoseOverride.TryAssign(MeshId(OtherSeed), "").IsOk() &&
+               value.sourceLods[0].bakePose.TryAssign(MeshId(ClipSeed), "").IsOk() &&
+               value.sourceLods[0].bonesToRemove.TryPushBack(value.bones.bones[1].name).IsOk();
+    }));
+    const uint64 two[] = {SkeletonSeed, ClipSeed, OtherSeed};
+    CHECK(depends(two));
+    REQUIRE(edit([](SkeletalMesh& value) noexcept {
+        for (SkeletalMeshSourceLod& lod : value.sourceLods) {
+            CHECK(lod.bakePose.TryAssign(MeshId(MeshSeed), "Pose"));
+            CHECK(lod.bakePoseOverride.TryAssign(AssetId{}, ""));
+        }
+
+        return true;
+    }));
+    const uint64 own[] = {SkeletonSeed};
+    CHECK(depends(own));
 }
 
 // 스킨 메시는 커브 정보와 morph target의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1 2).

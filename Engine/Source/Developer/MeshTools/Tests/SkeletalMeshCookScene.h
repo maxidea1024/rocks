@@ -185,6 +185,7 @@ struct CookScene {
         context.sink = sinkOverride != nullptr ? sinkOverride : &out.sink;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
+        context.dependencies = dependencies;
         return processor.Cook(context);
     }
 
@@ -258,6 +259,8 @@ struct CookScene {
     AssetIndexEntry entry;
     // 있으면 쿠킹 패키지를 이 sink에 쓴다(쓰기 실패 시험).
     PackageSink* sinkOverride = nullptr;
+    // 있으면 처리기가 의존 패키지를 이것으로 연다.
+    CookDependencyOpener* dependencies = nullptr;
     bool ready = false;
 };
 

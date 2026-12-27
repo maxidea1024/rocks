@@ -11,6 +11,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
 #include <MeshSource/MeshSource.h>
+#include <MeshTools/SkeletalMeshBakePose.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <Meta/GeneratedType.h>
@@ -120,14 +121,7 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
 
         writer.WriteString(name.Value().View());
         writer.WriteI64(bone.parentIndex);
-        const Transform& pose = mesh.bones.referencePose[index];
-        const double components[] = {pose.rotation.x,    pose.rotation.y,    pose.rotation.z,
-                                     pose.rotation.w,    pose.translation.x, pose.translation.y,
-                                     pose.translation.z, pose.scale.x,       pose.scale.y,
-                                     pose.scale.z};
-        for (const double component : components) {
-            writer.WriteU64(platform::BitCast<uint64>(component));
-        }
+        mesh_cook::WriteTransformKey(writer, mesh.bones.referencePose[index]);
     }
 
     writer.WriteList(inputs.Size());
@@ -591,7 +585,21 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     const MeshColorFormat color = StaticMeshColorFormat(*context.profile);
     const bool device = StaticMeshProfileHasDevice(*context.profile);
 
-    // 2. 본 계층·LOD 입력·키·조회·(미적중이면) 원본 로드 — 읽기 Borrow 안.
+    // 2. 뺀 본의 pose. 클립 패키지를 열 수 있어 메시를 빌리기 전에 읽는다(6.8.7절 7).
+    SkeletalMeshBakePoseInput bakeInput;
+    bakeInput.registry = &registry;
+    bakeInput.access = &access;
+    bakeInput.mesh = asset.Value();
+    bakeInput.asset = assetId;
+    bakeInput.package = context.package;
+    bakeInput.bulk = context.bulkSource;
+    bakeInput.dependencies = context.dependencies;
+    SkeletalMeshBakePoses bakePoses(allocator);
+    if (auto read = ReadSkeletalMeshBakePoses(bakeInput, bakePoses, context.failure); !read) {
+        return read;
+    }
+
+    // 3. 본 계층·LOD 입력·키·조회·(미적중이면) 원본 로드 — 읽기 Borrow 안.
     Array<LodInput> inputs(allocator);
     Array<uint32> sourceLods(allocator);
     ClothCookValues cloth(allocator);
@@ -659,6 +667,10 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                 return CookFail(context, AssetDiagnosticCode::None, read.Error());
             }
 
+            if (auto copied = input.plan.bakePose.TryAppend(bakePoses.PoseOf(index)); !copied) {
+                return CookFail(context, AssetDiagnosticCode::None, copied.Error());
+            }
+
             LinkReduction(inputs.View(), input);
             const SkeletalLodBuildChoice& choice = input.plan.choice;
             if (!choice.hasInput || choice.replacedBase) {
@@ -672,6 +684,15 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
 
                 if (!choice.hasInput) {
                     continue;
+                }
+            }
+
+            // 굽지 못한 LOD다(클립의 스켈레톤이 메시와 다르다 — 6.8.7절 3).
+            if (index < bakePoses.lods.Size() && bakePoses.lods[index].mismatched) {
+                if (auto pushed = selection.TryPushBack(MeshCookWarning{
+                        AssetDiagnosticCode::SkeletonMismatch, static_cast<uint32>(inputs.Size())});
+                    !pushed) {
+                    return CookFail(context, AssetDiagnosticCode::None, pushed.Error());
                 }
             }
 
@@ -797,7 +818,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         }
     }
 
-    // 3. 미적중이거나 verify면 빌드·패킹한다.
+    // 4. 미적중이거나 verify면 빌드·패킹한다.
     CookedMesh builtMesh(allocator);
     Array<uint8> builtHeader(allocator);
     Array<uint8> builtCloth(allocator);
@@ -964,7 +985,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
 
     CookedMesh& cooked = rebuild ? builtMesh : hitMesh;
 
-    // 4. 경고(쿠킹 LOD 순서 — LOD마다 입력 선택 경고, 그다음 빌드 경고).
+    // 5. 경고(쿠킹 LOD 순서 — LOD마다 입력 선택 경고, 그다음 빌드 경고).
     if (auto warned = mesh_cook::ReportWarnings(context, static_cast<uint32>(cooked.lods.Size()),
                                                 selection.View(), cooked.warnings.View());
         !warned) {
@@ -983,7 +1004,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return warned;
     }
 
-    // 5. renderData·inverse-bind·플랫폼 값·쿠킹 천 값을 채우고 쓰고, 성공·실패 모두 되돌린다. 화면
+    // 6. renderData·inverse-bind·플랫폼 값·쿠킹 천 값을 채우고 쓰고, 성공·실패 모두 되돌린다. 화면
     // 크기는 LOD 정보 값이다(자동 계산 없음 — 6.7.2절 2). 천 칸은 맞바꾸고 되돌릴 때 다시
     // 맞바꾼다(ClothSimulation 8.9절 6).
     CookChainedBulkSource bulk(allocator, context.bulkSource);
@@ -1061,7 +1082,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return CookFail(context, AssetDiagnosticCode::None, restored.Error());
     }
 
-    // 6. 미적중이면 Put한다(값 byte를 옮긴다 — 쓰기가 끝난 뒤). Put 실패는 required일 때만 오류다.
+    // 7. 미적중이면 Put한다(값 byte를 옮긴다 — 쓰기가 끝난 뒤). Put 실패는 required일 때만 오류다.
     if (nuggets == nullptr || hit) {
         return Result<void>::Success();
     }

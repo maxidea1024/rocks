@@ -112,6 +112,7 @@ struct ClothFromSectionSettings {
 | `InvalidBoneHierarchy` | 묶기: 메시 본 계층이 `ValidateBoneHierarchy`를 통과하지 못함(기준 본 계산 전 — 쿠킹과 같음, 쓰는 본 번호는 지금 본 이름으로 다시 구함) | 본 번호 |
 | `ClothEditTarget` | 천·마스크 번호 밖, 천 LOD 번호 밖(묶기 밖), LOD 하나뿐인데 마지막 LOD 지우기, 대상 None 마스크 켜기 | 걸린 번호 |
 | `ClothEditName` | 정리 뒤 빈 이름·None | — |
+| `ClothEditBakePose` | 섹션의 LOD(또는 그것이 줄이는 앞 LOD)가 본을 빼며 pose를 굽는데 `ClothEditContext::bakePoses`에 읽은 값이 없음(메시 에셋 6.8.7절 7). 편집기는 고치기 전에 읽어 넘긴다. 진단 코드가 `SkeletonMismatch`면 경고다: 클립의 스켈레톤이 메시와 달라 굽지 않은 모양으로 만들었다(편집기는 로그에 남긴다) | 원본 LOD |
 | `ClothEditRemap` | 마스크를 옮길 수 없음: 원본 천 LOD에 삼각형이 없거나 옮긴 값이 유한하지 않음(15.2절 5) | 원본 천 LOD |
 | `ClothEditBone`(경고) | 복사한 천이 쓰는 본이 메시에 없어 루트로 둠(15.4절 1) | 새 천 번호(count = 본 수) |
 | `ClothNonFinite` | 마스크 값이 유한하지 않음(14.4절) | 정점 번호 |

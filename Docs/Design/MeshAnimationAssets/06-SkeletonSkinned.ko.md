@@ -77,7 +77,9 @@ SkeletalMesh : SkinnedAsset
                           hasSource bool, source MeshSourceData, bakedSource MeshSourceData,
                           build SkinnedMeshBuildSettings, reduction MeshReductionSettings,
                           screenSize(플랫폼별), lodHysteresis float, lodMaterialMap Array<int32>,
-                          bonesToRemove Array<Name>, bonesToPrioritize Array<Name>, weightOfPrioritization float }>
+                          bonesToRemove Array<Name>, bonesToPrioritize Array<Name>, weightOfPrioritization float,
+                          sectionsToPrioritize Array<int32>,
+                          bakePose·bakePoseOverride SoftObjectRef<AnimationClip> }>
   materialSlots       : StructRefArray<MeshMaterialSlot>
   sockets             : Array<BoneSocket>          // 메시 전용 소켓(스켈레톤 소켓과 합쳐 쓴다)
   skinWeightProfiles  : Array<SkinWeightProfileInfo { name, defaultProfile(플랫폼별 bool), defaultProfileFromLod(플랫폼별 int32) }>
@@ -159,7 +161,7 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
 1. **파일 배치.** `Mesh` 모듈에 `Mesh/SkeletalMesh/` 폴더를 둔다: `SkinnedAsset.h`, `SkeletalMesh.h`, `SkeletalMeshSourceLod.h`, `SkinWeightProfileInfo.h`, `SkinnedRenderLod.h`, `SkinnedMorphTarget.h`, `SkinWeightProfileRenderLod.h`, `SkeletalMeshRenderData.h`, `SkeletalMeshValidation.h`(한 파일 한 타입 — 검증 함수는 그 파일). `Mesh`는 `Animation`에 공개 의존한다(`Skeleton`·`BoneHierarchy`·`BoneSocket` — 8절). AssetRuntime에 `PerPlatformBool`(`AssetRuntime/PerPlatformBool.h`, UE `FPerPlatformBool` — 맵 EditorOnly, `PerPlatformInt32`와 같은 모양)을 더한다.
 2. **`SkinnedAsset`** = `ROCKS_CLASS(Abstract)` : `StreamableRenderAsset`(UE `USkinnedAsset` — 고유 저장 필드 없음).
 3. **`SkeletalMesh` 필드와 기본값**(6.3절, UE `USkeletalMesh` 생성자 — `E/Private/SkeletalMesh.cpp:424`): `skeleton` `ObjectRef<Skeleton>`(Hard), `bones` `BoneHierarchy`(UE `RefSkeleton`), `physicsAsset` `ObjectRef<PhysicsAsset>`(Hard — UE `PhysicsAsset`, 물리 모듈 9.3절 PH9b1에서 더함), `sourceLods` `Array<SkeletalMeshSourceLod>`(EditorOnly — UE `SourceModels`·`LODInfo`는 쿠킹에 남지만 Rocks는 런타임 값(화면 크기·LOD 전환 여유·섹션 머티리얼)을 쿠킹 LOD로 굽는다), `sectionInfo` `Array<MeshSectionInfoEntry>`(EditorOnly — UE `FSkeletalMeshLODModel::UserSectionsData`, 정적과 같은 (lod, section) 표와 대체 규칙. UE `bRecomputeTangent`·`RecomputeTangentsVertexMaskChannel`·`bDisabled`는 skin cache·섹션 끄기 체계 때 더한다), `virtualGeometry` `VirtualGeometrySettings`(EditorOnly·보존 — UE `NaniteSettings`), `materialSlots` `StructRefArray<MeshMaterialSlot>`(UE `FSkeletalMaterial`과 같은 필드 — `MaterialSlotName`·`ImportedMaterialSlotName`·`MaterialInterface`·`OverlayMaterialInterface`·`UVChannelData`), `sockets` `Array<BoneSocket>`(메시 전용 — 스켈레톤 소켓과 합쳐 쓴다), `curves` `Array<SkeletonCurveInfo>`(메시의 커브 정보 — UE는 메시의 `UAnimCurveMetaData`. 런타임은 morph 표시만 스켈레톤의 것과 합치고, 재임포트는 그대로 둔다), `skinWeightProfiles` `Array<SkinWeightProfileInfo>`, `positiveBoundsExtension`·`negativeBoundsExtension` `Vec3d`, `minLod` `PerPlatformInt32`(0), `renderData` `SkeletalMeshRenderData`. UE의 `MinQualityLevelLOD`·`DisableBelowMinLodStripping`·LOD 스트리밍 덮어쓰기·`LODSettings`·ray tracing 필드는 그 체계(품질 묶음·스트리밍·RT) 때 더한다. 같이 미루는 것(리뷰 확인): `OverlayMaterial`·`OverlayMaterialMaxDrawDistance`(정적 메시와 함께 — 컴포넌트 쪽 overlay는 D2b에 있다), `ForwardAxis`, `ShadowPhysicsAsset`·`bEnablePerPolyCollision`(물리), `MeshClothingAssets`(옷감), `DefaultMeshDeformer`·`TargetMeshDeformers`(deformer), `SamplingInfo`·`NodeMappingData`·`AssetUserData`, `PostProcessAnimBlueprint`·`PostProcessAnimBPLODThreshold`(Blueprint 제외 — Sparks 대응은 애니메이션 단계). 정적 메시의 `lodGroup`·`numStreamedLods`에 대응하는 UE 스킨 필드는 `LODSettings` 에셋이라 같이 미룬다.
-4. **원본 LOD `SkeletalMeshSourceLod`**(UE `FSkeletalMeshLODInfo` + `FSkeletalMeshSourceModel` — `E/Classes/Engine/SkinnedAssetCommon.h`): `hasSource`·`hasBakedSource`·`source`·`bakedSource`(정적과 같다 — 5.5.1절 6), `build` `SkinnedMeshBuildSettings`(MA5a), `reduction` `SkeletalMeshReductionSettings`(UE `FSkeletalMeshOptimizationSettings` — 정적과 다른 struct, 필드·기본값은 UE 생성자: 비율 0.5·절대 삼각형 4·정점 6·용접 0.1·법선 60·정점당 본 4 등. UE는 LOD를 만들 때 기본 LOD 설정 에셋으로 덮어쓰므로(`SetLODSettingsToMesh`) 임포트 서비스 MA5b3이 LOD 설정을 정한다), `screenSize` `PerPlatformFloat`(기본 1.0 — UE `ScreenSize{1.0}`), `lodHysteresis` 0, `lodMaterialMap` `Array<int32>`(섹션 → 슬롯 덮어쓰기, −1 = 그대로), `bonesToRemove`·`bonesToPrioritize` `Array<Name>`, `weightOfPrioritization` 1.0. 생성 LOD 판정 `IsSkeletalMeshLodGenerated(lod, lodIndex)`는 UE `USkeletalMesh::IsReductionActive`(SkeletalMesh.cpp:623)다: 원본이 없으면 참, inline 축소(`reduction.baseLod` == LOD 번호)면 원본 정점·삼각형 수로, 아니면 수를 모르는 것(uint32 최댓값)으로 — inline이라도 `hasBakedSource`면 수를 모르는 것으로(만든 쪽이 렌더 정점으로 세어 이미 줄였다, 개정 43) — 스킨 축소기 식(SkeletalMeshReductionPlugin.cpp:69 — 비율 기준은 비율·비율 상한, 절대 기준은 수 > 상한)을 쓴다. UE `bHasBeenSimplified`(편집기 축소 캐시)는 없다. 같이 미루는 LOD 정보: `SectionsToPrioritize`·`BakePoseOverride`·`SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`bAllowCPUAccess`·`bAllowMeshDeformer`·`bBuildHalfEdgeBuffers`·`bSupportUniformlyDistributedSampling`·`VertexAttributes`·`bHasPerLODVertexColors`. 축소·본 제거·bake pose는 **보존**(6.3절) — bake pose(UE `BakePose` 애니메이션 참조)는 클립이 생기는 MA6b 뒤에 더한다.
+4. **원본 LOD `SkeletalMeshSourceLod`**(UE `FSkeletalMeshLODInfo` + `FSkeletalMeshSourceModel` — `E/Classes/Engine/SkinnedAssetCommon.h`): `hasSource`·`hasBakedSource`·`source`·`bakedSource`(정적과 같다 — 5.5.1절 6), `build` `SkinnedMeshBuildSettings`(MA5a), `reduction` `SkeletalMeshReductionSettings`(UE `FSkeletalMeshOptimizationSettings` — 정적과 다른 struct, 필드·기본값은 UE 생성자: 비율 0.5·절대 삼각형 4·정점 6·용접 0.1·법선 60·정점당 본 4 등. UE는 LOD를 만들 때 기본 LOD 설정 에셋으로 덮어쓰므로(`SetLODSettingsToMesh`) 임포트 서비스 MA5b3이 LOD 설정을 정한다), `screenSize` `PerPlatformFloat`(기본 1.0 — UE `ScreenSize{1.0}`), `lodHysteresis` 0, `lodMaterialMap` `Array<int32>`(섹션 → 슬롯 덮어쓰기, −1 = 그대로), `bonesToRemove`·`bonesToPrioritize` `Array<Name>`, `weightOfPrioritization` 1.0. 생성 LOD 판정 `IsSkeletalMeshLodGenerated(lod, lodIndex)`는 UE `USkeletalMesh::IsReductionActive`(SkeletalMesh.cpp:623)다: 원본이 없으면 참, inline 축소(`reduction.baseLod` == LOD 번호)면 원본 정점·삼각형 수로, 아니면 수를 모르는 것(uint32 최댓값)으로 — inline이라도 `hasBakedSource`면 수를 모르는 것으로(만든 쪽이 렌더 정점으로 세어 이미 줄였다, 개정 43) — 스킨 축소기 식(SkeletalMeshReductionPlugin.cpp:69 — 비율 기준은 비율·비율 상한, 절대 기준은 수 > 상한)을 쓴다. UE `bHasBeenSimplified`(편집기 축소 캐시)는 없다. `sectionsToPrioritize`·`bakePose`·`bakePoseOverride`는 개정 57에서 더했다(6.8.7절). 같이 미루는 LOD 정보: `SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`bAllowCPUAccess`·`bAllowMeshDeformer`·`bBuildHalfEdgeBuffers`·`bSupportUniformlyDistributedSampling`·`VertexAttributes`·`bHasPerLODVertexColors`. 축소와 본 제거는 6.8절이다.
 5. **`SkinWeightProfileInfo`**(UE `FSkinWeightProfileInfo` — `E/Public/Rendering/SkinWeightProfile.h:41`): `name` `Name`, `defaultProfile` `PerPlatformBool`(거짓), `defaultProfileFromLod` `PerPlatformInt32`(0 — 0 이상은 임포트 서비스 MA5b3이 본다). UE `PerLODSourceFiles`는 편집기 원본 경로라 넣지 않는다.
 6. **쿠킹 렌더 데이터.** `SkinnedRenderLod`는 `StaticMeshRenderLod`의 필드(`screenSize`·`vertexCount`·`data`·stream·`indexFormat`·`sections`)에 다음을 더한다(RenderBase 10절 skinned 행):
    - `lodHysteresis` float(UE `LODHysteresis`).
@@ -175,7 +177,7 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
 
 1. **패킹.** `MeshTools/SkinnedMeshPacking.h`의 `PackSkinnedMeshLod(built, settings, sectionInfo, lodMaterialMap, colorFormat, bytes, lod)`가 `SkinnedMeshBuildResult`(6.5절 1)를 6.7.1절 6 배치로 바꾼다. 위치 → tangent 기저 → UV 쌍 → 색 → 영향 번호 → 영향 가중치 → 프로필(번호·가중치 쌍, 원본 순서) → morph target(원본 순서) → index이고 각 시작은 16 byte 정렬이다. 정적 패킹 단계(5.5.2절 1)를 공용으로 쓴다(MeshTools 내부 공용 함수로 옮긴다 — 정적 결과 byte는 그대로). 변화량 half는 Core `Float16` RNE다.
 2. **처리기.** `SkeletalMeshCookProcessor`(TypeIdOf<SkeletalMesh>())가 정적 처리기(5.5.2절 4–11)와 같은 흐름이다. LOD 입력·생성 LOD·baked 규칙·색 형식 프로파일·장치 없는 프로파일(stream·`data` 비움, 섹션·bounds·본 목록·`inverseBindMatrices`는 남긴다 — 서버의 소켓·본 계산)·화면 크기(자동 계산 없음 — UE 스킨 메시는 `bAutoComputeLODScreenSize`가 없고 LOD 정보 값을 쓴다)·`minLod` 풀기와 자르기·경고는 같다. 빌드 입력은 `BuildSkinnedMeshLod`(메시 `bones`, LOD의 `build`, 슬롯 이름·섹션 정보 — 정적과 같은 대체 규칙)다. 쿠킹 전에 `ValidateBoneHierarchy(bones)`를 부르고 위반은 `InvalidSkeletonData`다.
-3. **스켈레톤 의존.** 쿠킹 결과는 메시 자체 본(`bones`)만으로 정해진다: bone map·필요 본·inverse-bind는 메시 본 번호이고, 메시 본 ↔ 스켈레톤 본 대응은 로드 때 이름으로 만든다(6.3절). 그래서 스킨 메시는 스켈레톤에 **Build 의존을 걸지 않는다**(Hard 참조만 — 쿠킹 폐포에 들어간다). 9.3절의 "스켈레톤 build key"는 빼고(UE도 스킨 메시 파생 데이터 키에 스켈레톤을 넣지 않는다), 스켈레톤 병합 뒤 재쿠킹 시험은 클립(MA6b — `trackToBone`이 스켈레톤 본 번호다)으로 옮긴다. 6.6절 7을 함께 고친다.
+3. **스켈레톤 의존.** 쿠킹 결과는 메시 자체 본(`bones`)만으로 정해진다: bone map·필요 본·inverse-bind는 메시 본 번호이고, 메시 본 ↔ 스켈레톤 본 대응은 로드 때 이름으로 만든다(6.3절). 그래서 스킨 메시는 스켈레톤에 **Build 의존을 걸지 않는다**(Hard 참조만 — 쿠킹 폐포에 들어간다). 본을 빼며 pose를 굽는 LOD가 있을 때만 예외다(6.8.7절 5). 9.3절의 "스켈레톤 build key"는 빼고(UE도 스킨 메시 파생 데이터 키에 스켈레톤을 넣지 않는다), 스켈레톤 병합 뒤 재쿠킹 시험은 클립(MA6b — `trackToBone`이 스켈레톤 본 번호다)으로 옮긴다. 6.6절 7을 함께 고친다.
 4. **너겟.** bucket `mesh`, 지역 키는 정적 키(5.5.2절 10)의 항목에 `SkinnedMeshBuildVersion`, 스킨 설정 여섯(6.3절), 메시 본 계층(본마다 이름 원문 UTF-8·부모·기준 pose 비트), `lodMaterialMap`을 더한다. `inverseBindMatrices`는 본 계층만의 함수라 너겟 밖(쿠킹 때마다 계산 — 본 수 × 행렬 곱 하나라 싸다).
 5. **bulk.** LOD마다 덩어리 하나(정적과 같이 4 KiB 정렬), `inverseBindMatrices` 하나(16 byte 정렬).
 6. **시험.** 패킹(영향 4·8칸, 8·16비트 번호 경계 256·257개 본, 8·16비트 가중치, morph·프로필 배치·정렬), 처리기(너겟 적중·verify, 장치 없는 프로파일, 생성 LOD·baked, minLod 풀기, `lodMaterialMap` 굽기, 본 계층 위반 실패, 스켈레톤 변경이 너겟 키에 들지 않음), 로드 검증 왕복.
@@ -195,7 +197,7 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
 4. **시험.** 정적 메시 임포트 시험(5.5.3절)과 같은 범위 + 메시 본 검증·스켈레톤 세 경우·본 모자람 실패.
 5. **구현에서 정한 점(착수 전 — 2026-11-26).**
    - 모듈: `MeshTools`가 `AnimationTools`에 공개 의존한다(보조 출력 스켈레톤은 `ImportSkeleton`, 기존 스켈레톤 병합은 `MergeBonesIntoSkeleton`을 그대로 쓴다 — AnimationTools는 MeshTools를 모른다).
-   - 명세 `SkeletalMeshImportSpec`: `lods`(`SkeletalMeshImportLod{source, bakedSource, build(SkinnedMeshBuildSettings), reduction(SkeletalMeshReductionSettings), screenSize(기본 1.0), screenSizePerPlatform, lodHysteresis, lodMaterialMap, bonesToRemove, bonesToPrioritize(이름 문자열), weightOfPrioritization}`), `bones`(`SkeletonImportBone` — 6.6절과 같은 타입), `slots`(정적 `StaticMeshImportSlot` 그대로), `sectionInfo`, `sockets`(`SkeletonImportSocket` 그대로 — 본 이름은 메시 본이어야 한다), `skinWeightProfiles`(`SkeletalMeshImportProfile{name, defaultProfile, defaultProfilePerPlatform(`SkeletalMeshImportBool{profile, value}`), defaultProfileFromLod, defaultProfileFromLodPerPlatform}`), `curves`(`SkeletonImportCurve` 그대로 — 개정 52, 스켈레톤에 없는 연결 본도 둔다), `positive·negativeBoundsExtension`, `minLod`·`minLodPerPlatform`, `virtualGeometry`, `skeleton`(AssetId — null이면 (c)), `physicsAsset`(AssetId — null이면 비움, 개정 43), `replaceSettingsOnReimport`. 한 파일 한 struct로 둔다.
+   - 명세 `SkeletalMeshImportSpec`: `lods`(`SkeletalMeshImportLod{source, bakedSource, build(SkinnedMeshBuildSettings), reduction(SkeletalMeshReductionSettings), screenSize(기본 1.0), screenSizePerPlatform, lodHysteresis, lodMaterialMap, bonesToRemove, bonesToPrioritize(이름 문자열), weightOfPrioritization, sectionsToPrioritize, bakePose, bakePoseOverride(AssetId — null이면 비움)}`), `bones`(`SkeletonImportBone` — 6.6절과 같은 타입), `slots`(정적 `StaticMeshImportSlot` 그대로), `sectionInfo`, `sockets`(`SkeletonImportSocket` 그대로 — 본 이름은 메시 본이어야 한다), `skinWeightProfiles`(`SkeletalMeshImportProfile{name, defaultProfile, defaultProfilePerPlatform(`SkeletalMeshImportBool{profile, value}`), defaultProfileFromLod, defaultProfileFromLodPerPlatform}`), `curves`(`SkeletonImportCurve` 그대로 — 개정 52, 스켈레톤에 없는 연결 본도 둔다), `positive·negativeBoundsExtension`, `minLod`·`minLodPerPlatform`, `virtualGeometry`, `skeleton`(AssetId — null이면 (c)), `physicsAsset`(AssetId — null이면 비움, 개정 43), `replaceSettingsOnReimport`. 한 파일 한 struct로 둔다.
    - 검증 순서(모두 저장 전, 5.5.3절 3과 같은 원칙): output이 SkeletalMesh → LOD 수 1–`SkeletalMeshMaxLods` → LOD마다 원본이나 baked → 메시 본(0개면 `SkeletonMismatch`·`EmptyMeshHierarchy`, 이름 intern, `ValidateBoneHierarchy` 위반 `InvalidSkeletonData`(detail = 본)) → 원본마다 `ValidateMeshSource(boneCount = 메시 본 수)` → 섹션 정보 → 슬롯 수 → LOD 머티리얼 맵 값(−1 이상 — 범위 밖은 쿠킹이 무시한다, 6.7.2절 7) → 이름(슬롯 → 소켓(이름 겹침·본이 메시 본에 있음을 소켓마다 — `InvalidSetting`, detail = 소켓) → LOD 본 목록·화면 크기 키 → 프로필(이름 겹침·키를 프로필마다) → minLod 키 → 커브(빈 이름·이름 겹침 — `InvalidSetting`, detail = 커브)) → 머티리얼 참조 → 물리 에셋 참조(천 검증 다음 — `TypeMismatch`는 detail = 슬롯 수 × 2 + 1, 보존 재임포트는 열지 않는다) → 스켈레톤 판정.
    - 스켈레톤 처리(2·3): (c) `skeleton` null이면 보조 출력 `Output("Skeleton", TypeIdOf<Skeleton>())`을 `ImportSkeleton(본 = 메시 본)`으로 채운다(재임포트면 같은 key 출력이라 병합 — 6.6절). (a)·(b) 아니면 `OpenAsset` → 타입 Skeleton 확인(`TypeMismatch`) → `MergeBoneHierarchy(스켈레톤 본, 메시 본)`: 실패면 그 진단(`SkeletonMismatch`·`InvalidSkeletonData`), `addedBones`가 0이면 참조만, 아니면 대상이 묶음 구성원(`MemberAsset(i)` 가운데 하나)이면 `SkeletonMismatch`·새 issue `MissingSkeletonBones`(detail = 첫 모자란 메시 본), 아니면 다른 단계(bulk·필드 쓰기)가 모두 끝난 뒤 마지막에 `EditAsset` → `MergeBonesIntoSkeleton`(새 본 리타깃은 Animation) → `ValidateSkeleton`(병합은 본 계층만 보므로 가상 본·소켓 겹침은 여기서 — 위반 `InvalidSkeletonData`)이다(리뷰 반영 — 앞 단계 실패로 이미 열려 있던 스켈레톤에 고친 값이 남지 않게). 묶음 순서: 구성원 스켈레톤은 메시보다 앞 구성원이어야 채워져 있다(뒤면 빈 계층과 비교해 모든 본이 모자람 — 교환 경로가 스켈레톤을 앞에 둔다).
    - 쓰기: `bones`는 메시 본(기준 pose 정규화 `NormalizeBoneReferencePose`), `skeleton`·`physicsAsset` Hard 참조, `sourceLods`, `sectionInfo`, `materialSlots`(정적과 같은 보존), `sockets`, `skinWeightProfiles`, bounds 확장, `minLod`, `virtualGeometry`, `renderData` 비움.
@@ -218,6 +220,7 @@ UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 �
 | MA9b | `RemoveSkinnedMeshBones`: LOD에서 본을 뺀다(6.8.2절) |
 | MA9c | 쿠킹·천 편집·섹션 정보·LOD 임포트가 줄인 LOD를 쓴다(6.8.3절) |
 | MA9d | 런타임이 물리 body, 천 충돌체, 따라가는 천의 본을 필요 본에 더한다(6.8.6절) |
+| MA9e | 우선 섹션과, 본을 뺄 때의 pose 굽기(6.8.7절 — 개정 57) |
 
 편집 화면은 [메시 편집기](../MeshEditor/README.ko.md) 19장이다.
 
@@ -254,7 +257,7 @@ UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 �
    | `lockEdges` | 열린 모서리의 정점을 움직이지도 없애지도 않는다 |
    | `lockColorBoundaries` | 색이 다른 두 정점을 잇는 모서리와, 한 위치에 색이 여럿인 정점을 잠근다. 색의 거리가 0.001을 넘으면 다르다 |
    | `remapMorphTargets` | 참이면 남은 정점의 morph 값을 가져온다. 거짓이면 이 LOD에 morph target이 없다(UE `ClearGeneratedMorphTarget`) |
-   | `bonesToPrioritize`, `weightOfPrioritization` | 가장 큰 영향이 이 본들인 정점을 늦게 없앤다. 다른 부분의 오차가 이 값(cm)에 이를 때까지 이 정점들을 잠그고 줄인다. 그래도 목표에 못 미치면 풀고 이어서 줄인다. 0이면 효과가 없다 |
+   | `bonesToPrioritize`, `sectionsToPrioritize`, `weightOfPrioritization` | 가장 큰 영향이 이 본들이거나 이 섹션들에 든 정점을 늦게 없앤다. 다른 부분의 오차가 이 값(cm)에 이를 때까지 이 정점들을 잠그고 줄인다. 그래도 목표에 못 미치면 풀고 이어서 줄인다. 0이면 효과가 없다. 본과 섹션에 모두 드는 정점은 두 배까지 잠근다(6.8.7절 1) |
 
 6. **마무리.** 5.7.1절 6과 같다. bone map은 남은 정점이 쓰는 본만으로 다시 만들고, 정점당 칸 수(4·8)도 다시 정한다. 가중치의 합(255·65535)은 기준과 같다. 필요 본과 inverse-bind는 기준의 것이다.
 7. **줄이지 않는 때.** 목표가 지금 수 이상이면 모양은 기준의 사본이고 오차는 0이다. 빼는 섹션, 정점당 영향 수, morph 규칙은 그대로 적용한다. 같은 위치의 영향 통일은 하지 않는다(기준의 정점 영향이 그대로 남는다). 모든 삼각형이 없어지는 결과가 나와도 사본을 쓴다.
@@ -289,7 +292,7 @@ UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 �
 2. `volumeImportance`(부피 유지)와 `improveTrianglesForCloth`(기울기 계산의 옛 방식)는 UE 축소기의 내부 식을 고르는 값이라 결과에 효과가 없다. 저장·교환은 한다. 편집 화면에서는 숨긴다.
 3. UE의 우선 본 가중치는 단위가 없는 비용이고, Rocks는 cm다.
 4. UE는 삼각형이 없어진 섹션을 지우고 번호를 맞춰 넣는다. Rocks는 삼각형 0으로 남긴다.
-5. 우선 섹션(`SectionsToPrioritize`)과 본 제거 때의 pose 굽기(`BakePose`·`BakePoseOverride`)는 원본 LOD 필드가 없어 아직 하지 않는다.
+5. pose 굽기의 다른 점은 6.8.7절 6이다.
 6. 모든 LOD는 필요한 만큼 앞 LOD부터 차례로 만든다. UE는 앞 LOD를 다시 줄이면 뒤 LOD를 따로 다시 만든다(`RegenerateDependentLODs`).
 
 #### 6.8.5 시험
@@ -309,3 +312,36 @@ LOD에서 뺀 본은 pose를 계산하지 않아, 그 LOD로 바뀔 때의 자�
 2. **천 충돌체.** 지금 LOD의 섹션이 쓰는 천의 충돌체 본을 더한다. 천이 쓰는 나머지 본은 쿠킹이 LOD에 남긴다(6.8.2절).
 3. **따라가는 천.** 이 컴포넌트를 leader로 삼은 컴포넌트의 지금 LOD에 천이 있으면, 그 LOD의 필요 본과 천 충돌체 본을 leader의 본 번호로 옮겨 더한다(UE `UChaosClothComponent::GetAdditionalRequiredBonesForLeader`). 천이 없는 follower는 더하지 않는다(UE와 같다). follower가 붙거나 떨어지거나 메시나 LOD를 바꾸면 다시 만든다.
 4. 숨긴 본은 더한 뒤에 뺀다(AnimationRuntime 3.4절의 순서).
+
+#### 6.8.7 우선 섹션과 pose 굽기(MA9e — 개정 57)
+
+`SkeletalMeshSourceLod`에 필드 셋을 더한다. 모두 `Edit, Category = "LOD Info"`다.
+
+| 필드 | 타입 | UE | 뜻 |
+|---|---|---|---|
+| `sectionsToPrioritize` | `Array<int32>` | `SectionsToPrioritize`(`FSectionReference`의 `SectionIndex`) | 줄일 때 늦게 없앨 섹션 번호다. 기준 LOD에 없는 번호는 건너뛴다 |
+| `bakePose` | `SoftObjectRef<AnimationClip>` | `BakePose` | 이 LOD에서 뺀 본이 취할 pose다. 클립의 첫 프레임을 쓴다. 비어 있으면 기준 pose다 |
+| `bakePoseOverride` | `SoftObjectRef<AnimationClip>` | `BakePoseOverride` | 있으면 `bakePose`보다 먼저 쓴다 |
+
+1. **우선 섹션.** 정점마다 단계를 센다. 가장 큰 영향의 본이 우선 본이면 1, 우선 섹션에 들면 1을 더한다(0–2). 단계가 k 이상인 정점은 다른 부분의 오차가 `weightOfPrioritization` × k에 이를 때까지 잠근다. UE도 본과 섹션의 벌점을 따로 더한다(SR). 여러 섹션의 정점이 같은 위치에 있으면 그 위치는 가장 높은 단계를 따른다. 따로 잠그면 섹션 사이가 벌어지기 때문이다.
+2. **섹션 번호 옮기기.** 원본이 바뀌어 묶음의 차례가 달라지면 `sectionsToPrioritize`도 묶음 이름을 따라 옮긴다. `lodMaterialMap`과 같은 때다(6.8.3절 8, 메시 편집기 19장). 짝이 없는 번호는 뺀다.
+3. **굽는 pose 고르기**(`USkeletalMesh::GetBakePose`). `bakePoseOverride`, `bakePose` 차례로 보고, 클립의 스켈레톤이 메시의 스켈레톤과 같은 첫 클립을 쓴다. 뺄 본이 없는 LOD는 클립을 열지 않는다. 클립이 있는데 스켈레톤이 맞는 것이 하나도 없으면 굽지 않고, 그 쿠킹 LOD에 경고 `SkeletonMismatch`를 낸다(UE는 알리지 않는다). 클립을 열 수 없거나 `AnimationClip`이 아니면 `MissingDependency` 실패다(related = 클립 id). 스켈레톤에 없는 메시 본과, 스켈레톤에 없는 `retargetSource`는 재생과 같이 기준 pose로 넘어가고 알리지 않는다(UE와 같다).
+4. **굽기**(BR `RetrieveBoneMatrices`, 정점 이동). 본을 빼기 전에 한다. 줄이는 LOD는 줄이기 전에 구워서, 줄이는 단계가 구운 모양을 보고 정점을 고른다(SR `ConvertToFSkinnedSkeletalMesh`). 기준이 앞 LOD면 그 결과의 사본에 굽는다. 앞 LOD의 결과는 바뀌지 않는다.
+   - 클립의 첫 프레임을 메시 본의 local pose로 푼다. 리타깃을 적용하고, 키 사이는 보간하지 않는다. additive 클립도 원본 값을 그대로 쓴다.
+   - 뺀 본의 component 행렬은 `local(클립) × 부모의 component 행렬`이고, 남은 본은 기준 pose다. 본마다 `M = 기준 pose의 역행렬 × component 행렬`이다.
+   - 정점의 위치는 뺀 본의 영향마다 `(M·p − p) × 가중치`를 더한다. 법선, tangent, 쌍법선도 방향으로 같은 식을 쓴 뒤 단위 길이로 만든다. 기본 가중치만 쓰고 프로필 가중치는 보지 않는다. 길이가 0이 되면 원래 벡터와 원래 쌍법선 부호를 둔다. 그 밖에는 쌍법선 부호를 다시 구한다. bounds도 다시 구한다.
+   - morph 변화량은 그대로다(UE와 같다).
+   - 클립에 트랙이 없거나 기준 pose와 값이 같은 본은 움직이지 않은 것으로 본다. 움직인 본의 영향이 없는 정점은 값이 bit까지 그대로다.
+   - 앞 LOD를 줄이는 LOD는 앞 LOD가 구운 모양에서 시작한다.
+5. **의존과 키.** `bakePose`나 `bakePoseOverride`가 있고 `bonesToRemove`가 비지 않은 LOD가 있으면, 스킨 메시가 그 클립과 메시의 스켈레톤에 Build 의존을 건다(타입 hook — 스켈레톤의 리타깃 방식과 기준 pose가 결과를 바꾼다). 그 밖의 스킨 메시는 의존이 늘지 않는다. 너겟 키에는 클립 id 대신 푼 local pose를 넣는다. `SkinnedMeshBonesVersion`과 `SkinnedMeshReductionVersion`은 2다. 우선 섹션은 축소 설정과 함께 넣는다.
+6. **UE와 다른 점.**
+   - 참조가 Soft다. UE는 Hard라 메시를 열면 클립도 열린다. 클립은 쿠킹과 천 만들기 때만 필요하다.
+   - 리타깃 원본은 클립의 `retargetSource`다. UE는 메시에 맞는 이름을 스켈레톤에서 찾아 넘긴다. Rocks 클립은 자기를 만든 pose의 이름을 갖고 있어 재생과 같은 값이 나온다.
+   - 편집기의 클립 고르기는 메시와 같은 스켈레톤의 클립만 보인다. UE 목록에는 호환되는 다른 스켈레톤의 클립도 나오지만(`IsCompatibleForEditor`), 고르면 `GetBakePose`가 말없이 버린다.
+7. **API.** `MeshTools/SkeletalMeshBakePose.h`의 `ReadSkeletalMeshBakePoses(input, out, failure)`가 원본 LOD마다의 local pose를 읽는다. 패키지를 열 수 있으므로 메시를 빌리지 않은 채 부른다. 쿠킹 처리기와 메시 편집기의 천 만들기가 쓴다. 천 만들기는 `ClothEditContext::bakePoses`로 받는다. 필요한데 없으면 `ClothEditBakePose` 실패다(원래 모양으로 조용히 만들지 않는다). 스켈레톤이 달라 굽지 못한 LOD면 같은 issue의 경고(`SkeletonMismatch`)를 낸다. 입력의 `lod`를 주면 그 LOD와 그것이 줄이는 앞 LOD들의 클립만 연다. 천 만들기는 이렇게 읽고, 그때 연 패키지를 다시 닫는다. 다른 LOD의 클립이 잘못되어도 천을 만들 수 있다. 줄이기 전에 굽기만 하는 함수는 `BakeSkinnedMeshBones`다.
+8. **시험.**
+   - `SkinnedMeshReduction_*`: 우선 섹션, 본과 섹션이 겹친 정점, 범위 밖 번호.
+   - `SkinnedMeshBones_*`: 굽기(회전·이동, 자식 본, 남은 본과 나눈 영향, 법선·tangent·쌍법선 부호, bounds), 기준 pose와 같은 pose는 bit까지 그대로, 프로필·morph, 잘못된 pose 수, 굽기만 한 뒤 빼기.
+   - `SkeletalMeshBakePose_*`: 두 클립의 차례, 스켈레톤이 다른 클립, 뺄 본이 없는 LOD, 같은 클립을 쓰는 LOD, 고른 LOD만 읽기, 열 수 없는 클립, 형이 다른 에셋.
+   - `SkeletalMeshCookReduction_*`: 쿠킹 결과와 너겟 키, 경고, 뒤 LOD로 이어짐, 줄이기 전에 굽기. `MeshTypeHooks_*`: 의존을 거는 때와 걸지 않는 때.
+   - 천 만들기, LOD 늘리기, 섹션 번호 옮기기(원본 바꾸기, LOD 임포트), 임포트와 재임포트.

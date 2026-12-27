@@ -1762,6 +1762,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::bakePose",
+      "id": "67cb366b078c4ce8ae4cddafee79351a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::bakePoseOverride",
+      "id": "3a29bd42198a4565b38e8fba49546c09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::bakedSource",
       "id": "4bac8bd1082e4cf8a790ca575eea8d3a",
       "aliases": [],
@@ -1855,6 +1869,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::screenSize",
       "id": "9bbe420daddd4b8fa05a96229798544e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::sectionsToPrioritize",
+      "id": "6253f708cd6b49cd978dcd962c72ea24",
       "aliases": [],
       "retired": false
     },

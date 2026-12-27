@@ -956,6 +956,8 @@ private:
 
     // 메시 값을 읽는다(읽기 Borrow 동안 fn(view) — 실패는 그 오류).
     Result<bool> VisitMesh(bool write, const MeshVisitor& visit) const noexcept;
+    // clip이 이 메시와 같은 스켈레톤을 쓰는지다. 메시에 스켈레톤이 없으면 거짓이다.
+    bool SharesSkeleton(AssetId clip) const noexcept;
     // 섹션 값을 읽을 LOD가 메시에 있는지다. 메시를 읽지 못해 옛 모양이 남았으면 거짓일 수 있다.
     static bool HasSectionLod(const MeshView& view, uint32 lod) noexcept;
     // 섹션 값 편집의 시작 값이다(앞 LOD를 줄인 LOD는 이어받은 값 — 18.6절 1·19.7절).

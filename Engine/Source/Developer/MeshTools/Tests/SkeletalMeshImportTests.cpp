@@ -33,6 +33,8 @@ using namespace rocks::skinned_mesh_test;
 namespace {
 
 constexpr AssetId MaterialAsset{Guid{0x4d41540000000000ull, 11}};
+constexpr AssetId BakePoseAsset{Guid{0x4d41540000000000ull, 12}};
+constexpr AssetId BakeOverrideAsset{Guid{0x4d41540000000000ull, 13}};
 constexpr AssetId SkeletonAsset{Guid{0x534b454c00000000ull, 12}};
 constexpr AssetId PhysicsAssetId{Guid{0x5048590000000000ull, 13}};
 // 표에 없는 physics asset id다(OpenAsset이 MissingDependency로 실패한다).
@@ -397,6 +399,10 @@ TEST(SkeletalMeshImport_FillsFields) {
     lod.lodHysteresis = 0.2f;
     lod.lodMaterialMap = map;
     lod.bonesToRemove = removes;
+    const int32 priorities[] = {1, 0};
+    lod.sectionsToPrioritize = priorities;
+    lod.bakePose = BakePoseAsset;
+    lod.bakePoseOverride = BakeOverrideAsset;
     lod.screenSizePerPlatform = screens;
     lod.build.useHighPrecisionSkinWeights = true;
     const StaticMeshImportSlot slots[] = {{"Body", "BodyImported", MaterialAsset, {}, {}}};
@@ -444,6 +450,9 @@ TEST(SkeletalMeshImport_FillsFields) {
           source.build.useHighPrecisionSkinWeights &&
           source.screenSize.defaultValue == SkeletalMeshSourceLod::DefaultScreenSize &&
           source.screenSize.perPlatform.Count() == 1);
+    CHECK(source.sectionsToPrioritize.Size() == 2 && source.sectionsToPrioritize[0] == 1 &&
+          source.bakePose.asset == BakePoseAsset && source.bakePose.objectPath.IsEmpty() &&
+          source.bakePoseOverride.asset == BakeOverrideAsset);
     MeshSource loaded(scene.allocator);
     CHECK(loaded.Load(source.source, context.bulk, scene.names));
     CHECK(loaded.Count(MeshElement::Vertex) == 4);
@@ -1125,6 +1134,9 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
         REQUIRE(mesh != nullptr);
         mesh->materialSlots[0].slotName = scene.Intern("Renamed");
         mesh->sourceLods[0].lodHysteresis = 0.7f;
+        REQUIRE(mesh->sourceLods[0].sectionsToPrioritize.TryPushBack(0) &&
+                mesh->sourceLods[0].bakePose.TryAssign(BakePoseAsset, "") &&
+                mesh->sourceLods[0].bakePoseOverride.TryAssign(BakeOverrideAsset, ""));
         mesh->sourceLods[0].build.useHighPrecisionSkinWeights = true;
         mesh->skinWeightProfiles[0].defaultProfile.defaultValue = true;
         mesh->sockets[0].relativeLocation = Vec3d(9.0, 0.0, 0.0);
@@ -1163,6 +1175,10 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
               mesh->sourceLods[0].build.useHighPrecisionSkinWeights &&
               mesh->skinWeightProfiles[0].defaultProfile.defaultValue &&
               mesh->positiveBoundsExtension.z == 7.0);
+        const SkeletalMeshSourceLod& kept = mesh->sourceLods[0];
+        CHECK(kept.sectionsToPrioritize.Size() == 1 && kept.sectionsToPrioritize[0] == 0 &&
+              kept.bakePose.asset == BakePoseAsset &&
+              kept.bakePoseOverride.asset == BakeOverrideAsset);
         REQUIRE(mesh->sockets.Size() == 2);
         CHECK(mesh->sockets[0].relativeLocation.x == 9.0 &&
               mesh->sockets[1].name == scene.Intern("Foot"));
@@ -1187,6 +1203,8 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
           !mesh->skinWeightProfiles[0].defaultProfile.defaultValue &&
           mesh->positiveBoundsExtension.z == 0.0 && mesh->sockets.Size() == 2 &&
           mesh->sockets[0].relativeLocation.x == 0.0);
+    CHECK(mesh->sourceLods[0].sectionsToPrioritize.IsEmpty() &&
+          mesh->sourceLods[0].bakePose.IsNull() && mesh->sourceLods[0].bakePoseOverride.IsNull());
     REQUIRE(mesh->curves.Size() == 2);
     CHECK(mesh->curves[0].maxLod == 255 && mesh->curves[0].linkedBones.IsEmpty());
 }

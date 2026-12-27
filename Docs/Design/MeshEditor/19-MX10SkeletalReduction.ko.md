@@ -38,7 +38,7 @@
    | 앞 LOD가 다른 LOD를 줄여 만든 것 | 앞 LOD의 축소 설정 사본. 비율 둘은 절반 |
    | 앞 LOD가 제 원본을 쓰는 것 | 기본 설정. 기준은 앞 LOD, 비율 둘은 0.25(UE `BaseEngine.ini`의 LOD 1 값) |
    | 화면 크기 | 앞 LOD 기본값의 절반 |
-   | `lodHysteresis`, `bonesToRemove`, `bonesToPrioritize`, `weightOfPrioritization`, `lodMaterialMap` | 앞 LOD의 값. 머티리얼 맵은 두 LOD가 쓰는 원본이 다르면 묶음 이름으로 짝짓는다 |
+   | `lodHysteresis`, `bonesToRemove`, `bonesToPrioritize`, `sectionsToPrioritize`, `weightOfPrioritization`, `bakePose`, `bakePoseOverride`, `lodMaterialMap` | 앞 LOD의 값. 우선 섹션과 머티리얼 맵은 두 LOD가 쓰는 원본이 다르면 묶음 이름으로 짝짓는다 |
    | 천 바인딩 | 없음 |
 
 4. 다른 LOD의 화면 크기는 고치지 않는다. 스킨 메시에는 자동 계산이 없고 UE도 고치지 않는다.
