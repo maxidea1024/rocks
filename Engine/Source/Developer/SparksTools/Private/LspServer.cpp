@@ -36,6 +36,7 @@ constexpr usize LspJsonInlineBytes = 1024;
 constexpr usize LspLogInlineBytes = 256;
 constexpr uint32 MaxLspDocuments = 4096;
 constexpr int64 LspSyncFull = 1;
+constexpr int64 LspFileChanged = 2; // FileChangeType.Changed(만듦 1·지움 3)
 constexpr int64 LspSeverityError = 1;
 constexpr StringView LspServerName = "sparks-lsp";
 constexpr StringView LspSource = "sparks";
@@ -137,6 +138,8 @@ private:
     Result<void> Opened(JsonValue params) noexcept;
     Result<void> Changed(JsonValue params) noexcept;
     Result<void> Closed(JsonValue params) noexcept;
+    Result<void> WatchedFilesChanged(JsonValue params) noexcept;
+    Result<bool> IsOpenDocumentSave(JsonValue change) noexcept;
     Result<void> Analyze() noexcept;
     Result<void> Publish() noexcept;
     Result<void> AddRoot(StringView uri) noexcept;
@@ -434,6 +437,66 @@ Result<void> LspServer::Closed(JsonValue params) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+// 디스크의 파일이 바뀌었다(10.4절 — schema·사전, 다른 도구가 고친 원문). 분석이 디스크를 다시
+// 읽으므로 무엇이 바뀌었는지는 보지 않는다.
+Result<void> LspServer::WatchedFilesChanged(JsonValue params) noexcept {
+    const JsonValue changes = params.IsObject() ? params.Find("changes") : JsonValue();
+    if (!changes.IsValid() || !changes.IsArray()) {
+        Log("'workspace/didChangeWatchedFiles' has no changes; it is ignored");
+        return Result<void>::Success();
+    }
+
+    for (usize at = 0; at < changes.Size(); ++at) {
+        auto saved = IsOpenDocumentSave(changes.At(at));
+        if (!saved) {
+            return Result<void>::Failure(saved.Error());
+        }
+
+        if (!saved.Value()) {
+            return Analyze();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 열린 문서의 내용만 바뀐 항목인지다. 분석은 편집기 내용으로 덮으므로 결과가 같다.
+Result<bool> LspServer::IsOpenDocumentSave(JsonValue change) noexcept {
+    const JsonValue uri = change.IsObject() ? change.Find("uri") : JsonValue();
+    const JsonValue type = change.IsObject() ? change.Find("type") : JsonValue();
+    if (!uri.IsValid() || !uri.IsString() || !type.IsValid() || !type.IsNumber()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto kind = type.TryGetInt64();
+    if (!kind || kind.Value() != LspFileChanged) {
+        return Result<bool>::Success(false);
+    }
+
+    String path(allocator_);
+    auto converted = LspPathFromUri(uri.GetString(), path);
+    if (!converted) {
+        return Result<bool>::Failure(converted.Error());
+    }
+
+    String key(allocator_);
+    if (!converted.Value()) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto made = LspPathKey(path.View(), key); !made) {
+        return Result<bool>::Failure(made.Error());
+    }
+
+    for (const LspDocument& document : documents_) {
+        if (document.key.View() == key.View()) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 Result<bool> LspServer::Build(LspAnalysis& analysis, const LspDocument* replaced,
@@ -1458,6 +1521,10 @@ Result<bool> LspServer::Handle(StringView body) noexcept {
 
         if (name == "textDocument/didClose") {
             return done(Closed(params));
+        }
+
+        if (name == "workspace/didChangeWatchedFiles") {
+            return done(WatchedFilesChanged(params));
         }
 
         return Result<bool>::Success(true); // 모르는 알림·`$/` 알림은 무시한다

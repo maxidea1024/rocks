@@ -32,7 +32,4 @@ inline constexpr CurvePortNames Vector4Names{"Vector4CurvePort", "SampleColorCur
 inline constexpr CurvePortNames ColorNames{"ColorCurvePort", "SampleColorCurve", "color",
                                            "ColorCurve",     "Color Curve",      4};
 
-inline constexpr const CurvePortNames* AllNames[] = {&CurveNames, &Vector2Names, &VectorNames,
-                                                     &Vector4Names, &ColorNames};
-
 } // namespace rocks::plume_curve_ports

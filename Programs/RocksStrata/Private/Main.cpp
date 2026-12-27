@@ -108,6 +108,8 @@ constexpr rocks::StringView StrataFeatureModules[] = {
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
 // 갖춰진다. TerrainMaterial은 런타임 모듈이 아니지만 여기서 싣는다: 첫 머티리얼 창과 첫 쿠킹 전에
 // 지형 노드를 등록한다(Docs/Design/Terrain 14.6.3절).
+// 여러 작업이 함께 고치는 목록이라 한 줄에 하나씩 둔다.
+// clang-format off
 constexpr rocks::StringView StrataRuntimeModules[] = {
     "Abilities",
     "AbilityCues",
@@ -116,6 +118,7 @@ constexpr rocks::StringView StrataRuntimeModules[] = {
     "EngineAudio",
     "EnginePlume",
     "GameFeatures",
+    "GameplayAudio",
     "GameplayDebugger",
     "GameplayInteractions",
     "GameplayStateTree",
@@ -141,6 +144,7 @@ constexpr rocks::StringView StrataRuntimeModules[] = {
     "WorldIntegration",
     "WorldStreaming",
 };
+// clang-format on
 
 // 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
 // RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 테이블의 마지막 AttachedModuleCount()개다.

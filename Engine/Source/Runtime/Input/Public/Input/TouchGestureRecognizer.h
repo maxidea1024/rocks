@@ -17,9 +17,10 @@ enum class TouchGesture : uint8 {
 inline constexpr uint32 TouchGestureCount = static_cast<uint32>(TouchGesture::Count);
 
 // 제스처 하나의 이번 프레임 상태다.
-// - Pinch: 손가락 0·1이 닿아 있는 동안 active, 값은 기준 거리 제곱 대비 현재 거리 제곱
+// - Pinch: 손가락 둘이 닿아 있는 동안 active, 값은 기준 거리 제곱 대비 현재 거리 제곱
 // 비율(시작 1.0).
-// - Rotate: 같은 동안 active, 값은 시작 각도 대비 회전 각(도). 시작 프레임 값은 0이다.
+// - Rotate: 같은 동안 active, 값은 시작한 뒤 돌린 각의 합(도, 화면에서 시계 방향이 +)이다. 한
+// 바퀴를 넘으면 360보다 커진다. 시작 프레임 값은 0이다.
 // - Flick: 뗀 프레임에만 started·ended가 함께 참이고, 값은 이동 방향 각(도, 오른쪽 0·위 90 —
 //   [0, 360)).
 struct TouchGestureValue {
@@ -29,9 +30,12 @@ struct TouchGestureValue {
     float value = 0.0f;
 };
 
-// 터치 상태에서 Pinch·Rotate·Flick을 인식한다. 판정은 UE FGestureRecognizer와 같다
-// (Engine/Private/GestureRecognizer.cpp): 손가락 수는 닿아 있는 전체 수이고, 위치는 손가락 0·1을
-// 쓴다. 거리 임계는 픽셀 단위이며 distanceScale(DPI 배율, 기본 1 — TD14)을 곱한다.
+// 터치 상태에서 Pinch·Rotate·Flick을 인식한다. 판정 수치는 UE FGestureRecognizer와 같다
+// (Engine/Private/GestureRecognizer.cpp). 거리 임계는 픽셀 단위이며 distanceScale(DPI 배율, 기본 1
+// — TD14)을 곱한다. UE와 다른 점(5.1절):
+// - 손가락 번호 0·1이 아니라 닿아 있는 두 손가락을 쓴다. UI가 0번을 가지면 게임에는 1번부터 온다.
+// - 쓰던 손가락이 떨어지고 다른 손가락이 남아 있으면 그 손가락으로 이어 가고 값은 튀지 않는다.
+// - Flick은 손가락 하나로 시작해 취소 없이 끝난 터치만이다.
 //
 // 사용 예(PlayerController가 입력 스냅숏 다음에 부른다):
 //   recognizer.Update(playerInput, deltaSeconds);
@@ -59,16 +63,29 @@ public:
     void Reset() noexcept;
 
 private:
+    // 쓰는 손가락이 없다는 표시다(어떤 손가락 번호도 아니다).
+    static constexpr uint32 NoFinger = MaxTouches;
+
+    // 두 손가락 제스처가 쓰는 손가락을 고른다. 바뀐 손가락이 있으면 참이다.
+    bool SelectPair(const InputState& state) noexcept;
+    void UpdatePair(const InputState& state, float thresholdScale) noexcept;
+    void EndPair() noexcept;
+    void UpdateFlick(const InputState& state, uint32 count, float deltaSeconds,
+                     float thresholdScale) noexcept;
+
     TouchGestureValue values_[TouchGestureCount];
-    // 손가락 index별 기준점(그 index까지 손가락 수가 처음 늘었을 때 위치)이다.
-    float anchorX_[MaxTouches] = {};
-    float anchorY_[MaxTouches] = {};
+    // Pinch·Rotate가 쓰는 두 손가락이다(없으면 NoFinger).
+    uint32 pair_[2] = {NoFinger, NoFinger};
     float anchorDistanceSquared_ = 0.0f;
     float lastPinchStartX_ = 0.0f;
     float lastPinchStartY_ = 0.0f;
     float lastPinchEndX_ = 0.0f;
     float lastPinchEndY_ = 0.0f;
-    float startAngle_ = 0.0f;
+    float lastAngle_ = 0.0f;
+    // Flick이 될 수 있는 손가락과 그 시작·마지막 위치다.
+    uint32 flickFinger_ = NoFinger;
+    float flickStartX_ = 0.0f;
+    float flickStartY_ = 0.0f;
     float flickX_ = 0.0f;
     float flickY_ = 0.0f;
     float flickSeconds_ = 0.0f;

@@ -157,7 +157,7 @@ public static class IspcTools
 
     /// <summary><c>--version</c> 첫 줄이 그 버전인지다(<c>(Intel(r) ISPC), 1.32.0</c> 뒤가 공백·끝 — <c>1.32.01</c>은 다른 버전이다).</summary>
     public static bool IsVersion(string line, string version) =>
-        Regex.IsMatch(line, @"\(Intel\(r\) ISPC\), " + Regex.Escape(version) + @"(?:\s|$)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Regex.IsMatch(line, @"\(Intel\(r\) ISPC\), " + Regex.Escape(version) + @"(?:\s|$)", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     private static IEnumerable<string> DefaultLocations(string root, string version)
     {

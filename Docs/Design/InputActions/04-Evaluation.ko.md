@@ -30,7 +30,7 @@ API: `AddContext(bundle, priority, ContextOptions)` / `UpdateContext(bundle, for
   - `CountRegistrations`면 횟수만 늘린다(우선순위 변경·다시 만들기 없음 — UE cpp:273-285). 제거는 횟수가 0이 될 때 빠진다.
 - `RemoveContext`는 없는 id면 `NotFound`다(UE는 조용히 넘어간다 — 호출자가 무시할 수 있다). `ClearContexts()`는 모두 빼고 다시 만들기를 예약한다(UE `ClearAllMappings` — 기본 옵션).
 - `SetKeyProfile(profileId)`: 활성 키 프로필이다(빈 값 = 프로필 없음 — UE `GetActiveKeyProfile`이 null). 바꾸면 다시 만들기를 예약한다. 사용자 설정(5.2절)이 부른다.
-- 다시 만들기 시점: `ApplyPendingChanges(const InputState&, gamepad)`가 예약된 다시 만들기를 한다. `Evaluate`가 처음에 부르고, 시험·도구도 직접 부를 수 있다. `forceImmediately`는 그 자리(`AddContext`·`RemoveContext`·`UpdateContext` 안)에서 다시 만든다. 이때는 입력 스냅숏이 없으므로 "지금 눌려 있음"(4.2절 6)은 마지막 평가에서 눌려 있던 키로 본다(UE는 PlayerInput의 키 상태 — 마지막 입력 처리 결과와 같다). 그 기록은 모든 키(묶이지 않은 키 포함)의 고정 비트 집합이다(`InputKeySlot` — 할당 없음). `HasPendingRebuild()`로 예약 여부를 본다.
+- 다시 만들기 시점: `ApplyPendingChanges(const InputState&, gamepad, const TouchGestureRecognizer*)`가 예약된 다시 만들기를 한다(인식기는 제스처 키의 눌림 판정에 쓰고, null이면 눌리지 않은 것으로 본다). `Evaluate`가 처음에 부르고, 시험·도구도 직접 부를 수 있다. `forceImmediately`는 그 자리(`AddContext`·`RemoveContext`·`UpdateContext` 안)에서 다시 만든다. 이때는 입력 스냅숏이 없으므로 "지금 눌려 있음"(4.2절 6)은 마지막 평가에서 눌려 있던 키로 본다(UE는 PlayerInput의 키 상태 — 마지막 입력 처리 결과와 같다). 그 기록은 모든 키(묶이지 않은 키 포함)의 고정 비트 집합이다(`InputKeySlot` — 할당 없음). `HasPendingRebuild()`로 예약 여부를 본다.
 - 다시 만들기 실패(할당)면 이전 목록을 그대로 두고 예약을 남긴다(다음 `ApplyPendingChanges`에서 다시 시도하고 그 결과로 실패를 알린다). `forceImmediately` 호출은 등록·제거가 반영되었으므로 그 다시 만들기가 실패해도 성공을 돌려준다(호출자가 다시 시도하면 등록 횟수가 늘거나 `NotFound`가 되므로).
 - 결과 보기(진단·시험): `BindingCount()`·`Binding(index)`는 다시 만든 바인딩 하나(액션 id, 컨텍스트 id, 키, 트리거·모디파이어 — 복제된 chord·넣은 Down·ChordBlocker 포함, 무시 중 여부)를 돌려준다. `ActionCount()`·`ActionId(index)`는 액션 표다.
 
@@ -53,7 +53,7 @@ API: `AddContext(bundle, priority, ContextOptions)` / `UpdateContext(bundle, for
    - 새 바인딩마다 이전 목록에서 액션·키·트리거 종류 열·모디파이어 종류 열이 같은 **첫** 바인딩을 찾아 1:1로 짝짓는다(쓴 것은 뺀다).
    - 짝이 있으면 실행 상태를 넘긴다. 매개변수는 새 값을 쓴다. 넘기는 칸은 UE `OnTriggerReinstanced`·`OnModifierReinstanced`와 같다: 트리거는 직전 값·누름 시간·Hold 발사 여부·Pulse 횟수(RepeatedTap의 탭 진행은 새로 — UE도 새 instance), 모디파이어는 Smooth·SmoothDelta 상태 전부(`InputTriggers.cpp:68-80·133-139·199-207·336-344`, `InputModifiers.cpp:67-74·335-344`). 무시 중 표지도 넘긴다(UE는 옛 매핑을 옮겨 쓴다).
    - 액션 수준 상태(값·트리거 상태·시간)는 액션이 남아 있는 한 그대로다. 액션 트리거·모디파이어 실행 상태는 바인딩과 같은 규칙으로 넘긴다: 종류 열이 같으면 상태를 넘기고 매개변수는 새 값, 다르면 초기화한다(UE는 instance를 만들 때 복제해서 다시 생길 때까지 옛 트리거를 쓴다 — 7.3절).
-   - 새로 생긴 Boolean 바인딩의 키가 지금 눌려 있고 `ignorePressedKeysUntilRelease`면, 놓을 때까지 무시한다.
+   - 새로 생긴 Boolean 바인딩의 키가 지금 눌려 있고 `ignorePressedKeysUntilRelease`면, 놓을 때까지 무시한다. 진행 중인 Pinch·Rotate도 눌려 있는 키다([터치 입력](../TouchInput.ko.md) 5.2절).
    - 다시 만든 뒤 모든 바인딩에 dt 0으로 모디파이어를 한 번 돌려 상태를 맞춘다(UE :1188-1192).
 7. **사라진 액션**: 바인딩에서 사라진 액션(진행 중 — 상태가 None이 아니거나 이벤트가 있던 것)은 값을 0으로 두고 표에 남긴다. 다음 평가에서 이벤트 없는 액션으로 마무리되어(상태 None) Canceled·Completed를 낸 뒤 지운다(UE `EnhancedPlayerInput.cpp:1171-1200`). 평가 전에 다시 만들기가 또 오면 다시 남긴다(UE도 매번 다시 모은다).
 8. **바인딩 세대**: 다시 만들기가 성공할 때마다 `BindingRevision()`(`uint64`, 처음 0)이 1 오른다(IA11 — UE `ControlMappingsRebuiltDelegate` 대용 — 다시 만들면 표시를 세우고(`EnhancedInputSubsystemInterface.cpp:1202`) 그 틱 끝에 한 번 알린 뒤 내린다(`:1286-1294`, `EnhancedInputSubsystems.cpp:135-138`)). 컨텍스트 추가·제거·갱신, 프로필·사용자 설정(리바인딩) 변경, 즉시 다시 만들기가 모두 이 길이다. 실패한 다시 만들기(이전 목록이 남음)는 올리지 않는다. 읽는 쪽은 값을 기억해 두고 달라졌는지 본다(UE는 그 틱에 다시 만들었으면 한 번 알린다 — IAD19).
@@ -75,6 +75,7 @@ UE `EnhancedPlayerInput.cpp:488-717` 순서와 같다.
    - 한 평가 안에 눌렀다 뗀 키는 눌림 값(1)으로 Actuated 한 번이다(UE :603-612·294-308).
    - 판정: 이번 눌림은 `KeySample`의 `down || pressed`(한 평가 탭 포함), 직전 눌림은 직전 평가에서 그 키가 `down || pressed`였는지다(모든 키의 고정 비트 집합 — UE `KeyDownPrevious = bDownPrevious || IE_Pressed`, 그래서 한 평가 탭의 다음 평가는 값 0으로 평가되어 Released·Tap이 나고 Pressed의 직전 값이 풀린다). 둘 다 거짓이면 None이다(Actuated와 Held는 평가 여부만 가른다 — 둘 다 평가한다).
    - 터치 키(UE `bCorrectTouchBoolActionKeys`): Boolean 액션은 값을 `down || pressed`의 1·0으로, 축 액션은 닿아 있지 않으면 0으로 둔다.
+   - 제스처 키([터치 입력](../TouchInput.ko.md) 5.2절): `ActionEvalContext::gestures`에서 읽는다(null이면 빈 표본). Boolean 액션은 `down || pressed`의 1·0이다.
    - 무시 중인 바인딩은 키가 눌려 있으면 건너뛴다. 키가 놓여 있거나 이번 평가에 놓임이 있었으면(놓고 다시 누름 포함) 무시를 풀고 그 평가부터 평가한다(UE :575-586, `InputKey`가 IE_Released에서 바로 푼다 — :309-323).
    - chord 대상 상태: 바인딩을 평가할 때마다 그 액션의 바인딩 수준 결합 상태를 chord 작업 배열(4.2절 8)에 쓴다. 뒤 바인딩의 ChordAction·ChordBlocker가 읽는다(재정렬로 대상이 먼저 온다).
    - **None이면 그 바인딩을 평가하지 않는다.** 값 초기화도 트리거 갱신도 하지 않는다. 단 alwaysTick 트리거가 있는 바인딩은 None이어도 평가한다(UE :220).

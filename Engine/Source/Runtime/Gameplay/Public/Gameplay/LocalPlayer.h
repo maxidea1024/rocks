@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Gameplay/Player.h>
+#include <Gameplay/PlayerSceneView.h>
 #include <InputActions/InputUserSettings.h>
 #include <Meta/Annotations.h>
 #include <Object/NativeClass.h>
@@ -120,6 +121,12 @@ public:
         return *engine_;
     }
 
+    // 이 플레이어의 화면에 마지막으로 그린 장면의 시점이다(GameInstance::SetLocalPlayerView).
+    // 장면을 그리지 않으면 null이다.
+    const PlayerSceneView* SceneView() const noexcept {
+        return hasSceneView_ ? &sceneView_ : nullptr;
+    }
+
     // T 종류의 LocalPlayer Subsystem이다. 없으면 nullptr이고 포인터는 이 LocalPlayer를 제거할
     // 때까지 유효하다.
     template <class T>
@@ -141,6 +148,8 @@ private:
     ROCKS_NATIVE() const input::InputState* input_ = nullptr;
     ROCKS_NATIVE() LocalPlayerSubsystems subsystems_;
     ROCKS_NATIVE() input::InputUserSettings inputSettings_;
+    ROCKS_NATIVE() PlayerSceneView sceneView_;
+    ROCKS_NATIVE() bool hasSceneView_ = false;
     ROCKS_NATIVE() int32 controllerId_ = 0;
     ROCKS_NATIVE() uint32 index_ = 0;
 };

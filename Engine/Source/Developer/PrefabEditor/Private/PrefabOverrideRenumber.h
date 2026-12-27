@@ -70,6 +70,10 @@ Result<bool> RenumberPrefabRecordReferences(Allocator& allocator, TypeRegistry& 
                                             Array<uint8>& record, Span<const uint8> original,
                                             Span<const uint32> map) noexcept;
 
+// lease 타입에서 path(최상위 필드, 그 뒤 struct 멤버의 필드 ID — 비지 않는다)가 EditorOnly 필드를
+// 지나는지다. 스키마에 없는 단계는 EditorOnly 필드 ID면 참이다(에디터 데이터를 뺀 스키마).
+bool IsPrefabEditorOnlyPath(const TypeLease& lease, Span<const Guid> path) noexcept;
+
 // 추가 노드 record(lease 타입)에서 EditorOnly 필드를 뺀 record를 out에 만든다(Docs/Design/Prefab/
 // 29-Pf8Cook.ko.md 16.37.3절 B3 8 — 레벨 배치 쿠킹). 최상위 필드와 담긴 struct 필드(Record wire)의
 // 멤버를 걷는다(스키마에 없는 ID는 EditorOnly 필드 ID면 뺀다). 컨테이너 원소(RecordList·Map·

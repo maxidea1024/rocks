@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "MeshDetailsCheck.h"
 #include "MeshDetailsLayout.h"
 
 #include "EditorMeshLog.h"
@@ -285,10 +286,6 @@ uint32 RecomputeChoiceOf(const MeshSectionInfo& info) noexcept {
     return choice < RecomputeChoiceCount ? choice : 1;
 }
 
-ui::CheckState CheckOf(bool on) noexcept {
-    return on ? ui::CheckState::Checked : ui::CheckState::Unchecked;
-}
-
 Result<SharedPtr<ui::StackPanel>> MakePanel(Allocator& allocator,
                                             ui::StackDirection direction) noexcept {
     return SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, direction);
@@ -353,38 +350,6 @@ MakeLabelledLine(Allocator& allocator, const InspectorRowUi& ui, const Text& lab
     }
 
     return made ? LineResult::Success(line.Value()) : LineResult::Failure(made.Error());
-}
-
-// 글이 있는 체크다(글은 상자 오른쪽, 좁으면 끝을 줄인다).
-Result<SharedPtr<ui::CheckBox>> MakeCheck(Allocator& allocator, const InspectorRowUi& ui,
-                                          const Text& label, bool subdued, bool checked,
-                                          Delegate<void(ui::CheckState)>&& onChanged) noexcept {
-    using CheckResult = Result<SharedPtr<ui::CheckBox>>;
-    auto check = SharedPtr<ui::CheckBox>::TryMake(allocator, allocator);
-    auto text = ui::MakePlainLabel(allocator, ui.shaper, label, ui.fontSize);
-    if (!check || !text) {
-        return CheckResult::Failure(!check ? check.Error() : text.Error());
-    }
-
-    if (subdued) {
-        text.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    }
-
-    auto made = ui::EnableEllipsis(*text.Value(), allocator, ui.shaper, ui.fontSize);
-    if (made) {
-        made = check.Value()->AddLabel(text.Value());
-    }
-
-    if (made) {
-        made = check.Value()->SetState(CheckOf(checked));
-    }
-
-    if (!made) {
-        return CheckResult::Failure(made.Error());
-    }
-
-    check.Value()->SetOnChanged(Move(onChanged));
-    return CheckResult::Success(check.Value());
 }
 
 } // namespace
@@ -558,15 +523,12 @@ Result<void> MeshDetailsLayout::AddSectionRows(InspectorLayoutBuilder& layout, S
         row.name = SectionNameText.Format({{"Section", section}});
         row.filterText = SectionFilterText(lod, section);
         row.valueWidth = SectionValueWidth;
-        if (skeletal && (lod == GenerateUpToLod || FindSection(lod, section)->info.disabled)) {
-            row.makeName = InspectorRowFactory::CreateLambda(
-                [weak, lod, section](Allocator& allocator) noexcept {
-                    const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-                    return layout ? layout->MakeSectionName(allocator, lod, section)
-                                  : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
-                });
-        }
-
+        row.makeName =
+            InspectorRowFactory::CreateLambda([weak, lod, section](Allocator& allocator) noexcept {
+                const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+                return layout ? layout->MakeSectionName(allocator, lod, section)
+                              : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+            });
         row.makeValue =
             InspectorRowFactory::CreateLambda([weak, lod, section](Allocator& allocator) noexcept {
                 const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
@@ -732,8 +694,8 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionName(Allocator& all
         return ElementResult::Failure(made.Error());
     }
 
-    // 꺼진 섹션은 칸 대신 글만 있다(UE ShowDisabledSectionDetail).
-    if (state->info.disabled) {
+    // 꺼진 섹션은 칸 대신 글만 있다(UE ShowDisabledSectionDetail — 스킨 메시).
+    if (kind_ == MeshEditorKind::Skeletal && state->info.disabled) {
         auto disabled = ui::MakePlainLabel(allocator, rowUi_.shaper, Text(SectionDisabledText),
                                            rowUi_.fontSize);
         if (!disabled) {
@@ -750,20 +712,30 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionName(Allocator& all
         return made ? ElementResult::Success(column.Value()) : ElementResult::Failure(made.Error());
     }
 
+    if (made = AddMarkChecks(allocator, *column.Value(), {.lod = lod, .index = section},
+                             widgets->marks);
+        !made) {
+        return ElementResult::Failure(made.Error());
+    }
+
+    if (kind_ != MeshEditorKind::Skeletal || lod != GenerateUpToLod) {
+        return ElementResult::Success(column.Value());
+    }
+
     // Generate Up To 체크와 숫자 칸이다(UE P 5575–5611행).
     const WeakPtr<MeshDetailsLayout> weak = WeakFromThis();
     const int32 current = state->info.generateUpToLodIndex;
     const bool limited = current != GenerateUpToNone;
-    auto check = MakeCheck(allocator, rowUi_, Text(GenerateUpToText), true, limited,
-                           Delegate<void(ui::CheckState)>::CreateLambda(
-                               [weak, lod, section](ui::CheckState checked) noexcept {
-                                   if (const SharedPtr<MeshDetailsLayout> layout = weak.Lock()) {
-                                       layout->SetGenerateUpTo(lod, section,
-                                                               checked == ui::CheckState::Checked
-                                                                   ? static_cast<int32>(lod)
-                                                                   : GenerateUpToNone);
-                                   }
-                               }));
+    auto check = MakeMeshCheck(
+        allocator, rowUi_, Text(GenerateUpToText), true, limited,
+        Delegate<void(ui::CheckState)>::CreateLambda([weak, lod,
+                                                      section](ui::CheckState checked) noexcept {
+            if (const SharedPtr<MeshDetailsLayout> layout = weak.Lock()) {
+                layout->SetGenerateUpTo(lod, section,
+                                        checked == ui::CheckState::Checked ? static_cast<int32>(lod)
+                                                                           : GenerateUpToNone);
+            }
+        }));
     auto line = MakePanel(allocator, ui::StackDirection::Horizontal);
     auto box = SharedPtr<ui::NumericEntryBox>::TryMake(allocator, allocator, rowUi_.shaper,
                                                        rowUi_.platform);
@@ -847,7 +819,7 @@ Result<SharedPtr<ui::CheckBox>> MeshDetailsLayout::MakeSectionFlag(Allocator& al
     }
 
     const usize index = static_cast<usize>(flag);
-    auto check = MakeCheck(
+    auto check = MakeMeshCheck(
         allocator, rowUi_, label, false, state->info.*FlagRows[index].value,
         Delegate<void(ui::CheckState)>::CreateLambda(
             [weak = WeakFromThis(), lod, section, flag](ui::CheckState checked) noexcept {
@@ -1179,7 +1151,7 @@ void MeshDetailsLayout::SyncSection(uint32 lod, uint32 section) noexcept {
             continue;
         }
 
-        keep(check->SetState(CheckOf(state->info.*FlagRows[index].value)));
+        keep(check->SetState(MeshCheckState(state->info.*FlagRows[index].value)));
         if (index == static_cast<usize>(SectionFlag::EnableCollision)) {
             const bool used = static_cast<int32>(lod) == shape_.collisionLod;
             if (check->IsEnabled() != used) {
@@ -1194,7 +1166,7 @@ void MeshDetailsLayout::SyncSection(uint32 lod, uint32 section) noexcept {
     const int32 upTo = state->info.generateUpToLodIndex;
     const bool limited = upTo != GenerateUpToNone;
     if (const SharedPtr<ui::CheckBox> check = widgets->generate.Lock()) {
-        keep(check->SetState(CheckOf(limited)));
+        keep(check->SetState(MeshCheckState(limited)));
     }
 
     // 글자 모드인 칸은 값만 받고 글자는 그대로 둔다(SpinBox::SetValue). 아직 편집하지 않은 글이면

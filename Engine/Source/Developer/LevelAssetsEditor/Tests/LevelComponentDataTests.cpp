@@ -860,6 +860,22 @@ TEST(LevelEditing_ComponentDataOpenMismatch) {
     CHECK(logs.notApplied.count == 1);
     CHECK(PayloadIs<NativePayloadComponent>(
         *world, world->Resolve(data.payloadRef, opened.Value().level), Span<const uint8>(), 1));
+
+    // 인스턴스로 읽기만 하면 결과로 알리고 패키지는 그대로 둔다(Docs/Design/Prefab/
+    // 35-Pf9cMeshBatch.ko.md 16.43.2절 MB5).
+    EditorPackageSet reading(allocator, scene.config);
+    REQUIRE(reading.Initialize());
+    UniquePtr<World> other = MakeDataWorld(scene.env, 32);
+    REQUIRE(other.Get() != nullptr);
+    LevelInstanceOpen instance;
+    instance.instance = Guid{0x4c56494eull, 1};
+    auto read =
+        OpenLevelInstance(allocator, reading, *other, FixedId(DataLevelId), instance, nullptr);
+    REQUIRE(read);
+    CHECK(read.Value().failedComponentData == 1 && read.Value().readOnly);
+    const EditorPackageInfo* info = reading.Find(FixedId(DataLevelId));
+    REQUIRE(info != nullptr);
+    CHECK(!info->readOnly && !info->dirty);
 }
 
 namespace {

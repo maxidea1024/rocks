@@ -34,13 +34,20 @@ constexpr LogCategory LogScriptHost{"ScriptHost"};
 constexpr LogCategory LogSparks{"Sparks"};
 // 스크립트 로그 한 줄의 템플릿이다(lg-D3 — 스크립트 문자열은 인자 Message로만 들어간다).
 constexpr char SparksLogTemplate[] = "{Message} ({Module}:{Line}:{Column} in {Function})";
-// fault와 실행을 끝낸 `try` 실패의 템플릿이다(48장 35.4절 lg-D6·lg-D7).
+// fault와 실행을 끝낸 `try` 실패의 템플릿이다(48장 35.4절 lg-D6·lg-D7). slot 0도 쓰는 번호라
+// 객체 없는 실행(최상위 함수)은 번호 대신 `no object`인 템플릿을 쓴다.
 constexpr char SparksFaultTemplate[] =
     "Script fault {Fault} ({Module}:{Line}:{Column} in {Function}, object #{Object}). Later "
     "faults here are counted, not logged";
 constexpr char SparksTryTemplate[] =
     "'try' failed with Error.{Error} and ended the execution ({Module}:{Line}:{Column} in "
     "{Function}, object #{Object}). Later failures here are counted, not logged";
+constexpr char SparksFaultNoObjectTemplate[] =
+    "Script fault {Fault} ({Module}:{Line}:{Column} in {Function}, no object). Later faults here "
+    "are counted, not logged";
+constexpr char SparksTryNoObjectTemplate[] =
+    "'try' failed with Error.{Error} and ended the execution ({Module}:{Line}:{Column} in "
+    "{Function}, no object). Later failures here are counted, not logged";
 
 // 기록 위치의 모듈 원문 경로와 함수 이름이다(없으면 빈 값 — OnIgnored·OnFault·OnTryFailed·
 // OnScriptLog).
@@ -2997,8 +3004,15 @@ void ScriptHost::OnFault(const sparks::VmFault& fault, uint64 instance) noexcept
     StringView module;
     StringView function;
     SiteNames(fault.module, fault.function, module, function);
-    Log::Error(LogSparks, SparksFaultTemplate, StringView(sparks::VmFaultKindName(fault.kind)),
-               module, fault.location.line, fault.location.column, function, FromVm(instance).slot);
+    const StringView kind(sparks::VmFaultKindName(fault.kind));
+    if (instance == 0) {
+        Log::Error(LogSparks, SparksFaultNoObjectTemplate, kind, module, fault.location.line,
+                   fault.location.column, function);
+        return;
+    }
+
+    Log::Error(LogSparks, SparksFaultTemplate, kind, module, fault.location.line,
+               fault.location.column, function, FromVm(instance).slot);
 }
 
 void ScriptHost::OnTryFailed(const sparks::VmFailedTrySite& site) noexcept {
@@ -3008,6 +3022,12 @@ void ScriptHost::OnTryFailed(const sparks::VmFailedTrySite& site) noexcept {
     // 오류 코드는 case 번호 + 1이다(0은 성공이라 여기 오지 않는다).
     const StringView error =
         sparks::VmScriptErrorName(static_cast<sparks::VmScriptError>(site.errorCode - 1));
+    if (site.instance == 0) {
+        Log::Warning(LogSparks, SparksTryNoObjectTemplate, error, module, site.location.line,
+                     site.location.column, function);
+        return;
+    }
+
     Log::Warning(LogSparks, SparksTryTemplate, error, module, site.location.line,
                  site.location.column, function, FromVm(site.instance).slot);
 }

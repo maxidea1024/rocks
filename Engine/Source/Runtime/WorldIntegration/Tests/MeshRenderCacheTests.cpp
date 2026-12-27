@@ -18,6 +18,8 @@
 #include <RenderBase/RenderLane.h>
 #include <TestSupport/Test.h>
 #include <Mesh/MeshBuildSettings.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <WorldIntegration/Meshes/MeshRenderCache.h>
@@ -61,8 +63,9 @@ constexpr uint32 NoCard = NumericLimits<uint32>::Max();
 // 장면 메시 하나의 정의다.
 struct MeshNode {
     uint64 id = 0;
-    // 참이면 LOD가 없다(CorruptData).
+    // 참이면 LOD가 없는 빈 메시다(Empty). skinned면 SkeletalMesh로 만든다.
     bool noLods = false;
+    bool skinned = false;
     // 참이면 위치 형식이 Float4다(기술 계약 위반 InvalidArgument — 예약한 handle을 Retire).
     bool badPositions = false;
     FieldKind field = FieldKind::None;
@@ -190,8 +193,11 @@ struct MeshRig {
             return false;
         }
 
-        const ObjectHandle mesh = Make<StaticMesh>(registry, GeneratedType<StaticMesh>::Id(),
-                                                   package.Value().Handle(), "");
+        const ObjectHandle mesh =
+            node.skinned ? Make<SkeletalMesh>(registry, GeneratedType<SkeletalMesh>::Id(),
+                                              package.Value().Handle(), "")
+                         : Make<StaticMesh>(registry, GeneratedType<StaticMesh>::Id(),
+                                            package.Value().Handle(), "");
         TestBulkSource bulk;
         const BulkDataRef lodRef = bulk.Add(1, lodBytes.View());
         BulkDataRef fineRef{};
@@ -215,7 +221,7 @@ struct MeshRig {
                                                              : PackageBulkPlacement::Sidecar);
         }
 
-        const bool filled = WithBorrow<StaticMesh>(registry, mesh, [&](StaticMesh& value) {
+        const auto fill = [&](StaticMesh& value) {
             if (node.noLods) {
                 return true;
             }
@@ -270,7 +276,8 @@ struct MeshRig {
             }
 
             return true;
-        });
+        };
+        const bool filled = node.skinned || WithBorrow<StaticMesh>(registry, mesh, fill);
         if (!filled) {
             return false;
         }
@@ -528,16 +535,13 @@ TEST(WorldIntegration_MeshRenderCacheUploadsAndReleases) {
     CHECK(rig.ResidentUnits() == 0);
 }
 
-// 실패: LOD 없음은 Failed(CorruptData, handle 없음), 기술 계약 위반은 Failed(InvalidArgument —
-// 예약한 handle을 Retire), 장치 생성 실패는 통지로 Failed다. null·모르는 id는 항목을 만들지 않는다.
+// 실패: 기술 계약 위반은 Failed(InvalidArgument — 예약한 handle을 Retire), 장치 생성 실패는 통지로
+// Failed다. null·모르는 id는 항목을 만들지 않는다.
 TEST(WorldIntegration_MeshRenderCacheFailures) {
     MeshRig rig;
     REQUIRE(rig.ready);
-    MeshNode noLods{MeshA};
-    noLods.noLods = true;
     MeshNode bad{MeshB};
     bad.badPositions = true;
-    REQUIRE(rig.AddMesh(noLods));
     REQUIRE(rig.AddMesh(bad));
     REQUIRE(rig.Start());
     MeshRenderCache& cache = *rig.cache;
@@ -546,21 +550,53 @@ TEST(WorldIntegration_MeshRenderCacheFailures) {
     constexpr uint64 UnknownMesh = 99;
     auto unknown = cache.Acquire(StaticKey(FixedId(UnknownMesh)));
     CHECK(!unknown && unknown.Error() == ErrorCode::NotFound);
-    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
     REQUIRE(cache.Acquire(StaticKey(FixedId(MeshB))));
     REQUIRE(rig.Settle());
-    CHECK(cache.Update() == 2);
-    const MeshRenderInfo missing = rig.InfoOf(MeshA);
-    CHECK(missing.state == MeshRenderState::Failed && missing.error == ErrorCode::CorruptData);
-    CHECK(missing.buffer.IsNull() && missing.desc == nullptr);
+    CHECK(cache.Update() == 1);
     const MeshRenderInfo invalid = rig.InfoOf(MeshB);
     CHECK(invalid.state == MeshRenderState::Failed && invalid.error == ErrorCode::InvalidArgument &&
           invalid.buffer.IsNull());
     CHECK(rig.CountOps(RecordingDevice::Op::CreateBuffer) == 0);
     REQUIRE(rig.lane.DrainRetires());
     CHECK(rig.lane.Handles().Count() == 0);
-    REQUIRE(cache.Release(StaticKey(FixedId(MeshA))));
     REQUIRE(cache.Release(StaticKey(FixedId(MeshB))));
+}
+
+// LOD가 하나도 없는 빈 메시(MeshAnimationAssets 5.5.2절 5)는 정적·skinned 모두 Empty다: 오류도
+// 버퍼도 없고 다시 처리하지 않으며, 적재 중으로 세지 않는다. LOD 번호는 상관없다.
+TEST(WorldIntegration_MeshRenderCacheEmptyMesh) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    MeshNode still{MeshA};
+    still.noLods = true;
+    MeshNode skinned{MeshB};
+    skinned.skinned = true;
+    REQUIRE(rig.AddMesh(still));
+    REQUIRE(rig.AddMesh(skinned));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    const RenderMeshKey keys[] = {StaticKey(FixedId(MeshA)), StaticKey(FixedId(MeshA), 1),
+                                  RenderMeshKey{FixedId(MeshB), 0, RenderMeshKind::Skinned}};
+    for (const RenderMeshKey& key : keys) {
+        REQUIRE(cache.Acquire(key));
+    }
+
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 3 && cache.Update() == 0);
+    CHECK(cache.CountIn(MeshRenderState::Empty) == 3);
+    for (const RenderMeshKey& key : keys) {
+        MeshRenderInfo info;
+        REQUIRE(cache.Find(key, info));
+        CHECK(info.error == ErrorCode::None && info.buffer.IsNull() && info.desc == nullptr);
+    }
+
+    CHECK(StringView(MeshRenderStateName(MeshRenderState::Empty)) == StringView("Empty"));
+    CHECK(rig.CountOps(RecordingDevice::Op::CreateBuffer) == 0 && rig.lane.Handles().Count() == 0);
+    for (const RenderMeshKey& key : keys) {
+        REQUIRE(cache.Release(key));
+    }
+
+    CHECK(cache.Count() == 0);
 }
 
 // 정적 메시 LOD마다 항목이 따로고 그 LOD의 데이터를 올린다. LOD 수를 벗어난 번호는 다른 LOD로
@@ -640,7 +676,7 @@ void RecordFieldRead(render::RenderStreamRead& read, ErrorCode error) noexcept {
 TEST(WorldIntegration_MeshRenderCacheDistanceField) {
     MeshRig rig;
     REQUIRE(rig.ready);
-    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::Streamed}));
+    REQUIRE(rig.AddMesh({.id = MeshA, .field = FieldKind::Streamed}));
     REQUIRE(rig.AddMesh({MeshB}));
     REQUIRE(rig.Start());
     MeshRenderCache& cache = *rig.cache;
@@ -707,9 +743,10 @@ TEST(WorldIntegration_MeshRenderCacheCards) {
     constexpr uint64 MeshC = MeshB + 1;
     MeshRig rig;
     REQUIRE(rig.ready);
-    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::Streamed, 5u}));
-    REQUIRE(rig.AddMesh({MeshB, false, false, FieldKind::None, 5u}));
-    REQUIRE(rig.AddMesh({MeshC, false, false, FieldKind::Streamed, StaticMeshCardDirections}));
+    REQUIRE(rig.AddMesh({.id = MeshA, .field = FieldKind::Streamed, .cardDirection = 5u}));
+    REQUIRE(rig.AddMesh({.id = MeshB, .field = FieldKind::None, .cardDirection = 5u}));
+    REQUIRE(rig.AddMesh(
+        {.id = MeshC, .field = FieldKind::Streamed, .cardDirection = StaticMeshCardDirections}));
     REQUIRE(rig.Start());
     MeshRenderCache& cache = *rig.cache;
     for (const uint64 mesh : {MeshA, MeshB, MeshC}) {
@@ -734,8 +771,8 @@ TEST(WorldIntegration_MeshRenderCacheCards) {
 TEST(WorldIntegration_MeshRenderCacheDistanceFieldFallback) {
     MeshRig rig;
     REQUIRE(rig.ready);
-    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::InPackage}));
-    REQUIRE(rig.AddMesh({MeshB, false, false, FieldKind::WrongSize}));
+    REQUIRE(rig.AddMesh({.id = MeshA, .field = FieldKind::InPackage}));
+    REQUIRE(rig.AddMesh({.id = MeshB, .field = FieldKind::WrongSize}));
     REQUIRE(rig.Start());
     MeshRenderCache& cache = *rig.cache;
     REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
@@ -762,7 +799,7 @@ TEST(WorldIntegration_MeshRenderCacheDistanceFieldFallback) {
 TEST(WorldIntegration_MeshRenderCachePolyte) {
     MeshRig rig;
     REQUIRE(rig.ready);
-    MeshNode node{MeshA, false, false, FieldKind::Streamed};
+    MeshNode node{.id = MeshA, .field = FieldKind::Streamed};
     node.polyte = FieldKind::Streamed;
     node.lods = 2;
     REQUIRE(rig.AddMesh(node));

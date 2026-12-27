@@ -12,35 +12,10 @@
 #include <MeshSource/MeshSource.h>
 
 #include "MeshLodImportSections.h"
+#include "StagedBulk.h"
 
 // 메시 LOD 임포트의 데이터 단계다(Docs/Design/MeshEditor 10.14절).
 namespace rocks {
-
-namespace {
-
-// ref의 byte를 패키지의 저장 전 bulk로 옮기고 ref를 새 것으로 바꾼다.
-Result<void> StageRef(EditorPackageSet& packages, AssetId id, MemoryBulkSource& bulk,
-                      BulkDataRef& ref, Allocator& allocator) noexcept {
-    auto bytes = bulk.ReadBulk(ref);
-    if (!bytes) {
-        return Result<void>::Failure(bytes.Error());
-    }
-
-    Array<uint8> copy(allocator);
-    if (auto copied = copy.TryAppend(bytes.Value()); !copied) {
-        return copied;
-    }
-
-    auto staged = packages.StageBulk(id, Move(copy));
-    if (!staged) {
-        return Result<void>::Failure(staged.Error());
-    }
-
-    ref = staged.Value();
-    return Result<void>::Success();
-}
-
-} // namespace
 
 Result<void> StageMeshSource(EditorPackageSet& packages, AssetId id, const MeshSource& mesh,
                              NamePool& names, MeshSourceData& out) noexcept {
@@ -52,12 +27,12 @@ Result<void> StageMeshSource(EditorPackageSet& packages, AssetId id, const MeshS
     }
 
     // 옮긴 것까지만 뗀다(그 뒤의 ref는 아직 메모리 bulk를 가리킨다).
-    if (auto moved = StageRef(packages, id, bulk, data.topology, allocator); !moved) {
+    if (auto moved = StageBulkRef(packages, id, bulk, data.topology, allocator); !moved) {
         return moved;
     }
 
     for (usize index = 0; index < data.attributes.Size(); ++index) {
-        auto moved = StageRef(packages, id, bulk, data.attributes[index].data, allocator);
+        auto moved = StageBulkRef(packages, id, bulk, data.attributes[index].data, allocator);
         if (moved) {
             continue;
         }
