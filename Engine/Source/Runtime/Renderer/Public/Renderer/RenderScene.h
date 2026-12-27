@@ -21,6 +21,7 @@
 #include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderTerrainTable.h>
+#include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
@@ -565,6 +566,16 @@ public:
         return heterogeneousVolumes_;
     }
 
+    // 장면의 가상 텍스처 볼륨이다(Docs/Design/VirtualTexture 5.3절). 렌더러가 이종 볼륨 뒤에
+    // Apply하고 Polyte를 쓸지 정한 뒤 Choose한다.
+    RenderVirtualTextureVolumeTable& VirtualTextureVolumes() noexcept {
+        return virtualTextureVolumes_;
+    }
+
+    const RenderVirtualTextureVolumeTable& VirtualTextureVolumes() const noexcept {
+        return virtualTextureVolumes_;
+    }
+
     // 장면 지형 테이블이다(45.2.3절 TNR1 — 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
     // Apply한다).
     RenderTerrainTable& Terrains() noexcept {
@@ -786,6 +797,7 @@ private:
     RenderDecalTable decals_;
     RenderLocalFogVolumeTable localFogVolumes_;
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
+    RenderVirtualTextureVolumeTable virtualTextureVolumes_;
     RenderTerrainTable terrains_;
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;

@@ -172,7 +172,8 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
       changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
       particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
+      virtualTextureVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -193,6 +194,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = heterogeneousVolumes_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = virtualTextureVolumes_.Reserve(changes); !reserved) {
         return reserved;
     }
 

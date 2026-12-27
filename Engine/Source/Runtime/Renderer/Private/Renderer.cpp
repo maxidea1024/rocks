@@ -368,6 +368,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.LocalFogVolumes().Apply(packet.changes);
     // 이종 볼륨(47.5a절 HV1 — 제거 → 추가 → 값 교체)이다.
     scene.HeterogeneousVolumes().Apply(packet.changes);
+    // 가상 텍스처 볼륨(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체)이다.
+    scene.VirtualTextureVolumes().Apply(packet.changes);
     // 지형 component(45.2.3절 TNR1 — 제거 → 추가 → 값 교체, 머티리얼 제거 앞)다. GPU Scene 바깥
     // 행은 아래 gpuScene.Update가 올린다.
     scene.Terrains().Apply(packet.changes, materials_, gpuScene);
@@ -393,6 +395,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return updated;
     }
 
+    // Polyte를 쓸 때만 만드는 볼륨이 있으므로 위 갱신 뒤에 고른다.
+    scene.VirtualTextureVolumes().Choose(polyte_.IsUsable());
     // 섹션 상태 표의 자리를 GPU Scene 항목이 갖는다.
     if (auto updated = polyte_.UpdateSections(scene, meshes_, materials_); !updated) {
         gpuScene.RequestResync();
