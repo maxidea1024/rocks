@@ -110,7 +110,7 @@ class NetRpcSink {
 | `IsFromNetwork()` | 참 | 거짓 |
 | `ServerTick()` | 서버가 받은 tick(pause면 멈춘 tick) | 그 끝의 지금 tick(`NetRpcSink::ServerTick`). 세션이 없으면(단독 실행) 0 = 없음 |
 
-- `RpcContext::Current()`는 도는 RPC가 없으면 null이다. 겹쳐 부르면 가장 안쪽의 것이고 본문이 끝나면 바깥 것으로 돌아온다. 네트워크로 온 본문이 다른 `Send…`를 불러 바로 돌면, 안쪽에서는 `IsFromNetwork()`가 거짓이다.
+- `RpcContext::Current()`는 도는 RPC가 없으면 비어 있다(`Optional`). 겹쳐 부르면 가장 안쪽의 것이고 본문이 끝나면 바깥 것으로 돌아온다. 네트워크로 온 본문이 다른 `Send…`를 불러 바로 돌면, 안쪽에서는 `IsFromNetwork()`가 거짓이다.
 - RPC 함수를 직접 부르면 보통의 C++ 호출이라 문맥이 바뀌지 않는다.
 - 문맥의 사슬은 ObjectRuntime이 스레드마다 갖는다(`detail::RpcScope`). `Caller()`는 물을 때 구한다.
 
@@ -118,8 +118,8 @@ class NetRpcSink {
 
 - `NetTypeSchema::Rpcs()`는 RPC마다 함수의 handle, 방향, 신뢰 여부, `skipOwner`, 빈도, 인자의 `NetSchema`를 갖는다. 인자의 schema는 매개변수를 필드로 삼아 `NetSchema::TryMake`로 만든다. 값의 주소는 호출 frame의 칸이거나 보낸 쪽 인자의 주소다. 직렬화기를 따로 만들지 않으므로 필드에서 고친 결함이 RPC에도 적용된다.
 - 만들지 못하면(지원하지 않는 종류, 상한) 그 타입의 schema가 실패한 것이다. 서버는 열리지 않는다(6.69절).
-- **해시.** 타입의 해시를 `NetTypeSchema::Hash()`로 옮긴다. 필드의 해시, 선언 subobject의 지문과 함께 RPC마다 안정 함수 ID, 방향, 신뢰 여부, 인자의 해시를 번호 순으로 넣는다. `skipOwner`, 빈도, 검증 함수, 이름은 넣지 않는다. 서버만 쓰는 값이다. `SchemaHashVersion`은 4다.
-- 불일치 진단(6.69절)은 RPC를 필드 뒤에 이어 견준다. 목록에 RPC의 수를 더하고, 서버의 로그는 `rpc RequestAim`처럼 적는다.
+- **해시.** 타입의 해시를 `NetTypeSchema::Hash()`로 옮긴다. 필드의 해시와 함께 RPC마다 안정 함수 ID, 방향, 신뢰 여부, 인자의 해시를 번호 순으로 넣는다. 기본값과 선언 subobject의 지문은 지금처럼 `NetSchemaDigest`가 그 위에 더한다. `skipOwner`, 빈도, 검증 함수, 이름은 넣지 않는다. 서버만 쓰는 값이다. `SchemaHashVersion`은 4다.
+- 불일치 진단(6.69절)은 RPC를 필드 뒤에 이어 견준다. `SchemaDiff`의 필드 목록 앞에 RPC의 수를 더하고 RPC를 필드 뒤에 싣는다(`NetProtocolVersion` 3). 서버의 로그는 `rpc RequestAim`처럼 적는다.
 
 ## 8.14 객체 흐름
 
