@@ -1,12 +1,12 @@
 #include "CurveInfoClip.h"
 
-#include "../JsonMarker.h"
 #include "../NoneName.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/NamePool.h>
+#include <ToolElements/Editing/JsonMarker.h>
 
 // {"rocksCurves":1,"curves":[{"name":"Smile","morph":true,"material":false,"maxLod":255,
 //   "bones":["head",""]}]}
@@ -192,7 +192,7 @@ Result<void> WriteCurveInfoText(Span<const SkeletonCurveInfo> curves, NamePool& 
 }
 
 bool IsCurveInfoText(StringView text) noexcept {
-    return StartsWithJsonKey(text, MarkerKey);
+    return ui::StartsWithJsonKey(text, MarkerKey);
 }
 
 Result<void> ReadCurveInfoText(StringView text, NamePool& names,
