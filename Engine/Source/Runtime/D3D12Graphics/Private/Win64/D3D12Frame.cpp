@@ -799,9 +799,14 @@ void D3D12Device::LowerBufferTransition(const ResourceTransition& transition) no
         return;
     }
 
-    // 가속 구조 저장소는 상태가 하나이고, 앞선 빌드를 기다리는 것만 한다.
+    // 가속 구조 저장소는 상태가 하나다. 앞선 빌드를 기다리고, 쓰려면 앞선 추적도 기다린다.
     if (HasAnyBufferUsage(record->desc.usage, BufferUsage::AccelerationStructure)) {
-        SyncAccelerationStructures();
+        if (HasAnyAccess(transition.after, ResourceAccess::AccelerationStructureWrite)) {
+            SyncAccelerationStructuresForBuild();
+        } else if (buildsUnsynced_) {
+            AwaitAccelerationStructures();
+        }
+
         return;
     }
 
