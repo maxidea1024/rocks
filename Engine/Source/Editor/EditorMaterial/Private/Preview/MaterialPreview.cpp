@@ -102,6 +102,8 @@ constexpr uint32 MaterialRequestFrames = 3;
 // 처음 카메라 방향(도)이다(UE SMaterialEditorViewport.cpp MakeEditorViewportClient).
 constexpr double MaterialPreviewPitch = -15.0;
 constexpr double MaterialPreviewYaw = -90.0;
+// 가까운 평면(cm)이다(UE SMaterialEditor3DPreviewViewport의 OverrideNearClipPlane).
+constexpr double MaterialPreviewNearPlane = 1.0;
 // Plane은 바닥에 누운 메시다. 앞면이 처음 카메라 쪽(+Y)을 보고 텍스처 위가 화면 위로 가게
 // 세운다.
 constexpr Rotator<double> MaterialPreviewPlaneRotation(0.0, 0.0, 90.0);
@@ -235,6 +237,7 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
                                   .menus = editor.preview.menus,
                                   .initialPitch = MaterialPreviewPitch,
                                   .initialYaw = MaterialPreviewYaw,
+                                  .nearPlane = MaterialPreviewNearPlane,
                                   .profiles = args.viewports});
     if (!viewport) {
         return Result<void>::Failure(viewport.Error());

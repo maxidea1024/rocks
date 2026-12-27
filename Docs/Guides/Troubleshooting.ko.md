@@ -89,6 +89,7 @@
 | `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다 | 7.17 |
 | 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다 | 7.18 |
 | 렌더 장면 시험이 `CVar ... is not registered`로 끝난다 | 7.19 |
+| 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다 | 7.20 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -565,6 +566,12 @@
 - **증상:** `CVar 'render.force_lod' is not registered`를 남기고 프로세스가 끝난다. 뒤에 있던 시험은 돌지 않는다.
 - **원인:** 시험이 설정 context를 묶고 렌더 장면의 프레임을 만들었지만 WorldIntegration 설정을 등록하지 않았다. 렌더 장면은 context가 묶여 있으면 메시 LOD 설정을 읽는다.
 - **고침:** 시험을 준비할 때 `RegisterWorldIntegrationSettings(context)`를 부른다. `TerrainRenderSceneTests.cpp`의 `SceneTerrain::Ready()`가 그 예다.
+
+### 7.20 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다
+
+- **증상:** 작은 메시나 빈 메시를 열면 화면 아래 가장자리에서 바닥이 가로로 잘려 있다. 창의 높이를 바꾸면 띠가 생기거나 없어진다.
+- **원인:** 맞춘 카메라가 바닥에서 몇 cm 위라, 앞쪽 바닥이 가까운 평면(기본 10 cm) 안에 들어왔다.
+- **고침:** `EditorPreviewViewportArgs::nearPlane`을 1로 준다(UE `OverrideNearClipPlane(1.0f)`). 정적 메시와 머티리얼 편집기는 이미 그렇다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
