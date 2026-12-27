@@ -593,8 +593,9 @@ TEST(IkRigRunner_KeepsMemoryPerCharacter) {
     REQUIRE(first.Bind(other));
     CHECK(knee(first, false, true) < -1.0);
 
-    // 옮기면 연결과 목표와 기억이 함께 간다.
+    // 옮기면 연결과 목표와 기억이 함께 간다. 받는 쪽의 목표는 미리 지워 둔다.
     CHECK(knee(first, true, true) > 1.0);
+    second.ClearGoals();
     second = Move(first);
     CHECK(second.Binding() == other.Get());
     CHECK(knee(second, false, true) > 1.0);

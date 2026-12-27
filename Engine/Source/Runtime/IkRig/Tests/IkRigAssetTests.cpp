@@ -306,6 +306,10 @@ TEST(IkRigAsset_FindsWrongSolverValues) {
     CHECK(warnings.CountWith(
               "the goal is not in the goal list (solvers[5].settings.goals[0].goal)") == 1);
 
+    // 비틀림을 고치지 않으면 축이 없어도 된다.
+    solvers.limb->settings.correctsTwist = false;
+    CHECK(HasExactly(scene.Issues(), Span<const Expected>(expected).Mid(1)));
+
     // 꺼진 솔버는 검사하지 않는다.
     solvers.limb->isEnabled = false;
     solvers.stretch->isEnabled = false;
