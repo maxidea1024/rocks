@@ -652,8 +652,19 @@ bool Application::ProcessTextInput(uint32 record) noexcept {
     ReleaseInactiveTargets();
     // 처리 중 서비스가 바뀌어도 이 호출 동안 살아 있게 쥔다.
     const SharedPtr<TextInputService> service = host_->TextInput();
-    service->Process(record);
+    ProcessTextInputHoldingFocus(*service, record, 0);
     return true;
+}
+
+void Application::ProcessTextInputHoldingFocus(TextInputService& service, uint32 record,
+                                               usize index) noexcept {
+    if (index < focus_.Size()) {
+        const SharedPtr<Element> held = focus_[index].target.Lock();
+        ProcessTextInputHoldingFocus(service, record, index + 1);
+        return;
+    }
+
+    service.Process(record);
 }
 
 void Application::ApplyHostServices() noexcept {

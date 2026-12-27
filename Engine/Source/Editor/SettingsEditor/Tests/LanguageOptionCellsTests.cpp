@@ -13,12 +13,15 @@
 
 // 설정 화면 언어 칸 시험이다(Docs/Design/Localization 8.4절 "LZ5e5b 구현 규칙" LZ5e5b4 — UE
 // ActiveAndNativeCultureDisplayName): 글자는 지금 UI 언어로 쓴 이름과 자기 이름이 다르면 "{이름}
-// [{자기 이름}]", 같으면 하나다. pseudo UI 언어는 원문 언어로 짓는다.
+// [{자기 이름}]", 같으면 하나다. pseudo UI 언어는 원문 언어로 짓는다. 콤보 머리 글자는 이름
+// 하나다(LZ19b).
 namespace language_option_cells_tests_file {
 
 using namespace rocks;
 using editor::InspectorValueEditors;
 using editor::LanguageCellsOwner;
+using editor::LanguageHeaderLabel;
+using editor::LanguageHeaderLabelIn;
 using editor::LanguageOptionLabel;
 using editor::LanguageOptionLabelIn;
 
@@ -69,6 +72,13 @@ void ExpectLabel(StringView value, StringView ui, StringView expected) noexcept 
     CHECK(label.View() == expected);
 }
 
+void ExpectHeader(StringView value, StringView ui, StringView expected) noexcept {
+    SystemAllocator allocator;
+    String label(allocator);
+    REQUIRE(LanguageHeaderLabelIn(value, ui, label).IsOk());
+    CHECK(label.View() == expected);
+}
+
 Guid FieldId(StringView name) noexcept {
     for (const FieldSchema& field :
          GeneratedType<editor::RegionAndLanguageSettings>::Schema().fields) {
@@ -103,6 +113,21 @@ TEST(LanguageOptionCells_Labels) {
     CHECK(LanguageOptionLabelIn("en-XA", "en", label).Error() == ErrorCode::InvalidArgument);
 }
 
+// 머리 글자는 UI 언어로 쓴 이름 하나다(자기 이름을 붙이지 않는다). 오류는 항목 글자와 같다.
+TEST(LanguageOptionCells_Headers) {
+    ExpectHeader("ko", "en", "Korean");
+    ExpectHeader("en", "ko", "영어");
+    ExpectHeader("ko", "ko", "한국어");
+    ExpectHeader("pt-BR", "en", "Portuguese (Brazil)");
+    ExpectHeader("ko", "en-XA", "Korean");
+
+    SystemAllocator allocator;
+    String label(allocator);
+    CHECK(!LanguageHeaderLabelIn("", "en", label).IsOk());
+    CHECK(!LanguageHeaderLabelIn("ko", "", label).IsOk());
+    CHECK(LanguageHeaderLabelIn("en-XA", "en", label).Error() == ErrorCode::InvalidArgument);
+}
+
 // 지금 UI 언어는 기본 텍스트 공급자의 문맥 언어이고, 공급자가 없으면 원문 언어다.
 TEST(LanguageOptionCells_FollowsDefaultProvider) {
     SystemAllocator allocator;
@@ -112,38 +137,42 @@ TEST(LanguageOptionCells_FollowsDefaultProvider) {
         const TextContextProviderScope installed(&korean);
         REQUIRE(LanguageOptionLabel("en", label).IsOk());
         CHECK(label.View() == StringView("영어 [English]"));
+        REQUIRE(LanguageHeaderLabel("en", label).IsOk());
+        CHECK(label.View() == StringView("영어"));
     }
 
     {
         const TextContextProviderScope none(nullptr);
         REQUIRE(LanguageOptionLabel("ko", label).IsOk());
         CHECK(label.View() == StringView("Korean [한국어]"));
+        REQUIRE(LanguageHeaderLabel("ko", label).IsOk());
+        CHECK(label.View() == StringView("Korean"));
     }
 }
 
-// 빈 값은 지금 쓰는 언어의 이름이고 값이 있으면 LanguageOptionLabel과 같다. pseudo 언어는 태그다.
+// 빈 값은 지금 쓰는 언어의 이름이고 값이 있으면 LanguageHeaderLabel과 같다. pseudo 언어는 태그다.
 TEST(LanguageOptionCells_EditorLanguageNamesTheCurrentCulture) {
     SystemAllocator allocator;
     String label(allocator);
     FixedCultureProvider korean(allocator, "ko");
     {
         const TextContextProviderScope installed(&korean);
-        REQUIRE(editor::EditorLanguageLabel("", label).IsOk());
+        REQUIRE(editor::EditorLanguageHeader("", label).IsOk());
         CHECK(label.View() == StringView("한국어"));
-        REQUIRE(editor::EditorLanguageLabel("en", label).IsOk());
-        CHECK(label.View() == StringView("영어 [English]"));
+        REQUIRE(editor::EditorLanguageHeader("en", label).IsOk());
+        CHECK(label.View() == StringView("영어"));
     }
 
     FixedCultureProvider pseudo(allocator, "en-XA");
     {
         const TextContextProviderScope installed(&pseudo);
-        REQUIRE(editor::EditorLanguageLabel("", label).IsOk());
+        REQUIRE(editor::EditorLanguageHeader("", label).IsOk());
         CHECK(label.View() == StringView("en-XA"));
     }
 
     {
         const TextContextProviderScope none(nullptr);
-        REQUIRE(editor::EditorLanguageLabel("", label).IsOk());
+        REQUIRE(editor::EditorLanguageHeader("", label).IsOk());
         CHECK(label.View() == StringView("English"));
     }
 }
@@ -156,22 +185,22 @@ TEST(LanguageOptionCells_FormatCultureNamesTheCurrentFormats) {
     FixedCultureProvider mixed(allocator, "en", "de-CH");
     {
         const TextContextProviderScope installed(&korean);
-        REQUIRE(editor::EditorFormatCultureLabel("", label).IsOk());
+        REQUIRE(editor::EditorFormatCultureHeader("", label).IsOk());
         CHECK(label.View() == StringView("한국어"));
     }
 
     {
         const TextContextProviderScope installed(&mixed);
-        REQUIRE(editor::EditorFormatCultureLabel("", label).IsOk());
-        CHECK(label.View() == StringView("German (Switzerland) [Deutsch (Schweiz)]"));
-        REQUIRE(editor::EditorFormatCultureLabel("ko", label).IsOk());
-        CHECK(label.View() == StringView("Korean [한국어]"));
+        REQUIRE(editor::EditorFormatCultureHeader("", label).IsOk());
+        CHECK(label.View() == StringView("German (Switzerland)"));
+        REQUIRE(editor::EditorFormatCultureHeader("ko", label).IsOk());
+        CHECK(label.View() == StringView("Korean"));
     }
 
     FixedCultureProvider pseudo(allocator, "en-XA");
     {
         const TextContextProviderScope installed(&pseudo);
-        REQUIRE(editor::EditorFormatCultureLabel("", label).IsOk());
+        REQUIRE(editor::EditorFormatCultureHeader("", label).IsOk());
         CHECK(label.View() == StringView("English"));
     }
 

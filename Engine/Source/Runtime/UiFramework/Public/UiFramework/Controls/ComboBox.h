@@ -98,6 +98,13 @@ public:
     // 옮긴다(끝에서 멈춘다). 강조가 없으면 첫(아래로)·마지막(위로) 보이는 행부터다.
     // SelectHighlighted는 강조 행을 고른다(강조가 없거나 거른 행이면 NotFound).
     void MoveHighlight(int32 step) noexcept;
+    // 강조를 index로 옮긴다(-1은 강조 없음). 닫힌 목록, 범위 밖이나 거른 행이면 강조 없음이다.
+    // RefreshOptionFilter가 고른 첫 보이는 행이 알맞지 않을 때 쓴다(늘 보이는 고정 항목 등).
+    //
+    // 사용 예:
+    //   combo->RefreshOptionFilter(true);
+    //   combo->SetHighlighted(firstMatch);
+    void SetHighlighted(int32 index) noexcept;
     Result<void> SelectHighlighted(SelectionCause cause) noexcept;
     // 펼침 목록 행 모양이다(UE "ComboBox.Row"). 부르지 않으면 활성 앱 스타일의 "ComboBox.Row"다.
     void SetRowStyle(const TableRowStyle& style) noexcept;
