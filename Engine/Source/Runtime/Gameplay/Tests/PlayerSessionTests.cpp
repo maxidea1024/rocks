@@ -1050,7 +1050,7 @@ TEST(PlayerSession_EndingHookSeesLivePlayersAndCanLogThemOut) {
 }
 
 // 호스트의 끝내기 전 알림(EngineLoopHooks::OnWorldEnding)은 게임 쪽 알림과 Logout보다
-// 먼저다(16.10절): 맵을 옮길 때와 엔진을 끝낼 때 모두 플레이어의 Actor가 살아 있고 World마다 한
+// 먼저다(16.11절): 맵을 옮길 때와 엔진을 끝낼 때 모두 플레이어의 Actor가 살아 있고 World마다 한
 // 번이다.
 TEST(PlayerSession_HostHearsTheEndingBeforePlayersLeave) {
     struct HostHooks final : EngineLoopHooks {

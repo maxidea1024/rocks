@@ -65,6 +65,9 @@ TerrainSharedCollisionSettings::ApplyTo(TerrainCollisionComponent& component) co
         }
     }
 
+    component.SetCanEverAffectNavigation(usedForNavigation);
+    component.SetFillCollisionUnderneathForNavigation(fillCollisionUnderneathForNavigation);
+
     return first;
 }
 

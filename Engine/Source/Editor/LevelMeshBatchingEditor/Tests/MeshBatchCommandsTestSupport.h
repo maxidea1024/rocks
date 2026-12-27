@@ -15,7 +15,7 @@
 #include <TestSupport/Test.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
-// 레벨 메시 묶기 메뉴의 동작을 셸 없이 부르는 장면이다(Docs/Design/RocksStrata 56.6절). 물음의 답을
+// 레벨 메시 묶기 메뉴의 동작을 셸 없이 부르는 장면이다(Docs/Design/RocksStrata 58.6절). 물음의 답을
 // 미리 정해 둔다.
 #if ROCKS_WITH_EDITOR_DATA
 

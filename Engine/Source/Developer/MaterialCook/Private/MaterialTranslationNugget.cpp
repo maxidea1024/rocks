@@ -376,6 +376,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 3: {
         uint32 count = 0;
         constexpr usize StepBytes = 4 + 3 + 4 * sizeof(uint32) + 4 * sizeof(uint64);
@@ -432,6 +433,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 4: {
         uint32 count = 0;
         constexpr usize TextureBytes = 1 + 16 + 1 + 1;
@@ -464,6 +466,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 5: {
         usize consumed = 0;
         if (!material::ReadMaterialShaderTraits(bytes, out.traits, consumed)) {
@@ -473,6 +476,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
         reader.Skip(consumed);
         break;
     }
+
     case 6:
         if (reader.ReadLittleEndian<uint32>() != 0) {
             return false;
@@ -502,6 +506,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 8:
         out.irValues = reader.ReadLittleEndian<uint32>();
         break;
@@ -554,6 +559,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 12:
         out.consultedTarget = reader.ReadLittleEndian<uint32>();
         break;
@@ -608,6 +614,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 14: {
         uint32 count = 0;
         constexpr usize CollectionBytes = GuidBytes + sizeof(uint32);
@@ -631,6 +638,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     default:
         return false;
     }
@@ -697,9 +705,10 @@ bool ProgramStep(const IrValue& step) noexcept {
         return step.type.scalar == material::IrScalar::Texture && step.operandCount == 0;
     }
 
-    // subsurface profile과 toon profile은 Float 스칼라 잎이다(즉시값은 asset id —
-    // Renderer 32.6.5절, ToonShading 4.2절).
-    if (step.op == material::IrOp::SubsurfaceProfile || step.op == material::IrOp::ToonProfile) {
+    // profile 셋은 Float 스칼라 잎이다(즉시값은 asset id — Renderer 32.6.5절, ToonShading 4.2절,
+    // LayeredSurface 12.3절).
+    if (step.op == material::IrOp::SubsurfaceProfile || step.op == material::IrOp::ToonProfile ||
+        step.op == material::IrOp::SpecularProfile) {
         return step.type.scalar == material::IrScalar::Float && step.type.rows <= 1 &&
                step.type.components == 1 && step.operandCount == 0;
     }

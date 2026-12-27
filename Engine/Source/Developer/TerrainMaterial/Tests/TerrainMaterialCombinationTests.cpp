@@ -1,16 +1,13 @@
-#include "../../MaterialCook/Tests/MaterialLayerWeightSceneTestSupport.h"
+#include "TerrainCombinationSceneTestSupport.h"
 
-#include <AssetDatabase/DerivedAssetGeneratorTable.h>
-#include <AssetDatabase/DerivedAssetResolve.h>
-#include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/DerivedAsset.h>
-#include <AssetRuntime/PackageReader.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Optional.h>
-#include <Material/MaterialAssetHooks.h>
+#include <MaterialSchema/ParameterKey.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
@@ -23,90 +20,6 @@ namespace rocks::material_cook_test {
 
 #if ROCKS_WITH_EDITOR_DATA
 namespace {
-
-constexpr usize CombinationPackageCount = 3;
-constexpr uint64 CombinationParentId = VariantScene::FirstIdValue;
-constexpr StringView CombinationFiles[CombinationPackageCount] = {"Terrain.rasset", "Brick.rasset",
-                                                                  "EmptyWeightmap.rasset"};
-
-// 원본 머티리얼, 텍스처, 빈 weightmap(선택)이 디스크에 있고 생성기를 건 패키지 집합이다.
-struct CombinationScene {
-    explicit CombinationScene(bool hasEmptyWeightmap = true) noexcept
-        : source(TerrainMaterialNodes(), hasEmptyWeightmap), project(Memory()),
-          generators(Memory()), set(Memory(), editor_set_test::Config(Env(), project)) {
-        ready = source.ready && project.ready && project.files.Ready() && generators.Add(generator);
-        for (usize slot = 0; ready && slot < (hasEmptyWeightmap ? CombinationPackageCount
-                                                                : CombinationPackageCount - 1);
-             ++slot) {
-            const Array<uint8> bytes = asset_test::Write(
-                Memory(), source.Registry(), source.variants.scene.packages[slot].Handle(),
-                asset_test::EditorOptions());
-            ready = !bytes.IsEmpty() && project.files.AddFile(CombinationFiles[slot], bytes.View());
-        }
-
-        // 원본을 부모로 하는 보통 instance다(그것도 원본이 될 수 있다).
-        ready = ready && source.variants.Setup(0, source.variants.scene.material, -1, NoEdit);
-        if (ready) {
-            const Array<uint8> bytes =
-                asset_test::Write(Memory(), source.Registry(), source.variants.packages[0].Handle(),
-                                  asset_test::EditorOptions());
-            ready = !bytes.IsEmpty() && project.files.AddFile("Parent.rasset", bytes.View());
-        }
-
-        ready = ready && project.Rebuild() && set.Initialize();
-        (void)set.SetDerivedGenerators(&generators);
-    }
-
-    asset_test::AssetEnv& Env() noexcept {
-        return source.variants.scene.env;
-    }
-
-    Allocator& Memory() noexcept {
-        return Env().allocator;
-    }
-
-    // 원본 sourceId와 값 value의 조합 하나를 색인에 두고 그 id를 돌려준다. 실패하면 null이다.
-    AssetId Resolve(uint64 sourceId, StringView value) noexcept {
-        const DerivedAssetRecipeView recipes[] = {
-            {TerrainMaterialGeneratorName, asset_test::FixedId(sourceId), value}};
-        auto id = DerivedAssetId(recipes[0]);
-        return id && AddDerivedAsset(project.index, generators, recipes[0]) &&
-                       ResolveDerivedAssets(project.index, generators, recipes)
-                   ? id.Value()
-                   : AssetId{};
-    }
-
-    // 원본 sourceId와 값 value의 조합을 열어 blend mode 덮어쓰기를 돌려준다. 열지 못하면 시험이
-    // 실패하고 없음을 돌려준다.
-    Optional<BlendMode> OpenBlendMode(uint64 sourceId, StringView value) noexcept {
-        const AssetId id = Resolve(sourceId, value);
-        auto package = set.Open(id);
-        CHECK(!id.IsNull() && package);
-        if (!package) {
-            return {};
-        }
-
-        auto instance = set.Registry().FindChild(set.Access(), package.Value(), "");
-        CHECK(instance);
-        Optional<BlendMode> result;
-        if (instance) {
-            CHECK(asset_test::WithBorrow<MaterialInstance>(
-                set.Registry(), instance.Value(), [&](MaterialInstance& made) noexcept {
-                    result = made.traitOverrides.blendMode;
-                    return true;
-                }));
-        }
-
-        return result;
-    }
-
-    WeightedMaterialScene source;
-    editor_set_test::Project project;
-    TerrainMaterialCombination generator;
-    DerivedAssetGeneratorTable generators;
-    EditorPackageSet set;
-    bool ready = false;
-};
 
 // 지형 머티리얼 로그의 Warning을 센다.
 class CombinationWarnings final : public RuntimeLogSink {
@@ -121,17 +34,6 @@ public:
     uint32 count = 0;
 };
 
-bool HasEntryDependency(const AssetIndexEntry& entry, AssetId id,
-                        PackageDependencyKind kind) noexcept {
-    for (const PackageDependencyEntry& dependency : entry.dependencies) {
-        if (dependency.asset == id && dependency.kind == kind) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 } // namespace
 
 // 인코더가 냈을 글만 받는다. 받은 글의 항목 내용은 layer가 있는지에 따라 다르다.
@@ -139,29 +41,21 @@ TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
     CombinationScene scene;
     REQUIRE(scene.ready);
     const AssetId material = asset_test::FixedId(MaterialIdValue);
-    const StringView invalid[] = {"grass",
-                                  "0:",
-                                  ":grass",
-                                  "0:Grass",
-                                  "00:grass",
-                                  "0:grass,",
-                                  ",0:grass",
-                                  "1:rock,0:grass",
-                                  "0:rock,1:grass",
-                                  "0:grass,0:grass",
-                                  "1:grass,0:grass",
-                                  "0:grass,holes",
-                                  "holes,holes",
-                                  "holes,",
-                                  "Holes",
-                                  "holes0:grass",
-                                  "0:a%2cb",
-                                  "0:a%2",
-                                  "0:a%41b",
-                                  "-1:grass",
-                                  "4294967296:grass",
-                                  "0 :grass",
-                                  "0:a%GGb",
+    const StringView invalid[] = {"grass",           "0:",
+                                  ":grass",          "0:Grass",
+                                  "00:grass",        "0:grass,",
+                                  ",0:grass",        "1:rock,0:grass",
+                                  "0:rock,1:grass",  "0:grass,0:grass",
+                                  "1:grass,0:grass", "0:grass,holes",
+                                  "holes,holes",     "holes,",
+                                  "Holes",           "holes0:grass",
+                                  "polyte,",         "Polyte",
+                                  "polyte0:grass",   "polyte,holes",
+                                  "holes,polyte",    "polyte,polyte",
+                                  "0:grass,polyte",  "0:a%2cb",
+                                  "0:a%2",           "0:a%41b",
+                                  "-1:grass",        "4294967296:grass",
+                                  "0 :grass",        "0:a%GGb",
                                   "0:a%FF"};
     for (const StringView value : invalid) {
         DerivedAssetDescription description(scene.Memory());
@@ -170,9 +64,11 @@ TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
         CHECK(!described && described.Error() == ErrorCode::InvalidArgument);
     }
 
-    for (const StringView value : {StringView("0:a%2Cb,3:rock"), StringView("0:젖은%2Cgrass%25흙"),
-                                   StringView("0:grass,1:grass"), StringView("holes,0:holes"),
-                                   StringView("holes"), StringView()}) {
+    for (const StringView value :
+         {StringView("0:a%2Cb,3:rock"), StringView("0:젖은%2Cgrass%25흙"),
+          StringView("0:grass,1:grass"), StringView("holes,0:holes"), StringView("holes"),
+          StringView("polyte"), StringView("polyte,0:holes"), StringView("polyte,0:polyte"),
+          StringView()}) {
         DerivedAssetDescription description(scene.Memory());
         REQUIRE(
             scene.generator.Describe({TerrainMaterialGeneratorName, material, value}, description));
@@ -190,10 +86,8 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
     Allocator& allocator = scene.Memory();
     const TerrainCombinationLayer layers[] = {{"Rock", 1}, {"Grass", 0}};
     String painted(allocator);
-    REQUIRE(EncodeTerrainMaterialCombination(allocator, layers, false, painted));
-    AssetTypeHookTable hooks(allocator, scene.Env().types);
-    Array<AssetTypeHookRegistration> registrations(allocator);
-    REQUIRE(RegisterMaterialAssetHooks(hooks, registrations));
+    REQUIRE(EncodeTerrainMaterialCombination(allocator, layers, TerrainCombinationKind::Heightmap,
+                                             painted));
     ObjectRegistry& registry = scene.set.Registry();
     for (const StringView value : {painted.View(), StringView()}) {
         const AssetId id = scene.Resolve(MaterialIdValue, value);
@@ -225,40 +119,56 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
                       traits.addedVertexInputs[0] ==
                           names.TryIntern(material::TerrainVertexInputName).Value());
                 CHECK(traits.removedVertexInputs.Size() ==
-                      Span<const StringView>(material::MeshVertexInputNames).Size());
+                      Span<const StringView>(material::MeshVertexInputNames).Size() +
+                          Span<const StringView>(material::PlumeVertexInputNames).Size());
                 return true;
             });
         CHECK(matched);
 
-        auto entry = scene.project.index.FindById(id);
-        REQUIRE(entry);
-        AssetTagSink tags(allocator);
-        AssetDependencySink builds(allocator);
-        const TypeId type = GeneratedType<MaterialInstance>::Id();
-        REQUIRE(hooks.CollectTags(registry, scene.set.Access(), instance.Value(), type, id, tags));
-        REQUIRE(hooks.CollectBuildDependencies(registry, scene.set.Access(), instance.Value(), type,
-                                               id, builds));
-        REQUIRE(tags.Tags().Size() == entry.Value()->tags.Size());
-        for (usize index = 0; index < tags.Tags().Size(); ++index) {
-            CHECK(tags.Tags()[index].key.View() == entry.Value()->tags[index].key.View());
-            CHECK(tags.Tags()[index].value.View() == entry.Value()->tags[index].value.View());
-        }
+        REQUIRE(CheckEntryMatchesPackage(scene, id, package.Value(), instance.Value()));
+        REQUIRE(scene.set.CloseOpened({}));
+    }
+}
 
-        for (const PackageDependencyEntry& dependency : builds.Dependencies()) {
-            CHECK(HasEntryDependency(*entry.Value(), dependency.asset, dependency.kind));
-        }
+// Polyte 조합은 정점 입력이 Polyte뿐이고 weightmap 좌표의 배치 스위치를 켠다(16.5절). 원본이
+// Opaque여도 Masked로 덮지 않는다.
+TEST(TerrainMaterialCombination_BuildsPolyteInstance) {
+    CombinationScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = scene.set.Registry();
+    material::ParameterKey layout(scene.Memory());
+    material::MakeGeneratedParameterKey(material::WeightmapUvScaleBiasParameterName, layout);
+    for (const StringView value : {StringView("polyte,0:grass"), StringView("polyte")}) {
+        const AssetId id = scene.Resolve(MaterialIdValue, value);
+        REQUIRE(!id.IsNull());
+        auto package = scene.set.Open(id);
+        REQUIRE(package);
+        auto instance = registry.FindChild(scene.set.Access(), package.Value(), "");
+        REQUIRE(instance);
+        CHECK(asset_test::WithBorrow<MaterialInstance>(
+            registry, instance.Value(), [&](MaterialInstance& made) noexcept {
+                NamePool& names = *registry.Names();
+                const auto& switches = made.staticSwitchOverrides;
+                CHECK(switches.Size() == 1 && switches[0].value &&
+                      material::CompareParameterKeys(switches[0].key, layout) == 0);
+                const auto& traits = made.traitOverrides;
+                CHECK(!traits.blendMode.HasValue());
+                CHECK(traits.addedVertexInputs.Size() == 1 &&
+                      traits.addedVertexInputs[0] ==
+                          names.TryIntern(material::PolyteVertexInputName).Value());
+                const Name terrain = names.TryIntern(material::TerrainVertexInputName).Value();
+                bool removesTerrain = false;
+                for (const Name& removed : traits.removedVertexInputs) {
+                    removesTerrain = removesTerrain || removed == terrain;
+                }
 
-        const Array<uint8> bytes =
-            asset_test::Write(allocator, registry, package.Value(), asset_test::EditorOptions());
-        PackageReadOptions reading;
-        reading.expectedKind = PackageKind::Editor;
-        auto contents = ReadPackage(allocator, bytes.View(), reading);
-        REQUIRE(contents);
-        CHECK(!contents.Value().dependencies.IsEmpty());
-        for (const PackageDependencyEntry& dependency : contents.Value().dependencies) {
-            CHECK(HasEntryDependency(*entry.Value(), dependency.asset, dependency.kind));
-        }
-
+                CHECK(removesTerrain);
+                CHECK(traits.removedVertexInputs.Size() ==
+                      Span<const StringView>(material::MeshVertexInputNames).Size() +
+                          Span<const StringView>(material::PlumeVertexInputNames).Size() + 1);
+                return true;
+            }));
+        REQUIRE(CheckEntryMatchesPackage(scene, id, package.Value(), instance.Value()));
         REQUIRE(scene.set.CloseOpened({}));
     }
 }

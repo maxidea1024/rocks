@@ -94,7 +94,8 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
                            .settingsBoot = settingsBoot,
                            .scripts = scripts,
                            .preview = preview}),
-      panelWorld_(allocator, levels.Session(), players_.Primary().WorldSource()) {
+      panelWorld_(allocator, levels.Session(), players_.Primary().WorldSource()),
+      changed_(allocator) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
     ShellTryoutPreferences* const preferences = &preferences_;
@@ -616,6 +617,10 @@ void ShellTryout::Tick() noexcept {
     }
 
     reentryReported_ = false;
+    if (const bool inProgress = IsTryoutInProgress(); inProgress != reportedInProgress_) {
+        reportedInProgress_ = inProgress;
+        changed_.Broadcast();
+    }
 }
 
 void ShellTryout::TickSession() noexcept {
@@ -631,7 +636,7 @@ void ShellTryout::TickSession() noexcept {
     players_.Step();
     if (HasSession()) {
         // 적용 결과 알림이다(c-D3). 반영하자마자 거절한 게임과 이번 프레임 끝에 적용한 게임을 알림
-        // 하나로 모은다(Docs/Design/RocksStrata 55.4절 9).
+        // 하나로 모은다(Docs/Design/RocksStrata 57.4절 9).
         sparksReload_.Flush();
         return;
     }

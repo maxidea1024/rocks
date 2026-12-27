@@ -29,7 +29,7 @@
 #include <World/Streaming/StreamingSource.h>
 #include <World/World.h>
 
-// Tryout 플레이어 여럿의 시험이다(Docs/Design/RocksStrata 55.4절): 플레이어마다 Engine과 World가
+// Tryout 플레이어 여럿의 시험이다(Docs/Design/RocksStrata 57.4절): 플레이어마다 Engine과 World가
 // 하나씩이고, 시작·멈춤·끝을 함께 하고, 둘째부터는 옆에 창을 연다.
 namespace tryout_players_tests_file {
 

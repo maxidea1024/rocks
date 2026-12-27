@@ -34,7 +34,7 @@ namespace rocks::editor {
 
 class TryoutGameRunner;
 
-// 게임패드를 누가 받는지다(Docs/Design/RocksStrata 55.4절 7).
+// 게임패드를 누가 받는지다(Docs/Design/RocksStrata 57.4절 7).
 enum class TryoutGamepads : uint8 {
     // 키보드 초점이 있는 동안 받는다.
     WithFocus,

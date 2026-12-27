@@ -9,6 +9,8 @@
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py cloth <path to SK_GoldenCloth.gltf>"
 # The blend space golden bundle (section 23.7) has its own step as well (the same glTF as the content step):
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py blend <path to SK_Column.gltf>"
+# The terrain grass golden bundle (section 23.1) is made by one more step:
+#   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py grass"
 # The glTF comes from make_column_gltf.py. The content step deletes /Game/RxGolden first, so the result does not depend
 # on earlier runs (expression and import GUIDs are new each time; the golden test does not compare them).
 #
@@ -51,6 +53,12 @@
 # - BS_GoldenLine, BS_GoldenPlane and BS_GoldenGrid, made by URocksExportGoldenLibrary (Python cannot write samples or axes).
 #   The step plays each at 60 Hz with changing input and logs "RXGOLDEN blend <name> <frame> <position> <sample weights>",
 #   which the Rocks golden test compares.
+#
+# Grass step (/Game/RxGoldenGrass):
+# - SM_GoldenGrass: copy of the engine cube. M_Golden: the same material as the main step.
+# - GT_Golden: grass type with two varieties. The first has a non-default value in every field Rocks maps, different per
+#   platform and per quality level densities and distances, and an empty first material override. The second has the
+#   default values and the mesh.
 import sys
 
 import unreal
@@ -310,6 +318,55 @@ def make_cloth_mesh(gltf):
     log("clothing mesh %s" % found[0])
 
 
+GRASS_ROOT = "/Game/RxGoldenGrass"
+
+
+def make_grass_type():
+    mesh_path = GRASS_ROOT + "/SM_GoldenGrass"
+    if library.duplicate_asset("/Engine/BasicShapes/Cube", mesh_path) is None:
+        raise RuntimeError("cannot copy the engine cube to %s" % mesh_path)
+
+    save(mesh_path)
+    make_material(GRASS_ROOT, False)
+    grass_class = unreal.load_class(None, "/Script/Landscape.LandscapeGrassType")
+    grass = tools.create_asset("GT_Golden", GRASS_ROOT, grass_class, None)
+    if grass is None:
+        raise RuntimeError("cannot create the grass type")
+
+    mesh = mesh_path + ".SM_GoldenGrass"
+    first = ",".join([
+        'GrassMesh="%s"' % mesh,
+        'OverrideMaterials=(None,"%s/M_Golden.M_Golden")' % GRASS_ROOT,
+        "GrassDensity=(Default=250)",
+        "GrassDensityQuality=(Default=300,PerQuality=((0, 50),(3, 500)))",
+        "bUseGrid=False",
+        "PlacementJitter=0.5",
+        "StartCullDistance=(Default=1500)",
+        "StartCullDistanceQuality=(Default=2500)",
+        "EndCullDistance=(Default=3500)",
+        "EndCullDistanceQuality=(Default=4500,PerQuality=((1, 900)))",
+        "MinLOD=2",
+        "AllowedDensityRange=(Min=0.25,Max=0.75)",
+        "Scaling=LockXY",
+        "ScaleX=(Min=0.5,Max=1.5)",
+        "ScaleY=(Min=2,Max=3)",
+        "ScaleZ=(Min=0.25,Max=4)",
+        "bWeightAttenuatesMaxScale=True",
+        "MaxScaleWeightAttenuation=0.125",
+        "RandomRotation=False",
+        "AlignToSurface=False",
+        "bAlignToTriangleNormals=False",
+        "LightingChannels=(bChannel0=False,bChannel1=True,bChannel2=True)",
+        "bReceivesDecals=False",
+        "bAffectDistanceFieldLighting=True",
+        "bCastDynamicShadow=False",
+        "bCastContactShadow=False",
+    ])
+    configure(grass, GrassVarieties='((%s),(GrassMesh="%s"))' % (first, mesh), bEnableDensityScaling="False")
+    save(grass.get_path_name())
+    log("grass type %s" % grass.get_path_name())
+
+
 SOFT_OLD = ROOT + "/SK_SoftTarget_Old"
 SOFT_NEW = ROOT + "/SK_SoftTarget"
 
@@ -407,8 +464,13 @@ elif step == "blend" and len(sys.argv) > 2:
         library.delete_directory(BLEND_ROOT)
 
     make_blends(find_clip(import_column(sys.argv[2], BLEND_ROOT)))
+elif step == "grass":
+    if library.does_directory_exist(GRASS_ROOT):
+        library.delete_directory(GRASS_ROOT)
+
+    make_grass_type()
 else:
     raise RuntimeError("usage: make_golden_content.py content <path to SK_Column.gltf> | redirect | substrate"
-                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf>")
+                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf> | grass")
 
 log("done %s" % step)

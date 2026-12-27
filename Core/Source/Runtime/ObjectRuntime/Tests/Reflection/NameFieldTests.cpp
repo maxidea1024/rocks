@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <Object/FieldValueSame.h>
 #include <Object/GeneratedFieldCodec.h>
 #include <Object/NameField.h>
 #include <Platform/Fatal.h>
@@ -355,6 +356,13 @@ TEST(NameField_ValueConversionAndWire) {
         REQUIRE(detail::CopyFieldValue(token, copied));
         CHECK(copied.kind == ValueKind::Name && copied.name == token &&
               copied.name.displayId == token.displayId);
+
+        // 대소문자만 다른 이름은 같은 이름이지만 같은 값은 아니다. 편집이 그 변화를 써야 한다.
+        const Name other = Intern(pool, "GRIP");
+        FieldValue recased(allocator);
+        REQUIRE(detail::CopyFieldValue(other, recased));
+        CHECK(other == token && SameFieldValue(copied, copied));
+        CHECK(!SameFieldValue(copied, recased));
 
         Name target{};
         REQUIRE(detail::WriteTargetValue<ValueKind::Name>(target, copied));

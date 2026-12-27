@@ -21,7 +21,7 @@ namespace rocks::editor {
 
 namespace {
 
-// 레벨 메시 묶기 메뉴 모듈이다(Docs/Design/RocksStrata 56장). Startup이 셸 메뉴에 묶음을 더하고
+// 레벨 메시 묶기 메뉴 모듈이다(Docs/Design/RocksStrata 58장). Startup이 셸 메뉴에 묶음을 더하고
 // Shutdown이 뺀다. 셸 뒤에 싣는 에디터 기능 모듈이다(StrataFeatureModules).
 class LevelMeshBatchingEditorModule final : public ModuleImplementation {
 public:

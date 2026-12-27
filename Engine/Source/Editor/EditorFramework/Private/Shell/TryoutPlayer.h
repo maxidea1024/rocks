@@ -117,7 +117,7 @@ struct TryoutPlayerStart {
     bool debugsScripts = true;
 };
 
-// Tryout의 플레이어 하나다(Docs/Design/RocksStrata 55.3절 STD383 — 게임 하나가 Engine 하나다).
+// Tryout의 플레이어 하나다(Docs/Design/RocksStrata 57.3절 STD383 — 게임 하나가 Engine 하나다).
 // 게임을 돌리는 데 필요한 것을 모두 쥔다: 설정 문맥, 게임 시작 설명, 화면, 새 창, 세션, 게임
 // World를 에디터 패널에 보이는 소스. 셸(ShellTryout)이 하나를 계속 쥐고 Play마다 다시 시작한다.
 //

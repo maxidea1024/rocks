@@ -15,8 +15,10 @@
 namespace rocks::editor {
 
 class EditDocument;
+class EditorModeManager;
 class EditorWorldSource;
 class EditorViewportGizmoGuideView;
+class EditorViewportGizmoTarget;
 class EditorViewportView;
 class SceneViewElements;
 
@@ -44,6 +46,9 @@ struct LevelViewportGizmoTarget {
 // 대상: LevelSelectionView::ManipulationRoots다(42.8절 4·47장 STD295 — 컴포넌트를 골랐으면 그
 // SceneComponent, 아니면 actor의 루트. 파괴 대기·루트 없음·조상이 함께 선택된 것은 뺀다).
 //
+// 편집 모드(51장 51.5절): 활성 모드가 GizmoTarget을 주면 선택 대신 그것을 움직인다. 기록은 그
+// 대상이 한다. 대상을 주지 않고 UsesTransformGizmo가 거짓이면 gizmo가 없다.
+//
 // 사용 예(레벨 viewport 패널):
 //   gizmo_ = UniquePtr<LevelViewportGizmo>::TryMake(allocator, allocator, source, *viewport_);
 //   viewport_->SetInteraction(gizmo_.Get());
@@ -66,6 +71,14 @@ public:
         guide_ = view;
     }
 
+    // 활성 모드를 물을 관리자다(null이면 늘 선택을 움직인다 — 시험). 이 객체보다 오래 산다.
+    void SetModes(const EditorModeManager* modes) noexcept {
+        modes_ = modes;
+    }
+
+    // 활성 모드가 준 대상이다(없으면 null).
+    EditorViewportGizmoTarget* ModeTarget() const noexcept;
+
     // 보는 World 문서의 선택을 구독한다(앞 구독은 놓고 진행 중 끌기는 지금 값으로 닫는다). 열린
     // 것이 없으면 구독 없이 성공이다. 오류: 구독 할당 실패.
     Result<void> Connect() noexcept;
@@ -86,6 +99,16 @@ public:
 
     // 모드를 바꾼다(끄는 중이면 무시 — UE도 끄는 동안 모드 키를 받지 않는다).
     void SetMode(EditorViewportGizmoMode mode) noexcept;
+    // 편집 모드가 잠깐 바꾼다(51.4절). 바꾸기 전의 모드를 기억하고, 이미 바꾼 채면 처음 것을 그대로
+    // 둔다. 끄는 중이면 무시한다.
+    void TakeMode(EditorViewportGizmoMode mode) noexcept;
+    // TakeMode가 기억한 모드로 되돌린다(그사이 사용자가 바꿨어도 — UE). 기억한 것이 없거나 끄는
+    // 중이면 그대로다.
+    void ReturnMode() noexcept;
+    // 기억한 모드를 잊는다(편집 모드가 바뀌었다).
+    void ForgetTakenMode() noexcept {
+        returnMode_.Reset();
+    }
     // Translate → Rotate → Scale → Translate다(UE CycleTransformGizmos). Select면 그대로다(gizmo가
     // 없다 — UE OnCycleWidgetMode).
     void CycleMode() noexcept;
@@ -113,6 +136,9 @@ public:
         return drag_.IsActive();
     }
 
+    // 모드 대상을 끄는 중이면 처음으로 되돌려 끝내고 참이다. 선택을 끄거나 끌기가 없으면 거짓이다.
+    bool CancelTargetDrag() noexcept;
+
     bool OnPress(const EditorViewportPointer& pointer) noexcept override;
     void OnDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnRelease(const EditorViewportPointer& pointer) noexcept override;
@@ -123,6 +149,15 @@ private:
     void OnSelectionChanged(const SelectionSet& selection,
                             const SelectionEvent& event) noexcept override;
 
+    // 선택을 움직이는 gizmo가 보이는지다(모드가 끄지 않음).
+    bool UsesSelection() const noexcept;
+    // frame에 놓은 지금 모드의 gizmo다(대상이 쓰지 않는 부위는 숨긴다).
+    EditorViewportGizmoState MakeState(const EditorViewportGizmoFrame& frame,
+                                       float dpiScale) const noexcept;
+    // 모드 대상의 part 끌기를 시작한다.
+    bool BeginTarget(EditorViewportGizmoTarget& target, const EditorViewportProjection& projection,
+                     const EditorViewportGizmoState& state, EditorViewportGizmoPart part,
+                     const EditorViewportPointer& pointer) noexcept;
     // 지금 카메라·물리 크기의 투영이다(크기가 0이면 없다).
     Optional<EditorViewportProjection> Projection() const noexcept;
     // 지금 선택의 gizmo 틀이다(끌 수 있는 것이 없으면 없다).
@@ -156,9 +191,15 @@ private:
     EditorWorldSource& worldSource_;
     EditorViewportView& viewport_;
     EditorViewportGizmoGuideView* guide_ = nullptr;
+    const EditorModeManager* modes_ = nullptr;
+    // 끄는 중인 모드 대상이다(선택을 끌거나 끌기가 없으면 null). 모드가 끝나기 전에 끌기를 닫는다.
+    EditorViewportGizmoTarget* dragTarget_ = nullptr;
     // 선택을 구독한 문서다(null이면 구독 없음).
     EditDocument* listened_ = nullptr;
     EditorViewportGizmoMode mode_ = EditorViewportGizmoMode::Translate;
+    // 편집 모드가 바꾼 모드와 그 전의 모드다. 바꾸지 않았으면 비어 있다.
+    EditorViewportGizmoMode takenMode_ = EditorViewportGizmoMode::Translate;
+    Optional<EditorViewportGizmoMode> returnMode_;
     EditorViewportGizmoSpace space_ = EditorViewportGizmoSpace::World;
     EditorViewportGizmoPart hovered_ = EditorViewportGizmoPart::None;
     EditorViewportGizmoDrag drag_;

@@ -11,7 +11,7 @@ class Element;
 
 namespace rocks::editor {
 
-// 묶기 메뉴가 사용자에게 묻는 창이다(Docs/Design/RocksStrata 56.3절). 시험은 답을 정해 둔 것으로
+// 묶기 메뉴가 사용자에게 묻는 창이다(Docs/Design/RocksStrata 58.3절). 시험은 답을 정해 둔 것으로
 // 바꾼다.
 class MeshBatchPrompts {
 public:

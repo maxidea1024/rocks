@@ -381,6 +381,28 @@ struct Scene {
             return false;
         }
 
+        // 정점 3만 본 1에, 나머지는 뿌리에 붙은 같은 모양이다.
+        MeshSource weighted(allocator);
+        if (!BuildPolygonMesh(weighted, points, polygons, 2, false) ||
+            !SlotNames(weighted, groupNames)) {
+            return false;
+        }
+
+        auto weights = weighted.AddAttribute(MeshElement::Vertex, MeshAttributeName::SkinWeights,
+                                             MeshValueType::BoneInfluences, 1);
+        for (uint32 vertex = 0; weights && vertex < 4; ++vertex) {
+            const BoneInfluence influence{static_cast<uint16>(vertex == 3 ? 1 : 0),
+                                          BoneWeightTotal};
+            if (!weighted.SetInfluences(weights.Value(), vertex,
+                                        Span<const BoneInfluence>(&influence, 1))) {
+                return false;
+            }
+        }
+
+        if (!weights) {
+            return false;
+        }
+
         const ObjectHandle mesh = created.Value().Handle();
         {
             auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, mesh);
@@ -418,7 +440,10 @@ struct Scene {
                 // 기본 비율(0.5)은 축소다 — LOD 0은 원본을 그대로 쓴다.
                 lod.reduction.percentTriangles = index == 0 ? 1.0f : 0.5f;
 
+                // LOD 2의 baked 자리에는 가중치가 있는 원본을 둔다(hasBakedSource 거짓 — 쓰이지
+                // 않는 본 시험이 켠다).
                 if ((lod.hasSource && !source.Store(bulk, env.names, lod.source)) ||
+                    (index == 2 && !weighted.Store(bulk, env.names, lod.bakedSource)) ||
                     !target.sourceLods.TryPushBack(Move(lod))) {
                     return false;
                 }

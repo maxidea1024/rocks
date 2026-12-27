@@ -13,7 +13,7 @@
 #include <Localization/Text.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 
-// 묶기 결과의 알림 글이다(Docs/Design/RocksStrata 56.4절).
+// 묶기 결과의 알림 글이다(Docs/Design/RocksStrata 58.4절).
 namespace rocks::editor {
 
 namespace {

@@ -27,9 +27,10 @@
 namespace rocks::render {
 
 // 행 수 상한이다(기본 행 포함). 번호는 행/255로 8 bit에 담긴다(UE GetSubsurfaceProfileId —
-// SubsurfaceProfile.cpp:827). UE AddProfile은 상한 없이 늘어 256행부터 잘못 해독되지만 Rocks는
+// SubsurfaceProfile.cpp:827). 254는 화소별 산란, 255는 산란하지 않는 화소의 번호다(Shared
+// SubsurfacePerPixelLayout.h). UE AddProfile은 상한 없이 늘어 256행부터 잘못 해독되지만 Rocks는
 // CapacityExceeded로 거부한다.
-inline constexpr uint32 MaxSubsurfaceProfiles = 256;
+inline constexpr uint32 MaxSubsurfaceProfiles = 254;
 // 기본 profile 행이다(머티리얼에 profile이 없을 때 — UE 기본 행 0).
 inline constexpr uint32 DefaultSubsurfaceProfileRow = DefaultProfileRow;
 

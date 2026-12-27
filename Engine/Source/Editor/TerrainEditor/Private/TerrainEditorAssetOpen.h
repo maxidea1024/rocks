@@ -17,9 +17,10 @@ namespace editor {
 class EditorWorldServices;
 } // namespace editor
 
-// 연 에셋 패키지의 대표 에셋(이름이 빈 자식)과 그 패키지 집합이다.
+// 연 에셋 패키지, 그 대표 에셋(이름이 빈 자식), 그 패키지 집합이다.
 struct TerrainEditorOpenedAsset {
     EditorPackageSet* set = nullptr;
+    ObjectHandle package{};
     ObjectHandle representative{};
 };
 

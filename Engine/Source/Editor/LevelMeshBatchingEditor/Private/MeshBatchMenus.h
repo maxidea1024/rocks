@@ -23,7 +23,7 @@ enum class MeshBatchOffReason : uint8;
 inline constexpr StringView MeshBatchMenuSection = "MeshBatches";
 inline constexpr StringView MeshBatchUpdateLevelEntry = "UpdateMeshBatches";
 
-// 레벨 에셋, prefab 에셋, Outliner, Build 메뉴에 묶음을 더한다(Docs/Design/RocksStrata 56.3절).
+// 레벨 에셋, prefab 에셋, Outliner, Build 메뉴에 묶음을 더한다(Docs/Design/RocksStrata 58.3절).
 // 메뉴가 아직 등록되지 않았어도 된다. commands는 돌려준 소유자를 놓을 때까지 산다. 오류:
 // 등록부의 오류.
 Result<MenuOwnerToken> RegisterMeshBatchMenus(MenuRegistry& menus, MeshBatchCommands& commands,

@@ -163,4 +163,5 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 20(2026-12-24): `StreamingSourceComponent::IsStreamingCompleted`를 더함(2.6.4절).
 - 개정 21(2026-12-24): 완료 질의의 남은 셀 수(4.7.1절)와 셀 사이 느슨한 참조(4.8절), Sparks의 층·기다리기 연동([52장](../ScriptRuntime/52-EI4e.ko.md)).
 - 개정 22(2026-12-27): 저장이 아직 읽지 않은 메시의 bounds를 에셋에서 읽음(2.5.1절, WSD21 — Ignis 세션이 찾음).
-- 개정 23(2026-12-28): 편집기 카메라가 플레이어 소스를 대신함(2.6.2절, WSD22 — RocksStrata ST10d6).
+- 개정 23(2026-12-24): 셀 본문이 선언한 파생 에셋은 그 셀의 `assets`에 둔다(3.6절 규칙 1 — 지형 TN12b2). 구운 안쪽 레벨의 선언도 나누고, 저장 태그에 없는 선언은 `StaleIndexTags` 경고다. NeverCook 레벨을 굽는 인스턴스는 `NeverCookReferenced` 오류다.
+- 개정 24(2026-12-28): 편집기 카메라가 플레이어 소스를 대신함(2.6.2절, WSD22 — RocksStrata ST10d6).

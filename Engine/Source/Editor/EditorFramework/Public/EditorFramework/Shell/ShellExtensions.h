@@ -7,6 +7,7 @@
 #include <EditorFramework/Shell/AssetEditorListener.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
+#include <EditorFramework/Shell/CommandletExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/PathPickerExtension.h>
 #include <EditorFramework/Shell/ReferenceViewerExtension.h>
@@ -39,6 +40,7 @@ class CommandList;
 namespace rocks::editor {
 
 class EditorAssetSession;
+class ShellSceneRendering;
 class ShellTryoutHost;
 
 // 확장 패널의 기본 배치 자리다(셸이 기본 배치를 만들 때 쓴다 — Docs/Design/RocksStrata 20장
@@ -227,6 +229,17 @@ public:
     // 셸의 Tryout이다(걸기 전이나 뗀 뒤면 null). Detach와 무관하다.
     ShellTryoutHost* Tryout() const noexcept {
         return tryoutHost_;
+    }
+
+    // 셸의 장면 렌더 서비스를 건다(장치를 연 셸 실행이나 장면을 그리는 명령이 걸고 null로 뗀다).
+    // scenes는 뗄 때까지 산다.
+    void AttachScenes(ShellSceneRendering* scenes) noexcept {
+        scenes_ = scenes;
+    }
+
+    // 셸의 장면 렌더 서비스다(걸기 전이나 뗀 뒤, 장치가 없는 명령이면 null). Detach와 무관하다.
+    ShellSceneRendering* Scenes() const noexcept {
+        return scenes_;
     }
 
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 순서는 배치
@@ -418,6 +431,28 @@ public:
         return preSaveHooks_;
     }
 
+    // 창 없이 부를 명령을 등록한다(Docs/Design/RocksStrata 55장 — `--run=<이름>`). 토큰을 놓으면
+    // 명령(그 lease)을 놓는다. 오류: 이름 규칙 위반이나 함수 없음 InvalidArgument, 같은 이름
+    // AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken> RegisterCommandlet(CommandletExtension&& extension) noexcept;
+
+    bool HasCommandlet(StringView name) const noexcept;
+
+    // name 명령이 장면을 그리는가다(CommandletExtension::needsScene — 없는 이름은 거짓).
+    bool CommandletNeedsScene(StringView name) const noexcept;
+
+    usize CommandletCount() const noexcept {
+        return commandlets_.Size();
+    }
+
+    // index번째 명령의 이름이다(등록 순서 — 범위 밖이면 빈 값).
+    StringView CommandletNameAt(usize index) const noexcept;
+
+    // name 명령을 부른다. 오류: 없는 이름 NotFound, 그 밖은 명령의 오류. 명령 안에서 명령을
+    // 등록하거나 놓지 않는다.
+    Result<int32> RunCommandlet(StringView name, ShellCommandletContext& context,
+                                Span<const StringView> arguments) noexcept;
+
     // 에셋 타입들의 썸네일 그리는 법을 등록한다(Docs/Design/RocksStrata 52장 STD344 — 타입마다
     // 하나). types는 복사한다. 토큰을 놓으면 등록(그 lease)을 놓는다 — 이미 만든 일감은 lease
     // 사본으로 코드를 보존한다. 오류: types가 비었거나 빈 타입·같은 타입이 두 번이거나 함수 없음
@@ -549,6 +584,12 @@ private:
         AssetPreSaveToken token;
     };
 
+    // 명령 등록 하나다.
+    struct CommandletEntry {
+        uint64 handle = 0;
+        CommandletExtension extension;
+    };
+
     // 썸네일 등록 하나다.
     struct ThumbnailEntry {
         explicit ThumbnailEntry(Allocator& allocator) noexcept : types(allocator) {
@@ -578,6 +619,8 @@ private:
     };
 
     void Release(uint64 handle) noexcept;
+    // handle이 명령 등록이면 놓고 참이다(ShellExtensionsCommandlets.cpp).
+    bool ReleaseCommandlet(uint64 handle) noexcept;
     // handle이 창 명령이면 창에서 떼고 놓은 뒤 참이다.
     bool ReleaseWindowCommands(uint64 handle) noexcept;
     // handle이 Tryout 확장이면 세션을 끝낸 뒤 놓고 참이다.
@@ -661,9 +704,11 @@ private:
     Array<FrameEntry> frames_;
     // 저장하지 않은 일이다(등록 순서 — 번호가 커지는 순서와 같다).
     Array<UnsavedEntry> unsaved_;
+    Array<CommandletEntry> commandlets_;
     // Tryout 확장이다(등록 순서).
     Array<TryoutEntry> tryouts_;
     ShellTryoutHost* tryoutHost_ = nullptr;
+    ShellSceneRendering* scenes_ = nullptr;
     uint64 nextHandle_ = 1;
 };
 

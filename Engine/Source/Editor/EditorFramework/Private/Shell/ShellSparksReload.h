@@ -35,7 +35,7 @@ struct SparksReloadNotice {
 // PIE 인스턴스를 재인스턴스하고 결과를 알리는 자리). ShellTryout이 Tryout 설정 lane 안·RunFrame
 // 밖에서 OnSessionStarted·ReloadGame을 부르고, 셸 Tick에서 Flush를 부른다.
 //
-// 플레이어가 여럿이면 게임마다 반영하고 알림은 하나만 띄운다(Docs/Design/RocksStrata 55.4절 9):
+// 플레이어가 여럿이면 게임마다 반영하고 알림은 하나만 띄운다(Docs/Design/RocksStrata 57.4절 9):
 // 하나라도 실패하면 실패, 하나라도 재시작이 필요하면 재시작, 그 밖에는 적용한 것을 더한 요약이다.
 //
 // 사용 예(ShellTryout):

@@ -33,6 +33,18 @@ struct alignas(16) RadiaWorldProbeParameters {
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>>
         radiaWorldProbeTracedRadiance;
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaWorldProbeHitDistance;
+    // 하드웨어 광선 추적의 장면이다(RayTracing/RaySceneCommon.rsh).
+    // RadiaWorldProbeRayTraceCompute만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
+    // 광선 CS를 나눈 두 단계 사이의 히트 기록, 자리, 빛이다(Docs/Design/RayScene 8.4.2절). 앞
+    // 단계가 둘을 쓰고 뒤 단계가 셋을 읽는다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitPlaces;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitLights;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
     // 전역 거리장과 surface cache, 하늘이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> globalDistanceFieldClipmaps;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;

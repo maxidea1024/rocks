@@ -34,7 +34,7 @@ TEST(ToolElements_NoticeBoxLaysOutIconTextAndContent) {
     REQUIRE(content.Value()->SetWidthOverride(30));
     REQUIRE(content.Value()->SetHeightOverride(20));
     REQUIRE(notice.Value()->Initialize({.kind = NoticeKind::Error,
-                                        .message = "Failed",
+                                        .message = Invariant("Failed"),
                                         .content = content.Value(),
                                         .autoWrap = false,
                                         .fontSize = ToolButtonFontSize}));
@@ -44,6 +44,10 @@ TEST(ToolElements_NoticeBoxLaysOutIconTextAndContent) {
     CHECK(box.size.y >= DefaultNoticeBoxStyle().padding * 2 + icons::Icon24.y);
     CHECK(placed.render.tx - box.render.tx == box.size.x - DefaultNoticeBoxStyle().padding - 30);
     CHECK(notice.Value()->Kind() == NoticeKind::Error && notice.Value()->Message() == "Failed");
+    REQUIRE(notice.Value()->SetMessage(Invariant("Saved")));
+    CHECK(notice.Value()->Message() == "Saved");
+    REQUIRE(notice.Value()->SetMessage(Text()));
+    CHECK(notice.Value()->Message().IsEmpty());
     REQUIRE(notice.Value()->SetKind(NoticeKind::Info));
     CHECK(notice.Value()->Kind() == NoticeKind::Info);
 
@@ -73,10 +77,6 @@ TEST(ToolElements_NoticeBoxLaysOutIconTextAndContent) {
     CHECK(notice.Value()->ComputeDesiredSize(1.0f).x == narrow.x + 4);
     compact.iconSize = -1;
     CHECK(notice.Value()->SetStyle(compact).Error() == ErrorCode::InvalidArgument);
-
-    // 번역되는 메시지도 같은 칸에 보인다.
-    REQUIRE(notice.Value()->BindMessage(Text::FromValue("Bound")));
-    CHECK(notice.Value()->Message() == "Bound");
 }
 
 // 명시하지 않은 알림 상자는 활성 앱 스타일 "NoticeBox"를 받고(값이 바뀌면 다시), 명시 SetStyle은
@@ -97,8 +97,10 @@ TEST(ToolElements_NoticeBoxUsesAppStyle) {
     REQUIRE(registry.Value()->Register(EditorStyleName, editor.Value()));
     bench.app.SetStyleRegistry(registry.Value());
     REQUIRE(bench.app.SetAppStyle(EditorStyleName));
-    REQUIRE(loose.Value()->Initialize({.message = "Free", .fontSize = ToolButtonFontSize}));
-    REQUIRE(pinned.Value()->Initialize({.message = "Pinned", .fontSize = ToolButtonFontSize}));
+    REQUIRE(
+        loose.Value()->Initialize({.message = Invariant("Free"), .fontSize = ToolButtonFontSize}));
+    REQUIRE(pinned.Value()->Initialize(
+        {.message = Invariant("Pinned"), .fontSize = ToolButtonFontSize}));
     NoticeBoxStyle own = DefaultNoticeBoxStyle();
     own.iconGap = 4;
     REQUIRE(pinned.Value()->SetStyle(own));

@@ -180,6 +180,11 @@ VulkanDevice::CreateTransientHeap(const TransientHeapDesc& desc) noexcept {
     record.memoryType = type.Value();
     VkMemoryAllocateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    // 버퍼 용도에 device address가 있을 수 있다(BufferUsageFor).
+    VkMemoryAllocateFlagsInfo addressable = {};
+    addressable.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+    addressable.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    info.pNext = rayQuery_ && desc.kind == TransientHeapKind::Buffers ? &addressable : nullptr;
     info.allocationSize = desc.bytes;
     info.memoryTypeIndex = record.memoryType;
     const VkResult result = functions_.vkAllocateMemory(device_, &info, nullptr, &record.memory);
@@ -272,7 +277,9 @@ Result<TransientPlacement> VulkanDevice::GetBufferPlacement(const BufferDesc& de
         return Result<TransientPlacement>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (desc.size > caps_.limits.bufferBytes) {
+    // 가속 구조 저장소는 나눠 쓰는 heap에 두지 않는다(내용이 프레임을 넘어 산다).
+    if (desc.size > caps_.limits.bufferBytes ||
+        HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
         return Result<TransientPlacement>::Failure(ErrorCode::Unsupported);
     }
 
@@ -289,7 +296,7 @@ Result<TransientPlacement> VulkanDevice::GetBufferPlacement(const BufferDesc& de
 
     TransientPlacement placement;
     placement.bytes = requirements.memory.size;
-    placement.alignment = requirements.memory.alignment;
+    placement.alignment = BufferAlignment(desc.usage, requirements.memory.alignment);
     placement.kind = TransientHeapKind::Buffers;
     return Result<TransientPlacement>::Success(placement);
 }
@@ -307,6 +314,10 @@ Result<TextureHandle> VulkanDevice::CreatePlacedTexture(TransientHeapHandle heap
 
 Result<BufferHandle> VulkanDevice::CreatePlacedBuffer(TransientHeapHandle heap, uint64 offset,
                                                       const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::Unsupported);
+    }
+
     const Placement placement{heap.slot, offset};
     return CreateBufferIn(desc, {}, &placement);
 }

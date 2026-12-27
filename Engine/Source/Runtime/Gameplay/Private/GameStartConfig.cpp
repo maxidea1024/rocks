@@ -5,6 +5,7 @@
 #include <Gameplay/GameStartConfig.h>
 #include <Gameplay/GameplayClassesSettings.generated.h>
 #include <Gameplay/GameplayClassesSettings.h>
+#include <Gameplay/LevelPackageMap.h>
 #include <LevelAssets/MapsSettings.generated.h>
 #include <LevelAssets/MapsSettings.h>
 
@@ -167,7 +168,10 @@ Result<void> BuildGameStartConfig(const GameStartSources& sources, GameStartConf
     GameInstanceConfig& game = out.game_;
     game.netMode = sources.netMode;
     game.moduleSubsystems = true;
-    game.defaultMap.name = out.mapName_.View();
+    if (!out.mapName_.IsEmpty()) {
+        game.defaultMap = LevelPackageMap(out.mapName_.View());
+    }
+
     game.defaultDirectorClass = out.directorClass_.View();
     game.gameInstanceClass = out.gameInstanceClass_.View();
     game.localPlayerClass = out.localPlayerClass_.View();

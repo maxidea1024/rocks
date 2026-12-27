@@ -172,7 +172,7 @@
 
 - **Renderer lane 처리기.** `RendererLaneProcessor`(Renderer 모듈, `RenderLaneProcessor` 구현): `OnLaneStart`에서 `EngineRenderResources`(Engine·Project)·`PipelineCache`·`GraphResourcePool`·`RendererGpu::Open`, 프레임마다 `RenderFrameFunction`으로 `ApplyFrame`(장면마다)·`UploadScene`·`AddScenePasses`·tone map·UI 덧그리기(`LaneUiRenderer`, Load)·present, `OnLaneStop`에서 `Close`(handle은 lane Retire). 직전 HZB 등 `retired`는 그래프 실행 뒤 lane Retire.
 - **게임 lane 송신(CR12 최소).** `WorldIntegration`의 `RenderSceneSender`: 월드마다 `RenderSceneId`, 프레임 끝에 `StaticMeshComponent`의 등록·이동·해제·머티리얼 바뀜을 `SceneChangeList`로 모아 `RendererFramePacket`(view는 플레이어 카메라)으로 보낸다. 컴포넌트 렌더 상태 dirty(`MarkRenderStateDirty`)를 쓴다. 머티리얼은 머티리얼 에셋마다 `RenderMaterialId` 하나(로드된 에셋 표 — 사용자 수로 제거, 제거 뒤 GPU 완료까지 artifact lease 유지), 파라미터 값과 artifact 참조를 보낸다(상수 평가는 렌더 lane — 결정 RB1).
-- **메시 GPU 업로드.** `MakeStaticMeshRenderDesc(lod, bulkBuffer)`(22.2절)와 게임 lane `PostResource` 업로드(`TextureRenderCache`와 같은 방식 — 결정 RA7): 메시 에셋마다 bulk 버퍼 handle 하나, LOD 0만(LOD 선택은 RS 후속).
+- **메시 GPU 업로드.** `MakeStaticMeshRenderDesc(lod, bulkBuffer)`(22.2절)와 게임 lane `PostResource` 업로드(`TextureRenderCache`와 같은 방식 — 결정 RA7): 메시 에셋마다 bulk 버퍼 handle 하나, 컴포넌트가 고른 LOD마다 하나씩이다(LOD 선택은 [EngineRuntime 30.9절](../EngineRuntime/30-MeshComponents.ko.md)).
 - **TestContent 메시(선행).** TestContent에 StaticMesh 에셋(cube·plane — 법선·tangent 포함, 메시 임포트 경로로 쿠킹)을 더한다. 임포트 도구가 없으면 메시 세션에 요청한다.
 - **Sandbox.** `--engine`의 `ScreenRenderer` 장면을 Renderer 처리기로 바꾼다(UI 덧그리기·capture는 유지). 시작 레벨에 TestContent 메시·머티리얼을 둔다.
 - **기준 영상 (d).** D3D12·Vulkan·GLES 미리보기 Unlit 장면을 기준 PNG와 대조(채널 ±8, 2% — RenderBase 8절). 기준 영상은 D3D12로 만들고 사람 확인 뒤 커밋한다(사람 확인 항목은 마지막에 한꺼번에).

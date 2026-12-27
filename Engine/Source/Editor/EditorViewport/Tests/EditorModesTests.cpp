@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportGizmoTarget.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeCall.h>
@@ -24,6 +25,7 @@ using editor::EditorModeDesc;
 using editor::EditorModeListener;
 using editor::EditorModeManager;
 using editor::EditorModeToken;
+using editor::EditorViewportGizmoMode;
 using editor::SelectionModeId;
 
 namespace {
@@ -125,9 +127,10 @@ struct CountingListener final : public EditorModeListener {
         destroyedAtList = log != nullptr ? log->destroyed : 0;
     }
 
-    void OnActiveModeLeaving(EditorModeManager& modes, EditorMode& mode) noexcept override {
+    void OnActiveModeLeaving(EditorModeManager& modes, EditorMode* mode) noexcept override {
         ++leaving;
-        leftActive = modes.Active() == &mode;
+        leftActive = modes.Active() == mode;
+        leftSelection = mode == nullptr;
     }
 
     void OnActiveModeChanged(EditorModeManager& modes, StringView from) noexcept override {
@@ -149,6 +152,14 @@ struct CountingListener final : public EditorModeListener {
         ++updates;
     }
 
+    void OnGizmoModeTaken(EditorModeManager&,
+                          const Optional<EditorViewportGizmoMode>& mode) noexcept override {
+        ++gizmoModes;
+        gizmoMode = mode;
+    }
+
+    int32 gizmoModes = 0;
+    Optional<EditorViewportGizmoMode> gizmoMode;
     // 있으면 목록 알림 때까지 부서진 모드 수를 적는다.
     const ModeLog* log = nullptr;
     int32 destroyedAtList = 0;
@@ -159,6 +170,8 @@ struct CountingListener final : public EditorModeListener {
     int32 changes = 0;
     int32 failures = 0;
     bool leftActive = false;
+    // 마지막으로 떠난 것이 Selection이다.
+    bool leftSelection = false;
     bool removeSelf = false;
     ErrorCode nestedError = ErrorCode::None;
     ErrorCode failure = ErrorCode::None;
@@ -240,7 +253,9 @@ TEST(EditorModes_SwitchOrderAndReuse) {
     CHECK(!modes.At(0).active);
     CHECK(a.Is("E"));
     CHECK(listener.changes == 1);
-    CHECK(listener.leaving == 0);
+    // Selection을 떠날 때도 알린다.
+    CHECK(listener.leaving == 1);
+    CHECK(listener.leftSelection);
     CHECK(listener.previous.View() == SelectionModeId);
     // 알림 안에서는 모드를 바꾸지 못한다.
     CHECK(listener.nestedError == ErrorCode::Busy);
@@ -253,9 +268,10 @@ TEST(EditorModes_SwitchOrderAndReuse) {
     REQUIRE(modes.Activate("B"));
     CHECK(a.Is("EX"));
     CHECK(b.Is("E"));
-    CHECK(listener.leaving == 1);
+    CHECK(listener.leaving == 2);
     // 끝내기 전 알림은 아직 켜진 모드로 온다.
     CHECK(listener.leftActive);
+    CHECK(!listener.leftSelection);
     CHECK(listener.previous.View() == "A");
 
     // 다시 켜면 같은 객체를 쓴다.
@@ -458,6 +474,13 @@ TEST(EditorModes_BlockAndUpdate) {
     CHECK(listener.updates == 0);
     modes.RequestUpdate();
     CHECK(listener.updates == 1);
+    CHECK(listener.gizmoModes == 0);
+    modes.TakeGizmoMode(EditorViewportGizmoMode::Scale);
+    CHECK(listener.gizmoModes == 1);
+    CHECK(listener.gizmoMode == Optional<EditorViewportGizmoMode>(EditorViewportGizmoMode::Scale));
+    modes.ReturnGizmoMode();
+    CHECK(listener.gizmoModes == 2);
+    CHECK(!listener.gizmoMode);
     modes.RemoveListener(listener);
 }
 

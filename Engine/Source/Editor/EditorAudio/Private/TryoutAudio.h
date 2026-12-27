@@ -22,7 +22,7 @@ class ShellExtensions;
 // 넣는다(UE bCreateNewAudioDeviceForPlayInEditor). TryoutPlaySettings의 enableGameSound가 꺼졌으면
 // 그 엔진의 소리만 끈다. 미리듣기 엔진과는 따로다. UI 스레드 전용이다.
 //
-// 플레이어가 여럿이면 게임마다 오디오 엔진이 하나씩이다(Docs/Design/RocksStrata 55.4절 8). 음량과
+// 플레이어가 여럿이면 게임마다 오디오 엔진이 하나씩이다(Docs/Design/RocksStrata 57.4절 8). 음량과
 // 음소거는 모든 게임에 한다. soloAudioInFirstPlayer가 켜졌으면 주 플레이어만 소리를 낸다. 하나만
 // 보는 화면(Audio Inspector)은 주 플레이어의 엔진을 본다.
 //

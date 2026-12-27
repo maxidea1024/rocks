@@ -1,6 +1,6 @@
 # Vulkan 그래픽 backend(VulkanGraphics) 설계
 
-기준일: 2026-12-23, 개정 12(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
+기준일: 2026-12-27, 개정 14(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
 
 UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`, 로컬 클론) 원본이다. 경로는 `Engine/Source/Runtime/VulkanRHI/` 기준이며 `Private/`는 `P/`, `Public/`은 `Pub/`로 줄인다. Vulkan 사양 근거는 Vulkan 1.4 사양(Vulkan-Docs)의 절 이름으로 적는다.
 
@@ -99,7 +99,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 **명령 버퍼.** pool 하나(`RESET_COMMAND_BUFFER_BIT`)에서 명령 버퍼 기록을 최대 8개 만들고, 마지막 제출의 fence가 끝난 것을 다시 쓴다(D3D12 기록 저장소와 같은 규칙과 상한). 모두 비행 중이면 소유 스레드는 가장 오래된 것을 기다리고, 다른 스레드(자원 생성·갱신)는 `Busy`다. 명령 버퍼와 pool의 외부 동기화는 장치 내부 잠금이 맡는다(모든 기록이 그 잠금 안이다).
 
-**회수.** D3D12와 같다: `Retire`는 자원·view·descriptor set·메모리를 묶은 회수 항목을 남기고, 기록 중이면 그 프레임의 fence, 아니면 지금까지 제출한 마지막 fence, 아직 제출하지 않은 업로드 기록이 쓰면 그 묶음의 fence를 받는다. 실제 파괴는 소유 스레드의 `EndFrame`·`WaitIdle`·`ReclaimCompleted`가 한다. 회수 목록 용량은 자원을 만들 때 미리 확보한다(회수가 할당 실패로 GPU 사용 중 객체를 놓는 경로가 없다).
+**회수.** D3D12와 같다: `Retire`는 자원·view·descriptor set·메모리를 묶은 회수 항목을 남기고, 기록 중이면 그 프레임의 fence, 아니면 지금까지 제출한 마지막 fence, 아직 제출하지 않은 업로드 기록이 쓰면 그 묶음의 fence를 받는다. 실제 파괴는 소유 스레드의 `EndFrame`·`WaitIdle`·`ReclaimCompleted`가 한다. 회수 목록 용량은 자원을 만들 때 미리 확보한다(회수가 할당 실패로 GPU 사용 중 객체를 놓는 경로가 없다). 끝난 항목은 넣은 순서대로 파괴한다.
 
 ## 5. 메모리
 
@@ -159,7 +159,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
   - 렌더 타깃끼리의 순서(같은 대상이 렌더 타깃 상태로 남은 채 이어지는 pass, 풀에서 다시 쓴 대상, 전이로 닫았다 다시 연 LOAD pass)는 render pass의 바깥 의존(`VK_SUBPASS_EXTERNAL` → 0, color attachment 쓰기 → color attachment 읽기·쓰기)이 맡는다. 암묵 바깥 의존은 `TOP_OF_PIPE`·access 0이라 이 일을 하지 않는다.
   - 모든 텍스처는 `TRANSFER_SRC` usage를 가진다(readback·그래프 `CopySource`, D3D12도 허용한다). 렌더 타깃이 아닌 텍스처를 `RenderTarget`으로, 또는 아무 텍스처를 깊이 상태로 바꾸는 전이는 usage에 없는 layout이므로 무시하고 `IgnoredDraws`에 센다(깊이 텍스처는 GX4).
   - 버퍼에는 layout이 없다. 쓰기가 끼거나 단계가 새로 생기는 전이만 메모리 barrier로 낮추고(앞 상태가 `Unknown`·`Discard`면 모든 쓰기를 기다린다. UE도 `Discard`를 `Unknown`처럼 다룬다), 단계가 줄어드는 읽기 → 읽기는 아무것도 하지 않는다. D3D12가 버퍼 전이를 COMMON 암묵 승격에 맡기는 것과 달리 Vulkan에는 암묵 동기화가 없기 때문이다.
-- render pass 안에서는 layout 전이를 할 수 없다(사양 "Render Pass" 의 barrier 제한). 그래서 `Transition`·`SetTexture` 암묵 전이·`CopyPassTarget`이 barrier를 내야 하면 열린 render pass를 닫고 barrier를 낸 뒤 LOAD render pass로 다시 연다. 묶인 파이프라인·descriptor·push constant·동적 상태는 명령 버퍼 상태라 그대로 남는다. 패스 대상 자신이 렌더 타깃 상태를 떠났으면 다시 열지 않고(그 사이 그리기는 무시된다), 대상이 렌더 타깃으로 돌아오는 전이에서 다시 연다.
+- render pass 안에서는 layout 전이를 할 수 없다(사양 "Render Pass" 의 barrier 제한). 그래서 `Transition`·`SetTexture` 암묵 전이·`CopyPassTarget`이 barrier를 내야 하면 열린 render pass를 닫고 barrier를 낸다. 닫은 render pass는 **다음 그리기가** LOAD로 다시 연다(개정 13). 묶인 파이프라인·descriptor·push constant·동적 상태는 명령 버퍼 상태라 그대로 남는다. 패스 대상 자신이 렌더 타깃 상태를 떠났으면 다시 열지 않고(그 사이 그리기는 무시된다), 대상이 렌더 타깃으로 돌아온 뒤의 그리기에서 다시 연다.
   - `BeginOffscreen`은 대상 mip 0을 추적 상태에서 `RenderTarget`으로 바꾸고(attachment 전이), `EndFrame`은 offscreen 대상을 그대로 둔다. swapchain 중간 이미지는 추적 텍스처가 아니며 attachment ↔ blit 원본 layout을 오간다.
   - 생성: 업로드로 채운 텍스처와 RenderTarget 모두 셰이더 읽기 상태(`SrvGraphics`)로 시작한다(D3D12와 같다).
   - 업로드·readback 기록은 프레임 기록보다 먼저 실행되므로 상태 중립이다: `committed`에서 복사 상태로 바꿨다가 되돌린다(이미 그 상태면 barrier가 없다). `CopyPassTarget`은 원본·대상을 `current`에서 바꿨다가 되돌린다.
@@ -183,7 +183,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 ## 10. 업로드·readback(GX8)
 
-- 업로드 ring: `HOST_VISIBLE | HOST_COHERENT` 버퍼 하나(기본 4 MiB)를 계속 map해 두고 `UploadRingAllocator`로 나눈다. 꽉 차면 D3D12와 같은 순서(소유 스레드: 쌓인 업로드 제출 → 가장 오래된 묶음 대기, 다른 스레드: 전용 staging)다.
+- 업로드 ring: `HOST_VISIBLE | HOST_COHERENT` 버퍼 하나(기본 4 MiB)를 계속 map해 두고 `UploadRingAllocator`로 나눈다. 꽉 차면 D3D12와 같은 순서(소유 스레드: 쌓인 업로드 제출 → 가장 오래된 묶음 대기, 다른 스레드: 전용 staging)다. 제출할 기록이 없는데 ring이 비지 않으면(장치를 잃어 기록을 열지 못한 뒤) 전용 staging을 쓴다.
 - 업로드 기록은 별도 명령 버퍼다. 소유 스레드의 다음 제출(`EndFrame`·`WaitIdle`·`SubmitUploads`·`ReadPixels`·`RequestReadback`)이 그것을 먼저 제출한다. 그래서 갱신 뒤 기록한 그리기, 기록 중 갱신이면 그 프레임 전체가 새 내용을 본다.
 - 텍스처 복사는 빽빽한 행(`bufferRowLength = 0`)이다. Vulkan은 원본 offset이 texel 크기(4) 배수이기만 하면 되므로 D3D12의 256 byte 행 정렬 재배치가 없다. staging에서 올릴 때 offset이 4의 배수가 아니면 ring으로 옮겨 올린다.
 - staging pool: `StagingPool`에 `HOST_VISIBLE | HOST_COHERENT` 버퍼(`TRANSFER_SRC`)를 대 준다. IO가 바로 쓸 수 있는 고정 주소다.
@@ -193,7 +193,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 - render pass는 열쇠(색 형식·load·store 0–8, 깊이 형식·깊이/스텐실 load·store, 읽기 전용 깊이)마다 캐시한다. layout은 시작·끝 모두 attachment layout(색 `COLOR_ATTACHMENT_OPTIMAL`, 깊이 `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`·읽기 전용 `DEPTH_STENCIL_READ_ONLY_OPTIMAL`)이고 전이는 바깥 barrier(GX5)가 한다. 바깥 의존은 색·깊이 attachment 쓰기 → 읽기·쓰기다. 파이프라인은 같은 형식의 호환 render pass로 만든다(load·store·layout은 호환성에 들지 않는다).
 - framebuffer는 attachment view 묶음(크기 포함)으로 캐시하고, attachment 텍스처를 놓을 때 그 view를 쓰는 framebuffer를 회수 목록으로 넘긴다(텍스처마다 framebuffer를 두던 방식을 없앴다). 스텐실이 있는 깊이 타깃은 깊이·스텐실 aspect 둘의 attachment view를 따로 만든다(기본 view는 깊이 aspect만 읽는다).
-- 전이·dispatch·복사로 render pass를 닫으면 모든 attachment를 LOAD로 다시 연다. attachment가 attachment 상태를 떠났으면 열지 않는다.
+- 전이·dispatch·복사로 render pass를 닫으면, 그 뒤 첫 그리기가 모든 attachment를 LOAD로 다시 연다. 그리기가 없으면 열지 않는다. attachment가 attachment 상태를 떠났으면 열지 않는다. 처음에는 닫은 자리에서 바로 다시 열었는데, 그래프가 compute pass를 앞 raster 기록에 이어 쓰므로 그림자 pass 뒤의 compute 사슬이 dispatch마다 8192×8192 깊이를 load·store했다(개정 13).
 - 파이프라인 상태: 타깃별 블렌드(`independentBlend`가 없으면 같아야 한다), alpha-to-coverage, 깊이 bias(`depthBiasClamp` 기능), `depthClampEnable`, 깊이·스텐실 상태, 기본도형, 동적 viewport·scissor·스텐실 기준. `SetViewport`는 음수 높이로 뒤집는다.
 - compute: `ComputePipelineDesc::computeShader`(장치 셰이더)로 만들고 set 0에 값 1의 읽기(버퍼 view·텍스처)·쓰기(storage buffer·storage texel buffer·storage image) binding을 둔다. 모든 파이프라인 layout의 push constant 범위는 VS·PS·CS다. dispatch는 render pass 밖에서 기록하고 descriptor set은 compute bind point에 묶는다. 프레임 descriptor pool에 storage texel buffer 크기를 더했다.
 - 버퍼 쓰기 명령(dispatch·`vkCmdCopyBuffer`·UAV clear의 `vkCmdFillBuffer`) 앞에는 앞선 읽기와의 실행 의존(WAR), 뒤에는 모든 버퍼 읽기·쓰기 단계(간접 인자·정점·index·셰이더·전송)로 가는 메모리 barrier를 둔다. 렌더 그래프 밖 기록의 보수적 순서이고 렌더 그래프가 버퍼 전이를 내면 좁힐 수 있다.
@@ -313,4 +313,6 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - 개정 9(2026-11-25): RenderBase GX6 반영 — 상수 버퍼 binding(`UNIFORM_BUFFER_DYNAMIC` 우선, 같은 버퍼면 동적 offset만 다시 묶기), 진단 버퍼 파이프라인은 SL2까지 `Unsupported`(6·18절).
 - 개정 12(2026-12-23): 제출 fence 칸을 관찰 스레드 상한의 두 배로 늘리고 빈 칸이 나올 때까지 기다린다(4절 — CPU가 붐빌 때 제출이 `Busy`로 실패하던 결함).
 - 개정 11(2026-12-08): `SetTexture` 암묵 전이가 깊이·스텐실 이미지의 DepthRead+SRV 상태를 읽기 상태로 본다(그래프 읽기 합치기와 어긋나지 않게, 8절). 엔진 자체 추적 오류(before 불일치·acquire·split)는 원인을 장치마다 처음 16개까지 Warning으로 남긴다(8절). 로더 GENERAL 메시지는 ID 표 밖에서 늘 남긴다(12절). RS7c2에서 발견.
+- 개정 13(2026-12-26): 닫은 render pass를 닫은 자리가 아니라 다음 그리기에서만 다시 연다(8절). 회수 목록은 넣은 순서대로 파괴해 framebuffer·view가 원본 이미지와 메모리보다 먼저 사라진다(4절).
+- 개정 14(2026-12-26): 장치를 잃은 뒤 가득 찬 업로드 ring에서 `StageUpload`가 끝나지 않던 것을 고침(D3D11·D3D12·Vulkan 모두).
 - 개정 10(2026-11-26): 장치 생성이 쿠킹 보장 샘플링 표(PixelFormat 7.1절)와 형식 능력을 대조한다(3절). 데스크톱은 BC·16비트 unorm·32F 필터, Android는 ASTC LDR·ETC2를 엔진 요구로 두고 없으면 `Unsupported`다.

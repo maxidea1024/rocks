@@ -224,8 +224,11 @@ void InspectorSource::ReadCustoms() noexcept {
 bool InspectorSource::PathRowOff(uint32 custom) const noexcept {
     const CustomCall call(*this);
     const InspectorLayoutBuilder::Custom& record = Customs()[custom];
-    const Delegate<bool()>& enabled = record.row.enabled;
-    return !record.field.IsEmpty() && enabled.IsBound() && !enabled.Execute();
+    return !record.field.IsEmpty() && !IsRowOn(record.row);
+}
+
+bool InspectorSource::IsRowOn(const InspectorCustomRow& row) const noexcept {
+    return (!row.editsTargets || CanEdit()) && (!row.enabled.IsBound() || row.enabled.Execute());
 }
 
 void InspectorSource::ReadArrayCounts(uint32 group, PropertyPath path,
@@ -395,11 +398,7 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
     out.filterText = row.filterText.SourcePattern();
     out.internalName = StringView();
     out.readOnly = false;
-    out.enabled = true;
-    if (row.enabled.IsBound()) {
-        out.enabled = row.enabled.Execute();
-    }
-
+    out.enabled = IsRowOn(row);
     out.valueWidth = row.valueWidth;
     out.toolTip = row.toolTip.Clone();
     out.subduedName = row.subdued;
@@ -430,12 +429,7 @@ bool InspectorSource::ResetCustom(uint64 key) noexcept {
         shown = row.resetVisible.Execute();
     }
 
-    bool enabled = true;
-    if (shown && row.enabled.IsBound()) {
-        enabled = row.enabled.Execute();
-    }
-
-    if (!shown || !enabled) {
+    if (!shown || !IsRowOn(row)) {
         Log::Warning(LogInspector, "The Inspector row {Tag} cannot be reset", custom->tag.View());
         return true;
     }
@@ -522,8 +516,7 @@ bool InspectorSource::CanRunMenuItem(uint64 key, usize index) const noexcept {
     }
 
     const InspectorCustomRow& row = CustomOf(key)->row;
-    return (!row.enabled.IsBound() || row.enabled.Execute()) &&
-           (!item->enabled.IsBound() || item->enabled.Execute());
+    return IsRowOn(row) && (!item->enabled.IsBound() || item->enabled.Execute());
 }
 
 void InspectorSource::RunMenuItem(uint64 key, usize index) noexcept {

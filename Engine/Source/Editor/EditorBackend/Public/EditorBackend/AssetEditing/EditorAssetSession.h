@@ -327,6 +327,25 @@ public:
                              AssetOperationReport& report,
                              AssetNameChoice choice = AssetNameChoice::FirstFree) noexcept;
 
+    // CreateAssetFrom: CreateAsset과 같지만 새 에셋이 source 에셋의 사본에서 시작한다(UE
+    // DuplicateObject로 만든 새 에셋 — 지형 layer info, Docs/Design/Terrain 8.10.4절). 사본은
+    // 원본의 메모리 상태다(Copy와 같다). init은 사본의 대표 객체를 받고, 그 뒤 저장하고 닫는다.
+    // 기록은 Create 단계 하나라 되돌리기 한 번에 사본이 휴지통으로 간다. init이나 저장이 실패하면
+    // 사본을 휴지통으로 보내고 그 오류다(보내지 못하면 Error 로그를 남기고 사본이 남는다). 원본이
+    // 닫혀 있었으면 끝에서 다시 닫는다.
+    //
+    // 오류: CreateAsset의 경로 규칙과 이름 규칙(차 있으면 다음 이름), source를 찾지 못함
+    // NotFound, 서비스 복제의 오류, init과 저장의 오류.
+    //
+    // 사용 예:
+    //   if (session.CreateAssetFrom("/Game/Terrain/LI_Default", "/Game/Terrain/Grass_LayerInfo",
+    //                               init, report)) {
+    //       use(report.id);
+    //   }
+    Result<void> CreateAssetFrom(StringView source, StringView path,
+                                 const AssetCreateInitializer& init,
+                                 AssetOperationReport& report) noexcept;
+
     // CreateLevel: path에 새 빈 레벨(LevelAsset)을
     // 만든다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD68 — Asset Browser "New Level").
     // CreateAsset(path, LevelAsset, init)이고 init은 FillNewLevelAsset(Level 하나와 세션 설정
@@ -581,6 +600,14 @@ private:
                             Span<const AssetId> peers) noexcept;
     // targetDirectory가 비면 source의 디렉터리다(Duplicate).
     Result<void> CopyCore(StringView source, StringView targetDirectory,
+                          AssetOperationReport& report) noexcept;
+    // 연 쓰기 구간(lock) 안에서 from을 directory의 name으로 복제한다. 차 있으면 복제 이름 규칙의
+    // 다음 이름이다. 이 호출이 연 원본은 끝에서 닫는다.
+    Result<void> CopyLocked(const AssetDatabaseLock& lock, const LogicalPath& from,
+                            StringView directory, StringView name,
+                            AssetOperationReport& report) noexcept;
+    // 복제한 사본(report.path·id)을 열어 init으로 채우고 저장한 뒤 닫는다(CreateAssetFrom).
+    Result<void> FillCopy(const AssetDatabaseLock& lock, const AssetCreateInitializer& init,
                           AssetOperationReport& report) noexcept;
     // 폴더 지우기 단계의 본체(열린 패키지 검사 + 색인 RemoveFolder)와 그 되돌리기(색인 AddFolder —
     // 그 자리가 이미 디렉터리면 성공, 파일이면 Warning과 AlreadyExists)다. 둘 다 스스로 쓰기 구간을

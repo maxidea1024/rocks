@@ -10,6 +10,7 @@
 #include <MaterialRuntime/MaterialParameterLookup.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
+#include <MaterialSchema/MaterialTextureFit.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 
@@ -19,28 +20,12 @@ namespace {
 
 inline constexpr LogCategory LogRuntimeMaterial{"WorldIntegration.Materials"};
 
-// 셰이더가 읽는 종류에 이 차원의 텍스처를 묶을 수 있는가다.
+// 파라미터에 이 차원의 텍스처를 넣을 수 있는가다. 쿠킹한 셰이더가 읽지 않는 파라미터(None — 접힌
+// 분기, 다른 품질에서만 쓰는 텍스처)는 묶을 자리가 없으므로 무엇이든 받는다.
 bool RuntimeTextureFits(material::MaterialTextureKind kind,
                         graphics::TextureDimension dimension) noexcept {
-    switch (kind) {
-    case material::MaterialTextureKind::None:
-    case material::MaterialTextureKind::External:
-        return true;
-    case material::MaterialTextureKind::Texture2D:
-        return dimension == graphics::TextureDimension::Texture2D;
-    case material::MaterialTextureKind::TextureCube:
-        return dimension == graphics::TextureDimension::TextureCube;
-    case material::MaterialTextureKind::Texture2DArray:
-        return dimension == graphics::TextureDimension::Texture2DArray;
-    case material::MaterialTextureKind::TextureCubeArray:
-        return dimension == graphics::TextureDimension::TextureCubeArray;
-    case material::MaterialTextureKind::Texture3D:
-        return dimension == graphics::TextureDimension::Texture3D;
-    case material::MaterialTextureKind::SparseVolumeTexture:
-        return false;
-    }
-
-    return false;
+    return kind == material::MaterialTextureKind::None ||
+           material::MaterialTextureFits(kind, dimension);
 }
 
 RuntimeMaterialParameter RuntimeParameterOf(const RuntimeMaterialValue& value) noexcept {
@@ -453,6 +438,32 @@ void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& 
 bool RuntimeMaterialRenderCache::IsRebuildPending(RuntimeMaterialId id) const noexcept {
     const Entry* entry = FindEntry(id);
     return entry != nullptr && entry->rebuildPending;
+}
+
+Result<void> RuntimeMaterialRenderCache::CheckLatest(RuntimeMaterialId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    const AttachedStore* attached = StoreOf(id);
+    const RuntimeMaterialStore::Record* record =
+        attached != nullptr ? attached->store->Find(id) : nullptr;
+    if (entry == nullptr || record == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 부모의 새 판을 기다리는 동안 옛 배치(kept)로 보내는 사본은 최신이 아니다.
+    const Layout& layout = entry->layout;
+    if (!entry->current || !entry->opened || !layout.seen ||
+        layout.seenVersion != record->version || layout.dirty || layout.waiting ||
+        entry->rebuildPending) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    for (const Cell& cell : layout.cells) {
+        if (cell.hasWanted && cell.rejected) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool RuntimeMaterialRenderCache::HasPendingRefresh() const noexcept {

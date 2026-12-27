@@ -164,7 +164,7 @@ TEST(ShellSparksReload_ObserverQueuesLastResult) {
     CHECK(notices.count == 4);
 }
 
-// 플레이어가 여럿이면 알림은 하나다(Docs/Design/RocksStrata 55.4절 9): 실패, 재시작, 적용 순서로
+// 플레이어가 여럿이면 알림은 하나다(Docs/Design/RocksStrata 57.4절 9): 실패, 재시작, 적용 순서로
 // 이긴다. 적용만 있으면 객체 수를 더한다.
 TEST(ShellSparksReload_OneNoticeForEveryPlayer) {
     SystemAllocator allocator;

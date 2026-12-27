@@ -89,6 +89,11 @@ struct RenderMaterialDesc {
     Span<const RenderToonProfileId> toonProfiles;
     uint32 toonProfileCount = 0;
     RenderToonProfileId toonProfileOverride;
+    // 같은 규칙의 specular profile이다(ResolveMaterialReferenceTables의 specularProfiles —
+    // LayeredSurface 12.3절).
+    Span<const RenderSpecularProfileId> specularProfiles;
+    uint32 specularProfileCount = 0;
+    RenderSpecularProfileId specularProfileOverride;
     // Material::referencedSparseVolumeTextures 순 SVT다(48.10절 3 — SparseVolumeTexture slot의
     // texture 번호 공간). 수가 referencedSparseVolumeTextureCount와 같아야 하고, null이 아닌 id는
     // 같은 packet까지 추가된 SVT여야 한다(아니면 그 머티리얼 추가 실패). null은 0 샘플(없음
@@ -131,6 +136,8 @@ struct RenderMaterialUpdate {
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
     Span<const RenderToonProfileId> toonProfiles;
     RenderToonProfileId toonProfileOverride;
+    Span<const RenderSpecularProfileId> specularProfiles;
+    RenderSpecularProfileId specularProfileOverride;
     // SVT 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
     // referencedSparseVolumeTextureCount와 같아야 한다).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;

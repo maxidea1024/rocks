@@ -22,7 +22,7 @@ struct TryoutPlayersStart {
     Delegate<Text(int32 index)> title{};
 };
 
-// Tryout에서 함께 도는 플레이어들이다(Docs/Design/RocksStrata 55.4절 STD383). 첫 플레이어가 주
+// Tryout에서 함께 도는 플레이어들이다(Docs/Design/RocksStrata 57.4절 STD383). 첫 플레이어가 주
 // 플레이어다. 조종 놓기, Simulate, 마우스 안내 글, Sparks 디버거는 주 플레이어만 한다(STD386).
 // 시작과 끝, 멈춤은 모두 함께 한다. 하나가 끝나면 모두 끝난다.
 //
@@ -121,7 +121,7 @@ private:
     Result<void> Reserve(int32 count) noexcept;
     TryoutPlayerStart StartOf(const TryoutPlayersStart& start, int32 index,
                               const Optional<TryoutWindowPlacement>& previous) noexcept;
-    // 게임패드를 받을 게임을 정한다(55.4절 7 — UE UGameViewportClient의 GetNextPIEViewport). 설정을
+    // 게임패드를 받을 게임을 정한다(57.4절 7 — UE UGameViewportClient의 GetNextPIEViewport). 설정을
     // 켰으면 초점이 있는 게임의 다음 게임이다(조종을 놓은 게임은 건너뛴다). 그 밖에는 초점이 있는
     // 게임이다.
     void RouteGamepads() noexcept;

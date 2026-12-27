@@ -94,9 +94,9 @@ Result<void> ShellToolBar::RegisterEntries() noexcept {
         added = registry_.RegisterMenu(owner_, ShellToolBarSettingsMenuName);
     }
 
-    // 왼쪽 묶음 셋이다(UE 모드·에셋·재생 툴바 순 — 빈 Content 묶음은 그려지지 않는다).
-    for (const StringView section :
-         {ShellToolBarFileSection, ShellToolBarContentSection, ShellToolBarPlaySection}) {
+    // 왼쪽 묶음 넷이다(UE 모드·에셋·재생 툴바 순 — 빈 묶음은 그려지지 않는다).
+    for (const StringView section : {ShellToolBarFileSection, ShellToolBarModesSection,
+                                     ShellToolBarContentSection, ShellToolBarPlaySection}) {
         if (added) {
             added = registry_.AddSection(
                 owner_, ShellMainToolBarName,

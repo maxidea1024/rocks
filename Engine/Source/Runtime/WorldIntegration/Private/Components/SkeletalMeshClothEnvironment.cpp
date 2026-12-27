@@ -120,13 +120,14 @@ Result<bool> AppendClothEnvironmentPart(World& world, ObjectHandle component,
     });
     bool meshPart = false;
     if (world.With<StaticMeshComponent>(component, [&](StaticMeshComponent& mesh) noexcept {
-            if (!mesh.HasLoadedMeshInfo() || !mesh.LoadedMeshInfo().clothEnvironment) {
+            // 형상은 컴포넌트가 들고 있다(이 모으기 동안 바뀌지 않는다). 휘는 메시는 휜 형상이다.
+            const ClothEnvironmentGeometry* shapes = mesh.ClothEnvironment();
+            if (!mesh.HasLoadedMeshInfo() || shapes == nullptr) {
                 return;
             }
 
-            // 사본은 컴포넌트가 들고 있다(이 모으기 동안 바뀌지 않는다).
             const StaticMeshLoadInfo& info = mesh.LoadedMeshInfo();
-            const ClothEnvironmentGeometry& environment = *info.clothEnvironment;
+            const ClothEnvironmentGeometry& environment = *shapes;
             part.geometry = &environment.geometry;
             part.convexes = environment.convexes.View();
             part.triangleMeshCount = environment.triangleMeshCount;

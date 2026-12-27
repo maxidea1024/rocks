@@ -203,11 +203,38 @@ Result<BufferViewHandle> VulkanDevice::CreateBufferView(BufferHandle handle,
         }
     }
 
+    if (desc.kind == BufferViewKind::AccelerationStructure) {
+        VkAccelerationStructureCreateInfoKHR info = {};
+        info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+        info.buffer = buffer->buffer;
+        info.offset = range.offset;
+        info.size = range.Bytes();
+        info.type = desc.level == AccelerationStructureLevel::Top
+                        ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
+                        : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        const VkResult result =
+            functions_.vkCreateAccelerationStructureKHR(device_, &info, nullptr, &record.structure);
+        if (result != VK_SUCCESS) {
+            return FailWith<BufferViewHandle>("vkCreateAccelerationStructureKHR", result);
+        }
+
+        VkAccelerationStructureDeviceAddressInfoKHR query = {};
+        query.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+        query.accelerationStructure = record.structure;
+        record.level = desc.level;
+        record.address = functions_.vkGetAccelerationStructureDeviceAddressKHR(device_, &query);
+    }
+
     const VkBufferView view = record.view;
+    const VkAccelerationStructureKHR structure = record.structure;
     auto added = bufferViews_.TryAdd(Move(record));
     if (!added) {
         if (view != VK_NULL_HANDLE) {
             functions_.vkDestroyBufferView(device_, view, nullptr);
+        }
+
+        if (structure != VK_NULL_HANDLE) {
+            functions_.vkDestroyAccelerationStructureKHR(device_, structure, nullptr);
         }
 
         return Result<BufferViewHandle>::Failure(added.Error());
@@ -257,6 +284,7 @@ void VulkanDevice::Retire(BufferViewHandle handle) noexcept {
 
     Retired entry;
     entry.bufferView = record->view;
+    entry.structure = record->structure;
     RetireEntry(Move(entry));
     ReleaseViewSource(*record);
     auto removed = bufferViews_.TryRemove(handle.slot);
@@ -282,7 +310,8 @@ Result<void> VulkanDevice::ReadBuffer(BufferHandle handle, uint64 offset,
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (out.Size() == 0 || offset > record->size || out.Size() > record->size - offset) {
+    if (out.Size() == 0 || !AllowsBufferTransfer(record->desc.usage) || offset > record->size ||
+        out.Size() > record->size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -344,7 +373,11 @@ void VulkanDevice::SetBufferView(uint32 slot, BufferViewHandle handle) noexcept 
 
     // 그래픽 단계에는 UAV가 없으므로 ReadWrite view와 stale handle은 slot을 비운다.
     const BufferViewRecord* view = bufferViews_.Find(handle.slot);
-    const bool readable = view != nullptr && view->access == ViewAccess::Read;
+    // 셰이더는 TLAS만 추적한다.
+    const bool traceable =
+        view != nullptr && (view->kind != BufferViewKind::AccelerationStructure ||
+                            view->level == AccelerationStructureLevel::Top);
+    const bool readable = traceable && view->access == ViewAccess::Read;
     boundViews_[slot] = readable ? handle : BufferViewHandle{};
     descriptorsDirty_ = true;
 }
@@ -371,11 +404,15 @@ Result<VkDescriptorSet> VulkanDevice::AllocateFrameSet(VkDescriptorSetLayout lay
                 // 상수 버퍼(RenderBase 9.11절)다. set 하나가 단계의 상수 버퍼 전부(최대
                 // MaxConstantBufferSlots)를 담는다.
                 {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, sets * MaxConstantBufferSlots},
-                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets * MaxConstantBufferSlots}};
+                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets * MaxConstantBufferSlots},
+                // 광선 추적 장면(RayScene 3장)이다. 확장을 켠 장치에만 있는 종류라 늘 마지막에
+                // 두고, 없으면 개수에서 뺀다.
+                {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, sets}};
             VkDescriptorPoolCreateInfo info = {};
             info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
             info.maxSets = sets;
-            info.poolSizeCount = static_cast<uint32>(sizeof(sizes) / sizeof(sizes[0]));
+            info.poolSizeCount =
+                static_cast<uint32>(sizeof(sizes) / sizeof(sizes[0])) - (rayQuery_ ? 0u : 1u);
             info.pPoolSizes = sizes;
             VkDescriptorPool created = VK_NULL_HANDLE;
             const VkResult result =
@@ -550,6 +587,7 @@ bool VulkanDevice::PrepareDescriptors(VkPipelineBindPoint bindPoint) noexcept {
     VkDescriptorImageInfo images[MaxPipelineBindings] = {};
     VkDescriptorBufferInfo buffers[MaxPipelineBindings] = {};
     VkBufferView texelViews[MaxPipelineBindings] = {};
+    VkWriteDescriptorSetAccelerationStructureKHR structures[MaxPipelineBindings] = {};
     VkWriteDescriptorSet writes[MaxPipelineBindings] = {};
     for (uint32 set = 0; set < 2; ++set) {
         if ((pipeline->setMask & (1u << set)) == 0) {
@@ -616,6 +654,13 @@ bool VulkanDevice::PrepareDescriptors(VkPipelineBindPoint bindPoint) noexcept {
                     binding.type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) {
                     texelViews[count] = view->view;
                     write.pTexelBufferView = &texelViews[count];
+                } else if (binding.type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+                    structures[count] = {};
+                    structures[count].sType =
+                        VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+                    structures[count].accelerationStructureCount = 1;
+                    structures[count].pAccelerationStructures = &view->structure;
+                    write.pNext = &structures[count];
                 } else {
                     buffers[count] = {view->buffer, view->offset, view->range};
                     write.pBufferInfo = &buffers[count];

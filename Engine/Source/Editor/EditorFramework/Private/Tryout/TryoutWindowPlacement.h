@@ -38,7 +38,7 @@ bool IsTryoutWindowCentered(const TryoutPlaySettings& settings) noexcept;
 TryoutWindowPlacement PlaceTryoutWindow(const TryoutPlaySettings& settings, const IntRect& work,
                                         const TryoutWindowFrame& frame, bool visible) noexcept;
 
-// 두 번째 플레이어부터의 새 창이 놓일 자리다(55.4절 4 — UE
+// 두 번째 플레이어부터의 새 창이 놓일 자리다(57.4절 4 — UE
 // GetWindowSizeAndPositionForInstanceIndex). size는 게임 화면의 크기고 0 이하인 축은 작업 영역의
 // 4분의 3이다. previous는 앞에 연 창이다(없으면 작업 영역의 왼쪽 위에서 시작한다).
 // - 앞 창의 오른쪽에 붙인다. 창 둘레를 함께 세므로 겹치지 않는다.

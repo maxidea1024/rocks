@@ -8,7 +8,6 @@
 
 #include <Inspector/InspectorLayoutBuilder.h>
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Localization/Loc.h>
@@ -18,6 +17,7 @@
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -45,7 +45,6 @@ constexpr TextLiteral SourceFileText =
 constexpr TextLiteral BrowseText = Invariant("...");
 constexpr TextLiteral BrowseToolTipText =
     Loc("MeshEditor.Details.LodImport.BrowseToolTip", "Choose a source import file");
-constexpr TextLiteral LodButtonsText = Loc("MeshEditor.Details.LodImport.Buttons", "Reimport LOD");
 constexpr TextLiteral ReimportText = Loc("MeshEditor.Details.LodImport.ReimportButton", "Reimport");
 constexpr TextLiteral ReimportToolTipText =
     Loc("MeshEditor.Details.LodImport.ReimportToolTip",
@@ -58,9 +57,9 @@ constexpr TextLiteral ReimportNewToolTipText =
     Loc("MeshEditor.Details.LodImport.ReimportNewToolTip",
         "Choose a new file to reimport over LOD {Lod}");
 
-// 파일 이름 칸의 최소 폭과 단추 사이 간격이다.
+// 파일 이름 칸의 최소 폭과 찾기 단추 앞 간격이다.
 constexpr float SourceFileMinWidth = 80.0f;
-constexpr float LodButtonGap = 4.0f;
+constexpr float BrowseButtonGap = 4.0f;
 
 } // namespace
 
@@ -96,22 +95,6 @@ InspectorCustomRow MeshDetailsLayout::MakeLodImportRow() noexcept {
                       : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     });
     return row;
-}
-
-Result<void> MeshDetailsLayout::AddSkeletalLodImport(InspectorLayoutBuilder& layout,
-                                                     usize& rowsLeft) noexcept {
-    if (rowsLeft == 0) {
-        Log::Warning(LogEditorMesh, "The mesh details cannot show LOD Import: the panel is full");
-        return Result<void>::Success();
-    }
-
-    --rowsLeft;
-    if (auto edited = EditLodSettingsCategory(layout, InspectorCategoryPriority::Default);
-        !edited) {
-        return edited;
-    }
-
-    return layout.AddCustomRow(LodSettingsCategory, MakeLodImportRow());
 }
 
 Result<SharedPtr<ui::Element>>
@@ -260,7 +243,7 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSourceFileCell(Allocator& 
     if (made) {
         made = line.Value()->TryAddSlot(
             browse.Value().holder,
-            {.before = LodButtonGap, .alignment = ui::StackAlignment::Center});
+            {.before = BrowseButtonGap, .alignment = ui::StackAlignment::Center});
     }
 
     if (!made) {
@@ -303,28 +286,8 @@ void MeshDetailsLayout::CommitSourceFile(uint32 generation, uint32 lod,
 
 // ---- 다시 가져오기 단추(스킨 메시) ----
 
-InspectorCustomRow MeshDetailsLayout::MakeLodButtonsRow(uint32 lod) noexcept {
-    const WeakPtr<MeshDetailsLayout> weak = WeakFromThis();
-    InspectorCustomRow row = MakeButtonRow("LODButtons", Text(LodButtonsText));
-    row.enabled = Delegate<bool()>::CreateLambda([weak]() noexcept {
-        const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-        return layout && layout->CanImportLods();
-    });
-    row.makeValue = InspectorRowFactory::CreateLambda([weak, lod](Allocator& allocator) noexcept {
-        const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-        return layout ? layout->MakeLodButtonsCell(allocator, lod)
-                      : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
-    });
-    return row;
-}
-
-Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodButtonsCell(Allocator& allocator,
-                                                                     uint32 lod) noexcept {
-    using ElementResult = Result<SharedPtr<ui::Element>>;
-    if (!started_) {
-        return ElementResult::Failure(ErrorCode::NotReady);
-    }
-
+Result<void> MeshDetailsLayout::AddReimportButtons(Allocator& allocator, ui::WrapStack& line,
+                                                   uint32 lod) noexcept {
     const auto press = [weak = WeakFromThis(), lod,
                         generation = rowGeneration_](MeshLodImportMode mode) noexcept {
         return Delegate<void()>::CreateLambda([weak, lod, generation, mode]() noexcept {
@@ -333,43 +296,48 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodButtonsCell(Allocator& 
             }
         });
     };
-    auto line =
-        SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
     auto recorded =
         MakeButtonCell(allocator, Text(ReimportText), press(MeshLodImportMode::Recorded));
     auto chosen =
         MakeButtonCell(allocator, Text(ReimportNewText), press(MeshLodImportMode::NewFile));
-    if (!line || !recorded || !chosen) {
-        return ElementResult::Failure(!line       ? line.Error()
-                                      : !recorded ? recorded.Error()
-                                                  : chosen.Error());
+    if (!recorded || !chosen) {
+        return Result<void>::Failure(!recorded ? recorded.Error() : chosen.Error());
     }
 
-    // 기록이 바뀌면 행을 다시 지으므로 켜짐과 도움말은 지을 때 정한다.
+    // 기록이 바뀌면 행을 다시 지으므로 파일이 있는지와 도움말은 지을 때 정한다. 가져오는 중인지는
+    // 행을 다시 짓지 않고 바뀌므로 프레임마다 묻는다.
     const String path = ReadSourceFile(lod);
-    recorded.Value().button->SetEnabled(!path.IsEmpty());
-    auto made = ui::SetTextToolTip(
-        *recorded.Value().button, allocator, rowUi_.shaper,
-        path.IsEmpty()
-            ? Text(NoSourceFileToolTipText)
-            : ReimportToolTipText.Format({{"Lod", lod}, {"File", Text::FromValue(path.View())}}));
+    const auto bind = [this](ui::Button& button, bool hasFile) noexcept {
+        button.SetEnabled(hasFile && CanImportLods());
+        return button.BindEnabled(
+            Delegate<bool()>::CreateLambda([weak = WeakFromThis(), hasFile]() noexcept {
+                const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+                return hasFile && layout && layout->CanImportLods();
+            }));
+    };
+    auto made = bind(*recorded.Value().button, !path.IsEmpty());
+    if (made) {
+        made = bind(*chosen.Value().button, true);
+    }
+
+    if (made) {
+        made = ui::SetTextToolTip(
+            *recorded.Value().button, allocator, rowUi_.shaper,
+            path.IsEmpty() ? Text(NoSourceFileToolTipText)
+                           : ReimportToolTipText.Format(
+                                 {{"Lod", lod}, {"File", Text::FromValue(path.View())}}));
+    }
+
     if (made) {
         made = ui::SetTextToolTip(*chosen.Value().button, allocator, rowUi_.shaper,
                                   ReimportNewToolTipText.Format({{"Lod", lod}}));
     }
 
     if (made) {
-        made = line.Value()->TryAddSlot(recorded.Value().holder,
-                                        {.alignment = ui::StackAlignment::Center});
+        made = line.TryAddSlot(recorded.Value().holder, {});
     }
 
-    if (made) {
-        made = line.Value()->TryAddSlot(
-            chosen.Value().holder,
-            {.before = LodButtonGap, .alignment = ui::StackAlignment::Center});
-    }
-
-    return made ? ElementResult::Success(line.Value()) : ElementResult::Failure(made.Error());
+    return made ? line.TryAddSlot(chosen.Value().holder, {}) : Move(made);
 }
 
 } // namespace rocks::editor

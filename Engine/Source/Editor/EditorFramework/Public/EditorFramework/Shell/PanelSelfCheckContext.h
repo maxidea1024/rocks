@@ -75,7 +75,7 @@ struct PanelSelfCheckContext {
     // Docs/Design/AudioSystem 3.60.5절).
     bool sampleAssets = false;
     // null이 아니면 다른 검사 없이 이 에셋의 문맥 메뉴를 열어 menuFileName으로 캡처만 한다. 기능
-    // 모듈이 종류 메뉴에 더한 묶음의 모습을 남긴다(에셋 브라우저 — Docs/Design/RocksStrata 56.6절).
+    // 모듈이 종류 메뉴에 더한 묶음의 모습을 남긴다(에셋 브라우저 — Docs/Design/RocksStrata 58.6절).
     AssetId menuAsset{};
     StringView menuFileName{};
 };

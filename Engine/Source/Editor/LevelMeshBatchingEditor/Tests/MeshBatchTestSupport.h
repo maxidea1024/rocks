@@ -8,7 +8,7 @@
 #include <Base/InitializerList.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 
-// 레벨 메시 묶기 메뉴 시험들이 같이 쓰는 장면이다(Docs/Design/RocksStrata 56.6절).
+// 레벨 메시 묶기 메뉴 시험들이 같이 쓰는 장면이다(Docs/Design/RocksStrata 58.6절).
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace rocks::mesh_batch_test {

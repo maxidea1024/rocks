@@ -53,7 +53,7 @@ struct OutlinerAssetPlacement {
     TypeId actor{};
     // 루트 컴포넌트에서 asset을 쓸 필드 이름이다(예: "staticMesh").
     StringView rootField{};
-    // label 바탕이다(에셋 이름 — MakeUniqueLabel이 겹치지 않게 만든다).
+    // label 바탕이다(에셋 이름 — MakeUniqueActorLabel이 겹치지 않게 만든다).
     StringView labelBase{};
     AssetId asset{};
 };
@@ -80,9 +80,6 @@ public:
     static constexpr StringView PlaceTitle = "Create Actor";
     // 뷰포트에 에셋을 끌어 놓은 범위 제목이다(UE LevelEditorViewport.cpp "Place Objects").
     static constexpr StringView DropTitle = "Place Objects";
-    // label 끝 숫자로 읽는 최대 자릿수다(넘으면 끝 숫자가 없는 것으로 본다 — UE Atoi의 int32
-    // 넘침 대신 결정적으로 뒤에 숫자를 붙인다).
-    static constexpr usize LabelMaxIndexDigits = 9;
 
     // 앞뒤 ASCII 공백을 자른 이름이다(UE FText::TrimPrecedingAndTrailing).
     static StringView TrimLabel(StringView text) noexcept;
@@ -99,8 +96,13 @@ public:
     static CommandResult Select(const OutlinerEditTarget& target,
                                 Span<const ObjectHandle> actors) noexcept;
 
+    // Outliner에서 actor의 부모 Actor다(24.5절 세부 13): Actor::OutlinerParent, 없으면 루트가 붙은
+    // Actor다. 앞의 것이 지워졌으면 없는 것으로 본다. 둘 다 없으면 null이다. 두 Actor가 서로를
+    // 부모로 둔 고리는 여기서 풀지 않는다(OutlinerModel이 푼다). 게임 스레드 전용이다.
+    static ObjectHandle ParentActor(World& world, ObjectHandle actor) noexcept;
+
     // dragged를 target 행에 놓아도 되는지다(끄는 것마다 CheckAttachActor — 첫 거부, 비었으면
-    // NotActor).
+    // NotActor). 붙지 않았어도 이미 target 아래에 보이면 AlreadyAttached다.
     static ActorAttachCheck CheckAttach(World& world, Span<const ObjectHandle> dragged,
                                         ObjectHandle target) noexcept;
     // dragged를 빈 자리에 놓아 뗄 수 있는지다(하나라도 붙어 있으면 Allowed, 아니면 NotAttached).
@@ -125,9 +127,10 @@ public:
     // All·Invert 등)·붙이기 후보·참조 에셋도 이것으로 거른다. 게임 스레드 전용이다.
     static bool IsLevelActor(World& world, ObjectHandle level, ObjectHandle actor) noexcept;
 
-    // 아웃라이너에 보이지 않고 레벨 선택 명령이 고르지 않는 Actor인지다: WorldSettings 형(파생
-    // 포함 — UE ActorEditorUtils::IsActorDisplayable, Docs/Design/WorldSettings 5.3절). 풀 수
-    // 없는 handle은 거짓이다. 게임 스레드 전용이다.
+    // 아웃라이너에 보이지 않고 레벨 선택 명령이 고르지 않는 Actor인지다: Actor::
+    // IsListedInOutliner가 거짓인 것(WorldSettings, 지형의 grass — UE ActorEditorUtils::
+    // IsActorDisplayable, Docs/Design/RocksStrata 24.5절 세부 14). 풀 수 없는 handle은 거짓이다.
+    // 게임 스레드 전용이다.
     static bool IsHiddenActor(World& world, ObjectHandle actor) noexcept;
 
     // Attach To 선택기 후보를 out에 쓴다(36.3절 19 — UE FillActorMenu의 IsAttachableActor).
@@ -173,29 +176,11 @@ public:
                                          Span<const ObjectHandle> selected,
                                          Array<AssetId>& out) noexcept;
 
-    // world에서 겹치지 않는 label을 out에 쓴다(36.3절 15 — UE FActorLabelUtilities::
-    // SetActorLabelUnique·SplitActorLabel). base가 다른 Actor의 보이는 이름(label, 비었으면 타입
-    // 도구 이름 — Outliner 행과 같다. ignore·파괴 대기 제외, ASCII 대소문자 무시)과 겹치지 않으면
-    // 그대로다. 겹치면 끝 숫자를 떼어(없으면 1) 그 다음부터 처음 비는 `<앞부분><숫자>`다. Actor를
-    // 한 번 훑는다(O(n)).
-    //
-    // 사용 예: "PointLight"가 있으면 "PointLight2", "Light5"가 있으면 "Light6"이다.
-    //   String label(allocator);
-    //   if (OutlinerActions::MakeUniqueLabel(world, "PointLight", {}, label)) { ... }
-    //
-    // 인자: base는 out을 가리키면 안 된다(먼저 out을 비운다). ignore는 비교에서 뺄 Actor다(이름
-    // 바꾸기의 자기 자신 — 없으면 빈 handle).
-    //
-    // 오류: base가 비었거나 결과가 Actor::MaxLabelBytes를 넘으면 InvalidArgument, Actor·타입을 읽지
-    // 못하면 그 오류, 할당 실패는 OutOfMemory다(모두 out은 비어 있다). 게임 스레드 전용이다.
-    static Result<void> MakeUniqueLabel(World& world, StringView base, ObjectHandle ignore,
-                                        String& out) noexcept;
-
     // type Actor를 location(월드 cm — 레벨 viewport 앞, 37.12절 8)에 놓는다(범위 "Create Actor" —
     // STD186). SpawnActor(select)로 만들고 고르며 location은 Spawn transform이다. type이 Actor
     // 자체면 루트 SceneComponent를 Spawn 뒤에 더하므로(UE EmptyActor) Spawn transform이 닿지 않는다
-    // — 루트를 더한 뒤 같은 범위 안에서 루트 상대 위치를 쓴다. label을 MakeUniqueLabel(typeName)로
-    // 쓴다. undo는 하나다. 결과의 created가 새 Actor다.
+    // — 루트를 더한 뒤 같은 범위 안에서 루트 상대 위치를 쓴다. label을
+    // MakeUniqueActorLabel(typeName)로 쓴다. undo는 하나다. 결과의 created가 새 Actor다.
     //
     // 오류: 대상이 유효하지 않으면(열린 레벨 없음) Rejected·UnknownDocument, tryoutRunning이면
     // Rejected·NotPermitted, typeName이 비었거나 label 상한을 넘거나 location이 유한하지 않으면

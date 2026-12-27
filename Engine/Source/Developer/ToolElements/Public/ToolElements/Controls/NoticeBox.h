@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/NoticeBoxStyle.h>
 #include <UiFramework/Controls/NoticeKind.h>
@@ -18,14 +19,16 @@ class TextShaper;
 //
 // 사용 예:
 //   auto notice = SharedPtr<NoticeBox>::TryMake(allocator, allocator, shaper);
-//   (void)notice.Value()->Initialize({.kind = NoticeKind::Warning, .message = "Unsaved changes"});
+//   (void)notice.Value()->Initialize({.kind = NoticeKind::Warning, .message = Loc("Demo.Unsaved",
+//                                               "Unsaved changes")});
 class ROCKS_TOOLELEMENTS_API NoticeBox final : public Element {
     ROCKS_UI_ELEMENT(NoticeBox, Element)
 
 public:
     struct Args {
         NoticeKind kind = NoticeKind::Warning;
-        StringView message{};
+        // 붙은 창의 언어로 보인다. 빈 문구면 빈 글자다.
+        Text message{};
         // 오른쪽 내용 칸이다(비우면 없음).
         SharedPtr<Element> content{};
         bool autoWrap = true;
@@ -38,9 +41,8 @@ public:
 
     // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 음수·비유한이면 InvalidArgument다.
     Result<void> Initialize(Args&& args) noexcept;
-    Result<void> SetMessage(StringView message) noexcept;
-    // 번역되는 메시지를 단다(언어가 바뀌면 다시 푼다). 오류: Initialize 전 NotReady, 셰이핑 오류.
-    Result<void> BindMessage(const Text& message) noexcept;
+    Result<void> SetMessage(const Text& message) noexcept;
+    // 지금 보이는 글자다.
     StringView Message() const noexcept;
     Result<void> SetKind(NoticeKind kind) noexcept;
     NoticeKind Kind() const noexcept;

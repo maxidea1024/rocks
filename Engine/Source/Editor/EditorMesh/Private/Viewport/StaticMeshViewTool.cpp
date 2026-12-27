@@ -30,6 +30,7 @@
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <WorldIntegration/Meshes/MeshLodSelection.h>
 
 namespace rocks::editor {
 
@@ -94,20 +95,20 @@ Result<void> AddLines(SceneViewElements& out, RenderDepthGroup group,
     return added;
 }
 
-// 화면의 짧은 변에 견준 경계 구의 지름이다(UE ComputeBoundsScreenSize).
+// 화면의 짧은 변에 견준 경계 구의 지름이다(LOD를 고르는 값과 같다).
 double ScreenSize(const EditorViewportCamera& camera, IntVec2 pixels, const Vec3d& center,
                   double radius) noexcept {
     const auto width = static_cast<double>(pixels.x);
     const auto height = static_cast<double>(pixels.y);
-    if (!camera.IsPerspective()) {
-        const double shorter = width < height ? width : height;
-        return 2.0 * radius / (shorter * camera.OrthoUnitsPerPixel());
-    }
-
-    const double across = 1.0 / math::Tan(math::DegreesToRadians(camera.fovDegrees) * 0.5);
-    const double down = across * width / height;
-    const double distance = (center - camera.ViewLocation()).Length();
-    return (across > down ? across : down) * radius / (distance > 1.0 ? distance : 1.0);
+    const bool isPerspective = camera.IsPerspective();
+    const double across = isPerspective
+                              ? 1.0 / math::Tan(math::DegreesToRadians(camera.fovDegrees) * 0.5)
+                              : 2.0 / (width * camera.OrthoUnitsPerPixel());
+    MeshLodView view;
+    view.origin = camera.ViewLocation();
+    view.isPerspective = isPerspective;
+    view.screenMultiple = 0.5 * math::Max(across, across * width / height);
+    return MeshScreenSize(view, center, radius);
 }
 
 bool IsFinite(const Vec2& uv) noexcept {

@@ -11,7 +11,8 @@
 // 강한 참조를 담은 struct 필드 하나의 undo 기록 시험이다(Docs/Design/RocksStrata/
 // 17-StructuralChanges.ko.md 17.11절 ST4c3a3): 모든 멤버 모양의 왕복, 기록할 수 없는 struct,
 // 그대로 남는 죽은 대상과 새로 들어오는 죽은 대상, 기대 타입 거부, 참조자 찾기와 교체, 다시 묶기,
-// 기록하지 않는 멤버·ReadOnly 필드·다른 Registry의 기록, 할당 실패마다 객체와 기록이 그대로임.
+// 기록하지 않는 멤버·ReadOnly 필드·다른 Registry의 기록, 할당 실패마다 객체와 기록이 그대로임,
+// Interactive 편집의 시작 내용(Docs/Design/ChangeNotification.ko.md 개정 29).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -203,6 +204,27 @@ struct Fixture {
     Guid weakSolo{};
     Guid sealed{};
 };
+
+// 쓰기 콜백 문맥이다: solo.inner.n을 value로 경로 쓰기한다.
+struct SoloWrite {
+    Fixture& fixture;
+    PropertyPath path;
+    int64 value = 0;
+};
+
+EditWrite WriteSolo(void* user, ObjectHandle object, uint32) noexcept {
+    auto& write = *static_cast<SoloWrite*>(user);
+    FieldValue value(write.fixture.allocator);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = write.value;
+    if (auto written =
+            PathWrite(write.fixture.registry, write.fixture.access, object, write.path, value);
+        !written) {
+        return EditWrite{EditWriteState::NotWritten, false, written.Error()};
+    }
+
+    return EditWrite{EditWriteState::Written, true, ErrorCode::None};
+}
 
 struct Pair {
     ObjectHandle from;
@@ -523,6 +545,97 @@ TEST(UndoStruct_AllocationFailures) {
     REQUIRE(attempt > 1 && attempt <= MaxAttempts);
     CHECK(fixture.SoloIs(fixture.holder, t[0], fixture.holder));
     REQUIRE(fixture.registry.Collect(fixture.access));
+}
+
+// 참조를 담은 struct의 값 멤버를 끈다(지형 spline 연결의 접선 길이): Commit은 쓴 값을 두고 참조는
+// 그대로이며, Cancel은 그사이 바뀐 참조까지 시작 내용으로 되돌린다. Cancel의 준비가 메모리를 얻지
+// 못하면 아무것도 바꾸지 않고 실패를 알린다. weak 참조도 담은 struct는 시작 내용을 둘 수 없어
+// Begin이 Unsupported다.
+TEST(UndoStruct_InteractiveValueMember) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle* t = fixture.targets;
+    REQUIRE(fixture.Fill(t[0], fixture.holder));
+    auto lease = fixture.types.Acquire(TypeIdOf<AssignPartHolder>());
+    REQUIRE(lease);
+    PropertyPathBuffer countPath;
+    REQUIRE(ParsePropertyPath(lease.Value(), StringView("solo.inner.n"), countPath));
+    PropertyPathBuffer weakPath;
+    REQUIRE(ParsePropertyPath(lease.Value(), StringView("weakSolo"), weakPath));
+    const ObjectHandle objects[] = {fixture.holder};
+    const EditItem items[] = {{countPath.View(), EditChangeKind::Committed}};
+    const EditRequest request{objects, items, EditOrigin::User};
+    SoloWrite write{fixture, countPath.View(), 7};
+    const auto count = [&fixture]() noexcept {
+        int32 value = 0;
+        (void)fixture.With(fixture.holder, [&value](AssignPartHolder& object) noexcept {
+            value = object.solo.inner.n;
+            return true;
+        });
+        return value;
+    };
+    const auto retarget = [&fixture](ObjectHandle target) noexcept {
+        return fixture.With(fixture.holder, [&](AssignPartHolder& object) noexcept {
+            return fixture.registry
+                .SetReference(fixture.access, fixture.holder, object.solo.typed, target)
+                .IsOk();
+        });
+    };
+
+    {
+        auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access, request);
+        REQUIRE(begun);
+        InteractiveEdit edit = Move(begun.Value());
+        REQUIRE(edit.Update(&WriteSolo, &write));
+        CHECK(count() == 7);
+        REQUIRE(retarget(t[1]));
+        REQUIRE(edit.Cancel());
+        CHECK(fixture.SoloIs(fixture.holder, t[0], fixture.holder));
+        REQUIRE(fixture.registry.Collect(fixture.access));
+    }
+
+    {
+        auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access, request);
+        REQUIRE(begun);
+        InteractiveEdit edit = Move(begun.Value());
+        REQUIRE(edit.Commit(&WriteSolo, &write));
+        CHECK(count() == 7);
+        write.value = 3;
+        REQUIRE(WriteSolo(&write, fixture.holder, 0).state == EditWriteState::Written);
+        CHECK(fixture.SoloIs(fixture.holder, t[0], fixture.holder));
+    }
+
+    write.value = 7;
+    uint64 attempt = 1;
+    for (; attempt <= MaxAttempts; ++attempt) {
+        auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access, request);
+        REQUIRE(begun);
+        InteractiveEdit edit = Move(begun.Value());
+        REQUIRE(edit.Update(&WriteSolo, &write));
+        REQUIRE(retarget(t[1]));
+        fixture.failing.FailOnAttempt(attempt);
+        auto cancelled = edit.Cancel();
+        fixture.failing.DisableFailure();
+        if (cancelled) {
+            break;
+        }
+
+        CHECK(cancelled.Error() == ErrorCode::OutOfMemory);
+        CHECK(count() == 7);
+        write.value = 3;
+        REQUIRE(WriteSolo(&write, fixture.holder, 0).state == EditWriteState::Written);
+        REQUIRE(retarget(t[0]));
+        write.value = 7;
+    }
+
+    CHECK(attempt > 1 && attempt <= MaxAttempts);
+    CHECK(fixture.SoloIs(fixture.holder, t[0], fixture.holder));
+    REQUIRE(fixture.registry.Collect(fixture.access));
+
+    const EditItem weak[] = {{weakPath.View(), EditChangeKind::Committed}};
+    auto refused = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                          EditRequest{objects, weak, EditOrigin::User});
+    CHECK(!refused && refused.Error() == ErrorCode::Unsupported);
 }
 
 } // namespace edit_undo_struct_tests_file

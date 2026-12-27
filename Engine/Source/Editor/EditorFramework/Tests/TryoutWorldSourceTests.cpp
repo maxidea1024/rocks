@@ -547,7 +547,7 @@ TEST(EditorWorldView_WaitsForTheNextGameWorld) {
 }
 
 // 플레이어가 여럿이면 Auto는 주 플레이어고, 고른 플레이어의 World가 없어지면 Auto로 돌아간다.
-// 명령은 보이는 게임에만 닿는다(Docs/Design/RocksStrata 55.4절 10).
+// 명령은 보이는 게임에만 닿는다(Docs/Design/RocksStrata 57.4절 10).
 TEST(EditorWorldView_ChoosesAmongPlayers) {
     SourceFixture fixture;
     REQUIRE(fixture.ready);

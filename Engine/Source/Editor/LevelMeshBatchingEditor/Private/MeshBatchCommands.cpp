@@ -35,7 +35,7 @@
 #include <UiCore/Element.h>
 #include <World/World.h>
 
-// 레벨 메시 묶기 메뉴의 동작이다(Docs/Design/RocksStrata 56.3절).
+// 레벨 메시 묶기 메뉴의 동작이다(Docs/Design/RocksStrata 58.3절).
 namespace rocks::editor {
 
 namespace {

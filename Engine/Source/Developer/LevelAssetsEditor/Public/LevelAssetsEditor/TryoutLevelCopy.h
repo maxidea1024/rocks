@@ -112,7 +112,7 @@ ROCKS_LEVELASSETSEDITOR_API Result<void>
 EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandle level, TryoutLevelBody& out,
                      const AssetTypeHookTable* hooks = nullptr) noexcept;
 
-// from의 사본을 out에 만든다(플레이어마다 같은 레벨에서 시작한다 — Docs/Design/RocksStrata 55장
+// from의 사본을 out에 만든다(플레이어마다 같은 레벨에서 시작한다 — Docs/Design/RocksStrata 57장
 // STD384). out은 비운 뒤 채운다. 빌린 streaming.hooks는 함께 가리킨다. 오류: 할당 실패. 실패하면
 // out의 내용은 쓰지 않는다.
 ROCKS_LEVELASSETSEDITOR_API Result<void> CopyTryoutLevelBody(const TryoutLevelBody& from,

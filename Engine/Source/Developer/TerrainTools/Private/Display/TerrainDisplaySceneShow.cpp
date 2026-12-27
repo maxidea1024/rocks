@@ -114,10 +114,15 @@ Result<void> TerrainDisplayScene::ShowComponent(const Frame& frame, const Terrai
     ReleaseUses(&frame.scene, &frame.materials, entry.materials.View(), entry.weightmaps.View());
     entry.materials = Move(next.materials);
     entry.weightmaps = Move(next.weightmaps);
-    brushMaterialUsers_ += next.usesBrushMaterial ? 1 : 0;
-    brushMaterialUsers_ -= entry.usesBrushMaterial ? 1 : 0;
-    entry.usesBrushMaterial = next.usesBrushMaterial;
-    entry.brushed = next.brushed;
+    if (BrushMaterial* material = FindBrushMaterial(next.brush)) {
+        ++material->users;
+    }
+
+    if (BrushMaterial* material = FindBrushMaterial(entry.brush)) {
+        --material->users;
+    }
+
+    entry.brush = next.brush;
     if (!wantsRegion && !(wantsContribution && entry.hasContribution)) {
         ReleaseData(&frame.scene, entry);
     }
@@ -439,17 +444,17 @@ Result<void> TerrainDisplayScene::AddTools(const Frame& frame, const TerrainStat
         return Result<void>::Success();
     }
 
-    next.brushed = true;
-    if (frame.inputs.circle.HasValue()) {
-        next.usesBrushMaterial = true;
-        next.overlays.PushBack(SceneTerrainOverlay{brushMaterial_});
+    next.brush = frame.brush;
+    if (const BrushMaterial* material = FindBrushMaterial(frame.brush)) {
+        next.overlays.PushBack(SceneTerrainOverlay{material->id});
         return Result<void>::Success();
     }
 
     TerrainDisplayMaterialKey key;
     key.material = TerrainDisplayMaterial::SelectedComponent;
     key.vectorCount = 1;
-    key.vectors[0] = TerrainDisplayMaterials::ComponentBrushColor();
+    key.vectors[0] = TerrainDisplayMaterials::ComponentBrushColor(frame.brush ==
+                                                                  TerrainDisplayBrush::Components);
     auto used = UseMaterial(frame, key, next);
     return used ? next.overlays.TryPushBack(SceneTerrainOverlay{used.Value()})
                 : Result<void>::Failure(used.Error());

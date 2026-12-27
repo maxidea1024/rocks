@@ -41,7 +41,7 @@
 - `Hyperlink`: `Button` 파생. 글자 레이블 하나, `HyperlinkStyle{textStyle, underline(평소 점선·올림 실선·눌림 없음), padding 0}`, 커서 Hand. 누르면 `OnNavigate`; 콜백이 없고 `url`이 있으면 UiCore `LinkService`로 연다(27장 — 서비스가 없거나 거부하면 원인 경고 로그). 접근성 역할 Link. 밑줄은 27장 `LabelUnderline`(점선·실선).
 - `InlineErrorText`(UE SErrorText — 이름은 `EditableTextBox::ErrorText()` 메서드와 겹치지 않게): `SetError(text)`·`HasError()`·`Error()`, `ErrorReporter` 구현. 빈 글자면 Collapsed(호출자가 정한 보이기는 기억했다가 오류가 생기면 되살린다 — UE CustomVisibility). 빈 → 있음일 때만 `RolloutBox` 0.15초 펼침. 바탕 색 `ColorRef` 인자(기본 ErrorBackground (0.35, 0, 0) — 경고 판은 호출자가 WarningBackground (0.828, 0.364, 0.003)를 준다), 글자 흰색, 여백 (3, 0), 자동 줄바꿈 선택.
 - `ErrorHint`: 오류 아이콘(Error 16)과 툴팁(오류 글자), 여백 (3, 0) 가운데. 빈 글자면 **Hidden**(자리 유지 — UE 55–60행), 빈 → 있음일 때 0.15초 펼침. `ErrorReporter` 구현.
-- `NoticeBox`: `NoticeKind`(Warning·Error, Rocks 추가 Info — UE InfoWithColor는 Foreground지만 Rocks는 Primary 외곽선으로 구분), 메시지(자동 줄바꿈 기본), 아이콘 24(색 있는 판), 여백 16, 아이콘 뒤 16, 글자 흰색(UE Colors.White), 오른쪽 내용 칸 하나(가로 Right·세로 Center 기본). 테두리 둥근 4 투명 바탕 외곽선 1 종류 색.
+- `NoticeBox`: `NoticeKind`(Warning·Error, Rocks 추가 Info — UE InfoWithColor는 Foreground지만 Rocks는 Primary 외곽선으로 구분), 메시지(`Text` — 붙은 창의 언어로 보인다, 자동 줄바꿈 기본), 아이콘 24(색 있는 판), 여백 16, 아이콘 뒤 16, 글자 흰색(UE Colors.White), 오른쪽 내용 칸 하나(가로 Right·세로 Center 기본). 테두리 둥근 4 투명 바탕 외곽선 1 종류 색.
 
 ### 31.4 UW4c2 ActionButton
 

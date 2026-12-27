@@ -98,7 +98,7 @@ Result<bool> IsLevelMeshBatchCurrent(...) noexcept;
 // 레벨이나 prefab asset이 바뀌면 결과가 달라질 수 있는 묶음 prefab을 AssetId 순으로 모은다.
 Result<void> CollectMeshBatchesOf(Allocator&, const AssetIndex&, AssetId asset,
                                   Array<AssetId>& out) noexcept;
-// 반대 방향이다: asset을 묶을 때 읽는 레벨과 prefab을 asset부터 끝까지 모은다(RocksStrata 56.3절 —
+// 반대 방향이다: asset을 묶을 때 읽는 레벨과 prefab을 asset부터 끝까지 모은다(RocksStrata 58.3절 —
 // 묶기 전에 저장할 것이 있는지 본다).
 Result<void> CollectMeshBatchInputs(Allocator&, const AssetIndex&, AssetId asset,
                                     Array<AssetId>& out) noexcept;

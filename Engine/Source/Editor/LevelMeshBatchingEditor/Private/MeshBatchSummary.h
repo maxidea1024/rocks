@@ -14,7 +14,7 @@ struct MeshBatchReport;
 
 namespace rocks::editor {
 
-// 묶기 여러 번의 결과를 모은 것이다(Docs/Design/RocksStrata 56.4절 — 알림 하나가 된다).
+// 묶기 여러 번의 결과를 모은 것이다(Docs/Design/RocksStrata 58.4절 — 알림 하나가 된다).
 struct MeshBatchSummary {
     explicit MeshBatchSummary(Allocator& allocator) noexcept
         : created(allocator), firstFailure(allocator) {

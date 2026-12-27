@@ -378,7 +378,7 @@ TEST(Engine_HostSetupRunsBetweenSubsystemsAndClientStart) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// World를 끝내기 직전의 알림(16.10절 ERD252): World와 Actor가 살아 있을 때 한 번 온다. 밖에서 쥔
+// World를 끝내기 직전의 알림(16.11절 ERD252): World와 Actor가 살아 있을 때 한 번 온다. 밖에서 쥔
 // 것이 있어 끝내지 못하고 다시 시도하는 동안에는 오지 않는다. 엔진을 끝낼 때도 온다.
 TEST(Engine_WorldEndingComesOnceBeforeEndPlay) {
     ResetSteps();
@@ -1322,7 +1322,7 @@ public:
 
 } // namespace
 
-// World를 만든 직후의 알림(16.11절 ERD254): 초기화한 뒤 BeginPlay 전에 World마다 한 번 온다.
+// World를 만든 직후의 알림(16.12절 ERD254): 초기화한 뒤 BeginPlay 전에 World마다 한 번 온다.
 // 초기화하지 못한 World에는 오지 않는다.
 TEST(Engine_WorldCreatedComesBeforeBeginPlay) {
     ResetSteps();

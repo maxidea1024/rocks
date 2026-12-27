@@ -55,6 +55,16 @@ void TerrainWorldSubsystem::FinishRenderReserve(const TerrainInfo& info,
     ++renderRequestSerial_;
 }
 
+void TerrainWorldSubsystem::NoteMerged(TerrainInfo& info, ObjectHandle component) noexcept {
+    ++grassInputSerial_;
+    ++renderInputSerial_;
+    const uint64* key = info.componentKeys_.Find(component);
+    if (TerrainInfo::ComponentEntry* entry =
+            key == nullptr ? nullptr : info.components_.Find(*key)) {
+        entry->mergedRevision = ++mergedRevision_;
+    }
+}
+
 void TerrainWorldSubsystem::ReserveRenderData(TerrainInfo& info, ObjectHandle proxy) noexcept {
     FinishRenderReserve(info, AddRenderProxy(info, proxy));
 }

@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/SubsurfacePerPixel.h>
 #include <Shared/SubsurfaceBurleyLayout.h>
 #include <Shared/SubsurfaceProfileLayout.h>
 #include <Shared/SubsurfaceSeparableLayout.h>
@@ -83,8 +84,9 @@ bool BurleySceneBoundary(const SubsurfaceSceneView& scene, Vec2 uv) noexcept {
         const SubsurfaceSceneTexel& a = scene.texels[BurleyTexelIndex(low, scene.extent)];
         const SubsurfaceSceneTexel& b = scene.texels[BurleyTexelIndex(high, scene.extent)];
         if (a.profile != b.profile || a.profileEncoded != b.profileEncoded ||
-            a.opacity != b.opacity || a.normal.x != b.normal.x || a.normal.y != b.normal.y ||
-            a.normal.z != b.normal.z) {
+            a.opacity != b.opacity || a.scatterCode.x != b.scatterCode.x ||
+            a.scatterCode.y != b.scatterCode.y || a.normal.x != b.normal.x ||
+            a.normal.y != b.normal.y || a.normal.z != b.normal.z) {
             return true;
         }
     }
@@ -150,6 +152,33 @@ BurleyCpuParameters BurleyCpuParametersOf(const SubsurfaceAtlasView& atlas, uint
     return out;
 }
 
+// 장면 texel의 Burley 입력이다(셰이더 SubsurfaceBurleyTexelParameters).
+BurleyCpuParameters BurleyTexelParametersOf(const SubsurfaceAtlasView& atlas,
+                                            const SubsurfaceSceneTexel& texel) noexcept {
+    const uint32 number = BurleySceneProfileNumber(texel);
+    if (!SubsurfaceIsPerPixel(number)) {
+        return BurleyCpuParametersOf(atlas, number,
+                                     texel.profile ? static_cast<float>(texel.opacity) : 0.0f);
+    }
+
+    const SubsurfaceBurleyParameters values =
+        PerPixelSubsurfaceBurleyParameters(DecodeSubsurfaceScatterDistance(texel.scatterCode));
+    const double opacity = texel.profile ? 1.0 : 0.0;
+    BurleyCpuParameters out;
+    out.surfaceAlbedo = BurleyToFloat4(values.surfaceAlbedo);
+    out.diffuseMeanFreePath = BurleyToFloat4(values.diffuseMeanFreePath * opacity);
+    out.worldUnitScale = static_cast<float>(values.worldUnitScale);
+    out.surfaceOpacity = static_cast<float>(opacity);
+    return out;
+}
+
+// profile 번호의 경계 색이다(셰이더 SubsurfaceBoundaryColorBleed).
+Vec4 BurleyBoundaryColorBleed(const SubsurfaceAtlasView& atlas, uint32 number) noexcept {
+    return SubsurfaceIsPerPixel(number) ? Vec4(1.0f, 1.0f, 1.0f, 0.0f)
+                                        : BurleyToFloat4(BurleyAtlasTexel(
+                                              atlas, SubsurfaceBoundaryColorBleedColumn, number));
+}
+
 // UE GetSearchLightDiffuseScalingFactor다.
 float BurleySearchLightScaling(float albedo) noexcept {
     const float value = albedo - 0.33f;
@@ -203,6 +232,10 @@ Vec4d BurleyLoadMip(const SubsurfaceImage& image, Vec2 uv, SubsurfaceBurleyTrace
 } // namespace
 
 bool SubsurfaceProfileUsesBurley(const SubsurfaceAtlasView& atlas, uint32 profileNumber) noexcept {
+    if (SubsurfaceIsPerPixel(profileNumber)) {
+        return true;
+    }
+
     const float type = static_cast<float>(
         BurleyAtlasTexel(atlas, SubsurfaceBoundaryColorBleedColumn, profileNumber).w);
     return math::Abs(type - static_cast<float>(SubsurfaceTypeBurley)) <
@@ -527,11 +560,8 @@ Vec4d SubsurfaceBurleyPixel(const SubsurfaceBurleyInputs& inputs,
                             static_cast<float>(centerTexel.normal.y),
                             static_cast<float>(centerTexel.normal.z));
     const uint32 profile = BurleySceneProfileNumber(centerTexel);
-    const BurleyCpuParameters burley =
-        BurleyCpuParametersOf(inputs.atlas, profile,
-                              centerTexel.profile ? static_cast<float>(centerTexel.opacity) : 0.0f);
-    const Vec4 bleedColor =
-        BurleyToFloat4(BurleyAtlasTexel(inputs.atlas, SubsurfaceBoundaryColorBleedColumn, profile));
+    const BurleyCpuParameters burley = BurleyTexelParametersOf(inputs.atlas, centerTexel);
+    const Vec4 bleedColor = BurleyBoundaryColorBleed(inputs.atlas, profile);
     const float dmfpSampling = burley.diffuseMeanFreePath.w;
     const float scaling = BurleySearchLightScaling(burley.surfaceAlbedo.w);
     const float scaling3[3] = {BurleySearchLightScaling(burley.surfaceAlbedo.x),

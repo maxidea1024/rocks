@@ -8,7 +8,6 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Selection/SelectionSet.h>
-#include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
@@ -41,7 +40,7 @@ constexpr TextLiteral OutlinerAttachNoneText = Loc("LevelEditor.Outliner.AttachT
 // Detach 행 아이콘이다(Engine/Content/Editor/Icons/Actors/Detach.svg — UE Actors.Detach).
 constexpr ui::VectorImageKey OutlinerDetachIcon = ui::VectorImageKey::FromPath("Actors/Detach");
 
-// selected 가운데 붙은 자식 Actor가 있는 것이 있는지다(UE AddSelectChildrenEntry — 레벨 Actor를 한
+// selected 가운데 아래에 Actor가 있는 것이 있는지다(UE AddSelectChildrenEntry — 레벨 Actor를 한
 // 번 훑는다).
 bool OutlinerHasAttachedChildren(World& world, ObjectHandle level,
                                  Span<const ObjectHandle> selected) noexcept {
@@ -51,7 +50,7 @@ bool OutlinerHasAttachedChildren(World& world, ObjectHandle level,
             return;
         }
 
-        const ObjectHandle parent = AttachParentActor(world, actor);
+        const ObjectHandle parent = OutlinerActions::ParentActor(world, actor);
         if (parent.IsNull()) {
             return;
         }

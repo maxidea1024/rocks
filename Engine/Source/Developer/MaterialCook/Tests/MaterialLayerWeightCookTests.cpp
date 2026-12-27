@@ -232,7 +232,8 @@ TEST(MaterialCook_LayerWeightMissingEmptyWeightmap) {
 }
 
 // 쿠킹한 파라미터 테이블에 두 파라미터가 기본값과 함께 있고, 키는 런타임이 만드는 키와 같다. 목록을
-// 물려받는 변형 자식의 테이블도 같다.
+// 물려받는 변형 자식의 테이블도 같다. weightmap 좌표의 배치를 켠 자식에는 그 파라미터가 더
+// 있다(노드 없는 스위치를 쿠킹이 버리지 않는다 — 지형 16.5절).
 TEST(MaterialCook_LayerWeightParameterTable) {
     LayerWeightScene scene;
     REQUIRE(scene.ready);
@@ -244,15 +245,25 @@ TEST(MaterialCook_LayerWeightParameterTable) {
                                value.traitOverrides.blendMode = BlendMode::Masked;
                                return true;
                            }));
+    REQUIRE(variants.Setup(
+        2, variants.handles[0], -1, [](ObjectRegistry&, MaterialInstance& value) noexcept {
+            material::StaticSwitchOverride enabled(value.staticSwitchOverrides.GetAllocator());
+            material::MakeGeneratedParameterKey(material::WeightmapUvScaleBiasParameterName,
+                                                enabled.key);
+            enabled.value = true;
+            return value.staticSwitchOverrides.TryPushBack(Move(enabled)).IsOk();
+        }));
     const SceneWeight weights[] = {{"Grass", 0}};
     REQUIRE(scene.SetWeights(0, weights));
     REQUIRE(scene.Sync(0) == 1);
     CookOut root(base.env.allocator);
     CookOut instance(base.env.allocator);
     CookOut child(base.env.allocator);
+    CookOut placed(base.env.allocator);
     REQUIRE(base.Cook(root));
     REQUIRE(variants.Cook(0, instance));
     REQUIRE(variants.Cook(1, child));
+    REQUIRE(variants.Cook(2, placed));
     DefaultCookProcessor textures;
     CookOut brick(base.env.allocator);
     CookOut empty(base.env.allocator);
@@ -263,10 +274,12 @@ TEST(MaterialCook_LayerWeightParameterTable) {
     base.entry.id = material::EmptyWeightmapTextureId;
     REQUIRE(textures.Cook(emptyContext));
 
-    constexpr usize PackageCount = 5;
-    constexpr usize InstanceCount = 2;
+    constexpr usize PackageCount = 6;
+    constexpr usize InstanceCount = 3;
+    constexpr usize PlacedInstance = 2;
     Array<uint8> files[PackageCount] = {asset_test::Copy(base.env.allocator, instance.sink.Bytes()),
                                         asset_test::Copy(base.env.allocator, child.sink.Bytes()),
+                                        asset_test::Copy(base.env.allocator, placed.sink.Bytes()),
                                         asset_test::Copy(base.env.allocator, root.sink.Bytes()),
                                         asset_test::Copy(base.env.allocator, brick.sink.Bytes()),
                                         asset_test::Copy(base.env.allocator, empty.sink.Bytes())};
@@ -278,6 +291,8 @@ TEST(MaterialCook_LayerWeightParameterTable) {
     material::ParameterKey maskKey(base.env.allocator);
     material::MakeGeneratedParameterKey("Weightmap0", weightmapKey);
     material::MakeGeneratedParameterKey("LayerMask_grass", maskKey);
+    material::ParameterKey layoutKey(base.env.allocator);
+    material::MakeGeneratedParameterKey(material::WeightmapUvScaleBiasParameterName, layoutKey);
     for (usize index = 0; index < InstanceCount; ++index) {
         auto found = base.env.target->FindObject(base.env.target->OwnerAccess(), handles[index],
                                                  StringView());
@@ -287,16 +302,24 @@ TEST(MaterialCook_LayerWeightParameterTable) {
         REQUIRE(cooked != nullptr);
         const Array<material::MaterialParameterInfo>& table = cooked->staticPermutation.parameters;
         CHECK(material::ValidateMaterialParameterTable(table.View()));
-        REQUIRE(table.Size() == 3);
+        REQUIRE(table.Size() == (index == PlacedInstance ? 4u : 3u));
         const material::MaterialParameterInfo* weightmap = nullptr;
         const material::MaterialParameterInfo* mask = nullptr;
+        const material::MaterialParameterInfo* layout = nullptr;
         for (const material::MaterialParameterInfo& parameter : table) {
             if (material::CompareParameterKeys(parameter.key, weightmapKey) == 0) {
                 weightmap = &parameter;
             } else if (material::CompareParameterKeys(parameter.key, maskKey) == 0) {
                 mask = &parameter;
+            } else if (material::CompareParameterKeys(parameter.key, layoutKey) == 0) {
+                layout = &parameter;
             }
         }
+
+        REQUIRE((layout != nullptr) == (index == PlacedInstance));
+        CHECK(layout == nullptr || (layout->type == material::MaterialParameterType::Vector &&
+                                    layout->defaults[0] == 1.0 && layout->defaults[1] == 1.0 &&
+                                    layout->defaults[2] == 0.0 && layout->defaults[3] == 0.0));
 
         REQUIRE(weightmap != nullptr && mask != nullptr);
         CHECK(weightmap->type == material::MaterialParameterType::Texture);

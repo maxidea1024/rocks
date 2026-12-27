@@ -14,7 +14,7 @@
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
 // 레벨 메시 묶기의 원본 레벨을 고치는 시험 도구다(Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md
-// 16.43.9절, Docs/Design/RocksStrata 56.6절). 묶음 Actor 시험과 묶기 메뉴 시험이 같이 쓴다.
+// 16.43.9절, Docs/Design/RocksStrata 58.6절). 묶음 Actor 시험과 묶기 메뉴 시험이 같이 쓴다.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace rocks::mesh_batch_source_test {

@@ -149,6 +149,24 @@ public:
     CommandResult ResetToDefault(const CommandHeader& header, Span<const ObjectHandle> targets,
                                  PropertyPath path, StringView title = {}) noexcept;
 
+    // targets의 path에 있는 저장되는 객체 참조(SoftEntityId)가 object를 가리키게 한다(18.6절 명령
+    // 표, 29장 ST6d16). object가 null이면 비운다. path는 그 값까지의 경로다(필드, struct 멤버, 배열
+    // 원소 Index, Map 값 Key). object는 Actor나 그 아래 객체이고 대상과 다른 Level에 있어도 된다.
+    // 저장되는 값은 대상이 속한 Level에 따라 다르므로 명령이 대상마다 만든다. 값 전체가 한 번에
+    // 바뀐다. 이미 그 값인 대상은 쓰지 않고, 모두 그렇다면 기록 없이 Success다. 필드의
+    // AllowedTypes는 보지 않는다(고르는 쪽이 지킨다).
+    //
+    // 거부: 값이 SoftEntityId가 아님 TypeMismatch, World 문서가 아님 TypeMismatch(Unsupported),
+    // object가 이 World의 Actor나 그 아래 객체가 아님 InvalidValue(InvalidArgument, 대상 색인).
+    // 나머지는 SetProperty의 1–6단계와 8단계다. title은 자기 범위 제목이다(비면 "Set Reference").
+    //
+    // 사용 예(고른 Component들이 지형 Actor를 가리키게):
+    //   auto result = commands.SetEntityReference(header, components, path.View(), terrain,
+    //                                             "Edit Terrain");
+    CommandResult SetEntityReference(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                     PropertyPath path, ObjectHandle object,
+                                     StringView title = {}) noexcept;
+
     // 함수 편집이다(18.6절 명령 표 — MeshEditor MXR7, UE FScopedTransaction + UObject::Modify +
     // 직접 쓰기). 경로 값 하나로 나타낼 수 없는 고치기(정렬된 테이블에 항목 넣기, 여러 필드를 함께
     // 고치는 함수)를 undo 하나로 한다. fields는 apply가 고칠 최상위 필드

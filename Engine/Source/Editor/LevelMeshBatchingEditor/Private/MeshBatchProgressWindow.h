@@ -7,7 +7,7 @@
 
 namespace rocks::editor {
 
-// 묶기의 진행을 셸 진행 창으로 보인다(Docs/Design/RocksStrata 56.3절). 묶음이 둘 이상이면 Cancel을
+// 묶기의 진행을 셸 진행 창으로 보인다(Docs/Design/RocksStrata 58.3절). 묶음이 둘 이상이면 Cancel을
 // 받는다. 만들면 창이 열리고 소멸이 닫는다.
 class MeshBatchProgressWindow final : public MeshBatchProgress {
 public:

@@ -34,7 +34,7 @@ public:
     // 소스들을 듣기 시작한다. 오류: 두 번 부르면 AlreadyExists, 할당 실패 OutOfMemory.
     Result<void> Initialize() noexcept;
 
-    // 다른 플레이어의 게임 World를 더한다(Docs/Design/RocksStrata 55.4절 10). 번호는 더한
+    // 다른 플레이어의 게임 World를 더한다(Docs/Design/RocksStrata 57.4절 10). 번호는 더한
     // 차례로 1부터다. 더한 소스는 빼지 않는다. 알림 안에서 부르지 않는다. 오류: 이미 더함
     // AlreadyExists, 할당 실패 OutOfMemory.
     Result<void> AddTryout(EditorWorldSource& tryout) noexcept;

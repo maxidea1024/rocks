@@ -1,6 +1,6 @@
 #include <Base/Compiler.h>
 
-// 메뉴가 시키는 레벨 메시 묶기의 시험이다(Docs/Design/RocksStrata 56.6절 — 화면 없이): 새 prefab
+// 메뉴가 시키는 레벨 메시 묶기의 시험이다(Docs/Design/RocksStrata 58.6절 — 화면 없이): 새 prefab
 // 만들기와 되돌리기, 만들지 못할 때 아무것도 남지 않음, 갱신과 억지, 실패 뒤 계속하기, 그만두기,
 // 놓인 Actor 다시 묶기, 대상 모으기.
 #if ROCKS_WITH_EDITOR_DATA

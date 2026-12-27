@@ -37,7 +37,7 @@ struct MeshBatchJobArgs {
     MeshBatchProgress* progress = nullptr;
 };
 
-// 메뉴가 시키는 레벨 메시 묶기다(Docs/Design/RocksStrata 56.5절 — UE LevelInstanceEditor의 Packed
+// 메뉴가 시키는 레벨 메시 묶기다(Docs/Design/RocksStrata 58.5절 — UE LevelInstanceEditor의 Packed
 // Level 명령). 화면이 없다. 이 일을 하며 연 패키지는 묶음마다 닫는다. 하나가 실패해도 나머지를
 // 계속하고, 결과는 요약에 모은다. 게임 스레드 전용이다.
 //

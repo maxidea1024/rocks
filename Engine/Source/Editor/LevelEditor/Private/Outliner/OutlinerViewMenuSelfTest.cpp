@@ -50,7 +50,7 @@ bool IsNameIn(Span<const StringView> names, StringView name) noexcept {
 }
 
 // 메뉴에 expected의 묶음이 모두 이 차례로 있는지다(Outline — 목록을 못 얻으면 거짓). 다른 모듈도
-// 묶음을 더하므로(56장 레벨 메시 묶기) expected에 없는 묶음은 건너뛴다.
+// 묶음을 더하므로(58장 레벨 메시 묶기) expected에 없는 묶음은 건너뛴다.
 bool OutlinerMenuHasSections(MenuRegistry& registry, Allocator& allocator,
                              Span<const StringView> expected) noexcept {
     Array<MenuOutlineItem> outline(allocator);

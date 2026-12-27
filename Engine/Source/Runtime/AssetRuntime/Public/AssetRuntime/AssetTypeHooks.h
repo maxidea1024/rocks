@@ -375,6 +375,11 @@ public:
     //       table.FindExtension(elementType, LevelPlacementRemapExtension));
     const void* FindExtension(TypeId type, Guid kind) const noexcept;
 
+    // type부터 base 사슬로 가장 가까운 확장이다. 하위 타입에도 쓰는 확장(레벨 노드 태그 등)이
+    // 부른다. 없으면 null이다. 할당하지 않는다. 오류: 사슬의 타입 조회 오류(미등록 타입은 그
+    // 오류).
+    Result<const void*> FindNearestExtension(TypeId type, Guid kind) const noexcept;
+
     // object(대표 에셋 — 타입 type)의 태그·Build 의존을 sink에 모은다. type에서 base 사슬로 가장
     // 가까운 hook 하나를 부른다(없으면 아무것도 하지 않고 성공). 오류: hook의 오류, 타입 조회
     // 오류(미등록 타입은 그 오류).

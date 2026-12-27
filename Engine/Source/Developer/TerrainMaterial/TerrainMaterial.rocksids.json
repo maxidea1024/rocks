@@ -45,6 +45,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainGrassInput::grassType",
+      "id": "99a32b2023c342b8b866614841f5633a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainGrassInput::id",
       "id": "97b59f98d106447a86914190ba62416b",
       "aliases": [],

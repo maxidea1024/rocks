@@ -32,7 +32,7 @@
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
-// 메뉴가 시키는 레벨 메시 묶기다(Docs/Design/RocksStrata 56.5절).
+// 메뉴가 시키는 레벨 메시 묶기다(Docs/Design/RocksStrata 58.5절).
 namespace rocks::editor {
 
 namespace {

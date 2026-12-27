@@ -581,6 +581,28 @@ TEST(EditorViewport_ViewVisualization) {
     CHECK(view.ViewMode() == render::RenderViewMode::Lit);
 }
 
+// 포인터 아래 픽셀을 보이는 시각화만 포인터가 다른 픽셀로 갈 때 다시 그린다.
+TEST(EditorViewport_PropertiesFollowThePointer) {
+    using editor::EditorViewportVisualization;
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    const auto move = [&](Vec2 position) noexcept {
+        (void)bench.Pointer(ui::PointerEventType::Move, position, input::MouseButton::Left);
+        return view.RedrawChanges();
+    };
+    const uint64 before = view.RedrawChanges();
+    CHECK(move(Vec2(10.0f, 10.0f)) == before);
+    REQUIRE(view.SetVisualization(
+        EditorViewportVisualization::Of(render::LayeredVisualization::Properties)));
+    CHECK(view.RedrawChanges() == before + 1);
+    CHECK(move(Vec2(20.0f, 10.0f)) == before + 2);
+    CHECK(move(Vec2(20.25f, 10.25f)) == before + 2);
+    REQUIRE(view.SetVisualization(
+        EditorViewportVisualization::Of(render::LayeredVisualization::ClosureCount)));
+    CHECK(move(Vec2(40.0f, 40.0f)) == before + 3);
+}
+
 TEST(EditorViewport_ViewFrameAndFov) {
     ViewportBench bench(EditorViewportType::Perspective);
     REQUIRE(bench.ok);
@@ -983,6 +1005,24 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
 };
 
 } // namespace
+
+// hook이 받은 누름의 사용자가 지금 누르고 있는 수정키다.
+TEST(EditorViewportView_HeldModifiersFollowKeys) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    KeyInteraction hook;
+    hook.takeLeft = true;
+    view.SetInteraction(&hook);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(!view.HeldModifiers().shift);
+    (void)bench.Key(input::Key::LeftShift, true);
+    CHECK(view.HeldModifiers().shift && !view.HeldModifiers().control);
+    (void)bench.Key(input::Key::LeftShift, false);
+    CHECK(!view.HeldModifiers().shift);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+    view.SetInteraction(nullptr);
+}
 
 TEST(EditorViewportView_KeyHookFirst) {
     ViewportBench bench(EditorViewportType::Perspective);

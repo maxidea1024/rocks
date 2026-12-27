@@ -363,6 +363,7 @@ TEST(WorldIntegration_TextureRenderCacheRefreshFailureKeepsOld) {
         CHECK(cache.NextCount() == 0 && !cache.HasReadyNext());
         CHECK(rig.InfoOf(TextureA).handle == old.handle && !rig.InfoOf(TextureA).refreshing);
         CHECK(rig.InfoOf(TextureA).state == TextureRenderState::Ready);
+        CHECK(!old.refreshFailed && rig.InfoOf(TextureA).refreshFailed);
         REQUIRE(rig.lane.DrainRetires());
         CHECK(rig.lane.Handles().Count() == 1);
         // 아무것도 저장하지 않으면 다시 시도하지 않는다.
@@ -376,6 +377,7 @@ TEST(WorldIntegration_TextureRenderCacheRefreshFailureKeepsOld) {
         Array<AssetId> changed(rig.allocator);
         CHECK(cache.PublishNext(changed) == 1);
         CHECK(rig.InfoOf(TextureA).swizzle.alpha == graphics::SwizzleSource::Red);
+        CHECK(!rig.InfoOf(TextureA).refreshFailed);
         cache.ReleaseRetired(cache.RetiredCount());
         REQUIRE(cache.Release(FixedId(TextureA)));
     }

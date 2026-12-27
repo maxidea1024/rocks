@@ -1120,7 +1120,7 @@ void CheckTryoutNewWindow(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     tryout.SetPlayMode(before);
 }
 
-// 플레이어 여럿이다(55.4절): 저마다 자기 창에 게임을 그리고, 창이 겹치지 않으며, 함께 멈추고, 한
+// 플레이어 여럿이다(57.4절): 저마다 자기 창에 게임을 그리고, 창이 겹치지 않으며, 함께 멈추고, 한
 // 창을 닫으면 모두 끝난다.
 void CheckTryoutPlayers(Allocator& allocator, ui::UiWindowSet& windows, ShellTryout& tryout,
                         ShellSceneRendering& scenes, const auto& expect) noexcept {

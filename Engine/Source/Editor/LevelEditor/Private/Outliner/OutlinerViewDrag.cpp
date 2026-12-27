@@ -3,6 +3,7 @@
 #include "OutlinerDragOperation.h"
 #include "OutlinerViewWarnings.h"
 
+#include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Localization/Loc.h>
@@ -40,6 +41,8 @@ constexpr TextLiteral DropOntoText = Loc("Outliner.Drop.Onto", "{Target}. {Reaso
 constexpr TextLiteral DropRootText = Loc("Outliner.Drop.Root", "Move to root");
 constexpr TextLiteral DropAtRootText =
     Loc("Outliner.Drop.AtRoot", "{Name} is already assigned to root");
+constexpr TextLiteral DropStaysText =
+    Loc("Outliner.Drop.Stays", "{Name} always stays under {Parent}");
 constexpr TextLiteral DropIntoText = Loc("Outliner.Drop.Into", "Move into \"{Folder}\"");
 constexpr TextLiteral DropAtFolderText =
     Loc("Outliner.Drop.AtFolder", "{Name} is already assigned to {Folder}");
@@ -276,6 +279,22 @@ ui::DragOverReply OutlinerView::DragOverArea(const ui::DragEvent& event) noexcep
     return MoveVerdict(*operation, Guid{});
 }
 
+uint32 OutlinerView::StayingItem(World& world,
+                                 const OutlinerDragOperation& operation) const noexcept {
+    uint32 first = OutlinerNoItem;
+    for (const ObjectHandle actor : operation.Actors()) {
+        const uint32 index = model_.FindByActor(actor);
+        if (index == OutlinerNoItem || !model_.IsActor(model_.Item(index).parent) ||
+            !AttachParentActor(world, actor).IsNull()) {
+            return OutlinerNoItem;
+        }
+
+        first = first == OutlinerNoItem ? index : first;
+    }
+
+    return operation.Folders().IsEmpty() ? first : OutlinerNoItem;
+}
+
 ui::DragOverReply OutlinerView::MoveVerdict(OutlinerDragOperation& operation,
                                             const Guid& folder) noexcept {
     World* world = worldSource_.GetWorld();
@@ -293,6 +312,16 @@ ui::DragOverReply OutlinerView::MoveVerdict(OutlinerDragOperation& operation,
     const auto folderName = [target]() noexcept {
         return target != nullptr ? Text::FromValue(target->label.View()) : Text();
     };
+    if (const uint32 stays = StayingItem(*world, operation); stays != OutlinerNoItem) {
+        const OutlinerItem& item = model_.Item(stays);
+        operation.SetVerdict(
+            ui::DragOverReply::Reject,
+            Text::Format(DropStaysText,
+                         {{"Name", Text::FromValue(item.label.View())},
+                          {"Parent", Text::FromValue(model_.Item(item.parent).label.View())}}));
+        return ui::DragOverReply::Reject;
+    }
+
     const OutlinerFolderDropCheck check = OutlinerFolderActions::CheckDrop(
         allocator_, *world, model_.Folders(), folder, operation.Actors(), operation.Folders());
     if (check.Allowed()) {

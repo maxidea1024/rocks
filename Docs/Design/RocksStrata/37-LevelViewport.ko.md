@@ -49,7 +49,7 @@ picking·gizmo·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다 — [42장
 - `RenderSceneSubsystem::AttachConnection`은 늦게 붙여도 이미 있는 프리미티브를 다시 넣지 않는다. `WorldDesc::outerSubsystems`에 `RenderSceneEngineSubsystem`이 있으면 Initialize가 자동으로 붙인다(Engine 밖 World도 이 길을 쓸 수 있다).
 - 렌더 장면 연결(`RenderSceneConnection`)은 `Start`에서 `/Engine` 기본 머티리얼을 요청하고 Ready 전에는 packet을 만들지 않는다. 자원 캐시(`RenderSceneCaches`)는 `AssetManager&`와 호스트 `TextureRenderCache`를 받는다.
 - 에디터에는 에디터 패키지를 읽는 `AssetManager`가 없다(SP-AS5 — 런타임 세션, PF8a 시험 → PF8b → PF8c → SP-GM1 뒤, 2026-12-14 회신). 그래서 **SP-AS5 전에는 편집 World의 어떤 장면도 렌더러에 가지 않는다**(하늘도 없음).
-- 렌더러 view에는 편집 보기 모드(Unlit·Wireframe·Lighting Only 등)가 없다. `renderMode`(Raster·PathTracing)와 `renderPath`(Forward+·Deferred), `editorView` 마커만 있다. PathTracing view는 그리지 않고 Error만 낸다.
+- 렌더러 view에는 편집 보기 모드(Unlit·Wireframe·Lighting Only 등)가 없다. `renderMode`(Raster·PathTracing)와 `renderPath`(Forward+·Deferred), `editorView` 마커만 있다. PathTracing view는 광선을 추적할 수 있는 장치와 쿠킹에서만 그리고, 아니면 Error만 낸다(RayScene 10.1절).
 - RS14c 시험은 Inline lane, lane이 직접 만든 텍스처, UI 프레임 없음이었다. 셸의 Thread lane + UI 렌더 타깃 + 같은 프레임 UI 읽기는 ST9b1이 처음 시험한다.
 - Renderer·RendererShaders·WorldIntegration은 RocksStrata 호스트 폐포 밖이라 onRequest 행으로 `Load(EditorFramework)` 때 시작한다(16장 테이블). Freeze 전이라 셰이더 타입 등록은 된다.
 
@@ -132,7 +132,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 ### 37.7 UE와 다른 점
 
 1. 보기 모드는 렌더러 `RenderViewMode` 여섯(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — SP-RN6, 개정 8)이다. UE의 최적화·버퍼 시각화 보기 모드와 Lit Wireframe은 렌더러에 대응이 생길 때 넣는다. Path Tracing은 렌더러가 그리게 될 때 넣는다. Dynamic Channels는 대응 기능이 생길 때 넣는다. Performance and Scalability에는 Realtime만 있다. Show 하위 메뉴는 첫 항목과 함께 넣는다(ST9c).
-2. 편집 World 시계는 프레임마다 실제 프레임 시간만큼 흐른다(개정 21, 37.18절 STD278 — UE `LEVELTICK_TimeOnly`의 시간 진행). UE가 Realtime viewport에서 하는 `LEVELTICK_ViewportsOnly`의 Actor Tick(`ShouldTickIfViewportsOnly`)은 아직 없다 — viewport 전용 Tick이 생기면 맞춘다. 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기)은 Tick 없이 매 프레임 한다(37.14절 4b STD232). `EditorLevelSessionConfig::timeStep` 주석("편집 World는 viewport가 Tick한다, ST9b")을 이 결정에 맞게 고친다(ST9b3).
+2. 편집 World 시계는 프레임마다 실제 프레임 시간만큼 흐른다(개정 21, 37.18절 STD278 — UE `LEVELTICK_TimeOnly`의 시간 진행). UE가 Realtime viewport에서 하는 `LEVELTICK_ViewportsOnly`의 Actor Tick(`ShouldTickIfViewportsOnly`)은 아직 없다 — viewport 전용 Tick이 생기면 맞춘다. 화면을 맞추는 World subsystem만 `TickInEditor`로 돈다([엔진 런타임 16.9절](../EngineRuntime/16-Subsystems.ko.md) ERD202). 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기·파괴 정리)은 Tick 없이 매 프레임 한다(37.14절 4b STD232). `EditorLevelSessionConfig::timeStep` 주석("편집 World는 viewport가 Tick한다, ST9b")을 이 결정에 맞게 고친다(ST9b3).
 3. SP-AS5 전에는 장면이 없다(STD193).
 4. Realtime 설정은 ini 대신 편집기 설정(Settings)에 남는다(31장 규칙).
 5. 첫 판에서 뺀 것: Camera 메뉴의 Frame and Clip·near·far 평면, Settings의 Mouse Sensitivity·반전·제스처·Advanced Settings, viewport 카메라 위치의 레벨별 저장(UE는 viewport·레벨마다 저장한다), Realtime 밖의 viewport별 저장(UE `FLevelEditorViewportInstanceSettings`의 보기 종류·원근·직교 보기 모드·화각·카메라 속도 — 개정 8). 배치 분할(ST9c 이후)과 함께 다시 본다.
@@ -556,7 +556,7 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
 1. **원인.** 편집 World는 Tick하지 않아(37.7절 2) 시계가 멈춰 있고 `World::LastStep().unscaledDeltaSeconds`가 0이다. 장면 연결이 view delta를 `ClampGameFrameSeconds(LastStep delta) × timeScale`로 채운다(RenderSceneConnection). 그래서 0이 최소 프레임 시간(WorldSettings `minUndilatedFrameTime` 기본 0.0005초)으로 올라간다. 자동 노출 적응(UE `ComputeEyeAdaptation`과 같은 식)이 프레임마다 0.0005초씩만 흘러, 60 fps에서 실제의 약 1/33 속도였다. 빈 레벨에서 스스로 빛나는 Cube(M_DefaultSurface — 렌더가 DefaultLit으로 바꿀 예정)를 놓으면 노출이 아주 천천히 내려가는 것이 보였다. 머티리얼 시간 노드도 같은 까닭으로 멈춰 있었다.
 2. **UE 확인(5.8).** `UEditorEngine::Tick`이 편집 World를 매 프레임 `World()->Tick(TickType, DeltaSeconds)`로 돌린다. Realtime viewport가 있으면 `LEVELTICK_ViewportsOnly`, 없으면 `LEVELTICK_TimeOnly`다(EditorEngine.cpp 1958–1966). 두 종류 모두 World 시간(`TimeSeconds`·`RealTimeSeconds`·`DeltaTimeSeconds`)을 진행한다. view의 시간은 그 World 시간이다.
 3. **STD278 — 편집 World 시계를 프레임마다 진행한다.**
-   - `World::UpdateEditorFrame(double realDeltaSeconds)`: Tick 밖 프레임 끝 갱신 앞에 WorldSettings 값 다시 읽기(Tick과 같은 순서 — 시간 범위가 먼저 선다) → `clock_.Advance(realDeltaSeconds)` → `lastStep_`를 그 계획으로 둔다. Tick 함수·고정 스텝·물리·파괴 정리는 하지 않는다(UE `LEVELTICK_TimeOnly`). 고정 스텝 수는 계획에 남지만 아무도 돌리지 않는다. 그 뒤 지금처럼 미룬 편집 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기다. 음수·비유한 delta는 시계가 InvalidArgument로 거부하고 프레임 끝 갱신도 하지 않는다(오류를 돌려준다).
+   - `World::UpdateEditorFrame(double realDeltaSeconds)`: Tick 밖 프레임 끝 갱신 앞에 WorldSettings 값 다시 읽기(Tick과 같은 순서 — 시간 범위가 먼저 선다) → `clock_.Advance(realDeltaSeconds)` → `lastStep_`를 그 계획으로 둔다. Tick 함수·고정 스텝·물리는 하지 않는다(UE `LEVELTICK_TimeOnly`). 파괴 정리는 2026-12-25부터 한다(엔진 런타임 16.9절). 고정 스텝 수는 계획에 남지만 아무도 돌리지 않는다. 그 뒤 지금처럼 미룬 편집 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기다. 음수·비유한 delta는 시계가 InvalidArgument로 거부하고 프레임 끝 갱신도 하지 않는다(오류를 돌려준다).
    - `EditorLevelSession::UpdateWorldFrame(double realDeltaSeconds)`: 그대로 넘긴다.
    - 셸 장면 hook(`EditorFrameworkModule` `SetPreDrawUpdate`): 단조 시계(`platform::MonotonicNanoseconds`)로 앞 hook과의 사이를 재서 넘긴다. 첫 hook은 0이다. 긴 멈춤(유휴·모달) 뒤의 큰 delta는 게임 프레임 시간 최대(`maxUndilatedFrameTime` 기본 0.4초)가 view delta를 자른다(UE `FixupDeltaSeconds`와 같은 자리).
    - Realtime 여부와 관계없이 진행한다(UE도 TimeOnly로 진행한다). Realtime이 꺼진 viewport는 그리지 않을 뿐이다.

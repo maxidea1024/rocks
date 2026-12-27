@@ -115,6 +115,8 @@ private:
     void OnWorldReleasing(EditorWorldSource& source) noexcept override;
     void OnWorldChanged(EditorWorldSource& source) noexcept override;
     void OnWorldAdvanced(EditorWorldSource& source, bool structureChanged) noexcept override;
+    void OnInspectRequested(EditorWorldSource& source,
+                            Span<const ObjectHandle> objects) noexcept override;
     void OnSelectionChanged(const SelectionSet& selection,
                             const SelectionEvent& event) noexcept override;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
@@ -152,6 +154,11 @@ private:
     void WatchSelection() noexcept;
     void StopWatchingSelection() noexcept;
     void Follow() noexcept;
+    // selected_에 읽은 Actor와 컴포넌트를 트리와 속성에 보인다.
+    void ShowRead(WorldDocument& document) noexcept;
+    // selected_가 가리키는 Actor가 하나면 그것이다. 컴포넌트만 읽었으면 그 소유 Actor로 본다.
+    // 여럿이면 null이다.
+    ObjectHandle ReadActor(World& world) const noexcept;
     bool CheckLevelFlow(const PanelSelfCheckContext& context) noexcept;
     // 잠금 흐름이다(열린 레벨에서 보기가 Actor 하나를 보일 때 — 29장 ST6d3a).
     bool CheckLock() noexcept;

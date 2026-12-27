@@ -1,6 +1,9 @@
 #include <Renderer/VoxelClusters.h>
 
+#include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/MathUtility.h>
+#include <Renderer/InstanceWorldMatrix.h>
+#include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 
@@ -49,14 +52,14 @@ Vec3d ToDouble(const Vec3& value) noexcept {
 }
 
 bool SectionWithoutChoice(const RenderScene& scene, const RenderMesh& mesh,
-                          const InstanceBatch& batch, Span<const uint32> rows,
+                          const InstanceBatch& batch, Span<const VoxelBatchInstance> rows,
                           double voxelSize) noexcept {
     if (mesh.clusters.IsEmpty() || mesh.sections[batch.section].indexCount <= ClusterIndexCount) {
         return true;
     }
 
-    for (const uint32 row : rows) {
-        if (VoxelClusterPadding(scene, row, voxelSize) < 0.0) {
+    for (const VoxelBatchInstance& instance : rows) {
+        if (VoxelClusterPadding(scene, instance.row, voxelSize) < 0.0) {
             return true;
         }
     }
@@ -64,10 +67,25 @@ bool SectionWithoutChoice(const RenderScene& scene, const RenderMesh& mesh,
     return false;
 }
 
+// 인스턴스의 world 상자다. 묶음의 자리는 메시 상자를 그 자리로 옮겨 최대 WPO 변위만큼 넓힌다.
+BoxSphereBounds<double> InstanceVoxelBounds(const RenderScene& scene, const RenderMesh& mesh,
+                                            const VoxelBatchInstance& instance) noexcept {
+    if (instance.slot == NoVoxelBatchSlot) {
+        return scene.WorldBounds(instance.row);
+    }
+
+    BoxSphereBounds<double> bounds = TransformBoxSphereBounds(
+        BoxSphereBounds<double>{mesh.bounds.center, mesh.bounds.extent, mesh.bounds.sphereRadius},
+        VoxelInstanceLocalToWorld(scene, instance));
+    bounds.boxExtent =
+        bounds.boxExtent + Vec3d::Splat(static_cast<double>(scene.WorldOffsetExtent(instance.row)));
+    return bounds;
+}
+
 // 갱신 페이지의 항목을 묶음·인스턴스·cluster 순으로 모은다.
 Result<void> CollectEntries(const RenderScene& scene, const RenderMeshTable& meshes,
                             const VoxelConeTracingSettings& settings, const VoxelPageUpdate& update,
-                            Span<const InstanceBatch> batches, Span<const uint32> rows,
+                            Span<const InstanceBatch> batches, Span<const VoxelBatchInstance> rows,
                             Array<SliceEntry>& entries) noexcept {
     // world → brick voxel이다(section 전체의 상자는 world 상자다).
     const VoxelLocalToVoxel worldToVoxel =
@@ -85,14 +103,15 @@ Result<void> CollectEntries(const RenderScene& scene, const RenderMeshTable& mes
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        const Span<const uint32> own = rows.Slice(batch.offset, batch.count);
+        const Span<const VoxelBatchInstance> own = rows.Slice(batch.offset, batch.count);
         const bool whole = SectionWithoutChoice(scene, *mesh, batch, own, voxelSize);
         for (uint32 instance = 0; instance < batch.count; ++instance) {
             SliceEntry entry;
             entry.batch = static_cast<uint32>(index);
             entry.instance = instance;
             if (whole) {
-                const BoxSphereBounds<double>& bounds = scene.WorldBounds(own[instance]);
+                const BoxSphereBounds<double> bounds =
+                    InstanceVoxelBounds(scene, *mesh, own[instance]);
                 entry.cluster = WholeSection;
                 if (FindVoxelSlices(worldToVoxel, bounds.origin - bounds.boxExtent,
                                     bounds.origin + bounds.boxExtent, entry.slices)) {
@@ -104,11 +123,12 @@ Result<void> CollectEntries(const RenderScene& scene, const RenderMeshTable& mes
                 continue;
             }
 
-            const VoxelLocalToVoxel localToVoxel = ComputeVoxelLocalToVoxel(
-                settings, update.level, update.page, scene.LocalToWorld(own[instance]));
+            const VoxelLocalToVoxel localToVoxel =
+                ComputeVoxelLocalToVoxel(settings, update.level, update.page,
+                                         VoxelInstanceLocalToWorld(scene, own[instance]));
             if (auto found =
                     FindVoxelClusters(*mesh, batch.section, localToVoxel, hits,
-                                      VoxelClusterPadding(scene, own[instance], voxelSize));
+                                      VoxelClusterPadding(scene, own[instance].row, voxelSize));
                 !found) {
                 return found;
             }
@@ -188,6 +208,15 @@ Result<void> AppendTileDraws(const RenderMeshTable& meshes, Span<const InstanceB
 
 } // namespace
 
+Mat4d VoxelInstanceLocalToWorld(const RenderScene& scene,
+                                const VoxelBatchInstance& instance) noexcept {
+    const Mat4d& primitive = scene.LocalToWorld(instance.row);
+    return instance.slot == NoVoxelBatchSlot
+               ? primitive
+               : InstanceWorldMatrix(scene.InstanceGroup(instance.row)->Local(instance.slot),
+                                     primitive);
+}
+
 bool FindVoxelSlices(const VoxelLocalToVoxel& localToVoxel, const Vec3d& min, const Vec3d& max,
                      VoxelSliceRange& out, double padding) noexcept {
     const Vec3d center = (min + max) * 0.5;
@@ -252,7 +281,8 @@ Result<void> FindVoxelClusters(const RenderMesh& mesh, uint32 section,
 Result<void> BuildVoxelSlicePlan(const RenderScene& scene, const RenderMeshTable& meshes,
                                  const VoxelConeTracingSettings& settings,
                                  const VoxelPageUpdate& update, Span<const InstanceBatch> batches,
-                                 Span<const uint32> rows, VoxelSlicePlan& out) noexcept {
+                                 Span<const VoxelBatchInstance> rows,
+                                 VoxelSlicePlan& out) noexcept {
     out.ranges.Clear();
     out.draws.Clear();
     Array<SliceEntry> entries(out.draws.GetAllocator());

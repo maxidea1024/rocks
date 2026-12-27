@@ -17,6 +17,7 @@
 #include <Terrain/Layers/TerrainHoleWeight.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
+#include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/TerrainSizing.h>
 #include <TerrainTools/Collision/TerrainCollisionBuild.h>
 #include <TerrainTools/RenderData/TerrainRenderData.h>
@@ -217,24 +218,166 @@ Result<void> CollisionBuildDominant(Span<const CollisionBuildCandidate> candidat
     return Result<void>::Success();
 }
 
+// 충돌 정점 하나의 한 축이 component 격자에 놓인 자리다. 정수 비(index × componentQuads ÷ quads)라
+// 끝 정점이 정확히 끝에 놓인다.
+struct CollisionBuildMapAxis {
+    usize base = 0;
+    // base에서 다음 정점까지 가운데 quads로 나눈 몫이다(quads 미만).
+    int64 rest = 0;
+};
+
+CollisionBuildMapAxis CollisionBuildMapAxisOf(usize index, int32 componentQuads,
+                                              int32 quads) noexcept {
+    const usize scaled = index * static_cast<usize>(componentQuads);
+    return {scaled / static_cast<usize>(quads),
+            static_cast<int64>(scaled % static_cast<usize>(quads))};
+}
+
+// 머티리얼이 옮긴 만큼 형상 높이를 옮긴다. offsets는 component 정점마다의 차이다.
+void CollisionBuildMoveHeights(Span<const int16> offsets, int32 componentQuads, int32 sizeQuads,
+                               Array<uint16>& heights) noexcept {
+    const usize sizeVerts = static_cast<usize>(sizeQuads) + 1;
+    const usize mapVerts = static_cast<usize>(componentQuads) + 1;
+    const int64 unit = sizeQuads;
+    const int64 area = unit * unit;
+    for (usize y = 0; y < sizeVerts; ++y) {
+        const CollisionBuildMapAxis row = CollisionBuildMapAxisOf(y, componentQuads, sizeQuads);
+        for (usize x = 0; x < sizeVerts; ++x) {
+            const CollisionBuildMapAxis column =
+                CollisionBuildMapAxisOf(x, componentQuads, sizeQuads);
+            // 몫이 0인 쪽의 다음 정점은 읽지 않는다: 끝 정점의 다음은 격자 밖이다.
+            const auto offsetAt = [&](usize stepX, usize stepY) noexcept {
+                return static_cast<int64>(
+                    offsets[(row.base + stepY) * mapVerts + column.base + stepX]);
+            };
+            const auto rowValue = [&](usize stepY) noexcept {
+                const int64 left = offsetAt(0, stepY) * (unit - column.rest);
+                return column.rest == 0 ? left : left + offsetAt(1, stepY) * column.rest;
+            };
+            int64 sum = rowValue(0) * (unit - row.rest);
+            if (row.rest != 0) {
+                sum += rowValue(1) * row.rest;
+            }
+
+            const int64 offset = (sum >= 0 ? sum + area / 2 : sum - area / 2) / area;
+            uint16& height = heights[y * sizeVerts + x];
+            height =
+                static_cast<uint16>(math::Clamp(static_cast<int64>(height) + offset, int64{0},
+                                                static_cast<int64>(NumericLimits<uint16>::Max())));
+        }
+    }
+}
+
+// 형상 정점마다 가장 가까운 component 정점의 번호를 읽는다.
+Result<void> CollisionBuildReadNumbers(Span<const uint8> numbers, int32 componentQuads,
+                                       int32 sizeQuads, Array<uint8>& out) noexcept {
+    const usize sizeVerts = static_cast<usize>(sizeQuads) + 1;
+    const usize mapVerts = static_cast<usize>(componentQuads) + 1;
+    if (auto sized = out.TryResize(sizeVerts * sizeVerts); !sized) {
+        return sized;
+    }
+
+    const auto nearest = [&](usize index) noexcept {
+        const CollisionBuildMapAxis axis =
+            CollisionBuildMapAxisOf(index, componentQuads, sizeQuads);
+        return axis.base + (axis.rest * 2 >= static_cast<int64>(sizeQuads) ? 1u : 0u);
+    };
+    for (usize y = 0; y < sizeVerts; ++y) {
+        const usize mapRow = nearest(y) * mapVerts;
+        for (usize x = 0; x < sizeVerts; ++x) {
+            out[y * sizeVerts + x] = numbers[mapRow + nearest(x)];
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 옮긴 높이가 모두 들어가게 상자를 세로로 넓힌다(지형 local 단위).
+void CollisionBuildGrowBox(Span<const uint16> heights, Box<double>& box) noexcept {
+    for (const uint16 height : heights) {
+        const double local = TerrainHeightCodec::ToLocalHeight(height);
+        box.min.z = math::Min(box.min.z, local);
+        box.max.z = math::Max(box.max.z, local);
+    }
+}
+
+// 지형 머티리얼이 바꾸는 값을 out에 넣는다: 옮긴 높이, 번호와 물리 머티리얼 목록.
+Result<void> CollisionBuildApplyMap(const TerrainCollisionMap& map,
+                                    TerrainCollisionData& out) noexcept {
+    const int32 componentQuads = map.ComponentSizeQuads();
+    const bool hasSimple = out.simpleCollisionSizeQuads > 0;
+    if (map.HeightOffsets().Size() != 0) {
+        CollisionBuildMoveHeights(map.HeightOffsets(), componentQuads, out.collisionSizeQuads,
+                                  out.heights);
+        CollisionBuildGrowBox(out.heights.View(), out.cachedLocalBox);
+        if (hasSimple) {
+            CollisionBuildMoveHeights(map.HeightOffsets(), componentQuads,
+                                      out.simpleCollisionSizeQuads, out.simpleHeights);
+            CollisionBuildGrowBox(out.simpleHeights.View(), out.cachedLocalBox);
+        }
+    }
+
+    out.mapHash = map.Hash();
+    if (map.MaterialNumbers().Size() == 0) {
+        return Result<void>::Success();
+    }
+
+    if (auto copied = out.outputMaterials.TryAppend(map.Materials()); !copied) {
+        return copied;
+    }
+
+    auto read = CollisionBuildReadNumbers(map.MaterialNumbers(), componentQuads,
+                                          out.collisionSizeQuads, out.outputNumbers);
+    if (read && hasSimple) {
+        read = CollisionBuildReadNumbers(map.MaterialNumbers(), componentQuads,
+                                         out.simpleCollisionSizeQuads, out.simpleOutputNumbers);
+    }
+
+    return read;
+}
+
+// 형상 하나의 정점마다 칸 재질을 정하는 값이다. 없는 것은 빈 span이다.
+struct CollisionBuildCellInput {
+    int32 sizeQuads = 0;
+    Span<const uint8> dominant;
+    Span<const uint8> numbers;
+};
+
+// 칸 하나의 물리 재질이다(구멍이 아닌 칸). 머티리얼 출력이 있으면 번호로, 없으면 칠 layer로 정한다.
+AssetId CollisionBuildCellMaterial(const CollisionBuildCellInput& input, usize vertex,
+                                   Span<const CollisionBuildCandidate> candidates,
+                                   Span<const AssetId> outputs,
+                                   const AssetId& defaultMaterial) noexcept {
+    AssetId material{};
+    if (input.numbers.Size() != 0) {
+        const usize number = input.numbers[vertex];
+        material = number != 0 ? outputs[number - 1] : AssetId{};
+    } else if (input.dominant.Size() != 0 && input.dominant[vertex] < candidates.Size()) {
+        material = candidates[input.dominant[vertex]].physicalMaterial;
+    }
+
+    return material.IsNull() ? defaultMaterial : material;
+}
+
 // 형상 하나의 칸 재질 번호를 out 뒤에 더하고 새 재질 id를 ids 뒤에 더한다(UE ResolveMaterials —
-// 칸 값은 왼쪽 위 정점의 우세 layer, 재질 번호는 AddUnique 순서).
-Result<void> CollisionBuildCellMaterials(int32 sizeQuads, Span<const uint8> dominant,
+// 칸 값은 왼쪽 위 정점의 것이고, 재질 번호는 AddUnique 순서).
+Result<void> CollisionBuildCellMaterials(const CollisionBuildCellInput& input,
                                          Span<const CollisionBuildCandidate> candidates,
+                                         Span<const AssetId> outputs,
                                          const AssetId& defaultMaterial, Array<AssetId>& ids,
                                          Array<uint8>& out) noexcept {
-    const usize quads = static_cast<usize>(sizeQuads);
+    const usize quads = static_cast<usize>(input.sizeQuads);
     const usize sizeVerts = quads + 1;
     for (usize y = 0; y < quads; ++y) {
         for (usize x = 0; x < quads; ++x) {
-            const uint8 layer =
-                dominant.IsEmpty() ? TerrainCollisionNoDominantLayer : dominant[y * sizeVerts + x];
-            const bool known = layer < candidates.Size();
+            const usize vertex = y * sizeVerts + x;
+            const uint8 layer = input.dominant.Size() == 0 ? TerrainCollisionNoDominantLayer
+                                                           : input.dominant[vertex];
+            const bool isHole = layer < candidates.Size() && candidates[layer].hole;
             uint8 material = HeightfieldHoleMaterial;
-            if (!known || !candidates[layer].hole) {
-                const AssetId& id = known && !candidates[layer].physicalMaterial.IsNull()
-                                        ? candidates[layer].physicalMaterial
-                                        : defaultMaterial;
+            if (!isHole) {
+                const AssetId id =
+                    CollisionBuildCellMaterial(input, vertex, candidates, outputs, defaultMaterial);
                 usize index = ids.Find(id);
                 if (index == Array<AssetId>::NotFound) {
                     index = ids.Size();
@@ -297,6 +440,41 @@ Result<void> CollisionBuildResolveMaterials(Span<const AssetId> ids, TerrainColl
     return Result<void>::Success();
 }
 
+// out의 우세 layer와 번호에서 칸 재질(복잡 다음 단순 — UE :1303–1307)과 재질 테이블을 만든다.
+// layers는 componentLayerInfos와 같은 순서다.
+Result<void> CollisionBuildMaterials(Span<const CollisionBuildCandidate> layers,
+                                     const AssetId& defaultMaterial, TerrainCollisionSource& source,
+                                     TerrainCollisionData& out) noexcept {
+    out.cellMaterials.Clear();
+    if (auto reserved =
+            out.cellMaterials.TryReserve(out.ComplexCellCount() + out.SimpleCellCount());
+        !reserved) {
+        return reserved;
+    }
+
+    Array<AssetId> ids(TerrainAllocator());
+    const CollisionBuildCellInput complex{out.collisionSizeQuads, out.dominantLayers.View(),
+                                          out.outputNumbers.View()};
+    if (auto resolved = CollisionBuildCellMaterials(complex, layers, out.outputMaterials.View(),
+                                                    defaultMaterial, ids, out.cellMaterials);
+        !resolved) {
+        return resolved;
+    }
+
+    if (out.simpleCollisionSizeQuads > 0) {
+        const CollisionBuildCellInput simple{out.simpleCollisionSizeQuads,
+                                             out.simpleDominantLayers.View(),
+                                             out.simpleOutputNumbers.View()};
+        if (auto resolved = CollisionBuildCellMaterials(simple, layers, out.outputMaterials.View(),
+                                                        defaultMaterial, ids, out.cellMaterials);
+            !resolved) {
+            return resolved;
+        }
+    }
+
+    return CollisionBuildResolveMaterials(ids.View(), source, out.materials);
+}
+
 } // namespace
 
 int32 TerrainCollisionBuild::MaxMipLevel(const TerrainComponentTexels& texels) noexcept {
@@ -345,6 +523,11 @@ Result<void> TerrainCollisionBuild::Build(const TerrainCollisionBuildInput& inpu
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (input.map != nullptr &&
+        input.map->ComponentSizeQuads() != texels.NumSubsections() * texels.SubsectionSizeQuads()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 후보 layer와 그 값(UE UpdateCollisionLayerData :1932–1956 — layer info가 있는 할당만,
     // 순서대로).
     const usize vertexCount = texels.VertexCount();
@@ -359,7 +542,7 @@ Result<void> TerrainCollisionBuild::Build(const TerrainCollisionBuildInput& inpu
         }
 
         // 우세 layer 번호는 uint8이고 255는 "없음"이라 후보는 254개까지다(TerrainCollisionData
-        // 규칙). 원천에 묻기 전에 확인한다.
+        // 규칙). 소스에 묻기 전에 확인한다.
         if (candidates.Size() == TerrainCollisionMaxLayerInfos) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -399,6 +582,10 @@ Result<void> TerrainCollisionBuild::Build(const TerrainCollisionBuildInput& inpu
     out.dominantLayers.Clear();
     out.simpleHeights.Clear();
     out.simpleDominantLayers.Clear();
+    out.outputMaterials.Clear();
+    out.outputNumbers.Clear();
+    out.simpleOutputNumbers.Clear();
+    out.mapHash = ContentHash{};
     out.cellMaterials.Clear();
     out.materials.Clear();
 
@@ -433,7 +620,13 @@ Result<void> TerrainCollisionBuild::Build(const TerrainCollisionBuildInput& inpu
         }
     }
 
-    // 후보가 없으면 표와 우세 layer를 비운다(UE :1958–1963).
+    if (input.map != nullptr) {
+        if (auto applied = CollisionBuildApplyMap(*input.map, out); !applied) {
+            return applied;
+        }
+    }
+
+    // 후보가 없으면 테이블과 우세 layer를 비운다(UE :1958–1963).
     if (!candidates.IsEmpty()) {
         CollisionBuildShapeWeights* shapes[CollisionBuildMaxShapes] = {&complexShape, &simpleShape};
         const usize shapeCount = simple ? CollisionBuildMaxShapes : CollisionBuildComplexShapes;
@@ -469,36 +662,48 @@ Result<void> TerrainCollisionBuild::Build(const TerrainCollisionBuildInput& inpu
         }
     }
 
-    // 칸 재질은 복잡 다음 단순 칸 순서로 재질 표 하나를 나눠 쓴다(UE :1303–1307).
-    if (auto reserved =
-            out.cellMaterials.TryReserve(out.ComplexCellCount() + out.SimpleCellCount());
-        !reserved) {
-        return reserved;
-    }
-
-    Array<AssetId> ids(TerrainAllocator());
-    if (auto resolved = CollisionBuildCellMaterials(
-            sizes.collisionSizeQuads, out.dominantLayers.View(), candidates.View(),
-            input.defaultPhysicalMaterial, ids, out.cellMaterials);
-        !resolved) {
-        return resolved;
-    }
-
-    if (simple) {
-        if (auto resolved = CollisionBuildCellMaterials(
-                sizes.simpleCollisionSizeQuads, out.simpleDominantLayers.View(), candidates.View(),
-                input.defaultPhysicalMaterial, ids, out.cellMaterials);
-            !resolved) {
-            return resolved;
-        }
-    }
-
-    if (auto resolved = CollisionBuildResolveMaterials(ids.View(), source, out.materials);
+    if (auto resolved =
+            CollisionBuildMaterials(candidates.View(), input.defaultPhysicalMaterial, source, out);
         !resolved) {
         return resolved;
     }
 
     return out.Validate();
+}
+
+Result<void> TerrainCollisionBuild::RebuildMaterials(TerrainCollisionData& data,
+                                                     const AssetId& defaultPhysicalMaterial,
+                                                     TerrainCollisionSource& source) noexcept {
+    if (auto valid = data.Validate(); !valid) {
+        return valid;
+    }
+
+    Array<CollisionBuildCandidate> layers(TerrainAllocator());
+    for (const AssetId& layerInfo : data.componentLayerInfos) {
+        CollisionBuildCandidate layer;
+        layer.layerInfo = layerInfo;
+        layer.hole = layerInfo == EngineTerrainHoleLayerId;
+        if (!layer.hole) {
+            TerrainCollisionLayer values;
+            if (auto found = source.FindLayer(layerInfo, values); !found) {
+                return found;
+            }
+
+            layer.physicalMaterial = values.physicalMaterial;
+        }
+
+        if (auto pushed = layers.TryPushBack(layer); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto resolved =
+            CollisionBuildMaterials(layers.View(), defaultPhysicalMaterial, source, data);
+        !resolved) {
+        return resolved;
+    }
+
+    return data.Validate();
 }
 
 } // namespace rocks

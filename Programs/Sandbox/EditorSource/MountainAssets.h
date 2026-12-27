@@ -8,8 +8,8 @@
 
 namespace sandbox::mountain {
 
-// 산맥 장면이 쓰는 에셋이다(TestContent/Content/Terrain — id는 Sources/Terrain/make_terrain.py가
-// 정한다).
+// 산맥 장면이 쓰는 에셋이다(TestContentTerrain/Content/Terrain — id는
+// Sources/Terrain/make_terrain.py가 정한다).
 
 // 네 layer를 높이로 섞는 지형 머티리얼이다(M_TerrainMountain).
 inline constexpr rocks::AssetId MountainTerrainMaterial{

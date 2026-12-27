@@ -23,6 +23,8 @@
 #include <Terrain/Actors/TerrainSharedCollisionSettings.h>
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
+#include <Terrain/Grass/TerrainGrassTypeOverride.h>
+#include <Terrain/Polyte/TerrainPolyteGroup.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/Render/TerrainLodInput.h>
 #include <Terrain/Render/TerrainMaterialParameterValue.h>
@@ -50,8 +52,9 @@ class TerrainRegion;
 //
 // 공유 속성(2.5절)은 상속(주인 값을 region이 그대로 받는다)과 덮어쓰기 가능(region이 바꿀 수
 // 있다)으로 나뉜다. 그 테이블과 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 아직 들이지
-// 않은 2.5절 값(내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
-// TN3(4.6절)이다: bodyCollision·generateOverlapEvents는 충돌 component에 그대로 들어가고(렌더 값과
+// 않은 2.5절 값(grass 쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
+// TN3(4.6절)이다: bodyCollision·generateOverlapEvents와 내비 값 둘(usedForNavigation·
+// fillCollisionUnderTerrainForNavmesh)은 충돌 component에 그대로 들어가고(렌더 값과
 // 같은 때), defaultPhysicalMaterial·collisionMipLevel·simpleCollisionMipLevel은 병합이 충돌
 // 데이터를 만들 때 읽는다.
 //
@@ -300,6 +303,48 @@ public:
                    Help = "Whether the terrain collision components generate overlap events.")
     bool generateOverlapEvents = false;
 
+    // 지형을 navmesh에 넣을지다(UE bUsedForNavigation — 덮어쓰기 가능). 아무도 걷지 않는 먼 배경
+    // 지형이면 끈다.
+    ROCKS_PROPERTY(Edit, Category = "Navigation",
+                   Help = "Whether the terrain is ever navigated on. Turn it off for faraway "
+                          "background terrains.")
+    bool usedForNavigation = true;
+
+    // 지형 표면 아래에 navmesh가 생기지 않게 채운다(UE bFillCollisionUnderLandscapeForNavmesh —
+    // 덮어쓰기 가능, Docs/Design/Navigation 11.3절). 동굴 자리는 NavModifierVolume의
+    // maskFillCollisionUnderneath로 뺀다.
+    ROCKS_PROPERTY(Edit, Category = "Navigation",
+                   Help = "Prevent the navigation mesh from being generated under the terrain "
+                          "surface.")
+    bool fillCollisionUnderTerrainForNavmesh = false;
+
+    // 그래픽 backend가 없는 profile(전용 서버)로 쿠킹할 때 충돌 데이터를 뺀다(UE
+    // bStripPhysicsWhenCookedServer — 덮어쓰기 가능). 그 서버에서는 지형에 닿는 것이 없고 높이
+    // 질의가 답하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Terrain", Advanced,
+                   Help = "Strip the terrain collision when the level is cooked for a dedicated "
+                          "server.")
+    bool stripPhysicsWhenCookedServer = false;
+
+    // 머티리얼의 grass 이름을 다른 grass 종류로 바꾼다(UE GrassTypesOverrides — 덮어쓰기 가능,
+    // 6.8.1절). 목록에 없는 이름은 머티리얼 노드의 종류를 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "Grass",
+                   Help = "Replaces the grass types of the terrain material by grass name.")
+    Array<TerrainGrassTypeOverride> grassTypeOverrides;
+
+    // Polyte를 그릴 수 있는 곳에서 지형을 Polyte 메시로 그린다(UE bEnableNanite — 상속,
+    // Docs/Design/Terrain 16장). 메시는 레벨을 저장할 때 만든다. 그 밖에서는 heightmap으로 그린다.
+    ROCKS_PROPERTY(Edit, Category = "Polyte", DisplayName = "Enable Polyte",
+                   Help = "Render the terrain as Polyte meshes where Polyte is supported. The "
+                          "meshes are built when the level is saved. World Position Offset of the "
+                          "terrain material does not move them.")
+    bool enablePolyte = false;
+
+    // Polyte 메시의 묶음이다(공유 속성 아님 — proxy마다). 저장 전 처리가 채우고, 게임은 이것으로
+    // 메시를 찾는다. 직접 고치지 않는다.
+    ROCKS_PROPERTY()
+    Array<TerrainPolyteGroup> polyteGroups;
+
 #if ROCKS_WITH_EDITOR_DATA
     // component 하나에 칠할 수 있는 칠 layer 수 상한이다(UE MaxPaintedLayersPerComponent — 0은 상한
     // 없음, 덮어쓰기 가능, 에디터 전용).
@@ -307,6 +352,49 @@ public:
                    Help = "Maximum number of paint layers painted on one component (0 means no "
                           "limit).")
     int32 maxPaintedLayersPerComponent = 0;
+
+    // 지형 머티리얼의 World Position Offset이 표면을 옮긴 높이를 충돌에도 넣는다(4.7절 — UE
+    // bBakeMaterialPositionOffsetIntoCollision, 상속, 에디터 전용: 게임은 구운 충돌을 읽는다).
+    // 세로로 옮긴 것만이다. grass map과 함께 다시 만든다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Collision", Advanced,
+                   Help =
+                       "Bake the vertical world position offset of the terrain material into the "
+                       "collision heightfield. Only vertical (Z) offsets are supported.")
+    bool bakeMaterialPositionOffsetIntoCollision = false;
+
+    // Polyte 메시의 모양이다(UE NaniteLODIndex, bNaniteSkirtEnabled, NaniteSkirtDepth,
+    // NanitePositionPrecision, NaniteMaxEdgeLengthFactor — 상속, 에디터 전용: 게임은 만든 메시를
+    // 읽는다). TerrainPolyteSettings::Decide가 범위를 맞춘다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced,
+                   DisplayName = "Polyte LOD Index", EnableIf = "enablePolyte", Min = 0,
+                   Help = "Terrain LOD level the Polyte meshes are built from. 0 is the full "
+                          "resolution.")
+    int32 polyteLodIndex = 0;
+
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced, DisplayName = "Polyte Skirt",
+                   EnableIf = "enablePolyte",
+                   Help = "Add a skirt that hangs down from the borders of the Polyte meshes.")
+    bool polyteSkirtEnabled = false;
+
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced,
+                   DisplayName = "Polyte Skirt Depth",
+                   EnableIf = "enablePolyte && polyteSkirtEnabled", Min = 0,
+                   Help = "Depth of the skirt, in the local units of the terrain (before its "
+                          "scale).")
+    float polyteSkirtDepth = 0.1f;
+
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced,
+                   DisplayName = "Polyte Position Precision", EnableIf = "enablePolyte",
+                   Help =
+                       "Added to the position precision chosen from the terrain scale. Each step "
+                       "halves the position grid spacing of the Polyte meshes.")
+    int32 polytePositionPrecision = 0;
+
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced,
+                   DisplayName = "Polyte Max Edge Length Factor", EnableIf = "enablePolyte",
+                   Min = 0,
+                   Help = "Limits how long the edges of the simplified Polyte triangles become.")
+    float polyteMaxEdgeLengthFactor = TerrainPolyteSettings::DefaultMaxEdgeLengthFactor;
 #endif
 
     // 선언 root(UE RootComponent)의 handle이다. SpawnActor부터 있고 파괴되면 null이다.
@@ -436,8 +524,8 @@ public:
     // 준다). TerrainComponent가 등록될 때 부른다.
     bool TakePendingRenderData(IntVec2 componentBase, TerrainPendingRenderData& out) noexcept;
 
-    // 충돌 component에 넣을 값이다(bodyCollision 깊은 사본·generateOverlapEvents — 4.6절 1). 오류:
-    // 할당 실패 OutOfMemory.
+    // 충돌 component에 넣을 값이다(bodyCollision 깊은 사본·generateOverlapEvents·내비 값 둘 —
+    // 4.5·4.6절). 오류: 할당 실패 OutOfMemory.
     Result<TerrainSharedCollisionSettings> SharedCollisionSettings() const noexcept;
 
     // 소유 component 중 파괴 대기가 아닌 TerrainCollisionComponent를 소유 순서로 out에 담는다

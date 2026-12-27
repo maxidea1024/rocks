@@ -259,8 +259,9 @@ Result<void> RadiaSceneTables::UpdateInstances(const RadiaScene& radia,
     // 장면 행은 늦게 GPU 행을 받기도 하고 받은 행이 바뀌기도 한다. 놓은 묶음을 모두 견준다. 다른
     // 묶음이 물려받을 수 있으므로 옛 칸을 먼저 비운다.
     const auto wantedRow = [&](uint32 index) noexcept {
-        return radia.HasMeshCards(index) ? gpuScene.GpuRowOf(radia.MeshCards(index).sceneRow)
-                                         : NoGpuSceneRow;
+        return radia.HasMeshCards(index)
+                   ? SceneInstanceGpuRow(gpuScene, radia.MeshCards(index).instance)
+                   : NoGpuSceneRow;
     };
     for (uint32 index = 0; index < gpuRows_.Size(); ++index) {
         const uint32 written = gpuRows_[index];

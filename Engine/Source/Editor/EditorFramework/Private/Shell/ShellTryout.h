@@ -52,7 +52,7 @@ class TryoutViewports;
 
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
 // RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). 플레이어들(TryoutPlayers —
-// 55.4절)과 엔진 묶음 참조(STD175 — 첫 Play 때 쥐고 소멸 때 놓는다), 주 창 명령
+// 57.4절)과 엔진 묶음 참조(STD175 — 첫 Play 때 쥐고 소멸 때 놓는다), 주 창 명령
 // 목록(`Strata.PlayWorld`의 Play·Stop·Toggle·Pause·Resume·Skip 매핑 — 35.14절)을 소유하고 레벨
 // 세션을 관찰한다. Play·Stop은 표시만 하고 셸 프레임 갱신의 Tick이 시작·RunFrame·끝을
 // 한다(STD179·STD180 — 셸 프레임 경계). Pause·Resume·Skip은 그 자리에서 한다(35.14절 3).
@@ -263,6 +263,10 @@ public:
         return NeedsFrames();
     }
 
+    MulticastDelegate<void()>* OnChanged() const noexcept override {
+        return &changed_;
+    }
+
     // ShellTryoutHost다. 주 플레이어의 게임에서 돈다.
     Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override {
         return players_.Primary().RunInSession(run);
@@ -396,6 +400,10 @@ private:
     bool ejectOnStart_ = false;
     bool reentryReported_ = false;
     bool pendingWorkFailing_ = false;
+    // 마지막으로 알린 IsTryoutInProgress 값이다.
+    bool reportedInProgress_ = false;
+    // 듣는 쪽은 상태를 const로 받는다(ShellTryoutState).
+    mutable MulticastDelegate<void()> changed_;
 };
 
 } // namespace rocks::editor

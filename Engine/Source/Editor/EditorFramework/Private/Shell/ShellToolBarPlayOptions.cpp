@@ -97,7 +97,7 @@ Result<void> ShellToolBar::RegisterPlayOptionsEntries() noexcept {
              .command = PlayWorldSimulateCommand});
     }
 
-    // 플레이어 수다(55.4절 12). 칸은 메뉴를 열 때마다 새로 만들어 지금 값에서 시작한다.
+    // 플레이어 수다(57.4절 12). 칸은 메뉴를 열 때마다 새로 만들어 지금 값에서 시작한다.
     if (added) {
         added = registry_.AddDynamicSection(
             owner_, ShellPlayOptionsMenuName,

@@ -13,7 +13,7 @@ namespace rocks::editor {
 class EditorNotifications;
 struct MeshBatchSummary;
 
-// 묶기 결과를 알림의 글과 모양으로 바꾼다(Docs/Design/RocksStrata 56.4절). 링크는 달지 않는다.
+// 묶기 결과를 알림의 글과 모양으로 바꾼다(Docs/Design/RocksStrata 58.4절). 링크는 달지 않는다.
 ui::NotificationInfo MakeMeshBatchNotice(Allocator& allocator,
                                          const MeshBatchSummary& summary) noexcept;
 

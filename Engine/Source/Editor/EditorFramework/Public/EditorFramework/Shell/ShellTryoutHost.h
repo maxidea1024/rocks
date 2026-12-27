@@ -26,7 +26,7 @@ public:
     // RunInSession 안 Busy. 오류면 부르지 않는다.
     virtual Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept = 0;
 
-    // 플레이어가 여럿이면 도는 게임마다 한 번씩 부른다(Docs/Design/RocksStrata 55.4절). 하나면
+    // 플레이어가 여럿이면 도는 게임마다 한 번씩 부른다(Docs/Design/RocksStrata 57.4절). 하나면
     // RunInSession과 같다. 게임마다 그 게임의 설정 문맥이고, 끝내기를 요청한 게임은 건너뛴다.
     // 오류는 RunInSession과 같다(부를 게임이 하나도 없으면 NotReady).
     virtual Result<void> RunInEverySession(const Delegate<void(Engine&)>& run) noexcept = 0;

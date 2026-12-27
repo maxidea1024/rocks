@@ -26,7 +26,7 @@ PathTracing은 하드웨어 ray tracing(`RHI_RAYTRACING`)에서만 돈다.
 - **결정(resolve).** view마다 `ResolveIndirectLightingMethods(post, caps)`가 요청을 실제 방식으로 정한다. 구현되지 않았거나 장치가 못 하는 방식(VoxelConeTracing·Radia — 구현 전, RayTraced — `RayScene` 없음)은 profile 순서(GI: 요청 → None, 반사: 요청 → ScreenSpace)로 낮추고 낮춘 사유를 결과에 남긴다(`IndirectLightingResolution` — 요청·결정·사유). 렌더러는 (요청, 사유) 조합마다 처음 한 번 Warning을 남긴다(조용한 대체 금지 — UE는 조용히 내린다). 반사 None이면 SSR을 그리지 않는다(UE `ReflectionMethod != None`). 결정은 view 후처리에서 계산하는 순수 함수라 view·결과에 칸을 두지 않는다(첫 방식 단계에서 pass 구성이 결정을 읽는다).
 - **간접광 배율(View 상수).** `indirectLightingColorScale`, `precomputedIndirectLightingColorScale`(결정 GI가 Radia이거나, voxel 확산 GI를 그리는 view면 0 — 개정 751, 30.6.5절), `precomputedIndirectSpecularColorScale`(결정 반사가 Radia면 0)이다. 정적 간접 diffuse는 라이트맵이 읽는다(30.6.5절). 반사 capture 합(공용 `ReflectionCaptureComposite` — Deferred 반사 pass·Forward+·반투명이 같이 쓴다)에 sky 반사를 더하기 전에 `precomputedIndirectSpecularColorScale`을 곱한다(UE 순서 — sky 반사·SSR은 곱하지 않는다. 평균 밝기 칸은 Rocks에 없다 — 라이트맵 밝기 정규화와 같이 들어온다).
 - **`IndirectLightingInputs`·제품 합성·`RayScene`.** 12.2절의 입력 묶음과 screen-space 제품 합성(F12)·world-space 표본 함수는 그것을 쓰는 첫 방식(SVOTI·Radia 단계)과 같이 넣는다 — 소비자 없는 자원·pass를 미리 두지 않는다(결정). `RayScene`은 RHI에 ray tracing API가 생길 때(계획 14.4절)까지 없음이고 RayTraced GI·반사·PathTracing은 결정에서 "RayScene 없음"이다.
-- **PathTracing 모드.** `ViewDesc::renderMode`(`RenderMode` — Raster·PathTracing). PathTracing view는 path tracer(하드웨어 RT 또는 compute fallback — 계획 14.3절, 별도 스펙)가 생기기 전까지 `Unsupported`다: 렌더러는 그 view의 패스를 만들지 않고 결과에 실패를 싣고 Error를 한 번 남긴다(Raster로 몰래 바꾸지 않는다 — 12.3절). 다른 view는 그대로 그린다. 누적 상태(`PathTracingAccumulation` — 표본 번호, 기억한 장면 무효화 값·카메라 위치·회전·투영·설정)와 리셋 규칙(`PathTracingShouldReset` — 35.1절의 대화형 규칙, UE 문턱 그대로)은 지금 넣고 단위 시험한다(path tracer가 그대로 쓴다). 장면 무효화 카운터는 `Renderer::ApplyFrame`이 인스턴스·메시·머티리얼·광원·sky·안개·대기 변경이 있는 프레임마다 올린다.
+- **PathTracing 모드.** `ViewDesc::renderMode`(`RenderMode` — Raster·PathTracing). PathTracing view는 path tracer(RayScene 10장 — 개정 773)를 쓸 수 없는 장치나 쿠킹에서 `Unsupported`다: 렌더러는 그 view의 패스를 만들지 않고 결과에 실패를 싣고 Error를 한 번 남긴다(Raster로 몰래 바꾸지 않는다 — 12.3절). 다른 view는 그대로 그린다. 누적 상태(`PathTracingAccumulation` — 표본 번호, 기억한 장면 무효화 값·카메라 위치·회전·투영·설정)와 리셋 규칙(`PathTracingShouldReset` — 35.1절의 대화형 규칙, UE 문턱 그대로)은 지금 넣고 단위 시험한다(path tracer가 그대로 쓴다). 장면 무효화 카운터는 `Renderer::ApplyFrame`이 인스턴스·메시·머티리얼·광원·sky·안개·대기 변경이 있는 프레임마다 올린다.
 
 ### 35.3 나눔
 
@@ -51,7 +51,7 @@ PathTracing은 하드웨어 ray tracing(`RHI_RAYTRACING`)에서만 돈다.
 
 **RS11b(2026-12-13, 개정 296).**
 
-- **모드**: `ViewDesc::renderMode`(`RenderMode` — Raster·PathTracing, `LastRenderMode`), `PostSettings::pathTracingSamplesPerPixel`(2048)·`pathTracingMaxBounces`(32 — UE 기본). view 검사가 모르는 모드와 표본 수 0을 거부한다.
+- **모드**: `ViewDesc::renderMode`(`RenderMode` — Raster·PathTracing, `LastRenderMode`), `PostSettings::pathTracing.samplesPerPixel`(2048)·`maxBounces`(32 — UE 기본). view 검사가 모르는 모드와 표본 수 0을 거부한다.
 - **누적·리셋**: `Renderer/PathTracing.h` — `PathTracingSettingsOf`, `PathTracingFrame`(장면 무효화 값·카메라·회전·jitter 없는 투영·사각형·설정·cut·강제), `PathTracingAccumulation`, `PathTracingShouldReset`, `AdvancePathTracingAccumulation`(리셋이면 0, 목표 표본 수에서 멈춤). 카메라 판정은 TAA와 같은 `IsLargeCameraMovement`를 문턱 인자 판으로 넓혀 쓴다(PathTracing 0.18°·0.001 cm, TAA 75°·10000 cm 그대로).
 - **렌더러**: `Renderer::PathTracingInvalidation`(장면 변경 packet마다 +1 — 인스턴스·메시·머티리얼·profile·광원·반사 capture·decal·sky·안개·대기·엔진 기본 머티리얼, 로드 대기 수만은 아님), PathTracing view는 view 목록에서 빼고 `UnsupportedViewCount`를 올리며 Error를 한 번 남긴다.
 - **시험**: `PathTracingTests` 3(리셋 규칙 경계, 표본 진행·상한·리셋, 렌더러 카운터·제외·Error 한 번), `Temporal` 21 그대로. D3D12 self-test PASS(셰이더 변경 없음 — 장치 하나).

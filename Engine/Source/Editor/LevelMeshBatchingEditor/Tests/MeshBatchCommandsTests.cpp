@@ -1,6 +1,6 @@
 #include <Base/Compiler.h>
 
-// 레벨 메시 묶기 메뉴의 동작 시험이다(Docs/Design/RocksStrata 56.6절): 항목이 있는 때, 경로와 저장
+// 레벨 메시 묶기 메뉴의 동작 시험이다(Docs/Design/RocksStrata 58.6절): 항목이 있는 때, 경로와 저장
 // 물음, 물음 뒤에 상태가 바뀐 때, 갱신과 다시 만들기, 열린 레벨.
 #if ROCKS_WITH_EDITOR_DATA
 

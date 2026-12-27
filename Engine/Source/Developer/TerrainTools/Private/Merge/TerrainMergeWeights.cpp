@@ -91,7 +91,7 @@ float PremultipliedWeightBlend(float previous, float current, float groupSum,
            editAlpha * current / math::Max(groupSum, 1.0f);
 }
 
-// AlphaBlend 표지의 lerp·min·max다(UE usf:278–289·324–335 — 표지 0은 부르는 쪽이 다룬다).
+// AlphaBlend 마커의 lerp·min·max다(UE usf:278–289·324–335 — 마커 0은 부르는 쪽이 다룬다).
 float BlendWeightByFlags(float previous, float current, float alpha, uint8 flags) noexcept {
     using terrain_shader_math::ShaderLerp;
     if (flags == TerrainAlphaCodec::FlagAlphaBlend) {
@@ -110,6 +110,19 @@ bool InSamePremultipliedGroup(const TerrainPaintLayerBlend& output,
     return other.IsPremultipliedAlphaBlended() && other.blendGroup == output.blendGroup;
 }
 
+// 앞 값을 그대로 두는 방식인지다.
+bool KeepsPreviousWeight(TerrainWeightBlendMode blendMode) noexcept {
+    return blendMode == TerrainWeightBlendMode::Passthrough ||
+           blendMode == TerrainWeightBlendMode::Excluded;
+}
+
+// other번 칠 layer가 output의 묶음에 드는지다. 이 edit layer가 제외한 것은 들지 않는다.
+bool IsInWeightGroup(const WeightEditStep& step, const TerrainPaintLayerBlend& output,
+                     usize other) noexcept {
+    return step.planes[other].blendMode != TerrainWeightBlendMode::Excluded &&
+           InSamePremultipliedGroup(output, step.paintLayers[other]);
+}
+
 // 묶음 섞기 칠 layer 하나(UE usf:165–313). blendMode는 출력 칠 layer의 방식이고 묶음의 다른 칠
 // layer도 그 방식으로 센다(UE와 같다). Additive·AlphaBlend만 온다.
 float MergePremultipliedWeight(const WeightEditStep& step, usize target,
@@ -119,7 +132,7 @@ float MergePremultipliedWeight(const WeightEditStep& step, usize target,
     float groupSum = 0.0f;
     bool needsNonAdditiveStep = false;
     for (usize other = 0; other < step.paintLayers.Size(); ++other) {
-        if (!InSamePremultipliedGroup(output, step.paintLayers[other])) {
+        if (!IsInWeightGroup(step, output, other)) {
             continue;
         }
 
@@ -148,7 +161,7 @@ float MergePremultipliedWeight(const WeightEditStep& step, usize target,
     targetWeight = 0.0f;
     float adjustedSum = 0.0f;
     for (usize other = 0; other < step.paintLayers.Size(); ++other) {
-        if (!InSamePremultipliedGroup(output, step.paintLayers[other])) {
+        if (!IsInWeightGroup(step, output, other)) {
             continue;
         }
 
@@ -180,7 +193,7 @@ uint16 MergeWeightTexel(const WeightEditStep& step, usize target) noexcept {
     const TerrainWeightBlendMode blendMode =
         paintLayer.hole ? TerrainWeightBlendMode::Additive : plane.blendMode;
     const float previous = ReadMergedWeight(PreviousWeight(step, target));
-    if (blendMode == TerrainWeightBlendMode::Passthrough) {
+    if (KeepsPreviousWeight(blendMode)) {
         return PackMergedWeight(previous);
     }
 
@@ -228,18 +241,20 @@ uint8 WeightToByte(uint16 value) noexcept {
     return terrain_shader_math::UnormToByte(ReadMergedWeight(value));
 }
 
-// 병합 결과 8 bit를 쓰는 방식이다. 둘 다 최종 정규화 뒤 16 bit로 묶은 값에서 나온다.
+// 병합 결과 8 bit를 쓰는 방식이다. 16 bit로 묶은 값에서 나온다.
 enum class WeightOutputKind : uint8 {
     // UE PackWeightmapPS 8 bit(반올림 — MergeWeights).
     Final,
     // UE 선택 렌더 읽기 BlitWeightChannelsToUint8(16 bit · 255 / 65535 내림 —
     // MergeIntermediateWeights).
     Intermediate,
+    // 최종 정규화 없이 반올림한다(MergeUnfinishedWeights).
+    Unfinished,
 };
 
 // 16 bit로 묶은 병합 weight를 kind 방식으로 8 bit로 바꾼다.
 uint8 WeightWordToByte(uint16 packed, WeightOutputKind kind) noexcept {
-    if (kind == WeightOutputKind::Final) {
+    if (kind != WeightOutputKind::Intermediate) {
         return WeightToByte(packed);
     }
 
@@ -249,7 +264,7 @@ uint8 WeightWordToByte(uint16 packed, WeightOutputKind kind) noexcept {
 // 모든 edit layer 뒤 FinalWeightBlending 정규화(UE PerformFinalWeightBlendingPS — usf:355–394)와 8
 // bit 쓰기를 덩이 하나에 한다. 정점마다 합은 칠 layer 번호 순서로 더한다. 덩이 작업 공간은
 // previous[t · WeightChunkVertices + local]이고 결과는 output[t · vertexCount + first + local]이다.
-// 8 bit 변환은 kind를 따른다.
+// 8 bit 변환과 정규화는 kind를 따른다.
 void FinalizeWeightChunk(Span<const TerrainPaintLayerBlend> paintLayers, const uint16* previous,
                          usize first, usize count, usize vertexCount, Span<uint8> output,
                          WeightOutputKind kind) noexcept {
@@ -270,7 +285,8 @@ void FinalizeWeightChunk(Span<const TerrainPaintLayerBlend> paintLayers, const u
     }
 
     for (usize target = 0; target < paintLayers.Size(); ++target) {
-        const bool blended = paintLayers[target].IsFinalWeightBlended();
+        const bool blended =
+            kind != WeightOutputKind::Unfinished && paintLayers[target].IsFinalWeightBlended();
         const uint16* plane = previous + target * WeightChunkVertices;
         uint8* bytes = output.Data() + target * vertexCount + first;
         for (usize local = 0; local < count; ++local) {
@@ -305,7 +321,7 @@ void MergeEditLayerChunk(Span<const TerrainPaintLayerBlend> paintLayers,
         const TerrainWeightMergePlane& plane = layer.planes[target];
         const TerrainWeightBlendMode blendMode =
             paintLayer.hole ? TerrainWeightBlendMode::Additive : plane.blendMode;
-        if (blendMode != TerrainWeightBlendMode::Passthrough && plane.alpha.IsEmpty() &&
+        if (!KeepsPreviousWeight(blendMode) && plane.alpha.IsEmpty() &&
             !paintLayer.IsPremultipliedAlphaBlended()) {
             const uint8* weights = plane.weights.IsEmpty() ? nullptr : plane.weights.Data() + first;
             if (blendMode == TerrainWeightBlendMode::Subtractive) {
@@ -351,7 +367,7 @@ bool IsValidWeightMergeLayer(const TerrainWeightMergeLayer& layer, usize paintLa
             !IsWeightPlaneSize(plane.alpha.Size(), vertexCount) ||
             (plane.weights.IsEmpty() && !plane.alpha.IsEmpty()) ||
             static_cast<uint8>(plane.blendMode) >
-                static_cast<uint8>(TerrainWeightBlendMode::AlphaBlend)) {
+                static_cast<uint8>(TerrainWeightBlendMode::Excluded)) {
             return false;
         }
 
@@ -369,7 +385,7 @@ bool IsValidPaintLayerBlend(const TerrainPaintLayerBlend& blend) noexcept {
            static_cast<uint8>(TerrainLayerBlendMethod::PremultipliedAlphaBlending);
 }
 
-// MergeWeights·MergeIntermediateWeights 본체다(검사·오류는 둘이 같다).
+// weight 병합 함수 셋의 본체다(검사·오류는 셋이 같다).
 Result<void> MergeWeightsAs(Span<const TerrainPaintLayerBlend> paintLayers,
                             Span<const TerrainWeightMergeLayer> editLayers, usize vertexCount,
                             Span<uint8> output, WeightOutputKind kind) noexcept {
@@ -447,6 +463,13 @@ Result<void> TerrainMerge::MergeIntermediateWeights(Span<const TerrainPaintLayer
                                                     Span<uint8> output) noexcept {
     return MergeWeightsAs(paintLayers, editLayers, vertexCount, output,
                           WeightOutputKind::Intermediate);
+}
+
+Result<void> TerrainMerge::MergeUnfinishedWeights(Span<const TerrainPaintLayerBlend> paintLayers,
+                                                  Span<const TerrainWeightMergeLayer> editLayers,
+                                                  usize vertexCount, Span<uint8> output) noexcept {
+    return MergeWeightsAs(paintLayers, editLayers, vertexCount, output,
+                          WeightOutputKind::Unfinished);
 }
 
 } // namespace rocks

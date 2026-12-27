@@ -4,6 +4,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/Typeface.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 
@@ -64,6 +65,8 @@ public:
         // 비었을 때 보일 힌트다(표시 문구 — 빈 Text면 힌트 없음, Docs/Design/Localization 9.2c절).
         Text hint{};
         float fontSize = 0;
+        // 편집하지 않을 때 보이는 글의 typeface다. 편집 상자는 늘 Regular다.
+        Typeface typeface = Typeface::Regular;
         bool readOnly = false;
         // 이름을 여러 줄로 보인다(UE Content Browser 타일). 레이블이 받은 자리 전체를 쓰고 위에서
         // 시작한다. 줄바꿈과 넘침은 Label()에 정한다. 편집 상자는 이때도 한 줄이고 자리의 위에
@@ -136,6 +139,7 @@ private:
     SharedPtr<TextShaper> shaper_;
     Platform platform_;
     float fontSize_ = 0;
+    Typeface typeface_ = Typeface::Regular;
     bool initialized_ = false;
     bool readOnly_ = false;
     bool multiLine_ = false;

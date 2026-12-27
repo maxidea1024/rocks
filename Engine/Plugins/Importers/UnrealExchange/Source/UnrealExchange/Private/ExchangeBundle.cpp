@@ -63,6 +63,7 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::MaterialParameterCollection, "MaterialParameterCollection"},
     {ExchangeClass::PhysicalMaterial, "PhysicalMaterial"},
     {ExchangeClass::PhysicsAsset, "PhysicsAsset"},
+    {ExchangeClass::LandscapeGrassType, "LandscapeGrassType"},
     {ExchangeClass::CurveFloat, "CurveFloat"},
     {ExchangeClass::AnimMontage, "AnimMontage"},
     {ExchangeClass::BlendSpace, "BlendSpace"},
@@ -1234,7 +1235,12 @@ bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept {
            type == ExchangeClass::MaterialFunctionInstance ||
            type == ExchangeClass::MaterialParameterCollection ||
            type == ExchangeClass::PhysicalMaterial || type == ExchangeClass::PhysicsAsset ||
-           type == ExchangeClass::CurveFloat;
+           type == ExchangeClass::LandscapeGrassType || type == ExchangeClass::CurveFloat;
+}
+
+bool IsExchangeReplaceableDependency(ExchangeClass owner, ExchangeClass target) noexcept {
+    return IsExchangeReplaceableTarget(target) ||
+           (owner == ExchangeClass::LandscapeGrassType && target == ExchangeClass::StaticMesh);
 }
 
 bool IsExchangeReferenceTarget(ExchangeClass type) noexcept {

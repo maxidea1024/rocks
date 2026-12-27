@@ -8,10 +8,8 @@
 #       bash Programs/Sandbox/TestContent/Sources/Showcase/import_showcase.sh
 # 필요: Python 3.10+, Pillow(이름표·타일 이미지).
 
-import json
 import math
 import os
-import struct
 import sys
 import uuid
 
@@ -23,7 +21,9 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "Tools", "Material"))
+sys.path.insert(0, os.path.join(REPO, "Tools", "Mesh"))
 
+from glb_writer import write_glb
 from material_graph import MaterialGraph, write_text
 FONT_DIR = os.path.join(REPO, "Engine", "Source", "ThirdParty", "TestFontRoboto",
                         "roboto-3-classic-v3.016", "hinted", "static")
@@ -151,59 +151,13 @@ def guid(*parts):
     return str(uuid.uuid5(ID_NAMESPACE, ":".join(str(p) for p in parts)))
 
 
-# ---------------------------------------------------------------------------
-# glb 쓰기
-# ---------------------------------------------------------------------------
-
-def write_glb(path, name, positions, normals, uvs, indices):
-    """한 primitive(POSITION·NORMAL·TEXCOORD_0·uint32 index)짜리 glb를 쓴다. 단위 m, Y 위.
-    glTF 머티리얼은 두지 않는다(임포터가 머티리얼 에셋을 따로 만들지 않게 — 맵이 머티리얼을 준다)."""
-    count = len(positions)
-    assert len(normals) == count and len(uvs) == count
+def write_showcase_glb(path, name, positions, normals, uvs, indices):
+    """전시물 메시 하나를 쓴다."""
     # 아래 생성 함수는 앞면을 +Z로 만든다. 임포터(UE와 같은 축 (x, z, y))는 파일의 +X를 엔진 앞(+X)으로
     # 옮기므로 수직축으로 돌려, 만든 앞면이 엔진 -X(보는 사람 쪽)를 향하게 한다.
     positions = [(-z, y, x) for x, y, z in positions]
     normals = [(-z, y, x) for x, y, z in normals]
-    pos_bytes = b"".join(struct.pack("<3f", *p) for p in positions)
-    nrm_bytes = b"".join(struct.pack("<3f", *n) for n in normals)
-    uv_bytes = b"".join(struct.pack("<2f", *t) for t in uvs)
-    idx_bytes = b"".join(struct.pack("<I", i) for i in indices)
-    views = []
-    blob = b""
-    for data in (pos_bytes, nrm_bytes, uv_bytes, idx_bytes):
-        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)})
-        blob += data
-        blob += b"\0" * ((4 - len(blob) % 4) % 4)
-    lo = [min(p[i] for p in positions) for i in range(3)]
-    hi = [max(p[i] for p in positions) for i in range(3)]
-    doc = {
-        "asset": {"version": "2.0", "generator": "Rocks make_showcase.py"},
-        "scene": 0,
-        "scenes": [{"nodes": [0]}],
-        "nodes": [{"mesh": 0, "name": name}],
-        "meshes": [{"name": name, "primitives": [{
-            "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
-            "indices": 3}]}],
-        "buffers": [{"byteLength": len(blob)}],
-        "bufferViews": [dict(views[0], target=34962), dict(views[1], target=34962),
-                        dict(views[2], target=34962), dict(views[3], target=34963)],
-        "accessors": [
-            {"bufferView": 0, "componentType": 5126, "count": count, "type": "VEC3",
-             "min": lo, "max": hi},
-            {"bufferView": 1, "componentType": 5126, "count": count, "type": "VEC3"},
-            {"bufferView": 2, "componentType": 5126, "count": count, "type": "VEC2"},
-            {"bufferView": 3, "componentType": 5125, "count": len(indices), "type": "SCALAR"},
-        ],
-    }
-    js = json.dumps(doc, separators=(",", ":")).encode("utf-8")
-    js += b" " * ((4 - len(js) % 4) % 4)
-    total = 12 + 8 + len(js) + 8 + len(blob)
-    with open(path, "wb") as f:
-        f.write(struct.pack("<III", 0x46546C67, 2, total))
-        f.write(struct.pack("<II", len(js), 0x4E4F534A))
-        f.write(js)
-        f.write(struct.pack("<II", len(blob), 0x004E4942))
-        f.write(blob)
+    write_glb(path, name, positions, normals, uvs, indices, "Rocks make_showcase.py")
 
 
 def make_sphere():
@@ -2712,7 +2666,7 @@ def main():
     os.makedirs(os.path.join(HERE, "Materials"), exist_ok=True)
     commands = []
     for name, file_name, builder in MESHES:
-        write_glb(os.path.join(HERE, file_name), name, *builder())
+        write_showcase_glb(os.path.join(HERE, file_name), name, *builder())
         commands.append(f'run asset-import {GAME_ROOT}/Meshes/{name} "$src/{file_name}" '
                         f"--asset-id={asset_id(name)}")
 

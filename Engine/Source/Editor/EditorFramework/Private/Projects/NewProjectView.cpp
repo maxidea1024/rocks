@@ -1018,7 +1018,7 @@ void NewProjectView::ShowError(ui::NoticeBox& box, const Text& message) noexcept
         return;
     }
 
-    if (auto bound = box.BindMessage(message); !bound) {
+    if (auto bound = box.SetMessage(message); !bound) {
         Log::Warning(LogEditorFramework, "A new project error could not be shown ({Error})",
                      ErrorCodeName(bound.Error()));
     }

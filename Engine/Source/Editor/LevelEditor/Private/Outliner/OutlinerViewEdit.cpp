@@ -483,15 +483,21 @@ Result<void> OutlinerView::BuildCommands() noexcept {
                     self->model_.FindByKey(self->tree_->SelectedKeys()[0]) != OutlinerNoItem;
          })});
     if (mapped) {
-        // 지울 것을 골랐을 때다(World 줄만이면 꺼짐 — 41.4절 3).
-        mapped = list.Value()->Map(
-            GenericDeleteCommand,
-            {.execute =
-                 Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
-             .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+        // 지울 것을 골랐을 때다(World 줄만이면 꺼짐 — 41.4절 3). 편집 모드에 먼저 묻는다.
+        edits_.Initialize(
+            {.owner = this,
+             .modes = modes_,
+             .tryout = menuContext_.tryout,
+             .isDraggingGizmo = Delegate<bool()>::CreateLambda([self]() noexcept {
+                 return self->viewports_ != nullptr && self->viewports_->IsDraggingGizmo();
+             }),
+             .canDelete = Delegate<bool()>::CreateLambda([self]() noexcept {
                  return self->AllowsStructure() &&
                         (self->HasSelectedFolder() || LevelSelection::CanDelete(self->Target()));
-             })});
+             }),
+             .deleteSelection =
+                 Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); })});
+        mapped = edits_.Map(*list.Value(), *generic);
     }
 
     // Ctrl+A다(트리 밖에 초점이 있을 때도 — 트리 초점이면 목록이 먼저 받는다).

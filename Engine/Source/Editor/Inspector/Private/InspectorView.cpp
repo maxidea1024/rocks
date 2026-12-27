@@ -466,7 +466,7 @@ void InspectorView::Reread() noexcept {
                      ErrorCodeName(updated.Error()));
     }
 
-    // 격자 hook이 스스로 다시 지은 뒤다(컨테이너 단추·되돌리기).
+    // 격자 hook이 스스로 다시 지은 뒤다(컨테이너 단추).
     source_->ApplyShowAdvanced(*grid_);
     source_->SyncCells(FocusedElement());
     // 이름(Actor label)이 바뀌었을 수 있다.

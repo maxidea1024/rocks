@@ -4,7 +4,7 @@
 #include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
 
-// Outliner가 게임 World를 부르는 글이다(Docs/Design/RocksStrata 54.4절, 55.4절 10).
+// Outliner가 게임 World를 부르는 글이다(Docs/Design/RocksStrata 54.4절, 57.4절 10).
 namespace outliner_world_label_tests_file {
 
 using namespace rocks;

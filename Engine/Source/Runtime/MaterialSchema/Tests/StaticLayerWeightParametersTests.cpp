@@ -64,4 +64,10 @@ TEST(MaterialSchema_LayerWeightParameterKey) {
     CHECK(key.scope.callPath.IsEmpty());
 }
 
+// 노드 없이 번역이 읽는 정적 스위치는 weightmap 좌표의 배치 하나다.
+TEST(MaterialSchema_GeneratedStaticSwitches) {
+    CHECK(IsGeneratedStaticSwitch(GeneratedParameterId(WeightmapUvScaleBiasParameterName)));
+    CHECK(!IsGeneratedStaticSwitch(FirstWeightmapId) && !IsGeneratedStaticSwitch(Guid{}));
+}
+
 } // namespace static_layer_weight_parameters_tests_file

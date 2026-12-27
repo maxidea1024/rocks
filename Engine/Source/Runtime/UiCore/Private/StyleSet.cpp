@@ -735,6 +735,11 @@ Result<void> AddEditorStyles(StyleSet& styles, const StyleMetrics& metrics) noex
             backplate.name, detail::MakeBackplateToolBarStyle(metrics, backplate.kind));
     }
 
+    if (added) {
+        added = styles.Set<ToolBarStyle>(EditorModesToolBarStyleName,
+                                         detail::MakeEditorModesToolBarStyle(metrics));
+    }
+
     return added;
 }
 

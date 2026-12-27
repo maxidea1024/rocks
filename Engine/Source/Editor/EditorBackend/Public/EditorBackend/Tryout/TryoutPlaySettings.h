@@ -124,7 +124,7 @@ struct TryoutPlaySettings {
     bool newWindowAlwaysOnTop = false;
 
     // 함께 띄우는 플레이어 수다(UE PlayNumberOfClients). 첫 플레이어는 Play 방식을 따르고 나머지는
-    // 새 창에서 돈다. 플레이어마다 따로 도는 게임이다(Docs/Design/RocksStrata 55장).
+    // 새 창에서 돈다. 플레이어마다 따로 도는 게임이다(Docs/Design/RocksStrata 57장).
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Multiplayer Options",
                    DisplayName = "Number of Players", Min = 1, Max = 10,
                    Help = "How many games to run at once. The first one follows the play mode, the "

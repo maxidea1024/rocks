@@ -1,6 +1,6 @@
 // 칠 layer 정의 에셋 시험(Docs/Design/Terrain 12.1절 "에셋·설정", 2.6절 TN2a 세부): UE 기본값,
 // 패키지 왕복(에디터·쿠킹 — 쿠킹은 에디터 전용 필드 없음)과 재저장 byte 같음, Validate
-// 경계(필드마다 경계 안·밖·NaN), 병합 입력 값 변환(blendGroup 규칙·구멍 표지·대표 에셋 아님), 사용
+// 경계(필드마다 경계 안·밖·NaN), 병합 입력 값 변환(blendGroup 규칙·구멍 마커·대표 에셋 아님), 사용
 // 표시 색(고정 기대 byte)과 새 layer info 기본(기본 원본 없음·사본).
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
@@ -345,7 +345,7 @@ TEST(Terrain_LayerInfoValidateBounds) {
 }
 
 // 병합 입력 값: blendGroup은 PremultipliedAlphaBlending일 때만 옮기고(UE GetBlendGroup), 구멍
-// 표지는 구멍 layer 엔진 에셋 id일 때만이다. 범위 밖이거나 대표 에셋이 아니면 out을 바꾸지 않는다.
+// 마커는 구멍 layer 엔진 에셋 id일 때만이다. 범위 밖이거나 대표 에셋이 아니면 out을 바꾸지 않는다.
 // 대표 에셋의 Id는 로드가 채우므로 쓰고 읽은 객체로 본다.
 TEST(Terrain_LayerInfoMakePaintLayerBlend) {
     LayerInfoRig rig;
@@ -448,7 +448,7 @@ TEST(Terrain_LayerInfoNewDefaults) {
 
 // 구멍 layer 엔진 콘텐츠(2.6절 TN2a 세부): 저장소 패키지 Engine/Content/Terrain/HoleLayer.rasset의
 // id가 고정 상수와 같고, 대표 에셋이 이름 Hole인 TerrainLayerInfo이며 나머지는 기본값이다. 병합
-// 입력 값은 구멍 표지를 갖는다. EngineContent.json5의 requiredAssets에는 없다(지형 없는 게임에 들지
+// 입력 값은 구멍 마커를 갖는다. EngineContent.json5의 requiredAssets에는 없다(지형 없는 게임에 들지
 // 않게).
 TEST(Terrain_HoleLayerEngineAsset) {
     asset_test::AssetEnv env;

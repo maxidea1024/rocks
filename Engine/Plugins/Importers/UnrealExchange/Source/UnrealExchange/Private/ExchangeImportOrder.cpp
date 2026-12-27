@@ -773,7 +773,8 @@ Result<void> BuildEdges(OrderState& state, const ExchangeOrderOptions& options,
                 continue;
             }
 
-            const bool replaceable = IsExchangeReplaceableTarget(dependency.targetClass);
+            const bool replaceable = IsExchangeReplaceableDependency(assets[index].exchangeClass,
+                                                                     dependency.targetClass);
             node.missingTarget = node.missingTarget || !replaceable;
             if (auto added =
                     AddOrderDiagnostic(state,

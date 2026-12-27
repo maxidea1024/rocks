@@ -64,13 +64,13 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
   - `OnWorldAdvanced`: 도는 World가 한 프레임을 지났다. Actor나 컴포넌트가 생기거나 없어졌거나 Actor의 부모가 바뀌었는지를 함께 준다.
 - 열려 있던 끌기 기록은 World를 놓는 쪽이 `OnWorldReleasing` 뒤에 취소한다. 패널은 끌던 상태만 버린다.
 - 레벨 파일에 묶인 화면(창 제목, World Settings, 섬네일)은 `EditorLevelSessionListener`로 듣는다. 둘 다 알릴 때는 이쪽이 먼저다.
-- `TryoutWorldSource`는 셸 Tryout이 쥔다. 세션이 Running이 되면 지금 World의 문서를 열고, World가 끝나기 전에 닫는다(`EngineLoopHooks::OnWorldEnding` — EngineRuntime 16.10절. 플레이어가 나가고 Actor가 없어지기 전이다). 게임 프레임마다 죽은 선택을 뺀다(`SelectionSet::Prune`). 구조가 바뀐 것은 World의 Actor 관찰자로 안다.
+- `TryoutWorldSource`는 셸 Tryout이 쥔다. 세션이 Running이 되면 지금 World의 문서를 열고, World가 끝나기 전에 닫는다(`EngineLoopHooks::OnWorldEnding` — EngineRuntime 16.11절. 플레이어가 나가고 Actor가 없어지기 전이다). 게임 프레임마다 죽은 선택을 뺀다(`SelectionSet::Prune`). 구조가 바뀐 것은 World의 Actor 관찰자로 안다.
 - `EditorWorldView`는 `EditorFramework/Worlds`에 있다. 자기도 `EditorWorldSource`라 패널은 어느 쪽을 보는지 몰라도 된다. 보일 World가 바뀌면 앞 World가 닫힌 것과 같은 차례로 알린다. Tryout에 고정한 채 끝나면 `Auto`로 돌아간다.
 - 레벨 viewport는 자기 `EditorWorldView`를 쥔다. 평소에는 편집 World에 고정하고, 조종을 놓은 동안만 `TryoutOnly`다. 그래서 게임이 맵을 옮겨도 놓은 화면이 새 World를 따라가고, 그 사이나 맵을 열지 못했을 때 편집 World가 비치지 않는다(안내 글 `The game has no level open.`).
 - 놓기와 잡기는 게임 화면을 거는 자리(`TryoutViewports`)를 지난다. 자리는 놓을 수 있는지(`CanEjectTryoutView`) 답하고, 놓으면(`EjectTryoutView`) 편집 화면을 돌려놓는다. 잡기는 같은 게임 화면을 다시 거는 것이다. 놓은 화면의 탭이 닫히면 다음 viewport가 놓은 채로 잇는다.
 - 명령은 표시만 하고 셸 프레임 끝에서 바꾼다. 게임 Tick 도중에 화면 트리를 고치지 않는다(STD179와 같은 까닭).
 - Tryout 문서에는 문(`EditDocumentGate`)이 달린다. 값 명령은 문을 지나 세션 안에서 돈다. 명령이 부르는 게임 코드(`PostEditChange`)가 게임의 언어와 설정을 본다. 세션이 바쁘면 명령은 Busy로 거부된다. 끝내기를 요청한 뒤에도 World가 살아 있는 동안은 받는다. 놓은 화면에서 끌던 기록을 닫아야 하기 때문이다. 놓은 화면의 디버그 글자도 이 문 안에서 만든다. 스크립트가 멈춰 있으면 앞 글자를 둔다. 구조 명령과 그래프 명령은 문이 있는 문서를 받지 않는다(STD373).
-- `TryoutStreamingView`(게임 화면이 쥔다)는 놓은 화면의 카메라를 스트리밍 소스로 낸다(STD397). `EngineLoopHooks::OnWorldCreated`(EngineRuntime 16.11절)에서 새 World마다 등록하므로 맵을 옮겨도 이어진다. 놓지 않은 동안에는 아무것도 내지 않는다. 놓은 동안은 플레이어 제공자를 대신한다(WorldStreaming 2.6.2절).
+- `TryoutStreamingView`(게임 화면이 쥔다)는 놓은 화면의 카메라를 스트리밍 소스로 낸다(STD397). `EngineLoopHooks::OnWorldCreated`(EngineRuntime 16.12절)에서 새 World마다 등록하므로 맵을 옮겨도 이어진다. 놓지 않은 동안에는 아무것도 내지 않는다. 놓은 동안은 플레이어 제공자를 대신한다(WorldStreaming 2.6.2절).
 
 ### 54.4 Outliner와 Inspector
 
@@ -128,7 +128,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | ST10d2b | Simulate | EngineTests: 폰 없는 시작, PlayerStart가 있을 때와 없을 때의 폰. EditorTests: 놓은 화면으로 시작, 한 번만 들임, 보던 자리. self-test: 시작과 잡기, 도는 도중의 Alt+S |
 | ST10d3 | 놓은 화면의 고르기와 기즈모 | EditorTests: 클릭 결과로 고름, 옮김과 undo, Movable이 아닌 것, 게임이 부모를 바꿈. self-test: 도는 큐브를 실제 포인터로 고르고 끎 |
 | ST10d4 | 바뀐 것 가져오기 | EditorTests: 값·변환·참조, 짝 없음, 읽기 전용, undo 하나, 알림 글 |
-| ST10d5 | 플레이어 여럿. 상세 설계는 [55장](55-TryoutPlayers.ko.md)이다 | 55.5절 |
+| ST10d5 | 플레이어 여럿. 상세 설계는 [57장](57-TryoutPlayers.ko.md)이다 | 57.5절 |
 | ST10d6 | 놓은 화면 둘레의 셀(STD397) | EngineTests: 만든 World의 알림, 플레이어 제공자를 대신함. EditorTests: 놓은 카메라의 소스, 시작 전부터 냄, 맵을 옮겨도 이어짐, 잡으면 플레이어 소스, 시작할 때 그 둘레의 셀을 기다림 |
 
 ### 54.9 한계와 UE와 다른 점

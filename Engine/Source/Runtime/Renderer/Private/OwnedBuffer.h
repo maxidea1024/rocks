@@ -19,6 +19,12 @@ Result<RenderHandle> CreateOwnedBuffer(graphics::Device& device, RenderHandleTab
                                        graphics::BufferUsage usage, Span<const uint8> contents,
                                        const char* name) noexcept;
 
+// 위와 같고 크기를 desc가 정한다. contents는 desc.size byte이거나, 초기 내용을 받지 않는 용도
+// (AccelerationStructure)면 비어 있다.
+Result<RenderHandle> CreateOwnedBuffer(graphics::Device& device, RenderHandleTable& handles,
+                                       const graphics::BufferDesc& desc, Span<const uint8> contents,
+                                       const char* name) noexcept;
+
 // handle을 retired에 넘기고 비운다(null이면 무동작). 넘기지 못하면 Log Error다.
 void HandBackResource(RenderHandle& handle, Array<RenderHandle>& retired,
                       const char* name) noexcept;

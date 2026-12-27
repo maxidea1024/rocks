@@ -468,34 +468,34 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
     CHECK(count(*clothRecord, cloth) == 1);
     CHECK(count(*clothRecord, staticMesh) == 1);
 
-    // 입자 입력도 같다(개정 168 — Renderer 53.13절 FU13).
-    const StringView particleInputs[] = {material::PlumeSpriteVertexInputName,
-                                         material::PlumeRibbonVertexInputName,
-                                         material::PlumeMeshVertexInputName};
-    for (usize index = 0; index < 3; ++index) {
-        const StringView particleName = particleInputs[index];
+    // 입자 입력(개정 168 — Renderer 53.13절 FU13)과 휘는 메시(개정 179 — Renderer 56.8절)도 같다.
+    const StringView otherInputs[] = {
+        material::PlumeSpriteVertexInputName, material::PlumeRibbonVertexInputName,
+        material::PlumeMeshVertexInputName, material::SplineMeshVertexInputName};
+    for (usize index = 0; index < sizeof(otherInputs) / sizeof(otherInputs[0]); ++index) {
+        const StringView inputName = otherInputs[index];
         const usize slot = 2 + index;
         REQUIRE(variants.Setup(
             slot, scene.material, 1,
-            [particleName](ObjectRegistry& names, MaterialInstance& value) noexcept {
+            [inputName](ObjectRegistry& names, MaterialInstance& value) noexcept {
                 auto removedStatic = names.Names()->TryIntern(material::StaticMeshVertexInputName);
                 auto removedSkinned =
                     names.Names()->TryIntern(material::SkinnedMeshVertexInputName);
-                auto added = names.Names()->TryIntern(particleName);
+                auto added = names.Names()->TryIntern(inputName);
                 auto& traits = value.traitOverrides;
                 return removedStatic && removedSkinned && added &&
                        traits.removedVertexInputs.TryPushBack(removedStatic.Value()).IsOk() &&
                        traits.removedVertexInputs.TryPushBack(removedSkinned.Value()).IsOk() &&
                        traits.addedVertexInputs.TryPushBack(added.Value()).IsOk();
             }));
-        CookOut particleVariant(scene.env.allocator);
-        REQUIRE(variants.Cook(slot, particleVariant));
-        const MaterialShaderBundleRecord* particleRecord =
+        CookOut otherVariant(scene.env.allocator);
+        REQUIRE(variants.Cook(slot, otherVariant));
+        const MaterialShaderBundleRecord* otherRecord =
             variants.Record(VariantScene::FirstIdValue + slot);
-        REQUIRE(particleRecord != nullptr);
-        CHECK(count(*particleRecord, skinned) == 0);
-        CHECK(count(*particleRecord, shader::ShaderTypeNameHash(particleName)) == 1);
-        CHECK(count(*particleRecord, staticMesh) == 1);
+        REQUIRE(otherRecord != nullptr);
+        CHECK(count(*otherRecord, skinned) == 0);
+        CHECK(count(*otherRecord, shader::ShaderTypeNameHash(inputName)) == 1);
+        CHECK(count(*otherRecord, staticMesh) == 1);
     }
 }
 
@@ -548,6 +548,32 @@ TEST(MaterialCook_PolyteProfileAddsTheVertexInput) {
     REQUIRE(cooked(hasPolyte, inputs));
     CHECK(!hasPolyte);
     CHECK(inputs == declared + 1);
+}
+
+// 이름을 직접 선언한 머티리얼(지형의 Polyte 조합)도 Polyte를 끈 대상에서는 그 입력이 없다. 남는
+// 입력이 없어도 오류가 아니다(지형 16.5절).
+TEST(MaterialCook_PolyteProfileRemovesTheDeclaredInput) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            value.usage.vertexInputs.Clear();
+            auto name = scene.env.source->Names()->TryIntern(material::PolyteVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    for (const bool enabled : {true, false}) {
+        scene.profile.polyte = enabled;
+        MaterialShaderBundleTable table(scene.env.allocator);
+        CookOut out(scene.env.allocator);
+        REQUIRE(scene.Cook(out, nullptr, false, &table));
+        const MaterialShaderBundleRecord* record = table.Find(
+            asset_test::FixedId(MaterialIdValue), ContentHasher::Hash(Span<const uint8>()));
+        REQUIRE(record != nullptr);
+        CHECK(record->sets.Size() == 1);
+        REQUIRE(record->vertexInputTypes.Size() == (enabled ? 1u : 0u));
+        CHECK(!enabled || record->vertexInputTypes[0] ==
+                              shader::ShaderTypeNameHash(material::PolyteVertexInputName));
+    }
 }
 
 // static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를
@@ -4758,6 +4784,87 @@ TEST(MaterialCook_ProcessorDefaultToonProfile) {
     CHECK(tableSize == 0);
     REQUIRE(references.Size() == 1);
     CHECK(references[0] == material::DefaultToonProfileReference);
+}
+
+// 표면을 specular profile이 profile인 Surface Slab으로 바꾼다.
+bool UseSpecularProfileSurface(ProcessorScene& scene, AssetId profile) noexcept {
+    constexpr Guid SlabNodeId{0x11, 0x47};
+    return asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::SurfaceSlabProperties properties;
+            properties.specularProfile.assetId = profile;
+            if (!scene.AddNode(value.graph, SlabNodeId, "Material.SurfaceSlab", &properties)) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.fromNode == UnlitNodeId) {
+                    edge.fromNode = SlabNodeId;
+                    return true;
+                }
+            }
+
+            return false;
+        });
+}
+
+// specular profile(LayeredSurface 12.3절): 노드 profile은 동기화가 Material::specularProfiles에
+// 넣고 쿠킹 상수 명령은 그 번호다. 동기화 전에도 쿠킹 결과가 같다. 표가 작으면 손상이다.
+TEST(MaterialCook_ProcessorSpecularProfiles) {
+    constexpr uint64 ProfileIdValue = 0x9f8;
+    constexpr usize FileCount = 3;
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle profile = scene.MakeAsset<SpecularProfile>(ProfileIdValue, 2);
+    REQUIRE(!profile.IsNull());
+    REQUIRE(UseSpecularProfileSurface(scene, asset_test::FixedId(ProfileIdValue)));
+    Allocator& allocator = scene.env.allocator;
+    CookOut unsynced(allocator);
+    REQUIRE(scene.Cook(unsynced));
+
+    REQUIRE(scene.Sync());
+    CookOut material(allocator);
+    CookOut brick(allocator);
+    CookOut color(allocator);
+    REQUIRE(scene.Cook(material));
+    CHECK(SameBytes(unsynced.sink.Bytes(), material.sink.Bytes()));
+    DefaultCookProcessor dependencies;
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(dependencies.Cook(brickContext));
+    CookContext colorContext = scene.Context(scene.packages[2].Handle(), ProfileIdValue, color);
+    REQUIRE(dependencies.Cook(colorContext));
+    Array<uint8> files[FileCount] = {asset_test::Copy(allocator, material.sink.Bytes()),
+                                     asset_test::Copy(allocator, brick.sink.Bytes()),
+                                     asset_test::Copy(allocator, color.sink.Bytes())};
+    RootRef<Object> loaded[FileCount];
+    ObjectHandle handles[FileCount];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, handles));
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    REQUIRE(found);
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    REQUIRE(cooked->artifacts.Size() == 1);
+    REQUIRE(cooked->specularProfiles.Size() == 1);
+    CHECK(cooked->toonProfiles.IsEmpty() && cooked->subsurfaceProfiles.IsEmpty());
+    usize steps = 0;
+    for (const material::MaterialConstantInstruction& instruction : cooked->artifacts[0].program) {
+        if (instruction.op == material::MaterialConstantOp::SpecularProfile) {
+            CHECK(instruction.immediates[material::MaterialConstantTableImmediate] == 0);
+            ++steps;
+        }
+    }
+
+    CHECK(steps == 1);
+    const auto validate = [&](usize specularProfiles) noexcept {
+        return material::ValidateCookedMaterial(
+            cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+            cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0, 0, 0,
+            specularProfiles);
+    };
+    CHECK(validate(1));
+    CHECK(validate(0).Error() == ErrorCode::CorruptData);
 }
 
 // 표면을 두 FromShadingModel(SubsurfaceProfile 모델)의 수평 병합으로 바꾼다. Mix는 접히지 않는

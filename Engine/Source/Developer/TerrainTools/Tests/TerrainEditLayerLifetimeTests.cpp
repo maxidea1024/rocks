@@ -1,11 +1,12 @@
 // edit layer Create·Delete 시험이다(Docs/Design/Terrain 10장 TN2d2a3 — 에디터 데이터 빌드): 거부
 // 질의와 이유 글, 종류 입력 오류, 이름 규칙(UE GenerateUniqueLayerName)·객체 이름, 주인·region
 // component의 중립 항목과 기록, Delete 기록과 되돌리기, 예산 Warning, sink 기록·구조 함수 실패,
-// 목록 쓰기 실패 뒤 되돌림, Busy, 편집 원천 없음·불변식 위반, 이름 pool 없음, 기록하지 않는 sink의
+// 목록 쓰기 실패 뒤 되돌림, Busy, 편집 소스 없음·불변식 위반, 이름 pool 없음, 기록하지 않는 sink의
 // Discard(CollectInners에서 빠짐).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 
 #include "TerrainEditLayerOpsTestSupport.h"
@@ -110,7 +111,7 @@ TEST(Terrain_EditLayerOpsCreateRefusals) {
     CHECK(notOwner.Error() == ErrorCode::TypeMismatch);
     CHECK(scene.logs.ToolErrors() == errors);
 
-    // 같은 종류의 layer가 둘이면 복수 글이다(목록만 본다 — 편집 원천은 열지 않는다).
+    // 같은 종류의 layer가 둘이면 복수 글이다(목록만 본다 — 편집 소스는 열지 않는다).
     auto extra = world.Objects().NewObject<TerrainSplineLayer>(
         world.Access(), ObjectTypeIdOf<TerrainSplineLayer>(), scene.owner, "MoreSplines");
     REQUIRE(extra);
@@ -242,8 +243,8 @@ TEST(Terrain_EditLayerOpsCreateSplines) {
     TerrainSettings settings(TerrainAllocator());
     const TypeId splines = ObjectTypeIdOf<TerrainSplineLayer>();
     TerrainDiscardChangeSink sink;
-    auto made = CreateTerrainEditLayer(world, scene.owner, splines, scene.fixture.Intern("Splines"),
-                                       settings, sink);
+    // 이름을 주지 않으면 종류의 이름이다. 겹치면 번호가 붙는다.
+    auto made = CreateTerrainEditLayer(world, scene.owner, splines, NullOpt, settings, sink);
     REQUIRE(made);
     const ObjectHandle layer = OpsFindLayer(world, scene.owner, made.Value());
     CHECK(OpsLayerNameText(world, layer, "Splines"));
@@ -254,6 +255,13 @@ TEST(Terrain_EditLayerOpsCreateSplines) {
     CHECK(OpsRefusal([&] {
               return CanCreateTerrainEditLayer(world, scene.owner, splines, settings);
           }) == TerrainEditLayerRefusal::SingleLayerKindExists);
+    const TypeId standard = ObjectTypeIdOf<TerrainStandardLayer>();
+    for (const char* expected : {"Layer", "Layer1"}) {
+        auto next = CreateTerrainEditLayer(world, scene.owner, standard, NullOpt, settings, sink);
+        REQUIRE(next);
+        CHECK(OpsLayerNameText(world, OpsFindLayer(world, scene.owner, next.Value()), expected));
+    }
+
     CHECK(scene.logs.ToolWarnings() == 0);
     CHECK(scene.logs.ToolErrors() == 0);
 }
@@ -533,7 +541,7 @@ TEST(Terrain_EditLayerOpsCreateDeleteBusy) {
     CHECK(scene.logs.ToolErrors() == 0);
 }
 
-// 편집 원천이 없는 component, 그 layer 항목이 없는 component(불변식 위반), 이름 pool 없는
+// 편집 소스가 없는 component, 그 layer 항목이 없는 component(불변식 위반), 이름 pool 없는
 // Registry는 Error와 오류이고 아무것도 바꾸지 않는다.
 TEST(Terrain_EditLayerOpsCreateDeleteBrokenSource) {
     TerrainSettings settings(TerrainAllocator());

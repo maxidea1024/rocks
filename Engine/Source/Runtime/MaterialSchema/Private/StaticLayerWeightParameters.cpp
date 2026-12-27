@@ -87,6 +87,10 @@ Guid GeneratedParameterId(StringView parameterName) noexcept {
     return Guid{ReadHashHalf(hash, 0), ReadHashHalf(hash, GuidHalfBytes)};
 }
 
+bool IsGeneratedStaticSwitch(Guid parameterId) noexcept {
+    return parameterId == GeneratedParameterId(WeightmapUvScaleBiasParameterName);
+}
+
 void MakeGeneratedParameterKey(StringView parameterName, ParameterKey& out) noexcept {
     out.ownerAssetId = GeneratedMaterialParameterOwner;
     out.parameterId = GeneratedParameterId(parameterName);

@@ -317,7 +317,7 @@ TEST(TryoutGameInput_GivesInputOnlyToAFocusedView) {
     CHECK(!rig.Input().IsFocused() && !rig.State().IsDown(Key::D));
 }
 
-// 게임패드는 초점을 따르거나, 초점과 상관없이 받거나, 받지 않는다(Docs/Design/RocksStrata 55.4절
+// 게임패드는 초점을 따르거나, 초점과 상관없이 받거나, 받지 않는다(Docs/Design/RocksStrata 57.4절
 // 7). 받지 않게 되면 누르던 단추를 놓고 진동을 끈다.
 void CheckRoutedGamepads(bool gameUi) noexcept {
     using input::GamepadButton;

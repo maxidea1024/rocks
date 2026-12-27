@@ -162,6 +162,27 @@ TEST(TerrainEditor_StepRecordsAndBudget) {
     REQUIRE(step.TryAddLayerEntry(removedEntry));
     CHECK(step.SnapshotBytes() == rects + OpsVertices * sizeof(uint16));
     CHECK(step.RecordCount() == 3);
+
+    // 옮긴 평면은 byte를 쥐지 않고 뺀 평면은 사본을 쥔다.
+    const usize held3 = step.SnapshotBytes();
+    TerrainWeightPlaneRecord plane;
+    plane.component = scene.component;
+    plane.layerGuid = OpsLayerGuid(OpsBase);
+    plane.layerInfo = OpsGrass;
+    plane.replacement = OpsRock;
+    REQUIRE(step.TryAddWeightPlane(plane));
+    CHECK(step.SnapshotBytes() == held3);
+    plane.replacement = AssetId{};
+    auto missingPlane = step.TryAddWeightPlane(plane);
+    REQUIRE(!missingPlane);
+    CHECK(missingPlane.Error() == ErrorCode::InvalidArgument);
+    TerrainEditLayerWeights copy;
+    copy.layerInfo = OpsGrass;
+    REQUIRE(copy.weights.TryResize(OpsVertices));
+    plane.removed = &copy;
+    REQUIRE(step.TryAddWeightPlane(plane));
+    CHECK(step.SnapshotBytes() == held3 + OpsVertices * sizeof(uint8));
+    CHECK(step.RecordCount() == 5);
 }
 
 // reload remap은 component handle을 바꾸고 끝난 component의 기록을 빼며(예산도 줄어든다) 바꿨으면

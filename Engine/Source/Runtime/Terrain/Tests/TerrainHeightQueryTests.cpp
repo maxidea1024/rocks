@@ -1,4 +1,5 @@
 // 지형 높이 질의 시험(Docs/Design/Terrain 12.1절 "질의", 4.4절 TN1f 세부).
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/IntersectionCast.h>
 #include <Core/Math/MathUtility.h>
@@ -608,6 +609,17 @@ TEST(Terrain_HeightQueryRayCastCases) {
     auto beside = holed.Value().RayCast(Vec3d(1.5, 0.5, 5.0), Vec3d(0.0, 0.0, -1.0), 100.0, unit);
     REQUIRE(beside);
     CHECK(beside->quad == IntVec2(1, 0));
+    // Solid면 구멍 칸도 막는다. 다른 칸의 답은 같다.
+    for (const double x : {0.5, 1.5}) {
+        const Vec3d above(x, 0.5, 5.0);
+        const Vec3d down(0.0, 0.0, -1.0);
+        const auto plain = query.Value().RayCast(above, down, 100.0, unit);
+        const auto solid = holed.Value().RayCast(above, down, 100.0, unit, TerrainRayHoles::Solid);
+        REQUIRE(plain && solid);
+        CHECK(solid->quad == plain->quad && solid->component == plain->component);
+        CHECK(solid->distance == plain->distance);
+    }
+
     // 구멍 칸도 높이 보간 값은 있다(UE GetHeightAt과 같다).
     CHECK(holed.Value().SampleHeightAt(0.5, 0.5).HasValue());
 

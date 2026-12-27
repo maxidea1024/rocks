@@ -33,7 +33,7 @@ enum class MeshBatchOffReason : uint8 {
     Tryout
 };
 
-// 레벨 메시 묶기 메뉴의 동작이다(Docs/Design/RocksStrata 56.3절 — UE LevelInstanceEditor의 Packed
+// 레벨 메시 묶기 메뉴의 동작이다(Docs/Design/RocksStrata 58.3절 — UE LevelInstanceEditor의 Packed
 // Level 명령). 셸 재료로 지금 할 수 있는지 보고, 저장 물음과 경로 대화상자를 거쳐 묶은 뒤 결과를
 // 알림으로 보인다. 물음은 답을 기다리지 않고 돌아오며, 답이 오면 상태를 다시 본다. UI 스레드
 // 전용이다.

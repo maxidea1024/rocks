@@ -13,7 +13,10 @@
 #include <Core/TypeKey.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <Terrain/Grass/TerrainGrassSystem.h>
+#include <Terrain/Polyte/TerrainPolyteSystem.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
+#include <Terrain/Query/TerrainRayHoles.h>
 #include <Terrain/Render/TerrainLodConsoleValues.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -33,6 +36,12 @@ class TerrainCollisionComponent;
 class TerrainComponent;
 class TerrainProxy;
 class TerrainRegion;
+struct TerrainMaterialParameterValue;
+#if ROCKS_WITH_EDITOR_DATA
+class TerrainPatchComponent;
+class TerrainPatchImageSource;
+class TerrainSplineMeshesActor;
+#endif
 
 // 지형 World subsystem이다(Docs/Design/Terrain 2.7절 TN2c1 — UE ULandscapeSubsystem과
 // ULandscapeInfoMap). GUID → TerrainInfo를 갖고 LOD 그룹 구성원(TND16)을 찾는다. Terrain 모듈
@@ -59,8 +68,9 @@ public:
     void Deinitialize(World& world) noexcept override;
 
     // LOD 콘솔 변수와 품질 수준(TerrainLodConsoleValues)이 바뀌었으면 모든 지형의 렌더 값을 다시
-    // 보낸다(UE OnCVarNeedingRenderStateInvalidationChanged). 멈춘 World에서도 본다. 렌더 연결이
-    // 없으면 콘솔 변수를 읽지 않는다(보낸 지형이 없다 — 설정 문맥이 없는 World도 있다).
+    // 보내고(UE OnCVarNeedingRenderStateInvalidationChanged), grass를 마지막으로 그린 카메라에
+    // 맞춘다(Docs/Design/Terrain 6.8.4절). 멈춘 World와 편집 World에서도 본다. 렌더 연결이 없으면
+    // 아무것도 하지 않고 콘솔 변수도 읽지 않는다(보일 지형이 없다 — 설정 문맥이 없는 World도 있다).
     bool IsTickable() const noexcept override {
         return true;
     }
@@ -69,7 +79,38 @@ public:
         return true;
     }
 
+    bool TickInEditor() const noexcept override {
+        return true;
+    }
+
+    // 놓을 grass나 견줄 Polyte 묶음이 남았으면 화면이 가만히 있어도 편집 World의 프레임을 이어
+    // 간다.
+    bool WantsEditorFrame() const noexcept override {
+        return grass_.HasPendingWork() || HasGrassMapsPending() ||
+               (world_ != nullptr && polyte_.HasPendingWork(*world_, renderInputSerial_));
+    }
+
     void OnTick(World& world, const TickContext& context) noexcept override;
+
+    // 이 World의 지형 grass다. 예:
+    //   terrains->Grass().SetPrioritized(true);   // 로딩 화면 동안 빨리 채운다
+    TerrainGrassSystem& Grass() noexcept {
+        return grass_;
+    }
+
+    const TerrainGrassSystem& Grass() const noexcept {
+        return grass_;
+    }
+
+    // 이 World의 지형 Polyte 메시다(Docs/Design/Terrain 16.7절).
+    const TerrainPolyteSystem& Polyte() const noexcept {
+        return polyte_;
+    }
+
+    // 지형 Actor의 polyteGroups를 고쳤다(저장 전 처리). 다음 Tick에 묶음을 다시 본다.
+    void PolyteGroupsChanged() noexcept {
+        ++renderInputSerial_;
+    }
 
     // GUID의 색인이다. 없으면 nullptr이다.
     const TerrainInfo* FindInfo(const Guid& guid) const noexcept;
@@ -154,6 +195,13 @@ public:
     // 스레드 전용이다(이 subsystem의 모든 함수와 같다).
     bool HasMergeRequests(const Guid& terrainGuid) const noexcept;
 
+    // 위와 같지만 kinds에 든 종류의 예약만 본다. 병합 결과를 읽는 쪽은 Collision 예약을 기다리지
+    // 않는다: 충돌은 병합 결과를 바꾸지 않는다.
+    //
+    // 예: subsystem->HasMergeRequests(guid, TerrainMergeKind::Heightmap |
+    // TerrainMergeKind::Weightmap)
+    bool HasMergeRequests(const Guid& terrainGuid, TerrainMergeKind kinds) const noexcept;
+
     // 지형의 재저장 목록(TerrainInfo::ModifiedProxyCount)을 비운다(5.7절 TN2d5 — UE
     // ULandscapeInfo::MarkModifiedPackagesAsDirty의 비우기). 에디터 병합 처리기가 목록 proxy의
     // 패키지를 dirty로 둔 뒤 부른다. 지형이 없으면 NotFound다. 그 지형의 TerrainInfo::
@@ -162,6 +210,95 @@ public:
     // 예: history.MarkPackages(info.ModifiedProxies());
     //     (void)subsystem->ClearModifiedProxies(info.TerrainGuid());
     Result<void> ClearModifiedProxies(const Guid& terrainGuid) noexcept;
+
+    // proxy를 재저장 목록(TerrainInfo::ModifiedProxies)에 넣는다. 이미 있으면 그대로다. 편집 기록
+    // 없이 component의 편집 소스를 바꾼 쪽이 부른다(spline layer의 갱신 — 8.12.3절). 오류: 지형이
+    // 없거나 proxy가 그 지형에 등록돼 있지 않음 NotFound, 할당 실패 OutOfMemory.
+    Result<void> NoteProxyModified(const Guid& terrainGuid, ObjectHandle proxy) noexcept;
+
+    // 편집 소스에 저장돼 있던 남은 병합을 예약으로 되살릴 때마다 커지는 번호다(처음 0 — 5.4절
+    // "남은 병합의 저장"). 레벨을 연 뒤에 등록된 지형도 에디터가 알아채고 병합하도록, 프레임 처리
+    // 지점이 마지막에 본 번호와 비교한다. 그 component의 proxy는 재저장 목록에도 들어간다.
+    uint64 RestoredMergeSerial() const noexcept {
+        return restoredMergeSerial_;
+    }
+
+    // 지형의 spline layer를 다시 만들라는 요청이다(8.12.3절 — UE RequestSplineLayerUpdate). 병합
+    // 예약처럼 여기 두어 처리기가 World에서 떨어졌다 붙어도 남는다. 처리는 TerrainTools
+    // TerrainSplineLayerUpdate::Process다.
+    //
+    // 사용 예:
+    //   (void)subsystem->RequestSplineUpdate(guid);
+    //   if (subsystem->SplineRequest(guid) != 0) {
+    //       if (TerrainSplineLayerUpdate::Process(...)) { subsystem->FinishSplineUpdate(guid); }
+    //   }
+    //
+    // 만든 메시도 낡으므로 아래의 메시 요청을 함께 한다.
+    //
+    // 오류: 지형이 색인에 없으면 NotFound다. 할당하지 않는다.
+    Result<void> RequestSplineUpdate(const Guid& terrainGuid) noexcept;
+
+    // 모든 지형에 요청한다.
+    void RequestAllSplineUpdates() noexcept;
+
+    // 남은 요청의 번호다. 없으면(없는 지형도) 0이다. 요청할 때마다 다른 번호라, 실패해 남은 요청과
+    // 그 뒤의 새 요청을 구별한다.
+    uint64 SplineRequest(const Guid& terrainGuid) const noexcept;
+
+    // 요청을 지운다. 없는 지형이면 아무것도 하지 않는다.
+    void FinishSplineUpdate(const Guid& terrainGuid) noexcept;
+
+    // spline의 점과 segment가 만드는 메시를 다시 맞추라는 요청이다(8.13.6절). 규칙은 위와 같고
+    // 처리는 TerrainTools TerrainSplineMeshUpdate다. spline은 그대로이고 메시만 낡았을 때(메시
+    // 에셋, 지형의 자리, region의 격자) 이것만 요청한다.
+    //
+    // 사용 예:
+    //   (void)subsystem->RequestSplineMeshUpdate(guid);
+    Result<void> RequestSplineMeshUpdate(const Guid& terrainGuid) noexcept;
+    void RequestAllSplineMeshUpdates() noexcept;
+    uint64 SplineMeshRequest(const Guid& terrainGuid) const noexcept;
+    void FinishSplineMeshUpdate(const Guid& terrainGuid) noexcept;
+
+    // World에 등록된 TerrainSplineMeshesActor 모두다(등록 순). 지형이 먼저 사라졌으면 주인 없는
+    // 것도 들어 있다. 등록과 해제가 무효로 한다.
+    Span<const ObjectHandle> SplineMeshActors() const noexcept {
+        return splineMeshActors_.View();
+    }
+
+    // World에 등록된 패치 모두다(15.4절 — 등록 순). 붙지 않았거나 꺼진 것도 들어 있다. 저장하지
+    // 않는 Actor의 패치는 없다. 등록과 해제가 무효로 한다.
+    Span<const ObjectHandle> Patches() const noexcept {
+        return patches_.View();
+    }
+
+    // 패치가 들고 나거나 옮겨지거나 값이 바뀔 때마다 오르는 번호다. 앞서 본 번호와 같으면 다시 볼
+    // 것이 없다.
+    uint64 PatchSerial() const noexcept {
+        return patchSerial_;
+    }
+
+    // 사람이 지형을 바꿨는데 그 지형에 패치 layer가 없어 붙지 못한 패치다(15.11절). 에디터가
+    // Transaction을 닫기 직전에 layer를 만들어 붙이고 비운다. 취소하면 비우기만 한다.
+    Span<const ObjectHandle> PatchesWantingLayer() const noexcept {
+        return patchesWantingLayer_.View();
+    }
+
+    void ClearPatchesWantingLayer() noexcept {
+        patchesWantingLayer_.Clear();
+    }
+
+    // 텍스처 패치에 텍스처의 값을 주는 곳이다(15.5절). null이면 텍스처를 읽는 패치를 병합하지
+    // 못한다. images는 빌리기만 한다: 없애기 전에 null로 바꾼다.
+    //
+    // 사용 예(지형 편집 World 서비스):
+    //   subsystem->SetPatchImages(&patchImages);
+    void SetPatchImages(TerrainPatchImageSource* images) noexcept {
+        patchImages_ = images;
+    }
+
+    TerrainPatchImageSource* PatchImages() const noexcept {
+        return patchImages_;
+    }
 
     // 렌더 자료 예약이다(3.10.3절 TN4c — 병합 예약과 따로 둔다). 처리는 TerrainTools
     // TerrainWorldRenderData::Process다. subsystem이 스스로 예약하는 곳: component가 칸 테이블에
@@ -203,6 +340,26 @@ public:
     // 비교해 새 예약이 있을 때만 처리한다.
     uint64 RenderRequestSerial() const noexcept {
         return renderRequestSerial_;
+    }
+
+    // grass map의 입력이 바뀔 때마다 커지는 번호다(처음 0 — 6.8.2절 "에디터에서 만들기").
+    // component가 들고 날 때, 병합 결과나 편집 소스가 바뀔 때, component의 렌더 값(머티리얼,
+    // 자리)을 다시 보낼 때다. 지형 속성의 편집도 렌더 값을 다시 보낸다. 바뀌지 않았으면 에디터는
+    // component를 훑지 않는다.
+    //
+    // 사용 예:
+    //   if (subsystem->GrassInputSerial() != seen_) {
+    //       seen_ = subsystem->GrassInputSerial();
+    //       ... 모든 component의 생성 키를 견준다 ...
+    //   }
+    uint64 GrassInputSerial() const noexcept {
+        return grassInputSerial_;
+    }
+
+    // grass map을 만들 일이 남았음을 알린다(에디터의 TerrainGrassBuilder). 참인 동안
+    // WantsEditorFrame이 참이라 화면이 가만히 있어도 프레임이 이어진다.
+    void SetGrassMapsPending(bool isPending) noexcept {
+        grassMapsPending_ = isPending;
     }
 
     // World 질의다(2.7절 TN2c2b·4.4절 — UE ULandscapeInfo·ALandscapeProxy 질의). 지금 높이 소스는
@@ -250,10 +407,11 @@ public:
     Optional<double> HeightAtLocation(const Guid& terrainGuid, const Vec3d& worldLocation) noexcept;
 
     // world ray worldOrigin + t · worldDirection(t ∈ [0, maxDistance])과 가장 가까운 지형
-    // 삼각형의 교차다. 양면이고 구멍 칸은 지나간다. maxDistance는 +Inf일 수 있다. frame 역변환이
-    // 안 되면 Warning과 비움.
-    Optional<TerrainWorldRayHit> RayCast(const Guid& terrainGuid, const Vec3d& worldOrigin,
-                                         const Vec3d& worldDirection, double maxDistance) noexcept;
+    // 삼각형의 교차다. 양면이고 구멍 칸은 holes대로 지나가거나 막힌다. maxDistance는 +Inf일 수
+    // 있다. frame 역변환이 안 되면 Warning과 비움.
+    Optional<TerrainWorldRayHit>
+    RayCast(const Guid& terrainGuid, const Vec3d& worldOrigin, const Vec3d& worldDirection,
+            double maxDistance, TerrainRayHoles holes = TerrainRayHoles::PassThrough) noexcept;
 
     // 점(지형 정점 공간)의 칠 weight(0–1)다: 칸 네 정점 weight의 쌍선형 보간(UE
     // GetLayerWeightAtLocation). 그 component에 그 layer가 없으면 0, 점을 가진 component가 없으면
@@ -287,6 +445,25 @@ private:
     friend class TerrainProxy;
     friend class TerrainCollisionComponent;
     friend class TerrainComponent;
+    friend class TerrainGrassSystem;
+    friend class TerrainPolyteSystem;
+#if ROCKS_WITH_EDITOR_DATA
+    friend class TerrainPatchComponent;
+    friend class TerrainSplineMeshesActor;
+
+    // spline 메시의 Actor를 넣고 뺀다. 자리를 못 잡으면 Error 로그를 남기고 넣지 않는다.
+    void RegisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept;
+    void UnregisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept;
+
+    // 패치를 넣고 뺀다. 자리를 못 잡으면 Error 로그를 남기고 넣지 않는다.
+    void RegisterPatch(const TerrainPatchComponent& patch) noexcept;
+    void UnregisterPatch(const TerrainPatchComponent& patch) noexcept;
+    void NotePatchWantsLayer(const TerrainPatchComponent& patch) noexcept;
+
+    void NotePatchChanged() noexcept {
+        ++patchSerial_;
+    }
+#endif
 
     // proxy를 등록한다(TerrainProxy::OnFrameworkComponentsRegistered — proxy를 빌린 채). GUID
     // null은 등록하지 않는다. 크기가 다르면 Error 로그와 함께 등록하지 않는다. 에디터 데이터
@@ -298,6 +475,40 @@ private:
     // 있지 않으면 아무것도 하지 않는다.
     void RegisterComponent(TerrainComponent& component) noexcept;
     void UnregisterComponent(TerrainComponent& component) noexcept;
+
+    // component의 grass map이나 grass 종류 테이블이 바뀌었다(TerrainComponent가 부른다). 색인에
+    // 없으면 할 일이 없다: 등록할 때 읽는다.
+    void ComponentGrassChanged(const TerrainComponent& component) noexcept;
+
+    // component가 렌더 값을 다시 보낸다(머티리얼이나 자리가 바뀌었을 수 있다). TerrainComponent가
+    // 부른다.
+    void ComponentRenderValuesChanged(const TerrainComponent& component) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        ++grassInputSerial_;
+#endif
+        ComponentRenderStateChanged(component);
+    }
+
+    // component의 Render 상태가 생기거나 사라졌다(보이기, 그림자 같은 그리기 설정). grass의 입력은
+    // 아니다. 색인에 없으면 할 일이 없다: 들어올 때 새 번호를 준다.
+    void ComponentRenderStateChanged(const TerrainComponent& component) noexcept;
+
+    // proxy의 머티리얼 값 하나가 바뀌었다(TerrainProxy가 부른다). canApply면 메시의 머티리얼에 바로
+    // 넣고, 아니면 새로 만들게 한다.
+    void ProxyMaterialParameterChanged(ObjectHandle proxy,
+                                       const TerrainMaterialParameterValue& value, bool canApply,
+                                       uint64 previousRevision, uint64 revision) noexcept;
+
+    bool HasGrassMapsPending() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        return grassMapsPending_;
+#else
+        return false;
+#endif
+    }
+
+    // LOD 콘솔 변수가 바뀌었으면 모든 지형의 렌더 값을 다시 보낸다.
+    void RefreshLodConsole(World& world) noexcept;
 
     // 충돌 component를 충돌 칸 테이블에 넣고 뺀다(TerrainCollisionComponent의 OnRegister 끝·
     // OnUnregister 처음 — 4.6절 1). proxy가 등록돼 있지 않으면 아무것도 하지 않는다.
@@ -357,11 +568,23 @@ private:
                                         HashSet<ObjectHandle> TerrainInfo::* requests) noexcept;
     // subsystem 안에서 거는 예약이다(번호를 올린다). 할당에 실패하면 Error다.
     void ReserveRenderData(TerrainInfo& info, ObjectHandle proxy) noexcept;
+    // component의 병합 결과가 바뀌었다(새 MergedRevision을 준다).
+    void NoteMerged(TerrainInfo& info, ObjectHandle component) noexcept;
     void ReserveRenderComponent(TerrainInfo& info, HashSet<ObjectHandle>& requests,
                                 ObjectHandle component) noexcept;
     void FinishRenderReserve(const TerrainInfo& info, const Result<void>& added) noexcept;
     // 칠 layer 사용 테이블을 주인 targetLayers로 다시 만든다(owner가 null이면 비운다).
     void RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept;
+    // 비운 테이블을 owner의 targetLayers로 채운다.
+    void FillLayers(TerrainInfo& info, const TerrainProxy& owner) noexcept;
+
+    // component에 남은 병합 예약이다(지형 전체 예약을 합친다). 색인에 없으면 None이다. 저장
+    // hook이 byte에 적는다(5.4절 "남은 병합의 저장").
+    TerrainMergeKind PendingMergeOf(const TerrainComponent& component) const noexcept;
+    // 편집 소스에 읽힌 남은 병합을 예약으로 옮긴다. component가 색인에 없으면 그대로 둔다.
+    void TakeSavedPendingMerge(TerrainInfo& info, TerrainComponent& component) noexcept;
+    // 색인에서 뺄 component의 예약을 편집 소스에 되돌린다.
+    void KeepPendingMerge(const TerrainInfo& info, TerrainComponent& component) noexcept;
 
     // component의 편집 소스가 바뀌었다(TerrainComponent::SetEditData·ResetEditData — 그
     // component가 든 지형의 질의 묶음을 버린다).
@@ -384,8 +607,25 @@ private:
     // LOD 그룹의 공동 격자다. 지형 색인과 따로 둔다: component Render 상태는 proxy 등록보다 먼저
     // 생기고 proxy 해제보다 늦게 사라진다(3.10.2절).
     TerrainLodGroups lodGroups_;
+    TerrainGrassSystem grass_;
+    TerrainPolyteSystem polyte_;
+    // 지형이 어떻게 그려지는지에 드는 값이 바뀔 때마다 오른다: proxy와 component의 들고 남, 병합
+    // 결과, 렌더 값, polyteGroups. component마다의 마지막 번호가 TerrainInfo::RenderRevision이다.
+    uint64 renderInputSerial_ = 0;
 #if ROCKS_WITH_EDITOR_DATA
     uint64 renderRequestSerial_ = 0;
+    // spline layer와 spline 메시의 요청이 함께 쓴다.
+    uint64 splineRequestSerial_ = 0;
+    Array<ObjectHandle> splineMeshActors_{TerrainAllocator()};
+    Array<ObjectHandle> patches_{TerrainAllocator()};
+    Array<ObjectHandle> patchesWantingLayer_{TerrainAllocator()};
+    uint64 patchSerial_ = 0;
+    TerrainPatchImageSource* patchImages_ = nullptr;
+    uint64 restoredMergeSerial_ = 0;
+    uint64 grassInputSerial_ = 0;
+    // 마지막으로 준 병합 번호다(TerrainInfo::MergedRevision).
+    uint64 mergedRevision_ = 0;
+    bool grassMapsPending_ = false;
 #endif
     // GUID 순이다(GuidLess — 순회가 결정적).
     Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};

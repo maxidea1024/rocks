@@ -2,12 +2,15 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorFieldOptions.h>
+#include <Inspector/InspectorFieldToggle.h>
 #include <Inspector/InspectorSliderRange.h>
 #include <Inspector/InspectorTargets.h>
 #include <Localization/Loc.h>
@@ -108,9 +111,11 @@ struct InspectorRowMenuItem {
 // 경로 글(ParsePropertyPath 문법)이 가리키는 필드의 보통 행을 이 자리에 짓는다: 값 칸·되돌리기·
 // 복사·편집 조건·자식 행·Transaction 제목이 필드 행과 같다. name이 비면 필드 표시 이름이고,
 // filterText가 비면 이름을 바꾼 행도 필드 표시 이름으로 찾는다. enabled가 거짓이면 행과 자식이
-// 꺼지고 쓰기를 거절한다. 칸 공장·복사·붙여넣기·되돌리기·메뉴 항목은 함께 줄 수 없다. 경로는 필드와
-// 배열 번호만 지난다(Set·Map 키, Optional 안은 안 된다). 없는 필드·번호나 노출되지 않은 필드면 행이
-// 없고 Warning이다. InstancedStruct 필드는 지금 담긴 struct의 멤버로 풀고, 비었거나 대상마다 형이
+// 꺼지고 쓰기를 거절한다. makeValue를 주면 값 칸만 그 요소로 바뀌고 나머지는 필드 행 그대로다(UE
+// IDetailPropertyRow::CustomWidget의 ValueContent). 그 칸의 쓰기와 다시 보이기는 배치 주인 몫이다.
+// 다른 칸 공장·복사·붙여넣기·되돌리기·메뉴 항목은 함께 줄 수 없다. 경로는 필드와 배열 번호만
+// 지난다(Set·Map 키, Optional 안은 안 된다). 없는 필드·번호나 노출되지 않은 필드면 행이 없고
+// Warning이다. InstancedStruct 필드는 지금 담긴 struct의 멤버로 풀고, 비었거나 대상마다 형이
 // 다르면 조용히 행이 없다(29장 ST6d9). 지나는 배열의 원소 수나 담긴 형이 바뀌면 다시 짓는다.
 // objects를 주면 보기 대상 대신 그 객체들의 필드다(같은 문서의 객체 — 경로는 objects의 공통
 // 타입에서 푼다, 읽기·쓰기·되돌리기도 objects다). 문서에 없는 객체는 빼고, 남은 것이 없으면 행이
@@ -157,6 +162,9 @@ struct InspectorCustomRow {
     InspectorRowFactory makeWholeRow{};
     Delegate<bool()> visible{};
     Delegate<bool()> enabled{};
+    // 행의 요소나 메뉴 항목이 대상을 고치는지다(대상에 무엇을 하는 단추 등). 참이면 고칠 수 없는
+    // 문서(읽기 전용 레벨 등)에서 행이 꺼진다. enabled는 그 밖의 조건만 답한다.
+    bool editsTargets = false;
     Delegate<void()> copy{};
     Delegate<void()> paste{};
     Delegate<bool()> canPaste{};
@@ -360,6 +368,30 @@ public:
     // 사용 예(WorldSettings의 ClassRef<Actor> 필드를 GameDirector로):
     //   layout.RestrictFieldClass("directorOverride", GeneratedType<GameDirector>::Id());
     Result<void> RestrictFieldClass(StringView toolName, TypeId base) noexcept;
+    // 기준 타입의 최상위 필드 하나의 행에 배치가 여닫는 체크 상자를 둔다(29장 ST6d14 — 규칙은
+    // InspectorFieldToggle). 필드 자신의 인라인 토글 상자를 대신한다. 상자와 되돌리기는 타입의
+    // CanEdit가 거부한 행에서도 눌린다(그 잠금을 여닫는 상자다). 같은 필드에 여러 번이면 마지막
+    // 기록이 이기고, 행이 없는 필드면 아무 일도 없다. 오류: 빈 이름·빈 state·change
+    // InvalidArgument, 기록 상한 CapacityExceeded, 할당 실패.
+    Result<void> SetFieldToggle(StringView toolName, InspectorFieldToggle&& toggle) noexcept;
+    // 기준 타입의 최상위 필드 하나의 툴팁 끝에 note 한 줄을 더한다(29장 ST6d14 — 값이 왜 잠겼는지
+    // 등). 설정 화면 hook(InspectorEditGate)의 안내가 있으면 그것을 보인다. 여러 번이면 마지막
+    // 기록이 이기고, 행이 없는 필드면 아무 일도 없다. 오류: 빈 이름·빈 note InvalidArgument, 기록
+    // 상한 CapacityExceeded, 할당 실패.
+    //
+    // 사용 예:
+    //   layout.SetFieldNote("maxLodLevel", Loc("Lamp.Inherited", "Inherited from the parent."));
+    Result<void> SetFieldNote(StringView toolName, Text note) noexcept;
+    // String·Name·Guid 필드 하나의 행을 배치가 주는 후보의 콤보로 바꾼다(29장 ST6d15·ST6d16 —
+    // 규칙은 InspectorFieldOptions). path는 기준 타입에서 그 필드까지의 도구 이름을 점으로 이은
+    // 글이다. struct 멤버까지 가고, 배열 원소와 InstancedStruct 안의 필드는 맞지 않는다. 필드
+    // 자신의 후보 함수보다 먼저고 필드 공장(InspectorValueEditors::RegisterField)보다는 뒤다. 여러
+    // 번이면 마지막 기록이 이기고, 맞는 행이 없으면 아무 일도 없다. 오류: 빈 path·빈 list
+    // InvalidArgument, 기록 상한 CapacityExceeded, 할당 실패.
+    //
+    // 사용 예:
+    //   layout.SetFieldOptions("start.socketName", Move(options));
+    Result<void> SetFieldOptions(StringView path, InspectorFieldOptions&& options) noexcept;
     // 객체 구획을 기록한다(복사한다 — 객체 거르기·필드 확인은 짓는 쪽이 하고 맞지 않으면 그
     // 구획·행을 짓지 않고 Warning이다). 오류: 빈 category·field·objects·rows·멤버 이름
     // InvalidArgument, objects가 InspectorMaxTargets 넘음·구획 수·행 수 상한 CapacityExceeded,
@@ -468,6 +500,12 @@ public:
     bool IsInitiallyCollapsed(StringView category) const noexcept;
     // RestrictFieldClass의 마지막 기록 base다(없으면 빈 TypeId).
     TypeId FieldClassOf(StringView toolName) const noexcept;
+    // SetFieldToggle의 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
+    SharedPtr<InspectorFieldToggle> FieldToggleOf(StringView toolName) const noexcept;
+    // 도구 이름 tools를 이은 경로의 SetFieldOptions 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
+    SharedPtr<InspectorFieldOptions> FieldOptionsOf(Span<const StringView> tools) const noexcept;
+    // SetFieldNote의 마지막 기록이다(없으면 null). 다음 기록·Rollback까지 유효하다.
+    const Text* FieldNoteOf(StringView toolName) const noexcept;
 
     // 기록한 구획 행·구획이다(짓는 쪽 읽기 — 기록 순서).
     struct SectionRow {
@@ -566,6 +604,9 @@ private:
         HiddenCategory,
         HiddenField,
         FieldClass,
+        FieldToggle,
+        FieldNote,
+        FieldOptions,
         CategoryHeader,
         ShowAdvanced,
         CollapsedCategory,
@@ -578,7 +619,8 @@ private:
         EditKind kind = EditKind::Category;
         InspectorCategoryPriority priority = InspectorCategoryPriority::Default;
         String name;
-        // 범주 표시 이름이다(EditCategory만 — 비면 범주 메타데이터 Text).
+        // 범주 표시 이름이다(EditCategory만 — 비면 범주 메타데이터 Text). SetFieldNote에서는
+        // 안내다.
         Text displayName{};
         // 좁힐 클래스다(RestrictFieldClass만).
         TypeId type{};
@@ -586,10 +628,16 @@ private:
         InspectorRowFactory header{};
         // 고급 행 펼침이다(SetShowAdvanced만).
         bool expanded = false;
+        // 필드 행의 체크 상자다(SetFieldToggle만).
+        SharedPtr<InspectorFieldToggle> toggle{};
+        // 필드 행의 후보다(SetFieldOptions만 — name은 필드 경로).
+        SharedPtr<InspectorFieldOptions> options{};
     };
 
     Result<void> Record(EditKind kind, StringView name, InspectorCategoryPriority priority,
                         Text displayName, TypeId type = {}) noexcept;
+    // kind와 name이 같은 마지막 기록이다(없으면 null — 파생 배치가 부모 뒤에 불리므로 이긴다).
+    const Edit* LastEdit(EditKind kind, StringView name) const noexcept;
     // 행 하나를 검사한다(빈·'/' 든 tag, 빈 name, 칸 공장 없음(needsFactory), 메뉴 항목의 빈 label·
     // execute InvalidArgument, 메뉴 항목 상한 CapacityExceeded). 필드 경로 행은 CheckFieldRow다.
     static Result<void> CheckCustomRow(const InspectorCustomRow& row, bool needsFactory) noexcept;

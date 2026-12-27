@@ -5,7 +5,7 @@
 #include <Core/Result.h>
 #include <PlatformWindow/Window.h>
 
-// Tryout 새 창 시험이 OS 창 대신 쓰는 가짜 창이다(Docs/Design/RocksStrata 53.5c절, 55.4절).
+// Tryout 새 창 시험이 OS 창 대신 쓰는 가짜 창이다(Docs/Design/RocksStrata 53.5c절, 57.4절).
 namespace rocks::tryout_window_test {
 
 inline constexpr IntRect MonitorWorkArea{{0, 0}, {1920, 1040}};
