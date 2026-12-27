@@ -1,8 +1,7 @@
 #pragma once
 
-#include "AnimationNodeEasing.h"
-
 #include <AnimationGraph/AnimationNodePinList.h>
+#include <AnimationGraph/Nodes/AnimationNodeEasing.h>
 #include <AnimationGraph/Nodes/AnimationWeightInput.h>
 #include <Core/Result.h>
 
@@ -22,15 +21,18 @@ struct WeightSettings {
 };
 
 // 속성 weight를 읽는다. 오류: 필드 오류, 유한하지 않은 수, Curve인데 이름이 없음.
-Result<void> ReadWeight(AnimationSettingsReader& reader, WeightSettings& out) noexcept;
+ROCKS_ANIMATIONGRAPH_API Result<void> ReadWeight(AnimationSettingsReader& reader,
+                                                 WeightSettings& out) noexcept;
 
 // 속성 weight의 source에 맞는 핀(Weight, Enabled, 없음)을 더한다. 핀은 노드의 값 입력 가운데
 // 처음이다.
-Result<void> DescribeWeightPin(nodegraph::NodePropertyReader& properties, float defaultWeight,
-                               AnimationNodePinList& pins) noexcept;
+ROCKS_ANIMATIONGRAPH_API Result<void> DescribeWeightPin(nodegraph::NodePropertyReader& properties,
+                                                        float defaultWeight,
+                                                        AnimationNodePinList& pins) noexcept;
 
-Result<void> CollectWeightReference(nodegraph::NodePropertyReader& properties,
-                                    AnimationReferenceSink& references) noexcept;
+ROCKS_ANIMATIONGRAPH_API Result<void>
+CollectWeightReference(nodegraph::NodePropertyReader& properties,
+                       AnimationReferenceSink& references) noexcept;
 
 // 가중의 상태다. 부드럽게 따라가기와 참·거짓의 섞기가 갱신을 넘어 이어진다.
 class NodeWeight {
@@ -40,7 +42,8 @@ public:
     }
 
     // 이번 갱신의 가중(0–1)이다. 갱신마다 한 번 부른다.
-    float Update(AnimationUpdateContext& context, const WeightSettings& settings) noexcept;
+    ROCKS_ANIMATIONGRAPH_API float Update(AnimationUpdateContext& context,
+                                          const WeightSettings& settings) noexcept;
 
 private:
     // 자르기 전의 가중이다.

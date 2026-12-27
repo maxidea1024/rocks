@@ -23,22 +23,24 @@ struct EasingSettings {
 };
 
 // reader의 easing과 customCurve를 읽는다. 오류: 필드 오류, Custom인데 커브를 고르지 않음.
-Result<void> ReadEasing(AnimationSettingsReader& reader, EasingSettings& out) noexcept;
+ROCKS_ANIMATIONGRAPH_API Result<void> ReadEasing(AnimationSettingsReader& reader,
+                                                 EasingSettings& out) noexcept;
 
 // Custom이면 커브를 알린다. 쓰지 않는 커브는 알리지 않는다.
-Result<void> CollectEasingReference(nodegraph::NodePropertyReader& properties,
-                                    AnimationReferenceSink& references) noexcept;
+ROCKS_ANIMATIONGRAPH_API Result<void>
+CollectEasingReference(nodegraph::NodePropertyReader& properties,
+                       AnimationReferenceSink& references) noexcept;
 
 // Custom인데 커브에 키가 없으면 로그를 남기고 InvalidArgument다. 노드의 Create가 부른다.
-Result<void> CheckEasing(const AnimationGraphBinding& binding,
-                         const EasingSettings& settings) noexcept;
+ROCKS_ANIMATIONGRAPH_API Result<void> CheckEasing(const AnimationGraphBinding& binding,
+                                                  const EasingSettings& settings) noexcept;
 
 // 비율 alpha(0–1)까지 진행한 섞기다. 본별 가중을 구할 때 쓴다.
-BoneTransitionProgress TransitionProgress(const AnimationGraphBinding& binding,
-                                          const EasingSettings& settings, float alpha) noexcept;
+ROCKS_ANIMATIONGRAPH_API BoneTransitionProgress TransitionProgress(
+    const AnimationGraphBinding& binding, const EasingSettings& settings, float alpha) noexcept;
 
 // 비율 alpha(0–1)를 곡선으로 바꾼다(EvaluateBlendEasing).
-float Ease(const AnimationGraphBinding& binding, const EasingSettings& settings,
-           float alpha) noexcept;
+ROCKS_ANIMATIONGRAPH_API float Ease(const AnimationGraphBinding& binding,
+                                    const EasingSettings& settings, float alpha) noexcept;
 
 } // namespace rocks::animation_nodes

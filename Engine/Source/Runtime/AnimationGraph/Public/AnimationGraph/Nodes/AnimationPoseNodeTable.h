@@ -3,7 +3,15 @@
 #include <AnimationGraph/AnimationNodeType.h>
 #include <AnimationGraph/AnimationSettingsReader.h>
 
-// 엔진 pose 노드의 서술을 줄이는 도우미다.
+// pose 노드의 서술을 줄이는 도우미다. 다른 모듈의 노드도 쓴다(Docs/Design/AnimationGraph 22.3절).
+//
+//   constexpr AnimationNodeType IkRigTable[] = {
+//       WithDescribedPins(
+//           WithSettings<IkRigSettings, &ReadIkRig>(
+//               PoseNode<IkRigNode>("IkRig.Solve", "IK Rig", "Poses|IK", Pins,
+//               AnimationPoseRule::Pose), &GeneratedType<AnimationIkRigProperties>::Schema),
+//           &DescribeIkRigPins),
+//   };
 namespace rocks::animation_nodes {
 
 inline constexpr StringView PoseCategory = "Poses";
@@ -49,11 +57,5 @@ constexpr AnimationNodeType WithDescribedPins(AnimationNodeType type,
     type.describePins = describe;
     return type;
 }
-
-// clip이나 blend 속성의 에셋을 알린다. 재생과 표본 노드가 함께 쓴다.
-Result<void> CollectClipReference(nodegraph::NodePropertyReader& properties,
-                                  AnimationReferenceSink& references) noexcept;
-Result<void> CollectBlendReference(nodegraph::NodePropertyReader& properties,
-                                   AnimationReferenceSink& references) noexcept;
 
 } // namespace rocks::animation_nodes

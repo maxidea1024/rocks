@@ -1,5 +1,4 @@
-#include "AnimationPoseNodeTable.h"
-#include "AnimationPropertyFields.h"
+#include "AnimationPlayReferences.h"
 #include "BuiltInAnimationNodes.h"
 #include "RandomEntryPicker.h"
 
@@ -13,6 +12,8 @@
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/Nodes/AnimationPlayRandomProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationPlayRandomProperties.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationGraph/Nodes/AnimationRandomEntry.generated.h>
 #include <Core/Math/MathUtility.h>
 #include <Meta/GeneratedType.h>

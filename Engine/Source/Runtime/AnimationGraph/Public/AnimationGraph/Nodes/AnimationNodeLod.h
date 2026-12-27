@@ -1,8 +1,7 @@
 #pragma once
 
-#include "AnimationPropertyFields.h"
-
 #include <AnimationGraph/AnimationUpdateContext.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 
