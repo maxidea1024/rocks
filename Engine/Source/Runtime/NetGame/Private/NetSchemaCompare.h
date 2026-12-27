@@ -34,8 +34,8 @@ ROCKS_NETGAME_API Result<void> CompareSchemas(const NetSchemaDigest& digest,
 // 사용 예:
 //   only the server has: Door, Lift
 //   different: Player, Barrel
-//   Player: 'health' differs; only the server has 'armor'
-//   Barrel: the fields are the same, so its default values or declared subobjects differ
+//   Player: 'health' differs; only the server has rpc 'Aim'
+//   Barrel: the fields and RPCs are the same, so its default values or declared subobjects differ
 ROCKS_NETGAME_API Result<void> DescribeSchemaDiff(const NetSchemaDiff& diff, TypeRegistry& types,
                                                   const NetSchemaDigest* client,
                                                   const NetSchemaTable* clientTable,

@@ -252,7 +252,7 @@ Result<void> NetHost::DescribeSchema(StringView typeName, StringBuilderBase& out
     NetSchemaFailure failure;
     auto schema = NetTypeSchema::TryMake(type.Value(), &failure);
     if (schema) {
-        return ::rocks::net::DescribeSchema(schema.Value()->Schema(), out);
+        return ::rocks::net::DescribeSchema(*schema.Value(), out);
     }
 
     if (schema.Error() == ErrorCode::OutOfMemory) {

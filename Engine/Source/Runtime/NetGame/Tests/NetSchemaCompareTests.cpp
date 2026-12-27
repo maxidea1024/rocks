@@ -216,8 +216,9 @@ TEST(NetSchemaCompare_TheClientNamesItsOwnTypes) {
 TEST(NetSchemaCompare_SameFieldsPointAtDefaults) {
     ActorDiff actor;
     CHECK((actor.diff.changed == 1 && actor.diff.serverOnly == 0 && actor.diff.clientOnly == 0));
-    CHECK(actor.Says("the fields are the same, so its default values or declared subobjects "
-                     "differ"));
+    CHECK(
+        actor.Says("the fields and RPCs are the same, so its default values or declared subobjects "
+                   "differ"));
     // 필드를 읽을 표가 어느 쪽에든 없으면 이름만 적는다.
     const StringView named = "different: ReplicaDefaultsActor\n";
     CHECK(Text(actor.diff, actor.side).Is(named));
@@ -244,8 +245,9 @@ TEST(NetSchemaCompare_NamesFieldsThatDiffer) {
         // 이름만 바뀐 필드는 같은 것이다.
         ActorDiff actor;
         actor.diff.fields[actor.level].name = "rank";
-        CHECK(actor.Says("the fields are the same, so its default values or declared subobjects "
-                         "differ"));
+        CHECK(actor.Says(
+            "the fields and RPCs are the same, so its default values or declared subobjects "
+            "differ"));
     }
 
     {
@@ -253,7 +255,7 @@ TEST(NetSchemaCompare_NamesFieldsThatDiffer) {
         const NetSchemaDiffField moved = actor.diff.fields[0];
         actor.diff.fields[0] = actor.diff.fields[1];
         actor.diff.fields[1] = moved;
-        CHECK(actor.Says("the fields are the same but in another order"));
+        CHECK(actor.Says("the fields and RPCs are the same but in another order"));
     }
 
     {
@@ -293,8 +295,9 @@ TEST(NetSchemaCompare_CountsFieldsThatLookTheSame) {
 TEST(NetSchemaCompare_NamesTypesTheServerCannotName) {
     ActorDiff actor;
     actor.diff.types[0].name = {};
-    CHECK(actor.Says("the fields are the same, so its default values or declared subobjects "
-                     "differ"));
+    CHECK(
+        actor.Says("the fields and RPCs are the same, so its default values or declared subobjects "
+                   "differ"));
 }
 
 TEST(NetSchemaCompare_LongAnswersEndWithACount) {

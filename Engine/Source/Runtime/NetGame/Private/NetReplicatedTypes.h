@@ -21,7 +21,7 @@ public:
     NetReplicatedTypes(const NetReplicatedTypes&) = delete;
     NetReplicatedTypes& operator=(const NetReplicatedTypes&) = delete;
 
-    // 등록된 클래스를 모은다. 자기 복제 필드가 있는 클래스와, 자기 필드가 없는 component가 함께
+    // 등록된 클래스를 모은다. 자기 복제 필드나 RPC가 있는 클래스와, 둘 다 없는 component가 함께
     // 쓰는 Component 하나다. EditorOnly 클래스는 뺀다. 복제할 수 없는 클래스는 까닭을 로그에 남기고
     // 뺀다. 한 번 부른다. 오류: OutOfMemory, TypeRegistry의 오류, NetTransform이 등록되지 않았으면
     // NotFound.
@@ -35,7 +35,7 @@ public:
         return table_;
     }
 
-    // 자기 복제 필드로 복제하는 타입인지다. 자기 필드가 없는 component는 표의 Component로
+    // 자기 schema로 복제하는 타입인지다. 자기 필드도 RPC도 없는 component는 표의 Component로
     // 보낸다(NetServerReplication::AddSubobject의 as).
     bool Contains(TypeId type) const noexcept;
 
