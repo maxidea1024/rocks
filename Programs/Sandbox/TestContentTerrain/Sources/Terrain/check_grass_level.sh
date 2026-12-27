@@ -63,6 +63,7 @@ for tag in Ground Middle Overview; do
     suffix=""
   fi
 
-  view "grass$suffix" "$tag"
-  view "bare$suffix" "$tag" --set=terrain.grass.enable=false
+  # 해의 contact shadow가 돌과 땅 사이를 메운다. Deferred에만 있다.
+  view "grass$suffix" "$tag" --set=render.path=1
+  view "bare$suffix" "$tag" --set=render.path=1 --set=terrain.grass.enable=false
 done

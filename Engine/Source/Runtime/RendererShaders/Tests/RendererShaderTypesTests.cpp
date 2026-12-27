@@ -1941,6 +1941,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     // 엔진 기본 머티리얼은 움직이는 표면의 정점 CS(RayScene 4.7절)도 메시와 지형 정점 입력마다
     // 갖는다.
     constexpr usize DefaultRayDeformTypes = 1;
+    // grass map VS·PS(55.7절)는 지형 정점 입력에만 있다.
+    constexpr usize DefaultTerrainGrassTypes = 2;
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
@@ -1984,7 +1986,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         CHECK(countOf(defaults.View(), render::SkinnedMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
-              expected.defaultCount + DefaultRayDeformTypes);
+              expected.defaultCount + DefaultRayDeformTypes + DefaultTerrainGrassTypes);
         CHECK(countOf(defaults.View(), render::SplineMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes -
                   VoxelMaterialTypes);
