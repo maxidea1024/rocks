@@ -1534,7 +1534,7 @@
       "source": "The parent material could not be read. See the Output Log for details."
     },
     "MaterialEditor.Preview.NoParent": {
-      "source": "This material instance has no parent."
+      "source": "This instance has no parent."
     },
     "MaterialEditor.Preview.NoSlots": {
       "source": "None",
