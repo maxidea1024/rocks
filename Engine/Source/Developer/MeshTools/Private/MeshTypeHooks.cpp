@@ -1,5 +1,7 @@
 #include <MeshTools/MeshTypeHooks.h>
 
+#include "MeshSourceBounds.h"
+
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Text/NamePool.h>
@@ -17,8 +19,13 @@
 namespace rocks {
 namespace {
 
-// 타입 hook 수다(StaticMesh·SkeletalMesh).
-constexpr usize MeshHookTypes = 2;
+// 등록 수다(StaticMesh·SkeletalMesh의 hook과 bounds 확장).
+constexpr usize MeshHookCount = 4;
+
+struct MeshTypeHookRow {
+    TypeId type;
+    AssetTypeHooks hooks;
+};
 
 // data의 속성 레코드 가운데 morph 속성(Morph-·MorphNormal- 접두 — 빌드 FindMorphTargets와 같은
 // 판정)이 있는지다. 이름 원문은 pool에서 읽는다.
@@ -223,28 +230,43 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
 Result<void> RegisterMeshTypeHooks(void* state, AssetTypeHookTable& table,
                                    Array<AssetTypeHookRegistration>& tokens) noexcept {
     (void)state;
-    if (auto reserved = tokens.TryReserve(tokens.Size() + MeshHookTypes); !reserved) {
+    if (auto reserved = tokens.TryReserve(tokens.Size() + MeshHookCount); !reserved) {
         return reserved;
     }
 
     AssetTypeHooks staticHooks;
     staticHooks.tags = &StaticMeshTags;
     staticHooks.buildDependencies = &StaticMeshBuildDependencies;
-    auto first = table.Register(TypeIdOf<StaticMesh>(), staticHooks);
-    if (!first) {
-        return Result<void>::Failure(first.Error());
-    }
-
+    AssetTypeHooks staticBounds;
+    staticBounds.extension = &mesh_source_bounds::StaticMeshBoundsHook;
+    staticBounds.extensionKind = AssetBoundsExtension;
     AssetTypeHooks skeletalHooks;
     skeletalHooks.tags = &SkeletalMeshTags;
-    auto second = table.Register(TypeIdOf<SkeletalMesh>(), skeletalHooks);
-    if (!second) {
-        // first는 여기서 소멸하며 표에서 지워진다(실패하면 tokens에 더한 것이 없다).
-        return Result<void>::Failure(second.Error());
+    AssetTypeHooks skeletalBounds;
+    skeletalBounds.extension = &mesh_source_bounds::SkeletalMeshBoundsHook;
+    skeletalBounds.extensionKind = AssetBoundsExtension;
+    const MeshTypeHookRow rows[MeshHookCount] = {
+        {TypeIdOf<StaticMesh>(), staticHooks},
+        {TypeIdOf<StaticMesh>(), staticBounds},
+        {TypeIdOf<SkeletalMesh>(), skeletalHooks},
+        {TypeIdOf<SkeletalMesh>(), skeletalBounds},
+    };
+
+    // 하나라도 실패하면 앞 등록은 여기서 소멸하며 표에서 지워진다(tokens에 더한 것이 없다).
+    AssetTypeHookRegistration added[MeshHookCount];
+    for (usize index = 0; index < MeshHookCount; ++index) {
+        auto registered = table.Register(rows[index].type, rows[index].hooks);
+        if (!registered) {
+            return Result<void>::Failure(registered.Error());
+        }
+
+        added[index] = Move(registered.Value());
     }
 
-    (void)tokens.TryPushBack(Move(first.Value()));
-    (void)tokens.TryPushBack(Move(second.Value()));
+    for (AssetTypeHookRegistration& token : added) {
+        (void)tokens.TryPushBack(Move(token));
+    }
+
     return Result<void>::Success();
 }
 

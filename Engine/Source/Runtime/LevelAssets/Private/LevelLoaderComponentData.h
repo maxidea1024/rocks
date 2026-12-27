@@ -19,9 +19,10 @@ namespace rocks::level_detail {
 //   - hook·Resolve 오류는 그 오류다(노드 함수가 Error 로그를 남긴다).
 // 첫 실패에서 멈춘다. 스레드: World 소유 스레드. 오류: 위 오류, Actor 표 만들기 오류(Error 로그),
 // 할당 실패.
-Result<void> ApplyLoadedLevelComponentData(Allocator& allocator, World& world, ObjectHandle level,
-                                           AssetId asset, Span<const LevelComponentData> rows,
-                                           Span<const Span<const uint8>> bytes, uint32 skippedNodes,
-                                           uint32& skippedRows) noexcept;
+ROCKS_LEVELASSETS_API Result<void>
+ApplyLoadedLevelComponentData(Allocator& allocator, World& world, ObjectHandle level, AssetId asset,
+                              Span<const LevelComponentData> rows,
+                              Span<const Span<const uint8>> bytes, uint32 skippedNodes,
+                              uint32& skippedRows) noexcept;
 
 } // namespace rocks::level_detail
