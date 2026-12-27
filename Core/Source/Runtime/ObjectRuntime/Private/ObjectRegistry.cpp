@@ -62,6 +62,11 @@ ObjectRegistry::~ObjectRegistry() {
         platform::Fatal("ObjectRegistry destroyed while a NotifyGroup is still open");
     }
 
+    // 편집 스크립트 구간도 이 Registry를 가리킨다.
+    if (editorScriptScopes_ != 0) {
+        platform::Fatal("ObjectRegistry destroyed while an EditorScriptScope is still open");
+    }
+
     auto stopped = Shutdown(OwnerAccess());
     if (!stopped) {
         platform::Fatal(

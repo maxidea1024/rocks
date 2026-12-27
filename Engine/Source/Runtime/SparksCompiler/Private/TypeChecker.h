@@ -408,6 +408,8 @@ private:
     void CheckResources(uint32 module) noexcept;
     // `acquire` 효과의 엔진 함수가 유지 자원 타입을 돌려주는지 본다(S1120).
     void CheckAcquireReturns() noexcept;
+    // 기다리는 엔진 함수가 유지 자원을 인자로 받지 않는지 본다(S1120).
+    void CheckHeldParameters() noexcept;
     void CheckHeldEvents() noexcept;
 
     // ---- 안정 ID(CheckStableIds.cpp, SparksBytecode 6.1절 — Rules 단계) ----
