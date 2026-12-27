@@ -143,6 +143,14 @@ AssetId PlumeSystemInstance::SystemAsset() const noexcept {
     return systemAsset_;
 }
 
+const IPlumeInstanceOwner* PlumeSystemInstance::Owner() const noexcept {
+    return owner_;
+}
+
+uint64 PlumeSystemInstance::OwnerTag() const noexcept {
+    return ownerTag_;
+}
+
 Result<void> PlumeSystemInstance::SetEmitterFixedBounds(int32 emitter,
                                                         const PlumeBounds& bounds) noexcept {
     if (emitter < 0 || static_cast<usize>(emitter) >= emitterFixedBounds_.Size() ||

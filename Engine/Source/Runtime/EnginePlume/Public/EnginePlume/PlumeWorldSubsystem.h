@@ -7,9 +7,12 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
+#include <EnginePlume/PlumeEditorView.h>
 #include <EnginePlume/PlumeEffectHandle.h>
 #include <EnginePlume/PlumeEffectOwner.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
+#include <Object/ObjectHandle.h>
+#include <Plume/IPlumeInstanceOwner.h>
 #include <Plume/ParticleAllocationEstimate.h>
 #include <Plume/PlumeAgeDriver.h>
 #include <Plume/PlumeInstanceSimSettings.h>
@@ -73,8 +76,14 @@ constexpr TickPhase PlumePhaseTickPhase(uint32 phase) noexcept {
 // - 이미 돌았거나 도는 phase에 더하는 효과는 아직 돌지 않은 다음 phase 묶음에 놓인다(남은 phase가
 //   없으면 PrePhysics — 다음 프레임에 돈다).
 //
+// 인스턴스 소유자(Docs/Design/Plume/09-DataPorts/09.17-Pu8gEngineObjectPorts.ko.md 9.17.2절 —
+// PUD325): 이 subsystem이 더한 인스턴스의 소유자(IPlumeInstanceOwner)다. tag는 효과 handle(번호는
+// 위 32 bit, 세대는 아래 32 bit)이다. 엔진 객체 포트는 FromInstance로 subsystem을, OwnerComponent로
+// 소유 컴포넌트를 찾는다.
+//
 // 스레드: World 게임 스레드 전용이다.
-class ROCKS_ENGINEPLUME_API PlumeWorldSubsystem final : public WorldSubsystem {
+class ROCKS_ENGINEPLUME_API PlumeWorldSubsystem final : public WorldSubsystem,
+                                                        public IPlumeInstanceOwner {
 public:
     explicit PlumeWorldSubsystem(Allocator& allocator) noexcept;
     ~PlumeWorldSubsystem() override;
@@ -176,6 +185,38 @@ public:
     // 일으키면 남은 호출을 부르지 않고 버린다(Info 로그).
     Result<void> DeliverDeferredCalls() noexcept;
 
+    // ---- 인스턴스 소유자(9.17.2절) ----
+    // 이 subsystem 종류의 key다(PlumeWorldSubsystem.cpp 파일 정적 변수의 주소).
+    const void* Kind() const noexcept override;
+
+    // instance의 소유자가 PlumeWorldSubsystem이면 그 subsystem이다(소유자가 없거나 다른 종류면
+    // null). 포트 실행 객체가 tick에서 World에 닿는 길이다.
+    //   if (const PlumeWorldSubsystem* plume =
+    //   PlumeWorldSubsystem::FromInstance(*context.instance))
+    static const PlumeWorldSubsystem* FromInstance(const PlumeSystemInstance& instance) noexcept;
+
+    // instance의 효과 소유 컴포넌트다(UE GetAttachComponent). tag의 효과 기록이 살아 있거나 더하는
+    // 중(첫 warmup)이고 세대가 같을 때만이다. 아니면(이 subsystem의 인스턴스가 아님·지워짐·세대
+    // 다름) null handle이다.
+    ObjectHandle OwnerComponent(const PlumeSystemInstance& instance) const noexcept;
+
+    // 이 subsystem이 붙은 World다(초기화 전·정리 뒤 null).
+    World* GetWorld() const noexcept {
+        return world_;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // ---- 편집기 시점(Docs/Design/Plume/09-DataPorts/09.18-Pu8g1CameraPort.ko.md 9.18.7절) ----
+    // 이 World를 보는 편집기 viewport의 시점을 둔다(Strata가 프레임마다 넣는다). player 카메라가
+    // 없을 때 CameraPort가 읽는다. 오류: 위치·회전·fov·viewport 크기에 NaN·무한
+    // InvalidArgument(지난 값을 둔다).
+    Result<void> SetEditorView(const PlumeEditorView& view) noexcept;
+    // 편집기 시점을 지운다(없으면 아무 일도 없다).
+    void ClearEditorView() noexcept;
+    // 편집기 시점이다(없으면 null).
+    const PlumeEditorView* EditorView() const noexcept;
+#endif
+
     // 정리됐는가(UE bIsTearingDown).
     bool IsCleanedUp() const noexcept {
         return cleanedUp_;
@@ -238,6 +279,9 @@ private:
     struct EffectRecord {
         uint32 generation = 1;
         bool live = false;
+        // AddInstance 안(첫 warmup)이다. 번호·세대·owner는 정했고 인스턴스는 아직 없다(9.17.2절 —
+        // OwnerComponent만 찾는다).
+        bool adding = false;
         PlumeSystemInstance* instance = nullptr;
         // 인스턴스의 home 묶음이다(solo여도 home).
         PlumeSystemBatch* home = nullptr;
@@ -311,6 +355,10 @@ private:
     bool cleanedUp_ = false;
     bool beginWarned_ = false;
     bool tickWarned_ = false;
+#if ROCKS_WITH_EDITOR_DATA
+    PlumeEditorView editorView_;
+    bool hasEditorView_ = false;
+#endif
 };
 
 } // namespace rocks
