@@ -288,6 +288,7 @@ NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, 
 | `Starting` | Actor와 그 component의 `OnStart` 앞. Actor마다 한 번. 꺼진 Actor는 첫 시작 처리에서 받고 켜질 때 다시 받지 않는다 |
 | `Started` | Actor가 `Playing`이 된 뒤. 앞의 `Started`와 같다 |
 | `Ending` | 정리 hook 앞. `Starting`을 받은 Actor면 시작하지 않았어도 온다. World API 밖에서 파괴된 Actor면 객체에 접근할 수 없다 |
+| `Ended` | `Ending`을 알린 Actor의 `OnDestroy`까지 돈 뒤, component를 놓고 기록을 지우기 앞. hook이 Actor의 기록을 없애 정리가 일찍 끝나도 `Ending`과 짝으로 꼭 온다. 그때는 객체에 접근할 수 없다. `Ending`과 `Ended` 사이의 소유·복제 설정·component 변경은 알리지 않는다(NW7) |
 | `OwnerChanged` | `Starting`과 `Ending` 사이에 소유자가 바뀐 뒤 |
 | `ComponentAdded` | `Starting`과 `Ending` 사이에 더한 component의 등록과 `OnAwake`가 끝난 뒤 |
 | `ComponentRemoving` | `Starting`과 `Ending` 사이에 component 하나를 정리하기 앞. World API 밖에서 파괴된 것도 온다. 그때는 객체에 접근할 수 없다. 다른 component의 `OnAwake`가 더한 component는 먼저 끝나므로 `ComponentAdded`도 먼저 온다 |

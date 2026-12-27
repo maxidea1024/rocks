@@ -7,11 +7,11 @@
 ## 8.1 선언
 
 ```cpp
-ROCKS_FUNCTION(Rpc = Server, Reliable, NetRateLimit = 10, NetBurst = 20)
+ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10, NetBurst = 20)
 void RequestOpen(bool open) noexcept;           // 본문: 서버에서 실행된다
 ROCKS_RPC_SENDER(SendRequestOpen, Door::RequestOpen)  // 보내는 함수의 선언. 본문은 생성 코드다
 
-ROCKS_FUNCTION(Rpc = AllClients, Unreliable, SkipOwner)
+ROCKS_FUNCTION(Rpc = "AllClients", Unreliable, SkipOwner)
 void PlayOpenEffect(Vector location) noexcept;  // 본문: 클라이언트에서 실행된다
 ROCKS_RPC_SENDER(SendPlayOpenEffect, Door::PlayOpenEffect)
 ```
