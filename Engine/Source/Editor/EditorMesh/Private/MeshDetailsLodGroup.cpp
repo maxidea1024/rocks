@@ -37,7 +37,7 @@ constexpr TextLiteral NoGroupText = Loc("MeshEditor.Details.LodSettings.NoLodGro
 constexpr TextLiteral ChangeGroupQuestionText =
     Loc("MeshEditor.Details.LodSettings.ChangeLodGroupQuestion",
         "Changing LOD group will overwrite the current settings with the defaults from LOD group "
-        "'{Group}'. Do you wish to continue?");
+        "''{Group}''. Do you wish to continue?");
 constexpr TextLiteral ImportOverGroupQuestionText =
     Loc("MeshEditor.Details.LodImport.LodGroupQuestion",
         "This static mesh uses the LOD group \"{Group}\", which controls LOD {Lod}. Continuing "
@@ -245,12 +245,6 @@ void MeshDetailsLayout::ChooseLodGroup(StringView name) noexcept {
     }
 
     constexpr StringView Action = "change the LOD group";
-    if (kind_ != MeshEditorKind::Static || !CanEdit()) {
-        Warn(Action, ErrorCode::PermissionDenied);
-        SyncLodGroup();
-        return;
-    }
-
     NamePool* pool = document_->History().Registry().Names();
     auto interned = pool == nullptr  ? Result<Name>::Failure(ErrorCode::NotReady)
                     : name.IsEmpty() ? Result<Name>::Success(Name{})
@@ -263,6 +257,13 @@ void MeshDetailsLayout::ChooseLodGroup(StringView name) noexcept {
 
     const Name chosen = interned.Value();
     if (chosen == shape_.lodGroup) {
+        // 콤보를 메시에 맞출 때도 온다. 읽기 전용이어도 알릴 일이 아니다.
+        return;
+    }
+
+    if (kind_ != MeshEditorKind::Static || !CanEdit()) {
+        Warn(Action, ErrorCode::PermissionDenied);
+        SyncLodGroup();
         return;
     }
 

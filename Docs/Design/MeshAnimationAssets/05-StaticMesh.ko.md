@@ -294,7 +294,7 @@ TargetProfiles 모듈의 리플렉션 struct다(`TargetProfiles/MeshLodGroup.h`)
 - LOD Settings 범주의 LOD Group은 콤보다([MeshEditor 9.4절](../MeshEditor/09-MX2cApplyChanges.ko.md)). 항목은 None과 테이블의 그룹(이름 차례)이다. 메시의 그룹이 테이블에 없으면 그 이름을 그대로 보인다. 글은 그룹 이름 그대로다(UE). `displayName`은 임포트 설정 창이 쓴다. 테이블은 창마다 처음 필요할 때 한 번 읽는다(`ShellHostProfile::ReadProfile`).
 - 그룹을 고르면 "Changing LOD group will overwrite the current settings with the defaults from LOD group '{Group}'. Do you wish to continue?"를 묻는다(Yes/No). None은 묻지 않고 이름만 지운다.
 - 모아 둔 LOD 설정은 덮어쓰는 것이므로 버린다.
-- LOD Import로 그룹의 `lodCount`보다 앞 LOD를 바꾸면 그룹을 떼는지 묻는다(OK/Cancel). 이미 있는 LOD일 때만이다. UE 문구는 "clear all existing LODs"라고 하지만 실제로는 이름만 지우므로, Rocks 문구는 하는 일만 적는다.
+- LOD Import로 그룹의 `lodCount`보다 앞 LOD를 바꾸면 그룹을 떼는지 묻는다(OK/Cancel). 이미 있는 LOD일 때만이다. 테이블에 없는 그룹이거나 프로파일을 읽지 못했으면 그룹의 LOD 수를 모르므로 묻지 않고 그룹 이름을 남긴다. 읽지 못한 까닭은 테이블을 읽을 때 Warning으로 남는다. UE 문구는 "clear all existing LODs"라고 하지만 실제로는 이름만 지우므로, Rocks 문구는 하는 일만 적는다.
 - 재임포트는 그룹 이름과 LOD마다의 설정을 지킨다(MXD19). 그룹이 만든 뒤 LOD도 남는다.
 - 새로 임포트할 때 그룹을 고르는 칸은 없다. Rocks에는 메시 임포트 설정 창이 아직 없다. 창이 생기면 `SetStaticMeshLodGroup`을 부른다.
 

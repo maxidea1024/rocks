@@ -163,6 +163,16 @@ TEST(MeshDetailsLodGroup_Rejects) {
     details.layout->ChooseLodGroup("Crowd");
     scene.boxDoc->SetReadOnly(false);
     CHECK(question.asked == 0u && logs.Take() == 1u);
+    // 읽기 전용이어도 밖에서 바뀐 그룹은 알림 없이 따라간다.
+    REQUIRE(SetGroupName(scene, "SmallProp"));
+    scene.boxDoc->SetReadOnly(true);
+    details.view->FlushPending();
+    CHECK(shown.combo->SelectedText() == StringView("SmallProp"));
+    scene.boxDoc->SetReadOnly(false);
+    REQUIRE(SetGroupName(scene, ""));
+    details.view->FlushPending();
+    CHECK(shown.combo->SelectedIndex() == 0);
+    CHECK(question.asked == 0u && logs.Take() == 0u);
 
     REQUIRE(shown.combo->Select(1, ui::SelectionCause::Pointer));
     REQUIRE(question.asked == 1u);

@@ -29,12 +29,12 @@
 #include <MeshSource/MeshSource.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <Object/ObjectRegistry.h>
+#include <TargetProfiles/TargetProfile.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
-#include <TargetProfiles/TargetProfile.h>
-#include <ToolElements/Dialogs/MessageDialog.h>
 
 namespace rocks::editor {
 
