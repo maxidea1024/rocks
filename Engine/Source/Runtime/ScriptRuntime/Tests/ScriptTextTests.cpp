@@ -87,7 +87,7 @@ fn Line(): Text {
 
 fn Repeated(t: Text, times: int): Text {
     var shown = t;
-    for (step in 0..<times) {
+    for (_ in 0..<times) {
         shown = shown.ToUpper();
     }
 
