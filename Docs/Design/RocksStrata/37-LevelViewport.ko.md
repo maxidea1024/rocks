@@ -597,6 +597,7 @@ Tryout 게임 화면도 보기 모드와 표시 항목을 고른다([53.5d절](5
    - 편집 화면의 처음 값은 Motion Blur만 꺼짐이다(UE 에디터 기본값과 같다). 게임 화면은 모두 켜짐이다.
 3. **Show 메뉴**의 차례는 UE와 같다: `Use Defaults`, `Common Show Flags`(Grid, Navigation), `All Show Flags`의 `Post Processing` 하위 메뉴.
    - `Use Defaults`는 메뉴에 있는 모든 항목을 처음 값으로 돌린다. 레벨 viewport에서는 Grid를 켜고 Navigation을 끈다. 누른 뒤 Sync 전에 다시 눌러도 결과가 같다(`LevelNavigationDisplay::SetShown`).
+   - 에셋 미리보기에는 `Use Defaults`가 없다(UE도 레벨 viewport의 명령이다). 편집기가 앞에 넣은 묶음(`SetShowMenu`)이 맨 위에 온다.
 4. 묶는 함수: 명령은 `MapEditorViewportDisplayCommands`, 툴바 콤보는 `AppendEditorViewportDisplayCombos`다.
 5. 값은 저장하지 않는다. UE는 viewport 배치와 함께 저장한다. 배치를 저장할 때 함께 넣는다.
 6. **시험**(EditorTests): 항목마다 view의 자기 칸 하나만 끔, 켠 항목이 꺼진 칸을 켜지 않음, 보기 모드와 시각화가 서로를 끔, 바뀔 때만 알림, 처음으로 돌리기(`EditorViewportDisplay`), Navigation 끄기(`LevelNavigationDisplay`).

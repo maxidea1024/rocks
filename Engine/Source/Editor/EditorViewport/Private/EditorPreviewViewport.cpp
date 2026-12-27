@@ -565,6 +565,8 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
 
     EditorPreviewViewport* self = this;
     Result<void> mapped = MapEditorViewportViewCommands(*list.Value(), *view_);
+    // Use Defaults는 레벨과 게임 viewport에만 있다(37.20절 3 — UE LevelViewport 명령).
+    list.Value()->Unmap(EditorViewportUseDefaultShowFlagsCommand);
     if (mapped) {
         mapped =
             list.Value()->Map(EditorViewportFrameSelectedCommand,
