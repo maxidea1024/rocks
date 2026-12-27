@@ -34,7 +34,8 @@ constexpr Guid InnerSampleNodeId{0x14, 3};
 constexpr Guid InnerOutputNodeId{0x14, 4};
 constexpr Guid OuterOutputId{0x68, 0x11};
 constexpr Guid InnerOutputId{0x68, 0x12};
-constexpr StringView FlowManifestPath = "Saved/Cooked/Test/CookedManifest.rman";
+// 저장 디렉터리 아래의 매니페스트 자리다(프로필 id는 Test다).
+constexpr StringView FlowManifestPath = "/Cooked/Test/CookedManifest.rman";
 
 ContentHash HashOf(uint8 mark) noexcept {
     return ContentHasher::Hash(Span<const uint8>(&mark, 1));
@@ -245,7 +246,14 @@ struct FunctionCookProject {
             return Result<CookedManifest>::Failure(cooked.Error());
         }
 
-        return ReadCookedManifest(allocator, project.files.Bytes(FlowManifestPath));
+        // 메모리 파일 시스템의 루트는 Content라서, 그 밖의 파일은 전체 경로로 찾는다.
+        String manifest(allocator);
+        if (!manifest.TryAssign(project.layout.SavedDirectory()) ||
+            !manifest.TryAppend(FlowManifestPath)) {
+            return Result<CookedManifest>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return ReadCookedManifest(allocator, project.files.Bytes(manifest.View()));
     }
 
     ProcessorScene& scene;
