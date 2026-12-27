@@ -184,6 +184,10 @@
       "source": "Reference Slot",
       "context": "rocks::FindSlotEntranceTaskInstanceData::referenceSlot DisplayName"
     },
+    "3679fc17-8746-9f4a-f664-4e0fc5e25af9": {
+      "source": "Ended",
+      "context": "rocks::SmartObjectSystem::ended_ DisplayName"
+    },
     "38fb2482-a3c8-f544-dd9c-51e4b6161579": {
       "source": "Inputs",
       "context": "rocks::SmartObjectScriptConditionNode::inputs DisplayName"
@@ -383,6 +387,10 @@
     "753e7d3c-3810-074c-7d89-0ca7a2789937": {
       "source": "Target Slot",
       "context": "rocks::SyncSlotTagStateTaskInstanceData::targetSlot DisplayName"
+    },
+    "761e84f0-71c0-85d2-7daf-1002fd1169c0": {
+      "source": "Uses",
+      "context": "rocks::SmartObjectSystem::uses_ DisplayName"
     },
     "789e2725-e3da-ebaf-164e-0e7202e2f5e3": {
       "source": "Match Type",
