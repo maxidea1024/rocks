@@ -615,7 +615,7 @@ Result<void> InspectorBuilder::CollectTops(Span<const Entry> entries,
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
         if (custom.parent != InspectorNoCustom || !CustomVisible(index) ||
-            CategoryHidden(custom.source, custom.category)) {
+            CategoryHidden(custom.source, CustomCategory(index))) {
             continue;
         }
 
@@ -1016,12 +1016,9 @@ bool InspectorBuilder::HasRows(uint32 source, StringView top,
 }
 
 bool InspectorBuilder::HasLayoutRows(uint32 source, StringView top) const noexcept {
-    if (CategoryHidden(source, top)) {
-        return false;
-    }
-
+    const bool hidden = CategoryHidden(source, top);
     for (const InspectorBuildSection& section : sections_) {
-        if (section.source == source && section.category == top) {
+        if (!hidden && section.source == source && section.category == top) {
             return true;
         }
     }
@@ -1029,7 +1026,7 @@ bool InspectorBuilder::HasLayoutRows(uint32 source, StringView top) const noexce
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
         if (custom.source == source && custom.parent == InspectorNoCustom && CustomVisible(index) &&
-            custom.category == top) {
+            custom.category == top && !CategoryHidden(source, CustomCategory(index))) {
             return true;
         }
     }
@@ -1092,6 +1089,9 @@ Result<void> InspectorBuilder::FillCategory(uint32 category, StringView top,
     Text headingText;
     if (const Text* layoutName = CategoryNameOf(top); layoutName != nullptr) {
         headingText = layoutName->Clone();
+    } else if (const Text* rowName = CustomCategoryName(top);
+               first == nullptr && !sectioned && rowName != nullptr) {
+        headingText = rowName->Clone();
     } else if (first == nullptr && !sectioned) {
         // 사용자 정의 행만 있는 범주에 표시 이름이 없다 — 수집된 범주 Text가 없으므로 이름을
         // 그대로 보이고 알린다(29장 ST6d4 — 배치가 EditCategory로 Loc을 줘야 한다). 다시
@@ -1232,14 +1232,16 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
         parent = group.Value();
     }
 
-    if (layoutRows) {
+    // 맨 위 범주를 숨겨도 다시 보이게 한 하위 묶음의 행은 남는다.
+    const bool topRows = layoutRows && !CategoryHidden(currentSource_, top);
+    if (topRows) {
         if (auto added = AddSections(top, parent); !added) {
             return added;
         }
     }
 
     const usize firstCustom = table_.nodes[parent].children.Size();
-    if (layoutRows) {
+    if (topRows) {
         if (auto added = AddCustoms(top, parent, false); !added) {
             return added;
         }
@@ -1279,8 +1281,14 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
         }
     }
 
-    const usize fieldEnd = table_.nodes[parent].children.Size();
     if (layoutRows) {
+        if (auto added = AddGroupedCustoms(top, parent); !added) {
+            return added;
+        }
+    }
+
+    const usize fieldEnd = table_.nodes[parent].children.Size();
+    if (topRows) {
         if (auto added = AddCustoms(top, parent, true); !added) {
             return added;
         }
@@ -1313,7 +1321,7 @@ Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent,
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
         if (custom.source != currentSource_ || custom.parent != InspectorNoCustom ||
-            !CustomVisible(index) || custom.category != top ||
+            !CustomVisible(index) || custom.category != top || !custom.groupPath.IsEmpty() ||
             custom.row->afterFields != afterFields) {
             continue;
         }
@@ -1325,6 +1333,58 @@ Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::AddGroupedCustoms(StringView top, uint32 parent) noexcept {
+    for (uint32 index = 0; index < customs_.Size(); ++index) {
+        const InspectorBuildCustom& custom = customs_[index];
+        if (custom.source != currentSource_ || custom.groupPath.IsEmpty() ||
+            !CustomVisible(index) || custom.category != top ||
+            CategoryHidden(custom.source, custom.groupPath)) {
+            continue;
+        }
+
+        auto place = FindOrAddGroups(parent, custom.groupPath);
+        if (!place || place.Value() == InspectorNoNode) {
+            return place ? Result<void>::Success() : Result<void>::Failure(place.Error());
+        }
+
+        auto added = AddCustomNode(index, place.Value(), top, StringView());
+        if (!added || added.Value() == InspectorNoNode) {
+            return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+        }
+
+        // 끝에 더한 마디를 앞선 사용자 정의 행 바로 뒤로 옮긴다.
+        Array<uint32>& children = table_.nodes[place.Value()].children;
+        const usize last = children.Size() - 1;
+        usize front = 0;
+        while (front < last && table_.nodes[children[front]].kind == InspectorNodeKind::Custom) {
+            ++front;
+        }
+
+        for (usize slot = last; slot > front; --slot) {
+            children[slot] = children[slot - 1];
+        }
+
+        children[front] = added.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+StringView InspectorBuilder::CustomCategory(uint32 custom) const noexcept {
+    const InspectorBuildCustom& built = customs_[custom];
+    return built.groupPath.IsEmpty() ? built.category : built.groupPath;
+}
+
+const Text* InspectorBuilder::CustomCategoryName(StringView top) const noexcept {
+    for (const InspectorBuildCustom& custom : customs_) {
+        if (custom.category == top && !custom.row->categoryName.IsEmpty()) {
+            return &custom.row->categoryName;
+        }
+    }
+
+    return nullptr;
 }
 
 Result<bool> InspectorBuilder::AddCustomTree(uint32 custom, uint32 parent, StringView top,

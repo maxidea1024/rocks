@@ -24,7 +24,7 @@ using inspector_gallery::InspectorGalleryComponent;
 namespace {
 
 constexpr StringView GalleryCategories[] = {"Basic",      "Math",       "Containers", "Shapes",
-                                            "References", "Conditions", "Units"};
+                                            "References", "Conditions", "Units",      "Buttons"};
 
 ui::PropertyGridItem DescribeRow(const InspectorSource& source, uint64 key) noexcept {
     ui::PropertyGridItem item;
@@ -85,6 +85,10 @@ TEST(InspectorGallery_SceneStandsAndBuildsRows) {
     REQUIRE(tuning != 0 && locked != 0 && shown != 0);
     CHECK(DescribeRow(single, tuning).advanced);
     CHECK(DescribeRow(single, locked).readOnly && DescribeRow(single, shown).readOnly);
+    // 버튼 줄은 묶음마다 하나다.
+    CHECK(single.FindKey("InspectorGalleryComponent/Buttons/EditorButtons") != 0);
+    CHECK(single.FindKey("InspectorGalleryComponent/Buttons/EditorButtons|Batch") != 0);
+    CHECK(single.FindKey("InspectorGalleryComponent/Buttons|Batch/batchRuns") != 0);
     // 컨테이너는 장면이 채운 원소를 보인다.
     const uint64 numbers = single.FindKey("InspectorGalleryComponent/Containers/numbers");
     REQUIRE(numbers != 0);
