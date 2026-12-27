@@ -834,7 +834,7 @@ bool ReferenceBloom(const SceneDesc& scene, double scale, const render::PostSett
 
         render::BloomKernel kernel;
         render::ComputeBloomKernel(stagePlan.radius, kernel);
-        if (!horizontal.Reset(stagePlan.horizontalSize.x, stagePlan.horizontalSize.y) ||
+        if (!horizontal.Reset(stagePlan.size.x, stagePlan.size.y) ||
             !vertical.Reset(stagePlan.size.x, stagePlan.size.y)) {
             return false;
         }
@@ -3545,8 +3545,8 @@ constexpr float WindowSharpenDetailStrength = 1.0f;
 constexpr float WindowSharpenHighlightContrast = 0.2f;
 // 수동 + 지역 노출 프레임의 노출 보정(f-stop — PP1c2 리뷰 S2)이다.
 constexpr float WindowManualExposureBias = 2.0f;
-// fast blur 프레임의 blurred kernel 크기(%)다(UE UIMax 100 — ClampMax 없음).
-constexpr float WindowFastBlurKernelPercent = 150.0f;
+// 넓은 커널 프레임의 blurred kernel 크기(%)다(UE UIMax 100 — ClampMax 없음).
+constexpr float WindowWideBlurKernelPercent = 150.0f;
 
 render::PostSettings WindowSettings() noexcept {
     render::PostSettings settings = PlainSettings();
@@ -3724,12 +3724,8 @@ void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettin
     Image vertical(allocator);
     const double radius = render::BloomBlurRadius(
         size.x, static_cast<double>(settings.localExposureBlurredLuminanceKernelSizePercent));
-    const IntVec2 horizontalSize = radius >= render::PostBloomFastBlurRadius
-                                       ? render::BloomDownscaledExtent(size, IntVec2(2, 1))
-                                       : size;
     const bool built = size.x > 0 && logImage.Reset(size.x, size.y) &&
-                       horizontal.Reset(horizontalSize.x, horizontalSize.y) &&
-                       vertical.Reset(size.x, size.y);
+                       horizontal.Reset(size.x, size.y) && vertical.Reset(size.x, size.y);
     Check(built, "the CPU blurred log luminance is built");
     if (!built) {
         return;
@@ -6536,18 +6532,14 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                   "blurred luminance blend 0 builds the grid without the blurred luminance");
         }
 
-        // 프레임 17a: kernel 150% — 단 4 폭 10에서 반경 7.5라 fast blur(가로 폭 반, UE
-        // IsFastBlurEnabled — 1080p 기본 경로)에 mirror 주소를 대조한다(PP1c1 리뷰 S2).
+        // 프레임 17a: kernel 150% — 단 4 폭 10에서 반경 7.5(UE라면 fast blur)인 넓은 커널에 mirror
+        // 주소를 대조한다(PP1c1 리뷰 S2, 29.7절 bloom 안정).
         render::PostSettings windowWide = window;
-        windowWide.localExposureBlurredLuminanceKernelSizePercent = WindowFastBlurKernelPercent;
+        windowWide.localExposureBlurredLuminanceKernelSizePercent = WindowWideBlurKernelPercent;
         RunFrame(rig, WindowScene, 1.0, windowWide, ShortFrame, true, current);
         if (current.ok) {
-            const double radius = render::BloomBlurRadius(
-                current.blurred.width, static_cast<double>(WindowFastBlurKernelPercent));
-            Check(radius >= render::PostBloomFastBlurRadius,
-                  "the wide kernel frame takes the fast blur path");
             CheckBlurredLogLuminance(current, windowWide, allocator,
-                                     "the fast blurred log luminance equals the CPU mirror "
+                                     "the wide blurred log luminance equals the CPU mirror "
                                      "Gaussian");
         }
 

@@ -454,8 +454,10 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 재임포트가 뺀 morph target의 경고다(Docs/Design/MeshEditor 17.10절 MX9f3).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::ImportedMorphDropped);
+    // 마지막 값은 Plume 렌더러 정보 포트가 시스템 밖 렌더러를 가리키는 쿠킹
+    // 오류다(Docs/Design/Plume/ 09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md 9.14.6절).
+    constexpr uint32 last =
+        static_cast<uint32>(AssetDiagnosticCode::PlumePortRendererOutsideSystem);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));

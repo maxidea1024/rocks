@@ -17,6 +17,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         "Programs/Sandbox/TestContentClearCoatNormal/Intermediate",
         "Programs/Sandbox/TestContentForwardSsr/Saved", "Programs/Sandbox/TestContentForwardSsr/Intermediate",
         "Programs/Sandbox/TestContentLayered/Saved", "Programs/Sandbox/TestContentLayered/Intermediate",
+        "Programs/Sandbox/SkyCarrierContent/Saved", "Programs/Sandbox/SkyCarrierContent/Intermediate",
         "Programs/UiDemo/GalleryContent/Saved",
         "Programs/UiDemo/GalleryContent/Intermediate"
     ];

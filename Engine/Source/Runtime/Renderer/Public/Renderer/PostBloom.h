@@ -24,8 +24,6 @@ namespace rocks::render {
 inline constexpr uint32 PostBloomStageCount = PostSettings::BloomStageCount;
 // 커널 표본 상한(UE r.Filter.LoopMode 0 — MAX_FILTER_COMPILE_TIME_SAMPLES 32)이다.
 inline constexpr uint32 PostBloomMaxSamples = 32;
-// 이 반경(픽셀) 이상이면 가로 pass 출력 폭을 반으로 줄인다(UE r.FastBlurThreshold 7).
-inline constexpr double PostBloomFastBlurRadius = 7.0;
 // Gaussian 모양 상수(UE LegacyCompatibilityConstant −16.7)다.
 inline constexpr double PostBloomGaussianExponent = -16.7;
 // 반경 하한(UE DELTA 0.00001)과 단을 건너뛰는 크기(UE SMALL_NUMBER 1e-8)다.
@@ -83,9 +81,6 @@ struct BloomStagePlan {
     bool blurred = false;
     // UE GetBlurRadius 반경(픽셀)이다. 커널은 이 값으로 만든다.
     double radius = 0.0;
-    // 반경 ≥ 7이면 가로 pass 출력이 폭 올림 ÷ 2다.
-    bool fast = false;
-    IntVec2 horizontalSize;
     // 세로 pass 가중 배율(tint × (1/6) × 세기 × Gaussian 몫)이다.
     float tint[3] = {0.0f, 0.0f, 0.0f};
 };

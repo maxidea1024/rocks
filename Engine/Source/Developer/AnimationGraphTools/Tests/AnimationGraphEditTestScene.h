@@ -6,6 +6,7 @@
 #include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphMutator.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
 
 // 화면이 문서를 고치는 것을 흉내 내는 시험 도우미다(Docs/Design/AnimationGraph 13.8절, 16.3절).

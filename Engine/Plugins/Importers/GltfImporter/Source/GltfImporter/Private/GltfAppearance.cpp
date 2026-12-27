@@ -106,6 +106,7 @@ struct AppearanceReader {
         SurfaceTextureSettings settings;
         const bool normal = sampler == material::SamplerType::Normal;
         settings.srgb = sampler == material::SamplerType::Color;
+        settings.flipGreenChannel = normal;
         settings.compression = normal          ? TextureCompressionSettings::Normalmap
                                : settings.srgb ? TextureCompressionSettings::Default
                                                : TextureCompressionSettings::Masks;

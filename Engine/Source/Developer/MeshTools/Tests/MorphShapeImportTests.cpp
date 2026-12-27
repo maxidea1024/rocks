@@ -84,7 +84,8 @@ TEST(MorphShapeImport_WritesDifferences) {
     shape.source.Positions()[2] = Vec3(10.0f, 10.0f, 5.0f);
     shape.SetNormal(shape.CornerOf(1, 1), Tilted);
     MorphShapeIssue issue = MorphShapeIssue::Topology;
-    REQUIRE(WriteMorphShape(shape.source, "Smile", true, base.source, &issue));
+    REQUIRE(
+        WriteMorphShape(shape.source, "Smile", MorphShapeNormals::Authored, base.source, &issue));
     CHECK(issue == MorphShapeIssue::None);
     const auto moved = Values(base.source, MeshElement::Vertex, "Morph-Smile");
     REQUIRE(moved.Size() == 1u);
@@ -107,10 +108,10 @@ TEST(MorphShapeImport_ReplacesMorph) {
     first.source.Positions()[0] = Vec3(1.0f, 0.0f, 0.0f);
     first.SetNormal(0, Tilted);
     second.source.Positions()[1] = Vec3(10.0f, 0.0f, 3.0f);
-    REQUIRE(WriteMorphShape(first.source, "Other", true, base.source));
-    REQUIRE(WriteMorphShape(first.source, "Smile", true, base.source));
+    REQUIRE(WriteMorphShape(first.source, "Other", MorphShapeNormals::Authored, base.source));
+    REQUIRE(WriteMorphShape(first.source, "Smile", MorphShapeNormals::Authored, base.source));
     const uint32 attributes = base.source.AttributeCount();
-    REQUIRE(WriteMorphShape(second.source, "SMILE", false, base.source));
+    REQUIRE(WriteMorphShape(second.source, "SMILE", MorphShapeNormals::Ignore, base.source));
     CHECK(base.source.AttributeCount() == attributes - 1u);
     const uint32 position = base.source.FindAttribute(MeshElement::Vertex, "Morph-Smile");
     REQUIRE(position != MeshNoAttribute);
@@ -122,9 +123,81 @@ TEST(MorphShapeImport_ReplacesMorph) {
           Values(base.source, MeshElement::Corner, "MorphNormal-Other").Size() == 1u);
     // 같은 형상은 빈 morph다.
     Plate still(allocator);
-    REQUIRE(still.ready && WriteMorphShape(still.source, "Same", true, base.source));
+    REQUIRE(still.ready &&
+            WriteMorphShape(still.source, "Same", MorphShapeNormals::Authored, base.source));
     CHECK(base.source.FindAttribute(MeshElement::Vertex, "Morph-Same") != MeshNoAttribute &&
           Values(base.source, MeshElement::Vertex, "Morph-Same").IsEmpty());
+}
+
+// 파일에 법선이 없어 만든 평면 법선은 base도 그 삼각형에서 평면 법선일 때만 차이로 들어간다.
+TEST(MorphShapeImport_GeneratedNormalsNeedFlatBase) {
+    SystemAllocator allocator;
+    // 앞면이 -Z인 판이라 면 법선은 아래쪽이다. 정점 3만 움직여 둘째 삼각형이 기운다.
+    const Vec3 down(0.0f, 0.0f, -1.0f);
+    const auto setFace = [](Plate& plate, uint32 polygon, const Vec3& normal) noexcept {
+        for (uint32 index = 0; index < 3; ++index) {
+            plate.SetNormal(plate.CornerOf(polygon, index), normal);
+        }
+    };
+    Plate shape(allocator, true);
+    REQUIRE(shape.ready);
+    shape.source.Positions()[3] = Vec3(0.0f, 10.0f, 10.0f);
+    const Vec3 points[] = {shape.source.Positions()[0], shape.source.Positions()[2],
+                           shape.source.Positions()[3]};
+    const auto facing = Cross(points[2] - points[0], points[1] - points[0]).TryNormalize();
+    REQUIRE(facing);
+    setFace(shape, 0, down);
+    setFace(shape, 1, facing.Value());
+
+    // 둘 다 평면 법선이면 켠 결과가 기운 면의 평면 법선이다.
+    Plate flat(allocator);
+    REQUIRE(flat.ready);
+    setFace(flat, 0, down);
+    setFace(flat, 1, down);
+    REQUIRE(WriteMorphShape(shape.source, "Smile", MorphShapeNormals::Generated, flat.source));
+    const auto tilted = Values(flat.source, MeshElement::Corner, "MorphNormal-Smile");
+    REQUIRE(tilted.Size() == 3u);
+    for (const MeshSparseVec3& entry : tilted) {
+        CHECK((down + entry.value - facing.Value()).Length() < 1.0e-5f);
+    }
+
+    // 부드러운 base에는 넣지 않는다. 있던 법선 차도 지운다. 위치는 그대로 쓴다.
+    Plate smooth(allocator);
+    REQUIRE(smooth.ready);
+    setFace(smooth, 0, down);
+    setFace(smooth, 1, down);
+    smooth.SetNormal(smooth.CornerOf(1, 1), Tilted);
+    REQUIRE(WriteMorphShape(shape.source, "Smile", MorphShapeNormals::Authored, smooth.source));
+    CHECK(!Values(smooth.source, MeshElement::Corner, "MorphNormal-Smile").IsEmpty());
+    REQUIRE(WriteMorphShape(shape.source, "Smile", MorphShapeNormals::Generated, smooth.source));
+    CHECK(smooth.source.FindAttribute(MeshElement::Corner, "MorphNormal-Smile") == MeshNoAttribute);
+    CHECK(Values(smooth.source, MeshElement::Vertex, "Morph-Smile").Size() == 1u);
+
+    // 둘째 삼각형의 법선만 파일에 있던 것이면(평면 법선이 아님) 그 자리가 부드러워도 넣는다.
+    setFace(shape, 1, Tilted);
+    REQUIRE(WriteMorphShape(shape.source, "Smile", MorphShapeNormals::Generated, smooth.source));
+    CHECK(Values(smooth.source, MeshElement::Corner, "MorphNormal-Smile").Size() == 2u);
+}
+
+// 넓이가 없는 삼각형은 평면 법선인지 판정하지 않는다.
+TEST(MorphShapeImport_GeneratedNormalsSkipEmptyFaces) {
+    SystemAllocator allocator;
+    Plate shape(allocator);
+    Plate base(allocator);
+    REQUIRE(shape.ready && base.ready);
+    for (uint32 corner = 0; corner < 6; ++corner) {
+        shape.SetNormal(corner, Vec3(0.0f, 0.0f, -1.0f));
+        base.SetNormal(corner, Vec3(0.0f, 0.0f, -1.0f));
+    }
+
+    // base의 둘째 삼각형은 넓이가 없고 법선이 0이다.
+    base.source.Positions()[3] = base.source.Positions()[0];
+    for (uint32 index = 0; index < 3; ++index) {
+        base.SetNormal(base.CornerOf(1, index), Vec3());
+    }
+
+    REQUIRE(WriteMorphShape(shape.source, "Smile", MorphShapeNormals::Generated, base.source));
+    CHECK(Values(base.source, MeshElement::Corner, "MorphNormal-Smile").Size() == 3u);
 }
 
 // 정점 수나 다각형이 다르면 까닭을 주고 아무것도 고치지 않는다.
@@ -153,12 +226,12 @@ TEST(MorphShapeImport_RejectsOtherShapes) {
     REQUIRE(flipped.AddPolygon(Span<const uint32>(corners, 3), 0));
     const uint32 attributes = base.source.AttributeCount();
     MorphShapeIssue issue = MorphShapeIssue::None;
-    CHECK(WriteMorphShape(more.source, "Smile", true, base.source, &issue).Error() ==
-          ErrorCode::InvalidArgument);
+    CHECK(WriteMorphShape(more.source, "Smile", MorphShapeNormals::Authored, base.source, &issue)
+              .Error() == ErrorCode::InvalidArgument);
     CHECK(issue == MorphShapeIssue::VertexCount);
     // 다각형이 하나 모자란다.
-    CHECK(WriteMorphShape(flipped, "Smile", true, base.source, &issue).Error() ==
-          ErrorCode::InvalidArgument);
+    CHECK(WriteMorphShape(flipped, "Smile", MorphShapeNormals::Authored, base.source, &issue)
+              .Error() == ErrorCode::InvalidArgument);
     CHECK(issue == MorphShapeIssue::Topology);
     REQUIRE(flipped.AddPolygon(Span<const uint32>(corners + 3, 3), 0));
     CHECK(CompareMorphShape(flipped, base.source) == MorphShapeIssue::Topology);
@@ -175,7 +248,7 @@ TEST(MorphShapeImport_CarriesToNewSource) {
     REQUIRE(base.ready && shape.ready && next.ready);
     shape.source.Positions()[3] = Vec3(0.0f, 10.0f, 2.0f);
     shape.SetNormal(shape.CornerOf(1, 2), Tilted);
-    REQUIRE(WriteMorphShape(shape.source, "Smile", true, base.source));
+    REQUIRE(WriteMorphShape(shape.source, "Smile", MorphShapeNormals::Authored, base.source));
     next.source.Positions()[3] = Vec3(0.0f, 20.0f, 0.0f);
     REQUIRE(CarryMorphShape(base.source, "smile", next.source));
     const auto moved = Values(next.source, MeshElement::Vertex, "Morph-Smile");

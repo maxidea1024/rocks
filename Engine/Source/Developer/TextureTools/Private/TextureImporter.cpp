@@ -758,6 +758,7 @@ Result<ObjectHandle> ImportSurfaceTexture(AssetImportContext& context, StringVie
         return Out::Failure(value.Error());
     }
     value.Value()->srgb = settings.srgb;
+    value.Value()->flipGreenChannel = settings.flipGreenChannel;
     value.Value()->compressionSettings = settings.compression;
     value.Value()->addressX = settings.addressX;
     value.Value()->addressY = settings.addressY;
