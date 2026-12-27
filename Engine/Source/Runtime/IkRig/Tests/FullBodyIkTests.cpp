@@ -220,6 +220,36 @@ TEST(FullBodyIk_HingesTurnAroundOneAxis) {
     }
 }
 
+TEST(FullBodyIk_OneLockedAxisHolds) {
+    // 축 하나만 막아도 그 축으로는 돌지 않고 나머지 축으로는 돈다.
+    RandomStream random(93);
+    usize turned = 0;
+    for (int32 trial = 0; trial < 90; ++trial) {
+        LimbBody rig(random);
+        REQUIRE(rig.ready);
+        const FullBodyIkLimit locked =
+            trial % 2 == 0 ? FullBodyIkLimit{FullBodyIkLimitMode::Locked, 0.0f, 0.0f}
+                           : FullBodyIkLimit{FullBodyIkLimitMode::Limited, -0.5f, 0.5f};
+        const int32 axis = trial % 3;
+        FullBodyIkBone& elbow = rig.BoneSettings(BodyBone::LeftLowerArm);
+        elbow.limitX = axis == 0 ? locked : FullBodyIkLimit{};
+        elbow.limitY = axis == 1 ? locked : FullBodyIkLimit{};
+        elbow.limitZ = axis == 2 ? locked : FullBodyIkLimit{};
+        for (IkResolvedGoal& goal : rig.goals) {
+            goal.position += RandomVector(random, 30.0);
+        }
+
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        const Quatd turn = JointTurn(rig, BodyBone::LeftLowerArm);
+        const Vec3d moved = turn.RotateVector(axis == 2 ? Vec3d::UnitY() : Vec3d::UnitZ());
+        CHECK(math::Abs(axis == 0 ? moved.y : moved.x) < 1.0e-6);
+        CHECK((axis == 2 ? moved.y : moved.z) > 0.0);
+        turned += AngularDistance(turn, Quatd::Identity()) > 0.05 ? 1 : 0;
+    }
+
+    CHECK(turned > 45);
+}
+
 TEST(FullBodyIk_LimitsHoldTheAngle) {
     // 축 하나만 돌 수 있고 범위가 있는 팔꿈치다. Y는 −Y 둘레로 잰다.
     RandomStream random(88);

@@ -88,7 +88,7 @@ void FullBodyIkRun::LimitJoint(usize index, bool isExact) noexcept {
     const bool isLimited = joint.x.isLimited || joint.y.isLimited || joint.z.isLimited;
     const int32 lockedAxes =
         (joint.x.isLocked ? 1 : 0) + (joint.y.isLocked ? 1 : 0) + (joint.z.isLocked ? 1 : 0);
-    if (!isLimited && lockedAxes < 2) {
+    if (!isLimited && lockedAxes == 0) {
         return;
     }
 
@@ -132,10 +132,14 @@ void FullBodyIkRun::LimitJoint(usize index, bool isExact) noexcept {
     const Vec3d bodyZ = body.rotation.GetAxisZ();
     const auto limit = [&](const FullBodyIkAxis& axis, const Vec3d& around, const Vec3d& from,
                            const Vec3d& to) noexcept {
+        // 혼자 막힌 축은 범위가 0인 축이다. 둘이 막힌 것은 위에서 맞췄다.
+        const bool isAlone = axis.isLocked && lockedAxes == 1;
+        const double minimum = isAlone ? 0.0 : axis.minimum;
+        const double maximum = isAlone ? 0.0 : axis.maximum;
         const Vec3d flat = ik_detail::SafeNormal(to - ProjectOntoUnit(to, around));
         const double angle = LimitAngle(from, flat, around);
-        if (axis.isLimited && (angle < axis.minimum || angle > axis.maximum)) {
-            const double nearest = angle < axis.minimum ? axis.minimum : axis.maximum;
+        if ((axis.isLimited || isAlone) && (angle < minimum || angle > maximum)) {
+            const double nearest = angle < minimum ? minimum : maximum;
             AlignAxes(index, Quatd::FromUnitAxisAngle(around, nearest).RotateVector(from), flat,
                       isExact);
         }

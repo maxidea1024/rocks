@@ -615,10 +615,14 @@ void PbikSolver::UpdateJointLimits(PbikBody& b, bool isFinalPass) noexcept {
     const auto limit = [&](const FullBodyIkLimit& range, bool isAxisLocked, double angle,
                            const Vec3d& axis, const Vec3d& currentVector,
                            const Vec3d& referenceVector) noexcept {
-        const double minimum = static_cast<double>(range.minimum);
-        const double maximum = static_cast<double>(range.maximum);
-        if (range.mode != FullBodyIkLimitMode::Limited || isAxisLocked ||
-            (angle >= minimum && angle <= maximum)) {
+        // 고친 것: 혼자 막힌 축은 그 축으로 돌지 않는다. UE는 막힌 축이 하나면 아무것도 막지
+        // 않는다.
+        const bool isAlone = isCorrected_ && isAxisLocked &&
+                             (lockX ? 1 : 0) + (lockY ? 1 : 0) + (lockZ ? 1 : 0) == 1;
+        const double minimum = isAlone ? 0.0 : static_cast<double>(range.minimum);
+        const double maximum = isAlone ? 0.0 : static_cast<double>(range.maximum);
+        const bool isLimited = range.mode == FullBodyIkLimitMode::Limited && !isAxisLocked;
+        if (!(isLimited || isAlone) || (angle >= minimum && angle <= maximum)) {
             return;
         }
 
