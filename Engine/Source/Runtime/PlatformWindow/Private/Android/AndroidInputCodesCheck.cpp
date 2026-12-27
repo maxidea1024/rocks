@@ -2,6 +2,7 @@
 
 #include <android/input.h>
 #include <android/keycodes.h>
+#include <linux/input-event-codes.h>
 
 // AndroidInputCodes.h의 상수가 NDK 헤더와 같은지 확인한다(다르면 컴파일되지 않는다).
 namespace rocks::platform::android {
@@ -116,6 +117,13 @@ static_assert(ButtonForward == AMOTION_EVENT_BUTTON_FORWARD);
 
 static_assert(KeyActionDown == AKEY_EVENT_ACTION_DOWN);
 static_assert(KeyActionUp == AKEY_EVENT_ACTION_UP);
+static_assert(ScanCodeDigit1 == KEY_1);
+static_assert(ScanCodeQ == KEY_Q);
+static_assert(ScanCodeA == KEY_A);
+static_assert(ScanCodeBackslash == KEY_BACKSLASH);
+static_assert(ScanCodeZ == KEY_Z);
+static_assert(ScanCodeIsoExtra == KEY_102ND);
+
 static_assert(MetaAltOn == AMETA_ALT_ON);
 static_assert(MetaAltLeftOn == AMETA_ALT_LEFT_ON);
 static_assert(MetaAltRightOn == AMETA_ALT_RIGHT_ON);

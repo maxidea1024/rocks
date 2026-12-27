@@ -11,7 +11,7 @@ bool TypesCharacter(int32 metaState) noexcept {
 
 bool ConvertKey(AndroidTextComposer& composer, const KeyInput& key, KeyEvents& out) noexcept {
     out.count = 0;
-    const input::Key mapped = KeyFromKeyCode(key.code);
+    const input::Key mapped = KeyFromEvent(key.code, key.scanCode);
     if (mapped == input::Key::None && key.character == 0) {
         return false;
     }

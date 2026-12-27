@@ -21,6 +21,11 @@ internal static partial class PackageTextTranslations
 
     private static readonly string[] HeaderFields = ["format", "culture", "domain", "texts"];
 
+    // 원문 언어 파일만 갖는 쓰임 필드와 그 하나뿐인 값이다(7.6절 — 게임에 들어가지 않는 모듈의 문구). 묶음 문구는 이런 파일에 있어도 쓴다:
+    // 프로그램 모듈(Programs)의 문구가 모두 도구 문구다.
+    private const string UseField = "use";
+    private const string ToolsUse = "tools";
+
     private static readonly string[] States = ["new", "translated", "reviewed", "needs-review"];
 
     // 정규화하면 다른 태그가 되는 두 글자 언어 코드(CLDR languageAlias)다. 세 글자 코드·지역의 별칭은 text-check가 알린다.
@@ -95,13 +100,25 @@ internal static partial class PackageTextTranslations
             try
             {
                 using JsonDocument document = Json5Reader.ParseDocument(File.ReadAllBytes(file));
-                if (document.RootElement.EnumerateObject().Any(field => !HeaderFields.Contains(field.Name)) ||
-                    document.RootElement.GetProperty("format").GetInt32() != 1 || Field(document.RootElement, "culture") != Path.GetFileName(folder) || Field(document.RootElement, "domain") != domain)
+                JsonElement root = document.RootElement;
+                string culture = Path.GetFileName(folder);
+                if (root.EnumerateObject().FirstOrDefault(field => !HeaderFields.Contains(field.Name) && !(culture == SourceCulture && field.Name == UseField))
+                    is { Value.ValueKind: not JsonValueKind.Undefined } unknown)
+                {
+                    throw new InvalidDataException($"unknown file field '{unknown.Name}'");
+                }
+
+                if (root.TryGetProperty(UseField, out JsonElement use) && use.GetString() != ToolsUse)
+                {
+                    throw new InvalidDataException($"'{UseField}' must be '{ToolsUse}'");
+                }
+
+                if (root.GetProperty("format").GetInt32() != 1 || Field(root, "culture") != culture || Field(root, "domain") != domain)
                 {
                     throw new InvalidDataException("the header does not match the folder and the file name (format 1, culture, domain, texts)");
                 }
 
-                if (!document.RootElement.GetProperty("texts").TryGetProperty(text.Key, out JsonElement entry))
+                if (!root.GetProperty("texts").TryGetProperty(text.Key, out JsonElement entry))
                 {
                     continue;
                 }

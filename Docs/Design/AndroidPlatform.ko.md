@@ -58,7 +58,7 @@ mobile은 Android를 먼저 한다(PlatformLayer "모바일 플랫폼"). 지금 
 - **native 진입:** Launch가 `ANativeActivity_onCreate`를 정의한다(Launch `Private/Android`).
   - 빌드 규칙의 `AndroidPackage`가 그 실행 파일 모듈에 define `ROCKS_ANDROID_APK=1`을 준다. 그러면 `EntryPoint.h`는 `main` 대신 앱 기술(`Describe`)을 Launch에 넘기는 export 함수 `RocksAndroidApplicationDescription`을 만든다.
   - 콘솔 시험 실행 파일(adb로 올리는 것)은 지금처럼 `main`이다(AD5).
-  - APK 프로그램은 공유 라이브러리 `lib<Program>.so`다. 링크에 `-shared`·`-Wl,-u,ANativeActivity_onCreate`·`-Wl,-z,max-page-size=16384`를 준다. APK 프로그램은 Monolithic만 받는다.
+  - APK 프로그램은 공유 라이브러리 `lib<Program>.so`다. 링크에 `-shared`·`-Wl,-u,ANativeActivity_onCreate`·`-Wl,-z,max-page-size=16384`·`-Wl,-z,defs`를 준다. 마지막 것은 정의가 빠진 심볼을 링크 오류로 만든다(없으면 기기에서 앱이 뜰 때에야 `UnsatisfiedLinkError`가 난다). APK 프로그램은 Monolithic만 받는다.
 - **스레드(AD2):**
   - UI 스레드는 `ANativeActivity` 콜백(창·포커스·입력 큐·수명)을 받는다. 콜백은 게임 상태를 만지지 않고 다음만 한다.
     - 등록된 창 listener(PlatformWindow Android backend)에 알린다.

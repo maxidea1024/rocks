@@ -125,6 +125,16 @@ inline constexpr int32 ButtonForward = 0x10;
 inline constexpr int32 KeyActionDown = 0;
 inline constexpr int32 KeyActionUp = 1;
 
+// 스캔 코드다(linux/input-event-codes.h KEY_*). 문자 자리의 줄마다 첫 키만 적는다. 줄 안의 값은
+// 자판 왼쪽부터 하나씩 는다.
+inline constexpr int32 ScanCodeDigit1 = 2;
+inline constexpr int32 ScanCodeQ = 16;
+inline constexpr int32 ScanCodeA = 30;
+inline constexpr int32 ScanCodeBackslash = 43;
+inline constexpr int32 ScanCodeZ = 44;
+// ISO 자판에서 Z 왼쪽에 하나 더 있는 키다.
+inline constexpr int32 ScanCodeIsoExtra = 86;
+
 // 키 이벤트의 Alt 상태 비트다(AMETA_ALT_*). MetaAltOn은 어느 쪽이든 눌렸을 때다.
 inline constexpr int32 MetaAltOn = 0x02;
 inline constexpr int32 MetaAltLeftOn = 0x10;

@@ -2,6 +2,7 @@
 
 #include "../Private/Common/AndroidInputCodes.h"
 
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 
 using namespace rocks;
@@ -157,8 +158,64 @@ TEST(AndroidInputMapping_OtherKeyCodesAreNone) {
     }
 }
 
+// US 자판의 스캔 코드 순서다. 어떤 문자 키코드가 와도 자리가 정한다.
+TEST(AndroidInputMapping_TextKeysFollowTheScanCode) {
+    struct Row {
+        int32 first;
+        const Key* keys;
+        int32 count;
+    };
+
+    const Key digits[] = {Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4,
+                          Key::Digit5, Key::Digit6, Key::Digit7, Key::Digit8,
+                          Key::Digit9, Key::Digit0, Key::Minus,  Key::Equals};
+    const Key top[] = {Key::Q, Key::W, Key::E, Key::R, Key::T,           Key::Y,
+                       Key::U, Key::I, Key::O, Key::P, Key::LeftBracket, Key::RightBracket};
+    const Key home[] = {Key::A, Key::S, Key::D, Key::F,         Key::G,          Key::H,
+                        Key::J, Key::K, Key::L, Key::Semicolon, Key::Apostrophe, Key::Grave};
+    const Key bottom[] = {Key::Backslash, Key::Z, Key::X,     Key::C,      Key::V,    Key::B,
+                          Key::N,         Key::M, Key::Comma, Key::Period, Key::Slash};
+    const Row rows[] = {{android::ScanCodeDigit1, digits, 12},
+                        {android::ScanCodeQ, top, 12},
+                        {android::ScanCodeA, home, 12},
+                        {android::ScanCodeBackslash, bottom, 11}};
+    const int32 codes[] = {android::KeyCodeA,          android::KeyCodeZ,
+                           android::KeyCodeDigit0,     android::KeyCodeDigit9,
+                           android::KeyCodeApostrophe, android::KeyCodeGrave,
+                           android::KeyCodePlus,       android::KeyCodePound,
+                           android::KeyCodeStar,       android::KeyCodeAt};
+    for (const Row& row : rows) {
+        for (int32 offset = 0; offset < row.count; ++offset) {
+            for (const int32 code : codes) {
+                CHECK(android::KeyFromEvent(code, row.first + offset) == row.keys[offset]);
+            }
+        }
+    }
+}
+
+// 스캔 코드가 없거나 문자 자리가 아니면 키코드다. 문자가 아닌 키코드는 자리를 보지 않는다(OS
+// 설정이 바꾼 modifier를 지킨다).
+TEST(AndroidInputMapping_OtherKeysFollowTheKeyCode) {
+    constexpr int32 ScanCodeCapsLock = 58;
+    const int32 elsewhere[] = {-1, 0, 1, 14, 15, 28, 29, 42, 54, 57, ScanCodeCapsLock, 183};
+    for (const int32 scanCode : elsewhere) {
+        CHECK(android::KeyFromEvent(android::KeyCodeA, scanCode) == Key::A);
+        CHECK(android::KeyFromEvent(android::KeyCodeSlash, scanCode) == Key::Slash);
+        CHECK(android::KeyFromEvent(android::KeyCodePlus, scanCode) == Key::None);
+    }
+
+    CHECK(android::KeyFromEvent(android::KeyCodeCtrlLeft, ScanCodeCapsLock) == Key::LeftControl);
+    CHECK(android::KeyFromEvent(android::KeyCodeEscape, android::ScanCodeDigit1) == Key::Escape);
+    CHECK(android::KeyFromEvent(android::KeyCodeNumpad0 + 7, android::ScanCodeQ) == Key::Numpad7);
+    CHECK(android::KeyFromEvent(android::KeyCodeBack, android::ScanCodeA) == Key::Back);
+    CHECK(android::KeyFromEvent(android::KeyCodeVolumeUp, android::ScanCodeA) == Key::None);
+    CHECK(android::KeyFromEvent(android::KeyCodeBackslash, android::ScanCodeIsoExtra) == Key::None);
+    CHECK(android::KeyFromEvent(android::KeyCodeCtrlLeft, android::ScanCodeIsoExtra) ==
+          Key::LeftControl);
+}
+
 TEST(AndroidInputMapping_PressureIsClamped) {
-    constexpr float NotANumber = __builtin_nanf("");
+    constexpr float NotANumber = platform::PlatformMath::QuietNaN<float>();
     CHECK(android::ClampPressure(0.25f) == 0.25f);
     CHECK(android::ClampPressure(0.0f) == 0.0f);
     CHECK(android::ClampPressure(1.0f) == 1.0f);

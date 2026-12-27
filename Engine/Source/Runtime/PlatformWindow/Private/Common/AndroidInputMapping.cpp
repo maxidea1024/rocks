@@ -15,6 +15,51 @@ input::Key AndroidKeyOffset(input::Key first, int32 delta) noexcept {
     return static_cast<input::Key>(static_cast<uint32>(first) + static_cast<uint32>(delta));
 }
 
+// 문자 자리의 줄 하나다. keys는 왼쪽부터다.
+template <usize Count>
+input::Key AndroidRowKey(const input::Key (&keys)[Count], int32 offset) noexcept {
+    return offset >= 0 && offset < static_cast<int32>(Count) ? keys[offset] : input::Key::None;
+}
+
+// US 자판에서 그 스캔 코드 자리의 문자 키다. 문자 자리가 아니면 None이다.
+input::Key AndroidTextKeyAt(int32 scanCode) noexcept {
+    using input::Key;
+    constexpr Key Digits[] = {Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4,
+                              Key::Digit5, Key::Digit6, Key::Digit7, Key::Digit8,
+                              Key::Digit9, Key::Digit0, Key::Minus,  Key::Equals};
+    constexpr Key Top[] = {Key::Q, Key::W, Key::E, Key::R, Key::T,           Key::Y,
+                           Key::U, Key::I, Key::O, Key::P, Key::LeftBracket, Key::RightBracket};
+    constexpr Key Home[] = {Key::A, Key::S, Key::D, Key::F,         Key::G,          Key::H,
+                            Key::J, Key::K, Key::L, Key::Semicolon, Key::Apostrophe, Key::Grave};
+    constexpr Key Bottom[] = {Key::Z, Key::X, Key::C,     Key::V,      Key::B,
+                              Key::N, Key::M, Key::Comma, Key::Period, Key::Slash};
+    if (scanCode >= ScanCodeZ) {
+        return AndroidRowKey(Bottom, scanCode - ScanCodeZ);
+    }
+
+    if (scanCode == ScanCodeBackslash) {
+        return Key::Backslash;
+    }
+
+    if (scanCode >= ScanCodeA) {
+        return AndroidRowKey(Home, scanCode - ScanCodeA);
+    }
+
+    return scanCode >= ScanCodeQ ? AndroidRowKey(Top, scanCode - ScanCodeQ)
+                                 : AndroidRowKey(Digits, scanCode - ScanCodeDigit1);
+}
+
+// 언어 자판이 자리를 옮기는 키코드인지다. mapped는 KeyFromKeyCode(code)다.
+bool IsAndroidTextKey(int32 code, input::Key mapped) noexcept {
+    using input::Key;
+    if ((mapped >= Key::A && mapped <= Key::Digit9) ||
+        (mapped >= Key::Minus && mapped <= Key::Grave)) {
+        return true;
+    }
+
+    return code == KeyCodeAt || code == KeyCodePound || code == KeyCodeStar || code == KeyCodePlus;
+}
+
 } // namespace
 
 EventRoute RouteEvent(int32 eventType, int32 source) noexcept {
@@ -153,6 +198,20 @@ input::Key KeyFromKeyCode(int32 code) noexcept {
     default:
         return Key::None;
     }
+}
+
+input::Key KeyFromEvent(int32 code, int32 scanCode) noexcept {
+    const input::Key mapped = KeyFromKeyCode(code);
+    if (!IsAndroidTextKey(code, mapped)) {
+        return mapped;
+    }
+
+    if (scanCode == ScanCodeIsoExtra) {
+        return input::Key::None;
+    }
+
+    const input::Key position = AndroidTextKeyAt(scanCode);
+    return position != input::Key::None ? position : mapped;
 }
 
 float ClampPressure(float pressure) noexcept {

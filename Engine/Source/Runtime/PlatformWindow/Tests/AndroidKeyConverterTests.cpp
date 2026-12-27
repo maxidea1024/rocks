@@ -68,6 +68,37 @@ TEST(AndroidKeyConverter_CharacterWithoutAKeyIsText) {
     }
 }
 
+// 언어 자판이 키코드를 바꿔도 키는 자리를 따르고 문자는 자판을 따른다. 문자가 없는 조합(Ctrl)과
+// 뗌도 같은 키다.
+TEST(AndroidKeyConverter_KeysFollowThePosition) {
+    constexpr int32 ScanCodeRightBracket = android::ScanCodeQ + 11;
+    AndroidTextComposer composer;
+    KeyEvents out;
+    KeyInput key = Press(android::KeyCodePlus, '+');
+    key.scanCode = ScanCodeRightBracket;
+    CHECK(android::ConvertKey(composer, key, out));
+    REQUIRE(out.count == 2);
+    CHECK(out.items[0].type == InputEventType::KeyDown && out.items[0].key == Key::RightBracket);
+    CHECK(out.items[1].codePoint == '+');
+
+    key.character = 0;
+    CHECK(android::ConvertKey(composer, key, out));
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].key == Key::RightBracket);
+
+    key.action = android::KeyActionUp;
+    CHECK(android::ConvertKey(composer, key, out));
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].type == InputEventType::KeyUp && out.items[0].key == Key::RightBracket);
+
+    // Z 왼쪽에 하나 더 있는 키는 문자만이다.
+    KeyInput extra = Press(android::KeyCodeBackslash, '<');
+    extra.scanCode = android::ScanCodeIsoExtra;
+    CHECK(android::ConvertKey(composer, extra, out));
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].type == InputEventType::Text && out.items[0].codePoint == '<');
+}
+
 // 키도 문자도 모르면 OS가 받는다. Back은 문자가 없어도 소비한다.
 TEST(AndroidKeyConverter_UnknownKeysGoToTheSystem) {
     AndroidTextComposer composer;

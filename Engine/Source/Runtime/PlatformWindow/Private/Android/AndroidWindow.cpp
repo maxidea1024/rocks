@@ -834,6 +834,7 @@ private:
         android::KeyInput key;
         key.deviceId = AInputEvent_getDeviceId(event);
         key.code = AKeyEvent_getKeyCode(event);
+        key.scanCode = AKeyEvent_getScanCode(event);
         key.action = AKeyEvent_getAction(event);
         key.repeatCount = AKeyEvent_getRepeatCount(event);
         const int32_t metaState = AKeyEvent_getMetaState(event);
@@ -1505,6 +1506,16 @@ DesktopSessionState QueryDesktopSessionState() noexcept {
 
 Result<bool> QueryDesktopSessionLocked() noexcept {
     return Result<bool>::Failure(ErrorCode::Unsupported);
+}
+
+// 메인 스레드를 나누지 않는 플랫폼이다(Docs/Design/MacPlatform.ko.md 3절). 게임 스레드는 Launch의
+// 액티비티 층이 이미 따로 만들었고, 본문은 그 스레드에서 돈다.
+int RunMainThreadHost(int (*body)(void*) noexcept, void* context, void (*)(int) noexcept) noexcept {
+    return body(context);
+}
+
+void RunOnMainThread(void (*function)(void*) noexcept, void* context) noexcept {
+    function(context);
 }
 
 } // namespace rocks::platform

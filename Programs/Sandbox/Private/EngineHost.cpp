@@ -3,6 +3,7 @@
 #include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
 #include "GraphicsDeviceTraits.h"
+#include "InputEventLog.h"
 #include "MaterialShowcaseExhibits.h"
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
@@ -316,6 +317,8 @@ public:
         // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — 사람이 창을 건드려도
         // 카메라가 시작점에 머문다). 시험이 넣는 키(injectKeyAtFrame)는 그대로 넘긴다.
         bool ignoreInput = false;
+        // 시험용: 모은 입력 이벤트를 로그로 남긴다.
+        bool logInput = false;
         // 창(선택)과 게임패드 backend(선택)다. hook보다 오래 산다.
         platform::Window* window = nullptr;
         platform::GamepadBackend* gamepads = nullptr;
@@ -592,6 +595,10 @@ public:
         bool filterLost = false;
         if (dropped != droppedSeen_) {
             filter_.NoteEventsLost();
+        }
+
+        if (options_.logInput) {
+            inputLog_.Write(queue_.Events());
         }
 
         const Span<const input::InputEvent> gameEvents =
@@ -1114,6 +1121,7 @@ private:
     StreamingCellsCapture streamingCells_;
     bool streamingCellsFailed_ = false;
     input::InputState input_;
+    InputEventLog inputLog_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
     SandboxGameHud* hud_ = nullptr;
     GameInputFilter filter_;
@@ -1550,6 +1558,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     hookOptions.hudUiOnlyUntilFrame = options.hudUiOnlyUntilFrame;
     hookOptions.resizeAtFrame = options.resizeAtFrame;
     hookOptions.ignoreInput = options.ignoreInput;
+    hookOptions.logInput = options.logInput;
     hookOptions.window = window.Get();
     hookOptions.gamepads = gamepads.Get();
     hookOptions.client = &client;

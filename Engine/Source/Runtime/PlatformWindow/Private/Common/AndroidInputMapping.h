@@ -31,6 +31,15 @@ ROCKS_PLATFORMWINDOW_API EventRoute RouteEvent(int32 eventType, int32 source) no
 // Key::None이다.
 ROCKS_PLATFORMWINDOW_API input::Key KeyFromKeyCode(int32 code) noexcept;
 
+// 키 이벤트의 물리 자리다. 문자 자리의 키(문자·숫자·문장 부호)는 언어 자판이 code를 바꾸므로
+// scanCode(AKeyEvent_getScanCode — Linux KEY_*)로 정한다. scanCode가 문자 자리가 아니거나(0 포함)
+// code가 문자 키가 아니면 KeyFromKeyCode(code)다. 자리에 맞는 Key가 없으면 Key::None이다.
+//
+// 사용 예:
+//   // 독일어 자판의 US Y 자리: OS는 Z라고 알린다.
+//   KeyFromEvent(AKEYCODE_Z, KEY_Y) == input::Key::Y
+ROCKS_PLATFORMWINDOW_API input::Key KeyFromEvent(int32 code, int32 scanCode) noexcept;
+
 // 압력을 0–1로 자른다(장치 단위가 1을 넘을 수 있다). NaN은 0이다.
 ROCKS_PLATFORMWINDOW_API float ClampPressure(float pressure) noexcept;
 

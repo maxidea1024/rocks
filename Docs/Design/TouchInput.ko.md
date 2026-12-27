@@ -1,6 +1,6 @@
 # 터치 입력 — 멀티터치·제스처·터치 조작·모바일 backend
 
-개정 11 (2026-12-27, 4.2절 Android 입력 변환 세부 — 마우스 버튼·휠, 키 테이블, 문자, 패드 트리거, 취소 자리, TD38–TD48. TI5를 TI5a–TI5c로 나눔). 이전: 개정 10(2026-12-26, 5.3절 게임 UI를 숨기면 터치 조작도 숨음). 이전: 개정 9(2026-12-25, 5.5절 Actor·Component 포인터 이벤트 세부 — 화면 시점, 화면에서 World 찾기, 마우스와 터치를 한 이벤트로, TD33–TD37). 이전: 개정 8(2026-12-25, 5.3절 TI6c 기본 에셋 세부, TD31. TI6b 리뷰 반영 — 터치를 받는 플레이어만 띄움(TD32), 유실 뒤 누름의 주인, 에셋 고르기). 이전: 개정 7(2026-12-25, 5.3절 TI6b 구현 세부 — 그리기와 손가락 받기, 플레이어 연결, 게임으로 보내기, TD28–TD30), 개정 6(2026-12-25, 5.3절 TI6a 구현 세부 — 코드가 보는 값과 UE와 다른 점 목록, TD26·TD27), 개정 5(2026-12-25, TI4 구현 리뷰 반영 — 5.1절 손가락 고르기·Rotate 누적·Flick 조건, 5.2절 눌려 있던 키 무시와 UE와 다른 점, TD22–TD25). 이전: 개정 4(2026-12-25, 5.3절 가상 조이스틱 세부와 TI6 단계 나누기, TD20·TD21), 개정 3(2026-12-25, 5.2절 제스처 키 세부, 5.4절 구현 상태와 fallback 정리, TD17–TD19), 개정 2(2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 구현은 아래 6절 순서를 따른다.
+개정 11 (2026-12-27, 4.2절 Android 입력 변환 세부 — 마우스 버튼·휠, 키 테이블, 문자, 패드 트리거, 취소 자리, TD38–TD49. TI5를 TI5a–TI5c로 나눔). 이전: 개정 10(2026-12-26, 5.3절 게임 UI를 숨기면 터치 조작도 숨음). 이전: 개정 9(2026-12-25, 5.5절 Actor·Component 포인터 이벤트 세부 — 화면 시점, 화면에서 World 찾기, 마우스와 터치를 한 이벤트로, TD33–TD37). 이전: 개정 8(2026-12-25, 5.3절 TI6c 기본 에셋 세부, TD31. TI6b 리뷰 반영 — 터치를 받는 플레이어만 띄움(TD32), 유실 뒤 누름의 주인, 에셋 고르기). 이전: 개정 7(2026-12-25, 5.3절 TI6b 구현 세부 — 그리기와 손가락 받기, 플레이어 연결, 게임으로 보내기, TD28–TD30), 개정 6(2026-12-25, 5.3절 TI6a 구현 세부 — 코드가 보는 값과 UE와 다른 점 목록, TD26·TD27), 개정 5(2026-12-25, TI4 구현 리뷰 반영 — 5.1절 손가락 고르기·Rotate 누적·Flick 조건, 5.2절 눌려 있던 키 무시와 UE와 다른 점, TD22–TD25). 이전: 개정 4(2026-12-25, 5.3절 가상 조이스틱 세부와 TI6 단계 나누기, TD20·TD21), 개정 3(2026-12-25, 5.2절 제스처 키 세부, 5.4절 구현 상태와 fallback 정리, TD17–TD19), 개정 2(2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 구현은 아래 6절 순서를 따른다.
 
 ## 1. 목적과 범위
 
@@ -144,7 +144,10 @@ UE 5.8 소스(`C:\github\UnrealEngine`, 경로는 `Engine/Source` 기준)에서 
   - 휠은 `ACTION_SCROLL`의 `AXIS_VSCROLL`이다(칸 단위, 위로 +). 0이면 만들지 않는다. 가로 휠은 `InputEvent`에 없다.
   - 포커스를 잃으면 버튼 상태를 비운다(뗌은 `FocusLost`가 대신한다). OS는 누른 채인 마우스의 이동을 계속 보내므로, 그때 눌려 있던 버튼은 떼는 것이나 새 `ACTION_DOWN`을 볼 때까지 무시한다. 취소 뒤에도 같다.
   - 큐가 넘쳐 이벤트를 버렸으면 다음 마우스 이벤트가 자리를 다시 보낸다.
-- **키:** `AKEYCODE_*`를 물리 자리가 같은 `input::Key`로 바꾼다. 문자, 숫자, 문장 부호, F1–F12, 편집·방향, modifier(META는 Super), 숫자 패드 전부다. `AKEYCODE_BREAK`는 Pause다. 숫자 패드는 Num Lock과 상관없이 숫자 패드 키다(Windows와 같은 물리 자리). OS가 Num Lock이 꺼졌을 때 대신 보내는 방향 키는 오지 않는다. 테이블에 없고 문자도 없는 키는 처리하지 않아 OS가 받는다(볼륨, 전원).
+- **키:** `input::Key`는 물리 자리다(모든 플랫폼이 같다).
+  - 문자 자리의 키(문자, 숫자, 문장 부호)는 스캔 코드(`AKeyEvent_getScanCode` — Linux `KEY_*`)로 정한다. 언어 자판이 키코드를 바꾸기 때문이다. 독일어 자판에서 US Y 자리의 키코드는 `AKEYCODE_Z`다(TD49). Z 왼쪽에 하나 더 있는 키(`KEY_102ND`)는 `Key`가 없어 문자만 넣는다(Windows와 같다).
+  - 스캔 코드가 0이거나(화면 키보드, `adb shell input`) 문자 자리가 아니면 키코드로 정한다. Caps Lock과 Ctrl을 바꾸는 것 같은 OS 설정은 키코드에 있으므로 그 밖의 키는 늘 키코드다.
+  - `AKEYCODE_*`를 물리 자리가 같은 `input::Key`로 바꾼다. 문자, 숫자, 문장 부호, F1–F12, 편집·방향, modifier(META는 Super), 숫자 패드 전부다. `AKEYCODE_BREAK`는 Pause다. 숫자 패드는 Num Lock과 상관없이 숫자 패드 키다(Windows와 같은 물리 자리). OS가 Num Lock이 꺼졌을 때 대신 보내는 방향 키는 오지 않는다. 테이블에 없고 문자도 없는 키는 처리하지 않아 OS가 받는다(볼륨, 전원).
 - **문자:** 하드웨어 키보드를 누르면(반복 포함) `Text`를 만든다. 문자는 JNI `KeyCharacterMap.load(deviceId).get(keyCode, metaState)`로 묻는다(TD39).
   - 제어 문자(0x20 미만, 0x7F)는 만들지 않는다. Ctrl·Meta 조합은 OS 테이블이 0을 준다. 왼쪽 Alt 조합은 OS 테이블에 문자가 있어도 넣지 않는다(TD48).
   - 결합 악센트(`COMBINING_ACCENT` 비트)는 다음 문자까지 들고 있다가 `getDeadChar`로 합친다. 합쳐지지 않으면 악센트와 문자를 차례로 만든다(Windows와 같다). 포커스를 잃거나 다른 장치의 문자가 오면 버린다.
@@ -154,7 +157,7 @@ UE 5.8 소스(`C:\github\UnrealEngine`, 경로는 `Engine/Source` 기준)에서 
   - 트리거는 LTRIGGER·BRAKE와 RTRIGGER·GAS 가운데 큰 값이다. 그 축이 하나도 없는 장치는 `BUTTON_L2`·`BUTTON_R2`를 축 1로 본다(TD40). 축이 있는지는 장치를 앉힐 때 JNI로 한 번 묻는다. 묻지 못하면 있는 것으로 본다.
   - 방향 버튼은 키로 온 것과 HAT 축으로 온 것을 따로 들고 합친다. 키로 방향을 보내는 패드에서 스틱을 움직여도 누른 방향이 풀리지 않는다.
 - **뒤로 가기:** `input::Key`에 `Back`을 더한다(UE `EKeys::Android_Back`). `AKEYCODE_BACK`은 기본적으로 소비하고 키 이벤트만 보내며, 앱을 끝내지 않는다. UE와 같다. 끝낼지는 게임이 정한다.
-- **검증:** 변환은 값을 직접 넣는 단위 시험으로 한다(EngineTests — 모든 플랫폼에서 돈다). 이어서 에뮬레이터의 Sandbox APK에 `adb shell input`과 `uinput`(가상 마우스, 키보드, 패드)으로 넣어 게임 스레드까지 오는지 로그로 본다. 실제 기기의 터치·압력은 사람이 확인하고, 기기가 없으면 NOT RUN으로 남긴다.
+- **검증:** 변환은 값을 직접 넣는 단위 시험으로 한다(EngineTests — 모든 플랫폼에서 돈다). 이어서 에뮬레이터의 Sandbox APK에 `adb shell input`과 `uinput`(가상 마우스, 키보드, 패드)으로 넣어 게임 스레드까지 오는지 로그로 본다. Sandbox `--log-input`이 게임 스레드에 온 이벤트를 하나씩 로그로 남긴다(시험용 — 누른 문자도 남으므로 기본은 꺼짐). 실제 기기의 터치·압력은 사람이 확인하고, 기기가 없으면 NOT RUN으로 남긴다.
 
 ### 4.3 iOS 창·입력
 
@@ -389,7 +392,23 @@ TI3(2026-11-24): `input::TouchGestureRecognizer`(Input 모듈 — Gameplay 없�
 
 TI7(2026-12-25 확인): 라우팅과 소비는 UiToolkit UW·UG2 단계에서 구현됐다(5.4절). 시험은 UiFramework `ButtonInteractionTests`·`TouchPanTests`·`DragDropTests`·`ListViewTests`와 UiWorld `GameViewportTests`·`WorldWidgetHardwareInputTests`다.
 
-TI5a·TI5b(2026-12-27, 엔진 빌드 전): 변환 코드 다섯과 시험 `AndroidInputMapping_*`·`AndroidPointerConverter_*`·`AndroidPadState_*`·`AndroidKeyConverter_*`·`AndroidTextComposer_*` 43개를 쓰고 `AndroidWindow`를 이 코드로 옮겼다. 시험은 작은 실행 파일로 먼저 돌려 통과했고, Android 파일은 NDK r29로 두 ABI의 문법을 확인했다. 함께 고친 것: `Clock.h`에 `NanosecondsPerMillisecond`가 생기면서 이름이 겹쳐 Android 창이 컴파일되지 않았다.
+TI5a·TI5b(2026-12-27): 변환 코드 다섯과 시험 `AndroidInputMapping_*`·`AndroidPointerConverter_*`·`AndroidPadState_*`·`AndroidKeyConverter_*`·`AndroidTextComposer_*` 46개를 쓰고 `AndroidWindow`를 이 코드로 옮겼다. 시험은 작은 실행 파일로 먼저 돌려 통과했고, Android 파일은 NDK r29로 두 ABI의 문법을 확인했다. 함께 고친 것: `Clock.h`에 `NanosecondsPerMillisecond`가 생기면서 이름이 겹쳐 Android 창이 컴파일되지 않았다.
+
+TI5c(2026-12-27, x86_64 에뮬레이터 API 35, Sandbox `--engine --window --no-render --log-input`):
+
+- 확인한 것(게임 스레드에 온 이벤트 로그):
+  - 터치: 탭, 끌기. `adb shell input`의 가상 장치에는 압력 범위가 없어 `hasForce = false`다.
+  - 두 손가락과 압력(`uinput` 가상 터치 화면): 손가락 번호 0·1, 하나씩 떼기, 다시 댄 손가락의 번호, 압력(`hasForce = true`), Pinch·Rotate의 시작과 끝.
+  - 마우스(`uinput`): 이동, 버튼 다섯, 두 번 누르기(1·2), 휠, 끌기. 버튼 상태가 없는 누름(`adb shell input mouse swipe`)은 휠이 된다.
+  - 누른 채 홈으로 나가면 `CaptureLost`와 `FocusLost`가 오고, 돌아온 뒤 남은 이동은 누름을 만들지 않는다. 다음 누름은 정상이다.
+  - 키보드(`uinput`): 문자, 숫자, 방향, F1, 숫자 패드, Shift, Ctrl(문자 없음). 독일어 자판에서 AltGr 문자(`€`, `@`), 결합 악센트(`é`, 합쳐지지 않으면 악센트와 문자), 왼쪽 Alt(문자 없음).
+  - 패드(`uinput`): 버튼, 스틱, HAT 방향, 아날로그 트리거, 뽑으면 끊김.
+- 이 확인에서 고친 것:
+  - 언어 자판이 키의 자리를 바꾸던 것(TD49).
+  - Android에 `RunMainThreadHost`·`RunOnMainThread`의 정의가 없어 앱이 뜨지 않던 것. APK 링크의 `-z defs`가 앞으로 이런 것을 링크 오류로 만든다.
+  - 패키저가 원문 번역 파일의 `use` 필드를 거부해 APK를 만들지 못하던 것([현지화](Localization/06-Sources.ko.md) 6.6절).
+- 렌더가 실패해 창에 그림이 한 번도 올라오지 않으면 OS가 터치와 마우스를 보내지 않는다(창의 터치 영역이 비어 있다). 쿠킹한 Android 셰이더가 없는 동안은 `--no-render`로 확인한다.
+- NOT RUN: 실제 기기의 터치·압력·패드(기기 없음).
 
 TI6c(2026-12-27 화면 확인): Sandbox를 `--hidden-window --hud --set=input.always_show_touch_controls=true`로 띄워 엔진 기본 에셋의 스틱 둘이 5.3절의 자리에 그려지는 것을 캡처로 확인했다. 터치 조작은 게임 UI가 있어야 붙으므로 Sandbox에는 `--hud`가 필요하다. 실제 기기에서의 확인은 Android에서 게임 UI를 그릴 수 있게 된 뒤에 한다(ShaderSystem SH6).
 
@@ -464,6 +483,7 @@ TI6c(2026-12-27 화면 확인): Sandbox를 `--hidden-window --hud --set=input.al
 | TD46 | 버튼 상태 없이 시작한 마우스 누름은 휠이나 무시다 | Android 14부터 터치 패드의 두 손가락 스크롤은 마우스 소스의 가상 손가락으로 온다. 누름으로 보면 스크롤할 때마다 커서 아래를 누른다. UE는 버튼 상태가 없으면 버튼을 만들지 않지만 스크롤도 잃는다. `adb shell input mouse`의 끌기도 버튼 상태가 없어 스크롤이 된다 |
 | TD47 | 마우스의 OS 취소는 `CaptureLost`다 | 뗌으로 보내면 누르던 단추가 눌린다. UE는 취소를 처리하지 않아 버튼이 눌린 채 남는다 |
 | TD48 | 왼쪽 Alt와 누른 키는 문자를 넣지 않는다 | Android 기본 자판은 Alt+C가 `ç`다. 넣으면 단축키를 쓸 때마다 글자가 들어간다. Windows와 같다. 오른쪽 Alt(AltGr)는 넣는다 |
+| TD49 | Android의 문자 자리 키는 스캔 코드로 정한다 | 키코드는 고른 언어 자판을 따라 바뀐다. 프랑스어 자판에서 WASD가 흩어지고, 다른 플랫폼에서 저장한 키 설정과 자리가 어긋난다. 에뮬레이터의 독일어 자판에서 확인했다. UE는 키코드만 써서 자리가 바뀐다 |
 
 ## 9. 남는 한계
 

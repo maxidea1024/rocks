@@ -12,6 +12,8 @@ namespace rocks::platform::android {
 struct KeyInput {
     int32 deviceId = 0;
     int32 code = 0;
+    // AKeyEvent_getScanCode다. 0이면 모른다(화면 키보드·주입한 키).
+    int32 scanCode = 0;
     // KeyActionDown·KeyActionUp이다. 그 밖(ACTION_MULTIPLE)은 소비하고 버린다.
     int32 action = 0;
     int32 repeatCount = 0;
