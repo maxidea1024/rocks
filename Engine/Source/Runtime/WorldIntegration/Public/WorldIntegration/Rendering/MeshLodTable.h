@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
@@ -63,7 +64,7 @@ public:
     }
 
 private:
-    static constexpr uint32 NoEntry = 0xffffffffu;
+    static constexpr uint32 NoEntry = NumericLimits<uint32>::Max();
 
     Array<MeshLodTableEntry> entries_;
     // 항목 순서의 프리미티브 번호다.
