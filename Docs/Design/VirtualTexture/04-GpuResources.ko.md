@@ -4,7 +4,7 @@
 
 ## 4.1 먼저 필요한 것
 
-지금 아래 층에 없는 것 셋이다. 이 문서의 단계 VT0에서 더하고, 각 모듈의 문서에 기록한다.
+아래 층에 없던 것 넷이다. 셋은 단계 VT0에서, 복사로만 채우는 텍스처는 VT2에서 더했다. 각 모듈의 문서에도 기록한다.
 
 ### 텍스처의 일부 복사(Graphics)
 
@@ -32,6 +32,10 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 - cap은 `DeviceFeatures::textureRegionCopyReinterpret`이고 지금은 다섯 backend 모두 참이다. 거짓인 장치에서 정수 texel → 블록은 `Unsupported`이고 풀을 압축하지 않는다. OpenGL은 형식 짝마다 다르다: ES 3.2를 만들지 못해 데스크톱 GL로 돌면 ETC2·EAC·ASTC가 복사 호환 표에 없어 `Unsupported`이고(BC는 된다), BGRA 저장소와 그 sRGB 짝도 그렇다.
 - 렌더 그래프의 도우미는 `AddCopyTextureRegionPass`(`RenderGraph/CopyTextureRegionPass.h`)다. 원본은 복사 읽기, 대상은 복사 쓰기로 선언하고, 대상의 나머지 내용은 남는다. 한 pass가 사각형 여럿을 옮긴다.
 - 시험: `TextureCopyRegion_*`(규칙), `CopyTextureRegionPass_*`(그래프), Sandbox `TextureCopyRegionSelfTest`(실제 장치, 10.2절).
+
+### 복사로만 채우는 텍스처(Graphics)
+
+풀은 블록 압축 형식이라 렌더 타깃도 저장 이미지도 될 수 없고, `TextureUsage::Sampled`는 만들 때 픽셀 전체를 받는다. `TextureUsage::CopyDestination`을 더했다(VT2, 구현함 — [RenderBase 4.4절](../RenderBase/04-Prerequisites.ko.md)). 초기 픽셀이 없고, 셰이더가 읽고, 복사로만 채운다. 압축하지 않는 풀도 같은 용도로 만든다. 그리는 쪽의 길이 하나가 된다.
 
 ### 머티리얼에 따라 필요한 셰이더 기능(ShaderCore)
 

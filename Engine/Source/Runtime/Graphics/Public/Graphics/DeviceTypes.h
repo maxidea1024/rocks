@@ -457,10 +457,11 @@ struct BufferViewInfo {
 };
 
 // 텍스처 용도 비트 묶음이다(UE ETextureCreateFlags의 ShaderResource·RenderTargetable·
-// DepthStencilTargetable·UAV 대응, RenderBase 4.4절 텍스처 GX2 나머지 A부). 받는 조합은 다섯이다:
-// Sampled, RenderTarget, DepthStencil, Storage, RenderTarget | Storage. 그 밖은 InvalidArgument다
-// (ValidateTextureDesc). GPU가 쓰는 텍스처(RenderTarget·DepthStencil·Storage 비트)는 초기 픽셀이
-// 없고 처음 내용은 정해지지 않으며 늘 샘플할 수 있다. 판정은 HasTextureUsage로 비트를 본다.
+// DepthStencilTargetable·UAV 대응, RenderBase 4.4절 텍스처 GX2 나머지 A부). 받는 조합은 여섯이다:
+// Sampled, RenderTarget, DepthStencil, Storage, RenderTarget | Storage, CopyDestination. 그 밖은
+// InvalidArgument다(ValidateTextureDesc). 초기 픽셀은 Sampled만 받는다(TakesInitialPixels).
+// 나머지는 초기 픽셀이 없고 처음 내용은 정해지지 않으며 늘 샘플할 수 있다. 판정은 HasTextureUsage로
+// 비트를 본다.
 //
 // 사용 예(후처리 compute가 쓰는 렌더 타깃):
 //   desc.usage = TextureUsage::RenderTarget | TextureUsage::Storage;
@@ -477,7 +478,14 @@ enum class TextureUsage : uint8 {
     // 셰이더가 읽고(SRV) 쓰는(UAV, 쓰기 view) 텍스처다. 차원은 2D·2D 배열·3D·cube·cube 배열이고
     // cube 계열의 쓰기 view는 면 단위 2D 배열이다. 형식 능력 Sampled·StorageWrite가 필요하다
     // (RenderBase 4.4절 텍스처 GX2 A부, HZB·compute 후처리). MSAA와 묶지 않는다.
-    Storage = 1u << 3
+    Storage = 1u << 3,
+    // 셰이더가 읽고 내용은 복사(CommandContext::CopyTexture·CopyTextureRegion)와
+    // 업데이트(Device::UpdateTexture 계열)로만 채운다. 초기 픽셀이 없어 큰 텍스처를 0으로 채워
+    // 올리지 않아도 되고, 렌더 타깃도 Storage도 될 수 없는 블록 압축 형식도 된다. 다른 비트와 묶지
+    // 않고, 색과 블록 압축 형식만 받는다. 형식 능력은 Sampled와 같다. 아직 채우지 않은 자리의 값은
+    // 정해지지 않으므로 읽는 쪽이 피한다(예: 가상 텍스처 풀 — 페이지 테이블이 가리키는 타일만
+    // 읽는다).
+    CopyDestination = 1u << 4
 };
 
 constexpr TextureUsage operator|(TextureUsage left, TextureUsage right) noexcept {
@@ -493,11 +501,17 @@ constexpr bool HasTextureUsage(TextureUsage usage, TextureUsage flags) noexcept 
     return (usage & flags) != TextureUsage::None;
 }
 
-// 받는 용도 조합인지다(위 다섯).
+// 받는 용도 조합인지다(위 여섯).
 constexpr bool IsValidTextureUsage(TextureUsage usage) noexcept {
     return usage == TextureUsage::Sampled || usage == TextureUsage::RenderTarget ||
            usage == TextureUsage::DepthStencil || usage == TextureUsage::Storage ||
-           usage == (TextureUsage::RenderTarget | TextureUsage::Storage);
+           usage == (TextureUsage::RenderTarget | TextureUsage::Storage) ||
+           usage == TextureUsage::CopyDestination;
+}
+
+// 만들 때 초기 픽셀(TextureDataBytes 크기)을 받는 용도인지다. 거짓인 용도에는 빈 Span을 준다.
+constexpr bool TakesInitialPixels(TextureUsage usage) noexcept {
+    return usage == TextureUsage::Sampled;
 }
 
 // 텍스처 설정이다(AssetSystem A0-G 차원·swizzle·샘플러).

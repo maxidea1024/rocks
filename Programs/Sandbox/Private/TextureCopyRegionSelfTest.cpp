@@ -468,6 +468,52 @@ void RunCompressedCopy(Canvas& canvas, PixelFormat format, Allocator& allocator)
     Release(device, destination);
 }
 
+// 초기 픽셀 없이 만든 텍스처(TextureUsage::CopyDestination)를 복사로만 채운다.
+void RunCopyFilled(Canvas& canvas, PixelFormat format, Allocator& allocator) noexcept {
+    Device& device = canvas.device;
+    if (!HasPixelFormatCaps(device.GetPixelFormatCaps(format), PixelFormatCaps::Sampled)) {
+        return;
+    }
+
+    char what[160];
+    Image source(allocator);
+    Image destination(allocator);
+    destination.desc = ImageDesc(format, 8, 8, 2);
+    TextureDesc filled = destination.desc;
+    filled.usage = TextureUsage::CopyDestination;
+    const auto bytes = static_cast<usize>(TextureDataBytes(destination.desc));
+    const bool created =
+        Create(device, destination.desc, 19, source) && destination.bytes.TryResize(bytes);
+    auto rejected = device.CreateTexture(filled, source.bytes.View());
+    snprintf(what, sizeof(what), "a copy filled %s texture takes no initial pixels",
+             GetPixelFormatInfo(format).name);
+    Check(!rejected && rejected.Error() == ErrorCode::InvalidArgument, what);
+    auto texture = device.CreateTexture(filled, {});
+    snprintf(what, sizeof(what), "a copy filled %s texture is created",
+             GetPixelFormatInfo(format).name);
+    Check(created && texture, what);
+    if (created && texture) {
+        destination.texture = texture.Value();
+        platform::MemoryZero(destination.bytes.Data(), bytes);
+        TextureCopyRegion left;
+        left.size = IntVec2(4, 8);
+        TextureCopyRegion right = left;
+        right.sourceOffset = IntVec2(4, 0);
+        right.destinationOffset = IntVec2(4, 0);
+        TextureCopyRegion mip;
+        mip.sourceMip = 1;
+        mip.destinationMip = 1;
+        mip.size = IntVec2(4, 4);
+        const TextureCopyRegion regions[] = {left, right, mip};
+        snprintf(what, sizeof(what), "copies fill a %s texture made without pixels",
+                 GetPixelFormatInfo(format).name);
+        RunRegions(canvas, destination, source, regions, what, allocator);
+    }
+
+    Release(device, source);
+    Release(device, destination);
+}
+
 // 정수 texel 하나가 압축 블록 하나가 되는 복사다.
 void RunReinterpretCopy(Canvas& canvas, PixelFormat format, PixelFormat texel,
                         Allocator& allocator) noexcept {
@@ -674,6 +720,11 @@ uint32 RunTextureCopyRegionChecks(const char* name, Device& device, Allocator& a
         RunSrgbPairCopy(canvas, allocator);
         RunCompressedCopy(canvas, PixelFormat::BC1Unorm, allocator);
         RunCompressedCopy(canvas, PixelFormat::ETC2RGBA8Unorm, allocator);
+        for (const PixelFormat format :
+             {PixelFormat::RGBA8Unorm, PixelFormat::BC1Unorm, PixelFormat::ETC2RGB8Unorm}) {
+            RunCopyFilled(canvas, format, allocator);
+        }
+
         RunRejections(canvas, allocator);
         if (reinterprets) {
             pairs = RunReinterpretCopies(canvas, allocator);

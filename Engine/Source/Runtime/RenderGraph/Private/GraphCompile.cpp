@@ -410,7 +410,11 @@ Result<void> PlanTransientResources(FrameArena& arena, GraphState& state) noexce
                         !resource.uploadTarget && usedByAsync[index] != 2 &&
                         (state.asyncComputeAliasing || usedByAsync[index] == 0);
         if (eligible && resource.kind == GraphResourceKind::Texture) {
-            eligible = resource.textureDesc.usage != graphics::TextureUsage::Sampled;
+            // 업로드나 복사로만 채우는 텍스처는 장치가 heap 자리를 주지 않는다.
+            eligible = graphics::HasTextureUsage(resource.textureDesc.usage,
+                                                 graphics::TextureUsage::RenderTarget |
+                                                     graphics::TextureUsage::DepthStencil |
+                                                     graphics::TextureUsage::Storage);
         } else if (eligible) {
             eligible = graphics::HasAnyBufferUsage(resource.bufferDesc.usage,
                                                    graphics::BufferUsage::ShaderWrite);

@@ -494,7 +494,9 @@ RecordingDevice::GetTexturePlacement(const TextureDesc& desc) const noexcept {
         return Result<TransientPlacement>::Failure(ErrorCode::Unsupported);
     }
 
-    if (desc.usage == TextureUsage::Sampled || !ValidateTextureDesc(desc)) {
+    if (!HasTextureUsage(desc.usage, TextureUsage::RenderTarget | TextureUsage::DepthStencil |
+                                         TextureUsage::Storage) ||
+        !ValidateTextureDesc(desc)) {
         return Result<TransientPlacement>::Failure(ErrorCode::InvalidArgument);
     }
 

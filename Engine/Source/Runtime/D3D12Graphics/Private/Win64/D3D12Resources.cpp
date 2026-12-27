@@ -462,9 +462,7 @@ Result<TextureHandle> D3D12Device::CreateTexture(const TextureDesc& desc,
 D3D12Device::TextureDescCheck D3D12Device::CheckTextureDesc(const TextureDesc& desc,
                                                             usize pixelBytes) const noexcept {
     TextureDescCheck check;
-    const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
     const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
     // 형식·용도·차원 능력을 먼저 본다(능력 밖은 다른 인자 검사보다 앞서 Unsupported다).
     if (IsValidPixelFormat(desc.format) && IsValidTextureDimension(desc.dimension) &&
@@ -496,8 +494,7 @@ D3D12Device::TextureDescCheck D3D12Device::CheckTextureDesc(const TextureDesc& d
     const bool depth =
         info.kind == PixelFormatKind::Depth || info.kind == PixelFormatKind::DepthStencil;
     const uint64 size = TextureDataBytes(desc);
-    // 렌더 타깃·깊이·Storage는 초기 픽셀이 없다(업로드하지 않는다).
-    const bool empty = renderTarget || depthTarget || storage;
+    const bool empty = !TakesInitialPixels(desc.usage);
     // BC는 최상위 크기가 블록 배수여야 한다(D3D12 요구, PixelFormatInfo::topLevelBlockAligned).
     const bool aligned = !info.topLevelBlockAligned ||
                          (desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0);
@@ -560,9 +557,7 @@ Result<TextureHandle> D3D12Device::CreateTextureIn(const TextureDesc& desc,
 
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
-    // 렌더 타깃·깊이·Storage는 초기 픽셀이 없다(업로드하지 않는다).
-    const bool empty = renderTarget || depthTarget || storage;
+    const bool empty = !TakesInitialPixels(desc.usage);
     platform::LockGuard lock(gate_);
     auto sampler = SamplerFor(desc.sampler);
     if (!sampler) {

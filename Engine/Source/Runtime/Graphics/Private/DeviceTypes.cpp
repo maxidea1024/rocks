@@ -278,7 +278,7 @@ uint32 TextureViewBaseSlice(const DeviceFeatures& features, const TextureViewDes
 PixelFormatCaps RequiredPixelFormatCaps(const TextureDesc& desc) noexcept {
     // 용도 비트마다의 능력을 더한다(RenderTarget | Storage는 둘의 합).
     PixelFormatCaps caps = PixelFormatCaps::None;
-    if (HasTextureUsage(desc.usage, TextureUsage::Sampled)) {
+    if (HasTextureUsage(desc.usage, TextureUsage::Sampled | TextureUsage::CopyDestination)) {
         caps = caps | PixelFormatCaps::Sampled;
     }
 
@@ -558,6 +558,11 @@ Result<void> ValidateTextureDesc(const TextureDesc& desc) noexcept {
     }
 
     if (storage && (depth || info.planeCount > 1)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (desc.usage == TextureUsage::CopyDestination && info.kind != PixelFormatKind::Color &&
+        info.kind != PixelFormatKind::Compressed) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

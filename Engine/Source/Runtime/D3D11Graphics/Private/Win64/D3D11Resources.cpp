@@ -331,8 +331,7 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
     const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
-    // 렌더 타깃·깊이·Storage는 초기 픽셀이 없다(업로드하지 않는다).
-    const bool attachment = renderTarget || depthTarget || storage;
+    const bool empty = !TakesInitialPixels(desc.usage);
     const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
     const bool depth =
         info.kind == PixelFormatKind::Depth || info.kind == PixelFormatKind::DepthStencil;
@@ -341,7 +340,7 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
     const bool aligned = !info.topLevelBlockAligned ||
                          (desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0);
     if (size == 0 || !aligned || desc.mipLevels > MaxMipLevels ||
-        (attachment ? pixels.Size() != 0 : pixels.Size() != size) || (depthTarget && !depth)) {
+        (empty ? pixels.Size() != 0 : pixels.Size() != size) || (depthTarget && !depth)) {
         return Result<TextureHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -379,7 +378,7 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
     // 올린다.
     const bool direct =
         info.kind == PixelFormatKind::Color || info.kind == PixelFormatKind::Compressed;
-    const bool initial = !attachment && direct;
+    const bool initial = !empty && direct;
     Array<D3D11_SUBRESOURCE_DATA> subresources(allocator_);
     if (initial && !subresources.TryResize(static_cast<usize>(record.mipLevels) * record.slices)) {
         return Result<TextureHandle>::Failure(ErrorCode::OutOfMemory);
@@ -475,7 +474,7 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
         return Result<TextureHandle>::Failure(reserved.Error());
     }
 
-    if (!attachment && !direct) {
+    if (!empty && !direct) {
         offset = 0;
         for (uint32 level = 0; level < desc.mipLevels; ++level) {
             auto uploaded = RecordStagedUpload(record, level, pixels.Data() + offset);

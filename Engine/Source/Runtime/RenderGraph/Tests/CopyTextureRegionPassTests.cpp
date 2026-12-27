@@ -135,6 +135,58 @@ TEST(RenderGraph_CopyTextureRegionLeavesTheAttachment) {
     CHECK(bench.device.ValidationErrorCount() == 0);
 }
 
+// 그래프 안에서 만든 압축 텍스처를 복사로 채워 읽는다. heap 자리를 나눠 쓰지 않고, 업로드와 그
+// 밖의 쓰기는 받지 않는다.
+TEST(RenderGraph_CopyFilledTexture) {
+    GraphBench bench;
+    RenderGraph graph(bench.Next());
+    graphics::TextureDesc filled;
+    filled.width = RegionSide;
+    filled.height = RegionSide;
+    filled.format = PixelFormat::BC1Unorm;
+    filled.usage = graphics::TextureUsage::CopyDestination;
+    graphics::TextureDesc blocks = TargetDesc(RegionSide / 4);
+    blocks.format = PixelFormat::RGBA16Uint;
+    auto destination = graph.CreateTexture(filled, "Filled");
+    auto source = graph.CreateTexture(blocks, "Blocks");
+    auto target = graph.CreateTexture(TargetDesc(RegionSide), "Target");
+    REQUIRE((destination && source && target));
+    const uint8 bytes[RegionSide * RegionSide / 2] = {};
+    CHECK(graph.UploadTexture(destination.Value(), 0, Span<const uint8>(bytes)).Error() ==
+          ErrorCode::Unsupported);
+    AddRegionDraw(graph, source.Value());
+    const TextureCopyRegion region = Tile({0, 0}, {0, 0});
+    REQUIRE(AddCopyTextureRegionPass(graph, RegionCopyName, destination.Value(), source.Value(),
+                                     Span<const TextureCopyRegion>(&region, 1)));
+    GraphPassAccesses reads(graph);
+    reads.Texture(destination.Value(), ResourceAccess::SrvGraphics).RenderTarget(target.Value());
+    REQUIRE(graph.AddPass(RegionDrawName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                          reads, [](GraphPassContext& pass) noexcept { pass.Commands().Draw(3); }));
+    REQUIRE(graph.Execute());
+    CHECK(graph.Stats().culledPasses == 0 && graph.Stats().validationErrors == 0);
+    CHECK(bench.Count(Op::CopyTextureRegion) == 1);
+    CHECK(bench.device.ValidationErrorCount() == 0);
+}
+
+TEST(RenderGraph_CopyFilledTextureRejectsOtherWrites) {
+    GraphBench bench;
+    RenderGraph graph(bench.Next());
+    graphics::TextureDesc filled = TargetDesc(RegionSide);
+    filled.usage = graphics::TextureUsage::CopyDestination;
+    auto texture = graph.CreateTexture(filled, "Filled");
+    REQUIRE(texture);
+    GraphPassAccesses target(graph);
+    target.RenderTarget(texture.Value());
+    CHECK(!graph.AddPass(RegionDrawName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                         target, [](GraphPassContext& pass) noexcept { pass.Commands().Draw(3); }));
+    CHECK(ContainsText(graph.LastError(), "only copy passes fill it"));
+    GraphPassAccesses storage(graph);
+    storage.Texture(texture.Value(), ResourceAccess::UavCompute);
+    CHECK(!graph.AddPass(RegionDrawName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                         storage, [](GraphPassContext&) noexcept {}));
+    CHECK(ContainsText(graph.LastError(), "only copy passes fill it"));
+}
+
 TEST(RenderGraph_CopyTextureRegionRejects) {
     GraphBench bench;
     const RenderHandle pool = bench.ExternalTexture(TargetDesc(RegionSide));

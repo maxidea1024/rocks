@@ -424,17 +424,18 @@ Result<GraphTexture> RenderGraph::CreateTexture(const graphics::TextureDesc& des
 
     // GPU가 채우는 그래프 텍스처(렌더 타깃·깊이·Storage)는 번호표 안의 비압축 형식이어야 한다(블록
     // 압축 형식은 렌더 타깃·UAV가 될 수 없다, PixelFormatInfo). Sampled 그래프 텍스처는 내용을
-    // 업로드로만 받으므로(UploadTexture) 압축 형식도 된다. 장치가 그 형식·차원·표본 수를
-    // 지원하는지는 풀 할당 때 장치 생성이 판단한다(Unsupported).
+    // 업로드로만 받고(UploadTexture) CopyDestination은 복사로만 받으므로 압축 형식도 된다. 장치가
+    // 그 형식·차원·표본 수를 지원하는지는 풀 할당 때 장치 생성이 판단한다(Unsupported).
     const graphics::PixelFormatInfo& format = graphics::GetPixelFormatInfo(desc.format);
     const bool sampled = desc.usage == graphics::TextureUsage::Sampled;
+    const bool copied = desc.usage == graphics::TextureUsage::CopyDestination;
     // 차원·mip·표본 수 모양은 장치 규칙(ValidateTextureDesc)과 같다(RG1 남은 것 A부: 2D 밖 렌더
     // 타깃·mip 사슬·깊이·Storage·MSAA).
     const bool shaped = graphics::ValidateTextureDesc(desc).IsOk();
     if (desc.width == 0 || desc.height == 0 || desc.mipLevels == 0 ||
         desc.mipLevels > MaxGraphTextureMips || !shaped ||
         !graphics::IsValidPixelFormat(desc.format) ||
-        (!sampled && format.compression != graphics::PixelCompression::None) ||
+        (!sampled && !copied && format.compression != graphics::PixelCompression::None) ||
         // 업로드 자리(초기 데이터 byte)가 uint64·usize를 넘치는 Sampled desc는 받지 않는다.
         (sampled && (graphics::TextureDataBytes(desc) == 0 ||
                      graphics::TextureDataBytes(desc) > NumericLimits<usize>::Max())) ||
@@ -442,8 +443,8 @@ Result<GraphTexture> RenderGraph::CreateTexture(const graphics::TextureDesc& des
         return Result<GraphTexture>::Failure(RecordGraphError(
             state, ErrorCode::InvalidArgument, true,
             "texture '{}' has an invalid description (graph textures are uncompressed render "
-            "targets, depth stencils or storage textures, or uploaded sampled textures, format "
-            "{})",
+            "targets, depth stencils or storage textures, or textures filled by uploads or "
+            "copies, format {})",
             name != nullptr ? name : "", graphics::PixelFormatName(desc.format)));
     }
 
@@ -1137,6 +1138,17 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
             return rollback(RecordGraphError(
                 state, ErrorCode::InvalidArgument, true,
                 "pass '{}' writes sampled graph texture '{}'; its content comes from uploads only",
+                passName, resource.name));
+        }
+
+        // 복사로 채우는 그래프 텍스처에 쓰는 접근은 복사뿐이다(장치 용도에 다른 쓰기가 없다).
+        if (resource.kind == GraphResourceKind::Texture && !resource.imported &&
+            resource.textureDesc.usage == graphics::TextureUsage::CopyDestination &&
+            graphics::IsWritableAccess(access.access) &&
+            access.access != ResourceAccess::CopyDestination) {
+            return rollback(RecordGraphError(
+                state, ErrorCode::InvalidArgument, true,
+                "pass '{}' writes copy destination graph texture '{}'; only copy passes fill it",
                 passName, resource.name));
         }
 
