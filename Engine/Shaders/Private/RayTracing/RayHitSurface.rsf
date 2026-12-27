@@ -8,6 +8,8 @@
 // 그리기와 같다.
 //
 // 데칼의 기록(RayDecals.rsh)이 있으면 머티리얼을 평가한 바로 뒤에 래스터의 base pass처럼 섞는다(10.15.1절).
+//
+// 여러 겹 머티리얼은 씨가 있으면 closure 하나를 확률로 고르고(12.4절), 없으면 모든 closure를 섞은 표면 하나를 낸다.
 #define MATERIAL_PASS_LAYERED_SURFACE 1
 #define MESH_PASS_RAY_DECALS 1
 #include "/Engine/Private/RayTracing/RayMaterialCommon.rsh"
@@ -20,8 +22,13 @@
 #include "/Engine/Private/Layered/LayeredClosurePlacement.rsh"
 #include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
 #include "/Engine/Private/Layered/LayeredDecals.rsh"
+#else
+#define ROCKS_LAYERED_SURFACE_WORDS 4
+#include "/Engine/Private/Layered/LayeredSurfaceFromAttributes.rsh"
 #endif
+#include "/Engine/Private/Math/IntegerHash.rsh"
 #include "/Engine/Private/RayTracing/RayMaterialTransparency.rsh"
+#include "/Engine/Private/RayTracing/RaySurfaceDetail.rsh"
 
 // 광선 번호마다의 표면이다.
 RWByteAddressBuffer raySurfacesOutput;
@@ -83,9 +90,84 @@ MaterialInputs RayHitInputs(VertexInputVaryings varyings, uint corner, RayHitRec
     return inputs;
 }
 
+// 표면을 평가하면서 RaySurface와 함께 내는 것이다.
+struct RayHitLook {
+    RayMaterialTransparency transparency;
+    RaySurfaceDetail detail;
+};
+
 #if defined(MATERIAL_LAYERED_CLOSURES)
-// closure의 무게 합이다. 무게는 광선 방향에서 본 것이다.
-RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
+// closure를 고를 때 되비추는 색의 어림에 더하는 값이다. 어림이 0인 closure도 고를 수 있다.
+static const float LayeredChoiceFloor = 0.02;
+
+bool LayeredClosureWraps(SurfaceAttributes model) {
+    return model.shadingModel == ShadingModelSubsurface || model.shadingModel == ShadingModelTwoSidedFoliage;
+}
+
+// closure가 시선 쪽으로 되비추는 빛의 어림이다.
+float EstimateLayeredClosure(LayeredSlab slab, float NoV) {
+    const SurfaceAttributes model = LayeredClosureModel(slab);
+    const float f90 = saturate(EnvironmentBrdfF90Scale * slab.f0.g);
+    float3 reflected = slab.diffuseAlbedo + EnvironmentBrdfApproxSpecular(slab.f0, f90, NoV, slab.roughness) *
+                                                LayeredGlintMean(slab);
+    reflected += HasLayeredState(slab.state, LayeredStateFuzz) ? slab.fuzzColor * slab.fuzzAmount : 0.0;
+    reflected += LayeredClosureWraps(model) ? model.subsurfaceColor : 0.0;
+    return Luminance(slab.weight) * (Luminance(reflected) + LayeredChoiceFloor);
+}
+
+// 광선 번호와 씨에서 만든 [0, 1) 난수다.
+float LayeredChoiceRandom(uint slot, uint seed) {
+    return float(HashMix32(HashCombine(slot, seed)) >> 8u) / 16777216.0;
+}
+
+// 어림에 비례하는 확률로 closure 하나를 골라 surface를 그 closure의 것으로 바꾼다. 무게는 확률로 나눈 것이다.
+RaySurfaceDetail ChooseLayeredClosure(PlacedLayeredClosures placed, float3 cameraVector, float random,
+                                      inout RaySurface surface) {
+    LayeredSlab chosen = placed.slabs[0];
+    float3 normal = placed.bases.normals[LayeredClosureBasis(0u)];
+    float3 tangent = placed.bases.tangents[LayeredClosureBasis(0u)];
+    float estimate = 0.0;
+    float total = 0.0;
+    [unroll]
+    for (uint index = 0u; index < MATERIAL_LAYERED_CLOSURES; ++index) {
+        const float3 slabNormal = placed.bases.normals[LayeredClosureBasis(index)];
+        const float own = EstimateLayeredClosure(placed.slabs[index], saturate(dot(slabNormal, cameraVector)));
+        if (own > 0.0) {
+            total += own;
+            const float share = own / total;
+            if (random < share) {
+                chosen = placed.slabs[index];
+                normal = slabNormal;
+                tangent = placed.bases.tangents[LayeredClosureBasis(index)];
+                estimate = own;
+                random /= share;
+            } else {
+                random = (random - share) / (1.0 - share);
+            }
+        }
+    }
+
+    const SurfaceAttributes model = LayeredClosureModel(chosen);
+    const bool wraps = LayeredClosureWraps(model);
+    surface.shadingModel = model.shadingModel;
+    surface.diffuse = chosen.diffuseAlbedo;
+    surface.f0 = chosen.f0;
+    surface.roughness = saturate(chosen.roughness);
+    surface.normal = normal;
+    surface.subsurface = wraps ? model.subsurfaceColor : float3(0.0, 0.0, 0.0);
+    surface.opacity = wraps ? model.opacity : 1.0;
+    RaySurfaceDetail detail = DefaultRaySurfaceDetail(normal);
+    detail.slab = chosen;
+    detail.slab.weight = estimate > 0.0 ? chosen.weight * (total / estimate) : float3(0.0, 0.0, 0.0);
+    detail.tangent = tangent;
+#if CLEAR_COAT_BOTTOM_NORMAL
+    detail.secondNormal = DecodeClearCoatBottomNormal(chosen.clearCoatBottomNormal, normal);
+#endif
+    return detail;
+}
+
+// closure의 무게 합이다. 무게는 광선 방향에서 본 것이다. 씨가 있으면 자체발광만 합치고 나머지는 고른 closure의 것이다.
+RayHitLook EvaluateRayHitMaterial(MaterialInputs inputs, uint slot, uint seed, inout RaySurface surface) {
     LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
     closures.ambientOcclusion = 1.0;
     EvaluateMaterialLayeredClosures(inputs, closures);
@@ -115,7 +197,7 @@ RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RayS
             surface.diffuse += slab.weight * slab.fuzzColor * slab.fuzzAmount;
         }
 
-        if (model.shadingModel == ShadingModelSubsurface || model.shadingModel == ShadingModelTwoSidedFoliage) {
+        if (LayeredClosureWraps(model)) {
             surface.subsurface += slab.weight * model.subsurfaceColor;
             surface.shadingModel = model.shadingModel;
             surface.opacity = model.opacity;
@@ -128,18 +210,68 @@ RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RayS
 
     surface.roughness = total > 0.0 ? roughness / total : 1.0;
     surface.normal = dot(normal, normal) > 1.0e-8 ? normalize(normal) : inputs.pixelNormal;
+    RayHitLook look;
+    look.transparency = OpaqueRayMaterial();
+    look.detail = DefaultRaySurfaceDetail(surface.normal);
+    if (seed != 0u) {
+        look.detail =
+            ChooseLayeredClosure(placed, inputs.cameraVector, LayeredChoiceRandom(slot, seed), surface);
+    }
+
 #if RAY_MATERIAL_TRANSLUCENT
-    return LayeredRayMaterialTransparency(inputs, placed.root);
-#else
-    return OpaqueRayMaterial();
+    look.transparency = LayeredRayMaterialTransparency(inputs, placed.root, look.detail.slab);
 #endif
+    return look;
 }
 #else
-RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
+// 두 법선이 거의 반대면 가운데 방향이 없으므로 first다.
+float3 MixRayHitNormals(float3 first, float3 second, float amount) {
+    const float3 mixed = lerp(first, second, amount);
+    return dot(mixed, mixed) > 1.0e-8 ? normalize(mixed) : first;
+}
+
+// 표면 하나인 머티리얼의 세부다(12.2절의 표). Cloth, Eye, Hair는 slab의 칸을 빌려 쓴다.
+RaySurfaceDetail RayHitDetailOf(SurfaceAttributes attributes, float3 normal) {
+    RaySurfaceDetail detail = DefaultRaySurfaceDetail(normal);
+    if (attributes.shadingModel == ShadingModelCloth) {
+        detail.slab.hazeWeight = attributes.customData0;
+        detail.slab.fuzzColor = attributes.subsurfaceColor;
+    } else if (attributes.shadingModel == ShadingModelEye) {
+        detail.slab.hazeWeight = attributes.customData0;
+#if IRIS_NORMAL
+        detail.tangent = DecodeIrisNormalDelta(attributes.irisPlaneNormalCode, normal);
+        detail.secondNormal = DecodeIrisNormalDelta(attributes.irisCausticCode, normal);
+#else
+        detail.tangent = DecodeOctahedral(attributes.irisPlaneNormalCode * 2.0 - 1.0);
+        detail.secondNormal =
+            MixRayHitNormals(detail.tangent, -normal, attributes.customData0 * attributes.customData1);
+#endif
+        detail.slab.state = WithLayeredScatterKind(detail.slab.state, LayeredScatterProfile);
+        detail.slab.scatterProfile = uint(saturate(attributes.subsurfaceProfile) * 255.0 + 0.5);
+        detail.slab.scatterRadius = 1.0;
+    } else if (attributes.shadingModel == ShadingModelHair) {
+        detail.slab.hazeRoughness = attributes.metallic;
+        detail.slab.fuzzColor = attributes.baseColor;
+        detail.slab.fuzzAmount = attributes.specular;
+    } else {
+        detail.slab = LayeredSlabFromSurface(attributes, normal);
+#if CLEAR_COAT_BOTTOM_NORMAL
+        detail.secondNormal = DecodeClearCoatBottomNormal(detail.slab.clearCoatBottomNormal, normal);
+#endif
+    }
+
+    return detail;
+}
+
+RayHitLook EvaluateRayHitMaterial(MaterialInputs inputs, uint slot, uint seed, inout RaySurface surface) {
     SurfaceAttributes attributes = EvaluateMaterialSurface(inputs);
     ApplyDBufferData(RayHitDecals, inputs.pixelNormal, attributes.subsurfaceColor, attributes.roughness,
                      attributes.baseColor, attributes.metallic, attributes.specular);
     attributes = ApplyShadingModelSurfaceRules(attributes);
+#if CLEAR_COAT_BOTTOM_NORMAL
+    attributes.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
+#endif
+    EvaluateMaterialEyeCodes(inputs, attributes);
     const ShadingParameters shading = MakeShadingParameters(attributes);
     const bool transmits = attributes.shadingModel == ShadingModelSubsurface ||
                            attributes.shadingModel == ShadingModelTwoSidedFoliage ||
@@ -152,11 +284,14 @@ RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RayS
     surface.emissive = max(attributes.emissive, float3(0.0, 0.0, 0.0));
     surface.opacity = transmits ? saturate(attributes.opacity) : 1.0;
     surface.normal = inputs.pixelNormal;
-    return EvaluateRayMaterialTransparency(inputs, attributes);
+    RayHitLook look;
+    look.transparency = EvaluateRayMaterialTransparency(inputs, attributes);
+    look.detail = RayHitDetailOf(attributes, inputs.pixelNormal);
+    return look;
 }
 #endif
 
-RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot, out RaySurfaceTransparency behind) {
+RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot, uint seed, out RayHitLook look) {
 #if VERTEX_INPUT_TERRAIN
     RayTerrainLodBias = LoadRayMeshTerrainLodBias();
 #endif
@@ -185,11 +320,10 @@ RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot, out RaySurf
     RaySurface surface = (RaySurface)0;
     surface.found = true;
     surface.opacity = 1.0;
-    const RayMaterialTransparency look = EvaluateRayHitMaterial(inputs, surface);
-    behind = look.behind;
+    look = EvaluateRayHitMaterial(inputs, slot, seed, surface);
     surface.normal = all(MaterialIsFinite(surface.normal)) ? surface.normal : geometryNormal;
     surface.geometryNormal = geometryNormal;
-    surface.emissive *= preExposure * look.emission;
+    surface.emissive *= preExposure * look.transparency.emission;
     return surface;
 }
 
@@ -216,14 +350,15 @@ void RayHitSurfaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Group
 
     const uint slot =
         rayHitLists.Load((source.w + RayHitListHeaderCells) * RayHitBinBytes + (range.y + number) * 4u);
-    // (투과를 적을 첫 byte, 데칼 기록의 첫 byte)다.
-    const uint2 firstBytes = rayHitLists.Load2(source.w * RayHitBinBytes + 4u);
-    const float3 decalEmissive = TakeRayHitDecals(firstBytes.y, slot);
-    RaySurfaceTransparency behind;
-    RaySurface surface = EvaluateRayHit(source, LoadRayHitRecord(rayHits, slot), slot, behind);
+    // (투과와 세부를 적을 첫 byte, 데칼 기록의 첫 byte, closure를 고르는 씨)다.
+    const uint3 header = rayHitLists.Load3(source.w * RayHitBinBytes + 4u);
+    const float3 decalEmissive = TakeRayHitDecals(header.y, slot);
+    RayHitLook look;
+    RaySurface surface = EvaluateRayHit(source, LoadRayHitRecord(rayHits, slot), slot, header.z, look);
     surface.emissive += decalEmissive;
     StoreRaySurface(raySurfacesOutput, slot, surface);
-    if (firstBytes.x != 0u) {
-        StoreRaySurfaceTransparency(raySurfacesOutput, firstBytes.x, slot, behind);
+    if (header.x != 0u) {
+        StoreRaySurfaceTransparency(raySurfacesOutput, header.x, slot, look.transparency.behind);
+        StoreRaySurfaceDetail(raySurfacesOutput, header.x, slot, look.detail);
     }
 }

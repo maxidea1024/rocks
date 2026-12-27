@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
@@ -48,8 +49,7 @@ TraceScopeName PathTracingStatsReducePassName("Renderer.PathTracingStatsReduce")
 TraceScopeName PathTracingCompositePassName("Renderer.PathTracingComposite");
 
 // 광선마다 가장 큰 칸이 표면이다. 띠의 줄 수를 그것으로 정한다.
-constexpr uint32 PathTracingRayBytes =
-    RaySurfaceBytes + RaySurfaceTransparencyBytes + RayDecalRecordBytes;
+constexpr uint32 PathTracingRayBytes = RaySurfaceBytes + RaySurfacePathBytes + RayDecalRecordBytes;
 // 경로와 그 매질이다.
 constexpr uint32 PathTracingPathBytes = RayPathBytes + PathTracingMediumBytes;
 static_assert(RayHitRecordBytes <= PathTracingRayBytes && RayHitPlaceBytes <= PathTracingRayBytes &&
@@ -171,6 +171,8 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     lights.rectLightAtlas.texture = lighting.rectLightAtlas;
     lights.rectLightAtlas.sampler = SamplerOverride::Of(RectLightAtlasSampler());
     lights.preintegratedGf.texture = lighting.preintegratedGf;
+    lights.subsurfaceProfileAtlas.texture = lighting.subsurfaceProfileAtlas;
+    lights.specularProfileAtlas.texture = lighting.specularProfileAtlas;
     CloudShadowMapResources& clouds = parameters->cloudShadowMaps;
     clouds.map0.texture = lighting.cloudShadowMaps[0];
     clouds.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
@@ -230,18 +232,19 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
 }
 
 // 광선 rays개의 히트(base.rayHits)에서 표면을 구해 묶은 자원이다. 나머지는 base와 같다. 자리와
-// 경로가 없는 base(카메라의 매질)의 표면에는 데칼이 없다.
+// 경로가 없는 base(카메라의 매질)의 표면에는 데칼이 없다. seed는 PathTracingClosureSeed다.
 Result<const PathTracingParameters*> WithPathTracingSurfaces(const SceneGpuFrame& frame,
                                                              const PathTracingInputs& inputs,
                                                              const PathTracingParameters& base,
-                                                             uint32 rays) noexcept {
+                                                             uint32 rays, uint32 seed) noexcept {
     using Out = Result<const PathTracingParameters*>;
     // 경로의 거칠기는 1까지다. 상한이 1이면 언제나 데칼을 본다.
     const float cutoff = inputs.settings.decalRoughnessCutoff;
     RayHitSurfaceRequest request;
     request.hits = base.rayHits.view;
     request.rayCount = rays;
-    request.content = RaySurfaceContent::Transparency;
+    request.content = RaySurfaceContent::Path;
+    request.closureSeed = seed;
     request.places = base.rayHitPlaces.view;
     request.paths = base.rayPaths.view;
     request.decalRoughnessCutoff = cutoff < 1.0f ? cutoff : 2.0f;
@@ -299,7 +302,8 @@ Result<GraphBuffer> AddPathTracingStartMedium(const SceneGpuFrame& frame,
             return Out::Failure(added.Error());
         }
 
-        auto surfaces = WithPathTracingSurfaces(frame, inputs, *shared, 1);
+        auto surfaces =
+            WithPathTracingSurfaces(frame, inputs, *shared, 1, PathTracingClosureSeed(0, layer, 0));
         if (!surfaces) {
             return Out::Failure(surfaces.Error());
         }
@@ -473,7 +477,8 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
             return added;
         }
 
-        auto surfaces = WithPathTracingSurfaces(frame, inputs, shared, rays);
+        auto surfaces = WithPathTracingSurfaces(
+            frame, inputs, shared, rays, PathTracingClosureSeed(inputs.sample, trace, firstRow));
         if (!surfaces) {
             return Result<void>::Failure(surfaces.Error());
         }
@@ -719,6 +724,11 @@ uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferBytes) noexcept {
     const uint64 rays =
         math::Min(bufferBytes / PathTracingRayBytes, uint64{NumericLimits<uint32>::Max()});
     return static_cast<uint32>(math::Min(rays / width, static_cast<uint64>(renderSize.y)));
+}
+
+uint32 PathTracingClosureSeed(uint32 sample, uint32 trace, uint32 firstRow) noexcept {
+    const uint64 mixed = HashCombine(HashCombine(sample, trace), firstRow);
+    return static_cast<uint32>(MixHash(mixed)) | 1u;
 }
 
 Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,

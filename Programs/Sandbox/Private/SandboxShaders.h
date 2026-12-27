@@ -262,6 +262,15 @@ inline constexpr ShaderTypeDesc LayeredScatterProbe =
 inline constexpr ShaderTypeDesc PathTracingGlassProbe = EngineShaderComputeProbeType(
     "EngineShaderPathTracingGlassProbe", "PathTracingGlassProbe",
     "/Plugin/EngineShaderTests/PathTracing/PathTracingGlassProbes.rsf");
+// 경로 추적이 셰이딩 모델마다 방향을 고르는 분포다(Docs/Design/RayScene 12.8절). 경로 추적이 도는
+// 형식만 컴파일한다.
+inline constexpr ShaderTypeDesc PathTracingModelProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingModelProbe", "PathTracingModelProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingModelProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
 inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
     "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
     "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");

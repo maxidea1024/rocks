@@ -3,7 +3,7 @@
 // 따른다.
 //
 // include하기 전에 RayTracing/RayMaterialCommon.rsh와 Shading/SurfaceShading.rsh를 include해야 한다. 여러 겹 머티리얼은
-// Layered/LayeredClosurePlacement.rsh도 include하고 LayeredRayMaterialTransparency를 쓴다.
+// Layered/LayeredClosurePlacement.rsh도 include하고, 고른 closure 하나로 LayeredRayMaterialTransparency를 쓴다(12.4절).
 //
 // 사용 예:
 //   const RayMaterialTransparency look = EvaluateRayMaterialTransparency(inputs, attributes);
@@ -20,6 +20,8 @@
 static const float RayWaterPhaseLimit = 0.99;
 // AbsorptionMedium의 투과색을 재는 두께(cm)다.
 static const float RayAbsorptionDepth = 100.0;
+// 이보다 짧은 평균 자유 경로(cm)는 여기서 멈춘다.
+static const float RayMinimumMeanFreePath = 1.0e-4;
 
 struct RayMaterialTransparency {
     RaySurfaceTransparency behind;
@@ -36,8 +38,25 @@ RayMaterialTransparency OpaqueRayMaterial() {
 
 #if RAY_MATERIAL_TRANSLUCENT
 #if defined(MATERIAL_LAYERED_CLOSURES)
-// closure의 무게가 이미 coverage를 담고 있다. root는 표면 전체의 것이다.
-RayMaterialTransparency LayeredRayMaterialTransparency(MaterialInputs inputs, LayeredNode root) {
+// slab의 굴절률이다. 굴절률로 꺾이는 방식이 아니면 0이다.
+float LayeredRayMaterialIor(MaterialInputs inputs, LayeredSlab slab) {
+    float ior = 0.0;
+#if defined(MATERIAL_REFRACTION_DEPTH_BIAS)
+#if MATERIAL_REFRACTION_INDEX_OF_REFRACTION
+    ior = max(EvaluateMaterialRefractionInput(inputs).x, 0.0);
+#elif MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0
+    SurfaceAttributes metal = DefaultSurfaceAttributes();
+    metal.baseColor = slab.f0;
+    metal.metallic = 1.0;
+    ior = DistortionIorFromF0(metal);
+#endif
+#endif
+    return ior;
+}
+
+// closure의 무게가 이미 coverage를 담고 있다. root는 표면 전체의 것이고 slab은 광선이 고른 closure다. 굴절률로 꺾이고 평균
+// 자유 경로가 있는 slab은 속이 찬 유리다. 경로가 1 cm보다 짧은 만큼 유리가 아니라 보통 표면으로 되비춘다.
+RayMaterialTransparency LayeredRayMaterialTransparency(MaterialInputs inputs, LayeredNode root, LayeredSlab slab) {
     RayMaterialTransparency result = OpaqueRayMaterial();
 #if MATERIAL_BLEND_ADDITIVE
     result.behind.color = float3(1.0, 1.0, 1.0);
@@ -48,6 +67,16 @@ RayMaterialTransparency LayeredRayMaterialTransparency(MaterialInputs inputs, La
 #if MATERIAL_BLEND_MODULATE
     result.behind.coverage = 0.0;
     result.emission = 0.0;
+#else
+    const float ior = LayeredRayMaterialIor(inputs, slab);
+    const float longest = max(slab.meanFreePath.x, max(slab.meanFreePath.y, slab.meanFreePath.z));
+    if (ior > 0.0 && longest > 0.0) {
+        result.behind.kind = RaySurfaceKindSolid;
+        result.behind.color = 1.0 / max(slab.meanFreePath, RayMinimumMeanFreePath);
+        result.behind.coverage = 1.0 - saturate(longest);
+        result.behind.ior = ior;
+        result.behind.detail = 1.0 - saturate(root.coverage);
+    }
 #endif
 #endif
     return result;

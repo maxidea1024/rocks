@@ -9,6 +9,7 @@
 #include "MaterialScenePathDenoiser.h"
 #include "MaterialScenePathLens.h"
 #include "MaterialScenePathMedium.h"
+#include "MaterialScenePathModels.h"
 #include "MaterialScenePathParts.h"
 #include "MaterialScenePathSky.h"
 #include "MaterialScenePathTracingReference.h"
@@ -312,8 +313,13 @@ bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
 
 } // namespace
 
-uint32 PathTracingSceneFrames() noexcept {
-    return PathSceneWarmupFrames + PathSceneSamples + PathSceneIdleFrames + 1;
+bool PathTracingSceneIsLayered(PathTracingSceneContent content) noexcept {
+    return content == PathTracingSceneContent::LayeredModels;
+}
+
+uint32 PathTracingSceneFrames(PathTracingSceneContent content) noexcept {
+    return PathSceneWarmupFrames + PathSceneSamples + PathSceneIdleFrames + 1 +
+           (PathSceneShowsModels(content) ? 1u : 0u);
 }
 
 PathTracingSceneStep PathTracingSceneStepOf(uint32 frame) noexcept {
@@ -330,6 +336,9 @@ PathTracingSceneStep PathTracingSceneStepOf(uint32 frame) noexcept {
         step.image = PathTracingSceneImage::Finished;
     } else if (frame == LastSample + PathSceneIdleFrames + 1) {
         step.image = PathTracingSceneImage::Restarted;
+        step.cut = true;
+    } else if (frame == LastSample + PathSceneIdleFrames + 2) {
+        step.image = PathTracingSceneImage::Raster;
         step.cut = true;
     }
 
@@ -382,6 +391,10 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "a denoiser that shows the albedo guide";
     case PathTracingSceneContent::DenoisedNormal:
         return "a denoiser that shows the normal guide";
+    case PathTracingSceneContent::Models:
+        return "shading models";
+    case PathTracingSceneContent::LayeredModels:
+        return "layered surfaces";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -416,6 +429,8 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::InsideGlass:
     case PathTracingSceneContent::Decals:
     case PathTracingSceneContent::Lens:
+    case PathTracingSceneContent::Models:
+    case PathTracingSceneContent::LayeredModels:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -464,6 +479,8 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::DenoisedNormal:
     case PathTracingSceneContent::ColoredShadows:
     case PathTracingSceneContent::Decals:
+    case PathTracingSceneContent::Models:
+    case PathTracingSceneContent::LayeredModels:
         return 1;
     case PathTracingSceneContent::Furnace:
     case PathTracingSceneContent::Layers:
@@ -486,6 +503,10 @@ render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
     render::RenderLightDesc desc = radia_test::RadiaSceneSun();
     if (IsRoom(content)) {
         return desc;
+    }
+
+    if (PathSceneShowsModels(content)) {
+        return PathModelLight();
     }
 
     desc.kind = static_cast<render::RenderLightKind>(math::Min(light, 3u));
@@ -530,7 +551,11 @@ render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
 render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
                                           const PathTracingSceneStep& step) noexcept {
     render::ViewDesc view = radia_test::MakeRadiaSceneView(PathTracingSceneSize);
-    view.renderMode = render::RenderMode::PathTracing;
+    if (step.image != PathTracingSceneImage::Raster) {
+        view.renderMode = render::RenderMode::PathTracing;
+    }
+
+    view.post.reflectionMethod = render::ReflectionMethod::None;
     // 경로 추적은 렌더 경로를 가리지 않는다.
     view.renderPath =
         IsRoom(content) ? render::RenderPath::Deferred : render::RenderPath::ForwardPlus;
@@ -570,8 +595,9 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
                            PathTracingSceneCheckFn check) noexcept {
     const usize bytes = PixelCount() * 8;
     bool complete = true;
-    for (const Array<uint8>& image : run.images) {
-        complete = complete && image.Size() == bytes;
+    const usize images = PathTracingSceneImages - (PathSceneShowsModels(content) ? 0 : 1);
+    for (usize image = 0; image < images; ++image) {
+        complete = complete && run.images[image].Size() == bytes;
     }
 
     printf("    scene PA, %s\n", PathTracingSceneName(content));
@@ -611,6 +637,10 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
     case PathTracingSceneContent::DenoisedAlbedo:
     case PathTracingSceneContent::DenoisedNormal:
         CheckPathDenoised(content, run, check);
+        break;
+    case PathTracingSceneContent::Models:
+    case PathTracingSceneContent::LayeredModels:
+        CheckPathModels(content, run, check);
         break;
     case PathTracingSceneContent::AdaptiveStopped:
         break;

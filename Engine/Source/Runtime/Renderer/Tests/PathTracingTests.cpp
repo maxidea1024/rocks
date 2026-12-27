@@ -403,7 +403,6 @@ TEST(PathTracing_ViewDropsScreenSpaceLighting) {
     CHECK(!render::PathTracingViewOf(view, system).post.pathTracing.referenceDepthOfField);
 }
 
-// 광선마다의 기록이 버퍼에 담기는 만큼씩 줄을 나눈다.
 TEST(PathTracing_StatsStopAtTheShortSide) {
     CHECK(render::PathTracingStatsMips(IntVec2(1920, 1080)) == render::PathTracingMaxStatsMips);
     CHECK(render::PathTracingStatsMips(IntVec2(16, 400)) == 5);
@@ -412,10 +411,25 @@ TEST(PathTracing_StatsStopAtTheShortSide) {
     CHECK(render::PathTracingStatsMips(IntVec2(1, 64)) == 1);
 }
 
+// 씨가 0이면 closure를 고르지 않으므로 0이 나오면 안 된다.
+TEST(PathTracing_ClosureSeedsDifferAndAreNeverZero) {
+    const uint32 seed = render::PathTracingClosureSeed(3, 2, 64);
+    CHECK(seed == render::PathTracingClosureSeed(3, 2, 64));
+    CHECK(seed != render::PathTracingClosureSeed(4, 2, 64));
+    CHECK(seed != render::PathTracingClosureSeed(3, 1, 64));
+    CHECK(seed != render::PathTracingClosureSeed(2, 3, 64));
+    CHECK(seed != render::PathTracingClosureSeed(3, 2, 0));
+    for (uint32 sample = 0; sample < 256; ++sample) {
+        CHECK(render::PathTracingClosureSeed(sample, 0, 0) != 0);
+    }
+}
+
+// 광선마다의 기록이 버퍼에 담기는 만큼씩 줄을 나눈다.
 TEST(PathTracing_BandsFitTheBufferLimit) {
     const IntVec2 size(100, 50);
-    // 표면과 그 투과다.
-    constexpr uint64 Row = 100ull * (render::RaySurfaceBytes + render::RaySurfaceTransparencyBytes);
+    // 표면, 그 투과와 세부, 데칼 기록이다.
+    constexpr uint64 Row = 100ull * (render::RaySurfaceBytes + render::RaySurfacePathBytes +
+                                     render::RayDecalRecordBytes);
     CHECK(render::PathTracingBandRows(size, Row * 50) == 50);
     CHECK(render::PathTracingBandRows(size, Row * 1000) == 50);
     CHECK(render::PathTracingBandRows(size, Row * 50 - 1) == 49);

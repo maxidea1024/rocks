@@ -84,8 +84,11 @@ ROCKS_RAY_SCENE_CONSTANT RaySurfaceBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceFound = 2147483648u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelShift = 16u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelMask = 15u;
-// 경로 추적이 표면의 뒤에 붙여 받는 것이다(RayTracing/RaySurfaceTransparency.rsh, 10.13.2절).
+// 경로 추적이 모든 표면의 뒤에 광선마다 붙여 받는 것이다: 투과(RayTracing/RaySurfaceTransparency.rsh, 10.13.2절)와 그 뒤의
+// 모델의 세부(RayTracing/RaySurfaceDetail.rsh, 12.2절).
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceTransparencyBytes = 16u;
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceDetailBytes = 64u;
+ROCKS_RAY_SCENE_CONSTANT RaySurfacePathBytes = 80u;
 // 표면이 빛을 지나게 하는 방식이다(10.14.1절): 곧은 투과, 속이 찬 유리, 얇은 유리, 물.
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceKindStraight = 0u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceKindSolid = 1u;
@@ -135,7 +138,8 @@ ROCKS_RAY_SCENE_CONSTANT RayHitShadowsNone = 0u;
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsCenter = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsArea = 2u;
 // 묶음 목록의 칸(수, 시작)과 간접 dispatch 인자의 byte다. 묶음들의 칸 뒤에 RayHitListHeaderCells칸이 있고 그 뒤가 목록이다. 그
-// 칸들은 (목록에서 쓴 자리의 수, 표면의 투과를 적을 첫 byte), (데칼 기록의 첫 byte, 0)이다. 첫 byte가 0이면 그것이 없다.
+// 칸들은 (목록에서 쓴 자리의 수, 표면의 투과와 세부를 적을 첫 byte), (데칼 기록의 첫 byte, closure 하나를 고르는 난수의
+// 씨)다. 첫 byte가 0이면 그것이 없고, 씨가 0이면 closure를 고르지 않고 모두 섞는다(12.4절).
 ROCKS_RAY_SCENE_CONSTANT RayHitBinBytes = 8u;
 ROCKS_RAY_SCENE_CONSTANT RayHitListHeaderCells = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayHitArgumentBytes = 12u;
@@ -278,6 +282,8 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingSkyGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingStatsGroupSide = 8u;
 
 ROCKS_SHADER_STATIC_ASSERT(RayInstanceRowMask == (1u << 24u) - 1u, "the instance id has 24 bits");
+ROCKS_SHADER_STATIC_ASSERT(RaySurfacePathBytes == RaySurfaceTransparencyBytes + RaySurfaceDetailBytes,
+                           "a path traced surface holds its transparency and then its detail");
 ROCKS_SHADER_STATIC_ASSERT(RayHitPlaceLit == 1u << (2u * RayHitPlaceNormalBits),
                            "the flags of a hit place fill the bits above its normal");
 ROCKS_SHADER_STATIC_ASSERT((RayPathScatterMask << RayPathScatterShift) < (1u << RayPathBounceShift),

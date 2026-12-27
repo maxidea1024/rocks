@@ -15399,6 +15399,26 @@ render::RenderMaterialId PathTranslucencyMaterialId(PathTranslucencyMaterial mat
         return MaterialIdOf(TestMaterial::PathWater);
     case PathTranslucencyMaterial::Mirror:
         return MaterialIdOf(TestMaterial::SsrMirror);
+    case PathTranslucencyMaterial::ClearCoat:
+        return MaterialIdOf(TestMaterial::ClearCoat);
+    case PathTranslucencyMaterial::Cloth:
+        return MaterialIdOf(TestMaterial::Cloth);
+    case PathTranslucencyMaterial::TwoSidedFoliage:
+        return MaterialIdOf(TestMaterial::TwoSidedFoliage);
+    case PathTranslucencyMaterial::Hair:
+        return MaterialIdOf(TestMaterial::Hair);
+    case PathTranslucencyMaterial::HairRough:
+        return MaterialIdOf(TestMaterial::HairRough);
+    case PathTranslucencyMaterial::LayerA:
+        return MaterialIdOf(TestMaterial::LayerA);
+    case PathTranslucencyMaterial::LayerB:
+        return MaterialIdOf(TestMaterial::LayerB);
+    case PathTranslucencyMaterial::LayerMix:
+        return MaterialIdOf(TestMaterial::LayerMix);
+    case PathTranslucencyMaterial::LayerCoat:
+        return MaterialIdOf(TestMaterial::LayerCoat);
+    case PathTranslucencyMaterial::LayerSpecularProfile:
+        return MaterialIdOf(TestMaterial::LayerSpecularProfile);
     }
 
     return MaterialIdOf(TestMaterial::LitConstant);
@@ -15554,7 +15574,7 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
         Check(ok, "scene PA installs its denoiser");
     }
 
-    for (uint32 index = 0; ok && index < PathTracingSceneFrames(); ++index) {
+    for (uint32 index = 0; ok && index < PathTracingSceneFrames(sceneContent); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
         const PathTracingSceneStep step = PathTracingSceneStepOf(index);
         const bool reads = step.image != PathTracingSceneImage::None;
@@ -15568,6 +15588,7 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds = Span<const render::RenderInstanceAdd>(objects, objectCount);
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(lightAdds, lightCount);
@@ -15636,6 +15657,22 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
     }
 
     close();
+}
+
+// 장면 PA의 내용을 하나씩 그린다. layered는 여러 겹 표면의 설정으로 쿠킹한 콘텐츠인가다.
+void RunPathTracingScenes(bool layered, graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube,
+                          Array<render::RenderHandle>& removals) noexcept {
+    for (uint32 index = 0; index < static_cast<uint32>(PathTracingSceneContent::Count); ++index) {
+        const auto sceneContent = static_cast<PathTracingSceneContent>(index);
+        if (PathTracingSceneIsLayered(sceneContent) == layered) {
+            RunPathTracingScene(sceneContent, device, allocator, handles, engineShaders,
+                                projectShaders, slots, content, cube, removals);
+        }
+    }
 }
 
 // 장면 RH(히트의 표면 — RayScene 8.3절, MaterialSceneRayHit.h)를 그리고 대조한다. layered는 다층
@@ -32663,15 +32700,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
 
-                // 장면 PA(경로 추적 렌더 모드 — RayScene 10장): 내용마다 한 번이다.
-                for (uint32 pathContent = 0;
-                     pathContent < static_cast<uint32>(PathTracingSceneContent::Count);
-                     ++pathContent) {
-                    RunPathTracingScene(
-                        static_cast<PathTracingSceneContent>(pathContent), device, allocator,
-                        handles, *resources.Shaders(), *resources.ProjectShaders(),
-                        cooked.Host().SharedConstantSlots(), content, cube, removals);
-                }
+                // 장면 PA(경로 추적 렌더 모드 — RayScene 10장).
+                RunPathTracingScenes(false, device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube, removals);
 
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
                 // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.
@@ -33308,6 +33340,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 RunRayHitScene(device, allocator, handles, *resources.Shaders(),
                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                content, plane, true, removals);
+                // 장면 PA(여러 겹 표면의 경로 추적 — RayScene 12.8절)다.
+                RunPathTracingScenes(true, device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube, removals);
                 // 장면 TN(Toon — ToonShading TO5)이다.
                 CheckToonScenes(device, allocator, handles, *resources.Shaders(),
                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),

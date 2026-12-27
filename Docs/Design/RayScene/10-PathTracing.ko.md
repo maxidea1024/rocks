@@ -66,7 +66,7 @@ view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장
 
 ## 10.5 비추기
 
-표면의 BRDF는 Raster의 Deferred 조명과 같은 식이다: Lambert 확산과 GGX·Smith joint 근사·Schlick 반사. 셰이딩 모델은 8.4.6절의 규칙을 그대로 쓴다. `Subsurface`와 `TwoSidedFoliage`는 비쳐 나오는 색을 반대쪽의 확산으로 다룬다. 나머지는 `DefaultLit`이다(PT4에서 늘린다).
+표면의 BRDF는 Raster의 Deferred 조명과 같은 식이다: Lambert 확산과 GGX·Smith joint 근사·Schlick 반사. 셰이딩 모델은 8.4.6절의 규칙을 그대로 쓴다. `Subsurface`와 `TwoSidedFoliage`는 비쳐 나오는 색을 반대쪽의 확산으로 다룬다. 다른 모델과 여러 겹 표면은 12장이다.
 
 **직접광.** 광원 하나를 골라 그 면에서 점 하나를 고른다(next event estimation).
 
@@ -171,7 +171,7 @@ view마다 이력을 둔다: RGBA32F(radiance의 평균과 덮인 비율)와 RGB
 | PT2b | 굴절: 속이 찬 유리와 얇은 유리, 매질의 흡수, 물 |
 | PT2c | 데칼(10.15절) |
 | PT3 | 하늘을 광원처럼 고르기, 참조 피사계 심도, 적응 표본, 잡음 제거 공급자의 interface, 후처리의 나머지 항목(11장) |
-| PT4 | 셰이딩 모델: clear coat, cloth, hair, subsurface profile의 random walk, 층이 있는 표면 |
+| PT4 | 셰이딩 모델: clear coat, cloth, eye, hair, 층이 있는 표면, 표면 아래의 random walk, 에너지 보존(12장) |
 | PT5 | 볼륨: 참조 대기, 안개, 구름, 이질 볼륨 |
 
 PT2–PT5의 세부는 각 단계를 시작할 때 이 장에 절을 더해 정한다.
@@ -275,7 +275,7 @@ UE `PathTracingMaterialHitShader.usf`의 굴절, `PathTracingSubstrateSolidGlass
 - 소멸 계수는 `AbsorptionMedium` 출력의 투과색에서 구한다: −ln(색) ÷ 100 cm. 출력이 없으면 0(맑은 유리)이다. 물은 산란 + 흡수다.
 - 물의 굴절률은 F0(= 0.08 × specular)에서 구한다: 2 ÷ (1 − √F0) − 1.
 - 물의 자체발광은 그대로 더한다.
-- 여러 겹 머티리얼(LayeredSurface)의 굴절과 물은 PT4에서 층의 식과 함께 한다. 그 전에는 굴절하지 않는 투과이고, 물은 불투명한 면이다.
+- 여러 겹 머티리얼(LayeredSurface)의 유리는 12.4절이다.
 
 속이 찬 유리와 얇은 유리는 opacity의 확률로 `DefaultLit` 표면이 되고, 아니면 유리가 된다(UE의 stochastic slab). 확률과 몫이 약분되므로 무게는 그대로다. 자체발광은 고르지 않고 언제나 opacity를 곱해 더한다.
 
@@ -334,7 +334,7 @@ UE `PathTracingMaterialHitShader.usf`의 굴절, `PathTracingSubstrateSolidGlass
 
 | 이름 | 내용 | 이유 |
 | --- | --- | --- |
-| 거친 유리의 에너지 | UE는 표(`GGXEnergyLookup`)로 거친 유리가 잃는 빛을 돌려준다. Rocks는 하지 않는다 | 불투명 표면의 반사도 아직 하지 않는다. PT4에서 함께 한다 |
+| 거친 유리의 에너지 | UE는 표(`GGXEnergyLookup`)로 거친 유리가 잃는 빛을 돌려준다. Rocks는 하지 않는다 | 불투명 표면의 반사와 함께 PT4d에서 한다(12.6절) |
 | 유리의 그림자 | 면 법선, 6 bit 값의 테이블 | 10.13.5절과 같다 |
 | 매질이 겹칠 때의 산란 | UE는 산란 계수를 방금 지난 표면의 소멸 계수로 자른다. Rocks는 합친 소멸 계수로 자른다 | 겹친 매질에서 산란이 줄어들지 않는다 |
 | 굴절해 빗나간 광선 | 하늘빛의 cube를 읽는다. UE는 하늘 머티리얼의 메시도 본다 | 10.13.1절과 같다 |

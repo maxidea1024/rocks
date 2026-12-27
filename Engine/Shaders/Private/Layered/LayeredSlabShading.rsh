@@ -33,21 +33,30 @@ float3 LayeredFresnel(float3 f0, float3 f90, float VoH) {
     return f90 * fc + (1.0 - fc) * f0;
 }
 
+// 이방성 축 둘의 α다.
+float2 LayeredAxisAlpha(float roughness, float anisotropy) {
+    const float alpha = Pow2(roughness);
+    return max(float2(alpha * (1.0 + anisotropy), alpha * (1.0 - anisotropy)), LayeredMinimumAxisAlpha);
+}
+
+// 이방성 GGX의 분포다. halfVector는 축 둘과 법선의 성분으로 잰다.
+float LayeredAnisotropicDistribution(float2 alpha, float3 halfVector) {
+    const float a2 = alpha.x * alpha.y;
+    const float3 scaledHalf = float3(alpha.y * halfVector.x, alpha.x * halfVector.y, a2 * saturate(halfVector.z));
+    return InversePi * a2 * Pow2(a2 / max(dot(scaledHalf, scaledHalf), 1.0e-12));
+}
+
 // 이방성 GGX의 D·V다. 구 광원의 넓이는 넣지 않는다(UE와 같다).
 float LayeredAnisotropicGgx(float roughness, float anisotropy, float3 N, float3 tangent, float3 V, float3 L,
                             float NoL) {
     const float3 X = normalize(tangent - N * dot(N, tangent));
     const float3 Y = cross(N, X);
     const float3 H = normalize(V + L);
-    const float alpha = Pow2(roughness);
-    const float ax = max(alpha * (1.0 + anisotropy), LayeredMinimumAxisAlpha);
-    const float ay = max(alpha * (1.0 - anisotropy), LayeredMinimumAxisAlpha);
-    const float a2 = ax * ay;
-    const float3 scaledHalf = float3(ay * dot(X, H), ax * dot(Y, H), a2 * saturate(dot(N, H)));
-    const float distribution = InversePi * a2 * Pow2(a2 / max(dot(scaledHalf, scaledHalf), 1.0e-12));
+    const float2 alpha = LayeredAxisAlpha(roughness, anisotropy);
+    const float distribution = LayeredAnisotropicDistribution(alpha, float3(dot(X, H), dot(Y, H), dot(N, H)));
     const float NoV = saturate(abs(dot(N, V)) + 1.0e-5);
-    const float visibilityV = NoL * length(float3(ax * dot(X, V), ay * dot(Y, V), NoV));
-    const float visibilityL = NoV * length(float3(ax * dot(X, L), ay * dot(Y, L), NoL));
+    const float visibilityV = NoL * length(float3(alpha.x * dot(X, V), alpha.y * dot(Y, V), NoV));
+    const float visibilityL = NoV * length(float3(alpha.x * dot(X, L), alpha.y * dot(Y, L), NoL));
     return distribution * 0.5 / max(visibilityV + visibilityL, 1.0e-6);
 }
 

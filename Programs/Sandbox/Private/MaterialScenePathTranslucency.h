@@ -23,7 +23,18 @@ enum class PathTranslucencyMaterial : rocks::uint8 {
     SkyDome,
     Glass,
     Water,
-    Mirror
+    Mirror,
+    // 셰이딩 모델의 판(MaterialScenePathModels.h)이다. Layer*는 TestContentLayered에만 있다.
+    ClearCoat,
+    Cloth,
+    TwoSidedFoliage,
+    Hair,
+    HairRough,
+    LayerA,
+    LayerB,
+    LayerMix,
+    LayerCoat,
+    LayerSpecularProfile
 };
 
 struct PathTranslucencyBox {
@@ -46,7 +57,7 @@ struct PathBoxFace {
 PathBoxFace EnterPathBox(const PathTranslucencyBox& box, const rocks::Vec3d& start,
                          const rocks::Vec3d& direction, double margin) noexcept;
 
-// 반투명과 데칼, 렌즈의 내용이 아니면 비어 있다.
+// 자기 상자를 그리지 않는 내용이면 비어 있다.
 rocks::Span<const PathTranslucencyBox>
 PathTranslucencyBoxes(PathTracingSceneContent content) noexcept;
 // 한 변이 100 cm인 cube를 상자로 만드는 행렬이다.

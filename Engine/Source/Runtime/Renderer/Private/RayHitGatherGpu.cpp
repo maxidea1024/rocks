@@ -119,14 +119,13 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
     const uint64 headerBytes = (uint64{inputs.binCount} + RayHitListHeaderCells) * RayHitBinBytes;
     auto lists = CreateRawBuffer(graph, headerBytes + uint64{inputs.rayCount} * sizeof(uint32),
                                  "RayHitLists");
-    // "없음"인 표면의 투과는 채우지 않는다.
-    const bool transparency = inputs.content == RaySurfaceContent::Transparency;
+    // "없음"인 표면의 투과와 세부는 채우지 않는다.
+    const bool path = inputs.content == RaySurfaceContent::Path;
     const uint64 surfaceBytes = uint64{inputs.rayCount} * RaySurfaceBytes;
-    const uint64 behindBytes =
-        transparency ? uint64{inputs.rayCount} * RaySurfaceTransparencyBytes : 0u;
-    const uint64 decalFirstByte = inputs.decals ? surfaceBytes + behindBytes : 0u;
+    const uint64 pathBytes = path ? uint64{inputs.rayCount} * RaySurfacePathBytes : 0u;
+    const uint64 decalFirstByte = inputs.decals ? surfaceBytes + pathBytes : 0u;
     const uint64 decalBytes = inputs.decals ? uint64{inputs.rayCount} * RayDecalRecordBytes : 0u;
-    auto surfaces = CreateRawBuffer(graph, surfaceBytes + behindBytes + decalBytes, "RaySurfaces");
+    auto surfaces = CreateRawBuffer(graph, surfaceBytes + pathBytes + decalBytes, "RaySurfaces");
     auto* const parameters = graph.AllocateParameters<RayHitGatherParameters>();
     if (!lists || !surfaces || parameters == nullptr) {
         return Out::Failure(!lists      ? lists.Error()
@@ -159,9 +158,10 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
     }
 
     RayHitGatherConstants constants{};
-    constants.gatherControl = shader::ShaderUint4{
-        inputs.rayCount, inputs.binCount, transparency ? static_cast<uint32>(surfaceBytes) : 0u,
-        result.decalFirstByte};
+    constants.gatherControl =
+        shader::ShaderUint4{inputs.rayCount, inputs.binCount,
+                            path ? static_cast<uint32>(surfaceBytes) : 0u, result.decalFirstByte};
+    constants.gatherChoice.x = inputs.closureSeed;
     const engine_compute::IndirectGroups rays{inputs.groups.buffer, inputs.groups.offset};
     const auto add = [&](const PostShaderPass& pass, uint32 threads, TraceScopeName& name,
                          const engine_compute::IndirectGroups& indirect) noexcept {

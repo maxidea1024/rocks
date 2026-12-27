@@ -41,6 +41,8 @@ RayTransmissionCell MakeRayTransmissionCell(RaySurfaceTransparency behind, float
     cell.glass = 1.0 - behind.coverage;
     if (behind.kind == RaySurfaceKindSolid) {
         cell.color = exp(-behind.color * RayTransmissionDepth);
+        cell.straight = behind.detail;
+        cell.glass *= 1.0 - behind.detail;
     } else if (behind.kind == RaySurfaceKindThin) {
         cell.straight = 1.0 - behind.detail;
         cell.glass *= behind.detail;

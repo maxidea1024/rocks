@@ -12973,6 +12973,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.skyIrradiance = sky.irradiance;
             lighting.lightProfileAtlas = sky.lightProfileAtlas;
             lighting.rectLightAtlas = rectLightAtlas;
+            lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
+            lighting.specularProfileAtlas = specularProfileAtlas;
             if (auto sampled = sampledCloudShadowMaps(lighting.cloudShadowMaps); !sampled) {
                 return sampled;
             }

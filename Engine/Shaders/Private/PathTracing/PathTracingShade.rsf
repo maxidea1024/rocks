@@ -21,15 +21,21 @@
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define SPECULAR_PROFILE_ATLAS forwardLight_specularProfileAtlas
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
 #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
 #define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 #define DIRECT_LIGHTING_CLOUD_SHADOW 1
 #define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
+// 히트가 준 세부로 모든 모델을 평가한다(12.1절). 법선 둘은 늘 world 벡터로 온다.
+#define LAYERED_SLAB_SHADING 1
+#define CLEAR_COAT_BOTTOM_NORMAL 1
+#define IRIS_NORMAL 1
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #define PREINTEGRATED_GF_TABLE forwardLight_preintegratedGf
 #include "/Engine/Private/Shading/PreintegratedGf.rsh"
+#include "/Engine/Private/Layered/LayeredSlabParameters.rsh"
 
 #include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
 #include "/Engine/Private/PathTracing/PathTracingGuides.rsh"
@@ -334,13 +340,13 @@ PathHit LoadPathHit(uint slot, RayHitRecord record, RayHitPlace place, RayPath p
         view.geometryNormal = place.normal;
         view.toViewer = -record.direction;
         view.frontFace = record.frontFace;
-        const float roughness =
-            PathTracingHas(PathTracingRoughens) ? max(stored.roughness, path.roughness) : stored.roughness;
+        const RaySurfaceDetail detail = LoadRaySurfaceDetail(raySurfaces, transparencies, slot);
+        const float roughness = PathTracingHas(PathTracingRoughens) ? path.roughness : 0.0;
         // opacity의 확률로 보통 표면이 되고, 아니면 유리다. 자체발광에는 opacity를 이미 곱했다.
         const bool glass = hit.behind.kind != RaySurfaceKindStraight &&
                            PathTracingRandom(slot, PathRandomMedium).y >= hit.behind.coverage;
         hit.found = stored.found;
-        hit.surface = MakePathSurface(stored, hit.behind, view, roughness, glass);
+        hit.surface = MakePathSurface(stored, detail, hit.behind, view, roughness, glass);
         hit.emissive = place.lit ? stored.emissive * oneOverPreExposure : hit.emissive;
     }
 
@@ -365,7 +371,7 @@ float PathGuideLobeWeight(float roughness, float pathRoughness) {
 // weight는 이 자리까지 온 경로의 무게다. 매질에서 흩어진 자리는 색만 담는다.
 PathGuides PathGuidesOf(PathSurface surface, float3 weight, float pathRoughness) {
     const float glossy = PathGuideLobeWeight(surface.roughness, pathRoughness);
-    float3 albedo = surface.diffuse + surface.transmission + surface.f0 * glossy;
+    float3 albedo = surface.diffuse + surface.fuzz + surface.transmission + surface.f0 * glossy;
     if (surface.model == PathModelSolidGlass) {
         albedo = float3(1.0, 1.0, 1.0) * glossy;
     } else if (surface.model == PathModelThinGlass) {
@@ -375,7 +381,7 @@ PathGuides PathGuidesOf(PathSurface surface, float3 weight, float pathRoughness)
         albedo = float3(1.0, 1.0, 1.0);
     }
 
-    const float3 carried = weight * (surface.coverage * PathGuideWeight(pathRoughness));
+    const float3 carried = weight * surface.weight * (surface.coverage * PathGuideWeight(pathRoughness));
     PathGuides guides;
     guides.albedo = carried * albedo;
     guides.normal = surface.normal * Luminance(carried);

@@ -65,9 +65,11 @@ RayTransmissionCell EvaluateMicroTransmission(MaterialInputs inputs) {
     frame.cameraVector = inputs.cameraVector;
     frame.normalSign = 1.0;
     frame.mirror = false;
-    const RayMaterialTransparency look =
-        LayeredRayMaterialTransparency(inputs, PlaceLayeredClosures(closures, frame).root);
-    return MakeRayTransmissionCell(look.behind, 1.0, float3(0.0, 0.0, 0.0));
+    // 아래로 지나는 빛은 맨 아래 closure를 지난다.
+    const PlacedLayeredClosures placed = PlaceLayeredClosures(closures, frame);
+    const LayeredSlab bottom = placed.slabs[firstbitlow(uint(MATERIAL_LAYERED_BOTTOM_MASK))];
+    return MakeRayTransmissionCell(LayeredRayMaterialTransparency(inputs, placed.root, bottom).behind,
+                                   bottom.roughness, bottom.f0);
 #else
     const SurfaceAttributes attributes = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
     return MakeRayTransmissionCell(EvaluateRayMaterialTransparency(inputs, attributes).behind,

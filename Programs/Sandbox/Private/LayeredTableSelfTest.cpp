@@ -443,6 +443,18 @@ constexpr TableGroup PathTracingGlassGroups[] = {
     {"phase function", PathTracingGlassRecords, 1.0e-3f},
 };
 
+// 경로 추적의 셰이딩 모델이다. 값은 모두 오차라 0이다: 모델마다 고른 방향의 평균과 확률의 적분의
+// 차, 그 방향으로 구한 빛과 적분의 차. 마지막 두 줄은 세부 기록을 왕복한 뒤 형식의 정밀도를 넘는
+// 오차다.
+constexpr uint32 PathTracingModelDensityRecords = 18;
+constexpr uint32 PathTracingModelRecords = PathTracingModelDensityRecords + 2;
+constexpr float ExpectedPathTracingModels[PathTracingModelRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingModelGroups[] = {
+    {"sampling matches its density", PathTracingModelDensityRecords, 2.0e-3f},
+    {"detail record round trip", PathTracingModelRecords, 1.0e-4f},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -480,6 +492,13 @@ void CheckTable(ProbeContext& context, const ProbeTable& table,
 }
 
 void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) noexcept {
+    // 경로 추적이 도는 장치에만 있는 셰이더다.
+    if ((table.type->requiredFeatures & shader::ShaderFeatureRayQuery) != 0 &&
+        !device.Caps().features.rayQuery) {
+        printf("    [SKIP] %s: the device has no ray queries\n", table.name);
+        return;
+    }
+
     auto pipeline = ComputePipeline(device, *table.type, 0, "ProbeRecords");
     if (!pipeline) {
         ReportProbe(context, table.name, false, "pipeline creation failed");
@@ -552,6 +571,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          Span<const TableGroup>(SpecularProfileLookupGroups), SpecularProfileLookupTolerance},
         {"PathTracing.Glass", &shaders::PathTracingGlassProbe, ExpectedPathTracingGlass,
          PathTracingGlassRecords, Span<const TableGroup>(PathTracingGlassGroups),
+         OperatorTolerance},
+        {"PathTracing.Models", &shaders::PathTracingModelProbe, ExpectedPathTracingModels,
+         PathTracingModelRecords, Span<const TableGroup>(PathTracingModelGroups),
          OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);

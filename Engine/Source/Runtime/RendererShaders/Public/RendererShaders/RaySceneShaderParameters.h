@@ -114,11 +114,13 @@ struct alignas(16) RayHitGatherParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitArgumentsOutput;
 };
 
-// 그 dispatch별 상수다(16 byte): gatherControl = (광선 수, 묶음 수, 표면 버퍼에서 투과의 첫 byte,
-// 데칼 기록의 첫 byte)다. 첫 byte가 0이면 그것이 없다.
+// 그 dispatch별 상수다(32 byte): gatherControl = (광선 수, 묶음 수, 표면 버퍼에서 투과와 세부의 첫
+// byte, 데칼 기록의 첫 byte), gatherChoice = (여러 겹 표면의 closure 하나를 고르는 씨, 0, 0,
+// 0)이다. 첫 byte가 0이면 그것이 없고, 씨가 0이면 고르지 않는다.
 ROCKS_SHADER_PARAMETERS(Name = "RayHitGatherRoot", RootConstants)
 struct alignas(16) RayHitGatherConstants {
     shader::ShaderUint4 gatherControl;
+    shader::ShaderUint4 gatherChoice;
 };
 
 // 광선이 맞은 자리에 데칼을 쌓을 준비를 하는 CS의 자원이다(엔진 타입 RayDecalPrepareCompute —

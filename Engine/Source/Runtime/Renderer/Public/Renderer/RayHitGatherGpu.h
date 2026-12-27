@@ -38,9 +38,10 @@ struct RayHitGroups {
 enum class RaySurfaceContent : uint8 {
     // 표면만이다(RayTracing/RaySurface.rsh).
     Surface,
-    // 모든 표면의 뒤에 뒤의 빛을 통과시키는 몫을 적는다(RayTracing/RaySurfaceTransparency.rsh,
-    // 시작은 rayCount × RaySurfaceBytes). 불투명한 표면도 적는다.
-    Transparency
+    // 모든 표면의 뒤에 광선마다 RaySurfacePathBytes를 더 적는다: 뒤의 빛을 통과시키는 몫
+    // (RayTracing/RaySurfaceTransparency.rsh)과 셰이딩 모델의
+    // 세부(RayTracing/RaySurfaceDetail.rsh). 시작은 rayCount × RaySurfaceBytes다. 경로 추적만 쓴다.
+    Path
 };
 
 // 히트에서 표면을 구하는 것에 넘기는 것이다. hits는 광선마다 히트 기록 하나인 raw 읽기 view이고
@@ -56,6 +57,8 @@ struct RayHitSurfaceRequest {
     RaySurfaceContent content = RaySurfaceContent::Surface;
     GraphBufferView places;
     GraphBufferView paths;
+    // 여러 겹 표면에서 closure 하나를 고르는 난수의 씨다. 0이면 고르지 않고 모두 섞은 표면을 낸다.
+    uint32 closureSeed = 0;
     // 경로의 거칠기가 이것 이상이면 데칼을 보지 않는다.
     float decalRoughnessCutoff = 0.0f;
 };
@@ -70,6 +73,8 @@ struct RayHitGatherInputs {
     // 0이어도 된다. 그러면 모든 표면이 "없음"이다.
     uint32 binCount = 0;
     RaySurfaceContent content = RaySurfaceContent::Surface;
+    // RayHitSurfaceRequest의 것이다.
+    uint32 closureSeed = 0;
     // 표면 버퍼의 끝에 데칼 기록(RayTracing/RayDecals.rsh)의 자리를 둔다. 표면을 구하는 셰이더가 그
     // 기록을 읽으므로 그 앞에 모두 채워야 한다.
     bool decals = false;

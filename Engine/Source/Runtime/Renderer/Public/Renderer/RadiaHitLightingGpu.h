@@ -64,6 +64,9 @@ struct RadiaHitLighting {
     GraphTexture rectLightAtlas;
     // 다음 광선의 무게를 정하는 표다. 여러 번 튕기는 반사가 있으면 필요하다.
     GraphTexture preintegratedGf;
+    // subsurface profile과 specular profile의 atlas다. 경로 추적이 있으면 필요하다.
+    GraphTexture subsurfaceProfileAtlas;
+    GraphTexture specularProfileAtlas;
     // sky light의 확산 SH다. skyLit이면 히트가 surface cache의 간접광 대신 가리지 않은 하늘빛을
     // 받는다(9.2.3절 — 간접광이 Radia가 아닌 view).
     GraphTexture skyIrradiance;

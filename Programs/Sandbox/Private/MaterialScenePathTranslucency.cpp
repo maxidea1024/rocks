@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "MaterialScenePathMedium.h"
+#include "MaterialScenePathModels.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialSceneRadiaCommon.h"
 
@@ -133,6 +134,16 @@ LayerLook LookOf(PathTranslucencyMaterial material) noexcept {
     case PathTranslucencyMaterial::Glass:
     case PathTranslucencyMaterial::Water:
     case PathTranslucencyMaterial::Mirror:
+    case PathTranslucencyMaterial::ClearCoat:
+    case PathTranslucencyMaterial::Cloth:
+    case PathTranslucencyMaterial::TwoSidedFoliage:
+    case PathTranslucencyMaterial::Hair:
+    case PathTranslucencyMaterial::HairRough:
+    case PathTranslucencyMaterial::LayerA:
+    case PathTranslucencyMaterial::LayerB:
+    case PathTranslucencyMaterial::LayerMix:
+    case PathTranslucencyMaterial::LayerCoat:
+    case PathTranslucencyMaterial::LayerSpecularProfile:
         break;
     }
 
@@ -304,6 +315,8 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = DecalBoxes;
     } else if (content == PathTracingSceneContent::Lens) {
         boxes = LensBoxes;
+    } else if (PathSceneShowsModels(content)) {
+        boxes = PathModelPlates(content);
     }
 
     return boxes;

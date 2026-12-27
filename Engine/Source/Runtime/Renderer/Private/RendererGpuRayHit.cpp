@@ -406,6 +406,7 @@ RendererGpu::RayHitPasses::AddSurfaces(const SceneGpuFrame& frame, ViewId view,
     inputs.groups = request.groups;
     inputs.binCount = bins.Count();
     inputs.content = request.content;
+    inputs.closureSeed = request.closureSeed;
     inputs.decals = receivesDecals && context_.decals != nullptr && !context_.decals->IsEmpty() &&
                     gpu_.rayDecals_.IsOpen();
     auto gathered =

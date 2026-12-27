@@ -144,6 +144,11 @@ ROCKS_RENDERER_API uint32 PathTracingStatsMips(IntVec2 renderSize) noexcept;
 // 담지 못하면 0이다.
 ROCKS_RENDERER_API uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferBytes) noexcept;
 
+// 여러 겹 표면의 closure를 고르는 난수의 씨다(12.4절). 표본, 추적, 띠의 첫 줄마다 다르고 0이
+// 아니다.
+ROCKS_RENDERER_API uint32 PathTracingClosureSeed(uint32 sample, uint32 trace,
+                                                 uint32 firstRow) noexcept;
+
 // 표본 하나를 구해 이력에 섞는 pass들을 넣는다. 오류: 입력이 비었거나 열지 않은 셰이더, 한 줄도
 // 담지 못하는 크기면 InvalidArgument, 그 밖에는 할당·파이프라인·그래프 오류다.
 ROCKS_RENDERER_API Result<PathTracingTargets>
