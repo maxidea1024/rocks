@@ -73,8 +73,10 @@ struct alignas(16) VolumeLightmapIndirectionParameters {
 
 ROCKS_SHADER_PARAMETERS(Name = "VolumeLightmapIndirectionRoot", RootConstants)
 struct alignas(16) VolumeLightmapIndirectionConstants {
-    // 칸 수, 쌓은 텍스처의 가로와 세로, 색인 구역의 첫 z다.
+    // 입력의 칸 수, 쌓은 텍스처의 가로와 세로, 색인 구역의 첫 z다.
     shader::ShaderUint4 indirectionRegion;
+    // 입력이 (칸 번호, 값) 쌍이면 1이고 색인 전체면 0이다. 나머지는 0이다.
+    shader::ShaderUint4 indirectionInput;
 };
 
 // 볼륨 라이트맵 표본 구의 자원이다(엔진 타입 VolumeLightmapSamplesVertex·Pixel — Docs/Design/Ignis
