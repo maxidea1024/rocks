@@ -34,7 +34,9 @@ Result<void> MatchPreviousGroups(Span<const StringView> previous, Span<const Str
 
 // table에서 lod의 항목만 새 묶음에 맞춘 테이블을 out에 만든다. 옛 묶음(previousOf —
 // MatchPreviousGroups)이 있는 섹션은 그 유효 값을 잇고, 없는 섹션은 slots의 슬롯을 쓰는 기본값이다.
-Result<void> RebuildLodSections(Span<const MeshSectionInfoEntry> table, uint32 lod,
+// 유효 값은 valueLod에서 읽는다: 앞 LOD를 줄이던 정적 메시 LOD면 이어받던
+// LOD(StaticMeshSectionLod), 그 밖은 lod다.
+Result<void> RebuildLodSections(Span<const MeshSectionInfoEntry> table, uint32 lod, uint32 valueLod,
                                 Span<const uint32> previousOf, Span<const int32> slots,
                                 Array<MeshSectionInfoEntry>& out) noexcept;
 

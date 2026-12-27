@@ -89,6 +89,7 @@ public:
     // index ≥ ComponentMaterialSlotCount에 둠(CapacityExceeded — 오류 로그, 값 유지), 할당
     // 실패(값 유지). 같은 값이면 아무것도 하지 않는다. 그 슬롯의 런타임 머티리얼은 놓는다(같은
     // 에셋이어도 — UE에서 MID 자리에 에셋을 넣는 것과 같다).
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
 
     // --- 실행 중 만든 메시(Docs/Design/UiToolkit 53.11.7절 UH6e2) ---

@@ -38,9 +38,6 @@ constexpr float LinkThickness = 2.0f;
 
 // 한 방향 link의 호를 옮기는 간격이다. 반대로 놓인 두 link가 겹치지 않는다.
 constexpr double LinkSeparation = 3.0;
-constexpr double LinkArrowSize = 30.0;
-// 화살촉이 호의 끝 기울기를 따르도록 반대쪽 끝을 올리는 비율이다.
-constexpr double LinkArrowLift = 1.333;
 constexpr int LinkEndSides = 16;
 constexpr float NoLifeTime = 0.0f;
 // link는 시작점의 tile이 쥐고 끝점은 이웃 tile까지 간다. 선 거리에 걸친 link를 놓치지 않으려고 이
@@ -281,7 +278,7 @@ private:
                                 : NavLinkColor(navMesh_.Areas(), link.area);
         DrawLinkArc(start, end, link.bidirectional, color);
 
-        const Vec3d arrowLift(0.0, 0.0, (end - start).Length() * LinkArrowLift);
+        const Vec3d arrowLift(0.0, 0.0, (end - start).Length() * NavLinkArrowLift);
         DrawArrowHead(end, start + arrowLift, color);
         if (link.bidirectional) {
             DrawArrowHead(start, end + arrowLift, color);
@@ -317,10 +314,9 @@ private:
     }
 
     void DrawArrowHead(const Vec3d& tip, const Vec3d& from, Color color) noexcept {
-        const Vec3d back = (from - tip).NormalizedOr(Vec3d()) * LinkArrowSize;
-        const Vec3d side = Cross(Vec3d(0.0, 1.0, 0.0), back) / 3.0;
-        Line(tip, tip + back + side, color, LinkThickness);
-        Line(tip, tip + back - side, color, LinkThickness);
+        const NavLinkArrowHead head = NavLinkArrowHeadAt(tip, from);
+        Line(tip, head.left, color, LinkThickness);
+        Line(tip, head.right, color, LinkThickness);
     }
 
     // 붙지 못한 끝을 붙일 다각형을 찾은 범위(반경, 단 높이)의 원기둥으로 표시한다.

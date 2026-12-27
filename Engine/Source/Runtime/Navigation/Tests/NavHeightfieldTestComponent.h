@@ -1,7 +1,7 @@
 #pragma once
 
 // heightfield 원소 하나를 내는 World 시험 컴포넌트와 그 주인 Actor다(Docs/Design/Navigation
-// 10.6절). 넣는 .cpp가 World 타입의 생성 헤더를 먼저 넣는다.
+// 11.6절). 넣는 .cpp가 World 타입의 생성 헤더를 먼저 넣는다.
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <World/Actor.h>

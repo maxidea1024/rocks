@@ -426,7 +426,7 @@ enum class EditEffect : uint16 {
     // (Docs/Design/EngineRuntime 24.3.10절), 스프링 암은 팔 끝(27.9절), 물리 구속은 묶기(26.9절).
     Rebuild = 1u << 6,
     // navmesh에 드는 값의 변경이다(내비게이션 통지). Primitive와 Actor(OnNavigationValuesEdited —
-    // Docs/Design/Navigation 10.3절)가 알린다.
+    // Docs/Design/Navigation 11.3절)가 알린다.
     Navigation = 1u << 7,
     // 컴포넌트 모양 크기 변경이다(SceneComponent::OnGeometryEdited — bounds·Render 상태·body를
     // 고치고 부착된 자식에게 알린다).

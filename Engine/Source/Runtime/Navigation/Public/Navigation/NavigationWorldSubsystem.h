@@ -323,6 +323,19 @@ public:
     // 좌표). agent가 범위 밖이면 거짓.
     bool IsTileUnloaded(usize agent, NavTileCoord coord) const noexcept;
 
+    // agent의 coord에서 길을 찾을 자료가 준비되었는지다(10.3.3절). 붙은 tile이 있거나, 지었더니
+    // 비어 있던 좌표다. 다시 짓기를 기다려도 붙은 tile이 있으면 참이다. agent가 범위 밖이거나
+    // navmesh가 없으면 거짓이다.
+    bool IsTileReady(usize agent, NavTileCoord coord) const noexcept;
+
+    // start에서 end까지의 선분에서 수평 거리 radius(cm) 안의 tile이 모두 준비되었는지다(UE
+    // HasCompleteDataAroundSegment). 한 점의 둘레를 보려면 같은 점을 두 번 준다. 지은 경계 밖에
+    // 닿거나, 위치가 유한하지 않거나, radius가 음수면 거짓이다.
+    //
+    // 예: if (navigation.IsDataReadyAround(spawn, spawn, 500.0)) { ... }
+    bool IsDataReadyAround(const Vec3d& start, const Vec3d& end, double radius,
+                           const NavAgentProperties& agent = {}) noexcept;
+
     // 형상을 고정한 수다(DynamicModifiersOnly — 전체 빌드와 레벨 데이터 모드의 첫 다시 짓기, 5.5절
     // NV5d).
     uint64 GeometryFreezeCount() const noexcept {
@@ -335,7 +348,7 @@ public:
     // 고정 형상이 담은 삼각형 index 수다(버린 범위 포함 — 레벨 떼기 뒤 compaction 확인).
     usize FrozenStoredIndexCount() const noexcept;
 
-    // 고정 형상에서 쓰는 heightfield 수다(버린 것 제외 — 10.2절).
+    // 고정 형상에서 쓰는 heightfield 수다(버린 것 제외 — 11.2절).
     usize FrozenHeightfieldCount() const noexcept;
 
     // 고정 형상이 담은 heightfield 수다(버린 것 포함).

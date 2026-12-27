@@ -354,18 +354,21 @@ void SkeletalMeshComponent::OnAnimationFieldAssigned() noexcept {
 }
 
 void SkeletalMeshComponent::OnStartValueAssigned() noexcept {
-    startValuesWait_ = true;
-    DeferEditEffect(EditEffect::Rebuild);
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        startValuesWait_ = true;
+    }
 }
 
 void SkeletalMeshComponent::OnInitialPositionAssigned() noexcept {
-    initialPositionWaits_ = true;
-    DeferEditEffect(EditEffect::Rebuild);
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        initialPositionWaits_ = true;
+    }
 }
 
 void SkeletalMeshComponent::OnClothFieldAssigned() noexcept {
-    clothRecreateWaits_ = true;
-    DeferEditEffect(EditEffect::Rebuild);
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        clothRecreateWaits_ = true;
+    }
 }
 
 void SkeletalMeshComponent::ApplyEditEffects(uint16 effects) noexcept {

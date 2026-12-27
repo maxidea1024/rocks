@@ -1,3 +1,4 @@
+#include "SmartObjectCommands.h"
 #include "SmartObjectsSettingsRegistration.h"
 
 #include <Config/CVar.h>
@@ -70,6 +71,9 @@ constinit CVar<double> SmartObjectsDebuggerDistanceVar =
         .Range(0.0, MaxDebuggerDistance)
         .Help("How far from the view the gameplay debugger draws smart objects (cm).");
 
+constinit CVar<bool> SmartObjectsDrawVar =
+    cvar::Var("smart_object.draw", false).Help("Draw a box around every registered smart object.");
+
 } // namespace
 
 Result<void> RegisterSmartObjectSettings(config::ConfigContext& context) noexcept {
@@ -83,7 +87,13 @@ Result<void> RegisterSmartObjectSettings(config::ConfigContext& context) noexcep
         return region;
     }
 
-    return context.Register(SmartObjectsEnabledVar, SmartObjectsDebuggerDistanceVar);
+    if (auto registered = context.Register(SmartObjectsEnabledVar, SmartObjectsDebuggerDistanceVar,
+                                           SmartObjectsDrawVar);
+        !registered) {
+        return registered;
+    }
+
+    return detail::RegisterSmartObjectCommands(context);
 }
 
 bool AreSmartObjectsEnabled() noexcept {
@@ -92,6 +102,10 @@ bool AreSmartObjectsEnabled() noexcept {
 
 double SmartObjectDebuggerDistance() noexcept {
     return SmartObjectsDebuggerDistanceVar.GetOrDefault();
+}
+
+bool AreSmartObjectsDrawn() noexcept {
+    return SmartObjectsDrawVar.GetOrDefault();
 }
 
 const SmartObjectSettings* SmartObjectSettings::Find(const World& world) noexcept {

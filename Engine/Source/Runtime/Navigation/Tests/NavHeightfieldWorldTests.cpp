@@ -1,4 +1,4 @@
-// World heightfield 컴포넌트의 navmesh 시험이다(Docs/Design/Navigation 10.6절): 수집이 샘플을
+// World heightfield 컴포넌트의 navmesh 시험이다(Docs/Design/Navigation 11.6절): 수집이 샘플을
 // 삼각형으로 펴지 않음, 샘플 교체 뒤 그 자리만 다시 짓기 = 전체 빌드, 이동, 아래 채우기 속성과
 // NavModifierVolume 막기의 통지, 편집과 undo의 통지, DynamicModifiersOnly의 고정·거두기.
 #include "../Private/NavDebugConfig.h"

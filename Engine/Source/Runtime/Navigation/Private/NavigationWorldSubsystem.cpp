@@ -15,7 +15,6 @@
 #include "NavNoticeOrigin.h"
 #include "NavAsyncPathList.h"
 #include "NavPathWatchList.h"
-#include "NavPhysicsSettings.h"
 #include "NavigationLog.h"
 
 #include <Config/ConfigContext.h>
@@ -39,8 +38,8 @@
 #include <Navigation/NavigationAllocator.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
-#include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
+#include <Physics/WorldPhysicsSettings.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
@@ -57,8 +56,6 @@
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::NavigationWorldSubsystem)
 
 namespace rocks {
-
-using navigation::PhysicsOf;
 
 namespace {
 
@@ -536,13 +533,12 @@ Result<navigation::NavIndexedElement> CollectElement(World& world, const NavArea
                                                      const PrimitiveComponent& primitive,
                                                      NavKind kind,
                                                      NavCollectWarnings& warnings) noexcept {
-    const PhysicsSettings defaultPhysics;
+    const PhysicsSettings physics = WorldPhysicsSettings(world);
     const ObjectHandle handle = primitive.Handle();
     NavGeometry geometry;
     NavCollectedRange range = BeginRange(handle, geometry);
-    if (Result<void> collected =
-            CollectNavElements(world, PhysicsOf(world, defaultPhysics), areas,
-                               Span<const ObjectHandle>(&handle, 1), geometry, &warnings);
+    if (Result<void> collected = CollectNavElements(
+            world, physics, areas, Span<const ObjectHandle>(&handle, 1), geometry, &warnings);
         !collected) {
         return Result<navigation::NavIndexedElement>::Failure(collected.Error());
     }
@@ -652,12 +648,11 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
 Result<navigation::NavIndexedElement>
 CollectRelevantElement(World& world, const NavAreaTable& areas, ObjectHandle handle,
                        NavCollectWarnings& warnings) noexcept {
-    const PhysicsSettings defaultPhysics;
+    const PhysicsSettings physics = WorldPhysicsSettings(world);
     NavGeometry geometry;
     NavCollectedRange range = BeginRange(handle, geometry);
-    if (Result<void> collected =
-            CollectNavElements(world, PhysicsOf(world, defaultPhysics), areas,
-                               Span<const ObjectHandle>(&handle, 1), geometry, &warnings);
+    if (Result<void> collected = CollectNavElements(
+            world, physics, areas, Span<const ObjectHandle>(&handle, 1), geometry, &warnings);
         !collected) {
         return Result<navigation::NavIndexedElement>::Failure(collected.Error());
     }
@@ -1831,8 +1826,7 @@ void NavigationWorldSubsystem::WarnLargeArea(const Box<double>& bounds, uint8 fl
 void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
     navigation::NavDynamicState& state = *dynamic_;
     World& world = *world_;
-    const PhysicsSettings defaultPhysics;
-    const PhysicsSettings& physics = PhysicsOf(world, defaultPhysics);
+    const PhysicsSettings physics = WorldPhysicsSettings(world);
     Array<ObjectHandle> handles(NavigationAllocator());
     Array<NavTileData> built(NavigationAllocator());
     for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
@@ -1997,8 +1991,7 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
     const usize limit =
         math::Min(static_cast<usize>(workers > 0 ? workers : 1u), static_cast<usize>(maxTileJobs_));
     World& world = *world_;
-    const PhysicsSettings defaultPhysics;
-    const PhysicsSettings& physics = PhysicsOf(world, defaultPhysics);
+    const PhysicsSettings physics = WorldPhysicsSettings(world);
     const navigation::NavTileJobTestHooks* hooks = navigation::TileJobHooksForTesting();
     Array<ObjectHandle> handles(NavigationAllocator());
     Array<NavTileData> empties(NavigationAllocator());
@@ -2361,8 +2354,7 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
 
     // 전체 빌드는 수집 Warning을 다시 알린다(고쳤다 다시 깨진 문제 — 4.10절 NV4a3b 리뷰 L2).
     collectWarnings_.Clear();
-    const PhysicsSettings defaultPhysics;
-    const PhysicsSettings& physics = PhysicsOf(world, defaultPhysics);
+    const PhysicsSettings physics = WorldPhysicsSettings(world);
     Array<ObjectHandle> components(NavigationAllocator());
     if (auto listed = CollectNavComponentHandles(world, components); !listed) {
         return listed;
@@ -3254,7 +3246,7 @@ Result<void> NavigationWorldSubsystem::FreezeElement(const PrimitiveComponent& p
     }
 
     NavGeometry& geometry = state.frozenGeometry;
-    const PhysicsSettings defaultPhysics;
+    const PhysicsSettings physics = WorldPhysicsSettings(*world_);
     NavCollectedRange range = BeginRange(handle, geometry);
     // 실패·버림에서 더한 형상은 버린 것으로 센다(다음 다시 채우기가 거둔다).
     auto discard = [&]() noexcept {
@@ -3262,8 +3254,8 @@ Result<void> NavigationWorldSubsystem::FreezeElement(const PrimitiveComponent& p
         state.DiscardFrozen(range.FrozenRange());
     };
     if (Result<void> collected =
-            CollectNavElements(*world_, PhysicsOf(*world_, defaultPhysics), areas_,
-                               Span<const ObjectHandle>(&handle, 1), geometry, &collectWarnings_);
+            CollectNavElements(*world_, physics, areas_, Span<const ObjectHandle>(&handle, 1),
+                               geometry, &collectWarnings_);
         !collected) {
         discard();
         return collected;

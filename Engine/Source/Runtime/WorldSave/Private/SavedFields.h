@@ -44,26 +44,29 @@ bool HasSavedFields(const TypeLease& type) noexcept;
 
 // object의 저장 필드를 모두 담은 Record다(스키마 순서). leaveOut의 필드는 뺀다. 다른 객체를
 // 가리키는 강한 참조가 있으면 Error 로그 뒤 InvalidArgument다. 약한 참조는 null로 담는다.
-Result<Array<uint8>> EncodeSavedFields(Allocator& allocator, ObjectRegistry& registry,
-                                       const ObjectAccessContext& access, ObjectHandle object,
-                                       const SavedObjectName& name,
-                                       Span<const Guid> leaveOut = {}) noexcept;
+ROCKS_WORLDSAVE_API Result<Array<uint8>>
+EncodeSavedFields(Allocator& allocator, ObjectRegistry& registry, const ObjectAccessContext& access,
+                  ObjectHandle object, const SavedObjectName& name,
+                  Span<const Guid> leaveOut = {}) noexcept;
 
 // record의 필드마다 해시를 구해 out 뒤에 붙인다(Record 순서).
-Result<void> HashSavedFields(Allocator& allocator, Span<const uint8> record,
-                             Array<SavedFieldHash>& out) noexcept;
+ROCKS_WORLDSAVE_API Result<void> HashSavedFields(Allocator& allocator, Span<const uint8> record,
+                                                 Array<SavedFieldHash>& out) noexcept;
 
 // record에서 baseline과 달라졌거나 되돌린 필드만 남긴 Record다. 남은 필드가 없으면 빈 배열이다.
 // baseline에 없는 필드(게임 중에 스크립트를 다시 읽어 생긴 것)는 남긴다.
-Result<Array<uint8>> KeepChangedFields(Allocator& allocator, Span<const uint8> record,
-                                       Span<const SavedFieldHash> baseline) noexcept;
+ROCKS_WORLDSAVE_API Result<Array<uint8>>
+KeepChangedFields(Allocator& allocator, Span<const uint8> record,
+                  Span<const SavedFieldHash> baseline) noexcept;
 
 // 공개 전 객체에 record의 값을 쓴다. 지금 클래스에 없거나 저장 표시가 빠진 필드는 건너뛴다. 이
 // 객체의 값을 쓸 수 없으면 Error 로그 뒤 거짓이고 객체는 그대로다. 실패는 transaction을 이어 갈 수
 // 없을 때뿐이다(할당 등). applied는 비우고 실제로 쓴 최상위 필드의 ID를 담는다. 옛 버전이면 옮긴
 // 뒤의 ID다.
-Result<bool> ApplySavedFields(Allocator& allocator, ConstructionContext& transaction,
-                              ObjectHandle staged, Span<const uint8> record,
-                              const SavedObjectName& name, Array<Guid>& applied) noexcept;
+ROCKS_WORLDSAVE_API Result<bool> ApplySavedFields(Allocator& allocator,
+                                                  ConstructionContext& transaction,
+                                                  ObjectHandle staged, Span<const uint8> record,
+                                                  const SavedObjectName& name,
+                                                  Array<Guid>& applied) noexcept;
 
 } // namespace rocks::world_save

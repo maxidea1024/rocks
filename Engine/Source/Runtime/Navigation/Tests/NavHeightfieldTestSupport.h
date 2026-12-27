@@ -1,6 +1,6 @@
 #pragma once
 
-// navmesh heightfield 시험 샘플이다(Docs/Design/Navigation 10.6절).
+// navmesh heightfield 시험 샘플이다(Docs/Design/Navigation 11.6절).
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>

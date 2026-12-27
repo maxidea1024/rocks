@@ -247,7 +247,8 @@ public:
 
 	/// ROCKS: Initializes a sliced path query like the overload above with a caller heuristic scale and cost limit, the
 	/// same as the findPath overload with them (Rocks.patch, Docs/Design/Navigation decision ND43; Unreal Engine changed
-	/// the same function). The overload above uses heuristicScale 0.999 and no cost limit.
+	/// the same function). The overload above uses heuristicScale 0.999 and no cost limit. Both overloads accept endRef 0
+	/// like findPath: the search heads for the unprojected endPos (Docs/Design/Navigation 10.3.1).
 	///  @param[in]		heuristicScale	Scale of the straight distance heuristic. [Limit: > 0]
 	///  @param[in]		costLimit		A node whose total (cost plus heuristic) exceeds this is not expanded. [Limit: >= 0]
 	dtStatus initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef,
@@ -260,6 +261,11 @@ public:
 	///  @param[out]	doneIters	The actual number of iterations completed. [opt]
 	/// @returns The status flags for the query.
 	dtStatus updateSlicedFindPath(const int maxIter, int* doneIters);
+
+	/// ROCKS: Returns the node nearest to the end the sliced path query has reached so far, 0 before a search (Unreal
+	/// Engine getCurrentBestResult, Docs/Design/Navigation 10.3.1). It belongs to #getNodePool and is valid until the
+	/// next call that changes the query.
+	const struct dtNode* getSlicedBestNode() const { return m_query.lastBestNode; }
 
 	/// Finalizes and returns the results of a sliced path query.
 	///  @param[out]	path		An ordered list of polygon references representing the path. (Start to end.) 

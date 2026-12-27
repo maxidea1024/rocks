@@ -1005,7 +1005,7 @@ struct ModifiersWorld {
 } // namespace
 
 TEST(NavLevelAttach_FrozenHeightfieldsCompact) {
-    // 고정한 heightfield는 레벨을 내리면 빠지고, 버린 것이 산 것보다 많아지면 거둔다(10.2절).
+    // 고정한 heightfield는 레벨을 내리면 빠지고, 버린 것이 산 것보다 많아지면 거둔다(11.2절).
     const Array<uint8> home = BridgeData(WideBridge);
     REQUIRE(!home.IsEmpty());
     ModifiersWorld modifiers(home.View());

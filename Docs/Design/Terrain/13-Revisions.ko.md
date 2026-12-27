@@ -110,12 +110,12 @@
   - 맞댈 수 없는 짝을 견주다 실패하면 다음에 모든 짝을 다시 견준다.
   - 끄는 동안 이웃을 보지 않는 조건과 알려진 한계의 문장을 코드에 맞게 고쳤다.
   - 시험: 그룹 키 0으로 열린 소스 지형과 그 삭제, 그룹 밖 지형. 할당 실패를 넣는 길이 없어 다시 견주기(`Check(true)`)와 실패 알림은 시험하지 못했다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
-- 개정 217(2026-12-24): TN13 설계(4.5절). 규칙은 [내비게이션 10장](../Navigation/10-Heightfields.ko.md)에 두고 이 문서에는 지형의 공급과 속성만 둔다. 수집 방식 속성은 두지 않는다(TND21).
-- 개정 218(2026-12-24): TN13 구현(4.5절, [내비게이션 10장](../Navigation/10-Heightfields.ko.md) NV10a·NV10b).
+- 개정 217(2026-12-24): TN13 설계(4.5절). 규칙은 [내비게이션 11장](../Navigation/11-Heightfields.ko.md)에 두고 이 문서에는 지형의 공급과 속성만 둔다. 수집 방식 속성은 두지 않는다(TND21).
+- 개정 218(2026-12-24): TN13 구현(4.5절, [내비게이션 11장](../Navigation/11-Heightfields.ko.md) NV11a·NV11b).
   - `TerrainCollisionComponent::BuildNavigationGeometry`가 단순 형상의 샘플 하나를 낸다. 쿠킹한 데이터는 `TerrainCollisionShapes::MakeForSimpleQuery`로 그 형상만 만든다.
   - `TerrainProxy`에 `usedForNavigation`과 `fillCollisionUnderTerrainForNavmesh`를 더했다. 충돌 값(`TerrainSharedCollisionSettings`)과 함께 component에 들어간다.
   - 시험: 구멍을 돌아가는 경로와 tile 다시 짓기, 속성 끄고 켜기, 주인 값 넣기, 쿠킹한 component의 샘플이 편집 지형과 같음. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
-- 개정 219(2026-12-24): TN13 리뷰 반영. 규칙은 [내비게이션 10장](../Navigation/10-Heightfields.ko.md)(개정 110)에 있다.
+- 개정 219(2026-12-24): TN13 리뷰 반영. 규칙은 [내비게이션 11장](../Navigation/11-Heightfields.ko.md)(개정 112)에 있다.
   - 지형에 박힌 바위나 벽의 윗면이 걸을 수 있게 되는 일을 막았다(겹친 span의 area).
   - 시험: `usedForNavigation`을 편집 명령으로 끄고 undo한다. 앞에는 필드를 바꾼 뒤 값을 직접 밀어 넣었다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 220(2026-12-24): TN12b를 설계했다(9.8절, 파일 `09-Regions.ko.md`). 월드 스트리밍 WS1–WS7의 코드를 읽고 범위를 다시 정했다.
@@ -262,7 +262,7 @@
 - 개정 241(2026-12-25): TN10b2 구현(8.13.4–8.13.7절). 미빌드.
   - `TerrainSplineMeshesActor`, `TerrainSplineMeshUpdate`, `TerrainSplineWorldMeshBoxes`, 에디터의 `TerrainEditorSplineMeshUpdate`와 `TerrainEditorUnrecordedSink`.
   - 설계에서 바뀐 것: 만든 Actor의 필드를 모두 EditorOnly로 하고 지형은 GUID로 찾는다. 칸의 Actor는 root를 칸 땅의 가운데에 둔다. 갱신은 병합 처리기나 `TerrainEditorSplineUpdate`가 아니라 따로 둔 클래스가 한다. 지형의 자리와 스트리밍 값은 요청 대신 Tick마다 살핀다.
-  - `Actor::PickTarget`을 더했다(RocksStrata 42.9절 4, 42장 개정 18).
+  - `Actor::PickTarget`을 더했다(RocksStrata 42.9절 4, 42장 개정 19).
   - 레벨 쿠킹 시험 도구에 처리기를 더하는 길과 `ComponentAssetLoader`를 넣고, 정적 메시 패키지를 만드는 시험 도구를 MeshComponentCook의 시험에서 꺼내 함께 쓴다.
 - 개정 242(2026-12-25): TN10b2 리뷰 반영(8.13.6절, 빌드와 시험 전)과 TN10b3의 설계(8.13.8절).
   - 만든 메시가 Actor의 root에 붙지 않아, region의 칸이나 옮긴 지형에서 엉뚱한 자리에 놓이던 것을 고쳤다. 값을 넣을 때마다 붙이므로 떨어진 것도 돌아온다.

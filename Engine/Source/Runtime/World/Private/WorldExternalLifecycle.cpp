@@ -514,12 +514,9 @@ uint16 World::ReviseExternalTicks(Target& value, ObjectHandle object,
     } else if (differs) {
         // 생성 setter로 쓴다(변경 통지 하나). 다시 등록은 호출자가 바로 한다(편집 효과는 잡아
         // 둔다).
-        const bool held = value.HoldEditEffect(EditEffect::Ticks);
+        value.HoldEditEffect(EditEffect::Ticks);
         auto assigned = value.AssignTickSettings(changed);
-        if (!held) {
-            value.ReleaseEditEffect(EditEffect::Ticks);
-        }
-
+        value.ReleaseEditEffect(EditEffect::Ticks);
         if (!assigned) {
             LogContextScope context("World", Name());
             Log::Warning(LogWorld,

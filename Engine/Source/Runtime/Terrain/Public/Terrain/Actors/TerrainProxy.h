@@ -311,7 +311,7 @@ public:
     bool usedForNavigation = true;
 
     // 지형 표면 아래에 navmesh가 생기지 않게 채운다(UE bFillCollisionUnderLandscapeForNavmesh —
-    // 덮어쓰기 가능, Docs/Design/Navigation 10.3절). 동굴 자리는 NavModifierVolume의
+    // 덮어쓰기 가능, Docs/Design/Navigation 11.3절). 동굴 자리는 NavModifierVolume의
     // maskFillCollisionUnderneath로 뺀다.
     ROCKS_PROPERTY(Edit, Category = "Navigation",
                    Help = "Prevent the navigation mesh from being generated under the terrain "

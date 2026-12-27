@@ -454,7 +454,7 @@ Result<void> AppendTriangles(const BodyShapeElement& element, const Transform& t
     return written;
 }
 
-// 원소 하나의 표면을 더한다. 샘플이 있는 heightfield는 삼각형으로 펴지 않는다(10.2절).
+// 원소 하나의 표면을 더한다. 샘플이 있는 heightfield는 삼각형으로 펴지 않는다(11.2절).
 Result<void> AppendSurface(const BodyShapeElement& element, const Transform& toWorld,
                            const PhysicsSettings& physics, bool fills, NavGeometry& out,
                            const NavWarnTarget& target) noexcept {
@@ -682,7 +682,7 @@ Result<void> CollectObstacle(const ShapeComponent& shape, const PhysicsSettings&
     return Result<void>::Success();
 }
 
-// volume 상자의 자리에서 표면 아래 채우기를 막는다(10.3절). 할당 실패만 돌려준다.
+// volume 상자의 자리에서 표면 아래 채우기를 막는다(11.3절). 할당 실패만 돌려준다.
 Result<void> CollectFillMask(World& world, const NavModifierVolume& volume, NavGeometry& out,
                              const NavWarnTarget& target) noexcept {
     if (!volume.MasksFillCollisionUnderneath()) {

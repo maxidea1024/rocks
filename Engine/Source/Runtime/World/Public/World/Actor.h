@@ -967,13 +967,16 @@ private:
     // 규칙)다.
     void DeferEditEffect(EditEffect effect) noexcept;
 
-    bool HoldEditEffect(EditEffect effect) noexcept {
-        const bool held = (pendingEditEffects_ & EditEffectBit(effect)) != 0;
-        pendingEditEffects_ |= EditEffectBit(effect);
-        return held;
+    void HoldEditEffect(EditEffect effect) noexcept {
+        heldEditEffects_ |= EditEffectBit(effect);
     }
 
     void ReleaseEditEffect(EditEffect effect) noexcept {
+        heldEditEffects_ &= static_cast<uint16>(~EditEffectBit(effect));
+    }
+
+    void TakeEditEffect(EditEffect effect) noexcept {
+        ReleaseEditEffect(effect);
         pendingEditEffects_ &= static_cast<uint16>(~EditEffectBit(effect));
     }
 
@@ -1098,6 +1101,8 @@ private:
     ROCKS_NATIVE() bool editorPreview_ = false;
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint16 pendingEditEffects_ = 0;
+    // 실행 중 API가 쥔 효과다(HoldEditEffect).
+    ROCKS_NATIVE() uint16 heldEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
     // 게임 논리 참조다(17.3절). 실행 중 값이라 저장하지 않는다. 언리얼의 Owner·Instigator처럼
     // 복제한다. 실행 중 API는 SetOwner·SetInstigator다.
