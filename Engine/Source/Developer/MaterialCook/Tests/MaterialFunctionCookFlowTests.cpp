@@ -5,13 +5,11 @@
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetCooker/CookProject.h>
-#include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookRootLock.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
-#include <Core/Text/StringBuilder.h>
 #include <MaterialCook/MaterialFunctionCookProcessor.h>
 #include <TestSupport/Test.h>
 
@@ -36,6 +34,7 @@ constexpr Guid InnerSampleNodeId{0x14, 3};
 constexpr Guid InnerOutputNodeId{0x14, 4};
 constexpr Guid OuterOutputId{0x68, 0x11};
 constexpr Guid InnerOutputId{0x68, 0x12};
+constexpr StringView FlowManifestPath = "Saved/Cooked/Test/CookedManifest.rman";
 
 ContentHash HashOf(uint8 mark) noexcept {
     return ContentHasher::Hash(Span<const uint8>(&mark, 1));
@@ -246,15 +245,7 @@ struct FunctionCookProject {
             return Result<CookedManifest>::Failure(cooked.Error());
         }
 
-        // 메모리 파일 시스템은 Content 밖의 파일을 절대 경로로 찾는다.
-        StringBuilder<256> path(allocator);
-        if (!AppendCookedRoot(path, project.layout.SavedDirectory(), CookRootKind::Game,
-                              scene.profile.id.View()) ||
-            !path.TryAppend("/") || !path.TryAppend(CookedManifestFileName)) {
-            return Result<CookedManifest>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        return ReadCookedManifest(allocator, project.files.Bytes(path.View()));
+        return ReadCookedManifest(allocator, project.files.Bytes(FlowManifestPath));
     }
 
     ProcessorScene& scene;
