@@ -258,7 +258,7 @@ TEST(TerrainPaintMode_NeedsTargetLayer) {
     SculptModeScene scene(env);
     REQUIRE(scene.Start(env) && scene.Mode()->SetToolMode(TerrainToolMode::Paint));
     CHECK(scene.Mode()->Block() == TerrainEditBlock::NoPaintLayer);
-    CHECK(!scene.Mode()->PaintLayer().IsValid());
+    CHECK(scene.Mode()->PaintLayer().IsNone());
 }
 
 // 키는 지금 탭의 값만 바꾼다.

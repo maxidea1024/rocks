@@ -413,6 +413,8 @@ TEST(TerrainRampMode_ApplyRefusals) {
     CHECK(scene.Key(RampTestEnter));
     REQUIRE(scene.blocks.Size() == 3);
     CHECK(scene.blocks[2] == TerrainEditBlock::LayerLocked);
+    // 잠긴 layer는 숨길 수 없으므로 풀고 숨긴다.
+    REQUIRE(SetTerrainEditLayerLocked(world, scene.Owner(), layer, false));
     REQUIRE(SetTerrainEditLayerVisible(world, scene.Owner(), layer, false));
     CHECK(scene.Key(RampTestEnter));
     REQUIRE(scene.blocks.Size() == 4);
@@ -420,7 +422,6 @@ TEST(TerrainRampMode_ApplyRefusals) {
     CHECK(scene.Level().UndoCount() == undo);
 
     // 끄는 동안에는 적용하지 않는다.
-    REQUIRE(SetTerrainEditLayerLocked(world, scene.Owner(), layer, false));
     REQUIRE(SetTerrainEditLayerVisible(world, scene.Owner(), layer, true));
     REQUIRE(ramp.Begin(EditorViewportGizmoPart::TranslateX, {}));
     CHECK(scene.Key(RampTestEnter));

@@ -153,6 +153,7 @@ TEST(TerrainWeightCommand_ExportProblems) {
     AssetEnv env;
     REQUIRE(env.Ready());
     WeightCommandScene scene(env);
+    REQUIRE(scene.StartWeights(env));
     const TerrainFileFormatRegistry& formats = scene.service.FileFormats();
     const auto check = [&](StringView heights, StringView first, StringView second) noexcept {
         TerrainExportFiles files;
@@ -220,8 +221,9 @@ TEST(TerrainWeightCommand_ExportsMergedAndPartly) {
     CHECK(scene.Import(CommandLevel, scene.Weight("Rock", "Rock.r8")) == CommandDone);
     CHECK(WeightCommandScene::IsSame(scene.SavedWeights(OpsRock), rock));
 
+    // 없는 폴더는 만들므로, 파일을 폴더로 쓰는 경로가 실패한다.
     CHECK(scene.Export(CommandLevel, scene.File("Out.png"),
-                       scene.Weight("Grass", "NoFolder/Grass.png"),
+                       scene.Weight("Grass", "Rock.r8/Grass.png"),
                        scene.Weight("Rock", "Rock.png", 1)) == CommandFailed);
     CHECK(scene.Said("Grass.png"));
     CHECK(scene.ReadFile("Out.png").IsValid());

@@ -443,7 +443,8 @@ TEST(TerrainEditMode_ImportFileFitsSizing) {
     REQUIRE(env.Ready());
     ModeScene scene(env);
     REQUIRE(scene.Start(env));
-    REQUIRE(scene.Settle());
+    // 새 지형의 크기는 New 도구에서만 파일에 맞춘다.
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::New) && scene.Settle());
     import_support::ImportTestFolder folder;
     constexpr int32 Side = 190;
     REQUIRE(folder.created && folder.Write("Peak.r16", Side * Side * sizeof(uint16)));
@@ -763,6 +764,8 @@ TEST(TerrainEditMode_NoOwnerPrompts) {
         REQUIRE(setup.GetWorld().DestroyActor(setup.spawned.owner));
     }
 
+    // 지운 Actor는 World가 정리한 뒤에 사라진다.
+    REQUIRE(setup.GetWorld().Settle());
     TerrainEditMode& mode = *scene.Mode();
     REQUIRE(scene.Settle());
     REQUIRE(mode.SetTerrain(OpsTerrainGuid()));

@@ -36,9 +36,9 @@ struct WeightReaderScene {
             format = made.Value();
         }
 
-        ready = folder.created && format && formats.AddWeight(format).IsOk() &&
-                Intern("Grass", grass) && Intern("Rock", rock) &&
-                slow.TryAssign(folder.Path("Slow.hold")).IsOk() &&
+        ready = names.Initialize().IsOk() && folder.created && format &&
+                formats.AddWeight(format).IsOk() && Intern("Grass", grass) &&
+                Intern("Rock", rock) && slow.TryAssign(folder.Path("Slow.hold")).IsOk() &&
                 fast.TryAssign(folder.Path("Fast.hold")).IsOk();
     }
 

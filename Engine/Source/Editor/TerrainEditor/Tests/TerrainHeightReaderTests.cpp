@@ -39,7 +39,7 @@ public:
         return Names;
     }
 
-    TerrainFileReport ReadSizes(platform::FileSystem&, StringView path,
+    TerrainFileReport ReadSizes(platform::FileSystem& files, StringView path,
                                 Array<TerrainFileSize>& sizes) const noexcept override {
         if (path.EndsWith("Slow.gate")) {
             arrived_.Open();
@@ -47,6 +47,11 @@ public:
         }
 
         sizes.Clear();
+        platform::FileInfo info;
+        if (!files.Stat(path.Data(), path.ByteCount(), info)) {
+            return TerrainFileReport::Error(ErrorCode::NotFound, Text::FromValue("missing"));
+        }
+
         CHECK(sizes.TryPushBack(GatedWide) && sizes.TryPushBack(GatedTall));
         return {};
     }

@@ -13,6 +13,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -34,6 +35,8 @@ Made VisitTerrainEditorTexture(editor::EditorWorldServices& services, const Asse
     }
 
     EditorPackageSet& set = *opened.Value().set;
+    // 패치는 지형 World의 객체를 읽는 중에 텍스처를 묻는다(TerrainPatchSet).
+    ObjectAccessScope scope(set.Access());
     auto asset = set.Registry().Resolve<Texture2D>(set.Access(), opened.Value().representative);
     if (!asset) {
         return Made::Failure(TerrainEditorAssetClassError(asset.Error()));

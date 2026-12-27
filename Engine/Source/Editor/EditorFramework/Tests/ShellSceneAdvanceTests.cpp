@@ -2,6 +2,8 @@
 // 안에서 다시 부르기, picking 답과 시험 프레임을 다음 Frame까지 두기.
 #include "TexturePreviewTestBench.h"
 
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
@@ -9,6 +11,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <RenderBase/RenderNotices.h>
 #include <RenderData/EditorPicking.h>
+#include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
 
 namespace shell_scene_advance_tests_file {
@@ -41,9 +44,21 @@ struct AdvanceAssets {
     ShellSceneContent content = ShellSceneContent::Current;
 };
 
+// 프레임을 보낼 때 읽는 렌더러 설정이다(제품에서는 셸 스레드에 늘 묶여 있다).
+struct AdvanceSettings {
+    bool Start() noexcept {
+        return render::RegisterRendererSettings(config.Context()).IsOk() &&
+               config.Context().Sync().IsOk() && config.Context().CompleteStartup().IsOk();
+    }
+
+    test::config::ConfigFixture config{test::config::DevelopmentRules()};
+};
+
 } // namespace
 
 TEST(ShellSceneAdvance_UpdatesAssetsOnlyWhenConnected) {
+    AdvanceSettings settings;
+    REQUIRE(settings.Start());
     TexturePreviewTestBench bench;
     REQUIRE(bench.Start());
     ShellSceneRendering& scenes = *bench.scenes;
@@ -73,6 +88,8 @@ TEST(ShellSceneAdvance_UpdatesAssetsOnlyWhenConnected) {
 }
 
 TEST(ShellSceneAdvance_KeepsPicksAndTestFrames) {
+    AdvanceSettings settings;
+    REQUIRE(settings.Start());
     TexturePreviewTestBench bench;
     REQUIRE(bench.Start());
     ShellSceneRendering& scenes = *bench.scenes;

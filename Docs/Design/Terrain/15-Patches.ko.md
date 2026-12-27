@@ -98,6 +98,7 @@ Result<bool> FillWeights(uint32 patch, const AssetId& paintLayer, float layerAlp
                          Span<uint16> alpha) const noexcept;
 ```
 
+- **접근 범위.** 패치를 읽는 쪽은 지형 World의 객체를 쥔 채(`World::With`) 텍스처를 묻는다. 텍스처는 에셋 패키지 집합의 객체라 그 범위에서는 `WrongContext`다. 에디터 구현이 여는 동안과 읽는 동안 집합의 `ObjectAccessScope`를 연다(개정 296).
 - **텍스처 값.** `TerrainPatchImageSource`의 `Describe(id)`는 텍스처를 풀지 않고 크기와 상태 해시(소스 byte의 해시, 형식, 감마)를 준다. `Find(id, channel)`은 channel 하나를 푼 `TerrainPatchImage`를 `SharedPtr<const>`로 준다: 4096 × 4096 텍스처가 64 MB이고 RGBA를 다 풀면 256 MB다. sRGB 텍스처는 선형으로 푼 값이고, 회색 텍스처는 세 색 channel이 같고, 없는 alpha는 1이고, 유한하지 않은 값은 0이다. set이 함께 쥐므로 병합하는 동안 에셋이 바뀌어도 값이 그대로다. 지형 편집 World 서비스의 `TerrainEditorPatchImages`가 구현해 `TerrainWorldSubsystem::SetPatchImages`로 등록한다. 상태 해시가 바뀐 것은 다시 풀고, 쥔 것이 256 MB를 넘으면 오래 쓰지 않은 것부터 버린다. 풀지 못한 것과 이미 알린 것도 에셋이 바뀔 때까지 기억한다. 등록한 것이 없으면 텍스처를 읽는 패치는 `NotReady`로 실패한다.
 - **만드는 때.** 병합(`TerrainWorldMerge::Process`)이 처리할 지형에 보이는 패치 layer가 있을 때 만들고, 예약된 component에 닿는 패치가 예약된 종류에 쓰는 텍스처만 푼다. 그 종류의 alpha가 0인 layer의 것도 풀지 않는다. 합성 읽기는 고른 layer 아래에 보이는 패치 layer가 있을 때만 만들고(`TerrainWorldEdit`가 첫 읽기에 만들어 끝까지 쓴다), `TerrainEditData::ReadCombinedHeights`는 인자로 받는다. 보이는 패치 layer가 있는데 인자가 null이면 `InvalidArgument`다. 도구는 `TerrainWorldEdit::ReadCombinedHeights`를 쓴다. 그래서 텍스처를 읽지 못해도 조각, 칠, layer 지우기 같은 다른 조작은 된다.
 - **닿음.** 패치의 정점 사각형(감쇠 포함, 바깥쪽으로 올림)과 component의 정점 사각형이 겹치는지다.

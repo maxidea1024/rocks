@@ -78,6 +78,7 @@
   - 저장 전(아래).
   - 진행 중인 `InteractiveEdit`(alpha 끌기) 동안에는 다른 `EditObjects`가 `Busy`다. `updateEditLayersDuringInteractiveChanges`가 켜져 있으면 끄는 동안의 병합은 높이·weight 결과만 바꾸고 배치 필드는 놓을 때 한 번 쓴다. 속성을 끌어 바꾸는 동안(alpha 슬라이더 등)은 `TerrainSettings::updateEditLayersDuringInteractiveChanges`(기본 끔, UE와 같음)가 켜져 있을 때만 병합하고, 꺼져 있으면 놓을 때 한 번 병합한다.
 - 저장 전에 남은 병합을 끝낸다(UE `ALandscapeProxy::PreSave` — 5.7절 TN2d5).
+- **옮긴 자리**(개정 296). 편집 World에서 지형이나 패치의 변환을 고치면 자식까지의 전파는 프레임이나 `World::FlushDeferredEditEffects`까지 미뤄진다. 병합 처리기는 이웃 지형 묶음과 패치를 월드 자리로 계산하므로, 처리와 감시(Transaction 끝·닫기 직전·`Tick`)의 처음에 그 함수를 부른다.
 - **남은 병합의 저장**(개정 209). 저장 전 병합이 실패해도 레벨은 저장한다(편집을 잃지 않게). 그때 저장된 병합 결과는 편집 소스보다 낡았거나 한 번도 만들지 않은 평평한 값인데, byte만 보고는 알 수 없다. 그래서 예약도 함께 적는다.
   - 쓰기: `TerrainComponent::WriteNativeEditData`가 자기 예약(component 예약과 지형 전체 예약을 합친 종류)을 byte의 남은 병합에 적는다(2.3절). 진실은 예약 테이블 하나다. 편집 소스를 고치는 쪽이 따로 표시하지 않는다.
   - 읽기: `TerrainMergedData::pending`에 읽는다. component가 색인에 들어갈 때, 그리고 색인에 있는 component의 편집 소스가 통째로 바뀔 때 그 값을 예약으로 옮기고 None으로 둔다. 예약을 넣지 못하면(할당 실패) Error를 남기고 값을 그대로 둔다. 그러면 다음 저장에 다시 적히고, 그 지형의 다음 병합 처리가 남은 종류를 함께 한다. 그 처리는 proxy를 재저장 목록에 넣는다. 끝내지 못한 종류를 다시 예약하지도 못하면 `pending`에 되돌린다.

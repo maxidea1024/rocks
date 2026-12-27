@@ -30,6 +30,10 @@ namespace {
 
 // 이름만으로 만든 항목들이다.
 struct OrderScene {
+    OrderScene() noexcept {
+        CHECK(names.Initialize());
+    }
+
     void Add(StringView name, bool hasInfo = false,
              TerrainLayerBlendMethod method = TerrainLayerBlendMethod::None,
              StringView group = StringView()) noexcept {

@@ -33,9 +33,10 @@ namespace {
 // 눈에서 이 앞 거리(cm)보다 가까운 선은 자른다. 투영은 0.01 cm까지 된다.
 constexpr double SplinePickNear = 0.1;
 
-// 지형이 면보다 이만큼(cm, 거리의 비율) 앞에 있으면 가린 것이다. spline은 지형 위에 꼭 붙어 있다.
+// 지형이 면보다 이만큼(cm와 화면 픽셀 가운데 큰 쪽) 앞에 있으면 가린 것이다. spline은 지형 위에 꼭
+// 붙어 있다. 직교 화면의 ray는 아주 먼 데서 시작하므로 거리의 비율은 쓰지 않는다.
 constexpr double SplinePickOcclusion = 1.0;
-constexpr double SplinePickOcclusionScale = 0.005;
+constexpr double SplinePickOcclusionPixels = 2.0;
 
 // 고르는 차례다. 작은 것이 먼저다.
 enum class SplinePickKind : uint8 {
@@ -150,8 +151,9 @@ struct SplinePicker {
 
     bool IsOccluded(World& world, double distance) const noexcept {
         auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+        const double pixelSize = projection.WorldPerPixel(ray.origin + ray.direction * distance);
         const double tolerance =
-            math::Max(SplinePickOcclusion, distance * SplinePickOcclusionScale);
+            math::Max(SplinePickOcclusion, pixelSize * SplinePickOcclusionPixels);
         for (usize index = 0; index < subsystem->InfoCount(); ++index) {
             const Optional<TerrainWorldRayHit> hit = subsystem->RayCast(
                 subsystem->InfoAt(index).TerrainGuid(), ray.origin, ray.direction, distance);
