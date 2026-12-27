@@ -5,6 +5,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
+#include <RenderBase/ClearResources.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <Renderer/DistanceFieldScene.h>
 #include <Renderer/MeshDistanceFieldStreaming.h>
@@ -27,6 +28,7 @@ namespace rocks::render {
 
 namespace {
 
+TraceScopeName DistanceFieldClearPassName("Renderer.DistanceFieldAtlasClear");
 TraceScopeName DistanceFieldCopyPassName("Renderer.DistanceFieldAtlasCopy");
 TraceScopeName DistanceFieldUploadPassName("Renderer.DistanceFieldAtlasUpload");
 TraceScopeName DistanceFieldSamplePassName("Renderer.DistanceFieldSample");
@@ -79,6 +81,40 @@ Result<GraphTextureView> DistanceFieldWriteView(RenderGraph& graph, GraphTexture
     graphics::TextureViewDesc write;
     write.access = graphics::ViewAccess::ReadWrite;
     return graph.CreateTextureView(texture, write);
+}
+
+// 새 atlas를 지우는 pass다. 메시만 있고 놓인 객체가 없으면 올릴 brick이 없는 프레임에도 표본
+// pass가 atlas를 묶는다.
+Result<void> AddAtlasClear(const SceneGpuFrame& frame, GraphTexture atlas, uint32 depth) noexcept {
+    auto target = DistanceFieldWriteView(frame.graph, atlas);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    WritableTextureRegion region;
+    region.width = DistanceFieldAtlasSide;
+    region.height = DistanceFieldAtlasSide;
+    region.depth = depth * DistanceFieldBrickSize;
+    graphics::Device* device = &frame.device;
+    ShaderSet* shaders = &frame.shaders;
+    PipelineCache* cache = &frame.cache;
+    const GraphTextureView view = target.Value();
+    GraphPassAccesses accesses(frame.graph);
+    accesses.TextureView(view, graphics::ResourceAccess::UavCompute);
+    auto added = frame.graph.AddPass(
+        DistanceFieldClearPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [device, shaders, cache, view, region](GraphPassContext& pass) noexcept {
+            auto cleared =
+                ClearWritableTexture(*device, pass.Commands(), *shaders, *cache, pass.View(view),
+                                     ClearValue::Float(0.0f, 0.0f, 0.0f, 0.0f), region);
+            if (!cleared) {
+                Log::Error(LogRenderer,
+                           "The new distance field atlas could not be cleared ({Error}); bricks "
+                           "without a mesh hold undefined distances",
+                           ErrorCodeName(cleared.Error()));
+            }
+        });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
 } // namespace
@@ -339,7 +375,11 @@ Result<void> DistanceFieldGpu::PrepareAtlas(const SceneGpuFrame& frame, uint32 d
         return Result<void>::Failure(created.Error());
     }
 
-    if (!previous.IsNull()) {
+    if (previous.IsNull()) {
+        if (auto cleared = AddAtlasClear(frame, created.Value(), depth); !cleared) {
+            return cleared;
+        }
+    } else {
         auto target = DistanceFieldWriteView(frame.graph, created.Value());
         auto* parameters = frame.graph.AllocateParameters<DistanceFieldAtlasCopyParameters>();
         if (!target || parameters == nullptr) {

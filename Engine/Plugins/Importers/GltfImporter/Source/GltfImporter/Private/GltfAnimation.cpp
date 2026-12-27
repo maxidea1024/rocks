@@ -175,11 +175,12 @@ Result<void> ReadClip(const cgltf_data& data, const cgltf_node& meshNode,
         }
     }
 
-    auto relative = [&](const cgltf_node* node, bool stopAtJoint) {
+    // 부모 관절 기준 변환이다. 루트 관절은 부모 관절이 없어 장면 전역 변환이 된다.
+    auto relative = [&](const cgltf_node* node) {
         Mat4d result = Local(nodes[node - data.nodes]);
         for (auto* parent = node->parent; parent; parent = parent->parent) {
             const usize index = static_cast<usize>(parent - data.nodes);
-            if (stopAtJoint && jointNodes[index]) {
+            if (jointNodes[index]) {
                 break;
             }
 
@@ -204,18 +205,9 @@ Result<void> ReadClip(const cgltf_data& data, const cgltf_node& meshNode,
             }
         }
 
-        auto inverseMesh = TryInverseBindTransform(relative(&meshNode, false));
-        if (!inverseMesh) {
-            return Result<void>::Failure(inverseMesh.Error());
-        }
-
         for (usize i = 0; i < skin.joints_count; ++i) {
             const uint32 bone = remap[i];
-            Mat4d local = relative(skin.joints[i], true);
-            if (mesh.bones[bone].parentIndex == NoParentBone) {
-                local = local * inverseMesh.Value();
-            }
-
+            const Mat4d local = relative(skin.joints[i]);
             const auto pose =
                 Transform::TryFromMatrix(inverseBasis.Value() * local * basis, 1.0e-4);
             if (!pose) {

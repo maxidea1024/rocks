@@ -2,7 +2,8 @@
 
 이 문서는 C++ 멤버 함수의 리플렉션 `ROCKS_FUNCTION`(UiToolkit CU2, UE `UFUNCTION` 대응)을 정한다: 선언 규칙과 지정자, 런타임 함수 schema, 생성 호출 frame·thunk, 범용 호출 API, 식별(FunctionId), 단계. 사용처는 Sparks binding(EI1b — [SparksBinding](SparksBinding.ko.md)), UI 바인딩 변환 함수(UiToolkit 5절), 치트 함수(CVar 14.3절 CVR8), Inspector 버튼·에디터 명령(UiToolkit 7.3 (c)), 함수 바인딩 이벤트(InputActions IA7 — rocks-d2 요구). 구조는 UE 5.8을 따르고 이름은 Rocks식이다(UE 이름은 대응표에만).
 
-- 개정 10(2026-12-27): FD12 세부 패널 버튼 지정자 확정 — `EditorButton`과 부속 `DisplayName`·`Category`·`Help`·`DisplayPriority`. 정보는 실행 schema가 아니라 선언한 클래스의 `TypeEditorMeta::buttons`에 싣고(RMC2718·RMC2719), descriptor 형식은 그대로다. 상세는 [ScriptRuntime 55장](ScriptRuntime/55-EI13.ko.md) 55.4절.
+- 개정 11(2026-12-27): FD12 세부 패널 버튼 지정자 확정 — `EditorButton`과 부속 `DisplayName`·`Category`·`Help`·`DisplayPriority`. 정보는 실행 schema가 아니라 선언한 클래스의 `TypeEditorMeta::buttons`에 싣고(RMC2718·RMC2719), descriptor 형식은 그대로다. 상세는 [ScriptRuntime 55장](ScriptRuntime/55-EI13.ko.md) 55.4절.
+- 개정 10(2026-12-26): FD9에 형식 무관 배열 칸 접근을 더했다 — 반환 `ArrayResult(view, array)`와 매개변수 `ArrayArgument(index, view, array)`, 원소를 읽고 쓰는 `RuntimeArrayView`(ScriptRuntime 27장 31.4·31.6절).
 - 개정 9(2026-12-25): FD7에 공개 전 객체 호출 `invokeUnpublished`(`FunctionCall::InvokeUnpublished`) — `ScriptSetter` 함수에만 낸다. Sparks 소유 component의 생성 인자가 계산 속성의 setter를 지난다(ScriptRuntime 08 f9-D5).
 - 개정 8(2026-12-18): FR3 구현 반영(ScriptRuntime EI10a–d, 33.6–33.10절) — FD13의 `invokeBase` 예약 칸을 없앴다(e10-D4: 기반 구현은 "가장 가까운 C++ 구현"이라 함수 ops가 알 수 없다 — 생성 대리의 `RuntimeScriptProxyOps::baseCalls`와 `FunctionCall::InvokeBase`가 맡는다). FD7 frame을 생성 대리도 쓴다.
 - 개정 7(2026-12-18): FD12 치트 지정자 확정 — `Cheat`·`Authority`·`Help`(치트 함수 전용, `FunctionFlags::Cheat`·`Authority`, 실행 schema `FunctionSchema::help`, RMC2707·RMC2708, descriptor schema 22). 상세는 [CVar 24장](CVarSystem/24-CheatSetDesign.ko.md).

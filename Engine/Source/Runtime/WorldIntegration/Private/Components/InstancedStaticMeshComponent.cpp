@@ -525,14 +525,16 @@ void InstancedStaticMeshComponent::SetCullDistances(int32 start, int32 end) noex
 
 // --- bounds ---
 
-ComponentBounds InstancedStaticMeshComponent::CalcBounds(const Transform& world) const noexcept {
-    if (!HasLoadedMeshInfo() || perInstanceSmData_.IsEmpty()) {
-        return StaticMeshComponent::CalcBounds(world);
+ComponentBounds
+InstancedStaticMeshComponent::CalcMeshBounds(const Transform& world,
+                                             const ComponentBounds& mesh) const noexcept {
+    if (perInstanceSmData_.IsEmpty()) {
+        return MeshComponent::CalcBounds(world);
     }
 
     // UE CalcBoundsImpl(:3133): 메시 상자를 인스턴스 × bound 행렬로 옮겨 상자 bounds로 합치고
     // (Builder — 상자에서 구), 끝에 BoundsScale을 곱한다(CalcBounds :3057).
-    ComponentBounds meshBox = LoadedMeshInfo().bounds;
+    ComponentBounds meshBox = mesh;
     meshBox.sphereRadius = 0.0;
     const Mat4d boundMatrix = world.ToMatrix();
     ComponentBounds result;

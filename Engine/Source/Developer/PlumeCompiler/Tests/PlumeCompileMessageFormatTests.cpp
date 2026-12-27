@@ -121,6 +121,10 @@ TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
          "Port parameter System.Fx is given two different port values"},
         {Code::PortParameterBindingCycle, "System.A",
          "Port parameter System.A is part of a binding cycle"},
+        {Code::PortUserParameterNotAllowed, "User.Info",
+         "User parameter User.Info has a port type that cannot be a user parameter"},
+        {Code::PortNamespaceNotAllowed, "System.Info",
+         "Port parameter System.Info has a port type that cannot be in the System namespace"},
     };
 
     for (const PortText& entry : expected) {
@@ -128,7 +132,7 @@ TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
         CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
     }
 
-    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::PortParameterBindingCycle) + 1);
+    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::PortNamespaceNotAllowed) + 1);
 }
 
 } // namespace rocks::plume_compiler_test

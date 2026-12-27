@@ -13,6 +13,7 @@
 - 개정 427(2026-12-27): 객체 없는 실행의 fault·`try` 실패 로그는 `object #0` 대신 `no object`다(48장 35.4절 lg-D6). slot 0도 쓰는 번호라 구별되지 않았다. 시험 `ScriptLog_EngineFaultWithoutObject`.
 - 개정 426(2026-12-26): 설정의 기본 Director로 Sparks 클래스를 고를 수 있다(54장 54.8절 11c-D4). 클래스가 첫 World에서 등록되는데 이름은 엔진 시작에서 확인해, 그런 게임은 시작하지 못했다.
 - 개정 425(2026-12-26): fault와 실행을 끝낸 `try` 실패를 위치마다 한 번 엔진 로그에 남긴다(48장 35.4절 lg-D6–lg-D8). 언어 8.2절·8.3절이 정한 보고가 빠져 있었다.
+- 개정 424(2026-12-26): 스크립트가 부르는 엔진 함수가 값 `Array<E>` 인자를 받는다(27장 31.6절 — EI2f6c의 인자 몫, `RuntimeArrayView` 쓰기 연산, `FunctionCall::ArrayArgument`).
 - 개정 423(2026-12-25): 스크립트 객체의 host가 다시 읽은 번호와 격리 여부를 알려 준다(46장 so-D11·so-D12 — `World::ScriptRevision`, `World::IsScriptObjectIsolated`).
 - 개정 422(2026-12-25): 다른 객체 안에만 있는 클래스(Within)의 기본값 대조 생략은 Warning이 아니라 Info다(EI2d3). 능력처럼 엔진이 Within으로 정한 기반을 파생하는 것은 잘못이 아니다.
 - 개정 421(2026-12-25): 스크립트가 부른 엔진 함수도 Sparks 클래스의 객체를 만들 수 있다(25장 29.18절 b-D9 — World가 만드는 동안 spawn 범위를 연다).

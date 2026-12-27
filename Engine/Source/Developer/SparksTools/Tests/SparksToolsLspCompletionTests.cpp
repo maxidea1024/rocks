@@ -1085,12 +1085,12 @@ TEST(SparksLsp_CompletionHidesFullOnlyFunctionsInCore) {
     constexpr StringView Host =
         "{ format: 1, package: 'Rocks', module: 'Streaming', hostDefined: true, types: [\n"
         "    { extends: 'World', functions: [\n"
-        "        { name: 'Prepare', id: '5a7e0000000000000000000000000051', fullOnly: true },\n"
-        "        { name: 'Preview', id: '5a7e0000000000000000000000000052' }] }] }\n";
+        "        { name: 'GlowFull', id: '5a7e0000000000000000000000000051', fullOnly: true },\n"
+        "        { name: 'GlowBoth', id: '5a7e0000000000000000000000000052' }] }] }\n";
     constexpr StringView Main = "class Door : ScriptableComponent {\n"
                                 "    on Start() {\n"
-                                "        World.Pre;\n"
-                                "        World.Prepare;\n"
+                                "        World.Glo;\n"
+                                "        World.GlowFull;\n"
                                 "    }\n"
                                 "}\n";
     SystemAllocator allocator;
@@ -1116,8 +1116,8 @@ TEST(SparksLsp_CompletionHidesFullOnlyFunctionsInCore) {
             .Open(basic.View(), 1, Main)
             .At(10, "textDocument/completion", game.View(), 2, 17)
             .At(11, "textDocument/completion", basic.View(), 2, 17)
-            .At(12, "textDocument/completion", game.View(), 3, 21)
-            .At(13, "textDocument/completion", basic.View(), 3, 21)
+            .At(12, "textDocument/completion", game.View(), 3, 22)
+            .At(13, "textDocument/completion", basic.View(), 3, 22)
             .End(2);
         const LspRun run = LspRunScript(allocator, {}, script.text.View());
         CHECK(run.code == LspTestClean);
@@ -1128,11 +1128,11 @@ TEST(SparksLsp_CompletionHidesFullOnlyFunctionsInCore) {
                 .View()
                 .Contains(text.View(), StringComparison::CaseSensitive);
         };
-        CHECK(offers(10, "Prepare"));
-        CHECK(offers(10, "Preview"));
-        CHECK(!offers(11, "Prepare"));
-        CHECK(offers(11, "Preview"));
-        CHECK(offers(12, "Prepare"));
+        CHECK(offers(10, "GlowFull"));
+        CHECK(offers(10, "GlowBoth"));
+        CHECK(!offers(11, "GlowFull"));
+        CHECK(offers(11, "GlowBoth"));
+        CHECK(offers(12, "GlowFull"));
         CHECK(LspResultText(allocator, run.output.View(), 13).View() ==
               "{\"isIncomplete\":false,\"items\":[]}");
     }

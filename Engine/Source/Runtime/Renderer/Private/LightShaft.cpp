@@ -22,6 +22,12 @@ constexpr double LightShaftOcclusionOriginScale = 0.2;
 // bloom 거리 mask의 시작(범위의 반)이다.
 constexpr double LightShaftBloomDepthStart = 0.5;
 
+// bloom 미리 흐림 kernel이다(표준 편차 2 texel, 반지름 6 — 가운데와 양쪽 bilinear 짝 셋의
+// 거리(texel)와 가중치, 셰이더와 같은 값)다.
+constexpr double LightShaftPrefilterCenter = 0.199675627;
+constexpr double LightShaftPrefilterOffsets[3] = {1.4073334, 3.294214972, 5.201813222};
+constexpr double LightShaftPrefilterWeights[3] = {0.297322513, 0.091848343, 0.010991331};
+
 double LightShaftSaturate(double value) noexcept {
     return math::Clamp(value, 0.0, 1.0);
 }
@@ -31,11 +37,28 @@ Vec2d LightShaftTexelUv(IntVec2 size, int32 x, int32 y) noexcept {
     return Vec2d((x + 0.5) / size.x, (y + 0.5) / size.y);
 }
 
-// view UV의 장면 texel 번호다(셰이더 Load — 뒤 끝은 자른다).
-usize LightShaftSceneIndex(IntVec2 sceneSize, const Vec2d& uv) noexcept {
-    const int32 x = math::Clamp(static_cast<int32>(uv.x * sceneSize.x), 0, sceneSize.x - 1);
-    const int32 y = math::Clamp(static_cast<int32>(uv.y * sceneSize.y), 0, sceneSize.y - 1);
-    return static_cast<usize>(y) * static_cast<usize>(sceneSize.x) + static_cast<usize>(x);
+// 다운샘플 표본 하나다: 장면 texel 번호와 bilinear 가중이다.
+struct LightShaftSceneTap {
+    usize index = 0;
+    double weight = 0.0;
+};
+
+constexpr int32 LightShaftSceneTapCount = 4;
+
+// view UV를 둘러싼 장면 texel 넷 가운데 tap번째다(셰이더 LightShaftSceneTap — 끝은 자른다).
+LightShaftSceneTap LightShaftSceneTapOf(IntVec2 sceneSize, const Vec2d& uv, int32 tap) noexcept {
+    const double px = uv.x * sceneSize.x - 0.5;
+    const double py = uv.y * sceneSize.y - 0.5;
+    const double bx = math::Floor(px);
+    const double by = math::Floor(py);
+    const int32 ox = tap % 2;
+    const int32 oy = tap / 2;
+    const int32 x = math::Clamp(static_cast<int32>(bx) + ox, 0, sceneSize.x - 1);
+    const int32 y = math::Clamp(static_cast<int32>(by) + oy, 0, sceneSize.y - 1);
+    LightShaftSceneTap out;
+    out.index = static_cast<usize>(y) * static_cast<usize>(sceneSize.x) + static_cast<usize>(x);
+    out.weight = (ox == 0 ? 1.0 - (px - bx) : px - bx) * (oy == 0 ? 1.0 - (py - by) : py - by);
+    return out;
 }
 
 // 화면 가장자리에서 1, 가운데서 0인 mask다(UE EdgeMask — 정규화 좌표는 (uv − 최소) ÷ 최대).
@@ -86,7 +109,7 @@ Vec3d LightShaftToLight(const RenderLightDesc& light) noexcept {
 
 LightShaftParameters ComputeLightShaftParameters(const RenderView& view,
                                                  const RenderLightDesc& light,
-                                                 uint32 downsampleFactor) noexcept {
+                                                 uint32 downsampleFactor, bool temporal) noexcept {
     LightShaftParameters parameters;
     const int32 factor = static_cast<int32>(math::Clamp(
         downsampleFactor, LightShaftMinDownsampleFactor, LightShaftMaxDownsampleFactor));
@@ -98,9 +121,11 @@ LightShaftParameters ComputeLightShaftParameters(const RenderView& view,
     parameters.uvMinMax = Vec4d(0.5 / width, 0.5 / height, 1.0 - 0.5 / width, 1.0 - 0.5 / height);
     // 광원 위치(translated world — 카메라가 원점)를 투영한다.
     const Vec3d toLight = LightShaftToLight(light);
-    const Vec4d clip = view.translatedWorldToClip.TransformVector4(
-        Vec4d(toLight.x * LightShaftWorldMax, toLight.y * LightShaftWorldMax,
-              toLight.z * LightShaftWorldMax, 1.0));
+    const Mat4d& worldToClip =
+        temporal ? view.translatedWorldToClipNoJitter : view.translatedWorldToClip;
+    const Vec4d clip = worldToClip.TransformVector4(Vec4d(toLight.x * LightShaftWorldMax,
+                                                          toLight.y * LightShaftWorldMax,
+                                                          toLight.z * LightShaftWorldMax, 1.0));
     parameters.visible = clip.w > 0.0;
     if (parameters.visible) {
         const double inverseW = 1.0 / clip.w;
@@ -151,8 +176,14 @@ Result<void> LightShaftDownsampleOcclusion(const LightShaftParameters& parameter
     for (int32 y = 0; y < out.size.y; ++y) {
         for (int32 x = 0; x < out.size.x; ++x) {
             const Vec2d uv = LightShaftTexelUv(out.size, x, y);
-            const double depth = sceneDepth[LightShaftSceneIndex(sceneSize, uv)];
-            const double mask = LightShaftSaturate(depth * parameters.inverseOcclusionDepthRange);
+            double mask = 0.0;
+            for (int32 index = 0; index < LightShaftSceneTapCount; ++index) {
+                const LightShaftSceneTap tap = LightShaftSceneTapOf(sceneSize, uv, index);
+                mask += LightShaftSaturate(sceneDepth[tap.index] *
+                                           parameters.inverseOcclusionDepthRange) *
+                        tap.weight;
+            }
+
             out.texels[static_cast<usize>(y) * static_cast<usize>(out.size.x) +
                        static_cast<usize>(x)] =
                 Vec3d(math::Max(mask, LightShaftEdgeMask(parameters, uv)), 1.0, 1.0);
@@ -178,28 +209,60 @@ Result<void> LightShaftDownsampleBloom(const LightShaftParameters& parameters,
     for (int32 y = 0; y < out.size.y; ++y) {
         for (int32 x = 0; x < out.size.x; ++x) {
             const Vec2d uv = LightShaftTexelUv(out.size, x, y);
-            const usize index = LightShaftSceneIndex(sceneSize, uv);
-            const Vec3d color = sceneColor[index];
-            const double luminance =
-                math::Max(Dot(color, LightShaftLuminanceWeights), LightShaftMinLuminance);
-            const double adjusted = math::Clamp(luminance - parameters.bloomThreshold, 0.0,
-                                                parameters.bloomMaxBrightness);
-            const Vec3d bloom =
-                color * (parameters.bloomScale / luminance * adjusted * LightShaftBloomGain);
-            // 깊이 범위 뒤 반의 픽셀만 bloom이 된다(UE BloomDistanceMask).
-            const double distanceMask = LightShaftSaturate(
-                range > 0.0 ? (sceneDepth[index] - LightShaftBloomDepthStart / range) * range
-                            : 0.0);
+            Vec3d bloom;
+            for (int32 index = 0; index < LightShaftSceneTapCount; ++index) {
+                const LightShaftSceneTap tap = LightShaftSceneTapOf(sceneSize, uv, index);
+                const Vec3d color = sceneColor[tap.index];
+                const double luminance =
+                    math::Max(Dot(color, LightShaftLuminanceWeights), LightShaftMinLuminance);
+                const double adjusted = math::Clamp(luminance - parameters.bloomThreshold, 0.0,
+                                                    parameters.bloomMaxBrightness);
+                // 깊이 범위 뒤 반의 픽셀만 bloom이 된다(UE BloomDistanceMask).
+                const double distanceMask = LightShaftSaturate(
+                    range > 0.0
+                        ? (sceneDepth[tap.index] - LightShaftBloomDepthStart / range) * range
+                        : 0.0);
+                bloom = bloom + color * (parameters.bloomScale / luminance * adjusted *
+                                         LightShaftBloomGain * distanceMask * tap.weight);
+            }
+
             const double originMask =
                 1.0 - LightShaftSaturate(LightShaftOriginDistance(parameters, uv) *
                                          LightShaftBloomOriginScale);
             const double masks =
-                distanceMask * (1.0 - LightShaftEdgeMask(parameters, uv)) * originMask * originMask;
+                (1.0 - LightShaftEdgeMask(parameters, uv)) * originMask * originMask;
             out.texels[static_cast<usize>(y) * static_cast<usize>(out.size.x) +
                        static_cast<usize>(x)] =
                 Vec3d(bloom.x * parameters.bloomTint.x, bloom.y * parameters.bloomTint.y,
                       bloom.z * parameters.bloomTint.z) *
                 masks;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> LightShaftPrefilter(const LightShaftImage& source, bool vertical,
+                                 LightShaftImage& out) noexcept {
+    if (auto resized = LightShaftResize(out, source.size); !resized) {
+        return resized;
+    }
+
+    const Vec2d step = vertical ? Vec2d(0.0, 1.0 / math::Max(source.size.y, 1))
+                                : Vec2d(1.0 / math::Max(source.size.x, 1), 0.0);
+    for (int32 y = 0; y < out.size.y; ++y) {
+        for (int32 x = 0; x < out.size.x; ++x) {
+            const Vec2d uv = LightShaftTexelUv(out.size, x, y);
+            Vec3d sum = SampleLightShaftImage(source, uv) * LightShaftPrefilterCenter;
+            for (uint32 pair = 0; pair < 3; ++pair) {
+                const Vec2d offset = step * LightShaftPrefilterOffsets[pair];
+                sum = sum + (SampleLightShaftImage(source, uv + offset) +
+                             SampleLightShaftImage(source, uv - offset)) *
+                                LightShaftPrefilterWeights[pair];
+            }
+
+            out.texels[static_cast<usize>(y) * static_cast<usize>(out.size.x) +
+                       static_cast<usize>(x)] = sum;
         }
     }
 

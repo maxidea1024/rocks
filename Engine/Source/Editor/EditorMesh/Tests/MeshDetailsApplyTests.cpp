@@ -2,12 +2,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "MeshDetailsTestSupport.h"
+#include "MeshDetailsApplyTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <Mesh/MeshBuildSettings.generated.h>
 #include <Object/EditorDisplayText.h>
-#include <ToolElements/Dialogs/AppReturnType.h>
 #include <UiFramework/Controls/VectorInputBox.h>
 
 // 정적 메시 LOD Settings 범주와 빌드 설정 모으기·적용 시험이다(Docs/Design/MeshEditor 9.11절).
@@ -41,129 +39,6 @@ constexpr StringView BuildTags[] = {"recomputeNormals",
                                     "maxRadiaMeshCards",
                                     "ApplyChanges"};
 
-// 정적 메시의 LOD Settings 범주와 빌드 묶음까지 보는 Details다.
-struct Builds : Sections {
-    explicit Builds(Scene& scene, bool allLods = true) noexcept
-        : Sections(scene, MeshEditorKind::Static, allLods, false), scene(scene) {
-    }
-
-    uint64 SettingsKey(StringView tag) noexcept {
-        StringBuilder<> persist(allocator);
-        CHECK(persist.TryAppendFormat("StaticMesh/LOD Settings/{}", tag));
-        return view->FindField(persist.View()).Key();
-    }
-
-    uint64 BuildKey(uint32 lod, StringView tag) noexcept {
-        StringBuilder<> path(allocator);
-        CHECK(path.TryAppendFormat("BuildSettings/{}", tag));
-        return KeyOf(lod, path.View());
-    }
-
-    SharedPtr<ui::Element> Cell(uint64 key) noexcept {
-        ui::PropertyGridItem item;
-        if (!Source().Describe(key, item)) {
-            return {};
-        }
-
-        auto made = Source().MakeValueElement(item, allocator);
-        return made ? made.Value() : SharedPtr<ui::Element>{};
-    }
-
-    bool RowEnabled(uint64 key) noexcept {
-        ui::PropertyGridItem item;
-        CHECK(Source().Describe(key, item));
-        return item.enabled;
-    }
-
-    MeshBuildSettings Stored(usize lod) noexcept {
-        MeshBuildSettings build;
-        CHECK(scene.ReadBox([&](const StaticMesh& mesh) noexcept {
-            build = mesh.sourceLods[lod].build;
-            return true;
-        }));
-        return build;
-    }
-
-    float ScreenSize(usize lod) noexcept {
-        float size = -1;
-        CHECK(scene.ReadBox([&](const StaticMesh& mesh) noexcept {
-            size = mesh.sourceLods[lod].screenSize.defaultValue;
-            return true;
-        }));
-        return size;
-    }
-
-    bool AutoScreenSize() noexcept {
-        bool automatic = false;
-        CHECK(scene.ReadBox([&](const StaticMesh& mesh) noexcept {
-            automatic = mesh.autoComputeLodScreenSize;
-            return true;
-        }));
-        return automatic;
-    }
-
-    // LOD lod의 법선 다시 계산을 끈 값을 모은다.
-    bool StageNormals(uint32 lod) noexcept {
-        const MeshBuildSettings* now = layout->FindBuild(lod);
-        if (now == nullptr) {
-            return false;
-        }
-
-        MeshBuildSettings next = *now;
-        next.recomputeNormals = false;
-        return layout->StageBuild(lod, next);
-    }
-
-    bool Undo() noexcept {
-        const bool done = scene.commands.Undo(scene.Header(scene.boxDoc)).IsSuccess();
-        view->FlushPending();
-        return done;
-    }
-
-    bool Redo() noexcept {
-        const bool done = scene.commands.Redo(scene.Header(scene.boxDoc)).IsSuccess();
-        view->FlushPending();
-        return done;
-    }
-
-    Scene& scene;
-};
-
-// Box에 LOD를 count개 더한다. 빈 원본도 정상 원본이다.
-bool AddLods(Scene& scene, uint32 count, bool hasSource = true) noexcept {
-    bool added = true;
-    return scene.EditBox(LodFields, [&](StaticMesh& mesh) noexcept {
-        for (uint32 index = 0; index < count; ++index) {
-            StaticMeshSourceLod lod(scene.allocator);
-            lod.hasSource = hasSource;
-            added = mesh.sourceLods.TryPushBack(Move(lod)).IsOk() && added;
-        }
-    }) && added;
-}
-
-ui::CheckBox* AsCheck(const SharedPtr<ui::Element>& cell) noexcept {
-    return ui::ElementCast<ui::CheckBox>(cell.Get());
-}
-
-ui::Button* ButtonIn(const SharedPtr<ui::Element>& cell) noexcept {
-    return FindPart<ui::Button>(cell.Get(), [](const ui::Button&) noexcept { return true; });
-}
-
-// 스핀 칸을 글자 모드로 바꾸고 초점을 준다.
-bool BeginTyping(ui::NumericEntryBox& box) noexcept {
-    ui::SpinBox* spin = box.Spin();
-    if (spin == nullptr || spin->Editor() == nullptr) {
-        return false;
-    }
-
-    input::InputEvent enter;
-    enter.type = input::InputEventType::KeyDown;
-    enter.key = input::Key::Enter;
-    (void)spin->OnKeyEvent({.user = SectionTestUser, .input = enter});
-    spin->Editor()->OnFocusReceived(SectionTestUser);
-    return spin->IsEditing();
-}
-
 // 배율 칸의 한 성분에 text를 쳐서 초점을 잃으며 확정한다.
 bool TypeAxis(ui::VectorInputBox& box, uint32 axis, StringView text) noexcept {
     ui::NumericEntryBox* entry = box.Entry(axis);
@@ -177,48 +52,6 @@ bool TypeAxis(ui::VectorInputBox& box, uint32 axis, StringView text) noexcept {
     editor.OnFocusLost(SectionTestUser);
     return typed;
 }
-
-// 닫기 물음 하나를 잡아 두고 시험이 답한다(9.7절).
-struct CloseQuestion {
-    explicit CloseQuestion(Builds& details) noexcept : layout(*details.layout) {
-        layout.SetCloseHook(MeshDetailsLayout::CloseHook::CreateRaw(this, &CloseQuestion::Ask));
-    }
-
-    ~CloseQuestion() noexcept {
-        layout.SetCloseHook({});
-    }
-
-    void Ask(const Text& text, MeshDetailsLayout::CloseAnswer&& answer) noexcept {
-        ++asked;
-        named = ShowsAs(text, "Would you like to apply level of detail changes to Box?\n\n"
-                              "(No will lose all changes!)");
-        pending = Move(answer);
-    }
-
-    // 묻기를 부른다(from은 hook이 있으면 쓰지 않는다).
-    ErrorCode Begin(const ui::Element& from) noexcept {
-        auto begun = layout.AskBeforeClose(
-            from, MeshDetailsLayout::CloseReply::CreateLambda([this](bool close) noexcept {
-                ++replies;
-                closed = close;
-            }));
-        return begun ? ErrorCode::None : begun.Error();
-    }
-
-    void Answer(ui::AppReturnType answer) noexcept {
-        MeshDetailsLayout::CloseAnswer call = Move(pending);
-        pending = {};
-        call.ExecuteIfBound(answer);
-    }
-
-    MeshDetailsLayout& layout;
-    MeshDetailsLayout::CloseAnswer pending{};
-    // 글이 에셋 이름을 넣은 UE 글인지다.
-    bool named = false;
-    uint32 asked = 0;
-    uint32 replies = 0;
-    bool closed = false;
-};
 
 } // namespace
 
@@ -259,8 +92,8 @@ bool MakeThreeLods(Scene& scene) noexcept {
     });
 }
 
-// LOD Settings 범주: 행 차례와 켜짐(LOD 하나면 Minimum LOD·Num Streamed LODs 꺼짐, LOD 수는 늘
-// 꺼짐), 대신 보이는 기본 필드 행은 없다.
+// LOD Settings 범주: 행 차례와 켜짐(LOD 하나면 Minimum LOD·Num Streamed LODs 꺼짐), 대신 보이는
+// 기본 필드 행은 없다.
 TEST(MeshDetailsApply_LodSettingsRows) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -285,20 +118,22 @@ TEST(MeshDetailsApply_LodSettingsRows) {
     CHECK(!details.RowEnabled(details.SettingsKey("LODImport")));
     CHECK(!details.RowEnabled(details.SettingsKey("MinLOD")));
     CHECK(!details.RowEnabled(details.SettingsKey("NumStreamedLODs")));
-    CHECK(!details.RowEnabled(details.SettingsKey("NumberOfLODs")));
+    CHECK(details.RowEnabled(details.SettingsKey("NumberOfLODs")));
     CHECK(details.RowEnabled(details.SettingsKey("AutoComputeLOD")));
 
     SharedPtr<ui::Element> count = details.Cell(details.SettingsKey("NumberOfLODs"));
     ui::NumericEntryBox* box = FindNumber(count.Get());
     REQUIRE(box != nullptr);
     CHECK(box->Value() && box->Value().Value() == 1.0);
-    CHECK(TipShows(box, "Automatic mesh reduction is not available. Import LOD levels instead."));
+    CHECK(TipShows(box,
+                   "The number of LODs for this static mesh. New LODs are generated by reducing "
+                   "an earlier LOD."));
 
     REQUIRE(AddLods(scene, 2));
     details.view->FlushPending();
     CHECK(details.RowEnabled(details.SettingsKey("MinLOD")));
     CHECK(details.RowEnabled(details.SettingsKey("NumStreamedLODs")));
-    CHECK(!details.RowEnabled(details.SettingsKey("NumberOfLODs")));
+    CHECK(details.RowEnabled(details.SettingsKey("NumberOfLODs")));
     count = details.Cell(details.SettingsKey("NumberOfLODs"));
     box = FindNumber(count.Get());
     REQUIRE(box != nullptr);

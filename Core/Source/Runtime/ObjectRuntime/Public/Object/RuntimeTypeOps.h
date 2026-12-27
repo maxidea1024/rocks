@@ -880,11 +880,16 @@ struct RuntimeValueOps {
     const void* (*optionalValue)(const void* optional) noexcept = nullptr;
 };
 
-// 함수 칸 Array<E>의 형식 무관 보기다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.4절 i3-D1 —
-// C++ 형식을 모르는 호출자가 반환 배열을 읽는다). element는 E의 값 연산 표, size는 원소 수,
-// at은 index(< size) 원소의 주소(읽기만 한다), readElement는 단일 값 원소(수·enum·문자열·참조 등
-// — FieldValue로 읽는 형식)를 value에 읽는다(struct·수학 값 등 aggregate 원소는 null — 호출자가
-// 원소 주소로 읽는다). 정적 수명이다.
+// 함수 칸 Array<E>의 형식 무관 보기다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.4절 i3-D1·
+// 31.6절 — C++ 형식을 모르는 호출자가 반환 배열을 읽고 인자 배열을 채운다). element는 E의 값 연산
+// 표, size는 원소 수, at은 index(< size) 원소의 주소(읽기만 한다), readElement는 단일 값
+// 원소(수·enum·문자열·참조 등 — FieldValue로 읽는 형식)를 value에 읽는다(struct·수학 값 등
+// aggregate 원소는 null — 호출자가 원소 주소로 읽는다). 정적 수명이다.
+//
+// 쓰기 연산은 인자 칸에만 쓴다. reset은 배열을 비우고 기본값 원소 count개로 채운다(실패하면 만든
+// 원소까지만 남는다 — OutOfMemory·Overflow). elementAt은 index(< size) 원소의 쓸 수 있는 주소로,
+// 다음 reset까지 유효하다. writeElement는 단일 값 원소에 value를 쓴다(RuntimeParameterOps::write와
+// 같은 변환·검사 — aggregate 원소는 null이고 호출자가 elementAt 주소에 쓴다).
 //
 // 사용 예:
 //   const RuntimeArrayView* view = nullptr;
@@ -894,11 +899,20 @@ struct RuntimeValueOps {
 //           const void* element = view->at(array, index);
 //       }
 //   }
+//   void* argument = nullptr;
+//   if (call.ArrayArgument(0, view, argument) && view->reset(argument, 2)) {
+//       view->writeElement(registry, access, view->elementAt(argument, 0), first, allocator);
+//   }
 struct RuntimeArrayView {
     const RuntimeValueOps* element = nullptr;
     usize (*size)(const void* array) noexcept = nullptr;
     const void* (*at)(const void* array, usize index) noexcept = nullptr;
     Result<void> (*readElement)(const void* element, FieldValue& value) noexcept = nullptr;
+    Result<void> (*reset)(void* array, usize count) noexcept = nullptr;
+    void* (*elementAt)(void* array, usize index) noexcept = nullptr;
+    Result<void> (*writeElement)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 void* element, const FieldValue& value,
+                                 Allocator& valueAllocator) noexcept = nullptr;
 };
 
 // 함수 매개변수·반환 칸 하나의 연산이다(Docs/Design/FunctionReflection.ko.md FD9). value는 칸

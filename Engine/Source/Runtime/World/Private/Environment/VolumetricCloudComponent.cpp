@@ -212,6 +212,14 @@ Result<void> VolumetricCloudComponent::SetVisibleInRealTimeSkyCaptures(bool visi
     return AssignVisibleInRealTimeSkyCaptures(visible);
 }
 
+Result<void> VolumetricCloudComponent::SetWindVelocity(const Vec3d& velocity) noexcept {
+    if (!component_checks::FiniteVector(velocity)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignWindVelocity(velocity);
+}
+
 bool VolumetricCloudComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     return kind == SystemStateKind::Render || SceneComponent::WantsSystemState(kind);
 }

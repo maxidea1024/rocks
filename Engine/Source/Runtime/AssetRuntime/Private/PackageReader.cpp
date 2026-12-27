@@ -1317,6 +1317,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "HardDependencyBudgetExceeded";
     case AssetDiagnosticCode::EmptyMesh:
         return "EmptyMesh";
+    case AssetDiagnosticCode::PlumePortRendererOutsideSystem:
+        return "PlumePortRendererOutsideSystem";
     case AssetDiagnosticCode::ImportedMorphDropped:
         return "ImportedMorphDropped";
     case AssetDiagnosticCode::EncoderUnavailable:

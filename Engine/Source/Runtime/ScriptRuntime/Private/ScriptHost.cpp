@@ -657,8 +657,50 @@ Result<usize> ScriptHost::EngineDescriptor(const FunctionSchema& schema,
         expected.Append("x");
     }
 
+    // 값 Array의 원소 글자다(결과와 인자가 같은 형식을 받는다 — 27장 31.4절 i3-D2·31.6절). 받지
+    // 않으면 null이고 why에 원인 글자를 둔다.
+    const auto arrayElementLetter = [&](const ParameterSchema& slot, const RuntimeArrayView* view,
+                                        const char*& why) noexcept -> const char* {
+        const char* letter = ElementLetter(slot.element);
+        if (letter == nullptr || IsTagValue(slot.element) || view == nullptr) {
+            why = "an Array must hold numbers, enums, strings, Soft or class references, weak "
+                  "object references, math values or engine structs";
+            return nullptr;
+        }
+
+        if (IsEngineStruct(slot.element) && !StructLayoutIndex(slot.element.type)) {
+            why = "the Array struct element has no script layout";
+            return nullptr;
+        }
+
+        return letter;
+    };
     for (usize index = firstParameter; index < schema.parameters.Size(); ++index) {
         const char* why = nullptr;
+        // 값 Array 인자는 엔진 함수 호출만 받는다(31.6절 — 이벤트·재정의 인자는 엔진 → VM 방향이라
+        // AppendParameterLetter가 거부한다).
+        if (schema.parameters[index].value.kind == ValueKind::Array) {
+            const char* letter =
+                arrayElementLetter(schema.parameters[index], ops.parameters[index].array, why);
+            if (letter == nullptr) {
+                return refuse(ErrorCode::Unsupported, why);
+            }
+
+            // 원소 경로 쓰기는 강한 참조를 막는다(struct 매개변수와 같다 — 12절 EI2f5f).
+            if (IsEngineStruct(schema.parameters[index].element)) {
+                auto layout = StructLayoutIndex(schema.parameters[index].element.type);
+                if (!layout || LayoutHasStrongReference(layout.Value())) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "an Array parameter of structs holding object references is not "
+                                  "supported");
+                }
+            }
+
+            expected.Append(first ? "A<" : ",A<").Append(letter).Append(">");
+            first = false;
+            continue;
+        }
+
         if (!AppendParameterLetter(schema.parameters[index], first, expected, why)) {
             return refuse(ErrorCode::Unsupported, why);
         }
@@ -712,17 +754,14 @@ Result<usize> ScriptHost::EngineDescriptor(const FunctionSchema& schema,
         expected.Append("?<").Append(LetterOf(schema.result.element)).Append(">");
     } else if (schema.result.value.kind == ValueKind::Array) {
         // Array 결과는 원소마다 VM 배열로 읽는다(27장 31.4절 i3-D2 — Map·Set은 아직 없다).
-        const char* element = ElementLetter(schema.result.element);
-        if (returnsResult || element == nullptr || IsTagValue(schema.result.element) ||
-            ops.result.array == nullptr) {
-            return refuse(ErrorCode::Unsupported,
-                          "an Array result must hold numbers, enums, strings, Soft or class "
-                          "references, weak object references, math values or engine structs");
+        if (returnsResult) {
+            return refuse(ErrorCode::Unsupported, "a Result of an Array is not exposed to scripts");
         }
 
-        if (IsEngineStruct(schema.result.element) &&
-            !StructLayoutIndex(schema.result.element.type)) {
-            return refuse(ErrorCode::Unsupported, "the Array struct element has no script layout");
+        const char* why = nullptr;
+        const char* element = arrayElementLetter(schema.result, ops.result.array, why);
+        if (element == nullptr) {
+            return refuse(ErrorCode::Unsupported, why);
         }
 
         expected.Append("A<").Append(element).Append(">");
@@ -1824,7 +1863,9 @@ bool ScriptHost::AppendParameterLetter(const ParameterSchema& parameter, bool fi
 
     const char* letter = LetterOf(parameter.value);
     if (letter == nullptr) {
-        why = "a parameter type has no script value mapping yet (containers: EI2f6c)";
+        // 배열은 스크립트가 부르는 엔진 함수의 인자만 받는다(27장 31.6절 — EngineDescriptor).
+        why = "a parameter type has no script value mapping here (arrays are only passed from "
+              "scripts to engine functions)";
         return false;
     }
 
@@ -3218,6 +3259,21 @@ sparks::VmFaultKind ScriptHost::PrepareFromWindow(sparks::VmHostCall& call, cons
 
             const sparks::VmFaultKind fault =
                 SetStructArgument(call, binding, invocation, index, call.Buffers()[cursor.buf++]);
+            if (fault != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
+                return fault;
+            }
+
+            continue;
+        }
+
+        // 값 Array 인자는 칸의 배열에 원소마다 쓴다(27장 31.6절).
+        if (schema.parameters[index].value.kind == ValueKind::Array) {
+            if (cursor.buf >= call.Buffers().Size()) {
+                return StopOf(call, binding.name);
+            }
+
+            const sparks::VmFaultKind fault =
+                SetArrayArgument(call, binding, invocation, index, call.Buffers()[cursor.buf++]);
             if (fault != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
                 return fault;
             }

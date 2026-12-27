@@ -483,7 +483,11 @@ enum class AssetDiagnosticCode : uint16 {
     EmptyMesh,
     // 스킨 메시 재임포트의 경고다(Docs/Design/MeshEditor 17.10절 MX9f3 — detail = LOD 번호): 새
     // 원본의 위상이 달라, 파일에서 따로 넣은 morph target을 뺐다.
-    ImportedMorphDropped
+    ImportedMorphDropped,
+    // Plume 렌더러 정보 포트 쿠킹(Docs/Design/Plume/09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md
+    // 9.14.6절 — 오류): 포트 사본이 이 시스템 활성 slot 고른 판의 렌더러가 아닌 렌더러를 가리킨다
+    // (detail = 포트 근원 번호, related = 시스템 에셋 id).
+    PlumePortRendererOutsideSystem
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -289,6 +289,10 @@
       "source": "Port function {Name} was made by a newer version of the port; this engine cannot compile it",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.PortNamespaceNotAllowed": {
+      "source": "Port parameter {Name} has a port type that cannot be in the System namespace",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.PortParameterAssignedTwice": {
       "source": "Port parameter {Name} is given two different port values",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
@@ -311,6 +315,10 @@
     },
     "Plume.Compile.PortTypeUnknown": {
       "source": "Port type {Name} is not a registered data port type",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.PortUserParameterNotAllowed": {
+      "source": "User parameter {Name} has a port type that cannot be a user parameter",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
     "Plume.Compile.PortValueMissing": {

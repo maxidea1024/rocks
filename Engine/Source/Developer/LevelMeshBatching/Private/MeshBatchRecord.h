@@ -36,7 +36,7 @@ struct ComponentRecord {
 //   if (auto ready = recorder.Open(world); !ready) { return ready; }
 //   ComponentRecord record(allocator);
 //   auto encoded = recorder.Encode(component, owner, record);
-class ComponentRecorder {
+class ROCKS_LEVELMESHBATCHING_API ComponentRecorder {
 public:
     explicit ComponentRecorder(Allocator& allocator) noexcept;
     ComponentRecorder(const ComponentRecorder&) = delete;
@@ -60,6 +60,6 @@ private:
 };
 
 // record에 담지 않는 최상위 필드의 이름이다(시험이 같은 목록을 쓴다).
-Span<const StringView> SkippedFieldNames() noexcept;
+ROCKS_LEVELMESHBATCHING_API Span<const StringView> SkippedFieldNames() noexcept;
 
 } // namespace rocks::mesh_batch

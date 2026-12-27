@@ -49,6 +49,8 @@
 
 `{ id: Guid, name: Name, enabled: bool, mode: {Standard, Analytic}, emitter: 내장 PlumeEmitter 버전 데이터 | AnalyticEmitter, isolated(편집) }`. 이름은 시스템 안에서 고유하다(바꾸면 그 이름을 쓰는 매개변수 `Emitter.<이름>`·포트 참조를 컴파일러가 다시 묶는다 — UE `SetName`과 같다). 데이터셋 식별은 이름이 아니라 id로 한다(UE 주석의 "HACK" 해소, PUD10).
 
+렌더러 참조 다시 잇기(개정 164 — 9.14.6절, PUD305): 이미터를 시스템에 넣을 때 만드는 사본과 시스템 안 slot 복제는, 복제 범위 안 객체(렌더러)를 가리키는 참조(렌더러 정보 포트 기본값)를 사본 쪽 객체로 다시 잇는다. 범위 밖 참조는 그대로 둔다. 렌더러 객체의 Outer는 그 렌더러를 가진 이미터 판이다. 이 경로를 구현하는 편집기 단계(PU16)가 규칙과 시험을 함께 둔다.
+
 ## 4.4 `PlumeEmitter`와 버전 데이터
 
 `PlumeEmitter`는 버전 목록 `Array<EmitterVersionData>`와 노출 버전 번호를 가진다(UE `FNiagaraVersionedObject`). 버전 데이터 필드는 다음과 같다.

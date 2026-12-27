@@ -8,12 +8,13 @@
 #include "NavDebugInformation.h"
 #include "NavDebugLabels.h"
 #include "NavDynamicState.h"
-#include "NavPhysicsSettings.h"
+#include "NavLinkDefinitionDraw.h"
 #include "NavigationLog.h"
 
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Physics/WorldPhysicsSettings.h>
 #include <World/Debug/LineBatcher.h>
 #include <World/World.h>
 #include <string.h>
@@ -73,6 +74,14 @@ void NavigationWorldSubsystem::DrawDebug(const DebugDrawView& view, LineBatcher&
         }
     }
 
+    if (config.options.links) {
+        if (Result<void> drawn =
+                navigation::DrawSelectedLinkDefinitions(*world_, areas_, agents_.View(), out);
+            !drawn) {
+            ReportDebugFailure("link definitions", drawn.Error());
+        }
+    }
+
     if (Result<void> drawn = DrawDebugInputs(config, view.location, out); !drawn) {
         ReportDebugFailure("build input", drawn.Error());
     }
@@ -87,10 +96,10 @@ Result<void> NavigationWorldSubsystem::DrawDebugInputs(const navigation::NavDebu
 
     navigation::NavDynamicState& state = *dynamic_;
     if (config.geometry) {
-        const PhysicsSettings defaultPhysics;
+        const PhysicsSettings physics = WorldPhysicsSettings(*world_);
         if (Result<bool> updated = navigation::UpdateDebugCollection(
-                *world_, navigation::PhysicsOf(*world_, defaultPhysics), areas_, state,
-                config.options.fillDistance, viewer, collectWarnings_, state.debugCollection);
+                *world_, physics, areas_, state, config.options.fillDistance, viewer,
+                collectWarnings_, state.debugCollection);
             !updated) {
             return Result<void>::Failure(updated.Error());
         }

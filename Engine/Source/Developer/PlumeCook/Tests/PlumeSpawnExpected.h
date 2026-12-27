@@ -140,6 +140,9 @@ struct IpCase {
     VmVec3 offset;
     int32 offsetSpace = RotSimulation;
     int32 meshIndex = 0;
+    // Mesh Renderer Info 포트가 가리키는 메시 렌더러의 원소 수 N이다(0 = 빈 참조 — 09.14.8절). Wrap
+    // 참·Random 분기의 기대값만 쓴다.
+    int32 meshCount = 0;
     float width = 5.0f;
     float twist = 0.0f;
     VmVec3 facing{{0.0f, 0.0f, 1.0f}};
@@ -399,10 +402,22 @@ inline IpExpected IpExpectedOf(const IpCase& test, const IpExpected& prior, IpRa
     IpScaleOf(test, random, out);
     // 9. Position.
     IpPositionOf(test, out);
-    // 10. Mesh index(Direct Set·Wrap 거짓만 — 나머지는 막힌 경우 시험).
+    // 10. Mesh index(09.14.8절): Direct Set은 Wrap 거짓이면 그 번호, Wrap 참이면 정수
+    // FMod(Abs(index), N) = a − N·(a / N)이고 divi(a, 0) = 0이라 N = 0이면 Abs(index)다. Random은
+    // RandomRangeInteger(0, N − 1) = f2i(r × N)(결정 길 — 6.12.15절, 전파 없음이라 이미터 결정성을
+    // 따른다)이고 N = 0이면 0이다. 비결정 이미터의 N > 0은 값이 정해지지 않아 부르는 쪽이 [0, N −
+    // 1] 범위로 본다(여기서는 0).
     if (test.meshVisibilityMode == IpDirect) {
-        plume_compiler_test::Need(!test.wrapIndex, "wrapped mesh index has no golden before PU8");
-        out.meshIndex = test.meshIndex;
+        if (!test.wrapIndex) {
+            out.meshIndex = test.meshIndex;
+        } else {
+            const int32 magnitude = test.meshIndex < 0 ? -test.meshIndex : test.meshIndex;
+            const int32 quotient = test.meshCount == 0 ? 0 : magnitude / test.meshCount;
+            out.meshIndex = magnitude - test.meshCount * quotient;
+        }
+    } else if (test.meshVisibilityMode == IpMeshRandom) {
+        out.meshIndex =
+            test.determinism ? RandomExpectedInteger(random.Next(), 0, test.meshCount - 1) : 0;
     }
 
     // 11. Ribbon 거리(binding — 앞 쓰기가 있으면 그 값).

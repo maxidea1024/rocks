@@ -106,7 +106,7 @@ Result<void> MatchPreviousGroups(Span<const StringView> previous, Span<const Str
     return Result<void>::Success();
 }
 
-Result<void> RebuildLodSections(Span<const MeshSectionInfoEntry> table, uint32 lod,
+Result<void> RebuildLodSections(Span<const MeshSectionInfoEntry> table, uint32 lod, uint32 valueLod,
                                 Span<const uint32> previousOf, Span<const int32> slots,
                                 Array<MeshSectionInfoEntry>& out) noexcept {
     out.Clear();
@@ -124,7 +124,7 @@ Result<void> RebuildLodSections(Span<const MeshSectionInfoEntry> table, uint32 l
         MeshSectionInfo info;
         info.materialIndex = slots[section];
         if (const uint32 old = previousOf[section]; old != MeshNoIndex) {
-            info = SectionInfoForEdit(table, lod, old);
+            info = SectionInfoForEdit(table, valueLod, old);
         }
 
         // 항목이 없어도 같은 값이면 넣지 않는다(LOD 0 항목을 물려받는다).

@@ -31,9 +31,13 @@ inline constexpr double DistortionMaxDepthRange = 50.0;
 
 // 굴절 offset을 계산할 view 값이다.
 struct DistortionView {
-    // view 사각형 크기와 렌더 버퍼 크기(픽셀)다.
+    // view 사각형의 렌더 크기(픽셀)와, 아래 렌더 버퍼 크기(픽셀)다.
     double renderWidth = 1.0;
     double renderHeight = 1.0;
+    // 출력 사각형 크기(픽셀 — UE UnscaledViewRect)다. 렌더 배율이 1이면 렌더 크기와 같다. 휘는
+    // 거리는 이 값으로 정하므로 렌더 배율이 달라도 화면에서 같다.
+    double outputWidth = 1.0;
+    double outputHeight = 1.0;
     double bufferWidth = 1.0;
     double bufferHeight = 1.0;
     // viewToClip[0][0](1 / tan(가로 반화각))이다.

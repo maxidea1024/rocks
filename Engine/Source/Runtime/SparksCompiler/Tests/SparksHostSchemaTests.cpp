@@ -521,19 +521,19 @@ TEST(SparksHostSchema_HeldArgumentsAreBorrowed) {
         fixture.Module(game, "Game", "Main.spark",
                        "class Painter : ScriptableComponent {\n"
                        "    var Page: Sheet?;\n"
-                       "    var Color: Ink?;\n"
+                       "    var Pen: Ink?;\n"
                        "    fn Paint() {\n"
                        "        Page = World.MakeSheet();\n"
-                       "        Color = World.MakeInk();\n"
-                       "        Page?.Draw(Color);\n"
-                       "        Page?.Draw((Color));\n"
+                       "        Pen = World.MakeInk();\n"
+                       "        Page?.Draw(Pen);\n"
+                       "        Page?.Draw((Pen));\n"
                        "        Page?.Draw(null);\n"
                        "        Page?.Copy(2, Page);\n"
                        "    }\n"
                        "    async fn Local() {\n"
-                       "        let page = World.MakeSheet() ?? return;\n"
+                       "        let blank = World.MakeSheet() ?? return;\n"
                        "        let ink = World.MakeInk() ?? return;\n"
-                       "        page.Draw(ink);\n"
+                       "        blank.Draw(ink);\n"
                        "        await Delay(1.0, Clock.Game);\n"
                        "    }\n"
                        "}\n");
@@ -553,7 +553,7 @@ TEST(SparksHostSchema_HeldArgumentsStayWithTheirVariable) {
         fixture.Module(game, "Game", "Main.spark",
                        "class Painter : ScriptableComponent {\n"
                        "    var Page: Sheet?;\n"
-                       "    var Color: Ink?;\n"
+                       "    var Pen: Ink?;\n"
                        "    fn Take(thing: Actor?) { _ = thing; }\n"
                        "    fn Paint() {\n"
                        "        World.Keep(Page);\n"
@@ -585,7 +585,7 @@ TEST(SparksHostSchema_AsyncFunctionsTakeNoHeldResource) {
                         "{ name: 'Dry', id: '5a7e0000000000000000000000000078', async: true, "
                         "parameters: [ { name: 'ink', type: 'Ink?' } ] } ] }"));
         REQUIRE(fixture.Check());
-        CHECK(fixture.Reports(C::InvalidBindingSchema, "Schema/Paint.sparkbind.json5", 4, 1));
+        CHECK(fixture.Reports(C::InvalidBindingSchema, "Schema/Paint.sparkbind.json5", 4, 9));
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

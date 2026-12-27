@@ -10,6 +10,7 @@
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -28,7 +29,6 @@ constexpr TextLiteral VertexColorScaleText =
 constexpr TextLiteral VertexColorScaleToolTipText =
     Loc("MeshEditor.ClothVertexColor.ScaleToolTip",
         "Scaling factor applied to vertex colours (in range 0-1) before applying to mask.");
-constexpr TextLiteral VertexColorCopyText = Loc("MeshEditor.ClothVertexColor.Copy", "Copy");
 constexpr TextLiteral VertexColorCopyToolTipText =
     Loc("MeshEditor.ClothVertexColor.CopyToolTip",
         "Copy vertex colors from selected channel to this mask.");
@@ -135,7 +135,7 @@ Result<void> ClothVertexColorPanel::AddScaleRow() noexcept {
 Result<void> ClothVertexColorPanel::AddCopyRow() noexcept {
     ClothVertexColorPanel* self = this;
     auto button =
-        AddClothButton(*this, allocator_, args_.shaper, Text(VertexColorCopyText),
+        AddClothButton(*this, allocator_, args_.shaper, Text(ui::CommonText::Copy),
                        Delegate<void()>::CreateLambda([self]() noexcept { self->Copy(); }));
     if (!button) {
         return Result<void>::Failure(button.Error());

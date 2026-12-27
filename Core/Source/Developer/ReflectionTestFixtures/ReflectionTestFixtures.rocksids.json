@@ -7321,6 +7321,48 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::StoreFriends",
+      "id": "db24f27a47944457b50a8308bf5a3355",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::StoreInners",
+      "id": "45f8c72d963849f0b81bf9809efa3756",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::StoreMixed",
+      "id": "4182193fe44c4509b66713fd47b257f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::StoreNames",
+      "id": "ddd5228ccf37476591da5193a539fcc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::StoreNumbers",
+      "id": "fcd1d5a2b37d4552af53eda74dd6ddb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::StorePoints",
+      "id": "68b13f7772ce4d18aea10003827942bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::EditorButtonChild::Apply",
       "id": "1e30140937dd40f4b2ca29f22a200309",
       "aliases": [],

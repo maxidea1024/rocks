@@ -84,6 +84,7 @@ constexpr Guid RanId{0, 0x1b11};
 constexpr StringView ScopeManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Brush", "id": "00000000000000000000000000001b01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Marker", "id": "00000000000000000000000000001b02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Brush.Strokes", "id": "00000000000000000000000000001b12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Ran", "id": "00000000000000000000000000001b11", "aliases": [], "retired": false }
 ] })json";
 
@@ -139,6 +140,11 @@ struct ScopeFixture {
         world = Move(created.Value());
         if (auto initialized = world->Initialize(); !initialized) {
             return FailWith("initialize", ErrorCodeName(initialized.Error()));
+        }
+
+        // 편집 World는 스크립트를 묶지 못해도 열린다. 그러면 시험할 것이 없다.
+        if (session.BoundWorld() != world.Get()) {
+            return FailWith("bind", "the session is not bound to the World");
         }
 
         return kind == WorldKind::Editor || world->BeginPlay().IsOk() ||
