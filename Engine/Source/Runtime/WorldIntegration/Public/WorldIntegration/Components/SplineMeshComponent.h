@@ -141,12 +141,9 @@ public:
 
     // 가상 텍스처에 그리는 메시를 화면에 직접 그리는 최대 거리(cm)다(UE
     // VirtualTextureMainPassMaxDrawDistance). 그보다 멀면 가상 텍스처의 그림만 남는다. 0이면 따로
-    // 제한하지 않는다. VirtualTextures()가 비면 뜻이 없다. 오류: 음수·비유한.
+    // 제한하지 않는다. VirtualTextures()의 가상 텍스처가 장면에 하나도 없으면 뜻이 없다. 오류:
+    // 음수·비유한.
     Result<void> SetVirtualTextureMainPassMaxDrawDistance(float distance) noexcept;
-
-    // 렌더러에 보낼 최대 그리기 거리(cm, 0 = 무한)다. EffectiveMaxDrawDistance에 위 거리를 더해
-    // 본다.
-    float MainPassMaxDrawDistance() const noexcept;
 
     bool NeverNeedsCookedCollisionData() const noexcept {
         return neverNeedsCookedCollisionData_;

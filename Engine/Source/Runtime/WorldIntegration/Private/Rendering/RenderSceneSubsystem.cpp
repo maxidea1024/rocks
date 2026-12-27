@@ -11,6 +11,7 @@
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
+#include <World/ComponentValueChecks.h>
 #include <World/Lights/LightComponentBase.generated.h>
 #include <World/Lights/LightComponentBase.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -72,7 +73,8 @@ static_assert(PrimitiveComponent::MaxVirtualTextures ==
 inline constexpr LogCategory LogRenderScene{"WorldIntegration.RenderScene"};
 
 // component의 가상 텍스처 값을 렌더 데이터로 옮긴다. 빈 참조, 에셋 안의 객체를 가리키는 참조,
-// 되풀이된 참조는 뺀다. 남은 것이 없으면 목록이 비어 있다.
+// 되풀이된 참조는 뺀다. 남은 것이 없으면 목록이 비어 있다. 손으로 고친 파일의 값은 setter를 지나지
+// 않았을 수 있어 범위로 자른다. 자르지 않으면 렌더러가 물체를 통째로 거부한다.
 Result<render::RenderPrimitiveVirtualTextureDesc>
 BuildVirtualTextureDesc(FrameArena& arena, const PrimitiveComponent& component) noexcept {
     using Built = Result<render::RenderPrimitiveVirtualTextureDesc>;
@@ -95,15 +97,20 @@ BuildVirtualTextureDesc(FrameArena& arena, const PrimitiveComponent& component) 
             known = known || textures.Value()[index] == id;
         }
 
-        if (!known) {
+        if (!known && count < render::RenderMaxVirtualTexturesPerInstance) {
             textures.Value()[count++] = id;
         }
     }
 
     desc.textures = Span<const render::RenderVirtualTextureId>(textures.Value().Data(), count);
-    desc.lodBias = static_cast<int8>(component.VirtualTextureLodBias());
-    desc.cullMips = static_cast<uint8>(component.VirtualTextureCullMips());
-    desc.minCoverage = static_cast<uint8>(component.VirtualTextureMinCoverage());
+    desc.lodBias = static_cast<int8>(math::Clamp(component.VirtualTextureLodBias(),
+                                                 PrimitiveComponent::MinVirtualTextureLodBias,
+                                                 PrimitiveComponent::MaxVirtualTextureLodBias));
+    desc.cullMips = static_cast<uint8>(math::Clamp(component.VirtualTextureCullMips(), 0,
+                                                   PrimitiveComponent::MaxVirtualTextureCullMips));
+    desc.minCoverage =
+        static_cast<uint8>(math::Clamp(component.VirtualTextureMinCoverage(), 0,
+                                       PrimitiveComponent::MaxVirtualTextureMinCoverage));
     desc.mainPass =
         static_cast<render::RenderVirtualTextureMainPass>(component.VirtualTextureMainPass());
     desc.castHiddenShadow = component.CastsHiddenShadow();
@@ -1967,7 +1974,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     primitive.component, [&entry](SplineMeshComponent& component) noexcept {
                         entry.desc.splineMesh = component.RenderDesc();
                         entry.desc.localBounds = SplineMeshRenderBounds(component.Curve());
-                        entry.desc.maxDrawDistance = component.MainPassMaxDrawDistance();
+                        // 저장된 값은 setter를 지나지 않았을 수 있다.
+                        const float limit = component.VirtualTextureMainPassMaxDrawDistance();
+                        entry.desc.virtualTexture.mainPassMaxDrawDistance =
+                            component_checks::NonNegative(limit) ? limit : 0.0f;
                     });
                 primitive.splineDirty = false;
             }

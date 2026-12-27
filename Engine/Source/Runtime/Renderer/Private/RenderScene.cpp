@@ -1,10 +1,13 @@
 #include <Renderer/RenderScene.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <Renderer/BasePassDrawState.h>
 #include <Renderer/InstanceVisibility.h>
+#include <Renderer/InstanceWorldMatrix.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/RenderMeshTable.h>
@@ -53,6 +56,18 @@ DrawItemKey CustomDepthItem(const material::MaterialShaderTraitsFixed& traits, R
 constexpr double MinDisableDistanceSquared = 1e-6;
 
 // 유한한 0 이상 거리인가다.
+Box<double> BoxOf(const BoxSphereBounds<double>& bounds) noexcept {
+    return Box<double>(bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent);
+}
+
+// 바뀐 자리의 상자를 하나씩 구할 만한 갱신인가다. 더 많으면 묶음의 대부분이라 전체와 다르지 않다.
+bool ListsFewSlots(const RenderInstanceGroupUpdate& update) noexcept {
+    constexpr usize MaxListedSlots = 1024;
+    return update.transformSlots.Size() + update.randomSlots.Size() + update.customSlots.Size() +
+               update.emptied.Size() <=
+           MaxListedSlots;
+}
+
 bool IsFiniteDistance(double value) noexcept {
     return math::IsFinite(value) && value >= 0.0;
 }
@@ -713,13 +728,14 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         const uint32 row = update.id.slot.index;
+        const uint32 flags = virtualTextureRows_.SetFlags(row, update.flags);
         // Polyte의 셰이딩 bin은 그리기 상태를 담는다(Docs/Design/Polyte 6.2.1절).
-        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(update.flags)) {
+        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(flags)) {
             MarkSectionsChanged(row);
         }
 
-        const bool choiceChanged = ((flags_[row] ^ update.flags) & RenderInstancePolyteOnly) != 0;
-        flags_[row] = virtualTextureRows_.SetFlags(row, update.flags);
+        const bool choiceChanged = ((flags_[row] ^ flags) & RenderInstancePolyteOnly) != 0;
+        flags_[row] = flags;
         // section 머티리얼을 고르는 셰이더가 바뀐다(지형 16.5절).
         if (choiceChanged) {
             (void)RebuildDrawItems(row, materials);
@@ -918,23 +934,88 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
     }
 }
 
-void RenderScene::UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept {
+bool RenderScene::UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept {
     if (!virtualTextureRows_.Update(virtualTextureVolumes_, enabled, shown)) {
-        return;
+        return false;
     }
 
+    bool changed = false;
     const usize dirtyCount = dirtyRows_.Size();
     for (const uint32 row : virtualTextureRows_.Rows()) {
         const uint32 flags = virtualTextureRows_.EffectiveFlags(row);
-        if (flags != flags_[row]) {
-            flags_[row] = flags;
-            MarkShapeDirty(row, lastFrame_);
+        const double farthest = virtualTextureRows_.EffectiveMaxDrawDistance(row);
+        if (flags == flags_[row] && farthest == drawDistance_[row].maximum) {
+            continue;
         }
+
+        // 플래그 갱신과 같이 Polyte의 셰이딩 bin을 다시 정한다.
+        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(flags)) {
+            MarkSectionsChanged(row);
+        }
+
+        flags_[row] = flags;
+        drawDistance_[row].maximum = farthest;
+        MarkShapeDirty(row, lastFrame_);
+        changed = true;
     }
 
     if (dirtyRows_.Size() != dirtyCount) {
         dirtyRows_.Sort();
     }
+
+    return changed;
+}
+
+uint64 RenderScene::VirtualTextureStamp(uint32 row,
+                                        const RenderMaterialTable& materials) const noexcept {
+    uint64 stamp = HashCombine(mesh_[row].slot.index, mesh_[row].slot.generation);
+    for (const double value : localToWorld_[row].m) {
+        stamp = HashCombine(stamp, platform::BitCast<uint64>(value));
+    }
+
+    // 최대 변위는 상자를 넓힌다.
+    stamp = HashCombine(
+        stamp, platform::BitCast<uint64>(static_cast<double>(rows_[row].worldOffsetExtent)));
+    if (IsSplineMesh(row)) {
+        stamp = HashCombine(stamp, splines_[row]->updateFrame);
+    }
+
+    const auto addMaterial = [&](RenderMaterialId id) noexcept {
+        const RenderMaterial* const material = materials.Find(id);
+        stamp = HashCombine(stamp, HashCombine(id.slot.index, id.slot.generation));
+        stamp = HashCombine(stamp, material != nullptr ? material->structureRevision : 0);
+    };
+    const RowSections& sections = rows_[row];
+    bool usesDefault = false;
+    for (usize section = 0; section < sections.states.Size(); ++section) {
+        const SectionState& state = sections.states[section];
+        addMaterial(sections.materials[section]);
+        stamp = HashCombine(stamp, (uint64{state.flags} << 8) | static_cast<uint64>(state.choice));
+        usesDefault = usesDefault || state.choice == SectionMaterialChoice::EngineDefault;
+    }
+
+    if (usesDefault) {
+        addMaterial(materials.EngineDefault());
+    }
+
+    return stamp;
+}
+
+void RenderScene::CollectVirtualTextureDamage(const RenderMaterialTable& materials) noexcept {
+    for (const uint32 row : virtualTextureRows_.TouchedRows()) {
+        const VirtualTexturePrimitive* const primitive = virtualTextureRows_.Find(row);
+        if (primitive == nullptr) {
+            continue;
+        }
+
+        // 8.2절로 주 pass에서 뺀 물체는 그린다. 게임이 보낸 플래그를 본다.
+        const bool draws = primitive->canDraw && (primitive->flags & RenderInstanceVisible) != 0 &&
+                           HasInstances(row);
+        virtualTextureRows_.Settle(row, draws, draws ? VirtualTextureStamp(row, materials) : 0,
+                                   BoxOf(worldBounds_[row]));
+    }
+
+    virtualTextureRows_.ClearTouched();
 }
 
 void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept {
@@ -1212,6 +1293,31 @@ Result<void> RenderScene::ReserveInstanceGroups(const SceneChangeList& changes) 
     return Result<void>::Success();
 }
 
+Box<double> RenderScene::InstanceGroupUpdateBox(uint32 row, const RenderInstanceGroupUpdate& update,
+                                                bool whole) const noexcept {
+    const RenderInstanceGroup& group = *groups_[row];
+    if (whole) {
+        return group.LiveCount() == 0 ? Box<double>::Empty() : BoxOf(worldBounds_[row]);
+    }
+
+    const RenderLocalBounds& mesh = localBounds_[row];
+    const BoxSphereBounds<double> local{mesh.center, mesh.extent, mesh.sphereRadius};
+    Box<double> box = Box<double>::Empty();
+    const Span<const uint32> lists[] = {update.transformSlots, update.randomSlots,
+                                        update.customSlots, update.emptied};
+    for (const Span<const uint32> slots : lists) {
+        for (const uint32 slot : slots) {
+            if (group.IsOccupied(slot)) {
+                box = box.Union(BoxOf(TransformBoxSphereBounds(
+                    local, InstanceWorldMatrix(group.Local(slot), localToWorld_[row]))));
+            }
+        }
+    }
+
+    const double pad = rows_[row].worldOffsetExtent;
+    return box.IsEmpty() ? box : box.ExpandedBy(Vec3d::Splat(pad));
+}
+
 void RenderScene::ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint64 frame) noexcept {
     for (const RenderInstanceGroupUpdate& update : changes.instanceGroupUpdates) {
         if (!CheckLive(update.id, "instance group update")) {
@@ -1230,8 +1336,21 @@ void RenderScene::ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint
             continue;
         }
 
+        // 가상 텍스처는 바뀐 자리의 옛 상자와 새 상자만 다시 그린다(VirtualTexture 8.3절).
+        const bool painted = virtualTextureRows_.Find(row) != nullptr;
+        const bool whole = static_cast<bool>(update.all) ||
+                           update.values.customDataCount != group.Values().customDataCount ||
+                           !ListsFewSlots(update);
+        if (painted) {
+            virtualTextureRows_.DamagePart(row, InstanceGroupUpdateBox(row, update, whole));
+        }
+
         const RenderInstanceGroup::Changes changed = group.Apply(update, frame);
         UpdateWorldState(row);
+        if (painted) {
+            virtualTextureRows_.DamagePart(row, InstanceGroupUpdateBox(row, update, whole));
+        }
+
         if (changed.shape || (changed.materialInputs && DepthUsesMaterial(row))) {
             shapeFrame_[row] = frame;
         }
@@ -1390,6 +1509,7 @@ void RenderScene::ListDirty(uint32 row, uint64 frame) noexcept {
 
 void RenderScene::MarkShapeDirty(uint32 row, uint64 frame) noexcept {
     shapeFrame_[row] = frame;
+    virtualTextureRows_.Touch(row);
     MarkDirty(row, frame);
 }
 
@@ -1851,6 +1971,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
 }
 
 void RenderScene::MarkSectionsChanged(uint32 row) noexcept {
+    virtualTextureRows_.Touch(row);
     if (!sectionsChanged_[row]) {
         sectionsChanged_[row] = true;
         PushReserved(changedSectionRows_, row);

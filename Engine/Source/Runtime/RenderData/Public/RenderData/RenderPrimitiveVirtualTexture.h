@@ -35,6 +35,9 @@ struct RenderPrimitiveVirtualTextureDesc {
     // 페이지에서 2의 이 값 제곱 texel보다 작게 나오면 그리지 않는다.
     uint8 minCoverage = 0;
     RenderVirtualTextureMainPass mainPass = RenderVirtualTextureMainPass::FromVirtualTexture;
+    // 0보다 크면, 목록의 가상 텍스처가 장면에 있을 때 최대 그리기 거리(cm)를 이 값까지 줄인다(UE
+    // VirtualTextureMainPassMaxDrawDistance). 멀리서는 가상 텍스처의 그림만 남는다.
+    double mainPassMaxDrawDistance = 0.0;
     // 주 pass에서 빠져도 그림자를 드리우는가다(UE bCastHiddenShadow).
     bool castHiddenShadow = false;
 };

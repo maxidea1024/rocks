@@ -405,8 +405,9 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
             showsVirtualTextureOnly || (view.editorView && view.showVirtualTexturePrimitives);
     }
 
-    scene.UpdateVirtualTexturePrimitives(virtualTextureSupported_ && virtualTextureEnabled_,
-                                         showsVirtualTextureOnly);
+    const bool mainPassChanged = scene.UpdateVirtualTexturePrimitives(
+        virtualTextureSupported_ && virtualTextureEnabled_, showsVirtualTextureOnly);
+    scene.CollectVirtualTextureDamage(materials_);
     // 섹션 상태 표의 자리를 GPU Scene 항목이 갖는다.
     if (auto updated = polyte_.UpdateSections(scene, meshes_, materials_); !updated) {
         gpuScene.RequestResync();
@@ -483,7 +484,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return functions;
     }
 
-    if (HasSceneChanges(packet.changes) || scene.ClothChangeFrame() == frame) {
+    if (HasSceneChanges(packet.changes) || scene.ClothChangeFrame() == frame || mainPassChanged) {
         ++pathTracingInvalidation_;
     }
 

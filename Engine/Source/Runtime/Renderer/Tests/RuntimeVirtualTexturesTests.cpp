@@ -1,6 +1,8 @@
 #include "../../RenderBase/Tests/RegistryShaderSet.h"
 #include "../../RenderGraph/Tests/GraphTestSupport.h"
 
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Quaternion.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderData/RenderVirtualTextureVolumeDesc.h>
@@ -10,6 +12,7 @@
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RuntimeVirtualTextures.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualTextureDamage.h>
 #include <Renderer/VirtualTextureGpu.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <TestSupport/NFailAllocator.h>
@@ -397,6 +400,80 @@ TEST(RuntimeVirtualTextures_FollowsTheChosenVolume) {
     REQUIRE(bench.Remove(1) && bench.Frames(4));
     CHECK(!bench.Visible().IsNull());
     CHECK(bench.painter.lastSurface.shape.localToWorld.translation.x == 0.0);
+}
+
+// 세계 상자를 볼륨의 UV로 옮긴다. 볼륨 밖은 없고, 걸친 것은 자르고, 돌린 볼륨은 넉넉하게 덮는다.
+TEST(RuntimeVirtualTextures_RegionOfAWorldBox) {
+    Transform volume;
+    volume.translation = Vec3d(1000.0, 2000.0, 0.0);
+    volume.scale = Vec3d(1000.0, 500.0, 100.0);
+    const auto region = RuntimeVirtualTextureRegion(
+        volume, {Vec3d(1250.0, 2125.0, 10.0), Vec3d(1500.0, 2250.0, 20.0)});
+    REQUIRE(region.HasValue());
+    CHECK(math::Abs(region->min.x - 0.25f) < 1e-5f && math::Abs(region->min.y - 0.25f) < 1e-5f);
+    CHECK(math::Abs(region->max.x - 0.5f) < 1e-5f && math::Abs(region->max.y - 0.5f) < 1e-5f);
+
+    const auto clipped = RuntimeVirtualTextureRegion(
+        volume, {Vec3d(0.0, 2250.0, -500.0), Vec3d(1100.0, 9000.0, 900.0)});
+    REQUIRE(clipped.HasValue());
+    CHECK(clipped->min.x == 0.0f && clipped->max.y == 1.0f);
+    CHECK(math::Abs(clipped->max.x - 0.1f) < 1e-5f && math::Abs(clipped->min.y - 0.5f) < 1e-5f);
+
+    const Box<double> outside[] = {{Vec3d(0.0, 2000.0, 0.0), Vec3d(999.0, 2500.0, 100.0)},
+                                   {Vec3d(1000.0, 2501.0, 0.0), Vec3d(2000.0, 2600.0, 100.0)},
+                                   {Vec3d(1000.0, 2000.0, 101.0), Vec3d(2000.0, 2500.0, 200.0)}};
+    for (const Box<double>& box : outside) {
+        CHECK(!RuntimeVirtualTextureRegion(volume, box).HasValue());
+    }
+
+    // Z로 90도 돌리면 세계 Y가 U, 세계 −X가 V다.
+    volume.translation = Vec3d(0.0, 0.0, 0.0);
+    volume.rotation = Quatd::FromUnitAxisAngle(Vec3d::Up(), math::HalfPi<double>);
+    const auto turned =
+        RuntimeVirtualTextureRegion(volume, {Vec3d(-250.0, 100.0, 0.0), Vec3d(-125.0, 200.0, 1.0)});
+    REQUIRE(turned.HasValue());
+    CHECK(math::Abs(turned->min.x - 0.1f) < 1e-5f && math::Abs(turned->max.x - 0.2f) < 1e-5f);
+    CHECK(math::Abs(turned->min.y - 0.25f) < 1e-5f && math::Abs(turned->max.y - 0.5f) < 1e-5f);
+
+    volume.scale.x = 0.0;
+    const auto flat = RuntimeVirtualTextureRegion(volume, outside[0]);
+    REQUIRE(flat.HasValue());
+    CHECK(flat->min.x == 0.0f && flat->min.y == 0.0f && flat->max.x == 1.0f && flat->max.y == 1.0f);
+}
+
+// 바뀐 범위에 닿는 페이지만, 이 장면의 그 가상 텍스처에서만 다시 그린다.
+TEST(RuntimeVirtualTextures_RedrawsWhatTheDamageTouches) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(3));
+    const VirtualTextureId id = bench.Visible();
+    REQUIRE(!id.IsNull());
+    REQUIRE(bench.textures.Preload(id, VirtualTextureRegion{}, 0).IsOk());
+    for (uint32 frame = 0; frame < 7 && bench.painter.painted < 17; ++frame) {
+        REQUIRE(bench.Frame());
+    }
+
+    // level 0의 16장과 잠근 한 장이다. 두 번째 타일은 볼륨의 250–500 cm다.
+    REQUIRE(bench.painter.painted == 17);
+    const auto redrawn = [&bench](const VirtualTextureDamage& damage) noexcept {
+        const usize before = bench.painter.painted;
+        bench.runtimeTextures.Invalidate(bench.scene, damage, bench.textures, bench.graphs.frame);
+        return bench.Frame() ? bench.painter.painted - before : ~usize{0};
+    };
+    VirtualTextureDamage damage(bench.graphs.allocator);
+    CHECK(redrawn(damage) == 0);
+    const Box<double> inside(Vec3d(300.0, 50.0, 0.0), Vec3d(310.0, 60.0, 10.0));
+    damage.Add(Span<const RenderVirtualTextureId>(&Texture, 1), inside, false);
+    CHECK(redrawn(damage) == 2);
+
+    // 다른 가상 텍스처와 볼륨 밖의 것은 아무것도 다시 그리지 않는다.
+    damage.Clear();
+    const RenderVirtualTextureId other{AssetId{Guid{0x5254, 9}}};
+    damage.Add(Span<const RenderVirtualTextureId>(&other, 1), inside, false);
+    damage.Add(Span<const RenderVirtualTextureId>(&Texture, 1),
+               Box<double>(Vec3d(0.0, 0.0, 600.0), Vec3d(1000.0, 1000.0, 700.0)), true);
+    CHECK(redrawn(damage) == 0);
+    bench.runtimeTextures.Invalidate(SecondScene, damage, bench.textures, bench.graphs.frame);
+    CHECK(bench.Frame() && bench.painter.painted == 19);
 }
 
 TEST(RuntimeVirtualTextures_ScenesDoNotShareTextures) {

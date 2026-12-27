@@ -580,14 +580,25 @@ public:
     }
 
     // 런타임 가상 텍스처에 그리는 행이다(Docs/Design/VirtualTexture 8.2절).
+    // 이번 적용에서 가상 텍스처의 그림이 바뀐 범위를 모은다(8.3절).
+    // UpdateVirtualTexturePrimitives와 머티리얼 변화의 적용 뒤에 부른다. materials는 이 장면이 쓰는
+    // 테이블이다.
+    void CollectVirtualTextureDamage(const RenderMaterialTable& materials) noexcept;
+
+    // 다시 그려야 하는 가상 텍스처의 범위다. 이 장면의 가상 텍스처를 고치는 쪽이 쓰고 비운다.
+    VirtualTextureDamage& PendingVirtualTextureDamage() noexcept {
+        return virtualTextureRows_.Damage();
+    }
+
     const VirtualTexturePrimitives& VirtualTextureRows() const noexcept {
         return virtualTextureRows_;
     }
 
-    // 주 pass에서 뺄 행을 다시 정하고 플래그가 바뀐 행을 변경 행으로 둔다. 가상 텍스처 볼륨을 고른
-    // 뒤, GPU Scene 갱신 앞에 적용마다 부른다. enabled는 가상 텍스처가 켜졌는가, shown은 뺄 물체를
-    // 보이는 view가 이번 packet에 있는가다.
-    void UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept;
+    // 주 pass에서 뺄 행을 다시 정하고 플래그나 그리기 거리가 바뀐 행을 변경 행으로 둔다. 가상
+    // 텍스처 볼륨을 고른 뒤, Polyte 섹션과 GPU Scene 갱신 앞에 적용마다 부른다. enabled는 가상
+    // 텍스처가 켜졌는가, shown은 뺄 물체를 보이는 view가 이번 packet에 있는가다. 바뀐 행이 있으면
+    // 참이다. packet에 변경이 없어도 장면의 그림이 달라진다.
+    bool UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept;
 
     // 장면 지형 테이블이다(45.2.3절 TNR1 — 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
     // Apply한다).
@@ -626,6 +637,12 @@ private:
     // 항목과 bounds가 바뀐다 — 53.5절).
     bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
     void MarkSectionsChanged(uint32 row) noexcept;
+    // 가상 텍스처에 그리는 row의 그림을 정하는 값들의 해시다(VirtualTexture 8.3절). 인스턴스 묶음의
+    // 자리마다의 값은 넣지 않는다. 그쪽은 바뀐 자리만 따로 본다.
+    uint64 VirtualTextureStamp(uint32 row, const RenderMaterialTable& materials) const noexcept;
+    // update가 바꾸는 자리들의 지금 세계 상자다. 자리가 너무 많으면 묶음 전체다.
+    Box<double> InstanceGroupUpdateBox(uint32 row, const RenderInstanceGroupUpdate& update,
+                                       bool whole) const noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
     // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).

@@ -1,0 +1,98 @@
+#include <Renderer/VirtualTextureDamage.h>
+
+// 다시 그릴 범위를 모은다(Docs/Design/VirtualTexture 8.3절, UE FRuntimeVirtualTextureSceneProxy의
+// DirtyRects).
+namespace rocks::render {
+
+namespace {
+
+// 볼륨이 어느 쪽을 보는지 여기서는 모르므로 넓이 대신 겉넓이로 크기를 잰다.
+double HalfSurface(const Box<double>& box) noexcept {
+    const Vec3d size = box.Size();
+    return size.x * size.y + size.y * size.z + size.z * size.x;
+}
+
+double Growth(const Box<double>& left, const Box<double>& right) noexcept {
+    return HalfSurface(left.Union(right)) - HalfSurface(left) - HalfSurface(right);
+}
+
+void Insert(Box<double>* boxes, uint32& count, const Box<double>& added) noexcept {
+    // 이미 덮인 상자는 넣지 않고, 새것이 덮는 상자는 뺀다.
+    uint32 kept = 0;
+    for (uint32 index = 0; index < count; ++index) {
+        if (boxes[index].Contains(added)) {
+            return;
+        }
+
+        if (!added.Contains(boxes[index])) {
+            boxes[kept] = boxes[index];
+            ++kept;
+        }
+    }
+
+    count = kept;
+    if (count < VirtualTextureDamage::MaxBoxes) {
+        boxes[count] = added;
+        ++count;
+        return;
+    }
+
+    // 꽉 찼다. 새것까지 넣어 가장 적게 커지는 쌍을 합친다. 같으면 앞의 쌍이다.
+    uint32 bestLeft = 0;
+    uint32 bestRight = count;
+    double best = Growth(boxes[0], added);
+    for (uint32 left = 0; left < count; ++left) {
+        for (uint32 right = left + 1; right <= count; ++right) {
+            const double growth = Growth(boxes[left], right == count ? added : boxes[right]);
+            if (growth < best) {
+                best = growth;
+                bestLeft = left;
+                bestRight = right;
+            }
+        }
+    }
+
+    boxes[bestLeft] = boxes[bestLeft].Union(bestRight == count ? added : boxes[bestRight]);
+    if (bestRight != count) {
+        boxes[bestRight] = added;
+    }
+}
+
+} // namespace
+
+VirtualTextureDamage::VirtualTextureDamage(Allocator& allocator) noexcept : textures_(allocator) {
+}
+
+void VirtualTextureDamage::Add(Span<const RenderVirtualTextureId> textures,
+                               const Box<double>& world, bool high) noexcept {
+    if (!world.IsValid() || everything_) {
+        return;
+    }
+
+    for (const RenderVirtualTextureId texture : textures) {
+        usize index = 0;
+        while (index < textures_.Size() && !(textures_[index].texture == texture)) {
+            ++index;
+        }
+
+        if (index == textures_.Size()) {
+            Texture created;
+            created.texture = texture;
+            if (!textures_.TryPushBack(created)) {
+                textures_.Clear();
+                everything_ = true;
+                return;
+            }
+        }
+
+        Texture& target = textures_[index];
+        Insert(target.boxes[high ? 1 : 0], target.counts[high ? 1 : 0], world);
+    }
+}
+
+void VirtualTextureDamage::Clear() noexcept {
+    textures_.Clear();
+    everything_ = false;
+}
+
+} // namespace rocks::render

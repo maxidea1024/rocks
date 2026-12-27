@@ -8,6 +8,7 @@
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualTextureDamage.h>
 #include <Renderer/VirtualTextureGpu.h>
 
 // 볼륨에서 런타임 가상 텍스처를 만들고 바꾼다(Docs/Design/VirtualTexture 5.5절, UE
@@ -77,6 +78,37 @@ bool RuntimeVirtualTextureShape::operator==(
            layout == other.layout && tiles == other.tiles && maxLevel == other.maxLevel;
 }
 
+Optional<VirtualTextureRegion> RuntimeVirtualTextureRegion(const Transform& localToWorld,
+                                                           const Box<double>& world) noexcept {
+    Box<double> local = Box<double>::Empty();
+    for (uint32 corner = 0; corner < 8; ++corner) {
+        const Vec3d point((corner & 1u) != 0 ? world.max.x : world.min.x,
+                          (corner & 2u) != 0 ? world.max.y : world.min.y,
+                          (corner & 4u) != 0 ? world.max.z : world.min.z);
+        const auto inside = localToWorld.TryInverseTransformPoint(point);
+        if (!inside) {
+            return VirtualTextureRegion{};
+        }
+
+        local = local.ExpandedToInclude(inside.Value());
+    }
+
+    const Box<double> volume(Vec3d::Splat(0.0), Vec3d::Splat(1.0));
+    if (local.max.x < 0.0 || local.max.y < 0.0 || local.max.z < 0.0 || local.min.x > 1.0 ||
+        local.min.y > 1.0 || local.min.z > 1.0) {
+        return {};
+    }
+
+    // 좁히면서 범위를 잃지 않게 바깥으로 반올림한다.
+    const Box<float> rounded =
+        Box<double>(ComponentMax(local.min, volume.min), ComponentMin(local.max, volume.max))
+            .ToFloatOutward();
+    VirtualTextureRegion region;
+    region.min = Vec2(rounded.min.x, rounded.min.y);
+    region.max = Vec2(rounded.max.x, rounded.max.y);
+    return region;
+}
+
 RuntimeVirtualTextures::RuntimeVirtualTextures(Allocator& allocator,
                                                RuntimeVirtualTexturePainter& painter) noexcept
     : allocator_(&allocator), painter_(&painter), entries_(allocator) {
@@ -115,6 +147,43 @@ VirtualTextureId RuntimeVirtualTextures::Preparing(const RenderSceneId& scene,
                                                    RenderVirtualTextureId texture) const noexcept {
     const Entry* entry = Find(scene, texture);
     return entry != nullptr && entry->preparing ? entry->preparing->id : VirtualTextureId{};
+}
+
+void RuntimeVirtualTextures::Invalidate(const RenderSceneId& scene,
+                                        const VirtualTextureDamage& damage,
+                                        VirtualTextureGpu& textures, uint64 frame) const noexcept {
+    const auto mark = [&](RenderVirtualTextureId texture, const Box<double>* world,
+                          VirtualTextureDirty dirty) noexcept {
+        ForEach(scene, texture,
+                [&](VirtualTextureId id, const RuntimeVirtualTextureSurface& surface) noexcept {
+                    const Optional<VirtualTextureRegion> region =
+                        world == nullptr
+                            ? Optional<VirtualTextureRegion>(VirtualTextureRegion{})
+                            : RuntimeVirtualTextureRegion(surface.shape.localToWorld, *world);
+                    if (region) {
+                        textures.Invalidate(id, *region, dirty, frame);
+                    }
+                });
+    };
+    if (damage.IsEverything()) {
+        for (const Entry& entry : entries_) {
+            if (entry.scene == scene) {
+                mark(entry.texture, nullptr, VirtualTextureDirty::Normal);
+            }
+        }
+
+        return;
+    }
+
+    for (const VirtualTextureDamage::Texture& texture : damage.Textures()) {
+        for (const Box<double>& box : texture.Boxes(true)) {
+            mark(texture.texture, &box, VirtualTextureDirty::High);
+        }
+
+        for (const Box<double>& box : texture.Boxes(false)) {
+            mark(texture.texture, &box, VirtualTextureDirty::Normal);
+        }
+    }
 }
 
 void RuntimeVirtualTextures::RemoveScene(const RenderSceneId& scene) noexcept {

@@ -4,9 +4,11 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Shapes.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderIds.h>
@@ -18,6 +20,7 @@
 namespace rocks::render {
 
 class RenderVirtualTextureVolumeTable;
+class VirtualTextureDamage;
 class VirtualTextureGpu;
 struct RenderVirtualTextureVolumeDesc;
 struct SceneGpuFrame;
@@ -34,6 +37,11 @@ struct RuntimeVirtualTextureShape {
 
     bool operator==(const RuntimeVirtualTextureShape& other) const noexcept;
 };
+
+// 볼륨(localToWorld는 [0, 1]³ 상자 → 세계)에서 세계 상자 world가 닿는 UV 범위다. 볼륨과 겹치지
+// 않으면 없다. 볼륨의 축이 눌려 되돌릴 수 없으면 전체다.
+ROCKS_RENDERER_API Optional<VirtualTextureRegion>
+RuntimeVirtualTextureRegion(const Transform& localToWorld, const Box<double>& world) noexcept;
 
 // 만든 가상 텍스처다. 없앨 때까지 바뀌지 않는다.
 struct RuntimeVirtualTextureSurface {
@@ -86,6 +94,11 @@ public:
                 const RenderVirtualTextureVolumeTable& volumes,
                 const RuntimeVirtualTextureSettings& settings,
                 VirtualTextureGpu& textures) noexcept;
+
+    // 장면이 바뀐 범위에 닿는 페이지를 다시 그리게 한다. 보이는 것과 준비 중인 것 모두다. Update
+    // 뒤, 이 장면의 VirtualTextureGpu::Update 앞에 부른다. damage는 부른 쪽이 비운다.
+    void Invalidate(const RenderSceneId& scene, const VirtualTextureDamage& damage,
+                    VirtualTextureGpu& textures, uint64 frame) const noexcept;
 
     // 장면의 것을 모두 잊는다. 가상 텍스처 자체는 VirtualTextureGpu::RemoveScene이 없앤다.
     void RemoveScene(const RenderSceneId& scene) noexcept;

@@ -268,6 +268,58 @@ TEST(VirtualTexturePrimitives_KeepGameFlags) {
     CHECK(bench.scene.Flags(1) == 0);
 }
 
+// 멀리서 대신 보일 그림이 있을 때만 최대 그리기 거리를 줄인다. 기능이 꺼지거나 볼륨이 없으면 물체가
+// 사라지지 않게 게임이 보낸 거리를 쓴다.
+TEST(VirtualTexturePrimitives_LimitsTheDistanceOnlyWithAPicture) {
+    PrimitiveBench bench;
+    REQUIRE(bench.ready);
+    const RenderVirtualTextureId texture = TextureId(1);
+    RenderInstanceDesc desc = bench.Desc(RenderVirtualTextureMainPass::Always,
+                                         Span<const RenderVirtualTextureId>(&texture, 1));
+    desc.virtualTexture.mainPassMaxDrawDistance = 300.0;
+    REQUIRE(bench.Add(0, desc));
+    desc.maxDrawDistance = 200.0;
+    REQUIRE(bench.Add(1, desc));
+    desc.maxDrawDistance = 900.0;
+    REQUIRE(bench.Add(2, desc));
+    const auto farthest = [&bench](uint32 row) noexcept {
+        return bench.scene.DrawDistance(row).maximum;
+    };
+    CHECK(farthest(0) == 0.0 && farthest(1) == 200.0 && farthest(2) == 900.0);
+    CHECK(bench.SeesRow(0, false));
+
+    REQUIRE(bench.AddVolume(0, 1, false));
+    CHECK(farthest(0) == 300.0 && farthest(1) == 200.0 && farthest(2) == 300.0);
+    CHECK(bench.scene.DirtyRows().Size() == 2);
+    // 물체는 500 cm 앞에 있다.
+    CHECK(!bench.SeesRow(0, false));
+
+    bench.enabled = false;
+    REQUIRE(bench.Step());
+    CHECK(farthest(0) == 0.0 && farthest(2) == 900.0 && bench.SeesRow(0, false));
+}
+
+// 숨길 때와 다시 보일 때 모두 Polyte의 섹션 상태를 다시 정한다. 그림자 설정이 그 안에 있다.
+TEST(VirtualTexturePrimitives_HidingRefreshesTheSectionStates) {
+    PrimitiveBench bench;
+    REQUIRE(bench.ready);
+    const RenderVirtualTextureId texture = TextureId(1);
+    const RenderInstanceDesc desc = bench.Desc(RenderVirtualTextureMainPass::FromVirtualTexture,
+                                               Span<const RenderVirtualTextureId>(&texture, 1));
+    REQUIRE(bench.Add(0, desc));
+    bench.scene.ClearChangedSectionRows();
+    REQUIRE(bench.AddVolume(0, 1, true));
+    CHECK(bench.scene.ChangedSectionRows().Size() == 1);
+    bench.scene.ClearChangedSectionRows();
+    REQUIRE(bench.Step());
+    CHECK(bench.scene.ChangedSectionRows().IsEmpty());
+    // 숨은 채로 온 같은 플래그는 상태를 바꾸지 않는다.
+    REQUIRE(bench.SetFlags(0, desc.flags));
+    CHECK(bench.scene.ChangedSectionRows().IsEmpty());
+    REQUIRE(bench.RemoveVolume(0));
+    CHECK(bench.scene.ChangedSectionRows().Size() == 1);
+}
+
 // 가상 텍스처에 그릴 수 없는 종류는 Never일 때만 뺀다.
 TEST(VirtualTexturePrimitives_UndrawableKindsStayVisible) {
     PrimitiveBench bench;
@@ -354,9 +406,14 @@ TEST(VirtualTexturePrimitives_RendererGathersTheConditions) {
     // 장치 지원을 알리기 전이다. Never만 뺀다.
     CHECK(scene->Flags(0) == DrawnFlags && scene->Flags(1) == 0);
 
+    // packet에 변경이 없어도 장면의 그림이 바뀌었음을 알린다.
+    const uint64 invalidation = renderer.PathTracingInvalidation();
     renderer.SetVirtualTextureSupport(true);
     REQUIRE(frame({}, {}));
     CHECK(scene->Flags(0) == 0 && scene->Flags(1) == 0);
+    CHECK(renderer.PathTracingInvalidation() == invalidation + 1);
+    REQUIRE(frame({}, {}));
+    CHECK(renderer.PathTracingInvalidation() == invalidation + 1);
 
     RendererSystemSettings settings;
     settings.virtualTexture.enabled = false;
@@ -425,7 +482,7 @@ TEST(VirtualTexturePrimitives_RejectsInvalidValues) {
         bench.Desc(RenderVirtualTextureMainPass::Always,
                    Span<const RenderVirtualTextureId>(many, RenderMaxVirtualTexturesPerInstance));
     CHECK(VirtualTexturePrimitives::Violation(good.virtualTexture) == nullptr);
-    RenderPrimitiveVirtualTextureDesc bad[7];
+    RenderPrimitiveVirtualTextureDesc bad[8];
     for (RenderPrimitiveVirtualTextureDesc& desc : bad) {
         desc = good.virtualTexture;
     }
@@ -438,6 +495,7 @@ TEST(VirtualTexturePrimitives_RejectsInvalidValues) {
     bad[4].cullMips = 8;
     bad[5].minCoverage = 8;
     bad[6].mainPass = static_cast<RenderVirtualTextureMainPass>(3);
+    bad[7].mainPassMaxDrawDistance = -1.0;
     for (const RenderPrimitiveVirtualTextureDesc& desc : bad) {
         CHECK(VirtualTexturePrimitives::Violation(desc) != nullptr);
     }

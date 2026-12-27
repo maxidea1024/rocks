@@ -525,16 +525,6 @@ SplineMeshComponent::SetVirtualTextureMainPassMaxDrawDistance(float distance) no
     return AssignVirtualTextureMainPassMaxDrawDistance(distance);
 }
 
-float SplineMeshComponent::MainPassMaxDrawDistance() const noexcept {
-    const float base = EffectiveMaxDrawDistance();
-    const float limit = virtualTextureMainPassMaxDrawDistance_;
-    if (VirtualTextures().IsEmpty() || limit <= 0.0f) {
-        return base;
-    }
-
-    return base > 0.0f ? math::Min(base, limit) : limit;
-}
-
 const ClothEnvironmentGeometry* SplineMeshComponent::ClothEnvironment() const noexcept {
     const ClothEnvironmentGeometry* source = StaticMeshComponent::ClothEnvironment();
     if (source == nullptr || bentCloth_) {
