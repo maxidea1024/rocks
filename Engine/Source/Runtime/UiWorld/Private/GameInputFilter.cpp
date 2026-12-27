@@ -9,6 +9,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Input/InputState.h>
+#include <Input/TextInputMarker.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/PlayerScreenUi.h>
 #include <UiWorld/PlayerTouchControls.h>
@@ -31,16 +32,12 @@ int32 GameInputPadOf(const input::InputEvent& event) noexcept {
 // 알린다(51.6절 개정 29·31 — capture·hover·팝업이 남지 않게). 이미 알린 앞 사건을 다시 알리면 뒤
 // 사건(누름)이 건 capture를 풀므로 events는 알리지 않은 나머지다. 할당하지 않는 반복이다. 플레이어
 // 표를 믿을 수 없으므로 null 플레이어로 알린다(viewport가 첫 플레이어 layer의 사용자를 쓴다).
-// IME 기록도 처리한다. 버리면 확정한 글자가 다음 IME 메시지까지 안 보인다. 가장 큰 마커 하나가 앞
-// 기록을 모두 처리한다(53.18절).
+// IME 기록도 처리한다. 버리면 확정한 글자가 다음 IME 메시지까지 안 보인다. 가장 나중 번호 하나가 앞
+// 기록을 모두 맡는다(53.18절).
 void GameInputNoteLostEvents(GameViewportUi& viewport,
                              Span<const input::InputEvent> events) noexcept {
-    for (usize index = events.Size(); index > 0; --index) {
-        const input::InputEvent& event = events[index - 1];
-        if (event.type == input::InputEventType::TextInputMethod) {
-            viewport.ProcessTextInput(event.textInputRecord);
-            break;
-        }
+    if (const auto record = input::NewestTextInputRecord(events)) {
+        viewport.ProcessTextInput(*record);
     }
 
     for (const input::InputEvent& event : events) {

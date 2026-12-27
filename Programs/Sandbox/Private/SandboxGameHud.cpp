@@ -645,6 +645,10 @@ void SandboxGameHud::AttachAccessibility() noexcept {
 }
 
 Result<void> SandboxGameHud::AttachTextInput() noexcept {
+    if (!textInputEnabled_) {
+        return Result<void>::Success();
+    }
+
     auto made = SharedPtr<ui::WindowTextInput>::TryMake(allocator_, window_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -655,13 +659,14 @@ Result<void> SandboxGameHud::AttachTextInput() noexcept {
 }
 
 void SandboxGameHud::DetachTextInput() noexcept {
-    if (!textInput_) {
+    // 확정의 처리기가 Hide를 다시 부를 수 있으므로 먼저 옮긴다.
+    const SharedPtr<ui::WindowTextInput> service = Move(textInput_);
+    if (!service) {
         return;
     }
 
     (void)viewport_.App().SetTextInputService({});
-    textInput_->Detach();
-    textInput_ = {};
+    service->Detach();
 }
 
 void SandboxGameHud::UpdateAccessibility() noexcept {

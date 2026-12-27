@@ -1,6 +1,7 @@
 #include "FixedTextShaper.h"
 #include "IdleViewportHost.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -76,6 +77,8 @@ public:
         context.BeginComposition();
         context.SetText(begin, length, Span<const char16_t>(&CommittedCharacter, 1));
         context.UpdateCompositionRange(begin, 1);
+        // 실제 창처럼 caret을 넣은 글자 뒤에 둔다.
+        context.SetSelection(begin + 1, 0);
         context.EndComposition();
     }
 
@@ -139,8 +142,10 @@ struct TextInputBench {
     }
 
     ~TextInputBench() {
-        if (editor && viewport.FullScreenLayer()) {
-            (void)viewport.FullScreenLayer()->RemoveChild(*editor);
+        for (const auto& added : {editor, secondEditor}) {
+            if (added && viewport.FullScreenLayer()) {
+                (void)viewport.FullScreenLayer()->RemoveChild(*added);
+            }
         }
 
         if (engine) {
@@ -176,20 +181,29 @@ struct TextInputBench {
         }
 
         player = Player(0);
-        auto made = SharedPtr<ui::EditableText>::TryMake(allocator, allocator, madeShaper.Value(),
+        shaper = madeShaper.Value();
+        editor = AddEditor("");
+        return !player.IsNull() && editor && SetMode(player, InputModeGameAndUi{});
+    }
+
+    // 화면 전체 layer에 편집 칸을 더한다. 실패하면 비어 있다.
+    SharedPtr<ui::EditableText> AddEditor(StringView text) noexcept {
+        auto made = SharedPtr<ui::EditableText>::TryMake(allocator, allocator, shaper,
                                                          ui::Platform{}, false);
-        if (player.IsNull() || !made || !made.Value()->Initialize("", EditorFontSize)) {
-            return false;
+        if (!made || !made.Value()->Initialize(text, EditorFontSize)) {
+            return {};
         }
 
-        editor = made.Value();
         ui::CanvasSlot slot;
         slot.offset =
             Vec4(0.0f, 0.0f, static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
         const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
-        return viewport.FullScreenLayer()->TryAddSlot(editor, slot).IsOk() &&
-               viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f).IsOk() &&
-               SetMode(player, InputModeGameAndUi{});
+        if (!viewport.FullScreenLayer()->TryAddSlot(made.Value(), slot) ||
+            !viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f)) {
+            return {};
+        }
+
+        return made.Value();
     }
 
     ObjectHandle Player(uint32 index) noexcept {
@@ -211,9 +225,13 @@ struct TextInputBench {
 
     // 첫 플레이어의 초점을 편집 칸에 준다.
     bool FocusEditor() noexcept {
-        auto user = viewport.PlayerUser(player);
-        return user && viewport.App().SetFocus(user.Value(), editor) &&
-               service->active == editor.Get();
+        return Focus(player, editor);
+    }
+
+    bool Focus(ObjectHandle target, const SharedPtr<ui::EditableText>& wanted) noexcept {
+        auto user = viewport.PlayerUser(target);
+        return user && viewport.App().SetFocus(user.Value(), wanted) &&
+               service->active == wanted.Get();
     }
 
     bool Filter(Span<const input::InputEvent> events) noexcept {
@@ -229,7 +247,10 @@ struct TextInputBench {
     UniquePtr<Engine> engine;
     SharedPtr<CommittingTextInput> service;
     GameViewportUi viewport;
+    SharedPtr<ui::FixedTextShaper> shaper;
     SharedPtr<ui::EditableText> editor;
+    // 둘째 플레이어의 칸이다(그 플레이어를 쓰는 시험만 만든다).
+    SharedPtr<ui::EditableText> secondEditor;
     ObjectHandle player;
     GameInputFilter filter;
     Array<input::InputEvent> toGame;
@@ -249,8 +270,8 @@ TEST(UiWorld_GameTextInputFollowsEditorFocus) {
     CHECK(bench.service->active == nullptr && bench.service->deactivations == 1);
 }
 
-// 확정은 뒤따르는 키보다 먼저 들어가고, 마커는 게임에 가지 않는다. Left가 먼저면 caret은 글자
-// 뒤에 남는다.
+// 확정은 뒤따르는 키보다 먼저 들어가고, 마커는 게임에 가지 않는다. Left가 먼저 처리되면 빈 칸에서
+// 아무 일도 없고, 그 뒤 확정이 caret을 글자 뒤에 둔다.
 TEST(UiWorld_GameTextInputKeepsOrderWithKeys) {
     TextInputBench bench;
     REQUIRE(bench.Start());
@@ -297,10 +318,18 @@ TEST(UiWorld_GameTextInputIgnoresRoutingState) {
     CHECK(routed.Value() == InputRoute::ToUi);
     CHECK(bench.service->processed == 4 && bench.service->lastRecord == 4);
     CHECK(world.keys == 0);
+
+    // 초점을 쥔 편집 칸은 입력을 무시하는 동안에도 이미 받은 기록을 넣는다.
+    REQUIRE(bench.FocusEditor());
+    bench.viewport.SetInputState(ignoring, true);
+    const input::InputEvent fifth = input::InputEvent::TextInputMethod(5);
+    REQUIRE(bench.Filter(Span<const input::InputEvent>(&fifth, 1)));
+    CHECK(bench.service->processed == 5 && bench.editor->GetText() == "k");
     REQUIRE(bench.viewport.SetWorldInput(nullptr));
 }
 
-// 확정을 받은 처리기가 플레이어를 지우면 뒤 사건은 다시 모은 플레이어로 간다.
+// 확정을 받은 처리기가 플레이어를 지우면 뒤 사건은 다시 모은 플레이어로 간다. 모으지 않으면 키가
+// 지운 플레이어의 것으로 남아 UI를 거치지 않고 게임으로 간다.
 TEST(UiWorld_GameTextInputCommitMayRemoveThePlayer) {
     TextInputBench bench;
     REQUIRE(bench.Start());
@@ -308,6 +337,11 @@ TEST(UiWorld_GameTextInputCommitMayRemoveThePlayer) {
         [](GameInstance& instance) noexcept { return instance.CreateLocalPlayer(1); });
     REQUIRE(second);
     REQUIRE(bench.SetMode(second.Value(), InputModeGameAndUi{}));
+    bench.secondEditor = bench.AddEditor("ab");
+    REQUIRE(bench.secondEditor);
+    bench.secondEditor->MoveCaret(2, false);
+    REQUIRE(bench.Focus(second.Value(), bench.secondEditor));
+    // IME는 마지막에 초점을 받은 칸이 쓴다.
     REQUIRE(bench.FocusEditor());
     bool removed = false;
     bench.editor->SetOnTextChanged(
@@ -320,32 +354,51 @@ TEST(UiWorld_GameTextInputCommitMayRemoveThePlayer) {
                           .IsOk();
         }));
     const input::InputEvent events[] = {input::InputEvent::TextInputMethod(1),
-                                        input::InputEvent::KeyDown(input::Key::W)};
+                                        input::InputEvent::KeyDown(input::Key::Left)};
     REQUIRE(bench.Filter(events));
     CHECK(removed);
     CHECK(bench.Player(0) == second.Value());
-    // 키보드는 이제 남은 플레이어의 것이고, 그 UI가 받지 않아 게임에 간다.
-    REQUIRE(bench.toGame.Size() == 1);
-    CHECK(bench.toGame[0].type == input::InputEventType::KeyDown);
+    // 키보드는 이제 남은 플레이어의 것이라 그 편집 칸의 caret이 움직인다.
+    CHECK(bench.toGame.Size() == 0);
+    uint32 begin = 0;
+    uint32 length = 0;
+    bench.secondEditor->GetSelection(begin, length);
+    CHECK(begin == 1 && length == 0);
     bench.editor->SetOnTextChanged({});
 }
 
-// 자리를 잡지 못해 버린 프레임에서도 확정은 들어간다. 가장 큰 마커 하나가 앞 기록까지 맡는다.
+// 자리를 잡지 못해 버린 프레임에서도 확정은 들어간다. 가장 나중 번호 하나가 앞 기록까지 맡는다.
+// 뒤늦게 큐에 들어간 앞 번호의 마커가 마지막에 있어도 같다.
 TEST(UiWorld_GameTextInputSurvivesDroppedFrame) {
     TextInputBench bench;
     REQUIRE(bench.Start());
     REQUIRE(bench.FocusEditor());
     test::NFailAllocator failing(bench.allocator);
     Array<input::InputEvent> toGame(failing);
-    const input::InputEvent events[] = {input::InputEvent::TextInputMethod(3),
-                                        input::InputEvent::KeyDown(input::Key::A),
-                                        input::InputEvent::TextInputMethod(7)};
+    const input::InputEvent events[] = {
+        input::InputEvent::TextInputMethod(3), input::InputEvent::KeyDown(input::Key::A),
+        input::InputEvent::TextInputMethod(7), input::InputEvent::TextInputMethod(6)};
     failing.FailFromAttempt(1);
     auto filtered = bench.filter.Filter(*bench.client, bench.viewport, events, toGame);
     failing.DisableFailure();
     CHECK(!filtered && filtered.Error() == ErrorCode::OutOfMemory);
     CHECK(toGame.Size() == 0);
     CHECK(bench.service->processed == 1 && bench.service->lastRecord == 7);
+    CHECK(bench.editor->GetText() == "k");
+}
+
+// 플레이어를 모으지 못해 버린 프레임도 같다. 시작하지 않은 client에는 GameInstance가 없다.
+TEST(UiWorld_GameTextInputSurvivesUnreadablePlayers) {
+    TextInputBench bench;
+    REQUIRE(bench.Start());
+    REQUIRE(bench.FocusEditor());
+    GameInstanceClient idle(bench.allocator, bench.game);
+    const input::InputEvent events[] = {input::InputEvent::TextInputMethod(2),
+                                        input::InputEvent::KeyDown(input::Key::A)};
+    auto filtered = bench.filter.Filter(idle, bench.viewport, events, bench.toGame);
+    CHECK(!filtered && filtered.Error() == ErrorCode::StaleHandle);
+    CHECK(bench.toGame.Size() == 0);
+    CHECK(bench.service->processed == 1 && bench.service->lastRecord == 2);
     CHECK(bench.editor->GetText() == "k");
 }
 

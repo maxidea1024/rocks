@@ -137,6 +137,12 @@ public:
         shaper_ = Move(shaper);
     }
 
+    // HUD의 편집 칸을 창의 IME에 이을지다(Show 전에 부른다). 기본은 켬이다. 창 입력을 버리는
+    // 실행(`--ignore-input`)은 끈다. IME 마커도 버려져 확정한 글자가 늦게 들어가기 때문이다.
+    void SetTextInputEnabled(bool enabled) noexcept {
+        textInputEnabled_ = enabled;
+    }
+
     // inventory를 반드시 열 수 있어야 하는지다(Show 전에 부른다 — `--inventory`). 켜면 글꼴이나
     // 쿠킹의 견본이 없을 때 Show가 실패한다.
     void RequireInventory(bool required) noexcept {
@@ -197,7 +203,8 @@ private:
     void UpdateConversation() noexcept;
     // 화면 판독기와 UI 자동화 도구를 잇는다(Docs/Design/UiToolkit 53.14.5절).
     void AttachAccessibility() noexcept;
-    // HUD의 편집 칸을 창의 IME에 잇는다(Docs/Design/UiToolkit 53.18절). 오류: 할당 실패.
+    // HUD의 편집 칸을 창의 IME에 잇는다(Docs/Design/UiToolkit 53.18절). SetTextInputEnabled로
+    // 껐으면 하지 않는다. 오류: 할당 실패.
     Result<void> AttachTextInput() noexcept;
     // IME 연결을 끊는다. 만들던 글자를 확정하므로 Widget을 놓기 전에 부른다.
     void DetachTextInput() noexcept;
@@ -212,6 +219,7 @@ private:
     GameViewportUi viewport_;
     SharedPtr<ui::WindowAccessibility> accessibility_;
     SharedPtr<ui::WindowTextInput> textInput_;
+    bool textInputEnabled_ = true;
     screen::ScreenHost* screen_ = nullptr;
     GameViewportUiSubsystem* subsystem_ = nullptr;
     GameInstanceClient* client_ = nullptr;
