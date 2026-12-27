@@ -9,8 +9,10 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
+#include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/PlayerSceneView.h>
 #include <Plume/PlumeLimits.h>

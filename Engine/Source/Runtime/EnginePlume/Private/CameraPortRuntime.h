@@ -17,7 +17,7 @@ struct CameraPortInstanceData;
 // 불러도 된다. CalculateParticleDistancesCPU는 flag RequiresSerial이다(거리 배열에 넣는다).
 // allocator는 인스턴스 데이터의 배열을 잡는 데 쓰고 이 객체보다 오래 산다(MakeRuntime은 모듈
 // allocator — 시험이 실패 allocator를 넣는다).
-class CameraPortRuntime final : public PlumePortRuntime {
+class ROCKS_ENGINEPLUME_API CameraPortRuntime final : public PlumePortRuntime {
 public:
     CameraPortRuntime(Allocator& allocator, int32 playerControllerIndex,
                       bool requireCurrentFrameData) noexcept;
