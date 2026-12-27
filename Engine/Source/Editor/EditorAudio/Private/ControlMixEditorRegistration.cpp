@@ -18,12 +18,24 @@
 #include <EditorFramework/Menus/MenuEntryDesc.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EngineAudio/ControlMixProfiles.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <PlatformWindow/Clipboard.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Application/Platform.h>
+#include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
 
@@ -33,9 +45,37 @@ constexpr TextLiteral EditorText = Loc("ControlMixEditor.Name", "Control Mix Edi
 // 속성 창 하나라 그래프 편집기보다 좁다.
 constexpr uint32 WindowWidth = 640;
 constexpr uint32 WindowHeight = 600;
+// 프로필 줄의 바깥 여백, 글자와 칸 사이, 번호 칸의 폭이다.
+constexpr float ProfileRowPadding = 8.0f;
+constexpr float ProfileRowGap = 6.0f;
+constexpr float ProfileBoxWidth = 72.0f;
+// 프로필 결과 알림이 머무는 초다(UE ExpireDuration).
+constexpr float ProfileNoticeSeconds = 2.0f;
+
+constexpr TextLiteral ProfileIndexText = Loc("ControlMixEditor.Profile.Index", "Profile Index");
+constexpr TextLiteral ProfileIndexToolTipText =
+    Loc("ControlMixEditor.Profile.IndexToolTip",
+        "The user profile that Save to Profile and Load from Profile use.");
+constexpr TextLiteral ProfileSavedText =
+    Loc("ControlMixEditor.Profile.Saved", "{Name} was saved to profile {Index}");
+constexpr TextLiteral ProfileLoadedText =
+    Loc("ControlMixEditor.Profile.Loaded", "{Name} was loaded from profile {Index}");
+constexpr TextLiteral ProfileSaveFailedText =
+    Loc("ControlMixEditor.Profile.SaveFailed", "{Name} could not be saved to profile {Index}");
+constexpr TextLiteral ProfileLoadFailedText =
+    Loc("ControlMixEditor.Profile.LoadFailed", "{Name} could not be loaded from profile {Index}");
+constexpr TextLiteral ProfileMissingText =
+    Loc("ControlMixEditor.Profile.Missing", "This profile has not been saved");
+constexpr TextLiteral ProfileNoFolderText =
+    Loc("ControlMixEditor.Profile.NoFolder", "There is no user settings folder");
+constexpr TextLiteral ProfileSkippedText =
+    Loc("ControlMixEditor.Profile.Skipped",
+        "{Count, plural, one {# stage was} other {# stages were}} skipped because the control bus "
+        "does not exist");
 
 struct CommandRow {
     Guid id;
+    StringView section;
     StringView entry;
     ui::VectorImageKey icon;
     TextLiteral label;
@@ -43,24 +83,36 @@ struct CommandRow {
 };
 
 constexpr CommandRow CommandRows[] = {
-    {ControlMixEditorActivateCommand, "Activate",
+    {ControlMixEditorActivateCommand, ControlMixEditorMixSection, "Activate",
      ui::VectorImageKey::FromPath("ControlMixEditor/Activate"),
      Loc("ControlMixEditor.Commands.Activate", "Activate Mix"),
      Loc("ControlMixEditor.Commands.ActivateToolTip",
          "Activates the control mix for sound previews and for the running Tryout.")},
-    {ControlMixEditorDeactivateCommand, "Deactivate",
+    {ControlMixEditorDeactivateCommand, ControlMixEditorMixSection, "Deactivate",
      ui::VectorImageKey::FromPath("ControlMixEditor/Deactivate"),
      Loc("ControlMixEditor.Commands.Deactivate", "Deactivate Mix"),
      Loc("ControlMixEditor.Commands.DeactivateToolTip", "Deactivates the control mix.")},
-    {ControlMixEditorDeactivateAllCommand, "DeactivateAll",
+    {ControlMixEditorDeactivateAllCommand, ControlMixEditorMixSection, "DeactivateAll",
      ui::VectorImageKey::FromPath("ControlMixEditor/DeactivateAll"),
      Loc("ControlMixEditor.Commands.DeactivateAll", "Deactivate All Mixes"),
      Loc("ControlMixEditor.Commands.DeactivateAllToolTip",
          "Deactivates every control mix, including the ones the game activated.")},
-    {ControlMixEditorSoloCommand, "Solo", ui::VectorImageKey::FromPath("ControlMixEditor/Solo"),
+    {ControlMixEditorSoloCommand, ControlMixEditorMixSection, "Solo",
+     ui::VectorImageKey::FromPath("ControlMixEditor/Solo"),
      Loc("ControlMixEditor.Commands.Solo", "Solo Mix"),
      Loc("ControlMixEditor.Commands.SoloToolTip",
-         "Activates the control mix and deactivates every other mix.")}};
+         "Activates the control mix and deactivates every other mix.")},
+    {ControlMixEditorSaveProfileCommand, ControlMixEditorProfileSection, "SaveToProfile",
+     ui::VectorImageKey::FromPath("ControlMixEditor/SaveToProfile"),
+     Loc("ControlMixEditor.Commands.SaveToProfile", "Save to Profile"),
+     Loc("ControlMixEditor.Commands.SaveToProfileToolTip",
+         "Saves the stages of the control mix to the user profile with the profile index.")},
+    {ControlMixEditorLoadProfileCommand, ControlMixEditorProfileSection, "LoadFromProfile",
+     ui::VectorImageKey::FromPath("ControlMixEditor/LoadFromProfile"),
+     Loc("ControlMixEditor.Commands.LoadFromProfile", "Load from Profile"),
+     Loc("ControlMixEditor.Commands.LoadFromProfileToolTip",
+         "Replaces the stages of the control mix with the user profile with the profile index, and "
+         "activates the mix.")}};
 
 constexpr TextLiteral CommandCategoryText =
     Loc("ControlMixEditor.Commands.Category", "Control Mix Editor");
@@ -83,6 +135,7 @@ Result<void> ControlMixEditorRegistration::Register(const Shell& shell,
 
     extensions_ = &shell.extensions;
     mixes_ = &shell.mixes;
+    notifications_ = &shell.notifications;
     Result<void> registered = RegisterCommands(shell.commands, lease);
     if (registered) {
         registered = RegisterToolBar(shell.menus, lease);
@@ -109,6 +162,7 @@ void ControlMixEditorRegistration::Release() noexcept {
     windows_.Clear();
     extensions_ = nullptr;
     mixes_ = nullptr;
+    notifications_ = nullptr;
 }
 
 Result<void> ControlMixEditorRegistration::RegisterCommands(EditorCommands& commands,
@@ -147,19 +201,21 @@ Result<void> ControlMixEditorRegistration::RegisterToolBar(MenuRegistry& menus,
     }
 
     menuOwner_ = Move(owner.Value());
-    if (auto added = menus.AddSection(menuOwner_, ControlMixEditorToolBarName,
-                                      {.name = ControlMixEditorMixSection});
-        !added) {
-        return added;
+    const StringView sections[] = {ControlMixEditorMixSection, ControlMixEditorProfileSection};
+    for (const StringView section : sections) {
+        if (auto added =
+                menus.AddSection(menuOwner_, ControlMixEditorToolBarName, {.name = section});
+            !added) {
+            return added;
+        }
     }
 
     for (const CommandRow& row : CommandRows) {
-        if (auto added =
-                menus.AddEntry(menuOwner_, ControlMixEditorToolBarName, ControlMixEditorMixSection,
-                               {.kind = MenuEntryKind::Command,
-                                .name = row.entry,
-                                .action = {.icon = row.icon},
-                                .command = row.id});
+        if (auto added = menus.AddEntry(menuOwner_, ControlMixEditorToolBarName, row.section,
+                                        {.kind = MenuEntryKind::Command,
+                                         .name = row.entry,
+                                         .action = {.icon = row.icon},
+                                         .command = row.id});
             !added) {
             return added;
         }
@@ -209,14 +265,34 @@ ControlMixEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
     }
 
     auto made = SharedPtr<Window>::TryMake(allocator_);
-    if (!made) {
-        return Made::Failure(made.Error());
+    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    if (!made || !column) {
+        return Made::Failure(ErrorCode::OutOfMemory);
     }
 
     const SharedPtr<Window>& window = made.Value();
     window->mix = mix.Value()->Id();
+    window->owner = this;
     window->mixes = mixes_;
+    window->target = {.packages = &packages,
+                      .document = args.details.document,
+                      .commands = args.details.commands,
+                      .mix = args.details.object};
     window->set = commandSet_;
+    window->content = column.Value().Get();
+    auto row = MakeProfileRow(window, args.details.shaper);
+    if (!row) {
+        return Made::Failure(row.Error());
+    }
+
+    if (auto added = column.Value()->TryAddSlot(row.Value(), {.before = ProfileRowPadding,
+                                                              .after = ProfileRowPadding,
+                                                              .crossBefore = ProfileRowPadding,
+                                                              .crossAfter = ProfileRowPadding});
+        !added) {
+        return Made::Failure(added.Error());
+    }
+
     auto commands = MakeCommands(window, *args.bindings);
     if (!commands) {
         return Made::Failure(commands.Error());
@@ -233,14 +309,20 @@ ControlMixEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
         return Made::Failure(release.Error());
     }
 
-    // 속성 창은 마지막에 만든다. 뒤에 실패할 일이 없어 되돌리지 않는다.
     auto details = extensions_->MakeAssetDetails(args.details);
     if (!details) {
         return Made::Failure(details.Error());
     }
 
     window->details = Move(details.Value());
-    return Made::Success({.element = window->details.element,
+    if (auto added =
+            column.Value()->TryAddSlot(window->details.element, {.rule = ui::StackSizeRule::Fill});
+        !added) {
+        ReleaseWindow(*window);
+        return Made::Failure(added.Error());
+    }
+
+    return Made::Success({.element = column.Value(),
                           .commands = Move(commands.Value()),
                           .release = Move(release.Value())});
 }
@@ -269,7 +351,11 @@ ControlMixEditorRegistration::MakeCommands(const SharedPtr<Window>& window,
         {ControlMixEditorDeactivateAllCommand,
          [](Window& target) noexcept { target.mixes->DeactivateAll(); }, always},
         {ControlMixEditorSoloCommand,
-         [](Window& target) noexcept { (void)target.mixes->Solo(target.mix); }, always}};
+         [](Window& target) noexcept { (void)target.mixes->Solo(target.mix); }, always},
+        {ControlMixEditorSaveProfileCommand,
+         [](Window& target) noexcept { target.owner->SaveProfile(target); }, always},
+        {ControlMixEditorLoadProfileCommand,
+         [](Window& target) noexcept { target.owner->LoadProfile(target); }, always}};
     for (const Row& row : rows) {
         const auto execute = row.execute;
         const auto enabled = row.enabled;
@@ -285,6 +371,154 @@ ControlMixEditorRegistration::MakeCommands(const SharedPtr<Window>& window,
     }
 
     return made;
+}
+
+Result<SharedPtr<ui::SpinBox>>
+ControlMixEditorRegistration::MakeProfileBox(const SharedPtr<Window>& window,
+                                             const SharedPtr<ui::TextShaper>& shaper) noexcept {
+    using Made = Result<SharedPtr<ui::SpinBox>>;
+    auto made = SharedPtr<ui::SpinBox>::TryMake(
+        allocator_, allocator_, shaper,
+        ui::Platform{.readClipboardText = &platform::ReadClipboardText,
+                     .writeClipboardText = &platform::WriteClipboardText});
+    if (!made) {
+        return made;
+    }
+
+    ui::SpinBox& box = *made.Value();
+    Result<void> built = box.Initialize(ui::NormalFontSize);
+    if (built) {
+        built = box.SetNumericKind(ui::NumericKind::Int32);
+    }
+
+    if (built) {
+        built = box.SetValueRange(0.0, static_cast<double>(MaxControlMixProfileIndex));
+    }
+
+    if (built) {
+        built = box.SetMinDesiredWidth(ProfileBoxWidth);
+    }
+
+    if (built) {
+        built = box.SetValue(window->profile);
+    }
+
+    if (built) {
+        built = box.SetAccessibility(Text(ProfileIndexText), {}, ui::AccessibleBehavior::Custom,
+                                     ui::AccessibleBehavior::Auto, false);
+    }
+
+    if (built) {
+        built = ui::SetTextToolTip(box, allocator_, shaper, Text(ProfileIndexToolTipText));
+    }
+
+    if (!built) {
+        return Made::Failure(built.Error());
+    }
+
+    // 창 내용이 칸을 쥐고 창 기록도 내용을 쥐므로 약하게 잡는다.
+    box.SetOnChanged(Delegate<void(double)>::CreateLambda(
+        [weak = WeakPtr<Window>(window)](double value) noexcept {
+            if (const SharedPtr<Window> target = weak.Lock()) {
+                target->profile = static_cast<uint32>(value);
+            }
+        }));
+    return made;
+}
+
+Result<SharedPtr<ui::StackPanel>>
+ControlMixEditorRegistration::MakeProfileRow(const SharedPtr<Window>& window,
+                                             const SharedPtr<ui::TextShaper>& shaper) noexcept {
+    using Made = Result<SharedPtr<ui::StackPanel>>;
+    auto label = ui::MakePlainLabel(allocator_, shaper, Text(ProfileIndexText), ui::NormalFontSize);
+    if (!label) {
+        return Made::Failure(label.Error());
+    }
+
+    auto box = MakeProfileBox(window, shaper);
+    if (!box) {
+        return Made::Failure(box.Error());
+    }
+
+    auto row =
+        SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
+    if (!row) {
+        return Made::Failure(row.Error());
+    }
+
+    Result<void> built = row.Value()->SetSpacing(ProfileRowGap);
+    if (built) {
+        built = row.Value()->TryAddSlot(label.Value(), {.alignment = ui::StackAlignment::Center});
+    }
+
+    if (built) {
+        built = row.Value()->TryAddSlot(box.Value(), {.alignment = ui::StackAlignment::Center});
+    }
+
+    return built ? Move(row) : Made::Failure(built.Error());
+}
+
+void ControlMixEditorRegistration::SaveProfile(const Window& window) noexcept {
+    config::ConfigContext* settings = extensions_->EngineContext().settings;
+    const Result<void> saved =
+        settings != nullptr ? SaveMixToProfile(*settings, window.target, window.profile, allocator_)
+                            : Result<void>::Failure(ErrorCode::Unsupported);
+    if (saved) {
+        NotifyProfile(window, ProfileSavedText, {}, true);
+        return;
+    }
+
+    Log::Warning(LogEditorAudio, "{Mix} could not be saved to profile {Index} ({Error})",
+                 window.mix, window.profile, ErrorCodeName(saved.Error()));
+    NotifyProfile(window, ProfileSaveFailedText,
+                  saved.Error() == ErrorCode::Unsupported
+                      ? Text(ProfileNoFolderText)
+                      : Text::FromValue(ErrorCodeName(saved.Error())),
+                  false);
+}
+
+void ControlMixEditorRegistration::LoadProfile(const Window& window) noexcept {
+    const config::ConfigContext* settings = extensions_->EngineContext().settings;
+    const Result<uint32> skipped =
+        settings != nullptr
+            ? LoadMixFromProfile(*settings, window.target, window.profile, allocator_)
+            : Result<uint32>::Failure(ErrorCode::Unsupported);
+    if (!skipped) {
+        Log::Warning(LogEditorAudio, "{Mix} could not be loaded from profile {Index} ({Error})",
+                     window.mix, window.profile, ErrorCodeName(skipped.Error()));
+        NotifyProfile(window, ProfileLoadFailedText,
+                      skipped.Error() == ErrorCode::NotFound ? Text(ProfileMissingText)
+                      : skipped.Error() == ErrorCode::Unsupported
+                          ? Text(ProfileNoFolderText)
+                          : Text::FromValue(ErrorCodeName(skipped.Error())),
+                      false);
+        return;
+    }
+
+    NotifyProfile(
+        window, ProfileLoadedText,
+        skipped.Value() != 0
+            ? Text::Format(ProfileSkippedText, {{"Count", static_cast<int64>(skipped.Value())}})
+            : Text(),
+        true);
+    // UE LoadMixFromProfile도 불러온 다음에 켠다. 켜지 못하면 mixes가 알린다.
+    (void)window.mixes->Activate(window.mix);
+}
+
+void ControlMixEditorRegistration::NotifyProfile(const Window& window, TextLiteral title,
+                                                 Text&& detail, bool succeeded) noexcept {
+    ui::NotificationInfo info(allocator_);
+    info.text = Text::Format(title, {{"Name", window.mixes->NameOf(window.mix)},
+                                     {"Index", static_cast<int64>(window.profile)}});
+    info.subText = Move(detail);
+    info.expireDuration = ProfileNoticeSeconds;
+    info.defaultState = succeeded ? ui::NotificationCompletionState::Success
+                                  : ui::NotificationCompletionState::Fail;
+    if (!succeeded) {
+        (void)notifications_->AddShowLogLink(info);
+    }
+
+    (void)notifications_->Add(Move(info));
 }
 
 void ControlMixEditorRegistration::ReleaseWindow(Window& window) noexcept {
@@ -319,9 +553,9 @@ bool ControlMixEditorRegistration::SelfCheck(const ui::Element& content) noexcep
     };
     for (const WeakPtr<Window>& weak : windows_) {
         const SharedPtr<Window> window = weak.Lock();
-        const SharedPtr<ui::CommandList> commands =
-            window && window->details.element.Get() == &content ? window->commands.Lock()
-                                                                : SharedPtr<ui::CommandList>();
+        const SharedPtr<ui::CommandList> commands = window && window->content == &content
+                                                        ? window->commands.Lock()
+                                                        : SharedPtr<ui::CommandList>();
         if (!commands) {
             continue;
         }

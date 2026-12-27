@@ -154,6 +154,12 @@ struct GraphCookScene {
             node.id = Guid{GraphCookNodeHigh, low};
             node.type = Intern(type);
             node.typeSchemaVersion = SoundDocumentNodeVersion;
+            // Clip Player는 속성 Record가 있어야 한다(3.65.2절).
+            if (type.StartsWith("Sound.ClipPlayer.") &&
+                !node.properties.bytes.TryAppend(Save(SoundClipPlayerProperties{}).View())) {
+                return false;
+            }
+
             return main.nodes.TryPushBack(Move(node)).IsOk();
         };
 
@@ -398,11 +404,12 @@ struct GraphCookScene {
 
         const Array<uint8> none(allocator);
         const Array<uint8> call = CallRecord(patchAsset);
-        return !call.IsEmpty() &&
+        const Array<uint8> player = Save(SoundClipPlayerProperties{});
+        return !call.IsEmpty() && !player.IsEmpty() &&
                Fill(borrowed.Value().Get().Value()->document,
                     [&](nodegraph::Graph& main, Allocator& objectAllocator) noexcept {
                         return AddNode(main, objectAllocator, 1, "Sound.OnPlay", none) &&
-                               AddNode(main, objectAllocator, 2, "Sound.ClipPlayer.Mono", none) &&
+                               AddNode(main, objectAllocator, 2, "Sound.ClipPlayer.Mono", player) &&
                                AddNode(main, objectAllocator, 3, "Sound.Patch", call) &&
                                AddNode(main, objectAllocator, 4, "Sound.Output.Mono", none) &&
                                AddEdge(main, 1, "On Play", 2, "Play") &&
@@ -728,7 +735,7 @@ TEST(SoundGraphCook_ReferencesOutOfSync) {
     unused.clipAsset = clipAsset;
     REQUIRE(scene.WithGraph([&](SoundGraph& target) noexcept {
         return scene.AddNode(target.document.graphs[0], target.document.graphs.GetAllocator(), 9,
-                             "Sound.ClipPlayer.Mono", Array<uint8>(scene.allocator)) &&
+                             "Sound.ClipPlayer.Mono", scene.Save(SoundClipPlayerProperties{})) &&
                scene.SetDefault(target.document, 3, "Clip", unused);
     }));
     GraphCookOut pruned(scene.allocator);
