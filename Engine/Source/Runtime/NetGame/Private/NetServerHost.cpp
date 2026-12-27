@@ -334,7 +334,11 @@ bool NetServerHost::TryStart(GameInstance& game, Entry& entry, NetSessionPlayer&
         return false;
     }
 
-    auto started = session_.TryStartPlayer(player, world_->HasActor(state.Value()));
+    // 복제하지 않거나 보낼 수 없는 PlayerState를 있다고 하면 상대가 제 시한까지 기다린다.
+    const NetServerReplication& replication = replication_->Replication();
+    const bool hasState = world_->HasActor(state.Value()) &&
+                          replication.HasOrAwaits(entry.link, replication.Find(state.Value()));
+    auto started = session_.TryStartPlayer(player, hasState);
     if (!started) {
         // 메모리가 모자라면 다음에 다시 하고, 닫기로 한 연결(NotReady)이면 그 까닭대로 닫히게 둔다.
         if (started.Error() == ErrorCode::OutOfMemory || started.Error() == ErrorCode::NotReady) {

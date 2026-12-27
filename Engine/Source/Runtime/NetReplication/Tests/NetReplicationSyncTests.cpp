@@ -173,7 +173,7 @@ TEST(NetInitialSync_ObjectsThatCannotBeSentAreNotAwaited) {
         REQUIRE(server.Get(root).order.TryPushBack(value));
     }
 
-    (void)Register(server, {.root = root.Handle()});
+    const NetObjectId id = Register(server, {.root = root.Handle()});
     server.Pass();
     replication.BeginInitialSync(connection);
     CHECK(Is(replication.InitialSyncOf(connection), 1, 1));
@@ -190,11 +190,51 @@ TEST(NetInitialSync_ObjectsThatCannotBeSentAreNotAwaited) {
     // 찍기 전에 이미 막혔던 것도 세어 알린다.
     replication.BeginInitialSync(connection);
     CHECK(Is(replication.InitialSyncOf(connection), 0, 0, 1));
+    CHECK(!replication.HasOrAwaits(connection, id));
 
-    // 메시지로 가는 것은 상대가 그 메시지를 처리해야 받은 것이다.
+    // 작아져서 갔으면 없는 것이 아니다. 그래도 다시 기다리지는 않는다.
     messages.failure = ErrorCode::None;
     REQUIRE(server.Get(root).order.TryResize(400));
     server.Pass();
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    CHECK(replication.SendLargeRecords(connection, messages, server.context) == 1);
+    CHECK((Is(replication.InitialSyncOf(connection), 0, 0) &&
+           replication.HasOrAwaits(connection, id)));
+    CHECK(messages.DeliverNext(server, client, connection));
+    CHECK(Is(replication.InitialSyncOf(connection), 0, 0));
+
+    // 한 번 받은 뒤의 변경이 막힌 것은 상대가 옛 상태로 갖고 있다.
+    messages.failure = ErrorCode::InvalidArgument;
+    for (int32 value = 400; value < 900; ++value) {
+        REQUIRE(server.Get(root).order.TryPushBack(value));
+    }
+
+    server.Pass();
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    CHECK(replication.SendLargeRecords(connection, messages, server.context) == 0);
+    CHECK((logs.errors == 2 && !replication.IsSettled(connection)));
+    CHECK((Is(replication.InitialSyncOf(connection), 0, 0) &&
+           replication.HasOrAwaits(connection, id)));
+}
+
+// 메시지로 가는 것은 상대가 그 메시지를 처리해야 받은 것이다.
+TEST(NetInitialSync_LargeObjectsArriveWithTheirMessage) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    NetServerReplication& replication = server.replication;
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedInventory>();
+    for (int32 value = 0; value < 400; ++value) {
+        REQUIRE(server.Get(root).order.TryPushBack(value));
+    }
+
+    const NetObjectId id = Register(server, {.root = root.Handle()});
+    CHECK((!replication.HasOrAwaits(connection + 1, id) &&
+           !replication.HasOrAwaits(connection, NetObjectId{})));
+    server.Pass();
+    TestPacket packet;
+    TestMessages messages(types.allocator);
     WritePacket(server, connection, packet, NetMaxBodyBytes);
     replication.BeginInitialSync(connection);
     CHECK(replication.SendLargeRecords(connection, messages, server.context) == 1);

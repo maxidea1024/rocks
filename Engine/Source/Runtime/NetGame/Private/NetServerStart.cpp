@@ -64,7 +64,8 @@ void NetServerStart::Finish(const NetWorldReplication& replication, uint32 link,
               playerId, MsBetween(begunNs_, nowNs), levelsMs, syncMs, sync.objects, bytes);
     if (sync.blocked != 0) {
         Log::Warning(LogNetGame,
-                     "Player {Player} starts without {Count} objects that are too large to send",
+                     "Player {Player} starts without the state of {Count} objects that are too "
+                     "large to send",
                      playerId, sync.blocked);
     }
 }

@@ -1410,7 +1410,6 @@ TEST(PlayerSession_LocalPlayersStartWhenTheyLogIn) {
             CHECK(world.State() == WorldState::Initialized);
         };
         if (leaves) {
-            SessionDirector::destroyedDirectly = true;
             SessionDirector::onPostLogin = [](World& world, ObjectHandle controller) noexcept {
                 CHECK(world.DestroyActor(controller));
             };

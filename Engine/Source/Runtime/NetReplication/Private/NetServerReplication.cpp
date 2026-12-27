@@ -1456,6 +1456,17 @@ void NetServerReplication::ConfirmUntouched() noexcept {
             slot.touch = NetTouch::None;
             slot.revision = 0;
             ++untouchedCount_;
+            for (const UniquePtr<Connection>& connection : connections_) {
+                if (!connection) {
+                    continue;
+                }
+
+                // 담기 전에 찍었으면 상태를 기다리고 있다. 이제 갈 것이 없다.
+                Record& record = RecordOf(*connection, index);
+                if (record.initial && !NeedsInitial(record, slot)) {
+                    EndInitial(*connection, record);
+                }
+            }
         }
     }
 
@@ -1727,7 +1738,6 @@ void NetServerReplication::SetBlocked(Connection& connection, Record& record, bo
     }
 
     if (on && record.initial) {
-        ++connection.initial.blocked;
         EndInitial(connection, record);
     }
 }

@@ -193,25 +193,39 @@ TEST(NetServerStart_WaitsForLevelsBothSidesHave) {
     SetScore(server, scored, 9);
     PeerClient& peer = lobby.First();
     peer.reportsReady = false;
-    peer.refusesFrames = true;
     lobby.Enter();
     World& client = *lobby.view.client.world;
     REQUIRE(!shared.Open(client, here).IsNull());
     const ObjectHandle other = unknown.Open(client, here, {.serverContent = true});
     REQUIRE(!other.IsNull());
-    lobby.ReportLevels();
+    // 그동안 받은 것은 레벨 밖의 것뿐이다.
     lobby.Run(Second);
-
+    CHECK((peer.started == 0 && lobby.Remote(scored).IsNull()));
+    lobby.ReportLevels();
+    REQUIRE(lobby.RunUntilStarted());
     const NetServerLevels& levels = table.Host().ServerReplication()->Levels();
     const uint32 link = LinkAt(table, 0);
     CHECK(levels.LinkOf(link, server.GetLevelNetKey(level)) == NetLevelLink::Open);
-    CHECK(levels.LinkOf(link, client.GetLevelNetKey(other)) == NetLevelLink::Waiting);
-    CHECK((peer.started == 0 && lobby.Says(" objects to arrive (")));
-    peer.refusesFrames = false;
-    REQUIRE(lobby.RunUntilStarted());
     const ObjectHandle mine = client.FindActorByEntityId(shared.entities[LevelScored]);
     CHECK((lobby.Remote(scored) == mine && ScoreOf(client, mine) == 9));
     CHECK(levels.LinkOf(link, client.GetLevelNetKey(other)) == NetLevelLink::Waiting);
+}
+
+// 복제하지 않는 PlayerState를 있다고 하면 상대가 끝없이 기다린다.
+TEST(NetServerStart_UnsentPlayerStatesAreNotPromised) {
+    Lobby lobby;
+    Table& table = lobby.table;
+    table.state.onPostLogin = [](World& world, ObjectHandle controller) noexcept {
+        auto state = world.With<PlayerController>(
+            controller, [](PlayerController& value) noexcept { return value.PlayerStateHandle(); });
+        REQUIRE((state && !state.Value().IsNull()));
+        CHECK(world.With<Actor>(state.Value(),
+                                [](Actor& value) noexcept { return value.SetReplicated(false); }));
+    };
+    REQUIRE(table.Start());
+    lobby.Enter();
+    REQUIRE(lobby.RunUntilStarted());
+    CHECK(!lobby.First().hasPlayerState);
 }
 
 // 시작하라는 말보다 처음 상태가 먼저 온다. 그래서 상대는 그때 읽고 있는 에셋이 무엇인지

@@ -17,8 +17,9 @@ bool NetServerReplication::NeedsInitial(const Record& record, const Slot& slot) 
     case NetRecordState::Creating:
         return true;
     case NetRecordState::Present:
-        // 순번이 0인 것은 저장된 그대로라 갈 것이 없다.
-        return record.acked == 0 && slot.revision != 0;
+        // 저장된 그대로인 것에는 갈 것이 없다. 순번으로 보지 않는다. 처음 상태를 아직 담지 못한
+        // 것도 순번이 0이다.
+        return record.acked == 0 && !slot.untouched;
     case NetRecordState::Binding:
         // 번호가 도착하면 OpenBinding이 다시 가린다. 끝난 것은 번호와 함께 알렸다.
         return record.end == NotEnded;
@@ -50,7 +51,6 @@ void NetServerReplication::BeginInitialSync(uint32 connection) noexcept {
         Record& record = RecordOf(*target, index);
         record.initial = NeedsInitial(record, slots_[index]);
         target->initial.objects += record.initial ? 1 : 0;
-        target->initial.blocked += record.blocked ? 1 : 0;
     }
 
     target->initial.remaining = target->initial.objects;
@@ -75,7 +75,29 @@ NetInitialSync NetServerReplication::InitialSyncOf(uint32 connection) const noex
 
     ROCKS_ASSERT(remaining == target->initial.remaining);
 #endif
-    return target->initial;
+    NetInitialSync sync = target->initial;
+    for (uint32 index = 1; target->blocked != 0 && index < slots_.Size(); ++index) {
+        const Record* record = FindRecord(*target, index);
+        // 한 번이라도 받은 것은 상대에게 있다. 그 뒤의 변경만 가지 못한다.
+        sync.blocked += record != nullptr && record->blocked && record->acked == 0;
+    }
+
+    return sync;
+}
+
+bool NetServerReplication::HasOrAwaits(uint32 connection, NetObjectId id) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    if (target == nullptr || !IsRegistered(id)) {
+        return false;
+    }
+
+    const Record* record = FindRecord(*target, id.Index());
+    if (record == nullptr || record->paused || (record->blocked && record->acked == 0)) {
+        return false;
+    }
+
+    return record->state == NetRecordState::Creating || record->state == NetRecordState::Present ||
+           record->state == NetRecordState::Binding;
 }
 
 Result<void> NetServerReplication::DescribeInitialSync(uint32 connection,

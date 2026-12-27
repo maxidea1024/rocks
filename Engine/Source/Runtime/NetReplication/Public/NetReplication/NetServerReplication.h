@@ -134,7 +134,7 @@ struct NetInitialSync {
     uint32 objects = 0;
     // 그 가운데 상대가 받았는지 아직 모르는 것이다.
     uint32 remaining = 0;
-    // 메시지 하나에도 들어가지 않아 기다리지 않는 객체다. 찍을 때 이미 그랬던 것도 센다.
+    // 지금 메시지 하나에도 들어가지 않아 상대가 한 번도 받지 못한 객체다. 기다리지 않는다.
     uint32 blocked = 0;
 };
 
@@ -464,8 +464,12 @@ public:
     //   if (replication.InitialSyncOf(connection).remaining == 0) { /* 처음 상태를 다 받았다 */ }
     ROCKS_NETREPLICATION_API void BeginInitialSync(uint32 connection) noexcept;
 
-    // 찍은 적이 없거나 없는 연결이면 모두 0이다.
+    // 찍은 적이 없으면 objects와 remaining이 0이고, 없는 연결이면 모두 0이다.
     ROCKS_NETREPLICATION_API NetInitialSync InitialSyncOf(uint32 connection) const noexcept;
+
+    // 이 연결이 객체를 이미 갖고 있거나 곧 받는지다. 범위 밖이거나 멈췄거나 너무 커서 갈 수 없으면
+    // 거짓이다. 받는 쪽에 "올 것이니 기다리라"고 말하기 전에 본다.
+    ROCKS_NETREPLICATION_API bool HasOrAwaits(uint32 connection, NetObjectId id) const noexcept;
 
     // 남은 객체를 타입마다 센 글을 덧붙인다: "3 Door, 1 PlayerController". 타입은 셋까지다. 남은
     // 것이 없으면 아무것도 쓰지 않는다. 오류: out의 것.

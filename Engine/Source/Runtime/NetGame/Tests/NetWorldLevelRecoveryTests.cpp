@@ -123,8 +123,8 @@ TEST(NetWorldLevel_OnlyLevelsBeingRegisteredAreAwaited) {
         REQUIRE(!link.OpenClient().IsNull());
         link.Settle(3);
         CHECK(!server.IsRegisteringLevelOf(link.connection)); // 이쪽에 없는 레벨이다
-        CHECK(link.LinkOf(link.clientLevel) == NetLevelLink::None ||
-              link.server.Server().Levels().PublishedCount() == 0);
+        const Guid key = link.Client().GetLevelNetKey(link.clientLevel);
+        CHECK(link.server.Server().Levels().LinkOf(link.connection, key) == NetLevelLink::Waiting);
 
         link.server.failing.FailFromAttempt(attempt);
         (void)link.OpenServer();
@@ -141,8 +141,11 @@ TEST(NetWorldLevel_OnlyLevelsBeingRegisteredAreAwaited) {
             held += awaited;
         }
 
+        // 처음 상태를 담지 못한 채 찍어도 끝난다.
+        link.server.Server().BeginInitialSync(link.connection);
         // 다른 연결은 그 레벨을 올리지 않았다. 레벨을 다시 훑어야 하는 동안만 모두가 기다린다.
         link.Settle(5);
+        CHECK(link.server.Server().InitialSyncOf(link.connection).remaining == 0);
         CHECK(!server.IsRegisteringLevelOf(link.connection));
         CHECK(!server.IsRegisteringLevelOf(link.connection + 1));
         if (link.Server().HasLevel(link.serverLevel)) {
