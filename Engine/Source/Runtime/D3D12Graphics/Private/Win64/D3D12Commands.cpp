@@ -471,7 +471,7 @@ bool D3D12Device::PrepareDraw(bool indexed) noexcept {
         if ((pipeline->bufferSlots.usedMask & (1u << slot)) != 0) {
             const BufferViewRecord* view = bufferViews_.Find(boundViews_[slot].slot);
             if (view->kind == BufferViewKind::AccelerationStructure) {
-                SyncAccelerationStructures();
+                SyncAccelerationStructuresForTrace();
             } else {
                 RequireBufferState(view->resource.Get(), ShaderReadStates);
             }
@@ -544,7 +544,7 @@ bool D3D12Device::PrepareDispatch() noexcept {
         const BufferViewRecord* read = bufferViews_.Find(boundViews_[slot].slot);
         if (read != nullptr && (pipeline->bufferSlots.usedMask & (1u << slot)) != 0) {
             if (read->kind == BufferViewKind::AccelerationStructure) {
-                SyncAccelerationStructures();
+                SyncAccelerationStructuresForTrace();
             } else {
                 RequireBufferState(read->resource.Get(), ShaderReadStates);
             }
