@@ -47,7 +47,7 @@
 - `InputAction`과 `InputContext` 줄은 셸 테이블(`ShellAssetKinds.cpp`)에서 이 모듈로 옮긴다(Loc 키는 그대로). `HapticEffectAsset`은 새 줄이다. 지금은 종류가 없어 Asset Browser에 형식 이름이 나오지 않는다.
 - 아이콘은 SVG 세 장이다: `AssetBrowser/InputAction.svg`, `InputContext.svg`, `HapticEffect.svg`. 그림은 넣었고(2026-12-28), 종류 등록에서 잇는다.
 - 만들기는 `EditorAssetSession::CreateAsset`이다. `InputAction`과 `InputContext`는 기본값이고, `HapticEffectAsset`은 채널 없이 시작한다(UE와 같다).
-- **Create an Input Context**: 액션 하나 이상을 고른 문맥 메뉴의 항목이다. 첫 액션의 폴더에 `{첫 액션 이름}Context`로 만들고(이미 있으면 숫자를 붙인다), 고른 액션마다 빈 키 매핑 하나를 넣는다. 고른 것에 다른 형식이 섞이면 항목이 없다(UE도 형식별 메뉴다). UE는 `IA_`·`IMC_` 접두어를 바꾸지만 Rocks에는 접두어 관례가 없다.
+- **Create an Input Context**: 액션 하나 이상을 고른 문맥 메뉴의 항목이다. 첫 액션의 폴더에 `{첫 액션 이름}Context`로 만들고(이미 있으면 숫자를 붙인다. 액션이 엔진 콘텐츠면 `/Game`이다), 고른 액션마다 빈 키 매핑 하나를 넣는다. 에셋 브라우저에서 이름을 지어 만든다. 계산과 만들기는 `InputContextCreation`이다. 고른 것에 다른 형식이 섞이면 항목이 없다(UE도 형식별 메뉴다). UE는 `IA_`·`IMC_` 접두어를 바꾸지만 Rocks에는 접두어 관례가 없다.
 
 ### 9.4 매핑 배치(`InputContextLayout`)
 
