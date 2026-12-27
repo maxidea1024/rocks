@@ -145,9 +145,9 @@ TEST(UiWidget_ConstructorDefaultsKeepClicksReachingButtons) {
         auto root = objects.ResolveForWrite<OverlayWidget>(access, rootId);
         REQUIRE(root);
         auto* panel = root.Value().Get().Value();
-        REQUIRE(panel->AddChild(objects, lowerId));
-        REQUIRE(panel->AddChild(objects, coverId));
-        REQUIRE(panel->AddChild(objects, gapId));
+        REQUIRE(panel->AddAlignedChild(objects, lowerId, {}));
+        REQUIRE(panel->AddAlignedChild(objects, coverId, {}));
+        REQUIRE(panel->AddAlignedChild(objects, gapId, {}));
         auto taken = panel->TakeElement(objects);
         REQUIRE(taken);
         live = taken.Value();
@@ -236,8 +236,8 @@ TEST(UiWidget_TextLabelOverSiblingTakesClicksLikeUe) {
     {
         auto root = bench.objects.ResolveForWrite<OverlayWidget>(access, rootId);
         REQUIRE(root);
-        REQUIRE(root.Value().Get().Value()->AddChild(bench.objects, buttonId));
-        REQUIRE(root.Value().Get().Value()->AddChild(bench.objects, labelId));
+        REQUIRE(root.Value().Get().Value()->AddAlignedChild(bench.objects, buttonId, {}));
+        REQUIRE(root.Value().Get().Value()->AddAlignedChild(bench.objects, labelId, {}));
         auto taken = root.Value().Get().Value()->TakeElement(bench.objects);
         REQUIRE(taken);
         live = taken.Value();

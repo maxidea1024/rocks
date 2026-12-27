@@ -42,7 +42,7 @@
 | `URetainerBox` | 구체 | 등록 `OffscreenLayerWidget` | 위상별 렌더 타깃 캡처, 명시적 갱신, 저장된 효과 머티리얼과 텍스처 파라미터·tint 합성을 지원한다. | `Public/Components/OffscreenLayer.h` |
 | `URichTextBlock` | 구체 | 등록 `RichTextBlockWidget` | 이름 스타일·인라인 데코레이터의 문단 단위 셰이핑, 그림자·장식·말줄임을 제공한다. UE 머티리얼과 데이터 테이블의 직접 로딩은 별도다. | `Public/Components/RichTextBlock.h` |
 | `USafeZone` | 구체 | 등록 `SafeZoneWidget` | 뷰포트 여백과 적용할 변을 지정. 실제 기기별 여백은 호스트가 제공. | `Public/Components/SafeZone.h` |
-| `UScaleBox` | 구체 | 등록 `ScaleLayerWidget` | 정렬, 맞춤 방식, 확대·축소 허용 방향과 사용자 지정 배율. 상위 배율 무시 옵션은 별도. | `Public/Components/ScaleBox.h` |
+| `UScaleBox` | 구체 | 등록 `ScaleLayerWidget` | 맞춤 방식, 확대·축소 허용 방향과 사용자 지정 배율. 상위 배율 무시 옵션은 별도. | `Public/Components/ScaleBox.h` |
 | `UScrollBar` | 구체 | 등록 `ScrollBarWidget` | thumb 위치·크기와 방향, 드래그 입력과 스크롤 변경 콜백을 연결한다. | `Public/Components/ScrollBar.h` |
 | `UScrollBox` | 구체 | 등록 `ScrollBoxWidget` | 가로·세로 스크롤, 뷰 비율, 자식으로 이동, 휠·터치·오른쪽 드래그 정책과 사용자 스크롤 이벤트를 제공한다. | `Public/Components/ScrollBox.h` |
 | `USizeBox` | 구체 | 등록 `SizeBoxWidget` | 최소·최대 크기, 폭·높이 override 및 해제, 최소·최대 종횡비를 지원한다. | `Public/Components/SizeBox.h` |
@@ -79,7 +79,7 @@
 | `UOverlaySlot` | `OverlayWidgetSlot` | SetLayout으로 여백·가로 및 세로 정렬을 바꾼다. 부착된 슬롯의 핸들과 내용을 유지한다. | `Public/Components/OverlaySlot.h` |
 | `UPanelSlot` | `WidgetSlot` | 콘텐츠를 GC 참조로 보관한다. Parent는 현재 연결된 부모를 반환하며 제거된 슬롯은 빈 핸들을 반환한다. | `Public/Components/PanelSlot.h` |
 | `USafeZoneSlot` | `SafeZoneWidgetSlot` | 타이틀/액션 안전 영역과 각 변의 배율, 내용 여백·정렬을 따로 지정한다. | `Public/Components/SafeZoneSlot.h` |
-| `UScaleBoxSlot` | `ScaleLayerWidgetSlot` | SetLayout으로 여백·가로 및 세로 정렬을 바꾼다. 부착된 슬롯의 핸들과 내용을 유지한다. | `Public/Components/ScaleBoxSlot.h` |
+| `UScaleBoxSlot` | `ScaleLayerWidgetSlot` | 배율을 적용한 자식의 가로·세로 정렬. SetLayout으로 바꾸고, 여백은 쓰지 않는다. 부착된 슬롯의 핸들과 내용을 유지한다. | `Public/Components/ScaleBoxSlot.h` |
 | `UScrollBoxSlot` | `ScrollBoxWidgetSlot` | Auto/Fill 가중치와 여백·정렬을 실행 중 갱신한다. 애셋 복원 뒤에도 두 설정을 함께 적용한다. | `Public/Components/ScrollBoxSlot.h` |
 | `USizeBoxSlot` | `SizeBoxWidgetSlot` | SetLayout으로 여백·가로 및 세로 정렬을 바꾼다. 부착된 슬롯의 핸들과 내용을 유지한다. | `Public/Components/SizeBoxSlot.h` |
 | `UStackBoxSlot` | `StackBoxWidgetSlot` | 주축 Auto/Fill/FillContent, 가중치·최소/최대 크기·여백 및 두 축의 내용 정렬을 실행 중 갱신한다. | `Public/Components/StackBoxSlot.h` |
