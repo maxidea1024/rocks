@@ -257,6 +257,10 @@ TEST(RetargetProfileCheck_FindsStepsThatCannotBeCopied) {
     REQUIRE(scene.registry.Discard(scene.access, ik->goalSteps.View()[0]));
     CHECK((Finds(scene,
                  {{Kind::UnreadableStep, "", None, 0, 0}, {Kind::UncopiedStep, "", profile, 0}})));
+
+    // 꺼진 step 안의 읽지 못하는 목표 step은 에셋의 잘못이 아니다.
+    ik->isEnabled = false;
+    CHECK((Finds(scene, {{Kind::UncopiedStep, "", profile, 0}})));
     CHECK(scene.ready);
 }
 

@@ -312,6 +312,8 @@ TEST(RetargetProfile_ChangesTheRetargetPoses) {
     REQUIRE(scene.ready);
     PoseRetarget& retarget = scene.Retarget();
     for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+        // 이름이 없는 pose는 아무도 부르지 못한다.
+        scene.AddPose(side, "", "head", 3.0f);
         scene.AddPose(side, "Usual", "head", 1.0f);
         scene.AddPose(side, "Bent", "head", 2.0f);
     }
