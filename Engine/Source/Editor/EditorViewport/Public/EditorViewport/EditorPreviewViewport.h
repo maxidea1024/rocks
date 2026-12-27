@@ -244,7 +244,8 @@ public:
         return framePending_;
     }
 
-    // 장면을 보일 수 없는 까닭을 보인다(예: 대상 로드 실패). 빈 글이면 지운다.
+    // 장면을 보일 수 없는 까닭을 보인다(예: 대상 로드 실패). 빈 글이면 지운다. 한 줄에 들어가지
+    // 않으면 줄을 나눈다(아래 두 글도 같다).
     void SetProblem(Text&& problem) noexcept;
 
     // 장면은 보이지만 알릴 것이 있을 때 왼쪽 아래에 보이는 글이다(예: 마지막 변경을 보이지 못해
@@ -424,7 +425,9 @@ private:
         bool hasText = false;
     };
 
-    Result<void> BuildCornerBox(CornerBox& corner) noexcept;
+    Result<void> BuildCornerBox(CornerBox& corner, text::TextAlignment alignment) noexcept;
+    // 폭 available 안에서 줄을 나눈 글 상자의 크기다.
+    Vec2 CornerSize(const CornerBox& corner, float available) const noexcept;
     void SetCorner(CornerBox& corner, Text&& text) noexcept;
     void UpdateCornerVisibility(CornerBox& corner) noexcept;
     Result<void> BuildBanner() noexcept;

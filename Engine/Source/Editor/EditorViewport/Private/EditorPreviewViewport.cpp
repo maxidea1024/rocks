@@ -53,6 +53,8 @@ constexpr TextLiteral PreviewPreparingHint =
 // 알림 글 상자의 가장 작은 높이와 viewport 가장자리까지의 여백이다.
 constexpr Vec2 PreviewNoticeMinimum{0.0f, 24.0f};
 constexpr float PreviewNoticeMargin = 8.0f;
+// 글 한 줄이면 상자가 가장 작은 높이가 되고, 여러 줄이면 위아래에 이만큼 남는다.
+constexpr Vec4 PreviewNoticePadding{8.0f, 4.0f, 8.0f, 4.0f};
 // 위쪽 띠다(UE FMaterialEditor::DrawMessages의 높이).
 constexpr float PreviewBannerHeight = 25.0f;
 constexpr Vec4 PreviewBannerPadding{8.0f, 0.0f, 8.0f, 0.0f};
@@ -110,15 +112,15 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         return Result<void>::Failure(!menu ? menu.Error() : ErrorCode::OutOfMemory);
     }
 
-    if (auto made = BuildCornerBox(hint_); !made) {
+    if (auto made = BuildCornerBox(hint_, text::TextAlignment::Center); !made) {
         return made;
     }
 
-    if (auto made = BuildCornerBox(notice_); !made) {
+    if (auto made = BuildCornerBox(notice_, text::TextAlignment::Left); !made) {
         return made;
     }
 
-    if (auto made = BuildCornerBox(cornerText_); !made) {
+    if (auto made = BuildCornerBox(cornerText_, text::TextAlignment::Left); !made) {
         return made;
     }
 
@@ -395,7 +397,8 @@ bool EditorPreviewViewport::IsAlertShown() const noexcept {
     return alert_ && alert_->IsShown();
 }
 
-Result<void> EditorPreviewViewport::BuildCornerBox(CornerBox& corner) noexcept {
+Result<void> EditorPreviewViewport::BuildCornerBox(CornerBox& corner,
+                                                   text::TextAlignment alignment) noexcept {
     auto made = MakeViewportTextBox(allocator_, shaper_, PreviewNoticeMinimum);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -403,7 +406,22 @@ Result<void> EditorPreviewViewport::BuildCornerBox(CornerBox& corner) noexcept {
 
     corner.box = Move(made.Value().box);
     corner.label = Move(made.Value().label);
-    return Result<void>::Success();
+    // 좁은 창에서도 글이 잘리지 않게 놓인 폭에서 줄을 나눈다. 글이 상자를 가득 채워야 창이 다시
+    // 넓어질 때 줄이 돌아온다.
+    corner.box->SetContentAlignment(ui::StackAlignment::Fill, ui::StackAlignment::Fill);
+    if (auto padded = corner.box->SetPadding(PreviewNoticePadding); !padded) {
+        return padded;
+    }
+
+    return corner.label->SetLayoutOptions(0.0f, alignment, true);
+}
+
+Vec2 EditorPreviewViewport::CornerSize(const CornerBox& corner, float available) const noexcept {
+    const Vec4 padding = PreviewNoticePadding;
+    const float inner = math::Max(available - padding.x - padding.z, 0.0f);
+    const Vec2 text = corner.label->MeasureText(inner);
+    return {math::Min(math::Ceil(text.x) + padding.x + padding.z, available),
+            math::Max(text.y + padding.y + padding.w, PreviewNoticeMinimum.y)};
 }
 
 void EditorPreviewViewport::SetCorner(CornerBox& corner, Text&& text) noexcept {
@@ -442,8 +460,7 @@ Result<void> EditorPreviewViewport::ArrangeCorners(const ui::Geometry& geometry,
                                                    float top) noexcept {
     const float available = math::Max(geometry.size.x - PreviewNoticeMargin * 2.0f, 0.0f);
     const auto place = [&](const CornerBox& corner, bool atRight, float bottom) noexcept {
-        const Vec2 desired = corner.box->GetDesiredSize();
-        const Vec2 size{math::Min(desired.x, available), desired.y};
+        const Vec2 size = CornerSize(corner, available);
         const float left =
             atRight ? geometry.size.x - PreviewNoticeMargin - size.x : PreviewNoticeMargin;
         return corner.box->ArrangeIfNeeded(
@@ -454,9 +471,9 @@ Result<void> EditorPreviewViewport::ArrangeCorners(const ui::Geometry& geometry,
     Result<void> arranged = Result<void>::Success();
     if (IsCornerTextShown()) {
         arranged = place(cornerText_, true, noticeBottom);
-        const Vec2 corner = cornerText_.box->GetDesiredSize();
+        const Vec2 corner = CornerSize(cornerText_, available);
         if (IsNoticeShown() &&
-            notice_.box->GetDesiredSize().x + PreviewNoticeMargin + corner.x > available) {
+            CornerSize(notice_, available).x + PreviewNoticeMargin + corner.x > available) {
             noticeBottom -= corner.y + PreviewNoticeMargin;
         }
     }
@@ -817,10 +834,7 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
     }
 
     if (arranged && hint_.box->GetVisibility() != ui::Visibility::Collapsed) {
-        const Vec2 desiredHint = hint_.box->GetDesiredSize();
-        const Vec2 size{
-            math::Min(desiredHint.x, math::Max(width - PreviewNoticeMargin * 2.0f, 0.0f)),
-            desiredHint.y};
+        const Vec2 size = CornerSize(hint_, math::Max(width - PreviewNoticeMargin * 2.0f, 0.0f));
         arranged = hint_.box->ArrangeIfNeeded(geometry.MakeChild(
             size, PreviewOffset((width - size.x) * 0.5f, bar + (below - size.y) * 0.5f), {}, {}));
     }
