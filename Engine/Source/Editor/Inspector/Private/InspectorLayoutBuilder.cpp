@@ -669,6 +669,7 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
     made[0].group = true;
     made[0].parent = outer;
     made[0].initiallyCollapsed = group.initiallyCollapsed;
+    made[0].expandOnBuild = group.expandOnBuild;
     made[0].row.name = Move(group.name);
     made[0].row.filterText = Move(group.filterText);
     made[0].row.advanced = group.advanced;

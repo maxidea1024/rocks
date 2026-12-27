@@ -74,6 +74,7 @@ struct PathLayout {
     bool enabled = true;
     bool shown = true;
     Optional<bool> pathsAdvanced{};
+    bool expandGroup = false;
     uint32 customizes = 0;
 
     bool Enabled() noexcept {
@@ -153,6 +154,7 @@ struct PathLayout {
         group.tag = "Group";
         group.name = Text::FromValue("Group");
         group.rows = Span<InspectorCustomRow>(made, children.Size());
+        group.expandOnBuild = expandGroup;
         return layout.AddCustomGroup("LOD", Move(group));
     }
 
@@ -1215,6 +1217,48 @@ TEST(InspectorPathRow_ShowAdvanced) {
         CHECK(grid.IsAdvancedExpanded(category) == wanted);
         CHECK(state.Expansion(AdvancedKey).ValueOr(wanted) != wanted);
     }
+}
+
+// expandOnBuild는 사용자가 접은 묶음을 그 짓기에서 펼치고 기억한다. 주지 않은 짓기는 접힘을 둔다.
+TEST(InspectorPathRow_GroupExpandsOnBuild) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    constexpr StringView GroupKey = "InspectorPathProbeComponent/LOD/Group";
+    Editors editors(fixture);
+    REQUIRE(editors.ready);
+    InspectorViewState state(fixture.allocator);
+    const RowSpec children[] = {{.tag = "Plain", .field = "plain"}};
+    PathLayout layout{.children = children};
+    const InspectorInstanceLayout instances[] = {layout.Instance()};
+    auto made = SharedPtr<InspectorView>::TryMake(fixture.allocator, fixture.allocator,
+                                                  editors.shaper, ui::Platform{});
+    REQUIRE(made.IsOk());
+    InspectorView& view = *made.Value();
+    REQUIRE(view.Initialize(
+                    {.editors = &editors.registry, .state = &state, .instanceLayouts = instances})
+                .IsOk());
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(view.SetTargets(fixture.Targets(targets)).IsOk());
+    ui::PropertyGrid& grid = *view.Grid();
+    const auto isExpanded = [&]() noexcept {
+        return grid.IsExpanded(view.FindField(GroupKey).Key());
+    };
+    REQUIRE(grid.SetExpanded(view.FindField(GroupKey).Key(), false).IsOk());
+    REQUIRE(view.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(!isExpanded());
+
+    layout.expandGroup = true;
+    REQUIRE(view.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(isExpanded());
+    CHECK(state.Expansion(GroupKey).ValueOr(false));
+
+    // 다음 짓기부터는 사용자가 접은 그대로다.
+    layout.expandGroup = false;
+    REQUIRE(grid.SetExpanded(view.FindField(GroupKey).Key(), false).IsOk());
+    REQUIRE(view.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(!isExpanded());
 }
 
 } // namespace inspector_path_row_tests_file
