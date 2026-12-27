@@ -77,9 +77,10 @@
 | Debug는 되는데 Release만 쓰지 않는 필드로 컴파일되지 않는다 | 7.6 |
 | 빌드가 `worker.log`를 다른 프로세스가 쓴다며 멈춘다 | 7.7 |
 | 데모는 되는데 다른 프로젝트 쿠킹이 D3D11 셰이더에서 실패한다 | 7.8 |
-| 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.9 |
-| 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.10 |
-| text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.11 |
+| 에디터 화면에서 에셋 이름이 비어 나온다 | 7.9 |
+| 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.10 |
+| 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.11 |
+| text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.12 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -462,7 +463,15 @@
 - **고침:** 결과 변수를 하나 두고 끝에서 한 번만 return한다.
 - **빨리 알아채는 법:** 엔진 셰이더를 고쳤으면 D3D11까지 쿠킹하는 `TestContent`를 push 전에 쿠킹한다.
 
-### 7.9 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
+### 7.9 에디터 화면에서 에셋 이름이 비어 나온다
+
+- **증상:** 컨트롤 버스 Patch 창의 곡선 제목에서 버스와 매개변수의 이름 자리가 비었다.
+- **원인:** 에셋의 대표 객체는 자기 이름이 빈 글자다. `ObjectRegistry::GetName`은 그 빈 이름을 돌려준다. 저장된 패키지는 `EditorPackageInfo::logicalPath`도 비어 있다.
+- **확인한 방법:** `EditorAudio_ControlPatchEditorFollowsParameters` 시험이 제목을 비교해 찾았다. 고친 뒤 통과한다.
+- **고침:** 이름은 `AssetIndex::FindById`로 찾은 경로의 마지막 부분을 쓴다. 오디오 에디터는 `ReadAssetName`(`EditorAudio/Private/EditorAssetName.h`)을 쓴다.
+- **스펙:** [오디오 3.65.4절](../Design/AudioSystem/03-Design/03.65-Au13SyncProfilesAndCurves.ko.md)
+
+### 7.10 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
 
 - **증상:** 편집 World는 열리는데 Sparks 클래스의 객체를 만들면 `NotFound`다. Game World는 `Initialize`부터 `InvalidArgument`로 실패한다.
 - **원인:** ID manifest에 클래스나 필드 하나의 ID가 빠지면 모듈의 클래스를 하나도 등록하지 않는다. 편집 World는 스크립트를 고칠 수 있게 스크립트 없이 열리고, 까닭은 로그에만 남는다: `a field has no stable FieldId (the manifest entry is still pending)`.
@@ -470,14 +479,14 @@
 - **고침:** manifest에 필드의 ID를 더한다. 편집 World를 여는 시험은 연 직후 `ScriptSession::BoundWorld()`가 그 World인지 본다. 보지 않으면 `Runtime()`이 null이라 엉뚱한 자리에서 죽는다.
 - **스펙:** [ScriptRuntime 55장](../Design/ScriptRuntime/55-EI13.ko.md) 55.3절.
 
-### 7.10 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다
+### 7.11 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다
 
 - **증상:** `EngineTests --filter Type`이 47분이 지나도 끝나지 않는다.
 - **원인:** `--filter`는 이름의 앞부분이 아니라 아무 자리의 부분 문자열이다. `Type`은 `RendererShaders_CompilesMeshPassTypes` 같은 셰이더 컴파일 시험까지 454개를 골랐다.
 - **확인한 방법:** `--list` 결과에서 이름에 `Type`이 든 시험을 세고, 로그의 마지막 시험 다음 이름을 봤다. `TypeRegistry_`처럼 좁힌 네 묶음은 모두 합쳐 2분 안에 끝났다.
 - **고침:** 묶음 이름에 밑줄까지 붙인다(`TypeRegistry_`). 돌리기 전에 `--list`로 고른 시험을 본다.
 
-### 7.11 text-check가 고치지 않은 번역 파일을 틀렸다고 한다
+### 7.12 text-check가 고치지 않은 번역 파일을 틀렸다고 한다
 
 - **증상:** `RocksCommandlet text-check`가 건드리지 않은 `en/Sandbox.json5`와 `en/UiDemo.json5`에 `the file does not match the code`를 낸다.
 - **원인:** 병합 전에 만든 `RocksCommandlet`을 썼다. 번역 파일의 내용을 정하는 코드가 도구 안에 있어서, 트렁크에서 그 코드가 바뀌면 옛 도구는 새 파일을 틀렸다고 한다.

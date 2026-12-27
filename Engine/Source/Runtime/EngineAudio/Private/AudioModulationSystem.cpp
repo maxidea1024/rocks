@@ -29,14 +29,15 @@ bool IsGeneratorKind(ControlModulatorKind kind) noexcept {
 } // namespace
 
 ModulationSystem::ModulationSystem(Allocator& allocator) noexcept
-    : entries_(allocator), mixes_(allocator), ended_(allocator) {
+    : entries_(allocator), mixes_(allocator), ended_(allocator), captures_(allocator) {
 }
 
 Result<void> ModulationSystem::Initialize(uint32 sampleRate) noexcept {
     sampleRate_ = sampleRate;
     if (!entries_.TryResize(MaxControlModulators) ||
         !mixes_.TryResize(MaxControlMixes + MaxGlobalBusValues) ||
-        !ended_.TryReserve(MaxControlMixes + MaxGlobalBusValues)) {
+        !ended_.TryReserve(MaxControlMixes + MaxGlobalBusValues) ||
+        !captures_.TryReserve(MaxMixCaptures)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -582,6 +583,30 @@ void ModulationSystem::ApplyFilter(const ModulationCommand& command) noexcept {
     }
 }
 
+void ModulationSystem::CaptureMix(const ModulationCommand& command) noexcept {
+    ModulationMixCapture capture;
+    capture.request = command.activation;
+    const Mix* mix = command.mix ? FindMix(command.mix->key, false) : nullptr;
+    if (mix != nullptr && mix->status == MixStatus::Enabled) {
+        capture.active = true;
+        for (uint32 index = 0; index < mix->stageCount; ++index) {
+            const MixStage& stage = mix->stages[index];
+            if (stage.bus != InvalidModulatorEntry) {
+                capture.stages[capture.stageCount++] = {.bus = entries_[stage.bus].data->asset,
+                                                        .value = stage.value.target,
+                                                        .attackSeconds = stage.value.attackSeconds,
+                                                        .releaseSeconds =
+                                                            stage.value.releaseSeconds};
+            }
+        }
+    }
+
+    // 게임 쪽이 기다리는 수를 MaxMixCaptures로 묶으므로 자리가 모자라지 않는다.
+    const bool kept = captures_.TryPushBack(capture).IsOk();
+    ROCKS_ASSERT(kept);
+    (void)kept;
+}
+
 void ModulationSystem::Retain(const ControlModulatorRef& modulator) noexcept {
     if (!modulator) {
         return;
@@ -721,6 +746,9 @@ void ModulationSystem::Apply(const ModulationCommand& command) noexcept {
         break;
     case ModulationCommandType::ClearModulatorOverride:
         ClearOverride(command.key);
+        break;
+    case ModulationCommandType::CaptureMix:
+        CaptureMix(command);
         break;
     }
 }
@@ -943,6 +971,16 @@ void ModulationSystem::TakeMixEnded(Array<ModulationMixEnded>& out) noexcept {
     }
 
     ended_.Clear();
+}
+
+void ModulationSystem::TakeMixCaptures(Array<ModulationMixCapture>& out) noexcept {
+    for (const ModulationMixCapture& capture : captures_) {
+        const bool sent = out.TryPushBack(capture).IsOk();
+        ROCKS_ASSERT(sent);
+        (void)sent;
+    }
+
+    captures_.Clear();
 }
 
 void ModulationSystem::FillMixes(Array<AudioControlMixSnapshot>& out) const noexcept {

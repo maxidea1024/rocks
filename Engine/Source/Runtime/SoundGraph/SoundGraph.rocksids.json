@@ -143,6 +143,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundClipPlayerProperties::maintainAudioSync",
+      "id": "ff475735539e4b19b8e5929c85caff6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundConstantProperties::arrayValue",
       "id": "a377a6ac3ee843248e9178db4a981d91",
       "aliases": [],
@@ -537,6 +544,13 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundBeatClockProperties",
       "id": "7c3d51298805408690493b8a2582d729",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundClipPlayerProperties",
+      "id": "ffb9083145d24ae0bc2619b335d07840",
       "aliases": [],
       "retired": false
     },
