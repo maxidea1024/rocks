@@ -37,7 +37,7 @@
 - **RYD15. BLAS의 열쇠.** 렌더 메시 하나가 BLAS 하나다. 렌더 메시는 이미 LOD 하나(또는 Polyte의 대체 메시)이므로 LOD를 열쇠에 넣지 않는다. 구획은 모두 opaque로 빌드하고, 셰이더가 가려야 하는 인스턴스는 인스턴스 flag `ForceNonOpaque`로 바꾼다. 같은 메시를 다른 머티리얼로 쓰는 인스턴스가 BLAS를 함께 쓴다.
 - **RYD16. 구획 테이블은 인스턴스마다다.** 머티리얼이 인스턴스마다 다르므로 `RayGeometries`의 기록은 (인스턴스, 구획)마다 하나다. 삼각형이 없는 구획은 BLAS와 테이블에서 모두 뺀다.
 - **RYD17. CPU와 GPU의 몫.** CPU 쪽(`RendererRayScenes`)이 인스턴스를 고르고 마스크와 구획 기록을 정하고 이번 프레임에 빌드할 메시를 고른다. GPU 쪽(`RaySceneGpu`)이 저장소, 빌드, TLAS를 맡고 빌드를 기록한 메시를 CPU 쪽에 알린다. 기록하지 못한 메시는 다음 프레임에 다시 고른다.
-- **RYD18. 앞면.** 모든 인스턴스에 `FrontCounterClockwise`를 켠다(Rocks의 앞면은 UE처럼 반시계다). 거울상 변환이어도 뒤집지 않는다. 두 API 모두 앞뒤를 물체 공간의 정점 순서로 정하기 때문이다. 래스터는 화면에서 정하므로 뒤집는다.
+- **RYD18. 앞면.** 모든 인스턴스에 `FrontCounterClockwise`를 켠다(Rocks의 앞면은 UE처럼 반시계다). 거울상 변환이어도 뒤집지 않는다. 두 API 모두 앞뒤를 물체 공간의 정점 순서로 정하기 때문이다. 래스터는 화면에서 정하므로 뒤집는다. 비불투명 후보의 앞뒤는 query에 묻지 않고 삼각형 테이블의 법선과 물체 공간의 광선 방향으로 정한다. D3D12 WARP가 `CandidateTriangleFrontFace`로 갈라지는 코드를 틀리게 실행하기 때문이다.
 - **RYD19. 구획 기록은 고를 때 맞춘다.** 고른 인스턴스의 기록이 지금의 메시, 삼각형 테이블 자리, 머티리얼(`RenderScene::MaterialStamp`)과 맞는지 보고 다르면 다시 쓴다. 바뀐 행 목록을 따로 추적하지 않는다.
 - **RYD20. scratch.** 여러 BLAS를 한 명령으로 묶어 빌드하되 한 묶음의 scratch는 64 MB까지다. 묶음마다 같은 scratch 버퍼를 다시 쓴다. 하나로 64 MB를 넘는 메시는 혼자 묶는다.
 - **RYD21. 기다리는 구획.** 머티리얼을 기다리거나 그리지 않는 구획은 래스터처럼 없는 것으로 본다(구획 flag `RayGeometryHidden`). 하늘 머티리얼 구획과 `SingleLayerWater` 구획도 뺀다(UE `r.RayTracing.ExcludeSky`, 물은 Radia 장면과 같은 규칙).

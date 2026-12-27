@@ -56,8 +56,7 @@ float3 RayTransmissionThrough(RayTransmissionCell cell, float NoV, float along, 
 }
 
 float CandidateNoV(SceneRayQuery query, uint4 geometry, uint primitive, float3 direction) {
-    const uint encoded = rayTriangles.Load((geometry.x + primitive) * RayTriangleBytes);
-    const float3 local = DequantizeOctahedral(uint2(encoded & 0xFFFFu, encoded >> 16u), 16u);
+    const float3 local = LoadRayTriangleNormal(geometry.x + primitive);
     const float3 normal = normalize(mul(local, (float3x3)query.CandidateWorldToObject3x4()));
     return clamp(abs(dot(normal, direction)), RayTransmissionMinimumCosine, 1.0);
 }
@@ -89,7 +88,8 @@ float3 TraceRayTransmission(RayDesc ray, float surfaceRoughness) {
                             LoadRayTransmission(section, candidate.primitive, candidate.barycentrics);
                         transmission *= RayTransmissionThrough(
                             cell, CandidateNoV(query, section, candidate.primitive, ray.Direction),
-                            candidate.distance, candidate.frontFace, surfaceRoughness, depth);
+                            candidate.distance, IsRayCandidateFront(query, section, candidate.primitive),
+                            surfaceRoughness, depth);
                         if (all(transmission <= 0.0)) {
                             query.Abort();
                         }

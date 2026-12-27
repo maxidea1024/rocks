@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 786(2026-12-27): RayScene 개정 28(후보 삼각형의 앞뒤). 장면 LS의 기대값: 법선 decal을 광원 반대쪽으로 기울이고, Forward+ 금속은 환경 BRDF 근사식(30.2절)의 차이를 허용한다.
 - 개정 785(2026-12-27): 경로 추적이 volumetric fog를 켠 height fog와 참조 대기를 경로 안에서 적분한다. 그때 그 view는 height fog, 볼륨 안개, 하늘 pass를 그리지 않는다. 후처리 `pathTracingEnableReferenceAtmosphere`와 CVar 다섯이 는다(RayScene 13장 PT5a).
 - 개정 784(2026-12-27): 경로 추적이 거친 반사와 거친 유리가 잃는 빛을 돌려준다. 반사가 되비춘 만큼 확산이 줄어든다. CVar `render.path_tracing.energy_conservation`(기본 켬)이 늘고, 끄면 Raster와 같은 식이다(RayScene 12.6절 PT4d).
 - 개정 783(2026-12-27): 경로 추적이 평균 자유 경로가 있는 표면의 확산을 매질 안의 random walk로 그린다: `Subsurface`, Burley profile, Eye의 홍채 밖, 여러 겹 표면의 맨 아래 slab. CVar `render.path_tracing.max_subsurface_bounces`와 `.subsurface_guiding_ratio`가 늘고, 비치는 잎은 앞과 뒤의 색의 합을 1까지로 줄인다(RayScene 12.5절 PT4c).

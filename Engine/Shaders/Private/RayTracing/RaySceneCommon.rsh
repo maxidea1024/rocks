@@ -71,11 +71,26 @@ bool RayOpacityBlocks(uint4 geometry, uint primitive, float2 barycentrics) {
     return blocked;
 }
 
+// 삼각형의 local 면 법선이다. 앞면 쪽을 본다.
+float3 LoadRayTriangleNormal(uint triangleNumber) {
+    const uint encoded = rayTriangles.Load(triangleNumber * RayTriangleBytes);
+    return DequantizeOctahedral(uint2(encoded & 0xFFFFu, encoded >> 16u), 16u);
+}
+
+// 광선이 후보의 앞면을 만나는가다. 물체 공간에서 정하므로 거울상 변환이어도 같다(RYD18).
+bool IsRayCandidateFront(SceneRayQuery query, uint4 geometry, uint primitive) {
+    return dot(LoadRayTriangleNormal(geometry.x + primitive), query.CandidateObjectRayDirection()) < 0.0;
+}
+
 // 뒷면을 지나치는 광선(RAY_FLAG_CULL_BACK_FACING_TRIANGLES)이 이 후보를 버리는가다. 양면 구획이 섞인 인스턴스는 하드웨어가
 // 뒷면을 거르지 않으므로 한 면짜리 구획을 여기서 거른다(10.2절).
-bool RaySectionCulled(uint sectionFlags, uint rayFlags, bool frontFace) {
-    return !frontFace && (rayFlags & RAY_FLAG_CULL_BACK_FACING_TRIANGLES) != 0u &&
-           (sectionFlags & RayGeometryTwoSided) == 0u;
+bool RaySectionCulled(SceneRayQuery query, uint4 geometry, uint primitive, uint rayFlags) {
+    bool culled = false;
+    if ((rayFlags & RAY_FLAG_CULL_BACK_FACING_TRIANGLES) != 0u && (geometry.y & RayGeometryTwoSided) == 0u) {
+        culled = !IsRayCandidateFront(query, geometry, primitive);
+    }
+
+    return culled;
 }
 
 // 추적이 끝난 query가 맞은 자리다.
@@ -99,8 +114,7 @@ RaySceneHit CommittedRaySceneHit(SceneRayQuery query, RayDesc ray) {
         hit.flags = geometry.y & RayGeometryFlagMask;
         hit.section = geometry.z;
         hit.triangleNumber = geometry.x + committed.primitive;
-        const uint encoded = rayTriangles.Load(hit.triangleNumber * RayTriangleBytes);
-        const float3 local = DequantizeOctahedral(uint2(encoded & 0xFFFFu, encoded >> 16u), 16u);
+        const float3 local = LoadRayTriangleNormal(hit.triangleNumber);
         // 면 법선은 역행렬의 전치로 옮긴다. 거울상 변환에서도 바깥을 본다.
         const float3x4 worldToLocal = query.CommittedWorldToObject3x4();
         hit.normal = normalize(mul(local, (float3x3)worldToLocal));
@@ -119,7 +133,7 @@ RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
             const RayHit candidate = CandidateHit(query);
             const uint4 section = rayGeometries[candidate.geometry];
             if (AcceptsRaySection(section.y, mask) &&
-                !RaySectionCulled(section.y, rayFlags, candidate.frontFace)) {
+                !RaySectionCulled(query, section, candidate.primitive, rayFlags)) {
                 if (RayOpacityBlocks(section, candidate.primitive, candidate.barycentrics)) {
                     query.CommitNonOpaqueTriangleHit();
                 }

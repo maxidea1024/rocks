@@ -158,7 +158,8 @@ RayTestHit TraceRayTestScene(Span<const RayTestInstance> instances,
     double second = ray.maximum + 1.0;
     for (const RayTestInstance& instance : instances) {
         const auto inverse = instance.localToWorld.TryInverse();
-        if (!instance.traced || !inverse) {
+        // 지운 자리에는 메시가 없다.
+        if (instance.mesh == nullptr || !instance.traced || !inverse) {
             continue;
         }
 

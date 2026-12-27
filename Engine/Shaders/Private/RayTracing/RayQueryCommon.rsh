@@ -50,7 +50,8 @@ bool IsTriangleCandidate(SceneRayQuery query) {
     return query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE;
 }
 
-// 비불투명 삼각형 후보다. IsTriangleCandidate가 참일 때만 부른다.
+// 비불투명 삼각형 후보다. IsTriangleCandidate가 참일 때만 부른다. frontFace는 언제나 거짓이다: CandidateTriangleFrontFace의
+// 값으로 갈라지면 D3D12 WARP가 틀린 쪽으로 간다. 장면의 후보는 RaySceneCommon.rsh의 IsRayCandidateFront로 앞뒤를 구한다.
 RayHit CandidateHit(SceneRayQuery query) {
     RayHit result;
     result.hit = true;
@@ -60,7 +61,7 @@ RayHit CandidateHit(SceneRayQuery query) {
                       query.CandidateGeometryIndex();
     result.primitive = query.CandidatePrimitiveIndex();
     result.barycentrics = query.CandidateTriangleBarycentrics();
-    result.frontFace = query.CandidateTriangleFrontFace();
+    result.frontFace = false;
     return result;
 }
 
