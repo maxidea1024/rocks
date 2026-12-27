@@ -22,6 +22,11 @@ private:
     // event가 구간의 설정을 실었으면 [start, end]의 구간을 더한다. start >= end면 더하지 않는다.
     Result<void> Add(const ClipEvent& event, float start, float end) noexcept;
 
+    // 길이가 clipLength인 클립의 구간 event가 segment의 loop번째 반복에서 놓이는 구간을 더한다.
+    Result<void> AddFromClip(const ClipEvent& event, float clipLength,
+                             const AnimationCompositionPlacedSegment& segment,
+                             uint32 loop) noexcept;
+
     // 허용 오차 안에서 가장 가까운 섹션의 시작이다. 없으면 time 그대로다.
     float SnapToSection(float time) const noexcept;
 
@@ -69,6 +74,26 @@ Result<void> WindowCollector::Add(const ClipEvent& event, float start, float end
     return out_.TryPushBack(window);
 }
 
+Result<void> WindowCollector::AddFromClip(const ClipEvent& event, float clipLength,
+                                          const AnimationCompositionPlacedSegment& segment,
+                                          uint32 loop) noexcept {
+    // 이벤트를 뽑을 때처럼 끝은 클립의 길이를 넘지 않는다.
+    const float clipEnd = math::Min(event.time + event.duration, clipLength);
+    const float first = FindAnimationCompositionSegmentPosition(segment, loop, event.time);
+    const float second = FindAnimationCompositionSegmentPosition(segment, loop, clipEnd);
+    const float start = math::Min(first, second);
+    const float end = math::Max(first, second);
+    // 세그먼트가 쓰는 범위의 바로 밖에서 끝나거나 시작하는 구간은 반올림 때문에 아주 짧게 남을 수
+    // 있다. 남겨 두면 그 짧은 동안 목표까지의 거리를 다 옮긴다.
+    const bool isCut = event.time < segment.clipStartTime || clipEnd > segment.clipEndTime;
+    if (isCut && static_cast<double>(end) - static_cast<double>(start) <=
+                     AnimationCompositionTimeTolerance) {
+        return Result<void>::Success();
+    }
+
+    return Add(event, start, end);
+}
+
 Result<void> WindowCollector::CollectOwn() noexcept {
     if (!composition_.hasEventSettings) {
         return Result<void>::Success();
@@ -106,12 +131,7 @@ Result<void> WindowCollector::CollectClips() noexcept {
                     continue;
                 }
 
-                const float first =
-                    FindAnimationCompositionSegmentPosition(segment, loop, event.time);
-                const float second = FindAnimationCompositionSegmentPosition(
-                    segment, loop, event.time + event.duration);
-                if (auto added = Add(event, math::Min(first, second), math::Max(first, second));
-                    !added) {
+                if (auto added = AddFromClip(event, clip.playLength, segment, loop); !added) {
                     return added;
                 }
             }

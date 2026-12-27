@@ -1,5 +1,15 @@
 #include "MotionWarpSettingsTestSupport.h"
 
+#include <ModuleLoader/ModuleLoader.h>
+#include <TestSupport/Test.h>
+
+namespace rocks::test {
+
+// 시험 실행기(Main.cpp)가 만든 프로세스 로더다.
+ModuleLoader& ProcessModules() noexcept;
+
+} // namespace rocks::test
+
 // 구간 설정의 검증 시험이다(Docs/Design/MotionWarping 2.1절 "검증").
 namespace rocks::motion_warp_test {
 namespace settings_rules_tests_file {
@@ -103,6 +113,17 @@ const BrokenSetting Cases[] = {
      "the added translation curve does not end at 1"},
     {[](RulesScene& s) noexcept {
          s.settings->addedTranslationEasing = BlendEasing::Custom;
+         (void)s.settings->addedTranslationCurve.TryAddKey(0.0f, 1.0f);
+     },
+     "the added translation curve starts at 1 or above"},
+    {[](RulesScene& s) noexcept {
+         s.settings->addedTranslationEasing = BlendEasing::Custom;
+         (void)s.settings->addedTranslationCurve.TryAddKey(0.0f, 1.5f);
+         (void)s.settings->addedTranslationCurve.TryAddKey(1.0f, 1.0f);
+     },
+     "the added translation curve starts at 1 or above"},
+    {[](RulesScene& s) noexcept {
+         s.settings->addedTranslationEasing = BlendEasing::Custom;
          (void)s.settings->addedTranslationCurve.TryAddKey(0.0f, 0.0f);
          (void)s.settings->addedTranslationCurve.TryAddKey(2.0f, 1.0f);
      },
@@ -195,6 +216,24 @@ TEST(MotionWarpSettings_ScaleRules) {
     scale->scale.y = 1.0f;
     scene.Event().duration = 0.0f;
     CHECK(scene.Issue() == StringView("the event has no length"));
+}
+
+// 모듈이 올라가면 규칙이 들어가고 내려가면 빠진다. 규칙을 넣지 않으면 쿠킹이 잘못된 설정을 조용히
+// 받는다.
+TEST(MotionWarpSettings_ModuleAddsRules) {
+    ModuleLoader& modules = test::ProcessModules();
+    REQUIRE(modules.Load("MotionWarping").IsOk());
+    const auto isAdded = [] {
+        const auto again = RegisterMotionWarpSettingsRules();
+        if (again) {
+            UnregisterMotionWarpSettingsRules();
+        }
+
+        return !again && again.Error() == ErrorCode::AlreadyExists;
+    };
+    CHECK(isAdded());
+    modules.ShutdownGroup(ModuleGroup::Host);
+    CHECK(!isAdded());
 }
 
 } // namespace settings_rules_tests_file

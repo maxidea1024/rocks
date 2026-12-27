@@ -71,9 +71,14 @@ const char* CheckTranslation(const MotionWarpEventSettings& settings) noexcept {
         return "the added translation curve has no keys";
     }
 
-    return math::Abs(keys[keys.Size() - 1].value - 1.0f) <= CurveEndTolerance
+    if (!(math::Abs(keys[keys.Size() - 1].value - 1.0f) <= CurveEndTolerance)) {
+        return "the added translation curve does not end at 1";
+    }
+
+    // 처음부터 1이면 구간에 들어서는 순간 거리를 다 옮긴다.
+    return keys[0].value < 1.0f - CurveEndTolerance
                ? nullptr
-               : "the added translation curve does not end at 1";
+               : "the added translation curve starts at 1 or above";
 }
 
 const char* CheckRotation(const MotionWarpEventSettings& settings) noexcept {

@@ -191,6 +191,35 @@ TEST(MotionWarpWindows_ClipEvents) {
     CHECK(scene.IsWarp(5, 1.4375f, 1.5f, "Cut"));
 }
 
+// 세그먼트가 쓰는 범위의 바로 밖에서 끝나거나 시작하는 구간은 반올림만큼 겹쳐도 없는 것이다. 한
+// 순간에 목표까지 옮기게 된다. 범위 안에 든 만큼이 충분하면 잘라 쓴다.
+TEST(MotionWarpWindows_ClipEventsBesideRange) {
+    for (const double rate : {1.0, -1.0, 0.5}) {
+        CollectScene scene;
+        REQUIRE(scene.ready && scene.AddClip(2.0f) && scene.AddTrack() &&
+                scene.AddSegment(0, 0.65f, 1.3f, rate, 2) && scene.AddSection(0.0f));
+        // 0.05f + 0.6f는 0.65f보다 한 ulp 크다.
+        REQUIRE(0.05f + 0.6f > 0.65f && scene.AddInClip(0, 0.05f, 0.6f, "Before") &&
+                scene.AddInClip(0, 0.05f, 0.7f, "Cut") &&
+                scene.AddInClip(0, 1.2999999f, 0.5f, "After"));
+        REQUIRE(scene.Collect(true) && scene.windows.Size() == 2);
+        for (const MotionWarpWindow& window : scene.windows) {
+            CHECK(window.warp->target == animation_test::Intern(scene.env.names, "Cut") &&
+                  window.end - window.start > 0.05f);
+        }
+    }
+}
+
+// 세그먼트가 클립의 길이를 허용 오차만큼 넘어도 구간은 클립의 끝에서 끝난다.
+TEST(MotionWarpWindows_ClipEventEndsWithClip) {
+    CollectScene scene;
+    REQUIRE(scene.ready && scene.AddClip(1.0f) && scene.AddTrack() &&
+            scene.AddSegment(0, 0.0f, 1.00005f, 1.0, 1) && scene.AddSection(0.0f) &&
+            scene.AddInClip(0, 0.5f, 0.50001f, "End"));
+    REQUIRE(scene.Collect(true) && scene.windows.Size() == 1);
+    CHECK(scene.IsWarp(0, 0.5f, 1.0f, "End"));
+}
+
 // 할당하지 못하면 앞에 있던 것만 남는다.
 TEST(MotionWarpWindows_AllocationFailure) {
     CollectScene scene;
@@ -308,6 +337,16 @@ TEST(MotionWarpWindows_Problems) {
     // 배율 구간은 늦게 끝나도 된다.
     CHECK(find(2) == MotionWarpWindowProblem::None && scene.windows[2].scale != nullptr);
     CHECK(find(3) == MotionWarpWindowProblem::NoRootMotion);
+    // 다음 세그먼트에 반올림만큼만 걸친 구간은 그 세그먼트의 움직임을 쓰지 않는다.
+    CollectScene third;
+    REQUIRE(third.ready && third.AddClip(1.0f, false) && third.AddClip(1.0f) && third.AddTrack() &&
+            third.AddSegment(0, 0.0f, 1.0f, 3.0, 1) && third.AddSegment(1, 0.0f, 1.0f, 1.0, 1) &&
+            third.AddSection(0.0f));
+    MotionWarpWindow edge = scene.windows[0];
+    edge.start = 0.1f;
+    edge.end = static_cast<float>(1.0 / 3.0);
+    CHECK(FindMotionWarpWindowProblem(third.data, edge, MotionEnd) ==
+          MotionWarpWindowProblem::NoRootMotion);
     // 끝이 딱 맞으면 닿는다.
     CHECK(FindMotionWarpWindowProblem(scene.data, scene.windows[1], 1.5f) ==
           MotionWarpWindowProblem::None);

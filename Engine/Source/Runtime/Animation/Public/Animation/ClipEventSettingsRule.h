@@ -22,7 +22,8 @@ using ClipEventSettingsRule = const char* (*)(const ClipEvent& event,
 
 // type과 그 파생 설정의 규칙을 프로세스 전역 표에 넣는다. 설정의 타입을 가진 모듈이 시작할 때
 // 한 번 부르고, 끝날 때 뺀다. 클립과 컴포지션의 검증이 이 표를 쓰므로 쿠킹은 잘못된 설정을
-// 거부하고 편집기는 문제 목록에 보여 준다.
+// 거부하고 편집기는 문제 목록에 보여 줄 수 있다. 규칙을 바꾸면 클립과 컴포지션 쿠킹 처리기의 버전
+// (AnimationTools)도 올린다. 올리지 않으면 앞서 쿠킹한 결과를 그대로 쓴다.
 //
 // 사용 예:
 //   auto added = RegisterClipEventSettingsRule(TypeIdOf<MotionWarpEventSettings>(), &CheckWarp);

@@ -45,6 +45,8 @@ private:
     Result<void> StageTracks(ClipRetargetItem& item, LoadedClip& clip) noexcept;
     // 참조를 바꾸고 값을 맞바꾸고 검증한다.
     Result<void> StoreFields(ClipRetargetItem& item, LoadedClip& clip) noexcept;
+    // 이벤트의 설정이 새 스켈레톤에 없는 본을 가리키면 알린다. 클립은 저장되지만 쿠킹이 거부한다.
+    void WarnEventSettings(const ClipRetargetItem& item) noexcept;
     Result<void> SetReferences(AnimationClip& clip, ObjectHandle skeleton,
                                ObjectHandle base) noexcept;
     // 덮어쓰려던 클립을 쓰기 전으로 되돌린다.

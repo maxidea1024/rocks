@@ -16,7 +16,7 @@ namespace rocks {
 // 처리기 정체성이다(검증 규칙이나 출력이 바뀌면 버전 Guid를 바꾼다).
 inline constexpr NuggetProcessorId AnimationCompositionCookProcessorId{
     Guid{0x524f434b41434d43ull, 0x0000000000000001ull},
-    Guid{0x524f434b41434d56ull, 0x0000000000000001ull}};
+    Guid{0x524f434b41434d56ull, 0x0000000000000002ull}};
 
 // TypeIdOf<AnimationComposition>()에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다).
 //

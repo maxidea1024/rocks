@@ -14,8 +14,10 @@ bool HasRootMotion(const AnimationCompositionData& composition,
     }
 
     for (const AnimationCompositionPlacedSegment& segment : composition.tracks[0].segments) {
-        const bool touched = segment.start < static_cast<double>(window.end) &&
-                             segment.start + segment.length > static_cast<double>(window.start);
+        // 구간의 두 끝과 같은 방법으로 반올림해야 경계에 맞닿기만 한 세그먼트를 빼낸다.
+        const float start = static_cast<float>(segment.start);
+        const float end = static_cast<float>(segment.start + segment.length);
+        const bool touched = start < window.end && end > window.start;
         if (touched && composition.clips[segment.clip].data->rootMotion.enable) {
             return true;
         }
