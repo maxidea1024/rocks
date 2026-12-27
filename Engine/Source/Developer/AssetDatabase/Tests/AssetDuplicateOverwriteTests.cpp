@@ -8,7 +8,7 @@
 #include <Base/InitializerList.h>
 
 // 있는 에셋을 사본으로 교체하는 복제와 임포트 기록을 버리는 복제의 시험이다
-// (Docs/Design/AssetSystem 7.1절 30).
+// (Docs/Design/AssetSystem 7.1절 31).
 namespace rocks::test {
 namespace asset_duplicate_overwrite_tests_file {
 

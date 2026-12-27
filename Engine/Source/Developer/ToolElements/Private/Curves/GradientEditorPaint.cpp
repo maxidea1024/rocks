@@ -1,7 +1,7 @@
 #include "CurveKeyDrag.h"
-#include "../Editing/EditPaint.h"
 #include "GradientStopTable.h"
 
+#include <ToolElements/Editing/EditPaint.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Curves/CurveIcons.h>

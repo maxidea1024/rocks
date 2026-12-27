@@ -42,6 +42,46 @@ const EditedCopy* FindCopy(const EditorAssetSource::Impl& impl, AssetId asset) n
     return nullptr;
 }
 
+// 사본의 타입과 의존을 읽어 둔다(Game 스레드의 폐포 — 준비 스레드는 스냅숏을 본다). 읽지 못하는
+// 사본은 준비가 실패로 알린다. 오류: 할당 실패.
+Result<void> ReadCopyEntry(EditorAssetSource::Impl& impl, EditedCopy& copy) noexcept {
+    const AssetIndex& index = *impl.config.index;
+    AssetMount mount = AssetMount::Game;
+    String fileName(impl.allocator);
+    Result<void> named = Result<void>::Success();
+    if (copy.original.IsNull()) {
+        auto found = index.FindById(copy.asset);
+        if (!found) {
+            // 색인에 없는 에셋의 편집본은 쓰이지 않는다.
+            return Result<void>::Success();
+        }
+
+        mount = found.Value()->mount;
+        named = fileName.TryAssign(found.Value()->fileName.View());
+    } else {
+        named = MakePreviewCopyFileName(copy.previewPath.View(), fileName);
+    }
+
+    if (!named) {
+        return named;
+    }
+
+    AssetIndexEntry entry(impl.allocator);
+    auto read = index.ReadFileEntry(*impl.config.files, mount, fileName.View(), copy.path.View(),
+                                    PackageReadOptions{}, entry);
+    if (!read) {
+        return read.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Result<void>::Success();
+    }
+
+    if (entry.id == copy.asset) {
+        copy.entry.Emplace(Move(entry));
+    }
+
+    return Result<void>::Success();
+}
+
 // 같은 에셋의 편집본을 made로 바꾸거나 더한다. 실패하면 앞의 상태다.
 Result<void> StoreCopy(EditorAssetSource::Impl& impl, EditedCopy&& made) noexcept {
     for (EditedCopy& copy : impl.editedCopies) {
@@ -148,12 +188,24 @@ Result<detail::EditorSourceEntry> detail::FindEditorSourceEntry(const EditorAsse
                                                                 AssetId asset) noexcept {
     auto found = impl.config.index->FindById(asset);
     if (found) {
-        return Result<EditorSourceEntry>::Success({found.Value(), found.Value()->path.View()});
+        // 편집본이 새로 가리키는 에셋까지 폐포에 든다. 사본을 둔 뒤에 에셋이 옮겨졌으면 항목의
+        // 경로가 옛것이라(Primary 판정) 다음 사본까지는 저장된 파일의 항목이다.
+        const AssetIndexEntry& saved = *found.Value();
+        const EditedCopy* edited = FindCopy(impl, asset);
+        const bool isCurrent = edited != nullptr && edited->entry &&
+                               edited->entry.Value().mount == saved.mount &&
+                               edited->entry.Value().fileName.View() == saved.fileName.View();
+        return Result<EditorSourceEntry>::Success(
+            {isCurrent ? &edited->entry.Value() : &saved, saved.path.View()});
     }
 
     const EditedCopy* copy = found.Error() == ErrorCode::NotFound ? FindCopy(impl, asset) : nullptr;
     if (copy == nullptr || copy->original.IsNull()) {
         return Result<EditorSourceEntry>::Failure(found.Error());
+    }
+
+    if (copy->entry) {
+        return Result<EditorSourceEntry>::Success({&copy->entry.Value(), copy->previewPath.View()});
     }
 
     auto original = impl.config.index->FindById(copy->original);
@@ -182,6 +234,10 @@ Result<void> EditorAssetSource::SetEditedCopy(AssetId asset, StringView absolute
     made.asset = asset;
     if (auto assigned = made.path.TryAssign(absolutePath); !assigned) {
         return assigned;
+    }
+
+    if (auto read = ReadCopyEntry(*impl_, made); !read) {
+        return read;
     }
 
     return StoreCopy(*impl_, Move(made));
@@ -222,6 +278,10 @@ Result<void> EditorAssetSource::SetPreviewCopy(AssetId preview, AssetId original
 
     if (auto named = MakePreviewCopyPath(preview, made.previewPath); !named) {
         return named;
+    }
+
+    if (auto read = ReadCopyEntry(*impl_, made); !read) {
+        return read;
     }
 
     return StoreCopy(*impl_, Move(made));

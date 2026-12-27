@@ -3,15 +3,16 @@
 #include "NetReplicationLog.h"
 
 #include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetObjectHost.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::net {
 
-NetClientWriteGuard::NetClientWriteGuard(const NetClientReplication& owner,
+NetClientWriteGuard::NetClientWriteGuard(const NetClientReplication& owner, NetObjectHost& host,
                                          ObjectRegistry& registry,
                                          const ObjectAccessContext& access) noexcept
-    : owner_(owner), registry_(registry), access_(access) {
+    : owner_(owner), host_(host), registry_(registry), access_(access) {
 }
 
 NetClientWriteGuard::~NetClientWriteGuard() {
@@ -69,10 +70,6 @@ void NetClientWriteGuard::Unwatch(ObjectHandle object) noexcept {
 }
 
 void NetClientWriteGuard::OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept {
-    if (paused_ != 0) {
-        return;
-    }
-
     // 쓰기의 한가운데다. 객체의 값은 읽지 않는다. 게임이 이미 없앤 객체면 타입을 얻지 못하고, 그
     // 값은 누구도 보지 않는다.
     const auto type = registry_.AcquireType(access_, object);
@@ -81,6 +78,11 @@ void NetClientWriteGuard::OnNetFieldDirty(ObjectHandle object, uint32 field) noe
     }
 
     const FieldSchema& written = type.Value().Schema().fields[type.Value().NetFieldAt(field)];
+    // 받은 값을 쓰는 중이어도 물어야 남지 않는다.
+    if (host_.TakeSavedReference(object, written.id) || paused_ != 0) {
+        return;
+    }
+
     if (written.net != nullptr && written.net->predicted) {
         return; // 조종하는 쪽이 쓰는 필드다
     }
@@ -95,8 +97,8 @@ void NetClientWriteGuard::OnNetFieldDirty(ObjectHandle object, uint32 field) noe
                  "This client wrote {Field} of a {Type} (#{Index}.{Generation}), which the server "
                  "replicates. The value stays wrong until it changes on the server. Check "
                  "HasAuthority() before setting it",
-                 NetFieldName(written), NetTypeName(type.Value()),
-                 place.object.Index(), uint32{place.object.Generation()});
+                 NetFieldName(written), NetTypeName(type.Value()), place.object.Index(),
+                 uint32{place.object.Generation()});
 }
 
 void NetClientWriteGuard::OnNetObjectReclaimed(ObjectHandle) noexcept {

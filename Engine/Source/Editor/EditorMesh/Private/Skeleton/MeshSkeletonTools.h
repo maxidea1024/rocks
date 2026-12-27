@@ -4,6 +4,7 @@
 #include "../Curves/CurveInfoState.h"
 #include "../MeshSettingsServices.h"
 #include "PreviewBonePoseWriter.h"
+#include "SkeletonBoneReduction.h"
 #include "SkeletonBonePose.h"
 #include "SkeletonCommands.h"
 #include "SkeletonDetailsTab.h"
@@ -52,6 +53,7 @@ class DockManager;
 namespace rocks::editor {
 
 class AssetEditorWindow;
+class EditCommands;
 class EditDocument;
 class EditorCommands;
 
@@ -77,6 +79,8 @@ public:
         MeshSettingsServices services{};
         EditorPackageSet* packages = nullptr;
         const EditorCommands* commands = nullptr;
+        // 메시의 필드를 고친다. 없으면 LOD에서 본을 뺄 수 없다.
+        EditCommands* editCommands = nullptr;
         AssetEditorWindow* window = nullptr;
         // 미리보기의 자세를 읽는다. 없으면 Details가 본의 값을 보이지 않는다.
         SharedPtr<SkeletonPoseSource> poseSource{};
@@ -105,7 +109,8 @@ public:
     // 탭 내용, 명령, 편집, 상태 차례로 놓는다.
     void Release() noexcept;
 
-    // 화면이 mesh의 LOD lod을 그린다. 그 LOD의 필요 본과 가중치 본을 상태에 넣는다. mesh의 이름은
+    // 화면이 mesh의 LOD lod을 그린다. 그 LOD의 필요 본과 가중치 본을 상태에 넣고, 본 빼기 메뉴의
+    // LOD로 삼는다. mesh의 이름은
     // 다른 pool의 것일 수 있어 글로 바꿔 찾고, 편집기가 모르는 이름은 뺀다. 실패는 Warning으로
     // 남긴다.
     void ShowLod(const SkinnedMeshShared& mesh, uint32 lod) noexcept;
@@ -137,6 +142,11 @@ public:
         return commands_;
     }
 
+    // LOD에서 본을 뺀다.
+    const SharedPtr<SkeletonBoneReduction>& Reduction() const noexcept {
+        return reduction_;
+    }
+
     const SharedPtr<SkeletonTreeTab>& Tab() const noexcept {
         return tab_;
     }
@@ -163,6 +173,7 @@ private:
     UniquePtr<PreviewBonePoseWriter> writer_;
     SharedPtr<SkeletonEditing> editing_;
     SharedPtr<SkeletonCommands> commands_;
+    SharedPtr<SkeletonBoneReduction> reduction_;
     SharedPtr<SkeletonTreeTab> tab_;
     SharedPtr<SkeletonDetailsTab> detailsTab_;
     WeakPtr<ui::DockManager> docks_;

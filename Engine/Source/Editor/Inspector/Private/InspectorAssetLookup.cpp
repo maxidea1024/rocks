@@ -77,6 +77,15 @@ StringView AssetLeafName(StringView path) noexcept {
     return path.SliceBytes(start, path.ByteCount() - start);
 }
 
+namespace {
+
+// 배치가 행에 준 조건이다(InspectorCustomRow::acceptsAsset).
+bool AcceptedByRow(const InspectorAssetTarget& target, AssetId asset) noexcept {
+    return !target.accepts.IsBound() || target.accepts.Execute(asset);
+}
+
+} // namespace
+
 Result<bool> AcceptsAssetFor(const InspectorAssetTarget& target, AssetId asset) noexcept {
     if (!target.expected) {
         return Result<bool>::Failure(target.expected.Error());
@@ -95,7 +104,12 @@ Result<bool> AcceptsAssetFor(const InspectorAssetTarget& target, AssetId asset) 
 
     InspectorAssetTypeGate gate(target.types, target.meta, target.expected.Value(),
                                 target.allocator);
-    return gate.Accepts(entry.Value()->type);
+    auto accepted = gate.Accepts(entry.Value()->type);
+    if (accepted && accepted.Value() && !AcceptedByRow(target, asset)) {
+        return Result<bool>::Success(false);
+    }
+
+    return accepted;
 }
 
 Result<AssetId> PackageAssetOf(const InspectorAssetContext& context, ObjectHandle object,
@@ -138,7 +152,8 @@ Result<ObjectHandle> OpenAssetRepresentative(const InspectorAssetTarget& target,
         return Result<ObjectHandle>::Failure(lease.Error());
     }
 
-    if (!AcceptsReferenceType(target.meta, target.expected.Value(), lease.Value())) {
+    if (!AcceptsReferenceType(target.meta, target.expected.Value(), lease.Value()) ||
+        !AcceptedByRow(target, asset)) {
         return Result<ObjectHandle>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -186,7 +201,7 @@ Result<AssetId> SelectedAssetFor(const InspectorAssetTarget& target) noexcept {
             return Result<AssetId>::Failure(accepted.Error());
         }
 
-        if (accepted.Value()) {
+        if (accepted.Value() && AcceptedByRow(target, asset)) {
             return Result<AssetId>::Success(asset);
         }
     }

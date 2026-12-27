@@ -116,7 +116,7 @@ bool EvaluateAdditiveClipPose(const PoseSkeleton& bones, const ClipBinding& bind
 1. type이 None이면 `ROCKS_ASSERT`(부르는 쪽이 `EvaluateClipPose`를 쓴다).
 2. 유효하지 않으면(`IsValidAdditive` 거짓 — 기준 클립이 로드되지 않았거나 basePose None) 평가 목록 칸을 additive 항등(회전 항등·이동 0·scale 0 — UE `ResetToAdditiveIdentity`)으로 쓰고 거짓을 돌려준다. 이 결과를 그대로 적용하면 pose가 바뀌지 않는다. 데이터 오류이므로 부르는 쪽이 한 번 기록한다(매 프레임 기록하지 않는다).
 3. bake 단계 — 대상: bake 평가(아래)로 local을 채운다.
-   - bake 평가는 `EvaluateClipPose`와 같되 셋이 다르다. 첫째, 평가 목록 칸을 스켈레톤 기준 local(`PoseSkeleton::SkeletonReferenceLocal()` — 스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 나머지는 메시 기준 local)로 채운다. 이 값이 트랙 없는 본과 Skeleton 방식 이동에 쓰인다. 둘째, 리타깃하지 않는다. 셋째, root motion을 뽑지 않는 평가라 root 고정은 `forceRootLock`일 때만 하고, 기준은 스켈레톤 기준 root다.
+   - bake 평가는 `EvaluateClipPose`와 같되 셋이 다르다. 첫째, 평가 목록 칸을 스켈레톤 기준 local(`PoseSkeleton::SkeletonReferenceLocal()` — 스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 스켈레톤에 없는 메시 본은 메시 기준 local, 가상 본은 이 값들에서 다시 계산한 값)로 채운다. 가상 본에 메시 기준을 쓰면, 스켈레톤과 메시의 비율이 다를 때 움직이지 않는 클립에도 차이가 생긴다(UE는 스켈레톤의 `FReferenceSkeleton::RebuildRefSkeleton`이 만든 값을 쓴다). 이 값이 트랙 없는 본과 Skeleton 방식 이동에 쓰인다. 둘째, 리타깃하지 않는다. 셋째, root motion을 뽑지 않는 평가라 root 고정은 `forceRootLock`일 때만 하고, 기준은 스켈레톤 기준 root다.
 4. bake 단계 — 기준: `RefPose`면 평가 목록 칸을 스켈레톤 기준 local로 채운다. `Scaled`·`Frame`은 기준 클립을, `LocalFrame`은 이 클립을 기준 시간에 bake 평가로 baseLocal에 평가한다. 기준 context는 시간 = 기준 시간, 보간·root motion 설정 = 기준 클립 것(`LocalFrame`은 대상 context 것)이다.
 5. `MeshSpaceRotation`이면 local·baseLocal을 `ConvertToMeshRotation`(7.3절)한다. 이어서 `ConvertToAdditive(local, baseLocal, 평가 목록)`.
 6. 재생 단계 — 리타깃: 평가 목록의 AnimationScaled 본마다 차이 이동에 `ClipBinding::ScaledTranslationRatio(본)`을 곱한다. 대상 클립에 트랙이 없는 본도 곱한다(UE bake 결과는 스켈레톤 본 전부의 트랙이다). AnimationRelative는 차이에서 지워지므로 하지 않고, OrientAndScale은 additive에 하지 않는다(UE와 같다).

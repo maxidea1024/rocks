@@ -157,6 +157,7 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
     // 이동이 앞서 진행한 시간과 갖고 있던 움직임은 다시 등록한 뒤에 쓰지 않는다.
     animationAdvance_ = SkeletalMeshAnimationAdvance{};
     keptRootMotion_.Reset();
+    ForgetRootMotionSources();
     tickAdvancedFrame_ = NoTickFrame;
 
     ReleaseBodyOverrides();

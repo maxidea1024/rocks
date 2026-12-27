@@ -154,7 +154,7 @@ Result<GraphNodeDocument::Entry> GraphNodeDocument::Make(const GraphNodeValue& v
     }
 
     Entry entry(allocator_);
-    entry.node = value.node;
+    entry.place = value.place;
     entry.root = Move(object.Value());
     if (auto filled = Reload(entry, value); !filled) {
         return Result<Entry>::Failure(filled.Error());

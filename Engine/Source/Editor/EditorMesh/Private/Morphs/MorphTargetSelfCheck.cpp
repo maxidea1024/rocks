@@ -94,6 +94,8 @@ Result<void> AddMorphs(const MorphTargetSelfCheckArgs& args) noexcept {
 
             SkeletalMeshSourceLod& lod = mesh.sourceLods[morph.lod];
             lod.hasSource = true;
+            // 기본 축소 설정은 앞 LOD를 줄인다. 자기 원본의 morph를 보이게 끈다.
+            lod.reduction.percentTriangles = 1.0f;
             // 화면에 있는 morph는 파일에서 넣은 것으로 보인다.
             if (morph.lod == 0) {
                 SkeletalMeshMorphFile file(lod.morphFiles.GetAllocator());

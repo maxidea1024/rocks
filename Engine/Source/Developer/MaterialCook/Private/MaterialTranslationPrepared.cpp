@@ -16,7 +16,8 @@
 namespace rocks {
 
 MaterialTranslationPrepared::MaterialTranslationPrepared(Allocator& allocator) noexcept
-    : allocator_(&allocator), variant_(allocator), sources_(allocator), statics_(allocator) {
+    : allocator_(&allocator), variant_(allocator), sources_(allocator), statics_(allocator),
+      references_(allocator) {
 }
 
 MaterialTranslationPrepared::~MaterialTranslationPrepared() = default;
@@ -24,10 +25,10 @@ MaterialTranslationPrepared::~MaterialTranslationPrepared() = default;
 void MaterialTranslationPrepared::Clear() noexcept {
     instance_ = false;
     root_ = nullptr;
+    rootObject_ = {};
     borrow_ = Borrow<Material>();
     rootId_ = AssetId{};
     statics_.Clear();
-    missing_ = AssetId{};
 }
 
 const material::MaterialTraitsDesc& MaterialTranslationPrepared::Traits() const noexcept {
@@ -68,8 +69,8 @@ Result<void> MaterialTranslationPrepared::Prepare(const MaterialCookGatherContex
     // 대표 에셋은 Material 또는 MaterialInstance다(쿠킹 처리기와 같은 판정 — 12.9절 MS6b 8항).
     ObjectHandle root = asset;
     if (type.Value().IsA(TypeIdOf<MaterialInstance>())) {
-        if (auto resolved =
-                ResolveMaterialStaticVariantInputs(registry, context.access, asset, variant_);
+        if (auto resolved = ResolveMaterialStaticVariantInputs(registry, context.access, asset,
+                                                               variant_, context.opener);
             !resolved) {
             return resolved;
         }
@@ -101,15 +102,16 @@ Result<void> MaterialTranslationPrepared::Prepare(const MaterialCookGatherContex
     const detail::MaterialTranslationGatherInputs inputs{
         &context,       &catalog,       asset, instance_ ? &variant_ : nullptr,
         rootId.Value(), pointer.Value()};
-    auto inSync =
-        detail::GatherMaterialTranslation(*allocator_, inputs, sources_, statics_, missing_);
-    if (!inSync) {
+    if (auto gathered =
+            detail::GatherMaterialTranslation(*allocator_, inputs, sources_, statics_, references_);
+        !gathered) {
         Clear();
-        return Result<void>::Failure(inSync.Error());
+        return gathered;
     }
 
     borrow_ = Move(borrowed.Value());
     root_ = pointer.Value();
+    rootObject_ = root;
     rootId_ = rootId.Value();
     return Result<void>::Success();
 #endif
@@ -176,14 +178,13 @@ Result<ContentHash> MaterialTranslationPrepared::TranslationKey(
 
 MaterialTranslationLinkInputs
 MaterialTranslationPrepared::LinkInputs(const MaterialCookCatalog& catalog,
-                                        const MaterialReferenceTables& references,
                                         AssetId asset) const noexcept {
     MaterialTranslationLinkInputs inputs;
     inputs.catalog = &catalog.Catalog();
     inputs.root = root_ != nullptr ? &root_->graph : nullptr;
     inputs.rootAsset = rootId_;
     inputs.sources = &sources_;
-    inputs.references = &references;
+    inputs.references = &references_.all;
     inputs.asset = asset;
     return inputs;
 }

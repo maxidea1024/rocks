@@ -182,7 +182,7 @@ UE는 클립이 메시를 가리키고 그 pose를 클립에 굽는다. Rocks의
 4. 바꿀 id의 표(원본 뼈대에서 대상 뼈대, 원본 클립에서 새 클립)로 복제한다. 두 메시의 뼈대가 같으면 뼈대의 줄은 넣지 않는다.
 5. 새 컴포지션을 열어 `CollectAnimationCompositionIssues`로 보고, 어긴 것을 줄의 `compositionIssues`에 적고 경고한다. 컴포지션은 남긴다. 예: 대상 뼈대에 없는 블렌드 프로필, 한 컴포지션의 슬롯이 대상에서 다른 그룹에 있음, 그대로 쓴 클립이 원본보다 짧음. 열지 못해 보지 못했으면 줄의 `diagnostic`에 까닭을 적는다.
 
-덮어쓸 때는 `Duplicate`가 같은 id의 파일을 교체한다(`EditorDuplicateOptions::overwrites`, [AssetSystem 7.1절 30](../AssetSystem/07.30-DuplicateOptions.ko.md)). 임시 파일에 쓰고 다시 읽어 본 뒤에 바꾸므로, 어디서 실패해도 앞의 파일이 그대로 있다.
+덮어쓸 때는 `Duplicate`가 같은 id의 파일을 교체한다(`EditorDuplicateOptions::overwrites`, [AssetSystem 7.1절 31](../AssetSystem/07.31-DuplicateOptions.ko.md)). 임시 파일에 쓰고 다시 읽어 본 뒤에 바꾸므로, 어디서 실패해도 앞의 파일이 그대로 있다.
 
 원본의 임포트 기록은 옮기지 않는다(`dropsImportRecord`). 옮기면 새 컴포지션을 다시 임포트할 수 있게 되고, 그러면 원본 뼈대의 것으로 돌아간다. 클립도 기록을 갖지 않는다.
 

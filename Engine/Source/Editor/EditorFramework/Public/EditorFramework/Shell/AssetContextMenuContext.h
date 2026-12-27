@@ -6,6 +6,8 @@
 
 namespace rocks::editor {
 
+class ShellAssetBrowsing;
+
 // 에셋 문맥 메뉴가 채우기 문맥에 싣는 고른 에셋이다(Docs/Design/AudioSystem 3.60.5절 — UE
 // UContentBrowserAssetContextMenuContext). 다른 모듈이 종류 메뉴(AssetKindRegistry::MenuName)에
 // 더한 동적 묶음이 무엇을 골랐는지 이것으로 안다. 폴더·빈 자리 메뉴에는 없다.
@@ -19,6 +21,9 @@ struct AssetContextMenuContext {
     // 보기 순서다. 메뉴를 연 브라우저가 쥐며 다음 메뉴를 열기 전까지 산다. 항목 동작은 id를
     // 복사해 쥔다.
     Span<const AssetId> assets{};
+    // 메뉴를 연 셸의 에셋 브라우저 서비스다(만든 에셋을 보이거나 이름을 짓게 한다). 셸 밖이면
+    // null이다. 셸이 끝날 때까지 산다.
+    ShellAssetBrowsing* browsing = nullptr;
 };
 
 } // namespace rocks::editor

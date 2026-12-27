@@ -15,11 +15,20 @@ inline constexpr ui::VectorImageKey KeyboardShortcuts =
     ui::VectorImageKey::FromPath("Tabs/KeyboardShortcuts");
 inline constexpr ui::VectorImageKey Members = ui::VectorImageKey::FromPath("Tabs/Members");
 inline constexpr ui::VectorImageKey Parts = ui::VectorImageKey::FromPath("Tabs/Parts");
+inline constexpr ui::VectorImageKey Parameters = ui::VectorImageKey::FromPath("Tabs/Parameters");
+inline constexpr ui::VectorImageKey Overview = ui::VectorImageKey::FromPath("Tabs/Overview");
+inline constexpr ui::VectorImageKey CustomPrimitiveData =
+    ui::VectorImageKey::FromPath("Tabs/CustomPrimitiveData");
+inline constexpr ui::VectorImageKey NamedReroutes =
+    ui::VectorImageKey::FromPath("Tabs/NamedReroutes");
 inline constexpr ui::VectorImageKey Palette = ui::VectorImageKey::FromPath("Tabs/Palette");
 inline constexpr ui::VectorImageKey ReferenceViewer =
     ui::VectorImageKey::FromPath("Tabs/ReferenceViewer");
 inline constexpr ui::VectorImageKey MessageLog = ui::VectorImageKey::FromPath("Tabs/MessageLog");
+inline constexpr ui::VectorImageKey ShaderCode = ui::VectorImageKey::FromPath("Tabs/ShaderCode");
 inline constexpr ui::VectorImageKey Stats = ui::VectorImageKey::FromPath("Tabs/Stats");
+inline constexpr ui::VectorImageKey PlatformStats =
+    ui::VectorImageKey::FromPath("Tabs/PlatformStats");
 inline constexpr ui::VectorImageKey Clothing = ui::VectorImageKey::FromPath("Tabs/Clothing");
 inline constexpr ui::VectorImageKey PreviewScene =
     ui::VectorImageKey::FromPath("Tabs/PreviewScene");

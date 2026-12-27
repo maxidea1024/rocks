@@ -96,7 +96,7 @@ StateRequest := kind(8) = 17  worldEpoch(8)  object(32)        신뢰 메시지,
 - 필드 줄의 끝에 괄호로 붙는 표시: `closed`(꺼진 필드), `initial only`, `group <필드 그룹> "<객체 그룹>"`(정하지 않았으면 `not set`), `dirty`(아직 담지 않음), `changed without being marked`(객체의 값이 상태와 다른데 표시가 없음 — `VerifyDirty`와 같은 판정), `refers to an object that is not replicated`(등록하지 않은 객체를 가리킴). 끝낸 객체의 마지막 상태에는 뒤의 둘이 없다. 견줄 객체가 없다.
 - 연결 줄: 상태(6.6절), `sent`, `acked`, 회차, 결말을 모르는 레코드 수, `held`·`paused`·`large`·`message in flight`·`blocked`. 모두 확인했으면 `up to date`다. `None`이면 까닭(그룹, `OwnerOnly`, 끝난 객체)을 적는다. 연결을 주면 그 연결만 보이고, 그 연결에 보이는 필드의 앞에 `*`, 아직 확인받지 못한 필드의 앞에 `+`를 붙인다. 연결 번호는 `net.conns`의 번호다.
 - 끝났지만 아는 연결이 남은 객체도 번호로 볼 수 있다. 몇 연결이 남았는지 적는다.
-- 등록되지 않은 Actor면 까닭을 적는다: 복제 클래스가 아님, `replicated`가 꺼짐, 시작 전, 레벨에 배치됨(NW6e), 멈췄음(`StopReplication`), 등록에 실패함(오류 이름). 실패의 오류는 `NetWorldReplication`이 Actor마다 적어 두고 Actor가 끝날 때 버린다.
+- 등록되지 않은 Actor면 까닭을 적는다: 복제 클래스가 아님, `replicated`가 꺼짐, 시작 전, 멈췄음(`StopReplication`), 등록에 실패함(오류 이름). 실패의 오류는 `NetWorldReplication`이 Actor마다 적어 두고 Actor가 끝날 때 버린다.
 
 클라이언트:
 

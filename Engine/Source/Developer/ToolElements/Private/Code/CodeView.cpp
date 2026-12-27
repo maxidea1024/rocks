@@ -115,6 +115,23 @@ Result<void> CodeView::SetText(StringView text) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> CodeView::SetTextInPlace(StringView text) noexcept {
+    if (!labels_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    AbandonComposition();
+    if (auto set = document_.SetText(text); !set) {
+        return set;
+    }
+
+    // 스크롤 범위는 다음 배치가 새 글에 맞춘다.
+    goalX_.Reset();
+    SetSelectionTo(selection_, false);
+    followCaret_ = false;
+    return Result<void>::Success();
+}
+
 void CodeView::MarkSaved() noexcept {
     document_.MarkSaved();
 }

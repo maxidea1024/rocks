@@ -218,7 +218,7 @@ Result<void> CollectMorphTargets(const SkeletalMesh& mesh, NamePool& names,
     const usize first = out.Size();
     for (uint32 lod = 0; lod < mesh.sourceLods.Size() && lod < SkeletalMeshMaxLods; ++lod) {
         const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, lod);
-        if (!choice.hasInput) {
+        if (!choice.hasInput || !choice.keepsMorphTargets) {
             continue;
         }
 

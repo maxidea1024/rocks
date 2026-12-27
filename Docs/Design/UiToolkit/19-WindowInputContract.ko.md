@@ -28,7 +28,7 @@
   - (3) DWM 스냅 등 다른 프로세스의 `WM_NCHITTEST`가 아무 때나 온다.
 - **`platform::WindowRegionMap`.**
   - 항목은 (client 픽셀 사각형, `WindowRegion`)이고, 최대 `MaxWindowRegionRects`(64)개다. 앞 항목이 이긴다(앞 = 위).
-  - `popupOpen` 표지를 둔다. 열린 팝업(메뉴)이 있으면 backend가 크기 조절 가장자리를 끈다(UE `AnyMenusVisible`, SWindow.cpp 2011–2016행).
+  - `popupOpen` 마커를 둔다. 열린 팝업(메뉴)이 있으면 backend가 크기 조절 가장자리를 끈다(UE `AnyMenusVisible`, SWindow.cpp 2011–2016행).
 - **게시.** `Window::PublishRegionMap(const WindowRegionMap&)`가 backend 자기 표에 복사한다. 잠금으로 보호하므로 다른 스레드의 OS 콜백이 읽어도 된다.
 - **판정 순서**(backend는 표만 읽는다):
   1. Popup 항목
@@ -59,7 +59,8 @@
   - 해상도는 창 backend가 바꾼다(`ChangeDisplaySettingsExW`, `CDS_FULLSCREEN` — UE OpenGL `PlatformResizeGLContext`와 같다). UE D3D는 DXGI 독점 상태로 바꾸지만, 창이 하면 렌더러 backend가 무엇이든 같고 스왑 체인은 크기 변경만 처리한다. flip 스왑 체인이 모니터를 덮으면 OS가 합성을 건너뛰므로 독점 상태와 지연이 같다.
   - 크기는 모니터가 가진 해상도여야 한다(`SupportsFullscreenSize`). 아니면 `SetFullscreenSize`가 Unsupported이고 아무것도 바꾸지 않는다. UE는 목록의 첫 해상도로 바꾸지만, 고르지 않은 해상도가 되는 것을 숨기지 않는다. 주사율은 사용자가 OS 설정에 정한 값(레지스트리의 모드)이 그 크기에 있으면 그것, 없으면 가장 높은 값이다. 지금 값을 쓰면 다른 앱이 잠깐 낮춘 주사율을 물려받는다.
   - 해상도는 창이 앞에 있을 때만 바꾼다. 숨었거나 뒤에 있으면 크기만 검사해 두고, 창이 활성화될 때(`WM_ACTIVATE`) 바꾼다. 그때 실패하면 모니터의 지금 해상도로 덮은 채 둔다.
-  - 다른 앱으로 옮기면 해상도를 되돌리고 창을 내린다. 돌아오면 다시 바꾼다. 옮겼는지는 `WM_ACTIVATEAPP` 해제만으로 정하지 않는다. 해상도를 바꾸는 순간 OS가 활성을 잠깐 거두었다가 돌려주기도 해서, 신호를 바로 믿으면 해상도를 고를 때마다 앱이 최소화된다. 신호는 적어 두고 펌프 끝에서 앞에 있는 창으로 정한다(`DisplayFocus`): 이 앱이면 잊고, 아무도 앞에 없으면 기다린다. 해상도를 바꾼 지 3초 안에 다른 앱이 앞에 있으면 한 번만 다시 앞으로 나오고, 그래도 다른 앱이 앞이면 떠난 것이다. 앞 자리를 가져간 프로그램에 보이는 창이 하나도 없으면 사용자가 옮긴 것이 아니다. 창을 내리지 않고, 0.25초 넘게 붙들고 있으면 다시 앞으로 나온다. 세 번 거절당하면 더 나서지 않고 그대로 둔다. 보이는 창은 숨기거나 내리지 않았고, 완전히 투명하지 않으며, 가로세로 8화소 이상이 모니터에 걸친 창이다. 앞 자리를 가져간 프로그램의 이름과 창의 종류·크기는 로그에 남긴다. 창을 부수면 되돌리고, 프로세스가 죽으면 OS가 되돌린다(`CDS_FULLSCREEN`).
+  - 모니터가 이미 그 해상도와 주사율이면 OS에 바꾸라고 하지 않는다. 주사율을 정해 두지 않은 모니터(레지스트리에서 0으로 읽힌다)에서 사용자의 해상도를 고르면 지금 주사율을 그대로 쓴다(`IsDisplayReady`). 바꾼 것이 없으므로 다른 앱으로 옮겨도 되돌리거나 창을 내리지 않고 `WindowedFullscreen`처럼 뒤에 남는다. 다시 앞에 나오거나 다른 프로그램이 모니터를 바꾸면(`WM_DISPLAYCHANGE`) 모니터를 다시 본다. 보이지 않는 프로그램에게 앞 자리를 잃으면 이때도 되찾는다. RTX 3070 Ti에서 모니터와 같은 해상도로 `Fullscreen`을 저장해 두면 바꾸라는 호출 0.3초 뒤에 렌더 lane이 멈추고 전체 화면을 벗어날 때까지 풀리지 않았다(2026-12-27, Troubleshooting 6.10).
+  - 다른 앱으로 옮기면 해상도를 되돌리고 창을 내린다. 돌아오면 다시 바꾼다. 옮겼는지는 `WM_ACTIVATEAPP` 해제만으로 정하지 않는다. 해상도를 바꾸는 순간 OS가 활성을 잠깐 거두었다가 돌려주기도 해서, 신호를 바로 믿으면 해상도를 고를 때마다 앱이 최소화된다. 신호는 적어 두고 펌프 끝에서 앞에 있는 창으로 정한다(`DisplayFocus`): 이 앱이면 잊고, 아무도 앞에 없으면 기다린다. 탐색기가 앞 창을 바꾸는 동안 잠깐 앞에 두는 크기 0의 창(`ForegroundStaging`)도 아무도 없는 것으로 본다. 해상도를 바꾼 지 3초 안에 다른 앱이 앞에 있으면 한 번만 다시 앞으로 나오고, 그래도 다른 앱이 앞이면 떠난 것이다. 앞 자리를 가져간 프로그램에 보이는 창이 하나도 없으면 사용자가 옮긴 것이 아니다. 창을 내리지 않고, 0.25초 넘게 붙들고 있으면 다시 앞으로 나온다. 세 번 거절당하면 더 나서지 않고 그대로 둔다. 보이는 창은 숨기거나 내리지 않았고, 완전히 투명하지 않으며, 가로세로 8화소 이상이 모니터에 걸친 창이다. 앞 자리를 가져간 프로그램의 이름과 창의 종류·크기는 로그에 남긴다. 창을 부수면 되돌리고, 프로세스가 죽으면 OS가 되돌린다(`CDS_FULLSCREEN`).
   - 전체 화면 창은 모니터의 크기나 배율이 바뀌면(`WM_DISPLAYCHANGE`·`WM_DPICHANGED`) 새 크기로 다시 덮는다. 전체 화면을 나올 때 배율이 들어올 때와 다르면, 원래 배율이 돌아온 뒤 기억한 자리와 크기를 다시 준다.
   - 모니터는 `MonitorCount()`·`MonitorIndex()`로 알고 `MoveToMonitor(index)`로 옮긴다. 번호는 OS가 붙인 장치 번호의 순서다(UE `FDisplayMetrics::MonitorInfo`). 옮겨도 창 모드는 그대로이고, 전체 화면에서 돌아올 자리도 새 모니터의 가운데로 옮긴다. `Fullscreen`의 해상도를 새 모니터가 갖지 않으면 Unsupported이고 아무것도 바뀌지 않는다. UE는 게임 창을 모니터 번호로 옮기는 함수가 없어 게임이 좌표를 계산하지만, 배율과 해상도 되돌리기를 함께 다뤄야 하므로 창이 맡는다.
   - 모니터 목록과 모니터마다의 해상도는 처음 물을 때 읽어 두고 `WM_DISPLAYCHANGE`가 오면 버린다. OS는 표시 모드를 하나씩 알려 주므로, 해상도와 주사율이 많은 모니터에서는 물을 때마다 한 프레임보다 오래 걸릴 수 있다. 화면을 그리며 프레임마다 묻는 옵션창이 이것 때문에 느려졌다. 해상도를 바꾸는 코드는 기억한 값을 쓰지 않고 OS에 바로 묻는다.
@@ -69,7 +70,7 @@
 - API는 `Window::SetWindowMode(WindowMode)`·`GetWindowMode()`다. `ToggleFullscreen`·`IsFullscreen`은 지운다(하위호환 없음).
 - 최대화·복원은 창 모드가 아니라 OS 창 상태다(`IsMaximized`·`ToggleMaximize`).
 - **backend는 스스로 모드를 바꾸지 않는다.** UE `SWindowTitleBarArea`처럼 전체 화면에서 제목 줄은 Client를 돌려준다(SWindowTitleBarArea.cpp 253–274행). 두 번 누르기는 위젯이 받아 호스트 delegate로 `SetWindowMode(Windowed)`를 부른다.
-- 이를 위해 Win64 `WM_LBUTTONDBLCLK`에 두 번 누르기 표지를 싣는다(지금은 MouseDown과 구분되지 않는다).
+- 이를 위해 Win64 `WM_LBUTTONDBLCLK`에 두 번 누르기 마커를 싣는다(지금은 MouseDown과 구분되지 않는다).
 - `WindowRegion::FullscreenCaption`과 backend의 `WM_NCLBUTTONDBLCLK` 전환은 지운다.
 
 **펌프 수준 대기.**
@@ -120,15 +121,16 @@
 - **`platform::TextInputClient`와 창 API(PlatformWindow, 창별).**
   - `TextInputClient`는 플랫폼이 부르는 문맥의 부분이다: `AllowsInputMethod`·`GetSelection`·`SetSelection`·`SetText`·`GetTextBounds`·`BeginComposition`·`UpdateCompositionRange`·`EndComposition`.
   - `Window::ActivateTextInput(client)`·`DeactivateTextInput(client)`·`CancelTextComposition(client)`·`NotifyTextInputLayoutChanged(client)`·`ProcessTextInput(기록)`. 모두 창 소유 스레드(게임 lane)에서 부른다. `thread_local` 대상 창은 없앤다.
-  - 기록은 일련번호로 든다. Activate·Deactivate·CancelComposition은 남은 기록을 지우고, 번호는 다시 쓰지 않는다. 그래서 큐에 남은 옛 표지가 새 문맥의 기록을 처리하는 일이 없다(UE id·세대 대신 — CoreObjectInputDetailedPlan TextSessionId·늦은 commit 거부와 같은 효과다).
-  - `ProcessTextInput(n)`은 번호 n 이하의 남은 기록을 순서대로 처리한다. 입력 큐가 넘쳐 표지 하나를 잃어도 다음 표지가 앞 기록까지 처리한다. 표지가 끝내 오지 않으면 Deactivate가 남은 기록을 먼저 처리한다.
+  - 기록은 일련번호로 든다. Activate·Deactivate·CancelComposition은 남은 기록을 지우고, 번호는 다시 쓰지 않는다. 그래서 큐에 남은 옛 마커가 새 문맥의 기록을 처리하는 일이 없다(UE id·세대 대신 — CoreObjectInputDetailedPlan TextSessionId·늦은 commit 거부와 같은 효과다).
+  - `ProcessTextInput(n)`은 번호 n 이하의 남은 기록을 순서대로 처리한다. 입력 큐가 넘쳐 마커 하나를 잃어도 다음 마커가 앞 기록까지 처리한다. 마커가 끝내 오지 않으면 Deactivate가 남은 기록을 먼저 처리한다.
+  - `Application::ProcessTextInput`은 처리하는 동안 초점 요소를 쥔다. 확정 알림의 처리기가 편집 칸을 트리에서 떼고 마지막 참조를 놓아도, 알림이 끝난 뒤에 지워진다.
   - Deactivate는 OS 조합을 완료시키고(IMM `CPS_COMPLETE` — 초점을 옮기면 만들던 글자가 들어가는 Windows 관례), 그 확정을 처리한 뒤, 그래도 조합 중이면 미리보기를 그대로 확정한다.
   - 기록을 문맥에 적용하는 규칙(조합 범위 추적, 시작 때 선택 영역을 조합으로 바꿈)은 플랫폼 공용 `TextInputSession`(Private/Common)이 맡는다. OS 호출이 없어 EngineTests로 시험한다.
   - 비밀번호·읽기 전용 입력란은 IME를 끈다(`ImmAssociateContext(nullptr)` — UE와 같다). 이때 확정 문자는 `WM_CHAR` → `Text`로 온다.
 - **Win64 1차는 IMM이다. 순서 보장이 핵심이다.**
   - 활성 context가 있을 때:
     - `WM_IME_*`를 받으면 문자열(확정·조합)과 커서를 메시지 시점에 읽어 창 기록 버퍼에 기록한다. 처리 시점에 읽으면 한 펌프 안의 연속 확정 두 개 중 앞의 것을 `GCS_RESULTSTR`이 덮어 잃는다.
-    - 그 창 입력 큐에 `TextInputMethod` 표지 이벤트(기록 번호, trivially copyable)를 넣는다.
+    - 그 창 입력 큐에 `TextInputMethod` 마커 이벤트(기록 번호, trivially copyable)를 넣는다.
     - `InputAdapter`가 그 위치에서 `TextInputService::Process(기록)`을 불러 키·문자 이벤트와 순서를 지킨다. 예: [확정 "한", KeyDown(Left)]에서 확정이 먼저 들어간다. UE는 `WM_CHAR`·키·IME를 한 미룬 큐에 순서대로 넣는다(WindowsApplication.cpp 2310–2330행).
     - `WM_IME_COMPOSITION`을 `DefWindowProc`에 넘기지 않거나 `WM_IME_CHAR`를 삼킨다(UE WindowsTextInputMethodSystem.cpp 1157–1161행). 그래야 확정 문자열이 `WM_CHAR`로 두 번 오지 않는다.
   - 활성 context가 없으면 `DefWindowProc` → `WM_IME_CHAR` → `WM_CHAR`로 `Text` 이벤트가 온다. 게임 문자 입력·`InputState`가 IME 글자를 계속 받는다.
@@ -137,7 +139,7 @@
   - **읽기 실패.** 조합 메시지를 삼킨 뒤 문자열을 읽지 못하면 넘침과 같이 처리한다(조합 취소·경고 로그). DefWindowProc로 넘기면 `WM_IME_CHAR` 삼키기와 엇갈려 글자가 사라지기 때문이다.
   - **SETCONTEXT 다시 받기.** `ISC_SHOWUICOMPOSITIONWINDOW`는 `WM_IME_SETCONTEXT` 때 정해진다. 문맥 수락이 바뀌면(Activate·Deactivate·IME 허용 변경) 창에 초점이 있을 때 `WM_IME_SETCONTEXT`를 다시 보내 기본 조합 창 표시를 맞춘다. UE는 문맥이 없으면 IME를 떼서 이 문제가 없지만, Rocks는 문맥이 없을 때도 게임 문자 입력에 IME를 쓴다.
   - **늦은 확정 배출.** `CPS_COMPLETE` 뒤에도 조합 문자열이 남아 있으면(TSF·CUAS 계열이 확정을 늦게 보냄) 미리보기를 그대로 확정하고 배출 상태로 둔다. 배출 중에는 조합 메시지와 `WM_IME_CHAR`를 삼킨다. `WM_IME_ENDCOMPOSITION` 또는 다음 `WM_IME_STARTCOMPOSITION`이 배출을 끝낸다. 늦은 확정이 새 초점이나 게임에 한 번 더 들어가지 않게 하려는 것이다.
-  - **표지 잃음.** 창 대기 큐가 차서 표지를 넣지 못하면 가장 큰 번호를 기억했다가 다음 `TakeEvents`에서 넘겨받는 큐 끝에 넣는다. 입력 adapter는 넘친 배치를 버릴 때도 그 배치의 가장 큰 표지 번호로 `ProcessTextInput`을 부른다. 마지막 확정이 다음 IME 메시지까지 안 보이는 일이 없게 한다.
+  - **마커 잃음.** 창 대기 큐가 차서 마커를 넣지 못하면 가장 나중 번호를 기억했다가 다음 `TakeEvents`에서 넘겨받는 큐 끝에 넣는다. 넘겨받는 큐가 차면 `InputQueue::DrainTo`가 넣지 못한 마커 가운데 가장 나중 번호 하나를 창 대기 큐에 남겨 다음에 넘긴다. 뒤늦게 넣은 마커는 번호가 더 앞일 수 있으므로, 넘친 배치를 버리는 입력 adapter는 마지막 마커가 아니라 가장 나중 번호(`input::NewestTextInputRecord`)로 `ProcessTextInput`을 부른다. Mac 창도 버퍼나 큐가 차면 마커 번호를 기억했다가 넣는다(이 수정은 아직 Mac에서 빌드하지 않았다). 마지막 확정이 다음 IME 메시지까지 안 보이는 일이 없게 한다.
   - 조합 창(`CFS_POINT`)은 caret 아래, 후보 창(`CFS_EXCLUDE`)은 caret 사각형을 피해 둔다(UE 413–432행).
   - 후보창 위치는 context의 `GetTextBounds`로 당겨 오고(pull), `CFS_EXCLUDE`로 줄을 가리지 않게 한다(UE).
 - **기록 버퍼.** 기록 형식은 (일련번호, 종류 조합·확정·끝, 문자열 offset·길이, 커서)이고, 문자열은 UTF-16 그대로다.
@@ -147,7 +149,7 @@
   - 처음 안의 "게임 lane이 필요하면 키운다"는 버렸다. 고정 용량에서 넘침 규칙이 정해져 있고, 키우는 시점을 펌프 앞에 따로 둘 이유가 없다.
 - **TSF.** 같은 인터페이스 위의 UW4f3b다(세부 22.13절). TSF의 동기 질의는 창의 거울 문서로 답하고 수정은 기록으로 넘긴다(Mac과 같은 원칙). 그래서 펌프·대기 중 여부와 상관없이 UI를 고치지 않는다(원안의 "lane 대기 펌프면 `TS_E_SYNCHRONOUS`" 규칙은 버렸다).
 - **입력 이벤트에서 조합 문자열이 빠진다.**
-  - `TextComposition`·`TextCompositionCommit` 이벤트와 `InputEvent::composition`을 지우고, `Text`(code point 하나)와 `TextInputMethod` 표지만 남긴다. UE도 IME 문자열은 이벤트가 아니라 context로 간다.
+  - `TextComposition`·`TextCompositionCommit` 이벤트와 `InputEvent::composition`을 지우고, `Text`(code point 하나)와 `TextInputMethod` 마커만 남긴다. UE도 IME 문자열은 이벤트가 아니라 context로 간다.
   - `InputEvent`는 trivially copyable이 된다(`static_assert`).
   - 이벤트 문자열을 프레임 버퍼 offset으로 바꾸는 항목은 필요 없어진다(9.1절 UW7 행 정정).
 - **Android·Mac.**
@@ -207,10 +209,10 @@
 
 | 단계 | 범위 | 완료 판정 |
 |---|---|---|
-| UW7e | 스레드 계약(문서, Release 밖 단언)<br>창 모드(`SetWindowMode`·`GetWindowMode`, 두 번 누르기 표지, 제목 줄 위젯의 전체 화면 해제, `ToggleFullscreen`·`FullscreenCaption`·backend 전환 제거)<br>펌프 수준 대기(`PumpMessages`·`TakeEvents`·`WaitForMessages`·`WakeMessageWait`, `Application::SecondsUntilNextTimer`, 창 단위 `WaitForEvents` 제거 — 50 ms 결함 수정)<br>UiDemo 루프 이관 | PlatformWindow 시험: 다른 창의 미룬 이벤트가 있으면 대기가 바로 돌아온다, `WakeMessageWait`·보낸 메시지로 대기가 풀린다, 모드 왕복(실제 모드)<br>UiFramework 시험: 타이머 마감<br>self-test |
+| UW7e | 스레드 계약(문서, Release 밖 단언)<br>창 모드(`SetWindowMode`·`GetWindowMode`, 두 번 누르기 마커, 제목 줄 위젯의 전체 화면 해제, `ToggleFullscreen`·`FullscreenCaption`·backend 전환 제거)<br>펌프 수준 대기(`PumpMessages`·`TakeEvents`·`WaitForMessages`·`WakeMessageWait`, `Application::SecondsUntilNextTimer`, 창 단위 `WaitForEvents` 제거 — 50 ms 결함 수정)<br>UiDemo 루프 이관 | PlatformWindow 시험: 다른 창의 미룬 이벤트가 있으면 대기가 바로 돌아온다, `WakeMessageWait`·보낸 메시지로 대기가 풀린다, 모드 왕복(실제 모드)<br>UiFramework 시험: 타이머 마감<br>self-test |
 | UW7f | 영역 지도 게시(`WindowRegionMap`·`PublishRegionMap`·`BuildWindowRegionMap`, hit grid 항목 순회, `popupOpen`)<br>`RegionHitTest` delegate 제거 | 지도와 `QueryWindowRegion`의 점 격자 동치(메뉴 열림·최대화·툴팁·넘침·Reset 뒤)<br>판정 순서(가장자리가 Caption보다 먼저 — 기존 CustomFrameHitZones 이관)<br>Win64 판정 시험 |
 | UW7g | DPI(프로세스 PMv2, `DpiScale`·`ConsumeDpiChange`, `AdjustWindowRectExForDpi`·숨긴 생성, `WM_DPICHANGED` 배율 먼저, 호스트 루트 변환 배율, 글꼴·SVG 배율, snapshot·self-test 배율 1) | 가짜 배율 2에서 배치·hit·영역 지도·작업 영역 시험<br>`WM_DPICHANGED`를 숨긴 창에 보내 배율이 먼저 바뀌는지<br>실제 모니터는 사람 확인 |
-| UW7h | 텍스트 입력 문맥(UiCore `TextInputContext`·`TextInputService`, PlatformWindow `TextInputClient`·창 API·`TextInputSession`, Win64 IMM 기록·표지 이벤트·`WM_IME_CHAR` 삼키기, 후보창 `CFS_EXCLUDE`)<br>`EditableTextElement`가 context 구현(미리보기 층, 확정 1회)<br>조합 이벤트·`InputEvent::composition`·`ui::Platform` 조합 함수·`InlineComposition.h` 제거<br>이관 대상: InputEvent.h, InputState.cpp, Application.cpp, InputAdapter.cpp, EditableTextElement.cpp, EditableTextWidgetTests.cpp(가짜 system), GameHud.cpp, Win64·Android·Unsupported 구현 | context 시험: UTF-16 위치 변환·조합 범위·선택·확정 1회<br>IMM 기록 시험: 확정 + Left 순서, 연속 확정 두 개, context 해제 뒤 기록 버림, 넘침<br>`InputEvent` trivially copyable<br>한국어 IME 사람 확인 |
+| UW7h | 텍스트 입력 문맥(UiCore `TextInputContext`·`TextInputService`, PlatformWindow `TextInputClient`·창 API·`TextInputSession`, Win64 IMM 기록·마커 이벤트·`WM_IME_CHAR` 삼키기, 후보창 `CFS_EXCLUDE`)<br>`EditableTextElement`가 context 구현(미리보기 층, 확정 1회)<br>조합 이벤트·`InputEvent::composition`·`ui::Platform` 조합 함수·`InlineComposition.h` 제거<br>이관 대상: InputEvent.h, InputState.cpp, Application.cpp, InputAdapter.cpp, EditableTextElement.cpp, EditableTextWidgetTests.cpp(가짜 system), GameHud.cpp, Win64·Android·Unsupported 구현 | context 시험: UTF-16 위치 변환·조합 범위·선택·확정 1회<br>IMM 기록 시험: 확정 + Left 순서, 연속 확정 두 개, context 해제 뒤 기록 버림, 넘침<br>`InputEvent` trivially copyable<br>한국어 IME 사람 확인 |
 
 **Android·Mac 대조(완료 판정의 "구현 가능성").**
 

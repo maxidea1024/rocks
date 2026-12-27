@@ -219,6 +219,8 @@ const BodyMaterial* SkeletalMeshComponent::BodyOverrideMaterial(usize body) cons
 }
 
 void SkeletalMeshComponent::OnPhysicsAssetChanged() noexcept {
+    // 필요 본에 body의 본이 들어간다(UE SetPhysicsAsset의 bRequiredBonesUpToDate = false).
+    clipRequiredLod_ = NoClipRequiredLod;
     SyncBodyOverrides();
 }
 

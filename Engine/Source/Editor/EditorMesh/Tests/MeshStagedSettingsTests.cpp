@@ -40,7 +40,9 @@ bool Picks(Span<const MeshSettingChoice> choices, double value, StringView text)
 
 // 모든 행이 필드에 이어지고, 쓴 값을 그대로 읽으며, 그 묶음의 값만 바꾼다.
 TEST(MeshStagedSettings_RowsMatchFields) {
-    for (const MeshSettingGroup group : {MeshSettingGroup::Reduction, MeshSettingGroup::Polyte}) {
+    constexpr MeshSettingGroup Groups[] = {
+        MeshSettingGroup::Reduction, MeshSettingGroup::SkeletalReduction, MeshSettingGroup::Polyte};
+    for (const MeshSettingGroup group : Groups) {
         for (const MeshSettingRow& row : MeshSettingRows(group)) {
             CHECK(editor::FindMeshSettingField(group, row) != nullptr);
             CHECK((row.kind == MeshSettingRow::Kind::Choice) == (row.choices != nullptr));
@@ -50,10 +52,9 @@ TEST(MeshStagedSettings_RowsMatchFields) {
             row.set(values, next);
             CHECK(row.get(values) == next);
             CHECK(!editor::AreMeshSettingsEqual(group, values, before));
-            const MeshSettingGroup other = group == MeshSettingGroup::Reduction
-                                               ? MeshSettingGroup::Polyte
-                                               : MeshSettingGroup::Reduction;
-            CHECK(editor::AreMeshSettingsEqual(other, values, before));
+            for (const MeshSettingGroup other : Groups) {
+                CHECK(editor::AreMeshSettingsEqual(other, values, before) == (other != group));
+            }
         }
     }
 }
@@ -91,6 +92,53 @@ TEST(MeshStagedSettings_ShownRows) {
     CHECK(!shown(MeshSettingGroup::Polyte, "fallbackPercentTriangles"));
 }
 
+// 스킨 메시 축소의 행은 종료 기준마다 UE와 같은 수만 보인다(19.5절 2).
+TEST(MeshStagedSettings_SkeletalShownRows) {
+    using Termination = SkeletalMeshReductionTermination;
+
+    struct Case {
+        Termination criterion;
+        // 보이는 수의 행이다(차례대로, 없는 자리는 빈 글).
+        StringView rows[2];
+    };
+
+    constexpr Case Cases[] = {
+        {Termination::Triangles, {"percentTriangles", "maxTrianglesFromPercent"}},
+        {Termination::Vertices, {"percentVertices", "maxVerticesFromPercent"}},
+        {Termination::TrianglesOrVertices, {"percentTriangles", "percentVertices"}},
+        {Termination::AbsoluteTriangles, {"maxTriangles", ""}},
+        {Termination::AbsoluteVertices, {"maxVertices", ""}},
+        {Termination::AbsoluteTrianglesOrVertices, {"maxTriangles", "maxVertices"}},
+    };
+    constexpr StringView Always[] = {"terminationCriterion",       "remapMorphTargets",
+                                     "maxBonesPerVertex",          "enforceBoneBoundaries",
+                                     "mergeCoincidentVertexBones", "lockEdges",
+                                     "lockColorBoundaries",        "baseLod"};
+    for (const Case& one : Cases) {
+        MeshSettingValues values;
+        values.skeletalReduction.terminationCriterion = one.criterion;
+        usize numbers = 0;
+        for (const MeshSettingRow& row : MeshSettingRows(MeshSettingGroup::SkeletalReduction)) {
+            bool always = false;
+            for (const StringView field : Always) {
+                always = always || field == row.field;
+            }
+
+            if (!editor::IsMeshSettingShown(row, values)) {
+                CHECK(!always);
+                continue;
+            }
+
+            if (!always) {
+                REQUIRE(numbers < 2u);
+                CHECK(row.field == one.rows[numbers++]);
+            }
+        }
+
+        CHECK(numbers == (one.rows[1].IsEmpty() ? 1u : 2u));
+    }
+}
+
 // 비율은 100을 곱해 보이고, float의 오차가 칸에 나타나지 않는다.
 TEST(MeshStagedSettings_Percent) {
     const MeshSettingRow* row = FindRow(MeshSettingGroup::Reduction, "percentTriangles");
@@ -100,6 +148,13 @@ TEST(MeshStagedSettings_Percent) {
     editor::StoreMeshSetting(*row, values, 30.0);
     CHECK(values.reduction.percentTriangles == 0.3f);
     CHECK(editor::ShownMeshSetting(*row, values) == 30.0);
+
+    // 스킨 메시의 비율은 저장 값 그대로다.
+    row = FindRow(MeshSettingGroup::SkeletalReduction, "percentTriangles");
+    REQUIRE(row != nullptr);
+    CHECK(editor::ShownMeshSetting(*row, values) == 0.5);
+    editor::StoreMeshSetting(*row, values, 0.25);
+    CHECK(values.skeletalReduction.percentTriangles == 0.25f);
 }
 
 // 콤보 항목의 글과 값이다. 목록에 없는 값은 가장 가까운 항목이고, Auto와 Full은 같은 값일 때만이다.

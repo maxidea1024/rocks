@@ -11,6 +11,7 @@
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellTryoutHost.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 
 namespace rocks::editor {
@@ -65,6 +66,29 @@ void TryoutAudio::SetForeground(bool foreground) noexcept {
     }
 }
 
+Result<void> TryoutAudio::SetVolume(float volume, bool muted) noexcept {
+    // NaN도 거부한다.
+    if (!(volume >= 0.0f && volume <= 1.0f)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ShellTryoutHost* host = extensions_ != nullptr ? extensions_->Tryout() : nullptr;
+    if (audio_ == nullptr || host == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    AudioEngineSubsystem* audio = audio_;
+    const float applied = muted ? 0.0f : volume;
+    auto ran = host->RunInSession(Delegate<void(Engine&)>::CreateLambda(
+        [audio, applied](Engine&) noexcept { (void)audio->SetTransientMasterVolume(applied); }));
+    if (ran) {
+        volume_ = volume;
+        muted_ = muted;
+    }
+
+    return ran;
+}
+
 void TryoutAudio::OnStarted(Engine& engine) noexcept {
     audio_ = engine.GetSubsystem<AudioEngineSubsystem>();
     if (audio_ == nullptr) {
@@ -76,7 +100,9 @@ void TryoutAudio::OnStarted(Engine& engine) noexcept {
     ++sessionSerial_;
 
     audio_->SetApplicationForeground(foreground_);
-    if (!GameSoundEnabled(*extensions_)) {
+    volume_ = 1.0f;
+    muted_ = !GameSoundEnabled(*extensions_);
+    if (muted_) {
         // 0은 늘 받는 값이다.
         (void)audio_->SetTransientMasterVolume(0.0f);
         Log::Info(LogEditorAudio, "Tryout runs without game sound (Enable Game Sound is off)");

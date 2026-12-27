@@ -838,6 +838,19 @@ void World::RunEditorTickableSubsystems() noexcept {
     }
 }
 
+bool World::SubsystemsWantEditorFrame() const noexcept {
+    const bool paused = IsFramePaused();
+    for (const WorldSubsystem* subsystem : tickables_) {
+        // 돌지 않을 것의 요청을 세면 편집기가 쉬지 못한다.
+        if (subsystem->TickInEditor() && (!paused || subsystem->TickWhenPaused()) &&
+            subsystem->WantsEditorFrame()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void World::TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept {
     // pause 중에는 TickWhenPaused인 것만 unscaled delta로(TickScheduler pause 정책과 같다).
     if (frame.paused && !subsystem.TickWhenPaused()) {

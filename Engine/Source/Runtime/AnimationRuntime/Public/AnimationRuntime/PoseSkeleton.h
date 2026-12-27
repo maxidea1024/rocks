@@ -100,9 +100,9 @@ public:
         return referenceComponent_.View();
     }
 
-    // 스켈레톤 기준 local(본 수 길이)이다: 스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 나머지
-    // 메시 본·가상 본은 메시 기준 local이다. additive 클립 평가의 기준이다(7.6.3절 — UE 쿠킹은
-    // 스켈레톤 bone container에서 additive를 bake한다).
+    // 스켈레톤 기준 local(본 수 길이)이다: 스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose,
+    // 스켈레톤에 없는 메시 본은 메시 기준 local이다. 가상 본은 이 값들로 다시 계산한다. additive
+    // 클립 평가의 기준이다(7.6.3절 — UE 쿠킹은 스켈레톤 bone container에서 additive를 bake한다).
     Span<const Transform3f> SkeletonReferenceLocal() const noexcept {
         return skeletonReferenceLocal_.View();
     }
@@ -156,6 +156,9 @@ private:
     static Result<void> Build(const BoneHierarchy& meshBones, Span<const BoneSocket> meshSockets,
                               const Skeleton& skeleton, PoseSkeleton& out,
                               PoseSkeletonReport& report, SkeletonDiagnostic* failure) noexcept;
+
+    // 가상 본의 skeletonReferenceLocal_을 스켈레톤 기준 자세의 원본→대상으로 바꾼다.
+    Result<void> PlaceVirtualBonesOnSkeleton() noexcept;
 
     Array<Name> names_;
     Array<int32> parents_;

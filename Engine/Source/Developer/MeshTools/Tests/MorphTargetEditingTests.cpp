@@ -100,20 +100,32 @@ TEST(MorphTargetEditing_MergesLods) {
     CHECK(rig.targets.Size() == 6u && rig.Is(3, "Smile", 0b011u));
 }
 
-// 줄인 LOD는 쿠킹처럼 baked에서 읽고, baked가 없으면 원본에서 읽는다. 원본이 없는 LOD는 건너뛴다.
+// 줄인 LOD는 쿠킹처럼 baked에서 읽는다. baked가 없으면 줄일 기준의 것이고, morph를 옮기는 설정일
+// 때만 있다. 만들 수 없는 LOD는 건너뛴다.
 TEST(MorphTargetEditing_ReadsWhatTheCookReads) {
     MorphRig rig;
     REQUIRE(rig.AddLod() && rig.AddLod(true));
     SkeletalMeshSourceLod& reduced = rig.mesh.sourceLods[1];
-    REQUIRE(rig.Add(reduced.source, MeshElement::Vertex, "Morph-Raw") &&
+    REQUIRE(rig.Add(rig.mesh.sourceLods[0].source, MeshElement::Vertex, "Morph-Base") &&
+            rig.Add(reduced.source, MeshElement::Vertex, "Morph-Raw") &&
             rig.Add(reduced.bakedSource, MeshElement::Vertex, "Morph-Baked"));
     REQUIRE(rig.Collect() && rig.targets.Size() == 1u);
-    CHECK(rig.Is(0, "Raw", 0b10u));
-    reduced.hasBakedSource = true;
+    CHECK(rig.Is(0, "Base", 0b01u));
+    reduced.reduction.remapMorphTargets = true;
     REQUIRE(rig.Collect() && rig.targets.Size() == 1u);
-    CHECK(rig.Is(0, "Baked", 0b10u));
+    CHECK(rig.Is(0, "Base", 0b11u));
+    // 제 원본을 줄인다.
+    reduced.reduction.baseLod = 1;
+    REQUIRE(rig.Collect() && rig.targets.Size() == 2u);
+    CHECK(rig.Is(0, "Base", 0b01u) && rig.Is(1, "Raw", 0b10u));
+    // baked는 축소 설정과 상관없이 자기 morph를 갖는다.
+    reduced.hasBakedSource = true;
+    reduced.reduction.remapMorphTargets = false;
+    REQUIRE(rig.Collect() && rig.targets.Size() == 2u);
+    CHECK(rig.Is(0, "Base", 0b01u) && rig.Is(1, "Baked", 0b10u));
     reduced.hasBakedSource = false;
     reduced.hasSource = false;
+    rig.mesh.sourceLods[0].hasSource = false;
     REQUIRE(rig.Collect());
     CHECK(rig.targets.IsEmpty());
 }

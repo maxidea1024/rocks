@@ -64,12 +64,18 @@ public static partial class PolicyChecks
         // 시험이 handshake·상태 wire·World 복제를 세션 없이 직접 돌린다(GameNetworking — EngineModular 링크).
         "Engine/Source/Runtime/NetReplication/Private/NetClientReferences.h",
         "Engine/Source/Runtime/NetReplication/Private/NetCompareReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetLevelWire.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetOriginWire.h",
         "Engine/Source/Runtime/NetReplication/Private/NetPartialReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetPlacedNames.h",
         "Engine/Source/Runtime/NetReplication/Private/NetStateWire.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTokenTable.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeClient.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeServer.h",
+        "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
+        "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
+        "Engine/Source/Runtime/NetGame/Private/NetRosterText.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
@@ -98,6 +104,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
         // 시험이 해상도를 바꾼 창의 떠남 판정을 모니터 없이 직접 부른다(UiToolkit 19.2절).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/DisplayFocus.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/DisplayMode.h",
         // 시험이 요소 색인, 질의 비용, 비동기 질의 문맥을 직접 돌린다(Navigation 3.6·4.10·6.5절 — EngineModular 링크).
         "Engine/Source/Runtime/Navigation/Private/NavElementIndex.h",
         "Engine/Source/Runtime/Navigation/Private/NavFilterCosts.h",
@@ -208,6 +215,8 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemCompileKeyBytes.h",
         // 시험이 너겟 위 컴파일 캐시를 쿠킹 처리기 없이 직접 만든다(Plume PU5h3b2 — 8.22.12절).
         "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
+        // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
+        "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

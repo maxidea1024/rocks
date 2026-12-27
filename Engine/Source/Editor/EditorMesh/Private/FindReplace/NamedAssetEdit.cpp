@@ -1,7 +1,6 @@
 #include "NamedAssetEdit.h"
 
 #include "../EditorMeshLog.h"
-#include "../ObjectValue.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -12,6 +11,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialScalarParameterNames.h>

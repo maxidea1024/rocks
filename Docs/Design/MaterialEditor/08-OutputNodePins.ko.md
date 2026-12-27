@@ -31,7 +31,7 @@
 - **MEP6 툴팁.** 결과 노드 핀 위에 머물면 `MaterialOutputPinInfo::tooltip`이 뜬다. `CustomData0`·`CustomData1`은 그때의 표시 이름이다.
 - **MEP7 다시 보는 때.** 머티리얼 설정이 바뀔 때(undo·redo 포함)와 그래프가 바뀔 때마다 상태를 다시 계산한다. 상태는 보이는 핀, 쓰이는 핀, 이름이다. 지난 상태와 같으면 노드를 다시 채우지 않는다.
 - **MEP8 shading model.** `MaterialShadingModelsForDomain`에 `MaterialGraphShadingModels`(문서 안의 Shading Model 노드)를 넘긴다.
-  - 남은 것: UE는 함수 호출이 부르는 함수 안의 Shading Model 노드도 센다. 우리는 아직 세지 않는다. 설정이 From Material Expression이고 노드가 함수 안에만 있을 때, 쓰이는 핀이 흐리게 보일 수 있다. 함수 편집기(ME9) 때 넣는다.
+  - 부르는 함수 안의 Shading Model 노드도 센다. 레이어와 혼합 함수, 함수가 다시 부르는 함수까지다(UE `GetAllExpressionsInMaterialAndFunctionsOfType`). 함수가 바뀌면 다시 센다(`MaterialCalledShadingModels`).
   - 접은 그래프: 접은 그래프를 여는 편집기는 아직 없다. UE는 그 안의 속성 묶기·풀기 노드 핀을 숨기지 않으므로(`MaterialInputs`가 비었다) 그때 맞춘다.
 - **MEP9 읽지 못할 때.** 머티리얼이나 Shading Model 노드 속성을 읽지 못하면 모든 핀을 보통 모양으로 보이고 Warning을 한 번 남긴다. 숨기면 연결을 볼 수 없기 때문이다.
 - **MEP10 다른 노드의 핀 이름.** UE 이름을 그대로 보인다(`UMaterialGraphNode::GetShortenPinName`·`CreateOutputPins`).

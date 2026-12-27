@@ -14,7 +14,7 @@
 #include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiCore/Element.h>
 
-// 창을 닫기 전에 적용하지 않은 빌드 설정을 묻는다(Docs/Design/MeshEditor 9.7절 — UE
+// 창을 닫기 전에 적용하지 않은 LOD 설정을 묻는다(Docs/Design/MeshEditor 9.7절 — UE
 // FStaticMeshEditor::OnRequestClose). 언제 묻고 답에 따라 무엇을 닫는지는 셸이 정한다(RocksStrata
 // 33.15절).
 namespace rocks::editor {

@@ -6,6 +6,7 @@
 
 namespace rocks {
 
+class PlumePortDeferredCalls;
 class PlumeSystemInstance;
 struct PlumeBounds;
 struct PlumeCompiledSystemData;
@@ -19,6 +20,9 @@ struct PlumeCompiledSystemData;
 // - emitterFixedBounds: 이 인스턴스의 이미터 실행 고정 경계 칸(이미터 slot 차례 —
 //   Docs/Design/Plume/09-DataPorts/09.12-Pu8fDataPorts.ko.md 9.12.4절). 포트가 바꿀 수 있는
 //   인스턴스 상태는 이 칸뿐이고, 쓰기는 시스템 스크립트 VM 함수(flag RequiresSerial)에서만 한다.
+// - deferred: 무리 tick 밖으로 미룰 호출의 보관함(Docs/Design/Plume/09-DataPorts/
+//   09.15-Pu8f4ExportPort.ko.md 9.15.5절). 뒤 tick(TickInstancePostSimulate)에서만 채우고 다른
+//   호출에서는 null이다. 호출 동안만 유효하다(쥐지 않는다).
 // 경고 글의 시스템 이름은 instance->SystemName()으로 쓸 때마다 읽는다(인스턴스가 다른 묶음으로
 // 옮겨 갈 수 있다).
 //
@@ -33,6 +37,7 @@ struct PlumePortInstanceContext {
     const PlumeCompiledSystemData* compiled = nullptr;
     uint32 source = 0;
     Span<PlumeBounds> emitterFixedBounds;
+    PlumePortDeferredCalls* deferred = nullptr;
 };
 
 } // namespace rocks

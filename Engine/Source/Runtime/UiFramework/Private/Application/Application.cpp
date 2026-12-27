@@ -521,6 +521,10 @@ Result<void> Application::SetCursorService(SharedPtr<CursorService> service) noe
     return Result<void>::Success();
 }
 
+SharedPtr<CursorService> Application::GetCursorService() const noexcept {
+    return host_ ? host_->Cursor() : SharedPtr<CursorService>{};
+}
+
 Result<void> Application::SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept {
     UiHostServices* host = EnsureHostServices();
     if (!host) {
@@ -648,8 +652,19 @@ bool Application::ProcessTextInput(uint32 record) noexcept {
     ReleaseInactiveTargets();
     // 처리 중 서비스가 바뀌어도 이 호출 동안 살아 있게 쥔다.
     const SharedPtr<TextInputService> service = host_->TextInput();
-    service->Process(record);
+    ProcessTextInputHoldingFocus(*service, record, 0);
     return true;
+}
+
+void Application::ProcessTextInputHoldingFocus(TextInputService& service, uint32 record,
+                                               usize index) noexcept {
+    if (index < focus_.Size()) {
+        const SharedPtr<Element> held = focus_[index].target.Lock();
+        ProcessTextInputHoldingFocus(service, record, index + 1);
+        return;
+    }
+
+    service.Process(record);
 }
 
 void Application::ApplyHostServices() noexcept {
@@ -2789,12 +2804,14 @@ void Application::DrainDeferredReleases() noexcept {
     }
 }
 
-void Application::ReleasePointerCaptures(const Element& target) noexcept {
+void Application::ReleasePointerCaptures(const Element& target,
+                                         Optional<PointerSource> source) noexcept {
     // 푸는 동안 capture 목록이 바뀌므로 하나씩 찾아 푼다.
     for (;;) {
         bool found = false;
         for (usize i = 0; i < captures_.Size(); ++i) {
-            if (captures_[i].target.Lock().Get() == &target) {
+            if (captures_[i].target.Lock().Get() == &target &&
+                (!source || captures_[i].source == source.Value())) {
                 const Capture& capture = captures_[i];
                 ReleaseCapture(capture.source, capture.userId, capture.pointerId);
                 found = true;
@@ -2806,6 +2823,42 @@ void Application::ReleasePointerCaptures(const Element& target) noexcept {
             return;
         }
     }
+}
+
+Result<void> Application::CapturePointer(Element& target, Vec2 at, bool lockCursor,
+                                         uint32 userId) noexcept {
+    if (cancelling_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const SharedPtr<Element> owned =
+        root_.Get() == &target
+            ? root_
+            : (target.Parent() ? target.Parent()->FindChild(&target) : SharedPtr<Element>{});
+    if (!owned || !root_ || !target.IsWithin(*root_)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!IsFocusablePath(&target)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 응답이 잡은 것과 같은 꼴이다. 누른 단추는 모르므로 왼쪽으로 둔다.
+    PointerEvent event{PointerEventType::Move, at};
+    event.userId = userId;
+    if (auto stored = SetCapture(event, owned, false); !stored) {
+        return stored;
+    }
+
+    // 잡은 순간 밖의 요소가 hover를 잃는다. 잠그면 hover가 멈추므로 잠그기 전에 줄인다.
+    auto narrowed =
+        IsDragging(userId) ? Result<void>::Success() : NarrowHoverToCaptor(event, *owned, root_);
+    // hover 알림이 capture를 풀었으면 잠글 것이 없다(LockCaptureCursor가 그냥 돌아온다).
+    if (lockCursor) {
+        LockCaptureCursor(event, owned);
+    }
+
+    return narrowed;
 }
 
 void Application::ReleaseCapture(PointerSource source, uint32 userId, uint32 pointerId) noexcept {

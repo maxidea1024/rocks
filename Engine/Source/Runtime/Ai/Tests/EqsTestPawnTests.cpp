@@ -337,6 +337,50 @@ TEST(EqsPawn_RerunsAfterAMove) {
     CHECK(Near(s.FirstX(), PawnX * 2.0 + Offsets[0].x));
 }
 
+// 쉬는 편집 World에도 끝까지 갈 만큼만 프레임을 청한다(16.5절 9).
+TEST(EqsPawn_AsksForEditorFrames) {
+    PawnScene s;
+    REQUIRE(s.ready && s.Spawn());
+    s.Load();
+    World& world = *s.world.world;
+    const auto settle = [&s, &world]() noexcept {
+        uint32 frames = 0;
+        while (world.SubsystemsWantEditorFrame() && frames < MaxFrames) {
+            s.world.Frame();
+            ++frames;
+        }
+
+        return frames;
+    };
+    CHECK(settle() < MaxFrames);
+    const RecordRef first = s.Shown();
+    REQUIRE(first);
+    CHECK(!world.HasPendingFrameUpdates());
+
+    // 옮긴 것을 본 프레임 뒤에는 멈춘 것을 확인하고 돌릴 프레임과, 바뀐 그림을 낼 프레임이
+    // 필요하다.
+    s.MoveTo(PawnX + 1.0);
+    s.world.Frame();
+    CHECK(s.Shown() == first);
+    CHECK(world.SubsystemsWantEditorFrame());
+    CHECK(settle() == 2);
+    CHECK(s.Shown() != first);
+
+    // 그리는 방법만 바뀌어도 한 번 더 그린다.
+    s.Edit([](EqsTestPawn& pawn) noexcept { pawn.drawLabels = !pawn.drawLabels; });
+    s.world.Frame();
+    CHECK(settle() == 1);
+
+    // 시간이 모자라 덜 끝난 질의는 끝날 때까지다.
+    ResetClock(SliceStep);
+    s.Edit([](EqsTestPawn& pawn) noexcept { pawn.stepTimeLimitMs = SliceLimitMs; });
+    s.world.Frame();
+    const uint32 sliced = settle();
+    CHECK(sliced > 2 && sliced < MaxFrames);
+    REQUIRE(s.Shown());
+    CHECK(s.Shown()->singleResult == first->singleResult);
+}
+
 TEST(EqsPawn_DrawsTheChosenStep) {
     PawnScene s;
     REQUIRE(s.ready);

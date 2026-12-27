@@ -7,7 +7,7 @@ namespace rocks {
 
 class AssetDuplicateGroup;
 
-// EditorPackageSet::Duplicate의 옵션이다(Docs/Design/AssetSystem 7.1절 30). 가리키는 것은 부르는
+// EditorPackageSet::Duplicate의 옵션이다(Docs/Design/AssetSystem 7.1절 31). 가리키는 것은 부르는
 // 동안 살아 있어야 한다.
 struct EditorDuplicateOptions {
     // 사본에서 바꿀 참조다. from 오름차순(GuidLess)이다.

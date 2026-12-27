@@ -16,7 +16,7 @@ namespace rocks {
 
 inline constexpr NuggetProcessorId MaterialInstanceCookProcessorId{
     Guid{0x524f434b4d494e43ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d494e56ull, 0x0000000000000004ull}};
+    Guid{0x524f434b4d494e56ull, 0x0000000000000005ull}};
 
 class ROCKS_MATERIALCOOK_API MaterialInstanceCookProcessor final : public CookProcessor {
 public:
@@ -49,6 +49,13 @@ public:
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override {
         return materials_->WriteDerivedKey(writer, entry, index);
+    }
+
+    // 레이어 함수와 부모의 판정이다(Material 처리기와 같다).
+    CookDependencyRule
+    ClassifyBuildDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                            const AssetIndexEntry& target) const noexcept override {
+        return materials_->ClassifyBuildDependency(entry, profile, target);
     }
 
     // 오류: MaterialCookProcessor::CookInstance와 같다.

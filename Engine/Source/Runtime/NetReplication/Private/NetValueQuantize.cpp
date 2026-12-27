@@ -88,10 +88,9 @@ void NetValueOps::FreeBlock(NetStateBlock* block) noexcept {
     }
 }
 
-Result<void> NetValueOps::NoteTarget(uint64 key, bool missing) noexcept {
-    return context_.targets != nullptr
-               ? context_.targets->TryPushBack(NetReferenceTarget{key, missing})
-               : Result<void>::Success();
+Result<void> NetValueOps::NoteTarget(const NetReferenceTarget& target) noexcept {
+    return context_.targets != nullptr ? context_.targets->TryPushBack(target)
+                                       : Result<void>::Success();
 }
 
 Result<void> NetValueOps::StoreBytes(Span<const uint8> bytes, uint8* cell) noexcept {
@@ -203,9 +202,14 @@ Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
             break;
         }
 
-        const NetObjectReference reference = References().FindObject(object);
-        Store(cell, reference);
-        return NoteTarget(NetReferenceTarget::KeyOf(object), reference.IsNull());
+        const auto reference = References().FindObject(object, !node.numberedObjects);
+        if (!reference) {
+            return Result<void>::Failure(reference.Error());
+        }
+
+        Store(cell, reference.Value());
+        return NoteTarget(NetReferenceTarget{.key = NetReferenceTarget::KeyOf(object),
+                                             .missing = reference.Value().IsNull()});
     }
     case NetValueForm::String: {
         const String& text = *static_cast<const String*>(value);
@@ -583,8 +587,11 @@ Result<void> NetValueOps::DequantizeObject(const NetValueNode& node, const uint8
         return set;
     }
 
-    return reference.IsNull() ? Result<void>::Success()
-                              : NoteTarget(NetReferenceTarget::KeyOf(reference), object.IsNull());
+    return reference.IsNull()
+               ? Result<void>::Success()
+               : NoteTarget(NetReferenceTarget{.key = NetReferenceTarget::KeyOf(reference),
+                                               .missing = object.IsNull(),
+                                               .placed = reference.IsPlaced()});
 }
 
 Result<void> NetValueOps::FindRejectedKeys(const NetValueNode& node, const uint8* entries,

@@ -66,6 +66,18 @@ public:
 
         return CookDependencyRule::Default;
     }
+
+    // Build 의존은 entry의 태그 `Through.Soft`·`Follow.Soft`로 답한다.
+    CookDependencyRule
+    ClassifyBuildDependency(const AssetIndexEntry& entry, const TargetProfile&,
+                            const AssetIndexEntry& target) const noexcept override {
+        if (ExclusionTagPoints(entry, ThroughTagKey, target.id)) {
+            return CookDependencyRule::Through;
+        }
+
+        return ExclusionTagPoints(entry, FollowTagKey, target.id) ? CookDependencyRule::Follow
+                                                                  : CookDependencyRule::Default;
+    }
 };
 
 // 장면(Content 상대):
@@ -560,6 +572,100 @@ TEST(CookTargets_ThroughMissingAsset) {
     const ExpectedDiagnostic missing[] = {
         {AssetDiagnosticCode::MissingDependency, true, PassLevelId, PassDataId, 0}};
     CHECK(SameTargets(out, levelOnly) && SameDiagnostics(out.diagnostics, missing));
+}
+
+namespace {
+
+// Build 간선의 장면이다(AssetSystem 10.2절 "Build 간선" — 머티리얼, 함수, 텍스처의 모양):
+// - M(Maps/M): Build → F·P·Y. F(Data/F): Build → G·T·P. G(Data/G): Build → F·T2.
+// - 태그: M은 F를 거쳐 가고, F는 G를 거쳐 가고 T를 따라가고, G는 F를 거쳐 가고 T2를 따라간다. P는
+//   아무도 표시하지 않는다. Y는 색인에 없다.
+constexpr uint64 BuildMaterialId = 740;
+constexpr uint64 BuildOuterId = 741;
+constexpr uint64 BuildInnerId = 742;
+constexpr uint64 BuildTextureId = 743;
+constexpr uint64 BuildInnerTextureId = 744;
+constexpr uint64 BuildPlainId = 745;
+constexpr uint64 BuildMissingId = 746;
+const uint64 BuildTextIds[] = {BuildOuterId, BuildInnerId, BuildTextureId, BuildInnerTextureId};
+const Dep BuildMaterialDeps[] = {
+    {BuildOuterId, K::Build}, {BuildPlainId, K::Build}, {BuildMissingId, K::Build}};
+const Dep BuildOuterDeps[] = {
+    {BuildInnerId, K::Build}, {BuildTextureId, K::Build}, {BuildPlainId, K::Build}};
+const Dep BuildInnerDeps[] = {{BuildOuterId, K::Build}, {BuildInnerTextureId, K::Build}};
+
+} // namespace
+
+// Build 간선은 처리기가 답할 때만 따라간다. 거쳐 가는 에셋은 쿠킹에서 빠지는 에셋이어도 그 너머를
+// 넣는다. 따라간 에셋이 NeverCook이면 Hard처럼 오류다. 에디터 원천도 같다.
+TEST(CookTargets_BuildDependencies) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene scene(env, false);
+    const IdTexts ids(env.allocator, BuildTextIds);
+    REQUIRE(ids.ready);
+    const PackageTagInput materialTags[] = {{ThroughTagKey, ids(BuildOuterId)}};
+    const PackageTagInput outerTags[] = {{FollowTagKey, ids(BuildTextureId)},
+                                         {ThroughTagKey, ids(BuildInnerId)}};
+    const PackageTagInput innerTags[] = {{FollowTagKey, ids(BuildInnerTextureId)},
+                                         {ThroughTagKey, ids(BuildOuterId)}};
+    const Node nodes[] = {
+        {"Maps/M.rasset", BuildMaterialId, NodeType::Test, BuildMaterialDeps, materialTags},
+        {"Data/F.rasset", BuildOuterId, NodeType::Test, BuildOuterDeps, outerTags},
+        {"Data/G.rasset", BuildInnerId, NodeType::Test, BuildInnerDeps, innerTags},
+        {"Tex/T.rasset", BuildTextureId},
+        {"Tex/T2.rasset", BuildInnerTextureId},
+        {"Tex/P.rasset", BuildPlainId}};
+    REQUIRE(scene.Build(nodes));
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/Maps/M"));
+
+    DefaultCookProcessor fallback;
+    StripProcessor strip;
+    CookProcessorTable table(env.allocator, env.types, fallback);
+    TargetProfile profile(env.allocator);
+    REQUIRE(table.Register(IdOf<TestAsset>(), strip) && profile.id.TryAssign("Windows"));
+    CookTargetRequest request = scene.Request();
+    CookTargetSet out(env.allocator);
+    const uint64 alone[] = {BuildMaterialId};
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    CHECK(SameTargets(out, alone) && out.diagnostics.IsEmpty());
+
+    request.processors = &table;
+    request.profile = &profile;
+    const uint64 reached[] = {BuildMaterialId, BuildTextureId, BuildInnerTextureId};
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    CHECK(SameTargets(out, reached) && out.diagnostics.IsEmpty());
+
+    const StringView paths[] = {"/Game/Maps/M"};
+    CookTargetRequest source = scene.Request(paths);
+    source.processors = &table;
+    source.profile = &profile;
+    source.mode = CookTargetMode::EditorSource;
+    REQUIRE(ComputeCookTargets(env.allocator, source, out));
+    CHECK(SameTargets(out, reached) && out.diagnostics.IsEmpty());
+
+    REQUIRE(Push(scene.settings.neverCook, "/Game/Data/"));
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    CHECK(SameTargets(out, reached) && out.diagnostics.IsEmpty() && out.excluded.IsEmpty());
+
+    REQUIRE(Push(scene.settings.neverCook, "/Game/Tex/T2"));
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 withoutInner[] = {BuildMaterialId, BuildTextureId};
+    const ExpectedDiagnostic never[] = {
+        {AssetDiagnosticCode::NeverCookReferenced, false, BuildInnerId, BuildInnerTextureId, 0}};
+    CHECK(SameTargets(out, withoutInner) && SameDiagnostics(out.diagnostics, never));
+
+    // 색인을 주지 않으면 따라가지 않는다.
+    auto material = scene.index.FindById(FixedId(BuildMaterialId));
+    REQUIRE(material);
+    const PackageDependencyEntry edge{FixedId(BuildOuterId), K::Build};
+    const PackageDependencyEntry missing{FixedId(BuildMissingId), K::Build};
+    CHECK(CookDependencyFollowed(&strip, &profile, *material.Value(), edge, true) ==
+          CookDependencyReach::None);
+    CHECK(CookDependencyFollowed(&strip, &profile, *material.Value(), edge, true, &scene.index) ==
+          CookDependencyReach::Through);
+    CHECK(CookDependencyFollowed(&strip, &profile, *material.Value(), missing, true,
+                                 &scene.index) == CookDependencyReach::None);
 }
 
 } // namespace cook_targets_exclusion_tests_file

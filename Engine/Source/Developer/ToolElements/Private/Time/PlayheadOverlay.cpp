@@ -1,7 +1,7 @@
 #include "../Charts/PowerOfTen.h"
-#include "../Editing/EditPaint.h"
 #include "TimePixels.h"
 
+#include <ToolElements/Editing/EditPaint.h>
 #include <Core/Diagnostics/Log.h>
 #include <ToolElements/Time/PlayheadOverlay.h>
 #include <ToolElements/Time/TimeIcons.h>

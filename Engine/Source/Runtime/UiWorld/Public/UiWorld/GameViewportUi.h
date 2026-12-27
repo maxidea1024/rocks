@@ -198,7 +198,18 @@ public:
     // RouteUnhandled가 본다(UE viewport InputKey → ProcessInput — Docs/Design/UiToolkit 51.6절 UG2a
     // 6항). 참이면(화면이 처리했거나 Menu·modal 차단) 게임에 주지 않는다(ToUi). capture 중 포인터도
     // 라우터가 차단을 정한다.
+    // IME 기록 마커는 플레이어를 보지 않고 ProcessTextInput으로 처리한다(ToUi).
     Result<InputRoute> RouteInput(ObjectHandle player, const input::InputEvent& event) noexcept;
+    // IME 기록 마커(InputEventType::TextInputMethod)를 처리한다. 창이 모아 둔 조합·확정 기록 가운데
+    // record번까지를 지금 글자를 받는 편집 칸에 적용한다. 기록은 이미 그 칸의 것이므로 플레이어,
+    // 초점, 입력 모드와 상관없다(Docs/Design/UiToolkit 53.18절). 앱에 텍스트 입력 서비스가 없으면
+    // 아무것도 하지 않는다. 확정을 받은 처리기가 플레이어를 지울 수 있다.
+    //
+    // 사용 예(GameInputFilter — 플레이어를 고르기 전):
+    //   if (event.type == input::InputEventType::TextInputMethod) {
+    //       viewport.ProcessTextInput(event.textInputRecord);
+    //   }
+    void ProcessTextInput(uint32 record) noexcept;
     // 패드 상태 사건 하나를 라우팅 결과와 상관없이 UI 패드 상태에 맞춘다(51.6절 개정 27). UI 패드
     // 상태는 패드 번호마다 앱 전체 하나라, UI가 받지 못한 상태(맞는 플레이어·layer 없음, 라우팅
     // 실패, 라우팅 중 플레이어 제거)를 맞추지 않으면 그동안 놓은 단추를 눌린 것으로 기억해 나중에
@@ -261,6 +272,9 @@ public:
     // 가운데다. 입력 무시나 capture 없음 모드면 아무것도 하지 않는다.
     void CaptureNow() noexcept;
     bool IsCaptured() const noexcept;
+    // 첫 플레이어가 커서를 보이지 않는지다(UE PlayerController가 있고 ShouldShowMouseCursor가
+    // 거짓). PC가 아직 없으면 거짓이다.
+    bool IsPlayerCursorHidden() const noexcept;
     // viewport가 키보드 focus를 가졌는지다(창 focus가 있고, 첫 플레이어의 focus가 화면 UI에도 월드
     // 위젯에도 없음 — UE FSceneViewport::HasFocus). 이때 키는 게임으로 간다.
     bool ViewportHasFocus() const noexcept;

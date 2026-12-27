@@ -223,6 +223,31 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                                    PlayWorldCommandCategory);
         }
 
+        if (added) {
+            added = playWorld_.Add(
+                PlayWorldMouseControlCommand, Loc("Shell.Commands.MouseControl", "Mouse Control"),
+                Loc("Shell.Commands.MouseControlToolTip",
+                    "Gives the mouse and keyboard back to the editor while Tryout runs"),
+                {.primary = PlayWorldMouseControlChord, .secondary = {}}, PlayWorldCommandCategory);
+        }
+
+        // Play 방식이다(53.5c절 — UE DebuggerCommands.cpp 338–340행).
+        if (added) {
+            added = playWorld_.Add(PlayWorldPlayInViewportCommand,
+                                   Loc("Shell.Commands.PlayInViewport", "Selected Viewport"),
+                                   Loc("Shell.Commands.PlayInViewportToolTip",
+                                       "Play this level in the active level editor viewport"),
+                                   {}, PlayWorldCommandCategory);
+        }
+
+        if (added) {
+            added = playWorld_.Add(
+                PlayWorldPlayInNewWindowCommand,
+                Loc("Shell.Commands.PlayInNewWindow", "New Editor Window"),
+                Loc("Shell.Commands.PlayInNewWindowToolTip", "Play this level in a new window"), {},
+                PlayWorldCommandCategory);
+        }
+
         // Compile Sparks Scripts다(ScriptRuntime 32.121절 c2-D4 — UE Live Coding Ctrl+Alt+F11).
         if (added) {
             added = sparks_.Add(

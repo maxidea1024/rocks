@@ -356,6 +356,18 @@ NetServerReplication* NetHost::ServerReplication() noexcept {
     return replication != nullptr ? &replication->Replication() : nullptr;
 }
 
+Result<void> NetHost::SetActorGroup(ObjectHandle actor, NetGroupId group) noexcept {
+    NetWorldReplication* replication = server_ ? server_->Replication() : nullptr;
+    return replication != nullptr ? replication->SetActorGroup(actor, group)
+                                  : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> NetHost::RemoveGroup(NetGroupId group) noexcept {
+    NetWorldReplication* replication = server_ ? server_->Replication() : nullptr;
+    return replication != nullptr ? replication->RemoveGroup(group)
+                                  : Result<void>::Failure(ErrorCode::NotReady);
+}
+
 const NetClientReplication* NetHost::ClientReplication() const noexcept {
     return receiver_ ? &receiver_->Replication() : nullptr;
 }

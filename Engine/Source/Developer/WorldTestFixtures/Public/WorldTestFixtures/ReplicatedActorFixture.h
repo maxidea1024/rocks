@@ -7,6 +7,7 @@
 #include <World/Actor.h>
 #include <World/Component.h>
 #include <World/SceneComponent.h>
+#include <World/SoftEntityId.h>
 
 // 복제 클래스인 Actor와 Component다(Docs/Design/GameNetworking 6.22절 — 자기 복제 필드가 있다).
 namespace rocks::world_fixture {
@@ -121,6 +122,20 @@ public:
     }
 
     ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Actor> aim;
+};
+
+// 다른 Actor를 Entity ID로 가리킨다. saved는 복제하지 않는다.
+ROCKS_CLASS()
+class ReplicatedLinkActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedLinkActor(Allocator& allocator) noexcept
+        : Actor(allocator), target(allocator), saved(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated) SoftEntityId target;
+    ROCKS_PROPERTY() SoftEntityId saved;
 };
 
 // Actor와 함께 복제하는 소유 객체다(6.23절 — Component가 아니다).

@@ -66,6 +66,10 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> BeginCreate(editor::AssetInlineCreateArgs&&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     Array<AssetId> picked;
     uint32 reads = 0;
 };
