@@ -386,7 +386,7 @@ struct InstanceScene {
 
         const RuntimeFieldOps* ops = nullptr;
         for (const FieldSchema& field : lease.Value().Schema().fields) {
-            if (StringView(field.name.Data(), field.name.Size()) == StringView("source")) {
+            if (StringView(field.toolName.Data(), field.toolName.Size()) == StringView("source")) {
                 ops = lease.Value().FieldOps(lease.Value().FieldIndex(field.id));
             }
         }
