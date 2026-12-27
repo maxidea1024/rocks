@@ -45,6 +45,18 @@ constexpr uint64 SplineTagsPrefabId = 5702;
 constexpr uint64 SplineTagsRoadId = 5710;
 constexpr uint64 SplineTagsRailId = 5711;
 constexpr uint64 SplineTagsContextHigh = 0x53504c5447ull;
+constexpr Guid SplineTagsAddedNode{0x53504c4e4f4445ull, 1};
+
+// prefab에 담는 Actor에 더한 Component 하나의 NodeGuid를 준다.
+struct SplineTagsNodeGuid {
+    static Result<Guid> Lookup(ObjectHandle handle, void* user) noexcept {
+        const auto* self = static_cast<const SplineTagsNodeGuid*>(user);
+        return handle == self->added ? Result<Guid>::Success(SplineTagsAddedNode)
+                                     : Result<Guid>::Failure(ErrorCode::NotFound);
+    }
+
+    ObjectHandle added{};
+};
 
 // 메시 둘이 있는 프로젝트와 편집 World다. 태그 hook은 제품과 같은 등록 함수가 넣는다.
 struct SplineTagsScene {
@@ -176,7 +188,9 @@ struct SplineTagsScene {
 
     bool SavePrefabOf(ObjectHandle component) noexcept {
         const ObjectHandle roots[] = {world->GetOwningActor(component)};
-        return SavePrefab(env.allocator, *set, lock, *world, MakePrefabBodySaveInput(roots),
+        SplineTagsNodeGuid node{component};
+        const PrefabNodeGuids guids{&SplineTagsNodeGuid::Lookup, &node};
+        return SavePrefab(env.allocator, *set, lock, *world, MakePrefabBodySaveInput(roots, guids),
                           FixedId(SplineTagsPrefabId))
             .IsOk();
     }
