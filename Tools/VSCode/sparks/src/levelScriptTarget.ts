@@ -32,7 +32,8 @@ export function readTarget(uri: unknown, folder: unknown): LevelScriptTarget {
     return { ...target, servers: [...new Set(servers)] };
 }
 
-// 폴더와 파일이 있고, 파일이 그 폴더 안의 Sparks 패키지에 있는지다. 디스크를 본다.
+// 폴더와 파일이 있고, 파일이 그 폴더 안의 Sparks 패키지에 있는지다. 디스크를 본다. 볼 수 없으면(권한, 허용하지 않은 네트워크 서버)
+// 까닭을 던진다.
 export async function isSparksSource(target: LevelScriptTarget): Promise<boolean> {
     if (!(await exists(target.folder, "folder")) || !(await exists(target.file, "file"))) {
         return false;
@@ -88,7 +89,17 @@ async function exists(file: string, kind: "file" | "folder"): Promise<boolean> {
     try {
         const found = await fs.stat(file);
         return kind === "file" ? found.isFile() : found.isDirectory();
-    } catch {
-        return false;
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") {
+            return false;
+        }
+
+        // VS Code는 확장이 설정에 없는 네트워크 서버를 읽지 못하게 한다.
+        if (code === "ERR_UNC_HOST_NOT_ALLOWED") {
+            throw new Error(`VS Code does not allow the network server '${serverOf(file)}'. Add it to the 'security.allowedUNCHosts' setting and restart VS Code.`);
+        }
+
+        throw error;
     }
 }

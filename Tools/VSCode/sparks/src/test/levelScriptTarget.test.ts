@@ -1,5 +1,5 @@
 import * as assert from "assert/strict";
-import * as fs from "fs/promises";
+import fs = require("fs/promises");
 import * as os from "os";
 import * as path from "path";
 import { after, before, test } from "node:test";
@@ -49,6 +49,19 @@ test("network paths name their server and devices are refused", { skip: process.
     assert.deepEqual(target.servers, ["server"]);
     assert.throws(() => readTarget("file://server/share/A.spark", uri("Game")), /is not in its folder/);
     assert.throws(() => readTarget("file://./pipe/A.spark", "file://./pipe"), /not a file URI/);
+});
+
+test("a file that cannot be looked at gives the reason", async (context) => {
+    const folder = path.join(root, "Game");
+    const target = { file: path.join(folder, "A.spark"), folder, servers: [] };
+    let code = "EACCES";
+    context.mock.method(fs, "stat", () => Promise.reject(Object.assign(new Error(code), { code })));
+    await assert.rejects(isSparksSource(target), /EACCES/);
+    code = "ENOTDIR";
+    assert.ok(!(await isSparksSource(target)));
+    // VS Code의 확장 프로세스가 설정에 없는 네트워크 서버에 내는 오류다. 보통의 node에는 없다.
+    code = "ERR_UNC_HOST_NOT_ALLOWED";
+    await assert.rejects(isSparksSource({ ...target, folder: "\\\\server\\share" }), /'server'.*'security.allowedUNCHosts'/);
 });
 
 test("Windows ignores the case of a path", { skip: process.platform !== "win32" }, () => {

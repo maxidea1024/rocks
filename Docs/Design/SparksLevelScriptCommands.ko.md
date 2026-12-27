@@ -111,8 +111,8 @@ vscode://rocks.sparks/levelScript/addReference?<percent-encoding한 JSON 객체>
 
 VS Code 창이 여럿이면 주소는 마지막으로 쓴 창이 받는다. JSON 객체에 프로젝트 폴더의 file URI인 `folder`가 있고 받은 창의 작업 공간에 파일이 없으면, 확장이 그 폴더의 창을 열고 요청을 넘긴다. `folder`가 없으면 오류를 알리고 아무것도 바꾸지 않는다. 순서와 까닭은 [LevelScript](LevelScript/README.ko.md) 4.8절 "창 고르기"에 있다.
 
-- `src/levelScriptTarget.ts`: 주소의 글자를 먼저 거른다(둘 다 file URI, `.spark`, 파일이 `folder` 안). 디스크는 그 뒤에 본다. 네트워크 경로(`\\server\share`)면 디스크를 보기 전에 서버 이름을 보이고 허락을 받는다. 장치 경로(`\\.\`)는 거부한다. 파일이 `folder` 안의 Sparks 패키지에 없으면 거부한다.
-- `src/levelScriptInbox.ts`: 요청을 확장의 전역 저장 폴더 아래 `levelScriptRequests`에 파일로 남기고, 창마다 그 폴더를 지켜본다. 그 `folder` 하나만 연 창이 파일의 이름을 바꿔 가져간다. 이름 바꾸기는 한 창만 성공한다. 전역 저장 폴더는 프로필이 달라도 하나다.
+- `src/levelScriptTarget.ts`: 주소의 글자를 먼저 거른다(둘 다 file URI, `.spark`, 파일이 `folder` 안). 디스크는 그 뒤에 본다. 네트워크 경로(`\\server\share`)면 디스크를 보기 전에 서버 이름을 보이고 허락을 받는다. 장치 경로(`\\.\`)는 거부한다. 파일이 `folder` 안의 Sparks 패키지에 없으면 거부한다. 디스크를 볼 수 없으면 그 까닭을 보인다. VS Code는 설정 `security.allowedUNCHosts`에 없는 서버를 확장이 읽지 못하게 하므로, 그때는 그 설정에 서버를 더하라고 알린다.
+- `src/levelScriptInbox.ts`: 요청을 확장의 전역 저장 폴더 아래 `levelScriptRequests`에 파일로 남기고, 창마다 그 폴더를 지켜본다. 그 `folder` 하나만 연 창이 표시 파일(`.claimed`)을 새로 만들고 가져간다. 이미 있으면 만들지 못하므로 한 창만 성공한다. 가져가다 닫힌 창은 요청을 남겨 두고, 다음에 뜨는 창이 가져간다. 전역 저장 폴더는 프로필이 달라도 하나다.
 - 10분 동안 아무도 가져가지 않은 요청은 지우고 Sparks 출력 창에 한 줄 남긴다. 사용자가 작업 공간을 신뢰하지 않았거나, 그 창의 프로필에 확장이 없을 때다.
 - 언어 서버에 보내는 매개변수에는 `folder`가 없다.
 
@@ -120,6 +120,6 @@ VS Code 창이 여럿이면 주소는 마지막으로 쓴 창이 받는다. JSON
 
 - `SparksLevelScriptEdit_*`: 넣는 자리, import, 이미 있는 필드와 handler, 필드와 handler를 함께 넣기, 원래 있던 진단 유지, 거부, 식별자가 아닌 글자, 언어 서버의 요청과 답, 할당 실패 전수.
 - `ShellSparksEditScripts_NotifiesProgramChanges`: 알림 여섯 가지, 열린 Transaction 동안의 미룸, 취소한 컴파일, 받은 자리에서 Transaction 열기, 종료 중 침묵.
-- `SparksVSCodeTests`: 확장 manifest의 `onUri`. 언어 서버까지 이어진 편집은 LS4e에서 본다.
-- `npm test`(`Tools/VSCode/sparks`): `levelScriptTarget`(폴더 밖, `..`, 인코딩한 구분자, 네트워크와 장치 경로, 패키지 찾기)과 `levelScriptInbox`(늦게 뜬 창, 이미 뜬 창, 여러 창의 경쟁, 거두기, 만료, 깨진 파일과 버려진 파일). `vscode`를 쓰지 않아 node만 있으면 된다.
-- 실제 VS Code 1.151.1(2026-12-28, 언어 서버 없이 창 고르기만): 꺼진 VS Code에서 창 하나로 열림, 이미 연 폴더의 창으로 감, `.code-workspace`로만 열려 있으면 그 폴더의 새 창이 가져감, 다른 프로필의 창으로 감, 패키지가 아닌 폴더와 폴더 밖 파일 거부, 신뢰하지 않은 창에서는 요청이 남음. 서버 이름을 묻는 창과 신뢰를 준 뒤의 진행은 보지 않았다.
+- `SparksVSCodeTests`: 확장 manifest의 `onUri`.
+- `npm test`(`Tools/VSCode/sparks`): `levelScriptTarget`(폴더 밖, `..`, 인코딩한 구분자, 네트워크와 장치 경로, 패키지 찾기)과 `levelScriptInbox`(늦게 뜬 창, 이미 뜬 창, 여러 창의 경쟁(다른 프로세스 넷 포함), 닫히는 창, 거두기, 만료, 깨진 파일과 버려진 파일). `vscode`를 쓰지 않아 node만 있으면 된다.
+- 실제 VS Code 1.151.1(2026-12-28): 꺼진 VS Code에서 창 하나로 열림, 이미 연 폴더의 창으로 감, `.code-workspace`로만 열려 있으면 그 폴더의 새 창이 가져감, 다른 프로필의 창으로 감, 패키지가 아닌 폴더와 폴더 밖 파일 거부, 신뢰하지 않은 창에서는 요청이 남음. 언어 서버를 붙여, 꺼진 VS Code에서 이벤트 handler와 필드 넣기, 열린 창에 참조 넣기, 다른 폴더의 창이 받은 요청의 참조 넣기, 없는 클래스 거부가 파일에 저장되는 데까지 봤다. 허용하지 않은 네트워크 서버의 거부는 VS Code의 node로 봤다. 서버 이름을 묻는 창, 신뢰를 준 뒤의 진행, 저장하지 않은 변경이 있는 파일은 보지 않았다.

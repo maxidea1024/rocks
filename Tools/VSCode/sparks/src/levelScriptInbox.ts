@@ -7,7 +7,7 @@ import { FSWatcher, watch } from "fs";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { isSamePath } from "./levelScriptTarget";
-import { renameWithRetries } from "./serverSlots";
+import { retryWhileLocked } from "./serverSlots";
 
 // 새 창에서 작업 공간을 신뢰하기 전에는 확장이 시작하지 않는다. 그 창에 답할 시간을 둔다.
 export const RequestLifetimeMilliseconds = 10 * 60 * 1000;
@@ -29,6 +29,8 @@ export interface LevelScriptRequest {
 interface PostedRequest extends LevelScriptRequest {
     readonly posted: number;
 }
+
+type ReadRequest = { readonly dropped: string } | { readonly dropped?: undefined; readonly request: PostedRequest };
 
 export interface LevelScriptInboxOptions {
     readonly directory: string;
@@ -67,7 +69,7 @@ export class LevelScriptInbox {
         const file = path.join(this.options.directory, `${String(posted.posted).padStart(TimeDigits, "0")}-${randomUUID()}`);
         await fs.mkdir(this.options.directory, { recursive: true });
         await fs.writeFile(file + WritingExtension, JSON.stringify(posted), { encoding: "utf8", flag: "wx" });
-        await renameWithRetries(file + WritingExtension, file + PostedExtension);
+        await retryWhileLocked(() => fs.rename(file + WritingExtension, file + PostedExtension));
         // 아무도 가져가지 않으면 이 창이 지우고 까닭을 남긴다.
         clearTimeout(this.expiry);
         this.expiry = setTimeout(() => void this.scan(), RequestLifetimeMilliseconds + 1000);
@@ -107,32 +109,54 @@ export class LevelScriptInbox {
     }
 
     private async take(file: string): Promise<void> {
-        const text = await fs.readFile(file, "utf8").catch(ignoreMissing);
+        const seen = await this.read(file);
+        if (seen === undefined || (seen.dropped === undefined && !this.isForThisWindow(seen.request))) {
+            return;
+        }
+
+        // 표시 파일을 만든 창 하나만 갖는다. Windows에서는 여러 창이 같은 파일의 이름을 바꾸거나 지워도 모두 성공할 수 있어, 그것으로는
+        // 한 창을 고르지 못한다.
+        const claimed = file.slice(0, -PostedExtension.length) + ClaimedExtension;
+        if (!(await createExclusively(claimed))) {
+            return;
+        }
+
+        try {
+            // 표시를 만들기 전에 다른 창이 다 처리했을 수 있으므로 다시 읽는다. 닫힌 창은 남겨 두어 다음에 뜨는 창이 가져가게 한다.
+            const found = this.disposed ? undefined : await this.read(file);
+            if (found === undefined) {
+                return;
+            }
+
+            await retryWhileLocked(() => fs.rm(file, { force: true }));
+            if (found.dropped !== undefined) {
+                this.options.log(`Sparks: a level script request was dropped because ${found.dropped}.`);
+            } else {
+                this.options.receive({ folder: found.request.folder, path: found.request.path, query: found.request.query });
+            }
+        } finally {
+            await retryWhileLocked(() => fs.rm(claimed, { force: true }));
+        }
+    }
+
+    // 요청을 읽는다. 다른 창이 가져갔으면 undefined이고, 처리하지 않을 요청이면 dropped가 까닭이다.
+    private async read(file: string): Promise<ReadRequest | undefined> {
+        const text = await retryWhileLocked(() => fs.readFile(file, "utf8")).catch(ignoreMissing);
         if (text === undefined) {
-            return; // 다른 창이 가져갔다
+            return undefined;
         }
 
         const request = parseRequest(text);
+        if (request === undefined) {
+            return { dropped: "it is damaged" };
+        }
+
+        return this.isExpired(request.posted) ? { dropped: `no window of '${request.folder}' took it` } : { request };
+    }
+
+    private isForThisWindow(request: LevelScriptRequest): boolean {
         const folder = this.options.folder();
-        const reason = request === undefined ? "it is damaged" : this.isExpired(request.posted) ? `no window of '${request.folder}' took it` : undefined;
-        if (reason === undefined && (folder === undefined || !isSamePath(folder, request!.folder))) {
-            return;
-        }
-
-        // 이름을 바꾼 창 하나만 갖는다.
-        const claimed = file.slice(0, -PostedExtension.length) + ClaimedExtension;
-        const renamed = await renameWithRetries(file, claimed).then(() => true).catch(ignoreMissing);
-        if (renamed === undefined) {
-            return;
-        }
-
-        if (reason !== undefined) {
-            this.options.log(`Sparks: a level script request was dropped because ${reason}.`);
-        } else if (!this.disposed) {
-            this.options.receive({ folder: request!.folder, path: request!.path, query: request!.query });
-        }
-
-        await fs.rm(claimed, { force: true });
+        return folder !== undefined && isSamePath(folder, request.folder);
     }
 
     // 쓰거나 가져가다 끝난 창이 남긴 파일인지다.
@@ -148,6 +172,22 @@ export class LevelScriptInbox {
 
     private now(): number {
         return this.options.now?.() ?? Date.now();
+    }
+}
+
+// 빈 파일을 만든다. 이미 있으면 거짓이다.
+async function createExclusively(file: string): Promise<boolean> {
+    try {
+        await fs.writeFile(file, "", { flag: "wx" });
+        return true;
+    } catch (error) {
+        // Windows는 지우는 중인 파일의 자리에 만들려 하면 EPERM을 낸다. 그 창이 가져간 것이다.
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "EEXIST" || code === "EPERM") {
+            return false;
+        }
+
+        throw error;
     }
 }
 
