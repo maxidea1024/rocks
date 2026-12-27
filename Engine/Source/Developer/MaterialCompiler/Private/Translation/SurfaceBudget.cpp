@@ -640,7 +640,9 @@ Result<SurfaceBudgetStatus> AnalyzeSurfaceBudget(const Translator& translator, I
         LeafFlows(tree) |
         (rootRecord != nullptr ? rootRecord->budgetFlow : SurfaceFlowBit(SurfaceFlow::Slab)));
     bool first = true;
-    bool full = false;
+    // 접을 연산이 없으면(slab 하나) 곧바로 기능을 끄는 단계로 간다(이름 붙인
+    // 차이 — UE는 오류로 끝낸다).
+    bool full = order.count == 0;
     bool slabSimplified = false;
     bool fits = false;
     bool simplified = false;
