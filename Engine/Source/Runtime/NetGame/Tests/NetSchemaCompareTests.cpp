@@ -267,6 +267,36 @@ TEST(NetSchemaCompare_NamesFieldsThatDiffer) {
     }
 }
 
+// 한 struct를 나눠 복제하는 필드가 둘이면 멤버의 이름과 해시가 같다. 수가 다른 것을 차례가 다른
+// 것으로 적지 않는다.
+TEST(NetSchemaCompare_CountsFieldsThatLookTheSame) {
+    {
+        ActorDiff actor;
+        const NetSchemaDiffField again = actor.diff.fields[actor.level];
+        CHECK(actor.diff.fields.TryPushBack(again));
+        ++actor.diff.types[0].fieldCount;
+        CHECK(actor.Says("only the server has 'level'"));
+    }
+
+    {
+        // 다른 필드 하나가 없고 level이 둘이다. 같은 이름의 것이 이미 짝을 찾았다.
+        ActorDiff actor;
+        const usize other = actor.level == 0 ? 1 : 0;
+        StringBuilder<256> wanted(NetAllocator());
+        wanted.AppendFormat("only the server has 'level'; only the client has '{}'",
+                            actor.diff.fields[other].name);
+        actor.diff.fields[other] = actor.diff.fields[actor.level];
+        CHECK(actor.Says(wanted.View()));
+    }
+}
+
+TEST(NetSchemaCompare_NamesTypesTheServerCannotName) {
+    ActorDiff actor;
+    actor.diff.types[0].name = {};
+    CHECK(actor.Says("the fields are the same, so its default values or declared subobjects "
+                     "differ"));
+}
+
 TEST(NetSchemaCompare_LongAnswersEndWithACount) {
     ActorDiff actor;
     const uint32 own = actor.diff.types[0].fieldCount;
@@ -291,6 +321,34 @@ TEST(NetSchemaCompare_LongAnswersEndWithACount) {
         NetSchemaDiffType{.difference = NetSchemaDifference::ServerOnly, .id = 1, .name = "Door"}));
     CHECK(Text(cut, actor.side)
               .Is("only the server has: Door and 4 more\nonly the client has: 3 more\n"));
+    // 한 줄은 이름 24개까지다. 답에 다 들어 있어도 나머지는 수로 적는다.
+    NetSchemaDiff many;
+    many.serverOnly = 30;
+    for (uint64 id = 0; id < many.serverOnly; ++id) {
+        CHECK(many.types.TryPushBack(NetSchemaDiffType{
+            .difference = NetSchemaDifference::ServerOnly, .id = id, .name = "Door"}));
+    }
+
+    const Text line(many, actor.side);
+    CHECK(line.text.View().EndsWith("Door, Door and 6 more\n"));
+    CHECK(line.text.View().ByteCount() == StringView("only the server has: ").ByteCount() + 24 * 4 +
+                                              23 * 2 + StringView(" and 6 more\n").ByteCount());
+
+    // 답이 필드를 붙인 타입을 수없이 실어도 여덟만 견준다.
+    NetSchemaDiff repeated;
+    repeated.changed = 20;
+    for (uint32 index = 0; index < repeated.changed; ++index) {
+        NetSchemaDiffType type = actor.diff.types[0];
+        type.firstField = 0;
+        type.fieldCount = 0;
+        CHECK(repeated.types.TryPushBack(type));
+    }
+
+    const Text detailed(repeated, actor.side, actor.side.digest, &actor.side.Types());
+    uint32 lines = 0;
+    ForEachLine(detailed.text.View(), [&](StringView) noexcept { ++lines; });
+    CHECK(lines == 1 + 8);
+
     // 목록이 같은데 해시가 다르다.
     CHECK(Has(Text(NetSchemaDiff{}, actor.side).text.View(), "no type differs in the lists"));
 }

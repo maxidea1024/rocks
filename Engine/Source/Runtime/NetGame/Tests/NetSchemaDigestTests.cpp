@@ -44,6 +44,15 @@ public:
     }
 };
 
+// LateJoinActor와 ID의 앞 8 byte가 같다.
+class LateTwinActor final : public Actor {
+    ROCKS_NATIVE_TYPE(LateTwinActor, Actor, 0x51d07be2a94c4f16ull, 0x8a3e60f7c5b2194eull)
+
+public:
+    explicit LateTwinActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
 // 시험이 끝나면 fixture의 값을 되돌린다.
 struct DefaultsScope {
     explicit DefaultsScope(const ReplicaDefaults& defaults) noexcept {
@@ -208,6 +217,33 @@ TEST(NetSchemaDigest_NamesTheTypesThatChanged) {
     REQUIRE(before.Types().Size() > 8);
     rest.AppendFormat(" and {} more", before.Types().Size() - 8);
     CHECK(all.text.View().EndsWith(rest.View()));
+}
+
+// 거절당한 상대에게 보내는 목록에는 ID의 앞 8 byte만 든다. 겹치면 엉뚱한 타입을 가리킬 수 있다.
+TEST(NetSchemaDigest_WarnsAboutTypesTheListsCannotTellApart) {
+    Build build;
+    TypeRegistry& types = build.server.types;
+    NetSchemaDigest digest;
+    build.server.typeSet.Hold(RegisterNativeClass<LateJoinActor>(types));
+    {
+        GameLogCounter logs(build.server.allocator);
+        REQUIRE(digest.TryBuild(build.server.world->Objects()));
+        CHECK(logs.warnings == 0);
+    }
+
+    auto twin = RegisterNativeClass<LateTwinActor>(types);
+    REQUIRE(twin);
+    {
+        GameLogCounter logs(build.server.allocator);
+        const NetSessionHash before = digest.Hash();
+        CHECK(digest.TryBuild(build.server.world->Objects()));
+        CHECK(!(digest.Hash() == before));
+        CHECK(logs.warnings == (ROCKS_BUILD_RELEASE == 0 ? 1U : 0U));
+        CHECK(Has(StringView(logs.last), "LateJoinActor and LateTwinActor") ==
+              (ROCKS_BUILD_RELEASE == 0));
+    }
+
+    CHECK(types.Unregister(twin.Value()));
 }
 
 // 실행할 때마다 다른 값은 견줄 수 없다. 조용히 넘기면 아무도 접속하지 못하는 까닭을 모른다.

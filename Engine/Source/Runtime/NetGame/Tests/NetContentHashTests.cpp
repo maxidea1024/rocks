@@ -106,6 +106,21 @@ TEST(NetContentHash_ClientSendsTheCookedManifest) {
     table.Serve("Arena");
     REQUIRE(table.Host().TryConnect(table.connect));
     CHECK(table.RunUntilState(NetHostState::Playing));
+    // 거절될 때 무엇이 다른지 가릴 요약도 싣는다.
+    uint32 hashed = 0;
+    for (const CookedManifestEntry& entry : game.disk.scene.manifest.entries) {
+        hashed += entry.contentHash == ContentHash{} ? 0U : 1U;
+    }
+
+    REQUIRE(hashed > 0);
+    uint32 players = 0;
+    table.server.session.ForEachPlayer([&](NetSessionPlayer& player) noexcept {
+        ++players;
+        const NetContentSummary& sent = player.Request().content;
+        CHECK(sent.assetCount == (ROCKS_BUILD_RELEASE == 0 ? hashed : 0U));
+        CHECK((sent.assetsHash != 0) == (ROCKS_BUILD_RELEASE == 0));
+    });
+    CHECK(players == 1);
 }
 
 TEST(NetContentHash_ClientWithOtherContentIsRefused) {
@@ -128,6 +143,14 @@ TEST(NetContentHash_TheGameCanSetItsOwn) {
     game.table.state.host.contentHash = CookedContent();
     REQUIRE(game.table.Start());
     CHECK(game.table.Host().ServerSession()->ContentHash() == CookedContent());
+    // manifest의 해시가 아니므로 manifest의 에셋 수를 까닭으로 말하지 않는다.
+    NetSessionClientDesc desc;
+    desc.request.contentHash = game.Other();
+    desc.request.content = {.assetCount = 1, .assetsHash = 5};
+    PeerClient& peer = game.table.Join(0, Move(desc));
+    CHECK(IsRefused(game.table, peer));
+    CHECK(peer.detail.IsEmpty() == (ROCKS_BUILD_RELEASE != 0));
+    CHECK(!Has(peer.detail.View(), "the same assets"));
 }
 
 // 쿠킹한 것이 없는 서버는 같은 처지의 클라이언트도 들이지 않는다. 까닭을 서버를 열 때 알린다.

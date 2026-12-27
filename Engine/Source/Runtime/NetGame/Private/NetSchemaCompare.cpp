@@ -14,6 +14,8 @@ namespace {
 constexpr uint32 MostDetailedTypes = 8;
 // 한 타입에서 적는 필드의 수다.
 constexpr uint32 MostFieldNotes = 16;
+// 한 줄에 적는 타입의 수다. 이름이 모두 가장 길어도 로그가 줄을 자르지 않는다.
+constexpr uint32 MostNamesInLine = 24;
 
 uint32 ShortTypeHash(const ContentHash& hash) noexcept {
     uint32 value = 0;
@@ -61,6 +63,15 @@ Result<void> AddFields(const NetSchemaTable* table, NetSchemaDiffType& type,
     return Result<void>::Success();
 }
 
+// 이름을 모르면 ID다.
+void AppendTypeName(StringBuilderBase& out, StringView name, uint64 id) noexcept {
+    if (name.IsEmpty()) {
+        out.AppendFormat("{:016x}", id);
+    } else {
+        out.Append(name);
+    }
+}
+
 // "name, name and 3 more"처럼 한 줄에 이어 적는다.
 class NameLine {
 public:
@@ -68,13 +79,13 @@ public:
     }
 
     void Add(StringView name, uint64 id) noexcept {
+        if (count_ == MostNamesInLine) {
+            return;
+        }
+
         out_.Append(count_ == 0 ? label_ : StringView(", "));
         ++count_;
-        if (name.IsEmpty()) {
-            out_.AppendFormat("{:016x}", id);
-        } else {
-            out_.Append(name);
-        }
+        AppendTypeName(out_, name, id);
     }
 
     // total은 적지 못한 것까지 센 수다.
@@ -104,16 +115,38 @@ StringView ClientTypeName(const NetSchemaDigest& client, TypeRegistry& types, ui
     return {};
 }
 
-// 두 필드 목록을 견준 줄이다. 이름이 잘렸을 수 있으므로 이쪽의 것도 같은 길이로 견준다.
-void DescribeFields(StringView name, Span<const NetSchemaDiffField> theirs, const NetSchema& ours,
+// 두 필드 목록을 견준 줄이다. 이름이 잘렸을 수 있으므로 이쪽의 것도 같은 길이로 견준다. 한 struct를
+// 나눠 복제하는 필드가 둘이면 이름과 해시가 같은 것이 여럿이므로, 하나를 하나와만 짝짓는다.
+void DescribeFields(Span<const NetSchemaDiffField> theirs, const NetSchema& ours,
                     StringBuilderBase& out) noexcept {
     const usize ownCount = ours.Fields().Size();
     uint32 ownHashes[NetMaxSchemaFields] = {};
+    // 짝인 상대 필드의 자리 + 1이다. 0이면 짝이 없다.
+    uint32 pairs[NetMaxSchemaFields] = {};
     for (usize field = 0; field < ownCount; ++field) {
         ownHashes[field] = ours.FieldHash(field);
     }
 
-    out.AppendFormat("{}: ", name);
+    const auto isPaired = [&](usize index) noexcept {
+        for (usize own = 0; own < ownCount; ++own) {
+            if (pairs[own] == index + 1) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    const auto pair = [&](usize index, auto&& matches) noexcept {
+        for (usize own = 0; own < ownCount; ++own) {
+            if (pairs[own] == 0 && matches(own)) {
+                pairs[own] = static_cast<uint32>(index + 1);
+                return true;
+            }
+        }
+
+        return false;
+    };
+
     uint32 notes = 0;
     const auto note = [&](StringView before, StringView field, StringView after) noexcept {
         if (++notes <= MostFieldNotes) {
@@ -121,33 +154,31 @@ void DescribeFields(StringView name, Span<const NetSchemaDiffField> theirs, cons
                              field, after);
         }
     };
+    // 같은 것을 모두 짝지은 뒤에 이름만 같은 것을 찾는다.
     bool sameOrder = theirs.Size() == ownCount;
     for (usize index = 0; index < theirs.Size(); ++index) {
-        const NetSchemaDiffField& field = theirs[index];
-        bool sameHash = false;
-        bool sameName = false;
-        for (usize own = 0; own < ownCount; ++own) {
-            sameHash = sameHash || ownHashes[own] == field.hash;
-            sameName = sameName || NetShortSchemaName(ours.Fields()[own].name) == field.name;
+        sameOrder = sameOrder && ownHashes[index] == theirs[index].hash;
+        (void)pair(index, [&](usize own) noexcept { return ownHashes[own] == theirs[index].hash; });
+    }
+
+    for (usize index = 0; index < theirs.Size(); ++index) {
+        const StringView name = theirs[index].name;
+        if (isPaired(index)) {
+            continue;
         }
 
-        sameOrder = sameOrder && ownHashes[index] == field.hash;
-        if (!sameHash && sameName) {
-            note("", field.name, " differs");
-        } else if (!sameHash) {
-            note("only the server has ", field.name, "");
+        if (pair(index, [&](usize own) noexcept {
+                return NetShortSchemaName(ours.Fields()[own].name) == name;
+            })) {
+            note("", name, " differs");
+        } else {
+            note("only the server has ", name, "");
         }
     }
 
     for (usize own = 0; own < ownCount; ++own) {
-        const StringView ownName = NetShortSchemaName(ours.Fields()[own].name);
-        bool known = false;
-        for (const NetSchemaDiffField& field : theirs) {
-            known = known || field.hash == ownHashes[own] || field.name == ownName;
-        }
-
-        if (!known) {
-            note("only the client has ", ownName, "");
+        if (pairs[own] == 0) {
+            note("only the client has ", NetShortSchemaName(ours.Fields()[own].name), "");
         }
     }
 
@@ -256,28 +287,40 @@ Result<void> DescribeSchemaDiff(const NetSchemaDiff& diff, TypeRegistry& types,
         {NetSchemaDifference::ServerOnly, "only the server has: ", diff.serverOnly},
         {NetSchemaDifference::ClientOnly, "only the client has: ", diff.clientOnly},
         {NetSchemaDifference::Changed, "different: ", diff.changed}};
+    // 서버가 이름을 모르면 이쪽의 것을 쓴다.
+    const auto nameOf = [&](const NetSchemaDiffType& type) noexcept {
+        return type.name.IsEmpty() && client != nullptr ? ClientTypeName(*client, types, type.id)
+                                                        : type.name;
+    };
     for (const Line& line : lines) {
         NameLine names(out, line.label);
         for (const NetSchemaDiffType& type : diff.types) {
             if (type.difference == line.difference) {
-                const bool own = type.name.IsEmpty() && client != nullptr;
-                names.Add(own ? ClientTypeName(*client, types, type.id) : type.name, type.id);
+                names.Add(nameOf(type), type.id);
             }
         }
 
         names.Finish(line.total);
     }
 
+    // 답은 믿을 수 없는 상대의 것일 수 있다. 우리가 싣는 수보다 많이 견주지 않는다.
+    uint32 detailed = 0;
     for (const NetSchemaDiffType& type : diff.types) {
-        const NetTypeSchema* own = type.hasFields ? FindSchema(clientTable, type.id) : nullptr;
+        const NetTypeSchema* own = type.hasFields && detailed < MostDetailedTypes
+                                       ? FindSchema(clientTable, type.id)
+                                       : nullptr;
         if (own != nullptr) {
-            DescribeFields(type.name, diff.FieldsOf(type), own->Schema(), out);
+            ++detailed;
+            AppendTypeName(out, nameOf(type), type.id);
+            out.Append(": ");
+            DescribeFields(diff.FieldsOf(type), own->Schema(), out);
         }
     }
 
     if (diff.serverOnly == 0 && diff.clientOnly == 0 && diff.changed == 0) {
-        out.Append("no type differs in the lists; one side may have more types than a list holds, "
-                   "or compares them in another way\n");
+        out.Append("no type differs in the lists; the server may have changed its world since, so "
+                   "connecting again may work; otherwise one side has more types than a list "
+                   "holds, or compares them in another way\n");
     }
 
     return out.Status();

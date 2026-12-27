@@ -1,5 +1,6 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <NetSession/NetAuthProvider.h>
 #include <NetSession/NetSchemaExchange.h>
 #include <NetSession/NetSessionMessages.h>
 #include <NetSession/NetSessionStats.h>
@@ -131,6 +132,21 @@ struct RefusedClient final : public NetSessionClientHandler {
     bool byServer = false;
     bool beforeJoin = false;
     bool hasDetail = false;
+};
+
+// 결과를 시험이 준다.
+struct LaterAuth final : public NetAuthProvider {
+    void BeginVerify(uint64 number, Span<const uint8>, const NetAuthContext&,
+                     NetAuthSink& target) noexcept override {
+        request = number;
+        sink = &target;
+    }
+
+    void CancelVerify(uint64) noexcept override {
+    }
+
+    NetAuthSink* sink = nullptr;
+    uint64 request = 0;
 };
 
 // 타입이 다른 접속자 최대 셋과 서버다.
@@ -481,8 +497,90 @@ TEST(NetSchemaExchange_BadListsEndTheConnection) {
     REQUIRE(refusal.RunUntilClosed(0, 3 * TicksPerSecond));
     refusal.CheckReason(0);
     CHECK(refusal.server.asked == 0 && refusal.clients[0].answers == 0);
-    CHECK(refusal.HostTotal(NetSessionClosedStat(NetCloseReason::ProtocolViolation)) == 1);
+    // 서버는 Close를 세 번 보낸 뒤에 연결을 놓으며 센다.
     refusal.bed.Run(10);
+    CHECK(refusal.HostTotal(NetSessionClosedStat(NetCloseReason::ProtocolViolation)) == 1);
+    CHECK(refusal.PlayerCount() == 0);
+}
+
+// 답한 뒤에 또 온 목록은 다시 견주지 않는다. 위반이다.
+TEST(NetSchemaExchange_OnlyOneListIsAnswered) {
+    const Array<NetSchemaListType> types = MakeTypes(5);
+    Refusal refusal;
+    refusal.Start();
+    refusal.clients[0].types = &types;
+    NetSessionClient& client = refusal.Join(0);
+    REQUIRE(refusal.bed.RunUntil(
+        [&]() noexcept { return client.State() == NetSessionClientState::Rejected; }, 60));
+    CHECK(client.Connection()->TrySendMessage(Part(types.View(), 0).View()));
+    REQUIRE(refusal.RunUntilClosed(0, TicksPerSecond));
+    refusal.CheckReason(0);
+    refusal.bed.Run(10);
+    CHECK(refusal.server.asked == 1 && refusal.clients[0].answers <= 1);
+    CHECK(refusal.HostTotal(NetSessionClosedStat(NetCloseReason::ProtocolViolation)) == 1);
+    CHECK(refusal.PlayerCount() == 0);
+}
+
+// 긴 목록은 메시지마다 시한을 다시 센다. 중간에 멈춘 상대는 마지막 메시지부터 2초를 넘기지 못한다.
+TEST(NetSchemaExchange_EveryMessageRestartsTheTimeout) {
+    const Array<NetSchemaListType> types = MakeTypes(2'400);
+    Refusal refusal;
+    refusal.Start();
+    refusal.clients[0].types = &types;
+    NetSessionClient& client = refusal.Join(0);
+    REQUIRE(refusal.bed.RunUntil([&]() noexcept { return refusal.WaitingCount() == 1; }, 60));
+    refusal.bed.Run(TicksPerSecond);
+    CHECK(refusal.WaitingCount() == 1);
+    refusal.bed.SetStalled(client, true);
+    // 기다리기 시작한 지 2초가 넘었다.
+    refusal.bed.Run(TicksPerSecond + TicksPerSecond / 4);
+    CHECK(refusal.WaitingCount() == 1);
+    refusal.bed.Run(TicksPerSecond);
+    CHECK(refusal.WaitingCount() == 0 && refusal.PlayerCount() == 0);
+    CHECK(refusal.server.asked == 0);
+}
+
+// 신원을 확인하는 사이 서버의 타입이 바뀌었다. 확인을 마친 상대도 자리를 내놓고 까닭을 듣는다.
+TEST(NetSchemaExchange_VerifiedClientsGiveUpTheirSeat) {
+    const Array<NetSchemaListType> types = MakeTypes(5);
+    LaterAuth later;
+    Refusal refusal;
+    refusal.desc.server.auth = &later;
+    refusal.desc.server.schemaHash = {};
+    refusal.Start();
+    refusal.clients[0].types = &types;
+    NetSessionClient& client = refusal.Join(0);
+    REQUIRE(refusal.bed.RunUntil([&]() noexcept { return later.sink != nullptr; }, 60));
+    NetSessionServer& server = refusal.bed.Server();
+    CHECK(server.SeatCount() == 1);
+    NetSessionHash grown;
+    grown.bytes[0] = 1;
+    server.SetSchemaHash(grown);
+    later.sink->OnVerified(later.request, Result<NetAuthResult>::Success(NetAuthResult{}));
+    CHECK(refusal.WaitingCount() == 1 && server.SeatCount() == 0);
+    // 받아들인 접속자가 아니므로 World를 바꾸는 것을 막지 않고, 답도 그대로 받는다.
+    CHECK(server.TrySetWorld("/Game/Maps/Next", ""));
+    REQUIRE(refusal.RunUntilClosed(0, TicksPerSecond));
+    refusal.CheckReason(0);
+    CHECK(refusal.server.asked == 1 && refusal.clients[0].answers == 1);
+    CHECK(client.Accepted() == nullptr);
+}
+
+// 목록을 기다리는 동안 서버가 닫힌다. 답은 없고 까닭은 거절이다.
+TEST(NetSchemaExchange_ClosingServersDoNotAnswer) {
+    const Array<NetSchemaListType> types = MakeTypes(2'400);
+    Refusal refusal;
+    refusal.Start();
+    refusal.clients[0].types = &types;
+    refusal.Join(0);
+    REQUIRE(refusal.bed.RunUntil([&]() noexcept { return refusal.WaitingCount() == 1; }, 60));
+    refusal.bed.Run(10);
+    refusal.bed.Server().CloseAll(NetCloseReason::ServerShutdown, "bye");
+    CHECK(refusal.WaitingCount() == 0);
+    REQUIRE(refusal.RunUntilClosed(0, TicksPerSecond));
+    refusal.CheckReason(0);
+    refusal.bed.Run(10);
+    CHECK(refusal.server.asked == 0 && refusal.clients[0].answers == 0);
     CHECK(refusal.PlayerCount() == 0);
 }
 
