@@ -41,7 +41,7 @@ public:
     }
 
     // 볼륨을 넣는다. desc.order는 NextOrder가 준 번호다. 뺐다가 다시 넣는 볼륨은 전의 번호를 써서
-    // 순서를 지킨다. 뺀 것을 아직 보내지 않았으면 그 볼륨을 되살려 갱신으로 보내고 전의 id를 준다.
+    // 순서를 지킨다. 뺀 뒤 Build를 부르지 않았으면 그 볼륨과 요청을 되살리고 전의 id를 준다.
     // 그래야 컴포넌트가 렌더 상태를 다시 만들어도 렌더러의 가상 텍스처가 남는다. 오류: order가
     // 0이거나 texture가 null이면 InvalidArgument, 자리가 없으면 CapacityExceeded, 할당 실패.
     Result<render::RenderVirtualTextureVolumeId>
@@ -73,7 +73,8 @@ public:
     // 보낼 것을 arena에 만들어 out에 싣는다. 오류: 할당 실패(Commit(false)를 부른 것과 같다).
     Result<void> Build(FrameArena& arena, render::SceneChangeList& out) noexcept;
 
-    // Build로 만든 packet의 결과다. 거부됐으면 다음 Build가 다시 싣는다.
+    // Build로 만든 packet의 결과다. 거부됐으면 다음 Build가 다시 싣는다. Build 없이 불러도 된다.
+    // 그때는 아무것도 보낸 것으로 보지 않는다.
     void Commit(bool accepted) noexcept;
 
     // 연결을 뗀다. 모두 잊지만 순서 번호와 id의 generation은 이어 간다.
@@ -123,6 +124,8 @@ private:
     // 렌더러가 아직 받지 않은 요청이다. 빼는 중인 볼륨은 되살아날 수 있어 그 요청도 남긴다.
     Array<render::RenderVirtualTextureInvalidate> invalidates_;
     Array<render::RenderVirtualTexturePreload> preloads_;
+    // 이번 목록에 요청을 실었다.
+    bool requestsInFlight_ = false;
     uint64 lastOrder_ = 0;
     uint32 count_ = 0;
 };

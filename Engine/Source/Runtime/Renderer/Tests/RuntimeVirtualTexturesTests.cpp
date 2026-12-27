@@ -490,8 +490,8 @@ TEST(RuntimeVirtualTextures_RegionOfAWorldBox) {
 // 바뀐 범위에 닿는 페이지만, 이 장면의 그 가상 텍스처에서만 다시 그린다.
 TEST(RuntimeVirtualTextures_RedrawsWhatTheDamageTouches) {
     Bench bench;
-    // 오래 보지 않은 타일은 다시 그리지 않고 버린다. 그 전에 모두 만든다.
-    bench.settings.textures.budget.pages = 16;
+    // 오래 보지 않은 타일은 다시 그리지 않고 버린다. 그 전에 모두 만들고 다시 그린다.
+    bench.settings.textures.budget.pages = 32;
     REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(3));
     const VirtualTextureId id = bench.Visible();
     REQUIRE(!id.IsNull());
@@ -554,6 +554,23 @@ TEST(RuntimeVirtualTextures_PreloadsAWorldBox) {
     CHECK(tooCoarse.Error() == ErrorCode::InvalidArgument);
     CHECK(unknown.Error() == ErrorCode::NotFound);
     CHECK(bench.painter.painted == 5);
+}
+
+// 볼륨의 먼 쪽 끝에 닿기만 한 상자는 마지막 줄의 페이지를 만든다. 격자에 맞춘 스트리밍 셀이 그렇다.
+TEST(RuntimeVirtualTextures_PreloadsABoxThatTouchesTheFarEdge) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(3));
+    const usize painted = bench.painter.painted;
+    TestPreload side =
+        bench.Preload(Box<double>(Vec3d(1000.0, 0.0, 0.0), Vec3d(2000.0, 1000.0, 500.0)), 0);
+    REQUIRE(bench.Frames(4));
+    CHECK(side.State() == VirtualTexturePreloadState::Done);
+    CHECK(bench.painter.painted == painted + 4);
+    TestPreload corner =
+        bench.Preload(Box<double>(Vec3d(1000.0, 1000.0, 0.0), Vec3d(2000.0, 2000.0, 500.0)), 0);
+    REQUIRE(bench.Frames(3));
+    CHECK(corner.State() == VirtualTexturePreloadState::Done);
+    CHECK(bench.painter.painted == painted + 4);
 }
 
 // 준비하던 것으로 바뀌면 새것에 다시 부른다. 옛것이 없어졌다고 끝난 것이 아니다.

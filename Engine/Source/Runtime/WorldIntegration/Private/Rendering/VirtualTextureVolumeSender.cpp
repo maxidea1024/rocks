@@ -131,11 +131,6 @@ void VirtualTextureVolumeSender::Remove(render::RenderVirtualTextureVolumeId id)
     }
 
     --count_;
-    if (!entry->sent) {
-        Free(id.slot.index);
-        return;
-    }
-
     entry->state = EntryState::Leaving;
     entry->dirty = false;
 }
@@ -214,6 +209,13 @@ VirtualTextureVolumeSender::RequestPreload(render::RenderVirtualTextureVolumeId 
 
 Result<void> VirtualTextureVolumeSender::Build(FrameArena& arena,
                                                render::SceneChangeList& out) noexcept {
+    // 렌더러가 모르는 볼륨은 뺄 것도 없다.
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        if (entries_[index].state == EntryState::Leaving && !entries_[index].sent) {
+            Free(index);
+        }
+    }
+
     if (auto built = BuildVolumes(arena, out); !built) {
         return built;
     }
@@ -282,6 +284,7 @@ Result<void> VirtualTextureVolumeSender::BuildRequests(FrameArena& arena,
 
     out.virtualTextureInvalidates = invalidates.Value();
     out.virtualTexturePreloads = preloads.Value();
+    requestsInFlight_ = true;
     return Result<void>::Success();
 }
 
@@ -337,7 +340,10 @@ Result<void> VirtualTextureVolumeSender::BuildVolumes(FrameArena& arena,
 }
 
 void VirtualTextureVolumeSender::Commit(bool accepted) noexcept {
-    if (accepted) {
+    // World를 만들지 않은 프레임도 Commit을 부른다. 싣지 않은 요청은 그대로 둔다.
+    const bool requestsDone = requestsInFlight_ && accepted;
+    requestsInFlight_ = false;
+    if (requestsDone) {
         // Build와 Commit 사이에는 더해지지 않으므로 모두 보냈거나, 빠지는 볼륨의 것이다. 미리
         // 부르기는 이제 packet을 받은 쪽이 끝낸다.
         invalidates_.Clear();
@@ -373,6 +379,7 @@ void VirtualTextureVolumeSender::Clear() noexcept {
         Free(index - 1);
     }
 
+    requestsInFlight_ = false;
     count_ = 0;
 }
 

@@ -344,7 +344,7 @@ Result<void> VirtualTextureGpu::CheckRoom(const graphics::Device& device,
             VirtualTextureDesc placed = desc;
             placed.pool = pool.id;
             return system_.LockedPagesFit(placed) ? Out::Success()
-                                                  : Out::Failure(ErrorCode::InvalidArgument);
+                                                  : Out::Failure(ErrorCode::CapacityExceeded);
         }
     }
 
@@ -353,7 +353,7 @@ Result<void> VirtualTextureGpu::CheckRoom(const graphics::Device& device,
     const bool fits =
         tiles.x != 0 && VirtualTextureSystem::LocksFit(VirtualTextureSystem::LockedPageCount(desc),
                                                        static_cast<uint32>(tiles.x * tiles.y - 1));
-    return fits ? Out::Success() : Out::Failure(ErrorCode::InvalidArgument);
+    return fits ? Out::Success() : Out::Failure(ErrorCode::CapacityExceeded);
 }
 
 void VirtualTextureGpu::Remove(VirtualTextureId texture, Array<RenderHandle>& retired) noexcept {

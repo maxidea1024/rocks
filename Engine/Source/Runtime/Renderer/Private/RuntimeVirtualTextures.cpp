@@ -257,6 +257,11 @@ bool RuntimeVirtualTextures::AdvancePreload(Preload& preload,
         return true;
     }
 
+    // 곧 바뀐다. 지금 것에 만들면 바뀌면서 사라진다.
+    if (entry->preparing) {
+        return false;
+    }
+
     const VirtualTextureId visible = entry->visible->id;
     if (preload.target == visible) {
         if (textures.System().IsPreloading(preload.running)) {

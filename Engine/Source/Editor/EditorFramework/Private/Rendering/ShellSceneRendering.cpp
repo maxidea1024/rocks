@@ -30,7 +30,7 @@ constexpr float ShellTestFogDensity = 2.0e-3f;
 
 // 프레임에 실을 일이 있는가다: 장면 제거, view가 있는 packet, 바뀜이 있는 packet(37.13절 4), 지형
 // grass map(Renderer 55.7절)이나 render target 그리기(RenderTargetTexture 7.4절) 요청이 있는
-// packet(view가 없어도 그린다).
+// packet(view가 없어도 그린다), 가상 텍스처의 미리 부르기가 있는 packet(한 번만 싣는다).
 bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
                       Span<const render::RenderSceneId> removed) noexcept {
     if (!removed.IsEmpty()) {
@@ -39,7 +39,8 @@ bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
 
     for (const render::RendererFramePacket& packet : packets) {
         if (!packet.views.IsEmpty() || !packet.terrainGrassMaps.IsEmpty() ||
-            !packet.targetDraws.requests.IsEmpty() || render::HasSceneChanges(packet.changes)) {
+            !packet.targetDraws.requests.IsEmpty() || render::HasSceneChanges(packet.changes) ||
+            render::HasSceneRequests(packet.changes)) {
             return true;
         }
     }
@@ -566,8 +567,8 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
 
     // 실을 것이 없으면(그릴 view도 바뀜도 제거도 없다 — Realtime이 꺼진 viewport만 있는 World)
     // 보내지 않는다(STD202). 셰이더를 채택할 프레임은 비어 있어도 보낸다(STD391). 빈 프레임은
-    // 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release 대기가 lane 마커를 받는다(실은 바뀜이
-    // 없어 잃는 변경도 없다).
+    // 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release 대기가 lane 마커를 받는다(실은 바뀜도
+    // 요청도 없어 잃는 것이 없다).
     if (!adoption && !CarriesSceneWork(packets, removed)) {
         scenes_.Abandon(Move(frame));
         if (built) {

@@ -265,6 +265,38 @@ TEST(VirtualTextureVolumeSender_SendsRequestsUntilAccepted) {
     CHECK(preload.Value()->Error() == ErrorCode::NotFound);
 }
 
+// 목록을 만들지 않은 프레임의 Commit은 요청을 지우지 않는다. 렌더러를 준비하는 동안 그렇다.
+TEST(VirtualTextureVolumeSender_KeepsRequestsThatWereNotBuilt) {
+    SenderRig rig;
+    const render::RenderVirtualTextureVolumeDesc desc = rig.Desc();
+    auto volume = rig.sender.Add(desc);
+    REQUIRE(volume);
+    rig.sender.InvalidateAll(volume.Value(), NormalPriority);
+    rig.sender.Invalidate(volume.Value(), RequestedBox(0.0), HighPriority);
+    auto preload = rig.sender.RequestPreload(volume.Value(), RequestedBox(0.0), 1);
+    REQUIRE(preload);
+    rig.sender.Commit(true);
+    CHECK(preload.Value()->State() == render::VirtualTexturePreloadState::Waiting);
+
+    // 렌더러가 아직 모르는 볼륨이 렌더 상태를 다시 만들어도 같은 볼륨이다.
+    rig.sender.Remove(volume.Value());
+    auto back = rig.sender.Add(desc);
+    REQUIRE(back);
+    CHECK(back.Value() == volume.Value() && rig.sender.Count() == 1);
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTextureVolumeAdds.Size() == 1);
+    CHECK(rig.changes.virtualTextureVolumeUpdates.IsEmpty());
+    CHECK(rig.changes.virtualTextureInvalidates.Size() == 2);
+    CHECK(rig.changes.virtualTexturePreloads.Size() == 1);
+
+    // 받은 뒤의 Commit은 두 번 불러도 같다.
+    rig.sender.Commit(true);
+    rig.sender.InvalidateAll(volume.Value(), HighPriority);
+    rig.sender.Commit(true);
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTextureInvalidates.Size() == 1);
+}
+
 // 상자가 너무 많거나 메모리가 없으면 그 우선순위는 전체다. 범위를 잃지 않는다.
 TEST(VirtualTextureVolumeSender_TooManyInvalidatesBecomeAll) {
     SystemAllocator backing;
@@ -351,6 +383,8 @@ TEST(VirtualTextureVolumeSender_RequestsFollowTheVolume) {
     auto early = rig.sender.RequestPreload(unsent.Value(), RequestedBox(0.0), 0);
     REQUIRE(early);
     rig.sender.Remove(unsent.Value());
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTexturePreloads.IsEmpty());
     CHECK(early.Value()->Error() == ErrorCode::NotFound);
     auto last = rig.sender.Add(rig.Desc());
     REQUIRE(last);

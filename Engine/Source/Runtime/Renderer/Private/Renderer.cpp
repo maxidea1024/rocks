@@ -247,9 +247,17 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 볼륨을 받기 전에 실패하면 packet의 미리 부르기도 그 까닭으로 끝난다.
+    const auto refuse = [&packet](ErrorCode error) noexcept {
+        for (const RenderVirtualTexturePreload& preload : packet.changes.virtualTexturePreloads) {
+            preload.source->Fail(error);
+        }
+
+        return Result<void>::Failure(error);
+    };
     auto found = FindOrCreateScene(packet.scene);
     if (!found) {
-        return Result<void>::Failure(found.Error());
+        return refuse(found.Error());
     }
 
     RenderScene& scene = *scenes_[found.Value()];
@@ -257,8 +265,24 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 장면 행·메시 테이블 용량을 먼저 확보한다(할당 실패면 packet 전체가 바뀌지 않는다 — 22.3절
     // 개정 23).
     if (auto reserved = scene.Reserve(packet.changes); !reserved) {
-        return reserved;
+        return refuse(reserved.Error());
     }
+
+    // 쌓은 결과는 장면이 바뀌면 버린다. 아래 어디서 실패해도 일부는 바뀌었을 수 있으므로 먼저
+    // 올린다. 한 프레임에 한 번만 올린다.
+    bool pathTracingInvalidated = false;
+    const auto invalidatePathTracing = [&]() noexcept {
+        pathTracingInvalidation_ += pathTracingInvalidated ? 0 : 1;
+        pathTracingInvalidated = true;
+    };
+    if (HasSceneChanges(packet.changes)) {
+        invalidatePathTracing();
+    }
+
+    // 가상 텍스처 볼륨(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체)과 그 요청이다.
+    // 다른 것을 읽지 않고 실패하지 않으므로, 게임이 다시 보내지 않는 요청을 먼저 받는다.
+    scene.VirtualTextureVolumes().Apply(packet.changes);
+    scene.ApplyVirtualTextureRequests(packet.changes);
 
     if (auto copied = terrainGrassMaps_.TryAppend(packet.terrainGrassMaps); !copied) {
         return copied;
@@ -369,9 +393,6 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.LocalFogVolumes().Apply(packet.changes);
     // 이종 볼륨(47.5a절 HV1 — 제거 → 추가 → 값 교체)이다.
     scene.HeterogeneousVolumes().Apply(packet.changes);
-    // 가상 텍스처 볼륨(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체)이다.
-    scene.VirtualTextureVolumes().Apply(packet.changes);
-    scene.ApplyVirtualTextureRequests(packet.changes);
     // 지형 component(45.2.3절 TNR1 — 제거 → 추가 → 값 교체, 머티리얼 제거 앞)다. GPU Scene 바깥
     // 행은 아래 gpuScene.Update가 올린다.
     scene.Terrains().Apply(packet.changes, materials_, gpuScene);
@@ -381,6 +402,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     RemoveSparseVolumeTextures(packet.changes);
     RemoveProfiles(packet.changes);
     ApplyMaterialChanges(packet.scene);
+    if (scene.ClothChangeFrame() == frame) {
+        invalidatePathTracing();
+    }
+
     // 입자 묶음(53.13절 FU13)이다. 머티리얼 판정 뒤, 행 상태를 올리는 GPU Scene 갱신 앞이다.
     if (auto built = particles_.Build(packet.particles, particleSettings_, maxParticleDataElements_,
                                       meshes_, materials_, scene, frame);
@@ -409,9 +434,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     const bool drawsVirtualTextures = virtualTextureSupported_ && virtualTextureEnabled_;
     const bool mainPassChanged =
         scene.UpdateVirtualTexturePrimitives(drawsVirtualTextures, showsVirtualTextureOnly);
-    // 장면은 이미 바뀌었다. 아래가 실패해도 다음 프레임이 바뀐 것을 알게 바로 올린다.
-    if (HasSceneChanges(packet.changes) || scene.ClothChangeFrame() == frame || mainPassChanged) {
-        ++pathTracingInvalidation_;
+    if (mainPassChanged) {
+        invalidatePathTracing();
     }
 
     scene.CollectVirtualTextureDamage(materials_);

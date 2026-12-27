@@ -457,6 +457,12 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            changes.releaseEngineDefaultMaterial;
 }
 
+// 장면을 바꾸지 않지만 렌더러가 한 번은 받아야 하는 요청이 있는지다. 그릴 view와 바뀜이 없는
+// packet도 이것이 참이면 보내야 한다. 프레임마다 다시 싣는 요청(SVT 스트리밍)은 세지 않는다.
+inline bool HasSceneRequests(const SceneChangeList& changes) noexcept {
+    return !changes.virtualTexturePreloads.IsEmpty();
+}
+
 // 이미 있는 전역 값(머티리얼·profile·라이트맵 atlas)의 내용을 바꾸는가다. 전역 값은 한 packet에만
 // 실리지만 모든 장면의 그림이 달라질 수 있으므로, 참이면 packet의 장면만이 아니라 모든 장면을 다시
 // 그린다.

@@ -98,9 +98,9 @@ public:
                                  const VirtualTextureDesc& desc, uint64 frame) noexcept;
 
     // 지금 있는 것을 그대로 둔 채 Add할 자리가 있는지 본다. 로그를 남기지 않는다. 성공이면 Add는
-    // 할당에만 실패할 수 있다. desc의 모양은 옳아야 한다. 오류: layout이 장치에 맞지 않거나 잠글
-    // 페이지가 풀에 들어가지 않으면 InvalidArgument, 장면의 공간이 모자라면 CapacityExceeded. 다른
-    // 것을 없애거나 풀을 키우면 풀릴 수 있다.
+    // 할당에만 실패할 수 있다. desc의 모양은 옳아야 한다. 오류: 잠글 페이지가 풀에 들어가지 않거나,
+    // 풀에 타일이 둘도 들어가지 않거나, 장면의 공간이 모자라면 CapacityExceeded. 다른 것을 없애거나
+    // 풀을 키우면 풀릴 수 있다.
     Result<void> CheckRoom(const graphics::Device& device, const VirtualTexturePoolLayout& layout,
                            const VirtualTextureDesc& desc) const noexcept;
 

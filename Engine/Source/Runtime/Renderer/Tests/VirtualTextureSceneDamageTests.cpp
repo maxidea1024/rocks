@@ -203,6 +203,9 @@ TEST(VirtualTextureSceneDamage_FollowsMaterialsAndSections) {
     // 다른 머티리얼을 배정한다.
     TestMaterialOptions options;
     options.usesParameter = true;
+    // 자르는 머티리얼이라야 값만 바뀌어도 바뀐 목록에 든다.
+    options.blendMode = BlendMode::Masked;
+    options.usesOpacityMask = true;
     TestMaterial tinted(bench.allocator, options);
     constexpr RenderMaterialId TintedId{SlotHandle{1, 1}};
     REQUIRE(tinted.ready && bench.materials.table.Add(TintedId, tinted.Desc()));

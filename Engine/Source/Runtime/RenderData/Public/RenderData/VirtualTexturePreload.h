@@ -19,7 +19,9 @@ enum class VirtualTexturePreloadState : uint8 {
 
 // 런타임 가상 텍스처의 한 범위를 미리 만드는 요청의 상태다(Docs/Design/VirtualTexture 8.4절).
 // VirtualTextureVolumeComponent::RequestPreload가 만들어 돌려준다. 게임이 놓아도 요청은 이어진다.
-// 한 번 끝나면 바뀌지 않는다. 장면을 그리는 동안에만 나아간다.
+// 한 번 끝나면 바뀌지 않는다. 장면을 그리는 동안에만 나아간다. 풀이 화면에 보이는 페이지로
+// 가득하거나 그릴 머티리얼이 준비되지 않으면 기한 없이 기다리므로, 오래 기다릴 수 없는 게임은
+// 스스로 시간을 재고 Cancel을 부른다. 끝난 페이지도 오래 보지 않으면 다른 페이지에 밀려 빠진다.
 //
 // 사용 예(컷신 앞):
 //   auto preload = volume.RequestPreload(Box<double>(low, high), 0);
