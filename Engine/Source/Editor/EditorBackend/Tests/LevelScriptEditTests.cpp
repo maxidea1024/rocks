@@ -19,6 +19,8 @@
 #include <WorldTestFixtures/LevelScriptFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
+#include "PackageTrackerTestSupport.h"
+
 // 레벨 스크립트 바꾸기의 되돌리기 시험이다(Docs/Design/LevelScript 11.10절 LS4b1): 만들기·바꾸기·
 // 지우기의 undo·redo, 들어오는 참조, 취소, 거부, Transaction 없이 하기.
 #if ROCKS_WITH_EDITOR_DATA
@@ -81,8 +83,15 @@ struct ScriptEditBench {
         return SetLevelScriptRecorded(History(), *world, level, {});
     }
 
-    // Level의 필드와 World의 조회가 모두 script이고 actors에 count개가 있는지다.
+    // Level의 필드와 World의 조회가 모두 script이고 등록까지 끝났으며 actors에 count개가 있는지다.
     bool Shows(ObjectHandle script, usize count) noexcept {
+        if (!script.IsNull()) {
+            auto state = world->GetActorState(script);
+            if (!state || state.Value() != ActorState::Initialized) {
+                return false;
+            }
+        }
+
         auto field = world->With<Level>(level, [&](Level& value) noexcept {
             return value.LevelScriptActor() == script && value.Actors().Size() == count;
         });
@@ -215,6 +224,108 @@ TEST(LevelScriptEdit_CancelRestoresAfterAFailedCreate) {
     // 만들다 실패한 것은 다음 정리 때 목록에서 빠진다.
     REQUIRE(bench.world->Settle());
     CHECK(bench.Shows(script.Value(), count) && bench.History().UndoCount() == 1);
+}
+
+// 한 Transaction 안에서 여러 번 바꿔도 한 번에 되돌아간다.
+TEST(LevelScriptEdit_SeveralChangesInOneTransaction) {
+    ScriptEditBench bench;
+    REQUIRE(bench.ready);
+    TransactionHistory& history = bench.History();
+    auto first = bench.Set<PlainLevelScript>();
+    REQUIRE(first);
+    const usize count = bench.ActorCount();
+    const auto change = [&bench, &history](bool cancel) noexcept {
+        TransactionScope scope(history, "Change Twice");
+        const auto traced = ClassRef<LevelScript>::Of<TraceLevelScript>();
+        const auto plain = ClassRef<LevelScript>::Of<PlainLevelScript>();
+        CHECK(SetLevelScriptRecorded(history, *bench.world, bench.level, traced));
+        CHECK(SetLevelScriptRecorded(history, *bench.world, bench.level, {}));
+        auto last = SetLevelScriptRecorded(history, *bench.world, bench.level, plain);
+        CHECK(last && (!cancel || scope.Cancel()));
+        return last ? last.Value() : ObjectHandle{};
+    };
+    (void)change(true);
+    CHECK(bench.Shows(first.Value(), count) && history.UndoCount() == 1);
+    const ObjectHandle last = change(false);
+    REQUIRE(history.UndoCount() == 2);
+    for (uint32 round = 0; round < 2; ++round) {
+        CHECK(bench.Shows(last, count));
+        REQUIRE(history.Undo());
+        CHECK(bench.Shows(first.Value(), count));
+        REQUIRE(history.Redo());
+    }
+
+    CHECK(bench.Shows(last, count));
+}
+
+// 레벨 스크립트의 root에 붙은 다른 액터는 떨어졌다가 undo에서 다시 붙는다.
+TEST(LevelScriptEdit_AttachedActorComesBack) {
+    ScriptEditBench bench;
+    REQUIRE(bench.ready);
+    World& world = *bench.world;
+    auto script = bench.Set<PlainLevelScript>();
+    auto other = world.SpawnActor<Actor>();
+    REQUIRE(script && other);
+    auto root = world.AddComponent<SceneComponent>(script.Value());
+    auto child = world.AddComponent<SceneComponent>(other.Value());
+    REQUIRE(root && child);
+    REQUIRE(world.With<SceneComponent>(child.Value(), [&](SceneComponent& value) noexcept {
+        CHECK(value.AttachTo(root.Value()));
+    }));
+    const auto parent = [&world, &child]() noexcept {
+        return world
+            .With<SceneComponent>(child.Value(),
+                                  [](SceneComponent& value) noexcept { return value.Parent(); })
+            .Value();
+    };
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(bench.Remove());
+        CHECK(parent().IsNull());
+        REQUIRE(bench.History().Undo());
+        CHECK(parent() == root.Value());
+    }
+}
+
+// 기록 밖에서 다른 레벨 스크립트를 만들었으면 되살리기를 건너뛰고, 그 앞의 기록까지 갈 수 있다.
+TEST(LevelScriptEdit_UnrecordedScriptDoesNotBlockUndo) {
+    ScriptEditBench bench;
+    REQUIRE(bench.ready);
+    TransactionHistory& history = bench.History();
+    ObjectHandle spawned{};
+    {
+        TransactionScope scope(history, "Add Actor");
+        auto made = editor::SpawnActorRecorded<Actor>(history, *bench.world);
+        REQUIRE(made);
+        spawned = made.Value();
+    }
+
+    REQUIRE(bench.Set<PlainLevelScript>());
+    REQUIRE(bench.Set<TraceLevelScript>());
+    auto outside =
+        bench.world->SetLevelScript(bench.level, ClassRef<LevelScript>::Of<PlainLevelScript>());
+    REQUIRE(outside);
+    REQUIRE(bench.world->Settle());
+    while (history.UndoCount() > 0) {
+        REQUIRE(history.Undo());
+        CHECK(bench.world->GetLevelScript(bench.level) == outside.Value());
+    }
+
+    CHECK(!bench.world->HasActor(spawned));
+}
+
+// 레벨의 패키지가 dirty가 된다. 기록 없이 하다가 실패해도 알림이 다음 변경에 섞이지 않는다.
+TEST(LevelScriptEdit_MarksTheLevelPackage) {
+    ScriptEditBench bench;
+    REQUIRE(bench.ready);
+    editor::package_tracker_test::TestPackageTracker tracker;
+    const AssetId package = editor::package_tracker_test::TestPackageId(1);
+    REQUIRE(tracker.Open(package) && tracker.Assign(bench.level, package));
+    bench.History().SetPackageTracker(&tracker);
+    REQUIRE(bench.Set<PlainLevelScript>());
+    CHECK(tracker.Dirty(package));
+    REQUIRE(bench.History().Undo());
+    CHECK(!tracker.Dirty(package));
+    bench.History().SetPackageTracker(nullptr);
 }
 
 TEST(LevelScriptEdit_RefusalsChangeNothing) {

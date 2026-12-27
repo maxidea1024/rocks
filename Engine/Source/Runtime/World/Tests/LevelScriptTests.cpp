@@ -548,7 +548,20 @@ TEST(LevelScript_DestroyAndRestoreKeepsTheHandle) {
         CHECK(fixture.Field(level) == script.Value());
         CHECK(fixture.ActorAt(level, position) == script.Value());
         CHECK(fixture.ActorAt(level, position + 1) == after.Value());
-        CHECK(world.GetComponentState(component.Value()));
+        // 등록까지 끝난 채다. 뒤에 더한 Component도 등록되고 재생성이 받는다.
+        CHECK(world.GetActorState(script.Value()).Value() == ActorState::Initialized);
+        const auto registered = [&world](ObjectHandle part) noexcept {
+            auto read = world.With<Component>(
+                part, [](Component& value) noexcept { return value.IsRegistered(); });
+            return read && read.Value();
+        };
+        CHECK(registered(component.Value()));
+        auto late = world.AddComponent<SceneComponent>(script.Value());
+        REQUIRE(late);
+        CHECK(registered(late.Value()));
+        REQUIRE(world.DestroyComponent(late.Value()));
+        REQUIRE(world.Settle());
+        REQUIRE(world.Objects().Collect(world.Access()));
         auto kept =
             world.With<LinkedLevelScript>(script.Value(), [&](LinkedLevelScript& value) noexcept {
                 return value.target.entity == Marker;

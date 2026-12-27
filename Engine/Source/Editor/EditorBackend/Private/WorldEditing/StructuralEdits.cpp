@@ -28,7 +28,7 @@ namespace {
 // 삭제 루트 번호가 없음(삭제 집합 밖)이다.
 constexpr uint32 OutsideDelete = NumericLimits<uint32>::Max();
 
-// World 장부 간선 필드 수다(Level actors, Actor components·rootComponent).
+// World 장부 간선 필드 수다(Level actors·levelScript, Actor components·rootComponent).
 constexpr usize LedgerFieldCount = 4;
 
 // 삭제 집합의 노드 하나와 그 루트 번호다(handle 순 정렬).
@@ -1117,6 +1117,11 @@ Result<ObjectHandle> SetLevelScriptRecorded(TransactionHistory& history, World& 
 
     auto made = world.SetLevelScript(level, scriptClass);
     if (!made) {
+        if (!previous.IsNull() && !entered.Value()) {
+            // 앞에서 표시한 패키지가 다음 변경의 알림에 섞이지 않게 지금 알린다.
+            history.NoteUnrecorded();
+        }
+
         return made;
     }
 

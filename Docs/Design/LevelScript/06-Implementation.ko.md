@@ -125,7 +125,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4a | 이름 계산(`LevelScriptNames` — 4.8절 "생성 경로"의 구간 바꾸기, 예약 이름, 충돌 번호, 필드 이름). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-27) |
 | LS4b | Outliner "레벨 스크립트" 항목과 Details 편집, 명령 거부(4.1절), 레벨 스크립트 제거 | Strata ME7–ME9 push |
 | LS4b1 | 되돌리기 기반: `World::DestroyLevelScript`·`RestoreLevelScript`, `SetLevelScriptRecorded`(아래). 화면을 모른다. LS4b보다 먼저 한다 | 끝(2026-12-27) |
-| LS4c | 레벨 스크립트 열기: 템플릿 파일 만들기, 컴파일 완료 통지 뒤 `SetLevelScript`, 편집기로 열기, 프로젝트 설정 `DefaultLevelScriptClass` | LS4b |
+| LS4c | 레벨 스크립트 열기: 템플릿 파일 만들기, 컴파일 완료 통지 뒤 `SetLevelScriptRecorded`, 편집기로 열기, 프로젝트 설정 `DefaultLevelScriptClass` | LS4b |
 | LS4d | 참조 추가와 이벤트 추가: LSP `sparks.levelScript.addReference`·`addEvent` | LS4c, Sparks 세션과 명령 형식 합의 |
 | LS4e | 창 self-test와 스냅숏 확인 | LS4d |
 
@@ -133,6 +133,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - `World::DestroyLevelScript(actor, hold)`: `DestroyActor(actor, hold)`와 같고 레벨 스크립트만 받는다. `levelScript` 간선을 끊고 파괴 대기에 넣는다. Level의 레벨 스크립트가 아닌 액터는 `InvalidArgument`다. 편집 World 전용이다. 실패하면 간선도 그대로다.
   - `World::RestoreLevelScript(level, …)`: `RestoreActor`와 같고, 되살린 뒤 `levelScript`를 잇는다. Level에 이미 하나가 있으면 `AlreadyExists`, 되살린 것이 LevelScript가 아니면 `TypeMismatch`, PrimitiveComponent가 있으면 `InvalidArgument`(`LevelScriptCollider`)다. 실패하면 되살린 것을 지우고 Level에는 레벨 스크립트가 없다.
   - `SetLevelScriptRecorded(history, world, level, scriptClass)`(EditorBackend): 옛것이 있으면 없애고 기록한 뒤 새것을 만들고 기록한다. `levelScript`는 `actors`와 같은 장부 간선이라 강한 참조 끊기에 넣지 않는다. 클래스는 아무것도 바꾸기 전에 검사한다(`World::CheckSetLevelScript`). 새것을 만들다가 실패하면 옛것을 없앤 기록이 Transaction에 남으므로, 다른 기록 진입점처럼 호출자가 Transaction을 취소해 되돌린다.
+  - 기록 밖에서 다른 레벨 스크립트가 생긴 뒤의 undo·redo는 되살리기를 Warning과 함께 건너뛴다. Level에는 하나뿐이다. 오류로 두면 실행 취소가 그 자리에서 늘 멈춘다. 편집기는 늘 `SetLevelScriptRecorded`를 Transaction 안에서 부른다(LS4c의 컴파일 완료 뒤 만들기도 같다).
   - 옛것을 가리키던 강한 참조는 끊어 기록한다(액터 삭제와 같다). 새것으로 옮기지 않는다. 클래스가 다르면 맞는 참조인지 알 수 없다.
 - 같은 패키지의 최상위 선언, 그리고 Sparks가 이미 쓰는 타입 이름(`World`, `Actor` 등)은 클래스 이름 충돌로 본다. LS4c가 `PickLevelScriptName`의 질문에 넣는다.
 

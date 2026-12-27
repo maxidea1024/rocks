@@ -413,9 +413,15 @@ Result<ObjectHandle> World::RestoreLevelScript(ObjectHandle level, Span<const ui
         return restored;
     }
 
-    // SetLevelScript처럼 등록까지 끝난 뒤 잇는다. 등록 hook이 파괴를 요청했으면 잇지 않는다.
+    // 묶음 편입은 레벨 스크립트를 깨우지 않는다(레벨에서 마지막 — FinishLevelScript의 몫). 여기서는
+    // SetLevelScript처럼 등록까지 끝낸 뒤 잇는다. 실패하면 FinishSpawning이 정리한다. 등록 hook이
+    // 파괴를 요청했으면 잇지 않는다.
     ObjectAccessScope scope(Access());
     const ObjectHandle actor = restored.Value();
+    if (auto finished = FinishSpawning(actor); !finished) {
+        return Out::Failure(finished.Error());
+    }
+
     const ActorRecord* made = FindActorRecord(actor);
     if (made == nullptr || made->state == ActorState::PendingDestroy) {
         return Out::Failure(ErrorCode::Destroyed);
