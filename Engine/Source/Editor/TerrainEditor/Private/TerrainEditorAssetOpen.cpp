@@ -13,10 +13,12 @@ namespace rocks {
 
 Result<TerrainEditorOpenedAsset> TerrainEditorOpenAsset(editor::EditorWorldServices& services,
                                                         const AssetId& asset) noexcept {
-    // 집합이 없으면 OpenAsset도 NotReady다(같은 조건).
     EditorPackageSet* set = services.AssetPackages();
     if (set == nullptr) {
-        return Result<TerrainEditorOpenedAsset>::Failure(ErrorCode::NotReady);
+        // 열 수 없는 까닭은 OpenAsset이 안다(열린 World 없음 NotReady, 닫는 중 Busy).
+        auto refused = services.OpenAsset(asset);
+        return Result<TerrainEditorOpenedAsset>::Failure(refused ? ErrorCode::NotReady
+                                                                 : refused.Error());
     }
 
     // 부르는 쪽이 지형 World의 객체를 읽는 중이어도(World::With) 에셋 패키지의 객체를 읽는다.

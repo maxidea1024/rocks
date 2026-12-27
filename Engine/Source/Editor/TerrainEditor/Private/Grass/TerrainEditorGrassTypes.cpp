@@ -5,6 +5,7 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Terrain/Grass/TerrainGrassType.generated.h>
 #include <Terrain/Grass/TerrainGrassType.h>
@@ -19,7 +20,9 @@ Result<bool> TerrainEditorGrassTypes::Read(const AssetId& id, const Visitor& vis
         return Result<bool>::Success(false);
     }
 
-    // 대표 에셋은 이름이 빈 자식이다.
+    // 지형 World의 프레임 안에서 부르므로 에셋 패키지의 접근 범위를 연다. 대표 에셋은 이름이 빈
+    // 자식이다.
+    ObjectAccessScope scope(packages->Access());
     ObjectRegistry& registry = packages->Registry();
     auto asset = registry.FindChild(packages->Access(), package->package, StringView());
     if (!asset) {

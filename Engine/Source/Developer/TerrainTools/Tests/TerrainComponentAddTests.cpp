@@ -379,11 +379,28 @@ TEST(TerrainComponentOps_AddLayers) {
     }
 }
 
+// 정점마다 다른 칠이다(줄이나 칸을 잘못 읽으면 값이 다르다).
+uint8 AddVariedWeight(usize index) noexcept {
+    constexpr usize StepX = 7;
+    constexpr usize StepY = 13;
+    constexpr usize Period = 241;
+    return static_cast<uint8>(1 + (index % AddSide * StepX + index / AddSide * StepY) % Period);
+}
+
 // 여덟 방향 모두 이웃과 겹치는 정점의 weight가 같다. 레벨을 다시 열 때 맞출 값이 없다.
 TEST(TerrainComponentOps_AddContinuesPaint) {
     OpsScene scene(OpsLayerCount, true);
     REQUIRE(scene.ready);
     World& world = scene.GetWorld();
+    CHECK(world.With<TerrainComponent>(scene.component, [&](TerrainComponent& value) noexcept {
+        REQUIRE(value.EditData() != nullptr);
+        for (TerrainEditLayerWeights& weights : value.EditData()->layers[OpsBase].weights) {
+            for (usize index = 0; index < weights.weights.Size(); ++index) {
+                weights.weights[index] = AddVariedWeight(index);
+            }
+        }
+    }));
+
     const IntVec2 keys[] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
     TerrainDiscardChangeSink sink;
     Array<ObjectHandle> added(TerrainAllocator());
@@ -403,7 +420,7 @@ TEST(TerrainComponentOps_AddContinuesPaint) {
     const TerrainEditLayerWeights* grass = entry.data.FindWeights(OpsGrass);
     REQUIRE(grass != nullptr);
     for (usize index = 0; index < OpsVertices; ++index) {
-        CHECK(grass->weights[index] == (index == 0 ? OpsGrassWeight : uint8{0}));
+        CHECK(grass->weights[index] == (index == 0 ? AddVariedWeight(OpsVertices - 1) : uint8{0}));
     }
 }
 
