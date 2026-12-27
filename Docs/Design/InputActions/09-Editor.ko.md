@@ -6,7 +6,7 @@
 
 입력 액션·입력 컨텍스트·진동 효과 에셋을 Strata에서 만들고 고치는 화면이다. UE 5.8.4의 `InputEditor` 모듈(`Engine/Plugins/EnhancedInput/Source/InputEditor`), 키 고르기 칸(`Engine/Source/Editor/UnrealEd/Private/SKeySelector.cpp`), 진동 효과의 에셋 정의(`AssetDefinition_ForceFeedbackEffect.cpp`)에 해당한다.
 
-상태: 설계(2026-12-27). IA6c1은 끝났다(2026-12-27). IA6c3의 화면(`InputKeyBox`)과 IA6c6의 재생기(`HapticPreviewPlayer`)도 끝났다(2026-12-27, 창에 잇는 일은 남음). IA6c2와 나머지는 Strata의 ME7–ME9 묶음이 트렁크에 오른 뒤 시작한다(9.10절).
+상태: 설계(2026-12-27). IA6c1은 끝났다(2026-12-27). IA6c3의 화면(`InputKeyBox`)과 IA6c6의 재생기(`HapticPreviewPlayer`), IA6c5의 이름 검사(`InputMappingNames`)도 끝났다(2026-12-27, 창에 잇는 일은 남음). IA6c2와 나머지는 Strata의 ME7–ME9 묶음이 트렁크에 오른 뒤 시작한다(9.10절).
 
 ### 9.1 범위
 
@@ -125,8 +125,12 @@ Mapping Profile Overrides
 `PlayerMappingSettings::name`은 리바인딩을 저장하는 키다. 겹치면 두 매핑의 저장이 섞인다.
 
 - 이름 칸은 입력하는 동안 검사하고, 맞지 않으면 칸 아래에 까닭을 보이고 확정하지 않는다.
-- 거부: 너무 긴 이름(엔진 `Name` 상한), 다른 곳에서 쓰는 이름("Name is already in use by '{Asset}'").
+- 거부: 1023 byte를 넘는 이름(UE `NAME_SIZE`와 같다. Rocks 이름 풀에는 이름 하나의 상한이 없다), 다른 곳에서 쓰는 이름("Name is already in use by '{Asset}'").
 - "다른 곳"은 편집 집합에 열린 `InputAction`·`InputContext` 객체다. UE도 메모리에 있는 설정 객체만 본다(`FindMappingByName`). 빈 이름은 검사하지 않는다. 저장 때 검증이 막는다(2.7절).
+- 검사는 `InputMappingNames`(UI 없는 계산)가 한다. 이름 칸을 열 때 편집 집합의 이름을 모으고, 입력하는 동안 묻는다.
+  - 같은 컨텍스트의 다른 바인딩과 프로필 바인딩도 다른 곳이다. `Override`가 아니라서 지금 쓰지 않는 설정의 이름도 센다. 다시 켜면 겹친다(UE도 메모리의 설정 객체를 모두 본다).
+  - 바꾸지 않은 이름은 이미 겹쳐 있어도 막지 않는다. 고른 매핑이 여럿이면 새 이름 하나를 나눠 가질 수 없으므로 거부한다.
+  - 대소문자를 가린다. 저장된 키를 찾는 비교(`InputUserSettings`)와 같다. UE의 이름은 가리지 않는다.
 - UE의 끄기 CVar 둘은 `input.editor.validate_mapping_names`(기본 켬) 하나로 둔다.
 
 ### 9.8 진동 효과
