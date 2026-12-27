@@ -4809,7 +4809,7 @@ bool UseSpecularProfileSurface(ProcessorScene& scene, AssetId profile) noexcept 
 }
 
 // specular profile(LayeredSurface 12.3절): 노드 profile은 동기화가 Material::specularProfiles에
-// 넣고 쿠킹 상수 명령은 그 번호다. 표가 작으면 손상이다.
+// 넣고 쿠킹 상수 명령은 그 번호다. 동기화 전에도 쿠킹 결과가 같다. 표가 작으면 손상이다.
 TEST(MaterialCook_ProcessorSpecularProfiles) {
     constexpr uint64 ProfileIdValue = 0x9f8;
     constexpr usize FileCount = 3;
@@ -4818,19 +4818,16 @@ TEST(MaterialCook_ProcessorSpecularProfiles) {
     const ObjectHandle profile = scene.MakeAsset<SpecularProfile>(ProfileIdValue, 2);
     REQUIRE(!profile.IsNull());
     REQUIRE(UseSpecularProfileSurface(scene, asset_test::FixedId(ProfileIdValue)));
-    {
-        CookOut out(scene.env.allocator);
-        CHECK(!scene.Cook(out));
-        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
-        CHECK(out.failure.related == asset_test::FixedId(ProfileIdValue));
-    }
+    Allocator& allocator = scene.env.allocator;
+    CookOut unsynced(allocator);
+    REQUIRE(scene.Cook(unsynced));
 
     REQUIRE(scene.Sync());
-    Allocator& allocator = scene.env.allocator;
     CookOut material(allocator);
     CookOut brick(allocator);
     CookOut color(allocator);
     REQUIRE(scene.Cook(material));
+    CHECK(SameBytes(unsynced.sink.Bytes(), material.sink.Bytes()));
     DefaultCookProcessor dependencies;
     CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
     REQUIRE(dependencies.Cook(brickContext));
