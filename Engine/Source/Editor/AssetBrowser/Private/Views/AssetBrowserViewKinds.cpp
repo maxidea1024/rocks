@@ -171,6 +171,32 @@ bool AssetBrowserView::CheckPreview(const PanelSelfCheckContext& context) noexce
     return passed;
 }
 
+bool AssetBrowserView::CaptureAssetMenu(const PanelSelfCheckContext& context) noexcept {
+    const AssetId assets[] = {context.menuAsset};
+    if (!context.capture.IsBound() || !ShowAssets(assets) || AssetView() == nullptr ||
+        AssetView()->SelectedKeys().Size() != 1) {
+        Log::Error(LogAssetBrowser,
+                   "Shell self-test check failed: the asset {Id} is shown to open its menu",
+                   context.menuAsset.value);
+        return false;
+    }
+
+    const uint64 key = AssetView()->SelectedKeys()[0];
+    RequestReveal(key, false, 0);
+    ArrangePendingForSelfTest();
+    const bool captured = OpenContextMenu(ItemMenuCaptureOffset, key, 0).IsOk() &&
+                          context.capture.Execute(context.menuFileName);
+    contextMenu_->Close();
+    menuKey_ = 0;
+    if (!captured) {
+        Log::Error(LogAssetBrowser,
+                   "Shell self-test check failed: the menu of the asset {Id} is captured",
+                   context.menuAsset.value);
+    }
+
+    return captured;
+}
+
 bool AssetBrowserView::CheckKinds(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView check) noexcept {

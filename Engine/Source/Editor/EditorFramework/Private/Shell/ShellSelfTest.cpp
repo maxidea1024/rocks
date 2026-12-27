@@ -246,6 +246,9 @@ constexpr float NewMaterialMovedY = -128.0f;
 constexpr StringView MaterialWindowCopyDirectory = "/Game/Materials";
 // 만든 에셋을 다시 보는 패널이다(AssetBrowser 모듈의 패널 id — 그 모듈에 의존하지 않는다).
 constexpr StringView SampleAssetPanelId = "AssetBrowser";
+// 문맥 메뉴를 캡처할 레벨과 캡처 파일이다.
+constexpr StringView LevelMenuAssetPath = "/Game/SelfTest/LevelMenu";
+constexpr StringView LevelMenuFileName = "AssetBrowserLevelMenu.ppm";
 // 새 에셋을 만들어 그 편집기 창을 보는 검사의 대상이다(EditorMesh — MeshEditor 6.9절, EditorAudio의
 // SoundGraph 편집기 — AudioSystem 3.60a.4절). self-test 프로젝트의 /Game에 만든다. 도구 이름으로
 // 타입을 찾는다(EditorFramework는 그 모듈들에 의존하지 않는다).
@@ -3014,6 +3017,34 @@ void CheckSampleAssetPanels(Allocator& allocator, ui::UiWindowSet& windows, ui::
            "the asset browser closes after the made asset checks");
 }
 
+// 레벨 에셋의 문맥 메뉴를 캡처한다(56.6절). 기능 모듈이 더한 묶음의 모습을 본다.
+void CheckLevelAssetMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                         ShellAssets& assets, PanelRegistry& panels, ShellExtensions& extensions,
+                         const auto& expect) noexcept {
+    AssetOperationReport report(allocator);
+    if (!assets.Session().CreateLevel(LevelMenuAssetPath, report)) {
+        expect(false, "a level is made to open its asset menu");
+        return;
+    }
+
+    const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
+        ShellImage image(allocator);
+        return DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, fileName);
+    };
+    expect(panels.Open(SampleAssetPanelId).IsOk() && DrawShellFrames(windows),
+           "the asset browser opens to show a level");
+    expect(extensions.RunSelfCheck(SampleAssetPanelId,
+                                   {.scratchProject = true,
+                                    .capture = PanelSelfCheckCapture::CreateLambda(capture),
+                                    .panels = &panels,
+                                    .menuAsset = report.id,
+                                    .menuFileName = LevelMenuFileName}),
+           "the context menu of a level asset is captured");
+    expect(panels.Close(SampleAssetPanelId).IsOk() && DrawShellFrames(windows),
+           "the asset browser closes after the level menu");
+}
+
 // Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
 // 그려지며(OpenLevel.ppm), Escape(검색 칸 초점에서 올라온 키)가 Cancel로 닫는다 — 레벨은 열리지
 // 않는다.
@@ -4613,6 +4644,7 @@ int32 RunShellSelfTest(
         // 레벨 viewport 검사 뒤라 장면 연결이 에셋을 읽을 준비가 되어 있다.
         expect(RunLightingSelfTest(allocator, windows, assets, levels, exits, lighting),
                "the lighting build checks pass");
+        CheckLevelAssetMenu(allocator, windows, primary, assets, panels, extensions, expect);
         CheckMeshPreviews(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
                           expect);
         for (const PreviewWindowSelfTest& test : PreviewWindowSelfTests) {

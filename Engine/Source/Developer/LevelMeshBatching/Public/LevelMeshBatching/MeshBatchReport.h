@@ -84,6 +84,8 @@ struct MeshBatchReport {
     Array<ReducedMeshActor> reduced;
     // 저장된 묶음이 이미 원본과 같아 쓰지 않았다.
     bool isUpToDate = false;
+    // 묶을 수 있는 메시가 하나도 없어 실패했다. 다른 실패와 구별해 알릴 때 쓴다.
+    bool hasNothingToBatch = false;
 };
 
 } // namespace rocks

@@ -809,7 +809,8 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
 
 Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
                                              const AssetCreateInitializer& init,
-                                             AssetOperationReport& report) noexcept {
+                                             AssetOperationReport& report,
+                                             AssetNameChoice choice) noexcept {
     report.Clear();
     if (!open_ || type == TypeId{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -833,8 +834,11 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
     DuplicateNameSequence names(target.Value().Name());
     String name(*allocator_);
     String text(*allocator_);
-    for (uint32 attempt = 0; attempt < MaxDuplicateNameAttempts; ++attempt) {
-        if (auto next = names.Next(name); !next) {
+    const bool isExact = choice == AssetNameChoice::Exact;
+    const uint32 attempts = isExact ? 1 : MaxDuplicateNameAttempts;
+    for (uint32 attempt = 0; attempt < attempts; ++attempt) {
+        auto next = isExact ? name.TryAssign(target.Value().Name()) : names.Next(name);
+        if (!next) {
             return next;
         }
 
@@ -926,11 +930,15 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
         return Result<void>::Success();
     }
 
+    if (isExact) {
+        report.diagnostic.code = AssetDiagnosticCode::DuplicatePath;
+    }
+
     return Result<void>::Failure(ErrorCode::AlreadyExists);
 }
 
-Result<void> EditorAssetSession::CreateLevel(StringView path,
-                                             AssetOperationReport& report) noexcept {
+Result<void> EditorAssetSession::CreateLevel(StringView path, AssetOperationReport& report,
+                                             AssetNameChoice choice) noexcept {
     if (!open_ || types_ == nullptr) {
         report.Clear();
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -941,7 +949,7 @@ Result<void> EditorAssetSession::CreateLevel(StringView path,
             return FillNewLevelAsset(*allocator_, args.packages, *types_, args.asset, args.failure,
                                      worldSettingsType_);
         });
-    return CreateAsset(path, GeneratedType<LevelAsset>::Id(), init, report);
+    return CreateAsset(path, GeneratedType<LevelAsset>::Id(), init, report, choice);
 }
 
 void EditorAssetSession::Record(AssetOperationKind kind, StringView before, bool force,

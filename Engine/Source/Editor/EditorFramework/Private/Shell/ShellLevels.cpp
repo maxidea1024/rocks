@@ -432,7 +432,7 @@ Result<void> ShellLevels::OpenSession(AssetId id, AssetDiagnostic* failure) noex
 
 Result<AssetId> ShellLevels::CreateLevel(const AssetCreateArgs& args) noexcept {
     AssetOperationReport report(allocator_);
-    if (auto created = assets_.Session().CreateLevel(args.path, report); !created) {
+    if (auto created = assets_.Session().CreateLevel(args.path, report, args.choice); !created) {
         Log::Error(LogEditorFramework,
                    "The level '{Path}' could not be created ({Error}, {Diagnostic})", args.path,
                    ErrorCodeName(created.Error()), AssetDiagnosticName(report.diagnostic.code));
