@@ -15,19 +15,23 @@ bool WorldWidgetPointer::SetHovered(World& world, uint32 user, ObjectHandle comp
 
     const ObjectHandle previous = hovered_;
     hovered_ = component;
-    if (source_ != PointerSource::Mouse) {
-        return true;
-    }
+    // 이어지는 사건은 새 위젯에 가므로 앞 위젯에서 이 포인터의 hover를 지운다(터치도 같다 —
+    // Docs/Design/UiToolkit 20.18절).
+    Leave(world, user, previous);
+    return true;
+}
 
+void WorldWidgetPointer::Leave(World& world, uint32 user, ObjectHandle component) noexcept {
     if (auto old =
-            world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), previous)) {
+            world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), component)) {
         auto& widget = *old.Value().Get().Value();
-        widget.WindowApplication().ClearHover(user);
-        widget.WindowApplication().ForgetPointer(user);
+        widget.WindowApplication().ClearHover(source_, user, index_);
+        if (source_ == PointerSource::Mouse) {
+            widget.WindowApplication().ForgetPointer(user);
+        }
+
         widget.RequestRedraw();
     }
-
-    return true;
 }
 
 ObjectHandle WorldWidgetPointer::Target(World& world, uint32 user) noexcept {
@@ -43,7 +47,12 @@ bool WorldWidgetPointer::HasCapture(World& world, uint32 user) noexcept {
         world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), captured_);
     if (!component || !component.Value().Get().Value()->WindowApplication().HasPointerCapture(
                           source_, user, index_)) {
+        // 가리키지 않는데 잡고 있어서 사건이 가던 위젯이다. 이제 뗌도 가지 않으므로 여기서 떠난다.
+        const ObjectHandle lost = captured_;
         captured_ = {};
+        if (lost != hovered_) {
+            Leave(world, user, lost);
+        }
     }
 
     return !captured_.IsNull();

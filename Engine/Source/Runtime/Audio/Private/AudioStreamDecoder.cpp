@@ -241,6 +241,16 @@ uint32 AudioStreamDecoder::ChunkOf(uint64 codecFrame) const noexcept {
     return index;
 }
 
+bool AudioStreamDecoder::AwaitsOtherChunk(uint32 frame) const noexcept {
+    if (finished_ || (chunkOpen_ && !awaitingNext_)) {
+        return false;
+    }
+
+    const uint32 awaited =
+        chunkOpen_ ? chunkIndex_ + 1 : ChunkOf(effective_ + header_.encoderDelay);
+    return ChunkOf(static_cast<uint64>(frame) + header_.encoderDelay) != awaited;
+}
+
 void AudioStreamDecoder::PrefetchAfter(uint32 index) noexcept {
     uint32 next = index + 1;
     // loop: 다음 청크가 loop 끝(codec frame) 이상에서 시작하면 loop 시작 청크로 감는다.

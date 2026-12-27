@@ -127,6 +127,10 @@ public:
     // 공간·추정 갱신 → voice 배정 → 마스터 gain·파라미터 게시.
     void Process(ControlBatch& batch) noexcept;
 
+    // batch의 모듈레이션 명령만 적용하고 믹스 읽기의 답을 batch에 싣는다. 값은 다음 Process가
+    // 갱신한다. 제어 쪽이 쉬는 동안 게임 스레드가 부른다(뒤로 간 앱의 프로필 저장 — 3.65.3절).
+    void ApplyModulationCommands(ControlBatch& batch) noexcept;
+
     // 종료: 장치 stop-all epoch를 올리고 voice 없는 재생을 끝낸다. 이 뒤로는 수락·voice 배정을 하지
     // 않는다(종료 drain은 수거·회수만 — 3.41.4절).
     void StopAll(uint32 fadeFrames) noexcept;
