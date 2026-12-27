@@ -655,6 +655,8 @@ public:
     // 메시 bounds(기반)에 천 인스턴스 bounds를 더한다(UE CalcBounds·AddClothingBounds —
     // 13.3.10절). 천 결과를 되돌리면 bounds를 다시 잰다.
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+    bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                             ComponentBounds& bounds) const noexcept override;
 
     // 기반 지역 bounds가 있으면 천 인스턴스 bounds를 지역 공간에서 더한다(UE
     // a.CacheLocalSpaceBounds 기본 1 — 지역 bounds에 AddClothingBounds(Identity)).

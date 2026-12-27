@@ -151,9 +151,10 @@ struct OverridePlan {
 // 0인 Actor 아닌 타입·이름 있는 루트·부모 있는 Actor·이름 없는 Component·클래스가 아닌 타입 ID)
 // InvalidArgument(rejection = PrefabOverridePathInvalid) — 모두 로그를 남긴다, 타입 조회의 그 밖의
 // 오류, 할당 실패.
-Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& types,
-                               const PrefabOverrideSet& set, bool cooked, OverridePlan& out,
-                               AssetDiagnosticCode& rejection) noexcept;
+ROCKS_PREFAB_API Result<void> BuildOverridePlan(const PrefabArchetype& archetype,
+                                                TypeRegistry& types, const PrefabOverrideSet& set,
+                                                bool cooked, OverridePlan& out,
+                                                AssetDiagnosticCode& rejection) noexcept;
 
 // 층 묶음판이다(Docs/Design/Prefab 15.16절 — 위 판은 층 하나로 감싼다). 원형 노드 주소는 경로 첫
 // 원소가 층 l(l ≥ 1)의 attach면 그 층에서 첫 원소를 뗀 주소로, 아니면 주 층에서 주소 그대로 푼다.
