@@ -130,10 +130,33 @@ Result<SharedPtr<ConvexHullPoints>> BendToHull(const SplineMeshCurve& curve,
     return hull;
 }
 
-// 점들의 천 convex 캐시를 out 끝에 더한다(원소 하나와 캐시 하나). flags는 원소의 이름과 충돌
-// 값이다.
+// 휜 충돌 형상이 쓸 수 있는 값인가다(NaN은 거짓).
+bool WithinBentLimit(double value) noexcept {
+    return math::Abs(value) <= MaxBentCollisionCoordinate;
+}
+
+bool WithinBentLimit(const Vec3d& point) noexcept {
+    return WithinBentLimit(point.x) && WithinBentLimit(point.y) && WithinBentLimit(point.z);
+}
+
+bool WithinBentLimit(Span<const Vec3d> points) noexcept {
+    for (const Vec3d& point : points) {
+        if (!WithinBentLimit(point)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 점들의 천 convex 캐시를 out 끝에 더한다. 한도를 넘는 형상은 더하지 않는다(원소 하나와 캐시 하나).
+// flags는 원소의 이름과 충돌 값이다.
 Result<void> AppendBentClothConvex(const CollisionConvex& flags, const ConvexGeometry& points,
                                    ClothEnvironmentGeometry& out) noexcept {
+    if (!WithinBentLimit(points.vertices.View())) {
+        return Result<void>::Success();
+    }
+
     CollisionConvex element;
     element.name = flags.name;
     element.contributeToMass = flags.contributeToMass;
@@ -160,6 +183,11 @@ Result<void> BendClothRoundShapes(const SplineMeshCurve& curve, const SimpleColl
                                   SimpleCollision& out) noexcept {
     for (const CollisionSphere& sphere : source.spheres) {
         const BentCapsule moved = BendCapsule(curve, sphere.center, Quatd::Identity());
+        if (!WithinBentLimit(moved.center) ||
+            !WithinBentLimit(static_cast<double>(sphere.radius) * moved.radiusScale)) {
+            continue;
+        }
+
         CollisionSphere bent = sphere;
         bent.center = moved.center;
         bent.radius = static_cast<float>(static_cast<double>(sphere.radius) * moved.radiusScale);
@@ -171,6 +199,12 @@ Result<void> BendClothRoundShapes(const SplineMeshCurve& curve, const SimpleColl
     for (const CollisionCapsule& capsule : source.capsules) {
         const BentCapsule moved =
             BendCapsule(curve, capsule.center, capsule.rotation.ToQuaternion());
+        if (!WithinBentLimit(moved.center) ||
+            !WithinBentLimit(static_cast<double>(capsule.radius) * moved.radiusScale) ||
+            !WithinBentLimit(static_cast<double>(capsule.length) * moved.lengthScale)) {
+            continue;
+        }
+
         CollisionCapsule bent = capsule;
         bent.center = moved.center;
         bent.rotation = SplineRotatorOf(moved.rotation);
@@ -184,6 +218,13 @@ Result<void> BendClothRoundShapes(const SplineMeshCurve& curve, const SimpleColl
     for (const CollisionTaperedCapsule& capsule : source.taperedCapsules) {
         const BentCapsule moved =
             BendCapsule(curve, capsule.center, capsule.rotation.ToQuaternion());
+        if (!WithinBentLimit(moved.center) ||
+            !WithinBentLimit(static_cast<double>(capsule.radius0) * moved.radiusScale) ||
+            !WithinBentLimit(static_cast<double>(capsule.radius1) * moved.radiusScale) ||
+            !WithinBentLimit(static_cast<double>(capsule.length) * moved.lengthScale)) {
+            continue;
+        }
+
         CollisionTaperedCapsule bent = capsule;
         bent.center = moved.center;
         bent.rotation = SplineRotatorOf(moved.rotation);
@@ -198,22 +239,18 @@ Result<void> BendClothRoundShapes(const SplineMeshCurve& curve, const SimpleColl
     return out.cylinders.TryAppend(source.cylinders.View());
 }
 
-// 휜 원소의 값이 모두 유한한지다. 아주 큰 스플라인 값은 휘면서 넘칠 수 있고, 그런 형상 하나가 body
-// 전체를 못 만들게 한다.
-bool IsFiniteBentElement(const BodyShapeElement& element) noexcept {
-    if (element.convex) {
-        for (const Vec3d& point : element.convex->points) {
-            if (!component_checks::FiniteVector(point)) {
-                return false;
-            }
-        }
+// 휜 원소의 값이 모두 한도 안인지다. 아주 큰 스플라인 값은 물리가 계산하지 못하는 크기로 휘고, 그런
+// 형상 하나가 body 전체를 못 만들게 한다.
+bool IsUsableBentElement(const BodyShapeElement& element) noexcept {
+    if (element.convex && !WithinBentLimit(element.convex->points.View())) {
+        return false;
     }
 
     const Quatd& rotation = element.rotation;
-    return component_checks::FiniteVector(element.center) && math::IsFinite(rotation.x) &&
+    return WithinBentLimit(element.center) && math::IsFinite(rotation.x) &&
            math::IsFinite(rotation.y) && math::IsFinite(rotation.z) && math::IsFinite(rotation.w) &&
-           math::IsFinite(element.radius) && math::IsFinite(element.radius1) &&
-           math::IsFinite(element.halfHeight);
+           WithinBentLimit(element.radius) && WithinBentLimit(element.radius1) &&
+           WithinBentLimit(element.halfHeight);
 }
 
 } // namespace
@@ -276,7 +313,7 @@ Result<void> BendCollisionElements(const SplineMeshCurve& curve,
         }
         }
 
-        if (!IsFiniteBentElement(bent)) {
+        if (!IsUsableBentElement(bent)) {
             ++skipped;
             continue;
         }
@@ -306,6 +343,10 @@ Result<SharedPtr<TriangleMeshData>> BendTriangleMesh(const SplineMeshCurve& curv
 
     for (const Vec3d& vertex : mesh.vertices) {
         (void)bent.vertices.TryPushBack(curve.DeformPoint(vertex));
+    }
+
+    if (!WithinBentLimit(bent.vertices.View())) {
+        return MeshResult::Success(SharedPtr<TriangleMeshData>());
     }
 
     const SplineMeshAxis axis = curve.ForwardAxis();

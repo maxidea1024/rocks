@@ -111,8 +111,8 @@ Release는 실행 중 convex 껍질과 메시 삼각형 형상을 만들지 않�
 1. 임시 Registry의 컴포넌트에서 값을 읽는다. 저장 값은 등록을 거치지 않았으므로 잘못된 값과 단위가 아닌 up 방향을 등록 때와 같은 규칙으로 고친 `CurveFor(meshBounds, sourceBounds)`를 쓴다(상자 둘 모두 LOD 0의 상자다 — bounds 확장은 단면 상자에만 쓰고 충돌을 바꾸지 않는다). 고친 값은 컴포넌트에 쓰지 않는다.
 2. 메시의 충돌 소스를 `BuildStaticMeshCollision`(MeshTools)으로 읽는다. 에디터 메시 패키지에는 렌더 데이터가 없으므로 LOD 0(상자)과 충돌 LOD(삼각형)를 메시 쿠커와 같은 입력 선택과 빌드로 만든다. 다른 메시를 가리키는 `complexCollisionMesh`, `lodForCollision`, complexity 규칙도 메시 쿠커와 같은 함수다. 같은 레벨의 행들은 대개 같은 메시를 쓰므로 마지막에 읽은 메시 하나를 쥐고 다시 쓴다(메시와 의존의 지문, 프로파일 설정이 같을 때만). 쿠커가 사는 동안 쥔다.
 3. 런타임과 같은 `BendCollisionElements`와 `BendTriangleMesh`로 휘고 `CookConvexShape`와 `CookTriangleMeshShape`로 굽는다.
-4. 물리가 거부한 껍질과 삼각형(점 부족 등 `InvalidArgument`)은 빈 자리로 남긴다. 휜 값이 유한하지 않은 원소(아주 큰 스플라인 값)는 `BendCollisionElements`가 빼고, 수를 행에 적는다. 그 밖의 오류는 레벨 쿠킹 실패다.
-5. 빠진 형상은 쿠킹 경고 `InvalidSource`(setting = 원소 번호, 삼각형은 `StaticMeshCookedTriangleWarningSetting`, 유한하지 않은 원소는 `SplineMeshSkippedWarningSetting`)와 Warning이다. 행의 byte에서 읽어 `ReportCooked`(레벨 패키지 7.4절)가 알리므로 행 너겟이 적중한 쿠킹도 같은 경고를 낸다. 메시 쿠커와 같다.
+4. 물리가 거부한 껍질과 삼각형(점 부족 등 `InvalidArgument`)은 빈 자리로 남긴다. 휜 값이 `MaxBentCollisionCoordinate`(1e8 cm = 1,000 km)를 넘거나 유한하지 않은 원소(아주 큰 스플라인 값)는 `BendCollisionElements`가 빼고, 수를 행에 적는다. 물리는 부피와 관성을 float로 계산하므로(길이의 다섯제곱) 더 큰 형상은 무한대가 된다. 삼각형은 정점 하나라도 넘으면 `BendTriangleMesh`가 비우고 거부된 삼각형으로 적는다. 실행 중에 휘는 형상과 천 환경 형상도 같은 한도다. 그 밖의 오류는 레벨 쿠킹 실패다.
+5. 빠진 형상은 쿠킹 경고 `InvalidSource`(setting = 원소 번호, 삼각형은 `StaticMeshCookedTriangleWarningSetting`, 한도를 넘은 원소는 `SplineMeshSkippedWarningSetting`)와 Warning이다. 행의 byte에서 읽어 `ReportCooked`(레벨 패키지 7.4절)가 알리므로 행 너겟이 적중한 쿠킹도 같은 경고를 낸다. 메시 쿠커와 같다.
 
 **행의 byte**(`SplineMeshCookedCollision`, 판 1). 'SMCC', 판, 변형 해시, 빠진 원소 수, 원소 배열, 삼각형 형상(없음, 있음, 물리가 거부함).
 - 변형 해시는 `SplineMeshCookedCollision::KeyOf(curve, mesh)`다. `SplineMeshCurve::HashDeform`(정점의 자리를 정하는 값: 양 끝 값, up 방향, 축, smoothstep, 곡선 0과 1에 놓이는 축 값, 범위)와 메시 에셋 id의 BLAKE3다. `polyteClusterBoundsScale`과 단면 상자는 충돌을 바꾸지 않아 들지 않는다.

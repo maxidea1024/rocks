@@ -470,6 +470,7 @@ Result<void> SplineMeshComponent::BendShapes(const SplineMeshCurve& curve) const
         }
 
         bentTriangles_ = Move(bent.Value());
+        skipped += bentTriangles_ ? 0u : 1u;
     } else if (mesh.cookedTriangles) {
         // 구운 형상만 있으면 정점을 알 수 없다.
         ++skipped;
