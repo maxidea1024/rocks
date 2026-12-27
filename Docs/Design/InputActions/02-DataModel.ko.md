@@ -138,6 +138,7 @@ Rocks 객체 규칙 때문에 UE처럼 평가기가 액션·컨텍스트 객체 
 
 - `InputAction`·`InputContext`는 `Asset`(AssetRuntime `Package.h` — 패키지 대표 에셋의 기반) 파생이다. UE도 둘 다 `UDataAsset` 파생이다(`EI/Public/InputAction.h:55`, `EI/Public/InputMappingContext.h:87`). 필드·기본값은 그대로이고 `Asset`의 `assetId_`(Transient·ReadOnly — 로드가 대표 에셋에 채운다)가 하나 는다.
 - 코드로 만든 객체(패키지 없는 Registry — World·시험)도 그대로 쓴다. `assetId_`는 null이고 쓰임은 IA3까지와 같다.
+- **개정 예정(IAD20, 9.9절 — IA6c1에서 구현):** 대표 에셋의 실효 id는 늘 AssetId가 되고 `id`는 대표가 아닌 객체만 쓴다. 아래는 지금 구현이다.
 - **실효 id(`EffectiveId()`):** `id`(Guid)가 0이 아니면 그것이고, 0이면 대표 에셋의 AssetId 값이다. 액션·컨텍스트·진동 효과 모두 같다. 모으기(2.7절 `CollectInputContext`)·`CopyHapticEffect`가 사본에 실효 id를 쓴다. 그래서:
   - 새로 만든 에셋(`asset-new`)과 복제한 에셋은 `id`를 0으로 두면 서로 겹치지 않는다(AssetId는 패키지마다 새로 발급된다). UE는 에셋 경로가 정체라 이 문제가 없다(7.3절 "액션 식별").
   - 바인딩의 `action`·chord 대상·리바인딩 저장 키는 액션의 실효 id를 적는다(편집기 IA6c가 액션 에셋을 고를 때 채운다).

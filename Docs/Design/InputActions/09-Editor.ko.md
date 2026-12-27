@@ -1,0 +1,161 @@
+# 입력 액션 계층 — 9. 편집기(IA6c)
+
+[목차](README.ko.md)
+
+## 9. 편집기
+
+입력 액션·입력 컨텍스트·진동 효과 에셋을 Strata에서 만들고 고치는 화면이다. UE 5.8.4의 `InputEditor` 모듈(`Engine/Plugins/EnhancedInput/Source/InputEditor`), 키 고르기 칸(`Engine/Source/Editor/UnrealEd/Private/SKeySelector.cpp`), 진동 효과의 에셋 정의(`AssetDefinition_ForceFeedbackEffect.cpp`)에 해당한다.
+
+상태: 설계(2026-12-27). 구현은 Strata의 ME7–ME9 묶음이 트렁크에 오른 뒤 시작한다(9.9절).
+
+### 9.1 범위
+
+| UE 기능 | Rocks | 절 |
+|---|---|---|
+| 에셋 종류 셋(Input Action, Input Mapping Context, Force Feedback Effect)과 만들기 | 종류 등록과 만들기 함수 | 9.3 |
+| 고른 액션으로 Input Mapping Context 만들기 | 같은 메뉴 항목 | 9.3 |
+| 매핑을 액션마다 묶어 보이기, 더하기·지우기·비우기·액션 바꾸기·끌어서 순서 바꾸기 | 매핑 배치 | 9.4 |
+| 키 고르기 칸(분류 트리, 검색, 눌러서 고르기) | `InputKeyBox` | 9.5 |
+| 매핑 아래에 액션의 트리거·모디파이어를 읽기 전용으로 보이기 | 같다 | 9.4 |
+| 매핑 이름(리바인딩 저장 키) 검사 | 같다 | 9.7 |
+| 진동 효과 재생·멈춤 | 에셋 미리 보기(`AssetPreview`) | 9.8 |
+| 에셋의 파생 클래스 고르기 창 | 없음 — 세 클래스는 `final`이다 | |
+| 트리거·모디파이어 기본값 설정 화면 | 없음 — 종류가 내장 enum이라 설정할 클래스 기본값이 없다(IAD2) | |
+| 옛 입력 자동 전환 | 없음 — 옛 입력이 없다 | |
+| Combo 트리거의 키 칸 잠금 | 없음 — Combo 트리거가 없다(UE도 폐기 예정으로 표시했다) | |
+| 에디터에서 입력 액션을 평가하는 서브시스템 | 없음 — 쓰는 도구가 없다. 필요한 도구가 생기면 따로 정한다 | |
+
+### 9.2 모듈과 창
+
+- 모듈은 `Engine/Source/Editor/EditorInputActions`다(RocksStrata 9.3절). 셸 뒤에 싣는 에디터 기능 모듈이고 `StrataFeatureModules` 목록에 더한다.
+- UE는 이 에셋들을 전용 창 없이 Details 창 하나로 연다. Rocks도 창 내용은 공용 Details 하나다. 다만 셸의 일반 에셋 창에 맡기지 않고 창을 등록한다(`ShellExtensions::RegisterAssetEditor`). 행 단추가 창의 문서와 편집 명령(`AssetDetailsArgs::document`·`commands`)을 써야 하는데, 클래스 배치 등록부의 함수는 상태가 없어 닿지 못한다(IAD21).
+- 창마다 배치 객체 하나가 산다: `InputContextLayout`, `InputActionLayout`, `HapticEffectLayout`. `AssetDetailsArgs::instanceLayouts`로 건다. 창 내용의 `release`가 문서 구독과 콜백을 끊는다.
+- 값 쓰기는 두 길이다.
+  - 필드 하나를 고치는 일은 Inspector의 보통 행이 한다(되돌리기·복사·편집 조건·Transaction 제목이 그대로다).
+  - 여러 필드를 함께 고치는 일(9.4절 액션 바꾸기, 9.6절 커브 에셋)은 `EditCommands::EditFields` 하나로 한다. undo 하나로 묶인다.
+
+**필드 선언 변경.** `EditFields`는 편집할 수 있게 노출한 필드만 받는다. `InputContext::actions`·`curveAssets`, `InputAction::curveAssets`, `HapticEffectAsset::curveAssets`에 `Edit`를 준다. 화면에서는 배치가 숨긴다(`HideField`). 이 모듈이 없는 호스트의 일반 Details에는 목록이 그대로 보인다.
+
+### 9.3 에셋 종류와 만들기
+
+| 타입 | 표시 이름 | 만들기 메뉴 | 색 |
+|---|---|---|---|
+| `InputAction` | Input Action | Input | 노랑 |
+| `InputContext` | Input Context | Input | 노랑 |
+| `HapticEffectAsset` | Haptic Effect | Input > Haptics | 노랑 |
+
+- `InputAction`과 `InputContext` 줄은 셸 테이블(`ShellAssetKinds.cpp`)에서 이 모듈로 옮긴다(Loc 키는 그대로). `HapticEffectAsset`은 새 줄이다. 지금은 종류가 없어 Asset Browser에 형식 이름이 나오지 않는다.
+- 아이콘은 SVG 세 장이다: `AssetBrowser/InputAction.svg`, `InputContext.svg`, `HapticEffect.svg`.
+- 만들기는 `EditorAssetSession::CreateAsset`이다. `InputAction`과 `InputContext`는 기본값이고, `HapticEffectAsset`은 채널 없이 시작한다(UE와 같다).
+- **Create an Input Context**: 액션 하나 이상을 고른 문맥 메뉴의 항목이다. 첫 액션의 폴더에 `{첫 액션 이름}Context`로 만들고(이미 있으면 숫자를 붙인다), 고른 액션마다 빈 키 매핑 하나를 넣는다. 고른 것에 다른 형식이 섞이면 항목이 없다(UE도 형식별 메뉴다). UE는 `IA_`·`IMC_` 접두어를 바꾸지만 Rocks에는 접두어 관례가 없다.
+
+### 9.4 매핑 배치(`InputContextLayout`)
+
+`data.bindings`와 `data.profileOverrides[i].bindings`를 같은 모양으로 보인다. 필드 행 대신 사용자 정의 묶음을 만든다.
+
+```
+Mappings                                       [+] [비우기]
+  ▾ [Jump            ▾ ⟲ 🔍]                   [+] [x]
+      ▸ [⌨][Space Bar            ▾]            [x]
+      ▸ [🎮][Gamepad Face Button Bottom ▾]     [x]
+  ▾ [Move            ▾ ⟲ 🔍]                   [+] [x]
+      ...
+Mapping Profile Overrides
+```
+
+규칙(괄호는 UE `ActionMappingDetails.cpp`의 함수다):
+
+1. **묶기**: 바인딩을 액션 id로 묶는다. 묶음 순서는 그 액션이 처음 나온 차례다. 묶음 안은 배열 순서다(`RebuildGroupedMappings`). 액션이 비어 있는 바인딩(id 0)도 묶음 하나다("None").
+2. **더하기(머리)**: 액션과 키가 빈 바인딩 하나를 끝에 더한다. 마지막 바인딩의 액션이 비어 있으면 꺼지고 툴팁이 까닭을 말한다(`CanAddNewActionMapping`).
+3. **비우기(머리)**: 바인딩을 모두 지운다.
+4. **묶음의 더하기**: 그 액션의 바인딩 하나를 배열 끝에 더하고 묶음을 펼친다.
+5. **묶음의 지우기**: 그 액션의 바인딩을 모두 지운다.
+6. **행의 지우기**: 바인딩 하나를 지운다.
+7. **액션 바꾸기**: 묶음의 바인딩을 모두 고른 액션으로 바꾼다. 그 액션의 묶음이 이미 있으면 합쳐지고 알림을 띄운다("'{Action}' already has mappings in this context. They were combined."). UE는 이 알림을 묶음 자신 안에서만 찾아서 실제로는 뜨지 않는다. Rocks는 배열 전체에서 찾는다.
+8. **순서 바꾸기**: 행은 같은 묶음 안에서만 끌어 옮긴다. 묶음은 묶음끼리 옮긴다. 위나 아래에만 놓는다. 묶음을 옮기면 배열을 묶음 순서로 안정 정렬한다. UE는 행을 옮길 때 두 원소를 맞바꾸는데(`SwapItems`), 두 칸 넘게 옮기면 사이의 순서가 뒤집힌다. Rocks는 뽑아서 넣는다.
+9. **펼친 행**: 트리거, 모디파이어, 액션의 트리거·모디파이어(읽기 전용, 비면 보이지 않는다), `settingBehavior`, `mappingSettings` 차례다. 앞의 둘과 뒤의 둘은 필드 경로 행(`InspectorCustomRow::field`)이라 배열 편집이 그대로 된다. 액션의 행은 다른 패키지의 객체라 필드 경로 행을 쓸 수 없다. 배치가 요약 글을 만든다(예: "Hold (0.5 s), Released").
+10. **순서와 뜻**: 바인딩 순서는 같은 키를 나누는 규칙(4.2절)에 쓰이므로 순서 바꾸기는 보이는 것만 바꾸는 일이 아니다. UE와 같다.
+
+**`actions` 맞추기**: 바인딩은 액션을 실효 id로 적고 액션 객체는 `actions`가 붙잡는다(2.7절). 모든 매핑 편집은 끝에 같은 함수를 부른다(`SyncContextActions`).
+- 바인딩(기본·프로필)이 가리키는 액션이 `actions`에 없으면 더하고, 아무 바인딩도 가리키지 않는 원소와 중복은 뺀다. 남는 원소의 순서는 그대로다.
+- 하위 객체 액션(대표 에셋이 아닌 것)은 가리키는 바인딩이 없어도 빼지 않는다. 빼면 객체를 잃는다.
+- 이 함수는 객체를 만지지 않는 순수 계산(바인딩 id 목록 + 지금 원소의 id 목록 → 새 원소 목록)과 쓰기로 나눈다. 계산을 따로 시험한다.
+
+**액션 고르기 칸**은 공용 에셋 칸(`InspectorObjectEntryBox`, `InputAction`만)이다. 고른 에셋은 편집 집합에서 열린다. 지우면 그 묶음은 "None"이 된다.
+
+**다시 짓기**: 매핑 필드의 변경 통지(undo·redo 포함)에서 묶음을 다시 지어야 하면 `RefreshRequest`를 부른다. 묶음 구성이 같고 값만 바뀌었으면 행만 갱신한다. 액션 에셋의 이름·트리거·모디파이어가 바뀌어도 갱신한다.
+
+### 9.5 키 고르기 칸(`InputKeyBox`)
+
+`InputBinding::key` 필드의 값 칸이다(`InspectorValueEditors::RegisterField`). 매핑 행의 이름 자리도 같은 칸을 쓴다.
+
+- **모양**: 앞에 듣기 단추(지금 키의 종류 아이콘), 뒤에 콤보다. 콤보를 열면 검색 칸과 분류 트리가 나온다.
+- **분류**: Gamepad, Keyboard, Mouse, Touch, Gesture 차례다. UE는 앞의 셋을 고정하고 나머지를 나온 차례로 둔다. 비우는 항목("None")은 맨 끝이다.
+- **이름**: 키보드·마우스 버튼·패드 버튼은 UiCore의 `KeyDisplayName`·`MouseButtonDisplayName`·`GamepadButtonDisplayName`이다. 마우스 축·패드 축·터치·제스처 이름은 이 모듈이 `Loc`으로 가진다.
+- **검색**: 공백으로 나눈 낱말이 모두 이름에 들어 있어야 한다. 큰따옴표로 묶은 것은 한 낱말이다. 대소문자는 가리지 않는다. 검색 중에는 분류가 펼쳐진다. Enter는 처음 맞는 키를 고른다.
+- **듣기**: 단추를 누르면 다음 입력을 키로 받는다. 키보드 키, 마우스 버튼, 휠(`MouseWheel`), 패드 버튼, 절댓값 0.5를 넘은 패드 축을 받는다. 포커스를 잃으면 그만둔다. 듣는 동안 아이콘 색이 바뀐다.
+  - Escape도 키로 받는다(UE와 같다). 그만두려면 단추를 다시 누르거나 다른 곳을 고른다. UE는 이때 왼쪽 버튼을 키로 받는다. Rocks는 듣기 단추 위의 왼쪽 버튼만 그만두기로 보고, 칸 밖에서 누른 버튼은 키로 받는다.
+  - 패드 축은 UI 이벤트에 없다. 듣는 동안만 셸이 준 `InputState`를 프레임마다 읽는다.
+- **모르는 이름**: Rocks 키 집합에 없는 이름(가져온 UE 키 등)은 글자 그대로 보이고 경고 아이콘과 툴팁("The engine does not know this key, so the mapping is ignored.")을 붙인다. 고르기 전에는 바꾸지 않는다.
+- **여러 대상**: 값이 다르면 "Multiple Values"다.
+
+키 목록·분류·검색 판정은 UI 없는 순수 함수(`InputKeyCatalog`)로 두고 시험한다.
+
+### 9.6 액션·커브를 가리키는 칸
+
+- **Chord Action**(`InputTrigger::chordActionId`): Guid 글자 대신 에셋 칸(`InspectorAssetEntryBox`, `InputAction`만)이다. 고르면 실효 id를 적는다. 하위 객체 액션의 id처럼 에셋이 아닌 id는 "Embedded action"과 id로 보이고 바꾸거나 비울 수 있다.
+- **ChordBlocker**: 종류 콤보에서 뺀다(UE도 편집기에서 숨긴다). 데이터에 이미 있으면 그 값은 보인다. enum 열거자에 `Hidden`을 준다.
+- **커브 에셋**: `ResponseCurveUser`의 X·Y·Z와 진동 채널에 에셋 칸(`FloatCurveAsset`)을 둔다. 고르면 `curveAssets`에 넣고(이미 있으면 그 번호) slot 번호를 적는다. 비우면 slot을 `NoCurveAssetSlot`으로 하고 인라인 커브가 다시 쓰인다. 에셋을 고른 동안 인라인 커브 행은 꺼지고 툴팁이 까닭을 말한다.
+- **`curveAssets` 정리**: 아무 slot도 쓰지 않는 원소는 빼고 남은 slot 번호를 당긴다(`CompactCurveSlots` — 순수 계산과 쓰기로 나눈다). 커브 칸 편집과, 모디파이어·채널을 지우는 편집 뒤에 부른다. 남은 원소가 Hard 참조로 함께 쿠킹되는 것을 막는다.
+- slot 필드(`responseXAsset` 등)는 번호 그대로 화면에 내지 않는다.
+
+### 9.7 매핑 이름 검사
+
+`PlayerMappingSettings::name`은 리바인딩을 저장하는 키다. 겹치면 두 매핑의 저장이 섞인다.
+
+- 이름 칸은 입력하는 동안 검사하고, 맞지 않으면 칸 아래에 까닭을 보이고 확정하지 않는다.
+- 거부: 너무 긴 이름(엔진 `Name` 상한), 다른 곳에서 쓰는 이름("Name is already in use by '{Asset}'").
+- "다른 곳"은 편집 집합에 열린 `InputAction`·`InputContext` 객체다. UE도 메모리에 있는 설정 객체만 본다(`FindMappingByName`). 빈 이름은 검사하지 않는다. 저장 때 검증이 막는다(2.7절).
+- UE의 끄기 CVar 둘은 `input.editor.validate_mapping_names`(기본 켬) 하나로 둔다.
+
+### 9.8 진동 효과
+
+- 창은 채널 목록 하나다. 채널의 `curve`는 공용 커브 행을 쓴다.
+- **재생·멈춤**: 툴바와 에셋 문맥 메뉴에 Play·Stop을 두고 종류에 `AssetPreview`를 준다(Space 키와 타일의 재생 단추). 한 번에 하나만 재생한다. 창에서 열려 있으면 저장하지 않은 값으로 재생한다.
+- 재생기는 `HapticPlayer`이고, 매 프레임 합친 모터 값을 첫 번째로 연결된 패드에 쓴다. 끝나거나 멈추거나 에디터가 포커스를 잃으면 0을 쓴다. 연결된 패드가 없으면 알림을 띄운다("Connect a gamepad to play the haptic effect."). UE는 조용히 아무 일도 하지 않는다.
+- 모터에 쓰는 길(셸 창의 `GamepadBackend`)은 구현 때 셸 문맥에 있는지 먼저 확인하고, 없으면 `ShellEngineContext`에 더한다(Strata와 맞춘다).
+
+### 9.9 실효 id(IAD20)
+
+2.8절은 "`id`가 0이 아니면 그것, 0이면 AssetId"였다. `id`를 적은 에셋을 복제하면 두 에셋의 실효 id가 같아지고, 편집기가 복제할 때 `id`를 0으로 되돌리기로 했다. 그러나 복제는 명령(`asset-duplicate`)과 파일 도구에서도 일어난다.
+
+**결정**: 대표 에셋의 실효 id는 늘 AssetId다. `id` 필드는 대표가 아닌 객체(코드로 만든 객체, 하위 객체 액션)만 쓴다.
+- 복제가 겹치지 않는다. 되돌릴 필드가 없으므로 모든 복제 길에서 맞다.
+- 고정된 id가 필요하면 에셋을 만들 때 AssetId를 정한다(`--asset-id`).
+- 하위 객체 액션은 복제해도 `id`가 그대로라 사본의 바인딩이 이어진다. 원본과 같은 액션으로 취급된다.
+- 대표 에셋에 0이 아닌 `id`가 적혀 있으면 모으기가 Warning을 낸다. 조용히 무시하지 않는다.
+- 버린 대안: `id`에 `DuplicateTransient`를 주기. 하위 객체 액션의 `id`도 0이 되어 사본의 바인딩이 끊긴다.
+
+### 9.10 단계와 시험
+
+| 단계 | 내용 | 시험 |
+|---|---|---|
+| IA6c1 | 데이터: 실효 id 규칙(9.9절), 참조 목록 필드의 `Edit`, `ChordBlocker` 숨김, 순수 계산(`SyncContextActions`·`CompactCurveSlots`·묶기·순서 바꾸기) | 대표·하위 객체·코드 객체의 실효 id, 복제한 액션·컨텍스트·진동의 id가 다름, 하위 객체 액션이 든 컨텍스트 복제 뒤 모으기, 계산마다 빈 입력·중복·하위 객체·프로필만 가리키는 액션·두 칸 넘는 옮기기 |
+| IA6c2 | 모듈, 종류 셋과 만들기, 창 셋, 아이콘, 고른 액션으로 컨텍스트 만들기 | 등록·해제 순서와 실패 되돌리기, 만든 에셋의 내용, 이름 겹침, 섞인 선택, 셸 테이블과 겹치지 않음 |
+| IA6c3 | `InputKeyCatalog`·`InputKeyBox` | 모든 `InputKeySlotCount` 키가 목록에 한 번씩, 이름이 비지 않고 겹치지 않음, 검색 낱말·따옴표, 듣기(키·버튼·휠·패드 버튼·축 임계·포커스 잃음·다시 누름), 모르는 이름, 여러 값 |
+| IA6c4 | 매핑 배치(9.4절) | 규칙 1–10마다 양성·음성, undo·redo 뒤 화면과 `actions`, 프로필 매핑, 합쳐짐 알림, 액션 이름 변경 |
+| IA6c5 | Chord Action·커브 에셋 칸, 매핑 이름 검사 | 실효 id 쓰기, 하위 객체 id 표시, slot 쓰기·비우기·번호 당기기, 모디파이어를 지운 뒤 정리, 이름 겹침·길이·자기 이름 |
+| IA6c6 | 진동 재생 | 재생·멈춤·바꿔 틀기·끝남·포커스 잃음의 모터 값 시간열(패드 대역), 패드 없음 알림, 저장하지 않은 값 |
+| IA6c7 | 화면 확인 | 창 셋의 self-test와 스냅숏(밝은·어두운 테마), UE 화면과 견주기 |
+
+- 시험은 시계를 쓰지 않는다. 재생은 dt를 준다.
+- 구현 기준은 Strata ME7–ME9 묶음 뒤의 트렁크다. 그 묶음이 `InspectorCustomRow`에 필드를 더하고(`nameWarning`, `acceptsAsset` 등), 묶음의 tag를 범주 안에서 유일하게 한다. 묶음 tag는 액션 id로 짓는다. IA6c1의 데이터와 순수 계산은 그 묶음과 겹치지 않아 먼저 할 수 있다.
+
+### 9.11 결정
+
+| ID | 항목 | 결정 | 근거·버린 대안 |
+|---|---|---|---|
+| IAD20 | 실효 id | 대표 에셋은 늘 AssetId, `id`는 대표가 아닌 객체만(9.9절) | 모든 복제 길에서 맞다. 버린 대안: 편집기에서 0으로 되돌리기(명령줄 복제를 놓친다), `DuplicateTransient`(하위 객체 액션이 끊긴다) |
+| IAD21 | 창 | 창 셋을 등록하고 공용 Details에 상태 있는 배치를 건다 | 행 단추가 창의 문서와 명령을 쓴다. 버린 대안: 셸 일반 창 + 클래스 배치 등록부(상태가 없어 여러 필드 편집을 할 수 없다) |
+| IAD22 | `actions` | 매핑 편집마다 바인딩에서 다시 맞춘다 | 사용자가 목록을 따로 관리하지 않는다(UE는 매핑이 객체를 바로 가리킨다). 버린 대안: 저장 때 맞추기(저장 전 Tryout이 어긋난다) |
+| IAD23 | 행 옮기기 | 뽑아서 넣기 | UE의 맞바꾸기는 두 칸 넘게 옮기면 사이의 순서를 뒤집는다 |

@@ -93,7 +93,7 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | 오디오 | `EditorAudio` | `GraphView`(SoundGraph), [오디오](../AudioSystem/README.ko.md) |
 | 컷씬 | `EditorSequence` | 전체 계획 25절, `EditorCurve` |
 | 효과(Plume) | `EditorPlume` | `GraphView`, [노드 그래프](../NodeGraph/README.ko.md) NG7, 미리보기 viewport(ST9b), `EditorCurve` — 범위는 [Plume](../Plume/README.ko.md) PU16–PU23(Plume PUR14 — 2026-12-14 접수) |
-| 입력 액션 | `EditorInputActions` | [입력 액션](../InputActions/07-StagesDecisions.ko.md) IA6c, ST6 |
+| 입력 액션 | `EditorInputActions` | ST6. 설계는 [입력 액션 9장](../InputActions/09-Editor.ko.md)(IA6c, Game Play 세션) |
 | Rocks Lens(별도 프로그램) | `Programs/RocksLens` | `ToolElements`(차트·독), [계측](../TraceSystem.ko.md) |
 
 ### 9.4 전체 계획 M 단계와의 대응
