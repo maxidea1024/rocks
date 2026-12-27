@@ -20,6 +20,20 @@ struct MeshDrawKey {
     friend bool operator==(const MeshDrawKey&, const MeshDrawKey&) noexcept = default;
 };
 
+// 그리는 메시의 Polyte 데이터다(viewport의 글 — 18.7절 6).
+struct MeshDrawPolyte {
+    uint32 triangleCount = 0;
+    uint32 clusterCount = 0;
+    // 위치 격자의 간격은 2^-positionPrecision cm다.
+    int32 positionPrecision = 0;
+    uint32 normalBits = 0;
+    // 늘 올라와 있는 byte 수(표와 루트 page)와 필요할 때 읽는 byte 수다.
+    uint64 residentBytes = 0;
+    uint64 streamedBytes = 0;
+
+    friend bool operator==(const MeshDrawPolyte&, const MeshDrawPolyte&) noexcept = default;
+};
+
 // 그리는 LOD의 크기와 메시 경계다.
 struct MeshDrawInfo {
     MeshDrawKey key{};
@@ -31,6 +45,8 @@ struct MeshDrawInfo {
     // 메시 공간의 경계 상자와 구의 반지름이다(cm).
     Box<double> bounds{};
     double boundsRadius = 0.0;
+    // 있으면 위의 정점과 삼각형 수는 대체 메시의 것이다.
+    Optional<MeshDrawPolyte> polyte{};
 };
 
 // 충돌에 쓰는 삼각형이다(메시 공간 cm).
