@@ -44,6 +44,12 @@ struct RuntimeVirtualTextureShape {
 ROCKS_RENDERER_API Optional<VirtualTextureRegion>
 RuntimeVirtualTextureRegion(const Transform& localToWorld, const Box<double>& world) noexcept;
 
+// 세계 상자 world가 바뀌었을 때 다시 그릴 UV 범위다. 위와 같지만 0과 1로 자르지 않는다. 가장자리
+// 페이지는 테두리에 볼륨 바로 밖의 물체도 그리므로, 닿는 페이지는 테두리를 아는 쪽
+// (VirtualTextureSystem::Invalidate)이 정한다. 깊이가 겹치지 않으면 없다.
+ROCKS_RENDERER_API Optional<VirtualTextureRegion>
+RuntimeVirtualTextureDamageRegion(const Transform& localToWorld, const Box<double>& world) noexcept;
+
 // 만든 가상 텍스처다. 없앨 때까지 바뀌지 않는다.
 struct RuntimeVirtualTextureSurface {
     RenderVirtualTextureId texture;

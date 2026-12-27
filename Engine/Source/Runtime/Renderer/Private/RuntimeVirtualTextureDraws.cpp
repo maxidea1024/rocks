@@ -25,32 +25,38 @@ namespace {
 struct PaintedRow {
     uint32 row = 0;
     int32 priority = 0;
-    // 볼륨 공간의 상자와 경계 구의 지름이다.
+    // 볼륨 공간의 상자와 그 가운데, 경계 구의 지름이다.
     Box<double> box;
+    Vec3d center;
     double diameter = 0.0;
-
-    Vec3d Center() const noexcept {
-        return (box.min + box.max) * 0.5;
-    }
+    // 그림을 정하는 값들의 해시다.
+    uint64 stamp = 0;
 };
 
-// 덮는 순서다. 위에서 내려다보므로 높은 것이 나중이다. 행 번호는 LOD가 바뀌면 달라져 마지막에 본다.
+// 페이지 하나가 그리는 범위다(볼륨 공간).
+struct PageArea {
+    // 볼륨에서 테두리보다 멀리 나간 곳은 뺀다. 거친 level에서 볼륨이 없는 자리다.
+    Box<double> box;
+    // 테두리까지 더한 폭의 절반이다.
+    double halfWidth = 0.0;
+};
+
+// 덮는 순서다. 위에서 내려다보므로 높은 것이 나중이다. 자리까지 같은 것은 그림의 해시로 가른다. 행
+// 번호는 화면의 LOD가 바뀌면 달라지므로, 그림까지 같아 순서가 보이지 않을 때만 본다.
 bool IsBelow(const PaintedRow& left, const PaintedRow& right) noexcept {
     if (left.priority != right.priority) {
         return left.priority < right.priority;
     }
 
-    const Vec3d leftCenter = left.Center();
-    const Vec3d rightCenter = right.Center();
-    const double leftKeys[] = {leftCenter.z, leftCenter.x, leftCenter.y};
-    const double rightKeys[] = {rightCenter.z, rightCenter.x, rightCenter.y};
+    const double leftKeys[] = {left.center.z, left.center.x, left.center.y};
+    const double rightKeys[] = {right.center.z, right.center.x, right.center.y};
     for (usize index = 0; index < 3; ++index) {
         if (leftKeys[index] != rightKeys[index]) {
             return leftKeys[index] < rightKeys[index];
         }
     }
 
-    return left.row < right.row;
+    return left.stamp != right.stamp ? left.stamp < right.stamp : left.row < right.row;
 }
 
 // floor(log2(value))다. value는 유한한 양수여야 한다. 정규 수보다 작으면 가장 작은 지수다.
@@ -102,12 +108,23 @@ public:
         : source_(source), surface_(surface), space_(surface.shape.localToWorld),
           output_(
               static_cast<uint32>(RuntimeVirtualTexturePassOutputOf(surface.shape.values.content))),
-          maxIndices_(maxIndices), rows_(scratch), visible_(scratch), out_(out) {
+          maxIndices_(maxIndices), areas_(scratch), rows_(scratch), visible_(scratch), out_(out) {
     }
 
-    Result<void> CollectRows() noexcept {
+    // pages 가운데 하나라도 닿는 행을 모아 덮는 순서로 둔다.
+    Result<void> Collect(Span<const VirtualTexturePage> pages) noexcept {
+        if (auto reserved = areas_.TryReserve(pages.Size()); !reserved) {
+            return reserved;
+        }
+
+        Box<double> everyArea = Box<double>::Empty();
+        for (const VirtualTexturePage& page : pages) {
+            const PageArea area = AreaOf(page);
+            (void)areas_.TryPushBack(area);
+            everyArea = everyArea.Union(area.box);
+        }
+
         const RenderScene& scene = source_.scene;
-        const Box<double> volume(Vec3d::Zero(), space_.size);
         for (const uint32 row : scene.VirtualTextureRows().Rows()) {
             if (!scene.DrawsInVirtualTextures(row) || !UsesTexture(row)) {
                 continue;
@@ -118,8 +135,13 @@ public:
             painted.row = row;
             painted.priority = scene.TranslucencySortPriority(row);
             painted.box = space_.ToLocal(bounds);
+            painted.center = (painted.box.min + painted.box.max) * 0.5;
             painted.diameter = 2.0 * bounds.sphereRadius;
-            if (!RuntimeVirtualTextureSpace::Overlaps(painted.box, volume)) {
+            painted.stamp = scene.VirtualTextureRows().PictureStamp(row);
+            // 줄 세우는 비용이 크므로 그릴 것만 남긴다. 지형 하나에 놓인 물체는 십만 개가 넘을 수
+            // 있고 한 프레임의 페이지는 몇 개다.
+            if (!RuntimeVirtualTextureSpace::Overlaps(painted.box, everyArea) ||
+                !TouchesAnyPage(painted.box)) {
                 continue;
             }
 
@@ -132,14 +154,16 @@ public:
         return Result<void>::Success();
     }
 
-    Result<void> AddPage(const VirtualTexturePage& page) noexcept {
+    // page는 Collect에 넘긴 것의 index번째다.
+    Result<void> AddPage(const VirtualTexturePage& page, usize index) noexcept {
         const RuntimeVirtualTextureShape& shape = surface_.shape;
         const VirtualTexturePoolLayout& layout = shape.layout.pool;
-        const Box<double> area = space_.PageBox(shape.tiles, layout, page);
-        const double halfWidth = (area.max.x - area.min.x) * 0.5;
+        const Box<double>& area = areas_[index].box;
+        const double halfWidth = areas_[index].halfWidth;
         RuntimeVirtualTexturePageDraws draws;
         draws.firstBatch = static_cast<uint32>(out_.batches.Size());
         pageFirstBatch_ = draws.firstBatch;
+        isIncomplete_ = false;
         for (const PaintedRow& painted : rows_) {
             if (!(halfWidth > 0.0) || !RuntimeVirtualTextureSpace::Overlaps(area, painted.box)) {
                 continue;
@@ -158,10 +182,35 @@ public:
         }
 
         draws.batchCount = static_cast<uint32>(out_.batches.Size()) - draws.firstBatch;
+        draws.isIncomplete = isIncomplete_;
         return out_.pages.TryPushBack(draws);
     }
 
 private:
+    PageArea AreaOf(const VirtualTexturePage& page) const noexcept {
+        const RuntimeVirtualTextureShape& shape = surface_.shape;
+        const Box<double> full = space_.PageBox(shape.tiles, shape.layout.pool, page);
+        const double pageWidth = space_.size.x * (uint64{1} << page.level) / shape.tiles.x;
+        const double pageHeight = space_.size.y * (uint64{1} << page.level) / shape.tiles.y;
+        const Vec3d border((full.Size().x - pageWidth) * 0.5, (full.Size().y - pageHeight) * 0.5,
+                           0.0);
+        PageArea area;
+        area.box = Box<double>(ComponentMax(full.min, border * -1.0),
+                               ComponentMin(full.max, space_.size + border));
+        area.halfWidth = full.Size().x * 0.5;
+        return area;
+    }
+
+    bool TouchesAnyPage(const Box<double>& box) const noexcept {
+        for (const PageArea& area : areas_) {
+            if (RuntimeVirtualTextureSpace::Overlaps(area.box, box)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     bool UsesTexture(uint32 row) const noexcept {
         for (const RenderVirtualTextureId texture :
              source_.scene.VirtualTextureRows().Find(row)->Textures()) {
@@ -175,6 +224,9 @@ private:
 
     Result<void> AddRow(uint32 row, const Box<double>& area, int32 lodBias, double ratio) noexcept {
         const RenderScene& scene = source_.scene;
+        // GPU Scene의 버퍼가 느는 동안 새 행은 아직 그려지지 않는다. 행을 받아도 그림이 바뀐 것으로
+        // 치지 않으므로 여기서 적어야 한다.
+        isIncomplete_ = isIncomplete_ || !source_.gpuScene.HasAllRows(scene, row);
         if (auto selected = SelectInstances(row, area); !selected) {
             return selected;
         }
@@ -265,7 +317,22 @@ private:
 
     Result<void> AddSection(uint32 row, const RowInstances& drawn, RenderMeshId mesh,
                             RenderMaterialId own, uint32 section) noexcept {
+        // 이 가상 텍스처에 낼 값이 없는 머티리얼은 준비되기를 기다리지도, 엔진 기본 머티리얼로
+        // 대신하지도 않는다. artifact가 없으면 무엇을 내는지 모른다.
+        const RenderMaterial* const material = source_.materials.Find(own);
+        if (material != nullptr && material->artifact != nullptr &&
+            !RuntimeVirtualTexturePixelNeeded(material->traits, output_)) {
+            return Result<void>::Success();
+        }
+
+        // 화면은 컴파일하는 동안 엔진 기본 머티리얼로 그리지만 여기서는 그 무늬가 타일에 굳는다.
         const MeshSectionMaterial chosen = ChooseMeshSectionMaterial(source_.materials, own, false);
+        if (chosen.choice == SectionMaterialChoice::Wait ||
+            chosen.reason == RenderMaterialReason::Compiling) {
+            isIncomplete_ = true;
+            return Result<void>::Success();
+        }
+
         if (chosen.material == nullptr ||
             !RuntimeVirtualTexturePixelNeeded(chosen.material->traits, output_)) {
             return Result<void>::Success();
@@ -281,6 +348,7 @@ private:
         for (const FacingPart& part : parts.View()) {
             const uint32 count = math::Min(part.count, IndexRoom(out_.indices, maxIndices_));
             out_.undrawn += part.count - count;
+            isIncomplete_ = isIncomplete_ || count != part.count;
             if (count == 0) {
                 continue;
             }
@@ -334,11 +402,15 @@ private:
     // RuntimeVirtualTexturePassOutput의 퍼뮤테이션 번호다.
     uint32 output_;
     usize maxIndices_;
+    // Collect에 넘긴 페이지마다 하나다.
+    Array<PageArea> areas_;
     // 덮는 순서다.
     Array<PaintedRow> rows_;
     // 지금 보는 묶음에서 그릴 chunk다.
     VisibleInstances visible_;
     uint32 pageFirstBatch_ = 0;
+    // 지금 만드는 페이지에 빠진 것이 있다.
+    bool isIncomplete_ = false;
     RuntimeVirtualTextureDraws& out_;
 };
 
@@ -354,12 +426,12 @@ Result<void> AppendRuntimeVirtualTextureDraws(const RuntimeVirtualTextureDrawSou
     }
 
     PageDrawBuilder builder(source, surface, maxIndices, scratch, out);
-    if (auto collected = builder.CollectRows(); !collected) {
+    if (auto collected = builder.Collect(pages); !collected) {
         return collected;
     }
 
-    for (const VirtualTexturePage& page : pages) {
-        if (auto added = builder.AddPage(page); !added) {
+    for (usize index = 0; index < pages.Size(); ++index) {
+        if (auto added = builder.AddPage(pages[index], index); !added) {
             return added;
         }
     }

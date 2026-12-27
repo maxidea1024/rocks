@@ -51,6 +51,22 @@ Box<double> RuntimeVirtualTextureSpace::PageBox(IntVec2 tiles,
         Vec3d((page.x + 1.0 + border) * width, (page.y + 1.0 + border) * height, size.z));
 }
 
+RuntimeVirtualTextureSpace::HeightRange RuntimeVirtualTextureSpace::WorldHeight() const noexcept {
+    // 볼륨이 납작하면 나누는 수가 0이 된다.
+    constexpr double MinHeightRange = 1.0;
+    const double edges[] = {axes[0].z * size.x, axes[1].z * size.y, axes[2].z * size.z};
+    HeightRange range;
+    range.lowest = origin.z;
+    range.size = 0.0;
+    for (const double edge : edges) {
+        range.lowest += math::Min(edge, 0.0);
+        range.size += math::Abs(edge);
+    }
+
+    range.size = math::Max(range.size, MinHeightRange);
+    return range;
+}
+
 bool RuntimeVirtualTextureSpace::Overlaps(const Box<double>& left,
                                           const Box<double>& right) noexcept {
     return left.min.x <= right.max.x && right.min.x <= left.max.x && left.min.y <= right.max.y &&

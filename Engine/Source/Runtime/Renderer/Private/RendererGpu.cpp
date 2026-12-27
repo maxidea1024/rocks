@@ -15,6 +15,7 @@
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Graphics/ConstantBuffer.h>
@@ -43,6 +44,7 @@
 #include <Renderer/InstanceCullLists.h>
 #include <Renderer/InstanceVisibility.h>
 #include <Renderer/MaterialVertexLayout.h>
+#include <Renderer/RuntimeVirtualTexturePageTargets.h>
 #include <Renderer/ShadowViewConstants.h>
 #include <Renderer/SkinRecords.h>
 #include <Renderer/RenderMeshTable.h>
@@ -5650,6 +5652,16 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
         }
 
+        // 런타임 가상 텍스처의 페이지(Docs/Design/VirtualTexture 6.3절)다. 장치가 픽셀 단계에서
+        // 피드백을 적지 못하면 가상 텍스처를 쓰지 않으므로 열지 않는다(VTD14).
+        if (!meshless && device.Caps().features.pixelStores &&
+            RuntimeVirtualTexturePassNeeded(traits)) {
+            if (const char* reason =
+                    PrepareVirtualTexturePasses(*found, meshInput, textureCount, *target)) {
+                return reason;
+            }
+        }
+
         // 광선 추적 장면의 움직이는 정점(Docs/Design/RayScene 4.7절)이다. 셰이더가 없으면 쓸 때
         // 알린다.
         if (!meshless && (traits.engineDefaultMaterial || RayVertexDeformNeeded(traits))) {
@@ -7656,6 +7668,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 찍는다).
     bool recordingRadiaCards = false;
     bool radiaDrawsPending = false;
+    // 가상 텍스처의 페이지를 기록하는 동안 그 target이다(Docs/Design/VirtualTexture 6.3절).
+    const RuntimeVirtualTexturePageTargets* pageTargets = nullptr;
     const auto notePending = [&](RenderResourceState state) noexcept {
         if (state == RenderResourceState::Pending) {
             noteRetryable();
@@ -8075,6 +8089,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 정점을 옮기는 묶음(38.5절·56.4절)은 머티리얼의 그 정점 입력 pass로 그린다. 없으면
             // 엔진 기본 머티리얼(Warning 한 번 — 23.6절 대체와 같은 규칙)이고 그것도 없으면 그리지
             // 않는다. VoxelConeTracing 재질 voxel화와 Radia 카드에는 넣지 않는다(정적 메시만).
+            // 가상 텍스처의 페이지에는 스플라인 메시만 넣는다.
             MaterialGpu* passes = material;
             // skin 레코드를 쓰지 못한 skinned 행(넘침 — 위에서 알렸다)은 그리지 않는다.
             if (batch.skinRow != NoSkinRow &&
@@ -8084,7 +8099,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             const Optional<DeformedMeshInput> deformedInput = DeformedInputOf(batch, mesh);
             if (deformedInput.HasValue()) {
-                if (pass == MeshPass::VoxelMaterial || pass == MeshPass::RadiaCardCapture) {
+                if (pass == MeshPass::VoxelMaterial || pass == MeshPass::RadiaCardCapture ||
+                    (pass == MeshPass::RuntimeVirtualTexture &&
+                     deformedInput.Value() != DeformedMeshInput::Spline)) {
                     continue;
                 }
 
@@ -8153,10 +8170,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 pass == MeshPass::BasePass && !batch.lightmapAtlas.IsNull()
                     ? renderer_->LightmapAtlases().Find(batch.lightmapAtlas)
                     : nullptr;
-            const MaterialPassShaderChoice choice =
-                ChooseMaterialPassShaders(device.Caps().features, *material, *passes,
-                                          {pass, gbuffer, gbufferD, translucentVolumeView,
-                                           gbuffer && layeredView, lightmapAtlas != nullptr});
+            const bool drawsPage = pass == MeshPass::RuntimeVirtualTexture;
+            ROCKS_ASSERT(!drawsPage || pageTargets != nullptr);
+            const MaterialPassShaderChoice choice = ChooseMaterialPassShaders(
+                device.Caps().features, *material, *passes,
+                {pass, gbuffer, gbufferD, translucentVolumeView, gbuffer && layeredView,
+                 lightmapAtlas != nullptr,
+                 drawsPage ? pageTargets->output : RuntimeVirtualTexturePassOutput::BaseColor});
             translucentVolumeDrawn = translucentVolumeDrawn || choice.translucentVolume;
             translucencyVolumeMarkIncomplete =
                 translucencyVolumeMarkIncomplete || choice.translucencyVolumeMarkMissing;
@@ -8306,7 +8326,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             MaterialPassStateDesc passState;
             passState.pass = pass;
             passState.cull = batch.cull;
-            passState.material = renderer_->Materials().Find(batch.material);
+            // 페이지는 실제로 그리는 머티리얼이 내는 채널만 연다. 기본 머티리얼로 바꿨으면 그것의
+            // 출력이다.
+            passState.material =
+                renderer_->Materials().Find(drawsPage ? material->id : batch.material);
+            passState.pageTargets = pageTargets;
             passState.hasDepth = passes->hasDepth;
             passState.gbuffer = gbuffer;
             passState.gbufferD = gbufferD;

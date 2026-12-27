@@ -145,6 +145,12 @@ public:
         return rows_.View();
     }
 
+    // 마지막 Settle이 받은 그림의 해시다. 화면의 LOD가 바뀌어 행 번호가 달라져도 같다. row에 자료가
+    // 있어야 한다.
+    uint64 PictureStamp(uint32 row) const noexcept {
+        return entries_[row]->drawnStamp;
+    }
+
     // 자료가 없거나 죽은 행이면 nullptr이다.
     const VirtualTexturePrimitive* Find(uint32 row) const noexcept;
 

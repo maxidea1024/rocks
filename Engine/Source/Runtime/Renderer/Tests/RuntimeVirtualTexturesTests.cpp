@@ -472,6 +472,13 @@ TEST(RuntimeVirtualTextures_RegionOfAWorldBox) {
         CHECK(!RuntimeVirtualTextureRegion(volume, box).HasValue());
     }
 
+    // 다시 그릴 범위는 자르지 않는다. 깊이가 겹치지 않는 것만 없다.
+    const auto beside = RuntimeVirtualTextureDamageRegion(volume, outside[0]);
+    REQUIRE(beside.HasValue());
+    CHECK(math::Abs(beside->min.x + 1.0f) < 1e-5f && math::Abs(beside->max.x + 0.001f) < 1e-5f);
+    CHECK(RuntimeVirtualTextureDamageRegion(volume, outside[1]).HasValue());
+    CHECK(!RuntimeVirtualTextureDamageRegion(volume, outside[2]).HasValue());
+
     // Z로 90도 돌리면 세계 Y가 U, 세계 −X가 V다.
     volume.translation = Vec3d(0.0, 0.0, 0.0);
     volume.rotation = Quatd::FromUnitAxisAngle(Vec3d::Up(), math::HalfPi<double>);

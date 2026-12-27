@@ -147,9 +147,7 @@ bool FillBlocks(const graphics::Device& device, const ContentRule& rule, BlockFo
 PixelFormat PlainFormat(const graphics::Device& device, const ContentRule& rule,
                         const LayerRule& layer) noexcept {
     if (rule.height) {
-        // 16 bit 정규화 형식에 그리지 못하는 장치는 정밀도가 11 bit로 준다.
-        return CanPaint(device, PixelFormat::R16Unorm) ? PixelFormat::R16Unorm
-                                                       : PixelFormat::R16Float;
+        return RuntimeVirtualTextureHeightFormat(device);
     }
 
     // 압축하지 않는 종류도 채널을 compute로 묶어 적은 뒤 옮긴다(6.5절). BGRA는 compute로 적을 수
@@ -173,6 +171,10 @@ RuntimeVirtualTextureCompressionName(RuntimeVirtualTextureCompression compressio
     }
 
     return "Unknown";
+}
+
+PixelFormat RuntimeVirtualTextureHeightFormat(const graphics::Device& device) noexcept {
+    return CanPaint(device, PixelFormat::R16Unorm) ? PixelFormat::R16Unorm : PixelFormat::R16Float;
 }
 
 RuntimeVirtualTextureLayout

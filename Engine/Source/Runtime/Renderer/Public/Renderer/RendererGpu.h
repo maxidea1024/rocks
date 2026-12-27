@@ -124,6 +124,7 @@
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/RenderTargetDrawOrder.h>
 #include <Renderer/RenderTargetDrawResult.h>
+#include <RendererShaders/VirtualTextureShaderTypes.h>
 #include <ShaderCore/ShaderType.h>
 
 // 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d, 23.5절 RS0b3). Renderer(CPU
@@ -2491,6 +2492,11 @@ private:
         // pass 아님)이다. 셰이더가 없으면 요청이 DependencyFailed를 받는다.
         MaterialPassShaders terrainGrass;
         bool hasTerrainGrass = false;
+        // 런타임 가상 텍스처의 페이지를 그리는 pass(Docs/Design/VirtualTexture 6.3절)다. 번호가
+        // RuntimeVirtualTexturePassOutput이다. 머티리얼이 내지 않는 출력과 셰이더가 없는 것은
+        // null이다. 뒤의 것은 그릴 때 알린다.
+        UniquePtr<MaterialPassShaders> virtualTexture[RuntimeVirtualTexturePassOutputCount];
+        bool virtualTextureMissingReported = false;
         // render target에 그리는 pass(Docs/Design/RenderTargetTexture 7.3절 — Surface와
         // UserInterface, quadReady인 머티리얼만)다. UserInterface는 장면 자원과 공유 상수를 읽지
         // 않아 slotMap·resourceMap이 비어 있다.
@@ -2680,6 +2686,11 @@ private:
     const char* PreparePolytePasses(graphics::Device& device, const RenderMaterial& found,
                                     uint32 textureCount, uint32 renderPaths,
                                     MaterialGpu& target) noexcept;
+
+    // 런타임 가상 텍스처의 페이지를 그리는 pass를 연다(RendererGpuVirtualTexture.cpp). 실패 원인
+    // 또는 nullptr이다. 셰이더가 없는 것은 실패가 아니다.
+    const char* PrepareVirtualTexturePasses(const RenderMaterial& material, uint64 meshInput,
+                                            uint32 textureCount, MaterialGpu& target) noexcept;
 
     // 광선 추적 장면의 움직이는 정점 CS를 연다. 실패 원인 또는 nullptr이다.
     const char* PrepareRayDeformPass(const RenderMaterial& material, uint64 meshInput,
@@ -2996,6 +3007,9 @@ private:
         bool translucentVolumeView = false;
         bool layered = false;
         bool lightmap = false;
+        // 가상 텍스처 페이지가 쓰는 출력이다(그 pass만).
+        RuntimeVirtualTexturePassOutput virtualTextureOutput =
+            RuntimeVirtualTexturePassOutput::BaseColor;
     };
 
     // 고른 셰이더다. shaders가 null이면 그 pass에 그리지 않는다(원인은 고르기가 알렸거나 묶음에 그

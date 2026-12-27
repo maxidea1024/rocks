@@ -38,6 +38,11 @@ struct RuntimeVirtualTextureLayout {
 ROCKS_RENDERER_API RuntimeVirtualTextureLayout ChooseRuntimeVirtualTextureLayout(
     const graphics::Device& device, const RuntimeVirtualTextureValues& values) noexcept;
 
+// 높이와 변위를 그리는 16 bit 형식이다. 압축하지 않는 풀도 이 형식이다. R16Unorm에 그리지 못하는
+// 장치는 R16Float이고 정밀도가 11 bit로 준다.
+ROCKS_RENDERER_API graphics::PixelFormat
+RuntimeVirtualTextureHeightFormat(const graphics::Device& device) noexcept;
+
 // 모든 level의 모든 타일을 담는다면 드는 byte다(테두리 포함). 풀은 그 일부만 담는다. tiles는
 // level 0의 타일 수다.
 ROCKS_RENDERER_API uint64 RuntimeVirtualTextureByteCount(const VirtualTexturePoolLayout& layout,

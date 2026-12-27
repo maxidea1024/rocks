@@ -78,8 +78,9 @@ bool RuntimeVirtualTextureShape::operator==(
            layout == other.layout && tiles == other.tiles && maxLevel == other.maxLevel;
 }
 
-Optional<VirtualTextureRegion> RuntimeVirtualTextureRegion(const Transform& localToWorld,
-                                                           const Box<double>& world) noexcept {
+Optional<VirtualTextureRegion>
+RuntimeVirtualTextureDamageRegion(const Transform& localToWorld,
+                                  const Box<double>& world) noexcept {
     Box<double> local = Box<double>::Empty();
     for (uint32 corner = 0; corner < 8; ++corner) {
         const Vec3d point((corner & 1u) != 0 ? world.max.x : world.min.x,
@@ -93,19 +94,30 @@ Optional<VirtualTextureRegion> RuntimeVirtualTextureRegion(const Transform& loca
         local = local.ExpandedToInclude(inside.Value());
     }
 
-    const Box<double> volume(Vec3d::Splat(0.0), Vec3d::Splat(1.0));
-    if (local.max.x < 0.0 || local.max.y < 0.0 || local.max.z < 0.0 || local.min.x > 1.0 ||
-        local.min.y > 1.0 || local.min.z > 1.0) {
+    if (local.max.z < 0.0 || local.min.z > 1.0) {
         return {};
     }
 
     // 좁히면서 범위를 잃지 않게 바깥으로 반올림한다.
-    const Box<float> rounded =
-        Box<double>(ComponentMax(local.min, volume.min), ComponentMin(local.max, volume.max))
-            .ToFloatOutward();
+    const Box<float> rounded = local.ToFloatOutward();
     VirtualTextureRegion region;
     region.min = Vec2(rounded.min.x, rounded.min.y);
     region.max = Vec2(rounded.max.x, rounded.max.y);
+    return region;
+}
+
+Optional<VirtualTextureRegion> RuntimeVirtualTextureRegion(const Transform& localToWorld,
+                                                           const Box<double>& world) noexcept {
+    const Optional<VirtualTextureRegion> touched =
+        RuntimeVirtualTextureDamageRegion(localToWorld, world);
+    if (!touched || touched->max.x < 0.0f || touched->max.y < 0.0f || touched->min.x > 1.0f ||
+        touched->min.y > 1.0f) {
+        return {};
+    }
+
+    VirtualTextureRegion region;
+    region.min = Vec2(math::Max(touched->min.x, 0.0f), math::Max(touched->min.y, 0.0f));
+    region.max = Vec2(math::Min(touched->max.x, 1.0f), math::Min(touched->max.y, 1.0f));
     return region;
 }
 
@@ -159,7 +171,7 @@ void RuntimeVirtualTextures::Invalidate(const RenderSceneId& scene,
                     const Optional<VirtualTextureRegion> region =
                         world == nullptr
                             ? Optional<VirtualTextureRegion>(VirtualTextureRegion{})
-                            : RuntimeVirtualTextureRegion(surface.shape.localToWorld, *world);
+                            : RuntimeVirtualTextureDamageRegion(surface.shape.localToWorld, *world);
                     if (region) {
                         textures.Invalidate(id, *region, dirty, frame);
                     }

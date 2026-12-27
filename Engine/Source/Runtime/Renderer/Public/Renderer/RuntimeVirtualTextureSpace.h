@@ -20,6 +20,13 @@ namespace rocks::render {
 //   const Box<double> page = space.PageBox(surface.shape.tiles, layout, target.page);
 //   const bool drawn = RuntimeVirtualTextureSpace::Overlaps(page, space.ToLocal(bounds));
 struct ROCKS_RENDERER_API RuntimeVirtualTextureSpace {
+    // 볼륨이 차지하는 세계 높이다(cm).
+    struct HeightRange {
+        double lowest = 0.0;
+        // 1 cm 이상이다. 나누는 수로 쓴다.
+        double size = 1.0;
+    };
+
     // localToWorld는 볼륨의 [0, 1]³ 상자 → 세계다. 배율이 음수인 축은 뒤집는다.
     explicit RuntimeVirtualTextureSpace(const Transform& localToWorld) noexcept;
 
@@ -34,6 +41,10 @@ struct ROCKS_RENDERER_API RuntimeVirtualTextureSpace {
     // 정사각형이 아닌 볼륨의 거친 level에서는 볼륨 밖까지 나간다.
     Box<double> PageBox(IntVec2 tiles, const VirtualTexturePoolLayout& layout,
                         const VirtualTexturePage& page) const noexcept;
+
+    // 높이 텍스처의 0과 1이 뜻하는 세계 Z다. 기울인 볼륨이면 모서리 여덟을 모두 감싼다. 그리는
+    // 쪽과 읽는 쪽이 같은 값을 써야 한다.
+    HeightRange WorldHeight() const noexcept;
 
     // 닿기만 해도 겹친 것으로 본다.
     static bool Overlaps(const Box<double>& left, const Box<double>& right) noexcept;

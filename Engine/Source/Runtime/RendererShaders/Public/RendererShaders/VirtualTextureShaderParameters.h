@@ -35,7 +35,7 @@ struct alignas(16) RuntimeVirtualTexturePassConstants {
     shader::ShaderFloat4 runtimeVirtualTextureCustomData;
     // 이 페이지의 texel 하나의 세계 크기 xy(cm), level, 가장 높은 level이다.
     shader::ShaderFloat4 runtimeVirtualTexturePage;
-    // 1 ÷ 볼륨의 높이 범위(cm, 범위가 0이면 0), 가장 낮은 높이(cm), 0, 0이다.
+    // 1 ÷ 볼륨의 높이 범위(cm, 범위는 1 이상으로 본다), 가장 낮은 높이(cm), 0, 0이다.
     shader::ShaderFloat4 runtimeVirtualTextureHeight;
 };
 
