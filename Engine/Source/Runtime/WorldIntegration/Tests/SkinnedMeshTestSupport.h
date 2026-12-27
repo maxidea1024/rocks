@@ -532,7 +532,8 @@ MakeAnimatedClip(rocks::Allocator& allocator, const rocks::Skeleton& skeleton,
         swing.name = swingName;
         swing.time = 0.5f;
         swing.duration = 0.2f;
-        if (!clip.events.TryPushBack(step) || !clip.events.TryPushBack(swing)) {
+        if (!clip.events.TryPushBack(rocks::Move(step)) ||
+            !clip.events.TryPushBack(rocks::Move(swing))) {
             return {};
         }
     }

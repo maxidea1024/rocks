@@ -98,7 +98,7 @@ struct DraftScene {
         event.duration = duration;
         event.linkMethod = method;
         event.linkSlot = slot;
-        return events.TryPushBack(event).IsOk();
+        return events.TryPushBack(Move(event)).IsOk();
     }
 
     Result<void> Read(AnimationCompositionDraft& draft) noexcept {

@@ -175,7 +175,8 @@ inline bool FillClipSettings(NamePool& names, AnimationClip& clip) noexcept {
     step.track = 1;
     step.name = Intern(names, "Footstep");
     step.type = Intern(names, "AnimNotify_PlaySound");
-    ClipEvent window = step;
+    ClipEvent window;
+    window.type = step.type;
     window.time = 0.25f;
     window.track = 2;
     window.duration = 0.5f;
@@ -206,7 +207,8 @@ inline bool FillClipSettings(NamePool& names, AnimationClip& clip) noexcept {
     return clip.eventTracks.TryPushBack(Intern(names, "Feet")).IsOk() &&
            clip.eventTracks.TryPushBack(Intern(names, "Sound")).IsOk() &&
            clip.eventTracks.TryPushBack(Intern(names, "Window")).IsOk() &&
-           clip.events.TryPushBack(step).IsOk() && clip.events.TryPushBack(window).IsOk() &&
+           clip.events.TryPushBack(Move(step)).IsOk() &&
+           clip.events.TryPushBack(Move(window)).IsOk() &&
            clip.syncMarkers.TryPushBack(left).IsOk() &&
            clip.syncMarkers.TryPushBack(right).IsOk() &&
            clip.targetFrameRate.overrides.InsertOrAssign(Intern(names, "Mobile"), Rate(15)).IsOk();
