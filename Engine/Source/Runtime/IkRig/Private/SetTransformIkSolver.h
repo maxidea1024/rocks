@@ -15,6 +15,7 @@ public:
 
     Result<bool> Bind(const IkBindContext& context, IkBindReport& report) noexcept override;
     Result<UniquePtr<IkSolverWork>> CreateWork(Allocator& allocator) const noexcept override;
+    Result<UniquePtr<IkSolver>> CloneUnbound(Allocator& allocator) const noexcept override;
     IkSolveOutcome Solve(const IkSolveInput& input, IkPose& pose,
                          IkSolverWork& work) const noexcept override;
 

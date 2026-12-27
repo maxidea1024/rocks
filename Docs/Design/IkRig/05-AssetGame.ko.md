@@ -6,7 +6,7 @@
 
 ```
 IkRig
-  goals[]            IkRigGoal: 이름, 본, 위치·회전 비율
+  goals[]            IkRigGoal: 이름, 본
   solvers[]          IkSolverDefinition 하위 객체. 적은 차례대로 돈다
   excludedBones[]    전신 솔버가 풀지 않을 본
 ```
@@ -25,7 +25,7 @@ IkRig
 | 층 | 만드는 때 | 담는 것 | 스레드 |
 |---|---|---|---|
 | `IkRig` | 편집, 로드 | 적은 값 | 에셋 스레드 |
-| `IkRigTemplate` | 에셋마다 한 번(`BuildIkRigTemplate`) | 목표, 켜진 솔버(연결 전), 뺀 본 | 불변 |
+| `IkRigTemplate` | 에셋마다 한 번(`BuildIkRigTemplate`) | 쓸 수 있는 목표, 켜진 솔버(연결 전), 뺀 본 | 불변 |
 | `IkRigBinding` | 메시마다 한 번(`BindIkRig`) | 뼈대, 목표의 본, 연결한 솔버, 쉬는 솔버의 까닭 | 불변 |
 | `IkRigRunner` | 캐릭터마다 | pose, 목표의 값, 솔버의 작업 메모리와 기억 | 한 번에 한 스레드 |
 
@@ -33,11 +33,18 @@ IkRig
 auto made = BuildIkRigTemplate(assets, access, rig, allocator);            // 에셋마다
 auto binding = BindIkRig(made.Value(), hierarchyInput, allocator);         // 메시마다
 for (const IkRigBindIssue& issue : binding.Value()->Issues()) { ... }      // 쉬는 까닭. 한 번 로그로 낸다
+IkRigRunner runner(allocator);                                             // 캐릭터마다
+if (auto bound = runner.Bind(binding.Value()); !bound) { ... }
+(void)runner.SetGoal(hand);
+const IkRigSolveResult result = runner.Solve({componentToWorld}, localPose, required); // 매 프레임
 ```
 
-- 검사(`ValidateIkRig`)는 잘못을 모두 모아 준다: 이름이나 본을 비운 목표, 이름이 겹친 목표, 빈 솔버 칸, 솔버가 필요한 칸을 비웠거나 목록에 없는 목표를 적은 것, 유한하지 않은 값. 항목마다 몇 번째 목표나 솔버의 어느 칸인지 들어 있다. 편집기는 그 칸에 표시한다.
-- `BuildIkRigTemplate`은 잘못을 경고로 알리고 틀린 솔버와 목표만 뺀다(IKD5). 에셋을 읽지 못하면 오류다.
-- 솔버 종류를 더하려면 `IkSolverDefinition`을 상속해 `CreateSolver`와 `Validate`를 만든다. `CreateSolver`가 준 솔버는 연결하지 않은 것이고, `IkSolver::CloneUnbound`로 메시마다 하나씩 복사해 연결한다.
+- 검사(`ValidateIkRig`)는 잘못을 모두 모아 준다: 이름이나 본을 비운 목표, 이름이 겹친 목표, 비었거나 읽지 못하는 솔버 칸, 이름을 비운 뺀 본, 솔버가 필요한 칸을 비웠거나 목록에 없는 목표를 적은 것, 유한하지 않은 값. 꺼진 솔버의 칸은 보지 않는다. 항목마다 몇 번째 목표나 솔버의 어느 칸인지 들어 있다. 편집기는 그 칸에 표시한다.
+- `BuildIkRigTemplate`은 잘못을 모두 경고로 알리고, 이름이나 본이 없거나 이름이 앞과 겹친 목표와, 비었거나 꺼졌거나 만들지 못한 솔버만 뺀다. 칸을 덜 채운 솔버는 남고 메시에 연결할 때 쉰다. 본이 없어 쉬는 것과 같은 길이라 일부만 틀린 솔버는 나머지로 돈다(IKD5). 에셋을 읽지 못하면 오류다.
+- `BindIkRig`는 메시에 없는 본의 목표와, 솔버마다 까닭 하나를 `Issues`에 담는다. 쉬는 솔버인지 일부만 쓰지 않는 솔버인지도 들어 있다. `excludedBones`가 메시에 없는 것은 까닭으로 담지 않는다. 옷이 다른 메시 여럿이 rig 하나를 쓰기 때문이다.
+- `IkRigRunner`를 다른 메시에 연결하면 솔버의 기억은 지우고, 준 목표는 이름으로 옮긴다. 본이 메시에 없는 목표도 값을 갖고 있다가 본이 있는 메시로 바뀌면 듣는다. 같은 연결을 다시 주면 아무것도 하지 않는다. 연결하지 못하면(메모리 부족) 앞의 연결로 계속 돈다.
+- 결과가 유한하지 않은 솔버는 그 결과만 버리고 나머지는 돈다. `IkRigSolveResult`가 첫 솔버의 번호를 준다. 번호는 모두 에셋의 솔버 목록에서의 번호다.
+- 솔버 종류를 더하려면 `IkSolverDefinition`을 상속해 `CreateSolver`와 `Validate`를 만든다. `CreateSolver`가 준 솔버는 연결하지 않은 것이고, 여러 메시의 연결이 함께 쓰므로 고치지 않는다. `IkSolver::CloneUnbound`로 메시마다 하나씩 복사해 연결한다.
 - 모르는 이름의 목표를 `SetGoal`에 주면 `NotFound`다. 부르는 쪽(IK4)이 이름마다 한 번 알린다.
 - 볼 메시(`previewMesh`)는 편집기를 만들 때(IK6) 더한다.
 - 뼈대를 복사해 담지 않는다. UE는 미리 보기 메시의 뼈대를 에셋에 담아 메시를 바꾸면 에셋이 바뀐다. Rocks는 이름만 담고 메시에 연결할 때 찾는다.
@@ -87,7 +94,7 @@ ikRig.ClearGoals();
 - 성질: 본의 길이가 지켜진다(늘이기 말고). 닿을 수 있는 목표에 닿는다. 목표가 본의 자리면 pose가 그대로다. 메시를 통째로 돌리고 옮겨도 결과가 함께 돌고 옮겨진다. 유한하지 않은 값이 나오지 않는다. 할당하지 않는다.
 - 이어 붙이기: 어떤 솔버 뒤에 어떤 솔버를 두어도 앞의 결과가 남는다(IKD3).
 - 뼈대: 본이 빠진 메시, 사이에 본이 더 있는 메시, 가상 본, 크기가 다른 본, 길이가 0인 본, 곧게 편 다리, 접힌 다리.
-- 에셋(IK3): 검사의 항목마다 틀린 에셋과 맞는 에셋. 저장하고 다시 읽은 값. 틀린 솔버를 뺀 나머지가 돈다. 연결 하나를 두 캐릭터가 두 스레드에서 함께 쓴다.
+- 에셋(IK3): 검사의 항목마다 틀린 에셋과 맞는 에셋. 다른 모듈이 만든 솔버(`IkRigTestFixtures`). 저장하고 다시 읽은 값. 틀린 솔버를 뺀 나머지가 돈다. 연결 하나를 두 캐릭터가 두 스레드에서 함께 쓴다.
 - 필요한 본(IK3): 읽지 않아야 할 칸에 NaN을 넣어도 결과가 같고 그 칸이 바뀌지 않는다. 끝 본이 빠진 솔버만 쉰다. 본이 돌아오면 다시 돈다.
 - 그래프와 게임(IK4): 세기, LOD, 목표 셋의 차례, 순간 이동, 질의 평가, Sparks 예제.
 

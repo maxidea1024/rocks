@@ -1,6 +1,7 @@
 #include "SetTransformIkSolver.h"
 
 #include "IkBinding.h"
+#include "IkSettings.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -10,8 +11,7 @@ namespace rocks {
 Result<bool> SetTransformIkSolver::Bind(const IkBindContext& context,
                                         IkBindReport& report) noexcept {
     report = {};
-    if (!math::IsFinite(settings_.positionAlpha) || !math::IsFinite(settings_.rotationAlpha) ||
-        !math::IsFinite(settings_.alpha)) {
+    if (!ik_detail::IsFiniteSetting(settings_)) {
         report = {IkBindIssue::InvalidSetting, {}};
         return Result<bool>::Success(false);
     }
@@ -33,6 +33,11 @@ Result<bool> SetTransformIkSolver::Bind(const IkBindContext& context,
 Result<UniquePtr<IkSolverWork>>
 SetTransformIkSolver::CreateWork(Allocator& allocator) const noexcept {
     return UniquePtr<IkSolverWork>::TryMake(allocator);
+}
+
+Result<UniquePtr<IkSolver>>
+SetTransformIkSolver::CloneUnbound(Allocator& allocator) const noexcept {
+    return ik_detail::MakeIkSolver(settings_, allocator);
 }
 
 IkSolveOutcome SetTransformIkSolver::Solve(const IkSolveInput& input, IkPose& pose,

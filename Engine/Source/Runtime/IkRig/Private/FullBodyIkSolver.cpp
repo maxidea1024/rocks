@@ -4,6 +4,7 @@
 #include "FullBodyIkWork.h"
 #include "IkBinding.h"
 #include "IkMath.h"
+#include "IkSettings.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
@@ -25,16 +26,6 @@ constexpr float NarrowestLimit = 2.0f;
 // 무게가 0인 막대가 없게 하는 바닥값과, 뼈의 길이(cm)를 무게로 바꾸는 비율이다. UE와 같다.
 constexpr double MinimumBodyMass = 0.5;
 constexpr double BodyMassPerLength = 100.0;
-
-bool IsFiniteLimit(const FullBodyIkLimit& limit) noexcept {
-    return math::IsFinite(limit.minimum) && math::IsFinite(limit.maximum);
-}
-
-bool IsFiniteBone(const FullBodyIkBone& bone) noexcept {
-    return math::IsFinite(bone.rotationStiffness) && math::IsFinite(bone.positionStiffness) &&
-           IsFiniteLimit(bone.limitX) && IsFiniteLimit(bone.limitY) && IsFiniteLimit(bone.limitZ) &&
-           bone.preferredAngles.IsFinite();
-}
 
 FullBodyIkAxis BoundAxis(const FullBodyIkLimit& limit) noexcept {
     const float minimum = math::Clamp(limit.minimum, -MaximumLimitAngle, 0.0f);
@@ -97,10 +88,7 @@ uint32 SolvedParent(const IkBindContext& context, uint32 root, uint32 bone) noex
 
 bool FullBodyIkSolver::ClampSettings() noexcept {
     FullBodyIkRootPrePull& pull = settings_.rootPrePull;
-    if (!math::IsFinite(settings_.massMultiplier) || !math::IsFinite(settings_.pullChainAlpha) ||
-        !math::IsFinite(settings_.maxAngle) || !math::IsFinite(settings_.overRelaxation) ||
-        !math::IsFinite(pull.positionAlpha) || !math::IsFinite(pull.rotationAlpha) ||
-        !pull.positionAxisAlpha.IsFinite() || !pull.rotationAxisAlpha.IsFinite()) {
+    if (!ik_detail::IsFiniteSetting(settings_)) {
         return false;
     }
 
@@ -151,8 +139,7 @@ Result<bool> FullBodyIkSolver::Bind(const IkBindContext& context, IkBindReport& 
 Result<bool> FullBodyIkSolver::BindTargets(const IkBindContext& context, uint32 root,
                                            IkBindReport& report) noexcept {
     for (const FullBodyIkGoal& setting : settings_.goals) {
-        if (!math::IsFinite(setting.strengthAlpha) || !math::IsFinite(setting.pullChainAlpha) ||
-            !math::IsFinite(setting.pinRotation)) {
+        if (!ik_detail::IsFiniteSetting(setting)) {
             report = {IkBindIssue::InvalidSetting, setting.goal};
             continue;
         }
@@ -270,7 +257,7 @@ void FullBodyIkSolver::BindBoneSettings(const IkBindContext& context,
                                         IkBindReport& report) noexcept {
     for (const FullBodyIkBone& setting : settings_.bones) {
         const int32 bone = context.hierarchy.FindBone(setting.bone);
-        if (bone < 0 || !IsFiniteBone(setting)) {
+        if (bone < 0 || !ik_detail::IsFiniteSetting(setting)) {
             report = {bone < 0 ? IkBindIssue::MissingBone : IkBindIssue::InvalidSetting,
                       setting.bone};
             continue;
@@ -313,6 +300,10 @@ Result<UniquePtr<IkSolverWork>> FullBodyIkSolver::CreateWork(Allocator& allocato
     }
 
     return Result<UniquePtr<IkSolverWork>>::Success(Move(work.Value()));
+}
+
+Result<UniquePtr<IkSolver>> FullBodyIkSolver::CloneUnbound(Allocator& allocator) const noexcept {
+    return ik_detail::MakeIkSolver(settings_, allocator);
 }
 
 IkSolveOutcome FullBodyIkSolver::Solve(const IkSolveInput& input, IkPose& pose,

@@ -3,6 +3,7 @@
 #include "IkBinding.h"
 #include "IkMath.h"
 #include "IkPointFit.h"
+#include "IkSettings.h"
 
 #include <Core/Math/MathUtility.h>
 
@@ -31,9 +32,7 @@ Vec3 ClampBodyAlpha(const Vec3& alpha) noexcept {
 Result<bool> BodyMoverIkSolver::Bind(const IkBindContext& context, IkBindReport& report) noexcept {
     report = {};
     goals_.Clear();
-    if (!math::IsFinite(settings_.positionAlpha) || !math::IsFinite(settings_.rotationAlpha) ||
-        !settings_.positionPositive.IsFinite() || !settings_.positionNegative.IsFinite() ||
-        !settings_.rotationAxisAlpha.IsFinite()) {
+    if (!ik_detail::IsFiniteSetting(settings_)) {
         report = {IkBindIssue::InvalidSetting, {}};
         return Result<bool>::Success(false);
     }
@@ -92,6 +91,10 @@ Result<UniquePtr<IkSolverWork>> BodyMoverIkSolver::CreateWork(Allocator& allocat
     }
 
     return Result<UniquePtr<IkSolverWork>>::Success(Move(work.Value()));
+}
+
+Result<UniquePtr<IkSolver>> BodyMoverIkSolver::CloneUnbound(Allocator& allocator) const noexcept {
+    return ik_detail::MakeIkSolver(settings_, allocator);
 }
 
 IkSolveOutcome BodyMoverIkSolver::Solve(const IkSolveInput& input, IkPose& pose,

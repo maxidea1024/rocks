@@ -3,6 +3,7 @@
 #include "IkBinding.h"
 #include "IkChainWork.h"
 #include "IkMath.h"
+#include "IkSettings.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -50,8 +51,7 @@ bool AimLimb(IkChainWork& work, const Vec3d& goal) noexcept {
 Result<bool> LimbIkSolver::Bind(const IkBindContext& context, IkBindReport& report) noexcept {
     report = {};
     LimbIkOptions& options = settings_.options;
-    if (!math::IsFinite(options.reachPrecision) || !math::IsFinite(options.minRotationAngle) ||
-        !math::IsFinite(options.pullDistribution) || !math::IsFinite(options.reachStepAlpha)) {
+    if (!ik_detail::IsFiniteSetting(settings_)) {
         report = {IkBindIssue::InvalidSetting, {}};
         return Result<bool>::Success(false);
     }
@@ -90,6 +90,10 @@ Result<UniquePtr<IkSolverWork>> LimbIkSolver::CreateWork(Allocator& allocator) c
     }
 
     return Result<UniquePtr<IkSolverWork>>::Success(Move(work.Value()));
+}
+
+Result<UniquePtr<IkSolver>> LimbIkSolver::CloneUnbound(Allocator& allocator) const noexcept {
+    return ik_detail::MakeIkSolver(settings_, allocator);
 }
 
 IkSolveOutcome LimbIkSolver::Solve(const IkSolveInput& input, IkPose& pose,

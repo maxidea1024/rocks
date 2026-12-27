@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 전신 솔버가 맨 위 본을 다루는 방법이다(UE EPBIKRootBehavior).
+ROCKS_ENUM()
 enum class FullBodyIkRootBehavior : uint8 {
     // 풀기 전에 몸 전체를 목표들이 간 쪽으로 옮긴다. 멀리 뻗을 때 빨리 모인다.
     PrePull,

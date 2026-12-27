@@ -3,6 +3,7 @@
 #include "IkBinding.h"
 #include "IkChainWork.h"
 #include "IkMath.h"
+#include "IkSettings.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -17,7 +18,7 @@ constexpr usize MinimumPoleBones = 3;
 
 Result<bool> PoleIkSolver::Bind(const IkBindContext& context, IkBindReport& report) noexcept {
     report = {};
-    if (!math::IsFinite(settings_.alpha)) {
+    if (!ik_detail::IsFiniteSetting(settings_)) {
         report = {IkBindIssue::InvalidSetting, {}};
         return Result<bool>::Success(false);
     }
@@ -44,6 +45,10 @@ Result<UniquePtr<IkSolverWork>> PoleIkSolver::CreateWork(Allocator& allocator) c
     }
 
     return Result<UniquePtr<IkSolverWork>>::Success(Move(work.Value()));
+}
+
+Result<UniquePtr<IkSolver>> PoleIkSolver::CloneUnbound(Allocator& allocator) const noexcept {
+    return ik_detail::MakeIkSolver(settings_, allocator);
 }
 
 IkSolveOutcome PoleIkSolver::Solve(const IkSolveInput& input, IkPose& pose,

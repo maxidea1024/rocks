@@ -4,6 +4,7 @@
 #include "IkChainBend.h"
 #include "IkChainWork.h"
 #include "IkMath.h"
+#include "IkSettings.h"
 
 #include <Core/Math/MathUtility.h>
 
@@ -61,9 +62,7 @@ void HoldStretchLength(Vec3d& joint, const Vec3d& anchor, double length) noexcep
 Result<bool> StretchLimbIkSolver::Bind(const IkBindContext& context,
                                        IkBindReport& report) noexcept {
     report = {};
-    if (!math::IsFinite(settings_.maxStretchDistance) ||
-        !math::IsFinite(settings_.stretchStartPercent) ||
-        !math::IsFinite(settings_.endRotationAlpha) || !math::IsFinite(settings_.squashStrength)) {
+    if (!ik_detail::IsFiniteSetting(settings_)) {
         report = {IkBindIssue::InvalidSetting, {}};
         return Result<bool>::Success(false);
     }
@@ -157,6 +156,10 @@ StretchLimbIkSolver::CreateWork(Allocator& allocator) const noexcept {
     }
 
     return Result<UniquePtr<IkSolverWork>>::Success(Move(work.Value()));
+}
+
+Result<UniquePtr<IkSolver>> StretchLimbIkSolver::CloneUnbound(Allocator& allocator) const noexcept {
+    return ik_detail::MakeIkSolver(settings_, allocator);
 }
 
 IkSolveOutcome StretchLimbIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
