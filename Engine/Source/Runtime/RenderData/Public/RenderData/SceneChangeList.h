@@ -13,6 +13,7 @@
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
+#include <RenderData/RenderPrimitiveVirtualTexture.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
 #include <RenderData/RenderSplineMeshDesc.h>
@@ -202,6 +203,9 @@ struct RenderInstanceDesc {
     Color wireframeColor = Color(255, 255, 255, 255);
     // custom depth(Renderer 51.9.5절 PP6b)다. 바꾸려면 인스턴스를 다시 추가한다.
     RenderCustomDepthDesc customDepth;
+    // 런타임 가상 텍스처에 그리기와 주 pass에서 빼기다(Docs/Design/VirtualTexture 8장). 바꾸려면
+    // 인스턴스를 다시 추가한다.
+    RenderPrimitiveVirtualTextureDesc virtualTexture;
     // 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다(UE DistanceFieldSelfShadowBias
     // — Renderer 37.5i절, 0 이상). 바꾸려면 인스턴스를 다시 추가한다.
     float distanceFieldSelfShadowBias = 0.0f;

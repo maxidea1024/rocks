@@ -14,11 +14,13 @@
 | VT3 | 값과 계산(RenderData), 에셋(`VirtualTextureTypes`), 볼륨 component와 Actor, 장면 연결, 렌더러의 볼륨 표와 고르기(5장). **구현함**(시험은 다음 묶음 빌드에서) | |
 | VT3b | 쿠킹이 플랫폼마다의 값을 대상 플랫폼의 값으로 푼다(5.4절, VTD19) | VT3 |
 | VT4a | 볼륨에서 가상 텍스처 만들기와 바꾸기(2.4절의 형식, 5.5절), 설정(3.7절) | VT0c, VT2, VT3 |
-| VT4b | 물체의 필드(8.1절), 다시 그리기(8.3절), `Invalidate`와 `RequestPreload`(8.4절), 주 pass에서 빼기(8.2절) | VT4a |
-| VT4c | 페이지 그리기: 정적 메시, 인스턴스, 스플라인(6.1–6.3절), 압축과 복사(6.5절), 임시 타일(6.6절). 렌더러의 프레임에 잇는다. 렌더러는 장면을 하나씩 끝까지 기록하므로 4.5절의 순서를 장면마다 돌도록 `AddPasses`와 `Remove`의 규칙을 바꾸고, 뒤의 장면이 앞 장면의 타일을 가져간 변경을 잃지 않게 한다 | VT4b |
+| VT4b1 | 물체의 필드(8.1절), 주 pass에서 빼기(8.2절) | VT4a |
+| VT4b2 | 다시 그리기의 범위 모으기(8.3절) | VT4b1 |
+| VT4b3 | `Invalidate`와 `RequestPreload`(8.4절) | VT4b2 |
+| VT4c | 페이지 그리기: 정적 메시, 인스턴스, 스플라인(6.1–6.3절), 압축과 복사(6.5절), 임시 타일(6.6절). 렌더러의 프레임에 잇는다. 렌더러는 장면을 하나씩 끝까지 기록하므로 4.5절의 순서를 장면마다 돌도록 `AddPasses`와 `Remove`의 규칙을 바꾸고, 뒤의 장면이 앞 장면의 타일을 가져간 변경을 잃지 않게 한다 | VT4b3 |
 | VT5 | 머티리얼에서 읽기와 피드백(7장) | VT0b, VT2, VT3 |
 | VT6 | 지형(6.4절, 8.1절)과 산맥 장면의 비교. TN15의 가상 텍스처 항목이 끝난다 | VT4c, VT5 |
-| VT7 | 에디터(9.1절. 볼륨의 에디터 전용 필드 셋 포함), `BoundsCopyComponent` | VT4c, VT5 |
+| VT7 | 에디터(9.1절. 볼륨의 에디터 전용 필드 셋, World의 `SoftObjectRef<Object>` 칸이 받는 에셋 종류 좁히기, viewport의 Show 항목 `VirtualTexturePrimitives` 포함), `BoundsCopyComponent` | VT4c, VT5 |
 | VT8 | adaptive(9.2절) | VT6 |
 | VT9 | 저장한 낮은 mip(9.3절) | 스트리밍 가상 텍스처 문서 |
 
@@ -81,3 +83,4 @@ VT6 뒤에 산맥 장면에서 잰다: base pass의 GPU 시간(직접 계산과 
 - 개정 11(2026-12-28): VT3b 구현(5.4절). 프로필은 문자열 id로 넘긴다. 레벨·프리팹 쿠커와 공용 쿠킹의 버전, `PrefabCookFlattenVersion`(3)을 올렸다. 시험: `PerPlatform_ResolverSubstitutes`, `AssetPackage_CookedWriteResolvesPlatformValues`, `ObjectRecord_RewriteWireRecords`, `PrefabSubsystem_PlatformValuesCookToTarget`(레벨 본문, 프리팹 원형, 배치 덮어쓰기를 쿠킹해 게임 World에서 읽는다), `PrefabSubsystem_NestedPlatformValuesCookToTarget`, `LevelCook_BrokenPlatformRecordFails`. 리뷰 반영: 메시 쿠커가 쿠킹 LOD 번호로 옮긴 `minLod`를 패키지 쓰기가 원본 번호로 되돌리던 것을 고쳤다(`StaticMeshCook_LodInputs`, `SkeletalMeshCook_LodInputs`).
 - 개정 12(2026-12-28): VT4를 셋으로 나누고 VT4a의 세부를 정했다(2.4, 3.7, 5.5절). 에디터의 예산은 UE처럼 따로 둔 CVar다. 볼륨을 끄는 동안에는 새 가상 텍스처를 만들지 않는다.
 - 개정 13(2026-12-28): VT4a 구현과 리뷰 반영(2.4, 3.7, 5.5절). 늘 움직이는 볼륨도 처음 만든 것을 보인다. 만들 자리가 있는지는 실제 풀로 프레임마다 보고, 같은 까닭의 Error는 한 번만 남긴다. BGRA에 compute로 적지 못하는 장치는 RGBA를 쓴다.
+- 개정 14(2026-12-28): VT4b를 셋으로 나누고 세부를 정했다(8.1–8.3, 10.1절). 목록의 칸은 `SoftObjectRef<Object>`다. World는 `VirtualTextureTypes`에 의존하지 않는다(VTD2를 고침). 뺄 물체는 렌더러 장면의 플래그에서 지워 숨은 물체와 똑같이 다룬다.

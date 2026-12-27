@@ -34,14 +34,20 @@ Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view
 
     ParallelForOptions options;
     options.minBatchSize = VisibilityMinBatchRows;
+    // 다른 view가 보이라고 해서 장면에 남은 물체다(Docs/Design/VirtualTexture 8.2절 6).
+    const VirtualTexturePrimitives* const perView =
+        !view.showVirtualTexturePrimitives && scene.VirtualTextureRows().HasShownRows()
+            ? &scene.VirtualTextureRows()
+            : nullptr;
     auto done = ParallelFor(
         scheduler, scratch, rows,
-        [&scene, &view, &visible, hiddenFlags](usize begin, usize end) noexcept {
+        [&scene, &view, &visible, hiddenFlags, perView](usize begin, usize end) noexcept {
             for (usize row = begin; row < end; ++row) {
                 const uint32 index = static_cast<uint32>(row);
                 visible[row] =
                     scene.IsRowAlive(index) && (scene.Flags(index) & hiddenFlags) == 0 &&
                             scene.HasInstances(index) &&
+                            (perView == nullptr || !perView->HidesPerView(index)) &&
                             IsInstanceVisible(scene.WorldBounds(index), scene.Flags(index),
                                               scene.DrawDistance(index), view)
                         ? 1

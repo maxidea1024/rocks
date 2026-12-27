@@ -653,6 +653,58 @@ TEST(Primitive_TriggerActors) {
     REQUIRE(world.Shutdown());
 }
 
+// Docs/Design/VirtualTexture 8.1절: 가상 텍스처 필드의 기본값, 범위 검사, 목록의 복사와 상한.
+TEST(Primitive_VirtualTextureSettings) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle box = fixture.Add<BoxComponent>(actor);
+    REQUIRE(!box.IsNull());
+    SystemAllocator allocator;
+    Array<SoftObjectRef<Object>> textures(allocator);
+    for (uint64 index = 0; index <= PrimitiveComponent::MaxVirtualTextures; ++index) {
+        SoftObjectRef<Object> texture(allocator);
+        REQUIRE(texture.TryAssign(AssetId{Guid{0x5654, index}}, StringView()));
+        REQUIRE(textures.TryPushBack(Move(texture)));
+    }
+
+    auto checked = world.With<BoxComponent>(box, [&](BoxComponent& shape) noexcept {
+        CHECK(shape.VirtualTextures().IsEmpty());
+        CHECK(shape.VirtualTextureLodBias() == 0 && shape.VirtualTextureCullMips() == 0 &&
+              shape.VirtualTextureMinCoverage() == 0);
+        CHECK(shape.VirtualTextureMainPass() == VirtualTextureMainPass::FromVirtualTexture);
+
+        // 상한을 넘으면 그대로다.
+        CHECK(shape.SetVirtualTextures(textures.View().Left(2)));
+        CHECK(ErrorOf(shape.SetVirtualTextures(textures.View())) == ErrorCode::InvalidArgument);
+        REQUIRE(shape.VirtualTextures().Size() == 2);
+        CHECK(shape.VirtualTextures()[1] == textures[1]);
+        CHECK(
+            shape.SetVirtualTextures(textures.View().Left(PrimitiveComponent::MaxVirtualTextures)));
+        CHECK(shape.VirtualTextures().Size() == PrimitiveComponent::MaxVirtualTextures);
+        CHECK(shape.SetVirtualTextures(Span<const SoftObjectRef<Object>>()));
+        CHECK(shape.VirtualTextures().IsEmpty());
+
+        CHECK(ErrorOf(shape.SetVirtualTextureLodBias(-8)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(shape.SetVirtualTextureLodBias(9)) == ErrorCode::InvalidArgument);
+        CHECK(shape.SetVirtualTextureLodBias(-7) && shape.VirtualTextureLodBias() == -7);
+        CHECK(shape.SetVirtualTextureLodBias(8) && shape.VirtualTextureLodBias() == 8);
+        CHECK(ErrorOf(shape.SetVirtualTextureCullMips(-1)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(shape.SetVirtualTextureCullMips(8)) == ErrorCode::InvalidArgument);
+        CHECK(shape.SetVirtualTextureCullMips(7) && shape.VirtualTextureCullMips() == 7);
+        CHECK(ErrorOf(shape.SetVirtualTextureMinCoverage(-1)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(shape.SetVirtualTextureMinCoverage(8)) == ErrorCode::InvalidArgument);
+        CHECK(shape.SetVirtualTextureMinCoverage(7) && shape.VirtualTextureMinCoverage() == 7);
+        CHECK(ErrorOf(shape.SetVirtualTextureMainPass(static_cast<VirtualTextureMainPass>(3))) ==
+              ErrorCode::InvalidArgument);
+        CHECK(shape.SetVirtualTextureMainPass(VirtualTextureMainPass::Always));
+        CHECK(shape.VirtualTextureMainPass() == VirtualTextureMainPass::Always);
+    });
+    CHECK(checked);
+}
+
 // 24.3.9절 6: 리플렉션 형태와 Level 그래프 저장 왕복(profile 문자열·enum·Vec3d·Color).
 TEST(Primitive_ReflectionAndSaveRoundTrip) {
     Fixture fixture(WorldKind::Editor);
@@ -672,7 +724,8 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // PhysicsModule 9.9.10절), 71(접촉 쌍 시작·끝 — PhysicsModule 5.4.1절 PH10), 간접광 플래그
     // 둘(affectIndirectLightingWhileHidden·emissiveLightSource), 복제 마커
     // 둘(replicated·replicateTransform), customPrimitiveData(24.3.11절),
-    // selectable·fillCollisionUnderneathForNavigation·visibleInRayTracing 셋, Shape가 4(동적 장애물
+    // selectable·fillCollisionUnderneathForNavigation·visibleInRayTracing 셋, 가상 텍스처
+    // 다섯(Docs/Design/VirtualTexture 8.1절), Shape가 4(동적 장애물
     // area — Navigation NV3c 포함), Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언
     // root 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
     // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
@@ -685,15 +738,15 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         84 + PrimitiveBakeFields + ComponentEditorFields, true},
+         89 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         88 + PrimitiveBakeFields + ComponentEditorFields, true},
+         93 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         89 + PrimitiveBakeFields + ComponentEditorFields, false},
+         94 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         89 + PrimitiveBakeFields + ComponentEditorFields, false},
+         94 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         90 + PrimitiveBakeFields + ComponentEditorFields, false},
+         95 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 20 + ActorEditorFields, true},
         {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 21 + ActorEditorFields,
          false},

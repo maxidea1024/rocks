@@ -2,6 +2,7 @@
 #include <WorldIntegration/Components/SplineMeshComponent.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Object/CookedLevelData.h>
 #include <World/ComponentValueChecks.h>
@@ -513,6 +514,25 @@ Result<StaticMeshCollisionShapes> SplineMeshComponent::CollisionShapes() const n
     shapes.triangles = bentTriangles_;
     shapes.cookedTriangles = bentCookedTriangles_;
     return Result<StaticMeshCollisionShapes>::Success(Move(shapes));
+}
+
+Result<void>
+SplineMeshComponent::SetVirtualTextureMainPassMaxDrawDistance(float distance) noexcept {
+    if (!component_checks::NonNegative(distance)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignVirtualTextureMainPassMaxDrawDistance(distance);
+}
+
+float SplineMeshComponent::MainPassMaxDrawDistance() const noexcept {
+    const float base = EffectiveMaxDrawDistance();
+    const float limit = virtualTextureMainPassMaxDrawDistance_;
+    if (VirtualTextures().IsEmpty() || limit <= 0.0f) {
+        return base;
+    }
+
+    return base > 0.0f ? math::Min(base, limit) : limit;
 }
 
 const ClothEnvironmentGeometry* SplineMeshComponent::ClothEnvironment() const noexcept {

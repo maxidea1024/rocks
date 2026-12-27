@@ -59,6 +59,11 @@ public:
         return choices_.View();
     }
 
+    // 고른 결과나 그 볼륨의 값이 바뀌었을 수 있을 때마다 오르는 번호다.
+    uint64 ChoiceRevision() const noexcept {
+        return choiceRevision_;
+    }
+
     // texture가 쓰는 볼륨이다(마지막 Choose). 쓰는 볼륨이 없으면 nullptr다.
     const RenderVirtualTextureVolumeDesc* FindActive(RenderVirtualTextureId texture) const noexcept;
 
@@ -110,6 +115,7 @@ private:
     Array<VirtualTextureVolumeChoice> previousChoices_;
     uint32 liveCount_ = 0;
     uint64 contractViolations_ = 0;
+    uint64 choiceRevision_ = 0;
     bool changed_ = false;
     bool polyteUsable_ = false;
 };

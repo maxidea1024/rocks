@@ -544,6 +544,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceBurleyBilateralNormal = desc.subsurfaceBurleyBilateralNormal;
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
     view.editorView = desc.editorView;
+    view.showVirtualTexturePrimitives = desc.editorView && desc.showVirtualTexturePrimitives;
     view.editorSelectionColor = desc.editorSelectionColor;
     view.editorSubduedSelectionColor = desc.editorSubduedSelectionColor;
     view.editorSelectionHighlightIntensity =

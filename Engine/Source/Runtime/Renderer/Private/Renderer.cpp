@@ -154,6 +154,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     lightAtlases_ = settings.lightAtlases;
     lightDistance_ = settings.lightDistance;
     viewDistanceScale_ = settings.viewDistanceScale;
+    virtualTextureEnabled_ = settings.virtualTexture.enabled;
     particleSettings_ = settings.particles;
     distanceFields_.SetSettings(settings.distanceFields);
     polyte_.SetSettings(settings.polyte);
@@ -397,6 +398,15 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     // Polyte를 쓸 때만 만드는 볼륨이 있으므로 위 갱신 뒤에 고른다.
     scene.VirtualTextureVolumes().Choose(polyte_.IsUsable());
+    // 가상 텍스처에만 그릴 물체를 플래그에서 지운다. 플래그를 읽는 아래 갱신보다 앞이다.
+    bool showsVirtualTextureOnly = false;
+    for (const ViewDesc& view : packet.views) {
+        showsVirtualTextureOnly =
+            showsVirtualTextureOnly || (view.editorView && view.showVirtualTexturePrimitives);
+    }
+
+    scene.UpdateVirtualTexturePrimitives(virtualTextureSupported_ && virtualTextureEnabled_,
+                                         showsVirtualTextureOnly);
     // 섹션 상태 표의 자리를 GPU Scene 항목이 갖는다.
     if (auto updated = polyte_.UpdateSections(scene, meshes_, materials_); !updated) {
         gpuScene.RequestResync();

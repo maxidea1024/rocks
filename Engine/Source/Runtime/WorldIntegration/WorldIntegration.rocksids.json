@@ -1200,6 +1200,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SplineMeshComponent::virtualTextureMainPassMaxDrawDistance_",
+      "id": "1ec95222e7e147c5a51f48726e3608f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SplineMeshParams::endOffset",
       "id": "1b254ba85915435395974f7680626941",
       "aliases": [],

@@ -23,6 +23,7 @@
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/VirtualTexturePrimitives.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
 // RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
@@ -290,6 +291,8 @@ public:
         return actorWorldPosition_[row];
     }
 
+    // RenderInstanceFlagBits다. 런타임 가상 텍스처 때문에 주 pass에서 빠진 행은 게임이 숨긴 행처럼
+    // Visible이 꺼져 있다(UpdateVirtualTexturePrimitives).
     uint32 Flags(uint32 row) const noexcept {
         return flags_[row];
     }
@@ -576,6 +579,16 @@ public:
         return virtualTextureVolumes_;
     }
 
+    // 런타임 가상 텍스처에 그리는 행이다(Docs/Design/VirtualTexture 8.2절).
+    const VirtualTexturePrimitives& VirtualTextureRows() const noexcept {
+        return virtualTextureRows_;
+    }
+
+    // 주 pass에서 뺄 행을 다시 정하고 플래그가 바뀐 행을 변경 행으로 둔다. 가상 텍스처 볼륨을 고른
+    // 뒤, GPU Scene 갱신 앞에 적용마다 부른다. enabled는 가상 텍스처가 켜졌는가, shown은 뺄 물체를
+    // 보이는 view가 이번 packet에 있는가다.
+    void UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept;
+
     // 장면 지형 테이블이다(45.2.3절 TNR1 — 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
     // Apply한다).
     RenderTerrainTable& Terrains() noexcept {
@@ -798,6 +811,7 @@ private:
     RenderLocalFogVolumeTable localFogVolumes_;
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
     RenderVirtualTextureVolumeTable virtualTextureVolumes_;
+    VirtualTexturePrimitives virtualTextureRows_;
     RenderTerrainTable terrains_;
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;

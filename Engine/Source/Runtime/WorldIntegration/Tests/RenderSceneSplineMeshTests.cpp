@@ -289,6 +289,39 @@ TEST(WorldIntegration_RenderSceneSplineMeshPolyteValues) {
     CHECK(rig.shown.polyteMaxStretch > stretch * 1.5f);
 }
 
+// 가상 텍스처에 그리는 메시만 주 pass의 최대 거리를 줄인다(Docs/Design/VirtualTexture 8.1절). 둘
+// 가운데 작은 쪽이고 0은 무한이다.
+TEST(WorldIntegration_RenderSceneSplineMeshVirtualTextureDrawDistance) {
+    SplineRig rig;
+    REQUIRE(rig.Show());
+    SystemAllocator allocator;
+    SoftObjectRef<Object> texture(allocator);
+    REQUIRE(texture.TryAssign(AssetId{Guid{0x5654, 1}}, StringView()));
+    const auto sent = [&rig](double expected) noexcept {
+        return rig.Step() && rig.Changes().adds.Size() == 1 &&
+               rig.Changes().adds[0].desc.maxDrawDistance == expected;
+    };
+    REQUIRE(rig.Edit([](SplineMeshComponent& mesh) noexcept {
+        CHECK(!mesh.SetVirtualTextureMainPassMaxDrawDistance(-1.0f));
+        CHECK(mesh.VirtualTextureMainPassMaxDrawDistance() == 0.0f);
+        return mesh.SetVirtualTextureMainPassMaxDrawDistance(3000.0f).IsOk();
+    }));
+    CHECK(sent(0.0));
+    REQUIRE(rig.Edit([&texture](SplineMeshComponent& mesh) noexcept {
+        return mesh.SetVirtualTextures(Span<const SoftObjectRef<Object>>(&texture, 1)).IsOk();
+    }));
+    CHECK(sent(3000.0));
+    CHECK(rig.Changes().adds[0].desc.virtualTexture.textures.Size() == 1);
+    REQUIRE(rig.Edit([](SplineMeshComponent& mesh) noexcept {
+        return mesh.SetDesiredMaxDrawDistance(2000.0f).IsOk();
+    }));
+    CHECK(sent(2000.0));
+    REQUIRE(rig.Edit([](SplineMeshComponent& mesh) noexcept {
+        return mesh.SetDesiredMaxDrawDistance(8000.0f).IsOk();
+    }));
+    CHECK(sent(3000.0));
+}
+
 // 그리던 컴포넌트를 없애면 보내던 곡선도 나가지 않는다.
 TEST(WorldIntegration_RenderSceneSplineMeshDestroyed) {
     SplineRig rig;

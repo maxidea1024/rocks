@@ -173,7 +173,7 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
       particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
       localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
-      virtualTextureVolumes_(allocator), terrains_(allocator) {
+      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -343,6 +343,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
         return grown;
     }
 
+    if (auto grown = virtualTextureRows_.Reserve(changes, rows); !grown) {
+        return grown;
+    }
+
     // 천 결과 복사 용량이다(38.5e절 RS12e — 갱신은 행의 천 자료 전체를 바꾸므로 갱신 하나의 크기면
     // 된다).
     usize scratchEntries = 0;
@@ -462,6 +466,12 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             continue;
         }
 
+        if (const char* reason = VirtualTexturePrimitives::Violation(desc.virtualTexture);
+            reason != nullptr) {
+            Violation("add", add.id, reason);
+            continue;
+        }
+
         if (!desc.localToWorld.IsFinite() || !desc.actorWorldPosition.IsFinite() ||
             !IsFiniteDistance(desc.maxDrawDistance) || !IsFiniteDistance(desc.minDrawDistance) ||
             !IsFiniteDistance(desc.worldPositionOffsetDisableDistance) ||
@@ -485,7 +495,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         localToWorld_[row] = desc.localToWorld;
         previousLocalToWorld_[row] = desc.localToWorld;
         actorWorldPosition_[row] = desc.actorWorldPosition;
-        flags_[row] = desc.flags;
+        flags_[row] = virtualTextureRows_.Add(row, desc);
         wireframeColor_[row] = desc.wireframeColor;
         customDepth_[row] = desc.customDepth;
         staticLighting_[row] = desc.staticLighting;
@@ -709,7 +719,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         const bool choiceChanged = ((flags_[row] ^ update.flags) & RenderInstancePolyteOnly) != 0;
-        flags_[row] = update.flags;
+        flags_[row] = virtualTextureRows_.SetFlags(row, update.flags);
         // section 머티리얼을 고르는 셰이더가 바뀐다(지형 16.5절).
         if (choiceChanged) {
             (void)RebuildDrawItems(row, materials);
@@ -908,6 +918,25 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
     }
 }
 
+void RenderScene::UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept {
+    if (!virtualTextureRows_.Update(virtualTextureVolumes_, enabled, shown)) {
+        return;
+    }
+
+    const usize dirtyCount = dirtyRows_.Size();
+    for (const uint32 row : virtualTextureRows_.Rows()) {
+        const uint32 flags = virtualTextureRows_.EffectiveFlags(row);
+        if (flags != flags_[row]) {
+            flags_[row] = flags;
+            MarkShapeDirty(row, lastFrame_);
+        }
+    }
+
+    if (dirtyRows_.Size() != dirtyCount) {
+        dirtyRows_.Sort();
+    }
+}
+
 void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept {
     // 제거 행 목록은 행 수만큼 용량이 있다(Reserve) — 행마다 한 번이다.
     removedRows_.Clear();
@@ -932,6 +961,7 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
 
     splinesMovedThis_.Clear();
     splinesMovedLast_.Clear();
+    virtualTextureRows_.Clear();
     dirtyRows_.Clear();
     movedThisFrame_.Clear();
     movedLastFrame_.Clear();
@@ -1838,6 +1868,7 @@ void RenderScene::ClearChangedSectionRows() noexcept {
 void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
                             RenderMaterialTable& materials) noexcept {
     alive_[row] = false;
+    virtualTextureRows_.Remove(row);
     MarkSectionsChanged(row);
     if (kind_[row] != RenderInstanceKind::Particles) {
         meshes.RemoveUser(mesh_[row]);

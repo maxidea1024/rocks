@@ -6247,6 +6247,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextureCullMips_",
+      "id": "e8f7ec999c6f4c9cb8e410d94f6f2232",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextureLodBias_",
+      "id": "babe4501d7c145bca01de127271164cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextureMainPass_",
+      "id": "f3251dd783694336a032fa2e577e8c86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextureMinCoverage_",
+      "id": "fa471621d4a94979a278f8abe7d1968c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextures_",
+      "id": "1ee04ff2996044f8a10c51804ad582a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::visibleInRayTracing_",
       "id": "b786cf9574f047aba04a53865a761d4e",
       "aliases": [],
@@ -9350,6 +9385,13 @@
       "kind": "type",
       "name": "rocks::VignetteType",
       "id": "e92d588240704fc292831c57b173d1a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTextureMainPass",
+      "id": "ffec6d961503420ba75a448c6f2fb60c",
       "aliases": [],
       "retired": false
     },

@@ -135,6 +135,19 @@ public:
     void SetSmoothInterpRollScale(bool smooth,
                                   SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
 
+    float VirtualTextureMainPassMaxDrawDistance() const noexcept {
+        return virtualTextureMainPassMaxDrawDistance_;
+    }
+
+    // 가상 텍스처에 그리는 메시를 화면에 직접 그리는 최대 거리(cm)다(UE
+    // VirtualTextureMainPassMaxDrawDistance). 그보다 멀면 가상 텍스처의 그림만 남는다. 0이면 따로
+    // 제한하지 않는다. VirtualTextures()가 비면 뜻이 없다. 오류: 음수·비유한.
+    Result<void> SetVirtualTextureMainPassMaxDrawDistance(float distance) noexcept;
+
+    // 렌더러에 보낼 최대 그리기 거리(cm, 0 = 무한)다. EffectiveMaxDrawDistance에 위 거리를 더해
+    // 본다.
+    float MainPassMaxDrawDistance() const noexcept;
+
     bool NeverNeedsCookedCollisionData() const noexcept {
         return neverNeedsCookedCollisionData_;
     }
@@ -249,6 +262,15 @@ private:
         Help = "Ease roll, scale and offset in and out instead of blending them linearly.")
     bool smoothInterpRollScale_ = false;
     ROCKS_SETTER(AssignSmoothInterpRollScale, smoothInterpRollScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "virtualTextureMainPassMaxDrawDistance", Edit, Advanced,
+                   Category = "Virtual Texture", Units = "Centimeters", Min = 0,
+                   DisplayName = "Max Draw Distance In Main Pass",
+                   Help = "Farther than this, the mesh is only seen through the virtual textures "
+                          "it draws into. 0 means no limit.")
+    float virtualTextureMainPassMaxDrawDistance_ = 0.0f;
+    ROCKS_SETTER(AssignVirtualTextureMainPassMaxDrawDistance,
+                 virtualTextureMainPassMaxDrawDistance_)
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "neverNeedsCookedCollisionData", Edit, Advanced,
                    Category = "Collision",
                    Help = "Do not cook collision for the bent mesh. Turn on when nothing collides "

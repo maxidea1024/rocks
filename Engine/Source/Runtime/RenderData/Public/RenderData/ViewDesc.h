@@ -262,6 +262,9 @@ struct ViewDesc {
     // 에디터 view인가다(Renderer 39.5b절 RS13b — 참이면 편집 단순 요소를 PC9a로 합성한다, UE
     // ShouldCompositeEditorPrimitives).
     bool editorView = false;
+    // 런타임 가상 텍스처에만 그리는 물체도 보이는가다(UE show flag VirtualTexturePrimitives —
+    // Docs/Design/VirtualTexture 8.2절). 에디터 view에서만 뜻이 있다.
+    bool showVirtualTexturePrimitives = false;
     Vec3d cameraLocation;
     // UE pitch·yaw·roll(도)이다.
     Rotator<double> cameraRotation;

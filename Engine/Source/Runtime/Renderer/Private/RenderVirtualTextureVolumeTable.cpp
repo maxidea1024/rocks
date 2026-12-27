@@ -223,6 +223,7 @@ void RenderVirtualTextureVolumeTable::Choose(bool polyteUsable) noexcept {
     }
 
     changed_ = false;
+    ++choiceRevision_;
     polyteUsable_ = polyteUsable;
     Array<VirtualTextureVolumeChoice> last = Move(choices_);
     choices_ = Move(previousChoices_);

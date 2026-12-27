@@ -968,6 +968,13 @@ public:
         return terrainSettings_;
     }
 
+    // 런타임 가상 텍스처를 그릴 수 있는가다(Docs/Design/VirtualTexture 결정 VTD14). RendererGpu가
+    // 장치와 셰이더 형식을 보고 준다. 거짓이면 render.virtual_texture.enabled를 끈 것과 같아서,
+    // 가상 텍스처에 그리는 물체도 Never가 아니면 주 pass에 그린다. 처음에는 거짓이다.
+    void SetVirtualTextureSupport(bool supported) noexcept {
+        virtualTextureSupported_ = supported;
+    }
+
     // 실행 중에 바뀌는 렌더러 설정을 바꾼다(53.1절 FU1). 호스트가 프레임마다 준다
     // (RendererLaneScenes::SetSystemSettings). 다음 ApplyFrame부터 쓴다. 그림자 atlas 상한은 장치
     // 상한(SetShadowAtlasDeviceLimit)을 넘지 않는다. CVar 범위 밖 값은 자르고 Warning을 렌더러마다
@@ -1492,6 +1499,9 @@ private:
     // local 광원 거리 fade 설정(53.4절)이다.
     LightDistanceSettings lightDistance_;
     double viewDistanceScale_ = 1.0;
+    // 런타임 가상 텍스처의 설정과 장치 지원이다(VirtualTexture 8.2절).
+    bool virtualTextureEnabled_ = true;
+    bool virtualTextureSupported_ = false;
     // 입자 그리기 설정(53.13절)이다.
     ParticleDrawSettings particleSettings_;
     // SetSystemSettings가 범위 밖 값을 잘랐음을 알렸는가(Warning 한 번)다.

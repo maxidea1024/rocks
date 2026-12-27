@@ -57,7 +57,58 @@ static_assert(static_cast<uint32>(RendererStencilMask::Default) ==
                       static_cast<uint32>(render::RenderStencilMask::Mask128),
               "RendererStencilMask and RenderStencilMask must have the same order");
 
+// component와 렌더 데이터의 가상 텍스처 주 pass 종류도 같은 순서다(VirtualTexture 8.2절).
+static_assert(
+    static_cast<uint32>(VirtualTextureMainPass::Never) ==
+            static_cast<uint32>(render::RenderVirtualTextureMainPass::Never) &&
+        static_cast<uint32>(VirtualTextureMainPass::FromVirtualTexture) ==
+            static_cast<uint32>(render::RenderVirtualTextureMainPass::FromVirtualTexture) &&
+        static_cast<uint32>(VirtualTextureMainPass::Always) ==
+            static_cast<uint32>(render::RenderVirtualTextureMainPass::Always),
+    "VirtualTextureMainPass and RenderVirtualTextureMainPass must have the same order");
+static_assert(PrimitiveComponent::MaxVirtualTextures ==
+              render::RenderMaxVirtualTexturesPerInstance);
+
 inline constexpr LogCategory LogRenderScene{"WorldIntegration.RenderScene"};
+
+// component의 가상 텍스처 값을 렌더 데이터로 옮긴다. 빈 참조, 에셋 안의 객체를 가리키는 참조,
+// 되풀이된 참조는 뺀다. 남은 것이 없으면 목록이 비어 있다.
+Result<render::RenderPrimitiveVirtualTextureDesc>
+BuildVirtualTextureDesc(FrameArena& arena, const PrimitiveComponent& component) noexcept {
+    using Built = Result<render::RenderPrimitiveVirtualTextureDesc>;
+    render::RenderPrimitiveVirtualTextureDesc desc;
+    const Span<const SoftObjectRef<Object>> references = component.VirtualTextures();
+    if (references.IsEmpty()) {
+        return Built::Success(desc);
+    }
+
+    auto textures = arena.TryNewArray<render::RenderVirtualTextureId>(references.Size());
+    if (!textures) {
+        return Built::Failure(textures.Error());
+    }
+
+    usize count = 0;
+    for (const SoftObjectRef<Object>& reference : references) {
+        const render::RenderVirtualTextureId id{reference.asset};
+        bool known = id.IsNull() || !reference.objectPath.IsEmpty();
+        for (usize index = 0; index < count; ++index) {
+            known = known || textures.Value()[index] == id;
+        }
+
+        if (!known) {
+            textures.Value()[count++] = id;
+        }
+    }
+
+    desc.textures = Span<const render::RenderVirtualTextureId>(textures.Value().Data(), count);
+    desc.lodBias = static_cast<int8>(component.VirtualTextureLodBias());
+    desc.cullMips = static_cast<uint8>(component.VirtualTextureCullMips());
+    desc.minCoverage = static_cast<uint8>(component.VirtualTextureMinCoverage());
+    desc.mainPass =
+        static_cast<render::RenderVirtualTextureMainPass>(component.VirtualTextureMainPass());
+    desc.castHiddenShadow = component.CastsHiddenShadow();
+    return Built::Success(desc);
+}
 
 template <class T>
 Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexcept {
@@ -1732,8 +1783,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Color wireframeColor;
         render::RenderCustomDepthDesc customDepth;
         render::RenderInstanceDesc distances;
+        // setter가 render state를 다시 만들어 늘 추가로 실린다.
+        auto virtualTexture = Result<render::RenderPrimitiveVirtualTextureDesc>::Success({});
         (void)world_->With<MeshComponent>(
             primitive.component, [&](MeshComponent& component) noexcept {
+                if (needsAdd) {
+                    virtualTexture = BuildVirtualTextureDesc(arena, component);
+                }
+
                 matrix = component.WorldMatrix();
                 location = component.ActorLocationForSceneProxy();
                 // 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor)이다.
@@ -1848,6 +1905,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceEmissiveLightSource;
                 }
             });
+        if (!virtualTexture) {
+            return Result<void>::Failure(virtualTexture.Error());
+        }
+
         // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절 — 정적 메시만).
         (void)world_->With<StaticMeshComponent>(
             primitive.component, [&](StaticMeshComponent& component) noexcept {
@@ -1890,6 +1951,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.flags = flags;
             entry.desc.wireframeColor = wireframeColor;
             entry.desc.customDepth = customDepth;
+            entry.desc.virtualTexture = virtualTexture.Value();
             entry.desc.maxDrawDistance = distances.maxDrawDistance;
             entry.desc.minDrawDistance = distances.minDrawDistance;
             entry.desc.evaluateWorldPositionOffset = distances.evaluateWorldPositionOffset;
@@ -1905,6 +1967,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     primitive.component, [&entry](SplineMeshComponent& component) noexcept {
                         entry.desc.splineMesh = component.RenderDesc();
                         entry.desc.localBounds = SplineMeshRenderBounds(component.Curve());
+                        entry.desc.maxDrawDistance = component.MainPassMaxDrawDistance();
                     });
                 primitive.splineDirty = false;
             }

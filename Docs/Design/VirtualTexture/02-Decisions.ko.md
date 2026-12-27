@@ -22,7 +22,7 @@
 | 번호 | 결정 | 까닭 |
 | --- | --- | --- |
 | VTD1 | 페이지 관리와 GPU 자원을 런타임 가상 텍스처와 나눈다. 둘 사이는 생산자 인터페이스 하나다(3.5절) | 스트리밍 가상 텍스처와 라이트맵이 같은 기반을 쓴다 |
-| VTD2 | 에셋은 새 모듈 `VirtualTextureTypes`에 둔다. World와 Material이 이 모듈에 의존한다(열거형은 VTD17) | 모든 `PrimitiveComponent`가 에셋 목록을 갖는데 World는 Texture에 의존하지 않는다. 에셋 클래스라 `AssetRuntime`에 의존하고, World에는 새 의존이 된다. `AssetRuntime`은 World를 모르므로 순환은 없다 |
+| VTD2 | 에셋은 새 모듈 `VirtualTextureTypes`에 둔다. WorldIntegration과 Material이 이 모듈에 의존한다(열거형은 VTD17). World는 의존하지 않고 `SoftObjectRef<Object>`로 가리킨다(8.1절) | Material과 WorldIntegration이 Texture를 거치지 않고 쓴다. World를 에셋 모듈과 떼어 두는 규칙(WorldStreaming 2.4.1절)을 지킨다 |
 | VTD3 | 관리 코드와 GPU 코드는 Renderer 모듈의 `VirtualTexture*` 파일에 둔다. CPU 계산은 장치 없이 시험한다 | `SparseVolumeTexturePool`과 같은 자리다. render lane에서만 돈다 |
 | VTD4 | 페이지 테이블은 늘 `R32Uint`다(UE는 풀이 작으면 16 bit도 쓴다) | 요청과 항목의 배치가 하나로 끝난다. 기본 크기(256×256)에서 차이는 170 KB다 |
 | VTD5 | 가상 텍스처의 layer는 늘 한 타일 자리를 함께 쓴다. 에셋에 `singlePhysicalSpace`를 두지 않고, 두 노드의 같은 이름 속성을 지운다 | 끄면 layer마다 페이지 테이블을 따로 읽는다. 결과 그림은 같고 비용만 다르다. 두 노드는 지금 쿠킹되지 않으므로 저장된 값에 뜻이 없다 |

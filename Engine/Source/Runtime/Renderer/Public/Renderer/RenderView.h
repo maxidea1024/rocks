@@ -40,6 +40,8 @@ struct RenderView {
     ViewId id;
     // 에디터 view(ViewDesc::editorView — 39.5b절 RS13b)다.
     bool editorView = false;
+    // 가상 텍스처에만 그리는 물체도 보이는 에디터 view다(ViewDesc::showVirtualTexturePrimitives).
+    bool showVirtualTexturePrimitives = false;
     // 편집 선택 외곽선 색·하위 선택색·안쪽 강조([0, 1]로 자름)와 반투명 picking(직교는 늘 참 —
     // 49.4·49.5절 SP-RN2)이다.
     LinearColor editorSelectionColor{0.828f, 0.364f, 0.003f, 1.0f};
