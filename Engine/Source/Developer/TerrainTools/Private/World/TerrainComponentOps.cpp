@@ -5,6 +5,7 @@
 
 #include "../TerrainToolsLog.h"
 #include "TerrainComponentPlacer.h"
+#include "TerrainEdgeValues.h"
 #include "TerrainEditLayerOpsShared.h"
 #include "TerrainNewComponent.h"
 
@@ -277,20 +278,23 @@ Result<void> ComponentOpsReadLayers(World& world, ObjectHandle owner,
     return Result<void>::Success();
 }
 
-// 있는 component의 layer 높이를 이웃 높이로 옮긴다. 편집 소스나 항목이 없으면 InvalidArgument다.
-Result<void> ComponentOpsTakeExisting(World& world, ObjectHandle component, const Guid& layer,
-                                      usize vertexCount, IntVec2 offset,
-                                      ComponentOpsNeighborHeights& neighbors) noexcept {
+// 있는 component의 layer 높이를 이웃 높이로 옮기고, 겹치는 정점의 다른 값을 새 칸의 항목 cell에
+// 옮긴다. 편집 소스나 항목이 없으면 InvalidArgument다.
+Result<void> ComponentOpsTakeExisting(World& world, ObjectHandle component, IntVec2 offset,
+                                      int32 componentSizeQuads,
+                                      ComponentOpsNeighborHeights& neighbors,
+                                      TerrainEditLayerData& cell) noexcept {
     return world.With<TerrainComponent>(
         component, [&](TerrainComponent& value) noexcept -> Result<void> {
             const TerrainComponentEditData* data = value.EditData();
-            const TerrainEditLayerData* entry = data != nullptr ? data->FindLayer(layer) : nullptr;
-            if (entry == nullptr || entry->heights.Size() != vertexCount) {
+            const TerrainEditLayerData* entry =
+                data != nullptr ? data->FindLayer(cell.layerGuid) : nullptr;
+            if (entry == nullptr || entry->heights.Size() != cell.heights.Size()) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
             neighbors.Take(offset, entry->heights.View());
-            return Result<void>::Success();
+            return ContinueTerrainEdgeValues(*entry, offset, componentSizeQuads, cell);
         });
 }
 
@@ -322,7 +326,6 @@ Result<void> ComponentOpsBuildCells(World& world, const TerrainInfo& info,
         }
 
         TerrainNewComponent cell{.key = key, .editData = Move(created.Value())};
-        const usize vertexCount = cell.editData.VertexCount();
         for (const ComponentOpsLayer& layer : layers) {
             // 높이는 모두 32768이고 weight는 없다.
             auto entry = cell.editData.TryAddLayer(layer.guid);
@@ -342,8 +345,16 @@ Result<void> ComponentOpsBuildCells(World& world, const TerrainInfo& info,
                 if (made != nullptr) {
                     // 앞에 만든 칸만 높이가 있다.
                     if (*made < index) {
-                        neighbors.Take(offset,
-                                       out[*made].editData.FindLayer(layer.guid)->heights.View());
+                        const TerrainEditLayerData& other =
+                            *out[*made].editData.FindLayer(layer.guid);
+                        neighbors.Take(offset, other.heights.View());
+                        if (auto continued =
+                                ContinueTerrainEdgeValues(other, offset, quads, *entry.Value());
+                            !continued) {
+                            return ComponentOpsFailed(guid, ComponentOpsAdd,
+                                                      "continue the neighbor paint",
+                                                      continued.Error());
+                        }
                     }
 
                     continue;
@@ -354,11 +365,11 @@ Result<void> ComponentOpsBuildCells(World& world, const TerrainInfo& info,
                     continue;
                 }
 
-                if (auto taken = ComponentOpsTakeExisting(world, existing, layer.guid, vertexCount,
-                                                          offset, neighbors);
+                if (auto taken = ComponentOpsTakeExisting(world, existing, offset, quads, neighbors,
+                                                          *entry.Value());
                     !taken) {
                     return ComponentOpsFailed(guid, ComponentOpsAdd,
-                                              "read the heights of a neighbor component",
+                                              "continue the layer data of a neighbor component",
                                               taken.Error());
                 }
             }

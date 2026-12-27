@@ -123,6 +123,13 @@ struct PlaceBench {
     static constexpr usize Count = 3;
     static constexpr usize MaxCount = 12;
 
+    // 열린 창은 닫힐 때까지 자신을 잡는다.
+    ~PlaceBench() {
+        if (dialog && dialog->Dialog() != nullptr && dialog->Dialog()->IsOpen()) {
+            CHECK(dialog->Dialog()->Close());
+        }
+    }
+
     bool Open(usize layerCount = Count) noexcept {
         count = layerCount;
         if (!bench.Make()) {

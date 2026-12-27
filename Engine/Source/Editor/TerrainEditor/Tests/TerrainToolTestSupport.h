@@ -66,8 +66,11 @@ struct ToolScene {
         }
 
         World& world = setup.GetWorld();
+        // 도구처럼 연 레벨에 둔다. 그래야 편집이 레벨을 수정됨으로 둔다.
+        TerrainCreateParams params = PartsParams(ToolSceneCountX, ToolSceneCountY);
+        params.level = setup.level.levels->Level();
         if (!withPaintLayers) {
-            return PartsCreatePattern(world, ToolSceneCountX, ToolSceneCountY);
+            return CreateTerrain(world, params);
         }
 
         const auto intern = [&](StringView name) noexcept {
@@ -77,8 +80,12 @@ struct ToolScene {
         };
         const TerrainCreateTargetLayer layers[] = {
             {intern("Grass"), OpsGrass}, {intern("Rock"), OpsRock}, {intern("Bare"), AssetId{}}};
-        TerrainCreateParams params = PartsParams(ToolSceneCountX, ToolSceneCountY);
         params.targetLayers = Span<const TerrainCreateTargetLayer>(layers, withBareLayer ? 3 : 2);
+        return CreateTerrain(world, params);
+    }
+
+    // 높이 무늬를 가진 지형을 만든다.
+    static Guid CreateTerrain(World& world, const TerrainCreateParams& params) noexcept {
         Array<uint16> heights(TerrainAllocator());
         return PartsHeights(params.sizing, heights) ? PartsCreate(world, params, heights.View())
                                                     : Guid{};

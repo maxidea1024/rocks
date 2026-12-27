@@ -30,11 +30,11 @@ constexpr TextLiteral AskDeleteText =
     Loc("TerrainEditor.EditLayers.AskDelete", "The layer {Layer} will be deleted. Continue?");
 constexpr TextLiteral AskCollapseText =
     Loc("TerrainEditor.EditLayers.AskCollapse",
-        "The layer '{Layer}' will be collapsed into layer '{Base}'. Continue?");
-constexpr TextLiteral AskCollapseAllText =
-    Loc("TerrainEditor.EditLayers.AskCollapseAll",
-        "All edit layer data will be collapsed into layer '{Base}'. Script brushes and hidden edit "
-        "layer data will be removed. Continue?");
+        "The layer ''{Layer}'' will be collapsed into layer ''{Base}''. Continue?");
+constexpr TextLiteral AskCollapseAllText = Loc(
+    "TerrainEditor.EditLayers.AskCollapseAll",
+    "All edit layer data will be collapsed into layer ''{Base}''. Script brushes and hidden edit "
+    "layer data will be removed. Continue?");
 constexpr TextLiteral AskClearText =
     Loc("TerrainEditor.EditLayers.AskClear",
         "Edit layer {Layer}'s {Target} data will be completely cleared. Continue?");

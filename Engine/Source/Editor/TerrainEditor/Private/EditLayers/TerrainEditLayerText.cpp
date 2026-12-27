@@ -28,12 +28,13 @@ constexpr TextLiteral EditLayerShowText =
     Loc("TerrainEditor.EditLayers.Show.ToolTip", "Toggle the visibility of the edit layer");
 constexpr TextLiteral EditLayerAlphaText =
     Loc("TerrainEditor.EditLayers.Alpha.ToolTip", "Set the edit layer's alpha");
-constexpr TextLiteral EditLayerCollapseText = Loc("TerrainEditor.EditLayers.Collapse.ToolTip",
-                                                  "Collapse layer '{Layer}' onto layer '{Base}'");
-constexpr TextLiteral EditLayerCollapseAllText =
-    Loc("TerrainEditor.EditLayers.CollapseAll.ToolTip",
-        "Collapse all layers into '{Base}', preserving data while removing all script brushes and "
-        "hidden edit layer data.");
+constexpr TextLiteral EditLayerCollapseText =
+    Loc("TerrainEditor.EditLayers.Collapse.ToolTip",
+        "Collapse layer ''{Layer}'' onto layer ''{Base}''");
+constexpr TextLiteral EditLayerCollapseAllText = Loc(
+    "TerrainEditor.EditLayers.CollapseAll.ToolTip",
+    "Collapse all layers into ''{Base}'', preserving data while removing all script brushes and "
+    "hidden edit layer data.");
 constexpr TextLiteral EditLayerClearHeightsText =
     Loc("TerrainEditor.EditLayers.ClearHeights.ToolTip",
         "Clears all sculpting heightmap data for this edit layer.");
@@ -50,7 +51,7 @@ constexpr TextLiteral EditLayerMaxText =
         "the terrain settings : maxNumberOfLayers");
 constexpr TextLiteral EditLayerOtherKindText =
     Loc("TerrainEditor.EditLayers.OtherKind",
-        "The edit layer '{Layer}' is of type {Type}, but this tool needs one of type {Wanted}. "
+        "The edit layer ''{Layer}'' is of type {Type}, but this tool needs one of type {Wanted}. "
         "Rename or delete it, then try again.");
 constexpr TextLiteral EditLayerKindOneText =
     Loc("TerrainEditor.EditLayers.KindExists",
@@ -83,30 +84,32 @@ constexpr TextLiteral EditLayerFirstText =
     Loc("TerrainEditor.EditLayers.FirstLayer", "Cannot collapse the first layer");
 constexpr TextLiteral EditLayerCollapseToText =
     Loc("TerrainEditor.EditLayers.CannotCollapseTo",
-        "Cannot collapse layer '{Layer}' onto layer '{Base}'. The type of layer '{Layer}' ({Type}) "
+        "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. The type of layer ''{Layer}'' "
+        "({Type}) "
         "doesn't support collapsing to another one");
 constexpr TextLiteral EditLayerCollapseAwayText =
     Loc("TerrainEditor.EditLayers.CannotBeCollapsedAway",
-        "Cannot collapse layer '{Layer}' onto layer '{Base}'. The type of layer '{Base}' ({Type}) "
+        "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. The type of layer ''{Base}'' "
+        "({Type}) "
         "doesn't support being collapsed away");
-constexpr TextLiteral EditLayerTopLockedText =
-    Loc("TerrainEditor.EditLayers.TopLocked",
-        "Cannot collapse layer '{Layer}' onto layer '{Base}'. Layer '{Layer}' will be deleted in "
-        "the operation but it is currently locked");
+constexpr TextLiteral EditLayerTopLockedText = Loc(
+    "TerrainEditor.EditLayers.TopLocked",
+    "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Layer ''{Layer}'' will be deleted in "
+    "the operation but it is currently locked");
 constexpr TextLiteral EditLayerBottomLockedText =
     Loc("TerrainEditor.EditLayers.BottomLocked",
-        "Cannot collapse layer '{Layer}' onto layer '{Base}'. Destination layer '{Base}' is "
+        "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Destination layer ''{Base}'' is "
         "currently locked");
 constexpr TextLiteral EditLayerAllAwayText =
     Loc("TerrainEditor.EditLayers.AllCannotBeCollapsedAway",
-        "Cannot collapse all layers onto layer '{Base}'. The type of layer '{Type}' doesn't "
+        "Cannot collapse all layers onto layer ''{Base}''. The type of layer ''{Type}'' doesn't "
         "support being collapsed away");
 constexpr TextLiteral EditLayerOneLockedText =
     Loc("TerrainEditor.EditLayers.OneLocked",
-        "Cannot collapse all layers. '{Layers}' is included in the collapse but is locked.");
+        "Cannot collapse all layers. ''{Layers}'' is included in the collapse but is locked.");
 constexpr TextLiteral EditLayerManyLockedText =
     Loc("TerrainEditor.EditLayers.ManyLocked",
-        "Cannot collapse all layers. '{Layers}' are included in the collapse but are locked.");
+        "Cannot collapse all layers. ''{Layers}'' are included in the collapse but are locked.");
 
 constexpr TextLiteral EditLayerNameEmpty =
     Loc("TerrainEditor.EditLayers.NameEmpty", "Edit layer name cannot be empty");
@@ -216,7 +219,12 @@ Text TerrainEditLayerRefusalText(TerrainEditLayerAction action, TerrainEditLayer
                                  const TerrainEditLayerEntry* layer) noexcept {
     const TerrainEditLayerEntry* below =
         layer != nullptr ? list.Below(layer->layer) : list.Bottom();
-    const auto collapse = [&](const TextLiteral& text, const TerrainEditLayerEntry* kind) noexcept {
+    // 글이 쓰지 않는 인자는 넣지 않는다(Text::Format의 계약).
+    const auto collapse = [&](const TextLiteral& text) noexcept {
+        return text.Format({{"Layer", EditLayerName(layer)}, {"Base", EditLayerName(below)}});
+    };
+    const auto collapseOf = [&](const TextLiteral& text,
+                                const TerrainEditLayerEntry* kind) noexcept {
         return text.Format({{"Layer", EditLayerName(layer)},
                             {"Base", EditLayerName(below)},
                             {"Type", EditLayerKind(kind)}});
@@ -240,15 +248,18 @@ Text TerrainEditLayerRefusalText(TerrainEditLayerAction action, TerrainEditLayer
     case TerrainEditLayerRefusal::FirstLayer:
         return Text(EditLayerFirstText);
     case TerrainEditLayerRefusal::CannotCollapseTo:
-        return collapse(EditLayerCollapseToText, layer);
+        return collapseOf(EditLayerCollapseToText, layer);
     case TerrainEditLayerRefusal::CannotBeCollapsedAway:
-        return collapse(action == TerrainEditLayerAction::CollapseAll ? EditLayerAllAwayText
-                                                                      : EditLayerCollapseAwayText,
-                        below);
+        if (action == TerrainEditLayerAction::CollapseAll) {
+            return EditLayerAllAwayText.Format(
+                {{"Base", EditLayerName(below)}, {"Type", EditLayerKind(below)}});
+        }
+
+        return collapseOf(EditLayerCollapseAwayText, below);
     case TerrainEditLayerRefusal::TopLocked:
-        return collapse(EditLayerTopLockedText, layer);
+        return collapse(EditLayerTopLockedText);
     case TerrainEditLayerRefusal::BottomLocked:
-        return collapse(EditLayerBottomLockedText, below);
+        return collapse(EditLayerBottomLockedText);
     case TerrainEditLayerRefusal::SingleLayerKindExists:
     case TerrainEditLayerRefusal::Hidden:
     case TerrainEditLayerRefusal::ReservedForSplines:

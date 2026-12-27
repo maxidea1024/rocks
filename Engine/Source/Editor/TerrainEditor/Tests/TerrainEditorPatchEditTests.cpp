@@ -150,17 +150,18 @@ TEST(TerrainEditorPatch_PlacedDuringDrag) {
     };
     ObjectHandle patch{};
     {
+        // 끄는 동안에는 Actor를 놓을 수 없으므로 같은 Transaction에서 먼저 놓는다.
         TransactionScope scope(scene.editor.History(), "Drag And Place");
-        auto drag = InteractiveEdit::Begin(world.Objects(), world.Access(),
-                                           {targets, items, EditOrigin::User});
-        REQUIRE(drag);
-        REQUIRE(drag.Value().Update(write, &world));
         auto actor = editor::SpawnActorRecorded<Actor>(scene.editor.History(), world);
         REQUIRE(actor);
         auto added = editor::AddComponentRecorded<TerrainCircleHeightPatch>(scene.editor.History(),
                                                                             world, actor.Value());
         REQUIRE(added);
         patch = added.Value();
+        auto drag = InteractiveEdit::Begin(world.Objects(), world.Access(),
+                                           {targets, items, EditOrigin::User});
+        REQUIRE(drag);
+        REQUIRE(drag.Value().Update(write, &world));
         scene.merge.Tick();
         REQUIRE(drag.Value().Commit(write, &world));
     }

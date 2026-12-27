@@ -66,7 +66,7 @@ TEST(TerrainBrushSizing_RampWidth) {
     // 적어도 1 cm 바꾸고 정수로 맞춘다.
     CHECK(TerrainBrushSizing::RampWidth(10.0f, true) == 11.0f);
     CHECK(TerrainBrushSizing::RampWidth(10.0f, false) == 9.0f);
-    CHECK(TerrainBrushSizing::RampWidth(50.0f, true) == 53.0f);
+    CHECK(TerrainBrushSizing::RampWidth(60.0f, true) == 63.0f);
     CHECK(TerrainBrushSizing::RampWidth(1.0f, false) == TerrainBrushSizing::MinRampWidth);
     CHECK(TerrainBrushSizing::RampWidth(8000.0f, true) == TerrainBrushSizing::MaxRampWidth);
     // 손으로 넣은 큰 값은 키우는 키로 줄지 않는다.

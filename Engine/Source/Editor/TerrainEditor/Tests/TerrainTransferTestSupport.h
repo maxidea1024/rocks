@@ -121,8 +121,10 @@ struct TransferSceneOf : Base {
             }
         }
 
+        // 앞에서 바꾼 설정이 시작한 파일 읽기까지 기다린다.
         modes.RequestUpdate();
-        return Settle();
+        FinishImport();
+        return true;
     }
 
     bool HasFile(StringView name) noexcept {

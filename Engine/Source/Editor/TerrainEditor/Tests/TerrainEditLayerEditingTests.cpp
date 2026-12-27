@@ -684,6 +684,7 @@ TEST(TerrainEditLayers_ClearFollowsTarget) {
     AssetEnv env;
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
+    scene.tools.withHoleLayer = true;
     REQUIRE(scene.StartLayers(env));
     const Guid bottom = scene.Selected();
     const Guid upper = scene.AddStandard();
