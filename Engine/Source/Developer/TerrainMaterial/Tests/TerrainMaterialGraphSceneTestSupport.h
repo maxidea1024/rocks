@@ -119,16 +119,16 @@ struct MaterialGraphScene : CombinationScene {
                asset_test::WithBorrow<MaterialInstance>(
                    registry, parent, [&](MaterialInstance& value) noexcept {
                        const ObjectAccessContext access = set.Access();
-                       auto at = registry.AddElement(access, parent, value.layerStack.layers);
+                       auto at = registry.AddElement(access, parent, value.layers);
                        if (!at) {
                            return false;
                        }
 
-                       MaterialLayerEntry& layer = value.layerStack.layers[at.Value()];
+                       MaterialLayerEntry& layer = value.layers[at.Value()];
                        layer.layerId = LayerStackEntryId;
                        value.overridesLayerStack = true;
                        return registry
-                           .SetElementReference(access, parent, value.layerStack.layers, at.Value(),
+                           .SetElementReference(access, parent, value.layers, at.Value(),
                                                 layer.layer, function)
                            .IsOk();
                    });

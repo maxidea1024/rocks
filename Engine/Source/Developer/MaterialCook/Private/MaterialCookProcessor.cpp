@@ -465,6 +465,17 @@ private:
         return Result<void>::Success();
     }
 
+    // 정점 입력 id를 Record에서 뺀다(없으면 그대로).
+    Result<void> RemoveVertexInput(uint64 id) noexcept {
+        for (usize index = 0; index < bundles.vertexInputTypes.Size(); ++index) {
+            if (bundles.vertexInputTypes[index] == id) {
+                return bundles.vertexInputTypes.TryRemoveAt(index);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<void> TranslateTarget(const Material& material, usize index) noexcept {
         MaterialCookTargetSlot& target = targets_[index];
         MaterialTranslationKeyDesc desc;

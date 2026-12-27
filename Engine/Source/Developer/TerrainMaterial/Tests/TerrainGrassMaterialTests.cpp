@@ -413,7 +413,7 @@ TEST(TerrainGrassMaterial_IgnoresHiddenInstanceLayers) {
     const StringView expected[] = {"Meadow"};
     CHECK(scene.Outputs(scene.parent, expected));
     REQUIRE(scene.EditParent([](MaterialInstance& value) noexcept {
-        value.layerStack.layers[0].visible = false;
+        value.layers[0].visible = false;
         return true;
     }));
     CHECK(scene.Outputs(scene.parent, {}));
