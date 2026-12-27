@@ -16,6 +16,7 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Misc/MessageDialog.h"
 #include "Modules/ModuleManager.h"
+#include "Rig/IKRigDefinition.h"
 #include "RocksExportCommon.h"
 #include "RocksExporter.h"
 #include "ToolMenus.h"
@@ -60,6 +61,7 @@ private:
 			UAnimSequence::StaticClass(),
 			UAnimMontage::StaticClass(),
 			UBlendSpace::StaticClass(),
+			UIKRigDefinition::StaticClass(),
 			UCurveFloat::StaticClass(),
 			UMaterialInterface::StaticClass(),
 			UMaterialFunctionInterface::StaticClass(),

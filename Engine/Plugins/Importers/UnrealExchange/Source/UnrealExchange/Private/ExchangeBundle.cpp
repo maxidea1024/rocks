@@ -69,6 +69,7 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::BlendSpace1D, "BlendSpace1D"},
     {ExchangeClass::AimOffsetBlendSpace, "AimOffsetBlendSpace"},
     {ExchangeClass::AimOffsetBlendSpace1D, "AimOffsetBlendSpace1D"},
+    {ExchangeClass::IKRigDefinition, "IKRigDefinition"},
 };
 
 constexpr ExchangeBlobLayout ExchangeBlobLayouts[] = {
@@ -1227,14 +1228,12 @@ bool IsExchangeMaterialFamily(ExchangeClass type) noexcept {
     }
 }
 
-bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept {
-    return IsExchangeTextureClass(type) || type == ExchangeClass::Material ||
-           type == ExchangeClass::MaterialInstanceConstant ||
-           type == ExchangeClass::MaterialFunction ||
-           type == ExchangeClass::MaterialFunctionInstance ||
-           type == ExchangeClass::MaterialParameterCollection ||
-           type == ExchangeClass::PhysicalMaterial || type == ExchangeClass::PhysicsAsset ||
-           type == ExchangeClass::CurveFloat;
+bool IsExchangeReplaceableTarget(ExchangeClass source, ExchangeClass target) noexcept {
+    return IsExchangeTextureClass(target) || IsExchangeMaterialFamily(target) ||
+           target == ExchangeClass::MaterialParameterCollection ||
+           target == ExchangeClass::PhysicalMaterial || target == ExchangeClass::PhysicsAsset ||
+           target == ExchangeClass::CurveFloat ||
+           (source == ExchangeClass::IKRigDefinition && target == ExchangeClass::SkeletalMesh);
 }
 
 bool IsExchangeReferenceTarget(ExchangeClass type) noexcept {

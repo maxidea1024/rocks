@@ -42,6 +42,7 @@ Result<void> RegisterUnrealExchangeImporters(void* state, AssetImporterTable& ta
     all[UnrealTextureImporterCount + 11] = &importers.CurveFloatImporter();
     all[UnrealTextureImporterCount + 12] = &importers.AnimMontageImporter();
     all[UnrealTextureImporterCount + 13] = &importers.BlendSpaceImporter();
+    all[UnrealTextureImporterCount + 14] = &importers.IkRigImporter();
     for (AssetImporter* importer : all) {
         auto registered = table.Register(*importer);
         if (!registered) {

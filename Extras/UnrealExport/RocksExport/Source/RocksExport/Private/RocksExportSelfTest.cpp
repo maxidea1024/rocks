@@ -2149,6 +2149,7 @@ bool RocksExportSelfTest::RunAll(TArray<FString>& Errors)
 	RunAnimationExtraction(Errors);
 	RunMontageExtraction(Errors);
 	RunBlendSpaceExtraction(Errors);
+	RunIkRigExtraction(Errors);
 	RunPhysicalMaterialExtraction(Errors);
 	RunPhysicsAssetExtraction(Errors);
 	RunMaterialExtraction(Errors);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
 #include <IkRig/IkRigChain.h>
@@ -8,6 +9,7 @@
 #include <IkRig/IkSolverDefinition.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/SoftObjectRef.h>
 
 namespace rocks {
 
@@ -22,7 +24,12 @@ class ROCKS_IKRIG_API IkRig final : public Asset {
 
 public:
     explicit IkRig(Allocator& allocator) noexcept
-        : goals(allocator), solvers(allocator), excludedBones(allocator), chains(allocator) {
+        : goals(allocator), solvers(allocator), excludedBones(allocator), chains(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          previewMesh(allocator)
+#endif
+    {
     }
 
     ROCKS_PROPERTY(Edit, Category = "IK Rig") Array<IkRigGoal> goals;
@@ -36,6 +43,12 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Retarget") Name rootBone;
     // 팔다리와 척추처럼 다른 뼈대의 것과 짝지을 본의 묶음이다. 솔버는 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Retarget") Array<IkRigChain> chains;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기가 rig를 보일 SkeletalMesh다. 비워도 된다. IkRig는 Mesh 모듈을 모르므로 타입을 좁히지
+    // 않는다.
+    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> previewMesh;
+#endif
 };
 
 } // namespace rocks

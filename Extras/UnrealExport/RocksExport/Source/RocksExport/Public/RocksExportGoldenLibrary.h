@@ -11,6 +11,7 @@ class UBlendSpace;
 class UBlendSpace1D;
 class UClothingAssetBase;
 class UCurveFloat;
+class UIKRigDefinition;
 class UPhysicsAsset;
 class USkeletalMesh;
 class USkeleton;
@@ -100,4 +101,8 @@ public:
 
 	// 표본 하나를 고칠 수 있게 돌려준다(UE의 배열은 protected다). 자기 시험이 유효하지 않은 표본을 만들 때도 쓴다.
 	static FBlendSample& EditBlendSample(UBlendSpace& BlendSpace, int32 Index);
+
+	// 빈 IK rig를 UE 편집기와 같은 순서로 채운다(UnrealExchange 24.7절): 목표 셋, 여섯 솔버 하나씩(값은 기본값과 다르고
+	// 첫 솔버는 꺼짐), 뺀 본 둘, 골반과 루트, 사슬 여섯. 메시의 본 이름은 UE 마네킹과 같아야 한다. 거부된 것이 있으면 거짓이다.
+	static bool FillIkRig(UIKRigDefinition& Rig, USkeletalMesh& Mesh);
 };

@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Text/StringBuilder.h>
 
 namespace rocks {
 
@@ -62,5 +63,10 @@ struct IkRigIssue {
 
 // kind의 영어 설명이다(정적 문자열). 예: "the goal is not in the goal list".
 ROCKS_IKRIG_API const char* DescribeIkRigIssue(IkRigIssue::Kind kind) noexcept;
+
+// issue가 있는 칸을 out 뒤에 적는다. 예: "goals[3]", "solvers[1].settings.bones[2].bone",
+// "excludedBones[0]", "chains[2].startBone".
+ROCKS_IKRIG_API void AppendIkRigIssuePlace(const IkRigIssue& issue,
+                                           StringBuilderBase& out) noexcept;
 
 } // namespace rocks

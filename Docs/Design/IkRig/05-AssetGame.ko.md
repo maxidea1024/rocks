@@ -11,6 +11,7 @@ IkRig
   excludedBones[]    전신 솔버가 풀지 않을 본
   pelvisBone, rootBone   포즈 리타깃이 골반과 루트로 볼 본. 비워도 된다
   chains[]           IkRigChain: 이름, 시작 본, 끝 본, 끝 본을 끄는 목표. 포즈 리타깃이 짝짓는다
+  previewMesh        편집기가 보일 메시(편집기 전용)
 ```
 
 | 솔버 클래스 | 담는 설정 |
@@ -54,7 +55,7 @@ const IkRigSolveResult result = runner.Solve({componentToWorld}, localPose, requ
 - 솔버 종류를 더하려면 `IkSolverDefinition`을 상속해 `CreateSolver`와 `Validate`를 만든다. `Validate`에서 쓰는 목표를 모두 `NeedGoal`로 알려야 쓰지 않는 목표로 세지 않는다. `CreateSolver`가 준 솔버는 연결하지 않은 것이고, 여러 메시의 연결이 함께 쓰므로 고치지 않는다. `IkSolver::CloneUnbound`로 메시마다 하나씩 복사해 연결한다. 이 함수는 빈 포인터를 주면 안 된다(단언).
 - 모르는 이름의 목표를 `SetGoal`에 주면 `NotFound`다. 부르는 쪽(IK4)이 이름마다 한 번 알린다.
 - `ClearGoal(name)`은 목표 하나를, `ClearGoals()`는 모두를 지운다. 매 프레임 지우고 다시 주어도 `sourceBone`은 이름이 바뀔 때만 다시 찾는다.
-- 볼 메시(`previewMesh`)는 편집기를 만들 때(IK6) 더한다.
+- `previewMesh`는 편집기가 rig를 보일 메시다. 편집기 전용이고 약한 참조다. 비워도 된다.
 - 뼈대를 복사해 담지 않는다. UE는 미리 보기 메시의 뼈대를 에셋에 담아 메시를 바꾸면 에셋이 바뀐다. Rocks는 이름만 담고 메시에 연결할 때 찾는다.
 - 사슬은 IK를 푸는 데 쓰지 않는다. 이름과 두 본이 있고 이름이 앞과 겹치지 않은 것만 실행 사본에 담는다. 목표가 잘못된 사슬은 남는다. 시작 본이 끝 본의 조상인지는 메시에 연결할 때 리타깃이 본다([포즈 리타깃 2.3절](../PoseRetarget/02-Execution.ko.md)).
 

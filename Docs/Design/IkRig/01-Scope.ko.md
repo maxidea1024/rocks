@@ -59,6 +59,7 @@
 | IKD19 | 디버그 표시는 컴포넌트가 준 목표만 그린다. 핀의 목표는 그리지 않는다 | 핀의 목표는 그래프 편집기의 미리 보기가 보인다. 그리는 것을 컴포넌트가 맡아야 노드가 World를 모른 채 남는다 |
 | IKD20 | 본 몇 개의 자리를 묻는 질의도 IK가 있으면 모든 본을 계산한다 | 물은 본만 계산하면 다른 본의 목표가 꺼져 화면과 다른 답이 나온다. 전용 서버의 무기 판정이 이 답을 쓴다 |
 | IKD21 | IK와 포즈 리타깃의 측정을 프로그램 하나(`PoseBench`)가 한다. 에셋과 World 없이 솔버와 연결만 잰다 | 같은 뼈대와 pose로 재야 두 값을 견줄 수 있다. World를 넣으면 Tick과 스킨 계산이 섞인다 |
+| IKD22 | 미리 볼 메시(`previewMesh`)를 가져오기(IK7)에서 먼저 더한다 | 가져온 rig를 편집기가 생긴 뒤에 다시 가져오지 않아도 된다 |
 
 ## 1.4 단계
 
@@ -70,7 +71,7 @@
 | IK4 | 그래프의 확장 자리([22장](../AnimationGraph/22-ExtensionDetail.ko.md) — IK4a), 노드(IK4b), `IkRigComponent`·Sparks·디버그 표시(IK4c) | IK3 |
 | IK5 | 성능 측정 | IK4 |
 | IK6 | 편집기: 목표를 끌어 바로 결과를 보고, 솔버와 본 설정을 고친다 | IK4, Strata의 에셋 미리 보기 |
-| IK7 | UE `UIKRigDefinition` 가져오기 | IK3, [메시 교환](../MeshUnrealExchange/README.ko.md) |
+| IK7 | UE `UIKRigDefinition` 가져오기([교환 24장](../UnrealExchange/24-IkRig.ko.md)) | IK3 |
 
 ## 1.5 UE에서 고친 것
 

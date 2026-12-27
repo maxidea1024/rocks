@@ -44,3 +44,5 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | UX12b | Rocks | **구현(2026-12-24, 개정 80)** 물리 에셋 임포트(22.2절 — `unreal_physics_asset`, 정적 메시와 형상 코드 공유) | UX12a, 물리 PH9b |
 | UX12c | Rocks | **구현(2026-12-24, 개정 80)** 스킨 메시·천의 물리 에셋 참조(22.3절) | UX12b, MeshAnimationAssets 개정 43 |
 | AB7a–AB7d | 양쪽 | **구현(2026-12-25, 개정 77)** 애니메이션 블렌드 추출, 임포트 서비스, 임포터, golden 비교(23.1절) | AnimationBlend AB6 |
+| IK7a, IK7b | 양쪽 | **구현(2026-12-28, 개정 86 — UE 플러그인은 아직 빌드하지 않음)** IK rig 추출, 설정 읽기 도구, 임포터 `unreal_ik_rig`(24.1절) | IkRig IK3 |
+| IK7c | 양쪽 | golden 묶음 `GoldenRetarget.rxbundle`(24.7절). 리타깃과 함께 만든다 | IK7a, IK7b |
