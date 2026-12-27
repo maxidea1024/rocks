@@ -908,6 +908,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshDisplacementMap::center",
+      "id": "90d2afe7a04349e8897827c95af35322",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDisplacementMap::magnitude",
+      "id": "b5de6e453f144e7da7da700473ddb685",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDisplacementMap::texture",
+      "id": "171cf0fc5a0348f19d9ce3a4e0e0bb63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshLodImportFile::path",
       "id": "462f6a4860f4415089ea86da775ee0cb",
       "aliases": [],
@@ -2370,6 +2391,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::displacementMaps",
+      "id": "1bc7ee1efd354b4fb8c9302cc23e295e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::distanceField",
       "id": "940addd8d404497d80e7fdbf03923a6c",
       "aliases": [],
@@ -3093,6 +3121,13 @@
       "kind": "type",
       "name": "rocks::MeshBuildSettings",
       "id": "5a5e1138c19c41fa870a58eeb11173ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshDisplacementMap",
+      "id": "a39fce3ac3684d729d3a7b741494fbeb",
       "aliases": [],
       "retired": false
     },

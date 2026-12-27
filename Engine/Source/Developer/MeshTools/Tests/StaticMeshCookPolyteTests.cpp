@@ -3,12 +3,13 @@
 #include "StaticMeshCookScene.h"
 
 #include <AssetNugget/NuggetScc.h>
+#include <Base/InitializerList.h>
 #include <PolyteData/PolytePageView.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
 #include <Platform/Memory.h>
 
 // 정적 메시 쿠킹의 Polyte 단계 시험이다(Docs/Design/Polyte 3.6절): 만드는 조건, 로드한 데이터,
-// 대체 메시, 너겟(적중·verify·손상·입력 변경).
+// 대체 메시, 너겟(적중·verify·손상·입력 변경), 빌드할 때 굽는 변위(9.8절).
 using namespace rocks;
 namespace static_mesh_cook_polyte_tests_file {
 
@@ -17,6 +18,7 @@ using rocks::test::static_mesh_cook_test::CookAndLoad;
 using rocks::test::static_mesh_cook_test::CookOut;
 using rocks::test::static_mesh_cook_test::CookScene;
 using rocks::test::static_mesh_cook_test::Loaded;
+using rocks::test::static_mesh_cook_test::SceneDependencies;
 
 namespace {
 
@@ -227,6 +229,240 @@ TEST(StaticMeshCookPolyte_FallbackKeepsSectionInfo) {
     REQUIRE(mesh != nullptr && mesh->polyte.IsPresent());
     const MeshRenderSection& section = mesh->renderData.lods[0].sections[0];
     CHECK(section.materialIndex == 1 && !section.castShadow && section.forceOpaque);
+}
+
+namespace {
+
+constexpr uint32 MapWidth = 32;
+constexpr uint32 MapHeight = 16;
+// 구의 반지름은 50이고 높이 1을 2 cm 바깥으로 민다.
+constexpr float PushMagnitude = 4.0f;
+constexpr float PushCenter = 0.5f;
+constexpr double PushedRadius = 52.0;
+
+// 고른 높이거나 울퉁불퉁한 높이다. 양쪽 끝의 열이 같아 구의 이음매에서도 값이 이어진다.
+bool FillHeights(Array<float>& out, bool bumpy) noexcept {
+    for (uint32 y = 0; y < MapHeight; ++y) {
+        for (uint32 x = 0; x < MapWidth; ++x) {
+            const bool low = bumpy && x != 0 && x + 1 != MapWidth && ((x / 4 + y / 4) & 1) != 0;
+            if (!out.TryPushBack(low ? 0.0f : 1.0f)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 높이 텍스처를 쓰는 Polyte 구다. 대체 메시는 줄이지 않는다.
+bool MakeDisplacedSphere(CookScene& scene, uint64 id, bool bumpy) noexcept {
+    Array<float> heights(scene.allocator);
+    scene.profile.polyte = true;
+    return MakePolyteSphere(scene, id) && FillHeights(heights, bumpy) &&
+           scene.MakeHeightTexture(id + 100, MapWidth, MapHeight, heights.View()) &&
+           scene.Edit([](StaticMesh& value) noexcept {
+               value.virtualGeometry.fallbackPercentTriangles = 1.0f;
+               value.virtualGeometry.trimRelativeError = 0.1f;
+               return true;
+           }) &&
+           scene.SetDisplacement(0, scene.otherTexture, PushMagnitude, PushCenter);
+}
+
+bool Near(double value, double expected, double tolerance) noexcept {
+    return value >= expected - tolerance && value <= expected + tolerance;
+}
+
+usize CountDisplacementWarnings(const CookOut& out, uint32 setting) noexcept {
+    usize count = 0;
+    for (const CookDiagnostic& warning : out.warnings) {
+        count += warning.code == AssetDiagnosticCode::PolyteDisplacement && warning.warning &&
+                         warning.setting == setting
+                     ? 1
+                     : 0;
+    }
+
+    return count;
+}
+
+} // namespace
+
+// 민 모양이 계층, 대체 메시, bounds에 들어가고 충돌은 밀기 전 모양이다. 쿠킹한 패키지는 텍스처를
+// 가리키지 않는다(가리키면 로드가 실패한다).
+TEST(StaticMeshCookPolyte_DisplacesTheMesh) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 66, false));
+    StaticMeshCookProcessor processor;
+    SceneDependencies dependencies(scene);
+    const auto cook = [&](CookOut& out, Loaded& loaded) noexcept -> const StaticMesh* {
+        return scene.Cook(processor, out, nullptr, false, &dependencies) &&
+                       scene.Load(out.sink.Bytes(), loaded)
+                   ? scene.LoadedMesh(loaded)
+                   : nullptr;
+    };
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const StaticMesh* mesh = cook(out, loaded);
+    REQUIRE(mesh != nullptr && mesh->polyte.IsPresent());
+    CHECK(out.warnings.IsEmpty() && dependencies.opens != 0);
+    CHECK(Near(mesh->renderData.box.max.x, PushedRadius, 0.1) &&
+          Near(mesh->renderData.box.min.z, -PushedRadius, 0.1) &&
+          Near(mesh->renderData.sphereRadius, PushedRadius, 0.1));
+    // 고르게 밀면 나눌 것이 없다.
+    CHECK(Triangles(*mesh) == SphereTriangles && mesh->polyte.triangleCount == SphereTriangles);
+    const uint64 collisionBytes = mesh->cookedCollision.triangles.rawBytes;
+
+    // 울퉁불퉁한 높이는 삼각형을 나누고 충돌은 그대로다.
+    Array<float> heights(scene.allocator);
+    REQUIRE(FillHeights(heights, true) && scene.SetHeights(MapWidth, MapHeight, heights.View()));
+    CookOut bumpy(scene.allocator);
+    Loaded bumpyLoaded;
+    mesh = cook(bumpy, bumpyLoaded);
+    REQUIRE(mesh != nullptr && mesh->polyte.IsPresent());
+    CHECK(Triangles(*mesh) > SphereTriangles && mesh->polyte.triangleCount > SphereTriangles);
+    CHECK(mesh->cookedCollision.triangles.rawBytes == collisionBytes);
+
+    // Polyte를 만들지 않으면 텍스처를 열지 않고 밀지도 않는다.
+    scene.profile.polyte = false;
+    SceneDependencies unused(scene);
+    CookOut plain(scene.allocator);
+    Loaded plainLoaded;
+    REQUIRE(scene.Cook(processor, plain, nullptr, false, &unused) &&
+            scene.Load(plain.sink.Bytes(), plainLoaded));
+    mesh = scene.LoadedMesh(plainLoaded);
+    REQUIRE(mesh != nullptr);
+    CHECK(unused.opens == 0 && !mesh->polyte.IsPresent());
+    CHECK(Near(mesh->renderData.box.max.x, 50.0, 0.1));
+}
+
+// 높이 원본, 주소 방식, 크기와 중심이 바뀌면 다시 만든다. 그 밖에는 적중하고 결과가 같다.
+TEST(StaticMeshCookPolyte_DisplacementNuggets) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 67, true));
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-displacement");
+    REQUIRE(nuggets.ready);
+    StaticMeshCookProcessor processor;
+    SceneDependencies dependencies(scene);
+    const auto cook = [&](CookOut& out) noexcept {
+        return scene.Cook(processor, out, nuggets.cache.Get(), false, &dependencies).IsOk();
+    };
+    CookOut first(scene.allocator);
+    REQUIRE(cook(first));
+    const uint64 lodBuilds = processor.Builds();
+    CookOut second(scene.allocator);
+    REQUIRE(cook(second));
+    CHECK(processor.PolyteBuilds() == 1 && SamePackage(first, second));
+
+    const auto rebuilds = [&](uint64 builds) noexcept {
+        CookOut changed(scene.allocator);
+        return cook(changed) && processor.PolyteBuilds() == builds &&
+               processor.Builds() == lodBuilds && !SamePackage(first, changed);
+    };
+    REQUIRE(scene.SetDisplacement(0, scene.otherTexture, PushMagnitude * 0.5f, PushCenter));
+    CHECK(rebuilds(2));
+    REQUIRE(scene.SetDisplacement(0, scene.otherTexture, PushMagnitude, 0.0f));
+    CHECK(rebuilds(3));
+    REQUIRE(scene.SetDisplacement(0, scene.otherTexture, PushMagnitude, PushCenter));
+    REQUIRE(scene.EditTexture([](Texture2D& value) noexcept {
+        value.addressY = TextureAddress::Mirror;
+        return true;
+    }));
+    CHECK(rebuilds(4));
+    REQUIRE(scene.EditTexture([](Texture2D& value) noexcept {
+        value.addressY = TextureAddress::Wrap;
+        return true;
+    }));
+    Array<float> flat(scene.allocator);
+    REQUIRE(FillHeights(flat, false) && scene.SetHeights(MapWidth, MapHeight, flat.View()));
+    CHECK(rebuilds(5));
+
+    // 크기가 0이면 밀지 않는 메시다.
+    REQUIRE(scene.SetDisplacement(0, scene.otherTexture, 0.0f, PushCenter));
+    CHECK(rebuilds(6));
+    REQUIRE(scene.SetDisplacement(0, ObjectHandle{}, PushMagnitude, PushCenter));
+    CookOut empty(scene.allocator);
+    REQUIRE(cook(empty));
+    CHECK(processor.PolyteBuilds() == 6);
+}
+
+// 경고는 너겟이 적중해도 나온다. 목표 오차가 없으면 밀지 않는다.
+TEST(StaticMeshCookPolyte_DisplacementWarnings) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 68, false));
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-displacement-warnings");
+    REQUIRE(nuggets.ready);
+    REQUIRE(scene.EditTexture([](Texture2D& value) noexcept {
+        value.srgb = 1;
+        return true;
+    }));
+    StaticMeshCookProcessor processor;
+    SceneDependencies dependencies(scene);
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        CookOut out(scene.allocator);
+        REQUIRE(scene.Cook(processor, out, nuggets.cache.Get(), false, &dependencies));
+        CHECK(processor.PolyteBuilds() == 1 && out.warnings.Size() == 1 &&
+              CountDisplacementWarnings(out, 1) == 1);
+    }
+
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.virtualGeometry.trimRelativeError = 0.0f;
+        return true;
+    }));
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    REQUIRE(scene.Cook(processor, out, nuggets.cache.Get(), false, &dependencies) &&
+            scene.Load(out.sink.Bytes(), loaded));
+    const StaticMesh* mesh = scene.LoadedMesh(loaded);
+    REQUIRE(mesh != nullptr && mesh->polyte.IsPresent());
+    CHECK(out.warnings.Size() == 1 && CountDisplacementWarnings(out, 0) == 1);
+    CHECK(Near(mesh->renderData.box.max.x, 50.0, 0.1));
+}
+
+// 열 수 없는 텍스처, 원본이 없거나 2D가 아닌 텍스처, 없는 UV 채널, 유한하지 않은 값은 실패한다.
+TEST(StaticMeshCookPolyte_DisplacementFailures) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 69, false));
+    StaticMeshCookProcessor processor;
+    SceneDependencies dependencies(scene);
+    const auto fails = [&](AssetDiagnosticCode code, AssetId related,
+                           CookDependencyOpener* opener) noexcept {
+        CookOut out(scene.allocator);
+        return !scene.Cook(processor, out, nullptr, false, opener) && out.failure.code == code &&
+               out.failure.related == related;
+    };
+    CHECK(fails(AssetDiagnosticCode::MissingDependency, scene.otherAsset, nullptr));
+
+    const auto useChannel = [&](int32 channel) noexcept {
+        return scene.Edit([&](StaticMesh& value) noexcept {
+            value.virtualGeometry.displacementUvChannel = channel;
+            return true;
+        });
+    };
+    for (const int32 channel : {-1, 7}) {
+        REQUIRE(useChannel(channel));
+        CHECK(fails(AssetDiagnosticCode::InvalidSetting, AssetId{}, &dependencies));
+    }
+
+    REQUIRE(useChannel(0));
+    REQUIRE(scene.SetDisplacement(0, scene.otherTexture, mesh_source_test::TestInfinity(), 0.0f));
+    CHECK(fails(AssetDiagnosticCode::InvalidSetting, AssetId{}, &dependencies));
+    REQUIRE(scene.SetDisplacement(0, scene.otherTexture, PushMagnitude, PushCenter));
+    const auto useSlices = [&](uint32 slices) noexcept {
+        return scene.EditTexture([&](Texture2D& value) noexcept {
+            value.source.numSlices = slices;
+            return true;
+        });
+    };
+    REQUIRE(useSlices(6));
+    CHECK(fails(AssetDiagnosticCode::InvalidSource, scene.otherAsset, &dependencies));
+    REQUIRE(useSlices(1));
+    // 원본이 적힌 크기보다 짧다.
+    REQUIRE(scene.EditTexture([](Texture2D& value) noexcept {
+        value.source.sizeY = MapHeight + 1;
+        return true;
+    }));
+    CHECK(fails(AssetDiagnosticCode::InvalidSource, scene.otherAsset, &dependencies));
+    REQUIRE(scene.SetHeights(0, 0, {}));
+    CHECK(fails(AssetDiagnosticCode::InvalidSource, scene.otherAsset, &dependencies));
 }
 
 } // namespace static_mesh_cook_polyte_tests_file

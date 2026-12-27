@@ -23,9 +23,11 @@ namespace mesh_cook_polyte {
 
 constexpr LogCategory LogPolyteCook{"MeshCookPolyte"};
 // 너겟 머리의 형식 버전이다(배치가 바뀌면 올린다).
-constexpr uint32 PolyteHeaderVersion = 4;
+constexpr uint32 PolyteHeaderVersion = 5;
 // 이보다 오래 걸린 빌드를 로그에 남긴다.
 constexpr uint64 PolyteSlowBuildNs = 1'000'000'000;
+// 변위를 끝까지 나누지 못한 경고의 setting이다(앞 번호는 MeshDisplacementInput.cpp가 쓴다).
+constexpr uint32 TruncatedDisplacementWarning = 2;
 // 가장 거친 단계의 cluster가 이보다 많으면 멀리서도 삼각형이 줄지 않는 메시다.
 constexpr uint32 PolyteRootClusterWarning = 64;
 
@@ -62,8 +64,8 @@ Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     return to.uvDensities.TryAppend(from.uvDensities.View());
 }
 
-// 머리: 버전, 까닭, 루트 cluster 수, shape의 수들과 UV 밀도, page마다 byte 수, 대체 메시가
-// 있는지와 그 배치다.
+// 머리: 버전, 까닭, 루트 cluster 수, 민 메시인지와 그 bounds, shape의 수들과 UV 밀도, page마다 byte
+// 수, 대체 메시가 있는지와 그 배치다.
 Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) noexcept {
     out.Clear();
     ByteWriter writer(out);
@@ -71,6 +73,9 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     writer.WriteU32LE(PolyteHeaderVersion);
     writer.WriteU8(static_cast<uint8>(cooked.issue));
     writer.WriteU32LE(cooked.rootClusters);
+    writer.WriteU8(cooked.displaced ? 1 : 0);
+    writer.WriteU8(cooked.displacementTruncated ? 1 : 0);
+    PutHeaderBounds(writer, cooked.displacedBox, cooked.displacedRadius);
     writer.WriteU32LE(static_cast<uint32>(shape.positionPrecision));
     writer.WriteU32LE(shape.normalBits);
     writer.WriteU32LE(shape.tangentBits);
@@ -121,6 +126,9 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     valid = valid && issue <= static_cast<uint8>(PolyteCookIssue::PositionRange);
     out.issue = static_cast<PolyteCookIssue>(issue);
     out.rootClusters = reader.ReadU32LE();
+    out.displaced = ReadFlag(reader, valid);
+    out.displacementTruncated = ReadFlag(reader, valid);
+    ReadHeaderBounds(reader, out.displacedBox, out.displacedRadius);
     MeshPolyte& shape = out.shape;
     shape.positionPrecision = static_cast<int32>(reader.ReadU32LE());
     shape.normalBits = reader.ReadU32LE();
@@ -391,7 +399,7 @@ void LogBuild(const CookContext& context, const CookedPolyte& cooked, const Mesh
               context.entry->path.View(), elapsedNs / 1'000'000, cooked.shape.triangleCount,
               cooked.shape.clusterCount, cooked.pageBytes.Size(),
               cooked.pageWords.Size() * sizeof(uint32),
-              built.reducesFallback ? built.fallback.indices.Size() / 3 : 0);
+              built.hasFallback ? built.fallback.indices.Size() / 3 : 0);
 }
 
 Result<void> Warn(const CookContext& context, const CookedPolyte& cooked) noexcept {
@@ -415,6 +423,11 @@ Result<void> Warn(const CookContext& context, const CookedPolyte& cooked) noexce
         warned = CookWarn(context, AssetDiagnosticCode::PolyteUnreducible, cooked.rootClusters);
     }
 
+    if (warned && cooked.displacementTruncated) {
+        warned = CookWarn(context, AssetDiagnosticCode::PolyteDisplacement,
+                          TruncatedDisplacementWarning);
+    }
+
     return warned ? Result<void>::Success()
                   : CookFail(context, AssetDiagnosticCode::None, warned.Error());
 }
@@ -429,6 +442,7 @@ bool CooksMeshPolyte(const TargetProfile& profile,
 }
 
 void WritePolyteKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& settings) noexcept {
+    writer.WriteU32(mesh_cook_polyte::PolyteHeaderVersion);
     writer.WriteU32(PolyteBuildVersion);
     writer.WriteU32(PolytePageLayoutVersion);
     writer.WriteBool(settings.explicitTangents);
@@ -478,6 +492,10 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     shape.triangleCount = built.leafTriangles;
     shape.uvDensities = Move(built.uvDensities);
     out.rootClusters = built.rootClusters;
+    out.displaced = built.displaced;
+    out.displacementTruncated = built.displacementTruncated;
+    out.displacedBox = Box<double>(built.displacedBounds.boxMin, built.displacedBounds.boxMax);
+    out.displacedRadius = built.displacedBounds.sphereRadius;
     if (auto appended = AppendPolyteTables(encoded, out.tables); !appended) {
         return appended;
     }

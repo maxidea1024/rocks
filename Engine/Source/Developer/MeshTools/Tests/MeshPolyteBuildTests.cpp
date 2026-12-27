@@ -123,7 +123,7 @@ TEST(MeshPolyteBuild_FallbackKeepsTheMeshShape) {
     CHECK(built.rootClusters != 0 && built.rootClusters <= 8);
     CHECK(built.encoded.tangentBits == 0 && built.encoded.format.colors);
     CHECK(built.encoded.format.texCoordChannels == 2);
-    REQUIRE(built.reducesFallback);
+    REQUIRE(built.hasFallback);
 
     const StaticMeshBuildResult& fallback = built.fallback;
     const usize vertices = fallback.positions.Size();
@@ -192,7 +192,7 @@ TEST(MeshPolyteBuild_ColorsRoundTrip) {
 
     MeshPolyteBuild built(allocator);
     REQUIRE(BuildStaticMeshPolyte(mesh, Settings(), nullptr, nullptr, built));
-    REQUIRE(built.reducesFallback && !built.fallback.colors.IsEmpty());
+    REQUIRE(built.hasFallback && !built.fallback.colors.IsEmpty());
     for (const Vec4& color : built.fallback.colors) {
         CHECK(math::Abs(color.x - expected.r) < ColorTolerance &&
               math::Abs(color.y - expected.g) < ColorTolerance &&
@@ -226,12 +226,12 @@ TEST(MeshPolyteBuild_FollowsTheSettings) {
     settings.fallbackPercentTriangles = 1.0f;
     MeshPolyteBuild whole(allocator);
     REQUIRE(build(settings, whole));
-    CHECK(!whole.reducesFallback && whole.fallback.indices.IsEmpty());
+    CHECK(!whole.hasFallback && whole.fallback.indices.IsEmpty());
     settings.fallbackTarget = VirtualGeometryFallbackTarget::RelativeError;
     settings.fallbackRelativeError = 0.0f;
     MeshPolyteBuild exact(allocator);
     REQUIRE(build(settings, exact));
-    CHECK(!exact.reducesFallback);
+    CHECK(!exact.hasFallback);
 
     // 큰 오차를 허락하면 더 적게 남고, 자동은 상대 오차 1과 같다.
     settings.fallbackRelativeError = 1.0f;
@@ -240,7 +240,7 @@ TEST(MeshPolyteBuild_FollowsTheSettings) {
     settings.fallbackRelativeError = 4.0f;
     MeshPolyteBuild coarse(allocator);
     REQUIRE(build(settings, coarse));
-    REQUIRE(one.reducesFallback && coarse.reducesFallback);
+    REQUIRE(one.hasFallback && coarse.hasFallback);
     CHECK(coarse.fallback.indices.Size() < one.fallback.indices.Size());
     settings.fallbackTarget = VirtualGeometryFallbackTarget::Auto;
     MeshPolyteBuild automatic(allocator);
@@ -298,7 +298,7 @@ TEST(MeshPolyteBuild_ReportsMeshesItCannotBuild) {
     MeshPolyteBuild built(allocator);
     REQUIRE(BuildStaticMeshPolyte(empty, Settings(), nullptr, nullptr, built));
     CHECK(built.issue == PolyteCookIssue::Empty && built.encoded.pages.IsEmpty() &&
-          !built.reducesFallback);
+          !built.hasFallback);
 
     // 섹션이 index를 벗어난다.
     StaticMeshBuildResult broken(allocator);
@@ -315,7 +315,91 @@ TEST(MeshPolyteBuild_ReportsMeshesItCannotBuild) {
     }
 
     REQUIRE(BuildStaticMeshPolyte(huge, Settings(), nullptr, nullptr, built));
-    CHECK(built.issue == PolyteCookIssue::PositionRange && !built.reducesFallback);
+    CHECK(built.issue == PolyteCookIssue::PositionRange && !built.hasFallback);
+}
+
+// 높이 그림이 있는 섹션만 밀고, 줄이지 않는 설정에서도 민 모양이 대체 메시다.
+TEST(MeshPolyteBuild_DisplacesTheSections) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeHill(mesh));
+    constexpr uint32 MapSize = 16;
+    constexpr float Push = 10.0f;
+    PolyteHeightMapSettings mapSettings;
+    mapSettings.width = MapSize;
+    mapSettings.height = MapSize;
+    mapSettings.magnitude = Push;
+    Array<float> flatTexels(allocator);
+    Array<float> bumpyTexels(allocator);
+    for (uint32 index = 0; index < MapSize * MapSize; ++index) {
+        REQUIRE(flatTexels.TryPushBack(1.0f));
+        REQUIRE(
+            bumpyTexels.TryPushBack(((index / 2 + index / MapSize / 2) & 1) != 0 ? 1.0f : 0.0f));
+    }
+
+    PolyteHeightMap flat(allocator);
+    PolyteHeightMap bumpy(allocator);
+    REQUIRE(flat.Build(mapSettings, Move(flatTexels)));
+    REQUIRE(bumpy.Build(mapSettings, Move(bumpyTexels)));
+    VirtualGeometrySettings settings = Settings();
+    settings.fallbackPercentTriangles = 1.0f;
+    settings.trimRelativeError = 0.2f;
+
+    // 슬롯 3은 왼쪽 섹션이다. 고른 높이는 두 섹션의 경계에서만 삼각형을 늘릴 수 있다.
+    const PolyteHeightMap* const left[] = {nullptr, nullptr, nullptr, &flat};
+    MeshPolyteBuild built(allocator);
+    REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, built,
+                                  Span<const PolyteHeightMap* const>(left, 4)));
+    REQUIRE(built.displaced && built.hasFallback && !built.displacementTruncated);
+    REQUIRE(built.issue == PolyteCookIssue::None && built.fallback.sections.Size() == 3);
+    CHECK(built.fallback.tangents.Size() == built.fallback.positions.Size());
+    CHECK(built.displacedBounds.boxMax.z == built.fallback.bounds.boxMax.z);
+    const MeshBuildSection& right = built.fallback.sections[1];
+    CHECK(built.fallback.sections[0].materialIndex == 3 && right.materialIndex == 4);
+    CHECK(built.fallback.sections[2].triangleCount == 0);
+    // 언덕의 높이에서 얼마나 올라갔는지 본다. 오른쪽은 경계의 열을 빼면 그대로다.
+    const auto lift = [&](uint32 index) noexcept {
+        const Vec3& position = built.fallback.positions[built.fallback.indices[index]];
+        return position.z - HillHeight(position.x, position.y);
+    };
+    float lowest = Push;
+    for (uint32 index = 0; index < built.fallback.sections[0].triangleCount * 3; ++index) {
+        const uint32 corner = built.fallback.sections[0].firstIndex + index;
+        const float x = built.fallback.positions[built.fallback.indices[corner]].x;
+        lowest = x < Cells * CellSize / 2 - CellSize * 2 ? math::Min(lowest, lift(corner)) : lowest;
+    }
+
+    CHECK(lowest > Push * 0.7f);
+    float highest = 0.0f;
+    for (uint32 index = 0; index < right.triangleCount * 3; ++index) {
+        const uint32 corner = right.firstIndex + index;
+        const float x = built.fallback.positions[built.fallback.indices[corner]].x;
+        highest = x > Cells * CellSize / 2 + CellSize ? math::Max(highest, lift(corner)) : highest;
+    }
+
+    CHECK(highest < 0.5f);
+
+    // 울퉁불퉁하면 나눈다.
+    const PolyteHeightMap* const both[] = {nullptr, nullptr, nullptr, &bumpy, &bumpy};
+    MeshPolyteBuild divided(allocator);
+    REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, divided,
+                                  Span<const PolyteHeightMap* const>(both, 5)));
+    CHECK(divided.displaced && divided.leafTriangles > Cells * Cells * 2);
+    CHECK(divided.fallback.indices.Size() / 3 >= divided.leafTriangles);
+
+    // 메시가 쓰지 않는 슬롯의 그림은 아무것도 바꾸지 않는다.
+    MeshPolyteBuild unused(allocator);
+    REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, unused,
+                                  Span<const PolyteHeightMap* const>(both + 3, 1)));
+    CHECK(!unused.displaced && !unused.hasFallback);
+
+    settings.displacementUvChannel = 2;
+    CHECK(!BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, unused,
+                                 Span<const PolyteHeightMap* const>(left, 4)));
+    settings.displacementUvChannel = 0;
+    settings.trimRelativeError = 0.0f;
+    CHECK(!BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, unused,
+                                 Span<const PolyteHeightMap* const>(left, 4)));
 }
 
 } // namespace mesh_polyte_build_tests_file

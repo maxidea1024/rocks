@@ -22,6 +22,11 @@ struct CookedPolyte {
 
     PolyteCookIssue issue = PolyteCookIssue::None;
     uint32 rootClusters = 0;
+    // 민 메시인지와 그 bounds다(MeshPolyteBuild의 같은 이름).
+    bool displaced = false;
+    bool displacementTruncated = false;
+    Box<double> displacedBox{};
+    double displacedRadius = 0.0;
     // 수만 채운다. bulk 참조는 StoreStaticMeshPolyte가 만든다.
     MeshPolyte shape;
     Array<uint32> pageBytes;

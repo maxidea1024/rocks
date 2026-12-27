@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Mesh/Common/MeshUvDensity.h>
 #include <PolyteBuild/PolyteCut.h>
+#include <PolyteBuild/PolyteDisplace.h>
 #include <PolyteBuild/PolyteFallback.h>
 
 #include "MeshBuildInternal.h"
@@ -49,6 +50,20 @@ Result<void> FillSourceArrays(const StaticMeshBuildResult& mesh, SourceArrays& o
     }
 
     return Result<void>::Success();
+}
+
+// mesh와 source의 배열을 가리키는 입력이다. 본의 영향은 비운다.
+PolyteSourceVertices SourceVertices(const StaticMeshBuildResult& mesh,
+                                    const SourceArrays& source) noexcept {
+    PolyteSourceVertices vertices;
+    vertices.positions = mesh.positions.View();
+    vertices.normals = mesh.normals.View();
+    vertices.tangents = mesh.tangents.View();
+    vertices.binormalSigns = mesh.binormalSigns.View();
+    vertices.texCoordChannels = mesh.texCoordChannels;
+    vertices.texCoords = mesh.texCoords.View();
+    vertices.colors = source.colors.View();
+    return vertices;
 }
 
 bool ValidSections(const StaticMeshBuildResult& mesh) noexcept {
@@ -109,9 +124,9 @@ bool ChooseFallback(const VirtualGeometrySettings& settings, const PolyteDag& da
     return percent < 1.0f || relativeError > 0.0f;
 }
 
-// 대체 메시의 정점과 삼각형을 빌드 결과로 옮긴다. 섹션 정보는 원본에서 가져온다. 계층에 tangent가
-// 없으면 tangent는 비어 있다.
-Result<void> CopyFallback(const PolyteFallbackMesh& fallback, const StaticMeshBuildResult& mesh,
+// 정점과 삼각형을 빌드 결과로 옮긴다. 섹션 정보는 원본에서 가져온다. 형식에 tangent가 없으면
+// tangent는 비어 있다.
+Result<void> CopyVertices(const PolyteFallbackMesh& fallback, const StaticMeshBuildResult& mesh,
                           StaticMeshBuildResult& out) noexcept {
     const PolyteVertexFormat& format = fallback.format;
     const usize stride = format.Stride();
@@ -301,6 +316,97 @@ void FinishSections(StaticMeshBuildResult& mesh) noexcept {
                                             Vec3d(0.0, 0.0, 0.0));
 }
 
+// built를 메시 빌드 결과로 옮겨 마무리한다. 섹션의 수와 차례는 원본과 같다.
+Result<void> TakeMesh(const PolyteFallbackMesh& built, const StaticMeshBuildResult& mesh,
+                      Allocator& scratch, StaticMeshBuildResult& out) noexcept {
+    if (auto copied = CopyVertices(built, mesh, out); !copied) {
+        return copied;
+    }
+
+    if (!built.format.tangents) {
+        if (auto made = RebuildTangents(out, scratch); !made) {
+            return made;
+        }
+    }
+
+    FinishSections(out);
+    return Result<void>::Success();
+}
+
+// 섹션마다의 높이 그림을 모으고 하나라도 있는지 알린다.
+Result<bool> ChooseSectionMaps(const StaticMeshBuildResult& mesh,
+                               Span<const PolyteHeightMap* const> slots,
+                               Array<const PolyteHeightMap*>& out) noexcept {
+    if (auto reserved = out.TryReserve(mesh.sections.Size()); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    bool any = false;
+    for (const MeshBuildSection& section : mesh.sections) {
+        const usize slot = static_cast<usize>(section.materialIndex);
+        const PolyteHeightMap* const map = slot < slots.Size() ? slots[slot] : nullptr;
+        any = any || (map != nullptr && section.triangleCount != 0);
+        (void)out.TryPushBack(map);
+    }
+
+    return Result<bool>::Success(any);
+}
+
+// 나누고 민 메시를 displaced에 쓴다(9.8.3절). 밀 섹션이 없으면 out.displaced가 거짓이다.
+Result<void> DisplaceMesh(const StaticMeshBuildResult& mesh,
+                          const VirtualGeometrySettings& settings,
+                          Span<const PolyteHeightMap* const> slots, WorkerScheduler* scheduler,
+                          Allocator& temporary, StaticMeshBuildResult& displaced,
+                          MeshPolyteBuild& out) noexcept {
+    if (slots.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (!ValidSections(mesh) || settings.displacementUvChannel < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<const PolyteHeightMap*> maps(temporary);
+    auto chosen = ChooseSectionMaps(mesh, slots, maps);
+    if (!chosen) {
+        return Result<void>::Failure(chosen.Error());
+    }
+
+    if (!chosen.Value()) {
+        return Result<void>::Success();
+    }
+
+    SourceArrays source(temporary);
+    if (auto filled = FillSourceArrays(mesh, source); !filled) {
+        return filled;
+    }
+
+    PolyteDisplaceInput input;
+    input.vertices = SourceVertices(mesh, source);
+    input.indices = mesh.indices.View();
+    input.triangleSections = source.sections.View();
+    input.maps = maps.View();
+    input.texCoordChannel = static_cast<uint32>(settings.displacementUvChannel);
+    input.relativeError = settings.trimRelativeError;
+    input.scheduler = scheduler;
+    input.scratch = &temporary;
+    PolyteFallbackMesh moved(temporary);
+    PolyteDisplaceStats stats;
+    if (auto done = DisplacePolyteMesh(input, moved, &stats); !done) {
+        return done;
+    }
+
+    if (auto taken = TakeMesh(moved, mesh, temporary, displaced); !taken) {
+        return taken;
+    }
+
+    displaced.maxDeviation = mesh.maxDeviation;
+    out.displaced = true;
+    out.displacedBounds = displaced.bounds;
+    out.displacementTruncated = stats.truncated;
+    return Result<void>::Success();
+}
+
 Result<void> BuildFallback(const PolyteDag& dag, const StaticMeshBuildResult& mesh,
                            const PolyteFallbackSettings& settings, Allocator& scratch,
                            MeshPolyteBuild& out) noexcept {
@@ -314,19 +420,12 @@ Result<void> BuildFallback(const PolyteDag& dag, const StaticMeshBuildResult& me
         return Result<void>::Success();
     }
 
-    if (auto copied = CopyFallback(fallback, mesh, out.fallback); !copied) {
-        return copied;
+    if (auto taken = TakeMesh(fallback, mesh, scratch, out.fallback); !taken) {
+        return taken;
     }
 
-    if (!fallback.format.tangents) {
-        if (auto made = RebuildTangents(out.fallback, scratch); !made) {
-            return made;
-        }
-    }
-
-    FinishSections(out.fallback);
     out.fallback.maxDeviation = fallback.error;
-    out.reducesFallback = true;
+    out.hasFallback = true;
     return Result<void>::Success();
 }
 
@@ -420,13 +519,7 @@ Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const SkinArrays&
     }
 
     PolyteDagInput input;
-    input.vertices.positions = mesh.positions.View();
-    input.vertices.normals = mesh.normals.View();
-    input.vertices.tangents = mesh.tangents.View();
-    input.vertices.binormalSigns = mesh.binormalSigns.View();
-    input.vertices.texCoordChannels = mesh.texCoordChannels;
-    input.vertices.texCoords = mesh.texCoords.View();
-    input.vertices.colors = source.colors.View();
+    input.vertices = SourceVertices(mesh, source);
     input.vertices.influencesPerVertex = skin.influencesPerVertex;
     input.vertices.boneCount = skin.boneCount;
     input.vertices.bones = skin.bones.View();
@@ -484,23 +577,41 @@ Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const SkinArrays&
 Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
                                    const VirtualGeometrySettings& settings,
                                    WorkerScheduler* scheduler, Allocator* scratch,
-                                   MeshPolyteBuild& out) noexcept {
+                                   MeshPolyteBuild& out,
+                                   Span<const PolyteHeightMap* const> heightMaps) noexcept {
     using namespace mesh_polyte_build;
     Allocator& allocator = out.fallback.positions.GetAllocator();
     Allocator& temporary = scratch != nullptr ? *scratch : allocator;
     out = MeshPolyteBuild(allocator);
+    StaticMeshBuildResult displaced(allocator);
+    if (auto done = DisplaceMesh(mesh, settings, heightMaps, scheduler, temporary, displaced, out);
+        !done) {
+        return done;
+    }
+
+    const StaticMeshBuildResult& shape = out.displaced ? displaced : mesh;
     PolyteDag dag(temporary);
     if (auto built =
-            BuildHierarchy(mesh, SkinArrays(temporary), settings, scheduler, temporary, dag, out);
+            BuildHierarchy(shape, SkinArrays(temporary), settings, scheduler, temporary, dag, out);
         !built || out.issue != PolyteCookIssue::None) {
         return built;
     }
 
     PolyteFallbackSettings fallback;
     fallback.scratch = &temporary;
-    return ChooseFallback(settings, dag, fallback)
-               ? BuildFallback(dag, mesh, fallback, temporary, out)
-               : Result<void>::Success();
+    if (ChooseFallback(settings, dag, fallback)) {
+        if (auto built = BuildFallback(dag, shape, fallback, temporary, out); !built) {
+            return built;
+        }
+    }
+
+    // 줄이지 않더라도 민 모양이 LOD 0이 되어야 Polyte를 쓰지 않는 장치에서도 보인다(PYD66).
+    if (out.displaced && !out.hasFallback) {
+        out.fallback = Move(displaced);
+        out.hasFallback = true;
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> BuildSkinnedMeshPolyte(const SkinnedMeshBuildResult& mesh,

@@ -5,6 +5,7 @@
 #include <MeshTools/SkinnedMeshBuilder.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <PolyteBuild/PolyteEncode.h>
+#include <PolyteBuild/PolyteHeightMap.h>
 
 namespace rocks {
 
@@ -42,8 +43,14 @@ struct MeshPolyteBuild {
     // 가장 자세한 단계의 삼각형 수와 가장 거친 단계의 cluster 수다.
     uint32 leafTriangles = 0;
     uint32 rootClusters = 0;
-    // 참이면 fallback이 LOD 0을 대신한다. 거짓이면 설정이 줄이지 않거나 스킨 메시다.
-    bool reducesFallback = false;
+    // 높이 그림으로 민 메시인지와 그 bounds다(9.8절).
+    bool displaced = false;
+    MeshBuildBounds displacedBounds;
+    // 삼각형이 너무 많아 목표 오차에 이르기 전에 멈췄다.
+    bool displacementTruncated = false;
+    // 참이면 fallback이 LOD 0을 대신한다. 거짓이면 스킨 메시이거나, 설정이 줄이지 않고 밀지도 않은
+    // 메시다.
+    bool hasFallback = false;
     // 섹션의 수와 차례는 원본과 같다. 삼각형이 모두 없어진 섹션은 0개로 남는다.
     StaticMeshBuildResult fallback;
 };
@@ -53,11 +60,14 @@ struct MeshPolyteBuild {
 //
 // 오류: mesh의 배열이 맞지 않거나 유한하지 않은 값이면 InvalidArgument, 할당 실패는 그 오류다.
 // 계층을 만들 수 없는 메시는 오류가 아니다(issue).
-ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
-                                                       const VirtualGeometrySettings& settings,
-                                                       WorkerScheduler* scheduler,
-                                                       Allocator* scratch,
-                                                       MeshPolyteBuild& out) noexcept;
+//
+// heightMaps는 머티리얼 슬롯 번호마다의 높이 그림이다. 하나라도 쓰이면 계층을 만들기 전에 메시를
+// 나누고 민다. 이때 settings.trimRelativeError가 0보다 크고 displacementUvChannel이 메시에 있어야
+// 한다(아니면 InvalidArgument).
+ROCKS_MESHTOOLS_API Result<void>
+BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh, const VirtualGeometrySettings& settings,
+                      WorkerScheduler* scheduler, Allocator* scratch, MeshPolyteBuild& out,
+                      Span<const PolyteHeightMap* const> heightMaps = {}) noexcept;
 
 // 스킨 메시의 계층을 만든다. 본 번호는 mesh.boneMap 안의 자리로 남고 가중치는 설정의 정밀도로
 // 적는다. 대체 메시는 없고 대체 메시 설정은 보지 않는다. morph target도 보지 않으므로 있는 메시는

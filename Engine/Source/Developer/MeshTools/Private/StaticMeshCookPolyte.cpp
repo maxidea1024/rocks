@@ -6,6 +6,7 @@
 #include <Platform/Clock.h>
 
 #include "MeshCookCommon.h"
+#include "MeshDisplacementInput.h"
 #include "StaticMeshCookReference.h"
 
 namespace rocks::mesh_cook {
@@ -15,7 +16,8 @@ namespace {
 namespace static_mesh_cook_polyte {
 
 Result<ContentHash> PolyteKey(const CookContext& context, const PolyteCookInput& input,
-                              const ReferencedMeshInput& source) noexcept {
+                              const ReferencedMeshInput& source,
+                              Span<const MeshDisplacementSource> displacement) noexcept {
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, StaticMeshPolyteNuggetProcessorId,
                          context.nuggets->ProjectGeneration());
@@ -36,6 +38,7 @@ Result<ContentHash> PolyteKey(const CookContext& context, const PolyteCookInput&
     writer.WriteU32(static_cast<uint32>(settings.fallbackTarget));
     writer.WriteF32(settings.fallbackPercentTriangles);
     writer.WriteF32(settings.fallbackRelativeError);
+    WriteMeshDisplacementKey(writer, displacement, settings);
     return writer.Finish();
 }
 
@@ -43,8 +46,10 @@ Result<ContentHash> PolyteKey(const CookContext& context, const PolyteCookInput&
 class StaticPolyteSource final : public PolyteCookSource {
 public:
     StaticPolyteSource(CookContext& context, NamePool& names, const PolyteCookInput& input,
-                       const ReferencedMeshInput& source) noexcept
-        : context_(context), names_(names), input_(input), source_(source) {
+                       const ReferencedMeshInput& source,
+                       Span<const MeshDisplacementSource> displacement) noexcept
+        : context_(context), names_(names), input_(input), source_(source),
+          displacement_(displacement) {
     }
 
     Result<void> Build(CookedPolyte& out) noexcept override;
@@ -54,6 +59,7 @@ private:
     NamePool& names_;
     const PolyteCookInput& input_;
     const ReferencedMeshInput& source_;
+    Span<const MeshDisplacementSource> displacement_;
 };
 
 Result<void> StaticPolyteSource::Build(CookedPolyte& out) noexcept {
@@ -72,11 +78,23 @@ Result<void> StaticPolyteSource::Build(CookedPolyte& out) noexcept {
         mesh = &rebuilt;
     }
 
+    const int32 channel = input.settings.displacementUvChannel;
+    if (!displacement_.IsEmpty() &&
+        (channel < 0 || static_cast<uint32>(channel) >= mesh->texCoordChannels)) {
+        return CookFail(context, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
+                        mesh->texCoordChannels);
+    }
+
+    MeshDisplacementMaps maps(allocator);
+    if (auto loaded = LoadMeshDisplacement(context, displacement_, maps); !loaded) {
+        return loaded;
+    }
+
     const bool threaded = context.scheduler != nullptr && context.scratch != nullptr;
     MeshPolyteBuild built(allocator);
-    if (auto done =
-            BuildStaticMeshPolyte(*mesh, input.settings, threaded ? context.scheduler : nullptr,
-                                  threaded ? context.scratch : &allocator, built);
+    if (auto done = BuildStaticMeshPolyte(
+            *mesh, input.settings, threaded ? context.scheduler : nullptr,
+            threaded ? context.scratch : &allocator, built, maps.slots.View());
         !done) {
         return CookFail(context, AssetDiagnosticCode::None, done.Error());
     }
@@ -92,7 +110,7 @@ Result<void> StaticPolyteSource::Build(CookedPolyte& out) noexcept {
         return CookFail(context, AssetDiagnosticCode::None, taken.Error());
     }
 
-    if (built.reducesFallback) {
+    if (built.hasFallback) {
         if (auto ordered = OptimizeStaticMeshOrder(built.fallback, allocator); !ordered) {
             return CookFail(context, AssetDiagnosticCode::None, ordered.Error());
         }
@@ -131,11 +149,17 @@ Result<void> CookStaticMeshPolyte(CookContext& context, NamePool& names,
         return resolved;
     }
 
+    Array<MeshDisplacementSource> displacement(*context.allocator);
+    if (auto collected = CollectMeshDisplacement(context, input.mesh, input.settings, displacement);
+        !collected) {
+        return collected;
+    }
+
     PolyteCookQuery query;
     query.sectionCount = static_cast<uint32>(input.sections.Size());
     ContentHash key{};
     if (context.nuggets != nullptr) {
-        auto made = PolyteKey(context, input, source);
+        auto made = PolyteKey(context, input, source, displacement.View());
         if (!made) {
             return CookFail(context, AssetDiagnosticCode::None, made.Error());
         }
@@ -144,7 +168,7 @@ Result<void> CookStaticMeshPolyte(CookContext& context, NamePool& names,
         query.key = &key;
     }
 
-    StaticPolyteSource polyte(context, names, input, source);
+    StaticPolyteSource polyte(context, names, input, source, displacement.View());
     return FindOrBuildPolyte(context, query, polyte, out, builds);
 }
 

@@ -203,7 +203,7 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 | 자리 | 내용 |
 |---|---|
 | `PolyteBuild/PolyteHeightMap.h` | 높이 표본, 최소·최대 피라미드, 범위 질의 |
-| `PolyteBuild/PolyteDisplace.h` | `DisplacePolyteSource`: 정점 배열, 삼각형, 섹션과 높이 지도를 받아 9.8.3을 한다. 텍스처와 에셋을 모른다 |
+| `PolyteBuild/PolyteDisplace.h` | `DisplacePolyteMesh`: 정점 배열, 삼각형, 섹션과 높이 지도를 받아 9.8.3을 한다. 텍스처와 에셋을 모른다 |
 | `PolyteBuild/Private/PolyteAffine.h` | affine 산술(변수 둘과 나머지 오차) |
 | `TextureTools/TextureLinearDecode.h` | `DecodeTextureSourceChannel`: 원본 mip 0의 첫 채널을 float로. RGBA32F로 풀면 8192²에서 1 GB를 쓰므로 따로 둔다 |
 | `MeshTools` | 설정 검사, 텍스처 열기, 키, bounds |

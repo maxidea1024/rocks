@@ -28,5 +28,5 @@ public sealed class Mesh : EngineModuleRules
     protected override IReadOnlyList<string> PrivateIncludeDirectories(BuildContext context) => [context.PathInRoot("Engine/Shaders")];
 
     // PolyteData: the tables and page reader of the cooked Polyte data (MeshPolyte).
-    protected override string[] PublicDependencies => ["PolyteData", "ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Collision", "PhysicsAssets", "MeshSource", "Material", "GraphicsTypes", "Animation"];
+    protected override string[] PublicDependencies => ["PolyteData", "ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Collision", "PhysicsAssets", "MeshSource", "Material", "Texture", "GraphicsTypes", "Animation"];
 }

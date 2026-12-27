@@ -23,6 +23,7 @@
 #include <PolyteBuild/PolyteEncode.h>
 
 #include "CookPhysicsSettings.h"
+#include "MeshBuildInternal.h"
 #include "MeshBuildSettingsKey.h"
 #include "MeshCookCommon.h"
 #include "StaticMeshCookCards.h"
@@ -1137,6 +1138,14 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
     }
 
+    // 민 모양까지 담는 bounds다. 뒤 LOD는 밀기 전 모양이라 둘을 합친다(Docs/Design/Polyte 9.8.4절).
+    MeshBuildBounds bounds{cooked.box.min, cooked.box.max, cooked.sphereRadius};
+    if (polyte.displaced) {
+        bounds = mesh_build::MergeBounds(bounds, MeshBuildBounds{polyte.displacedBox.min,
+                                                                 polyte.displacedBox.max,
+                                                                 polyte.displacedRadius});
+    }
+
     // 5. 화면 크기(너겟 밖 — 5.5.2절 8).
     float screenSizes[StaticMeshMaxLods] = {};
     const Span<float> screens(screenSizes, cooked.lods.Size());
@@ -1148,7 +1157,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
 
         StaticMeshAutoScreenSizes(Span<const StaticMeshLodScreenError>(errors, cooked.lods.Size()),
-                                  cooked.sphereRadius, screens);
+                                  bounds.sphereRadius, screens);
     } else {
         for (usize index = 0; index < cooked.lods.Size(); ++index) {
             screens[index] = inputs[index].screenSize;
@@ -1205,8 +1214,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         mesh.lodForCollision = mesh_cook::MapLod(inputs.View(), lodForCollision);
         StaticMeshRenderData& data = mesh.renderData;
         data.lods.Clear();
-        data.box = cooked.box;
-        data.sphereRadius = cooked.sphereRadius;
+        data.box = Box<double>(bounds.boxMin, bounds.boxMax);
+        data.sphereRadius = bounds.sphereRadius;
         if (filled) {
             filled = data.lods.TryReserve(cooked.lods.Size());
         }

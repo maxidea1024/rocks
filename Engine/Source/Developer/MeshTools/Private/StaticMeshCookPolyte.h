@@ -30,9 +30,11 @@ struct PolyteCookInput {
 };
 
 // 이 메시의 Polyte를 너겟에서 찾거나 만든다. 켜지 않았거나 만들 수 없는 메시면 out이 비고 성공이다
-// (만들 수 없으면 경고). builds는 만든 횟수다(시험 — 너겟 적중이면 오르지 않는다). 오류(진단은
-// context.failure): verify 불일치 NuggetMismatch, required 너겟 캐시 실패, LOD 0을 다시 빌드하는
-// 오류(BuildReferencedLod), 할당 실패.
+// (만들 수 없으면 경고). 메시에 displacementMaps가 있으면 나누고 민 모양으로 만들고
+// out.displacedBox·displacedRadius에 그 bounds를 둔다. builds는 만든 횟수다(시험 — 너겟 적중이면
+// 오르지 않는다). 오류(진단은 context.failure): verify 불일치 NuggetMismatch, required 너겟 캐시
+// 실패, LOD 0을 다시 빌드하는 오류(BuildReferencedLod), 높이 그림의 오류(CollectMeshDisplacement,
+// LoadMeshDisplacement), 메시에 없는 displacementUvChannel InvalidSetting, 할당 실패.
 Result<void> CookStaticMeshPolyte(CookContext& context, NamePool& names,
                                   const PolyteCookInput& input, CookedPolyte& out,
                                   uint64& builds) noexcept;
