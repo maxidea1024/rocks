@@ -379,7 +379,9 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `ActorReplication::createOnClients` | 복제하지 않는 Actor를, 함께 만든 복제하는 Actor가 있을 때 클라이언트에도 만들지. 기본은 켜짐이고 편입할 때 한 번 읽는다 |
 | `World::PlacedRevision()` | 명단이 있는 Level에 놓인 Actor와 그 저장된 component가 생기거나 없어질 때마다 커지는 번호. 실행 중에 prefab으로 만든 것은 배치 번호가 있어도 세지 않는다. 저장된 ID로 찾아 둔 handle을 다시 찾을지 정하는 데 쓴다(게임 네트워킹 6.58절) |
 | `World::GetPlacedLayout(component)` | 저장된 component의 첫 번째부터 이것까지의 타입으로 만든 값. 배치 번호가 같은 두 쪽의 component가 정말 같은 것인지 견준다. 재생성이 옮긴다 |
-| `World::SetEntityLinkFilter(filter, owner)` | 셀 사이 연결을 채우기 바로 앞에 묻는 곳 하나. 거짓이면 채우지 않고 연결을 버린다 |
+| `ActorAdoptOptions::entityLinks` | 편입하는 Actor의 약한 참조 자리와, 나중에 올 대상의 Entity ID와 이름 사슬이다. 실행 중 목록(`Spawned`)에 넣을 때만 준다. 편입이 실패하면 하나도 남지 않는다. 이미 있는 대상은 편입하면서 알리지 않고 채운다. 그 뒤에는 대상이 시작을 마칠 때마다 채우고, 담은 Actor가 시작하기 전이 아니면 알린다. 담은 Actor가 없어지면 버린다 |
+| `ActorAdoptOptions::standsFor` | 편입하는 Actor마다 대신할 Entity ID다. 그 ID를 다른 Actor가 쥐고 있어 새 ID로 만들 때 준다. 시작을 마치면 연결만 그 ID로 이 Actor를 찾고, 쥐고 있던 것은 찾지 않는다. 그 ID를 받은 Actor가 새로 오면 그친다. 저장하지 않는다. 레벨 인스턴스인 Level과 `Placed`에는 줄 수 없고, 같은 ID를 둘이 대신하거나 묶음의 다른 Actor가 그 ID를 받아도 `InvalidArgument`다 |
+| `World::SetEntityLinkFilter(filter, owner)` | 연결을 채우기 바로 앞에 묻는 곳 하나. 채울 자리를 받는다. 거짓이면 채우지 않고 연결을 버린다 |
 | `World::TakeEntityLinkNotice(object, field)` | 지금 알리는 변경이 연결이 채운 자리인지. 한 번 답하면 잊는다. 그 통지를 받은 게임의 쓰기와 가린다 |
 | `World::DropActorEntityLinks(actor, keeps, owner)` | Actor와 그 component의 연결마다 남길지 묻고 버린다. 클라이언트의 복제가 Actor를 놓기 바로 앞에 부른다 |
 | `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없으면 빈 값 |

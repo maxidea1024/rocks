@@ -364,6 +364,19 @@ enum class ActorAdoptFailure : uint8 {
     BakeNotRepresentable
 };
 
+// 편입하는 Actor 안의 weak 자리가 아직 없는 Actor의 것을 가리킨다는 기록이다. 대상이 생길 때마다
+// World가 그 자리를 채운다. 규칙은 World::AdoptEntityLinks의 연결과 같다.
+struct ActorAdoptLink {
+    // 참조를 담은 객체다. 편입하는 Actor이거나 그 안의 것이다.
+    ObjectHandle referrer;
+    // referrer 안 weak 자리의 경로다. Map 항목과 Set 원소는 되쓸 수 없어 받지 않는다.
+    Span<const PathStep> path{};
+    // 대상 Actor의 레벨 지역 Entity ID(ActorAdoptOptions::entityIds와 같은 뜻)와, 그 아래 이름을
+    // '.'로 이은 것이다. 대상이 Actor 자신이면 비운다.
+    Guid entity;
+    StringView subPath{};
+};
+
 // World::AdoptActors 옵션이다.
 struct ActorAdoptOptions {
     // 넣을 Level이다(null이면 영구 Level).
@@ -404,6 +417,21 @@ struct ActorAdoptOptions {
     // World::FinishSpawning을 부르거나 없앤다. fromLevel이나 spawnedPrefab과 함께 주면
     // InvalidArgument다.
     bool deferred = false;
+    // 선택 — 이 묶음의 객체가 담은 연결이다. 이미 있는 대상은 hook 전에 알리지 않고 채운다. 담은
+    // Actor가 없어지면 지운다. fromLevel이나 Placed와 함께 주거나, referrer가 묶음 밖이거나, 경로를
+    // 읽을 수 없으면 InvalidArgument다. 부르는 동안만 살아 있으면 된다.
+    //
+    // 사용 예:
+    //   const PathStep hull{hullField.id};
+    //   const ActorAdoptLink link{turret, Span<const PathStep>(&hull, 1), hullEntity};
+    //   options.entityLinks = Span<const ActorAdoptLink>(&link, 1);
+    Span<const ActorAdoptLink> entityLinks{};
+    // 선택 — Actor마다(묶음 순서) 대신할 Entity ID다. 빈 값이면 대신하지 않는다. 그 ID를 다른
+    // Actor가 쥐고 있어 새 ID로 만들 때 쓴다. 시작을 마치면 연결(entityLinks)만 그 ID로 이 Actor를
+    // 찾고, 쥐고 있던 것은 찾지 않는다. FindActorByEntityId의 답은 그대로다. 그 ID를 쥔 Actor가
+    // 새로 오면 대신하기를 그친다. 비지 않은데 수가 Actor와 다르거나, 같은 ID가 둘이거나, 묶음의
+    // Actor가 그 ID를 받거나, Placed나 레벨 인스턴스인 Level에 주면 InvalidArgument다.
+    Span<const Guid> standsFor{};
 };
 
 // World::AdoptActors 결과다.
@@ -2885,10 +2913,10 @@ public:
     // AdoptPreparedLevel이 부른다). 이 Level 객체의 자리는 통지 없이, 앞서 상주하던 객체의 자리는
     // 변경 통지와 함께 쓴다.
     //
-    // 연결은 가리키는 쪽 Level이 내려갈 때까지 남는다: 대상이 내려가면 weak 값이 null이 되고, 다시
-    // 올라오면 다시 채운다. 게임이 그 자리에 다른 값(대상이 살아 있을 때의 null 포함)을 쓰거나
-    // 배열의 원소 수를 바꾸면 연결을 버린다. 자리에 더 쓸 수 없으면(스키마가 바뀐 경로 등) Warning
-    // 뒤 버린다.
+    // 연결은 가리키는 쪽 Actor가 없어지거나 Level이 내려갈 때까지 남는다: 대상이 내려가면 weak 값이
+    // null이 되고, 다시 올라오거나 같은 Entity ID로 다시 만들면 다시 채운다. 게임이 그 자리에 다른
+    // 값(대상이 살아 있을 때의 null 포함)을 쓰거나 배열의 원소 수를 바꾸면 연결을 버린다. 자리에 더
+    // 쓸 수 없으면(스키마가 바뀐 경로 등) Warning 뒤 버린다.
     //
     // 이미 지웠거나 파괴 대기인 Level이면 아무것도 하지 않는다. 오류: 할당 실패, 게임이 빌려 간
     // 객체(Busy). 그때까지 채운 자리는 쓰고 알렸으며, 나머지는 다음 Tick이 이어서 한다. 그때는 이
@@ -2918,15 +2946,21 @@ public:
 
     // object의 최상위 필드 field(FieldSchema::id)에 연결이 쓴 대상이 지금 그대로 들어 있는지다.
     // 배열 필드면 그런 원소가 하나라도 있는지다. 게임이 다른 값을 썼으면 거짓이다. 읽지 못하면(할당
-    // 실패·빌려진 객체) 참이다. 연결을 모두 훑으므로 진단에서만 쓴다.
+    // 실패·빌려진 객체) 참이다. 그 Actor의 연결만 본다.
     //
     // 사용 예:
     //   if (world.IsFilledByEntityLink(actor, field.id)) { /* 게임이 바꾼 값이 아니다 */ }
     bool IsFilledByEntityLink(ObjectHandle object, const Guid& field) noexcept;
 
-    // 지금 지키는 셀 사이 참조 연결 수다(진단·시험용).
+    // 지금 지키는 연결 수다. 셀 사이 참조와 ActorAdoptOptions::entityLinks를 함께
+    // 센다(진단·시험용).
     usize EntityLinkCount() const noexcept {
         return entityLinks_.Links().Size();
+    }
+
+    // 다른 Actor가 대신하는 Entity ID의 수다(ActorAdoptOptions::standsFor. 진단·시험용).
+    usize EntityStandInCount() const noexcept {
+        return entityStandIns_.Count();
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -3640,7 +3674,9 @@ private:
     ObjectHandle FindLevelEntity(Guid entity, ObjectHandle level) const noexcept;
     // actor 아래로 path(subPath — '.'로 이은 이름)를 이름마다 내려간 객체다(없으면 null).
     ObjectHandle DescendEntityPath(ObjectHandle actor, StringView path) noexcept;
-    // AdoptEntityLinks가 새로 채운 자리다(통지 대상).
+    // object를 담은 Actor다. object가 Actor면 자기다. Actor 밖의 것이면 null이다.
+    ObjectHandle FindActorAround(ObjectHandle object) const noexcept;
+    // 연결이 새로 채운 자리다(통지 대상).
     struct ChangedEntityLink {
         ObjectHandle referrer;
         Guid field;
@@ -3651,12 +3687,27 @@ private:
                                const LevelEntityLink& row) noexcept;
     // Level에서 행을 가져와 연결로 바꾼다. 다 넣지 못하면 남은 행을 Level에 돌려놓는다.
     Result<void> TakeEntityLinkRows(ObjectHandle level, const Guid& instance) noexcept;
+    // batch.links를 표에 넣는다. 실패하면 ForgetActorBatch가 뺀다.
+    Result<void> AddActorEntityLinks(const detail::ActorBatch& batch) noexcept;
+    // batch의 Actor가 담은 연결을 알리지 않고 채운다. 못 한 것은 다음 Tick이 잇는다.
+    void FillEntityLinksOf(const detail::ActorBatch& batch) noexcept;
+    // actor를 기다리던 연결을 채우고 알린다. 못 한 것은 다음 Tick이 잇는다.
+    void FillEntityLinksToActor(ObjectHandle actor) noexcept;
+    // level의 연결을 다음 Tick에 다시 본다.
+    void PostponeEntityLinks(ObjectHandle level) noexcept;
+    // actor 안의 자리를 채운 것을 알릴지다. 시작하기 전이면 hook이 채운 값을 본다.
+    bool TellsEntityLinkOf(ObjectHandle actor) const noexcept;
+    void NotifyEntityLinks(Span<const ChangedEntityLink> changed) noexcept;
     // 앞 Tick까지 다 잇지 못한 Level을 이어서 한다.
     void ResumeEntityLinks() noexcept;
     // link를 채우고, 새 값을 썼으면 changed에 더한다. changed가 null이면 알리지 않을 자리다.
     Result<void> FillEntityLinkInto(detail::EntityLink& link,
                                     Array<ChangedEntityLink>* changed) noexcept;
-    // link의 대상이 상주하면 자리에 쓴다. 새 값을 썼으면 참이다. 게임이 바꾼 자리거나 거르개가
+    // link가 답이 아닌 살아 있는 Actor를 가리키는지다. actor는 FindEntityLinkTarget의 답이다. 옛
+    // Actor에 이어졌는데, 대신하는 것이 없어졌거나 그 이름의 부분이 새 Actor에 없는 경우다.
+    bool PointsAtLeftActor(const detail::EntityLink& link, ObjectHandle actor) const noexcept;
+    // link의 대상이 상주하면 자리에 쓴다. 옛 Actor를 가리키던 자리는 비운다.
+    // 새 값을 썼으면 참이다. 게임이 바꾼 자리거나 거르개가
     // 막으면 연결을 버린다(referrer를 비운다).
     Result<bool> FillEntityLink(detail::EntityLink& link) noexcept;
     // 자리의 값이 World가 마지막으로 쓴 것 그대로인지다.
@@ -3664,10 +3715,29 @@ private:
     // level의 Actor를 기다리는 다른 Level의 연결을 채우고 바뀐 자리를 changed에 더한다. 하나가
     // 실패해도 나머지를 채우고 첫 오류를 돌려준다.
     Result<void> FillEntityLinksTo(ObjectHandle level, Array<ChangedEntityLink>& changed) noexcept;
+    // entity를 기다리는 연결을 채운다. 가리키는 쪽이 skippedLevel인 것은 건너뛴다.
+    Result<void> FillEntityLinksToEntity(const Guid& entity, ObjectHandle skippedLevel,
+                                         Array<ChangedEntityLink>& changed) noexcept;
+    // 연결이 entity로 찾는 Actor다(ActorAdoptOptions::standsFor). 없으면 null이다.
+    ObjectHandle FindEntityLinkTarget(const Guid& entity) const noexcept;
+    // actor가 대신하는 Entity ID다. 없으면 빈 값이다.
+    Guid FindStandInEntity(ObjectHandle actor) const noexcept;
+    // batch.standsFor의 칸을 만든다. 실패해도 남은 빈 칸은 답을 바꾸지 않는다.
+    Result<void> ReserveStandIns(const detail::ActorBatch& batch) noexcept;
+    // 만든 칸에 batch의 Actor를 곧 대신할 것으로 적는다. 실패하지 않는다.
+    void RecordStandIns(const detail::ActorBatch& batch) noexcept;
+    // actor가 시작을 마쳤다. 적어 둔 것이면 지금부터 대신한다.
+    void StartStandIn(ObjectHandle actor) noexcept;
+    // actor가 제 Entity ID로 왔으면 그 ID를 더 대신하지 않는다.
+    void RetireStandIn(const Guid& entity) noexcept;
+    // 없어지는 actor가 마지막으로 쓰던 칸을 지운다.
+    void ForgetStandIns(ObjectHandle actor) noexcept;
+    // ending 말고는 남은 Actor가 없는 칸을 지운다.
+    void EraseStandInsWithout(ObjectHandle ending) noexcept;
     // level이 내려간다: 그 Level의 연결을 버린다.
     void ReleaseEntityLinks(ObjectHandle level) noexcept;
-    // Entity ID가 entity인 Actor의 파괴를 요청하기 직전이다: 게임이 그 Actor 대신 다른 값(null
-    // 포함)을 쓴 연결을 버린다. 사라진 뒤의 null은 지운 것과 구별되지 않는다.
+    // entity로 찾는 Actor의 파괴를 요청하기 직전이다: 게임이 그 Actor 대신 다른 값(null 포함)을 쓴
+    // 연결을 버린다. 사라진 뒤의 null은 지운 것과 구별되지 않는다.
     void JudgeEntityLinksTo(const Guid& entity) noexcept;
     // 재생성한 객체로 연결을 옮기고 바꾼 handle 수를 돌려준다.
     uint32 RemapEntityLinks(ActorRegenerationRemap remap, void* user) noexcept;
@@ -4186,6 +4256,8 @@ private:
                                      Span<uint8> groupFailed = {}) noexcept;
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
     bool FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept;
+    // FinishSpawning에서 actor를 기다리던 연결을 채우는 일을 뺀 것이다.
+    Result<void> StartSpawnedActor(ObjectHandle actor) noexcept;
     // FinishSpawning의 깨우기 단계다(Spawn Transform → 등록 → PreAwake → OnAwake → Component →
     // PostAwake. OnRegister가 만든 root는 등록 뒤에, OnAwake가 만든 root는 Component 단계 전에
     // Spawn Transform을 받는다). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고
@@ -4521,6 +4593,16 @@ private:
     HashMap<Guid, ObjectHandle> entityIndex_;
     // 셀 사이 참조 연결이다(AdoptEntityLinks).
     detail::EntityLinkTable entityLinks_{allocator_};
+    // 대신하는 Actor와, 그때 그 Entity ID를 쥐고 있던 Actor다(ActorAdoptOptions::standsFor).
+    struct EntityStandIn {
+        ObjectHandle actor;
+        ObjectHandle hidden;
+        // 아직 시작을 마치지 않은 다음 것이다. 마치면 위의 둘이 된다. 실패하면 앞의 것이 그대로다.
+        ObjectHandle nextActor;
+        ObjectHandle nextHidden;
+    };
+    // 대신할 Entity ID로 찾는다. 보통 비어 있다. 담은 Actor가 모두 없어지면 지운다.
+    HashMap<Guid, EntityStandIn> entityStandIns_{allocator_};
     EntityLinkFilter entityLinkFilter_ = nullptr;
     void* entityLinkFilterOwner_ = nullptr;
     // 지금 알리는 자리다. 물어 간 뒤에는 null이다(TakeEntityLinkNotice).

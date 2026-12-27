@@ -439,10 +439,17 @@ TEST(PrefabPartial_OneByOneEqualsWhole) {
             }
         }
 
-        // 고르지 않은 Actor를 가리키던 객체 참조는 비었다. SoftEntityId는 뒤에 온 것도 찾는다.
-        auto cut = world.With<PrefabLinkActor>(actors[linkRoot], [](PrefabLinkActor& value) {
+        // 시작할 때 자기를 기다리던 자리를 채운다.
+        for (const ObjectHandle actor : actors) {
+            REQUIRE(world.FinishSpawning(actor));
+        }
+
+        // 고르지 않은 Actor를 가리키던 강한 참조는 비었다. 약한 참조와 SoftEntityId는 뒤에 온 것도
+        // 찾는다(PrefabPartialLinkTests.cpp).
+        const ObjectHandle chassis = actors[vehicle.RootOf(Guid{}, vehicle.chassis)];
+        auto cut = world.With<PrefabLinkActor>(actors[linkRoot], [&](PrefabLinkActor& value) {
             return value.strong.Handle().IsNull() && value.weakList.Size() == 1 &&
-                   value.weakList[0].Handle().IsNull();
+                   value.weakList[0].Handle() == chassis;
         });
         CHECK(cut && cut.Value());
         const ObjectHandle turret = actors[vehicle.RootOf(NestedFirst, vehicle.turret)];
@@ -603,6 +610,8 @@ TEST(PrefabPartial_RootsAttachedToAnotherRoot) {
         CHECK(world.GetActorState(actors[riderRoot]).Value() == ActorState::Playing);
         CHECK(world.GetActorState(actors[baseRoot]).Value() == ActorState::Playing);
         CHECK(parentOf(actors[riderRoot]) == expected);
+        // 붙은 부모는 배치가 정한다. 참조로 잇지 않는다.
+        CHECK(world.EntityLinkCount() == 0);
         for (const ObjectHandle actor : actors) {
             REQUIRE(world.DestroyActor(actor));
         }

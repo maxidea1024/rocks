@@ -118,21 +118,38 @@ NetObjectId NetWorldReceiver::FindOwnerOf(ObjectHandle object) const noexcept {
     return Find(world_.GetOwningActor(inside));
 }
 
+bool NetWorldReceiver::HasServerValue(ObjectHandle referrer,
+                                      Span<const PathStep> path) const noexcept {
+    const NetObjectId id = replication_ ? FindOwnerOf(referrer) : NetObjectId{};
+    return !id.IsNull() && replication_->HasReceived(id, referrer, path);
+}
+
 bool NetWorldReceiver::AllowsEntityLink(void* owner, World&, ObjectHandle referrer,
                                         Span<const PathStep> path) noexcept {
+    return !static_cast<const NetWorldReceiver*>(owner)->HasServerValue(referrer, path);
+}
+
+bool NetWorldReceiver::KeepsUnsentLink(void* owner, World& world, ObjectHandle referrer,
+                                       Span<const PathStep> path, const Guid&) noexcept {
     const auto& self = *static_cast<const NetWorldReceiver*>(owner);
-    if (!self.replication_) {
+    // 표시를 끈 component는 서버가 보내지 않는다.
+    const auto component = world.With<Component>(
+        referrer, [](Component& value) noexcept { return value.IsReplicated(); });
+    if (component && !component.Value()) {
         return true;
     }
 
-    const NetObjectId id = self.FindOwnerOf(referrer);
-    return id.IsNull() || !self.replication_->HasReceived(id, referrer, path);
+    const auto type = world.Objects().AcquireType(world.Access(), referrer);
+    const uint32 schema = type ? self.types_.Table().Find(type.Value().Id())
+                               : static_cast<uint32>(NetSchemaTable::NotFound);
+    return schema == NetSchemaTable::NotFound ||
+           self.types_.Table().At(schema)->FindField(path) == NetTypeSchema::NoField;
 }
 
-bool NetWorldReceiver::KeepsEntityLink(void* owner, World& world, ObjectHandle referrer,
+bool NetWorldReceiver::KeepsEntityLink(void* owner, World&, ObjectHandle referrer,
                                        Span<const PathStep> path, const Guid& target) noexcept {
     const auto& self = *static_cast<const NetWorldReceiver*>(owner);
-    return AllowsEntityLink(owner, world, referrer, path) ||
+    return !self.HasServerValue(referrer, path) ||
            self.replication_->IsWaitingFor(self.FindOwnerOf(referrer), referrer, path, target);
 }
 
@@ -277,6 +294,8 @@ void NetWorldReceiver::Discard(ObjectHandle actor) noexcept {
         (void)received_.InsertOrAssign(actor, *entry);
     }
 
+    // 번호를 이미 잊어 어느 값을 받았는지 모른다. 복제하는 자리는 모두 서버가 정한 것으로 친다.
+    world_.DropActorEntityLinks(actor, &KeepsUnsentLink, this);
     Release(actor);
 }
 
@@ -388,7 +407,9 @@ void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
 
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
     if (const Received* entry = received_.Find(actor); entry != nullptr && entry->companion) {
-        // 처음부터 이쪽의 것이다. 자리를 나르던 것만 없앤다.
+        // 처음부터 이쪽의 것이다. 자리를 나르던 것만 없앤다. 번호를 잊기 앞에, 서버가 정한 자리의
+        // 연결을 버린다. 뒤에 온 대상이 그 값을 덮지 않게 한다.
+        world_.DropActorEntityLinks(actor, &KeepsEntityLink, this);
         const ObjectHandle transform = entry->transform;
         (void)received_.Erase(actor);
         (void)releasedCompanions_.Add(actor); // 없으면 이쪽이 더한 component에 잘못 경고할 뿐이다

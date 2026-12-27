@@ -659,6 +659,15 @@ Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) n
 }
 
 Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
+    auto started = StartSpawnedActor(actor);
+    if (started) {
+        FillEntityLinksToActor(actor);
+    }
+
+    return started;
+}
+
+Result<void> World::StartSpawnedActor(ObjectHandle actor) noexcept {
     const ScriptCreationScope creation(*this);
     if (creation.Refusal() != ErrorCode::None) {
         // 깨우기 실패와 같이 만들던 Actor를 없앤다.
@@ -1596,6 +1605,10 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
 
     ObjectAccessScope scope(Access());
     JudgeEntityLinksTo(record->entityId);
+    if (const Guid entity = FindStandInEntity(actor); entity != Guid{}) {
+        JudgeEntityLinksTo(entity);
+    }
+
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
     placedRevision_ += record->fromLevel ? 1 : 0;

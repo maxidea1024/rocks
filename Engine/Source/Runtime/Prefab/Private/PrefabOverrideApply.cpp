@@ -1765,6 +1765,10 @@ Result<void> OverrideApply::ApplyKey(ConstructionContext& transaction, uint32 in
 
 Result<void> SpawnRequiredHooks::Report(const FieldDiagnostic& diagnostic) noexcept {
     if (diagnostic.kind == FieldDiagnosticKind::RequiredMissing) {
+        if (partial != nullptr && partial->LeftEmpty(diagnostic)) {
+            return Result<void>::Success();
+        }
+
         Log::Error(LogPrefabOverride, "Prefab spawn left a required reference empty in node {Node}",
                    diagnostic.objectIndex);
         return Result<void>::Failure(ErrorCode::InvalidArgument);

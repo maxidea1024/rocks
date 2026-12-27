@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Object/ConstructionContext.h>
 #include <Prefab/PrefabArchetype.h>
+#include <Prefab/PrefabDroppedReferences.h>
 #include <WorldBody/WorldBody.h>
 
 // 원형 부분 그래프를 한 transaction에 함께 올리는 공용 부품이다(Docs/Design/Prefab/
@@ -30,6 +31,16 @@ public:
     explicit PrefabGraphStage(Allocator& allocator) noexcept;
     PrefabGraphStage(const PrefabGraphStage&) = delete;
     PrefabGraphStage& operator=(const PrefabGraphStage&) = delete;
+
+    // skip이 뺀 노드를 가리켜 비운 참조를 Stage가 out에 더하게 한다. Begin 앞에 부른다. 원형에 이미
+    // 대상이 없는 참조는 더하지 않는다. out은 비어 있어야 하고 부품보다 오래 산다.
+    void CollectDropped(PrefabDroppedReferences& out) noexcept {
+        dropped_ = &out;
+    }
+
+    // Required 검사가 알린 빈 자리가 CollectDropped로 모은 것인지다. load.hooks의 Report 안에서
+    // 부른다. 모으지 않으면 거짓이다.
+    bool LeftEmpty(const FieldDiagnostic& diagnostic) const noexcept;
 
     // archetype 그래프마다 BeginWorldBody·ValidateWorldBody를 한다. load는 공통 옵션이고 judged·
     // importTypes·skipNodes·afterApply는 그래프마다 여기서 정한다(호출자 값은 쓰지 않는다). skip은
@@ -87,7 +98,13 @@ public:
     usize GraphCount() const noexcept;
 
 private:
+    // WorldBodyLoadOptions::droppedReference다. user는 이 부품이다.
+    static Result<void> NoteDropped(const GraphDroppedReference& dropped, void* user) noexcept;
+
     Allocator& allocator_;
+    PrefabDroppedReferences* dropped_ = nullptr;
+    // 지금 필드를 적용하거나 Required를 보는 그래프다.
+    usize graph_ = 0;
     // Begin이 성공하면 둔다(실패하면 null — Stage·RemovedReferences가 거부한다).
     const PrefabArchetype* archetype_ = nullptr;
     // Begin을 불렀는지다(실패해도 참 — 다시 Begin하지 못한다).

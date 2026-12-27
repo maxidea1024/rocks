@@ -16,6 +16,7 @@
 // <World/Private/WorldInternal.h>로 판정 함수를 직접 본다.
 namespace rocks {
 struct ActorAdoptGroup;
+struct ActorAdoptLink;
 struct ComponentAnchorFrame;
 struct PrefabAdoption;
 } // namespace rocks
@@ -112,7 +113,11 @@ struct ActorBatch {
     bool freshIds = false;
     // prefab으로 만든 인스턴스면 그 출처와 배치 번호다(ActorAdoptOptions::prefabParts).
     const PrefabAdoption* prefab = nullptr;
+    // 묶음의 객체가 담은 연결이다(ActorAdoptOptions::entityLinks).
+    Span<const ActorAdoptLink> links;
     Span<const Guid> entityIds;
+    // ActorAdoptOptions::standsFor다.
+    Span<const Guid> standsFor;
     Span<const ActorAdoptGroup> groups;
     // Actor마다 앵커 frame이다(ActorAdoptOptions::rootFrames — 비면 모두 항등).
     Span<const ComponentAnchorFrame> rootFrames;

@@ -253,13 +253,18 @@ private:
     bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
 
     static void OnActor(void* context, World& world, const ActorNotice& notice) noexcept;
-    // 셀 사이 연결이 이 자리를 채워도 되는지다(World::SetEntityLinkFilter). 서버에서 받은 자리는
-    // 서버의 값이 이긴다.
+    // 연결이 이 자리를 채워도 되는지다(World::SetEntityLinkFilter). 서버에서 받은 자리는 서버의
+    // 값이 이긴다.
     static bool AllowsEntityLink(void* owner, World& world, ObjectHandle referrer,
                                  Span<const PathStep> path) noexcept;
+    // 서버가 referrer의 path 자리를 정했는지다.
+    bool HasServerValue(ObjectHandle referrer, Span<const PathStep> path) const noexcept;
     // 서버가 곧 놓을 Actor의 연결을 남길지다(World::DropActorEntityLinks). 서버가 정한 자리는 그
     // 값이 바로 이 대상을 기다리던 때만 남긴다.
     static bool KeepsEntityLink(void* owner, World& world, ObjectHandle referrer,
+                                Span<const PathStep> path, const Guid& target) noexcept;
+    // 번호를 이미 잊은 Actor의 연결을 남길지다. 복제하지 않는 자리의 것만 남긴다.
+    static bool KeepsUnsentLink(void* owner, World& world, ObjectHandle referrer,
                                 Span<const PathStep> path, const Guid& target) noexcept;
     // object를 가진 Actor의 번호다. 받은 것이 아니면 null이다.
     NetObjectId FindOwnerOf(ObjectHandle object) const noexcept;

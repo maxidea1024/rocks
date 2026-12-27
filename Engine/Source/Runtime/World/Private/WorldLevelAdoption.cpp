@@ -690,6 +690,14 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         }
     }
 
+    if (auto linked = AddActorEntityLinks(batch); !linked) {
+        return rollback(linked.Error());
+    }
+
+    if (auto reserved = ReserveStandIns(batch); !reserved) {
+        return rollback(reserved.Error());
+    }
+
     if (auto noted = RecordPrefabActors(batch); !noted) {
         return rollback(noted.Error());
     }
@@ -724,6 +732,7 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
 
     LevelRecord* levelRecord = FindLevelRecord(batch.level);
     for (const detail::BatchActor& actor : batch.actors) {
+        entityLinks_.RemoveOf(actor.handle);
         if (const ObjectHandle* indexed = entityIndex_.Find(actor.entityId);
             indexed != nullptr && *indexed == actor.handle) {
             entityIndex_.Erase(actor.entityId);
@@ -756,7 +765,15 @@ uint32 World::FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFaile
     RebuildActorBatchGraph(batch);
     AnnouncePlacedNetActors(batch);
     ReceiveSavedActorState(batch);
-    return FinishActorBatchLifetimes(batch, groupFailed);
+    const uint32 failed = FinishActorBatchLifetimes(batch, groupFailed);
+    // 레벨이 준 것을 기다리던 자리는 뒤의 AdoptEntityLinks가 한꺼번에 채운다.
+    if (!batch.levelBody && !batch.fromLevel) {
+        for (const detail::BatchActor& actor : batch.actors) {
+            FillEntityLinksToActor(actor.handle);
+        }
+    }
+
+    return failed;
 }
 
 void World::ApplyLevelTransformToBatch(detail::ActorBatch& batch,
@@ -877,7 +894,7 @@ uint32 World::FinishActorBatchLifetimes(detail::ActorBatch& batch,
             continue;
         }
 
-        if (!FinishSpawning(actor.handle)) {
+        if (!StartSpawnedActor(actor.handle)) {
             ++failed;
         }
     }

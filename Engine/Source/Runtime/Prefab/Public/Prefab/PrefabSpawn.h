@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -392,6 +393,8 @@ private:
     // 진행 중인 spawn 깊이다(hook 안 spawn이 겹친다 — 0이 아니면 소멸이 계약 위반).
     uint32 spawning_ = 0;
     bool bound_ = false;
+    // 일부만 만들 때 뒤에도 채우지 못할 참조가 있다고 알린 prefab이다.
+    HashSet<Guid> toldUnlinked_;
 };
 
 // 원형의 일부만 만드는 spawn이다(SpawnPrefabParams::partial). 서버가 prefab으로 만든 Actor 하나를
@@ -422,8 +425,9 @@ struct PrefabPartialSpawn {
     // roots에 있을 수 없다. 그것을 가리키는 SoftEntityId는 비운다.
     Span<const uint32> removedRoots;
     // 만든 Actor에 instanceGuid에서 유도하지 않은 새 Entity ID를 준다. 함께 만든 Actor를 가리키는
-    // SoftEntityId는 새 ID를 따르고, 나머지는 instanceGuid에서 유도한다. 레벨 인스턴스인 Level에는
-    // 쓸 수 없다. 저장된 값이 그 Level 안의 ID라 새 ID를 적을 수 없다.
+    // SoftEntityId는 새 ID를 따르고, 나머지는 instanceGuid에서 유도한다. 다른 루트의 저장된 참조는
+    // 이 Actor를 찾는다(ActorAdoptOptions::standsFor). 레벨 인스턴스인 Level에는 쓸 수 없다. 저장된
+    // 값이 그 Level 안의 ID라 새 ID를 적을 수 없다.
     bool ownEntityId = false;
     // 서버에서 복제로 받은 Actor다(ActorAdoptOptions::received).
     bool received = false;

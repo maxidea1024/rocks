@@ -377,6 +377,9 @@ public:
     Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override;
 
     uint32 retypedFields = 0;
+    // 일부만 만드는 동안의 부품이다. 만들지 않은 것 때문에 빈 Required는 실패가 아니다. 서버에는
+    // 있는 Actor를 받는 쪽이 만들지 못하게 하지 않는다(Docs/Design/GameNetworking 6.59절).
+    const PrefabGraphStage* partial = nullptr;
 };
 
 } // namespace rocks::prefab_override_apply

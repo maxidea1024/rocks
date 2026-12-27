@@ -73,6 +73,8 @@ Result<void> PrefabGraphStage::Begin(ObjectRegistry& registry, TypeRegistry& typ
         options.importTypes = graph.importTypes.View();
         options.afterApply = nullptr;
         options.afterApplyUser = nullptr;
+        options.droppedReference = dropped_ != nullptr ? &NoteDropped : nullptr;
+        options.droppedReferenceUser = this;
         options.skipNodes =
             skip.IsEmpty() ? Span<const uint8>() : skip.Slice(graph.firstNode, graph.nodeCount);
         const WorldBodyTables tables{graph.types.View(), graph.subobjects.View()};
@@ -191,6 +193,7 @@ Result<Span<const ObjectHandle>> PrefabGraphStage::Stage(ConstructionContext& tr
                                                                        : nodes_[target]);
         }
 
+        graph_ = graph;
         if (auto applied = ApplyWorldBodyFields(*stages_[graph], transaction, imports_.View());
             !applied) {
             return Out::Failure(applied.Error());
@@ -205,17 +208,41 @@ Result<Span<const ObjectHandle>> PrefabGraphStage::Stage(ConstructionContext& tr
     }
 
     // 4. Required 실효 값(필드 → override → Required — StageWorldBodyObjects + afterApply 순서).
-    for (const UniquePtr<WorldBodyStage>& stage : stages_) {
-        if (!stage) {
+    for (graph_ = 0; graph_ < stages_.Size(); ++graph_) {
+        if (!stages_[graph_]) {
             continue;
         }
 
-        if (auto checked = CheckWorldBodyRequired(*stage, transaction); !checked) {
+        if (auto checked = CheckWorldBodyRequired(*stages_[graph_], transaction); !checked) {
             return Out::Failure(checked.Error());
         }
     }
 
     return Out::Success(nodes_.View());
+}
+
+Result<void> PrefabGraphStage::NoteDropped(const GraphDroppedReference& dropped,
+                                           void* user) noexcept {
+    auto& self = *static_cast<PrefabGraphStage*>(user);
+    const PrefabArchetypeGraph& graph = self.archetype_->Graphs()[self.graph_];
+    const uint32 target =
+        dropped.external ? graph.imports[dropped.target - 1] : graph.firstNode + dropped.target;
+    if (target == PrefabGraphImportNone) {
+        return Result<void>::Success();
+    }
+
+    return self.dropped_->Add(
+        {.node = graph.firstNode + dropped.objectIndex, .target = target, .weak = dropped.weak},
+        dropped.path);
+}
+
+bool PrefabGraphStage::LeftEmpty(const FieldDiagnostic& diagnostic) const noexcept {
+    if (dropped_ == nullptr || archetype_ == nullptr || graph_ >= archetype_->Graphs().Size()) {
+        return false;
+    }
+
+    return dropped_->Contains(archetype_->Graphs()[graph_].firstNode + diagnostic.objectIndex,
+                              diagnostic.path);
 }
 
 Result<void> PrefabGraphStage::Finish() noexcept {

@@ -373,6 +373,12 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
         LeavePrefabInstance(*forgotten);
         KeepReplicationForRegeneration(*forgotten);
         DropPlacedNetActor(*forgotten);
+        // 재생성 중이면 RemapEntityLinks가 새 Actor로 옮긴다.
+        if (!IsActorBeingRegenerated(actor)) {
+            entityLinks_.RemoveOf(actor);
+            ForgetStandIns(actor);
+        }
+
         // 열린 재생성 자리를 채운 새 Actor가 지워지면(버림·생성 끝 실패) 그 Actor는 목록에서 다시
         // 빠진다 — 자리를 채우지 않음으로 되돌려 끼울 번호·기준 번호가 빠진 자리로
         // 센다(ScriptRuntime 32장 32.77절 c6a3-D1).

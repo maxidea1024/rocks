@@ -26,13 +26,14 @@ constexpr AssetId SavedMap{Guid{0x4e574c564c000000ull, 1}};
 } // namespace
 
 SavedLevel::SavedLevel(Allocator& memory, TypeRegistry& types, Edit edit, Edit clientEdit,
-                       uint64 context, WorldKind kind) noexcept
+                       uint64 context, WorldKind kind, TypeId settings) noexcept
     : allocator(memory), bytes(memory), clientBytes(memory) {
     WorldDesc desc;
     desc.name = "Author";
     desc.context = {0x4e574c5600000000ull, context};
     desc.timeStep = {1.0 / 60.0, 0.25, 8};
     desc.kind = kind;
+    desc.worldSettingsType = settings;
     World author(allocator, types, desc);
     REQUIRE(author.Initialize());
     auto level = author.CreateLevel("Placed");

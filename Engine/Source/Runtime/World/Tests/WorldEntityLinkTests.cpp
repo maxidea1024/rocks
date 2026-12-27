@@ -7,7 +7,9 @@
 #include <World/Level.generated.h>
 #include <World/Private/LevelStripAccess.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/ExpandedReferenceFixture.generated.h>
+#include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 연결이 채운 자리를 게임이 쓴 값과 가리는 시험이다(World::IsFilledByEntityLink). 셀을 나누는 대신
@@ -16,6 +18,7 @@ namespace rocks::world_entity_link_tests_file {
 
 using world_fixture::ExpandedReferenceLink;
 using world_fixture::ExpandedReferenceProbe;
+using world_fixture::PrefabLinkActor;
 
 namespace {
 
@@ -100,6 +103,43 @@ struct LinkScene {
             row.target.entity = target;
             CHECK(rows.TryPushBack(Move(row)));
         }));
+    }
+
+    // 편입하지 않은 PrefabLinkActor다. weakList의 원소는 둘이다.
+    void Make(RootRef<Object>& held) noexcept {
+        auto permit = world->BeginExternalCreation();
+        REQUIRE(permit);
+        auto context = permit.Value().CreateContext(allocator);
+        REQUIRE(context);
+        auto actor = context.Value()->Create<Actor>(ObjectTypeIdOf<PrefabLinkActor>());
+        REQUIRE(actor);
+        const ObjectHandle handle = actor.Value();
+        CHECK(context.Value()->Commit(Span<const ObjectHandle>(&handle, 1),
+                                      Span<RootRef<Object>>(&held, 1)));
+        auto sized = world->Objects().Resolve<PrefabLinkActor>(world->Access(), handle);
+        REQUIRE(sized);
+        auto value = sized.Value().Get();
+        REQUIRE((value && value.Value()->weakList.TryResize(2)));
+    }
+
+    // made를 entity로 편입한다.
+    Result<ActorAdoption> Adopt(RootRef<Object> made, const Guid& entity,
+                                Span<const ActorAdoptLink> links) noexcept {
+        ActorAdoptGroup group;
+        group.actorCount = 1;
+        ActorAdoptOptions options;
+        options.level = near;
+        options.entityIds = Span<const Guid>(&entity, 1);
+        options.groups = Span<const ActorAdoptGroup>(&group, 1);
+        options.entityLinks = links;
+        return world->AdoptActors(Span<RootRef<Object>>(&made, 1), options);
+    }
+
+    ObjectHandle WeakOf(ObjectHandle actor) noexcept {
+        auto weak = world->With<PrefabLinkActor>(
+            actor, [](PrefabLinkActor& value) noexcept { return value.weak.Handle(); });
+        CHECK(weak);
+        return weak && world->HasActor(weak.Value()) ? weak.Value() : ObjectHandle{};
     }
 
     template <class F>
@@ -381,6 +421,78 @@ TEST(WorldEntityLinks_UnfinishedLevelsCanBeUnloaded) {
     REQUIRE(world.DestroyLevel(scene.near));
     REQUIRE((world.Tick(1.0 / 60.0) && world.Tick(1.0 / 60.0)));
     CHECK(world.AdoptEntityLinks(scene.far));
+}
+
+// 편입에 넘긴 연결은 대상이 이미 있으면 바로, 없으면 편입될 때 채워진다. 가리키는 쪽이 없어지면
+// 그 연결만 없어진다.
+TEST(WorldEntityLinks_AdoptedActorsBringTheirLinks) {
+    LinkScene scene;
+    World& world = *scene.world;
+    const Guid single = FieldIdOf<ExpandedReferenceProbe>("single");
+    scene.AddRow(single);
+    REQUIRE(world.AdoptEntityLinks(scene.near));
+    REQUIRE(world.EntityLinkCount() == 1);
+    const PathStep weak{FieldIdOf<PrefabLinkActor>("weak")};
+    const Guid firstId{0x574c4e4bull, 1};
+    const Guid secondId{0x574c4e4bull, 2};
+    for (uint32 round = 0; round < 4; ++round) {
+        // 둘이 서로를 가리킨다.
+        RootRef<Object> first;
+        scene.Make(first);
+        const ObjectHandle firstActor = first.Handle();
+        const ActorAdoptLink toSecond{firstActor, Span<const PathStep>(&weak, 1), secondId};
+        REQUIRE(scene.Adopt(Move(first), firstId, Span<const ActorAdoptLink>(&toSecond, 1)));
+        CHECK((world.EntityLinkCount() == 2 && scene.WeakOf(firstActor).IsNull()));
+        RootRef<Object> second;
+        scene.Make(second);
+        const ObjectHandle secondActor = second.Handle();
+        const ActorAdoptLink toFirst{secondActor, Span<const PathStep>(&weak, 1), firstId};
+        REQUIRE(scene.Adopt(Move(second), secondId, Span<const ActorAdoptLink>(&toFirst, 1)));
+        CHECK((scene.WeakOf(firstActor) == secondActor && scene.WeakOf(secondActor) == firstActor));
+        CHECK(world.EntityLinkCount() == 3);
+        REQUIRE(world.DestroyActor(round % 2 == 0 ? firstActor : secondActor));
+        REQUIRE(world.Settle());
+        CHECK(world.EntityLinkCount() == 2);
+        CHECK(scene.WeakOf(round % 2 == 0 ? secondActor : firstActor).IsNull());
+        REQUIRE(world.DestroyActor(round % 2 == 0 ? secondActor : firstActor));
+        REQUIRE(world.Settle());
+        CHECK((world.EntityLinkCount() == 1 && scene.IsFilled("single")));
+    }
+
+    // 레벨이 내려가면 남은 것도 없다.
+    RootRef<Object> last;
+    scene.Make(last);
+    const ActorAdoptLink link{last.Handle(), Span<const PathStep>(&weak, 1), secondId};
+    REQUIRE(scene.Adopt(Move(last), firstId, Span<const ActorAdoptLink>(&link, 1)));
+    REQUIRE(world.DestroyLevel(scene.near));
+    REQUIRE(world.Settle());
+    CHECK(world.EntityLinkCount() == 0);
+}
+
+// 잘못된 연결이면 편입 전체를 하지 않는다.
+TEST(WorldEntityLinks_AdoptionRejectsBadLinks) {
+    LinkScene scene;
+    World& world = *scene.world;
+    const PathStep weak{FieldIdOf<PrefabLinkActor>("weak")};
+    const Guid id{0x574c4e4bull, 1};
+    const Span<const PathStep> path(&weak, 1);
+    for (uint32 kind = 0; kind < 3; ++kind) {
+        RootRef<Object> made;
+        scene.Make(made);
+        ActorAdoptLink link{made.Handle(), path, id};
+        if (kind == 0) {
+            link.referrer = scene.probe; // 편입하는 것이 아니다
+        } else if (kind == 1) {
+            link.path = {};
+        } else {
+            link.entity = Guid{};
+        }
+
+        const WorldStats before = world.Stats();
+        const auto adopted = scene.Adopt(Move(made), id, Span<const ActorAdoptLink>(&link, 1));
+        CHECK(adopted.Error() == ErrorCode::InvalidArgument);
+        CHECK((world.Stats().actors == before.actors && world.EntityLinkCount() == 0));
+    }
 }
 
 } // namespace rocks::world_entity_link_tests_file

@@ -2040,6 +2040,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderActor::held",
+      "id": "d54d6d06c8b44f958de7e87a8dd2752e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent::aim",
+      "id": "93e7c6a817ad463680f2c972ffcc0caf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent::held",
+      "id": "e1b15f48b21e4a7694b09cf3d7e380e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent::memo",
+      "id": "cc0b9da030c94e95b65f1e12fa65e035",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent::note",
+      "id": "3b464abeb3f24158add0b9da7d697d6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderNote::held",
+      "id": "d1e5e12633dd47c0b06056bb5749d54c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderSettings::aim",
+      "id": "8a9bf3dadd4d40509a52cc85659eee5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderSettings::memo",
+      "id": "985f6f49d8bd4fe89e32ccb3f44f65f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ReplicatedItem::count",
       "id": "10cfad9dab444670b052db4c25d8bd05",
       "aliases": [],
@@ -3682,6 +3738,34 @@
       "kind": "type",
       "name": "rocks::world_fixture::ReplicatedComponent",
       "id": "6fdf581d47b149c0af09193dd3a493f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedHolderActor",
+      "id": "7cb3a87918be4e0fbf88fed283f663b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent",
+      "id": "a2f8f769279345d1bef41386ca3b6581",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedHolderNote",
+      "id": "216482780b7a488db5f6444c857aaeb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedHolderSettings",
+      "id": "50c809fd4a834b0c88817c651155edb1",
       "aliases": [],
       "retired": false
     },

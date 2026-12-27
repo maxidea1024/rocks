@@ -44,9 +44,10 @@ struct SavedLevel {
 
     // clientEdit은 서버의 것을 저장한 뒤에 더 고친다. 클라이언트의 콘텐츠만 달라진다.
     // 레벨 하나에 context도 하나다. 같은 World에 올릴 레벨이면 다르게 주어 ID가 겹치지 않게 한다.
-    // 편집 World(WorldKind::Editor)에서 저장하면 레벨에 WorldSettings도 있다.
+    // 편집 World(WorldKind::Editor)에서 저장하면 레벨에 WorldSettings도 있다. settings는 그
+    // 클래스다.
     SavedLevel(Allocator& allocator, TypeRegistry& types, Edit edit, Edit clientEdit,
-               uint64 context = 1, WorldKind kind = WorldKind::Game) noexcept;
+               uint64 context = 1, WorldKind kind = WorldKind::Game, TypeId settings = {}) noexcept;
 
     // 편입까지만 한다. 실패하면 null이다. 권한이 없는 World에는 클라이언트의 콘텐츠를 올린다.
     ObjectHandle Adopt(World& world, TypeRegistry& types,

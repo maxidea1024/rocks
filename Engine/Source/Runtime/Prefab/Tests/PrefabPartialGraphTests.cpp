@@ -878,4 +878,49 @@ TEST(PrefabSpawn_PartialOpensOneGraph) {
               .IsNull());
 }
 
+// 가리키는 것과 대상이 다른 그래프에 있어도 뒤에 온 것과 이어진다. 그래프마다 대상의 이름을 따로
+// 찾는다. 다른 그래프의 Required는 이을 수 없어 빈 채로 만든다.
+TEST(PrefabSpawn_PartialLinksAcrossGraphs) {
+    LargeScene large(908);
+    REQUIRE(large.Build());
+    const PrefabArchetype& root = *large.variant;
+    ExpandScene& scene = large.scene;
+    World& world = *scene.target;
+    Array<ObjectHandle> nodes(scene.allocator);
+    REQUIRE(nodes.TryResize(root.NodeCount()));
+    const auto start = [&](Guid instance, Guid node) noexcept {
+        const uint32 number = large.Node(root, instance, node);
+        const uint32 chosen = root.NodeRoot(number);
+        PrefabPartialSpawn partial;
+        partial.roots = Span<const uint32>(&chosen, 1);
+        SpawnPrefabParams params;
+        params.level = world.PersistentLevel();
+        params.instanceGuid = SpawnInstance;
+        params.partial = &partial;
+        auto spawned = SpawnPrefabArchetype(*scene.prefabs, large.variant, params, nodes.View());
+        CHECK((spawned && spawned.Value().actors.Size() == 1));
+        const ObjectHandle made = nodes[number];
+        CHECK((spawned && world.FinishSpawning(spawned.Value().actors[0])));
+        return made;
+    };
+    const auto weakOf = [&](ObjectHandle link) noexcept {
+        return large.Value<PrefabLinkActor>(
+            link, [](PrefabLinkActor& value) noexcept { return value.weak.Handle(); });
+    };
+    // 본문의 link는 둘째 중첩의 beta를, 둘째 중첩의 link는 첫 중첩의 needy component를 가리킨다.
+    const ObjectHandle body = start(Guid{}, large.link);
+    const ObjectHandle second = start(NestedSecond, large.innerLink);
+    CHECK((world.EntityLinkCount() == 2 && weakOf(body).IsNull() && weakOf(second).IsNull()));
+    const ObjectHandle beta = start(NestedSecond, large.beta);
+    CHECK((weakOf(body) == beta && weakOf(second).IsNull()));
+    const ObjectHandle needy = start(NestedFirst, large.needyActor);
+    auto part = world.With<NeedyActor>(
+        needy, [](NeedyActor& value) noexcept { return value.needy.Handle(); });
+    REQUIRE((part && !part.Value().IsNull()));
+    CHECK((weakOf(body) == beta && weakOf(second) == part.Value()));
+    // 둘째 중첩의 needy가 가리켜야 할 것은 첫 중첩에 있다.
+    const ObjectHandle other = start(NestedSecond, large.needyActor);
+    CHECK((!other.IsNull() && world.EntityLinkCount() == 2));
+}
+
 } // namespace prefab_partial_graph_tests_file
