@@ -944,9 +944,9 @@ TEST(LevelSelectionOutline_SubduesTheRestOfTheActor) {
     outline.Unbind();
 }
 
-// 뷰포트 아이콘이 있는 컴포넌트(광원·소리 등)도 표시를 받는다: 고른 동안 자기 선을 그린다.
-// 고르기를 풀면 None이고, 아이콘도 모양도 없는 컴포넌트는 표시가 없다.
-TEST(LevelSelectionOutline_MarksComponentsWithIcons) {
+// 모양이 없는 컴포넌트(광원 등)도 표시를 받고, 직접 고르지 않으면 약한 표시다. 고르기를 풀면 모두
+// 사라진다.
+TEST(LevelSelectionOutline_MarksComponentsWithoutShapes) {
     PickFixture fixture;
     REQUIRE(fixture.Start());
     const ObjectHandle a = fixture.Spawn(0);
@@ -968,10 +968,10 @@ TEST(LevelSelectionOutline_MarksComponentsWithIcons) {
     };
 
     fixture.Click(EditorViewportButton::Left, NoKeys, 0);
-    CHECK(outline.Marked().Size() == 2);
+    CHECK(outline.Marked().Size() == 3);
     CHECK(markOf(fixture.components[0]) == EditorSelectionMark::Selected);
     CHECK(markOf(light.Value()) == EditorSelectionMark::Selected);
-    CHECK(markOf(plain.Value()) == EditorSelectionMark::None);
+    CHECK(markOf(plain.Value()) == EditorSelectionMark::Selected);
     // 상자만 고르면 광원은 약한 표시다.
     fixture.Click(EditorViewportButton::Left, NoKeys, 0, true);
     CHECK(markOf(light.Value()) == EditorSelectionMark::Subdued);
