@@ -16,6 +16,8 @@
 #include <Object/ObjectHandle.h>
 #include <PoseRetarget/PoseRetargetIssue.h>
 #include <PoseRetarget/RetargetFieldPath.h>
+#include <PoseRetarget/RetargetRigNames.h>
+#include <PoseRetarget/RetargetSide.h>
 
 namespace rocks {
 
@@ -34,9 +36,8 @@ public:
     struct Input {
         ObjectRegistry& assets;
         const ObjectAccessContext& access;
-        // 대상 rig의 사슬이다. 거짓이면 rig를 읽지 못해 사슬을 견주지 않는다.
-        Span<const Name> chains;
-        bool hasChains = false;
+        RetargetRigNames source;
+        RetargetRigNames target;
         // 대상의 리타깃 pose다.
         Span<const Name> poses;
         uint32 step = PoseRetargetIssue::None;
@@ -50,9 +51,19 @@ public:
     RetargetValidateContext(const RetargetValidateContext&) = delete;
     RetargetValidateContext& operator=(const RetargetValidateContext&) = delete;
 
-    // 리플렉션한 value의 모든 칸을 본다. 유한하지 않은 수와 벡터, 길이가 0인 회전을 알린다. 목록의
-    // 항목에 chain이 있으면 대상 rig의 사슬이어야 하고, 이름이 chains인 목록에서는 한 번만 적어야
-    // 한다. 부르는 곳은 T의 생성 헤더를 include한다.
+    // 에셋 참조를 스스로 볼 때 쓴다.
+    ObjectRegistry& Assets() const noexcept {
+        return input_.assets;
+    }
+
+    const ObjectAccessContext& Access() const noexcept {
+        return input_.access;
+    }
+
+    // 리플렉션한 value의 칸을, 안에 든 구조체와 목록까지 본다. 유한하지 않은 수와 Vec3, 길이가 0인
+    // 회전을 알린다. 목록의 항목에 chain이라는 칸이 있으면 대상 rig의 사슬이어야 하고, 이름이
+    // chains인 목록에서는 한 번만 적어야 한다. 이름, 글자, 에셋 참조와 그 밖의 형식은 보지 않으므로
+    // 아래 함수로 따로 본다. 부르는 곳은 T의 생성 헤더를 include한다.
     template <class T>
     void Check(StringView field, const T& value) noexcept {
         CheckValue(Link{nullptr, field}, value);
@@ -60,14 +71,23 @@ public:
 
     // 본 이름이 있어야 한다. 메시에 있는지는 연결할 때 본다.
     void NeedBone(const RetargetFieldPath& field, Name bone) noexcept;
-    // 대상 rig의 사슬이어야 한다.
-    void NeedChain(const RetargetFieldPath& field, Name chain) noexcept;
+    // 비우면 rig의 골반(루트)을 쓰는 칸이다. 둘 다 비었으면 알린다.
+    void NeedBoneOrPelvis(const RetargetFieldPath& field, Name bone, RetargetSide side) noexcept;
+    void NeedBoneOrRoot(const RetargetFieldPath& field, Name bone, RetargetSide side) noexcept;
+    // 그쪽 rig의 사슬이어야 한다.
+    void NeedChain(const RetargetFieldPath& field, Name chain,
+                   RetargetSide side = RetargetSide::Target) noexcept;
     // 대상의 리타깃 pose여야 한다.
     void NeedPose(const RetargetFieldPath& field, Name pose) noexcept;
     // 읽을 수 있는 IkRig여야 한다. 비워도 되는 칸은 비었을 때 부르지 않는다.
     void NeedRig(const RetargetFieldPath& field, ObjectHandle rig) noexcept;
-    // 그 밖의 잘못을 적는다.
+    // 그 밖의 잘못을 적는다. message는 영어로 적고, 부르는 동안만 있으면 된다. 예:
+    //   context.AddProblem("settings.copiesScale", "the source has no scale to copy");
+    void AddProblem(const RetargetFieldPath& field, StringView message) noexcept;
     void Add(PoseRetargetIssue::Kind kind, const RetargetFieldPath& field) noexcept;
+
+    // 그쪽 rig에 있는 사슬인지다. rig를 읽지 못했으면 거짓이다.
+    bool HasChain(Name chain, RetargetSide side = RetargetSide::Target) const noexcept;
 
     // 잘못을 모두 적었는지다. 오류: OutOfMemory.
     Result<void> Finish() const noexcept;
@@ -100,7 +120,7 @@ private:
             AddWrong(at, value.IsFinite());
         } else if constexpr (IsSameV<T, Quat> || IsSameV<T, Quatd>) {
             AddWrong(at, value.TryNormalize().IsOk());
-        } else if constexpr (!IsSameV<T, Name> && !IsIntegralV<T> && !IsEnumV<T>) {
+        } else if constexpr (ReflectedDeclarationV<T>) {
             FieldVisitor visitor{*this, at};
             GeneratedType<T>::VisitFields(value, visitor);
         }
@@ -125,10 +145,18 @@ private:
 
     void AddWrong(const Link& at, bool isRight) noexcept;
     void CheckChain(const Link& at, Name chain, bool isRepeated) noexcept;
-    void AddIssue(PoseRetargetIssue::Kind kind, const StringBuilderBase& path) noexcept;
+    void AddIssue(PoseRetargetIssue::Kind kind, const RetargetFieldPath& field,
+                  StringView message) noexcept;
+    void AddIssue(PoseRetargetIssue::Kind kind, const StringBuilderBase& path,
+                  StringView message = {}) noexcept;
     void AddIssue(PoseRetargetIssue::Kind kind, const Link& at) noexcept;
     static void AppendLink(const Link& link, StringBuilderBase& out) noexcept;
-    bool FindChainIssue(Name chain, PoseRetargetIssue::Kind& kind) const noexcept;
+    bool FindChainIssue(Name chain, RetargetSide side,
+                        PoseRetargetIssue::Kind& kind) const noexcept;
+
+    const RetargetRigNames& Rig(RetargetSide side) const noexcept {
+        return side == RetargetSide::Source ? input_.source : input_.target;
+    }
 
     Input input_;
     ErrorCode error_ = ErrorCode::None;

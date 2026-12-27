@@ -17,6 +17,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::needsPose",
+      "id": "668a30dccda24d1aaadbd2c0c96fcb70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::note",
+      "id": "cb61adb6f88f40f79ea3e24dac04688f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::offset",
+      "id": "c12102656dc641c1a54cded15e4c1fab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::poseName",
+      "id": "87776f8e570045e198fe71b67edaea5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::sourceChain",
+      "id": "9dac4975d69044b3ac1f73d5d89dcc4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition::bone",
       "id": "bfccfe0264b34262a1d9e951483f2efb",
       "aliases": [],
@@ -37,9 +72,23 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition::settings",
+      "id": "640d5125c5704170bacef7172220f092",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::pose_retarget_fixture::TestLiftGoalStepDefinition",
       "id": "7f7d675ff79040778184bd96d157a28e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings",
+      "id": "afdf7a75163d4a079d76575fe6594cc2",
       "aliases": [],
       "retired": false
     },

@@ -13,10 +13,12 @@
 // 리타깃 에셋을 읽는 두 곳(검사와 실행 사본)이 함께 쓰는 것이다(Docs/Design/PoseRetarget 5.1절).
 namespace rocks::retarget_detail {
 
-// handle의 T를 빌려 fn(값)을 부른다. 오류: 빌리지 못함, fn의 오류.
+// handle의 T를 빌려 fn(값)을 부른다. isRead는 빌렸는지다. 거짓이면 fn을 부르지 않았다. 오류: 빌리지
+// 못함, fn의 오류.
 template <class T, class Fn>
 Result<void> ReadRetargetObject(ObjectRegistry& assets, const ObjectAccessContext& access,
-                                ObjectHandle handle, Fn&& fn) noexcept {
+                                ObjectHandle handle, bool& isRead, Fn&& fn) noexcept {
+    isRead = false;
     auto borrowed = assets.Resolve<T>(access, handle);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
@@ -27,8 +29,14 @@ Result<void> ReadRetargetObject(ObjectRegistry& assets, const ObjectAccessContex
         return Result<void>::Failure(data.Error());
     }
 
+    isRead = true;
     const T& value = *data.Value();
     return fn(value);
+}
+
+// 에셋의 칸을 비우거나 지워서 읽지 못한 것이 아니라, 이어 갈 수 없는 실패인지다.
+inline bool IsReadFailure(const Result<void>& read, bool isRead) noexcept {
+    return !read && (isRead || read.Error() == ErrorCode::OutOfMemory);
 }
 
 // name인 첫 pose다. 없거나 이름이 비었으면 nullptr이다.
@@ -38,7 +46,7 @@ Result<void> CheckPoseRetarget(ObjectRegistry& assets, const ObjectAccessContext
                                const PoseRetarget& retarget,
                                Array<PoseRetargetIssue>& out) noexcept;
 
-// 잘못이 있는 칸이다. 예: steps[1].goalSteps[0].settings.chains[2].chain.
+// 잘못이 있는 칸을 out 끝에 더한다. 예: steps[1].goalSteps[0].settings.chains[2].chain.
 void AppendRetargetIssuePlace(const PoseRetargetIssue& issue, StringBuilderBase& out) noexcept;
 
 // step을 만들지 못한 까닭을 경고한다. goalStep이 None이면 step 자신이다.
@@ -51,25 +59,27 @@ template <class Definition, class Add>
 Result<void> CreateFromDefinition(RetargetStepCreateContext& context, ObjectHandle handle,
                                   uint32 goalStep, Add&& add) noexcept {
     ErrorCode error = ErrorCode::None;
-    auto read = ReadRetargetObject<Definition>(
-        context.Assets(), context.Access(), handle, [&](const Definition& definition) noexcept {
-            if (!definition.isEnabled) {
-                return Result<void>::Success();
-            }
+    bool isRead = false;
+    auto read =
+        ReadRetargetObject<Definition>(context.Assets(), context.Access(), handle, isRead,
+                                       [&](const Definition& definition) noexcept {
+                                           if (!definition.isEnabled) {
+                                               return Result<void>::Success();
+                                           }
 
-            auto made = definition.CreateStep(context);
-            if (!made) {
-                error = made.Error();
-                return Result<void>::Success();
-            }
+                                           auto made = definition.CreateStep(context);
+                                           if (!made) {
+                                               error = made.Error();
+                                               return Result<void>::Success();
+                                           }
 
-            if (made.Value().Get() == nullptr) {
-                error = ErrorCode::NotFound;
-                return Result<void>::Success();
-            }
+                                           if (made.Value().Get() == nullptr) {
+                                               error = ErrorCode::NotFound;
+                                               return Result<void>::Success();
+                                           }
 
-            return add(definition.lodLimit, Move(made.Value()));
-        });
+                                           return add(definition.lodLimit, Move(made.Value()));
+                                       });
     if (error == ErrorCode::OutOfMemory) {
         return Result<void>::Failure(error);
     }
@@ -79,7 +89,7 @@ Result<void> CreateFromDefinition(RetargetStepCreateContext& context, ObjectHand
     }
 
     // 읽지 못한 칸은 검사가 알렸다.
-    return !read && read.Error() == ErrorCode::OutOfMemory ? Move(read) : Result<void>::Success();
+    return IsReadFailure(read, isRead) ? Move(read) : Result<void>::Success();
 }
 
 } // namespace rocks::retarget_detail

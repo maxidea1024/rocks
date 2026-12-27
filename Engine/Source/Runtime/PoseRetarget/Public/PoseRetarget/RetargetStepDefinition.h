@@ -23,13 +23,19 @@ class RetargetValidateContext;
 //   class LiftHeadStepDefinition final : public RetargetStepDefinition {
 //       ROCKS_GENERATED_BODY()
 //   public:
+//       explicit LiftHeadStepDefinition(Allocator& allocator) noexcept
+//           : RetargetStepDefinition(allocator) {}
 //       ROCKS_PROPERTY(Edit, Category = "Lift") LiftHeadSettings settings;
 //       Result<UniquePtr<RetargetStep>>
 //       CreateStep(RetargetStepCreateContext& context) const noexcept override;
-//       void Validate(RetargetValidateContext& context) const noexcept override {
-//           context.Check("settings", settings);
-//       }
+//       void Validate(RetargetValidateContext& context) const noexcept override;
 //   };
+//
+//   // .cpp에서 RetargetValidateContext.h와 설정의 생성 헤더를 include한다.
+//   void LiftHeadStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
+//       context.Check("settings", settings); // 값과, 목록의 항목에 있는 chain(대상 rig의 사슬)
+//       context.NeedBone("settings.headBone", settings.headBone);
+//   }
 ROCKS_CLASS(Abstract)
 class ROCKS_POSERETARGET_API RetargetStepDefinition : public Object {
     ROCKS_GENERATED_BODY()
@@ -55,7 +61,8 @@ public:
     // 잘못 적은 칸을 context에 알린다. 켜진 step만 부른다. 목표 step은 부르는 쪽이 따로 검사한다.
     virtual void Validate(RetargetValidateContext& context) const noexcept = 0;
 
-    // 안에 든 목표 step(RetargetGoalStepDefinition)이다.
+    // 안에 든 목표 step(RetargetGoalStepDefinition)이다. 검사가 이름과 칸을 본다. 실행용 목표
+    // step은 CreateStep이 스스로 만든다.
     virtual Span<const ObjectHandle> GoalSteps() const noexcept {
         return {};
     }

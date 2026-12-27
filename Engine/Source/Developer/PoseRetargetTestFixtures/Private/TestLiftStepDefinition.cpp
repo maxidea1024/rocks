@@ -2,9 +2,11 @@
 #include <IkRig/IkPose.h>
 #include <PoseRetarget/RetargetBindContext.h>
 #include <PoseRetarget/RetargetFrame.h>
+#include <PoseRetarget/RetargetSide.h>
 #include <PoseRetarget/RetargetStepCreateContext.h>
 #include <PoseRetarget/RetargetStepWork.h>
 #include <PoseRetarget/RetargetValidateContext.h>
+#include <PoseRetargetTestFixtures/TestLiftSettings.generated.h>
 #include <PoseRetargetTestFixtures/TestLiftStepDefinition.h>
 
 namespace rocks::pose_retarget_fixture {
@@ -68,6 +70,18 @@ TestLiftStepDefinition::CreateStep(RetargetStepCreateContext& context) const noe
 void TestLiftStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.NeedBone("bone", bone);
     context.Check("height", height);
+    context.Check("settings", settings);
+    if (settings.sourceChain != Name{}) {
+        context.NeedChain("settings.sourceChain", settings.sourceChain, RetargetSide::Source);
+    }
+
+    if (settings.needsPose) {
+        context.NeedPose("settings.poseName", settings.poseName);
+    }
+
+    if (!settings.note.IsEmpty()) {
+        context.AddProblem("settings.note", settings.note.View());
+    }
 }
 
 } // namespace rocks::pose_retarget_fixture

@@ -3,6 +3,7 @@
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <PoseRetarget/RetargetStepDefinition.h>
+#include <PoseRetargetTestFixtures/TestLiftSettings.h>
 #include <PoseRetargetTestFixtures/TestStepCreation.h>
 
 namespace rocks::pose_retarget_fixture {
@@ -15,7 +16,7 @@ class ROCKS_POSERETARGETTESTFIXTURES_API TestLiftStepDefinition final
 
 public:
     explicit TestLiftStepDefinition(Allocator& allocator) noexcept
-        : RetargetStepDefinition(allocator) {
+        : RetargetStepDefinition(allocator), settings(allocator) {
     }
 
     Result<UniquePtr<RetargetStep>>
@@ -25,6 +26,7 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Lift") Name bone;
     ROCKS_PROPERTY(Edit, Category = "Lift", Units = "Centimeters") float height = 10.0f;
     ROCKS_PROPERTY(Edit, Category = "Lift") TestStepCreation creation = TestStepCreation::Works;
+    ROCKS_PROPERTY(Edit, Category = "Lift") TestLiftSettings settings;
 };
 
 } // namespace rocks::pose_retarget_fixture

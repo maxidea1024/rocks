@@ -211,6 +211,9 @@ TEST(IkRigAsset_FindsWrongChains) {
     add("leg", "LeftThigh", "LeftFoot", "nothing");
     add("claw", "RightHand", "RightHand", "hand");
     add("tail", "Pelvis", "", "");
+    // 이름이 겹쳐 빠지는 사슬은 목표를 함께 쓰는 것으로 세지 않는다.
+    add("arm", "LeftUpperArm", "LeftHand", "foot");
+    add("toe", "LeftFoot", "LeftFoot", "foot");
     scene.Rig().pelvisBone = scene.Intern("Pelvis");
     scene.Rig().rootBone = scene.Intern("Root");
     REQUIRE(scene.ready);
@@ -221,18 +224,19 @@ TEST(IkRigAsset_FindsWrongChains) {
         {.kind = Kind::UnknownChainGoal, .field = "goal", .chain = 5},
         {.kind = Kind::SharedChainGoal, .field = "goal", .chain = 6},
         {.kind = Kind::EmptyChainBone, .field = "endBone", .chain = 7},
+        {.kind = Kind::RepeatedChainName, .field = "name", .chain = 8},
     };
     CHECK(HasExactly(scene.Issues(), expected));
     RigWarnings warnings;
     REQUIRE(warnings.ready);
     const auto made = scene.Build();
     REQUIRE(made.Get() != nullptr);
-    CHECK(warnings.Count() == 6);
+    CHECK(warnings.Count() == 7);
     CHECK(warnings.CountWith("(chains[7].endBone)") == 1);
     CHECK(warnings.CountWith("an earlier chain has the same goal (chains[6].goal)") == 1);
-    const StringView kept[] = {"arm", "spine", "leg", "claw"};
-    REQUIRE(made->Chains().Size() == 4);
-    for (usize index = 0; index < 4; ++index) {
+    const StringView kept[] = {"arm", "spine", "leg", "claw", "toe"};
+    REQUIRE(made->Chains().Size() == 5);
+    for (usize index = 0; index < 5; ++index) {
         CHECK(made->Chains()[index].name == scene.Intern(kept[index]));
     }
 

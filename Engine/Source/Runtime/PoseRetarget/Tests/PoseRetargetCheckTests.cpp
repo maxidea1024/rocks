@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <IkRig/IkRig.generated.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/PlatformMath.h>
 #include <PoseRetarget/ChainRetargetStepDefinition.generated.h>
 #include <PoseRetarget/IkRetargetStepDefinition.generated.h>
@@ -10,6 +11,8 @@
 #include <PoseRetarget/PoseRetargetBuild.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
 #include <PoseRetarget/RetargetStepDefinition.generated.h>
+#include <PoseRetarget/RetargetValidateContext.h>
+#include <PoseRetarget/RootMotionStepDefinition.generated.h>
 #include <PoseRetargetTestFixtures/TestLiftGoalStepDefinition.generated.h>
 #include <PoseRetargetTestFixtures/TestLiftGoalStepDefinition.h>
 #include <PoseRetargetTestFixtures/TestLiftStepDefinition.generated.h>
@@ -192,7 +195,6 @@ TEST(PoseRetargetCheck_FindsWrongChainsOfTheSteps) {
         {&steps.stride->settings.chains[0].chain, All::Ik, All::Stride, "settings.chains[0].chain"},
         {&steps.stride->settings.directionChain, All::Ik, All::Stride, "settings.directionChain"},
         {&steps.plant->settings.chains[0].chain, All::Ik, All::Plant, "settings.chains[0].chain"},
-        {&steps.floor->settings.chains[0].chain, All::Ik, All::Floor, "settings.chains[0].chain"},
         {&steps.floor->settings.toes[1].chain, All::Ik, All::Floor, "settings.toes[1].chain"},
     };
     for (const auto& wrong : cases) {
@@ -205,6 +207,17 @@ TEST(PoseRetargetCheck_FindsWrongChainsOfTheSteps) {
             const Expected expected[] = {{name.kind, wrong.step, wrong.goalStep, wrong.path}};
             CHECK(HasExactly(scene.Issues(), expected));
         }
+    }
+
+    // 발가락의 사슬은 목록에도 있어야 한다. 목록의 사슬을 잘못 적으면 그 발가락도 함께 알린다.
+    REQUIRE(steps.floor->settings.toes.Size() == 2);
+    {
+        const NameChange changed(steps.floor->settings.chains[0].chain, scene.Intern("tail"));
+        const Expected expected[] = {
+            {Kind::UnknownChain, All::Ik, All::Floor, "settings.chains[0].chain"},
+            {Kind::StepProblem, All::Ik, All::Floor, "settings.toes[0].chain"},
+            {Kind::StepProblem, All::Ik, All::Floor, "settings.toes[1].chain"}};
+        CHECK(HasExactly(scene.Issues(), expected));
     }
 
     // 다른 방식이면 방향 사슬을 쓰지 않는다.
@@ -254,6 +267,24 @@ TEST(PoseRetargetCheck_FindsMissingBonesAndPoses) {
         CHECK(HasExactly(scene.Issues(), expected));
     }
 
+    // 같은 본을 또 돌리면 뒤의 것마다 알린다. 이름이 없는 것끼리는 겹친 것이 아니다.
+    {
+        Array<RetargetBoneRotation>& rotations = retarget.targetPoses[0].rotations;
+        RetargetBoneRotation again;
+        again.bone = rotations[0].bone;
+        REQUIRE(rotations.TryPushBack(again));
+        REQUIRE(rotations.TryPushBack({}));
+        REQUIRE(rotations.TryPushBack({}));
+        REQUIRE(rotations.TryPushBack(again));
+        const Expected expected[] = {
+            {Kind::RepeatedBone, None, None, "targetPoses[0].rotations[1].bone"},
+            {Kind::MissingBone, None, None, "targetPoses[0].rotations[2].bone"},
+            {Kind::MissingBone, None, None, "targetPoses[0].rotations[3].bone"},
+            {Kind::RepeatedBone, None, None, "targetPoses[0].rotations[4].bone"}};
+        CHECK(HasExactly(scene.Issues(), expected));
+        REQUIRE(rotations.TryRemoveAt(1, 4));
+    }
+
     // 비워도 되는 이름이다.
     for (Name* const optional :
          {&steps.copy->settings.startBone, &steps.additive->settings.pose,
@@ -271,6 +302,194 @@ TEST(PoseRetargetCheck_FindsMissingBonesAndPoses) {
     }
 
     CHECK(scene.Issues().IsEmpty() && scene.ready);
+}
+
+// 손을 비우면 무기의 IK 본을 적어도 아무 일도 하지 않는다.
+TEST(PoseRetargetCheck_NeedsTheHandsOfTheWeapon) {
+    RetargetAssetScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    WeaponGoalStepSettings& weapon = steps.weapon->settings;
+    const Name gun = weapon.ikHandGunBone;
+    const Name left = weapon.leftIkHandBone;
+    const Name right = weapon.rightIkHandBone;
+    const NameChange noLeft(weapon.leftHandBone, Name{});
+    const NameChange noRight(weapon.rightHandBone, Name{});
+    const Expected leftHand = {Kind::MissingBone, All::Ik, All::Weapon, "settings.leftHandBone"};
+    const Expected rightHand = {Kind::MissingBone, All::Ik, All::Weapon, "settings.rightHandBone"};
+    const struct {
+        Name gun;
+        bool snaps;
+        Name left;
+        Name right;
+        bool needsLeft;
+        bool needsRight;
+    } cases[] = {
+        {gun, true, left, right, true, true},       {gun, true, Name{}, Name{}, true, true},
+        {gun, false, left, Name{}, true, false},    {gun, false, Name{}, right, false, true},
+        {Name{}, true, left, Name{}, true, false},  {Name{}, true, Name{}, Name{}, false, false},
+        {gun, false, Name{}, Name{}, false, false},
+    };
+    for (const auto& one : cases) {
+        weapon.ikHandGunBone = one.gun;
+        weapon.snapsIkHandGun = one.snaps;
+        weapon.leftIkHandBone = one.left;
+        weapon.rightIkHandBone = one.right;
+        const Expected both[] = {leftHand, rightHand};
+        const Span<const Expected> all(both);
+        const usize first = one.needsLeft ? 0 : 1;
+        const usize last = one.needsRight ? 2 : 1;
+        CHECK(HasExactly(scene.Issues(), all.Slice(first, last - first)));
+    }
+
+    CHECK(scene.ready);
+}
+
+// 비우면 rig의 골반이나 루트를 쓰는 칸은 rig에도 없을 때 알린다.
+TEST(PoseRetargetCheck_NeedsThePelvisAndTheRoot) {
+    RetargetAssetScene scene;
+    REQUIRE(scene.ready);
+    auto* const pelvis = scene.AddStep<PelvisRetargetStepDefinition>();
+    auto* const root = scene.AddStep<RootMotionStepDefinition>();
+    REQUIRE(scene.ready);
+    PoseRetarget& retarget = scene.Retarget();
+    retarget.sourceScale.pivot = RetargetScalePivot::Bone;
+    retarget.sourceScale.scale = 2.0f;
+    CHECK(scene.Issues().IsEmpty());
+
+    IkRig& source = scene.Rig(RetargetSide::Source);
+    IkRig& target = scene.Rig(RetargetSide::Target);
+    const Name hips = source.pelvisBone;
+    const Name ground = source.rootBone;
+    source.pelvisBone = source.rootBone = target.pelvisBone = target.rootBone = Name{};
+    root->settings.motion = RootMotionSource::FollowTargetPelvis;
+    const Expected every[] = {{Kind::MissingBone, 0, None, "settings.sourceBone"},
+                              {Kind::MissingBone, 0, None, "settings.targetBone"},
+                              {Kind::MissingBone, 1, None, "settings.sourceRoot"},
+                              {Kind::MissingBone, 1, None, "settings.targetRoot"},
+                              {Kind::MissingBone, 1, None, "settings.targetPelvis"},
+                              {Kind::MissingBone, None, None, "sourceScale.pivotBone"}};
+    CHECK(HasExactly(scene.Issues(), every));
+
+    // 쓰지 않는 칸은 비워도 된다.
+    root->settings.height = RootHeightSource::Ground;
+    retarget.sourceScale.scale = 1.0f;
+    const Expected following[] = {every[0], every[1], every[3], every[4]};
+    CHECK(HasExactly(scene.Issues(), following));
+    root->settings.motion = RootMotionSource::CopySourceRoot;
+    retarget.sourceScale.scale = 2.0f;
+    retarget.sourceScale.pivot = RetargetScalePivot::Origin;
+    const Expected copying[] = {every[0], every[1], every[2], every[3]};
+    CHECK(HasExactly(scene.Issues(), copying));
+
+    // 두 rig를 따로 보고, 골반과 루트도 따로 본다.
+    source.pelvisBone = hips;
+    target.rootBone = ground;
+    const Expected apart[] = {every[1], every[2]};
+    CHECK(HasExactly(scene.Issues(), apart));
+
+    // step에 적으면 rig의 것은 없어도 된다.
+    pelvis->settings.targetBone = hips;
+    root->settings.sourceRoot = ground;
+    CHECK(scene.Issues().IsEmpty());
+
+    // rig를 읽지 못하면 rig만 알린다.
+    pelvis->settings.targetBone = root->settings.sourceRoot = Name{};
+    scene.SetRig(RetargetSide::Source, ObjectHandle{});
+    scene.SetRig(RetargetSide::Target, ObjectHandle{});
+    const Expected none[] = {{Kind::MissingRig, None, None, "sourceRig"},
+                             {Kind::MissingRig, None, None, "targetRig"}};
+    CHECK(HasExactly(scene.Issues(), none));
+    CHECK(scene.ready);
+}
+
+// 원본에는 크기가 없어, 크기만 복사하는 핀은 아무 일도 하지 않는다.
+TEST(PoseRetargetCheck_FindsAPinThatCopiesNothing) {
+    RetargetAssetScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    PinBoneSettings& pin = steps.pin->settings;
+    for (uint32 bits = 0; bits < 16; ++bits) {
+        pin.fromSide = (bits & 1) != 0 ? RetargetSide::Source : RetargetSide::Target;
+        pin.copiesScale = (bits & 2) != 0;
+        pin.copiesTranslation = (bits & 4) != 0;
+        pin.copiesRotation = (bits & 8) != 0;
+        const Expected expected[] = {{Kind::StepProblem, All::Pin, None, "settings.copiesScale"}};
+        CHECK(HasExactly(scene.Issues(), Span<const Expected>(expected).Left(bits == 3 ? 1 : 0)));
+    }
+
+    CHECK(scene.ready);
+}
+
+// 게임의 step이 자기 구조체와 이름을 검사한다. 글자는 값으로 보지 않는다.
+TEST(PoseRetargetCheck_LetsGameStepsCheckTheirSettings) {
+    RetargetAssetScene scene;
+    REQUIRE(scene.ready);
+    auto* const lift = scene.AddStep<TestLiftStepDefinition>();
+    REQUIRE(scene.ready);
+    lift->bone = scene.Intern("head");
+    CHECK(scene.Issues().IsEmpty());
+
+    // 사슬은 고른 쪽의 rig에서 찾는다.
+    scene.Rig(RetargetSide::Source).chains[2].name = scene.Intern("only");
+    scene.Retarget().chainMap[2].sourceChain = Name{};
+    lift->settings.sourceChain = scene.Intern("only");
+    CHECK(scene.Issues().IsEmpty());
+    lift->settings.sourceChain = scene.Rig(RetargetSide::Target).chains[2].name;
+    lift->settings.offset.y = platform::PlatformMath::QuietNaN<float>();
+    lift->settings.needsPose = true;
+    REQUIRE(lift->settings.note.TryAssign("the lift is too high"));
+    scene.AddPose(RetargetSide::Target, "x", "head", 0.0f);
+    scene.Retarget().targetPoses[0].name = Name{};
+    const Expected expected[] = {{Kind::EmptyPoseName, None, None, "targetPoses[0].name"},
+                                 {Kind::InvalidSetting, 0, None, "settings.offset"},
+                                 {Kind::UnknownChain, 0, None, "settings.sourceChain"},
+                                 {Kind::UnknownPose, 0, None, "settings.poseName"},
+                                 {Kind::StepProblem, 0, None, "settings.note"}};
+    const Array<PoseRetargetIssue> found = scene.Issues();
+    REQUIRE(HasExactly(found, expected));
+    CHECK(found[3].message.IsEmpty());
+    const struct {
+        usize issue;
+        StringView text;
+    } texts[] = {
+        {0, "the retarget pose has no name (targetPoses[0].name)"},
+        {4, "the lift is too high (steps[0].settings.note)"},
+    };
+    for (const auto& one : texts) {
+        StringBuilder<16> text(scene.env.allocator);
+        AppendPoseRetargetIssue(found[one.issue], text);
+        CHECK(text.View() == one.text);
+    }
+
+    CHECK(scene.ready);
+}
+
+TEST(PoseRetargetCheck_GivesStepsTheRigs) {
+    RetargetAssetScene scene;
+    REQUIRE(scene.ready);
+    const Name leftChains[] = {scene.Intern("arm")};
+    const Name rightChains[] = {scene.Intern("leg")};
+    Array<PoseRetargetIssue> issues(scene.env.allocator);
+    RetargetValidateContext context({.assets = scene.registry,
+                                     .access = scene.access,
+                                     .source = {leftChains, Name{}, Name{}, true},
+                                     .target = {rightChains, Name{}, Name{}, true},
+                                     .poses = {},
+                                     .step = 3,
+                                     .goalStep = 1,
+                                     .out = issues});
+    CHECK(&context.Assets() == &scene.registry && &context.Access() == &scene.access);
+    CHECK(context.HasChain(leftChains[0], RetargetSide::Source));
+    CHECK(!context.HasChain(leftChains[0]) && context.HasChain(rightChains[0]));
+    CHECK(!context.HasChain(Name{}));
+    context.NeedRig("rig", scene.assets[RetargetAssetScene::SourcePackage]);
+    context.NeedRig("rig", ObjectHandle{});
+    context.NeedRig("other", scene.assets[RetargetAssetScene::RetargetPackage]);
+    CHECK(context.Finish().IsOk());
+    const Expected expected[] = {{Kind::MissingRig, 3, 1, "rig"},
+                                 {Kind::UnreadableRig, 3, 1, "other"}};
+    CHECK(HasExactly(issues, expected));
 }
 
 TEST(PoseRetargetCheck_FindsWrongPoses) {
@@ -415,6 +634,31 @@ TEST(PoseRetargetCheck_FindsWrongStepsAndNames) {
     ik->isEnabled = false;
     const Expected least[] = {{Kind::EmptyStep, 1}, {Kind::RepeatedStepName, 3, None, "name"}};
     CHECK(HasExactly(scene.Issues(), least));
+
+    // 그래도 이름은 본다. 다시 켜면 겹친다.
+    goal->name = first->name;
+    const Expected inside[] = {{Kind::EmptyStep, 1},
+                               {Kind::RepeatedStepName, 2, 1, "name"},
+                               {Kind::RepeatedStepName, 3, None, "name"}};
+    CHECK(HasExactly(scene.Issues(), inside));
+    CHECK(scene.ready);
+}
+
+// 정의 하나를 두 번 적으면 두 번 돈다. 이름이 있으면 겹친 것이다.
+TEST(PoseRetargetCheck_FindsADefinitionListedTwice) {
+    RetargetAssetScene scene;
+    REQUIRE(scene.ready);
+    auto* const lift = scene.AddStep<TestLiftStepDefinition>();
+    REQUIRE(scene.ready);
+    lift->bone = scene.Intern("head");
+    scene.AddStepHandle(scene.StepHandle(0));
+    CHECK(scene.Issues().IsEmpty());
+    const auto made = scene.Build();
+    REQUIRE(made.Get() != nullptr);
+    CHECK(made->steps.Size() == 2);
+    lift->name = scene.Intern("Lift");
+    const Expected expected[] = {{Kind::RepeatedStepName, 1, None, "name"}};
+    CHECK(HasExactly(scene.Issues(), expected));
     CHECK(scene.ready);
 }
 

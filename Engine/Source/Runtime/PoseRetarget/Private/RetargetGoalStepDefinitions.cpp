@@ -1,6 +1,7 @@
 #include "BlendToSourceGoalStep.h"
 #include "ChainGoalStep.h"
 #include "FloorGoalStep.h"
+#include "GoalChainBinding.h"
 #include "OffsetGoalStep.h"
 #include "ScaleGoalStep.h"
 #include "SpeedPlantGoalStep.h"
@@ -85,6 +86,15 @@ WeaponGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) const n
 
 void WeaponGoalStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+    // 손이 있어야 하는 일을 적었는데 손을 비웠으면 아무 일도 하지 않는다.
+    const bool snaps = settings.snapsIkHandGun && settings.ikHandGunBone != Name{};
+    if (snaps || settings.leftIkHandBone != Name{}) {
+        context.NeedBone("settings.leftHandBone", settings.leftHandBone);
+    }
+
+    if (snaps || settings.rightIkHandBone != Name{}) {
+        context.NeedBone("settings.rightHandBone", settings.rightHandBone);
+    }
 }
 
 Result<UniquePtr<RetargetGoalStep>>
@@ -116,7 +126,13 @@ FloorGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) const no
 void FloorGoalStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
     for (usize index = 0; index < settings.toes.Size(); ++index) {
-        context.NeedBone({"settings.toes", index, "bone"}, settings.toes[index].bone);
+        const FloorToeSettings& toe = settings.toes[index];
+        context.NeedBone({"settings.toes", index, "bone"}, toe.bone);
+        if (context.HasChain(toe.chain) &&
+            FindChainSettings(settings.chains, toe.chain) == nullptr) {
+            context.AddProblem({"settings.toes", index, "chain"},
+                               "the chain of the toe is not in the chain list");
+        }
     }
 }
 

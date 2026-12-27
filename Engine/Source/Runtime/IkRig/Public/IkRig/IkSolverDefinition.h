@@ -18,12 +18,17 @@ class IkRigValidateContext;
 //   class LookIkSolverDefinition final : public IkSolverDefinition {
 //       ROCKS_GENERATED_BODY()
 //   public:
+//       explicit LookIkSolverDefinition(Allocator& allocator) noexcept
+//           : IkSolverDefinition(allocator) {}
 //       ROCKS_PROPERTY(Edit, Category = "Look") Name headBone;
 //       Result<UniquePtr<IkSolver>> CreateSolver(Allocator& allocator) const noexcept override;
-//       void Validate(IkRigValidateContext& context) const noexcept override {
-//           context.NeedBone("headBone", headBone);
-//       }
+//       void Validate(IkRigValidateContext& context) const noexcept override;
 //   };
+//
+//   // .cpp에서 IkRigValidateContext.h를 include한다.
+//   void LookIkSolverDefinition::Validate(IkRigValidateContext& context) const noexcept {
+//       context.NeedBone("headBone", headBone);
+//   }
 ROCKS_CLASS(Abstract)
 class ROCKS_IKRIG_API IkSolverDefinition : public Object {
     ROCKS_GENERATED_BODY()

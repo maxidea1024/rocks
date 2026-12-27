@@ -132,11 +132,10 @@ bool IsCompleteChain(const IkRigChain& chain) noexcept {
     return chain.name != Name{} && chain.startBone != Name{} && chain.endBone != Name{};
 }
 
-// chains[index]보다 앞의 쓸 수 있는 사슬 가운데 isSame인 것이 있는지다.
-template <class IsSame>
-bool HasEarlierChain(Span<const IkRigChain> chains, usize index, IsSame&& isSame) noexcept {
+// 다 채운 앞의 사슬과 이름이 같은지다.
+bool IsRepeatedChain(Span<const IkRigChain> chains, usize index) noexcept {
     for (const IkRigChain& before : chains.Left(index)) {
-        if (IsCompleteChain(before) && isSame(before)) {
+        if (IsCompleteChain(before) && before.name == chains[index].name) {
             return true;
         }
     }
@@ -144,10 +143,16 @@ bool HasEarlierChain(Span<const IkRigChain> chains, usize index, IsSame&& isSame
     return false;
 }
 
-bool IsRepeatedChain(Span<const IkRigChain> chains, usize index) noexcept {
-    return HasEarlierChain(chains, index, [&](const IkRigChain& before) noexcept {
-        return before.name == chains[index].name;
-    });
+// 앞의 쓸 수 있는 사슬이 같은 목표를 쓰는지다. 이름이 겹쳐 빠지는 사슬은 세지 않는다.
+bool SharesGoal(Span<const IkRigChain> chains, usize index) noexcept {
+    for (usize before = 0; before < index; ++before) {
+        if (chains[before].goal == chains[index].goal && IsCompleteChain(chains[before]) &&
+            !IsRepeatedChain(chains, before)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool HasGoalNamed(Span<const IkRigGoal> goals, Name name) noexcept {
@@ -165,9 +170,6 @@ Result<void> CheckChains(const IkRig& rig, Array<IkRigIssue>& out) noexcept {
     for (usize index = 0; index < chains.Size(); ++index) {
         const IkRigChain& chain = chains[index];
         const bool hasGoal = chain.goal != Name{};
-        const auto sharesGoal = [&](const IkRigChain& before) noexcept {
-            return before.goal == chain.goal;
-        };
         const struct {
             bool isWrong;
             IssueKind kind;
@@ -179,8 +181,7 @@ Result<void> CheckChains(const IkRig& rig, Array<IkRigIssue>& out) noexcept {
             {chain.endBone == Name{}, IssueKind::EmptyChainBone, "endBone"},
             {hasGoal && !HasGoalNamed(rig.goals.View(), chain.goal), IssueKind::UnknownChainGoal,
              "goal"},
-            {hasGoal && HasEarlierChain(chains, index, sharesGoal), IssueKind::SharedChainGoal,
-             "goal"},
+            {hasGoal && SharesGoal(chains, index), IssueKind::SharedChainGoal, "goal"},
         };
         for (const auto& check : checks) {
             if (!check.isWrong) {

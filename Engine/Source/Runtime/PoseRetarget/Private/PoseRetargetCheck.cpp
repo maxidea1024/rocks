@@ -9,6 +9,8 @@
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.h>
 #include <PoseRetarget/RetargetPose.generated.h>
+#include <PoseRetarget/RetargetRigNames.h>
+#include <PoseRetarget/RetargetSide.h>
 #include <PoseRetarget/RetargetSourceScale.generated.h>
 #include <PoseRetarget/RetargetStepDefinition.generated.h>
 #include <PoseRetarget/RetargetValidateContext.h>
@@ -28,8 +30,8 @@ class PoseRetargetChecker {
 public:
     PoseRetargetChecker(ObjectRegistry& assets, const ObjectAccessContext& access,
                         Array<PoseRetargetIssue>& out) noexcept
-        : assets_(assets), access_(access), out_(out), sourceChains_(out.GetAllocator()),
-          targetChains_(out.GetAllocator()), targetPoses_(out.GetAllocator()),
+        : assets_(assets), access_(access), out_(out), source_(out.GetAllocator()),
+          target_(out.GetAllocator()), targetPoses_(out.GetAllocator()),
           stepNames_(out.GetAllocator()) {
     }
 
@@ -56,31 +58,43 @@ public:
         }
 
         RetargetValidateContext context(ScopeOf());
-        context.Check("sourceScale", retarget.sourceScale);
+        CheckSourceScale(context, retarget.sourceScale);
         CheckCurves(context, retarget.curves);
         return context.Finish();
     }
 
 private:
+    // rig 하나에서 읽은 이름이다.
+    struct RigData {
+        explicit RigData(Allocator& allocator) noexcept : chains(allocator) {
+        }
+
+        RetargetRigNames Names() const noexcept {
+            return {chains.View(), pelvisBone, rootBone, isRead};
+        }
+
+        Array<Name> chains;
+        Name pelvisBone;
+        Name rootBone;
+        bool isRead = false;
+    };
+
     // 읽은 사슬과 pose의 이름을 담는다. 그 이름을 모두 읽은 뒤에 불러야 한다.
     RetargetValidateContext::Input
     ScopeOf(uint32 step = PoseRetargetIssue::None,
             uint32 goalStep = PoseRetargetIssue::None) const noexcept {
-        return {
-            assets_,  access_, targetChains_.View(), hasTargetChains_, targetPoses_.View(), step,
-            goalStep, out_};
+        return {assets_,  access_, source_.Names(), target_.Names(), targetPoses_.View(), step,
+                goalStep, out_};
     }
 
     Result<void> ReadRigs(const PoseRetarget& retarget) noexcept {
         RetargetValidateContext context(ScopeOf());
-        if (auto read = ReadRig(context, "sourceRig", retarget.sourceRig.Handle(), sourceChains_,
-                                hasSourceChains_);
+        if (auto read = ReadRig(context, "sourceRig", retarget.sourceRig.Handle(), source_);
             !read) {
             return read;
         }
 
-        if (auto read = ReadRig(context, "targetRig", retarget.targetRig.Handle(), targetChains_,
-                                hasTargetChains_);
+        if (auto read = ReadRig(context, "targetRig", retarget.targetRig.Handle(), target_);
             !read) {
             return read;
         }
@@ -112,30 +126,31 @@ private:
         return context.Finish();
     }
 
-    // 읽지 못한 rig의 사슬은 견주지 않는다. 같은 까닭을 칸마다 되풀이하지 않는다.
+    // 읽지 못한 rig의 이름은 견주지 않는다. 같은 까닭을 칸마다 되풀이하지 않는다.
     Result<void> ReadRig(RetargetValidateContext& context, const char* field, ObjectHandle rig,
-                         Array<Name>& chains, bool& hasChains) noexcept {
+                         RigData& out) noexcept {
         if (rig.IsNull()) {
             context.Add(CheckIssue::MissingRig, field);
             return Result<void>::Success();
         }
 
         auto read = retarget_detail::ReadRetargetObject<IkRig>(
-            assets_, access_, rig, [&](const IkRig& data) noexcept {
+            assets_, access_, rig, out.isRead, [&](const IkRig& data) noexcept {
+                out.pelvisBone = data.pelvisBone;
+                out.rootBone = data.rootBone;
                 for (const IkRigChain& chain : data.chains) {
-                    if (auto added = chains.TryPushBack(chain.name); !added) {
+                    if (auto added = out.chains.TryPushBack(chain.name); !added) {
                         return added;
                     }
                 }
 
                 return Result<void>::Success();
             });
-        if (!read && read.Error() == ErrorCode::OutOfMemory) {
+        if (retarget_detail::IsReadFailure(read, out.isRead)) {
             return read;
         }
 
-        hasChains = read.IsOk();
-        if (!read) {
+        if (!out.isRead) {
             context.Add(CheckIssue::UnreadableRig, field);
         }
 
@@ -155,17 +170,37 @@ private:
             char storage[PoseFieldBytes];
             FixedStringBuilder rotations{Span<char>(storage)};
             rotations.AppendFormat("{}[{}].rotations", field, index);
-            for (usize turned = 0; turned < poses[index].rotations.Size(); ++turned) {
-                context.NeedBone({rotations.View(), turned, "bone"},
-                                 poses[index].rotations[turned].bone);
-            }
+            CheckRotations(context, rotations.View(), poses[index].rotations.View());
         }
 
         context.Check(field, poses);
     }
 
-    void CheckChainMap(RetargetValidateContext& context,
-                       Span<const RetargetChainMap> maps) const noexcept {
+    static void CheckRotations(RetargetValidateContext& context, StringView field,
+                               Span<const RetargetBoneRotation> rotations) noexcept {
+        for (usize index = 0; index < rotations.Size(); ++index) {
+            const Name bone = rotations[index].bone;
+            context.NeedBone({field, index, "bone"}, bone);
+            for (const RetargetBoneRotation& before : rotations.Left(index)) {
+                if (before.bone == bone && bone != Name{}) {
+                    context.Add(CheckIssue::RepeatedBone, {field, index, "bone"});
+                    break;
+                }
+            }
+        }
+    }
+
+    static void CheckSourceScale(RetargetValidateContext& context,
+                                 const RetargetSourceScale& scale) noexcept {
+        context.Check("sourceScale", scale);
+        // 크기를 바꾸지 않으면 중심도 쓰지 않는다.
+        if (scale.pivot == RetargetScalePivot::Bone && scale.scale != 1.0f) {
+            context.NeedBoneOrRoot("sourceScale.pivotBone", scale.pivotBone, RetargetSide::Source);
+        }
+    }
+
+    static void CheckChainMap(RetargetValidateContext& context,
+                              Span<const RetargetChainMap> maps) noexcept {
         for (usize index = 0; index < maps.Size(); ++index) {
             const RetargetChainMap& map = maps[index];
             const RetargetFieldPath field("chainMap", index, "targetChain");
@@ -181,9 +216,9 @@ private:
             }
 
             // 짝이 없는 사슬은 잘못이 아니다.
-            if (map.sourceChain != Name{} && hasSourceChains_ &&
-                !retarget_detail::HasName(sourceChains_.View(), map.sourceChain)) {
-                context.Add(CheckIssue::UnknownChain, {"chainMap", index, "sourceChain"});
+            if (map.sourceChain != Name{}) {
+                context.NeedChain({"chainMap", index, "sourceChain"}, map.sourceChain,
+                                  RetargetSide::Source);
             }
         }
     }
@@ -211,18 +246,22 @@ private:
         }
     }
 
-    // 정의 하나를 읽어 이름과 칸을 본다. Definition은 step이거나 목표 step이다. then(정의)은 다 본
-    // 뒤에 부른다.
+    // 정의 하나를 읽어 이름과 칸을 본다. checksFields가 거짓이면 이름만 본다. Definition은
+    // step이거나 목표 step이다. then(정의)은 다 본 뒤에 부른다.
     template <class Definition, class Then>
     Result<void> CheckDefinition(ObjectHandle handle, RetargetValidateContext& context,
-                                 Then&& then) noexcept {
+                                 bool checksFields, Then&& then) noexcept {
         if (handle.IsNull()) {
-            context.Add(CheckIssue::EmptyStep, "");
+            if (checksFields) {
+                context.Add(CheckIssue::EmptyStep, "");
+            }
+
             return context.Finish();
         }
 
+        bool isRead = false;
         auto read = retarget_detail::ReadRetargetObject<Definition>(
-            assets_, access_, handle, [&](const Definition& definition) noexcept {
+            assets_, access_, handle, isRead, [&](const Definition& definition) noexcept {
                 if (definition.name != Name{}) {
                     if (retarget_detail::HasName(stepNames_.View(), definition.name)) {
                         context.Add(CheckIssue::RepeatedStepName, "name");
@@ -233,7 +272,7 @@ private:
                     }
                 }
 
-                if (definition.isEnabled) {
+                if (checksFields && definition.isEnabled) {
                     definition.Validate(context);
                 }
 
@@ -243,30 +282,31 @@ private:
 
                 return then(definition);
             });
-        if (read || read.Error() == ErrorCode::OutOfMemory) {
+        if (retarget_detail::IsReadFailure(read, isRead)) {
             return read;
         }
 
-        context.Add(CheckIssue::UnreadableStep, "");
+        if (!isRead && checksFields) {
+            context.Add(CheckIssue::UnreadableStep, "");
+        }
+
         return context.Finish();
     }
 
     Result<void> CheckStep(ObjectHandle handle, uint32 index) noexcept {
         RetargetValidateContext context(ScopeOf(index));
         return CheckDefinition<RetargetStepDefinition>(
-            handle, context, [&](const RetargetStepDefinition& definition) noexcept {
+            handle, context, true, [&](const RetargetStepDefinition& definition) noexcept {
                 return CheckGoalSteps(definition, index);
             });
     }
 
     Result<void> CheckGoalSteps(const RetargetStepDefinition& step, uint32 stepIndex) noexcept {
-        // 꺼진 step 안의 것은 보지 않는다.
-        const Span<const ObjectHandle> goalSteps =
-            step.isEnabled ? step.GoalSteps() : Span<const ObjectHandle>();
+        const Span<const ObjectHandle> goalSteps = step.GoalSteps();
         for (usize index = 0; index < goalSteps.Size(); ++index) {
             RetargetValidateContext context(ScopeOf(stepIndex, static_cast<uint32>(index)));
             auto checked = CheckDefinition<RetargetGoalStepDefinition>(
-                goalSteps[index], context,
+                goalSteps[index], context, step.isEnabled,
                 [](const RetargetGoalStepDefinition&) noexcept { return Result<void>::Success(); });
             if (!checked) {
                 return checked;
@@ -279,13 +319,11 @@ private:
     ObjectRegistry& assets_;
     const ObjectAccessContext& access_;
     Array<PoseRetargetIssue>& out_;
-    Array<Name> sourceChains_;
-    Array<Name> targetChains_;
+    RigData source_;
+    RigData target_;
     Array<Name> targetPoses_;
     // 앞에서 본 step과 목표 step의 이름이다.
     Array<Name> stepNames_;
-    bool hasSourceChains_ = false;
-    bool hasTargetChains_ = false;
 };
 
 } // namespace
@@ -325,6 +363,15 @@ void retarget_detail::AppendRetargetIssuePlace(const PoseRetargetIssue& issue,
     }
 }
 
+void AppendPoseRetargetIssue(const PoseRetargetIssue& issue, StringBuilderBase& out) noexcept {
+    const StringView problem = issue.kind == CheckIssue::StepProblem
+                                   ? issue.message.View()
+                                   : StringView(DescribePoseRetargetIssue(issue.kind));
+    out.AppendFormat("{} (", problem);
+    retarget_detail::AppendRetargetIssuePlace(issue, out);
+    out.Append(")");
+}
+
 const char* DescribePoseRetargetIssue(PoseRetargetIssue::Kind kind) noexcept {
     switch (kind) {
     case CheckIssue::MissingRig:
@@ -339,6 +386,8 @@ const char* DescribePoseRetargetIssue(PoseRetargetIssue::Kind kind) noexcept {
         return "the retarget pose is not in the list";
     case CheckIssue::MissingBone:
         return "no bone is set";
+    case CheckIssue::RepeatedBone:
+        return "an earlier entry turns the same bone; this one is used";
     case CheckIssue::MissingChain:
         return "no chain is set";
     case CheckIssue::UnknownChain:
@@ -355,6 +404,8 @@ const char* DescribePoseRetargetIssue(PoseRetargetIssue::Kind kind) noexcept {
         return "no curve is set";
     case CheckIssue::RepeatedCurve:
         return "an earlier entry sets the same curve";
+    case CheckIssue::StepProblem:
+        return "the step has a problem";
     case CheckIssue::InvalidSetting:
         return "a value is not finite or a rotation has no length";
     }
@@ -364,8 +415,9 @@ const char* DescribePoseRetargetIssue(PoseRetargetIssue::Kind kind) noexcept {
 
 Result<void> ValidatePoseRetarget(ObjectRegistry& assets, const ObjectAccessContext& access,
                                   ObjectHandle retarget, Array<PoseRetargetIssue>& out) noexcept {
+    bool isRead = false;
     return retarget_detail::ReadRetargetObject<PoseRetarget>(
-        assets, access, retarget, [&](const PoseRetarget& data) noexcept {
+        assets, access, retarget, isRead, [&](const PoseRetarget& data) noexcept {
             return retarget_detail::CheckPoseRetarget(assets, access, data, out);
         });
 }

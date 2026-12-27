@@ -29,6 +29,7 @@
 #include <PoseRetarget/RetargetChainMap.generated.h>
 #include <PoseRetarget/RetargetChainSettings.generated.h>
 #include <PoseRetarget/RetargetPose.generated.h>
+#include <PoseRetarget/RetargetSide.h>
 #include <PoseRetarget/RetargetStepCreateContext.h>
 #include <PoseRetarget/RetargetValidateContext.h>
 #include <PoseRetarget/RootMotionStepDefinition.h>
@@ -49,6 +50,8 @@ PelvisRetargetStepDefinition::CreateStep(RetargetStepCreateContext& context) con
 
 void PelvisRetargetStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+    context.NeedBoneOrPelvis("settings.sourceBone", settings.sourceBone, RetargetSide::Source);
+    context.NeedBoneOrPelvis("settings.targetBone", settings.targetBone, RetargetSide::Target);
 }
 
 Result<UniquePtr<RetargetStep>>
@@ -89,6 +92,11 @@ void PinBoneStepDefinition::Validate(RetargetValidateContext& context) const noe
         context.NeedBone({"settings.pins", index, "from"}, settings.pins[index].from);
         context.NeedBone({"settings.pins", index, "to"}, settings.pins[index].to);
     }
+
+    if (settings.copiesScale && !settings.copiesTranslation && !settings.copiesRotation &&
+        settings.fromSide == RetargetSide::Source) {
+        context.AddProblem("settings.copiesScale", "the source has no scale to copy");
+    }
 }
 
 Result<UniquePtr<RetargetStep>>
@@ -122,6 +130,16 @@ RootMotionStepDefinition::CreateStep(RetargetStepCreateContext& context) const n
 
 void RootMotionStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+    const bool followsPelvis = settings.motion == RootMotionSource::FollowTargetPelvis;
+    if (!followsPelvis || settings.height == RootHeightSource::CopySource) {
+        context.NeedBoneOrRoot("settings.sourceRoot", settings.sourceRoot, RetargetSide::Source);
+    }
+
+    context.NeedBoneOrRoot("settings.targetRoot", settings.targetRoot, RetargetSide::Target);
+    if (followsPelvis) {
+        context.NeedBoneOrPelvis("settings.targetPelvis", settings.targetPelvis,
+                                 RetargetSide::Target);
+    }
 }
 
 Result<UniquePtr<RetargetStep>>

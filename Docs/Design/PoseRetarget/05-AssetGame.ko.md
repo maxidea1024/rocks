@@ -38,10 +38,15 @@ IK step의 `goalSteps[]`에는 `RetargetGoalStepDefinition`을 상속한 것을 
 ```cpp
 Result<UniquePtr<RetargetStep>> CreateStep(RetargetStepCreateContext& context) const noexcept override;
 void Validate(RetargetValidateContext& context) const noexcept override {
-    context.Check("settings", settings);   // 모든 칸의 값과 사슬 이름
+    context.Check("settings", settings);   // 칸의 값과, 목록의 항목에 적은 chain
     context.NeedBone("settings.tailBone", settings.tailBone);
+    if (settings.links < 2) {
+        context.AddProblem("settings.links", "a tail needs two or more links");
+    }
 }
 ```
+
+`Check`는 수, 벡터, 회전의 값과 목록의 항목에 있는 `chain`(대상 rig의 사슬)만 본다. 원본의 사슬, 비우면 rig의 골반이나 루트를 쓰는 본, 리타깃 pose, 에셋 참조는 정의가 따로 본다. 목표 step을 담는 정의(`GoalSteps()`)는 그것을 스스로 만들어야 한다. 엔진에는 IK step뿐이다.
 
 `RetargetStepCreateContext`는 만드는 데 필요한 에셋을 준다: rig의 실행 사본(같은 rig는 한 번만 만든다), 대상 rig, 대상의 리타깃 pose(이름으로), 에셋 Registry.
 
@@ -61,21 +66,25 @@ void Validate(RetargetValidateContext& context) const noexcept override {
 | 까닭 | 칸 |
 |---|---|
 | 비었거나 읽지 못하는 rig | `sourceRig`, `targetRig`, IK step의 `rig`(읽지 못할 때만) |
-| 이름이 없거나 앞과 겹친 pose, 이름이 없는 본의 회전 | `sourcePoses[1].name`, `targetPoses[0].rotations[3].bone` |
+| 이름이 없거나 앞과 겹친 pose, 이름이 없는 본의 회전, 앞에서 이미 돌린 본(뒤의 것을 쓴다) | `sourcePoses[1].name`, `targetPoses[0].rotations[3].bone` |
 | 없는 pose | `sourcePose`, `targetPose`, `AdditivePose`의 `settings.pose` |
 | 짝에 적은 대상 사슬이 비었거나 앞과 겹쳤거나 대상 rig에 없음, 원본 사슬이 원본 rig에 없음 | `chainMap[2].targetChain` |
 | 비었거나 읽지 못하는 step | 번호만 |
 | 이름이 앞의 step이나 목표 step과 겹침 | `name`. 이름이 없는 것은 잘못이 아니지만 프로필이 부르지 못한다 |
 | 설정에 적은 사슬이 비었거나 대상 rig에 없음, 한 목록에서 앞과 겹침 | `settings.chains[1].chain` |
 | 있어야 하는 본을 비움(핀의 두 본, 거르는 본, 복사에서 뺄 본, 발가락) | `settings.pins[0].to` |
+| 비우면 rig의 골반이나 루트를 쓰는 칸인데 rig에도 없음(골반 step의 두 본, 루트 step이 쓰는 본, 본을 중심으로 삼는 `sourceScale`) | `settings.targetBone`, `sourceScale.pivotBone` |
+| 손의 IK 본이나 무기를 옮길 IK 본을 적고 손 본을 비운 무기 step | `settings.leftHandBone` |
+| step이 스스로 찾은 잘못. 설명도 step이 적는다: 목록에 없는 사슬의 발가락, 원본의 크기만 복사하는 핀 | `settings.toes[0].chain`, `settings.copiesScale` |
 | 유한하지 않은 값, 길이가 0인 회전 | 모든 칸 |
 | 커브 짝의 빈 이름, 앞과 겹친 `target` | `curves.maps[1].target` |
 
 - 이름은 rig에 적힌 것과 견준다. 메시에 본이 있는지는 연결할 때 본다(2.1절).
-- 꺼진 step의 칸은 검사하지 않는다. 이름이 겹친 것은 본다.
-- rig가 비었거나 읽지 못하면 그 rig의 사슬 이름은 견주지 않는다. 비운 것만 알린다.
+- 꺼진 step의 칸은 검사하지 않는다. 이름이 겹친 것은 본다. 꺼진 IK step 안의 목표 step도 같다.
+- 원본의 짝이나 목표가 없어서 쉬는 사슬은 연결할 때 알린다(2.1절). 범위를 벗어난 값은 알리지 않고 가까운 끝값으로 맞춘다. 범위는 칸의 설명에 있고 편집기는 그 밖의 값을 받지 않는다.
+- rig가 비었거나 읽지 못하면 그 rig의 사슬과 골반, 루트는 견주지 않는다. 비운 것만 알린다.
 - rig 자신의 잘못은 rig의 검사가 알린다. 실행 사본을 만들 때는 rig마다 한 번 경고로 나온다.
-- `IkRig`의 검사에 사슬을 더한다: 빈 이름, 앞과 겹친 이름, 비운 본, 목록에 없는 목표, 앞의 사슬과 같은 목표. 이름과 두 본이 있고 이름이 겹치지 않은 사슬만 `IkRigTemplate::Chains()`에 담는다. 골반과 루트는 비워도 된다.
+- `IkRig`의 검사에 사슬을 더한다: 빈 이름, 앞과 겹친 이름, 비운 본, 목록에 없는 목표, 앞의 쓸 수 있는 사슬과 같은 목표. 이름과 두 본이 있고 이름이 겹치지 않은 사슬만 `IkRigTemplate::Chains()`에 담는다. 골반과 루트는 비워도 된다.
 
 ### 편집 함수(RTG4b)
 

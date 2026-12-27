@@ -19,6 +19,8 @@ constexpr usize RetargetIdTextBytes = 64;
 // 잘못이 있는 칸의 글자가 넉넉히 들어가는 크기다. 예:
 // steps[12].goalSteps[3].settings.chains[13].globalRotationOffset.
 constexpr usize RetargetPlaceBytes = 128;
+// 잘못의 설명까지 넉넉히 들어가는 크기다.
+constexpr usize RetargetIssueBytes = 256;
 
 // 실행 사본 하나를 만드는 동안의 상태다.
 class RetargetTemplateBuilder final : public RetargetStepCreateContext {
@@ -36,8 +38,9 @@ public:
         }
 
         output_ = made.Value().Get();
+        bool isRead = false;
         auto filled = retarget_detail::ReadRetargetObject<PoseRetarget>(
-            assets_, access_, handle, [&](const PoseRetarget& retarget) noexcept {
+            assets_, access_, handle, isRead, [&](const PoseRetarget& retarget) noexcept {
                 retarget_ = &retarget;
                 return Fill(handle, retarget);
             });
@@ -136,10 +139,10 @@ private:
         }
 
         for (const PoseRetargetIssue& issue : issues) {
-            StringBuilder<RetargetPlaceBytes> place(allocator_);
-            retarget_detail::AppendRetargetIssuePlace(issue, place);
-            Log::Warning(LogPoseRetarget, "Pose Retarget ({Asset}): {Problem} ({Place})",
-                         assetName_, DescribePoseRetargetIssue(issue.kind), place.View());
+            StringBuilder<RetargetIssueBytes> text(allocator_);
+            AppendPoseRetargetIssue(issue, text);
+            Log::Warning(LogPoseRetarget, "Pose Retarget ({Asset}): {Issue}", assetName_,
+                         text.View());
         }
 
         return Result<void>::Success();

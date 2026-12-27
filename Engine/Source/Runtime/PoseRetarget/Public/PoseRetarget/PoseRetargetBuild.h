@@ -15,19 +15,23 @@ class ObjectRegistry;
 
 // 리타깃 에셋의 잘못을 모두 찾아 out 끝에 더한다(Docs/Design/PoseRetarget 5.1절). 본이 메시에
 // 있는지는 보지 않는다(BindRetarget이 본다). 꺼진 step의 칸과 rig 자신의 잘못은 보지 않는다.
-// 오류: retarget이 PoseRetarget이 아니거나 읽지 못함, OutOfMemory.
+// assets의 소유 스레드에서 부른다. 오류: retarget이 PoseRetarget이 아니거나 읽지 못함, OutOfMemory.
 //
 //   Array<PoseRetargetIssue> issues(allocator);
 //   if (auto checked = ValidatePoseRetarget(assets, access, asset, issues); !checked) { ... }
-//   for (const PoseRetargetIssue& issue : issues) { Show(DescribePoseRetargetIssue(issue.kind)); }
+//   for (const PoseRetargetIssue& issue : issues) {
+//       StringBuilder<128> text(allocator);
+//       AppendPoseRetargetIssue(issue, text);
+//       Show(text.View());
+//   }
 ROCKS_POSERETARGET_API Result<void> ValidatePoseRetarget(ObjectRegistry& assets,
                                                          const ObjectAccessContext& access,
                                                          ObjectHandle retarget,
                                                          Array<PoseRetargetIssue>& out) noexcept;
 
 // 에셋의 실행 사본을 만든다. ValidatePoseRetarget이 찾은 잘못과 두 rig의 잘못은 경고 로그로
-// 알리고 쓸 수 없는 것만 뺀다. 설정이 덜 된 step은 남고, 메시에 연결할 때 쉰다. 오류: rig가
-// 비었거나 읽지 못함, ValidatePoseRetarget의 것.
+// 알리고 쓸 수 없는 것만 뺀다. 설정이 덜 된 step은 남고, 메시에 연결할 때 쉰다. assets의 소유
+// 스레드에서 부른다. 오류: rig가 비었거나 읽지 못함, ValidatePoseRetarget의 것.
 //
 //   auto made = BuildRetargetTemplate(assets, access, asset, allocator);   // 에셋마다
 //   if (!made) { return made.Error(); }
