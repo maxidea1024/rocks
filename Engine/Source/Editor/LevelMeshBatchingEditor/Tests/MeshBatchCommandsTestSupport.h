@@ -137,10 +137,10 @@ struct CommandScene {
         return entry == nullptr ? AssetId{} : entry->id;
     }
 
-    // path의 파일 내용이다(없으면 0).
+    // 저장된 path의 내용 지문이다(없으면 0). 색인의 contentHash는 물을 때만 계산하므로 쓰지 않는다.
     ContentHash ContentOf(StringView path) noexcept {
         const AssetIndexEntry* entry = jobs.scene.base.Entry(path);
-        return entry == nullptr ? ContentHash{} : entry->contentHash;
+        return entry == nullptr ? ContentHash{} : entry->fingerprint.digest;
     }
 
     // 열린 레벨에 원본이 Other인 묶음 Actor를 둔다.
@@ -157,6 +157,12 @@ struct CommandScene {
                 return value.sourceLevel.TryAssign(FixedId(OtherLevelId), StringView()).IsOk();
             });
         return sourced && sourced.Value() ? actor : ObjectHandle{};
+    }
+
+    // asset 패키지를 열고 저장하지 않은 편집이 있는 것으로 하거나 되돌린다.
+    bool SetDirty(AssetId asset, bool dirty) noexcept {
+        EditorPackageSet& packages = jobs.Packages();
+        return packages.Open(asset).IsOk() && packages.SetDirty(asset, dirty).IsOk();
     }
 
     bool Select(Span<const ObjectHandle> actors) noexcept {

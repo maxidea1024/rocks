@@ -57,9 +57,11 @@ public:
     // 레벨 메뉴에 항목을 보일 때 그 레벨이다. 하나만 골랐고 Tryout 중이 아닐 때만이다(아니면
     // null).
     AssetId LevelToBatch(Span<const AssetId> selected) const noexcept;
-    // prefab 메뉴에 항목을 보일 때 그 prefab이다. 묶음 하나만 골랐고 Tryout 중이 아닐 때만이다.
+    // prefab 메뉴에 항목을 보일 때 그 prefab이다. 쓸 수 있는 콘텐츠의 묶음 하나만 골랐고 Tryout
+    // 중이 아닐 때만이다.
     AssetId PrefabToRebuild(Span<const AssetId> selected) const noexcept;
-    // level을 쓰는 묶음 prefab이 있는지다. 색인을 훑으므로 메뉴를 채울 때 한 번만 부른다.
+    // level을 쓰는, 고칠 수 있는 묶음 prefab이 있는지다. 색인을 훑으므로 메뉴를 채울 때 한 번만
+    // 부른다.
     bool HasBatchesOf(AssetId level) const noexcept;
     // 편집 레벨에서 고른 것이 모두 묶음 Actor인지다(Tryout 중에는 거짓).
     bool HasSelectedActors() const noexcept;
@@ -84,13 +86,18 @@ private:
     const PanelServices* ServicesFor(StringView work) const noexcept;
     // 고른 묶음 Actor를 out에 담는다. 하나라도 묶음이 아니면 거짓이다.
     bool CollectSelected(const PanelServices& services, Array<ObjectHandle>& out) const noexcept;
+    // level을 쓰는 묶음 가운데 쓸 수 있는 콘텐츠에 있는 것이다.
     Result<void> CollectBatchesOf(const PanelServices& services, AssetId level,
                                   Array<AssetId>& out) const noexcept;
-    // 열린 레벨이고 저장하지 않은 편집이 있는지다.
-    static bool IsDirtyOpenLevel(const PanelServices& services, AssetId level) noexcept;
-    // prefab이나 그 원본에 저장하지 않은 편집이 있는지다.
-    static bool HasUnsavedEdits(const PanelServices& services,
-                                Span<const AssetId> prefabs) noexcept;
+    // 열린 레벨이 직접 쓰는 묶음 가운데 쓸 수 있는 콘텐츠에 있는 것이다.
+    Result<void> CollectOpenLevelPrefabs(const PanelServices& services,
+                                         Array<AssetId>& out) const noexcept;
+    // roots(레벨이나 묶음 prefab)나 그 안에 놓인 레벨과 prefab에 저장하지 않은 편집이 있는지다.
+    // 찾다가 실패하면 참이다(모르면 묻는다).
+    bool HasUnsavedEdits(const PanelServices& services, Span<const AssetId> roots) const noexcept;
+    // 놓인 묶음 Actor들의 원본 레벨을 out에 붙인다.
+    static Result<void> AddSourcesOf(const PanelServices& services, Span<const ObjectHandle> actors,
+                                     Array<AssetId>& out) noexcept;
     // ask면 저장을 물은 뒤, 아니면 바로 next를 부른다.
     static void AfterSaving(const PanelServices& services, bool ask,
                             Delegate<void()>&& next) noexcept;
@@ -98,9 +105,12 @@ private:
     Result<void> SuggestPath(const PanelServices& services, AssetId level, String& folder,
                              String& name) const noexcept;
 
-    void CreateNow(AssetId level) noexcept;
+    // 경로 대화상자의 답이다. 저장을 물은 뒤 만든다.
+    void OnPathChosen(AssetId level, StringView path) noexcept;
+    void CreateNow(AssetId level, StringView path) noexcept;
     void UpdateNow(AssetId level) noexcept;
     void RebuildNow(AssetId prefab) noexcept;
+    void RebuildSelectedActorsNow() noexcept;
     void UpdateOpenLevelNow() noexcept;
     MeshBatchJobs MakeJobs(const PanelServices& services,
                            MeshBatchProgress& progress) const noexcept;
@@ -110,8 +120,6 @@ private:
     ServicesSource services_;
     EditorNotifications& notifications_;
     MeshBatchPrompts& prompts_;
-    // 경로 대화상자에서 고른 경로다. 저장 물음의 답을 기다리는 동안 쥔다.
-    String newPath_;
 };
 
 } // namespace rocks::editor

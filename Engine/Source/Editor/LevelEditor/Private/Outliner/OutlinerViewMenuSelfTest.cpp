@@ -39,9 +39,20 @@ struct OutlinerMenuProbe {
     bool busy = false;
 };
 
-// 메뉴의 묶음 이름 차례가 expected와 같은지다(Outline — 목록을 못 얻으면 거짓).
-bool OutlinerMenuSectionsAre(MenuRegistry& registry, Allocator& allocator,
-                             const StringView* expected, usize count) noexcept {
+bool IsNameIn(Span<const StringView> names, StringView name) noexcept {
+    for (const StringView candidate : names) {
+        if (candidate == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 메뉴에 expected의 묶음이 모두 이 차례로 있는지다(Outline — 목록을 못 얻으면 거짓). 다른 모듈도
+// 묶음을 더하므로(56장 레벨 메시 묶기) expected에 없는 묶음은 건너뛴다.
+bool OutlinerMenuHasSections(MenuRegistry& registry, Allocator& allocator,
+                             Span<const StringView> expected) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     if (!registry.Outline(OutlinerContextMenuName, outline)) {
         return false;
@@ -49,18 +60,36 @@ bool OutlinerMenuSectionsAre(MenuRegistry& registry, Allocator& allocator,
 
     usize found = 0;
     for (const MenuOutlineItem& item : outline) {
-        if (item.kind != MenuOutlineKind::Section) {
+        if (item.kind != MenuOutlineKind::Section || !IsNameIn(expected, item.name)) {
             continue;
         }
 
-        if (found == count || item.name != expected[found]) {
+        if (found == expected.Size() || item.name != expected[found]) {
             return false;
         }
 
         ++found;
     }
 
-    return found == count;
+    return found == expected.Size();
+}
+
+// 시험이 더한 묶음이 하나라도 남았는지다(목록을 못 얻으면 참).
+bool OutlinerMenuHasProbeSections(MenuRegistry& registry, Allocator& allocator) noexcept {
+    Array<MenuOutlineItem> outline(allocator);
+    if (!registry.Outline(OutlinerContextMenuName, outline)) {
+        return true;
+    }
+
+    for (const MenuOutlineItem& item : outline) {
+        if (item.kind == MenuOutlineKind::Section &&
+            (item.name == MenuProbeSection || item.name == MenuProbeBusySection ||
+             item.name == MenuProbeOtherSection)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 메뉴에 이름 붙은 항목이 있는지다(entry가 있으면 항목 종류도 같아야 한다).
@@ -103,8 +132,7 @@ bool OutlinerView::CheckContextMenu() noexcept {
                                         OutlinerActorEditSection,    OutlinerActorOptionsSection,
                                         OutlinerActorPreviewSection, OutlinerPlaceActorsSection,
                                         OutlinerHistorySection,      OutlinerCurrentFolderSection};
-    constexpr usize shellSectionCount = sizeof(shellSections) / sizeof(shellSections[0]);
-    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, shellSectionCount),
+    expect(OutlinerMenuHasSections(registry, allocator_, shellSections),
            "the Outliner context menu has the World, ActorAsset, ActorEdit, ActorOptions, "
            "ActorPreview, PlaceActors and History sections");
     // Rename·Delete는 Generic 명령 항목이고 범위 목록이 있다(26장 STD88·STD89).
@@ -165,8 +193,10 @@ bool OutlinerView::CheckContextMenu() noexcept {
     expect(!OutlinerMenuHasEntry(registry, allocator_, MenuProbeReleasedEntry),
            "an owner released while filling is removed after the fill");
     owner.Value().Reset();
-    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, shellSectionCount),
+    expect(OutlinerMenuHasSections(registry, allocator_, shellSections),
            "releasing the self-test owner leaves the Outliner sections");
+    expect(!OutlinerMenuHasProbeSections(registry, allocator_),
+           "releasing the self-test owners removes their sections");
     return passed;
 }
 

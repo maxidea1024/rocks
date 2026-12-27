@@ -8,10 +8,20 @@
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
-// 등록부의 툴바 채우기 시험이다(Docs/Design/RocksStrata 44.4.1 1): SubMenu 항목은 글이 보이는
+// 등록부의 위젯 채우기 시험이다(Docs/Design/RocksStrata 44.4.1 1): SubMenu 항목은 글이 보이는
 // 콤보이고, settingsCombo를 주면 앞 단추의 선택지 콤보다. SubMenu가 아닌 항목에는 줄 수 없다.
+// 메뉴 줄은 항목의 describe로 지금 상태를 말한다.
 namespace menu_registry_tool_bar_tests_file {
 
 using namespace rocks;
@@ -19,6 +29,29 @@ using editor::MenuEntryKind;
 using editor::MenuFillContext;
 using editor::MenuKind;
 using editor::MenuRegistry;
+
+namespace {
+
+constexpr Vec2 RegistryMenuArea{800.0f, 600.0f};
+
+// element 아래 첫 글 레이블의 글이다(없으면 빈 view).
+StringView FirstLabelText(ui::Element& element) noexcept {
+    if (const auto* label = ui::ElementCast<ui::TextLabel>(&element)) {
+        return label->GetText();
+    }
+
+    for (usize index = 0; index < element.ChildCount(); ++index) {
+        ui::Element* child = element.ChildAt(index);
+        const StringView found = child != nullptr ? FirstLabelText(*child) : StringView();
+        if (!found.IsEmpty()) {
+            return found;
+        }
+    }
+
+    return StringView();
+}
+
+} // namespace
 
 TEST(MenuRegistry_ToolBarSettingsCombo) {
     constexpr StringView bar = "Test.SettingsBar";
@@ -136,6 +169,66 @@ TEST(MenuRegistry_EntriesAreShownByContext) {
     CHECK(count(context) == 1);
     kind.special = true;
     CHECK(count(context) == 2);
+}
+
+// 꺼진 까닭은 툴팁을 열 때마다 묻는다. 소유자를 놓은 뒤에는 정해 둔 글만 보인다.
+TEST(MenuRegistry_RowsSayWhyTheyAreOff) {
+    constexpr StringView menuName = "Test.OffMenu";
+    SystemAllocator allocator;
+    MenuRegistry registry(allocator);
+    auto owner = registry.CreateOwner("Test");
+    REQUIRE(owner);
+    REQUIRE(registry.RegisterMenu(owner.Value(), menuName));
+    bool busy = true;
+    REQUIRE(registry.AddEntry(
+        owner.Value(), menuName, "Main",
+        {.kind = MenuEntryKind::Action,
+         .name = "Build",
+         .label = Text(Invariant("Build")),
+         .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                    .canExecute =
+                        Delegate<bool()>::CreateLambda([&busy]() noexcept { return !busy; }),
+                    .toolTip = Text(Invariant("Builds the level")),
+                    .describe = Delegate<Text()>::CreateLambda([&busy]() noexcept {
+                        return busy ? Text(Invariant("Stop the game first")) : Text();
+                    })}}));
+
+    auto shaper =
+        SharedPtr<shell_notification_test::NotificationTestShaper>::TryMake(allocator, allocator);
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    auto anchor = SharedPtr<ui::MenuAnchor>::TryMake(allocator, allocator);
+    REQUIRE((shaper && overlay && anchor));
+    REQUIRE(overlay.Value()->TryAddSlot(anchor.Value(), 0));
+    ui::ManualClock clock;
+    ui::Application app(allocator);
+    app.SetClock(clock.Function());
+    app.SetRoot(overlay.Value());
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(ui::Geometry::Root(RegistryMenuArea, {}), 1));
+    auto context = ui::MenuContext::ForElement(
+        allocator, *overlay.Value(), SharedPtr<ui::TextShaper>(shaper.Value()), *anchor.Value());
+    REQUIRE(context);
+    ui::MenuBuilder builder(context.Value(), anchor.Value().Get());
+    REQUIRE(registry.Fill(menuName, builder, MenuFillContext()));
+    auto panel = builder.MakePanel();
+    REQUIRE(panel);
+    ui::MenuRow* row = nullptr;
+    for (usize index = 0; row == nullptr && index < panel.Value()->ChildCount(); ++index) {
+        row = ui::ElementCast<ui::MenuRow>(panel.Value()->ChildAt(index));
+    }
+
+    REQUIRE(row != nullptr);
+    CHECK(!row->IsEnabled());
+    const auto tipIs = [&](StringView expected) noexcept {
+        auto tip = row->MakeToolTip();
+        return tip && FirstLabelText(*tip.Value()) == expected;
+    };
+    CHECK(tipIs("Stop the game first"));
+    busy = false;
+    CHECK(tipIs("Builds the level"));
+    busy = true;
+    owner.Value().Reset();
+    CHECK(tipIs("Builds the level"));
 }
 
 } // namespace menu_registry_tool_bar_tests_file

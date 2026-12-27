@@ -28,6 +28,8 @@
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellContentSaving.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
+#include <LevelAssets/LevelMeshBatchActor.generated.h>
+#include <LevelAssets/LevelMeshBatchActor.h>
 #include <LevelMeshBatching/LevelMeshBatch.h>
 #include <Localization/Loc.h>
 #include <UiCore/Element.h>
@@ -61,13 +63,36 @@ ComponentEditTarget EditTargetOf(Allocator& allocator, EditorLevelSession& level
     return target;
 }
 
+// asset이 쓸 수 있는 콘텐츠에 있는지다(색인에 없으면 거짓).
+bool IsWritableAsset(EditorAssetSession& assets, AssetId asset) noexcept {
+    auto entry = assets.Service().Index().FindById(asset);
+    return entry && IsEditableContentMount(assets.Layout(), entry.Value()->mount);
+}
+
+// 엔진 콘텐츠의 묶음은 에디터가 고치지 않는다.
+void KeepWritable(EditorAssetSession& assets, Array<AssetId>& prefabs) noexcept {
+    for (usize index = prefabs.Size(); index-- > 0;) {
+        if (!IsWritableAsset(assets, prefabs[index])) {
+            (void)prefabs.TryRemoveAt(index);
+        }
+    }
+}
+
+// 열려 있고 저장하지 않은 편집이 있는지다. 열린 레벨의 편집은 저장할 때까지 World에만 있다.
+bool IsDirtyAsset(const PanelServices& services, AssetId asset) noexcept {
+    const EditorPackageInfo* open = services.assets->Packages().Find(asset);
+    return (open != nullptr && open->dirty) ||
+           (services.levels->IsOpen() && services.levels->LevelId() == asset &&
+            services.levels->IsDirty());
+}
+
 } // namespace
 
 MeshBatchCommands::MeshBatchCommands(Allocator& allocator, ServicesSource&& services,
                                      EditorNotifications& notifications,
                                      MeshBatchPrompts& prompts) noexcept
     : allocator_(allocator), services_(Move(services)), notifications_(notifications),
-      prompts_(prompts), newPath_(allocator) {
+      prompts_(prompts) {
 }
 
 const PanelServices* MeshBatchCommands::ReadyServices() const noexcept {
@@ -101,12 +126,24 @@ AssetId MeshBatchCommands::PrefabToRebuild(Span<const AssetId> selected) const n
     }
 
     const AssetIndex& index = services->assets->Service().Index();
-    return FindMeshBatchSource(index, selected[0]).IsNull() ? AssetId{} : selected[0];
+    const bool canRebuild = !FindMeshBatchSource(index, selected[0]).IsNull() &&
+                            IsWritableAsset(*services->assets, selected[0]);
+    return canRebuild ? selected[0] : AssetId{};
 }
 
 Result<void> MeshBatchCommands::CollectBatchesOf(const PanelServices& services, AssetId level,
                                                  Array<AssetId>& out) const noexcept {
-    return CollectMeshBatchesOf(allocator_, services.assets->Service().Index(), level, out);
+    auto found = CollectMeshBatchesOf(allocator_, services.assets->Service().Index(), level, out);
+    KeepWritable(*services.assets, out);
+    return found;
+}
+
+Result<void> MeshBatchCommands::CollectOpenLevelPrefabs(const PanelServices& services,
+                                                        Array<AssetId>& out) const noexcept {
+    auto found = CollectUsedMeshBatches(allocator_, services.assets->Service().Index(),
+                                        services.levels->LevelId(), out);
+    KeepWritable(*services.assets, out);
+    return found;
 }
 
 bool MeshBatchCommands::HasBatchesOf(AssetId level) const noexcept {
@@ -154,22 +191,43 @@ MeshBatchOffReason MeshBatchCommands::OpenLevelOffReason() const noexcept {
                                           : MeshBatchOffReason::None;
 }
 
-bool MeshBatchCommands::IsDirtyOpenLevel(const PanelServices& services, AssetId level) noexcept {
-    return !level.IsNull() && services.levels->LevelId() == level && services.levels->IsDirty();
-}
-
 bool MeshBatchCommands::HasUnsavedEdits(const PanelServices& services,
-                                        Span<const AssetId> prefabs) noexcept {
+                                        Span<const AssetId> roots) const noexcept {
     const AssetIndex& index = services.assets->Service().Index();
-    for (const AssetId& prefab : prefabs) {
-        const EditorPackageInfo* open = services.assets->Packages().Find(prefab);
-        if ((open != nullptr && open->dirty) ||
-            IsDirtyOpenLevel(services, FindMeshBatchSource(index, prefab))) {
+    Array<AssetId> inputs(allocator_);
+    for (const AssetId& root : roots) {
+        if (!CollectMeshBatchInputs(allocator_, index, root, inputs)) {
             return true;
+        }
+
+        for (const AssetId& input : inputs) {
+            if (IsDirtyAsset(services, input)) {
+                return true;
+            }
         }
     }
 
     return false;
+}
+
+Result<void> MeshBatchCommands::AddSourcesOf(const PanelServices& services,
+                                             Span<const ObjectHandle> actors,
+                                             Array<AssetId>& out) noexcept {
+    for (const ObjectHandle actor : actors) {
+        AssetId source;
+        (void)services.levels->GetWorld()->With<LevelMeshBatchActor>(
+            actor,
+            [&source](LevelMeshBatchActor& value) noexcept { source = value.sourceLevel.asset; });
+        if (source.IsNull() || out.Contains(source)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(source); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void MeshBatchCommands::AfterSaving(const PanelServices& services, bool ask,
@@ -236,8 +294,14 @@ Result<void> MeshBatchCommands::SuggestPath(const PanelServices& services, Asset
 
 void MeshBatchCommands::CreateFrom(AssetId level, const WeakPtr<ui::Element>& owner) noexcept {
     const PanelServices* services = ServicesFor(CreateWork);
+    if (services == nullptr) {
+        return;
+    }
+
     const SharedPtr<ui::Element> from = owner.Lock();
-    if (services == nullptr || !from) {
+    if (!from) {
+        Log::Warning(LogLevelMeshBatchingEditor,
+                     "Cannot {Work} now: the view that opened the menu is closed", CreateWork);
         return;
     }
 
@@ -252,21 +316,8 @@ void MeshBatchCommands::CreateFrom(AssetId level, const WeakPtr<ui::Element>& ow
              .mode = PathPickerMode::AssetName,
              .defaultFolder = folder.View(),
              .defaultName = name.View()},
-            PathDialogCallback::CreateLambda([self, level](StringView path) noexcept {
-                const PanelServices* ready = self->ServicesFor(CreateWork);
-                if (ready == nullptr) {
-                    return;
-                }
-
-                if (auto kept = self->newPath_.TryAssign(path); !kept) {
-                    self->ReportFailure(CreateWork, kept.Error());
-                    return;
-                }
-
-                AfterSaving(*ready, IsDirtyOpenLevel(*ready, level),
-                            Delegate<void()>::CreateLambda(
-                                [self, level]() noexcept { self->CreateNow(level); }));
-            }));
+            PathDialogCallback::CreateLambda(
+                [self, level](StringView path) noexcept { self->OnPathChosen(level, path); }));
     }
 
     if (!asked) {
@@ -274,7 +325,33 @@ void MeshBatchCommands::CreateFrom(AssetId level, const WeakPtr<ui::Element>& ow
     }
 }
 
-void MeshBatchCommands::CreateNow(AssetId level) noexcept {
+void MeshBatchCommands::OnPathChosen(AssetId level, StringView path) noexcept {
+    const PanelServices* services = ServicesFor(CreateWork);
+    if (services == nullptr) {
+        return;
+    }
+
+    // 저장 물음의 답은 path가 사라진 뒤에 온다.
+    String kept(allocator_);
+    if (auto copied = kept.TryAssign(path); !copied) {
+        ReportFailure(CreateWork, copied.Error());
+        return;
+    }
+
+    MeshBatchCommands* self = this;
+    auto next = Delegate<void()>::TryCreateLambda(
+        allocator_,
+        [self, level, chosen = Move(kept)]() noexcept { self->CreateNow(level, chosen.View()); });
+    if (!next) {
+        ReportFailure(CreateWork, next.Error());
+        return;
+    }
+
+    const AssetId roots[] = {level};
+    AfterSaving(*services, HasUnsavedEdits(*services, roots), Move(next.Value()));
+}
+
+void MeshBatchCommands::CreateNow(AssetId level, StringView path) noexcept {
     const PanelServices* services = ServicesFor(CreateWork);
     if (services == nullptr) {
         return;
@@ -284,7 +361,7 @@ void MeshBatchCommands::CreateNow(AssetId level) noexcept {
     AssetId made;
     {
         MeshBatchProgressWindow progress(1);
-        made = MakeJobs(*services, progress).Create(level, newPath_.View(), summary);
+        made = MakeJobs(*services, progress).Create(level, path, summary);
     }
 
     ShowMeshBatchNotice(notifications_, allocator_, summary);
@@ -313,7 +390,7 @@ void MeshBatchCommands::UpdateBatchesOf(AssetId level) noexcept {
 
     MeshBatchCommands* self = this;
     AfterSaving(
-        *services, IsDirtyOpenLevel(*services, level) || HasUnsavedEdits(*services, batches.View()),
+        *services, HasUnsavedEdits(*services, batches.View()),
         Delegate<void()>::CreateLambda([self, level]() noexcept { self->UpdateNow(level); }));
 }
 
@@ -375,6 +452,25 @@ void MeshBatchCommands::RebuildSelectedActors() noexcept {
         return;
     }
 
+    Array<AssetId> sources(allocator_);
+    if (auto found = AddSourcesOf(*services, actors.View(), sources); !found) {
+        ReportFailure(RebuildActorsWork, found.Error());
+        return;
+    }
+
+    MeshBatchCommands* self = this;
+    AfterSaving(
+        *services, HasUnsavedEdits(*services, sources.View()),
+        Delegate<void()>::CreateLambda([self]() noexcept { self->RebuildSelectedActorsNow(); }));
+}
+
+void MeshBatchCommands::RebuildSelectedActorsNow() noexcept {
+    const PanelServices* services = ServicesFor(RebuildActorsWork);
+    Array<ObjectHandle> actors(allocator_);
+    if (services == nullptr || !CollectSelected(*services, actors)) {
+        return;
+    }
+
     MeshBatchSummary summary(allocator_);
     {
         MeshBatchProgressWindow progress(actors.Size());
@@ -392,16 +488,25 @@ void MeshBatchCommands::UpdateOpenLevel() noexcept {
         return;
     }
 
-    Array<AssetId> prefabs(allocator_);
-    if (auto found = CollectUsedMeshBatches(allocator_, services->assets->Service().Index(),
-                                            services->levels->LevelId(), prefabs);
-        !found) {
+    // 저장을 물을 것은 쓰는 prefab과 놓인 묶음 Actor의 원본이다.
+    Array<AssetId> roots(allocator_);
+    Array<ObjectHandle> actors(allocator_);
+    Result<void> found = CollectOpenLevelPrefabs(*services, roots);
+    if (found) {
+        found = CollectMeshBatchActors(*services->levels->GetWorld(), actors);
+    }
+
+    if (found) {
+        found = AddSourcesOf(*services, actors.View(), roots);
+    }
+
+    if (!found) {
         ReportFailure(UpdateLevelWork, found.Error());
         return;
     }
 
     MeshBatchCommands* self = this;
-    AfterSaving(*services, HasUnsavedEdits(*services, prefabs.View()),
+    AfterSaving(*services, HasUnsavedEdits(*services, roots.View()),
                 Delegate<void()>::CreateLambda([self]() noexcept { self->UpdateOpenLevelNow(); }));
 }
 
@@ -413,8 +518,7 @@ void MeshBatchCommands::UpdateOpenLevelNow() noexcept {
 
     Array<AssetId> prefabs(allocator_);
     Array<ObjectHandle> actors(allocator_);
-    Result<void> found = CollectUsedMeshBatches(allocator_, services->assets->Service().Index(),
-                                                services->levels->LevelId(), prefabs);
+    Result<void> found = CollectOpenLevelPrefabs(*services, prefabs);
     if (found) {
         found = CollectMeshBatchActors(*services->levels->GetWorld(), actors);
     }

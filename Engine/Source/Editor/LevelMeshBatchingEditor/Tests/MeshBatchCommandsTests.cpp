@@ -6,7 +6,12 @@
 
 #include "MeshBatchCommandsTestSupport.h"
 
+#include <LevelAssets/LevelInstanceActor.generated.h>
+#include <LevelAssets/LevelInstanceActor.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelMeshBatching/LevelMeshBatch.h>
+#include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabAsset.h>
 
 using namespace rocks;
 
@@ -19,6 +24,8 @@ using editor_level_session_test::MainLevelId;
 using editor_level_session_test::OtherLevelId;
 using mesh_batch_source_test::AddMeshesToLevel;
 using mesh_batch_source_test::ChairMesh;
+using mesh_batch_source_test::EditSavedLevel;
+using mesh_batch_source_test::SourceContext;
 using mesh_batch_source_test::TableMesh;
 using mesh_batch_test::BatchPath;
 using mesh_batch_test::CommandScene;
@@ -26,6 +33,60 @@ using mesh_batch_test::SaveAnswer;
 using mesh_batch_test::SecondBatchPath;
 
 namespace {
+
+constexpr StringView MainBatchPath = "/Game/Maps/Main_Batch";
+constexpr uint64 EngineLevelId = 5771;
+constexpr StringView EngineLevelPath = "/Engine/Maps/House";
+constexpr uint64 EngineBatchId = 5772;
+constexpr StringView EngineBatchPath = "/Engine/Maps/House_Batch";
+constexpr StringView GameHousePath = "/Game/House_Batch";
+
+// 저장된 Main 레벨에 Other 레벨을 놓는다.
+bool PlaceOtherInMain(CommandScene& scene, AssetEnv& env) noexcept {
+    return EditSavedLevel(
+        scene.jobs.scene, env, MainLevelId, [&](EditorLevelWorld& opened, ObjectHandle level) {
+            World& world = opened.Get();
+            SpawnParams params;
+            params.level = level;
+            auto placed = world.SpawnActor<LevelInstanceActor>(params);
+            if (!placed) {
+                return false;
+            }
+
+            auto chosen =
+                world.With<LevelInstanceActor>(placed.Value(), [](LevelInstanceActor& actor) {
+                    return actor.level.TryAssign(FixedId(OtherLevelId), StringView()).IsOk();
+                });
+            return chosen && chosen.Value();
+        });
+}
+
+// 엔진 콘텐츠에 레벨과 그 레벨을 묶은 prefab을 만든다.
+bool MakeEngineBatch(CommandScene& scene, AssetEnv& env) noexcept {
+    auto& base = scene.jobs.scene.base;
+    auto path = ParseLogicalPath(env.allocator, EngineBatchPath);
+    if (!path || !scene.jobs.scene.MakeLevel(env, EngineLevelPath, EngineLevelId) ||
+        !AddMeshesToLevel(scene.jobs.scene, env, EngineLevelId, {ChairMesh})) {
+        return false;
+    }
+
+    auto scope = base.session.BeginWrite();
+    if (!scope || !base.session.Packages().Create(path.Value(), GeneratedType<PrefabAsset>::Id(),
+                                                  FixedId(EngineBatchId))) {
+        return false;
+    }
+
+    LevelMeshBatchInput input;
+    input.sourceLevel = FixedId(EngineLevelId);
+    input.prefab = FixedId(EngineBatchId);
+    input.types = &env.types;
+    input.names = &env.names;
+    input.context = SourceContext;
+    MeshBatchReport report(env.allocator);
+    return SaveLevelMeshBatch(env.allocator, base.session.Packages(), scope.Value().Lock(), input,
+                              report)
+        .IsOk();
+}
 
 // 만든 prefab의 원본이 Other 레벨인지다.
 bool IsBatchOfOther(CommandScene& scene, StringView path) noexcept {
@@ -115,9 +176,59 @@ TEST(MeshBatchCommands_CreateAsksToSaveTheOpenLevel) {
     CHECK(scene.jobs.scene.levels->IsDirty());
 
     // 다른 레벨을 묶을 때는 묻지 않는다.
-    scene.Create("/Game/Maps/Main_Batch", MainLevelId);
+    scene.Create(MainBatchPath, MainLevelId);
     CHECK(scene.saving.asked == 2);
     CHECK(scene.jobs.scene.levels->IsOpen());
+    // Main에는 묶을 메시가 없어 아무것도 남지 않는다.
+    CHECK(!scene.jobs.HasAsset(MainBatchPath));
+}
+
+// 묶을 레벨 안에 놓인 레벨을 고친 채여도 저장을 묻는다.
+TEST(MeshBatchCommands_NestedEditsAskToSave) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene(env);
+    REQUIRE(scene.ready);
+    auto levelHooks = RegisterLevelAssetHooks(scene.jobs.scene.base.hooks);
+    REQUIRE((levelHooks && PlaceOtherInMain(scene, env)));
+    REQUIRE(scene.jobs.Packages().CloseTemporary(scene.jobs.before.View()));
+    REQUIRE(scene.jobs.scene.levels->Open(FixedId(OtherLevelId)));
+    scene.Create(MainBatchPath, MainLevelId);
+    const AssetId prefab = scene.IdOf(MainBatchPath);
+    REQUIRE((!prefab.IsNull() && scene.saving.asked == 0));
+
+    REQUIRE(!scene.jobs.scene.Spawn().IsNull());
+    scene.saving.answer = SaveAnswer::Cancel;
+    scene.Create(SecondBatchPath, MainLevelId);
+    CHECK((scene.saving.asked == 1 && !scene.jobs.HasAsset(SecondBatchPath)));
+    scene.commands.RebuildPrefab(prefab);
+    CHECK(scene.saving.asked == 2);
+    scene.commands.UpdateBatchesOf(FixedId(MainLevelId));
+    CHECK(scene.saving.asked == 3);
+}
+
+// 엔진 콘텐츠의 묶음은 고치지 않는다. 엔진 레벨은 게임 콘텐츠에 묶는다.
+TEST(MeshBatchCommands_LeavesEngineBatchesAlone) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene(env);
+    REQUIRE((scene.ready && MakeEngineBatch(scene, env)));
+    const AssetId prefab[] = {FixedId(EngineBatchId)};
+    CHECK(FindMeshBatchSource(scene.jobs.Session().Service().Index(), prefab[0]) ==
+          FixedId(EngineLevelId));
+    CHECK(scene.commands.PrefabToRebuild(prefab).IsNull());
+    CHECK(!scene.commands.HasBatchesOf(FixedId(EngineLevelId)));
+
+    scene.Create(GameHousePath, EngineLevelId);
+    CHECK((scene.prompts.folder.View() == "/Game" && scene.prompts.name.View() == "House_Batch"));
+    REQUIRE(scene.jobs.HasAsset(GameHousePath));
+    CHECK(scene.commands.HasBatchesOf(FixedId(EngineLevelId)));
+    const ContentHash engine = scene.ContentOf(EngineBatchPath);
+    const ContentHash game = scene.ContentOf(GameHousePath);
+    REQUIRE(AddMeshesToLevel(scene.jobs.scene, env, EngineLevelId, {TableMesh}));
+    REQUIRE(scene.jobs.Packages().CloseTemporary(scene.jobs.before.View()));
+    scene.commands.UpdateBatchesOf(FixedId(EngineLevelId));
+    CHECK((scene.ContentOf(EngineBatchPath) == engine && scene.ContentOf(GameHousePath) != game));
 }
 
 // 물음이 열린 동안 Tryout이 시작되면 만들지 않는다.
@@ -170,13 +281,12 @@ TEST(MeshBatchCommands_RebuildAsksToSaveFirst) {
     scene.commands.RebuildPrefab(prefab);
     CHECK((scene.saving.asked == 1 && !scene.jobs.scene.levels->IsDirty()));
 
-    editor::EditorAssetSession& session = scene.jobs.Session();
-    REQUIRE((session.Packages().Open(prefab) && session.Packages().SetDirty(prefab, true)));
+    REQUIRE(scene.SetDirty(prefab, true));
     scene.saving.answer = SaveAnswer::Cancel;
     scene.commands.RebuildPrefab(prefab);
     scene.commands.UpdateBatchesOf(FixedId(OtherLevelId));
     CHECK(scene.saving.asked == 3);
-    REQUIRE(session.Packages().SetDirty(prefab, false));
+    REQUIRE(scene.SetDirty(prefab, false));
 }
 
 TEST(MeshBatchCommands_RebuildsTheSelectedActors) {
@@ -210,6 +320,28 @@ TEST(MeshBatchCommands_RebuildsTheSelectedActors) {
     CHECK(!scene.commands.HasSelectedActors());
     scene.commands.RebuildSelectedActors();
     CHECK(document.History().UndoCount() == selected + 2);
+}
+
+// 놓인 묶음 Actor의 원본을 고친 채면 저장을 먼저 묻는다.
+TEST(MeshBatchCommands_ActorsAskToSaveTheirSources) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene(env);
+    REQUIRE((scene.ready && scene.jobs.OpenMain()));
+    const ObjectHandle picked[] = {scene.PlaceBatchActor()};
+    REQUIRE((!picked[0].IsNull() && scene.Select(picked)));
+    REQUIRE(scene.SetDirty(FixedId(OtherLevelId), true));
+    const editor::WorldDocument& document = *scene.jobs.scene.levels->Document();
+    const usize records = document.History().UndoCount();
+    scene.saving.answer = SaveAnswer::Cancel;
+    scene.commands.RebuildSelectedActors();
+    scene.commands.UpdateOpenLevel();
+    CHECK((scene.saving.asked == 2 && document.History().UndoCount() == records));
+
+    // 열린 레벨만 고친 채면 묻지 않는다.
+    REQUIRE(scene.SetDirty(FixedId(OtherLevelId), false));
+    scene.commands.RebuildSelectedActors();
+    CHECK((scene.saving.asked == 2 && document.History().UndoCount() == records + 1));
 }
 
 TEST(MeshBatchCommands_UpdatesTheOpenLevel) {

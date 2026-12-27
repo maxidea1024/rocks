@@ -16,6 +16,8 @@
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <Localization/TextContext.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -41,6 +43,7 @@ using ui::NotificationCompletionState;
 namespace {
 
 constexpr float MenuGlyphAdvance = 7.0f;
+constexpr Vec2 MenuArea{800.0f, 600.0f};
 
 // byte마다 폭이 같은 시험 셰이퍼다.
 class MenuTestShaper final : public ui::TextShaper {
@@ -78,17 +81,39 @@ struct ExpectedRow {
     bool enabled = true;
 };
 
-// 메뉴 하나를 채워 줄을 본다.
+// 메뉴 하나를 채워 줄을 본다. 메뉴 문맥은 화면에 붙은 요소에서만 만들 수 있어 Application을 둔다.
 struct MenuProbe {
     explicit MenuProbe(CommandScene& scene) noexcept
-        : allocator(scene.jobs.env.allocator), scene(scene) {
+        : allocator(scene.jobs.env.allocator), scene(scene), app(allocator) {
         auto made = SharedPtr<MenuTestShaper>::TryMake(allocator, allocator);
         auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
-        if (made && overlay) {
-            shaper = made.Value();
-            root = overlay.Value();
-            ready = true;
+        if (!made || !overlay || !scene.ready) {
+            return;
         }
+
+        shaper = made.Value();
+        root = overlay.Value();
+        if (!root->TryAddSlot(scene.owner, 0)) {
+            return;
+        }
+
+        app.SetClock(clock.Function());
+        app.SetRoot(root);
+        app.BeginFrame();
+        ready = app.UpdatePaintCache(ui::Geometry::Root(MenuArea, {}), 1).IsOk();
+    }
+
+    // fill이 문맥이 없다고 거절하는지다.
+    template <class Fill>
+    bool NeedsContext(Fill&& fill) noexcept {
+        auto context = ui::MenuContext::ForElement(allocator, *root, shaper, *scene.owner);
+        if (!context) {
+            return false;
+        }
+
+        ui::MenuBuilder menu(context.Value(), scene.owner.Get());
+        const Result<void> filled = fill(menu, editor::MenuFillContext());
+        return !filled && filled.Error() == ErrorCode::NotFound;
     }
 
     // fill이 채운 줄이 rows와 같은지다.
@@ -127,6 +152,8 @@ struct MenuProbe {
 
     Allocator& allocator;
     CommandScene& scene;
+    ui::ManualClock clock;
+    ui::Application app;
     SharedPtr<ui::TextShaper> shaper;
     SharedPtr<ui::Overlay> root;
     bool ready = false;
@@ -177,16 +204,14 @@ TEST(MeshBatchMenus_AssetRows) {
     CHECK((probe.Shows(prefab, {}) && probe.Shows(level, {})));
 
     // 에셋 문맥이 없으면 오류다.
-    CHECK(!probe.Shows(
-        [&](ui::MenuBuilder& menu) noexcept {
-            return editor::FillLevelMeshBatchMenu(scene.commands, menu, {}).IsOk();
-        },
-        {}));
-    CHECK(!probe.Shows(
-        [&](ui::MenuBuilder& menu) noexcept {
-            return editor::FillPrefabMeshBatchMenu(scene.commands, menu, {}).IsOk();
-        },
-        {}));
+    CHECK(probe.NeedsContext(
+        [&](ui::MenuBuilder& menu, const editor::MenuFillContext& empty) noexcept {
+            return editor::FillLevelMeshBatchMenu(scene.commands, menu, empty);
+        }));
+    CHECK(probe.NeedsContext(
+        [&](ui::MenuBuilder& menu, const editor::MenuFillContext& empty) noexcept {
+            return editor::FillPrefabMeshBatchMenu(scene.commands, menu, empty);
+        }));
 }
 
 TEST(MeshBatchMenus_ActorRows) {

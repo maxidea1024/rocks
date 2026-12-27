@@ -40,6 +40,10 @@ struct MenuEntryRecord {
         return action.isChecked.IsBound() && action.isChecked.Execute();
     }
 
+    Text Describe() noexcept {
+        return action.describe.IsBound() ? action.describe.Execute() : Text();
+    }
+
     bool IsShown(const MenuFillContext& context) noexcept {
         return !isShown.IsBound() || isShown.Execute(context);
     }

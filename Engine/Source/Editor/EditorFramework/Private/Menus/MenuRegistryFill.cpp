@@ -48,6 +48,10 @@ ui::MenuAction ForwardAction(const SharedPtr<detail::MenuEntryRecord>& entry) no
     action.check = entry->action.check;
     action.icon = entry->action.icon;
     action.toolTip = entry->action.toolTip.Clone();
+    if (entry->action.describe.IsBound()) {
+        action.describe = Delegate<Text()>::CreateWeak(entry, &detail::MenuEntryRecord::Describe);
+    }
+
     action.overlayIcon = entry->action.overlayIcon;
     action.overlayColor = entry->action.overlayColor;
     action.keepsMenuOpen = entry->action.keepsMenuOpen;
