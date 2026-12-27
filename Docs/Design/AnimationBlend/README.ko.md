@@ -31,7 +31,7 @@ UE 근거는 5.8.4 소스다. 경로는 `Engine/Source/Runtime/Engine/` 아래�
 - [7. UE와 다른 점](07-UeDifferences.ko.md)
 - [8. 단계와 시험](08-StagesTests.ko.md)
 - [9. 결정](09-Decisions.ko.md)
-- [10. 편집기 세부](10-EditorDetail.ko.md)
+- [10. 편집기 세부](10-EditorDetail/README.ko.md)
 
 ## 개정 기록
 
