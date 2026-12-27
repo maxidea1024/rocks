@@ -48,7 +48,8 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - **GameState의 PlayerState 목록은 보내지 않는다.** 받은 PlayerState가 스스로 들어간다. GameState가 나중에 오면 `OnFrameworkPostAwake`가 이미 있는 것을 모은다. 순서는 이쪽의 Spawn 순서라 서버와 다를 수 있다. 순서가 필요하면 `playerId`로 정렬한다.
 - **계정 ID는 본인에게만 보낸다.** UE의 `UniqueId`는 모두에게 간다. 계정 ID는 밖의 서비스에서 사람을 찾는 열쇠라, 필요한 게임이 스스로 필드를 두어 보내게 한다.
 - **간직하는 PlayerState**(엔진 런타임 44.12절)는 복제를 끄지 않는다. `inactive`를 받은 쪽이 GameState 목록에서 빼고, 거짓이 되면 다시 넣는다. 끄고 켜면 받는 쪽 객체가 없어졌다 새로 생겨 게임이 쥔 handle이 끊긴다. 많아도 16개다.
-- 지금 이 필드들은 `ROCKS_NATIVE` handle이다. 복제하려면 리플렉션 필드여야 하므로 `ROCKS_PROPERTY(Transient, ReadOnly, Replicated, …)`로 바꾸고 참조는 `WeakObjectRef`로 둔다. 저장과 prefab에는 들어가지 않는다. 재생성 때 옮기는 일(41장)이 리플렉션과 `RemapRegenerationHandles` 두 곳에서 겹치지 않게 뒤의 것에서 뺀다. `possessCount`는 재생성 때 옮기고, `playerSerial`은 옮기지 않고 새 번호를 적는다.
+- 지금 이 필드들은 `ROCKS_NATIVE` handle이다. 복제하려면 리플렉션 필드여야 하므로 `ROCKS_PROPERTY(Transient, ReadOnly, Replicated, …)`로 바꾸고 참조는 `WeakObjectRef`로 둔다. 저장과 prefab에는 들어가지 않는다. 재생성은 `Transient` 필드를 옮기지 않으므로 41장의 값 옮기기는 그대로 둔다. 다른 객체의 참조는 엔진의 참조 교체가 먼저 옮겼을 수 있어, `RemapRegenerationHandles`는 아직 옛것일 때만 바꾸고 바뀌었다고 알린다. `possessCount`는 옮기지 않는다. 새 PlayerController는 받는 쪽에서도 새 객체다. `playerSerial`은 새 번호를 적는다.
+- **상한.** 이름은 64 byte, 계정 ID는 128 byte다. `Player::SetJoinInfo`와 `PlayerState::SetPlayerName`이 넘는 것을 거절한다. 로그인 도중에 실패하지 않게 앞에서 본다.
 
 ## 6.64 받는 쪽에서 하지 않는 일
 
@@ -75,7 +76,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - `linkedPawn`: 연결과 Tick 간선을 이어 둔 Pawn.
 - `announced`: 게임에 조종한다고 알린 Pawn과 그때의 `possessCount`.
 
-**고른 PlayerController.** 서버가 PlayerController를 재생성하면 옛것의 파괴와 새것의 생성이 다른 레코드라 둘이 함께 있는 때가 있다. 살아 있는 것 중 `playerSerial`이 가장 큰 것 하나만 고른다. 0은 고르지 않는다. 도착 순서나 "먼저 이은 것"으로 정하지 않으므로 둘 사이를 오가지 않고, 옛것이 에셋을 기다리다 늦게 생겨도 새것이 남는다.
+**고른 PlayerController.** 서버가 PlayerController를 재생성하면 옛것의 파괴와 새것의 생성이 다른 레코드라 둘이 함께 있는 때가 있다. 살아 있는 것 중 `playerSerial`이 가장 큰 것 하나만 고른다. 0은 고르지 않는다. 한번 고른 번호보다 작은 것으로 돌아가지도 않는다. 새것이 먼저 없어지고 옛것의 파괴가 늦게 올 때 옛것을 잠깐 다시 잇지 않게 한다. 도착 순서나 "먼저 이은 것"으로 정하지 않으므로 둘 사이를 오가지 않고, 옛것이 에셋을 기다리다 늦게 생겨도 새것이 남는다.
 
 - 고르지 않은 PlayerController는 아무것도 잇지 않고 알리지 않는다. 늦게 온 `pawn` 알림도 무시한다.
 - 고른 것이 바뀌면 옛것의 연결과 알림을 먼저 끝까지 푼 뒤(아래의 놓기) 새것을 잇는다. 그래서 새것이 입력 컴포넌트를 다시 만들고, 그 Pawn에는 조종이 바뀐 것과 같은 hook이 온다. 옛 PlayerController의 입력 스택에 묶인 컴포넌트를 물려받지 않는다.
@@ -91,8 +92,8 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 
 순서는 서버의 `Possess`와 같다. 권한 쪽 hook(`OnPossess`·`OnPossessed`·`OnUnPossess`·`OnUnpossessed`)과 소유를 적는 일만 뺀다. 두 벌이 갈리지 않게 서버의 함수에서 공통 부분을 떼어 함께 쓴다.
 
-1. **놓기**(알린 Pawn A가 있을 때). A가 살아 있고 그 Controller가 비었거나 자신이면 입력 컴포넌트를 없애고, A의 `OnControllerChanged(자신, null)`을 부르고, 쌓인 이동 입력을 버린다. view target을 자신으로 되돌린다. 자신의 `OnNewPawn(null)`과 `OnPossessedPawnChanged(A, null)`을 부른다. A가 이미 없으면 A에 하는 일만 빠진다.
-2. **잡기**(새 Pawn B가 있을 때). B의 `OnControllerChanged(null, 자신)` → `controlRotation`을 B의 회전으로 → B의 `Restart()`(움직임과 쌓인 입력을 버리고 `OnRestart`를 부른다) → `ControllerState`를 `Playing`으로, 이동·시점 입력 막기의 수를 0으로 → view target을 B로 → 입력 컴포넌트를 만들고 `OnSetupPlayerInput` → 자신의 `OnNewPawn(B)`와 `OnPossessedPawnChanged(A, B)`.
+1. **놓기**(알린 Pawn A가 있을 때). A가 살아 있고 그 Controller가 비었거나 자신이면 입력 컴포넌트를 없애고, A의 `OnControllerChanged(자신, null)`을 부르고, 쌓인 이동 입력을 버린다. view target을 자신으로 되돌린다. 자신의 `OnNewPawn(null)`과 `OnPossessedPawnChanged(A, null)`을 부른다. A가 끝나는 중이거나 없으면 `ControllerState`를 `Inactive`로 한다(서버의 `PawnPendingDestroy`와 같다). 이미 없으면 A에 하는 일만 빠진다.
+2. **잡기**(새 Pawn B가 있을 때). B의 `OnControllerChanged(null, 자신)` → `controlRotation`을 B의 회전으로 → B의 `Restart()`(움직임과 쌓인 입력을 버리고 `OnRestart`를 부른다) → `ControllerState`를 `Playing`으로, 이동·시점 입력 막기의 수를 0으로 → view target을 B로 → 입력 컴포넌트를 만들고 `OnSetupPlayerInput` → 자신의 `OnNewPawn(B)`와 `OnPossessedPawnChanged(A, B)`. A와 B가 같으면(다시 조종) 마지막 둘은 부르지 않는다. 서버의 `Possess`도 그렇다.
 
 - view target을 정하고 되돌리는 것은 모두 `autoManageActiveCameraTarget`이 참일 때만이다.
 - **BeginPlay를 기다리지 않는다.** 서버의 `RestartPlayer`도 Pawn을 만든 직후 조종하므로 `OnRestart`가 Pawn의 `OnStart`보다 먼저다. 클라이언트에서만 뒤로 미루면 `OnRestart`에서 정한 값을 `OnStart`가 읽는 게임이 클라이언트에서만 틀린다. `OnReplicated`는 한 묶음의 새 객체를 모두 끝낸 뒤에 오므로(6c장) `OnAwake`가 끝나지 않은 Pawn에 부르는 일은 없다. 처음 접속에서는 `PlayerStart`를 기다리므로 `OnStart`가 먼저일 수 있다. `OnRestart` 주석에 "접속 중에 잡은 첫 Pawn은 `OnStart` 뒤에 올 수 있다"를 적는다.
