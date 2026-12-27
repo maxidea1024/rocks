@@ -2,10 +2,12 @@
 
 #include <AssetRuntime/AssetBoundsExtension.h>
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -43,6 +45,7 @@ constexpr Vec3d BodySize{60.0, 40.0, 180.0};
 constexpr double YawDegrees = 30.0;
 constexpr double BoundsTolerance = 1.0e-6;
 constexpr usize MaxFailedAllocations = 65536;
+constexpr int32 OwnerCellSize = 1000;
 
 // 확장을 부른 수다. 시험마다 처음에 비운다.
 usize meshBoundsReads = 0;
@@ -628,6 +631,62 @@ TEST(LevelStreaming_TryoutReadsMeshBounds) {
     }
 
     CHECK(finished && hasCrateRow());
+}
+
+// 굽기가 셀마다 atlas를 나눌 때 쓰는 셀 번호다. 메시를 아직 읽지 않은 World의 행도 저장된 행,
+// 메시를 읽은 World의 행과 같은 셀이다. 상자를 셀 경계 앞에 놓아서, 크기를 모르고 점으로 보면 다른
+// 셀이 된다.
+TEST(LevelStreaming_OwnersReadMeshBounds) {
+    BoundsScene scene("streaming-mesh-owners");
+    REQUIRE(scene.ready);
+    LevelAuthor author(scene.batch.scene, LevelId, LevelPath, AuthorSalt);
+    REQUIRE(author.ready);
+    REQUIRE(author.Edit<WorldSettings>(author.GetWorld().LevelWorldSettings(author.side.level),
+                                       [](WorldSettings& settings) noexcept {
+                                           settings.streaming.enabled = true;
+                                           settings.streaming.mainGrid.cellSize = OwnerCellSize;
+                                       }));
+    Transform at;
+    at.translation = Vec3d(100.0, 100.0, 0.0);
+    const ObjectHandle inside = author.Mesh(CrateMesh, at);
+    // 가운데가 x = 1050이라 둘째 셀이다. 점으로 보면 첫째 셀이다.
+    at.translation = Vec3d(950.0, 100.0, 0.0);
+    const ObjectHandle crossing = author.Mesh(CrateMesh, at);
+
+    PlacementScene& owner = scene.batch.scene;
+    const auto list = [&](LevelStreamingRowSource source, LevelStreamingOwners& out) noexcept {
+        return ListLevelStreamingOwners(owner.env.allocator, author.GetWorld(), author.side.level,
+                                        *owner.set, source, out);
+    };
+    const auto cellOf = [&](const LevelStreamingOwners& owners, ObjectHandle component) noexcept {
+        const uint32* cell = owners.actors.Find(BoundsScene::EntityOf(author, component));
+        CHECK(cell != nullptr);
+        return cell != nullptr ? *cell : NumericLimits<uint32>::Max();
+    };
+
+    LevelStreamingOwners unloaded(owner.env.allocator);
+    REQUIRE(list(LevelStreamingRowSource::World, unloaded));
+    CHECK(meshBoundsReads == 1);
+    CHECK(scene.Packages().Find(FixedId(CrateMesh)) == nullptr);
+    CHECK(unloaded.actors.Count() == 2);
+    CHECK(cellOf(unloaded, inside) != cellOf(unloaded, crossing));
+
+    // 저장이 한 번 더 읽고, 저장된 행을 쓸 때는 읽지 않는다.
+    REQUIRE(author.Save());
+    CHECK(meshBoundsReads == 2);
+    LevelStreamingOwners saved(owner.env.allocator);
+    REQUIRE(list(LevelStreamingRowSource::SavedLevel, saved));
+    CHECK(meshBoundsReads == 2);
+
+    REQUIRE(LoadMesh(author, inside, CrateMesh, CrateSize));
+    REQUIRE(LoadMesh(author, crossing, CrateMesh, CrateSize));
+    LevelStreamingOwners loaded(owner.env.allocator);
+    REQUIRE(list(LevelStreamingRowSource::World, loaded));
+    CHECK(meshBoundsReads == 2);
+    for (const ObjectHandle component : {inside, crossing}) {
+        CHECK(cellOf(saved, component) == cellOf(unloaded, component));
+        CHECK(cellOf(loaded, component) == cellOf(unloaded, component));
+    }
 }
 
 // 자동 저장·Tryout이 쓰는 사본 저장도 크기를 읽고, 읽으려고 연 패키지를 닫는다.

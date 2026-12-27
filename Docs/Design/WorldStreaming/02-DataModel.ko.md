@@ -156,6 +156,7 @@ bounds 규칙:
 - 읽지 못한 에셋(색인에 없음, 손상, 확장 없는 타입, 원본 없는 메시)의 Component는 규칙 1처럼 빠진다. 저장마다 Warning 한 줄로 모아 알린다(에셋 수와 첫 에셋). 저장은 막지 않는다. 메시를 고르지 않은 Component는 알리지 않는다. 할당 실패는 저장 오류다.
 - 다른 Transform으로 편입한 레벨의 shear 갈래(규칙 4)는 월드 상자를 옮긴다. 그 월드 상자는 `TryWorldBoundsFromAssets`로 구한다. 이때 지역 bounds가 있는 Component는 월드 행렬 그대로 옮겨 회전과 크기를 잃지 않고, 없는 Component(인스턴스, leader를 따르는 skinned)는 `Bounds`처럼 위치만 쓴다.
 - Tryout은 스트리밍을 켜지 않은 레벨의 메시를 읽지 않는다(행을 만들지 않는다).
+- 라이트맵 굽기가 쓰는 셀 번호(`ListLevelStreamingOwners`)도 `World` 행을 쓰면 같은 길이다. `SavedLevel`은 저장된 행을 그대로 쓰므로 메시를 읽지 않는다(Ignis 14.17.3절).
 
 ## 2.6 스트리밍 소스
 
