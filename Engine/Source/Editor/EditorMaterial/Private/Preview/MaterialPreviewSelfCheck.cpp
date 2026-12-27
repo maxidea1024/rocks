@@ -121,9 +121,17 @@ bool MaterialPreview::IsScreenUpdating() const noexcept {
            (applying_ != nullptr && applying_->IsUpdating());
 }
 
-bool MaterialPreview::HasFailedToShow() const noexcept {
-    return problem_ != MaterialPreviewProblem::None && !IsScreenUpdating() &&
-           !scenes_->IsContentLoading();
+bool MaterialPreview::HasFailedToShow() noexcept {
+    const auto hasFailed = [this]() noexcept {
+        return problem_ != MaterialPreviewProblem::None && !IsScreenUpdating() &&
+               !scenes_->IsContentLoading();
+    };
+    if (!hasFailed()) {
+        return false;
+    }
+
+    UpdateProblem();
+    return hasFailed();
 }
 
 bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexcept {
