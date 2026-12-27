@@ -13,6 +13,7 @@
 
 namespace rocks {
 
+class RetargetChainEdit;
 class RetargetStepCreateContext;
 class RetargetValidateContext;
 
@@ -61,9 +62,21 @@ public:
     // 잘못 적은 칸을 context에 알린다. 켜진 step만 부른다. 목표 step은 부르는 쪽이 따로 검사한다.
     virtual void Validate(RetargetValidateContext& context) const noexcept = 0;
 
-    // 안에 든 목표 step(RetargetGoalStepDefinition)이다. 검사가 이름과 칸을 본다. 실행용 목표
-    // step은 CreateStep이 스스로 만든다.
+    // 사슬을 적는 칸을 모두 edit에 준다. 편집기가 목록을 채우고 사슬의 이름을 바꿀 때 부른다
+    // (RetargetChainEdit, PoseRetargetEdit.h). 사슬을 적지 않는 step은 만들지 않는다.
+    virtual Result<void> EditChains(RetargetChainEdit& edit) noexcept {
+        (void)edit;
+        return Result<void>::Success();
+    }
+
+    // 안에 든 목표 step(RetargetGoalStepDefinition)이다. 검사가 이름과 칸을 보고, 편집 함수가
+    // 사슬을 고친다. 실행용 목표 step은 CreateStep이 스스로 만든다.
     virtual Span<const ObjectHandle> GoalSteps() const noexcept {
+        return {};
+    }
+
+    // 목표를 읽을 IkRig다. 비우면 리타깃의 대상 rig다. 목록에 넣을 사슬을 고를 때 쓴다.
+    virtual ObjectHandle GoalRig() const noexcept {
         return {};
     }
 };

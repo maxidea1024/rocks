@@ -24,9 +24,14 @@ public:
     Result<UniquePtr<RetargetStep>>
     CreateStep(RetargetStepCreateContext& context) const noexcept override;
     void Validate(RetargetValidateContext& context) const noexcept override;
+    Result<void> EditChains(RetargetChainEdit& edit) noexcept override;
 
     Span<const ObjectHandle> GoalSteps() const noexcept override {
         return goalSteps.View();
+    }
+
+    ObjectHandle GoalRig() const noexcept override {
+        return rig.Handle();
     }
 
     // 목표와 솔버를 읽을 rig다. 비우면 리타깃의 대상 rig다. 사슬은 언제나 대상 rig의 것이다.

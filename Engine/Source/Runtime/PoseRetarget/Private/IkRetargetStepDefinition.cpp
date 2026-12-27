@@ -5,6 +5,7 @@
 #include <PoseRetarget/IkRetargetSettings.generated.h>
 #include <PoseRetarget/IkRetargetStepDefinition.h>
 #include <PoseRetarget/PoseRetargetIssue.h>
+#include <PoseRetarget/RetargetChainEdit.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
 #include <PoseRetarget/RetargetIkChainSettings.generated.h>
 #include <PoseRetarget/RetargetStepCreateContext.h>
@@ -43,6 +44,10 @@ void IkRetargetStepDefinition::Validate(RetargetValidateContext& context) const 
     if (!rig.Handle().IsNull()) {
         context.NeedRig("rig", rig.Handle());
     }
+}
+
+Result<void> IkRetargetStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    return edit.Rows(settings.chains, RetargetChainRows::WithGoal);
 }
 
 } // namespace rocks

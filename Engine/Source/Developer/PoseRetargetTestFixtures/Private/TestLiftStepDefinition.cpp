@@ -1,6 +1,7 @@
 #include <Core/Move.h>
 #include <IkRig/IkPose.h>
 #include <PoseRetarget/RetargetBindContext.h>
+#include <PoseRetarget/RetargetChainEdit.h>
 #include <PoseRetarget/RetargetFrame.h>
 #include <PoseRetarget/RetargetSide.h>
 #include <PoseRetarget/RetargetStepCreateContext.h>
@@ -82,6 +83,11 @@ void TestLiftStepDefinition::Validate(RetargetValidateContext& context) const no
     if (!settings.note.IsEmpty()) {
         context.AddProblem("settings.note", settings.note.View());
     }
+}
+
+Result<void> TestLiftStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    edit.Chain(settings.sourceChain, RetargetSide::Source);
+    return Result<void>::Success();
 }
 
 } // namespace rocks::pose_retarget_fixture

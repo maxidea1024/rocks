@@ -1,0 +1,68 @@
+#pragma once
+
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/ObjectHandle.h>
+#include <PoseRetarget/RetargetChainMapRows.h>
+#include <PoseRetarget/RetargetChainMatch.h>
+#include <PoseRetarget/RetargetSide.h>
+
+// 리타깃 에셋을 고치는 함수다(Docs/Design/PoseRetarget 5.1절 — UE UIKRetargeterController).
+// 편집기와 commandlet이 쓴다. 에셋은 rig가 바뀌어도 스스로 고쳐지지 않으므로 rig를 바꾼 쪽이
+// 부른다. retarget은 PoseRetarget 객체다. 바꾼 것을 되돌리는 일과 에셋을 저장할 것으로 표시하는
+// 일은 부르는 쪽이 한다. assets의 소유 스레드에서 부른다. 모든 함수의 오류: retarget을 읽지 못함,
+// OutOfMemory.
+//
+//   // 두 rig를 고른 뒤
+//   (void)MapRetargetChains(assets, access, asset, RetargetChainMatch::SimilarName,
+//                           RetargetChainMapRows::Unmapped);
+//   (void)AddDefaultRetargetSteps(assets, access, asset);
+namespace rocks {
+
+class ObjectRegistry;
+
+// 사슬의 짝을 정한다. 먼저 줄을 대상 rig에 맞춘다: 대상 사슬마다 한 줄이 rig의 차례로 있고, 없는
+// 원본 사슬을 적은 줄은 빈다. 줄만 맞추려면 None과 Unmapped를 준다. 오류: NotReady(rig를 하나라도
+// 고르지 않았음), rig를 읽지 못함. 그때 에셋은 바뀌지 않는다.
+ROCKS_POSERETARGET_API Result<void>
+MapRetargetChains(ObjectRegistry& assets, const ObjectAccessContext& access, ObjectHandle retarget,
+                  RetargetChainMatch match, RetargetChainMapRows rows) noexcept;
+
+// step(에셋의 step이나 그 안의 목표 step) 하나의 목록을 대상 rig의 사슬에 맞춘다. 더한 직후에
+// 부른다. 사슬마다 기본값인 줄이 생긴다. 대상 rig가 비었거나 읽지 못하면 목록은 그대로다. 오류:
+// NotFound(에셋에 없는 step), step의 EditChains의 것.
+ROCKS_POSERETARGET_API Result<void> FillRetargetStep(ObjectRegistry& assets,
+                                                     const ObjectAccessContext& access,
+                                                     ObjectHandle retarget,
+                                                     ObjectHandle step) noexcept;
+
+// 모든 step과 목표 step을 FillRetargetStep처럼 맞춘다. rig를 바꾸거나 rig의 사슬을 더하고 지운 뒤에
+// 부른다. 읽지 못하는 step은 건너뛴다. 오류가 나면 그 앞의 step은 이미 바뀌었다.
+ROCKS_POSERETARGET_API Result<void> FillRetargetSteps(ObjectRegistry& assets,
+                                                      const ObjectAccessContext& access,
+                                                      ObjectHandle retarget) noexcept;
+
+// side의 rig에서 사슬의 이름을 from에서 to로 바꾼 뒤에 부른다. 짝과 모든 step이 새 이름을 쓴다. 두
+// 쪽이 같은 rig면 쪽마다 부른다. 오류: InvalidArgument(빈 이름). 그 밖에는 FillRetargetSteps와
+// 같다.
+ROCKS_POSERETARGET_API Result<void> RenameRetargetChain(ObjectRegistry& assets,
+                                                        const ObjectAccessContext& access,
+                                                        ObjectHandle retarget, RetargetSide side,
+                                                        Name from, Name to) noexcept;
+
+// 에셋의 어느 step도 쓰지 않는 이름이다. base를 쓰고 있으면 `IK_1`, `IK_2`처럼 번호를 센다. 오류:
+// InvalidArgument(빈 이름), NotReady(assets에 이름 저장소가 없음).
+ROCKS_POSERETARGET_API Result<Name> UniqueRetargetStepName(ObjectRegistry& assets,
+                                                           const ObjectAccessContext& access,
+                                                           ObjectHandle retarget,
+                                                           StringView base) noexcept;
+
+// 골반, 사슬, IK, 루트 모션 step을 목록 끝에 차례대로 더하고 이름과 목록을 채운다. 오류가 나면 그
+// 앞의 step은 이미 들어갔다. 오류: UniqueRetargetStepName과 FillRetargetStep의 것.
+ROCKS_POSERETARGET_API Result<void> AddDefaultRetargetSteps(ObjectRegistry& assets,
+                                                            const ObjectAccessContext& access,
+                                                            ObjectHandle retarget) noexcept;
+
+} // namespace rocks

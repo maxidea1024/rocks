@@ -88,15 +88,55 @@ void Validate(RetargetValidateContext& context) const noexcept override {
 
 ### 편집 함수(RTG4b)
 
-에셋을 고치는 함수이고 실행 중에는 부르지 않는다. 편집기와 commandlet이 쓴다.
+에셋을 고치는 함수다(`PoseRetargetEdit.h`). 편집기와 commandlet이 쓰고 실행 중에는 부르지 않는다. 에셋은 읽을 때 스스로 고쳐지지 않는다. rig를 바꾸거나 rig의 사슬을 고친 쪽이 아래 함수를 부른다. 부르지 않으면 검사가 없는 사슬을 알린다.
 
-- 사슬의 짝(`chainMap`)은 대상 사슬마다 한 줄이다. rig에서 없어진 사슬의 줄은 검사가 알리고, 새 사슬은 짝이 없는 줄로 보인다. UE처럼 읽을 때 에셋을 고치지 않는다.
-- `MapRetargetChains(retarget, 방식, 이미 있는 짝도 바꿀지)`:
-  - 같은 이름: 대소문자를 무시하고 이름이 같은 원본 사슬.
-  - 비슷한 이름: `1 − 편집 거리 / (두 이름의 길이의 합)`이 0.2를 넘는 것 가운데 가장 높은 것(대소문자 무시, 같으면 앞의 것).
-  - 지우기.
-  - 새 대상 사슬의 줄을 더하고, 대상 rig에 없는 사슬의 줄은 지운다. 줄의 차례는 대상 rig의 차례다. "이미 있는 짝"은 원본 rig에 있는 사슬을 가리키는 줄이다.
-- `FillRetargetStep(정의)`: step을 더한 뒤 부른다. 대상 rig의 사슬마다 줄을 만들고, 무기 step의 본 이름을 UE 마네킹의 이름으로 채운다(UE `OnAddedToStack`).
+| 함수 | 하는 일 | UE |
+|---|---|---|
+| `MapRetargetChains(…, match, rows)` | 사슬의 짝을 정한다 | `AutoMapChains` |
+| `FillRetargetStep(…, step)` | step이나 목표 step 하나의 목록을 rig에 맞춘다. 더한 직후에 부른다 | `OnAddedToStack` |
+| `FillRetargetSteps(…)` | 모든 step과 목표 step을 맞춘다. rig를 바꾼 뒤에 부른다 | `OnAssignIKRig` |
+| `RenameRetargetChain(…, side, from, to)` | rig에서 사슬의 이름을 바꾼 뒤에 부른다. 짝과 모든 step이 새 이름을 쓴다 | `OnTargetChainRenamed` |
+| `UniqueRetargetStepName(…, base)` | 앞의 step과 겹치지 않는 이름. 겹치면 `IK_1`, `IK_2`로 센다 | `GetUniqueOpName` |
+| `AddDefaultRetargetSteps(…)` | 골반, 사슬, IK, 루트 모션 step을 끝에 더하고 채운다 | `AddDefaultOps` |
+
+여러 step을 고치는 함수가 실패하면 앞의 step은 이미 바뀌었을 수 있다. 편집기는 트랜잭션으로 되돌린다. 목록 하나는 다 만든 뒤에 바꾼다.
+
+#### 사슬의 짝
+
+`MapRetargetChains`는 먼저 `chainMap`을 대상 rig에 맞춘다: 대상 사슬마다 한 줄, 차례는 rig의 차례, rig에 없는 사슬과 겹친 줄은 지운다(앞의 것이 남는다), 원본 rig에 없는 원본 사슬은 비운다. 그다음 줄마다 짝을 찾는다. `rows`가 `Unmapped`면 짝이 없는 줄만, `All`이면 모든 줄이다.
+
+| `match` | 짝 | 찾지 못한 줄 |
+|---|---|---|
+| `SameName` | 이름이 같은 원본 사슬(이름은 대소문자를 가리지 않는다) | 비운다 |
+| `SimilarName` | `1 − 편집 거리 / 두 이름의 길이의 합`이 가장 높은 원본 사슬. 0.2 이하는 짝이 아니고, 같으면 앞의 것이다. 대소문자를 가리지 않는다 | 원래의 짝을 둔다(RTD19) |
+| `None` | 비운다 | — |
+
+`None`과 `Unmapped`를 함께 주면 줄만 맞춘다. 두 rig 가운데 하나라도 비었거나 읽지 못하면 오류이고 아무것도 바꾸지 않는다.
+
+#### step의 목록
+
+정의는 자기 목록과 사슬 이름을 `EditChains` 하나에 적는다(RTD18). 채우기와 이름 바꾸기가 같은 함수를 부른다. 게임이 더한 step도 이것만 만들면 편집기의 채우기와 이름 바꾸기에 함께 들어간다.
+
+```cpp
+Result<void> EditChains(RetargetChainEdit& edit) noexcept override {
+    edit.Chain(settings.leadChain);                                  // 채울 때는 그대로 둔다
+    return edit.Rows(settings.chains, RetargetChainRows::WithGoal);  // 항목에 chain이 있는 목록
+}
+```
+
+채울 때 `Rows`는 필요한 사슬 가운데 없는 것을 기본값으로 끝에 더하고(rig의 차례), 필요 없는 사슬과 겹친 줄은 지운다. 있던 줄의 차례와 값은 지킨다. 필요한 사슬이 하나도 없으면 목록을 그대로 둔다. rig를 잠시 비웠다가 다시 정해도 설정이 남는다(UE와 같다).
+
+| 필요한 사슬 | step |
+|---|---|
+| `All` — 대상 rig의 모든 사슬 | 사슬, 늘이기, 무릎 방향 |
+| `WithGoal` — 목표가 있는 것 | IK, 섞기, 옮기기, 곱하기, 바닥 |
+| `MappedWithGoal` — 목표와 원본의 짝이 있는 것 | 사슬 목표, 보폭, 발 고정 |
+
+- 목표가 있는 사슬은 사슬에 적은 목표가 IK step의 `rig`(비우면 대상 rig)에 있는 것이다(4.1절). UE는 이름을 적었는지만 본다.
+- 바닥 step의 발가락은 자동으로 만들지 않는다. 목록에서 지운 사슬의 발가락은 남고 검사가 알린다.
+- 무기 step은 본을 하나도 적지 않았으면 UE 마네킹의 이름으로 채운다(`weapon_l`, `weapon_r`, `hand_attach_l`, `hand_attach_r`, `hand_l`, `hand_r`, `ik_hand_l`, `ik_hand_r`, `ik_hand_gun`).
+- 꺼진 step도 채운다.
+- 골반과 루트의 본은 채우지 않는다. 비우면 rig의 것을 쓴다(3.1절, 4.4절).
 
 ## 5.2 프로필(RTG4c, RTG4d)
 

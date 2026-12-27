@@ -1,0 +1,508 @@
+#include "PoseRetargetRead.h"
+#include "RetargetNames.h"
+
+#include <Core/Move.h>
+#include <Core/Text/EditDistance.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
+#include <IkRig/IkRig.generated.h>
+#include <PoseRetarget/ChainRetargetStepDefinition.generated.h>
+#include <PoseRetarget/ChainRetargetStepDefinition.h>
+#include <PoseRetarget/IkRetargetStepDefinition.generated.h>
+#include <PoseRetarget/IkRetargetStepDefinition.h>
+#include <PoseRetarget/PelvisRetargetStepDefinition.generated.h>
+#include <PoseRetarget/PelvisRetargetStepDefinition.h>
+#include <PoseRetarget/PoseRetarget.generated.h>
+#include <PoseRetarget/PoseRetargetEdit.h>
+#include <PoseRetarget/RetargetChainEdit.h>
+#include <PoseRetarget/RetargetChainMap.generated.h>
+#include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
+#include <PoseRetarget/RetargetStepDefinition.generated.h>
+#include <PoseRetarget/RootMotionStepDefinition.generated.h>
+#include <PoseRetarget/RootMotionStepDefinition.h>
+
+// 리타깃 에셋을 고치는 함수다(Docs/Design/PoseRetarget 5.1절).
+namespace rocks {
+
+namespace {
+
+// 이만큼도 비슷하지 않은 이름은 짝짓지 않는다(UE AutoMapChains).
+constexpr double LeastSimilarity = 0.2;
+// step의 이름과 객체의 이름이 넉넉히 들어가는 크기다.
+constexpr usize EditedNameBytes = 64;
+
+// 에셋 하나를 고치는 동안의 상태다.
+class PoseRetargetEditor {
+public:
+    PoseRetargetEditor(ObjectRegistry& assets, const ObjectAccessContext& access,
+                       ObjectHandle handle, PoseRetarget& retarget) noexcept
+        : assets_(assets), access_(access), allocator_(assets.ObjectAllocator()), handle_(handle),
+          retarget_(retarget) {
+    }
+
+    // retarget을 빌려 edit(편집기)를 부른다.
+    template <class Edit>
+    static Result<void> Open(ObjectRegistry& assets, const ObjectAccessContext& access,
+                             ObjectHandle retarget, Edit&& edit) noexcept {
+        bool isOpen = false;
+        return EditObject<PoseRetarget>(
+            assets, access, retarget, isOpen, [&](PoseRetarget& data) noexcept {
+                PoseRetargetEditor editor(assets, access, retarget, data);
+                return edit(editor);
+            });
+    }
+
+    Result<void> MapChains(RetargetChainMatch match, RetargetChainMapRows rows) noexcept {
+        Array<Name> sources(allocator_);
+        Array<Name> targets(allocator_);
+        if (auto read = ReadChains(retarget_.sourceRig.Handle(), sources); !read) {
+            return read;
+        }
+
+        if (auto read = ReadChains(retarget_.targetRig.Handle(), targets); !read) {
+            return read;
+        }
+
+        Array<RetargetChainMap> next(retarget_.chainMap.GetAllocator());
+        for (const Name target : targets) {
+            RetargetChainMap row{target, SourceOf(target)};
+            if (!retarget_detail::HasName(sources.View(), row.sourceChain)) {
+                row.sourceChain = Name{};
+            }
+
+            if (row.sourceChain == Name{} || rows == RetargetChainMapRows::All) {
+                if (auto matched = Match(match, sources.View(), row); !matched) {
+                    return matched;
+                }
+            }
+
+            if (auto added = next.TryPushBack(row); !added) {
+                return added;
+            }
+        }
+
+        retarget_.chainMap = Move(next);
+        return Result<void>::Success();
+    }
+
+    Result<void> FillStep(ObjectHandle wanted) noexcept {
+        bool isFound = false;
+        auto filled =
+            VisitSteps([&](ObjectHandle step, ObjectHandle goalRig, auto& definition) noexcept {
+                if (step != wanted || isFound) {
+                    return Result<void>::Success();
+                }
+
+                isFound = true;
+                return FillDefinition(goalRig, definition);
+            });
+        return filled && !isFound ? Result<void>::Failure(ErrorCode::NotFound) : Move(filled);
+    }
+
+    Result<void> FillSteps() noexcept {
+        return VisitSteps([&](ObjectHandle, ObjectHandle goalRig, auto& definition) noexcept {
+            return FillDefinition(goalRig, definition);
+        });
+    }
+
+    Result<void> RenameChain(const RetargetChainEdit::Rename& rename) noexcept {
+        RetargetChainEdit edit(rename);
+        for (RetargetChainMap& row : retarget_.chainMap) {
+            edit.Chain(row.targetChain, RetargetSide::Target);
+            edit.Chain(row.sourceChain, RetargetSide::Source);
+        }
+
+        return VisitSteps([&](ObjectHandle, ObjectHandle, auto& definition) noexcept {
+            return definition.EditChains(edit);
+        });
+    }
+
+    Result<Name> UniqueStepName(StringView base) noexcept {
+        NamePool* const pool = assets_.Names();
+        if (pool == nullptr) {
+            return Result<Name>::Failure(ErrorCode::NotReady);
+        }
+
+        auto wanted = pool->TryIntern(base);
+        if (!wanted) {
+            return wanted;
+        }
+
+        if (wanted.Value().IsNone()) {
+            return Result<Name>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Array<Name> used(allocator_);
+        auto read = VisitSteps([&](ObjectHandle, ObjectHandle, auto& definition) noexcept {
+            return used.TryPushBack(definition.name);
+        });
+        if (!read) {
+            return Result<Name>::Failure(read.Error());
+        }
+
+        const NameTextParts parts = SplitNameText(base);
+        int64 number = math::Max<int64>(parts.GetNumber(), 0);
+        while (retarget_detail::HasName(used.View(), wanted.Value())) {
+            ++number;
+            StringBuilder<EditedNameBytes> text(allocator_);
+            if (auto written = text.TryAppendFormat("{}_{}", parts.base, number); !written) {
+                return Result<Name>::Failure(written.Error());
+            }
+
+            wanted = pool->TryIntern(text.View());
+            if (!wanted) {
+                return wanted;
+            }
+        }
+
+        return wanted;
+    }
+
+    // T를 만들어 step 목록 끝에 넣고 채운다.
+    template <class T>
+    Result<void> AddStep(StringView name, StringView objectName) noexcept {
+        auto stepName = UniqueStepName(name);
+        if (!stepName) {
+            return Result<void>::Failure(stepName.Error());
+        }
+
+        auto made = MakeObject<T>(objectName);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        const ObjectHandle step = made.Value().Handle();
+        bool isOpen = false;
+        auto named = EditObject<T>(assets_, access_, step, isOpen, [&](T& definition) noexcept {
+            definition.name = stepName.Value();
+            return Result<void>::Success();
+        });
+        if (!named) {
+            return named;
+        }
+
+        if (auto added = assets_.AddReference(access_, handle_, retarget_.steps, step); !added) {
+            return added;
+        }
+
+        return FillStep(step);
+    }
+
+private:
+    // handle의 T를 빌려 edit(값)을 부른다. isOpen은 빌렸는지다. 거짓이면 edit을 부르지 않았다.
+    template <class T, class Edit>
+    static Result<void> EditObject(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                   ObjectHandle handle, bool& isOpen, Edit&& edit) noexcept {
+        isOpen = false;
+        auto borrowed = assets.Resolve<T>(access, handle);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto data = borrowed.Value().Get();
+        if (!data) {
+            return Result<void>::Failure(data.Error());
+        }
+
+        isOpen = true;
+        return edit(*data.Value());
+    }
+
+    // step과 목표 step마다 visit(handle, 목표를 읽을 rig, 정의)를 부른다. 읽지 못하는 것은
+    // 건너뛴다.
+    template <class Visit>
+    Result<void> VisitSteps(Visit&& visit) noexcept {
+        for (usize index = 0; index < retarget_.steps.Size(); ++index) {
+            const ObjectHandle step = retarget_.steps.View()[index];
+            bool isOpen = false;
+            auto visited = EditObject<RetargetStepDefinition>(
+                assets_, access_, step, isOpen, [&](RetargetStepDefinition& definition) noexcept {
+                    const ObjectHandle goalRig = definition.GoalRig();
+                    if (auto edited = visit(step, goalRig, definition); !edited) {
+                        return edited;
+                    }
+
+                    return VisitGoalSteps(definition, goalRig, visit);
+                });
+            if (retarget_detail::IsReadFailure(visited, isOpen)) {
+                return visited;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    template <class Visit>
+    Result<void> VisitGoalSteps(const RetargetStepDefinition& step, ObjectHandle goalRig,
+                                Visit&& visit) noexcept {
+        for (usize index = 0; index < step.GoalSteps().Size(); ++index) {
+            const ObjectHandle goalStep = step.GoalSteps()[index];
+            bool isOpen = false;
+            auto visited = EditObject<RetargetGoalStepDefinition>(
+                assets_, access_, goalStep, isOpen,
+                [&](RetargetGoalStepDefinition& definition) noexcept {
+                    return visit(goalStep, goalRig, definition);
+                });
+            if (retarget_detail::IsReadFailure(visited, isOpen)) {
+                return visited;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    template <class Definition>
+    Result<void> FillDefinition(ObjectHandle goalRig, Definition& definition) noexcept {
+        Array<Name> goals(allocator_);
+        Array<Name> all(allocator_);
+        Array<Name> withGoal(allocator_);
+        Array<Name> mapped(allocator_);
+        const ObjectHandle targetRig = retarget_.targetRig.Handle();
+        auto readGoals =
+            ReadRig(goalRig.IsNull() ? targetRig : goalRig, [&](const IkRig& rig) noexcept {
+                for (const IkRigGoal& goal : rig.goals) {
+                    if (auto added = AddName(goals, goal.name); !added) {
+                        return added;
+                    }
+                }
+
+                return Result<void>::Success();
+            });
+        if (!readGoals) {
+            return readGoals;
+        }
+
+        auto readChains = ReadRig(targetRig, [&](const IkRig& rig) noexcept {
+            for (const IkRigChain& chain : rig.chains) {
+                if (auto added = AddName(all, chain.name); !added) {
+                    return added;
+                }
+
+                if (!retarget_detail::HasName(goals.View(), chain.goal)) {
+                    continue;
+                }
+
+                if (auto added = AddName(withGoal, chain.name); !added) {
+                    return added;
+                }
+
+                if (SourceOf(chain.name) == Name{}) {
+                    continue;
+                }
+
+                if (auto added = AddName(mapped, chain.name); !added) {
+                    return added;
+                }
+            }
+
+            return Result<void>::Success();
+        });
+        if (!readChains) {
+            return readChains;
+        }
+
+        RetargetChainEdit edit(
+            RetargetChainEdit::Fill{all.View(), withGoal.View(), mapped.View(), assets_.Names()});
+        return definition.EditChains(edit);
+    }
+
+    // rig를 빌려 read(rig)를 부른다. 비었거나 읽지 못하면 부르지 않고 성공한다.
+    template <class Read>
+    Result<void> ReadRig(ObjectHandle rig, Read&& read) noexcept {
+        if (rig.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        bool isRead = false;
+        auto done = retarget_detail::ReadRetargetObject<IkRig>(assets_, access_, rig, isRead, read);
+        return retarget_detail::IsReadFailure(done, isRead) ? Move(done) : Result<void>::Success();
+    }
+
+    // rig의 사슬 이름이다. 빈 이름과 겹친 이름은 넣지 않는다. 읽지 못하면 오류다.
+    Result<void> ReadChains(ObjectHandle rig, Array<Name>& out) noexcept {
+        if (rig.IsNull()) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        bool isRead = false;
+        return retarget_detail::ReadRetargetObject<IkRig>(
+            assets_, access_, rig, isRead, [&](const IkRig& data) noexcept {
+                for (const IkRigChain& chain : data.chains) {
+                    if (auto added = AddName(out, chain.name); !added) {
+                        return added;
+                    }
+                }
+
+                return Result<void>::Success();
+            });
+    }
+
+    static Result<void> AddName(Array<Name>& names, Name name) noexcept {
+        return name.IsNone() || retarget_detail::HasName(names.View(), name)
+                   ? Result<void>::Success()
+                   : names.TryPushBack(name);
+    }
+
+    // 지금 적힌 짝이다. 줄이 둘이면 앞의 것이고 없으면 빈 이름이다.
+    Name SourceOf(Name target) const noexcept {
+        for (const RetargetChainMap& row : retarget_.chainMap) {
+            if (row.targetChain == target) {
+                return row.sourceChain;
+            }
+        }
+
+        return {};
+    }
+
+    Result<void> Match(RetargetChainMatch match, Span<const Name> sources,
+                       RetargetChainMap& row) noexcept {
+        switch (match) {
+        case RetargetChainMatch::SameName:
+            row.sourceChain =
+                retarget_detail::HasName(sources, row.targetChain) ? row.targetChain : Name{};
+            break;
+        case RetargetChainMatch::SimilarName:
+            return MatchSimilar(sources, row);
+        case RetargetChainMatch::None:
+            row.sourceChain = Name{};
+            break;
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> MatchSimilar(Span<const Name> sources, RetargetChainMap& row) noexcept {
+        NamePool* const pool = assets_.Names();
+        if (pool == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        auto target = pool->Acquire(row.targetChain);
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        double best = LeastSimilarity;
+        for (const Name source : sources) {
+            auto text = pool->Acquire(source);
+            if (!text) {
+                return Result<void>::Failure(text.Error());
+            }
+
+            const StringView left = target.Value().View();
+            const StringView right = text.Value().View();
+            auto distance = LevenshteinDistance(left, right, EditDistanceCase::AsciiInsensitive);
+            if (!distance) {
+                return Result<void>::Failure(distance.Error());
+            }
+
+            // 빈 이름은 앞에서 뺐으므로 0으로 나누지 않는다.
+            const double length = static_cast<double>(left.ByteCount() + right.ByteCount());
+            const double similarity = 1.0 - static_cast<double>(distance.Value()) / length;
+            if (similarity > best) {
+                best = similarity;
+                row.sourceChain = source;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 에셋 안에 T를 만든다. 이름이 이미 있으면 번호를 센다.
+    template <class T>
+    Result<RootRef<T>> MakeObject(StringView name) noexcept {
+        auto made = assets_.NewObject<T>(access_, GeneratedType<T>::Id(), handle_, name);
+        for (uint32 number = 1; !made && made.Error() == ErrorCode::AlreadyExists; ++number) {
+            StringBuilder<EditedNameBytes> text(allocator_);
+            if (auto written = text.TryAppendFormat("{}_{}", name, number); !written) {
+                return Result<RootRef<T>>::Failure(written.Error());
+            }
+
+            made = assets_.NewObject<T>(access_, GeneratedType<T>::Id(), handle_, text.View());
+        }
+
+        return made;
+    }
+
+    ObjectRegistry& assets_;
+    const ObjectAccessContext& access_;
+    Allocator& allocator_;
+    ObjectHandle handle_;
+    PoseRetarget& retarget_;
+};
+
+} // namespace
+
+Result<void> MapRetargetChains(ObjectRegistry& assets, const ObjectAccessContext& access,
+                               ObjectHandle retarget, RetargetChainMatch match,
+                               RetargetChainMapRows rows) noexcept {
+    return PoseRetargetEditor::Open(
+        assets, access, retarget,
+        [&](PoseRetargetEditor& editor) noexcept { return editor.MapChains(match, rows); });
+}
+
+Result<void> FillRetargetStep(ObjectRegistry& assets, const ObjectAccessContext& access,
+                              ObjectHandle retarget, ObjectHandle step) noexcept {
+    return PoseRetargetEditor::Open(
+        assets, access, retarget,
+        [&](PoseRetargetEditor& editor) noexcept { return editor.FillStep(step); });
+}
+
+Result<void> FillRetargetSteps(ObjectRegistry& assets, const ObjectAccessContext& access,
+                               ObjectHandle retarget) noexcept {
+    return PoseRetargetEditor::Open(
+        assets, access, retarget,
+        [](PoseRetargetEditor& editor) noexcept { return editor.FillSteps(); });
+}
+
+Result<void> RenameRetargetChain(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                 ObjectHandle retarget, RetargetSide side, Name from,
+                                 Name to) noexcept {
+    if (from.IsNone() || to.IsNone()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return PoseRetargetEditor::Open(
+        assets, access, retarget,
+        [&](PoseRetargetEditor& editor) noexcept { return editor.RenameChain({side, from, to}); });
+}
+
+Result<Name> UniqueRetargetStepName(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                    ObjectHandle retarget, StringView base) noexcept {
+    Name name;
+    auto found = PoseRetargetEditor::Open(assets, access, retarget,
+                                          [&](PoseRetargetEditor& editor) noexcept {
+                                              auto made = editor.UniqueStepName(base);
+                                              if (!made) {
+                                                  return Result<void>::Failure(made.Error());
+                                              }
+
+                                              name = made.Value();
+                                              return Result<void>::Success();
+                                          });
+    return found ? Result<Name>::Success(name) : Result<Name>::Failure(found.Error());
+}
+
+Result<void> AddDefaultRetargetSteps(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                     ObjectHandle retarget) noexcept {
+    return PoseRetargetEditor::Open(
+        assets, access, retarget, [](PoseRetargetEditor& editor) noexcept {
+            if (auto added = editor.AddStep<PelvisRetargetStepDefinition>("Pelvis", "PelvisStep");
+                !added) {
+                return added;
+            }
+
+            if (auto added = editor.AddStep<ChainRetargetStepDefinition>("Chains", "ChainStep");
+                !added) {
+                return added;
+            }
+
+            if (auto added = editor.AddStep<IkRetargetStepDefinition>("IK", "IkStep"); !added) {
+                return added;
+            }
+
+            return editor.AddStep<RootMotionStepDefinition>("Root Motion", "RootMotionStep");
+        });
+}
+
+} // namespace rocks

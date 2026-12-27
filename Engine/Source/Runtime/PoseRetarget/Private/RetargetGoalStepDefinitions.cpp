@@ -23,6 +23,7 @@
 #include <PoseRetarget/OffsetGoalSettings.generated.h>
 #include <PoseRetarget/OffsetGoalStepDefinition.h>
 #include <PoseRetarget/OffsetGoalStepSettings.generated.h>
+#include <PoseRetarget/RetargetChainEdit.h>
 #include <PoseRetarget/RetargetStepCreateContext.h>
 #include <PoseRetarget/RetargetValidateContext.h>
 #include <PoseRetarget/ScaleGoalSettings.generated.h>
@@ -49,6 +50,10 @@ void ChainGoalStepDefinition::Validate(RetargetValidateContext& context) const n
     context.Check("settings", settings);
 }
 
+Result<void> ChainGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    return edit.Rows(settings.chains, RetargetChainRows::MappedWithGoal);
+}
+
 Result<UniquePtr<RetargetGoalStep>>
 BlendToSourceGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) const noexcept {
     return BlendToSourceGoalStep::Make(settings, context.GetAllocator());
@@ -56,6 +61,10 @@ BlendToSourceGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) 
 
 void BlendToSourceGoalStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+}
+
+Result<void> BlendToSourceGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    return edit.Rows(settings.chains, RetargetChainRows::WithGoal);
 }
 
 Result<UniquePtr<RetargetGoalStep>>
@@ -67,6 +76,10 @@ void OffsetGoalStepDefinition::Validate(RetargetValidateContext& context) const 
     context.Check("settings", settings);
 }
 
+Result<void> OffsetGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    return edit.Rows(settings.chains, RetargetChainRows::WithGoal);
+}
+
 Result<UniquePtr<RetargetGoalStep>>
 ScaleGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) const noexcept {
     return ScaleGoalStep::Make(settings, context.GetAllocator());
@@ -74,6 +87,10 @@ ScaleGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) const no
 
 void ScaleGoalStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+}
+
+Result<void> ScaleGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    return edit.Rows(settings.chains, RetargetChainRows::WithGoal);
 }
 
 Result<UniquePtr<RetargetGoalStep>>
@@ -97,6 +114,44 @@ void WeaponGoalStepDefinition::Validate(RetargetValidateContext& context) const 
     }
 }
 
+Result<void> WeaponGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    WeaponGoalStepSettings& bones = settings;
+    const struct {
+        Name& bone;
+        const char* name;
+    } defaults[] = {
+        {bones.leftHandBone, "hand_l"},
+        {bones.rightHandBone, "hand_r"},
+        {bones.ikHandGunBone, "ik_hand_gun"},
+        {bones.leftIkHandBone, "ik_hand_l"},
+        {bones.rightIkHandBone, "ik_hand_r"},
+        {bones.leftWeaponBone, "weapon_l"},
+        {bones.rightWeaponBone, "weapon_r"},
+        {bones.leftHandAttachBone, "hand_attach_l"},
+        {bones.rightHandAttachBone, "hand_attach_r"},
+    };
+    bool isEmpty = true;
+    for (const auto& one : defaults) {
+        isEmpty = isEmpty && one.bone == Name{};
+    }
+
+    // 하나라도 적었으면 나머지는 일부러 비운 것이다.
+    if (!edit.IsFilling() || !isEmpty) {
+        return Result<void>::Success();
+    }
+
+    for (const auto& one : defaults) {
+        auto name = edit.Intern(one.name);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        one.bone = name.Value();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<UniquePtr<RetargetGoalStep>>
 StrideWarpGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) const noexcept {
     return StrideWarpGoalStep::Make(settings, context.GetAllocator());
@@ -109,6 +164,11 @@ void StrideWarpGoalStepDefinition::Validate(RetargetValidateContext& context) co
     }
 }
 
+Result<void> StrideWarpGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    edit.Chain(settings.directionChain);
+    return edit.Rows(settings.chains, RetargetChainRows::MappedWithGoal);
+}
+
 Result<UniquePtr<RetargetGoalStep>>
 SpeedPlantGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) const noexcept {
     return SpeedPlantGoalStep::Make(settings, context.GetAllocator());
@@ -116,6 +176,10 @@ SpeedPlantGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) con
 
 void SpeedPlantGoalStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+}
+
+Result<void> SpeedPlantGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    return edit.Rows(settings.chains, RetargetChainRows::MappedWithGoal);
 }
 
 Result<UniquePtr<RetargetGoalStep>>
@@ -134,6 +198,14 @@ void FloorGoalStepDefinition::Validate(RetargetValidateContext& context) const n
                                "the chain of the toe is not in the chain list");
         }
     }
+}
+
+Result<void> FloorGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    for (FloorToeSettings& toe : settings.toes) {
+        edit.Chain(toe.chain);
+    }
+
+    return edit.Rows(settings.chains, RetargetChainRows::WithGoal);
 }
 
 } // namespace rocks

@@ -11,6 +11,7 @@
 
 namespace rocks {
 
+class RetargetChainEdit;
 class RetargetStepCreateContext;
 class RetargetValidateContext;
 
@@ -40,6 +41,12 @@ public:
 
     // 잘못 적은 칸을 context에 알린다. 켜진 step만 부른다.
     virtual void Validate(RetargetValidateContext& context) const noexcept = 0;
+
+    // 사슬을 적는 칸을 모두 edit에 준다(RetargetStepDefinition::EditChains).
+    virtual Result<void> EditChains(RetargetChainEdit& edit) noexcept {
+        (void)edit;
+        return Result<void>::Success();
+    }
 };
 
 } // namespace rocks

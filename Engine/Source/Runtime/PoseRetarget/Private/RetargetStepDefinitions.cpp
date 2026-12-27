@@ -26,6 +26,7 @@
 #include <PoseRetarget/PinBoneSettings.generated.h>
 #include <PoseRetarget/PinBoneStepDefinition.h>
 #include <PoseRetarget/RetargetBoneRotation.generated.h>
+#include <PoseRetarget/RetargetChainEdit.h>
 #include <PoseRetarget/RetargetChainMap.generated.h>
 #include <PoseRetarget/RetargetChainSettings.generated.h>
 #include <PoseRetarget/RetargetPose.generated.h>
@@ -63,6 +64,10 @@ void ChainRetargetStepDefinition::Validate(RetargetValidateContext& context) con
     context.Check("settings", settings);
 }
 
+Result<void> ChainRetargetStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    return edit.Rows(settings.chains, RetargetChainRows::All);
+}
+
 Result<UniquePtr<RetargetStep>>
 StretchChainStepDefinition::CreateStep(RetargetStepCreateContext& context) const noexcept {
     return StretchChainStep::Make(settings, context.GetAllocator());
@@ -72,6 +77,10 @@ void StretchChainStepDefinition::Validate(RetargetValidateContext& context) cons
     context.Check("settings", settings);
 }
 
+Result<void> StretchChainStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    return edit.Rows(settings.chains, RetargetChainRows::All);
+}
+
 Result<UniquePtr<RetargetStep>>
 AlignPoleStepDefinition::CreateStep(RetargetStepCreateContext& context) const noexcept {
     return AlignPoleStep::Make(settings, context.GetAllocator());
@@ -79,6 +88,10 @@ AlignPoleStepDefinition::CreateStep(RetargetStepCreateContext& context) const no
 
 void AlignPoleStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+}
+
+Result<void> AlignPoleStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
+    return edit.Rows(settings.chains, RetargetChainRows::All);
 }
 
 Result<UniquePtr<RetargetStep>>
