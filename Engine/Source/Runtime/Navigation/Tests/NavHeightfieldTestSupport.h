@@ -1,6 +1,7 @@
 #pragma once
 
 // navmesh heightfield 시험 샘플이다(Docs/Design/Navigation 10.6절).
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -12,11 +13,11 @@ namespace rocks::test::nav_heightfield {
 inline constexpr uint32 SampleCount = 65;
 inline constexpr double SampleSpacing = 100.0;
 inline constexpr double FieldLength = (SampleCount - 1) * SampleSpacing;
-// 높이 한 단위(cm)다.
-inline constexpr double HeightUnit = 1.0 / 128.0;
+// 높이 한 단위(cm)다. 샘플이 담는 높이는 ±512 cm다.
+inline constexpr double HeightUnit = 1.0 / 64.0;
 
 // 샘플이 (x, y)의 높이 heightAt(x, y)(cm)인 heightfield다. holeAt(x, y)이 참인 칸은 구멍이다.
-// 할당에 실패하면 null이다.
+// 할당에 실패하거나 높이가 샘플의 범위를 넘으면 null이다.
 template <class HeightAt, class HoleAt>
 SharedPtr<HeightfieldData> MakeSamples(HeightAt&& heightAt, HoleAt&& holeAt) noexcept {
     static SystemAllocator allocator;
@@ -36,8 +37,13 @@ SharedPtr<HeightfieldData> MakeSamples(HeightAt&& heightAt, HoleAt&& holeAt) noe
 
     for (uint32 y = 0; y < SampleCount; ++y) {
         for (uint32 x = 0; x < SampleCount; ++x) {
-            data.heights[static_cast<usize>(y) * SampleCount + x] = static_cast<uint16>(
-                HeightfieldZeroHeight + static_cast<int32>(heightAt(x, y) / HeightUnit));
+            const int32 height =
+                HeightfieldZeroHeight + static_cast<int32>(heightAt(x, y) / HeightUnit);
+            if (height < 0 || height > NumericLimits<uint16>::Max()) {
+                return {};
+            }
+
+            data.heights[static_cast<usize>(y) * SampleCount + x] = static_cast<uint16>(height);
         }
     }
 
