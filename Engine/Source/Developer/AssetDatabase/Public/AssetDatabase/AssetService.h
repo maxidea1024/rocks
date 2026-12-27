@@ -907,7 +907,7 @@ private:
                                     AssetDiagnostic* failure) noexcept;
     // 묶음 임포트 본문이다(AssetServiceImport.cpp — 7.1절 19 A2f3d: 판정 → 새 주 출력 → 임포터 →
     // 저장·되돌리기). 단일 Import·Reimport는 구성원 하나(group 거짓 — 진단을 묶음 표기로 바꾸지
-    // 않는다)다. ImportRun은 구성원 하나의 상태다.
+    // 않는다)다. ImportRun은 구성원 하나의 상태다(AssetImportRun.h).
     struct ImportRun;
     // 열린 채 재임포트의 입력과 결과다(null이면 보통 임포트 — 저장하고 닫는다).
     struct OpenReimport {
