@@ -175,15 +175,26 @@ Result<ComRef<ID3D12GraphicsCommandList4>> D3D12Device::BuildList() noexcept {
     return Result<ComRef<ID3D12GraphicsCommandList4>>::Success(Move(list));
 }
 
-void D3D12Device::SyncAccelerationStructures() noexcept {
-    if (!buildsUnsynced_) {
-        return;
+void D3D12Device::SyncAccelerationStructuresForTrace() noexcept {
+    if (buildsUnsynced_) {
+        AwaitAccelerationStructures();
     }
 
+    tracesUnsynced_ = true;
+}
+
+void D3D12Device::SyncAccelerationStructuresForBuild() noexcept {
+    if (buildsUnsynced_ || tracesUnsynced_) {
+        AwaitAccelerationStructures();
+    }
+}
+
+void D3D12Device::AwaitAccelerationStructures() noexcept {
     // TLAS는 여러 저장소의 BLAS를 읽으므로 자원을 가리지 않고 기다린다.
     const D3D12_RESOURCE_BARRIER barrier = UavBarrier(nullptr);
     list_->ResourceBarrier(1, &barrier);
     buildsUnsynced_ = false;
+    tracesUnsynced_ = false;
 }
 
 Result<D3D12Device::PreparedBottomLevel>
@@ -297,8 +308,8 @@ Result<void> D3D12Device::BuildBottomLevels(Span<const BottomLevelBuild> builds)
         return Result<void>::Failure(list.Error());
     }
 
-    // 갱신은 앞 빌드의 결과를 읽는다.
-    SyncAccelerationStructures();
+    // 갱신은 앞 빌드의 결과를 읽는다. 앞의 추적이 읽는 저장소를 덮을 수도 있다.
+    SyncAccelerationStructuresForBuild();
     ID3D12Resource* scratch = nullptr;
     for (usize index = 0; index < builds.Size(); ++index) {
         for (const RayTriangleGeometry& item : builds[index].geometry) {
@@ -388,7 +399,7 @@ Result<void> D3D12Device::BuildTopLevel(const TopLevelBuild& build) noexcept {
     }
 
     // 인스턴스가 가리키는 BLAS의 빌드를 기다린다.
-    SyncAccelerationStructures();
+    SyncAccelerationStructuresForBuild();
     RequireBufferState(instances->resource.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     RequireBufferState(scratch->resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     desc.DestAccelerationStructureData = destination.Value()->address;

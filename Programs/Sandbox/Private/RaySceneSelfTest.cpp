@@ -209,15 +209,16 @@ public:
 
     // 다음 프레임에 인스턴스를 넣는다. 구획의 머티리얼은 materials를 되풀이한다. 화면에는 그리지
     // 않고 광선에만 보인다.
-    void Add(uint32 index, uint32 mesh, const Mat4d& localToWorld,
-             std::initializer_list<uint32> materials, bool castsShadow = true) noexcept {
+    template <usize Count>
+    void Add(uint32 index, uint32 mesh, const Mat4d& localToWorld, const uint32 (&materials)[Count],
+             bool castsShadow = true) noexcept {
         RayTestInstance& expected = instances_[index];
         expected = RayTestInstance{};
         expected.mesh = &meshes_[mesh];
         expected.localToWorld = localToWorld;
         expected.castsShadow = castsShadow;
         for (uint32 section = 0; section < RayTestMaxSections; ++section) {
-            const uint32 material = *(materials.begin() + section % materials.size());
+            const uint32 material = materials[section % Count];
             expected.sectionFlags[section] = RayMaterialFlags(material);
             sectionMaterials_[index][section] = RayMaterialId(material);
         }
