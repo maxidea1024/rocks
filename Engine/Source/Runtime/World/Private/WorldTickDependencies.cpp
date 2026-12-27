@@ -736,7 +736,7 @@ void World::RunEditorTickableSubsystems() noexcept {
 }
 
 bool World::HasPendingFrameUpdates() const noexcept {
-    if (pendingEditEffects_.Size() != 0 || deferredChanges_.Size() != 0 ||
+    if (HasDeferredEditEffects() || deferredChanges_.Size() != 0 ||
         systemStateUpdates_.Size() != 0 || destroyComponents_.Size() != 0 ||
         destroyActors_.Size() != 0) {
         return true;

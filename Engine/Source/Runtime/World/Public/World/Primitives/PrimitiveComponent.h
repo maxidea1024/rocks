@@ -1579,7 +1579,7 @@ protected:
                    Help = "Use the primitive to occlude others.")
     bool useAsOccluder_ = false;
     ROCKS_SETTER(AssignUseAsOccluder, useAsOccluder_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Name = "selectable")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "selectable")
     bool selectable_ = true;
     ROCKS_SETTER(AssignSelectable, selectable_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
