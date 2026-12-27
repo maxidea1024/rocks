@@ -1,5 +1,6 @@
 #include "WorldEntityLinkStartTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
 // 다른 Actor가 Entity ID를 쥐고 있어 새 ID로 온 Actor를 연결이 찾는 시험이다

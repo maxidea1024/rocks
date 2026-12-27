@@ -1,5 +1,7 @@
 #include "WorldEntityLinkStartTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 편입할 때 넘긴 연결이 실행 중에 오가는 대상을 따르는 시험이다(Docs/Design/EngineRuntime 44.15절).
 // 대상이 시작에 실패하거나, 통지를 받은 쪽이 World를 바꾸거나, 재생성되는 경우를 본다.
 namespace rocks::world_entity_link_start_tests_file {

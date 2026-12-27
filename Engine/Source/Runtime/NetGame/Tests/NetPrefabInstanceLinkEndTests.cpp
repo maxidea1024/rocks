@@ -1,5 +1,6 @@
 #include "NetPrefabInstanceLinkTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/StringBuilder.h>
 #include <World/World.h>

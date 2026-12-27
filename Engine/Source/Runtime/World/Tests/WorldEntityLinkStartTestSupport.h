@@ -14,7 +14,6 @@
 #include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/PlacedSwitchFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 실행 중에 오가는 대상을 따르는 연결을 시험하는 도구다(Docs/Design/EngineRuntime 44.15절).
 namespace rocks::world_entity_link_start {
@@ -26,6 +25,9 @@ inline constexpr Guid TargetId{0x574c5354ull, 1};
 inline constexpr usize MaxSwitches = 4;
 
 struct StartScene;
+
+// 시험용 Actor의 타입을 등록한다.
+bool RegisterStartTypes(ModuleRegistration& modules) noexcept;
 
 // 스위치 하나의 door가 바뀌었다는 통지를 센다.
 struct DoorWatch {
@@ -41,7 +43,7 @@ struct StartScene {
     explicit StartScene(WorldKind kind = WorldKind::Game) noexcept
         : failing(allocator), types(allocator), modules(types, allocator) {
         REQUIRE(RegisterWorldTypes(modules));
-        REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+        REQUIRE(RegisterStartTypes(modules));
         WorldDesc desc;
         desc.name = "EntityLinkStarts";
         desc.context = {0x454c5354ull, 1};

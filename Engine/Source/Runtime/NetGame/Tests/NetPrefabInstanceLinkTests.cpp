@@ -1,5 +1,7 @@
 #include "NetPrefabInstanceLinkTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // prefab의 루트끼리 서로를 가리키던 저장된 참조가 받는 쪽에서도 이어지는
 // 시험이다(Docs/Design/GameNetworking 6.59절 "인스턴스 안의 참조"). 자리의 종류마다의 규칙은
 // PrefabPartialLinks 시험이 본다.
