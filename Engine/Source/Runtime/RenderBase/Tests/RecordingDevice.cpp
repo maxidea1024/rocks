@@ -2195,10 +2195,14 @@ void RecordingDevice::SetIndexBuffer(BufferHandle buffer, IndexFormat format,
 void RecordingDevice::SetTexture(ShaderStage stage, uint32 slot, TextureHandle texture) noexcept {
     const TextureState* state = textures_.Find(texture.slot);
     TouchTexture(texture.slot);
-    // async compute 기록은 compute 읽기 상태여야 한다.
-    const ResourceAccess wholeRead = recordingQueue_ == QueueKind::AsyncCompute
-                                         ? ResourceAccess::SrvCompute
-                                         : ResourceAccess::SrvGraphics;
+    // async compute 기록은 compute 읽기 상태여야 한다. graphics 기록의 compute 단계는 둘 다 읽는다.
+    ResourceAccess wholeRead = ResourceAccess::SrvGraphics;
+    if (recordingQueue_ == QueueKind::AsyncCompute) {
+        wholeRead = ResourceAccess::SrvCompute;
+    } else if (stage == ShaderStage::Compute) {
+        wholeRead = ResourceAccess::SrvGraphics | ResourceAccess::SrvCompute;
+    }
+
     // view는 그 범위만 셰이더 읽기(그래픽·compute) 상태여야 한다.
     if (state != nullptr && state->view) {
         if (state->access != ViewAccess::Read) {

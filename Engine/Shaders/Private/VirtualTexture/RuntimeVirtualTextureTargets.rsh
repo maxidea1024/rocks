@@ -1,9 +1,8 @@
 // 그린 페이지의 target을 읽어 layer의 값으로 모은다(Docs/Design/VirtualTexture 2.4절, 6.5절). 압축 CS와 정리 CS가 함께
-// 쓴다. target의 채널은 6.3절의 표다.
+// 쓴다. target의 채널은 6.3절의 표다. pageTargets를 선언하는 파라미터(…CompressParameters나 …PackParameters)를 먼저 넣는다.
 #pragma once
 
 #include "/Engine/Private/Color/TransferFunctions.rsh"
-#include "/Engine/Generated/RendererShaders/RuntimeVirtualTextureTargetParameters.rsh"
 #include "/Engine/Shared/RuntimeVirtualTexturePass.h"
 
 #if VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR ||        \
@@ -20,15 +19,15 @@ float RuntimeVirtualTextureNormalSign(float packedZ) {
 }
 
 float4 LoadRuntimeVirtualTextureTarget0(int2 texel) {
-    return runtimeVirtualTextureTarget0.Load(int3(texel, 0));
+    return pageTargets_target0.Load(int3(texel, 0));
 }
 
 float4 LoadRuntimeVirtualTextureTarget1(int2 texel) {
-    return runtimeVirtualTextureTarget1.Load(int3(texel, 0));
+    return pageTargets_target1.Load(int3(texel, 0));
 }
 
 float4 LoadRuntimeVirtualTextureTarget2(int2 texel) {
-    return runtimeVirtualTextureTarget2.Load(int3(texel, 0));
+    return pageTargets_target2.Load(int3(texel, 0));
 }
 
 // layer 0의 값이다. sRGB 형식인 layer의 색은 여기서 sRGB로 바꾼다. YCoCg 종류는 linear 색이고 a가 없다.

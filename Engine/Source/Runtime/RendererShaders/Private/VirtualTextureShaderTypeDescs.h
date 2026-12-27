@@ -8,8 +8,9 @@
 #include <ShaderCore/ShaderType.h>
 #include <Shared/RuntimeVirtualTexturePass.h>
 
-// 가상 텍스처 엔진 셰이더 타입 desc다(Docs/Design/VirtualTexture 4.2절, 6.5절). RendererShaderTypes.cpp만
-// include해 타입 목록에 넣는다(desc는 공개 헤더에 두지 않는다 — 셰이더 시스템 SSD2).
+// 가상 텍스처 엔진 셰이더 타입 desc다(Docs/Design/VirtualTexture 4.2절, 6.5절).
+// RendererShaderTypes.cpp만 include해 타입 목록에 넣는다(desc는 공개 헤더에 두지 않는다 — 셰이더
+// 시스템 SSD2).
 namespace rocks::render::virtual_texture {
 
 inline constexpr char PageTableSource[] = "/Engine/Private/VirtualTexture/PageTableUpdate.rsf";
@@ -75,10 +76,8 @@ inline constexpr shader::ShaderPermutationDimension PackDimensions[] = {
                                                  VirtualTextureContentCount)};
 
 inline constexpr shader::ShaderParameterLayout CompressLayouts[] = {
-    shader::ShaderParameterLayoutOf<RuntimeVirtualTextureTargetParameters>(),
     shader::ShaderParameterLayoutOf<RuntimeVirtualTextureCompressParameters>()};
 inline constexpr shader::ShaderParameterLayout PackLayouts[] = {
-    shader::ShaderParameterLayoutOf<RuntimeVirtualTextureTargetParameters>(),
     shader::ShaderParameterLayoutOf<RuntimeVirtualTexturePackParameters>()};
 
 // D3D에는 ETC2와 EAC 텍스처가 없다.
@@ -111,13 +110,13 @@ MakePageCompute(shader::ShaderTypeName name, StringView source,
     return desc;
 }
 
-inline constexpr shader::ShaderTypeDesc CompressComputeDesc = MakePageCompute(
-    RuntimeVirtualTextureCompressComputeType,
-    "/Engine/Private/VirtualTexture/RuntimeVirtualTextureCompress.rsf", CompressLayouts,
-    CompressDimensions, &CompressShouldCompile);
-inline constexpr shader::ShaderTypeDesc PackComputeDesc = MakePageCompute(
-    RuntimeVirtualTexturePackComputeType,
-    "/Engine/Private/VirtualTexture/RuntimeVirtualTexturePack.rsf", PackLayouts, PackDimensions,
-    &PackShouldCompile);
+inline constexpr shader::ShaderTypeDesc CompressComputeDesc =
+    MakePageCompute(RuntimeVirtualTextureCompressComputeType,
+                    "/Engine/Private/VirtualTexture/RuntimeVirtualTextureCompress.rsf",
+                    CompressLayouts, CompressDimensions, &CompressShouldCompile);
+inline constexpr shader::ShaderTypeDesc PackComputeDesc =
+    MakePageCompute(RuntimeVirtualTexturePackComputeType,
+                    "/Engine/Private/VirtualTexture/RuntimeVirtualTexturePack.rsf", PackLayouts,
+                    PackDimensions, &PackShouldCompile);
 
 } // namespace rocks::render::virtual_texture

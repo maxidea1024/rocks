@@ -39,18 +39,21 @@ struct alignas(16) RuntimeVirtualTexturePassConstants {
     shader::ShaderFloat4 runtimeVirtualTextureHeight;
 };
 
-// 그린 페이지의 격자다. 압축 CS와 정리 CS가 읽는다. 종류가 쓰지 않는 target은 비운다(6.3절의 표).
-ROCKS_SHADER_PARAMETERS(Name = "RuntimeVirtualTextureTargets")
-struct alignas(16) RuntimeVirtualTextureTargetParameters {
-    GraphTextureParameter<shader::ShaderTexture2D<>> runtimeVirtualTextureTarget0;
-    GraphTextureParameter<shader::ShaderTexture2D<>> runtimeVirtualTextureTarget1;
-    GraphTextureParameter<shader::ShaderTexture2D<>> runtimeVirtualTextureTarget2;
+// 그린 페이지의 격자다. 압축 CS와 정리 CS의 파라미터가 이름 pageTargets로 포함한다(HLSL 이름은
+// pageTargets_target0이다). 종류가 쓰지 않는 target은 비운다(6.3절의 표).
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) RuntimeVirtualTextureTargetResources {
+    GraphTextureParameter<shader::ShaderTexture2D<>> target0;
+    GraphTextureParameter<shader::ShaderTexture2D<>> target1;
+    GraphTextureParameter<shader::ShaderTexture2D<>> target2;
 };
 
-// 압축 CS의 출력이다. texel 하나가 4 × 4 블록 하나다. 8 byte 블록인 layer는 smallBlocks(종류마다
-// 많아야 하나다), 16 byte 블록인 layer는 그 번호의 largeBlocks다. 종류가 쓰지 않는 것은 비운다.
+// 압축 CS의 입력과 출력이다. texel 하나가 4 × 4 블록 하나다. 8 byte 블록인 layer는
+// smallBlocks(종류마다 많아야 하나다), 16 byte 블록인 layer는 그 번호의 largeBlocks다. 종류가 쓰지
+// 않는 것은 비운다.
 ROCKS_SHADER_PARAMETERS(Name = "RuntimeVirtualTextureCompress")
 struct alignas(16) RuntimeVirtualTextureCompressParameters {
+    RuntimeVirtualTextureTargetResources pageTargets;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderUint4, shader::ShaderImageRgba16ui>>
         runtimeVirtualTextureSmallBlocks;
@@ -65,9 +68,10 @@ struct alignas(16) RuntimeVirtualTextureCompressParameters {
         runtimeVirtualTextureLargeBlocks2;
 };
 
-// 정리 CS의 출력이다. 번호가 풀의 layer다. 종류에 없는 layer는 비운다.
+// 정리 CS의 입력과 출력이다. 번호가 풀의 layer다. 종류에 없는 layer는 비운다.
 ROCKS_SHADER_PARAMETERS(Name = "RuntimeVirtualTexturePack")
 struct alignas(16) RuntimeVirtualTexturePackParameters {
+    RuntimeVirtualTextureTargetResources pageTargets;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
         runtimeVirtualTextureLayer0;

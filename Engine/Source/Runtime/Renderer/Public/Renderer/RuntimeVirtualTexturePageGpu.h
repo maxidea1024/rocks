@@ -1,0 +1,92 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderData/VirtualTextureEnums.h>
+#include <RenderGraph/GraphTypes.h>
+#include <Renderer/PostShaderPass.h>
+#include <Renderer/RuntimeVirtualTexturePageGrid.h>
+#include <Renderer/RuntimeVirtualTexturePageTargets.h>
+#include <Renderer/VirtualTextureProducer.h>
+
+namespace rocks::render {
+
+class GraphPassAccesses;
+class PipelineCache;
+class RenderGraph;
+class ShaderSet;
+struct RuntimeVirtualTextureShape;
+
+// 페이지들을 그리는 중간 텍스처다.
+struct RuntimeVirtualTexturePageTextures {
+    // 그리는 pass의 색 target으로 선언한다. 칸마다 지우지 않고 한 번에 지운다. clear가 거짓이면
+    // (에셋의 clearTextures) 그 전의 내용은 정해지지 않는다.
+    ROCKS_RENDERER_API void Declare(GraphPassAccesses& accesses, bool clear) const noexcept;
+
+    RuntimeVirtualTexturePageGrid grid;
+    RuntimeVirtualTexturePageTargets targets;
+    GraphTexture textures[RuntimeVirtualTextureMaxTargets];
+};
+
+// 그린 페이지를 풀에 넣는 pass들이다(Docs/Design/VirtualTexture 6.5절 — UE
+// RuntimeVirtualTexture::RenderPages의 압축과 복사). 압축하는 풀은 블록으로 만들고, 압축하지 않는
+// 풀은 채널을 묶어야 하는 종류만 모은 뒤, 타일마다 풀의 자리로 복사한다.
+//
+// 사용 예(페이지의 묶음마다):
+//   auto textures = RuntimeVirtualTexturePageGpu::CreateTextures(graph, grid, targets);
+//   textures.Value().Declare(accesses, values.clearTextures);
+//   graph.AddPass(...);   // grid.Origin(i)에 pages[i]를 그린다
+//   pageGpu.AddStorePasses(cache, shape, context, textures.Value(), pages);
+//
+// 스레드: 렌더 lane 전용이다.
+class ROCKS_RENDERER_API RuntimeVirtualTexturePageGpu {
+public:
+    explicit RuntimeVirtualTexturePageGpu(Allocator& allocator) noexcept : allocator_(&allocator) {
+    }
+
+    RuntimeVirtualTexturePageGpu(const RuntimeVirtualTexturePageGpu&) = delete;
+    RuntimeVirtualTexturePageGpu& operator=(const RuntimeVirtualTexturePageGpu&) = delete;
+
+    // 셰이더를 이 집합에서 연다. 열었던 것은 버린다. 셰이더는 그 종류를 처음 쓸 때 연다. 장치마다
+    // 없는 압축 방식이 있어 미리 모두 열지 않는다. shaders는 다음 SetShaders까지 산다.
+    void SetShaders(ShaderSet& shaders) noexcept;
+
+    // grid의 크기로 target들을 만든다. grid가 비었으면 InvalidArgument다.
+    static Result<RuntimeVirtualTexturePageTextures>
+    CreateTextures(RenderGraph& graph, const RuntimeVirtualTexturePageGrid& grid,
+                   const RuntimeVirtualTexturePageTargets& targets) noexcept;
+
+    // textures의 앞 칸부터 pages.Size()개를 context의 풀에 넣는다. 칸의 번호가 pages의 번호다.
+    // 오류: SetShaders 전 NotReady, 페이지가 없거나 격자보다 많음과 풀의 layer 수가 다름
+    // InvalidArgument, 셰이더가 없음 NotFound, 그래프와 파이프라인의 오류.
+    Result<void> AddStorePasses(PipelineCache& cache, const RuntimeVirtualTextureShape& shape,
+                                const VirtualTextureProduceContext& context,
+                                const RuntimeVirtualTexturePageTextures& textures,
+                                Span<const VirtualTexturePageTarget> pages) noexcept;
+
+private:
+    // 풀로 복사할 원본이다. blockSide는 texel 하나가 덮는 타일의 texel 수다.
+    struct Sources {
+        GraphTexture layers[VirtualTextureMaxLayers];
+        int32 blockSide = 1;
+    };
+
+    Result<void> Compress(PipelineCache& cache, RenderGraph& graph,
+                          const RuntimeVirtualTextureShape& shape,
+                          const RuntimeVirtualTexturePageTextures& textures, IntVec2 used,
+                          Sources& out) noexcept;
+    Result<void> Pack(PipelineCache& cache, RenderGraph& graph,
+                      const RuntimeVirtualTextureShape& shape,
+                      const RuntimeVirtualTexturePageTextures& textures, IntVec2 used,
+                      Sources& out) noexcept;
+
+    Allocator* allocator_;
+    ShaderSet* shaders_ = nullptr;
+    // 번호가 퍼뮤테이션이다. 압축은 BC와 ETC다.
+    PostShaderPass compress_[VirtualTextureContentCount * 2];
+    PostShaderPass pack_[VirtualTextureContentCount];
+};
+
+} // namespace rocks::render

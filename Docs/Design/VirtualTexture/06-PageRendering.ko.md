@@ -97,10 +97,12 @@ masked 머티리얼은 opacity mask로 자른다. 불투명도는 노드의 Opac
 
 ## 6.5 압축과 복사
 
-- 그리는 중간 텍스처는 타일 여럿을 담는 격자 하나다. 한 프레임의 타일을 한 번에 그린다. 타일마다 viewport와 scissor를 바꾼다. 물체의 묶음은 페이지마다 만든다.
+- 그리는 중간 텍스처는 타일 여럿을 담는 격자 하나다. 격자의 타일을 한 번에 그린다. 타일마다 viewport와 scissor를 바꾼다. 물체의 묶음은 페이지마다 만든다.
+- 격자(`RuntimeVirtualTexturePageGrid`)의 한 변은 2048 texel까지다. 타일이 그보다 크면 하나씩 그린다. 한 프레임의 타일이 격자에 다 들어가지 않으면 격자를 여럿 그린다. 칸 수는 축마다 2의 거듭제곱이다. 프레임마다 타일 수가 조금씩 달라도 같은 크기의 임시 텍스처를 다시 쓰게 하기 위해서다. 압축과 정리는 타일이 있는 줄까지만 한다.
 - 압축 CS `RuntimeVirtualTextureCompress`가 격자 전체를 한 번에 정수 텍스처로 만든다. permutation은 내용 종류(압축하지 않는 `WorldHeight`는 뺀다)와 BC, ETC다. D3D에는 ETC 텍스처가 없으므로 ETC를 굽지 않는다. 8 byte 블록의 layer는 `RGBA16Uint`, 16 byte 블록의 layer는 `RGBA32Uint` 텍스처에 적는다. sRGB 형식인 layer의 색은 압축하기 전에 sRGB로 바꾼다. 법선 z의 부호는 0이나 1로 반올림한다. 아무것도 그리지 않은 자리의 값은 지울 때의 값이다: 색과 나머지는 0, 법선은 (0, 0, 1)이다.
 - 압축하지 않는 풀은 압축 CS 대신 정리 CS `RuntimeVirtualTexturePack`이 target들을 2.4절의 layer 배치로 옮긴다(`Mask4`와 `BaseColorNormalSpecular` 셋). `RGBA8Unorm`에 적고, sRGB인 layer의 색은 셰이더가 sRGB로 바꾼다. 풀의 sRGB 형식과는 복사로 이어진다. target과 layer의 배치가 같은 종류(`BaseColor`, `WorldHeight`, `Displacement`, `BaseColorNormalRoughness`)는 이 단계를 건너뛴다.
-- 어느 쪽이든 4.1절의 복사로 타일마다 풀에 놓는다.
+- 어느 쪽이든 4.1절의 복사로 타일마다 풀에 놓는다. layer마다 복사 pass 하나가 격자의 타일을 모두 옮긴다.
+- 압축 CS와 정리 CS는 그 종류의 타일을 처음 넣을 때 연다. 가상 텍스처를 쓰지 않는 프로젝트가 셰이더를 읽지 않게 한다. 클래스는 `RuntimeVirtualTexturePageGpu`다.
 
 ## 6.6 임시 타일
 

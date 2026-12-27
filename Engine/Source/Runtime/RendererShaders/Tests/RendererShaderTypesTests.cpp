@@ -735,8 +735,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 다층 표면(LayeredSurface 8.7절)의 해독 PS 여덟, 조명 PS 넷 둘, Radia 표면 PS 둘과 거친
         // 굴절 PS 하나다. adaptiveSurface가 있는 형식에만 있다.
         usize layeredSurfaceCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 31, 20, 31, 18, 13, 2, 19},
-                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0}};
+        // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
+        // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
+        usize virtualTexturePageCombinations;
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 31, 20, 31, 18, 13, 2, 19, 11},
+                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -847,7 +850,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지 테이블을 고치는 VS·PS(VirtualTexture 4.2절 — 모든 경로)다.
         constexpr usize VirtualTexturePageTableTypeCount = 2;
         const usize expectedCount =
-            VirtualTexturePageTableTypeCount + DrawnEngineMeshTypeCount * DrawnVertexInputCount +
+            VirtualTexturePageTableTypeCount + expected.virtualTexturePageCombinations +
+            DrawnEngineMeshTypeCount * DrawnVertexInputCount +
             VelocityTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
             VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +
             expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +

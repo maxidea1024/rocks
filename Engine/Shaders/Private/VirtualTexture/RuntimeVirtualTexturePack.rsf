@@ -4,8 +4,8 @@
 //
 // 차원: VIRTUAL_TEXTURE_CONTENT.
 #include "/Engine/Private/Color/ScaledYCoCg.rsh"
-#include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureTargets.rsh"
 #include "/Engine/Generated/RendererShaders/RuntimeVirtualTexturePackParameters.rsh"
+#include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureTargets.rsh"
 
 [numthreads(8, 8, 1)]
 void RuntimeVirtualTexturePackCompute(uint3 id : SV_DispatchThreadID) {

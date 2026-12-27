@@ -6,8 +6,8 @@
 // 차원: VIRTUAL_TEXTURE_CONTENT(WorldHeight는 압축하지 않는다), VIRTUAL_TEXTURE_ETC(D3D에는 없다).
 #include "/Engine/Private/Compute/BlockCompressionBc.rsh"
 #include "/Engine/Private/Compute/BlockCompressionEtc.rsh"
-#include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureTargets.rsh"
 #include "/Engine/Generated/RendererShaders/RuntimeVirtualTextureCompressParameters.rsh"
+#include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureTargets.rsh"
 
 uint4 CompressSmallColorBlock(float3 colors[16]) {
 #if VIRTUAL_TEXTURE_ETC
