@@ -189,7 +189,8 @@ TEST(RaySceneInstances_VirtualTextureOnlyRowsHideFromCameraRays) {
     add.desc.virtualTexture.mainPass = RenderVirtualTextureMainPass::Never;
     bench.pathTraced = true;
     REQUIRE(bench.Add(add) && bench.Add(InstanceAddOf(1, TranslationOf(200.0))));
-    CHECK(bench.scene.UpdateVirtualTexturePrimitives(false, true));
+    // 보이라는 view가 있으면 게임의 플래그 그대로다.
+    CHECK(!bench.scene.UpdateVirtualTexturePrimitives(false, true));
     REQUIRE(bench.Apply());
     REQUIRE(bench.instances.Candidates().Size() == 2);
     CHECK((bench.MaskOf(1) & RayMaskCamera) != 0);

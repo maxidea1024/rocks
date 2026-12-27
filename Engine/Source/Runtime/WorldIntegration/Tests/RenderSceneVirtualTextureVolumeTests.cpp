@@ -182,6 +182,44 @@ TEST(VirtualTextureVolume_ReachesTheRenderer) {
     CHECK(rig.changes->virtualTextureVolumeUpdates.IsEmpty());
 }
 
+// 게임이 부르는 다시 그리기와 미리 부르기는 장면에 들어간 볼륨에서만 렌더러로 간다.
+TEST(VirtualTextureVolume_SendsRedrawsAndPreloads) {
+    VolumeRig rig;
+    REQUIRE(rig.scene.Begin());
+    const ObjectHandle volume = rig.Spawn(VolumeTexture);
+    REQUIRE(!volume.IsNull());
+    const Box<double> box(Vec3d(0.0, 0.0, 0.0), Vec3d(100.0, 100.0, 10.0));
+    REQUIRE(rig.scene.world->With<Volume>(volume, [&](Volume& component) noexcept {
+        component.Invalidate(box);
+        component.InvalidateAll();
+        auto early = component.RequestPreload(box, 0);
+        CHECK(!early && early.Error() == ErrorCode::NotReady);
+    }));
+    REQUIRE(rig.Load(volume, VolumeTexture));
+    REQUIRE(rig.Frame());
+    CHECK(rig.changes->virtualTextureInvalidates.IsEmpty());
+
+    SharedPtr<render::VirtualTexturePreload> preload;
+    REQUIRE(rig.scene.world->With<Volume>(volume, [&](Volume& component) noexcept {
+        component.Invalidate(box, render::VirtualTextureInvalidatePriority::High);
+        component.InvalidateAll();
+        auto requested = component.RequestPreload(box, 1);
+        CHECK(requested);
+        if (requested) {
+            preload = requested.Value();
+        }
+
+        // 같은 프레임에 렌더 상태를 다시 만들어도 잃지 않는다.
+        component.SetVisibility(false);
+    }));
+    REQUIRE(rig.Frame());
+    CHECK(rig.changes->virtualTextureInvalidates.Size() == 2);
+    REQUIRE(rig.changes->virtualTexturePreloads.Size() == 1);
+    CHECK(rig.changes->virtualTexturePreloads[0].level == 1);
+    REQUIRE(preload);
+    CHECK(preload->State() == render::VirtualTexturePreloadState::Waiting);
+}
+
 // 불러온 순서가 아니라 등록한 순서로 겨룬다. 다시 넣어도 순서를 지키고, 에셋을 바꾸거나 껐다가 켜면
 // 새로 등록한 것이다.
 TEST(VirtualTextureVolume_KeepsItsPlaceInTheOrder) {

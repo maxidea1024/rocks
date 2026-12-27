@@ -103,3 +103,29 @@ TEST(VirtualTextureDamage_AsksForEverythingWithoutMemory) {
     damage.Add(First(), Cube(0.0), true);
     CHECK(!damage.IsEverything() && damage.Textures().Size() == 1);
 }
+
+// 모두 다시 그리는 우선순위에는 상자를 모으지 않는다. 다른 우선순위는 그대로다.
+TEST(VirtualTextureDamage_AllReplacesTheBoxes) {
+    SystemAllocator allocator;
+    test::NFailAllocator memory(allocator);
+    VirtualTextureDamage damage(memory);
+    damage.Add(First(), Cube(0.0), false);
+    damage.Add(First(), Cube(0.0), true);
+    damage.AddAll(Textures[0], false);
+    damage.Add(First(), Cube(500.0), false);
+    REQUIRE(damage.Textures().Size() == 1);
+    const VirtualTextureDamage::Texture& texture = damage.Textures()[0];
+    CHECK(texture.all[0] && !texture.all[1]);
+    CHECK(texture.Boxes(false).IsEmpty() && texture.Boxes(true).Size() == 1);
+    damage.Clear();
+    CHECK(damage.IsEmpty());
+    damage.AddAll(Textures[1], true);
+    REQUIRE(damage.Textures().Size() == 1);
+    CHECK(damage.Textures()[0].all[1] && !damage.Textures()[0].all[0]);
+
+    VirtualTextureDamage unlisted(memory);
+    memory.FailFromAttempt(1);
+    unlisted.AddAll(Textures[0], false);
+    memory.DisableFailure();
+    CHECK(unlisted.IsEverything());
+}

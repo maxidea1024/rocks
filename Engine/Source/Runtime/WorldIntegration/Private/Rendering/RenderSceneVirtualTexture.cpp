@@ -51,4 +51,24 @@ void RenderSceneSubsystem::RemoveVirtualTextureVolume(
     virtualTextureVolumes_.Remove(id);
 }
 
+void RenderSceneSubsystem::InvalidateVirtualTexture(
+    render::RenderVirtualTextureVolumeId id, const Box<double>& world,
+    render::VirtualTextureInvalidatePriority priority) noexcept {
+    CheckVirtualTextureVolumesOpen(connection_);
+    virtualTextureVolumes_.Invalidate(id, world, priority);
+}
+
+void RenderSceneSubsystem::InvalidateAllVirtualTexture(
+    render::RenderVirtualTextureVolumeId id,
+    render::VirtualTextureInvalidatePriority priority) noexcept {
+    CheckVirtualTextureVolumesOpen(connection_);
+    virtualTextureVolumes_.InvalidateAll(id, priority);
+}
+
+Result<SharedPtr<render::VirtualTexturePreload>> RenderSceneSubsystem::RequestVirtualTexturePreload(
+    render::RenderVirtualTextureVolumeId id, const Box<double>& world, uint32 level) noexcept {
+    CheckVirtualTextureVolumesOpen(connection_);
+    return virtualTextureVolumes_.RequestPreload(id, world, level);
+}
+
 } // namespace rocks

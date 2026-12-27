@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderVirtualTextureRequests.h>
 #include <RenderData/RenderVirtualTextureVolumeDesc.h>
 
 namespace rocks {
@@ -50,6 +51,22 @@ public:
     void Update(render::RenderVirtualTextureVolumeId id,
                 const render::RenderVirtualTextureVolumeDesc& desc) noexcept;
 
+    // 볼륨의 가상 텍스처에서 world에 닿는 곳을 다시 그리게 한다. 실패하지 않는다: 보내지 못한 채
+    // MaxInvalidates보다 많이 쌓이거나 메모리가 없으면 전체를 다시 그린다. 모르는 id거나 상자가
+    // 비었거나 유한하지 않으면 무동작이다.
+    void Invalidate(render::RenderVirtualTextureVolumeId id, const Box<double>& world,
+                    render::VirtualTextureInvalidatePriority priority) noexcept;
+
+    // 볼륨의 가상 텍스처를 모두 다시 그리게 한다. 모르는 id면 무동작이다.
+    void InvalidateAll(render::RenderVirtualTextureVolumeId id,
+                       render::VirtualTextureInvalidatePriority priority) noexcept;
+
+    // 볼륨의 가상 텍스처를 미리 만들게 한다. 보내기 전에 볼륨이 없어지면 돌려준 것이 실패한다.
+    // 오류: 모르는 id면 NotFound, 상자가 비었거나 유한하지 않으면 InvalidArgument, 할당 실패.
+    Result<SharedPtr<render::VirtualTexturePreload>>
+    RequestPreload(render::RenderVirtualTextureVolumeId id, const Box<double>& world,
+                   uint32 level) noexcept;
+
     // 볼륨을 뺀다. 모르는 id(Clear 앞에 받은 것 등)면 무동작이다.
     void Remove(render::RenderVirtualTextureVolumeId id) noexcept;
 
@@ -61,6 +78,9 @@ public:
 
     // 연결을 뗀다. 모두 잊지만 순서 번호와 id의 generation은 이어 간다.
     void Clear() noexcept;
+
+    // 볼륨과 우선순위마다 보내지 못한 채 모아 두는 다시 그리기 상자의 상한이다.
+    static constexpr usize MaxInvalidates = 32;
 
     // 넣은 볼륨의 수다.
     uint32 Count() const noexcept {
@@ -83,6 +103,8 @@ private:
         bool sent = false;
         bool dirty = false;
         bool inFlight = false;
+        // 우선순위마다, 모두 다시 그린다. 참이면 그 우선순위의 상자를 모으지 않는다.
+        bool invalidatesAll[render::VirtualTextureInvalidatePriorityCount]{};
     };
 
     Entry* Find(render::RenderVirtualTextureVolumeId id) noexcept;
@@ -90,11 +112,17 @@ private:
     usize FindLeaving(const render::RenderVirtualTextureVolumeDesc& desc) const noexcept;
     // 자리를 비운다. generation은 남긴다.
     static void Reset(Entry& entry) noexcept;
+    Result<void> BuildVolumes(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    Result<void> BuildRequests(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 그 볼륨의 요청도 버린다. 미리 부르기는 실패한다.
     void Free(usize index) noexcept;
 
     Array<Entry> entries_;
     // 비우기가 실패하지 않게 entries_만큼의 자리를 늘 잡아 둔다.
     Array<uint32> freeEntries_;
+    // 렌더러가 아직 받지 않은 요청이다. 빼는 중인 볼륨은 되살아날 수 있어 그 요청도 남긴다.
+    Array<render::RenderVirtualTextureInvalidate> invalidates_;
+    Array<render::RenderVirtualTexturePreload> preloads_;
     uint64 lastOrder_ = 0;
     uint32 count_ = 0;
 };

@@ -14,6 +14,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RuntimeVirtualTextureValues.h>
 #include <Renderer/RuntimeVirtualTextureLayout.h>
+#include <Renderer/VirtualTexturePreloadRequest.h>
 #include <Renderer/VirtualTextureSettings.h>
 #include <Renderer/VirtualTextureSystem.h>
 
@@ -100,11 +101,19 @@ public:
     void Invalidate(const RenderSceneId& scene, const VirtualTextureDamage& damage,
                     VirtualTextureGpu& textures, uint64 frame) const noexcept;
 
-    // 장면의 것을 모두 잊는다. 가상 텍스처 자체는 VirtualTextureGpu::RemoveScene이 없앤다.
+    // 장면이 받은 미리 부르기를 가져가고 requests를 비운다(8.4절). 다음 Update가 그 가상 텍스처가
+    // 보일 때 시작하고, 그 뒤의 Update가 결과를 적는다. 준비하던 것으로 바뀌면 바뀐 것에 다시
+    // 부른다.
+    void TakePreloads(const RenderSceneId& scene,
+                      Array<VirtualTexturePreloadRequest>& requests) noexcept;
+
+    // 장면의 것을 모두 잊는다. 끝나지 않은 미리 부르기는 실패한다. 가상 텍스처 자체는
+    // VirtualTextureGpu::RemoveScene이 없앤다.
     void RemoveScene(const RenderSceneId& scene) noexcept;
 
-    // 모두 잊는다. VirtualTextureGpu::Release를 함께 부른다.
+    // 모두 잊는다. 끝나지 않은 미리 부르기는 실패한다. VirtualTextureGpu::Release를 함께 부른다.
     void Clear() noexcept {
+        preloads_.Clear();
         entries_.Clear();
     }
 
@@ -169,6 +178,16 @@ private:
         RuntimeVirtualTextureShape wanted;
         // 만들지 못했다고 알렸는지다. 자리가 달라지는 모양으로 바뀌거나 만들고 나면 지운다.
         bool reported = false;
+        // 마지막으로 만들지 못한 까닭이다. 만들었으면 None이다.
+        ErrorCode error = ErrorCode::None;
+    };
+
+    struct Preload {
+        RenderSceneId scene;
+        VirtualTexturePreloadRequest request;
+        // running을 부른 가상 텍스처다. 시작하지 않았으면 null이다.
+        VirtualTextureId target;
+        VirtualTexturePreloadId running;
     };
 
     const Entry* Find(const RenderSceneId& scene, RenderVirtualTextureId texture) const noexcept;
@@ -181,6 +200,11 @@ private:
                     Array<RenderHandle>& retired) noexcept;
     void UpdateEntry(const SceneGpuFrame& frame, Entry& entry,
                      const RuntimeVirtualTextureShape& shape, VirtualTextureGpu& textures) noexcept;
+    void UpdatePreloads(const RenderSceneId& scene, const RenderVirtualTextureVolumeTable& volumes,
+                        bool enabled, VirtualTextureGpu& textures) noexcept;
+    // 끝났으면(실패와 취소도) 참이다.
+    bool AdvancePreload(Preload& preload, const RenderVirtualTextureVolumeTable& volumes,
+                        bool enabled, VirtualTextureGpu& textures) const noexcept;
     // entry.wanted를 만들어 준비 중인 자리에 둔다.
     Result<void> Create(const SceneGpuFrame& frame, Entry& entry,
                         VirtualTextureGpu& textures) noexcept;
@@ -188,6 +212,8 @@ private:
     Allocator* allocator_;
     RuntimeVirtualTexturePainter* painter_;
     Array<Entry> entries_;
+    // 받은 순서다.
+    Array<Preload> preloads_;
 };
 
 } // namespace rocks::render

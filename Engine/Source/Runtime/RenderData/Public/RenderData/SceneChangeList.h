@@ -26,6 +26,7 @@
 #include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/RenderVirtualTextureRequests.h>
 #include <RenderData/RenderVirtualTextureVolumeDesc.h>
 #include <RenderData/TerrainEditorDisplay.h>
 
@@ -362,6 +363,9 @@ struct SceneChangeList {
     Span<const RenderVirtualTextureVolumeId> virtualTextureVolumeRemoves;
     Span<const RenderVirtualTextureVolumeAdd> virtualTextureVolumeAdds;
     Span<const RenderVirtualTextureVolumeUpdate> virtualTextureVolumeUpdates;
+    // 게임이 부른 다시 그리기와 미리 부르기다. 볼륨의 값 교체 다음에 적용한다(8.3–8.4절).
+    Span<const RenderVirtualTextureInvalidate> virtualTextureInvalidates;
+    Span<const RenderVirtualTexturePreload> virtualTexturePreloads;
     // 지형 component(Docs/Design/Renderer 45.2.2절 TNR1 — 지역 안개 볼륨 다음, 머티리얼 제거 앞에
     // 제거 → 추가 → 값 교체 순으로 적용 — 같은 packet의 머티리얼 추가를 가리킬 수 있다)다.
     Span<const RenderTerrainId> terrainRemoves;
@@ -409,8 +413,9 @@ struct SceneChangeList {
 // 매 packet 오므로 목록 유무로 보지 않는다(값이 바뀐 갱신은 렌더러가
 // RenderScene::ClothChangeFrame으로 따로 본다 — 38.5e절 RS12e). sparse volume texture 스트리밍
 // 요청(sparseVolumeTextureRequests)도 소비자가 프레임마다 다시 싣는 지금 값이라 보지 않는다(48.9절
-// 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). SceneChangeList에 칸을 더하면 여기에도
-// 더한다.
+// 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). 가상 텍스처를 미리 부르는
+// 요청(virtualTexturePreloads)은 그림을 바꾸지 않아 보지 않는다. SceneChangeList에 칸을 더하면
+// 여기에도 더한다.
 //
 // 사용 예(받아들여진 packet마다):
 //   if (HasSceneChanges(packet.changes)) { views.NotifySceneChanged(packet.scene); }
@@ -440,7 +445,8 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.heterogeneousVolumeUpdates.IsEmpty() ||
         !changes.virtualTextureVolumeRemoves.IsEmpty() ||
         !changes.virtualTextureVolumeAdds.IsEmpty() ||
-        !changes.virtualTextureVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
+        !changes.virtualTextureVolumeUpdates.IsEmpty() ||
+        !changes.virtualTextureInvalidates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
         !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.terrainPolyteUpdates.IsEmpty() ||
         !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||

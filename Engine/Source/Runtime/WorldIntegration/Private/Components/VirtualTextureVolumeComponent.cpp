@@ -320,6 +320,30 @@ void VirtualTextureVolumeComponent::SendVolume() noexcept {
     }
 }
 
+void VirtualTextureVolumeComponent::Invalidate(
+    const Box<double>& world, render::VirtualTextureInvalidatePriority priority) noexcept {
+    if (RenderSceneSubsystem* const scene = RenderScene(); scene != nullptr && !volume_.IsNull()) {
+        scene->InvalidateVirtualTexture(volume_, world, priority);
+    }
+}
+
+void VirtualTextureVolumeComponent::InvalidateAll(
+    render::VirtualTextureInvalidatePriority priority) noexcept {
+    if (RenderSceneSubsystem* const scene = RenderScene(); scene != nullptr && !volume_.IsNull()) {
+        scene->InvalidateAllVirtualTexture(volume_, priority);
+    }
+}
+
+Result<SharedPtr<render::VirtualTexturePreload>>
+VirtualTextureVolumeComponent::RequestPreload(const Box<double>& world, uint32 level) noexcept {
+    RenderSceneSubsystem* const scene = RenderScene();
+    if (scene == nullptr || volume_.IsNull()) {
+        return Result<SharedPtr<render::VirtualTexturePreload>>::Failure(ErrorCode::NotReady);
+    }
+
+    return scene->RequestVirtualTexturePreload(volume_, world, level);
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 Result<void> VirtualTextureVolumeComponent::SettleEditedField(Guid field) noexcept {
     using Type = GeneratedType<VirtualTextureVolumeComponent>;

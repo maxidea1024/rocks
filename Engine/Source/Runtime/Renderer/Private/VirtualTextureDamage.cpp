@@ -63,30 +63,48 @@ void Insert(Box<double>* boxes, uint32& count, const Box<double>& added) noexcep
 VirtualTextureDamage::VirtualTextureDamage(Allocator& allocator) noexcept : textures_(allocator) {
 }
 
+VirtualTextureDamage::Texture*
+VirtualTextureDamage::FindOrAdd(RenderVirtualTextureId texture) noexcept {
+    for (Texture& target : textures_) {
+        if (target.texture == texture) {
+            return &target;
+        }
+    }
+
+    Texture created;
+    created.texture = texture;
+    if (!textures_.TryPushBack(created)) {
+        textures_.Clear();
+        everything_ = true;
+        return nullptr;
+    }
+
+    return &textures_.Last();
+}
+
 void VirtualTextureDamage::Add(Span<const RenderVirtualTextureId> textures,
                                const Box<double>& world, bool high) noexcept {
-    if (!world.IsValid() || everything_) {
+    if (!world.IsValid()) {
         return;
     }
 
     for (const RenderVirtualTextureId texture : textures) {
-        usize index = 0;
-        while (index < textures_.Size() && !(textures_[index].texture == texture)) {
-            ++index;
+        Texture* const target = everything_ ? nullptr : FindOrAdd(texture);
+        if (target == nullptr) {
+            return;
         }
 
-        if (index == textures_.Size()) {
-            Texture created;
-            created.texture = texture;
-            if (!textures_.TryPushBack(created)) {
-                textures_.Clear();
-                everything_ = true;
-                return;
-            }
+        const usize priority = high ? 1 : 0;
+        if (!target->all[priority]) {
+            Insert(target->boxes[priority], target->counts[priority], world);
         }
+    }
+}
 
-        Texture& target = textures_[index];
-        Insert(target.boxes[high ? 1 : 0], target.counts[high ? 1 : 0], world);
+void VirtualTextureDamage::AddAll(RenderVirtualTextureId texture, bool high) noexcept {
+    if (Texture* const target = everything_ ? nullptr : FindOrAdd(texture)) {
+        target->all[high ? 1 : 0] = true;
+        target->counts[high ? 1 : 0] = 0;
     }
 }
 

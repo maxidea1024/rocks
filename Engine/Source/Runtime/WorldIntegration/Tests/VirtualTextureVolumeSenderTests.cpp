@@ -229,4 +229,149 @@ TEST(VirtualTextureVolumeSender_RefusesBadValuesAndSurvivesNoMemory) {
     sender.Commit(true);
 }
 
+Box<double> RequestedBox(double at) noexcept {
+    return Box<double>(Vec3d(at, 0.0, 0.0), Vec3d(at + 10.0, 10.0, 10.0));
+}
+
+constexpr auto NormalPriority = render::VirtualTextureInvalidatePriority::Normal;
+constexpr auto HighPriority = render::VirtualTextureInvalidatePriority::High;
+
+// 거부된 요청은 다시 싣고, 받은 요청은 한 번만 싣는다.
+TEST(VirtualTextureVolumeSender_SendsRequestsUntilAccepted) {
+    SenderRig rig;
+    auto volume = rig.sender.Add(rig.Desc());
+    REQUIRE(volume);
+    rig.sender.Invalidate(volume.Value(), RequestedBox(0.0), HighPriority);
+    auto preload = rig.sender.RequestPreload(volume.Value(), RequestedBox(20.0), 3);
+    REQUIRE(preload);
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(rig.Build());
+        REQUIRE(rig.changes.virtualTextureInvalidates.Size() == 1);
+        const render::RenderVirtualTextureInvalidate& sent =
+            rig.changes.virtualTextureInvalidates[0];
+        CHECK(sent.volume == volume.Value() && !sent.everything);
+        CHECK(sent.priority == HighPriority && sent.world.max.x == 10.0);
+        REQUIRE(rig.changes.virtualTexturePreloads.Size() == 1);
+        CHECK(rig.changes.virtualTexturePreloads[0].volume == volume.Value());
+        CHECK(rig.changes.virtualTexturePreloads[0].level == 3);
+        rig.sender.Commit(round == 1);
+        CHECK(preload.Value()->State() == render::VirtualTexturePreloadState::Waiting);
+    }
+
+    // 이제 packet만 갖는다. packet이 사라지면 실패로 끝난다.
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTextureInvalidates.IsEmpty());
+    CHECK(rig.changes.virtualTexturePreloads.IsEmpty());
+    CHECK(preload.Value()->Error() == ErrorCode::NotFound);
+}
+
+// 상자가 너무 많거나 메모리가 없으면 그 우선순위는 전체다. 범위를 잃지 않는다.
+TEST(VirtualTextureVolumeSender_TooManyInvalidatesBecomeAll) {
+    SystemAllocator backing;
+    test::NFailAllocator allocator(backing);
+    FrameArena arena(backing);
+    VirtualTextureVolumeSender sender(allocator);
+    render::RenderVirtualTextureVolumeDesc desc;
+    desc.texture = render::RenderVirtualTextureId{SenderTexture};
+    desc.order = sender.NextOrder();
+    auto volume = sender.Add(desc);
+    REQUIRE(volume);
+    sender.Invalidate(volume.Value(), RequestedBox(0.0), HighPriority);
+    for (usize index = 0; index < VirtualTextureVolumeSender::MaxInvalidates; ++index) {
+        sender.Invalidate(volume.Value(), RequestedBox(20.0 * index), NormalPriority);
+    }
+
+    render::SceneChangeList changes;
+    REQUIRE(sender.Build(arena, changes));
+    CHECK(changes.virtualTextureInvalidates.Size() ==
+          VirtualTextureVolumeSender::MaxInvalidates + 1);
+    sender.Commit(false);
+    sender.Invalidate(volume.Value(), RequestedBox(0.0), NormalPriority);
+    sender.Invalidate(volume.Value(), RequestedBox(1.0), NormalPriority);
+    REQUIRE(sender.Build(arena, changes));
+    REQUIRE(changes.virtualTextureInvalidates.Size() == 2);
+    CHECK(changes.virtualTextureInvalidates[0].everything);
+    CHECK(changes.virtualTextureInvalidates[0].priority == NormalPriority);
+    CHECK(!changes.virtualTextureInvalidates[1].everything);
+    CHECK(changes.virtualTextureInvalidates[1].priority == HighPriority);
+    sender.Commit(true);
+    changes = render::SceneChangeList{};
+    REQUIRE(sender.Build(arena, changes));
+    CHECK(changes.virtualTextureInvalidates.IsEmpty());
+    sender.Commit(true);
+
+    VirtualTextureVolumeSender starved(allocator);
+    auto other = starved.Add(desc);
+    REQUIRE(other);
+    allocator.FailFromAttempt(1);
+    starved.Invalidate(other.Value(), RequestedBox(0.0), HighPriority);
+    auto refused = starved.RequestPreload(other.Value(), RequestedBox(0.0), 0);
+    allocator.DisableFailure();
+    CHECK(!refused && refused.Error() == ErrorCode::OutOfMemory);
+    REQUIRE(starved.Build(arena, changes));
+    REQUIRE(changes.virtualTextureInvalidates.Size() == 1);
+    CHECK(changes.virtualTextureInvalidates[0].everything);
+    CHECK(changes.virtualTextureInvalidates[0].priority == HighPriority);
+    CHECK(changes.virtualTexturePreloads.IsEmpty());
+}
+
+// 렌더 상태를 다시 만드는 볼륨은 요청을 잃지 않는다. 정말 없어진 볼륨의 것은 실패로 끝난다.
+TEST(VirtualTextureVolumeSender_RequestsFollowTheVolume) {
+    SenderRig rig;
+    const render::RenderVirtualTextureVolumeDesc desc = rig.Desc();
+    auto volume = rig.sender.Add(desc);
+    REQUIRE(volume && rig.Build());
+    rig.sender.Commit(true);
+    rig.sender.InvalidateAll(volume.Value(), NormalPriority);
+    auto kept = rig.sender.RequestPreload(volume.Value(), RequestedBox(0.0), 0);
+    REQUIRE(kept);
+    rig.sender.Remove(volume.Value());
+    REQUIRE(rig.sender.Add(desc));
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTextureInvalidates.Size() == 1);
+    CHECK(rig.changes.virtualTexturePreloads.Size() == 1);
+    CHECK(kept.Value()->State() == render::VirtualTexturePreloadState::Waiting);
+    rig.sender.Commit(true);
+
+    // 빠지는 볼륨의 요청은 싣지 않는다.
+    rig.sender.InvalidateAll(volume.Value(), HighPriority);
+    auto removed = rig.sender.RequestPreload(volume.Value(), RequestedBox(0.0), 0);
+    REQUIRE(removed);
+    rig.sender.Remove(volume.Value());
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTextureVolumeRemoves.Size() == 1);
+    CHECK(rig.changes.virtualTextureInvalidates.IsEmpty());
+    CHECK(rig.changes.virtualTexturePreloads.IsEmpty());
+    rig.sender.Commit(true);
+    CHECK(removed.Value()->Error() == ErrorCode::NotFound);
+
+    // 보내기 전에 뺀 것과 연결을 뗀 것이다.
+    auto unsent = rig.sender.Add(rig.Desc());
+    REQUIRE(unsent);
+    auto early = rig.sender.RequestPreload(unsent.Value(), RequestedBox(0.0), 0);
+    REQUIRE(early);
+    rig.sender.Remove(unsent.Value());
+    CHECK(early.Value()->Error() == ErrorCode::NotFound);
+    auto last = rig.sender.Add(rig.Desc());
+    REQUIRE(last);
+    auto detached = rig.sender.RequestPreload(last.Value(), RequestedBox(0.0), 0);
+    REQUIRE(detached);
+    rig.sender.Clear();
+    CHECK(detached.Value()->Error() == ErrorCode::NotFound);
+
+    // 모르는 id와 잘못된 상자다.
+    rig.sender.Invalidate(last.Value(), RequestedBox(0.0), NormalPriority);
+    rig.sender.InvalidateAll(last.Value(), NormalPriority);
+    auto stale = rig.sender.RequestPreload(last.Value(), RequestedBox(0.0), 0);
+    CHECK(!stale && stale.Error() == ErrorCode::NotFound);
+    auto current = rig.sender.Add(rig.Desc());
+    REQUIRE(current);
+    rig.sender.Invalidate(current.Value(), Box<double>::Empty(), NormalPriority);
+    auto invalid = rig.sender.RequestPreload(current.Value(), Box<double>::Empty(), 0);
+    CHECK(!invalid && invalid.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTextureInvalidates.IsEmpty());
+    CHECK(rig.changes.virtualTexturePreloads.IsEmpty());
+}
+
 } // namespace virtual_texture_volume_sender_tests_file

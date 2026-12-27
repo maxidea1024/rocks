@@ -200,6 +200,30 @@ TEST(VirtualTextureSceneDamage_FollowsMaterialsAndSections) {
     REQUIRE(bench.Step());
     CHECK(bench.Boxes().Size() == 1);
 
+    // 다른 머티리얼을 배정한다.
+    TestMaterialOptions options;
+    options.usesParameter = true;
+    TestMaterial tinted(bench.allocator, options);
+    constexpr RenderMaterialId TintedId{SlotHandle{1, 1}};
+    REQUIRE(tinted.ready && bench.materials.table.Add(TintedId, tinted.Desc()));
+    REQUIRE(bench.Step());
+    CHECK(bench.Boxes().IsEmpty());
+    const RenderMaterialAssignment assignment{InstanceId(0), 0, TintedId};
+    SceneChangeList assigned;
+    assigned.materialAssignments = Span<const RenderMaterialAssignment>(&assignment, 1);
+    REQUIRE(bench.Step(assigned));
+    CHECK(bench.Boxes().Size() == 1);
+
+    // 파라미터 값만 바뀌었다.
+    tinted.parameters[0].defaults[0] = 0.9f;
+    RenderMaterialUpdate tint;
+    tint.id = TintedId;
+    tint.parameters = tinted.parameters.View();
+    REQUIRE(bench.materials.table.Update(tint));
+    CHECK(!bench.materials.table.Changed().IsEmpty());
+    REQUIRE(bench.Step());
+    CHECK(bench.Boxes().IsEmpty());
+
     const uint8 hidden = RenderSectionHidden;
     RenderInstanceSectionStates states;
     states.id = InstanceId(0);
@@ -210,6 +234,54 @@ TEST(VirtualTextureSceneDamage_FollowsMaterialsAndSections) {
     CHECK(bench.Boxes().Size() == 1);
     REQUIRE(bench.Step(changes));
     CHECK(bench.Boxes().IsEmpty());
+}
+
+// 섹션의 선택 표시는 윤곽선만 바꾼다.
+TEST(VirtualTextureSceneDamage_IgnoresSectionOutlines) {
+    DamageBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
+    const uint8 notOutlined = RenderSectionNotOutlined;
+    RenderInstanceSectionStates states;
+    states.id = InstanceId(0);
+    states.states = Span<const uint8>(&notOutlined, 1);
+    SceneChangeList changes;
+    changes.sectionStateUpdates = Span<const RenderInstanceSectionStates>(&states, 1);
+    REQUIRE(bench.Step(changes));
+    CHECK(bench.scene.PendingVirtualTextureDamage().IsEmpty());
+}
+
+// 자리는 그대로이고 Actor의 위치만 바뀌어도 머티리얼이 읽을 수 있어 다시 그린다.
+TEST(VirtualTextureSceneDamage_FollowsTheActorPosition) {
+    DamageBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
+    REQUIRE(bench.Move(0, 0.0));
+    CHECK(bench.Boxes().IsEmpty());
+    RenderInstanceTransform update;
+    update.id = InstanceId(0);
+    update.localToWorld = TranslationOf(0.0);
+    update.actorWorldPosition = Vec3d(0.0, 70.0, 0.0);
+    SceneChangeList changes;
+    changes.transforms = Span<const RenderInstanceTransform>(&update, 1);
+    REQUIRE(bench.Step(changes));
+    CHECK(bench.IsOne(-50.0, 50.0));
+}
+
+// 머티리얼은 장면들이 함께 쓴다. 다른 장면을 적용하는 프레임에 바뀐 것도 이 장면의 다음 적용이
+// 모은다.
+TEST(VirtualTextureSceneDamage_RemembersMaterialsChangedByAnotherScene) {
+    DamageBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
+    REQUIRE(bench.Step());
+    CHECK(bench.Boxes().IsEmpty());
+    REQUIRE(bench.materials.table.Replace(DrawMaterialId, bench.materials.material.Desc()));
+    bench.scene.ApplyMaterialChanges(bench.materials.table, false);
+    bench.materials.table.ClearChanged();
+    CHECK(bench.Boxes().IsEmpty());
+    REQUIRE(bench.Step());
+    CHECK(bench.IsOne(-50.0, 50.0));
 }
 
 TEST(VirtualTextureSceneDamage_FollowsSplineShapes) {
@@ -258,4 +330,27 @@ TEST(VirtualTextureSceneDamage_RedrawsOnlyTheChangedSlots) {
     REQUIRE(bench.Boxes().Size() == 2);
     CHECK(DamageBench::Matches(bench.Boxes()[0], -50.0, 6050.0));
     CHECK(DamageBench::Matches(bench.Boxes()[1], 9950.0, 16050.0));
+}
+
+// 자리의 custom data도 그림이다. 바뀐 자리가 너무 많으면 하나씩 보지 않고 묶음 전체다.
+TEST(VirtualTextureSceneDamage_FollowsSlotDataAndLargeUpdates) {
+    DamageBench bench;
+    REQUIRE(bench.ready);
+    constexpr uint32 SlotCount = 1100;
+    REQUIRE(bench.Add(DamageBench::Painted(GroupAddOf(0, Mat4d::Identity()))));
+    REQUIRE(bench.UpdateGroup(AllSlots(InstanceId(0), GroupValues(SlotCount, 2),
+                                       MakeLinePayload(bench.allocator, SlotCount, 1000.0, 2))));
+    GroupUpdate custom(bench.allocator, InstanceId(0), GroupValues(SlotCount, 2));
+    const float values[] = {0.5f, 0.25f};
+    custom.Custom(3, values);
+    REQUIRE(bench.UpdateGroup(custom.View()));
+    CHECK(bench.IsOne(2950.0, 3050.0));
+
+    GroupUpdate many(bench.allocator, InstanceId(0), GroupValues(SlotCount, 2));
+    for (uint32 slot = 0; slot < 1025; ++slot) {
+        many.Place(slot, GroupLocalAt(1000.0 * slot, 0.0, 0.0));
+    }
+
+    REQUIRE(bench.UpdateGroup(many.View()));
+    CHECK(bench.IsOne(-50.0, 1000.0 * (SlotCount - 1) + 50.0));
 }

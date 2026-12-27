@@ -180,7 +180,7 @@ public:
         return virtualTextureVolumes_.NextOrder();
     }
 
-    // 볼륨을 넣고, 바꾸고, 뺀다(VirtualTextureVolumeSender의 같은 이름의 함수).
+    // 볼륨을 넣고, 바꾸고, 빼고, 다시 그리거나 미리 만들게 한다(VirtualTextureVolumeSender의 함수).
     // VirtualTextureVolumeComponent가 부른다. 넣기는 연결이 있어야 하고 없으면 NotReady다.
     // BuildFrame과 Commit 사이에 부르면 Fatal이다.
     Result<render::RenderVirtualTextureVolumeId>
@@ -188,6 +188,13 @@ public:
     void UpdateVirtualTextureVolume(render::RenderVirtualTextureVolumeId id,
                                     const render::RenderVirtualTextureVolumeDesc& desc) noexcept;
     void RemoveVirtualTextureVolume(render::RenderVirtualTextureVolumeId id) noexcept;
+    void InvalidateVirtualTexture(render::RenderVirtualTextureVolumeId id, const Box<double>& world,
+                                  render::VirtualTextureInvalidatePriority priority) noexcept;
+    void InvalidateAllVirtualTexture(render::RenderVirtualTextureVolumeId id,
+                                     render::VirtualTextureInvalidatePriority priority) noexcept;
+    Result<SharedPtr<render::VirtualTexturePreload>>
+    RequestVirtualTexturePreload(render::RenderVirtualTextureVolumeId id, const Box<double>& world,
+                                 uint32 level) noexcept;
 
     // --- 후처리 에셋(51.9.3절 PP6a2·51.9.7절 PP6d) ---
     // 층의 LUT·마스크·커브 같은 에셋을 post에 싣고, materials가 null이 아니면 후처리 머티리얼을 그

@@ -403,6 +403,18 @@ TEST(VirtualTexturePrimitives_RendererGathersTheConditions) {
     REQUIRE(frame(changes, {}));
     const RenderScene* const scene = renderer.FindScene(PrimitiveScene);
     REQUIRE(scene != nullptr);
+    // 그리지 못하는 렌더러는 미리 부르기를 기다리게 하지 않는다.
+    auto preload = SharedPtr<VirtualTexturePreload>::TryMake(allocator);
+    REQUIRE(preload);
+    auto source = SharedPtr<VirtualTexturePreloadSource>::TryMake(allocator, preload.Value());
+    REQUIRE(source);
+    const RenderVirtualTexturePreload request{
+        volume.id, Box<double>(Vec3d(0.0, 0.0, 0.0), Vec3d(1.0, 1.0, 1.0)), 0, source.Value()};
+    SceneChangeList requests;
+    requests.virtualTexturePreloads = Span<const RenderVirtualTexturePreload>(&request, 1);
+    REQUIRE(frame(requests, {}));
+    CHECK(preload.Value()->Error() == ErrorCode::Unsupported);
+
     // 장치 지원을 알리기 전이다. Never만 뺀다.
     CHECK(scene->Flags(0) == DrawnFlags && scene->Flags(1) == 0);
 

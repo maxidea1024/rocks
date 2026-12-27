@@ -2,12 +2,15 @@
 
 #include <AssetRuntime/PerPlatformBool.h>
 #include <Base/Types.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/SoftObjectRef.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderVirtualTextureRequests.h>
 #include <RenderData/RuntimeVirtualTextureValues.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <World/SceneComponent.h>
@@ -78,6 +81,24 @@ public:
     Result<void> SetEnableInGame(const PerPlatformBool& enable) noexcept {
         return AssignEnableInGame(enable);
     }
+
+    // 세계 상자 world에 닿는 곳을 다시 그린다. 렌더러가 스스로 알지 못하는 변화(동적 머티리얼의
+    // 파라미터 등) 뒤에 부른다. 다시 그릴 때까지 옛 그림이 보인다. 비었거나 유한하지 않은 상자,
+    // 아직 장면에 없는 볼륨이면 무동작이다(장면에 들어갈 때 처음부터 그린다).
+    void Invalidate(const Box<double>& world,
+                    render::VirtualTextureInvalidatePriority priority =
+                        render::VirtualTextureInvalidatePriority::Normal) noexcept;
+
+    // 모두 다시 그린다(UE는 크기가 0인 bounds로 부른다).
+    void InvalidateAll(render::VirtualTextureInvalidatePriority priority =
+                           render::VirtualTextureInvalidatePriority::Normal) noexcept;
+
+    // 세계 상자 world를 덮는 level의 페이지를 미리 만든다. level 0이 가장 자세하다. 순간 이동이나
+    // 컷신 앞에서 부르고, 돌려준 것으로 끝났는지 본다. 볼륨 밖의 상자는 바로 끝난다. 오류: 볼륨이
+    // 아직 장면에 없으면(에셋을 읽는 중 등) NotReady, 비었거나 유한하지 않은 상자면
+    // InvalidArgument, 할당 실패.
+    Result<SharedPtr<render::VirtualTexturePreload>> RequestPreload(const Box<double>& world,
+                                                                    uint32 level) noexcept;
 
     bool IsScalabilityEnabled() const noexcept {
         return enableScalability_;

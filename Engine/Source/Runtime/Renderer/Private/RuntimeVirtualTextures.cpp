@@ -111,7 +111,7 @@ Optional<VirtualTextureRegion> RuntimeVirtualTextureRegion(const Transform& loca
 
 RuntimeVirtualTextures::RuntimeVirtualTextures(Allocator& allocator,
                                                RuntimeVirtualTexturePainter& painter) noexcept
-    : allocator_(&allocator), painter_(&painter), entries_(allocator) {
+    : allocator_(&allocator), painter_(&painter), entries_(allocator), preloads_(allocator) {
 }
 
 const RuntimeVirtualTextures::Entry*
@@ -176,6 +176,14 @@ void RuntimeVirtualTextures::Invalidate(const RenderSceneId& scene,
     }
 
     for (const VirtualTextureDamage::Texture& texture : damage.Textures()) {
+        if (texture.all[1]) {
+            mark(texture.texture, nullptr, VirtualTextureDirty::High);
+        }
+
+        if (texture.all[0]) {
+            mark(texture.texture, nullptr, VirtualTextureDirty::Normal);
+        }
+
         for (const Box<double>& box : texture.Boxes(true)) {
             mark(texture.texture, &box, VirtualTextureDirty::High);
         }
@@ -190,6 +198,103 @@ void RuntimeVirtualTextures::RemoveScene(const RenderSceneId& scene) noexcept {
     for (usize index = entries_.Size(); index > 0; --index) {
         if (entries_[index - 1].scene == scene) {
             (void)entries_.TryRemoveAt(index - 1);
+        }
+    }
+
+    for (usize index = preloads_.Size(); index > 0; --index) {
+        if (preloads_[index - 1].scene == scene) {
+            (void)preloads_.TryRemoveAt(index - 1);
+        }
+    }
+}
+
+void RuntimeVirtualTextures::TakePreloads(const RenderSceneId& scene,
+                                          Array<VirtualTexturePreloadRequest>& requests) noexcept {
+    for (VirtualTexturePreloadRequest& request : requests) {
+        Preload preload;
+        preload.scene = scene;
+        preload.request = request;
+        if (auto added = preloads_.TryPushBack(Move(preload)); !added) {
+            request.source->Fail(added.Error());
+        }
+    }
+
+    requests.Clear();
+}
+
+bool RuntimeVirtualTextures::AdvancePreload(Preload& preload,
+                                            const RenderVirtualTextureVolumeTable& volumes,
+                                            bool enabled,
+                                            VirtualTextureGpu& textures) const noexcept {
+    const VirtualTexturePreloadRequest& request = preload.request;
+    if (!request.source->IsWaiting()) {
+        textures.CancelPreload(preload.running);
+        return true;
+    }
+
+    if (!enabled) {
+        request.source->Fail(ErrorCode::Unsupported);
+        return true;
+    }
+
+    const Entry* const entry = Find(preload.scene, request.texture);
+    if (entry == nullptr) {
+        // 쓰는 볼륨이 있는데 자리가 없으면 다음 Update가 목록에 넣는다.
+        if (volumes.FindActive(request.texture) != nullptr) {
+            return false;
+        }
+
+        request.source->Fail(ErrorCode::NotFound);
+        return true;
+    }
+
+    if (!entry->visible) {
+        if (entry->preparing || entry->error == ErrorCode::None) {
+            return false;
+        }
+
+        request.source->Fail(entry->error);
+        return true;
+    }
+
+    const VirtualTextureId visible = entry->visible->id;
+    if (preload.target == visible) {
+        if (textures.System().IsPreloading(preload.running)) {
+            return false;
+        }
+
+        request.source->Finish();
+        return true;
+    }
+
+    const Optional<VirtualTextureRegion> region =
+        RuntimeVirtualTextureRegion(entry->visible->surface.shape.localToWorld, request.world);
+    if (!region) {
+        // 볼륨 밖이라 만들 것이 없다.
+        request.source->Finish();
+        return true;
+    }
+
+    auto started = textures.Preload(visible, *region, request.level);
+    if (!started) {
+        request.source->Fail(started.Error());
+        return true;
+    }
+
+    preload.target = visible;
+    preload.running = started.Value();
+    return false;
+}
+
+void RuntimeVirtualTextures::UpdatePreloads(const RenderSceneId& scene,
+                                            const RenderVirtualTextureVolumeTable& volumes,
+                                            bool enabled, VirtualTextureGpu& textures) noexcept {
+    for (usize index = 0; index < preloads_.Size();) {
+        if (preloads_[index].scene == scene &&
+            AdvancePreload(preloads_[index], volumes, enabled, textures)) {
+            (void)preloads_.TryRemoveAt(index);
+        } else {
+            ++index;
         }
     }
 }
@@ -290,6 +395,7 @@ void RuntimeVirtualTextures::UpdateEntry(const SceneGpuFrame& frame, Entry& entr
     }
 
     const Result<void> created = Create(frame, entry, textures);
+    entry.error = created ? ErrorCode::None : created.Error();
     if (created) {
         entry.reported = false;
         ReportCreated(entry.texture, shape);
@@ -317,6 +423,7 @@ void RuntimeVirtualTextures::Update(const SceneGpuFrame& frame, const RenderScen
                                     VirtualTextureGpu& textures) noexcept {
     DropUnused(scene, volumes, settings.enabled, textures, frame.retired);
     if (!settings.enabled) {
+        UpdatePreloads(scene, volumes, false, textures);
         return;
     }
 
@@ -343,6 +450,8 @@ void RuntimeVirtualTextures::Update(const SceneGpuFrame& frame, const RenderScen
 
         UpdateEntry(frame, *entry, shape, textures);
     }
+
+    UpdatePreloads(scene, volumes, true, textures);
 }
 
 } // namespace rocks::render

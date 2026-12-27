@@ -371,6 +371,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.HeterogeneousVolumes().Apply(packet.changes);
     // 가상 텍스처 볼륨(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체)이다.
     scene.VirtualTextureVolumes().Apply(packet.changes);
+    scene.ApplyVirtualTextureRequests(packet.changes);
     // 지형 component(45.2.3절 TNR1 — 제거 → 추가 → 값 교체, 머티리얼 제거 앞)다. GPU Scene 바깥
     // 행은 아래 gpuScene.Update가 올린다.
     scene.Terrains().Apply(packet.changes, materials_, gpuScene);
@@ -405,9 +406,19 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
             showsVirtualTextureOnly || (view.editorView && view.showVirtualTexturePrimitives);
     }
 
-    const bool mainPassChanged = scene.UpdateVirtualTexturePrimitives(
-        virtualTextureSupported_ && virtualTextureEnabled_, showsVirtualTextureOnly);
+    const bool drawsVirtualTextures = virtualTextureSupported_ && virtualTextureEnabled_;
+    const bool mainPassChanged =
+        scene.UpdateVirtualTexturePrimitives(drawsVirtualTextures, showsVirtualTextureOnly);
+    // 장면은 이미 바뀌었다. 아래가 실패해도 다음 프레임이 바뀐 것을 알게 바로 올린다.
+    if (HasSceneChanges(packet.changes) || scene.ClothChangeFrame() == frame || mainPassChanged) {
+        ++pathTracingInvalidation_;
+    }
+
     scene.CollectVirtualTextureDamage(materials_);
+    if (!drawsVirtualTextures) {
+        scene.FailVirtualTexturePreloads(ErrorCode::Unsupported);
+    }
+
     // 섹션 상태 표의 자리를 GPU Scene 항목이 갖는다.
     if (auto updated = polyte_.UpdateSections(scene, meshes_, materials_); !updated) {
         gpuScene.RequestResync();
@@ -482,10 +493,6 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto functions = BuildLightFunctionAtlas(packet, scene); !functions) {
         viewCount_ = 0;
         return functions;
-    }
-
-    if (HasSceneChanges(packet.changes) || scene.ClothChangeFrame() == frame || mainPassChanged) {
-        ++pathTracingInvalidation_;
     }
 
     if (auto built = BuildViews(packet, views, scene, gpuScene, frame); !built) {

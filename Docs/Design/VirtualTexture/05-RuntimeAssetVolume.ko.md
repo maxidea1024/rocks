@@ -56,8 +56,9 @@ Actor `VirtualTextureVolume`은 이 component 하나를 갖는다. 레벨 스트
 
 함수:
 
-- `Invalidate(bounds, priority)`: 세계 bounds가 덮는 페이지를 다시 그린다. 빈 bounds면 전체다.
-- `RequestPreload(bounds, level)`: 그 범위의 페이지를 미리 만든다(8.4절).
+- `Invalidate(world, priority)`: 세계 상자에 닿는 페이지를 다시 그린다. 빈 상자는 무시한다. UE는 크기가 0인 bounds를 전체로 보지만, 빈 목록에서 계산한 상자가 전체를 다시 그리는 실수가 되므로 `InvalidateAll(priority)`를 따로 둔다.
+- `RequestPreload(world, level)`: 그 범위의 페이지를 미리 만들고, 끝났는지 묻는 객체를 돌려준다(8.4절). UE는 결과를 알리지 않는다.
+- 장면에 아직 없는 볼륨(에셋을 읽는 중 등)의 다시 그리기는 무동작이다. 들어갈 때 처음부터 그린다. 미리 부르기는 `NotReady`다.
 
 ## 5.3 장면에 넣기
 

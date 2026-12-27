@@ -10,8 +10,9 @@
 namespace rocks::render {
 
 // 장면이 바뀌어 다시 그려야 하는 런타임 가상 텍스처의 범위다(Docs/Design/VirtualTexture 8.3절).
-// 장면을 적용할 때 세계 상자로 모으고, 그 장면을 그릴 때 RuntimeVirtualTextures::Invalidate가 쓰고
-// 비운다. 장면을 그리지 않는 프레임이 이어져도 가상 텍스처 하나가 갖는 상자의 수는 정해져 있다.
+// 장면을 적용할 때 세계 상자로 모으고, 그 장면을 그릴 때 RuntimeVirtualTextures::Invalidate에 준
+// 뒤 부른 쪽이 비운다. 장면을 그리지 않는 프레임이 이어져도 가상 텍스처 하나가 갖는 상자의 수는
+// 정해져 있다.
 //
 // 사용 예:
 //   damage.Add(textures, oldBox, false);
@@ -32,6 +33,8 @@ public:
         // 않는다.
         Box<double> boxes[2][MaxBoxes];
         uint32 counts[2]{};
+        // 참이면 그 우선순위로 모두 다시 그린다. 상자는 없다.
+        bool all[2]{};
 
         Span<const Box<double>> Boxes(bool high) const noexcept {
             return Span<const Box<double>>(boxes[high ? 1 : 0], counts[high ? 1 : 0]);
@@ -47,6 +50,9 @@ public:
     // 범위를 잃지 않도록 IsEverything이 참이 된다.
     void Add(Span<const RenderVirtualTextureId> textures, const Box<double>& world,
              bool high) noexcept;
+
+    // texture를 모두 다시 그린다.
+    void AddAll(RenderVirtualTextureId texture, bool high) noexcept;
 
     // 참이면 이 장면의 모든 가상 텍스처를 모두 다시 그려야 한다.
     bool IsEverything() const noexcept {
@@ -64,6 +70,9 @@ public:
     void Clear() noexcept;
 
 private:
+    // 없으면 만든다. 만들지 못하면 everything_을 켜고 nullptr다.
+    Texture* FindOrAdd(RenderVirtualTextureId texture) noexcept;
+
     Array<Texture> textures_;
     bool everything_ = false;
 };

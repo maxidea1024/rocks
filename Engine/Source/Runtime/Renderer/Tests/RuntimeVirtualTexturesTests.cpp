@@ -78,6 +78,32 @@ struct RecordingPainter final : public RuntimeVirtualTexturePainter {
     RuntimeVirtualTextureSurface lastSurface;
 };
 
+// 게임과 렌더러가 나눠 갖는 미리 부르기 하나다. 렌더러 몫은 bench에 넘긴다.
+struct TestPreload {
+    bool IsReady() const noexcept {
+        return static_cast<bool>(state);
+    }
+
+    VirtualTexturePreloadState State() const noexcept {
+        return state->State();
+    }
+
+    ErrorCode Error() const noexcept {
+        return state->Error();
+    }
+
+    void Cancel() const noexcept {
+        state->Cancel();
+    }
+
+    SharedPtr<VirtualTexturePreload> state;
+};
+
+// 볼륨 전체를 덮는 상자다.
+Box<double> PreloadBox() noexcept {
+    return Box<double>(Vec3d(0.0, 0.0, 0.0), Vec3d(1000.0, 1000.0, 500.0));
+}
+
 struct Bench {
     Bench() noexcept {
         graphs.device.MutableCaps().limits.textureSize2D = 16384;
@@ -154,6 +180,26 @@ struct Bench {
         }
 
         return true;
+    }
+
+    // 장면이 받은 것처럼 넘긴다. 실패하면 IsReady가 거짓이다.
+    TestPreload Preload(const Box<double>& world, uint32 level,
+                        RenderVirtualTextureId texture = Texture) noexcept {
+        auto state = SharedPtr<VirtualTexturePreload>::TryMake(graphs.allocator);
+        if (!state) {
+            return {};
+        }
+
+        auto source =
+            SharedPtr<VirtualTexturePreloadSource>::TryMake(graphs.allocator, state.Value());
+        Array<VirtualTexturePreloadRequest> requests(graphs.allocator);
+        if (!source || !requests.TryPushBack(VirtualTexturePreloadRequest{texture, world, level,
+                                                                          Move(source.Value())})) {
+            return {};
+        }
+
+        runtimeTextures.TakePreloads(scene, requests);
+        return TestPreload{state.Value()};
     }
 
     VirtualTextureId Visible(RenderVirtualTextureId texture = Texture) const noexcept {
@@ -444,13 +490,13 @@ TEST(RuntimeVirtualTextures_RegionOfAWorldBox) {
 // 바뀐 범위에 닿는 페이지만, 이 장면의 그 가상 텍스처에서만 다시 그린다.
 TEST(RuntimeVirtualTextures_RedrawsWhatTheDamageTouches) {
     Bench bench;
+    // 오래 보지 않은 타일은 다시 그리지 않고 버린다. 그 전에 모두 만든다.
+    bench.settings.textures.budget.pages = 16;
     REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(3));
     const VirtualTextureId id = bench.Visible();
     REQUIRE(!id.IsNull());
     REQUIRE(bench.textures.Preload(id, VirtualTextureRegion{}, 0).IsOk());
-    for (uint32 frame = 0; frame < 7 && bench.painter.painted < 17; ++frame) {
-        REQUIRE(bench.Frame());
-    }
+    REQUIRE(bench.Frame());
 
     // level 0의 16장과 잠근 한 장이다. 두 번째 타일은 볼륨의 250–500 cm다.
     REQUIRE(bench.painter.painted == 17);
@@ -474,6 +520,124 @@ TEST(RuntimeVirtualTextures_RedrawsWhatTheDamageTouches) {
     CHECK(redrawn(damage) == 0);
     bench.runtimeTextures.Invalidate(SecondScene, damage, bench.textures, bench.graphs.frame);
     CHECK(bench.Frame() && bench.painter.painted == 19);
+
+    // 전체는 상자를 보지 않는다.
+    damage.Clear();
+    damage.AddAll(Texture, true);
+    CHECK(redrawn(damage) == 17);
+}
+
+// 처음 것이 보이면 시작하고, 한 번씩 다 만들면 끝난다.
+TEST(RuntimeVirtualTextures_PreloadsAWorldBox) {
+    Bench bench;
+    bench.settings.textures.budget.pages = 16;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()));
+    // 왼쪽 위 네 타일이다.
+    TestPreload preload =
+        bench.Preload(Box<double>(Vec3d(10.0, 10.0, 0.0), Vec3d(490.0, 490.0, 9.0)), 0);
+    REQUIRE(preload.IsReady());
+    REQUIRE(bench.Frame());
+    CHECK(preload.State() == VirtualTexturePreloadState::Waiting);
+    REQUIRE(bench.Frames(5));
+    CHECK(preload.State() == VirtualTexturePreloadState::Done);
+    CHECK(preload.Error() == ErrorCode::None);
+    CHECK(bench.painter.painted == 5);
+
+    // 볼륨 밖이면 바로 끝난다. 없는 level과 다른 가상 텍스처는 실패다.
+    TestPreload outside =
+        bench.Preload(Box<double>(Vec3d(0.0, 0.0, 600.0), Vec3d(9.0, 9.0, 700.0)), 0);
+    TestPreload tooCoarse = bench.Preload(PreloadBox(), 9);
+    TestPreload unknown =
+        bench.Preload(PreloadBox(), 0, RenderVirtualTextureId{AssetId{Guid{0x5254, 9}}});
+    REQUIRE(bench.Frame());
+    CHECK(outside.State() == VirtualTexturePreloadState::Done);
+    CHECK(tooCoarse.Error() == ErrorCode::InvalidArgument);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+    CHECK(bench.painter.painted == 5);
+}
+
+// 준비하던 것으로 바뀌면 새것에 다시 부른다. 옛것이 없어졌다고 끝난 것이 아니다.
+TEST(RuntimeVirtualTextures_PreloadsAgainWhenTheTextureIsReplaced) {
+    Bench bench;
+    bench.settings.textures.budget.pages = 1;
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    REQUIRE(bench.opened && bench.Add(desc) && bench.Frames(3));
+    const VirtualTextureId first = bench.Visible();
+    REQUIRE(!first.IsNull());
+    TestPreload preload = bench.Preload(PreloadBox(), 0);
+    desc.localToWorld.translation.x = 1.0;
+    REQUIRE(bench.Change(desc));
+    for (uint32 frame = 0; frame < 16 && bench.Visible() == first; ++frame) {
+        CHECK(preload.State() == VirtualTexturePreloadState::Waiting);
+        REQUIRE(bench.Frame());
+    }
+
+    REQUIRE(!bench.Visible().IsNull() && !(bench.Visible() == first));
+    CHECK(preload.State() == VirtualTexturePreloadState::Waiting);
+    for (uint32 frame = 0; frame < 40 && preload.State() == VirtualTexturePreloadState::Waiting;
+         ++frame) {
+        REQUIRE(bench.Frame());
+    }
+
+    CHECK(preload.State() == VirtualTexturePreloadState::Done);
+}
+
+// 끝나지 못할 것은 기다리지 않고 까닭을 알린다. 취소하면 더 만들지 않는다.
+TEST(RuntimeVirtualTextures_PreloadsEndForEveryReason) {
+    Bench bench;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()));
+    bench.painter.ready = false;
+    TestPreload cancelled = bench.Preload(PreloadBox(), 0);
+    TestPreload removed = bench.Preload(PreloadBox(), 0);
+    REQUIRE(bench.Frames(2));
+    CHECK(removed.State() == VirtualTexturePreloadState::Waiting);
+    cancelled.Cancel();
+    bench.painter.ready = true;
+    REQUIRE(bench.Remove() && bench.Frame());
+    CHECK(cancelled.State() == VirtualTexturePreloadState::Cancelled);
+    CHECK(removed.State() == VirtualTexturePreloadState::Failed);
+    CHECK(removed.Error() == ErrorCode::NotFound);
+
+    REQUIRE(bench.Add(VolumeDesc(), 1) && bench.Frames(3));
+    REQUIRE(!bench.Visible().IsNull());
+    const usize painted = bench.painter.painted;
+    TestPreload stopped = bench.Preload(PreloadBox(), 0);
+    REQUIRE(bench.Frame());
+    stopped.Cancel();
+    REQUIRE(bench.Frames(4));
+    // 시작한 프레임에 만든 것뿐이다.
+    CHECK(bench.painter.painted <= painted + bench.settings.textures.budget.pages);
+
+    TestPreload disabled = bench.Preload(PreloadBox(), 0);
+    bench.settings.enabled = false;
+    REQUIRE(bench.Frame());
+    CHECK(disabled.Error() == ErrorCode::Unsupported);
+
+    bench.settings.enabled = true;
+    TestPreload scene = bench.Preload(PreloadBox(), 0);
+    bench.runtimeTextures.RemoveScene(SecondScene);
+    CHECK(scene.State() == VirtualTexturePreloadState::Waiting);
+    bench.runtimeTextures.RemoveScene(FirstScene);
+    CHECK(scene.Error() == ErrorCode::NotFound);
+    TestPreload closed = bench.Preload(PreloadBox(), 0);
+    bench.runtimeTextures.Clear();
+    CHECK(closed.Error() == ErrorCode::NotFound);
+}
+
+// 가상 텍스처를 만들지 못하면 그 까닭으로 실패한다.
+TEST(RuntimeVirtualTextures_PreloadsReportAFailedTexture) {
+    Bench bench;
+    CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    // 64페이지를 모두 잠가야 한다. 타일 49개의 풀에 들지 않는다.
+    desc.values.tileCountLog2 = 3;
+    desc.values.removeLowMips = 3;
+    REQUIRE(bench.opened && bench.Add(desc));
+    TestPreload preload = bench.Preload(PreloadBox(), 0);
+    REQUIRE(bench.Frame());
+    CHECK(preload.State() == VirtualTexturePreloadState::Failed);
+    CHECK(preload.Error() == ErrorCode::CapacityExceeded);
 }
 
 TEST(RuntimeVirtualTextures_ScenesDoNotShareTextures) {

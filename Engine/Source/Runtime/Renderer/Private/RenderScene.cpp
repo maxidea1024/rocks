@@ -55,7 +55,6 @@ DrawItemKey CustomDepthItem(const material::MaterialShaderTraitsFixed& traits, R
 // 배율 0의 WPO 끄기 거리²(cm²)다(0은 끄기 거리가 없다는 뜻이다).
 constexpr double MinDisableDistanceSquared = 1e-6;
 
-// 유한한 0 이상 거리인가다.
 Box<double> BoxOf(const BoxSphereBounds<double>& bounds) noexcept {
     return Box<double>(bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent);
 }
@@ -68,6 +67,7 @@ bool ListsFewSlots(const RenderInstanceGroupUpdate& update) noexcept {
            MaxListedSlots;
 }
 
+// 유한한 0 이상 거리인가다.
 bool IsFiniteDistance(double value) noexcept {
     return math::IsFinite(value) && value >= 0.0;
 }
@@ -188,7 +188,8 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
       particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
       localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
-      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator), terrains_(allocator) {
+      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
+      virtualTexturePreloads_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -973,6 +974,12 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
         stamp = HashCombine(stamp, platform::BitCast<uint64>(value));
     }
 
+    // 머티리얼이 Actor의 위치를 읽을 수 있다.
+    const Vec3d& actor = actorWorldPosition_[row];
+    stamp = HashCombine(stamp, platform::BitCast<uint64>(actor.x));
+    stamp = HashCombine(stamp, platform::BitCast<uint64>(actor.y));
+    stamp = HashCombine(stamp, platform::BitCast<uint64>(actor.z));
+
     // 최대 변위는 상자를 넓힌다.
     stamp = HashCombine(
         stamp, platform::BitCast<uint64>(static_cast<double>(rows_[row].worldOffsetExtent)));
@@ -990,7 +997,9 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
     for (usize section = 0; section < sections.states.Size(); ++section) {
         const SectionState& state = sections.states[section];
         addMaterial(sections.materials[section]);
-        stamp = HashCombine(stamp, (uint64{state.flags} << 8) | static_cast<uint64>(state.choice));
+        // 윤곽선만 바꾸는 선택 표시는 그림이 아니다.
+        const uint32 hiding = state.flags & (RenderSectionHidden | SectionDisabledByMesh);
+        stamp = HashCombine(stamp, (uint64{hiding} << 8) | static_cast<uint64>(state.choice));
         usesDefault = usesDefault || state.choice == SectionMaterialChoice::EngineDefault;
     }
 
@@ -1043,6 +1052,7 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
     splinesMovedThis_.Clear();
     splinesMovedLast_.Clear();
     virtualTextureRows_.Clear();
+    virtualTexturePreloads_.Clear();
     dirtyRows_.Clear();
     movedThisFrame_.Clear();
     movedLastFrame_.Clear();

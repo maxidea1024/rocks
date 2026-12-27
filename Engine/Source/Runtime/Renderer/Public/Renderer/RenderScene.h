@@ -23,6 +23,7 @@
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/VirtualTexturePreloadRequest.h>
 #include <Renderer/VirtualTexturePrimitives.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
@@ -579,7 +580,22 @@ public:
         return virtualTextureVolumes_;
     }
 
-    // 런타임 가상 텍스처에 그리는 행이다(Docs/Design/VirtualTexture 8.2절).
+    // 게임이 부른 다시 그리기와 미리 부르기를 받는다(8.3–8.4절). VirtualTextureVolumes의 Apply 뒤에
+    // 부른다. 볼륨의 가상 텍스처를 실제로 만드는 볼륨이 다른 것이어도 그 가상 텍스처에 적용한다.
+    // 없는 볼륨이면 Error를 남기고 버린다.
+    void ApplyVirtualTextureRequests(const SceneChangeList& changes) noexcept;
+
+    // 아직 시작하지 않은 미리 부르기다. RuntimeVirtualTextures::TakePreloads가 가져가고 비운다.
+    Array<VirtualTexturePreloadRequest>& PendingVirtualTexturePreloads() noexcept {
+        return virtualTexturePreloads_;
+    }
+
+    // 기다리는 미리 부르기를 모두 실패로 끝낸다. 가상 텍스처를 그리지 않는 렌더러가 부른다.
+    void FailVirtualTexturePreloads(ErrorCode error) noexcept;
+
+    // 장면을 그리지 않는 동안 쌓아 두는 미리 부르기의 상한이다. 넘는 것은 CapacityExceeded다.
+    static constexpr usize MaxPendingVirtualTexturePreloads = 256;
+
     // 이번 적용에서 가상 텍스처의 그림이 바뀐 범위를 모은다(8.3절).
     // UpdateVirtualTexturePrimitives와 머티리얼 변화의 적용 뒤에 부른다. materials는 이 장면이 쓰는
     // 테이블이다.
@@ -590,6 +606,7 @@ public:
         return virtualTextureRows_.Damage();
     }
 
+    // 런타임 가상 텍스처에 그리는 행이다(Docs/Design/VirtualTexture 8.2절).
     const VirtualTexturePrimitives& VirtualTextureRows() const noexcept {
         return virtualTextureRows_;
     }
@@ -829,6 +846,7 @@ private:
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
     RenderVirtualTextureVolumeTable virtualTextureVolumes_;
     VirtualTexturePrimitives virtualTextureRows_;
+    Array<VirtualTexturePreloadRequest> virtualTexturePreloads_;
     RenderTerrainTable terrains_;
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
