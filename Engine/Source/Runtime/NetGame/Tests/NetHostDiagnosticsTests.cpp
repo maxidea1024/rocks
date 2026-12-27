@@ -27,18 +27,29 @@ StringView AfterThreeLines(StringView text) noexcept {
     return text;
 }
 
-// 다르면 처음 다른 줄을 찍는다.
-bool SameLines(StringView left, StringView right) noexcept {
-    while (!left.IsEmpty() || !right.IsEmpty()) {
-        StringView one = left;
-        StringView other = right;
-        left = one.Split("\n", one, left) ? left : StringView();
-        right = other.Split("\n", other, right) ? right : StringView();
-        if (!(one == other)) {
+// 서버의 글 sent와 클라이언트의 글 received가 같은지다. 객체마다 정한 "처음에만 보내는 필드"는
+// 서버만 알아서 서버만 값을 가린다(6.44절). 그런 줄의 수를 hidden에 둔다. 그 밖에는 한 글자도
+// 달라서는 안 된다.
+bool SameState(StringView sent, StringView received, uint32& hidden) noexcept {
+    constexpr StringView Hidden = "(initial only)";
+    hidden = 0;
+    while (!sent.IsEmpty() || !received.IsEmpty()) {
+        StringView one = sent;
+        StringView other = received;
+        sent = one.Split("\n", one, sent) ? sent : StringView();
+        received = other.Split("\n", other, received) ? received : StringView();
+        if (one == other) {
+            continue;
+        }
+
+        if (!one.EndsWith(Hidden) ||
+            !other.StartsWith(StringView(one.Data(), one.ByteCount() - Hidden.ByteCount()))) {
             printf("  \"%.*s\" is not \"%.*s\"\n", static_cast<int>(one.ByteCount()), one.Data(),
                    static_cast<int>(other.ByteCount()), other.Data());
             return false;
         }
+
+        ++hidden;
     }
 
     return true;
@@ -278,7 +289,10 @@ TEST(NetHostDiagnostics_ClientWritesTheSameState) {
     StringBuilder<1024> sent(NetAllocator());
     CHECK(server.Server().DescribeState(game.world.link, 1, sent));
     CHECK(Has(sent.View(), "not confirmed: none\n"));
-    CHECK(SameLines(AfterThreeLines(sent.View()), AfterThreeLines(received.View())));
+    // 자리를 복제하지 않는 GameState의 placement와 velocity다.
+    uint32 hidden = 0;
+    CHECK(SameState(AfterThreeLines(sent.View()), AfterThreeLines(received.View()), hidden));
+    CHECK(hidden == 2);
     CHECK(Has(received.View(), " score = 31\n"));
     CHECK(Has(answer.Dump(host, 1), "only the server knows about connections"));
     CHECK(Has(answer.Object(host, "ReplicatedActor", 1), "only the server knows"));
