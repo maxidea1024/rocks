@@ -1470,12 +1470,17 @@ Vec3d FaceTangent(const Vec3d& normal) noexcept {
     return (axis - normal * Dot(axis, normal)).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
 }
 
-// 머티리얼 pass용 메시다(21.5절 location 테이블): 위치·UV는 내장 정점 버퍼(stride 36, offset 0·12),
-// tangent·법선은 따로 만든 Byte4Snorm 버퍼(면 법선, tangent는 FaceTangent — w = 1), 색은 없다(공용
-// 기본 stream 흰색).
+// 머티리얼 pass용 정점이다: 내장 정점 뒤에 tangent(4 byte)와 법선(4 byte)이 온다.
+struct MaterialVertex {
+    render::BuiltinVertex builtin;
+    int8 basis[8] = {};
+};
+
+// 머티리얼 pass용 메시다(21.5절 location 테이블): 위치·UV는 내장 정점의 것이고, tangent·법선은
+// Byte4Snorm(면 법선, tangent는 FaceTangent — w = 1)이다. 색은 없다(공용 기본 stream 흰색). 쿠킹한
+// 메시처럼 정점 버퍼는 하나다(광선이 맞은 자리의 셰이더는 메시마다 버퍼 하나만 읽는다).
 struct MaterialMesh {
     render::RenderHandle vertices;
-    render::RenderHandle basis;
     render::RenderHandle indices;
     uint32 vertexCount = 0;
     uint32 indexCount = 0;
@@ -1487,11 +1492,13 @@ Result<void> MakeMaterialMesh(graphics::Device& device, render::RenderHandleTabl
                               Allocator& allocator, render::BuiltinMesh shape,
                               MaterialMesh& out) noexcept {
     const render::BuiltinMeshData data = render::GetBuiltinMeshData(shape);
-    // 정점마다 tangent(4 byte) 다음 법선(4 byte)이다. 면 법선은 그 정점을 쓰는 첫 삼각형에서
-    // 얻는다.
-    Array<uint8> basis(allocator);
-    if (!basis.TryResize(data.vertices.Size() * 8)) {
+    Array<MaterialVertex> merged(allocator);
+    if (!merged.TryResize(data.vertices.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < merged.Size(); ++index) {
+        merged[index].builtin = data.vertices[index];
     }
 
     const double frontSign = FrontSign();
@@ -1502,7 +1509,7 @@ Result<void> MakeMaterialMesh(graphics::Device& device, render::RenderHandleTabl
         const Vec3d normal = (Cross(e1, e2) * frontSign).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
         const Vec3d tangent = FaceTangent(normal);
         for (usize corner = 0; corner < 3; ++corner) {
-            uint8* bytes = basis.Data() + static_cast<usize>(data.indices[index + corner]) * 8;
+            int8* const bytes = merged[data.indices[index + corner]].basis;
             const int8 values[8] = {
                 SnormByte(tangent.x), SnormByte(tangent.y), SnormByte(tangent.z), SnormByte(1.0),
                 SnormByte(normal.x),  SnormByte(normal.y),  SnormByte(normal.z),  SnormByte(1.0)};
@@ -1510,34 +1517,30 @@ Result<void> MakeMaterialMesh(graphics::Device& device, render::RenderHandleTabl
         }
     }
 
+    // 메시 버퍼는 compute가 raw로 읽는다(36.2절 VC2 — voxel화).
     auto vertices =
         MakeBuffer(device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage,
-                   Span<const uint8>(reinterpret_cast<const uint8*>(data.vertices.Data()),
-                                     data.vertices.Size() * sizeof(render::BuiltinVertex)));
-    // 메시 버퍼는 compute가 raw로 읽는다(36.2절 VC2 — voxel화).
-    auto tangentBasis = MakeBuffer(
-        device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage, basis.View());
+                   Span<const uint8>(reinterpret_cast<const uint8*>(merged.Data()),
+                                     merged.Size() * sizeof(MaterialVertex)));
     auto indices =
         MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
                    Span<const uint8>(reinterpret_cast<const uint8*>(data.indices.Data()),
                                      data.indices.Size() * sizeof(uint16)));
-    if (!vertices || !tangentBasis || !indices) {
+    if (!vertices || !indices) {
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
     out.vertices = vertices.Value();
-    out.basis = tangentBasis.Value();
     out.indices = indices.Value();
     out.vertexCount = static_cast<uint32>(data.vertices.Size());
     out.indexCount = static_cast<uint32>(data.indices.Size());
     const render::RenderBufferRef vertexRef{out.vertices.slot};
-    const render::RenderBufferRef basisRef{out.basis.slot};
-    out.streams[0] = {vertexRef, 0, sizeof(render::BuiltinVertex), graphics::VertexFormat::Float3,
-                      0};
-    out.streams[1] = {basisRef, 0, 8, graphics::VertexFormat::Byte4Snorm, 1};
-    out.streams[2] = {basisRef, 4, 8, graphics::VertexFormat::Byte4Snorm, 2};
-    out.streams[3] = {vertexRef, 12, sizeof(render::BuiltinVertex), graphics::VertexFormat::Float2,
-                      3};
+    constexpr uint32 Stride = sizeof(MaterialVertex);
+    constexpr uint32 Basis = offsetof(MaterialVertex, basis);
+    out.streams[0] = {vertexRef, 0, Stride, graphics::VertexFormat::Float3, 0};
+    out.streams[1] = {vertexRef, Basis, Stride, graphics::VertexFormat::Byte4Snorm, 1};
+    out.streams[2] = {vertexRef, Basis + 4, Stride, graphics::VertexFormat::Byte4Snorm, 2};
+    out.streams[3] = {vertexRef, 12, Stride, graphics::VertexFormat::Float2, 3};
     out.section = render::RenderMeshSection{0, out.indexCount};
     return Result<void>::Success();
 }
@@ -33750,8 +33753,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                 content, cube, removals);
             }
 
-            const render::RenderHandle meshHandles[] = {cube.vertices,  cube.basis,  cube.indices,
-                                                        plane.vertices, plane.basis, plane.indices};
+            const render::RenderHandle meshHandles[] = {cube.vertices, cube.indices, plane.vertices,
+                                                        plane.indices};
             for (const render::RenderHandle handle : meshHandles) {
                 RetireHandle(device, handles, handle, removals);
             }

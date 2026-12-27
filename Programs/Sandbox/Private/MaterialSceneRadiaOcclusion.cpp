@@ -42,7 +42,11 @@ constexpr uint32 OcclusionRaySets = 96;
 constexpr uint32 OcclusionSetRays = 4;
 
 struct OcclusionAnswer {
+    // 이웃 프레임을 평균한 벡터의 길이다.
     double open = 0.0;
+    // 막히지 않은 비율이다. 광선 넷의 방향은 묶음마다 흩어져서, 하나도 막히지 않아도 open은 1보다
+    // 작다.
+    double share = 0.0;
     Vec3d direction = Vec3d::Zero();
 };
 
@@ -159,6 +163,7 @@ OcclusionAnswer AverageOcclusion(const OcclusionSetup& setup, const RadiaSurface
     sum = sum * (1.0 / (OcclusionTurns * OcclusionShifts));
     OcclusionAnswer answer;
     answer.open = sum.Length();
+    answer.share = answer.open;
     answer.direction = sum.NormalizedOr(surface.normal);
     return answer;
 }
@@ -190,6 +195,7 @@ OcclusionAnswer TracedOcclusion(const OcclusionSetup& setup, const RadiaSurfaceH
     const Vec3d bitangent = Cross(surface.normal, tangent);
     uint32 state = seed;
     Vec3d sum = Vec3d::Zero();
+    uint32 misses = 0;
     for (uint32 set = 0; set < OcclusionRaySets; ++set) {
         Vec3d open = Vec3d::Zero();
         Vec3d every = Vec3d::Zero();
@@ -201,8 +207,10 @@ OcclusionAnswer TracedOcclusion(const OcclusionSetup& setup, const RadiaSurfaceH
                 bitangent * (radius * PlatformMath::Sin(angle)) +
                 surface.normal * math::Sqrt(math::Max(1.0 - radius * radius, 0.0));
             const RadiaSurfaceHit hit = TraceObjects(start, direction);
+            const bool blocked = hit.found && hit.distance < reach;
             every = every + direction;
-            open = open + (hit.found && hit.distance < reach ? Vec3d::Zero() : direction);
+            open = open + (blocked ? Vec3d::Zero() : direction);
+            misses += blocked ? 0u : 1u;
         }
 
         sum = sum + open * (1.0 / math::Max(every.Length(), 1.0e-4));
@@ -210,6 +218,7 @@ OcclusionAnswer TracedOcclusion(const OcclusionSetup& setup, const RadiaSurfaceH
 
     sum = sum * (1.0 / OcclusionRaySets);
     OcclusionAnswer answer;
+    answer.share = static_cast<double>(misses) / (OcclusionRaySets * OcclusionSetRays);
     answer.open = sum.Length();
     answer.direction = sum.NormalizedOr(surface.normal);
     return answer;
@@ -274,6 +283,7 @@ void CheckRadiaOcclusion(const render::ViewDesc& view, const render::RadiaSettin
     double cornerValue = 0.0;
     double cornerAnswer = 0.0;
     double openValue = 0.0;
+    double openAnswer = 0.0;
     bool strengths = true;
     for (uint32 row = OcclusionPixelStep / 2; row < height; row += OcclusionPixelStep) {
         for (uint32 column = OcclusionPixelStep / 2; column < width; column += OcclusionPixelStep) {
@@ -297,10 +307,11 @@ void CheckRadiaOcclusion(const render::ViewDesc& view, const render::RadiaSettin
                 Dot(value.NormalizedOr(hit.normal), answer.direction) < OcclusionDirectionCosine
                     ? 1u
                     : 0u;
-            if (answer.open > OcclusionOpen) {
+            if (answer.share > OcclusionOpen) {
                 ++open;
                 openValue += length;
-            } else if (answer.open < OcclusionCorner) {
+                openAnswer += answer.open;
+            } else if (answer.share < OcclusionCorner) {
                 ++corner;
                 cornerValue += length;
                 cornerAnswer += answer.open;
@@ -311,9 +322,10 @@ void CheckRadiaOcclusion(const render::ViewDesc& view, const render::RadiaSettin
     const double cornerMean = cornerValue / math::Max(corner, 1u);
     const double cornerExpected = cornerAnswer / math::Max(corner, 1u);
     const double openMean = openValue / math::Max(open, 1u);
+    const double openExpected = openAnswer / math::Max(open, 1u);
     printf("        occlusion: %u pixels, %u wrong, %u turned; %u in corners %.3f (CPU %.3f), %u "
-           "open %.3f\n",
-           count, wrong, turned, corner, cornerMean, cornerExpected, open, openMean);
+           "open %.3f (CPU %.3f)\n",
+           count, wrong, turned, corner, cornerMean, cornerExpected, open, openMean, openExpected);
     check(strengths, "scene RG the occlusion carries its strength");
     check(corner > 15 && open > 100, "scene RG shows corners and open surfaces");
     check(wrong * OcclusionWrongShare <= count,
@@ -322,7 +334,7 @@ void CheckRadiaOcclusion(const render::ViewDesc& view, const render::RadiaSettin
           "scene RG the open direction follows the CPU answer at most pixels");
     check(math::Abs(cornerMean - cornerExpected) <= OcclusionAverageTolerance,
           "scene RG corners are as dark as the CPU answer");
-    check(openMean >= OcclusionOpen - OcclusionAverageTolerance,
+    check(math::Abs(openMean - openExpected) <= OcclusionAverageTolerance,
           "scene RG open surfaces stay unoccluded");
 }
 

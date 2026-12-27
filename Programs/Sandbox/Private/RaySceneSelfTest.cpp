@@ -32,6 +32,7 @@
 #include <Shared/RaySceneLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <stdio.h>
+#include <string.h>
 
 namespace sandbox {
 
@@ -648,6 +649,7 @@ private:
         uint32 wrongObjects = 0;
         uint32 wrongSections = 0;
         uint32 wrongSurfaces = 0;
+        uint32 early = 0;
         uint32 firstWrong = RayTestRays;
         const Span<const RayTestInstance> instances(instances_, UsedInstances());
         for (uint32 index = 0; index < RayTestRays; ++index) {
@@ -664,6 +666,16 @@ private:
             platform::MemoryCopy(&distance, words + 1, sizeof(distance));
             platform::MemoryCopy(normal, words + 4, sizeof(normal));
             platform::MemoryCopy(weights, words + 10, sizeof(weights));
+            // 광선의 시작 거리보다 가까운 답은 장치가 규격을 어긴 것이라 CPU 추적과 견주지 않고
+            // 따로 센다.
+            if (words[0] != 0 && static_cast<double>(distance) < rays_[index].minimum - 0.02) {
+                if (early++ == 0) {
+                    PrintRay(index, expected, words);
+                }
+
+                continue;
+            }
+
             const uint32 frontFace = platform::BitCast<float>(words[7]) != 0.0f ? 1u : 0u;
             const uint32 before =
                 wrongFound + wrongDistances + wrongObjects + wrongSections + wrongSurfaces;
@@ -703,6 +715,14 @@ private:
                    wrongSections, wrongSurfaces);
         }
 
+        // WARP는 드물게(8192개에 하나쯤) 시작 거리보다 가까운 삼각형을 답한다.
+        const uint32 allowedEarly = strstr(backend_, "WARP") != nullptr ? RayTestRays / 1000 : 0u;
+        if (early != 0) {
+            printf("    %s: %u of %u rays hit before their start distance\n", step_, early,
+                   RayTestRays);
+        }
+
+        Expect(early <= allowedEarly, "rays do not hit before their start distance");
         // 값이 달라도 뒤의 단계를 마저 본다.
         const bool usable = hits * 5 > RayTestRays && doubts * 5 < RayTestRays;
         if (!usable) {
@@ -720,9 +740,10 @@ private:
     void PrintRay(uint32 index, const RayTestHit& expected, const uint32* words) const noexcept {
         const RayTestRay& ray = rays_[index];
         const Vec3d start = ray.start - RayTestCenter;
-        printf("    ray %u from (%.3f, %.3f, %.3f) along (%.5f, %.5f, %.5f), mask %u, cull %u\n",
+        printf("    ray %u from (%.3f, %.3f, %.3f) along (%.5f, %.5f, %.5f), distance %.4f to "
+               "%.4f, mask %u, cull %u\n",
                index, start.x, start.y, start.z, ray.direction.x, ray.direction.y, ray.direction.z,
-               ray.mask, ray.cullsBackFaces ? 1u : 0u);
+               ray.minimum, ray.maximum, ray.mask, ray.cullsBackFaces ? 1u : 0u);
         printf("      expected found %u at %.4f, row %u, triangle %u, section %u, front %u, normal "
                "(%.4f, %.4f, %.4f)\n",
                expected.found ? 1u : 0u, expected.distance, expected.gpuRow, expected.triangle,
