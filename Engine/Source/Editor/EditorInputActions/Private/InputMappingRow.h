@@ -4,7 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "InputMappingPlace.h"
+#include "InputMappingRowPlace.h"
 
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
@@ -27,7 +27,7 @@ namespace rocks::editor {
 struct InputMappingRowArgs {
     // 줄이 든 화면을 가리는 값이다(InputMappingDragOperation::Owner).
     const void* owner = nullptr;
-    InputMappingPlace place{};
+    InputMappingRowPlace place{};
     // 끄는 동안 커서 옆에 보일 이름이다.
     Text label{};
     bool isReadOnly = false;
@@ -39,7 +39,7 @@ struct InputMappingRowArgs {
     Delegate<void()> remove{};
     Text removeToolTip{};
     // moved 줄을 이 줄의 side로 옮긴다.
-    Delegate<void(const InputMappingPlace& moved, InputDropSide side)> drop{};
+    Delegate<void(const InputMappingRowPlace& moved, InputDropSide side)> drop{};
 };
 
 // 매핑 화면의 액션 머리와 매핑의 줄이다(Docs/Design/InputActions 9.4절 — UE 묶음의 HeaderRow와
@@ -63,7 +63,7 @@ public:
     static Result<SharedPtr<InputMappingRow>> Make(Allocator& allocator, const InspectorRowUi& ui,
                                                    InputMappingRowArgs&& args) noexcept;
 
-    const InputMappingPlace& Place() const noexcept {
+    const InputMappingRowPlace& Place() const noexcept {
         return args_.place;
     }
 

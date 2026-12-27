@@ -8,7 +8,7 @@
 namespace rocks::editor {
 
 // 매핑 화면의 줄 하나의 자리다. 액션 묶음의 머리이거나 묶음 안의 매핑이다.
-struct InputMappingPlace {
+struct InputMappingRowPlace {
     // BaseInputMappings나 프로필 번호다.
     uint32 list = 0;
     Guid action{};
@@ -20,7 +20,8 @@ struct InputMappingPlace {
     // 화면을 지은 차례다. 다시 지으면 앞의 줄이 적은 번호는 다른 매핑일 수 있다.
     uint64 build = 0;
 
-    friend bool operator==(const InputMappingPlace&, const InputMappingPlace&) noexcept = default;
+    friend bool operator==(const InputMappingRowPlace&,
+                           const InputMappingRowPlace&) noexcept = default;
 };
 
 // moved를 onto의 side에 놓으면 차례가 바뀌는지다(Docs/Design/InputActions 9.4절 8 — UE
@@ -29,8 +30,8 @@ struct InputMappingPlace {
 //
 // 사용 예:
 //   if (CanDropInputMapping(drag->Place(), args.place, side)) { /* 선을 그린다 */ }
-constexpr bool CanDropInputMapping(const InputMappingPlace& moved, const InputMappingPlace& onto,
-                                   InputDropSide side) noexcept {
+constexpr bool CanDropInputMapping(const InputMappingRowPlace& moved,
+                                   const InputMappingRowPlace& onto, InputDropSide side) noexcept {
     if (moved.build != onto.build || moved.list != onto.list || moved.isGroup != onto.isGroup ||
         (!moved.isGroup && moved.action != onto.action) || moved.position == onto.position) {
         return false;

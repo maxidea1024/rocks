@@ -4,7 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "InputMappingPlace.h"
+#include "InputMappingRowPlace.h"
 
 #include <Core/Move.h>
 #include <EditorFramework/DragDrop/EditorDragOperation.h>
@@ -22,7 +22,7 @@ class InputMappingDragOperation final : public EditorDragOperation {
 
 public:
     InputMappingDragOperation(SharedPtr<ui::TextShaper> shaper, const void* owner,
-                              const InputMappingPlace& place) noexcept
+                              const InputMappingRowPlace& place) noexcept
         : EditorDragOperation(Move(shaper)), owner_(owner), place_(place) {
     }
 
@@ -31,13 +31,13 @@ public:
         return owner_;
     }
 
-    const InputMappingPlace& Place() const noexcept {
+    const InputMappingRowPlace& Place() const noexcept {
         return place_;
     }
 
 private:
     const void* owner_;
-    InputMappingPlace place_;
+    InputMappingRowPlace place_;
 };
 
 } // namespace rocks::editor

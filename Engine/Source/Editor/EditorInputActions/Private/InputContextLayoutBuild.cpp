@@ -221,11 +221,11 @@ Result<void> InputContextLayout::AddMappingList(Build& build, uint32 list, Strin
     }
 
     for (usize index = 0; index < actions.Count(); ++index) {
-        const InputMappingPlace place{.list = list,
-                                      .action = actions.Action(index),
-                                      .position = static_cast<uint32>(index),
-                                      .isGroup = true,
-                                      .build = build_};
+        const InputMappingRowPlace place{.list = list,
+                                         .action = actions.Action(index),
+                                         .position = static_cast<uint32>(index),
+                                         .isGroup = true,
+                                         .build = build_};
         if (auto added = AddActionGroup(build, place, tag, bindings, actions.Bindings(index));
             !added) {
             return added;
@@ -235,7 +235,7 @@ Result<void> InputContextLayout::AddMappingList(Build& build, uint32 list, Strin
     return Result<void>::Success();
 }
 
-Result<void> InputContextLayout::AddActionGroup(Build& build, const InputMappingPlace& place,
+Result<void> InputContextLayout::AddActionGroup(Build& build, const InputMappingRowPlace& place,
                                                 StringView parent,
                                                 Span<const input::InputBinding> bindings,
                                                 Span<const uint32> members) noexcept {
@@ -270,7 +270,7 @@ Result<void> InputContextLayout::AddActionGroup(Build& build, const InputMapping
     }
 
     for (usize position = 0; position < members.Size(); ++position) {
-        InputMappingPlace member = place;
+        InputMappingRowPlace member = place;
         member.index = members[position];
         member.position = static_cast<uint32>(position);
         member.isGroup = false;
@@ -283,7 +283,7 @@ Result<void> InputContextLayout::AddActionGroup(Build& build, const InputMapping
     return Result<void>::Success();
 }
 
-Result<void> InputContextLayout::AddMappingGroup(Build& build, const InputMappingPlace& place,
+Result<void> InputContextLayout::AddMappingGroup(Build& build, const InputMappingRowPlace& place,
                                                  StringView parent,
                                                  const input::InputBinding& binding) noexcept {
     if (!build.HasRoom(1, MaxMappingRows)) {
@@ -465,7 +465,7 @@ ElementResult InputContextLayout::MakeRow(Allocator& allocator, uint64 build, ui
         return MakeBlank(allocator);
     }
 
-    const InputMappingPlace place = places_[row];
+    const InputMappingRowPlace place = places_[row];
     const WeakPtr<InputContextLayout> weak = WeakFromThis();
     auto content =
         place.isGroup ? MakeActionContent(allocator, place) : MakeKeyContent(allocator, place);
@@ -474,12 +474,12 @@ ElementResult InputContextLayout::MakeRow(Allocator& allocator, uint64 build, ui
     }
 
     // 줄은 자기 자리를 build와 번호로만 쥔다. 다시 지은 뒤의 동작은 버린다.
-    using Action = void (*)(InputContextLayout&, const InputMappingPlace&) noexcept;
+    using Action = void (*)(InputContextLayout&, const InputMappingRowPlace&) noexcept;
     const auto act = [weak, build, row](Action action) noexcept {
         return Delegate<void()>::CreateLambda([weak, build, row, action]() noexcept {
             const SharedPtr<InputContextLayout> self = weak.Lock();
             if (self && self->build_ == build && row < self->places_.Size()) {
-                const InputMappingPlace at = self->places_[row];
+                const InputMappingRowPlace at = self->places_[row];
                 action(*self, at);
             }
         });
@@ -489,21 +489,21 @@ ElementResult InputContextLayout::MakeRow(Allocator& allocator, uint64 build, ui
         .place = place,
         .isReadOnly = !CanEdit(),
         .content = Move(content.Value()),
-        .drop = Delegate<void(const InputMappingPlace&, InputDropSide)>::CreateLambda(
-            [weak, build, row](const InputMappingPlace& moved, InputDropSide side) noexcept {
+        .drop = Delegate<void(const InputMappingRowPlace&, InputDropSide)>::CreateLambda(
+            [weak, build, row](const InputMappingRowPlace& moved, InputDropSide side) noexcept {
                 const SharedPtr<InputContextLayout> self = weak.Lock();
                 if (self && self->build_ == build && row < self->places_.Size()) {
-                    const InputMappingPlace onto = self->places_[row];
+                    const InputMappingRowPlace onto = self->places_[row];
                     self->Drop(moved, onto, side);
                 }
             })};
     if (place.isGroup) {
         args.label = ActionName(place.action);
-        args.add = act([](InputContextLayout& self, const InputMappingPlace& at) noexcept {
+        args.add = act([](InputContextLayout& self, const InputMappingRowPlace& at) noexcept {
             self.AddMapping(at.list, at.action);
         });
         args.addToolTip = Text(AddKeyToolTipText);
-        args.remove = act([](InputContextLayout& self, const InputMappingPlace& at) noexcept {
+        args.remove = act([](InputContextLayout& self, const InputMappingRowPlace& at) noexcept {
             self.RemoveGroup(at.list, at.action);
         });
         args.removeToolTip = Text(RemoveActionToolTipText);
@@ -512,7 +512,7 @@ ElementResult InputContextLayout::MakeRow(Allocator& allocator, uint64 build, ui
         args.label = StoredInputKeyDisplayName(mappings != nullptr && place.index < mappings->Size()
                                                    ? (*mappings)[place.index].key.View()
                                                    : StringView());
-        args.remove = act([](InputContextLayout& self, const InputMappingPlace& at) noexcept {
+        args.remove = act([](InputContextLayout& self, const InputMappingRowPlace& at) noexcept {
             self.RemoveMapping(at.list, at.index);
         });
         args.removeToolTip = Text(RemoveKeyToolTipText);
@@ -524,7 +524,7 @@ ElementResult InputContextLayout::MakeRow(Allocator& allocator, uint64 build, ui
 }
 
 ElementResult InputContextLayout::MakeActionContent(Allocator& allocator,
-                                                    const InputMappingPlace& place) noexcept {
+                                                    const InputMappingRowPlace& place) noexcept {
     const WeakPtr<InputContextLayout> weak = WeakFromThis();
     const uint64 build = build_;
     const Guid action = place.action;
@@ -576,7 +576,7 @@ ElementResult InputContextLayout::MakeActionContent(Allocator& allocator,
 }
 
 ElementResult InputContextLayout::MakeKeyContent(Allocator& allocator,
-                                                 const InputMappingPlace& place) noexcept {
+                                                 const InputMappingRowPlace& place) noexcept {
     const Array<input::InputBinding>* mappings = Mappings(place.list);
     if (mappings == nullptr || place.index >= mappings->Size()) {
         return MakeBlank(allocator);

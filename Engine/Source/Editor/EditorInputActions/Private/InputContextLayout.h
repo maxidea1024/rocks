@@ -6,7 +6,7 @@
 
 #include "InputContextEditing.h"
 #include "InputGamepadLink.h"
-#include "InputMappingPlace.h"
+#include "InputMappingRowPlace.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -106,7 +106,7 @@ public:
     void ClearMappings(uint32 list) noexcept;
     void ChangeAction(uint32 list, const Guid& action, AssetId chosen) noexcept;
     void ChangeKey(uint32 list, uint32 index, input::InputKey key) noexcept;
-    void Drop(const InputMappingPlace& moved, const InputMappingPlace& onto,
+    void Drop(const InputMappingRowPlace& moved, const InputMappingRowPlace& onto,
               InputDropSide side) noexcept;
     void AddProfile() noexcept;
     void RemoveProfile(uint32 profile) noexcept;
@@ -146,10 +146,10 @@ private:
     Result<void> Customize(InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddMappingList(Build& build, uint32 list, StringView tag, StringView parent,
                                 Span<const input::InputBinding> bindings) noexcept;
-    Result<void> AddActionGroup(Build& build, const InputMappingPlace& place, StringView parent,
+    Result<void> AddActionGroup(Build& build, const InputMappingRowPlace& place, StringView parent,
                                 Span<const input::InputBinding> bindings,
                                 Span<const uint32> members) noexcept;
-    Result<void> AddMappingGroup(Build& build, const InputMappingPlace& place, StringView parent,
+    Result<void> AddMappingGroup(Build& build, const InputMappingRowPlace& place, StringView parent,
                                  const input::InputBinding& binding) noexcept;
     Result<void> AddProfiles(Build& build,
                              Span<const input::InputProfileBindings> profiles) noexcept;
@@ -159,9 +159,9 @@ private:
     Result<SharedPtr<ui::Element>> MakeRow(Allocator& allocator, uint64 build,
                                            uint32 place) noexcept;
     Result<SharedPtr<ui::Element>> MakeActionContent(Allocator& allocator,
-                                                     const InputMappingPlace& place) noexcept;
+                                                     const InputMappingRowPlace& place) noexcept;
     Result<SharedPtr<ui::Element>> MakeKeyContent(Allocator& allocator,
-                                                  const InputMappingPlace& place) noexcept;
+                                                  const InputMappingRowPlace& place) noexcept;
     Result<SharedPtr<ui::Element>> MakeHeader(Allocator& allocator, uint64 build, Header header,
                                               uint32 list) noexcept;
     Result<SharedPtr<ui::Element>> MakeActionRules(Allocator& allocator, uint64 build, uint32 place,
@@ -194,7 +194,7 @@ private:
     // 마지막으로 지을 때의 것이다.
     InspectorRowUi rowUi_{};
     // 줄의 자리다. 줄은 build_와 번호로 가리킨다.
-    Array<InputMappingPlace> places_;
+    Array<InputMappingRowPlace> places_;
     String shown_;
     Optional<Reveal> reveal_{};
     // 보이는 것이 바뀔 때마다 오른다.

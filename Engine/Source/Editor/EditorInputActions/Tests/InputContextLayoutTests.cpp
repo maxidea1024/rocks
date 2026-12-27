@@ -26,7 +26,7 @@
 using namespace rocks;
 using namespace rocks::input_context_test;
 using editor::InputDropSide;
-using editor::InputMappingPlace;
+using editor::InputMappingRowPlace;
 
 namespace input_context_layout_tests_file {
 
@@ -436,10 +436,10 @@ TEST(InputContextLayout_DropsRows) {
     REQUIRE(scene.ready);
     auto* jump = scene.FindIn<editor::InputMappingRow>({List, List, "Jump"});
     REQUIRE(jump != nullptr);
-    const InputMappingPlace moved = jump->Place();
+    const InputMappingRowPlace moved = jump->Place();
     auto* fire = scene.FindIn<editor::InputMappingRow>({List, List, "Fire"});
     REQUIRE(fire != nullptr);
-    const InputMappingPlace onto = fire->Place();
+    const InputMappingRowPlace onto = fire->Place();
     scene.layout->Drop(moved, onto, InputDropSide::Above);
     CHECK(scene.BindingsAre({scene.jump, scene.fire}));
     scene.layout->Drop(moved, onto, InputDropSide::Below);

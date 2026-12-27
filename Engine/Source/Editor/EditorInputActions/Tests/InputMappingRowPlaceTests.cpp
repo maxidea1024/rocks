@@ -1,5 +1,5 @@
 #include "../Private/InputContextEditing.h"
-#include "../Private/InputMappingPlace.h"
+#include "../Private/InputMappingRowPlace.h"
 #include "InputEditTestSupport.h"
 
 #include <TestSupport/Test.h>
@@ -8,13 +8,13 @@
 using namespace rocks;
 using editor::CanDropInputMapping;
 using editor::InputDropSide;
-using editor::InputMappingPlace;
+using editor::InputMappingRowPlace;
 
-namespace input_mapping_place_tests_file {
+namespace input_mapping_row_place_tests_file {
 
 namespace {
 
-InputMappingPlace Row(uint32 action, uint32 position, bool isGroup = false) noexcept {
+InputMappingRowPlace Row(uint32 action, uint32 position, bool isGroup = false) noexcept {
     return {.list = 0,
             .action = input_edit_test::ActionId(action),
             .index = position,
@@ -26,7 +26,7 @@ InputMappingPlace Row(uint32 action, uint32 position, bool isGroup = false) noex
 } // namespace
 
 // 같은 묶음의 매핑끼리만 옮기고, 지금 자리인 곳은 받지 않는다.
-TEST(InputMappingPlace_MovesWithinItsGroup) {
+TEST(InputMappingRowPlace_MovesWithinItsGroup) {
     CHECK(CanDropInputMapping(Row(1, 0), Row(1, 2), InputDropSide::Above));
     CHECK(CanDropInputMapping(Row(1, 0), Row(1, 1), InputDropSide::Below));
     CHECK(CanDropInputMapping(Row(1, 2), Row(1, 0), InputDropSide::Below));
@@ -38,11 +38,11 @@ TEST(InputMappingPlace_MovesWithinItsGroup) {
 }
 
 // 묶음은 액션이 달라도 묶음끼리 옮긴다. 다른 목록과 앞서 지은 화면의 줄은 받지 않는다.
-TEST(InputMappingPlace_MovesGroupsInOneList) {
+TEST(InputMappingRowPlace_MovesGroupsInOneList) {
     CHECK(CanDropInputMapping(Row(1, 0, true), Row(2, 1, true), InputDropSide::Below));
     CHECK(!CanDropInputMapping(Row(1, 0, true), Row(2, 1, true), InputDropSide::Above));
     CHECK(!CanDropInputMapping(Row(1, 0), Row(2, 1, true), InputDropSide::Below));
-    InputMappingPlace other = Row(2, 1, true);
+    InputMappingRowPlace other = Row(2, 1, true);
     other.list = 1;
     CHECK(!CanDropInputMapping(Row(1, 0, true), other, InputDropSide::Below));
     other = Row(2, 1, true);
@@ -50,4 +50,4 @@ TEST(InputMappingPlace_MovesGroupsInOneList) {
     CHECK(!CanDropInputMapping(Row(1, 0, true), other, InputDropSide::Below));
 }
 
-} // namespace input_mapping_place_tests_file
+} // namespace input_mapping_row_place_tests_file

@@ -412,7 +412,7 @@ void InputContextLayout::ChangeKey(uint32 list, uint32 index, input::InputKey ke
     });
 }
 
-void InputContextLayout::Drop(const InputMappingPlace& moved, const InputMappingPlace& onto,
+void InputContextLayout::Drop(const InputMappingRowPlace& moved, const InputMappingRowPlace& onto,
                               InputDropSide side) noexcept {
     if (!CanDropInputMapping(moved, onto, side) || onto.build != build_) {
         return;
