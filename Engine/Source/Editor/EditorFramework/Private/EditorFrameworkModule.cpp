@@ -303,8 +303,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 구운 조명 유효성 판정이다(Docs/Design/Ignis 14.9.10절): 편집 World·Tryout보다 나중에, 에셋
     // 세션보다 먼저 부순다. 에셋 소스가 시작하지 못해도 건다.
+    ShellHostProfile hostProfile(allocator, *args.modules, assets.Types(), assets.Session());
     ShellLightingValidity lightingValidity(allocator);
-    lightingValidity.Start(assets.Session());
+    lightingValidity.Start(assets.Session(), &hostProfile);
 
     // 셸 태그 사전 하나다(40.12절 SN1b): 모든 편집 World와 Tryout Engine이 빌리므로 레벨 재료보다
     // 먼저 만들어 나중에 부순다. 실패는 원인 Error 뒤 사전 없이 계속하고, 알림은 알림 목록이 창에
@@ -432,7 +433,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellLightingPreferences lightingPreferences(
         allocator, args.settings, headless ? nullptr : &platform::PhysicalFileSystem());
     ShellLightingResults lightingResults(allocator, levels.Session(), assets.Session(), kinds);
-    ShellHostProfile hostProfile(allocator, *args.modules, assets.Types(), assets.Session());
     ShellLightBake lightBake(allocator, {.hostProfile = &hostProfile,
                                          .assets = &assets.Session(),
                                          .levels = &levels.Session(),

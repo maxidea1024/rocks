@@ -60,3 +60,4 @@
 - 개정 54(2026-12-26): 후처리 그래프(AnimationGraph AG7c) — 6.3절: `SkeletalMesh::postProcessGraph`, `postProcessMaxLod`.
 - 개정 55(2026-12-27): 스킨 메시 LOD 축소와 본 제거(물리 세션) — 6.8절·MA9. 생성 LOD를 축소 없이 빌드하거나 빼던 규칙(6.7.2절 7)을 기준 LOD를 줄이는 것으로 바꾼다. 섹션의 `generateUpToLodIndex`(4.4절)와 LOD의 `bonesToRemove`가 쿠킹 결과에 나타난다. 파일에서 넣은 스킨 메시 LOD는 줄이지 않게 기록한다(6.8.3절 8). 런타임은 LOD에서 뺀 본이라도 물리 body와 따라가는 천이 쓰면 계산한다(6.8.6절).
 - 개정 58(2026-12-28): 스킨 메시 LOD의 우선 섹션과 pose 굽기(물리 세션) — 6.8.7절·MA9e. `SkeletalMeshSourceLod`에 `sectionsToPrioritize`·`bakePose`·`bakePoseOverride`를 더한다. pose를 굽는 LOD가 있는 스킨 메시는 그 클립과 스켈레톤에 Build 의존을 건다(6.7.2절 3의 예외).
+- 개정 60(2026-12-28): LOD 설정 공유. 정적 메시 LOD 그룹(5.8절 — UE `FStaticMeshLODGroup`, 요구 MR9)과 스킨 메시 LOD 설정 에셋(6.9절 — UE `USkeletalMeshLODSettings`), 단계 MA10. 쿠킹 패키지의 `numStreamedLods`는 푼 수다(5.5.2절 9).

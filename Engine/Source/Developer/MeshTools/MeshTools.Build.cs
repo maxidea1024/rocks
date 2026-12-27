@@ -23,8 +23,9 @@ public sealed class MeshTools : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // PhysicsAssets: the physics asset cook processor (Docs/Design/PhysicsModule section 9.9.3, PH9e4 — cooked convex hulls).
+    // TargetProfiles: the static mesh LOD groups (Docs/Design/MeshAnimationAssets section 5.8).
     // Task: background convex decomposition (Docs/Design/MeshEditor section 16.3) and parallel lightmap UV scale candidates.
-    protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget", "Physics", "PhysicsAssets", "Task"];
+    protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget", "Physics", "PhysicsAssets", "TargetProfiles", "Task"];
 
     // Cloth: the UE math formulas shared with the cloth solver (Cloth/ClothMath.h — Docs/Design/ClothSimulation section 9).
     // ContentHashing: lightmap UV layout raster cache keys, distance field input hash.

@@ -43,6 +43,10 @@ namespace rocks {
 // PhysicsModule 7.1.30절 PH6e3b).
 inline constexpr uint32 StaticMeshCookedTriangleWarningSetting = NumericLimits<uint32>::Max();
 
+// 메시의 LOD 그룹 이름이 대상 프로파일에 없다는 경고(UnsupportedSetting)의 setting 값이다. 그룹의
+// 보정 없이 쿠킹한다(뺀 LOD의 경고는 LOD 번호 — Docs/Design/MeshAnimationAssets 5.8.2절).
+inline constexpr uint32 StaticMeshUnknownLodGroupWarningSetting = NumericLimits<uint32>::Max();
+
 // 거리장 대체 메시에 원래 메시에 없는 번호의 섹션이 있어 뺐다는 경고(InvalidSetting)의 setting
 // 값이다(Docs/Design/Renderer 37.5a절).
 inline constexpr uint32 StaticMeshDistanceFieldSectionWarningSetting =

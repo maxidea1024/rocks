@@ -22,6 +22,7 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshTools/StaticMeshBakeLods.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
@@ -294,7 +295,7 @@ TEST(StaticMeshCook_LodInputs) {
     CHECK(droppedMesh->renderData.lods[0].lightmapLod == 0);
     Array<StaticMeshBuildResult> droppedBakes(dropped.allocator);
     REQUIRE(dropped.Edit([&](StaticMesh& value) noexcept {
-        return BuildStaticMeshBakeLods(value, dropped.sourceBulk, dropped.names, droppedBakes)
+        return BuildStaticMeshBakeLods(value, dropped.sourceBulk, dropped.names, {}, droppedBakes)
             .IsOk();
     }));
     CHECK(droppedBakes.Size() == 1);

@@ -87,8 +87,8 @@ inline constexpr float MeshReductionNoReductionThreshold = 1.0f - math::KindaSma
 
 // settings가 vertexCount 정점·triangleCount 삼각형 메시를 줄이는지다(UE 기본 축소기
 // IsReductionActive와 같은 식 — 종료 기준별로 비율 < MeshReductionNoReductionThreshold이거나 최대
-// 수 < 원본 수). UE UStaticMesh::IsReductionActive의 LOD 그룹 덮어쓰기는 메시 LOD 그룹 표가 생길 때
-// 더한다.
+// 수 < 원본 수). UE UStaticMesh::IsReductionActive의 LOD 그룹 덮어쓰기는 쿠킹이
+// 그룹 조정을 적용한 settings를 넘겨 얻는다(MeshTools AdjustMeshReduction).
 //
 // 사용 예:
 //   const bool generated = IsMeshReductionActive(lod.reduction, source.vertexCount,

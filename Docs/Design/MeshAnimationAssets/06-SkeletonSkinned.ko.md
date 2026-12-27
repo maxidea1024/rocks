@@ -345,3 +345,68 @@ LOD에서 뺀 본은 pose를 계산하지 않아, 그 LOD로 바뀔 때의 자�
    - `SkeletalMeshBakePose_*`: 두 클립의 차례, 스켈레톤이 다른 클립, 뺄 본이 없는 LOD, 같은 클립을 쓰는 LOD, 고른 LOD만 읽기, 열 수 없는 클립, 형이 다른 에셋.
    - `SkeletalMeshCookReduction_*`: 쿠킹 결과와 너겟 키, 경고, 뒤 LOD로 이어짐, 줄이기 전에 굽기. `MeshTypeHooks_*`: 의존을 거는 때와 걸지 않는 때.
    - 천 만들기, LOD 늘리기, 섹션 번호 옮기기(원본 바꾸기, LOD 임포트), 임포트와 재임포트.
+
+### 6.9 LOD 설정 에셋 `SkeletalMeshLodSettings`(MA10c·MA10d — 개정 60)
+
+여러 스킨 메시가 LOD 설정을 함께 쓰게 하는 에셋이다. UE의 `USkeletalMeshLODSettings`에 해당한다. 메시가 에셋을 가리키면 에셋의 값이 메시의 LOD 값을 정하고, 에셋을 고치면 그 메시들이 모두 바뀐다. 이름만 저장하고 값을 한 번 복사하는 정적 메시의 LOD 그룹(5.8절)과 다르다.
+
+#### 6.9.1 타입
+
+`Mesh` 모듈의 `Mesh/SkeletalMesh/SkeletalMeshLodSettings.h`다.
+
+```
+SkeletalMeshLodSettings        // 에셋
+    minLod PerPlatformInt32(0)
+    lods Array<SkeletalMeshLodPreset>
+SkeletalMeshLodPreset          // LOD 하나(UE FSkeletalMeshLODGroupSettings)
+    screenSize PerPlatformFloat(0.3), lodHysteresis float(0)
+    boneFilter SkeletalMeshBoneFilter(Remove), bones Array<SkeletalMeshBoneFilterEntry>
+    bonesToPrioritize Array<Name>, sectionsToPrioritize Array<int32>, weightOfPrioritization float(1)
+    bakePose SoftObjectRef<AnimationClip>
+    reduction SkeletalMeshReductionSettings
+SkeletalMeshBoneFilterEntry    // UE FBoneFilter
+    bone Name, excludeSelf bool(false)
+SkeletalMesh
+    lodSettings ObjectRef<SkeletalMeshLodSettings>   // EditorOnly
+```
+
+- UE의 Quality Level Minimum LOD, `DisableBelowMinLodStripping`, 스트리밍 네 값, `NoRefStreamingLODBias`, `bAllowMeshDeformer`는 메시에도 데이터가 없다([MeshEditor 8.7절](../MeshEditor/08-MX2bDetails.ko.md) 8). 메시에 생길 때 함께 더한다.
+- 에셋은 쿠킹 결과에 들어가지 않는다. 메시의 참조가 EditorOnly다. 메시는 이 에셋을 Build 의존으로 가진다. 에셋만 고쳐도 메시를 다시 쿠킹한다.
+
+#### 6.9.2 적용 — MeshTools `SkeletalMeshLodPreset.h`
+
+`ApplySkeletalMeshLodPresets(mesh, settings)`이 `minLod`와 LOD마다의 값을 메시에 쓴다. 적용하는 LOD 수는 두 쪽의 LOD 수 가운데 작은 것이다. 바뀐 것이 있으면 참이다.
+
+1. 축소 설정, 화면 크기, hysteresis, 가중치는 그대로 복사한다. 기준 LOD(`baseLod`)가 쓸 수 없는 번호면 [0, 그 LOD 번호]로 자르고, 원본이 없으면 앞 번호까지다.
+2. `bonesToPrioritize`는 메시에 있는 본만, `sectionsToPrioritize`는 그 LOD가 쓰는 원본에 있는 섹션만 한 번씩 쓴다.
+3. 뺄 본은 `boneFilter`로 정한다.
+   - Remove: 적은 본. `excludeSelf`면 그 본 대신 바로 아래 자식들이다.
+   - Keep: 적은 본과 그 조상만 남기고 나머지를 뺀다. `excludeSelf`면 부모부터 남긴다.
+   - 메시에 없는 본은 건너뛴다. 뺄 본의 자손은 어차피 빠지므로 가장 위의 본만 적는다(결과가 같고 목록이 짧다. UE는 모두 적는다).
+4. `bakePose`는 에셋의 것으로 바꾼다. `bakePoseOverride`는 메시의 것이라 남는다. UE는 두 스켈레톤 가운데 하나라도 없을 때만 복사하고 보통은 비운다. 조건을 거꾸로 쓴 것으로 보여 따르지 않는다. 스켈레톤이 다른 클립은 쿠킹이 경고한다(6.8.7절).
+5. 축소 설정이 바뀐 LOD의 baked 원본을 지우고 섹션 번호로 적은 값을 옮기는 일은 `ApplySkeletalMeshLodSettings`와 같다(MeshEditor 19.5절). 같은 함수를 부른다.
+
+`MakeSkeletalMeshLodPresets(mesh, settings)`은 거꾸로 메시의 값을 에셋에 쓴다(UE `SetLODSettingsFromMesh`). 뺄 본은 Remove로 적는다.
+
+#### 6.9.3 적용하는 때
+
+1. 메시에 에셋을 지정할 때.
+2. 에셋을 고칠 때, 메시 편집기에 열린 메시 가운데 그 에셋을 쓰는 것. 저장하지 않은 편집으로 남는다. 열려 있지 않은 메시는 3과 4가 맡는다.
+3. 메시를 메시 편집기로 열 때. 저장된 값이 낡았으면 새 값을 쓰고 dirty로 둔다. UE는 메시를 읽을 때 dirty 없이 고친다.
+4. 쿠킹할 때. 처리기가 쿠킹하는 동안만 메시에 적용하고 되돌린다. 저장된 값이 낡았어도 결과는 늘 에셋을 따른다.
+5. LOD를 더하거나 지우거나 LOD 형상을 지운 뒤, 재임포트 뒤.
+
+에셋에 든 LOD(번호 < `lods` 수)의 값은 메시 편집기에서 고칠 수 없다. 원본 파일 연결, 빌드 설정, `bakePoseOverride`, 섹션 정보는 메시의 것이라 고칠 수 있다.
+
+LOD를 더할 때 에셋에 그 번호가 있으면 에셋의 값이다. 없으면 지금처럼 앞 LOD에서 정한다. 에셋을 쓰지 않는 메시의 새 LOD에 UE는 엔진 기본 설정(`USkeletalMeshLODSettings`의 클래스 기본 객체)을 쓰지만, 뒤이어 앞 LOD의 값을 복사하므로 결과가 같다.
+
+#### 6.9.4 편집기(MA10d)
+
+- 에셋 종류 "Skeletal Mesh LOD Settings"를 Asset Browser에 등록한다(Animation 묶음). 새로 만들면 LOD 넷(화면 크기 1·0.3·0.15·0.1, 삼각형 비율 0.5·0.25·0.125·0.06)이다. UE BaseGame.ini의 기본값이다. 여는 창은 일반 속성 창이다.
+- LOD Settings 범주 위쪽에 두 행이 있다(UE `PersonaMeshDetails.cpp` 3536행부터): 에셋을 고르는 칸 "LOD Settings", 단추 "Generate Asset...". 단추는 `<메시 이름>_LODSettings`로 저장할 곳을 묻고, 메시의 지금 값으로 에셋을 만들어 저장한 뒤 메시에 지정한다.
+- 에셋을 지우면(None) 값은 남고 다시 고칠 수 있다.
+- LOD를 지울 때 에셋이 그 뒤 LOD의 값을 덮어쓰게 되면 확인 문구가 그것을 알린다.
+
+#### 6.9.5 시험
+
+`SkeletalMeshLodPreset_*`(적용 수, 본 필터 넷, 섹션, 기준 LOD 자르기, bakePose, baked 지우기, 되돌려 쓰기와 왕복), `SkeletalMeshCookLodPreset_*`(낡은 메시, 되돌림, 실패해도 되돌림, 키, 의존), `MeshDetails_LodSettingsAsset*`(지정, 만들기, 잠긴 행, 에셋 편집, 열 때 낡은 값, LOD 지우기 물음).

@@ -76,7 +76,8 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings",
                    DisplayName = "Auto Compute LOD Distances")
     bool autoComputeLodScreenSize = true;
-    // 메시 LOD 그룹 이름이다(None = 그룹 없음, 표는 TargetProfile 메시 LOD 그룹 — 보존).
+    // 메시 LOD 그룹 이름이다(None = 그룹 없음). 표는 TargetProfile::meshLodGroups이고,
+    // 고를 때 기본값을 메시에 복사하는 것은 MeshTools SetStaticMeshLodGroup이다.
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LOD Group")
     Name lodGroup;
     // 가상 기하 설정이다(UE NaniteSettings — 보존).

@@ -13,6 +13,8 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
+#include <MeshTools/StaticMeshLodGroup.h>
 #include <MeshTools/StaticMeshReduction.h>
 #include <MeshTools/StaticMeshVertexOrder.h>
 #include <Object/ObjectRegistry.h>
@@ -720,6 +722,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     int32 minLod = 0;
     int32 numStreamed = 0;
     int32 lodForCollision = 0;
+    // 메시의 LOD 그룹이다(없으면 null).
+    const MeshLodGroup* lodGroup = nullptr;
+    bool unknownLodGroup = false;
     VirtualGeometrySettings polyteSettings;
     NuggetCache* nuggets = context.nuggets;
     ContentHash sccKey{};
@@ -753,7 +758,16 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         numStreamed = mesh.numStreamedLods.Resolve(profileName);
         lodForCollision = mesh.lodForCollision;
         polyteSettings = mesh.virtualGeometry;
-        if (auto selected = SelectLodInputs(mesh, profileName, inputs, &selection); !selected) {
+        auto adjustment = FindStaticMeshLodAdjustment(*context.profile, *names, mesh);
+        if (!adjustment) {
+            return CookFail(context, AssetDiagnosticCode::None, adjustment.Error());
+        }
+
+        lodGroup = adjustment.Value().group;
+        unknownLodGroup = lodGroup == nullptr && !mesh.lodGroup.IsNone();
+        if (auto selected =
+                SelectLodInputs(mesh, profileName, adjustment.Value(), inputs, &selection);
+            !selected) {
             return CookFail(context, AssetDiagnosticCode::None, selected.Error());
         }
 
@@ -1053,6 +1067,15 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         return warned;
     }
 
+    // 그룹 이름을 잘못 쓰면 플랫폼의 보정이 빠지므로 알린다.
+    if (unknownLodGroup) {
+        if (auto warned = mesh_cook::CookWarn(context, AssetDiagnosticCode::UnsupportedSetting,
+                                              StaticMeshUnknownLodGroupWarningSetting);
+            !warned) {
+            return CookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
     // 빈 메시 경고 하나다(적중도 같다 — 5.5.2절 5).
     if (cooked.lods.IsEmpty()) {
         if (auto warned = mesh_cook::CookWarn(context, AssetDiagnosticCode::EmptyMesh, 0);
@@ -1201,7 +1224,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
 
         mesh.minLod.defaultValue = mesh_cook::MapLod(inputs.View(), minLod);
-        mesh.numStreamedLods.defaultValue = numStreamed;
+        mesh.numStreamedLods.defaultValue = StaticMeshStreamedLodCount(
+            numStreamed, lodGroup, static_cast<uint32>(cooked.lods.Size()));
         mesh.lodForCollision = mesh_cook::MapLod(inputs.View(), lodForCollision);
         StaticMeshRenderData& data = mesh.renderData;
         data.lods.Clear();

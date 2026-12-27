@@ -1,7 +1,10 @@
 #include "StaticMeshLodInputs.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
+#include <MeshTools/StaticMeshLodGroup.h>
 #include <MeshTools/StaticMeshReduction.h>
 
 // 정적 메시 쿠킹 LOD 입력 선택(Docs/Design/MeshAnimationAssets 5.5.2절 5·5.7.2절).
@@ -50,6 +53,25 @@ bool ChooseReductionBase(const StaticMesh& mesh, Span<const LodInput> inputs,
 
     input.sectionLod = FindSectionLod(mesh, input.sourceLod);
     return true;
+}
+
+// 그룹의 보정을 input에 적용한다(5.8.3절 1–3).
+void ApplyLodGroup(const StaticMesh& mesh, const MeshLodGroup& group, LodInput& input) noexcept {
+    MeshReductionSettings settings = input.reduction;
+    if (input.baked && input.reduceFrom == MeshNoIndex) {
+        // baked 원본은 메시의 비율과 최대 수를 이미 지킨 결과다. 배수만 남긴다.
+        settings.percentTriangles = 1.0f;
+        settings.percentVertices = 1.0f;
+        settings.maxTriangles = NumericLimits<uint32>::Max();
+        settings.maxVertices = NumericLimits<uint32>::Max();
+    }
+
+    input.reduction = AdjustMeshReduction(group, settings, input.sourceLod);
+    if (!input.reduces) {
+        const MeshSourceData& data = InputData(mesh, input);
+        input.reduces =
+            IsMeshReductionActive(input.reduction, data.vertexCount, data.triangleCount);
+    }
 }
 
 } // namespace static_mesh_lod_inputs
@@ -148,7 +170,8 @@ LodData FindLodData(const StaticMesh& mesh, uint32 lod) noexcept {
     return base == lod ? LodData{lod, false} : FindLodData(mesh, base);
 }
 
-Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<LodInput>& inputs,
+Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName,
+                             const StaticMeshLodAdjustment& adjustment, Array<LodInput>& inputs,
                              Array<MeshCookWarning>* selection) noexcept {
     for (uint32 index = 0; index < mesh.sourceLods.Size(); ++index) {
         const StaticMeshSourceLod& lod = mesh.sourceLods[index];
@@ -180,6 +203,10 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<Lod
             }
 
             continue;
+        }
+
+        if (const MeshLodGroup* group = adjustment.GroupFor(index)) {
+            static_mesh_lod_inputs::ApplyLodGroup(mesh, *group, input);
         }
 
         if (auto pushed = inputs.TryPushBack(input); !pushed) {
