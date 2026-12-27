@@ -40,6 +40,8 @@ struct PathVolumeRay {
     float2 fogSpan;
     float2 airSpan;
     float2 gridSpan;
+    // 빛을 내지 않고 가리기만 하는 볼륨의 flag(PathTracingHolds*)다. 만들 때는 0이다(13.12절).
+    uint holds;
 #ifdef PATH_TRACING_CLOUDS
     PathClouds clouds;
     PathCloudRay cloudRay;
@@ -51,6 +53,9 @@ struct PathVolumeWalk {
     float3 passed;
     // 광선 위의 발광이 시작에 닿는 밝기다. PATH_TRACING_GRID_MEDIUM이나 PATH_TRACING_CLOUDS를 정의한 셰이더에서만 0이 아니다.
     float3 emitted;
+    // holdout인 볼륨이 가린 비율과, 산란 후보들의 합(잡음 제거의 안내에 담는 색)이다. 고른 자리와 상관없이 광선 전체의 적분이다.
+    float3 held;
+    float3 gathered;
     // 산란 후보들의 무게를 더한 값과, 고른 후보의 무게다.
     float total;
     float share;
@@ -64,6 +69,8 @@ struct PathVolumePlace {
     float3 extinction;
     float3 scattering;
     float3 emission;
+    // extinction 가운데 holdout인 볼륨의 몫이다.
+    float3 held;
     PathPhase phase;
 };
 
@@ -78,6 +85,7 @@ PathVolumeRay MakePathVolumeRay(float3 start, float3 direction) {
     ray.fogSpan = float2(0.0, -1.0);
     ray.airSpan = float2(0.0, -1.0);
     ray.gridSpan = float2(0.0, -1.0);
+    ray.holds = 0u;
     ray.grid = LoadPathVoxelGrid(pathTracingVolumes);
     if ((flags & PathTracingHeterogeneous) != 0u) {
         ray.gridSpan = PathVoxelGridSpan(ray.grid, start, direction);
@@ -125,6 +133,18 @@ bool MustWalkPathVolumes(PathVolumeRay ray, float reach) {
     return walks;
 }
 
+// reach까지 지나는 볼륨이 모두 holdout인가다. 그때 가린 비율은 1 − 지난 비율이라 따로 어림하지 않는다.
+bool OnlyHoldsPathVolumes(PathVolumeRay ray, float reach) {
+    bool only = ray.holds != 0u;
+    only = only && (!CrossesPathSpan(ray.fogSpan, reach) || (ray.holds & PathTracingHoldsFog) != 0u);
+    only = only && (!CrossesPathSpan(ray.airSpan, reach) || (ray.holds & PathTracingHoldsAtmosphere) != 0u);
+    only = only && (!CrossesPathSpan(ray.gridSpan, reach) || (ray.holds & PathTracingHoldsHeterogeneous) != 0u);
+#ifdef PATH_TRACING_CLOUDS
+    only = only && (!CrossesPathSpan(ray.cloudRay.span, reach) || (ray.holds & PathTracingHoldsClouds) != 0u);
+#endif
+    return only;
+}
+
 bool InsidePathSpan(float2 span, float along) {
     return span.x <= along && along < span.y;
 }
@@ -162,27 +182,42 @@ float3 PathVolumeDensest(PathVolumeRay ray, float from, float to) {
 PathVolumePlace PathVolumePlaceAt(PathVolumeRay ray, float along) {
     PathVolumePlace place;
     place.extinction = float3(0.0, 0.0, 0.0);
+    place.held = float3(0.0, 0.0, 0.0);
     float3 fog = float3(0.0, 0.0, 0.0);
     float3 mie = float3(0.0, 0.0, 0.0);
     float3 rayleigh = float3(0.0, 0.0, 0.0);
     if (InsidePathSpan(ray.fogSpan, along)) {
         const float extinction = PathFogExtinction(ray.fog, ray.start.z + ray.direction.z * along);
         place.extinction += extinction;
-        fog = ray.fog.albedo * extinction;
+        if ((ray.holds & PathTracingHoldsFog) != 0u) {
+            place.held += extinction;
+        } else {
+            fog = ray.fog.albedo * extinction;
+        }
     }
 
     if (InsidePathSpan(ray.airSpan, along)) {
         const float altitude = PathAltitudeAt(ray.air, ray.airRay, along / PathKilometer);
         const float3 density = PathAtmosphereDensity(ray.air, altitude) / PathKilometer;
-        place.extinction += PathAtmosphereExtinction(ray.air, density);
-        rayleigh = ray.air.rayleigh * density.x;
-        mie = ray.air.mieScattering * density.y;
+        const float3 extinction = PathAtmosphereExtinction(ray.air, density);
+        place.extinction += extinction;
+        if ((ray.holds & PathTracingHoldsAtmosphere) != 0u) {
+            place.held += extinction;
+        } else {
+            rayleigh = ray.air.rayleigh * density.x;
+            mie = ray.air.mieScattering * density.y;
+        }
     }
 
     PathVoxelMedium voxel = (PathVoxelMedium)0;
     if (InsidePathSpan(ray.gridSpan, along)) {
         voxel = PathVoxelMediumAt(ray.grid, ray.start + ray.direction * along);
         place.extinction += voxel.extinction;
+        if ((ray.holds & PathTracingHoldsHeterogeneous) != 0u) {
+            place.held += voxel.extinction;
+            voxel.scattering = float3(0.0, 0.0, 0.0);
+            voxel.emission = float3(0.0, 0.0, 0.0);
+        }
     }
 
     place.scattering = fog + mie + rayleigh + voxel.scattering;
@@ -335,11 +370,19 @@ PathVolumeWalk WalkPathVolumes(PathVolumeRay ray, float reach, float3 weight, bo
             PathCloudMedium cloud = (PathCloudMedium)0;
             if (cloudDensest > 0.0) {
                 cloud = ClampPathCloud(PathCloudMediumAt(ray.start + ray.direction * along), cloudDensest);
+                if ((ray.holds & PathTracingHoldsClouds) != 0u) {
+                    place.held += cloud.extinction;
+                    cloud.scattering = float3(0.0, 0.0, 0.0);
+                    cloud.emission = float3(0.0, 0.0, 0.0);
+                }
+
                 AddPathCloud(place, cloud);
             }
 #endif
             walk.emitted += met * place.emission;
+            walk.held += met * place.held;
             if (collects) {
+                walk.gathered += met * place.scattering;
                 ProposePathScatter(walk, weight, met * place.scattering, along, place.phase, random.y);
 #if defined(PATH_TRACING_CLOUDS) && PATH_TRACING_CLOUDS > 1
                 // 옥타브마다 산란에 S, S³을 곱한다. 소멸과 위상의 배수는 제곱한다(13.9절).

@@ -16,6 +16,7 @@
 
 #define PATH_TRACING_GRID_MEDIUM 1
 #include "/Engine/Private/PathTracing/PathTracingDirect.rsh"
+#include "/Engine/Private/PathTracing/PathTracingHoldout.rsh"
 #include "/Engine/Private/PathTracing/PathTracingLightSegment.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSegment.rsh"
 
@@ -107,7 +108,8 @@ float3 PathSegmentLit(uint slot, PathSurface surface, RayHitPlace place, uint li
 }
 
 float3 PathSegmentLight(uint slot, RayPath path, PathSegment segment) {
-    const PathVolumeRay ray = MakePathVolumeRay(path.start, path.direction);
+    PathVolumeRay ray = MakePathVolumeRay(path.start, path.direction);
+    ray.holds = PathHeldVolumes(path.straight);
     const bool seesClouds = PathSeesClouds((PathMedium)0, path.roughness);
     const float2 span = PathVolumeHull(ray, segment.reach);
     const float2 random = PathTracingRandom(slot, PathRandomSegment);

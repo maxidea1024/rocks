@@ -6,6 +6,7 @@
 // 구름을 보는 경로는 히트만 적고, 볼륨과 하늘은 구름 머티리얼의 CS가 이어서 구한다(13.9절).
 // 국소 광원을 고를 광선의 구간은 볼륨을 걷기 전의 것으로 적는다. PathTracingSegmentLights.rsf가 이어서 읽는다(13.10절).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
@@ -17,6 +18,7 @@
 #include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
 #include "/Engine/Private/PathTracing/PathTracingCrossing.rsh"
 #include "/Engine/Private/PathTracing/PathTracingGuides.rsh"
+#include "/Engine/Private/PathTracing/PathTracingHoldout.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSky.rsh"
 #include "/Engine/Private/PathTracing/PathTracingWalkEntry.rsh"
 #include "/Engine/Private/RayTracing/RayHitPlace.rsh"
@@ -28,6 +30,7 @@ RayHitPlace PathHitPlace(RayPath path, RaySceneHit hit) {
     place.position = path.start + path.direction * hit.distanceAlong;
     place.normal = hit.frontFace ? hit.normal : -hit.normal;
     place.lit = hit.frontFace || (hit.flags & RayGeometryTwoSided) != 0u;
+    place.holdout = path.straight && (hit.flags & RayGeometryHoldout) != 0u && ViewPrimitiveAlphaHoldout();
     return place;
 }
 
@@ -59,6 +62,8 @@ void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gr
                 if (PathTracingHas(PathTracingGuides)) {
                     StorePathGuides(pathTracingLightsOutput, slot, (PathGuides)0);
                 }
+
+                ClearPathHoldout(pathTracingLightsOutput, slot);
             }
 
             const float3 choice = PathMediumChoiceOf(path, medium);

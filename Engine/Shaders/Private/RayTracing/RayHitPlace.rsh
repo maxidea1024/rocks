@@ -21,6 +21,8 @@ struct RayHitPlace {
     bool lit;
     bool readsCache;
     bool moving;
+    // 경로 추적만 쓴다: 빛을 내지 않고 가리기만 한다(13.12절).
+    bool holdout;
 };
 
 struct RayHitLight {
@@ -37,13 +39,14 @@ RayHitPlace NoRayHitPlace() {
     place.lit = false;
     place.readsCache = false;
     place.moving = false;
+    place.holdout = false;
     return place;
 }
 
 void StoreRayHitPlace(RWByteAddressBuffer output, uint slot, RayHitPlace place) {
     const uint2 normal = QuantizeOctahedral(place.normal, RayHitPlaceNormalBits);
     const uint flags = (place.lit ? RayHitPlaceLit : 0u) | (place.readsCache ? RayHitPlaceReadsCache : 0u) |
-                       (place.moving ? RayHitPlaceMoving : 0u);
+                       (place.moving ? RayHitPlaceMoving : 0u) | (place.holdout ? RayHitPlaceHoldout : 0u);
     output.Store4(slot * RayHitPlaceBytes,
                   uint4(asuint(place.position), normal.x | (normal.y << RayHitPlaceNormalBits) | flags));
 }
@@ -57,6 +60,7 @@ RayHitPlace LoadRayHitPlaceWords(uint4 stored) {
     place.lit = (stored.w & RayHitPlaceLit) != 0u;
     place.readsCache = (stored.w & RayHitPlaceReadsCache) != 0u;
     place.moving = (stored.w & RayHitPlaceMoving) != 0u;
+    place.holdout = (stored.w & RayHitPlaceHoldout) != 0u;
     return place;
 }
 

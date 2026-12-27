@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "MaterialScenePathEnergy.h"
+#include "MaterialScenePathHoldout.h"
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathModels.h"
 #include "MaterialScenePathScatter.h"
@@ -157,6 +158,7 @@ LayerLook LookOf(PathTranslucencyMaterial material) noexcept {
     case PathTranslucencyMaterial::RoughGlass:
     case PathTranslucencyMaterial::VolumeLitNonDirectional:
     case PathTranslucencyMaterial::VolumeLitDirectional:
+    case PathTranslucencyMaterial::AlphaHoldout:
         break;
     }
 
@@ -334,6 +336,8 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = PathScatterPlates(content);
     } else if (PathSceneShowsEnergy(content)) {
         boxes = PathEnergyPlates();
+    } else if (content == PathTracingSceneContent::Holdout) {
+        boxes = PathHoldoutBoxes();
     } else if (PathSceneHasFog(content) || PathSceneHasAtmosphere(content)) {
         boxes = PathVolumeBoxes(content);
     } else if (PathSceneHasVolumeLitPlates(content)) {

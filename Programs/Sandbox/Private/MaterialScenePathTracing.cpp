@@ -8,6 +8,7 @@
 #include "MaterialScenePathDecals.h"
 #include "MaterialScenePathDenoiser.h"
 #include "MaterialScenePathEnergy.h"
+#include "MaterialScenePathHoldout.h"
 #include "MaterialScenePathLens.h"
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathModels.h"
@@ -427,6 +428,10 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "translucent plates with volume lighting";
     case PathTracingSceneContent::Smoke:
         return "smoke above a floor";
+    case PathTracingSceneContent::Holdout:
+        return "held out objects and plates";
+    case PathTracingSceneContent::HeldFog:
+        return "held out fog around a floor";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -476,6 +481,8 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::FogLightsUnsampled:
     case PathTracingSceneContent::VolumeLitPlates:
     case PathTracingSceneContent::Smoke:
+    case PathTracingSceneContent::Holdout:
+    case PathTracingSceneContent::HeldFog:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -538,6 +545,7 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::Fog:
     case PathTracingSceneContent::MarchedFog:
     case PathTracingSceneContent::Smoke:
+    case PathTracingSceneContent::HeldFog:
         return 1;
     case PathTracingSceneContent::Furnace:
     case PathTracingSceneContent::Layers:
@@ -552,6 +560,7 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::LayeredScattering:
     case PathTracingSceneContent::KeptEnergy:
     case PathTracingSceneContent::LostEnergy:
+    case PathTracingSceneContent::Holdout:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -645,7 +654,7 @@ render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
     }
 
     SetPathVolumeView(content, view);
-
+    view.post.propagateAlpha = PathSceneHoldsOut(content);
     view.cut = step.cut;
     return view;
 }
@@ -752,6 +761,12 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
         break;
     case PathTracingSceneContent::Smoke:
         CheckPathSmoke(run, check);
+        break;
+    case PathTracingSceneContent::Holdout:
+        CheckPathHoldout(run, check);
+        break;
+    case PathTracingSceneContent::HeldFog:
+        CheckPathHeldFog(run, check);
         break;
     case PathTracingSceneContent::AdaptiveStopped:
         break;

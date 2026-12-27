@@ -46,7 +46,9 @@ enum class PathTranslucencyMaterial : rocks::uint8 {
     RoughGlass,
     // 볼륨 조명을 받는 반투명 판(MaterialScenePathVolumeLit.h)이다.
     VolumeLitNonDirectional,
-    VolumeLitDirectional
+    VolumeLitDirectional,
+    // 블렌드가 holdout인 판(MaterialScenePathHoldout.h)이다.
+    AlphaHoldout
 };
 
 struct PathTranslucencyBox {
@@ -54,9 +56,11 @@ struct PathTranslucencyBox {
     rocks::Vec3d half;
     PathTranslucencyMaterial material = PathTranslucencyMaterial::LitConstant;
     bool receivesDecals = true;
+    // holdout인 인스턴스다.
+    bool holdout = false;
 };
 
-inline constexpr rocks::uint32 PathTranslucencyMaxBoxes = 6;
+inline constexpr rocks::uint32 PathTranslucencyMaxBoxes = 7;
 
 // 광선이 상자의 앞면으로 들어가는 거리와 그 면의 축이다. 만나지 않으면 거리가 음수, 상자 안에서
 // 시작하면 0이다.

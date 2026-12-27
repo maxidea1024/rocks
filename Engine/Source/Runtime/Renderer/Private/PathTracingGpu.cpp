@@ -61,7 +61,7 @@ constexpr uint32 PathTracingPathBytes =
 static_assert(RayHitRecordBytes <= PathTracingRayBytes && RayHitPlaceBytes <= PathTracingRayBytes &&
               PathTracingPathBytes <= PathTracingRayBytes &&
               PathTracingLightBytes + PathTracingGuideBytes + PathCloudRays * PathCloudRayBytes +
-                      PathSegmentBytes <=
+                      PathSegmentBytes + PathHoldoutBytes <=
                   PathTracingRayBytes);
 
 using PathTracingRecorder = radia_probe::Recorder<PathTracingParameters, PathTracingConstants>;
@@ -149,11 +149,12 @@ bool SamplesSegmentLights(const PathTracingInputs& inputs) noexcept {
 }
 
 // 광선마다의 빛이 차지하는 byte다. 안내 그림의 값과 구름에 가릴 수 있는 빛의 기록, 볼륨을 지나는
-// 구간이 차례로 뒤에 붙는다.
+// 구간, holdout이 가린 비율이 차례로 뒤에 붙는다.
 uint32 PathTracingLightStride(const PathTracingInputs& inputs) noexcept {
     return PathTracingLightBytes + (inputs.guides ? PathTracingGuideBytes : 0u) +
            (inputs.volumes.clouds ? PathCloudRays * PathCloudRayBytes : 0u) +
-           (SamplesSegmentLights(inputs) ? PathSegmentBytes : 0u);
+           (SamplesSegmentLights(inputs) ? PathSegmentBytes : 0u) +
+           (inputs.settings.holdout.active ? PathHoldoutBytes : 0u);
 }
 
 Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 rays,
@@ -547,6 +548,13 @@ uint32 PathTracingVolumeFlagsOf(const PathTracingInputs& inputs) noexcept {
            (inputs.settings.atmosphereGround ? PathTracingShowsGround : 0u);
 }
 
+uint32 PathTracingHoldoutFlagsOf(const PathTracingHoldoutSettings& holdout) noexcept {
+    return (holdout.active ? PathTracingHoldout : 0u) | (holdout.fog ? PathTracingHoldsFog : 0u) |
+           (holdout.atmosphere ? PathTracingHoldsAtmosphere : 0u) |
+           (holdout.heterogeneous ? PathTracingHoldsHeterogeneous : 0u) |
+           (holdout.clouds ? PathTracingHoldsClouds : 0u);
+}
+
 uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 count) noexcept {
     return (trace == 0 ? PathTracingPrimary : 0u) | (trace + 1 == count ? PathTracingLast : 0u) |
            (inputs.settings.approximateCaustics ? PathTracingRoughens : 0u) |
@@ -554,7 +562,8 @@ uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 
            (inputs.settings.adaptiveErrorThreshold > 0.0f ? PathTracingAdaptive : 0u) |
            (inputs.guides ? PathTracingGuides : 0u) |
            (inputs.settings.energyConservation ? PathTracingConservesEnergy : 0u) |
-           PathTracingVolumeFlagsOf(inputs) | PathTracingPartsOf(inputs.settings);
+           PathTracingHoldoutFlagsOf(inputs.settings.holdout) | PathTracingVolumeFlagsOf(inputs) |
+           PathTracingPartsOf(inputs.settings);
 }
 
 // 구름 머티리얼의 CS는 root 상수를 MeshDraw로 쓴다. 볼륨을 걷는 데 읽는 값만 옮긴다.
@@ -807,7 +816,8 @@ void ExecutePathTracingComposite(GraphPassContext& pass,
     DrawFullscreenTriangle(commands);
 }
 
-// 색 + 배경의 투과(둘째 출력) × 장면 색이고, 덮은 만큼 장면 알파의 투명함을 없앤다. 깊이는 늘 쓴다.
+// 색 + 배경의 투과(둘째 출력) × 장면 색이고, 알파는 holdout이 가린 비율에 덮고 남은 장면
+// 알파를 더한다. 깊이는 늘 쓴다.
 Result<graphics::PipelineHandle>
 FindPathTracingCompositePipeline(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
                                  graphics::PixelFormat depthFormat) noexcept {
@@ -824,8 +834,8 @@ FindPathTracingCompositePipeline(const SceneGpuFrame& frame, const PathTracingSh
     blend.enable = true;
     blend.sourceColor = graphics::BlendFactor::One;
     blend.destinationColor = graphics::BlendFactor::Source1Color;
-    blend.sourceAlpha = graphics::BlendFactor::Zero;
-    blend.destinationAlpha = graphics::BlendFactor::InverseSourceAlpha;
+    blend.sourceAlpha = graphics::BlendFactor::One;
+    blend.destinationAlpha = graphics::BlendFactor::Source1Alpha;
     blend.writeMask = graphics::ColorWriteMask::All;
     SetBlend(pipeline.state, blend);
     pipeline.state.depthFormat = depthFormat;

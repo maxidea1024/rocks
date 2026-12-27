@@ -4,11 +4,13 @@
 // 격자는 상자 800 × 600 × 400 cm를 큰 칸 2 × 2 × 2개로 나눈 것이다. 큰 칸 하나는 비었고, 칸 안에도 빈 자리와 나누는 정도가 다른
 // 자리가 섞여 있다. voxel마다 소멸과 산란, 발광이 다르다.
 //
-// 광선 넷마다 기록 넷이다:
+// 광선 넷마다 기록 여섯이다:
 //   0  산란하지 않고 지난 경로의 무게의 평균 − 투과율
 //   1  산란한 경로의 무게의 평균 − 한 번 산란의 적분
 //   2  발광의 평균 − 발광의 적분
 //   3  그림자 광선이 지난 비율의 평균 − 투과율(안개와 대기의 투과율은 식으로 구한다)
+//   4  격자가 holdout일 때 가린 비율의 평균 − 적분
+//   5  그때 걸으며 모은 산란(안개의 것만 남는다)의 평균 − 한 번 산란의 적분
 // 광선은 차례로 비스듬히 가로지르는 것, 축에 나란한 것, 격자 안에서 떠나 안에서 멈추는 것, 안개와 겹친 것이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
@@ -47,8 +49,8 @@ RWStructuredBuffer<uint4> ProbeRecords;
 #define GridLaneCount 32
 #define GridCaseCount 4
 #define GridThreadCount 128
-#define GridRecordCount 4
-#define GridSumCount 512
+#define GridRecordCount 6
+#define GridSumCount 768
 static const uint GridSamplesPerLane = 4096u;
 static const uint GridSumSteps = 16384u;
 static const uint GridEmptyTop = 5u;
@@ -165,6 +167,7 @@ struct ProbeGridAnswer {
     float3 passed;
     float3 scattered;
     float3 emitted;
+    float3 held;
 };
 
 // 광선 전체를 고르게 나눈 적분이다.
@@ -173,6 +176,7 @@ ProbeGridAnswer IntegrateProbe(ProbeGridCase chosen) {
     answer.passed = float3(1.0, 1.0, 1.0);
     answer.scattered = float3(0.0, 0.0, 0.0);
     answer.emitted = float3(0.0, 0.0, 0.0);
+    answer.held = float3(0.0, 0.0, 0.0);
     const float first = max(chosen.ray.gridSpan.x, 0.0);
     const float last = min(chosen.ray.gridSpan.y, chosen.reach);
     const bool foggy = chosen.ray.fogSpan.x < chosen.ray.fogSpan.y;
@@ -186,6 +190,7 @@ ProbeGridAnswer IntegrateProbe(ProbeGridCase chosen) {
         answer.passed *= across;
         answer.scattered += answer.passed * place.scattering * width;
         answer.emitted += answer.passed * place.emission * width;
+        answer.held += answer.passed * place.held * width;
         answer.passed *= across;
     }
 
@@ -199,6 +204,8 @@ void WalkProbe(ProbeGridCase chosen, uint number, uint lane) {
         sums[record] = float3(0.0, 0.0, 0.0);
     }
 
+    ProbeGridCase held = chosen;
+    held.ray.holds = PathTracingHoldsHeterogeneous;
     [loop]
     for (uint step = 0u; step < GridSamplesPerLane; ++step) {
         const uint4 seed = uint4(lane, step, number, 0u);
@@ -209,6 +216,9 @@ void WalkProbe(ProbeGridCase chosen, uint number, uint lane) {
         sums[1] += turn.scattered ? turn.weight : float3(0.0, 0.0, 0.0);
         sums[2] += walk.emitted;
         sums[3] += PathVolumePassed(chosen.ray, chosen.reach, uint4(lane, step, number + 16u, 0u));
+        const PathVolumeWalk covering = WalkPathVolumes(held.ray, held.reach, held.weight, true, seed);
+        sums[4] += covering.held;
+        sums[5] += covering.gathered;
     }
 
     [unroll]
@@ -234,7 +244,11 @@ void PathTracingVoxelGridProbe(uint3 thread : SV_GroupThreadID) {
     }
 
     const ProbeGridAnswer answer = IntegrateProbe(chosen);
-    const float3 expected[GridRecordCount] = {answer.passed, answer.scattered, answer.emitted, answer.passed};
+    ProbeGridCase held = chosen;
+    held.ray.holds = PathTracingHoldsHeterogeneous;
+    const ProbeGridAnswer covered = IntegrateProbe(held);
+    const float3 expected[GridRecordCount] = {answer.passed, answer.scattered, answer.emitted,
+                                              answer.passed, covered.held,     covered.scattered};
     const float share = 1.0 / (float(GridLaneCount) * float(GridSamplesPerLane));
     [loop]
     for (uint record = 0u; record < GridRecordCount; ++record) {

@@ -36,6 +36,7 @@
 #include "MaterialScenePathTracing.h"
 #include "MaterialScenePathTranslucency.h"
 #include "MaterialScenePathSmoke.h"
+#include "MaterialScenePathHoldout.h"
 #include "MaterialScenePathVolume.h"
 #include "MaterialSceneRadiaHitLighting.h"
 #include "MaterialSceneRadiaLeak.h"
@@ -15728,6 +15729,8 @@ render::RenderMaterialId PathTranslucencyMaterialId(PathTranslucencyMaterial mat
         return MaterialIdOf(TestMaterial::TranslucentVolumeNonDirectional);
     case PathTranslucencyMaterial::VolumeLitDirectional:
         return MaterialIdOf(TestMaterial::TranslucentVolumeDirectional);
+    case PathTranslucencyMaterial::AlphaHoldout:
+        return MaterialIdOf(TestMaterial::AlphaHoldout);
     }
 
     return MaterialIdOf(TestMaterial::LitConstant);
@@ -15757,7 +15760,7 @@ uint32 FillPathTracingObjects(PathTracingSceneContent content, render::RenderMes
                               render::RenderInstanceAdd (&objects)[PathSceneMaxObjects]) noexcept {
     uint32 count = 0;
     const auto add = [&](const Mat4d& localToWorld, PathTranslucencyMaterial material,
-                         bool receivesDecals) noexcept {
+                         uint32 extraFlags) noexcept {
         materials[count] = PathTranslucencyMaterialId(material);
         render::RenderInstanceAdd& object = objects[count];
         object.id = render::RenderInstanceId{SlotHandle{count, 1}};
@@ -15765,8 +15768,8 @@ uint32 FillPathTracingObjects(PathTracingSceneContent content, render::RenderMes
         object.desc.localToWorld = localToWorld;
         object.desc.actorWorldPosition = localToWorld.GetTranslation();
         object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[count], 1);
-        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                            (receivesDecals ? 0u : render::RenderInstanceNoDecals);
+        object.desc.flags =
+            render::RenderInstanceVisible | render::RenderInstanceCastShadow | extraFlags;
         ++count;
     };
     for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
@@ -15775,12 +15778,14 @@ uint32 FillPathTracingObjects(PathTracingSceneContent content, render::RenderMes
                 index == radia_test::RadiaSceneFloor && PathTracingSceneMirrorsFloor(content);
             add(radia_test::RadiaSceneTransform(index),
                 mirror ? PathTranslucencyMaterial::Mirror : PathTranslucencyMaterial::LitConstant,
-                true);
+                0);
         }
     }
 
     for (const PathTranslucencyBox& box : PathTranslucencyBoxes(content)) {
-        add(PathTranslucencyTransform(box), box.material, box.receivesDecals);
+        add(PathTranslucencyTransform(box), box.material,
+            (box.receivesDecals ? 0u : render::RenderInstanceNoDecals) |
+                (box.holdout ? render::RenderInstanceAlphaHoldout : 0u));
     }
 
     return count;
@@ -15801,6 +15806,7 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
+    desc.supportPrimitiveAlphaHoldout = PathSceneHoldsOut(sceneContent);
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;

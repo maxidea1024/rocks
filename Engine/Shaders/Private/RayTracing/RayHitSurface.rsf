@@ -387,6 +387,9 @@ RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot, uint seed, 
 
     RaySurface surface = (RaySurface)0;
     surface.found = true;
+#if MATERIAL_BLEND_ALPHA_HOLDOUT
+    surface.holdout = true;
+#endif
     surface.opacity = 1.0;
     look = EvaluateRayHitMaterial(inputs, slot, seed, surface);
     surface.normal = all(MaterialIsFinite(surface.normal)) ? surface.normal : geometryNormal;

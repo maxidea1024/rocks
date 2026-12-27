@@ -4,11 +4,13 @@
 // 구름은 고도 5–15 km의 층에 있는 3 km 정육면체들이다. 정육면체마다 짙기와 색, 있는 고도가 다르고 셋 가운데 하나는 비었다. 맵은
 // 한 변 48 km를 8 × 8칸으로 나눈 것이고, 구름을 재는 함수(MeasurePathCloudCell)로 만든다.
 //
-// 광선 넷마다 기록 넷이다:
+// 광선 넷마다 기록 여섯이다:
 //   0  산란하지 않고 지난 경로의 무게의 평균 − 투과율
 //   1  산란한 경로의 무게의 평균 − 한 번 산란의 적분(뒤의 둘은 다중 산란의 옥타브 셋)
 //   2  발광의 평균 − 발광의 적분
 //   3  소멸을 줄인 그림자 광선이 지난 비율의 평균 − 투과율
+//   4  구름이 holdout일 때 가린 비율의 평균 − 적분
+//   5  그때 걸으며 모은 산란(안개의 것만 남는다)의 평균 − 한 번 산란의 적분
 // 광선은 차례로 땅에서 비스듬히 올려다본 것, 층 위에서 내려다본 것, 층 안에서 떠나 안에서 멈추는 것, 안개와 겹친 것이다.
 //
 // 뒤의 셋은 구름이 섞인 위상 함수다: 방향을 고른 무게의 평균 − 1, 앞쪽 성분의 평균 − 식의 값, 담았다 꺼낸 값의 차이.
@@ -44,8 +46,8 @@ RWStructuredBuffer<uint4> ProbeRecords;
 #define CloudLaneCount 32
 #define CloudCaseCount 4
 #define CloudRowCount 5
-#define CloudRecordCount 4
-#define CloudSumCount 640
+#define CloudRecordCount 6
+#define CloudSumCount 960
 static const uint CloudSamplesPerLane = 4096u;
 static const uint CloudSumSteps = 32768u;
 // 정육면체가 끝나는 높이를 표본이 놓치면 그만큼 어긋난다. 여기서는 걷기만 보려고 촘촘히 잰다.
@@ -164,6 +166,9 @@ struct ProbeCloudAnswer {
     float3 scattered;
     float3 emitted;
     float3 shadow;
+    // 구름이 holdout일 때 가린 비율과, 그때 남는 안개의 산란이다.
+    float3 held;
+    float3 fogged;
 };
 
 // 광선 전체를 고르게 나눈 적분이다.
@@ -172,6 +177,8 @@ ProbeCloudAnswer IntegrateProbe(ProbeCloudCase chosen) {
     answer.passed = float3(1.0, 1.0, 1.0);
     answer.scattered = float3(0.0, 0.0, 0.0);
     answer.emitted = float3(0.0, 0.0, 0.0);
+    answer.held = float3(0.0, 0.0, 0.0);
+    answer.fogged = float3(0.0, 0.0, 0.0);
     float3 clouded = float3(0.0, 0.0, 0.0);
     const bool foggy = chosen.ray.fogSpan.x < chosen.ray.fogSpan.y;
     const float from = foggy ? 0.0 : max(chosen.ray.cloudRay.span.x, 0.0);
@@ -186,6 +193,7 @@ ProbeCloudAnswer IntegrateProbe(ProbeCloudCase chosen) {
             cloud = PathCloudMediumAt(chosen.ray.start + chosen.ray.direction * along);
         }
 
+        const float3 fogged = place.scattering;
         AddPathCloud(place, cloud);
         const float first = cloud.factors.x;
         const float octaves = chosen.octaves > 1u ? first + first * first * first : 0.0;
@@ -193,6 +201,8 @@ ProbeCloudAnswer IntegrateProbe(ProbeCloudCase chosen) {
         answer.passed *= across;
         answer.scattered += answer.passed * (place.scattering + cloud.scattering * octaves) * width;
         answer.emitted += answer.passed * place.emission * width;
+        answer.held += answer.passed * cloud.extinction * width;
+        answer.fogged += answer.passed * fogged * width;
         answer.passed *= across;
         clouded += cloud.extinction * width;
     }
@@ -208,6 +218,8 @@ void WalkProbe(ProbeCloudCase chosen, uint number, uint lane) {
         sums[record] = float3(0.0, 0.0, 0.0);
     }
 
+    ProbeCloudCase held = chosen;
+    held.ray.holds = PathTracingHoldsClouds;
     PathCloudOctaves = chosen.octaves;
     [loop]
     for (uint step = 0u; step < CloudSamplesPerLane; ++step) {
@@ -220,6 +232,9 @@ void WalkProbe(ProbeCloudCase chosen, uint number, uint lane) {
         sums[2] += walk.emitted;
         sums[3] += PathCloudPassed(chosen.ray.clouds, chosen.ray.cloudRay, chosen.reach, CloudShadowFactor, 4096u,
                                    uint4(lane, step, number + 16u, 0u));
+        const PathVolumeWalk covering = WalkPathVolumes(held.ray, held.reach, held.weight, true, seed);
+        sums[4] += covering.held;
+        sums[5] += covering.gathered;
     }
 
     [unroll]
@@ -300,7 +315,8 @@ void PathTracingCloudProbe(uint3 thread : SV_GroupThreadID, uint index : SV_Grou
     [branch]
     if (number < CloudCaseCount) {
         const ProbeCloudAnswer answer = IntegrateProbe(chosen);
-        const float3 expected[CloudRecordCount] = {answer.passed, answer.scattered, answer.emitted, answer.shadow};
+        const float3 expected[CloudRecordCount] = {answer.passed, answer.scattered, answer.emitted,
+                                                   answer.shadow, answer.held,      answer.fogged};
         [loop]
         for (uint record = 0u; record < CloudRecordCount; ++record) {
             ProbeRecords[number * CloudRecordCount + record] =

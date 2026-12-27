@@ -138,6 +138,9 @@ RayMaterialTransparency EvaluateRayMaterialTransparency(MaterialInputs inputs, S
 #endif
     result.behind.coverage = 0.0;
     result.emission = 0.0;
+#elif MATERIAL_BLEND_ALPHA_HOLDOUT
+    // 가리기만 하고 빛을 내지 않는다(13.12절).
+    result.emission = 0.0;
 #elif !RAY_MATERIAL_VOLUME_LIT
     const float ior = RayMaterialIor(inputs, attributes);
     if (attributes.shadingModel == ShadingModelThinTranslucent) {

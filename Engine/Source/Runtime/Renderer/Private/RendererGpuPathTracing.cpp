@@ -223,6 +223,12 @@ RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame, const SceneBuffers& 
     state.renderSize = view.view.renderSize;
     state.settings = PathTracingSettingsOf(view.view.post, renderer_->PathTracing());
     state.settings.lens = PathTracingLensOf(view.view);
+    bool volumeHoldout = false;
+    for (const HeterogeneousVolumeViewItem& volume : view.pathTracingGrid.volumes) {
+        volumeHoldout = volumeHoldout || volume.desc.holdout;
+    }
+
+    state.settings.holdout = PathTracingHoldoutOf(view.constants.viewFlags, volumeHoldout);
     const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents());
     const uint64 cloudContents = clouds != nullptr ? HashCombine(clouds->Contents(), 1u) : 0u;
     const uint64 volumeContents =

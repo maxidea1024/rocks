@@ -17,9 +17,9 @@
 // 표본은 MaterialScenePathAdaptive.h, 잡음 제거는 MaterialScenePathDenoiser.h, 셰이딩 모델은
 // MaterialScenePathModels.h, 표면 아래의 산란은 MaterialScenePathScatter.h, 거친 면의 에너지는
 // MaterialScenePathEnergy.h, 안개와 대기, 구름은 MaterialScenePathVolume.h, 안개 속의
-// 국소 광원과 볼륨 조명을 받는 판은 MaterialScenePathVolumeLit.h, 연기는 MaterialScenePathSmoke.h에
-// 있다. 광선을 추적하고 히트의
-// 머티리얼을 평가하는 장치에서만 돈다.
+// 국소 광원과 볼륨 조명을 받는 판은 MaterialScenePathVolumeLit.h, 연기는 MaterialScenePathSmoke.h,
+// holdout은 MaterialScenePathHoldout.h에 있다. 광선을 추적하고 히트의 머티리얼을 평가하는
+// 장치에서만 돈다.
 //
 // 내용마다 첫 표본, 여덟째 표본까지, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫
 // 표본을 읽는다. 난수가 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야
@@ -94,6 +94,9 @@ enum class PathTracingSceneContent : rocks::uint8 {
     VolumeLitPlates,
     // 바닥 위에 뜬 연기다. 이질 볼륨의 셰이더가 있는 형식에서만 그린다.
     Smoke,
+    // holdout인 물체와 판, 안개다(MaterialScenePathHoldout.h). 출력 알파도 본다.
+    Holdout,
+    HeldFog,
     Count
 };
 

@@ -26,6 +26,7 @@
 #include "/Engine/Private/PathTracing/PathTracingCloudRay.rsh"
 #include "/Engine/Private/PathTracing/PathTracingDirect.rsh"
 #include "/Engine/Private/PathTracing/PathTracingGuides.rsh"
+#include "/Engine/Private/PathTracing/PathTracingHoldout.rsh"
 #include "/Engine/Private/PathTracing/PathTracingLights.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSegment.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSky.rsh"
@@ -392,6 +393,10 @@ struct PathHit {
     float3 emissive;
     // 유리나 물을 지났을 때 매질에 더하거나 빼는 것이다.
     RaySurfaceTransparency behind;
+    // 가리기만 하는 자리다(13.12절).
+    bool holdout;
+    // 볼륨의 색을 추적하는 CS가 이미 안내에 담았다(13.13절).
+    bool guided;
 };
 
 // exits는 표면 아래를 걸은 경로가 나온 자리인가다.
@@ -399,12 +404,15 @@ PathHit LoadPathHit(uint slot, RayHitRecord record, RayHitPlace place, RayPath p
     PathHit hit;
     hit.emissive = float3(0.0, 0.0, 0.0);
     hit.behind = OpaqueRaySurface();
+    hit.holdout = path.straight && place.holdout;
+    hit.guided = false;
     [branch]
     if (record.medium) {
         const uint4 stored = rayPathsOutput.Load4(PathMediumAddress(slot));
         PathPhase phase = MakePathPhase(medium.phaseG);
         if (HoldsPathPhase(stored)) {
             phase = UnpackPathPhase(stored);
+            hit.guided = true;
         }
 
         hit.found = true;
@@ -430,6 +438,7 @@ PathHit LoadPathHit(uint slot, RayHitRecord record, RayHitPlace place, RayPath p
         const bool glass = hit.behind.kind != RaySurfaceKindStraight &&
                            PathTracingRandom(slot, PathRandomMedium).y >= hit.behind.coverage;
         hit.found = stored.found;
+        hit.holdout = hit.holdout || (path.straight && stored.found && stored.holdout);
         const bool conserves = PathTracingHas(PathTracingConservesEnergy);
         hit.surface = MakePathSurface(stored, detail, hit.behind, view, roughness, glass, conserves);
         if (glass && conserves) {
@@ -440,15 +449,6 @@ PathHit LoadPathHit(uint slot, RayHitRecord record, RayHitPlace place, RayPath p
     }
 
     return hit;
-}
-
-// 경로의 거칠기가 아래 값까지면 모두 담고 위 값부터는 담지 않는다.
-static const float PathGuideSharpRoughness = 0.1;
-static const float PathGuideRoughRoughness = 0.15;
-
-float PathGuideWeight(float pathRoughness) {
-    return 1.0 - saturate((pathRoughness - PathGuideSharpRoughness) /
-                          (PathGuideRoughRoughness - PathGuideSharpRoughness));
 }
 
 // 반사와 굴절의 색은 lobe가 거칠수록 담는다. 매끈하면 그 너머에서 만나는 표면이 대신 담긴다.
@@ -487,6 +487,29 @@ void AddPathGuides(uint slot, RayPath path, PathSurface surface) {
     StorePathGuides(pathTracingLightsOutput, slot, guides);
 }
 
+// holdout인 표면이 그대로 지나가게 하는 비율이다. 굴절하는 것과 물은 불투명하게 가린다(UE PathTracingMaterialHitShader.usf).
+float3 PathHoldoutTransparency(RaySurfaceTransparency behind) {
+    float3 transparency = float3(0.0, 0.0, 0.0);
+    if (behind.kind == RaySurfaceKindStraight) {
+        transparency = saturate(behind.color);
+    } else if (behind.kind == RaySurfaceKindThin && behind.ior <= 0.0) {
+        transparency = (1.0 - behind.detail).xxx;
+    }
+
+    return transparency;
+}
+
+// 빛을 더하지 않고 가린 만큼만 모은 뒤 그대로 지나간다.
+RayPath HoldPath(uint slot, RayPath path, RayHitRecord record, RayHitPlace place, float3 transparency) {
+    AddPathHoldout(pathTracingLightsOutput, slot, path.weight * (1.0 - transparency));
+    RayPath next = EndedRayPath();
+    if (any(transparency > 0.0) && !PathTracingHas(PathTracingLast)) {
+        next = PassThroughPath(path, record, place, transparency);
+    }
+
+    return next;
+}
+
 void ShadePathHit(uint slot, RayHitRecord record) {
     RayPath path = LoadRayPath(rayPathsOutput, slot);
     RayHitPlace place = LoadRayHitPlace(rayHitPlaces, slot);
@@ -506,7 +529,9 @@ void ShadePathHit(uint slot, RayHitRecord record) {
     RayPath next = EndedRayPath();
     // 표면을 구하지 못했으면 빛을 내지 않는 검은 면이다.
     float3 light = float3(0.0, 0.0, 0.0);
-    if (hit.found) {
+    if (hit.holdout) {
+        next = HoldPath(slot, path, record, place, PathHoldoutTransparency(hit.behind));
+    } else if (hit.found) {
         light = hit.emissive * parts.emissive;
         PathSurface surface = hit.surface;
         surface.seesVolumes = PathSeesVolumes(medium);
@@ -514,7 +539,7 @@ void ShadePathHit(uint slot, RayHitRecord record) {
         surface.segmentLit = record.segment;
         // 다중 산란의 옥타브로 고른 자리는 광원의 빛만 더하고 끝난다.
         const bool ends = ScattersInMedium(surface) && surface.phase.cloudShadow < 1.0;
-        if (PathTracingHas(PathTracingGuides)) {
+        if (PathTracingHas(PathTracingGuides) && !hit.guided) {
             AddPathGuides(slot, path, surface);
         }
 

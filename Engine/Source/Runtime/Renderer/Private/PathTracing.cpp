@@ -83,6 +83,19 @@ PathTracingLens PathTracingLensOf(const RenderView& view) noexcept {
     return lens;
 }
 
+PathTracingHoldoutSettings PathTracingHoldoutOf(uint32 viewFlags,
+                                                bool heterogeneousVolumeHoldout) noexcept {
+    const auto has = [viewFlags](uint32 flag) noexcept { return (viewFlags & flag) != 0; };
+    const bool primitives = has(ViewFlagPrimitiveAlphaHoldout);
+    PathTracingHoldoutSettings holdout;
+    holdout.active = has(ViewFlagPropagateAlpha);
+    holdout.fog = primitives && has(ViewFlagHeightFogHoldout);
+    holdout.atmosphere = primitives && has(ViewFlagSkyAtmosphereHoldout);
+    holdout.clouds = primitives && has(ViewFlagVolumetricCloudHoldout);
+    holdout.heterogeneous = primitives && heterogeneousVolumeHoldout;
+    return holdout;
+}
+
 ViewDesc PathTracingViewOf(const ViewDesc& view, const PathTracingSystemSettings& system) noexcept {
     ViewDesc lowered = view;
     lowered.viewMode = RenderViewMode::Lit;

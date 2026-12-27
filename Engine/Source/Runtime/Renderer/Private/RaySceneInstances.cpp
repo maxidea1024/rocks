@@ -237,10 +237,13 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
     // 마스크와 구획 기록을 정하는 flag다.
     constexpr uint32 RecordFlags = RenderInstanceVisible | RenderInstanceCastShadow |
                                    RenderInstanceIndirectWhileHidden | RenderInstanceNoMainPass |
-                                   RenderInstanceNoDynamicIndirect | RenderInstanceNoDecals;
+                                   RenderInstanceNoDynamicIndirect | RenderInstanceNoDecals |
+                                   RenderInstanceAlphaHoldout;
     Row& entry = rows_[row];
     const uint32 flags = scene.Flags(row) & RecordFlags;
-    const uint32 decalFlag = (flags & RenderInstanceNoDecals) != 0 ? RayGeometryNoDecals : 0u;
+    const uint32 instanceFlags =
+        ((flags & RenderInstanceNoDecals) != 0 ? RayGeometryNoDecals : 0u) |
+        ((flags & RenderInstanceAlphaHoldout) != 0 ? RayGeometryHoldout : 0u);
     const uint32 generation = scene.Generation(row);
     const uint64 stamp = scene.MaterialStamp(row);
     if (entry.records.count == geometry.sectionCount && entry.generation == generation &&
@@ -274,7 +277,7 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
         }
 
         const uint32 sectionFlags =
-            SectionFlagsOf(scene, materials, row, section, pathTraced_) | decalFlag;
+            SectionFlagsOf(scene, materials, row, section, pathTraced_) | instanceFlags;
         AddRaySection(sectionFlags, flags, record == entry.records.first, firstFlags, traits);
         records_.Set(record, shader::ShaderUint4{triangle, sectionFlags, section, 0});
         opacityRefs_[record] = RayOpacityRef{};

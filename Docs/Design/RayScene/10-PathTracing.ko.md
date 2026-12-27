@@ -208,7 +208,8 @@ UE `TraceTransparentRay`, `TraceTransparentVisibilityRay`, `PathTracingMaterialH
 | 블렌드 | 되비추는 몫 α | 자체발광 | T |
 | --- | --- | --- | --- |
 | Opaque, Masked | 1 | 그대로 | 0 |
-| Translucent, AlphaHoldout | opacity | × opacity | 1 − opacity |
+| Translucent | opacity | × opacity | 1 − opacity |
+| AlphaHoldout | opacity | 0 | 1 − opacity |
 | TranslucentColoredTransmittance, 여러 겹 | coverage | closure의 합 | lerp(1, 투과색, coverage) |
 | Additive | opacity | × opacity | 1 |
 | AlphaComposite | 1 | 그대로 | 1 − opacity |
@@ -224,7 +225,7 @@ UE `TraceTransparentRay`, `TraceTransparentVisibilityRay`, `PathTracingMaterialH
 
 ### 10.13.3 배경의 투과와 깊이
 
-곧게 온 경로가 빗나가면 그 무게가 배경의 투과다. 경로를 끝내면서 무게를 남기고 "배경에 닿음"을 켠다. 이력은 둘 다 RGBA32F다: (radiance, 덮인 비율)과 (배경의 투과 rgb, 장치 깊이). 덮인 비율은 1 − 투과의 평균이다.
+곧게 온 경로가 빗나가면 그 무게가 배경의 투과다. 경로를 끝내면서 무게를 남기고 "배경에 닿음"을 켠다. 이력은 둘 다 RGBA32F다: (radiance, holdout이 가린 비율)과 (배경의 투과 rgb, 장치 깊이). 덮인 비율은 합성에서 1 − 투과의 평균으로 구한다. 가린 비율과 알파의 합성은 13.12절이다.
 
 합성은 dual-source 블렌드로 `색 + 투과 × 배경`을 쓴다. 광선을 추적하는 장치는 모두 dual-source를 지원하지만, 없는 장치에서는 경로 추적의 셰이더를 열지 않는다. 깊이는 불투명과 마스크의 첫 히트만 적는다(UE `SetOutputDepth`). 반투명만 있는 픽셀의 깊이는 far 그대로이고, 공중 원근도 더하지 않는다.
 

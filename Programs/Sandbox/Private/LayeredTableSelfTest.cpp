@@ -474,18 +474,20 @@ constexpr TableGroup PathTracingWalkGroups[] = {
 // (PathTracingVolumeProbes.rsf). 걷기의 표준오차는 0.001쯤이다.
 constexpr uint32 PathTracingVolumeDepthRecords = 3;
 constexpr uint32 PathTracingVolumeWalkRecords = 9;
-constexpr uint32 PathTracingVolumeRecords = 11;
+constexpr uint32 PathTracingVolumePhaseRecords = 11;
+constexpr uint32 PathTracingVolumeRecords = 15;
 constexpr float ExpectedPathTracingVolume[PathTracingVolumeRecords][TableRecordWords] = {};
 
 constexpr TableGroup PathTracingVolumeGroups[] = {
     {"depths match fine sums", PathTracingVolumeDepthRecords, 5.0e-4f},
     {"walks match the integrals", PathTracingVolumeWalkRecords, 6.0e-3f},
-    {"phase sampling matches its density", PathTracingVolumeRecords, 1.0e-3f},
+    {"phase sampling matches its density", PathTracingVolumePhaseRecords, 1.0e-3f},
+    {"held volumes cover their share", PathTracingVolumeRecords, 6.0e-3f},
 };
 
 // 경로 추적이 이질 볼륨의 격자를 걷는 계산이다. 셰이더가 잘게 나눈 적분과의 차이다
 // (PathTracingVoxelGridProbes.rsf). 표준오차는 0.0015쯤이다.
-constexpr uint32 PathTracingVoxelGridRecords = 16;
+constexpr uint32 PathTracingVoxelGridRecords = 24;
 constexpr float ExpectedPathTracingVoxelGrid[PathTracingVoxelGridRecords][TableRecordWords] = {};
 
 constexpr TableGroup PathTracingVoxelGridGroups[] = {
@@ -494,8 +496,8 @@ constexpr TableGroup PathTracingVoxelGridGroups[] = {
 
 // 경로 추적이 구름을 걷는 계산과 구름이 섞인 위상 함수다. 셰이더가 잘게 나눈 적분과의 차이다
 // (PathTracingCloudProbes.rsf). 표준오차는 0.0015쯤이다.
-constexpr uint32 PathTracingCloudWalkRecords = 16;
-constexpr uint32 PathTracingCloudRecords = 19;
+constexpr uint32 PathTracingCloudWalkRecords = 24;
+constexpr uint32 PathTracingCloudRecords = 27;
 constexpr float ExpectedPathTracingCloud[PathTracingCloudRecords][TableRecordWords] = {};
 
 constexpr TableGroup PathTracingCloudGroups[] = {

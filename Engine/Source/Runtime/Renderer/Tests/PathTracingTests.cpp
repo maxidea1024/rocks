@@ -403,6 +403,41 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(traced.cloudMapSamples == 16 && !traced.volumeLightSampling);
 }
 
+// 알파를 전파하는 view가 가린 비율을 모으고, 볼륨은 primitive holdout까지 켜야 가리기만
+// 한다(13.12절).
+TEST(PathTracing_HoldoutFollowsTheViewFlags) {
+    using Holdout = render::PathTracingHoldoutSettings;
+    CHECK(render::PathTracingHoldoutOf(0, true) == Holdout{});
+    Holdout alone;
+    alone.active = true;
+    CHECK(render::PathTracingHoldoutOf(render::ViewFlagPropagateAlpha, true) == alone);
+
+    struct Case {
+        uint32 flag;
+        bool heterogeneous;
+        bool Holdout::* held;
+    };
+
+    const Case cases[] = {{render::ViewFlagHeightFogHoldout, false, &Holdout::fog},
+                          {render::ViewFlagSkyAtmosphereHoldout, false, &Holdout::atmosphere},
+                          {render::ViewFlagVolumetricCloudHoldout, false, &Holdout::clouds},
+                          {0, true, &Holdout::heterogeneous}};
+    for (const Case& one : cases) {
+        CHECK(render::PathTracingHoldoutOf(render::ViewFlagPropagateAlpha | one.flag,
+                                           one.heterogeneous) == alone);
+        Holdout expected = alone;
+        expected.*one.held = true;
+        CHECK(render::PathTracingHoldoutOf(render::ViewFlagPropagateAlpha |
+                                               render::ViewFlagPrimitiveAlphaHoldout | one.flag,
+                                           one.heterogeneous) == expected);
+        // holdout이 바뀌면 누적을 다시 시작한다.
+        render::PathTracingSettings settings;
+        render::PathTracingSettings held;
+        held.holdout.*one.held = true;
+        CHECK(!(settings == held));
+    }
+}
+
 // 볼륨과 local 광원이 모두 있고 설정을 켠 view만 광선 위에서 광원을 고른다(13.10절).
 TEST(PathTracing_SegmentLightsNeedVolumesAndLocalLights) {
     render::PathTracingSettings settings;

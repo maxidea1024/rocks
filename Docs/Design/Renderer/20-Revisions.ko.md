@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 792(2026-12-27): 경로 추적하는 view가 alpha holdout을 한다(46장, RayScene 13.12절 PT6). 인스턴스, 지형, `AlphaHoldout` 머티리얼, 안개, 대기, 구름, 이질 볼륨이 카메라에서 곧게 온 경로에 빛을 내지 않고 가린 만큼 장면 알파에 구멍을 남긴다. 잡음 제거의 색 안내에 볼륨의 색도 담는다(13.13절).
 - 개정 791(2026-12-27): 경로 추적이 볼륨을 지나는 광선 위에서 국소 광원에 가까운 자리를 따로 고른다(RayScene 13.10절 PT5d). CS `PathTracingSegmentLightsCompute`와 CVar `render.path_tracing.volume_light_sampling`이 는다. 볼륨 조명 방식의 반투명(52장)은 경로 추적에서도 두 쪽의 빛을 받는 lobe 하나로 비춘다(13.11절).
 - 개정 790(2026-12-27): 경로 추적이 볼륨 구름을 경로 안에서 적분한다(RayScene 13.9절 PT5c). 그 view의 Raster는 구름과 구름 그림자 맵을 그리지 않는다. 머티리얼 셰이더 `PathTracingCloudMapCompute`·`PathTracingCloudWalkCompute`·`PathTracingCloudShadowCompute`와 CVar 다섯이 는다. 구름 머티리얼을 부르는 코드를 `Fog/VolumetricCloudMaterialSupply.rsh`로 옮겨 같이 쓴다.
 - 개정 789(2026-12-27): 경로 추적이 이질 볼륨을 경로 안에서 적분한다(RayScene 13.8절 PT5b). 경로 추적 view의 Raster는 이질 볼륨과 그 그림자를 그리지 않고, voxel 격자(47.5f절)를 그 view의 것으로 따로 만든다. 격자를 만드는 함수가 격자와 jitter의 프레임을 받는다. CVar `render.path_tracing.heterogeneous_voxel_size`가 는다.

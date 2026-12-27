@@ -313,7 +313,8 @@ bool PathSceneHasFog(PathTracingSceneContent content) noexcept {
     return content == PathTracingSceneContent::Fog ||
            content == PathTracingSceneContent::MarchedFog ||
            content == PathTracingSceneContent::FogLights ||
-           content == PathTracingSceneContent::FogLightsUnsampled;
+           content == PathTracingSceneContent::FogLightsUnsampled ||
+           content == PathTracingSceneContent::HeldFog;
 }
 
 bool PathSceneHasAtmosphere(PathTracingSceneContent content) noexcept {
@@ -327,6 +328,7 @@ bool PathSceneHasClouds(PathTracingSceneContent content) noexcept {
 render::RenderHeightFogDesc PathSceneFog(PathTracingSceneContent content) noexcept {
     render::RenderHeightFogDesc fog;
     fog.present = PathSceneHasFog(content);
+    fog.holdout = content == PathTracingSceneContent::HeldFog;
     fog.volumetricFog = true;
     fog.density[0] = 2.0e-3f;
     fog.density[1] = 4.0e-4f;
