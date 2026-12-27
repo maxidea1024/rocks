@@ -53,6 +53,7 @@ struct SendTerrain {
     AssetId material{};
     // null이면 영구 Level이다.
     ObjectHandle level{};
+    bool enablePolyte = false;
 };
 
 // 지형 Actor(기본은 주인) 하나와 bases마다 component 하나를 만든다. handle은 components 끝에
@@ -72,6 +73,7 @@ ObjectHandle SendSpawn(World& world, const SendTerrain& desc, Span<const IntVec2
         proxy.numSubsections = 1;
         proxy.lodGroupKey = desc.lodGroupKey;
         proxy.terrainMaterial.asset = desc.material;
+        proxy.enablePolyte = desc.enablePolyte;
         return proxy.SceneRootHandle();
     });
     SendMust(root);

@@ -346,9 +346,13 @@ TEST(WorldIntegration_RenderSceneInstancedLateConnection) {
         return ism.RemoveInstance(0).IsOk() && ism.AddInstance(RenderAt(44.0)).IsOk() &&
                ism.AddInstance(RenderAt(45.0)).IsOk();
     }));
-    // 뗀 동안에는 이 World의 packet이 없고 렌더러는 장면을 버린다.
+    // 뗀 동안에는 이 World의 packet이 없고(쓰지 않게 된 메시를 없애는 장면 없는 packet만 있다)
+    // 렌더러는 장면을 버린다.
     REQUIRE(rig.Frame(rig.frame));
-    CHECK(rig.frame.packets.IsEmpty());
+    for (const render::RendererFramePacket& packet : rig.frame.packets) {
+        CHECK(packet.scene == render::RenderSceneId{} && packet.changes.adds.IsEmpty());
+    }
+
     rig.connection->Commit(true);
     rig.instance = render::RenderInstanceId{};
     REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
