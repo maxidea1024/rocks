@@ -105,6 +105,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/UiWorld/Private/PlayerTouchControlsCVars.h",
         // 시험이 쿠킹된 컴포넌트 데이터를 레벨 로드 없이 적용한다(LevelPackage 7.6절 — EngineModular 링크).
         "Engine/Source/Runtime/LevelAssets/Private/LevelLoaderComponentData.h",
+        // 시험이 에셋 bounds 읽기를 레벨 저장 없이 직접 돌린다(WorldStreaming 2.5.1절 — EngineModular 링크).
+        "Engine/Source/Developer/LevelAssetsEditor/Private/LevelStreamingAssetBounds.h",
         // 시험이 레벨 메시 묶기의 기록과 묶는 규칙, 명령 인수를 직접 돌린다(Prefab 35장 — EngineModular 링크).
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",
