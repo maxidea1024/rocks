@@ -65,7 +65,8 @@ public:
     }
 
     void Frame() noexcept {
-        for (Engine* const engine : {engine_.Get(), second_.Get()}) {
+        Engine* const engines[] = {engine_.Get(), second_.Get()};
+        for (Engine* const engine : engines) {
             if (engine != nullptr) {
                 (void)engine->RunFrame();
                 engine_audio_test::PumpDevice(engine->GetSubsystem<AudioEngineSubsystem>(),

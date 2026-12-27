@@ -193,14 +193,15 @@ TEST(NewProjectCheck_LocationRules) {
     CHECK(problem("../Games", "MyProject") == NewProjectProblem::BadLocation);
     // 파일 아래에는 만들 수 없다.
     CHECK(problem(temp.At("Games/Taken"), "MyProject") == NewProjectProblem::BadLocation);
-#if ROCKS_PLATFORM_WINDOWS
-    CHECK(problem("C:/Ga|mes", "MyProject") == NewProjectProblem::BadLocation);
-    CHECK(problem("C:Games", "MyProject") == NewProjectProblem::BadLocation);
-    // Windows가 끝의 빈칸과 점을 없애므로 다른 폴더가 된다.
-    CHECK(problem(temp.At("Games "), "MyProject") == NewProjectProblem::BadLocation);
-    CHECK(problem(temp.At("Games./Inner"), "MyProject") == NewProjectProblem::BadLocation);
-    CHECK(problem("//server", "MyProject") == NewProjectProblem::BadLocation);
-#endif
+    if (Path::HostStyle() == PathStyle::Windows) {
+        CHECK(problem("C:/Ga|mes", "MyProject") == NewProjectProblem::BadLocation);
+        CHECK(problem("C:Games", "MyProject") == NewProjectProblem::BadLocation);
+        // Windows가 끝의 빈칸과 점을 없애므로 다른 폴더가 된다.
+        CHECK(problem(temp.At("Games "), "MyProject") == NewProjectProblem::BadLocation);
+        CHECK(problem(temp.At("Games./Inner"), "MyProject") == NewProjectProblem::BadLocation);
+        CHECK(problem("//server", "MyProject") == NewProjectProblem::BadLocation);
+    }
+
     // 정규화하면 풀리는 자리는 쓴다. 뿌리 위로 가는 자리는 없다.
     CHECK(problem(temp.At("Games/./Empty/.."), "MyProject") == NewProjectProblem::None);
     CHECK(problem(Path::HostStyle() == PathStyle::Windows ? "C:/.." : "/..", "MyProject") ==
