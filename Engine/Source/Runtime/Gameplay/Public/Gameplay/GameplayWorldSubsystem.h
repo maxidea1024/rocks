@@ -2,6 +2,7 @@
 
 #include <Object/AssetId.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
 #include <Core/TypeKey.h>
 #include <Gameplay/GameplayTypes.h>
@@ -43,6 +44,12 @@ struct GameStateRecord {
     bool matchStarted = false;
 };
 
+// 재생성으로 끝난 PlayerController가 셀을 읽던 자리다. 새것이 옛 handle로 찾아 가져간다.
+struct PlayerControllerRecord {
+    ObjectHandle object;
+    Vec3d streamingOrigin;
+};
+
 } // namespace detail
 
 // 게임 World와 게임플레이 프레임워크를 잇는 WorldSubsystem이다(Docs/Design/EngineRuntime 19.5절).
@@ -61,7 +68,8 @@ class ROCKS_GAMEPLAY_API GameplayWorldSubsystem final : public WorldSubsystem,
 public:
     // allocator는 Controller 목록용이다(묶음 allocator — Type()이 넘긴다).
     explicit GameplayWorldSubsystem(Allocator& allocator) noexcept
-        : controllers_(allocator), regeneratedStates_(allocator) {
+        : controllers_(allocator), regeneratedStates_(allocator),
+          regeneratedControllers_(allocator) {
     }
 
     // World Subsystem 목록에 넣을 생성 정보다(GameInstance OpenWorld가 더한다). 묶음 allocator를
@@ -154,6 +162,7 @@ private:
     // 재생성 한 묶음 동안만 찬다(GameInstance의 재생성 listener가 비운다).
     Array<detail::PlayerStateRecord> regeneratedStates_;
     detail::GameStateRecord regeneratedGameState_;
+    Array<detail::PlayerControllerRecord> regeneratedControllers_;
     ObjectHandle director_;
     ObjectHandle gameState_;
     ObjectHandle receivedController_;

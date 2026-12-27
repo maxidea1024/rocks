@@ -155,6 +155,24 @@ uint32 PlayerController::RemapRegenerationHandles(ActorRegenerationRemap remap,
                    RemapRegenerationHandle(target.actor, remap, user);
     }
 
+    // 이 객체가 재생성된 것이면 옛 객체가 셀을 읽던 자리를 가져온다.
+    if (auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>()) {
+        for (detail::PlayerControllerRecord& record : gameplay->regeneratedControllers_) {
+            ObjectHandle moved = record.object;
+            if (RemapRegenerationHandle(moved, remap, user) == 0 || moved != Handle()) {
+                continue;
+            }
+
+            hasStreamingOrigin_ = true;
+            ROCKS_NET_DIRTY(hasStreamingOrigin_);
+            streamingOrigin_ = record.streamingOrigin;
+            ROCKS_NET_DIRTY(streamingOrigin_);
+            record.object = {};
+            ++changed;
+            break;
+        }
+    }
+
     return changed + Controller::RemapRegenerationHandles(remap, user);
 }
 

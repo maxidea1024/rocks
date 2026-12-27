@@ -1042,11 +1042,12 @@ uint32 GameInstance::RemapPlayers(void* owner, ActorRegenerationRemap remap, voi
         visit(player);
     }
 
-    // 새 PlayerState·GameState가 가져가지 못한 값(만들지 못한 객체의 것)을 버린다.
+    // 새 PlayerState·GameState·PlayerController가 가져가지 못한 값(만들지 못한 객체의 것)을 버린다.
     if (instance.currentWorld_ != nullptr) {
         if (auto* gameplay = instance.currentWorld_->GetSubsystem<GameplayWorldSubsystem>()) {
             gameplay->regeneratedStates_.Clear();
             gameplay->regeneratedGameState_ = {};
+            gameplay->regeneratedControllers_.Clear();
         }
     }
 

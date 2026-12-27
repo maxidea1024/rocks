@@ -652,10 +652,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Replicated, Transient, OnReplicated = "OnPlayerSerialReplicated",
                    Name = "playerSerial")
     uint32 playerSerial_ = 0;
-    // 재생성된 PlayerController도 같은 둘레를 읽게 Transient가 아니다.
-    ROCKS_PROPERTY(ReadOnly, Replicated, Name = "hasStreamingOrigin")
+    // 재생성은 편집에 없는 ReadOnly 필드를 옮기지 않으므로 RemapRegenerationHandles가 옮긴다.
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, Name = "hasStreamingOrigin")
     bool hasStreamingOrigin_ = false;
-    ROCKS_PROPERTY(ReadOnly, Replicated, Name = "streamingOrigin")
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, Name = "streamingOrigin")
     Vec3d streamingOrigin_{};
     // 이어 둔 Pawn과, 게임에 조종한다고 알린 Pawn이다.
     ROCKS_NATIVE() ObjectHandle linkedPawn_;
