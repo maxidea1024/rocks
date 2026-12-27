@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 432(2026-12-27): EI13b 설계(55.4절 — `@editorButton`·`ROCKS_FUNCTION(EditorButton)`, 버튼 정보의 자리, 쓰기 직전에 잡는 실행 취소 기록, 세 단계).
 - 개정 431(2026-12-27): EI13a 구현(55.3절 — `EditorScriptScope`, `ScriptEditMode`, 13a-D7–D11, 리뷰 반영). 편집 World의 session은 시계를 멈춘다. 기다림과 `Launch`는 fault `ClockStopped`이고 fault를 격리에 세지 않는다. 스크립트의 생성은 거부한다.
 - 개정 430(2026-12-27): EI13 단계를 더한다(55장 — 설계 초안, 구현 전). 에디터 C++이 편집 World의 Sparks 재정의 함수를 부르는 구간과 세부 패널의 버튼이다. 지형 스크립트 brush의 선행이다.
 - 개정 429(2026-12-27): Visual Studio 찾기의 시간 초과를 NotReady로 나눈다(36장 32.125절 d2-D1). vswhere의 실패 종료는 그대로 DependencyFailed다.
