@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2026-12-27, 개정 26. 상태: **PY1–PY10 구현**(엔진 빌드 전 — 다음 묶음에서 빌드한다). 다음은 7.1절의 PY11+다. 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2026-12-27, 개정 27. 상태: **PY1–PY10 구현**. 다음은 PY11(스킨 메시)이다. 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -17,6 +17,7 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | [5](05-CullRaster.ko.md) | culling, LOD 고르기, 래스터, visibility buffer |
 | [6](06-Shading.ko.md) | 깊이·속도 내보내기, 머티리얼 셰이딩, 다른 렌더러 기능과의 연결 |
 | [7](07-StagesTests.ko.md) | 단계, 시험, 결정, 선행 요구 |
+| [8](08-Skinned.ko.md) | 스킨 메시: 본 영향 인코딩, 본 목록, skin 레코드, culling |
 
 ## 개정
 
@@ -48,3 +49,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 24 | 2026-12-26 | 라이트맵을 가진 물체는 대체 메시로 그림(1.3절 조건 6, 6절): Polyte 재질 판정이 아직 라이트맵을 읽지 않음. Fallback 시각화에 갈색 이유를 더함(6.5.2절). 라이트맵을 읽는 단계는 Renderer 30.6절 RS7e6 |
 | 25 | 2026-12-26 | 편집기의 섹션 상태(Renderer 49.10절): 집기가 섹션 번호도 씀, `PolyteSectionHidden`을 숨긴 섹션에 켬, 선택 깊이가 `PolyteSectionNotOutlined`를 뺌(5.8.3절, 6.3절) |
 | 26 | 2026-12-26 | 시험 정정: visibility를 읽는 시험 셰이더의 텍스처 slot을 형식의 layout에서 찾음(Vulkan은 0번이 아니라 묶이지 않은 자리의 흰 텍스처를 읽었음). 시각화 대조는 목록 밖 cluster를 가리키는 픽셀을 실패로 셈(전에는 시험 프로그램이 멈춤) |
+| 27 | 2026-12-27 | PY11 상세(8장): 정점의 본 영향, cluster와 노드의 본 목록, 배치 버전 2, `MeshPolyte`로 개명, skin 레코드의 고정된 머리 자리, morph나 천이 있는 메시는 보통 경로(PYD50–PYD54). 남은 확장을 PY12–PY16으로 나눔 |
