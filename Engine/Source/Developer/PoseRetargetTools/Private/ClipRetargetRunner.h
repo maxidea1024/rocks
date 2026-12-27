@@ -49,14 +49,15 @@ private:
     // 컴포지션 하나를 만든다. 뼈대를 저장하지 못하면 실행을 멈출 오류를 주고, 그 밖의 실패는 줄에
     // 적는다.
     Result<void> RunComposition(usize index, AssetDiagnostic* failure) noexcept;
-    // 새 클립의 id를 writer에 준다. 만들어지지 않은 클립이 있으면 DependencyFailed다.
-    Result<void> AddClipRemaps(const ClipRetargetItem& item,
+    // 새 클립의 id를 writer에 준다. 만들어지지 않은 클립이나 대상 뼈대를 쓰지 않는 클립이 있으면
+    // DependencyFailed다.
+    Result<void> AddClipRemaps(ClipRetargetItem& item,
                                CompositionAssetWriter& writer) const noexcept;
     // 대상 뼈대에 더한 슬롯을 계획에서 뺀다.
     void DropSavedSlots() noexcept;
     // 만든 줄로 적고, 잃은 것이 있으면 알린다.
     void NoteWritten(const LoadedClip& clip) noexcept;
-    // 클립을 충분히 다뤘으면 닫은 패키지의 메모리를 거둔다.
+    // 에셋을 충분히 읽었으면 닫은 패키지의 메모리를 거둔다.
     void CollectClosed() noexcept;
     // 새 클립이 가리킬 pose가 대상 뼈대에 없으면 더한다. 처음 한 번만 한다.
     Result<void> PrepareSkeleton(AssetDiagnostic* failure) noexcept;
@@ -85,8 +86,8 @@ private:
     Array<bool> isKept_;
     // 실행 전체가 연 패키지다. Run 안에서만 있다.
     OpenedPackages* opened_ = nullptr;
-    // 마지막으로 메모리를 거둔 뒤에 읽은 클립의 수다.
-    usize loadedClips_ = 0;
+    // 마지막으로 메모리를 거둔 뒤에 읽은 클립과 컴포지션의 수다.
+    usize readAssets_ = 0;
     bool isSkeletonReady_ = false;
 };
 

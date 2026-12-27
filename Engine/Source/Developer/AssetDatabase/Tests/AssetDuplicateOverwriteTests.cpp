@@ -244,13 +244,37 @@ TEST(AssetDuplicateOverwrite_RejectsOtherTargets) {
     auto fresh = test.scene.project.layout.ParsePath("/Game/Fresh");
     REQUIRE(fresh);
     REQUIRE(test.scene.set.Create(fresh.Value(), IdOf<TestAsset>(), FixedId(SoftOnlyId)));
-    AssetDiagnostic failure;
-    CHECK(!test.Overwrite("/Game/Fresh", SoftOnlyId, &failure) && test.IsClean());
+    CHECK(rejects("/Game/Fresh", SoftOnlyId, ErrorCode::Busy, AssetDiagnosticCode::None));
 
     // 닫으면 된다.
     REQUIRE(test.scene.set.Close(FixedId(HeroId)));
     REQUIRE(test.Overwrite("/Game/Hero", HeroId));
     CHECK(!test.IsKept() && test.IsClean());
+}
+
+// 바꿀 파일이 없어진 에셋을 가리켜도 된다. 저장은 되지 않는다. 읽기 전용이면 둘 다 안 된다.
+TEST(AssetDuplicateOverwrite_LooksAtTheFileFirst) {
+    using namespace asset_duplicate_overwrite_tests_file;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    OverwriteScene test(env, sources);
+    REQUIRE(test.ready);
+    test.scene.project.files.Remove("Base.rasset");
+    REQUIRE(test.scene.project.Rebuild());
+    EditorPackageSet& set = test.scene.set;
+    const AssetId hero = FixedId(HeroId);
+    REQUIRE(set.CheckReplaceable(hero).Error() == ErrorCode::NotFound);
+    REQUIRE(set.Open(hero));
+    REQUIRE(!set.Find(hero)->unresolved.IsEmpty());
+    AssetDiagnostic failure;
+    CHECK(set.CheckWritable(hero, &failure).Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.code == AssetDiagnosticCode::MissingDependency);
+    CHECK(set.CheckReplaceable(hero));
+    test.scene.project.files.faults.readOnlyPath = HeroFile.Data();
+    CHECK(set.CheckReplaceable(hero, &failure).Error() == ErrorCode::PermissionDenied);
+    test.scene.project.files.faults.readOnlyPath = nullptr;
 }
 
 // 어디서 실패해도 앞의 파일이 그대로 있다.

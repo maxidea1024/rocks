@@ -58,6 +58,12 @@ StringView DescribeIssue(ClipRetargetIssue issue) noexcept {
     return "unknown problem";
 }
 
+// 만든 컴포지션을 다시 열어 보지 못했는지다.
+bool IsUnchecked(const ClipRetargetItem& item) noexcept {
+    return item.kind == ClipRetargetKind::Composition && item.state == ClipRetargetState::Written &&
+           item.diagnostic.error != ErrorCode::None;
+}
+
 } // namespace
 
 } // namespace ClipRetargetReport_cpp
@@ -107,6 +113,11 @@ Result<void> ClipRetargetReport::AppendState(StringBuilderBase& line, const Clip
             return line.TryAppendFormat("will be {}", verb);
         }
 
+        if (IsUnchecked(item)) {
+            return line.TryAppendFormat("{}, but it cannot be checked ({})", verb,
+                                        ErrorCodeName(item.diagnostic.error));
+        }
+
         return item.compositionIssues.IsEmpty()
                    ? line.TryAppend(verb)
                    : line.TryAppendFormat("{}, but it cannot play", verb);
@@ -141,6 +152,7 @@ Result<void> ClipRetargetReport::AppendState(StringBuilderBase& line, const Clip
 }
 
 Result<void> ClipRetargetReport::WriteItem(const ClipRetargetItem& item) noexcept {
+    using namespace ClipRetargetReport_cpp;
     const Outcome outcome = Judge(item);
     switch (outcome) {
     case Outcome::Made:
@@ -157,7 +169,7 @@ Result<void> ClipRetargetReport::WriteItem(const ClipRetargetItem& item) noexcep
         break;
     }
 
-    hasBroken_ = hasBroken_ || !item.compositionIssues.IsEmpty();
+    hasBroken_ = hasBroken_ || !item.compositionIssues.IsEmpty() || IsUnchecked(item);
     StringBuilder<LineBytes> line(*allocator_);
     auto step = item.sourcePath.IsEmpty() ? line.TryAppendFormat("{}", item.source)
                                           : line.TryAppend(item.sourcePath.View());

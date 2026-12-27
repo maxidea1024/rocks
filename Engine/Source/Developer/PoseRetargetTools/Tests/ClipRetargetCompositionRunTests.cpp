@@ -213,6 +213,41 @@ TEST(ClipRetargetCompositionRun_LooksAgainBeforeWriting) {
     }
 }
 
+// 그대로 쓰려던 클립이 계획한 뒤에 없어지거나 다른 뼈대로 바뀌면, 그것을 쓰는 컴포지션을 만들지
+// 않는다.
+TEST(ClipRetargetCompositionRun_LooksAgainAtTheReusedClips) {
+    using namespace clip_retarget_composition_run_tests_file;
+    for (const bool isDeleted : {false, true}) {
+        CompositionRunScene run("clip-composition-reused", true);
+        REQUIRE(run.scene.ready);
+        ClipRetargetProject project(run.scene);
+        REQUIRE(project.ready);
+        ClipRetargetPlan plan(run.scene.Memory());
+        REQUIRE(PlanClipRetarget(*project.service, run.request, run.scene.Memory(), plan));
+        run.ReuseClips(plan);
+        constexpr StringView IdleDwarf = "/Game/Anims/Idle_Dwarf";
+        if (isDeleted) {
+            AssetDeleteResult result(run.scene.Memory());
+            REQUIRE(project.service->Delete(run.scene.lock, IdleDwarf, false, result));
+        } else {
+            const ObjectHandle owner = project.Open(IdleDwarf);
+            const ObjectHandle human = project.Open("/Game/Bodies/HumanSkeleton");
+            auto* const clip = project.Asset<AnimationClip>(IdleDwarf);
+            REQUIRE(clip != nullptr);
+            EditorPackageSet& set = project.service->Packages();
+            REQUIRE(set.Registry().SetReference(set.Access(), owner, clip->skeleton, human));
+        }
+
+        REQUIRE(RunClipRetarget(project.Context(), plan, run.scene.Memory()));
+        // Combo는 Walk만 쓴다.
+        const ClipRetargetItem& attack = *FindItem(plan, run.assets[0]);
+        CHECK(attack.state == ClipRetargetState::Failed);
+        CHECK(attack.issue == ClipRetargetIssue::DependencyFailed);
+        CHECK(FindItem(plan, run.assets[1])->state == ClipRetargetState::Written);
+        CHECK(plan.newSlots.Size() == 1);
+    }
+}
+
 // 덮어쓰지 않을 때, 계획한 뒤에 같은 경로에 생긴 에셋을 지킨다.
 TEST(ClipRetargetCompositionRun_KeepsWhatAppearedAtThePath) {
     using namespace clip_retarget_composition_run_tests_file;

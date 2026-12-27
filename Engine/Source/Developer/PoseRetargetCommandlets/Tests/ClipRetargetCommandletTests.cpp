@@ -78,6 +78,45 @@ TEST(ClipRetargetCommand_MakesAFolder) {
                          "1 written, 0 used as they are, 0 skipped, 0 failed\n"));
 }
 
+// 새 에셋이 원본과 같은 폴더에 있어도 그 폴더를 다시 옮길 수 있다.
+TEST(ClipRetargetCommand_MakesTheSameFolderAgain) {
+    ClipRetargetBatchScene content("clip-command-again");
+    (void)AddAttack(content);
+    ClipRetargetCommandScene scene("clip-command-again-disk", content);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Run({Everything}) == 0);
+    constexpr StringView Skipped = "/Game/Anims/Idle_Dwarf: skipped: it uses another skeleton\n"
+                                   "/Game/Anims/Walk -> /Game/Anims/Walk_Dwarf: overwritten\n"
+                                   "/Game/Anims/Walk_Dwarf: skipped: it uses another skeleton\n"
+                                   "/Game/Anims/Attack -> /Game/Anims/Attack_Dwarf: overwritten\n"
+                                   "/Game/Anims/Attack_Dwarf: skipped: it uses another skeleton\n"
+                                   "3 written, 0 used as they are, 3 skipped, 0 failed\n";
+    CHECK(scene.Run({Everything, "--overwrite"}) == 0);
+    CHECK(scene.captured.out.View().EndsWith(Skipped));
+    CHECK(StringView(scene.captured.out.View())
+              .StartsWith("/Game/Anims/Idle -> /Game/Anims/Idle_Dwarf: overwritten\n"));
+
+    // 덮어쓰면 컴포지션이 쓰는 클립도 다시 만든다.
+    CHECK(scene.Run({"/Game/Anims/Attack", "--overwrite"}) == 0);
+    CHECK(scene.IsSaying("/Game/Anims/Walk -> /Game/Anims/Walk_Dwarf: overwritten\n"
+                         "/Game/Anims/Idle -> /Game/Anims/Idle_Dwarf: overwritten\n"
+                         "/Game/Anims/Attack -> /Game/Anims/Attack_Dwarf: overwritten\n"
+                         "3 written, 0 used as they are, 0 skipped, 0 failed\n"));
+}
+
+// 이름을 바꾸는 인자가 새 경로까지 간다. 폴더의 끝에 /가 붙어도 된다.
+TEST(ClipRetargetCommand_NamesTheNewAssets) {
+    ClipRetargetBatchScene content("clip-command-names");
+    (void)content.AddClip("Human_Walk", 2);
+    ClipRetargetCommandScene scene("clip-command-names-disk", content);
+    REQUIRE(scene.ready);
+    CHECK(scene.Run({"/Game/Anims/Human_Walk", "--folder=/Game/Dwarf/", "--replace-from=Human",
+                     "--replace-to=Small", "--prefix=A_"}) == 0);
+    CHECK(scene.IsSaying("/Game/Anims/Human_Walk -> /Game/Dwarf/A_Small_Walk_Dwarf: written\n"
+                         "1 written, 0 used as they are, 0 skipped, 0 failed\n"));
+    CHECK(scene.Has("Dwarf/A_Small_Walk_Dwarf.rasset"));
+}
+
 // 컴포지션이 쓰는 클립은 이미 있으면 그대로 쓴다.
 TEST(ClipRetargetCommand_UsesTheClipsThatAreAlreadyThere) {
     ClipRetargetBatchScene content("clip-command-reuse");
@@ -189,6 +228,11 @@ TEST(ClipRetargetCommand_NeedsTheRetargetAndTheMeshes) {
         CHECK(scene.captured.out.IsEmpty() && scene.IsFailingWith("TypeMismatch"));
     }
 
+    // 실패한 에셋이 인자의 첫째가 아니어도 그 경로를 적는다.
+    REQUIRE(scene.project.RemoveFile("Content/Bodies/DwarfSkeleton.rasset"));
+    CHECK(scene.Run({Walk}) == 1);
+    CHECK(scene.captured.out.IsEmpty() && scene.IsFailingWith(": /Game/Bodies/Dwarf: "));
+
     CHECK(!scene.Has("Anims/Walk_Dwarf.rasset"));
 }
 
@@ -272,6 +316,22 @@ TEST(ClipRetargetCommand_ReportsTheSkeletonAndBrokenCompositions) {
                          "/Game/Anims/Attack -> /Game/Anims/Attack_Dwarf: written\n"
                          "target skeleton: got the slot Arm\n"
                          "3 written, 0 used as they are, 0 skipped, 0 failed\n"));
+
+    // 비율이 뼈대와 다른 메시는 pose를 더한다.
+    ClipRetargetBatchScene tall("clip-command-pose");
+    (void)tall.AddClip("Walk", 2);
+    REQUIRE(tall.ready);
+    tall.SkeletonOf(RetargetSide::Target).bones.referencePose[1].translation *= 2.0;
+    ClipRetargetCommandScene posed("clip-command-pose-disk", tall);
+    REQUIRE(posed.ready);
+    CHECK(posed.Run({Walk, "--check"}) == 0);
+    CHECK(posed.IsSaying("/Game/Anims/Walk -> /Game/Anims/Walk_Dwarf: will be written\n"
+                         "target skeleton: will get the pose Dwarf\n"
+                         "1 to write, 0 used as they are, 0 skipped, 0 failed\n"));
+    CHECK(posed.Run({Walk}) == 0);
+    CHECK(posed.IsSaying("/Game/Anims/Walk -> /Game/Anims/Walk_Dwarf: written\n"
+                         "target skeleton: got the pose Dwarf\n"
+                         "1 written, 0 used as they are, 0 skipped, 0 failed\n"));
 
     // Ghost는 어느 뼈대에도 없는 슬롯이다.
     ClipRetargetBatchScene broken("clip-command-broken");

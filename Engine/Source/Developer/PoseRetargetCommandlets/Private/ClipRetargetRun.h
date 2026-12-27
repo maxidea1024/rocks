@@ -5,8 +5,10 @@
 #include "ClipRetargetSources.h"
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
+#include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <PoseRetargetTools/ClipRetargetPlan.h>
 
@@ -32,6 +34,11 @@ private:
     // 계획을 실행하고 표를 쓴다. --check면 표만 쓴다. 반환은 종료 코드다.
     Result<int32> Make() noexcept;
     Result<int32> Report(const ClipRetargetPlan& before) noexcept;
+
+    // 계획이나 실행이 통째로 실패한 까닭을 쓴다. 실패한 에셋의 경로를 적고, 어느 것인지 모르면
+    // argument를 적는다.
+    Result<int32> Fail(StringView argument, const AssetDiagnostic& failure,
+                       ErrorCode error) noexcept;
 
     EditSession& session_;
     const ClipRetargetArguments& arguments_;

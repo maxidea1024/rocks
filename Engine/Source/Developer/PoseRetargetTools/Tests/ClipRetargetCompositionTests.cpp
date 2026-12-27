@@ -2,6 +2,8 @@
 #include "ClipRetargetProject.h"
 #include "CompositionRetargetScene.h"
 
+#include <AssetDatabase/Tests/EditorPackageSetTestSupport.h>
+
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Skeleton.generated.h>
@@ -372,7 +374,10 @@ TEST(ClipRetargetComposition_NeedsEveryClip) {
     REQUIRE(PlanClipRetarget(*project.service, scene.Request(assets), scene.Memory(), plan));
     CHECK(FindItem(plan, scene.Id("Foreign"))->issue == ClipRetargetIssue::OtherSkeleton);
     CHECK(FindItem(plan, scene.Id("UsesForeign"))->issue == ClipRetargetIssue::DependencyFailed);
-    CHECK(FindItem(plan, scene.Id("UsesLost"))->issue == ClipRetargetIssue::DependencyFailed);
+    const ClipRetargetItem& lostUser = *FindItem(plan, scene.Id("UsesLost"));
+    CHECK(lostUser.issue == ClipRetargetIssue::DependencyFailed);
+    CHECK(lostUser.diagnostic.code == AssetDiagnosticCode::MissingDependency);
+    CHECK(lostUser.diagnostic.related == scene.Id("Lost"));
     CHECK(FindItem(plan, scene.Id("OnDwarf"))->issue == ClipRetargetIssue::OtherSkeleton);
     CHECK(FindItem(plan, scene.Id("Idle")) == nullptr && plan.items.Size() == 4);
     REQUIRE(RunClipRetarget(project.Context(), plan, scene.Memory()));
@@ -494,6 +499,101 @@ TEST(ClipRetargetComposition_LeavesTheImportRecordBehind) {
     ClipRetargetProject project(scene);
     REQUIRE(project.ready);
     CHECK(PlanIssue(project, request, assets[0]) == ClipRetargetIssue::Imported);
+}
+
+// 바꿀 컴포지션이 가리키던 클립이 없어졌어도 덮어쓴다. 그 내용은 버린다.
+TEST(ClipRetargetComposition_ReplacesABrokenOne) {
+    using namespace clip_retarget_composition_tests_file;
+    ClipRetargetBatchScene scene("clip-composition-broken-target");
+    (void)AddAttack(scene);
+    (void)scene.AddClip("Gone", 2);
+    const StringView gone[] = {"Gone"};
+    (void)scene.AddComposition("Attack_Dwarf", gone);
+    REQUIRE(scene.ready);
+    scene.SetSkeleton("Attack_Dwarf", scene.Find("DwarfSkeleton").asset);
+    scene.Write();
+    REQUIRE(scene.ready);
+    ClipRetargetProject project(scene);
+    REQUIRE(project.ready);
+    project.files.Remove("Content/Anims/Gone.rasset");
+    project.Reopen();
+    REQUIRE(project.ready);
+    const AssetId assets[] = {scene.Id("Attack")};
+    ClipRetargetRequest request = scene.Request(assets);
+    request.overwrites = true;
+    project.files.faults.readOnlyPath = "Content/Anims/Attack_Dwarf.rasset";
+    CHECK(PlanIssue(project, request, assets[0]) == ClipRetargetIssue::NotWritable);
+    project.files.faults.readOnlyPath = nullptr;
+    ClipRetargetPlan plan(scene.Memory());
+    REQUIRE(PlanClipRetarget(*project.service, request, scene.Memory(), plan));
+    REQUIRE(RunClipRetarget(project.Context(), plan, scene.Memory()));
+    CHECK(FindItem(plan, assets[0])->state == ClipRetargetState::Written);
+    project.Reopen();
+    const auto* const made = project.Asset<AnimationComposition>(AttackDwarf);
+    REQUIRE(made != nullptr);
+    CHECK(made->clips.Size() == 2);
+}
+
+// 복제할 수 없는 원본은 계획할 때 안다. 열지 못한 것도 컴포지션인 것은 안다.
+TEST(ClipRetargetComposition_KnowsTheSourcesThatCannotBeCopied) {
+    using namespace clip_retarget_composition_tests_file;
+    ClipRetargetBatchScene scene("clip-composition-newer");
+    AnimationComposition* const attack = AddAttack(scene);
+    const StringView walk[] = {"Walk"};
+    (void)scene.AddComposition("Cut", walk);
+    REQUIRE(scene.ready);
+    AddTrack(scene, *attack, "Arm");
+    AddSlot(scene, scene.SkeletonOf(RetargetSide::Source), "DefaultGroup", "Arm");
+    scene.Write();
+    REQUIRE(scene.ready);
+    PackageWriteOptions newer = asset_test::EditorOptions();
+    newer.customVersions = editor_set_test::UnknownCustomVersions;
+    ClipRetargetBatchScene::Entry& entry = scene.Find("Attack");
+    entry.bytes = asset_test::Write(scene.Memory(), scene.assets.registry, entry.package, newer);
+    REQUIRE(!entry.bytes.IsEmpty());
+    ClipRetargetProject project(scene);
+    REQUIRE(project.ready);
+    // 색인한 뒤에 파일이 잘렸다.
+    const ClipRetargetBatchScene::Entry& cut = scene.Find("Cut");
+    project.files.Remove(cut.file.View());
+    REQUIRE(project.files.AddFile(cut.file.View(), cut.bytes.View().Left(cut.bytes.Size() / 2)));
+    const AssetId assets[] = {scene.Id("Attack"), scene.Id("Cut")};
+    ClipRetargetPlan plan(scene.Memory());
+    REQUIRE(PlanClipRetarget(*project.service, scene.Request(assets), scene.Memory(), plan));
+    REQUIRE(plan.items.Size() == 2 && plan.newSlots.IsEmpty());
+    for (const ClipRetargetItem& item : plan.items) {
+        CHECK(item.issue == ClipRetargetIssue::Unreadable);
+        CHECK(item.kind == ClipRetargetKind::Composition);
+    }
+
+    CHECK(plan.items[0].diagnostic.code == AssetDiagnosticCode::NewerVersion);
+}
+
+// 만들지 않을 줄은 자리를 다투지 않는다. 따라온 클립은 있는 것을 그대로 쓴다.
+TEST(ClipRetargetComposition_ReusesNextToARejectedClip) {
+    using namespace clip_retarget_composition_tests_file;
+    ClipRetargetBatchScene scene("clip-composition-same-target");
+    const StringView walk[] = {"Walk"};
+    (void)scene.AddClip("Walk", 4);
+    (void)scene.AddClip("Walkx", 4);
+    (void)scene.AddClip("Walk_Dwarf", 4);
+    (void)scene.AddComposition("Combo", walk);
+    REQUIRE(scene.ready);
+    scene.SetSkeleton("Walk_Dwarf", scene.Find("DwarfSkeleton").asset);
+    scene.Write();
+    REQUIRE(scene.ready);
+    ClipRetargetProject project(scene);
+    REQUIRE(project.ready);
+    // 앞서 만든 클립을 함께 골라도 같다.
+    const AssetId assets[] = {scene.Id("Combo"), scene.Id("Walkx"), scene.Id("Walk_Dwarf")};
+    ClipRetargetRequest request = scene.Request(assets);
+    request.replaceFrom = "x";
+    ClipRetargetPlan plan(scene.Memory());
+    REQUIRE(PlanClipRetarget(*project.service, request, scene.Memory(), plan));
+    CHECK(FindItem(plan, scene.Id("Walk"))->state == ClipRetargetState::Reused);
+    CHECK(FindItem(plan, scene.Id("Walk"))->issue == ClipRetargetIssue::None);
+    CHECK(FindItem(plan, scene.Id("Walkx"))->issue == ClipRetargetIssue::AlreadyExists);
+    CHECK(FindItem(plan, scene.Id("Combo"))->issue == ClipRetargetIssue::None);
 }
 
 } // namespace rocks::test

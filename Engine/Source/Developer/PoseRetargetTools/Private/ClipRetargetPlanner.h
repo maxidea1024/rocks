@@ -40,6 +40,8 @@ private:
     Result<void> ReadComposition(usize index, ObjectHandle asset) noexcept;
 
     Result<void> PlaceTarget(ClipRetargetItem& item, String& key) noexcept;
+    // asset이 옮길 원본인지다. null이면 거짓이다.
+    bool IsMovedSource(AssetId asset) const noexcept;
     // 따라온 클립의 자리에 있는 existing이 대상 뼈대의 클립이면 그것을 쓰기로 한다.
     Result<void> ReuseClip(ClipRetargetItem& item, AssetId existing) noexcept;
     Result<void> MarkSameTargets(Span<const String> keys) noexcept;

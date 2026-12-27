@@ -22,7 +22,7 @@ struct ClipRetargetItem {
     }
 
     AssetId source;
-    // 원본을 읽지 못했으면 Clip이다.
+    // 원본을 찾지 못했으면 Clip이다.
     ClipRetargetKind kind = ClipRetargetKind::Clip;
     // 원본을 찾지 못하면 비어 있다.
     String sourcePath;

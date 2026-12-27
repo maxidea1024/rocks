@@ -67,8 +67,11 @@ Result<void> CheckOverwrite(EditorPackageSet& set, ClipRetargetKind kind, Object
         return step;
     }
 
+    // 컴포지션의 옛 내용은 버려진다. 그것이 가리키던 에셋이 없어졌어도 바꿀 수 있다.
     if (step) {
-        step = set.CheckWritable(out.existing, &out.diagnostic);
+        step = kind == ClipRetargetKind::Composition
+                   ? set.CheckReplaceable(out.existing, &out.diagnostic)
+                   : set.CheckWritable(out.existing, &out.diagnostic);
     }
 
     if (step || step.Error() == ErrorCode::OutOfMemory) {

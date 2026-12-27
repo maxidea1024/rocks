@@ -94,6 +94,12 @@ Result<void> CompositionAssetWriter::Open(ClipRetargetItem& item) noexcept {
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
+    if (const ClipRetargetIssue issue = FindCopyIssue(set, item.source, item.diagnostic);
+        issue != ClipRetargetIssue::None) {
+        item.issue = issue;
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
     if (clips.isMissing || !IsSameList(clips.ids.View(), item.clips.View())) {
         item.issue = ClipRetargetIssue::DependencyFailed;
         return Result<void>::Failure(ErrorCode::DependencyFailed);

@@ -1871,6 +1871,15 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         return fail(AssetDiagnosticCode::None, ErrorCode::NotFound);
     }
 
+    if (options.overwrites && newId == source) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument, newId);
+    }
+
+    // 열려 있으면 메모리의 옛 내용이 다음 저장에서 사본을 덮는다.
+    if (options.overwrites && Find(newId) != nullptr) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::Busy, newId);
+    }
+
     // 새 id는 열려 있지도 색인에 있지도 않아야 한다. 교체할 id는 PlanOverwrite가 본다.
     auto indexedId = config_.index->FindById(newId);
     if (!options.overwrites &&
@@ -2514,15 +2523,6 @@ Result<void> EditorPackageSet::PlanOverwrite(const EditorPackageInfo& source,
         diagnostic.related = id;
         return Result<void>::Failure(error);
     };
-    if (id == source.id) {
-        return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
-    }
-
-    // 열려 있으면 메모리의 옛 내용이 다음 저장에서 사본을 덮는다.
-    if (Find(id) != nullptr) {
-        return fail(AssetDiagnosticCode::None, ErrorCode::Busy);
-    }
-
     auto found = config_.index->FindById(id);
     if (!found) {
         return fail(found.Error() == ErrorCode::AlreadyExists

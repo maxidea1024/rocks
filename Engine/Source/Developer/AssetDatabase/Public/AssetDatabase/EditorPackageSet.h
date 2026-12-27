@@ -664,6 +664,9 @@ public:
     // 점유를 거꾸로 본다: newId의 파일이 target에 하나 있어야 한다. AssetId가 그대로라 그것을
     // 가리키던 에셋은 다음에 열 때 새 내용을 본다. 임포트한 파일인지는 부르는 쪽이 본다.
     //
+    // 색인한 뒤에 그 파일이 밖에서 바뀌었는지는 보지 않는다. 내용을 읽지 않았으므로 견줄 것이 없다.
+    // 알아야 하면 바로 앞에서 열어 CheckReplaceable로 보고 닫는다.
+    //
     // overwrites의 오류(파일은 그대로다): newId가 원본과 같음 InvalidArgument, 열려 있음 Busy,
     // 색인에 없음 NotFound, 색인에 둘 DuplicateAssetId / AlreadyExists, 다른 경로에 있음
     // DuplicatePath / AlreadyExists, 읽기 전용 NewerVersion / Unsupported, 대표 에셋의 타입이
@@ -983,6 +986,14 @@ public:
     // 파일을 보지 않는다.
     Result<void> CheckWritable(AssetId id, AssetDiagnostic* failure = nullptr) const noexcept;
 
+    // 열린 패키지 id의 파일을 다른 내용으로 통째로 바꿀 수 있는지 본다(Duplicate의
+    // EditorDuplicateOptions::overwrites — 그때는 id를 닫아 두어야 한다). 지금의 내용은 버려지므로
+    // 미해결 참조가 있어도 된다. 나머지와 오류는 CheckWritable과 같다.
+    //
+    // 사용 예(덮어쓰기 전에 열어 보고 닫는다):
+    //   if (auto checked = set.CheckReplaceable(copyId, &failure); !checked) { return checked; }
+    Result<void> CheckReplaceable(AssetId id, AssetDiagnostic* failure = nullptr) const noexcept;
+
     // 지금 열린 패키지 id를 모두 out에 둔다(id 순 — CloseOpened·CloseTemporary의 before). 오류:
     // 할당 실패(out은 정해지지 않는다 — before로 쓰지 않는다).
     Result<void> CollectOpen(Array<AssetId>& out) const noexcept;
@@ -1106,6 +1117,9 @@ private:
     // 대조한다(CheckFile과 저장의 외부 변경 판정 공용). 오류: 대상 열기·지문 읽기의 IO 실패·할당
     // 실패.
     Result<EditorFileCheck> ProbeFile(const EditorPackageInfo& info, String& target) const noexcept;
+    // CheckWritable과 CheckReplaceable이다. writesReferences면 미해결 참조가 있을 때 실패한다.
+    Result<void> CheckPackageFile(AssetId id, bool writesReferences,
+                                  AssetDiagnostic* failure) const noexcept;
     // 절대 경로 path 패키지 파일의 헤더 + 섹션 테이블 지문을 out에 읽는다: 없으면 Missing,
     // 헤더·테이블이 깨졌으면 Modified(out 그대로), 읽었으면 Same. 오류: 열기·읽기의 IO 실패, 할당
     // 실패.

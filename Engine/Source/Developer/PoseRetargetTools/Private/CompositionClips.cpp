@@ -6,6 +6,7 @@
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
+#include <AssetRuntime/AssetDiagnostic.h>
 
 namespace rocks::clip_retarget {
 
@@ -51,6 +52,28 @@ Result<void> ReadCompositionClips(EditorPackageSet& set, ObjectHandle compositio
 
             return Result<void>::Success();
         });
+}
+
+ClipRetargetIssue FindCopyIssue(const EditorPackageSet& set, AssetId source,
+                                AssetDiagnostic& diagnostic) noexcept {
+    // 새 엔진이 저장한 것이라 모르는 값이 사라진다.
+    const EditorPackageInfo& info = *set.Find(source);
+    if (info.readOnly) {
+        diagnostic = {.code = AssetDiagnosticCode::NewerVersion,
+                      .error = ErrorCode::Unsupported,
+                      .asset = source};
+        return ClipRetargetIssue::Unreadable;
+    }
+
+    if (!info.unresolved.IsEmpty()) {
+        diagnostic = {.code = AssetDiagnosticCode::MissingDependency,
+                      .error = ErrorCode::InvalidArgument,
+                      .asset = source,
+                      .related = info.unresolved[0].target};
+        return ClipRetargetIssue::DependencyFailed;
+    }
+
+    return ClipRetargetIssue::None;
 }
 
 } // namespace rocks::clip_retarget

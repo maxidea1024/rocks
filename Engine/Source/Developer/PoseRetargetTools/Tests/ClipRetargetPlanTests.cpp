@@ -93,6 +93,16 @@ TEST(ClipRetargetPlan_NamesTheNewClips) {
     REQUIRE(project.service->Packages().CollectOpen(open));
     CHECK(open.IsEmpty());
 
+    // 폴더의 끝에 /가 하나 붙어도 같다.
+    request.folder = "/Game/New/Deep/";
+    ClipRetargetPlan again(scene.Memory());
+    REQUIRE(PlanClipRetarget(*project.service, request, scene.Memory(), again));
+    CHECK(again.items[0].targetPath.View() == plan.items[0].targetPath.View());
+    for (const StringView wrong : {"/", "/Game/New//"}) {
+        request.folder = wrong;
+        CHECK(PlanOne(project, "Run", request) == ClipRetargetIssue::InvalidPath);
+    }
+
     // 없던 폴더에도 쓴다.
     REQUIRE(RunClipRetarget(project.Context(), plan, scene.Memory()));
     CHECK(project.files.Has("Content/New/Deep/A_Run_01.rasset"));
@@ -367,6 +377,37 @@ TEST(ClipRetargetPlan_FailsForAMeshWithoutASkeleton) {
     REQUIRE(project.ready);
     const AssetId clips[] = {scene.Id("Walk")};
     CHECK(PlanError(project, scene.Request(clips)) == ErrorCode::InvalidArgument);
+}
+
+// 앞서 만든 클립을 함께 골라도 그 자리에 다시 쓸 수 있다. 뼈대가 달라 원본이 아니다.
+TEST(ClipRetargetPlan_IgnoresWhatWasMadeBefore) {
+    using namespace clip_retarget_plan_tests_file;
+    ClipRetargetBatchScene scene("clip-plan-again");
+    (void)scene.AddClip("Walk");
+    (void)scene.AddClip("Walk_Dwarf");
+    REQUIRE(scene.ready);
+    scene.SetSkeleton("Walk_Dwarf", scene.Find("DwarfSkeleton").asset);
+    scene.Write();
+    REQUIRE(scene.ready);
+    ClipRetargetProject project(scene);
+    REQUIRE(project.ready);
+    // 빈 id는 아무 자리도 차지하지 않는다.
+    const AssetId clips[] = {scene.Id("Walk_Dwarf"), scene.Id("Walk"), AssetId{}};
+    ClipRetargetRequest request = scene.Request(clips);
+    CHECK(PlanOne(project, "Walk", request) == ClipRetargetIssue::AlreadyExists);
+    request.overwrites = true;
+    ClipRetargetPlan plan(scene.Memory());
+    REQUIRE(PlanClipRetarget(*project.service, request, scene.Memory(), plan));
+    REQUIRE(plan.items.Size() == 3);
+    const ClipRetargetItem& walk = *FindItem(plan, scene.Id("Walk"));
+    CHECK(walk.issue == ClipRetargetIssue::None && walk.overwrites);
+    CHECK(walk.target == scene.Id("Walk_Dwarf"));
+    CHECK(IssueOf(plan, scene.Id("Walk_Dwarf")) == ClipRetargetIssue::OtherSkeleton);
+    CHECK(IssueOf(plan, AssetId{}) == ClipRetargetIssue::NotFound);
+
+    // 비어 있는 자리도 빈 id의 것이 아니다.
+    request.suffix = "_New";
+    CHECK(PlanOne(project, "Walk", request) == ClipRetargetIssue::None);
 }
 
 } // namespace rocks::test

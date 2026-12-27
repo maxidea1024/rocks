@@ -4,6 +4,8 @@
 #include "ClipRetargetReport.h"
 
 #include <AssetCommandlets/ContinueCommand.h>
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <Core/Move.h>
 #include <PoseRetargetCommandlets/ClipRetargetCommandlet.h>
 #include <PoseRetargetTools/ClipRetargetBatch.h>
@@ -87,8 +89,15 @@ Result<int32> ClipRetargetRun::Plan() noexcept {
     AssetDiagnostic failure;
     auto planned = PlanClipRetarget(*session_.service, request, allocator_, plan_, &failure);
     return planned ? Result<int32>::Success(ContinueCommand)
-                   : WriteFailure(output_, allocator_, ClipRetargetName, arguments_.retarget,
-                                  session_.diagnostics, failure, planned.Error());
+                   : Fail(arguments_.retarget, failure, planned.Error());
+}
+
+Result<int32> ClipRetargetRun::Fail(StringView argument, const AssetDiagnostic& failure,
+                                    ErrorCode error) noexcept {
+    auto entry = session_.service->Index().FindById(failure.asset);
+    return WriteFailure(output_, allocator_, ClipRetargetName,
+                        entry ? entry.Value()->path.View() : argument, session_.diagnostics,
+                        failure, error);
 }
 
 Result<int32> ClipRetargetRun::Report(const ClipRetargetPlan& before) noexcept {
@@ -130,8 +139,7 @@ Result<int32> ClipRetargetRun::Make() noexcept {
 
     auto code = Report(before);
     if (code && !ran) {
-        code = WriteFailure(output_, allocator_, ClipRetargetName, arguments_.targetMesh,
-                            session_.diagnostics, failure, ran.Error());
+        code = Fail(arguments_.targetMesh, failure, ran.Error());
     }
 
     if (!code) {

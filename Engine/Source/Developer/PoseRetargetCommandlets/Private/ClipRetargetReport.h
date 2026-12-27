@@ -58,7 +58,7 @@ private:
     uint32 reused_ = 0;
     uint32 skipped_ = 0;
     uint32 failed_ = 0;
-    // 재생할 수 없는 컴포지션을 만들었다.
+    // 재생할 수 없거나 그런지 알 수 없는 컴포지션을 만들었다.
     bool hasBroken_ = false;
 };
 

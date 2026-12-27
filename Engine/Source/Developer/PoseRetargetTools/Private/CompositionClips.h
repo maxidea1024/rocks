@@ -5,10 +5,12 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <PoseRetargetTools/ClipRetargetIssue.h>
 
 namespace rocks {
 class EditorPackageSet;
-}
+struct AssetDiagnostic;
+} // namespace rocks
 
 namespace rocks::clip_retarget {
 
@@ -27,5 +29,10 @@ struct CompositionClips {
 // 열린 composition을 읽는다. out은 비어 있어야 한다. 오류: 빌리는 오류, OutOfMemory.
 Result<void> ReadCompositionClips(EditorPackageSet& set, ObjectHandle composition,
                                   CompositionClips& out) noexcept;
+
+// 열린 source를 복제할 수 없는 까닭이다. 자세한 까닭은 diagnostic에 적는다. 복제할 수 있으면
+// None이고 diagnostic은 그대로다.
+ClipRetargetIssue FindCopyIssue(const EditorPackageSet& set, AssetId source,
+                                AssetDiagnostic& diagnostic) noexcept;
 
 } // namespace rocks::clip_retarget

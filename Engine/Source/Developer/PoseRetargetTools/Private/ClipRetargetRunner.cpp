@@ -2,6 +2,7 @@
 
 #include "AssetAccess.h"
 #include "ClipRetargetLog.h"
+#include "ClipTarget.h"
 #include "CompositionAssetWriter.h"
 #include "OpenedPackages.h"
 #include "PlanRig.h"
@@ -24,8 +25,8 @@ namespace rocks::clip_retarget {
 
 namespace {
 
-// 클립을 이만큼 읽을 때마다 닫은 패키지의 메모리를 거둔다.
-constexpr usize ClipsPerCollect = 64;
+// 에셋을 이만큼 읽을 때마다 닫은 패키지의 메모리를 거둔다.
+constexpr usize AssetsPerCollect = 64;
 
 } // namespace
 
@@ -211,7 +212,7 @@ Result<void> ClipRetargetRunner::LoadItem(usize index) noexcept {
         return reserved;
     }
 
-    ++loadedClips_;
+    ++readAssets_;
     auto loaded =
         LoadClip(set, assets_, rig_->Source(), rig_->Binding()->Template().curves, item, clip);
     if (!loaded || item.issue != ClipRetargetIssue::None) {
@@ -343,9 +344,13 @@ Result<void> ClipRetargetRunner::RunComposition(usize index, AssetDiagnostic* fa
         return begun;
     }
 
+    ++readAssets_;
     CompositionAssetWriter writer(*context_.service, *context_.lock, assets_, *allocator_);
     if (auto mapped = AddClipRemaps(item, writer); !mapped) {
-        Fail(item, ClipRetargetIssue::DependencyFailed, mapped.Error());
+        const bool isShortOfMemory = mapped.Error() == ErrorCode::OutOfMemory;
+        Fail(item,
+             isShortOfMemory ? ClipRetargetIssue::WriteFailed : ClipRetargetIssue::DependencyFailed,
+             mapped.Error());
         return Result<void>::Success();
     }
 
@@ -376,18 +381,33 @@ Result<void> ClipRetargetRunner::RunComposition(usize index, AssetDiagnostic* fa
     return Result<void>::Success();
 }
 
-Result<void> ClipRetargetRunner::AddClipRemaps(const ClipRetargetItem& item,
+Result<void> ClipRetargetRunner::AddClipRemaps(ClipRetargetItem& item,
                                                CompositionAssetWriter& writer) const noexcept {
     for (const AssetId clip : item.clips) {
         const usize* const row = rows_.Find(clip);
-        const bool isReady =
-            row != nullptr && (plan_->items[*row].state == ClipRetargetState::Written ||
-                               plan_->items[*row].state == ClipRetargetState::Reused);
+        if (row == nullptr) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        const ClipRetargetItem& made = plan_->items[*row];
+        bool isReady = made.state == ClipRetargetState::Written;
+        if (made.state == ClipRetargetState::Reused) {
+            // 이미 있던 클립은 계획한 뒤에 바뀌었을 수 있다.
+            auto uses =
+                UsesSkeleton(context_.service->Packages(), made.target, ClipRetargetKind::Clip,
+                             assets_.targetSkeleton, &item.diagnostic);
+            if (!uses) {
+                return Result<void>::Failure(uses.Error());
+            }
+
+            isReady = uses.Value();
+        }
+
         if (!isReady) {
             return Result<void>::Failure(ErrorCode::DependencyFailed);
         }
 
-        if (auto added = writer.AddRemap(clip, plan_->items[*row].target); !added) {
+        if (auto added = writer.AddRemap(clip, made.target); !added) {
             return added;
         }
     }
@@ -429,11 +449,11 @@ void ClipRetargetRunner::NoteWritten(const LoadedClip& clip) noexcept {
 }
 
 void ClipRetargetRunner::CollectClosed() noexcept {
-    if (loadedClips_ < ClipsPerCollect) {
+    if (readAssets_ < AssetsPerCollect) {
         return;
     }
 
-    // 거두지 못해도 클립은 온전하다. 다음 묶음 뒤에 다시 한다.
+    // 거두지 못해도 만든 에셋은 온전하다. 다음 묶음 뒤에 다시 한다.
     EditorPackageSet& set = context_.service->Packages();
     if (auto collected = set.Registry().Collect(set.Access(), context_.scheduler); !collected) {
         Log::Warning(LogClipRetarget, "Cannot free the memory of the closed packages: {}",
@@ -441,7 +461,7 @@ void ClipRetargetRunner::CollectClosed() noexcept {
         return;
     }
 
-    loadedClips_ = 0;
+    readAssets_ = 0;
 }
 
 void ClipRetargetRunner::RemoveCreated() noexcept {

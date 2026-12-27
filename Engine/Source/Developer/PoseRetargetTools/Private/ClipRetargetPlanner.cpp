@@ -35,6 +35,11 @@ Result<void> NoteFailure(ClipRetargetItem& item, ClipRetargetIssue issue,
     return Result<void>::Success();
 }
 
+// 끝에 /가 붙어도 같은 폴더다.
+StringView TrimFolder(StringView folder) noexcept {
+    return folder.EndsWith("/") ? StringView(folder.Data(), folder.ByteCount() - 1) : folder;
+}
+
 } // namespace
 
 ClipRetargetPlanner::ClipRetargetPlanner(AssetService& service, const ClipRetargetRequest& request,
@@ -76,6 +81,11 @@ Result<void> ClipRetargetPlanner::Run(ClipRetargetPlan& out, AssetDiagnostic* fa
     for (usize index = 0; step && index < plan_.items.Size(); ++index) {
         String key(*allocator_);
         step = PlaceTarget(plan_.items[index], key);
+        // 만들지 않을 줄은 자리를 다투지 않는다.
+        if (plan_.items[index].issue != ClipRetargetIssue::None) {
+            key.Clear();
+        }
+
         if (step) {
             step = keys.TryPushBack(Move(key));
         }
@@ -168,6 +178,11 @@ Result<void> ClipRetargetPlanner::ReadItem(usize index) noexcept {
             item.issue = ClipRetargetIssue::UnsupportedType;
             return Result<void>::Success();
         }
+
+        // 열지 못해도 무엇이었는지는 안다.
+        if (entry.Value()->type == RetargetAssetType(ClipRetargetKind::Composition)) {
+            item.kind = ClipRetargetKind::Composition;
+        }
     } else if (const EditorPackageInfo* info = service_->Packages().Find(item.source);
                info != nullptr) {
         // 아직 저장하지 않은 새 에셋이다.
@@ -250,6 +265,11 @@ Result<void> ClipRetargetPlanner::ReadComposition(usize index, ObjectHandle asse
         return Result<void>::Success();
     }
 
+    item.issue = FindCopyIssue(service_->Packages(), item.source, item.diagnostic);
+    if (item.issue != ClipRetargetIssue::None) {
+        return Result<void>::Success();
+    }
+
     if (clips.isMissing) {
         item.issue = ClipRetargetIssue::DependencyFailed;
         return Result<void>::Success();
@@ -312,7 +332,7 @@ Result<void> ClipRetargetPlanner::PlaceTarget(ClipRetargetItem& item, String& ke
     }
 
     const StringView folder =
-        request_->folder.IsEmpty() ? source.Value().Directory() : request_->folder;
+        request_->folder.IsEmpty() ? source.Value().Directory() : TrimFolder(request_->folder);
     const StringView parts[] = {folder, "/", request_->prefix, name.View(), request_->suffix};
     for (const StringView part : parts) {
         if (auto added = item.targetPath.TryAppend(part); !added) {
@@ -347,7 +367,7 @@ Result<void> ClipRetargetPlanner::PlaceTarget(ClipRetargetItem& item, String& ke
 
     item.issue = target.Value().issue;
     item.diagnostic = target.Value().diagnostic;
-    if (rows_.Contains(target.Value().existing)) {
+    if (IsMovedSource(target.Value().existing)) {
         item.issue = ClipRetargetIssue::IsSource;
     } else if (item.issue == ClipRetargetIssue::None) {
         item.target = target.Value().existing;
@@ -358,6 +378,12 @@ Result<void> ClipRetargetPlanner::PlaceTarget(ClipRetargetItem& item, String& ke
     }
 
     return Result<void>::Success();
+}
+
+bool ClipRetargetPlanner::IsMovedSource(AssetId asset) const noexcept {
+    // 폴더를 다시 옮기면 앞서 만든 에셋도 줄에 있다. 뼈대가 다르므로 옮기지 않는다.
+    const usize* const row = asset.IsNull() ? nullptr : rows_.Find(asset);
+    return row != nullptr && plan_.items[*row].issue != ClipRetargetIssue::OtherSkeleton;
 }
 
 Result<void> ClipRetargetPlanner::ReuseClip(ClipRetargetItem& item, AssetId existing) noexcept {
