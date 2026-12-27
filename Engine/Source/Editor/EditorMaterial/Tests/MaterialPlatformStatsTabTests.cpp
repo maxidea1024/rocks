@@ -14,6 +14,7 @@
 #include <ToolElements/Controls/ActionButton.h>
 #include <UiCore/Accessibility/AccessibleArgument.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Scrolling/ScrollView.h>

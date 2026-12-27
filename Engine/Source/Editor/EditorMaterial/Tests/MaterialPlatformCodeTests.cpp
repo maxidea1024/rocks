@@ -17,6 +17,7 @@
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/Accessibility/AccessibleArgument.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Text/TextLabel.h>
 
