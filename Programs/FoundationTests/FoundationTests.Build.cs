@@ -250,7 +250,7 @@ public abstract class TestsModule : ModuleRules
         // The asset editing tests open test asset packages in an editor package set (Docs/Design/RocksStrata section 19.10).
         // The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md section 16.39 PA1f3c3) includes the prefab and product hook headers.
         // The Tryout Sparks test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1) starts the script game service and checks the world service.
-        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks", "ScriptGame", "ScriptWorld"],
+        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks", "ScriptGame", "ScriptWorld", "StaticLightingWorld"],
         // The sound preview tests save sound packages in an editor asset session (EditorBackend/Tests/EditorAssetSessionTestSupport.h —
         // Docs/Design/AudioSystem section 3.60.5).
         ["EditorAudio"] = ["AssetTestFixtures", "ConfigTestFixtures"],
@@ -386,7 +386,7 @@ public abstract class TestsModule : ModuleRules
         // The cell engine tests stream a cooked map through a real engine asset manager (Docs/Design/WorldStreaming 4.7.3).
         // The level lighting cook tests author lighting data with atlas textures and its role tags (Docs/Design/Ignis section 14.17.8).
         ["LevelAssetsEditor"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "EngineAssets", "Gameplay",
-            "GraphicsTypes", "StaticLightingCook", "Texture", "WorldStreaming", "WorldTestFixtures"],
+            "GraphicsTypes", "StaticLightingCook", "StaticLightingWorld", "Texture", "WorldStreaming", "WorldTestFixtures"],
         ["Material"] = ["AssetTestFixtures", "ContentHashing"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
         ["MaterialSchema"] = ["ObjectSerialization"],

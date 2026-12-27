@@ -8,6 +8,7 @@
 #include <Platform/Fatal.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <ScriptGame/ScriptGameSubsystem.h>
+#include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
 
 #include "TryoutCellSource.h"
@@ -234,6 +235,17 @@ Result<PreparedLevel> TryoutSession::PrepareTryoutWorld(World& world, void* cont
                    "Tryout session {Id} could not start streaming its level: {Error}",
                    session->sessionId_, ErrorCodeName(used.Error()));
         return Result<PreparedLevel>::Failure(used.Error());
+    }
+
+    // 합친 인스턴스에는 자기 Level이 없어 등록부가 스스로 알 수 없다.
+    if (auto* lighting = world.GetSubsystem<LevelLightingRegistry>(); lighting != nullptr) {
+        const Span<const Guid> embedded = session->body_.streaming.embeddedInstances.View();
+        if (auto told = lighting->SetEmbeddedInstances(embedded); !told) {
+            Log::Warning(LogEditorBackend,
+                         "Tryout session {Id} draws its embedded level instances without their "
+                         "volume lightmaps ({Error})",
+                         session->sessionId_, ErrorCodeName(told.Error()));
+        }
     }
 
     return prepared;

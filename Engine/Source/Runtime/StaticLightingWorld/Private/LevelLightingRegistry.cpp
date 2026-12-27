@@ -88,7 +88,7 @@ bool LevelLightingUsesAnyLight(const LightingValidityTable& table,
 
 LevelLightingRegistry::LevelLightingRegistry(Allocator& allocator) noexcept
     : allocator_(allocator), data_(allocator), dataByLevel_(allocator), instanceLevels_(allocator),
-      listeners_(allocator)
+      embeddedInstances_(allocator), listeners_(allocator)
 #if ROCKS_WITH_EDITOR_DATA
       ,
       lightComponents_(allocator)
@@ -167,6 +167,7 @@ void LevelLightingRegistry::Deinitialize(World& world) noexcept {
     dataByLevel_.Clear();
     data_.Clear();
     instanceLevels_.Clear();
+    embeddedInstances_.Clear();
 #if ROCKS_WITH_EDITOR_DATA
     lightComponents_.Clear();
     lightComponentsBuilt_ = false;
@@ -289,61 +290,93 @@ LightBakeLightFound LevelLightingRegistry::FindLight(const LightBakeKey& key) co
     return found;
 }
 
+bool LevelLightingRegistry::IsMainData(const LevelData& data) const noexcept {
+    return !data.isCell && world_ != nullptr && world_->MainLevel() == data.level;
+}
+
+VolumeLightmapFound LevelLightingRegistry::FindVolumeIn(const LevelData& data,
+                                                        const Guid& levelInstance) const noexcept {
+    VolumeLightmapFound found;
+    if (data.state != DataState::Registered) {
+        return found;
+    }
+
+    found.entry = FindVolumeLightmap(data.Volumes(), levelInstance);
+    if (found.entry == nullptr) {
+        return found;
+    }
+
+    found.level = data.level;
+    found.dataLevel = data.level;
+    found.lease = &data.Lease();
+    found.serial = data.registration;
+    found.isBase = levelInstance == Guid{} && IsMainData(data);
+    found.isCell = data.isCell;
+    if (data.part != nullptr && !data.part->Part().packedVolume.IsEmpty()) {
+        found.packed = &data.part->Part().packedVolume;
+    }
+
+    return found;
+}
+
 VolumeLightmapFound LevelLightingRegistry::FindVolume(ObjectHandle level) const noexcept {
     VolumeLightmapFound found;
-    if (level.IsNull()) {
-        return found;
-    }
-
-    // 셀의 몫에는 볼륨이 없으므로 자기 자료보다 먼저 본다.
-    const usize instance = FindInstanceLevelIndex(level);
-    if (instance != LevelLightingNoIndex && instanceLevels_[instance].isCell) {
-        found = world_ != nullptr ? FindVolume(world_->MainLevel()) : found;
-        if (found.IsFound()) {
-            found.level = level;
-            found.isBase = false;
-        }
-
-        return found;
-    }
-
+    // 셀은 수백 개일 수 있어 목록을 훑기 전에 해시로 찾는다.
     if (const LevelData* data = FindData(level);
         data != nullptr && data->state == DataState::Registered) {
-        found.entry = FindVolumeLightmap(data->Volumes(), Guid{});
-        if (found.entry != nullptr) {
-            found.level = level;
-            found.dataLevel = level;
-            found.lease = &data->Lease();
-            found.serial = data->registration;
-            found.isBase = world_ != nullptr && world_->MainLevel() == level;
+        found = FindVolumeIn(*data, Guid{});
+        if (found.IsFound() || !data->isCell) {
+            return found;
         }
+    }
 
+    const usize instance = FindInstanceLevelIndex(level);
+    if (instance == LevelLightingNoIndex) {
         return found;
     }
 
-    if (instance == LevelLightingNoIndex) {
+    // 벽돌이 없는 셀은 주 Level의 볼륨에 든다.
+    if (instanceLevels_[instance].isCell) {
+        found = world_ != nullptr ? FindVolume(world_->MainLevel()) : found;
+        found.level = found.IsFound() ? level : ObjectHandle{};
+        found.isBase = false;
         return found;
     }
 
     const Guid guid = instanceLevels_[instance].guid;
     for (usize index = 0; index < data_.Size(); ++index) {
-        const LevelData& data = *data_[index];
-        if (data.state != DataState::Registered) {
+        if (data_[index]->isCell) {
             continue;
         }
 
-        if (const VolumeLightmapEntry* entry = FindVolumeLightmap(data.Volumes(), guid);
-            entry != nullptr) {
+        found = FindVolumeIn(*data_[index], guid);
+        if (found.IsFound()) {
             found.level = level;
-            found.dataLevel = data.level;
-            found.entry = entry;
-            found.lease = &data.Lease();
-            found.serial = data.registration;
-            return found;
+            break;
         }
     }
 
     return found;
+}
+
+VolumeLightmapFound LevelLightingRegistry::FindVolume(const VolumeLightmapKey& key) const noexcept {
+    const LevelData* data = FindData(key.level);
+    const bool isEmbedded = data != nullptr && IsMainData(*data) && key.levelInstance != Guid{} &&
+                            embeddedInstances_.Contains(key.levelInstance);
+    const VolumeLightmapFound found =
+        isEmbedded ? FindVolumeIn(*data, key.levelInstance) : FindVolume(key.level);
+    return found.IsFound() && found.Key() == key ? found : VolumeLightmapFound{};
+}
+
+Result<void> LevelLightingRegistry::SetEmbeddedInstances(Span<const Guid> instances) noexcept {
+    Array<Guid> copied(allocator_);
+    if (auto appended = copied.TryAppend(instances); !appended) {
+        return appended;
+    }
+
+    embeddedInstances_ = Move(copied);
+    ++volumeRevision_;
+    return Result<void>::Success();
 }
 
 LightmapInstanceFound LevelLightingRegistry::FindValidInstance(ObjectHandle component,
@@ -410,7 +443,14 @@ LightBakeLightFound LevelLightingRegistry::FindValidLight(ObjectHandle lightComp
 }
 
 VolumeLightmapFound LevelLightingRegistry::FindValidVolume(ObjectHandle level) noexcept {
-    VolumeLightmapFound found = FindVolume(level);
+    return JudgeVolume(FindVolume(level));
+}
+
+VolumeLightmapFound LevelLightingRegistry::FindValidVolume(const VolumeLightmapKey& key) noexcept {
+    return JudgeVolume(FindVolume(key));
+}
+
+VolumeLightmapFound LevelLightingRegistry::JudgeVolume(const VolumeLightmapFound& found) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
     LightingValidityProvider* provider = GetLightingValidityProvider();
     if (provider == nullptr || !found.IsFound() || world_ == nullptr) {
@@ -1035,6 +1075,7 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
 void LevelLightingRegistry::RaiseRevision(const LevelData& data) noexcept {
     if (data.isCell) {
         ++cellRevision_;
+        volumeRevision_ += data.Volumes().IsEmpty() ? 0 : 1;
         return;
     }
 

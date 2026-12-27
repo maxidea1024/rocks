@@ -5,20 +5,13 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <StaticLighting/Volume/VolumeBrickAtlas.h>
 
 namespace rocks::level_detail {
 
 namespace level_volume_split {
 
 constexpr LogCategory LogLevelVolumeSplit{"LevelAssets"};
-
-bool CellLess(const IntVec3& left, const IntVec3& right) noexcept {
-    if (left.z != right.z) {
-        return left.z < right.z;
-    }
-
-    return left.y != right.y ? left.y < right.y : left.x < right.x;
-}
 
 // 두 볼륨의 벽돌을 한 색인에 합칠 수 있는지다. 렌더러가 조각을 받는 조건과 같다.
 bool SameGrid(const VolumeLightmapData& left, const VolumeLightmapData& right) noexcept {
@@ -152,7 +145,7 @@ Result<void> LevelVolumeSplit::AddBricks() noexcept {
     algo::Sort(bricks_.View(), [](const LevelVolumeBrick& left,
                                   const LevelVolumeBrick& right) noexcept {
         if (left.cell != right.cell) {
-            return level_volume_split::CellLess(left.cell, right.cell);
+            return VolumeBrickPositionLess(left.cell, right.cell);
         }
 
         return left.entry != right.entry ? left.entry < right.entry : left.number < right.number;

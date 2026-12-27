@@ -113,8 +113,8 @@ TEST(TryoutLevelEmbed_MatchesTheCook) {
     REQUIRE(!PointIn<Actor>(scene, nested.level, InnerPoint).IsNull() && SaveInner(scene, nested));
     const ObjectHandle actor = PointIn<SaveActor>(scene, inner.level, InnerPoint);
     const ObjectHandle always = SpawnIn<SaveActor>(scene, inner.level);
-    REQUIRE(!actor.IsNull() && !always.IsNull() &&
-            !EmbedAt(scene, inner.level, NestedId, MoveTo(1000.0)).IsNull() &&
+    const ObjectHandle innerInstance = EmbedAt(scene, inner.level, NestedId, MoveTo(1000.0));
+    REQUIRE(!actor.IsNull() && !always.IsNull() && !innerInstance.IsNull() &&
             SaveInner(scene, inner));
     const ObjectHandle own = PointActor<Actor>(scene, InnerPoint);
     const ObjectHandle first = EmbedAt(scene, scene.level, InnerId, MoveTo(3000.0));
@@ -122,6 +122,16 @@ TEST(TryoutLevelEmbed_MatchesTheCook) {
     REQUIRE(!own.IsNull() && !first.IsNull() && !second.IsNull());
 
     REQUIRE(tryout.Encode());
+    // 합친 인스턴스는 중첩까지 넷이다. 구운 볼륨을 이 Guid로 찾는다.
+    const Array<Guid>& embedded = tryout.body.streaming.embeddedInstances;
+    CHECK(embedded.Size() == 4);
+    for (const ObjectHandle instance : {first, second}) {
+        const Guid entity = scene.world->GetEntityId(instance);
+        const Guid nestedEntity = Wrapped(entity, scene.world->GetEntityId(innerInstance));
+        CHECK(embedded.Contains(LevelInstanceSubsystem::DeriveLevelInstanceGuid(entity)));
+        CHECK(embedded.Contains(LevelInstanceSubsystem::DeriveLevelInstanceGuid(nestedEntity)));
+    }
+
     REQUIRE(tryout.OpenMap());
     REQUIRE(scene.Save());
     CellCook cooked(scene.env.allocator);

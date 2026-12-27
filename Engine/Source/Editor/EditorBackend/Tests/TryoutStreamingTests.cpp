@@ -10,6 +10,7 @@
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
+#include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/Streaming/StreamingSource.h>
@@ -126,8 +127,8 @@ struct StreamedTryout {
     }
 
     bool Play(bool withSubsystem) noexcept {
-        static const WorldSubsystemType types[] = {LevelLoader::Type(),
-                                                   WorldStreamingSubsystem::Type()};
+        static const WorldSubsystemType types[] = {
+            LevelLoader::Type(), WorldStreamingSubsystem::Type(), LevelLightingRegistry::Type()};
         TryoutStartArgs args = SessionArgs(1);
         if (withSubsystem) {
             args.game.worldSubsystems = Span<const WorldSubsystemType>(types);
@@ -364,6 +365,26 @@ TEST(TryoutStreaming_LoadsWholeLevelWhenOff) {
         for (uint32 index = 0; index < FarCells; ++index) {
             CHECK(tryout.CountScore(FirstFarScore + static_cast<int32>(index)) == 1);
         }
+    }
+}
+
+// 본문에 합친 레벨 인스턴스를 조명 등록부에 알린다. 통째로 편입하는 레벨에는 합친 것이 없다.
+TEST(TryoutStreaming_TellsLightingEmbeddedInstances) {
+    constexpr Guid Instance{0x54525949ull, 0x1ull};
+    for (const bool streamed : {true, false}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        StreamedTryout tryout(env);
+        REQUIRE(tryout.ready && tryout.Encode(streamed));
+        if (streamed) {
+            REQUIRE(tryout.body.streaming.embeddedInstances.TryPushBack(Instance));
+        }
+
+        REQUIRE(tryout.Play(true));
+        auto* lighting = tryout.GameWorld()->GetSubsystem<LevelLightingRegistry>();
+        REQUIRE(lighting != nullptr);
+        REQUIRE(lighting->EmbeddedInstances().Size() == (streamed ? 1u : 0u));
+        CHECK((!streamed || lighting->EmbeddedInstances()[0] == Instance));
     }
 }
 

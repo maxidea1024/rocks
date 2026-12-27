@@ -87,6 +87,10 @@ void LevelLoaderLighting::Release() noexcept {
     // Decode가 돌고 있을 수 있어 그 칸과 buffer_는 두고, 결과는 Take가 active_를 보고 버린다.
     active_ = false;
     CancelRead();
+    ReleaseTextures();
+}
+
+void LevelLoaderLighting::ReleaseTextures() noexcept {
     for (Texture& texture : textures_) {
         texture.ticket = LoadTicket();
         texture.lease = AssetLease();
@@ -98,7 +102,7 @@ void LevelLoaderLighting::Release() noexcept {
 
 void LevelLoaderLighting::RequestTexture(AssetManager& manager, usize index, LoadPriority priority,
                                          AssetReadyCallback&& ready) noexcept {
-    if (!active_) {
+    if (!active_ || volumeOnly_) {
         return;
     }
 
@@ -152,7 +156,13 @@ void LevelLoaderLighting::FinishTexture(usize index, Result<AssetLease> lease) n
                      texture.asset.value, cell_, asset_.value, ErrorCodeName(lease.Error()));
     }
 
-    Release();
+    if (cell_ == NoStreamingCell || bulk_.IsEmpty()) {
+        Release();
+        return;
+    }
+
+    ReleaseTextures();
+    volumeOnly_ = true;
 }
 
 void LevelLoaderLighting::BlockTextures(AssetManager& manager, LoadPriority priority,
@@ -321,8 +331,12 @@ LevelLoaderLighting::Take(AssetManager& manager, const AssetLease& package,
         return {};
     }
 
-    for (Texture& texture : textures_) {
-        (void)leases.TryPushBack(Move(texture.lease));
+    if (volumeOnly_) {
+        payload_->DropLightmaps();
+    } else {
+        for (Texture& texture : textures_) {
+            (void)leases.TryPushBack(Move(texture.lease));
+        }
     }
 
     payload_->SetPackage(Move(held.Value()));

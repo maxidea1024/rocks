@@ -36,4 +36,14 @@ constexpr IntVec3 VolumeBrickAtlasSlot(const IntVec3& atlas, uint32 brick) noexc
                    static_cast<int32>(brick / x / y));
 }
 
+// 색인 칸의 순서다(z, y, x). 조각의 벽돌은 이 순서로 늘어놓는다(VolumeLightmapData의
+// subLevelBrickPositions).
+constexpr bool VolumeBrickPositionLess(const IntVec3& left, const IntVec3& right) noexcept {
+    if (left.z != right.z) {
+        return left.z < right.z;
+    }
+
+    return left.y != right.y ? left.y < right.y : left.x < right.x;
+}
+
 } // namespace rocks

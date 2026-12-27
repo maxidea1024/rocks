@@ -633,7 +633,7 @@ TEST(StaticLightingWorld_RegistryServesStreamingCells) {
 }
 
 // 쿠킹한 스트리밍 레벨: 주 Level과 셀이 몫을 가지고 온다. 셀은 자기 몫, 주 몫 순으로 찾고, 셀이
-// 들고 나면 그 셀에만 한 번씩 알린다. 볼륨은 늘 주 Level의 것이다.
+// 들고 나면 그 셀에만 한 번씩 알린다. 벽돌이 없는 셀의 볼륨은 주 Level의 것이다.
 TEST(StaticLightingWorld_RegistryUsesCellParts) {
     constexpr AssetId MapAsset{Guid{0x4d4150, 1}};
     constexpr AssetId MainTexture{Guid{0x7e, 1}};
@@ -739,6 +739,122 @@ TEST(StaticLightingWorld_RegistryUsesCellParts) {
 
     CHECK((logs.Duplicates() == 0u && logs.Unusable() == 0u && logs.Unloadable() == 0u));
     REQUIRE(registry.RemoveChangeListener(&ChangeRecord::Record, &changes));
+}
+
+// 볼륨의 고운 벽돌이 든 셀은 자기 볼륨을 갖는다. 셀이 들고 나면 볼륨의 번호만 오르고, 앞에 받은
+// 열쇠로는 내려간 볼륨을 찾지 못한다.
+TEST(StaticLightingWorld_RegistryServesCellVolumes) {
+    constexpr AssetId MapAsset{Guid{0x4d4150, 1}};
+    constexpr AssetId Texture{Guid{0x7e, 1}};
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel mainSource = scene.Author(true);
+    const AuthoredLevel brickSource = scene.Author(false);
+    const AuthoredLevel bareSource = scene.Author(false);
+    REQUIRE(scene.Cook({}));
+    REQUIRE(scene.MakeWorld(false));
+    LevelLightingRegistry& registry = *scene.registry;
+    const LightBakeKey mainKeys[] = {scene.AuthoredKey(mainSource)};
+    const LightBakeKey brickKeys[] = {scene.AuthoredKey(brickSource)};
+    const LightBakeKey bareKeys[] = {scene.AuthoredKey(bareSource)};
+    auto mainPart = scene.MakePart(mainKeys, Texture, true);
+    auto brickPart = scene.MakePart(brickKeys, Texture, false, true);
+    auto barePart = scene.MakePart(bareKeys, Texture, false);
+    REQUIRE((mainPart && brickPart && barePart));
+    const ObjectHandle mainLevel =
+        scene.Adopt(mainSource, 0, {}, true, MapAsset, NoStreamingCell, Move(mainPart));
+    REQUIRE(!mainLevel.IsNull());
+    const VolumeLightmapFound base = registry.FindVolume(mainLevel);
+    REQUIRE((base.IsFound() && base.isBase && !base.isCell && base.packed == nullptr));
+    CHECK(registry.FindVolume(base.Key()).entry == base.entry);
+
+    const uint64 changeRevision = registry.ChangeRevision();
+    VolumeLightmapKey lastKey;
+    for (uint32 round = 0; round < 2; ++round) {
+        uint64 revision = registry.VolumeRevision();
+        const ObjectHandle bare = scene.Adopt(bareSource, 0, {}, false, MapAsset, 1, barePart);
+        REQUIRE(!bare.IsNull());
+        CHECK(registry.VolumeRevision() == revision);
+        const ObjectHandle bricks = scene.Adopt(brickSource, 0, {}, false, MapAsset, 0, brickPart);
+        REQUIRE(!bricks.IsNull());
+        CHECK(registry.VolumeRevision() > revision);
+
+        const VolumeLightmapFound shared = registry.FindVolume(bare);
+        REQUIRE(shared.IsFound());
+        CHECK((shared.entry == base.entry && shared.level == bare && !shared.isCell));
+        const VolumeLightmapFound own = registry.FindValidVolume(bricks);
+        REQUIRE((own.IsFound() && own.isCell && !own.isBase && own.packed != nullptr));
+        CHECK((own.level == bricks && own.dataLevel == bricks && own.lease != nullptr));
+        CHECK((own.packed->bulkId == LitPackedBulkId && own.entry != base.entry));
+
+        // 벽돌이 없는 셀은 주 Level과 같은 볼륨이라 나오지 않는다.
+        uint32 visited = 0;
+        registry.ForEachVolume([&](const VolumeLightmapFound& found) noexcept {
+            CHECK(found.Key() == (visited == 0 ? base.Key() : own.Key()));
+            ++visited;
+        });
+        CHECK(visited == 2u);
+
+        // 다시 편입한 셀은 새 볼륨이다.
+        const VolumeLightmapKey key = own.Key();
+        CHECK(registry.FindValidVolume(key).entry == own.entry);
+        CHECK((round == 0 || !registry.FindVolume(lastKey).IsFound()));
+        lastKey = key;
+
+        revision = registry.VolumeRevision();
+        REQUIRE((scene.world->DestroyLevel(bricks) && scene.world->DestroyLevel(bare)));
+        REQUIRE(scene.world->Settle());
+        CHECK(registry.VolumeRevision() > revision);
+        CHECK((!registry.FindVolume(key).IsFound() && registry.FindVolume(base.Key()).IsFound()));
+    }
+
+    CHECK(registry.ChangeRevision() == changeRevision);
+}
+
+// 주 Level에 합친 레벨 인스턴스의 볼륨은 알려 준 것만 주 Level의 조각으로 나온다.
+TEST(StaticLightingWorld_RegistryServesEmbeddedInstances) {
+    constexpr AssetId Texture{Guid{0x7e, 1}};
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel mainSource = scene.Author(true);
+    REQUIRE(scene.Cook({}));
+    REQUIRE(scene.MakeWorld(false));
+    LevelLightingRegistry& registry = *scene.registry;
+    const LightBakeKey keys[] = {scene.AuthoredKey(mainSource)};
+    auto part = scene.MakePart(keys, Texture, true, true);
+    REQUIRE(part);
+    // 주 Level보다 먼저 알려도 된다. 볼륨이 없는 인스턴스는 나오지 않는다.
+    const Guid embedded[] = {LitBareInstanceGuid, LitInstanceGuid};
+    REQUIRE(registry.SetEmbeddedInstances(embedded));
+    CHECK(registry.EmbeddedInstances().Size() == 2u);
+    const ObjectHandle mainLevel =
+        scene.Adopt(mainSource, 0, {}, true, {}, NoStreamingCell, Move(part));
+    REQUIRE(!mainLevel.IsNull());
+
+    VolumeLightmapFound found[2];
+    uint32 visited = 0;
+    registry.ForEachVolume([&](const VolumeLightmapFound& volume) noexcept {
+        if (visited < 2) {
+            found[visited] = volume;
+        }
+
+        ++visited;
+    });
+    REQUIRE(visited == 2u);
+    CHECK((found[0].isBase && found[0].entry->data.bounds.min.x == LitOwnVolumeMark));
+    CHECK((!found[1].isBase && !found[1].isCell && found[1].level == mainLevel));
+    CHECK(found[1].entry->data.bounds.min.x == LitInstanceVolumeMark);
+    const VolumeLightmapKey key = found[1].Key();
+    CHECK((!(key == found[0].Key()) && registry.FindValidVolume(key).entry == found[1].entry));
+
+    const uint64 revision = registry.VolumeRevision();
+    REQUIRE(registry.SetEmbeddedInstances({}));
+    CHECK((registry.VolumeRevision() > revision && !registry.FindVolume(key).IsFound()));
+    CHECK(registry.FindVolume(found[0].Key()).IsFound());
 }
 
 // 같은 키가 여러 몫에 있으면 자기 Level의 것이 먼저다. 겹침은 주 몫과 견줄 때만 알린다.

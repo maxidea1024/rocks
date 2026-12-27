@@ -18,6 +18,7 @@
 #include <StaticLighting/LightingPart.h>
 #include <StaticLighting/LightingPartPayload.h>
 #include <StaticLighting/Lightmap/LightmapInstanceEntry.generated.h>
+#include <StaticLighting/Volume/PackedVolumeLayers.h>
 #include <StaticLighting/Volume/VolumeLightmapData.generated.h>
 #include <StaticLighting/Volume/VolumeLightmapEntry.generated.h>
 #include <StaticLighting/Volume/VolumeLightmapLayer.generated.h>
@@ -64,6 +65,8 @@ inline constexpr usize LitTextureCount = 4;
 inline constexpr uint32 LitDepthSize = 2;
 inline constexpr usize LitDepthBytes = LitDepthSize * LitDepthSize * 2;
 inline constexpr uint32 LitDepthBulkId = 1;
+// 셀 몫의 벽돌 bulk id다(MakePart).
+inline constexpr uint32 LitPackedBulkId = 2;
 
 // 자료 id의 LevelLightingData::publishId다.
 inline constexpr Guid LitPublishId(uint64 id) noexcept {
@@ -712,9 +715,11 @@ struct RegistryScene {
     }
 
     // 로더가 읽어 둔 것과 같은 조명 몫이다. 항목은 instances의 키(순서는 상관없다)이고 첫 atlas를
-    // 쓴다. isMain이면 광원 LitKey(0x101)과 자기 몫 볼륨도 든다. 실패하면 null이다.
+    // 쓴다. isMain이면 광원 LitKey(0x101)과 자기 몫 볼륨도 든다. hasExtraVolume이면 주 몫에는
+    // LitInstanceGuid의 볼륨을, 셀 몫에는 고운 벽돌 하나를 더한다. 실패하면 null이다.
     SharedPtr<const LevelLightingPayload> MakePart(Span<const LightBakeKey> instances,
-                                                   AssetId texture, bool isMain) noexcept {
+                                                   AssetId texture, bool isMain,
+                                                   bool hasExtraVolume = false) noexcept {
         LightingPart part(env.allocator);
         LightingAtlasTextures atlas;
         atlas.hqCoefficients = texture;
@@ -736,21 +741,56 @@ struct RegistryScene {
             LightBakeLightEntry light;
             light.key = LitKey(0x101);
             light.hasStaticLighting = true;
-            VolumeLightmapEntry volume(env.allocator);
-            volume.data.bounds.min = Vec3d(LitOwnVolumeMark, -10.0, -10.0);
-            volume.data.bounds.max = Vec3d(10.0, 10.0, 10.0);
-            filled = filled && part.lights.TryPushBack(light).IsOk() &&
-                     part.volumes.TryPushBack(Move(volume)).IsOk();
+            filled =
+                filled && part.lights.TryPushBack(light).IsOk() &&
+                AddPartVolume(part, Guid{}, LitOwnVolumeMark) &&
+                (!hasExtraVolume || AddPartVolume(part, LitInstanceGuid, LitInstanceVolumeMark));
+        } else if (hasExtraVolume) {
+            filled =
+                filled && AddPartVolume(part, Guid{}, LitOwnVolumeMark) && PackPartVolume(part);
         }
 
+        const Span<const BulkDataRef> bulk(&part.packedVolume, part.packedVolume.IsEmpty() ? 0 : 1);
         Array<uint8> bytes(env.allocator);
         auto made = SharedPtr<LightingPartPayload>::TryMake(env.allocator, env.allocator);
-        if (!filled || !WriteLightingPart(part, {}, bytes) || !made ||
-            !made.Value()->Read(bytes.View(), {})) {
+        if (!filled || !WriteLightingPart(part, bulk, bytes) || !made ||
+            !made.Value()->Read(bytes.View(), bulk)) {
             return {};
         }
 
         return Move(made.Value());
+    }
+
+    // 범위만 있는 볼륨이다.
+    bool AddPartVolume(LightingPart& part, const Guid& instance, double mark) noexcept {
+        VolumeLightmapEntry volume(env.allocator);
+        volume.levelInstance = instance;
+        volume.data.bounds.min = Vec3d(mark, -10.0, -10.0);
+        volume.data.bounds.max = Vec3d(10.0, 10.0, 10.0);
+        return part.volumes.TryPushBack(Move(volume)).IsOk();
+    }
+
+    // 첫 볼륨을 층을 이은 벽돌 하나로 채운다. 등록부는 벽돌의 byte를 읽지 않으므로 ref만 있다.
+    static bool PackPartVolume(LightingPart& part) noexcept {
+        VolumeLightmapData& data = part.volumes[0].data;
+        data.indirectionDimensions = LitVolumeCells;
+        data.brickSize = LitVolumeBrickSize;
+        data.brickDataDimensions = LitVolumeBricks;
+        part.packedVolume.bulkId = LitPackedBulkId;
+        part.packedVolume.hash.bytes[0] = 1;
+        for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+            VolumeLightmapLayer& layer = PackedVolumeLayer(data, index);
+            const bool isShadowing = &layer == &data.directionalLightShadowing;
+            const auto format = index == 0    ? graphics::PixelFormat::RG11B10Ufloat
+                                : isShadowing ? graphics::PixelFormat::R8Unorm
+                                              : graphics::PixelFormat::BGRA8Unorm;
+            layer.pixelFormat = static_cast<decltype(layer.pixelFormat)>(format);
+            layer.data.bulkId = LitPackedBulkId;
+            layer.data.rawBytes = LitVolumeTexels * (isShadowing ? 1 : 4);
+            part.packedVolume.rawBytes += layer.data.rawBytes;
+        }
+
+        return data.subLevelBrickPositions.TryPushBack(LitPartCell).IsOk();
     }
 
     // 에셋을 상주시킨다(lease를 쥔다 — 상주 경로 시험).
