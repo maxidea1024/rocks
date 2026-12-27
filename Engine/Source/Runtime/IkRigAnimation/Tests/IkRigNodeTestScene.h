@@ -29,6 +29,8 @@ enum class ProbeMode : uint8 {
     Reject,
     // 메시에 연결되지 않는다.
     Rest,
+    // 첫 목표의 본이 닿을 만큼 root를 옮긴다. 묻지 않은 본의 목표가 다른 본을 옮기는 솔버다.
+    Lean,
 };
 
 // 목표를 그대로 따르는 솔버다. 실제 솔버의 계산은 IkRig의 시험이 본다.
@@ -68,6 +70,15 @@ public:
         const double drift = mode_ == ProbeMode::Drift ? own.solved : 0.0;
         own.solved += input.updatesMemory ? 1.0 : 0.0;
         bool moved = false;
+        if (mode_ == ProbeMode::Lean) {
+            const IkResolvedGoal& goal = input.goals[0];
+            Transform3d root = pose.Component(0);
+            root.translation =
+                root.translation + goal.position - pose.Component(goals_[0].bone).translation;
+            moved = goal.isEnabled && pose.MoveBone(0, root);
+            return moved ? IkSolveOutcome::Changed : IkSolveOutcome::Unchanged;
+        }
+
         // 본을 옮기면 자식이 따라오므로 부모부터 옮긴다. 본의 번호는 부모가 앞이다.
         for (uint32 bone = 0; bone < pose.Hierarchy().BoneCount(); ++bone) {
             for (usize index = 0; index < input.goals.Size(); ++index) {

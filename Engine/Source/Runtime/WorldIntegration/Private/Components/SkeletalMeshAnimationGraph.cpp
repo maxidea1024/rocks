@@ -569,8 +569,38 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationGraph(const SkinnedMeshShar
                                                            bool isQuery, Span<Transform3f> local,
                                                            CurveSet& curves) noexcept {
     AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, isQuery);
-    CollectAnimationInputs(*this, graphPlayback_->Instance(), options.inputs);
+    AnimationInputStorage storage;
+    if (CollectAnimationInputs(*this, graphPlayback_->Instance(), storage, options.inputs)) {
+        WaitForParentMesh(storage.parentMesh.mesh);
+    }
+
     return graphPlayback_->Evaluate(required, options, local, curves);
+}
+
+void SkeletalMeshComponent::WaitForParentMesh(ObjectHandle parentMesh) noexcept {
+    if (parentMesh == waitedParentMesh_) {
+        return;
+    }
+
+    World& world = GetWorld();
+    if (!waitedParentMesh_.IsNull()) {
+        (void)world.RemoveTickPrerequisite(TickPoint{Handle()}, TickPoint{waitedParentMesh_},
+                                           TickEdgeSource::Framework);
+    }
+
+    waitedParentMesh_ = parentMesh;
+    if (parentMesh.IsNull()) {
+        return;
+    }
+
+    // Tick하지 않는 부모는 기다릴 것이 없다.
+    const auto linked = world.AddTickPrerequisite(TickPoint{Handle()}, TickPoint{parentMesh},
+                                                  TickEdgeSource::Framework);
+    if (!linked && linked.Error() != ErrorCode::InvalidArgument) {
+        Log::Warning(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
+                     "Skinned mesh {Mesh} could not wait for the mesh it is attached to: {Error}",
+                     GetSkinnedAsset().asset, ErrorCodeName(linked.Error()));
+    }
 }
 
 AnimationGraphEvaluation SkeletalMeshComponent::MakeGraphEvaluation(const SkinnedMeshShared& mesh,

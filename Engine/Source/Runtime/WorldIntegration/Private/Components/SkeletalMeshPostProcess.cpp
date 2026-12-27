@@ -554,7 +554,11 @@ void SkeletalMeshComponent::ApplyPostProcess(const SkinnedMeshShared& mesh) noex
         AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, clipRequired_, IsQuery);
         options.input.local = post.inputLocal.View();
         options.input.curves = &post.inputCurves;
-        CollectAnimationInputs(*this, post.playback.Instance(), options.inputs);
+        AnimationInputStorage storage;
+        if (CollectAnimationInputs(*this, post.playback.Instance(), storage, options.inputs)) {
+            WaitForParentMesh(storage.parentMesh.mesh);
+        }
+
         applied = post.playback.Evaluate(clipRequired_, options, clipLocal_.View(), clipCurves_);
     }
 
@@ -574,7 +578,8 @@ Result<void> SkeletalMeshComponent::QueryPostProcess(const SkinnedMeshShared& me
     constexpr bool IsQuery = true;
     AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, IsQuery);
     options.input.local = local;
-    CollectAnimationInputs(*this, postProcess_->playback.Instance(), options.inputs);
+    AnimationInputStorage storage;
+    (void)CollectAnimationInputs(*this, postProcess_->playback.Instance(), storage, options.inputs);
     return postProcess_->playback.Evaluate(required, options, local, curves);
 }
 

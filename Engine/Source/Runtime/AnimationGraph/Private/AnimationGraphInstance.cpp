@@ -191,6 +191,19 @@ bool AnimationGraphInstance::UsesInputs() const noexcept {
     return false;
 }
 
+bool AnimationGraphInstance::NeedsEveryBone() const noexcept {
+    ROCKS_ASSERT(unit_);
+    for (const AnimationGraphUnit* unit : units_) {
+        for (const RegisteredAnimationNode& node : unit->Binding().Data().program->NodeTypes()) {
+            if (node.type.needsEveryBone) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 bool AnimationGraphInstance::ShowsSlot(Name slot) const noexcept {
     for (const AnimationGraphUnit* unit : units_) {
         for (const Name shown : unit->Binding().Slots()) {

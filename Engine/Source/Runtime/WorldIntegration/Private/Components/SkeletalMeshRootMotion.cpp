@@ -182,6 +182,12 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
     clipLocalShown_ = false;
     ForgetInertialPoseHistory();
+    // leader도 같은 출처로 Tick을 건다. 새 leader의 것은 남기고, 끊은 뒤에는 평가할 때 다시 건다.
+    if (waitedParentMesh_ != LeaderPoseComponent()) {
+        WaitForParentMesh(ObjectHandle{});
+    }
+
+    waitedParentMesh_ = {};
     // 끊었으면 자기 pose를 다시 고친다. 걸었으면 구간 이벤트의 끝을 내야 하므로 leader와 follower를
     // 다 바꾼 뒤에 멈춘다(OnLeaderPoseSettled).
     if (LeaderPoseComponent().IsNull()) {

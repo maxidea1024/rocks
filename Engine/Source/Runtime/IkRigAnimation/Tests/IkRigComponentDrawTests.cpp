@@ -112,6 +112,31 @@ TEST(IkRigComponent_DrawsGoalsWhereTheMeshIs) {
     CHECK(scene.Lines().IsEmpty() && scene.Texts().IsEmpty());
 }
 
+// 질의는 기록하지 않는다. 묻는 동안 목표를 바꿔도 화면의 것이 그대로다.
+TEST(IkRigComponent_QueriesDrawNothing) {
+    DrawScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.SetGoal(scene.rig, scene.GoalAt("hand", Place)));
+    scene.Frame();
+    const Vec3d other(1.0, 2.0, 3.0);
+    REQUIRE(scene.SetGoal(scene.rig, scene.GoalAt("hand", other)));
+    CHECK(IsNear(Vec3d(scene.Ask(ArmBone)), other));
+    CHECK(HasLine(scene.Lines(), Place, Place, Color::Yellow()));
+}
+
+// 메시에 없는 본을 따라가는 목표는 쓰이지 않으므로 회색이다.
+TEST(IkRigComponent_DrawsGoalsWithoutTheirSourceInGray) {
+    DrawScene scene;
+    REQUIRE(scene.ready);
+    IkGoal goal = scene.GoalAt("hand", Place);
+    goal.sourceBone = scene.N("nothing");
+    REQUIRE(scene.SetGoal(scene.rig, goal));
+    scene.Frame();
+    const DebugTextLabel* const label = scene.Label("hand");
+    REQUIRE(label != nullptr);
+    CHECK(label->color == Color(128, 128, 128, 255) && IsNear(label->location, ReferenceArm));
+}
+
 TEST(IkRigComponent_DrawsEveryGoalByConsoleVariable) {
     DrawScene scene(false);
     REQUIRE(scene.ready);
@@ -175,9 +200,10 @@ TEST(IkRigComponent_ForgetsOldDrawings) {
     REQUIRE(scene.world->DestroyComponent(scene.mesh));
     scene.Frame(2);
     CHECK(scene.Lines().Size() == LinesPerGoal);
-    for (int frame = 0; frame < 2 * ExpiryFrames; ++frame) {
+    for (int frame = 0; frame < ExpiryFrames; ++frame) {
         scene.Frame();
-        (void)scene.Texts();
+        // 기록이 사라지는 프레임에 바로 쓰이지 않은 목표가 된다.
+        CHECK(scene.Lines().IsEmpty() == (scene.Label("Unused IK goals: hand") != nullptr));
     }
 
     CHECK(scene.Lines().IsEmpty());

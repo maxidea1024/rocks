@@ -23,6 +23,8 @@ enum class IkBindIssue : uint8 {
     BoneNotInChain,
     // 설정에 유한하지 않은 값이 있다.
     InvalidSetting,
+    // 목표는 rig에 있지만 그 본이 메시에 없다. 목표의 본도 MissingBone으로 따로 알린다.
+    GoalWithoutBone,
 };
 
 // 로그에 적을 영어 문장이다. 수명은 정적이다.

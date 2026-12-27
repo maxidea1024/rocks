@@ -347,7 +347,7 @@ Result<void> SkeletalMeshGraphPlayback::Update(const AnimationGraphStep& step) n
         invalidValueReported_ = true;
         Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
                      "Animation graph {Asset} computed an invalid value, such as a division by "
-                     "zero; it uses 0 instead",
+                     "zero, and did not use it",
                      asset_);
     }
 

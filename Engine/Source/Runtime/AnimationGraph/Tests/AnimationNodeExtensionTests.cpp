@@ -87,7 +87,7 @@ TEST(AnimationNodeExtension_OneReadPerAssetType) {
     CHECK(env.nodes.Register(SecondOffsetType(OtherReadField), ModuleLease()));
 }
 
-TEST(AnimationNodeExtension_OnlyPoseNodesUseInputs) {
+TEST(AnimationNodeExtension_OnlyPoseNodesUseInputsAndEveryBone) {
     GraphTestEnv env;
     REQUIRE(env.ready);
     const RegisteredAnimationNode* const add = env.nodes.Find("Animation.Add.Float");
@@ -95,7 +95,11 @@ TEST(AnimationNodeExtension_OnlyPoseNodesUseInputs) {
     AnimationNodeType value = add->type;
     value.key = "Test.Add";
     value.usesInputs = true;
-    const auto registered = env.nodes.Register(value, ModuleLease());
+    auto registered = env.nodes.Register(value, ModuleLease());
+    CHECK(!registered && registered.Error() == ErrorCode::InvalidArgument);
+    value.usesInputs = false;
+    value.needsEveryBone = true;
+    registered = env.nodes.Register(value, ModuleLease());
     CHECK(!registered && registered.Error() == ErrorCode::InvalidArgument);
     CHECK(env.nodes.Register(InputOffsetType(), ModuleLease()));
 }
@@ -192,7 +196,7 @@ struct InputScene : CallScene {
 
     // 값이 없을 때, 있을 때, 질의할 때를 본다. 값을 바꾸면 갱신하지 않아도 다음 평가에 보인다.
     void CheckFollowsInput() noexcept {
-        CHECK(graph->UsesInputs());
+        CHECK(graph->UsesInputs() && graph->NeedsEveryBone());
         REQUIRE(Update(0.125));
         const OffsetInput narrow{2.0f};
         const OffsetInput wide{7.0f};
@@ -246,7 +250,7 @@ TEST(AnimationNodeInputs_OtherGraphsDoNotAsk) {
     (void)scene.t.Pose(AnimationOutputNodeKey, {1});
     (void)scene.PlayClip(0);
     REQUIRE(scene.Start());
-    CHECK(!scene.graph->UsesInputs());
+    CHECK(!scene.graph->UsesInputs() && !scene.graph->NeedsEveryBone());
     REQUIRE(scene.Update(0.125));
     const OffsetInput input{7.0f};
     CHECK(Near(scene.EvaluateWith(&input), 1.0f, PlayTolerance));

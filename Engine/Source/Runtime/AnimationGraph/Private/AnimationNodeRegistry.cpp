@@ -213,7 +213,8 @@ bool IsNodeTypeValid(const AnimationNodeType& type) noexcept {
         return false;
     }
 
-    if (!AreAssetFieldsValid(type) || (type.usesInputs && type.kind != AnimationNodeKind::Pose)) {
+    if (!AreAssetFieldsValid(type) ||
+        ((type.usesInputs || type.needsEveryBone) && type.kind != AnimationNodeKind::Pose)) {
         return false;
     }
 

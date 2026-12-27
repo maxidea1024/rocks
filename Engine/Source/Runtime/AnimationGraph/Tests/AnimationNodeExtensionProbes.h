@@ -66,6 +66,7 @@ constexpr AnimationNodeType InputOffsetType() noexcept {
     AnimationNodeType type = animation_nodes::PoseNode<InputOffsetNode>(
         InputOffsetKey, "Input Offset", "Test", PoseOutput, AnimationPoseRule::Pose);
     type.usesInputs = true;
+    type.needsEveryBone = true;
     return type;
 }
 

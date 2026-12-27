@@ -1,5 +1,6 @@
 #include "IkRigNodeSettings.h"
 
+#include <AnimationGraph/Nodes/AnimationNamedRows.h>
 #include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <Core/Text/StringView.h>
 #include <IkRigAnimation/AnimationIkGoalPins.generated.h>
@@ -45,19 +46,9 @@ Result<void> ReadGoalFields(nodegraph::NodePropertyReader& properties,
 
 Result<void> ReadGoal(AnimationSettingsReader& reader, Span<const IkGoalPinSettings> before,
                       IkGoalPinSettings& out) noexcept {
-    auto name = reader.ReadName("name");
+    auto name = animation_nodes::ReadRowName(reader, before);
     if (!name) {
         return Result<void>::Failure(name.Error());
-    }
-
-    if (name.Value().IsNone()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    for (const IkGoalPinSettings& earlier : before) {
-        if (earlier.name == name.Value()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
     }
 
     out.name = name.Value();
@@ -128,35 +119,9 @@ Result<void> AddGoalPins(AnimationNodePinList& pins, StringView goal,
     return Result<void>::Success();
 }
 
-// index보다 앞에 이름이 같은 줄이 있는지다. 이름은 대소문자를 가리지 않는다.
-Result<bool> IsRepeated(nodegraph::NodePropertyList& goals, usize index, StringView name) noexcept {
-    for (usize earlier = 0; earlier < index; ++earlier) {
-        auto element = goals.Element(earlier);
-        if (!element) {
-            return Result<bool>::Failure(element.Error());
-        }
-
-        auto other = element.Value().ReadText("name");
-        if (!other) {
-            return Result<bool>::Failure(other.Error());
-        }
-
-        if (EqualsIgnoringAsciiCase(other.Value(), name)) {
-            return Result<bool>::Success(true);
-        }
-    }
-
-    return Result<bool>::Success(false);
-}
-
 Result<void> DescribeGoal(nodegraph::NodePropertyList& goals, usize index,
                           AnimationNodePinList& pins) noexcept {
-    auto element = goals.Element(index);
-    if (!element) {
-        return Result<void>::Failure(element.Error());
-    }
-
-    auto name = element.Value().ReadText("name");
+    auto name = animation_nodes::ReadPinRowName(goals, index);
     if (!name) {
         return Result<void>::Failure(name.Error());
     }
@@ -165,13 +130,9 @@ Result<void> DescribeGoal(nodegraph::NodePropertyList& goals, usize index,
         return Result<void>::Success();
     }
 
-    auto repeated = IsRepeated(goals, index, name.Value());
-    if (!repeated) {
-        return Result<void>::Failure(repeated.Error());
-    }
-
-    if (repeated.Value()) {
-        return Result<void>::Success();
+    auto element = goals.Element(index);
+    if (!element) {
+        return Result<void>::Failure(element.Error());
     }
 
     IkGoalPinSettings settings;

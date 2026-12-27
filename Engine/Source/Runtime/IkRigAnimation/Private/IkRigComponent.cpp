@@ -72,8 +72,10 @@ void IkRigComponent::ProvideAnimationInputs(const SkeletalMeshComponent& mesh,
 
     input_.goals = goals_.View();
     input_.recorder = IsDrawingGoals() ? &drawing_->Recorder() : nullptr;
+    const bool isTaken = out.Find<IkGoalInput>() != nullptr;
     if (!out.Add(input_)) {
-        WarnUnused(mesh);
+        WarnUnused(mesh, isTaken ? "another component gives it goals first"
+                                 : "its components give too many kinds of input");
     }
 }
 
@@ -154,7 +156,7 @@ IkGoal* IkRigComponent::FindGoal(Name name) noexcept {
     return nullptr;
 }
 
-void IkRigComponent::WarnUnused(const SkeletalMeshComponent& mesh) noexcept {
+void IkRigComponent::WarnUnused(const SkeletalMeshComponent& mesh, const char* reason) noexcept {
     if (warnedUnused_) {
         return;
     }
@@ -162,8 +164,8 @@ void IkRigComponent::WarnUnused(const SkeletalMeshComponent& mesh) noexcept {
     warnedUnused_ = true;
     Log::Warning(LogIkRigAnimation,
                  "The goals of IK rig component #{Component} are not used by skeletal mesh "
-                 "component #{Mesh}: another component gives it goals first",
-                 Handle().slot, mesh.Handle().slot);
+                 "component #{Mesh}: {Reason}",
+                 Handle().slot, mesh.Handle().slot, reason);
 }
 
 } // namespace rocks

@@ -1,9 +1,12 @@
 #include "IkGoalRecorder.h"
+#include "IkRigAnimationLog.h"
 #include "IkRigAnimationSettings.h"
 #include "IkRigNodeSettings.h"
 
 #include <AnimationGraph/AnimationBindContext.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
+#include <AnimationGraph/AnimationGraphBinding.h>
+#include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
@@ -18,7 +21,6 @@
 #include <Core/Move.h>
 #include <IkRig/IkBindIssue.h>
 #include <IkRig/IkGoalBone.h>
-#include <IkRig/IkHierarchyInput.h>
 #include <IkRig/IkPose.h>
 #include <IkRig/IkResolvedGoal.h>
 #include <IkRig/IkRig.generated.h>
@@ -31,6 +33,7 @@
 #include <IkRigAnimation/IkRigAnimationModule.h>
 #include <IkRigAnimation/IkRigNodeAsset.h>
 #include <IkRigAnimation/IkRigNodeKeys.h>
+#include <IkRigAnimation/SkeletonHierarchy.h>
 #include <Meta/GeneratedType.h>
 
 // IK Rig 노드다(Docs/Design/IkRig 5.2절, UE FAnimNode_IKRig). 풀이는 IkRigRunner가 한다.
@@ -83,27 +86,12 @@ public:
 private:
     Result<void> BindBones(const SharedPtr<const IkRigTemplate>& rig,
                            const PoseSkeleton& bones) noexcept {
-        Array<Name> names(allocator_);
-        Array<int32> parents(allocator_);
-        if (auto sized = names.TryResize(bones.BoneCount()); !sized) {
-            return sized;
+        SkeletonHierarchy hierarchy(allocator_);
+        if (auto filled = hierarchy.Fill(bones); !filled) {
+            return filled;
         }
 
-        if (auto sized = parents.TryResize(bones.BoneCount()); !sized) {
-            return sized;
-        }
-
-        for (uint32 bone = 0; bone < bones.BoneCount(); ++bone) {
-            names[bone] = bones.BoneName(bone);
-            parents[bone] = bones.ParentIndex(bone);
-        }
-
-        IkHierarchyInput hierarchy;
-        hierarchy.names = names.View();
-        hierarchy.parents = parents.View();
-        hierarchy.referenceLocal = bones.ReferenceLocal();
-        hierarchy.rawBoneCount = bones.RawBoneCount();
-        auto bound = BindIkRig(rig, hierarchy, allocator_);
+        auto bound = BindIkRig(rig, hierarchy.Input(), allocator_);
         if (!bound) {
             return Result<void>::Failure(bound.Error());
         }
@@ -177,7 +165,8 @@ public:
     using Settings = IkRigNodeSettings;
     using Shared = ik_rig_node::Shared;
 
-    explicit Node(Allocator& allocator) noexcept : runner_(allocator), pinGoals_(allocator) {
+    explicit Node(Allocator& allocator) noexcept
+        : runner_(allocator), pinGoals_(allocator), missingSources_(allocator) {
     }
 
     Result<void> Create(const AnimationGraphBinding& binding, const Settings& settings,
@@ -287,7 +276,29 @@ private:
             if (!set && set.Error() == ErrorCode::InvalidArgument) {
                 context.ReportInvalid();
             }
+
+            if (runner_.IsSourceBoneMissing(goal.name) && !context.Options().isQuery) {
+                WarnMissingSource(context, goal);
+            }
         }
+    }
+
+    // 이름마다 한 번 알린다. 기억할 메모리가 없으면 다시 알린다.
+    void WarnMissingSource(const AnimationEvaluateContext& context, const IkGoal& goal) noexcept {
+        for (const Name known : missingSources_) {
+            if (known == goal.sourceBone) {
+                return;
+            }
+        }
+
+        (void)missingSources_.TryPushBack(goal.sourceBone);
+        NamePool& names = context.Binding().Data().program->Names();
+        const auto bone = names.Acquire(goal.sourceBone);
+        const auto name = names.Acquire(goal.name);
+        Log::Warning(LogIkRigAnimation,
+                     "IK goal {Goal} stays on its bone: the source bone {Bone} is not in the mesh",
+                     name ? name.Value().View() : StringView("?"),
+                     bone ? bone.Value().View() : StringView("?"));
     }
 
     // 자세가 바뀌었는지다.
@@ -330,7 +341,7 @@ private:
             record.rotation = componentToWorld.rotation * goal.rotation;
             record.bonePosition =
                 componentToWorld.TransformPoint(solved.Component(bone.bone).translation);
-            record.isEnabled = goal.isEnabled;
+            record.isEnabled = goal.isEnabled && !runner_.IsSourceBoneMissing(bone.goal);
             recorder.Add(record);
         }
     }
@@ -338,6 +349,8 @@ private:
     IkRigRunner runner_;
     // 마지막 갱신에서 읽은 핀의 값이다. 순서는 Settings::goals와 같다.
     Array<IkGoal> pinGoals_;
+    // 메시에 없다고 알린 sourceBone이다.
+    Array<Name> missingSources_;
     animation_nodes::NodeWeight weightInput_;
     float weight_ = 0.0f;
 };
@@ -354,6 +367,7 @@ constexpr AnimationNodeType MakeType() noexcept {
         &CollectWeightReference);
     type.assetFields = AssetFields;
     type.usesInputs = true;
+    type.needsEveryBone = true;
     return type;
 }
 

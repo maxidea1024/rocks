@@ -65,6 +65,7 @@
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
 #include <World/Physics/TeleportMode.h>
+#include <WorldIntegration/Components/SkeletalMeshPoseView.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 
 namespace rocks {
@@ -1360,8 +1361,9 @@ public:
 
     // 지금 시간의 애니메이션 pose에서 bones(BoneIndex의 번호)의 component 공간 변환을 out에
     // 계산한다(8.4절). 단일 클립 위에 컴포지션을 덮은 값이고 물리로 섞은 결과는 넣지 않는다. 그
-    // 본과 조상만 계산하므로, pose를 계산하지 않는 전용 서버에서 무기 판정 등에 쓴다. 컴포넌트의
-    // pose, 시간, 이벤트는 그대로다. 숨긴 본도 계산한다. 같은 bones로 다시 부르면 할당하지 않는다.
+    // 본과 조상만 계산하므로, pose를 계산하지 않는 전용 서버에서 무기 판정 등에 쓴다. 그래프에
+    // IK나 리타깃 노드가 있으면 LOD에서 빠진 본까지 모두 계산한다. 컴포넌트의 pose, 시간, 이벤트는
+    // 그대로다. 숨긴 본도 계산한다. 같은 bones로 다시 부르면 할당하지 않는다.
     //
     // 사용 예:
     //   const uint16 hand[] = {static_cast<uint16>(mesh.BoneIndex(handName))};
@@ -1900,6 +1902,14 @@ public:
     // 수(사본이 없으면 빈다). pose가 바뀌면 무효다.
     Span<const Transform3f> AnimationComponentPose() const noexcept;
 
+    // 지금 보이는 자세와 커브다. 다른 메시가 이 메시를 따라갈 때 읽는다(Docs/Design/PoseRetarget
+    // 5.3절). leader pose를 받는 메시면 받은 자세와 leader의 커브다. 물리와 섞었으면 섞은 뒤의
+    // 자세다. 자세를 다시 쓰거나 메시가 바뀌면 무효다.
+    //
+    //   const SkeletalMeshPoseView body = mesh.PoseView();
+    //   if (body.IsReady()) { Follow(body.mesh->bones, body.component); }
+    SkeletalMeshPoseView PoseView() const noexcept;
+
     // AnimationComponentPose의 부모 상대 local pose를 out에 쓴다(UE GetBoneSpaceTransforms). 오류:
     // out 길이가 뼈 수와 다름(InvalidArgument).
     Result<void> AnimationLocalPose(Span<Transform3f> out) const noexcept;
@@ -2398,6 +2408,9 @@ private:
     Result<void> EvaluateAnimationGraph(const SkinnedMeshShared& mesh,
                                         const RequiredBones& required, bool isQuery,
                                         Span<Transform3f> local, CurveSet& curves) noexcept;
+    // 그래프가 parentMesh의 자세를 읽으므로 그 Tick 뒤에 돌게 한다. 없으면 null이다. 앞서 기다리던
+    // 메시는 놓는다. 이미 돌고 있는 이번 Tick의 순서는 바뀌지 않는다.
+    void WaitForParentMesh(ObjectHandle parentMesh) noexcept;
     // 그래프의 평가에 주는 이 컴포넌트의 설정과 위치다.
     AnimationGraphEvaluation MakeGraphEvaluation(const SkinnedMeshShared& mesh,
                                                  const RequiredBones& required,
@@ -3091,6 +3104,8 @@ private:
     // 천 충돌 원천 목록(처음 추가 때 만든다 — 13.4.3절)과 pose 확정 알림(13.4.2절)이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshClothSources> clothSources_;
     ROCKS_NATIVE() MulticastDelegate<void()> boneTransformsFinalized_;
+    // Tick을 기다리는 부모 메시다(WaitForParentMesh).
+    ROCKS_NATIVE() ObjectHandle waitedParentMesh_;
 };
 
 } // namespace rocks

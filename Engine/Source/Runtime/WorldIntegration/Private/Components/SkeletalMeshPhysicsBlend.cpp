@@ -966,6 +966,32 @@ Span<const Transform3f> SkeletalMeshComponent::AnimationComponentPose() const no
     return pose;
 }
 
+SkeletalMeshPoseView SkeletalMeshComponent::PoseView() const noexcept {
+    SkeletalMeshPoseView view;
+    view.mesh = LoadedSkinnedMeshShared();
+    if (!view.mesh) {
+        return view;
+    }
+
+    view.component = ComponentSpaceTransforms();
+    const ObjectHandle leader = LeaderPoseComponent();
+    if (leader.IsNull()) {
+        view.curves = &clipCurves_;
+        if (clipLocalShown_) {
+            view.evaluated = clipRequired_.Component();
+        }
+
+        return view;
+    }
+
+    // 받은 자세에는 모든 본의 값이 있다.
+    (void)GetWorld().With<SkeletalMeshComponent>(
+        leader, [&](const SkeletalMeshComponent& component) noexcept {
+            view.curves = &component.clipCurves_;
+        });
+    return view;
+}
+
 Result<void> SkeletalMeshComponent::AnimationLocalPose(Span<Transform3f> out) const noexcept {
     Span<const Transform3f> pose = AnimationComponentPose();
     if (out.Size() != pose.Size()) {

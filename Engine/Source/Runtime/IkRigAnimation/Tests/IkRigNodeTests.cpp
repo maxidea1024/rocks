@@ -278,6 +278,16 @@ TEST(IkRigNode_QueriesKeepTheMemory) {
     CHECK(scene.Solve().z == 2.0f);
 }
 
+// 한 번 갱신하고 두 번 평가해도 같다.
+TEST(IkRigNode_EvaluatingTwiceIsTheSame) {
+    IkNodeScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.StartIk({{"hand"}}, {scene.t.Constant(0.5f), scene.Vector("Hand", PinTarget)}));
+    const Vec3 first = scene.Solve();
+    REQUIRE(scene.Evaluate());
+    CHECK(Near(scene.At(Tip), first));
+}
+
 TEST(IkRigNode_ForgetsWhenItComesBack) {
     IkNodeScene scene(ProbeMode::Drift);
     REQUIRE(scene.ready && scene.AddHold(0.0f));

@@ -12,9 +12,9 @@ public sealed class IkRigAnimation : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // AnimationGraph: the node type and the weight input of its properties. IkRig: the goals. World and WorldIntegration: the component and
-    // the skeletal mesh it gives goals to.
-    protected override string[] PublicDependencies => ["AnimationGraph", "IkRig", "World", "WorldIntegration"];
+    // the skeletal mesh it gives goals to. AnimationRuntime: the bones SkeletonHierarchy reads.
+    protected override string[] PublicDependencies => ["AnimationGraph", "AnimationRuntime", "IkRig", "World", "WorldIntegration"];
 
     // Config: the console variables. ModuleLoader: the module lease held by graphs that use the node.
-    protected override string[] PrivateDependencies => ["AnimationRuntime", "Config", "ModuleLoader", "NodeGraph"];
+    protected override string[] PrivateDependencies => ["Config", "ModuleLoader", "NodeGraph"];
 }

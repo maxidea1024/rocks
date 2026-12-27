@@ -27,7 +27,8 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // AbilityCues: the ability cue asset (section 8.4); AbilitiesCook defines its hook. AbilityFeatures: the ability actions that game feature data
     // holds (section 11.2.2). PoseRetarget: the pose retarget asset and, with its dependency, the IK rig (Docs/Design/PoseRetarget section 6.5).
     // IkRigAnimation: the IK rig node of animation graphs (Docs/Design/IkRig section 5.2).
+    // PoseRetargetAnimation: the pose retarget node of animation graphs (Docs/Design/PoseRetarget section 5.3).
     protected override string[] PrivateDependencies =>
         ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget"];
+            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation"];
 }

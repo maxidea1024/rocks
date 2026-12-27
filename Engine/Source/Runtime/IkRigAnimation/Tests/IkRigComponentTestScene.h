@@ -5,6 +5,8 @@
 #include "IkRigNodeTestScene.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
+#include <AnimationGraph/Nodes/AnimationInputPoseProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationInputPoseProperties.h>
 #include <Core/Math/Color.h>
 #include <Core/Move.h>
 #include <IkRigAnimation/IkRigComponent.generated.h>
@@ -64,15 +66,27 @@ struct RegisteredTypes {
 // 기준 pose를 IK Rig 노드로 고치는 그래프를 재생하는 메시들과 World다. rig의 목표는 arm의
 // "hand"와 root의 "base"고, 솔버는 목표를 그대로 따른다.
 struct ComponentScene {
-    explicit ComponentScene(WorldKind kind = WorldKind::Game) noexcept
-        : assets(*this), settings(allocator, types), nodes(allocator) {
+    struct Options {
+        WorldKind kind = WorldKind::Game;
+        ProbeMode mode = ProbeMode::Reach;
+        // 그래프를 후처리로 재생한다.
+        bool isPostProcess = false;
+        // 거짓이면 그래프에 IK Rig 노드가 없다.
+        bool hasIkNode = true;
+    };
+
+    ComponentScene() noexcept : ComponentScene(Options{}) {
+    }
+
+    explicit ComponentScene(const Options& chosen) noexcept
+        : assets(*this), settings(allocator, types), nodes(allocator), options(chosen) {
         const WorldSubsystemType subsystems[] = {LineBatchSubsystem::Type(),
                                                  DebugTextSubsystem::Type()};
         WorldDesc desc;
         desc.name = "IkRigComponent";
         desc.context = {0x494b5247434f4d50ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.kind = kind;
+        desc.kind = options.kind;
         desc.objects.names = &assets.names;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems);
         ready = Step(registered.isReady) && Step(assets.ready) && Step(settings.ready) &&
@@ -86,7 +100,7 @@ struct ComponentScene {
             world = Move(made.Value());
         }
 
-        ready = ready && (kind == WorldKind::Editor || world->BeginPlay());
+        ready = ready && (options.kind == WorldKind::Editor || world->BeginPlay());
         graph = MakeGraph();
         actor = ready ? AddActor() : ObjectHandle{};
         mesh = ready ? AddMesh(actor) : ObjectHandle{};
@@ -100,6 +114,14 @@ struct ComponentScene {
 
         world.Reset();
         graph.Reset();
+    }
+
+    // 후처리 그래프에 꼭 하나 있어야 하는 노드다.
+    static void AddInputPose(TableBuilder& t) noexcept {
+        (void)t.Pose(AnimationInputPoseNodeKey, {});
+        t.Properties<AnimationInputPoseProperties>([](NodePropertyWriter& writer) noexcept {
+            return writer.WriteText("name", "Pose").IsOk();
+        });
     }
 
     ComponentScene(const ComponentScene&) = delete;
@@ -131,8 +153,7 @@ struct ComponentScene {
                                             return c.SetSkinnedAsset(body) &&
                                                    c.ApplyLoadedSkinnedMesh(mesh_fixture::HeroAsset,
                                                                             loaded) &&
-                                                   c.SetAnimationGraph(reference) &&
-                                                   c.ApplyLoadedAnimationGraph(GraphAsset, graph);
+                                                   SetGraph(c, reference);
                                         }) &&
             With<Actor>(owner, [&](Actor& a) noexcept {
                 return !a.RootComponent().IsNull() || a.SetRootComponent(added.Value());
@@ -196,6 +217,16 @@ struct ComponentScene {
         }
     }
 
+    // bone만 물은 메시 기준의 자리다.
+    Vec3 Ask(uint16 bone) noexcept {
+        Transform3f at[1] = {Transform3f::Identity()};
+        const uint16 bones[] = {bone};
+        CHECK(With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+            return c.EvaluateAnimationBones(bones, at);
+        }));
+        return at[0].translation;
+    }
+
     // arm의 월드 자리다.
     Vec3d Arm(ObjectHandle target) noexcept {
         Vec3d location;
@@ -246,6 +277,7 @@ struct ComponentScene {
     mesh_fixture::SkinnedAssets assets;
     mesh_fixture::SettingsFixture settings;
     AnimationNodeRegistry nodes;
+    Options options;
     SharedPtr<const AnimationGraphShared> graph;
     UniquePtr<World> world;
     ObjectHandle actor;
@@ -264,6 +296,14 @@ private:
         return static_cast<bool>(done);
     }
 
+    bool SetGraph(SkeletalMeshComponent& c,
+                  const SoftObjectRef<AnimationGraph>& reference) noexcept {
+        return options.isPostProcess ? c.SetPostProcessGraph(reference) &&
+                                           c.ApplyLoadedPostProcessGraph(GraphAsset, graph)
+                                     : c.SetAnimationGraph(reference) &&
+                                           c.ApplyLoadedAnimationGraph(GraphAsset, graph);
+    }
+
     SharedPtr<const AnimationNodeAsset> MakeRig() noexcept {
         Array<IkRigGoal> goals(allocator);
         for (const auto& [name, bone] : {GoalOnBone{"hand", "arm"}, GoalOnBone{"base", "root"}}) {
@@ -273,7 +313,7 @@ private:
             CHECK(goals.TryPushBack(goal));
         }
 
-        auto solver = ProbeSolver::Make(ProbeMode::Reach, allocator);
+        auto solver = ProbeSolver::Make(options.mode, allocator);
         CHECK(solver);
         IkRigTemplate::Solver entry;
         entry.solver = Move(solver.Value());
@@ -296,23 +336,43 @@ private:
         AnimationGraphShared& data = *made.Value();
         data.skeleton = mesh_fixture::SkeletonAsset;
         TableBuilder t(allocator);
+        if (!options.hasIkNode) {
+            (void)t.Pose(AnimationOutputNodeKey, {1});
+            (void)t.Pose(AnimationReferencePoseNodeKey, {});
+            return Link(data, t) ? SharedPtr<const AnimationGraphShared>(Move(made.Value()))
+                                 : SharedPtr<const AnimationGraphShared>();
+        }
+
         CHECK(data.nodeAssets.TryPushBack(MakeRig()));
         CHECK(t.tables.references.TryPushBack(
             AnimationReference{AnimationReferenceKind::NodeAsset, NodeAssetGuid(0)}));
         (void)t.Pose(AnimationOutputNodeKey, {1});
-        (void)t.Pose(IkRigNodeKey, {}, {t.Constant(1.0f)});
-        t.Properties<AnimationIkRigProperties>([](NodePropertyWriter& writer) noexcept {
-            return writer.WriteGuid("rig", NodeAssetGuid(0)) &&
-                   writer.WriteBool("startsFromReferencePose", true);
-        });
-        auto program = LinkAnimationProgram(t.tables, nodes, assets.names, allocator);
-        CHECK(program);
-        if (!program) {
-            return {};
+        if (options.isPostProcess) {
+            (void)t.Pose(IkRigNodeKey, {2}, {t.Constant(1.0f)});
+        } else {
+            (void)t.Pose(IkRigNodeKey, {}, {t.Constant(1.0f)});
         }
 
-        data.program = Move(program.Value());
-        return SharedPtr<const AnimationGraphShared>(Move(made.Value()));
+        t.Properties<AnimationIkRigProperties>([&](NodePropertyWriter& writer) noexcept {
+            return writer.WriteGuid("rig", NodeAssetGuid(0)) &&
+                   writer.WriteBool("startsFromReferencePose", !options.isPostProcess);
+        });
+        if (options.isPostProcess) {
+            AddInputPose(t);
+        }
+
+        return Link(data, t) ? SharedPtr<const AnimationGraphShared>(Move(made.Value()))
+                             : SharedPtr<const AnimationGraphShared>();
+    }
+
+    bool Link(AnimationGraphShared& data, TableBuilder& t) noexcept {
+        auto program = LinkAnimationProgram(t.tables, nodes, assets.names, allocator);
+        CHECK(program);
+        if (program) {
+            data.program = Move(program.Value());
+        }
+
+        return program.IsOk();
     }
 
     struct GoalOnBone {

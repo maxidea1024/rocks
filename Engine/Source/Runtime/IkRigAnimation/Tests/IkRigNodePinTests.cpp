@@ -180,7 +180,7 @@ TEST(IkRigNodePins_AllocationFailures) {
 }
 
 TEST(IkRigNodePins_BindIssuesHaveTheirOwnText) {
-    constexpr uint32 IssueCount = static_cast<uint32>(IkBindIssue::InvalidSetting) + 1;
+    constexpr uint32 IssueCount = static_cast<uint32>(IkBindIssue::GoalWithoutBone) + 1;
     for (uint32 first = 1; first < IssueCount; ++first) {
         const StringView text(DescribeIkBindIssue(static_cast<IkBindIssue>(first)));
         CHECK(!text.IsEmpty());

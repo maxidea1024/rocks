@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::gameValues",
+      "id": "800bd12b786846e4af64eaacf8279eea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::groundedPin",
+      "id": "10b995b02a99487b86f7b80d28b5cb75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::ikMaxLod",
+      "id": "2f329d834dc0413f9d7168dcd01addd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::maxLod",
+      "id": "30ca5f3e5f6b4525a8bd725186fdc0bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::retarget",
+      "id": "61b4182b6eba4949aa7af80c41895e4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::sourceMode",
+      "id": "aad88880f3344666ad92672cc652ab93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRetargetValuePin::kind",
+      "id": "bf682aaab9024f9c81759708c5c6e396",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRetargetValuePin::name",
+      "id": "244b8ef9df7248b1ad9d1d6870b81c34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationPoseRetargetProperties",
+      "id": "809d0c5870d14a1dbec4fd82761bbd74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRetargetValuePin",
+      "id": "0e5aa784e24948c18b875872cb85b766",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RetargetSourceMode",
+      "id": "9ae3c1f9e7b6494591f43588b6f8376e",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

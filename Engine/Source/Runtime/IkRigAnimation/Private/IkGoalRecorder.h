@@ -20,6 +20,7 @@ struct IkGoalRecord {
     Quatd rotation;
     // 푼 뒤의 본이다.
     Vec3d bonePosition = Vec3d::Zero();
+    // 솔버가 이 목표를 쓰는지다. 꺼졌거나 sourceBone이 메시에 없으면 거짓이다.
     bool isEnabled = true;
     // 아래 둘은 IkGoalRecorder가 채운다.
     const void* node = nullptr;

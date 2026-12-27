@@ -22,6 +22,8 @@ const char* DescribeIkBindIssue(IkBindIssue issue) noexcept {
         return "the bone is not in the chain";
     case IkBindIssue::InvalidSetting:
         return "a setting is not finite";
+    case IkBindIssue::GoalWithoutBone:
+        return "the bone of the goal is not in the mesh";
     }
 
     return "unknown problem";

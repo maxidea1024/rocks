@@ -83,7 +83,8 @@ public:
 
     // --- Sparks ---
 
-    // 오류는 SetGoal과 같고, 이름을 넣을 수 없으면 이름 pool의 오류다.
+    // 오류는 SetGoal과 같고, 이름을 넣을 수 없으면 이름 pool의 오류다. World에 없거나 World에 이름
+    // pool이 없으면 Unsupported다.
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetGoal")
     Result<void> ScriptSetGoal(const IkGoalScriptValue& goal) noexcept;
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "ClearGoal")
@@ -103,7 +104,7 @@ protected:
 
 private:
     IkGoal* FindGoal(Name name) noexcept;
-    void WarnUnused(const SkeletalMeshComponent& mesh) noexcept;
+    void WarnUnused(const SkeletalMeshComponent& mesh, const char* reason) noexcept;
 
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() Array<IkGoal> goals_;

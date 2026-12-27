@@ -389,7 +389,8 @@ TEST(IkRigRunner_RunsWithTheRemainingGoals) {
         REQUIRE(binding.Get() != nullptr && binding->Solvers().Size() == 1);
         const IkRigBindIssue& issue = binding->Issues().Last();
         CHECK(issue.solver == 0 && !issue.isResting && issue.name == scene.Intern("right"));
-        CHECK(issue.issue == (isMissing ? IkBindIssue::MissingGoal : IkBindIssue::InvalidSetting));
+        CHECK(issue.issue ==
+              (isMissing ? IkBindIssue::GoalWithoutBone : IkBindIssue::InvalidSetting));
         IkRigRunner runner(scene.env.allocator);
         REQUIRE(runner.Bind(binding));
         const Vec3d step(0.0, 0.0, -7.0);
@@ -455,7 +456,7 @@ TEST(IkRigRunner_KeepsGoalsAcrossMeshes) {
     CHECK(other->Issues()[0].issue == IkBindIssue::MissingBone);
     CHECK(other->Issues()[0].name == limbs.scene.Intern("RightHand"));
     CHECK(other->Issues()[0].solver == IkRigBindIssue::NoSolver && !other->Issues()[0].isResting);
-    CHECK(other->Issues()[1].issue == IkBindIssue::MissingGoal);
+    CHECK(other->Issues()[1].issue == IkBindIssue::GoalWithoutBone);
     CHECK(other->Issues()[1].name == limbs.hand);
     CHECK(other->Issues()[1].solver == 0 && other->Issues()[1].isResting);
     REQUIRE(other->GoalBones().Size() == 1 && other->GoalIndices()[0] == 1);

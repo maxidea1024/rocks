@@ -59,7 +59,7 @@ void DrawRecord(const IkGoalRecord& record, LineBatcher& out) noexcept {
 
 IkGoalDrawSource::IkGoalDrawSource(World& world, ObjectHandle component,
                                    Allocator& allocator) noexcept
-    : world_(world), component_(component), recorder_(allocator), unused_(allocator) {
+    : world_(world), component_(component), recorder_(allocator), uses_(allocator) {
 }
 
 IkGoalDrawSource::~IkGoalDrawSource() {
@@ -125,7 +125,7 @@ void IkGoalDrawSource::DrawDebugText(const DebugDrawView& view, DebugTextBatch& 
             out.AddLabel(record.position, name.View(), ColorOf(record));
         });
 
-        FindUnusedGoals(component);
+        UpdateGoalUses(component);
         char buffer[UnusedGoalsTextBytes];
         FixedStringBuilder names(buffer);
         if (AppendUnusedGoals(names)) {
@@ -147,18 +147,7 @@ bool IkGoalDrawSource::IsDrawing(const IkRigComponent& component) noexcept {
     }
 
     recorder_.Clear();
-    unused_.Clear();
-    return false;
-}
-
-bool IkGoalDrawSource::IsRecorded(Name goal) const noexcept {
-    const double now = Now();
-    for (const IkGoalRecord& record : recorder_.Records()) {
-        if (record.goal == goal && IkGoalRecorder::IsKept(record, now)) {
-            return true;
-        }
-    }
-
+    uses_.Clear();
     return false;
 }
 
@@ -173,22 +162,32 @@ void IkGoalDrawSource::ForEachRecord(const IkRigComponent& component,
     }
 }
 
-void IkGoalDrawSource::FindUnusedGoals(const IkRigComponent& component) noexcept {
-    for (usize index = unused_.Size(); index > 0; --index) {
-        const Name goal = unused_[index - 1].goal;
-        if (!component.HasGoal(goal) || IsRecorded(goal)) {
-            (void)unused_.TryRemoveAt(index - 1);
+void IkGoalDrawSource::UpdateGoalUses(const IkRigComponent& component) noexcept {
+    for (usize index = uses_.Size(); index > 0; --index) {
+        if (!component.HasGoal(uses_[index - 1].goal)) {
+            (void)uses_.TryRemoveAt(index - 1);
         }
     }
 
     for (const IkGoal& goal : component.Goals()) {
-        bool isKnown = IsRecorded(goal.name);
-        for (const UnusedGoal& unused : unused_) {
-            isKnown = isKnown || unused.goal == goal.name;
+        GoalUse* use = nullptr;
+        for (GoalUse& known : uses_) {
+            use = known.goal == goal.name ? &known : use;
         }
 
-        if (!isKnown) {
-            (void)unused_.TryPushBack(UnusedGoal{goal.name, Now()});
+        if (use == nullptr) {
+            const auto added = uses_.TryPushBack(GoalUse{goal.name, Now()});
+            if (!added) {
+                continue;
+            }
+
+            use = &uses_.Last();
+        }
+
+        for (const IkGoalRecord& record : recorder_.Records()) {
+            if (record.goal == goal.name && record.seconds > use->seconds) {
+                use->seconds = record.seconds;
+            }
         }
     }
 }
@@ -196,13 +195,14 @@ void IkGoalDrawSource::FindUnusedGoals(const IkRigComponent& component) noexcept
 bool IkGoalDrawSource::AppendUnusedGoals(StringBuilderBase& out) const noexcept {
     const double now = Now();
     bool isFirst = true;
-    for (const UnusedGoal& unused : unused_) {
-        if (now - unused.firstSeconds < IkGoalRecorder::KeptSeconds) {
+    for (const GoalUse& use : uses_) {
+        // 기록이 화면에서 사라지는 때와 같다.
+        if (now - use.seconds <= IkGoalRecorder::KeptSeconds) {
             continue;
         }
 
         (void)out.Append(isFirst ? "Unused IK goals: " : ", ");
-        AppendNameText(world_, unused.goal, out);
+        AppendNameText(world_, use.goal, out);
         isFirst = false;
     }
 

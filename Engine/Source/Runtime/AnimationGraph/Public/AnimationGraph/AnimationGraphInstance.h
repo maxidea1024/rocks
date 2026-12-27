@@ -191,6 +191,10 @@ public:
     // 그래프와 지금 끼운 레이어도 본다.
     bool UsesInputs() const noexcept;
 
+    // 본 몇 개의 자세만 물어도 모든 본을 계산해야 하는 노드(AnimationNodeType::needsEveryBone)가
+    // 있는지다. 보는 범위는 UsesInputs와 같다.
+    bool NeedsEveryBone() const noexcept;
+
     // 이 그래프나 부르는 그래프에 slot의 컴포지션을 보이는 노드가 있는지다.
     bool ShowsSlot(Name slot) const noexcept;
 

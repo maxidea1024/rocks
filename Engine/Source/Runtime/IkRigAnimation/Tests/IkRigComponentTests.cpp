@@ -173,6 +173,95 @@ TEST(IkRigComponent_AMeshListensToTheFirstOne) {
     CHECK(IsNear(scene.Arm(), OtherHandle));
 }
 
+// 물은 본의 자손에 있는 목표가 그 본을 옮겨도 화면과 같은 답이다.
+TEST(IkRigComponent_QueriesSolveTheWholePose) {
+    for (const bool isPostProcess : {false, true}) {
+        ComponentScene scene({.mode = ProbeMode::Lean, .isPostProcess = isPostProcess});
+        REQUIRE(scene.ready);
+        const ObjectHandle rig = scene.AddRig(scene.actor);
+        REQUIRE(scene.SetGoal(rig, scene.GoalAt("hand", Handle)));
+        scene.Frame();
+        CHECK(IsNear(scene.Arm(), Handle));
+        CHECK(IsNear(Vec3d(scene.Ask(0)), Handle - ReferenceArm));
+        CHECK(IsNear(Vec3d(scene.Ask(ArmBone)), Handle));
+
+        // 본 목록과 목표를 바꿔도 다시 맞다.
+        REQUIRE(scene.SetGoal(rig, scene.GoalAt("hand", OtherHandle)));
+        CHECK(IsNear(Vec3d(scene.Ask(0)), OtherHandle - ReferenceArm));
+        CHECK(IsNear(scene.Arm(), Handle));
+    }
+}
+
+TEST(IkRigComponent_GivesGoalsToThePostProcessGraph) {
+    ComponentScene scene({.isPostProcess = true});
+    REQUIRE(scene.ready);
+    const ObjectHandle rig = scene.AddRig(scene.actor);
+    scene.Frame();
+    CHECK(IsNear(scene.Arm(), ReferenceArm));
+    REQUIRE(scene.SetGoal(rig, scene.GoalAt("hand", Handle)));
+    scene.Frame();
+    CHECK(IsNear(scene.Arm(), Handle));
+    CHECK(IsNear(Vec3d(scene.Ask(ArmBone)), Handle));
+}
+
+TEST(IkRigComponent_WorksInAnEditorWorld) {
+    ComponentScene scene({.kind = WorldKind::Editor});
+    REQUIRE(scene.ready);
+    const ObjectHandle rig = scene.AddRig(scene.actor);
+    REQUIRE(scene.SetGoal(rig, scene.GoalAt("hand", Handle)));
+    // 편집 World에서는 미리 보기가 애니메이션을 돌린다.
+    REQUIRE(scene.With<SkeletalMeshComponent>(scene.mesh, [](SkeletalMeshComponent& c) noexcept {
+        return c.AdvanceInEditor(FrameSeconds);
+    }));
+    scene.Frame();
+    CHECK(IsNear(scene.Arm(), Handle));
+}
+
+// 값을 쓰는 노드가 없는 그래프는 컴포넌트에 묻지 않는다. 물었다면 둘째 컴포넌트가 경고한다.
+TEST(IkRigComponent_IsNotAskedByOtherGraphs) {
+    test::script_world::Logs logs;
+    ComponentScene scene({.hasIkNode = false});
+    REQUIRE(scene.ready);
+    for (int count = 0; count < 2; ++count) {
+        REQUIRE(scene.SetGoal(scene.AddRig(scene.actor), scene.GoalAt("hand", Handle)));
+    }
+
+    const auto before = logs.Warnings();
+    scene.Frame(2);
+    CHECK(IsNear(scene.Arm(), ReferenceArm));
+    CHECK(logs.Warnings() == before);
+}
+
+// 메시에 없는 sourceBone은 이름마다 한 번 알리고 본은 제자리다.
+TEST(IkRigComponent_WarnsAboutMissingSourceBones) {
+    test::script_world::Logs logs;
+    ComponentScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle rig = scene.AddRig(scene.actor);
+    IkGoal goal = scene.GoalAt("hand", Handle);
+    goal.sourceBone = scene.N("hand_gnu");
+    REQUIRE(scene.SetGoal(rig, goal));
+    const auto before = logs.Warnings();
+    CHECK(IsNear(Vec3d(scene.Ask(ArmBone)), ReferenceArm));
+    CHECK(logs.Warnings() == before);
+    scene.Frame(3);
+    CHECK(IsNear(scene.Arm(), ReferenceArm));
+    CHECK(logs.Warnings() == before + 1);
+    CHECK(logs.Contains("hand_gnu"));
+
+    goal.sourceBone = scene.N("hand_gun");
+    REQUIRE(scene.SetGoal(rig, goal));
+    scene.Frame(3);
+    CHECK(logs.Warnings() == before + 2);
+
+    // 있는 본을 가리키면 바로 따라간다.
+    goal.sourceBone = scene.N("root");
+    REQUIRE(scene.SetGoal(rig, goal));
+    scene.Frame();
+    CHECK(IsNear(scene.Arm(), Vec3d::Zero()));
+    CHECK(logs.Warnings() == before + 2);
+}
+
 TEST(IkRigComponent_CanComeAndGoWhilePlaying) {
     ComponentScene scene;
     REQUIRE(scene.ready);
