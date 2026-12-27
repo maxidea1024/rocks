@@ -328,6 +328,9 @@ TEST(NodeGraph_PinValueWriterEnumArrayCopy) {
           ErrorCode::TypeMismatch);
     CHECK(node.WriteRecordArray("type", entrySchema, items).Error() == ErrorCode::TypeMismatch);
     CHECK(node.WriteTextArray("inputDefaults", {}).Error() == ErrorCode::TypeMismatch);
+    CHECK(node.WriteGuidArray("inputDefaults", {}).Error() == ErrorCode::TypeMismatch);
+    CHECK(node.WriteGuidArray("id", {}).Error() == ErrorCode::TypeMismatch);
+    CHECK(node.WriteGuidArray("missing", {}).Error() == ErrorCode::NotFound);
     // 원소가 그 schema의 Record가 아니다.
     const Array<uint8> broken(env.allocator);
     CHECK(node.WriteRecordArray("inputDefaults", entrySchema, Span<const Array<uint8>>(&broken, 1))

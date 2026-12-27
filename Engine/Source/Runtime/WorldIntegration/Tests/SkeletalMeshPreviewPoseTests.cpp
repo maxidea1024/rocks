@@ -5,7 +5,7 @@
 #include "RagdollTestSupport.h"
 #include "SlotLayerRig.h"
 
-#include <Animation/Composition/AnimationBlendMode.h>
+#include <Animation/Composition/CompositionBlendMode.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <WorldIntegration/Components/PreviewBoneOffset.h>
@@ -151,7 +151,7 @@ TEST(SkeletalMeshPreviewPose_FollowsTheClip) {
     CHECK(rig.IsPose(0.0f, Later + 5.0f));
 
     REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
-        c.SetAnimationMode(AnimationMode::AnimationBlueprint);
+        c.SetAnimationMode(AnimationMode::AnimationGraph);
         return true;
     }));
     CHECK(rig.IsPose(0.0f, ReferenceArm + 5.0f) && rig.Count() == 1);
@@ -377,14 +377,14 @@ TEST(SkeletalMeshPreviewPose_StaysOutOfTheInertialBlend) {
     PreviewRig rig;
     const MutableComposition data = rig.Pose("Body", "DefaultSlot", 0.0f, PlayedArm);
     REQUIRE(rig.ready && data);
-    data->blendIn.mode = AnimationBlendMode::Inertial;
+    data->blendIn.mode = CompositionBlendMode::Inertial;
     REQUIRE(rig.Apply(Attack, data) && rig.Set("arm", Shift(ArmShift)));
     REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(HalfBlend));
 
     PreviewRig plain;
     const MutableComposition same = plain.Pose("Body", "DefaultSlot", 0.0f, PlayedArm);
     REQUIRE(plain.ready && same);
-    same->blendIn.mode = AnimationBlendMode::Inertial;
+    same->blendIn.mode = CompositionBlendMode::Inertial;
     REQUIRE(plain.Apply(Attack, same) && !plain.Play(Attack).IsNull() && plain.Tick(HalfBlend));
     float expected = 0.0f;
     REQUIRE(plain.With([&](SkeletalMeshComponent& c) noexcept {

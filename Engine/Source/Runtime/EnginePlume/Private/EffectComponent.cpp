@@ -146,8 +146,9 @@ EffectComponent::EffectComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), parameterOverrides_(allocator),
       parameterOverrideObjects_(allocator), userPortOverrideNames_(allocator),
       userPortOverrideObjects_(allocator), systemFinished(allocator), system_(allocator),
-      emitterBounds_(allocator), objectSlots_(allocator), userPortOverrideRuntimes_(allocator),
-      userPortTable_(allocator), retiredUserPorts_(allocator) {
+      emitterBounds_(allocator), objectSlots_(allocator), worldObjects_(allocator),
+      userPortOverrideRuntimes_(allocator), userPortTable_(allocator),
+      retiredUserPorts_(allocator) {
     // solo 보조 tick이다(8.23절 — 걸기는 solo 활성 때).
     DeclareTickFunction(EffectSoloTickFunction);
 }
@@ -190,8 +191,10 @@ void EffectComponent::ChangeSystem(bool wasActive, bool resetOverrides) noexcept
     }
 
     if (resetOverrides) {
-        // 객체 lease를 놓고(저장소 되돌림은 인스턴스가 이미 없다) override 둘과 User 포트
-        // override를 함께 비운다(9.10.7절).
+        // World 객체 값을 먼저 비우고(객체 되돌림이 그 이름을 건너뛰지 않게 — 9.15.4절), 객체
+        // lease를 놓고(저장소 되돌림은 인스턴스가 이미 없다) override 둘과 User 포트 override를
+        // 함께 비운다(9.10.7절).
+        worldObjects_.Clear();
         ReleaseObjectLoads();
         parameterOverrides_.Clear();
         parameterOverrideObjects_.Clear();
@@ -302,6 +305,9 @@ void EffectComponent::Activate(bool reset) noexcept {
     if (instance == nullptr) {
         PlumeInstanceSimSettings settings;
         settings.randomSeedOffset = randomSeedOffset;
+        // Export 포트 handler가 받는 시스템 자산이다(Docs/Design/Plume/09-DataPorts/
+        // 09.15-Pu8f4ExportPort.ko.md 9.15.5절).
+        settings.systemAsset = GetSystem().asset;
         if (useWarmup) {
             settings.warmupTickCount = warmupOverride.Value().tickCount;
             settings.warmupTickDelta = warmupOverride.Value().tickDelta;
@@ -387,6 +393,10 @@ void EffectComponent::Activate(bool reset) noexcept {
             Log::Warning(LogEnginePlume, "Effect of {System} was not reset ({Error})",
                          data_->name.View(), ErrorCodeName(activated.Error()));
         }
+
+        // 다시 활성의 warmup이 넣은 미룬 호출을 보낸다(subsystem이 이 활성의 끝을 모른다 —
+        // 9.15.5절). 무리 tick 안이면 WrongContext이고 phase 항목 끝이 보낸다.
+        (void)subsystem->DeliverDeferredCalls();
     }
 
     // 9) solo 모드를 정하고 solo면 보조 tick을 건다(UE ActivateInternal 끝 — 8.23절). 아래에서
@@ -592,6 +602,8 @@ void EffectComponent::OnUnregister() noexcept {
     // 요청은 하지 않는다.
     DestroyInstance();
     ReleaseSystem();
+    // World 객체 값은 그 World의 handle이라 비운다(9.15.4절 — 에셋 override는 레벨에 남는다).
+    worldObjects_.Clear();
     ReleaseObjectLoads();
     data_ = SharedPtr<const PlumeSystemRuntimeData>();
     // override 객체는 남기고(레벨에 저장된다) 실행 객체만 뗀다.
@@ -1140,6 +1152,22 @@ const PlumeSimUserParameter* EffectComponent::FindDeclared(StringView name) cons
     return nullptr;
 }
 
+usize EffectComponent::FindWorldObject(StringView name) const noexcept {
+    NamePool* names = HasWorld() ? GetWorld().Objects().Names() : nullptr;
+    if (names == nullptr) {
+        return IndexNone;
+    }
+
+    for (usize index = 0; index < worldObjects_.Size(); ++index) {
+        auto lease = names->Acquire(worldObjects_[index].name);
+        if (lease && SameUserName(lease.Value().View(), name)) {
+            return index;
+        }
+    }
+
+    return IndexNone;
+}
+
 usize EffectComponent::FindOverride(StringView name) const noexcept {
     if (!HasWorld()) {
         return IndexNone;
@@ -1211,7 +1239,7 @@ PlumeSystemInstance* EffectComponent::CurrentInstance() const noexcept {
 }
 
 void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) const noexcept {
-    if (parameterOverrides_.IsEmpty() || !HasWorld()) {
+    if (!HasWorld()) {
         return;
     }
 
@@ -1266,6 +1294,10 @@ void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) c
                          name ? name.Value().View() : StringView("?"), ErrorCodeName(error));
         }
     }
+
+    // World 객체 값은 에셋 override 뒤에 붙어 이긴다(처음 값·다시 활성 모두 차례대로 들어간다 —
+    // 9.15.4절 개정 166).
+    ResolveWorldObjects(resolved);
 }
 
 void EffectComponent::ApplyOverrides(PlumeSystemInstance& instance) noexcept {
@@ -1274,7 +1306,7 @@ void EffectComponent::ApplyOverrides(PlumeSystemInstance& instance) noexcept {
     for (const PlumeSimUserParameter& user : resolved) {
         const bool object =
             PlumeTypeRegistry::Layout(user.type)->typeClass == PlumeTypeClass::Object;
-        if (auto written = object ? instance.Users().SetObject(user.name, user.object)
+        if (auto written = object ? instance.Users().SetObject(user.name, user.object, user.space)
                                   : WriteUser(instance.Users(), user.name, user.type, user.value);
             !written) {
             Log::Warning(LogEnginePlume,

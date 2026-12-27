@@ -27,7 +27,8 @@ struct SkeletalMeshClipEvent {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY(ScriptReadOnly) ClipEventPhase phase = ClipEventPhase::Triggered;
-    // 이벤트 이름이다(UE NotifyName).
+    // 이벤트 이름이다(UE NotifyName). 상태 기계의 알림이면 그 이름만 있고 type, time, duration은
+    // 비어 있다(Docs/Design/AnimationGraph 16.10절).
     ROCKS_PROPERTY() Name name;
     // 이벤트 종류 이름이다(처리기 연결은 게임플레이 단계).
     ROCKS_PROPERTY() Name type;

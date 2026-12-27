@@ -755,7 +755,7 @@ bool GraphCanvas::BreakNodeLinks(Span<const Guid> nodes) noexcept {
         return false;
     }
 
-    nodegraph::GraphCommandList list(allocator_);
+    Array<nodegraph::GraphEdge> edges(allocator_);
     {
         auto read = model_->Read();
         if (!read) {
@@ -776,14 +776,19 @@ bool GraphCanvas::BreakNodeLinks(Span<const Guid> nodes) noexcept {
             }
 
             if (touches) {
-                if (auto added = list.Disconnect(graph_, edge); !added) {
+                if (auto added = edges.TryPushBack(edge); !added) {
                     Log::Warning(LogGraphView,
-                                 "A graph canvas could not build node link breaks ({Error})",
+                                 "A graph canvas could not collect node links ({Error})",
                                  ErrorCodeName(added.Error()));
                     return false;
                 }
             }
         }
+    }
+
+    nodegraph::GraphCommandList list(allocator_);
+    if (!BuildLinkBreaks(edges.View(), list)) {
+        return false;
     }
 
     return RunContextCommand(list, Text(ContextBreakNodeLinksTitle));
@@ -834,7 +839,7 @@ bool GraphCanvas::BreakPinLinks(const GraphPinRef& pin) noexcept {
         return false;
     }
 
-    nodegraph::GraphCommandList list(allocator_);
+    Array<nodegraph::GraphEdge> edges(allocator_);
     {
         auto read = model_->Read();
         if (!read) {
@@ -853,13 +858,17 @@ bool GraphCanvas::BreakPinLinks(const GraphPinRef& pin) noexcept {
                 continue;
             }
 
-            if (auto added = list.Disconnect(graph_, edge); !added) {
-                Log::Warning(LogGraphView,
-                             "A graph canvas could not build pin link breaks ({Error})",
+            if (auto added = edges.TryPushBack(edge); !added) {
+                Log::Warning(LogGraphView, "A graph canvas could not collect pin links ({Error})",
                              ErrorCodeName(added.Error()));
                 return false;
             }
         }
+    }
+
+    nodegraph::GraphCommandList list(allocator_);
+    if (!BuildLinkBreaks(edges.View(), list)) {
+        return false;
     }
 
     return RunContextCommand(list, Text(ContextBreakPinLinksTitle));
@@ -876,7 +885,6 @@ bool GraphCanvas::BreakPinLink(const GraphPinRef& pin, const nodegraph::GraphEdg
         return false;
     }
 
-    nodegraph::GraphCommandList list(allocator_);
     {
         auto read = model_->Read();
         if (!read) {
@@ -898,12 +906,12 @@ bool GraphCanvas::BreakPinLink(const GraphPinRef& pin, const nodegraph::GraphEdg
                          pin.node);
             return false;
         }
+    }
 
-        if (auto added = list.Disconnect(graph_, edge); !added) {
-            Log::Warning(LogGraphView, "A graph canvas could not build a pin link break ({Error})",
-                         ErrorCodeName(added.Error()));
-            return false;
-        }
+    nodegraph::GraphCommandList list(allocator_);
+    const nodegraph::GraphEdge edges[] = {edge};
+    if (!BuildLinkBreaks(edges, list)) {
+        return false;
     }
 
     return RunContextCommand(list, Text(ContextBreakPinLinkTitle));

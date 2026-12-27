@@ -125,6 +125,10 @@ Span<const int32> ParticleBuffer::IdToIndex() const noexcept {
     return idToIndex_.View();
 }
 
+int32 ParticleBuffer::SpawnedCount() const noexcept {
+    return spawnedCount_;
+}
+
 usize ParticleBuffer::AllocatedBytes() const noexcept {
     usize bytes = 0;
     for (const Block& block : blocks_) {

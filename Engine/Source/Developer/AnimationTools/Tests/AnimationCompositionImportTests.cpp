@@ -1,7 +1,10 @@
 #include <Animation/Tests/CompositionTestSupport.h>
 
 #include <AnimationTools/AnimationCompositionImport.h>
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
+
+#include "ImportContextTestSupport.h"
 
 // 애니메이션 컴포지션 임포트 서비스 시험이다(Docs/Design/UnrealExchange 21.5절): 필드 채우기와
 // 클립 모으기, 정렬, 검증 위반의 경고, 명세 거부, 재임포트의 교체와 보존.
@@ -20,125 +23,23 @@ constexpr AssetId MissingAsset{Guid{0x4d49535300000000ull, 45}};
 // 빈 출력 컴포지션의 패키지다.
 constexpr uint64 OutputPackageId = 0x8110;
 
-// 가짜 임포트 문맥이다(출력은 미리 만든 컴포지션, OpenAsset은 표, 경고 기록).
-class FakeContext final : public AssetImportContext {
-public:
+// 장면의 에셋을 여는 가짜 문맥이다.
+struct SceneAssets {
+    explicit SceneAssets(const CompositionScene& scene) noexcept
+        : assets{{SkeletonAsset, scene.skeleton.object},
+                 {SwingAsset, scene.swing.object},
+                 {RecoverAsset, scene.recover.object},
+                 {CurveAsset, scene.curve.object}} {
+    }
+
+    import_test::FakeImportContext::Asset assets[4];
+};
+
+struct FakeContext final : private SceneAssets, public import_test::FakeImportContext {
     FakeContext(CompositionScene& scene, ObjectHandle output, bool reimport) noexcept
-        : warnings(scene.env.allocator), registry_(scene.registry),
-          access_(scene.registry.OwnerAccess()), output_(output), reimport_(reimport) {
-        const AssetId sceneIds[] = {SkeletonAsset, SwingAsset, RecoverAsset, CurveAsset};
-        const ObjectHandle sceneHandles[] = {scene.skeleton.object, scene.swing.object,
-                                             scene.recover.object, scene.curve.object};
-        for (usize index = 0; index < AssetCount; ++index) {
-            ids_[index] = sceneIds[index];
-            handles_[index] = sceneHandles[index];
-        }
+        : SceneAssets(scene),
+          FakeImportContext(scene.registry, scene.env.allocator, assets, output, reimport) {
     }
-
-    Span<const AssetImportSource> Sources() const noexcept override {
-        return {};
-    }
-
-    const void* Options() const noexcept override {
-        return nullptr;
-    }
-
-    bool IsReimport() const noexcept override {
-        return reimport_;
-    }
-
-    ObjectRegistry& Registry() noexcept override {
-        return registry_;
-    }
-
-    const ObjectAccessContext& Access() const noexcept override {
-        return access_;
-    }
-
-    Result<ObjectHandle> Output(StringView, TypeId) noexcept override {
-        return Result<ObjectHandle>::Success(output_);
-    }
-
-    Result<BulkDataRef> AddBulk(ObjectHandle, Array<uint8>&&) noexcept override {
-        return Result<BulkDataRef>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    // 서비스처럼 경고인 코드만 받는다.
-    Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
-        if (!AssetDiagnosticIsWarning(code)) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        return warnings.TryPushBack(Warning{code, detail});
-    }
-
-    // 서비스는 실패마다 Fail을 한 번 부른다(첫 진단을 남긴다).
-    Result<void> Fail(AssetDiagnosticCode code, ErrorCode error, uint64 detail) noexcept override {
-        ++failCount;
-        if (failCount == 1) {
-            failCode = code;
-            failDetail = detail;
-        }
-
-        return Result<void>::Failure(error);
-    }
-
-    Result<void> AddTag(StringView, StringView) noexcept override {
-        return Result<void>::Success();
-    }
-
-    Span<const ImportTag> PreviousTags() const noexcept override {
-        return {};
-    }
-
-    Result<ObjectHandle> OpenAsset(AssetId asset) noexcept override {
-        ++opened;
-        for (usize index = 0; index < AssetCount; ++index) {
-            if (ids_[index] == asset) {
-                return Result<ObjectHandle>::Success(handles_[index]);
-            }
-        }
-
-        (void)Fail(AssetDiagnosticCode::MissingDependency, ErrorCode::NotFound, 0);
-        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
-    }
-
-    Result<ObjectHandle> EditAsset(AssetId) noexcept override {
-        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
-    }
-
-    usize GroupSize() const noexcept override {
-        return 1;
-    }
-
-    usize GroupIndex() const noexcept override {
-        return 0;
-    }
-
-    AssetId MemberAsset(usize) const noexcept override {
-        return {};
-    }
-
-    struct Warning {
-        AssetDiagnosticCode code = AssetDiagnosticCode::None;
-        uint64 detail = 0;
-    };
-
-    Array<Warning> warnings;
-    uint32 opened = 0;
-    uint32 failCount = 0;
-    AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
-    uint64 failDetail = 0;
-
-private:
-    static constexpr usize AssetCount = 4;
-
-    ObjectRegistry& registry_;
-    ObjectAccessContext access_;
-    ObjectHandle output_;
-    bool reimport_;
-    AssetId ids_[AssetCount];
-    ObjectHandle handles_[AssetCount];
 };
 
 // 모든 칸이 기본값과 다른 명세다. 길이는 DefaultSlot 트랙이 1초 + 0.5초 = 1.5초다(recover의 클립
@@ -153,7 +54,7 @@ struct SpecData {
         // 시작 시간 순이 아니다(서비스가 정렬한다).
         sections[0] = {"End", 1.25f, ""};
         sections[1] = {"Start", 0.0f, "Loop"};
-        sections[2] = {"Loop", 0.5f, "Loop"};
+        sections[2] = {"Loop", 0.5f, "Loop", AnimationLinkMethod::Proportional, "UpperBody"};
         (void)glow.TryAddKey(0.0f, 1.0f);
         curves[0] = {"Glow", true, false, false, &glow};
         events[0].time = 1.0f;
@@ -165,20 +66,24 @@ struct SpecData {
         events[1].time = 0.5f;
         events[1].name = "Combo";
         events[1].immediate = true;
+        events[1].linkMethod = AnimationLinkMethod::Relative;
+        events[1].linkSlot = "UpperBody";
         spec.skeleton = SkeletonAsset;
         spec.tracks = tracks;
         spec.sections = sections;
         spec.curves = curves;
         spec.events = events;
         spec.eventTracks = eventTracks;
-        spec.blendIn = {0.125f, BlendEasing::Linear, AssetId{}, AnimationBlendMode::Standard,
+        spec.blendIn = {0.125f, BlendEasing::Linear, AssetId{}, CompositionBlendMode::Standard,
                         "FastHead"};
-        spec.blendOut = {0.5f, BlendEasing::Custom, CurveAsset, AnimationBlendMode::Inertial,
+        spec.blendOut = {0.5f, BlendEasing::Custom, CurveAsset, CompositionBlendMode::Inertial,
                          "SoftSpine"};
         spec.blendOutTriggerTime = 0.75f;
         spec.autoBlendOut = false;
         spec.rateScale = 1.5f;
         spec.timeStretchCurve = "Glow";
+        spec.syncGroup = "Feet";
+        spec.syncSlot = "UpperBody";
     }
 
     CompositionImportSegment first[2];
@@ -249,6 +154,15 @@ TEST(AnimationCompositionImport_FillsFields) {
     CHECK(made->events[0].name == scene.N("Combo") && made->events[0].immediate &&
           made->events[1].name == scene.N("Trail") && !made->events[1].immediate &&
           made->events[1].track == 1 && made->eventTracks[1] == scene.N("Effects"));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(made->sections[0].linkMethod == AnimationLinkMethod::Absolute &&
+          made->sections[0].linkSlot.IsNone() &&
+          made->sections[1].linkMethod == AnimationLinkMethod::Proportional &&
+          made->sections[1].linkSlot == scene.N("UpperBody"));
+    CHECK(made->events[0].linkMethod == AnimationLinkMethod::Relative &&
+          made->events[0].linkSlot == scene.N("UpperBody") &&
+          made->events[1].linkMethod == AnimationLinkMethod::Absolute);
+#endif
     REQUIRE(made->curves.Size() == 1);
     CHECK(made->curves[0].name == scene.N("Glow") && made->curves[0].curve.KeyCount() == 1);
     CHECK(made->blendIn.time == 0.125f && made->blendIn.easing == BlendEasing::Linear &&
@@ -256,10 +170,11 @@ TEST(AnimationCompositionImport_FillsFields) {
           made->blendOut.easing == BlendEasing::Custom &&
           made->blendOut.customCurve.Handle() == scene.curve.object &&
           made->blendOutTriggerTime == 0.75f && !made->autoBlendOut && made->rateScale == 1.5f &&
-          made->timeStretchCurve == scene.N("Glow"));
-    CHECK(made->blendIn.mode == AnimationBlendMode::Standard &&
+          made->timeStretchCurve == scene.N("Glow") && made->syncGroup == scene.N("Feet") &&
+          made->syncSlot == scene.N("UpperBody"));
+    CHECK(made->blendIn.mode == CompositionBlendMode::Standard &&
           made->blendIn.boneProfile == scene.N("FastHead") &&
-          made->blendOut.mode == AnimationBlendMode::Inertial &&
+          made->blendOut.mode == CompositionBlendMode::Inertial &&
           made->blendOut.boneProfile == scene.N("SoftSpine"));
 }
 
@@ -368,6 +283,10 @@ TEST(AnimationCompositionImport_Rejects) {
 
     {
         SpecData data(allocator);
+        data.spec.syncSlot = StringView("\xFF\xFE", 2);
+        CHECK(rejects(data.spec, Setting, 5));
+        data.spec.syncGroup = StringView("\xFF\xFE", 2);
+        CHECK(rejects(data.spec, Setting, 4));
         data.spec.timeStretchCurve = StringView("\xFF\xFE", 2);
         CHECK(rejects(data.spec, Setting, 3));
     }
@@ -406,9 +325,10 @@ TEST(AnimationCompositionImport_Reimport) {
     CHECK(made->sections.Size() == 1 && made->curves.IsEmpty());
     CHECK(made->events.Size() == 2 && made->eventTracks.Size() == 2 && !made->autoBlendOut &&
           made->rateScale == 1.5f && made->blendOut.customCurve.Handle() == scene.curve.object &&
-          made->blendOut.mode == AnimationBlendMode::Inertial &&
+          made->blendOut.mode == CompositionBlendMode::Inertial &&
           made->blendOut.boneProfile == scene.N("SoftSpine") &&
-          made->timeStretchCurve == scene.N("Glow"));
+          made->timeStretchCurve == scene.N("Glow") && made->syncGroup == scene.N("Feet") &&
+          made->syncSlot == scene.N("UpperBody"));
 
     spec.blendIn.customCurve = AssetId{};
     spec.replaceSettingsOnReimport = true;
@@ -420,8 +340,9 @@ TEST(AnimationCompositionImport_Reimport) {
           made->rateScale == 1.0f && made->blendOutTriggerTime == -1.0f &&
           made->blendOut.easing == BlendEasing::Hermite &&
           made->blendOut.customCurve.Handle().IsNull() &&
-          made->blendOut.mode == AnimationBlendMode::Standard &&
-          made->blendOut.boneProfile.IsNone() && made->timeStretchCurve.IsNone());
+          made->blendOut.mode == CompositionBlendMode::Standard &&
+          made->blendOut.boneProfile.IsNone() && made->timeStretchCurve.IsNone() &&
+          made->syncGroup.IsNone() && made->syncSlot.IsNone());
 }
 
 } // namespace animation_composition_import_tests_file

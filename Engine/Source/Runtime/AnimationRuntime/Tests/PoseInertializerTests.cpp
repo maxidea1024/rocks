@@ -318,6 +318,46 @@ TEST(PoseInertializer_MergesRequests) {
     CHECK(Near(fixture.local[Child].translation.x, HalfLeft, Tolerance));
 }
 
+// 프로필마다 가장 짧은 시간 하나만 남으므로 Apply 없이 되풀이해도 쌓이지 않는다.
+TEST(PoseInertializer_KeepsOneRequestPerProfile) {
+    constexpr uint32 Requests = 1000;
+    InertialFixture fixture;
+    REQUIRE(fixture.ready && fixture.Pose(1.0f, 1.0f) && fixture.Pose(1.0f, 1.0f));
+    REQUIRE(fixture.Ask(2.0f) && fixture.Ask(2.0f, "Fast"));
+    const uint64 before = fixture.failing.Attempts();
+    for (uint32 request = 0; request < Requests; ++request) {
+        REQUIRE(fixture.Ask(request == Requests / 2 ? 1.0f : 3.0f) && fixture.Ask(4.0f, "Fast"));
+    }
+
+    CHECK(fixture.failing.Attempts() == before);
+    // 프로필이 없는 1초와 child가 1초인 Fast의 2초다.
+    REQUIRE(fixture.Pose(0.0f, 0.0f, 0.5f));
+    CHECK(fixture.Is(HalfLeft, HalfLeft));
+}
+
+// 기록만 지우면 요청은 남아 새로 넣은 pose에서 시작한다.
+TEST(PoseInertializer_ForgetHistoryKeepsTheRequest) {
+    for (const bool keepsRequest : {true, false}) {
+        InertialFixture fixture;
+        REQUIRE(fixture.ready && fixture.Pose(9.0f, 9.0f) && fixture.Pose(9.0f, 9.0f) &&
+                fixture.Ask(1.0f) && fixture.Pose(5.0f, 5.0f) && fixture.Ask(1.0f));
+        if (keepsRequest) {
+            fixture.inertializer.ForgetHistory();
+        } else {
+            fixture.inertializer.Reset();
+        }
+
+        CHECK(!fixture.inertializer.HasHistory());
+        CHECK(fixture.inertializer.IsActive() == keepsRequest);
+        const Transform3f shown[] = {Transform3f(Quat::Identity(), X(1.0f), Vec3::One()),
+                                     Transform3f(Quat::Identity(), X(1.0f), Vec3::One())};
+        REQUIRE(fixture.inertializer.Seed(fixture.frame, shown, fixture.curves) &&
+                fixture.Pose(0.0f, 0.0f, 0.5f));
+        const float left = keepsRequest ? HalfLeft : 0.0f;
+        CHECK(fixture.Is(left, left));
+    }
+}
+
 // 진행 중에 끊으면 보이던 pose에서 다시 시작한다. 연달아 끊으면 남아 있던 시간을 뺀다.
 TEST(PoseInertializer_Interrupted) {
     InertialFixture fixture;

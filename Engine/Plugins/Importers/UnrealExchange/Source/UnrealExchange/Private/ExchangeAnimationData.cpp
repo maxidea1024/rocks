@@ -8,7 +8,13 @@ namespace rocks::exchange_detail {
 
 namespace exchange_animation_data {
 
+// UE 하위 객체 경로("/Game/A/Sk.Sk:Fast")에서 에셋과 하위 객체를 나누는 글자다.
+constexpr char SubobjectSeparator = ':';
+
 inline constexpr LogCategory LogUnrealExchangeAnimation{"UnrealExchangeAnimation"};
+
+// UE EAnimLinkMethod 이름(AnimationLinkMethod 열거 순서)이다.
+constexpr StringView LinkMethodNames[] = {"Absolute", "Relative", "Proportional"};
 
 // UE EAnimAssetCurveFlags 비트(AnimCurveTypes.h)다.
 constexpr int32 CurveEditableFlag = 0x04;
@@ -52,6 +58,7 @@ bool ReadEvent(JsonValue item, ClipImportEvent& event) noexcept {
         !ReadFilterType(Member(item, "filterType"), event.filterType) ||
         !OptInt32(Member(item, "filterLod"), event.filterLod) ||
         !OptBool(Member(item, "immediate"), event.immediate) ||
+        !ReadExchangeLink(item, event.linkMethod, event.linkSlot) ||
         (properties.IsValid() && !properties.IsNull() && !properties.IsObject())) {
         return false;
     }
@@ -62,6 +69,32 @@ bool ReadEvent(JsonValue item, ClipImportEvent& event) noexcept {
 }
 
 } // namespace exchange_animation_data
+
+bool ReadExchangeLink(JsonValue item, AnimationLinkMethod& method, StringView& slot) noexcept {
+    using namespace exchange_animation_data;
+    if (const JsonValue value = Member(item, "linkMethod"); value.IsValid()) {
+        constexpr usize Count = sizeof(LinkMethodNames) / sizeof(LinkMethodNames[0]);
+        StringView name;
+        const usize index = ReadString(value, name) ? FindName(LinkMethodNames, name) : Count;
+        if (index == Count) {
+            return false;
+        }
+
+        method = static_cast<AnimationLinkMethod>(index);
+    }
+
+    const JsonValue value = Member(item, "linkSlot");
+    if (!value.IsValid() || value.IsNull()) {
+        return true;
+    }
+
+    if (!ReadString(value, slot)) {
+        return false;
+    }
+
+    slot = WithoutNone(slot);
+    return true;
+}
 
 bool ReadExchangeCurveFlags(JsonValue item, ExchangeCurveFlags& out) noexcept {
     using namespace exchange_animation_data;
@@ -156,6 +189,34 @@ Result<void> ReadExchangeEvents(ExchangeMeshContext& context, JsonValue data, St
     }
 
     return Result<void>::Success();
+}
+
+bool ReadOwnBlendProfile(JsonValue settings, JsonValue reference, StringView& name,
+                         StringView& foreign) noexcept {
+    using namespace exchange_animation_data;
+    if (!reference.IsValid() || reference.IsNull()) {
+        return true;
+    }
+
+    StringView path;
+    if (!ReadString(Member(reference, "objectPath"), path) || path.IsEmpty()) {
+        return false;
+    }
+
+    // 스켈레톤이 없는 에셋은 임포트 서비스가 거부한다. 여기서는 짝이 맞지 않을 뿐이다.
+    StringView skeleton;
+    (void)ReadString(Member(Member(settings, "Skeleton"), "objectPath"), skeleton);
+    const usize split = skeleton.ByteCount();
+    const bool own = split != 0 && path.ByteCount() > split + 1 &&
+                     path.Data()[split] == SubobjectSeparator &&
+                     EqualsIgnoringAsciiCase(StringView(path.Data(), split), skeleton);
+    if (own) {
+        name = StringView(path.Data() + split + 1, path.ByteCount() - split - 1);
+    } else {
+        foreign = path;
+    }
+
+    return true;
 }
 
 } // namespace rocks::exchange_detail

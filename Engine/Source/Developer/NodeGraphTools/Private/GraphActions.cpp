@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <NodeGraph/GraphConnectCheck.h>
+#include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/GraphSchema.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -596,10 +597,11 @@ Result<GraphWireInsert> InsertOnWire(const GraphReadView& view, const Graph& gra
     return built ? Inserted::Success(GraphWireInsert::Between) : Inserted::Failure(built.Error());
 }
 
-// 새 노드를 query의 자리에 더하고 끈 핀에 잇는다. descriptor는 그 노드의 종류다.
+// 새 노드를 query의 자리에 더하고, 종류가 함께 만들라고 적은 하위 그래프를 만들고(10.2절), 끈 핀에
+// 잇는다. descriptor는 그 노드의 종류다.
 Result<void> AddNewNode(const GraphMenuQuery& query, const Graph& graph, const GraphNode& node,
-                        const NodeTypeDescriptor& descriptor, Allocator& scratch,
-                        GraphCommandList& out) noexcept {
+                        const NodeTypeDescriptor& descriptor, GraphIdSource& ids,
+                        Allocator& scratch, GraphCommandList& out) noexcept {
     const GraphReadView& view = *query.view;
     const StringView displayName = descriptor.menu.displayName;
     NodeLayout layout(scratch);
@@ -608,6 +610,10 @@ Result<void> AddNewNode(const GraphMenuQuery& query, const Graph& graph, const G
     layout.collapsed = !descriptor.bodyExpanded;
     if (auto added = out.AddNode(query.graph, node, layout); !added) {
         return added;
+    }
+
+    if (auto owned = AppendOwnedGraphs(view, node.type, node.id, ids, out); !owned) {
+        return owned;
     }
 
     if (query.fromPins.IsEmpty()) {
@@ -694,6 +700,8 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
         return Result<void>::Failure(error);
     };
 
+    const GraphSchema* schema = registry.FindSchema(document.domain);
+    const Graph* context = FindContextGraph(document, *graph);
     GraphActionProbeFailures failures;
     for (const RegisteredNodeType* type : types) {
         if (!IsMenuNodeType(registry, *type)) {
@@ -703,6 +711,12 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
         const NodeTypeDescriptor& descriptor = type->descriptor;
         if (HasCapability(descriptor.capabilities, NodeCapabilities::SinglePerDocument) &&
             DocumentHasNodeType(document, descriptor.type)) {
+            continue;
+        }
+
+        // 이 그래프에 둘 수 없는 종류다(10.2절).
+        if (schema != nullptr && context != nullptr &&
+            !schema->CanPlaceNode(*context, descriptor)) {
             continue;
         }
 
@@ -730,7 +744,7 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
                      failures.count, failures.firstType, ErrorCodeName(failures.firstError));
     }
 
-    if (const GraphSchema* schema = registry.FindSchema(document.domain); schema != nullptr) {
+    if (schema != nullptr) {
         GraphActionCollector collector(out);
         if (auto collected = schema->CollectMenuActions(query, collector); !collected) {
             return fail(collected.Error());
@@ -875,7 +889,7 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
         return prepared;
     }
 
-    return AddNewNode(query, *graph, node, type->descriptor, scratch, out);
+    return AddNewNode(query, *graph, node, type->descriptor, ids, scratch, out);
 }
 
 const NodeLayout* FindNodeLayout(const GraphDocumentLayout& layout, Guid graph,
@@ -918,7 +932,7 @@ Result<Guid> BuildPlaceNodeCommands(const GraphMenuQuery& query, Name type,
         return Result<Guid>::Failure(copied.Error());
     }
 
-    auto added = AddNewNode(query, *graph, node, registered->descriptor, scratch, out);
+    auto added = AddNewNode(query, *graph, node, registered->descriptor, ids, scratch, out);
     return added ? Result<Guid>::Success(id.Value()) : Result<Guid>::Failure(added.Error());
 }
 

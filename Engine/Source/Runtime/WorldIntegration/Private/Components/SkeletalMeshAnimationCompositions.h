@@ -1,19 +1,20 @@
 #pragma once
 
 #include <Animation/Composition/AnimationCompositionHandle.h>
+#include <AnimationGraph/AnimationGraphSlotShare.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
+#include <AnimationRuntime/Composition/AnimationCompositionInertialRequest.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayBlend.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlaySettings.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
 #include <AnimationRuntime/Composition/AnimationSlotClipSettings.h>
-#include <AnimationRuntime/PoseInertializer.h>
-#include <AnimationRuntime/PoseInertializerFrame.h>
+#include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
@@ -86,15 +87,12 @@ public:
     Result<void> CopyLinkOverrides(AnimationCompositionHandle handle,
                                    Array<AnimationCompositionLink>& out) const noexcept;
     AnimationCompositionHandle Active(Name slotGroup) const noexcept;
+    // 끝나지 않은 재생을 시작한 순서로, 이어서 로드를 기다리는 재생을 요청한 순서로 out에 담는다.
+    // out은 시작할 때 비운다. 오류: 할당 실패.
+    Result<void> CollectHandles(Array<AnimationCompositionHandle>& out) const noexcept;
     // 진행 중인 재생이 하나도 없는지다. 로드를 기다리는 재생은 세지 않는다.
     bool IsIdle() const noexcept {
         return player_.IsIdle();
-    }
-
-    // pose를 바꾸는지다. 재생이 없어도 관성 블렌드가 남아 있으면 참이다.
-    bool AffectsPose() const noexcept {
-        return !player_.IsIdle() || !player_.InertialRequests().IsEmpty() ||
-               (inertializer_ && inertializer_->IsActive());
     }
 
     // 재생 자료를 항목에 넣고 기다리던 재생을 시작한다. 항목이 없으면 만든다. 같은 에셋을 다른
@@ -176,27 +174,37 @@ public:
                                 const RequiredBones& required, Span<Transform3f> local,
                                 CurveSet& curves) noexcept;
 
-    // 관성 블렌드다(7.4절). SkeletalMeshAnimationCompositionInertia.cpp에 있다.
-    //
-    // 이번 평가에서 관성 블렌드를 시작하는데 기억한 pose가 없으면 지금 보이는 pose를 넣는다. pose를
-    // 새로 계산하기 전에 부른다. local은 required를 평가한 값이고 길이는 mesh의 본 수다.
-    void SeedInertialBlend(const SkeletalMeshComponent& owner, const SkinnedMeshShared& mesh,
-                           const RequiredBones& required, Span<const Transform3f> local,
-                           const CurveSet& curves) noexcept;
-    // 새로 계산한 pose에 남은 자세 차이를 더하고 기억한다. 오류: 할당 실패. 그때 local과 curves는
-    // 그대로이고 진행 중이던 관성 블렌드는 끝난다.
-    Result<void> ApplyInertialBlend(const SkeletalMeshComponent& owner,
-                                    const SkinnedMeshShared& mesh, const RequiredBones& required,
-                                    Span<Transform3f> local, CurveSet& curves) noexcept;
-    // 기억한 pose와 진행 중인 관성 블렌드를 버린다. 보이던 pose가 애니메이션의 것이 아니게 됐을 때
-    // 부른다(메시 교체, 참조 pose, leader pose).
-    void ForgetPose() noexcept;
-    // 기억한 pose와 진행 중인 관성 블렌드만 지운다. 기다리던 요청은 다음 평가가 지금 보이는
-    // pose에서 시작한다.
-    void ForgetPoseHistory() noexcept;
+    // 그래프의 슬롯에 보이는 재생의 마지막 Advance 움직임을 motion에 섞는다. shares는 그래프의
+    // 슬롯이 결과에서 차지하는 비율이다(AnimationGraph 15.9절). 오류: 할당 실패. 그때 motion은
+    // 정하지 않는다.
+    Result<void> AddGraphRootMotion(Span<const AnimationGraphSlotShare> shares,
+                                    RootMotionAccumulator& motion) noexcept;
+
+    // 그래프의 Slot 노드가 읽을 재생기다.
+    const AnimationCompositionPlayer& Player() const noexcept {
+        return player_;
+    }
+
+    // 관성 블렌드로 동작을 바꾼 그룹마다의 요청이다(7.4절). 컴포넌트나 그래프가 가져간 뒤 비운다.
+    Span<const AnimationCompositionInertialRequest> InertialRequests() const noexcept {
+        return player_.InertialRequests();
+    }
+
+    void ClearInertialRequests() noexcept {
+        player_.ClearInertialRequests();
+    }
 
     // 컴포넌트의 slotLayers가 바뀌었다.
     void OnSlotLayersChanged() noexcept;
+    // 그래프가 재생을 시작했다. 진행 중인 재생의 슬롯이 그 그래프에 있는지 본다. 멈췄을 때도
+    // 부른다. 그때는 다음 재생이 slotLayers를 본다.
+    void OnAnimationGraphChanged(SkeletalMeshComponent& owner) noexcept;
+    // 그래프의 레이어를 바꿨다. 보이지 않던 슬롯이 그대로면 다시 알리지 않는다. 계약: 그래프를
+    // 재생 중이다.
+    void OnAnimationLayersChanged(SkeletalMeshComponent& owner) noexcept;
+    // 진행 중인 재생마다 화면에 보일 곳이 없는 슬롯을 알린다. 기다리던 그래프를 재생하지 못하게
+    // 됐을 때 부른다. 메시가 없으면 무동작이다.
+    void CheckPlayingSlots(SkeletalMeshComponent& owner) noexcept;
 
 private:
     // 항목이 가리키는 에셋의 종류다.
@@ -228,7 +236,7 @@ private:
         SharedPtr<const AnimationCompositionBinding> binding;
     };
 
-    // 레이어가 없다고 이미 알린 에셋과 슬롯이다.
+    // 레이어나 그래프의 노드가 없다고 이미 알린 에셋과 슬롯이다.
     struct MissingLayer {
         AssetId asset;
         Name slot;
@@ -304,8 +312,9 @@ private:
     // TypeMismatch다.
     Result<void> EnsureBinding(SkeletalMeshComponent& owner, Entry& entry,
                                const AnimationCompositionData& data) noexcept;
-    // data가 레이어 없는 슬롯을 쓰면 Warning을 낸다. 메시가 있을 때 부른다.
-    void CheckSlots(SkeletalMeshComponent& owner, const Entry& entry,
+    // data가 화면에 보일 곳이 없는 슬롯을 쓰면 Warning을 낸다. 그래프를 재생하면 그래프의 Slot
+    // 노드를, 아니면 slotLayers를 본다. 메시가 있을 때 부른다.
+    void CheckSlots(SkeletalMeshComponent& owner, AssetId asset,
                     const AnimationCompositionData& data) noexcept;
     bool HasReportedMissingLayer(AssetId asset, Name slot) const noexcept;
     // asset을 놓거나 다시 읽었다. 다음 재생이 다시 알린다.
@@ -347,11 +356,8 @@ private:
     void StartReady(SkeletalMeshComponent& owner) noexcept;
     void StartWaiting(SkeletalMeshComponent& owner, Waiting& waiting) noexcept;
     // 관성 블렌드를 쓰는 에셋이면 처음 재생하기 전에 pose를 기억하기 시작한다.
-    void PrepareInertializer(const LoadedAsset& loaded) noexcept;
-    Result<void> EnsureInertializer() noexcept;
-    static PoseInertializerFrame MakeInertializerFrame(const SkeletalMeshComponent& owner,
-                                                       const SkinnedMeshShared& mesh,
-                                                       const RequiredBones& required) noexcept;
+    static void PrepareInertialPose(SkeletalMeshComponent& owner,
+                                    const LoadedAsset& loaded) noexcept;
 
     // slotGroup에 적힌 취소의 이유다. 없으면 None이다.
     static AnimationCompositionNotStartedReason FindGroupCancel(const Waiting& waiting,
@@ -382,10 +388,8 @@ private:
     Array<MissingLayer> missingLayers_;
     AnimationCompositionPlayer player_;
     SkeletalMeshSlotLayers slotLayers_;
-    // 관성 블렌드를 처음 쓸 때 만든다.
-    UniquePtr<PoseInertializer> inertializer_;
-    // 마지막으로 pose를 평가한 뒤 흐른 시간(초)이다.
-    double secondsSincePose_ = 0.0;
+    // AddGraphRootMotion의 작업 버퍼다.
+    Array<AnimationSlotPlayback> slotPlaybacks_;
     RandomStream random_;
     uint64 useCounter_ = 0;
     bool eventsHeld_ = false;
