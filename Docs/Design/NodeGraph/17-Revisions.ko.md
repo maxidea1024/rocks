@@ -128,3 +128,6 @@
 - 개정 66(2026-12-25): 노드 메뉴의 `NodeActionsStart` 자리, `GraphCanvas::IsNodeInView`(11.4.17절).
 - 개정 67(2026-12-25): 제목 줄의 눈 버튼과 보는 노드의 제목 색(11.4.17절 GD-V144). `GraphNodeFold`를 `GraphNodeButton`으로 바꿈.
 - 개정 68(2026-12-25): 창의 Details 연결을 GraphView의 `GraphDetails`로 옮김(11.4.13절 GD-V110a). 머티리얼 창과 SoundGraph 창이 함께 쓴다.
+- 개정 69(2026-12-25): NG3d 도메인 하위 그래프의 주인(10.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG0에서 나옴 — 상태 기계의 상태와 전이가 자기 그래프를 갖는다. 노드 서술의 `ownedGraphs`, 불변식 GI17, 주인과 함께 지우기, `CanPlaceNode`, `RequiresBothEnds`, 속성이 있는 변환 노드, `AppendOwnedGraphs`, 하위 그래프 복사·붙여넣기(접힌 노드 포함 — NG7에서 앞당김)를 더했다. `CollapsedCycle`은 `OwnerCycle`로 이름을 바꿨다.
+- 개정 70(2026-12-25): 동적 핀 함수가 받는 `dynamicPinsContext`(6.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG1에서 나옴 — 게임 모듈이 실행 등록표에 올린 노드를 문서의 노드 종류로 옮길 때 함수 하나를 함께 쓴다.
+- 개정 71(2026-12-26): `NodePropertyWriter::WriteGuidArray`(11.4.13절). [AnimationGraph](../AnimationGraph/README.ko.md)에서 나옴 — 별칭이 가리키는 상태를 노드 id의 배열로 적는다.

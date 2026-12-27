@@ -30,7 +30,8 @@ constexpr uint64 Wave = 2;
 
 // HeroAsset 메시가 있는 컴포넌트 하나와 기록기다. World에 loader가 없다.
 struct Rig {
-    Rig() noexcept : settings(fixture), assets(fixture), recorder(fixture.allocator) {
+    explicit Rig(WorldKind kind = WorldKind::Game) noexcept
+        : fixture(kind), settings(fixture), assets(fixture), recorder(fixture.allocator) {
         ready = fixture.registered && settings.ready && assets.ready && fixture.world &&
                 fixture.world->Initialize().IsOk();
         if (!ready) {

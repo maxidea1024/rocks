@@ -56,4 +56,6 @@
 - 개정 50(2026-12-25): 빈 메시 쿠킹(물리 세션 — UI 세션 요청) — 5.5.2절 5·6.7.2절: 원본 LOD가 하나도 없는 정적·스킨 메시는 실패하지 않고 LOD 없이 쿠킹하며 새 경고 `EmptyMesh`(11절)를 낸다. 전에는 막 만든 메시를 에디터가 열 때마다 `InvalidSource` 오류가 셋씩 남았다. 런타임은 빈 메시를 오류로 보지 않는다(스켈레톤 없는 새 스킨 메시도 로드된다). LOD는 있는데 쓸 원본이 없으면 전처럼 실패다. 개정 44–49는 AnimationComposition 몫으로 비워 둔다.
 - 개정 51(2026-12-25): MeshEditor MX9g1(물리 세션) — 스킨 메시에 커브 정보 `curves`를 더한다(6.7.1절 3). UE는 커브 정보를 스켈레톤과 메시에 저마다 둔다.
 - 개정 52(2026-12-25): MeshEditor MX9g3(물리 세션) — 임포트 명세 `SkeletalMeshImportSpec::curves`(6.7.3절 5). 스켈레톤과 함께 쓰는 `InternCurveInfos`·`MergeCurveInfos`(`AnimationTools/CurveInfoImport.h`)를 더했다.
-- 개정 53(2026-12-27): 스킨 메시 LOD 축소와 본 제거(물리 세션) — 6.8절·MA9. 생성 LOD를 축소 없이 빌드하거나 빼던 규칙(6.7.2절 7)을 기준 LOD를 줄이는 것으로 바꾼다. 섹션의 `generateUpToLodIndex`(4.4절)와 LOD의 `bonesToRemove`가 쿠킹 결과에 나타난다. 파일에서 넣은 스킨 메시 LOD는 줄이지 않게 기록한다(6.8.3절 8). 런타임은 LOD에서 뺀 본이라도 물리 body와 따라가는 천이 쓰면 계산한다(6.8.6절).
+- 개정 53(2026-12-26): 애니메이션 블렌드 — 11장: 진단 `InvalidAnimationBlend`, `AnimationBlendNotPlayable`.
+- 개정 54(2026-12-26): 후처리 그래프(AnimationGraph AG7c) — 6.3절: `SkeletalMesh::postProcessGraph`, `postProcessMaxLod`.
+- 개정 55(2026-12-27): 스킨 메시 LOD 축소와 본 제거(물리 세션) — 6.8절·MA9. 생성 LOD를 축소 없이 빌드하거나 빼던 규칙(6.7.2절 7)을 기준 LOD를 줄이는 것으로 바꾼다. 섹션의 `generateUpToLodIndex`(4.4절)와 LOD의 `bonesToRemove`가 쿠킹 결과에 나타난다. 파일에서 넣은 스킨 메시 LOD는 줄이지 않게 기록한다(6.8.3절 8). 런타임은 LOD에서 뺀 본이라도 물리 body와 따라가는 천이 쓰면 계산한다(6.8.6절).

@@ -1,6 +1,6 @@
 #include "CompositionPlayerTestSupport.h"
 
-#include <Animation/Composition/AnimationBlendMode.h>
+#include <Animation/Composition/CompositionBlendMode.h>
 #include <AnimationRuntime/Composition/AnimationCompositionInertialRequest.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <TestSupport/NFailAllocator.h>
@@ -26,13 +26,13 @@ struct InertialRequestFixture : PlayerFixture {
     MutableData MakeInertial(StringView group, float in, float out) noexcept {
         MutableData data = Make(group);
         if (data && in >= 0.0f) {
-            data->blendIn.mode = AnimationBlendMode::Inertial;
+            data->blendIn.mode = CompositionBlendMode::Inertial;
             data->blendIn.time = in;
             data->blendIn.boneProfile = N("In");
         }
 
         if (data && out >= 0.0f) {
-            data->blendOut.mode = AnimationBlendMode::Inertial;
+            data->blendOut.mode = CompositionBlendMode::Inertial;
             data->blendOut.time = out;
             data->blendOut.boneProfile = N("Out");
         }
@@ -67,7 +67,7 @@ constexpr float NoInertial = -1.0f;
 Optional<AnimationCompositionPlayBlend> InertialBlend(float time) noexcept {
     AnimationCompositionPlayBlend blend;
     blend.time = time;
-    blend.mode = AnimationBlendMode::Inertial;
+    blend.mode = CompositionBlendMode::Inertial;
     return blend;
 }
 

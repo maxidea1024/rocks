@@ -1,7 +1,7 @@
 #pragma once
 
-#include <Animation/Composition/AnimationBlendMode.h>
 #include <Animation/Composition/BlendEasing.h>
+#include <Animation/Composition/CompositionBlendMode.h>
 #include <Core/Text/Name.h>
 #include <CurveAssets/FloatCurveAsset.h>
 #include <Meta/Annotations.h>
@@ -27,7 +27,7 @@ struct AnimationCompositionBlend {
     ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Mode",
                    Help = "Inertial switches at once and fades out the pose difference over the "
                           "blend time. It ignores the blend option.")
-    AnimationBlendMode mode = AnimationBlendMode::Standard;
+    CompositionBlendMode mode = CompositionBlendMode::Standard;
     // easing이 Custom일 때 쓰는 커브(시간 0~1 → 가중 0~1)다. 그때는 비어 있으면 안 된다.
     ROCKS_PROPERTY(Edit, Category = "Blend", ShowIf = "easing == BlendEasing::Custom")
     ObjectRef<FloatCurveAsset> customCurve;

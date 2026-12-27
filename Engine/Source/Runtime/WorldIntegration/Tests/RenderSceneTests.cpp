@@ -233,7 +233,8 @@ TEST(WorldIntegration_RenderSceneLongWaitSkipsEmptyMesh) {
     public:
         Result<void> Write(const LogEvent& event) noexcept override {
             waits += StringView(event.message)
-                             .Contains("primitive has waited", StringComparison::CaseSensitive)
+                             .Contains("frames for its mesh or materials",
+                                       StringComparison::CaseSensitive)
                          ? 1
                          : 0;
             return Result<void>::Success();

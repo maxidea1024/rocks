@@ -73,6 +73,7 @@ Result<void> SkinnedMeshComponent::SetLeaderPoseComponent(ObjectHandle leader, b
     followerShouldTickPose_ = followerShouldTickPose;
     ApplyLeaderChange();
     if (top.IsNull() || followers_.IsEmpty()) {
+        OnLeaderPoseSettled();
         return Result<void>::Success();
     }
 
@@ -102,6 +103,7 @@ Result<void> SkinnedMeshComponent::SetLeaderPoseComponent(ObjectHandle leader, b
         }
     }
 
+    OnLeaderPoseSettled();
     return Result<void>::Success();
 }
 

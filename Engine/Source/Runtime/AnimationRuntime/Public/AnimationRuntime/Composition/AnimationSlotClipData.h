@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Animation/Composition/AnimationCompositionValidation.h>
-#include <AnimationRuntime/Composition/AnimationCompositionClip.h>
+#include <AnimationRuntime/SharedAnimationClip.h>
 #include <AnimationRuntime/Composition/AnimationSlotClipSettings.h>
 #include <AnimationRuntime/Composition/AnimationSlotGroupMember.h>
 #include <Core/Containers/Array.h>
@@ -30,7 +30,7 @@ struct AnimationSlotClipData {
     // 스켈레톤의 모든 슬롯이다. DefaultSlot은 늘 있다.
     Array<AnimationSlotGroupMember> slots;
     // 0번이 재생할 클립이다. 가산 기준 클립이 있으면 1번이다.
-    Array<AnimationCompositionClip> clips;
+    Array<SharedAnimationClip> clips;
 };
 
 // clip과 그 스켈레톤, 가산 기준 클립에서 out을 만든다.

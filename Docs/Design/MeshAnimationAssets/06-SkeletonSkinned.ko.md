@@ -70,6 +70,8 @@ SkeletalMesh : SkinnedAsset
   skeleton            : ObjectRef<Skeleton>        // Hard
   bones               : BoneHierarchy              // 메시 자체 계층(스켈레톤의 부분집합, 순서가 달라도 됨)
   physicsAsset        : ObjectRef<PhysicsAsset>    // Hard(UE PhysicsAsset — 물리 모듈 9.3절, PH9b1)
+  postProcessGraph    : ObjectRef<AnimationGraphBase>  // Hard(UE PostProcessAnimBlueprint)
+  postProcessMaxLod   : int32                      // 기본 -1(UE PostProcessAnimGraphLODThreshold)
   EditorOnly:
     sourceLods        : Array<SkeletalMeshSourceLod {
                           hasSource bool, source MeshSourceData, bakedSource MeshSourceData,
@@ -88,6 +90,7 @@ SkeletalMesh : SkinnedAsset
 - `skinWeightProfiles`의 두 기본값 필드는 UE에서 플랫폼별 값이다(E/Public/Rendering/SkinWeightProfile.h:46, 50).
 - 메시 본 ↔ 스켈레톤 본 대응 표(UE `FSkeletonToMeshLinkup`, Skeleton.h:47-65)는 로드 때 이름으로 만든다. 저장하지 않는다. 대응이 없으면 `NoParentBone`과 같은 표지(-1)다.
 - physics asset(UE `PhysicsAsset`)은 별도 에셋 타입이다(물리 모듈 9.3절). 메시는 `physicsAsset`으로 가리킨다.
+- 후처리 그래프는 이 메시를 쓰는 모든 컴포넌트의 pose를 마지막에 고치는 애니메이션 그래프다([AnimationGraph 19.9절](../AnimationGraph/19-GraphCallDetail.ko.md)). `Mesh`는 `AnimationGraph` 모듈을 모르므로 `Animation`의 추상 에셋 `AnimationGraphBase`로 가리킨다. `postProcessMaxLod`는 그래프가 도는 마지막 LOD이고 −1이면 모든 LOD에서 돈다.
 - 축소 LOD·bone 제거·bake pose는 **보존**이다.
 
 **쿠킹 렌더 데이터.** 정적 메시의 `MeshRenderLod`에 다음을 더한 `SkinnedRenderLod`다.
@@ -179,7 +182,7 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
 7. **구현에서 정한 점(착수 전 — 2026-11-25).**
    - 공용화(동작 불변): 정적 패킹의 PackWriter·stream 단계(위치 → tangent 기저 → UV → 색, index·섹션)를 MeshTools 내부 `MeshLodPacking.h`(`PackWriter`는 `MeshPackWriter.h`)로, 정적 처리기의 진단·섹션 선택·LOD 번호 옮기기·머리 stream 읽기·쓰기를 `MeshCookCommon.h`로 옮긴다. 경고 struct `StaticMeshCookWarning`은 `MeshCookWarning`(`MeshTools/MeshCookWarning.h`)으로 개명해 둘이 같이 쓴다.
    - 패킹 이름: `PackSkinnedMeshLod(built, settings, sections, lodMaterialMap, slotCount, colorFormat, profileNames, morphNames, bytes, lod)` — 프로필·morph 이름은 원본 속성 이름에서 접두(`SkinWeights-`·`Morph-`, 짝 없는 법선 target은 `MorphNormal-`)를 뗀 Name이다(처리기가 원본에서 만든다 — 패킹은 순수 함수). 영향 칸은 `built.influencesPerVertex`, 번호는 bone map 위치(`UByte4` 256개 이하·아니면 `UShort4` — 정점마다 칸 순서로 원소 1·2개), 가중치는 `built.weightTotal`이 255면 `UByte4Unorm`, 아니면 `UShort4Unorm`. morph 항목은 (정점 uint32, Δp xyz·0 `Half4`, Δn xyz·0 `Half4`) — Core `Float16` RNE. 섹션 materialIndex는 섹션 번호 i < `lodMaterialMap` 길이이고 값이 [0, `slotCount`)이면 그 값이다(UE `LODMaterialMap` — 섹션 번호 기준, `IsValidMaterialIndex`일 때만 덮어쓴다. −1·범위 밖·음수는 오류가 아니고 그대로 둔다 — 리뷰 반영 2026-11-26). 패킹은 좁은 형식으로 자르기 전에 입력을 본다: `weightTotal` ∈ {255, 65535}, 영향 번호 < bone map 크기, 가중치 ≤ `weightTotal`(위반 InvalidArgument).
-   - 처리기: 입력 선택은 정적과 같은 규칙이고 생성 판정은 `IsSkeletalMeshLodGenerated(lod, 원본 번호)`다. 원본이 없으면 그 LOD를 빼고 `UnsupportedSetting` 경고, 생성인데 baked가 없으면 기준 LOD를 줄여 만든다(개정 53 — 6.8.3절). 화면 크기는 LOD의 `screenSize`를 프로파일로 푼 값(자동 계산 없음), `lodHysteresis`는 그대로, `minLod`는 프로파일로 풀어 쿠킹 LOD 번호로 옮기고 자른다. 빌드 전 `ValidateBoneHierarchy(bones)` 위반은 `InvalidSkeletonData`(detail = 본). inverse-bind는 쿠킹 LOD 0의 빌드 결과(본 계층만의 함수라 LOD마다 같다 — 6.5절 12)를 float로 바꿔 쓴다. 적중이면 원본을 읽지 않으므로 inverse-bind도 너겟 값에 둔다(part 0 머리 다음 값 — 비지 않는 메시는 늘 있다). 장치 없는 프로파일도 inverse-bind를 쓴다(서버의 본 계산). 원본 LOD가 하나도 없는 빈 메시도 정적과 같다(5.5.2절 5 — 쿠킹 LOD 0개, `EmptyMesh` 경고 하나). 본은 그대로 쓰고, inverse-bind는 LOD 0 빌드의 결과라 0 byte이며 `inverseBindMatrices`는 빈 참조다. 천 데이터만 있어도 쿠킹된다(`lodMap`이 비어 있다). 런타임에서 본도 렌더 LOD도 없는 메시(막 만든 에셋)는 스켈레톤이 없어도 본 0개인 사본으로 로드되고 경고가 없다. 이때 physics asset은 읽지 않는다(붙일 본이 없다). 본이 있으면 전처럼 스켈레톤이 필요하다.
+   - 처리기: 입력 선택은 정적과 같은 규칙이고 생성 판정은 `IsSkeletalMeshLodGenerated(lod, 원본 번호)`다. 원본이 없으면 그 LOD를 빼고 `UnsupportedSetting` 경고, 생성인데 baked가 없으면 기준 LOD를 줄여 만든다(개정 55 — 6.8.3절). 화면 크기는 LOD의 `screenSize`를 프로파일로 푼 값(자동 계산 없음), `lodHysteresis`는 그대로, `minLod`는 프로파일로 풀어 쿠킹 LOD 번호로 옮기고 자른다. 빌드 전 `ValidateBoneHierarchy(bones)` 위반은 `InvalidSkeletonData`(detail = 본). inverse-bind는 쿠킹 LOD 0의 빌드 결과(본 계층만의 함수라 LOD마다 같다 — 6.5절 12)를 float로 바꿔 쓴다. 적중이면 원본을 읽지 않으므로 inverse-bind도 너겟 값에 둔다(part 0 머리 다음 값 — 비지 않는 메시는 늘 있다). 장치 없는 프로파일도 inverse-bind를 쓴다(서버의 본 계산). 원본 LOD가 하나도 없는 빈 메시도 정적과 같다(5.5.2절 5 — 쿠킹 LOD 0개, `EmptyMesh` 경고 하나). 본은 그대로 쓰고, inverse-bind는 LOD 0 빌드의 결과라 0 byte이며 `inverseBindMatrices`는 빈 참조다. 천 데이터만 있어도 쿠킹된다(`lodMap`이 비어 있다). 런타임에서 본도 렌더 LOD도 없는 메시(막 만든 에셋)는 스켈레톤이 없어도 본 0개인 사본으로 로드되고 경고가 없다. 이때 physics asset은 읽지 않는다(붙일 본이 없다). 본이 있으면 전처럼 스켈레톤이 필요하다.
    - 너겟 값: part 0 = 머리(형식 버전 `SkeletalMeshNuggetHeaderVersion`, 정적 머리 항목 + LOD마다 `lodHysteresis`는 빼고(너겟 밖 값) 영향 칸·영향 stream 둘·bone map·필요 본·프로필(이름 원문·stream 둘)·morph(이름 원문·항목 수·stream)), part 1 = inverse-bind byte, part 2.. = LOD 덩어리(장치가 있을 때). 이름은 원문 UTF-8로 두고 읽을 때 intern한다. 적중 검증은 머리 읽기 + `ValidateSkeletalMeshRenderData` + LOD마다 `ValidateSkinnedRenderLodBulk`다.
    - 너겟 키: 정적 키 항목(`StaticMeshBuildVersion` 포함 — 정적 빌드·패킹 단계를 함께 쓴다, 유효 빌드 설정은 `SkinnedMeshBuildSettings` 리플렉션 값) + `SkinnedMeshBuildVersion` + 메시 본(본마다 이름 원문·부모·pose 비트) + LOD마다 `lodMaterialMap`. 스켈레톤은 넣지 않는다(3).
    - 구현에서 더 정한 점(2026-11-26): 처리기 공용 단계를 넓혀 머리의 bounds·경고·LOD 앞부분(정점 수 ~ 색)·뒷부분(index 형식 ~ 섹션) 쓰기·읽기, 원본 정체성·섹션 정보 키, 슬롯 이름, 섹션 고르기, 경고 보고 순서, Put도 `MeshCookCommon.h`로 옮겼다(정적 머리 byte·키는 그대로). 머리 함수는 `WriteSkeletalMeshNuggetHeader(renderData, warnings, names, out)`·`ReadSkeletalMeshNuggetHeader(bytes, names, out, warnings)`이고(이름 원문 — Name pool이 필요하다), 스킨 칸은 색 다음에 영향 칸 수·영향 stream 둘, 섹션 다음에 bone map·필요 본·프로필·morph다. 머리 상한은 bone map·필요 본 `MeshMaxBones`, 프로필·morph 65535개다. 처리기는 원본 LOD 수 상한 `SkeletalMeshMaxLods`(넘으면 `InvalidSetting`)를 보고, 본 계층 검사는 적중에서도 한다(쿠킹 패키지가 본을 담는다). 적중 판정은 part 수(2 + 장치면 LOD 수)·inverse-bind byte = 본 수 × 64·머리 읽기·검증 둘이다. bulk 정렬은 처리기 하한 하나(`SkeletalMeshStreamingBulkAlignment` 4 KiB — 기본 쓰기는 정렬 하나만 받고, inverse-bind의 16 byte 요구도 맞는다)이고 순서는 LOD 덩어리 → inverse-bind다. 장치 없는 프로파일의 프로필·morph는 이름만 남는다(stream 비움, `deltaCount` 0). 패킹 실패는 진단 None·detail = 쿠킹 LOD, 머리 상한 초과는 `InvalidSetting`이다. 6의 "스켈레톤 변경이 너겟 키에 들지 않음"은 키가 스켈레톤을 읽지 않는 구조로 지키고, 시험은 스켈레톤 참조를 만드는 MA5b3 때 더한다.
@@ -205,7 +208,7 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
    - 새 진단 코드: Warning `ClothLodMapTrimmed`(이 절·Unreal 교환 20.2절 3), Warning `ClothPhysicsAssetMissing`(Unreal 교환 20.2절 2).
    - 시험: 천 둘·바인딩 둘 임포트 뒤 값·칠한 map·physics asset 참조, 검증 위반 넷(null `data`·이름 중복·LOD 표 길이·바인딩 `clothLod` 어긋남 — 코드·`meshFailure`, 저장 전이라 메시가 그대로), 없는 physics asset id(`MissingDependency`류 — `OpenAsset` 실패 그대로), 재임포트 보존(LOD 수 같음·늘어남·줄어듦 — 줄 때 경고 하나, 바인딩 옮김, 본 번호 다시 찾기 — 어긋난 번호·없는 이름은 0·기준 본), `replaceSettingsOnReimport` 참이면 명세 값으로 바뀜, 천 없는 명세로 다시 임포트하면(교체) 천이 빈다.
 
-### 6.8 MA9 — 스킨 메시 LOD 축소와 본 제거(개정 53)
+### 6.8 MA9 — 스킨 메시 LOD 축소와 본 제거(개정 55)
 
 UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 본 제거(`MeshBoneReduction.cpp`, 약어 BR)에 대응한다. 줄이는 알고리즘은 정적 메시와 같은 `SimplifyMesh`(5.7절)다.
 

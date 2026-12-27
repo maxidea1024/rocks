@@ -28,6 +28,12 @@ Result<void> FailImport(AssetImportContext& context, AssetDiagnosticCode code, E
 Result<void> ReadImportDocument(AssetImportContext& context, ExchangeClass expected,
                                 ExchangeAsset& asset,
                                 const UnrealExchangeImportOptions*& options) noexcept {
+    return ReadImportDocument(context, Span<const ExchangeClass>(&expected, 1), asset, options);
+}
+
+Result<void> ReadImportDocument(AssetImportContext& context, Span<const ExchangeClass> expected,
+                                ExchangeAsset& asset,
+                                const UnrealExchangeImportOptions*& options) noexcept {
     // 1. 문서(고정 역할 asset — 문맥이 정확히 하나를 준다).
     const AssetImportSource* document = nullptr;
     for (const AssetImportSource& source : context.Sources()) {
@@ -52,7 +58,12 @@ Result<void> ReadImportDocument(AssetImportContext& context, ExchangeClass expec
     }
 
     // 2·3. 클래스와 옵션 objectPath.
-    if (asset.exchangeClass != expected) {
+    bool accepted = false;
+    for (const ExchangeClass type : expected) {
+        accepted = accepted || asset.exchangeClass == type;
+    }
+
+    if (!accepted) {
         return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument);
     }
 

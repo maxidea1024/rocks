@@ -1,0 +1,59 @@
+#pragma once
+
+#include <AnimationGraph/AnimationGraphMesh.h>
+#include <AnimationGraph/AnimationGraphWarning.h>
+#include <Core/Containers/Array.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+
+namespace rocks {
+
+// pose 노드가 공유 자료를 만들 때 받는 문맥이다(Docs/Design/AnimationGraph 14.3절).
+class ROCKS_ANIMATIONGRAPH_API AnimationBindContext {
+public:
+    // node는 pose 노드의 번호이고 경고에 적는다. 연결을 만드는 쪽과 시험이 쓴다.
+    AnimationBindContext(const AnimationGraphMesh& mesh, uint32 node,
+                         Array<AnimationGraphWarning>& warnings, Array<Name>& slots) noexcept
+        : mesh_(mesh), warnings_(warnings), slots_(slots), node_(node) {
+    }
+
+    // 메시의 본이다.
+    const PoseSkeleton& Bones() const noexcept {
+        return *mesh_.bones;
+    }
+
+    // 스켈레톤의 본 표다. 본별 가중은 스켈레톤에서 계산해 메시로 옮긴다.
+    const SkeletonBoneTable& SkeletonBones() const noexcept {
+        return *mesh_.skeletonBones;
+    }
+
+    // 본에 연결한 커브다. 문맥보다 오래 쓰려면 복사한다.
+    Span<const AnimationBoneCurve> BoneCurves() const noexcept {
+        return mesh_.boneCurves;
+    }
+
+    // 이름이 같은 블렌드 마스크다. 없으면 nullptr이다. 문맥보다 오래 쓰려면 복사한다.
+    const AnimationBoneMask* FindMask(Name name) const noexcept;
+
+    // slot이 속한 그룹이다. 없으면 nullptr이다. 문맥보다 오래 쓰려면 복사한다.
+    const Name* FindSlotGroup(Name slot) const noexcept;
+
+    // 이 노드가 slot의 컴포지션을 보인다고 적는다(AnimationGraphBinding::Slots). 오류: 할당 실패.
+    Result<void> AddSlot(Name slot) noexcept;
+
+    // 노드에 적은 것이 스켈레톤에 없다고 알린다. 연결은 그대로 이어 간다. 오류: 할당 실패.
+    Result<void> WarnMissingBone(Name name) noexcept;
+    Result<void> WarnMissingMask(Name name) noexcept;
+    Result<void> WarnMissingSlot(Name name) noexcept;
+    Result<void> WarnMissingBlendProfile(Name name) noexcept;
+
+private:
+    Result<void> Warn(AnimationGraphWarningKind kind, Name name) noexcept;
+
+    const AnimationGraphMesh& mesh_;
+    Array<AnimationGraphWarning>& warnings_;
+    Array<Name>& slots_;
+    uint32 node_;
+};
+
+} // namespace rocks
