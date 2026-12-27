@@ -134,11 +134,11 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 
 - `P(b) + t × N(b) = Q`를 `b`와 `t`에 대해 푼다. `P`와 `N`은 꼭짓점 값의 1차식이라 미지수 셋에 식 셋이다. Newton 세 번이면 된다. 세 법선이 나란하면 한 번에 정확하다.
 - 변위 텍스처를 다시 읽지 않는다. UE는 바탕 삼각형과 만나는 자리에서 시작해 변위를 두 번 평가하며 맞춘다(PYD60).
-- 이웃 픽셀의 무게는 세 꼭짓점을 `t × N_i`만큼 민 삼각형을 지금의 식(5.6.1절)으로 편 것이다.
-- 정점 값의 위치와 이전 위치에 `t × N(b)`를 더한다. 이전 프레임의 변위는 지금과 같다고 본다(UE와 같다).
-- 양면 머티리얼의 앞뒤는 밀기 전 삼각형으로 정한다.
+- 찾은 `t`로 세 꼭짓점의 위치와 이전 위치에 `t × N_i`를 더한다. 그러면 `Q`가 이 삼각형 위의 자리가 되므로, 이 픽셀과 이웃 픽셀의 무게와 위치는 지금의 식(5.6.1절)을 그대로 쓴다. 이전 프레임의 변위는 지금과 같다고 본다(UE와 같다).
+- 양면 머티리얼의 앞뒤는 밀기 전 삼각형의 `b` 자리에서 정한다.
+- 시각화(5.6절, 6.5절)의 음영은 바탕 삼각형으로 계산한다.
 
-변위 섹션의 velocity는 머티리얼 velocity(6.1.2절)로 그린다. 고정 기능 내보내기는 바탕 삼각형 위의 자리를 찾으므로 밀린 표면에서 틀린다.
+변위 섹션의 velocity는 머티리얼 velocity(6.1.2절)로 그린다. 셰이더 trait에서 변위가 WPO와 같으므로(9.4절) 따로 고르는 코드는 없다. 고정 기능 내보내기는 바탕 삼각형 위의 자리를 찾으므로 밀린 표면에서 틀린다.
 
 ## 9.7 틈이 남는 자리
 
@@ -170,6 +170,6 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 | PY12a(끝) | 머티리얼: 핀 낮추기, `EvaluateMaterialDisplacement`, trait, 인스턴스 값, 렌더 머티리얼로 전달 |
 | PY12b(끝) | 격자, factor, 역변환의 공용 식(`Polyte/PolyteTessellation.rsh`, `Polyte/PolyteDisplacement.rsh`, `Shared/PolyteTessellationLayout.h`)과 CPU 참조(`Renderer/PolyteTessellationReference`), 변위 표의 한 줄(`Renderer/PolyteDisplacement`), 시험(`PolyteTessellationTests.cpp`, probe 표 `Polyte.Tessellation`) |
 | PY12c(끝) | `PolyteTessellateGpu`, 변위 표, 경계 상자, UV 밀도, 메인 view와 깊이 전용 목록(그림자, custom depth, 집기, 선택)의 래스터 |
-| PY12d | 셰이딩, velocity |
+| PY12d(끝) | 셰이딩, velocity |
 | PY12e | 자가 검사 장면과 Sandbox 비교 |
 | PY12f | 빌드할 때 굽는 변위 |
