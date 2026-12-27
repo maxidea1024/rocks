@@ -183,24 +183,32 @@ TEST(RetargetSwitch_KeepsTheOthersWhenOneTurnsOff) {
     enum Off : uint32 {
         LeftPlant,
         RightToe,
+        FirstFilterBone,
+        StepBefore,
+        GoalStepBefore,
         OffCount
     };
     const struct {
         StringView step;
         StringView chain;
         StringView field;
+        StringView value;
         StringView kept;
         StringView changed;
     } cases[OffCount] = {
-        {"Plant", "leg_l", "alpha", "thigh_r", "thigh_l"},
-        {"Floor", "leg_r", "toeAlpha", "thigh_l", "toe_r"},
+        {"Plant", "leg_l", "alpha", "0", "thigh_r", "thigh_l"},
+        {"Floor", "leg_r", "toeAlpha", "0", "thigh_l", "toe_r"},
+        // 본의 차례도 바뀐다: head와 hand_l에서 hand_l과 foot_r로.
+        {"Filter", "", "settings.bones[0]", "foot_r", "hand_l", "head"},
+        {"Pin", "", "isEnabled", "false", "head", "finger_l"},
+        {"Weapon", "", "isEnabled", "false", "thigh_l", "upperarm_l"},
     };
     for (const auto& one : cases) {
         SwitchScene scene;
         REQUIRE(scene.ready);
         scene.steps.stretch->isEnabled = false;
         (void)scene.AddProfile("A");
-        scene.Override(scene.AddProfile("Off"), one.step, one.chain, one.field, "0");
+        scene.Override(scene.AddProfile("Off"), one.step, one.chain, one.field, one.value);
         REQUIRE(scene.ready);
         const Bound cycle[] = {scene.Find({"A"}), scene.Find({"Off"})};
         REQUIRE(cycle[0].Get() != nullptr && cycle[1].Get() != nullptr);
@@ -339,6 +347,152 @@ TEST(RetargetSwitch_SharesNoRigWithAnotherMesh) {
     REQUIRE(bound && bound.Value()->IkRigs().Size() == 1);
     CHECK(bound.Value()->IkRigs()[0].Get() != scene.binding->IkRigs()[0].Get());
     CHECK(bound.Value()->IkRigs()[0]->Hierarchy().Matches(scene.target.Input()));
+}
+
+// 한 발가락의 줄에 다른 본을 적은 프로필은 그 줄의 기억을 새로 시작한다.
+TEST(RetargetSwitch_StartsAgainOnAnotherToe) {
+    SwitchScene scene;
+    REQUIRE(scene.ready);
+    scene.steps.plant->isEnabled = false;
+    scene.steps.filter->isEnabled = false;
+    (void)scene.AddProfile("A");
+    scene.Override(scene.AddProfile("Other"), "Floor", "", "settings.toes[0].bone", "foot_r");
+    REQUIRE(scene.ready);
+    const Bound first = scene.Find({"A"});
+    const Bound other = scene.Find({"Other"});
+    REQUIRE(first.Get() != nullptr && other.Get() != nullptr);
+    const usize bones = scene.body.target.Count();
+    Array<Transform3f> fresh(scene.env.allocator);
+    Array<Transform3f> switched(scene.env.allocator);
+    REQUIRE(fresh.TryResize(bones) && switched.TryResize(bones));
+    RetargetRunner runner(scene.env.allocator);
+    REQUIRE(runner.Bind(first));
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        REQUIRE(scene.Step(runner, frame, switched.View()));
+    }
+
+    REQUIRE(runner.SwitchProfiles(other));
+    REQUIRE(scene.Step(runner, 4, switched.View()));
+    RetargetRunner started(scene.env.allocator);
+    REQUIRE(started.Bind(other));
+    REQUIRE(scene.Step(started, 4, fresh.View()));
+    const uint32 foot = scene.body.target.Find("foot_r");
+    const uint32 toe = scene.body.target.Find("toe_l");
+    CHECK(switched[foot].rotation == fresh[foot].rotation);
+    CHECK(switched[toe].rotation != fresh[toe].rotation);
+    CHECK(scene.ready);
+}
+
+// 다른 모듈의 step도 MemoryKind와 CarryMemory만 만들면 이어진다.
+struct FrameCount final : RetargetStepWork {
+    uint32 frames = 0;
+};
+
+const uint8 CountingKind = 0;
+
+class CountingStep final : public RetargetStep {
+public:
+    CountingStep(bool remembers, uint32& seen) noexcept : remembers_(remembers), seen_(seen) {
+    }
+
+    Result<UniquePtr<RetargetStep>> CloneUnbound(Allocator& allocator) const noexcept override {
+        auto made = UniquePtr<CountingStep>::TryMake(allocator, remembers_, seen_);
+        return made ? Result<UniquePtr<RetargetStep>>::Success(Move(made.Value()))
+                    : Result<UniquePtr<RetargetStep>>::Failure(made.Error());
+    }
+
+    Result<bool> Bind(RetargetBindContext&) noexcept override {
+        return Result<bool>::Success(true);
+    }
+
+    Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override {
+        auto made = UniquePtr<FrameCount>::TryMake(allocator);
+        return made ? Result<UniquePtr<RetargetStepWork>>::Success(Move(made.Value()))
+                    : Result<UniquePtr<RetargetStepWork>>::Failure(made.Error());
+    }
+
+    bool Run(RetargetFrame&, RetargetStepWork& work) const noexcept override {
+        seen_ = ++static_cast<FrameCount&>(work).frames;
+        return true;
+    }
+
+    const void* MemoryKind() const noexcept override {
+        return remembers_ ? &CountingKind : nullptr;
+    }
+
+    void CarryMemory(const RetargetStep&, RetargetStepWork& beforeWork,
+                     RetargetStepWork& work) const noexcept override {
+        static_cast<FrameCount&>(work).frames = static_cast<FrameCount&>(beforeWork).frames;
+    }
+
+private:
+    bool remembers_;
+    uint32& seen_;
+};
+
+class CountingGoalStep final : public RetargetGoalStep {
+public:
+    CountingGoalStep(bool remembers, uint32& seen) noexcept : remembers_(remembers), seen_(seen) {
+    }
+
+    Result<UniquePtr<RetargetGoalStep>> CloneUnbound(Allocator& allocator) const noexcept override {
+        auto made = UniquePtr<CountingGoalStep>::TryMake(allocator, remembers_, seen_);
+        return made ? Result<UniquePtr<RetargetGoalStep>>::Success(Move(made.Value()))
+                    : Result<UniquePtr<RetargetGoalStep>>::Failure(made.Error());
+    }
+
+    Result<bool> Bind(RetargetGoalBindContext&) noexcept override {
+        return Result<bool>::Success(true);
+    }
+
+    Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override {
+        auto made = UniquePtr<FrameCount>::TryMake(allocator);
+        return made ? Result<UniquePtr<RetargetStepWork>>::Success(Move(made.Value()))
+                    : Result<UniquePtr<RetargetStepWork>>::Failure(made.Error());
+    }
+
+    void Run(RetargetGoalFrame&, RetargetStepWork& work) const noexcept override {
+        seen_ = ++static_cast<FrameCount&>(work).frames;
+    }
+
+    const void* MemoryKind() const noexcept override {
+        return remembers_ ? &CountingKind : nullptr;
+    }
+
+    void CarryMemory(const RetargetGoalStep&, RetargetStepWork& beforeWork,
+                     RetargetStepWork& work) const noexcept override {
+        static_cast<FrameCount&>(work).frames = static_cast<FrameCount&>(beforeWork).frames;
+    }
+
+private:
+    bool remembers_;
+    uint32& seen_;
+};
+
+TEST(RetargetSwitch_KeepsTheMemoryOfOtherModules) {
+    for (const bool remembers : {true, false}) {
+        IkScene scene(912);
+        scene.AddLimbGoals();
+        uint32 steps = 0;
+        uint32 goalSteps = 0;
+        auto step = UniquePtr<CountingStep>::TryMake(scene.allocator, remembers, steps);
+        auto goalStep = UniquePtr<CountingGoalStep>::TryMake(scene.allocator, remembers, goalSteps);
+        REQUIRE(step && goalStep);
+        scene.AddStep(Move(step.Value()));
+        scene.AddGoalStep(Result<UniquePtr<RetargetGoalStep>>::Success(Move(goalStep.Value())));
+        REQUIRE(scene.BindWithIk());
+        auto next = BindRetarget(scene.retarget, {scene.source.Input(), scene.target.Input()},
+                                 scene.allocator);
+        REQUIRE(next);
+        (void)scene.Run();
+        (void)scene.Run();
+        CHECK(steps == 2 && goalSteps == 2);
+        REQUIRE(scene.runner.SwitchProfiles(next.Value()));
+        (void)scene.Run();
+        CHECK(steps == (remembers ? 3 : 1));
+        CHECK(goalSteps == (remembers ? 3 : 1));
+        CHECK(scene.ready);
+    }
 }
 
 // 두 연결의 메시가 다르면 기억을 잇지 않는다. 종류나 번호가 다른 step도 같다.

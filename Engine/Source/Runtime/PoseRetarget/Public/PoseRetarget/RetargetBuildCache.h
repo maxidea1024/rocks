@@ -24,6 +24,8 @@ struct RetargetBuildCache {
     Array<Rig> rigs;
     // 없다고 이미 알린 프로필의 이름이다.
     Array<Name> unknownProfiles;
+    // 에셋의 잘못을 이미 알렸는지다.
+    bool hasWarnedIssues = false;
 };
 
 } // namespace rocks

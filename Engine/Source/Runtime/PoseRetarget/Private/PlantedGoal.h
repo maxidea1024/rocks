@@ -56,14 +56,15 @@ private:
     bool isPlanted_ = false;
     // 발이 멈춰 있는데도 목표가 너무 멀어져 놓았는지다.
     bool isPulledAway_ = false;
-    // 갈 곳에 붙어 있는지다(MoveTowards).
+    // 갈 곳에 붙어 있는지다(MoveTowards). 스프링으로 도는 동안은 거짓이다.
     bool isTracking_ = true;
     Vec3d position_ = Vec3d::Zero();
     // 고정한 자리와, 그때의 목표의 회전이다.
     Vec3d plant_ = Vec3d::Zero();
     Quatd plantRotation_ = Quatd::Identity();
     Vec3d lastGoal_ = Vec3d::Zero();
-    // 스프링의 속도다(cm/s). 고정한 동안은 땅에서, 놓은 뒤에는 component 공간에서 본 것이다.
+    // 발의 속도다(cm/s). 고정한 동안은 땅에서, 놓은 뒤에는 component 공간에서 본 것이다. 스프링이
+    // 쓴다.
     Vec3d velocity_ = Vec3d::Zero();
     // 풀린 뒤 따라잡으며 가속한 시간이다(초).
     double accelerated_ = 0.0;

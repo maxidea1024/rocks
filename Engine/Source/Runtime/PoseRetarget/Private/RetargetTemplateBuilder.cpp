@@ -145,12 +145,17 @@ Result<void> RetargetTemplateBuilder::WarnUnknownProfile(Name name) noexcept {
         }
     }
 
+    // 적지 못하면 알리지도 않는다. 다시 찾을 때 한 번 알린다.
+    if (auto added = cache_.unknownProfiles.TryPushBack(name); !added) {
+        return added;
+    }
+
     NamePool* const names = assets_.Names();
     auto text =
         names != nullptr ? names->Acquire(name) : Result<NameLease>::Failure(ErrorCode::NotReady);
     Log::Warning(LogPoseRetarget, "Pose Retarget ({Asset}): there is no profile \"{Profile}\"",
                  assetName_, text ? text.Value().View() : StringView());
-    return cache_.unknownProfiles.TryPushBack(name);
+    return Result<void>::Success();
 }
 
 Result<void> RetargetTemplateBuilder::Fill(const PoseRetarget& retarget, Span<const uint32> active,
@@ -159,7 +164,7 @@ Result<void> RetargetTemplateBuilder::Fill(const PoseRetarget& retarget, Span<co
         return named;
     }
 
-    if (warnsIssues) {
+    if (warnsIssues && !cache_.hasWarnedIssues) {
         if (auto warned = WarnIssues(retarget); !warned) {
             return warned;
         }
@@ -206,6 +211,8 @@ Result<void> RetargetTemplateBuilder::WarnIssues(const PoseRetarget& retarget) n
         return checked;
     }
 
+    // 여기부터는 실패하지 않는다.
+    cache_.hasWarnedIssues = true;
     for (const PoseRetargetIssue& issue : issues) {
         StringBuilder<RetargetIssueBytes> text(allocator_);
         AppendPoseRetargetIssue(issue, text);

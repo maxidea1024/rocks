@@ -225,8 +225,6 @@ TEST(RetargetVariants_ReportsMissingMemory) {
     VariantScene scene;
     scene.AddStepHandle(ObjectHandle{});
     REQUIRE(scene.ready);
-    const RigWarnings warnings;
-    REQUIRE(warnings.ready);
     const Name profiles[] = {scene.Number(1), scene.Intern("Gone")};
     const auto find = [&]() noexcept {
         auto made = scene.variants.Find(scene.access, profiles);
@@ -241,6 +239,8 @@ TEST(RetargetVariants_ReportsMissingMemory) {
     uint64 failures = 0;
     for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
         scene.variants.Reset();
+        RigWarnings warnings;
+        REQUIRE(warnings.ready);
         scene.failing.FailOnAttempt(attempt);
         const ErrorCode found = find();
         scene.failing.DisableFailure();
@@ -249,6 +249,9 @@ TEST(RetargetVariants_ReportsMissingMemory) {
         CHECK(scene.variants.KeptCount() == (found == ErrorCode::None ? 1 : 0));
         // 실패한 뒤에도 다시 찾을 수 있다.
         CHECK(find() == ErrorCode::None);
+        // 알리기 전에 실패했으면 다시 찾을 때 알리고, 이미 알렸으면 되풀이하지 않는다.
+        CHECK(warnings.CountWith("the step entry is empty") == 1);
+        CHECK(warnings.CountWith("there is no profile \"Gone\"") == 1);
         CHECK(LodOf(scene.Find({scene.Number(1)})) == 1);
     }
 

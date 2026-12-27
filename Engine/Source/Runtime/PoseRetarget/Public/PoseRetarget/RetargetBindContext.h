@@ -54,12 +54,6 @@ public:
         return target_;
     }
 
-    // 대상 메시의 원래 뼈대다. 기준 pose가 리타깃 pose로 바뀌지 않은 것이다. Bind가 끝나면 쓰지
-    // 못한다.
-    const IkHierarchyInput& TargetMesh() const noexcept {
-        return targetMesh_;
-    }
-
     // 짝지은 사슬이다. 도는 차례다(2.3절).
     Span<const RetargetChainPair> ChainPairs() const noexcept {
         return pairs_;
@@ -119,6 +113,7 @@ public:
 private:
     const RetargetSkeleton& source_;
     const RetargetSkeleton& target_;
+    // 대상 메시의 원래 뼈대다. 기준 pose가 리타깃 pose로 바뀌지 않은 것이다.
     const IkHierarchyInput& targetMesh_;
     Span<const RetargetChainPair> pairs_;
     uint32 step_;

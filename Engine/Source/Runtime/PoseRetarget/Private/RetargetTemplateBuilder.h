@@ -34,8 +34,8 @@ public:
     // warnsIssues는 보지 않는다. 오류: 에셋을 읽지 못함, OutOfMemory.
     Result<void> Activate(const RetargetBuildOptions& options, Array<uint32>& out) noexcept;
 
-    // active의 프로필을 켠 사본을 만든다. Activate 뒤에 한 번 부른다. 오류: BuildRetargetTemplate의
-    // 것.
+    // active의 프로필을 켠 사본을 만든다. Activate 뒤에 한 번 부른다. 에셋의 잘못은 cache마다 한
+    // 번만 알린다. 오류: BuildRetargetTemplate의 것.
     Result<SharedPtr<const RetargetTemplate>> Build(Span<const uint32> active,
                                                     bool warnsIssues) noexcept;
 

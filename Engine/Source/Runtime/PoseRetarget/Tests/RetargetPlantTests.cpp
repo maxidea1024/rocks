@@ -351,6 +351,95 @@ TEST(RetargetPlant_KeepsTheVelocityWhenThePlantChanges) {
     CHECK(fastest > 20.0);
 }
 
+// 프로필이 섞는 방식을 바꿔도 고정한 발은 그 자리에 있다(5.2절).
+TEST(RetargetPlant_StaysWhenTheMethodChanges) {
+    SystemAllocator allocator;
+    SpeedPlantGoalStepSettings settings(allocator);
+    RemoveLimits(settings);
+    settings.blendMethod = PlantBlendMethod::MoveTowards;
+    PlantedGoal memory;
+    Vec3d goal = Vec3d::Zero();
+    const auto play = [&](uint32 frames, double body, double foot, double speed) noexcept {
+        for (uint32 frame = 0; frame < frames; ++frame) {
+            // 몸이 body의 속도로 앞으로 가면 땅은 뒤로 간다.
+            const Transform3d motion(Quatd::Identity(), Vec3d(-body * Frame, 0, 0), Vec3d::One());
+            goal.x += foot * Frame;
+            Advance(memory, settings, goal, speed, Frame, motion);
+        }
+    };
+    // 서 있다가 떼고, 달리다가 딛고, 멈춘다. 딛고 뗄 때의 몸의 속도가 달라도 속도가 쌓이지 않는다.
+    play(10, 0.0, 0.0, Still);
+    for (uint32 round = 0; round < 6; ++round) {
+        play(20, 0.0, 30.0, Moving);
+        play(20, 400.0, -30.0, Moving);
+        play(4, 400.0, -400.0, Still);
+        play(20, 0.0, 0.0, Still);
+    }
+
+    const Vec3d planted = memory.Position();
+    settings.blendMethod = PlantBlendMethod::Spring;
+    for (uint32 frame = 0; frame < 60; ++frame) {
+        play(1, 0.0, 0.0, Still);
+        CHECK(ik_test::NearPoint(memory.Position(), planted, 1.0e-6));
+    }
+}
+
+// 스프링으로 바꾸면 움직이던 속도에서 잇는다.
+TEST(RetargetPlant_KeepsTheSpeedWhenTheMethodChanges) {
+    SystemAllocator allocator;
+    SpeedPlantGoalStepSettings settings(allocator);
+    RemoveLimits(settings);
+    settings.springStrength = 0.5f;
+    settings.blendMethod = PlantBlendMethod::MoveTowards;
+    PlantedGoal memory;
+    constexpr double Speed = 120.0;
+    Vec3d goal = Vec3d::Zero();
+    Vec3d last = Vec3d::Zero();
+    for (uint32 frame = 0; frame <= 10; ++frame) {
+        settings.blendMethod =
+            frame < 10 ? PlantBlendMethod::MoveTowards : PlantBlendMethod::Spring;
+        goal.y += Speed * Frame;
+        Advance(memory, settings, goal, Moving, Frame);
+        const double moved = Distance(memory.Position(), last) / Frame;
+        // 고정하지 않은 첫 프레임은 목표에서 시작한다.
+        CHECK(frame == 0 || (moved > 0.8 * Speed && moved < 1.05 * Speed));
+        last = memory.Position();
+    }
+}
+
+// 스프링은 목표보다 늦다. MoveTowards로 바꾸면 한 번에 붙지 않고 따라잡는다.
+TEST(RetargetPlant_CatchesUpWhenTheMethodChanges) {
+    SystemAllocator allocator;
+    SpeedPlantGoalStepSettings settings(allocator);
+    RemoveLimits(settings);
+    PlantedGoal memory;
+    constexpr double Speed = 360.0;
+    Vec3d goal = Vec3d::Zero();
+    const auto play = [&]() noexcept {
+        const Vec3d before = memory.Position();
+        goal.x += Speed * Frame;
+        Advance(memory, settings, goal, Moving, Frame);
+        return Distance(memory.Position(), before);
+    };
+    for (uint32 frame = 0; frame < 40; ++frame) {
+        (void)play();
+    }
+
+    const double behind = Distance(memory.Position(), goal);
+    CHECK(behind > 10.0);
+    settings.blendMethod = PlantBlendMethod::MoveTowards;
+    const double fastest = static_cast<double>(settings.maxBlendSpeed) * Frame;
+    for (uint32 frame = 0; frame < 60; ++frame) {
+        CHECK(play() <= fastest + 1.0e-6);
+        if (frame == 0) {
+            // 처음에는 거의 가속하지 않는다.
+            CHECK(Distance(memory.Position(), goal) > 0.9 * behind);
+        }
+    }
+
+    CHECK(ik_test::NearPoint(memory.Position(), goal, 1.0e-9));
+}
+
 // 클립은 서 있는데 캐릭터만 움직이면, 발이 정한 거리에서 풀려 몸을 따라온다.
 TEST(RetargetPlant_LetsGoWhenTheBodyLeaves) {
     const Transform3d motion(Quatd::Identity(), Vec3d(-5, 0, 0), Vec3d::One());

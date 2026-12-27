@@ -33,7 +33,8 @@ public:
     // 갖고 있는 조합의 상한이다. 넘으면 가장 오래 찾지 않은 것을 놓고, 처음 놓을 때 경고한다.
     static constexpr usize MaxKept = 16;
 
-    // assets와 allocator는 이 객체보다 오래 살아야 한다. 에셋을 붙들지 않으므로 쓰는 쪽이 붙든다.
+    // assets는 이 객체보다, allocator는 준 사본보다도 오래 살아야 한다. 에셋을 붙들지 않으므로 쓰는
+    // 쪽이 붙든다.
     RetargetVariants(ObjectRegistry& assets, ObjectHandle retarget, Allocator& allocator) noexcept;
     RetargetVariants(const RetargetVariants&) = delete;
     RetargetVariants& operator=(const RetargetVariants&) = delete;
@@ -72,8 +73,6 @@ private:
     RetargetBuildCache cache_;
     // 마지막으로 찾은 것이 맨 뒤다.
     Array<Variant> variants_;
-    // 에셋의 잘못을 이미 알렸는지다.
-    bool isChecked_ = false;
     // 조합이 너무 많다고 이미 알렸는지다.
     bool warnedLimit_ = false;
 };

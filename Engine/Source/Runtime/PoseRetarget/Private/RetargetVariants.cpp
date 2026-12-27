@@ -45,7 +45,7 @@ void RetargetVariants::Reset() noexcept {
     variants_.Clear();
     cache_.rigs.Clear();
     cache_.unknownProfiles.Clear();
-    isChecked_ = false;
+    cache_.hasWarnedIssues = false;
     warnedLimit_ = false;
 }
 
@@ -67,9 +67,7 @@ RetargetVariants::FindWith(const ObjectAccessContext& access,
         }
     }
 
-    auto made = builder.Build(active.View(), !isChecked_);
-    // 메모리가 모자라면 잘못을 다 알리지 못했을 수 있다.
-    isChecked_ = isChecked_ || made || made.Error() != ErrorCode::OutOfMemory;
+    auto made = builder.Build(active.View(), true);
     if (!made) {
         return made;
     }

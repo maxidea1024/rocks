@@ -99,13 +99,20 @@ void PlantedGoal::Advance(const SpeedPlantGoalStepSettings& settings, const Inpu
         isTracking_ = false;
     }
 
+    // 이 뒤에 움직인 것이 이번 프레임의 발의 움직임이다.
+    const Vec3d before = position_;
     const Vec3d destination = isPlanted_ ? plant_ : goal;
     if (settings.blendMethod == PlantBlendMethod::MoveTowards) {
         const Vec3d goalVelocity =
             isPlanted_ ? Vec3d::Zero() : (goal - lastGoal_) * (1.0 / deltaSeconds);
         MoveTowards(settings, destination, goalVelocity, deltaSeconds);
+        // 다음 프레임에 프로필이 스프링으로 바꾸면 이 속도에서 잇는다.
+        velocity_ = (position_ - before) * (1.0 / deltaSeconds);
     } else {
         Spring(static_cast<double>(settings.springStrength), destination, deltaSeconds);
+        // 스프링은 목표보다 늦다. 프로필이 MoveTowards로 바꾸면 따라잡은 뒤에 붙는다.
+        isTracking_ = false;
+        accelerated_ = 0.0;
     }
 
     lastGoal_ = goal;
