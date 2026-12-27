@@ -1,0 +1,95 @@
+# 2. 실행
+
+## 2.1 층
+
+| 층 | 만드는 때 | 담는 것 | 스레드 |
+|---|---|---|---|
+| `PoseRetarget` | 편집, 로드 | 적은 값 | 에셋 스레드 |
+| `RetargetTemplate` | 에셋과 프로필마다 | 두 rig의 사본, 리타깃 pose, 사슬의 짝, 켜진 step(연결 전) | 불변 |
+| `RetargetBinding` | (원본 메시, 대상 메시)마다 | 두 뼈대, 푼 리타깃 pose, 푼 사슬, 연결한 step, 쉬는 까닭 | 불변 |
+| `RetargetRunner` | 캐릭터마다 | 대상 pose, 목표, step의 작업 메모리와 기억 | 한 번에 한 스레드 |
+
+RTG1에서는 `RetargetTemplate`을 코드로 채운다. 에셋에서 만드는 것은 RTG4다.
+
+```cpp
+auto binding = BindRetarget(made, {sourceHierarchy, targetHierarchy}, allocator); // 메시 짝마다
+for (const RetargetBindIssue& issue : binding.Value()->Issues()) { ... }          // 한 번 로그로 낸다
+RetargetRunner runner(allocator);                                                 // 캐릭터마다
+if (auto bound = runner.Bind(binding.Value()); !bound) { ... }
+
+RetargetInput input;                      // 매 프레임
+input.source = sourceComponentPose;       // 원본 메시의 component 공간 변환. 원본의 본 차례
+input.deltaSeconds = 0.016;               // 발 고정과 필터가 쓴다. 0이면 기억을 바꾸지 않는다
+runner.Run(input, targetLocal, required);
+```
+
+## 2.2 리타깃 pose
+
+두 뼈대를 "같은 자세"로 보이게 하는 pose다. 원본의 기준 pose가 T자이고 대상의 것이 A자이면, 대상의 팔을 들어 올린 회전을 적는다. 그러면 원본이 기준에서 돈 만큼을 대상도 여기서부터 돈다.
+
+- 적는 값: 본마다의 회전(메시 기준 pose의 local 회전 뒤에 곱한다), 골반의 이동(메시 공간). 적지 않은 본은 메시의 기준 pose 그대로다.
+- 푸는 차례(UE `AddOrUpdateRetargetPose`): 기준 pose의 component를 구한다 → 골반에 이동을 더한다 → 적은 회전으로 local 회전을 바꾼다 → component를 다시 구한다.
+- 메시에 없는 본의 회전은 쓰지 않고 알리지 않는다. 본이 더 많은 메시에서 만든 pose를 함께 쓰기 때문이다.
+- 원본과 대상이 따로 여러 개를 가질 수 있고 이름으로 고른다. 이름이 비면 메시의 기준 pose다.
+- 원본의 크기 step(4.4절)이 있으면 원본의 리타깃 pose에도 같은 크기를 곱한다.
+
+## 2.3 본 사슬
+
+사슬은 시작 본에서 끝 본까지 이어진 본들이다. 예: 왼팔 = 위팔, 아래팔, 손. 두 뼈대의 본 수가 달라도 사슬끼리 짝지으면 옮길 수 있다. 사슬에 목표 이름을 적으면 IK step이 끝 본을 목표로 끌 수 있다.
+
+연결할 때 푼다:
+
+| 값 | 뜻 |
+|---|---|
+| 본 번호 | 시작에서 끝의 차례. 끝 본이 시작 본이거나 그 자손이 아니면 그 사슬만 쉰다 |
+| 본마다의 비율 | 리타깃 pose에서 시작 본부터 그 본까지의 길이 / 사슬의 길이. 본이 하나면 1이다. 길이가 1e-4 이하면 고르게 나눈다 |
+| 리타깃 pose의 component와 local | 사슬의 본과 사슬의 부모 |
+
+비율 t에서의 변환은 양옆 본의 자리와 회전을 섞은 것이다(회전은 짧은 쪽). 본이 하나인 사슬은 언제나 그 본이다.
+
+짝은 대상 사슬마다 원본 사슬 하나다. 원본이 없는 대상 사슬은 옮기지 않고 부모를 따라간다. 이것은 잘못이 아니라 알리지 않는다. 한 원본 사슬을 여러 대상 사슬이 써도 된다.
+
+사슬은 시작 본의 번호 차례로 돈다. 같으면 본이 적은 것이 먼저다. 한 본이 두 사슬에 들면 뒤의 것이 이긴다. 연결할 때 알린다.
+
+## 2.4 도는 차례
+
+1. 원본 pose를 읽는다. 자리와 회전만 쓴다. 크기는 component 자리에 이미 들어 있다.
+2. 대상 pose를 대상의 리타깃 pose로 채운다.
+3. 켜진 step을 적은 차례대로 돌린다. 앞 step의 결과가 뒤 step의 입력이다.
+4. local로 바꿔 내보낸다.
+
+보통의 목록: 골반 → 사슬 → IK(목표 만들기, 보폭, 발 고정) → 본 고정 → 루트 모션.
+
+`RetargetStep`의 틀은 IK 솔버와 같다:
+
+```cpp
+class RetargetStep {
+public:
+    virtual Result<UniquePtr<RetargetStep>> CloneUnbound(Allocator& allocator) const noexcept = 0;
+    // 본과 사슬을 찾아 둔다. 거짓이면 쉰다. 까닭은 context에 적는다.
+    virtual Result<bool> Bind(RetargetBindContext& context) noexcept = 0;
+    virtual Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept;
+    // 여러 캐릭터가 함께 쓰므로 자기 상태를 바꾸지 않는다. 기억은 work에 둔다.
+    virtual void Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept = 0;
+};
+```
+
+`RetargetFrame`이 주는 것: 원본 pose(읽기), 대상 pose(`IkPose`), 앞의 골반 step이 적은 값(비율, 고친 거리 — 3.1절), 목표(IK step 안에서), 시간, 커브. 결과가 유한하지 않은 step은 그 step 앞의 pose로 되돌리고 한 번 알린다(IKD7).
+
+## 2.5 사슬에 없는 본
+
+`IkPose`에서 본을 옮기면 자손이 따라오므로, 사슬 사이의 본(척추와 머리 사이의 목)과 사슬에 없는 자손(손가락, 무기 본)은 리타깃 pose의 local 그대로 부모에 붙어 있다. 원본의 움직임을 주려면 사슬을 만들거나 본 고정 step(4.3절)을 쓴다.
+
+## 2.6 크기
+
+- 원본에서 움직인 크기는 옮기지 않는다(UE와 같다). 자리에는 들어 있다.
+- 대상의 본은 메시 기준 pose의 크기를 지킨다. 크기가 2인 본 아래의 자식도 component 공간에서 제자리에 놓인다.
+- 크기를 옮기는 step은 본 고정의 크기 복사뿐이다.
+
+## 2.7 LOD와 순간 이동
+
+- step마다 `lodLimit`이 있다. −1이면 늘 돌고, 0 이상이면 메시의 LOD가 그 값 이하일 때만 돈다. IK step의 목표 step은 IK step이 쉬면 함께 쉰다.
+- 노드에도 전체와 IK만의 상한이 있다(5.3절).
+- LOD로 빠진 본은 `required`에 없다. 사슬의 가운데 본이 빠질 수는 없고(부모가 늘 들어 있다) 끝 본들이 빠질 수 있다. 빠진 본은 계산하지 않고 비율은 바꾸지 않는다. 그래서 LOD가 바뀌어도 남은 본의 결과가 같다. IK step은 끝 본이 빠진 목표만 쉰다.
+- 원본은 모든 본이 있어야 한다. 원본 메시의 LOD로 빠진 본은 원본의 리타깃 pose의 local로 부모에 잇는다. UE는 원본의 마지막 값을 쓴다.
+- 기억이 있는 step(발 고정, 필터)은 `RetargetRunner::Forget()`이 지운다. 클립을 처음부터 다시 틀거나 순간 이동했을 때 부른다.

@@ -51,7 +51,7 @@ const IkRigSolveResult result = runner.Solve({componentToWorld}, localPose, requ
 - `ClearGoal(name)`은 목표 하나를, `ClearGoals()`는 모두를 지운다. 매 프레임 지우고 다시 주어도 `sourceBone`은 이름이 바뀔 때만 다시 찾는다.
 - 볼 메시(`previewMesh`)는 편집기를 만들 때(IK6) 더한다.
 - 뼈대를 복사해 담지 않는다. UE는 미리 보기 메시의 뼈대를 에셋에 담아 메시를 바꾸면 에셋이 바뀐다. Rocks는 이름만 담고 메시에 연결할 때 찾는다.
-- 본 사슬(리타깃)은 리타깃 문서가 정한 뒤 필드를 더한다.
+- 본 사슬과 골반 필드는 리타깃의 RTG4에서 더한다([포즈 리타깃 5.1절](../PoseRetarget/05-AssetGame.ko.md)).
 
 ## 5.2 그래프 노드(IK4)
 
