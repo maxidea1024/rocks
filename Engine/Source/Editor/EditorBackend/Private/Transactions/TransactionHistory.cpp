@@ -1667,6 +1667,11 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
                                        : Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (depth_ == 1 && held_) {
+        holdRefused_ = true;
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     if (depth_ == 1) {
         // 닫기 직전 통지 안에서 같은 Transaction을 다시 닫지 않는다(40.16절 1).
         if (closing_) {
@@ -1737,6 +1742,11 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         return HasId(canceledIds_, id)
                    ? Result<TransactionOutcome>::Success(TransactionOutcome{})
                    : Result<TransactionOutcome>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (held_) {
+        holdRefused_ = true;
+        return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
     // 닫기 직전 통지 안·준비 구간 안의 취소는 Busy다(40장 40.15절 3·40.16절 1 — 이미 취소된 id는

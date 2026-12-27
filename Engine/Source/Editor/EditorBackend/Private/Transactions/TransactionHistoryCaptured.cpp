@@ -1,5 +1,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 
+#include <Core/Containers/HashMap.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectRegistry.h>
 
 // 떠 둔 값으로 뒤늦게 기록하거나 되돌리는 연산이다(Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절
@@ -37,6 +39,62 @@ Result<void> TransactionHistory::CaptureForRecord(ObjectHandle object,
     return CaptureInto(object, capture);
 }
 
+Result<void> TransactionHistory::ShareFirstPackages(Allocator& allocator,
+                                                    Span<ObjectCapture> captures) noexcept {
+    HashMap<AssetId, usize, SeededHash<AssetId>> firsts(allocator);
+    for (usize index = 0; index < captures.Size(); ++index) {
+        ObjectCapture& capture = captures[index];
+        if (capture.IsEmpty() || !capture.hasPackage_) {
+            continue;
+        }
+
+        if (const usize* first = firsts.Find(capture.package_.package)) {
+            capture.package_ = captures[*first].package_;
+        } else if (auto added = firsts.Insert(capture.package_.package, index); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TransactionHistory::CollectOpenFields(Array<RecordedFieldId>& out) const noexcept {
+    if (depth_ == 0) {
+        return Result<void>::Success();
+    }
+
+    for (const UniquePtr<TransactionStep>& step : transactions_[transactions_.Size() - 1]->steps_) {
+        for (const UniquePtr<TransactionTarget>& target : step->targets) {
+            for (const TransactionField& field : target->fields) {
+                if (!field.confirmed) {
+                    continue;
+                }
+
+                if (auto added = out.TryPushBack(RecordedFieldId{target->object, field.field});
+                    !added) {
+                    return added;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TransactionHistory::HoldOpen(uint64 id) noexcept {
+    if (depth_ != 1 || id != openId_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (held_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    held_ = true;
+    holdRefused_ = false;
+    return Result<void>::Success();
+}
+
 Result<void> TransactionHistory::RecordCaptured(uint64 id, Span<ObjectCapture> captures) noexcept {
     if (auto entered = CheckStructuralEntry(); !entered) {
         return entered;
@@ -52,8 +110,12 @@ Result<void> TransactionHistory::RecordCaptured(uint64 id, Span<ObjectCapture> c
     }
 
     usize count = 0;
+    usize fieldCount = 0;
     for (const ObjectCapture& capture : captures) {
-        count += capture.IsEmpty() ? 0 : 1;
+        if (!capture.IsEmpty()) {
+            ++count;
+            fieldCount += capture.target_->fields.Size();
+        }
     }
 
     if (count == 0) {
@@ -67,7 +129,13 @@ Result<void> TransactionHistory::RecordCaptured(uint64 id, Span<ObjectCapture> c
     }
 
     TransactionStep& step = *made.Value();
+    // 뜰 때의 고정이다. 다시 고정하다 실패하면 되돌릴 값의 참조가 회수되지 않게 돌려놓는다.
+    Array<Array<RootRef<Object>>> oldPins(allocator_);
     Result<void> room = step.targets.TryReserve(count);
+    if (room) {
+        room = oldPins.TryReserve(fieldCount);
+    }
+
     if (room) {
         room = transaction.steps_.TryReserve(transaction.steps_.Size() + 1);
     }
@@ -82,17 +150,34 @@ Result<void> TransactionHistory::RecordCaptured(uint64 id, Span<ObjectCapture> c
 
     // 뜰 때의 고정은 구조 단계가 덮는 객체도 붙잡는다. 기록에 들면 그런 객체를 놓아야 회수가 된다.
     // 붙잡지 못한 대상은 기록을 막지 않는다(적용이 그 객체의 실패로 알린다).
-    for (ObjectCapture& capture : captures) {
-        if (capture.IsEmpty()) {
+    ErrorCode pinError = ErrorCode::None;
+    for (usize index = 0; pinError == ErrorCode::None && index < captures.Size(); ++index) {
+        if (captures[index].IsEmpty()) {
             continue;
         }
 
-        for (TransactionField& field : capture.target_->fields) {
-            if (auto pinned = PinReferences(transaction, field);
-                !pinned && pinned.Error() == ErrorCode::OutOfMemory) {
-                return pinned;
+        for (TransactionField& field : captures[index].target_->fields) {
+            (void)oldPins.TryPushBack(Move(field.pins));
+            if (auto kept = PinReferences(transaction, field);
+                !kept && kept.Error() == ErrorCode::OutOfMemory) {
+                pinError = kept.Error();
+                break;
             }
         }
+    }
+
+    if (pinError != ErrorCode::None) {
+        usize next = 0;
+        for (ObjectCapture& capture : captures) {
+            for (usize index = 0; !capture.IsEmpty() && next < oldPins.Size() &&
+                                  index < capture.target_->fields.Size();
+                 ++index) {
+                capture.target_->fields[index].pins = Move(oldPins[next]);
+                ++next;
+            }
+        }
+
+        return Result<void>::Failure(pinError);
     }
 
     // 여기부터 실패하지 않는다. 상자는 되돌릴 쪽 값이다.
@@ -122,7 +207,8 @@ Result<void> TransactionHistory::RecordCaptured(uint64 id, Span<ObjectCapture> c
 }
 
 Result<TransactionOutcome> TransactionHistory::RevertCaptured(Span<ObjectCapture> captures,
-                                                              StringView title) noexcept {
+                                                              StringView title,
+                                                              bool othersChanged) noexcept {
     using Outcome = Result<TransactionOutcome>;
     if (Reentered() || recordNotifying_ > 0 || replacing_ || preparing_ || openEditCount_ != 0) {
         return Outcome::Failure(ErrorCode::Busy);
@@ -144,6 +230,7 @@ Result<TransactionOutcome> TransactionHistory::RevertCaptured(Span<ObjectCapture
         return Outcome::Failure(opened.Error());
     }
 
+    transaction.outsideChange_ = othersChanged;
     TransactionStep& step = *opened.Value();
     // step.targets와 같은 순서의 captures 색인이다(실패하면 제자리에 돌려놓는다).
     Array<usize> sources(allocator_);

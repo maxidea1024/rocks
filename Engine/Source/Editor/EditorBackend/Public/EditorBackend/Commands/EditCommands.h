@@ -160,7 +160,8 @@ public:
     // 객체 하나라도 실패하면 거기서 멈추고 앞선 객체까지 모두 되돌린다(Failed). 되돌리는 것은
     // 저장되는 필드뿐이다. World의 객체 생성과 파괴는 필드로 되돌릴 수 없어 거부된다
     // (Unsupported). 고칠 수 없는 패키지의 객체를 바꾸면 PermissionDenied다. 함수가 편집이나
-    // Transaction을 열어 두거나 이 Transaction을 스스로 끝내면 Busy다.
+    // Transaction을 열어 두거나 이 Transaction을 스스로 끝내려 하면 Busy다(끝내는 것은 거절된다).
+    // targets와 title은 복사하므로 함수가 선택 목록을 바꿔도 된다.
     //
     // 1–5단계와 8단계를 본다. 열린 Transaction 안에서는 부를 수 없다(Busy — 실패했을 때 바깥
     // 편집까지 취소하게 된다). World 문서가 Tick·hook 안이어도 Busy다. 그 객체의 버튼이 아닌

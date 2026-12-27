@@ -4,8 +4,9 @@
 #include "ButtonPressRecorder.h"
 #include "CommandValidation.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
-#include <EditorBackend/AssetEditing/RecordedEdit.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/EditorButtons.h>
@@ -26,10 +27,10 @@ struct PressOutcome {
     bool finished = true;
 };
 
-// 함수가 돌아온 뒤 누르기의 Transaction만 그대로 열려 있는지다. 함수가 스스로 끝냈거나, 자기 범위나
-// 여러 프레임짜리 편집을 닫지 않았으면 거짓이다.
-bool OnlyPressIsOpen(const TransactionHistory& history, uint64 id) noexcept {
-    return history.OpenId() == id && history.Depth() == 1 && history.OpenEditCount() == 0;
+// 함수가 돌아온 뒤 누르기의 Transaction만 그대로 열려 있는지다. 함수가 그것을 끝내거나 취소하려
+// 했거나, 자기 범위나 여러 프레임짜리 편집을 닫지 않았으면 거짓이다.
+bool OnlyPressIsOpen(const TransactionHistory& history) noexcept {
+    return !history.HoldRefused() && history.Depth() == 1 && history.OpenEditCount() == 0;
 }
 
 PressOutcome CallTargets(TransactionHistory& history, ButtonPressRecorder& recorder,
@@ -38,6 +39,14 @@ PressOutcome CallTargets(TransactionHistory& history, ButtonPressRecorder& recor
     PressOutcome outcome;
     ObjectRegistry& registry = history.Registry();
     const ObjectAccessContext& access = history.Access();
+    // 함수가 누르기의 Transaction을 끝내면 앞뒤 기록이 갈라진다. 끝내려는 것을 거절하고 실패로
+    // 만든다.
+    if (auto held = history.HoldOpen(id); !held) {
+        outcome.error = held.Error();
+        outcome.finished = false;
+        return outcome;
+    }
+
     // 프레임 사이에 부르므로 함수 안의 API가 쓸 실행 문맥을 연다.
     ObjectAccessScope current(access);
     EditorScriptScope scripts(registry, recorder);
@@ -46,10 +55,10 @@ PressOutcome CallTargets(TransactionHistory& history, ButtonPressRecorder& recor
             CallEditorButton(registry, access, targets[index], function);
         outcome.finished = pressed.finished;
         outcome.error = pressed.error;
-        if (pressed.Succeeded() && !OnlyPressIsOpen(history, id)) {
+        if (pressed.Succeeded() && !OnlyPressIsOpen(history)) {
             Log::Error(LogEditorBackend,
-                       "The editor button '{Title}' left an edit open or closed the transaction it "
-                       "ran in",
+                       "The editor button '{Title}' left an edit open or tried to close the "
+                       "transaction it ran in",
                        title);
             outcome.error = ErrorCode::Busy;
         }
@@ -64,6 +73,7 @@ PressOutcome CallTargets(TransactionHistory& history, ButtonPressRecorder& recor
         }
     }
 
+    history.ReleaseHold();
     return outcome;
 }
 
@@ -89,26 +99,66 @@ Result<void> RecordPress(TransactionHistory& history, ButtonPressRecorder& recor
     return history.RecordStructural(step);
 }
 
-// 실패한 누르기를 모두 되돌린다. 뒤의 편집부터 되돌린 뒤, 기록에 넣지 못한 뜬 값을 되쓴다.
-bool RevertPress(TransactionHistory& history, ButtonPressRecorder& recorder,
-                 StringView title) noexcept {
-    bool reverted = !recorder.MissedChange();
-    // 함수가 이 Transaction을 끝내고 새로 연 것이 남았으면 그것도 함수의 편집이다.
-    if (const uint64 open = history.OpenId(); open != 0) {
-        reverted = CancelFailedEdit(history, open, title) && reverted;
-        // 취소하지 못하면 CancelFailedEdit가 한 겹을 닫는다. 함수가 겹쳐 연 것까지 닫는다.
-        while (history.OpenId() == open && history.End(open)) {
+// 되돌리지 못한 객체의 패키지를 dirty로 둔다(값이 디스크와 다를 수 있다).
+void MarkKeptChanges(TransactionHistory& history, ButtonPressRecorder& recorder) noexcept {
+    for (const ObjectCapture& capture : recorder.Captures()) {
+        if (!capture.IsEmpty()) {
+            const ObjectHandle object = capture.Object();
+            history.MarkPackages(Span<const ObjectHandle>(&object, 1));
         }
+    }
+}
+
+// 취소하지 못한 누르기를 닫는다. 값은 바뀐 채이므로 뜬 값을 기록에 넣어 사용자가 실행 취소할 수
+// 있게 한다. 넣지도 못하면 패키지를 dirty로 둔다. 열어 두면 뒤의 편집이 모두 이 Transaction에 든다.
+void CloseUnreverted(TransactionHistory& history, ButtonPressRecorder& recorder, uint64 id,
+                     StringView title) noexcept {
+    if (auto recorded = history.RecordCaptured(id, recorder.Captures()); !recorded) {
+        MarkKeptChanges(history, recorder);
+    }
+
+    if (auto ended = history.End(id); !ended) {
+        Log::Error(LogEditorBackend, "The transaction '{Title}' could not be closed ({Error})",
+                   title, ErrorCodeName(ended.Error()));
+    }
+}
+
+// 실패한 누르기를 모두 되돌린다. 뒤의 편집부터 되돌린 뒤, 뜬 값을 되쓴다.
+bool RevertPress(TransactionHistory& history, ButtonPressRecorder& recorder, uint64 id,
+                 StringView title) noexcept {
+    // 함수가 겹쳐 열고 닫지 않은 범위를 닫는다.
+    while (history.OpenId() == id && history.Depth() > 1 && history.End(id)) {
+    }
+
+    auto canceled = history.Cancel(id);
+    if (!canceled) {
+        Log::Error(LogEditorBackend,
+                   "The editor button '{Title}' failed and its changes could not be reverted "
+                   "({Error})",
+                   title, ErrorCodeName(canceled.Error()));
+        CloseUnreverted(history, recorder, id, title);
+        return false;
+    }
+
+    const TransactionOutcome& outcome = canceled.Value();
+    bool reverted = !recorder.MissedChange();
+    if (outcome.objects.failed != 0 || outcome.structuralFailed != 0 || outcome.incomplete) {
+        Log::Error(LogEditorBackend,
+                   "The editor button '{Title}' failed and left {Count} object(s) changed "
+                   "({Error})",
+                   title, outcome.objects.failed, ErrorCodeName(outcome.objects.firstError));
+        reverted = false;
     }
 
     if (recorder.ChangedCount() != 0) {
-        auto written = history.RevertCaptured(recorder.Captures(), title);
+        auto written = history.RevertCaptured(recorder.Captures(), title, recorder.MissedChange());
         const ErrorCode error = written ? written.Value().objects.firstError : written.Error();
         if (!written || written.Value().objects.failed != 0) {
             Log::Error(LogEditorBackend,
                        "The editor button '{Title}' failed and its changes could not be reverted "
                        "({Error})",
                        title, ErrorCodeName(error));
+            MarkKeptChanges(history, recorder);
             reverted = false;
         }
     }
@@ -141,6 +191,12 @@ ButtonPressResult EditCommands::PressButton(const CommandHeader& header,
         return result;
     }
 
+    // 같은 Registry를 고치는 다른 문서의 버튼이 도는 중이다. 관찰하는 구간은 겹쳐 열 수 없다.
+    if (history.Registry().ObservesEditorWrites()) {
+        Reject(command, CommandIssue::Busy, NoTargetIndex, ErrorCode::Busy);
+        return result;
+    }
+
     if (auto idle = history.CheckIdle(); !idle) {
         Reject(command, CommandIssue::Busy, NoTargetIndex, idle.Error());
         return result;
@@ -155,7 +211,21 @@ ButtonPressResult EditCommands::PressButton(const CommandHeader& header,
         return result;
     }
 
-    const StringView scopeTitle = title.IsEmpty() ? PressButtonTitle : title;
+    // 함수가 선택 목록이나 버튼 글을 바꿀 수 있다. 부르는 쪽의 목록과 글을 다시 읽지 않는다.
+    Array<ObjectHandle> objects(allocator_);
+    String ownTitle(allocator_);
+    Result<void> copied = objects.TryAppend(targets);
+    if (copied) {
+        copied = ownTitle.TryAssign(title.IsEmpty() ? PressButtonTitle : title);
+    }
+
+    if (!copied) {
+        Fail(command, copied.Error());
+        command.revision = document->Revision();
+        return result;
+    }
+
+    const StringView scopeTitle = ownTitle.View();
     auto begun = history.Begin(scopeTitle);
     if (!begun) {
         Fail(command, begun.Error());
@@ -165,7 +235,8 @@ ButtonPressResult EditCommands::PressButton(const CommandHeader& header,
 
     const uint64 id = begun.Value();
     ButtonPressRecorder recorder(allocator_, history);
-    const PressOutcome pressed = CallTargets(history, recorder, targets, function, id, scopeTitle);
+    const PressOutcome pressed =
+        CallTargets(history, recorder, objects.View(), function, id, scopeTitle);
     result.finished = pressed.finished;
     ErrorCode error = pressed.error;
     command.targetIndex = pressed.targetIndex;
@@ -184,7 +255,11 @@ ButtonPressResult EditCommands::PressButton(const CommandHeader& header,
     if (error == ErrorCode::None) {
         CloseScope(history, id);
     } else {
-        result.reverted = RevertPress(history, recorder, scopeTitle);
+        result.reverted = RevertPress(history, recorder, id, scopeTitle);
+        if (!result.reverted) {
+            history.NoteUnrecorded();
+        }
+
         Fail(command, error);
     }
 

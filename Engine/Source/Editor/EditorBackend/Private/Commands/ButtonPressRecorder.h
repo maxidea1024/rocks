@@ -39,7 +39,9 @@ public:
     Result<void> OnCreated(ObjectHandle object) noexcept override;
 
     // 구간을 닫은 뒤 한 번 부른다. 알려진 객체를 다시 encode해 달라진 필드만 Captures에 남긴다.
-    // 견주지 못한 객체는 뜬 필드를 모두 남긴다(되돌릴 수 있게).
+    // 견주지 못한 객체는 뜬 필드를 모두 남긴다(되돌릴 수 있게). 함수 안의 편집이 열린 Transaction에
+    // 기록한 필드는 값이 같아도 남긴다. 그 기록은 중간 값을 담아, 앞 값이 없으면 되돌린 뒤의 값이
+    // 누르기 전과 달라진다. 누르기의 Transaction이 열려 있을 때 부른다.
     //
     // 오류: 고칠 수 없는 패키지의 객체가 달라졌음 PermissionDenied, 뜨지 못한 객체가 달라졌음은 그
     // 뜨기 오류, 견주지 못함(할당 실패 등)은 그 오류. 객체나 그 참조 대상이 이미 없어 encode하지
@@ -53,7 +55,8 @@ public:
 
     uint32 ChangedCount() const noexcept;
 
-    // 뜨지 못한 객체가 바뀌었을 수 있는지다. 참이면 누르기를 온전히 되돌렸다고 할 수 없다.
+    // 뜨지 못한 객체가 바뀌었을 수 있는지다. 참이면 누르기를 온전히 되돌렸다고 할 수 없고, 그
+    // 객체의 패키지는 이미 dirty다.
     bool MissedChange() const noexcept {
         return missed_;
     }
@@ -65,8 +68,13 @@ private:
         bool present = false;
         uint32 wireType = 0;
         ContentHash hash{};
+        // 함수 안의 편집이 이 필드를 기록했다(KeepChanges가 앞 표지에 적는다).
+        bool recorded = false;
 
-        bool operator==(const FieldMark&) const noexcept = default;
+        bool SameContent(const FieldMark& other) const noexcept {
+            return field == other.field && present == other.present && wireType == other.wireType &&
+                   hash == other.hash;
+        }
     };
 
     // 알려진 객체 하나다. captures_의 같은 색인이 그 앞 값이다.
@@ -87,6 +95,10 @@ private:
 
     // object를 뜨고 watched_ 색인이나 SkippedObject를 준다. 오류는 자리를 잡지 못한 할당 실패다.
     Result<uint32> Watch(ObjectHandle object) noexcept;
+    // 뜨지 못한 object가 바뀌었을 수 있다고 적고 패키지를 dirty로 둔다.
+    void Miss(ObjectHandle object) noexcept;
+    // 열린 Transaction이 기록한 필드의 앞 표지에 recorded를 적는다.
+    Result<void> MarkRecordedFields() noexcept;
     // object의 저장되는 필드마다 내용 표지를 marks에 채운다.
     Result<void> MarkFields(ObjectHandle object, Array<FieldMark>& marks) noexcept;
     static Result<uint32> NumberReference(ObjectHandle target, bool weak, void* user) noexcept;

@@ -13,6 +13,7 @@
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Object/EditObjects.h>
 #include <Object/EditorScriptScope.h>
+#include <Object/EditorWriteObserver.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -63,6 +64,14 @@ Guid ButtonId(StringView name) noexcept {
 
     return Guid{};
 }
+
+// 모두 받아들이는 관찰자다.
+class AcceptWrites final : public EditorWriteObserver {
+public:
+    Result<void> OnBeforeWrite(ObjectHandle, EditorWriteCertainty) noexcept override {
+        return Result<void>::Success();
+    }
+};
 
 // Registry 하나를 편집하는 문서다. excluded는 문서 밖의 객체다.
 class PressDocument final : public EditDocument {
@@ -305,6 +314,8 @@ struct PressBench {
     PressDocument document;
     EditDocuments documents;
     EditCommands commands;
+    // 부르는 쪽이 넘긴 대상 목록이다(함수가 바꿔 본다).
+    ObjectHandle* sharedTargets = nullptr;
     // 버튼이 닫지 않고 남긴 끌기다.
     InteractiveEdit drag;
 };
@@ -429,6 +440,90 @@ TEST(PressButton_InnerEditsKeepTheOrder) {
         CHECK(bench.Presses(bench.first) == 60 && bench.Presses(bench.second) == 50);
         CHECK(bench.Dirty(ButtonPackage));
     }
+}
+
+// 함수가 끝에 값을 되돌려 놓아도 안의 편집 기록에는 중간 값이 있다. undo와 실패의 되돌리기는 그
+// 중간 값이 아니라 누르기 전 값으로 끝난다.
+TEST(PressButton_InnerEditWithTheSameFinalValue) {
+    const PressBench::Action actions[] = {
+        [](PressBench& self) noexcept {
+            self.SetPresses(self.second, 20);
+            CHECK(self.EditPresses(self.second, 30) == ErrorCode::None);
+            self.SetPresses(self.second, SecondPresses);
+        },
+        [](PressBench& self) noexcept {
+            self.SetPresses(self.second, 20);
+            CHECK(self.EditPresses(self.second, 30) == ErrorCode::None);
+            self.SetPresses(self.second, SecondPresses);
+            (void)EditorScriptScope::RefuseChange(self.registry, ErrorCode::Unsupported);
+        },
+    };
+    const bool cases[] = {false, true};
+    for (const bool fails : cases) {
+        SystemAllocator allocator;
+        PressBench bench(allocator);
+        REQUIRE(bench.Start());
+        REQUIRE(bench.OnClear(bench.first, actions[fails ? 1 : 0]));
+        const ButtonPressResult pressed = bench.Press("Clear", bench.first);
+        CHECK(pressed.command.IsSuccess() == !fails);
+        CHECK(pressed.reverted);
+        if (!fails) {
+            CHECK(bench.Presses(bench.second) == SecondPresses);
+            REQUIRE(bench.History().UndoCount() == 1);
+            REQUIRE(bench.History().Undo());
+            CHECK(bench.Untouched());
+            REQUIRE(bench.History().Redo());
+            CHECK(bench.Presses(bench.first) == 0);
+            CHECK(bench.Presses(bench.second) == SecondPresses);
+            REQUIRE(bench.History().Undo());
+        }
+
+        CHECK(bench.Untouched());
+        CHECK(bench.History().UndoCount() == 0);
+        CHECK(!bench.Dirty(ButtonPackage));
+    }
+}
+
+// 읽기만 한 객체가 처음 뜬 깨끗한 상태를 쥐고 버려져도, 실패한 누르기의 패키지는 깨끗하게 돌아간다.
+TEST(PressButton_FirstPackageStateIsKept) {
+    SystemAllocator allocator;
+    PressBench bench(allocator);
+    REQUIRE(bench.Start());
+    REQUIRE(bench.tracker.Assign(bench.nest, TestPackageId(ButtonPackage)));
+    REQUIRE(bench.OnClear(bench.outside, [](PressBench& self) noexcept {
+        // nest는 읽기만 한다. 새로 만든(뜨지 않는) 객체의 편집이 같은 패키지를 dirty로 만든 뒤
+        // second를 처음 빌린다.
+        (void)self.NestCount();
+        auto made = self.registry.NewObject<EditorButtonTarget>(self.access,
+                                                                TypeIdOf<EditorButtonTarget>());
+        if (made) {
+            self.madeRoot = Move(made.Value());
+            CHECK(self.tracker.Assign(self.madeRoot.Handle(), TestPackageId(ButtonPackage)));
+            CHECK(self.EditPresses(self.madeRoot.Handle(), 9) == ErrorCode::None);
+        }
+
+        CHECK(self.Dirty(ButtonPackage));
+        self.SetPresses(self.second, 40);
+        (void)EditorScriptScope::RefuseChange(self.registry, ErrorCode::Unsupported);
+    }));
+    const ButtonPressResult pressed = bench.Press("Clear", bench.outside);
+    CHECK(pressed.command.error == ErrorCode::Unsupported && pressed.reverted);
+    CHECK(bench.Untouched());
+    CHECK(!bench.Dirty(ButtonPackage));
+}
+
+// 함수가 부른 쪽의 대상 목록을 바꿔도 처음 받은 객체를 누른다(선택 목록을 그대로 넘기는 경우).
+TEST(PressButton_TargetsAreCopied) {
+    SystemAllocator allocator;
+    PressBench bench(allocator);
+    REQUIRE(bench.Start());
+    ObjectHandle targets[] = {bench.first, bench.second};
+    bench.sharedTargets = targets;
+    REQUIRE(bench.OnClear(
+        bench.first, [](PressBench& self) noexcept { self.sharedTargets[1] = ObjectHandle{}; }));
+    const ButtonPressResult pressed = bench.Press("Clear", targets);
+    CHECK(pressed.command.IsSuccess() && pressed.changedObjects == 2);
+    CHECK(bench.Presses(bench.first) == 0 && bench.Presses(bench.second) == 0);
 }
 
 // 함수가 놓은 참조의 대상은 기록이 붙잡는다: 다른 소유자가 없고 GC가 돌아도 undo가 되돌린다.
@@ -592,6 +687,7 @@ TEST(PressButton_UncapturableObject) {
     CHECK(changed.finished && !changed.reverted);
     CHECK(bench.Untouched());
     CHECK(bench.Count() == 8);
+    CHECK(bench.Dirty(HolderPackage));
 
     // 바꾸기 전에 알리는 함수는 바꾸기 전에 멈춘다.
     bench.SetCount(HolderCount);
@@ -607,20 +703,36 @@ TEST(PressButton_UncapturableObject) {
     CHECK(bench.Count() == HolderCount);
 }
 
-// 함수가 누르기의 Transaction을 스스로 닫거나 취소하면 실패이고, 뜬 값을 직접 되쓴다.
+// 함수가 누르기의 Transaction을 스스로 닫거나 취소하려 하면 거절하고 누르기를 실패로 되돌린다.
 TEST(PressButton_FunctionClosesTheTransaction) {
     const PressBench::Action closers[] = {
         [](PressBench& self) noexcept {
             self.SetPresses(self.second, 70);
-            CHECK(self.History().End(self.History().OpenId()).IsOk());
+            CHECK(ErrorOf(self.History().End(self.History().OpenId())) == ErrorCode::Busy);
+        },
+        // 기록된 편집이 있어도 누르기 도중의 값이 실행 취소 항목으로 남지 않는다.
+        [](PressBench& self) noexcept {
+            self.SetPresses(self.second, 70);
+            CHECK(self.EditPresses(self.second, 80) == ErrorCode::None);
+            CHECK(ErrorOf(self.History().End(self.History().OpenId())) == ErrorCode::Busy);
+            // 여전히 열려 있으므로 누르기와 실행 취소를 겹쳐 부를 수 없다.
+            const ButtonPressResult nested = self.Press("Rebuild", self.second);
+            CHECK(nested.command.issue == CommandIssue::Busy);
+            CHECK(ErrorOf(self.History().Undo()) == ErrorCode::Busy);
         },
         [](PressBench& self) noexcept {
             self.SetPresses(self.second, 70);
-            CHECK(self.History().Cancel(self.History().OpenId()).IsOk());
+            CHECK(ErrorOf(self.History().Cancel(self.History().OpenId())) == ErrorCode::Busy);
         },
-        // 닫고 새로 연 것도 함수의 편집이라 취소한다.
+        // 겹쳐 연 범위의 취소도 누르기의 Transaction을 없애는 것이라 거절한다. 범위는 닫힌다.
         [](PressBench& self) noexcept {
-            CHECK(self.History().End(self.History().OpenId()).IsOk());
+            TransactionScope scope(self.History(), "Inner");
+            CHECK(self.EditPresses(self.second, 70) == ErrorCode::None);
+            CHECK(ErrorOf(scope.Cancel()) == ErrorCode::Busy);
+        },
+        // 닫지 못한 채 새로 연 것은 겹친 범위다.
+        [](PressBench& self) noexcept {
+            CHECK(ErrorOf(self.History().End(self.History().OpenId())) == ErrorCode::Busy);
             CHECK(self.History().Begin("Another").IsOk());
             CHECK(self.EditPresses(self.second, 70) == ErrorCode::None);
         },
@@ -681,6 +793,9 @@ TEST(PressButton_LeakedInteractiveEditIsReported) {
     CHECK(pressed.command.error == ErrorCode::Busy);
     CHECK(!pressed.reverted);
     CHECK(bench.History().Depth() == 0);
+    // 되돌리지 못한 값이 말없이 사라지지 않게 dirty로 남는다.
+    CHECK(bench.Presses(bench.first) == 0);
+    CHECK(bench.Dirty(ButtonPackage));
 
     REQUIRE(bench.drag.IsActive());
     CHECK(bench.drag.Cancel().IsOk());
@@ -718,6 +833,13 @@ TEST(PressButton_Rejects) {
         TransactionScope scope(bench.History(), "Outer");
         CHECK(issueOf(bench.Header(), targets) == CommandIssue::Busy);
         CHECK(bench.History().Depth() == 1);
+    }
+
+    {
+        // 같은 Registry의 다른 버튼이 도는 중이다.
+        AcceptWrites observer;
+        EditorScriptScope running(bench.registry, observer);
+        CHECK(issueOf(bench.Header(), targets) == CommandIssue::Busy);
     }
 
     CommandHeader late = bench.Header();
@@ -772,7 +894,9 @@ TEST(PressButton_AllocationFailureKeepsValuesAndRecordsTogether) {
                 CHECK(bench.History().UndoCount() == 0);
                 CHECK(bench.Presses(bench.first) == FirstPresses);
                 if (!pressed.reverted) {
+                    CHECK(bench.Dirty(ButtonPackage));
                     bench.SetPresses(bench.second, SecondPresses);
+                    bench.tracker.SetDirty(TestPackageId(ButtonPackage), false);
                 }
             }
 
@@ -816,6 +940,44 @@ TEST(RecordCaptured_RefusalsKeepTheCaptures) {
     REQUIRE(history.UndoCount() == 1);
     REQUIRE(history.Undo());
     CHECK(bench.Untouched());
+}
+
+// 붙잡은 Transaction은 놓을 때까지 끝나지 않는다. 겹친 범위는 열고 닫을 수 있다.
+TEST(HoldOpen_RefusesClosingUntilReleased) {
+    SystemAllocator allocator;
+    PressBench bench(allocator);
+    REQUIRE(bench.Start());
+    TransactionHistory& history = bench.History();
+    CHECK(ErrorOf(history.HoldOpen(1)) == ErrorCode::InvalidArgument);
+    auto opened = history.Begin("Held");
+    REQUIRE(opened);
+    const uint64 id = opened.Value();
+    CHECK(ErrorOf(history.HoldOpen(id + 1)) == ErrorCode::InvalidArgument);
+    REQUIRE(history.HoldOpen(id));
+    CHECK(ErrorOf(history.HoldOpen(id)) == ErrorCode::Busy);
+    CHECK(!history.HoldRefused());
+    {
+        TransactionScope inner(history, "Inner");
+        CHECK(ErrorOf(history.HoldOpen(id)) == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(!history.HoldRefused());
+    CHECK(history.Depth() == 1);
+    CHECK(ErrorOf(history.End(id)) == ErrorCode::Busy);
+    CHECK(history.HoldRefused());
+    CHECK(ErrorOf(history.Cancel(id)) == ErrorCode::Busy);
+    CHECK(history.OpenId() == id);
+    history.ReleaseHold();
+    CHECK(history.HoldRefused());
+    CHECK(history.Cancel(id).IsOk());
+
+    // 다음 붙잡기는 새로 센다.
+    auto next = history.Begin("Next");
+    REQUIRE(next);
+    REQUIRE(history.HoldOpen(next.Value()));
+    CHECK(!history.HoldRefused());
+    history.ReleaseHold();
+    REQUIRE(history.End(next.Value()));
 }
 
 // 뜬 값의 직접 되쓰기: 기록을 남기지 않고 앞 값과 앞 dirty로 돌아간다. 막히면 뜬 값이 남아 다시 할

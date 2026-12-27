@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <LevelAssets/LevelBody.h>
 #include <Object/ObjectRegistry.h>
 #include <ObjectSerialization/ObjectRecord.h>
 
@@ -30,7 +31,10 @@ Result<void> ButtonPressRecorder::OnBeforeWrite(ObjectHandle object,
 
         if (!watched) {
             // 확실한 쓰기는 막히므로 바뀌지 않는다. 빌리는 코드는 막을 수 없다.
-            missed_ = missed_ || !certain;
+            if (!certain) {
+                Miss(object);
+            }
+
             return Result<void>::Failure(watched.Error());
         }
 
@@ -44,13 +48,19 @@ Result<void> ButtonPressRecorder::OnBeforeWrite(ObjectHandle object,
     }
 
     if (*known == UnknownObject) {
-        missed_ = missed_ || !certain;
+        if (!certain) {
+            Miss(object);
+        }
+
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     const Watched& entry = watched_[*known];
     if (entry.markError != ErrorCode::None) {
-        missed_ = missed_ || (!certain && entry.captureError != ErrorCode::None);
+        if (!certain && entry.captureError != ErrorCode::None) {
+            Miss(object);
+        }
+
         return Result<void>::Failure(entry.markError);
     }
 
@@ -68,14 +78,19 @@ Result<void> ButtonPressRecorder::OnCreated(ObjectHandle object) noexcept {
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
+void ButtonPressRecorder::Miss(ObjectHandle object) noexcept {
+    missed_ = true;
+    history_.MarkPackages(Span<const ObjectHandle>(&object, 1));
+}
+
 Result<uint32> ButtonPressRecorder::Watch(ObjectHandle object) noexcept {
     using Out = Result<uint32>;
     const usize index = watched_.Size();
-    if (auto room = watched_.TryReserve(index + 1); !room) {
+    if (auto room = watched_.TryEnsureCapacity(index + 1); !room) {
         return Out::Failure(room.Error());
     }
 
-    if (auto room = captures_.TryReserve(index + 1); !room) {
+    if (auto room = captures_.TryEnsureCapacity(index + 1); !room) {
         return Out::Failure(room.Error());
     }
 
@@ -103,11 +118,43 @@ Result<uint32> ButtonPressRecorder::Watch(ObjectHandle object) noexcept {
     return Out::Success(static_cast<uint32>(index));
 }
 
+Result<void> ButtonPressRecorder::MarkRecordedFields() noexcept {
+    Array<RecordedFieldId> recorded(allocator_);
+    if (auto collected = history_.CollectOpenFields(recorded); !collected) {
+        return collected;
+    }
+
+    for (const RecordedFieldId& each : recorded) {
+        const uint32* known = known_.Find(each.object);
+        if (known == nullptr || *known >= watched_.Size()) {
+            continue;
+        }
+
+        for (FieldMark& mark : watched_[*known].marks) {
+            mark.recorded = mark.recorded || mark.field == each.field;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ButtonPressRecorder::KeepChanges() noexcept {
     ErrorCode error = ErrorCode::None;
     const auto fail = [&error](ErrorCode cause) noexcept {
         error = error == ErrorCode::None ? cause : error;
     };
+    if (auto shared = TransactionHistory::ShareFirstPackages(allocator_, captures_.View());
+        !shared) {
+        fail(shared.Error());
+    }
+
+    // 무엇이 기록됐는지 모르면 같은 필드도 버리지 않는다.
+    const Result<void> marks = MarkRecordedFields();
+    const bool keepSame = !marks;
+    if (!marks) {
+        fail(marks.Error());
+    }
+
     for (usize index = 0; index < watched_.Size(); ++index) {
         const Watched& entry = watched_[index];
         ObjectCapture& capture = captures_[index];
@@ -128,15 +175,15 @@ Result<void> ButtonPressRecorder::KeepChanges() noexcept {
 
         // 형이 그대로라 두 목록의 필드 순서가 같다.
         for (usize field = 0; marked && field < now.Size() && field < entry.marks.Size(); ++field) {
-            if (now[field] == entry.marks[field]) {
-                capture.DropField(now[field].field);
-            } else {
+            if (entry.marks[field].recorded || !now[field].SameContent(entry.marks[field])) {
                 changed = true;
+            } else if (!keepSame) {
+                capture.DropField(now[field].field);
             }
         }
 
         if (changed && entry.captureError != ErrorCode::None) {
-            missed_ = true;
+            Miss(entry.object);
             fail(entry.captureError);
         } else if (changed && capture.IsReadOnly()) {
             // 읽기만 했을 수도 있어 빌릴 때는 막지 못했다.
@@ -167,7 +214,10 @@ Result<void> ButtonPressRecorder::MarkFields(ObjectHandle object,
 
     // 저장과 같은 코드로 써서 견준다. 비교 규칙을 따로 만들지 않는다.
     const ObjectRecordReferences references{.number = &NumberReference, .user = this};
-    auto record = EncodeObjectRecord(allocator_, registry, access, object, references);
+    // 저장할 수 있는 객체가 한도에 걸리지 않게 레벨 저장의 한도를 쓴다.
+    ObjectRecordOptions options;
+    options.limits = MakeLevelGraphLimits();
+    auto record = EncodeObjectRecord(allocator_, registry, access, object, references, options);
     if (!record) {
         return Result<void>::Failure(record.Error());
     }
