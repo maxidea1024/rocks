@@ -22,6 +22,9 @@ namespace {
 // TakeMismatch를 기다리는 객체의 상한이다.
 constexpr usize MaxMismatches = 1024;
 
+// indexOf_를 늘리는 단위다.
+constexpr usize LiveIndexGrowth = 1024;
+
 void Count(const NetValueContext& context, const NetStat& stat) noexcept {
     if (context.stats != nullptr) {
         context.stats->Add(stat);
@@ -49,8 +52,8 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
                                            const NetSchemaTable& table,
                                            const NetClientReplicationDesc& desc) noexcept
     : registry_(&registry), access_(access), host_(&host), table_(&table), placed_(desc.placed),
-      targets_(NetAllocator()), pages_(NetAllocator()), queue_(NetAllocator()),
-      removals_(NetAllocator()), reportedOverwrites_(NetAllocator()),
+      targets_(NetAllocator()), pages_(NetAllocator()), indexOf_(NetAllocator()),
+      queue_(NetAllocator()), removals_(NetAllocator()), reportedOverwrites_(NetAllocator()),
       reportedSuppressions_(NetAllocator()), reportedCopies_(NetAllocator()),
       mismatches_(NetAllocator()), sumScratch_(NetAllocator()), waitStack_(NetAllocator()),
       waitVisited_(NetAllocator()), candidates_(NetAllocator()), placementType_(desc.placementType),
@@ -160,6 +163,41 @@ ObjectHandle NetClientReplication::Find(const NetObjectReference& reference) con
     }
 
     return ObjectHandle{};
+}
+
+NetObjectReference NetClientReplication::FindLive(ObjectHandle object) const noexcept {
+    if (object.IsNull()) {
+        return NetObjectReference{};
+    }
+
+    if (object.slot < indexOf_.Size()) {
+        const uint32 index = indexOf_[object.slot];
+        const Slot* slot = FindSlot(index);
+        for (usize number = 0; slot != nullptr && number < slot->parts.Size(); ++number) {
+            const Part& part = slot->parts[number];
+            if (part.made && store_.Object(part.ref) == object) {
+                return slot->detaching
+                           ? NetObjectReference{}
+                           : NetObjectReference{.object = NetObjectId(index, slot->generation),
+                                                .part = PartNumber(*slot, number)};
+            }
+        }
+    }
+
+    const NetObjectReference found = indexPartial_ ? FindReference(object) : NetObjectReference{};
+    const Slot* slot = found.IsNull() ? nullptr : FindSlot(found.object.Index());
+    return slot != nullptr && !slot->detaching ? found : NetObjectReference{};
+}
+
+void NetClientReplication::SetMade(uint32 index, NetStateRef ref, ObjectHandle object) noexcept {
+    store_.SetObject(ref, object);
+    if (object.slot >= indexOf_.Size() &&
+        !indexOf_.TryResize((object.slot / LiveIndexGrowth + 1) * LiveIndexGrowth)) {
+        indexPartial_ = true;
+        return;
+    }
+
+    indexOf_[object.slot] = index;
 }
 
 uint32 NetClientReplication::PartNumber(const Slot& slot, usize part) noexcept {
@@ -280,7 +318,8 @@ bool NetClientReplication::IsOwned(NetObjectId id) const noexcept {
 
 Optional<uint8> NetClientReplication::StreamOf(NetObjectId id) const noexcept {
     const Slot* slot = FindSlot(id.Index());
-    return slot != nullptr && slot->generation == id.Generation() && slot->hasStream
+    return slot != nullptr && slot->generation == id.Generation() && slot->hasStream &&
+                   !slot->detaching
                ? Optional<uint8>(slot->stream)
                : Optional<uint8>();
 }

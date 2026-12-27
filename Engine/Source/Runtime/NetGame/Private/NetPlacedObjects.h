@@ -20,6 +20,7 @@ public:
     Result<NetPlacedName> Describe(ObjectHandle object) noexcept override;
     Result<NetPlacedLookup> Find(const NetPlacedName& name) noexcept override;
     bool IsEnded(ObjectHandle object) const noexcept override;
+    Guid LevelKeyOf(ObjectHandle object) const noexcept override;
     uint64 Revision() const noexcept override;
 
 private:

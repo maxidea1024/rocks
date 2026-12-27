@@ -219,7 +219,7 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     slot.storedControlling = slot.controlling;
     for (usize part = 0; part < made.Size(); ++part) {
         if (slot.parts[part].ref.IsValid()) {
-            store_.SetObject(slot.parts[part].ref, made[part]);
+            SetMade(index, slot.parts[part].ref, made[part]);
             slot.parts[part].made = true;
             RewriteUsers(NetObjectReference{.object = id, .part = static_cast<uint32>(part)});
         }
@@ -282,7 +282,7 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
         const auto checked =
             made ? CheckMade(part, made.Value()) : Result<void>::Failure(made.Error());
         if (checked) {
-            store_.SetObject(part.ref, made.Value());
+            SetMade(index, part.ref, made.Value());
             part.made = true;
             part.hasPlace = partPlacementType_ != TypeId{} && !IsPartPlace(slot, number) &&
                             host_->HasPlace(made.Value());

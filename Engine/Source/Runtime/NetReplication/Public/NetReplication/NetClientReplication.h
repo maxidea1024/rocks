@@ -186,6 +186,19 @@ public:
     // 번호를 다시 쓸 때까지 돌려준다. 그사이 게임이 없앤 객체일 수 있다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(const NetObjectReference& reference) const noexcept;
 
+    // 지금 권한 쪽이 복제하는 루트나 부분의 번호다. 없으면 null이다. 권한 쪽이 놓았거나 놓으려는
+    // 객체도 null이다. 객체 수와 무관하게 바로 찾는다.
+    //
+    // 사용 예:
+    //   const NetObjectReference target = replication.FindLive(turret);
+    //   if (target.IsNull()) { /* 서버에 이 객체가 없다 */ }
+    ROCKS_NETREPLICATION_API NetObjectReference FindLive(ObjectHandle object) const noexcept;
+
+    // 권한 쪽이 객체 번호를 싣는 bit 수다. 첫 State frame을 받기 전이면 0이다.
+    uint32 IndexBits() const noexcept {
+        return indexBits_;
+    }
+
     // 이 프로세스에서 맡은 역할이다. 없는 객체면 None이다.
     ROCKS_NETREPLICATION_API NetRole RoleOf(NetObjectId id) const noexcept;
 
@@ -196,8 +209,8 @@ public:
     ROCKS_NETREPLICATION_API bool IsOwned(NetObjectId id) const noexcept;
 
     // 이 객체의 RPC 흐름의 회차다(Docs/Design/GameNetworking 8.14절). 권한 쪽이 객체를 새로
-    // 만들거나 새로 이으면 달라지고, 그때 두 방향의 순번이 처음으로 돌아간다. 없는 객체이거나,
-    // 레벨에 놓인 객체인데 첫 레코드가 아직이면 비어 있다.
+    // 만들거나 새로 이으면 달라지고, 그때 두 방향의 순번이 처음으로 돌아간다. 없는 객체, 권한 쪽이
+    // 놓으려는 객체, 첫 레코드가 아직인 레벨의 객체면 비어 있다.
     ROCKS_NETREPLICATION_API Optional<uint8> StreamOf(NetObjectId id) const noexcept;
 
     // 루트를 포함한 부분의 수다. 빠진 기본 subobject의 자리도 센다. 없는 객체면 0이다.
@@ -588,6 +601,8 @@ private:
     };
 
     static uint32 PartNumber(const Slot& slot, usize part) noexcept;
+    // 만든 객체를 상태에 적고 FindLive가 찾게 한다. 실패하지 않는다.
+    void SetMade(uint32 index, NetStateRef ref, ObjectHandle object) noexcept;
     static constexpr NetRole RoleFor(bool controlling) noexcept {
         return controlling ? NetRole::Controlling : NetRole::Observing;
     }
@@ -885,6 +900,10 @@ private:
     UniquePtr<NetSumReferences> sumReferences_;
     UniquePtr<NetCompareReferences> compareReferences_;
     Array<UniquePtr<Page>> pages_;
+    // Registry의 자리마다 그 객체를 마지막으로 가졌던 복제 자리다. 지우지 않으므로 찾은 뒤 견준다.
+    Array<uint32> indexOf_;
+    // 메모리가 없어 indexOf_에 적지 못한 객체가 있다. 못 찾으면 모두 훑는다.
+    bool indexPartial_ = false;
     // 객체에 옮길 것이 있는 자리다. 실린 순서이고 겹치지 않는다(Slot::queued). 용량은 언제나 살아
     // 있는 객체 수 이상이라, 필드를 다시 쓰게 하는 일은 실패하지 않는다.
     Array<uint32> queue_;

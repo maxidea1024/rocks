@@ -739,7 +739,7 @@ Result<void> NetClientLevels::TryBind(Level& level, const Binding& binding) noex
             continue;
         }
 
-        owner_->store_.SetObject(part.ref, parts[number]);
+        owner_->SetMade(index, part.ref, parts[number]);
         part.made = true;
         part.finished = true;
         owner_->WatchPart(slot, part);

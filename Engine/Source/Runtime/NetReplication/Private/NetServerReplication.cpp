@@ -824,15 +824,21 @@ Result<bool> NetServerReplication::IsPlaced(ObjectHandle object) const noexcept 
 }
 
 bool NetServerReplication::HasPart(const NetObjectReference& reference) const noexcept {
+    return PartOf(reference) != nullptr;
+}
+
+const NetObjectPart*
+NetServerReplication::PartOf(const NetObjectReference& reference) const noexcept {
     const Span<const NetObjectPart> parts = Parts(reference.object);
     for (usize number = 0; number < parts.Size(); ++number) {
-        const uint32 serial = parts[number].serial;
-        if ((serial != 0 ? NetObjectReference::AddedPart + serial : number) == reference.part) {
-            return !parts[number].object.IsNull();
+        const NetObjectPart& part = parts[number];
+        if ((part.serial != 0 ? NetObjectReference::AddedPart + part.serial : number) ==
+            reference.part) {
+            return !part.object.IsNull() ? &part : nullptr;
         }
     }
 
-    return false;
+    return nullptr;
 }
 
 bool NetServerReplication::IsRegistered(NetObjectId id) const noexcept {

@@ -1,6 +1,7 @@
 #include <NetReplication/NetReplicationStats.h>
 
 #include <NetBase/NetStatRegistry.h>
+#include <NetReplication/NetRpcStats.h>
 
 namespace rocks::net {
 
@@ -303,7 +304,8 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplLevelLateBinds,
                               &StatReplLevelReloads,
                               &StatReplStaleBlockRecords};
-    return NetStatRegistry::TryRegister(stats);
+    const auto registered = NetStatRegistry::TryRegister(stats);
+    return registered ? TryRegisterNetRpcStats() : registered;
 }
 
 } // namespace rocks::net

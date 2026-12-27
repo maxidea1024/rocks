@@ -251,6 +251,10 @@ public:
     // FindReference가 준 번호가 아직 그 객체를 가리키는지다.
     ROCKS_NETREPLICATION_API bool HasPart(const NetObjectReference& reference) const noexcept;
 
+    // 번호가 가리키는 부분이다. 빠졌거나 옛 번호면 null이다. Parts와 같은 때까지 유효하다.
+    ROCKS_NETREPLICATION_API const NetObjectPart*
+    PartOf(const NetObjectReference& reference) const noexcept;
+
     // 루트가 앞이고 subobject가 등록한 순서로 뒤다. 옛 번호면 비어 있다. 객체나 subobject를 더하고
     // 빼는 함수, StopReplication, BeginPass 가운데 먼저 부르는 것까지 유효하다.
     ROCKS_NETREPLICATION_API Span<const NetObjectPart> Parts(NetObjectId id) const noexcept;
@@ -438,6 +442,19 @@ public:
 
     uint32 Revision() const noexcept {
         return revision_;
+    }
+
+    // 객체 번호를 싣는 bit 수와 번호의 상한이다.
+    uint32 IndexBits() const noexcept {
+        return indexBits_;
+    }
+
+    uint32 MaxObjects() const noexcept {
+        return maxObjects_;
+    }
+
+    uint8 WorldEpoch() const noexcept {
+        return worldEpoch_;
     }
 
     // 등록된 루트의 수다.

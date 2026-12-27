@@ -67,6 +67,10 @@ public:
         return !ended.IsNull() && object == ended;
     }
 
+    Guid LevelKeyOf(ObjectHandle) const noexcept override {
+        return levelKey;
+    }
+
     uint64 Revision() const noexcept override {
         return revision;
     }
@@ -89,6 +93,7 @@ public:
         places_.PushBack(Place{.name = name, .object = object});
     }
 
+    Guid levelKey{};    // 모든 객체가 저장된 레벨이다
     ObjectHandle ended; // 이쪽에서 없어지는 중이다
     uint64 revision = 1;
     ErrorCode error = ErrorCode::None;

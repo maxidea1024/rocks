@@ -59,6 +59,10 @@ public:
     // 필드가 null로 가는 것은 잘못이 아니므로 알리지 않는다.
     virtual bool IsEnded(ObjectHandle object) const noexcept = 0;
 
+    // 객체가 저장된 레벨의 key다(NetServerLevels). 레벨에 저장된 것이 아니면 비어 있다. 상대가 그
+    // 레벨을 올렸는지 볼 때 쓴다.
+    virtual Guid LevelKeyOf(ObjectHandle object) const noexcept = 0;
+
     // Describe와 Find의 답이 하나라도 달라질 수 있으면 커진다. 같으면 앞의 답이 그대로다.
     virtual uint64 Revision() const noexcept = 0;
 };
