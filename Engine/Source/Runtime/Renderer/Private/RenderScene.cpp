@@ -787,6 +787,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         shapeFrame_[row] = frame;
     }
 
+    ApplyVirtualTextureLods(changes, meshes, materials);
+
     // 머티리얼 배정이다(23.4절 순서 8 — 인스턴스 제거·추가 뒤, 머티리얼 제거 앞).
     for (const RenderMaterialAssignment& assignment : changes.materialAssignments) {
         if (!CheckLive(assignment.instance, "material assignment")) {
@@ -891,6 +893,7 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
 
     // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(24.6절).
     const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());
+    TouchVirtualTextureLods(materials, all || defaultChange == RenderMaterialChange::Structure);
     const usize dirtyCount = dirtyRows_.Size();
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (!alive_[row]) {
@@ -965,66 +968,6 @@ bool RenderScene::UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexc
     }
 
     return changed;
-}
-
-uint64 RenderScene::VirtualTextureStamp(uint32 row,
-                                        const RenderMaterialTable& materials) const noexcept {
-    uint64 stamp = HashCombine(mesh_[row].slot.index, mesh_[row].slot.generation);
-    for (const double value : localToWorld_[row].m) {
-        stamp = HashCombine(stamp, platform::BitCast<uint64>(value));
-    }
-
-    // 머티리얼이 Actor의 위치를 읽을 수 있다.
-    const Vec3d& actor = actorWorldPosition_[row];
-    stamp = HashCombine(stamp, platform::BitCast<uint64>(actor.x));
-    stamp = HashCombine(stamp, platform::BitCast<uint64>(actor.y));
-    stamp = HashCombine(stamp, platform::BitCast<uint64>(actor.z));
-
-    // 최대 변위는 상자를 넓힌다.
-    stamp = HashCombine(
-        stamp, platform::BitCast<uint64>(static_cast<double>(rows_[row].worldOffsetExtent)));
-    if (IsSplineMesh(row)) {
-        stamp = HashCombine(stamp, splines_[row]->updateFrame);
-    }
-
-    const auto addMaterial = [&](RenderMaterialId id) noexcept {
-        const RenderMaterial* const material = materials.Find(id);
-        stamp = HashCombine(stamp, HashCombine(id.slot.index, id.slot.generation));
-        stamp = HashCombine(stamp, material != nullptr ? material->structureRevision : 0);
-    };
-    const RowSections& sections = rows_[row];
-    bool usesDefault = false;
-    for (usize section = 0; section < sections.states.Size(); ++section) {
-        const SectionState& state = sections.states[section];
-        addMaterial(sections.materials[section]);
-        // 윤곽선만 바꾸는 선택 표시는 그림이 아니다.
-        const uint32 hiding = state.flags & (RenderSectionHidden | SectionDisabledByMesh);
-        stamp = HashCombine(stamp, (uint64{hiding} << 8) | static_cast<uint64>(state.choice));
-        usesDefault = usesDefault || state.choice == SectionMaterialChoice::EngineDefault;
-    }
-
-    if (usesDefault) {
-        addMaterial(materials.EngineDefault());
-    }
-
-    return stamp;
-}
-
-void RenderScene::CollectVirtualTextureDamage(const RenderMaterialTable& materials) noexcept {
-    for (const uint32 row : virtualTextureRows_.TouchedRows()) {
-        const VirtualTexturePrimitive* const primitive = virtualTextureRows_.Find(row);
-        if (primitive == nullptr) {
-            continue;
-        }
-
-        // 8.2절로 주 pass에서 뺀 물체는 그린다. 게임이 보낸 플래그를 본다.
-        const bool draws = primitive->canDraw && (primitive->flags & RenderInstanceVisible) != 0 &&
-                           HasInstances(row);
-        virtualTextureRows_.Settle(row, draws, draws ? VirtualTextureStamp(row, materials) : 0,
-                                   BoxOf(worldBounds_[row]));
-    }
-
-    virtualTextureRows_.ClearTouched();
 }
 
 void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept {
@@ -1726,7 +1669,6 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     bool maskedSection = false;
     float worldOffsetExtent = 0.0f;
     sections.items.Clear();
-    const RenderMaterial* engineDefault = materials.FindEngineDefault();
     // 거울상으로 시작하는 스플라인 메시는 한 번 더 뒤집힌다(56.5절).
     const bool isMirrored =
         negativeDeterminant_[row] !=
@@ -1742,39 +1684,19 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         const RenderMaterialId own = sections.materials[section];
-        const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
+        const MeshSectionMaterial chosen = ChooseMeshSectionMaterial(materials, own, isPolyteOnly);
         SectionState state;
+        state.verdict = chosen.verdict;
+        state.reason = chosen.reason;
+        state.choice = chosen.choice;
         // Volume 영역은 볼륨 안개 voxel화 항목 하나만 갖는다(40.5i절 VF5 — 엔진 기본 머티리얼로
         // 바꾸지 않는다).
+        const RenderMaterial* const ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
         const bool volume =
             ownMaterial != nullptr && ownMaterial->traits.domain == MaterialDomain::Volume;
-        if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface &&
-            !volume) {
-            // decal 등 표면이 아닌 머티리얼은 메시가 그릴 수 없다(대체 로그의 원인 — 30.5절 개정
-            // 133).
-            state.verdict = RenderMaterialVerdict::Skip;
-            state.reason = RenderMaterialReason::NotSurfaceDomain;
-        } else if (ownMaterial != nullptr) {
-            state.verdict = ownMaterial->verdict;
-            state.reason = ownMaterial->reason;
-        }
-
-        state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
-        // 메시 셰이더가 없는 머티리얼(지형 조합)은 머티리얼 전체를 엔진 기본으로 바꾼다(지형
-        // 고르기의 NoTerrainShaders와 짝 — 45.2.12절 TNR1d2). Polyte로만 그리는 행은 Polyte
-        // 셰이더를 본다(지형 16.5절).
-        if (state.choice == SectionMaterialChoice::Own &&
-            !(isPolyteOnly ? ownMaterial->polyteShaders : ownMaterial->meshReady)) {
-            state.verdict = RenderMaterialVerdict::Skip;
-            state.reason = isPolyteOnly ? RenderMaterialReason::NoPolyteShaders
-                                        : RenderMaterialReason::NoMeshShaders;
-            state.choice = ChooseSectionMaterial(nullptr, engineDefault, materials.HasContext());
-        }
-
-        // 그리는 머티리얼이다(대체면 엔진 기본 머티리얼).
-        const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
-        const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
-        const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
+        const bool substituted = chosen.choice == SectionMaterialChoice::EngineDefault;
+        const RenderMaterialId id = chosen.id;
+        const RenderMaterial* const material = chosen.material;
         SectionState& previous = sections.states[section];
         if (state.verdict != previous.verdict || state.reason != previous.reason ||
             state.choice != previous.choice) {
@@ -1999,6 +1921,7 @@ void RenderScene::ClearChangedSectionRows() noexcept {
 void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
                             RenderMaterialTable& materials) noexcept {
     alive_[row] = false;
+    ReleaseVirtualTextureLods(row, meshes, materials);
     virtualTextureRows_.Remove(row);
     MarkSectionsChanged(row);
     if (kind_[row] != RenderInstanceKind::Particles) {

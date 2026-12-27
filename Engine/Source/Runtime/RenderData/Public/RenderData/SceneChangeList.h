@@ -26,6 +26,7 @@
 #include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/RenderVirtualTextureLods.h>
 #include <RenderData/RenderVirtualTextureRequests.h>
 #include <RenderData/RenderVirtualTextureVolumeDesc.h>
 #include <RenderData/TerrainEditorDisplay.h>
@@ -314,6 +315,9 @@ struct SceneChangeList {
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
     // 섹션 상태(49.10절 SP-RN2d — 플래그 갱신 다음, 머티리얼 배정 앞에 적용)다.
     Span<const RenderInstanceSectionStates> sectionStateUpdates;
+    // 가상 텍스처에 그릴 LOD의 목록(VirtualTexture 6.2.1절 — 섹션 상태 다음, 머티리얼 배정 앞에
+    // 적용)이다. 추가한 packet에 없으면 인스턴스의 메시로 그린다.
+    Span<const RenderVirtualTextureLods> virtualTextureLods;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
     // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
@@ -430,13 +434,13 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
         !changes.instanceGroupUpdates.IsEmpty() || !changes.splineMeshUpdates.IsEmpty() ||
         !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.sectionStateUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
-        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
-        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
-        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
-        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
-        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.sectionStateUpdates.IsEmpty() || !changes.virtualTextureLods.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||

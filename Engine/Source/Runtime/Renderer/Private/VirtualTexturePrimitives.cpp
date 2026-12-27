@@ -1,5 +1,6 @@
 #include <Renderer/VirtualTexturePrimitives.h>
 
+#include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
@@ -63,11 +64,16 @@ bool IsHidden(const VirtualTexturePrimitive& primitive) noexcept {
     return primitive.leavesMainPass && (primitive.flags & RenderInstanceEditorSelected) == 0;
 }
 
+// 편집하는 물체를 먼저 다시 그린다.
+bool IsEdited(const VirtualTexturePrimitive& primitive) noexcept {
+    return (primitive.flags & RenderInstanceEditorSelected) != 0;
+}
+
 } // namespace
 
 VirtualTexturePrimitives::VirtualTexturePrimitives(Allocator& allocator) noexcept
     : allocator_(&allocator), entries_(allocator), rows_(allocator), touched_(allocator),
-      damage_(allocator) {
+      removed_(allocator), damage_(allocator) {
 }
 
 const char*
@@ -115,12 +121,33 @@ Result<void> VirtualTexturePrimitives::Reserve(const SceneChangeList& changes,
             continue;
         }
 
-        auto created = UniquePtr<Entry>::TryMake(*allocator_);
+        auto created = UniquePtr<Entry>::TryMake(*allocator_, *allocator_);
         if (!created) {
             return Result<void>::Failure(created.Error());
         }
 
         entries_[row] = Move(created.Value());
+    }
+
+    for (const RenderVirtualTextureLods& update : changes.virtualTextureLods) {
+        const uint32 row = update.id.slot.index;
+        if (update.id.IsNull() || row >= entries_.Size() || !entries_[row]) {
+            continue;
+        }
+
+        usize materials = 0;
+        for (const RenderVirtualTextureLod& lod : update.lods) {
+            materials += lod.sectionMaterials.Size();
+        }
+
+        Entry& entry = *entries_[row];
+        if (auto grown = entry.lods.TryEnsureCapacity(update.lods.Size()); !grown) {
+            return grown;
+        }
+
+        if (auto grown = entry.lodMaterials.TryEnsureCapacity(materials); !grown) {
+            return grown;
+        }
     }
 
     if (auto grown = touched_.TryEnsureCapacity(entries_.Size()); !grown) {
@@ -154,6 +181,7 @@ uint32 VirtualTexturePrimitives::Add(uint32 row, const RenderInstanceDesc& desc)
 
     Entry& entry = *entries_[row];
     entry.drawn = false;
+    entry.comparable = desc.kind != RenderInstanceKind::InstancedStaticMesh;
     entry.primitive = VirtualTexturePrimitive{};
     VirtualTexturePrimitive& primitive = entry.primitive;
     for (const RenderVirtualTextureId texture : source.textures) {
@@ -184,14 +212,55 @@ void VirtualTexturePrimitives::Remove(uint32 row) noexcept {
     }
 
     if (entry->drawn) {
-        AddDamage(*entry, entry->drawnBox);
+        RemovedPicture picture;
+        const Span<const RenderVirtualTextureId> textures = entry->primitive.Textures();
+        for (const RenderVirtualTextureId texture : textures) {
+            picture.textures[picture.textureCount++] = texture;
+        }
+
+        picture.high = IsEdited(entry->primitive);
+        picture.stamp = entry->drawnStamp;
+        picture.box = entry->drawnBox;
+        // 기억하지 못하면 바로 다시 그린다.
+        if (!entry->comparable || !removed_.TryPushBack(picture)) {
+            AddDamage(*entry, entry->drawnBox);
+        }
+
+        removedSorted_ = false;
     }
 
+    entry->lods.Clear();
+    entry->lodMaterials.Clear();
     const uint32 last = rows_[rows_.Size() - 1];
     rows_[entry->listIndex] = last;
     entries_[last]->listIndex = entry->listIndex;
     entry->listIndex = NoIndex;
     (void)rows_.TryPopBack();
+}
+
+void VirtualTexturePrimitives::SetLods(uint32 row,
+                                       Span<const RenderVirtualTextureLod> lods) noexcept {
+    Entry& entry = *entries_[row];
+    entry.lods.Clear();
+    entry.lodMaterials.Clear();
+    // 자리는 Reserve가 잡았다.
+    for (const RenderVirtualTextureLod& lod : lods) {
+        (void)entry.lods.TryPushBack(
+            VirtualTextureLod{lod.lod, lod.mesh, static_cast<uint32>(entry.lodMaterials.Size()),
+                              static_cast<uint32>(lod.sectionMaterials.Size())});
+        (void)entry.lodMaterials.TryAppend(lod.sectionMaterials);
+    }
+
+    Touch(row);
+}
+
+Span<const VirtualTextureLod> VirtualTexturePrimitives::Lods(uint32 row) const noexcept {
+    return Find(row) != nullptr ? entries_[row]->lods.View() : Span<const VirtualTextureLod>();
+}
+
+Span<const RenderMaterialId>
+VirtualTexturePrimitives::LodMaterials(uint32 row, const VirtualTextureLod& lod) const noexcept {
+    return entries_[row]->lodMaterials.View().Slice(lod.firstMaterial, lod.materialCount);
 }
 
 uint32 VirtualTexturePrimitives::SetFlags(uint32 row, uint32 flags) noexcept {
@@ -259,18 +328,42 @@ void VirtualTexturePrimitives::Touch(uint32 row) noexcept {
     }
 }
 
-void VirtualTexturePrimitives::ClearTouched() noexcept {
-    for (const uint32 row : touched_) {
-        entries_[row]->touched = false;
-    }
-
-    touched_.Clear();
+void VirtualTexturePrimitives::AddDamage(const Entry& entry, const Box<double>& world) noexcept {
+    damage_.Add(entry.primitive.Textures(), world, IsEdited(entry.primitive));
 }
 
-void VirtualTexturePrimitives::AddDamage(const Entry& entry, const Box<double>& world) noexcept {
-    // 편집하는 물체를 먼저 다시 그린다.
-    const bool high = (entry.primitive.flags & RenderInstanceEditorSelected) != 0;
-    damage_.Add(entry.primitive.Textures(), world, high);
+bool VirtualTexturePrimitives::TakeRemoved(const Entry& entry, uint64 stamp,
+                                           const Box<double>& world) noexcept {
+    if (!entry.comparable || removed_.IsEmpty()) {
+        return false;
+    }
+
+    if (!removedSorted_) {
+        removed_.Sort([](const RemovedPicture& left, const RemovedPicture& right) noexcept {
+            return left.stamp < right.stamp;
+        });
+        removedSorted_ = true;
+    }
+
+    const usize first = algo::LowerBound(
+        removed_.View(), stamp,
+        [](const RemovedPicture& picture, uint64 value) noexcept { return picture.stamp < value; });
+    for (usize index = first; index < removed_.Size() && removed_[index].stamp == stamp; ++index) {
+        RemovedPicture& picture = removed_[index];
+        const Span<const RenderVirtualTextureId> textures = entry.primitive.Textures();
+        bool same = !picture.returned && picture.textureCount == textures.Size() &&
+                    picture.box.min == world.min && picture.box.max == world.max;
+        for (usize texture = 0; same && texture < textures.Size(); ++texture) {
+            same = picture.textures[texture] == textures[texture];
+        }
+
+        if (same) {
+            picture.returned = true;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void VirtualTexturePrimitives::Settle(uint32 row, bool draws, uint64 stamp,
@@ -280,7 +373,8 @@ void VirtualTexturePrimitives::Settle(uint32 row, bool draws, uint64 stamp,
         return;
     }
 
-    if (entry->drawn != draws || (draws && entry->drawnStamp != stamp)) {
+    const bool changed = entry->drawn != draws || (draws && entry->drawnStamp != stamp);
+    if (changed && !(draws && !entry->drawn && TakeRemoved(*entry, stamp, world))) {
         if (entry->drawn) {
             AddDamage(*entry, entry->drawnBox);
         }
@@ -295,6 +389,22 @@ void VirtualTexturePrimitives::Settle(uint32 row, bool draws, uint64 stamp,
     entry->drawnBox = world;
 }
 
+void VirtualTexturePrimitives::FinishSettling() noexcept {
+    for (const RemovedPicture& picture : removed_) {
+        if (!picture.returned) {
+            damage_.Add(Span<const RenderVirtualTextureId>(picture.textures, picture.textureCount),
+                        picture.box, picture.high);
+        }
+    }
+
+    removed_.Clear();
+    for (const uint32 row : touched_) {
+        entries_[row]->touched = false;
+    }
+
+    touched_.Clear();
+}
+
 void VirtualTexturePrimitives::DamagePart(uint32 row, const Box<double>& world) noexcept {
     Touch(row);
     if (const Entry* const entry = FindEntry(row); entry != nullptr && entry->drawn) {
@@ -306,6 +416,7 @@ void VirtualTexturePrimitives::Clear() noexcept {
     entries_.Clear();
     rows_.Clear();
     touched_.Clear();
+    removed_.Clear();
     damage_.Clear();
 }
 

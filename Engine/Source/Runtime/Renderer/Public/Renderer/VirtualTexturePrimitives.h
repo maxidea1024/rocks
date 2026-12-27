@@ -40,6 +40,15 @@ struct VirtualTexturePrimitive {
     }
 };
 
+// 행을 페이지에 그릴 때 고를 LOD 하나다(RenderVirtualTextureLod의 사본). 섹션 머티리얼은
+// VirtualTexturePrimitives::LodMaterials로 읽는다.
+struct VirtualTextureLod {
+    uint32 lod = 0;
+    RenderMeshId mesh;
+    uint32 firstMaterial = 0;
+    uint32 materialCount = 0;
+};
+
 // 런타임 가상 텍스처에 그리는 장면 행의 표다(Docs/Design/VirtualTexture 8.2절). RenderScene이 갖고,
 // 행 번호는 장면의 행 번호다. 주 pass에서 뺄 행을 정하고 게임이 보낸 플래그를 그에 맞게 고친다.
 // 행의 그림이 바뀐 범위도 모은다(8.3절). 가상 텍스처를 쓰지 않는 행에는 자료가 없다.
@@ -55,14 +64,28 @@ public:
     // desc가 계약에 맞으면 nullptr, 아니면 까닭(영어 상수)이다.
     static const char* Violation(const RenderPrimitiveVirtualTextureDesc& desc) noexcept;
 
-    // 추가할 행의 자료를 만든다. rowCount는 추가한 뒤의 장면 행 수다. 오류: 할당 실패.
+    // 추가할 행의 자료를 만들고 LOD 목록의 자리를 잡는다. rowCount는 추가한 뒤의 장면 행 수다.
+    // 오류: 할당 실패.
     Result<void> Reserve(const SceneChangeList& changes, usize rowCount) noexcept;
 
     // 살아난 행이다. 장면이 쓸 플래그를 돌려준다. 주 pass에서 빼는 일은 다음 Update가 정한다.
     // desc는 Violation을 지났고 Reserve에 있던 것이어야 한다.
     uint32 Add(uint32 row, const RenderInstanceDesc& desc) noexcept;
 
+    // 그리던 그림은 FinishSettling까지 기억한다. 같은 적용에서 같은 그림이 다시 들어오면 다시 그릴
+    // 것이 없다.
     void Remove(uint32 row) noexcept;
+
+    // 페이지에 그릴 LOD의 목록을 바꾼다. 비면 행의 메시로 그린다. 부른 쪽이 메시와 머티리얼의
+    // 사용자를 센다. row에 자료가 있고 Reserve에 있던 목록이어야 한다.
+    void SetLods(uint32 row, Span<const RenderVirtualTextureLod> lods) noexcept;
+
+    // LOD 번호가 작은 것부터다. 목록이 없거나 자료가 없는 행이면 비어 있다.
+    Span<const VirtualTextureLod> Lods(uint32 row) const noexcept;
+
+    // lod는 Lods(row)의 것이어야 한다.
+    Span<const RenderMaterialId> LodMaterials(uint32 row,
+                                              const VirtualTextureLod& lod) const noexcept;
 
     // 게임이 플래그를 바꿨다. 장면이 쓸 플래그를 돌려준다. 자료가 없는 행이면 flags 그대로다.
     uint32 SetFlags(uint32 row, uint32 flags) noexcept;
@@ -95,11 +118,15 @@ public:
         return touched_.View();
     }
 
-    void ClearTouched() noexcept;
-
     // 행이 지금 그리는 그림을 적는다. draws는 가상 텍스처에 그리는가, stamp는 그림을 정하는 값들의
-    // 해시, world는 그 세계 상자다. 지난번과 다르면 옛 상자와 새 상자를 Damage에 더한다.
+    // 해시, world는 그 세계 상자다. 지난번과 다르면 옛 상자와 새 상자를 Damage에 더한다. 새로
+    // 그리는 행이 이번에 빠진 행과 같은 그림이면 더하지 않는다. LOD만 바뀐 물체가 그렇다. 인스턴스
+    // 묶음은 stamp에 자리마다의 값이 없어 견주지 않는다.
     void Settle(uint32 row, bool draws, uint64 stamp, const Box<double>& world) noexcept;
+
+    // TouchedRows를 모두 Settle한 뒤 부른다. 빠진 채 돌아오지 않은 그림의 상자를 Damage에 더하고
+    // TouchedRows를 비운다.
+    void FinishSettling() noexcept;
 
     // 행의 그림에서 world만 바뀌었다(인스턴스 묶음). Touch도 부른다.
     void DamagePart(uint32 row, const Box<double>& world) noexcept;
@@ -125,7 +152,15 @@ public:
 
 private:
     struct Entry {
+        explicit Entry(Allocator& allocator) noexcept : lods(allocator), lodMaterials(allocator) {
+        }
+
         VirtualTexturePrimitive primitive;
+        Array<VirtualTextureLod> lods;
+        // lods의 섹션 머티리얼을 이은 것이다.
+        Array<RenderMaterialId> lodMaterials;
+        // stamp가 그림을 모두 말하는가다. 인스턴스 묶음은 아니다.
+        bool comparable = false;
         // rows_의 자리다. 죽은 행이면 NoIndex다.
         uint32 listIndex = NoIndex;
         // touched_에 있는가다. 지운 행도 목록에 남는다.
@@ -136,16 +171,32 @@ private:
         Box<double> drawnBox;
     };
 
+    // 이번 적용에서 빠진 행의 그림이다.
+    struct RemovedPicture {
+        RenderVirtualTextureId textures[RenderMaxVirtualTexturesPerInstance];
+        uint8 textureCount = 0;
+        bool high = false;
+        // 같은 그림이 다시 들어왔다.
+        bool returned = false;
+        uint64 stamp = 0;
+        Box<double> box;
+    };
+
     static constexpr uint32 NoIndex = ~uint32{0};
 
     Entry* FindEntry(uint32 row) noexcept;
     void AddDamage(const Entry& entry, const Box<double>& world) noexcept;
+    // 빠진 그림 가운데 같은 것이 있으면 하나를 돌아온 것으로 적고 참이다.
+    bool TakeRemoved(const Entry& entry, uint64 stamp, const Box<double>& world) noexcept;
 
     Allocator* allocator_;
     // 장면 행마다 하나다. 가상 텍스처를 쓴 적이 없는 행은 null이다.
     Array<UniquePtr<Entry>> entries_;
     Array<uint32> rows_;
     Array<uint32> touched_;
+    Array<RemovedPicture> removed_;
+    // removed_가 stamp 순인가다.
+    bool removedSorted_ = false;
     VirtualTextureDamage damage_;
     uint64 choiceRevision_ = 0;
     bool enabled_ = false;

@@ -27,6 +27,7 @@
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
 #include <WorldIntegration/Rendering/TerrainPolyteLinks.h>
+#include <WorldIntegration/Rendering/VirtualTextureLodLists.h>
 #include <WorldIntegration/Rendering/VirtualTextureVolumeSender.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
@@ -49,6 +50,7 @@ struct TextureRenderInfo;
 class RenderSceneConnection;
 class MeshComponent;
 class SceneMesh;
+class StaticMeshComponent;
 
 // 렌더 프리미티브 id다(월드 안 — 컴포넌트가 Render 상태로 갖는다).
 struct RenderPrimitiveId {
@@ -606,6 +608,13 @@ private:
         uint64 sectionRevisionSent = 0;
         uint64 sectionRevisionInFlight = 0;
         bool sectionUpdateInFlight = false;
+        // 가상 텍스처에 그릴 LOD의 목록(VirtualTexture 6.2.1절)이다: 쓰려는 것과 렌더러가 이
+        // 인스턴스에 갖고 있는 것이다. 각각 사용자 하나를 잡는다.
+        uint32 virtualTextureLods = VirtualTextureLodLists::None;
+        uint32 virtualTextureLodsSent = VirtualTextureLodLists::None;
+        bool virtualTextureLodsInFlight = false;
+        // 목록을 새로 만들 차례다(실패했던 머티리얼이 살아났거나 메모리가 모자랐다).
+        bool virtualTextureLodsStale = false;
 
         // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
         bool IsDrawn() const noexcept {
@@ -834,6 +843,21 @@ private:
     // 메모리가 모자라 LOD를 바꾸지 못했다고 알린다. 모두 되는 프레임이 올 때까지 한 번만 적는다.
     void ReportLodFailure(ObjectHandle component, ErrorCode error) noexcept;
     void ClearMeshLods() noexcept;
+    // 가상 텍스처에 그릴 LOD를 모두 올린다(RenderSceneVirtualTextureLods.cpp — VirtualTexture
+    // 6.2.1절). changed면 컴포넌트가 바뀌었을 수 있어 어느 LOD가 필요한지 다시 본다.
+    void PrepareVirtualTextureLods(uint32 index, bool changed) noexcept;
+    // source에 맞는 목록을 정한다. 대신할 앞 인스턴스의 것이 같으면 그것을 쓴다. 오류: 할당 실패.
+    Result<void> ChooseVirtualTextureLods(Primitive& primitive,
+                                          const VirtualTextureLodSource& source,
+                                          const StaticMeshComponent& component) noexcept;
+    // 목록에서 실패했던 머티리얼이 살아났으면 목록을 새로 만들게 한다.
+    void NoteVirtualTextureLodsRefreshed(Primitive& primitive,
+                                         const RenderResourceSwap& swap) noexcept;
+    // 이번 packet에 목록을 실어야 하는가다. 추가를 실은 뒤에 부른다.
+    bool SendsVirtualTextureLods(const Primitive& primitive) const noexcept;
+    Result<void> BuildVirtualTextureLods(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    void CommitVirtualTextureLods(Primitive& primitive, bool accepted) noexcept;
+    void ReleaseVirtualTextureLods(Primitive& primitive) noexcept;
     // 실행 중 만든 메시(MeshComponent::RuntimeMesh)를 잡고 준비됐는지 본다.
     bool PrepareRuntimeMesh(MeshComponent& component, const SharedPtr<SceneMesh>& mesh,
                             Primitive& primitive) noexcept;
@@ -1209,6 +1233,7 @@ private:
     TerrainPolyteLinks terrainPolyteLinks_;
     TerrainGrassMapQueue terrainGrassMaps_;
     VirtualTextureVolumeSender virtualTextureVolumes_;
+    VirtualTextureLodLists virtualTextureLods_;
     // 삽입 텍스처의 내용이 바뀔 때마다 오른다(머티리얼이 어느 것을 읽는지는 모른다).
     uint64 terrainTextureSerial_ = 0;
     // decal 제거다(Renderer 30.5절 RS7d — id는 광원 id 공간에서 받는다, 렌더러 테이블은 따로).

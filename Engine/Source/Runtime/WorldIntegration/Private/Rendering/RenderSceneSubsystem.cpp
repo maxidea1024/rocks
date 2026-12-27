@@ -40,6 +40,7 @@
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 
 #include "RenderLightReader.h"
+#include "VirtualTextureReference.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::RenderSceneSubsystem)
 
@@ -92,7 +93,7 @@ BuildVirtualTextureDesc(FrameArena& arena, const PrimitiveComponent& component) 
     usize count = 0;
     for (const SoftObjectRef<Object>& reference : references) {
         const render::RenderVirtualTextureId id{reference.asset};
-        bool known = id.IsNull() || !reference.objectPath.IsEmpty();
+        bool known = !IsVirtualTextureReference(reference);
         for (usize index = 0; index < count; ++index) {
             known = known || textures.Value()[index] == id;
         }
@@ -171,7 +172,8 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       editorOutlines_(allocator), editorSections_(allocator), terrainTextures_(allocator),
       terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
       terrainRemoves_(allocator), terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
-      terrainGrassMaps_(allocator), virtualTextureVolumes_(allocator), decalRemoves_(allocator) {
+      terrainGrassMaps_(allocator), virtualTextureVolumes_(allocator),
+      virtualTextureLods_(allocator), decalRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -273,6 +275,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         for (Primitive& primitive : primitives_) {
             if (primitive.state != PrimitiveState::Free) {
                 ReleaseUses(primitive);
+                ReleaseVirtualTextureLods(primitive);
                 primitive.state = PrimitiveState::Free;
             }
         }
@@ -464,6 +467,7 @@ Result<uint32> RenderSceneSubsystem::AllocatePrimitive(ObjectHandle component,
 
 void RenderSceneSubsystem::FreePrimitive(uint32 index) noexcept {
     ReleaseUses(primitives_[index]);
+    ReleaseVirtualTextureLods(primitives_[index]);
     primitives_[index].state = PrimitiveState::Free;
     primitives_[index].superseded = false;
     (void)freePrimitives_.TryPushBack(index);
@@ -954,6 +958,7 @@ void RenderSceneSubsystem::FlushReleasedUses() noexcept {
 
     releasedMaterials_.Clear();
     releasedMeshes_.Clear();
+    virtualTextureLods_.Flush(*connection_);
 }
 
 bool RenderSceneSubsystem::AwaitsMeshLoad(ObjectHandle component) const noexcept {
@@ -967,6 +972,11 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     const bool lodOnly = reason == RestartReason::LodChanged &&
                          (primitives_[index].IsDrawn() || primitives_[index].canRestorePredecessor);
     const bool clothReported = primitives_[index].clothInvalidReported;
+    // LOD만 바뀐 물체는 가상 텍스처의 그림이 같다. 새 인스턴스도 같은 목록을 쓴다.
+    const uint32 virtualTextureLods =
+        reason == RestartReason::LodChanged
+            ? virtualTextureLods_.AddUser(primitives_[index].virtualTextureLods)
+            : VirtualTextureLodLists::None;
     const uint32 generation = primitives_[index].generation;
     const ObjectHandle component = primitives_[index].component;
     const render::RenderInstanceKind kind = primitives_[index].kind;
@@ -989,10 +999,12 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
 
             FreeInstance(primitives_[index]);
             ReleaseUses(primitives_[index]);
+            ReleaseVirtualTextureLods(primitives_[index]);
         }
     } else {
         FreeInstance(primitives_[index]);
         ReleaseUses(primitives_[index]);
+        ReleaseVirtualTextureLods(primitives_[index]);
     }
 
     Primitive& primitive = primitives_[index];
@@ -1004,6 +1016,7 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     primitive.predecessor = predecessor;
     primitive.canRestorePredecessor = lodOnly;
     primitive.clothInvalidReported = clothReported;
+    primitive.virtualTextureLods = virtualTextureLods;
 }
 
 void RenderSceneSubsystem::RestartIfLodChanged(uint32 index) noexcept {
@@ -1057,6 +1070,7 @@ void RenderSceneSubsystem::RestorePredecessor(Primitive& primitive) noexcept {
     Primitive& drawn = primitives_[drawnIndex];
     const uint32 drawnGeneration = drawn.generation;
     ReleaseUses(primitive);
+    ReleaseVirtualTextureLods(primitive);
     primitive = Move(drawn);
     primitive.generation = generation;
     primitive.superseded = false;
@@ -1256,6 +1270,8 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
             HasRecoveredSection(primitive, swap)) {
             RestartPrimitive(index, RestartReason::MaterialRecovered);
         }
+
+        NoteVirtualTextureLodsRefreshed(primitives_[index], swap);
     }
 
     RefreshFailedTerrain(swap);
@@ -2051,6 +2067,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return built;
     }
 
+    if (auto built = BuildVirtualTextureLods(arena, out); !built) {
+        return built;
+    }
+
     // SVT 요청(48.9절 2)은 추가가 렌더러에 갔거나 이번 packet에 실린 것만 싣는다.
     auto requests = arena.TryNewArray<render::RenderSparseVolumeTextureRequest>(
         sparseVolumeTextureRequests_.Size());
@@ -2399,6 +2419,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
                 });
         }
 
+        CommitVirtualTextureLods(primitive, accepted);
         primitive.groupInFlight = false;
         primitive.selectionUpdateInFlight = false;
         primitive.sectionUpdateInFlight = false;

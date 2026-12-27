@@ -481,4 +481,19 @@ private:
     bool contextChanged_ = false;
 };
 
+// 메시 섹션 하나를 무엇으로 그리는지와 그 까닭이다.
+struct MeshSectionMaterial {
+    SectionMaterialChoice choice = SectionMaterialChoice::Wait;
+    RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
+    RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
+    // choice가 Own이나 EngineDefault일 때 그리는 머티리얼이다. 아니면 null이다.
+    RenderMaterialId id;
+    const RenderMaterial* material = nullptr;
+};
+
+// 섹션 머티리얼 own(null일 수 있다)으로 메시를 그릴 때의 선택이다. isPolyteOnly면 메시 셰이더 대신
+// Polyte 셰이더가 있는지 본다. Volume 영역도 Own일 수 있다(볼륨 안개).
+ROCKS_RENDERER_API MeshSectionMaterial ChooseMeshSectionMaterial(
+    const RenderMaterialTable& materials, RenderMaterialId own, bool isPolyteOnly) noexcept;
+
 } // namespace rocks::render

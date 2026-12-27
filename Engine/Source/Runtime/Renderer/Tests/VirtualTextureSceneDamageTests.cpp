@@ -52,6 +52,26 @@ struct DamageBench {
         return Step(changes) && scene.IsAlive(add.id);
     }
 
+    // row를 빼고 같은 packet에서 add를 더하며 lods를 준다.
+    bool Replace(uint32 row, uint32 generation, const RenderInstanceAdd& add,
+                 Span<const RenderVirtualTextureLod> lods) noexcept {
+        const RenderInstanceId old = InstanceId(row, generation);
+        const RenderVirtualTextureLods list{add.id, lods};
+        SceneChangeList changes;
+        changes.removes = Span<const RenderInstanceId>(&old, 1);
+        changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+        changes.virtualTextureLods =
+            Span<const RenderVirtualTextureLods>(&list, lods.IsEmpty() ? 0 : 1);
+        return Step(changes) && scene.IsAlive(add.id);
+    }
+
+    bool SendLods(RenderInstanceId id, Span<const RenderVirtualTextureLod> lods) noexcept {
+        const RenderVirtualTextureLods list{id, lods};
+        SceneChangeList changes;
+        changes.virtualTextureLods = Span<const RenderVirtualTextureLods>(&list, 1);
+        return Step(changes);
+    }
+
     bool Move(uint32 row, double x) noexcept {
         RenderInstanceTransform update;
         update.id = InstanceId(row);
@@ -356,4 +376,152 @@ TEST(VirtualTextureSceneDamage_FollowsSlotDataAndLargeUpdates) {
 
     REQUIRE(bench.UpdateGroup(many.View()));
     CHECK(bench.IsOne(-50.0, 1000.0 * (SlotCount - 1) + 50.0));
+}
+
+// 카메라가 LOD를 바꾸면 다른 메시의 새 행이 되지만, 목록이 같으면 페이지의 그림은 같다. 목록이
+// 없으면 옛 그림과 새 그림을 모두 다시 그린다.
+TEST(VirtualTextureSceneDamage_LodListsHideTheCameraLod) {
+    DamageBench bench;
+    REQUIRE(bench.ready && bench.meshes.Add(BoxMeshId(1), bench.mesh.desc));
+    const RenderVirtualTextureLod lods[] = {{0, BoxMeshId(0), DrawSectionMaterials},
+                                            {1, BoxMeshId(1), DrawSectionMaterials}};
+    REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
+    REQUIRE(bench.SendLods(InstanceId(0), lods));
+    CHECK(bench.Boxes().Size() == 1);
+    CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 2 && bench.meshes.UserCount(BoxMeshId(1)) == 1);
+    REQUIRE(bench.SendLods(InstanceId(0), lods));
+    CHECK(bench.Boxes().IsEmpty() && bench.meshes.UserCount(BoxMeshId(1)) == 1);
+    REQUIRE(bench.scene.VirtualTextureRows().Lods(0).Size() == 2);
+    CHECK(bench.scene.VirtualTextureRows().Lods(0)[1].mesh == BoxMeshId(1));
+
+    // 새 행의 번호는 달라도 된다.
+    RenderInstanceAdd coarse = DamageBench::Painted(
+        InstanceAddOf(3, TranslationOf(0.0), PlainInstanceFlags, BoxMeshId(1)));
+    REQUIRE(bench.Replace(0, 1, coarse, lods));
+    CHECK(bench.scene.PendingVirtualTextureDamage().IsEmpty());
+    CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 1 && bench.meshes.UserCount(BoxMeshId(1)) == 2);
+
+    // 같은 행 번호를 다시 써도 같다. 자리나 설정이 다르면 다른 그림이다.
+    RenderInstanceAdd fine = DamageBench::Painted(InstanceAddOf(3, TranslationOf(0.0)));
+    fine.id = InstanceId(3, 2);
+    REQUIRE(bench.Replace(3, 1, fine, lods));
+    CHECK(bench.scene.PendingVirtualTextureDamage().IsEmpty());
+    fine.id = InstanceId(3, 3);
+    fine.desc.virtualTexture.lodBias = 1;
+    REQUIRE(bench.Replace(3, 2, fine, lods));
+    CHECK(!bench.Boxes().IsEmpty());
+    coarse.id = InstanceId(3, 4);
+    coarse.desc.virtualTexture.lodBias = 1;
+    REQUIRE(bench.Replace(3, 3, coarse, {}));
+    CHECK(!bench.Boxes().IsEmpty());
+    CHECK(bench.scene.VirtualTextureRows().Lods(3).IsEmpty());
+    CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 0 && bench.meshes.UserCount(BoxMeshId(1)) == 1);
+}
+
+// 빠진 그림 하나는 돌아온 그림 하나와만 맞는다.
+TEST(VirtualTextureSceneDamage_ReturnedPicturesMatchOneToOne) {
+    DamageBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
+    REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(1, TranslationOf(0.0)))));
+    const RenderInstanceId removed[] = {InstanceId(0), InstanceId(1)};
+    const RenderInstanceAdd add = DamageBench::Painted(InstanceAddOf(2, TranslationOf(0.0)));
+    SceneChangeList changes;
+    changes.removes = removed;
+    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+    REQUIRE(bench.Step(changes));
+    CHECK(bench.IsOne(-50.0, 50.0));
+
+    // 인스턴스 묶음은 자리마다의 값을 견주지 않으므로 늘 다시 그린다.
+    REQUIRE(bench.Add(DamageBench::Painted(GroupAddOf(5, Mat4d::Identity()))));
+    REQUIRE(bench.UpdateGroup(
+        AllSlots(InstanceId(5), GroupValues(4), MakeLinePayload(bench.allocator, 4, 1000.0))));
+    const RenderInstanceId group = InstanceId(5);
+    const RenderInstanceAdd again =
+        DamageBench::Painted(GroupAddOf(5, Mat4d::Identity(), PlainInstanceFlags, 2));
+    const RenderInstanceGroupUpdate update =
+        AllSlots(InstanceId(5, 2), GroupValues(4), MakeLinePayload(bench.allocator, 4, 1000.0));
+    SceneChangeList regrouped;
+    regrouped.removes = Span<const RenderInstanceId>(&group, 1);
+    regrouped.adds = Span<const RenderInstanceAdd>(&again, 1);
+    regrouped.instanceGroupUpdates = Span<const RenderInstanceGroupUpdate>(&update, 1);
+    REQUIRE(bench.Step(regrouped));
+    CHECK(!bench.Boxes().IsEmpty());
+}
+
+// 화면에 그리지 않는 LOD의 머티리얼도 그림이다.
+TEST(VirtualTextureSceneDamage_FollowsMaterialsOfListedLods) {
+    DamageBench bench;
+    REQUIRE(bench.ready && bench.meshes.Add(BoxMeshId(1), bench.mesh.desc));
+    TestMaterial distant(bench.allocator, TestMaterialOptions{});
+    constexpr RenderMaterialId DistantId{SlotHandle{1, 1}};
+    REQUIRE(distant.ready && bench.materials.table.Add(DistantId, distant.Desc()));
+    const RenderVirtualTextureLod lods[] = {
+        {0, BoxMeshId(0), DrawSectionMaterials},
+        {1, BoxMeshId(1), Span<const RenderMaterialId>(&DistantId, 1)}};
+    REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
+    REQUIRE(bench.SendLods(InstanceId(0), lods));
+    CHECK(bench.materials.table.UserCount(DistantId) == 1);
+    REQUIRE(bench.Step());
+    CHECK(bench.Boxes().IsEmpty());
+    REQUIRE(bench.materials.table.Replace(DistantId, distant.Desc()));
+    REQUIRE(bench.Step());
+    CHECK(bench.IsOne(-50.0, 50.0));
+
+    // 목록을 지우면 인스턴스의 메시로 다시 그리고 사용자를 놓는다.
+    REQUIRE(bench.SendLods(InstanceId(0), {}));
+    CHECK(bench.IsOne(-50.0, 50.0) && bench.materials.table.UserCount(DistantId) == 0);
+    CHECK(bench.meshes.UserCount(BoxMeshId(1)) == 0);
+}
+
+// 계약에 맞지 않는 목록은 버리고 앞의 목록을 남긴다.
+TEST(VirtualTextureSceneDamage_RefusesBrokenLodLists) {
+    DamageBench bench;
+    REQUIRE(bench.ready && bench.meshes.Add(BoxMeshId(1), bench.mesh.desc));
+    REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
+    REQUIRE(bench.Add(InstanceAddOf(1, TranslationOf(0.0))));
+    const RenderVirtualTextureLod good[] = {{0, BoxMeshId(0), DrawSectionMaterials},
+                                            {2, BoxMeshId(1), DrawSectionMaterials}};
+    REQUIRE(bench.SendLods(InstanceId(0), good));
+    REQUIRE(bench.scene.ContractViolations() == 0);
+
+    constexpr RenderMaterialId Missing{SlotHandle{40, 1}};
+    const RenderVirtualTextureLod sameLod[] = {good[0], {0, BoxMeshId(1), DrawSectionMaterials}};
+    const RenderVirtualTextureLod noMesh[] = {{0, BoxMeshId(9), DrawSectionMaterials}};
+    const RenderVirtualTextureLod noSections[] = {{0, BoxMeshId(0), {}}};
+    const RenderVirtualTextureLod noMaterial[] = {
+        {0, BoxMeshId(0), Span<const RenderMaterialId>(&Missing, 1)}};
+    RenderVirtualTextureLod tooMany[RenderMaxVirtualTextureLods + 1];
+    for (usize lod = 0; lod < RenderMaxVirtualTextureLods + 1; ++lod) {
+        tooMany[lod] = {static_cast<uint32>(lod), BoxMeshId(0), DrawSectionMaterials};
+    }
+
+    const RenderVirtualTextureLods broken[] = {
+        {InstanceId(0), sameLod},    {InstanceId(0), noMesh},  {InstanceId(0), noSections},
+        {InstanceId(0), noMaterial}, {InstanceId(0), tooMany}, {InstanceId(1), good},
+        {InstanceId(0, 7), good}};
+    SceneChangeList changes;
+    changes.virtualTextureLods = broken;
+    REQUIRE(bench.Step(changes));
+    CHECK(bench.scene.ContractViolations() == 7);
+    CHECK(bench.scene.PendingVirtualTextureDamage().IsEmpty());
+    REQUIRE(bench.scene.VirtualTextureRows().Lods(0).Size() == 2);
+    CHECK(bench.scene.VirtualTextureRows().Lods(0)[1].lod == 2);
+    CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 3 && bench.meshes.UserCount(BoxMeshId(1)) == 1);
+}
+
+// 곡선이 같은 새 행은 그림이 같다.
+TEST(VirtualTextureSceneDamage_SameSplineReturns) {
+    DamageBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(DamageBench::Painted(SplineAddOf(0, Mat4d::Identity(), BentSpline(400.0f)))));
+    RenderInstanceAdd again =
+        DamageBench::Painted(SplineAddOf(0, Mat4d::Identity(), BentSpline(400.0f)));
+    again.id = InstanceId(0, 2);
+    REQUIRE(bench.Replace(0, 1, again, {}));
+    CHECK(bench.scene.PendingVirtualTextureDamage().IsEmpty());
+    again = DamageBench::Painted(SplineAddOf(0, Mat4d::Identity(), BentSpline(300.0f)));
+    again.id = InstanceId(0, 3);
+    REQUIRE(bench.Replace(0, 2, again, {}));
+    CHECK(!bench.Boxes().IsEmpty());
 }

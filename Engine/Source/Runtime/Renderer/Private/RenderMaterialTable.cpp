@@ -1158,4 +1158,41 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     finish();
 }
 
+MeshSectionMaterial ChooseMeshSectionMaterial(const RenderMaterialTable& materials,
+                                              RenderMaterialId own, bool isPolyteOnly) noexcept {
+    MeshSectionMaterial result;
+    const RenderMaterial* const engineDefault = materials.FindEngineDefault();
+    const RenderMaterial* const material = own.IsNull() ? nullptr : materials.Find(own);
+    if (material != nullptr && material->traits.domain != MaterialDomain::Surface &&
+        material->traits.domain != MaterialDomain::Volume) {
+        // decal 등 표면이 아닌 머티리얼은 메시가 그릴 수 없다(대체 로그의 원인 — 30.5절 개정 133).
+        result.reason = RenderMaterialReason::NotSurfaceDomain;
+    } else if (material != nullptr) {
+        result.verdict = material->verdict;
+        result.reason = material->reason;
+    }
+
+    result.choice = ChooseSectionMaterial(material, engineDefault, materials.HasContext());
+    // 메시 셰이더가 없는 머티리얼(지형 조합)은 머티리얼 전체를 엔진 기본으로 바꾼다(지형 고르기의
+    // NoTerrainShaders와 짝 — 45.2.12절 TNR1d2). Polyte로만 그리는 행은 Polyte 셰이더를 본다(지형
+    // 16.5절).
+    if (result.choice == SectionMaterialChoice::Own &&
+        !(isPolyteOnly ? material->polyteShaders : material->meshReady)) {
+        result.verdict = RenderMaterialVerdict::Skip;
+        result.reason = isPolyteOnly ? RenderMaterialReason::NoPolyteShaders
+                                     : RenderMaterialReason::NoMeshShaders;
+        result.choice = ChooseSectionMaterial(nullptr, engineDefault, materials.HasContext());
+    }
+
+    if (result.choice == SectionMaterialChoice::Own) {
+        result.id = own;
+        result.material = material;
+    } else if (result.choice == SectionMaterialChoice::EngineDefault) {
+        result.id = materials.EngineDefault();
+        result.material = engineDefault;
+    }
+
+    return result;
+}
+
 } // namespace rocks::render

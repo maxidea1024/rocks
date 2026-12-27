@@ -657,6 +657,15 @@ private:
     // 가상 텍스처에 그리는 row의 그림을 정하는 값들의 해시다(VirtualTexture 8.3절). 인스턴스 묶음의
     // 자리마다의 값은 넣지 않는다. 그쪽은 바뀐 자리만 따로 본다.
     uint64 VirtualTextureStamp(uint32 row, const RenderMaterialTable& materials) const noexcept;
+    // 가상 텍스처에 그릴 LOD의 목록을 받는다(VirtualTexture 6.2.1절). 계약에 맞지 않는 목록은
+    // 버리고 앞의 것을 남긴다.
+    void ApplyVirtualTextureLods(const SceneChangeList& changes, RenderMeshTable& meshes,
+                                 RenderMaterialTable& materials) noexcept;
+    // 목록이 잡은 메시와 머티리얼의 사용자를 놓는다. 목록은 부른 쪽이 비우거나 바꾼다.
+    void ReleaseVirtualTextureLods(uint32 row, RenderMeshTable& meshes,
+                                   RenderMaterialTable& materials) noexcept;
+    // 구조가 바뀐 머티리얼을 목록에 가진 행의 그림을 다시 본다. all이면 목록이 있는 모든 행이다.
+    void TouchVirtualTextureLods(const RenderMaterialTable& materials, bool all) noexcept;
     // update가 바꾸는 자리들의 지금 세계 상자다. 자리가 너무 많으면 묶음 전체다.
     Box<double> InstanceGroupUpdateBox(uint32 row, const RenderInstanceGroupUpdate& update,
                                        bool whole) const noexcept;
