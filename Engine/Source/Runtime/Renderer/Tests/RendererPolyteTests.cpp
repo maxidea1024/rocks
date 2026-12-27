@@ -121,6 +121,36 @@ TEST(RenderMeshTable_PolyteAndEmptySections) {
     CHECK(ValidateRenderMeshDesc(mesh).Error() == ErrorCode::InvalidArgument);
 }
 
+// 스킨 메시의 Polyte는 본 수가 메시와 같아야 하고, morph나 천과 함께 있을 수 없다(8.1절).
+TEST(RenderMeshTable_SkinnedPolyte) {
+    constexpr uint32 Bones = 6;
+    SystemAllocator allocator;
+    polyte_test::TestMesh sphere(allocator);
+    polyte_test::MakeSphere(sphere, 24, 48, 1);
+    polyte_test::TestSkin skin(allocator);
+    skin.Fill(sphere, 4, Bones);
+    StreamedMesh polyte(allocator);
+    polyte.Build(sphere, 1, 1, &skin);
+    PageSource source(allocator, polyte);
+    const RenderMeshPolyteDesc desc = polyte.Desc(&source);
+    CHECK(desc.counts.bones == Bones);
+    renderer_test::SkinnedBoxMesh box(50.0, Bones);
+    box.desc.polyte = &desc;
+    CHECK(ValidateRenderMeshDesc(box.desc));
+
+    RenderMeshDesc wrong = box.desc;
+    wrong.boneCount = Bones + 1;
+    CHECK(ValidateRenderMeshDesc(wrong).Error() == ErrorCode::InvalidArgument);
+
+    RenderMeshDesc morphed = box.desc;
+    morphed.morphTargetCount = 1;
+    morphed.morphOffsets.buffer = RenderBufferRef{SlotHandle{4, 1}};
+    morphed.morphEntries.buffer = RenderBufferRef{SlotHandle{5, 1}};
+    CHECK(ValidateRenderMeshDesc(morphed).Error() == ErrorCode::InvalidArgument);
+    morphed.polyte = nullptr;
+    CHECK(ValidateRenderMeshDesc(morphed));
+}
+
 struct RendererBench {
     RendererBench() noexcept
         : scheduler(allocator), polyte(allocator), source(allocator, polyte), mesh(50.0),

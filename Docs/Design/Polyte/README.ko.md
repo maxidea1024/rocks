@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2026-12-27, 개정 27. 상태: **PY1–PY10 구현**. 다음은 PY11(스킨 메시)이다. 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2026-12-27, 개정 28. 상태: **PY1–PY10, PY11a–c 구현**. 다음은 PY11d(스킨 메시의 화면 시험)다. 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -50,3 +50,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 25 | 2026-12-26 | 편집기의 섹션 상태(Renderer 49.10절): 집기가 섹션 번호도 씀, `PolyteSectionHidden`을 숨긴 섹션에 켬, 선택 깊이가 `PolyteSectionNotOutlined`를 뺌(5.8.3절, 6.3절) |
 | 26 | 2026-12-26 | 시험 정정: visibility를 읽는 시험 셰이더의 텍스처 slot을 형식의 layout에서 찾음(Vulkan은 0번이 아니라 묶이지 않은 자리의 흰 텍스처를 읽었음). 시각화 대조는 목록 밖 cluster를 가리키는 픽셀을 실패로 셈(전에는 시험 프로그램이 멈춤) |
 | 27 | 2026-12-27 | PY11 상세(8장): 정점의 본 영향, cluster와 노드의 본 목록, 배치 버전 2, `MeshPolyte`로 개명, skin 레코드의 고정된 머리 자리, morph나 천이 있는 메시는 보통 경로(PYD50–PYD54). 남은 확장을 PY12–PY16으로 나눔 |
+| 28 | 2026-12-27 | PY11c 구현: 스킨 행의 culling, 래스터, 셰이딩, velocity, 그림자, `render.polyte.skinned`. 인스턴스 상자는 메시의 확장 상자(PYD55), 래스터 방식은 늘어남을 더해 고름(PYD56), 화면 크기 LOD를 넣을 때의 규칙(PYD57), velocity 조건 정정(8.7절) |

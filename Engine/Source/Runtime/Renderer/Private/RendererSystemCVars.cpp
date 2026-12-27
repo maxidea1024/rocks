@@ -145,6 +145,12 @@ constinit CVar<int32> PolyteAllowMaskedVar =
               "Polyte (UE r.Nanite.AllowMaskedMaterials).")
         .Range(0, 1);
 
+constinit CVar<int32> PolyteSkinnedVar =
+    cvar::Var("render.polyte.skinned", 1)
+        .Help("Draw skinned meshes that have cooked Polyte data with Polyte. When it is off they "
+              "are drawn as regular skinned meshes (UE r.Nanite.AllowSkinnedMeshes).")
+        .Range(0, 1);
+
 constinit CVar<int32> PolyteStreamingPoolVar =
     cvar::Var("render.polyte.streaming.pool_mb",
               static_cast<int32>(PolyteSettings{}.streamingPoolMb))
@@ -721,6 +727,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.particles.ribbonMinError = cvars::ParticlesRibbonMinErrorVar.Get();
     settings.polyte.enabled = cvars::PolyteEnabledVar.Get() != 0;
     settings.polyte.allowMasked = cvars::PolyteAllowMaskedVar.Get() != 0;
+    settings.polyte.allowSkinned = cvars::PolyteSkinnedVar.Get() != 0;
     settings.polyte.streamingPoolMb = static_cast<uint32>(cvars::PolyteStreamingPoolVar.Get());
     settings.polyte.loadAllPages = cvars::PolyteLoadAllPagesVar.Get() != 0;
     settings.polyte.maxPixelsPerEdge = cvars::PolyteMaxPixelsPerEdgeVar.Get();

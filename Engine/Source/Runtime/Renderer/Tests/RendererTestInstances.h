@@ -52,6 +52,32 @@ struct BoxMesh {
     render::RenderMeshDesc desc;
 };
 
+// BoxMesh에 본 영향 넷(번호와 가중치)을 더한 스킨 메시다.
+struct SkinnedBoxMesh {
+    SkinnedBoxMesh(double extent, uint32 boneCount) noexcept : base(extent) {
+        streams[0] = base.stream;
+        streams[1].buffer = render::RenderBufferRef{SlotHandle{2, 1}};
+        streams[1].stride = 4;
+        streams[1].format = graphics::VertexFormat::UByte4;
+        streams[1].location = render::RenderMeshBoneIndicesLocation;
+        streams[2].buffer = render::RenderBufferRef{SlotHandle{3, 1}};
+        streams[2].stride = 4;
+        streams[2].format = graphics::VertexFormat::UByte4Unorm;
+        streams[2].location = render::RenderMeshBoneWeightsLocation;
+        desc = base.desc;
+        desc.streams = Span<const render::RenderVertexStreamDesc>(streams, 3);
+        desc.boneCount = boneCount;
+        desc.influencesPerVertex = render::RenderMeshInfluencesLow;
+    }
+
+    SkinnedBoxMesh(const SkinnedBoxMesh&) = delete;
+    SkinnedBoxMesh& operator=(const SkinnedBoxMesh&) = delete;
+
+    BoxMesh base;
+    render::RenderVertexStreamDesc streams[3];
+    render::RenderMeshDesc desc;
+};
+
 // DrawMaterialId를 쓰는 인스턴스다.
 inline render::RenderInstanceAdd InstanceAddOf(uint32 index, const Mat4d& localToWorld,
                                                uint32 flags = PlainInstanceFlags,

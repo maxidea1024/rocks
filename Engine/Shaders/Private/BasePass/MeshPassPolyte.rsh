@@ -41,7 +41,8 @@ struct MeshPassTriangle {
 
 MeshPassTriangle MeshPassPolyteTriangle(PolyteDrawCluster draw, uint triangleIndex) {
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
-    const MeshPassPolyteAttributes attributes = LoadMeshPassPolyteAttributes(draw.place, cluster, triangleIndex);
+    const MeshPassPolyteAttributes attributes =
+        LoadMeshPassPolyteAttributes(draw.row, draw.place, cluster, triangleIndex);
     MeshPassTriangle result;
     [unroll]
     for (uint corner = 0u; corner < 3u; ++corner) {

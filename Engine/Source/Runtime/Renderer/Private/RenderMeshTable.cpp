@@ -254,7 +254,9 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
     }
 
     if (desc.polyte != nullptr) {
-        if (desc.boneCount != 0) {
+        // Polyte 정점에는 morph와 천 시뮬레이션이 닿지 않는다(Docs/Design/Polyte 8.1절).
+        if (desc.polyte->counts.bones != desc.boneCount || desc.morphTargetCount != 0 ||
+            !desc.clothSections.IsEmpty()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

@@ -16,7 +16,8 @@ namespace rocks::render {
 Result<void> RendererGpu::PreparePolyteShadows(const SceneGpuFrame& frame,
                                                const ShadowFrame& shadows, uint32 groupIndex,
                                                Span<const ShadowCacheMode> modes,
-                                               GraphBufferView scene, GraphBufferView sections,
+                                               GraphBufferView scene, GraphBufferView skin,
+                                               GraphBufferView sections,
                                                PolyteShadowPlan& plan) noexcept {
     const ShadowViewGroup& group = shadows.groups[groupIndex];
     for (Array<uint32>* const listViews : {&plan.atlasViews, &plan.cacheViews}) {
@@ -99,6 +100,7 @@ Result<void> RendererGpu::PreparePolyteShadows(const SceneGpuFrame& frame,
     PolyteListInputs inputs;
     inputs.meshes = polyte_.Binding();
     inputs.scene = scene;
+    inputs.skin = skin;
     inputs.sections = sections;
     inputs.candidates = candidates.View();
     inputs.views = views.View();

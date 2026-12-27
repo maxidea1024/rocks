@@ -79,6 +79,10 @@
 
 struct VertexInputAttributes {
     float3 position : ATTRIBUTE0;
+#if STATIC_MESH_POLYTE
+    // 지난 pose의 위치다. 정적 메시면 position과 같다. position은 이번 pose의 것이다.
+    float3 previousPosition;
+#endif
 #if !STATIC_MESH_POSITION_ONLY
     float4 tangent : ATTRIBUTE1;
     float4 normal : ATTRIBUTE2;
@@ -151,6 +155,8 @@ float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input) {
     return lerp(SkinApplyPosition(SkinBlendOf(input, true), input.position), cloth.xyz, cloth.w);
 #elif STATIC_MESH_SKINNED
     return SkinApplyPosition(SkinBlendOf(input, true), input.position);
+#elif STATIC_MESH_POLYTE
+    return input.previousPosition;
 #else
     return input.position;
 #endif

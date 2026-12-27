@@ -1754,7 +1754,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceEmissiveLightSource;
                 }
             });
-        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절 — 정적 메시만).
+        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절). Masked를
+        // 강제하는 설정은 정적 메시에만 있다(UE와 같다).
+        (void)world_->With<SkinnedMeshComponent>(
+            primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+                if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
+                    flags |= render::RenderInstanceNoPolyte;
+                }
+            });
         (void)world_->With<StaticMeshComponent>(
             primitive.component, [&](StaticMeshComponent& component) noexcept {
                 if (component.DisallowsNanite() || component.ForcesDisableNanite()) {

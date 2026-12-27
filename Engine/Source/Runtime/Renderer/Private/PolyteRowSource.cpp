@@ -39,6 +39,11 @@ PolyteFallbackReason PolyteRowSource::FallbackReasonOf(uint32 sceneRow) const no
         return UnusableReasonOf(sceneRow);
     }
 
+    if (scene_->Kind(sceneRow) == RenderInstanceKind::SkinnedMesh &&
+        !polyte_->Settings().allowSkinned) {
+        return PolyteFallbackReason::Skinned;
+    }
+
     const uint32 gpuRow = gpuScene_->GpuRowOf(sceneRow);
     if (!sections_->IsDrawable(sceneRow) || gpuRow == NoGpuSceneRow ||
         gpuRow > polyte_layout::PolyteRowMask) {
@@ -57,8 +62,8 @@ PolyteFallbackReason PolyteRowSource::FallbackReasonOf(uint32 sceneRow) const no
 
 // PolyteRowOf가 행을 주지 않은 까닭이다.
 PolyteFallbackReason PolyteRowSource::UnusableReasonOf(uint32 sceneRow) const noexcept {
-    if (scene_->Kind(sceneRow) != RenderInstanceKind::StaticMesh) {
-        return PolyteFallbackReason::NotStaticMesh;
+    if (scene_->Kind(sceneRow) == RenderInstanceKind::Particles) {
+        return PolyteFallbackReason::NoData;
     }
 
     if ((scene_->Flags(sceneRow) & RenderInstanceNoPolyte) != 0) {

@@ -14,7 +14,7 @@ namespace rocks::render {
 Result<void> RendererGpu::AddPolyteCards(const SceneGpuFrame& frame,
                                          Span<const PolyteCardPage> pages,
                                          PolyteListPassInputs targets, GraphBufferView scene,
-                                         GraphPassAccesses& accesses,
+                                         GraphBufferView skin, GraphPassAccesses& accesses,
                                          Array<ImportedTexture>& importedTextures) noexcept {
     if (pages.IsEmpty()) {
         return Result<void>::Success();
@@ -43,6 +43,7 @@ Result<void> RendererGpu::AddPolyteCards(const SceneGpuFrame& frame,
     PolyteListInputs inputs;
     inputs.meshes = polyte_.Binding();
     inputs.scene = scene;
+    inputs.skin = skin;
     inputs.sections = targets.sections;
     inputs.candidates = candidates.View();
     inputs.views = views.View();

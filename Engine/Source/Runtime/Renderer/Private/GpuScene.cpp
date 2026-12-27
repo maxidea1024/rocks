@@ -102,7 +102,7 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
 
 uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                    const RenderMeshTable& meshes) noexcept {
-    if (scene.Kind(sceneRow) != RenderInstanceKind::StaticMesh ||
+    if (scene.Kind(sceneRow) == RenderInstanceKind::Particles ||
         (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 || scene.HasLightmap(sceneRow) ||
         scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Unsupported) {
         return NoPolyteMesh;
@@ -143,9 +143,11 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     out[GpuSceneBoundsCenterFloat4] = {static_cast<float>(bounds.center.x),
                                        static_cast<float>(bounds.center.y),
                                        static_cast<float>(bounds.center.z), 0.0f};
-    out[GpuSceneBoundsExtentFloat4] = {static_cast<float>(bounds.extent.x),
-                                       static_cast<float>(bounds.extent.y),
-                                       static_cast<float>(bounds.extent.z), 0.0f};
+    // 라이트맵은 정적 메시만 가지므로 skinned 행은 같은 자리에 skin 헤더 번호를 둔다. 없으면
+    // (NoSkinSlot) 더해서 0이 된다.
+    out[GpuSceneBoundsExtentFloat4] = {
+        static_cast<float>(bounds.extent.x), static_cast<float>(bounds.extent.y),
+        static_cast<float>(bounds.extent.z), static_cast<float>(scene.SkinSlot(sceneRow) + 1u)};
     const Vec3d actor = scene.ActorWorldPosition(sceneRow) - currentHigh;
     // w는 편집 Wireframe 색이다(42.5c절 RN6c — 정수값 float).
     const Color wire = scene.WireframeColor(sceneRow);

@@ -57,6 +57,68 @@ TEST(PolyteFallback_ReasonsFollowTheConditions) {
     CHECK(source.FallbackReasonOf(1) == Reason::NoData);
 }
 
+// 스킨 메시는 설정(render.polyte.skinned)이 켜져 있을 때만 Polyte다(8.1절). 컴포넌트가 끄면 그것이
+// 이유다.
+TEST(PolyteFallback_SkinnedMeshesFollowTheSetting) {
+    constexpr uint32 Bones = 6;
+    constexpr uint32 SkinnedMeshIndex = 2;
+    SystemAllocator allocator;
+    polyte_test::TestMesh sphere(allocator);
+    polyte_test::MakeSphere(sphere, 24, 48, 1);
+    polyte_test::TestSkin skin(allocator);
+    skin.Fill(sphere, 4, Bones);
+    polyte_streaming_test::StreamedMesh encoded(allocator);
+    encoded.Build(sphere, 1, 1, &skin);
+    polyte_streaming_test::PageSource pages(allocator, encoded);
+    const RenderMeshPolyteDesc desc = encoded.Desc(&pages);
+    renderer_test::SkinnedBoxMesh mesh(50.0, Bones);
+    mesh.desc.polyte = &desc;
+
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready);
+    const RenderMeshId id = renderer_test::BoxMeshId(SkinnedMeshIndex);
+    REQUIRE(bench.meshes.Add(id, mesh.desc).IsOk());
+    REQUIRE(bench.polyte.TrackMesh(SkinnedMeshIndex, desc).IsOk());
+    bench.meshes.SetPolyteRow(id, bench.polyte.RowOf(SkinnedMeshIndex));
+
+    RenderInstanceAdd adds[2] = {
+        renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(0.0), PlainInstanceFlags, id),
+        renderer_test::InstanceAddOf(1, renderer_test::TranslationOf(200.0),
+                                     PlainInstanceFlags | RenderInstanceNoPolyte, id)};
+    for (RenderInstanceAdd& add : adds) {
+        add.desc.kind = RenderInstanceKind::SkinnedMesh;
+    }
+
+    SceneChangeList changes;
+    changes.adds = adds;
+    REQUIRE(bench.Apply(changes));
+    const auto reasonOf = [&bench](uint32 row) {
+        return PolyteRowSource(bench.scene, bench.gpu, bench.meshes, bench.polyte)
+            .FallbackReasonOf(row);
+    };
+    CHECK(reasonOf(0) == Reason::None && reasonOf(1) == Reason::Component);
+    // GPU Scene 항목은 메시 행과 skin 레코드 자리(+ 1)를 갖는다.
+    const shader::ShaderFloat4* entry = bench.gpu.UploadData().Data();
+    CHECK(entry[GpuSceneWorldOffsetFloat4].z ==
+          static_cast<float>(bench.polyte.RowOf(SkinnedMeshIndex) + 1));
+    CHECK(entry[GpuSceneBoundsExtentFloat4].w == static_cast<float>(bench.scene.SkinSlot(0) + 1));
+
+    PolyteSettings settings = bench.polyte.Settings();
+    settings.allowSkinned = false;
+    bench.polyte.SetSettings(settings);
+    REQUIRE(bench.Apply());
+    CHECK(reasonOf(0) == Reason::Skinned && reasonOf(1) == Reason::Component);
+
+    // 정적 메시에는 설정이 닿지 않는다.
+    REQUIRE(bench.Add(3, DrawMaterialId));
+    CHECK(reasonOf(3) == Reason::None);
+    const RenderInstanceId removed[] = {InstanceId(0), InstanceId(1), InstanceId(3)};
+    SceneChangeList removes;
+    removes.removes = removed;
+    REQUIRE(bench.Apply(removes));
+    pages.CompleteAll();
+}
+
 // 라이트맵을 가진 인스턴스는 보통 메시다. GPU Scene 항목에는 라이트맵 행만 있고 Polyte 행은 없다.
 TEST(PolyteFallback_LightmapDrawsTheMesh) {
     PolyteSceneBench bench;

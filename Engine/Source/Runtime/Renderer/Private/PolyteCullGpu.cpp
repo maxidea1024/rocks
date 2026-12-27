@@ -52,6 +52,7 @@ graphics::PipelineBindingNames PolyteCullNames() noexcept {
     names.bufferViews[4] = PolyteHierarchyName;
     names.bufferViews[5] = PolyteMeshesName;
     names.bufferViews[6] = PolyteLeavesName;
+    names.bufferViews[7] = PolyteSkinName;
     names.writableBuffers[0] = PolyteStateName;
     names.writableBuffers[1] = PolyteNodesName;
     names.writableBuffers[2] = PolyteClustersName;
@@ -202,6 +203,7 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
     output.state = lists_.state;
     output.visible = lists_.visible;
     output.scene = lists_.scene;
+    output.skin = lists_.skin;
     output.views = lists_.views;
     output.capacity = lists_.capacity;
     output.needsPost = lists_.needsPost;
@@ -277,6 +279,19 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
                                                  : status.Error());
     }
 
+    lists_.skin = inputs.skin;
+    if (lists_.skin.IsNull()) {
+        // 셰이더가 묶는 이름을 채운다. 스킨 메시가 없으면 아무도 읽지 않는다.
+        const shader::ShaderFloat4 noSkin{};
+        auto empty =
+            UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(&noSkin, 1), "PolyteNoSkin");
+        if (!empty) {
+            return Result<void>::Failure(empty.Error());
+        }
+
+        lists_.skin = empty.Value();
+    }
+
     lists_.scene = inputs.scene;
     lists_.candidates = candidates.Value();
     lists_.views = views.Value();
@@ -304,6 +319,7 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
 
     radia_lighting::GraphViews views(graph);
     parameters->polyteScene.view = lists_.scene;
+    parameters->polyteSkin.view = lists_.skin;
     parameters->polyteCandidates.view = lists_.candidates;
     parameters->polyteViews.view = lists_.views;
     parameters->polytePages.view = lists_.meshes->pages;

@@ -14,10 +14,10 @@ namespace rocks::polyte_streaming_test {
 namespace layout = polyte_layout;
 
 void StreamedMesh::Build(const polyte_test::TestMesh& mesh, uint32 sectionCount,
-                         uint32 rootPageCount) {
+                         uint32 rootPageCount, const polyte_test::TestSkin* skin) {
     Allocator& allocator = tables.GetAllocator();
     PolyteDag dag(allocator);
-    REQUIRE(BuildPolyteDag(mesh.Input(), dag));
+    REQUIRE(BuildPolyteDag(skin != nullptr ? skin->InputOf(mesh) : mesh.Input(), dag));
     PolyteEncodeSettings settings;
     settings.minimumResidencyKb = rootPageCount * 32;
     REQUIRE(EncodePolyteDag(dag, settings, encoded));
@@ -32,7 +32,8 @@ void StreamedMesh::Build(const polyte_test::TestMesh& mesh, uint32 sectionCount,
 
     sections = sectionCount;
     for (uint32 page = 0; page < PageCount(); ++page) {
-        auto opened = PolytePageView::Open(encoded.PageWords(encoded.pages[page]), sectionCount);
+        auto opened = PolytePageView::Open(encoded.PageWords(encoded.pages[page]), sectionCount,
+                                           skin != nullptr ? skin->boneCount : 0);
         REQUIRE(opened);
         for (uint32 index = 0; index < opened.Value().ClusterCount(); ++index) {
             const PolytePageCluster cluster = opened.Value().Cluster(index);

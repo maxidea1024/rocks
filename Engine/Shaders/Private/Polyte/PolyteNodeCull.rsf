@@ -21,6 +21,36 @@ void RequestPolytePages(uint range, uint value) {
     }
 }
 
+// 계층 버퍼 처음부터 센 word다. 본 목록은 노드 뒤에 있다(8.3절).
+uint LoadPolyteNodeBone(uint place, uint index) {
+    const uint word = place + index / PolyteBonesPerWord;
+    const uint pair = polyteHierarchy[word / 4u][word % 4u];
+    return (pair >> (index % PolyteBonesPerWord * PolyteBoneListShift)) & PolyteBoneListMask;
+}
+
+// 칸의 상자를 이번 pose로 옮긴다(8.6절). bones는 칸의 본 목록 word다.
+PolyteSkinnedBox PolyteNodeBox(uint row, uint bones, float3 center, float3 extent) {
+    PolyteSkinnedBox box = PolyteRigidBox(center, extent);
+    const uint pose = LoadPolyteRowPose(polyteScene, polyteSkin, row).current;
+    const uint count = bones >> PolyteNodeBoneCountShift;
+    const uint place = bones & PolyteNodeBonePlaceMask;
+    if (pose != 0u && count == 0u) {
+        box = PolyteWholeInstanceBox(row);
+    } else if (pose != 0u) {
+        PolyteSkinnedBoxSum sum =
+            BeginPolyteSkinnedBox(LoadPolyteBone(polyteSkin, pose, LoadPolyteNodeBone(place, 0u)));
+        [loop]
+        for (uint index = 0u; index < count; ++index) {
+            AddPolyteSkinnedBox(sum, LoadPolyteBone(polyteSkin, pose, LoadPolyteNodeBone(place, index)), center,
+                                extent);
+        }
+
+        box = EndPolyteSkinnedBox(sum);
+    }
+
+    return box;
+}
+
 [numthreads(64, 1, 1)]
 void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint thread = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
@@ -54,8 +84,9 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
             precise const float threshold = view.lodScale * smallestAxis * f16tof32(center.w >> 16u);
             const bool detailed = (interior ? projected * PolyteInteriorScale : projected) <= threshold;
             if (detailed) {
-                const PolyteBoxTest box =
-                    TestPolyteBox(item, view, object, camera, asfloat(center.xyz), asfloat(extent.xyz));
+                const PolyteSkinnedBox posed =
+                    PolyteNodeBox(row, infos.z, asfloat(center.xyz), asfloat(extent.xyz));
+                const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, posed.center, posed.extent);
                 if (box.visible && !box.occluded) {
                     if (interior) {
                         item.target = extent.w | (PolyteItemAllChildren << PolyteItemChildShift);

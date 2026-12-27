@@ -104,7 +104,7 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.lightDistance.minScreenRadius == render::LightDistanceSettings{}.minScreenRadius);
     CHECK(system.lightDistance.maxDrawDistanceScale == 1.0f);
     CHECK(system.viewDistanceScale == 1.0);
-    CHECK(system.polyte.enabled && system.polyte.allowMasked);
+    CHECK(system.polyte.enabled && system.polyte.allowMasked && system.polyte.allowSkinned);
     CHECK(system.polyte.streamingPoolMb == render::PolyteSettings{}.streamingPoolMb &&
           !system.polyte.loadAllPages && system.polyte.streamingQuality == 1.0f);
     CHECK(system.polyte.maxPixelsPerEdge == render::PolyteSettings{}.maxPixelsPerEdge &&
@@ -200,6 +200,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.depth_prepass", "0"));
     REQUIRE(Assign(context, "render.polyte.enabled", "0"));
     REQUIRE(Assign(context, "render.polyte.allow_masked", "0"));
+    REQUIRE(Assign(context, "render.polyte.skinned", "0"));
     REQUIRE(Assign(context, "render.polyte.streaming.pool_mb", "64"));
     REQUIRE(Assign(context, "render.polyte.streaming.load_all_pages", "1"));
     REQUIRE(Assign(context, "render.polyte.max_pixels_per_edge", "2"));
@@ -443,7 +444,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.lightDistance.minScreenRadius == 0.5f);
     CHECK(system.lightDistance.maxDrawDistanceScale == 0.25f);
     CHECK(system.viewDistanceScale == 0.5);
-    CHECK(!system.polyte.enabled && !system.polyte.allowMasked &&
+    CHECK(!system.polyte.enabled && !system.polyte.allowMasked && !system.polyte.allowSkinned &&
           system.polyte.streamingPoolMb == 64 && system.polyte.loadAllPages);
     CHECK(system.polyte.maxPixelsPerEdge == 2.0f &&
           system.polyte.minPixelsPerEdgeHardware == 16.0f);

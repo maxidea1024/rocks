@@ -22,6 +22,8 @@ ROCKS_SHADER_PARAMETERS(Name = "PolyteCullResources")
 struct alignas(16) PolyteCullParameters {
     // GPU Scene 항목, 인스턴스 후보, view 표다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteCandidates;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
     // 메시의 page와 표다(PolyteGpu).
@@ -60,6 +62,8 @@ ROCKS_SHADER_PARAMETERS(Name = "PolyteRasterResources")
 struct alignas(16) PolyteRasterParameters {
     // culling과 같은 GPU Scene 항목과 view 표다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     // 섹션의 상태다(6.3절).
@@ -131,6 +135,8 @@ struct alignas(16) PolyteClusterListParameters {
 ROCKS_SHADER_PARAMETERS(Name = "PolyteListDrawResources")
 struct alignas(16) PolyteListDrawParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
@@ -149,6 +155,8 @@ struct alignas(16) PolyteListDrawConstants {
 ROCKS_SHADER_PARAMETERS(Name = "PolyteExportResources")
 struct alignas(16) PolyteExportParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;

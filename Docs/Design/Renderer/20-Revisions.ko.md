@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 797(2026-12-27): skin 레코드의 헤더를 버퍼 앞에 모으고 행마다 고정된 자리를 준다(38.5a절). GPU Scene 항목 9번의 w는 스킨 메시에서 그 자리 + 1이다(21.7절). Polyte의 스킨 메시가 쓴다(Docs/Design/Polyte 8장, PY11c).
 - 개정 796(2026-12-27): custom depth를 켠 지형을 custom depth pass에 그린다(37.5s절 6, RD2d4). `TerrainRenderDesc`에 `customDepthStencilMask`를 더한다. 셰이더는 그대로라 다시 쿠킹하지 않는다.
 - 개정 795(2026-12-27): 가까운 Radia 추적, surface cache의 directional 그림자, 시각화가 지형 카드의 깊이를 따라간다(37.5s절 5, RD2d3). 설정은 `render.radia.trace.terrain_steps`, `render.radia.trace.terrain_bias`, `render.radia.direct_lighting.terrain_shadow_bias`다. RDD165의 규칙을 UE와 같게 고쳤다.
 - 개정 794(2026-12-27): 지형 component마다 위에서 내려다보는 Radia 카드 한 장을 둔다(37.5s절 4, RD2d2). 카드 캡처 셰이더를 지형 정점 입력으로도 컴파일하므로 지형에 쓰는 머티리얼과 엔진 기본 머티리얼을 다시 쿠킹한다. 설정은 `render.radia.surface_cache.terrain_margin`이다.

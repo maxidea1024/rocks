@@ -6,16 +6,22 @@
 #include "/Engine/Private/Polyte/PolyteAttributes.rsh"
 #include "/Engine/Private/Polyte/PolyteDrawCluster.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
+#include "/Engine/Private/Polyte/PolyteSkin.rsh"
 
 struct MeshPassPolyteAttributes {
     VertexInputAttributes corners[3];
 };
 
-// tangent를 담지 않은 cluster는 세 정점에서 tangent를 구한다. 그래서 한 정점만 필요해도 셋을 모두 읽는다.
-MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(uint place, PolyteCluster cluster, uint triangleIndex) {
+// tangent를 담지 않은 cluster는 세 정점에서 tangent를 구한다. 그래서 한 정점만 필요해도 셋을 모두 읽는다. 스킨 메시는 뼈로
+// 옮긴 값이다(8.7절). tangent도 옮긴 위치에서 구한다. row는 GPU Scene 행이다.
+MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(uint row, uint place, PolyteCluster cluster,
+                                                      uint triangleIndex) {
     const PolyteAttributeLayout attributes = LoadPolyteAttributeLayout(polytePages, place);
     const uint3 corners = LoadPolyteTriangle(polytePages, cluster, triangleIndex);
+    const PolyteSkinPose pose =
+        LoadPolyteSkinPose(sceneResources_instanceData, sceneResources_skinData, row, cluster);
     float3 positions[3];
+    float3 previousPositions[3];
     float2 uvs[3];
     PolyteVertexFrame frames[3];
     uint corner;
@@ -24,6 +30,21 @@ MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(uint place, PolyteCluster 
         positions[corner] = LoadPolytePosition(polytePages, cluster, corners[corner]);
         uvs[corner] = LoadPolyteUv(polytePages, attributes, corners[corner], 0u);
         frames[corner] = LoadPolyteVertexFrame(polytePages, attributes, corners[corner]);
+        previousPositions[corner] = positions[corner];
+        if (pose.current != 0u) {
+            const float3 bindPosition = positions[corner];
+            const PolyteSkinMatrix blend = LoadPolyteSkinMatrix(polytePages, sceneResources_skinData, cluster,
+                                                                corners[corner], pose.current);
+            positions[corner] = PolyteSkinPosition(blend, bindPosition);
+            previousPositions[corner] =
+                PolyteSkinPosition(LoadPolyteSkinMatrix(polytePages, sceneResources_skinData, cluster,
+                                                        corners[corner], pose.previous),
+                                   bindPosition);
+            frames[corner].normal = PolyteSkinDirection(blend, frames[corner].normal);
+            if (attributes.tangentBits != 0u) {
+                frames[corner].tangent = PolyteSkinDirection(blend, frames[corner].tangent);
+            }
+        }
     }
 
     if (attributes.tangentBits == 0u) {
@@ -35,6 +56,7 @@ MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(uint place, PolyteCluster 
     for (corner = 0u; corner < 3u; ++corner) {
         VertexInputAttributes input;
         input.position = positions[corner];
+        input.previousPosition = previousPositions[corner];
         input.tangent = float4(frames[corner].tangent, 1.0);
         input.normal = float4(frames[corner].normal, frames[corner].binormalSign);
         input.color = frames[corner].color;

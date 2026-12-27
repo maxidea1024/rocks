@@ -13,11 +13,14 @@ namespace rocks::render {
 
 // GPU 버퍼의 CPU 사본이다.
 struct PolyteRasterReferenceInputs {
-    // page 버퍼 전체와, 한 메시가 쓰는 섹션 수의 상한이다.
+    // page 버퍼 전체와, 한 메시가 쓰는 섹션 수와 본 수의 상한이다.
     Span<const uint32> pages;
     uint32 sectionCount = 1;
+    uint32 boneCount = 0;
     // GPU Scene 항목(행마다 GpuSceneInstanceFloat4Count개)과 섹션 상태 표다.
     Span<const shader::ShaderFloat4> scene;
+    // skin 자료(SkinRecords.h)다. 스킨 메시가 없으면 비워도 된다.
+    Span<const shader::ShaderFloat4> skin;
     Span<const uint32> sections;
     const PolyteCullView* view = nullptr;
     // 보이는 cluster 목록 전체(용량 × PolyteItemWords)와 양 끝에 적힌 수다.

@@ -23,7 +23,7 @@
 
 **메시 자료의 길.** `Mesh`의 쿠킹 데이터를 `WorldIntegration`이 `RenderMeshPolyteDesc`로 바꿔 렌더 메시와 함께 넘긴다. 표와 루트 page는 byte로 넘기고, 나머지 page는 `RenderStreamSource`(조각 번호 = page 번호)로 읽는다. 렌더러는 읽은 page의 배치 버전과 cluster 수만 대조한다. 내용은 쿠킹이 검사했고 전송 손상은 bulk의 해시가 잡는다. page 소스를 열 수 없으면(범위 읽기를 지원하지 않는 저장소) Polyte를 빼고 대체 메시로 그리며 Warning을 남긴다.
 
-**GPU Scene.** 인스턴스가 Polyte로 그릴 수 있으면 `GpuSceneWorldOffsetFloat4`의 z에 메시 행 + 1을 적는다. w는 머티리얼 표의 시작 자리다(6.3절, PY7에서 채운다). 조건은 1.3절이고 머티리얼이 바뀌면 그 행을 다시 적는다. Masked 섹션이 있는 인스턴스는 플래그 32를 세운다. `render.polyte.allow_masked`가 꺼지면 이 인스턴스는 대체 메시로 그린다. 컴포넌트가 `forceNaniteForMasked`를 켰으면 이 플래그를 세우지 않는다.
+**GPU Scene.** 인스턴스가(정적 메시와 스킨 메시) Polyte로 그릴 수 있으면 `GpuSceneWorldOffsetFloat4`의 z에 메시 행 + 1을 적는다. w는 머티리얼 표의 시작 자리다(6.3절, PY7에서 채운다). 조건은 1.3절이고 머티리얼이 바뀌면 그 행을 다시 적는다. Masked 섹션이 있는 인스턴스는 플래그 32를 세운다. `render.polyte.allow_masked`가 꺼지면 이 인스턴스는 대체 메시로 그린다. 컴포넌트가 `forceNaniteForMasked`를 켰으면 이 플래그를 세우지 않는다.
 
 ## 4.2 요청
 

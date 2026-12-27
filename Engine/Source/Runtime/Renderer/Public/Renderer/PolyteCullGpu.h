@@ -26,6 +26,8 @@ struct SceneGpuFrame;
 struct PolyteCullInputs {
     // GPU Scene 항목(RGBA32Float)이다.
     GraphBufferView scene;
+    // skin 자료(SkinRecords.h — RGBA32Float)다. 스킨 메시가 없으면 null이어도 된다.
+    GraphBufferView skin;
     const PolyteBinding* meshes = nullptr;
     // CPU 가시성이 고른 것 가운데 Polyte로 그리는 인스턴스다. view는 views의 번호다.
     Span<const PolyteCullCandidate> candidates;
@@ -39,8 +41,9 @@ struct PolyteCullOutput {
     // 카운터와 보이는 cluster 목록(raw)이다. 볼 인스턴스가 없으면 null이다.
     GraphBuffer state;
     GraphBuffer visible;
-    // culling이 읽은 GPU Scene 항목과 view 표다. 래스터가 같은 것을 읽는다.
+    // culling이 읽은 GPU Scene 항목, skin 자료, view 표다. 래스터가 같은 것을 읽는다.
     GraphBufferView scene;
+    GraphBufferView skin;
     GraphBufferView views;
     PolyteCullCapacity capacity;
     // Post를 불러야 한다(가림을 보았다).
@@ -134,6 +137,7 @@ private:
         GraphBuffer postInstances;
         GraphBuffer arguments;
         GraphBufferView scene;
+        GraphBufferView skin;
         GraphBufferView candidates;
         GraphBufferView views;
         const PolyteBinding* meshes = nullptr;

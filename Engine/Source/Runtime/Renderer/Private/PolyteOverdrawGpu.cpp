@@ -34,6 +34,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[3] = PolyteSectionsName;
     names.bufferViews[4] = PolyteStateReadName;
     names.bufferViews[5] = PolyteVisibleReadName;
+    names.bufferViews[6] = PolyteSkinName;
     return names;
 }
 
@@ -145,6 +146,7 @@ Result<GraphTexture> PolyteOverdrawGpu::AddPass(const SceneGpuFrame& frame,
 
     radia_lighting::GraphViews views(graph);
     parameters->polyteScene.view = drawn.culled.scene;
+    parameters->polyteSkin.view = drawn.culled.skin;
     parameters->polyteViews.view = drawn.culled.views;
     parameters->polytePages.view = pages;
     parameters->polyteSections.view = sections;

@@ -10,6 +10,7 @@
 #include "/Engine/Generated/RendererShaders/PolyteRasterParameters.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
+#include "/Engine/Private/Polyte/PolyteSkin.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
 
 PolyteTransform LoadPolyteTransform(PolyteDrawCluster cluster) {

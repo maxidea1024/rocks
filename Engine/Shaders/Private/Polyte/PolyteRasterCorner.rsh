@@ -24,9 +24,11 @@ PolyteRasterCorner LoadPolyteRasterCorner(uint visible, uint vertexId, uint skip
         const uint section = LoadPolyteSection(polytePages, cluster, result.triangleIndex);
         const uint state = PolyteSectionState(draw.row, section);
         if ((state & skipped) == 0u) {
-            const uint3 corners = LoadPolyteTriangle(polytePages, cluster, result.triangleIndex);
-            result.position = PolyteClipPosition(LoadPolyteTransform(draw),
-                                                 LoadPolytePosition(polytePages, cluster, corners[vertexId % 3u]));
+            const uint corner = LoadPolyteTriangle(polytePages, cluster, result.triangleIndex)[vertexId % 3u];
+            const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+            result.position =
+                PolyteClipPosition(LoadPolyteTransform(draw),
+                                   LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corner, pose.current));
             result.side = PolyteCullSideOf(state, draw.flags, PolyteIsFlipped(draw.row));
         }
     }

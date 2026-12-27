@@ -164,12 +164,12 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
       negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
       materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
-      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
-      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
-      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
-      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
-      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), terrains_(allocator) {
+      rows_(allocator), kind_(allocator), skins_(allocator), skinSlot_(allocator),
+      freeSkinSlots_(allocator), cloths_(allocator), clothScratchEntries_(allocator),
+      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
+      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -244,6 +244,8 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(rows_, rows);
     ensure(kind_, rows);
     ensure(skins_, rows);
+    ensure(skinSlot_, rows);
+    ensure(freeSkinSlots_, rows);
     ensure(cloths_, rows);
     ensure(dirtyRows_, rows);
     ensure(removedRows_, rows);
@@ -283,6 +285,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(transformFrame_, rows);
     ResizeReserved(teleportFrame_, rows);
     ResizeReserved(kind_, rows);
+    while (skinSlot_.Size() < rows) {
+        (void)skinSlot_.TryPushBack(NoSkinSlot);
+    }
+
     while (rows_.Size() < rows) {
         (void)rows_.TryEmplaceBack(*allocator_);
     }
@@ -480,6 +486,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         skins_[row].currentWeights.Clear();
         skins_[row].previousWeights.Clear();
         skins_[row].poseFrame = 0;
+        if (desc.kind == RenderInstanceKind::SkinnedMesh) {
+            TakeSkinSlot(row);
+        }
+
         ResetCloth(row);
         RowSections& sections = rows_[row];
         sections.materials.Clear();
@@ -1556,6 +1566,16 @@ void RenderScene::ClearChangedSectionRows() noexcept {
     changedSectionRows_.Clear();
 }
 
+void RenderScene::TakeSkinSlot(uint32 row) noexcept {
+    if (freeSkinSlots_.IsEmpty()) {
+        skinSlot_[row] = skinSlotCount_++;
+        return;
+    }
+
+    skinSlot_[row] = freeSkinSlots_.Last();
+    (void)freeSkinSlots_.TryPopBack();
+}
+
 void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
                             RenderMaterialTable& materials) noexcept {
     alive_[row] = false;
@@ -1589,6 +1609,11 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
     skins_[row].previous.Clear();
     skins_[row].currentWeights.Clear();
     skins_[row].previousWeights.Clear();
+    if (skinSlot_[row] != NoSkinSlot) {
+        PushReserved(freeSkinSlots_, skinSlot_[row]);
+        skinSlot_[row] = NoSkinSlot;
+    }
+
     --liveCount_;
     PushReserved(removedRows_, row);
 }

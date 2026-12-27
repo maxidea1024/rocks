@@ -103,6 +103,7 @@ uint32 HitProxySectionValue(MeshPass pass, uint32 section) noexcept {
     const bool hitProxy = pass == MeshPass::HitProxy || pass == MeshPass::HitProxyTranslucent;
     return hitProxy && section < EditorPickMaxSectionValue ? section + 1u : 0u;
 }
+
 // 위치 전용·편집 pass의 로그 이름이다.
 const char* PositionPassLabel(MeshPass pass) noexcept {
     switch (pass) {
@@ -7149,9 +7150,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // skin 레코드(38.5a절 RS12a — skinned 행마다 헤더 + 현재·이전 본, RGBA32Float typed)다. 원소가
-    // 장치 typed buffer 상한을 넘으면 skinned를 그리지 않는다(Error 한 번 — 조용히 빼지 않는다,
-    // RenderBase 결정 R18). 비면 0 하나를 올린다(view는 0원소일 수 없다).
+    // skin 레코드(38.5a절 RS12a — 헤더들 + skinned 행마다 현재·이전 본, RGBA32Float typed)다.
+    // 원소가 장치 typed buffer 상한을 넘으면 skinned를 그리지 않는다(Error 한 번 — 조용히 빼지
+    // 않는다, RenderBase 결정 R18). 비면 0 하나를 올린다(view는 0원소일 수 없다).
     Array<float> skinValues(*allocator_);
     Array<uint32> skinRows(*allocator_);
     MorphFrameData morphFrame(*allocator_);
@@ -7169,8 +7170,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skinCapacityReported_ = true;
             Log::Error(LogRenderer,
                        "Skinned mesh bone matrices or morph deltas exceed the device typed buffer "
-                       "limit ({Limit} elements); skinned meshes are not drawn (reported once)",
+                       "limit ({Limit} elements); skinned meshes are not drawn, and those that use "
+                       "Polyte keep their bind pose (reported once)",
                        device.Caps().limits.texelBufferElements);
+        }
+
+        const uint64 slots = math::Min(uint64{renderScene->SkinSlotCount()},
+                                       uint64{device.Caps().limits.texelBufferElements});
+        if (auto emptied = BuildEmptySkinRecords(static_cast<uint32>(slots), skinValues);
+            !emptied) {
+            return emptied;
         }
     }
 
@@ -8606,7 +8615,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             PolyteShadowPlan polytePlan(*allocator_);
             if (auto planned = PreparePolyteShadows(
                     sceneFrame, shadowFrame, groupIndex, cachePlan.modes.View(),
-                    instanceDataView.Value(), polyteSections, polytePlan);
+                    instanceDataView.Value(), skinDataView.Value(), polyteSections, polytePlan);
                 !planned) {
                 renderer_->Polyte().MarkUnavailable(ErrorCodeName(planned.Error()));
             }
@@ -8615,8 +8624,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                               Span<const PolyteListTile> tiles) noexcept {
                 GraphPassAccesses accesses(graph);
                 declareSystemTextures(accesses);
-                accesses.BufferView(instanceDataView.Value(),
-                                    graphics::ResourceAccess::SrvGraphics);
+                accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
                 PolyteListPassInputs inputs;
                 inputs.pass = PolyteListPass::Shadow;
                 inputs.plan = &polytePlan.clusters;
@@ -9435,17 +9444,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!polytePages.IsEmpty()) {
             GraphPassAccesses polyteAccesses(graph);
             declareSystemTextures(polyteAccesses);
-            polyteAccesses.BufferView(instanceDataView.Value(),
-                                      graphics::ResourceAccess::SrvGraphics);
+            polyteAccesses
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             PolyteListPassInputs polyteTargets;
             polyteTargets.colors =
                 Span<const GraphTexture>(captureTargets.colors, RadiaCaptureColorCount);
             polyteTargets.depth = captureTargets.depth;
             polyteTargets.parameters = parameters;
             polyteTargets.sections = polyteSections;
-            if (auto added =
-                    AddPolyteCards(sceneFrame, polytePages.View(), polyteTargets,
-                                   instanceDataView.Value(), polyteAccesses, importedTextures);
+            if (auto added = AddPolyteCards(sceneFrame, polytePages.View(), polyteTargets,
+                                            instanceDataView.Value(), skinDataView.Value(),
+                                            polyteAccesses, importedTextures);
                 !added) {
                 renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
                 // 다음 프레임에 대체 메시로 다시 찍는다(RDD45).
@@ -10815,7 +10825,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const PolyteMaterialClusterOutput& clusters) noexcept -> Result<void> {
             GraphPassAccesses accesses(graph);
             declareSystemTextures(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             return AddPolyteMaterialRaster(sceneFrame, polyteMaterialRaster, drawn, clusters,
                                            accesses, importedTextures);
         };
@@ -10829,6 +10840,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             polyteInputs.renderSize = view.view.renderSize;
             polyteInputs.candidates = view.polyte.candidates.View();
             polyteInputs.scene = instanceDataView.Value();
+            polyteInputs.skin = skinDataView.Value();
             polyteInputs.sections = polyteSections;
             polyteInputs.depth =
                 PolyteExportDepth{depthAttachment, sceneDepthFormat_, view.view.viewRectMin};
@@ -10895,7 +10907,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             GraphPassAccesses accesses(graph);
             declareSystemTextures(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             if (auto added = AddPolyteMaterialVelocity(
                     sceneFrame, *tiles, targets, motionVectorOffset, accesses, importedTextures);
                 !added) {
@@ -12337,7 +12350,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (!polyteViewPlanMade) {
                 polyteViewPlanMade = true;
                 if (auto planned = PreparePolyteViewLists(
-                        sceneFrame, view, instanceDataView.Value(), polyteSections, polyteViewPlan);
+                        sceneFrame, view, instanceDataView.Value(), skinDataView.Value(),
+                        polyteSections, polyteViewPlan);
                     !planned) {
                     renderer_->Polyte().MarkUnavailable(ErrorCodeName(planned.Error()));
                 }
@@ -12351,7 +12365,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             inputs.sections = polyteSections;
             GraphPassAccesses accesses(graph);
             declareSystemTextures(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             if (auto added = AddPolyteViewList(sceneFrame, view.polyteLists, polyteViewPlan, inputs,
                                                accesses, importedTextures);
                 !added) {

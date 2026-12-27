@@ -18,7 +18,8 @@ namespace rocks::render {
 
 Result<void> RendererGpu::PreparePolyteViewLists(const SceneGpuFrame& frame,
                                                  const RenderViewResult& view,
-                                                 GraphBufferView scene, GraphBufferView sections,
+                                                 GraphBufferView scene, GraphBufferView skin,
+                                                 GraphBufferView sections,
                                                  PolyteListPlan& plan) noexcept {
     const PolyteListRows& rows = view.polyteLists;
     if (rows.views.IsEmpty()) {
@@ -57,6 +58,7 @@ Result<void> RendererGpu::PreparePolyteViewLists(const SceneGpuFrame& frame,
     PolyteListInputs inputs;
     inputs.meshes = polyte_.Binding();
     inputs.scene = scene;
+    inputs.skin = skin;
     inputs.sections = sections;
     inputs.candidates = rows.candidates.View();
     inputs.views = views.View();

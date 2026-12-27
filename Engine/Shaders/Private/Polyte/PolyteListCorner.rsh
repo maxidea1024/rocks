@@ -8,6 +8,7 @@
 #include "/Engine/Private/Polyte/PolyteCullSide.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
+#include "/Engine/Private/Polyte/PolyteSkin.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
 
 struct PolyteListCorner {
@@ -49,8 +50,9 @@ PolyteListCorner LoadPolyteListCorner(uint vertexId, uint instanceId) {
             result.section = section;
             result.state = state;
             result.side = PolyteCullSideOf(state, draw.flags, PolyteIsFlipped(draw.row));
-            result.translatedWorldPosition =
-                PolyteTranslatedPosition(transform, LoadPolytePosition(polytePages, cluster, corner));
+            const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+            result.translatedWorldPosition = PolyteTranslatedPosition(
+                transform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corner, pose.current));
         }
     }
 

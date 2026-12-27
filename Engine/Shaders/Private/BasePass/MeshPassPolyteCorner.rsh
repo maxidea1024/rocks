@@ -69,7 +69,7 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
             result.state = state;
             result.surface =
                 uint2(PolyteSurfaceCode(visible, index), PolyteCullSideOf(state, draw.flags, flipped));
-            result.input = LoadMeshPassPolyteAttributes(draw.place, cluster, index).corners[vertexId % 3u];
+            result.input = LoadMeshPassPolyteAttributes(draw.row, draw.place, cluster, index).corners[vertexId % 3u];
         }
     }
 
