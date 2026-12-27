@@ -830,13 +830,18 @@ constexpr shader::ShaderTypeDesc VoxelMaterialVertexDesc =
 constexpr shader::ShaderTypeDesc VoxelMaterialPixelDesc =
     VoxelMaterialPass(VoxelMaterialPixelType, "VoxelMaterialPixel", shader::ShaderStagePixel);
 
-// Radia 카드 캡처(37.5g절 3.1)의 거르기다. 카드는 정적 메시에만 있고(지형은 RD2d), OpenGL에는
-// Radia가 없다.
+// 카드를 갖는 정점 입력이다: 정적 메시와 지형(37.5s절 4).
+constexpr bool IsRadiaCardVertexInput(uint64 vertexInputType) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash ||
+           vertexInputType == TerrainVertexInputName.hash;
+}
+
+// Radia 카드 캡처(37.5g절 3.1)의 거르기다. OpenGL에는 Radia가 없다.
 bool RadiaCardCaptureShouldCompile(Span<const uint8> traitsBytes,
                                    shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                    const shader::ShaderFormatFacts& format) noexcept {
     return format.backend != shader::ShaderBackend::OpenGL &&
-           vertexInputType == StaticMeshVertexInputName.hash &&
+           IsRadiaCardVertexInput(vertexInputType) &&
            MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
                                                         format);
 }
@@ -4229,7 +4234,7 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
 
     if (type.nameHash == RadiaCardCaptureVertexType.hash ||
         type.nameHash == RadiaCardCapturePixelType.hash) {
-        return radia && Input == StaticMeshVertexInputName.hash;
+        return radia && IsRadiaCardVertexInput(Input);
     }
 
     if (type.nameHash == RayVertexDeformComputeType.hash) {

@@ -64,6 +64,13 @@ constinit CVar<float> CaptureMarginVar =
               "still placed (UE r.LumenScene.SurfaceCache.CardCaptureMargin).")
         .Range(0.0f, 1000000.0f);
 
+constinit CVar<float> TerrainMarginVar =
+    cvar::Var("render.radia.surface_cache.terrain_margin", Defaults.terrainMargin)
+        .Help("Centimeters added around the box of a terrain component to make its card. A change "
+              "captures every card again (UE "
+              "r.LumenScene.SurfaceCache.HeightfieldCaptureMargin).")
+        .Range(0.0f, 10000.0f);
+
 constinit CVar<int32> RemovesPerFrameVar =
     cvar::Var("render.radia.surface_cache.removes_per_frame",
               static_cast<int32>(Defaults.removesPerFrame))
@@ -388,16 +395,16 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
     return context.Register(
         cvars::EnabledVar, cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar,
         cvars::AtlasSizeVar, cvars::CapturesPerFrameVar, cvars::CaptureFactorVar,
-        cvars::CaptureMarginVar, cvars::RemovesPerFrameVar, cvars::RefreshFractionVar,
-        cvars::InvalidationVar, cvars::TexelDensityScaleVar, cvars::MaxTexelDensityVar,
-        cvars::MinResolutionVar, cvars::OrthographicMinResolutionVar, cvars::MaxResolutionVar,
-        cvars::FixedResolutionVar, cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar,
-        cvars::FreezeVar, cvars::DilationVar, cvars::CachedExposureVar, cvars::DirectLightingVar,
-        cvars::DirectUpdateFactorVar, cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar,
-        cvars::MeshShadowBiasVar, cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar,
-        cvars::LightingFrustumDistanceVar, cvars::LightingUpdateAllVar,
-        cvars::TraceDistanceScaleVar, cvars::LayeredClosuresVar, cvars::RadiosityVar,
-        cvars::RadiosityUpdateFactorVar, cvars::RadiosityProbeSpacingVar,
+        cvars::CaptureMarginVar, cvars::TerrainMarginVar, cvars::RemovesPerFrameVar,
+        cvars::RefreshFractionVar, cvars::InvalidationVar, cvars::TexelDensityScaleVar,
+        cvars::MaxTexelDensityVar, cvars::MinResolutionVar, cvars::OrthographicMinResolutionVar,
+        cvars::MaxResolutionVar, cvars::FixedResolutionVar, cvars::KeepUnusedFramesVar,
+        cvars::RecaptureEveryFrameVar, cvars::FreezeVar, cvars::DilationVar,
+        cvars::CachedExposureVar, cvars::DirectLightingVar, cvars::DirectUpdateFactorVar,
+        cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar, cvars::MeshShadowBiasVar,
+        cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar, cvars::LightingFrustumDistanceVar,
+        cvars::LightingUpdateAllVar, cvars::TraceDistanceScaleVar, cvars::LayeredClosuresVar,
+        cvars::RadiosityVar, cvars::RadiosityUpdateFactorVar, cvars::RadiosityProbeSpacingVar,
         cvars::RadiosityProbeResolutionVar, cvars::RadiosityFilterKernelVar,
         cvars::RadiosityPlaneWeightingVar, cvars::RadiosityPlaneWeightingScaleVar,
         cvars::RadiosityMaxRayIntensityVar, cvars::RadiositySurfaceBiasVar,
@@ -420,6 +427,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.capturesPerFrame = static_cast<uint32>(cvars::CapturesPerFrameVar.Get());
     settings.captureFactor = cvars::CaptureFactorVar.Get();
     settings.captureMargin = cvars::CaptureMarginVar.Get();
+    settings.terrainMargin = cvars::TerrainMarginVar.Get();
     settings.removesPerFrame = static_cast<uint32>(cvars::RemovesPerFrameVar.Get());
     settings.refreshFraction = cvars::RefreshFractionVar.Get();
     settings.invalidation = cvars::InvalidationVar.Get();

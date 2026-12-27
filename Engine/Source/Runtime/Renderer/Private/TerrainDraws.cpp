@@ -194,6 +194,25 @@ bool FindTerrainTranslucentItem(const RenderTerrainTable& table,
     return true;
 }
 
+TerrainMaterialOutcome ChooseTerrainCardItem(const RenderTerrainTable& table,
+                                             const RenderMaterialTable& materials, uint32 row,
+                                             TerrainDrawItem& out) noexcept {
+    const TerrainMaterialPick pick = table.ChooseMaterial(row, 0, materials);
+    if (pick.outcome != TerrainMaterialOutcome::Draw) {
+        return pick.outcome;
+    }
+
+    const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
+    if (traits.domain == MaterialDomain::Volume || TranslucentPassNeeded(traits) ||
+        SingleLayerWaterPassNeeded(traits)) {
+        return TerrainMaterialOutcome::Skip;
+    }
+
+    out = TerrainDrawItem{row, 0, pick.id, MeshPass::RadiaCardCapture,
+                          TerrainCull(table, row, *pick.material)};
+    return TerrainMaterialOutcome::Draw;
+}
+
 uint32 CountWaitingTerrainDisplays(const RenderTerrainTable& table,
                                    const RenderMaterialTable& materials,
                                    Span<const uint32> visibleRows,

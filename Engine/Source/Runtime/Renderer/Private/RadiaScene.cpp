@@ -127,6 +127,18 @@ void WriteLocalCard(const RenderMeshCard& source, const RadiaMeshCards& owner,
     out.localAxisZ = SignedAxis(axes.z, facesPositive);
 }
 
+// 지형의 카드다: 위에서 내려다보고, 상자를 world로 margin(cm)만큼 넓혀 표면이 카드의 앞면에 붙지
+// 않게 한다.
+RenderMeshCard TerrainCardOf(const RadiaTerrain& terrain, const Vec3d& scale,
+                             double margin) noexcept {
+    RenderMeshCard card;
+    card.center = Vec3(terrain.localBounds.center);
+    card.halfExtent = Vec3(terrain.localBounds.extent +
+                           Vec3d(margin / scale.x, margin / scale.y, margin / scale.z));
+    card.direction = SignedAxis(2, true);
+    return card;
+}
+
 RadiaCaptureBudget BudgetOf(const RadiaSettings& settings, uint32 captures,
                             uint32 capturePages) noexcept {
     RadiaCaptureBudget budget;
@@ -162,11 +174,11 @@ bool IsRadiaRow(const RenderScene& scene, uint32 row) noexcept {
 }
 
 RadiaScene::RadiaScene(Allocator& allocator) noexcept
-    : groups_(allocator), groupOfRow_(allocator), meshCards_(allocator), cards_(allocator),
-      cardRanges_(allocator, RadiaMaxCards), cache_(allocator), dirtyMeshCards_(allocator),
-      placements_(allocator), removals_(allocator), levelRequests_(allocator), requests_(allocator),
-      localViews_(allocator), feedback_(allocator), feedbackPages_(allocator),
-      allocator_(&allocator) {
+    : groups_(allocator), groupOfRow_(allocator), groupOfTerrain_(allocator), meshCards_(allocator),
+      cards_(allocator), cardRanges_(allocator, RadiaMaxCards), cache_(allocator),
+      dirtyMeshCards_(allocator), placements_(allocator), removals_(allocator),
+      levelRequests_(allocator), requests_(allocator), localViews_(allocator), feedback_(allocator),
+      feedbackPages_(allocator), allocator_(&allocator) {
 }
 
 void RadiaScene::Clear() noexcept {
@@ -174,6 +186,7 @@ void RadiaScene::Clear() noexcept {
     (void)cache_.Reset(0, 0);
     groups_.Clear();
     groupOfRow_.Clear();
+    groupOfTerrain_.Clear();
     meshCards_.Clear();
     cards_.Clear();
     cardRanges_ = ElementRangeAllocator(*allocator_, RadiaMaxCards);
@@ -198,6 +211,7 @@ Result<void> RadiaScene::Update(const RenderScene& scene, const RadiaMeshCardTab
     const bool follows =
         synced_ && scene.ApplyCount() == appliedCount_ + 1 &&
         input.settings.minCardSize == minCardSize_ &&
+        input.settings.terrainMargin == terrainMargin_ &&
         input.settings.cachedExposure == cachedExposure_ && input.settings.dilation == dilation_ &&
         cache_.AtlasPages() == RadiaAtlasPagesOf(input.settings, input.resolution) &&
         !input.settings.recaptureEveryFrame;
@@ -215,6 +229,7 @@ Result<void> RadiaScene::Update(const RenderScene& scene, const RadiaMeshCardTab
 
     appliedCount_ = scene.ApplyCount();
     minCardSize_ = input.settings.minCardSize;
+    terrainMargin_ = input.settings.terrainMargin;
     cachedExposure_ = input.settings.cachedExposure;
     dilation_ = input.settings.dilation;
     synced_ = true;
@@ -268,6 +283,10 @@ Result<void> RadiaScene::Refresh(const RenderScene& scene, const RadiaMeshCardTa
                 }
             }
         }
+    }
+
+    if (auto updated = UpdateTerrains(input); !updated) {
+        return updated;
     }
 
     requests_.Clear();
@@ -383,6 +402,101 @@ Result<void> RadiaScene::UpdateRow(uint32 row, const RenderScene& scene,
     return TransformCards(group.meshCards);
 }
 
+Result<void> RadiaScene::UpdateTerrains(const RadiaSceneInput& input) noexcept {
+    for (Group& group : groups_) {
+        group.terrainIndex = NoGroup;
+    }
+
+    for (uint32 number = 0; number < input.terrains.Size(); ++number) {
+        const RadiaTerrain& terrain = input.terrains[number];
+        while (groupOfTerrain_.Size() <= terrain.row) {
+            if (auto pushed = groupOfTerrain_.TryPushBack(NoGroup); !pushed) {
+                return pushed;
+            }
+        }
+
+        uint32 index = groupOfTerrain_[terrain.row];
+        if (index == NoGroup) {
+            index = CandidateCount();
+            Group added;
+            added.sceneRow = terrain.row;
+            added.terrain = true;
+            if (auto pushed = groups_.TryPushBack(added); !pushed) {
+                return pushed;
+            }
+
+            groupOfTerrain_[terrain.row] = index;
+        }
+
+        groups_[index].terrainIndex = number;
+        if (auto updated = UpdateTerrain(index, terrain, input.settings); !updated) {
+            return updated;
+        }
+    }
+
+    // 뒤에서부터 보면 빈 자리로 옮겨 온 무리를 이미 보았다.
+    for (uint32 index = CandidateCount(); index-- > 0;) {
+        if (groups_[index].terrain && groups_[index].terrainIndex == NoGroup) {
+            if (auto removed = RemoveGroup(index); !removed) {
+                return removed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RadiaScene::UpdateTerrain(uint32 index, const RadiaTerrain& terrain,
+                                       const RadiaSettings& settings) noexcept {
+    Group& group = groups_[index];
+    group.bounds = terrain.bounds;
+    group.largestHalfExtent = terrain.bounds.HalfExtents().MaxComponent();
+    const Vec3d scale = AxisLengths(terrain.localToWorld);
+    // 놓지 못할 지형을 프레임마다 다시 고르지 않는다.
+    group.placeable =
+        HasPerpendicularAxes(terrain.localToWorld, scale) &&
+        IsCardLargeEnough(
+            ScaledCardExtent(TerrainCardOf(terrain, scale, settings.terrainMargin), scale),
+            MinCardArea(settings.minCardSize, group.emissive));
+    if (group.meshCards == NoRadiaMeshCards) {
+        return Result<void>::Success();
+    }
+
+    RadiaMeshCards& placed = meshCards_[group.meshCards];
+    const RadiaCard& card = cards_[placed.firstCard];
+    bool keeps =
+        group.placeable && placed.mirrored == terrain.mirrored && IsSameScale(placed.scale, scale);
+    if (keeps) {
+        RadiaCard wanted;
+        WriteLocalCard(TerrainCardOf(terrain, placed.scale, settings.terrainMargin), placed,
+                       wanted);
+        keeps = wanted.center == card.center && wanted.halfExtent == card.halfExtent;
+    }
+
+    if (!keeps) {
+        // 카드의 상자가 달라지면 깊이의 뜻이 바뀐다. 카드를 다시 놓는다.
+        return RemoveMeshCards(index);
+    }
+
+    placed.terrainGpuRow = terrain.gpuRow;
+    const Vec3d origin = placed.origin;
+    const Vec3d axes[3] = {placed.axes[0], placed.axes[1], placed.axes[2]};
+    SetTransform(placed, terrain.localToWorld, placed.scale);
+    const bool moved = placed.origin != origin || placed.axes[0] != axes[0] ||
+                       placed.axes[1] != axes[1] || placed.axes[2] != axes[2];
+    return moved ? TransformCards(group.meshCards) : Result<void>::Success();
+}
+
+bool RadiaScene::CapturesTerrain() const noexcept {
+    for (const RadiaCapture& capture : cache_.Captures()) {
+        if (meshCards_[cards_[capture.card].meshCards].terrain) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> RadiaScene::RemoveGroup(uint32 index) noexcept {
     if (groups_[index].meshCards != NoRadiaMeshCards) {
         if (auto removed = RemoveMeshCards(index); !removed) {
@@ -390,10 +504,10 @@ Result<void> RadiaScene::RemoveGroup(uint32 index) noexcept {
         }
     }
 
-    groupOfRow_[groups_[index].sceneRow] = NoGroup;
+    GroupSlot(groups_[index]) = NoGroup;
     if (index + 1 != groups_.Size()) {
         groups_[index] = groups_.Last();
-        groupOfRow_[groups_[index].sceneRow] = index;
+        GroupSlot(groups_[index]) = index;
     }
 
     (void)groups_.TryPopBack();
@@ -441,8 +555,9 @@ Result<void> RadiaScene::CullGroups(const RenderScene& scene, const RadiaMeshCar
         const bool visible = distanceSquared <= maxDistanceSquared && resolution >= minResolution;
         if (group.meshCards == NoRadiaMeshCards) {
             // 기다리는 머티리얼이 있으면 빈 카드를 찍지 않도록 미룬다.
-            if (visible && group.placeable && distanceSquared < farthest &&
-                !scene.HasWaitingSections(group.sceneRow)) {
+            const bool waiting = group.terrain ? input.terrains[group.terrainIndex].waiting
+                                               : scene.HasWaitingSections(group.sceneRow);
+            if (visible && group.placeable && distanceSquared < farthest && !waiting) {
                 if (auto pushed = placements_.TryPushBack(Placement{distanceSquared, index});
                     !pushed) {
                     return pushed;
@@ -470,7 +585,8 @@ Result<void> RadiaScene::CullGroups(const RenderScene& scene, const RadiaMeshCar
         }
 
         RadiaMeshCards& placed = meshCards_[group.meshCards];
-        const uint64 stamp = scene.MaterialStamp(group.sceneRow);
+        const uint64 stamp = group.terrain ? input.terrains[group.terrainIndex].contentStamp
+                                           : scene.MaterialStamp(group.sceneRow);
         if (placed.materialStamp != stamp) {
             placed.materialStamp = stamp;
             const uint32 stale = input.settings.invalidation ? placed.cardCount : 0;
@@ -491,9 +607,7 @@ Result<void> RadiaScene::CullGroups(const RenderScene& scene, const RadiaMeshCar
     }
 
     for (const Placement& placement : placements_) {
-        if (auto placed =
-                PlaceMeshCards(placement.group, scene, meshes, input.settings.minCardSize);
-            !placed) {
+        if (auto placed = PlaceMeshCards(placement.group, scene, meshes, input); !placed) {
             return placed;
         }
     }
@@ -503,18 +617,30 @@ Result<void> RadiaScene::CullGroups(const RenderScene& scene, const RadiaMeshCar
 
 Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& scene,
                                         const RadiaMeshCardTable& meshes,
-                                        float minCardSize) noexcept {
+                                        const RadiaSceneInput& input) noexcept {
     Group& group = groups_[groupIndex];
     const uint32 row = group.sceneRow;
-    const RadiaMeshCardSet* set = meshes.Find(group.meshIndex);
-    const Mat4d& localToWorld = scene.LocalToWorld(row);
+    const RadiaTerrain* const terrain =
+        group.terrain ? &input.terrains[group.terrainIndex] : nullptr;
+    const RadiaMeshCardSet* set = terrain == nullptr ? meshes.Find(group.meshIndex) : nullptr;
+    const Mat4d& localToWorld =
+        terrain != nullptr ? terrain->localToWorld : scene.LocalToWorld(row);
     const Vec3d scale = AxisLengths(localToWorld);
-    const double minArea = MinCardArea(minCardSize, group.emissive);
-    uint32 count = 0;
-    if (set != nullptr && HasPerpendicularAxes(localToWorld, scale)) {
-        for (const RenderMeshCard& card : set->cards) {
-            count += IsCardLargeEnough(ScaledCardExtent(card, scale), minArea) ? 1u : 0u;
+    const double minArea = MinCardArea(input.settings.minCardSize, group.emissive);
+    RenderMeshCard terrainCard;
+    Span<const RenderMeshCard> sources;
+    if (HasPerpendicularAxes(localToWorld, scale)) {
+        if (terrain != nullptr) {
+            terrainCard = TerrainCardOf(*terrain, scale, input.settings.terrainMargin);
+            sources = Span<const RenderMeshCard>(&terrainCard, 1);
+        } else if (set != nullptr) {
+            sources = set->cards.View();
         }
+    }
+
+    uint32 count = 0;
+    for (const RenderMeshCard& card : sources) {
+        count += IsCardLargeEnough(ScaledCardExtent(card, scale), minArea) ? 1u : 0u;
     }
 
     if (count == 0) {
@@ -542,17 +668,19 @@ Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& sc
     RadiaMeshCards& placed = meshCards_[index];
     placed.sceneRow = row;
     placed.meshIndex = group.meshIndex;
-    placed.mirrored = scene.NegativeDeterminant(row);
-    placed.mostlyTwoSided = set->mostlyTwoSided;
+    placed.terrain = terrain != nullptr;
+    placed.terrainGpuRow = terrain != nullptr ? terrain->gpuRow : 0;
+    placed.mirrored = terrain != nullptr ? terrain->mirrored : scene.NegativeDeterminant(row);
+    placed.mostlyTwoSided = set != nullptr && set->mostlyTwoSided;
     placed.emissive = group.emissive;
     placed.firstCard = first.Value();
     placed.cardCount = count;
-    placed.materialStamp = scene.MaterialStamp(row);
+    placed.materialStamp = terrain != nullptr ? terrain->contentStamp : scene.MaterialStamp(row);
     SetTransform(placed, localToWorld, scale);
     group.meshCards = index;
     uint32 written = 0;
-    for (uint32 source = 0; source < set->cards.Size(); ++source) {
-        const RenderMeshCard& card = set->cards[source];
+    for (uint32 source = 0; source < sources.Size(); ++source) {
+        const RenderMeshCard& card = sources[source];
         if (!IsCardLargeEnough(ScaledCardExtent(card, scale), minArea)) {
             continue;
         }

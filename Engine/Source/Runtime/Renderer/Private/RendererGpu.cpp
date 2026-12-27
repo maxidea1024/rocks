@@ -5565,7 +5565,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 target->hasVoxel = true;
             }
 
-            // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시 입력에만 있다.
+            // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시와 지형 입력에만 있다.
             auto cardVertex = project_->FindMaterialEntry(
                 found->bundleId, RadiaCardCaptureVertexType.hash, meshInput);
             auto cardPixel = project_->FindMaterialEntry(found->bundleId,
@@ -7946,6 +7946,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 captureDrawsPending =
                     captureDrawsPending || (recordingCaptureView && outcome.pending);
+                radiaDrawsPending = radiaDrawsPending || (recordingRadiaCards && outcome.pending);
                 translucentVolumeDrawn = translucentVolumeDrawn || outcome.translucentVolume;
                 translucencyVolumeMarkIncomplete =
                     translucencyVolumeMarkIncomplete || outcome.translucencyVolumeMarkMissing;
@@ -9194,9 +9195,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Polyte를 그리는 화면이 있으면 카드도 Polyte로 찍는다(Docs/Design/Polyte 5.8.4절).
         const PolyteRowSource polyteRows(*renderScene, *gpuScene, renderer_->Meshes(),
                                          renderer_->Polyte());
-        if (auto built = BuildRadiaCaptureDraws(*radiaScene, *renderScene, *gpuScene,
-                                                AnyViewDrawsPolyte(views) ? &polyteRows : nullptr,
-                                                *allocator_, captureDraws);
+        if (auto built = BuildRadiaCaptureDraws(
+                *radiaScene, *renderScene, *gpuScene,
+                AnyViewDrawsPolyte(views) ? &polyteRows : nullptr, *allocator_, captureDraws,
+                RadiaMaxPolytePages,
+                RadiaCaptureTerrain{&renderer_->Materials(), renderer_->TerrainCardLodBlock()});
             !built) {
             return built;
         }

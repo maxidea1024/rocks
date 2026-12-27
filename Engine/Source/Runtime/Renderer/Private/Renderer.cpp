@@ -75,8 +75,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
       rayTerrainLods_(allocator), rayShadowViews_(allocator), terrainVoxelLods_(allocator),
-      particles_(allocator), capturePlan_(allocator), reflectionCaptures_(allocator),
-      rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
+      terrainCardLods_(allocator), particles_(allocator), capturePlan_(allocator),
+      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
       lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
       lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
@@ -413,7 +413,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     // Radia 장면(37.5f절 3.5)이다. 전역 거리장의 범위를 쓰므로 그 갱신 뒤다.
-    if (auto updated = radia_.Update(scene, distanceFields_, views, frame); !updated) {
+    if (auto updated = radia_.Update(scene, materials_, distanceFields_, views, frame); !updated) {
         return updated;
     }
 

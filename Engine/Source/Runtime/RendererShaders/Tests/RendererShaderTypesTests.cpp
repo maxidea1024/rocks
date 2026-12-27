@@ -1882,7 +1882,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
          8,
          29,
          6}};
-    // 메시 정점 입력마다 같은 조합이고, 카드 캡처 VS·PS(37.5g절)는 StaticMesh에만 있다.
+    // 메시 정점 입력마다 같은 조합이고, 카드 캡처 VS·PS(37.5g절)는 StaticMesh와
+    // 지형에만 있다.
     const auto countOf = [](Span<const shader::ShaderLibraryCombination> plans,
                             shader::VertexInputTypeId input) noexcept {
         usize count = 0;
@@ -1923,7 +1924,9 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         for (const shader::ShaderLibraryCombination& plan : plans) {
             const bool cardCapture = plan.type->name == StringView("RadiaCardCaptureVertex") ||
                                      plan.type->name == StringView("RadiaCardCapturePixel");
-            CHECK(!cardCapture || plan.vertexInputType == render::StaticMeshVertexInputName.hash);
+            const bool cardInput = plan.vertexInputType == render::StaticMeshVertexInputName.hash ||
+                                   plan.vertexInputType == render::TerrainVertexInputName.hash;
+            CHECK(!cardCapture || cardInput);
         }
 
         Array<shader::ShaderLibraryCombination> defaults(manager_test::TestAllocator());
@@ -1936,7 +1939,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         CHECK(countOf(defaults.View(), render::SkinnedMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
-              expected.defaultCount + DefaultRayDeformTypes);
+              expected.defaultCount + DefaultRayDeformTypes + CardCaptureTypes);
         CHECK(countOf(defaults.View(), render::PolyteVertexInputName.hash) ==
               expected.polyteCount + (expected.polyteCount != 0 ? DefaultVelocityTypes : 0));
         for (const shader::ShaderLibraryCombination& plan : defaults) {

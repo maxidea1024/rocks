@@ -6,13 +6,58 @@
 #include <Renderer/RadiaScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/RenderTerrainTable.h>
+#include <Renderer/TerrainDraws.h>
 
 namespace rocks::render {
+
+namespace {
+
+// 지형 component 하나를 가장 고운 LOD로 그리는 묶음을 넣는다. 아직 그릴 수 없으면 pending이다.
+Result<void> AppendTerrainCardBatch(const RenderTerrainTable& table,
+                                    const RadiaCaptureTerrain& terrain, RadiaCaptureRow& row,
+                                    RadiaCaptureDraws& out) noexcept {
+    if (terrain.materials == nullptr || terrain.lodBlock == NoRadiaTerrainLodBlock) {
+        row.pending = true;
+        return Result<void>::Success();
+    }
+
+    TerrainDrawItem item;
+    const TerrainMaterialOutcome outcome =
+        ChooseTerrainCardItem(table, *terrain.materials, row.sceneRow, item);
+    row.pending = outcome == TerrainMaterialOutcome::Wait;
+    if (outcome != TerrainMaterialOutcome::Draw) {
+        return Result<void>::Success();
+    }
+
+    if (out.indices.Size() >= DefaultMaxInstanceIndices) {
+        ++out.skipped;
+        return Result<void>::Success();
+    }
+
+    InstanceBatch batch;
+    batch.pass = item.pass;
+    batch.cull = item.cull;
+    batch.material = item.material;
+    batch.offset = static_cast<uint32>(out.indices.Size());
+    batch.count = 1;
+    batch.terrainRow = item.row;
+    batch.terrainLod = item.lod;
+    batch.terrainLodBlock = terrain.lodBlock;
+    if (auto pushed = out.batches.TryPushBack(batch); !pushed) {
+        return pushed;
+    }
+
+    return out.indices.TryPushBack(table.GpuRow(item.row));
+}
+
+} // namespace
 
 Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderScene& scene,
                                     const GpuScene& gpuScene, const PolyteRowSource* polyte,
                                     Allocator& scratch, RadiaCaptureDraws& out,
-                                    uint32 maxPolytePages) noexcept {
+                                    uint32 maxPolytePages,
+                                    const RadiaCaptureTerrain& terrain) noexcept {
     out.captures.Clear();
     out.rows.Clear();
     out.indices.Clear();
@@ -28,24 +73,30 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
         (void)out.captures.TryPushBack(index);
     }
 
-    const auto rowOf = [&](uint32 capture) noexcept {
-        return radiaScene.MeshCards(radiaScene.Card(captures[capture].card).meshCards).sceneRow;
+    const auto ownerOf = [&](uint32 capture) noexcept -> const RadiaMeshCards& {
+        return radiaScene.MeshCards(radiaScene.Card(captures[capture].card).meshCards);
     };
     out.captures.Sort([&](uint32 a, uint32 b) noexcept {
-        const uint32 rowA = rowOf(a);
-        const uint32 rowB = rowOf(b);
-        return rowA != rowB ? rowA < rowB : a < b;
+        const RadiaMeshCards& ownerA = ownerOf(a);
+        const RadiaMeshCards& ownerB = ownerOf(b);
+        if (ownerA.terrain != ownerB.terrain) {
+            return ownerB.terrain;
+        }
+
+        return ownerA.sceneRow != ownerB.sceneRow ? ownerA.sceneRow < ownerB.sceneRow : a < b;
     });
 
     for (uint32 index = 0; index < out.captures.Size(); ++index) {
-        const uint32 sceneRow = rowOf(out.captures[index]);
-        if (!out.rows.IsEmpty() && out.rows.Last().sceneRow == sceneRow) {
+        const RadiaMeshCards& owner = ownerOf(out.captures[index]);
+        if (!out.rows.IsEmpty() && out.rows.Last().sceneRow == owner.sceneRow &&
+            out.rows.Last().terrain == owner.terrain) {
             ++out.rows.Last().captureCount;
             continue;
         }
 
         RadiaCaptureRow row;
-        row.sceneRow = sceneRow;
+        row.sceneRow = owner.sceneRow;
+        row.terrain = owner.terrain;
         row.firstCapture = index;
         row.captureCount = 1;
         if (auto pushed = out.rows.TryPushBack(row); !pushed) {
@@ -56,6 +107,16 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
     PolyteBinSet bins(scratch);
     uint32 polytePages = 0;
     for (RadiaCaptureRow& row : out.rows) {
+        if (row.terrain) {
+            row.firstBatch = static_cast<uint32>(out.batches.Size());
+            if (auto added = AppendTerrainCardBatch(scene.Terrains(), terrain, row, out); !added) {
+                return added;
+            }
+
+            row.batchCount = static_cast<uint32>(out.batches.Size()) - row.firstBatch;
+            continue;
+        }
+
         const uint32 polyteRow = polyte != nullptr ? polyte->GpuRowOf(row.sceneRow) : NoGpuSceneRow;
         if (polyteRow != NoGpuSceneRow && row.captureCount <= maxPolytePages - polytePages) {
             polytePages += row.captureCount;

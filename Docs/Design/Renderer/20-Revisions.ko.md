@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 794(2026-12-27): 지형 component마다 위에서 내려다보는 Radia 카드 한 장을 둔다(37.5s절 4, RD2d2). 카드 캡처 셰이더를 지형 정점 입력으로도 컴파일하므로 지형에 쓰는 머티리얼과 엔진 기본 머티리얼을 다시 쿠킹한다. 설정은 `render.radia.surface_cache.terrain_margin`이다.
 - 개정 793(2026-12-27): RD2d 설계([37.5s절](37-RadiaDesign/37.05s-RD2d-Terrain.ko.md)). 지형을 전역 거리장에 합치고, component마다 위에서 내려다보는 Radia 카드를 두고, 가까운 추적과 directional 그림자가 카드의 깊이를 따라간다. `TerrainRenderDesc`에 `affectDistanceFieldLighting`과 구멍 텍스처·channel을 더한다. 지형의 custom depth도 그린다.
 - 개정 792(2026-12-27): 경로 추적하는 view가 alpha holdout을 한다(46장, RayScene 13.12절 PT6). 인스턴스, 지형, `AlphaHoldout` 머티리얼, 안개, 대기, 구름, 이질 볼륨이 카메라에서 곧게 온 경로에 빛을 내지 않고 가린 만큼 장면 알파에 구멍을 남긴다. 잡음 제거의 색 안내에 볼륨의 색도 담는다(13.13절).
 - 개정 791(2026-12-27): 경로 추적이 볼륨을 지나는 광선 위에서 국소 광원에 가까운 자리를 따로 고른다(RayScene 13.10절 PT5d). CS `PathTracingSegmentLightsCompute`와 CVar `render.path_tracing.volume_light_sampling`이 는다. 볼륨 조명 방식의 반투명(52장)은 경로 추적에서도 두 쪽의 빛을 받는 lobe 하나로 비춘다(13.11절).

@@ -8,6 +8,7 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/TerrainBatchSource.h>
 #include <Renderer/TerrainDrawItem.h>
+#include <Renderer/TerrainMaterialPick.h>
 
 namespace rocks::render {
 
@@ -76,6 +77,19 @@ AppendTerrainOverlayDraws(const RenderTerrainTable& table, const RenderMaterialT
 ROCKS_RENDERER_API bool FindTerrainTranslucentItem(const RenderTerrainTable& table,
                                                    const RenderMaterialTable& materials, uint32 row,
                                                    float lodValue, TerrainDrawItem& out) noexcept;
+
+// 행을 Radia 카드에 찍는 항목이다(37.5s절 RDD163 — 가장 고운 LOD, 화면과 같은 머티리얼). 카드에는
+// 불투명과 마스크만 남으므로 투명, 물, Volume 머티리얼은 Skip이다. out은 Draw일 때만 쓴다. 편집
+// 표시는 보지 않는다.
+//
+// 사용 예:
+//   TerrainDrawItem item;
+//   if (ChooseTerrainCardItem(terrains, materials, row, item) == TerrainMaterialOutcome::Draw) {
+//       Draw(item);
+//   }
+ROCKS_RENDERER_API TerrainMaterialOutcome
+ChooseTerrainCardItem(const RenderTerrainTable& table, const RenderMaterialTable& materials,
+                      uint32 row, TerrainDrawItem& out) noexcept;
 
 // 보이는 행의 편집 표시(바탕과 덧그리기) 가운데 머티리얼을 기다려 아직 그리지 못하는 수다. 화면을
 // 남기는 쪽이 표시가 다 보이는지 알 때 쓴다. visibleRows와 lodBlock은 AppendTerrainViewDraws와

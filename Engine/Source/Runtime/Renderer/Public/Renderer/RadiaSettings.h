@@ -137,6 +137,9 @@ struct RadiaSettings {
     float captureFactor = 64.0f;
     // 전역 거리장보다 이만큼(cm) 먼 카드까지 둔다(…SurfaceCache.CardCaptureMargin).
     float captureMargin = 0.0f;
+    // 지형 카드의 상자를 이만큼(cm) 넓힌다(…SurfaceCache.HeightfieldCaptureMargin). 바꾸면 카드를
+    // 모두 다시 놓는다.
+    float terrainMargin = 10.0f;
     // 한 프레임에 카드를 빼는 인스턴스 수다(…SurfaceCache.RemovesPerFrame).
     uint32 removesPerFrame = 512;
     // 임시 캡처 atlas와 찍는 수 가운데 오래된 페이지를 다시 찍는 데 쓰는 비율이다

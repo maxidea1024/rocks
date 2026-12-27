@@ -1,3 +1,4 @@
+#include "TerrainFieldTestBench.h"
 #include "TerrainFieldTestDesc.h"
 
 #include <Core/Math/MathUtility.h>
@@ -27,102 +28,10 @@ using render::TerrainFieldInput;
 using render::TerrainFieldScene;
 using render::TerrainRenderDesc;
 using terrain_field_test::DescAt;
+using terrain_field_test::FieldBench;
 using terrain_field_test::TerrainId;
 
 namespace {
-
-constexpr render::RenderSceneId Scene{14, 1, 0};
-
-// 지형 표와 텍스처 핸들 표를 함께 갖는다.
-struct FieldBench {
-    explicit FieldBench(uint32 capacity = 16) noexcept
-        : meshes(allocator), materials(allocator), scene(allocator, Scene), table(allocator),
-          gpu(allocator, render::GpuSceneDesc{capacity, 2}), handles(allocator), field(allocator) {
-        ready = materials.ready;
-    }
-
-    ~FieldBench() {
-        table.Clear(materials);
-    }
-
-    // 아직 준비되지 않은 텍스처다.
-    RenderTextureRef Texture() noexcept {
-        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
-        return handle ? RenderTextureRef{handle.Value().slot} : RenderTextureRef{};
-    }
-
-    bool MakeReady(RenderTextureRef texture) noexcept {
-        ++deviceTextures;
-        return handles
-            .BindTexture(render::RenderHandle{texture.slot},
-                         graphics::TextureHandle{SlotHandle{deviceTextures, 1}})
-            .IsOk();
-    }
-
-    RenderTextureRef ReadyTexture() noexcept {
-        const RenderTextureRef texture = Texture();
-        return MakeReady(texture) ? texture : RenderTextureRef{};
-    }
-
-    bool Apply(const SceneChangeList& changes) noexcept {
-        ++frame;
-        if (!table.Reserve(changes)) {
-            return false;
-        }
-
-        table.Apply(changes, materials, gpu);
-        if (!gpu.Update(scene, meshes, frame)) {
-            return false;
-        }
-
-        gpu.MarkUploaded();
-        return true;
-    }
-
-    bool Add(uint32 row, const TerrainRenderDesc& desc) noexcept {
-        const RenderTerrainAdd adds[] = {{TerrainId(row), desc}};
-        SceneChangeList changes;
-        changes.terrainAdds = adds;
-        return Apply(changes);
-    }
-
-    bool Replace(uint32 row, const TerrainRenderDesc& desc) noexcept {
-        const RenderTerrainUpdate updates[] = {{TerrainId(row), desc}};
-        SceneChangeList changes;
-        changes.terrainUpdates = updates;
-        return Apply(changes);
-    }
-
-    bool Remove(uint32 row) noexcept {
-        const render::RenderTerrainId removes[] = {TerrainId(row)};
-        SceneChangeList changes;
-        changes.terrainRemoves = removes;
-        return Apply(changes);
-    }
-
-    // 한 프레임이다: 목록을 고치고 텍스처의 준비를 적는다. 준비는 다음 프레임에 든다.
-    bool Frame(const TerrainFieldInput& input = {}) noexcept {
-        const bool updated = field.Update(table, input).IsOk();
-        field.UpdateReadiness(handles);
-        return updated;
-    }
-
-    bool IsQuiet() const noexcept {
-        return field.ModifiedBounds().IsEmpty() && !field.EverythingChanged();
-    }
-
-    SystemAllocator allocator;
-    render::RenderMeshTable meshes;
-    renderer_test::ReadyMaterials materials;
-    render::RenderScene scene;
-    RenderTerrainTable table;
-    render::GpuScene gpu;
-    render::RenderHandleTable handles;
-    TerrainFieldScene field;
-    uint64 frame = 0;
-    uint32 deviceTextures = 0;
-    bool ready = false;
-};
 
 bool IsBoxOf(const Box<double>& box, const TerrainRenderDesc& desc) noexcept {
     return box.min == desc.bounds.origin - desc.bounds.boxExtent &&

@@ -261,6 +261,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.surface_cache.recapture_every_frame", "true"));
     REQUIRE(Assign(context, "render.radia.surface_cache.freeze", "true"));
     REQUIRE(Assign(context, "render.radia.surface_cache.dilation", "1"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.terrain_margin", "25"));
     REQUIRE(Assign(context, "render.radia.cached_exposure", "3"));
     REQUIRE(Assign(context, "render.radia.direct_lighting", "false"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.update_factor", "8"));
@@ -496,6 +497,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.maxResolution = 256;
     radia.fixedResolution = 64;
     radia.keepUnusedFrames = 32;
+    radia.terrainMargin = 25.0f;
     radia.recaptureEveryFrame = true;
     radia.placement = render::RadiaPlacementSettings{750.0f, 4, 2};
     radia.visualize = render::RadiaVisualizeSettings{0.0f, false};
