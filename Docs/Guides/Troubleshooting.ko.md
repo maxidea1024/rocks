@@ -89,6 +89,7 @@
 | `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다 | 7.17 |
 | 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다 | 7.18 |
 | 렌더 장면 시험이 `CVar ... is not registered`로 끝난다 | 7.19 |
+| 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다 | 7.20 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -565,6 +566,13 @@
 - **증상:** `CVar 'render.force_lod' is not registered`를 남기고 프로세스가 끝난다. 뒤에 있던 시험은 돌지 않는다.
 - **원인:** 시험이 설정 context를 묶고 렌더 장면의 프레임을 만들었지만 WorldIntegration 설정을 등록하지 않았다. 렌더 장면은 context가 묶여 있으면 메시 LOD 설정을 읽는다.
 - **고침:** 시험을 준비할 때 `RegisterWorldIntegrationSettings(context)`를 부른다. `TerrainRenderSceneTests.cpp`의 `SceneTerrain::Ready()`가 그 예다.
+
+### 7.20 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다
+
+- **증상:** 어떤 필터로 돌려도 실패한 시험이 없는데 종료 코드가 1이다. 마지막 줄이 `[Error][Localization] 1 Text objects (...) are still alive`이고, 개수가 늘 같다.
+- **원인:** 시험 파일의 파일 범위에 `const Text Label = Text::FromValue("...")`가 있었다. 이 객체는 누수 검사보다 늦게 사라진다. 그 시험을 돌리지 않아도 프로그램이 시작할 때 만들어지므로 모든 실행이 걸린다.
+- **확인한 방법:** EditorTests의 필터 463개가 모두 종료 코드 1이었다. 고친 뒤 같은 필터가 모두 0이다.
+- **고침:** 값을 돌려주는 함수로 바꾼다. `AnimationBlendEditsTests.cpp`의 `MoveLabel()`이 그 예다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
