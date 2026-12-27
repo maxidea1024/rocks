@@ -1,0 +1,128 @@
+// 이웃의 표본과 겨룬다(엔진 셰이더 타입 RayTracedGiSpatialCompute — Docs/Design/RayScene 9.3.3절, UE LumenReSTIRGather.usf
+// SpatialResampling). 이웃의 표본은 맞은 점을 그대로 두고 방향과 입체각을 이 픽셀의 것으로 고친다. 마지막 되풀이는 고른 표본까지 광선을
+// 하나 쏘아 막혔으면 버린다.
+//
+// root 상수: probeScreen = (이웃을 찾는 반경(texel), 법선이 벌어져도 되는 각의 코사인, 평면에서 떨어져도 되는 거리 ÷ 깊이, 0)이다.
+#include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceRay.rsh"
+#include "/Engine/Private/RayTracing/RayTracedGiCommon.rsh"
+
+#define RAY_TRACED_GI_MAX_NEIGHBORS 16u
+// 막혔는지 볼 때 맞은 점의 표면은 뺀다.
+static const float RayTracedGiVisibleReach = 0.99;
+
+GiReservoir LoadRayTracedGiReservoir(uint2 texel) {
+    return DecodeGiReservoir(rayTracedGiSamples.Load(int3(int2(texel), 0)),
+                             rayTracedGiRadiance.Load(int3(int2(texel), 0)).rgb);
+}
+
+// 이웃의 표본을 이 표면에서 본 것이다. jacobian은 입체각이 달라지는 비율이다.
+GiReservoir ShiftRayTracedGiSample(RadiaProbeSurface surface, RadiaProbeSurface neighbor, GiReservoir reservoir,
+                                   out float jacobian) {
+    GiReservoir shifted = reservoir;
+    jacobian = 1.0;
+    if (!GiReservoirMissed(reservoir)) {
+        const float3 hit = RayTracedGiHitPosition(neighbor, reservoir);
+        const float3 toHit = hit - surface.position;
+        const float distanceToHit = max(length(toHit), 1.0e-2);
+        jacobian = GiReservoirJacobian(reservoir.hitNormal, neighbor.position - hit, -toHit);
+        shifted.direction = toHit / distanceToHit;
+        shifted.hitDistance = min(distanceToHit, RayTracedGiMaxDistance);
+    }
+
+    return shifted;
+}
+
+// 이웃이 그 표본을 만들 수 있었는가다.
+bool RayTracedGiNeighborCovers(RadiaProbeSurface surface, GiReservoir chosen, float3 position, float3 normal) {
+    const float3 direction = GiReservoirMissed(chosen) ? chosen.direction
+                                                       : RayTracedGiHitPosition(surface, chosen) - position;
+    return dot(normal, direction) > 0.0;
+}
+
+// 표면에서 표본이 보이는가다.
+bool RayTracedGiSees(RadiaProbeSurface surface, GiReservoir reservoir) {
+    const float4 field = RadiaProbeRoot.probeField;
+    const float side = dot(reservoir.direction, surface.normal) < 0.0 ? -1.0 : 1.0;
+    RadiaSurfaceRay ray;
+    ray.start = surface.position + surface.normal * (side * field.w);
+    ray.direction = reservoir.direction;
+    ray.begin = field.x;
+    ray.ending = GiReservoirMissed(reservoir) ? RadiaRayEnd(ray.start, ray.direction, field.z, field.y)
+                                              : reservoir.hitDistance * RayTracedGiVisibleReach - field.w;
+    ray.minLitDistance = 0.0;
+    ray.mask = RayMaskOpaque;
+    ray.rayFlags = RAY_FLAG_NONE;
+    ray.leavesSurface = true;
+    ray.cardOffset = float3(0.0, 0.0, 0.0);
+    ray.atlasSize = 0.0;
+    ray.finest = true;
+    return !FindRadiaSurfaceHit(ray).found;
+}
+
+GiReservoir ResampleRayTracedGi(uint2 texel, RadiaProbeSurface surface) {
+    const float4 limits = RadiaProbeRoot.probeScreen;
+    const uint neighbors = min(RadiaProbeRoot.probeGrid.w, RAY_TRACED_GI_MAX_NEIGHBORS);
+    const uint salt = 16u + RadiaProbeRoot.probeTrace.y * (RAY_TRACED_GI_MAX_NEIGHBORS + 1u);
+    const float2 random = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(texel, salt));
+    const GiReservoir own = LoadRayTracedGiReservoir(texel);
+    // 이웃마다 (위치, 센 수)와 (법선, 어느 쪽이든 만들 수 있음)이다.
+    float4 places[RAY_TRACED_GI_MAX_NEIGHBORS];
+    float4 normals[RAY_TRACED_GI_MAX_NEIGHBORS];
+    GiReservoirChoice choice = StartGiReservoirChoice(own);
+    ConsiderGiReservoir(choice, own, GiReservoirTarget(own.radiance), 1.0, random.x);
+    [loop]
+    for (uint number = 0u; number < neighbors; ++number) {
+        places[number] = float4(0.0, 0.0, 0.0, 0.0);
+        normals[number] = float4(0.0, 0.0, 0.0, 0.0);
+        const float2 offset = RayTracedGiSpiral(number, neighbors, random.y * TwoPi) * limits.x;
+        const int2 other = int2(texel) + int2(round(offset));
+        if (all(other >= 0) && RayTracedGiFits(uint2(other)) && any(other != int2(texel))) {
+            const RadiaProbeSurface neighbor = LoadRadiaProbeSurface(RayTracedGiPixel(uint2(other)));
+            const bool alike = neighbor.valid && neighbor.foliage == surface.foliage &&
+                               dot(neighbor.normal, surface.normal) > limits.y &&
+                               RayTracedGiPlaneDistance(surface, neighbor.position) < limits.z;
+            if (alike) {
+                const GiReservoir reservoir = LoadRayTracedGiReservoir(uint2(other));
+                float jacobian = 1.0;
+                const GiReservoir shifted = ShiftRayTracedGiSample(surface, neighbor, reservoir, jacobian);
+                const float target =
+                    RayTracedGiCovers(surface, shifted.direction) ? GiReservoirTarget(shifted.radiance) : 0.0;
+                const float pick = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(texel, salt + 1u + number)).x;
+                ConsiderGiReservoir(choice, shifted, target, jacobian, pick);
+                places[number] = float4(neighbor.position, reservoir.count);
+                normals[number] = float4(neighbor.normal, neighbor.foliage ? 1.0 : 0.0);
+            }
+        }
+    }
+
+    // 고른 표본이 이웃의 지평선 아래면 그 이웃의 광선은 이 표본을 만들 수 없었다. 세면 어두워진다.
+    float count = own.count;
+    [loop]
+    for (uint source = 0u; source < neighbors; ++source) {
+        const bool covers = normals[source].w > 0.0 || RayTracedGiNeighborCovers(surface, choice.chosen,
+                                                                                 places[source].xyz,
+                                                                                 normals[source].xyz);
+        count += covers ? places[source].w : 0.0;
+    }
+
+    return FinishGiReservoirChoice(choice, count);
+}
+
+[numthreads(8, 8, 1)]
+void RayTracedGiSpatialCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint2 texel = threadId.xy;
+    if (RayTracedGiFits(texel)) {
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(RayTracedGiPixel(texel));
+        GiReservoir kept = EmptyGiReservoir();
+        if (surface.valid) {
+            kept = ResampleRayTracedGi(texel, surface);
+            if (RayTracedGiHas(RayTracedGiVisibility) && kept.weight > 0.0) {
+                kept.weight = RayTracedGiSees(surface, kept) ? kept.weight : 0.0;
+            }
+        }
+
+        rayTracedGiSamplesTarget[texel] = EncodeGiReservoir(kept);
+        rayTracedGiRadianceTarget[texel] = float4(kept.radiance, surface.valid ? surface.depth : 0.0);
+    }
+}

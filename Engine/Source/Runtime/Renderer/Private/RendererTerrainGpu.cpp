@@ -30,14 +30,12 @@ namespace {
 constexpr graphics::PixelFormat TerrainFallbackHeightmapFormat = graphics::PixelFormat::RGBA8Unorm;
 constexpr uint32 TerrainFallbackHeightmapBytes = 4;
 
-// heightmap 샘플러다(단계 0 정점 point·clamp, 1 픽셀 bilinear·clamp — UE
-// LandscapeRender.cpp:2350–2352).
-constexpr graphics::Filter TerrainHeightmapFilters[TerrainBindingStageCount] = {
-    graphics::Filter::Point, graphics::Filter::Bilinear};
-
-graphics::SamplerDesc TerrainHeightmapSamplerDesc(uint32 stage) noexcept {
+// heightmap 샘플러다(UE LandscapeRender.cpp:2350–2352). 그리기의 단계 0은 정점, 1은 픽셀이다.
+graphics::SamplerDesc TerrainHeightmapSamplerDesc(TerrainHeightmapUse use, uint32 stage) noexcept {
+    const bool smooth = use == TerrainHeightmapUse::SurfaceCompute ||
+                        (use == TerrainHeightmapUse::Draw && stage != 0);
     graphics::SamplerDesc desc;
-    desc.filter = TerrainHeightmapFilters[stage];
+    desc.filter = smooth ? graphics::Filter::Bilinear : graphics::Filter::Point;
     desc.addressU = graphics::AddressMode::Clamp;
     desc.addressV = graphics::AddressMode::Clamp;
     desc.addressW = graphics::AddressMode::Clamp;
@@ -61,18 +59,20 @@ const char* TerrainResourceStateName(RenderResourceState state) noexcept {
 
 } // namespace
 
-bool BindTerrainHeightmap(GraphPassContext& pass, const DrawBatch& draw) noexcept {
+bool BindTerrainHeightmap(GraphPassContext& pass, const TerrainBindingSlots& slots,
+                          GraphTexture heightmap, TerrainHeightmapUse use) noexcept {
+    const bool compute = use != TerrainHeightmapUse::Draw;
     graphics::CommandContext& commands = pass.Commands();
-    const graphics::TextureHandle texture = pass.Texture(draw.terrainHeightmap);
+    const graphics::TextureHandle texture = pass.Texture(heightmap);
     for (uint32 stage = 0; stage < TerrainBindingStageCount; ++stage) {
-        if (draw.terrainSlots->textures[stage] != NoTerrainBindingSlot) {
-            commands.SetTexture(MaterialStages[stage], draw.terrainSlots->textures[stage], texture);
+        const graphics::ShaderStage bindStage = MaterialBindStage(compute, stage);
+        if (slots.textures[stage] != NoTerrainBindingSlot) {
+            commands.SetTexture(bindStage, slots.textures[stage], texture);
         }
 
-        if (draw.terrainSlots->samplers[stage] != NoTerrainBindingSlot) {
-            const graphics::SamplerDesc sampler = TerrainHeightmapSamplerDesc(stage);
-            if (!commands.SetSampler(MaterialStages[stage], draw.terrainSlots->samplers[stage],
-                                     &sampler)) {
+        if (slots.samplers[stage] != NoTerrainBindingSlot) {
+            const graphics::SamplerDesc sampler = TerrainHeightmapSamplerDesc(use, stage);
+            if (!commands.SetSampler(bindStage, slots.samplers[stage], &sampler)) {
                 return false;
             }
         }
@@ -81,15 +81,16 @@ bool BindTerrainHeightmap(GraphPassContext& pass, const DrawBatch& draw) noexcep
     return true;
 }
 
-void UnbindTerrainHeightmap(graphics::CommandContext& commands,
-                            const TerrainBindingSlots& slots) noexcept {
+void UnbindTerrainHeightmap(graphics::CommandContext& commands, const TerrainBindingSlots& slots,
+                            bool compute) noexcept {
     for (uint32 stage = 0; stage < TerrainBindingStageCount; ++stage) {
         if (slots.textures[stage] != NoTerrainBindingSlot) {
-            commands.ClearTexture(MaterialStages[stage], slots.textures[stage]);
+            commands.ClearTexture(MaterialBindStage(compute, stage), slots.textures[stage]);
         }
 
         if (slots.samplers[stage] != NoTerrainBindingSlot) {
-            (void)commands.SetSampler(MaterialStages[stage], slots.samplers[stage], nullptr);
+            (void)commands.SetSampler(MaterialBindStage(compute, stage), slots.samplers[stage],
+                                      nullptr);
         }
     }
 }
@@ -408,11 +409,11 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     } else {
         MaterialVertexLayout layout;
         BuildTerrainVertexLayout(layout);
-        pipeline = SkinnedPositionPipelineFor(
+        pipeline = VertexInputPositionPipelineFor(
             *frame.cache, item.pass, item.cull, layout,
             item.pass == MeshPass::ShadowDepth || IsEditorMeshPass(item.pass) ? 1u
                                                                               : request.sampleCount,
-            *positionShaders, nullptr);
+            *positionShaders, StringView());
     }
 
     if (!pipeline) {

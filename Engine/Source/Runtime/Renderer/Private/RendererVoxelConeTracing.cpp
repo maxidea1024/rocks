@@ -1,6 +1,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include "RendererMaterialDraw.h"
+#include "VoxelRowKeys.h"
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -9,9 +10,12 @@
 #include <Core/Move.h>
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
+#include <Platform/PlatformMath.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/GpuScene.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
@@ -23,6 +27,7 @@
 #include <Renderer/TerrainVoxelTracker.h>
 #include <Renderer/VoxelClusters.h>
 #include <Renderer/VoxelConeTracingGpu.h>
+#include <Renderer/VoxelGroupTracker.h>
 #include <Renderer/VoxelLightChanges.h>
 
 // VoxelConeTracing voxel 자원의 렌더러 쪽이다(Docs/Design/Renderer 36.5절 VC2b): view마다 clipmap
@@ -49,64 +54,125 @@ VoxelLayer VoxelRowLayer(const RenderScene& scene, uint32 row) noexcept {
                                                            : VoxelLayer::Static;
 }
 
-// 지형 행을 페이지 update에 voxel로 넣는가다(45.2.12절 TNR1d3c).
-bool VoxelizesTerrainRow(const TerrainVoxelRow& row, const VoxelConeTracingSettings& settings,
-                         const VoxelPageUpdate& update) noexcept {
+VoxelBounds VoxelPageBounds(const VoxelConeTracingSettings& settings,
+                            const VoxelPageUpdate& update) noexcept {
     const double size = VoxelPageSizeOfLevel(settings, update.level);
     const Vec3d min = Vec3d(static_cast<double>(update.page.x), static_cast<double>(update.page.y),
                             static_cast<double>(update.page.z)) *
                       size;
-    const Vec3d max = min + Vec3d(size, size, size);
-    const VoxelBounds& bounds = row.bounds;
+    return VoxelBounds{min, min + Vec3d(size, size, size)};
+}
+
+// 지형 행을 페이지 update에 voxel로 넣는가다(45.2.12절 TNR1d3c).
+bool VoxelizesTerrainRow(const TerrainVoxelRow& row, const VoxelConeTracingSettings& settings,
+                         const VoxelPageUpdate& update) noexcept {
     return update.layer == VoxelLayer::Static && (row.levels & (1u << update.level)) != 0 &&
-           bounds.min.x <= max.x && min.x <= bounds.max.x && bounds.min.y <= max.y &&
-           min.y <= bounds.max.y && bounds.min.z <= max.z && min.z <= bounds.max.z;
+           OverlapsVoxelBounds(row.bounds, VoxelPageBounds(settings, update));
 }
 
-// voxel화하는 depth pass 항목(불투명·마스크 section)인가다.
-bool IsVoxelizedItem(const DrawItemKey& item) noexcept {
-    return item.pass == MeshPass::PositionDepth || item.pass == MeshPass::MaterialDepth;
-}
-
-// voxel화하는 행인가(살아 있고 간접 조명에 기여하는 정적 메시이며 depth pass 항목이 있다)다.
+// 낱개로 voxel화하는 행인가(간접 조명에 기여하는 정적 메시이며 depth pass 항목이 있다)다.
 // skinned 메시는 opacity CS가 skinning 전 위치를 읽고 재질 pass가 거르므로 넣지 않는다(36.7.1절
-// VC8a).
+// VC8a). 인스턴스 묶음은 VoxelGroupTracker가 맡는다.
 bool IsVoxelizedRow(const RenderScene& scene, uint32 row) noexcept {
-    if (!scene.IsRowAlive(row) || !IsVoxelizedFlags(scene.Flags(row)) ||
-        scene.Kind(row) != RenderInstanceKind::StaticMesh) {
-        return false;
-    }
-
-    for (const DrawItemKey& item : scene.DrawItems(row)) {
-        if (IsVoxelizedItem(item)) {
-            return true;
-        }
-    }
-
-    return false;
+    return HasVoxelizedItems(scene, row) && scene.Kind(row) == RenderInstanceKind::StaticMesh;
 }
 
-// 행이 voxel에 남기는 것의 해시(FNV-1a)를 pose에 적는다(36.7.3절). sectionKey는 voxel화 section
-// 번호이고, 재질을 voxel화하면(materials가 있으면) 그리는 머티리얼 배정을 더한다. materialKey는 그
-// 머티리얼들의 revision이다.
-void FillVoxelRowKeys(const RenderScene& scene, uint32 row, const RenderMaterialTable* materials,
-                      VoxelRowPose& pose) noexcept {
-    constexpr uint64 FnvOffset = 0xCBF2'9CE4'8422'2325ull;
-    constexpr uint64 FnvPrime = 0x0000'0100'0000'01B3ull;
-    pose.sectionKey = FnvOffset;
-    pose.materialKey = FnvOffset;
-    const auto add = [](uint64& key, uint64 value) noexcept { key = (key ^ value) * FnvPrime; };
-    for (const DrawItemKey& item : scene.DrawItems(row)) {
-        if (IsVoxelizedItem(item)) {
-            add(pose.sectionKey,
-                static_cast<uint64>(item.section) * 2u + static_cast<uint64>(item.pass));
-        } else if (materials != nullptr && item.pass == MeshPass::BasePass) {
-            add(pose.sectionKey, (static_cast<uint64>(item.material.slot.generation) << 32) |
-                                     item.material.slot.index);
-            const RenderMaterial* material = materials->Find(item.material);
-            add(pose.materialKey, material != nullptr ? material->revision : 0u);
+// row에서 그릴 인스턴스마다 visit(인스턴스)를 부른다. 묶음이면 visible이 고른 자리이고(점유한
+// 것만), 다른 행은 하나다.
+template <typename Visit>
+void ForEachVoxelInstance(const RenderScene& scene, const VisibleInstances& visible, uint32 row,
+                          Visit&& visit) noexcept {
+    const RenderInstanceGroup* group = scene.InstanceGroup(row);
+    if (group == nullptr) {
+        visit(VoxelBatchInstance{row});
+        return;
+    }
+
+    ForEachDrawnChunk(*group, &visible, row, [&](uint32 chunk, uint32, uint64 slots) noexcept {
+        for (uint64 bits = group->OccupiedMask(chunk) & slots; bits != 0; bits &= bits - 1) {
+            visit(VoxelBatchInstance{
+                row, chunk * InstanceChunkSlots +
+                         static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(bits))});
+        }
+    });
+}
+
+// 페이지에 닿는 메시를 모은다: 낱개 행은 clipmap의 목록, 묶음은 상자가 닿는 자리다. rows와
+// instances를 먼저 비운다. rows는 오름차순이다. 오류: 할당 실패.
+Result<void> CollectVoxelPageRows(const VoxelClipmap& clipmap, const VoxelGroupTracker& groups,
+                                  const VoxelPageUpdate& update, Array<uint32>& rows,
+                                  VisibleInstances& instances) noexcept {
+    rows.Clear();
+    instances.Clear();
+    bool listed = true;
+    clipmap.EachRow(update,
+                    [&](uint32 row) noexcept { listed = listed && rows.TryPushBack(row).IsOk(); });
+    if (!listed) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!clipmap.InGroupPages(update)) {
+        return Result<void>::Success();
+    }
+
+    if (auto appended = groups.AppendPageRows(VoxelPageBounds(clipmap.Settings(), update),
+                                              update.layer == VoxelLayer::Dynamic, rows, instances);
+        !appended) {
+        return appended;
+    }
+
+    // 낱개 행과 묶음 행이 섞이는 순서를 맞춘다(AppendInstanceBatches가 오름차순을 받는다).
+    rows.Sort();
+    return Result<void>::Success();
+}
+
+// rows의 후보 번호(27.4절 — CandidatesOfRow) 순으로 인스턴스를 붙인다. 묶음은 그리는 chunk의 점유한
+// 자리 모두가 번호를 갖는다. 오류: 할당 실패.
+Result<void> AppendCandidateInstances(const RenderScene& scene, const DrawRows& rows,
+                                      Array<VoxelBatchInstance>& out) noexcept {
+    bool listed = true;
+    for (const uint32 row : rows.rows) {
+        const RenderInstanceGroup* group = scene.InstanceGroup(row);
+        if (group == nullptr) {
+            listed = listed && out.TryPushBack(VoxelBatchInstance{row}).IsOk();
+            continue;
+        }
+
+        ForEachDrawnChunk(*group, rows.instances, row, [&](uint32 chunk, uint32, uint64) noexcept {
+            for (uint64 bits = group->OccupiedMask(chunk); bits != 0; bits &= bits - 1) {
+                const uint32 slot =
+                    chunk * InstanceChunkSlots +
+                    static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(bits));
+                listed = listed && out.TryPushBack(VoxelBatchInstance{row, slot}).IsOk();
+            }
+        });
+    }
+
+    return listed ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
+// 인스턴스 하나의 행렬을 셰이더가 읽는 배치로 바꾼다.
+VoxelizeInstance MakeVoxelizeInstance(const VoxelLocalToVoxel& localToVoxel) noexcept {
+    VoxelizeInstance instance;
+    for (uint32 index = 0; index < 3; ++index) {
+        const Vec4d& row = localToVoxel.rows[index];
+        instance.rows[index] = {static_cast<float>(row.x), static_cast<float>(row.y),
+                                static_cast<float>(row.z), static_cast<float>(row.w)};
+    }
+
+    return instance;
+}
+
+// row가 GPU 행을 기다린다고 적는다. 이미 적은 행이면 그대로다.
+Result<void> NoteWaitingVoxelRow(VoxelConeTracingViewState& state, uint32 row,
+                                 uint32 generation) noexcept {
+    for (const VoxelConeTracingViewState::WaitingRow& waiting : state.waitingRows) {
+        if (waiting.row == row && waiting.generation == generation) {
+            return Result<void>::Success();
         }
     }
+
+    return state.waitingRows.TryPushBack(VoxelConeTracingViewState::WaitingRow{row, generation});
 }
 
 VoxelBounds VoxelRowBounds(const RenderScene& scene, uint32 row) noexcept {
@@ -117,6 +183,10 @@ VoxelBounds VoxelRowBounds(const RenderScene& scene, uint32 row) noexcept {
 // 묶음을 고를 수 없는 메시가 slice 타일마다 그려지는 횟수(축 셋 × slice 16)다.
 constexpr uint64 VoxelWholeMeshSlices = VoxelMaterialAxisCount * VoxelBrickSize;
 
+// 한 행이 페이지에 이보다 많은 인스턴스를 그리면 삼각형 묶음을 고르지 않고 메시 전체를 함께 그린다.
+// 메시가 많으면 하나하나는 작아 고를 것이 적고, 고르는 비용만 인스턴스 수만큼 든다.
+constexpr usize VoxelClusterInstanceLimit = 64;
+
 // VoxelClipmap::TakeUpdates가 페이지 비용을 잴 때 읽는 장면이다.
 struct VoxelMeasureContext {
     const RenderScene& scene;
@@ -124,6 +194,9 @@ struct VoxelMeasureContext {
     const VoxelConeTracingSettings& settings;
     const VoxelClipmap& clipmap;
     Span<const TerrainVoxelRow> terrain;
+    const VoxelGroupTracker& groups;
+    Array<uint32>& rows;
+    VisibleInstances& instances;
     Array<VoxelClusterHit>& hits;
     Array<TerrainVoxelPatch>& patches;
 };
@@ -166,58 +239,113 @@ uint64 MeasureTerrainPage(VoxelMeasureContext& context, const VoxelPageUpdate& p
     return quads * 2u * VoxelWholeMeshSlices;
 }
 
-// 페이지를 만드는 비용(재질 slice에 그리는 삼각형 수)이다. 겹치는 묶음이 없으면 0이다.
+// row에서 페이지에 그리는 인스턴스 수다(limit까지만 센다).
+usize CountVoxelInstances(const RenderScene& scene, const VisibleInstances& visible, uint32 row,
+                          usize limit) noexcept {
+    usize count = 0;
+    if (const RenderInstanceGroup* group = scene.InstanceGroup(row); group != nullptr) {
+        ForEachDrawnChunk(*group, &visible, row, [&](uint32 chunk, uint32, uint64 slots) noexcept {
+            count += platform::PlatformMath::PopCount64(group->OccupiedMask(chunk) & slots);
+        });
+        return math::Min(count, limit);
+    }
+
+    return 1;
+}
+
+// 인스턴스 하나가 페이지에 그리는 비용(재질 slice에 그리는 삼각형 수)이다. 겹치는 묶음이 없으면
+// 0이다. picksClusters가 거짓이면 삼각형 묶음을 고르지 않고 상자만 본다.
+uint64 MeasureVoxelInstance(VoxelMeasureContext& context, const VoxelPageUpdate& page,
+                            const RenderMesh& mesh, const VoxelBatchInstance& instance,
+                            bool picksClusters) noexcept {
+    const VoxelLocalToVoxel localToVoxel =
+        ComputeVoxelLocalToVoxel(context.settings, page.level, page.page,
+                                 VoxelInstanceLocalToWorld(context.scene, instance));
+    const auto slicesOf = [](const VoxelSliceRange& range) noexcept {
+        uint64 slices = 0;
+        for (uint32 axis = 0; axis < VoxelMaterialAxisCount; ++axis) {
+            slices += range.last[axis] - range.first[axis] + 1u;
+        }
+
+        return slices;
+    };
+    const double padding = VoxelClusterPadding(context.scene, instance.row,
+                                               VoxelSizeOfLevel(context.settings, page.level));
+    uint64 wholeSlices = VoxelWholeMeshSlices;
+    if (!picksClusters) {
+        VoxelSliceRange range;
+        const Vec3d center = mesh.bounds.center;
+        const Vec3d extent = mesh.bounds.extent;
+        if (!FindVoxelSlices(localToVoxel, center - extent, center + extent, range,
+                             math::Max(padding, 0.0))) {
+            return 0;
+        }
+
+        wholeSlices = slicesOf(range);
+    }
+
+    uint64 cost = 0;
+    uint32 lastSection = NumericLimits<uint32>::Max();
+    for (const DrawItemKey& item : context.scene.DrawItems(instance.row)) {
+        if (!IsVoxelizedPass(item.pass) || item.section == lastSection ||
+            item.section >= mesh.sections.Size()) {
+            continue;
+        }
+
+        lastSection = item.section;
+        const uint64 triangles = mesh.sections[item.section].indexCount / 3;
+        // 묶음이 없거나 목록을 할당하지 못하면 전체로 본다.
+        if (!picksClusters || mesh.clusters.IsEmpty() ||
+            !FindVoxelClusters(mesh, item.section, localToVoxel, context.hits)) {
+            cost += triangles * wholeSlices;
+            continue;
+        }
+
+        // opacity는 옮기기 전 위치로 만들므로, 그 위치가 겹치지 않으면 재질도 쓸 곳이 없다.
+        if (context.hits.IsEmpty()) {
+            continue;
+        }
+
+        if (padding < 0.0 || (padding > 0.0 && !FindVoxelClusters(mesh, item.section, localToVoxel,
+                                                                  context.hits, padding))) {
+            cost += triangles * wholeSlices;
+            continue;
+        }
+
+        for (const VoxelClusterHit& hit : context.hits) {
+            cost += slicesOf(hit.slices) * RenderMeshClusterTriangles;
+        }
+    }
+
+    return cost;
+}
+
+// 페이지를 만드는 비용이다. 겹치는 표면이 없으면 0이다.
 uint64 MeasureVoxelPage(void* user, const VoxelPageUpdate& page) noexcept {
     VoxelMeasureContext& context = *static_cast<VoxelMeasureContext*>(user);
     uint64 cost = MeasureTerrainPage(context, page);
-    context.clipmap.EachRow(page, [&](uint32 row) noexcept {
+    if (!CollectVoxelPageRows(context.clipmap, context.groups, page, context.rows,
+                              context.instances)) {
+        // 목록을 할당하지 못하면 표면이 있다고 본다.
+        return cost + VoxelWholeMeshSlices;
+    }
+
+    for (const uint32 row : context.rows) {
         const RenderMesh* mesh = context.meshes.Find(context.scene.Mesh(row));
         if (mesh == nullptr) {
-            return;
+            continue;
         }
 
-        const VoxelLocalToVoxel localToVoxel = ComputeVoxelLocalToVoxel(
-            context.settings, page.level, page.page, context.scene.LocalToWorld(row));
-        uint32 lastSection = NumericLimits<uint32>::Max();
-        for (const DrawItemKey& item : context.scene.DrawItems(row)) {
-            if (!IsVoxelizedItem(item) || item.section == lastSection ||
-                item.section >= mesh->sections.Size()) {
-                continue;
-            }
+        const bool picksClusters =
+            CountVoxelInstances(context.scene, context.instances, row,
+                                VoxelClusterInstanceLimit + 1) <= VoxelClusterInstanceLimit;
+        ForEachVoxelInstance(context.scene, context.instances, row,
+                             [&](const VoxelBatchInstance& instance) noexcept {
+                                 cost += MeasureVoxelInstance(context, page, *mesh, instance,
+                                                              picksClusters);
+                             });
+    }
 
-            lastSection = item.section;
-            const uint64 triangles = mesh->sections[item.section].indexCount / 3;
-            // 묶음이 없거나 목록을 할당하지 못하면 전체로 본다.
-            if (mesh->clusters.IsEmpty() ||
-                !FindVoxelClusters(*mesh, item.section, localToVoxel, context.hits)) {
-                cost += triangles * VoxelWholeMeshSlices;
-                continue;
-            }
-
-            // opacity는 옮기기 전 위치로 만들므로, 그 위치가 겹치지 않으면 재질도 쓸 곳이 없다.
-            if (context.hits.IsEmpty()) {
-                continue;
-            }
-
-            const double padding = VoxelClusterPadding(
-                context.scene, row, VoxelSizeOfLevel(context.settings, page.level));
-            if (padding < 0.0 ||
-                (padding > 0.0 &&
-                 !FindVoxelClusters(*mesh, item.section, localToVoxel, context.hits, padding))) {
-                cost += triangles * VoxelWholeMeshSlices;
-                continue;
-            }
-
-            for (const VoxelClusterHit& hit : context.hits) {
-                uint64 slices = 0;
-                for (uint32 axis = 0; axis < VoxelMaterialAxisCount; ++axis) {
-                    slices += hit.slices.last[axis] - hit.slices.first[axis] + 1u;
-                }
-
-                cost += slices * RenderMeshClusterTriangles;
-            }
-        }
-    });
     return cost;
 }
 
@@ -226,19 +354,20 @@ uint64 MeasureVoxelPage(void* user, const VoxelPageUpdate& page) noexcept {
 constexpr uint32 VoxelizeRunGap = 3;
 
 // section의 페이지와 겹치는 묶음을 이어진 구간마다 하나씩 out에 붙인다(36.7.2절 VC8b). 묶음이 없는
-// 메시는 section 전체다.
+// 메시와, localToVoxel이 null인 것(여러 인스턴스를 함께 그린다)은 section 전체다.
 Result<void> AppendVoxelizeRuns(const RenderMesh& mesh, uint32 sectionIndex,
-                                const RenderMeshSection& range, VoxelizeSection section,
+                                const RenderMeshSection& range,
+                                const VoxelLocalToVoxel* localToVoxel, VoxelizeSection section,
                                 Array<VoxelClusterHit>& hits,
                                 Array<VoxelizeSection>& out) noexcept {
     const uint32 triangles = range.indexCount / 3;
-    if (mesh.clusters.IsEmpty()) {
+    if (mesh.clusters.IsEmpty() || localToVoxel == nullptr) {
         section.firstIndex = range.firstIndex;
         section.triangleCount = triangles;
         return out.TryPushBack(section);
     }
 
-    if (auto found = FindVoxelClusters(mesh, sectionIndex, section.localToVoxel, hits); !found) {
+    if (auto found = FindVoxelClusters(mesh, sectionIndex, *localToVoxel, hits); !found) {
         return found;
     }
 
@@ -256,6 +385,31 @@ Result<void> AppendVoxelizeRuns(const RenderMesh& mesh, uint32 sectionIndex,
             math::Min((last + 1) * RenderMeshClusterTriangles, triangles) - begin;
         if (auto pushed = out.TryPushBack(section); !pushed) {
             return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 인스턴스들(section.firstInstance부터 section.instanceCount개)이 함께 그리는 section을 붙인다.
+// localToVoxel은 인스턴스가 하나일 때 그 행렬이다(null이면 삼각형 묶음을 고르지 않는다). 항목은
+// section 순이다(같은 section의 depth 항목은 하나만 쓴다).
+Result<void> AppendVoxelizeSections(Span<const DrawItemKey> items, const RenderMesh& mesh,
+                                    const VoxelLocalToVoxel* localToVoxel,
+                                    const VoxelizeSection& section, Array<VoxelClusterHit>& hits,
+                                    Array<VoxelizeSection>& out) noexcept {
+    uint32 lastSection = NumericLimits<uint32>::Max();
+    for (const DrawItemKey& item : items) {
+        if (!IsVoxelizedPass(item.pass) || item.section == lastSection ||
+            item.section >= mesh.sections.Size() || mesh.sections[item.section].indexCount == 0) {
+            continue;
+        }
+
+        lastSection = item.section;
+        if (auto appended = AppendVoxelizeRuns(mesh, item.section, mesh.sections[item.section],
+                                               localToVoxel, section, hits, out);
+            !appended) {
+            return appended;
         }
     }
 
@@ -296,7 +450,9 @@ bool MakeVoxelRowPose(const RenderScene& scene, uint32 row, const RenderMaterial
     pose.localToWorld = scene.LocalToWorld(row);
     pose.bounds = VoxelRowBounds(scene, row);
     pose.mesh = scene.Mesh(row);
-    FillVoxelRowKeys(scene, row, materials, pose);
+    const VoxelRowKeys keys = MakeVoxelRowKeys(scene, row, materials);
+    pose.sectionKey = keys.sectionKey;
+    pose.materialKey = keys.materialKey;
     pose.layer = VoxelRowLayer(scene, row);
     return true;
 }
@@ -320,13 +476,11 @@ void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& 
     buffers.voxelViews.Clear();
 }
 
-Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
-                                                    const RenderHandleTable& handles,
-                                                    RenderGraph& graph, PipelineCache& cache,
-                                                    SceneBuffers& buffers, const RenderScene& scene,
-                                                    Array<ImportedBuffer>& imported,
-                                                    Array<ImportedTexture>& importedTextures,
-                                                    Array<RenderHandle>& retired) noexcept {
+Result<void> RendererGpu::AddVoxelConeTracingPasses(
+    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+    PipelineCache& cache, SceneBuffers& buffers, const RenderScene& scene, const GpuScene& gpuScene,
+    Array<ImportedBuffer>& imported, Array<ImportedTexture>& importedTextures,
+    Array<RenderHandle>& retired) noexcept {
     const Span<const RenderViewResult> views = renderer_->Views();
     const IndirectLightingCaps& caps = renderer_->GetIndirectLightingCaps();
     // 이번 그래프 자원은 아래에서 다시 채운다(앞 그래프 값을 쓰지 않는다).
@@ -456,7 +610,7 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
                 ? device.Caps().limits.textureSize2D /
                       (VoxelSliceTileSize * VoxelSliceRowsPerUpdate)
                 : 0u;
-        if (auto added = AddVoxelViewPasses(device, handles, graph, cache, scene,
+        if (auto added = AddVoxelViewPasses(device, handles, graph, cache, scene, gpuScene,
                                             view.view.cameraLocation, materialUpdateLimit, *state,
                                             imported, importedTextures, retired);
             !added) {
@@ -469,8 +623,8 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
 
 Result<void> RendererGpu::AddVoxelViewPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, const RenderScene& scene, const Vec3d& camera, uint32 materialUpdateLimit,
-    VoxelConeTracingViewState& state, Array<ImportedBuffer>& imported,
+    PipelineCache& cache, const RenderScene& scene, const GpuScene& gpuScene, const Vec3d& camera,
+    uint32 materialUpdateLimit, VoxelConeTracingViewState& state, Array<ImportedBuffer>& imported,
     Array<ImportedTexture>& importedTextures, Array<RenderHandle>& retired) noexcept {
     const VoxelConeTracingSettings& settings = desc_.voxelConeTracing;
     const bool materialVoxels = materialUpdateLimit > 0;
@@ -479,7 +633,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(
     // dirty가 된다). 재질 atlas가 있는가가 지금 재질 voxel화와 다르면(머티리얼 집합이 붙거나
     // 떨어짐) 다시 설정한다. brick이 하나도 없어 atlas를 아직 만들지 않은 것은 다시 설정할 까닭이
     // 아니다 (비었다고 확인한 페이지를 잊으면 프레임마다 같은 페이지만 잰다).
-    bool reset = !SameVoxelClipmapLayout(state.settings, settings) ||
+    bool reset = state.incomplete || !SameVoxelClipmapLayout(state.settings, settings) ||
                  state.clipmap.PageTableTexelCount() == 0;
     if (state.atlas.IsNull()) {
         reset = reset || state.clipmap.FreeBrickCount() != VoxelBrickCapacity(settings);
@@ -505,14 +659,21 @@ Result<void> RendererGpu::AddVoxelViewPasses(
         return reserved;
     }
 
+    // 아래 어디서든 실패하면 고른 페이지를 만들지 못했을 수 있다. 끝까지 가야 내린다.
+    state.incomplete = true;
     if (reset) {
         if (auto configured = state.clipmap.Configure(settings); !configured) {
+            return configured;
+        }
+
+        if (auto configured = state.groups.Configure(settings); !configured) {
             return configured;
         }
 
         state.rows.Reset();
         state.motion.Reset();
         state.terrain.Clear();
+        state.waitingRows.Clear();
     }
 
     // 주입 결과를 이어 쓸 수 있는가(43.5a절 BW1 — 주입 셰이더가 읽는 설정이 같을 때)다. 전파 수가
@@ -546,8 +707,10 @@ Result<void> RendererGpu::AddVoxelViewPasses(
                                      ? math::Min(settings.brickUpdatesPerFrame, materialUpdateLimit)
                                      : settings.brickUpdatesPerFrame;
     state.occupants.Clear();
+    state.excludedGroups.Clear();
     for (uint32 row = 0; row < rowCount; ++row) {
-        if (!IsVoxelizedRow(scene, row)) {
+        const bool isGroup = VoxelGroupTracker::IsVoxelizedGroup(scene, row);
+        if (!isGroup && !IsVoxelizedRow(scene, row)) {
             state.motion.Forget(row);
             continue;
         }
@@ -555,11 +718,14 @@ Result<void> RendererGpu::AddVoxelViewPasses(
         const VoxelBounds bounds = VoxelRowBounds(scene, row);
         // 처음 보는 행은 재지 않는다: 장면을 처음 볼 때는 모든 행이 dirty다.
         if (state.motion.IsFollowed(row) ||
-            (state.rows.IsTracked(row) && scene.DirtyFrame(row) > state.seenSceneFrame)) {
+            ((isGroup ? state.groups.IsTracked(row) : state.rows.IsTracked(row)) &&
+             scene.DirtyFrame(row) > state.seenSceneFrame)) {
             const RenderMesh* const mesh = meshes.Find(scene.Mesh(row));
+            const RenderLocalBounds local = isGroup ? scene.InstanceGroup(row)->LocalBounds()
+                                            : mesh != nullptr ? mesh->bounds
+                                                              : RenderLocalBounds{};
             auto slow = state.motion.Follow(
-                row, scene.Generation(row), scene.LocalToWorld(row),
-                mesh != nullptr ? mesh->bounds : RenderLocalBounds{},
+                row, scene.Generation(row), scene.LocalToWorld(row), local,
                 VoxelRowRefreshFrames(state.clipmap.PageCount(bounds), pagesPerFrame),
                 settings.minVoxelSize);
             if (!slow) {
@@ -567,8 +733,18 @@ Result<void> RendererGpu::AddVoxelViewPasses(
             }
 
             if (!slow.Value()) {
+                if (isGroup) {
+                    if (auto pushed = state.excludedGroups.TryPushBack(row); !pushed) {
+                        return pushed;
+                    }
+                }
+
                 continue;
             }
+        }
+
+        if (isGroup) {
+            continue;
         }
 
         if (auto pushed =
@@ -606,15 +782,50 @@ Result<void> RendererGpu::AddVoxelViewPasses(
         return updated;
     }
 
-    if (auto updated = state.clipmap.Update(camera, state.occupants.View(), state.terrain.Pages());
+    // 묶음은 인스턴스마다 닿는 페이지를 점유한다(55.5절 RSI3a).
+    const RenderMaterialTable* materialTable = materialVoxels ? &renderer_->Materials() : nullptr;
+    if (auto updated =
+            state.groups.Update(scene, camera, materialTable, state.excludedGroups.View());
         !updated) {
         return updated;
     }
 
+    if (auto updated = state.clipmap.Update(camera, state.occupants.View(), state.terrain.Pages(),
+                                            state.groups.Pages(false), state.groups.Pages(true));
+        !updated) {
+        return updated;
+    }
+
+    // 기다리던 GPU 행을 받은 행은 재질 voxel을 한 번 더 만든다.
+    for (usize index = 0; index < state.waitingRows.Size();) {
+        const VoxelConeTracingViewState::WaitingRow waiting = state.waitingRows[index];
+        const bool isAlive = waiting.row < rowCount && scene.IsRowAlive(waiting.row) &&
+                             scene.Generation(waiting.row) == waiting.generation;
+        if (isAlive && !gpuScene.HasAllRows(scene, waiting.row)) {
+            ++index;
+            continue;
+        }
+
+        if (isAlive && scene.InstanceGroup(waiting.row) != nullptr) {
+            state.groups.MarkRowStale(waiting.row);
+        } else if (isAlive) {
+            const VoxelBounds bounds = VoxelRowBounds(scene, waiting.row);
+            for (uint32 level = 0; level < settings.levels; ++level) {
+                state.clipmap.MarkDirty(VoxelRowLayer(scene, waiting.row), level, bounds.min,
+                                        bounds.max);
+            }
+        }
+
+        state.waitingRows[index] = state.waitingRows.Last();
+        (void)state.waitingRows.TryPopBack();
+    }
+
+    state.clipmap.MarkPages(VoxelLayer::Static, state.groups.Marks(false));
+    state.clipmap.MarkPages(VoxelLayer::Dynamic, state.groups.Marks(true));
+
     // 바뀐 행(추가·이동·삭제·머티리얼)의 옛·새 상자를 dirty로 둔다. 움직임은 단계마다 문턱을 넘을
     // 때만이다(36.7.3절 VC8c).
     state.rows.BeginFrame();
-    const RenderMaterialTable* materialTable = materialVoxels ? &renderer_->Materials() : nullptr;
     // 재질을 voxel화하지 않아도 본다: 셰이더 컴파일이 끝나면 그 section이 opacity에 들어온다.
     const bool materialsChanged = renderer_->Materials().Revision() != state.seenMaterialRevision;
     state.seenMaterialRevision = renderer_->Materials().Revision();
@@ -667,6 +878,9 @@ Result<void> RendererGpu::AddVoxelViewPasses(
                                 settings,
                                 state.clipmap,
                                 state.terrain.Rows(),
+                                state.groups,
+                                state.pageRows,
+                                state.pageInstances,
                                 state.clusterHits,
                                 state.terrainPatches};
     if (auto taken = state.clipmap.TakeUpdates(budget, &MeasureVoxelPage, &measure, state.updates);
@@ -743,6 +957,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(
 
     // 갱신 페이지마다 brick clear와 겹친 행의 voxel화 section, 겹친 지형의 조각이다.
     state.sections.Clear();
+    state.instances.Clear();
     state.origins.Clear();
     state.terrainDraws.Clear();
     for (const VoxelPageUpdate& update : state.updates) {
@@ -752,13 +967,10 @@ Result<void> RendererGpu::AddVoxelViewPasses(
         }
 
         // 갱신 페이지와 겹친 그 층의 행만 그린다(36.6c절 BW5c).
-        state.pageRows.Clear();
-        bool listed = true;
-        state.clipmap.EachRow(update, [&](uint32 row) noexcept {
-            listed = listed && state.pageRows.TryPushBack(row).IsOk();
-        });
-        if (!listed) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        if (auto collected = CollectVoxelPageRows(state.clipmap, state.groups, update,
+                                                  state.pageRows, state.pageInstances);
+            !collected) {
+            return collected;
         }
 
         // 지형은 늘 정적 층이다(45.2.12절 TNR1d3c).
@@ -795,6 +1007,14 @@ Result<void> RendererGpu::AddVoxelViewPasses(
 
         bool pending = false;
         for (const uint32 row : state.pageRows) {
+            // GPU 행을 기다리는 인스턴스는 재질 voxel에서 빠진다(opacity는 GPU 행을 읽지 않는다).
+            // 행을 받은 프레임에 다시 만들도록 적어 둔다.
+            if (materialVoxels && !gpuScene.HasAllRows(scene, row)) {
+                if (auto noted = NoteWaitingVoxelRow(state, row, scene.Generation(row)); !noted) {
+                    return noted;
+                }
+            }
+
             const RenderMesh* mesh = meshes.Find(scene.Mesh(row));
             const RenderVertexStreamDesc* position = nullptr;
             if (mesh != nullptr) {
@@ -834,31 +1054,50 @@ Result<void> RendererGpu::AddVoxelViewPasses(
                 return Result<void>::Failure(!vertices ? vertices.Error() : indices.Error());
             }
 
-            const VoxelLocalToVoxel localToVoxel = ComputeVoxelLocalToVoxel(
-                settings, update.level, update.page, scene.LocalToWorld(row));
-            // 항목은 section 순이다(같은 section의 depth 항목은 하나만 쓴다).
-            uint32 lastSection = 0xFFFF'FFFFu;
-            for (const DrawItemKey& item : scene.DrawItems(row)) {
-                if (!IsVoxelizedItem(item) || item.section == lastSection ||
-                    item.section >= mesh->sections.Size() ||
-                    mesh->sections[item.section].indexCount == 0) {
-                    continue;
-                }
+            VoxelizeSection section;
+            section.vertices = vertices.Value();
+            section.indices = indices.Value();
+            section.positionOffset = position->offset;
+            section.positionStride = position->stride;
+            section.indexOffset = mesh->indices.offset;
+            section.indexBytes = mesh->indices.format == graphics::IndexFormat::UInt32 ? 4u : 2u;
+            section.brickOrigin = origin;
+            section.firstInstance = static_cast<uint32>(state.instances.Size());
+            // 인스턴스가 적으면 하나씩 겹치는 삼각형 묶음만, 많으면 메시 전체를 한 번에 넘긴다.
+            const bool picksClusters =
+                !mesh->clusters.IsEmpty() &&
+                CountVoxelInstances(scene, state.pageInstances, row,
+                                    VoxelClusterInstanceLimit + 1) <= VoxelClusterInstanceLimit;
+            Result<void> placed = Result<void>::Success();
+            ForEachVoxelInstance(
+                scene, state.pageInstances, row, [&](const VoxelBatchInstance& instance) noexcept {
+                    if (!placed) {
+                        return;
+                    }
 
-                lastSection = item.section;
-                const RenderMeshSection& range = mesh->sections[item.section];
-                VoxelizeSection section;
-                section.vertices = vertices.Value();
-                section.indices = indices.Value();
-                section.positionOffset = position->offset;
-                section.positionStride = position->stride;
-                section.indexOffset = mesh->indices.offset;
-                section.indexBytes =
-                    mesh->indices.format == graphics::IndexFormat::UInt32 ? 4u : 2u;
-                section.localToVoxel = localToVoxel;
-                section.brickOrigin = origin;
-                if (auto appended = AppendVoxelizeRuns(*mesh, item.section, range, section,
-                                                       state.clusterHits, state.sections);
+                    const VoxelLocalToVoxel localToVoxel =
+                        ComputeVoxelLocalToVoxel(settings, update.level, update.page,
+                                                 VoxelInstanceLocalToWorld(scene, instance));
+                    placed = state.instances.TryPushBack(MakeVoxelizeInstance(localToVoxel));
+                    if (!placed || !picksClusters) {
+                        return;
+                    }
+
+                    section.firstInstance = static_cast<uint32>(state.instances.Size() - 1);
+                    section.instanceCount = 1;
+                    placed = AppendVoxelizeSections(scene.DrawItems(row), *mesh, &localToVoxel,
+                                                    section, state.clusterHits, state.sections);
+                });
+            if (!placed) {
+                return placed;
+            }
+
+            if (!picksClusters) {
+                section.instanceCount =
+                    static_cast<uint32>(state.instances.Size()) - section.firstInstance;
+                if (auto appended =
+                        AppendVoxelizeSections(scene.DrawItems(row), *mesh, nullptr, section,
+                                               state.clusterHits, state.sections);
                     !appended) {
                     return appended;
                 }
@@ -870,7 +1109,11 @@ Result<void> RendererGpu::AddVoxelViewPasses(
         }
     }
 
-    state.sectionCount = state.sections.Size();
+    state.sectionCount = 0;
+    for (const VoxelizeSection& section : state.sections) {
+        state.sectionCount += section.instanceCount;
+    }
+
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (!failures) {
         return Result<void>::Failure(failures.Error());
@@ -894,7 +1137,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(
 
     if (!state.sections.IsEmpty()) {
         if (auto added = AddVoxelizeOpacityPass(graph, cache, *shaders_, voxelize_, atlas,
-                                                state.sections.View(), failures.Value());
+                                                state.sections.View(), state.instances.View(),
+                                                failures.Value());
             !added) {
             return added;
         }
@@ -957,6 +1201,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(
         }
     }
 
+    state.incomplete = false;
     return Result<void>::Success();
 }
 
@@ -1573,38 +1818,55 @@ Result<void> RendererGpu::AddVoxelDirectional(RenderGraph& graph, PipelineCache&
 }
 
 Result<void> RendererGpu::BuildVoxelMaterialBatches(
-    const RenderScene& scene, const GpuScene& gpuScene, const VoxelConeTracingViewState& state,
-    Array<uint32>& indices, Array<uint32>& batchRows, Array<InstanceBatch>& batches,
-    Array<uint32>& ranges) noexcept {
+    const RenderScene& scene, const GpuScene& gpuScene, VoxelConeTracingViewState& state,
+    Array<uint32>& indices, Array<VoxelBatchInstance>& batchInstances,
+    Array<InstanceBatch>& batches, Array<uint32>& ranges) noexcept {
     Array<uint32> rows(*allocator_);
+    VisibleInstances visible(*allocator_);
+    Array<uint32> candidates(*allocator_);
+    Array<VoxelBatchInstance> candidateInstances(*allocator_);
     for (const VoxelPageUpdate& update : state.updates) {
-        rows.Clear();
-        bool listed = true;
-        state.clipmap.EachRow(
-            update, [&](uint32 row) noexcept { listed = listed && rows.TryPushBack(row).IsOk(); });
-        if (!listed) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        // opacity와 같은 목록이다(AddVoxelViewPasses). 페이지 밖은 slice 투영이 자른다.
+        if (auto collected =
+                CollectVoxelPageRows(state.clipmap, state.groups, update, rows, visible);
+            !collected) {
+            return collected;
+        }
+
+        const DrawRows drawn(rows.View(), &visible);
+        candidateInstances.Clear();
+        candidates.Clear();
+        if (auto listed = AppendCandidateInstances(scene, drawn, candidateInstances); !listed) {
+            return listed;
         }
 
         const uint32 begin = static_cast<uint32>(batches.Size());
-        const usize firstInstance = batchRows.Size();
-        auto appended = AppendInstanceBatches(scene, gpuScene, rows.View(), MeshPass::BasePass,
-                                              DefaultMaxInstanceIndices, *allocator_, indices,
-                                              batches, false, &batchRows);
+        const usize firstCandidate = indices.Size();
+        auto appended = AppendInstanceBatches(scene, gpuScene, drawn, MeshPass::BasePass,
+                                              renderer_->MaxInstanceIndices(), *allocator_, indices,
+                                              batches, false, &candidates);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
 
-        // 후보 번호를 장면 행으로 바꾼다.
-        for (usize instance = firstInstance; instance < batchRows.Size(); ++instance) {
-            batchRows[instance] = rows[batchRows[instance] & InstanceCandidateIndexMask];
+        // 후보 번호를 인스턴스로 바꾼다. batchInstances는 indices와 나란하다.
+        for (const uint32 candidate : candidates) {
+            if (auto pushed = batchInstances.TryPushBack(
+                    candidateInstances[candidate & InstanceCandidateIndexMask]);
+                !pushed) {
+                return pushed;
+            }
         }
 
-        if (appended.Value() != 0 && !voxelBatchLimitReported_) {
+        if (appended.Value() != 0 && firstCandidate != 0) {
+            // 앞선 페이지들이 목록을 다 썼다. 다음에 다시 만든다. 오래 기다린 페이지가 먼저라
+            // 돌아가며 모두 채워진다.
+            state.clipmap.MarkPageDirty(update);
+        } else if (appended.Value() != 0 && !voxelBatchLimitReported_) {
             voxelBatchLimitReported_ = true;
             Log::Warning(LogRenderer,
-                         "Voxel material batches skipped {Count} draws over the instance index "
-                         "limit; those voxels use gray albedo",
+                         "One voxel page has {Count} more instances than the instance index limit; "
+                         "their voxels use gray albedo",
                          appended.Value());
         }
 
@@ -1647,6 +1909,7 @@ RendererGpu::IndirectLightingCapsFor(const graphics::Device& device) const noexc
     caps.voxelConeTracingDevice = VoxelConeTracingDeviceSupported(device);
     caps.radiaImplemented = true;
     caps.radiaReflectionsImplemented = true;
+    caps.rayTracedGiImplemented = true;
     caps.radiaDevice = DistanceFieldCapsFor(device).radia;
     caps.meshDistanceFields =
         desc_.meshDistanceFieldsCooked && renderer_->DistanceFields().Settings().enabled;

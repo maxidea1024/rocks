@@ -1,0 +1,7 @@
+// Sandbox terrain content: only the shipping backends of the engine Windows profile. The terrain materials sample
+// more textures than the OpenGL ES preview (GLES31_PC) allows next to the renderer textures, so they cannot be
+// cooked in TestContent, which cooks that preview (Docs/Design/Terrain 12.1.1).
+{
+  // The same as TestContent: every static mesh gets a distance field, which the Radia stages need.
+  "meshDistanceFields": {"generate": true}
+}

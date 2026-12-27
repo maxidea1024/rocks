@@ -61,6 +61,10 @@ constexpr ClassIconEntry ClassIconTable[] = {
     {"PlaneReflectionCaptureComponent", "ClassIcons/PlaneReflectionCapture"},
     {"StaticMeshComponent", "ClassIcons/StaticMeshActor"},
     {"SkinnedMeshComponent", "ClassIcons/SkeletalMeshActor"},
+    // 지형의 edit layer다. 종류를 고르는 창과 지형 패널의 목록이 보인다.
+    {"TerrainStandardLayer", "ClassIcons/TerrainStandardLayer"},
+    {"TerrainPatchLayer", "ClassIcons/TerrainPatchLayer"},
+    {"TerrainSplineLayer", "ClassIcons/TerrainSplineLayer"},
     // 기본 도형 그림이다(타입 이름이 아니다 — 배치 목록이 이름으로 찾는다, UE ClassIcon.Cube
     // 등).
     {"Cube", "ClassIcons/Cube"},

@@ -1,9 +1,14 @@
 #include <Renderer/PolyteFallbackRows.h>
 
 #include <Core/Algorithms.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/GpuInstanceGroups.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/PolyteRowSource.h>
+#include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/SceneInstance.h>
+#include <Renderer/VisibleInstances.h>
 #include <Shared/PolyteVisibilityLayout.h>
 
 namespace rocks::render {
@@ -46,6 +51,42 @@ uint32 PackedColorOf(PolyteFallbackReason reason) noexcept {
     return StyleOf(reason).color.ToPackedABGR();
 }
 
+// row가 이 화면에 그리는 인스턴스마다 body(자리)를 부른다. 낱개 행의 자리는 0이다. chunk는 거리의
+// 경계에 걸칠 수 있으므로 인스턴스의 거리는 정점 셰이더처럼 하나씩 잰다.
+template <typename Body>
+void ForEachViewInstance(const PolyteFallbackInputs& inputs, uint32 row, Body&& body) noexcept {
+    const RenderScene& scene = *inputs.scene;
+    const RenderInstanceGroup* const group = scene.InstanceGroup(row);
+    if (group == nullptr) {
+        body(0u);
+        return;
+    }
+
+    const shader::ShaderFloat4 distances =
+        InstanceGroupDistances(group->Values(), scene.ViewDistanceScale());
+    const bool measures =
+        inputs.distanceCamera != nullptr && (distances.z > 0.0f || distances.w > 0.0f);
+    ForEachDrawnChunk(
+        *group, inputs.rows.instances, row, [&](uint32 chunk, uint32, uint64 wanted) noexcept {
+            for (uint64 slots = group->OccupiedMask(chunk) & wanted; slots != 0;
+                 slots &= slots - 1) {
+                const uint32 slot =
+                    chunk * InstanceChunkSlots +
+                    static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(slots));
+                if (measures) {
+                    const Vec3d offset =
+                        SceneInstanceWorldBounds(scene, SceneInstance{row, slot}).origin -
+                        *inputs.distanceCamera;
+                    if (!IsInstanceInDrawDistance(distances, Dot(offset, offset))) {
+                        continue;
+                    }
+                }
+
+                body(slot);
+            }
+        });
+}
+
 } // namespace polyte_fallback_rows_file
 
 using namespace polyte_fallback_rows_file;
@@ -68,7 +109,7 @@ Result<void> CollectPolyteFallbacks(const PolyteFallbackInputs& inputs,
     const RenderScene& scene = *inputs.scene;
     const PolyteRowSource source(scene, *inputs.gpuScene, *inputs.meshes, *inputs.polyte);
     Array<SizedBox> boxes(out.boxes.GetAllocator());
-    for (const uint32 row : inputs.rows) {
+    for (const uint32 row : inputs.rows.rows) {
         if (scene.Kind(row) == RenderInstanceKind::Particles ||
             (scene.Flags(row) & RenderInstanceNoMainPass) != 0) {
             continue;
@@ -78,18 +119,23 @@ Result<void> CollectPolyteFallbacks(const PolyteFallbackInputs& inputs,
         PolyteFallbackReason reason =
             inputs.viewDrawsPolyte ? source.FallbackReasonOf(row) : PolyteFallbackReason::Off;
         reason = reason == PolyteFallbackReason::None ? PolyteFallbackReason::Off : reason;
-        ++out.counts[static_cast<uint32>(reason)];
-        const uint32 gpuRow = inputs.gpuScene->GpuRowOf(row);
-        if (gpuRow == NoGpuSceneRow) {
-            continue;
+        const uint32 most = CandidatesOfRow(scene, inputs.rows.instances, row);
+        if (auto reserved = boxes.TryEnsureCapacity(boxes.Size() + most); !reserved) {
+            return reserved;
         }
 
-        const Vec3d& extent = scene.WorldBounds(row).boxExtent;
-        const SizedBox sized{PolyteFallbackBox{gpuRow, PackedColorOf(reason)},
-                             extent.x * extent.y * extent.z};
-        if (auto pushed = boxes.TryPushBack(sized); !pushed) {
-            return pushed;
-        }
+        ForEachViewInstance(inputs, row, [&](uint32 slot) noexcept {
+            ++out.counts[static_cast<uint32>(reason)];
+            const SceneInstance instance{row, slot};
+            const uint32 gpuRow = SceneInstanceGpuRow(*inputs.gpuScene, instance);
+            if (gpuRow == NoGpuSceneRow) {
+                return;
+            }
+
+            const Vec3d extent = SceneInstanceWorldBounds(scene, instance).boxExtent;
+            (void)boxes.TryPushBack(SizedBox{PolyteFallbackBox{gpuRow, PackedColorOf(reason)},
+                                             extent.x * extent.y * extent.z});
+        });
     }
 
     algo::Sort(boxes.View(), [](const SizedBox& a, const SizedBox& b) noexcept {

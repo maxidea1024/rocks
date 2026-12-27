@@ -78,3 +78,5 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [52. 에셋 썸네일(ST8b 상세 설계)](52-AssetThumbnails.ko.md)
 - [53. Tryout 게임 화면(ST10e 상세 설계)](53-TryoutViewport.ko.md)
 - [54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)](54-TryoutWorldViews.ko.md)
+- [55. 기능 모듈의 명령(SC1 상세 설계)](55-ShellCommandlets.ko.md)
+- [56. 클래스 고르기 창(CP1 상세 설계)](56-ClassPicker.ko.md)

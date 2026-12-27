@@ -6,7 +6,13 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/World/TerrainEditLayerOps.h>
+#include <TerrainTools/World/TerrainLayerAllowList.h>
+#include <TerrainTools/World/TerrainTargetLayerOps.h>
 #include <TestSupport/Test.h>
 
 #include "TerrainEditorTestSupport.h"
@@ -180,6 +186,121 @@ TEST(TerrainEditor_SinkWeightsUndoRedo) {
     CHECK(SameEntry(baseAfter, scene.Entry(scene.component, OpsBase)));
     CHECK(SameEntry(upperAfter, scene.Entry(scene.component, OpsUpper)));
     CHECK(editor.BackendWarnings() == 0);
+    CHECK(editor.EditorWarnings() == 0);
+    CHECK(editor.EditorErrors() == 0);
+}
+
+// 칠 layer의 layer info를 바꾸면 목록, 평면, 표시가 undo 한 번으로 돌아오고 redo로 다시 바뀐다.
+TEST(TerrainEditor_SinkTargetLayerUndoRedo) {
+    EditorScene editor(OpsLayerCount, true);
+    REQUIRE(editor.ready);
+    OpsScene& scene = editor.scene;
+    World& world = editor.GetWorld();
+    auto name = world.Objects().Names()->TryIntern("Moved");
+    REQUIRE(name);
+    const auto infoOf = [&]() noexcept {
+        const TerrainInfo* info = scene.Subsystem().FindInfo(OpsTerrainGuid());
+        const TerrainInfoLayer* layer = info != nullptr ? info->FindLayer(name.Value()) : nullptr;
+        return layer != nullptr ? layer->layerInfo : AssetId{};
+    };
+    {
+        const auto unrecorded = editor.History().BeginUnrecorded();
+        const TerrainCreateTargetLayer layers[] = {{name.Value(), OpsGrass}};
+        REQUIRE(AddTerrainTargetLayers(world, scene.owner, layers));
+        REQUIRE(SetTerrainEditLayerSubtractive(world, scene.owner, OpsLayerGuid(OpsUpper), OpsGrass,
+                                               true));
+        const ObjectHandle components[] = {scene.component};
+        TerrainDiscardChangeSink discard;
+        REQUIRE(ChangeTerrainLayerAllowList(world, OpsTerrainGuid(), components, OpsGrass, true,
+                                            Guid{}, discard));
+    }
+
+    // 빼기 표시와 허용 목록이 모두 layerInfo 하나뿐인지다. null이면 둘 다 비었는지다.
+    const auto isMarked = [&](const AssetId& layerInfo) noexcept {
+        auto allowed =
+            world.With<TerrainComponent>(scene.component, [&](TerrainComponent& value) noexcept {
+                return layerInfo.IsNull() ? value.layerAllowList.IsEmpty()
+                                          : value.layerAllowList.Size() == 1 &&
+                                                value.layerAllowList[0].asset == layerInfo;
+            });
+        auto layer = world.With<Terrain>(
+            scene.owner, [](Terrain& value) noexcept { return value.editLayers[OpsUpper]; });
+        if (!allowed || !allowed.Value() || !layer) {
+            return false;
+        }
+
+        auto listed =
+            world.With<TerrainEditLayer>(layer.Value(), [&](TerrainEditLayer& value) noexcept {
+                return layerInfo.IsNull() ? value.subtractiveLayers.IsEmpty()
+                                          : value.subtractiveLayers.Size() == 1 &&
+                                                value.subtractiveLayers[0].asset == layerInfo;
+            });
+        return listed && listed.Value();
+    };
+    REQUIRE(infoOf() == OpsGrass && isMarked(OpsGrass));
+    const TerrainEditLayerData before = scene.Entry(scene.component, OpsUpper);
+    REQUIRE(before.FindWeights(OpsGrass) != nullptr && before.FindWeights(OpsRock) != nullptr);
+    TerrainEditorChangeSink sink(editor.History(), world);
+    for (const AssetId& target : {SinkSand, OpsRock, AssetId{}}) {
+        {
+            TransactionScope scope(editor.History(), "Assigning Asset to Target Layer");
+            REQUIRE(sink.BeginOperation());
+            auto changed =
+                SetTerrainTargetLayerInfo(world, scene.owner, name.Value(), target, sink);
+            CHECK(changed && changed.Value());
+            sink.EndOperation();
+        }
+
+        const TerrainEditLayerData after = scene.Entry(scene.component, OpsUpper);
+        CHECK(after.FindWeights(OpsGrass) == nullptr);
+        CHECK((after.FindWeights(target) != nullptr) == !target.IsNull());
+        CHECK(infoOf() == target && isMarked(target));
+        REQUIRE(editor.History().Undo());
+        CHECK(SameEntry(before, scene.Entry(scene.component, OpsUpper)));
+        CHECK(infoOf() == OpsGrass && isMarked(OpsGrass));
+        REQUIRE(editor.History().Redo());
+        CHECK(SameEntry(after, scene.Entry(scene.component, OpsUpper)));
+        CHECK(infoOf() == target && isMarked(target));
+        REQUIRE(editor.History().Undo());
+    }
+
+    CHECK(editor.EditorWarnings() == 0);
+    CHECK(editor.EditorErrors() == 0);
+}
+
+// 칠 layer 채우기는 없던 평면을 만들고, undo는 그 평면을 도로 없앤다.
+TEST(TerrainEditor_SinkFillLayerUndoRedo) {
+    EditorScene editor(OpsLayerCount, true);
+    REQUIRE(editor.ready);
+    OpsScene& scene = editor.scene;
+    World& world = editor.GetWorld();
+    TerrainEditorChangeSink sink(editor.History(), world);
+    const TerrainEditLayerData before = scene.Entry(scene.component, OpsUpper);
+    REQUIRE(before.FindWeights(SinkSand) == nullptr);
+    for (const AssetId& target : {SinkSand, OpsRock}) {
+        {
+            TransactionScope scope(editor.History(), "Filling Terrain Layer");
+            REQUIRE(sink.BeginOperation());
+            auto filled = FillTerrainEditLayerPaintLayer(world, scene.owner, OpsLayerGuid(OpsUpper),
+                                                         target, sink);
+            CHECK(filled && filled.Value());
+            sink.EndOperation();
+        }
+
+        const TerrainEditLayerData after = scene.Entry(scene.component, OpsUpper);
+        const TerrainEditLayerWeights* plane = after.FindWeights(target);
+        REQUIRE(plane != nullptr);
+        for (const uint8 weight : plane->weights) {
+            CHECK(weight == SinkFullWeight);
+        }
+
+        REQUIRE(editor.History().Undo());
+        CHECK(SameEntry(before, scene.Entry(scene.component, OpsUpper)));
+        REQUIRE(editor.History().Redo());
+        CHECK(SameEntry(after, scene.Entry(scene.component, OpsUpper)));
+        REQUIRE(editor.History().Undo());
+    }
+
     CHECK(editor.EditorWarnings() == 0);
     CHECK(editor.EditorErrors() == 0);
 }

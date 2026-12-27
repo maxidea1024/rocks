@@ -1136,12 +1136,22 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
 
     {
         platform::LockGuard lock(readbackGate_);
-        for (ReadbackEntry& entry : readbacks_) {
-            if (entry.id == id) {
+        for (usize index = 0; index < readbacks_.Size(); ++index) {
+            ReadbackEntry& entry = readbacks_[index];
+            if (entry.id != id) {
+                continue;
+            }
+
+            if (error == ErrorCode::None) {
                 entry.result = Move(result);
                 entry.ready = true;
                 entry.device = {};
+            } else {
+                // 실패한 결과는 가져갈 것이 없다.
+                (void)readbacks_.TryRemoveAt(index);
             }
+
+            break;
         }
     }
 
@@ -1155,7 +1165,9 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
 }
 
 Result<uint64> RenderLane::PostReadbackResult(RenderBlob&& result, uint64 tag) noexcept {
-    uint64 id = 0;
+    RenderNotice notice;
+    notice.kind = RenderNoticeKind::ReadbackReady;
+    notice.value = tag;
     {
         platform::LockGuard lock(readbackGate_);
         ReadbackEntry entry;
@@ -1163,21 +1175,15 @@ Result<uint64> RenderLane::PostReadbackResult(RenderBlob&& result, uint64 tag) n
         entry.tag = tag;
         entry.result = Move(result);
         entry.ready = true;
-        auto pushed = readbacks_.TryPushBack(Move(entry));
-        if (!pushed) {
-            return Result<uint64>::Failure(pushed.Error());
+        notice.frame = entry.id;
+        if (auto pushed = readbacks_.TryPushBack(Move(entry)); !pushed) {
+            notice.error = pushed.Error();
         }
-
-        id = readbacks_[readbacks_.Size() - 1].id;
     }
 
-    RenderNotice notice;
-    notice.kind = RenderNoticeKind::ReadbackReady;
-    notice.error = ErrorCode::None;
-    notice.frame = id;
-    notice.value = tag;
     notices_.Push(notice);
-    return Result<uint64>::Success(id);
+    return notice.error == ErrorCode::None ? Result<uint64>::Success(notice.frame)
+                                           : Result<uint64>::Failure(notice.error);
 }
 
 Result<RenderBlob> RenderLane::TakeReadback(uint64 readback) noexcept {

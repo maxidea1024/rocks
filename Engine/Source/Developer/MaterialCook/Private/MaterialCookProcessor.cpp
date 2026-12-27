@@ -46,6 +46,7 @@
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/SubsurfaceProfile.generated.h>
+#include <Material/SpecularProfile.generated.h>
 #include <Material/ToonProfile.generated.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/Texture.generated.h>
@@ -443,14 +444,8 @@ private:
                 }
             }
 
-            for (usize index = 0; index < bundles.vertexInputTypes.Size(); ++index) {
-                if (bundles.vertexInputTypes[index] == id) {
-                    if (auto removed = bundles.vertexInputTypes.TryRemoveAt(index); !removed) {
-                        return removed;
-                    }
-
-                    break;
-                }
+            if (auto removed = RemoveVertexInput(id); !removed) {
+                return removed;
             }
         }
 
@@ -464,6 +459,17 @@ private:
                                                 shader::ShaderTypeNameHash(lease.Value().View()));
                 !added) {
                 return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 정점 입력 id를 Record에서 뺀다(없으면 그대로).
+    Result<void> RemoveVertexInput(uint64 id) noexcept {
+        for (usize index = 0; index < bundles.vertexInputTypes.Size(); ++index) {
+            if (bundles.vertexInputTypes[index] == id) {
+                return bundles.vertexInputTypes.TryRemoveAt(index);
             }
         }
 
@@ -1194,7 +1200,7 @@ MaterialCookProcessor::ClassifyBuildDependency(const AssetIndexEntry& entry,
 
     for (const TypeId referenced :
          {TypeIdOf<Texture>(), TypeIdOf<SparseVolumeTexture>(), TypeIdOf<ParameterCollection>(),
-          TypeIdOf<SubsurfaceProfile>(), TypeIdOf<ToonProfile>()}) {
+          TypeIdOf<SubsurfaceProfile>(), TypeIdOf<ToonProfile>(), TypeIdOf<SpecularProfile>()}) {
         if (type.Value().IsA(referenced)) {
             return CookDependencyRule::Follow;
         }

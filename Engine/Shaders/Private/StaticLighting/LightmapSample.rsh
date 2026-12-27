@@ -28,23 +28,35 @@ SamplerState StaticLightingCoefficientsSampler;
 // atlas 세로에서 계수 하나가 차지하는 비율이다(계수 둘을 위아래로 쌓는다).
 static const float LightmapCoefficientHeight = 0.5;
 
-// 인스턴스의 라이트맵을 atlas 좌표 uv에서 읽어 worldNormal 쪽과 반대쪽의 조도 ÷ π로 푼다.
-LightmapLighting SampleLightmap(uint instanceIndex, float2 uv, float3 worldNormal) {
+// 라이트맵 텍스처에서 읽은 값이다. 법선과 관계없으므로 화소마다 한 번만 읽고, 법선이 여럿인 표면은 이 값을 법선마다 푼다.
+struct StaticLightingSample {
+    LightmapCoefficients coefficients;
+    bool highQuality;
+};
+
+// 인스턴스의 라이트맵을 atlas 좌표 uv에서 읽는다. 표본은 화소 미분을 쓰므로 분기 밖에서 부른다.
+StaticLightingSample SampleStaticLighting(uint instanceIndex, float2 uv) {
     const GpuSceneLightmap lightmap = LoadGpuSceneLightmap(instanceIndex);
     const float2 colorUv = uv * float2(1.0, LightmapCoefficientHeight);
-    LightmapCoefficients coefficients;
-    coefficients.color = StaticLightingCoefficients.Sample(StaticLightingCoefficientsSampler, colorUv);
-    coefficients.direction = StaticLightingCoefficients.Sample(StaticLightingCoefficientsSampler,
-                                                               colorUv + float2(0.0, LightmapCoefficientHeight));
-    coefficients.scale[0] = lightmap.scale[0];
-    coefficients.scale[1] = lightmap.scale[1];
-    coefficients.add[0] = lightmap.add[0];
-    coefficients.add[1] = lightmap.add[1];
+    StaticLightingSample fetched;
+    fetched.coefficients.color = StaticLightingCoefficients.Sample(StaticLightingCoefficientsSampler, colorUv);
+    fetched.coefficients.direction = StaticLightingCoefficients.Sample(
+        StaticLightingCoefficientsSampler, colorUv + float2(0.0, LightmapCoefficientHeight));
+    fetched.coefficients.scale[0] = lightmap.scale[0];
+    fetched.coefficients.scale[1] = lightmap.scale[1];
+    fetched.coefficients.add[0] = lightmap.add[0];
+    fetched.coefficients.add[1] = lightmap.add[1];
+    fetched.highQuality = lightmap.highQuality;
+    return fetched;
+}
+
+// worldNormal 쪽과 반대쪽이 받는 구운 조도 ÷ π다.
+LightmapLighting StaticIrradiance(StaticLightingSample fetched, float3 worldNormal) {
     LightmapLighting lighting;
-    if (lightmap.highQuality) {
-        lighting = DecodeLightmapHighQuality(coefficients, worldNormal);
+    if (fetched.highQuality) {
+        lighting = DecodeLightmapHighQuality(fetched.coefficients, worldNormal);
     } else {
-        lighting = DecodeLightmapLowQuality(coefficients, worldNormal);
+        lighting = DecodeLightmapLowQuality(fetched.coefficients, worldNormal);
     }
 
     return lighting;
@@ -72,8 +84,7 @@ float3 StaticLightingDiffuse(ShadingParameters shading, float3 surfaceBaseColor,
         diffuseColor = HairEnvDiffuseColor(shading, cameraVector, normal, direction);
     }
 
-    // 표본은 화소 미분을 쓰므로 분기 밖에서 읽는다.
-    const LightmapLighting lighting = SampleLightmap(instanceIndex, uv, direction);
+    const LightmapLighting lighting = StaticIrradiance(SampleStaticLighting(instanceIndex, uv), direction);
     float3 diffuse = lighting.diffuse * diffuseColor;
     // 뒷면 조도는 TwoSidedFoliage만 쓴다(UE bEvaluateBackface — Subsurface는 확산 색에 더했다).
     if (shading.shadingModel == ShadingModelTwoSidedFoliage) {

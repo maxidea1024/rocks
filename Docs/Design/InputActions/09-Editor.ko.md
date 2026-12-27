@@ -132,7 +132,7 @@ Mapping Profile Overrides
 
 - **Chord Action**(`InputTrigger::chordActionId`): Guid 글자 대신 에셋 칸(`InspectorAssetEntryBox`, `InputAction`만)이다. 고르면 실효 id를 적는다. 에셋이 아닌 id는 칸 아래에 까닭을 보인다. 컨텍스트가 하위 객체로 담은 액션이면 "This is an action stored inside the context ({Id}), not an asset."이고, 어디에도 없으면 "The action {Id} cannot be found. Choose another action."이다. 둘 다 바꾸거나 비울 수 있다. 대상마다 다르면 "Multiple Values"다(커브 에셋 칸도 같다).
 - **ChordBlocker**: 종류 콤보에서 뺀다(UE도 편집기에서 숨긴다). enum 열거자에 `Hidden`을 준다. 데이터에 이미 있으면 콤보가 그 이름을 보인다(Inspector의 enum 칸 공통 규칙 — 숨김 값은 빈칸이 아니라 이름이고, 고를 수만 없다).
-- **커브 에셋**: `ResponseCurveUser`의 X·Y·Z와 진동 채널에 에셋 칸(`FloatCurveAsset`)을 둔다. 고르면 `curveAssets`에 넣고(이미 있으면 그 번호) slot 번호를 적는다. 비우면 slot을 `NoCurveAssetSlot`으로 하고 인라인 커브가 다시 쓰인다. 칸은 커브 필드의 행에 있고 목록과 slot을 한 편집으로 쓴다(RocksStrata 29장 ST6d16).
+- **커브 에셋**: `ResponseCurveUser`의 X·Y·Z와 진동 채널에 에셋 칸(`FloatCurveAsset`)을 둔다. 고르면 `curveAssets`에 넣고(이미 있으면 그 번호) slot 번호를 적는다. 비우면 slot을 `NoCurveAssetSlot`으로 하고 인라인 커브가 다시 쓰인다. 칸은 커브 필드의 행에 있고 목록과 slot을 한 편집으로 쓴다(RocksStrata 29장 ST6d21).
   - 인라인 커브는 아직 화면에서 고칠 수 없다(`TangentCurve`의 멤버에 `Edit`가 없다 — 공용 커브 편집기가 생기면 이 행 아래에 붙인다). 그동안 에셋이 없는데 인라인 키가 있으면 칸 아래에 "Uses the curve stored in this asset ({Count} keys)."를 보인다. 칸이 비어 보여도 평가는 그 커브를 쓰기 때문이다.
   - slot이 목록 밖을 가리키면 칸은 "Missing Asset"이고, 오류 이름과 함께 다시 고르거나 비우라고 알린다. 컨텍스트 전체의 모으기가 거부되는 상태라 칸에서 풀 수 있어야 한다.
   - 목록에 원소를 더할 때(고르기·붙여넣기) 그 새 번호를 이미 가리키던 다른 slot은 비우고 경고를 남긴다(`TryAddInputCurve`). 그대로 두면 깨진 slot이 고르지 않은 커브를 가리킨다.
@@ -145,7 +145,7 @@ Mapping Profile Overrides
 
 `PlayerMappingSettings::name`은 리바인딩을 저장하는 키다. 겹치면 두 매핑의 저장이 섞인다.
 
-- 이름 칸은 입력하는 동안 검사하고, 맞지 않으면 칸 아래에 까닭을 보이고 확정하지 않는다. Enter는 친 글과 까닭을 두어 고쳐 칠 수 있게 하고, 초점을 잃으면 앞 이름으로 돌아간다(RocksStrata 29장 ST6d17).
+- 이름 칸은 입력하는 동안 검사하고, 맞지 않으면 칸 아래에 까닭을 보이고 확정하지 않는다. Enter는 친 글과 까닭을 두어 고쳐 칠 수 있게 하고, 초점을 잃으면 앞 이름으로 돌아간다(RocksStrata 29장 ST6d22).
 - 거부: 1023 byte를 넘는 이름(UE `NAME_SIZE`와 같다. Rocks 이름 풀에는 이름 하나의 상한이 없다), 다른 곳에서 쓰는 이름("Name is already in use by '{Asset}'").
 - "다른 곳"은 편집 집합에 열린 `InputAction`·`InputContext` 객체다. UE도 메모리에 있는 설정 객체만 본다(`FindMappingByName`). 빈 이름은 검사하지 않는다. 저장 때 검증이 막는다(2.7절).
 - 검사는 `InputMappingNames`(UI 없는 계산)가 한다. 글이 바뀔 때마다 편집 집합의 이름을 새로 모아 묻는다. 칸이 열려 있는 동안 다른 창이 이름을 바꿀 수 있기 때문이다.

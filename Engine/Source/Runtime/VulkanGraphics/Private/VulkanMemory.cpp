@@ -36,11 +36,12 @@ MemoryManager::~MemoryManager() noexcept {
 
 void MemoryManager::Initialize(const Functions& functions, VkDevice device,
                                const VkPhysicalDeviceMemoryProperties& properties,
-                               uint64 nonCoherentAtomSize) noexcept {
+                               uint64 nonCoherentAtomSize, bool deviceAddresses) noexcept {
     functions_ = &functions;
     device_ = device;
     properties_ = properties;
     atom_ = nonCoherentAtomSize != 0 ? nonCoherentAtomSize : 1;
+    deviceAddresses_ = deviceAddresses;
 }
 
 uint32 MemoryManager::PickType(uint32 typeBits, MemoryUsage usage) const noexcept {
@@ -84,15 +85,24 @@ uint64 MemoryManager::PageBytes(uint32 type, MemoryUsage usage) const noexcept {
 }
 
 Result<MemoryAllocation> MemoryManager::AllocateDedicated(const MemoryRequest& request, uint32 type,
+                                                          ResourceShape shape,
                                                           VkResult& failure) noexcept {
     VkMemoryDedicatedAllocateInfo dedicated = {};
     dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
     dedicated.buffer = request.buffer;
     dedicated.image = request.image;
+    VkMemoryAllocateFlagsInfo addressable = {};
+    addressable.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+    addressable.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
     VkMemoryAllocateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     info.pNext =
         request.buffer != VK_NULL_HANDLE || request.image != VK_NULL_HANDLE ? &dedicated : nullptr;
+    if (deviceAddresses_ && shape == ResourceShape::Linear) {
+        addressable.pNext = info.pNext;
+        info.pNext = &addressable;
+    }
+
     info.allocationSize = AlignUp(request.size, atom_);
     info.memoryTypeIndex = type;
     MemoryAllocation allocation;
@@ -143,7 +153,7 @@ Result<MemoryAllocation> MemoryManager::Allocate(const MemoryRequest& request, M
     if (request.dedicated || size >= pageBytes / 2) {
         MemoryRequest whole = request;
         whole.size = size;
-        return AllocateDedicated(whole, type, failure);
+        return AllocateDedicated(whole, type, shape, failure);
     }
 
     for (uint32 index = 0; index < pages_.Size(); ++index) {
@@ -182,8 +192,12 @@ Result<MemoryAllocation> MemoryManager::Allocate(const MemoryRequest& request, M
         return Result<MemoryAllocation>::Failure(reset.Error());
     }
 
+    VkMemoryAllocateFlagsInfo addressable = {};
+    addressable.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+    addressable.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
     VkMemoryAllocateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    info.pNext = deviceAddresses_ && shape == ResourceShape::Linear ? &addressable : nullptr;
     info.allocationSize = pageBytes;
     info.memoryTypeIndex = type;
     failure = functions_->vkAllocateMemory(device_, &info, nullptr, &page.memory);

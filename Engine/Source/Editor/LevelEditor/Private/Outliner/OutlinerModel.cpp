@@ -228,7 +228,26 @@ Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
     return Result<void>::Success();
 }
 
+bool OutlinerModel::IsInCycle(uint32 item) const noexcept {
+    uint32 current = items_[item].parent;
+    for (usize steps = 0; current != OutlinerNoItem && steps < items_.Size(); ++steps) {
+        if (current == item) {
+            return true;
+        }
+
+        current = items_[current].parent;
+    }
+
+    return false;
+}
+
 void OutlinerModel::LinkParents(World& world) noexcept {
+    // 레벨 스크립트에 붙은 Actor는 부모가 없는 것으로 보인다(그 줄은 자식을 갖지 않는다).
+    const auto findParent = [this](ObjectHandle actor) noexcept {
+        const uint32 parent = FindByActor(actor);
+        return IsLevelScript(parent) ? OutlinerNoItem : parent;
+    };
+
     for (OutlinerItem& item : items_) {
         if (item.kind == OutlinerItemKind::Folder) {
             item.parent = FindByFolder(folders_.Find(item.folder)->parent);
@@ -240,12 +259,26 @@ void OutlinerModel::LinkParents(World& world) noexcept {
             continue;
         }
 
-        // 부착 부모는 같은 레벨 항목일 때만 잇는다(24.5절 세부 1). 아니면 자기 폴더다(부착이 먼저 —
-        // STD291, 없는 폴더면 뿌리).
-        const ObjectHandle parent = AttachParentActor(world, item.actor);
-        item.parent = parent.IsNull() ? OutlinerNoItem : FindByActor(parent);
-        // 레벨 스크립트에 붙은 Actor는 부모가 없는 것으로 보인다(그 줄은 자식을 갖지 않는다).
-        if (item.parent == OutlinerNoItem || IsLevelScript(item.parent)) {
+        // 부모는 같은 레벨 항목일 때만 잇는다(다른 레벨 부모면 뿌리 — 24.5절 세부 1).
+        item.parent = findParent(OutlinerActions::ParentActor(world, item.actor));
+    }
+
+    // Actor가 정한 부모가 다시 그 Actor에 붙어 있으면 부착 부모로 돌아간다(24.5절 세부 13).
+    // 부착만으로는 고리가 생기지 않는다.
+    for (uint32 index = 0; index < items_.Size(); ++index) {
+        if (items_[index].kind != OutlinerItemKind::Actor) {
+            continue;
+        }
+
+        const uint32 attached = findParent(AttachParentActor(world, items_[index].actor));
+        if (items_[index].parent != attached && IsInCycle(index)) {
+            items_[index].parent = attached;
+        }
+    }
+
+    // 부모 Actor가 없으면 자기 폴더다(부모가 먼저 — STD291, 없는 폴더면 뿌리).
+    for (OutlinerItem& item : items_) {
+        if (item.kind == OutlinerItemKind::Actor && item.parent == OutlinerNoItem) {
             item.parent = FindByFolder(item.folder);
         }
     }

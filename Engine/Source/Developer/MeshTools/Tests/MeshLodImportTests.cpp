@@ -214,10 +214,9 @@ TEST(MeshLodImport_SkeletalLodStopsReducing) {
         }
 
         const StringView groups[] = {"A"};
-        Array<uint32> unbound(scene.allocator);
+        Array<LostClothBinding> lost(scene.allocator);
         for (uint32 lod = 1; lod <= 3; ++lod) {
-            REQUIRE(
-                ImportSkeletalMeshLod(mesh, context, lod, scene.Input(quad, groups, {}), unbound));
+            REQUIRE(ImportSkeletalMeshLod(mesh, context, lod, scene.Input(quad, groups, {}), lost));
             CHECK(!IsSkeletalMeshLodGenerated(mesh.sourceLods[lod], static_cast<int32>(lod)) &&
                   mesh.sourceLods[lod].reduction.baseLod == static_cast<int32>(lod) &&
                   mesh.sourceLods[lod].build.useFullPrecisionUVs == (lod < 3));
@@ -230,7 +229,7 @@ TEST(MeshLodImport_SkeletalLodStopsReducing) {
 
         const StringView other[] = {"New"};
         CHECK(ImportSkeletalMeshLod(mesh, context, SkeletalMeshMaxLods,
-                                    scene.Input(quad, other, {}), unbound)
+                                    scene.Input(quad, other, {}), lost)
                       .Error() == ErrorCode::CapacityExceeded &&
               mesh.sourceLods.Size() == SkeletalMeshMaxLods && mesh.materialSlots.Size() == 1);
     }));
@@ -259,18 +258,18 @@ TEST(MeshLodImport_KeepsCarriedMorphFiles) {
         }
 
         const StringView groups[] = {"A"};
-        Array<uint32> unbound(scene.allocator);
+        Array<LostClothBinding> lost(scene.allocator);
         for (uint32 lod = 0; lod < 2; ++lod) {
             MeshLodImportInput input = scene.Input(quad, groups, {});
             input.keptMorphs = Span<const Name>(&smile, 1);
-            REQUIRE(lod == 0 ? ImportSkeletalGeometry(mesh, context, Move(input), unbound)
-                             : ImportSkeletalMeshLod(mesh, context, lod, Move(input), unbound));
+            REQUIRE(lod == 0 ? ImportSkeletalGeometry(mesh, context, Move(input), lost)
+                             : ImportSkeletalMeshLod(mesh, context, lod, Move(input), lost));
             const auto& files = mesh.sourceLods[lod].morphFiles;
             CHECK(files.Size() == 1u && files[0].morph == smile);
         }
 
         // 옮긴 것을 말하지 않으면 모두 지운다.
-        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(quad, groups, {}), unbound));
+        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(quad, groups, {}), lost));
         CHECK(mesh.sourceLods[1].morphFiles.IsEmpty());
     }));
 }
@@ -436,14 +435,14 @@ TEST(MeshLodImport_SkeletalKeepsClothByName) {
         REQUIRE(mesh.clothing[0].lods.TryPushBack(Move(clothLod)) &&
                 mesh.clothing[0].lodMap.TryPushBack(ClothNoLod));
 
-        Array<uint32> unbound(scene.allocator);
+        Array<LostClothBinding> lost(scene.allocator);
         const StringView first[] = {"Body", "Skirt"};
-        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, first, {}), unbound));
+        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, first, {}), lost));
         REQUIRE(mesh.sourceLods.Size() == 2 && mesh.clothing[0].lodMap.Size() == 2);
         CHECK(mesh.sourceLods[1].screenSize.defaultValue == 0.4f &&
               mesh.sourceLods[1].lodMaterialMap.Size() == 2 &&
               mesh.sourceLods[1].lodMaterialMap[0] == SkeletalMeshNoMaterialRemap &&
-              mesh.clothing[0].lodMap[1] == ClothNoLod && unbound.IsEmpty());
+              mesh.clothing[0].lodMap[1] == ClothNoLod && lost.IsEmpty());
 
         ClothEditContext clothContext;
         clothContext.registry = scene.registry.Get();
@@ -454,21 +453,129 @@ TEST(MeshLodImport_SkeletalKeepsClothByName) {
         mesh.sourceLods[1].lodMaterialMap[1] = 0;
         mesh.sourceLods[1].screenSize.defaultValue = 0.3f;
         const StringView swapped[] = {"Skirt", "Body"};
-        REQUIRE(
-            ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, swapped, first), unbound));
+        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, swapped, first), lost));
         const SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
         REQUIRE(lod.clothBindings.Size() == 1 && lod.lodMaterialMap.Size() == 2);
         CHECK(lod.clothBindings[0].section == 0 && lod.clothBindings[0].dataIndex == 0 &&
               mesh.clothing[0].lodMap[1] == 0 && lod.lodMaterialMap[0] == 0 &&
               lod.lodMaterialMap[1] == SkeletalMeshNoMaterialRemap &&
-              lod.screenSize.defaultValue == 0.3f && unbound.IsEmpty());
+              lod.screenSize.defaultValue == 0.3f && lost.IsEmpty());
 
         const StringView bare[] = {"Body", "Hat"};
-        REQUIRE(
-            ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, bare, swapped), unbound));
-        REQUIRE(unbound.Size() == 1);
-        CHECK(unbound[0] == 0 && mesh.sourceLods[1].clothBindings.IsEmpty() &&
+        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, bare, swapped), lost));
+        REQUIRE(lost.Size() == 1);
+        CHECK(lost[0].lod == 1 && lost[0].cloth == 0 &&
+              mesh.sourceLods[1].clothBindings.IsEmpty() &&
               mesh.clothing[0].lodMap[1] == ClothNoLod && mesh.clothing.Size() == 1);
+    }));
+}
+
+// LOD의 묶음 차례가 바뀌면 그 LOD를 줄여 만드는 LOD의 섹션 값·머티리얼 맵·천도 이름을 따라간다.
+// 값을 이어받는 LOD는 계속 이어받고, 읽히지 않던 항목은 빠진다.
+TEST(MeshLodImport_ReducedLodsFollowBase) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
+        REQUIRE(ChainBones(scene.names, SceneBones, mesh.bones));
+        MeshSource shared(scene.allocator);
+        REQUIRE(mesh_source_test::BuildSharedMesh(shared) &&
+                RigidWeights(shared, 1) != MeshNoAttribute);
+        // LOD 2는 LOD 1을, LOD 3은 LOD 2를 줄인다. LOD 4는 LOD 0을 줄인다.
+        for (uint32 index = 0; index < 5; ++index) {
+            SkeletalMeshSourceLod lod(scene.allocator);
+            lod.hasSource = index == 0;
+            lod.source.polygonGroupCount = index == 0 ? 2 : 0;
+            lod.reduction.percentTriangles = index == 0 ? 1.0f : 0.5f;
+            lod.reduction.baseLod = index == 0 || index == 4 ? 0 : static_cast<int32>(index) - 1;
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        Array<LostClothBinding> lost(scene.allocator);
+        const StringView first[] = {"Body", "Skirt"};
+        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, first, {}), lost));
+        mesh.sectionInfo.Clear();
+        for (const MeshSectionInfoEntry& entry :
+             {Section(1, 0, 0, true), Section(1, 1, 1, false), Section(2, 0, 1, false),
+              Section(2, 1, 0, true), Section(3, 0, 1, true), Section(4, 1, 1, false)}) {
+            REQUIRE(mesh.sectionInfo.TryPushBack(entry));
+        }
+
+        REQUIRE(mesh.sourceLods[2].lodMaterialMap.TryPushBack(SkeletalMeshNoMaterialRemap) &&
+                mesh.sourceLods[2].lodMaterialMap.TryPushBack(0));
+        REQUIRE(scene.registry->AddElement(scene.access, scene.mesh, mesh.clothing));
+        ClothingLod clothLod(scene.allocator);
+        REQUIRE(mesh.clothing[0].lods.TryPushBack(Move(clothLod)));
+        for (uint32 index = 0; index < 5; ++index) {
+            REQUIRE(mesh.clothing[0].lodMap.TryPushBack(ClothNoLod));
+        }
+
+        ClothEditContext clothContext;
+        clothContext.registry = scene.registry.Get();
+        clothContext.access = &scene.access;
+        clothContext.mesh = scene.mesh;
+        clothContext.names = &scene.names;
+        REQUIRE(BindCloth(mesh, clothContext, 2, 1, 0, 0));
+        CHECK(SkeletalMeshSectionLod(mesh, 2) == 2 && SkeletalMeshSectionLod(mesh, 3) == 2);
+
+        const StringView swapped[] = {"Skirt", "Body"};
+        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, swapped, first), lost));
+        CHECK(lost.IsEmpty() && SkeletalMeshSectionLod(mesh, 2) == 2 &&
+              SkeletalMeshSectionLod(mesh, 3) == 2);
+        for (const uint32 lod : {2u, 3u}) {
+            const MeshSectionInfo skirt = SkeletalMeshSectionInfoForEdit(mesh, lod, 0);
+            const MeshSectionInfo body = SkeletalMeshSectionInfoForEdit(mesh, lod, 1);
+            CHECK(skirt.materialIndex == 0 && skirt.castShadow && body.materialIndex == 1 &&
+                  !body.castShadow);
+        }
+
+        usize third = 0;
+        usize fourth = 0;
+        for (const MeshSectionInfoEntry& entry : mesh.sectionInfo) {
+            third += entry.lod == 3 ? 1u : 0u;
+            fourth += entry.lod == 4 ? 1u : 0u;
+        }
+
+        // LOD 0을 줄이는 LOD는 그대로다.
+        CHECK(third == 0 && fourth == 1);
+        const SkeletalMeshSourceLod& reduced = mesh.sourceLods[2];
+        REQUIRE(reduced.lodMaterialMap.Size() == 2 && reduced.clothBindings.Size() == 1);
+        CHECK(reduced.lodMaterialMap[0] == 0 &&
+              reduced.lodMaterialMap[1] == SkeletalMeshNoMaterialRemap &&
+              reduced.clothBindings[0].section == 0 && mesh.clothing[0].lodMap[2] == 0);
+        CHECK(mesh.sourceLods[3].lodMaterialMap.IsEmpty());
+    }));
+}
+
+// 정적 메시도 같다. 자기 섹션이 모두 있는 LOD는, 새 값이 LOD 0과 같아도 모두 적힌 채로 남는다.
+TEST(MeshLodImport_StaticReducedLodsFollowBase) {
+    LodScene<StaticMesh> scene;
+    REQUIRE(scene.ready);
+    MeshSource shared(scene.allocator);
+    REQUIRE(mesh_source_test::BuildSharedMesh(shared));
+    REQUIRE(scene.Edit([&](StaticMesh& mesh, const MeshLodImportContext& context) noexcept {
+        for (uint32 index = 0; index < 3; ++index) {
+            StaticMeshSourceLod lod(scene.allocator);
+            lod.hasSource = index < 2;
+            lod.source.polygonGroupCount = index < 2 ? 2 : 0;
+            lod.reduction.baseLod = index == 0 ? 0 : 1;
+            lod.reduction.percentTriangles = index == 2 ? 0.25f : 1.0f;
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        REQUIRE(scene.AddSlot(mesh, "A") && scene.AddSlot(mesh, "B"));
+        for (const MeshSectionInfoEntry& entry :
+             {Section(0, 0, 1, true), Section(0, 1, 0, false), Section(1, 0, 0, true),
+              Section(1, 1, 1, true), Section(2, 0, 0, false), Section(2, 1, 1, true)}) {
+            REQUIRE(mesh.sectionInfo.TryPushBack(entry));
+        }
+
+        const StringView previous[] = {"A", "B"};
+        const StringView groups[] = {"B", "A"};
+        REQUIRE(ImportStaticMeshLod(mesh, context, 1, scene.Input(shared, groups, previous)));
+        CHECK(StaticMeshSectionLod(mesh, 2) == 2);
+        const MeshSectionInfo b = StaticMeshSectionInfoForEdit(mesh, 2, 0);
+        const MeshSectionInfo a = StaticMeshSectionInfoForEdit(mesh, 2, 1);
+        CHECK(b.materialIndex == 1 && b.castShadow && a.materialIndex == 0 && !a.castShadow);
     }));
 }
 

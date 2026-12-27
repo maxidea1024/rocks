@@ -7,24 +7,10 @@
 #include <Renderer/RendererLog.h>
 #include <Renderer/ToonProfileAtlasGpu.h>
 
+#include "ReadyProfileTexture.h"
+
 // 장면의 toon profile atlas를 두는 쪽이다(Docs/Design/ToonShading 5절).
 namespace rocks::render {
-
-namespace {
-
-// 이번 프레임에 읽을 수 있는 패턴 texture만 남긴다.
-RenderTextureRef ReadyToonPattern(const RenderHandleTable& handles,
-                                  const RenderToonProfileTexture& pattern) noexcept {
-    if (pattern.texture.IsNull()) {
-        return RenderTextureRef{};
-    }
-
-    auto state = handles.State(RenderHandle{pattern.texture.slot});
-    return state && state.Value() == RenderResourceState::Ready ? pattern.texture
-                                                                : RenderTextureRef{};
-}
-
-} // namespace
 
 Result<void> RendererGpu::PrepareToonProfileAtlas(const RenderHandleTable& handles,
                                                   RenderGraph& graph, PipelineCache& cache,
@@ -38,7 +24,7 @@ Result<void> RendererGpu::PrepareToonProfileAtlas(const RenderHandleTable& handl
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const uint32 resolution = ResolveToonProfileResolution(desc_.toonProfileResolution);
+    const uint32 resolution = ResolveProfileAtlasResolution(desc_.toonProfileResolution);
     toonSources_.Clear();
     if (auto reserved = toonSources_.TryEnsureCapacity(slices); !reserved) {
         return reserved;
@@ -48,9 +34,9 @@ Result<void> RendererGpu::PrepareToonProfileAtlas(const RenderHandleTable& handl
     for (uint32 slice = 0; slice < slices; ++slice) {
         const RenderToonProfileRow& profile = table.Row(slice);
         ToonProfileAtlasSource source;
-        source.diffuseOffset = ReadyToonPattern(handles, profile.diffuseOffset);
-        source.specularOffset = ReadyToonPattern(handles, profile.specularOffset);
-        source.hatching = ReadyToonPattern(handles, profile.hatching);
+        source.diffuseOffset = ReadyProfileTexture(handles, profile.diffuseOffset);
+        source.specularOffset = ReadyProfileTexture(handles, profile.specularOffset);
+        source.hatching = ReadyProfileTexture(handles, profile.hatching);
         textured = textured || source.HasTexture();
         (void)toonSources_.TryPushBack(source);
     }

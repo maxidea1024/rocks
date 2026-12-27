@@ -68,9 +68,10 @@ public:
     MemoryManager(const MemoryManager&) = delete;
     MemoryManager& operator=(const MemoryManager&) = delete;
 
+    // deviceAddresses는 bufferDeviceAddress 기능을 켠 장치에서만 참이다.
     void Initialize(const Functions& functions, VkDevice device,
-                    const VkPhysicalDeviceMemoryProperties& properties,
-                    uint64 nonCoherentAtomSize) noexcept;
+                    const VkPhysicalDeviceMemoryProperties& properties, uint64 nonCoherentAtomSize,
+                    bool deviceAddresses) noexcept;
 
     // 요청을 만족하는 구간을 잡는다. 실패: 맞는 메모리 종류가 없으면 Unsupported, 메모리 부족
     // OutOfMemory, 그 밖의 Vulkan 실패 DependencyFailed. failure에 원본 VkResult를 둔다.
@@ -111,7 +112,7 @@ private:
     uint64 PageBytes(uint32 type, MemoryUsage usage) const noexcept;
 
     Result<MemoryAllocation> AllocateDedicated(const MemoryRequest& request, uint32 type,
-                                               VkResult& failure) noexcept;
+                                               ResourceShape shape, VkResult& failure) noexcept;
 
     static constexpr uint32 NoMemoryType = NumericLimits<uint32>::Max();
 
@@ -120,6 +121,8 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties properties_ = {};
     uint64 atom_ = 1;
+    // 버퍼 메모리를 device address로 가리킬 수 있게 잡는다(가속 구조를 쓰는 장치).
+    bool deviceAddresses_ = false;
     // 빈 칸은 null이다(페이지 번호를 바꾸지 않는다).
     Array<UniquePtr<Page>> pages_;
     usize dedicatedCount_ = 0;

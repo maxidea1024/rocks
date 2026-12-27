@@ -239,6 +239,48 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
     return varyings;
 }
 
+#if VERTEX_INPUT_INTERPOLATES
+// 정점 셋의 값을 무게(합 1)로 보간한다. position은 호출자가 채운다.
+VertexInputVaryings VertexInputInterpolate(VertexInputVaryings vertices[3], float3 weights) {
+    VertexInputVaryings varyings = vertices[0];
+#define TERRAIN_INTERPOLATE(member)                                                                                    \
+    varyings.member =                                                                                                  \
+        vertices[0].member * weights.x + vertices[1].member * weights.y + vertices[2].member * weights.z
+    TERRAIN_INTERPOLATE(translatedWorldPosition);
+    TERRAIN_INTERPOLATE(tangentToWorld0);
+#if MATERIAL_USES_WPO
+    TERRAIN_INTERPOLATE(translatedWorldPositionNoOffsets);
+#endif
+#if TERRAIN_CUSTOMIZED_UVS > 0
+    TERRAIN_INTERPOLATE(texCoords0);
+#endif
+#if TERRAIN_CUSTOMIZED_UVS > 2
+    TERRAIN_INTERPOLATE(texCoords1);
+#endif
+    TERRAIN_INTERPOLATE(weightHeightTexCoords);
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 0
+    TERRAIN_INTERPOLATE(interpolant0);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 1
+    TERRAIN_INTERPOLATE(interpolant1);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 2
+    TERRAIN_INTERPOLATE(interpolant2);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 3
+    TERRAIN_INTERPOLATE(interpolant3);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 4
+    TERRAIN_INTERPOLATE(interpolant4);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 5
+    TERRAIN_INTERPOLATE(interpolant5);
+#endif
+#undef TERRAIN_INTERPOLATE
+    return varyings;
+}
+#endif
+
 // 그리는 물체의 GPU Scene 행이다(pass가 varyings.instanceIndex 대신 부른다).
 uint VertexInputGetInstanceIndex(VertexInputVaryings varyings) {
     return varyings.instanceIndex;
@@ -280,8 +322,14 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
 #else
     const float3 translatedNoOffsets = translated;
 #endif
+#if VERTEX_INPUT_INTERPOLATES
+    // CS에는 화면 미분이 없다. 법선은 가장 자세한 mip이다.
+    const float4 sampled =
+        TerrainHeightmap.SampleLevel(TerrainHeightmapSampler, varyings.weightHeightTexCoords.zw, 0.0);
+#else
     const float4 sampled =
         TerrainHeightmap.Sample(TerrainHeightmapSampler, varyings.weightHeightTexCoords.zw);
+#endif
     const float3x3 tangentToWorld = TerrainTangentToWorld(TerrainDecodeNormal(sampled.zw), MaterialPassInstance);
 
     MaterialInputs inputs = (MaterialInputs)0;
@@ -330,6 +378,11 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     return inputs;
 }
 
+// 픽셀 노멀에 비친 시선이다(정적 메시와 같다).
+float3 VertexInputReflectionVector(MaterialInputs inputs) {
+    return -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
+}
+
 // 픽셀 노멀과 반사 벡터를 채운다(정적 메시와 같다 — 21.9절 호출 계약, 42.5b절 보기 모드).
 void VertexInputFinishMaterialInputs(inout MaterialInputs inputs) {
     inputs.pixelNormal = EvaluateMaterialNormal(inputs);
@@ -337,8 +390,7 @@ void VertexInputFinishMaterialInputs(inout MaterialInputs inputs) {
         inputs.pixelNormal = normalize(inputs.tangentToWorld[2]) * inputs.twoSidedSign;
     }
 
-    inputs.reflectionVector =
-        -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
+    inputs.reflectionVector = VertexInputReflectionVector(inputs);
 }
 
 #endif

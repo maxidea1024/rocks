@@ -11,6 +11,7 @@
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/LayeredVisualizeGpu.h>
 #include <Renderer/PolyteVisualizeGpu.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostConvolutionBloomGpu.h>
@@ -275,6 +276,15 @@ struct PostPolyteVisualizationInputs {
     PolyteVisualizeInputs source;
 };
 
+// 표면 저장 시각화 입력(Docs/Design/LayeredSurface 13장)이다.
+struct PostLayeredVisualizationInputs {
+    // 연 것이어야 한다. frame의 그래프는 사슬의 그래프다.
+    const LayeredVisualizeGpu* pass = nullptr;
+    const SceneGpuFrame* frame = nullptr;
+    // color와 target·targetSize·targetFormat·font는 사슬이 채운다.
+    LayeredVisualizeInputs source;
+};
+
 struct PostChainInputs {
     GraphTexture sceneColor;
     // SceneColor 텍스처 폭·높이(bloom 축소의 UV)다.
@@ -406,6 +416,8 @@ struct PostChainInputs {
     const PostMotionVisualizationInputs* motionVisualization = nullptr;
     // Polyte 시각화다. null이면 하지 않는다. gamma만 사슬도 그리지 않는다.
     const PostPolyteVisualizationInputs* polyteVisualization = nullptr;
+    // 표면 저장 시각화다. null이면 하지 않는다. gamma만 사슬도 그리지 않는다.
+    const PostLayeredVisualizationInputs* layeredVisualization = nullptr;
     // 렌즈·필름 텍스처와 셰이더(51.7절 PP4)다. null이면 텍스처나 셰이더가 필요한 효과(먼지 mask·
     // vignette 텍스처·film grain·lens flare)를 하지 않는다. 나머지는 settings->lens만으로 한다.
     const PostLensInputs* lens = nullptr;
@@ -432,6 +444,7 @@ enum class PostChainStage : uint8 {
     Fxaa,
     Smaa,
     VisualizePolyte,
+    VisualizeLayers,
     VisualizeSuperResolution,
     VisualizeMotionBlur,
     VisualizeDepthOfField,
@@ -447,6 +460,7 @@ struct PostChainStages {
     bool fxaa = false;
     bool smaa = false;
     bool visualizePolyte = false;
+    bool visualizeLayers = false;
     // 칸 이름이 있는 Overview만 단이 있다.
     bool visualizeSuperResolution = false;
     bool visualizeMotionBlur = false;
@@ -471,6 +485,7 @@ constexpr PostChainStage PostChainLastStage(const PostChainStages& stages) noexc
            : stages.visualizeDepthOfField    ? PostChainStage::VisualizeDepthOfField
            : stages.visualizeMotionBlur      ? PostChainStage::VisualizeMotionBlur
            : stages.visualizeSuperResolution ? PostChainStage::VisualizeSuperResolution
+           : stages.visualizeLayers          ? PostChainStage::VisualizeLayers
            : stages.visualizePolyte          ? PostChainStage::VisualizePolyte
            : stages.smaa                     ? PostChainStage::Smaa
            : stages.fxaa                     ? PostChainStage::Fxaa
@@ -574,6 +589,9 @@ struct PostChainOutputs {
     // Polyte 시각화도 같은 두 중간이다.
     GraphTexture visualizePolytePixels;
     GraphTexture visualizePolyteLdr;
+    // 표면 저장 시각화도 같은 두 중간이다.
+    GraphTexture visualizeLayersPixels;
+    GraphTexture visualizeLayersLdr;
     GraphTexture visualizeSuperResolutionPixels;
     GraphTexture visualizeSuperResolutionLdr;
     GraphTexture visualizeReprojectionPixels;

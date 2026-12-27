@@ -3,8 +3,8 @@
 //
 // root 상수 RadiaWorldProbeRoot: worldProbeGrid = (격자의 한 변, clipmap 수, atlas 한 변의 probe 수, probe마다의 광선 한
 // 변), worldProbeUpdate = (이번 갱신의 번호, 쓰지 않는 probe를 두는 갱신 수, 추적하는 비용의 상한, RadiaWorldProbeFlag*),
-// worldProbeScreen = (화면 probe atlas의 폭, 화면 probe 수의 상한, surface cache 한 변의 texel 수, 0), worldProbeTrace = (광선의
-// 최대 거리(cm), 이 거리(cm)보다 먼 probe는 절반 해상도로 추적한다, 저장하는 노출 배율, 섞지 않는 각도(라디안))이다.
+// worldProbeScreen = (화면 probe atlas의 폭, 화면 probe 수의 상한, surface cache 한 변의 texel 수, 광선 추적의 반지름),
+// worldProbeTrace = (광선의 최대 거리(cm), 이 거리(cm)보다 먼 probe는 절반 해상도로 추적한다, 저장하는 노출 배율, 섞지 않는 각도(라디안))이다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

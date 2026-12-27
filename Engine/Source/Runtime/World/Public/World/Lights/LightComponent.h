@@ -10,6 +10,7 @@
 #include <World/Lights/LightBakeLightSettings.h>
 #include <World/Lights/LightProfileBrightness.h>
 #include <World/Lights/LightingChannels.h>
+#include <World/Lights/RayTracedShadowMode.h>
 #include <World/SceneComponent.h>
 #include <World/Lights/LightComponentBase.h>
 
@@ -29,6 +30,8 @@ public:
     // DirectionalLightComponent PostEditChange clamp 10)이다.
     static constexpr float DefaultShadowBias = 0.5f;
     static constexpr float MaxShadowBias = 10.0f;
+    // 광선 추적 그림자가 픽셀마다 쏘는 광선 수의 상한이다.
+    static constexpr int32 MaxRayTracedShadowSamples = 64;
 
     explicit LightComponent(Allocator& allocator) noexcept
         : LightComponentBase(allocator), iesTexture_(allocator), lightFunctionMaterial_(allocator) {
@@ -157,6 +160,24 @@ public:
     }
 
     Result<void> SetCastTranslucentShadows(bool cast) noexcept;
+
+    // 그림자를 하드웨어 광선 추적으로 구하는지다(UE CastRaytracedShadow — Docs/Design/RayScene
+    // 7장). 크기가 있는 광원은 가리는 물체가 멀수록 그림자의 경계가 넓게 번진다.
+    //   (void)light.SetCastRayTracedShadows(RayTracedShadowMode::Enabled);
+    //   (void)light.SetRayTracedShadowSamples(4);
+    RayTracedShadowMode CastRayTracedShadows() const noexcept {
+        return castRayTracedShadows_;
+    }
+
+    Result<void> SetCastRayTracedShadows(RayTracedShadowMode mode) noexcept;
+
+    // 픽셀마다 쏘는 광선 수다(UE SamplesPerPixel). 많을수록 잡음이 적고 느리다.
+    int32 RayTracedShadowSamples() const noexcept {
+        return rayTracedShadowSamples_;
+    }
+
+    // 오류: [1, MaxRayTracedShadowSamples] 밖, Mobility.
+    Result<void> SetRayTracedShadowSamples(int32 samples) noexcept;
 
     const rocks::LightingChannels& LightingChannels() const noexcept {
         return lightingChannels_;
@@ -404,6 +425,18 @@ protected:
                    Help = "Cast shadows from translucent surfaces.")
     bool castTranslucentShadows_ = false;
     ROCKS_SETTER(AssignCastTranslucentShadows, castTranslucentShadows_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "castRayTracedShadows",
+                   Edit, Advanced, Category = "Ray Tracing", EnableIf = "castDynamicShadows",
+                   Help = "Whether shadows are ray traced instead of read from shadow maps.")
+    RayTracedShadowMode castRayTracedShadows_ = RayTracedShadowMode::UseProjectSetting;
+    ROCKS_SETTER(AssignCastRayTracedShadows, castRayTracedShadows_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "rayTracedShadowSamples", Edit, Advanced, Category = "Ray Tracing",
+                   EnableIf = "castRayTracedShadows != RayTracedShadowMode::Disabled", Min = 1,
+                   Max = 64, SliderMax = 16,
+                   Help = "Shadow rays traced for each pixel. More rays give less noise.")
+    int32 rayTracedShadowSamples_ = 1;
+    ROCKS_SETTER(AssignRayTracedShadowSamples, rayTracedShadowSamples_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "lightingChannels",
                    Edit, Advanced, Category = "Light",
                    EnableIf = "mobility != ComponentMobility::Static",

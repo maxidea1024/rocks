@@ -184,7 +184,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - Recompute Tangents 항목(P 6390행): "Disabled", "Enabled with no mask", "Enabled using red mask", "Enabled using green mask", "Enabled using blue mask"다. 항목 툴팁도 UE 글이다.
 5. **쓰기**: 모두 `EditFields` 하나(undo 하나)다. 같은 값이면 기록이 없다.
    - 플래그는 `SectionInfoForEdit` → 고침 → `SetSectionInfo`로 `sectionInfo`에 쓴다. 항목이 없던 LOD는 LOD 0 항목 사본에서 시작하므로 다른 값이 바뀌지 않는다.
-   - 스킨 메시 LOD 0의 플래그를 쓸 때, 항목이 없어 그 값을 물려받던 다른 LOD는 같은 쓰기에서 지금 값을 항목으로 남긴다. UE 스킨 메시는 섹션 값이 `LODModel.Sections`에 LOD마다 있어 LOD 0만 바뀌기 때문이다. 정적 메시는 UE도 LOD 0으로 대신하므로(`FMeshSectionInfoMap::Get`) 함께 바뀐다.
+   - 스킨 메시 LOD 0의 플래그를 쓸 때, 항목이 없어 그 값을 물려받던 다른 LOD는 같은 쓰기에서 지금 값을 항목으로 남긴다(LOD 0을 줄여 만드는 LOD는 빼고 — 19.7절 2). UE 스킨 메시는 섹션 값이 `LODModel.Sections`에 LOD마다 있어 LOD 0만 바뀌기 때문이다. 정적 메시는 UE도 LOD 0으로 대신하므로(`FMeshSectionInfoMap::Get`) 함께 바뀐다.
    - 정적 메시 슬롯: 항목 `materialIndex`다(S 2250행).
    - 스킨 메시 슬롯: 그 LOD `lodMaterialMap[section]`이다(P 6615행). 기본 슬롯은 덮어쓰기를 뺀(`lodMaterialMap` 빈 Span) `ResolveSectionSlots` 값이다. 고른 값이 기본과 같으면 -1로 두고(배열이 짧으면 그대로), 다르면 배열을 -1로 늘려 쓴다.
    - 제목(정적 메시, 앞에 "Staticmesh editor: "): "Section material slot changed", "Set·Clear Shadow Casting For section", "Set·Clear Collision For section", "Set VisibleInRayTracing For section, the section will be visible in ray tracing effects"·"Clear VisibleInRayTracing For section", "Set AffectDistanceFieldLighting For section, the section will be affect distance field lighting"·"Clear AffectDistanceFieldLighting For section", "Set Force Opaque For section, the section will be considered opaque in ray tracing effects"·"Clear Force Opaque For section", "Pasted section list", "Pasted section item"이다.
@@ -194,7 +194,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - `generateUpToLodIndex`(int32, 기본 -1, -1–127 — UE int8), `recomputeTangent`(bool, 기본 거짓), `recomputeTangentsVertexMaskChannel`(`SkinVertexColorChannel` — Red 0, Green 1, Blue 2, None 3, 기본 None. UE `ESkinVertexColorChannel` 값과 같다)이다.
    - `generateUpToLodIndex`는 LOD 0 대체로 물려받지 않는다(-1 — UE는 축소로 만든 LOD를 -1로 둔다). 나머지 둘은 `castShadow`처럼 물려받는다(UE 축소는 원본 LOD의 섹션 값을 옮긴다).
    - 쿠킹: `recomputeTangent`·채널은 쿠킹 섹션(`MeshRenderSection`)과 쿠킹 키에 들어간다. `generateUpToLodIndex`는 쿠킹 결과를 바꾸지 않으므로 둘 다 넣지 않는다.
-   - 효과의 몫: Generate Up To는 스킨 메시 LOD 축소가 읽는다(LOD n을 만들 때 값이 -1이 아니고 n보다 작은 섹션을 뺀다 — UE `SkeletalMeshReductionPlugin.cpp` 625행). Rocks 스킨 메시 축소기는 아직 없으므로 그 단계의 조건으로 적는다. Recompute Tangents는 skin cache가 읽는다. Rocks skin cache는 렌더러 38장 후속이라 요청 MXR11로 남긴다.
+   - 효과의 몫: Generate Up To는 스킨 메시 LOD 축소가 읽는다(LOD n을 만들 때 값이 -1이 아니고 n보다 작은 섹션을 뺀다 — UE `SkeletalMeshReductionPlugin.cpp` 625행). 규칙은 MeshAnimationAssets 6.8.3절 3이다. Recompute Tangents는 skin cache가 읽는다. Rocks skin cache는 렌더러 38장 후속이라 요청 MXR11로 남긴다.
 7. **복사·붙여넣기**(JSON — P 2310·2448행, S 2011·2116행): 행은 객체 하나, 목록은 `"Section_{n}"`마다 객체 하나다.
    - 키: 정적 메시는 `materialIndex`·`enableCollision`·`castShadow`·`visibleInRayTracing`·`affectDistanceFieldLighting`·`forceOpaque`, 스킨 메시는 `materialIndex`·`disabled`·`recomputeTangent`·`recomputeTangentsVertexMaskChannel`(enum 이름)·`castShadow`·`visibleInRayTracing`·`generateUpToLodIndex`다. `materialIndex`는 보이는 슬롯 번호다.
    - 붙여넣기는 있는 키만 쓴다. 슬롯은 위 5의 슬롯 쓰기와 같은 규칙이다. 슬롯 수 밖이면 그 키만 건너뛰고 Warning이다. 천에 묶인 섹션의 슬롯도 건너뛴다(콤보가 꺼진 것과 같다).
@@ -236,12 +236,12 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 3. **스킨 메시 LOD Info 묶음**(P 2791행): 이름 "LOD Info", 섹션 목록 뒤, 처음에는 접혀 있다. 필드 경로 행이고 순서는 다음과 같다.
    - `sourceLods[n].screenSize`, `lodHysteresis`, `bonesToPrioritize`, `weightOfPrioritization`, `bonesToRemove`.
    - UE의 켜짐 조건 `IsLODInfoEditingEnabled`는 LOD 설정 에셋이 그 LOD를 덮을 때만 거짓이다. Rocks에는 그 에셋이 없으므로 늘 켜짐이다.
-4. **스킨 메시 축소·빌드 묶음**(P 3148·3165행): `sourceLods[n].reduction`·`build` struct를 경로 행 하나로 넣는다. 머리 이름은 "Reduction Settings"·"Build Settings"이고 처음에는 접혀 있다.
+4. **스킨 메시 축소·빌드 묶음**(P 3148·3165행): `sourceLods[n].build` struct를 경로 행 하나로 넣는다. 축소 묶음은 모았다가 적용하는 행이다(19.5절). 머리 이름은 "Reduction Settings"·"Build Settings"이고 처음에는 접혀 있다.
    - 멤버 순서·이름·범위·종료 기준별 보임은 필드 메타데이터가 이미 UE와 같다(`SkeletalMeshReductionSettings.h`). 배치가 멤버를 따로 나열하지 않는다.
    - MX2c1부터 축소 묶음은 메시 축소기가 있을 때만 보인다(9.2절 1 — UE P 3151행).
    - 축소 묶음은 원본이 없고 자기 자신을 줄이는 LOD(`!hasSource && reduction.baseLod == n`)에서만 빠진다(P 3141행 `LodCannotRegenerate`).
    - 빌드 묶음은 원본이 있고, 생성 LOD가 아니거나 자기 자신을 줄이는 LOD에만 있다(P 3165행).
-   - 쓰기는 바로 메시에 간다(UE도 `ModifyMeshLODSettings` 뒤 메시 값을 직접 고친다). Transaction 제목은 필드 행 제목이다.
+   - 빌드 설정의 쓰기는 바로 메시에 간다(UE도 `ModifyMeshLODSettings` 뒤 메시 값을 직접 고친다). Transaction 제목은 필드 행 제목이다.
    - 조건이 바뀌는 값(`baseLod`·`hasSource`·축소 비율)은 `SameRows`가 본다.
    - 스킨 메시의 기본 필드 행 `sourceLods`는 숨긴다(P 3591행 `HideProperty(LODInfoProperty)`).
 5. **정적 메시 Screen Size**(S 4058행): 섹션 목록 뒤 경로 행 `sourceLods[n].screenSize`다. `autoComputeLodScreenSize`가 참이면 꺼진다(S `CanChangeLODScreenSize`).

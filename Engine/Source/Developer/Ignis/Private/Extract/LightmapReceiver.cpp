@@ -27,6 +27,11 @@ LightmapReceiver ReadLightmapReceiver(World& world, ObjectHandle actor,
     }
 
     // 정적 메시가 아니면 빈 값 그대로다.
+    InstanceValues values;
+    if (!ReadInstanceValues(world, component, values)) {
+        return receiver;
+    }
+
     (void)world.With<StaticMeshComponent>(component, [&](StaticMeshComponent& value) noexcept {
         receiver.type = value.LightmapType();
         const bool surface = value.Mobility() == ComponentMobility::Static ||
@@ -35,7 +40,6 @@ LightmapReceiver ReadLightmapReceiver(World& world, ObjectHandle actor,
             return;
         }
 
-        const InstanceValues values = ReadInstanceValues(value);
         receiver.mesh = values.mesh;
         receiver.overridesResolution = values.overridesResolution;
         receiver.overriddenResolution = values.overriddenResolution;

@@ -225,7 +225,7 @@ enum class InspectorEmptyOption : uint8 {
 //
 // labeler가 실패하거나 대상이 사라지면 그 값은 값 글자 그대로이고 칸마다 Warning 한 번이다
 // (OutOfMemory는 칸 만들기 실패, 다시 보이기·펼침에서는 그 오류·Warning). 오류: labeler가
-// 비었음 InvalidArgument, 행이 String·Name이 아님 TypeMismatch, 할당 실패.
+// 비었음 InvalidArgument, 행이 String·Name·Guid가 아님 TypeMismatch, 할당 실패.
 //
 // 사용 예(필드 공장 안):
 //   return MakeLabeledOptionsCell(
@@ -241,7 +241,7 @@ MakeLabeledOptionsCell(const InspectorValueArgs& args, InspectorOptionLabeler la
 // 유효하다. 편집기 스레드에서 글자를 칠 때마다, 그리고 확정할 때 불린다.
 using InspectorTextCheck = Delegate<Text(StringView text)>;
 
-// String·Name 행의 기본 글 칸에 검사를 붙인 것이다(Docs/Design/RocksStrata 29장 ST6d17 — UE
+// String·Name 행의 기본 글 칸에 검사를 붙인 것이다(Docs/Design/RocksStrata 29장 ST6d22 — UE
 // SEditableTextBox::OnVerifyTextChanged). 맞지 않는 글을 치는 동안 칸 아래에 까닭이 보인다. 맞지
 // 않는 글은 확정해도 쓰지 않는다: Enter면 글과 까닭을 두어 고칠 수 있게 하고, 초점을 잃으면 앞
 // 값으로 돌아간다. 필드 공장(InspectorValueEditors::RegisterField) 안에서 부른다. check가 붙잡은

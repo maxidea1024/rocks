@@ -4,15 +4,17 @@
 #include "../InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ValueText.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SelectionCause.h>
 
-// String·Name 후보 콤보다(Docs/Design/EditorMetadata 2.5절 Options — UE SPropertyEditorCombo의
+// String·Name·Guid 후보 콤보다(Docs/Design/EditorMetadata 2.5절 Options — UE SPropertyEditorCombo의
 // GetOptions 목록, Localization 8.4절 "LZ5e 구현 규칙" LZ5e3). 글자 붙은 후보 콤보는 LZ5e5b3, 빈 값
 // 항목은 LZ5e5c다.
 namespace rocks::editor {
@@ -85,6 +87,17 @@ struct OptionsEdit {
             }
 
             return Result<void>::Success();
+        }
+
+        // 0 Guid는 빈 값이다.
+        if (kind == ValueKind::Guid) {
+            if (value.guid == Guid{}) {
+                return Result<void>::Success();
+            }
+
+            char text[detail::GuidTextBytes];
+            const Span<const char> written = detail::FormatGuidText(value.guid, text);
+            return shown.TryAssign(StringView(written.Data(), written.Size()));
         }
 
         // None은 빈 값이다(Name 표시 글자 "None"을 후보 밖 값으로 더하지 않는다 — Hidden이면 고름
@@ -333,11 +346,25 @@ struct OptionsEdit {
         Write(options[at].View());
     }
 
-    // 값 글자 chosen을 행에 쓴다. Name 행의 빈 값은 None이다(ReadShown의 반대).
+    // 값 글자 chosen을 행에 쓴다. Name 행의 빈 값은 None, Guid 행의 빈 값은 0 Guid다(ReadShown의
+    // 반대).
     void Write(StringView chosen) noexcept {
         FieldValue value(*allocator);
         value.kind = kind;
-        if (kind == ValueKind::Name && chosen.IsEmpty()) {
+        if (kind == ValueKind::Guid) {
+            if (!chosen.IsEmpty()) {
+                auto guid = TryParseGuid(chosen);
+                if (!guid) {
+                    Log::Warning(LogInspector,
+                                 "The option \"{Text}\" of {Field} is not an identifier; the "
+                                 "value is unchanged",
+                                 chosen, FieldName());
+                    return;
+                }
+
+                value.guid = guid.Value();
+            }
+        } else if (kind == ValueKind::Name && chosen.IsEmpty()) {
             value.name = Name{};
         } else if (kind == ValueKind::Name) {
             auto name = handle.MakeName(chosen);
@@ -364,7 +391,7 @@ Result<InspectorValueCell> MakeOptionsCell(const InspectorValueArgs& args, bool 
                                            InspectorOptionLabeler labeler,
                                            InspectorEmptyOption empty) noexcept {
     const ValueKind kind = args.handle.Type().kind;
-    if (kind != ValueKind::Utf8String && kind != ValueKind::Name) {
+    if (kind != ValueKind::Utf8String && kind != ValueKind::Name && kind != ValueKind::Guid) {
         return Result<InspectorValueCell>::Failure(ErrorCode::TypeMismatch);
     }
 

@@ -355,8 +355,8 @@ TEST(MeshDetailsSections_UnreadableLod) {
     }));
 }
 
-// 스킨 메시: LOD마다 범주가 있고 머리 글은 생성 LOD에만 있다. 원본이 없는 LOD는 "No Sections"이고
-// 복사가 꺼진다. 묶음은 처음 펼친다. Generate Up To는 LOD 0에만 있다.
+// 스킨 메시: LOD마다 범주가 있고 머리 글은 생성 LOD에만 있다. 원본 없이 앞 LOD를 줄이는 LOD는 그
+// LOD의 섹션을 보인다. 묶음은 처음 펼친다. Generate Up To는 LOD 0에만 있다.
 TEST(MeshDetailsSections_SkeletalCategories) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -365,7 +365,7 @@ TEST(MeshDetailsSections_SkeletalCategories) {
     CHECK(details.layout->LodCount() == 3u);
     CHECK(details.layout->SectionCount(0) == 2u);
     CHECK(details.layout->SectionCount(1) == 2u);
-    CHECK(details.layout->SectionCount(2) == 0u);
+    CHECK(details.layout->SectionCount(2) == 2u);
     CHECK(!details.Header("LOD 0"));
     SharedPtr<ui::Element> reduced = details.Header("LOD 1");
     SharedPtr<ui::Element> generated = details.Header("LOD 2");
@@ -375,14 +375,7 @@ TEST(MeshDetailsSections_SkeletalCategories) {
 
     CHECK(details.StartsExpanded(0, false));
     CHECK(details.Source().CanCopy(details.GroupKey(0)));
-    CHECK(!details.Source().CanCopy(details.GroupKey(2)));
-    const uint64 none = details.KeyOf(2, "Sections/NoSections");
-    REQUIRE(none != 0u);
-    ui::PropertyGridItem item;
-    REQUIRE(details.Source().Describe(none, item));
-    auto whole = details.Source().MakeWholeRowElement(item, scene.allocator);
-    REQUIRE(whole);
-    CHECK(FindText(whole.Value().Get(), "No Sections") != nullptr);
+    CHECK(details.Source().CanCopy(details.GroupKey(2)));
 
     SharedPtr<ui::Element> name = details.NameCell(0, 0);
     CHECK(FindText(name.Get(), "Section 0") != nullptr);
@@ -395,6 +388,26 @@ TEST(MeshDetailsSections_SkeletalCategories) {
     CHECK(FindCheck(value.Get(), "Visible In RayTracing") != nullptr);
     CHECK(FindCheck(value.Get(), "Force Opaque") == nullptr);
     CHECK(FindCombo(value.Get(), "Disabled") != nullptr);
+}
+
+// 줄일 원본도 없는 LOD는 "No Sections"이고 복사가 꺼진다.
+TEST(MeshDetailsSections_SkeletalWithoutSource) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    const StringView lods[] = {"sourceLods"};
+    REQUIRE(scene.EditBody(
+        lods, [](SkeletalMesh& mesh) noexcept { mesh.sourceLods[0].hasSource = false; }));
+    Sections details(scene, MeshEditorKind::Skeletal);
+    REQUIRE(details.ready);
+    CHECK(details.layout->SectionCount(1) == 2u && details.layout->SectionCount(2) == 0u);
+    CHECK(!details.Source().CanCopy(details.GroupKey(2)));
+    const uint64 none = details.KeyOf(2, "Sections/NoSections");
+    REQUIRE(none != 0u);
+    ui::PropertyGridItem item;
+    REQUIRE(details.Source().Describe(none, item));
+    auto whole = details.Source().MakeWholeRowElement(item, scene.allocator);
+    REQUIRE(whole);
+    CHECK(FindText(whole.Value().Get(), "No Sections") != nullptr);
 }
 
 // 좁은 값 칸: 콤보는 이름 아래 줄로 내려가 글이 모두 보이고, 정적 메시 체크는 다음 줄로 넘어가
@@ -690,7 +703,8 @@ TEST(MeshDetailsSections_TooManySections) {
     CHECK(details.CategoryRows() == slotRows);
     CHECK(details.Source().ChildCount(details.GroupKey(0)) == 600u);
     CHECK(details.Source().ChildCount(details.GroupKey(1)) == 1u);
-    CHECK(details.KeyOf(2, "Sections/NoSections") != 0u);
+    // LOD 2는 LOD 0의 섹션을 보이므로 함께 넘친다.
+    CHECK(details.KeyOf(2, "Sections/TooManySections") != 0u);
     const uint64 note = details.KeyOf(1, "Sections/TooManySections");
     REQUIRE(note != 0u);
     ui::PropertyGridItem item;

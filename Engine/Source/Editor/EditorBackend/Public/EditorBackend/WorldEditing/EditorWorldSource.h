@@ -64,6 +64,16 @@ public:
     // 지금 선택으로 RequestFrame을 부른다(37.15절 3 — Outliner의 두 번 누르기).
     void RequestFrameSelection() noexcept;
 
+    // objects(보는 World의 객체)의 속성을 보여 달라고 관찰자에게 알린다(Docs/Design/RocksStrata
+    // 51.7절 — UE FPropertyEditorModule::UpdatePropertyViews). 편집 모드가 자기 선택을 Inspector에
+    // 보일 때 쓴다. Actor와 컴포넌트가 있으면 그것만 보이고, 없으면 나머지 객체(Actor가 가진 하위
+    // 객체 등)를 보인다. 선택은 그대로이고, 다음에 선택이 바뀌면 Inspector는 다시 그 선택을
+    // 보인다. 보일 것이 없으면 지금 선택으로 돌아간다. 열린 것이 없으면 아무 일도 없다.
+    //
+    // 사용 예(지형 모드가 고른 component를 보일 때):
+    //   source.RequestInspect(selectedComponents.View());
+    virtual void RequestInspect(Span<const ObjectHandle> objects) noexcept;
+
 protected:
     explicit EditorWorldSource(Allocator& allocator) noexcept;
     ~EditorWorldSource() = default;

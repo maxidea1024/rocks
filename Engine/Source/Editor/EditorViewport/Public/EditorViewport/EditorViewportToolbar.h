@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::ui {
@@ -19,6 +20,7 @@ namespace rocks::editor {
 
 class EditorViewportDisplay;
 class EditorViewportView;
+class MenuRegistry;
 
 // 숫자 칸 범위다(UE CreateCameraSpeedMenu — 끌기 [MinUISpeed, MaxUISpeed], 지수 3).
 inline constexpr double EditorViewportCameraSpeedSliderMin = 0.33;
@@ -32,6 +34,10 @@ struct EditorViewportToolbarTarget {
     const ui::CommandList* commands = nullptr;
     // 숫자 칸 글자 셰이퍼다.
     SharedPtr<ui::TextShaper> shaper{};
+    // View Modes 메뉴의 자기 항목 뒤에 채울 등록된 메뉴다. 기능 모듈이 여기에 항목을 더한다(예:
+    // 레벨 viewport의 LevelEditor.Viewport.ViewModes). null이거나 이름이 비면 없다.
+    MenuRegistry* menus = nullptr;
+    StringView viewModesMenu{};
     // Show 메뉴 "Common Show Flags"의 Grid 뒤에 체크 항목으로 넣을 명령이다(그 viewport에만 있는
     // 표시 — 레벨 viewport의 Navigation). showCommands가 null이거나 묶지 않은 명령은 빠진다.
     const ui::CommandList* showCommands = nullptr;

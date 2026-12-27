@@ -31,11 +31,15 @@ struct InstanceFingerprintInput {
     // 컴포넌트의 라이트맵 해상도 override다(overridesResolution이 거짓이면 값은 쓰지 않는다).
     bool overridesResolution = false;
     int32 overriddenResolution = 0;
-    // ComputeStaticMeshBakeShapeKey 값이다.
+    // ComputeStaticMeshBakeShapeKey 값을 BentMeshShapeKey에 넘긴 값이다.
     ContentHash shapeKey{};
 };
 
 Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexcept;
+
+// 컴포넌트가 굽는 모양의 키다: 메시 모양 키와 곡선 값(InstanceValues::bend)을 섞는다. bend가 0이면
+// shapeKey 그대로다. 추출과 편집기 판정이 함께 쓴다. 오류: 기록기 오류.
+Result<ContentHash> BentMeshShapeKey(const ContentHash& shapeKey, const ContentHash& bend) noexcept;
 
 // 광원 지문이다. UE가 라이트맵을 떼는 값만 본다: Stationary의 세기·색과 광원 크기는 빼고,
 // Directional은 위치를 뺀다. 굽기 대상이 아니면(Movable, World에 닿지 않음, 세기 0인 Static) 0이다.

@@ -26,15 +26,19 @@
 #define MATERIAL_LAYERED_TOP_MASK 1u
 #define MATERIAL_LAYERED_BOTTOM_MASK 6u
 #define MATERIAL_LAYERED_OPERATORS 1
+#define MATERIAL_LAYERED_GLINT 0u
+#define MATERIAL_LAYERED_SPECULAR_PROFILE 0u
 
 #include "/Engine/Private/Layered/LayeredMaterialClosures.rsh"
 
-void CombineMaterialLayeredClosures(LayeredMaterialClosures closures, LayeredNode leaves[MATERIAL_LAYERED_CLOSURES],
-                                    inout LayeredPlacement placements[MATERIAL_LAYERED_CLOSURES]) {
+LayeredNode CombineMaterialLayeredClosures(LayeredMaterialClosures closures,
+                                           LayeredNode leaves[MATERIAL_LAYERED_CLOSURES],
+                                           inout LayeredPlacement placements[MATERIAL_LAYERED_CLOSURES]) {
     PlaceWeight(placements[1], 1.0 - closures.operands[0]);
     PlaceWeight(placements[2], closures.operands[0]);
     PlaceBelow(placements[1], leaves[0], true);
     PlaceBelow(placements[2], leaves[0], true);
+    return VerticalNode(leaves[0], HorizontalNode(leaves[1], leaves[2], closures.operands[0]));
 }
 
 #include "/Engine/Private/Layered/LayeredSurfaceFromClosures.rsh"
@@ -90,10 +94,8 @@ void LayeredExportProbe(uint3 thread : SV_DispatchThreadID) {
     frame.cameraVector = float3(0.0, 0.6, 0.8);
     frame.normalSign = 1.0;
     frame.mirror = false;
-    frame.flags = 0u;
-    frame.noise = 0.5;
     const LayeredClosurePixel layered =
-        LayeredPixelFromClosures(ExportedClosures(testCase, Probe.parameters.x), frame);
+        LayeredPixelFromClosures(ExportedClosures(testCase, Probe.parameters.x), frame, 0u, 0.5, false);
     [unroll]
     for (uint slot = 0u; slot < ROCKS_LAYERED_SURFACE_WORDS; ++slot) {
         ProbeWords[slot] = layered.data.words.values[slot];

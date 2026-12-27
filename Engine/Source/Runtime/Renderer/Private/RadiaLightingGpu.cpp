@@ -21,6 +21,7 @@
 #include "PowerOfTwo.h"
 #include "RadiaLightingPasses.h"
 #include "RadiaRadiosityPasses.h"
+#include "RadiaRayBindings.h"
 #include "RadiaShadowPasses.h"
 
 namespace rocks::render {
@@ -273,6 +274,23 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
 
         pass = Move(made.Value());
     };
+    // 광선을 추적하는 CS는 없어도 된다.
+    const auto openRays =
+        [&](const shader::ShaderTypeName& type, const shader::ShaderParameterLayout& layout,
+            const graphics::PipelineBindingNames& names, PostShaderPass& pass) noexcept {
+            // 앞에서 난 오류는 그대로 둔다.
+            if (!result) {
+                return;
+            }
+
+            PostShaderPass rays;
+            open(type, layout, names, rays);
+            if (result && shaders.EntryFeaturesSupported(rays.entry)) {
+                pass = Move(rays);
+            }
+
+            result = radia_trace::IgnoreMissingRayPass(result);
+        };
     open(RadiaLightingMoveComputeType,
          shader::ShaderParameterLayoutOf<RadiaLightingMoveParameters>(), RadiaMoveNames(),
          opened.move);
@@ -293,6 +311,8 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
     // 메시 거리장 퍼뮤테이션(RadiaMeshShadowsDimension)은 1번이다.
     open(RadiaLightShadowComputeType, lighting, radia_lighting::LightingNames(), opened.meshShadow,
          1);
+    openRays(RadiaLightRayShadowComputeType, lighting, radia_lighting::LightingNames(),
+             opened.rayShadow);
     const auto& shadowGrid = shader::ShaderParameterLayoutOf<RadiaShadowGridParameters>();
     open(RadiaShadowObjectsComputeType, shadowGrid, radia_lighting::ShadowGridNames(),
          opened.shadowObjects);
@@ -306,6 +326,8 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
          opened.radiosityTiles);
     open(RadiaRadiosityTraceComputeType, radiosity, radia_lighting::RadiosityNames(),
          opened.radiosityTrace);
+    openRays(RadiaRadiosityRayTraceComputeType, radiosity, radia_lighting::RadiosityNames(),
+             opened.radiosityRayTrace);
     open(RadiaRadiosityFilterComputeType, radiosity, radia_lighting::RadiosityNames(),
          opened.radiosityFilter);
     open(RadiaRadiosityProbesComputeType, radiosity, radia_lighting::RadiosityNames(),

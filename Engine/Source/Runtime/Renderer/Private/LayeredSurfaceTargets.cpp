@@ -41,6 +41,7 @@ LayeredMaterialUse GetLayeredMaterialUse(uint32 shadingModels,
         use.shadingModels = surface.layeredShadingModels;
         use.words = math::Max(static_cast<uint32>(surface.uintPerPixel), LayeredTargetWords);
         use.writesStorage = use.words > LayeredTargetWords;
+        use.closureCount = math::Max(static_cast<uint32>(surface.closureCount), 1u);
     } else {
         use.shadingModels = shadingModels;
         use.words = LayeredSurfaceWords(shadingModels);

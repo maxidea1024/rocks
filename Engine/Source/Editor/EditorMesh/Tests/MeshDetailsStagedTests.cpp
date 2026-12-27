@@ -359,8 +359,8 @@ TEST(MeshDetailsStaged_OutsideChanges) {
     CHECK(logs.Take() == 1u);
 }
 
-// 스킨 메시에는 축소기가 없으면 묶음이 없고, 모으기도 거절한다.
-TEST(MeshDetailsStaged_SkeletalHasNone) {
+// 축소기가 없는 스킨 메시에는 묶음이 없고, 모으기도 거절한다.
+TEST(MeshDetailsStaged_SkeletalWithoutReducer) {
     Scene scene;
     REQUIRE(scene.ready);
     Sections details(scene, MeshEditorKind::Skeletal, true, false);
@@ -369,9 +369,10 @@ TEST(MeshDetailsStaged_SkeletalHasNone) {
     CHECK(details.layout->FindReduction(1) == nullptr && details.layout->FindPolyte() == nullptr);
     WarningCapture logs;
     CHECK(!details.layout->StageReduction(1, MeshReductionSettings{}));
+    CHECK(!details.layout->StageSkeletalReduction(1, SkeletalMeshReductionSettings{}));
     CHECK(!details.layout->StagePolyte(VirtualGeometrySettings{}));
     CHECK(!details.layout->StageLodCount(2));
-    CHECK(logs.Take() == 3u);
+    CHECK(logs.Take() == 4u);
 }
 
 // Polyte 범주: 행 차례와 켜짐. enabled가 꺼지면 다른 행이 꺼지고, 값에 따라 행과 알림이 생긴다.

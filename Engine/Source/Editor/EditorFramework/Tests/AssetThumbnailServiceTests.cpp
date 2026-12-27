@@ -7,7 +7,7 @@
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
-// 에셋 썸네일 열쇠와 서비스의 시험이다(Docs/Design/RocksStrata 52.6절): 열쇠는 의존이 바뀌어도
+// 에셋 썸네일 키와 서비스의 시험이다(Docs/Design/RocksStrata 52.6절): 키는 의존이 바뀌어도
 // 바뀜, 파일에 있으면 만들지 않음, 먼저 요청한 것부터 하나씩, 놓은 요청은 만들지 않음, 막는 동안
 // 시작하지 않음, 저장하지 않은 변경은 메모리에만, 실패는 내용이 바뀔 때까지, 새 그림이 올 때까지 앞
 // 그림, 메모리 상한.
@@ -28,7 +28,7 @@ TEST(AssetThumbnailKey_FollowsContentAndDependencies) {
     CHECK(!(axle == rig.KeyOf(AxleId, 2)));
     CHECK(axle == rig.KeyOf(AxleId));
 
-    // 쓰는 에셋이 바뀌면 쓰는 쪽의 열쇠도 바뀐다.
+    // 쓰는 에셋이 바뀌면 쓰는 쪽의 키도 바뀐다.
     REQUIRE(rig.Save(AxleId, 5));
     CHECK(!(axle == rig.KeyOf(AxleId)));
     CHECK(wheel == rig.KeyOf(WheelId));
@@ -43,7 +43,7 @@ TEST(AssetThumbnailKey_FollowsContentAndDependencies) {
           ErrorCode::NotFound);
 }
 
-// 대신 놓는 에셋과 거기서 닿는 에셋도 열쇠에 들어간다.
+// 대신 놓는 에셋과 거기서 닿는 에셋도 키에 들어간다.
 TEST(AssetThumbnailKey_MixesSubject) {
     ThumbnailRig rig;
     REQUIRE(rig.Prepare());
@@ -86,7 +86,7 @@ TEST(AssetThumbnailKey_FollowsSoftWhenAsked) {
     CHECK(!(followed.Value() == changed.Value()));
 }
 
-// 찍어 두는 그림의 열쇠는 내용이 바뀌어도 같다.
+// 찍어 두는 그림의 키는 내용이 바뀌어도 같다.
 TEST(AssetThumbnailKey_SnapshotIgnoresContent) {
     ThumbnailRig rig;
     REQUIRE(rig.Prepare());
@@ -178,6 +178,45 @@ TEST(AssetThumbnailService_PaintsInRequestOrder) {
     CHECK(rig.store.Has(rig.KeyOf(WheelId)));
     CHECK(!rig.store.Has(rig.KeyOf(AxleId)));
     CHECK(rig.StateOf(CartId) == AssetThumbnailState::Ready);
+}
+
+// 파일이 없는 파생 에셋이다. 키는 레시피가 정한 내용을 따르고, 색인에서 빠지면 그림을 내린다.
+TEST(AssetThumbnailService_FollowsDerivedAssets) {
+    constexpr uint64 DerivedId = FirstExtraId;
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    AssetIndex& index = rig.scene.session.Service().Index();
+    const auto insert = [&index](uint8 content) noexcept {
+        AssetIndexEntry entry(index.GetAllocator());
+        entry.id = FixedId(DerivedId);
+        entry.type = GeneratedType<EditableAsset>::Id();
+        entry.derived = true;
+        entry.contentHash.bytes[0] = content;
+        return index.InsertDerivedAsset(Move(entry), DerivedAssetRecipe(index.GetAllocator()));
+    };
+    AssetThumbnailToken axle = rig.Request(AxleId);
+    AssetThumbnailToken derived = rig.Request(DerivedId);
+    rig.Settle();
+    CHECK(rig.StateOf(DerivedId) == AssetThumbnailState::Unavailable);
+    CHECK(rig.service->PaintedCount() == 1);
+
+    REQUIRE(insert(1));
+    const ContentHash first = rig.KeyOf(DerivedId);
+    rig.Settle();
+    CHECK(rig.StateOf(DerivedId) == AssetThumbnailState::Ready);
+    CHECK(rig.service->PaintedCount() == 2 && rig.store.Has(first));
+
+    index.RemoveUnsavedDerivedAsset(FixedId(DerivedId));
+    rig.Settle();
+    CHECK(rig.StateOf(DerivedId) == AssetThumbnailState::Unavailable);
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
+
+    // 같은 id라도 내용이 다르면 다른 그림이다(생성기의 판이 올랐을 때).
+    REQUIRE(insert(2));
+    CHECK(!(rig.KeyOf(DerivedId) == first));
+    rig.Settle();
+    CHECK(rig.service->PaintedCount() == 3);
+    index.RemoveUnsavedDerivedAsset(FixedId(DerivedId));
 }
 
 TEST(AssetThumbnailService_WaitsForGate) {
@@ -375,7 +414,7 @@ TEST(AssetThumbnailService_FailedKeyDuringReadSettles) {
     CHECK(rig.jobs.made.Size() == 1);
 }
 
-// 읽는 중에 내용이 바뀌면 옛 결과를 버리고 새 열쇠로 다시 읽는다.
+// 읽는 중에 내용이 바뀌면 옛 결과를 버리고 새 키로 다시 읽는다.
 TEST(AssetThumbnailService_DropsStaleRead) {
     ThumbnailRig rig;
     REQUIRE(rig.Prepare());
@@ -615,7 +654,7 @@ TEST(AssetThumbnailService_RetriesReadAfterMove) {
     rig.service.Reset();
 }
 
-// 편집본을 만들지 못한 저장하지 않은 패키지의 그림은 저장된 내용의 열쇠로 파일에 쓰지 않는다.
+// 편집본을 만들지 못한 저장하지 않은 패키지의 그림은 저장된 내용의 키로 파일에 쓰지 않는다.
 TEST(AssetThumbnailService_DirtyPackageStaysInMemory) {
     ThumbnailRig rig;
     REQUIRE(rig.Prepare());

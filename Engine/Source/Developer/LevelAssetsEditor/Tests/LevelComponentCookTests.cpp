@@ -15,12 +15,14 @@
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/LevelComponentTable.h>
+#include <LevelAssets/LevelEntityLookup.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectRegistryOptions.h>
 #include <Object/TypeLease.h>
+#include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
 #include <WorldBody/WorldBody.h>
@@ -176,6 +178,83 @@ public:
     mutable uint32 calls = 0;
     mutable bool inputOk = true;
     mutable TypeId childCookerType{};
+};
+
+// 편집 행 없이도 쿠킹하는 쿠커다. 쿠킹 byte = {CookedTag, 경로...}이다. 행이 없는 노드의 입력(빈
+// 행, NoRow 색인, 키, 노드)을 확인해 inputOk에 모은다.
+class SourcelessCooker final : public LevelComponentDataCooker {
+public:
+    bool CooksWithoutEditData() const noexcept override {
+        return true;
+    }
+
+    Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry&,
+                               const AssetIndex&) const noexcept override {
+        writer.WriteU32(1);
+        return writer.Error();
+    }
+
+    Result<void> WriteComponentKey(NuggetKeyWriter& writer,
+                                   const LevelComponentCookInput& input) const noexcept override {
+        writer.WriteString(input.row->subPath);
+        return writer.Error();
+    }
+
+    Result<void> CookComponent(CookContext& context, const LevelComponentCookInput& input,
+                               Array<uint8>& out) const noexcept override {
+        const LevelComponentCookRow& row = *input.row;
+        auto lease = input.registry->AcquireType(input.access, input.node);
+        inputOk = inputOk && lease && lease.Value().Schema().id == row.type &&
+                  input.Find(row.entity, row.subPath) == &row &&
+                  input.cookerType == GeneratedType<CookedPayloadComponent>::Id() &&
+                  NamesNode(*context.allocator, input);
+        if (input.rowIndex == LevelComponentDataNoRow) {
+            ++withoutRow;
+            inputOk = inputOk && row.bytes.IsEmpty() && row.hash == ContentHash{};
+        } else {
+            ++withRow;
+            inputOk = inputOk && !row.bytes.IsEmpty();
+        }
+
+        if (auto pushed = out.TryPushBack(CookedTag); !pushed) {
+            return pushed;
+        }
+
+        return out.TryAppend(Span<const uint8>(reinterpret_cast<const uint8*>(row.subPath.Data()),
+                                               row.subPath.ByteCount()));
+    }
+
+    mutable uint32 withRow = 0;
+    mutable uint32 withoutRow = 0;
+    mutable bool inputOk = true;
+
+private:
+    // 노드에서 만든 키가 행의 키와 같고, 그 키가 다시 노드를 찾는지다.
+    static bool NamesNode(Allocator& allocator, const LevelComponentCookInput& input) noexcept {
+        auto made = MakeLevelEntityRef(allocator, *input.registry, input.access, input.node);
+        if (!made || made.Value().entity != input.row->entity ||
+            !(made.Value().subPath.View() == input.row->subPath)) {
+            return false;
+        }
+
+        ObjectHandle actor = input.node;
+        Guid entity{};
+        while (!actor.IsNull() && entity == Guid{}) {
+            auto outer = input.registry->GetOuter(input.access, actor);
+            actor = outer ? outer.Value() : ObjectHandle{};
+            auto borrowed = input.registry->Resolve<Actor>(input.access, actor);
+            auto value =
+                borrowed ? borrowed.Value().Get() : Result<Actor*>::Failure(borrowed.Error());
+            if (value) {
+                entity = value.Value()->GetEntityGuid();
+            }
+        }
+
+        const LevelEntityActor table[] = {{entity, actor}};
+        return FindLevelEntityNode(*input.registry, input.access,
+                                   Span<const LevelEntityActor>(table, 1),
+                                   made.Value()) == input.node;
+    }
 };
 
 // 메시지에 needle이 든 로그 수를 센다(needle이 null이면 Error 수준 로그를 센다).
@@ -659,6 +738,80 @@ TEST(LevelCook_ComponentDataCooked) {
     const LevelAsset* editor = scene.Editor();
     REQUIRE(editor != nullptr);
     CHECK(editor->componentData.Size() == EditorRows);
+}
+
+// CooksWithoutEditData를 준 쿠커의 형은 편집 행이 없는 노드도 한 번씩 쿠킹한다(7.4절). 행이 있는
+// 노드는 그 행으로 한 번만 쿠킹하고, 본문에 실리지 않는 노드(EditorOnly 클래스 C, EditorOnly Actor
+// 아래 G)와 쿠커가 없는 형은 만들지 않는다. 행이 모두 있을 때와 하나도 없을 때의 쿠킹 byte가 같다.
+TEST(LevelCook_ComponentDataWithoutEditRows) {
+    ComponentCookScene scene("level-component-cook-sourceless");
+    REQUIRE(scene.Start(false));
+    ComponentCookOut full(scene.env.allocator);
+    {
+        SourcelessCooker cooker;
+        LevelCookProcessor processor(scene.env.allocator);
+        REQUIRE(
+            processor.AddComponentDataCooker(GeneratedType<CookedPayloadComponent>::Id(), cooker));
+        REQUIRE(scene.Cook(processor, full, true, CookBulkCodec::Zstd, nullptr));
+        CHECK(cooker.withRow == 3u && cooker.withoutRow == 0u && cooker.inputOk);
+    }
+
+    // 파생 컴포넌트(B)의 행만 없다.
+    LevelAsset* editor = scene.Editor();
+    REQUIRE(editor != nullptr);
+    const usize childRow =
+        scene.RowOf(GeneratedType<CookedPayloadChildComponent>::Id(), StringView());
+    REQUIRE(childRow < editor->componentData.Size());
+    REQUIRE(editor->componentData.TryRemoveAt(childRow, 1));
+    {
+        SourcelessCooker cooker;
+        LevelCookProcessor processor(scene.env.allocator);
+        REQUIRE(
+            processor.AddComponentDataCooker(GeneratedType<CookedPayloadComponent>::Id(), cooker));
+        ComponentCookOut out(scene.env.allocator);
+        REQUIRE(scene.Cook(processor, out, true, CookBulkCodec::Zstd, nullptr));
+        CHECK(cooker.withRow == 2u && cooker.withoutRow == 1u && cooker.inputOk);
+        CHECK(SameBytes(out.sidecar.Bytes(), full.sidecar.Bytes()));
+    }
+
+    // 행이 하나도 없다.
+    editor = scene.Editor();
+    REQUIRE(editor != nullptr);
+    editor->componentData.Clear();
+    SourcelessCooker cooker;
+    LevelCookProcessor processor(scene.env.allocator);
+    REQUIRE(processor.AddComponentDataCooker(GeneratedType<CookedPayloadComponent>::Id(), cooker));
+    ComponentCookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(processor, out, true, CookBulkCodec::Zstd, nullptr));
+    CHECK(cooker.withRow == 0u && cooker.withoutRow == 3u && cooker.inputOk);
+    CHECK(SameBytes(out.sidecar.Bytes(), full.sidecar.Bytes()));
+
+    UniquePtr<ObjectRegistry> registry = MakeLoadRegistry(scene.env, 1);
+    REQUIRE(registry.Get() != nullptr);
+    LoadedCookedLevel loaded;
+    REQUIRE(LoadCooked(scene.env, *registry, out.sink.Bytes(), loaded));
+    const LevelAsset* cooked = Pointer<LevelAsset>(*registry, loaded.asset);
+    REQUIRE(cooked != nullptr && cooked->componentData.Size() == 3u);
+    Array<uint8> bytes(scene.env.allocator);
+    for (usize index = 0; index < cooked->componentData.Size(); ++index) {
+        const LevelComponentData& row = cooked->componentData[index];
+        CHECK(index == 0 || LevelComponentDataLess(cooked->componentData[index - 1], row));
+        bool inPackage = false;
+        REQUIRE(CookedBulkBytes(scene.env, *registry, loaded, out.sink.Bytes(), out.sidecar.Bytes(),
+                                row.data, row.codec, row.rawBytes, bytes, inPackage));
+        const StringView path = row.subPath.View();
+        REQUIRE(bytes.Size() == path.ByteCount() + 1);
+        CHECK(bytes[0] == CookedTag);
+        CHECK(memcmp(bytes.Data() + 1, path.Data(), path.ByteCount()) == 0);
+    }
+
+    // 행 없이 쿠킹하지 않는 쿠커는 불리지 않는다.
+    RecordingCooker recording;
+    LevelCookProcessor plain(scene.env.allocator);
+    REQUIRE(plain.AddComponentDataCooker(GeneratedType<CookedPayloadComponent>::Id(), recording));
+    ComponentCookOut none(scene.env.allocator);
+    REQUIRE(scene.Cook(plain, none, true, CookBulkCodec::Zstd, nullptr));
+    CHECK(recording.calls == 0u);
 }
 
 // 쿠커 진단 규칙: 쿠커가 둔 진단(error·related)은 남고, 진단 없는 실패는 처리기 진단(code None·

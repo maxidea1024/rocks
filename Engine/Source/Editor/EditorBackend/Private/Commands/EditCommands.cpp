@@ -440,7 +440,7 @@ namespace {
 void WarnUnselectable(const SelectionOutcome& outcome) noexcept {
     if (outcome.unselectable != 0) {
         Log::Warning(LogEditorBackend,
-                     "{Count} objects cannot be selected (a level's world settings)",
+                     "{Count} objects cannot be selected (world settings or generated actors)",
                      outcome.unselectable);
     }
 }

@@ -275,6 +275,14 @@ public:
         return index < SystemStateKindCount && (recreatingSystemStates_ & (1u << index)) != 0;
     }
 
+    // 그 종류의 시스템 상태를 다시 만들게 표시했고 아직 만들지 않았는지다(MarkSystemStateDirty).
+    // 참이면 외부 상태(렌더 장면, 물리)가 지금 값과 다를 수 있다.
+    bool IsSystemStateDirty(SystemStateKind kind) const noexcept {
+        const uint32 index = static_cast<uint32>(kind);
+        return index < SystemStateKindCount &&
+               ((dirtySystemStates_ | flushingSystemStates_) & (1u << index)) != 0;
+    }
+
     // 그 종류의 시스템 상태를 다음 갱신 지점(World Tick의 PreRender 단계 끝, 파괴 정리 전)에
     // 지우고 다시 만들게 표시한다(UE MarkRenderStateDirty). 등록 전·파괴 대기·그 종류가 없으면
     // 아무것도 하지 않고 성공한다. 같은 프레임의 중복 표시는 한 번이다. 오류: 범위 밖 종류

@@ -6,6 +6,7 @@
 
 #include "RadiaOcclusionCVars.h"
 #include "RadiaProbeCVars.h"
+#include "RadiaRayTracingCVars.h"
 #include "RadiaReflectionCVars.h"
 #include "RadiaTranslucencyCVars.h"
 #include "RadiaWorldProbeCVars.h"
@@ -213,6 +214,12 @@ constinit CVar<float> TraceDistanceScaleVar =
               "of the view set (UE r.Lumen.TraceDistanceScale).")
         .Range(0.0001f, 100.0f);
 
+constinit CVar<int32> LayeredClosuresVar =
+    cvar::Var("render.radia.layered_closures", static_cast<int32>(Defaults.layeredClosures))
+        .Help("The most closures of a layered pixel that get their own indirect light and traced "
+              "reflections; the rest reuse those of the first. 1 traces every pixel once.")
+        .Range(1, 8);
+
 constinit CVar<bool> RadiosityVar =
     cvar::Var("render.radia.radiosity", Defaults.radiosity.enabled)
         .Help("Add the light surfaces bounce onto each other to the surface cache (UE "
@@ -374,6 +381,10 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         return translucency;
     }
 
+    if (auto rayTracing = RegisterRadiaRayTracingCVars(context); !rayTracing) {
+        return rayTracing;
+    }
+
     return context.Register(
         cvars::EnabledVar, cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar,
         cvars::AtlasSizeVar, cvars::CapturesPerFrameVar, cvars::CaptureFactorVar,
@@ -385,16 +396,17 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::DirectUpdateFactorVar, cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar,
         cvars::MeshShadowBiasVar, cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar,
         cvars::LightingFrustumDistanceVar, cvars::LightingUpdateAllVar,
-        cvars::TraceDistanceScaleVar, cvars::RadiosityVar, cvars::RadiosityUpdateFactorVar,
-        cvars::RadiosityProbeSpacingVar, cvars::RadiosityProbeResolutionVar,
-        cvars::RadiosityFilterKernelVar, cvars::RadiosityPlaneWeightingVar,
-        cvars::RadiosityPlaneWeightingScaleVar, cvars::RadiosityMaxRayIntensityVar,
-        cvars::RadiositySurfaceBiasVar, cvars::RadiosityMinTraceDistanceVar,
-        cvars::RadiosityTemporalVar, cvars::RadiosityMaxFramesVar, cvars::RadiosityFixedJitterVar,
-        cvars::FeedbackVar, cvars::FeedbackTileSizeVar, cvars::FeedbackLevelBiasVar,
-        cvars::FeedbackMinPageHitsVar, cvars::VisualizeCardDistanceVar,
-        cvars::VisualizeCardIndexVar, cvars::VisualizeCardDirectionVar,
-        cvars::VisualizeMeshTraceDistanceVar, cvars::VisualizeFinestPagesVar);
+        cvars::TraceDistanceScaleVar, cvars::LayeredClosuresVar, cvars::RadiosityVar,
+        cvars::RadiosityUpdateFactorVar, cvars::RadiosityProbeSpacingVar,
+        cvars::RadiosityProbeResolutionVar, cvars::RadiosityFilterKernelVar,
+        cvars::RadiosityPlaneWeightingVar, cvars::RadiosityPlaneWeightingScaleVar,
+        cvars::RadiosityMaxRayIntensityVar, cvars::RadiositySurfaceBiasVar,
+        cvars::RadiosityMinTraceDistanceVar, cvars::RadiosityTemporalVar,
+        cvars::RadiosityMaxFramesVar, cvars::RadiosityFixedJitterVar, cvars::FeedbackVar,
+        cvars::FeedbackTileSizeVar, cvars::FeedbackLevelBiasVar, cvars::FeedbackMinPageHitsVar,
+        cvars::VisualizeCardDistanceVar, cvars::VisualizeCardIndexVar,
+        cvars::VisualizeCardDirectionVar, cvars::VisualizeMeshTraceDistanceVar,
+        cvars::VisualizeFinestPagesVar);
 }
 
 RadiaSettings RadiaSettingsFromCVars() noexcept {
@@ -434,6 +446,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.lighting.frustumDistance = cvars::LightingFrustumDistanceVar.Get();
     settings.lighting.updateAll = cvars::LightingUpdateAllVar.Get();
     settings.traceDistanceScale = cvars::TraceDistanceScaleVar.Get();
+    settings.layeredClosures = static_cast<uint32>(cvars::LayeredClosuresVar.Get());
     settings.radiosity.enabled = cvars::RadiosityVar.Get();
     settings.feedback.enabled = cvars::FeedbackVar.Get();
     settings.feedback.tileSize = static_cast<uint32>(cvars::FeedbackTileSizeVar.Get());
@@ -462,6 +475,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.occlusion = RadiaOcclusionSettingsFromCVars();
     settings.reflection = RadiaReflectionSettingsFromCVars();
     settings.translucency = RadiaTranslucencySettingsFromCVars();
+    settings.rayTracing = RadiaRayTracingSettingsFromCVars();
     return settings;
 }
 

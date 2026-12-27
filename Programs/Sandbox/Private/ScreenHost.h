@@ -206,7 +206,8 @@ public:
     // 엔진 실행은 RendererStartupSettingsFromCVars, 설정이 없는 화면 시험은 기본값을 준다).
     ScreenHost(Allocator& allocator, graphics::Device& device, const render::EngineShaderHost& host,
                const render::RendererStartupSettings& startup,
-               const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
+               const render::TemporalUpscalerRegistry* upscalers = nullptr,
+               const render::PathTracingDenoiserRegistry* denoisers = nullptr) noexcept;
     // 시작했으면 Shutdown을 부른다(종료 hook이 이미 닫았으면 아무 일도 하지 않는다).
     ~ScreenHost() noexcept;
     ScreenHost(const ScreenHost&) = delete;
@@ -475,6 +476,11 @@ public:
     // 것인지다(없으면 0). 렌더 lane이 뒤따라오므로 FramesSubmitted보다 작을 수 있다.
     uint64 LastCompleteTerrainFrame() const noexcept {
         return renderer_.LastCompleteTerrainFrame();
+    }
+
+    // 그중 지형이 하나라도 보인 마지막 프레임이 몇 번째로 넘긴 것인지다(없으면 0).
+    uint64 LastDrawnTerrainFrame() const noexcept {
+        return renderer_.LastDrawnTerrainFrame();
     }
 
 private:

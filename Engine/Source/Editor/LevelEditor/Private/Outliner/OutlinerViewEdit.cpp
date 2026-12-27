@@ -502,19 +502,25 @@ Result<void> OutlinerView::BuildCommands() noexcept {
                     self->model_.FindByKey(self->tree_->SelectedKeys()[0]) != OutlinerNoItem;
          })});
     if (mapped) {
-        // 지울 것을 골랐을 때다(World 줄만이면 꺼짐 — 41.4절 3). 레벨 스크립트가 섞이면 끈다:
-        // 나머지만 지우지 않는다(LevelScript 11.10절).
-        mapped = list.Value()->Map(GenericDeleteCommand,
-                                   {.execute = Delegate<void()>::CreateLambda(
-                                        [self]() noexcept { self->DeleteSelection(); }),
-                                    .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                                        // 검색에 빠진 줄도 문서에서는 골라져 있어 트리 대신 문서의
-                                        // 선택을 본다.
-                                        return self->worldSource_.IsOpen() &&
-                                               (LevelSelection::CanDelete(self->Target()) ||
-                                                (self->HasSelectedFolder() &&
-                                                 !LevelSelection::HasLevelScript(self->Target())));
-                                    })});
+        // 지울 것을 골랐을 때다(World 줄만이면 꺼짐 — 41.4절 3). 편집 모드에 먼저 묻는다.
+        // 레벨 스크립트가 섞이면 끈다: 나머지만 지우지 않는다(LevelScript 11.10절).
+        edits_.Initialize(
+            {.owner = this,
+             .modes = modes_,
+             .tryout = menuContext_.tryout,
+             .isDraggingGizmo = Delegate<bool()>::CreateLambda([self]() noexcept {
+                 return self->viewports_ != nullptr && self->viewports_->IsDraggingGizmo();
+             }),
+             .canDelete = Delegate<bool()>::CreateLambda([self]() noexcept {
+                 // 검색에 빠진 줄도 문서에서는 골라져 있어 트리 대신 문서의 선택을 본다.
+                 return self->worldSource_.IsOpen() &&
+                        (LevelSelection::CanDelete(self->Target()) ||
+                         (self->HasSelectedFolder() &&
+                          !LevelSelection::HasLevelScript(self->Target())));
+             }),
+             .deleteSelection =
+                 Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); })});
+        mapped = edits_.Map(*list.Value(), *generic);
     }
 
     // Ctrl+A다(트리 밖에 초점이 있을 때도 — 트리 초점이면 목록이 먼저 받는다).

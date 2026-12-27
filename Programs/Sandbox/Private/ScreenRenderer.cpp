@@ -134,12 +134,14 @@ render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler,
 render::RendererGpuDesc
 MakeRendererGpuDesc(render::EngineRenderResources& resources,
                     const render::RendererStartupSettings& startup,
-                    const render::TemporalUpscalerRegistry* upscalers) noexcept {
+                    const render::TemporalUpscalerRegistry* upscalers,
+                    const render::PathTracingDenoiserRegistry* denoisers) noexcept {
     render::RendererDesc rendererDesc;
     render::RendererGpuDesc desc;
     render::ApplyRendererStartupSettings(startup, rendererDesc, desc);
     desc.builtinResources = &resources.Builtins();
     desc.temporalUpscalers = upscalers;
+    desc.pathTracingDenoisers = denoisers;
     return desc;
 }
 
@@ -147,11 +149,12 @@ MakeRendererGpuDesc(render::EngineRenderResources& resources,
 
 ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
                                const render::RendererStartupSettings& startup,
-                               const render::TemporalUpscalerRegistry* upscalers) noexcept
+                               const render::TemporalUpscalerRegistry* upscalers,
+                               const render::PathTracingDenoiserRegistry* denoisers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
       gpuTimes_(allocator), captured_(allocator), scheduler_(allocator),
       scenes_(allocator, MakeRendererDesc(scheduler_, startup),
-              MakeRendererGpuDesc(resources_, startup, upscalers)),
+              MakeRendererGpuDesc(resources_, startup, upscalers, denoisers)),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {
@@ -450,16 +453,26 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
                      ErrorCodeName(recorded.Error()));
     }
 
+    frameTerrainRows_ = {};
     for (const render::RendererSceneOutput& output : sceneOutputs_) {
         if (output.displayed) {
             ++stats_.rendererSceneFrames;
-            uint32 waiting = 0;
+            ScreenTerrainRows& rows = frameTerrainRows_;
             for (const render::RenderViewResult& view : scenes_.GetRenderer().Views()) {
-                waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
+                rows.waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
+                // 반사 capture의 면은 늘 Forward+라 지형을 heightmap으로 그린다.
+                if (!view.reflectionCapture) {
+                    rows.heightmap += static_cast<uint32>(view.visibleTerrain.Size());
+                    rows.polyte += view.terrainPolyteRows;
+                }
             }
 
-            if (waiting == 0) {
+            if (rows.waiting == 0) {
                 lastCompleteTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
+            }
+
+            if (rows.waiting == 0 && rows.heightmap + rows.polyte != 0) {
+                lastDrawnTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
             }
 
             return true;
@@ -543,6 +556,7 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
             captureWidth_ = width_;
             captureHeight_ = height_;
             capturedTerrainShadows_[slot] = terrainShadows;
+            capturedTerrainRows_[slot] = frameTerrainRows_;
             ++stats_.captures;
             WriteVideoFrame(pixels);
         } else {

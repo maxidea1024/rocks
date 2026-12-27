@@ -81,7 +81,7 @@
 
 ### 22.7 `GpuScene`(RS0a2c)
 
-- **버퍼.** `RGBA32Float` typed buffer 하나(21.7절 항목 12 float4 — `Shared/GpuSceneLayout.h`). 용량(인스턴스) = min(`texelBufferElements` ÷ 12, 설정 `render.gpu_scene.max_instances`(기본 262,144 — 50 MB)). 영속 `RenderHandle` 버퍼이고 프레임마다 그래프에 import해 SRV view를 만든다.
+- **버퍼.** `RGBA32Float` typed buffer 하나(21.7절 항목 12 float4 — `Shared/GpuSceneLayout.h`). 용량(인스턴스) = min(`texelBufferElements` ÷ 12, 설정 `render.gpu_scene.max_instances`(기본 2,097,152)). 버퍼는 128K 행으로 시작해 필요한 만큼 는다(55.4절). 영속 `RenderHandle` 버퍼이고 프레임마다 그래프에 import해 SRV view를 만든다.
 - **행.** GPU Scene 행은 장면 행과 따로 배정한다(빈 행 목록, 작은 번호 먼저). 해제한 행에는 "해제" 표시 비트(비트 1 — `GpuSceneInstanceFlagFree`)를 쓴 항목을 올린다(UE도 해제 행을 무효 값으로 지운다 — RS4 GPU 순회 대비).
 - **용량 초과(리뷰 I6).** 행이 없으면 그 인스턴스는 장면에 남되 GPU 행 없음(그리지 않음)이고 대기 목록(장면 행 순)에 들어간다. 매 프레임 행이 생기면 대기 목록 앞부터 배정한다. 대기 목록이 비지 않은 프레임마다 Log Error 한 줄(대기 수)이다.
 - **격리(완료 기준 (c)).** 제거된 인스턴스의 GPU 행은 해제 프레임 번호와 함께 격리하고 `해제 프레임 + 프레임 slot 수` 이후 프레임에서만 다시 배정한다.
@@ -131,7 +131,7 @@
   - **RS0a2d1 — lane 연결·GPU 자원·depth prepass.**
     - `Renderer::ApplyFrame(packet, frameNumber)`: `frameNumber`는 `RenderFrameContext::FrameNumber`(lane 프레임, 버린 프레임 포함 — 22.7절 격리 귀납의 번호)다. 장면 적용·GPU Scene 격리·View 상수 `stateFrameIndex`가 이 번호를 쓴다. 장면마다 단조 증가하면 되고(같은 lane 프레임에 장면 여럿 허용), 시험은 직접 번호를 준다.
     - `RenderLane::FrameSlots()` 접근자(설정 `frameSlots`)를 더한다. 렌더러 생성 인자 `frameSlots`는 이 값이다.
-    - `RendererGpu`(렌더 lane 처리기 쪽 객체 — 장치가 있을 때만): 장면마다 GPU Scene 버퍼(`RGBA32Float` typed — 용량 = min(`texelBufferElements` ÷ 12, CVar `render.gpu_scene.max_instances` 기본 262,144), 렌더러 생성 인자 `gpuSceneCapacity`는 이 값), 프레임마다 `UploadGpuScene`, 그래프 `ImportBuffer` + SRV view. 장면을 버리면 버퍼를 lane `Retire`한다. `InstanceIndices`는 프레임 그래프 버퍼(`R32Uint`, `CreateBuffer` + 업로드)다.
+    - `RendererGpu`(렌더 lane 처리기 쪽 객체 — 장치가 있을 때만): 장면마다 GPU Scene 버퍼(`RGBA32Float` typed — 용량 = min(`texelBufferElements` ÷ 12, CVar `render.gpu_scene.max_instances` 기본 2,097,152), 렌더러 생성 인자 `gpuSceneCapacity`는 이 값), 프레임마다 `UploadGpuScene`, 그래프 `ImportBuffer` + SRV view. 장면을 버리면 버퍼를 lane `Retire`한다. `InstanceIndices`는 프레임 그래프 버퍼(`R32Uint`, `CreateBuffer` + 업로드)다.
     - 메시 GPU: `RenderBufferRef` → `RenderHandle{slot}`을 그래프 `ImportBuffer`로 lease한다. Pending·Failed(`NotFound`)이면 그 메시 묶음을 건너뛰고 메시마다 상태가 바뀔 때 한 번 Warning(Pending → Failed는 Error)이다. 정점 배치는 pass·메시마다 `VertexLayout`(위치 전용 pass는 location 0 stream 하나)이고 파이프라인 캐시 키에 들어간다.
     - 상수: view마다 `ConstantBlock`(View, PerFrame)·장면마다 `ConstantBlock`(Scene)을 채워 `Commit`하고 pass가 `SharedConstantBindings`로 묶는다. `SceneResources`는 그래프 파라미터(`AllocateParameters`)로 묶고 `MeshDrawConstants`는 그리기마다 루트 상수다(`instanceListOffset`, `texCoordCount`).
     - depth prepass(22.9절 표): 셰이더 `DepthPositionOnlyVertex` + RenderBase `DepthOnlyPixel`, 컬은 묶음의 `cull`, 출력 `SceneDepth`(`D32Float` — RS7d0부터 깊이·스텐실 형식, clear 0). 묶음마다 section마다 `DrawIndexedInstanced`(인스턴스 수 = 묶음 수).
@@ -173,7 +173,7 @@
 | RA1 | RS0a는 화면 색·tone map·공용 기본 stream을 연결하지 않고 self-test로 검증한다(RS0b로) | 머티리얼 없이 그릴 색이 없다 |
 | RA2 | 장면 id(SessionId·WorldEpoch·번호)마다 `RenderScene`·`ViewHistory` | 계획 11.4절 id domain, 4.2·5.1절 |
 | RA3 | GPU Scene 행은 장면 행과 따로 배정, 제거 행은 프레임 slot 수만큼 격리(방어), 해제 행 표지 | 완료 기준 (c), UE 해제 행 지움 |
-| RA4 | GPU Scene 용량은 설정 상한(기본 262,144), 초과는 대기 목록·프레임마다 Error | 키우기는 RS4 전 측정 |
+| RA4 | GPU Scene 용량은 설정 상한(기본 2,097,152), 초과는 대기 목록·모자란 수가 바뀔 때 Error | 버퍼는 필요한 만큼 는다(55.4절, RSI1) |
 | RA5 | V1은 전수 상자 판정, 공간 인덱스는 측정 뒤 | 단순·결정적, UE 기본 |
 | RA6 | HZB는 `R16Float`(storage 안 되면 `R32Float` + Info), mip마다 dispatch | UE 형식, GLES 한계 |
 | RA7 | 메시 GPU 업로드는 게임 lane `PostResource`, 컴포넌트 연결은 CR12·RS0b | TextureRenderCache와 같은 방식 |
@@ -190,6 +190,8 @@
 - 렌더 lane 모드와 인라인 모드가 같은 장치 호출 열(17장 공통).
 
 **Sandbox `--renderer-self-test`**(엔진 묶음 시작 뒤 `SelfTestShaderHost` 경로 — 손 등록 호스트는 RendererShaders 타입·slot이 빠진다). 8장치(기존 self-test 목록)에서 돌고, 검증 계층 오류 0이다. 반복 확인용으로 `--self-test-device=<이름>`(`d3d12`·`d3d12-warp`·`d3d11`·`d3d11-warp`·`opengl-es`·`opengl-es-on-gl-core`·`vulkan`·`vulkan-software`·`metal` — 장치 이름의 소문자·공백을 `-`로)이면 그 장치 하나만 돌고 장치 사이 대조·생성 실패 probe는 건너뛴다(모르는 이름은 사용법 오류 — 34.5절 RS10b, 개정 282). 모든 self-test 범위에 같다. 장면은 RenderBase 내장 메시(Cube·Plane — `BuiltinVertex` 위치가 offset 0 `Float3`).
+
+머티리얼 장면만 다시 볼 때는 `--self-test-scenes=<이름,이름...>`(예: `RS,PA`)을 더한다. 고른 장면만 그리고 렌더러의 다른 검사는 하지 않는다. 이름은 소스와 이 문서의 "장면 XX" 표기(대문자)다. 다른 장면 안에서 함께 그리는 장면은 바깥 장면의 이름으로 고른다. 고친 장면을 확인하는 용도이고, push 전에는 전체를 돌린다.
 - 인스턴스 변환 = CPU 참조: 알려진 변환의 cube 여럿(회전·비균일 scale·음수 행렬식·2^24 cm 밖 큰 world 위치)을 그리고 표본 픽셀마다 CPU 광선-상자 교차 깊이와 readback 깊이를 대조한다.
 - `instanceListOffset ≠ 0` 묶음, 음수 행렬식 묶음(Front 컬)의 픽셀이 보이고 뒤를 향한 Plane은 컬링된다.
 - velocity: 정지면 표지, 알려진 이동의 값과 부호, 이동 다음 프레임(정지)은 표지, teleport는 표지, cut 프레임은 velocity pass 없음.

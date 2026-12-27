@@ -11,6 +11,13 @@ static const float RoughRefractionMipDeviation = 2.0;
 // 가까운 물체가 흐려진 자리에서 거리가 갑자기 커지지 않게 같이 읽는 밉이다.
 static const float RoughRefractionDistanceMip = 4.0;
 
+// 장면 거리(m)에서 픽셀 하나의 반경(cm)이다(CPU 참조 RoughRefractionPixelRadius). halfExtent는 원근 view면 화각 반의
+// tan ÷ 화면 크기, 직교 view면 화면 반의 크기(cm) ÷ 화면 크기다. 직교 투영은 거리와 상관없다.
+float RoughRefractionPixelRadiusAt(float sceneDistance, float2 halfExtent, bool orthographic) {
+    const float scale = orthographic ? 1.0 : sceneDistance / RoughRefractionCentimeterToMeter;
+    return scale * min(abs(halfExtent.x), abs(halfExtent.y));
+}
+
 // 표면에서 1 cm 뒤에 맺히는 lobe의 표준편차(cm)다(UE GetVarianceFromRoughness의 제곱근).
 float RoughRefractionDeviation(float roughness) {
     const float variance =

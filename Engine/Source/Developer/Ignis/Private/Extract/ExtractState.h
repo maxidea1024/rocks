@@ -67,8 +67,12 @@ struct PendingDiagnostic {
     Guid node;
 };
 
-// 컴포넌트가 쓰는 메시 에셋 하나다(메시 에셋마다 한 번 빌드·검사한다).
+// 컴포넌트가 쓰는 메시 하나다(메시 에셋마다 한 번 빌드·검사한다). 스플라인으로 휜 모양은 곧은
+// 메시에서 만든 원소를 따로 둔다(ExtractBentMeshes.h).
 struct MeshAsset {
+    // straightMesh 값이다: 휜 모양이 아니다.
+    static constexpr uint32 NotBent = NumericLimits<uint32>::Max();
+
     explicit MeshAsset(Allocator& allocator) noexcept
         : lods(allocator), slotMaterials(allocator), checks(allocator), checkNeeded(allocator),
           lodMismatch(allocator) {
@@ -80,8 +84,13 @@ struct MeshAsset {
     AssetId asset;
     // 하늘 전용 컴포넌트만 쓴다(14.12.5절).
     bool skyOnly = false;
-    // 굽기 모양 키다(빌드했으면 있다 — 인스턴스 지문의 재료, 14.9.10절).
+    // 굽기 모양 키다(빌드했으면 있다 — 인스턴스 지문의 재료, 14.9.10절). 휜 모양은
+    // BentMeshShapeKey 값이다.
     ContentHash shapeKey{};
+    // 휜 모양이면 곧은 메시의 ExtractState::meshes 번호와, 실제 메시 상자로 만든 곡선의 해시다.
+    // 둘이 휜 정점을 정한다.
+    uint32 straightMesh = NotBent;
+    ContentHash curveHash{};
     // 빌드했다. 거짓이면 failure가 IGN032 detail이다(1 열기, 2 빌드 — empty면 0).
     bool usable = false;
     // LOD가 하나도 없는 메시다(막 만든 메시). 그릴 것도 구울 것도 없어 진단 없이 뺀다.
@@ -89,6 +98,9 @@ struct MeshAsset {
     uint64 failure = 0;
     // 쿠킹 LOD 순서의 굽기 LOD 빌드 결과다.
     Array<StaticMeshBuildResult> lods;
+    // 머티리얼이 읽는 물체 경계다(런타임 컴포넌트의 지역 경계 — 메시는 LOD 0의 경계, 휜 모양은
+    // 곡선의 DeformBounds).
+    MeshBuildBounds materialBounds;
     // 메시 슬롯 머티리얼이다(빈 값 = 슬롯에 머티리얼 없음).
     Array<AssetId> slotMaterials;
     // 제약을 적용한 메시 라이트맵 해상도·좌표 번호와 바뀐 칸 bit(IGN031 detail)다.
@@ -124,8 +136,10 @@ struct MeshComponent {
 
     ObjectHandle component{};
     LightBakeKey key;
-    // ExtractState::meshes 번호다.
+    // ExtractState::meshes 번호다. 휘는 메시는 메시 단계가 휜 모양의 번호로 바꾼다.
     uint32 mesh = 0;
+    // 스플라인 곡선 값의 해시다(InstanceValues::bend). 휘지 않으면 0이다.
+    ContentHash bend{};
     Mat4d world;
     // Actor의 world 위치다(머티리얼 ActorPosition 값).
     Vec3d actorPosition;

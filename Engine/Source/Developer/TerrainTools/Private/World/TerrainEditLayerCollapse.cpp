@@ -4,11 +4,14 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainEditDataInternal.h"
+#include "../Patch/TerrainUnloadedPatches.h"
 #include "../TerrainToolsLog.h"
+#include "TerrainEditLayerMerge.h"
 #include "TerrainEditLayerOpsShared.h"
-#include "TerrainWorldMergeInputs.h"
 
 #include <Base/Guid.h>
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
@@ -28,7 +31,6 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
-#include <TerrainTools/Merge/TerrainMerge.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainPaintLayerSource.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
@@ -46,14 +48,6 @@ constexpr usize TerrainLayerOpsCollapseRemovedCount = 1;
 
 // Collapse All이 남기는 layer 수다(0번 — 목록 빼기는 그 뒤 자리부터).
 constexpr usize TerrainLayerOpsCollapseAllKeptCount = 1;
-
-// 병합 weight를 쓰는 방식이다.
-enum class TerrainLayerOpsMergeOutput : uint8 {
-    // MergeWeights(Collapse All — 병합 처리와 같은 8 bit).
-    Final,
-    // MergeIntermediateWeights(Collapse — UE 선택 렌더 읽기의 내림 8 bit).
-    Intermediate,
-};
 
 // Collapse All 잠김 이유 글의 이름 목록 구분자다(UE FString::Join(…, ", ")).
 constexpr StringView TerrainLayerOpsNameListSeparator(", ");
@@ -310,6 +304,9 @@ Result<usize> TerrainLayerOpsEntryPosition(const TerrainWorldEdit& edit,
     return position;
 }
 
+// 데이터를 저장하지 않는 layer의 항목 자리다.
+constexpr usize TerrainLayerOpsNoEntry = NumericLimits<usize>::Max();
+
 // 바꿀 component 하나다: 결과 layer 항목 자리와 결과 항목(맞바꾼 뒤 원래 항목을 쥔다).
 struct TerrainLayerOpsCollapseChange {
     ObjectHandle component{};
@@ -317,127 +314,37 @@ struct TerrainLayerOpsCollapseChange {
     TerrainEditLayerData result;
 };
 
-// 결과 항목 만들기의 작업 공간이다(component마다 다시 쓴다).
-struct TerrainLayerOpsCollapseScratch {
-    Array<const TerrainEditLayerData*> entries{TerrainAllocator()};
-    Array<TerrainHeightMergeLayer> heightLayers{TerrainAllocator()};
-    Array<uint16> zeroAlpha{TerrainAllocator()};
-    Array<AssetId> ids{TerrainAllocator()};
-    Array<TerrainPaintLayerBlend> blends{TerrainAllocator()};
-    Array<TerrainWeightMergePlane> planes{TerrainAllocator()};
-    Array<TerrainWeightMergeLayer> weightLayers{TerrainAllocator()};
-    Array<uint8> weights{TerrainAllocator()};
-};
-
-// 섞을 layer들(edit 번호 순 — layers)의 높이·weight를 병합한다. forceVisible이면 모두 보이게
-// 켠다(Collapse — UE enable override). 높이는 heights에, 칠 layer 값은 scratch.weights(칠 layer
-// 순서 scratch.ids, 칠 layer마다 vertexCount개)에 둔다. weight 함수는 output을 따른다. 실패는 그
-// 오류다(섞기 값 없음은 원천 찾기가 Error를 남겼다).
-ErrorCode TerrainLayerOpsMergeLayers(const TerrainInfo& info, const TerrainWorldEdit& edit,
-                                     usize index, Span<const usize> layers, bool forceVisible,
-                                     TerrainLayerOpsMergeOutput output,
-                                     TerrainPaintLayerSource& paintLayers,
-                                     TerrainLayerOpsCollapseScratch& scratch,
-                                     Array<uint16>& heights) noexcept {
-    const TerrainComponentEditData& data = edit.EditData(index);
-    const usize vertexCount = data.VertexCount();
-    scratch.entries.Clear();
-    scratch.heightLayers.Clear();
-    if (auto reserved = scratch.entries.TryReserve(layers.Size()); !reserved) {
-        return reserved.Error();
+// component의 layers를 병합한다: 높이는 heights에, weight는 merge에 둔다.
+ErrorCode TerrainLayerOpsMergeBoth(TerrainEditLayerMerge& merge, usize index,
+                                   Span<const usize> layers, bool forceVisible,
+                                   TerrainEditLayerMergeOutput output,
+                                   TerrainPaintLayerSource& paintLayers,
+                                   Array<uint16>& heights) noexcept {
+    if (const ErrorCode begun = merge.Begin(index, layers, forceVisible);
+        begun != ErrorCode::None) {
+        return begun;
     }
 
-    if (auto reserved = scratch.heightLayers.TryReserve(layers.Size()); !reserved) {
-        return reserved.Error();
+    if (const ErrorCode merged = merge.MergeHeights(heights); merged != ErrorCode::None) {
+        return merged;
     }
 
-    for (const usize layerIndex : layers) {
-        const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
-        const TerrainEditLayerData* entry = data.FindLayer(layer.state.layerGuid);
-        if (entry == nullptr) {
-            return ErrorCode::InvalidArgument;
-        }
-
-        auto input = TerrainWorldHeightInput(layer, *entry, vertexCount, scratch.zeroAlpha);
-        if (!input) {
-            return input.Error();
-        }
-
-        TerrainHeightMergeLayer height = input.Value();
-        height.visible = height.visible || forceVisible;
-        (void)scratch.heightLayers.TryPushBack(height);
-        (void)scratch.entries.TryPushBack(entry);
-    }
-
-    heights.Clear();
-    if (auto resized = heights.TryResize(vertexCount); !resized) {
-        return resized.Error();
-    }
-
-    if (auto merged = TerrainMerge::MergeHeights(scratch.heightLayers.View(), heights.View());
-        !merged) {
-        return merged.Error();
-    }
-
-    if (auto ordered = TerrainWorldOrderPaintLayers(info, scratch.entries.View(), scratch.ids);
-        !ordered) {
-        return ordered.Error();
-    }
-
-    if (const ErrorCode found =
-            TerrainWorldFindPaintBlends(info.TerrainGuid(), edit.ComponentKey(index), paintLayers,
-                                        scratch.ids.View(), scratch.blends);
-        found != ErrorCode::None) {
-        return found;
-    }
-
-    const usize paintCount = scratch.ids.Size();
-    scratch.planes.Clear();
-    scratch.weightLayers.Clear();
-    scratch.weights.Clear();
-    if (auto resized = scratch.planes.TryResize(paintCount * layers.Size()); !resized) {
-        return resized.Error();
-    }
-
-    if (auto resized = scratch.weightLayers.TryResize(layers.Size()); !resized) {
-        return resized.Error();
-    }
-
-    if (auto resized = scratch.weights.TryResize(paintCount * vertexCount); !resized) {
-        return resized.Error();
-    }
-
-    for (usize slot = 0; slot < layers.Size(); ++slot) {
-        Span<TerrainWeightMergePlane> row(scratch.planes.Data() + slot * paintCount, paintCount);
-        TerrainWeightMergeLayer input = TerrainWorldWeightInput(
-            edit.LayerAt(layers[slot]), *scratch.entries[slot], scratch.ids.View(), row);
-        input.visible = input.visible || forceVisible;
-        scratch.weightLayers[slot] = input;
-    }
-
-    auto merged =
-        output == TerrainLayerOpsMergeOutput::Final
-            ? TerrainMerge::MergeWeights(scratch.blends.View(), scratch.weightLayers.View(),
-                                         vertexCount, scratch.weights.View())
-            : TerrainMerge::MergeIntermediateWeights(scratch.blends.View(),
-                                                     scratch.weightLayers.View(), vertexCount,
-                                                     scratch.weights.View());
-    return merged ? ErrorCode::None : merged.Error();
+    return merge.MergeWeights(output, paintLayers);
 }
 
 // Collapse 결과 항목이다(5.5절 TN2d2b2 "Collapse 결과 항목"): i−1 사본에 합친 높이를 넣고 weight는
 // UE SetAlphaData 규칙(있던 평면은 제자리 값 바꾸기, 없던 칠 layer는 0이 아닐 때 끝에 더하기, 모두
 // 0인 평면은 alpha 평면이 없으면 빼기)으로 쓴다.
-Result<TerrainEditLayerData>
-TerrainLayerOpsCollapsedEntry(const TerrainInfo& info, const TerrainWorldEdit& edit, usize index,
-                              usize bottom, TerrainPaintLayerSource& paintLayers,
-                              TerrainLayerOpsCollapseScratch& scratch) noexcept {
+Result<TerrainEditLayerData> TerrainLayerOpsCollapsedEntry(const TerrainWorldEdit& edit,
+                                                           usize index, usize bottom,
+                                                           TerrainPaintLayerSource& paintLayers,
+                                                           TerrainEditLayerMerge& merge) noexcept {
     using EntryResult = Result<TerrainEditLayerData>;
     const usize layers[TerrainLayerOpsCollapsePairCount] = {bottom, bottom + 1};
     Array<uint16> heights(TerrainAllocator());
-    if (const ErrorCode merged = TerrainLayerOpsMergeLayers(
-            info, edit, index, Span<const usize>(layers), true,
-            TerrainLayerOpsMergeOutput::Intermediate, paintLayers, scratch, heights);
+    if (const ErrorCode merged = TerrainLayerOpsMergeBoth(
+            merge, index, Span<const usize>(layers), true,
+            TerrainEditLayerMergeOutput::Intermediate, paintLayers, heights);
         merged != ErrorCode::None) {
         return EntryResult::Failure(merged);
     }
@@ -452,15 +359,15 @@ TerrainLayerOpsCollapsedEntry(const TerrainInfo& info, const TerrainWorldEdit& e
     TerrainEditLayerData& result = cloned.Value();
     result.heights = Move(heights);
     const usize vertexCount = data.VertexCount();
-    for (usize paint = 0; paint < scratch.ids.Size(); ++paint) {
-        const Span<const uint8> plane(scratch.weights.Data() + paint * vertexCount, vertexCount);
-        TerrainEditLayerWeights* weights = result.FindWeights(scratch.ids[paint]);
+    for (usize paint = 0; paint < merge.PaintLayers().Size(); ++paint) {
+        const Span<const uint8> plane = merge.Weights(paint);
+        TerrainEditLayerWeights* weights = result.FindWeights(merge.PaintLayers()[paint]);
         if (weights == nullptr) {
             if (TerrainEditIsAllZero(plane)) {
                 continue;
             }
 
-            auto added = result.TryAddWeights(scratch.ids[paint], vertexCount);
+            auto added = result.TryAddWeights(merge.PaintLayers()[paint], vertexCount);
             if (!added) {
                 return EntryResult::Failure(added.Error());
             }
@@ -487,14 +394,14 @@ TerrainLayerOpsCollapsedEntry(const TerrainInfo& info, const TerrainWorldEdit& e
 // Collapse All 결과 항목이다(5.5절 TN2d2b2 "Collapse All 결과 항목"): 모든 layer 최종 병합의 높이,
 // 0번 height alpha 평면 사본, 0이 아닌 최종 칠 layer 평면(alpha 평면 없음).
 Result<TerrainEditLayerData>
-TerrainLayerOpsCollapsedAllEntry(const TerrainInfo& info, const TerrainWorldEdit& edit, usize index,
+TerrainLayerOpsCollapsedAllEntry(const TerrainWorldEdit& edit, usize index,
                                  Span<const usize> layers, TerrainPaintLayerSource& paintLayers,
-                                 TerrainLayerOpsCollapseScratch& scratch) noexcept {
+                                 TerrainEditLayerMerge& merge) noexcept {
     using EntryResult = Result<TerrainEditLayerData>;
     TerrainEditLayerData result;
-    if (const ErrorCode merged = TerrainLayerOpsMergeLayers(info, edit, index, layers, false,
-                                                            TerrainLayerOpsMergeOutput::Final,
-                                                            paintLayers, scratch, result.heights);
+    if (const ErrorCode merged = TerrainLayerOpsMergeBoth(merge, index, layers, false,
+                                                          TerrainEditLayerMergeOutput::Final,
+                                                          paintLayers, result.heights);
         merged != ErrorCode::None) {
         return EntryResult::Failure(merged);
     }
@@ -506,15 +413,14 @@ TerrainLayerOpsCollapsedAllEntry(const TerrainInfo& info, const TerrainWorldEdit
         return EntryResult::Failure(copied.Error());
     }
 
-    const usize vertexCount = data.VertexCount();
-    for (usize paint = 0; paint < scratch.ids.Size(); ++paint) {
-        const Span<const uint8> plane(scratch.weights.Data() + paint * vertexCount, vertexCount);
+    for (usize paint = 0; paint < merge.PaintLayers().Size(); ++paint) {
+        const Span<const uint8> plane = merge.Weights(paint);
         if (TerrainEditIsAllZero(plane)) {
             continue;
         }
 
         TerrainEditLayerWeights weights;
-        weights.layerInfo = scratch.ids[paint];
+        weights.layerInfo = merge.PaintLayers()[paint];
         if (auto copied = weights.weights.TryAppend(plane); !copied) {
             return EntryResult::Failure(copied.Error());
         }
@@ -528,7 +434,7 @@ TerrainLayerOpsCollapsedAllEntry(const TerrainInfo& info, const TerrainWorldEdit
 }
 
 // 맞바꾸기다(목록을 바꾼 뒤 — 할당 없음): component마다 그 자리 항목과 결과를 바꾼다. 자리의 GUID가
-// 다르거나 편집 원천이 없으면 불변식 위반 Error이고 첫 오류를 돌려준다(남은 component도 바꾼다).
+// 다르거나 편집 소스가 없으면 불변식 위반 Error이고 첫 오류를 돌려준다(남은 component도 바꾼다).
 Result<void> TerrainLayerOpsSwapResults(World& world, const TerrainLayerOpsStack& stack,
                                         StringView operation,
                                         Span<TerrainLayerOpsCollapseChange> changes) noexcept {
@@ -695,7 +601,8 @@ Result<void> CollapseTerrainEditLayer(World& world, ObjectHandle terrain, const 
                 stack.terrainGuid, operation, "reserve its entry positions", reserved.Error()));
         }
 
-        TerrainLayerOpsCollapseScratch scratch;
+        // 패치 layer는 이 조작의 두 layer가 되지 못한다(거절이 먼저 막는다).
+        TerrainEditLayerMerge merge(*info, edit, nullptr);
         usize bytes = 0;
         for (usize index = 0; index < edit.ComponentCount(); ++index) {
             auto bottomPosition = TerrainLayerOpsEntryPosition(edit, stack, index, bottomGuid);
@@ -708,8 +615,7 @@ Result<void> CollapseTerrainEditLayer(World& world, ObjectHandle terrain, const 
                 return Result<void>::Failure(topPosition.Error());
             }
 
-            auto collapsed =
-                TerrainLayerOpsCollapsedEntry(*info, edit, index, bottom, paintLayers, scratch);
+            auto collapsed = TerrainLayerOpsCollapsedEntry(edit, index, bottom, paintLayers, merge);
             if (!collapsed) {
                 return Result<void>::Failure(TerrainLayerOpsFailed(
                     stack.terrainGuid, operation, "merge the two edit layers", collapsed.Error()));
@@ -815,6 +721,8 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
     const usize layerCount = stack.layers.Size();
     Array<TerrainLayerOpsCollapseChange> changes(TerrainAllocator());
     Array<ObjectHandle> components(TerrainAllocator());
+    // 항목을 뺄 layer다(위 layer부터). 데이터를 저장하지 않는 layer는 없다.
+    Array<Guid> stored(TerrainAllocator());
     // 없앨 layer 객체다(위 layer부터 — UE 지우기 순).
     Array<ObjectHandle> objects(TerrainAllocator());
     if (auto reserved = objects.TryReserve(layerCount - 1); !reserved) {
@@ -826,6 +734,8 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
         (void)objects.TryPushBack(stack.layers[layerIndex]);
     }
 
+    // 이 레벨들의 패치는 남는 layer에 굽지 못한다.
+    Array<AssetId> unloadedLevels(TerrainAllocator());
     {
         auto opened = TerrainLayerOpsOpenEdit(world, stack, operation, sink);
         if (!opened) {
@@ -866,11 +776,43 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
             layers[layerIndex] = layerIndex;
         }
 
-        TerrainLayerOpsCollapseScratch scratch;
+        auto patches = edit.PatchesBelow(layerCount);
+        if (!patches) {
+            return Result<void>::Failure(TerrainLayerOpsFailed(
+                stack.terrainGuid, operation, "read the terrain patches", patches.Error()));
+        }
+
+        Array<IntVec2> keys(TerrainAllocator());
+        for (usize index = 0; index < componentCount; ++index) {
+            if (auto added = keys.TryPushBack(edit.ComponentKey(index)); !added) {
+                return Result<void>::Failure(TerrainLayerOpsFailed(
+                    stack.terrainGuid, operation, "list its components", added.Error()));
+            }
+        }
+
+        for (const TerrainMergeKind kind :
+             {TerrainMergeKind::Heightmap, TerrainMergeKind::Weightmap}) {
+            if (auto loaded = edit.LoadPatchImages(layerCount, keys.View(), kind); !loaded) {
+                return Result<void>::Failure(TerrainLayerOpsFailed(
+                    stack.terrainGuid, operation, "read the terrain patches", loaded.Error()));
+            }
+        }
+
+        if (auto listed = ListUnloadedPatchLevels(edit, unloadedLevels); !listed) {
+            return Result<void>::Failure(TerrainLayerOpsFailed(
+                stack.terrainGuid, operation, "read the terrain patches", listed.Error()));
+        }
+
+        TerrainEditLayerMerge merge(*info, edit, patches.Value());
         usize bytes = 0;
         for (usize index = 0; index < componentCount; ++index) {
             const TerrainComponentEditData& data = edit.EditData(index);
             for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
+                if (!edit.LayerAt(layerIndex).state.storesData) {
+                    positions[index * layerCount + layerIndex] = TerrainLayerOpsNoEntry;
+                    continue;
+                }
+
                 auto position =
                     TerrainLayerOpsEntryPosition(edit, stack, index, stack.guids[layerIndex]);
                 if (!position) {
@@ -881,8 +823,8 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
                 bytes += TerrainLayerOpsEntryBytes(data.layers[position.Value()]);
             }
 
-            auto collapsed = TerrainLayerOpsCollapsedAllEntry(*info, edit, index, layers.View(),
-                                                              paintLayers, scratch);
+            auto collapsed =
+                TerrainLayerOpsCollapsedAllEntry(edit, index, layers.View(), paintLayers, merge);
             if (!collapsed) {
                 return Result<void>::Failure(TerrainLayerOpsFailed(
                     stack.terrainGuid, operation, "merge the edit layers", collapsed.Error()));
@@ -906,6 +848,15 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
         // 위 layer부터 지운다(UE CollapseAllEditLayers). 자리는 그때 자리다: 앞에서 뺀 항목 가운데
         // 더 앞 자리에 있던 것만큼 당긴다.
         for (usize layerIndex = layerCount - 1; layerIndex > 0; --layerIndex) {
+            if (!edit.LayerAt(layerIndex).state.storesData) {
+                continue;
+            }
+
+            if (auto noted = stored.TryPushBack(stack.guids[layerIndex]); !noted) {
+                return Result<void>::Failure(TerrainLayerOpsFailed(
+                    stack.terrainGuid, operation, "list the removed layers", noted.Error()));
+            }
+
             for (usize index = 0; index < componentCount; ++index) {
                 const usize original = positions[index * layerCount + layerIndex];
                 usize position = original;
@@ -948,9 +899,9 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
     }
 
     ErrorCode first = ErrorCode::None;
-    for (usize layerIndex = layerCount - 1; layerIndex > 0; --layerIndex) {
-        if (auto removed = TerrainLayerOpsRemoveEntries(world, stack, operation, components.View(),
-                                                        stack.guids[layerIndex]);
+    for (const Guid& guid : stored) {
+        if (auto removed =
+                TerrainLayerOpsRemoveEntries(world, stack, operation, components.View(), guid);
             !removed && first == ErrorCode::None) {
             first = removed.Error();
         }
@@ -965,6 +916,7 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
         return destroyed;
     }
 
+    WarnUnloadedPatchLevels(stack.terrainGuid, "collapsed", unloadedLevels.View());
     return TerrainLayerOpsRequestMerge(world, stack, operation,
                                        TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
 }

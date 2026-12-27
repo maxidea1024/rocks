@@ -20,9 +20,11 @@ struct EditorViewportModifiers {
     bool control = false;
     bool shift = false;
     bool alt = false;
+    // Windows 키나 Mac Cmd다.
+    bool super = false;
 
     bool Any() const noexcept {
-        return control || shift || alt;
+        return control || shift || alt || super;
     }
 };
 

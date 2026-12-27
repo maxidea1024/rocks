@@ -159,6 +159,12 @@ public:
         return {};
     }
 
+    // 이 단계의 조작이 새로 만든 객체다(TransactionHistory::AppendCreated). 만든 Actor와
+    // Component는 그 아래의 객체도 든다. 지우기와 옮기기는 비었다. 기본은 없음이다.
+    virtual Span<const ObjectHandle> CreatedObjects() const noexcept {
+        return {};
+    }
+
     // 지금 쥔 스냅샷 byte다(스냅샷 예산 — TransactionLimits::maxSnapshotBytes).
     virtual usize SnapshotBytes() const noexcept {
         return 0;
