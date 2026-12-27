@@ -34,6 +34,7 @@ constexpr int32 SlotMarker = 2;
 constexpr Vec3d SlotOffset{10.0, -20.0, 30.0};
 constexpr uint8 ConditionDepth = 3;
 constexpr uint8 PreconditionDepth = 1;
+constexpr float DrawnSize = 25.0f;
 
 // 자리에 넣는 엔진의 값 셋을 기본값과 다르게 채운다. 이어지는 자리는 1번이다.
 bool FillEngineData(DefinitionScene& scene, ObjectHandle slot) noexcept {
@@ -111,6 +112,9 @@ bool FillDefinition(DefinitionScene& scene) noexcept {
     }
 
     slot->name = name.Value();
+    slot->debugColor = Color::Red();
+    slot->debugShape = SmartObjectSlotShape::Rectangle;
+    slot->debugSize = DrawnSize;
 #endif
     slot->offset = SlotOffset;
     slot->rotation = Rotator<double>(0.0, 90.0, 0.0);
@@ -196,7 +200,13 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     CHECK(plain->id == Guid(DefinitionScene::DefinitionId, 2) && plain->enabled);
     CheckEngineData(scene, *plain);
 #if ROCKS_WITH_EDITOR_DATA
-    CHECK(slot->name.IsNone() == (kind == PackageKind::Cooked));
+    // 편집기 전용 값은 쿠킹하지 않는다.
+    const bool cooked = kind == PackageKind::Cooked;
+    CHECK(slot->name.IsNone() == cooked);
+    CHECK(slot->debugColor == (cooked ? Color::Yellow() : Color::Red()));
+    CHECK(slot->debugShape ==
+          (cooked ? SmartObjectSlotShape::Circle : SmartObjectSlotShape::Rectangle));
+    CHECK(slot->debugSize == (cooked ? SmartObjectSlotDefinition::DefaultDebugSize : DrawnSize));
 #endif
     CHECK(slot->offset == SlotOffset);
     CHECK(slot->rotation == Rotator<double>(0.0, 90.0, 0.0));

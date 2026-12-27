@@ -296,18 +296,27 @@ Result<void> SmartObjectCollectionComponent::OnLevelSaving() noexcept {
         return gathered;
     }
 
-    if (gather.FirstCollection() != Handle()) {
+    const bool first = gather.FirstCollection() == Handle();
+    if (!first) {
         Log::Warning(LogSmartObjects,
                      "The smart object collection of actor {Owner} is emptied: actor {First} "
                      "already collects the smart objects of this level and world layers",
                      world.GetEntityId(GetOwner()),
                      world.GetEntityId(gather.FirstCollectionActor()));
-        entries_.Clear();
-        return Result<void>::Success();
     }
 
-    entries_ = gather.TakeEntries();
-    return Result<void>::Success();
+    // 등록한 객체와 로드한 정의는 옛 목록의 순서를 따른다. 목록을 바꾸기 전에 놓는다.
+    if (active_) {
+        ReleaseEntries();
+    }
+
+    if (first) {
+        entries_ = gather.TakeEntries();
+    } else {
+        entries_.Clear();
+    }
+
+    return active_ ? LoadEntries() : Result<void>::Success();
 }
 
 } // namespace rocks

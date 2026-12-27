@@ -169,6 +169,34 @@ TEST(SpringArmEdit_MovesTheArmEnd) {
     CHECK(ArmEnd(rig) == -SpringArmComponent::DefaultTargetArmLength);
 }
 
+// 실행 중 API의 통지 안에서 한 편집의 효과도 남는다(Docs/Design/WorldEditing.ko.md 3.1절 3항).
+TEST(SpringArmEdit_KeepsAnEditMadeInsideANotification) {
+    ComponentEditRig rig;
+    REQUIRE(rig.ready && rig.Add<SpringArmComponent>());
+    {
+        NotifiedEdit nested(rig, "enableCameraLag",
+                            [&]() noexcept { return rig.Edit("targetArmLength", 500.0); });
+        REQUIRE(rig.Of<SpringArmComponent>([](SpringArmComponent& arm) noexcept {
+            arm.SetEnableCameraLag(!arm.HasCameraLag());
+            return true;
+        }));
+        CHECK(nested.Edited());
+    }
+
+    CHECK(rig.world->DeferredEditEffectCount() == 1);
+    REQUIRE(rig.Frame());
+    CHECK(ArmEnd(rig) == -500.0);
+
+    // API가 부르기 전에 미뤄 둔 편집도 그대로 남는다.
+    REQUIRE(rig.Edit("targetArmLength", 700.0));
+    REQUIRE(rig.Of<SpringArmComponent>([](SpringArmComponent& arm) noexcept {
+        arm.SetEnableCameraLag(!arm.HasCameraLag());
+        return true;
+    }));
+    REQUIRE(rig.Frame());
+    CHECK(ArmEnd(rig) == -700.0);
+}
+
 TEST(SpringArmEdit_ClampsToTheUnrealRange) {
     ComponentEditRig rig;
     REQUIRE(rig.ready && rig.Add<SpringArmComponent>());

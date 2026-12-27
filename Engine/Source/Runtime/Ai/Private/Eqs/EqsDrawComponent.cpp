@@ -1,7 +1,6 @@
 #include "../AiLog.h"
 #include "../Debugger/EqsItemMarks.h"
 #include "EqsDrawSource.h"
-#include "EqsEditorSelection.h"
 
 #include <Ai/Eqs/EqsDrawComponent.h>
 #include <Base/Compiler.h>
@@ -9,6 +8,7 @@
 #include <World/Debug/DebugTextBatch.h>
 #include <World/Debug/LineBatcher.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/EditorActorSelection.h>
 
 namespace rocks {
 
@@ -95,7 +95,7 @@ bool EqsDrawComponent::IsShown() const noexcept {
 
     World& world = GetWorld();
     return world.Kind() != WorldKind::Editor || !drawOnlyWhenSelected || style_.drawUnselected ||
-           detail::IsSelectedInEditor(world, GetOwner());
+           IsActorSelectedInEditor(world, GetOwner());
 }
 
 void EqsDrawComponent::DrawItems(LineBatcher& out) noexcept {

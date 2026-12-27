@@ -52,7 +52,8 @@ struct QueuedJob {
 };
 
 TaskJobSystem::TaskJobSystem(WorkerScheduler* scheduler, JPH::uint maxJobs, JPH::uint maxBarriers)
-    : JPH::JobSystemWithBarrier(maxBarriers), scheduler_(scheduler), deferred_(TaskAllocator()) {
+    : JPH::JobSystemWithBarrier(maxBarriers), scheduler_(scheduler), submitted_(TaskAllocator()),
+      deferred_(TaskAllocator()) {
     jobs_.Init(maxJobs, maxJobs);
     // worker 수 + barrier에서 기다리며 job을 실행하는 호출 thread(Jolt JobSystemThreadPool과 같다).
     if (scheduler_ != nullptr) {
@@ -128,6 +129,9 @@ void TaskJobSystem::QueueJob(Job* job) {
         if (body) {
             auto submitted = scheduler_->Submit(Move(body.Value()));
             if (submitted) {
+                // 목록에 넣지 못하면 회수하지 못할 뿐이다. 그 Task는 끝날 때까지 기다린다.
+                platform::LockGuard lock(outstandingMutex_);
+                (void)submitted_.TryPushBack(Move(submitted.Value()));
                 return;
             }
         }
@@ -199,7 +203,27 @@ uint32 TaskJobSystem::OutstandingTasks() const noexcept {
     return outstanding_;
 }
 
+void TaskJobSystem::RevokePendingTasks() noexcept {
+    for (;;) {
+        WorkerTaskHandle task;
+        {
+            platform::LockGuard lock(outstandingMutex_);
+            auto popped = submitted_.TryPopBack();
+            if (!popped) {
+                return;
+            }
+
+            task = Move(popped.Value());
+        }
+
+        // 회수하면 capture를 정리하며 TaskFinished를 부르므로 잠금 밖에서 한다. 이미 돌거나 끝난
+        // Task면 아무 일도 없다.
+        (void)task.TryRevoke();
+    }
+}
+
 void TaskJobSystem::WaitForOutstandingTasks() noexcept {
+    RevokePendingTasks();
     {
         platform::LockGuard lock(outstandingMutex_);
         while (outstanding_ != 0) {
