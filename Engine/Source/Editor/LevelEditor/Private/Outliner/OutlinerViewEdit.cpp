@@ -458,18 +458,28 @@ void OutlinerView::BeginRename(uint32 user, bool deferred) noexcept {
 }
 
 void OutlinerView::DeleteSelection() noexcept {
+    // viewport의 Delete와 같은 길이다(47.6.1절 9 — 컴포넌트를 골랐으면 컴포넌트를 지운다).
+    deletion_.Run(
+        {.source = worldSource_,
+         .from = *this,
+         .shaper = shaper_,
+         .run = LevelDeletion::DeleteFunction::CreateRaw(this, &OutlinerView::DeleteSelected)});
+}
+
+CommandResult OutlinerView::DeleteSelected(const OutlinerEditTarget& target) noexcept {
     Array<Guid> folders(allocator_);
-    const WorldDocument* document = worldSource_.Document();
-    if (document == nullptr || !SelectedFolders(folders)) {
-        return;
+    if (!SelectedFolders(folders)) {
+        CommandResult failed;
+        failed.status = CommandStatus::Failed;
+        failed.error = ErrorCode::OutOfMemory;
+        failed.revision = target.document->Revision();
+        return failed;
     }
 
-    // viewport의 Delete와 같은 길이다(47.6.1절 9 — 컴포넌트를 골랐으면 컴포넌트를 지운다). 폴더도
-    // 골랐으면 한 기록으로 함께 지운다(46.5절).
-    WarnOutlinerCommand(folders.IsEmpty() ? LevelSelection::Delete(Target())
-                                          : OutlinerFolderActions::Delete(
-                                                Target(), document->Revision(), folders.View()),
-                        "delete the selection");
+    // 폴더도 골랐으면 한 기록으로 함께 지운다(46.5절).
+    return folders.IsEmpty()
+               ? LevelSelection::Delete(target)
+               : OutlinerFolderActions::Delete(target, target.document->Revision(), folders.View());
 }
 
 Result<void> OutlinerView::BuildCommands() noexcept {

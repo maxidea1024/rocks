@@ -194,6 +194,10 @@ public:
         return Result<void>::Success();
     }
 
+    bool IsOpen() const noexcept {
+        return open_ != 0;
+    }
+
     uint32 opens = 0;
 
 private:

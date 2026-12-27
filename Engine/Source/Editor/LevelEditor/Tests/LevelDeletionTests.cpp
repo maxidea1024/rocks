@@ -1,0 +1,250 @@
+#include "../Private/Outliner/OutlinerLevelTarget.h"
+#include "../Private/Selection/LevelDeletion.h"
+#include "LevelScriptStageTestSupport.h"
+
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/WorldEditing/EntityReferenceRead.h>
+#include <Object/PropertyPath.h>
+#include <TestSupport/Test.h>
+#include <ToolElements/Dialogs/CustomDialog.h>
+#include <World/Component.generated.h>
+#include <WorldTestFixtures/EntityReferenceFixture.generated.h>
+
+// 레벨에서 고른 것을 지우기 전에 묻는 시험이다(Docs/Design/LevelScript 11.10절 "지우기 경고"):
+// 레벨 스크립트가 가리키지 않으면 바로 지움, 묻고 지움과 취소, 저장되는 참조를 함께 비우고 되돌림,
+// 컴포넌트를 고른 때, 묻는 사이 바뀐 문서, 놓기.
+#if ROCKS_WITH_EDITOR_DATA
+
+using namespace rocks;
+
+namespace level_deletion_tests_file {
+
+using namespace level_script_test;
+using editor::LevelDeletion;
+using editor::OutlinerEditTarget;
+using world_fixture::EntityReferenceProbeComponent;
+
+namespace {
+
+constexpr usize DeleteButton = 0;
+constexpr usize CancelButton = 1;
+
+struct DeletionBench {
+    explicit DeletionBench(AssetEnv& env) noexcept : stage(env) {
+        auto made = UniquePtr<LevelDeletion>::TryMake(env.allocator, env.allocator);
+        REQUIRE(made);
+        deletion = Move(made.Value());
+    }
+
+    editor::EditorLevelSession& Levels() noexcept {
+        return *stage.bench.scene.levels;
+    }
+
+    World& Edited() noexcept {
+        return stage.bench.Edited();
+    }
+
+    void Select(ObjectHandle object) noexcept {
+        const ObjectHandle one[] = {object};
+        CHECK(editor::OutlinerActions::Select(
+                  editor::MakeOutlinerLevelTarget(stage.allocator, Levels()), one)
+                  .IsSuccess());
+    }
+
+    void Run(LevelDeletion::DeleteFunction run = {}) noexcept {
+        deletion->Run({.source = Levels(),
+                       .from = *stage.bench.window.root,
+                       .shaper = stage.bench.window.shaper,
+                       .run = Move(run)});
+    }
+
+    bool Exists(ObjectHandle actor) noexcept {
+        return !Edited().GetOwningActor(actor).IsNull() && !Edited().IsPendingDestroy(actor);
+    }
+
+    void Undo() noexcept {
+        CHECK(Levels().Commands().Undo(stage.bench.scene.Header()).IsSuccess());
+    }
+
+    // 레벨 스크립트 아래에 저장되는 참조를 가진 컴포넌트를 둔다.
+    ObjectHandle AddProbe(ObjectHandle target) noexcept {
+        auto added = Edited().AddComponent<EntityReferenceProbeComponent>(stage.bench.Script());
+        CHECK(added);
+        const ObjectHandle part = added ? added.Value() : ObjectHandle{};
+        auto grown = Edited().With<EntityReferenceProbeComponent>(
+            part, [&](EntityReferenceProbeComponent& value) noexcept {
+                CHECK(value.keyed.FindOrAdd(int32{7}, SoftEntityId(stage.allocator)));
+            });
+        CHECK(grown);
+        for (const StringView text : SavedPaths) {
+            PropertyPathBuffer path;
+            Parse(part, text, path);
+            const ObjectHandle holders[] = {part};
+            CHECK(Levels()
+                      .Commands()
+                      .SetEntityReference(stage.bench.scene.Header(), holders, path.View(), target)
+                      .IsSuccess());
+        }
+
+        return part;
+    }
+
+    void Parse(ObjectHandle holder, StringView text, PropertyPathBuffer& out) noexcept {
+        CHECK(ParsePropertyPath(Edited().Objects(), Edited().Access(), holder, text, out));
+    }
+
+    // holder의 저장되는 참조가 모두 object를 가리키는지다(null이면 비었는지).
+    bool AllSaved(ObjectHandle holder, ObjectHandle object) noexcept {
+        for (const StringView text : SavedPaths) {
+            PropertyPathBuffer path;
+            Parse(holder, text, path);
+            auto read = editor::ReadEntityReference(Edited(), holder, path.View(), stage.allocator);
+            if (!read || read.Value().isMissing || read.Value().object != object) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    static constexpr StringView SavedPaths[] = {"target", "keyed[7]"};
+
+    StageBench stage;
+    UniquePtr<LevelDeletion> deletion;
+};
+
+} // namespace
+
+TEST(LevelDeletion_DeletesWithoutAsking) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeletionBench bench(env);
+    const ObjectHandle other = bench.stage.Spawn("Other");
+    bench.stage.Point(bench.stage.gate);
+    bench.Select(other);
+    const usize records = bench.stage.bench.Records();
+    bench.Run();
+    CHECK(bench.deletion->Dialog() == nullptr);
+    CHECK(!bench.Exists(other));
+    CHECK(bench.stage.bench.Records() == records + 1);
+    CHECK(bench.Exists(bench.stage.gate));
+}
+
+TEST(LevelDeletion_AsksForAReferencedActor) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeletionBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    bench.stage.Point(gate);
+    bench.Select(gate);
+    const usize records = bench.stage.bench.Records();
+    bench.Run();
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    // 묻는 동안에는 지우지 않고, 다시 불러도 창은 하나다.
+    ui::CustomDialog* const dialog = bench.deletion->Dialog();
+    bench.Run();
+    CHECK(bench.deletion->Dialog() == dialog);
+    CHECK(bench.Exists(gate));
+
+    REQUIRE(dialog->PressButton(CancelButton));
+    CHECK(bench.deletion->Dialog() == nullptr);
+    CHECK(bench.Exists(gate));
+    CHECK(bench.stage.bench.Records() == records);
+
+    bench.Run();
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    REQUIRE(bench.deletion->Dialog()->PressButton(DeleteButton));
+    CHECK(!bench.Exists(gate));
+    CHECK(bench.stage.bench.Records() == records + 1);
+    // 객체 참조는 되돌리면 다시 이어진다.
+    bench.Undo();
+    CHECK(bench.Exists(gate));
+    CHECK(bench.stage.Pointed() == gate);
+}
+
+TEST(LevelDeletion_ClearsSavedReferences) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeletionBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    const ObjectHandle part = bench.AddProbe(gate);
+    REQUIRE(bench.AllSaved(part, gate));
+    bench.Select(gate);
+    const usize records = bench.stage.bench.Records();
+    bench.Run();
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    REQUIRE(bench.deletion->Dialog()->PressButton(DeleteButton));
+    CHECK(!bench.Exists(gate));
+    CHECK(bench.AllSaved(part, {}));
+    // 지우기와 비우기가 실행 취소 하나다.
+    CHECK(bench.stage.bench.Records() == records + 1);
+    bench.Undo();
+    CHECK(bench.Exists(gate));
+    CHECK(bench.AllSaved(part, gate));
+}
+
+TEST(LevelDeletion_RunsTheGivenCommand) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeletionBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    const ObjectHandle part = bench.AddProbe(gate);
+    bench.Select(gate);
+    const usize records = bench.stage.bench.Records();
+    uint32 runs = 0;
+    // 지우지 못하면 참조도 그대로다.
+    bench.Run(
+        LevelDeletion::DeleteFunction::CreateLambda([&runs](const OutlinerEditTarget&) noexcept {
+            ++runs;
+            editor::CommandResult result;
+            result.status = editor::CommandStatus::Rejected;
+            return result;
+        }));
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    CHECK(runs == 0);
+    REQUIRE(bench.deletion->Dialog()->PressButton(DeleteButton));
+    CHECK(runs == 1);
+    CHECK(bench.Exists(gate));
+    CHECK(bench.AllSaved(part, gate));
+    CHECK(bench.stage.bench.Records() == records);
+}
+
+TEST(LevelDeletion_DeletesAComponentWithoutAsking) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeletionBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    auto added = bench.Edited().AddComponent<EntityReferenceProbeComponent>(gate);
+    REQUIRE(added);
+    bench.stage.Point(gate);
+    bench.Select(added.Value());
+    bench.Run();
+    CHECK(bench.deletion->Dialog() == nullptr);
+    CHECK(bench.Exists(gate));
+    CHECK(!bench.Exists(added.Value()));
+}
+
+TEST(LevelDeletion_StopsWhenTheLevelChanged) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeletionBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    bench.stage.Point(gate);
+    bench.Select(gate);
+    bench.Run();
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    (void)bench.stage.Spawn("Late");
+    REQUIRE(bench.deletion->Dialog()->PressButton(DeleteButton));
+    CHECK(bench.Exists(gate));
+
+    // 놓으면 창이 닫히고 지우지 않는다.
+    bench.Run();
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    bench.deletion.Reset();
+    CHECK(!bench.stage.bench.window.modals->IsOpen());
+    CHECK(bench.Exists(gate));
+}
+
+} // namespace level_deletion_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

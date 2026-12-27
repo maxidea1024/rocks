@@ -2,6 +2,7 @@
 
 #include "../LevelScript/LevelScriptActorEvent.h"
 #include "../Modes/LevelEditCommands.h"
+#include "../Selection/LevelDeletion.h"
 #include "../Selection/LevelSelection.h"
 #include "OutlinerActions.h"
 #include "OutlinerModel.h"
@@ -283,7 +284,9 @@ public:
     // 무시다.
     void BeginRename(uint32 user, bool deferred) noexcept;
     // 고른 Actor(컴포넌트)와 폴더를 지운다(Delete 명령 — 기록 하나, 폴더 안의 것은 남는다).
+    // 레벨 스크립트가 가리키는 Actor가 있으면 먼저 묻는다(LevelDeletion).
     void DeleteSelection() noexcept;
+    CommandResult DeleteSelected(const OutlinerEditTarget& target) noexcept;
 
     // 고른 것을 넣은 새 폴더를 만들고 그 행을 골라 이름 편집을 연다(46.5절 — 도구 줄 단추·문맥
     // 메뉴, UE SSceneOutliner::CreateFolder). 레벨이 없으면 Warning이다.
@@ -622,6 +625,7 @@ private:
     ClassIconCache classIcons_;
     // Generic 편집 명령을 모드에 먼저 묻는다(commands_가 가리킨다).
     LevelEditCommands edits_;
+    LevelDeletion deletion_;
     SharedPtr<ui::CommandList> commands_;
     // LevelEditor 셋 목록이다(선택 단축키 — 없을 수 있다).
     SharedPtr<ui::CommandList> levelCommands_;

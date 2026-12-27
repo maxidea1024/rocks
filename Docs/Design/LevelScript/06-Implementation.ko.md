@@ -136,7 +136,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4d3 | 편집 보내기: VS Code면 URI 하나(`SourceCodeAccess`), 다른 편집기면 `EditLevelScript`로 얻은 원문을 파일에 쓴다(`SendLevelScriptEdit`) | 끝(2026-12-28, 병합 전 — 설정을 읽는 시험은 엔진 빌드 때 돌린다) |
 | LS4d4 | 명령과 화면: 필드 이름 정하기, 이름 창, 컴파일된 필드 기다리기와 값 지정, Outliner 메뉴 | 끝(2026-12-28, 병합 전 — 레벨을 여는 시험과 화면은 엔진 빌드 때 돌린다) |
 | LS4d5 | VS Code 확장이 요청을 맞는 창으로 넘기기(`folder` 키 — 4.8절 "언어 서버 채널"). Game Play 세션이 구현하고 Sparks 세션이 리뷰한다(합의 2026-12-28) | Sparks EI13b push |
-| LS4d6 | 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1)) | LS4d4 |
+| LS4d6 | 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1)) | 끝(2026-12-28, 병합 전 — 시험은 엔진 빌드 때 돌린다. 실제 Sparks 필드로 뜬 창의 확인은 LS4e) |
 | LS4e | 창 self-test와 스냅숏 확인, 실제 VS Code 확인(별도 사용자 폴더와 별도 데스크톱) | LS4d2–LS4d6 |
 
 - **되돌리기(LS4b1)**: 바꾸기 하나는 구조 기록 둘이다 — 옛것을 없앤 기록과 새것을 만든 기록. 액터의 기록(`SubtreeRecord` — [RocksStrata 17장](../RocksStrata/17-StructuralChanges.ko.md))을 그대로 쓰고 루트 종류 `LevelScript`만 더한다. 그래서 undo·redo가 같은 handle, 이름, Level 안의 자리, 값, 다른 객체가 가리키던 weak 참조를 되살린다.
@@ -155,7 +155,6 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - 실패하면 `DestroyObjects`와 같은 규칙으로 되돌린다: 바깥 Transaction이 없으면 취소하고, 있으면 선택만 되돌리고 바깥이 취소한다.
   - 레벨 스크립트가 없는데 지우라고 하면 기록 없이 성공이다.
   - `SpawnActor`와 `DestroyObjects`는 WorldSettings처럼 레벨 스크립트를 Warning과 함께 거부한다. 하나라도 들어 있으면 `DestroyObjects`는 아무것도 지우지 않는다. `ActorFolders`의 만들기·옮기기도 대상에 레벨 스크립트가 있으면 `InvalidTarget`이다.
-- 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1))는 참조를 만드는 LS4d6에서 넣는다.
 - 같은 패키지의 최상위 선언, 그리고 Sparks가 이미 쓰는 타입 이름(`World`, `Actor` 등)은 클래스 이름 충돌로 본다. LS4c가 `PickLevelScriptName`의 질문을 새 파일 검사(아래 LS4c3)로 답한다. 기반이 Sparks 클래스면 그 모듈의 최상위 선언도 충돌이다. import가 그 이름을 모두 도입해 겹치면 컴파일되지 않는다(SL 3.4절). 기반에서 물려받는 멤버 이름도 같다(`Enabled`, `Components`, 기반의 `fn Intro` 등). 클래스 이름이 물려받은 멤버와 같으면 S0310이다.
 - **새 파일의 내용(LS4c1)**: 기반이 C++ 클래스면 import 줄이 없다. Sparks 클래스면 `import <경로>;` 줄과 빈 줄을 앞에 두고, 다른 패키지면 경로 앞에 패키지 이름을 붙인다. 쓸 수 없는 기반은 파일을 만들기 전에 까닭을 보이고 멈춘다: Sparks에서 상속할 수 없는 C++ 클래스(노출되지 않음, `NotScriptExtensible`, 구현하지 않은 추상 함수가 있음), 대상 패키지가 core(4.8절), `open class`가 아님, 기반의 패키지가 대상 manifest의 `dependencies`에 없음. manifest를 대신 고치지 않는다.
 
@@ -198,6 +197,12 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - 이름: Actor의 표시 이름을 4.8절 규칙으로 바꾸고, 겹치면 번호를 붙인다. 겹치는지는 LS4c3처럼 필드를 넣은 원문을 컴파일해 답한다(`nameTaken`). 원문에 이름과 타입이 같은 필드가 이미 있어도 겹친 것으로 본다. 기다리는 필드의 이름도 뺀다. 버린 글자가 있거나 비었으면 이름 창을 띄운다. 창은 새 레벨 스크립트의 이름 창과 같은 것이고 패키지 칸이 없다.
   - 기다리기: 새 필드를 넣을 때만 기다린다. LS4c의 기다리기(`LevelScriptWait`)를 함께 쓰고, 다른 것은 할 일(`LevelScriptWaitTask`)뿐이다. 여러 Actor를 잇달아 넣을 수 있도록 필드마다 하나씩 기다린다. 레벨 스크립트의 클래스에서 그 이름의 필드를 찾으면 고른 Actor를 지정한다. 값 지정은 실행 취소 하나다.
   - Actor는 `EntityRef`로 기억한다. "막힘"이 풀려 레벨을 다시 열어도 같은 Actor를 찾는다. Actor가 그사이 지워졌거나 지정이 거부되면 까닭을 보인 뒤 끝낸다. 필드에 이미 다른 값이 있거나 레벨 스크립트의 클래스가 바뀌었으면 사용자가 고른 것이므로 조용히 끝낸다.
+- **지우기 경고(LS4d6)**: 레벨 스크립트가 가리키는 Actor를 지우려 하면 먼저 묻는다(UE `SDeleteReferencedActorDialog`의 "Delete Referenced Actor"). 레벨 viewport, Modes 패널, Outliner의 Delete가 모두 `LevelDeletion`을 거친다. UE는 Actor마다 묻지만 여기서는 한 번만 묻는다. 여럿을 지울 때 같은 창이 되풀이되지 않는다.
+  - 찾는 곳(`FindLevelScriptUses`): 편집 중인 레벨의 레벨 스크립트와 그 아래 객체(Component 등)의 저장되는 값이다. 객체 참조(강한·weak)와 `SoftEntityId`를 배열, Map, struct 안까지 본다. Actor의 Component를 가리켜도 그 Actor의 참조로 센다. 원문의 코드가 이름으로 찾는 Actor는 알 수 없다.
+  - 창은 참조마다 한 줄 "Gate (Gate)"(Actor 이름과 필드 이름)를 보인다. 같은 필드의 여러 원소는 한 줄이고, 10줄이 넘으면 나머지는 수만 적는다. 단추는 Delete와 Cancel이다.
+  - 가리키지 않는 Actor와 Component를 지울 때는 묻지 않는다. 참조를 읽지 못했거나 창을 띄우지 못하면 지우지 않고 Warning을 남긴다. 묻는 사이 문서가 바뀌어도 지우지 않는다.
+  - 객체 참조는 Actor를 지우면 저절로 비고, 되돌리면 다시 이어진다. `SoftEntityId`는 값이 남아 레벨의 저장을 막으므로(LS2-D1) 지우기와 같은 실행 취소로 비운다. 비울 수 없는 필드(편집할 수 없는 필드)는 Warning을 남기고 지운 것은 그대로 둔다. 레벨을 저장할 때 그 필드를 다시 알린다.
+  - prefab 배치를 지우면 펼친 Actor도 사라지지만, 펼친 Actor를 가리키는 참조는 묻지 않는다. 배치 자체를 가리키는 참조만 본다.
 
 ### 11.11 시험(LS1)
 

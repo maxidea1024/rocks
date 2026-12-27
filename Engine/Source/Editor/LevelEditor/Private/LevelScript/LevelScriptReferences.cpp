@@ -1,6 +1,7 @@
 #include "LevelScriptReferences.h"
 
 #include "../Outliner/OutlinerActions.h"
+#include "LevelScriptActorName.h"
 #include "LevelScriptEditSender.h"
 #include "LevelScriptFields.h"
 #include "LevelScriptNames.h"
@@ -107,20 +108,6 @@ bool HasEvent(const LevelScriptReferenceType& type, StringView event) noexcept {
     }
 
     return false;
-}
-
-// 화면에 보이는 Actor의 이름이다(없으면 클래스 이름).
-Result<void> ReadActorName(World& world, ObjectHandle actor, String& out) noexcept {
-    Result<void> named = Result<void>::Success();
-    auto read = world.With<Actor>(
-        actor, [&](Actor& value) noexcept { named = out.TryAssign(value.Label()); });
-    if (!read || !named || !out.IsEmpty()) {
-        return read ? Move(named) : Move(read);
-    }
-
-    auto lease = world.Objects().AcquireType(world.Access(), actor);
-    return lease ? out.TryAssign(LevelScriptTypeName(lease.Value().Schema()))
-                 : Result<void>::Failure(lease.Error());
 }
 
 } // namespace
