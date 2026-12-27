@@ -1,12 +1,14 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Animation/ClipEventSettings.h>
 #include <Animation/Composition/AnimationLinkMethod.h>
 #include <Animation/Skeleton.h>
 #include <AssetRuntime/BulkData.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Time/FrameRate.h>
 #include <Curves/TangentCurve.h>
+#include <Object/InstancedStruct.h>
 #include <Object/ObjectRefs.h>
 
 // 애니메이션 클립 에셋이다(Docs/Design/MeshAnimationAssets 7절·7.5절, UE UAnimSequenceBase·
@@ -69,7 +71,8 @@ enum class ClipEventFilterType : uint8 {
 };
 
 // 클립 이벤트 하나다(UE FAnimNotifyEvent — 7.3절). duration > 0이면 구간 이벤트다. 시간은 클립 시작
-// 기준 초다. type은 이벤트 종류 이름(처리기 연결은 게임플레이 단계)이다.
+// 기준 초다. type은 이벤트 종류 이름(처리기 연결은 게임플레이 단계)이다. 설정이 있어 이동
+// 전용이고, 복사는 CloneClipEvent(ClipSource.h)가 한다.
 ROCKS_STRUCT()
 struct ClipEvent {
     ROCKS_GENERATED_BODY()
@@ -82,6 +85,10 @@ struct ClipEvent {
     ROCKS_PROPERTY(Edit, Category = "Anim Notify Event",
                    Help = "Event kind that selects the gameplay handler.")
     Name type;
+    // 종류마다 다른 값이다(Docs/Design/AnimationComposition 8.8절). 비어 있으면 없다. 타입이
+    // 등록되지 않은 설정이 저장돼 있으면 에셋을 로드하지 못한다.
+    ROCKS_PROPERTY(Edit, Category = "Anim Notify Event")
+    InstancedStruct<ClipEventSettings> settings;
     // 발생 확률이다([0, 1], UE NotifyTriggerChance 기본 1).
     ROCKS_PROPERTY(Edit, Category = "Anim Notify Trigger Settings", Min = 0, Max = 1,
                    DisplayName = "Notify Trigger Chance")

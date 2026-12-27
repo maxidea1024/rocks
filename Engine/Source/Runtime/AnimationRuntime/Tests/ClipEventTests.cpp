@@ -31,7 +31,7 @@ struct EventFixture {
         ClipEvent event;
         event.time = time;
         event.duration = duration;
-        return events.TryPushBack(event).IsOk();
+        return events.TryPushBack(Move(event)).IsOk();
     }
 
     // startTime에서 delta만큼 뽑은 결과가 expected(순서 포함)인지다.

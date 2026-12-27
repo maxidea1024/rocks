@@ -1,7 +1,7 @@
-#include "../Editing/ElementInput.h"
 #include "CurveKeyDrag.h"
 #include "GradientStopTable.h"
 
+#include <ToolElements/Editing/ElementInput.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>

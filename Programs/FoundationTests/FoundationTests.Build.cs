@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "TranslationEditor"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "TranslationEditor"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -170,9 +170,10 @@ public abstract class TestsModule : ModuleRules
         // The behavior tree step tests (Docs/Design/AiRuntime section 17.7) record and browse the steps with BehaviorTreeDebug.
         ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "AudioTools", "BehaviorTreeDebug", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics",
             "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ReflectionTestFixtures"],
-        ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
+        // The event settings tests (Docs/Design/AnimationComposition section 8.8) store the fixture settings in clips and compositions.
+        ["Animation"] = ["AnimationTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The composition data tests (Docs/Design/AnimationComposition) cook their clips with the asset test scene support of Animation/Tests.
-        ["AnimationRuntime"] = ["AssetTestFixtures", "ContentHashing"],
+        ["AnimationRuntime"] = ["AnimationTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
         // The trace tests (section 14.9) read the recorded runs back with StateTreeDebug.
         ["StateTree"] = ["StateTreeTestFixtures", "AssetTestFixtures", "ContentHashing", "StateTreeDebug", "TraceAnalysis", "TraceCapture"],
@@ -203,7 +204,7 @@ public abstract class TestsModule : ModuleRules
         ["GameplayStateTree"] = ["GameplayStateTreeTestFixtures", "StateTreeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing",
             "EngineAssets", "LevelAssets", "WorldBody", "AiTestFixtures", "Navigation", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost",
             "StateTreeDebug", "TraceAnalysis", "TraceCapture"],
-        ["AnimationTools"] = ["AnimationRuntime", "AssetTestFixtures"],
+        ["AnimationTools"] = ["AnimationRuntime", "AnimationTestFixtures", "AssetTestFixtures"],
         // The animation graph asset tests (Docs/Design/AnimationGraph section 13.13) cook the clips and blends of the Animation test scene.
         ["AnimationGraphTools"] = ["AnimationTools", "AssetTestFixtures", "ContentHashing"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
@@ -265,6 +266,9 @@ public abstract class TestsModule : ModuleRules
         ["GraphView"] = ["ObjectSerialization", "AssetTestFixtures", "ContentHashing"],
         // The mesh details tests (Docs/Design/MeshEditor section 8.10) open mesh packages with the editor asset session test scene of EditorBackend.
         ["EditorMesh"] = ["Animation", "AssetTestFixtures"],
+        // The blend edit tests (Docs/Design/AnimationBlend section 10.10) open blend packages with the same session test scene.
+        // The blend grid tests record icons with the GraphView test icon probe (GraphViewTestIconProbe.h).
+        ["EditorAnimation"] = ["AssetTestFixtures", "GraphView"],
         // The static mesh draft tests (Docs/Design/DynamicMesh section 4.8) read a component of a physics world, save the asset with the
         // editor asset session test scene of EditorBackend and build it.
         ["DynamicMeshFramework"] = ["MeshTools"],
@@ -705,7 +709,7 @@ public abstract class TestsModule : ModuleRules
         // The sparse volume texture test imports OpenVDB files into an editor package, cooks it and streams it through the render cache
         // (Docs/Design/Renderer section 48.11; TextureTools and AssetDatabase test headers, VdbCodec test file writer).
         // The spline mesh tests compare the component values with the renderer formulas and the navigation export (Docs/Design/Renderer chapter 56).
-        ["WorldIntegration"] = ["AssetDatabase", "AssetTestFixtures", "Navigation", "Physics", "Renderer", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec"],
+        ["WorldIntegration"] = ["AnimationTestFixtures", "AssetDatabase", "AssetTestFixtures", "Navigation", "Physics", "Renderer", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec"],
         // The debugger category tests (Docs/Design/AnimationGraph section 20.5) play graphs with the component rigs of the WorldIntegration tests.
         ["AnimationDebug"] = ["Animation", "AnimationGraph", "AnimationRuntime", "Config", "Mesh", "ModuleLoader", "ObjectSerialization", "World"]
     };
@@ -914,7 +918,8 @@ public abstract class TestsModule : ModuleRules
         // modular gameplay fixture (ModularGameplayTestFixtures: init state participants, Docs/Design/ModularGameplay section 4.8) and the game
         // feature fixture (GameFeaturesTestFixtures: feature actions, section 6.9) and the ability fixture (AbilitiesTestFixtures: attribute sets,
         // Docs/Design/Abilities section 11.4) and the level mesh batching fixture (LevelMeshBatchingTestFixtures: a mesh component subclass,
-        // Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md section 16.43.6).
+        // Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md section 16.43.6) and the animation fixture (AnimationTestFixtures: clip event settings,
+        // Docs/Design/AnimationComposition section 8.8).
         string[] fixtures = Layer switch
         {
             TestLayer.Core => [],
@@ -925,7 +930,8 @@ public abstract class TestsModule : ModuleRules
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
                 "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures", "GameplayStateTreeTestFixtures",
                 "SaveGameTestFixtures", "WorldConditionsTestFixtures", "SmartObjectsTestFixtures", "ScriptWorldTestFixtures",
-                "ModularGameplayTestFixtures", "GameFeaturesTestFixtures", "AbilitiesTestFixtures", "LevelMeshBatchingTestFixtures"]
+                "ModularGameplayTestFixtures", "GameFeaturesTestFixtures", "AbilitiesTestFixtures", "LevelMeshBatchingTestFixtures",
+                "AnimationTestFixtures"]
         };
         return new()
         {

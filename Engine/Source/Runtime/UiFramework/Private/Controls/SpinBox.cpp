@@ -543,6 +543,23 @@ Result<void> SpinBox::RefreshText() noexcept {
     return set;
 }
 
+Result<void> SpinBox::RevertText() noexcept {
+    if (!editor_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto shown = RefreshText();
+    if (shown && editing_) {
+        // 휠로 바꾸던 것과 Escape로 돌아갈 글자도 옛 값의 것이다.
+        wheelBase_ = {};
+        internal_ = value_;
+        editor_->MarkRevertText();
+        editor_->SelectAllText();
+    }
+
+    return shown;
+}
+
 void SpinBox::EnterTextMode(uint32 user, FocusCause cause) noexcept {
     if (!editor_) {
         return;

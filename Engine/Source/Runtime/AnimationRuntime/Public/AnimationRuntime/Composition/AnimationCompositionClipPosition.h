@@ -27,6 +27,7 @@ struct AnimationCompositionClipPosition {
 //   }
 //
 // 인자: atSectionEnd는 position이 재생 중인 섹션의 끝과 같은지다. 재생 방향은 상관없다.
+// 참이면 경계가 position보다 AnimationCompositionTimeTolerance까지 앞서도 만나는 시간으로 본다.
 // 결과: 세그먼트가 없으면 비어 있다.
 ROCKS_ANIMATIONRUNTIME_API Optional<AnimationCompositionClipPosition>
 FindAnimationCompositionClip(const AnimationCompositionTrack& track, float position,

@@ -1,7 +1,7 @@
-#include "../Editing/LabelPool.h"
 #include "TimePaint.h"
 #include "TrackLaneMetrics.h"
 
+#include <ToolElements/Editing/LabelPool.h>
 #include <ToolElements/Curves/CurveIcons.h>
 #include <ToolElements/Time/TrackLaneSource.h>
 #include <ToolElements/Time/TrackLaneView.h>

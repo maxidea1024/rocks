@@ -468,6 +468,28 @@ TEST(UiFramework_SpinBoxKeepsTheExactValueWhenTheTextIsUntouched) {
 }
 
 // 글자 모드에서 휠로 바꾼 값은 Esc로 되돌아가고, 읽지 못할 글을 남기고 나가면 확정된다.
+TEST(UiFramework_SpinBoxRevertTextDropsTypedText) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.spin->SetValue(3));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    REQUIRE(bench.spin->IsEditing());
+    bench.Type("77");
+    // 치는 동안 밖에서 바뀐 값이다. 글자 모드와 초점은 그대로다.
+    REQUIRE(bench.spin->SetValue(9) && bench.spin->RevertText());
+    CHECK(bench.Shown() == "9.0" && bench.spin->IsEditing() && bench.commits == 0);
+    CHECK(bench.spin->Editor()->SelectedText() == "9.0");
+    // Escape도 새 값으로 돌아간다.
+    bench.Type("55");
+    REQUIRE(bench.Key(input::Key::Escape));
+    CHECK(bench.Shown() == "9.0");
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(bench.spin->Value() == 9 && bench.lastCommitted == 9 && !bench.spin->IsEditing());
+    bench.app.Shutdown();
+}
+
 TEST(UiFramework_SpinBoxWheelInTextModeRevertsOrCommits) {
     SystemAllocator allocator;
     SpinBench bench(allocator);
