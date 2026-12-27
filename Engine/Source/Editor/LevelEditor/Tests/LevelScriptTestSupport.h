@@ -37,6 +37,7 @@ namespace rocks::level_script_test {
 using namespace rocks::editor_level_session_test;
 using namespace rocks::shell_notification_test;
 using editor::LevelEditorMenuContext;
+using editor::SparksCompileState;
 using editor::SparksProgramChange;
 
 inline constexpr ContextId LevelScriptConfigContext{0x4c534f50ull, 1};
@@ -62,6 +63,10 @@ public:
         return enabled ? Text() : Text::FromValue("Sparks compiles are off");
     }
 
+    SparksCompileState CompileState() const noexcept override {
+        return enabled ? state : SparksCompileState::Off;
+    }
+
     Result<bool> FindPackageFolders(platform::FileSystem&, Array<String>& out,
                                     String& problem) const noexcept override {
         ++packageSearches;
@@ -78,6 +83,7 @@ public:
     }
 
     bool enabled = true;
+    SparksCompileState state = SparksCompileState::Ready;
     // 비어 있지 않으면 폴더를 찾지 못한 까닭이다.
     StringView reason{};
     Array<String> packages;
@@ -141,8 +147,9 @@ public:
         return Result<source_code::SourceLaunch>::Success({});
     }
 
-    Result<void> OpenWithDefaultApp(StringView) noexcept override {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    Result<void> OpenWithDefaultApp(StringView path) noexcept override {
+        ++defaultOpens;
+        return location.TryAssign(path);
     }
 
     // 연 파일이 이 글로 끝나는지다(줄과 열 앞까지).
@@ -152,6 +159,7 @@ public:
 
     String location;
     uint32 launches = 0;
+    uint32 defaultOpens = 0;
 };
 
 // 대화상자의 내용을 다른 Application에 붙인다.

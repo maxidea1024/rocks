@@ -1,5 +1,6 @@
 #include <EditorFramework/SourceCode/SourceCodeAccess.h>
 
+#include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -359,6 +360,43 @@ TEST(SourceCodeAccess_VisualStudioCodeArguments) {
     CHECK(launcher.launches == 3);
     CHECK(launcher.defaultOpens == 0);
     CHECK(!access.HasPendingOpen());
+}
+
+// 확장이 받는 주소는 OS가 넘기는 것과 같은 인자로 연다. 설정한 편집기와 상관없다.
+TEST(SourceCodeAccess_VisualStudioCodeUrl) {
+    constexpr StringView Url = "vscode://rocks.sparks/levelScript/addReference?%7B%7D";
+    SystemAllocator allocator;
+    FakeSourceLauncher launcher(allocator);
+    EditorNotifications notifications;
+    SourceCodeAccess access(allocator, launcher, nullptr, notifications);
+    REQUIRE(access.SetProjectDirectory(AccessTestProject));
+    CHECK(access.ProjectDirectory() == AccessTestProject);
+    CHECK(access.Editor() == SourceCodeEditor::VisualStudioCode);
+
+    REQUIRE(access.OpenVisualStudioCodeUrl(Url, AccessTestSource));
+    const StringView opened[] = {"--open-url", "--", Url};
+    CHECK(launcher.LaunchedWith(AccessTestCode, opened));
+    CHECK(launcher.checks == 1);
+
+    // 다른 주소와 빈 경로는 실행기를 부르지 않는다.
+    for (const StringView url : {StringView("https://example.com"), StringView("--wait")}) {
+        CHECK(AccessErrorOf(access.OpenVisualStudioCodeUrl(url, AccessTestSource)) ==
+              ErrorCode::InvalidArgument);
+    }
+
+    CHECK(AccessErrorOf(access.OpenVisualStudioCodeUrl(Url, {})) == ErrorCode::InvalidArgument);
+    CHECK(launcher.checks == 1);
+    CHECK(launcher.launches == 1);
+
+    // 없는 원천이면 띄우지 않고, 찾지 못함은 그 원인이다.
+    launcher.checkError = ErrorCode::NotFound;
+    CHECK(AccessErrorOf(access.OpenVisualStudioCodeUrl(Url, AccessTestSource)) ==
+          ErrorCode::NotFound);
+    launcher.checkError = ErrorCode::None;
+    launcher.findError = ErrorCode::NotFound;
+    CHECK(AccessErrorOf(access.OpenVisualStudioCodeUrl(Url, AccessTestSource)) ==
+          ErrorCode::NotFound);
+    CHECK(launcher.launches == 1);
 }
 
 // 찾지 못하면 NotFound와 Warning·알림이다(다른 편집기로 넘어가지 않는다). 실행 실패는 그 원인이다.
