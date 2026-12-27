@@ -80,7 +80,7 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 
 ## 3.6 쿠킹 단계와 너겟
 
-정적 메시 쿠킹의 4b단계다. 거리장·카드 다음, 화면 크기 앞이다. 프로필의 `polyte`와 메시의 `virtualGeometry.enabled`가 모두 참일 때만 한다.
+정적 메시 쿠킹의 4b단계다. 거리장·카드 다음, 화면 크기 앞이다. 프로필의 `polyte`와 메시의 `virtualGeometry.enabled`가 모두 참일 때만 한다. 굽는 변위가 있는 메시는 프로필과 상관없이 한다(9.8.4절).
 
 1. LOD 0 빌드 결과(정점 순서를 바꾸기 전)를 입력으로 받는다. LOD 너겟이 적중해 빌드 결과가 없고 Polyte 너겟이 미적중이면 LOD 0만 다시 빌드한다.
 2. 계층을 만들고, `keepPercentTriangles`·`trimRelativeError`가 정하면 자르고, 인코딩하고, 대체 메시를 만든다.
@@ -95,6 +95,6 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 | `PolyteTooManyMaterials` | 한 cluster에 섹션이 64개를 넘는다 |
 | `PolyteTooLarge` | page나 노드가 65536개를 넘거나(0), 위치를 격자에 담을 수 없다(1) |
 | `PolyteUnreducible` | 가장 거친 단계에 cluster가 64개보다 많이 남았다. 만들기는 한다. 떨어진 조각이 많아 멀리서도 비싸다 |
-| `PolyteDisplacement` | 빌드할 때 굽는 변위(9.8절)의 경고다. setting 0은 `trimRelativeError`가 0이라 밀지 않음, 1은 높이 텍스처의 sRGB가 켜져 있음, 2는 삼각형이 한도에 이르러 목표 오차 전에 멈춤 |
+| `PolyteDisplacement` | 빌드할 때 굽는 변위(9.8절)의 경고다. setting 0은 `trimRelativeError`가 0이라 밀지 않음, 1은 높이 텍스처의 sRGB가 켜져 있음, 2는 삼각형이 한도에 이르러 목표 오차 전에 멈춤, 3은 Polyte를 만들 수 없어 밀지 못함 |
 
 `shapePreservation`이 `Voxelize`이면 아직 `PreserveArea`로 만들고 로그에 남긴다(PY11+).

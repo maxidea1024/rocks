@@ -15,7 +15,8 @@ namespace {
 
 namespace mesh_displacement_input {
 
-// 경고의 setting 값이다(AssetDiagnosticCode::PolyteDisplacement). 2는 MeshCookPolyte.cpp가 쓴다.
+// 경고의 setting 값이다(AssetDiagnosticCode::PolyteDisplacement). 2는 MeshCookPolyte.cpp,
+// 3은 StaticMeshCookPolyte.cpp가 쓴다.
 constexpr uint32 NoTargetErrorWarning = 0;
 constexpr uint32 SrgbWarning = 1;
 

@@ -387,13 +387,14 @@ TEST(MeshPolyteBuild_DisplacesTheSections) {
     REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, divided,
                                   Span<const PolyteHeightMap* const>(both, 5)));
     CHECK(divided.displaced && divided.leafTriangles > Cells * Cells * 2);
-    CHECK(divided.fallback.indices.Size() / 3 >= divided.leafTriangles);
+    CHECK(divided.fallback.indices.Size() / 3 == divided.leafTriangles);
 
-    // 메시가 쓰지 않는 슬롯의 그림은 아무것도 바꾸지 않는다.
+    // 메시가 쓰지 않는 슬롯의 그림은 밀지 않는다. 대체 메시는 잘랐으므로 만든다.
     MeshPolyteBuild unused(allocator);
     REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, unused,
                                   Span<const PolyteHeightMap* const>(both + 3, 1)));
-    CHECK(!unused.displaced && !unused.hasFallback);
+    CHECK(!unused.displaced && unused.hasFallback &&
+          unused.fallback.indices.Size() / 3 == unused.leafTriangles);
 
     settings.displacementUvChannel = 2;
     CHECK(!BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, unused,

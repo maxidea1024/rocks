@@ -59,12 +59,14 @@ struct ConvexInput {
 // 지역 키다(5.5.2절 10 — 머리, TypeId, 버전들, 색 형식·장치, 쿠킹 LOD마다 원본 정체성·유효 설정·
 // 슬롯 이름·섹션 정보). mesh는 읽기 Borrow 안의 객체다.
 // 물리 쿠킹 형상 입력(7.1.30절 PH6e3b — 물리 형식 필드 전부, convex마다 bulk 정체성·transform bit,
-// lodForCollision, complex 삼각형을 쓰는지, complex 충돌 메시 키 조각)도 든다.
+// lodForCollision, complex 삼각형을 쓰는지, complex 충돌 메시 키 조각)도 든다. displacement는 민
+// 대체 메시에서 뒤 LOD나 충돌 삼각형을 만들 때만 준다.
 Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const StaticMesh& mesh,
                              Span<const LodInput> inputs, Span<const StringView> slots,
                              MeshColorFormat color, bool device, Span<const ConvexInput> convexes,
                              bool complexTriangles, const ReferencedMeshInput& complex,
-                             const PhysicsSettings& physics) noexcept {
+                             const PhysicsSettings& physics,
+                             Span<const mesh_cook::MeshDisplacementSource> displacement) noexcept {
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, StaticMeshNuggetProcessorId, context.nuggets->ProjectGeneration());
     writer.WriteGuid(TypeIdOf<StaticMesh>());
@@ -132,6 +134,10 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
         for (const double value : values) {
             writer.WriteF64(value);
         }
+    }
+
+    if (!displacement.IsEmpty()) {
+        mesh_cook::WriteStaticMeshShapeKey(writer, mesh.virtualGeometry, displacement);
     }
 
     return writer.Finish();
@@ -679,6 +685,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     // 해석(의존 Open 포함)은 Borrow 밖에서 한다). complex 삼각형을 쓰는 메시만 대상을 푼다.
     bool complexTriangles = true;
     ReferencedMeshInput complex;
+    VirtualGeometrySettings polyteSettings;
     {
         ObjectHandle complexHandle{};
         {
@@ -695,6 +702,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             complexTriangles = StaticMeshUsesComplexTriangles(value.Value()->complexity,
                                                               value.Value()->simpleCollision);
             complexHandle = value.Value()->complexCollisionMesh.Handle();
+            polyteSettings = value.Value()->virtualGeometry;
         }
 
         if (complexTriangles) {
@@ -704,6 +712,17 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
                 !resolved) {
                 return resolved;
             }
+        }
+    }
+
+    // 2b. 빌드할 때 굽는 변위의 높이 그림이다(Docs/Design/Polyte 9.8.4절 — 의존을 열 수 있으므로
+    // Borrow 밖).
+    Array<mesh_cook::MeshDisplacementSource> displacement(allocator);
+    if (polyteSettings.enabled) {
+        if (auto collected = mesh_cook::CollectMeshDisplacement(context, asset.Value(),
+                                                                polyteSettings, displacement);
+            !collected) {
+            return collected;
         }
     }
 
@@ -721,7 +740,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     int32 minLod = 0;
     int32 numStreamed = 0;
     int32 lodForCollision = 0;
-    VirtualGeometrySettings polyteSettings;
+    // 민 대체 메시에서 뒤 LOD나 충돌 삼각형을 만드는지다(UE도 대체 메시를 LOD 0의 원본으로 삼는다).
+    bool sharesShape = false;
+    uint32 collisionLod = 0;
     NuggetCache* nuggets = context.nuggets;
     ContentHash sccKey{};
     NuggetCacheGetResult got(allocator);
@@ -753,7 +774,6 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         minLod = mesh.minLod.Resolve(profileName);
         numStreamed = mesh.numStreamedLods.Resolve(profileName);
         lodForCollision = mesh.lodForCollision;
-        polyteSettings = mesh.virtualGeometry;
         if (auto selected = SelectLodInputs(mesh, profileName, inputs, &selection); !selected) {
             return CookFail(context, AssetDiagnosticCode::None, selected.Error());
         }
@@ -763,6 +783,13 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             return CookFail(context, AssetDiagnosticCode::InvalidSource,
                             ErrorCode::InvalidArgument);
         }
+
+        // 충돌 LOD(쿠킹 LOD 번호 — 쿠킹 패키지의 lodForCollision을 로드가 자르는 값과 같다).
+        collisionLod = StaticMeshCollisionLod(mesh_cook::MapLod(inputs.View(), lodForCollision),
+                                              inputs.Size());
+        sharesShape = !displacement.IsEmpty() && !inputs.IsEmpty() &&
+                      (mesh_cook::IsReductionBase(inputs.View(), 0) ||
+                       (complexTriangles && complex.mesh.IsNull() && collisionLod == 0));
 
         // 물리 쿠킹 입력(7.1.30절 PH6e3b — convex bulk·transform).
         if (auto reserved = convexInputs.TryReserve(mesh.simpleCollision.convexes.Size());
@@ -800,7 +827,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         if (nuggets != nullptr) {
             auto localKey =
                 LocalKey(context, *names, mesh, inputs.View(), slots.View(), color, device,
-                         convexInputs.View(), complexTriangles, complex, physics_);
+                         convexInputs.View(), complexTriangles, complex, physics_,
+                         sharesShape ? displacement.View()
+                                     : Span<const mesh_cook::MeshDisplacementSource>());
             if (!localKey) {
                 return CookFail(context, AssetDiagnosticCode::None, localKey.Error());
             }
@@ -864,14 +893,13 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     CookedMesh builtMesh(allocator);
     Array<uint8> builtHeader(allocator);
     const bool rebuild = !hit || context.verifyNuggets;
-    // 충돌 LOD(쿠킹 LOD 번호 — 쿠킹 패키지의 lodForCollision을 로드가 자르는 값과 같다).
-    const uint32 collisionLod =
-        StaticMeshCollisionLod(mesh_cook::MapLod(inputs.View(), lodForCollision), inputs.Size());
     const PhysicsSettings& physicsSettings = physics_;
     // 뒤 LOD가 줄이거나 Polyte가 쓸 빌드 결과다(그 밖은 빈 결과). 정점 순서를 바꾸기 전 것이라 굽기
     // LOD와 같은 결과가 나온다.
     Array<StaticMeshBuildResult> bases(allocator);
-    const bool cooksPolyte = mesh_cook::CooksMeshPolyte(*context.profile, polyteSettings);
+    const bool cooksPolyte =
+        mesh_cook::CooksMeshPolyte(*context.profile, polyteSettings) || !displacement.IsEmpty();
+    mesh_cook::MeshPolyteBuild pushed(allocator);
     if (rebuild) {
         if (auto reserved = builtMesh.lods.TryReserve(inputs.Size()); !reserved) {
             return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
@@ -886,7 +914,12 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             mesh_cook::LodBuildArgs build;
             build.input = &inputs[index];
             build.source = &sources[index];
-            build.base = reduceFrom != MeshNoIndex ? &bases[reduceFrom] : nullptr;
+            if (reduceFrom != MeshNoIndex) {
+                build.base = reduceFrom == 0 && pushed.displaced && pushed.hasFallback
+                                 ? &pushed.fallback
+                                 : &bases[reduceFrom];
+            }
+
             build.slotNames = slots.View();
             build.sectionInfo = buildSections[index].View();
             build.scratch = &allocator;
@@ -920,6 +953,14 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             }
 
             (void)bases.TryPushBack(Move(base));
+            if (index == 0 && sharesShape) {
+                if (auto made = mesh_cook::BuildStaticMeshShape(context, bases[0], polyteSettings,
+                                                                displacement.View(), pushed);
+                    !made) {
+                    return made;
+                }
+            }
+
             if (auto ordered = OptimizeStaticMeshOrder(built, allocator); !ordered) {
                 return CookFail(context, AssetDiagnosticCode::None, ordered.Error());
             }
@@ -938,8 +979,20 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             // 충돌 LOD 삼각형을 stream을 비우기 전에 쿠킹한다(7.1.30절 PH6e3b — 장치 없는
             // 프로파일도 물리 형상은 남는다). complex 충돌 메시가 있으면 그 메시 LOD다(아래).
             if (complexTriangles && complex.mesh.IsNull() && index == collisionLod) {
+                CookedLod moved(allocator);
+                const bool usesShape = index == 0 && pushed.displaced && pushed.hasFallback;
+                if (usesShape) {
+                    if (auto packed = PackStaticMeshLod(pushed.fallback, inputs[0].build,
+                                                        packSections[0].View(), color, moved.bytes,
+                                                        moved.lod);
+                        !packed) {
+                        return CookFail(context, AssetDiagnosticCode::None, packed.Error());
+                    }
+                }
+
+                const CookedLod& collided = usesShape ? moved : lod;
                 if (auto cookedTriangles = CookCollisionTriangles(
-                        lod.lod, lod.bytes.View(), physicsSettings, allocator, builtMesh);
+                        collided.lod, collided.bytes.View(), physicsSettings, allocator, builtMesh);
                     !cookedTriangles) {
                     return CookFail(context, AssetDiagnosticCode::None, cookedTriangles.Error());
                 }
@@ -1119,7 +1172,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
     }
 
-    // 4b. Polyte(Docs/Design/Polyte 3.6절). 거리장·카드·충돌은 원래 LOD 0에서 만든다.
+    // 4b. Polyte(Docs/Design/Polyte 3.6절). 거리장과 카드는 원래 LOD 0에서 만든다.
     mesh_cook::CookedPolyte polyte(allocator);
     if (!cooked.lods.IsEmpty()) {
         mesh_cook::PolyteCookInput input;
@@ -1131,14 +1184,22 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         input.sections = packSections[0].View();
         input.slotNames = slots.View();
         input.color = color;
+        input.displacement = displacement.View();
+        input.shape = rebuild && sharesShape ? &pushed : nullptr;
         if (auto done =
                 mesh_cook::CookStaticMeshPolyte(context, *names, input, polyte, polyteBuilds_);
             !done) {
             return done;
         }
+
+        if (!device && polyte.hasFallback) {
+            StripStreams(polyte.fallback);
+            polyte.fallbackBytes.Clear();
+        }
     }
 
-    // 민 모양까지 담는 bounds다. 뒤 LOD는 밀기 전 모양이라 둘을 합친다(Docs/Design/Polyte 9.8.4절).
+    // 민 모양까지 담는 bounds다. 자기 원본을 가진 뒤 LOD는 밀기 전 모양이라 둘을
+    // 합친다(Docs/Design/Polyte 9.8.4절).
     MeshBuildBounds bounds{cooked.box.min, cooked.box.max, cooked.sphereRadius};
     if (polyte.displaced) {
         bounds = mesh_build::MergeBounds(bounds, MeshBuildBounds{polyte.displacedBox.min,

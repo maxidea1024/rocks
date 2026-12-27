@@ -60,3 +60,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 34 | 2026-12-28 | PY12e: 장면 PY의 변위 그림은 상수 변위 대신 CPU에서 나눠 민 메시와 대조한다(9.9절). 변위를 끈 그림이 다른지도 본다 |
 | 35 | 2026-12-28 | PY12f 상세(9.8절)와 f1–f3으로 나눔: 메시의 변위 텍스처 배열, 높이의 범위 질의, 적응형 나누기, 대체 메시와 bounds, 너겟 키(PYD64–PYD66) |
 | 36 | 2026-12-28 | PY12f2 구현 반영: 진단 `PolyteDisplacement`(3장), 쿠킹 전 bounds의 한계, UE 교환이 `DisplacementMaps`를 옮긴다(UnrealExchange 개정 88). PY12f3: 장면 PY에 굽는 변위 그림(9.9절) |
+| 37 | 2026-12-28 | PY12 리뷰 반영: bounds 여유를 WPO 한도와 다른 칸에 둠(GPU Scene 항목 13 float4), 화면 밖 시험의 대각선 여유, 굽는 변위의 대체 메시가 줄인 LOD와 complex 충돌의 바탕(PYD67), Polyte를 쓰지 않는 프로파일도 민다, 자른 계층에서 대체 메시, 경고 setting 3 |

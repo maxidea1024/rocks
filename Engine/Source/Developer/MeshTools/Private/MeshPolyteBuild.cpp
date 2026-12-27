@@ -85,9 +85,13 @@ bool KeepsArea(const VirtualGeometrySettings& settings) noexcept {
     return settings.shapePreservation != VirtualGeometryShapePreservation::None;
 }
 
+bool TrimsHierarchy(const VirtualGeometrySettings& settings) noexcept {
+    return settings.keepPercentTriangles < 1.0f || settings.trimRelativeError > 0.0f;
+}
+
 // 설정이 원본에서 버릴 만큼을 버린다(UE bTrimmed).
 Result<void> TrimToSettings(const VirtualGeometrySettings& settings, PolyteDag& dag) noexcept {
-    if (settings.keepPercentTriangles >= 1.0f && settings.trimRelativeError <= 0.0f) {
+    if (!TrimsHierarchy(settings)) {
         return Result<void>::Success();
     }
 
@@ -99,7 +103,8 @@ Result<void> TrimToSettings(const VirtualGeometrySettings& settings, PolyteDag& 
     return TrimPolyteDag(dag, target);
 }
 
-// 대체 메시의 목표다. 줄이지 않으면 거짓이다(UE bFallbackIsReduced).
+// 대체 메시의 목표다. 줄이지 않으면 거짓이다(UE bFallbackIsReduced). 계층을 잘랐으면 대체 메시도
+// 자른 계층에서 얻는다. 원본을 쓰면 Polyte보다 자세한 메시가 LOD 0에 남는다.
 bool ChooseFallback(const VirtualGeometrySettings& settings, const PolyteDag& dag,
                     PolyteFallbackSettings& out) noexcept {
     float percent = 1.0f;
@@ -121,7 +126,7 @@ bool ChooseFallback(const VirtualGeometrySettings& settings, const PolyteDag& da
     out.targetError = relativeError * PolyteRelativeErrorUnit(dag);
     out.lerpUvs = settings.lerpUvs;
     out.preserveArea = KeepsArea(settings);
-    return percent < 1.0f || relativeError > 0.0f;
+    return percent < 1.0f || relativeError > 0.0f || TrimsHierarchy(settings);
 }
 
 // 정점과 삼각형을 빌드 결과로 옮긴다. 섹션 정보는 원본에서 가져온다. 형식에 tangent가 없으면
@@ -605,7 +610,7 @@ Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
         }
     }
 
-    // 줄이지 않더라도 민 모양이 LOD 0이 되어야 Polyte를 쓰지 않는 장치에서도 보인다(PYD66).
+    // 대체 메시가 비더라도 민 모양이 LOD 0이 되어야 Polyte를 쓰지 않는 장치에서도 보인다(PYD66).
     if (out.displaced && !out.hasFallback) {
         out.fallback = Move(displaced);
         out.hasFallback = true;
