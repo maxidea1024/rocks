@@ -13,9 +13,9 @@
 #include <World/Level.generated.h>
 #include <World/WorldCreationPermit.h>
 
-using namespace dynamic_mesh_component_test;
-
 namespace dynamic_mesh_component_tests_file {
+
+using namespace dynamic_mesh_component_test;
 
 constexpr AssetId RedMaterial{Guid{0x44594e4d41544c00ull, 1}};
 constexpr AssetId BlueMaterial{Guid{0x44594e4d41544c00ull, 2}};

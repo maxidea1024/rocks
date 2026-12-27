@@ -7,9 +7,9 @@
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 
-using namespace dynamic_mesh_collision_test;
-
 namespace dynamic_mesh_async_collision_tests_file {
+
+using namespace dynamic_mesh_collision_test;
 
 struct AsyncBench {
     AsyncBench() noexcept

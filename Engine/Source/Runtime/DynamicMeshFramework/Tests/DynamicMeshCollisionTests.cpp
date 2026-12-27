@@ -9,9 +9,9 @@
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 
-using namespace dynamic_mesh_collision_test;
-
 namespace dynamic_mesh_collision_tests_file {
+
+using namespace dynamic_mesh_collision_test;
 
 constexpr double BoxTop = 70.0;
 

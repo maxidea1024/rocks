@@ -2,6 +2,7 @@
 #include "../Private/DynamicMeshDrawing.h"
 #include "MeshConversionTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Move.h>
 #include <DynamicMesh/MeshNormals.h>

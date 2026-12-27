@@ -1,15 +1,16 @@
 #pragma once
 
-#include <Base/InitializerList.h>
+#include <Base/Types.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 
-// step이 함께 쓰는 설정 값의 계산이다.
+// step이 함께 쓰는 설정 값의 계산이다. 값은 pointer의 중괄호 목록으로 준다: ClampAlphas({&a, &b}).
 namespace rocks::goal_settings {
 
 // 값이 모두 유한하면 0–1로 맞추고 참을 준다.
-inline bool ClampAlphas(std::initializer_list<float*> values) noexcept {
+template <usize Count>
+bool ClampAlphas(float* const (&values)[Count]) noexcept {
     for (float* const value : values) {
         if (!math::IsFinite(*value)) {
             return false;
@@ -22,7 +23,8 @@ inline bool ClampAlphas(std::initializer_list<float*> values) noexcept {
 }
 
 // 값이 모두 유한하면 minimum보다 작은 값을 올리고 참을 준다.
-inline bool ClampToFloor(std::initializer_list<float*> values, float minimum) noexcept {
+template <usize Count>
+bool ClampToFloor(float* const (&values)[Count], float minimum) noexcept {
     for (float* const value : values) {
         if (!math::IsFinite(*value)) {
             return false;

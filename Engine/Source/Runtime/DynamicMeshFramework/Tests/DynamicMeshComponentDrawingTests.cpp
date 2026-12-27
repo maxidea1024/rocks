@@ -3,14 +3,15 @@
 #include "../../WorldIntegration/Tests/RenderSceneTestSupport.h"
 #include "DynamicMeshComponentTestSupport.h"
 
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Material/EngineMaterialIds.h>
 #include <Object/EditObjects.h>
 #include <WorldIntegration/Meshes/SceneMesh.h>
 
-using namespace dynamic_mesh_component_test;
-
 namespace dynamic_mesh_component_drawing_tests_file {
 
+using namespace dynamic_mesh_component_test;
 using namespace rocks::test::render_scene_test_support;
 
 constexpr AssetId ToolMaterial{Guid{0x44594e4d44524157ull, 1}};

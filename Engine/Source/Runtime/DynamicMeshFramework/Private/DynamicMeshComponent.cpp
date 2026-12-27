@@ -4,6 +4,7 @@
 #include "DynamicMeshDrawing.h"
 #include "DynamicMeshLog.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>

@@ -4,8 +4,9 @@
 #include <DynamicMeshFramework/DynamicMeshActor.h>
 
 // 편집 메시 Actor 시험이다(Docs/Design/DynamicMesh 6.6절).
-using namespace dynamic_mesh_collision_test;
 namespace dynamic_mesh_actor_tests_file {
+
+using namespace dynamic_mesh_collision_test;
 
 constexpr double CubeTop = 50.0;
 

@@ -3,6 +3,7 @@
 #include "../Private/DynamicMeshDrawVertices.h"
 #include "MeshConversionTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <DynamicMesh/MeshNormals.h>
 #include <DynamicMesh/MeshTangents.h>

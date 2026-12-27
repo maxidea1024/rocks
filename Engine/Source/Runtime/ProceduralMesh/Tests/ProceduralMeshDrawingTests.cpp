@@ -10,10 +10,9 @@
 #include <TestSupport/NFailAllocator.h>
 #include <WorldIntegration/Meshes/SceneMesh.h>
 
-using namespace procedural_mesh_component_test_support;
-
 namespace procedural_mesh_drawing_tests_file {
 
+using namespace procedural_mesh_component_test_support;
 using namespace rocks::test::render_scene_test_support;
 
 // 렌더러가 보는 메시의 값을 읽는다.
