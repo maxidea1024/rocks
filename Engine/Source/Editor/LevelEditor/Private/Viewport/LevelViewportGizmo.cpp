@@ -177,7 +177,38 @@ void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
     viewport_.RequestRedraw();
 }
 
+void LevelViewportGizmo::SkipModes(bool skips) noexcept {
+    if (skips == skipsModes_) {
+        return;
+    }
+
+    if (skips) {
+        const bool isTaken = returnMode_.HasValue() && mode_ == takenMode_;
+        if (isTaken) {
+            ReturnMode();
+            retakeMode_ = takenMode_;
+        }
+
+        skipsModes_ = true;
+    } else {
+        skipsModes_ = false;
+        if (const Optional<EditorViewportGizmoMode> mode = retakeMode_) {
+            retakeMode_.Reset();
+            TakeMode(*mode);
+        }
+    }
+
+    hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
+    viewport_.RequestRedraw();
+}
+
 void LevelViewportGizmo::TakeMode(EditorViewportGizmoMode mode) noexcept {
+    if (skipsModes_) {
+        retakeMode_ = mode;
+        return;
+    }
+
     if (drag_.IsActive()) {
         return;
     }
@@ -192,6 +223,11 @@ void LevelViewportGizmo::TakeMode(EditorViewportGizmoMode mode) noexcept {
 }
 
 void LevelViewportGizmo::ReturnMode() noexcept {
+    if (skipsModes_) {
+        ForgetTakenMode();
+        return;
+    }
+
     if (drag_.IsActive() || !returnMode_) {
         return;
     }
@@ -264,13 +300,17 @@ LevelViewportGizmo::DrawState(const EditorViewportGizmoFrame& frame) const noexc
     return state;
 }
 
+EditorMode* LevelViewportGizmo::ActiveMode() const noexcept {
+    return modes_ != nullptr && !skipsModes_ ? modes_->Active() : nullptr;
+}
+
 EditorViewportGizmoTarget* LevelViewportGizmo::ModeTarget() const noexcept {
-    EditorMode* mode = modes_ != nullptr ? modes_->Active() : nullptr;
+    EditorMode* mode = ActiveMode();
     return mode != nullptr ? mode->GizmoTarget() : nullptr;
 }
 
 bool LevelViewportGizmo::UsesSelection() const noexcept {
-    const EditorMode* mode = modes_ != nullptr ? modes_->Active() : nullptr;
+    const EditorMode* mode = ActiveMode();
     return mode == nullptr || mode->UsesTransformGizmo();
 }
 

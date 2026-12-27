@@ -12,6 +12,7 @@
 #include "../Private/Viewport/LevelViewportTryoutBar.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
 #include "../Private/Viewport/LevelViewportTracker.h"
+#include "LevelEditorModeTestSupport.h"
 #include "LevelViewportTestSupport.h"
 
 #include <Base/Compiler.h>
@@ -28,6 +29,7 @@
 #include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
+#include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -37,6 +39,8 @@
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <EditorViewport/Modes/EditorModeToken.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -191,7 +195,8 @@ struct EjectedGameView {
         source.Follow(nullptr);
     }
 
-    bool Start(AssetEnv& env, ViewportPanelScene& scene) noexcept {
+    bool Start(AssetEnv& env, ViewportPanelScene& scene, EditorModeManager* modes = nullptr,
+               ShellSceneRendering* scenes = nullptr) noexcept {
         WorldDesc desc;
         desc.name = "EjectedGame";
         desc.context = {0x44524147ull, 1};
@@ -207,10 +212,12 @@ struct EjectedGameView {
         source.Follow(game.Get());
         auto made = SharedPtr<LevelViewportPanel>::TryMake(
             allocator, allocator, *scene.levels, shaper.Value(),
-            LevelViewportPanelArgs{.views = &scene.views,
+            LevelViewportPanelArgs{.scenes = scenes,
+                                   .views = &scene.views,
                                    .commands = &scene.commands,
                                    .tryoutViewports = &viewports,
                                    .tracker = &scene.tracker,
+                                   .modes = modes,
                                    .tryoutWorld = &source});
         auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
         auto screen = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
@@ -1080,7 +1087,7 @@ TEST(LevelViewportPanel_MovesActorsOfTheEjectedGame) {
         const ObjectHandle movingRoot = ViewportPanelRoot(world, moving);
         LevelViewportPicking& picking = panel.Picking();
         picking.SetResolver(LevelViewportComponentResolver::CreateLambda(
-            [movingRoot](render::RenderInstanceId) noexcept {
+            [movingRoot](render::RenderInstanceId, uint32) noexcept {
                 return Optional<ObjectHandle>(movingRoot);
             }));
         REQUIRE(picking.RequestClick(EditorViewportClick{}, panel.Viewport().PixelSize()));
@@ -1270,6 +1277,83 @@ TEST(LevelViewportPanel_PossessEndsTheGameDrag) {
         CHECK(!scene.levels->Document()->History().IsOpen());
     }
 
+    REQUIRE(scene.levels->Close(true));
+}
+
+// 편집 모드를 켠 채 조종을 놓으면 게임 World의 화면은 모드를 건너뛴다(54장 STD396). 다시 잡으면
+// 모드가 돌아온다.
+TEST(LevelViewportPanel_EjectSkipsTheEditorMode) {
+    // view를 채울 때 렌더러와 후처리 기본값 CVar를 읽는다.
+    rocks::test::config::ConfigFixture settings(rocks::test::config::DevelopmentRules());
+    REQUIRE(render::RegisterRendererSettings(settings.Context()) &&
+            RegisterWorldIntegrationSettings(settings.Context()));
+    REQUIRE(settings.Context().Sync() && settings.Context().CompleteStartup());
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    texture_preview_test::TexturePreviewTestBench rendering;
+    REQUIRE(rendering.Start());
+    ModeScript script(env.allocator);
+    EditorModeManager modes(env.allocator);
+    ProvideModeServices(modes);
+    auto token = RegisterScriptedMode(modes, script, "A", 1);
+    REQUIRE(token);
+    script.needsTick = true;
+    script.takesPress = true;
+    script.takesKey = true;
+    script.usesTransformGizmo = false;
+    REQUIRE(modes.Activate("A"));
+    {
+        EjectedGameView view(env.allocator);
+        REQUIRE(view.Start(env, scene, &modes, rendering.scenes.Get()));
+        LevelViewportPanel& panel = *view.panel;
+        const auto draw = [&scene, &env](World& world) noexcept {
+            render::ViewDesc views[1];
+            SceneViewElements elements(env.allocator);
+            const bool drawn = scene.views.FillViews(world, views) == 1 &&
+                               scene.views.DrawViewElements(views[0], elements).IsOk();
+            scene.views.NotifyDrawn();
+            return drawn;
+        };
+        REQUIRE(panel.IsEjected());
+        CHECK(!panel.IsTickingMode());
+        script.events.Clear();
+        script.drawn = 0;
+
+        // 모드가 받을 누름과 숨길 기즈모가 게임 Actor를 옮긴다.
+        const ObjectHandle actor = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
+        const ObjectHandle handles[] = {actor};
+        REQUIRE(!actor.IsNull() && view.Select(handles));
+        REQUIRE(view.DrawFrame());
+        REQUIRE(draw(*view.game));
+        REQUIRE(view.Press(Vec3d()));
+        REQUIRE(view.Route(ui::PointerEventType::Move, 20.0f));
+        // 끄는 도중의 알림도 끌기를 놓지 않는다.
+        modes.RequestUpdate();
+        CHECK(panel.Gizmo()->IsDragging() && !panel.IsTickingMode());
+        REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
+        CHECK(view.source.Document()->History().UndoCount() == 1);
+        CHECK(script.Take("") && script.drawn == 0);
+
+        // 놓은 동안 켠 모드도 편집 화면이 돌아온 뒤에 나타난다.
+        REQUIRE(modes.Activate(SelectionModeId));
+        REQUIRE(modes.Activate("A"));
+        CHECK(!panel.IsTickingMode());
+        CHECK(script.Take("XE"));
+
+        view.viewports.Possess();
+        CHECK(!panel.IsEjected() && panel.IsTickingMode());
+        view.viewports.Hide();
+        script.events.Clear();
+        REQUIRE(view.DrawFrame());
+        CHECK(script.Take("T"));
+        REQUIRE(draw(*scene.levels->GetWorld()));
+        CHECK(script.drawn == 1);
+    }
+
+    REQUIRE(modes.Activate(SelectionModeId));
+    token.Value().Reset();
     REQUIRE(scene.levels->Close(true));
 }
 

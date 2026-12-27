@@ -145,7 +145,8 @@ struct LevelViewportPanelArgs {
 //   if (auto ready = panel.Value()->Initialize(); !ready) { return ...; }
 //
 // 편집 모드(51장 51.5절): 입력은 LevelViewportInteraction이 나눈다. 패널은 활성 모드의 표시를
-// 격자와 gizmo 사이에 그리고, 지금 viewport이면 모드가 바라는 동안 프레임마다 Tick을 부른다.
+// 격자와 gizmo 사이에 그리고, 지금 viewport이면 모드가 바라는 동안 프레임마다 Tick을 부른다. 조종을
+// 놓은 동안에는 모드를 건너뛴다(54장 STD396).
 //
 // 수명: 소멸 순서는 관찰자 해제 → view 토큰 → 툴바 → 요소(렌더 타깃)다(37.12절 5). 셸 UI 스레드
 // 전용이다.
@@ -359,6 +360,10 @@ private:
     void OnEditorPickResult(const render::EditorPickResult& result) noexcept override;
     void OnEditorPickResultLost() noexcept override;
 
+    // 이 화면에서 도는 활성 모드다(없거나 조종을 놓았으면 null — 54장 STD396).
+    EditorMode* ShownMode() const noexcept;
+    // 조종을 놓으면 모드를 건너뛰고, 편집 화면이 돌아오면 모드로 돌아간다(IsEjected가 정한다).
+    void UpdateSkippedModes() noexcept;
     // 활성 모드의 표시를 낸다. 실패는 모드가 바뀔 때까지 한 번만 Error로 남기고 나머지를 그린다.
     void DrawMode(SceneViewElements& out) noexcept;
     // 지금 viewport이고 활성 모드가 바라면 Tick 타이머를 걸고, 아니면 놓는다.

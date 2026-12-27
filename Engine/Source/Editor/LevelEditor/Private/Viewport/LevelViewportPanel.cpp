@@ -525,6 +525,8 @@ bool LevelViewportPanel::CanEjectTryoutView() const noexcept {
 void LevelViewportPanel::EjectTryoutView(const Optional<TryoutViewPoint>& point) noexcept {
     RemoveTryoutView();
     editCamera_ = viewport_->Navigation().Camera();
+    // 모드가 쥔 것은 편집 World를 보는 동안 끝낸다.
+    UpdateSkippedModes();
     worldView_->Choose(EditorWorldChoice::TryoutOnly);
     if (point.HasValue()) {
         // 편집 카메라에는 Roll을 고칠 길이 없다. 직교 보기의 회전은 보기 종류가 정한다(UE
@@ -566,6 +568,7 @@ void LevelViewportPanel::RestoreEditView() noexcept {
     ShowCamera(editCamera_.Value());
     editCamera_.Reset();
     viewport_->SetRealtimeOverride({});
+    UpdateSkippedModes();
 }
 
 void LevelViewportPanel::ShowDebugTexts() noexcept {
@@ -1030,8 +1033,24 @@ Result<void> LevelViewportPanel::DrawSceneViewElements(const render::ViewDesc&,
     return gizmo_->Append(out);
 }
 
+EditorMode* LevelViewportPanel::ShownMode() const noexcept {
+    return args_.modes != nullptr && !IsEjected() ? args_.modes->Active() : nullptr;
+}
+
+void LevelViewportPanel::UpdateSkippedModes() noexcept {
+    const bool skips = IsEjected();
+    interaction_->SkipModes(skips);
+    gizmo_->SkipModes(skips);
+    if (!skips) {
+        // 돌아온 모드의 브러시와 gizmo는 마우스를 움직이기 전에도 지금 자리에 보인다.
+        interaction_->RefreshHover();
+    }
+
+    UpdateModeTimer();
+}
+
 void LevelViewportPanel::DrawMode(SceneViewElements& out) noexcept {
-    EditorMode* mode = args_.modes != nullptr ? args_.modes->Active() : nullptr;
+    EditorMode* mode = ShownMode();
     if (mode == nullptr) {
         return;
     }
@@ -1084,7 +1103,7 @@ void LevelViewportPanel::OnCurrentViewportChanged() noexcept {
 }
 
 void LevelViewportPanel::UpdateModeTimer() noexcept {
-    const EditorMode* mode = args_.modes != nullptr ? args_.modes->Active() : nullptr;
+    const EditorMode* mode = ShownMode();
     const bool isCurrent = args_.tracker == nullptr || args_.tracker->Current() == this;
     ui::Application* app = ui::Application::Find(*this);
     if (mode == nullptr || !isCurrent || app == nullptr || !mode->NeedsTick()) {
