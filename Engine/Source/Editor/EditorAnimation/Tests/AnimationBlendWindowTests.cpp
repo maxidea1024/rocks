@@ -170,6 +170,20 @@ TEST(EditorAnimation_BlendWindowToolBarShowsTheState) {
     CHECK(bench.Status().icon == ui::icons::Warning);
 }
 
+// 다음 프레임 전에 저장해도 툴바가 새 상태를 따라간다.
+TEST(EditorAnimation_BlendWindowToolBarFollowsAfterSave) {
+    WindowBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.assets.Change<AnimationBlend>(bench.assets.Asset(BlendId),
+                                                [](AnimationBlend& blend) noexcept {
+                                                    blend.samples[1].position.x = 0.0f;
+                                                    return true;
+                                                }));
+    CHECK(bench.SavesAtOnce() && bench.window.rebuilds == 0);
+    REQUIRE(bench.screen.Paint());
+    CHECK(bench.window.rebuilds == 1);
+}
+
 // 상태 메뉴의 문제를 누르면 그 표본을 고른다. 표본의 문제가 아니면 Asset Details를 보인다.
 TEST(EditorAnimation_BlendWindowIssuesLeadToTheirSample) {
     WindowBench bench;

@@ -94,19 +94,24 @@ public:
     ErrorCode result = ErrorCode::None;
 };
 
-// 대화상자의 내용을 쥐고만 있는 모달 창이다.
+// 대화상자를 자기 Application에 띄우는 모달 창이다. 대화상자는 그 Application의 서비스로 닫힌다.
 class RecordingModals final : public ui::ModalWindowService {
 public:
+    explicit RecordingModals(ui::Application& app) noexcept : app_(app) {
+    }
+
     Result<ui::ModalWindowId> OpenModal(ui::ModalWindowRequest&& request,
                                         const SharedPtr<ui::Element>& shown) noexcept override {
         title = request.title.Clone();
         content = shown;
+        app_.SetRoot(shown);
         isOpen = true;
         return Result<ui::ModalWindowId>::Success(++opened);
     }
 
     Result<void> CloseModal(ui::ModalWindowId id) noexcept override {
         CHECK(isOpen && id == opened);
+        // 대화상자가 자기 함수 안에서 닫으므로 내용은 그대로 둔다.
         isOpen = false;
         return Result<void>::Success();
     }
@@ -115,6 +120,9 @@ public:
     SharedPtr<ui::Element> content;
     ui::ModalWindowId opened = 0;
     bool isOpen = false;
+
+private:
+    ui::Application& app_;
 };
 
 // 셸의 등록부, 알림, Asset Browser, 창이다. Asset Details와 에셋 선택기는 빈 틀이다.
@@ -134,7 +142,7 @@ struct BlendEditorBench {
 
     bool Make() noexcept {
         Allocator& allocator = screen.allocator;
-        auto madeModals = SharedPtr<RecordingModals>::TryMake(allocator);
+        auto madeModals = SharedPtr<RecordingModals>::TryMake(allocator, dialogApp);
         auto madeRoot = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
         auto madeList = SharedPtr<ui::NotificationList>::TryMake(
             allocator, allocator, screen.MakeShaper(), ui::Platform{});
@@ -165,6 +173,7 @@ struct BlendEditorBench {
                              EditorNotifications::ShowLogAction::CreateLambda([]() noexcept {}));
         return root->TryAddChild(list) && screen.SetRoot(root) &&
                screen.app.SetModalWindowService(modals) &&
+               dialogApp.SetModalWindowService(modals) &&
                browsing.AddProvider(browser, nullptr, StringView());
     }
 
@@ -206,6 +215,7 @@ struct BlendEditorBench {
 
     EditsBench assets;
     GridBenchBase screen;
+    ui::Application dialogApp{screen.allocator};
     TestShellCommands shell;
     ShellExtensions extensions;
     AssetKindRegistry kinds;

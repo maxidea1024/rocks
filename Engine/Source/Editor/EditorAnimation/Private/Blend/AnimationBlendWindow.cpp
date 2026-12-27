@@ -302,7 +302,7 @@ void AnimationBlendWindow::Release() noexcept {
 }
 
 AnimationBlendStatus AnimationBlendWindow::Status() noexcept {
-    watched_ = edits_.Revision();
+    (void)edits_.Revision();
     return SummarizeAnimationBlend(edits_.Issues(), edits_.Samples().Size());
 }
 
@@ -314,6 +314,7 @@ Result<void> AnimationBlendWindow::FillToolBar(ui::ToolBarBuilder& bar) noexcept
 
     StartWatching();
     shown_ = Status();
+    watched_ = edits_.Revision();
     const StatusLook look = LookOf(shown_.state);
     // 툴바 그림은 한 색이다. 같은 그림을 상태의 색으로 겹친다.
     bar.SetNextBlockOverlay(look.icon, ui::ColorRef::FromTheme(look.color));
@@ -393,9 +394,12 @@ void AnimationBlendWindow::StartWatching() noexcept {
 }
 
 void AnimationBlendWindow::WatchStatus() noexcept {
-    if (edits_.Revision() == watched_) {
+    const uint64 revision = edits_.Revision();
+    if (revision == watched_) {
         return;
     }
+
+    watched_ = revision;
 
     if (Status() != shown_ && window_ != nullptr) {
         window_->RequestToolBarRebuild();

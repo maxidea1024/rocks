@@ -127,8 +127,8 @@ TEST(EditorAnimation_BlendCreateReportsWhatWasNotCreated) {
     // 고른 뒤 지운 스켈레톤이다.
     CHECK(bench.Create("/Game/Lost", FixedId(MissingId), 1).Error() == ErrorCode::NotFound);
     CHECK(bench.list->Count() == 1 && bench.assets.assets.Entry("/Game/Lost") == nullptr);
-    // 이미 있는 경로다.
-    CHECK(!bench.Create("/Game/Move", FixedId(SkeletonId), 1));
+    // 논리 경로가 아니다.
+    CHECK(!bench.Create("Move", FixedId(SkeletonId), 1));
     CHECK(bench.list->Count() == 2);
 
     bench.extensions.AttachAssetSession(nullptr);

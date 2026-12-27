@@ -119,7 +119,7 @@ private:
     SharedPtr<ui::DockManager> docks_;
 
     SharedPtr<ui::UiTimer> watch_;
-    // 툴바가 보이는 상태와 그때의 edits_ 번호다.
+    // 툴바가 보이는 상태와, 그것을 마지막으로 견준 edits_의 번호다.
     AnimationBlendStatus shown_{};
     uint64 watched_ = 0;
     bool isReleased_ = false;
