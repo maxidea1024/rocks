@@ -247,12 +247,13 @@ TEST(ToolElements_XYChartTitleAndReadoutFormat) {
     };
     bench.chart->SetReadoutX(10.0);
     shows("Chart: Linear");
-    shows("x = 10\nLinear: 10");
+    shows("x = 10.0\nLinear: 10.0");
     REQUIRE(bench.chart->SetTitle(ChartTestTitle));
     shows("Latency: Linear");
-    // 빈 제목은 이름 없는 차트와 같다.
+    // 제목을 비우면 시리즈 이름부터 읽는다.
     REQUIRE(bench.chart->SetTitle({}));
-    shows("Chart: Linear");
+    REQUIRE(bench.Paint());
+    CHECK(ResolvedChartSummary(*bench.chart, bench.allocator).View().StartsWith("Linear; "));
 
     const auto percent = [](double value, String& out) noexcept {
         auto added = FormatChartValue(value, 0, false, out);
@@ -261,7 +262,7 @@ TEST(ToolElements_XYChartTitleAndReadoutFormat) {
     bench.chart->SetXReadoutFormat(ChartValueFormat::CreateLambda(percent));
     bench.chart->Series(0)->readoutFormat = ChartValueFormat::CreateLambda(percent);
     bench.chart->Refresh();
-    shows("x = 10 %\nLinear: 10 %");
+    shows("x = 10.0 %\nLinear: 10.0 %");
 
     // 축과 눈금 글자는 바뀌지 않는다.
     REQUIRE(bench.chart->YTickLabel(0) != nullptr);
@@ -269,7 +270,7 @@ TEST(ToolElements_XYChartTitleAndReadoutFormat) {
     bench.chart->SetXReadoutFormat({});
     bench.chart->Series(0)->readoutFormat = {};
     bench.chart->Refresh();
-    shows("x = 10\nLinear: 10");
+    shows("x = 10.0\nLinear: 10.0");
 
     SystemAllocator allocator;
     XYChart early(allocator, {});

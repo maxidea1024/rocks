@@ -73,4 +73,4 @@
 - [3.62 AU9e — 앱 수명과 모바일 오디오 세션(개정 210)](03.62-Au9eAppLifecycle.ko.md)
 - [3.63 AU11 — 레벨에 놓는 소리(개정 226)](03.63-Au11LevelSounds.ko.md)
 - [3.64 AU12 — 플레이어의 시점을 듣는 자리로(개정 229)](03.64-Au12PlayerListener.ko.md)
-- [3.65 AU13 — 재생 맞춤 유지, 믹스 프로필, Patch 곡선(개정 230, 231)](03.65-Au13SyncProfilesAndCurves.ko.md)
+- [3.65 AU13 — 재생 맞춤 유지, 믹스 프로필, Patch 곡선(개정 230–233)](03.65-Au13SyncProfilesAndCurves.ko.md)

@@ -242,7 +242,9 @@ public:
             return false;
         }
 
+        // 넘겨받은 디코더는 옛 인스턴스의 테이블에 있다. 놓기 전에 옮긴다.
         instance->CarryFrom(*old);
+        instance->AdoptPrevious(*old);
         return true;
     }
 
@@ -649,7 +651,7 @@ TEST(SoundGraph_SidecarClipSyncLoopChanges) {
     CHECK(scene.heard + scene.silent == SidecarFrames);
 }
 
-// 기다리던 청크가 실패하면 sync여도 거기서 끝난다.
+// 지금 자리의 청크가 실패하면 sync여도 거기서 끝난다.
 TEST(SoundGraph_SidecarClipSyncFails) {
     SidecarScene scene;
     scene.sync = true;
@@ -658,7 +660,7 @@ TEST(SoundGraph_SidecarClipSyncFails) {
     scene.gate.closed = true;
     scene.Blocks(20);
     CHECK(!scene.finished);
-    scene.gate.failing = 1;
+    scene.gate.failing = scene.position / SidecarChunkFrames;
     scene.Blocks(5);
     CHECK(scene.finished && scene.wrong == 0);
     CHECK(scene.counters.failures == 1);

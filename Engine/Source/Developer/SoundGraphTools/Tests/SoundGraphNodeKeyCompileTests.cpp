@@ -137,7 +137,7 @@ TEST(SoundGraphNodeKeys_PropertiesChangeKey) {
     CHECK(KeyOf(*before, "Sound.Oscillator") == KeyOf(*after, "Sound.Oscillator"));
 }
 
-// Clip Player의 속성은 런타임 설정이 된다. 속성이 없던 문서는 전과 같은 프로그램이 된다.
+// Clip Player의 속성은 런타임 설정이 된다. 속성 Record가 없는 노드는 컴파일하지 않는다.
 TEST(SoundGraphNodeKeys_ClipPlayerSyncSetting) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
@@ -146,8 +146,9 @@ TEST(SoundGraphNodeKeys_ClipPlayerSyncSetting) {
         SoundClipPlayerProperties properties;
         properties.maintainAudioSync = sync;
         const Guid play = document.Add("Sound.OnPlay");
-        const Guid player = stored ? document.Add("Sound.ClipPlayer.Mono", env.Save(properties))
-                                   : document.Add("Sound.ClipPlayer.Mono");
+        const Guid player =
+            document.AddRecord(SoundMainGraphId, "Sound.ClipPlayer.Mono",
+                               stored ? env.Save(properties) : Array<uint8>(env.allocator));
         const Guid output = document.Add("Sound.Output.Mono");
         document.Connect(play, "On Play", player, "Play");
         document.Connect(player, "Out 0", output, "Out 0");
@@ -164,7 +165,7 @@ TEST(SoundGraphNodeKeys_ClipPlayerSyncSetting) {
         return found;
     };
 
-    CHECK(setting(false, false) == 0);
+    CHECK(setting(false, false) == -1);
     CHECK(setting(true, false) == 0);
     CHECK(setting(true, true) == 1);
 }

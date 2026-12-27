@@ -867,7 +867,10 @@ void XYChart::UpdateSummary() noexcept {
     summary_.Clear();
     auto built = summary_.TryAppend(titleShown_.View());
     for (usize i = 0; built && i < series_.Size(); ++i) {
-        built = summary_.TryAppend(i == 0 ? StringView(": ") : StringView(", "));
+        // 제목이 없으면 시리즈 이름부터 읽는다.
+        built = i != 0                   ? summary_.TryAppend(", ")
+                : !titleShown_.IsEmpty() ? summary_.TryAppend(": ")
+                                         : Result<void>::Success();
         if (built) {
             built = summary_.TryAppend(series_[i]->shownName.View());
         }
