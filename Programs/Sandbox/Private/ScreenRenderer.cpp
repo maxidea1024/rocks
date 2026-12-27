@@ -509,6 +509,9 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
             captureWidth_ = width_;
             captureHeight_ = height_;
             capturedTerrainShadows_[slot] = terrainShadows;
+            capturedVolumeLightmaps_[slot] = scenes.IsEmpty()
+                                                 ? render::VolumeLightmapStats{}
+                                                 : scenes_.VolumeLightmapStatsOf(scenes[0].scene);
             ++stats_.captures;
         } else {
             // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.

@@ -150,6 +150,12 @@ public:
         return renderer_;
     }
 
+    // scene의 볼륨 라이트맵이 지금 쓰는 벽돌과 조각의 수다(진단 —
+    // RendererGpu::VolumeLightmapStatsOf). 없는 장면이면 모두 0이다.
+    VolumeLightmapStats VolumeLightmapStatsOf(RenderSceneId scene) const noexcept {
+        return gpu_.VolumeLightmapStatsOf(scene);
+    }
+
     // 마지막으로 그린 장면의 지형 그리기 기록이다(시험·진단 —
     // RendererGpu::LastFrameTerrainDraws). 다음 Record 전까지만 쓴다.
     Span<const TerrainDrawRecord> LastFrameTerrainDraws() const noexcept {
