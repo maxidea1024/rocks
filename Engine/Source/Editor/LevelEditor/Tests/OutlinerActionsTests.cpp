@@ -472,11 +472,11 @@ TEST(OutlinerActions_AttachCandidates) {
     CHECK(out.Size() == 5);
 
     // 여럿을 고르면 모두에게 허용인 것만이다. 고른 것이 없으면 후보도 없다(먼저 비운다).
-    const ObjectHandle two[] = {charlie, bravo};
+    const ObjectHandle two[] = {charlie, upper};
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, two, {}, out));
     for (const auto& candidate : out) {
         CHECK(candidate.actor != charlie);
-        CHECK(candidate.actor != bravo);
+        CHECK(candidate.actor != upper);
     }
 
     CHECK(out.Size() == 5);
