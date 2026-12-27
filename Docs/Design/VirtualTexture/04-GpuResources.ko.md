@@ -37,7 +37,7 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 
 픽셀 셰이더가 저장 이미지를 쓰려면 셰이더 타입이 `requiredFeatures`에 `ShaderFeaturePixelStorage`를 적어야 한다. 그러면 그 기능이 없는 형식에서 타입 전체가 빠진다. base pass는 빠지면 안 된다.
 
-`ShaderTypeDesc`에 `materialFeatures`를 더한다. (타입, permutation, 머티리얼 사실, 형식 사실) → 기능 bit인 함수이고, 없으면 0이다. 컴파일러는 `requiredFeatures`와 합쳐 그 셰이더 하나에 적용한다. 지금은 쿠킹이 타입만 보고 기능을 정한다(`ShaderLibraryContents.h:83`, `ShaderLibraryCook.cpp`의 두 곳). 조합을 늘어놓을 때 더할 bit를 조합에 기록하고, 두 쿠킹 자리와 실행 중의 확인(`ShaderSet::RuntimeFeaturesSupported`)이 모두 그 기록을 읽는다. base pass 계열은 "머티리얼이 피드백을 쓰고 형식이 픽셀 저장을 지원함"일 때만 이 bit를 낸다.
+`ShaderTypeDesc`에 `materialFeatures`를 더했다(VT0b, 구현함 — [ShaderSystem 16.5절](../ShaderSystem/16-LaterStages/16.05-MaterialBundles.ko.md) SSD105). (머티리얼 사실, 정점 입력, permutation, 형식 사실) → 기능 bit인 함수이고, 없으면 0이다. 조합을 늘어놓을 때 결과를 조합에 기록하고, 컴파일 job과 라이브러리 항목이 모두 그 기록을 읽는다. 실행 중의 확인(`ShaderSet::RuntimeFeaturesSupported`)은 항목의 값을 본다. base pass 계열은 "머티리얼이 피드백을 쓰고 형식이 픽셀 저장을 지원함"일 때만 이 bit를 낸다.
 
 피드백을 쓰는 셰이더에는 쓰지 않는 permutation을 함께 둔다. 이 차원은 피드백을 쓰는 머티리얼에만 있다. 쓰지 않는 쪽을 고르는 경우는 셋이다.
 

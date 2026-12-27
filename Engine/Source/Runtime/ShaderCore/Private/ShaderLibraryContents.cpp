@@ -76,6 +76,13 @@ Result<void> AppendTypeCombinations(const ShaderTypeDesc& type,
                                                  permutation, development};
             if (material != nullptr) {
                 combination.bundleId = material->bundleId;
+                combination.materialFeatures =
+                    type.materialFeatures != nullptr
+                        ? type.materialFeatures(material->traits, vertexInput, permutation, facts)
+                        : 0u;
+                if ((combination.materialFeatures & ~facts.features) != 0) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
             }
 
             if (!out.TryPushBack(combination)) {

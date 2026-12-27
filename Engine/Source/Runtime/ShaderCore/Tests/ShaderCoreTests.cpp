@@ -559,6 +559,19 @@ bool FirstTraitByteSelects(Span<const uint8> traits, VertexInputTypeId, uint32 p
     return permutationId == 0 || (!traits.IsEmpty() && traits[0] == 1);
 }
 
+// 시험 traits의 둘째 byte가 1이면 퍼뮤테이션 1만 PS storage image를 쓴다(형식에 있을 때).
+uint32 SecondTraitByteStores(Span<const uint8> traits, VertexInputTypeId, uint32 permutationId,
+                             const ShaderFormatFacts& format) noexcept {
+    const bool stores = permutationId == 1 && traits.Size() > 1 && traits[1] == 1;
+    return stores ? format.features & ShaderFeaturePixelStorage : 0u;
+}
+
+// 형식을 보지 않는 잘못된 함수다.
+uint32 AlwaysStores(Span<const uint8>, VertexInputTypeId, uint32,
+                    const ShaderFormatFacts&) noexcept {
+    return ShaderFeaturePixelStorage;
+}
+
 bool NeverCompiles(VertexInputTypeId, uint32, const ShaderFormatFacts&) noexcept {
     return false;
 }
@@ -670,6 +683,55 @@ TEST(ShaderCore_MaterialShaderTypesFilterWithTraits) {
     CHECK(EnumerateMaterialShaderCombinations(registry.Types(), registry.VertexInputTypes(), facts,
                                               allPermutations, EngineShaderBundleId, false, plans)
               .Error() == ErrorCode::InvalidArgument);
+}
+
+// 머티리얼에 따라 더 요구하는 기능(16.5절 SSD105): 조건이 맞는 조합에만 붙고, 기능이 없는
+// 형식에서도 타입이 빠지지 않는다. 엔진 셰이더 타입의 등록과 형식에 없는 비트는 거절한다.
+TEST(ShaderCore_MaterialFeaturesApplyToOneCombination) {
+    ShaderTypeRegistry rejecting(TestAllocator());
+    ShaderTypeDesc engineType = TestPixel;
+    engineType.materialFeatures = &SecondTraitByteStores;
+    CHECK(RegisterOne(rejecting, engineType).Error() == ErrorCode::InvalidArgument);
+    CHECK(strstr(rejecting.LastFailure().reason, "materialFeatures") != nullptr);
+
+    ShaderTypeDesc pass = MaterialFullscreen;
+    pass.permutation = ShaderPermutationDomain{MaterialPassDimensions};
+    pass.requiredFeatures = ShaderFeatureSampleRateShading;
+    pass.materialFeatures = &SecondTraitByteStores;
+    const ShaderTypeDesc* const types[] = {&pass};
+    ShaderFormatFacts facts;
+    REQUIRE(SetShaderFormatFactsId(facts, "D3D12_SM6"));
+    facts.features = ShaderFeatureSampleRateShading | ShaderFeaturePixelStorage;
+    constexpr uint64 Bundle = 0x31;
+    const uint8 stores[] = {1, 1};
+    const uint8 plain[] = {1, 0};
+    Array<ShaderLibraryCombination> plans(TestAllocator());
+    const auto enumerate = [&](Span<const uint8> traits) noexcept {
+        plans.Clear();
+        return EnumerateMaterialShaderCombinations(types, {}, facts, traits, Bundle, false, plans);
+    };
+
+    // 퍼뮤테이션 1에만 붙고, 요구 기능은 타입의 것과 합친 값이다.
+    REQUIRE(enumerate(stores));
+    REQUIRE(plans.Size() == 2);
+    CHECK(plans[0].materialFeatures == 0 &&
+          ShaderLibraryCombinationFeatures(plans[0]) == ShaderFeatureSampleRateShading);
+    CHECK(plans[1].materialFeatures == ShaderFeaturePixelStorage &&
+          ShaderLibraryCombinationFeatures(plans[1]) ==
+              (ShaderFeatureSampleRateShading | ShaderFeaturePixelStorage));
+
+    // 머티리얼이 쓰지 않으면 없다.
+    REQUIRE(enumerate(plain));
+    REQUIRE(plans.Size() == 2);
+    CHECK(plans[0].materialFeatures == 0 && plans[1].materialFeatures == 0);
+
+    // 기능이 없는 형식에서도 조합은 그대로 있다(requiredFeatures였다면 타입 전체가 빠진다).
+    facts.features = ShaderFeatureSampleRateShading;
+    REQUIRE(enumerate(stores));
+    REQUIRE(plans.Size() == 2);
+    CHECK(plans[1].materialFeatures == 0);
+    pass.materialFeatures = &AlwaysStores;
+    CHECK(enumerate(stores).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace shader_core_tests_file
