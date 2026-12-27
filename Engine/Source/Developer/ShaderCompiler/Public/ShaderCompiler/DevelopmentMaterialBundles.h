@@ -70,7 +70,7 @@ struct DevelopmentMaterialBundle {
     AssetId asset{};
 
     // 빌린 값이다(이 사본이 사는 동안 유효하다).
-    MaterialShaderBundle View() const noexcept;
+    ROCKS_SHADERCOMPILER_API MaterialShaderBundle View() const noexcept;
 };
 
 // bundle의 공유 사본을 allocator에 만든다(여러 snapshot이 같은 사본을 가리킨다 — 다시 올리기는

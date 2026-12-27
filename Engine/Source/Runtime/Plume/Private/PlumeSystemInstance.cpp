@@ -14,7 +14,8 @@
 namespace rocks {
 
 PlumeSystemInstance::PlumeSystemInstance() noexcept
-    : emitterFixedBounds_(detail::PlumeAllocator()), users_({.userRedirection = true}),
+    : emitterFixedBounds_(detail::PlumeAllocator()),
+      emitterRuntimeFixedBounds_(detail::PlumeAllocator()), users_({.userRedirection = true}),
       userIndices_(detail::PlumeAllocator()), userWarnings_(detail::PlumeAllocator()),
       emitters_(detail::PlumeAllocator()), emitterFrames_(detail::PlumeAllocator()),
       previousEmitterFrames_(detail::PlumeAllocator()), userPorts_(detail::PlumeAllocator()),
@@ -145,7 +146,9 @@ Result<void> PlumeSystemInstance::SetEmitterFixedBounds(int32 emitter,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // UE 컴포넌트처럼 지속 값(API 칸)과 지금 이미터(실행 칸)에 함께 넣는다(9.12.4절).
     emitterFixedBounds_[static_cast<usize>(emitter)] = bounds;
+    emitterRuntimeFixedBounds_[static_cast<usize>(emitter)] = bounds;
     return Result<void>::Success();
 }
 
@@ -178,9 +181,13 @@ const PlumeParameterStore& PlumeSystemInstance::Users() const noexcept {
     return users_;
 }
 
-Result<void>
-PlumeSystemInstance::SetUserPorts(Span<const PlumePortRuntime* const> userPorts) noexcept {
-    return batch_->SetInstanceUserPorts(*this, userPorts);
+Result<void> PlumeSystemInstance::SetUserPorts(Span<const PlumePortRuntime* const> userPorts,
+                                               PlumeUserPortChange change) noexcept {
+    return batch_->SetInstanceUserPorts(*this, userPorts, change);
+}
+
+Result<PlumeUserPortView> PlumeSystemInstance::UserPortData(uint32 userIndex) const noexcept {
+    return batch_->InstanceUserPortData(*this, userIndex);
 }
 
 PlumePortTickGroups PlumeSystemInstance::PortTickGroups() const noexcept {
@@ -199,6 +206,10 @@ usize PlumeSystemInstance::EmitterCount() const noexcept {
 
 const PlumeEmitterInstance& PlumeSystemInstance::Emitter(usize index) const noexcept {
     return *emitters_[index];
+}
+
+StringView PlumeSystemInstance::SystemName() const noexcept {
+    return batch_->name_.View();
 }
 
 float PlumeSystemInstance::Age() const noexcept {

@@ -174,11 +174,11 @@ TEST(Terrain_TargetLayerAdd) {
         {{moss, OtherInfo}, {hole, OtherInfo}},   {{moss, AssetId{}}, {snow, OtherInfo}},
         {{moss, EngineTerrainHoleLayerId}, {}},   {{moss, OpsSand}, {}},
     };
-    uint32 warnings = scene.logs.Warnings();
+    uint32 warnings = scene.logs.ToolWarnings();
     for (const auto& layers : refused) {
         CHECK(Refused(AddTerrainTargetLayers(world, scene.owner, layers),
                       ErrorCode::InvalidArgument));
-        CHECK(scene.logs.Warnings() == ++warnings);
+        CHECK(scene.logs.ToolWarnings() == ++warnings);
         CHECK(ListIs(scene, all));
     }
 }
@@ -415,13 +415,13 @@ TEST(Terrain_TargetLayerInfoNullAndRefusals) {
     const Name rock = scene.fixture.Intern("Rock");
     REQUIRE(scene.Fill(scene.base, OpsRock, scene.Whole(), 100));
     TerrainDiscardChangeSink sink;
-    const uint32 warnings = scene.logs.Warnings();
+    const uint32 warnings = scene.logs.ToolWarnings();
     CHECK(Refused(SetTerrainTargetLayerInfo(world, scene.owner, rock, OpsGrass, sink),
                   ErrorCode::InvalidArgument));
     CHECK(
         Refused(SetTerrainTargetLayerInfo(world, scene.owner, rock, EngineTerrainHoleLayerId, sink),
                 ErrorCode::InvalidArgument));
-    CHECK(scene.logs.Warnings() == warnings + 2);
+    CHECK(scene.logs.ToolWarnings() == warnings + 2);
     CHECK(Refused(
         SetTerrainTargetLayerInfo(world, scene.owner, scene.fixture.Intern("None1"), NewInfo, sink),
         ErrorCode::NotFound));
@@ -440,7 +440,7 @@ TEST(Terrain_TargetLayerInfoNullAndRefusals) {
     CHECK(refusal(rock, AssetId{}) == TerrainTargetLayerRefusal::None);
     CHECK(CheckTerrainTargetLayerInfo(world, scene.owner, scene.fixture.Intern("None1"), NewInfo)
               .Error() == ErrorCode::NotFound);
-    CHECK(scene.logs.Warnings() == warnings + 2);
+    CHECK(scene.logs.ToolWarnings() == warnings + 2);
 
     REQUIRE(SetTerrainTargetLayerInfo(world, scene.owner, rock, AssetId{}, sink));
     const TerrainCreateTargetLayer empty[] = {{grass, OpsGrass}, {rock, AssetId{}}};

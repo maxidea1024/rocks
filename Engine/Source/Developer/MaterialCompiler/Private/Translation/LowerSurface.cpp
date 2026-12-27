@@ -324,32 +324,17 @@ Result<void> EmitSurface(LoweringContext& context, const SurfaceRecord& record) 
     return context.Output("Result", surface.Value());
 }
 
-// 값이 있는 specular profile 속성은 선행(MPQ-SpecularProfile)이 없어 그 노드 자리의 늦은 진단이다.
-Result<bool> ProfilePending(LoweringContext& context, StringView field,
-                            MaterialPrerequisite prerequisite) noexcept {
+// 노드 specularProfile 속성의 profile 값이다(LayeredSurface 12.3절 — IR SpecularProfile(asset id)).
+// 속성이 비었으면 NoIrValue다(각도마다 바꾸는 색이 없다).
+Result<IrValueId> SpecularProfileValue(LoweringContext& context) noexcept {
     Guid profile;
-    auto read = context.ReadAssetReference(field, profile);
+    auto read = context.ReadAssetReference("specularProfile", profile);
     if (!read) {
-        return Result<bool>::Failure(read.Error());
+        return Result<IrValueId>::Failure(read.Error());
     }
 
-    if (!read.Value() || profile == Guid{}) {
-        return Result<bool>::Success(false);
-    }
-
-    // TODO(MPQ-SpecularProfile): specular profile 에셋이 생기면 F0·F90에 굽는다(UE
-    // SubstrateBakeSpecularProfileToReflectivity).
-    auto pending = context.Builder().Pending(IrSurfaceType(), IrPendingKind::PrerequisiteMissing,
-                                             static_cast<uint8>(prerequisite), context.Node().id);
-    if (!pending) {
-        return Result<bool>::Failure(pending.Error());
-    }
-
-    if (auto written = context.Output("Result", pending.Value()); !written) {
-        return Result<bool>::Failure(written.Error());
-    }
-
-    return Result<bool>::Success(true);
+    return read.Value() && !(profile == Guid{}) ? context.Builder().SpecularProfile(profile)
+                                                : Result<IrValueId>::Success(NoIrValue);
 }
 
 // 노드 subsurfaceProfile 속성의 profile 값이다(Renderer 32.6.5절 — IR SubsurfaceProfile(asset id),
@@ -961,8 +946,10 @@ Result<void> ApplyUserInterfaceAdditive(LoweringContext& context, SurfaceRecord&
 // Unlit 표면이다(UE Unlit BSDF·영역 표면 — MES 1.6–1.10). colorKey는 emissive, opacityKey는
 // opacity다.
 Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, StringView colorKey,
-                               StringView opacityKey, StringView normalKey) noexcept {
+                               StringView opacityKey, StringView normalKey,
+                               IrValueId transmittance = NoIrValue) noexcept {
     SurfaceRecord record;
+    record.transmittance = transmittance;
     record.kind = SurfaceKind::Unlit;
     record.usage = usage;
     record.flow = UsageFlow(usage);
@@ -1013,28 +1000,17 @@ Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, Str
     return complete ? EmitSurface(context, record) : Result<void>::Success();
 }
 
-// UE SubstrateUnlitBSDF(MES:2039–2116). 색 투과(TransmittanceColor)는 dual-source 블렌드가 필요해
-// TODO다.
+// UE SubstrateUnlitBSDF(MES:2039–2116)다. TransmittanceColor는 잇지 않으면 1이다(반투명에서 발광을
+// 더하기만 한다). 불투명은 읽지 않는다(LayeredSurface 10.3절).
 Result<void> LowerSurfaceUnlit(LoweringContext& context) noexcept {
-    auto connected = context.IsConnected("TransmittanceColor");
-    if (!connected) {
-        return Result<void>::Failure(connected.Error());
-    }
-
-    if (connected.Value()) {
-        // TODO(MPQ-ColoredTransmittance): 색 투과 반투명 경로가 생기면 transmittance 칸을 낸다.
-        auto pending = context.Builder().Pending(
-            IrSurfaceType(), IrPendingKind::PrerequisiteMissing,
-            static_cast<uint8>(MaterialPrerequisite::ColoredTransmittance), context.Node().id);
-        if (!pending) {
-            return Result<void>::Failure(pending.Error());
-        }
-
-        return context.Output("Result", pending.Value());
+    auto transmittance = FloatOr(context, "TransmittanceColor", 3, 1.0f);
+    if (!transmittance || transmittance.Value() == NoIrValue) {
+        return transmittance ? Result<void>::Success()
+                             : Result<void>::Failure(transmittance.Error());
     }
 
     return LowerUnlitSurface(context, SurfaceUsage::Surface, "EmissiveColor", StringView(),
-                             "Normal");
+                             "Normal", transmittance.Value());
 }
 
 Result<void> LowerSurfaceLightFunction(LoweringContext& context) noexcept {
@@ -1231,10 +1207,9 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
         return Result<void>::Failure(profile.Error());
     }
 
-    auto specular =
-        ProfilePending(context, "specularProfile", MaterialPrerequisite::SpecularProfile);
-    if (!specular || specular.Value()) {
-        return specular ? Result<void>::Success() : Result<void>::Failure(specular.Error());
+    auto specular = SpecularProfileValue(context);
+    if (!specular) {
+        return Result<void>::Failure(specular.Error());
     }
 
     int64 type = static_cast<int64>(SubsurfaceType::Diffusion);
@@ -1248,6 +1223,7 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
     record.flow = SurfaceFlowBit(SurfaceFlow::Slab);
     SurfaceSlab& slab = record.slab;
     slab[SlabValue::SubsurfaceProfileId] = profile.Value();
+    slab[SlabValue::SpecularProfileId] = specular.Value();
     bool complete = true;
     const SurfaceInput inputs[] = {
         {"DiffuseAlbedo", 3, SurfaceDefaultDiffuseAlbedo, &slab[SlabValue::DiffuseAlbedo]},
@@ -1310,7 +1286,7 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
         return basis;
     }
 
-    // glint는 Rocks 렌더러에 없으므로 UE 미지원 경로처럼 F0·F90에 굽는다(S:1758–1768).
+    // 글린트다. 표면 하나로 내보내거나 섞을 때 F0·F90에 굽는다(SurfaceExporter — S:1758–1768).
     auto glintConnected = context.IsConnected("GlintValue");
     if (!glintConnected) {
         return Result<void>::Failure(glintConnected.Error());
@@ -1334,16 +1310,13 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
             return Result<void>::Failure(coverage.Error());
         }
 
-        const SlabValue baked[] = {SlabValue::F0, SlabValue::F90};
-        for (SlabValue value : baked) {
-            auto scaled = context.Binary(IrOp::Multiply, slab[value], coverage.Value(),
-                                         NumberRule::FloatOnly);
-            if (!scaled) {
-                return Result<void>::Failure(scaled.Error());
-            }
-
-            slab[value] = scaled.Value();
+        auto uv = FloatOr(context, "GlintUV", 2, 0.0f);
+        if (!uv || uv.Value() == NoIrValue) {
+            return uv ? Result<void>::Success() : Result<void>::Failure(uv.Error());
         }
+
+        slab[SlabValue::GlintDensity] = coverage.Value();
+        slab[SlabValue::GlintUv] = uv.Value();
     }
 
     auto simple = context.Builder().BoolConstant(Span<const bool>(&SurfaceFalse, 1));
@@ -1352,7 +1325,12 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
     }
 
     slab[SlabValue::SimpleClearCoat] = simple.Value();
-    // UE BSDF 기능(MES:1236–1244 — 연결로 정한다, 6.11절 LS-G3). profile 둘은 위에서 늦은 진단이다.
+    // UE BSDF 기능(MES:1236–1244 — 연결로 정한다, 6.11절 LS-G3). specular profile은 속성이 정한다.
+    if (specular.Value() != NoIrValue) {
+        record.features = static_cast<uint16>(record.features |
+                                              SurfaceFeatureBit(SurfaceFeature::SpecularProfile));
+    }
+
     const struct {
         StringView key;
         uint16 feature;

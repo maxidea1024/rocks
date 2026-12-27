@@ -33,19 +33,19 @@ struct LevelSelectionMark {
 
 // 레벨 선택 외곽선 표시다(Docs/Design/RocksStrata 42.9절 5 — UE FEditorSelectionMeshProcessor:
 // 선택된 actor의 모든 primitive가 부모 선택 색인 0). 문서 선택을 구독해 선택된 actor의 모든
-// primitive 컴포넌트에 Selected, 빠진 것에 None을 준다. 뷰포트 아이콘이 있는 컴포넌트에도 준다:
-// 외곽선은 없지만 고른 동안 자기 선(SceneComponent::AppendEditorSelectionLines — 소리의 감쇠
-// 모양 등)을 그린다. 컴포넌트를 골랐으면 고른 컴포넌트가 SelectedComponent이고 그 Actor의 나머지는
-// Subdued다(47장 47.4절 — UE GetStencilValue). 지난번에 표시한 컴포넌트 집합을 쥐어 차이만 보낸다.
-// 문서 revision이 오를 때도 다시 맞춘다(선택된 actor에
+// 컴포넌트에 Selected, 빠진 것에 None을 준다. 외곽선은 primitive에만 생기지만, 다른 컴포넌트도 고른
+// 동안 자기 선(SceneComponent::AppendEditorSelectionLines — 소리의 감쇠 모양 등)이나 디버그 그림을
+// 그린다. 컴포넌트를 골랐으면 고른 컴포넌트가 SelectedComponent이고 그 Actor의 나머지는 Subdued다
+// (47장 47.4절 — UE GetStencilValue). 지난번에 표시한 컴포넌트 집합을 쥐어 차이만 보낸다. 문서
+// revision이 오를 때도 다시 맞춘다(선택된 actor에
 // 컴포넌트가 더해지거나 빠짐 — 표시는 subsystem이 컴포넌트 handle로 기억하므로 렌더 상태 다시
 // 만들기에는 다시 보낼 것이 없다).
 //
 // 사용 예(레벨 viewport 패널 — 레벨이 바뀔 때):
 //   (void)outline_.Bind(session_.GetWorld(), session_.Document());
 //
-// 셸 UI 스레드 전용이다. Bind한 World·문서는 다음 Bind까지 산다(레벨이 바뀌면 옛 문서는 이미
-// 부서졌다 — Bind는 그 구독을 풀지 않고 잊는다). 부수기 전에 Unbind하지 않으면 소멸자가 한다.
+// 셸 UI 스레드 전용이다. Bind한 World·문서는 Unbind나 다음 Bind까지 살아 있어야 한다(둘 다 옛
+// 문서의 구독을 푼다). 레벨을 닫는 쪽이 부수기 전에 Unbind한다. 소멸자도 Unbind한다.
 class LevelSelectionOutline final : private SelectionListener, private DocumentListener {
 public:
     explicit LevelSelectionOutline(Allocator& allocator) noexcept;
@@ -83,7 +83,8 @@ private:
     void OnVisibilityChanged(const EditDocument& document) noexcept override;
 
     void Mark(ObjectHandle component, EditorSelectionMark mark) noexcept;
-    // 선택된 actor에서 표시를 받을 컴포넌트를 out에 모은다(실패는 Warning 뒤 거짓).
+    // 선택된 actor의 컴포넌트를 모두 out에 모은다(실패는 Warning 뒤 거짓). 외곽선은 primitive에만
+    // 생기지만, 고른 동안 선이나 디버그 그림을 그리는 컴포넌트도 표시를 읽는다.
     bool CollectDesired(Array<LevelSelectionMark>& out) noexcept;
 
     World* world_ = nullptr;

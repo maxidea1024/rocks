@@ -110,7 +110,7 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       editorOutlines_(allocator), editorSections_(allocator), terrainTextures_(allocator),
       terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
       terrainRemoves_(allocator), terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
-      terrainGrassMaps_(allocator) {
+      terrainGrassMaps_(allocator), decalRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -420,7 +420,12 @@ void RenderSceneSubsystem::HoldInstance(uint32 index) noexcept {
 
 const AssetLease* RenderSceneSubsystem::MeshLeaseOf(ObjectHandle component) const noexcept {
     const auto* loader = world_ != nullptr ? world_->GetSubsystem<ComponentAssetLoader>() : nullptr;
-    return loader != nullptr ? loader->FindLease(component, ComponentMeshAssetSlot) : nullptr;
+    AssetManager* manager = loader != nullptr ? loader->Manager() : nullptr;
+    if (manager == nullptr || connection_ == nullptr || !connection_->UsesAssetManager(*manager)) {
+        return nullptr;
+    }
+
+    return loader->FindLease(component, ComponentMeshAssetSlot);
 }
 
 AssetId RenderSceneSubsystem::MeshAssetOf(ObjectHandle component) const noexcept {
@@ -1355,6 +1360,14 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         if (!primitive.meshUsed) {
             auto used = connection_->UseMesh(mesh, held);
             if (!used) {
+                // 다음 프레임에 다시 잡는다(할당 실패·id 한도는 풀릴 수 있다).
+                if (!primitive.meshErrorReported) {
+                    primitive.meshErrorReported = true;
+                    Log::Error(LogRenderScene,
+                               "A mesh primitive could not use its mesh {Asset} LOD {Lod}: {Error}",
+                               mesh.asset, mesh.lod, ErrorCodeName(used.Error()));
+                }
+
                 return;
             }
 
@@ -1783,6 +1796,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceNoRealTimeSkyCapture;
                 }
 
+                if (!component.IsVisibleInRayTracing()) {
+                    flags |= render::RenderInstanceNoRayTracing;
+                }
+
                 // 양면 시전·물체별 그림자·자기 전용 그림자(Renderer 53.3절 FU3 — 기본 끔)다.
                 if (component.CastsShadowAsTwoSided()) {
                     flags |= render::RenderInstanceCastShadowTwoSided;
@@ -1959,7 +1976,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1).
-    out.pendingLoads = PendingPrimitives() + staticLighting_.PendingLoads();
+    out.pendingLoads = PendingLoads();
     // 지형 component(Renderer 45.2.1절 TNR1 — 머티리얼을 기다리는 것은 pendingLoads에 더한다)다.
     if (auto built = BuildTerrainChanges(arena, out); !built) {
         return built;
@@ -2424,6 +2441,8 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
             Log::Fatal(LogRenderScene,
                        "Render scene could not queue a heterogeneous volume removal");
         }
+    } else if (light->addSent && light->role == static_cast<uint8>(RenderLightRole::Decal)) {
+        QueueDecalRemove(render::RenderDecalId{light->id.slot});
     } else if (light->addSent && !lightRemoves_.TryPushBack(light->id)) {
         // 제거를 잃으면 렌더러에 광원이 남는다 — 계약을 지킬 수 없다.
         Log::Fatal(LogRenderScene, "Render scene could not queue a light removal");
@@ -2698,10 +2717,11 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
         // rect light의 source texture(32.14.5절 RS9e2c)와 local 광원의 IES profile(32.14.6절
         // RS9e3)도 같은 길로 잡는다.
         const bool local = light.role == static_cast<uint8>(RenderLightRole::Light);
-        // 볼륨 구름(44.5a절 VC1)과 이종 볼륨(47.5a절 HV1)은 머티리얼만 잡는다.
+        // 볼륨 구름(44.5a절 VC1)·이종 볼륨(47.5a절 HV1)·decal(30.5절 RS7d)은 머티리얼만 잡는다.
         const bool cloud = light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud);
         const bool volume = light.role == static_cast<uint8>(RenderLightRole::HeterogeneousVolume);
-        if (!light.live || (!sky && !capture && !local && !cloud && !volume) ||
+        const bool decal = light.role == static_cast<uint8>(RenderLightRole::Decal);
+        if (!light.live || (!sky && !capture && !local && !cloud && !volume && !decal) ||
             (light.texturePrepared && !light.valuesDirty)) {
             continue;
         }
@@ -2754,7 +2774,8 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
 
         // 광원 함수 머티리얼(32.14.7절 RS9e4)과 구름 머티리얼(44.5a절 VC1)도 같은 규칙으로 잡는다.
         LightMaterialUse& function = light.material;
-        const AssetId wantedMaterial = local || cloud || volume ? read.material : AssetId{};
+        const AssetId wantedMaterial =
+            local || cloud || volume || decal ? read.material : AssetId{};
         if (wantedMaterial == function.material) {
             continue;
         }
@@ -2779,6 +2800,7 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
                          "without that material",
                          cloud    ? "Volumetric cloud"
                          : volume ? "Heterogeneous volume"
+                         : decal  ? "Decal"
                                   : "Light function",
                          wantedMaterial, ErrorCodeName(used.Error()));
             continue;
@@ -2818,7 +2840,8 @@ RenderSceneSubsystem::ResolveLightMaterial(Light& light, const RenderLightRead& 
                          read.role == RenderLightRole::VolumetricCloud ? "Volumetric cloud"
                          : read.role == RenderLightRole::HeterogeneousVolume
                              ? "Heterogeneous volume"
-                             : "Light function",
+                         : read.role == RenderLightRole::Decal ? "Decal"
+                                                               : "Light function",
                          use.material, ErrorCodeName(info.error));
         }
 
@@ -3413,6 +3436,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         return volumes;
     }
 
+    if (auto decals = BuildDecalChanges(arena, out); !decals) {
+        return decals;
+    }
+
     lightRemovesInFlight_ = lightRemoves_.Size();
     out.lightAdds = Span<const render::RenderLightAdd>(adds.Value().Data(), add);
     out.lightUpdates = Span<const render::RenderLightUpdate>(updates.Value().Data(), update);
@@ -3620,6 +3647,7 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         heterogeneousVolumeRemoves_ = Move(keptVolumes);
     }
 
+    CommitDecals(accepted);
     lightRemovesInFlight_ = 0;
     captureRemovesInFlight_ = 0;
     localFogVolumeRemovesInFlight_ = 0;
@@ -3655,6 +3683,8 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     captureRemovesInFlight_ = 0;
     localFogVolumeRemoves_.Clear();
     localFogVolumeRemovesInFlight_ = 0;
+    decalRemoves_.Clear();
+    decalRemovesInFlight_ = 0;
     heterogeneousVolumeRemoves_.Clear();
     heterogeneousVolumeRemovesInFlight_ = 0;
     skyDirty_ = false;
@@ -3665,6 +3695,10 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     atmosphereInFlight_ = false;
     cloudDirty_ = false;
     cloudInFlight_ = false;
+}
+
+uint32 RenderSceneSubsystem::PendingLoads() const noexcept {
+    return PendingPrimitives() + staticLighting_.PendingLoads();
 }
 
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {

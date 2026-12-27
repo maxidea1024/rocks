@@ -113,17 +113,17 @@ ROCKS_STRUCT() struct GraphBoundaryPin {
 - 핀: `Graph.Input`은 자기 그래프 `inputs`마다 출력 핀(무제한), `Graph.Output`은 `outputs`마다 입력 핀(`maxEdges`)이다. `Graph.Collapsed`는 `ownerNode`가 자기인 그래프를 찾아 그 `inputs`를 입력 핀(`maxEdges`)으로, `outputs`를 출력 핀(무제한)으로 갖는다. 핀 서술의 표시 이름은 비워 두고 화면이 키 원문을 보인다(디코드한 임시 문자열이나 lease 없는 pool 문자열을 서술이 가리키지 않는다). 값 정책은 Editable이다(Collapsed 입력 기본값의 뜻은 도메인 컴파일이 정한다). 등록표 `CollectPins`가 세 종류를 직접 계산한다(타입 이름 → 색인은 문서 도메인 schema 표).
 - 이렇게 둔 이유: 핀 목록을 셀 때 Record를 디코드하지 않으므로 ObjectRegistry·소유 스레드가 필요 없고(검증·쿠커·붙여넣기 어디서나 같다), 디코드한 임시 문자열 수명 문제도 없다. 하위 그래프의 인터페이스가 그래프에 있으므로 경계 노드를 지우고 다시 만들어도 인터페이스가 남는다(MetaSound graph interface와 같은 방향). 타입을 이름으로 두어 도메인 타입 표 순서가 바뀌어도 문서가 안정하다.
 - 버린 대안: 경계 노드 속성 Record(+ ObjectRegistry 디코드 또는 전용 decoder) — 디코드 문맥·스레드 제약, 리플렉션 wire를 손으로 따라가는 decoder의 유지 비용. `Graph.Collapsed` 속성에 대상 GraphId — 같은 디코드 문제이고, 두 쪽 참조가 어긋날 수 있다(지금은 `ownerNode` 한쪽만 참조).
-- 경계 노드 capability: `Graph.Input`·`Graph.Output`은 삭제·복제·비활성 불가다(UE도 tunnel 그래프 안 경계 노드를 지울 수 없다 — `ED/BlueprintGraph/Private/K2Node_Tunnel.cpp:132–149`). `Graph.Collapsed`는 삭제 가능·복제 불가(붙여넣기 제외)·비활성 불가다.
+- 경계 노드 capability: `Graph.Input`·`Graph.Output`은 삭제·복제·비활성 불가다(UE도 tunnel 그래프 안 경계 노드를 지울 수 없다 — `ED/BlueprintGraph/Private/K2Node_Tunnel.cpp:132–149`). `Graph.Collapsed`는 삭제 가능·복제 가능(개정 43 — 그래프와 함께, 10.2절)·비활성 불가다.
 - 불변식(6.3절 표에 더함):
-  - GI15: Collapsed 역할 그래프에는 `Graph.Input`·`Graph.Output`이 각각 정확히 하나 있고, 그 밖의 그래프에는 없다. `inputs`·`outputs` 키는 None이 아니고 둘을 합쳐 겹치지 않으며(`Graph.Collapsed` 핀 목록이 되므로) 합계는 `MaxPinsPerNode` 이하, kind는 Data·Flow, `maxEdges`는 1 이상이다. Collapsed가 아닌 그래프의 `ownerNode`는 0이고 경계 목록은 비어 있다.
+  - GI15: Collapsed 역할 그래프에는 `Graph.Input`·`Graph.Output`이 각각 정확히 하나 있고, 그 밖의 그래프에는 없다. `inputs`·`outputs` 키는 None이 아니고 둘을 합쳐 겹치지 않으며(`Graph.Collapsed` 핀 목록이 되므로) 합계는 `MaxPinsPerNode` 이하, kind는 Data·Flow, `maxEdges`는 1 이상이다. Collapsed가 아닌 그래프의 경계 목록은 비어 있다. 주 그래프의 `ownerNode`는 0이다(도메인 그래프의 주인은 10.2절 GI17).
   - GI16: Collapsed 역할 그래프의 `ownerNode`는 다른 그래프에 있는 `Graph.Collapsed` 노드다. `Graph.Collapsed` 노드마다 그것을 `ownerNode`로 갖는 그래프가 정확히 하나 있다. 가리킴 관계에 순환이 없다(Collapsed가 아닌 그래프에서 내려가는 나무). `Graph.Collapsed`는 어느 역할의 그래프에나 둘 수 있다.
 - 명령:
   - `AddGraph`는 Collapsed 역할일 때 `ownerNode`(0 아님)를 받는다. 경계 목록은 빈 채로 시작한다.
   - 새 공통 명령 `SetGraphBoundary(graph, inputs, outputs)`: Collapsed 그래프의 경계 목록을 바꾼다. 같은 명령 안에서 그 그래프의 `Graph.Input`·`Graph.Output`과 부모 `Graph.Collapsed`를 핀 재정리한다(사라진 경계 핀에 닿은 간선·값은 고아 핀으로). 경계 목록은 그래프 머리 op 하나로 바뀌고, 그 op를 적용할 때(undo·redo 포함) `GraphBoundaryChanged`와 세 노드의 `NodePinsChanged`를 기록한다.
   - `RemoveNodes`가 `Graph.Collapsed`를 지우면 그 노드를 `ownerNode`로 갖는 하위 그래프(와 그 안의 하위 그래프)를 같은 patch에서 먼저 지운다(UE `UK2Node_Composite::DestroyNode` — `ED/BlueprintGraph/Private/K2Node_Composite.cpp:73–84`). 연쇄로 지우는 그래프 안의 경계 노드는 삭제 불가 검사에서 빼고, 그 밖의 노드에 삭제 불가가 있으면 `CannotDelete`다.
   - `RemoveGraph`는 `ownerNode`가 문서에 있는 그래프를 거부한다(`GraphReferenced` — 노드를 지워야 한다). 지우는 그래프 안에 `Graph.Collapsed`가 있으면 그 하위 그래프도 연쇄로 지운다(같은 삭제 불가 규칙).
-  - `AddNode`·`InsertNode`: `Graph.Input`·`Graph.Output`은 Collapsed 그래프에만 넣을 수 있다(`BoundaryNode`). `Graph.Collapsed`는 그 노드를 `ownerNode`로 갖는 그래프가 이미 있고(같은 목록의 앞 `AddGraph`), 넣는 그래프가 그 하위 그래프 나무 안이 아니어야 한다(`CollapsedCycle`).
-  - `MoveNodesToGraph`는 경계 노드를 옮기지 않는다(`BoundaryNode`). `Graph.Collapsed`를 옮길 때 대상이 자기 하위 그래프 나무 안이면 거부한다(`CollapsedCycle`).
+  - `AddNode`·`InsertNode`: `Graph.Input`·`Graph.Output`은 Collapsed 그래프에만 넣을 수 있다(`BoundaryNode`). `Graph.Collapsed`는 그 노드를 `ownerNode`로 갖는 그래프가 이미 있고(같은 목록의 앞 `AddGraph`), 넣는 그래프가 그 하위 그래프 나무 안이 아니어야 한다(`OwnerCycle`).
+  - `MoveNodesToGraph`는 경계 노드를 옮기지 않는다(`BoundaryNode`). `Graph.Collapsed`를 옮길 때 대상이 자기 하위 그래프 나무 안이면 거부한다(`OwnerCycle`).
   - GI15·GI16의 "정확히 하나"는 명령 목록 끝에 검사한다(`AddGraph` → 경계 노드 `AddNode` → 부모 `Graph.Collapsed` `AddNode` 목록이 중간 상태를 거치므로 — `InsertNode`의 GI7 목록 끝 검사와 같은 방식). 그래프·경계 노드·`Graph.Collapsed`를 건드린 목록만 검사한다. 어기면 목록 전체가 실패한다(`BoundaryNode`).
 - **접기·펼치기 도우미.** `GraphFold.h`의 두 함수가 공통 명령 목록을 만든다(8.1절 접기 행).
   - `BuildCollapseCommands(view, layout, graph, nodes, ids, out)`: 경계를 건너는 간선을 정규 순서로 모아 안쪽 핀마다 경계 핀 하나(키 `In<n>`·`Out<n>`, 안쪽 핀의 kind·타입 이름·`maxEdges`)를 만든다. 순서는 건너는 간선 `Disconnect` → `AddGraph`(Collapsed, `ownerNode` = 새 Collapsed 노드 id) → `SetGraphBoundary` → 경계 노드 `AddNode` → `MoveNodesToGraph` → `Graph.Collapsed` `AddNode`(옮긴 노드 배치의 중심) → 바깥·안쪽 `Connect`(`requireMake`)다. 경계 노드 배치는 옮긴 노드 경계 상자의 왼쪽·오른쪽이다.
@@ -136,10 +136,190 @@ ROCKS_STRUCT() struct GraphBoundaryPin {
   - `GraphFlatten.h` `FlattenCollapsedGraphs(document, main, names, out, owners, problem)`: 주 그래프의 `Graph.Collapsed`를 하위 그래프 내용으로 바꾼 평탄한 사본(중첩 포함)과 옮긴 노드의 원래 그래프(`FlattenedNodeOwner` — 진단 위치)를 만든다. 경계 핀의 연결 없는 기본값은 받는 쪽 입력 기본값이 된다. 비활성 접힌 노드·경계 입력 하나에 간선 여럿·중첩이 그래프 수를 넘음은 `FlattenProblem`으로 돌려주고(컴파일러가 진단한다), 하위 그래프 없는 접힌 노드는 그대로 둔다. 문서는 바꾸지 않는다.
   - `NodePropertyReader.h`·`NodePropertyList.h`: 노드 속성·입력 기본값 Record를 객체 Registry 없이 필드 이름으로 읽는다(동적 핀 함수·컴파일러 — 소유 스레드 제약 없음). 처음 정한 곳은 MaterialSystem 19.13.3절이다.
 - **기존 데이터.** 노드 없는 Collapsed 그래프를 쓰는 시험 표본·텍스트 문서는 NG3c에서 GI15·GI16에 맞게 고친다. 텍스트 codec(9.4절)과 의미 바이트(8.4절)는 `Graph`의 새 필드를 쓴다.
-- **붙여넣기.** 하위 그래프 복제는 조각 형식에 그래프 목록이 필요하므로 NG7(접기 화면)과 함께 한다. NG3c에서는 세 종류 모두 복제 불가라서 복사 대상에서 빠지고, 붙여넣기에서도 진단과 함께 빠진다(`CannotDuplicate`). 그래서 GI15·GI16이 붙여넣기로 깨지지 않는다.
+- **붙여넣기.** 접힌 노드는 자기 그래프와 함께 복제된다(개정 43 — 10.2절). 경계 노드를 따로 고르면 복사 대상에서 빠지고, 붙여넣기에서도 진단과 함께 빠진다(`CannotDuplicate`).
 - 의미 바이트: 하위 그래프를 펼치지 않고 그대로 넣는다. 펼친 뜻은 도메인 컴파일이 정한다(공통 펼침 도우미는 도메인 요구 때).
 
 **시험.**
 - NG3a: 핀 재정리 규칙마다 양성·음성(간선 남김·고아 핀 생성·값 이동·재결합·방향 충돌·`maxEdges`·Hidden·순번 다시 매기기·GI7 정리), `SetNodeProperties` 왕복 undo·redo 바이트 동일, migration 사슬(여러 단계, 키 재지정 합성, 1:1 교체 후 이어받기, 단계 상한, 버전 규칙 위반, 속성 schema 틀림, `SinglePerDocument`), 실패 노드 보존과 보고, migration 전 노드 명령 거부, 에디터·자유 함수 결과 바이트·hash 동일(GT7), 이력 낡음, 할당 실패 주입.
 - NG3b: 해제 → 자리 노드 표시·바이트·revision 불변·이력 유지, 재등록 복원·이력 낡음, 버전 올린 재등록 → migration 전 노드, 같은 버전 핀 바뀐·버전 낮춘 재등록 → `TypeMismatch`·`DependencyFailed`·`Reload`로 복구, `Reload` 성공·도메인 다름·검사 실패·`Busy`, bracket 중 등록 변경을 미뤘다가 끝날 때 반영, 통지 원인(GT8).
 - NG3c: GI15·GI16 양성·음성, `SetGraphBoundary`의 세 노드 핀 재정리와 undo·redo 통지, 하위 그래프 연쇄 삭제와 undo, `GraphReferenced`, 접기·펼치기 왕복(펼친 뒤 의미 바이트가 접기 전과 같음), 무작위 명령열에 접기·펼치기 섞기, 붙여넣기 제외 진단.
+
+### 10.2 도메인 하위 그래프의 주인(NG3d)
+
+상태 기계의 상태처럼 도메인이 정한 노드가 하위 그래프를 가질 수 있게 한다. 처음 쓰는 곳은 [애니메이션 그래프](../AnimationGraph/03-AssetCompile.ko.md) 3.2절이다.
+
+NG3c까지는 주인 노드(`ownerNode`)가 접힌 그래프에만 있었다. 그래서 상태 노드를 지워도 그 그래프가 남고, 복사하면 그래프가 따라오지 않는다. UE의 상태와 전이는 자기 그래프(`BoundGraph`, `CustomTransitionGraph`)를 노드가 갖고, 지울 때와 붙여넣을 때 함께 다룬다(`ED/AnimGraph/Private/AnimStateNode.cpp:114–170`, `AnimStateTransitionNode.cpp:190–259, 730–749`).
+
+**규칙.**
+
+- 역할이 `DomainDefined`인 그래프도 `ownerNode`를 가질 수 있다. 0이면 지금처럼 주인이 없는 그래프다. 경계 목록과 경계 노드는 여전히 접힌 그래프에만 있다.
+- 한 노드가 그래프를 여럿 가질 수 있다. `domainRole`이 서로 달라야 한다. 전이는 조건 그래프와 전이 그래프를 함께 갖는다.
+- 노드 종류가 가질 수 있는 역할을 서술에 적는다.
+
+```cpp
+// 노드 종류가 갖는 하위 그래프의 역할 하나다.
+struct OwnedGraphRole {
+    uint32 domainRole = 0;
+    // 새 그래프의 제목이다(영어).
+    StringView title;
+    // 메뉴로 노드를 만들 때 그래프도 함께 만든다. 거짓이면 도메인 명령이 필요할 때 만든다.
+    bool createWithNode = true;
+};
+
+struct NodeTypeDescriptor {
+    // …
+    // 이 종류의 노드가 가질 수 있는 하위 그래프다. 역할이 겹치면 등록을 거부한다. staticPins처럼 등록할
+    // 때 복사한다.
+    Span<const OwnedGraphRole> ownedGraphs;
+};
+```
+
+- 역할의 그래프가 반드시 있어야 하는지는 공통 층이 정하지 않는다. 노드의 속성에 따라 달라지기 때문이다(전이 그래프는 `Custom`일 때만 있다). 도메인의 `Validate`와 컴파일러가 본다. 속성을 `Custom`으로 바꾸며 그래프를 더하는 일은 도메인 편집기의 속성 명령이 한 목록으로 묶는다(애니메이션 그래프는 AG9).
+- 주인의 종류가 등록되어 있지 않으면 역할을 확인하지 않고 그래프를 그대로 둔다. 자리 노드를 지키는 규칙(GD14)과 같다. migration 전 노드도 마찬가지다.
+- `Graph.`으로 시작하는 공통 종류는 도메인 그래프의 주인이 될 수 없다.
+
+**불변식.** GI15와 GI16을 고치고 하나를 더한다. 표에 적지 않은 GI15와 GI16의 규칙은 그대로다.
+
+| 번호 | 규칙 |
+|---|---|
+| GI15(고침) | "접힌 그래프가 아니면 `ownerNode`가 0이다"를 "주 그래프의 `ownerNode`가 0이다"로 바꾼다 |
+| GI16(고침) | 접힌 그래프의 주인이 다른 그래프에 있는 `Graph.Collapsed`인지는 그대로 본다. 순환은 역할에 관계없이 주인을 따라 올라가며 본다 |
+| GI17(새로) | `ownerNode`가 0이 아닌 도메인 그래프의 주인은 다른 그래프에 있는 노드이고, 그 종류가 `domainRole`을 가질 수 있다. 같은 주인과 역할의 그래프는 하나다. 주인을 따라 올라가면 주인이 없는 그래프에서 끝난다. 순환에 든 그래프마다 그 그래프의 규칙으로 알린다(접힌 그래프는 GI16, 도메인 그래프는 GI17) |
+
+**명령.**
+
+- `AddGraph(graph, role, domainRole, title, ownerNode)`: 도메인 역할도 `ownerNode`를 받는다. 주인은 같은 목록의 앞이나 뒤에서 더해도 된다. 목록 끝에 GI17을 확인한다. 이미 같은 역할의 그래프가 있으면 `OwnedGraphExists`로 거부한다.
+- `RemoveNodes`: 노드가 가진 그래프를 모두 먼저 지운다. 그 안의 노드가 가진 그래프도 지운다. 한 patch이므로 되돌리기도 한 번이다.
+- **지울 수 없는 노드.** `CanDelete`가 거짓인 노드는 사용자가 그 노드만 지우는 것을 막는다. 그래프를 통째로 지울 때는 아래처럼 한다.
+
+| 지우는 그래프 | `CanDelete`가 거짓인 노드가 있으면 |
+|---|---|
+| 주인이 있는 도메인 그래프. 주인과 함께 지우든 `RemoveGraph`로 지우든 같다 | 함께 지운다. 상태 그래프의 출력 pose처럼 늘 들어 있기 때문이다 |
+| 그런 도메인 그래프를 거쳐 닿은 그래프 | 함께 지운다 |
+| 그 밖의 접힌 그래프, 주인이 없는 도메인 그래프 | 지금처럼 `CannotDelete`로 거부한다 |
+
+- `RemoveGraph`: 접힌 그래프는 지금처럼 `GraphReferenced`로 거부한다. 도메인 그래프는 주인이 있어도 지울 수 있다. 전이를 `Custom`에서 다른 방식으로 바꿀 때 전이 그래프만 지운다(UE `AnimStateTransitionNode.cpp:506–517`). 지우면 안 되는 역할은 도메인이 명령을 만들지 않고, 지워졌으면 컴파일러가 오류로 알린다.
+- `AddNode`, `InsertNode`, `MoveNodesToGraph`: 노드를 자기가 가진 그래프 안이나 그 아래에 둘 수 없다(`CollapsedCycle`의 이름을 `OwnerCycle`로 바꾼다). 등록되지 않은 종류와 migration 전 노드도 같다. 목록 끝에도 주인을 따라 올라가 순환이 없는지 다시 본다.
+- 접기와 펼치기는 주인 노드를 옮길 뿐이다. `ownerNode`가 노드 id이므로 그래프는 바뀌지 않는다. `FlattenCollapsedGraphs`도 노드 id를 지키므로 컴파일러가 평탄한 사본의 노드로 주인을 찾을 수 있다.
+
+**양 끝이 있어야 하는 노드.** 상태 기계의 전이는 두 상태를 잇는 노드다. 한쪽을 잃으면 뜻이 없다. UE의 전이는 핀의 연결이 비면 스스로 지운다(`AnimStateTransitionNode.cpp:324–339`). capability `RequiresBothEnds`를 더한다. 입력과 출력에 간선이 하나씩은 있어야 하는 종류다.
+
+- `RemoveNodes`는 지울 노드의 목록을 먼저 넓힌다. 지울 노드와 이어진 `RequiresBothEnds` 노드 가운데, 그 노드들을 지우면 한쪽 간선이 모두 없어지는 것을 더한다. 처음부터 비어 있던 쪽은 까닭으로 세지 않는다. 더할 것이 없을 때까지 되풀이한다. 처음부터 고른 노드와 겹쳐도 된다. 넓힌 목록의 노드에도 `CanDelete`를 본다.
+- 붙여넣기는 조각 안에서 한쪽 끝이라도 없는 노드를 `MissingEnd` 진단과 함께 뺀다. 그 노드의 그래프도 빠진다. 상태를 빼서 전이의 끝이 없어진 경우도 같다. 바깥 간선으로 다시 이어질 끝은 있는 것으로 본다.
+- `Disconnect`는 노드를 지우지 않는다. 연결을 옮길 때 먼저 끊고 잇기 때문이다. 대신 화면이 맡는다. 연결 끊기(Break) 명령은 끝을 잃는 노드를 `RemoveNodes`로 지운다. 이 목록은 NodeGraphTools의 `GraphBreakLinks.h`(`BuildBreakLinkCommands`, `CollectNodesLosingEnds`, `HasLinksAtBothEnds`)가 만든다. 연결 옮기기가 이을 곳 없이 끝나면 끊은 것을 되돌린다.
+- 저장된 문서에 끝이 없는 노드가 있어도 공통 층은 거부하지 않는다. 도메인의 `Validate`가 알린다.
+
+**끌어서 전이 만들기.** 상태에서 상태로 끌면 전이 노드가 그 사이에 생긴다. UE도 변환 노드 판정으로 한다(`ED/AnimGraph/Private/AnimationStateMachineSchema.cpp:206–208, 244–272`). 지금 변환 노드는 속성이 없는 종류만 된다. 다음과 같이 넓힌다.
+
+- 속성이 있는 종류는 schema의 `WriteNewNodeProperties`로 새 속성을 만든다. 재정의하지 않은 도메인은 지금처럼 `ConversionInvalid`다.
+- 변환 노드 넣기를 명령 목록으로 만든다. `AddNode`, `AppendOwnedGraphs`, `Connect` 둘이다. 그래서 놓기 판정과 하위 그래프 생성이 메뉴와 같다.
+- 하위 그래프를 함께 만들 수 없는 종류(`AppendOwnedGraphs`가 `Unsupported`)는 `ConversionInvalid`다. id 발급과 할당의 오류는 그대로 돌려준다.
+- 연결 미리 보기(`GraphConnectCheck`)도 같은 규칙을 쓴다. 이때 id 발급기는 주지 않는다.
+
+**놓을 수 있는 그래프.** 상태는 상태 기계 그래프에만, pose 노드는 pose 그래프에만 놓는다. 도메인 schema에 판정 하나를 더한다.
+
+```cpp
+// context에 type 노드를 둘 수 있는지다. context는 노드를 놓는 그래프이고, 접힌 그래프면 주인을 따라
+// 올라가 처음 만나는 접히지 않은 그래프다. 동기이고 빠르다. 기본은 참이다.
+virtual bool CanPlaceNode(const Graph& context, const NodeTypeDescriptor& type) const noexcept;
+```
+
+- `AddNode`, `InsertNode`, `MoveNodesToGraph`로 놓은 노드를 **명령 목록 끝에** 판정한다. 접기는 접힌 노드를 더하기 전에 안의 노드를 옮기므로, 도중에는 context를 알 수 없다. 거짓이면 그 노드를 놓은 명령의 `NodeNotAllowed`로 목록 전체를 거부한다.
+- 접힌 노드를 놓으면 그 안의 노드도 판정한다. 접힌 그래프만 따라 내려가고 도메인 그래프에서 멈춘다. 도메인 그래프의 context는 바뀌지 않기 때문이다.
+- 공통 종류(재경유, 접힌 노드)도 묻는다. 상태 기계는 둘 다 받지 않는다. 경계 노드는 묻지 않는다. 접힌 노드를 받지 않는 그래프에서 `BuildCollapseCommands`는 `Unsupported`를 돌려준다.
+- 노드 메뉴(`CollectGraphActions`)는 거짓인 종류를 빼고, 붙여넣기는 그 노드를 `NodeNotAllowed` 진단과 함께 뺀다.
+- 등록되지 않은 종류는 묻지 않는다. 저장된 문서에 이미 들어 있는 노드는 거부하지 않는다. 도메인의 `Validate`가 알린다.
+
+`CreateDefaultNodes`는 도메인 역할을 알아야 상태 그래프와 조건 그래프에 다른 노드를 만들 수 있다. `role` 뒤에 `uint32 domainRole`을 더한다. 지금 재정의한 도메인은 셋(머티리얼, SoundGraph, Plume)이고 값을 쓰지 않는다.
+
+**도우미.** `GraphOwnership.h`에 둔다.
+
+```cpp
+// node가 가진 domainRole 그래프다. 없으면 nullptr이다.
+const Graph* FindOwnedGraph(const GraphDocument& document, Guid node, uint32 domainRole) noexcept;
+
+// graph의 주인 노드가 있는 그래프다. 주인이 없거나 문서에 없으면 nullptr이다.
+const Graph* FindOwnerGraph(const GraphDocument& document, const Graph& graph) noexcept;
+
+// graph의 노드가 놓인 자리를 정하는 그래프다(CanPlaceNode의 context).
+const Graph* FindContextGraph(const GraphDocument& document, const Graph& graph) noexcept;
+
+// node의 종류가 createWithNode로 적은 그래프마다 AddGraph와 기본 노드 명령을 out 끝에 더한다.
+// 노드를 더하는 명령 뒤에 부른다. 기본 노드가 또 createWithNode 그래프를 요구하면 Unsupported다.
+Result<void> AppendOwnedGraphs(const GraphReadView& view, NodeTypeId type, Guid node,
+                               GraphIdSource& ids, GraphCommandList& out) noexcept;
+
+// 검사와 붙여넣기가 함께 쓰는 판정이다: 종류가 역할을 받는지, 노드가 그래프의 주인이 될 수 있는지,
+// 경계 핀 하나가 GI15를 지키는지.
+bool HasOwnedGraphRole(const NodeTypeDescriptor& descriptor, uint32 domainRole) noexcept;
+bool CanOwnGraph(const NodeTypeRegistry& registry, DomainId domain, const GraphNode& owner,
+                 const Graph& graph) noexcept;
+bool IsValidBoundaryPin(Span<const GraphBoundaryPin> inputs, Span<const GraphBoundaryPin> outputs,
+                        usize position) noexcept;
+```
+
+- 부르는 곳은 셋이다. 메뉴와 놓기가 함께 쓰는 `AddNewNode`(`GraphActions.cpp`), 변환 노드 넣기, 새 문서의 기본 노드(`NewGraphDocument.cpp`)다.
+- 문서 전체에서 주인을 찾는 검사(GI16, GI17)는 주인 id로 정렬한 표를 한 번 만든다. 그래프마다 모든 그래프를 훑지 않는다. 상태 기계는 그래프가 천 개를 넘을 수 있다.
+
+**복사와 붙여넣기.** NG7로 미뤘던 하위 그래프 복제를 여기서 한다.
+
+- 조각에 `graphs`를 더한다. 고른 노드가 가진 그래프와 그 아래 그래프 전부다. 항목은 문서 형식의 그래프와 같은 키를 쓰고, 노드는 조각의 노드(`GraphFragmentNode`)다. 읽지 못한 속성의 타입 이름을 잃지 않기 위해서다. 순서는 GraphId 순이다. 비어 있으면 키를 쓰지 않으므로 지금 조각의 byte는 그대로다.
+- `Graph.Collapsed`도 복제할 수 있게 한다. 경계 노드는 여전히 따로 고를 수 없고, 그래프와 함께만 간다.
+- 붙여넣기는 그래프, 노드, 주석의 id를 모두 새로 받고 간선과 `ownerNode`를 다시 잇는다. 명령 목록은 하나다.
+- **명령 순서:** 모든 `AddGraph` → `SetGraphBoundary` → 모든 `InsertNode` → `InsertEdge` → 바깥 간선 `Connect` → 주석과 북마크. 접힌 노드를 넣을 때 그 그래프와 경계 목록이 이미 있어야 하기 때문이다.
+- **핀 계산:** 붙이기 전 판정은 대상 문서에 조각의 그래프를 더한 임시 문서에서, 노드마다 자기 그래프로 핀을 센다. 대상 문서로 세면 조각의 접힌 노드는 핀이 없다. 임시 문서에 간선은 넣지 않는다. 하위 그래프가 없는 조각은 지금처럼 대상 문서로 센다. 새 id는 핀 판정 앞에서 받는다. 핀 판정에서 빠지는 노드의 id는 쓰지 않고 버린다.
+- **조각 확인.** 사람이 고친 조각도 온다. 아래에 걸리면 주인 노드와 그 아래 그래프를 모두 빼고 진단 하나(`SubgraphInvalid`)를 남긴다. 목록 전체가 거부되지 않게 하기 위해서다.
+  - 그래프가 없거나 둘 이상인 `Graph.Collapsed`
+  - 경계 노드가 하나씩이 아니거나 경계 목록이 GI15에 어긋나는 접힌 그래프
+  - 주인의 종류가 받지 않는 역할, 같은 주인과 역할의 그래프 둘
+- 간선은 붙일 수 있는 것만 남긴다. 같은 간선의 둘째부터, 입력 핀의 상한을 넘는 것, 재경유끼리 도는 고리를 닫는 것은 `EdgeDropped`로 뺀다. 크기 상한을 넘는 속성이나 값을 가진 노드는 `NodeData`로 뺀다. 그래프 하나의 노드 수와 간선 수 상한은 미리 보지 않는다. 넘으면 목록 전체가 `GraphFull`로 거부된다.
+- 겹치는 그래프, 노드, 주석 id와, 고른 노드에서 닿지 않는 그래프는 조각 읽기 오류다(`InvalidValue`).
+- 노드가 판정에서 빠지면 그 노드가 가진 그래프도 빠진다. 고른 노드든 하위 그래프 안의 노드든 같다. 진단은 그 노드의 것 하나다. 경계 노드가 빠지면 접힌 그래프 전체가 빠진다.
+- 하위 그래프 안의 노드는 `CanDuplicate`를 보지 않는다. 그 표시는 노드를 따로 복제하는 것을 막는 뜻이다. `CanPasteNode`도 고른 노드에만 묻는다. 나머지 판정(종류 버전, 속성, `SinglePerDocument`, `CanPlaceNode`)은 같다. `SinglePerDocument`는 조각의 모든 그래프를 합쳐 하나인지 본다. 빠진 노드와 그 하위 그래프의 노드는 세지 않는다.
+- **도메인의 이름 고치기**는 지금처럼 붙이기 전 처리기(`GraphCanvas::SetOnPreparePaste`)가 한다. 처리기가 받는 조각에 `graphs`도 들어 있다. SoundGraph의 처리기는 고른 노드만 본다(`SoundGraphMemberEdits.cpp`). 접힌 그래프 안의 입력, 출력, 변수도 보게 같은 단계에서 고친다. 고치지 않으면 접힌 그래프를 복제할 때 이름이 겹친다.
+- **속성 안의 노드 참조.** 상태 별칭은 속성에 상태의 NodeId를 담는다. 붙여넣은 뒤에도 옛 상태를 가리키지 않게 schema 함수 하나를 더한다. 기본은 아무것도 하지 않는다.
+
+```cpp
+// 붙여넣을 노드의 속성 안에 있는 노드 id를 새 id로 바꾼다. ids는 이번에 붙이는 모든 노드의 옛 id와 새 id다.
+// 표에 없는 id를 남길지는 도메인이 view를 보고 정한다. 바꿀 것이 없으면 properties를 그대로 둔다.
+virtual Result<void> RemapNodeReferences(const GraphReadView& view, const GraphNode& node,
+                                         Span<const GraphIdMapping> ids,
+                                         PropertyRecord& properties) const noexcept;
+```
+
+- 붙여넣은 결과의 옛 id와 새 id 표는 넷이다: 고른 노드(`nodes` — 붙인 뒤 화면이 고를 노드), 하위 그래프의 노드(`subgraphNodes`), 그래프(`graphs`), 주석(`comments`).
+- 바깥 간선은 고른 노드의 것만 있다. 하위 그래프는 바깥과 이어지지 않는다.
+
+**그 밖.**
+
+- 의미 byte와 문서 텍스트는 이미 `ownerNode`를 쓴다. 형식 번호는 올리지 않는다. 주인이 있는 도메인 그래프를 담은 문서는 지금까지 없었다.
+- migration이 끝난 노드의 종류가, 그 노드가 이미 가진 그래프의 역할을 받지 않으면 `MigrationInvalid`다. 다른 종류로 바뀔 때와 같은 종류의 새 버전이 역할을 없앴을 때를 모두 본다. 전체 불변식 검사를 켜지 않아도 늘 확인한다. 그러지 않으면 다음에 문서를 열 때 실패한다.
+- diff는 그래프가 더해지고 빠진 것을 지금 항목으로 보인다.
+
+**고칠 곳.** 지금 코드에서 주인이 접힌 그래프에만 있다고 보는 곳이다: `GraphMutatorCore::OwnedGraph`, `ParentGraph`, `RemoveGraphTree`, `CheckSubgraphsAtEnd`, `RemoveNodes`, `AddGraph`, `RemoveGraph`, `MoveNodesToGraph`, `GraphValidation`의 `CheckOwner`와 `OwnerGraph`. 이 문서에서는 10.1절의 "복제 불가"와 "붙여넣기", 9.4절의 조각 형식을 함께 고친다.
+
+**버린 대안.**
+
+- 노드 속성에 GraphId를 두기: 공통 층이 속성을 풀어야 지우기와 복사를 할 수 있고, 양쪽의 가리킴이 어긋날 수 있다(10.1절에서 버린 것과 같은 까닭).
+- 별칭이 상태를 이름으로 가리키기: 상태의 이름을 바꿀 때마다 별칭의 속성을 함께 고쳐야 한다.
+- 도메인이 지우기 명령을 직접 만들기: 공통 화면의 Delete, 잘라내기, RPC, 되돌리기가 모두 도메인을 알아야 한다.
+- 필수 그래프를 공통 층이 강제하기: 속성에 따라 달라지는 것을 표현하지 못한다.
+
+**시험.**
+
+- GI15–GI17의 규칙마다 통과하는 문서와 어기는 문서. 주인이 등록되지 않은 종류, migration 전 노드.
+- 주인을 지울 때 여러 층이 함께 지워지고 되돌리면 byte가 같은 것. 지울 수 없는 노드가 도메인 그래프, 접힌 그래프, 둘이 겹친 그래프에 있을 때.
+- `AddGraph`를 노드의 앞과 뒤에 둔 목록, 역할이 겹치는 목록, 주인이 끝내 없는 목록. 실패하면 문서가 그대로다.
+- 도메인 그래프만 지우기와 접힌 그래프 지우기의 거부.
+- 자기 그래프 안으로 옮기기. 도메인 그래프와 접힌 그래프가 섞인 나무. migration 전 주인과 등록되지 않은 주인.
+- `CanPlaceNode`를 명령 셋, 메뉴, 붙여넣기에서.
+  조건 그래프 안에서 접기, 접힌 노드를 다른 그래프로 옮기기.
+- `RequiresBothEnds`: 상태를 지울 때 전이와 그 그래프까지, 상태와 전이를 함께 고른 삭제, 간선이 여럿이라 끝이 남는 노드, 처음부터 한쪽이 빈 노드, 전이만 복사.
+- 끌어서 전이 만들기: 속성, 조건 그래프, 되돌리기 한 번. 연결 옮기기의 끝을 이을 때, 취소할 때, 이을 곳이 없을 때.
+- `AppendOwnedGraphs`: 역할 여럿, 기본 노드가 또 그래프를 요구할 때, 새 문서의 기본 노드.
+- 붙여넣기: 여러 층, 입력 기본값과 간선이 있는 접힌 노드, 조각 확인의 항목마다, 속성 안의 노드 참조, 텍스트 왕복, 같은 seed의 같은 byte, 빠진 주인, 안쪽 노드가 빠질 때, 겹친 간선과 상한을 넘는 간선과 재경유의 고리, 안쪽의 `SinglePerDocument` 둘, 두 번 붙이기, 같은 문서와 다른 문서.
+- SoundGraph의 접힌 그래프 복제: 안의 입력, 출력, 변수 이름.
+- 역할을 없앤 새 버전과 종류가 바뀐 노드의 migration.
+- 접기와 펼치기 왕복에 주인 노드를 넣기.
+- 무작위 명령열에 주인이 있는 그래프를 섞고 전체 불변식 확인. 할당 실패 주입.
+- 그래프 2,000개가 넘는 문서에 노드 하나를 더할 때 `CanPlaceNode`를 한 번만 묻는 것. 주인 검사는 정렬한 표를 한 번 만들어 쓴다.

@@ -3,10 +3,12 @@
 #include "RendererTestMaterials.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <RenderData/RenderInstancePayload.h>
 #include <RenderData/RenderInstanceSlotFlag.h>
 #include <RenderData/SceneChangeList.h>
@@ -16,6 +18,8 @@
 #include <Renderer/RenderScene.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/InstanceGroupLayout.h>
+
+#include <string.h>
 
 // 인스턴스 묶음 시험이 같이 쓰는 도구다(Docs/Design/Renderer 55장 RSI1).
 namespace rocks::renderer_test {
@@ -201,18 +205,15 @@ struct TableMirror {
     }
 
     void Copy(Span<const uint8> source, usize first, usize end) noexcept {
-        for (usize index = first; index < end && index < bytes.Size(); ++index) {
-            bytes[index] = source[index];
+        const usize last = math::Min(end, bytes.Size());
+        if (first < last) {
+            platform::MemoryCopy(bytes.Data() + first, source.Data() + first, last - first);
         }
     }
 
     bool Matches(Span<const uint8> source) const noexcept {
-        bool same = bytes.Size() == source.Size();
-        for (usize index = 0; index < source.Size() && same; ++index) {
-            same = bytes[index] == source[index];
-        }
-
-        return same;
+        return bytes.Size() == source.Size() &&
+               (source.IsEmpty() || memcmp(bytes.Data(), source.Data(), source.Size()) == 0);
     }
 
     Span<const shader::ShaderFloat4> Float4s() const noexcept {

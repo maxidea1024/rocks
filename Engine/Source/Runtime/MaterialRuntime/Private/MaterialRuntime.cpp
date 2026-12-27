@@ -321,6 +321,7 @@ bool Compute(const MaterialConstantInstruction& instruction,
 
         return true;
     }
+
     case MaterialConstantOp::TextureSize: {
         const MaterialConstantInstruction& texture = artifact.program[instruction.operands[0]];
         if (texture.op != MaterialConstantOp::Texture) {
@@ -358,6 +359,7 @@ bool Compute(const MaterialConstantInstruction& instruction,
 
         return true;
     }
+
     case MaterialConstantOp::Length:
     case MaterialConstantOp::Normalize: {
         const Operand<T>& value = operands[0];
@@ -381,6 +383,7 @@ bool Compute(const MaterialConstantInstruction& instruction,
 
         return true;
     }
+
     case MaterialConstantOp::Dot: {
         const uint8 count =
             operands[0].count > operands[1].count ? operands[0].count : operands[1].count;
@@ -392,6 +395,7 @@ bool Compute(const MaterialConstantInstruction& instruction,
         out[0] = sum;
         return true;
     }
+
     case MaterialConstantOp::Cross: {
         const Operand<T>& a = operands[0];
         const Operand<T>& b = operands[1];
@@ -400,6 +404,7 @@ bool Compute(const MaterialConstantInstruction& instruction,
         out[2] = a.At(0) * b.At(1) - a.At(1) * b.At(0);
         return true;
     }
+
     case MaterialConstantOp::Clamp:
         // UE preshader Clamp = Min(Max(x, lo), hi)(ShaderValue.cpp:1569–1572 — HLSL clamp와 같다).
         for (usize index = 0; index < components; ++index) {
@@ -470,7 +475,8 @@ bool ValidShape(const MaterialConstantInstruction& instruction) noexcept {
     }
 
     if (instruction.op == MaterialConstantOp::SubsurfaceProfile ||
-        instruction.op == MaterialConstantOp::ToonProfile) {
+        instruction.op == MaterialConstantOp::ToonProfile ||
+        instruction.op == MaterialConstantOp::SpecularProfile) {
         return instruction.scalar == MaterialConstantScalar::Float && instruction.components == 1;
     }
 
@@ -572,16 +578,22 @@ Result<void> EvaluateMaterialConstants(const MaterialArtifact& artifact,
             continue;
         }
 
-        if (instruction.op == MaterialConstantOp::ToonProfile) {
-            // profile이 없는 노드는 기본 행 0이다(ToonShading 4.2절).
+        if (instruction.op == MaterialConstantOp::ToonProfile ||
+            instruction.op == MaterialConstantOp::SpecularProfile) {
+            // profile이 없는 노드는 기본 행 0이다(ToonShading 4.2절, LayeredSurface 12.3절).
+            static_assert(DefaultToonProfileReference == DefaultSpecularProfileReference &&
+                          ToonProfileRowDivisor == SpecularProfileRowDivisor);
+            const Span<const uint32> rows = instruction.op == MaterialConstantOp::ToonProfile
+                                                ? inputs.toonProfileRows
+                                                : inputs.specularProfileRows;
             const uint64 table = instruction.immediates[MaterialConstantTableImmediate];
             uint32 row = 0;
             if (table != DefaultToonProfileReference) {
-                if (table >= inputs.toonProfileRows.Size()) {
+                if (table >= rows.Size()) {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 
-                row = inputs.toonProfileRows[static_cast<usize>(table)];
+                row = rows[static_cast<usize>(table)];
             }
 
             result[0] = static_cast<double>(static_cast<float>(row) / ToonProfileRowDivisor);

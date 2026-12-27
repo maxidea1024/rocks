@@ -24,11 +24,24 @@ struct SplineRig : SceneRig {
         }
 
         resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
-        component = AddMeshTo<SplineMeshComponent>(*world, actor, MaterialAsset);
-        return !component.IsNull() && Edit([](SplineMeshComponent& mesh) noexcept {
-            mesh.SetMobility(ComponentMobility::Movable);
-            return true;
-        }) && Reload(MaterialAsset) &&
+        auto spawned = world->SpawnActor<SceneActor>();
+        if (!spawned) {
+            return false;
+        }
+
+        actor = spawned.Value();
+        auto added = world->AddComponent<SplineMeshComponent>(actor);
+        if (!added) {
+            return false;
+        }
+
+        // Static(기본값)은 게임이 시작된 뒤 메시를 바꾸지 못한다.
+        component = added.Value();
+        return Edit([](SplineMeshComponent& mesh) noexcept {
+                   mesh.SetMobility(ComponentMobility::Movable);
+                   return true;
+               }) &&
+               SetTestMesh(*world, allocator, component, MaterialAsset) && Reload(MaterialAsset) &&
                Bend(400.0) && Step() && !instance.slot.IsNull() && Matches();
     }
 

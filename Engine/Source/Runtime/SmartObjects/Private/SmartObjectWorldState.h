@@ -10,6 +10,10 @@
 
 namespace rocks {
 
+namespace config {
+class ConfigContext;
+} // namespace config
+
 // SmartObjectSubsystem이 있는 때다(Docs/Design/SmartObject 4.2절).
 enum class SmartObjectPhase : uint8 {
     // 등록을 모은다.
@@ -32,11 +36,19 @@ struct SmartObjectCollectionRecord {
     Guid levelInstance;
 };
 
+// 콘솔 명령이 다룰 수 있는 subsystem 하나다. 시작한 차례로 잇는다(Docs/Design/SmartObject 8.6절).
+struct SmartObjectCommandTarget {
+    SmartObjectSubsystem* objects = nullptr;
+    config::ConfigContext* settings = nullptr;
+    // 바로 앞에 시작한 것이다. 다른 설정 문맥의 것일 수 있다.
+    SmartObjectCommandTarget* previous = nullptr;
+};
+
 // SmartObjectSubsystem의 상태다.
 struct SmartObjectWorldState {
     explicit SmartObjectWorldState(Allocator& allocator) noexcept
         : noTags(allocator), objects(allocator), index(allocator), pending(allocator),
-          collections(allocator), byCollectionId(allocator), moved(allocator) {
+          released(allocator), collections(allocator), byCollectionId(allocator), moved(allocator) {
     }
 
     // World에 태그 사전이 없을 때 쓰는 빈 사전이다. 객체의 집합들보다 먼저 만들고 나중에 없앤다.
@@ -46,6 +58,8 @@ struct SmartObjectWorldState {
     SmartObjectSpatialIndex index;
     // 시작을 기다리는 컴포넌트와 등록을 부른 순서다.
     HashMap<ObjectHandle, uint64> pending;
+    // UnregisterAllComponents가 푼 컴포넌트와 등록했던 순서다. 멈추면 pending으로 간다.
+    HashMap<ObjectHandle, uint64> released;
     // 등록한 모음이다. World가 다시 시작해도 남는다.
     HashMap<ObjectHandle, SmartObjectCollectionRecord> collections;
     // 고정 id로 찾는 객체다. canBePartOfCollection을 켠 컴포넌트와 모음의 객체만 있다.
@@ -58,9 +72,14 @@ struct SmartObjectWorldState {
     tags::Tag reasons[SmartObjectSubsystem::MaxEnabledReasons];
     uint32 reasonCount = 1;
     uint64 nextSerial = 1;
+    // 객체가 생기거나 없어지거나 옮겨질 때마다 오른다.
+    uint64 layoutSerial = 0;
     uint32 lastUser = 0;
     uint32 lastWatch = 0;
     SmartObjectPhase phase = SmartObjectPhase::BeforeStart;
+    // Ending 뒤에 다시 시작할 수 있다. 그동안의 등록은 다음 시작을 기다린다.
+    bool collectsWhileEnding = false;
+    SmartObjectCommandTarget commandTarget;
 };
 
 inline SlotHandle ToSlotHandle(SmartObjectHandle object) noexcept {

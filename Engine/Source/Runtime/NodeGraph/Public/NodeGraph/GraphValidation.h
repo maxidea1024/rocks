@@ -55,7 +55,10 @@ enum class GraphInvariant : uint8 {
     // GI15: 하위 그래프 인터페이스(경계 목록)와 경계 노드(Graph.Input·Graph.Output)가 맞다(10.1절).
     BoundaryInterface = 15,
     // GI16: 하위 그래프와 부모 Graph.Collapsed가 1:1이고 가리킴에 순환이 없다(10.1절).
-    CollapsedOwner = 16
+    CollapsedOwner = 16,
+    // GI17: 도메인 하위 그래프의 주인이 다른 그래프에 있고, 그 역할을 가질 수 있는 종류이며, 같은
+    // 역할의 그래프가 하나이고, 가리킴에 순환이 없다(10.2절).
+    DomainOwner = 17
 };
 
 // 위반이 가리키는 요소의 종류다.
@@ -121,7 +124,7 @@ ROCKS_NODEGRAPH_API Result<void> CanonicalizeGraphDocument(GraphDocument& docume
                                                            NamePool& names,
                                                            Allocator& scratch) noexcept;
 
-// document(와 layout — nullptr이면 배치 검사를 건너뛴다)가 GI1–GI14를 지키는지 모두 검사해 out에
+// document(와 layout — nullptr이면 배치 검사를 건너뛴다)가 GI1–GI17을 지키는지 모두 검사해 out에
 // 위반을 모은다(out은 먼저 비운다). 알 수 없는 종류의 노드는 6.3절 "알 수 없는 종류"대로 일부
 // 검사를 건너뛴다. 문서를 바꾸지 않는다.
 //

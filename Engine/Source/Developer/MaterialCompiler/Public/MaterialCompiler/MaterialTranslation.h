@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <MaterialCompiler/MaterialDiagnosticInnerSite.h>
 #include <MaterialCompiler/MaterialExpandedSite.h>
 #include <MaterialCompiler/MaterialReachedNode.h>
 #include <MaterialCompiler/MaterialIrModule.h>
@@ -23,7 +24,8 @@ namespace rocks::material {
 struct MaterialTranslation {
     explicit MaterialTranslation(Allocator& allocator) noexcept
         : module(allocator), diagnostics(allocator), userSceneTextures(allocator),
-          dependencies(allocator), reachedUnknownNodes(allocator), expandedSites(allocator) {
+          dependencies(allocator), reachedUnknownNodes(allocator), expandedSites(allocator),
+          innerSites(allocator) {
     }
 
     MaterialTranslation(const MaterialTranslation&) = delete;
@@ -57,8 +59,9 @@ struct MaterialTranslation {
     // TextureCoordinate 노드, Coordinates를 이은 이름 있는 텍스처 parameter 샘플. 광원 함수 atlas
     // 호환 판정 재료 — Renderer 32.14.7절 RS9e4).
     bool manipulatesTexCoords = false;
-    // Forward+ screen-space 반사 설정을 읽었는가와 그 값이다(Renderer 34.2절 RS10d — 읽으면 생성
-    // 원문 FORWARD_SCREEN_SPACE_REFLECTIONS·traits와 같은 값).
+    // 표면 뒤의 빛을 색으로 통과시키는 합성(정의 MATERIAL_COMPOSES_TRANSMITTANCE — LayeredSurface
+    // 10.3절)을 쓰는가다.
+    bool composesTransmittance = false;
     // 반투명 contact shadow 정의(MATERIAL_CONTACT_SHADOWS — Renderer 34.2절 RS10f)를 냈는가다.
     bool contactShadows = false;
     // 반투명 위 구름 정의(MATERIAL_CLOUD_FOGGING — Renderer 44.5f절 VC6h2)를 냈는가다. 렌더러는 늘
@@ -68,6 +71,8 @@ struct MaterialTranslation {
     // 반투명 blend ∧ Unlit 밖 모델이 아니면 SurfacePerPixelLighting(정의 없음)이다.
     TranslucencyLightingMode translucencyLightingMode =
         TranslucencyLightingMode::SurfacePerPixelLighting;
+    // Forward+ screen-space 반사 설정을 읽었는가와 그 값이다(Renderer 34.2절 RS10d — 읽으면 생성
+    // 원문 FORWARD_SCREEN_SPACE_REFLECTIONS·traits와 같은 값).
     ForwardScreenSpaceReflectionUse forwardScreenSpaceReflections =
         ForwardScreenSpaceReflectionUse::None;
     // 번역이 읽은 snapshot이다(6.12절 MS2e2 — 처음 읽은 순, 중복 없음).
@@ -77,6 +82,8 @@ struct MaterialTranslation {
     Array<MaterialReachedNode> reachedUnknownNodes;
     // module 값의 원인 위치 가운데 펼친 사본인 것이다(처음 나온 순, 중복 없음).
     Array<MaterialExpandedSite> expandedSites;
+    // 부른 함수 안에서 난 진단의 안쪽 자리다(진단 순서). 그 밖의 진단은 없다.
+    Array<MaterialDiagnosticInnerSite> innerSites;
     // 번역한 텍스처 표본이 쓰는 샘플러 수다(V9 예산과 같은 셈 — 공유 샘플러는 세지 않는다).
     uint32 samplers = 0;
     // 정점에서 픽셀로 보내는 scalar 수다. 텍스처 좌표(채널마다 둘)와 사용자 보간을 합친다.

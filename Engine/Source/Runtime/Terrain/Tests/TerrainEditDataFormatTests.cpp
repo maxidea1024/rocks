@@ -512,9 +512,8 @@ TEST(Terrain_EditDataFormatLayout) {
     REQUIRE(BuildFullEditData(SmallComponentQuads, full));
     Array<uint8> fullBytes(allocator);
     REQUIRE(WriteBytes(full, fullBytes));
-    constexpr usize NeighborBytes = 3 * GuidSize + 2 * (SmallComponentQuads + 1) * 2 + 2;
-    const uint8 mask = fullBytes[fullBytes.Size() - NeighborBytes - 2];
-    CHECK(mask == ((1u << 1) | (1u << 4) | (1u << 7)));
+    REQUIRE(fullBytes.Size() > NeighborMaskOffset);
+    CHECK(fullBytes[NeighborMaskOffset] == ((1u << 1) | (1u << 4) | (1u << 7)));
 }
 
 // 모든 구간의 byte 배치를 손으로 셈한 offset에 고정한다. 왕복 시험은 reader·writer가 같이 틀려도

@@ -10,7 +10,7 @@ namespace rocks::editor {
 
 struct ShellCommandletContext;
 
-// 기능 모듈이 더하는 명령이다(Docs/Design/RocksStrata 53장 — UE UCommandlet). 사용자는
+// 기능 모듈이 더하는 명령이다(Docs/Design/RocksStrata 55장 — UE UCommandlet). 사용자는
 // `RocksStrata <프로젝트> --run=<이름> <인자>`로 부른다.
 //
 // run의 결과는 종료 코드다: 0 성공, 1 실패, 2 사용법 오류. 까닭은 run이 표준 오류에 쓴다. Result
@@ -28,7 +28,7 @@ struct CommandletExtension {
     // 소문자, 숫자, '-'다. 등록을 놓을 때까지 산다(모듈 상수).
     StringView name{};
     Run run{};
-    // 머티리얼을 그려야 하는 명령이다(53.3.1절). 호스트가 그래픽 backend를 싣고 셸이 장치와 장면
+    // 머티리얼을 그려야 하는 명령이다(55.3.1절). 호스트가 그래픽 backend를 싣고 셸이 장치와 장면
     // 연결을 연 뒤에 run을 부른다. 열지 못하면 부르지 않는다. 장치와 셰이더를 기다리므로 필요한
     // 명령만 켠다.
     bool needsScene = false;

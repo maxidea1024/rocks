@@ -1313,10 +1313,22 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PolyteTooLarge";
     case AssetDiagnosticCode::PolyteUnreducible:
         return "PolyteUnreducible";
+    case AssetDiagnosticCode::InvalidAnimationBlend:
+        return "InvalidAnimationBlend";
+    case AssetDiagnosticCode::AnimationBlendNotPlayable:
+        return "AnimationBlendNotPlayable";
+    case AssetDiagnosticCode::AnimationGraphNoSkeleton:
+        return "AnimationGraphNoSkeleton";
+    case AssetDiagnosticCode::AnimationGraphReferencesOutOfSync:
+        return "AnimationGraphReferencesOutOfSync";
+    case AssetDiagnosticCode::AnimationGraphCompileFailed:
+        return "AnimationGraphCompileFailed";
     case AssetDiagnosticCode::HardDependencyBudgetExceeded:
         return "HardDependencyBudgetExceeded";
     case AssetDiagnosticCode::EmptyMesh:
         return "EmptyMesh";
+    case AssetDiagnosticCode::PlumePortRendererOutsideSystem:
+        return "PlumePortRendererOutsideSystem";
     case AssetDiagnosticCode::ImportedMorphDropped:
         return "ImportedMorphDropped";
     case AssetDiagnosticCode::EncoderUnavailable:
@@ -1553,6 +1565,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::MissingSourceIgnored:
     case AssetDiagnosticCode::RecordedSourceUsed:
     case AssetDiagnosticCode::AnimationCompositionNotPlayable:
+    case AssetDiagnosticCode::AnimationBlendNotPlayable:
         return true;
     default:
         return false;

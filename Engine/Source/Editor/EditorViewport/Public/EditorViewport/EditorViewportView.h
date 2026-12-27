@@ -5,7 +5,9 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <EditorFramework/Rendering/SceneViewTarget.h>
 #include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/EditorViewportDisplay.h>
 #include <EditorViewport/EditorViewportExposure.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/EditorViewportNavigation.h>
@@ -51,7 +53,8 @@ class ShellSceneRendering;
 //       [this](bool realtime) noexcept { SaveRealtime(realtime); }));
 //   ...view 공급자 안에서:
 //   if (view->FillView(desc, id, true)) { ...보낸다... }
-class ROCKS_EDITORVIEWPORT_API EditorViewportView final : public ui::Element {
+class ROCKS_EDITORVIEWPORT_API EditorViewportView final : public ui::Element,
+                                                          public EditorViewportDisplay {
     ROCKS_UI_ELEMENT(EditorViewportView, Element)
 
 public:
@@ -103,20 +106,31 @@ public:
 
     // 지금 보기 종류의 보기 모드다(원근·직교가 따로 기억한다 — UE PerspViewModeIndex·
     // OrthoViewModeIndex, 기본 둘 다 Lit).
-    render::RenderViewMode ViewMode() const noexcept;
+    render::RenderViewMode ViewMode() const noexcept override;
     // 지금 보기 종류의 보기 모드를 바꾼다(같으면 아무 일도 없다). 값이 렌더러 보기 모드 밖이면
     // InvalidArgument(바꾸지 않는다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
     // 시각화를 보이고 있었으면 그것도 끈다.
-    Result<void> SetViewMode(render::RenderViewMode mode) noexcept;
+    Result<void> SetViewMode(render::RenderViewMode mode) noexcept override;
 
     // 지금 보기 종류가 장면 대신 보이는 시각화다(Docs/Design/Polyte 6.5.4절 — 원근·직교가 따로
     // 기억한다, 기본 없음).
-    const EditorViewportVisualization& Visualization() const noexcept;
+    const EditorViewportVisualization& Visualization() const noexcept override;
     // 지금 보기 종류의 시각화를 바꾼다(같으면 아무 일도 없다). 시각화는 조명한 장면 위에 그리므로
     // 보기 모드가 Lit이 된다(UE VMI_VisualizeNanite도 보기 모드 하나다). 없음을 주면 보기 모드는
     // 그대로다. 메뉴에 없는 값이면 InvalidArgument(바꾸지 않는다). 바뀌면 다시 그리고 바뀜 처리기를
     // 부른다.
-    Result<void> SetVisualization(const EditorViewportVisualization& visualization) noexcept;
+    Result<void>
+    SetVisualization(const EditorViewportVisualization& visualization) noexcept override;
+
+    // 표시 항목이다(37.20절 — 원근과 직교가 함께 쓴다, 저장하지 않는다). 편집 view만 따른다.
+    const EditorViewportShowFlags& ShowFlags() const noexcept override {
+        return showFlags_;
+    }
+
+    // 표시 항목을 바꾼다(같으면 아무 일도 없다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
+    void SetShowFlags(const EditorViewportShowFlags& flags) noexcept override;
+    // 표시 항목과 바닥 격자를 기본값으로 돌린다.
+    void UseDefaultShowFlags() noexcept override;
 
     // 노출 덮어쓰기다(렌더러 51.4.6절 PP1f5 — UE FEditorViewportClient::ExposureSettings, 기본 게임
     // 설정). 저장은 레벨 viewport가 한다.
@@ -144,6 +158,10 @@ public:
 
     // 보기 종류·보기 모드·Realtime이 바뀌면 부른다(툴바 콤보 글이 따라간다 — 37.12절 6).
     void SetOnViewChanged(ViewChangedHandler&& handler) noexcept;
+
+    // 카메라가 바뀌면 부른다(보기 종류와 화각 포함). 입력과 프레임 타이머에서 부르므로 창 배치보다
+    // 앞이다. viewport 위에 겹친 요소가 같은 프레임의 카메라로 자리를 잡는 데 쓴다(37.19절).
+    void SetOnCameraChanged(ViewChangedHandler&& handler) noexcept;
 
     // 입력 hook을 건다(42.8절 2 STD251 — null이면 뗀다). hook은 요소보다 오래 살거나 부서지기 전에
     // null로 풀어야 한다. 받은 누름이 진행 중이면 그 누름을 잃음으로 끝낸 뒤 바꾼다.
@@ -195,7 +213,7 @@ public:
 
     // 서비스에서 받은 렌더 타깃이다(없으면 NoUiTexture).
     ui::UiTextureId RenderTarget() const noexcept {
-        return target_;
+        return target_.Texture();
     }
 
     // view를 채운다(렌더러 설정 → 카메라·크기·출력 — 37.11절 6). 서비스·타깃이 없거나 크기가
@@ -287,33 +305,47 @@ private:
     void ReleaseInteractionKeys(uint32 user) noexcept;
     // hook이 받은 누름을 잃음으로 끝낸다(없으면 아무 일도 없다).
     void LoseInteractionPress() noexcept;
-    void EnsureTarget() noexcept;
-    void ReportTargetFailure(ErrorCode error, bool resize) noexcept;
+    // 지금 보기 종류의 보기 모드와 시각화다.
+    EditorViewportDisplayMode& DisplayMode() noexcept {
+        return navigation_.Camera().IsPerspective() ? perspectiveMode_ : orthoMode_;
+    }
+
+    const EditorViewportDisplayMode& DisplayMode() const noexcept {
+        return navigation_.Camera().IsPerspective() ? perspectiveMode_ : orthoMode_;
+    }
+
     void UpdateTimer() noexcept;
     void OnFrame(double delta) noexcept;
+    // 지난번에 알린 뒤 카메라가 바뀌었으면 알린다.
+    void NotifyCamera() noexcept;
     // 조작이 카메라를 바꿨으면 다시 그린다.
     void AfterInput(uint64 revision) noexcept;
+    // 포인터를 따르는 시각화가 읽을 픽셀을 적는다. 그 시각화를 보이는 중이면 다시 그린다. 빈 값이면
+    // 포인터가 떠났다.
+    void TrackPointer(const Optional<EditorViewportPointer>& pointer) noexcept;
     // 그릴 바뀜을 세고 다시 그리기를 건다.
     void MarkChanged() noexcept;
 
-    ShellSceneRendering* scenes_ = nullptr;
     EditorViewportNavigation navigation_{};
     RealtimeChangedHandler onRealtimeChanged_{};
     ExposureCommittedHandler onExposureCommitted_{};
     ViewChangedHandler onViewChanged_{};
-    // 원근·직교 보기 모드다.
-    render::RenderViewMode perspectiveViewMode_ = render::RenderViewMode::Lit;
-    render::RenderViewMode orthoViewMode_ = render::RenderViewMode::Lit;
-    EditorViewportVisualization perspectiveVisualization_{};
-    EditorViewportVisualization orthoVisualization_{};
+    ViewChangedHandler onCameraChanged_{};
+    // 마지막으로 알린 카메라의 Revision이다.
+    uint64 notifiedCamera_ = 0;
+    // 원근과 직교의 보기 모드와 시각화다.
+    EditorViewportDisplayMode perspectiveMode_{};
+    EditorViewportDisplayMode orthoMode_{};
+    EditorViewportShowFlags showFlags_ = EditorViewportShowFlags::EditorDefaults();
     EditorViewportExposure exposure_{};
     SharedPtr<ui::UiTimer> timer_{};
-    ui::UiTextureId target_{};
-    IntVec2 targetSize_{};
+    SceneViewTarget target_;
     // 타깃에 지금 World의 장면이 그려졌다(NotifySceneFrame이 켜고 DropSceneImage가 끈다). 크기를
     // 바꾼 타깃은 같은 Step의 장면 프레임이 UI보다 먼저 그리므로(STD199) 끄지 않는다.
     bool sceneImage_ = false;
     IntVec2 pixelSize_{};
+    // 포인터가 있는 viewport 픽셀이다. 밖이면 (−1, −1)이다.
+    IntVec2 pointerPixel_{-1, -1};
     // 끌기 직전 포인터 자리(창 좌표 — 잠그지 않은 직교 끌기의 이동량)다.
     Vec2 lastPointer_{};
     // 마지막으로 누른 사용자다(프레임 Tick의 수정키).
@@ -322,8 +354,6 @@ private:
     uint64 drawnSceneFrames_ = 0;
     // 다시 그리기 판정이다(37.13절 4).
     EditorViewportRedraw redraw_{};
-    // 마지막으로 남긴 타깃 실패다(같은 오류가 이어지면 다시 남기지 않는다).
-    ErrorCode reportedFailure_ = ErrorCode::None;
     // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedTimerFailure_ = ErrorCode::None;
     bool realtime_ = false;

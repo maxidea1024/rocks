@@ -154,6 +154,11 @@ void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCh
         block->liveLabel = Move(delegates.label);
     }
 
+    // 아이콘 칸이 있는 단추만 따라 바꾼다.
+    if (!(icon == VectorImageKey{})) {
+        block->liveIcon = Move(delegates.icon);
+    }
+
     Push(Move(block));
 }
 

@@ -16,7 +16,7 @@ namespace rocks {
 // area가 비면 Null(구멍 — UE 기본 UNavArea_Null), areaToReplace가 비면 바꾸기 없음이다. area가
 // Default이고 바꾸기가 없으면 modifier를 내지 않는다(UE). 모르는 이름·Null 바꾸기·LowHeight
 // 바꾸기(효과 없음)는 수집이 Warning 뒤 뺀다. maskFillCollisionUnderneath는 상자의 2D 자리에서
-// PrimitiveComponent::fillCollisionUnderneathForNavigation을 막는다(지형을 뚫은 동굴 — 10.3절).
+// PrimitiveComponent::fillCollisionUnderneathForNavigation을 막는다(지형을 뚫은 동굴 — 11.3절).
 // 옮김·크기 바꿈은 통지가 없다(NV4 — 다음 빌드에 반영).
 //
 // 사용 예:

@@ -771,7 +771,13 @@ void CameraDirector::ClearOutputOverride() noexcept {
 
 CameraView CameraDirector::OutputView() const noexcept {
     CameraView output = hasOutputOverride_ ? outputOverride_ : view_;
-    if (outputSwitched_ && GetWorld().Clock().FrameIndex() <= outputSwitchFrame_ + 1) {
+    const uint64 frame = GetWorld().Clock().FrameIndex();
+    // 멈춘 World는 카메라를 갱신하지 않는다. 이미 그린 끊김을 프레임마다 다시 알리지 않는다.
+    if (!hasOutputOverride_ && frame != viewFrame_) {
+        output.cameraCut = false;
+    }
+
+    if (outputSwitched_ && frame <= outputSwitchFrame_ + 1) {
         output.cameraCut = true;
     }
 

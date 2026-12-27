@@ -31,7 +31,8 @@ struct ViewLights;
 // 배율), 32.14절 RS9e — 7: (rect barn door cos, 길이, IES slice(없으면 −1), 광원 함수 번호(없으면
 // 0)), 8: rect source texture atlas (UV offset, UV scale) — directional은 (물체별 그림자
 // 수(53.3절), 화소별 대기 투과율 기록의 float4 위치(53.6절 — 없으면 0), 0, 0)), 34.2절 RS10e1 — 9:
-// contact shadow (길이 — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0)), 40.5a절 VF1 — 10: 볼륨
+// contact shadow (길이 — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0 + 2 × (광선 추적 그림자
+// 마스크의 층 + 1) — RayShadowLights.h PackRayShadowCell)), 40.5a절 VF1 — 10: 볼륨
 // 안개 (산란 배율, HV 그림자 기록의 float4 위치(47.5e절 HV6a — 없으면 −1), 0, 0).
 inline constexpr uint32 ForwardLightFloat4Count = 11;
 // 광원 데이터 칸 10.y의 HV 그림자 없음 표지다(47.5e절 HV6a).

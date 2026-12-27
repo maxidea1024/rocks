@@ -310,8 +310,8 @@ struct PassResult {
     SurfaceComplexity complexity = SurfaceComplexity::Simple;
 };
 
-// 3·4. 분류와 byte다(UE STC:1010–1310 — Rocks 렌더러는 glint를 쓰지 않는다: complexSpecial 거짓,
-// glint byte 없음).
+// 3·4. 분류와 byte다(UE STC:1010–1310). Blendable 저장은 글린트를 담지 못하므로(F0·F90에 굽는다)
+// 특수 복합으로 세지 않는다.
 PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendable) noexcept {
     PassResult result;
     bool simple = effectiveClosures == 1;
@@ -319,6 +319,7 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
     bool custom = false;
     bool fastWater = false;
     bool coverageBelowOne = false;
+    bool special = false;
     for (uint32 index = 0; index < tree.count; ++index) {
         const BudgetNode& node = tree.nodes[index];
         if ((node.Discarded() && node.op == BudgetOp::Weight) ||
@@ -343,6 +344,12 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
         result.features = static_cast<uint16>(result.features | node.features);
         switch (node.bsdf) {
         case BudgetBsdf::Slab:
+            if (!blendable && (node.features & SurfaceComplexSpecialFeatureMask) != 0) {
+                special = true;
+                simple = false;
+                single = false;
+            }
+
             simple = simple && !colored && (node.features & SurfaceComplexFeatureMask) == 0 &&
                      (node.features & SurfaceSingleFeatureMask) == 0;
             single = single && !colored && (node.features & SurfaceComplexFeatureMask) == 0;
@@ -437,6 +444,11 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
                 result.bytes += UintBytes;
             }
 
+            if (has(SurfaceFeature::Glint)) {
+                // UV 24 bit 둘과 비율 16 bit, 화면 미분 half 넷이다.
+                result.bytes += 4 * UintBytes;
+            }
+
             if (has(SurfaceFeature::Eye)) {
                 result.bytes += 2 * UintBytes;
             }
@@ -447,6 +459,7 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
 
             break;
         }
+
         case BudgetBsdf::Hair:
         case BudgetBsdf::Eye:
         case BudgetBsdf::Toon:
@@ -461,9 +474,10 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
         }
     }
 
-    result.complexity = simple   ? SurfaceComplexity::Simple
-                        : single ? SurfaceComplexity::Single
-                                 : SurfaceComplexity::Complex;
+    result.complexity = simple    ? SurfaceComplexity::Simple
+                        : single  ? SurfaceComplexity::Single
+                        : special ? SurfaceComplexity::ComplexSpecial
+                                  : SurfaceComplexity::Complex;
     return result;
 }
 

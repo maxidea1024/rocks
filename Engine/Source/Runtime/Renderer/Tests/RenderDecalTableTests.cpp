@@ -140,6 +140,16 @@ TEST(Renderer_DecalTableApplies) {
     Apply(table, second);
     CHECK(table.Find(Decal(0)) != nullptr && table.Find(Decal(0))->sortOrder == 7);
 
+    // 음수 지연·화면 크기 문턱은 받고(이미 그만큼 지난 fade), 음수 지속만 거부한다.
+    RenderDecalDesc early;
+    early.fadeStartDelay = -1.0;
+    early.fadeInStartDelay = -1.0;
+    early.fadeScreenSize = -0.5;
+    CHECK(RenderDecalTable::ValidateDesc(early) == nullptr);
+    RenderDecalDesc negativeIn;
+    negativeIn.fadeInDuration = -1.0;
+    CHECK(RenderDecalTable::ValidateDesc(negativeIn) != nullptr);
+
     RenderDecalDesc infinite;
     infinite.decalToWorld.At(3, 0) = platform::BitCast<double>(DoubleInfinityBits);
     RenderDecalDesc negative;

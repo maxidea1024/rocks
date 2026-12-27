@@ -124,6 +124,8 @@ struct TerrainRenderDesc {
     bool renderCustomDepth = false;
     uint8 customDepthStencilValue = 0;
     bool visibleInMainPass = true;
+    // 광선 추적 장면에 넣는가다(UE bVisibleInRayTracing — Docs/Design/RayScene 4.11절).
+    bool visibleInRayTracing = true;
     // decal을 받는가와 contact shadow를 드리우는가다(UE primitive 기본 decal 수신·지형 proxy
     // bCastContactShadow — 둘 다 기본 참, base pass 스텐실 기준 값·그리기 flag가 읽는다, 45.2.9절).
     bool receivesDecals = true;

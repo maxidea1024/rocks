@@ -255,14 +255,17 @@ public:
 };
 
 // Inspector 대신 요청을 세고 마지막 목록을 적는다.
-struct InspectRequests final : editor::EditorLevelSessionListener {
+struct InspectRequests final : editor::EditorWorldSourceListener {
     explicit InspectRequests(Allocator& allocator) noexcept : last(allocator) {
     }
 
-    void OnLevelChanged(editor::EditorLevelSession&) noexcept override {
+    void OnWorldReleasing(editor::EditorWorldSource&) noexcept override {
     }
 
-    void OnInspectRequested(editor::EditorLevelSession&,
+    void OnWorldChanged(editor::EditorWorldSource&) noexcept override {
+    }
+
+    void OnInspectRequested(editor::EditorWorldSource&,
                             Span<const ObjectHandle> objects) noexcept override {
         ++count;
         last.Clear();

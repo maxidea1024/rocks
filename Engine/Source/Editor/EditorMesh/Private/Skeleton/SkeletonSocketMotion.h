@@ -19,4 +19,12 @@ namespace rocks::editor {
 BoneSocket MoveBoneSocket(const BoneSocket& start, const Transform& joint,
                           const EditorViewportGizmoDelta& delta) noexcept;
 
+// 같은 움직임을 본의 자세에 더한 변환(PreviewBoneOffset::offset)에 적용한 값이다(17.13절 5). base는
+// 더하지 않았을 때 본의 메시 공간 자리다. 규칙은 MoveBoneSocket과 같다.
+//
+// 사용 예:
+//   const Transform moved = MoveBoneOffset(start, pose.Bases()[joint], drag.Update(pixel));
+Transform MoveBoneOffset(const Transform& start, const Transform& base,
+                         const EditorViewportGizmoDelta& delta) noexcept;
+
 } // namespace rocks::editor

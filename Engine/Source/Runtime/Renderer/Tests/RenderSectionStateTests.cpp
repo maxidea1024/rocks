@@ -10,7 +10,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
-#include <Renderer/VoxelMeshTracker.h>
+#include <Renderer/VoxelRowTracker.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
@@ -284,57 +284,79 @@ TEST(RenderSectionState_HiddenWorldOffsetLeavesBounds) {
     CHECK(bench.scene.WorldOffsetExtent(0) == 20.0f);
 }
 
-// 섹션 숨김과 머티리얼 배정은 행을 GPU에 다시 올리지 않아도 voxel을 다시 만들게 한다(36.5절).
-// 외곽선 bit와 같은 값은 그대로다. 모두 숨기면 voxel 대상이 아니다.
+// 섹션 숨김은 행을 GPU에 다시 올리지 않아도 voxel을 다시 만들게 한다(36.7.3절): 추적기가 행을 다시
+// 보게 ShapeFrame이 오르고 section 해시가 달라진다. 외곽선 bit와 같은 값은 그대로다. 모두 숨기면
+// voxel 대상이 아니다.
 TEST(RenderSectionState_HidingChangesVoxelRows) {
     SectionBench bench;
     REQUIRE(bench.ready);
     const RenderMaterialId sections[] = {Material(0), Material(0), Material(0)};
     REQUIRE(bench.Add(Instance(0), Mesh, sections, {}));
-    render::VoxelMeshTracker tracker(bench.allocator);
-    REQUIRE(tracker.Configure(render::VoxelConeTracingSettings()));
-    const auto update = [&]() noexcept { return tracker.Update(bench.scene, Vec3d()).IsOk(); };
-    const auto anyMark = [&tracker]() noexcept {
-        for (const uint8 mark : tracker.Marks(false)) {
-            if (mark != 0) {
-                return true;
-            }
-        }
+    render::VoxelRowPose whole;
+    REQUIRE(render::MakeVoxelRowPose(bench.scene, 0, nullptr, whole));
+    render::VoxelRowPose pose;
+    CHECK(!render::MakeVoxelRowPose(bench.scene, bench.scene.RowCount(), nullptr, pose));
 
-        return false;
-    };
-    const auto anyPage = [&tracker]() noexcept {
-        for (const uint32 count : tracker.Pages(false)) {
-            if (count != 0) {
-                return true;
-            }
-        }
-
-        return false;
-    };
-    REQUIRE(update());
-    CHECK(anyPage() && anyMark());
-    REQUIRE(update());
-    CHECK(anyPage() && !anyMark());
-
+    const uint64 shape = bench.scene.ShapeFrame(0);
     const uint8 outline[] = {NotOutlined, 0, 0};
     REQUIRE(bench.Update(Instance(0), outline));
-    REQUIRE(update());
-    CHECK(!anyMark());
+    REQUIRE(render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    CHECK(pose.sectionKey == whole.sectionKey && bench.scene.ShapeFrame(0) == shape);
     const uint64 dirty = bench.scene.DirtyFrame(0);
     const uint8 hidden[] = {0, Hidden, 0};
     REQUIRE(bench.Update(Instance(0), hidden));
-    CHECK(bench.scene.DirtyFrame(0) == dirty);
-    REQUIRE(update());
-    CHECK(anyPage() && anyMark());
+    CHECK(bench.scene.DirtyFrame(0) == dirty && bench.scene.ShapeFrame(0) == bench.frame);
+    REQUIRE(render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    CHECK(pose.sectionKey != whole.sectionKey);
 
     const uint8 allHidden[] = {Hidden, Hidden, Hidden};
     REQUIRE(bench.Update(Instance(0), allHidden));
-    REQUIRE(update());
-    CHECK(!anyPage() && anyMark());
+    CHECK(!render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    CHECK(bench.scene.ShapeFrame(0) == bench.frame);
     REQUIRE(bench.Update(Instance(0), {}));
-    REQUIRE(update());
-    CHECK(anyPage() && anyMark());
+    REQUIRE(render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    CHECK(pose.sectionKey == whole.sectionKey && bench.scene.ShapeFrame(0) == bench.frame);
+
+    // 배정도 ShapeFrame을 올린다.
+    const render::RenderMaterialAssignment assignment{Instance(0), 1, Material(1)};
+    SceneChangeList changes;
+    changes.materialAssignments = Span<const render::RenderMaterialAssignment>(&assignment, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.scene.ShapeFrame(0) == bench.frame);
+}
+
+// 추적기는 바뀐 것이 없는 행을 건너뛰고, 행의 프레임이 오르거나 머티리얼 상태가 바뀌면 다시 본다.
+// 머티리얼 자신의 상태는 배정이 그대로여도 voxel화 section을 바꾼다.
+TEST(RenderSectionState_VoxelTrackerSeesHiddenAndMaterialChanges) {
+    SectionBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId sections[] = {Material(0), Material(0), Material(0)};
+    REQUIRE(bench.Add(Instance(0), Mesh, sections, {}));
+    render::VoxelClipmap clipmap(bench.allocator);
+    render::VoxelRowTracker tracker(bench.allocator);
+    render::VoxelRowPose pose;
+    CHECK(tracker.NeedsTrack(bench.scene, 0, bench.frame, false));
+    REQUIRE(render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    REQUIRE(tracker.Track(0, &pose, clipmap));
+    CHECK(!tracker.NeedsTrack(bench.scene, 0, bench.frame, false));
+
+    const uint64 seenFrame = bench.frame;
+    const uint8 hidden[] = {0, Hidden, 0};
+    REQUIRE(bench.Update(Instance(0), hidden));
+    CHECK(tracker.NeedsTrack(bench.scene, 0, seenFrame, false));
+    CHECK(!tracker.NeedsTrack(bench.scene, 0, bench.frame, false));
+
+    // 문맥을 잃으면 모든 머티리얼이 대기하고, 돌아오면 다시 그린다.
+    uint64 revision = bench.materials.Revision();
+    bench.materials.SetContext(nullptr);
+    bench.scene.ApplyMaterialChanges(bench.materials, false);
+    CHECK(!render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    CHECK(bench.materials.Revision() != revision);
+    revision = bench.materials.Revision();
+    bench.materials.SetContext(&bench.context.context);
+    bench.scene.ApplyMaterialChanges(bench.materials, false);
+    CHECK(render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    CHECK(tracker.NeedsTrack(bench.scene, 0, bench.frame, bench.materials.Revision() != revision));
 }
 
 // 메시가 끈 섹션(쿠킹 disabled)은 늘 빠지고 섹션 상태를 지워도 돌아오지 않는다. 행을 다시 쓰면 앞

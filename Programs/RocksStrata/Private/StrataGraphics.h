@@ -23,7 +23,7 @@ inline constexpr StringView StrataGraphicsArgument = "--graphics=";
 Result<graphics::Backend> SelectStrataGraphicsBackend(Span<const StringView> arguments) noexcept;
 
 // 그래픽 backend 등록부를 호스트 서비스로 건다(16.12절). backend 모듈은 이 객체가 사는 동안
-// 싣는다. 창을 띄우는 실행과 장면을 그리는 명령(53.3절)이 쓴다.
+// 싣는다. 창을 띄우는 실행과 장면을 그리는 명령(55.3절)이 쓴다.
 //
 // 사용 예:
 //   StrataGraphicsBackends backends(modules);

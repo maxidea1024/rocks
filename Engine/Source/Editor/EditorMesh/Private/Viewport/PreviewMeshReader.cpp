@@ -49,6 +49,24 @@ uint32 CountTriangles(const StaticMeshRenderLod& lod) noexcept {
     return triangles;
 }
 
+Optional<MeshDrawPolyte> ReadPolyte(const StaticMeshPolyte& polyte) noexcept {
+    if (!polyte.IsPresent()) {
+        return {};
+    }
+
+    MeshDrawPolyte read{.triangleCount = polyte.triangleCount,
+                        .clusterCount = polyte.clusterCount,
+                        .positionPrecision = polyte.positionPrecision,
+                        .normalBits = polyte.normalBits,
+                        .residentBytes = polyte.tables.rawBytes};
+    for (usize page = 0; page < polyte.pages.Size(); ++page) {
+        (page < polyte.rootPageCount ? read.residentBytes : read.streamedBytes) +=
+            polyte.pages[page].rawBytes;
+    }
+
+    return read;
+}
+
 // 인스턴스 사슬에서 처음 정한 값이고, 없으면 바탕 머티리얼의 값이다.
 bool ResolveTwoSided(ObjectRegistry& registry, ObjectHandle material) noexcept {
     ObjectHandle current = material;
@@ -104,7 +122,8 @@ Optional<MeshDrawInfo> PreviewMeshReader::Info() const noexcept {
                                 .triangleCount = CountTriangles(lod),
                                 .uvChannels = CountUvChannels(lod),
                                 .bounds = bounds.box,
-                                .boundsRadius = bounds.sphereRadius};
+                                .boundsRadius = bounds.sphereRadius,
+                                .polyte = ReadPolyte(mesh.value.polyte)};
             return Result<void>::Success();
         }));
     return read ? info : Optional<MeshDrawInfo>();

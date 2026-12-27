@@ -81,6 +81,7 @@ TEST(World_VolumetricCloudDefaults) {
                   c.AerialPerspectiveMieScatteringStartDistance() == 0.0f &&
                   c.AerialPerspectiveMieScatteringFadeDistance() == 0.0f);
             CHECK(!c.IsHoldout() && c.RendersInMainPass() && c.IsVisibleInRealTimeSkyCaptures());
+            CHECK(c.WindVelocity() == Vec3d());
         }));
     REQUIRE(world.Shutdown());
 }
@@ -146,6 +147,10 @@ TEST(World_VolumetricCloudSetterRanges) {
                 c.SetUsePerSampleAtmosphericLightTransmittance(true));
         CHECK(c.IsHoldout() && !c.RendersInMainPass() && !c.IsVisibleInRealTimeSkyCaptures() &&
               c.UsesPerSampleAtmosphericLightTransmittance());
+
+        CHECK(c.SetWindVelocity(Vec3d(0.0, NAN, 0.0)).Error() == ErrorCode::InvalidArgument);
+        REQUIRE(c.SetWindVelocity(Vec3d(-9000.0, 0.0, 25.0)));
+        CHECK(c.WindVelocity() == Vec3d(-9000.0, 0.0, 25.0));
     }));
     REQUIRE(world.Shutdown());
 }

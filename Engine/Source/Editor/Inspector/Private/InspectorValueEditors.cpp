@@ -48,7 +48,7 @@ constexpr DefaultEditor DefaultEditors[] = {
 };
 
 // 기본 struct 공장 테이블이다(Core 값 타입 미러 TypeId → 공장 — 29장 ST6b3a 세부 4, 엔티티 참조 —
-// ST6d13). Transform은 헤더
+// ST6d16). Transform은 헤더
 // 값 칸이 없고 자식 행이 이 공장을 쓴다(세부 5).
 struct DefaultStructEditor {
     TypeId type;

@@ -183,6 +183,10 @@ void VulkanShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
                                  debugModule.View());
     }
 
+    if (job.statistics) {
+        AddShaderJobStatistics(result, rewritten.View());
+    }
+
     AddShaderJobWarnings(result, "DXC", warnings.View());
 }
 

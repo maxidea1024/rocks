@@ -260,22 +260,13 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
     }
 
     // 보존하는 재임포트는 명세의 재생 설정·기준 클립을 버리므로 만들지도 열지도 않는다(7.6.2절 5).
-    bool keepSettings = false;
-    if (context.IsExistingOutput(output) && !spec.replaceSettingsOnReimport) {
-        auto previous = registry.Resolve<AnimationClip>(access, output);
-        if (!previous) {
-            return context.Fail(AssetDiagnosticCode::None, previous.Error(), 0);
-        }
-
-        auto clip = previous.Value().Get();
-        if (!clip) {
-            return context.Fail(AssetDiagnosticCode::None, clip.Error(), 0);
-        }
-
-        // 기존 메시의 재임포트에서도 새로 발견한 클립은 첫 임포트 설정을 받는다.
-        keepSettings = !clip.Value()->skeleton.Handle().IsNull();
+    // 기존 메시의 재임포트에서도 새로 발견한 클립은 첫 임포트 설정을 받는다.
+    auto keep = KeepsSettings<AnimationClip>(context, output, spec.replaceSettingsOnReimport);
+    if (!keep) {
+        return Result<void>::Failure(keep.Error());
     }
 
+    const bool keepSettings = keep.Value();
     ClipSettings settings(allocator);
     if (!keepSettings) {
         if (auto built = BuildSettings(context, *names, spec, settings); !built) {

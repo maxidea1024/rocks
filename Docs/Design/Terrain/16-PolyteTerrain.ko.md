@@ -137,7 +137,7 @@
 - **그리기 설정**은 묶음의 component에서 옮긴다: 그림자(동적, contact, 볼륨 반투명), decal, holdout, custom depth와 stencil, 이동성. 주 pass에 그리지 않는 설정은 지형 component에 없으므로(보임으로 정한다) 옮기지 않는다. 물체별 그림자, 반사 capture 제외, 거리장, 간접광은 메시에 켜지 않는다(16.6절). Actor 자리 노드가 같은 값을 읽도록 메시의 Actor 자리는 지형 Actor의 자리다. 물체의 중심과 bounds를 읽는 노드는 component가 아니라 묶음의 값을 준다(UE와 같다. 문서에 적는다).
 - **연결.** `RenderTerrainScene::SetPolyteMesh(component, mesh)`가 지형 component와 메시 component를 잇는다. `RenderSceneSubsystem`은 메시의 인스턴스가 렌더러에 있거나 이번 packet에 실릴 때만 그 id를 보낸다. 지형의 추가와 값 교체는 `polyteInstance`에, 인스턴스만 바뀌었으면 `SceneChangeList::terrainPolyteUpdates`에 싣는다. 뒤의 갱신은 지형 값을 다시 보내지 않으므로 머티리얼을 기다리는 component도 메시의 교체와 같은 packet에 간다. 메시는 묶음마다 하나이므로 packet마다 메시만 찾고(`TerrainPolyteLinks`), 인스턴스가 바뀌었을 때만 component를 훑는다. 행 revision은 오르지 않는다: 무엇으로 그리는지가 바뀌면 그림자의 정적 caster 목록이 바뀐다.
 - **실패.** 실패한 묶음은 heightmap으로 그린다. 다른 묶음은 그대로다.
-  - 입력이 그대로여도 나아질 수 있는 실패(할당, 준비 안 됨, 잠긴 객체)는 Warning 한 번을 남기고 성공할 때까지 Tick마다 다시 한다(`NeedsEditorFrame`이 참이다).
+  - 입력이 그대로여도 나아질 수 있는 실패(할당, 준비 안 됨, 잠긴 객체)는 Warning 한 번을 남기고 성공할 때까지 Tick마다 다시 한다(`WantsEditorFrame`이 참이다).
   - 다시 해도 같은 실패(어긋난 값, 상한)는 Warning을 남기고 `Missing`으로 정한다. 지형이나 에셋이 바뀌어 다시 볼 때만 다시 한다. 멈춘 화면이 프레임을 계속 돌리지 않는다.
   - 지형을 훑다 실패하면 그 지형 Actor의 보지 못한 묶음만 끊고 남긴다. 데이터가 바뀌었는지 모르는 메시를 그리지 않는다. 다른 지형의 묶음은 그대로 정리한다.
   - 지형을 훑기 전에 World API 밖에서 파괴된 지형과 component를 색인에서 뺀다(`PruneGone` — 이 기능을 쓰는 지형만). 그런 파괴는 색인의 번호를 올리지 않으므로 훑다가 만나서는 알 수 없다. 메시 component나 담는 Actor가 사라졌거나 파괴를 기다리면 잊고 새로 만든다.

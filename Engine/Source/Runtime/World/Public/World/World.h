@@ -117,17 +117,17 @@ public:
     }
 
     // 참이면 Tick하지 않는 편집 World에서도 UpdateEditorFrame마다 OnTick을 받는다(UE
-    // IsTickableInEditor — Docs/Design/EngineRuntime 16.9절 ERD202). IsTickable도 참이어야 한다.
+    // IsTickableInEditor — Docs/Design/EngineRuntime 16.10절 ERD202). IsTickable도 참이어야 한다.
     // 게임플레이를 진행하지 않고 화면에 보일 것을 맞추는 subsystem만 켠다. 초기화 뒤 바뀌지 않아야
     // 한다.
     virtual bool TickInEditor() const noexcept {
         return false;
     }
 
-    // 편집 World에서 다음 프레임에 할 일이 남았는지다(World::HasPendingFrameUpdates가
-    // TickInEditor인 것에 묻는다). 참인 동안 호스트가 화면이 가만히 있어도 프레임을 쉬지 않고
-    // 돌린다. 여러 프레임에 나눠 하는 일(지형의 grass 배치)이 있을 때만 참이어야 한다.
-    virtual bool NeedsEditorFrame() const noexcept {
+    // 편집 World가 쉬려 할 때 편집 프레임이 하나 더 필요한가다(16장 ERD250). TickInEditor인
+    // Subsystem에게만 묻는다. 여러 프레임에 나누어 하는 일이 남았거나 방금 바꾼 표시를 다시 그려야
+    // 하면 참이다. 끝나면 거짓이어야 한다. 늘 참이면 편집기가 쉬지 못한다.
+    virtual bool WantsEditorFrame() const noexcept {
         return false;
     }
 
@@ -1434,10 +1434,21 @@ public:
     //   scenes.Frame();   // 다시 만든 Render 상태와 진행한 시간이 이번 장면에 실린다
     Result<void> UpdateEditorFrame(double realDeltaSeconds) noexcept;
 
-    // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시
-    // 보내기·파괴 정리·프레임이 더 필요한 subsystem(WorldSubsystem::NeedsEditorFrame) 가운데 하나 —
-    // 호스트의 유휴 대기 판정).
-    bool HasPendingFrameUpdates() const noexcept;
+    // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시 보내기·
+    // 파괴 정리·Subsystem의 요청 가운데 하나 — 호스트의 유휴 대기 판정).
+    bool HasPendingFrameUpdates() const noexcept {
+        return HasDeferredEditEffects() || deferredChanges_.Size() != 0 ||
+               systemStateUpdates_.Size() != 0 || destroyComponents_.Size() != 0 ||
+               destroyActors_.Size() != 0 || SubsystemsWantEditorFrame();
+    }
+
+    // 편집 프레임을 더 원하는 Subsystem이 있는가다(WorldSubsystem::WantsEditorFrame). 편집
+    // viewport는 이 값이 참이면 Realtime이 꺼져 있어도 다음 프레임에 다시 그린다. 멈춘 World에서는
+    // TickWhenPaused인 것만 센다.
+    //
+    // 사용 예(viewport):
+    //   if (world.SubsystemsWantEditorFrame()) { viewport.RequestRedraw(); }
+    bool SubsystemsWantEditorFrame() const noexcept;
 
     // 저장 전에 미룬 일을 끝낸다(Docs/Design/LevelPackage/06-World.ko.md 6.3절): 미룬 편집 효과 →
     // World API 밖 파괴 복구 → 대기 중인 파괴 → 빈 파괴 대기 Level 회수를, 모두 빌 때까지

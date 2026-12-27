@@ -81,7 +81,8 @@ const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept
         !math::IsFinite(desc.dynamicShadowDistance) ||
         !math::IsFinite(desc.cascadeDistributionExponent) ||
         !math::IsFinite(desc.cascadeTransitionFraction) ||
-        !math::IsFinite(desc.shadowCascadeBiasDistribution)) {
+        !math::IsFinite(desc.shadowCascadeBiasDistribution) ||
+        !math::IsFinite(desc.shadowSourceAngleFactor)) {
         return "light shadow values are not finite";
     }
 
@@ -94,7 +95,9 @@ const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept
         desc.cascadeDistributionExponent > RenderLightMaxCascadeDistributionExponent ||
         desc.cascadeTransitionFraction < 0.0f ||
         desc.cascadeTransitionFraction > RenderLightMaxCascadeTransitionFraction ||
-        desc.shadowCascadeBiasDistribution < 0.0f || desc.shadowCascadeBiasDistribution > 1.0f) {
+        desc.shadowCascadeBiasDistribution < 0.0f || desc.shadowCascadeBiasDistribution > 1.0f ||
+        desc.rayShadowSamples == 0 || desc.rayShadowSamples > RenderLightMaxRayShadowSamples ||
+        desc.shadowSourceAngleFactor < 0.0f) {
         return "light shadow values are out of range";
     }
 
@@ -401,6 +404,10 @@ RenderLightTable::ValidateVolumetricCloud(const RenderVolumetricCloudDesc& cloud
 
     if (!IsFinite(cloud.groundAlbedo) || !IsNonNegative(cloud.groundAlbedo)) {
         return "volumetric cloud ground albedo is not finite or negative";
+    }
+
+    if (!IsFinite(cloud.windVelocity)) {
+        return "volumetric cloud wind velocity is not finite";
     }
 
     if (cloud.tracingMaxDistanceMode !=

@@ -173,7 +173,7 @@
 - **heightmap 크기(45.2.2·45.2.7 정정).** 렌더러 CPU에는 텍스처 테이블이 없다(크기를 아는 곳은 텍스처를 만든 쪽이다 — rect light가 `rectSourceTextureSize`를 싣는 것과 같다). `TerrainRenderDesc::heightmapSize`(`IntVec2` — mip 0 텍셀 크기)를 더한다. `WorldIntegration`이 삽입 텍스처 등록부에서 채운다(등록부에 없는 heightmap은 `SetTerrainValues`가 `InvalidArgument`로 거부한다 — 공급자 값은 무시한다). `ValidateDesc`는 0을 거부한다.
 - **heightmap 내용 revision.** `TerrainRenderDesc::heightmapRevision`(uint32)을 더한다. `WorldIntegration`이 삽입 텍스처 사각형 갱신(TNR2)마다 그 텍스처의 revision을 올리고, 그 텍스처를 쓰는 살아 있는 지형 항목을 갱신으로 다시 보낸다(같은 텍스처를 여러 component가 쓴다). 그림자 캐시 서명이 읽는다(아래).
 - **마커(UE 동등).** `TerrainRenderDesc::receivesDecals`·`castContactShadow`(기본 참 — UE primitive 기본 decal 수신, 지형 proxy `bCastContactShadow`)를 더한다. base 그리기의 스텐실 기준 값과 contact shadow 그리기 flag가 읽는다(메시 묶음과 같은 값).
-- **설정.** CVar 넷을 Renderer(`RendererSettings.cpp`)에 둔다(이름은 지형 3.8절 테이블): `terrain.forced_lod`(int, −1…7, 기본 −1 — 7은 `TerrainMaxLodCount − 1`), `terrain.allow_shadows`(0·1, 기본 1), `terrain.async_lod_computation`(0·1, 기본 1), `terrain.render_polyte`(0·1, 기본 1 — 개정 757, 지형 16.6절).
+- **설정.** CVar 넷을 Renderer(`RendererSettings.cpp`)에 둔다(이름은 지형 3.8절 테이블): `terrain.forced_lod`(int, −1…7, 기본 −1 — 7은 `TerrainMaxLodCount − 1`), `terrain.allow_shadows`(0·1, 기본 1), `terrain.async_lod_computation`(0·1, 기본 1), `terrain.render_polyte`(0·1, 기본 1 — 개정 902, 지형 16.6절).
   - 렌더 lane은 설정을 읽지 않는다(41.6c절). 게임 lane이 `TerrainRenderSettingsFromCVars()`로 `TerrainRenderSettings{forcedLod, allowShadows, asyncLodComputation, renderPolyte}`을 만들어 `SceneFrameSettings::terrain`(엔진 lane)과 Sandbox `ScreenPacket::terrain`에 싣는다. 렌더 lane이 `RendererLaneScenes::SetTerrainSettings` → `Renderer::SetTerrainSettings`로 넘긴다(`maxAnisotropy`와 같은 길).
   - `Renderer`의 기본값은 CVar 기본값과 같다(−1·참·참). 지금 `SceneFrameSettings`를 채우는 곳은 `SceneLaneSelfTest`뿐이고 `MaterialSceneSelfTest`는 setter를 직접 부른다. Strata RS14 호스트가 생기면 같은 값을 채워야 한다(그 호스트의 할 일 목록에 넣는다).
   - `ViewDesc::forcedLod`(int32, 기본 −1)를 더한다. `RenderSceneConnection`이 view 칸에 시간을 채우는 자리에서 `render.force_lod` 값을 채운다(공급 함수가 덮어쓸 수 있다 — 45.2.5). `CheckView`가 −1 미만을 거부한다(그 view를 그리지 않고 Error). `RenderView::forcedLod`로 옮긴다. capture view(반사·sky)는 −1이다.
@@ -304,7 +304,7 @@
 
 - **고르기.** `ChooseMaterial`은 투명·물·Volume 머티리얼을 더는 거부하지 않는다. `TerrainMaterialPick`을 받은 쪽이 traits로 나눈다. 메시의 항목 만들기(`RenderScene`)와 같은 테이블이다.
 - **`Terrain` 셰이더가 없는 머티리얼.** 고르기 단계에서 엔진 기본 머티리얼로 바꾼다(UE도 proxy를 만들 때 사용 대상을 보고 기본 머티리얼 전체로 바꾼다). 엔진 기본은 불투명이므로 depth·base 항목이 생긴다. 지금처럼 그리기 단계에서 셰이더만 바꾸면 투명·물 pass에는 엔진 기본의 셰이더가 없어 아무것도 그려지지 않는다. 판정은 머티리얼 문맥의 묶음 상태 hook에 `Terrain` 정점 입력을 더해 읽는다. Warning은 고르기의 "엔진 기본으로 그린다" 하나로 모으고, `TerrainPassesOf`의 대체는 엔진 기본에도 셰이더가 없을 때의 Error만 남긴다.
-- **`Terrain` 셰이더만 있는 머티리얼(개정 659).** 지형 조합 머티리얼(지형 14.6절)은 메시 정점 입력을 빼고 쿠킹한다. 그래서 머티리얼 판정은 `StaticMesh`(`meshReady`)와 `Terrain`(`terrainReady`)을 따로 보고, 하나라도 완결이면 그릴 수 있다. 쓰는 쪽이 자기 정점 입력을 확인한다: 지형은 위 규칙이고, 메시 section은 `meshReady`가 거짓이면 엔진 기본으로 바꾸고 이유 `NoMeshShaders`로 Warning을 한 번 낸다. `RendererGpu`는 `meshReady`일 때만 정적 메시 pass를 연다. 엔진 기본 머티리얼은 메시의 대체라 `StaticMesh`가 있어야 한다. 스켈레탈 메시 셰이더만 있는 머티리얼은 지금처럼 불완전이다. `Polyte` 셰이더만 있는 머티리얼(지형 16.5절, 개정 756)도 그릴 수 있다. `RenderInstancePolyteOnly` 행만 그것으로 그리고, 셰이더가 없으면 이유는 `NoPolyteShaders`다.
+- **`Terrain` 셰이더만 있는 머티리얼(개정 659).** 지형 조합 머티리얼(지형 14.6절)은 메시 정점 입력을 빼고 쿠킹한다. 그래서 머티리얼 판정은 `StaticMesh`(`meshReady`)와 `Terrain`(`terrainReady`)을 따로 보고, 하나라도 완결이면 그릴 수 있다. 쓰는 쪽이 자기 정점 입력을 확인한다: 지형은 위 규칙이고, 메시 section은 `meshReady`가 거짓이면 엔진 기본으로 바꾸고 이유 `NoMeshShaders`로 Warning을 한 번 낸다. `RendererGpu`는 `meshReady`일 때만 정적 메시 pass를 연다. 엔진 기본 머티리얼은 메시의 대체라 `StaticMesh`가 있어야 한다. 스켈레탈 메시 셰이더만 있는 머티리얼은 지금처럼 불완전이다. `Polyte` 셰이더만 있는 머티리얼(지형 16.5절, 개정 901)도 그릴 수 있다. `RenderInstancePolyteOnly` 행만 그것으로 그리고, 셰이더가 없으면 이유는 `NoPolyteShaders`다.
 
 | 머티리얼 | view 항목 | 그림자 항목 |
 |---|---|---|
@@ -336,7 +336,7 @@
 - **구멍·마스크.** 불투명도 compute는 머티리얼을 평가하지 않는다. 마스크 메시와 같이 뚫린 자리도 막힌 voxel이 된다. 동굴 입구 같은 큰 구멍은 간접광이 막히는 제한이 있다.
 - **재질.** 겹친 지형 행을 `BuildVoxelMaterialBatches`가 지형 묶음으로 붙이고 `MeshPass::VoxelMaterial`(이미 `Terrain`으로 컴파일된다)이 그린다. LOD 블록은 그 갱신의 단계 것이다. 지금 코드는 메시 번호가 하나도 없으면 재질 pass를 통째로 건너뛰므로(`voxelIndices` 검사), 조건을 "묶음이 있으면"으로 바꾸고 번호가 없으면 한 칸짜리 버퍼를 묶는다.
 - **바뀜 추적.** `VoxelConeTracingViewState`에 지형 행 상태(`TerrainVoxelRow`)를 둔다. voxel 결과를 바꾸는 값만 비교한다: 변환, 배치, heightmap 참조와 내용 번호, 단계마다 고른 LOD·머티리얼과 그 구조·값 번호, 넣는 단계인지. 행 revision은 그림자 설정처럼 voxel과 무관한 값에도 오르므로 쓰지 않는다. 달라지면 바뀐 단계에서만 옛 상자와 새 상자를 dirty로 둔다(머티리얼만 바뀌면 그 머티리얼을 쓰는 단계뿐이다). 지형은 늘 정적 층이다.
-  - **값만 바뀐 머티리얼.** 젖음처럼 프레임마다 값이 변하는 머티리얼은 지형 페이지 전부를 매 프레임 dirty로 만들어, 가까운 페이지가 예산(기본 8개)을 독차지하고 먼 페이지는 한 번도 만들어지지 않는다. 그래서 값 번호만 다르면 dirty가 아니라 `VoxelClipmap::MarkStale`로 둔다. stale 페이지는 dirty 페이지를 모두 고른 뒤 남는 예산으로 오래된 것부터 돈다.
+  - **값만 바뀐 머티리얼.** 젖음처럼 프레임마다 값이 변하는 머티리얼은 지형 페이지 전부를 매 프레임 dirty로 만들어, 가까운 페이지가 예산(기본 8개)을 독차지하고 먼 페이지는 한 번도 만들어지지 않는다. 그래서 값 번호만 다른 단계는 따로 적는다(`TerrainVoxelChange::staleLevels` — 표면은 그대로라 그림자를 다시 그리지 않는다). 페이지는 똑같이 dirty로 둔다: 갱신 순서(36.7.3절 VC8c)가 아직 만들지 않은 페이지에 예산의 절반을 먼저 주고 나머지는 기다린 시간 순이라, 먼 페이지도 차례가 온다(개정 807).
   - **내용 번호.** `heightmapRevision`의 뜻을 "이 component가 읽는 texel이 바뀐 번호"로 좁힌다. WorldIntegration의 사각형 갱신은 갱신 사각형이 그 component의 heightmap 영역(scale·bias와 크기로 정한다)과 겹치는 것만 올리고 다시 보낸다. 거친 mip의 사각형은 그 mip에서 겹침을 본다. 같은 영역을 읽는 값 교체는 번호를 지키고, 새 component와 영역이 바뀐 component는 텍스처 번호에서 시작한다. 그림자 캐시도 덜 버린다.
   - **weightmap.** 칠하기로 바뀐 재질 색은 TN5e2가 같은 방식의 `weightmapRevision`을 더할 때 이 비교에 넣는다.
 - **heightmap이 준비되지 않은 행.** 점유에서 뺀다. 넣어 두고 dirty로 되돌리면 가까운 페이지가 매 프레임 갱신 예산을 먹는다. 준비되면 새로 들어온 행과 같이 dirty가 된다. VoxelSun에도 그리지 않는다. 준비되는 순간에는 장면 패킷이 없으므로 이 전환이 태양 radiance를 모든 단계에서 다시 주입하게 한다.
@@ -521,7 +521,7 @@
 - **TNR1d3a(2026-12-22, 개정 645).** 45.2.12절 d3의 자료 몫을 구현했다(빌드·시험 전). 높이 묶음 배치 `RenderData/TerrainHeightBlocks.h`, 계산 `TerrainRenderData::ComputeHeightBlocks`, 보관 `TerrainHeightmapSlot::heightBlocks`(Tryout 복제 형식 2), 전달 `TerrainRenderDesc::heightBlocks`. `heightmapRevision`은 자기 영역이 바뀐 component만 오른다(`RenderSceneTerrain.cpp`). 시험: `TerrainRenderDataTests.cpp`(`TerrainTools_HeightBlocksMatchVertices`), `TerrainWorldRenderDataTests.cpp`, `TerrainTryoutCopyTests.cpp`, `TerrainRenderSendTests.cpp`, `RenderTerrainTableTests.cpp`, `RenderSceneTerrainTests.cpp`(`WorldIntegration_RenderSceneTerrainHeightmapAreas`).
 - **TNR1d3b(2026-12-22, 개정 646).** 45.2.12절 d3의 LOD 블록·점유·바뀜 추적을 구현했다(빌드·시험 전). 이 단계만으로는 지형 페이지가 빈 voxel이다(불투명도·재질·VoxelSun은 d3c).
   - 새 파일: Renderer `TerrainVoxels.h/.cpp`(`TerrainVoxelLod`·`FillTerrainVoxelLods`·`AppendTerrainVoxelBounds`·`MarkTerrainVoxelPages`), `TerrainVoxelTracker.h/.cpp`(view마다의 행 상태와 단계별 점유), `TerrainVoxelRow.h`, `TerrainVoxelChange.h`.
-  - `VoxelClipmap`: 단계별 페이지 점유를 받는 `Update`, 단계를 고르는 `MarkDirty`, `MarkStale`, brick이 모자랄 때 먼 페이지에서 옮기기. 메시만 있는 장면에도 적용된다. brick이 모자라지 않으면 결과가 전과 같다.
+  - `VoxelClipmap`(36.7.3절): `Update`가 상자 목록과 함께 창 페이지마다의 점유(`windowPages`)를 받는다. 정적 층만 점유하고 `InWindowPages`가 페이지마다 알려 준다. 페이지 비용에는 겹친 칸의 삼각형을 더하고, 겹친 칸이 없으면 비어 있는 페이지라 brick을 쓰지 않는다.
   - `Renderer`: `BuildTerrainVoxelLods`(view 뒤, 그림자 앞), `TerrainVoxelLods`, `TerrainVoxelLodBlock`. `TerrainFrameElementCount`가 상한 판정과 `BuildTerrainFrame`에 같은 식을 쓴다.
   - 시험: `TerrainVoxelsTests.cpp`(새), `VoxelConeTracingTests.cpp`(`VoxelConeTracing_BrickMovesToNearerPages`·`VoxelConeTracing_BrickShortageKeepsUpdating`·`VoxelConeTracing_StalePagesTakeTurns`).
 - **TNR1d3c(2026-12-22, 개정 647).** 45.2.12절 d3의 불투명도 compute·재질 묶음·VoxelSun을 구현했다(빌드·시험 전. 셰이더는 D3D12와 D3D11 컴파일만 확인했다).
@@ -529,7 +529,7 @@
   - Renderer: `AppendTerrainVoxelPatches`(`TerrainVoxels.h`)가 페이지와 겹치는 칸 범위 `TerrainVoxelPatch`를 subsection마다 하나씩 만들고, `TerrainVoxelsGpu.h/.cpp`의 `AddVoxelizeTerrainPass`가 조각마다 dispatch한다. pass 순서는 brick 비우기, 지형, 메시다.
   - 태양 재주입: 준비된 행이 바뀌거나 지형 voxel이 dirty가 되면 `terrainShadowChanged`가 모든 단계의 태양 radiance를 다시 주입하게 한다.
   - 시험: `TerrainVoxelPatchTests.cpp`(조각의 voxel이 정점 셰이더가 그리는 메시의 voxel과 같음, 칸 범위와 mip, VoxelSun의 voxel LOD 블록).
-  - Sandbox: 장면 TX(`MaterialSceneTerrainVoxel.h/.cpp`). 지형만 있는 run은 세 단계의 opacity를 CPU 참조와 비교하고 재질 색과 법선을 본다. 바닥이 있는 run은 heightmap이 준비되기 전, 준비된 뒤, 지형 그림자를 끈 뒤의 바닥 radiance를 비교한다. 시험 머티리얼 `M_LitConstant`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다). 재질 pass의 GPU 시간은 빌드한 뒤 재서 적는다. 값이 프레임마다 변하는 지형 머티리얼은 stale 페이지가 매 프레임 생겨 그 단계와 더 가까운 단계의 태양 radiance를 다시 주입하므로, 그 경우의 GPU 시간도 함께 잰다.
+  - Sandbox: 장면 TX(`MaterialSceneTerrainVoxel.h/.cpp`). 지형만 있는 run은 세 단계의 opacity를 CPU 참조와 비교하고 재질 색과 법선을 본다. 바닥이 있는 run은 heightmap이 준비되기 전, 준비된 뒤, 지형 그림자를 끈 뒤의 바닥 radiance를 비교한다. 시험 머티리얼 `M_LitConstant`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다). 재질 pass의 GPU 시간은 빌드한 뒤 재서 적는다. 값이 프레임마다 변하는 지형 머티리얼은 다시 만들 페이지가 매 프레임 생겨 그 단계와 더 가까운 단계의 태양 radiance를 다시 주입하므로, 그 경우의 GPU 시간도 함께 잰다.
 - **TNR5(2026-12-23, 개정 654).** 45.2.14절대로 구현했다(문법 검사만 함, 빌드 전).
   - 표시는 렌더러 `RenderTerrainEditorDisplays`가 행마다 갖고, 게임 쪽에서는 `TerrainEditorDisplaySender`가 준비된 표시만 보낸다. 준비를 기다리는 표시는 `RenderSceneSubsystem`의 로드 대기 수에 들어간다.
   - 머티리얼 pass의 채우기 방식은 `MaterialPassStateDesc::wireframe`이 정한다. Wireframe view와 wireframe 덧그리기가 같은 값을 쓴다.

@@ -33,13 +33,8 @@ struct InspectorAssetTarget {
     const Result<TypeLease>& expected;
     StringView name{};
     Allocator& allocator;
-    // 타입이 맞는 에셋을 더 거른다(공개 에셋 칸의 filter). null이거나 묶이지 않았으면 거르지
-    // 않는다.
-    const Delegate<bool(AssetId)>* filter = nullptr;
-
-    bool Passes(AssetId asset) const noexcept {
-        return filter == nullptr || !filter->IsBound() || filter->Execute(asset);
-    }
+    // 형식이 맞는 에셋을 더 좁히는 조건이다(비면 모두).
+    Delegate<bool(AssetId)> accepts{};
 };
 
 // 에셋 대표 타입이 참조 칸에 맞는지 판정한다(타입마다 한 번 조회해 기억한다 — 색인은 같은 타입

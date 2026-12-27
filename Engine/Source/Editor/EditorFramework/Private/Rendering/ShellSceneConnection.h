@@ -25,6 +25,13 @@ class TypeRegistry;
 
 } // namespace rocks
 
+namespace rocks::ui {
+
+class UiAssetBrushes;
+class UiAssetResolver;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 class EditorLevelSession;
@@ -86,6 +93,11 @@ public:
         return manager_.Get();
     }
 
+    // 게임 위젯이 쓰는 텍스처와 머티리얼 에셋을 푸는 해석기다. 장면과 같은 GPU 텍스처를 쓰고,
+    // 저장하지 않은 편집도 같이 보인다. 서지 않았으면 null이다. 이 객체보다 먼저 뗀다(Tryout 게임
+    // 화면).
+    ui::UiAssetResolver* UiAssets() const noexcept;
+
 private:
     // 재료를 만드는 순서다. 실패하면 stage에 단계 이름을 쓴다.
     Result<void> Build(AssetPrepareService& service, StringBuilderBase& stage) noexcept;
@@ -112,6 +124,9 @@ private:
     UniquePtr<AssetManager> manager_;
     UniquePtr<TextureRenderCache> textures_;
     UniquePtr<RenderSceneCaches> caches_;
+    UniquePtr<ui::UiAssetBrushes> brushes_;
+    // 해석기가 아직 읽는 에셋이 있다.
+    bool brushesLoading_ = false;
     UniquePtr<RenderSceneConnection> connection_;
     UniquePtr<RenderSceneEngineSubsystem> engineSubsystem_;
     // 바깥 표에 넣은 키다(Teardown이 그것만 지운다).

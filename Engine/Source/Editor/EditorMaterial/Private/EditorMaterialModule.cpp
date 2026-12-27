@@ -4,15 +4,20 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "EditorMaterialLog.h"
+#include "MaterialEditorCVars.h"
 #include "MaterialEditorRegistration.h"
+#include "MaterialMaskCell.h"
 #include "MaterialParameterEdits.h"
 #include "MaterialReferenceCell.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <EditorMaterial/EditorMaterialModuleApi.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
+#include <EditorMaterial/MaterialFavoriteSettings.generated.h>
+#include <EditorMaterial/MaterialPlatformStatsSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
 #include <Inspector/InspectorModuleApi.h>
@@ -30,9 +35,20 @@ namespace {
 // 세션도 닫는다). 셸 뒤에 싣는 에디터 기능 모듈이다(Inspector·GraphView 뒤 — StrataFeatureModules).
 class EditorMaterialModule final : public EditorMaterialModuleApi {
 public:
-    // 머티리얼 편집기 사용자 설정(Editor branch MaterialEditor 절)을 등록한다.
+    // 머티리얼 편집기 CVar와 사용자 설정(Editor branch MaterialEditor·MaterialFavorites·
+    // MaterialPlatformStats 절)을 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return context.RegisterSettings<MaterialEditorSettings>();
+        Result<void> registered = RegisterMaterialEditorCVars(context);
+        if (registered) {
+            registered = context.RegisterSettings<MaterialEditorSettings>();
+        }
+
+        if (registered) {
+            registered = context.RegisterSettings<MaterialFavoriteSettings>();
+        }
+
+        return registered ? context.RegisterSettings<MaterialPlatformStatsSettings>()
+                          : Move(registered);
     }
 
     EditorMaterialModule() noexcept
@@ -63,6 +79,14 @@ public:
             inspector_ = nullptr;
             Log::Error(LogEditorMaterial,
                        "The material editor could not register its asset reference cell ({Error})",
+                       ErrorCodeName(cell.Error()));
+            return cell;
+        }
+
+        if (auto cell = RegisterMaterialMaskCell(inspector_->ValueEditors()); !cell) {
+            ReleaseCell();
+            Log::Error(LogEditorMaterial,
+                       "The material editor could not register its component mask cell ({Error})",
                        ErrorCodeName(cell.Error()));
             return cell;
         }

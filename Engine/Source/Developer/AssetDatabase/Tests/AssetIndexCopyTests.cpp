@@ -550,4 +550,59 @@ TEST(AssetIndexCopy_ForeignPlanIsFatal) {
     CHECK(strstr(error, ForeignPlan) != nullptr);
 }
 
+// 파일 하나를 색인하지 않고 읽는다: 색인한 항목과 같고, Content 밖의 파일도 준 이름에 있는 것처럼
+// 읽는다. 색인은 그대로다. 실패하면 out도 그대로다.
+TEST(AssetIndex_ReadFileEntry) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    CacheScene scene(env, sources, "index-read-file");
+    REQUIRE(scene.ready);
+    AssetIndex index(env.allocator, scene.layout);
+    REQUIRE(index.Rebuild(scene.files, CacheSceneReadOptions()));
+    const usize count = index.Count();
+    const uint64 revision = index.Revision();
+    REQUIRE(scene.files.AddDirectory("Saved") &&
+            scene.files.AddFile("Saved/Copy.1.rasset", scene.tagged.View()));
+
+    const auto read = [&](StringView fileName, StringView relative, AssetIndexEntry& out) noexcept {
+        String path(env.allocator);
+        if (!path.TryAssign(scene.layout.Root()) || !path.TryAppend("/") ||
+            !path.TryAppend(relative)) {
+            return ErrorCode::OutOfMemory;
+        }
+
+        return index
+            .ReadFileEntry(scene.files, AssetMount::Game, fileName, path.View(),
+                           CacheSceneReadOptions(), out)
+            .Error();
+    };
+    AssetIndexEntry entry(env.allocator);
+    CHECK(read("Tagged.rasset", "Content/Tagged.rasset", entry) == ErrorCode::None);
+    const AssetIndexEntry* tagged = EntryOf(index, CacheSceneTaggedId);
+    REQUIRE(tagged != nullptr);
+    CHECK(SameEntry(entry, *tagged));
+
+    AssetIndexEntry copy(env.allocator);
+    CHECK(read("Sub/Elsewhere.rasset", "Saved/Copy.1.rasset", copy) == ErrorCode::None);
+    CHECK(copy.id == tagged->id && copy.type == tagged->type);
+    CHECK(copy.path.View() == "/Game/Sub/Elsewhere");
+    CHECK(copy.fileName.View() == "Sub/Elsewhere.rasset");
+    CHECK(copy.tags.Size() == tagged->tags.Size());
+
+    CHECK(read("Gone.rasset", "Content/Gone.rasset", copy) == ErrorCode::NotFound);
+    CHECK(read("Folder.rasset", "Content/Sub", copy) == ErrorCode::NotFound);
+    const ErrorCode junk = read("Junk.rasset", "Content/Junk.rasset", copy);
+    CHECK(junk != ErrorCode::None && junk != ErrorCode::NotFound);
+    CHECK(read("Tagged.txt", "Content/Tagged.rasset", copy) == ErrorCode::InvalidArgument);
+    CHECK(read(".rasset", "Content/Tagged.rasset", copy) == ErrorCode::InvalidArgument);
+    CHECK(index
+              .ReadFileEntry(scene.files, AssetMount::Game, "Tagged.rasset", StringView(),
+                             CacheSceneReadOptions(), copy)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(copy.fileName.View() == "Sub/Elsewhere.rasset");
+    CHECK(index.Count() == count && index.Revision() == revision);
+}
+
 } // namespace rocks::test::asset_index_copy_tests_file

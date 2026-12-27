@@ -8,7 +8,7 @@
 
 namespace rocks::world_fixture {
 
-// 저장되는 객체 참조(SoftEntityId) 편집 시험의 Component다(Docs/Design/RocksStrata 29장 ST6d13):
+// 저장되는 객체 참조(SoftEntityId) 편집 시험의 Component다(Docs/Design/RocksStrata 29장 ST6d16):
 // 보통 필드, 이 Component만 고르는 필드(NoClear), 원소, setter가 있는 필드(anchorAssigned가 Apply가
 // 불린 수), 고칠 수 없는 필드, 배치가 후보를 주는 Guid 필드.
 ROCKS_CLASS()

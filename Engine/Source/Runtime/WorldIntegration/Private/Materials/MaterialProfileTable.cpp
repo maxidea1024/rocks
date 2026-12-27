@@ -2,6 +2,8 @@
 
 #include <Core/Move.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -34,22 +36,33 @@ Result<const Profile*> ProfileOf(ObjectRegistry& registry, const ObjectAccessCon
     return Result<const Profile*>::Success(value.Value());
 }
 
-// toon profile 하나의 에셋 id와 렌더 값이다.
-Result<void> ReadToonProfile(ObjectRegistry& registry, const ObjectAccessContext& access,
-                             Allocator& allocator, ObjectHandle handle, AssetId& asset,
-                             SharedPtr<ToonProfileRenderData>& out) noexcept {
-    auto profile = ProfileOf<ToonProfile>(registry, access, handle);
+Result<void> BuildRenderData(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             const ToonProfile& profile, ToonProfileRenderData& out) noexcept {
+    return BuildToonProfileRenderData(registry, access, profile, out);
+}
+
+Result<void> BuildRenderData(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             const SpecularProfile& profile,
+                             SpecularProfileRenderData& out) noexcept {
+    return BuildSpecularProfileRenderData(registry, access, profile, out);
+}
+
+// 렌더 값을 공유하는 profile 하나의 에셋 id와 렌더 값이다.
+template <class Profile, class RenderData>
+Result<void> ReadProfile(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         Allocator& allocator, ObjectHandle handle, AssetId& asset,
+                         SharedPtr<RenderData>& out) noexcept {
+    auto profile = ProfileOf<Profile>(registry, access, handle);
     if (!profile) {
         return Result<void>::Failure(profile.Error());
     }
 
-    auto data = SharedPtr<ToonProfileRenderData>::TryMake(allocator);
+    auto data = SharedPtr<RenderData>::TryMake(allocator);
     if (!data) {
         return Result<void>::Failure(data.Error());
     }
 
-    if (auto built = BuildToonProfileRenderData(registry, access, *profile.Value(), *data.Value());
-        !built) {
+    if (auto built = BuildRenderData(registry, access, *profile.Value(), *data.Value()); !built) {
         return built;
     }
 
@@ -58,21 +71,50 @@ Result<void> ReadToonProfile(ObjectRegistry& registry, const ObjectAccessContext
     return Result<void>::Success();
 }
 
+// 한 종류의 칸과 override(null이면 없음)를 읽는다.
+template <class Profile, class RenderData>
+Result<void> ReadProfiles(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          Span<const ObjectHandle> handles, const Result<ObjectHandle>& override,
+                          Array<AssetId>& assets, Array<SharedPtr<RenderData>>& profiles,
+                          AssetId& overrideAsset, SharedPtr<RenderData>& overrideData) noexcept {
+    if (!override) {
+        return Result<void>::Failure(override.Error());
+    }
+
+    if (!assets.TryResize(handles.Size()) || !profiles.TryResize(handles.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Allocator& allocator = profiles.GetAllocator();
+    for (usize index = 0; index < handles.Size(); ++index) {
+        if (auto read = ReadProfile<Profile>(registry, access, allocator, handles[index],
+                                             assets[index], profiles[index]);
+            !read) {
+            return read;
+        }
+    }
+
+    if (override.Value().IsNull()) {
+        return Result<void>::Success();
+    }
+
+    return ReadProfile<Profile>(registry, access, allocator, override.Value(), overrideAsset,
+                                overrideData);
+}
+
 } // namespace
 
 Result<void> BuildMaterialProfileTable(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                       Span<const ObjectHandle> subsurfaceProfiles,
-                                       Span<const ObjectHandle> toonProfiles, ObjectHandle material,
+                                       const MaterialProfileHandles& handles, ObjectHandle material,
                                        MaterialProfileTable& out) noexcept {
     out.Clear();
     const auto fail = [&out](ErrorCode error) noexcept {
         out.Clear();
         return Result<void>::Failure(error);
     };
+    const Span<const ObjectHandle> subsurfaceProfiles = handles.subsurfaceProfiles;
     if (!out.assets.TryResize(subsurfaceProfiles.Size()) ||
-        !out.settings.TryResize(subsurfaceProfiles.Size()) ||
-        !out.toonAssets.TryResize(toonProfiles.Size()) ||
-        !out.toonProfiles.TryResize(toonProfiles.Size())) {
+        !out.settings.TryResize(subsurfaceProfiles.Size())) {
         return fail(ErrorCode::OutOfMemory);
     }
 
@@ -101,26 +143,20 @@ Result<void> BuildMaterialProfileTable(ObjectRegistry& registry, const ObjectAcc
         out.overrideSettings = profile.Value()->settings;
     }
 
-    Allocator& allocator = out.toonProfiles.GetAllocator();
-    for (usize index = 0; index < toonProfiles.Size(); ++index) {
-        if (auto read = ReadToonProfile(registry, access, allocator, toonProfiles[index],
-                                        out.toonAssets[index], out.toonProfiles[index]);
-            !read) {
-            return fail(read.Error());
-        }
+    if (auto toon = ReadProfiles<ToonProfile>(
+            registry, access, handles.toonProfiles,
+            ResolveMaterialToonProfileOverride(registry, access, material), out.toonAssets,
+            out.toonProfiles, out.toonOverride, out.toonOverrideProfile);
+        !toon) {
+        return fail(toon.Error());
     }
 
-    auto toonOverride = ResolveMaterialToonProfileOverride(registry, access, material);
-    if (!toonOverride) {
-        return fail(toonOverride.Error());
-    }
-
-    if (!toonOverride.Value().IsNull()) {
-        if (auto read = ReadToonProfile(registry, access, allocator, toonOverride.Value(),
-                                        out.toonOverride, out.toonOverrideProfile);
-            !read) {
-            return fail(read.Error());
-        }
+    if (auto specular = ReadProfiles<SpecularProfile>(
+            registry, access, handles.specularProfiles,
+            ResolveMaterialSpecularProfileOverride(registry, access, material), out.specularAssets,
+            out.specularProfiles, out.specularOverride, out.specularOverrideProfile);
+        !specular) {
+        return fail(specular.Error());
     }
 
     return Result<void>::Success();

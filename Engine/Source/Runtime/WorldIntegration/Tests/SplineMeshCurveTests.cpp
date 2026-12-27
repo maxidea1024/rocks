@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/RandomStream.h>
@@ -525,6 +526,40 @@ TEST(SplineMesh_BoundsHoldTwistedMiddle) {
     const ComponentBounds bounds = CurveOf(twisted).DeformBounds();
     CHECK(bounds.boxExtent.y >= tallest - Tolerance && bounds.boxExtent.y < tallest * 1.1);
     CHECK(bounds.boxExtent.z >= tallest - Tolerance && bounds.boxExtent.z < tallest * 1.1);
+}
+
+// 진행 방향이 up 옆을 스치는 곡선이다. 스치는 거리가 가까울수록 단면이 짧은 구간에서 반 바퀴 돈다.
+// 그 사이의 단면도 상자 안에 있고, 비켜난 단면도 같다.
+TEST(SplineMesh_BoundsHoldSkimmedUp) {
+    constexpr int32 Sections = 20000;
+    for (const double miss : {100.0, 20.0, 3.0, 0.4, 0.05, 0.001, 0.0}) {
+        for (const double offset : {0.0, 60.0}) {
+            SplineMeshParams params;
+            params.startTangent = Vec3d(200.0, 0.0, 100.0);
+            params.endPos = Vec3d(0.0, miss, 100.0);
+            params.endTangent = Vec3d(-200.0, 0.0, 100.0);
+            params.startOffset = params.endOffset = Vec2d(offset, 0.0);
+            const SplineMeshCurve curve = CurveOf(params);
+            const ComponentBounds bounds = curve.DeformBounds();
+            for (int32 sample = 0; sample <= Sections; ++sample) {
+                const double distance = MeshLength * sample / Sections;
+                for (uint32 corner = 0; corner < 4; ++corner) {
+                    REQUIRE(
+                        Contains(bounds,
+                                 curve.DeformPoint(Vec3d(
+                                     distance, (corner & 1u) != 0 ? MeshHalfWidth : -MeshHalfWidth,
+                                     (corner & 2u) != 0 ? MeshHalfHeight : -MeshHalfHeight)),
+                                 1.0e-6));
+                }
+            }
+
+            // 곡선의 상자에 단면이 어느 쪽으로든 뻗는 길이를 더한 것보다 크지 않다.
+            const double reach =
+                offset + sqrt(MeshHalfWidth * MeshHalfWidth + MeshHalfHeight * MeshHalfHeight);
+            CHECK(bounds.boxExtent.x <= 25.0 + reach * 1.25 &&
+                  bounds.boxExtent.z <= 50.0 + reach * 1.25);
+        }
+    }
 }
 
 } // namespace spline_mesh_curve_tests_file

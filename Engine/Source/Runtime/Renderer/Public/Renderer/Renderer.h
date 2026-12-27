@@ -25,6 +25,7 @@
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
+#include <Renderer/LayeredRoughRefraction.h>
 #include <Renderer/RoughRefraction.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ParticleDrawTable.h>
@@ -46,6 +47,12 @@
 #include <Renderer/RendererPolyte.h>
 #include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RendererRadia.h>
+#include <Renderer/RayShadowLights.h>
+#include <Renderer/RayShadowSettings.h>
+#include <Renderer/PathTracingSystemSettings.h>
+#include <Renderer/PathTracingVolumes.h>
+#include <Renderer/RayTracedGiSettings.h>
+#include <Renderer/RendererRayScenes.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -90,6 +97,8 @@ class WorkerScheduler;
 } // namespace rocks
 
 namespace rocks::render {
+
+struct TerrainBatchSource;
 
 // 실시간 sky light capture 구름 face 하나다(Docs/Design/Renderer 44.5f절 VC6d1 — UE
 // ReflectionEnvironmentRealTimeCapture.cpp:627–681). capture 위치·90°·near 5 cm·저해상도 view와 그
@@ -252,6 +261,10 @@ struct RendererDesc {
     LightShaftSettings lightShaft{};
     // 거친 굴절 설정(53.10절 FU10 — render.refraction.*)이다.
     RoughRefractionSettings roughRefraction{};
+    // 겉층의 거친 굴절 설정(LayeredSurface 11.2절 — render.layered_surface.rough_refraction*)이다.
+    LayeredRoughRefractionSettings layeredRoughRefraction{};
+    // 직접광이 거친 확산을 쓰는가(LayeredSurface 12.1절 — render.material.rough_diffuse)다.
+    bool roughDiffuse = false;
     // 볼륨 구름 설정(44.5a절 VC1 — VolumetricCloudSettingsFromCVars)이다.
     VolumetricCloudSettings volumetricCloud{};
     // 이종 볼륨 설정(47.5a절 HV1 — HeterogeneousVolumeSettingsFromCVars)이다.
@@ -401,10 +414,11 @@ struct RenderViewResult {
           waterBatches(allocator), wireframeBatches(allocator), customDepthBatches(allocator),
           volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
           selectionBatches(allocator), lights(allocator), lightGrid(allocator),
-          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
-          visibleTerrain(allocator), editorTerrain(allocator), terrainCullRows(allocator),
-          terrainLods(allocator), terrainDraws(allocator), terrainBatchDraws(allocator),
-          postMaterials(allocator), postMaterialConstants(allocator) {
+          rayShadows(allocator), rayHitLights(allocator), translucencyLights(allocator),
+          simpleElements(allocator), hitProxyElements(allocator), visibleTerrain(allocator),
+          editorTerrain(allocator), terrainCullRows(allocator), terrainLods(allocator),
+          terrainDraws(allocator), terrainBatchDraws(allocator), postMaterials(allocator),
+          postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -426,6 +440,9 @@ struct RenderViewResult {
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
     ViewConstants constants;
+    // 경로 추적이 경로 안에서 적분하는 안개와 대기다(Docs/Design/RayScene 13장). 든 것은 아래의
+    // 안개와 하늘 값에서 빠진다. 경로 추적하지 않는 view면 비었다.
+    PathTracingVolumes pathTracingVolumes;
     // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 NoHeightFogConstants)다.
     bool fog = false;
     // 장면 height fog를 그리는가다(fog는 지역 안개 볼륨만 있어도 참 — 44.5f절 VC6b 구름 추적 안
@@ -459,6 +476,8 @@ struct RenderViewResult {
     bool lightShaftTemporal = false;
     // 거친 굴절 설정(53.10절 FU10)이다. 배경 TAA는 capture view에서 꺼진다.
     RoughRefractionSettings roughRefraction;
+    // 겉층의 거친 굴절 설정(LayeredSurface 11.2절)이다. Deferred view가 아니면 꺼진다.
+    LayeredRoughRefractionSettings layeredRoughRefraction;
     // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
@@ -473,6 +492,8 @@ struct RenderViewResult {
     IntVec2 volumetricCloudTraceSize;
     uint32 volumetricCloudMode = VolumetricRenderTargetDefaultMode;
     VolumetricCloudSettings volumetricCloudSettings{};
+    // 구름 바람 속도(world cm/s — 44.5g절 VC8c 11, 구름 history 재투영)다.
+    Vec3d volumetricCloudWindVelocity;
     // 구름 그림자 맵(44.5d절 VC4 — UE ShouldRenderCloudShadowmap, renderInMainPass는 보지 않는다):
     // 맵을 만드는가(장면 구름 present·설정 켬·조명 view·머티리얼 있음·대기 광원 하나라도 맵을 원함
     // — capture view는 GPU가 거른다), 층 기하(world km), 대기 광원 번호마다 맵을 원하는가와 그 광원
@@ -579,6 +600,12 @@ struct RenderViewResult {
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
     ViewLightGrid lightGrid;
+    // 그림자를 광선으로 구하는 광원이다(Docs/Design/RayScene 7.1절). 자리가 마스크의 층이다.
+    Array<RayShadowLight> rayShadows;
+    // 광선이 맞은 자리를 머티리얼로 비추는가와, 그때의 광원이다(Docs/Design/RayScene 8.4.3절,
+    // 경로 추적 view는 10.6절). 비추지 않으면 광원은 비었다.
+    bool shadesRayHits = false;
+    RadiaLights rayHitLights;
     // 반투명 조명 볼륨 주입 후보(52.6절 TLV2 — 광원 데이터 순서의 directional과 남은 local 가운데
     // affectTranslucentLighting, 경계 구 world cm)다. 볼륨을 만들지 않는 view도 채운다.
     Array<TranslucencyLightingVolumeLight> translucencyLights;
@@ -743,6 +770,12 @@ public:
         return toonProfiles_;
     }
 
+    // specular profile 테이블이다(Docs/Design/LayeredSurface 12.3절 — 렌더러 전역, 머티리얼이 행을
+    // 쓴다).
+    const RenderSpecularProfileTable& SpecularProfiles() const noexcept {
+        return specularProfiles_;
+    }
+
     // 라이트맵 atlas 테이블이다(30.6.3절 RS7e1 — 렌더러 전역, base pass가 atlas 텍스처를 묶는다).
     const RenderLightmapAtlasTable& LightmapAtlases() const noexcept {
         return lightmapAtlases_;
@@ -863,6 +896,34 @@ public:
         return radia_;
     }
 
+    // 광선 추적 장면(Docs/Design/RayScene 4장)이다. 장치 능력은 RendererLaneScenes가 준다.
+    void SetRaySceneCaps(const RaySceneCaps& caps) noexcept {
+        rayScenes_.SetCaps(caps);
+    }
+
+    RendererRayScenes& RayScenes() noexcept {
+        return rayScenes_;
+    }
+
+    const RendererRayScenes& RayScenes() const noexcept {
+        return rayScenes_;
+    }
+
+    // 광선 추적 그림자의 설정이다(Docs/Design/RayScene 7장).
+    const RayShadowSettings& RayShadows() const noexcept {
+        return rayShadows_;
+    }
+
+    // 광선 추적 GI의 설정이다(Docs/Design/RayScene 9.3.6절).
+    const RayTracedGiSettings& RayTracedGi() const noexcept {
+        return rayTracedGi_;
+    }
+
+    // 모든 view의 경로 추적에 걸리는 설정이다(Docs/Design/RayScene 10.9절).
+    const PathTracingSystemSettings& PathTracing() const noexcept {
+        return pathTracing_;
+    }
+
     // 이번 프레임에 surface cache를 비추는 view와 광원이다(37.5h절 4.3).
     const RadiaLightingFrame& RadiaLighting() const noexcept {
         return radiaLighting_;
@@ -929,6 +990,12 @@ public:
     // 같은 시작 값이다.
     void SetPostChainSettings(const PostChainSettings& settings) noexcept {
         postChainSettings_ = settings;
+    }
+
+    // 볼륨 구름 설정을 바꾼다(44.5f절 VC6h2 — 호스트가 프레임마다 준다: RendererLaneScenes::
+    // SetVolumetricCloudSettings). 다음 ApplyFrame부터 쓴다. 주지 않으면 RendererDesc 값이다.
+    void SetVolumetricCloudSettings(const VolumetricCloudSettings& settings) noexcept {
+        volumetricCloud_ = settings;
     }
 
     const PostChainSettings& GetPostChainSettings() const noexcept {
@@ -1181,8 +1248,19 @@ private:
     void RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept;
     // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
     void ApplyMaterialChanges(RenderSceneId applying) noexcept;
-    Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
-                            const GpuScene& gpuScene, uint64 frame) noexcept;
+    // packet의 view 가운데 경로 추적의 것을 PathTracingViewOf로 바꾼 목록이다. 없으면 packet의 것
+    // 그대로다. 이번 적용 동안만 쓴다. 오류: 할당 실패.
+    Result<Span<const ViewDesc>> LowerPathTracedViews(Span<const ViewDesc> views) noexcept;
+    // 경로 추적 view를 그릴 수 있는가다. 없으면 그 view를 세고 까닭을 한 번 알린다.
+    bool AcceptPathTracedView(const ViewDesc& desc) noexcept;
+    // views는 LowerPathTracedViews가 준 것이다(packet.views와 같은 순서).
+    Result<void> BuildViews(const RendererFramePacket& packet, Span<const ViewDesc> views,
+                            const RenderScene& scene, const GpuScene& gpuScene,
+                            uint64 frame) noexcept;
+    // 볼륨 안개를 그리는 view의 볼륨 머티리얼 묶음(40.5i절 VF5)이다.
+    Result<void> AppendFogVoxelizeBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                                          const TerrainBatchSource& terrain,
+                                          RenderViewResult& result, uint32& skipped) noexcept;
     // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2). view보다 먼저 돌고 장면 capture sky의 찍기를
     // 계획한다(30.3절 RS7b5c2 — RenderScene::SkySceneCapture를 고친다).
     void BuildSkyLightFrame(RenderScene& scene) noexcept;
@@ -1225,6 +1303,10 @@ private:
                                   bool split, bool usesPolyte, ShadowViewBatches& range) noexcept;
     // 지형 프레임 자료를 만든다(45.2.9절 — 모든 view·그림자 목록 뒤).
     Result<void> BuildTerrain(const RenderScene& scene) noexcept;
+    Result<void> SelectViewRayShadows(const RenderScene& scene, bool capture,
+                                      RenderViewResult& result) noexcept;
+    Result<void> UpdateRayScenes(Span<const ViewDesc> views, const RenderScene& scene,
+                                 const GpuScene& gpuScene, uint64 frame) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
     // 같이 쓴다. capture view는 반사 capture를 셰이딩하지 않는다(30.3절). SkyMeshes는 실시간 sky
@@ -1256,6 +1338,8 @@ private:
     void ReportForwardLightDrops(const ForwardLightRecordDrops& drops) noexcept;
     // Radia를 쓰는 view와 surface cache를 비추는 광원을 모은다(37.5h절 4.3 — view를 만든 뒤).
     Result<void> BuildRadiaLighting(const RenderScene& scene) noexcept;
+    // 광선이 맞은 자리를 비추는 view마다 장면의 광원을 모은다(Docs/Design/RayScene 8.4.3절).
+    Result<void> BuildRayHitLighting(const RenderScene& scene) noexcept;
     // view의 후처리 머티리얼을 모아 정렬한다(51.9.6절 PP6c). 그릴 수 없는 것은 한 번 알리고 뺀다.
     Result<void> GatherPostMaterials(const ViewDesc& desc, RenderViewResult& result) noexcept;
     // 머티리얼 id를 한 번만 알린다(이미 알렸으면 false).
@@ -1276,6 +1360,7 @@ private:
     // 지운다.
     RenderSubsurfaceProfileTable subsurfaceProfiles_;
     RenderToonProfileTable toonProfiles_;
+    RenderSpecularProfileTable specularProfiles_;
     SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
     uint32 maxAnisotropy_ = 0;
@@ -1295,9 +1380,11 @@ private:
     RendererPolyte polyte_;
     // 장면마다의 카드와 surface cache다(37.5f절).
     RendererRadia radia_;
+    RendererRayScenes rayScenes_;
     RadiaLightingFrame radiaLighting_;
     bool radiaViewsOverLimitReported_ = false;
     bool radiaLightsOverLimitReported_ = false;
+    bool rayHitLightsOverLimitReported_ = false;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
     // scenes_와 같은 번호의 GPU Scene이다.
@@ -1313,6 +1400,8 @@ private:
     Array<uint32> editorPickRows_;
     // custom depth, 집기, 선택을 보통 메시로 그리는 행이다(AppendPolyteListRows).
     Array<uint32> listMeshRows_;
+    // LowerPathTracedViews의 목록이다.
+    Array<ViewDesc> loweredViews_;
     uint64 editorPickRejections_ = 0;
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
@@ -1336,6 +1425,8 @@ private:
     bool heterogeneousVolumeForwardReported_ = false;
     LightShaftSettings lightShaft_;
     RoughRefractionSettings roughRefraction_;
+    LayeredRoughRefractionSettings layeredRoughRefraction_;
+    bool roughDiffuse_ = false;
     VolumetricCloudSettings volumetricCloud_;
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
     // 빈 노출 커브 LUT 범위를 알렸는가(Warning 한 번 — 51.4.6절 PP1f2)다.
@@ -1406,6 +1497,14 @@ private:
     TerrainFrame terrain_;
     // 이번 프레임에 지형 묶음마다 무엇으로 그리는가다(지형 16.6절).
     TerrainPolyteChoice terrainPolyte_;
+    // 광선 추적 장면에 넘기는 view마다의 지형 LOD다(적용 동안만 쓴다).
+    Array<RayTerrainViewLods> rayTerrainLods_;
+    // 광선 추적 그림자의 설정과 그것을 쓰는 view, 상한을 넘은 광원을 알렸는가(한 번)다.
+    RayShadowSettings rayShadows_;
+    Array<ViewId> rayShadowViews_;
+    bool rayShadowLimitReported_ = false;
+    RayTracedGiSettings rayTracedGi_;
+    PathTracingSystemSettings pathTracing_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
     // voxel 단계 LOD 블록이다(TerrainVoxelLods).

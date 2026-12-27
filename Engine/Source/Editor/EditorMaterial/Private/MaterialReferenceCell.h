@@ -23,6 +23,10 @@ inline constexpr StringView MaterialReferenceCellOwner = "EditorMaterial";
 // 등록된 참조 선언이 받는 에셋 형식이다(번역 입력 모으기 MaterialCookSources와 같은 형식).
 TypeId MaterialReferenceAssetType(const material::MaterialAssetReferenceField& reference) noexcept;
 
+// role의 참조가 받는 에셋 형식이다. Opaque는 선언마다 형식이 달라 빈 값이다
+// (MaterialReferenceAssetType으로 구한다).
+TypeId MaterialReferenceRoleType(material::MaterialAssetReferenceRole role) noexcept;
+
 // MaterialAssetReference 필드 field가 받는 에셋 형식이다(Docs/Design/MaterialEditor MED24). 노드
 // 속성은 지금 등록된 노드 정의(모듈이 등록한 노드 포함)의 참조 선언(MaterialAssetReferenceField —
 // 배열 원소의 필드 포함)이, 선언이 없는 필드(머티리얼 에셋의

@@ -32,7 +32,7 @@ struct ROCKS_NAVIGATION_API NavGeometry {
     Array<Vec2d> modifierPoints;
     // off-mesh link다(6.3.1절 NV6a1 — 더한 차례가 Detour 연결 차례다).
     Array<NavOffMeshLink> links;
-    // 삼각형마다 표면 아래를 채울지다(0이 아니면 채움, 10.3절). 삼각형 수보다 짧으면 나머지는
+    // 삼각형마다 표면 아래를 채울지다(0이 아니면 채움, 11.3절). 삼각형 수보다 짧으면 나머지는
     // 채우지 않는다.
     Array<uint8> fillUnderneath;
     Array<NavHeightfield> heightfields;
@@ -45,7 +45,7 @@ struct ROCKS_NAVIGATION_API NavGeometry {
     Result<void> AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c,
                              bool fills = false) noexcept;
 
-    // heightfield 하나를 더한다(10.2절 NV10a). 샘플은 공유하므로 넘긴 뒤 바꾸지 않는다.
+    // heightfield 하나를 더한다(11.2절 NV11a). 샘플은 공유하므로 넘긴 뒤 바꾸지 않는다.
     // elementToComponent는 충돌 원소의 center·rotation이다. 오류(배열 그대로):
     // InvalidArgument(null, 샘플 수·배열 길이·간격이 HeightfieldData 규칙과 다름, 비유한
     // transform·꼭짓점), OutOfMemory.
@@ -53,7 +53,7 @@ struct ROCKS_NAVIGATION_API NavGeometry {
                                 const Transform& elementToComponent, const Transform& toWorld,
                                 bool fills = false) noexcept;
 
-    // 로컬 상자의 2D 자리에서 표면 아래 채우기를 막는다(10.3절 — UE
+    // 로컬 상자의 2D 자리에서 표면 아래 채우기를 막는다(11.3절 — UE
     // bMaskFillCollisionUnderneathForNavmesh). 모양은 AddBoxModifier와 같다. 오류도 같다.
     Result<void> AddFillMask(const Box<double>& localBox, const Transform& toWorld) noexcept;
 

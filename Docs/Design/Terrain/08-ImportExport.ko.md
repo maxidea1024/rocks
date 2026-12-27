@@ -166,7 +166,7 @@ RocksStrata <프로젝트> --run=terrain-export --level=/Game/Maps/Alps --file=A
 - 편집기와 같은 함수를 부른다. 크기가 달라도 묻지 않고 출력에 적는다. 크기 후보가 여럿인 파일은 편집기처럼 지형과 같은 크기로 읽고, 같은 것이 없으면 첫 후보로 읽는다.
 - 가져오기는 병합하고 레벨을 저장한다. 파일이 지형에 닿지 않거나, layer를 고칠 수 없거나, 병합이 끝나지 않거나, 레벨이 읽기 전용이면 저장하지 않고 실패한다. 바뀐 정점이 없으면 저장하지 않고 성공한다.
 - 내보내기는 레벨을 저장하지 않는다. 확장자를 적지 않으면 편집기처럼 png다. `--merged`는 남은 병합을 먼저 끝낸다.
-- 명령을 등록하고 세션을 여는 길은 [RocksStrata 53장](../RocksStrata/53-ShellCommandlets.ko.md)이다. TerrainEditor가 두 명령을 등록한다.
+- 명령을 등록하고 세션을 여는 길은 [RocksStrata 55장](../RocksStrata/55-ShellCommandlets.ko.md)이다. TerrainEditor가 두 명령을 등록한다.
 - 레벨은 셸의 `SaveCommandletLevel`로 저장한다. 편집 뒤에 미룬 World의 일을 먼저 처리한다.
 - 편집 모드와 명령이 함께 쓰는 두 함수를 `Private/Import/`에 둔다: `ApplyTerrainImport`(높이와 weight를 Transaction 하나로 가져오고 하나라도 실패하면 모두 되돌림)와 `ReadTerrainExportHeights`(layer나 병합의 높이, 병합이 남았으면 NotReady).
 

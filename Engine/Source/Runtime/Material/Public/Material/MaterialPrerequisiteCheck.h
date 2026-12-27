@@ -34,12 +34,12 @@ ROCKS_MATERIAL_API Result<void>
 CollectUsedPrerequisites(const MaterialBase& base, Array<MaterialPrerequisiteUse>& out) noexcept;
 
 // Material 필드(MaterialBase 포함)를 본다: 물리 재질(값·마스크·RenderTrace·표), 가상화 geometry
-// 대체·displacement, 가상 텍스처 제한 완화, 블렌드 모드 TranslucentColoredTransmittance.
+// 대체·displacement, 가상 텍스처 제한 완화.
 ROCKS_MATERIAL_API Result<void>
 CollectUsedPrerequisites(const Material& material, Array<MaterialPrerequisiteUse>& out) noexcept;
 
 // MaterialInstance 필드(MaterialBase 포함)를 본다: TODO 종류 파라미터 override, 물리 재질·profile·
-// 가상화 geometry override, traitOverrides의 displacement·블렌드 모드, 조명 굽기 override.
+// 가상화 geometry override, traitOverrides의 displacement, 조명 굽기 override.
 ROCKS_MATERIAL_API Result<void>
 CollectUsedPrerequisites(const MaterialInstance& instance,
                          Array<MaterialPrerequisiteUse>& out) noexcept;

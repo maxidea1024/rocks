@@ -130,6 +130,12 @@ uint VolumetricCloudSampleCountOf(float rangeCm) {
     return min(uint(evaluated), cloudControl.z);
 }
 
+// 구간의 표본 간격(cm)이다(UE :709–720 — 자르기 전 표본 수로 나눈다. clamp에 걸리면 구간 끝까지 가지 않는다).
+float VolumetricCloudStepOf(float rangeCm) {
+    const uint evaluated = uint(cloudTracing.y * saturate(rangeCm * cloudTracing.z));
+    return rangeCm / float(max(max(cloudControl.y, evaluated), 1u));
+}
+
 // Henyey–Greenstein(UE HenyeyGreensteinPhase — (1 − g²)/(4π(1 + g² + 2g·cosθ)^1.5))다.
 float VolumetricCloudHenyeyGreenstein(float g, float cosTheta) {
     const float numerator = 1.0 - g * g;

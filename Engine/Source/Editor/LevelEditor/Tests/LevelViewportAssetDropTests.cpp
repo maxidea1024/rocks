@@ -133,7 +133,13 @@ struct DropFixture {
         return {.kinds = &kinds,
                 .tryout = &tryout,
                 .target = Delegate<OutlinerEditTarget()>::CreateLambda(
-                    [this]() noexcept { return Target(); })};
+                    [this]() noexcept { return Target(); }),
+                .placed = Delegate<void(Span<const AssetId>)>::CreateLambda(
+                    [this](Span<const AssetId> assets) noexcept {
+                        ++placedCalls;
+                        placedCount = assets.Size();
+                        lastPlaced = assets[assets.Size() - 1];
+                    })};
     }
 
     bool Start() noexcept {
@@ -307,6 +313,10 @@ struct DropFixture {
     EditorViewportCamera camera;
     LevelViewportAssetDrop drop;
     LevelViewportDropPreview preview;
+    // 놓은 뒤 알림의 횟수, 마지막 알림의 에셋 수와 마지막 에셋이다.
+    uint32 placedCalls = 0;
+    usize placedCount = 0;
+    AssetId lastPlaced{};
     bool registered = false;
     bool started = false;
     bool open = false;
@@ -443,6 +453,9 @@ TEST(LevelViewportAssetDrop_PlacesWhereTheResultHit) {
     CHECK(fixture.MeshOf(fixture.document->Selection().Elements()[0]) == CubeAsset);
     CHECK(fixture.Records() == 1);
     CHECK(fixture.document->History().NextUndoTitle() == OutlinerActions::DropTitle);
+    // 놓은 뒤에 한 번 알린다(최근 배치).
+    CHECK(fixture.placedCalls == 1 && fixture.placedCount == 1);
+    CHECK(fixture.lastPlaced == CubeAsset);
 
     // 같은 결과가 또 와도 이쪽 번호라 클릭으로 넘기지 않고, 다시 놓지 않는다.
     CHECK(fixture.Apply(request));
@@ -540,6 +553,8 @@ TEST(LevelViewportAssetDrop_CancelsWithTheLevelAndTheKind) {
     CHECK(fixture.Apply(fixture.Send()));
     CHECK(fixture.Records() == 0);
     CHECK(fixture.drop.FinishedDrops() == 2);
+    // 놓지 못한 것은 최근 배치에 넣지 않는다.
+    CHECK(fixture.placedCalls == 0);
 }
 
 // 여러 에셋은 같은 자리에 하나씩 생기고 모두 골라진다. 장면을 그릴 수 없으면 바로 놓는다.
@@ -557,6 +572,8 @@ TEST(LevelViewportAssetDrop_PlacesManyAtOnce) {
     CHECK(fixture.MeshOf(selected[0]) == CubeAsset);
     CHECK(fixture.MeshOf(selected[1]) == BallAsset);
     CHECK(fixture.Records() == 1);
+    CHECK(fixture.placedCalls == 1 && fixture.placedCount == 2);
+    CHECK(fixture.lastPlaced == BallAsset);
 }
 
 // 첫 답이 오기 전에는 보이지 않고, 온 뒤에는 커서를 따라 옮긴다. 물음은 하나씩이고 기다리는 동안은

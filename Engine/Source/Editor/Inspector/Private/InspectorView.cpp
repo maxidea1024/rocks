@@ -82,8 +82,9 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
 
     auto source = UniquePtr<InspectorSource>::TryMake(allocator_, allocator_);
     auto grid = SharedPtr<ui::PropertyGrid>::TryMake(allocator_, allocator_, shaper_, platform_);
+    emptyText_ = args.emptyText ? args.emptyText.Value() : NoSelectionText;
     auto message =
-        ui::MakePlainLabel(allocator_, shaper_, Text(NoSelectionText), ui::NormalFontSize);
+        ui::MakePlainLabel(allocator_, shaper_, Text(emptyText_.Value()), ui::NormalFontSize);
     if (!source || !grid || !message) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -113,6 +114,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     source_->SetEditGate(args.editGate);
     ui::PropertyGrid::Args gridArgs{.source = source_.Get(), .viewId = args.viewId};
     gridArgs.valueRatio = args.valueColumnRatio;
+    gridArgs.customFilter = args.customFilter;
     if (state != nullptr) {
         gridArgs.viewOptions = state->ViewOptions();
         gridArgs.onViewOptionsChanged =
@@ -466,9 +468,15 @@ void InspectorView::ShowTargets() noexcept {
     }
 
     source_->ApplyShowAdvanced(*grid_);
+    // 두 번 누르기를 쓰는 행이 있을 때만 묶는다(묶으면 모든 행에 접근성 동작이 생긴다).
+    grid_->SetOnItemDoubleClicked(
+        source_->TakesDoubleClicks()
+            ? Delegate<void(uint64)>::CreateLambda(
+                  [this](uint64 key) noexcept { source_->DoubleClick(key); })
+            : Delegate<void(uint64)>{});
     const bool any = !source_->Targets().IsEmpty();
     if (!any) {
-        if (auto shown = ShowLabel(Text(NoSelectionText)); !shown) {
+        if (auto shown = ShowLabel(Text(emptyText_.Value())); !shown) {
             Log::Warning(LogInspector, "The Inspector could not show its empty text ({Error})",
                          ErrorCodeName(shown.Error()));
         }

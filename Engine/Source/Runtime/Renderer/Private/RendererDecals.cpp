@@ -14,6 +14,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/DecalDefinitions.h>
 
+#include "RendererDecalConstants.h"
 #include "RendererMaterialDraw.h"
 
 // deferred decal pass다(Docs/Design/Renderer 30.5절 RS7d2 — UE PostProcessDeferredDecals.cpp
@@ -101,7 +102,8 @@ graphics::DepthStencilState DecalDepthState(bool depthTest, bool stencilTest) no
     return state;
 }
 
-// decal 원점을 상위·하위로 나눈 Decal 상수다(UE DecalPositionHigh·MakeToRelativeWorldMatrix).
+} // namespace
+
 DecalConstants MakeDecalConstants(const ViewDecal& decal, const RenderView& view) noexcept {
     DecalConstants constants;
     constants.decalToClip = ToShaderMatrix(decal.transforms.decalToClip);
@@ -127,8 +129,6 @@ DecalConstants MakeDecalConstants(const ViewDecal& decal, const RenderView& view
     constants.decalColor = {decal.color.x, decal.color.y, decal.color.z, decal.color.w};
     return constants;
 }
-
-} // namespace
 
 uint32 RendererGpu::DecalPassIndex(DecalRenderStage stage) noexcept {
     switch (stage) {

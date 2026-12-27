@@ -8,8 +8,11 @@
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumePortCopy.h>
 #include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumeRendererInSystem.h>
 #include <Plume/PlumeScriptVersion.generated.h>
 #include <Plume/PlumeSystem.generated.h>
+#include <Plume/RendererInfoPortBase.generated.h>
+#include <Plume/RendererInfoPortBase.h>
 #include <PlumeCook/PlumeMakePortObjects.h>
 #include <PlumeSchema/PlumePortDefaults.h>
 
@@ -366,6 +369,59 @@ Result<RootRef<PlumeDataPort>> MakeCopy(ObjectRegistry& registry, const ObjectAc
     return made;
 }
 
+// 렌더러 정보 포트 사본 copy의 참조 검사다(9.14.6절): 시스템 밖 렌더러면 issues에 더한다. 렌더러
+// 정보 포트가 아니거나 빈 참조면 아무 일도 없다.
+Result<void> CheckRenderer(ObjectRegistry& registry, const ObjectAccessContext& access,
+                           const PlumePortOwnerLookup& owners, ObjectHandle copy, uint32 source,
+                           Array<PlumePortRendererIssue>& issues) noexcept {
+    ObjectHandle renderer;
+    {
+        auto borrowed = registry.Resolve<RendererInfoPortBase>(access, copy);
+        if (!borrowed) {
+            if (borrowed.Error() == ErrorCode::TypeMismatch) {
+                return Result<void>::Success();
+            }
+
+            return MakeFail(borrowed.Error(), "the port copy could not be read");
+        }
+
+        auto read = borrowed.Value().Get();
+        if (!read) {
+            if (read.Error() == ErrorCode::TypeMismatch) {
+                return Result<void>::Success();
+            }
+
+            return MakeFail(read.Error(), "the port copy could not be read");
+        }
+
+        renderer = read.Value()->RendererHandle();
+    }
+
+    if (renderer.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto system = owners.FindSystem();
+    if (!system) {
+        return MakeFail(system.Error(), "the system could not be found");
+    }
+
+    auto inside = PlumeRendererInSystem(registry, access, system.Value(), renderer);
+    if (!inside) {
+        return MakeFail(inside.Error(), "the renderer reference could not be checked");
+    }
+
+    if (inside.Value()) {
+        return Result<void>::Success();
+    }
+
+    if (!issues.TryPushBack(PlumePortRendererIssue{source})) {
+        return MakeFail(ErrorCode::OutOfMemory, "the renderer issues could not grow");
+    }
+
+    return Result<void>::Success();
+}
+
 #endif
 
 } // namespace
@@ -378,6 +434,7 @@ Result<void> PlumeMakePortObjects(ObjectRegistry& registry, const ObjectAccessCo
                                   PlumePortObjects& out) noexcept {
     out.objects.Clear();
     out.issues.Clear();
+    out.rendererIssues.Clear();
 #if ROCKS_WITH_EDITOR_DATA
     using namespace plume_make_port_objects;
     Array<Owner> listed(out.issues.GetAllocator());
@@ -393,6 +450,7 @@ Result<void> PlumeMakePortObjects(ObjectRegistry& registry, const ObjectAccessCo
 
         out.objects.Clear();
         out.issues.Clear();
+        out.rendererIssues.Clear();
         return failed;
     };
 
@@ -422,6 +480,12 @@ Result<void> PlumeMakePortObjects(ObjectRegistry& registry, const ObjectAccessCo
             made.Value().Reset();
             (void)registry.Discard(access, handle);
             return fail(MakeFail(ErrorCode::OutOfMemory, "the port objects could not grow"));
+        }
+
+        if (auto checked = CheckRenderer(registry, access, owners, handle,
+                                         static_cast<uint32>(index), out.rendererIssues);
+            !checked) {
+            return fail(Move(checked));
         }
     }
 

@@ -159,6 +159,10 @@ Optional<double> ReadMemberNumber(const FieldHandle& parent, StringView member,
 // 원본이 이미 알렸다.
 void SubmitValue(const FieldHandle& handle, const FieldValue& value) noexcept;
 
+// 글 text를 handle 행(String·Name)의 값으로 out에 둔다(Name은 이름 pool에 넣는다). 오류: 글 행이
+// 아님 TypeMismatch, 이름 만들기·할당 실패.
+Result<void> TextToField(const FieldHandle& handle, StringView text, FieldValue& out) noexcept;
+
 // 숫자 칸 끌기 상태다(행 콜백들이 함께 쥔다 — SharedPtr). 끌기 시작 값과 같은 값으로 끝나면
 // 기록을 남기지 않고 취소한다(SpinBox의 Esc 취소도 시작 값으로 끝난다).
 struct InspectorNumericEdit {

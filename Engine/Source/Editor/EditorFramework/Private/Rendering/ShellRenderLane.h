@@ -18,7 +18,7 @@ namespace rocks::editor {
 class EditorLaneProcessor;
 
 // 셸의 렌더 lane 한 벌이다: 에디터 lane 처리기(UI, 장면, 텍스처 미리보기), lane, UI 렌더러
-// (Docs/Design/RocksStrata 37장 STD190). 창을 띄우는 셸과 장면을 그리는 명령(53.3.1절)이 함께 쓴다.
+// (Docs/Design/RocksStrata 37장 STD190). 창을 띄우는 셸과 장면을 그리는 명령(55.3.1절)이 함께 쓴다.
 //
 // 사용 예:
 //   auto device = CreateShellDevice(allocator, modules, backend, {});

@@ -10,6 +10,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ArrayPortBase::gpuSyncMode",
+      "id": "fe52de2d41f547339a1fad6db5f37e03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ArrayPortBase::maxElements",
+      "id": "23a08bbfa7944fd5897a3f893c77a029",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoolArrayPort::values",
+      "id": "0e299fc532b941fd958bb8bc52caa4a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorArrayPort::values",
+      "id": "20d08bbd56ae456d9fcd7524300502e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ColorCurvePort::alphaCurve",
       "id": "07fb5c4ffca94ce5a45cb350b63c7c3c",
       "aliases": [],
@@ -33,6 +61,13 @@
       "kind": "field",
       "name": "rocks::ColorCurvePort::redCurve",
       "id": "7dbe940aede2472baf840cf286301a4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurlNoisePort::seed",
+      "id": "29e313848d6f40d78e6a2589d1d25637",
       "aliases": [],
       "retired": false
     },
@@ -89,6 +124,48 @@
       "kind": "field",
       "name": "rocks::CurvePortBase::useLut",
       "id": "e03d3763104443d3a648b06992c6db23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EmitterPropertiesPort::emitterBinding",
+      "id": "f54c64dd856f41b2acd521d3163797d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FloatArrayPort::values",
+      "id": "10664c63e680418eacfa6fbb4e29c1c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IdArrayPort::values",
+      "id": "d35fa2ab236e41aea9897b5d4557354b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Int32ArrayPort::values",
+      "id": "926229d59b5f4cfca570000e26035c27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MatrixArrayPort::values",
+      "id": "a4c41ca685774b7495f83890cc36d9c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRendererInfoPort::meshRenderer",
+      "id": "dca73132166147ec879b5ebf8eee79df",
       "aliases": [],
       "retired": false
     },
@@ -334,6 +411,20 @@
       "kind": "field",
       "name": "rocks::PlumeEmitter::versions",
       "id": "6141a1cf4d5e482892ac779c208b5722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterBinding::emitterName",
+      "id": "5b3e7d9f8aba4aad93e5273119ce4b0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterBinding::mode",
+      "id": "6af9483d53234222b86b2e5460aa7c2c",
       "aliases": [],
       "retired": false
     },
@@ -1559,6 +1650,20 @@
       "kind": "field",
       "name": "rocks::PlumeParameterLibrary::promoteToTopInAddMenus",
       "id": "13982c7a766e4129aa9f960096136b81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParticleId::acquireTag",
+      "id": "8cace26b424b42e9abfd31e9edc6581a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParticleId::index",
+      "id": "a5e5db44b7784bbab409187b71d89b31",
       "aliases": [],
       "retired": false
     },
@@ -2985,6 +3090,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PositionArrayPort::values",
+      "id": "8530ce6292a94d8cabf6fc5080286c12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::QuatArrayPort::values",
+      "id": "5d0336b753d54b2e9df3984f33c7ae31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SpriteRendererInfoPort::spriteRenderer",
+      "id": "9dc2f39f1d7a427498b91fa0502ce38a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::UInt8ArrayPort::values",
+      "id": "9e2c8aa7830449fba1540298ec77a194",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector2ArrayPort::values",
+      "id": "89046306cedb4bd8b8a18c9b8489dabd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Vector2CurvePort::xCurve",
       "id": "18934eec7f7a44d388619d2616ff8c54",
       "aliases": [],
@@ -2994,6 +3134,13 @@
       "kind": "field",
       "name": "rocks::Vector2CurvePort::yCurve",
       "id": "3ffd8f46f0b04f4d88a341005acdce16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4ArrayPort::values",
+      "id": "e48f34492ce74bbcbfeb9402664fccc7",
       "aliases": [],
       "retired": false
     },
@@ -3027,6 +3174,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::VectorArrayPort::values",
+      "id": "a7ad51c2f08d43699571626693cdb5cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::VectorCurvePort::xCurve",
       "id": "ac335f354f2d475698e2e0ce4dca8bdd",
       "aliases": [],
@@ -3055,8 +3209,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ArrayPortBase",
+      "id": "49c65d707dc24e9b9b9faf1c961866f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BoolArrayPort",
+      "id": "21860c2c0ef24b849b7af9d464900899",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ColorArrayPort",
+      "id": "c5d64d3f75c44b4cb852f2d6b0442015",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ColorCurvePort",
       "id": "051b7b81a87042e5b3f832e70f5c75d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CurlNoisePort",
+      "id": "d16ba1422a674d048a8a23149842178d",
       "aliases": [],
       "retired": false
     },
@@ -3071,6 +3253,48 @@
       "kind": "type",
       "name": "rocks::CurvePortBase",
       "id": "d7a676a000cb4e4292c12487f0088772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EmitterPropertiesPort",
+      "id": "c24b02a0ef494ea586588243ac5e9979",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FloatArrayPort",
+      "id": "11636717f81f42818859d7c414d03750",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IdArrayPort",
+      "id": "6a2fe18f9b76478aaf63751ff4198565",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Int32ArrayPort",
+      "id": "e14d63d8c85c4f68ab47d2e33debc08d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MatrixArrayPort",
+      "id": "7d10a8f8c2ae4244a8437b22a38b92a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshRendererInfoPort",
+      "id": "0d9e7fcf2c8d4b13803fdc10582efc2b",
       "aliases": [],
       "retired": false
     },
@@ -3188,6 +3412,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeEmitterBinding",
+      "id": "94900d30dd074489b185db8cd65d9262",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterBindingMode",
+      "id": "6df26467cc4e45ed94acaca2fd82424f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeEmitterMode",
       "id": "fb70d576729040ddb9e935a0535307a7",
       "aliases": [],
@@ -3211,6 +3449,13 @@
       "kind": "type",
       "name": "rocks::PlumeEventHandler",
       "id": "48a00d72f47a4cb78386c8fa6c0d76b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeGpuSyncMode",
+      "id": "c97c0227b54a471984e0bd61b8760673",
       "aliases": [],
       "retired": false
     },
@@ -3421,6 +3666,13 @@
       "kind": "type",
       "name": "rocks::PlumeParameterLibrary",
       "id": "5a18ca5eb8dc4f2e8dfd32d05d6a5c37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeParticleId",
+      "id": "82b061bc09804042aa2b3a52690b73cd",
       "aliases": [],
       "retired": false
     },
@@ -3706,6 +3958,48 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PositionArrayPort",
+      "id": "71bc06951f16496d9135bf3728fcfca8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::QuatArrayPort",
+      "id": "4e48c83137c74d328108d852369bb8e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RendererInfoPortBase",
+      "id": "afb80a95cff64d41b1f418d380be4db3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SpriteRendererInfoPort",
+      "id": "bb7b45805cdc480bbbebce1b190bcdcd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::UInt8ArrayPort",
+      "id": "b2d8d48f875449a788015c1da1de1dd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Vector2ArrayPort",
+      "id": "1fd5529b37f94e4aa04343f48c03e518",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::Vector2CurvePort",
       "id": "12c452246aa64e719b182f598a267c9f",
       "aliases": [],
@@ -3713,8 +4007,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::Vector4ArrayPort",
+      "id": "372b6a5af95547099e26db421d083ab2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::Vector4CurvePort",
       "id": "87230be9eb8b4c07ad52f784af5ccc00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VectorArrayPort",
+      "id": "12fcc6257ac34ce0a30ec4ef61723e90",
       "aliases": [],
       "retired": false
     },

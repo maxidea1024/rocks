@@ -21,6 +21,7 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -30,8 +31,6 @@ namespace rocks::editor {
 namespace {
 
 constexpr TextLiteral ClothMenuActionsText = Loc("MeshEditor.Clothing.Menu.Actions", "Actions");
-constexpr TextLiteral ClothMenuRenameText = Loc("MeshEditor.Clothing.Menu.Rename", "Rename");
-constexpr TextLiteral ClothMenuDeleteText = Loc("MeshEditor.Clothing.Menu.Delete", "Delete");
 
 // 목록 최소 높이다(UE SBox MinDesiredHeight 100).
 constexpr float ClothListMinHeight = 100.0f;
@@ -341,7 +340,7 @@ bool ClothList::IsMenuCurrent() const noexcept {
 
 void ClothList::AddRenameEntry(ui::MenuBuilder& menu) noexcept {
     menu.AddEntry(
-        Text(ClothMenuRenameText),
+        Text(ui::CommonText::Rename),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
              if (IsMenuCurrent()) {
                  BeginRename(SelectedItem(), InputUser());
@@ -353,7 +352,7 @@ void ClothList::AddRenameEntry(ui::MenuBuilder& menu) noexcept {
 
 void ClothList::AddDeleteEntry(ui::MenuBuilder& menu) noexcept {
     menu.AddEntry(
-        Text(ClothMenuDeleteText),
+        Text(ui::CommonText::Delete),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
              if (IsMenuCurrent()) {
                  DeleteSelected();

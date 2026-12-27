@@ -46,7 +46,7 @@ constexpr TextLiteral FolderExistsText =
 } // namespace
 
 OutlinerEditTarget OutlinerView::Target() const noexcept {
-    return MakeOutlinerLevelTarget(allocator_, session_);
+    return MakeOutlinerLevelTarget(allocator_, worldSource_);
 }
 
 bool OutlinerView::SelectedActors(Array<ObjectHandle>& out) const noexcept {
@@ -106,7 +106,7 @@ void OutlinerView::OnTreeSelectionChanged(ui::SelectionCause cause) noexcept {
         return;
     }
 
-    if (document_ == nullptr || !session_.IsOpen()) {
+    if (document_ == nullptr || !worldSource_.IsOpen()) {
         return;
     }
 
@@ -383,7 +383,7 @@ void OutlinerView::CommitRename(uint64 key, StringView text, ui::TextCommitReaso
     }
 
     const uint32 index = model_.FindByKey(key);
-    WorldDocument* document = session_.Document();
+    WorldDocument* document = worldSource_.Document();
     if (index == OutlinerNoItem || document == nullptr) {
         return;
     }
@@ -434,7 +434,7 @@ void OutlinerView::BeginRename(uint32 user, bool deferred) noexcept {
 
 void OutlinerView::DeleteSelection() noexcept {
     Array<Guid> folders(allocator_);
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = worldSource_.Document();
     if (document == nullptr || !SelectedFolders(folders)) {
         return;
     }
@@ -471,7 +471,7 @@ Result<void> OutlinerView::BuildCommands() noexcept {
              [self]() noexcept { self->BeginRename(self->CommandUser(), true); }),
          // 고른 것이 Actor나 폴더 하나일 때다(World 줄은 이름이 없다 — 41.4절 2).
          .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-             return self->session_.IsOpen() && self->tree_ &&
+             return self->worldSource_.IsOpen() && self->tree_ &&
                     self->tree_->SelectedKeys().Size() == 1 &&
                     self->model_.FindByKey(self->tree_->SelectedKeys()[0]) != OutlinerNoItem;
          })});
@@ -485,7 +485,7 @@ Result<void> OutlinerView::BuildCommands() noexcept {
                  return self->viewports_ != nullptr && self->viewports_->IsDraggingGizmo();
              }),
              .canDelete = Delegate<bool()>::CreateLambda([self]() noexcept {
-                 return self->session_.IsOpen() &&
+                 return self->worldSource_.IsOpen() &&
                         (self->HasSelectedFolder() || LevelSelection::CanDelete(self->Target()));
              }),
              .deleteSelection =
@@ -495,7 +495,7 @@ Result<void> OutlinerView::BuildCommands() noexcept {
 
     // Ctrl+A다(트리 밖에 초점이 있을 때도 — 트리 초점이면 목록이 먼저 받는다).
     if (mapped) {
-        mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, session_);
+        mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, worldSource_);
     }
 
     if (!mapped) {
@@ -521,7 +521,7 @@ Result<void> OutlinerView::BuildLevelCommands() noexcept {
     }
 
     OutlinerView* self = this;
-    if (auto mapped = MapLevelCommands(*list.Value(), allocator_, session_); !mapped) {
+    if (auto mapped = MapLevelCommands(*list.Value(), allocator_, worldSource_); !mapped) {
         return mapped;
     }
 
@@ -585,7 +585,7 @@ Result<void> OutlinerView::OpenContextMenu(Vec2 local, uint32 user) noexcept {
 }
 
 bool OutlinerView::CanStep(bool undo) const noexcept {
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         return false;
     }
@@ -594,13 +594,14 @@ bool OutlinerView::CanStep(bool undo) const noexcept {
 }
 
 void OutlinerView::Step(bool undo) noexcept {
-    WorldDocument* document = session_.Document();
+    WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         return;
     }
 
     const CommandHeader header{.requestId = ++requestId_, .document = document->Id()};
-    WarnOutlinerCommand(undo ? session_.Commands().Undo(header) : session_.Commands().Redo(header),
+    WarnOutlinerCommand(undo ? worldSource_.Commands().Undo(header)
+                             : worldSource_.Commands().Redo(header),
                         undo ? StringView("undo") : StringView("redo"));
 }
 
@@ -678,7 +679,7 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
         commands_ ? CommandShortcut(*commands_, GenericUndoCommand) : ui::KeyChord{};
     const ui::KeyChord redoChord =
         commands_ ? CommandShortcut(*commands_, GenericRedoCommand) : ui::KeyChord{};
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = worldSource_.Document();
     menu.AddEntry(
         UndoMenuText(document),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Step(true); }),
@@ -713,7 +714,7 @@ ui::KeyReply OutlinerView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 ui::PointerReply OutlinerView::OnPointerEvent(const ui::PointerEvent& event) noexcept {
     // 문맥 메뉴는 트리 영역(행·빈 자리)에서만 연다 — 검색 줄·열 머리는 제 메뉴가 있다(UE
     // SSceneOutliner OnContextMenuOpening이 트리에 걸린다).
-    if (!tree_ || !session_.IsOpen() || event.source != ui::PointerSource::Mouse ||
+    if (!tree_ || !worldSource_.IsOpen() || event.source != ui::PointerSource::Mouse ||
         event.button != input::MouseButton::Right ||
         (event.type != ui::PointerEventType::Down && event.type != ui::PointerEventType::Up) ||
         !tree_->GetGeometry().Contains(event.position)) {

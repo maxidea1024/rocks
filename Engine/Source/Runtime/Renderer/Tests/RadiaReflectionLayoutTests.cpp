@@ -44,6 +44,22 @@ TEST(RadiaReflectionLayout_LowQualityHalvesTheRays) {
     CHECK(asked.factor == 2 && asked.gatherSamples == 5);
 }
 
+// view의 횟수는 1–8, 설정의 횟수는 64까지고 설정이 먼저다(Docs/Design/RayScene 8.4.7절).
+TEST(RadiaReflectionLayout_ChoosesTheBounces) {
+    const auto bouncesOf = [](uint32 view, uint32 forced) noexcept {
+        PostRadiaSettings quality;
+        quality.reflectionMaxBounces = view;
+        RadiaReflectionSettings settings;
+        settings.maxBounces = forced;
+        return MakeRadiaReflectionLayout(settings, quality, IntVec2(8, 8)).bounces;
+    };
+
+    CHECK(PostRadiaSettings{}.reflectionMaxBounces == 1);
+    CHECK(bouncesOf(1, 0) == 1 && bouncesOf(4, 0) == 4);
+    CHECK(bouncesOf(0, 0) == 1 && bouncesOf(20, 0) == 8);
+    CHECK(bouncesOf(4, 1) == 1 && bouncesOf(1, 20) == 20 && bouncesOf(1, 100) == 64);
+}
+
 TEST(RadiaReflectionLayout_ClampsTheSettings) {
     PostRadiaSettings quality;
     quality.reflectionQuality = 100.0f;

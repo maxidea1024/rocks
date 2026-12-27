@@ -21,7 +21,7 @@ struct LevelMeshBatchArguments {
 };
 
 // args를 읽는다. 사용법에 맞지 않으면 거짓이다.
-bool ParseLevelMeshBatchArguments(Span<const StringView> args,
-                                  LevelMeshBatchArguments& out) noexcept;
+ROCKS_LEVELMESHBATCHINGCOMMANDLETS_API bool
+ParseLevelMeshBatchArguments(Span<const StringView> args, LevelMeshBatchArguments& out) noexcept;
 
 } // namespace rocks::commandlet_host

@@ -2,14 +2,11 @@
 
 #include "../LevelEditorLog.h"
 
-#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
-#include <World/Primitives/PrimitiveComponent.generated.h>
-#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::editor {
@@ -19,27 +16,6 @@ namespace {
 bool LevelSelectionMarkLess(const LevelSelectionMark& left,
                             const LevelSelectionMark& right) noexcept {
     return ObjectHandleLess(left.component, right.component);
-}
-
-// 선택 표시를 받을 컴포넌트인지 본다. 프리미티브는 외곽선을 받고, 고른 동안 선을 그릴 수 있는
-// 것(뷰포트 아이콘이 있는 라이트·소리 등, HasEditorSelectionLines)은 자기
-// 선(AppendEditorSelectionLines)을 그린다. 나머지(빈 SceneComponent 등)는 표시로 달라지는 것이
-// 없다.
-bool TakesSelectionMark(World& world, ObjectHandle component) noexcept {
-    const auto primitive = world.With<PrimitiveComponent>(
-        component, [](PrimitiveComponent&) noexcept { return true; });
-    if (primitive) {
-        return true;
-    }
-
-#if ROCKS_WITH_EDITOR_DATA
-    const auto lines = world.With<SceneComponent>(component, [](SceneComponent& scene) noexcept {
-        return scene.ShowsEditorSelectionLines();
-    });
-    return lines && lines.Value();
-#else
-    return false;
-#endif
 }
 
 } // namespace
@@ -53,16 +29,7 @@ LevelSelectionOutline::~LevelSelectionOutline() noexcept {
 }
 
 Result<void> LevelSelectionOutline::Bind(World* world, EditDocument* document) noexcept {
-    // 앞 문서는 레벨이 바뀌며 이미 부서졌다(세션이 닫은 뒤 알린다) — 같은 문서만 풀고, 아니면
-    // 잊는다(옛 World의 표시는 렌더 장면과 함께 사라졌다).
-    if (document_ != nullptr && document_ == document) {
-        Unbind();
-    }
-
-    world_ = nullptr;
-    document_ = nullptr;
-    listening_ = false;
-    marked_.Clear();
+    Unbind();
     if (world == nullptr || document == nullptr) {
         return Result<void>::Success();
     }
@@ -230,10 +197,6 @@ bool LevelSelectionOutline::CollectDesired(Array<LevelSelectionMark>& out) noexc
 
         for (const ObjectHandle component : components_) {
             if (world_->IsPendingDestroy(component)) {
-                continue;
-            }
-
-            if (!TakesSelectionMark(*world_, component)) {
                 continue;
             }
 

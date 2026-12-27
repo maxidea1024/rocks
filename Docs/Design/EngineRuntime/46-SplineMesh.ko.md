@@ -76,7 +76,9 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8), `SMC.cpp` = `E
 
 ### 46.5 bounds, 충돌, 내비게이션, 천
 
-**bounds**(UE `CalcBounds`, `Desc.cpp` `ComputeDistortedBounds`). 메시 상자에서 forward 축을 뺀 단면 상자를 범위에 고르게 놓고 감싼다. 간격은 32개이고, 이웃한 두 단면 사이에서 roll이 π/16보다 많이 돌면 늘린다(1,024개까지). 단면 사이로 부푸는 몫은 이웃한 세 단면의 2차 차분 ÷ 8에 여유 1/4을 더해 그 구간에만 넓힌다. 곡선의 x, y, z가 극값인 자리(미분 `a A² + b A + c = 0`의 근)도 놓는다. `a`가 0이면 1차식의 근을 쓴다(ERD238). 구의 반지름은 상자의 대각선이다. `boundsScale`은 기반처럼 곱한다(UE는 이 컴포넌트에서만 무시한다). 메시가 없으면 위치의 점이다.
+**bounds**(UE `CalcBounds`, `Desc.cpp` `ComputeDistortedBounds`). 메시 상자에서 forward 축을 뺀 단면 상자를 범위에 고르게 놓고 감싼다. 간격은 32개이고, 이웃한 두 단면 사이에서 roll이 π/16보다 많이 돌면 늘린다(1,024개까지). 단면 사이로 부푸는 몫은 간격 가운데의 단면이 양 끝을 이은 선분에서 벗어난 양이다. 여유 1/4을 더해 그 간격에만 넓힌다. 많이 벗어난 간격은 반으로 나눈다(열 번까지). 기준은 중심이 양 끝 거리의 1/16이나 단면 반지름의 1/32보다, 뻗는 방향이 단면 반지름의 1/32보다 더 벗어나는 것이다. 진행 방향이 up 옆을 스치면 단면이 아주 짧은 구간에서 반 바퀴 돌아, 고르게 놓은 단면만으로는 그 사이의 단면이 상자 밖으로 나간다. 열 번 나눈 뒤에도 뒤집히면 어느 방향의 단면이든 들어가는 상자를 넣는다. 곡선의 x, y, z가 극값인 자리(미분 `a A² + b A + c = 0`의 근)도 놓는다. `a`가 0이면 1차식의 근을 쓴다(ERD238). 구의 반지름은 상자의 대각선이다. `boundsScale`은 기반처럼 곱한다(UE는 이 컴포넌트에서만 무시한다). 메시가 없으면 위치의 점이다.
+
+메시를 읽기 전에 레벨을 저장하면 스트리밍 행은 에셋의 상자를 휘어 적는다([WorldStreaming](../WorldStreaming/02-DataModel.ko.md) 2.5.1절 — `TryLocalMeshBounds` 재정의). 에셋을 묻는 길은 확장이 든 상자 하나만 주므로 맞춤 상자로도 그것을 쓴다. 그래서 경계 값(`splineBoundaryMin`·`splineBoundaryMax`)이 있고 메시에 forward 축 bounds 확장도 있으면 읽은 뒤의 상자와 조금 다르다. 경계 값이 없으면 범위가 늘 [0, 1]이라 같다.
 
 UE는 양 끝과 극값 자리의 단면만 감싼다. 반 바퀴 도는 널빤지는 가운데가 상자 밖으로 나가고, 화면에 그 부분만 걸리면 물체가 통째로 사라진다. 사용자가 `boundsScale`로 넓혀야 하는 일을 남기지 않는다(ERD245).
 
@@ -111,8 +113,8 @@ Release는 실행 중 convex 껍질과 메시 삼각형 형상을 만들지 않�
 1. 임시 Registry의 컴포넌트에서 값을 읽는다. 저장 값은 등록을 거치지 않았으므로 잘못된 값과 단위가 아닌 up 방향을 등록 때와 같은 규칙으로 고친 `CurveFor(meshBounds, sourceBounds)`를 쓴다(상자 둘 모두 LOD 0의 상자다 — bounds 확장은 단면 상자에만 쓰고 충돌을 바꾸지 않는다). 고친 값은 컴포넌트에 쓰지 않는다.
 2. 메시의 충돌 소스를 `BuildStaticMeshCollision`(MeshTools)으로 읽는다. 에디터 메시 패키지에는 렌더 데이터가 없으므로 LOD 0(상자)과 충돌 LOD(삼각형)를 메시 쿠커와 같은 입력 선택과 빌드로 만든다. 다른 메시를 가리키는 `complexCollisionMesh`, `lodForCollision`, complexity 규칙도 메시 쿠커와 같은 함수다. 같은 레벨의 행들은 대개 같은 메시를 쓰므로 마지막에 읽은 메시 하나를 쥐고 다시 쓴다(메시와 의존의 지문, 프로파일 설정이 같을 때만). 쿠커가 사는 동안 쥔다.
 3. 런타임과 같은 `BendCollisionElements`와 `BendTriangleMesh`로 휘고 `CookConvexShape`와 `CookTriangleMeshShape`로 굽는다.
-4. 물리가 거부한 껍질과 삼각형(점 부족 등 `InvalidArgument`)은 빈 자리로 남긴다. 휜 값이 유한하지 않은 원소(아주 큰 스플라인 값)는 `BendCollisionElements`가 빼고, 수를 행에 적는다. 그 밖의 오류는 레벨 쿠킹 실패다.
-5. 빠진 형상은 쿠킹 경고 `InvalidSource`(setting = 원소 번호, 삼각형은 `StaticMeshCookedTriangleWarningSetting`, 유한하지 않은 원소는 `SplineMeshSkippedWarningSetting`)와 Warning이다. 행의 byte에서 읽어 `ReportCooked`(레벨 패키지 7.4절)가 알리므로 행 너겟이 적중한 쿠킹도 같은 경고를 낸다. 메시 쿠커와 같다.
+4. 물리가 거부한 껍질과 삼각형(점 부족 등 `InvalidArgument`)은 빈 자리로 남긴다. 휜 값이 `MaxBentCollisionCoordinate`(1e8 cm = 1,000 km)를 넘거나 유한하지 않은 원소(아주 큰 스플라인 값)는 `BendCollisionElements`가 빼고, 수를 행에 적는다. 물리는 부피와 관성을 float로 계산하므로(길이의 다섯제곱) 더 큰 형상은 무한대가 된다. 삼각형은 정점 하나라도 넘으면 `BendTriangleMesh`가 비우고 거부된 삼각형으로 적는다. 실행 중에 휘는 형상과 천 환경 형상도 같은 한도다. 그 밖의 오류는 레벨 쿠킹 실패다.
+5. 빠진 형상은 쿠킹 경고 `InvalidSource`(setting = 원소 번호, 삼각형은 `StaticMeshCookedTriangleWarningSetting`, 한도를 넘은 원소는 `SplineMeshSkippedWarningSetting`)와 Warning이다. 행의 byte에서 읽어 `ReportCooked`(레벨 패키지 7.4절)가 알리므로 행 너겟이 적중한 쿠킹도 같은 경고를 낸다. 메시 쿠커와 같다.
 
 **행의 byte**(`SplineMeshCookedCollision`, 판 1). 'SMCC', 판, 변형 해시, 빠진 원소 수, 원소 배열, 삼각형 형상(없음, 있음, 물리가 거부함).
 - 변형 해시는 `SplineMeshCookedCollision::KeyOf(curve, mesh)`다. `SplineMeshCurve::HashDeform`(정점의 자리를 정하는 값: 양 끝 값, up 방향, 축, smoothstep, 곡선 0과 1에 놓이는 축 값, 범위)와 메시 에셋 id의 BLAKE3다. `polyteClusterBoundsScale`과 단면 상자는 충돌을 바꾸지 않아 들지 않는다.
@@ -174,7 +176,7 @@ Ignis는 정적 메시를 월드 행렬 하나로 넣는다. 이 컴포넌트는
 
 시험 `WorldIntegration/Tests/SplineMesh*Tests.cpp`(`SplineMesh_` 접두):
 1. 계산: 곧은 곡선은 항등, 양 끝 단면, 축 셋의 배치, roll 90°, offset, 배율과 smoothstep, 범위 밖 잇기, 경계 값과 [−4, 4], 뒤집힌 경계, 두께 0 상자, up과 나란한 방향이 유한한 값. UE 식을 그대로 옮긴 참조 구현과 무작위 대조.
-2. bounds: 곧은 곡선, 활 모양 꼭대기(ERD238), S자, 배율과 offset, 회전한 컴포넌트, `boundsScale`, 메시 없음. 무작위 곡선(roll 스무 바퀴, 배율, offset, smoothstep, 경계 값)에서 모든 단면의 귀퉁이가 들어가고 상자가 실제 크기의 1.25배를 넘지 않음, 반 바퀴 도는 널빤지의 가운데(ERD245).
+2. bounds: 곧은 곡선, 활 모양 꼭대기(ERD238), S자, 배율과 offset, 회전한 컴포넌트, `boundsScale`, 메시 없음. 무작위 곡선(roll 스무 바퀴, 배율, offset, smoothstep, 경계 값)에서 모든 단면의 귀퉁이가 들어가고 상자가 실제 크기의 1.25배를 넘지 않음, 진행 방향이 up 옆을 스치는 곡선(스치는 거리 0까지, offset 있음과 없음), 반 바퀴 도는 널빤지의 가운데(ERD245).
 3. API: 값마다의 setter, `Later`와 `UpdateMesh`, 같은 값은 반영 없음, 잘못된 값 거부와 무변경, 필드 직접 변경의 정리와 Warning, 저장 왕복, 기본값.
 4. 충돌: 형상 종류마다 휜 값, 원소 순서, 삼각형과 슬롯, 뒤집힌 배율, 복잡 충돌 규칙, trace가 휜 도로 위에 맞고 곧은 자리에는 없음, 뒤집은 단면의 도로, 곡선을 바꾼 뒤 body, 같은 값이면 body 그대로, 할당 실패.
 5. 내비게이션 형상과 천 몫이 휜 값.

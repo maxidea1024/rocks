@@ -3,6 +3,7 @@
 
 #include "JoltConversions.h"
 #include "JoltLayers.h"
+#include "JoltPreparedShape.h"
 #include "PhysicsLog.h"
 
 #include <Collision/CollisionTypes.h>
@@ -225,6 +226,10 @@ Result<LeafShape> RejectConvex(const char* reason, usize points, ErrorCode error
 
 } // namespace
 
+Vec3d HullScale(const Vec3d& scale) noexcept {
+    return Vec3d(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+}
+
 // 원소의 쿠킹 형상을 쓸지 정한다. 쿠킹 원소는 center 0·rotation 단위(w = ±1 — 같은 회전)여야
 // 한다(메시 공간 — 아니면 InvalidArgument). 형식이 장면 값과 다르면 다른 첫 필드를 Warning으로
 // 남기고(쿠킹 형상마다 장면에서 한 번 — cache가 null이면 매번), 개발 구성에 소스가 있으면 Build,
@@ -284,14 +289,15 @@ SharedShapeKey CookedSharedShapeKey(const BodyShapeElement& element, float densi
 // 비균일·거울 scale을 받는다 — 0 축은 KindaSmallNumber라 납작한 형상도 만든다). convex radius는 UE
 // margin(scale한 점 bounds 크기의 최솟값 × fraction, 상한 max)을 scale 전 공간으로 나눈
 // 값이다(Jolt가 최소 |scale|을 곱한다). 쿠킹 형상이 있으면 형식이 맞을 때 복원한다(7.1.30절 PH6e3a
-// — radius는 쿠킹 값). 오류: Release 구성의 실행 중 만들기(Unsupported), 쿠킹 형상 형식 불일치
+// — radius는 쿠킹 값). 오류: Release 구성의 실행 중 만들기(Unsupported — runtimeSource 원소는
+// 만든다), 쿠킹 형상 형식 불일치
 // (Unsupported)·변환 있음(InvalidArgument)·복원 실패(CorruptData), 점 부족·비유한 점·hull 생성
 // 실패(InvalidArgument). 거부는 Warning을 남긴다.
 Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale,
                              const BodyShapeOptions& options, float density,
                              SharedShapeCache* cache) noexcept {
     const usize count = element.convex ? element.convex->points.Size() : 0;
-    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    const Vec3d net = HullScale(scale);
     if (element.cooked) {
         const CookedDecision decision =
             DecideCooked(element, static_cast<bool>(element.convex), options, cache, "convex");
@@ -321,8 +327,10 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
     }
 
     if constexpr (!RuntimeShapeBuilding) {
-        return RejectConvex("runtime hull building is disabled in Release builds", count,
-                            ErrorCode::Unsupported);
+        if (!element.runtimeSource) {
+            return RejectConvex("runtime hull building is disabled in Release builds", count,
+                                ErrorCode::Unsupported);
+        }
     }
 
     auto input = PrepareHull(element.convex ? element.convex->points.View() : Span<const Vec3d>(),
@@ -335,6 +343,15 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
     SharedShapeKey key = MakeSharedShapeKey(element);
     key.convexRadius = platform::BitCast<uint32>(input.Value().convexRadius);
     key.density = platform::BitCast<uint32>(density);
+    // 미리 만든 형상은 PreparedShape가 나눈다. 캐시에 넣으면 PreparedShape의 참조 때문에 쓰는
+    // body가 없어져도 항목이 지워지지 않는다.
+    if (auto prepared = FindPreparedHull(element, key, density); prepared != nullptr) {
+        return WrapSharedInner(element, SharedShapeKey{}, net, nullptr,
+                               [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
+                                   return Result<JPH::RefConst<JPH::Shape>>::Success(prepared);
+                               });
+    }
+
     return WrapSharedInner(
         element, key, net, cache, [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
             auto created = CreateHull(input.Value(), count);
@@ -367,7 +384,7 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
                                    const BodyShapeOptions& options,
                                    SharedShapeCache* cache) noexcept {
     const usize vertexCount = element.triangles ? element.triangles->vertices.Size() : 0;
-    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    const Vec3d net = HullScale(scale);
     // deformable 원소(9.9.1절 PH9e2b1): 쿠킹 없이 Release에서도 실행 중 만들고, 캐시에 넣지 않고,
     // 처음 만들 때만 Warning을 남긴다.
     if (element.deformable) {
@@ -381,6 +398,11 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
         return WrapSharedInner(
             element, SharedShapeKey{}, net, nullptr,
             [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
+                if (auto prepared = FindPreparedMesh(element, MakeSharedShapeKey(element));
+                    prepared != nullptr) {
+                    return Result<JPH::RefConst<JPH::Shape>>::Success(prepared);
+                }
+
                 auto created = CreateTriangleMesh(
                     element.triangles ? element.triangles->vertices.View() : Span<const Vec3d>(),
                     element.triangles ? element.triangles->indices.View() : Span<const uint32>(),
@@ -477,7 +499,7 @@ Result<LeafShape> MakeHeightfield(const BodyShapeElement& element, const Vec3d& 
                                   const BodyShapeOptions& options,
                                   SharedShapeCache* cache) noexcept {
     const uint32 count = element.heightfield ? element.heightfield->sampleCount : 0;
-    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    const Vec3d net = HullScale(scale);
     if (element.cooked) {
         const CookedDecision decision = DecideCooked(
             element, static_cast<bool>(element.heightfield), options, cache, "heightfield");
@@ -548,6 +570,24 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
         Log::Warning(LogPhysics,
                      "Collision element of kind {Kind} is marked deformable; only triangle mesh "
                      "elements can be deformable",
+                     static_cast<uint32>(element.kind));
+        return Result<LeafShape>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 실행 중 소스 표지는 쿠킹 형상이 없는 hull만 받는다(BodyShapeElement 계약).
+    if (element.runtimeSource && (element.kind != BodyGeometryKind::Convex || element.cooked)) {
+        Log::Warning(LogPhysics,
+                     "Collision element of kind {Kind} is marked as a runtime source; only convex "
+                     "elements without a cooked shape can be",
+                     static_cast<uint32>(element.kind));
+        return Result<LeafShape>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 미리 만든 형상은 실행 중에 만든 원소만 받는다(BodyShapeElement 계약).
+    if (element.prepared && !element.runtimeSource && !element.deformable) {
+        Log::Warning(LogPhysics,
+                     "Collision element of kind {Kind} has a prepared shape; only runtime convex "
+                     "and deformable triangle mesh elements take prepared shapes",
                      static_cast<uint32>(element.kind));
         return Result<LeafShape>::Failure(ErrorCode::InvalidArgument);
     }
@@ -781,8 +821,8 @@ Result<JPH::Ref<JPH::Shape>> CreateHeightfield(const HeightfieldData& data,
         }
     }
 
-    // 모든 heightfield가 256칸 슬롯 재질 테이블을 쥔다(12.3절 — Jolt는 모든 번호가 테이블보다 작아야 하고,
-    // 테이블이 하나면 칸 번호를 버린다).
+    // 모든 heightfield가 256칸 슬롯 재질 테이블을 쥔다(12.3절 — Jolt는 모든 번호가 테이블보다
+    // 작아야 하고, 테이블이 하나면 칸 번호를 버린다).
     FillHeightfieldMaterials(settings.mMaterials);
     JPH::ShapeSettings::ShapeResult created = settings.Create();
     if (created.HasError()) {

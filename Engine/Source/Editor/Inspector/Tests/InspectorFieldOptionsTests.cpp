@@ -14,7 +14,7 @@
 #include <WorldTestFixtures/InspectorOptionsFixture.generated.h>
 #include <WorldTestFixtures/InspectorPathRowFixture.generated.h>
 
-// 배치가 주는 후보 목록 시험이다(Docs/Design/RocksStrata 29장 ST6d12): struct 멤버의 행이 콤보가
+// 배치가 주는 후보 목록 시험이다(Docs/Design/RocksStrata 29장 ST6d15): struct 멤버의 행이 콤보가
 // 되고, 배열 원소와 InstancedStruct 안은 그대로다. 필드의 후보 함수보다 먼저고 필드 공장보다는
 // 뒤다.
 #if ROCKS_WITH_EDITOR_DATA

@@ -107,6 +107,10 @@ TEST(SkeletalMeshComposition_Rejections) {
     options.resume = AnimationCompositionResume{};
     CHECK(rig.PlayError(Attack, options) == ErrorCode::InvalidArgument);
     options = {};
+    options.autoBlendOut = true;
+    options.resume = AnimationCompositionResume{};
+    CHECK(rig.PlayError(Attack, options) == ErrorCode::InvalidArgument);
+    options = {};
     options.blendIn = AnimationCompositionBlendOverride{};
     options.blendIn->easing = BlendEasing::Custom;
     options.blendIn->customCurve = CompositionId(Wave);
@@ -249,10 +253,12 @@ TEST(SkeletalMeshComposition_Resume) {
     options.resume->blendFrom = status->blendFrom;
     options.resume->blendElapsed = status->blendElapsed;
     options.resume->linkOverrides = links;
+    options.resume->autoBlendOut = false;
     const Handle resumed = rig.Play(Attack, options);
     REQUIRE(!resumed.IsNull());
     CHECK(rig.IsAt(resumed, "A", 0.125f));
     CHECK(rig.Status(resumed)->paused && rig.Status(resumed)->weight == 0.5f);
+    CHECK(!rig.Status(resumed)->autoBlendOut);
     CHECK(rig.With([&](SkeletalMeshComponent& c) noexcept {
         Array<AnimationCompositionLink> copied(rig.fixture.allocator);
         return c.CopyAnimationCompositionLinkOverrides(resumed, copied) && copied.Size() == 1;

@@ -169,8 +169,10 @@ public:
     const ClothEnvironmentGeometry* ClothEnvironment() const noexcept override;
 
 protected:
-    // 휜 메시의 상자 × boundsScale이다(46.5절).
-    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    // 휜 메시의 상자 × boundsScale이다(46.5절). 아직 읽지 않은 메시는 mesh를 맞춤 상자로도
+    // 쓴다(에셋을 묻는 길은 bounds 확장을 따로 알려 주지 않는다).
+    bool TryLocalMeshBounds(const ComponentBounds& mesh,
+                            ComponentBounds& local) const noexcept override;
 
     // 휜 충돌 형상이다. 처음 물을 때 만들어 곡선이나 메시가 바뀔 때까지 쥔다(충돌도 내비게이션도
     // 없는 메시는 만들지 않는다).
@@ -223,15 +225,15 @@ private:
                        "along the spline.")
     Vec3d splineUpDir_ = Vec3d(0.0, 0.0, 1.0);
     ROCKS_SETTER(AssignSplineUpDir, splineUpDir_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineBoundaryMin", Edit, Advanced, Category = "Spline Mesh",
-                   Units = "Centimeters", Apply = "OnSplineAssigned",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineBoundaryMin", Edit, Advanced,
+                   Category = "Spline Mesh", Units = "Centimeters", Apply = "OnSplineAssigned",
                    Help =
                        "Position along the forward axis of the mesh that is placed at the start "
                        "of the spline. When both boundaries are equal, the mesh bounds are used.")
     float splineBoundaryMin_ = 0.0f;
     ROCKS_SETTER(AssignSplineBoundaryMin, splineBoundaryMin_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineBoundaryMax", Edit, Advanced, Category = "Spline Mesh",
-                   Units = "Centimeters", Apply = "OnSplineAssigned",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineBoundaryMax", Edit, Advanced,
+                   Category = "Spline Mesh", Units = "Centimeters", Apply = "OnSplineAssigned",
                    Help =
                        "Position along the forward axis of the mesh that is placed at the end of "
                        "the spline. When both boundaries are equal, the mesh bounds are used.")

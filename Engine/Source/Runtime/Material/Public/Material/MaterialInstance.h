@@ -5,8 +5,9 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Material/MaterialBase.h>
-#include <Material/MaterialLayerStack.h>
+#include <Material/MaterialLayerEntry.h>
 #include <Material/MaterialLightBakeOverrides.h>
+#include <Material/MaterialPreviewSettings.h>
 #include <Material/MaterialStaticPermutation.h>
 #include <Material/ParameterCollection.h>
 #include <Material/SparseVolumeTextureParameterOverride.h>
@@ -59,10 +60,10 @@ public:
           staticLayerWeights(allocator), traitOverrides(allocator), layerTextures(allocator),
           layerCollections(allocator), layerSubsurfaceProfiles(allocator),
           layerSparseVolumeTextures(allocator), layerToonProfiles(allocator),
-          staticPermutation(allocator)
+          layerSpecularProfiles(allocator), staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          layerStack(allocator)
+          layers(allocator), deletedParentLayerIds(allocator)
 #endif
     {
     }
@@ -70,27 +71,40 @@ public:
     // 부모(Hard + Build — 4.4절)다. 인스턴스 사슬 순환은 V3 오류다.
     ROCKS_PROPERTY(Edit, Category = "General") ObjectRef<MaterialBase> parent;
 
-    ROCKS_PROPERTY() Array<material::ScalarParameterOverride> scalarOverrides;
-    ROCKS_PROPERTY() Array<material::VectorParameterOverride> vectorOverrides;
-    ROCKS_PROPERTY() Array<material::DoubleVectorParameterOverride> doubleVectorOverrides;
-    ROCKS_PROPERTY() StructRefArray<TextureParameterOverride> textureOverrides;
-    ROCKS_PROPERTY() Array<material::DynamicBoolParameterOverride> dynamicBoolOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::ScalarParameterOverride> scalarOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::VectorParameterOverride> vectorOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::DoubleVectorParameterOverride> doubleVectorOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    StructRefArray<TextureParameterOverride> textureOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::DynamicBoolParameterOverride> dynamicBoolOverrides;
     // 파라미터 컬렉션 교체다(UE ParameterCollectionParameterValues).
-    ROCKS_PROPERTY() Array<material::AssetParameterOverride> collectionOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::AssetParameterOverride> collectionOverrides;
     // TODO(MPQ-TextureCollection): 텍스처 컬렉션 에셋이 생기면 대상 클래스를 검사한다.
-    ROCKS_PROPERTY() Array<material::AssetParameterOverride> textureCollectionOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::AssetParameterOverride> textureCollectionOverrides;
     // TODO(MPQ-VirtualTexture): RVT 에셋이 생기면 대상 클래스를 검사한다.
-    ROCKS_PROPERTY() Array<material::AssetParameterOverride> virtualTextureOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::AssetParameterOverride> virtualTextureOverrides;
     // sparse volume texture 교체다(UE SparseVolumeTextureParameterValues — 6.14절 3항).
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
     StructRefArray<SparseVolumeTextureParameterOverride> sparseVolumeTextureOverrides;
-    ROCKS_PROPERTY() Array<material::FontParameterOverride> fontOverrides;
-    ROCKS_PROPERTY() Array<UserSceneTextureOverride> userSceneTextureOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::FontParameterOverride> fontOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<UserSceneTextureOverride> userSceneTextureOverrides;
 
     // static 값(static 변형 — 9.5절)이다.
-    ROCKS_PROPERTY() Array<material::StaticSwitchOverride> staticSwitchOverrides;
-    ROCKS_PROPERTY() Array<material::StaticComponentMaskOverride> staticComponentMaskOverrides;
-    ROCKS_PROPERTY() Array<material::StaticEnumOverride> staticEnumOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::StaticSwitchOverride> staticSwitchOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::StaticComponentMaskOverride> staticComponentMaskOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
+    Array<material::StaticEnumOverride> staticEnumOverrides;
     // 칠 layer weight다(Docs/Design/Terrain 14.6.2절). layer 이름마다 weight가 든 weightmap
     // 번호이고, 목록에 없는 layer는 이 변형에 없다. 비지 않으면 부모의 목록을 통째로
     // 대신한다(이름마다 합치지 않는다). 비면 부모의 목록을 쓴다.
@@ -117,16 +131,24 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<SparseVolumeTexture> layerSparseVolumeTextures;
     // 같은 규칙의 toon profile 표다(ToonShading 4.2절).
     ROCKS_PROPERTY() ObjectRefArray<ToonProfile> layerToonProfiles;
+    // 같은 규칙의 specular profile 표다(LayeredSurface 12.3절).
+    ROCKS_PROPERTY() ObjectRefArray<SpecularProfile> layerSpecularProfiles;
 
     // static 변형의 쿠킹 데이터다(12.9절 MS6b2 — 에디터 패키지에서는 빈다, 변형이 아니면 쿠킹
     // 패키지에서도 빈다).
     ROCKS_PROPERTY() MaterialStaticPermutation staticPermutation;
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 레이어 스택을 덮는가와 그 값이다(static 변형 번역의 입력 — 4.6.1절). 함수 참조는 Build
-    // 의존이다.
+    // 레이어 스택을 덮는가와 그 값이다(static 변형 번역의 입력 — 4.6.1절). 레이어는 아래(0)부터 위
+    // 순서다. 함수 참조는 Build 의존이다. 강한 참조를 담은 배열은 최상위 필드여야 undo가 기록한다.
     ROCKS_PROPERTY(EditorOnly) bool overridesLayerStack = false;
-    ROCKS_PROPERTY(EditorOnly) MaterialLayerStack layerStack;
+    ROCKS_PROPERTY(EditorOnly) StructRefArray<MaterialLayerEntry> layers;
+    // 부모에서 왔다가 이 인스턴스에서 지운 레이어의 id다(UE DeletedParentLayerGuids).
+    ROCKS_PROPERTY(EditorOnly) Array<Guid> deletedParentLayerIds;
+
+    // 미리보기 메시다(UE PreviewMesh). 비면 부모 사슬에서 처음 만난 것을 쓴다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Previewing", FlattenStruct)
+    MaterialPreviewSettings preview;
 #endif
 
     // 물리 재질 override다(UE bOverridePhysMaterial·PhysMaterial — PhysicsModule 7.1.32절 PH7b1a).
@@ -157,10 +179,13 @@ public:
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
                    EnableIf = "overrideSubsurfaceProfile", DisplayName = "Subsurface Profile")
     ObjectRef<SubsurfaceProfile> subsurfaceProfileOverride;
-    // TODO(MPQ-SpecularProfile): specular profile override.
+    // specular profile override다(UE bOverrideSpecularProfile·SpecularProfileOverride —
+    // LayeredSurface 12.3절). 규칙은 toon profile override와 같다.
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", InlineToggle)
+    bool overrideSpecularProfile = false;
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
-                   DisplayName = "Specular Profile")
-    Optional<material::MaterialAssetReference> specularProfileOverride;
+                   EnableIf = "overrideSpecularProfile", DisplayName = "Specular Profile")
+    ObjectRef<SpecularProfile> specularProfileOverride;
     // toon profile override다(UE bOverrideToonProfile·ToonProfileOverride — ToonShading 4.2절).
     // 규칙은 subsurface profile override와 같다. profile이 없는 노드에는 걸리지 않는다(UE와 같다).
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", InlineToggle)

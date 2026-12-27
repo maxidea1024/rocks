@@ -1,4 +1,4 @@
-// navmesh heightfield 입력과 아래 채우기 시험이다(Docs/Design/Navigation 10.6절 — World 없음):
+// navmesh heightfield 입력과 아래 채우기 시험이다(Docs/Design/Navigation 11.6절 — World 없음):
 // 삼각형으로 편 형상과 같은 tile byte(회전·거울·고르지 않은 scale·기울임·구멍·worker), tile
 // 하나씩 다시 짓기 = 전체 빌드, 잘못된 입력 거부, 채우기와 막기. 조각의 칸 범위는
 // NavTileRasterTests.cpp가 본다.

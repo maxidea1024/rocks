@@ -189,6 +189,11 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 제목 hook은 속성을 읽는다(Docs/Design/MaterialEditor 13.6절 MED77).
+    if (definition.title != nullptr && definition.propertiesSchema == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 새 노드 속성 hook은 속성 Record를 쓰므로 속성이 있어야 한다.
     if (definition.newProperties != nullptr && definition.propertiesSchema == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

@@ -6,7 +6,7 @@
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Selection/SelectionSet.h>
-#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldSource.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorViewportGizmoGuide.h>
@@ -97,37 +97,20 @@ bool IsIdentityDelta(const EditorViewportGizmoDelta& delta) noexcept {
 
 } // namespace
 
-LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorLevelSession& session,
+LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorWorldSource& source,
                                        EditorViewportView& viewport) noexcept
-    : allocator_(allocator), session_(session), viewport_(viewport), targets_(allocator),
+    : allocator_(allocator), worldSource_(source), viewport_(viewport), targets_(allocator),
       selected_(allocator), roots_(allocator) {
 }
 
 LevelViewportGizmo::~LevelViewportGizmo() noexcept {
-    // 구독한 문서가 아직 세션의 문서일 때만 풀고 닫는다(레벨이 바뀌었으면 이미 부서졌다).
-    if (listened_ != nullptr && listened_ == session_.Document()) {
-        Disconnect();
-    }
+    Disconnect();
 }
 
 Result<void> LevelViewportGizmo::Connect() noexcept {
-    // 앞 문서는 레벨이 바뀌며 이미 부서졌다(세션이 닫은 뒤 알린다) — 풀지 않고 잊는다. 그 문서의
-    // Transaction도 문서와 함께 사라졌다.
-    if (listened_ != nullptr && listened_ == session_.Document()) {
-        Disconnect();
-    }
-
-    listened_ = nullptr;
-    dragTarget_ = nullptr;
-    drag_.End();
-    targets_.Clear();
-    rootsRead_ = false;
-    transaction_ = 0;
-    written_ = false;
-    failed_ = false;
-    hovered_ = EditorViewportGizmoPart::None;
-    UpdateGuide();
-    WorldDocument* document = session_.Document();
+    Disconnect();
+    Release();
+    WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         return Result<void>::Success();
     }
@@ -148,6 +131,23 @@ void LevelViewportGizmo::Disconnect() noexcept {
         listened_ = nullptr;
     }
 
+    hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
+}
+
+void LevelViewportGizmo::Release() noexcept {
+    if (listened_ != nullptr) {
+        listened_->Selection().RemoveListener(*this);
+        listened_ = nullptr;
+    }
+
+    dragTarget_ = nullptr;
+    drag_.End();
+    targets_.Clear();
+    rootsRead_ = false;
+    transaction_ = 0;
+    written_ = false;
+    failed_ = false;
     hovered_ = EditorViewportGizmoPart::None;
     UpdateGuide();
 }
@@ -349,7 +349,7 @@ bool LevelViewportGizmo::OnPress(const EditorViewportPointer& pointer) noexcept 
     CommandHeader header;
     header.document = listened_->Id();
     const CommandResult begun =
-        session_.Commands().BeginTransaction(header, TitleOf(EditorViewportGizmoModeOf(part)));
+        worldSource_.Commands().BeginTransaction(header, TitleOf(EditorViewportGizmoModeOf(part)));
     if (!begun.IsSuccess()) {
         Log::Warning(LogLevelEditor, "The gizmo could not start an edit ({Status}, {Issue})",
                      CommandStatusName(begun.status), CommandIssueName(begun.issue));
@@ -361,7 +361,7 @@ bool LevelViewportGizmo::OnPress(const EditorViewportPointer& pointer) noexcept 
     if (!drag_.Begin(*projection, state, part, pointer.pixel)) {
         // 틀이 이 view에서 잡을 수 없다(원점이 눈 뒤 등) — 기록 없이 닫는다.
         header.transactionId = transaction_;
-        (void)session_.Commands().CancelTransaction(header);
+        (void)worldSource_.Commands().CancelTransaction(header);
         transaction_ = 0;
         targets_.Clear();
         return false;
@@ -475,7 +475,7 @@ Optional<EditorViewportProjection> LevelViewportGizmo::Projection() const noexce
 }
 
 Span<const ObjectHandle> LevelViewportGizmo::Roots() noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || listened_ == nullptr) {
         return {};
     }
@@ -515,7 +515,7 @@ Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() noexcept {
         return target->Frame(space);
     }
 
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || listened_ == nullptr || !UsesSelection()) {
         return {};
     }
@@ -558,7 +558,7 @@ Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() noexcept {
 
 bool LevelViewportGizmo::CollectTargets() noexcept {
     targets_.Clear();
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || listened_ == nullptr) {
         return false;
     }
@@ -624,7 +624,7 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
         return dragTarget_->Apply(delta);
     }
 
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr) {
         return false;
     }
@@ -739,7 +739,7 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
 
 bool LevelViewportGizmo::WriteComponent(ObjectHandle component, StringView path,
                                         double value) noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || listened_ == nullptr) {
         return false;
     }
@@ -759,7 +759,7 @@ bool LevelViewportGizmo::WriteComponent(ObjectHandle component, StringView path,
     header.transactionId = transaction_;
     const ObjectHandle targets[] = {component};
     const CommandResult set =
-        session_.Commands().SetProperty(header, targets, parsed.View(), field);
+        worldSource_.Commands().SetProperty(header, targets, parsed.View(), field);
     if (!set.IsSuccess()) {
         Log::Warning(LogLevelEditor,
                      "The gizmo could not write '{Field}' ({Status}, {Issue}); the drag is "
@@ -793,8 +793,8 @@ void LevelViewportGizmo::FinishDrag() noexcept {
         header.transactionId = transaction_;
         // 움직이지 않았거나 쓰기가 실패했으면 기록 없이 닫는다(STD245 — 실패면 쓴 것까지 되돌린다).
         const CommandResult closed = written_ && !failed_
-                                         ? session_.Commands().EndTransaction(header)
-                                         : session_.Commands().CancelTransaction(header);
+                                         ? worldSource_.Commands().EndTransaction(header)
+                                         : worldSource_.Commands().CancelTransaction(header);
         if (!closed.IsSuccess()) {
             Log::Warning(LogLevelEditor, "The gizmo could not close its edit ({Status}, {Issue})",
                          CommandStatusName(closed.status), CommandIssueName(closed.issue));

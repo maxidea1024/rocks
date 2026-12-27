@@ -23,6 +23,10 @@ ROCKS_CONSTANT inline constexpr usize MaterialParameterComponents = 4;
 // custom primitive data를 쓰지 않음을 뜻하는 primitiveDataIndex 값이다(UE INDEX_NONE).
 inline constexpr int32 NoPrimitiveDataIndex = -1;
 
+// 메시 하나가 갖는 custom primitive data의 float 수다(UE
+// FCustomPrimitiveData::NumCustomPrimitiveDataFloats).
+inline constexpr int32 MaxCustomPrimitiveDataFloats = 36;
+
 struct MaterialParameterMetadata {
     MaterialParameterType type = MaterialParameterType::Scalar;
     Guid parameterId;
@@ -35,6 +39,8 @@ struct MaterialParameterMetadata {
     double defaults[MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
     // 에셋 기본값이다(텍스처·텍스처 컬렉션·font·RVT·SVT — 없으면 null).
     Guid texture;
+    // 글꼴의 페이지 기본값이다(Font만).
+    int32 fontPage = 0;
     // 커브 atlas 행 파라미터의 커브·atlas다(UE bUsedAsAtlasPosition·ScalarCurve·ScalarAtlas —
     // 행 번호 기본값은 ResolveParameterDefaults가 atlas에서 계산한다).
     Guid atlasCurve;

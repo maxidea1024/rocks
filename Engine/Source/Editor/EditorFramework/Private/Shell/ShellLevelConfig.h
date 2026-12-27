@@ -40,7 +40,7 @@ struct ShellLevelParts {
 };
 
 // 셸 레벨 세션의 설정이다. 창을 띄우는 셸(ShellLevels)과 창 없는 명령(ShellCommandletRun —
-// Docs/Design/RocksStrata 53장 STD351)이 같은 설정으로 레벨을 연다. assets는 연 뒤다(WorldSettings
+// Docs/Design/RocksStrata 55장 STD401)이 같은 설정으로 레벨을 연다. assets는 연 뒤다(WorldSettings
 // 클래스를 푼다).
 //
 // 사용 예:

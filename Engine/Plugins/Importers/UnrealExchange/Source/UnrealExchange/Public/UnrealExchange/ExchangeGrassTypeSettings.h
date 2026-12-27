@@ -2,7 +2,7 @@
 
 #include <UnrealExchange/ExchangeSettings.h>
 
-// 지형 grass 종류 설정 번역 테이블이다(Docs/Design/UnrealExchange 23.2절 2번). ULandscapeGrassType
+// 지형 grass 종류 설정 번역 테이블이다(Docs/Design/UnrealExchange 24.2절 2번). ULandscapeGrassType
 // 덤프(settings)의 최상위 키마다 행 하나이고, variety의 멤버는 GrassVarieties 행의 멤버 테이블이다.
 // 경고 detail은 최상위 행 번호다.
 namespace rocks {

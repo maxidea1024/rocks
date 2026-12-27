@@ -1,7 +1,7 @@
 #include <EditorFramework/Shell/ShellCommandletContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 
-// 셸 확장 등록부의 명령 몫이다(Docs/Design/RocksStrata 53장).
+// 셸 확장 등록부의 명령 몫이다(Docs/Design/RocksStrata 55장).
 namespace rocks::editor {
 
 namespace {

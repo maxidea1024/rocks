@@ -46,4 +46,9 @@ Result<IrValueId> NumericParameter(LoweringContext& context, IrParameterKind kin
 Result<IrValueId> CustomPrimitiveData(LoweringContext& context, StringView name,
                                       bool& used) noexcept;
 
+// static Bool 파라미터 노드의 값이다(머티리얼 인스턴스 static 값 → 함수 인스턴스 override → 노드
+// defaultValue — UE StaticBoolParameter, HLSLMaterialTranslator.cpp:8947–8965). 읽지 못하면 found가
+// 거짓이다.
+Result<bool> StaticBoolValue(LoweringContext& context, bool& found) noexcept;
+
 } // namespace rocks::material::detail

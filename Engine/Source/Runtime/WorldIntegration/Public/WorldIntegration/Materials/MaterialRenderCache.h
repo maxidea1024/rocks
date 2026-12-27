@@ -11,6 +11,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <GraphicsTypes/TextureDimension.h>
+#include <Material/MaterialDraftDefault.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialPostProcessTraits.h>
 #include <Object/AssetId.h>
@@ -59,6 +60,11 @@ class ObjectRegistry;
 // 옆에 준비하고, 장면 연결이 PublishNext로 바꾼 뒤 ReleaseRetired로 옛 판을 놓는다. 텍스처만 새
 // 판이 되면 머티리얼을 다시 읽지 않고 desc의 handle만 새로 채운다.
 //
+// 저장하지 않은 기본값(Docs/Design/MaterialEditor 15.9절 MED116): 에디터가 SetDraftDefaults로 준
+// 수 기본값은 쿠킹하지 않고 desc의 값만 바꾼다. 그 머티리얼이나 함수를 쓰는 모든 머티리얼에
+// 보이고, 인스턴스의 override는 그대로다. 바뀐 머티리얼은 PublishNext의 refilled에 들고, 옛 값은 옛
+// 판처럼 놓기를 기다린다.
+//
 // 스레드: 게임 lane(AssetManager 소유 스레드) 전용이다.
 // 수명: manager·textures는 이 캐시보다 오래 산다. 준비 callback이 이 객체를 가리키므로 AssetManager
 // Shutdown이 끝날 때까지 산다. Shutdown은 텍스처 캐시 Shutdown보다 먼저 부른다(텍스처 사용자를
@@ -90,9 +96,27 @@ public:
     // 새 판을 judge에게 물어 항목으로 옮긴다. 새 판이 된 머티리얼은 published, 텍스처 handle만 바뀐
     // 머티리얼은 refilled 뒤에 붙인다(머티리얼마다 한 곳에 한 번 — 둘 다 Count()만큼 자리가 있어야
     // 한다). 모두 렌더러에 다시 보내야 한다. 옛 판은 놓기 대기 줄에 넣고 그 수를 돌려준다. judge가
-    // 버린 새 판은 다음 바꾸기가 끝난 뒤 다시 요청한다.
+    // 버린 새 판은 다음 바꾸기가 끝난 뒤 다시 요청한다. 저장하지 않은 기본값이 바뀐 머티리얼도
+    // refilled에 든다.
     uint32 PublishNext(Span<const AssetId> changedTextures, MaterialNextJudge judge, void* context,
                        Array<AssetId>& published, Array<AssetId>& refilled) noexcept;
+    // owner(머티리얼이나 함수)의 저장하지 않은 수 기본값을 drafts로 바꾼다. drafts의 owner 칸은
+    // 보지 않는다. 같은 값이면 무동작이고, 비면 저장된 기본값으로 돌아간다. 화면은 다음
+    // PublishNext에서 바뀐다. 오류: Shutdown 뒤 ShuttingDown, 할당 실패(앞의 값이 남는다).
+    //
+    // 사용 예(편집기 창):
+    //   (void)materials.SetDraftDefaults(asset, drafts.View());   // 편집할 때마다
+    //   materials.ReleaseDraftDefaults(asset);                    // 창을 닫을 때
+    Result<void> SetDraftDefaults(AssetId owner, Span<const MaterialDraftDefault> drafts) noexcept;
+    // owner의 값을 더 주지 않는다. 지금 보이는 판은 그 값을 지니고, 뒤에 준비하는 판은 저장된
+    // 기본값을 쓴다. 적용한 값이 새 판으로 올 때까지 옛 값이 보이지 않는다. 적용하지 않은 값을
+    // 버리려면 적용한 값으로 SetDraftDefaults를 부른 뒤에 부른다.
+    void ReleaseDraftDefaults(AssetId owner) noexcept;
+    // 다음 PublishNext가 값을 다시 채울 머티리얼이 있을 수 있는가다.
+    bool HasDraftChanges() const noexcept {
+        return !draftChanges_.IsEmpty();
+    }
+
     // 놓기 대기 줄의 앞 count개를 놓는다(텍스처 사용자 → lease). 렌더러가 새 판을 받은 packet이
     // lane에서 끝난 뒤에 부른다.
     void ReleaseRetired(uint32 count) noexcept;
@@ -174,6 +198,9 @@ private:
     struct Version {
         // 준비 callback이 판을 알아보는 순번이다.
         uint64 serial = 0;
+        // 보이는 값의 번호다(MaterialRenderInfo::version). 저장하지 않은 기본값이 바뀌면 새로
+        // 매긴다.
+        uint64 shown = 0;
         LoadTicket ticket;
         AssetLease lease;
         MaterialRenderInfo info;
@@ -207,6 +234,14 @@ private:
     // Loading → WaitingTextures → Ready로 한 번 진행한다. 바뀐 단계 수를 돌려준다.
     uint32 Advance(AssetId material, const Entry& entry, Version& version) noexcept;
     void Resolve(AssetId material, const Entry& entry, Version& version) noexcept;
+    // 저장하지 않은 기본값이 바뀐 판이면 desc의 수 값을 다시 푼다. 바뀐 값이 있으면 참이다. 놓기
+    // 대기 줄에 넣은 수를 retired에 더한다.
+    bool RefillDrafts(AssetId material, Version& version, uint32& retired) noexcept;
+    // storage의 파라미터를 parameters로 바꾸고 옛 배열을 놓기 대기 줄에 넣는다. 오류: 할당
+    // 실패(그대로다).
+    Result<void> ReplaceParameters(Storage& storage,
+                                   Array<material::MaterialParameterInfo>&& parameters) noexcept;
+    void EraseDrafts(AssetId owner) noexcept;
     // material 객체의 후처리 칸을 storage와 desc에 채운다. table은 artifact 주인의 파라미터 표(기반
     // 값)다. PostProcess 영역이 아니면 비운다.
     Result<void> ResolvePostProcess(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -220,19 +255,19 @@ private:
     // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. next는 이 판이 새 판인지다(새 판은
     // 텍스처의 새 판까지 기다린다).
     bool TexturesSettled(AssetId material, Version& version, bool next) noexcept;
-    // changedTextures를 쓰는 칸과 toon 패턴의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
+    // changedTextures를 쓰는 칸과 profile 텍스처의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
     bool RefillTextures(AssetId material, Version& version,
                         Span<const AssetId> changedTextures) noexcept;
-    // storage의 toon profile 값마다 visit(ToonProfileRenderData&)를 부른다(칸 순, override는 끝).
+    // storage의 profile 텍스처(toon 패턴, specular profile 텍스처)마다
+    // visit(AssetId&, render::RenderProfileTexture&)를 부른다(null 에셋은 건너뛴다).
     template <class Visitor>
-    static void ForEachToonProfile(Storage& storage, Visitor visit) noexcept;
-    // toon 패턴 텍스처의 사용자를 잡는다(실패한 패턴은 없는 것으로 둔다).
-    void AcquireToonPatterns(AssetId material, Storage& storage) noexcept;
-    // 패턴 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
-    bool ToonPatternsSettled(AssetId material, Storage& storage) noexcept;
-    // 패턴 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 패턴 없이 그린다).
-    render::RenderToonProfileTexture ToonPatternTexture(AssetId material,
-                                                        AssetId texture) const noexcept;
+    static void ForEachProfileTexture(Storage& storage, Visitor visit) noexcept;
+    // profile 텍스처의 사용자를 잡는다(실패한 텍스처는 없는 것으로 둔다).
+    void AcquireProfileTextures(AssetId material, Storage& storage) noexcept;
+    // profile 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
+    bool ProfileTexturesSettled(AssetId material, Storage& storage) noexcept;
+    // profile 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 텍스처 없이 그린다).
+    render::RenderProfileTexture ProfileTexture(AssetId material, AssetId texture) const noexcept;
     // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
     void Fail(AssetId material, const Entry& entry, Version& version, ErrorCode error) noexcept;
     void ReleaseTextures(Version& version) noexcept;
@@ -244,6 +279,11 @@ private:
     uint64 nextRevision_ = 1;
     // 놓기를 기다리는 옛 판이다(바뀐 순서).
     Array<Version> retired_;
+    // 저장하지 않은 수 기본값과, 그 가운데 값이 바뀌었거나(다음 PublishNext가 채운다) 더 주지 않는
+    // (채운 뒤 지운다) 주인이다.
+    Array<MaterialDraftDefault> drafts_;
+    Array<AssetId> draftChanges_;
+    Array<AssetId> releasedDrafts_;
     uint64 nextSerial_ = 1;
     bool shutDown_ = false;
 };

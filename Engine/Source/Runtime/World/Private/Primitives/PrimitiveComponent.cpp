@@ -33,6 +33,108 @@
 // 연결은 RS1·CR16이다.
 namespace rocks {
 
+namespace {
+
+// data의 index번부터 values를 쓴다. 모자란 앞쪽은 0으로 채운다. 값이 바뀌었는지를 준다. 실패하면
+// data는 그대로다. values는 data의 일부여도 된다.
+Result<bool> WriteCustomPrimitiveData(Array<float>& data, usize index,
+                                      Span<const float> values) noexcept {
+    constexpr usize Limit = PrimitiveComponent::MaxCustomPrimitiveDataFloats;
+    if (index > Limit || values.Size() > Limit - index) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // data가 자라면 values가 가리키는 자리가 사라질 수 있어 먼저 옮겨 둔다.
+    float copied[Limit];
+    for (usize at = 0; at < values.Size(); ++at) {
+        if (!math::IsFinite(values[at])) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        copied[at] = values[at];
+    }
+
+    const usize end = values.IsEmpty() ? 0 : index + values.Size();
+    bool changed = data.Size() < end;
+    if (changed) {
+        if (auto reserved = data.TryReserve(end); !reserved) {
+            return Result<bool>::Failure(reserved.Error());
+        }
+
+        while (data.Size() < end) {
+            // 자리를 잡아 두어 실패하지 않는다.
+            if (auto added = data.TryPushBack(0.0f); !added) {
+                return Result<bool>::Failure(added.Error());
+            }
+        }
+    }
+
+    for (usize at = 0; at < values.Size(); ++at) {
+        changed = changed || data[index + at] != copied[at];
+        data[index + at] = copied[at];
+    }
+
+    return Result<bool>::Success(changed);
+}
+
+} // namespace
+
+Result<void> PrimitiveComponent::SetCustomPrimitiveData(usize index,
+                                                        Span<const float> values) noexcept {
+    if (!hasCustomPrimitiveDataOverride_) {
+        customPrimitiveDataOverride_.Clear();
+        if (auto copied = customPrimitiveDataOverride_.TryAppend(DefaultCustomPrimitiveData());
+            !copied) {
+            return copied;
+        }
+    }
+
+    auto written = WriteCustomPrimitiveData(customPrimitiveDataOverride_, index, values);
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    hasCustomPrimitiveDataOverride_ = hasCustomPrimitiveDataOverride_ || !values.IsEmpty();
+    if (written.Value()) {
+        MarkRenderStateDirtyIfPresent();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrimitiveComponent::SetDefaultCustomPrimitiveData(usize index,
+                                                               Span<const float> values) noexcept {
+    auto written = WriteCustomPrimitiveData(customPrimitiveData_, index, values);
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    if (!written.Value()) {
+        return Result<void>::Success();
+    }
+
+    DropCustomPrimitiveDataOverride();
+    MarkRenderStateDirtyIfPresent();
+    return NotifyChanged<&PrimitiveComponent::customPrimitiveData_>();
+}
+
+void PrimitiveComponent::ResetCustomPrimitiveData() noexcept {
+    if (hasCustomPrimitiveDataOverride_) {
+        DropCustomPrimitiveDataOverride();
+        MarkRenderStateDirtyIfPresent();
+    }
+}
+
+void PrimitiveComponent::DropCustomPrimitiveDataOverride() noexcept {
+    hasCustomPrimitiveDataOverride_ = false;
+    customPrimitiveDataOverride_.Clear();
+}
+
+void PrimitiveComponent::OnCustomPrimitiveDataAssigned() noexcept {
+    DropCustomPrimitiveDataOverride();
+    DeferEditEffect(EditEffect::Render);
+}
+
 Result<void> PrimitiveComponent::SetMinDrawDistance(float distance) noexcept {
     if (!component_checks::NonNegative(distance)) {
         return component_checks::Invalid();
@@ -835,8 +937,9 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
 
     // override 재질을 처음 기다리는 동안은 body를 만들지 않는다(PhysicsModule 7.1.31절 PH7a2 —
     // 메시 형상처럼, 다음 우선순위 재질로 시뮬레이션하지 않는다). 값이 오면
-    // ApplyOverrideBodyMaterial이 만든다.
-    if (IsWaitingForBodyMaterial()) {
+    // ApplyOverrideBodyMaterial이 만든다. 이미 있는 body는 새 값이 올 때까지 앞 재질로 둔다 —
+    // 기다리는 동안 형상을 바꿨다고 바닥이 사라지지 않는다.
+    if (IsWaitingForBodyMaterial() && bodyHandle_.IsNull() && !IsWelded()) {
         return false;
     }
 
@@ -1400,22 +1503,45 @@ void PrimitiveComponent::PushBodyCollision() noexcept {
     }
 }
 
-void PrimitiveComponent::UpdateBodyGeometry() noexcept {
+bool PrimitiveComponent::RefreshBodyGeometry() noexcept {
+    if (!IsRegistered()) {
+        return true;
+    }
+    // 앞의 형상 바꾸기가 실패해 물리 상태만 있고 body가 없으면(weld가 풀린 부분) 다시 만든다.
+    const bool wanted = WantsSystemState(SystemStateKind::Physics);
+    const bool bodyLost = wanted && bodyHandle_.IsNull() && !IsWelded();
+    if (wanted == HasSystemState(SystemStateKind::Physics) && !bodyLost) {
+        return UpdateBodyGeometry();
+    }
+
+    // 실패는 RecreateSystemStateNow가 Warning으로 남긴다.
+    const bool changed = RecreateSystemStateNow(SystemStateKind::Physics).IsOk();
+    WeldChildrenAfterRecreate();
+    UpdateOverlaps();
+    NotifyNavigationDataChanged();
+    return changed;
+}
+
+bool PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // weld면 새 형상으로 다시 합친다(7.1.23절).
     if (IsWelded()) {
         ReweldToRoot();
+        // 합치지 못하면 풀리고 자기 body를 만든다. 그것도 실패하면 충돌이 없다.
+        const bool current = IsWelded() || !bodyHandle_.IsNull();
         UpdateOverlaps();
         NotifyNavigationDataChanged();
-        return;
+        return current;
     }
 
     PhysicsScene* scene = bodyHandle_.IsNull() ? nullptr : GetWorld().GetPhysicsScene();
     BodyGeometry geometry(overlappingComponents_.GetAllocator());
+    bool current = true;
     if (scene != nullptr) {
         auto built = BuildBodyGeometry(geometry);
         Result<void> updated = built ? scene->SetBodyGeometry(bodyHandle_, geometry.View())
                                      : Result<void>::Failure(built.Error());
         if (!updated) {
+            current = false;
             LogContextScope context("World", GetWorld().Name());
             Log::Warning(
                 LogWorld,
@@ -1429,6 +1555,7 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // bUpdateOverlaps 기본 참 — 7.1.11절).
     UpdateOverlaps();
     NotifyNavigationDataChanged();
+    return current;
 }
 
 Result<void> PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& out) const noexcept {

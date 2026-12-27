@@ -104,7 +104,7 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 
 **더하기.** 단추를 누르면 종류를 고르는 창이 열린다. 고르면 `Create`다. 만들지 못하면 까닭을 창으로 알린다(ES:591–594). 하나만 둘 수 있는 종류가 이미 있을 때와 창이 열린 동안 만들 수 없게 된 때다.
 
-- 종류를 고르는 창은 재사용하는 것으로 만든다: `editor::ClassPickerDialog`(`EditorFramework/ClassPicker` — RocksStrata 54장). 지금 편집기에 클래스를 고르는 창이 없다(Inspector의 클래스 칸과 컴포넌트 더하기는 메뉴다). 다른 편집기도 새 에셋이나 새 객체의 종류를 고를 때 쓴다.
+- 종류를 고르는 창은 재사용하는 것으로 만든다: `editor::ClassPickerDialog`(`EditorFramework/ClassPicker` — RocksStrata 56장). 지금 편집기에 클래스를 고르는 창이 없다(Inspector의 클래스 칸과 컴포넌트 더하기는 메뉴다). 다른 편집기도 새 에셋이나 새 객체의 종류를 고를 때 쓴다.
 - 제목, 바탕 타입, 거르는 함수(없어도 된다)를 받는다. 검색 상자, 표시 이름 순서의 목록, "Select"와 "Cancel" 단추다. 줄은 아이콘과 표시 이름이고 툴팁은 타입의 설명이다. 추상, 폐기, `HiddenInPicker`인 타입은 빠진다.
 - 두 번 누르거나 Enter면 고른 것이다. 아무것도 고르지 않았으면 Select가 꺼진다. 후보가 하나뿐이어도 창을 연다(UE).
 - 제목은 "Pick Terrain Edit Layer Class"다.

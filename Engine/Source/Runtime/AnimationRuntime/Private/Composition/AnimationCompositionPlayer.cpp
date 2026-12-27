@@ -1,6 +1,7 @@
 #include "AnimationCompositionInstance.h"
 
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
+#include <AnimationRuntime/Composition/AnimationSlotSnapshot.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -263,6 +264,11 @@ AnimationCompositionPlayer::BeginFrame(double delta,
                                        AnimationCompositionRootMotionScope scope) noexcept {
     ROCKS_ASSERT(stage_ == Stage::Idle);
     ROCKS_ASSERT(math::IsFinite(delta) && delta >= 0.0);
+    // 아래가 실패하면 이 프레임에는 아무것도 지나가지 않는다.
+    for (const UniquePtr<Instance>& instance : instances_) {
+        instance->ForgetSyncRanges();
+    }
+
     // 끝난 재생의 이벤트는 앞 프레임에 모두 꺼내 갔다.
     usize kept = 0;
     for (usize index = 0; index < instances_.Size(); ++index) {
@@ -425,6 +431,89 @@ AnimationCompositionPlayer::CollectSlot(Name slot,
             if (auto added = out.TryPushBack(entry); !added) {
                 return added;
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayer::SnapshotSlot(Name slot,
+                                                      AnimationSlotSnapshot& out) const noexcept {
+    out.Clear();
+    auto taken = CollectSlot(slot, out.playbacks);
+    if (taken) {
+        taken = ShareSources(out);
+    }
+
+    if (!taken) {
+        out.Clear();
+    }
+
+    return taken;
+}
+
+Result<void> AnimationCompositionPlayer::ShareSources(AnimationSlotSnapshot& out) const noexcept {
+    for (const AnimationSlotPlayback& playback : out.playbacks) {
+        const Instance& instance = *FindLive(playback.handle);
+        if (auto shared = out.sources.TryPushBack(instance.Source()); !shared) {
+            return shared;
+        }
+
+        if (playback.blendSteps.IsEmpty()) {
+            continue;
+        }
+
+        if (auto shared = instance.ShareBlendCurves(out.curves); !shared) {
+            return shared;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayer::CollectSources(
+    Array<AnimationCompositionPlaySource>& out) const noexcept {
+    out.Clear();
+    for (const UniquePtr<Instance>& instance : instances_) {
+        if (instance->IsEnded()) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(instance->Source()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+AnimationCompositionPlayer::CollectHandles(Array<AnimationCompositionHandle>& out) const noexcept {
+    out.Clear();
+    for (const UniquePtr<Instance>& instance : instances_) {
+        if (instance->IsEnded()) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(instance->Handle()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayer::CollectSyncSources(
+    Array<AnimationCompositionSyncSource>& out) const noexcept {
+    out.Clear();
+    for (const UniquePtr<Instance>& instance : instances_) {
+        const Optional<AnimationCompositionSyncSource> source = instance->SyncSource(now_);
+        if (!source) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(*source); !added) {
+            return added;
         }
     }
 

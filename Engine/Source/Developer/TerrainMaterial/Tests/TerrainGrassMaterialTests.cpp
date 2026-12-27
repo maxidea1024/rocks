@@ -265,21 +265,23 @@ TEST(TerrainGrassMaterial_ReadsOutputs) {
 // 물리 머티리얼은 노드의 차례 그대로다. 정하지 않은 입력도 자리를 차지하고, 모두 정하지 않았거나 끈
 // 노드는 없는 것과 같다. grass와 상관없이 읽는다.
 TEST(TerrainGrassMaterial_ReadsPhysicalMaterials) {
-    GrassMaterialScene scene;
-    REQUIRE(scene.ready);
-    CHECK(scene.Surfaces(scene.root, {}));
-    const AssetId surfaces[] = {RockSurface, AssetId{}, MudSurface, RockSurface};
-    REQUIRE(scene.EditRoot([&](nodegraph::GraphDocument& graph) noexcept {
-        return scene.AddPhysicalMaterials(graph, surfaces);
-    }));
-    CHECK(scene.Surfaces(scene.root, surfaces));
-    CHECK(scene.Surfaces(scene.parent, surfaces));
-    CHECK(scene.Outputs(scene.root, {}));
-    REQUIRE(scene.EditRoot([](nodegraph::GraphDocument& graph) noexcept {
-        graph.graphs[0].nodes.Last().enableState = nodegraph::NodeEnableState::Disabled;
-        return true;
-    }));
-    CHECK(scene.Surfaces(scene.root, {}));
+    {
+        GrassMaterialScene scene;
+        REQUIRE(scene.ready);
+        CHECK(scene.Surfaces(scene.root, {}));
+        const AssetId surfaces[] = {RockSurface, AssetId{}, MudSurface, RockSurface};
+        REQUIRE(scene.EditRoot([&](nodegraph::GraphDocument& graph) noexcept {
+            return scene.AddPhysicalMaterials(graph, surfaces);
+        }));
+        CHECK(scene.Surfaces(scene.root, surfaces));
+        CHECK(scene.Surfaces(scene.parent, surfaces));
+        CHECK(scene.Outputs(scene.root, {}));
+        REQUIRE(scene.EditRoot([](nodegraph::GraphDocument& graph) noexcept {
+            graph.graphs[0].nodes.Last().enableState = nodegraph::NodeEnableState::Disabled;
+            return true;
+        }));
+        CHECK(scene.Surfaces(scene.root, {}));
+    }
 
     GrassMaterialScene open;
     REQUIRE(open.ready);
@@ -411,7 +413,7 @@ TEST(TerrainGrassMaterial_IgnoresHiddenInstanceLayers) {
     const StringView expected[] = {"Meadow"};
     CHECK(scene.Outputs(scene.parent, expected));
     REQUIRE(scene.EditParent([](MaterialInstance& value) noexcept {
-        value.layerStack.layers[0].visible = false;
+        value.layers[0].visible = false;
         return true;
     }));
     CHECK(scene.Outputs(scene.parent, {}));

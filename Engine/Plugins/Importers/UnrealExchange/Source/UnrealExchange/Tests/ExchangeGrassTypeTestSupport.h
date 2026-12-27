@@ -5,7 +5,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 
-// 교환 지형 grass 종류 시험이 함께 쓰는 덤프다(Docs/Design/UnrealExchange 23.4절). 시험은 문서 경로
+// 교환 지형 grass 종류 시험이 함께 쓰는 덤프다(Docs/Design/UnrealExchange 24.4절). 시험은 문서 경로
 // 편집(JsonEdit)으로 칸을 바꾼다.
 namespace rocks::exchange_test {
 

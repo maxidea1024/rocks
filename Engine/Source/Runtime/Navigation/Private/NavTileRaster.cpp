@@ -1,4 +1,4 @@
-// tile 입력을 Recast heightfield에 넣기(Docs/Design/Navigation 10장).
+// tile 입력을 Recast heightfield에 넣기(Docs/Design/Navigation 11장).
 #include "NavTileRaster.h"
 
 #include "NavCoordinates.h"

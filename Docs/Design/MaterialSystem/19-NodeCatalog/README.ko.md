@@ -71,6 +71,7 @@
   - 그래서 쿠킹하지 않는 품질 수준이나 Mobile 가지에 있는 TODO 노드는 데스크톱 쿠킹을 막지 않는다.
   - 에디터는 모든 가지의 진단을 "경고(이 조합에서만 오류)"로 보인다. Quality Switch의 검증용 전체 입력 컴파일(UE `MaterialExpressions.cpp:9088–9102`)도 같은 등급이다.
 - 서술 표(MaterialSchema)의 노드 정의는 상태(`Implemented`·`PrerequisiteMissing`)와 선행 ID를 데이터로 가진다(`MaterialNodeDefinition`).
+- 노드 정의의 `title`은 화면의 제목을 정한다(MaterialEditor 13.6절 MED76·MED77). UE `GetCaption`이 속성에 따라 달라지는 노드는 새로 더할 때 함께 준다. 없으면 메뉴 이름이고, 파라미터 노드는 이름과 메뉴 이름이다.
 
 #### 19.2.2 단일 원본과 대조
 
@@ -166,14 +167,14 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-VirtualTexture` | 가상 텍스처 page table 바인딩(RVT·메시 페인트·머티리얼 캐시 공용) | `RuntimeVirtualTextureSample`·`…SampleParameter`, `MeshPaintTextureObject`, `MaterialCacheOutput`, 속성 `relaxVirtualTextureRestrictions` | 가상 텍스처 단계(TextureStreaming 후속) |
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
-| `MPQ-SpecularProfile` | specular profile 에셋(`SpecularProfile.h:73`) | `SurfaceSlab` 속성 | Renderer 단계 |
 | `MPQ-NeuralProfile` | neural profile 에셋(`NeuralProfile.h:140`) | 머티리얼 속성 `neuralProfile`(19.9절) | 추론 백엔드 |
 | `MPQ-PhysicalMaterial` | 물리 재질·마스크 에셋(PhysicsModule) | 머티리얼 속성 `physicalMaterialMask`·`renderTracePhysicalMaterials`·인스턴스 `physicalMaterialMap`(텍셀 재질 — `physicalMaterial`·인스턴스 override는 개정 66에서 구현, 물리 PH7b1a) | [물리 모듈](../../PhysicsModule/README.ko.md) |
 | `MPQ-VirtualizedGeometry` | 가상화 geometry·테셀레이션 pass | 속성 displacement·tessellation·override 머티리얼(19.9절) | 후속(스펙 없음) |
-| `MPQ-ColoredTransmittance` | dual-source blending 반투명 경로(장치·형식의 dual-source 블렌드는 Renderer 32.12절 RS9d1에서 끝났고, 투명 pass의 색 투과 갈래가 남았다) | 블렌드 모드 `TranslucentColoredTransmittance`, `SurfaceUnlit` 핀 `TransmittanceColor` | [LayeredSurface](../../LayeredSurface.ko.md) LS3(LS-X2) |
 
 충족되어 표에서 뺀 선행이다. 이름은 다시 쓰지 않는다.
 - `MPQ-ToonShading`(Toon shading model과 profile 에셋 — `SurfaceToon`): [ToonShading](../../ToonShading.ko.md)이 구현했다(개정 162).
+- `MPQ-SpecularProfile`(specular profile 에셋 — `SurfaceSlab` 속성): [LayeredSurface 12.3절](../../LayeredSurface/12-Features.ko.md)이 구현했다(개정 181).
+- `MPQ-ColoredTransmittance`(색 투과 반투명 — 블렌드 모드 `TranslucentColoredTransmittance`, `SurfaceUnlit` 핀 `TransmittanceColor`): [LayeredSurface 10장](../../LayeredSurface/10-Forward.ko.md) LS3이 그린다(개정 182).
 - `MPQ-LightBake`(정적 조명 굽기 도구 — 머티리얼 속성 `lightBakeSettings`·인스턴스 `lightBakeOverrides`, 19.11·19.12절): [Ignis](../../Ignis/README.ko.md) IG4a5가 읽는다.
 
 #### 19.4.2 원본 공급 interface(`src:`)

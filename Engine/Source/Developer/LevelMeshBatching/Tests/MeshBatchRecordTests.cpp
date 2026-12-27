@@ -124,6 +124,11 @@ bool GrowArray(Sweep& sweep, StringView path, StaticMeshComponent& mesh) noexcep
         return tag && mesh.AddTag(tag.Value()).IsOk();
     }
 
+    if (path == "customPrimitiveData") {
+        const float tint[] = {0.5f};
+        return mesh.SetDefaultCustomPrimitiveData(0, tint).IsOk();
+    }
+
     SoftObjectRef<MaterialBase> material(sweep.allocator);
     if (!material.TryAssign(FixedId(TableMesh), StringView())) {
         return false;

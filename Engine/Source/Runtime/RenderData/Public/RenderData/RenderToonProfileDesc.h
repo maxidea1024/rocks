@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderProfileTexture.h>
 
 // toon profile 기술이다(Docs/Design/ToonShading 5절). 게임 lane이 ToonProfile 에셋의 커브를
 // 표본으로 바꿔 profile 추가·갱신 명령으로 넘기고, 렌더러가 profile 표 행(atlas slice 번호)을
@@ -33,17 +34,6 @@ struct RenderToonRampSample {
     bool operator==(const RenderToonRampSample&) const noexcept = default;
 };
 
-// 패턴 텍스처 하나다. 크기와 밉 수는 atlas가 줄여 읽을 밉을 고르는 데 쓴다. 텍스처가 null이거나
-// 아직 준비되지 않았으면 그 패턴의 세기를 0으로 본다.
-struct RenderToonProfileTexture {
-    RenderTextureRef texture;
-    uint32 width = 0;
-    uint32 height = 0;
-    uint32 mips = 0;
-
-    bool operator==(const RenderToonProfileTexture&) const noexcept = default;
-};
-
 // ToonProfile 에셋의 숫자 값이다(뜻과 단위는 그 필드와 같다).
 struct RenderToonProfileSettings {
     float diffuseOffsetStrength = 0.0f;
@@ -65,9 +55,10 @@ struct RenderToonProfileDesc {
     // 네 ramp의 표본이다(수가 RenderToonRampSamples가 아니면 그 change는 InvalidArgument).
     Span<const RenderToonRampSample> ramp;
     RenderToonProfileSettings settings;
-    RenderToonProfileTexture diffuseOffset;
-    RenderToonProfileTexture specularOffset;
-    RenderToonProfileTexture hatching;
+    // 패턴 텍스처다. 읽을 수 없는 패턴은 세기를 0으로 본다.
+    RenderProfileTexture diffuseOffset;
+    RenderProfileTexture specularOffset;
+    RenderProfileTexture hatching;
 };
 
 struct RenderToonProfileAdd {

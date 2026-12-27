@@ -703,6 +703,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DecalComponent::material_",
+      "id": "5b5c0bdf33e9455684ab41beeab49469",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DecalComponent::sortOrder_",
       "id": "d7e9d398541d4f10970fe7ea98f744b9",
       "aliases": [],
@@ -929,6 +936,13 @@
       "kind": "field",
       "name": "rocks::DirectionalLightComponent::shadowDistanceFadeoutFraction_",
       "id": "f9e87d8173bb4858ae66054d279ea08e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::shadowSourceAngleFactor_",
+      "id": "5a4fe0b51c6347a69fc1f62eb1d28ea8",
       "aliases": [],
       "retired": false
     },
@@ -1662,6 +1676,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightComponent::castRayTracedShadows_",
+      "id": "669ad91acf37452bba5ad0f9783691f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::castTranslucentShadows_",
       "id": "cc9564a4001c4299ab1e7585358bcaad",
       "aliases": [],
@@ -1776,6 +1797,13 @@
       "kind": "field",
       "name": "rocks::LightComponent::maxDrawDistance_",
       "id": "7ff40b03c885428eb26725c3632fe1a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::rayTracedShadowSamples_",
+      "id": "6689c267456c43beaae807deca9c5022",
       "aliases": [],
       "retired": false
     },
@@ -5008,8 +5036,92 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingEnableDenoiser",
+      "id": "ea9abfe4df074094ba1c4c77b705708a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingEnableEmissiveMaterials",
+      "id": "e45566c2fdb24e73b1098822eaf9ed10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingEnableReferenceAtmosphere",
+      "id": "ac2718daa6ff4f0ba2ef2b1fdbe3e4da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingEnableReferenceDepthOfField",
+      "id": "6db8d6c4ef5a45a2af160d1223adcc4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeDiffuse",
+      "id": "8b94f6f5df394d8cbbe35cf00ac7a6bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeEmissive",
+      "id": "68a887a06f4c4eae8062522a65f8b482",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeIndirectDiffuse",
+      "id": "523d099a80144576b5a1ca2a5f7f68e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeIndirectSpecular",
+      "id": "3ca2b181609b4ea385a6899c6dad6b98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeIndirectVolume",
+      "id": "8371738e566d46cbb9e3da5a56de4c56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeSpecular",
+      "id": "a5ce1c4fde8c4fbca61cd34be49858fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeVolume",
+      "id": "2e0290fa33364dbab2658b23e7131e0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overridePathTracingMaxBounces",
       "id": "d652586fa5024e6b90aa9676deaae962",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingMaxPathIntensity",
+      "id": "2da502e8b0c44a0bae9027aeb0b373f3",
       "aliases": [],
       "retired": false
     },
@@ -5071,8 +5183,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaRayLightingMode",
+      "id": "ea27197de3c04f94a2ab8b26c54b892b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideRadiaReflectionFrontLayer",
       "id": "1d368fad0771452e83b90fddcb68dff4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionMaxBounces",
+      "id": "6bc777c04f764a528adeccd6e9123ce4",
       "aliases": [],
       "retired": false
     },
@@ -5143,6 +5269,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::overrideRadiaSurfaceCacheResolution",
       "id": "d137b5214ffa4646a2bdd422b93b0395",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRayTracedGiMaxBounces",
+      "id": "f9994bd2d90e408ba013f7f7b3d23a08",
       "aliases": [],
       "retired": false
     },
@@ -5281,8 +5414,92 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingEnableDenoiser",
+      "id": "234d185811aa40489628a8bc8754eafa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingEnableEmissiveMaterials",
+      "id": "2e7a36bdb1234462a4ef4648b7acfa25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingEnableReferenceAtmosphere",
+      "id": "0f27094fd34743a080d37c6ec65684fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingEnableReferenceDepthOfField",
+      "id": "99f1d6ff26684d47a1d88eebcd4374c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeDiffuse",
+      "id": "53110e014c904b17bd35dcee9db87d7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeEmissive",
+      "id": "ee50817a8d37491fad84601e4c6aa5d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeIndirectDiffuse",
+      "id": "e92c6472c2a84dac8a2135820ea18d29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeIndirectSpecular",
+      "id": "c670736ff5a641b183a470b4f5991cbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeIndirectVolume",
+      "id": "f7333f084610479d99869a88d7cea2f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeSpecular",
+      "id": "b67905b5087647ad82471ae5763f6809",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeVolume",
+      "id": "ad2ce909b71c43aea92992516eddbefb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::pathTracingMaxBounces",
       "id": "f4e4fc6f976f462798a50ecec49f1fd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingMaxPathIntensity",
+      "id": "12aeca298b2c4ff1924464c88d43694d",
       "aliases": [],
       "retired": false
     },
@@ -5344,8 +5561,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaRayLightingMode",
+      "id": "e4557e7888e54facaaa353402f23ba92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::radiaReflectionFrontLayer",
       "id": "1f902701728a4f7cb4eed2af0e4a4a10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionMaxBounces",
+      "id": "e51c9a79e87644f7b2c3b0db11918d81",
       "aliases": [],
       "retired": false
     },
@@ -5416,6 +5647,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::radiaSurfaceCacheResolution",
       "id": "bd7e79606d7f4be6b46773400912fa78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::rayTracedGiMaxBounces",
+      "id": "439a782eb48c46a9a7f543761c07719a",
       "aliases": [],
       "retired": false
     },
@@ -5792,6 +6030,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::customPrimitiveData_",
+      "id": "8979799514064ac786f588467fe7c275",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::desiredMaxDrawDistance_",
       "id": "52a18e8a74074c07b169b73c331d93da",
       "aliases": [],
@@ -5997,6 +6242,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::useAsOccluder_",
       "id": "7b093e8b8f6849debb576cc3a6e75275",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::visibleInRayTracing_",
+      "id": "b786cf9574f047aba04a53865a761d4e",
       "aliases": [],
       "retired": false
     },
@@ -7444,6 +7696,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::windVelocity_",
+      "id": "e436e7ce282b47c1af921b04606fb5e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WeightedBlendable::material",
       "id": "00f3ad2e6d2b4aa5964b0e26ecb7ca35",
       "aliases": [],
@@ -8767,6 +9026,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RadiaRayLightingMode",
+      "id": "5083dbf7be9a4afca07a3e9ef470187b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RadialFalloff",
       "id": "a53d50a97ed64b68989a69913c12635d",
       "aliases": [],
@@ -8776,6 +9042,13 @@
       "kind": "type",
       "name": "rocks::RadialForceComponent",
       "id": "29f00cfb116443f9b3c5058b78deb04c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RayTracedShadowMode",
+      "id": "519898418ca0407e95b1d767baf4439f",
       "aliases": [],
       "retired": false
     },

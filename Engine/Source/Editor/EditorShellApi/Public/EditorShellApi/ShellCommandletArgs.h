@@ -19,7 +19,7 @@ class ConfigContext;
 
 namespace rocks::editor {
 
-// 기능 모듈의 명령 하나를 창 없이 돌리는 재료다(Docs/Design/RocksStrata 53장 — `--run=<명령>`).
+// 기능 모듈의 명령 하나를 창 없이 돌리는 재료다(Docs/Design/RocksStrata 55장 — `--run=<명령>`).
 // 호스트가 채운다. 문자열과 목록은 RunCommandlet이 끝날 때까지 산다.
 struct ShellCommandletArgs {
     // 필수다.

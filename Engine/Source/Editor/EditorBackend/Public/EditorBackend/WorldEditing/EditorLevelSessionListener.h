@@ -1,23 +1,21 @@
 #pragma once
 
-#include <Core/Containers/Span.h>
-#include <Object/ObjectHandle.h>
-
 namespace rocks::editor {
 
 class EditorLevelSession;
 
 // 편집 레벨 세션 관찰자다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD60). 레벨을 열거나 닫을
-// 때마다(세대가 오를 때) 불린다 — 화면(Outliner·창 제목)이 레벨·문서를 다시 잡는다. 문서 내용
-// 변경은 문서 관찰자(DocumentListener)가 알린다. 콜백 안에서 세션을 열거나 닫지 않는다.
+// 때마다(세대가 오를 때) 불린다 — 레벨 파일에 묶인 화면(창 제목·World Settings)이 레벨·문서를 다시
+// 잡는다. World를 보여 주는 패널은 EditorWorldSourceListener로 듣는다. 문서 내용 변경은 문서
+// 관찰자(DocumentListener)가 알린다. 콜백 안에서 세션을 열거나 닫지 않는다.
 //
 // 수명: EditorLevelSession::RemoveListener까지 산다.
 //
 // 사용 예:
-//   class Outliner final : public EditorLevelSessionListener {
-//       void OnLevelChanged(EditorLevelSession& session) noexcept override { rebuild = true; }
+//   class WindowTitle final : public EditorLevelSessionListener {
+//       void OnLevelChanged(EditorLevelSession& session) noexcept override { stale = true; }
 //   };
-//   (void)session.AddListener(outliner);
+//   (void)session.AddListener(title);
 class EditorLevelSessionListener {
 public:
     virtual void OnLevelChanged(EditorLevelSession& session) noexcept = 0;
@@ -28,17 +26,6 @@ public:
     // 없다.
     virtual void OnLevelClosing(EditorLevelSession& session) noexcept {
         (void)session;
-    }
-
-    // objects(Actor나 컴포넌트)에 화면을 맞춰 달라는 요청이다(EditorLevelSession::RequestFrame —
-    // 레벨 viewport가 받는다). objects는 부르는 동안만 유효하다. 기본은 아무것도 하지 않는다.
-    virtual void OnFrameRequested(EditorLevelSession&, Span<const ObjectHandle>) noexcept {
-    }
-
-    // objects의 속성을 보여 달라는 요청이다(EditorLevelSession::RequestInspect — 잠기지 않은
-    // Inspector가 받는다). 비었으면 레벨 선택으로 돌아간다. objects는 부르는 동안만 유효하다.
-    // 기본은 아무것도 하지 않는다.
-    virtual void OnInspectRequested(EditorLevelSession&, Span<const ObjectHandle>) noexcept {
     }
 
 protected:

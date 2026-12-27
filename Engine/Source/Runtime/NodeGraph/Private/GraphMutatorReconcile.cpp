@@ -3,6 +3,7 @@
 #include <Core/Assert.h>
 #include <NodeGraph/GraphClone.h>
 #include <NodeGraph/GraphMutator.h>
+#include <NodeGraph/GraphOwnership.h>
 #include <Serialization/Record.h>
 
 // 핀 재정리와 migration이다(Docs/Design/NodeGraph 10.1절). 노드의 핀 목록이 바뀌는 곳(속성 변경,
@@ -544,6 +545,15 @@ Result<void> GraphMutatorCore::PlanMigration(const Graph& graph, const GraphNode
                     return Fail(GraphCommandReason::SinglePerDocument, graph.id, node.id);
                 }
             }
+        }
+    }
+
+    // 노드가 이미 가진 하위 그래프의 역할을 결과 종류가 받아야 한다(GI17 — 새 버전이 역할을
+    // 없앴거나 다른 종류로 바뀐 경우).
+    for (const Graph& owned : document_.graphs) {
+        if (owned.role == GraphRole::DomainDefined && owned.ownerNode == node.id &&
+            !HasOwnedGraphRole(type->descriptor, owned.domainRole)) {
+            return Fail(GraphCommandReason::MigrationInvalid, graph.id, node.id);
         }
     }
 

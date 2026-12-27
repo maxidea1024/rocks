@@ -18,7 +18,7 @@
 #include "../Private/ClassPicker/ClassPickerRow.h"
 #include "ClassPickerTypesFixture.h"
 
-// 클래스 고르기 창의 시험이다(Docs/Design/RocksStrata 54.4절). 입력은 대화상자 창의 Application으로
+// 클래스 고르기 창의 시험이다(Docs/Design/RocksStrata 56.4절). 입력은 대화상자 창의 Application으로
 // 보낸다.
 namespace rocks::editor {
 

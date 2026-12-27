@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IssueSink.h"
+
 #include <Animation/AnimationDiagnostic.h>
 #include <Animation/BoneHierarchy.h>
 #include <Core/Containers/Array.h>
@@ -10,6 +12,10 @@
 
 // Animation 모듈 내부 공용 부분이다(Docs/Design/MeshAnimationAssets 6.4절): 이름 정렬 표,
 // 진단 채우기, 계층 복사.
+namespace rocks {
+struct BoneBlendProfile;
+} // namespace rocks
+
 namespace rocks::animation_detail {
 
 // 이름 하나와 그 항목 번호다. 같은 pool의 Normal 토큰은 (domain, id, number)가 같으면 같은
@@ -28,6 +34,11 @@ inline NamedItem MakeNamedItem(Name name, uint32 index) noexcept {
 // 이름이 항목 이름으로 쓸 수 있는지다(구조가 맞는 Normal 토큰 — None은 안 된다).
 inline bool IsUsableName(Name name) noexcept {
     return name.IsValid() && name.kind == NameKind::Normal;
+}
+
+// 두 항목의 이름이 같은지다.
+inline bool HasSameName(const NamedItem& a, const NamedItem& b) noexcept {
+    return a.domain == b.domain && a.id == b.id && a.number == b.number;
 }
 
 // items를 (이름, 번호) 순으로 정렬한다.
@@ -80,6 +91,34 @@ inline Result<void> ClipInvalid(ClipDiagnostic* failure, ClipIssue issue,
                     issue, index, related);
 }
 
+// handle이 가리키는 에셋이다. 포인터는 borrow가 살아 있는 동안만 쓴다. 오류: 빈 handle
+// InvalidArgument, 풀리지 않으면 Resolve의 오류.
+template <class T>
+Result<const T*> ResolveAsset(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle handle, Borrow<T>& borrow) noexcept {
+    if (handle.IsNull()) {
+        return Result<const T*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto borrowed = registry.Resolve<T>(access, handle);
+    if (!borrowed) {
+        return Result<const T*>::Failure(borrowed.Error());
+    }
+
+    borrow = Move(borrowed.Value());
+    auto value = borrow.Get();
+    return value ? Result<const T*>::Success(value.Value())
+                 : Result<const T*>::Failure(value.Error());
+}
+
+// 가산 클립의 기준 클립이 skeleton을 쓰는지다. 기준 클립이 비어 있으면 참이다(평가가 유효하지
+// 않다고 알리므로 막지 않는다). 오류: 기준 클립이 풀리지 않으면 Resolve의 오류.
+Result<bool> HasMatchingBaseClip(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 const AnimationClip& clip, ObjectHandle skeleton) noexcept;
+
+// skeleton에서 이름이 name인 본별 블렌드 프로필이다. 없으면 null이다.
+const BoneBlendProfile* FindBlendProfile(const Skeleton& skeleton, Name name) noexcept;
+
 // 이벤트 규칙이다(클립과 컴포지션이 같은 검사를 쓴다).
 struct ClipEventRules {
     // 이벤트가 놓이는 길이(초)와, 그 끝을 넘어도 받는 초과(초)다.
@@ -91,24 +130,34 @@ struct ClipEventRules {
     bool allowImmediate = false;
 };
 
-// events가 rules를 지키는지 본다(시간, 길이, 확률, 거르기 값, 트랙, 즉시 이벤트, 순서). 위반은
-// ClipInvalid 진단(index = 이벤트)이다.
-Result<void> CheckClipEvents(Span<const ClipEvent> events, const ClipEventRules& rules,
-                             ClipDiagnostic* failure) noexcept;
+using ClipIssueSink = IssueSink<ClipDiagnostic>;
+
+// ClipInvalid와 같은 진단을 issues에 더한다.
+inline void AddClipIssue(ClipIssueSink& issues, ClipIssue issue, uint32 index,
+                         uint32 related = ClipNoIndex) noexcept {
+    issues.Add(ClipDiagnostic{AssetDiagnosticCode::InvalidClipData, ErrorCode::InvalidArgument,
+                              issue, index, related});
+}
+
+// events가 rules를 지키는지 본다(시간, 길이, 확률, 거르기 값, 트랙, 즉시 이벤트, 순서). 어긴 것마다
+// 진단(index = 이벤트)을 issues에 더한다.
+void CheckClipEvents(Span<const ClipEvent> events, const ClipEventRules& rules,
+                     ClipIssueSink& issues) noexcept;
 
 // 커브 이름(None·중복)을 본다(진단 번호는 그 배열의 번호다). 커브 키(시간 순·유한)는 TangentCurve
-// API와 리플렉션 검증 hook이 이미 지킨다. 오류: 위반은 ClipInvalid, 이름 표 할당 실패는 그 오류.
+// API와 리플렉션 검증 hook이 이미 지킨다. 이름 표를 할당하지 못하면 issues.Fail이다.
 template <class Curve>
-Result<void> CheckCurveNames(Span<const Curve> curves, Allocator& scratch,
-                             ClipDiagnostic* failure) noexcept {
+void CheckCurveNames(Span<const Curve> curves, Allocator& scratch, ClipIssueSink& issues) noexcept {
     Array<NamedItem> names(scratch);
     if (auto reserved = names.TryReserve(curves.Size()); !reserved) {
-        return reserved;
+        issues.Fail(reserved.Error());
+        return;
     }
 
     for (uint32 index = 0; index < curves.Size(); ++index) {
         if (!IsUsableName(curves[index].name)) {
-            return ClipInvalid(failure, ClipIssue::InvalidCurveName, index);
+            AddClipIssue(issues, ClipIssue::InvalidCurveName, index);
+            continue;
         }
 
         ROCKS_ASSERT(names.TryPushBack(MakeNamedItem(curves[index].name, index)).IsOk());
@@ -117,11 +166,17 @@ Result<void> CheckCurveNames(Span<const Curve> curves, Allocator& scratch,
     SortNamedItems(names.View());
     uint32 later = 0;
     uint32 earlier = 0;
-    if (FindFirstDuplicate(names.View(), later, earlier)) {
-        return ClipInvalid(failure, ClipIssue::DuplicateCurve, later, earlier);
+    if (!FindFirstDuplicate(names.View(), later, earlier)) {
+        return;
     }
 
-    return Result<void>::Success();
+    // 번호가 가장 앞선 것을 먼저 알린다. 나머지는 이름 순이다.
+    AddClipIssue(issues, ClipIssue::DuplicateCurve, later, earlier);
+    for (usize at = 1; at < names.Size(); ++at) {
+        if (names[at].index != later && HasSameName(names[at], names[at - 1])) {
+            AddClipIssue(issues, ClipIssue::DuplicateCurve, names[at].index, names[at - 1].index);
+        }
+    }
 }
 
 // 원문 a와 b를 ASCII 소문자로 접은 byte로 비교한다(음수·0·양수 — 7.5절 6의 트랙 순서).

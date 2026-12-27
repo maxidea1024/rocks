@@ -24,7 +24,7 @@ public:
         double elapsed = 0.0;
         // 클립 재생 길이(초)다. NaN이면 아직 모른다(로드 대기).
         float playLength = 0.0f;
-        rocks::AnimationMode previousMode = rocks::AnimationMode::AnimationBlueprint;
+        rocks::AnimationMode previousMode = rocks::AnimationMode::AnimationGraph;
         bool looping = false;
     };
 

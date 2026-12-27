@@ -73,15 +73,18 @@ TEST(LayeredSurface_MaterialUse) {
     CHECK(classic.words == 4);
     CHECK(classic.writesStorage);
     CHECK(!classic.closures);
+    CHECK(classic.closureCount == 1);
 
     // 낸 머티리얼은 번역기가 센 단어 수와 해독 모델 집합이다.
     surface.layeredShadingModels = Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::ClearCoat);
+    surface.closureCount = 3;
     const render::LayeredMaterialUse layered =
         render::GetLayeredMaterialUse(Bit(ShadingModel::Cloth), surface);
     CHECK(layered.shadingModels == surface.layeredShadingModels);
     CHECK(layered.words == 20);
     CHECK(layered.writesStorage);
     CHECK(layered.closures);
+    CHECK(layered.closureCount == 3);
 
     // 두 단어(단순)여도 렌더 타깃 세 장이고 저장 이미지에는 쓰지 않는다.
     surface.uintPerPixel = 2;

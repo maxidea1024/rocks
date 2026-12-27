@@ -20,6 +20,14 @@ Result<void> SkeletonPose::SetJoints(const SkeletonPoseKey& key,
 
     Result<void> ready = transforms_.TryResize(joints.Size());
     if (ready) {
+        ready = bases_.TryResize(joints.Size());
+    }
+
+    if (ready) {
+        ready = references_.TryResize(joints.Size());
+    }
+
+    if (ready) {
         ready = byName_.Reserve(joints.Size());
     }
 
@@ -42,6 +50,18 @@ Result<void> SkeletonPose::SetJoints(const SkeletonPoseKey& key,
     return ready;
 }
 
+Result<void> SkeletonPose::SetReferences(Span<const Transform3f> references) noexcept {
+    if (references.Size() != joints_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize joint = 0; joint < references.Size(); ++joint) {
+        references_[joint] = references[joint].ToTransform();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> SkeletonPose::SetTransforms(Span<const Transform3f> transforms) noexcept {
     if (transforms.Size() != joints_.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -49,6 +69,7 @@ Result<void> SkeletonPose::SetTransforms(Span<const Transform3f> transforms) noe
 
     for (usize joint = 0; joint < transforms.Size(); ++joint) {
         transforms_[joint] = transforms[joint].ToTransform();
+        bases_[joint] = transforms_[joint];
     }
 
     return Result<void>::Success();
@@ -58,6 +79,8 @@ void SkeletonPose::Clear() noexcept {
     key_ = {};
     joints_.Clear();
     transforms_.Clear();
+    bases_.Clear();
+    references_.Clear();
     byName_.Clear();
 }
 

@@ -75,16 +75,18 @@ private:
     const char* needle_;
 };
 
-// 물리 장면이 있는 게임 World다.
+// 물리 장면이 있는 World다. 게임이면 play를 시작한다. 레벨을 저장하는 시험은 편집 World를 쓴다(게임
+// 중에 만든 Actor는 레벨과 함께 저장되지 않는다).
 struct SplineMeshWorld {
-    SplineMeshWorld() noexcept : types(allocator), modules(types, allocator) {
+    explicit SplineMeshWorld(WorldKind kind = WorldKind::Game) noexcept
+        : types(allocator), modules(types, allocator) {
         const bool registered = RegisterWorldIntegrationTypes(modules).IsOk();
         subsystemTypes[0] = PhysicsWorldSubsystem::Type();
         WorldDesc desc;
         desc.name = "SplineMeshes";
         desc.context = {0x53504c4dull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.kind = WorldKind::Game;
+        desc.kind = kind;
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, 1);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
@@ -92,7 +94,7 @@ struct SplineMeshWorld {
         }
 
         started = registered && world.Get() != nullptr && world->Initialize().IsOk() &&
-                  world->BeginPlay().IsOk();
+                  (kind != WorldKind::Game || world->BeginPlay().IsOk());
     }
 
     ~SplineMeshWorld() {

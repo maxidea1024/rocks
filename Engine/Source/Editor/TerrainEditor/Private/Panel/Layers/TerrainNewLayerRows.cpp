@@ -326,7 +326,7 @@ Result<void> TerrainNewLayerRows::AddInfoLine(Allocator& allocator, Row& row,
                  (void)self->mode_->NewLayers().Assign(now->layer.text.View(), asset);
              }
          }),
-         .filter = Delegate<bool(AssetId)>::CreateLambda([weak, layer](AssetId asset) noexcept {
+         .accepts = Delegate<bool(AssetId)>::CreateLambda([weak, layer](AssetId asset) noexcept {
              const SharedPtr<TerrainNewLayerRows> self = weak.Lock();
              const Row* now = self ? self->Find(layer) : nullptr;
              return now != nullptr &&

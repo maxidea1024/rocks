@@ -153,8 +153,7 @@ struct CookScene {
     }
 
     Result<ContentHash> Key(const LevelComponentCookInput& input) noexcept {
-        Array<uint8> buffer(TerrainAllocator());
-        NuggetKeyWriter writer(buffer);
+        NuggetKeyWriter writer;
         ObjectAccessScope scope(input.access);
         if (auto written = cooker.WriteComponentKey(writer, input); !written) {
             return Result<ContentHash>::Failure(written.Error());

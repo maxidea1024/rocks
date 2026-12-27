@@ -44,7 +44,7 @@ TEST(TerrainEditor_GrassBuildStoresMaps) {
     REQUIRE(!scene.renderer.waiting.IsEmpty());
     CHECK(scene.renderer.waiting[0].weightCount == GrassWeightCount);
     CHECK(scene.renderer.waiting[0].material == GrassGround);
-    CHECK(subsystem.NeedsEditorFrame());
+    CHECK(subsystem.WantsEditorFrame());
 
     // 결과가 오기 전에는 같은 것을 다시 요청하지 않는다.
     scene.builder.Tick();
@@ -142,7 +142,7 @@ TEST(TerrainEditor_GrassBuildWaitsForEdits) {
         TransactionScope scope(scene.editor.History(), "Sculpt");
         scene.builder.Tick();
         CHECK(scene.renderer.begins == begins);
-        CHECK(!scene.editor.scene.Subsystem().NeedsEditorFrame());
+        CHECK(!scene.editor.scene.Subsystem().WantsEditorFrame());
     }
 
     scene.builder.Tick();
@@ -569,16 +569,16 @@ TEST(TerrainEditor_GrassBuildSuspends) {
     REQUIRE(scene.ready);
     TerrainWorldSubsystem& subsystem = scene.editor.scene.Subsystem();
     scene.builder.Tick();
-    CHECK(scene.builder.PendingCount() == 2 && subsystem.NeedsEditorFrame());
+    CHECK(scene.builder.PendingCount() == 2 && subsystem.WantsEditorFrame());
     scene.builder.Suspend();
-    CHECK(!subsystem.NeedsEditorFrame());
+    CHECK(!subsystem.WantsEditorFrame());
     // 그동안 온 명령도 프레임을 다시 돌리지 않는다.
     scene.builder.RebuildAll();
-    CHECK(!subsystem.NeedsEditorFrame());
+    CHECK(!subsystem.WantsEditorFrame());
     scene.builder.Tick();
-    CHECK(subsystem.NeedsEditorFrame());
+    CHECK(subsystem.WantsEditorFrame());
     REQUIRE(scene.BuildAll());
-    CHECK(!subsystem.NeedsEditorFrame());
+    CHECK(!subsystem.WantsEditorFrame());
 }
 
 // 그리는 사이에 region이 내려가면 그 요청만 버리고, 남은 낡은 것으로 세지 않는다.

@@ -49,9 +49,13 @@ enum class ExchangeClass : uint8 {
     MaterialParameterCollection,
     PhysicalMaterial,   // 19.1절(개정 41)
     PhysicsAsset,       // 22.1절
-    LandscapeGrassType, // 23.1절(개정 81)
+    LandscapeGrassType, // 24.1절(개정 87)
     CurveFloat,         // 21.3절
     AnimMontage,        // 21.4절
+    BlendSpace,         // 23.2절
+    BlendSpace1D,
+    AimOffsetBlendSpace,
+    AimOffsetBlendSpace1D,
     Unsupported
 };
 
@@ -71,17 +75,18 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexc
 // 묶음·기존 에셋에 없는 Hard 대상을 엔진 기본값으로 비워 둘 수 있는 클래스(텍스처 5종·머티리얼
 // 계열 — Material·MaterialInstanceConstant·MaterialFunction·MaterialFunctionInstance·
 // MaterialParameterCollection, 물리 재질 — 19.1절 5번, CurveFloat — 21.3절, 지형 grass 종류 —
-// 23.3절)면 참이다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
+// 24.3절)면 참이다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept;
 
 // owner의 Hard 의존 target이 없을 때 그 참조를 비우고 임포트를 계속할 수 있으면 참이다. 대상이
 // 바꿀 수 있는 클래스이거나, 지형 grass 종류의 메시다(메시 없는 variety는 그리지 않을 뿐이다 —
-// 23.3절).
+// 24.3절).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableDependency(ExchangeClass owner,
                                                               ExchangeClass target) noexcept;
 
-// 임포터가 참조로 옮기는 대상 클래스면 참이다. 거짓인 대상(Unsupported, AnimMontage — notify 속성만
-// 가리키고 그 속성은 버린다)을 가리키는 의존은 임포트 순서와 누락 판정에 쓰지 않는다(9.3절).
+// 임포터가 참조로 옮기는 대상 클래스면 참이다. 거짓인 대상(Unsupported와, notify 속성만 가리키고 그
+// 속성은 버리는 AnimMontage와 Blend Space 넷)을 가리키는 의존은 임포트 순서와 누락 판정에 쓰지
+// 않는다(9.3절).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReferenceTarget(ExchangeClass type) noexcept;
 
 // blob 배치다(3.3절). 앞 7개는 고정 크기 원소, 뒤 3개는 가변 길이 배치(MeshAnimationAssets

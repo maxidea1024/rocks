@@ -11,5 +11,7 @@
     "OpenGL": {"formats": ["GLES31_PC"]}
   },
   // Every static mesh gets a distance field, which the Radia stages need (Docs/Design/Renderer 37.5a).
-  "meshDistanceFields": {"generate": true}
+  "meshDistanceFields": {"generate": true},
+  // Rays evaluate materials where they hit (Docs/Design/RayScene 8.3.4).
+  "shaderSettings": {"rayHitMaterials": true}
 }

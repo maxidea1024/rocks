@@ -11,6 +11,7 @@
 // 렌더러가 쓴 로그를 세는 시험 도구다.
 //
 //   CapturedLogs logs;
+//   LogInstallScope installed(logs.logs);
 //   ... 렌더러 코드 ...
 //   CHECK(logs.Count(LogLevel::Error, "GPU Scene is full: ...") == 1);
 namespace rocks::renderer_test {
@@ -51,7 +52,8 @@ public:
     uint32 count = 0;
 };
 
-// 시험 동안 Manual LogSystem에 capture를 붙여 설치한다.
+// capture를 붙여 시작한 Manual LogSystem이다. 시험이 LogInstallScope로 설치한다(설치하지 않으면
+// 아무 로그도 세지 않는다).
 struct CapturedLogs {
     CapturedLogs() noexcept : logs(allocator, MakeConfig()) {
         {

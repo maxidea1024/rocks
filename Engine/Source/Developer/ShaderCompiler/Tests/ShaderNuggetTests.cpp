@@ -58,7 +58,8 @@ TEST(ShaderNugget_ValueTableIsFixed) {
     CHECK(static_cast<uint32>(ShaderNuggetValue::BindingLayout) == 1);
     CHECK(static_cast<uint32>(ShaderNuggetValue::GlesCopyTable) == 2);
     CHECK(static_cast<uint32>(ShaderNuggetValue::DebugSymbols) == 3);
-    CHECK(ShaderNuggetValueCount == 4);
+    CHECK(static_cast<uint32>(ShaderNuggetValue::Statistics) == 4);
+    CHECK(ShaderNuggetValueCount == 5);
     CHECK(NuggetBucketShader == StringView("shader"));
 }
 
@@ -69,10 +70,11 @@ TEST(ShaderNugget_ValuesRoundTrip) {
     values.Set(ShaderNuggetValue::BindingLayout, Bytes({4, 5}));
     values.Set(ShaderNuggetValue::Code, Bytes({1, 2, 3}));
     values.Set(ShaderNuggetValue::DebugSymbols, Array<uint8>(TestAllocator()));
+    values.Set(ShaderNuggetValue::Statistics, Bytes({6}));
     Array<NuggetValue> record(TestAllocator());
     REQUIRE(MoveShaderValuesToNugget(values, record));
-    CHECK(values.present == 0 && values.code.IsEmpty());
-    REQUIRE(record.Size() == 3);
+    CHECK(values.present == 0 && values.code.IsEmpty() && values.statistics.IsEmpty());
+    REQUIRE(record.Size() == 4);
     CHECK(record[0].id == 0 && SameBytes(record[0].bytes, {1, 2, 3}));
     CHECK(record[1].id == 1 && SameBytes(record[1].bytes, {4, 5}));
     CHECK(record[2].id == 3 && record[2].bytes.IsEmpty());
@@ -83,6 +85,7 @@ TEST(ShaderNugget_ValuesRoundTrip) {
     CHECK(back.Has(ShaderNuggetValue::BindingLayout) && SameBytes(back.bindingLayout, {4, 5}));
     CHECK(!back.Has(ShaderNuggetValue::GlesCopyTable));
     CHECK(back.Has(ShaderNuggetValue::DebugSymbols) && back.debugSymbols.IsEmpty());
+    CHECK(back.Has(ShaderNuggetValue::Statistics) && SameBytes(back.statistics, {6}));
 
     // Code 없는 job은 게시하지 않는다.
     ShaderJobValues noCode(TestAllocator());
@@ -112,7 +115,7 @@ TEST(ShaderNugget_DamagedRecordsAreRejected) {
     Array<NuggetValue> noCode = record({1, 2});
     CHECK(MoveShaderValuesFromNugget(noCode, out).Error() == ErrorCode::NotFound);
     // 모르는 번호·중복·오름차순 아님.
-    Array<NuggetValue> unknown = record({0, 4});
+    Array<NuggetValue> unknown = record({0, ShaderNuggetValueCount});
     Array<NuggetValue> duplicate = record({0, 1, 1});
     Array<NuggetValue> unsorted = record({0, 2, 1});
     for (Array<NuggetValue>* bad : {&unknown, &duplicate, &unsorted}) {

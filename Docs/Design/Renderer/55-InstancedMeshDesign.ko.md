@@ -172,7 +172,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | 물체별 반투명 그림자, inset 그림자 | 합친 경계로 그림자 하나 |
 | 편집 picking | GPU 행 → (장면 인스턴스 id, 자리). `editorPickInstanceIds_`의 행마다의 값에 자리를 더하고, 결과에 `instanceSlot`과 그린 때의 세대를 담는다 |
 | 편집 선택 외곽선, custom depth | 묶음이 선택되거나 켜졌으면 보이는 chunk 모두 |
-| VCT 복셀화 | chunk마다 page와 겹치는지 보고 겹친 구간만 넣는다. 다시 그릴 영역도 바뀐 chunk의 상자만 표시한다(`VoxelMeshTracker`) |
+| VCT 복셀화 | chunk마다 page와 겹치는지 보고 겹친 구간만 넣는다. 다시 그릴 영역도 바뀐 chunk의 상자만 표시한다(`VoxelGroupTracker`) |
 | path tracing | 인스턴스마다 TLAS 항목 하나. BLAS는 공유 |
 | 거리장(`DistanceFieldScene`), Radia(`RadiaScene`) | 인스턴스마다 물체 하나(UE와 같다). 번호를 (행, 자리)로 찾는다(`SceneInstanceMap`). `affectDistanceFieldLighting`이 꺼진 묶음(grass 기본)은 넣지 않는다 |
 | Polyte 인스턴스 cull(`PolyteInstanceCull`) | 그릴 인스턴스마다 후보 하나다. 정점 셰이더로 버리는 길이 없으므로 이 셰이더가 `InstanceInDrawDistance`를 부른다. candidate 행 번호는 24 bit다(16 Mi). 그래서 묶음 전체의 GPU 행도 그 안이어야 한다(`render.gpu_scene.max_instances` 2 Mi라 지금은 남는다) |
@@ -187,13 +187,14 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 - **picking.** hit proxy 값은 GPU 행이라 셰이더는 그대로다. "GPU 행 → id" 버퍼의 칸을 둘에서 넷으로 늘린다: (장면 행, generation, 자리, 자리 세대). 묶음이 아닌 행은 뒤의 둘이 0이다(자리 세대는 1부터다). 결과 항목도 이 넷을 담고 섹션 번호가 뒤에 붙는다(형식 5 — 49.4절). 사각형은 (인스턴스, 자리)의 집합이라 같은 인스턴스 id가 자리마다 온다. 받는 쪽은 결과의 `instanceSlots`로 자리를 알고, 세대가 다르면 버린다. 레벨 편집기는 `InstancedStaticMeshComponent::FindInstance`로 그 자리가 아직 같은 인스턴스인지 본다. 아니면 아무것도 고르지 않는다.
 - **물체별 반투명 그림자.** 묶음 하나가 합친 경계로 그림자 하나를 갖고, 모든 인스턴스를 그린다. 거리로 버리는 것은 정점 셰이더다. 카메라는 화면 view의 묶음(그림자 묶음 0) 전부이고 `ShadowInstanceDistanceViews`가 고른다. self-shadow를 찾는 식은 GPU 행 하나가 아니라 구간이다: 그림자 테이블 행 8이 `(atlas, 광원 행, GPU 행 수, 첫 GPU 행)`이고 셰이더는 구간 안인지 본다.
 - **VCT 복셀화.** 점유와 다시 만들기의 단위가 인스턴스다. 화면 pass의 chunk 상자에는 GPU 판정이 뒤따르지만 VCT에는 없다. 자리 순서가 공간과 무관한 묶음은 chunk 상자가 묶음 전체만 해서, 상자로 점유하면 빈 페이지가 brick을 차지하고 인스턴스 하나만 움직여도 창 전체를 다시 만든다(개정 743).
-  - `VoxelPageCounts`(`Renderer/VoxelPageCounts.h`)가 층마다 창 안 페이지에 닿는 상자를 센다. 상자가 들어오거나 나갈 때 그 상자가 닿는 칸만 고치고 dirty나 stale을 표시한다. 바뀐 것이 없는 프레임의 비용은 인스턴스 수와 무관하다. 창이 움직인 단계만 모든 상자를 다시 세고, chunk 상자가 그 창에 닿지 않으면 건너뛴다. `VoxelClipmap`은 이 수(`windowCounts`)와 표시(`MarkPages`)를 받는다. 낱개 행도 같은 길이다.
-  - `VoxelMeshTracker`는 묶음의 자리마다 world 상자(primitive 원점 기준 float, 24 byte, 최대 WPO 변위를 더한 값)를, chunk마다 모양 해시(점유 bit와 local 행렬)와 값 해시(random과 custom data)를 기억한다. 행 전체 값(primitive 행렬, 메시와 그 상자, section, 층, WPO 여유)이 바뀌면 모든 자리의 옛 상자와 새 상자가 대상이다. 갱신만 왔으면 `ChangedSlots`의 chunk만 해시를 다시 구하고, 다른 chunk에서 바뀐 자리만 고친다. 한 프레임이라도 건너뛰었으면 바뀐 자리를 모르므로 해시가 다른 chunk의 모든 자리를 고친다.
-  - 모양은 그대로이고 random, custom data, 머티리얼만 바뀐 자리는 stale(예산이 남을 때 다시 만듦)로 둔다. opacity는 그대로이고 재질 voxel만 달라지기 때문이다. 머티리얼을 바꾸면 `DirtyFrame`이 오르지 않으므로 행 전체 값은 프레임마다 비교한다.
-  - 두 층의 dirty 페이지를 먼저 고르고, 남는 예산으로 stale 페이지를 고른다. 두 단계 모두 동적 층이 4분의 1까지 먼저 가져간다.
-  - page마다 상자가 닿는 자리를 `VisibleInstances`로 만든다(`VisibleInstanceChunk::slots`). 불투명도와 재질 voxel이 이 목록을 같이 쓴다. 불투명도는 section마다 dispatch 하나가 그 page의 인스턴스를 모두 그린다. 인스턴스마다의 행렬은 버퍼(`voxelInstances`)로 준다.
-  - 재질 voxel의 인스턴스 목록 상한은 view pass와 같다(`Renderer::MaxInstanceIndices`). 앞선 page들이 목록을 다 써서 인스턴스가 빠진 page는 stale로 남긴다. 혼자서도 상한을 넘는 page는 다시 만들어도 같으므로 Warning만 낸다.
-  - GPU 행을 기다리는 행(묶음은 구간이 자리 수보다 짧은 행)은 재질 voxel에서 빠진다. 그 행을 적어 두고, 행을 받은 프레임에 그 행이 닿는 page를 한 번 stale로 둔다. 기다리는 동안 page를 되풀이해 만들지 않는다. 낱개 행도 같다.
+  - `VoxelPageCounts`(`Renderer/VoxelPageCounts.h`)가 층마다 창 안 페이지에 닿는 상자를 센다. 상자가 들어오거나 나갈 때 그 상자가 닿는 칸만 고치고 dirty나 stale을 표시한다. 바뀐 것이 없는 프레임의 비용은 인스턴스 수와 무관하다. 창이 움직인 단계만 모든 상자를 다시 세고, chunk 상자가 그 창에 닿지 않으면 건너뛴다. `VoxelClipmap`은 층마다의 수(`staticCounts`, `movableCounts`)와 표시(`MarkPages`)를 받는다. 낱개 행은 이 길이 아니라 `VoxelRowTracker`와 clipmap의 행 목록을 쓴다(36.7.3절, 개정 906).
+  - `VoxelGroupTracker`는 묶음의 자리마다 world 상자(primitive 원점 기준 float, 24 byte, 최대 WPO 변위를 더한 값)를, chunk마다 모양 해시(점유 bit와 local 행렬)와 값 해시(random과 custom data)를 기억한다. 행 전체 값(primitive 행렬, 메시와 그 상자, section, 층, WPO 여유)이 바뀌면 모든 자리의 옛 상자와 새 상자가 대상이다. primitive의 움직임은 가장 세밀한 voxel의 4분의 1(`VoxelRowMoveThreshold`)을 넘을 때만 넣는다. 갱신만 왔으면 `ChangedSlots`의 chunk만 해시를 다시 구하고, 다른 chunk에서 바뀐 자리만 고친다. 한 프레임이라도 건너뛰었으면 바뀐 자리를 모르므로 해시가 다른 chunk의 모든 자리를 고친다.
+  - 모양은 그대로이고 random, custom data, 머티리얼만 바뀐 자리는 stale로 표시한다. opacity는 그대로이고 재질 voxel만 달라지기 때문이다. 머티리얼을 바꾸면 `DirtyFrame`이 오르지 않으므로 행 전체 값은 프레임마다 비교한다. 머티리얼 값만 바뀐 것은 낱개 행처럼 `VoxelRowMaterialInterval` 프레임에 한 번까지다.
+  - 갱신할 페이지는 36.7.3절의 순서(기다린 시간과 비용)로 고른다. clipmap에는 stale 단계가 따로 없으므로 stale 표시도 dirty로 둔다(개정 906).
+  - 너무 빨라 voxel이 따라가지 못하는 묶음은 낱개 행과 같은 규칙(`VoxelRowMotion` — 36.8절)으로 통째로 뺀다. 재는 상자는 묶음의 합친 local 상자다.
+  - page마다 상자가 닿는 자리를 `VisibleInstances`로 만든다(`VisibleInstanceChunk::slots`). 불투명도와 재질 voxel이 이 목록을 같이 쓴다. 인스턴스가 64개 이하이고 메시에 삼각형 묶음이 있으면 인스턴스마다 겹치는 묶음만 그린다(36.7.2절). 많으면 고르는 비용이 더 크므로 section마다 dispatch 하나가 그 page의 인스턴스를 모두 그린다. 인스턴스마다의 행렬은 버퍼(`voxelInstances`)로 준다.
+  - 재질 voxel의 인스턴스 목록 상한은 view pass와 같다(`Renderer::MaxInstanceIndices`). 앞선 page들이 목록을 다 써서 인스턴스가 빠진 page는 dirty로 남긴다. 혼자서도 상한을 넘는 page는 다시 만들어도 같으므로 Warning만 낸다.
+  - GPU 행을 기다리는 행(묶음은 구간이 자리 수보다 짧은 행)은 재질 voxel에서 빠진다. 그 행을 적어 두고, 행을 받은 프레임에 그 행이 닿는 page를 한 번 다시 만든다. 기다리는 동안 page를 되풀이해 만들지 않는다. 낱개 행도 같다.
   - 할당이나 그래프 실패로 중간에 그만둔 프레임이 있으면 다음 프레임에 clipmap과 atlas를 처음부터 만든다. 고른 page를 만들지 못한 채 잃지 않게 하려는 것이다.
   - `RenderInstanceNoDistanceField`나 `RenderInstanceNoDynamicIndirect`인 행은 넣지 않는다(낱개도). 거리장과 Radia 장면의 규칙과 같다(MRD42).
 - **`MeshPass` 시험.** 시험이 `MeshPass`마다 어떤 규칙으로 묶음을 그리는지 `switch`로 적는다(`default`가 없어 새 값을 더하면 컴파일되지 않는다). 화면 pass는 묶음의 모든 인스턴스가 묶음에 들어가는지 확인한다.

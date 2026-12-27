@@ -4,6 +4,8 @@
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 0
+// 생성 원문의 closure 함수를 컴파일한다(closure를 낸 머티리얼만).
+#define MATERIAL_PASS_LAYERED_SURFACE 1
 // 정점 입력 Polyte가 타일 대신 삼각형을 그린다.
 #define MESH_PASS_POLYTE_RASTER 1
 #define MESH_PASS_POLYTE_EVERY_SECTION 1

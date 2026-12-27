@@ -25,11 +25,11 @@
 
 ### 9.2 결정
 
-1. **축소기가 없으면 UE의 "없음" 모양이다.** Rocks에는 메시 축소기가 없다(MeshAnimationAssets 4.2절 — 축소 설정은 보존만 한다). 축소 설정을 고쳐도 결과가 바뀌지 않거나 `UnsupportedSetting` 경고만 난다. 고칠 수 있게 두면 되는 일처럼 보이므로 UE처럼 숨긴다.
-   - 판정은 MeshTools `IsMeshReductionAvailable()` 하나다. 축소기가 생길 때까지 거짓이다.
-   - `MeshDetailsLayout::StartArgs::reductionAvailable`로 받는다. 창은 위 함수 값을 주고, 시험은 참도 준다.
+1. **축소기가 없는 종류는 UE의 "없음" 모양이다.** 정적 메시 축소기는 생겼고(18장) 스킨 메시는 아직 없다. 결과가 바뀌지 않는 설정을 고칠 수 있게 두면 되는 일처럼 보이므로 UE처럼 숨긴다.
+   - 판정은 MeshTools `IsStaticMeshReductionAvailable()`(참)·`IsSkeletalMeshReductionAvailable()`(거짓)이다.
+   - `MeshDetailsLayout::StartArgs::reductionAvailable`로 받는다. 창은 종류에 맞는 함수 값을 주고, 시험은 둘 다 준다.
    - 8.7절 4의 스킨 메시 축소 묶음에도 이 조건을 더한다.
-2. **모으는 것은 정적 메시 빌드 설정이다.** 축소 설정과 LOD 수는 축소기 단계(MX2c4)에서 더한다. 모으는 틀은 그때 그대로 쓴다.
+2. **모으는 것은 정적 메시의 빌드 설정, 축소 설정, LOD 수, Polyte 설정이다**(뒤의 셋은 18장).
 3. **모은 값의 자리는 `MeshDetailsLayout`이다.** 창이 살아 있는 동안 남고, LOD를 바꿔 보거나 다시 지어도 남는다. UE는 LOD 범주를 숨기기만 하지만 Rocks는 다시 짓기 때문이다(8.7절 2).
 4. **행은 사용자 정의 행이다.** UE도 필드 행이 아니라 `AddCustomRow`다. 필드 경로 행(ST6d7)은 문서에 바로 쓰므로 맞지 않는다. 이름과 범위는 필드 메타데이터에서 읽는다(스킨 메시 행과 같은 출처 — 글을 두 번 적지 않는다).
 
@@ -40,7 +40,7 @@
 | MX2c1 | 정적 메시 LOD Settings 범주(순서·Number of LODs·Auto Compute·Apply Changes), 빌드 묶음 모으기와 적용(9.4–9.6절), 축소기 조건 | MX2b4 |
 | MX2c2 | 창 닫기·에디터 끝내기 때 묻기(9.7절 — 요청 MXR13) | MX2c1 |
 | MX2c3 | 정적 메시 Remove LOD 단추(9.8절 — 요청 MXR14) | MX2c1 |
-| MX2c4 | 축소 묶음, Number of LODs 켜기, 스킨 메시 Apply Changes·Regenerate(9.9절) | 메시 축소기 |
+| MX2c4 | 정적 메시의 축소 묶음, Number of LODs 켜기, 줄인 LOD의 섹션, Polyte 설정 모으기(18장) | 정적 메시 축소기(끝) |
 
 ### 9.4 LOD Settings 범주(정적 메시)
 
@@ -51,16 +51,15 @@
 | 1 | `LODGroup` | 경로 행 `lodGroup` | 문서가 읽기 전용이 아닐 때 |
 | 2 | `MinLOD` | 경로 행 `minLod` | LOD가 둘 이상 |
 | 3 | `NumStreamedLODs` | 경로 행 `numStreamedLods` | LOD가 둘 이상 |
-| 4 | `NumberOfLODs` | "Number of LODs" 숫자 칸(1–`StaticMeshMaxLods`) | MX2c4 전에는 늘 꺼짐 |
+| 4 | `NumberOfLODs` | "Number of LODs" 숫자 칸(1–`StaticMeshMaxLods`) | LOD가 있을 때(18.4절) |
 | 5 | `AutoComputeLOD` | "Auto Compute LOD Distances" 체크 | 문서가 읽기 전용이 아닐 때 |
 | 6 | `ApplyChanges` | "Apply Changes" 단추(왼쪽 정렬) | 적용할 것이 있을 때 |
 
 - **읽기 전용 문서**에서는 이 범주의 모든 행이 꺼진다. 사용자 정의 행은 Inspector가 대신 꺼 주지 않으므로 행의 `enabled`가 문서 상태를 본다.
 
 - "LOD Import"는 MX2d다. LOD Group을 고를 때 그룹 기본값으로 덮어쓰는 동작(S 4423행)은 메시 LOD 그룹 테이블이 생길 때다.
-- **Number of LODs 툴팁**(축소기 없음 — S 4666행): "Auto mesh reduction is unavailable! Please provide a mesh reduction interface such as Simplygon to use this feature or manually import LOD levels." Rocks에는 Simplygon 연결이 없으므로 "Automatic mesh reduction is not available. Import LOD levels instead."로 쓴다.
 - **Auto Compute**(S 4473행): 끄면 계산하던 화면 크기를 각 LOD 기본값에 옮겨 쓴다. LOD 0은 1.0, 나머지는 `StaticMeshAutoScreenSizes` 값이다. 켤 때는 체크만 바꾼다.
-  - 빌드 결과는 필요 없다. 축소기가 없는 동안 이 함수는 LOD 번호만으로 값을 정한다(UE는 축소 오차도 본다 — SM 3105행, MX2c4에서 함께 본다).
+  - 줄인 LOD가 있으면 쿠킹 결과의 값을 옮긴다(18.2절 3).
   - 체크와 화면 크기는 `EditFields` 한 번이다. 필드는 `autoComputeLodScreenSize`·`sourceLods`, 제목은 "Set Auto Compute LOD Distances"다.
   - 되돌리기 화살표는 없다(UE `AddCustomRow`와 같다).
 - `sourceLods` 기본 필드 행은 이제 정적 메시에서도 숨긴다(8.7절 6의 임시 상태 끝).
@@ -126,7 +125,7 @@
    - 그 LOD의 섹션 정보를 지우고, 뒤 LOD의 섹션 정보 번호를 하나 당긴다(SM 6005행).
    - 뒤 LOD의 `reduction.baseLod`가 지운 번호보다 크면 하나 줄인다. 지운 번호와 같으면 남은 LOD 가운데 바로 앞의 직접 만든 LOD를 쓴다(9.9절 2와 같은 규칙 — 생성 LOD를 다시 줄이지 않는다). 없으면 LOD 0이다. UE 정적 메시는 고치지 않아 없는 LOD나 자기보다 뒤 LOD를 가리킬 수 있다.
    - 결과는 늘 0 이상, 그 LOD 번호 이하다. 원래 값이 범위 밖이어도 자른다.
-   - 축소 비율은 고치지 않는다. UE 스킨 메시는 기준 LOD가 바뀌면 비율도 나누지만(`LODUtilities.cpp` 351행), 축소기가 없는 동안은 보존 값이다. MX2c4에서 다시 본다.
+   - 기준이 바뀐 LOD의 축소 비율은 결과의 크기가 남도록 고친다(18.2절 4).
    - `minLod`·`numStreamedLods`·`lodForCollision`은 고치지 않는다(UE와 같다).
    - LOD 0이거나 없는 번호면 InvalidArgument다.
 4. LOD 수가 바뀌므로 모은 값은 버린다(9.6절 5). UE도 버린다.
@@ -138,18 +137,15 @@
 
 ### 9.9 축소기 뒤에 할 일(MX2c4)
 
-정적 메시 축소기는 생겼고 쿠킹이 이미 쓴다([MeshAnimationAssets 5.7절](../MeshAnimationAssets/05-StaticMesh.ko.md), 렌더 세션). 스킨 메시 축소기는 뒤 단계다. 아래를 만드는 단계가 `IsMeshReductionAvailable()`을 참으로 바꾼다.
+정적 메시의 축소 묶음, LOD 수, 줄인 LOD의 섹션 정보, Polyte 설정 모으기는 [18장](18-MX2c4Reduction.ko.md)이다. 스킨 메시는 축소기가 생기는 단계가 한다.
 
-1. **정적 축소 묶음**(S 1385–1740행): Termination, Percent Triangles, Max Triangles Count, Percent Vertices, Max Vertices Count, Welding Threshold, Base LOD, Apply Changes. 비율은 0–100으로 보인다. Base LOD 상한은 원본이 있으면 그 LOD 번호, 없으면 하나 앞이다.
-2. **LOD 더하기**(SM 5946행 `SetNumSourceModels`): 새 LOD의 `baseLod`는 바로 앞의 직접 만든 LOD이고, 삼각형 비율은 `0.5^(번호 − baseLod)`다. 줄이면 9.8절 3처럼 섹션 정보를 지운다.
-3. **섹션 정보**: 쿠킹은 줄인 LOD의 섹션이 표에 모두 있을 때만 그 항목을 쓰고, 아니면 기준 LOD의 값을 쓴다(MeshAnimationAssets 5.7.2절). 그래서 줄인 LOD의 섹션 하나를 고치면 빠진 섹션도 기준의 값으로 함께 채우고, Details는 기준의 값을 보인다. 이 단계 전에는 앞 LOD를 줄이는 정적 LOD에서 섹션 하나만 고친 값이 쿠킹에 쓰이지 않는다.
-4. **스킨 메시**: LOD 수를 모아 Apply Changes로 쓴다. 적용할 것이 없으면 단추 글이 "Regenerate"이고 LOD를 다시 만든다. LOD가 하나이고 적용할 것이 없으면 글은 "Apply Changes"이고 꺼진다.
+- **스킨 메시**: LOD 수를 모아 Apply Changes로 쓴다. 적용할 것이 없으면 단추 글이 "Regenerate"이고 LOD를 다시 만든다. LOD가 하나이고 적용할 것이 없으면 글은 "Apply Changes"이고 꺼진다.
 
 ### 9.10 UE와 다른 점
 
 1. Apply Changes가 실행 취소된다(UE는 기록하지 않는다).
 2. LOD를 바꿔 보거나 섹션을 고쳐도 모은 값이 남는다. UE는 Details를 다시 짓는 편집이면 버린다.
-3. **Polyte 설정**은 UE에서 모았다가 적용하지만(`NaniteSettings->IsApplyNeeded`) Rocks는 바로 쓴다. 지금은 보존 값이라 빌드하지 않기 때문이다. Polyte 빌드가 생길 때 함께 옮긴다.
+3. 정적 메시의 **Polyte 설정**도 UE처럼 모았다가 적용한다(18.7절). 스킨 메시는 보존 값이라 바로 쓴다.
 4. `distanceFieldReplacementMesh`는 UE에서 LOD마다 있는 빌드 설정이지만 Rocks는 메시 필드다(MeshAnimationAssets 4.1절). 그래서 "Build Settings" 범주의 필드 행으로 남고 바로 쓴다.
 5. "UE4 Compatible UVs" 행이 없다(그 설정이 없다 — MeshAnimationAssets 4.1절).
 6. Auto Compute 바꾸기도 실행 취소된다(UE는 `Modify`만 부른다 — S 4477행).

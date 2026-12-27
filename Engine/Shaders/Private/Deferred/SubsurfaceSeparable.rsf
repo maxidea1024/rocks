@@ -199,6 +199,16 @@ float4 SubsurfaceInputSample(float2 uv) {
     return subsurfaceInput.SampleLevel(subsurfaceInputSampler, clamped, 0.0);
 }
 
+// 분리형 커널의 표본 하나다(a = 0…커널 크기 ÷ 표 최댓값). 화소별 산란은 표 대신 거리에서 적분한다.
+float4 SubsurfaceSeparableKernel(bool perPixel, float3 distanceMm, uint row, uint index) {
+    float4 kernel = SubsurfaceProfileTexel(SubsurfaceSeparable.controls.z + index, row);
+    [branch] if (perPixel) {
+        kernel = SubsurfacePerPixelKernel(distanceMm, index, SubsurfaceSeparable.controls.w);
+    }
+
+    return kernel;
+}
+
 [numthreads(64, 1, 1)]
 void SubsurfaceSeparableCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const int2 pos = SubsurfaceSeparablePixel(groupId.x, groupIndex);
@@ -218,22 +228,24 @@ void SubsurfaceSeparableCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV
         // 세기(UE GetSubsurfaceStrength)와 중심 profile(UE GetGBufferData)은 자르지 않은 UV의 장면 GBuffer다.
         const int2 centerTexel = SubsurfaceSceneTexel(bufferUv);
         const float4 centerData = gbufferD.Load(int3(centerTexel, 0));
-        const float strength = SubsurfaceIsProfileTexel(centerTexel) ? centerData.a : 0.0;
+        const uint profile = SubsurfaceProfileNumber(centerData.r);
+        const bool perPixel = SubsurfaceIsPerPixel(profile);
+        const float3 distanceMm = DecodeSubsurfaceScatterDistance(centerData.gba);
+        const float radiusScale = perPixel ? 1.0 : centerData.a;
+        const float strength = SubsurfaceIsProfileTexel(centerTexel) ? radiusScale : 0.0;
         const float4 kernelStep = SubsurfaceSeparable.kernelStep;
         const float2 finalStep = kernelStep.z / outDepth * kernelStep.xy * strength;
-        const uint profile = SubsurfaceProfileNumber(centerData.r);
         const uint row = SubsurfaceProfileRow(centerData.r);
-        const uint kernelColumn = SubsurfaceSeparable.controls.z;
         const uint kernelCount = SubsurfaceSeparable.controls.w;
         const float3 initial = float3(SubsurfaceInitialColorInvDiv, SubsurfaceInitialColorInvDiv, SubsurfaceInitialColorInvDiv);
-        const float3 centralWeight = SubsurfaceProfileTexel(kernelColumn, row).rgb;
+        const float3 centralWeight = SubsurfaceSeparableKernel(perPixel, distanceMm, row, 0u).rgb;
         float3 colorInvDiv = initial + centralWeight;
         float3 colorAccum = colorM.rgb * centralWeight;
-        const float3 boundaryBleed = SubsurfaceProfileTexel(SubsurfaceBoundaryColorBleedColumn, row).rgb;
+        const float3 boundaryBleed = SubsurfaceBoundaryColorBleed(profile);
         const float followSurface = SubsurfaceFollowSurfaceNumerator / SubsurfaceFollowSurfaceDenominator * kernelStep.w;
         [loop] for (uint index = 1u; index < kernelCount; ++index) {
             // 커널 a = 0…커널 크기(UE TableMax (1, 1, 1, SUBSURFACE_KERNEL_SIZE))다.
-            const float4 kernel = SubsurfaceProfileTexel(kernelColumn + index, row);
+            const float4 kernel = SubsurfaceSeparableKernel(perPixel, distanceMm, row, index);
             const float2 offset = kernel.a * SubsurfaceKernelSize * finalStep;
             float4 localAccum = float4(0.0, 0.0, 0.0, 0.0);
             [unroll] for (int side = -1; side <= 1; side += 2) {

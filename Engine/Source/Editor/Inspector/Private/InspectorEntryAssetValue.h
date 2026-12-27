@@ -19,7 +19,7 @@ class InspectorEntryAssetValue : public InspectorAssetValue {
 public:
     InspectorEntryAssetValue(Allocator& allocator, const InspectorAssetContext& context,
                              TypeId allowedType, bool allowClear, Delegate<bool()>&& enabled,
-                             Delegate<bool(AssetId)>&& filter = {}) noexcept;
+                             Delegate<bool(AssetId)>&& accepts) noexcept;
 
     bool IsReadOnly() const noexcept override;
     bool IsClearable() const noexcept override;
@@ -40,7 +40,7 @@ protected:
     Result<AssetId> CurrentAsset() const noexcept;
     // 허용 타입 lease다(0이면 빈 lease — 모든 타입). 오류: 세션 없음 NotReady, 타입 조회 오류.
     Result<TypeLease> Expected() const noexcept;
-    // expected로 고르는 조건이다(expected가 살아 있는 동안 쓴다).
+    // expected와 accepts_로 고르는 조건이다(이 객체와 expected가 살아 있는 동안 쓴다).
     InspectorAssetTarget TargetFor(const Result<TypeLease>& expected) const noexcept;
 
     Allocator& allocator_;
@@ -48,8 +48,7 @@ protected:
     TypeId allowedType_{};
     bool allowClear_ = true;
     Delegate<bool()> enabled_;
-    // 타입이 맞는 에셋을 더 거른다. 묶이지 않으면 거르지 않는다.
-    Delegate<bool(AssetId)> filter_;
+    Delegate<bool(AssetId)> accepts_;
 };
 
 // 칸 하나의 메뉴와 줄이다.

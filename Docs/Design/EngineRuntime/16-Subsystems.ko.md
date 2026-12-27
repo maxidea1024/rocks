@@ -46,6 +46,7 @@
 
 - **Tick하는 WorldSubsystem.** `WorldSubsystem`의 `IsTickable()`·`TickWhenPaused()`·`OnTick(World&, const TickContext&)`(구현 S8). LateUpdate 시작 엔진 단계 `TickableSubsystems`(15.4절)에서 World가 초기화 순서대로 먼저 부르고, 그 자리에 등록된 콜백(`SetEngineStage`)은 그 뒤에 부른다. World가 Initialized·Playing일 때만 실행하고 pause 중에는 `tickWhenPaused`가 참인 것만 unscaled delta로 실행한다(UE `ETickableTickType`·`IsTickableWhenPaused`).
 - **편집 World의 Tick**(2026-12-24, ERD202). `TickInEditor()`가 참인 tickable Subsystem은 Tick하지 않는 World에서도 `World::UpdateEditorFrame`마다 `OnTick`을 받는다(UE `IsTickableInEditor`). 자리는 넘긴 지연 변경을 적용한 뒤, 시스템 상태를 다시 보내기 전이다. 시간은 그 프레임의 시계 값이다. 기본은 거짓이다. 디버그 선과 글자가 쓴다. 이것이 없으면 편집 World에 그린 선과 글자가 사라지지 않고 상한까지 쌓인다.
+- **편집 프레임 청하기**(2026-12-26, ERD250). 편집기는 할 일이 없으면 쉰다. `TickInEditor()`인 Subsystem이 여러 프레임에 나누어 일하거나 방금 그린 것을 바꿨으면 `WantsEditorFrame()`으로 하나 더 청한다. `World::HasPendingFrameUpdates()`가 이것을 세므로 편집기가 깨어 있고, 레벨 뷰포트는 Realtime이 꺼져 있어도 다시 그린다. 멈춘 World에서 돌지 않는 Subsystem의 요청은 세지 않는다. 일이 끝나면 거짓이어야 한다.
 - 늦은 추가가 없으므로 보충 호출은 필요 없다(동적 추가를 들일 때 UE처럼 보충한다).
 
 ### 16.6 시험(완료 조건)
@@ -103,6 +104,7 @@
 
 | ERD195 | WorldSubsystem tick 함수(`RegisterSubsystemTickFunction`·`OnTickFunction`). Actor·Component 대상 항목과 같은 스케줄러·pause 정책을 쓴다(`TickTarget.slot`, 선행 의존 없음) | UE World 관리자 `FTickFunction`(Actor 없음)과 같다. 숨은 Actor 우회를 쓰지 않는다 |
 | ERD202 | 편집 World에서 돌 Subsystem은 `TickInEditor()`로 고른다 | UE `IsTickableInEditor`와 같다. 기본이 거짓이라 이미 있는 Subsystem의 편집 World 동작은 바뀌지 않는다 |
+| ERD250 | 편집 프레임이 더 필요한지는 Subsystem에게 묻는다(`WantsEditorFrame`) | 몇 프레임을 더 돌릴지 편집기가 짐작하지 않는다. UE는 Realtime이 꺼진 뷰포트에서 다음 다시 그리기까지 결과가 보이지 않는다 |
 
 시험(Plume PU5h1이 구현과 함께 둔다):
 - phase·priority 차례.
@@ -116,13 +118,28 @@
 - 파일: `World/Private/WorldSubsystemTicks.cpp`(등록·해제·켜짐·실행), `WorldTicks.cpp`(`ExecuteTick` kind 갈래), `World.cpp`(Shutdown·초기화 되돌림 해제), `WorldTickDependencies.cpp`(`DumpTickGraph` 이름 "Subsystem 이름"), `WorldTypes.h`(`SubsystemTickFunctionCount`·`TickKindSubsystem`), `TickScheduler.h`(`TickTarget.slot`).
 - 시험(`World/Tests/WorldSubsystemTickFunctionTests.cpp`): `World_SubsystemTickFunctionPhasesAndPriority`, `…PauseAndEnabled`, `…UnregisterDuringRunAndShutdown`, `…Errors`, `…BeginPlayRegistrationAndDisableDuringRun`, `…RejectedDuringInitializeRollback`.
 
-### 16.9 편집 World에서 도는 subsystem(지형 TN11c, 2026-12-25)
+### 16.9 호스트 준비 시점(RocksStrata ST10e, 2026-12-26)
+
+Engine Subsystem 가운데에는 호스트가 만든 재료를 붙여야 일하는 것이 있다(렌더 장면 연결 `RenderSceneEngineSubsystem::Attach`). 기본 맵은 client 시작(`GameInstanceClient::OnEngineReady`)에서 열리므로, World가 이 재료를 찾기 전에 붙일 자리가 필요하다.
+
+- `EngineLoopHooks::OnSubsystemsReady(Engine&)`를 Engine Subsystem 초기화와 World 클래스 확인이 끝난 뒤, client 시작 전에 한 번 부른다. 기본 구현은 아무 일도 하지 않고 성공한다.
+- 이때 World는 없다. 엔진 게임 스레드이고 객체 소유 권한 안이다.
+- 실패하면 초기화가 새 단계 `HostSetup`의 그 오류로 끝난다. client는 시작하지 않고, 이미 초기화한 Subsystem은 평소처럼 정리한다.
+- 붙인 것은 붙인 쪽이 거둔다. `Shutdown`에 짝이 되는 호출은 두지 않는다. 연결을 맺은 호스트가 `Shutdown`을 부르는 쪽이라 순서를 스스로 정한다.
+
+| 결정 | 내용 | 이유 |
+| --- | --- | --- |
+| ERD251 | 호스트 준비는 `EngineLoopHooks`의 함수 하나로 둔다 | 호스트는 이미 이 객체를 넘긴다. client를 감싸는 방법은 `GameInstanceClient`가 상속을 막아 쓸 수 없고, Subsystem 형식마다 설정 값을 두면 Engine이 렌더를 알아야 한다 |
+
+시험: `Engine_HostSetupRunsBetweenSubsystemsAndClientStart`(차례, 실패하면 client를 시작하지 않고 정리).
+
+### 16.10 편집 World에서 도는 subsystem(지형 TN11c, 2026-12-25)
 
 편집 World는 Tick하지 않는다. `World::UpdateEditorFrame`이 프레임마다 시계와 시스템 상태만 맞춘다([Rocks Strata 37.18절](../RocksStrata/37-LevelViewport.ko.md)). 그래서 16.5절의 tickable subsystem은 에디터에서 한 번도 돌지 않았다. 카메라 둘레에 grass를 만드는 시스템과, 콘솔 변수가 바뀌면 지형의 렌더 값을 다시 보내는 처리가 에디터에서 빠졌다. UE는 `FTickableGameObject::IsTickableInEditor`가 참인 것을 편집 World의 Tick에서도 부른다.
 
 - 고르는 것은 16.5절의 `TickInEditor()`다(ERD202). `IsTickable()`과 함께 참이면 `UpdateEditorFrame`이 `OnTick`을 부른다. 초기화 순서이고, 자리는 미룬 편집 효과 → 넘긴 지연 변경 → **여기** → 넘긴 지연 변경 → 시스템 상태 다시 보내기다. 만든 component가 그 프레임의 장면에 실린다.
 - 게임플레이를 진행하는 subsystem은 켜지 않는다. 화면에 보일 것을 편집 결과에 맞추는 것만 켠다.
 - 같은 함수의 끝에서 대기 중인 파괴를 Tick과 같은 예산(`MaxFrameDestroyRounds`)으로 정리한다. 앞에서는 저장이 `Settle`할 때까지 지운 것이 장면에 남았다. `HasPendingFrameUpdates`도 파괴 대기를 센다.
-- 여러 프레임에 나눠 일하는 subsystem은 `NeedsEditorFrame()`으로 남은 일을 알린다. `TickInEditor()`인 것 하나라도 참이면 `HasPendingFrameUpdates`가 참이고, 호스트가 쉬지 않고 다음 프레임을 돌린다. `IsSettled`에는 들지 않으므로 저장을 막지 않는다. 기본은 거짓이다.
+- 여러 프레임에 나눠 일하는 subsystem은 `WantsEditorFrame()`으로 남은 일을 알린다(16.5절, ERD250). `IsSettled`에는 들지 않으므로 저장을 막지 않는다.
 
 시험: `WorldSubsystem_EditorFrameTicksEditorSubsystems`(켠 것만 돎, 프레임 delta, 안팎에서 요청한 파괴의 정리, 남은 일 알리기).

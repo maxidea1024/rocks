@@ -1,4 +1,4 @@
-// tile 입력을 Recast heightfield에 넣는 규칙의 시험이다(Docs/Design/Navigation 10.6절): 조각이 tile
+// tile 입력을 Recast heightfield에 넣는 규칙의 시험이다(Docs/Design/Navigation 11.6절): 조각이 tile
 // 밖 칸을 내지 않음, 겹친 span의 area(Rocks.patch). Recast를 직접 쓰므로 Modular 실행기는 이 파일을
 // 뺀다(FoundationTests.Build.cs GlobalStateDirectSources).
 #include "../Private/NavTileRaster.h"

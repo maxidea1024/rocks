@@ -144,7 +144,7 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
         return ui::PropertyGridColorValueWidth;
     }
 
-    // 엔티티 참조는 객체 참조와 같은 칸이다(29장 ST6d13).
+    // 엔티티 참조는 객체 참조와 같은 칸이다(29장 ST6d16).
     if (node.value.type == GeneratedType<SoftEntityId>::Id()) {
         return ui::PropertyGridAssetValueWidth;
     }
@@ -200,7 +200,7 @@ ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexce
     }
 }
 
-// 후보 콤보 칸이다. options는 배치의 후보고(29장 ST6d12), null이면 필드의 후보 함수다.
+// 후보 콤보 칸이다. options는 배치의 후보고(29장 ST6d15), null이면 필드의 후보 함수다.
 Result<InspectorValueCell>
 MakeNodeOptions(const InspectorValueArgs& args,
                 const SharedPtr<InspectorFieldOptions>& options) noexcept {
@@ -604,7 +604,7 @@ void InspectorSource::ReadValues() noexcept {
         WarnReadFailure(*firstFailed, firstError, failed);
     }
 
-    // 행 hook 상태(31장 세부 14 c1), 타입의 편집 거부(29장 ST6d11), 기본값 다름이다(29장 ST6c2
+    // 행 hook 상태(31장 세부 14 c1), 타입의 편집 거부(29장 ST6d14), 기본값 다름이다(29장 ST6c2
     // 세부 4).
     ReadEditGate();
     ReadTypeLocks();
@@ -1517,7 +1517,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     const bool parentOff =
         node->parent != InspectorNoNode && table_.nodes[node->parent].conditionOff;
     if (node->layoutToggle) {
-        // 배치의 상자(29장 ST6d11): 꺼짐은 상자가 보이고 행 활성은 나머지 조건만 본다.
+        // 배치의 상자(29장 ST6d14): 꺼짐은 상자가 보이고 행 활성은 나머지 조건만 본다.
         out.editConditionToggle = node->layoutState;
         out.editConditionToolTip = &node->layoutToggle->toolTip;
         out.editConditionWhenReadOnly = CanUseLayoutToggle(*node);

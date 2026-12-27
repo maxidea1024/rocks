@@ -84,6 +84,8 @@ enum class TransformSpace : uint8 {
     Component
 };
 
+class ComponentAssetBoundsSource;
+
 // Component의 경계다(UE FBoxSphereBounds — 위치 cm). 상자는 origin ± boxExtent이고 구는 origin
 // 중심 반지름 sphereRadius다. 식과 구 반지름 규칙(BoundsSphereRule)은 Core BoxSphereBounds다.
 using ComponentBounds = BoxSphereBounds<double>;
@@ -460,6 +462,21 @@ public:
     // 월드 Transform에서 경계를 계산한다(UE CalcBounds). 기본은 위치의 점(extent·반지름 0).
     virtual ComponentBounds CalcBounds(const Transform& world) const noexcept;
 
+    // 에셋이 아직 오지 않아 CalcBounds가 크기를 모르는 Component면, 에셋의 지역 bounds를 source에
+    // 물어 월드 경계를 bounds에 쓰고 참이다. 그 값은 같은 지역 bounds의 에셋을 읽은 뒤의
+    // CalcBounds(world)와 같다. 거짓이면 bounds는 그대로이고 CalcBounds를 쓴다: 에셋을 기다리지
+    // 않는다. source가 모르는 에셋은 크기가 없는 것으로 치므로 거짓이거나 CalcBounds와 같은
+    // 값이다. 레벨 저장이 스트리밍 행을 적을 때 쓴다(Docs/Design/WorldStreaming
+    // 2.5.1절).
+    virtual bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                                     ComponentBounds& bounds) const noexcept;
+
+    // 지금 자리의 월드 경계를 TryBoundsFromAssets처럼 구한다. 그 값은 같은 지역 bounds의 에셋을
+    // 읽은 뒤의 Bounds()와 같다: 지역 bounds가 있는 Component는 월드 행렬로 옮기므로 TRS로 나눌 수
+    // 없는 자리(shear)에서도 회전과 크기를 잃지 않는다. 거짓이면 Bounds()를 쓴다.
+    bool TryWorldBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                  ComponentBounds& bounds) const noexcept;
+
     // --- 물리 볼륨(Docs/Design/EngineRuntime 35.14절 — UE USceneComponent PhysicsVolume) ---
 
     // 지금 물리 볼륨(PhysicsVolume Actor)이다. null이면 World 기본 볼륨이다(UE GetPhysicsVolume —
@@ -675,6 +692,13 @@ protected:
         return false;
     }
 
+    // 에셋을 읽은 뒤 TryLocalBounds가 낼 값을 source에 물어 채우고 참이다(기본 거짓). 에셋을
+    // 기다리지 않거나, 읽은 뒤에도 TryLocalBounds가 거짓이거나, source가 모르면 거짓이다.
+    virtual bool TryLocalBoundsFromAssets(ComponentAssetBoundsSource&,
+                                          ComponentBounds&) const noexcept {
+        return false;
+    }
+
     // TryLocalBounds를 옮길 때의 구 반지름 규칙이다(기본 TransformedSphere — 스플라인은 BoxExtent).
     virtual BoundsSphereRule LocalBoundsSphereRule() const noexcept {
         return BoundsSphereRule::TransformedSphere;
@@ -816,6 +840,8 @@ private:
     TeleportMode ScopedMovementTeleport(usize depth, uint64 serial) const noexcept;
     // 깊이 depth 기록이 있고 번호가 serial인지다(파괴가 비웠거나 같은 깊이에 새 범위면 거짓).
     bool ScopedMovementMatches(usize depth, uint64 serial) const noexcept;
+    // CalcBounds에 넘기는 월드 Transform이다. TRS로 나눌 수 없으면 위치만 든다.
+    Transform BoundsTransform() const noexcept;
     // 월드 위치·회전·scale 성분이다(범위 시작 값과 비교하는 UE FTransform).
     Transform WorldTransformComponents() const noexcept;
     // 월드 transform 성분이 initial과 SmallNumber 안에서 다른지다(UE FTransform::Equals).

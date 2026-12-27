@@ -252,7 +252,7 @@ public:
     // World를 열고 놓을 때 부른다. 셸 모듈이 살아 있는 동안 유효하다.
     virtual EditorWorldServices& WorldServices() noexcept = 0;
 
-    // 기능 모듈이 등록한 명령의 이름을 등록 순서로 out 끝에 더한다(Docs/Design/RocksStrata 53장).
+    // 기능 모듈이 등록한 명령의 이름을 등록 순서로 out 끝에 더한다(Docs/Design/RocksStrata 55장).
     // 이름은 그 모듈이 등록을 놓을 때까지 산다. 오류: 할당 실패.
     virtual Result<void> CollectCommandlets(Array<StringView>& out) const noexcept = 0;
 

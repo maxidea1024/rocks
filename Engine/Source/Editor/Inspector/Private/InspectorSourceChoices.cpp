@@ -284,7 +284,7 @@ bool InspectorSource::HasValueOptions(const InspectorNode& node) noexcept {
         node.value.kind == ValueKind::Utf8String || node.value.kind == ValueKind::Name;
     const bool hasFunction = node.field != nullptr && node.field->editor != nullptr &&
                              node.field->editor->options != Guid{};
-    // 배치의 후보는 Guid도 받는다(29장 ST6d13).
+    // 배치의 후보는 Guid도 받는다(29장 ST6d16).
     const bool hasLayoutOptions =
         node.layoutOptions && (textValue || node.value.kind == ValueKind::Guid);
     return node.kind == InspectorNodeKind::Value &&
@@ -302,7 +302,7 @@ Result<void> InspectorSource::ValueOptions(uint64 key, Array<String>& out) const
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // 배치의 후보가 먼저다(29장 ST6d12).
+    // 배치의 후보가 먼저다(29장 ST6d15).
     if (const SharedPtr<InspectorFieldOptions> options = node->layoutOptions) {
         auto listed = options->list.Execute(out);
         if (!listed) {
@@ -331,6 +331,16 @@ Result<void> InspectorSource::ValueOptions(uint64 key, Array<String>& out) const
                                      .allocator = &allocator_,
                                      .owners = owners.View()};
     return CallEditOptions(target, *node->field->editor, out);
+}
+
+const FieldSuggestions* InspectorSource::SuggestionsOf(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    const bool isText =
+        node != nullptr && node->kind == InspectorNodeKind::Value && node->field != nullptr &&
+        (node->value.kind == ValueKind::Utf8String || node->value.kind == ValueKind::Name);
+    const FieldSuggestions* suggestions =
+        isText && document_ != nullptr ? document_->Suggestions() : nullptr;
+    return suggestions != nullptr && suggestions->Offers(node->field->id) ? suggestions : nullptr;
 }
 
 Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,

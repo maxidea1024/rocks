@@ -179,6 +179,10 @@ Result<InspectorValueCell> MakeOptionalValue(const InspectorValueArgs& args,
         return Result<InspectorValueCell>::Failure(empty.Error());
     }
 
+    if (auto cleared = empty.Value()->SetStyleBrush(ui::StyleBrush::None()); !cleared) {
+        return Result<InspectorValueCell>::Failure(cleared.Error());
+    }
+
     return Result<InspectorValueCell>::Success(InspectorValueCell{.element = empty.Value()});
 }
 

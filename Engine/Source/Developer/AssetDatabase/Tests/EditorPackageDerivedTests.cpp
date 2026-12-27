@@ -304,6 +304,7 @@ TEST(EditorPackageDerived_OpensUndeclaredSource) {
     REQUIRE(env.Ready());
     DerivedPackageScene scene(env);
     scene.generator.contentOnly = true;
+    ++scene.generator.version;
     REQUIRE(scene.ready && scene.Resolve());
     EditorPackageSet& set = scene.save.set;
     const AssetId id = DerivedTestId(LeafId, "1");

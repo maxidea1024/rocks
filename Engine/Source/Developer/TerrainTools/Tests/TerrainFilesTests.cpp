@@ -551,7 +551,7 @@ TEST(TerrainFiles_RegistryHoldsFormats) {
             released.formatUses = released.format.UseCount();
         });
     REQUIRE(lease);
-    REQUIRE(formats.AddHeight(own, Move(lease).Value()));
+    REQUIRE(formats.AddHeight(own, Move(lease.Value())));
     CHECK(module.leases == 1);
     TerrainHeightFormatRef found = formats.FindHeight("A.tif");
     CHECK(module.leases == 2);

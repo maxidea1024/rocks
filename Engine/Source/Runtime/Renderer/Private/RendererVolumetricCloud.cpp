@@ -455,8 +455,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
             continue;
         }
 
-        auto texture =
-            ImportTextureOnce(device, handles, graph, importedTextures, material->textures[index]);
+        auto texture = ImportMaterialTexture(device, handles, graph, importedTextures, *material,
+                                             index, material->textures[index]);
         recorded = texture.IsOk();
         if (!recorded) {
             break;
@@ -826,8 +826,8 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
             continue;
         }
 
-        auto texture =
-            ImportTextureOnce(device, handles, graph, importedTextures, material.textures[index]);
+        auto texture = ImportMaterialTexture(device, handles, graph, importedTextures, material,
+                                             index, material.textures[index]);
         recorded = texture.IsOk();
         if (!recorded) {
             break;
@@ -1040,8 +1040,8 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
                 continue;
             }
 
-            auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
-                                             material->textures[index]);
+            auto texture = ImportMaterialTexture(device, handles, graph, importedTextures,
+                                                 *material, index, material->textures[index]);
             if (!texture) {
                 return ResultType::Failure(texture.Error());
             }

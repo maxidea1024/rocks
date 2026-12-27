@@ -255,8 +255,8 @@ TEST(SplineMeshCook_OverflowingShapesAreWarned) {
     REQUIRE(!node.IsNull());
     REQUIRE(scene.WithSpline(node, [](SplineMeshComponent& component) noexcept {
         SplineMeshParams params = SlopeParams();
-        // 상자의 y(100)를 곱하면 유한하지 않다.
-        params.startScale = params.endScale = Vec2d(1.0e307, 1.0);
+        // 스플라인 값으로는 받지만 상자의 y(100)를 곱하면 물리의 한도를 넘는다.
+        params.startScale = params.endScale = Vec2d(MaxBentCollisionCoordinate * 0.1, 1.0);
         CHECK(component.SetSpline(params));
     }));
     Array<uint8> bytes(scene.env.allocator);

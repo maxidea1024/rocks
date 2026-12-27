@@ -4,7 +4,7 @@
 
 namespace rocks::editor {
 
-// 셸 장면이 보이는 에셋과 저장된 파일의 관계다(Docs/Design/RocksStrata 53.3.1절). 저장한 내용으로
+// 셸 장면이 보이는 에셋과 저장된 파일의 관계다(Docs/Design/RocksStrata 55.3.1절). 저장한 내용으로
 // 그린 결과가 필요한 쪽(지형 grass map)이 그리기 전에 묻는다.
 enum class ShellSceneContent : uint8 {
     // 저장된 내용이거나, 저장하지 않은 편집본을 보이는 중이다.

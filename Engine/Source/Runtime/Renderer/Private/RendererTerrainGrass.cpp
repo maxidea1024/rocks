@@ -87,10 +87,13 @@ bool ExecuteTerrainGrass(GraphPassContext& pass, const TerrainGrassRecord& recor
         record.layerCount | (record.hasNumberLayer ? TerrainGrassNumberLayerBit : 0u);
     const MeshDrawConstants constants{layers, record.draw.texCoordCount, 0,
                                       record.draw.vertexInputRecord};
-    const bool isBound = record.bindings->Apply(commands, material.slotMap) &&
-                         pass.SetParameters(*material.resourceMap, record.parameters) &&
-                         BindMaterial(pass, material) && BindTerrainHeightmap(pass, record.draw) &&
-                         commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
+    const bool isBound =
+        record.bindings->Apply(commands, material.slotMap) &&
+        pass.SetParameters(*material.resourceMap, record.parameters) &&
+        BindMaterial(pass, material) &&
+        BindTerrainHeightmap(pass, *record.draw.terrainSlots, record.draw.terrainHeightmap,
+                             TerrainHeightmapUse::Draw) &&
+        commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
     if (isBound) {
         commands.Draw(record.vertexCount, record.layerCount);
     } else {
@@ -99,7 +102,7 @@ bool ExecuteTerrainGrass(GraphPassContext& pass, const TerrainGrassRecord& recor
                                 "resources or samplers; the request fails");
     }
 
-    UnbindTerrainHeightmap(commands, *record.draw.terrainSlots);
+    UnbindTerrainHeightmap(commands, *record.draw.terrainSlots, false);
     return isBound;
 }
 

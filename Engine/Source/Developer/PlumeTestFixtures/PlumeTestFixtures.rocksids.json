@@ -94,6 +94,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeFixtureRefreshPort",
+      "id": "95a1c4568f0b4f4bb8539680b5c7d50d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeFixtureTickPort",
       "id": "cdcfae364eb943c18a553cd0047eb341",
       "aliases": [],

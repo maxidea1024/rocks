@@ -1164,10 +1164,6 @@
       "source": "Actor Pointer Entered",
       "context": "rocks::Actor::actorPointerEntered DisplayName"
     },
-    "23aa1d98-0f20-d66d-edcf-42ecc5369e83": {
-      "source": "Shape",
-      "context": "Category Shape"
-    },
     "23aa717a-e35a-ee2d-36f8-30870c42d2e9": {
       "source": "Override Color Gain Midtones",
       "context": "rocks::PostProcessSettings::overrideColorGainMidtones DisplayName"

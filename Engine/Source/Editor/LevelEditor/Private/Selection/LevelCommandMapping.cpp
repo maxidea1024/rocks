@@ -7,7 +7,7 @@
 #include "LevelVisibility.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldSource.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <UiFramework/Application/Commands.h>
@@ -26,24 +26,24 @@ void WarnLevelCommand(const CommandResult& result, StringView action) noexcept {
 }
 
 Result<void> MapSelection(ui::CommandList& list, Guid id, Allocator& allocator,
-                          EditorLevelSession& session, LevelSelectionKind kind) noexcept {
+                          EditorWorldSource& source, LevelSelectionKind kind) noexcept {
     return list.Map(
-        id, {.execute = Delegate<void()>::CreateLambda([&allocator, &session, kind]() noexcept {
+        id, {.execute = Delegate<void()>::CreateLambda([&allocator, &source, kind]() noexcept {
                  WarnLevelCommand(
-                     LevelSelection::Apply(MakeOutlinerLevelTarget(allocator, session), kind),
+                     LevelSelection::Apply(MakeOutlinerLevelTarget(allocator, source), kind),
                      "change the selection");
              }),
-             .canExecute = Delegate<bool()>::CreateLambda([&session, kind]() noexcept {
-                 return session.IsOpen() && LevelSelection::CanApply(session.Document(), kind);
+             .canExecute = Delegate<bool()>::CreateLambda([&source, kind]() noexcept {
+                 return source.IsOpen() && LevelSelection::CanApply(source.Document(), kind);
              })});
 }
 
 } // namespace
 
 Result<void> MapLevelCommands(ui::CommandList& list, Allocator& allocator,
-                              EditorLevelSession& session) noexcept {
+                              EditorWorldSource& source) noexcept {
     for (const LevelEditorSelectionCommand& command : LevelEditorSelectionCommands) {
-        if (auto mapped = MapSelection(list, command.id, allocator, session, command.kind);
+        if (auto mapped = MapSelection(list, command.id, allocator, source, command.kind);
             !mapped) {
             return mapped;
         }
@@ -53,14 +53,14 @@ Result<void> MapLevelCommands(ui::CommandList& list, Allocator& allocator,
         const LevelVisibilityKind kind = command.kind;
         auto mapped = list.Map(
             command.id,
-            {.execute = Delegate<void()>::CreateLambda([&allocator, &session, kind]() noexcept {
+            {.execute = Delegate<void()>::CreateLambda([&allocator, &source, kind]() noexcept {
                  WarnLevelCommand(
-                     LevelVisibility::Apply(MakeOutlinerLevelTarget(allocator, session), kind),
+                     LevelVisibility::Apply(MakeOutlinerLevelTarget(allocator, source), kind),
                      "change the actor visibility");
              }),
-             .canExecute = Delegate<bool()>::CreateLambda([&allocator, &session, kind]() noexcept {
-                 return session.IsOpen() && LevelVisibility::CanApply(
-                                                MakeOutlinerLevelTarget(allocator, session), kind);
+             .canExecute = Delegate<bool()>::CreateLambda([&allocator, &source, kind]() noexcept {
+                 return source.IsOpen() &&
+                        LevelVisibility::CanApply(MakeOutlinerLevelTarget(allocator, source), kind);
              })});
         if (!mapped) {
             return mapped;
@@ -71,8 +71,8 @@ Result<void> MapLevelCommands(ui::CommandList& list, Allocator& allocator,
 }
 
 Result<void> MapLevelSelectAllCommand(ui::CommandList& list, Allocator& allocator,
-                                      EditorLevelSession& session) noexcept {
-    return MapSelection(list, GenericSelectAllCommand, allocator, session, LevelSelectionKind::All);
+                                      EditorWorldSource& source) noexcept {
+    return MapSelection(list, GenericSelectAllCommand, allocator, source, LevelSelectionKind::All);
 }
 
 } // namespace rocks::editor

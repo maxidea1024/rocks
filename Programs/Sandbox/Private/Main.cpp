@@ -3,6 +3,8 @@
 #include "MicrophoneLoopback.h"
 #include "SplashSelfTest.h"
 #include "EngineHost.h"
+#include "SkyCarrierContentTrust.h"
+#include "SkyCarrierGraphicsOptions.h"
 #include "SandboxGameHud.h"
 #include "GraphicsSelfTest.h"
 #if SANDBOX_EDITOR_SOURCE
@@ -19,6 +21,7 @@
 #include <Localization/TextContext.h>
 #include <PlatformWindow/Window.h>
 #include <Platform/Memory.h>
+#include <RenderData/ViewDesc.h>
 #include <TextCatalog/StartupCulture.h>
 #include <stdio.h>
 
@@ -69,9 +72,18 @@
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
 //                                  --fixed-frame-delta는 시험용으로 창 모드도 고정 프레임
 //                                  시간(1/60초)으로 돈다(자동 노출·Time 머티리얼·게임 HUD의
-//                                  UI 시계가 프레임 수로만 정해진다)
+//                                  UI 시계가 프레임 수로만 정해진다). --fixed-frame-rate N은 초당
+//                                  N장으로 돈다
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
+//                                  --capture-audio <wav> --capture-audio-seconds N은 엔진의 최종
+//                                  소리를 N초 녹음해 쓰고 끝낸다(--window 필요, 실제 시간).
+//                                  --fixed-frame-delta를 함께 주면 장치 없이 프레임마다 한 프레임
+//                                  길이만큼 렌더한다(영상과 어긋나지 않는다)
+//                                  --capture-video <path>는 --capture-frame N(기본 1)부터
+//                                  --frames까지 화면을 RGBA8로 이어 쓴다(--fixed-frame-delta 필요 —
+//                                  초당 60장)
+//                                  --fullscreen은 테두리 없이 화면 전체를 쓴다
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
 //                                  RS6d3 — TAA 시퀀스)
@@ -85,6 +97,11 @@
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
 //                                  채운다(Docs/Design/MaterialSystem 20장). asset.cooked_root를
 //                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다.
+//                                  --showcase sky-carrier는 공중 항모 데모 맵이다(Docs/Design/
+//                                  SkyCarrierDemo.ko.md): 쿠킹은 Programs/Sandbox/
+//                                  SkyCarrierContent, --sky는 같이 줄 수 없고, --showcase-focus는
+//                                  시점 이름(wide·front·side·stern·belly·fan·deck·lifter·sun)
+//                                  이다.
 //                                  --showcase terrain-holes는 지형 구멍 장면이다(Docs/Design/
 //                                  Terrain 14.7.4절 — --editor-source·--window가 있어야 한다).
 //                                  --capture를 주면 구멍과 충돌, 캐시한 그림자를 판정하고 스스로
@@ -108,10 +125,22 @@
 //                                  atmosphere, 쇼케이스는 기본 hdri — MaterialSystem 20.20절,
 //                                  쿠킹 규칙은 --showcase와 같다).
 //                                  --showcase-tour는 자동 투어(카메라 루프 — 20.12절)로 시작한다
-//                                  (T 키가 투어와 자유 이동을 바꾼다)
+//                                  (T 키가 투어와 자유 이동을 바꾼다). --showcase-tour-start
+//                                  <seconds>는 그 시각의 장면부터 시작한다
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
 //                                  같이 줄 수 없다)
+//                                  --graphics-menu <1-9>는 공중 항모 데모의 그래픽스 옵션창을
+//                                  그 탭으로 연 채 시작한다(capture에도 보인다)
+//                                  --graphics-choice "<option>=<value>"는 옵션창에 보이는 이름의
+//                                  값을 고른 채 시작한다(예 "Global Illumination=SVOTI Diffuse")
+//                                  --radia-view <1-13>은 장면 대신 Radia가 보는 것을 그린다
+//                                  (RenderData ViewDesc.h RadiaVisualization의 값 — 예 3은
+//                                  surface cache의 빛이고, 카드가 없는 곳은 노랑이다)
+//                                  --showcase-wait-start는 공중 항모 데모의 투어가 시작 단추를
+//                                  기다린다
+//                                  --graphics-options-check는 옵션의 값을 하나씩 적용해 보고
+//                                  끝낸다(적용되지 않은 값이 있으면 종료 코드 1)
 //                                  --showcase-focus-recolor는 그 전시물의 구체를 런타임
 //                                  머티리얼로 바꿔 초록으로 칠한다(시험용 —
 //                                  Docs/Design/Terrain 14.4.2절, --showcase-focus와 같이)
@@ -143,7 +172,10 @@
 //                                  프레임 R의 K 프레임 뒤에 찍고 R + K + 1에서 끝낸다. World
 //                                  시간·카메라 경로·view의 프레임 번호를 R부터 센다
 //                                  (Docs/Design/Renderer 29.9절 — --window·--capture·--frames가
-//                                  있어야 하고 --frames는 상한이다). --hud는 사용자가 주지 않았으면
+//                                  있어야 하고 --frames는 상한이다).
+//                                  --streaming-cells는 그 프레임 R 뒤에 스트리밍 셀을 모두 내리거나
+//                                  (unloaded) 내렸다가 다시 올리고(reloaded) 그때부터 K를 센다
+//                                  (Docs/Design/Ignis 14.17.9절). --hud는 사용자가 주지 않았으면
 //                                  --set=Game.InputIcons.iconSets=에 견본 아이콘 자료 둘을 넣는다
 //                                  --level=<경로>[?옵션]은 기본 맵 대신 레벨 패키지를 연다
 //                                  (Docs/Design/Terrain 9.7.7절). 콘텐츠는 --set=
@@ -209,20 +241,27 @@ int Usage() noexcept {
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
             "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--fixed-frame-delta] "
-            "[--hud] [--inventory] [--conversation=dialogue|chat|subtitles] [--hud-only] "
+            "[--fixed-frame-rate N] [--hud] [--inventory] "
+            "[--conversation=dialogue|chat|subtitles] [--hud-only] "
             "[--world-panel] [--press-world-panel] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... [--debug-text] "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
-            "--capture-after-hud-ready K | --capture-after-scene-ready K | "
-            "--capture-after-terrain-ready K]] "
+            "--capture-after-hud-ready K | --capture-after-scene-ready K "
+            "[--streaming-cells unloaded|reloaded] | --capture-after-terrain-ready K]] "
+            "[--capture-audio <wav> --capture-audio-seconds N] "
+            "[--capture-video <path> [--capture-frame N]] [--fullscreen] [--window-size <W>x<H>] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
-            "[--showcase materials [--showcase-tour | --showcase-focus <name> "
-            "[--showcase-focus-recolor]] | --showcase terrain-holes | "
-            "--showcase terrain-mountain | --showcase terrain-display] [--window-size <W>x<H>] "
+            "[--showcase materials [--showcase-tour [--showcase-tour-start <seconds>] | "
+            "--showcase-focus <name> [--showcase-focus-recolor]] | "
+            "--showcase sky-carrier|lighting-room [--showcase-tour "
+            "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
+            "[--graphics-menu <1-9>] [--graphics-options-check] "
+            "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
+            "--showcase terrain-mountain | --showcase terrain-display] [--radia-view <1-13>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--level=<path>[?<options>]] [--view-tag=<tag>] "
             "[--config <file>] [--culture=<tag>] "
@@ -236,6 +275,37 @@ int Usage() noexcept {
 
 // 쿠킹 루트 설정 인자의 앞부분이다(EngineAssets asset.cooked_root).
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
+// 공중 항모 데모가 직접 주지 않은 설정에 넣는 값이다(Docs/Design/SkyCarrierDemo.ko.md). prefix는
+// 등호까지의 앞부분(같은 설정을 직접 줬는지 본다), setting은 넣을 인자다.
+struct DefaultSetting {
+    StringView prefix;
+    StringView setting;
+};
+
+constexpr DefaultSetting DemoSettings[] = {
+    // 이 데모의 쿠킹은 Deferred 셰이더만 담는다(SkyCarrierContent/Config/CookSettings.json5).
+    {"--set=render.path=", "--set=render.path=1"},
+    // 반투명 위 구름 거리(km)다. 기체가 카메라에서 수백 m 안이라 기본 0.5 km로는 하늘을 등진 불꽃과
+    // 유리 가장자리가 구름에 거의 덮이지 않는다.
+    {"--set=render.volumetric_cloud.soft_blending_distance_on_translucent=",
+     "--set=render.volumetric_cloud.soft_blending_distance_on_translucent=0.06"},
+    // 구름 광선의 최소 표본 수다. 항모가 구름을 뚫는 동안 카메라와 갑판 사이가 수백 m라 기본값
+    // 2로는 표본이 몇 개뿐이고 갑판에 얼룩이 진다.
+    {"--set=render.volumetric_cloud.sample_min_count=",
+     "--set=render.volumetric_cloud.sample_min_count=64"},
+    // 앞의 구름에 가려진 표본은 햇빛 그림자를 덜 걷는다. 구름 바다를 가까이서 내려다보는 장면이
+    // 가장 비싸고, 그 비용의 대부분이 이 그림자다.
+    {"--set=render.volumetric_cloud.shadow.occluded_sample_reduction=",
+     "--set=render.volumetric_cloud.shadow.occluded_sample_reduction=0.8"},
+    // 기본값(자동)은 1080p 화면을 73% 크기로 그려 늘린다. 이 데모는 가는 구조물이 많아 그대로
+    // 그린다.
+    {"--set=render.screen_percentage=", "--set=render.screen_percentage=100"},
+    // 터널에서는 한 프레임에 수 m를 지난다. 한 번만 거르면 모션 블러의 표본이 줄무늬로 보인다.
+    {"--set=render.motion_blur.separable=", "--set=render.motion_blur.separable=1"},
+    // DLSS는 프로젝트 id가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓴다.
+    {"--set=render.dlss.project_id=",
+     "--set=render.dlss.project_id=5dc6edb9-d597-427b-93af-bfaeec28f3f2"},
+};
 // 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
 // 레벨 열기, 시점 태그, 레벨 저장 인자의 앞부분이다.
@@ -291,6 +361,9 @@ bool ParseLevel(StringView text, StringView& path, StringView& options) noexcept
     return !path.IsEmpty();
 }
 
+// --fixed-frame-rate의 상한이다.
+constexpr rocks::uint64 MaxFixedFrameRate = 1000;
+
 // 1 이상 10진 정수만 받는다.
 bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
     rocks::uint64 value = 0;
@@ -309,6 +382,21 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
 
     frames = value;
     return value != 0;
+}
+
+// `unloaded`나 `reloaded`를 읽는다.
+bool ParseStreamingCells(StringView text, sandbox::StreamingCellsView& view) noexcept {
+    if (Is(text, "unloaded")) {
+        view = sandbox::StreamingCellsView::Unloaded;
+        return true;
+    }
+
+    if (Is(text, "reloaded")) {
+        view = sandbox::StreamingCellsView::Reloaded;
+        return true;
+    }
+
+    return false;
 }
 
 // `<W>x<H>`를 읽는다(변마다 MinWindowExtent–MaxWindowExtent).
@@ -422,6 +510,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool skyGiven = false;
     StringView levelArgument;
     sandbox::SourceLevelSaveRequest saveLevel;
+    rocks::uint64 frameRate = 0;
+    rocks::uint64 graphicsMenu = 0;
+    rocks::uint64 radiaView = 0;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
         const StringView argument = arguments[index];
@@ -492,8 +583,35 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.hud = true;
         } else if (Is(argument, "--fixed-frame-delta")) {
             options.fixedFrameDelta = true;
+        } else if (Is(argument, "--fixed-frame-rate") && hasValue &&
+                   ParseFrames(arguments[index + 1], frameRate) && frameRate > 0 &&
+                   frameRate <= MaxFixedFrameRate) {
+            options.fixedFrameDelta = true;
+            options.fixedFrameRate = static_cast<rocks::uint32>(frameRate);
+            ++index;
         } else if (Is(argument, "--showcase-tour")) {
             options.showcaseTour = true;
+        } else if (Is(argument, "--showcase-tour-start") && hasValue &&
+                   (Is(arguments[index + 1], "0") ||
+                    ParseFrames(arguments[index + 1], options.showcaseTourStart))) {
+            ++index;
+        } else if (Is(argument, "--graphics-menu") && hasValue &&
+                   ParseFrames(arguments[index + 1], graphicsMenu) && graphicsMenu > 0 &&
+                   graphicsMenu <= sandbox::SkyCarrierGraphicsTabCount) {
+            options.graphicsMenu = static_cast<rocks::uint32>(graphicsMenu);
+            ++index;
+        } else if (Is(argument, "--showcase-wait-start")) {
+            options.showcaseWaitStart = true;
+        } else if (Is(argument, "--graphics-choice") && hasValue &&
+                   options.graphicsChoiceCount < sandbox::EngineHostOptions::MaxGraphicsChoices) {
+            options.graphicsChoices[options.graphicsChoiceCount++] = arguments[++index].Data();
+        } else if (Is(argument, "--radia-view") && hasValue &&
+                   ParseFrames(arguments[index + 1], radiaView) && radiaView > 0 &&
+                   radiaView <= rocks::render::LastRadiaVisualization) {
+            options.radiaView = static_cast<rocks::uint32>(radiaView);
+            ++index;
+        } else if (Is(argument, "--graphics-options-check")) {
+            options.graphicsOptionsCheck = true;
         } else if (Is(argument, "--showcase-focus") && hasValue) {
             options.showcaseFocus = arguments[++index].Data();
         } else if (Is(argument, "--showcase-focus-recolor")) {
@@ -591,6 +709,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             const StringView showcase = arguments[++index];
             if (Is(showcase, "materials")) {
                 options.showcase = sandbox::SandboxShowcase::Materials;
+            } else if (Is(showcase, "sky-carrier")) {
+                options.showcase = sandbox::SandboxShowcase::SkyCarrier;
+            } else if (Is(showcase, "lighting-room")) {
+                options.showcase = sandbox::SandboxShowcase::LightingRoom;
             } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain") ||
                        Is(showcase, "terrain-display")) {
 #if SANDBOX_EDITOR_SOURCE
@@ -625,6 +747,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
+        } else if (Is(argument, "--capture-audio") && hasValue) {
+            options.captureAudioPath = arguments[++index].Data();
+        } else if (Is(argument, "--capture-video") && hasValue) {
+            options.captureVideoPath = arguments[++index].Data();
+        } else if (Is(argument, "--fullscreen")) {
+            options.fullscreen = true;
+        } else if (Is(argument, "--capture-audio-seconds") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.captureAudioSeconds)) {
+            ++index;
         } else if (Is(argument, "--export-sparks-dictionary") && hasValue) {
             options.exportSparksDictionaryPath = arguments[++index].Data();
         } else if (Is(argument, "--capture-frame") && hasValue &&
@@ -641,6 +772,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             ++index;
         } else if (Is(argument, "--capture-after-scene-ready") && hasValue &&
                    ParseFrames(arguments[index + 1], options.captureAfterSceneReady)) {
+            ++index;
+        } else if (Is(argument, "--streaming-cells") && hasValue &&
+                   ParseStreamingCells(arguments[index + 1], options.streamingCells)) {
             ++index;
         } else if (Is(argument, "--config") && hasValue) {
             options.configPath = arguments[++index].Data();
@@ -768,6 +902,31 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
+    // 소리 녹음은 창 모드에서만 쓰고 경로와 길이를 함께 준다. 길이의 상한은 엔진이 판정한다.
+    if ((options.captureAudioPath != nullptr) != (options.captureAudioSeconds != 0) ||
+        (options.captureAudioPath != nullptr && (!engine || !options.window))) {
+        return Usage();
+    }
+
+    // 영상은 고정 프레임 시간으로 끝이 있는 창 실행에서만 쓰고, 한 장 캡처와 같이 줄 수 없다.
+    if (options.captureVideoPath != nullptr &&
+        (!engine || !options.window || !options.render || !options.fixedFrameDelta ||
+         !framesGiven || options.capturePath != nullptr)) {
+        return Usage();
+    }
+
+    // 영상과 소리를 함께 찍으면 프레임 수로 끝나므로, 소리를 다 채우고 파일을 쓸 프레임까지 있어야
+    // 한다.
+    constexpr rocks::uint64 AudioFileFrames = 4;
+    if (options.captureVideoPath != nullptr && options.captureAudioPath != nullptr &&
+        options.frames < options.captureAudioSeconds * options.fixedFrameRate + AudioFileFrames) {
+        return Usage();
+    }
+
+    if (options.fullscreen && (!engine || !options.window)) {
+        return Usage();
+    }
+
     // 지형 장면들은 소스 모드의 창 렌더 경로에서만 돌고 하늘·미리보기 메시·캡처 프레임을 받지
     // 않는다(지형 14.7.4절과 14.7.5절 — 장면이 스스로 정한다). 화면을 남기는 실행은 프레임 상한이
     // 있어야 한다.
@@ -852,6 +1011,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
+    // 셀을 내리고 올리는 화면은 장면 준비 캡처가 찍는다(Docs/Design/Ignis 14.17.9절).
+    if (options.streamingCells != sandbox::StreamingCellsView::None &&
+        options.captureAfterSceneReady == 0) {
+        return Usage();
+    }
+
     // --hud는 견본 아이콘 자료를 설정으로 넣는다(UG3c4c — Sandbox는 프로젝트 설정 층이 없어
     // TestContent Config/Game.json5를 읽지 않는다). 사용자가 주었으면 그 값을 쓴다.
     if (options.hud) {
@@ -886,13 +1051,18 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     rocks::SystemAllocator showcaseAllocator;
     rocks::String showcaseCookedRoot(showcaseAllocator);
     // 자동 투어는 쇼케이스 맵에만 있다(20.12절).
-    if (options.showcaseTour && options.showcase != sandbox::SandboxShowcase::Materials) {
+    const bool demo = sandbox::IsDemoShowcase(options.showcase);
+    if ((options.showcaseTour && options.showcase != sandbox::SandboxShowcase::Materials &&
+         !demo) ||
+        ((options.showcaseTourStart != 0 || options.showcaseWaitStart) && !options.showcaseTour)) {
         return Usage();
     }
 
-    // 전시물 바로 보기도 쇼케이스 맵에만 있고, 투어와 같이 줄 수 없다(20.23절).
+    // 전시물 바로 보기는 쇼케이스 맵(20.23절)과 데모 장면의 정해 둔 시점에만 있고, 투어와 같이 줄
+    // 수 없다.
     if (options.showcaseFocus &&
-        (options.showcase != sandbox::SandboxShowcase::Materials || options.showcaseTour)) {
+        ((options.showcase != sandbox::SandboxShowcase::Materials && !demo) ||
+         options.showcaseTour)) {
         return Usage();
     }
 
@@ -901,9 +1071,21 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    // 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
-    const bool showcaseMap = options.showcase == sandbox::SandboxShowcase::Materials;
-    if (showcaseMap && !skyGiven) {
+    // 공중 항모 데모는 자기 하늘(대기·볼륨 구름)을 둔다(Docs/Design/SkyCarrierDemo.ko.md).
+    const bool skyCarrier = options.showcase == sandbox::SandboxShowcase::SkyCarrier;
+    // 조명 확인용 방도 그 쿠킹과 옵션창을 쓴다(Docs/Design/LightingRoom.ko.md). 하늘은 없다.
+    if (!demo && (options.graphicsMenu != 0 || options.graphicsOptionsCheck ||
+                  options.graphicsChoiceCount != 0)) {
+        return Usage();
+    }
+
+    if ((!skyCarrier && options.showcaseWaitStart) || (demo && skyGiven)) {
+        return Usage();
+    }
+
+    // 머티리얼 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
+    const bool showcaseMap = demo || options.showcase == sandbox::SandboxShowcase::Materials;
+    if (showcaseMap && !demo && !skyGiven) {
         options.sky = sandbox::SandboxSky::Hdri;
     }
 
@@ -911,13 +1093,48 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 쇼케이스와 같은 규칙).
     const bool levelMap = !options.levelPath.IsEmpty();
     const bool hdriSky = options.sky == sandbox::SandboxSky::Hdri;
-    const char* const contentUser = showcaseMap ? "--showcase materials"
-                                    : levelMap  ? "--level"
-                                                : "--sky hdri";
+    const char* const contentUser = skyCarrier    ? "--showcase sky-carrier"
+                                    : demo        ? "--showcase lighting-room"
+                                    : showcaseMap ? "--showcase materials"
+                                    : levelMap    ? "--level"
+                                                  : "--sky hdri";
+    const char* const contentProject = demo ? "SkyCarrierContent" : "TestContent";
+    if (demo) {
+        for (const DefaultSetting& added : DemoSettings) {
+            bool given = false;
+            for (rocks::usize index = 0; index < settingCount; ++index) {
+                given |= settingArguments[index].StartsWith(added.prefix,
+                                                            rocks::StringComparison::CaseSensitive);
+            }
+
+            if (given) {
+                continue;
+            }
+
+            if (settingCount == MaxSettingArguments) {
+                fprintf(stderr, "error: %s could not add %.*s\n", contentUser,
+                        static_cast<int>(added.setting.ByteCount()), added.setting.Data());
+                return 1;
+            }
+
+            // 설정 파일(--config)의 값도 이 Session 층 값이 덮으므로 알린다.
+            settingArguments[settingCount++] = added.setting;
+            fprintf(stderr,
+                    "note: %s uses %.*s (this overrides --config; pass it yourself to choose "
+                    "another value)\n",
+                    contentUser, static_cast<int>(added.setting.ByteCount()), added.setting.Data());
+        }
+    }
+
     if (showcaseMap || hdriSky || levelMap) {
         // 쇼케이스 맵은 미리보기 메시를 두지 않는다(기본 맵 전용 인자).
         if (!engine || (showcaseMap && previewGiven)) {
             return Usage();
+        }
+
+        if (demo && !sandbox::TrustSkyCarrierContent()) {
+            fprintf(stderr, "error: the content signing trust could not be set up\n");
+            return 1;
         }
 
         bool rootGiven = false;
@@ -929,12 +1146,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         // 소스 모드는 TestContent 쿠킹을 찾지 않는다(소스가 프로젝트에서 쿠킹한다 — 39.3절 3).
         if (!rootGiven && options.editorSourceProject == nullptr) {
             rocks::String root(showcaseAllocator);
-            if (!sandbox::FindTestContentCook(root)) {
+            if (!(demo ? sandbox::FindSkyCarrierCook(root) : sandbox::FindTestContentCook(root))) {
                 fprintf(stderr,
-                        "error: %s needs the TestContent cook (run "
-                        "asset-cook --profile=Windows --project=Programs/Sandbox/TestContent) "
+                        "error: %s needs the %s cook (run "
+                        "asset-cook --profile=Windows --project=Programs/Sandbox/%s) "
                         "or --set=asset.cooked_root=<cook>\n",
-                        contentUser);
+                        contentUser, contentProject, contentProject);
                 return 1;
             }
 
@@ -948,13 +1165,20 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             settingArguments[settingCount++] = showcaseCookedRoot.View();
             // 설정 파일(--config)의 쿠킹 루트도 이 Session 층 값이 덮으므로 알린다.
             fprintf(stderr,
-                    "note: %s uses the TestContent cook %.*s (it overrides a cooked root from "
+                    "note: %s uses the %s cook %.*s (it overrides a cooked root from "
                     "--config; pass --set=asset.cooked_root=<cook> to choose another)\n",
-                    contentUser, static_cast<int>(root.View().ByteCount()), root.View().Data());
+                    contentUser, contentProject, static_cast<int>(root.View().ByteCount()),
+                    root.View().Data());
         }
     }
 
     options.arguments = Span<const StringView>(settingArguments, settingCount);
+    // 이 데모는 모니터의 해상도를 고른다. 화면 배율이 100 %가 아닌 모니터에서도 OS가 늘린 그림이
+    // 아니라 픽셀 그대로 그린다.
+    if (demo && options.window) {
+        (void)rocks::platform::EnableHighDpiAwareness();
+    }
+
     if (splashSelfTest) {
         return sandbox::RunSplashSelfTest(context.DefaultAllocator());
     }

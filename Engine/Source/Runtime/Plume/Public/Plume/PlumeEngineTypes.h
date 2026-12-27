@@ -23,6 +23,11 @@
 // 0·Basic 1).
 //   C++ enum은 호출 노드 속성이 쓰는 PlumeSchema의 PlumeFunctionDebugState이고, 여기는 값 상수만
 //   둔다 (Plume은 PlumeSchema에 기대지 않는다).
+// 렌더러 정보 포트(09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md 9.14.2절) 출력 enum도 여기서
+// 등록한다(값은 리플렉션 enum 값, 이름은 UE 항목 이름).
+// - enum PlumeRendererSourceMode: UE ENiagaraRendererSourceDataMode(Particles 0·Emitter 1).
+// - enum PlumeSpriteAlignment: UE ENiagaraSpriteAlignment.
+// - enum PlumeSpriteFacing: UE ENiagaraSpriteFacingMode.
 //
 // 라이브러리 enum(PlumeLibraryEnums.h — 엔진 스크립트 라이브러리가 쓰는 enum)도 함께 등록한다.
 // PlumeTypeRegistry::Find는 엔진 타입 이름을 처음 찾을 때 이 등록을 부른다.
@@ -42,6 +47,9 @@ inline constexpr StringView PlumeSimTargetTypeName = "PlumeSimTarget";
 inline constexpr StringView PlumeCompileUsageTypeName = "PlumeCompileUsage";
 inline constexpr StringView PlumeScriptContextTypeName = "PlumeScriptContext";
 inline constexpr StringView PlumeFunctionDebugStateTypeName = "PlumeFunctionDebugState";
+inline constexpr StringView PlumeRendererSourceModeTypeName = "PlumeRendererSourceMode";
+inline constexpr StringView PlumeSpriteAlignmentTypeName = "PlumeSpriteAlignment";
+inline constexpr StringView PlumeSpriteFacingTypeName = "PlumeSpriteFacing";
 
 // Function.DebugState 값이다. 모듈 디버그 그리기(PU17)가 켜지기 전에는 늘 NoDebug다.
 inline constexpr int32 PlumeFunctionDebugStateNoDebug = 0;

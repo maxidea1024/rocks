@@ -15,8 +15,8 @@
 namespace rocks::editor {
 
 class EditDocument;
-class EditorLevelSession;
 class EditorModeManager;
+class EditorWorldSource;
 class EditorViewportGizmoGuideView;
 class EditorViewportGizmoTarget;
 class EditorViewportView;
@@ -50,16 +50,16 @@ struct LevelViewportGizmoTarget {
 // 대상이 한다. 대상을 주지 않고 UsesTransformGizmo가 거짓이면 gizmo가 없다.
 //
 // 사용 예(레벨 viewport 패널):
-//   gizmo_ = UniquePtr<LevelViewportGizmo>::TryMake(allocator, allocator, session, *viewport_);
+//   gizmo_ = UniquePtr<LevelViewportGizmo>::TryMake(allocator, allocator, source, *viewport_);
 //   viewport_->SetInteraction(gizmo_.Get());
-//   (void)gizmo_->Connect();      // 레벨이 바뀔 때마다
+//   (void)gizmo_->Connect();      // World가 바뀔 때마다
 //   gizmo_->Append(out);          // DrawSceneViewElements 안 — 격자 뒤
 //
-// 수명: 세션·viewport 요소는 이 객체보다 오래 산다. 부수기 전에 viewport의 hook을 null로 풀어야
+// 수명: source·viewport 요소는 이 객체보다 오래 산다. 부수기 전에 viewport의 hook을 null로 풀어야
 // 한다(소멸자는 진행 중 끌기를 지금 값으로 닫고 선택 구독을 놓는다). 셸 UI 스레드 전용이다.
 class LevelViewportGizmo final : public EditorViewportInteraction, private SelectionListener {
 public:
-    LevelViewportGizmo(Allocator& allocator, EditorLevelSession& session,
+    LevelViewportGizmo(Allocator& allocator, EditorWorldSource& source,
                        EditorViewportView& viewport) noexcept;
     ~LevelViewportGizmo() noexcept override;
 
@@ -79,11 +79,14 @@ public:
     // 활성 모드가 준 대상이다(없으면 null).
     EditorViewportGizmoTarget* ModeTarget() const noexcept;
 
-    // 지금 레벨 문서의 선택을 구독한다(앞 구독은 놓고 진행 중 끌기는 지금 값으로 닫는다). 열린
-    // 레벨이 없으면 구독 없이 성공이다. 오류: 구독 할당 실패.
+    // 보는 World 문서의 선택을 구독한다(앞 구독은 놓고 진행 중 끌기는 지금 값으로 닫는다). 열린
+    // 것이 없으면 구독 없이 성공이다. 오류: 구독 할당 실패.
     Result<void> Connect() noexcept;
     // 선택 구독을 놓는다(진행 중 끌기는 지금 값으로 닫는다).
     void Disconnect() noexcept;
+    // 보던 World를 곧 놓는다. 선택 구독을 놓고 진행 중 끌기를 잊는다(기록은 World를 놓는 쪽이
+    // 취소한다 — EditorWorldSourceListener::OnWorldReleasing).
+    void Release() noexcept;
 
     EditorViewportGizmoMode Mode() const noexcept {
         return mode_;
@@ -177,7 +180,7 @@ private:
     void UpdateHover(const EditorViewportPointer& pointer) noexcept;
 
     Allocator& allocator_;
-    EditorLevelSession& session_;
+    EditorWorldSource& worldSource_;
     EditorViewportView& viewport_;
     EditorViewportGizmoGuideView* guide_ = nullptr;
     const EditorModeManager* modes_ = nullptr;

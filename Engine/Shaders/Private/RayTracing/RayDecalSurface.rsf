@@ -1,0 +1,109 @@
+// 데칼 하나를 광선이 맞은 자리들에 쌓는 CS다(머티리얼 셰이더 타입 RayDecalSurfaceCompute — Docs/Design/RayScene 10.15.3절).
+// 스레드 하나가 광선 하나를 본다. 데칼의 자리와 문맥은 화면에 그리는 데칼(Decal/DecalCommon.rsh)과 같고, 섞는 식은 DBuffer의
+// 것이다. 장면 텍스처를 읽는 노드는 정해진 값을 받는다.
+//
+// Decal 상수에서 svPositionToDecal은 카메라에 상대적인 world를 데칼의 좌표로 바꾸는 행렬이고 decalToClip은 쓰지 않는다.
+// MeshDraw.instanceListOffset은 기록의 첫 byte, MeshDraw.drawFlags는 광선의 수다.
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/RayTracing/RayMaterialDerivatives.rsh"
+#include "/Engine/Private/Decal/DecalSupply.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/RayTracing/RayDecals.rsh"
+
+// UV가 광선의 폭만큼 떨어진 두 이웃에서 달라지는 양이다.
+static float2 RayDecalStepX;
+static float2 RayDecalStepY;
+
+#define MaterialPassDecalMipmapLevel(c, a0) DecalMipLevelOf(RayDecalStepX, RayDecalStepY, a0)
+#define MaterialPassDecalDerivativeX(c) RayDecalStepX
+#define MaterialPassDecalDerivativeY(c) RayDecalStepY
+
+#include "/Engine/Private/Material/MaterialCommon.rsh"
+#include "/Engine/Private/Decal/DecalMaterial.rsh"
+
+// 광선마다의 표면과 그 뒤의 기록이다.
+RWByteAddressBuffer raySurfacesOutput;
+
+// corner는 0 = 이 자리, 1과 2 = 이웃이다.
+MaterialInputs RayDecalInputs(float3 place, float3 translated, float4 svPosition, uint corner) {
+    MaterialInputs inputs = DecalMaterialInputs(place, translated, svPosition);
+    inputs.derivativeCorner = corner;
+    MaterialPassStoreTexCoords(corner);
+    return inputs;
+}
+
+// 데칼의 두 축은 UV의 두 축이다. 이웃의 법선은 이 자리의 것이다.
+MaterialInputs EvaluateRayDecalInputs(float3 place, float3 translated, float4 svPosition, float width) {
+    RayDecalStepX = float2(width * decalInvScale.z * 0.5, 0.0);
+    RayDecalStepY = float2(0.0, width * decalInvScale.y * 0.5);
+    DecalPassUv = place.xy;
+    const float3 across = decalToRelative[2].xyz * (decalInvScale.z * width);
+    const float3 along = decalToRelative[1].xyz * (decalInvScale.y * width);
+    MaterialNeighborX = RayDecalInputs(float3(place.xy + RayDecalStepX, place.z), translated + across,
+                                       svPosition + float4(1.0, 0.0, 0.0, 0.0), 1u);
+    MaterialNeighborY = RayDecalInputs(float3(place.xy + RayDecalStepY, place.z), translated + along,
+                                       svPosition + float4(0.0, 1.0, 0.0, 0.0), 2u);
+    MaterialInputs inputs = RayDecalInputs(place, translated, svPosition, 0u);
+    FinishDecalMaterialInputs(inputs);
+    MaterialNeighborX.pixelNormal = inputs.pixelNormal;
+    MaterialNeighborX.reflectionVector = DecalReflectionVector(MaterialNeighborX);
+    MaterialNeighborY.pixelNormal = inputs.pixelNormal;
+    MaterialNeighborY.reflectionVector = DecalReflectionVector(MaterialNeighborY);
+    return inputs;
+}
+
+// 블렌드 상태가 하는 일이다(C++ DecalBlendStates의 DBuffer와 SceneColor).
+void BlendRayDecal(inout RayDecalRecord record, SurfaceAttributes surface, float3 normal, float opacity) {
+    const float kept = 1.0 - opacity;
+#if DECAL_BLEND_ALPHA_COMPOSITE
+    const float scale = 1.0;
+#else
+    const float scale = opacity;
+#endif
+#if DECAL_WRITE_BASE_COLOR
+    record.values.preMulColor =
+        saturate(saturate(surface.baseColor) * scale + record.values.preMulColor * kept);
+    record.values.colorOpacity *= kept;
+#endif
+#if DECAL_WRITE_NORMAL
+    record.values.preMulWorldNormal = normal * scale + record.values.preMulWorldNormal * kept;
+    record.values.normalOpacity *= kept;
+#endif
+#if DECAL_WRITE_ROUGHNESS
+    record.values.preMulMetallic =
+        saturate(saturate(surface.metallic) * scale + record.values.preMulMetallic * kept);
+    record.values.preMulSpecular =
+        saturate(saturate(surface.specular) * scale + record.values.preMulSpecular * kept);
+    record.values.preMulRoughness =
+        saturate(saturate(surface.roughness) * scale + record.values.preMulRoughness * kept);
+    record.values.roughnessOpacity *= kept;
+#endif
+#if DECAL_WRITE_EMISSIVE
+    record.emissive += max(surface.emissive, 0.0) * (opacity * preExposure);
+#endif
+}
+
+[numthreads(64, 1, 1)]
+void RayDecalSurfaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot >= MeshDraw.drawFlags) {
+        return;
+    }
+
+    RayDecalRecord record = LoadRayDecalRecord(raySurfacesOutput, MeshDraw.instanceListOffset, slot);
+    const float3 local = mul(float4(record.position, 1.0), svPositionToDecal).xyz;
+    if (record.coneWidth < 0.0 || any(abs(local) > 1.0)) {
+        return;
+    }
+
+    // 화면 자리는 광선 번호에서 만든다(RayHitSurface.rsf와 같다).
+    const float4 clipPosition = mul(float4(record.position, 1.0), translatedWorldToClip);
+    const float4 svPosition =
+        float4(float2(float(slot & 1023u), float(slot >> 10u)) + 0.5, clipPosition.z / clipPosition.w, clipPosition.w);
+    const float3 place = (local * 0.5 + 0.5).zyx;
+    const MaterialInputs inputs = EvaluateRayDecalInputs(place, record.position, svPosition, record.coneWidth);
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+    BlendRayDecal(record, surface, inputs.pixelNormal, DecalMaterialOpacity(inputs, place));
+    StoreRayDecalValues(raySurfacesOutput, MeshDraw.instanceListOffset, slot, record);
+}

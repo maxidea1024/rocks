@@ -1,15 +1,24 @@
+#include <Base/InitializerList.h>
 #include <Core/Text/String.h>
 #include <Core/Text/Json.h>
 #include <Core/FileRead.h>
 #include <Core/Error.h>
+#include <Core/Math/Color.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
+#include <MaterialSchema/MaterialBackgroundLayer.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialFunctionPinName.h>
+#include <MaterialSchema/MaterialReroute.h>
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.h>
@@ -482,7 +491,8 @@ TEST(MaterialSchema_DefaultOutputNode) {
     nodegraph::SeededGraphIdSource ids(7, Guid{3, 3});
 
     nodegraph::GraphCommandList commands(env.allocator);
-    REQUIRE(env.material.CreateDefaultNodes(nodegraph::GraphRole::Main, Guid{1, 1}, ids, commands));
+    REQUIRE(
+        env.material.CreateDefaultNodes(nodegraph::GraphRole::Main, 0, Guid{1, 1}, ids, commands));
     REQUIRE(commands.Size() == 1);
     const nodegraph::GraphCommand& added = commands.View()[0];
     CHECK(added.kind == nodegraph::GraphCommandKind::AddNode);
@@ -491,12 +501,13 @@ TEST(MaterialSchema_DefaultOutputNode) {
     CHECK(added.layout.node == added.nodeData.id);
 
     nodegraph::GraphCommandList collapsed(env.allocator);
-    REQUIRE(env.material.CreateDefaultNodes(nodegraph::GraphRole::Collapsed, Guid{1, 1}, ids,
+    REQUIRE(env.material.CreateDefaultNodes(nodegraph::GraphRole::Collapsed, 0, Guid{1, 1}, ids,
                                             collapsed));
     CHECK(collapsed.Size() == 0);
 
     nodegraph::GraphCommandList function(env.allocator);
-    REQUIRE(env.function.CreateDefaultNodes(nodegraph::GraphRole::Main, Guid{1, 1}, ids, function));
+    REQUIRE(
+        env.function.CreateDefaultNodes(nodegraph::GraphRole::Main, 0, Guid{1, 1}, ids, function));
     CHECK(function.Size() == 0);
 }
 
@@ -506,7 +517,7 @@ TEST(MaterialSchema_DefaultOutputNeedsDefinition) {
     REQUIRE(env.ready);
     nodegraph::SeededGraphIdSource ids(7, Guid{3, 3});
     nodegraph::GraphCommandList commands(env.allocator);
-    CHECK(env.material.CreateDefaultNodes(nodegraph::GraphRole::Main, Guid{1, 1}, ids, commands)
+    CHECK(env.material.CreateDefaultNodes(nodegraph::GraphRole::Main, 0, Guid{1, 1}, ids, commands)
               .Error() == ErrorCode::NotFound);
 }
 
@@ -1461,6 +1472,165 @@ TEST(MaterialNewNodeProperties_DefaultsAndText) {
             .Error() == ErrorCode::NotFound);
 }
 
+// 새 함수 입력과 출력은 겹치지 않는 이름과 저마다 다른 핀 id를 받는다(MaterialEditor 15.6절 5).
+// 레이어의 출력은 함수 출력과 같은 묶음이다.
+TEST(MaterialNewNodeProperties_FunctionPinNames) {
+    struct Expected {
+        StringView type;
+        StringView name;
+    };
+
+    constexpr Expected Pins[] = {
+        {"Material.FunctionInput", "In"},      {"Material.FunctionInput", "In_1"},
+        {"Material.FunctionOutput", "Result"}, {"Material.FunctionOutput", "Result_1"},
+        {"Material.FunctionInput", "In_2"},
+    };
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5039ull, Guid{0x4e4e50, 9});
+    Array<Guid> given(node.env.allocator);
+    bool written = false;
+    uint64 next = 0;
+    for (const Expected& pin : Pins) {
+        const Array<uint8> bytes = node.Write(node.env.function, pin.type, &ids, written);
+        REQUIRE(written && node.AddNode(Guid{5, ++next}, pin.type, bytes));
+        auto reader = nodegraph::NodePropertyReader::Open(node.env.allocator, bytes.View(),
+                                                          node.PropertiesOf(pin.type));
+        REQUIRE(reader);
+        const auto name = reader.Value().ReadText(MaterialFunctionPinNameField(pin.type));
+        const auto id = reader.Value().ReadGuid("id", Guid{});
+        REQUIRE(name && id);
+        CHECK(name.Value() == pin.name);
+        CHECK(!(id.Value() == Guid{}) && !given.Contains(id.Value()));
+        REQUIRE(given.TryPushBack(Guid(id.Value())));
+    }
+
+    CHECK(MaterialFunctionPinNameField("Material.LayerOutput") == "outputName");
+    CHECK(MaterialFunctionPinNameField("Material.Constant").IsEmpty());
+    StringBuilder<> made(node.env.allocator);
+    CHECK(MakeMaterialFunctionPinName(node.view, node.env.catalog, "Material.Constant", "A", {}, {},
+                                      node.env.allocator, made)
+              .Error() == ErrorCode::InvalidArgument);
+}
+
+// 핀에서 끌어 만든 함수 입력은 그 핀의 종류다. 다른 값과 다른 노드는 그대로다.
+TEST(MaterialNewNodeProperties_FunctionInputFollowsPin) {
+    struct Expected {
+        MaterialPinType pin;
+        FunctionInputType input;
+    };
+
+    constexpr Expected Pins[] = {
+        {MaterialPinType::Numeric, FunctionInputType::Scalar},
+        {MaterialPinType::Float2, FunctionInputType::Vector2},
+        {MaterialPinType::Double3, FunctionInputType::Vector3},
+        {MaterialPinType::Float4, FunctionInputType::Vector4},
+        {MaterialPinType::TextureAny, FunctionInputType::Texture2D},
+        {MaterialPinType::TextureCube, FunctionInputType::TextureCube},
+        {MaterialPinType::StaticBool, FunctionInputType::StaticBool},
+        {MaterialPinType::MaterialAttributes, FunctionInputType::MaterialAttributes},
+        {MaterialPinType::Surface, FunctionInputType::Surface},
+        // 함수 입력이 될 수 없는 종류면 첫 값 그대로다.
+        {MaterialPinType::TextureVirtual, FunctionInputType::Vector3},
+        {MaterialPinType::Any, FunctionInputType::Vector3},
+    };
+    constexpr StringView Type = "Material.FunctionInput";
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    const Name domain = node.env.function.Domain();
+    const nodegraph::RegisteredNodeType* registered =
+        node.env.registry.FindNodeType(domain, node.env.Intern(Type));
+    REQUIRE(registered != nullptr);
+    bool written = false;
+    for (const Expected& expected : Pins) {
+        nodegraph::SeededGraphIdSource ids(0x4e4e5040ull, Guid{0x4e4e50, 10});
+        Array<uint8> bytes = node.Write(node.env.function, Type, &ids, written);
+        REQUIRE(written);
+        nodegraph::PinDescriptor from;
+        from.type = static_cast<nodegraph::PinTypeId>(expected.pin);
+        REQUIRE(node.env.function.FitNewNodeToPin(registered->descriptor, from, node.env.allocator,
+                                                  bytes));
+        auto reader = nodegraph::NodePropertyReader::Open(node.env.allocator, bytes.View(),
+                                                          node.PropertiesOf(Type));
+        REQUIRE(reader);
+        const auto kind =
+            reader.Value().ReadInteger("inputType", static_cast<int64>(FunctionInputType::Vector3));
+        const auto name = reader.Value().ReadText("inputName");
+        const auto id = reader.Value().ReadGuid("id", Guid{});
+        REQUIRE(kind && name && id);
+        CHECK(kind.Value() == static_cast<int64>(expected.input));
+        CHECK(name.Value() == "In" && !(id.Value() == Guid{}));
+    }
+
+    const nodegraph::RegisteredNodeType* other =
+        node.env.registry.FindNodeType(domain, node.env.Intern("Material.FunctionOutput"));
+    REQUIRE(other != nullptr);
+    Array<uint8> bytes = node.Write(node.env.function, "Material.FunctionOutput", nullptr, written);
+    REQUIRE(written);
+    const usize size = bytes.Size();
+    nodegraph::PinDescriptor from;
+    from.type = static_cast<nodegraph::PinTypeId>(MaterialPinType::Float1);
+    CHECK(node.env.function.FitNewNodeToPin(other->descriptor, from, node.env.allocator, bytes));
+    CHECK(bytes.Size() == size);
+}
+
+// 새 재경유 선언은 겹치지 않는 이름과 id가 정하는 색을 받는다(MaterialEditor 13.6절 MED79). 시험
+// 노드는 기본 이름과 기본 색이다.
+TEST(MaterialNewNodeProperties_RerouteDeclaration) {
+    constexpr StringView Type = "Material.NamedRerouteDeclaration";
+    constexpr usize Count = 3;
+    constexpr StringView Names[Count] = {"Name", "Name_1", "Name_2"};
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5038ull, Guid{0x4e4e50, 8});
+    bool written = false;
+    for (usize index = 0; index < Count; ++index) {
+        const Array<uint8> bytes = node.Write(node.env.material, Type, &ids, written);
+        REQUIRE(written && node.AddNode(Guid{4, index + 1}, Type, bytes));
+    }
+
+    const Array<uint8> probe = node.Write(node.env.material, Type, nullptr, written);
+    REQUIRE(written && node.AddNode(Guid{4, Count + 1}, Type, probe));
+    Array<MaterialRerouteDeclaration> found(node.env.allocator);
+    REQUIRE(CollectMaterialReroutes(node.view, node.env.allocator, found));
+    REQUIRE(found.Size() == Count + 1);
+    for (usize index = 0; index < Count; ++index) {
+        const LinearColor& color = found[index].color;
+        CHECK(found[index].name.View() == Names[index]);
+        CHECK(found[index].graph == node.document.mainGraph && color.a == 1.0f);
+        CHECK(math::Max(color.r, math::Max(color.g, color.b)) == 1.0f);
+        CHECK(math::Min(color.r, math::Min(color.g, color.b)) == 0.0f);
+    }
+
+    CHECK(found[Count].name.View() == "Name");
+    CHECK((found[Count].color == LinearColor(1.0f, 1.0f, 1.0f, 1.0f)));
+
+    const nodegraph::RegisteredNodeType* registered =
+        node.env.registry.FindNodeType(node.env.material.Domain(), node.env.Intern(Type));
+    REQUIRE(registered != nullptr);
+    const Span<const StringView> identity =
+        node.env.material.NodeIdentityFields(registered->descriptor);
+    REQUIRE(identity.Size() == 2);
+    CHECK(identity[0] == "name" && identity[1] == "nodeColor");
+}
+
+// 색은 id마다 하나이고 색상환을 고루 쓴다.
+TEST(MaterialReroute_Colors) {
+    constexpr uint64 Count = 64;
+    usize red = 0;
+    usize green = 0;
+    usize blue = 0;
+    for (uint64 index = 1; index <= Count; ++index) {
+        const LinearColor color = MaterialRerouteColor(Guid{index, index * 31});
+        CHECK(color == MaterialRerouteColor(Guid{index, index * 31}));
+        red += color.r == 1.0f ? 1 : 0;
+        green += color.g == 1.0f ? 1 : 0;
+        blue += color.b == 1.0f ? 1 : 0;
+    }
+
+    CHECK(red > 8 && green > 8 && blue > 8);
+}
+
 // 새 노드의 첫 배열 원소와 UE가 새로 만들 때 바꾸는 칸이다(MaterialEditor 9장 MEN5·MEN6).
 TEST(MaterialNewNodeProperties_FirstElements) {
     NewNodeEnv node;
@@ -1483,6 +1653,31 @@ TEST(MaterialNewNodeProperties_FirstElements) {
     CHECK(count("Material.CustomHlsl", "inputs", GeneratedType<CustomInput>::Schema()) == 1);
     CHECK(count("Material.Switch", "inputs", GeneratedType<SwitchInput>::Schema()) == 1);
     CHECK(count("Material.Operator", "dynamicInputs", GeneratedType<OperatorInput>::Schema()) == 2);
+
+    // 레이어 노드는 배경 하나를 갖는다. 되돌리기의 기준(ids 없음)도 같다.
+    for (const StringView type :
+         {StringView("Material.AttributeLayers"), StringView("Material.LayerStack")}) {
+        for (nodegraph::GraphIdSource* source : {static_cast<nodegraph::GraphIdSource*>(&ids),
+                                                 static_cast<nodegraph::GraphIdSource*>(nullptr)}) {
+            bool isWritten = false;
+            const Array<uint8> bytes = node.Write(node.env.material, type, source, isWritten);
+            REQUIRE(isWritten);
+            auto properties = nodegraph::NodePropertyReader::Open(allocator, bytes.View(),
+                                                                  node.PropertiesOf(type));
+            REQUIRE(properties);
+            auto stack = properties.Value().OpenStruct("defaultLayers",
+                                                       GeneratedType<LayerStackDefaults>::Schema());
+            REQUIRE(stack);
+            auto layers =
+                stack.Value().OpenStructArray("layers", GeneratedType<LayerStackLayer>::Schema());
+            REQUIRE(layers && layers.Value().Count() == 1);
+            auto layer = layers.Value().Element(0);
+            REQUIRE(layer);
+            CHECK(layer.Value().ReadGuid("layerId", Guid{}).Value() == MaterialBackgroundLayerId);
+            CHECK(layer.Value().ReadText("displayName").Value() == MaterialBackgroundLayerName);
+            CHECK(layer.Value().ReadBool("visible", true).Value());
+        }
+    }
 
     bool written = false;
     const Array<uint8> transform =

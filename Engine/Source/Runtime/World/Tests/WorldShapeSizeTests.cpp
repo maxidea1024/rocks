@@ -223,6 +223,7 @@ TEST(WorldShapeSize_RuntimeSettersNotifyChildren) {
         }));
     CHECK(fixture.Changes(fixture.child) == 2);
     CHECK(fixture.SeenExtent() == Vec3d(5.0, 5.0, 8.0));
+    CHECK(fixture.world->DeferredEditEffectCount() == 0);
 }
 
 #if ROCKS_WITH_EDITOR_DATA

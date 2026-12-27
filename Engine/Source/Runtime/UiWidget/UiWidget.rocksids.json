@@ -193,7 +193,7 @@
       "name": "rocks::ui::ButtonWidget::padding_",
       "id": "d8cc702dd33d4039bdedec13de0ca3fd",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -1633,7 +1633,7 @@
       "aliases": [
         "rocks::ui::ScaleBoxWidget::alignment_"
       ],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
