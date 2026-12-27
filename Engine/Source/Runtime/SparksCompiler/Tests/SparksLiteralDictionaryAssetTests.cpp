@@ -190,9 +190,38 @@ TEST(SparksLiteralDictionary_AssetsS1121) {
                               4, 10, "The asset path '/game/a' appears twice."));
 }
 
-// 할당 실패 전수: 비ASCII 경로의 키 정규화를 포함한다.
+namespace {
+
+// letter 뒤에 결합 문자(U+0304)를 이어 붙인 경로다. 정규화기는 한 조각이 32글자를 넘을 때만
+// 할당한다: 이름 구성 요소의 상한 64 byte를 채우고, letter(U+00C5·U+00E5)가 둘로 분해되어 33글자다.
+bool AppendMarkedPath(StringBuilderBase& out, StringView letter) noexcept {
+    constexpr uint32 MarkCount = 31;
+    if (!out.TryAppend("/Game/Props/") || !out.TryAppend(letter)) {
+        return false;
+    }
+
+    for (uint32 index = 0; index < MarkCount; ++index) {
+        if (!out.TryAppend("\xCC\x84")) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+// 할당 실패 전수: 정규화기가 할당하는 비ASCII 경로의 키를 포함한다.
 TEST(SparksLiteralDictionary_AssetsAllocationFailure) {
     SystemAllocator backing;
+    StringBuilder<256> text(backing);
+    REQUIRE(text.TryAppend("{\n\"format\": 1,\n\"assets\": [{ \"path\": \"/Game/Wall\", "
+                           "\"type\": \"Texture2D\" },\n{ \"path\": \""));
+    REQUIRE(AppendMarkedPath(text, "\xC3\x85"));
+    REQUIRE(text.TryAppend("\", \"type\": \"PrefabAsset\" }]\n}\n"));
+    StringBuilder<128> lowerPath(backing);
+    REQUIRE(AppendMarkedPath(lowerPath, "\xC3\xA5"));
+    const uint64 held = backing.Stats().liveAllocations;
     bool succeeded = false;
     uint64 failures = 0;
     for (uint64 failAt = 1; !succeeded && failAt < 10000; ++failAt) {
@@ -201,7 +230,7 @@ TEST(SparksLiteralDictionary_AssetsAllocationFailure) {
             SourceSet sources(allocator);
             DiagnosticList diagnostics(allocator);
             allocator.DisableFailure();
-            auto id = sources.TryAdd("Schema/A.sparkdict.json", AssetDictionary, diagnostics);
+            auto id = sources.TryAdd("Schema/A.sparkdict.json", text.View(), diagnostics);
             REQUIRE(id);
             LiteralDictionary dictionary(allocator);
             allocator.FailOnAttempt(failAt);
@@ -211,14 +240,14 @@ TEST(SparksLiteralDictionary_AssetsAllocationFailure) {
                 CHECK(read.Value());
                 usize index = 0;
                 allocator.DisableFailure();
-                auto found = dictionary.FindAsset("/game/props/\xC3\xA5ngel", index);
-                CHECK(found && found.Value() && index == 2);
+                auto found = dictionary.FindAsset(lowerPath.View(), index);
+                CHECK(found && found.Value() && index == 0);
             } else {
                 ++failures;
                 CHECK(read.Error() == ErrorCode::OutOfMemory);
             }
         }
-        CHECK(backing.Stats().liveAllocations == 0);
+        CHECK(backing.Stats().liveAllocations == held);
     }
 
     CHECK(succeeded);
@@ -229,17 +258,31 @@ TEST(SparksLiteralDictionary_AssetsAllocationFailure) {
     {
         SourceSet sources(allocator);
         DiagnosticList diagnostics(allocator);
-        auto id = sources.TryAdd("Schema/A.sparkdict.json", AssetDictionary, diagnostics);
+        auto id = sources.TryAdd("Schema/A.sparkdict.json", text.View(), diagnostics);
         REQUIRE(id);
         LiteralDictionary dictionary(allocator);
         REQUIRE(ReadLiteralDictionary(sources, id.Value(), diagnostics, dictionary));
-        allocator.FailOnAttempt(1);
-        usize index = 0;
-        auto failed = dictionary.FindAsset("/Game/Props/\xC3\x85ngel", index);
-        CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
+        bool found = false;
+        uint64 findFailures = 0;
+        for (uint64 failAt = 1; !found && failAt < 10000; ++failAt) {
+            allocator.FailOnAttempt(failAt);
+            usize index = 1;
+            auto looked = dictionary.FindAsset(lowerPath.View(), index);
+            if (looked) {
+                found = true;
+                CHECK(looked.Value() && index == 0);
+            } else {
+                ++findFailures;
+                CHECK(looked.Error() == ErrorCode::OutOfMemory);
+            }
+        }
+
+        CHECK(found);
+        // 할당 실패를 실제로 겪었는지다(횟수는 구현에 달려 있어 못박지 않는다).
+        CHECK(findFailures > 0);
         allocator.DisableFailure();
     }
-    CHECK(backing.Stats().liveAllocations == 0);
+    CHECK(backing.Stats().liveAllocations == held);
 }
 
 namespace {
