@@ -175,6 +175,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c)이 더해졌다.
     // render target에 머티리얼을 그리는 VS·PS(RenderTargetTexture 7.3절)가 더해졌다.
     // 지형 grass map VS·PS(Renderer 55.7절)가 더해졌다.
+    // 가상 텍스처의 페이지 테이블을 고치는 VS·PS(VirtualTexture 4.2절)가 더해졌다.
     REQUIRE(types.Size() == 506);
     CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
     // 광선을 추적하지 못하는 형식은 광선 추적 GI와 경로 추적의 셰이더를 굽지 않는다.
@@ -837,8 +838,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize RoughRefractionTypeCount = 4;
         // 편집 picking 모음 CS 단계 일곱과 선택 외곽선 PS 하나(49장 SP-RN2)다.
         constexpr usize EditorPickTypeCount = 8;
+        // 가상 텍스처의 페이지 테이블을 고치는 VS·PS(VirtualTexture 4.2절 — 모든 경로)다.
+        constexpr usize VirtualTexturePageTableTypeCount = 2;
         const usize expectedCount =
-            DrawnEngineMeshTypeCount * DrawnVertexInputCount +
+            VirtualTexturePageTableTypeCount + DrawnEngineMeshTypeCount * DrawnVertexInputCount +
             VelocityTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
             VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +
             expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +

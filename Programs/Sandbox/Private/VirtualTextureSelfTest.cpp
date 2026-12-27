@@ -619,7 +619,7 @@ private:
               "the pages of the view are preloaded");
     }
 
-    // 셰이더의 VirtualTextureLevel·VirtualTextureLevelIndex와 같다(비등방 없음).
+    // 셰이더의 VirtualTextureLevel·VirtualTextureLevelIndex와 같다(두 축의 배율이 같은 화면).
     uint32 WantedLevel() const noexcept {
         const double texels = double{camera_.stepX} * PageColumns * TileSize;
         uint32 level = 0;

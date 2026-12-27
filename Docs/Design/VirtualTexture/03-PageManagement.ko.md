@@ -99,7 +99,8 @@ CVar의 앞은 모두 `render.virtual_texture.`다.
 | `dirty_keep_mapped_frames` | 8 | 다시 그릴 타일을 옛 내용으로 두는 프레임 |
 | `pool_size_mb` | 64 | 풀 하나의 크기 |
 | `mip_bias` | 0 | 모든 가상 텍스처에 더하는 level |
-| `max_anisotropy` | 1 | 1이면 비등방 필터를 쓰지 않는다(UE의 기본). 풀의 테두리보다 크게 써도 테두리에서 자른다. 기본값은 VT6의 측정 뒤에 다시 본다 |
+| `max_anisotropy` | 8 | level을 고를 때 비스듬한 면을 짧은 쪽 변화량에 맞추는 상한. 1–16으로 자른다. 1이면 긴 쪽에 맞춰 흐리다. 샘플러의 필터와 상관없이 쓴다(UE의 `r.VT.MaxAnisotropy`와 같은 뜻과 기본값) |
+| `anisotropic_filtering` | false | 켜면 풀의 샘플러가 비등방 필터를 쓴다. 상한은 `max_anisotropy`다(UE의 `r.VT.AnisotropicFiltering`) |
 | `tile_count_bias_0`–`_2` | 0 | 볼륨의 `scalabilityGroup`마다 줄일 타일 수(log2) |
 
 프레임마다의 수는 장면 하나의 몫이다. 한 프레임에 여러 장면을 그리면 장면마다 쓴다. `max_pages_per_frame`은 화면이 처음 나타날 때도 같다. 로딩 화면이 있는 게임은 미리 부르기로 채운다.

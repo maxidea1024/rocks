@@ -34,8 +34,9 @@ struct VirtualTextureSettings {
     uint32 poolSizeMegabytes = 64;
     // 풀이 모자라 더하는 값에 더한다. 클수록 흐리다.
     float mipBias = 0.0f;
-    // 1이면 비등방 필터를 쓰지 않는다.
-    uint32 maxAnisotropy = 1;
+    // level을 고를 때 화면에서 길게 늘어난 픽셀을 짧은 쪽에 맞추는 상한이다. 클수록 비스듬한 면이
+    // 선명하다. 1이면 긴 쪽에 맞춘다. 1–16으로 자른다.
+    uint32 maxAnisotropy = 8;
     VirtualTextureBudget budget;
 };
 
@@ -235,6 +236,8 @@ private:
     void ReleaseLayers(PoolState& pool, Array<RenderHandle>& retired) noexcept;
     void ReleaseFeedback(graphics::Device& device, SceneFeedback& feedback,
                          Array<RenderHandle>& retired) noexcept;
+    // 풀을 설정한 크기로 바꾼다. 비웠으면 참이다.
+    bool ResizePool(const SceneGpuFrame& frame, PoolState& pool) noexcept;
     void RefreshPools(const SceneGpuFrame& frame) noexcept;
     void CollectFeedback(const SceneGpuFrame& frame, SceneFeedback& feedback) noexcept;
     void RequestFeedback(const SceneGpuFrame& frame, SceneFeedback& feedback) noexcept;
@@ -263,7 +266,11 @@ private:
     UniquePtr<ShaderResourceMap> pageTableMap_;
     // 마지막 BeginFrame의 번호다.
     uint64 frame_ = 0;
+    // 이 프레임의 그래프에서 페이지 테이블을 고치지 못한 pass의 수다. pass가 더하고 Complete가
+    // 비운다.
+    uint32 tableFailures_ = 0;
     bool updateFailureReported_ = false;
+    bool resizeFailureReported_ = false;
     // 풀이 모자라다고 알렸는지다. 풀의 크기를 바꾸면 다시 알린다.
     bool poolShortageReported_ = false;
 };

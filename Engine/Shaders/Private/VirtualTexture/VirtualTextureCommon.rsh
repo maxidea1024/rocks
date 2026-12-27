@@ -62,8 +62,8 @@ float2 ClampVirtualTextureUv(VirtualTextureLookup lookup, float2 uv) {
     return clamp(uv, halfTexel, 1.0 - halfTexel);
 }
 
-// UV 미분에서 구한 level이다. 자르지 않은 실수이고 bias를 더했다. 비등방이면 짧은 쪽 변화량을 쓰되 긴 쪽을 상한으로
-// 나눈 것보다 작게 하지 않는다. 그래야 정해진 표본 수로 긴 쪽을 다 덮는다.
+// UV 미분에서 구한 level이다. 자르지 않은 실수이고 bias를 더했다. 짧은 쪽 변화량을 쓰되 긴 쪽을 상한으로
+// 나눈 것보다 작게 하지 않는다. 샘플러가 비등방이 아니어도 이렇게 골라야 비스듬한 면이 보통 텍스처만큼 선명하다.
 float VirtualTextureLevel(VirtualTextureLookup lookup, float2 dxUv, float2 dyUv) {
     const float2 texels = lookup.pages * lookup.tileSize;
     const float2 dx = dxUv * texels;

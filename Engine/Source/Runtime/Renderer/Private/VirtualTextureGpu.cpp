@@ -38,8 +38,8 @@ constexpr graphics::PixelFormat PageTableFormat = graphics::PixelFormat::R32Uint
 // 않는다.
 constexpr uint64 IdlePoolFrames = 60;
 constexpr uint32 MinFeedbackTileSize = 4;
-// 비등방 표본이 타일의 테두리를 넘지 않는 상한이다(UE r.VT.MaxAnisotropy).
-constexpr uint32 MaxAnisotropy = 8;
+// 하드웨어 비등방 필터의 상한이다.
+constexpr uint32 MaxAnisotropy = 16;
 constexpr uint32 WordsPerEdit = 2;
 constexpr uint32 VerticesPerEdit = 6;
 constexpr uint64 NoFrame = NumericLimits<uint64>::Max();
@@ -76,7 +76,7 @@ void ExecutePageTable(GraphPassContext& pass, const PageTableRecord& record) noe
         !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants))) {
         if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
             Log::Error(LogRenderer, "Virtual texture page table could not bind its resources; "
-                                    "surfaces keep reading the pages of an earlier frame");
+                                    "surfaces may show wrong pages until it is written again");
         }
 
         return;
@@ -149,6 +149,7 @@ void VirtualTextureGpu::SetSettings(const VirtualTextureSettings& settings) noex
     settings_.poolSizeMegabytes = math::Max(settings.poolSizeMegabytes, 1u);
     if (settings_.poolSizeMegabytes != oldPoolSize) {
         poolShortageReported_ = false;
+        resizeFailureReported_ = false;
     }
 
     settings_.maxAnisotropy = math::Clamp(settings.maxAnisotropy, 1u, MaxAnisotropy);
@@ -397,6 +398,41 @@ void VirtualTextureGpu::Release(graphics::Device& device, Array<RenderHandle>& r
     pools_.Clear();
 }
 
+bool VirtualTextureGpu::ResizePool(const SceneGpuFrame& frame, PoolState& pool) noexcept {
+    const uint32 megabytes = settings_.poolSizeMegabytes;
+    const IntVec2 tiles = PoolTiles(frame.device.Caps().limits, pool.layout, megabytes);
+    if (tiles.x == pool.tiles.x && tiles.y == pool.tiles.y) {
+        pool.megabytes = megabytes;
+        return false;
+    }
+
+    const auto reset =
+        system_.ResetPool(pool.id, static_cast<uint32>(tiles.x), static_cast<uint32>(tiles.y));
+    if (reset) {
+        pool.megabytes = megabytes;
+        pool.tiles = tiles;
+        ReleaseLayers(pool, frame.retired);
+        return true;
+    }
+
+    if (reset.Error() == ErrorCode::InvalidArgument) {
+        // 크기가 모자란 것이므로 설정이 바뀔 때까지 다시 시도하지 않는다.
+        pool.megabytes = megabytes;
+        Log::Error(LogRenderer,
+                   "Virtual texture pool keeps {Columns} x {Rows} tiles: {Megabytes} MB cannot "
+                   "hold the coarse pages of its virtual textures",
+                   pool.tiles.x, pool.tiles.y, megabytes);
+    } else if (!resizeFailureReported_) {
+        resizeFailureReported_ = true;
+        Log::Error(LogRenderer,
+                   "Virtual texture pool could not change to {Megabytes} MB: {Error}. It tries "
+                   "again each frame",
+                   megabytes, ErrorCodeName(reset.Error()));
+    }
+
+    return false;
+}
+
 void VirtualTextureGpu::RefreshPools(const SceneGpuFrame& frame) noexcept {
     for (const TextureState& texture : textures_) {
         FindPool(texture.desc.pool)->usedFrame = frame.number;
@@ -416,27 +452,8 @@ void VirtualTextureGpu::RefreshPools(const SceneGpuFrame& frame) noexcept {
             lost = lost || (!layer.IsNull() && !IsReady(frame.handles, layer));
         }
 
-        IntVec2 tiles = pool.tiles;
-        if (pool.megabytes != settings_.poolSizeMegabytes) {
-            // 맞추지 못해도 프레임마다 다시 시도하지 않는다.
-            pool.megabytes = settings_.poolSizeMegabytes;
-            tiles = PoolTiles(frame.device.Caps().limits, pool.layout, pool.megabytes);
-        }
-
-        const bool resized = tiles.x != pool.tiles.x || tiles.y != pool.tiles.y;
-        if (resized) {
-            const auto reset = system_.ResetPool(pool.id, static_cast<uint32>(tiles.x),
-                                                 static_cast<uint32>(tiles.y));
-            if (reset) {
-                pool.tiles = tiles;
-                ReleaseLayers(pool, frame.retired);
-                continue;
-            }
-
-            Log::Error(LogRenderer,
-                       "Virtual texture pool keeps {Columns} x {Rows} tiles: {Megabytes} MB cannot "
-                       "hold the coarse pages of its virtual textures ({Error})",
-                       pool.tiles.x, pool.tiles.y, pool.megabytes, ErrorCodeName(reset.Error()));
+        if (pool.megabytes != settings_.poolSizeMegabytes && ResizePool(frame, pool)) {
+            continue;
         }
 
         if (!lost) {
@@ -555,12 +572,14 @@ void VirtualTextureGpu::Update(const RenderSceneId& scene, uint64 frame) noexcep
         return;
     }
 
+    // 장면을 먼저 적는다. 새 타일을 고르지 못한 프레임에도 다른 장면에 빼앗긴 타일은 테이블에서
+    // 지워야 한다.
+    Result<void> updated = updatedScenes_.TryPushBack(scene);
     // 고른 뒤에 담을 자리가 없으면 그리지 않은 타일이 이어진 채 남으므로 먼저 잡는다.
     const VirtualTextureBudget& budget = settings_.budget;
-    const usize most = usize{budget.pages} + budget.lockedPages;
-    Result<void> updated = targets_.TryEnsureCapacity(targets_.Size() + most);
     if (updated) {
-        updated = updatedScenes_.TryPushBack(scene);
+        const usize most = usize{budget.pages} + budget.lockedPages;
+        updated = targets_.TryEnsureCapacity(targets_.Size() + most);
     }
 
     if (updated) {
@@ -734,8 +753,13 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
             editWords_[index * WordsPerEdit + 1] = edits_.edits[index].entry;
         }
 
+        // 수가 프레임마다 달라도 그래프의 버퍼 풀이 다시 쓰도록 크기를 올린다.
+        const uint32 words = count * WordsPerEdit;
+        const uint32 capacity =
+            math::Max(words, math::Min(RoundUpToPowerOfTwo(words),
+                                       frame.device.Caps().limits.texelBufferElements));
         graphics::BufferDesc desc;
-        desc.size = editWords_.Size() * sizeof(uint32);
+        desc.size = usize{capacity} * sizeof(uint32);
         desc.usage = graphics::BufferUsage::ShaderRead;
         auto buffer = frame.graph.CreateBuffer(desc, EditsLabel);
         if (!buffer) {
@@ -744,7 +768,7 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
 
         if (auto uploaded = frame.graph.UploadBuffer(
                 buffer.Value(), Span<const uint8>(reinterpret_cast<const uint8*>(editWords_.Data()),
-                                                  static_cast<usize>(desc.size)));
+                                                  editWords_.Size() * sizeof(uint32)));
             !uploaded) {
             return uploaded;
         }
@@ -757,8 +781,7 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
         }
 
         auto* parameters = frame.graph.AllocateParameters<VirtualTexturePageTableParameters>();
-        auto failures = frame.graph.Arena().TryNew<uint32>(0u);
-        if (parameters == nullptr || !failures) {
+        if (parameters == nullptr) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -784,7 +807,7 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
         record.pipeline = pipeline.Value();
         record.resourceMap = pageTableMap_.Get();
         record.parameters = parameters;
-        record.failures = failures.Value();
+        record.failures = &tableFailures_;
     }
 
     for (uint32 mip = 0; mip <= texture.desc.maxLevel; ++mip) {
@@ -953,8 +976,13 @@ Result<VirtualTextureBinding> VirtualTextureGpu::Binding(const SceneGpuFrame& fr
     using Out = Result<VirtualTextureBinding>;
     VirtualTextureBinding binding;
     TextureState* texture = FindTexture(id);
-    // 페이지 테이블을 잃은 뒤 Update가 자리를 잡지 못한 프레임에는 읽을 테이블이 없다.
-    if (texture == nullptr || !system_.IsReady(id) || texture->pageTable.IsNull()) {
+    if (texture == nullptr || !system_.IsReady(id)) {
+        return Out::Success(binding);
+    }
+
+    // 이 프레임에 고치지 못한 테이블은 없거나, 이미 다른 페이지가 쓰는 타일을 가리킬 수 있다.
+    const bool stale = texture->pageTable.IsNull() || system_.Pages(id)->HasChanges();
+    if (stale && !updatedScenes_.Contains(texture->desc.scene)) {
         return Out::Success(binding);
     }
 
@@ -995,6 +1023,11 @@ VirtualTextureFeedbackBinding VirtualTextureGpu::Feedback(const RenderSceneId& s
 }
 
 void VirtualTextureGpu::Complete(bool succeeded) noexcept {
+    // 그래프는 pass 안의 실패를 모른다. 고치지 못한 테이블은 실패한 그래프처럼 처음부터 다시 쓴다.
+    if (platform::AtomicExchange(&tableFailures_, 0u) != 0) {
+        succeeded = false;
+    }
+
     for (const RenderSceneId& scene : updatedScenes_) {
         system_.Complete(scene, succeeded);
     }

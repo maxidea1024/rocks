@@ -33,7 +33,7 @@ slot k의 이름은 sparse volume texture와 같은 규칙이다.
 | --- | --- |
 | `MaterialTexture<k>` | 페이지 테이블(`Texture2D<uint>`) |
 | `MaterialTexture<k>Layer0`–`2` | 풀의 layer. 종류가 쓰는 만큼만 |
-| `MaterialTexture<k>Layer0Sampler`–`2` | bilinear 또는 비등방, clamp |
+| `MaterialTexture<k>Layer0Sampler`–`2` | bilinear, clamp. `anisotropic_filtering`을 켜면 비등방 |
 | `MaterialTexture<k>Uniforms` | 아래 상수 블록 |
 
 상수 블록(float4 단위):
@@ -55,7 +55,7 @@ view 상수에는 피드백 이미지의 칸 크기와 이번 프레임의 자�
 `Engine/Shaders/Private/VirtualTexture/VirtualTextureCommon.rsh`에 두고, 다른 엔진 셰이더도 같은 함수를 쓴다.
 
 1. UV = ((위치 − 원점)·U축, (위치 − 원점)·V축). 빼기는 Double이고 결과는 float다. 주소 방식은 `Clamp`(페이지 안쪽 반 texel에서 자름)와 `Wrap`이다.
-2. 변화량은 level 0의 texel 단위다: UV 미분 × 타일 수 × 타일 크기. level = 0.5 × log2(더 큰 쪽의 변화량²) + 풀의 bias + view의 자동 mip bias(보통 텍스처가 쓰는 `MaterialTextureMipBias`와 같은 값). 비등방이면 짧은 쪽 변화량을 쓰되 비율을 상한으로 자른다. 노드가 mip bias나 mip level, 미분을 주면 그것을 쓴다.
+2. 변화량은 level 0의 texel 단위다: UV 미분 × 타일 수 × 타일 크기. level = 0.5 × log2(변화량²) + 풀의 bias + view의 자동 mip bias(보통 텍스처가 쓰는 `MaterialTextureMipBias`와 같은 값). 비스듬한 면은 짧은 쪽 변화량을 쓰되 비율을 `max_anisotropy`로 자른다. 샘플러가 비등방이 아니어도 그렇다(UE와 같다). 노드가 mip bias나 mip level, 미분을 주면 그것을 쓴다.
 3. noise를 쓰는 view는 (픽셀, 프레임 mod 8)의 noise를 더해 내린다. 아니면 두 level을 읽어 섞는다. 둘째가 비었으면 첫째만 쓴다. 가장 높은 level에서 자른다.
 4. 페이지 = UV × 타일 수를 level만큼 내린 것. 페이지 테이블의 그 mip을 읽는다.
 5. 값이 0이면 비었음이고 결과는 1.2절 21의 상수다.

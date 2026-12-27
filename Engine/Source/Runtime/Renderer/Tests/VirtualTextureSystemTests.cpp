@@ -956,6 +956,8 @@ TEST(VirtualTextureSystemPreloadsWaitForTheProducer) {
     producer.blocked = {VirtualTextureMaxLevel + 1, 0, 0};
     test.Step();
     CHECK(test.Targets(id, {1, 1, 1}));
+    // 만든 것은 다음 프레임에 있음으로 보인다.
+    test.Step();
     CHECK(!test.system.IsPreloading(preload.Value()));
 }
 

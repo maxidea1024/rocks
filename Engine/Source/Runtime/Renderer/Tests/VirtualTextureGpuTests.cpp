@@ -8,6 +8,7 @@
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/VirtualTextureGpu.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 #include "CapturedLogs.h"
@@ -160,7 +161,8 @@ struct Bench {
     testing::RegistryShaderSet shaders{graphs.allocator, graphs.device, registry};
     PipelineCache cache{graphs.allocator, graphs.device};
     Array<RenderHandle> retired{graphs.allocator};
-    VirtualTextureGpu textures{graphs.allocator};
+    test::NFailAllocator textureMemory{graphs.allocator};
+    VirtualTextureGpu textures{textureMemory};
     bool opened = false;
     // 마지막 프레임의 것이다.
     ErrorCode addError = ErrorCode::None;
@@ -222,7 +224,7 @@ TEST(VirtualTextureGpu_SettingsAreClamped) {
     settings.maxAnisotropy = 100;
     bench.textures.SetSettings(settings);
     CHECK(bench.textures.Settings().feedbackTileSize == 4);
-    CHECK(bench.textures.Settings().maxAnisotropy == 8);
+    CHECK(bench.textures.Settings().maxAnisotropy == 16);
     settings.feedbackTileSize = 1000;
     bench.textures.SetSettings(settings);
     CHECK(bench.textures.Settings().feedbackTileSize == VirtualTextureMaxFeedbackTileSize);
@@ -344,6 +346,86 @@ TEST(VirtualTextureGpu_RedoesPagesOfAGraphThatDidNotRun) {
     // 페이지를 다시 만들고 테이블 전체를 다시 그린다. 잠근 페이지는 남아 있다.
     CHECK(producer.pages.Size() == 3);
     CHECK(bench.Draws() == 3);
+    CHECK(bench.binding.ready);
+}
+
+// 그래프는 pass 안의 실패를 모른다. 테이블을 고치지 못한 프레임은 그래프의 실패와 같이 다룬다.
+TEST(VirtualTextureGpu_WritesTheTableAgainAfterAPassFails) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    bench.graphs.device.SetDrawConstantFailure(0);
+    (void)bench.Frame(id);
+    CHECK(!bench.textures.System().IsReady(id));
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.Draws() == 3);
+    REQUIRE(bench.Frame(id));
+    REQUIRE(bench.binding.ready);
+
+    VirtualTextureRegion region;
+    region.max = Vec2{0.25f, 0.25f};
+    REQUIRE(bench.textures.Preload(id, region, 0).IsOk());
+    bench.graphs.device.SetDrawConstantFailure(0);
+    (void)bench.Frame(id);
+    CHECK(producer.pages.Size() == 3);
+    REQUIRE(bench.Frame(id));
+    CHECK(producer.pages.Size() == 4);
+    CHECK(bench.Draws() == 3);
+    CHECK(bench.binding.ready);
+}
+
+// 새 페이지를 고를 메모리가 없어도 밀린 고치기는 한다.
+TEST(VirtualTextureGpu_UpdatesTheTableWithoutMemoryForPages) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    // 피드백을 읽는 자리의 할당이 끼지 않도록 view를 주지 않는다.
+    const Span<const IntVec2> none;
+    REQUIRE(bench.Frame(id, none));
+    REQUIRE(bench.Frame(id, none));
+    // 테이블 전체를 다시 써야 하는 상태로 만든다.
+    CHECK(!bench.Frame(id, none, false));
+    VirtualTextureSettings settings = bench.textures.Settings();
+    settings.budget.lockedPages = 4096;
+    bench.textures.SetSettings(settings);
+    VirtualTextureRegion region;
+    region.max = Vec2{0.25f, 0.25f};
+    REQUIRE(bench.textures.Preload(id, region, 0).IsOk());
+    bench.textureMemory.FailOnAttempt(1);
+    REQUIRE(bench.Frame(id, none));
+    bench.textureMemory.DisableFailure();
+    CHECK(producer.pages.Size() == 1);
+    CHECK(bench.Draws() == 3);
+    CHECK(bench.binding.ready);
+    REQUIRE(bench.Frame(id, none));
+    CHECK(producer.pages.Size() == 2);
+}
+
+// 이 프레임에 고치지 않은 테이블은 다른 페이지가 쓰는 타일을 가리킬 수 있으므로 묶지 않는다.
+TEST(VirtualTextureGpu_DoesNotBindATableThatWaitsForEdits) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    REQUIRE(bench.Frame(id));
+    REQUIRE(bench.Frame(id));
+    const IntVec2 views[] = {IntVec2(64, 32)};
+    CHECK(!bench.Frame(id, views, false));
+    {
+        RenderGraph graph(bench.graphs.Next());
+        const SceneGpuFrame frame{bench.graphs.device, bench.graphs.handles, graph,
+                                  bench.cache,         bench.shaders.set,    bench.retired,
+                                  bench.graphs.frame};
+        bench.textures.BeginFrame(frame);
+        const auto bound = bench.textures.Binding(frame, id);
+        REQUIRE(bound.IsOk());
+        CHECK(!bound.Value().ready);
+        bench.textures.Complete(false);
+    }
+
+    REQUIRE(bench.Frame(id));
     CHECK(bench.binding.ready);
 }
 
@@ -519,6 +601,25 @@ TEST(VirtualTextureGpu_KeepsThePoolWhenTheNewSizeDoesNotFit) {
     CHECK(bench.binding.ready);
     CHECK(bench.textures.PoolStatistics(0).tiles.x == 42);
     CHECK(producer.pages.Size() == 1024);
+}
+
+// 메모리가 모자라 바꾸지 못한 크기는 다음 프레임에 다시 시도한다.
+TEST(VirtualTextureGpu_RetriesAPoolSizeAfterRunningOutOfMemory) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    REQUIRE(bench.Frame(id));
+    VirtualTextureSettings settings = bench.textures.Settings();
+    settings.poolSizeMegabytes = 4;
+    bench.textures.SetSettings(settings);
+    bench.textureMemory.FailOnAttempt(1);
+    REQUIRE(bench.Frame(id));
+    bench.textureMemory.DisableFailure();
+    CHECK(bench.textures.PoolStatistics(0).tiles.x == static_cast<int32>(PoolSide));
+    CHECK(bench.binding.ready);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.textures.PoolStatistics(0).tiles.x == 42);
 }
 
 TEST(VirtualTextureGpu_FreesPoolsNobodyUses) {
