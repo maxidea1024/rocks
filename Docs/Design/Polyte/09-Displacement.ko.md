@@ -1,0 +1,163 @@
+# 9. 변위 tessellation
+
+머티리얼의 `Displacement` 값으로 Polyte 표면을 실제로 밀어낸다. 화면에서 큰 삼각형만 실행할 때 잘게 나누므로 메시를 자세하게 만들지 않아도 된다. UE Nanite Tessellation에 대응한다.
+
+근거: `NS/NaniteTessellation.ush`, `NaniteSplit.usf`, `NaniteDice.ush`, `NaniteRasterizationCommon.ush`, `NaniteVertexDeformation.ush`, `NR/NaniteCullRaster.cpp`(5.8.4).
+
+## 9.1 하는 일과 하지 않는 일
+
+| 항목 | 답 |
+|---|---|
+| 켜는 조건 | 머티리얼의 `MaterialDisplacementTraits.enableTessellation`이 켜졌고 `Displacement` 핀에 무언가 이어졌다. 핀이 비었으면 변위가 0이므로 보통 섹션이다 |
+| 그리는 곳 | 메인 view, 그림자, custom depth, 집기, 선택. 모두 같은 식이라 표면과 그림자가 맞는다 |
+| 변위 없이 그리는 곳 | Polyte로 그리지 않는 행(대체 메시, Forward+, 낮은 장치), Radia 카드, 거리장, 레이 트레이싱. UE도 같다 |
+| 블렌드 | Opaque와 Masked. pixel depth offset은 변위와 함께 쓰지 못하고, 변위가 있으면 무시한다(UE와 같다) |
+| 겹치는 기능 | 스킨 메시와 WPO는 함께 된다. 스킨과 WPO로 옮긴 세 꼭짓점을 보간한 자리에서 민다 |
+| 법선 | 바꾸지 않는다. 밀린 면의 음영은 머티리얼의 노멀맵이 맡는다(UE와 같다) |
+
+## 9.2 변위 식
+
+- 값 `h = saturate(Displacement)`. 변위 길이 `d = (h − center) × magnitude × fade`(cm, 인스턴스 배율 1일 때)다.
+- 방향은 세 꼭짓점의 local 법선(스킨 뒤)을 인스턴스 행렬로 옮긴 벡터를 **정규화하지 않고** 보간한 것이다. 그래서 인스턴스를 키우면 변위도 커지고, 밀린 자리는 `P(b) + d × N(b)`로 꼭짓점 값의 1차식이 된다(9.4절과 9.6절이 이 성질을 쓴다).
+- 변위의 최소와 최대는 `(0 − center) × magnitude`와 `(1 − center) × magnitude`를 정렬한 것이다.
+- fade: 최대 변위가 화면에서 `fadeStartSizePixels`일 때 1, `fadeEndSizePixels`일 때 0이다. 사이는 view 깊이의 1차식이다. `enableFade`가 꺼졌으면 늘 1이다. 직교 view는 깊이 대신 1을 쓰므로 view 전체가 한 값이다.
+- **그림자의 fade**는 0이 아니라 최소 변위로 간다. 표면은 밀려 있는데 그림자만 0이면 파인 자리가 스스로를 가린다. 가장 안쪽으로 물리면 이런 잘못된 그림자가 생기지 않는다(UE와 같다).
+
+`Displacement`는 정점 셰이더에서 평가한다. 화면 미분이 없으므로 텍스처의 mip은 생성 소스의 차분 기울기(MaterialSystem 7.9절)로 고른다. 이웃 자리는 같은 자리에서 UV만 옮긴 것이고, 옮기는 양은 **섹션마다 하나인 UV 밀도**(`MeshUvDensity`)와 그 자리의 view 깊이로만 정한다. 삼각형마다 다른 기울기를 쓰면 두 삼각형이 맞닿은 변에서 mip이 달라 틈이 생긴다. 밀도를 모르는 섹션은 mip 0을 읽는다.
+
+## 9.3 나누기
+
+### 9.3.1 변의 factor
+
+한 변을 몇 토막 내는가다. 변의 두 끝만으로 정한다.
+
+`factor = ceil(|A − B| ÷ max(min(zA, zB), near) × 화면 배율 ÷ render.polyte.dicing_rate)`
+
+- 화면 배율은 거리 1 cm에 있는 1 cm의 픽셀 수를 `max_pixels_per_edge`로 나눈 값이다. 직교 view는 나누는 깊이가 1이다.
+- 두 끝이 모두 fade가 끝나는 거리보다 멀면 1이다.
+- 위치는 WPO와 변위를 더하기 전의 것이다(스킨은 더한 뒤).
+
+두 끝을 바꿔도 값이 같으므로 변을 나눠 갖는 두 삼각형이 늘 같은 factor를 얻는다. 이것이 틈이 없는 첫째 조건이다.
+
+### 9.3.2 patch 격자
+
+UE는 factor 셋의 조합마다 미리 만든 표(`TessellationTable.cpp`)를 쓴다. Rocks는 표 없이 정수 식으로 만든다(PYD59).
+
+- patch는 바탕 삼각형 안의 작은 삼각형이고, 꼭짓점을 바탕 삼각형의 무게중심 좌표로 갖는다. 좌표는 합이 `M = 32768`인 정수 셋이다.
+- factor `(fa, fb, fc)`의 patch는 `N = max(fa, fb, fc)`로 고르게 나눈 삼각 격자다. 작은 삼각형은 늘 `N²`개다.
+- 격자의 가장자리 점은 그 변의 factor `f`에 맞춘다. 변의 `N`토막 가운데 `i`번째 점을 `round(i × f ÷ N)`번째 `f`토막 점으로 옮긴다. `f < N`이면 넓이 0인 삼각형이 생기고 래스터가 버린다.
+- 변 위의 점은 두 끝의 정수 좌표만으로 정한다: `(P × (f − k) + Q × k) ÷ f`를 가까운 정수로(딱 절반이면 짝수로) 반올림한다. 두 끝을 바꾸고 `k`를 `f − k`로 바꿔도 같은 정수다. 이것이 틈이 없는 둘째 조건이다.
+- `round(i × f ÷ N)`의 딱 절반도 두 방향에서 같은 점을 골라야 한다. 앞 절반은 내리고 뒤 절반은 올린다(가운데는 `N`이 짝수이고 `f`가 홀수일 때만 생기며, 그때는 변의 두 끝 가운데 정수 좌표가 사전 순으로 작은 쪽으로 간다).
+- 안쪽 점은 세 꼭짓점의 정수 좌표를 같은 규칙으로 섞는다. 가장자리에서 옮긴 점과 안쪽 점이 만드는 삼각형은 뒤집히지 않는다(시험이 모든 조합을 본다).
+
+바탕 삼각형의 변 위에서는 무게 하나가 정확히 0이므로, 두 바탕 삼각형이 같은 꼭짓점 값 둘을 같은 무게로 더한다. 보간은 모두 `precise`다.
+
+### 9.3.3 patch 나누기
+
+한 patch는 factor 8까지 바로 그린다(작은 삼각형 64개). 더 크면 나눈다.
+
+- 8을 넘는 변은 `ceil(f ÷ 8)`토막(8까지)으로, 넘지 않는 변은 1토막으로 나눈 격자의 작은 삼각형마다 새 patch가 된다. 넓이가 0인 것은 버린다.
+- 새 patch는 factor를 자기 꼭짓점 위치로 다시 구한다.
+- 네 단계까지 한다(바탕 삼각형의 변 하나가 최대 `8⁴ = 4096`토막). 마지막 단계에서 8을 넘는 factor는 8이 된다.
+
+8을 넘는 변은 처음 나타난 단계에서 곧바로 나뉘고, 넘지 않는 변은 나뉘지 않는다. 그래서 바깥 변은 두 삼각형에서 같은 단계에 같은 자리로 나뉘고, 마지막 단계에서 자르는 것도 두 쪽이 같다.
+
+### 9.3.4 화면 밖 버리기
+
+patch의 밀린 자리는 모두 `P_i + d_min × N_i`와 `P_i + d_max × N_i` 여섯 점의 볼록 껍질 안에 있다(9.2절의 1차식). 여섯 점이 한 평면의 바깥이면 버린다. 정확한 조건이라 여유가 필요 없다. WPO를 쓰는 섹션은 최대 WPO만큼 평면을 넓히고, 한도가 없으면 버리지 않는다. 가까운 평면으로 자르지 않는 view는 옆 평면만 본다.
+
+HZB로 patch를 다시 보지는 않는다. cluster가 이미 그 시험을 지났다. 최적화 때 더한다.
+
+## 9.4 pass
+
+섹션 상태에 `PolyteSectionDisplaced`(bit 32)를 더한다. 이 섹션은 `PolyteSectionMaterialRaster`도 갖고, cluster 목록(5.7.2절)에는 들지 않는다(Radia 카드의 목록은 예외다: 변위 없이 그린다).
+
+view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessellateGpu`가 돈다. 메인 view는 Main과 Post마다 한 번, 목록(5.8.1절)은 `AddLists`마다 한 번이다.
+
+| pass | 하는 일 |
+|---|---|
+| `PolyteTessellateClear` | 카운터와 줄 상태를 지운다 |
+| `PolyteTessellateClusters` | 이번 단계의 cluster 가운데 변위 섹션이 있는 것을 목록에 넣는다 |
+| `PolyteTessellateTriangles` | cluster의 변위 삼각형마다 factor를 구해 완성 patch나 나눌 patch로 보낸다 |
+| `PolyteTessellateSplit` × 3 | 나눌 patch를 나눈다 |
+| `PolyteTessellateCount` | 완성 patch마다 `N²`을 줄(view, 칸)에 더한다 |
+| `PolyteTessellateRows` | 줄의 시작 자리와 간접 그리기 인자를 정한다 |
+| `PolyteTessellateList` | 작은 삼각형마다 word 하나를 줄의 구간에 적는다 |
+| `PolyteTessellateArgs` | 앞의 간접 dispatch 사이마다 다음 인자를 적는다 |
+
+그리기는 줄마다 `DrawIndirect(정점 3 × 작은 삼각형 수, instance 1)` 하나다. 정점 번호 ÷ 3이 목록의 자리다. patch 크기가 제각각이어도 빈 정점이 없다.
+
+자료는 raw 버퍼 하나(`polyteTessellation`)에 모은다. CS가 모두 UAV로 쓰고 정점 셰이더가 읽는다. 배치는 `Shared/PolyteTessellationLayout.h`다.
+
+| 구간 | 내용 |
+|---|---|
+| 카운터 | cluster 수, 나눌 patch의 끝과 지금 단계의 구간, 완성 patch 수, 넣으려 한 수들 |
+| 줄 상태 | 줄마다 word 셋(수, 시작, 적은 수)과 목록의 끝을 세는 줄 하나. 5.7.2절과 같다 |
+| cluster 목록 | 보이는 목록의 자리 |
+| 나눌 patch | 단계를 이어 쓰는 목록 하나 |
+| 완성 patch | patch마다 word 다섯: 보이는 자리와 삼각형(visibility의 아래 word와 같은 꼴), 꼭짓점 셋(x 16 bit, y 16 bit, z = M − x − y), 줄 번호 20 bit와 factor 셋(4 bit씩) |
+| 작은 삼각형 | 완성 patch의 번호 26 bit와 patch 안 번호 6 bit |
+
+용량은 다른 Polyte 목록처럼 작게 시작해 카운터 readback으로 자란다(PYD10). 넘친 프레임은 뒤의 patch가 빠지고 Warning을 한 번 낸다.
+
+| CVar | 기본 | 내용 |
+|---|---|---|
+| `render.polyte.tessellation` | true | 끄면 변위 머티리얼도 변위 0, factor 1로 그린다 |
+| `render.polyte.dicing_rate` | 2 | 작은 삼각형 변의 목표 픽셀 수(UE `r.Nanite.DicingRate`) |
+| `render.polyte.max_patches` | 1048576 | 완성 patch와 나눌 patch 목록의 상한 |
+| `render.polyte.max_micro_triangles` | 8388608 | 작은 삼각형 목록의 상한 |
+
+UE는 작은 삼각형을 compute로 래스터하지만 Rocks는 하드웨어로 그린다(PYD58).
+
+줄마다의 변위 값은 `polyteDisplacement`(RGBA32F, 줄마다 float4 둘)로 올린다: `(magnitude, center, fade 시작 거리, fade 끝 거리)`와 `(factor 배율, 깊이를 쓰는가, 그림자인가, 0)`. 거리는 인스턴스 배율 1의 값이고 셰이더가 배율을 곱한다. 머티리얼 인스턴스가 덮어쓴 값도 여기로 온다. 셰이딩 pass도 메인 view의 같은 표를 읽는다.
+
+## 9.5 경계 상자
+
+- 변위 섹션이 있는 Polyte 행은 최대 `|변위|`(인스턴스 배율을 곱한 값)를 최대 WPO에 더해 GPU Scene의 여유 칸에 적는다. cluster와 노드의 상자가 그만큼 넓어진다. CPU 가시성의 상자도 같다.
+- WPO에 한도가 없으면 지금처럼 늘 보임이다. 변위만 있으면 한도가 늘 있다.
+- 변위 섹션만 있는 행도 이 값을 갖지만 WPO를 쓴다는 표시는 켜지 않는다. 서 있는 물체가 velocity를 쓰게 되면 안 된다.
+
+## 9.6 셰이딩
+
+visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가 남는다. 셰이딩은 깊이로 되찾은 자리 `Q`에서 무게중심 좌표를 구한다.
+
+- `P(b) + t × N(b) = Q`를 `b`와 `t`에 대해 푼다. `P`와 `N`은 꼭짓점 값의 1차식이라 미지수 셋에 식 셋이다. Newton 세 번이면 된다. 세 법선이 나란하면 한 번에 정확하다.
+- 변위 텍스처를 다시 읽지 않는다. UE는 바탕 삼각형과 만나는 자리에서 시작해 변위를 두 번 평가하며 맞춘다(PYD60).
+- 이웃 픽셀의 무게는 세 꼭짓점을 `t × N_i`만큼 민 삼각형을 지금의 식(5.6.1절)으로 편 것이다.
+- 정점 값의 위치와 이전 위치에 `t × N(b)`를 더한다. 이전 프레임의 변위는 지금과 같다고 본다(UE와 같다).
+- 양면 머티리얼의 앞뒤는 밀기 전 삼각형으로 정한다.
+
+변위 섹션의 velocity는 머티리얼 velocity(6.1.2절)로 그린다. 고정 기능 내보내기는 바탕 삼각형 위의 자리를 찾으므로 밀린 표면에서 틀린다.
+
+## 9.7 틈이 남는 자리
+
+아래는 UE에도 남는 틈이고, 콘텐츠에서 피한다.
+
+- 한 자리의 두 정점이 법선이나 UV가 다르면(딱딱한 모서리, UV 이음매) 서로 다른 쪽으로 밀린다.
+- 변위 머티리얼과 다른 머티리얼이 만나는 변. 변위 쪽이 그 변에서 `center`와 같은 값이면 붙는다.
+- 용량이 넘친 프레임.
+
+## 9.8 빌드할 때 굽는 변위(`DisplacementMaps`)
+
+메시 설정에 변위 텍스처를 주면 쿠킹할 때 원본 LOD 0을 나누고 밀어 실제 정점으로 만든 뒤 cluster로 나눈다(UE `FMeshNaniteSettings::DisplacementMaps`, `NB/NaniteDisplace.cpp`). 실행할 때의 비용이 없고 Forward+ 밖에서도 모양이 남는다. 상세는 PY12f에서 정한다.
+
+## 9.9 시험
+
+- 격자(CPU): factor 1–8의 모든 조합과 여러 patch 꼭짓점에서 작은 삼각형의 넓이 합이 patch와 같고, 뒤집힌 것이 없고, 한 변의 점이 양쪽에서 정수까지 같다.
+- 나누기(CPU 참조): 무작위 factor 함수로 이웃한 두 삼각형을 끝까지 나눠 맞닿은 변의 점 집합이 같다.
+- 변위 식(CPU): fade, 그림자의 최소 변위, 여섯 점 껍질이 밀린 점을 모두 담는다.
+- Newton 역변환(CPU와 셰이더): 임의의 삼각형과 법선에서 `b`와 `t`가 되돌아온다.
+- 컴파일러: 핀이 비었거나 기능이 꺼지면 함수와 매크로가 없다. 켜지면 `Polyte` 판의 래스터, velocity, 그림자, 목록 셰이더가 있다. 다른 정점 입력의 셰이더는 원문이 그대로다.
+- Sandbox: patch 목록을 CPU 참조와 비교한다. 닫힌 구를 밀어 그린 영상에 구멍이 없다.
+- 장면 PY: 상수 변위로 부푼 구가 같은 크기의 구와 같다. 텍스처 변위는 CPU로 민 자리의 깊이와 비교한다. 그림자와 custom depth도 본다.
+
+## 9.10 단계
+
+| 단계 | 내용 |
+|---|---|
+| PY12a | 머티리얼: 핀 낮추기, `EvaluateMaterialDisplacement`, trait, 인스턴스 값, 렌더 머티리얼로 전달 |
+| PY12b | 격자, factor, 역변환의 공용 식과 CPU 참조 |
+| PY12c | `PolyteTessellateGpu`, 변위 표, 경계 상자, UV 밀도, 메인 view 래스터 |
+| PY12d | 셰이딩, velocity, 그림자와 목록 |
+| PY12e | 자가 검사 장면과 Sandbox 비교 |
+| PY12f | 빌드할 때 굽는 변위 |
