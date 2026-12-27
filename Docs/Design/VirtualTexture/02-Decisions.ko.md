@@ -48,7 +48,7 @@
 | `VirtualTextureTypes`(새로) | 에셋 `RuntimeVirtualTexture` |
 | World | `PrimitiveComponent`의 필드 |
 | WorldIntegration | `VirtualTextureVolumeComponent`, 장면 연결 |
-| TextureTools | 에셋의 편집 규칙과 쿠킹 검사 |
+| TextureTools | 에셋의 쿠킹 검사 |
 | RenderData | 열거형, 에셋의 값 구조, 크기와 level 계산(순수 함수), `RenderVirtualTextureVolumeDesc`, 물체와 지형 desc의 필드, 다시 그리기·미리 부르기 요청 |
 | MaterialSchema, MaterialCompiler, Material, MaterialRuntime | 노드 번역, 파라미터와 override |
 | Renderer, RendererShaders | 페이지 관리, GPU 자원, 페이지 그리기 |

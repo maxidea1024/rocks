@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | `content` | `BaseColorNormalSpecular` | 담는 내용의 종류. 2.4절 |
 | `tileCountLog2` | 8 | 긴 축의 타일 수. 0–12. adaptive면 20까지(VT8) |
-| `tileSize` | 256 | 64, 128, 256, 512, 1024 |
-| `tileBorderSize` | 4 | 0, 2, 4, 6, 8 |
+| `tileSize` | 256 | 64, 128, 256, 512, 1024 가운데 하나(열거형) |
+| `tileBorder` | 4 | 0, 2, 4, 6, 8 가운데 하나(열거형) |
 | `removeLowMips` | 0 | 0–5. 가장 거친 level을 뺀다 |
 | `adaptive` | false | 9.2절. 필드도 VT8에서 더한다 |
 | `continuousUpdate` | false | 3.4절 |
@@ -21,7 +21,7 @@
 | `clearTextures` | true | 끄면 타일을 지우지 않고 그린다. 지형처럼 전부 덮을 때만 쓴다 |
 | `customMaterialData` | (0, 0, 0, 0) | `RuntimeVirtualTextureCustomData` 노드가 읽는다 |
 
-UE는 타일 크기와 테두리를 단계 번호로 적지만 Rocks는 실제 texel 수를 적는다. 에디터의 선택지가 곧 값이다.
+UE는 타일 크기와 테두리를 단계 번호로 적지만 Rocks의 열거형은 값이 곧 texel 수다. 에디터의 선택지도 texel 수다.
 
 필드의 값은 `RuntimeVirtualTextureValues`(RenderData)로 옮겨 다닌다. 객체를 빌리지 않는 사본이다. 순수 함수도 이 값을 받는다.
 
@@ -33,7 +33,7 @@ UE는 타일 크기와 테두리를 단계 번호로 적지만 Rocks는 실제 t
 
 모두 담을 때의 크기는 형식 표(2.4절)가 있어야 하므로 VT4에서 더한다.
 
-에디터가 저장하기 전에 값을 맞춘다: 수는 범위로 자르고, `tileSize`와 `tileBorderSize`는 가장 가까운 선택지로 옮긴다(같은 거리면 작은 쪽). 쿠킹은 고치지 않고 `CheckRuntimeVirtualTexture`의 까닭을 오류로 낸다. 쿠킹 결과는 같은 필드이고, 게임 쿠킹에도 들어간다.
+에디터에서는 필드의 범위와 열거형이 잘못된 값을 막는다. 쿠킹은 값을 고치지 않고 `CheckRuntimeVirtualTexture`의 까닭을 오류로 낸다. 쿠킹 결과는 같은 필드이고, 게임 쿠킹에도 들어간다.
 
 ## 5.2 볼륨 `VirtualTextureVolumeComponent`
 

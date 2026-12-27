@@ -92,6 +92,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered =
+            RegisterRuntimeVirtualTextureCookProcessor(&processors.runtimeVirtualTexture, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterStaticMeshCookProcessors(&processors.staticMesh, table);
         !registered) {
         return registered;

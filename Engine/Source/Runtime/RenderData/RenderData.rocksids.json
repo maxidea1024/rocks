@@ -21,6 +21,34 @@
       "id": "29cd07ca204f4ac786b4824c069bc782",
       "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTextureContent",
+      "id": "807f61088d604c10bfd6e294b5732538",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTexturePriority",
+      "id": "27edb27511a047ec95378281ca136a32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTextureTileBorder",
+      "id": "bdb65b4f55a2451b8448ce147f1d58aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTextureTileSize",
+      "id": "da35db4d5dd54ddb850476c76176209c",
+      "aliases": [],
+      "retired": false
     }
   ]
 }

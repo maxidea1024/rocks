@@ -25,6 +25,7 @@
 #include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/RenderVirtualTextureVolumeDesc.h>
 #include <RenderData/TerrainEditorDisplay.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
@@ -353,6 +354,10 @@ struct SceneChangeList {
     Span<const RenderHeterogeneousVolumeId> heterogeneousVolumeRemoves;
     Span<const RenderHeterogeneousVolumeAdd> heterogeneousVolumeAdds;
     Span<const RenderHeterogeneousVolumeUpdate> heterogeneousVolumeUpdates;
+    // 가상 텍스처 볼륨이다(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체 순).
+    Span<const RenderVirtualTextureVolumeId> virtualTextureVolumeRemoves;
+    Span<const RenderVirtualTextureVolumeAdd> virtualTextureVolumeAdds;
+    Span<const RenderVirtualTextureVolumeUpdate> virtualTextureVolumeUpdates;
     // 지형 component(Docs/Design/Renderer 45.2.2절 TNR1 — 지역 안개 볼륨 다음, 머티리얼 제거 앞에
     // 제거 → 추가 → 값 교체 순으로 적용 — 같은 packet의 머티리얼 추가를 가리킬 수 있다)다.
     Span<const RenderTerrainId> terrainRemoves;
@@ -428,7 +433,10 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
         !changes.localFogVolumeUpdates.IsEmpty() || !changes.heterogeneousVolumeRemoves.IsEmpty() ||
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
-        !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
+        !changes.heterogeneousVolumeUpdates.IsEmpty() ||
+        !changes.virtualTextureVolumeRemoves.IsEmpty() ||
+        !changes.virtualTextureVolumeAdds.IsEmpty() ||
+        !changes.virtualTextureVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
         !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.terrainPolyteUpdates.IsEmpty() ||
         !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||

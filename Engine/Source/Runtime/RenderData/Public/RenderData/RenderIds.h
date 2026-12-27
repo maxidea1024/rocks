@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/SlotArray.h>
+#include <Object/AssetId.h>
 
 // 렌더러 장면 데이터의 id다(Docs/Design/Renderer 22.2절, 4.2절). 게임 lane이 RenderIdAllocator로
 // 예약하고 프레임 packet으로 넘긴다. 장면 id 안에서만 뜻을 가진다(장면을 넘는 id 비교는 없다).
@@ -115,6 +116,31 @@ struct RenderTerrainId {
     }
 
     bool operator==(const RenderTerrainId&) const noexcept = default;
+};
+
+// 장면 가상 텍스처 볼륨 id다(slot + generation — Docs/Design/VirtualTexture 5.3절, 광원과 같은
+// 규칙).
+struct RenderVirtualTextureVolumeId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderVirtualTextureVolumeId&) const noexcept = default;
+};
+
+// 런타임 가상 텍스처를 가리키는 id다(Docs/Design/VirtualTexture 결정 VTD18). 에셋의 id를 그대로
+// 쓰므로 예약하지 않는다. 머티리얼과 물체와 볼륨이 서로를 모른 채 이 값으로 만나고, 어느 장면에서나
+// 같은 에셋을 뜻한다. 그 장면에 볼륨이 없으면 비어 있는 가상 텍스처다.
+struct RenderVirtualTextureId {
+    AssetId asset;
+
+    constexpr bool IsNull() const noexcept {
+        return asset.IsNull();
+    }
+
+    bool operator==(const RenderVirtualTextureId&) const noexcept = default;
 };
 
 // 렌더 머티리얼 id다(렌더러의 머티리얼 테이블 — 장면들이 같이 쓴다, 23.4절).
