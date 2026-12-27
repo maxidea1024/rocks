@@ -204,7 +204,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 - **자리.** 머티리얼 창은 Home과 Live Update 사이, 인스턴스 창은 Show Inactive 뒤다(UE와 같다). 목록은 메뉴를 펼칠 때마다 읽는다. 항목은 에셋의 이름이고 누르면 그 창을 연다. 열지 못하면 알림을 띄운다.
 - **내용.** 인스턴스 창은 "Parent Chain"(맨 위 머티리얼부터 바로 위의 부모까지)과 "Material Instances"를 보인다. 머티리얼 창은 뒤의 것만 보인다. "Material Instances"는 부모가 이 에셋인 인스턴스이고 손자는 들지 않는다. 이름 순이다. 비었으면 "No Parent Found"와 "No Instances Found"를 흐리게 보인다. UE는 인스턴스 창에서 자식이 없으면 제목만 남긴다. 빈 제목은 읽지 못한 것처럼 보여서 글을 둔다.
-- **부모 찾기.** 강한 참조에는 부모가 아닌 것도 있다(덮은 Polyte 머티리얼). `MaterialInstance`의 태그 hook이 부모의 id를 `Material.Parent` 태그로 남긴다(`Material/MaterialInstanceTags.h`). 닫힌 인스턴스는 이 태그로 판정하므로 열지 않는다. 열린 인스턴스는 저장하지 않은 부모를 본다. 태그가 생기기 전에 저장한 파일은 열어서 읽는다.
+- **부모 찾기.** 강한 참조에는 부모가 아닌 것도 있다(덮은 Polyte 머티리얼). `MaterialInstance`의 태그 hook이 부모의 id를 `Material.Parent` 태그로 남긴다(`Material/MaterialInstanceTags.h`). 닫힌 인스턴스는 이 태그로 판정하므로 열지 않는다. 열린 인스턴스는 저장하지 않은 부모를 본다. 태그가 생기기 전에 저장한 파일은 열어서 읽는다. 파일 없이 만든 파생 인스턴스(지형의 layer 조합)는 자식으로 보이지 않는다. 사용자가 만든 것이 아니다.
 - **끝나는 자리.** 색인에 없는 부모나 이미 지나온 부모(고리)에서 멈춘다. 고리에 연 에셋이 들지 않아도 같다. 읽지 못한 인스턴스는 로그를 남기고 목록에서 뺀다.
 - 시험은 `MaterialHierarchyTests`(부모 사슬과 순서, 저장하지 않은 부모, 닫힌 인스턴스를 열지 않음, 모르는 에셋), 태그는 `MaterialCookProcessorTests`, 툴바의 자리는 `MaterialEditorRegistrationTests`가 본다.
 

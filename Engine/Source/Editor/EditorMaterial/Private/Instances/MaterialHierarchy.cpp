@@ -134,6 +134,12 @@ Result<void> AddParents(EditorPackageSet& packages, const AssetIndex& index, Ass
     return Result<void>::Success();
 }
 
+// 부모를 읽어 볼 인스턴스인가다. 미리보기 사본과, 파일 없이 만든 파생 에셋(지형의 layer 조합)은
+// 사용자가 만든 것이 아니라 뺀다.
+bool IsListedInstance(const AssetIndexEntry& entry, TypeId instanceType) noexcept {
+    return entry.type == instanceType && entry.copyOf.IsNull() && !entry.derived;
+}
+
 } // namespace
 
 Result<void> ReadMaterialInstancesOf(EditorPackageSet& packages, const AssetIndex& index,
@@ -151,7 +157,7 @@ Result<void> ReadMaterialInstancesOf(EditorPackageSet& packages, const AssetInde
     }
 
     for (const AssetIndexEntry* entry : referencers) {
-        if (entry->type != instanceType || !entry->copyOf.IsNull()) {
+        if (!IsListedInstance(*entry, instanceType)) {
             continue;
         }
 
@@ -164,8 +170,7 @@ Result<void> ReadMaterialInstancesOf(EditorPackageSet& packages, const AssetInde
     for (usize number = 0; number < packages.Count(); ++number) {
         const AssetId id = packages.At(number).id;
         const Result<const AssetIndexEntry*> entry = index.FindById(id);
-        if (!entry || entry.Value()->type != instanceType || !entry.Value()->copyOf.IsNull() ||
-            candidates.Contains(id)) {
+        if (!entry || !IsListedInstance(*entry.Value(), instanceType) || candidates.Contains(id)) {
             continue;
         }
 
