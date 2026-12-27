@@ -197,6 +197,11 @@ public:
     // 읽기는 NotFound다. 메모리의 raw와 파일에 이은 bulk는 그대로다.
     void DropSpilled() noexcept;
 
+    // 이은 파일의 핸들을 닫고 파일을 놓는다(패키지를 닫을 때 — 이 저장소가 회수될 때 같은 파일을
+    // 다시 연 패키지의 핸들을 닫지 않게 한다). 그 뒤 메모리에 없는 bulk는 읽지 못한다. 이미 준
+    // span은 그대로다. 이은 파일이 없으면 아무 일도 하지 않는다.
+    void ReleaseFile() noexcept;
+
     // 다른 패키지 저장소의 bulk를 이 저장소의 저장하지 않은 bulk로 복사한다(패키지 사이 bulk 이동의
     // 유일한 길 — 7.1절 15 (b)). 오류: source.Read의 오류, AddUnsaved의 오류.
     Result<BulkDataRef> CopyFrom(PackageBulkStore& source, const BulkDataRef& ref,

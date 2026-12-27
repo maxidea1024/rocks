@@ -106,6 +106,16 @@ public:
     //   writer.WriteEnum("samplerType", SamplerType::Normal);
     Result<void> CopyFieldsExcept(NodePropertyReader& source,
                                   Span<const StringView> except) noexcept;
+    // 종류가 다른 노드의 Record source에서 이름과 형이 같은 필드를 그대로 옮긴다(노드 종류를 바꿀
+    // 때). 이미 쓴 필드, except의 필드, source에 기록되지 않은 필드는 건너뛴다. except에는 이
+    // schema에 없는 이름이 있어도 된다. 오류: 저장된 판이 source schema의 지금 판이 아니면
+    // Unsupported, Record 오류, 할당 실패.
+    //
+    // 사용 예(Constant4를 Vector Parameter로):
+    //   const StringView own[] = {"parameterId"};
+    //   writer.CopyMatchingFields(oldNode, own);
+    Result<void> CopyMatchingFields(NodePropertyReader& source,
+                                    Span<const StringView> except) noexcept;
 
     // 담은 필드로 Record byte를 만든다(header schema = schema.id, version = schema.version). 필드를
     // 하나도 쓰지 않았어도 빈 Record를 만든다. writer는 그대로 남는다(다시 부르면 같은 byte).

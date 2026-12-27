@@ -5,16 +5,18 @@
 #include "MaterialNodePreviews.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialStandIn.h"
+#include "../Functions/MaterialSubject.h"
+#include "../MaterialShaderAllocator.h"
 #include "../MaterialShaderReport.h"
 #include "../Preview/MaterialEditorPreferences.h"
 #include "MaterialNodePicture.h"
-#include "MaterialNodePreviewAllocator.h"
 
-#include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialReferenceTables.h>
@@ -92,8 +94,8 @@ struct MaterialNodePreviews::Drawing {
 
 MaterialNodePreviews::MaterialNodePreviews(Allocator& allocator, Args&& args) noexcept
     : allocator_(allocator), args_(Move(args)), formatId_(allocator),
-      textures_(allocator, args_.textures), changes_(allocator), dependencies_(allocator),
-      states_(allocator) {
+      textures_(allocator, args_.textures), changes_(allocator),
+      dependencies_(allocator, args_.applied), states_(allocator) {
 }
 
 MaterialNodePreviews::~MaterialNodePreviews() noexcept {
@@ -495,15 +497,14 @@ void MaterialNodePreviews::NoteChanges() noexcept {
 }
 
 Result<void> MaterialNodePreviews::ReadChanges(bool dependenciesChanged) noexcept {
-    ObjectRegistry& registry = args_.packages.Registry();
-    auto borrow = registry.Resolve<Material>(args_.packages.Access(), args_.material);
-    auto material = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
-    if (!material) {
-        return Result<void>::Failure(material.Error());
+    const auto subject =
+        MaterialSubject::Read(args_.packages.Registry(), args_.packages.Access(), args_.material);
+    if (!subject) {
+        return Result<void>::Failure(subject.Error());
     }
 
     Array<Guid> stale(allocator_);
-    auto changed = changes_.Note(material.Value()->graph, stale);
+    auto changed = changes_.Note(subject.Value().Graph(), stale);
     if (!changed) {
         return Result<void>::Failure(changed.Error());
     }
@@ -525,7 +526,7 @@ Result<void> MaterialNodePreviews::ReadChanges(bool dependenciesChanged) noexcep
         state.isStale = state.isStale || (isChanged && state.hasProblem);
     }
 
-    for (const nodegraph::GraphLayout& graph : material.Value()->layout.graphs) {
+    for (const nodegraph::GraphLayout& graph : subject.Value().Layout().graphs) {
         for (const nodegraph::NodeLayout& node : graph.nodes) {
             NodeState* state = FindState(node.node);
             if (state == nullptr) {
@@ -580,15 +581,21 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
 
     // 연 의존 패키지는 열어 둔다(MaterialDiagnosis와 같다).
     uint64 opens = 0;
-    EditorDependencyOpener opener(args_.packages, opens);
+    AppliedDependencyOpener opener(args_.packages, opens, args_.applied, args_.edited);
     const MaterialCookGatherContext gather{.registry = &registry,
                                            .access = args_.packages.Access(),
                                            .opener = &opener,
                                            .nodes = &args_.catalog.Nodes()};
     const uint64 started = platform::MonotonicTicks();
+    auto translated = args_.standIn != nullptr ? args_.standIn->Refresh()
+                                               : Result<ObjectHandle>::Success(args_.material);
+    if (!translated) {
+        return Result<void>::Failure(translated.Error());
+    }
+
     // 머티리얼 읽기 borrow를 쥐므로 이 함수 안에서 끝낸다.
     MaterialTranslationPrepared prepared(allocator_);
-    if (auto ready = prepared.Prepare(gather, args_.catalog, args_.material); !ready) {
+    if (auto ready = prepared.Prepare(gather, args_.catalog, translated.Value()); !ready) {
         return ready;
     }
 
@@ -603,12 +610,6 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
         }
 
         return Result<void>::Success();
-    }
-
-    MaterialReferenceTables references(allocator_);
-    if (auto collected = CollectMaterialReferenceTables(prepared.Sources(), references);
-        !collected) {
-        return collected;
     }
 
     // 준비가 오래 걸리는 그래프에서는 그만큼 더 번역한다. 준비를 되풀이하는 시간이 절반을 넘지
@@ -629,10 +630,10 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
             continue;
         }
 
-        if (auto translated = TranslateNode(prepared, references, state); !translated) {
+        if (auto drawn = TranslateNode(prepared, state); !drawn) {
             Log::Warning(LogEditorMaterial,
                          "The preview of the material node {Node} could not be made ({Error})",
-                         state.node, ErrorCodeName(translated.Error()));
+                         state.node, ErrorCodeName(drawn.Error()));
             Refuse(state, Text(NodePreviewFailedText));
         }
     }
@@ -641,19 +642,17 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
 }
 
 Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepared& prepared,
-                                                 const MaterialReferenceTables& references,
                                                  NodeState& state) noexcept {
     ++translations_;
     const bool retriesShaders = state.retriesShaders;
     state.retriesShaders = false;
     // 셰이더 묶음은 다른 스레드가 이 창보다 오래 쥘 수 있다.
-    Allocator& lasting = MaterialNodePreviewAllocator();
+    Allocator& lasting = MaterialShaderAllocator();
     MaterialNodePreview preview(lasting);
     if (auto built = BuildMaterialNodePreview(lasting,
                                               {.names = *args_.packages.Registry().Names(),
                                                .catalog = args_.catalog,
                                                .prepared = prepared,
-                                               .references = references,
                                                .formatId = formatId_.View(),
                                                .target = args_.target},
                                               state.node, preview);
@@ -666,7 +665,7 @@ Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepar
         return Result<void>::Success();
     }
 
-    auto drawing = MakeDrawing(Move(preview), references, prepared);
+    auto drawing = MakeDrawing(Move(preview), prepared);
     if (!drawing) {
         return Result<void>::Failure(drawing.Error());
     }
@@ -682,7 +681,6 @@ Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepar
 
 Result<UniquePtr<MaterialNodePreviews::Drawing>>
 MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
-                                  const MaterialReferenceTables& references,
                                   const MaterialTranslationPrepared& prepared) noexcept {
     using DrawingResult = Result<UniquePtr<Drawing>>;
     auto made = UniquePtr<Drawing>::TryMake(allocator_, allocator_, Move(preview));
@@ -690,6 +688,7 @@ MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
         return made;
     }
 
+    const MaterialReferenceTables& references = prepared.References();
     Drawing& drawing = *made.Value();
     drawing.collectionCount = static_cast<uint32>(references.collections.Size());
     drawing.sparseVolumeTextureCount = static_cast<uint32>(references.sparseVolumeTextures.Size());

@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Material::parameterGroups",
+      "id": "995d9202ed0f4da494de5f47f48245da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Material::parameters",
       "id": "b2976b52e06945c990e758e58139cc8b",
       "aliases": [],
@@ -227,6 +234,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialFunction::previewBlendMode",
+      "id": "264a8a529fc043228350572a6b78ab91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialFunction::previewMaterialDomain",
+      "id": "10edb86dfc0542e4be6a3516f7e8b206",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialFunction::usage",
       "id": "192fbb2d4614405b95cb446c81194cc8",
       "aliases": [],
@@ -264,6 +285,13 @@
       "kind": "field",
       "name": "rocks::MaterialFunctionInstance::parent",
       "id": "28d7c74056144c56b5bece374a3dfd0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialFunctionInstance::preview",
+      "id": "9c893acef71b40e0aa4c7f9eb3f0be06",
       "aliases": [],
       "retired": false
     },
@@ -339,6 +367,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialInstance::deletedParentLayerIds",
+      "id": "dbeafb3ae8464c92ac0b54b84f84f0e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialInstance::doubleVectorOverrides",
       "id": "8be640f16eb2419e9abb237d8fe7021a",
       "aliases": [],
@@ -377,7 +412,7 @@
       "name": "rocks::MaterialInstance::layerStack",
       "id": "217c5eb9ea0f4d8f8cd2660e916f948f",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -397,6 +432,13 @@
       "kind": "field",
       "name": "rocks::MaterialInstance::layerToonProfiles",
       "id": "bdb3f0f1b8dd49e7874ae33f0053f19d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialInstance::layers",
+      "id": "e63e4caf537c4d118195f71ecd7d79c4",
       "aliases": [],
       "retired": false
     },
@@ -469,6 +511,13 @@
       "id": "c929966bce8348cd9b0a1423cae73999",
       "aliases": [],
       "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialInstance::preview",
+      "id": "0f6841f2a431461e923257aa933d5392",
+      "aliases": [],
+      "retired": false
     },
     {
       "kind": "field",
@@ -650,14 +699,14 @@
       "name": "rocks::MaterialLayerStack::deletedParentLayerIds",
       "id": "a43794b37dba4500bbf1d99195f9af96",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MaterialLayerStack::layers",
       "id": "f620ab68121e425582439b5a3c9d2ff4",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -1042,7 +1091,7 @@
       "name": "rocks::MaterialLayerStack",
       "id": "8a011e6dd7e14b18a2d6946dcd66872e",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "type",

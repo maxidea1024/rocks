@@ -1,5 +1,7 @@
 #include "ShellAppliedEditsTestSupport.h"
 
+#include <EditorFramework/Shell/AppliedDependencyOpener.h>
+
 #include <Base/Compiler.h>
 
 // 적용해야 레벨에 보이는 편집의 시험이다(Docs/Design/MaterialEditor 12.4절): 되돌리기가 적용한 값과
@@ -10,6 +12,7 @@ namespace shell_applied_edits_tests_file {
 
 using namespace rocks;
 using namespace rocks::shell_unsaved_edits_test;
+using editor::AppliedDependencyOpener;
 using editor::AppliedEditsHold;
 
 constexpr StringView DiscardTitle = "Discard Changes";
@@ -80,6 +83,132 @@ TEST(ShellAppliedEdits_SaveCountsAsApply) {
     REQUIRE(scene.SetLevel(saved + 2));
     REQUIRE(held.Value().Revert(DiscardTitle));
     CHECK(scene.Hero()->level == saved + 1 && !scene.Dirty());
+}
+
+// 다른 편집기는 에셋으로 묻는다. 붙잡지 않은 에셋에는 적용할 편집이 없다.
+TEST(ShellAppliedEdits_AnswersForTheAsset) {
+    AppliedScene scene;
+    REQUIRE(scene.Prepare());
+    const int32 saved = scene.Hero()->level;
+    CHECK(!scene.applied->HasUnapplied(FixedId(HeroEditId)));
+    auto held = scene.applied->Hold(FixedId(HeroEditId), FixedId(PreviewEditId), true);
+    REQUIRE(held);
+    REQUIRE(scene.SetLevel(saved + 1));
+    CHECK(scene.applied->HasUnapplied(FixedId(HeroEditId)));
+    CHECK(!scene.applied->HasUnapplied(FixedId(OtherEditId)));
+    REQUIRE(held.Value().Apply());
+    CHECK(!scene.applied->HasUnapplied(FixedId(HeroEditId)));
+    REQUIRE(scene.SetLevel(saved + 2));
+    held.Value().Reset();
+    CHECK(!scene.applied->HasUnapplied(FixedId(HeroEditId)));
+    CHECK(scene.applied->WhyUnshown(FixedId(HeroEditId)) == editor::UnshownEditsReason::None);
+    REQUIRE(scene.rig.Packages().MarkWriteProtected(FixedId(HeroEditId)));
+    CHECK(scene.applied->WhyUnshown(FixedId(HeroEditId)) == editor::UnshownEditsReason::ReadOnly);
+}
+
+// 적용한 판은 적용하지 않은 편집이 있을 때만 따로 있고, 적용이나 저장을 따라간다. 편집이 이어져도
+// 상태는 그대로다. 되돌리기는 적용한 판을 연 뒤에도 된다.
+TEST(ShellAppliedEdits_OpensTheAppliedState) {
+    AppliedScene scene;
+    REQUIRE(scene.Prepare());
+    const AssetId hero = FixedId(HeroEditId);
+    const int32 saved = scene.Hero()->level;
+    const auto levelOf = [&scene](ObjectHandle package) noexcept {
+        ObjectRegistry& registry = scene.rig.Packages().Registry();
+        auto object = registry.FindChild(scene.rig.Packages().Access(), package, "");
+        const EditableAsset* asset =
+            object ? Pointer<EditableAsset>(registry, object.Value()) : nullptr;
+        return asset != nullptr && asset->Id() == FixedId(HeroEditId) ? asset->level : -1;
+    };
+    const auto isNull = [&scene, hero]() noexcept {
+        auto opened = scene.applied->OpenApplied(hero);
+        return opened && opened.Value().IsNull();
+    };
+    CHECK(isNull());
+    auto held = scene.applied->Hold(hero, FixedId(PreviewEditId), true);
+    REQUIRE(held);
+    CHECK(isNull());
+    const EditorPackageStamp first = scene.applied->StampApplied(hero);
+
+    REQUIRE(scene.SetLevel(saved + 1));
+    auto opened = scene.applied->OpenApplied(hero);
+    REQUIRE(opened && !opened.Value().IsNull());
+    CHECK(levelOf(opened.Value()) == saved && scene.Hero()->level == saved + 1);
+    REQUIRE(scene.SetLevel(saved + 2));
+    auto again = scene.applied->OpenApplied(hero);
+    REQUIRE(again);
+    CHECK(again.Value() == opened.Value());
+    CHECK(SameEditorPackageContent(first, scene.applied->StampApplied(hero)));
+    // 임시 패키지는 열린 패키지와 헷갈리지 않는다.
+    CHECK(scene.rig.Packages().Find(hero)->package != opened.Value());
+
+    REQUIRE(held.Value().Revert(DiscardTitle));
+    CHECK(scene.Hero()->level == saved && isNull());
+    REQUIRE(scene.SetLevel(saved + 3));
+    REQUIRE(held.Value().Apply());
+    CHECK(isNull() && !SameEditorPackageContent(first, scene.applied->StampApplied(hero)));
+    REQUIRE(scene.SetLevel(saved + 4));
+    opened = scene.applied->OpenApplied(hero);
+    REQUIRE(opened);
+    CHECK(levelOf(opened.Value()) == saved + 3);
+
+    REQUIRE(scene.rig.Save(HeroEditId));
+    scene.Tick();
+    CHECK(isNull());
+    REQUIRE(scene.SetLevel(saved + 5));
+    opened = scene.applied->OpenApplied(hero);
+    REQUIRE(opened);
+    CHECK(levelOf(opened.Value()) == saved + 4);
+    held.Value().Reset();
+    CHECK(isNull());
+}
+
+TEST(ShellAppliedEdits_OpenerReadsTheAppliedState) {
+    AppliedScene scene;
+    REQUIRE(scene.Prepare());
+    const AssetId hero = FixedId(HeroEditId);
+    EditorPackageSet& packages = scene.rig.Packages();
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    uint64 opens = 0;
+    AppliedDependencyOpener other(packages, opens, scene.applied.Get(), AssetId{});
+    AppliedDependencyOpener self(packages, opens, scene.applied.Get(), hero);
+    AppliedDependencyOpener plain(packages, opens, nullptr, AssetId{});
+    const ObjectHandle package = packages.Find(hero)->package;
+    auto asset = registry.FindChild(access, package, "");
+    REQUIRE(asset);
+    AppliedDependencyOpener* const all[] = {&other, &self, &plain};
+    const auto readsTheOpenPackage = [&](AppliedDependencyOpener& opener) noexcept {
+        auto opened = opener.Open(hero, nullptr);
+        auto followed = opener.Substitute(asset.Value());
+        return opened && opened.Value() == package && followed && followed.Value() == asset.Value();
+    };
+    for (AppliedDependencyOpener* opener : all) {
+        CHECK(readsTheOpenPackage(*opener));
+    }
+
+    auto held = scene.applied->Hold(hero, FixedId(PreviewEditId), true);
+    REQUIRE(held);
+    const int32 saved = scene.Hero()->level;
+    REQUIRE(scene.SetLevel(saved + 1));
+    CHECK(readsTheOpenPackage(self) && readsTheOpenPackage(plain));
+    auto opened = other.Open(hero, nullptr);
+    auto followed = other.Substitute(asset.Value());
+    REQUIRE(opened && followed);
+    CHECK(!(opened.Value() == package) && !(followed.Value() == asset.Value()));
+    auto child = registry.FindChild(access, opened.Value(), "");
+    REQUIRE(child);
+    CHECK(child.Value() == followed.Value());
+    // 이미 적용한 판이면 그대로다.
+    auto again = other.Substitute(followed.Value());
+    REQUIRE(again);
+    CHECK(again.Value() == followed.Value());
+    const EditableAsset* applied = Pointer<EditableAsset>(registry, followed.Value());
+    REQUIRE(applied != nullptr);
+    CHECK(applied->level == saved);
+
+    REQUIRE(held.Value().Apply());
+    CHECK(readsTheOpenPackage(other));
 }
 
 } // namespace shell_applied_edits_tests_file

@@ -429,7 +429,9 @@ enum class EditEffect : uint16 {
     Navigation = 1u << 7,
     // 컴포넌트 모양 크기 변경이다(SceneComponent::OnGeometryEdited — bounds·Render 상태·body를
     // 고치고 부착된 자식에게 알린다).
-    Geometry = 1u << 8
+    Geometry = 1u << 8,
+    // 렌더에 보내는 값의 변경이다(Render 상태 dirty만).
+    Render = 1u << 9
 };
 
 constexpr uint16 EditEffectBit(EditEffect effect) noexcept {

@@ -2,6 +2,7 @@
 
 #include <Core/Hash/TypeHash.h>
 #include <Core/Text/NamePool.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
@@ -72,6 +73,18 @@ PasteDecision GraphSchema::CanPasteNode(const GraphReadView& view,
     return PasteDecision::Allow;
 }
 
+Result<void> GraphSchema::AdjustPastedNodes(const GraphReadView& view,
+                                            Span<const GraphIdMapping> ids, GraphIdSource& source,
+                                            Allocator& allocator,
+                                            Span<GraphNode> nodes) const noexcept {
+    static_cast<void>(view);
+    static_cast<void>(ids);
+    static_cast<void>(source);
+    static_cast<void>(allocator);
+    static_cast<void>(nodes);
+    return Result<void>::Success();
+}
+
 bool GraphSchema::CanPlaceNode(const Graph& context,
                                const NodeTypeDescriptor& type) const noexcept {
     static_cast<void>(context);
@@ -129,8 +142,20 @@ Result<void> GraphSchema::WriteNewNodeProperties(const GraphReadView& view,
     return hasProperties ? Result<void>::Failure(ErrorCode::Unsupported) : Result<void>::Success();
 }
 
-Result<void> GraphSchema::DescribeNodeTitle(const GraphNode& node, Allocator& allocator,
-                                            String& out) const noexcept {
+Result<void> GraphSchema::FitNewNodeToPin(const NodeTypeDescriptor& type, const PinDescriptor& from,
+                                          Allocator& allocator,
+                                          Array<uint8>& properties) const noexcept {
+    static_cast<void>(type);
+    static_cast<void>(from);
+    static_cast<void>(allocator);
+    static_cast<void>(properties);
+    return Result<void>::Success();
+}
+
+Result<void> GraphSchema::DescribeNodeTitle(const GraphReadView& view, const GraphNode& node,
+                                            Allocator& allocator,
+                                            GraphNodeTitle& out) const noexcept {
+    static_cast<void>(view);
     static_cast<void>(node);
     static_cast<void>(allocator);
     out.Clear();

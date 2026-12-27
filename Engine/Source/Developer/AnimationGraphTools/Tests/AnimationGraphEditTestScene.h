@@ -6,6 +6,7 @@
 #include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphMutator.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
 
 // 화면이 문서를 고치는 것을 흉내 내는 시험 도우미다(Docs/Design/AnimationGraph 13.8절, 16.3절).
@@ -99,12 +100,13 @@ inline Array<uint8> NewProperties(GraphScene& scene, StringView type, bool place
 
 inline bool TitleIs(GraphScene& scene, Guid node, StringView expected) noexcept {
     ToolsEnv& env = scene.env;
-    String title(env.Memory());
+    nodegraph::GraphNodeTitle title(env.Memory());
+    const nodegraph::GraphReadView view(scene.document, env.documentNodes.Registry());
     return env.documentNodes.Catalog()
                .Schema()
-               .DescribeNodeTitle(scene.Node(node), env.Memory(), title)
+               .DescribeNodeTitle(view, scene.Node(node), env.Memory(), title)
                .IsOk() &&
-           title.View() == expected;
+           title.name.View() == expected;
 }
 
 } // namespace animation_graph_tools_test

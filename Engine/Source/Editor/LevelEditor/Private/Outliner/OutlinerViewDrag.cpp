@@ -70,7 +70,7 @@ Optional<Text> OutlinerAttachReason(ActorAttachCheck check) noexcept {
 
 ui::PointerReply OutlinerView::BeginRowDrag(uint64 key, const ui::PointerEvent&) noexcept {
     const uint32 pressed = model_.FindByKey(key);
-    if (!tree_ || pressed == OutlinerNoItem || session_.Document() == nullptr) {
+    if (!tree_ || pressed == OutlinerNoItem || worldSource_.Document() == nullptr) {
         return {};
     }
 
@@ -136,7 +136,7 @@ ui::DragOverReply OutlinerView::DragOverRow(uint64 key, const ui::DragEvent& eve
         return MoveVerdict(*operation, model_.Item(index).folder);
     }
 
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || index == OutlinerNoItem) {
         operation->SetVerdict(ui::DragOverReply::Reject);
         return ui::DragOverReply::Reject;
@@ -174,7 +174,7 @@ bool OutlinerView::DropOnRow(uint64 key, const ui::DragEvent& event) noexcept {
     }
 
     // 놓을 때 다시 판정한다. 거부여도 받은 것으로 한다(빈 자리 떼기로 올라가지 않는다).
-    WorldDocument* document = session_.Document();
+    WorldDocument* document = worldSource_.Document();
     const bool accepted = DragOverRow(key, event) == ui::DragOverReply::Accept;
     WatchHoverExpand(OutlinerNoItem);
     if (!accepted || document == nullptr) {
@@ -271,7 +271,7 @@ ui::DragOverReply OutlinerView::DragOverArea(const ui::DragEvent& event) noexcep
 
 ui::DragOverReply OutlinerView::MoveVerdict(OutlinerDragOperation& operation,
                                             const Guid& folder) noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr) {
         operation.SetVerdict(ui::DragOverReply::Reject);
         return ui::DragOverReply::Reject;

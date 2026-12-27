@@ -21,6 +21,10 @@ enum class GraphHitKind : uint8 {
     BodyArrow,
     // 제목의 눈 단추다(11.4.17절 GD-V144 — 나머지는 BodyArrow와 같다).
     PreviewButton,
+    // 편집기가 둔 단추다(11.4.18절 — 나머지는 BodyArrow와 같다).
+    AddInputButton,
+    AddOutputButton,
+    MenuButton,
     // 주석 상자의 제목이나 가장자리다(11.4.12절 GD-V91 — 몸통은 적중이 없다).
     Comment
 };
@@ -61,6 +65,18 @@ constexpr Optional<GraphNodeButton> ButtonOfHit(GraphHitKind kind) noexcept {
 
     if (kind == GraphHitKind::PreviewButton) {
         return GraphNodeButton::Preview;
+    }
+
+    if (kind == GraphHitKind::AddInputButton) {
+        return GraphNodeButton::AddInput;
+    }
+
+    if (kind == GraphHitKind::AddOutputButton) {
+        return GraphNodeButton::AddOutput;
+    }
+
+    if (kind == GraphHitKind::MenuButton) {
+        return GraphNodeButton::Menu;
     }
 
     return {};

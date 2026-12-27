@@ -21,6 +21,7 @@
 #include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
+#include <MaterialCook/MaterialFunctionCookProcessor.h>
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MeshTools/PhysicsAssetCook.h>
@@ -137,6 +138,8 @@ struct ProductCookProcessors {
     MaterialEditorShaderSetRebuilder rebuilder{material};
     // 변형 인스턴스 쿠킹은 머티리얼 처리기를 빌린다(MaterialSystem 12.9절 MS6b2).
     MaterialInstanceCookProcessor materialInstance{material};
+    // 함수를 거쳐 텍스처까지 대상에 넣는 판정이다(MaterialSystem 12.8절 개정 184).
+    MaterialFunctionCookProcessor materialFunction{material};
     // 에셋이 고른 Sparks 클래스의 쿠킹 공급이다. 등록이 테이블에 걸고
     // SetProductScriptClassCookSource가 공급을
     // 바꾼다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절).

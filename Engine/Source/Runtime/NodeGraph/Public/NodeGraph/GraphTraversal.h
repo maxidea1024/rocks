@@ -21,11 +21,12 @@ namespace rocks::nodegraph {
 //   if (auto walked = CollectConnectedNodes(graph, linked.View(), PinDirection::Input, true,
 //                                           allocator, upstream); !walked) { return walked; }
 //
-// 인자: allocator는 임시 표와 out의 할당이다(out은 먼저 비운다). 오류: 할당 실패(out은 비워진 채일
-// 수 있다).
+// 인자: allocator는 임시 표와 out의 할당이다(out은 먼저 비운다). stops는 닿으면 담지만 거기서 더
+// 나아가지 않는 노드다(from에 있어도 나아가지 않는다 — 머티리얼의 결과 노드처럼 모든 가지가 만나는
+// 곳). 오류: 할당 실패(out은 비워진 채일 수 있다).
 ROCKS_NODEGRAPH_API Result<void> CollectConnectedNodes(const Graph& graph, Span<const Guid> from,
                                                        PinDirection direction, bool transitive,
-                                                       Allocator& allocator,
-                                                       Array<Guid>& out) noexcept;
+                                                       Allocator& allocator, Array<Guid>& out,
+                                                       Span<const Guid> stops = {}) noexcept;
 
 } // namespace rocks::nodegraph

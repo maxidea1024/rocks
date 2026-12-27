@@ -56,6 +56,14 @@ AssetId OwnerAsset(const ParameterTableInputs& inputs, Guid owner) noexcept {
     return owner == Guid{} ? inputs.rootAsset : AssetId{owner};
 }
 
+// owner의 노드가 든 에셋이다(함수 인스턴스면 기반 함수).
+AssetId NodeAsset(const ParameterTableInputs& inputs, Guid owner) noexcept {
+    const material::MaterialGraphSnapshot* function =
+        owner == Guid{} ? nullptr : inputs.sources->FindFunction(owner);
+    return function != nullptr && !(function->baseAsset == Guid{}) ? AssetId{function->baseAsset}
+                                                                   : OwnerAsset(inputs, owner);
+}
+
 // 노드 하나의 hook 값이다(파라미터 hook이 없는 노드면 false). 파라미터 노드의 속성이나 hook을 읽지
 // 못하면 조용히 건너뛰지 않고 InvalidArgument다(할당 실패는 그대로).
 Result<bool> ReadNode(const ParameterTableInputs& inputs, const nodegraph::GraphNode& node,
@@ -183,7 +191,7 @@ ParameterTable::Scan(const ParameterTableInputs& inputs, const nodegraph::GraphD
 }
 
 Result<bool> ParameterTable::Merge(
-    const ParameterTableInputs& inputs, const NodeValue& node, AssetId owner,
+    const ParameterTableInputs& inputs, const NodeValue& node, AssetId owner, AssetId defaultOwner,
     material::ParameterScopeKind kind, Guid layer, Span<const Guid> callPath,
     const material::MaterialFunctionParameterOverride* functionOverride) noexcept {
     // 함수 인스턴스 override면 그 값이 기본값이다(텍스처·SVT는 대상 AssetId).
@@ -232,6 +240,7 @@ Result<bool> ParameterTable::Merge(
         entry.type = node.type;
         entry.primitiveDataIndex = node.primitiveDataIndex;
         entry.texture = texture;
+        entry.defaultOwner = defaultOwner;
         for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
             entry.defaults[index] = defaults[index];
         }
@@ -286,8 +295,8 @@ Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
             return Result<bool>::Failure(assigned.Error());
         }
 
-        return Merge(inputs, value, owner, origin.scope, origin.layer, origin.callPath.View(),
-                     nullptr);
+        return Merge(inputs, value, owner, owner, origin.scope, origin.layer,
+                     origin.callPath.View(), nullptr);
     }
 
     const nodegraph::GraphDocument* document = OwnerDocument(inputs, origin.owner);
@@ -344,6 +353,8 @@ Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
     const usize calls = overrides != nullptr ? static_cast<usize>(origin.overrideCalls) : 0;
     const Span<const Guid> relative =
         origin.callPath.View().Slice(origin.callPath.Size() - calls, calls);
+    const AssetId defaultOwner =
+        overrides != nullptr ? AssetId{origin.overrideFunction} : NodeAsset(inputs, origin.owner);
     bool conflict = false;
     usize at = low;
     for (; at < nodes.Size() && nodes[at].parameterId == origin.parameterId; ++at) {
@@ -360,7 +371,7 @@ Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
             }
         }
 
-        auto merged = Merge(inputs, nodes[at], owner, origin.scope, origin.layer,
+        auto merged = Merge(inputs, nodes[at], owner, defaultOwner, origin.scope, origin.layer,
                             origin.callPath.View(), functionOverride);
         if (!merged) {
             return merged;
@@ -383,7 +394,7 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
     bool conflict = false;
     // 함수 인스턴스 snapshot은 자기 테이블의 빈 callPath 항목을 적용한다(12.9절 MS6c 3항 — UE는
     // 최상위 함수 override가 든 cached 값).
-    const auto add = [&](const nodegraph::GraphDocument& document, AssetId owner,
+    const auto add = [&](const nodegraph::GraphDocument& document, AssetId owner, AssetId base,
                          Span<const material::MaterialFunctionParameterOverride> table) noexcept {
         auto scanned = Scan(inputs, document, owner);
         if (!scanned) {
@@ -395,10 +406,12 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
                 continue;
             }
 
-            auto merged = Merge(inputs, node, owner, material::ParameterScopeKind::Global, Guid{},
-                                Span<const Guid>(),
-                                material::FindMaterialFunctionParameterOverride(
-                                    table, node.parameterId, Span<const Guid>(), node.type));
+            const material::MaterialFunctionParameterOverride* functionOverride =
+                material::FindMaterialFunctionParameterOverride(table, node.parameterId,
+                                                                Span<const Guid>(), node.type);
+            auto merged = Merge(inputs, node, owner, functionOverride != nullptr ? owner : base,
+                                material::ParameterScopeKind::Global, Guid{}, Span<const Guid>(),
+                                functionOverride);
             if (!merged) {
                 return Result<void>::Failure(merged.Error());
             }
@@ -409,7 +422,7 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
         return Result<void>::Success();
     };
 
-    if (auto added = add(*inputs.root, inputs.rootAsset, {}); !added) {
+    if (auto added = add(*inputs.root, inputs.rootAsset, inputs.rootAsset, {}); !added) {
         return Result<bool>::Failure(added.Error());
     }
 
@@ -419,7 +432,8 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
             continue;
         }
 
-        if (auto added = add(*snapshot.document, AssetId{snapshot.asset}, snapshot.overrides);
+        if (auto added = add(*snapshot.document, AssetId{snapshot.asset},
+                             NodeAsset(inputs, snapshot.asset), snapshot.overrides);
             !added) {
             return Result<bool>::Failure(added.Error());
         }

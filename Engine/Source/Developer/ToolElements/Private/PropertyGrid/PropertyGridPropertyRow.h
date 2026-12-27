@@ -66,6 +66,9 @@ private:
     Result<void> AddLead(PropertyGrid& grid, const PropertyGridItem& data, const TableItem& item,
                          HorizontalStack& target) noexcept;
     Result<SharedPtr<Element>> MakeName(PropertyGrid& grid, const PropertyGridItem& item) noexcept;
+    // 이름 아래의 경고 줄이다(PropertyGridItem::nameWarning).
+    static Result<SharedPtr<Element>> MakeNameWarning(PropertyGrid& grid,
+                                                      const PropertyGridItem& item) noexcept;
     Result<SharedPtr<Element>> MakeValue(PropertyGrid& grid, const PropertyGridItem& item) noexcept;
     Result<SharedPtr<Element>> MakeArrayHeaderValue(PropertyGrid& grid,
                                                     const PropertyGridItem& item) noexcept;

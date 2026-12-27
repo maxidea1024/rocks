@@ -54,6 +54,12 @@ public:
         return closed_;
     }
 
+    // 쉬고 있는 편집 World에 프레임이 하나 더 필요한가다: 멈춘 것을 확인하기, 시작이나 다음 단계,
+    // 바뀐 그림을 화면에 내기.
+    bool NeedsFrame() const noexcept {
+        return moving_ || drawChanged_ || instance_ || (template_ && startNeeded_);
+    }
+
 private:
     // Pawn의 queryConfig 하나다. 이름은 World의 이름 풀의 것이다.
     struct ParamOverride {
@@ -74,7 +80,7 @@ private:
     void Start(World& world) noexcept;
     // 시간이 허락하는 만큼 돌린다.
     void Advance(World& world) noexcept;
-    void Draw(World& world) const noexcept;
+    void Draw(World& world) noexcept;
     // 도는 질의와 단계의 기록을 버린다.
     void Reset(World& world) noexcept;
     // 질의가 요구한 매개변수 param의 값이다.
@@ -112,6 +118,10 @@ private:
     bool startNeeded_ = true;
     SharedPtr<EnvQueryInstance> instance_;
     Array<SharedPtr<const EnvQueryRecord>> steps_;
+    // 마지막으로 그리게 한 기록과 방법이다. 이번 Update에서 바뀌었으면 drawChanged_다.
+    SharedPtr<const EnvQueryRecord> drawn_;
+    EqsDrawStyle drawnStyle_;
+    bool drawChanged_ = false;
 };
 
 } // namespace detail

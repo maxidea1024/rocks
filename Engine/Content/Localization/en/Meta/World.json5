@@ -2856,6 +2856,10 @@
       "source": "Cast shadows only from indirect lighting, not from direct light.",
       "context": "rocks::LightBakePrimitiveSettings::shadowIndirectOnly Help"
     },
+    "591d11bd-1e21-1abd-333a-fc59e1eeff1d": {
+      "source": "Custom Primitive Data Defaults",
+      "context": "rocks::PrimitiveComponent::customPrimitiveData_ DisplayName"
+    },
     "59376373-24ff-c10b-3d9b-84ac7c80f62d": {
       "source": "Angular Stiffness",
       "context": "rocks::PhysicsHandleComponent::angularStiffness_ DisplayName"
@@ -3027,6 +3031,10 @@
     "5e4c6bb4-ca82-5d5f-297a-4947a71b1fc7": {
       "source": "Enabled",
       "context": "rocks::CameraExposureMethod::Enabled DisplayName"
+    },
+    "5e575e7d-b63b-8a5a-5321-67070917c2b2": {
+      "source": "Values that material parameters using custom primitive data read by index.",
+      "context": "rocks::PrimitiveComponent::customPrimitiveData_ Help"
     },
     "5e604404-9fdc-7a8c-68bf-87761d89ec4e": {
       "source": "Light Bake Primitive Settings",

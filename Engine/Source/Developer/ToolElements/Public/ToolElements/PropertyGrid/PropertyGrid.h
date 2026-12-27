@@ -7,6 +7,7 @@
 #include <ToolElements/PropertyGrid/PropertyGridColumns.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <ToolElements/PropertyGrid/PropertyGridSpacing.h>
+#include <ToolElements/PropertyGrid/PropertyGridCustomFilter.h>
 #include <ToolElements/PropertyGrid/PropertyGridViewOptions.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Lists/TableRowSource.h>
@@ -55,6 +56,8 @@ public:
         PropertyGridViewOptions viewOptions{};
         // 보기 설정이 바뀌면 부른다(저장).
         Delegate<void(const PropertyGridViewOptions&)> onViewOptionsChanged{};
+        // 보기 메뉴의 Show Only Modified 다음에 더하는 거르기다(비면 없음).
+        SharedPtr<PropertyGridCustomFilter> customFilter{};
         // 값 열 비율이 바뀌면 부른다(저장 — 분할선 끌기를 놓을 때, 비율이 실제로 바뀌었을 때만).
         Delegate<void(float)> onValueRatioChanged{};
         float valueRatio = PropertyGridValueColumnRatio;
@@ -108,6 +111,15 @@ public:
     // 루트(Overlay)가 없으면 MenuAnchor의 NotFound다.
     Result<void> OpenRowMenu(uint64 key, uint32 user = 0,
                              Optional<Vec2> windowPosition = {}) noexcept;
+
+    // 행을 두 번 누를 때 그 항목의 키로 부른다(고급 펼침 행은 부르지 않는다). 콜백이 있으면 모든
+    // 행에 접근성 동작 Invoke가 생기므로 쓰는 행이 있을 때만 준다(빈 콜백이면 떼어진다). Initialize
+    // 뒤에 부른다.
+    //
+    // 사용 예:
+    //   grid.SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda(
+    //       [this](uint64 key) noexcept { JumpTo(key); }));
+    void SetOnItemDoubleClicked(Delegate<void(uint64)>&& callback) noexcept;
 
     PropertyGridColumns& Columns() noexcept;
     // 펼침 저장 키다: "{viewId}/{persistId}"(고급 펼침은 끝에 "/Advanced" — UE DetailCategories·
@@ -220,6 +232,8 @@ private:
     bool IsModified(uint64 key) const noexcept;
     void SearchChanged(StringView text) noexcept;
     void ViewOptionsChanged() noexcept;
+    bool IsCustomFilterActive() const noexcept;
+    void ToggleCustomFilter() noexcept;
     Result<SharedPtr<Element>> MakeViewMenu() noexcept;
     Result<SharedPtr<Element>> MakeRowMenu() noexcept;
     void StartPulse(uint64 key) noexcept;
@@ -237,7 +251,9 @@ private:
     String viewId_;
     PropertyGridViewOptions options_{};
     Delegate<void(const PropertyGridViewOptions&)> optionsChanged_;
+    SharedPtr<PropertyGridCustomFilter> customFilter_;
     Delegate<void(float)> ratioChanged_;
+    Delegate<void(uint64)> itemDoubleClicked_;
     PropertyGridColumns columns_;
     SharedPtr<RowSource> rows_;
     SharedPtr<VerticalStack> stack_;

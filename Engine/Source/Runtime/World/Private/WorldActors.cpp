@@ -1424,7 +1424,8 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
     constexpr uint16 ComponentEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags) |
         EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Rebuild) |
-        EditEffectBit(EditEffect::Navigation) | EditEffectBit(EditEffect::Geometry);
+        EditEffectBit(EditEffect::Navigation) | EditEffectBit(EditEffect::Geometry) |
+        EditEffectBit(EditEffect::Render);
     if (!actor && (bits & ComponentEffects) != 0) {
         (void)With<Component>(object,
                               [bits](Component& value) noexcept { value.ApplyEditEffects(bits); });

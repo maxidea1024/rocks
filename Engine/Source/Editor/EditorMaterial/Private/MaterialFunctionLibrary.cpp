@@ -11,6 +11,8 @@
 #include <Core/Optional.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialFunctionLibraryTags.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialPinType.h>
@@ -34,13 +36,51 @@ constexpr uint64 FunctionInputBit(material::MaterialPinType type) noexcept {
 
 } // namespace
 
+Result<void> MaterialFunctionLibrary::CollectCallers(Array<AssetId>& out) const noexcept {
+    if (edited_.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = out.TryPushBack(edited_); !added) {
+        return added;
+    }
+
+    const TypeId function = ObjectTypeIdOf<MaterialFunction>();
+    const TypeId instance = ObjectTypeIdOf<MaterialFunctionInstance>();
+    Array<const AssetIndexEntry*> referencers(allocator_);
+    for (usize at = 0; at < out.Size(); ++at) {
+        referencers.Clear();
+        if (auto listed = index_.Referencers(out[at], AllDependencyKinds, referencers); !listed) {
+            return listed;
+        }
+
+        for (const AssetIndexEntry* entry : referencers) {
+            // 머티리얼은 부를 수 없다.
+            if ((entry->type != function && entry->type != instance) || out.Contains(entry->id)) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(AssetId(entry->id)); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<bool> MaterialFunctionLibrary::Refresh() noexcept {
+    Array<AssetId> callers(allocator_);
+    if (auto collected = CollectCallers(callers); !collected) {
+        return Result<bool>::Failure(collected.Error());
+    }
+
     Array<Item> next(allocator_);
     const TypeId function = ObjectTypeIdOf<MaterialFunction>();
     for (usize index = 0; index < index_.Count(); ++index) {
         const AssetIndexEntry& entry = index_.At(index);
         // 같은 id가 둘이면 어느 함수를 부를지 정할 수 없다.
-        if (entry.type != function || entry.duplicateId) {
+        if (entry.type != function || entry.duplicateId || callers.Contains(entry.id)) {
             continue;
         }
 

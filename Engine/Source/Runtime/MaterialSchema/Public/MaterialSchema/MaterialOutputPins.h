@@ -96,6 +96,10 @@ struct MaterialShadingModelSet {
         }
     }
 
+    constexpr void Add(MaterialShadingModelSet other) noexcept {
+        bits = static_cast<uint16>(bits | other.bits);
+    }
+
     constexpr bool Has(ShadingModelPreset model) const noexcept {
         return model != ShadingModelPreset::FromMaterialExpression &&
                (bits & (1u << static_cast<uint32>(model))) != 0;
