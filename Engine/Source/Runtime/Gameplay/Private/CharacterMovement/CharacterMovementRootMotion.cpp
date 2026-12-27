@@ -10,6 +10,7 @@
 #include <World/Component.generated.h>
 #include <World/Movement/MovementComponent.generated.h>
 #include <World/Movement/NavMovementComponent.generated.h>
+#include <World/Movement/RootMotionModifierContext.h>
 #include <World/Movement/RootMotionMove.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -68,7 +69,18 @@ bool CharacterMovementComponent::PrepareRootMotion(double deltaSeconds) noexcept
         return true;
     }
 
-    motion->translation = motion->translation * static_cast<float>(translationScale);
+    RootMotionModifierContext context;
+    context.provider = provider;
+    context.deltaSeconds = deltaSeconds;
+    context.translationScale = translationScale;
+    context.up = -gravityDirection_;
+    // 걷기는 바닥을 따라가고, 떨어질 때는 중력 방향의 속도를 지킨다.
+    context.appliesHeight = !IsMovingOnGround() && !IsFalling();
+    motion = ModifyRootMotion(world, CharacterOwner(), context, *motion);
+    if (!HasValidData()) {
+        return false;
+    }
+
     const Optional<Transform> component =
         character_movement_root_motion::WorldTransformOf(world, provider);
     const Optional<Transform> updated =

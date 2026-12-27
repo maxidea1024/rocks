@@ -2288,9 +2288,14 @@ private:
     // 단일 클립이 방금 진행한 시간에 낸 움직임이다. 없으면 비어 있다.
     Optional<Transform3f> ClipRootMotion() const noexcept;
     // 스스로 진행한 Tick의 움직임을 Actor에 쓰거나, 직접 움직이는 Actor를 위해 갖고 있는다.
-    void ApplyOwnRootMotion() noexcept;
+    void ApplyOwnRootMotion(double deltaSeconds) noexcept;
+    // Actor의 root 컴포넌트로 function을 부른다. root가 없으면 부르지 않는다.
+    template <class Function>
+    void WithOwnerRoot(Function&& function) noexcept;
+    // root motion으로 옮겨도 되는 root인지다. 서버가 옮기거나, 옮길 수 없거나(한 번 Warning),
+    // 물리가 움직이면 거짓이다.
+    bool CanMoveOwnerRoot(const SceneComponent& root) noexcept;
     // Actor의 root를 motion만큼 옮긴다(UE에는 없다 — 8.3.3절).
-    void MoveOwner(const Transform3f& motion) noexcept;
     void MoveOwnerRoot(SceneComponent& root, const Transform3f& motion) noexcept;
     // 컴포지션 재생 상태를 처음 쓸 때 만든다. 오류: 할당 실패.
     Result<void> EnsureAnimationCompositions() noexcept;

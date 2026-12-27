@@ -133,6 +133,7 @@ RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transf
 
 - 충돌을 검사하지 않고 옮긴다. 막혀야 하는 Actor는 Character를 쓰거나, `Discard`로 두고 직접 움직인다.
 - root 컴포넌트가 물리 시뮬레이션 중이면 옮기지 않는다. 옮길 수 없는(`Movable`이 아닌) root면 한 번 Warning을 낸다.
+- 옮기기 전에 `IRootMotionModifier`가 있으면 움직임을 고친다(MotionWarping 4.1절). 옮기지 않는 프레임에는 부르지 않는다.
 - `Actor::ConsumesRootMotion()`이 참이면 옮기지 않는다. 이동 컴포넌트가 있는 `Character`가 참을 돌려준다. 직접 움직임을 가져가는 Actor도 이 함수를 재정의하고 `AdvanceRootMotion`을 부른다.
 
 ## 8.4 전용 서버
