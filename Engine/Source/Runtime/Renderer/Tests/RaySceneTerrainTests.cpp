@@ -243,9 +243,9 @@ TEST(RaySceneTerrain_UpdatesWhenTheTerrainChanges) {
     REQUIRE(bench.Apply());
     CHECK(cache.Updates().IsEmpty());
 
-    // 잃어버린 BLAS는 모양이 그대로여도 다시 빌드한다.
+    // 잃어버린 BLAS는 모양이 그대로여도 다시 빌드한다. 목록에 없던 칸은 다음 요청 때 오른다.
     cache.MarkLost(bench.SlotOf(0));
-    CHECK(!cache.IsCurrent(bench.SlotOf(0)) && cache.Pending().Size() == 1);
+    CHECK(!cache.IsCurrent(bench.SlotOf(0)) && cache.Pending().IsEmpty());
     REQUIRE(bench.Apply());
     CHECK(cache.Pending().Size() == 1 && cache.Pending()[0] == bench.SlotOf(0));
 }
