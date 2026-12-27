@@ -3,6 +3,7 @@
 //
 // root 상수: probeScreen = (표본 하나의 밝기 상한, 깊이의 허용 오차 ÷ 깊이, 지난 표본의 빛에 곱하는 노출의 비율, 지난 표본이 세는
 // 수의 상한)이다.
+#include "/Engine/Private/Common/SceneDepthPosition.rsh"
 #include "/Engine/Private/Radia/RadiaProbeReprojection.rsh"
 #include "/Engine/Private/RayTracing/RayHitPlace.rsh"
 #include "/Engine/Private/RayTracing/RayHitRecord.rsh"
@@ -35,6 +36,30 @@ GiReservoir RayTracedGiNewSample(uint2 texel, RadiaProbeSurface surface) {
     return reservoir;
 }
 
+// 지난 표본의 맞은 점을 그대로 두고 방향과 거리를 이 표면의 것으로 고친다. texel이 보는 픽셀은 프레임마다 바뀌므로, 고치지
+// 않으면 맞은 점이 프레임마다 조금씩 떠돌아 마지막 가림 광선이 같은 표면에 막힌다. depth는 표본을 만든 픽셀의 깊이고,
+// size는 지난 표본 텍스처의 크기다.
+GiReservoir AnchorRayTracedGiSample(GiReservoir history, uint2 texel, float2 size, float depth,
+                                    RadiaProbeSurface surface) {
+    GiReservoir anchored = history;
+    if (!GiReservoirMissed(history)) {
+        // 크기가 바뀐 프레임에는 지난 픽셀을 모르므로 texel의 가운데로 본다.
+        const bool sameSize = all(uint2(size) == RadiaProbeRoot.probeGrid.xy);
+        const float2 uv = sameSize
+                              ? (float2(RayTracedGiPixelAt(texel, RadiaProbeRoot.probeTrace.z)) + 0.5) * invRenderSize
+                              : (float2(texel) + 0.5) / size;
+        precise const float3 cameraDelta =
+            (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
+        const float3 from = TranslatedWorldAt(uv, depth, prevViewToClip, prevTranslatedWorldToView) - cameraDelta;
+        const float3 toHit = from + history.direction * history.hitDistance - surface.position;
+        const float distanceToHit = max(length(toHit), 1.0e-2);
+        anchored.direction = toHit / distanceToHit;
+        anchored.hitDistance = min(distanceToHit, RayTracedGiMaxDistance);
+    }
+
+    return anchored;
+}
+
 // 표면이 지난 프레임에 남긴 표본이다. 없으면 센 수가 0이다.
 GiReservoir FindRayTracedGiHistory(uint2 texel, uint2 pixel, RadiaProbeSurface surface) {
     GiReservoir history = EmptyGiReservoir();
@@ -61,8 +86,9 @@ GiReservoir FindRayTracedGiHistory(uint2 texel, uint2 pixel, RadiaProbeSurface s
                 const float4 stored = rayTracedGiPreviousRadiance.Load(int3(other, 0));
                 found = stored.w > 0.0 && abs(stored.w - past.depth) < tolerance;
                 if (found) {
-                    history = DecodeGiReservoir(rayTracedGiPreviousSamples.Load(int3(other, 0)),
-                                                stored.rgb * RadiaProbeRoot.probeScreen.z);
+                    const GiReservoir kept = DecodeGiReservoir(rayTracedGiPreviousSamples.Load(int3(other, 0)),
+                                                               stored.rgb * RadiaProbeRoot.probeScreen.z);
+                    history = AnchorRayTracedGiSample(kept, uint2(other), size, stored.w, surface);
                     found = RayTracedGiCovers(surface, history.direction);
                 }
             }
@@ -85,7 +111,7 @@ void RayTracedGiTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
             const GiReservoir current = RayTracedGiNewSample(texel, surface);
             const GiReservoir history = FindRayTracedGiHistory(texel, pixel, surface);
             const float2 random = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(texel, 2u));
-            GiReservoirChoice choice = StartGiReservoirChoice();
+            GiReservoirChoice choice = StartGiReservoirChoice(current);
             ConsiderGiReservoir(choice, current, GiReservoirTarget(current.radiance), 1.0, random.x);
             ConsiderGiReservoir(choice, history, GiReservoirTarget(history.radiance), 1.0, random.y);
             kept = FinishGiReservoirChoice(choice, current.count + history.count);

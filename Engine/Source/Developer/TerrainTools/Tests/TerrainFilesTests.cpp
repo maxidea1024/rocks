@@ -527,7 +527,7 @@ TEST(TerrainFiles_RegistryHoldsFormats) {
 
     auto made = SharedPtr<CountingHeightFormat>::TryMake(allocator, Span<const StringView>(Free));
     REQUIRE(made);
-    const SharedPtr<const TerrainHeightFileFormat> own = made.Value();
+    const SharedPtr<const TerrainHeightFileFormat> own = Move(made.Value());
     REQUIRE(formats.AddHeight(own));
     CHECK(formats.FindHeight("A.tif").format == own);
     formats.RemoveHeight(*own);

@@ -14,7 +14,9 @@
 uint RayOpacityBitOf(float2 barycentrics, uint level) {
     const uint side = 1u << level;
     const float2 scaled = saturate(barycentrics) * float(side);
-    const uint2 cell = min(uint2(scaled), side - 1u);
+    uint2 cell = min(uint2(scaled), side - 1u);
+    // 빗변 위의 자리는 바깥 칸으로 떨어질 수 있다. 그 칸의 번호는 뒤집힌 작은 삼각형의 것이라 안쪽으로 당긴다.
+    cell.y = min(cell.y, side - 1u - cell.x);
     const float2 inside = scaled - float2(cell);
     const bool flipped = inside.x + inside.y > 1.0 && cell.x + cell.y + 1u < side;
     const uint2 place = flipped ? side - 1u - cell : cell;

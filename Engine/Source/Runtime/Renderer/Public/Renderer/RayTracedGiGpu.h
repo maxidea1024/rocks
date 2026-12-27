@@ -47,10 +47,11 @@ struct RayTracedGiInputs {
     // RayTracedGiBouncesOf의 결과다.
     uint32 bounces = 1;
     // 지난 프레임의 표본(RayTracedGiTargets::samples·radiance)과, 그 빛을 이번 노출로 바꾸는
-    // 배율이다. 없으면 null이다.
+    // 배율, 그 표본을 만든 프레임의 번호다. 없으면 null이다.
     GraphTexture previousSamples;
     GraphTexture previousRadiance;
     float previousScale = 1.0f;
+    uint64 previousFrameNumber = 0;
 };
 
 // 표면 하나의 확산 간접광이다.

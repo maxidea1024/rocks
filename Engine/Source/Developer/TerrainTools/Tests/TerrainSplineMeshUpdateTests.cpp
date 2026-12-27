@@ -669,9 +669,9 @@ TEST(TerrainTools_SplineMeshUpdateOwnerKey) {
             frame.translation.z += 5.0;
             return component.SetRelativeTransform(frame);
         })));
-    CHECK(changes(world.DestroyComponent(scene.spline.component)));
-    REQUIRE(world.Settle());
-    last = key();
+    // 없애기로 한 component는 Settle에서 사라진다.
+    REQUIRE(world.DestroyComponent(scene.spline.component) && world.Settle());
+    CHECK(changes(Result<void>::Success()));
     CHECK(!changes(world.With<Terrain>(
         scene.scene.owner, [](Terrain& terrain) noexcept { terrain.gridSizeInComponents = 1; })));
     CHECK(TerrainSplineMeshUpdate::OwnerKey(world, Guid{1, 2}).Error() == ErrorCode::NotFound);

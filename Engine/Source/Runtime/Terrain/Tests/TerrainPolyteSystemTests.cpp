@@ -417,7 +417,10 @@ TEST(Terrain_PolyteMeshesOfARegionGoWithIt) {
     REQUIRE(rig.Start(PairBases));
     Array<ObjectHandle> added(TerrainAllocator());
     World& world = rig.GetWorld();
-    const ObjectHandle region = SendSpawn<TerrainRegion>(world, rig.place, NextGroupBase, added);
+    // 주인과 공유 값이 같은 region이라 맞춤 경고가 없다.
+    SendTerrain place = rig.place;
+    place.enablePolyte = true;
+    const ObjectHandle region = SendSpawn<TerrainRegion>(world, place, NextGroupBase, added);
     REQUIRE(rig.Fill(region, added.View()));
     REQUIRE(rig.Save() && rig.Save(region));
     REQUIRE(rig.MakeReady());

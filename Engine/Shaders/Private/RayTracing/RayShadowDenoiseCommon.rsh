@@ -2,6 +2,7 @@
 // SSDSignalFramework.ush, SSDSignalAccumulator.ush, SSDCommon.ush). View 상수와 rayShadowLightData를 읽는다.
 #pragma once
 
+#include "/Engine/Private/Common/SceneDepthPosition.rsh"
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 #include "/Engine/Private/RayTracing/RayShadowLightData.rsh"
 #include "/Engine/Shared/RaySceneLayout.h"
@@ -43,18 +44,6 @@ RayShadowSurface UnpackRayShadowSurface(float2 stored) {
     surface.normal = DecodeOctahedral(float2(code) * (2.0 / float(RayShadowNormalLevels - 1u)) - 1.0);
     surface.profile = packed >= RayShadowNormalLevels * RayShadowNormalLevels;
     return surface;
-}
-
-// 화면 UV와 view 깊이에서 그 프레임의 카메라에 상대적인 world 위치(cm)다.
-float3 RayShadowPositionAt(float2 uv, float depth, float4x4 projection, float4x4 worldToView) {
-    const float2 screen = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    const float w = depth * projection[2][3] + projection[3][3];
-    const float2 across = (screen * w - depth * float2(projection[2][0], projection[2][1]) -
-                           float2(projection[3][0], projection[3][1])) /
-                          float2(projection[0][0], projection[1][1]);
-    // 회전만 있는 행렬이라 view 축은 열이다.
-    const float3x3 axes = (float3x3)worldToView;
-    return mul(axes, float3(across, depth));
 }
 
 // 픽셀 하나의 반경(cm)이다(UE GetDepthPixelRadiusForProjectionType).

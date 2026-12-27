@@ -37,7 +37,8 @@ TEST(TerrainLayerPreview_DescribesOnlyFoldedNames) {
     REQUIRE(
         preview.Describe({TerrainLayerPreviewGeneratorName, material, value.View()}, description));
     CHECK(description.type == GeneratedType<MaterialInstance>::Id());
-    CHECK(description.dependencies.Size() == 3 && description.tags.Size() == 1);
+    // 태그는 부모와 정적 변형 마커다.
+    CHECK(description.dependencies.Size() == 3 && description.tags.Size() == 2);
 }
 
 // 만든 instance는 원본을 부모로 하고, 그 layer만 weight 1이며, 정적 메시에만 그린다.
