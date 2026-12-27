@@ -458,8 +458,8 @@ TEST(BakeLightingCommand_KeepsUnrelatedComponents) {
     CHECK(isKept);
 }
 
-// 스트리밍 레벨은 쿠킹할 셀대로 atlas를 나눈다. 명령의 World는 메시 bounds를 모르므로 저장된 행을
-// 써야 맞는다.
+// 스트리밍 레벨은 쿠킹할 셀대로 atlas를 나눈다. 명령은 저장된 행을 쓰고, 그 행의 bounds는 레벨을
+// 저장할 때 메시 에셋에서 읽은 것이다.
 TEST(BakeLightingCommand_GroupsAtlasesByCookedCells) {
     BakeScene scene("BakeLightingCells");
     REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));
