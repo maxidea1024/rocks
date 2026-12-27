@@ -18,7 +18,7 @@ constexpr TextLiteral TitleText =
     Loc("ControlPatchEditor.CurveTitle", "{Bus}: {Input} to {Output}");
 constexpr TextLiteral ExternalTitleText =
     Loc("ControlPatchEditor.ExternalCurveTitle",
-        "{Bus}: {Input} to {Output}, External Curve '{Curve}'");
+        "{Bus}: {Input} to {Output}, External Curve ''{Curve}''");
 constexpr TextLiteral AxisUnitText = Loc("ControlPatchEditor.AxisWithUnit", "{Parameter} ({Unit})");
 constexpr TextLiteral NormalizedText = Loc("ControlPatchEditor.Normalized", "Normalized");
 constexpr TextLiteral BusUnsetText = Loc("ControlPatchEditor.BusUnset", "Bus (Unset)");

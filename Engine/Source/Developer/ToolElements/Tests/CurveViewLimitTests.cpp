@@ -231,14 +231,16 @@ TEST(ToolElements_CurveViewAsksForTheHoverText) {
     Bench bench;
     REQUIRE(bench.Make());
     REQUIRE(bench.Send(PointerEventType::Move, bench.At(3.5, 0.25)));
+    const auto labelOf = [](Element* at) noexcept -> const TextLabel* {
+        while (at != nullptr && ElementCast<TextLabel>(at) == nullptr) {
+            at = at->ChildCount() > 0 ? at->ChildAt(0) : nullptr;
+        }
+
+        return ElementCast<TextLabel>(at);
+    };
     auto tip = bench.view->MakeToolTip();
     REQUIRE(tip && tip.Value());
-    Element* at = tip.Value().Get();
-    while (at != nullptr && ElementCast<TextLabel>(at) == nullptr) {
-        at = at->ChildCount() > 0 ? at->ChildAt(0) : nullptr;
-    }
-
-    const TextLabel* label = ElementCast<TextLabel>(at);
+    const TextLabel* label = labelOf(tip.Value().Get());
     REQUIRE(label != nullptr);
     // 이미 떠 있는 글도 바로 바꾼다.
     double time = 0;
@@ -258,6 +260,9 @@ TEST(ToolElements_CurveViewAsksForTheHoverText) {
     auto keyTip = bench.view->MakeToolTip();
     REQUIRE(keyTip && keyTip.Value());
     CHECK(time == 5 && value == 0.5);
+    // 바뀌는 것은 마지막에 만든 글이다.
+    label = labelOf(keyTip.Value().Get());
+    REQUIRE(label != nullptr);
     bench.view->SetHoverText({});
     CHECK(label->GetText().Contains("Curve"));
 }
