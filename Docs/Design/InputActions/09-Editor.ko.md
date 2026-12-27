@@ -193,8 +193,9 @@ Mapping Profile Overrides
 | IA6c4 | IA6c4a 매핑 편집 계층(`InputContextEditing` — 코드 끝, 2026-12-28), IA6c4b 매핑 배치(9.4절, `InputContextLayout` — 코드 끝, 2026-12-28, 창 확인과 실제 끌어 놓기는 IA6c7) | 규칙 1–10마다 양성·음성, undo·redo 뒤 화면과 `actions`, 프로필 매핑, 합쳐짐 알림, 액션 이름 변경 |
 | IA6c5 (코드 끝, 2026-12-28 — `RegisterInputFieldCells`·`InputCurveCleanup`, 창 확인은 IA6c7) | Chord Action·커브 에셋 칸, 매핑 이름 검사 | 실효 id 쓰기, 하위 객체 id와 없는 id의 알림, slot 쓰기·비우기·번호 당기기, 모디파이어를 지운 뒤 정리, 이름 겹침·길이·자기 이름 |
 | IA6c6 (코드 끝, 2026-12-28 — `HapticPreview`, 실제 패드와 창 확인은 IA6c7) | 진동 재생 | 재생·멈춤·바꿔 틀기·끝남·포커스 잃음의 모터 값 시간열(패드 대역), 패드 없음 알림, 저장하지 않은 값, Tryout 중 막기, 메뉴와 툴바 |
-| IA6c7 | 화면 확인 | 창 셋의 self-test와 스냅숏(밝은·어두운 테마), UE 화면과 견주기 |
+| IA6c7 (검사 코드 끝, 2026-12-28 — `InputWindowCheck`, 실제 창에서 돌려 화면을 보는 일이 남음) | 화면 확인 | 창 셋의 self-test와 스냅숏(밝은·어두운 테마), UE 화면과 견주기 |
 
+- 창의 self-test(IA6c7)는 셸 self-test의 에셋 창 테이블(`EditorWindowSelfTestRows`)에 세 종류를 올리고, 내용은 `InputWindowCheck`가 본다. 액션과 진동은 규칙과 채널을 채워 커브 칸까지 펼친 화면을 남긴다. 컨텍스트는 실제 포인터와 키로 매핑과 묶음 끌어 옮기기, 키 목록 열기, 듣기, 지우기와 undo를 본다. 진동은 재생하지 않는다(연결된 패드가 울린다). 같은 검사를 창 없이 앱에 올려 돌리는 시험도 둔다.
 - 시험은 시계를 쓰지 않는다. 재생은 dt를 준다.
 - 구현 기준은 Strata ME7–ME9 묶음 뒤의 트렁크다. 그 묶음이 `InspectorCustomRow`에 필드를 더하고(`nameWarning`, `acceptsAsset` 등), 묶음의 tag를 범주 안에서 유일하게 한다. 묶음 tag는 액션 id로 짓는다. IA6c1의 데이터와 순수 계산은 그 묶음과 겹치지 않아 먼저 할 수 있다.
 

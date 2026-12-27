@@ -259,7 +259,7 @@ struct EditorWindowSelfTestRow {
     // 내용 검사가 적용하지 않은 값을 남기는지다(닫기 물음 검사 — MeshEditor 9.7절).
     bool asksToClose;
     // 내용이 독 영역인지다. 아니면 속성 창이다(컨트롤 믹스와 생성기 —
-    // AudioSystem 3.60c.4·3.60c.5·3.65.4절).
+    // AudioSystem 3.60c.4·3.60c.5·3.65.4절, 입력 에셋 — InputActions 9.10절).
     bool docks = true;
     // 종류에 더한 만드는 방법의 기본 이름이다(비면 종류 자신의 방법 — 33.12절 11). 타입이 같은
     // 머티리얼 함수와 레이어를 가른다.
@@ -349,6 +349,30 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      "/Game/SelfTest/CP_SelfTest",
      "ControlPatchEditor",
      "ControlPatchWindow.ppm",
+     {},
+     {},
+     false,
+     false},
+    {"InputAction",
+     "/Game/SelfTest/IA_SelfTest",
+     "InputActionEditor",
+     "InputActionWindow.ppm",
+     {},
+     {},
+     false,
+     false},
+    {"InputContext",
+     "/Game/SelfTest/IC_SelfTest",
+     "InputContextEditor",
+     "InputContextWindow.ppm",
+     {},
+     {},
+     false,
+     false},
+    {"HapticEffectAsset",
+     "/Game/SelfTest/HE_SelfTest",
+     "HapticEffectEditor",
+     "HapticEffectWindow.ppm",
      {},
      {},
      false,

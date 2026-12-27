@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/Allocator.h>
@@ -23,6 +24,7 @@
 
 namespace rocks::ui {
 
+class Element;
 class MenuBuilder;
 
 } // namespace rocks::ui
@@ -37,6 +39,7 @@ class MenuFillContext;
 class MenuRegistry;
 class ShellAssetBrowsing;
 class ShellExtensions;
+struct PanelSelfCheckContext;
 
 // 창 등록 이름이다(배치 파일 이름에 쓰인다 — 바꾸지 않는다).
 inline constexpr StringView InputActionEditorName = "InputActionEditor";
@@ -96,6 +99,8 @@ private:
     AssetPreview MakePreview() noexcept;
     Result<void> RegisterMenu(MenuRegistry& menus, const ModuleLease& lease) noexcept;
     Result<AssetEditorContent> Make(TypeId type, const AssetEditorArgs& args) noexcept;
+    // content가 이 등록이 만든 열린 창이면 그 창을 본다(InputWindowCheck).
+    bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
     // 입력 컨텍스트 창의 매핑 배치다.
     Result<SharedPtr<InputContextLayout>> MakeContextLayout(const AssetEditorArgs& args) noexcept;
     // 매핑 편집이 알릴 글을 셸 알림으로 띄운다.
@@ -113,6 +118,8 @@ private:
     ShellExtensions* extensions_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
     ShellExtensionToken editors_[KindCount];
+    // 열린 창이다. 닫힌 것은 다음 창을 만들 때 뺀다.
+    Array<WeakPtr<WindowContent>> windows_;
     AssetKindToken kinds_[KindCount];
     MenuOwnerToken menuOwner_;
     SharedPtr<HapticPreview> preview_;

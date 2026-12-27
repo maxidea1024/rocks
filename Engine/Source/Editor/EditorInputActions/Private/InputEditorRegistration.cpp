@@ -10,6 +10,7 @@
 #include "InputContextCreation.h"
 #include "InputContextLayout.h"
 #include "InputCurveCleanup.h"
+#include "InputWindowCheck.h"
 #include "PlatformGamepadLink.h"
 
 #include <Core/Containers/Array.h>
@@ -81,6 +82,8 @@ struct InputEditorRegistration::WindowContent {
     InputCurveCleanup cleanup;
     SharedPtr<InputContextLayout> layout;
     AssetDetailsContent details;
+    // self-test가 보는 창의 재료다. 문서와 명령은 Release까지 산다.
+    InputWindowCheckArgs check;
 
     void Release() noexcept {
         details.release.ExecuteIfBound();
@@ -93,7 +96,7 @@ struct InputEditorRegistration::WindowContent {
 };
 
 InputEditorRegistration::InputEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator) {
+    : allocator_(allocator), windows_(allocator) {
 }
 
 InputEditorRegistration::~InputEditorRegistration() noexcept {
@@ -169,15 +172,20 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
     for (usize index = 0; index < KindCount; ++index) {
         const KindRow& row = rows[index];
         auto editor = shell.extensions.RegisterAssetEditor(
-            row.type, {.name = row.editor,
-                       .displayName = Text(row.editorText),
-                       .make = AssetEditorFactory::CreateLambda(
-                           [this, type = row.type](const AssetEditorArgs& args) noexcept {
-                               return Make(type, args);
-                           }),
-                       .windowWidth = WindowWidth,
-                       .windowHeight = WindowHeight,
-                       .lease = lease});
+            row.type,
+            {.name = row.editor,
+             .displayName = Text(row.editorText),
+             .make = AssetEditorFactory::CreateLambda(
+                 [this, type = row.type](const AssetEditorArgs& args) noexcept {
+                     return Make(type, args);
+                 }),
+             .windowWidth = WindowWidth,
+             .windowHeight = WindowHeight,
+             .selfCheck = AssetEditorSelfCheck::CreateLambda(
+                 [this](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                     return SelfCheck(content, context);
+                 }),
+             .lease = lease});
         if (!editor) {
             return Result<void>::Failure(editor.Error());
         }
@@ -327,9 +335,41 @@ Result<AssetEditorContent> InputEditorRegistration::Make(TypeId type,
         return Made::Failure(content.Error());
     }
 
-    window.Value()->details = Move(content.Value());
-    return Made::Success(
-        {.element = window.Value()->details.element, .release = Move(release.Value())});
+    WindowContent& kept = *window.Value();
+    kept.details = Move(content.Value());
+    kept.check = {.allocator = &allocator_,
+                  .assets = details.assets,
+                  .document = details.document,
+                  .commands = details.commands,
+                  .object = details.object,
+                  .layout = kept.layout.Get()};
+    for (usize index = windows_.Size(); index-- > 0;) {
+        if (!windows_[index].Lock()) {
+            // 있는 번호라 실패하지 않는다.
+            (void)windows_.TryRemoveAt(index);
+        }
+    }
+
+    if (auto listed = windows_.TryPushBack(WeakPtr<WindowContent>(window.Value())); !listed) {
+        kept.Release();
+        return Made::Failure(listed.Error());
+    }
+
+    return Made::Success({.element = kept.details.element, .release = Move(release.Value())});
+}
+
+bool InputEditorRegistration::SelfCheck(ui::Element& content,
+                                        const PanelSelfCheckContext& context) noexcept {
+    for (const WeakPtr<WindowContent>& weak : windows_) {
+        const SharedPtr<WindowContent> window = weak.Lock();
+        if (window && window->details.element.Get() == &content) {
+            return InputWindowCheck(content, window->check, context).Run();
+        }
+    }
+
+    Log::Error(LogEditorInputActions,
+               "The input asset window self check got content it did not make");
+    return false;
 }
 
 Result<SharedPtr<InputContextLayout>>
